@@ -75,11 +75,32 @@ unsupported:
 - Contract Test（`tests/validation.tftest.hcl`）: 入力の受ける形と拒む形
 - reference（`reference/`）: plan と、Policy Test の入力
 - Policy Test（`make tf-policy`）: 鍵の別のアカウントの書き手と読み手の文が、宣言の Key Policy の、決まった形の文に限られること（`PLAN-KMS-03`）
+- Integration（sandbox）（`make ci-test-sandbox-ops-ledger`。workflow `terraform-test-sandbox.yaml` が、宣言か依存の変わった push と手動の起動で走らせる）: 下の故障モードのうち、複製が見ると書いたもの
+
+複製のテストは、[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定14 の既定（実行ごとに作成して破棄する）の形である。検証の fixture `tests/integration/replica/` を検証の driver（`scripts/replica-test`）が apply し、ops-ledger の検証の中身（`scripts/replica-probe-ops-ledger`）が確かめ、検証の driver が destroy し、残りを期待残存（`scripts/replica-test/expected/ops-ledger.json`）と照らす。複製は別の `project`（接頭辞 `itol`）で env `sandbox` として作り、常駐の構成物と名前・鍵を共有しない。書き手は検証の role だけで、env `sandbox` の apply に置く（plan の書き手と読み手は置かない。同じアカウントの読み手は、このユースケースの precondition が拒む）。検証の role は、記録の鍵の `kms:Decrypt` を IAM でも Key Policy でも持たない。複製を作り消す権限は、検証の role（[deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定23）が持つ。破棄の後の期待残存は2つの鍵（識別子 = 鍵の ARN、状態 `PendingDeletion`、期限 = 削除の予定日が30日後）。fixture の output と宣言の名前の結び付きは、fixture の `tests/plan.tftest.hcl` が mock で見る。
+
+mock では検出できない故障モードと、それを見るもの:
+
+- Object Lock の Bucket の作成が account regional namespace で通ること —— 複製の apply（Integration）
+- Object Lock の既定の保持と既定の暗号化（記録の鍵、Bucket Key なし）が、実際の Bucket の設定として読めること —— 複製の `settings` が、GOVERNANCE・1日と、ルール1つの記録の鍵の SSE-KMS で Bucket Key を使わないことを読む（Integration）。COMPLIANCE は見ない
+- TLS でない要求が拒まれること —— 複製の `settings` が、http の endpoint への list-objects-v2 が resource-based policy の明示の Deny で拒まれることを見る（対照は https の同じ要求）
+- `If-None-Match` の無い書き込みが拒まれ、条件付きの書き込みが既に在る key で 412 になること —— 複製の `write` が、条件の無い put の拒否と、同じ key への2回目の条件付きの put の `PreconditionFailed` を見る（Integration）
+- 暗号化の header を省いた書き込みが、Bucket の既定の暗号化で記録の鍵を使い、既定の保持が掛かること、`kms:Decrypt` を持たない書き手の単一の `PutObject` が通ること —— 複製の `write` が、検証の role（同じアカウントの書き手）の条件付きの put が通り、版が記録の鍵の SSE-KMS（Bucket Key なし）で、GOVERNANCE・書いた時刻から1日で保持されることを見る（Integration）。別のアカウントの書き手と、multipart の書き込みは見ない
+- 書き手の env の接頭辞の外の key・記録の鍵でない暗号化（AES256、鍵を省いた `aws:kms`、アクセスログの鍵）の書き込みが拒まれること —— 複製の `write` が、resource-based policy の明示の Deny で拒まれることを見る（対照は、記録の鍵を名指す条件付きの put）
+- 保持と legal hold の変更、版の削除、保持か legal hold を指定する書き込みが拒まれること —— 複製の `lock` が、書いた版への legal hold を OFF にする要求・保持の延長・版を指定しない削除・版の削除・bypass を付けた版の削除・保持を指定する put・legal hold（OFF）を指定する put・同じ期限の COMPLIANCE が、resource-based policy の明示の Deny で拒まれることを、通ってしまっても破棄を妨げない順に見る（Integration）。どの文が効いたかは見ない（文の Action と条件は Unit が持つ）
+- sandbox で `force_destroy` が GOVERNANCE の版を消せること（Bucket Policy が先に消え、destroy する主体が `s3:BypassGovernanceRetention` を要る） —— 複製の destroy が、書いた版を残した Bucket を消せること（Integration）
+- 書き手でない主体の書き込み、plan の書き手の manifest の外の書き込み、複製の書き込みが拒まれること —— 見ない。複製は書き手でない主体と plan の書き手を持たず、複製のルールを置かない。文の形は Unit の Bucket Policy の完全一致が見る
+- 別のアカウントの書き手と読み手が、Bucket Policy と Key Policy で書け、読めること —— 見ない。複製は1つのアカウントに置く
+- サーバーアクセスログが Log Group に届くこと —— 複製は、Log Group・配送元・配送先・配送の作成が通ることだけを見る（Integration）。届くことは、どこも見ない
+- lifecycle の失効が Bucket Policy の Deny に当たらず、保持の後に非現在の版と delete marker が消えること —— 見ない。保持と失効に日数が掛かり、実行ごとに作って消す複製と両立しない
 
 ## 保証しないもの
 
 - 書き手の IAM policy が、Key Policy と Bucket Policy の許可と一致すること（書き手の role を持つ `deployment-identity` が見る）
-- 実際の AWS で、`If-None-Match` の無い書き込みと、削除が拒まれること（実環境テストは別の変更で足す）
+- sandbox の複製のテストが、書き手でない主体の書き込みの拒否、plan の書き手の manifest への限定、複製の書き込みの拒否、別のアカウントの書き手と読み手、サーバーアクセスログの到達、COMPLIANCE の保持、lifecycle の失効を確かめること。複製は検証の role だけを書き手に置く1つのアカウントの構成で、sandbox の保持は GOVERNANCE・1日である
+- 版 ID を指定した削除の拒否に、`s3:DeleteObjectVersion` のほかに `s3:DeleteObject` の Deny も要るか（[ops-ledger/ADR-0101](docs/adr/0101-object-lock-retention.md) 決定5）。Bucket Policy が両方を拒むので、複製の拒否の確かめはどちらの文が効いたかを区別できない
+- 複製のテストの、COMPLIANCE への変更の拒否の確かめが、通ってしまったときに何も残さないこと。Bucket Policy がその拒否を欠いていると、確かめの要求が書いた版を COMPLIANCE（期限は、その版のいまの期限のまま）に変え、その run の destroy が落ちる。確かめは、ほかの7つの拒否が効いているときだけ、最後に送る
+- 複製のテストが落ちた後の片付け。打ち切りや destroy の失敗で残った複製は、掃除の job が消さない。次の run の残存の照合が余剰として赤にし、人が消す
 - log-archive の break-glass の role が、鍵を無効にするか削除を予約して、記録を読めなくしないこと（Object Lock は版を残すが、復号は鍵が要る）。上の「未決」の統制が入るまで守らない
 - 保持・条件付きの書き込み・削除の拒否を、Policy Test で plan に照らすこと（ADR-0606 決定16 の検査。このユースケースを env から呼ぶ変更で足す）。いまは Unit Test が文書の形を見る
 
