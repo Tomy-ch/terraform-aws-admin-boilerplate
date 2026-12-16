@@ -14,6 +14,9 @@ type desired struct {
 	Rulesets               []desiredRuleset
 	Envs                   []desiredEnv
 	VulnerabilityReporting bool
+	// OwnerID は、記号 [reviewerRepositoryOwner] を解いたリポジトリの所有者の ID。承認者を宣言した environment が
+	// 在るときだけ observe が埋める。
+	OwnerID int64
 }
 
 type desiredRuleset struct {
@@ -22,10 +25,11 @@ type desiredRuleset struct {
 	Body map[string]any
 }
 
-// Patterns が nil なら deployment branch policy を持たない。
+// Patterns が nil なら deployment branch policy を持たない。Reviewers は、リポジトリの所有者だけを承認者とすること。
 type desiredEnv struct {
-	Name     string
-	Patterns []string
+	Name      string
+	Patterns  []string
+	Reviewers bool
 }
 
 type live struct {
@@ -46,13 +50,25 @@ type liveEnv struct {
 	CanAdminsBypass *bool
 	// RulesMissing は protection_rules が応答に無いこと。そのとき Reviewers と WaitTimer は観測していない。
 	RulesMissing bool
-	Reviewers    int
-	WaitTimer    int
+	// Reviewers は required_reviewers の承認者。応答に type や reviewer.id が無ければ、その欄をゼロ値で持つ。
+	Reviewers []liveReviewer
+	// PreventSelfReview は required_reviewers の prevent_self_review。規則か欄が応答に無ければ nil。
+	PreventSelfReview *bool
+	WaitTimer         int
 	// Policy は deployment branch policy。持たなければ nil。
 	Policy *branchPolicy
 	// Patterns は custom の branch policy。名前から id を引く。type が branch でないものは名前に `type:` を前置する。
 	Patterns map[string]int64
 }
+
+// liveReviewer は environment の承認者1件。
+type liveReviewer struct {
+	Type string
+	ID   int64
+}
+
+// reviewerTypeUser は、承認者が個人アカウントであることを表す type。
+const reviewerTypeUser = "User"
 
 // liveVulnerabilityReporting は Private Vulnerability Reporting の実態。Public が偽なら Enabled は観測していない。
 type liveVulnerabilityReporting struct {
@@ -144,7 +160,7 @@ func computeDiff(want desired, got live) diff {
 	declared := map[string]bool{}
 	for _, e := range want.Envs {
 		declared[e.Name] = true
-		ed := diffEnv(e, got.Envs)
+		ed := diffEnv(e, got.Envs, want.OwnerID)
 		if len(ed.Findings) > 0 {
 			d.Envs = append(d.Envs, ed)
 		}
@@ -364,7 +380,8 @@ func assignAll(want, got []any, used []bool) bool {
 	return true
 }
 
-func diffEnv(want desiredEnv, gotEnvs map[string]liveEnv) envDiff {
+// diffEnv は environment 1件の差分を計算します。owner は承認者に解いたリポジトリの所有者の ID（[desired.OwnerID]）。
+func diffEnv(want desiredEnv, gotEnvs map[string]liveEnv, owner int64) envDiff {
 	ed := envDiff{Name: want.Name}
 	got, ok := gotEnvs[want.Name]
 	if !ok {
@@ -385,9 +402,9 @@ func diffEnv(want desiredEnv, gotEnvs map[string]liveEnv) envDiff {
 		ed.Put = true
 		ed.Findings = append(ed.Findings, "protection_rules が応答にありません")
 	}
-	if got.Reviewers > 0 {
+	if f := diffReviewers(want.Reviewers, got, owner); len(f) > 0 {
 		ed.Put = true
-		ed.Findings = append(ed.Findings, "承認者が設定されています")
+		ed.Findings = append(ed.Findings, f...)
 	}
 	if got.WaitTimer > 0 {
 		ed.Put = true
@@ -424,6 +441,35 @@ func diffEnv(want desiredEnv, gotEnvs map[string]liveEnv) envDiff {
 		}
 	}
 	return ed
+}
+
+// diffReviewers は承認者の差分を返します。want が偽なら承認者を1件も持たないことを、真なら承認者がちょうど所有者
+// （owner。type が User）1件で、prevent_self_review が偽であることを求める —— 承認者は所有者だけなので、自分の起動した
+// run を承認できなければ誰も承認できない。protection_rules を観測していなければ、そのずれ（[diffEnv]）に任せる。
+func diffReviewers(want bool, got liveEnv, owner int64) []string {
+	if !want {
+		if len(got.Reviewers) > 0 {
+			return []string{"承認者が設定されています"}
+		}
+		return nil
+	}
+	if got.RulesMissing {
+		return nil
+	}
+	if len(got.Reviewers) == 0 {
+		return []string{"承認者が設定されていません"}
+	}
+	var out []string
+	if owner == 0 || len(got.Reviewers) != 1 || got.Reviewers[0] != (liveReviewer{Type: reviewerTypeUser, ID: owner}) {
+		out = append(out, "承認者がリポジトリの所有者だけではありません")
+	}
+	switch {
+	case got.PreventSelfReview == nil:
+		out = append(out, "prevent_self_review が応答にありません")
+	case *got.PreventSelfReview:
+		out = append(out, "起動した本人の承認を禁じています")
+	}
+	return out
 }
 
 type vulnerabilityReportingDiff struct {
@@ -493,8 +539,10 @@ func planRequests(d diff, want desired, repo, only string) []request {
 		return nil
 	}
 	patterns := map[string][]string{}
+	gated := map[string]bool{}
 	for _, e := range want.Envs {
 		patterns[e.Name] = e.Patterns
+		gated[e.Name] = e.Reviewers
 	}
 	for _, ed := range d.Envs {
 		envPath := base + "/environments/" + url.PathEscape(ed.Name)
@@ -503,10 +551,15 @@ func planRequests(d diff, want desired, repo, only string) []request {
 			if patterns[ed.Name] != nil {
 				policy = &customOnly
 			}
+			// 承認者を持たない environment は null を送り、実在の承認者を外す。
+			var reviewers any
+			if gated[ed.Name] {
+				reviewers = []map[string]any{{"type": reviewerTypeUser, "id": want.OwnerID}}
+			}
 			out = append(out, request{Method: "PUT", Path: envPath, Body: map[string]any{
 				"wait_timer":               0,
 				"prevent_self_review":      false,
-				"reviewers":                nil,
+				"reviewers":                reviewers,
 				"deployment_branch_policy": policy,
 				"can_admins_bypass":        false,
 			}})

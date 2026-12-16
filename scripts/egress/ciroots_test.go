@@ -222,13 +222,22 @@ func Test_ranRoots(t *testing.T) {
 			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t/identity": true}}, got)
 		})
 
-		t.Run("root に触れない入口だけを呼ぶジョブは root を持たない", func(t *testing.T) {
+		t.Run("root に触れない入口だけを呼ぶジョブは、空の root の集合で返す", func(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
 			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-opsplan-t"))
 			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
 			require.NoError(t, err)
-			assert.Empty(t, got)
+			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {}}, got)
+		})
+
+		t.Run("root に触れない入口と触れる入口を呼ぶジョブは、触れる root だけを返す", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-opsplan-t ci-plan-t-workload"))
+			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t": true}}, got)
 		})
 
 		t.Run("ci.mk に無い lock を残す入口は未知の入口として落とす", func(t *testing.T) {

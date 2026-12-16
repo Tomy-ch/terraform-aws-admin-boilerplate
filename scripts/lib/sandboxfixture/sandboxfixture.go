@@ -88,7 +88,8 @@ var files = Tree{
   { "name": "admin-unlock-identity", "deploy_from": "deploy-branch", "can_admins_bypass": false },
   { "name": "admin-unlock", "deploy_from": "deploy-branch", "can_admins_bypass": false },
   { "name": "admin-ops-plan", "deploy_from": "deploy-branch", "can_admins_bypass": false },
-  { "name": "admin-ops-apply", "deploy_from": "deploy-branch", "can_admins_bypass": false },
+  { "name": "admin-ops-apply", "deploy_from": "deploy-branch", "can_admins_bypass": false, "reviewers": ["repository-owner"] },
+  { "name": "admin-ops-approve", "deploy_from": "deploy-branch", "can_admins_bypass": false, "reviewers": ["repository-owner"] },
   { "name": "admin-ops-verify", "deploy_from": "deploy-branch", "can_admins_bypass": false },
   { "name": "sandbox-plan", "deploy_from": "protected-and-pull-requests", "can_admins_bypass": false },
   { "name": "sandbox-apply", "deploy_from": "pull-requests", "can_admins_bypass": false },
@@ -99,7 +100,8 @@ var files = Tree{
   { "name": "sandbox-integration-config", "deploy_from": "protected", "can_admins_bypass": false },
   { "name": "sandbox-cleanup", "deploy_from": "protected", "can_admins_bypass": false },
   { "name": "sandbox-ops-plan", "deploy_from": "deploy-env-branches", "can_admins_bypass": false },
-  { "name": "sandbox-ops-apply", "deploy_from": "deploy-env-branches", "can_admins_bypass": false },
+  { "name": "sandbox-ops-apply", "deploy_from": "deploy-env-branches", "can_admins_bypass": false, "reviewers": ["repository-owner"] },
+  { "name": "sandbox-ops-approve", "deploy_from": "deploy-env-branches", "can_admins_bypass": false, "reviewers": ["repository-owner"] },
   { "name": "sandbox-ops-verify", "deploy_from": "deploy-env-branches", "can_admins_bypass": false }
 ]
 `,

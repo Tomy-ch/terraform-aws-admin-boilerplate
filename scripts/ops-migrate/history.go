@@ -446,8 +446,10 @@ func checkLineRecords(prior []attemptLog, l manifestLine, k, n int, r lineRecord
 		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の読み取りの結果の記録が欠けるか誤っています", k, n)
 	case r.hasIntent && (!slices.Equal(r.intent.Argv, l.Argv) || !within(r.intent.Written)):
 		return xerrors.Wrapf(errMismatch, "試行 %d の行 %d の意図が manifest の行か試行の窓と合いません", k, n)
-	case r.hasIntent && !resendsToken(prior, l, n) && (len(r.reads) != 1 || !r.hasRR || r.rr.RequestID == ""):
+	case r.hasIntent && !resendsToken(prior, l, n) && !r.answeredRead():
 		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の書き込みの意図の前に、応答を得た前提の読み取りがありません", k, n)
+	case r.hasIntent && !resendsToken(prior, l, n) && !r.readsBeforeIntent():
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の前提の読み取り・その結果・書き込みの意図の時刻が順に並びません", k, n)
 	case r.hasRes && !r.hasIntent:
 		return xerrors.Wrapf(errRecord, "試行 %d の行 %d は意図の無い結果です", k, n)
 	case r.hasRsl && (r.hasIntent || !validResolution(prior, r.rsl, l, n, r.reads, r.rr, r.hasRR, within)):
@@ -457,6 +459,21 @@ func checkLineRecords(prior []attemptLog, l manifestLine, k, n int, r lineRecord
 	}
 
 	return nil
+}
+
+// answeredRead は、行が、成功の応答（エラーの code の無い、要求 ID の在る結果）を得た読み取りを1つ持つかを返します。
+func (r lineRecords) answeredRead() bool {
+	return len(r.reads) == 1 && r.hasRR && r.rr.RequestID != "" && r.rr.ErrorCode == ""
+}
+
+// readsBeforeIntent は、読み取りの意図・その結果・書き込みの意図の時刻が、この順（同じ時刻を含む）に並ぶかを返します。
+// apply はこの順に記録する。読めない時刻は並ばないとする。
+func (r lineRecords) readsBeforeIntent() bool {
+	read, ok1 := parseTime(r.reads[0].Written)
+	result, ok2 := parseTime(r.rr.Written)
+	intent, ok3 := parseTime(r.intent.Written)
+
+	return ok1 && ok2 && ok3 && !result.Before(read) && !intent.Before(result)
 }
 
 // validReads は、行の読み取りの記録が、高々1つで、番号 1 の、行の前提の argv の、試行の窓の中の記録かを返します。
@@ -470,9 +487,10 @@ func validReads(l manifestLine, reads []readRecord, within func(string) bool) bo
 }
 
 // validReadResult は、読み取りの結果の記録が、読み取りの意図を持ち、要求 ID か送らなかった理由（expired か denied）の
-// どちらか1つを持つ、試行の窓の中の記録かを返します。
+// どちらか1つを持つ、試行の窓の中の記録かを返します。エラーの code は要求 ID と共にだけ持てる。
 func validReadResult(r lineRecords, within func(string) bool) bool {
-	if len(r.reads) != 1 || r.rr.Index != 1 || !within(r.rr.Written) || (r.rr.RequestID == "") == (r.rr.NotSent == "") {
+	if len(r.reads) != 1 || r.rr.Index != 1 || !within(r.rr.Written) || (r.rr.RequestID == "") == (r.rr.NotSent == "") ||
+		(r.rr.ErrorCode != "" && r.rr.RequestID == "") {
 		return false
 	}
 
@@ -490,7 +508,7 @@ func validResult(res resultRecord, within func(string) bool) bool {
 // validResolution は、解決 rsl が、前の試行 prior の結果の無い意図を名指し、応答を得た事後の読み取りを持ち、その観測が
 // 行 l の達成の条件を、意図の送った時刻の窓で満たすかを返します。
 func validResolution(prior []attemptLog, rsl resolutionRecord, l manifestLine, n int, reads []readRecord, rr readResultRecord, hasRR bool, within func(string) bool) bool {
-	if rsl.IntentAttempt < 1 || rsl.IntentAttempt > len(prior) || len(reads) != 1 || !hasRR || rr.RequestID == "" || !within(rsl.Written) {
+	if rsl.IntentAttempt < 1 || rsl.IntentAttempt > len(prior) || len(reads) != 1 || !hasRR || rr.RequestID == "" || rr.ErrorCode != "" || !within(rsl.Written) {
 		return false
 	}
 	orig := &prior[rsl.IntentAttempt-1]

@@ -2,8 +2,10 @@ package main
 
 import (
 	"slices"
+	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -18,7 +20,17 @@ type environment struct {
 	DeployFrom string `json:"deploy_from"`
 	// CanAdminsBypass は省略を許さないためにポインタで受ける。
 	CanAdminsBypass *bool `json:"can_admins_bypass"`
+	// Reviewers は承認者（ADR-0603 決定43）。省略と空の一覧を分けるためにポインタで受ける。値は記号
+	// [reviewerRepositoryOwner] だけで、適用と突合がリポジトリの所有者の ID に解く。
+	Reviewers *[]string `json:"reviewers"`
 }
+
+// reviewerRepositoryOwner は、承認者をリポジトリの所有者（個人アカウント）とする記号。
+const reviewerRepositoryOwner = "repository-owner"
+
+// opsApproveRole は、ops-migrate の承認だけの run が使う environment の接尾辞。role を持たないので登録簿（cientry）には
+// 無く、対になる apply の environment（[opsApplyRole]）から導く。
+const opsApproveRole = "ops-approve"
 
 const (
 	deployFromProtected    = "protected"
@@ -43,7 +55,81 @@ var (
 	errEmptyDeclaration = branchdecl.ErrEmpty
 )
 
-var environmentKeys = map[string]bool{"name": true, "deploy_from": true, "can_admins_bypass": true}
+var environmentKeys = map[string]bool{"name": true, "deploy_from": true, "can_admins_bypass": true, "reviewers": true}
+
+// opsApplyRole は、ops-migrate の apply の environment の role（登録簿の [cientry.OpsApply] の EnvRole）を返します。
+func opsApplyRole() string {
+	k, _ := cientry.Lookup(cientry.OpsApply)
+	return k.EnvRole
+}
+
+// approvePair は、承認の environment `<env>-ops-approve` の対になる apply の environment `<env>-ops-apply` の名前を返します。
+// name が承認の environment の形でないか、対の名前を deployment-identity の env と role に切れなければ偽を返します。
+func approvePair(name string) (string, bool) {
+	base, ok := strings.CutSuffix(name, "-"+opsApproveRole)
+	if !ok {
+		return "", false
+	}
+	pair := base + "-" + opsApplyRole()
+	if env, role, ok := cientry.SplitEnvironment(pair); !ok || env != base || role != opsApplyRole() {
+		return "", false
+	}
+	return pair, true
+}
+
+// requiresReviewers は、environment が承認者を持たなければならないか —— ops-migrate の apply と承認の environment か ——
+// を返します。ほかの environment は承認者を持てない。
+func requiresReviewers(name string) bool {
+	if _, ok := approvePair(name); ok {
+		return true
+	}
+	_, role, ok := cientry.SplitEnvironment(name)
+	return ok && role == opsApplyRole()
+}
+
+// envBase は、environment の名前が指す deployment-identity の env を返します。承認の environment は対の apply の env。
+func envBase(name string) (string, bool) {
+	if pair, ok := approvePair(name); ok {
+		name = pair
+	}
+	return identityBase(name)
+}
+
+// validateReviewers は、承認者を持たなければならない environment が記号 [reviewerRepositoryOwner] の1要素だけを持ち、
+// ほかの environment が reviewers を持たない（空の一覧も含む）ことを確かめます。
+func validateReviewers(e environment) error {
+	if !requiresReviewers(e.Name) {
+		if e.Reviewers != nil {
+			return xerrors.Wrapf(errDeclaration, "environment %q は reviewers を持てません（持てるのは ops-migrate の apply と承認の environment だけです）", e.Name)
+		}
+		return nil
+	}
+	if e.Reviewers == nil || !slices.Equal(*e.Reviewers, []string{reviewerRepositoryOwner}) {
+		return xerrors.Wrapf(errDeclaration, "environment %q の reviewers は [%q] でなければなりません", e.Name, reviewerRepositoryOwner)
+	}
+	return nil
+}
+
+// checkApprovePairs は、ops-migrate の apply の environment と承認の environment が対で宣言されていることを確かめます。
+func checkApprovePairs(envs []environment) error {
+	names := map[string]bool{}
+	for _, e := range envs {
+		names[e.Name] = true
+	}
+	var missing []string
+	for _, e := range envs {
+		if pair, ok := approvePair(e.Name); ok && !names[pair] {
+			missing = append(missing, pair)
+		}
+		if base, role, ok := cientry.SplitEnvironment(e.Name); ok && role == opsApplyRole() && !names[base+"-"+opsApproveRole] {
+			missing = append(missing, base+"-"+opsApproveRole)
+		}
+	}
+	if len(missing) > 0 {
+		return xerrors.Wrapf(errDeclaration, "対になる environment %s が宣言にありません", strings.Join(missing, ", "))
+	}
+	return nil
+}
 
 // vulnerabilityReporting は、Private Vulnerability Reporting の宣言（ADR-0603 決定4）。
 type vulnerabilityReporting struct {
@@ -94,7 +180,7 @@ func validateEnvironments(envs []environment, validation string) error {
 		switch e.DeployFrom {
 		case deployFromProtected, deployFromProtectedPR, deployFromAny:
 		case deployFromDeployBranch, deployFromPullRequests, deployFromDeployEnvBranches:
-			if _, ok := identityBase(e.Name); !ok {
+			if _, ok := envBase(e.Name); !ok {
 				return xerrors.Wrapf(errDeclaration, "environment %q は deployment-identity の env の名前ではないので deploy_from %q を使えません", e.Name, e.DeployFrom)
 			}
 		default:
@@ -106,8 +192,11 @@ func validateEnvironments(envs []environment, validation string) error {
 		if want, ok := requiredDeployFrom(e.Name, validation); ok && e.DeployFrom != want {
 			return xerrors.Wrapf(errDeclaration, "environment %q の deploy_from は %q でなければなりません", e.Name, want)
 		}
+		if err := validateReviewers(e); err != nil {
+			return err
+		}
 	}
-	return nil
+	return checkApprovePairs(envs)
 }
 
 // requiredDeployFrom は、deployment-identity の role が名指す environment の deploy_from を返します
@@ -115,7 +204,11 @@ func validateEnvironments(envs []environment, validation string) error {
 // lock の解除の role と ops-migrate の role の environment だけが [deployFromDeployEnvBranches] を返し、例外は validation の名指しに限る
 // （デプロイブランチが無いことからは決めない）。use case を対象とする種別（検証の入口）の role の environment は
 // [deployFromProtected] を返す。起動をデフォルトブランチに限るのは workflow の起動条件と job の条件である。
+// 承認の environment は、対の apply の environment と同じものを返す。
 func requiredDeployFrom(name, validation string) (string, bool) {
+	if pair, ok := approvePair(name); ok {
+		name = pair
+	}
 	base, suffix, ok := splitIdentity(name)
 	switch {
 	case !ok:
@@ -226,7 +319,7 @@ func environmentPatterns(b branches, e environment) []string {
 		// nil は policy を持たない（どの ref も通す）の意味になるので、0件は空の一覧で返す。
 		return append([]string{}, deployNamesByEnv(b, true)...)
 	case deployFromDeployBranch:
-		env, _ := identityBase(e.Name)
+		env, _ := envBase(e.Name)
 		if d, ok := b.DeployForEnv(env); ok {
 			return []string{d.Branch}
 		}

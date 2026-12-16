@@ -150,13 +150,15 @@ type readRecord struct {
 	Written string   `json:"written"`
 }
 
-// readResultRecord は、読み取りの意図の後の記録です。応答を得た読み取りは RequestID を持ち、送る直前の照らし直しで送ら
-// なかった読み取りは NotSent（expired か denied）を持つ。どちらでもない読み取り（応答を得られなかった）は記録しない。
+// readResultRecord は、読み取りの意図の後の記録です。応答を得た読み取りは RequestID を持ち、エラー応答ならそれに加えて
+// ErrorCode を持つ。送る直前の照らし直しで送らなかった読み取りは NotSent（expired か denied）を持つ。どちらでもない
+// 読み取り（要求 ID のある応答を得られなかった）は記録しない。
 type readResultRecord struct {
 	Attempt   int    `json:"attempt"`
 	Line      int    `json:"line"`
 	Index     int    `json:"index"`
 	RequestID string `json:"request_id,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
 	NotSent   string `json:"not_sent,omitempty"`
 	Written   string `json:"written"`
 }

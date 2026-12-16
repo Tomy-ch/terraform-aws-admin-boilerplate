@@ -454,7 +454,7 @@ func Test_ssot_requireRoots(t *testing.T) {
 		t.Run("type の宛先を許すジョブがすべて root に名指されていれば成功する", func(t *testing.T) {
 			t.Parallel()
 			s := endpointSSOT(t, "[root.r]\njobs = [\"a.yaml:one\"]\n[type.aws_kms_]\nhosts = [\"kms.test\"]\n")
-			assert.NoError(t, s.requireRoots())
+			assert.NoError(t, s.requireRoots(nil))
 		})
 
 		t.Run("type の宛先を許さないジョブと audit のジョブは名指されなくてよい", func(t *testing.T) {
@@ -462,7 +462,13 @@ func Test_ssot_requireRoots(t *testing.T) {
 			s := endpointSSOT(t, "[root.r]\njobs = [\"a.yaml:one\"]\n[type.aws_kms_]\nhosts = [\"kms.test\"]\n")
 			assert.NotContains(t, s.roots["r"].jobs, "b.yaml:two")
 			assert.NotContains(t, s.roots["r"].jobs, "b.yaml:audited")
-			assert.NoError(t, s.requireRoots())
+			assert.NoError(t, s.requireRoots(nil))
+		})
+
+		t.Run("root に触れない入口だけを呼ぶジョブは、type の宛先を許しても名指されなくてよい", func(t *testing.T) {
+			t.Parallel()
+			s := endpointSSOT(t, "[root.r]\njobs = [\"b.yaml:two\"]\n[type.aws_kms_]\nhosts = [\"kms.test\"]\n")
+			assert.NoError(t, s.requireRoots(map[string]rootRuns{"a.yaml:one": {}}))
 		})
 	})
 
@@ -472,7 +478,15 @@ func Test_ssot_requireRoots(t *testing.T) {
 		t.Run("type の宛先を許すジョブが root に名指されていなければ弾く", func(t *testing.T) {
 			t.Parallel()
 			s := endpointSSOT(t, "[root.r]\njobs = [\"b.yaml:two\"]\n[type.aws_kms_]\nhosts = [\"kms.test\"]\n")
-			err := s.requireRoots()
+			err := s.requireRoots(nil)
+			require.ErrorIs(t, err, errJobNoRoot)
+			assert.Contains(t, err.Error(), "a.yaml:one")
+		})
+
+		t.Run("root に触れる入口も呼ぶジョブは、名指されていなければ弾く", func(t *testing.T) {
+			t.Parallel()
+			s := endpointSSOT(t, "[root.r]\njobs = [\"b.yaml:two\"]\n[type.aws_kms_]\nhosts = [\"kms.test\"]\n")
+			err := s.requireRoots(map[string]rootRuns{"a.yaml:one": {"env/t": false}})
 			require.ErrorIs(t, err, errJobNoRoot)
 			assert.Contains(t, err.Error(), "a.yaml:one")
 		})
@@ -480,7 +494,7 @@ func Test_ssot_requireRoots(t *testing.T) {
 		t.Run("wildcard で type の宛先を覆うジョブも名指しの対象になる", func(t *testing.T) {
 			t.Parallel()
 			s := endpointSSOT(t, "[job.\"c.yaml:wide\"]\nextra = [\"*.ex.test\"]\n[root.r]\njobs = [\"a.yaml:one\"]\n[type.aws_kms_]\nhosts = [\"kms.ex.test\"]\n")
-			err := s.requireRoots()
+			err := s.requireRoots(nil)
 			require.ErrorIs(t, err, errJobNoRoot)
 			assert.Contains(t, err.Error(), "c.yaml:wide")
 		})
@@ -488,7 +502,7 @@ func Test_ssot_requireRoots(t *testing.T) {
 		t.Run("base の宛先を type が要るなら全ジョブが名指しの対象になる", func(t *testing.T) {
 			t.Parallel()
 			s := endpointSSOT(t, "[root.r]\njobs = [\"a.yaml:one\"]\n[type.aws_sts_]\nhosts = [\"b1.test\"]\n")
-			require.ErrorIs(t, s.requireRoots(), errJobNoRoot)
+			require.ErrorIs(t, s.requireRoots(nil), errJobNoRoot)
 		})
 	})
 }

@@ -129,10 +129,7 @@ func openAudit(ctx context.Context, f verifyFlags, workdir string, d deps) (audi
 	if err != nil {
 		return audit{}, err
 	}
-	a.m = m
-	if a.regions, err = parseRegions(strings.Join(m.Regions, ","), m.Region); err != nil {
-		return audit{}, xerrors.Wrap(errManifest, "manifest のリージョンの集合を読めません")
-	}
+	a.m, a.regions = m, m.Regions
 	if got := kmsKeyARNPattern.FindStringSubmatch(f.LedgerKeyARN); got[1] != m.Partition {
 		return audit{}, xerrors.Wrap(errUsage, "-ledger-key-arn の partition が manifest と違います")
 	}
@@ -161,7 +158,7 @@ func readAuditManifest(ctx context.Context, lg ledger, f verifyFlags) (manifest,
 	if err != nil {
 		return manifest{}, nil, "", err
 	}
-	m, err := decodeManifest(body)
+	m, err := loadManifest(body, f.ManifestKey, f.Env, f.ExecutionID)
 	switch {
 	case err != nil:
 		return manifest{}, nil, "", err
@@ -170,20 +167,19 @@ func readAuditManifest(ctx context.Context, lg ledger, f verifyFlags) (manifest,
 	case m.Env != f.Env || m.ExecutionID != f.ExecutionID:
 		return manifest{}, nil, "", xerrors.Wrap(errMismatch, "manifest の env・実行 ID が起動の値と違います")
 	}
-	if err := checkManifestKey(m, f.ManifestKey, f.Env, f.ExecutionID); err != nil {
-		return manifest{}, nil, "", err
-	}
 
 	return m, body, version, nil
 }
 
 // collectEvents は、各リージョンで、各 session の窓の event を引きます（リージョンごとに LookupEvents の間をあける）。
+// 機構の記録に伴う KMS の event を除く上限（ledgerBudget）は、リージョンをまたいで数える。
 func collectEvents(ctx context.Context, d deps, a audit, sessions []trailSession) ([]trailEvent, error) {
 	var events []trailEvent
+	budget := ledgerBudget{}
 	for _, region := range a.regions {
 		trail, p := d.services(region, a.s).trail, &pacer{}
 		for _, sess := range sessions {
-			evs, err := lookupSession(ctx, d, trail, p, sess, region, a.scope)
+			evs, err := lookupSession(ctx, d, trail, p, sess, region, a.scope, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -195,15 +191,15 @@ func collectEvents(ctx context.Context, d deps, a audit, sessions []trailSession
 }
 
 // lookupSession は、region で session の窓（開始を秒へ切り下げ、終わりを秒へ切り上げる）の event を引き、照合の形に
-// します。機構の記録に伴う KMS の event は除く。
-func lookupSession(ctx context.Context, d deps, trail trailAPI, p *pacer, sess trailSession, region string, scope ledgerScope) ([]trailEvent, error) {
+// します。機構の記録に伴う KMS の event は、budget の上限まで除く。
+func lookupSession(ctx context.Context, d deps, trail trailAPI, p *pacer, sess trailSession, region string, scope ledgerScope, budget ledgerBudget) ([]trailEvent, error) {
 	raw, err := lookupEvents(ctx, d, trail, p, sess.AccessKeyID, sess.Start.Truncate(time.Second), ceilSecond(windowEnd(sess)))
 	if err != nil {
 		return nil, err
 	}
 	var events []trailEvent
 	for _, e := range raw {
-		ev, keep, err := trailEventOf(e, region, scope)
+		ev, keep, err := trailEventOf(e, region, scope, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -338,8 +334,7 @@ func lineReads(a *attemptLog, n int) []allowedRead {
 		if hasResult && rr.NotSent != "" {
 			continue
 		}
-		after, _ := time.Parse(time.RFC3339Nano, r.Written)
-		reads = append(reads, allowedRead{Attempt: a.Start.Attempt, Argv: r.Argv, RequestID: rr.RequestID, After: after})
+		reads = append(reads, allowedRead{Attempt: a.Start.Attempt, Argv: r.Argv, RequestID: rr.RequestID})
 	}
 
 	return reads
@@ -433,11 +428,10 @@ type ctResource struct {
 
 // trailEventOf は、リージョン region の LookupEvents の event を照合の形にします。eventSource・eventName と
 // requestParameters から、型付きの操作を経て argv を組む（組めなければ空）。keep を偽にして除くのは、S3 が照らしている
-// 実行の記録の Put と Get に伴って呼んだ、証跡の鍵の GenerateDataKey と Decrypt（invokedBy が S3、鍵が scope の鍵、
-// 暗号化コンテキストの object がこの実行の記録の接頭辞の下）だけで、ほかの KMS の event は照らす。EventID か時刻の
-// 無い event、CloudTrailEvent を読めないか、その eventID が EventID と、access key の ID が外側の値と、awsRegion が
-// 引いたリージョンと違う event は errTrail です。
-func trailEventOf(e cttypes.Event, region string, scope ledgerScope) (trailEvent, bool, error) {
+// 実行の記録の Put と Get に伴って呼んだ、証跡の鍵の GenerateDataKey と Decrypt（ledgerOwn）のうち、budget の上限の
+// 内のものだけで、ほかの KMS の event は照らす。EventID か時刻の無い event、CloudTrailEvent を読めないか、その eventID
+// が EventID と、access key の ID が外側の値と、awsRegion が引いたリージョンと違う event は errTrail です。
+func trailEventOf(e cttypes.Event, region string, scope ledgerScope, budget ledgerBudget) (trailEvent, bool, error) {
 	if aws.ToString(e.EventId) == "" || e.EventTime == nil {
 		return trailEvent{}, false, xerrors.Wrap(errTrail, "EventID か時刻の無い event があります")
 	}
@@ -460,7 +454,7 @@ func trailEventOf(e cttypes.Event, region string, scope ledgerScope) (trailEvent
 	}
 	ev.RequestID = rec.RequestID
 
-	if ledgerOwn(rec, scope) {
+	if object, own := ledgerOwn(rec, scope); own && budget.take(ledgerUse{AccessKeyID: ev.AccessKeyID, EventName: rec.EventName, Object: object}, ev.EventID) {
 		return trailEvent{}, false, nil
 	}
 	ev.Argv = argvOfEvent(rec.EventSource, rec.EventName, rec.RequestParameters)
@@ -469,18 +463,42 @@ func trailEventOf(e cttypes.Event, region string, scope ledgerScope) (trailEvent
 }
 
 // ledgerOwn は、event が、S3 が照らしている実行の記録の Put と Get に伴って呼んだ、証跡の鍵の GenerateDataKey か
-// `Decrypt` かを返します。
-func ledgerOwn(rec cloudTrailRecord, scope ledgerScope) bool {
+// `Decrypt`（invokedBy が S3、鍵が scope の鍵、暗号化コンテキストの object がこの実行の記録の接頭辞の下か manifest）
+// かと、その object の ARN を返します。
+func ledgerOwn(rec cloudTrailRecord, scope ledgerScope) (string, bool) {
 	if rec.EventSource != "kms.amazonaws.com" || (rec.EventName != "GenerateDataKey" && rec.EventName != "Decrypt") ||
 		rec.UserIdentity.InvokedBy != "s3.amazonaws.com" {
-		return false
+		return "", false
 	}
 	keyID, _ := rec.RequestParameters["keyId"].(string)
 	ec, _ := rec.RequestParameters["encryptionContext"].(map[string]any)
 	arn, _ := ec["aws:s3:arn"].(string)
 
-	return (keyID == scope.KeyARN || slices.Contains(rec.Resources, ctResource{ARN: scope.KeyARN})) &&
+	return arn, (keyID == scope.KeyARN || slices.Contains(rec.Resources, ctResource{ARN: scope.KeyARN})) &&
 		(strings.HasPrefix(arn, scope.Prefix) || (scope.Manifest != "" && arn == scope.Manifest))
+}
+
+// ledgerUse は、照合から除く機構の記録の KMS の event を数える単位です：session の access key・操作（GenerateDataKey か
+// `Decrypt`）・object の ARN。
+type ledgerUse struct {
+	AccessKeyID string
+	EventName   string
+	Object      string
+}
+
+// ledgerBudget は、単位ごとに照合から除いた event の EventID です。機構は1つの session で1つの記録の object を高々1回
+// 書き（If-None-Match。GenerateDataKey）、高々1回読む（Decrypt）ので、単位ごとに1件だけを除き、2件目からは照らす
+// （argv を組めないので承認行の無い要求になる）。同じ EventID は同じ1件に数える。
+type ledgerBudget map[ledgerUse]string
+
+// take は、単位 u の event eventID を除いてよいかを返します。単位の最初の event と、それと同じ EventID の event だけが真です。
+func (b ledgerBudget) take(u ledgerUse, eventID string) bool {
+	if id, ok := b[u]; ok {
+		return id == eventID
+	}
+	b[u] = eventID
+
+	return true
 }
 
 // 未知の引数を落として argv を組むと、承認行と異なる要求が一致して見える。

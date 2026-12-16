@@ -283,10 +283,11 @@ func Test_runApply(t *testing.T) {
 	})
 
 	for name, claims := range map[string]map[string]any{
-		"run_id が -run-id と違う":        {"run_id": "999", "repository": testRepo, "environment": "sandbox-ops-apply"},
-		"repository が違う":              {"run_id": applyRun, "repository": "o/x", "environment": "sandbox-ops-apply"},
-		"environment が ops-apply でない": {"run_id": applyRun, "repository": testRepo, "environment": "sandbox-ops-plan"},
-		"run_id が無い":                  {"repository": testRepo},
+		"run_id が -run-id と違う":        {"run_id": "999", "run_attempt": "1", "repository": testRepo, "environment": "sandbox-ops-apply"},
+		"repository が違う":              {"run_id": applyRun, "run_attempt": "1", "repository": "o/x", "environment": "sandbox-ops-apply"},
+		"environment が ops-apply でない": {"run_id": applyRun, "run_attempt": "1", "repository": testRepo, "environment": "sandbox-ops-plan"},
+		"run_id が無い":                  {"run_attempt": "1", "repository": testRepo},
+		"run_attempt が 2（run の再実行）":   {"run_id": applyRun, "run_attempt": "2", "repository": testRepo, "environment": "sandbox-ops-apply"},
 	} {
 		t.Run("STS が受け付けた token の "+name+"なら、記録を読まずに errNotApproved", func(t *testing.T) {
 			t.Parallel()
@@ -306,7 +307,7 @@ func Test_runApply(t *testing.T) {
 
 		w := newWorld(t)
 		digest, version := w.plan(t)
-		w.claims = map[string]any{"run_id": applyRun, "repository": testRepo}
+		w.claims = map[string]any{"run_id": applyRun, "run_attempt": "1", "repository": testRepo}
 		_, err := apply(t, w, w.applyFlags(digest, version))
 		require.NoError(t, err)
 	})
@@ -616,17 +617,27 @@ func Test_checkClaims(t *testing.T) {
 	t.Parallel()
 
 	f := applyFlags{commonFlags: commonFlags{Env: "sandbox"}, RunID: applyRun, Repository: testRepo}
-	t.Run("run・repository・environment が合えば通る", func(t *testing.T) {
+	t.Run("run・repository・environment が合い、run の初回の試行なら通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, checkClaims(oidcClaims{RunID: applyRun, Repository: testRepo, Environment: "sandbox-ops-apply"}, f))
-		require.NoError(t, checkClaims(oidcClaims{RunID: applyRun, Repository: testRepo}, f))
+		require.NoError(t, checkClaims(oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: "sandbox-ops-apply"}, f))
+		require.NoError(t, checkClaims(oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo}, f))
+	})
+
+	t.Run("run の再実行（試行 2 以降）は、新しい dispatch を促して errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		err := checkClaims(oidcClaims{RunID: applyRun, RunAttempt: "2", Repository: testRepo, Environment: "sandbox-ops-apply"}, f)
+		require.ErrorIs(t, err, errNotApproved)
+		assert.Contains(t, err.Error(), "新しい dispatch")
 	})
 
 	for name, c := range map[string]oidcClaims{
-		"run が違う":         {RunID: "1", Repository: testRepo},
-		"repository が違う":  {RunID: applyRun, Repository: "o/x"},
-		"environment が違う": {RunID: applyRun, Repository: testRepo, Environment: "sandbox-ops-approve"},
+		"run が違う":            {RunID: "1", RunAttempt: "1", Repository: testRepo},
+		"repository が違う":     {RunID: applyRun, RunAttempt: "1", Repository: "o/x"},
+		"environment が違う":    {RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: "sandbox-ops-approve"},
+		"run の試行の claim が無い": {RunID: applyRun, Repository: testRepo},
+		"run の試行が 01":        {RunID: applyRun, RunAttempt: "01", Repository: testRepo},
 	} {
 		t.Run(name+"なら errNotApproved", func(t *testing.T) {
 			t.Parallel()
@@ -775,7 +786,7 @@ func Test_applyLines(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		w.write(t, "migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["kms","delete-alias","--alias-name","alias/a"]]}`)
+		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["kms","delete-alias","--alias-name","alias/a"]]}`)
 		w.plan(t)
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
@@ -1107,6 +1118,53 @@ func Test_observeRecorded(t *testing.T) {
 		assert.Equal(t, "req-describe", r.RequestID)
 	})
 
+	t.Run("エラー応答でも、応答の要求 ID と code を結果に記録して errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		_, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400, reqID: "rD"}}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		require.ErrorIs(t, err, errAWS)
+		var r readResultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-1/line-1/read-1.result.json"), &r))
+		assert.Equal(t, readResultRecord{Attempt: 1, Line: 1, Index: 1, RequestID: "rD", ErrorCode: "AccessDeniedException", Written: "2026-12-15T00:00:00Z"}, r)
+	})
+
+	t.Run("要求 ID の在る 5xx の応答は、code が無くても失敗として記録する", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		_, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{apiErr{status: 503, reqID: "r5"}}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		require.ErrorIs(t, err, errAWS)
+		var r readResultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-1/line-1/read-1.result.json"), &r))
+		assert.Equal(t, "r5", r.RequestID)
+		assert.Equal(t, unknownCode, r.ErrorCode)
+	})
+
+	t.Run("応答の無い失敗は、結果を記録せずに errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		_, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{errNoResponse}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		require.ErrorIs(t, err, errAWS)
+		assert.NotContains(t, w.ledger.keys(), "sandbox/e-1/attempt-1/line-1/read-1.result.json")
+	})
+
+	t.Run("エラー応答の結果を記録できなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		w.ledger.failPut = func(key string) error {
+			if strings.HasSuffix(key, "read-1.result.json") {
+				return apiErr{code: "AccessDenied", status: 403}
+			}
+
+			return nil
+		}
+		_, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400, reqID: "rD"}}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		require.ErrorIs(t, err, errRecord)
+	})
+
 	t.Run("応答に要求 ID が無ければ、結果を記録せずに errAWS", func(t *testing.T) {
 		t.Parallel()
 
@@ -1125,6 +1183,55 @@ func Test_observeRecorded(t *testing.T) {
 		_, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
 		require.ErrorIs(t, err, errRecord)
 		assert.Equal(t, reads, w.kms.reads)
+	})
+}
+
+func Test_recordReadFailure(t *testing.T) {
+	t.Parallel()
+
+	const key = "sandbox/e-1/attempt-1/line-1/read-1.result.json"
+	base := readResultRecord{Attempt: 1, Line: 1, Index: 1}
+	cause := xerrors.Wrap(errAWS, "x")
+
+	t.Run("要求 ID の在る失敗は、要求 ID と code を記録して元の誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		lg := ledger{api: w.ledger, bucket: testBucket}
+		err := recordReadFailure(context.Background(), w.deps(), lg, key, base, callResult{Status: 400, Code: "AccessDeniedException", RequestID: "rD"}, cause)
+		require.ErrorIs(t, err, errAWS)
+		var r readResultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, key), &r))
+		assert.Equal(t, readResultRecord{Attempt: 1, Line: 1, Index: 1, RequestID: "rD", ErrorCode: "AccessDeniedException", Written: "2026-12-15T00:00:00Z"}, r)
+	})
+
+	t.Run("code の無い失敗は unknownCode を記録する", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		lg := ledger{api: w.ledger, bucket: testBucket}
+		require.ErrorIs(t, recordReadFailure(context.Background(), w.deps(), lg, key, base, callResult{Status: 503, RequestID: "r5"}, cause), errAWS)
+		var r readResultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, key), &r))
+		assert.Equal(t, unknownCode, r.ErrorCode)
+	})
+
+	t.Run("要求 ID の無い失敗は記録せずに元の誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		lg := ledger{api: w.ledger, bucket: testBucket}
+		require.ErrorIs(t, recordReadFailure(context.Background(), w.deps(), lg, key, base, callResult{}, cause), errAWS)
+		assert.Empty(t, w.ledger.keys())
+	})
+
+	t.Run("記録できなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.ledger.failPut = func(string) error { return apiErr{code: "AccessDenied", status: 403} }
+		lg := ledger{api: w.ledger, bucket: testBucket}
+		require.ErrorIs(t, recordReadFailure(context.Background(), w.deps(), lg, key, base, callResult{RequestID: "rD", Code: "X"}, cause), errRecord)
 	})
 }
 
@@ -1225,6 +1332,20 @@ func Test_openApply(t *testing.T) {
 		w.ledger.objects[0].body = body
 		_, err = openApply(context.Background(), w.applyFlags(digestOf(body), version), w.dir, w.deps())
 		require.ErrorIs(t, err, errMismatch)
+	})
+
+	t.Run("manifest のリージョンの集合が空なら、digest が合っても errManifest", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		_, version := w.plan(t)
+		m := w.manifest(t)
+		m.Regions = nil
+		body, err := encodeManifest(m)
+		require.NoError(t, err)
+		w.ledger.objects[0].body = body
+		_, err = openApply(context.Background(), w.applyFlags(digestOf(body), version), w.dir, w.deps())
+		require.ErrorIs(t, err, errManifest)
 	})
 }
 

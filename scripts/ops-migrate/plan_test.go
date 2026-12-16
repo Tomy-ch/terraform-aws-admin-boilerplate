@@ -211,7 +211,7 @@ func (e errKMS) DeleteAlias(context.Context, *kms.DeleteAliasInput, ...func(*kms
 func Test_runPlan(t *testing.T) {
 	t.Parallel()
 
-	t.Run("manifest を AssumedRoleId の下に If-None-Match で置き、key と digest と版 ID と公開の要約だけを出す", func(t *testing.T) {
+	t.Run("manifest を AssumedRoleId の下に If-None-Match で置き、key・digest・版 ID・実行 ID・approve の行の digest と公開の要約だけを出す", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
@@ -219,9 +219,14 @@ func Test_runPlan(t *testing.T) {
 		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &out, w.deps()))
 
 		body := w.ledger.body(t, testManifestKey)
-		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n"+
-			"manifest_key="+testManifestKey+"\nmanifest_digest="+digestOf(body)+"\nmanifest_version_id=v1\n", out.String())
 		m := w.manifest(t)
+		approveDigest, err := lineDigest(m.Lines[1])
+		require.NoError(t, err)
+		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n"+
+			"manifest_key="+testManifestKey+"\nmanifest_digest="+digestOf(body)+"\nmanifest_version_id=v1\n"+
+			"execution_id="+testExecution+"\napprove_line_digests="+approveDigest+"\n", out.String())
+		_, approve := w.titles(t)
+		assert.True(t, strings.HasSuffix(approve, " "+approveDigest), "approve の run の題の行の digest と同じ")
 		assert.Equal(t, testAccount, m.Account)
 		assert.Equal(t, "aws", m.Partition)
 		assert.Equal(t, applyRole, m.ExpectedRole)
@@ -241,6 +246,37 @@ func Test_runPlan(t *testing.T) {
 		assert.Empty(t, w.sns.sends)
 	})
 
+	t.Run("approve の行が無ければ、approve の行の digest を空の値で出す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["kms","delete-alias","--alias-name","alias/a"]]}`)
+		var out bytes.Buffer
+		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &out, w.deps()))
+		assert.True(t, strings.HasSuffix(out.String(), "\nexecution_id="+testExecution+"\napprove_line_digests=\n"), out.String())
+	})
+
+	t.Run("approve の行が複数なら、行の順に空白で区切って出す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		other := strings.TrimSuffix(testTopic, ":t") + ":u"
+		w.sns.topics[other] = true
+		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[
+["sns","delete-topic","--topic-arn","`+testTopic+`"],
+["kms","delete-alias","--alias-name","alias/a"],
+["sns","delete-topic","--topic-arn","`+other+`"]
+]}`)
+		var out bytes.Buffer
+		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &out, w.deps()))
+		m := w.manifest(t)
+		d1, err := lineDigest(m.Lines[0])
+		require.NoError(t, err)
+		d3, err := lineDigest(m.Lines[2])
+		require.NoError(t, err)
+		assert.True(t, strings.HasSuffix(out.String(), "\napprove_line_digests="+d1+" "+d3+"\n"), out.String())
+	})
+
 	t.Run("同じ実行 ID の manifest が既に在れば errRecordExists で、上書きしない", func(t *testing.T) {
 		t.Parallel()
 
@@ -257,13 +293,15 @@ func Test_runPlan(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		w.write(t, "migration.json", `{"version":1,"basis":{},"lines":[["sns","delete-topic","--topic-arn","t"]]}`)
+		w.write(t, "ops/migration.json", `{"version":1,"basis":{},"lines":[["sns","delete-topic","--topic-arn","t"]]}`)
 		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), errMigration)
 		assert.Empty(t, w.sts.calls)
 	})
 
 	for name, mutate := range map[string]func(*planFlags){
 		"-migration が無い":        func(f *planFlags) { f.Migration = "" },
+		"-migration が ops/ の外":  func(f *planFlags) { f.Migration = "migration.json" },
+		"-migration が制御ファイル":    func(f *planFlags) { f.Control, f.Migration = "ops/control.json", "ops/control.json" },
 		"-apply-role-arn の形が違う": func(f *planFlags) { f.ApplyRoleARN = "r" },
 		"-repository の形が違う":     func(f *planFlags) { f.Repository = "o" },
 		"-commit が40桁の16進でない":   func(f *planFlags) { f.Commit = "HEAD" },
@@ -323,7 +361,7 @@ func Test_runPlan(t *testing.T) {
 
 		w := newWorld(t)
 		f := w.planFlags()
-		f.Migration = "none.json"
+		f.Migration = "ops/none.json"
 		require.ErrorIs(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.deps()), errRead)
 	})
 
@@ -376,7 +414,7 @@ func Test_runPlan(t *testing.T) {
 		}
 		var out, errOut bytes.Buffer
 		code := run(context.Background(), []string{"plan", "-env", "sandbox", "-execution-id", "e-1", "-control", "control.json",
-			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-regions", testRegion, "-allowed-regions-file", "regions.tf", "-migration", "migration.json",
+			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-regions", testRegion, "-allowed-regions-file", "regions.tf", "-migration", "ops/migration.json",
 			"-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit}, &out, &errOut, w.dir, d)
 		assert.Equal(t, 2, code)
 		assert.NotContains(t, out.String()+errOut.String(), "SECRET-IDENT")
@@ -615,4 +653,33 @@ func Test_planLine(t *testing.T) {
 		_, err = planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/x"}, 1, "sandbox", fixedClock)
 		require.ErrorIs(t, err, errPrecondition)
 	})
+}
+
+func Test_validMigrationPath(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		path string
+		want bool
+	}{
+		"ops/ の下のファイル":            {"ops/m.json", true},
+		"ops/ の下の入れ子のファイル":        {"ops/2026/m.json", true},
+		"ops/ の外":                 {"m.json", false},
+		"ops を接頭辞に持つ別の directory": {"opsx/m.json", false},
+		"絶対 path":                 {"/ops/m.json", false},
+		"親を辿る":                    {"ops/../m.json", false},
+		"親を辿って戻る":                 {"ops/../ops/m.json", false},
+		"ops/ そのもの":               {"ops/", false},
+		"ops そのもの":                {"ops", false},
+		"正規化されていない":               {"ops//m.json", false},
+		"./ で始まる":                 {"./ops/m.json", false},
+		"制御ファイル":                  {"ops/control.json", false},
+		"空":                       {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, validMigrationPath(c.path, "ops/control.json"))
+		})
+	}
 }

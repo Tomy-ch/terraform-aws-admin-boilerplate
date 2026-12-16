@@ -427,14 +427,14 @@ func newWorld(t *testing.T) *world {
 			"/repos/o/r/actions/runs/" + applyRun + "/approvals":   `[{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"owner"}}]`,
 			"/repos/o/r/actions/runs/" + approveRun + "/approvals": `[{"state":"approved","environments":[{"name":"sandbox-ops-approve"}],"user":{"login":"owner"}}]`,
 		},
-		claims: map[string]any{"run_id": applyRun, "repository": testRepo, "environment": "sandbox-ops-apply"},
+		claims: map[string]any{"run_id": applyRun, "run_attempt": "1", "repository": testRepo, "environment": "sandbox-ops-apply"},
 		env: map[string]string{
 			"ACTIONS_ID_TOKEN_REQUEST_URL": oidcURL, "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "bearer-x",
 			"GITHUB_TOKEN": "gh-x",
 		},
 	}
 	w.write(t, "control.json", testControl)
-	w.write(t, "migration.json", testMigration)
+	w.write(t, "ops/migration.json", testMigration)
 	w.write(t, "regions.tf", testRegionSet)
 
 	return w
@@ -449,6 +449,7 @@ func (w *world) token() string {
 
 func (w *world) write(t *testing.T, name, body string) {
 	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(w.dir, name)), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(w.dir, name), []byte(body), 0o600))
 }
 
@@ -505,7 +506,7 @@ func (w *world) planFlags() planFlags {
 		regions = testRegion
 	}
 
-	return planFlags{commonFlags: w.common(planRole), Regions: regions, AllowedRegionsFile: "regions.tf", Migration: "migration.json", ApplyRoleARN: applyRole, Repository: testRepo, Commit: testCommit}
+	return planFlags{commonFlags: w.common(planRole), Regions: regions, AllowedRegionsFile: "regions.tf", Migration: "ops/migration.json", ApplyRoleARN: applyRole, Repository: testRepo, Commit: testCommit}
 }
 
 func (w *world) plan(t *testing.T) (digest, version string) {

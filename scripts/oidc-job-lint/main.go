@@ -119,6 +119,14 @@
 //     決定26。削除の flag は、driver の nuke -mode remove が、同じ設定の dry-run の一致の後にだけ組む）。主の守りは掃除の
 //     driver（scripts/sandbox-cleanup）の実行時の拒否 —— AWS_NUKE_ の環境変数が在れば起動せず、削除の前提が無ければ起動
 //     しない —— で、この字面の禁止は workflow の書き換えを早く止める従の守りである
+//   - ops-migrate の job（`make ci-ops<mode>-<env>` を持つ job。ADR-0606 決定12）は、ci-aws-credentials と
+//     ci-assume-denied を使わず（role は ops-migrate が実行 ID を session 名にして引き受ける）、入口をちょうど1回走らせ、
+//     environment を字面の `<env>-<入口の role>` とし、workflow の起動は workflow_dispatch だけで、permissions は
+//     contents: read と id-token: write（apply の job だけ actions: read も）に限り、検出の job を待ち、run: は入口だけで、
+//     その env: は入口が読む名前（opsEnvKeys）に限り、terraform を走らせない（ops.go）。approve の行の再確認の
+//     environment（`<env>-ops-approve`）の job は id-token と CI の入口を持たない。ops の job を持つ workflow は1つの env の
+//     ops の入口と再確認だけを持つ
+//   - 資格情報を取らない job の environment も、字面で宣言に在る
 //
 // job の直下の uses: で reusable workflow を呼び、permissions に id-token: write を持つ job は対象の job に数えず、
 // このリポジトリの ./.github/workflows/ の下の、workflow_call だけで起動する workflow を呼び、permissions を
@@ -664,7 +672,17 @@ func check(file, source string, envs environments) (int, []lintreport.Finding) {
 			findings = append(findings, checkCaller(file, job, values, w)...)
 			continue
 		}
+		if name, _ := environment(job); name != "" {
+			if _, ok := opsApproveEnv(name); ok {
+				if assumesRole(job) {
+					attributed++
+				}
+				findings = append(findings, checkOpsApprove(file, job, envs, w)...)
+				continue
+			}
+		}
 		if !assumesRole(job) {
+			findings = append(findings, checkDeclaredEnvironment(file, job, envs)...)
 			// id-token の行を持つが読めない job は、下の countTokenLines の違反が原因を言う。
 			if n > 0 && !hasTokenLine(job) {
 				first := job.Lines[slices.IndexFunc(job.Lines, func(l workflow.Line) bool { return entryLine(l.Text) })].Number
@@ -675,8 +693,13 @@ func check(file, source string, envs environments) (int, []lintreport.Finding) {
 		}
 		attributed++
 		targets++
+		if kind := opsKindOf(job); kind != "" {
+			findings = append(findings, checkOpsJob(file, job, values, kind, w)...)
+			continue
+		}
 		findings = append(findings, checkJob(file, job, values, envs, w)...)
 	}
+	findings = append(findings, checkOpsWorkflow(file, split.Jobs)...)
 	if n := countTokenLines(source); n > attributed {
 		findings = append(findings, lintreport.Finding{File: file, Line: 1,
 			Message: fmt.Sprintf("id-token: write か write-all を持つ行 %d 件のうち %d 件を、job の permissions として読めません", n, n-attributed)})
@@ -1952,7 +1975,7 @@ var kindOf = func() map[string]cientry.Kind {
 // namedKinds は、規則が名指す種別を lookup で引きます。登録簿に無い種別があればエラーにする。
 func namedKinds(lookup func(string) (cientry.Kind, bool)) (map[string]cientry.Kind, error) {
 	m := map[string]cientry.Kind{}
-	for _, name := range []string{cientry.Plan, cientry.Apply, cientry.Unlock, cientry.Hold, cientry.Drift, cientry.Test, cientry.Cleanup} {
+	for _, name := range []string{cientry.Plan, cientry.Apply, cientry.Unlock, cientry.Hold, cientry.Drift, cientry.Test, cientry.Cleanup, cientry.OpsPlan, cientry.OpsApply, cientry.OpsVerify} {
 		k, ok := lookup(name)
 		if !ok {
 			return nil, xerrors.Wrapf(errKindMissing, "%s", name)

@@ -41,6 +41,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -313,7 +314,7 @@ func loadDesired(root string) (desired, error) {
 		want.Rulesets = append(want.Rulesets, desiredRuleset{Name: r.spec.name, Body: body})
 	}
 	for _, e := range decl.environments {
-		want.Envs = append(want.Envs, desiredEnv{Name: e.Name, Patterns: environmentPatterns(decl.branches, e)})
+		want.Envs = append(want.Envs, desiredEnv{Name: e.Name, Patterns: environmentPatterns(decl.branches, e), Reviewers: e.Reviewers != nil})
 	}
 	return want, nil
 }
@@ -510,6 +511,13 @@ func observe(ctx context.Context, root string, c githubClient, repo string) (des
 	want, err := loadDesired(root)
 	if err != nil {
 		return desired{}, live{}, diff{}, err
+	}
+	if slices.ContainsFunc(want.Envs, func(e desiredEnv) bool { return e.Reviewers }) {
+		owner, err := fetchOwner(ctx, c, repo)
+		if err != nil {
+			return desired{}, live{}, diff{}, err
+		}
+		want.OwnerID = owner
 	}
 	names := make([]string, 0, len(want.Rulesets))
 	for _, r := range want.Rulesets {

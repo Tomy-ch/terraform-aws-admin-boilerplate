@@ -371,6 +371,51 @@ func Test_fetchVulnerabilityReporting(t *testing.T) {
 	})
 }
 
+func Test_fetchOwner(t *testing.T) {
+	t.Parallel()
+
+	t.Run("所有者が User なら ID を返す", func(t *testing.T) {
+		t.Parallel()
+		f, c := newFakeGitHub(t, map[string]fakeResponse{"GET /repos/o/r": ok(`{"owner": {"id": 42, "login": "o", "type": "User"}}`)})
+		got, err := fetchOwner(context.Background(), c, repo)
+		require.NoError(t, err)
+		assert.Equal(t, int64(42), got)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("所有者が Organization なら失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, c := newFakeGitHub(t, map[string]fakeResponse{"GET /repos/o/r": ok(`{"owner": {"id": 42, "type": "Organization"}}`)})
+		_, err := fetchOwner(context.Background(), c, repo)
+		require.ErrorIs(t, err, errOwnerNotUser)
+	})
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"owner が無ければ失敗する", `{}`},
+		{"owner の id が無ければ失敗する", `{"owner": {"type": "User"}}`},
+		{"owner の id が0なら失敗する", `{"owner": {"id": 0, "type": "User"}}`},
+		{"owner の type が無ければ失敗する", `{"owner": {"id": 42}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, c := newFakeGitHub(t, map[string]fakeResponse{"GET /repos/o/r": ok(tc.body)})
+			_, err := fetchOwner(context.Background(), c, repo)
+			require.ErrorIs(t, err, errUnexpectedResponse)
+		})
+	}
+
+	t.Run("リポジトリを読めなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, c := newFakeGitHub(t, map[string]fakeResponse{})
+		_, err := fetchOwner(context.Background(), c, repo)
+		require.ErrorIs(t, err, errHTTP)
+	})
+}
+
 func Test_fetchRulesets(t *testing.T) {
 	t.Parallel()
 
@@ -544,10 +589,26 @@ func Test_fetchEnvironments(t *testing.T) {
 		got, err := fetchEnvironments(context.Background(), c, repo)
 		require.NoError(t, err)
 		assert.Equal(t, liveEnv{
-			CanAdminsBypass: boolPtr(false), Reviewers: 2, WaitTimer: 3,
+			CanAdminsBypass: boolPtr(false), Reviewers: []liveReviewer{{}, {}}, WaitTimer: 3,
 			Policy: &customOnly, Patterns: map[string]int64{"main": 5},
 		}, got["a-plan"])
 		assert.Equal(t, liveEnv{Policy: &branchPolicy{ProtectedBranches: true}}, got["copilot"])
+	})
+
+	t.Run("承認者の型と ID と prevent_self_review を読む", func(t *testing.T) {
+		t.Parallel()
+		_, c := newFakeGitHub(t, map[string]fakeResponse{
+			envListPath(1): ok(`{"total_count": 1, "environments": [{"name": "a-ops-apply", "can_admins_bypass": false,
+				"protection_rules": [{"type": "required_reviewers", "prevent_self_review": false,
+					"reviewers": [{"type": "User", "reviewer": {"id": 42, "login": "o"}}, {"type": "Team", "reviewer": {"id": 7}}, {"type": "User"}]}]}]}`),
+		})
+		got, err := fetchEnvironments(context.Background(), c, repo)
+		require.NoError(t, err)
+		assert.Equal(t, liveEnv{
+			CanAdminsBypass:   boolPtr(false),
+			Reviewers:         []liveReviewer{{Type: reviewerTypeUser, ID: 42}, {Type: "Team", ID: 7}, {Type: reviewerTypeUser}},
+			PreventSelfReview: boolPtr(false),
+		}, got["a-ops-apply"])
 	})
 
 	t.Run("environment が0件なら空を返す", func(t *testing.T) {

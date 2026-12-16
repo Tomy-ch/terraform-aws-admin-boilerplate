@@ -79,6 +79,11 @@ func runGH(gh ghFunc, stdin []byte, args ...string) ([]byte, error) {
 
 // secretUpdated は、environment の secret AWS_ACCOUNT_ID の更新日時。無ければ nil。
 func secretUpdated(gh ghFunc, repo, env string) (*time.Time, error) {
+	return namedSecretUpdated(gh, repo, env, accountIDName)
+}
+
+// namedSecretUpdated は、environment の secret name の更新日時。無ければ nil。
+func namedSecretUpdated(gh ghFunc, repo, env, name string) (*time.Time, error) {
 	out, err := runGH(gh, nil, "secret", "list", "--repo", repo, "--env", env, "--json", "name,updatedAt")
 	if err != nil {
 		return nil, err
@@ -102,9 +107,9 @@ func secretUpdated(gh ghFunc, repo, env string) (*time.Time, error) {
 			return nil, xerrors.Wrap(errGHResponse, "gh secret list: name の無い secret があります")
 		}
 
-		if s.Name == accountIDName {
+		if s.Name == name {
 			if s.UpdatedAt.IsZero() {
-				return nil, xerrors.Wrap(errGHResponse, "gh secret list: "+accountIDName+" の updatedAt がありません")
+				return nil, xerrors.Wrap(errGHResponse, "gh secret list: "+name+" の updatedAt がありません")
 			}
 
 			t := s.UpdatedAt
@@ -260,14 +265,8 @@ func accountIDs(o options, c *client, envs []string, member bool) (map[string]st
 // accountIDs）を置く。値は gh の標準入力で渡し、出力にも引数にも出さない。値は読み返せないので、在る secret は
 // -replace のときだけ置き直し、置いたことは更新日時が新しくなることで確かめる。宛先のリポジトリは -repo で固定する。
 func setEnvSecrets(o options, c *client, t *terminal, gh ghFunc, member bool) error {
-	if !repoName.MatchString(o.repo) {
-		return xerrors.Wrap(errUsage, "-repo は <owner>/<リポジトリ> の形で渡します")
-	}
-
-	for _, k := range ghRepoEnv {
-		if o.getenv(k) != "" {
-			return xerrors.Wrap(errPrecondition, k+" が環境に在ります。gh の宛先が変わるので書き込みません")
-		}
+	if err := checkGHTarget(o); err != nil {
+		return err
 	}
 
 	envs, err := targetEnvironments(o)
@@ -347,6 +346,21 @@ func setEnvSecrets(o options, c *client, t *terminal, gh ghFunc, member bool) er
 		}
 
 		fmt.Fprintf(t.out, "✅ %s に %s を置きました\n", e, accountIDName)
+	}
+
+	return nil
+}
+
+// checkGHTarget は、gh の書き込みの宛先が -repo のリポジトリに固定されることを確かめる。
+func checkGHTarget(o options) error {
+	if !repoName.MatchString(o.repo) {
+		return xerrors.Wrap(errUsage, "-repo は <owner>/<リポジトリ> の形で渡します")
+	}
+
+	for _, k := range ghRepoEnv {
+		if o.getenv(k) != "" {
+			return xerrors.Wrap(errPrecondition, k+" が環境に在ります。gh の宛先が変わるので書き込みません")
+		}
 	}
 
 	return nil
