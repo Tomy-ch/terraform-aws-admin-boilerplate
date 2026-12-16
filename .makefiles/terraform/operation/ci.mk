@@ -586,8 +586,13 @@ ci-drift-prd-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,plan)
 ci-drift-prd-workload:
 	@$(call CI_DRIFT,prd,workload)
 
-# sandbox は Pull Request の plan と drift と lock を残す入口を持たない（ADR-0601 決定4、ADR-0604 決定8）。apply は
-# デプロイブランチへの昇格の Pull Request の上で走る。
+.PHONY: ci-plan-sandbox-identity ## [CI] sandbox アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
+ci-plan-sandbox-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SANDBOX_IDENTITY)
+ci-plan-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,plan)
+ci-plan-sandbox-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-sandbox-identity:
+	@$(call CI_PLAN,sandbox,identity)
+
 .PHONY: ci-apply-sandbox-identity ## [CI] sandbox アカウントの identity root を plan し直し、Policy を通った plan を apply する
 ci-apply-sandbox-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SANDBOX_IDENTITY)
 ci-apply-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,apply-identity)
@@ -600,6 +605,22 @@ ci-unlock-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,unlock
 ci-unlock-sandbox-identity:
 	@$(call CI_UNLOCK,sandbox,identity)
 
+.PHONY: ci-hold-sandbox-identity ## [CI] sandbox アカウントの identity root の state に lock を取り、外さずに残す（lock の解除の試行）
+ci-hold-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,apply-identity)
+ci-hold-sandbox-identity:
+	@$(call CI_HOLD,sandbox,identity)
+
+.PHONY: ci-drift-sandbox-identity ## [CI] sandbox アカウントの identity root をデプロイブランチの木で plan し、drift を判定する
+ci-drift-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,plan)
+ci-drift-sandbox-identity:
+	@$(call CI_DRIFT,sandbox,identity)
+
+.PHONY: ci-plan-sandbox-workload ## [CI] sandbox アカウントの workload root を plan し、全文を plan の出力の Bucket に置く
+ci-plan-sandbox-workload: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SANDBOX_WORKLOAD)
+ci-plan-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,plan)
+ci-plan-sandbox-workload:
+	@$(call CI_PLAN,sandbox,workload)
+
 .PHONY: ci-apply-sandbox-workload ## [CI] sandbox アカウントの workload root を plan し直し、Policy を通った plan を apply する
 ci-apply-sandbox-workload: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SANDBOX_WORKLOAD)
 ci-apply-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,apply)
@@ -610,6 +631,16 @@ ci-apply-sandbox-workload:
 ci-unlock-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,unlock)
 ci-unlock-sandbox-workload:
 	@$(call CI_UNLOCK,sandbox,workload)
+
+.PHONY: ci-hold-sandbox-workload ## [CI] sandbox アカウントの workload root の state に lock を取り、外さずに残す（lock の解除の試行）
+ci-hold-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,apply)
+ci-hold-sandbox-workload:
+	@$(call CI_HOLD,sandbox,workload)
+
+.PHONY: ci-drift-sandbox-workload ## [CI] sandbox アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
+ci-drift-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,plan)
+ci-drift-sandbox-workload:
+	@$(call CI_DRIFT,sandbox,workload)
 
 # 検証の入口は検証の器の env にだけ置く（ADR-0602 決定13・14）。
 .PHONY: ci-test-sandbox-state-backend ## [CI] sandbox アカウントで state-backend の実環境テストの複製を作り、照らし、消す

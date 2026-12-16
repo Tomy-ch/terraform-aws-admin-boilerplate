@@ -9,7 +9,7 @@ dev・stg・prd・sandbox の workload root が `image-registry` を呼び、CI 
 | 発火側のリポジトリの管理者 | 4つの environment を置き、保護すること |
 | このリポジトリの管理者 | env の root が image-registry を呼ぶ Pull Request の merge と、apply の後に発火側へ値を渡すこと |
 
-environment を置くのは、image-registry を呼ぶ変更を含む最初の昇格の Pull Request を作る前である。sandbox はデプロイブランチを持たず、昇格の Pull Request の作成と更新で、merge の前に sandbox の workload root が apply される（`terraform-apply-sandbox.yaml`）。push の role が先にできると、発火側の workflow が名指した名前の environment が、保護なしで作られうる。
+environment を置くのは、image-registry を呼ぶ変更を含む最初の昇格の Pull Request を merge する前である。push の role が先にできると、発火側の workflow が名指した名前の environment が、保護なしで作られうる。
 
 ## 2. 設定完了後の状態
 

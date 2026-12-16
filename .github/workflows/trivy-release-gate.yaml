@@ -17,6 +17,7 @@ on:
       - 'production'
       - 'staging'
       - 'develop'
+      - 'sandbox'
   workflow_dispatch:
   workflow_call:
 
