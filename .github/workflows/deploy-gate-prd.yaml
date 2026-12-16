@@ -23,8 +23,10 @@ jobs:
   deploy-source-check-prd:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # actions の読み取りは、昇格の受付（promotion-order）が先行のデプロイブランチの apply の run と job を読むため。
     permissions:
       contents: read
+      actions: read
 
     steps:
       - name: Harden the runner
@@ -171,6 +173,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: make deploy-source-check RUNNER_MODE=host
+
+      # 先行（develop か staging）がこの head を先に apply できたときだけ受け付ける（ADR-0603 決定43）。
+      - name: Check the promotion order
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: make promotion-order-gate RUNNER_MODE=host
 
   detect-infra-code:
     runs-on: ubuntu-24.04

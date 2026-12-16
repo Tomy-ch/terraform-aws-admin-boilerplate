@@ -308,8 +308,14 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   成功（または所有者の回復の承認）し、`admin` 宛の open な Pull Request がそれ1つだけのときだけ通す。評価した組は job の
   outputs と artifact（`promotion-lock-<attempt>`）に残し、plan の job はこの job の成功の後に始める。`admin` への merge
   は、merge の直前に `make promotion-lock-merge-check PR=<番号> HEAD=<SHA>` を打ち、0 のときだけ行う
+- **`production` への昇格は、先行の apply の成功の後に受け付ける（ADR-0603 決定43〜45）。** `deploy-source-check-prd`
+  は、出所の検査の後に `make promotion-order-gate` で受付を判定する。`branches.json` の `after` が名指す先行（`develop`・
+  `staging`）のどれかの先頭が、この head を第2親に持つ同じ木の merge commit で、その先頭への push の apply の最新の
+  attempt で identity と workload の apply が成功しているときだけ通す。required の context は増やさない。merge は、
+  merge の直前に `make promotion-order-check PR=<番号> HEAD=<SHA>` を打ち、最後の行が `promotion-order: verdict accept`
+  のときだけ行う
 - **昇格は、線の検証が成功した commit だけを運ぶ。** `deploy-admin` の ruleset は `deploy-source-check-admin`・plan・
-  `line-gate` を required とし（検証の器の env の root が在れば `sandbox-apply` も。「sandbox の apply の job」）、
+  `line-gate` を required とし、
   `gate` を required としない。昇格の Pull Request はコードの検査を走らせ直さず、
   head の commit の `line-gate`（「線の検証」）を待つ（ADR-0601 決定10）
 - **止めるときは、`admin` 宛の Pull Request を merge しない。** 後続の apply は `admin` への merge でだけ起きる
@@ -406,7 +412,7 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
 
 検証の器の env（`branches.json` の `validation.env`。sandbox。ADR-0601 決定4 の例外）は、デプロイブランチを持たない。
 env を持つデプロイブランチへ線（`release/`・`hotfix/`）から入る Pull Request の時点で、その head の commit の木を
-sandbox へ apply し、その成功を merge の条件にする（ADR-0601 決定3・4・6、ADR-0602 決定14、ADR-0603 決定33）。
+sandbox へ apply する。その成功は merge の条件に数えない（ADR-0601 決定3・4・6、ADR-0602 決定14、ADR-0603 決定35）。
 
 identity root（`env/sandbox/identity/`）と workload root（`env/sandbox/`）の apply と lock の解除を、
 `terraform-apply-sandbox.yaml`・`terraform-unlock-sandbox.yaml` が持つ。下の形の検査の規則は、実物とテストの
@@ -456,10 +462,12 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
     のときだけ走る。記録を読み切れなければ照合の job を失敗にし、apply も判定も通らない。照合器は Pull Request の
     base の木のものが走るので、この動作は base のデプロイブランチにこの照合器が入った後の昇格から効く。base の木に
     入口（`ci-sandbox-reuse:`・`ci-sandbox-judge:`）が無ければ、照合の job か判定の job が失敗し、昇格は止まる
-- **required の context は判定の job `sandbox-apply` が報告する。** `if: ${{ always() }}`、`needs` は照合の job と
+- **sandbox への apply の結果は判定の job `sandbox-apply` が報告する。** どの ruleset もこの context を required と
+  しない（ほかの宛先の受付の条件に数えない。ADR-0603 決定35）。落ちても昇格は止まらず、本番の前に実環境へ当てる確かめは
+  `production` の受付（決定43）が持つ。判定の job は `if: ${{ always() }}`、`needs` は照合の job と
   同じ workflow の apply の job のすべてで、`make ci-sandbox-judge`（`scripts/ci-gate` の `sandbox`）が判定する。
   合格は、照合が apply を指示して2つの apply が成功した形と、照合が成功元の run・attempt・Pull Request・完全な SHA を
-  出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0603 決定33）。判定に木の検査を
+  出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0601 決定4）。判定に木の検査を
   待たせると、省く run でもその検査の失敗で判定が落ち、失敗した job だけの再実行が前の attempt の照合の指示を引き継ぐ。apply の job を直接 required に
   すると、`if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。照合の job と判定の job は Pull Request の
   base の commit を checkout して照合器と判定器を走らせるので、Pull Request の側で照合器や判定器を書き換えても効かない
@@ -492,9 +500,9 @@ drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-e
   名前の記録（GitHub が event から入れる値）と、run の head の branch・commit の一致で結ぶ。Pull Request の側の workflow の
   定義を書き換えた run は、記録も前提の job も偽れる（ADR-0603 決定34 と同じ層の限界）
 - **同じ head の複数の Pull Request。** 1つの線から複数のデプロイブランチへ昇格すると、同じ head の commit で
-  複数の run が起動する。required の判定は commit ごとに workflow の最新の check suite を見るので、1つの run の
-  `sandbox-apply` の結果が、同じ commit のほかの Pull Request の required を満たす。共有してよいのはその commit の木の
-  sandbox への実 apply の実績だけで、出所の検査は各宛先の required が持つ（ADR-0603 決定33）。照合は、別の Pull
+  複数の run が起動する。check は commit ごとに workflow の最新の check suite を見るので、1つの run の
+  `sandbox-apply` の結果が、同じ commit のほかの Pull Request に表示される。共有してよいのはその commit の木の
+  sandbox への実 apply の実績だけで、出所の検査は各宛先の required が持つ（ADR-0603 決定31）。照合は、別の Pull
   Request の run の成功を受け取る前に、その run の出所の検査と拒否と実 apply の順を記録で確かめる
 - **照合の前の準備の時間。** 照合の上限（3分）は照合器の起動から数える。拒否・checkout・Go の準備・ビルドが長引いて
   job の上限（20分）に達すると、照合の job は失敗し、apply も判定も通らない（閉じる向き。走り直す）

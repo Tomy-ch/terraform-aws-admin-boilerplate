@@ -53,7 +53,7 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 4. env ごとに、固定名の保護ブランチを1つ、その env のデプロイブランチとして置く。デプロイブランチへの merge の後、CI/CD がその env へ apply する。リリース線と hotfix の線は変更を集める線であり、デプロイブランチを持つ env へ apply しない。デプロイブランチは、宣言がそのブランチに名指す線のどれかがデフォルトブランチである間に、デフォルトブランチから到達できる commit を運ぶ Pull Request の merge だけで変更を受け取る（ADR-0603 決定31）。どの env にどのデプロイブランチを置くかは、分岐のパターンの単一宣言（ADR-0603 決定1）が持つ。
 
-    検証の器（sandbox）はデプロイブランチを置かない。リリース線か hotfix の線からデプロイブランチへの Pull Request で、CI がその head の commit の木を sandbox へ実際に apply できたことを確かめ、その成功を merge の条件とする（ADR-0603 決定33）。sandbox は、リリースされていない変更をデプロイブランチへ入れる前に実際に apply して確かめる場所である。成功の確認は次に従う。
+    検証の器（sandbox）はデプロイブランチを置かない。リリース線か hotfix の線からデプロイブランチへの Pull Request で、CI がその head の commit の木を sandbox へ実際に apply する。その成功は merge の条件に数えない（ADR-0603 決定35）。リリースされていない変更を本番の前に実環境へ当てる確かめは、prd の受付が develop か staging の apply の成功を求めることで行う（ADR-0603 決定43）。sandbox は、リリースされていない変更をデプロイブランチへ入れる前に実際に apply して確かめる場所である。成功の確認は次に従う。
 
     - sandbox への apply を行う workflow 全体を1つの concurrency の group で直列にする。照合はその排他を取った後に行い、同じ排他の下で省略または実 apply を判定する。検証のための複製の作成と破棄（ADR-0401 決定14）は別の group で行う。
     - 照合と実 apply は、その run の Pull Request について ADR-0603 決定31 の検査が成功したことを要する。fork、Dependabot の起動、Dependabot が作成した Pull Request、および head がその線の先頭でなくなった run は、照合の前に拒む。実 apply を行う各 job でも、資格情報の取得前にこれらを拒む。照合には AWS の資格情報を与えず、base の commit の照合コードを使う。

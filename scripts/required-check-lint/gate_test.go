@@ -160,6 +160,17 @@ func Test_gateFindings(t *testing.T) {
 		assert.Empty(t, gateFindings(in, valid()))
 	})
 
+	t.Run("先行を名指す宛先で受付の step が無ければ違反にする", func(t *testing.T) {
+		t.Parallel()
+		ordered := in
+		ordered.branches = adminOnly
+		ordered.branches.Deploy = append(slices.Clone(adminOnly.Deploy), orderBranches.Deploy...)
+		srcs := append(valid(), Source{File: "wf/" + orderFile, Source: orderWorkflow})
+		assert.Empty(t, gateFindings(ordered, srcs))
+		srcs[len(srcs)-1].Source = strings.Replace(orderWorkflow, "make promotion-order-gate", "make other", 1)
+		assert.Contains(t, messages(gateFindings(ordered, srcs)), "`make promotion-order-gate RUNNER_MODE=host` の step がちょうど1つ要ります（実際: 0）")
+	})
+
 	t.Run("解釈できない workflow は違反1件にし、gate の workflow が無いとは報告しない", func(t *testing.T) {
 		t.Parallel()
 		srcs := valid()
@@ -1766,9 +1777,25 @@ func Test_sandboxJudgeFindings(t *testing.T) {
 		assert.Contains(t, messages(sandboxJudgeFindings([]wfDoc{sandboxDoc(t, "", "")}, gomodules.Download{})), "判定の step より前の step に run: を置けません")
 	})
 
-	t.Run("判定の job の無い workflow は対象にしない", func(t *testing.T) {
+	// ruleset がこの context を required としないので、判定の job の欠けを見るのはこの検査だけである。
+	t.Run("照合の job を持つ workflow に判定の job が無ければ落ちる", func(t *testing.T) {
 		t.Parallel()
 		d := sandboxDoc(t, "  sandbox-apply:\n", "  other-judge:\n")
+		got := sandboxJudgeFindings([]wfDoc{d}, sandboxfixture.Download(t))
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "判定の job `sandbox-apply` がちょうど1つ要ります（0 件）")
+	})
+
+	t.Run("照合の job を持つ workflow に判定の job が2つあれば落ちる", func(t *testing.T) {
+		t.Parallel()
+		d := sandboxDoc(t, "", "")
+		d.jobs = append(d.jobs, d.jobs[slices.IndexFunc(d.jobs, func(j wfJob) bool { return j.id == requiredchecks.SandboxContext })])
+		assert.Contains(t, messages(sandboxJudgeFindings([]wfDoc{d}, sandboxfixture.Download(t))), "判定の job `sandbox-apply` がちょうど1つ要ります（2 件）")
+	})
+
+	t.Run("照合の job も判定の job も無い workflow は対象にしない", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/other.yaml", "on:\n  pull_request:\njobs:\n  a:\n    steps:\n      - run: make ci-apply-sandbox-identity RUNNER_MODE=host\n")
 		assert.Empty(t, sandboxJudgeFindings([]wfDoc{d}, sandboxfixture.Download(t)))
 	})
 
