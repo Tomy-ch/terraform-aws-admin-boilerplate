@@ -211,17 +211,17 @@ define CI_OPSPLAN
 @./$(SCRIPT_BIN)/ops-migrate plan $(call CI_OPS_COMMON,$(1),ops-plan) -regions "$$CI_OPS_REGIONS" -allowed-regions-file "$(TF_BASE)/modules/default-regions/outputs.tf" -migration "$$CI_OPS_MIGRATION" -apply-role-arn "$(call CI_OPS_ROLE_ARN,$(1),ops-apply)" -repository "$$GITHUB_REPOSITORY" -commit "$$GITHUB_SHA"
 endef
 
-# $(1)=env。承認した digest と版 ID の manifest だけを実行する。CI_OPS_DIGEST・CI_OPS_VERSION_ID は plan の出力、
-# CI_OPS_APPROVE_RUN_ID は approve の行の再確認を受けた run の ID（無ければ空）。
+# $(1)=env。承認した digest と版 ID の manifest だけを実行する。CI_OPS_MANIFEST_KEY・CI_OPS_DIGEST・CI_OPS_VERSION_ID は
+# plan の出力、CI_OPS_APPROVE_RUN_ID は approve の行の再確認を受けた run の ID（無ければ空）。
 define CI_OPSAPPLY
 @$(call BUILD_SCRIPT_HOST,ops-migrate)
-@./$(SCRIPT_BIN)/ops-migrate apply $(call CI_OPS_COMMON,$(1),ops-apply) -digest "$$CI_OPS_DIGEST" -version-id "$$CI_OPS_VERSION_ID" -repository "$$GITHUB_REPOSITORY" -run-id "$$GITHUB_RUN_ID" $${CI_OPS_APPROVE_RUN_ID:+-approve-run-id "$$CI_OPS_APPROVE_RUN_ID"}
+@./$(SCRIPT_BIN)/ops-migrate apply $(call CI_OPS_COMMON,$(1),ops-apply) -manifest-key "$$CI_OPS_MANIFEST_KEY" -digest "$$CI_OPS_DIGEST" -version-id "$$CI_OPS_VERSION_ID" -repository "$$GITHUB_REPOSITORY" -run-id "$$GITHUB_RUN_ID" $${CI_OPS_APPROVE_RUN_ID:+-approve-run-id "$$CI_OPS_APPROVE_RUN_ID"}
 endef
 
-# $(1)=env。CloudTrail の管理 event を記録と照らす。CI_OPS_LEDGER_KEY_ARN は記録の鍵の ARN。
+# $(1)=env。CloudTrail の管理 event を記録と照らす。CI_OPS_MANIFEST_KEY は plan の出力、CI_OPS_LEDGER_KEY_ARN は記録の鍵の ARN。
 define CI_OPSVERIFY
 @$(call BUILD_SCRIPT_HOST,ops-migrate)
-@./$(SCRIPT_BIN)/ops-migrate verify $(call CI_OPS_COMMON,$(1),ops-verify) -ledger-key-arn "$$CI_OPS_LEDGER_KEY_ARN"
+@./$(SCRIPT_BIN)/ops-migrate verify $(call CI_OPS_COMMON,$(1),ops-verify) -manifest-key "$$CI_OPS_MANIFEST_KEY" -ledger-key-arn "$$CI_OPS_LEDGER_KEY_ARN"
 endef
 
 .PHONY: ci-aws-credentials ## [CI] OIDC で CI_ENV の CI_ROLE の role を assume し、profile に資格情報を置く

@@ -93,7 +93,7 @@ run "ops_policies_with_ledger_key" {
 
   assert {
     condition = jsondecode(aws_iam_role_policy.this["ops_plan"].policy).Statement == concat([
-      { Sid = "WriteManifest", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.ledger_bucket}/dev/*/manifest.json" },
+      { Sid = "WriteManifest", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.ledger_bucket}/dev/$${aws:userid}/manifest.json" },
       {
         Sid       = "UseLedgerKey"
         Effect    = "Allow"
@@ -191,7 +191,7 @@ run "ops_policies_without_ledger_key" {
   assert {
     condition = { for k in ["ops_plan", "ops_apply", "ops_verify"] : k => jsondecode(aws_iam_role_policy.this[k].policy).Statement } == {
       ops_plan = concat([
-        { Sid = "WriteManifest", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.ledger_bucket}/dev/*/manifest.json" },
+        { Sid = "WriteManifest", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.ledger_bucket}/dev/$${aws:userid}/manifest.json" },
         ], var.target_reads, [{
           Sid       = "DenyOpsOutsideRegions", Effect = "Deny", Action = ["kms:DescribeKey", "s3:PutObject", "sns:GetTopicAttributes"], Resource = "*"
           Condition = { StringNotEquals = { "aws:RequestedRegion" = var.aws_default_regions } }

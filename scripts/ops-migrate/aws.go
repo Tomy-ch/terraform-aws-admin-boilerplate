@@ -83,19 +83,19 @@ type oidcClaims struct {
 	Environment string `json:"environment"`
 }
 
-// session は、引き受けた role の session です。Name は RoleSessionName で、実行 ID を入れる。Claims は、STS が受け付けた
-// OIDC token の claim です。
+// STS の `AssumedRoleId` は `<role の ID>:<実行 ID>` で、IAM の `${aws:userid}` と一致する。
 type session struct {
-	Claims      oidcClaims
-	ARN         string
-	RoleARN     string
-	Account     string
-	Partition   string
-	Name        string
-	AccessKeyID string
-	Started     time.Time
-	Expires     time.Time
-	creds       aws.Credentials
+	Claims        oidcClaims
+	ARN           string
+	RoleARN       string
+	Account       string
+	Partition     string
+	Name          string
+	AssumedRoleID string
+	AccessKeyID   string
+	Started       time.Time
+	Expires       time.Time
+	creds         aws.Credentials
 }
 
 // awsConfig は、機構が組んだ値だけの SDK の設定を返します（ADR-0606 決定7・8）。config.LoadDefaultConfig を使わないので、
@@ -196,10 +196,14 @@ func assumeRole(ctx context.Context, d deps, region, roleARN, executionID string
 	if got == nil || got[1] != role[1] || got[2] != role[2] || got[3] != role[3] || got[4] != executionID {
 		return session{}, xerrors.Wrap(errAssume, "引き受けた session が、名指した role と実行 ID のものではありません")
 	}
+	assumedID := aws.ToString(out.AssumedRoleUser.AssumedRoleId)
+	if id := assumedRoleIDPattern.FindStringSubmatch(assumedID); id == nil || id[2] != executionID {
+		return session{}, xerrors.Wrap(errAssume, "引き受けた session の AssumedRoleId が、role の ID と実行 ID の組ではありません")
+	}
 	c := out.Credentials
 
 	return session{
-		Claims: claims, ARN: got[0], RoleARN: roleARN, Account: got[2], Partition: got[1], Name: got[4],
+		Claims: claims, ARN: got[0], RoleARN: roleARN, Account: got[2], Partition: got[1], Name: got[4], AssumedRoleID: assumedID,
 		AccessKeyID: aws.ToString(c.AccessKeyId), Started: started, Expires: *c.Expiration,
 		creds: aws.Credentials{
 			AccessKeyID: aws.ToString(c.AccessKeyId), SecretAccessKey: aws.ToString(c.SecretAccessKey),

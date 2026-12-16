@@ -35,9 +35,11 @@ type manifest struct {
 }
 
 // planSessionRecord は、plan の session の記録です（ADR-0606 決定17）。plan の role は manifest の key にしか書けないので、
-// manifest に置く。照合の窓は Started から CredentialExpiry まで。
+// manifest に置く。照合の窓は Started から CredentialExpiry まで。AssumedRoleID は manifest の key の role の ID と実行 ID の組で、
+// apply と照合は、これから組み直した key を起動の -manifest-key と照らす。
 type planSessionRecord struct {
 	SessionARN       string `json:"session_arn"`
+	AssumedRoleID    string `json:"assumed_role_id"`
 	AccessKeyID      string `json:"access_key_id"`
 	Started          string `json:"started"`
 	CredentialExpiry string `json:"credential_expiry"`

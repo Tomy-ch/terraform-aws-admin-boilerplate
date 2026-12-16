@@ -129,3 +129,21 @@ module "account_baseline" {
   config_history_retention_days = 2557
   security_contact              = jsondecode(data.aws_ssm_parameter.security_contact.value)
 }
+
+locals {
+  # workload root は identity root の state を読めないため、role ARN は deployment-identity/ADR-0201 決定27 の命名規則から組む。
+  ops_envs      = ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"]
+  ops_role_arns = { for e in local.ops_envs : e => { for r in ["plan", "apply", "verify"] : r => "arn:${data.aws_partition.current.partition}:iam::${local.account_ids[e]}:role/tabp-${e}-ci-ops-${r}" } }
+}
+
+module "ops_ledger" {
+  source = "../../usecases/ops-ledger"
+
+  project                   = "tabp"
+  env                       = local.env
+  retention_days            = 365
+  access_log_retention_days = 365
+  writers                   = { for e in local.ops_envs : e => { plan = [local.ops_role_arns[e].plan], apply = [local.ops_role_arns[e].apply] } }
+  # Bucket Policy は `writers` の apply role に、その env の記録の読み取りを付ける。
+  readers = { for e in local.ops_envs : e => [local.ops_role_arns[e].verify] }
+}

@@ -199,8 +199,8 @@ func planLine(ctx context.Context, svc services, rules []compiledRule, argv []st
 	}, nil
 }
 
-// runPlan は、読み取りだけを行い、manifest を証跡の Bucket に `If-None-Match: *` で置き、Put が返した版 ID と digest を
-// 出します（ADR-0606 決定3-5・12・16）。
+// runPlan は、読み取りだけを行い、manifest を証跡の Bucket の、plan の session の AssumedRoleId の下の key に
+// `If-None-Match: *` で置き、その key と、Put が返した版 ID と digest を出します（ADR-0606 決定3-5・12・16）。
 func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d deps) error {
 	switch {
 	case f.Migration == "":
@@ -259,7 +259,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 		MechanismDigest: mechanism, ControlPath: f.Control, ControlDigest: ctl.digest,
 		Created: now.UTC().Format(time.RFC3339), Expires: now.Add(manifestTTL).UTC().Format(time.RFC3339),
 		PlanSession: planSessionRecord{
-			SessionARN: s.ARN, AccessKeyID: s.AccessKeyID,
+			SessionARN: s.ARN, AssumedRoleID: s.AssumedRoleID, AccessKeyID: s.AccessKeyID,
 			Started: s.Started.UTC().Format(time.RFC3339Nano), CredentialExpiry: s.Expires.UTC().Format(time.RFC3339Nano),
 		},
 		Lines: lines,
@@ -268,7 +268,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	if err != nil {
 		return err
 	}
-	key, err := recordKey(recordManifest, f.Env, f.ExecutionID, 0, 0)
+	key, err := manifestKey(f.Env, f.ExecutionID, s.AssumedRoleID)
 	if err != nil {
 		return err
 	}
@@ -279,8 +279,8 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	if err := printSummaries(out, lines); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "manifest_digest=%s\nmanifest_version_id=%s\n", digestOf(body), version); err != nil {
-		return xerrors.Wrap(errOutput, "manifest の digest と版 ID を出せません")
+	if _, err := fmt.Fprintf(out, "manifest_key=%s\nmanifest_digest=%s\nmanifest_version_id=%s\n", key, digestOf(body), version); err != nil {
+		return xerrors.Wrap(errOutput, "manifest の key と digest と版 ID を出せません")
 	}
 
 	return nil
