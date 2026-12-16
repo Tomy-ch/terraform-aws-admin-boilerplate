@@ -203,6 +203,19 @@ func Test_validateEnvironments(t *testing.T) {
 		{"掃除の role が任意のブランチを許す宣言は拒む", []environment{env("sandbox-cleanup", deployFromAny, off)}, "sandbox", errDeclaration},
 		{"掃除の role がデプロイブランチを許す宣言は拒む", []environment{env("sandbox-cleanup", deployFromDeployBranch, off)}, "sandbox", errDeclaration},
 		{"掃除の role が env を持つデプロイブランチを許す宣言は拒む", []environment{env("sandbox-cleanup", deployFromDeployEnvBranches, off)}, "sandbox", errDeclaration},
+		{"ops-migrate の role はデプロイブランチを許して通る", []environment{
+			env("a-ops-plan", deployFromDeployBranch, off),
+			env("a-ops-apply", deployFromDeployBranch, off),
+			env("a-ops-verify", deployFromDeployBranch, off),
+		}, "sandbox", nil},
+		{"検証の器の env の ops-migrate の role は deploy-env-branches で通る", []environment{
+			env("sandbox-ops-plan", deployFromDeployEnvBranches, off),
+			env("sandbox-ops-apply", deployFromDeployEnvBranches, off),
+			env("sandbox-ops-verify", deployFromDeployEnvBranches, off),
+		}, "sandbox", nil},
+		{"ops-migrate の plan が Pull Request を許す宣言は拒む", []environment{env("a-ops-plan", deployFromProtectedPR, off)}, "sandbox", errDeclaration},
+		{"検証の器の env の ops-migrate の apply が Pull Request だけを許す宣言は拒む", []environment{env("sandbox-ops-apply", deployFromPullRequests, off)}, "sandbox", errDeclaration},
+		{"validation が名指さない env の ops-migrate の role は deploy-env-branches を使えない", []environment{env("a-ops-verify", deployFromDeployEnvBranches, off)}, "sandbox", errDeclaration},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -241,6 +254,13 @@ func Test_requiredDeployFrom(t *testing.T) {
 		{"sandbox-integration", deployFromProtected, true},
 		{"admin-integration", deployFromProtected, true},
 		{"sandbox-cleanup", deployFromProtected, true},
+		{"admin-ops-plan", deployFromDeployBranch, true},
+		{"admin-ops-apply", deployFromDeployBranch, true},
+		{"admin-ops-verify", deployFromDeployBranch, true},
+		{"sandbox-ops-plan", deployFromDeployEnvBranches, true},
+		{"sandbox-ops-apply", deployFromDeployEnvBranches, true},
+		{"sandbox-ops-verify", deployFromDeployEnvBranches, true},
+		{"admin-ops-unlock", "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

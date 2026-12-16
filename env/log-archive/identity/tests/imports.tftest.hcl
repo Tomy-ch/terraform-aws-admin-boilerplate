@@ -465,3 +465,17 @@ run "no_service_provisioning" {
     error_message = "log-archive の identity root に、払い出しの構成物があります。"
   }
 }
+
+# log-archive の ops-migrate の role は、記録の鍵の Key Policy が名指すので、identity root は記録の鍵を引かない（deployment-identity/ADR-0201 決定27）。
+run "ops_roles" {
+  command = plan
+
+  assert {
+    condition = module.deployment_identity.ops_role_arns == {
+      plan   = "arn:aws:iam::111111111111:role/tabp-log-archive-ci-ops-plan"
+      apply  = "arn:aws:iam::111111111111:role/tabp-log-archive-ci-ops-apply"
+      verify = "arn:aws:iam::111111111111:role/tabp-log-archive-ci-ops-verify"
+    }
+    error_message = "ops-migrate の role の ARN が、tabp-log-archive-ci-ops-{plan,apply,verify} になっていません。"
+  }
+}
