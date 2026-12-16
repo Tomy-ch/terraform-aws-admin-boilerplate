@@ -297,7 +297,7 @@ break-glass の user の `aws login` のセッションから、break-glass の 
    - 入口は、そのアカウントの CI の入口が全文を置く先（plan の `pr/`、drift の `branch/`、apply の `apply/`。identity root と workload root のそれぞれ）ごとに、最新の全文を選ぶ。sandbox は plan と drift の入口を持たないので、apply の2つだけを見る
    - 全文を `<project>-terraform-plan` の role が取り出せ、state の鍵で暗号化されていること。同じ全文を `DENY_PROFILES` の role が読むと `AccessDenied` になること。`<project>-terraform-plan` の role が、state Bucket の identity root の state を読むと `AccessDenied` になること
    - `PROFILE` が `<project>-terraform-plan` の role でないとき、`DENY_PROFILES` に `<project>-read-only`（管理アカウントでは `<project>-organization-admin` も）の role が無いときは、S3 を読まずに終わる
-   - `object が在る` の行が `❌` なら、その入口の run を待ってやり直す。`取り出せる` の行が `✅` で `暗号化され` の行だけが `❌` なら、最新の全文が、2つの出力の Bucket を state の鍵へ切り替える前の版（出力の鍵で暗号化されたもの）である。その入口で切り替えの後の run が全文を1件書くのを待ってやり直す
+   - `object が在る` の行が `❌` なら、その入口の run を待ってやり直す。`取り出せる` の行が `✅` で `暗号化され` の行だけが `❌` で、その入口の最後の run が、2つの出力の Bucket を state の鍵へ切り替える apply より前なら、最新の全文は切り替えの前の版（出力の鍵で暗号化されたもの）でありうる。その入口で切り替えの後の run が全文を1件書くのを待ってやり直す。切り替えの後の run の全文で同じ行が `❌` なら、待たずに、その行を確認に通らない項目として扱う（鍵のほかに、空の全文と SHA-256 の欠けでも `❌` になる）
    - 最後の行が `❌ 確認に通らない項目があります` なら、確かめは終わっていて、上の `❌` の行が通らなかった項目である。最後の行がそれ以外の `❌` の診断（aws の失敗、読めない応答、宣言の読みの失敗）なら、そこで止まっていて、先に `✅` の行が出ていても確かめは終わっていない（資格情報の期限、profile の名前、網を見てやり直す）
 
    入口は読み取りだけを行い、全文を手元のファイルに書かない。Bucket の名前・アカウントの ID・key は入口が組み、出力に出さない。入口が見るのは、最新の全文を取り出せることと拒まれることまでで、取り出した中身が、ログが名指す run の全文であることは見ない。資格情報のアカウントは、Bucket の名前（env とアカウントを含む）が在ることでだけ確かめる。終えたら、[SSO の一時の profile](#sso-の一時の-profile) の手順3・4 のとおりに `<project>-terraform-plan-temp` を消す。管理アカウントでは `<project>-org-admin-temp-sso` も消す。結果は env の名前と成否だけを Pull Request に書く
