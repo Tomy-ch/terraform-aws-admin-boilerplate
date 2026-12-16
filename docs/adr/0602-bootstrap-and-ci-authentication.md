@@ -116,7 +116,7 @@ CI の権限については循環の性質が異なる。backend さえあれば
 
     裏打ちの範囲を次に限る。
 
-    - IAM principal に対しては、state Bucket の bucket policy で、CI の apply 系の role と lock の解除の role 以外による object の書き込みを拒否し、それらの role の書き込みを ADR-0604 決定9 の key と操作に限る。state の鍵の key policy は、鍵の生成と復号を CI の role にだけ許し、拒否の文を持たない。bucket policy は state の鍵以外での `s3:PutObject` を拒否する
+    - IAM principal に対しては、state Bucket の bucket policy で、CI の apply 系の role と lock の解除の role 以外による object の書き込みを拒否し、それらの role の書き込みを ADR-0604 決定9 の key と操作に限る。state の鍵の key policy は、state と lock file の object の鍵の生成と復号を CI の role にだけ許し（出力の object は決定13）、拒否の文を持たない。bucket policy は state の鍵以外での `s3:PutObject` を拒否する
     - AWS Organizations の member account では、加えて SCP と root 資格情報の中央管理で、root を含めて拒否する。これらは統制の構成物（決定1）であり、apply の role では変更できない（決定13）
     - **management account の root は本決定の保証の外とする。** SCP が効かず、resource-based policy を
       削除できるためである。この判断を当該 use-case の unsupported 一覧へ記載する
@@ -140,7 +140,7 @@ CI の権限については循環の性質が異なる。backend さえあれば
     復号を持つ。plan に必要だからである。plan と apply の出力の2つの Bucket は、state の鍵と分けた出力の鍵で
     暗号化する。出力の鍵の Key Policy は、書き手の role にそれぞれが書く object の鍵の生成と復号を、IAM Identity
     Center の permission set `terraform_plan`（organization-baseline/ADR-0204）の role に2つの Bucket の object の
-    復号だけを許す（state-backend/ADR-0201 決定10）。state の鍵の読み手は CI の role のままとする。
+    復号だけを許す（state-backend/ADR-0201 決定10）。state の鍵の Key Policy も、同じ主体に同じ object の同じ操作を許す。人の読み手の文は暗号化コンテキスト `aws:s3:arn` で2つの出力の Bucket の object に限り、state と lock file の object の暗号操作は CI の role だけに許す。
     したがって plan の role を assume できる主体は state を読める。state に置く秘密の扱いは、当該 use-case
     の ADR が決定する。
 
@@ -325,7 +325,7 @@ plan の role は変更系の権限を一切持たずに済む。ただし plan 
 - 統制の構成物を一度もローカルから作らないこと。管理アカウントの初回の段4 は、identity root が宣言する組織・SCP・break-glass を一時 IAM user で作る（決定1）
 - 信頼条件を AWS 側の宣言だけで読めること。契機の限定は GitHub の environment の宣言と合わせて読む
 - plan の role が書き込みを一切持たないこと。plan の出力の置き場への `s3:PutObject` だけを持つ
-- plan と apply の全文を Pull Request の画面や run のログで読めること。全文は、出力の鍵の Key Policy が復号を許す主体（CI の書き手の role と、`terraform_plan` の permission set の role）だけが AWS の認証を経て読む（決定13）
+- plan と apply の全文を Pull Request の画面や run のログで読めること。全文は、出力の鍵と state の鍵の Key Policy が出力の object の復号を許す主体（CI の書き手の role と、`terraform_plan` の permission set の role）だけが AWS の認証を経て読む（決定13）
 - 全文から導いた値を、公開の面へ一切出さないこと。許可の文法に当たる値は出す（決定13）。公開の側へ寄せる、安全側を弱める判断であり、出さないものは属性の値・識別子・自由文である
 - plan と apply の全文を1つの Bucket にまとめること。plan の出力の Bucket は bootstrap の構成物であり（決定1）、apply の role はそこへ書けないので、workload root の apply の全文は apply の出力の Bucket に分けて置く（決定13）
 - サービス基盤のリポジトリの environment の保護を、本リポジトリの宣言と突合で見ること（決定21）

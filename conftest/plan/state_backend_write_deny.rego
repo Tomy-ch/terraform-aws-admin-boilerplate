@@ -645,10 +645,12 @@ key_grants(i) := {{"document": r.document, "statement": s} |
 	grants_crypto(s)
 }
 
+# 06 の role の集合から Principal.AWS の "*" を除く。読み手として例外を認める条件は plan.kms_key_policy の 01・15 が見る。
 key_users(i) := {p |
 	some g in key_grants(i)
 	is_object(g.statement.Principal)
 	some p in lib.as_array(object.get(g.statement.Principal, "AWS", []))
+	p != "*"
 }
 
 deny contains msg if {
