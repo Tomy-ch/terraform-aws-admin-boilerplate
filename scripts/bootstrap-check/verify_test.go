@@ -814,7 +814,7 @@ func Test_checkVerify(t *testing.T) {
 		result string
 	}{
 		{verifyOptions{stage: "stage1"}, "# 結果: 4 件のうち NG 4 件"},
-		{verifyOptions{stage: "before-apply"}, "# 結果: 35 件のうち NG 35 件"},
+		{verifyOptions{stage: "before-apply"}, "# 結果: 38 件のうち NG 38 件"},
 		{verifyOptions{stage: "stage4"}, "# 結果: 29 件のうち NG 27 件"},
 		{verifyOptions{stage: "stage4", executor: "bob"}, "# 結果: 29 件のうち NG 28 件"},
 		{verifyOptions{stage: "permissions"}, "# 結果: " + strconv.Itoa(permissionsBase+governanceGated+workloadGatedCount+budgetsGatedCount) + " 件のうち NG " + strconv.Itoa(permissionsNG) + " 件（確かめていない区分 2）"},

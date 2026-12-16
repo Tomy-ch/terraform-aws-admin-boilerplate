@@ -1395,13 +1395,7 @@
         "aws_iam_account_password_policy",
         "aws_ssoadmin_permission_set"
       ],
-      "allow": {
-        "log-archive-workload": [
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
-        ]
-      },
+      "allow": {},
       "shorten_allow": {}
     },
     "inline_arguments": {
