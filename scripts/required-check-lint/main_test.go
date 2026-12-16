@@ -242,6 +242,15 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "required context `sandbox-apply` を報告する job は 1 件必要です（実際: 0）")
 		})
 
+		// ruleset がこの context を required としないとき、判定の job の欠けを落とすのは sandboxJudgeFindings だけである。
+		t.Run("sandbox への apply が required でなくても、照合の job を持つ workflow に判定の job が無ければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "  sandbox-apply:\n", "  sandbox-judge:\n")
+			var out bytes.Buffer
+			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), "判定の job `sandbox-apply` がちょうど1つ要ります（0 件）")
+		})
+
 		t.Run("判定の job が apply の job を1つ待たなければ落ちる", func(t *testing.T) {
 			t.Parallel()
 			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n", "    needs: [sandbox-apply-reuse, apply-sandbox-workload]\n")
