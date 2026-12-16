@@ -104,7 +104,7 @@ Go モジュールはこのディレクトリに根を持ちます（`scripts/go
 
 |Script|Description|Invoked By|
 |---|---|---|
-|`partitions-drift/`|`usecases/deployment-identity/internal/github-oidc/tests/permissions.tftest.hcl` の `aws_partitions`（`policy_length` の境界の候補）を、provider が partition の解決に使う aws-sdk-go-base の `endpoints/endpoints_gen.go` と突き合わせる。比べる provider の版は、`providers/` の正本の lock が固定する版で、root でない module の `terraform test` が使う版と同じである（ADR-0205 決定9）。provider の `go.mod` と endpoints はタグの raw から取る。タグの付け替えは見ない。何も採用しないので、供給網のクールダウンの対象ではない。写しの属性がちょうど1つでないこと、リテラルでないこと、空であること、`go.mod` の `replace` が aws-sdk-go-base を差し替えていること、endpoints の `partitions` の map が partition と region の ID の const と一致しないこと、知らない形はエラーにする。終了コードは 0 が一致、1 がずれ、2 が確認不能。make を通すと非0の終了コードは区別できないので、同じ判定を `-state-out` に `match`・`drift`・`unconfirmed` で書く（要約を書けた後にだけ書き、実行の最初に前の要約と判定を消す）。|`make partitions-drift`（`partitions-drift-report.yaml`）|
+|`partitions-drift/`|`usecases/deployment-identity/internal/github-oidc/tests/permissions_policy_length.tftest.hcl` の `aws_partitions`（`policy_length` の境界の候補）を、provider が partition の解決に使う aws-sdk-go-base の `endpoints/endpoints_gen.go` と突き合わせる。比べる provider の版は、`providers/` の正本の lock が固定する版で、root でない module の `terraform test` が使う版と同じである（ADR-0205 決定9）。provider の `go.mod` と endpoints はタグの raw から取る。タグの付け替えは見ない。何も採用しないので、供給網のクールダウンの対象ではない。写しの属性がちょうど1つでないこと、リテラルでないこと、空であること、`go.mod` の `replace` が aws-sdk-go-base を差し替えていること、endpoints の `partitions` の map が partition と region の ID の const と一致しないこと、知らない形はエラーにする。終了コードは 0 が一致、1 がずれ、2 が確認不能。make を通すと非0の終了コードは区別できないので、同じ判定を `-state-out` に `match`・`drift`・`unconfirmed` で書く（要約を書けた後にだけ書き、実行の最初に前の要約と判定を消す）。|`make partitions-drift`（`partitions-drift-report.yaml`）|
 
 ### 供給網のクールダウン
 
