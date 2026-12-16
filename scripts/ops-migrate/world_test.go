@@ -37,19 +37,20 @@ import (
 // AWS と GitHub の偽物。どれもネットワークへ出ない。
 
 const (
-	testAccount   = "000000000000"
-	testRegion    = "ap-northeast-1"
-	testBucket    = "proj-log-archive-ops-ledger"
-	testExecution = "e-1"
-	testRepo      = "o/r"
-	testCommit    = "0123456789abcdef0123456789abcdef01234567"
-	planRole      = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-plan"
-	applyRole     = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-apply"
-	verifyRole    = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-verify"
-	testTopic     = "arn:aws:sns:" + testRegion + ":" + testAccount + ":t"
-	oidcURL       = "https://pipelines.actions.githubusercontent.com/token?x=1"
-	applyRun      = "101"
-	approveRun    = "202"
+	testAccount     = "000000000000"
+	testRegion      = "ap-northeast-1"
+	testBucket      = "proj-log-archive-ops-ledger"
+	testExecution   = "e-1"
+	testRepo        = "o/r"
+	testCommit      = "0123456789abcdef0123456789abcdef01234567"
+	planRole        = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-plan"
+	applyRole       = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-apply"
+	verifyRole      = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-verify"
+	testTopic       = "arn:aws:sns:" + testRegion + ":" + testAccount + ":t"
+	oidcURL         = "https://pipelines.actions.githubusercontent.com/token?x=1"
+	applyRun        = "101"
+	approveRun      = "202"
+	testManifestKey = "sandbox/AROAPROJSANDBOXCIOPSPLAN:" + testExecution + "/manifest.json"
 )
 
 // apiErr は、AWS が HTTP の応答で返したエラーの偽物です。
@@ -321,11 +322,13 @@ func (f *fakeTrail) LookupEvents(_ context.Context, in *cloudtrail.LookupEventsI
 }
 
 type fakeSTS struct {
-	err   error
-	arn   string
-	keys  []string
-	calls []sts.AssumeRoleWithWebIdentityInput
-	mu    sync.Mutex
+	err error
+	arn string
+	// `nil` のときは role 名とセッション名から `AssumedRoleId` を組む。
+	assumedID *string
+	keys      []string
+	calls     []sts.AssumeRoleWithWebIdentityInput
+	mu        sync.Mutex
 }
 
 func (f *fakeSTS) AssumeRoleWithWebIdentity(_ context.Context, in *sts.AssumeRoleWithWebIdentityInput, _ ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error) {
@@ -342,13 +345,18 @@ func (f *fakeSTS) AssumeRoleWithWebIdentity(_ context.Context, in *sts.AssumeRol
 		arn = f.arn
 	}
 
+	assumedID := "AROA" + strings.ToUpper(strings.ReplaceAll(name, "-", "")) + ":" + aws.ToString(in.RoleSessionName)
+	if f.assumedID != nil {
+		assumedID = *f.assumedID
+	}
+
 	keyID := "AK-" + name
 	if len(f.keys) > 0 {
 		keyID, f.keys = f.keys[0], f.keys[1:]
 	}
 
 	return &sts.AssumeRoleWithWebIdentityOutput{
-		AssumedRoleUser: &ststypes.AssumedRoleUser{Arn: aws.String(arn)},
+		AssumedRoleUser: &ststypes.AssumedRoleUser{Arn: aws.String(arn), AssumedRoleId: aws.String(assumedID)},
 		Credentials: &ststypes.Credentials{
 			AccessKeyId: aws.String(keyID), SecretAccessKey: aws.String("secret"), SessionToken: aws.String("token"),
 			Expiration: aws.Time(testNow.Add(time.Hour)),
@@ -529,7 +537,7 @@ func (w *world) approveTitle(t *testing.T) {
 func (w *world) titles(t *testing.T) (apply, approve string) {
 	t.Helper()
 
-	body := w.ledger.body(t, "sandbox/"+testExecution+"/manifest.json")
+	body := w.ledger.body(t, testManifestKey)
 	m := w.manifest(t)
 	head := "sandbox " + testExecution + " " + digestOf(body) + " v1"
 	words := []string{"ops-approve", head}
@@ -554,13 +562,13 @@ func (w *world) setRun(id, title, status, conclusion string) {
 }
 
 func (w *world) applyFlags(digest, version string) applyFlags {
-	return applyFlags{commonFlags: w.common(applyRole), Digest: digest, VersionID: version, Repository: testRepo, RunID: applyRun, ApproveRunID: approveRun}
+	return applyFlags{commonFlags: w.common(applyRole), ManifestKey: testManifestKey, Digest: digest, VersionID: version, Repository: testRepo, RunID: applyRun, ApproveRunID: approveRun}
 }
 
 func (w *world) manifest(t *testing.T) manifest {
 	t.Helper()
 
-	m, err := decodeManifest(w.ledger.body(t, "sandbox/"+testExecution+"/manifest.json"))
+	m, err := decodeManifest(w.ledger.body(t, testManifestKey))
 	require.NoError(t, err)
 
 	return m

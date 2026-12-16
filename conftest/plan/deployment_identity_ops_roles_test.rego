@@ -25,7 +25,7 @@ region_deny(actions) := {"Sid": "DenyOpsOutsideRegions", "Effect": "Deny", "Acti
 
 plan_statements(env) := array.concat(
 	[
-		{"Sid": "WriteManifest", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/%s/*/manifest.json", [bucket, env])},
+		{"Sid": "WriteManifest", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/%s/${aws:userid}/manifest.json", [bucket, env])},
 		{"Sid": "UseLedgerKey", "Effect": "Allow", "Action": "kms:GenerateDataKey", "Resource": key, "Condition": key_condition(sprintf("%s/%s/*/manifest.json", [bucket, env]))},
 	],
 	array.concat(reads, [region_deny(["kms:DescribeKey", "kms:GenerateDataKey", "s3:PutObject", "sns:GetTopicAttributes"])]),
@@ -142,6 +142,19 @@ test_violation_s3_outside_env_prefix if {
 		["ops_verify", "ListRecordVersions", object.union(list_versions("dev"), {"Action": ["s3:ListBucketVersions", "s3:ListBucket"]})],
 	] {
 		fixture.has("[PLAN-OPS-02]", messages("dev", replace_sid(pr[0], pr[1], pr[2])))
+	}
+}
+
+test_violation_plan_write_outside_own_manifest if {
+	every res in [
+		sprintf("%s/dev/*/manifest.json", [bucket]),
+		sprintf("%s/dev/*", [bucket]),
+		sprintf("%s/dev/${aws:username}/manifest.json", [bucket]),
+		sprintf("%s/stg/${aws:userid}/manifest.json", [bucket]),
+		[sprintf("%s/dev/${aws:userid}/manifest.json", [bucket]), sprintf("%s/dev/x/manifest.json", [bucket])],
+	] {
+		s := {"Sid": "WriteManifest", "Effect": "Allow", "Action": "s3:PutObject", "Resource": res}
+		fixture.has("[PLAN-OPS-02] module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_plan\"]: ops-migrate の plan の role の書き込み", messages("dev", replace_sid("ops_plan", "WriteManifest", s)))
 	}
 }
 

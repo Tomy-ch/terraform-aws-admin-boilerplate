@@ -45,10 +45,11 @@ variables {
   access_log_retention_days = 365
   writers = {
     dev           = { plan = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], apply = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }
-    "log-archive" = { apply = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"] }
+    "log-archive" = { plan = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-plan"], apply = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"] }
   }
   readers = {
-    dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"]
+    dev           = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"]
+    "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"]
   }
 }
 
@@ -118,11 +119,11 @@ run "writer_wiring" {
       for s in jsondecode(module.ledger.bucket_policy).Statement : s.Sid => [s.Principal.AWS, s.Resource]
       if contains(["AllowPlanWriteDev", "AllowApplyWriteDev", "AllowApplyWriteLogArchive"], s.Sid)
       } == {
-      AllowPlanWriteDev         = [["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*/manifest.json"]
+      AllowPlanWriteDev         = [["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/$${aws:userid}/manifest.json"]
       AllowApplyWriteDev        = [["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"], "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"]
       AllowApplyWriteLogArchive = [["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"], "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"]
     }
-    error_message = "入力 writers の plan の role に manifest だけの書き込みが、apply の role に env の接頭辞の下の書き込みが許されていません。"
+    error_message = "入力 writers の plan の role に自分の session の manifest だけの書き込みが、apply の role に env の接頭辞の下の書き込みが許されていません。"
   }
 
   assert {
@@ -150,10 +151,11 @@ run "principals_passed_unchanged" {
   assert {
     condition = module.ledger.principals == {
       writers = [
-        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops" },
-        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan" },
-        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" },
-        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops" },
+        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops", role = "apply" },
+        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan", role = "plan" },
+        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", role = "apply" },
+        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", role = "apply" },
+        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-plan", role = "plan" },
       ]
       readers = [
         { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify" },
@@ -170,12 +172,50 @@ run "key_users" {
 
   assert {
     condition = [for s in jsondecode(module.ledger_key.key_policy).Statement : { sid = s.Sid, principal = s.Principal.AWS, action = s.Action, condition = s.Condition } if s.Sid != "AccountKeyAdministration"] == [
-      { sid = "RolesViaS3Write0", principal = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"], action = ["kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"] } } },
-      { sid = "RolesViaS3Write1", principal = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"], action = ["kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"] } } },
-      { sid = "CrossAccountRolesViaS3Read0", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"], action = "kms:Decrypt", condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"] } } },
+      { sid = "RolesViaS3ReadWrite0", principal = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"], action = ["kms:Decrypt", "kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"] } } },
+      { sid = "RolesViaS3ReadWrite1", principal = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"], action = ["kms:Decrypt", "kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"] } } },
+      { sid = "RolesViaS3Write0", principal = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-plan"], action = ["kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"] } } },
+      { sid = "RolesViaS3ReadPrefix0", principal = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"], action = "kms:Decrypt", condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"] } } },
+      { sid = "CrossAccountRolesViaS3Read0", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"], action = "kms:Decrypt", condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"] } } },
+      { sid = "CrossAccountRolesViaS3Read1", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"], action = "kms:Decrypt", condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"] } } },
       { sid = "CrossAccountRolesViaS3Write0", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"], action = ["kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"] } } },
       { sid = "CrossAccountRolesViaS3Write1", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], action = ["kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"] } } },
+      { sid = "CrossAccountDescribeKey", principal = ["arn:aws:iam::222222222222:root"], action = "kms:DescribeKey", condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-ops-ledger" } } },
     ]
-    error_message = "鍵の利用者が、書き手（同じアカウントも別のアカウントもデータ鍵の生成だけ）と、別のアカウントの読み手（復号だけ）に分かれていないか、各文の object が自分の env の接頭辞の下に限られていません。"
+    error_message = "鍵の利用者が、plan の書き手（データ鍵の生成だけ）、apply の書き手（生成と復号）、読み手（復号だけ）と、別のアカウントの書き手と読み手のアカウントの root への alias 越しの DescribeKey に分かれていないか、各文の object が自分の env の接頭辞の下に限られていません。"
+  }
+}
+
+# Bucket Policy の上限は 20 KB（Amazon S3 User Guide「Bucket policies for Amazon S3」）、Key Policy の上限は 32 KB（AWS KMS Developer Guide「Quotas」）。
+run "policy_lengths_with_seven_envs" {
+  command = apply
+
+  variables {
+    project = "abcdefghi"
+    writers = { for i, e in ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"] : e => {
+      plan  = ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-plan"]
+      apply = ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-apply"]
+    } }
+    readers = { for i, e in ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"] : e => ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-verify"] }
+  }
+
+  override_data {
+    target = module.ledger.data.aws_region.current
+    values = { region = "ap-southeast-5" }
+  }
+
+  override_data {
+    target = module.ledger_key.data.aws_region.current
+    values = { region = "ap-southeast-5" }
+  }
+
+  override_resource {
+    target = module.ledger.aws_s3_bucket.this
+    values = { id = "abcdefghi-log-archive-ops-ledger-123456789012-ap-southeast-5-an" }
+  }
+
+  assert {
+    condition     = length(module.ledger.bucket_policy) <= 20480 && length(module.ledger_key.key_policy) <= 32768
+    error_message = "7つの env で、Bucket Policy が 20,480 文字か、Key Policy が 32,768 文字を超えます: Bucket Policy ${length(module.ledger.bucket_policy)}、Key Policy ${length(module.ledger_key.key_policy)}"
   }
 }

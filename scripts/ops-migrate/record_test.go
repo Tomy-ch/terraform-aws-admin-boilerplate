@@ -16,13 +16,12 @@ func Test_recordKey(t *testing.T) {
 		attempt, line int
 		want          string
 	}{
-		"manifest は実行 ID の直下に置く": {recordManifest, 0, 0, "sandbox/e-1/manifest.json"},
-		"試行の承認":                  {recordApproval, 1, 0, "sandbox/e-1/attempt-1/approval.json"},
-		"試行の開始":                  {recordAttemptStart, 1, 0, "sandbox/e-1/attempt-1/start.json"},
-		"行の意図":                   {recordIntent, 2, 3, "sandbox/e-1/attempt-2/line-3/intent.json"},
-		"行の結果":                   {recordResult, 2, 3, "sandbox/e-1/attempt-2/line-3/result.json"},
-		"試行の終わり":                 {recordAttemptEnd, 10, 0, "sandbox/e-1/attempt-10/end.json"},
-		"行の解決":                   {recordResolution, 2, 3, "sandbox/e-1/attempt-2/line-3/resolution.json"},
+		"試行の承認":  {recordApproval, 1, 0, "sandbox/e-1/attempt-1/approval.json"},
+		"試行の開始":  {recordAttemptStart, 1, 0, "sandbox/e-1/attempt-1/start.json"},
+		"行の意図":   {recordIntent, 2, 3, "sandbox/e-1/attempt-2/line-3/intent.json"},
+		"行の結果":   {recordResult, 2, 3, "sandbox/e-1/attempt-2/line-3/result.json"},
+		"試行の終わり": {recordAttemptEnd, 10, 0, "sandbox/e-1/attempt-10/end.json"},
+		"行の解決":   {recordResolution, 2, 3, "sandbox/e-1/attempt-2/line-3/resolution.json"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -38,23 +37,18 @@ func Test_recordKey(t *testing.T) {
 		env, id       string
 		attempt, line int
 	}{
-		"空の env":         {recordManifest, "", "e-1", 0, 0},
-		"区切りを含む env":     {recordManifest, "a/b", "e-1", 0, 0},
-		"長すぎる env":       {recordManifest, strings.Repeat("a", 33), "e-1", 0, 0},
-		"空の実行 ID":        {recordManifest, "dev", "", 0, 0},
-		"区切りを含む実行 ID":    {recordManifest, "dev", "../x", 0, 0},
-		"長すぎる実行 ID":      {recordManifest, "dev", strings.Repeat("a", 65), 0, 0},
-		"manifest に試行":   {recordManifest, "dev", "e-1", 1, 0},
-		"試行の開始に試行が無い":    {recordAttemptStart, "dev", "e-1", 0, 0},
-		"試行の開始に行":        {recordAttemptStart, "dev", "e-1", 1, 1},
-		"意図に行が無い":        {recordIntent, "dev", "e-1", 1, 0},
-		"結果に試行が無い":       {recordResult, "dev", "e-1", 0, 1},
-		"解決に行が無い":        {recordResolution, "dev", "e-1", 1, 0},
-		"承認に試行が無い":       {recordApproval, "dev", "e-1", 0, 0},
-		"負の試行":           {recordAttemptEnd, "dev", "e-1", -1, 0},
-		"負の行":            {recordIntent, "dev", "e-1", 1, -1},
-		"manifest に負の試行": {recordManifest, "dev", "e-1", -1, 0},
-		"知らない種類":         {recordKind(99), "dev", "e-1", 0, 0},
+		"空の env":      {recordAttemptStart, "", "e-1", 1, 0},
+		"区切りを含む env":  {recordAttemptStart, "a/b", "e-1", 1, 0},
+		"空の実行 ID":     {recordAttemptStart, "dev", "", 1, 0},
+		"試行の開始に試行が無い": {recordAttemptStart, "dev", "e-1", 0, 0},
+		"試行の開始に行":     {recordAttemptStart, "dev", "e-1", 1, 1},
+		"意図に行が無い":     {recordIntent, "dev", "e-1", 1, 0},
+		"結果に試行が無い":    {recordResult, "dev", "e-1", 0, 1},
+		"解決に行が無い":     {recordResolution, "dev", "e-1", 1, 0},
+		"承認に試行が無い":    {recordApproval, "dev", "e-1", 0, 0},
+		"負の試行":        {recordAttemptEnd, "dev", "e-1", -1, 0},
+		"負の行":         {recordIntent, "dev", "e-1", 1, -1},
+		"知らない種類":      {recordKind(99), "dev", "e-1", 1, 0},
 	} {
 		t.Run(name+"は errRecordKey", func(t *testing.T) {
 			t.Parallel()
@@ -101,9 +95,121 @@ func Test_recordKey(t *testing.T) {
 	t.Run("上限ちょうどの env と実行 ID は通る", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := recordKey(recordManifest, strings.Repeat("a", 32), strings.Repeat("a", 64), 0, 0)
+		_, err := recordKey(recordAttemptStart, strings.Repeat("a", 32), strings.Repeat("a", 64), 1, 0)
 		require.NoError(t, err)
 	})
+}
+
+func Test_manifestKey(t *testing.T) {
+	t.Parallel()
+
+	t.Run("AssumedRoleId の下に manifest を置く", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := manifestKey("sandbox", "e-1", "AROAEXAMPLE1:e-1")
+		require.NoError(t, err)
+		assert.Equal(t, "sandbox/AROAEXAMPLE1:e-1/manifest.json", got)
+	})
+
+	for name, c := range map[string]struct{ env, id, assumed string }{
+		"session の名前が実行 ID でない":   {"sandbox", "e-1", "AROAEXAMPLE1:e-2"},
+		"role の ID が role のものでない": {"sandbox", "e-1", "AIDAEXAMPLE1:e-1"},
+		"role の ID が無い":           {"sandbox", "e-1", "e-1"},
+		"role の ID に小文字":          {"sandbox", "e-1", "AROAexample:e-1"},
+		"区切りを含む AssumedRoleId":    {"sandbox", "e-1", "AROAEXAMPLE1/x:e-1"},
+		"空の AssumedRoleId":        {"sandbox", "e-1", ""},
+		"env の形が違う":               {"Sandbox", "e-1", "AROAEXAMPLE1:e-1"},
+		"実行 ID の形が違う":             {"sandbox", "E-1", "AROAEXAMPLE1:E-1"},
+	} {
+		t.Run(name+"は errRecordKey", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := manifestKey(c.env, c.id, c.assumed)
+			require.ErrorIs(t, err, errRecordKey)
+		})
+	}
+}
+
+func Test_validManifestKey(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		key  string
+		want bool
+	}{
+		"env と実行 ID の manifest の key": {"sandbox/AROAEXAMPLE1:e-1/manifest.json", true},
+		"空":                           {"", false},
+		"実行 ID の直下":                   {"sandbox/e-1/manifest.json", false},
+		"別の実行 ID":                     {"sandbox/AROAEXAMPLE1:e-2/manifest.json", false},
+		"別の env":                      {"dev/AROAEXAMPLE1:e-1/manifest.json", false},
+		"manifest でない":                {"sandbox/AROAEXAMPLE1:e-1/attempt-1/start.json", false},
+		"段を重ねた key":                   {"sandbox/x/AROAEXAMPLE1:e-1/manifest.json", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, validManifestKey(c.key, "sandbox", "e-1"))
+		})
+	}
+}
+
+func Test_checkManifestKey(t *testing.T) {
+	t.Parallel()
+
+	key := "sandbox/AROAEXAMPLE1:e-1/manifest.json"
+	for name, c := range map[string]struct {
+		assumed string
+		ok      bool
+	}{
+		"manifest の AssumedRoleId から組み直した key と同じ": {"AROAEXAMPLE1:e-1", true},
+		"別の role の ID":               {"AROAEXAMPLE2:e-1", false},
+		"別の実行 ID の session":          {"AROAEXAMPLE1:e-2", false},
+		"AssumedRoleId の無い manifest": {"", false},
+		"AssumedRoleId の形でない":        {"AIDAEXAMPLE1:e-1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkManifestKey(manifest{PlanSession: planSessionRecord{AssumedRoleID: c.assumed}}, key, "sandbox", "e-1")
+			if c.ok {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errMismatch)
+			}
+		})
+	}
+
+	t.Run("key の env だけが起動の env と違えば errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		err := checkManifestKey(manifest{PlanSession: planSessionRecord{AssumedRoleID: "AROAEXAMPLE1:e-1"}}, "dev/AROAEXAMPLE1:e-1/manifest.json", "sandbox", "e-1")
+		require.ErrorIs(t, err, errMismatch)
+	})
+}
+
+func Test_executionPrefix(t *testing.T) {
+	t.Parallel()
+
+	t.Run("env と実行 ID の下の接頭辞", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := executionPrefix("sandbox", "e-1")
+		require.NoError(t, err)
+		assert.Equal(t, "sandbox/e-1/", got)
+	})
+
+	for name, c := range map[string]struct{ env, id string }{
+		"長すぎる env":    {strings.Repeat("a", 33), "e-1"},
+		"長すぎる実行 ID":   {"dev", strings.Repeat("a", 65)},
+		"区切りを含む実行 ID": {"dev", "../x"},
+	} {
+		t.Run(name+"は errRecordKey", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := executionPrefix(c.env, c.id)
+			require.ErrorIs(t, err, errRecordKey)
+		})
+	}
 }
 
 func Test_readKey(t *testing.T) {

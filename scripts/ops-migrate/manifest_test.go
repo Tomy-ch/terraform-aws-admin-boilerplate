@@ -36,7 +36,7 @@ func Test_encodeManifest(t *testing.T) {
 		assert.Equal(t, `{"format":1,"execution_id":"e1","repository":"o/r","commit":"c","migration_path":"ops/m.json","migration_blob":"b",`+
 			`"env":"sandbox","account":"000000000000","partition":"aws","region":"ap-northeast-1","regions":[],"expected_role":"arn:aws:iam::000000000000:role/r",`+
 			`"mechanism_digest":"md","control_path":"ops/control.json","control_digest":"cd","created":"2026-12-15T00:00:00Z","expires":"2026-12-16T00:00:00Z",`+
-			`"plan_session":{"session_arn":"","access_key_id":"","started":"","credential_expiry":""},`+
+			`"plan_session":{"session_arn":"","assumed_role_id":"","access_key_id":"","started":"","credential_expiry":""},`+
 			`"lines":[{"n":1,"op":{"service":"sns","operation":"delete-topic","args":{"topic-arn":"t"}},"argv":["sns","delete-topic","--topic-arn","t"],`+
 			`"preconditions":[{"op":{"service":"sns","operation":"get-topic-attributes","args":{"topic-arn":"t"}},"argv":["sns","get-topic-attributes","--topic-arn","t"],"expect":"exists"}],`+
 			`"action":"approve","rule":"del","counts":["c"],"resume":"postcondition","public_summary":"診断: service=sns; operation=DeleteTopic"}]}`, string(got))

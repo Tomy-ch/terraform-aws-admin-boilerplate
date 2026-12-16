@@ -1160,6 +1160,8 @@ with_archive(statements) := found if {
 workload_key_policies := [
 	"module.ops_notification.module.kms.aws_kms_key_policy.this",
 	"module.audit_evidence.module.access_log_key.aws_kms_key_policy.this",
+	"module.ops_ledger.module.ledger_key.aws_kms_key_policy.this",
+	"module.ops_ledger.module.access_log_key.aws_kms_key_policy.this",
 ]
 
 workload_rcs := array.concat(
@@ -2026,6 +2028,43 @@ test_violation_declared_cross_account_reader_foreign_object if {
 test_violation_declared_cross_account_reader_bucket_wide_prefix if {
 	s := object.union(reader_statement, {"Condition": {"StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/*", [key_account])]}}})
 	"[PLAN-KMS-12]" in cross_ids([root, s], readers_decl)
+}
+
+prefix_reader_statement := object.union(reader_statement, {
+	"Sid": "RolesViaS3ReadPrefix0",
+	"Principal": {"AWS": [sprintf("arn:aws:iam::%s:role/tabp-log-archive-ci-ops-verify", [key_account])]},
+})
+
+prefix_readers_decl := {"prefix_readers": [declared]}
+
+test_pass_declared_prefix_reader if {
+	count(cross_ids([root, prefix_reader_statement], prefix_readers_decl)) == 0
+}
+
+test_violation_prefix_reader_not_declared if {
+	every decl in [{}, {"prefix_readers": []}, {"prefix_readers": ["module.other.aws_kms_key_policy.this"]}, readers_decl] {
+		"[PLAN-KMS-12]" in cross_ids([root, prefix_reader_statement], decl)
+	}
+}
+
+test_violation_prefix_readers_not_array if {
+	"[PLAN-KMS-12]" in cross_ids([root], {"prefix_readers": declared})
+}
+
+test_violation_declared_prefix_reader_outside_its_shape if {
+	every s in [
+		object.union(prefix_reader_statement, {"Principal": {"AWS": [sprintf("arn:aws:iam::%s:role/a", [key_account]), sprintf("arn:aws:iam::%s:role/b", [key_account])]}}),
+		object.union(prefix_reader_statement, {"Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com", "kms:CallerAccount": key_account}, "StringLike": prefix_reader_statement.Condition.StringLike}}),
+		object.union(prefix_reader_statement, {"Condition": {"StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/*", [key_account])]}}}),
+		object.union(prefix_reader_statement, {"Condition": {"StringLike": {"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::tabp-x-222222222222-ap-northeast-1-an/AWSLogs/*"]}}}),
+	] {
+		"[PLAN-KMS-12]" in cross_ids([root, s], prefix_readers_decl)
+	}
+}
+
+# 別のアカウントの読み手の宣言は、同じアカウントの role の接頭辞の文を受けない。逆も同じ。
+test_violation_prefix_reader_declarations_do_not_cross if {
+	"[PLAN-KMS-03]" in cross_ids([root, reader_statement], prefix_readers_decl)
 }
 
 writer_statement := object.union(reader_statement, {

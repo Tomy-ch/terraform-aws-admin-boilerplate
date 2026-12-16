@@ -202,6 +202,23 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPS-02] %s: ops-migrate の role の S3 の Allow %s が、記録の Bucket の env %s の接頭辞の下の object か、s3:prefix を %s/* に限った Bucket の s3:ListBucketVersions ではありません", [r.policy, object.get(s, "Sid", ""), env, env])
 }
 
+# plan の role の書き込みは、自分の session の manifest に限る。aws:userid は `<role の ID>:<session の名前>` で、session の名前は
+# 実行 ID（repository-wide/ADR-0606 決定12・16、deployment-identity/ADR-0201 決定27）。
+own_manifest(res, env) if {
+	b := bucket_of(res)
+	res == sprintf("%s/%s/${aws:userid}/manifest.json", [b, env])
+}
+
+deny contains msg if {
+	well_formed_decl
+	env := env_of("ops_plan")
+	some s in s3_allows("ops_plan")
+	"s3:putobject" in actions(s)
+	some res in lib.as_array(object.get(s, "Resource", []))
+	not own_manifest(res, env)
+	msg := sprintf("[PLAN-OPS-02] %s: ops-migrate の plan の role の書き込み %s の Resource %v が、記録の Bucket の %s/${aws:userid}/manifest.json ではありません", [decl.roles.ops_plan.policy, object.get(s, "Sid", ""), res, env])
+}
+
 ledger_buckets contains b if {
 	well_formed_decl
 	some k, _ in decl.roles

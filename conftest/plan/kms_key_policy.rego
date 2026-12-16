@@ -520,6 +520,21 @@ cross_account_readers := object.get(object.get(data.policy_plan, "kms_key_policy
 cross_account_reader(s, r, acct) if {
 	is_array(cross_account_readers)
 	r.document.address in cross_account_readers
+	principal_account := s3_decrypt_reader_account(s, r)
+	principal_account != acct
+}
+
+# 同じアカウントの role の、S3 を経た接頭辞の下の復号だけの文（modules/kms の RolesViaS3ReadPrefix）。kms_key_policy.prefix_readers
+# に宣言した Key Policy の、cross_account_reader と同じ形で Principal が委任のアカウントの role の文に限り、12 が接頭辞の pattern を受ける。
+prefix_readers := object.get(object.get(data.policy_plan, "kms_key_policy", {}), "prefix_readers", [])
+
+prefix_reader(s, r, acct) if {
+	is_array(prefix_readers)
+	r.document.address in prefix_readers
+	s3_decrypt_reader_account(s, r) == acct
+}
+
+s3_decrypt_reader_account(s, r) := parts[0][2] if {
 	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource", "Condition"}
 	s.Effect == "Allow"
 	is_object(s.Principal)
@@ -529,7 +544,6 @@ cross_account_reader(s, r, acct) if {
 	parts := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$`, ps[0], 1)
 	count(parts) == 1
 	parts[0][1] == partition(r.body)
-	parts[0][2] != acct
 	lib.as_array(s.Action) == ["kms:Decrypt"]
 	s.Resource == "*"
 	object.keys(s.Condition) == {"StringEquals", "StringLike"}
@@ -581,6 +595,11 @@ deny contains msg if {
 deny contains msg if {
 	not is_array(cross_account_readers)
 	msg := "[PLAN-KMS-03] 宣言 kms_key_policy.cross_account_readers が配列ではありません"
+}
+
+deny contains msg if {
+	not is_array(prefix_readers)
+	msg := "[PLAN-KMS-12] 宣言 kms_key_policy.prefix_readers が配列ではありません"
 }
 
 deny contains msg if {
@@ -912,6 +931,14 @@ own_object_prefix(v, op, s, body) if {
 reader_object_prefix(v, op, s, r) if {
 	op == "stringlike"
 	cross_account_reader(s, r, account(r.body))
+	is_string(v)
+	some region in s3_regions(s)
+	regex.match(sprintf(`^arn:%s:s3:::[a-z0-9][a-z0-9.-]*-%s-%s-an/([^/*?${}]+/)+\*$`, [partition(r.body), account(r.body), region]), v)
+}
+
+reader_object_prefix(v, op, s, r) if {
+	op == "stringlike"
+	prefix_reader(s, r, account(r.body))
 	is_string(v)
 	some region in s3_regions(s)
 	regex.match(sprintf(`^arn:%s:s3:::[a-z0-9][a-z0-9.-]*-%s-%s-an/([^/*?${}]+/)+\*$`, [partition(r.body), account(r.body), region]), v)
