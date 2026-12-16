@@ -45,6 +45,7 @@
 "job:terraform-apply-prd.yaml:notify-success-prd-identity" = "deploy-critical"
 "job:terraform-apply-prd.yaml:notify-success-prd-workload" = "deploy-critical"
 "job:terraform-apply-sandbox.yaml:notify-failure" = "deploy-validation"
+"job:terraform-apply-sandbox.yaml:notify-revert" = "deploy-validation"
 "job:terraform-apply-sandbox.yaml:notify-success-sandbox-identity" = "deploy-validation"
 "job:terraform-apply-sandbox.yaml:notify-success-sandbox-workload" = "deploy-validation"
 "job:terraform-test-sandbox.yaml:notify-failure" = "deploy-validation"

@@ -124,10 +124,7 @@ func openApply(ctx context.Context, f applyFlags, workdir string, d deps) (apply
 	if digestOf(body) != f.Digest {
 		return applyContext{}, xerrors.Wrap(errMismatch, "版 ID で読んだ manifest の digest が起動の入力と違います")
 	}
-	if a.m, err = decodeManifest(body); err != nil {
-		return applyContext{}, err
-	}
-	if err := checkManifestKey(a.m, f.ManifestKey, f.Env, f.ExecutionID); err != nil {
+	if a.m, err = loadManifest(body, f.ManifestKey, f.Env, f.ExecutionID); err != nil {
 		return applyContext{}, err
 	}
 	if err := checkManifest(a.m, f, a.s, mechanism, a.ctl.digest, d.now()); err != nil {
@@ -188,11 +185,15 @@ func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext) (in
 	return k, hist, storeApproval(ctx, a.lg, approvalKey, approvalBody)
 }
 
-// checkClaims は、STS が受け付けた OIDC token の claim が、この起動の run と repository のもので、environment の claim が
-// 在れば `<env>-ops-apply` であることを確かめます。違えば errNotApproved です。
+// checkClaims は、STS が受け付けた OIDC token の claim が、この起動の run と repository の、run の初回の試行のもので、
+// environment の claim が在れば `<env>-ops-apply` であることを確かめます。違えば errNotApproved です。run の再実行は、
+// 承認の記録と試行の記録を前の試行と分けられないので受けない（ADR-0606 決定12）。
 func checkClaims(c oidcClaims, f applyFlags) error {
 	if c.RunID != f.RunID || c.Repository != f.Repository || (c.Environment != "" && c.Environment != f.Env+"-ops-apply") {
 		return xerrors.Wrap(errNotApproved, "引き受けた session の OIDC の claim が、起動の run・repository・environment と違います")
+	}
+	if c.RunAttempt != "1" {
+		return xerrors.Wrap(errNotApproved, "apply の run の再実行は受けません。新しい dispatch で起動し直してください")
 	}
 
 	return nil
@@ -531,19 +532,37 @@ func observeRecorded(ctx context.Context, d deps, svc services, lg ledger, m man
 		return observation{}, err
 	}
 
-	observed, requestID, err := observe(ctx, svc, read.Op)
+	observed, r, err := observe(ctx, svc, read.Op)
 	if err != nil {
-		return observation{}, err
+		return observation{}, recordReadFailure(ctx, d, lg, resultKey, result, r, err)
 	}
-	if requestID == "" {
+	if r.RequestID == "" {
 		return observation{}, xerrors.Wrap(errAWS, "読み取りの応答に要求 ID がありません")
 	}
-	result.RequestID, result.Written = requestID, d.now().UTC().Format(time.RFC3339Nano)
+	result.RequestID, result.Written = r.RequestID, d.now().UTC().Format(time.RFC3339Nano)
 	if err := lg.putJSON(ctx, resultKey, result); err != nil {
 		return observation{}, xerrors.Wrap(errRecord, "読み取りの結果を記録できません")
 	}
 
 	return observed, nil
+}
+
+// recordReadFailure は、失敗した読み取り（err）の応答が要求 ID を持てば、その要求 ID とエラーの code（読めなければ
+// unknownCode）を読み取りの結果に記録して err を返します（照合が要求 ID で event に当てる。ADR-0606 決定17）。要求 ID が
+// 無ければ記録しない。記録できなければ errRecord です。
+func recordReadFailure(ctx context.Context, d deps, lg ledger, key string, result readResultRecord, r callResult, err error) error {
+	if r.RequestID == "" {
+		return err
+	}
+	result.RequestID, result.ErrorCode, result.Written = r.RequestID, r.Code, d.now().UTC().Format(time.RFC3339Nano)
+	if result.ErrorCode == "" {
+		result.ErrorCode = unknownCode
+	}
+	if perr := lg.putJSON(ctx, key, result); perr != nil {
+		return xerrors.Wrap(errRecord, "失敗した読み取りの結果を記録できません")
+	}
+
+	return err
 }
 
 // sendLine は、1行の意図を記録し、ready で照らし直してから AWS へ1回送り、結果を記録します。意図を記録できなければ

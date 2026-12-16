@@ -201,6 +201,23 @@ hosts = [
   "account.us-east-1.amazonaws.com",
 ]
 
+# ops-migrate（ADR-0606）の plan と apply。terraform を呼ばず、aws-sdk-go-v2 で STS・記録の Bucket（S3）と、型付きの操作の
+# サービス（KMS・SNS）の provider の region の endpoint を呼ぶ。GitHub の承認の読み取りは base の api.github.com。
+[class.aws-ops]
+includes = ["aws-state"]
+hosts = [
+  "kms.ap-northeast-1.amazonaws.com",
+  "sns.ap-northeast-1.amazonaws.com",
+]
+
+# ops-migrate の照合（verify）。記録を S3 で読み、manifest のリージョンの集合（modules/default-regions の中）の各リージョンの
+# CloudTrail の LookupEvents を引く。
+[class.aws-ops-trail]
+includes = ["aws-state"]
+hosts = [
+  "cloudtrail.{default-regions}.amazonaws.com",
+]
+
 # repository-wide/ADR-0209 の集合（modules/default-regions の aws）の写し。ずれると egress-check が落とす。
 [region_set.default-regions]
 regions = [
@@ -250,12 +267,11 @@ jobs = ["deploy-gate-prd.yaml:run-plan-prd-identity", "terraform-plan-prd.yaml:p
 [root."env/prd"]
 jobs = ["deploy-gate-prd.yaml:run-plan-prd-workload", "terraform-plan-prd.yaml:prd-workload", "terraform-apply-prd.yaml:apply-prd-workload", "terraform-unlock-prd.yaml:unlock-prd-workload", "terraform-lock-hold-prd.yaml:hold-prd-workload", "terraform-drift.yaml:drift-prd-workload"]
 
-# sandbox は Pull Request の plan・drift・lock を残す job を持たない（README.md の「sandbox の apply の job」）。
 [root."env/sandbox/identity"]
-jobs = ["terraform-apply-sandbox.yaml:apply-sandbox-identity", "terraform-unlock-sandbox.yaml:unlock-sandbox-identity"]
+jobs = ["deploy-gate-sandbox.yaml:run-plan-sandbox-identity", "terraform-plan-sandbox.yaml:sandbox-identity", "terraform-apply-sandbox.yaml:apply-sandbox-identity", "terraform-unlock-sandbox.yaml:unlock-sandbox-identity", "terraform-lock-hold-sandbox.yaml:hold-sandbox-identity", "terraform-drift.yaml:drift-sandbox-identity"]
 
 [root."env/sandbox"]
-jobs = ["terraform-apply-sandbox.yaml:apply-sandbox-workload", "terraform-unlock-sandbox.yaml:unlock-sandbox-workload"]
+jobs = ["deploy-gate-sandbox.yaml:run-plan-sandbox-workload", "terraform-plan-sandbox.yaml:sandbox-workload", "terraform-apply-sandbox.yaml:apply-sandbox-workload", "terraform-unlock-sandbox.yaml:unlock-sandbox-workload", "terraform-lock-hold-sandbox.yaml:hold-sandbox-workload", "terraform-drift.yaml:drift-sandbox-workload"]
 
 # 検証の入口（ci-test-<env>-<use-case>）は、その use case の検証の fixture を apply し destroy する（README.md の「sandbox の検証の job」）。
 # 掃除の入口（ci-cleanup-<env>-<use-case>）は terraform を実行せず、同じ fixture の複製の余剰だけを消す。
@@ -632,13 +648,25 @@ classes = ["mise"]
 [job."deploy-gate-dev.yaml:deploy-source-check-dev"]
 classes = ["mise"]
 
+[job."deploy-gate-sandbox.yaml:deploy-source-check-sandbox"]
+classes = ["mise"]
+
 [job."deploy-gate-dev.yaml:detect-infra-code"]
+classes = ["mise"]
+
+[job."deploy-gate-sandbox.yaml:detect-infra-code"]
 classes = ["mise"]
 
 [job."deploy-gate-dev.yaml:plan-dev-identity"]
 classes = ["mise"]
 
+[job."deploy-gate-sandbox.yaml:plan-sandbox-identity"]
+classes = ["mise"]
+
 [job."deploy-gate-dev.yaml:plan-dev-workload"]
+classes = ["mise"]
+
+[job."deploy-gate-sandbox.yaml:plan-sandbox-workload"]
 classes = ["mise"]
 
 [job."deploy-gate-stg.yaml:deploy-source-check-stg"]
@@ -677,7 +705,13 @@ classes = ["terraform", "aws"]
 [job."deploy-gate-dev.yaml:run-plan-dev-identity"]
 classes = ["terraform", "aws"]
 
+[job."deploy-gate-sandbox.yaml:run-plan-sandbox-identity"]
+classes = ["terraform", "aws"]
+
 [job."deploy-gate-dev.yaml:run-plan-dev-workload"]
+classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
+
+[job."deploy-gate-sandbox.yaml:run-plan-sandbox-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."deploy-gate-stg.yaml:run-plan-stg-identity"]
@@ -716,6 +750,9 @@ classes = ["mise"]
 [job."terraform-plan-dev.yaml:detect-infra-code"]
 classes = ["mise"]
 
+[job."terraform-plan-sandbox.yaml:detect-infra-code"]
+classes = ["mise"]
+
 [job."terraform-plan-stg.yaml:detect-infra-code"]
 classes = ["mise"]
 
@@ -728,7 +765,13 @@ classes = ["terraform", "aws"]
 [job."terraform-plan-dev.yaml:dev-identity"]
 classes = ["terraform", "aws"]
 
+[job."terraform-plan-sandbox.yaml:sandbox-identity"]
+classes = ["terraform", "aws"]
+
 [job."terraform-plan-dev.yaml:dev-workload"]
+classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
+
+[job."terraform-plan-sandbox.yaml:sandbox-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."terraform-plan-stg.yaml:stg-identity"]
@@ -791,6 +834,9 @@ classes = ["mise"]
 [job."terraform-apply-dev.yaml:apply-infra-code-gate"]
 classes = ["mise"]
 
+[job."terraform-apply-sandbox.yaml:apply-infra-code-gate"]
+classes = ["mise"]
+
 [job."terraform-apply-stg.yaml:apply-infra-code-gate"]
 classes = ["mise"]
 
@@ -801,6 +847,9 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."terraform-apply-dev.yaml:apply-resource-order-check"]
+classes = ["mise"]
+
+[job."terraform-apply-sandbox.yaml:apply-resource-order-check"]
 classes = ["mise"]
 
 [job."terraform-apply-stg.yaml:apply-resource-order-check"]
@@ -815,6 +864,9 @@ classes = ["terraform"]
 [job."terraform-apply-dev.yaml:apply-layer-check"]
 classes = ["terraform"]
 
+[job."terraform-apply-sandbox.yaml:apply-layer-check"]
+classes = ["terraform"]
+
 [job."terraform-apply-stg.yaml:apply-layer-check"]
 classes = ["terraform"]
 
@@ -825,6 +877,9 @@ classes = ["terraform"]
 classes = ["mise"]
 
 [job."terraform-apply-dev.yaml:apply-root-check"]
+classes = ["mise"]
+
+[job."terraform-apply-sandbox.yaml:apply-root-check"]
 classes = ["mise"]
 
 [job."terraform-apply-stg.yaml:apply-root-check"]
@@ -839,7 +894,13 @@ classes = ["terraform", "aws"]
 [job."terraform-apply-dev.yaml:apply-dev-identity"]
 classes = ["terraform", "aws"]
 
+[job."terraform-apply-sandbox.yaml:apply-sandbox-identity"]
+classes = ["terraform", "aws"]
+
 [job."terraform-apply-dev.yaml:apply-dev-workload"]
+classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
+
+[job."terraform-apply-sandbox.yaml:apply-sandbox-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."terraform-apply-stg.yaml:apply-stg-identity"]
@@ -863,6 +924,9 @@ classes = ["mise"]
 [job."terraform-apply-dev.yaml:revert-plan"]
 classes = ["mise"]
 
+[job."terraform-apply-sandbox.yaml:revert-plan"]
+classes = ["mise"]
+
 [job."terraform-apply-stg.yaml:revert-plan"]
 classes = ["mise"]
 
@@ -873,6 +937,9 @@ classes = ["mise"]
 classes = []
 
 [job."terraform-apply-dev.yaml:revert-push"]
+classes = []
+
+[job."terraform-apply-sandbox.yaml:revert-push"]
 classes = []
 
 [job."terraform-apply-stg.yaml:revert-push"]
@@ -921,6 +988,9 @@ classes = ["mise"]
 [job."terraform-lock-hold-dev.yaml:hold-infra-code-gate"]
 classes = ["mise"]
 
+[job."terraform-lock-hold-sandbox.yaml:hold-infra-code-gate"]
+classes = ["mise"]
+
 [job."terraform-lock-hold-stg.yaml:hold-infra-code-gate"]
 classes = ["mise"]
 
@@ -933,7 +1003,13 @@ classes = ["terraform", "aws"]
 [job."terraform-lock-hold-dev.yaml:hold-dev-identity"]
 classes = ["terraform", "aws"]
 
+[job."terraform-lock-hold-sandbox.yaml:hold-sandbox-identity"]
+classes = ["terraform", "aws"]
+
 [job."terraform-lock-hold-dev.yaml:hold-dev-workload"]
+classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
+
+[job."terraform-lock-hold-sandbox.yaml:hold-sandbox-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."terraform-lock-hold-stg.yaml:hold-stg-identity"]
@@ -981,6 +1057,9 @@ classes = ["mise"]
 [job."terraform-drift.yaml:drift-target-dev"]
 classes = ["mise"]
 
+[job."terraform-drift.yaml:drift-target-sandbox"]
+classes = ["mise"]
+
 [job."terraform-drift.yaml:drift-target-stg"]
 classes = ["mise"]
 
@@ -991,6 +1070,9 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."terraform-drift.yaml:drift-infra-code-gate-dev"]
+classes = ["mise"]
+
+[job."terraform-drift.yaml:drift-infra-code-gate-sandbox"]
 classes = ["mise"]
 
 [job."terraform-drift.yaml:drift-infra-code-gate-stg"]
@@ -1005,7 +1087,13 @@ classes = ["terraform", "aws"]
 [job."terraform-drift.yaml:drift-dev-identity"]
 classes = ["terraform", "aws"]
 
+[job."terraform-drift.yaml:drift-sandbox-identity"]
+classes = ["terraform", "aws"]
+
 [job."terraform-drift.yaml:drift-dev-workload"]
+classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
+
+[job."terraform-drift.yaml:drift-sandbox-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."terraform-drift.yaml:drift-stg-identity"]
@@ -1074,33 +1162,6 @@ classes = ["mise", "aws-state"]
 [job."terraform-unlock-dev.yaml:unlock-dev-workload"]
 classes = ["mise", "aws-state"]
 
-[job."terraform-apply-sandbox.yaml:sandbox-source-check"]
-classes = ["mise"]
-
-[job."terraform-apply-sandbox.yaml:sandbox-infra-code-gate"]
-classes = ["mise"]
-
-[job."terraform-apply-sandbox.yaml:sandbox-resource-order-check"]
-classes = ["mise"]
-
-[job."terraform-apply-sandbox.yaml:sandbox-layer-check"]
-classes = ["terraform"]
-
-[job."terraform-apply-sandbox.yaml:sandbox-root-check"]
-classes = ["mise"]
-
-[job."terraform-apply-sandbox.yaml:sandbox-apply-reuse"]
-classes = ["mise"]
-
-[job."terraform-apply-sandbox.yaml:apply-sandbox-identity"]
-classes = ["terraform", "aws"]
-
-[job."terraform-apply-sandbox.yaml:apply-sandbox-workload"]
-classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
-
-[job."terraform-apply-sandbox.yaml:sandbox-apply"]
-classes = ["mise"]
-
 [job."terraform-unlock-sandbox.yaml:unlock-infra-code-gate"]
 classes = ["mise"]
 
@@ -1109,6 +1170,22 @@ classes = ["mise", "aws-state"]
 
 [job."terraform-unlock-sandbox.yaml:unlock-sandbox-workload"]
 classes = ["mise", "aws-state"]
+
+# ops-migrate の job（README.md の「ops-migrate の job」）。資格情報は ops-migrate が引き受け、approve の job は資格情報を持たない。
+[job."ops-migrate-sandbox.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-sandbox.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-sandbox.yaml:approve"]
+classes = []
+
+[job."ops-migrate-sandbox.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-sandbox.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
 
 [job."terraform-test-sandbox.yaml:test-infra-code-gate"]
 classes = ["mise"]

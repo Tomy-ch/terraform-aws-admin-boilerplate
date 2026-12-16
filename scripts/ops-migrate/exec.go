@@ -144,9 +144,9 @@ func lineAchieved(l manifestLine, o observation, from, to time.Time) bool {
 	return ok && expect.KeyID == o.KeyID
 }
 
-// observe は、読み取りの操作を1回送り、観測と応答の要求 ID を返します。対象が無いことを AWS が 4xx の code で返せば
-// Present が偽で、ほかの失敗は errAWS です。
-func observe(ctx context.Context, svc services, op operation) (observation, string, error) {
+// observe は、読み取りの操作を1回送り、観測と、応答の分類（classify。要求 ID を含む）を返します。対象が無いことを AWS が
+// 4xx の code で返せば Present が偽で、ほかの失敗は errAWS です。失敗でも、応答が在れば分類はその要求 ID と code を持つ。
+func observe(ctx context.Context, svc services, op operation) (observation, callResult, error) {
 	switch [2]string{op.Service, op.Operation} {
 	case [2]string{"kms", "describe-key"}:
 		return observeKey(ctx, svc.kms, op)
@@ -154,50 +154,49 @@ func observe(ctx context.Context, svc services, op operation) (observation, stri
 		return observeTopic(ctx, svc.sns, op)
 	}
 
-	return observation{}, "", xerrors.Wrap(errUnknownOp, "読み取りを送れない操作です")
+	return observation{}, callResult{}, xerrors.Wrap(errUnknownOp, "読み取りを送れない操作です")
 }
 
-// notFound は、err が、対象が無いことを AWS が 4xx の code で返したものかと、その要求 ID を返します。
-func notFound(err error, code string) (string, bool) {
-	r := classify(err, middleware.Metadata{})
-
-	return r.RequestID, r.Answered && r.Code == code
+func notFound(r callResult, code string) bool {
+	return r.Answered && r.Code == code
 }
 
 // observeKey は、KMS の鍵を DescribeKey で読みます。
-func observeKey(ctx context.Context, api kmsAPI, op operation) (observation, string, error) {
+func observeKey(ctx context.Context, api kmsAPI, op operation) (observation, callResult, error) {
 	out, err := api.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: argString(op, paramKeyID)})
 	if err != nil {
-		if id, ok := notFound(err, "NotFoundException"); ok {
-			return observation{}, id, nil
+		r := classify(err, middleware.Metadata{})
+		if notFound(r, "NotFoundException") {
+			return observation{}, r, nil
 		}
 
-		return observation{}, "", awsError(errAWS, "KMS", "DescribeKey", err)
+		return observation{}, r, awsError(errAWS, "KMS", "DescribeKey", err)
 	}
-	id := classify(nil, out.ResultMetadata).RequestID
+	r := classify(nil, out.ResultMetadata)
 	if out.KeyMetadata == nil || aws.ToString(out.KeyMetadata.KeyId) == "" {
-		return observation{}, id, xerrors.Wrap(errAWS, "DescribeKey の応答に鍵の ID がありません")
+		return observation{}, r, xerrors.Wrap(errAWS, "DescribeKey の応答に鍵の ID がありません")
 	}
 	o := observation{Present: true, KeyID: aws.ToString(out.KeyMetadata.KeyId), KeyState: string(out.KeyMetadata.KeyState)}
 	if out.KeyMetadata.DeletionDate != nil {
 		o.DeletionDate = *out.KeyMetadata.DeletionDate
 	}
 
-	return o, id, nil
+	return o, r, nil
 }
 
 // observeTopic は、SNS の topic を GetTopicAttributes で読みます。
-func observeTopic(ctx context.Context, api snsAPI, op operation) (observation, string, error) {
+func observeTopic(ctx context.Context, api snsAPI, op operation) (observation, callResult, error) {
 	out, err := api.GetTopicAttributes(ctx, &sns.GetTopicAttributesInput{TopicArn: argString(op, paramTopicARN)})
 	if err != nil {
-		if id, ok := notFound(err, "NotFound"); ok {
-			return observation{}, id, nil
+		r := classify(err, middleware.Metadata{})
+		if notFound(r, "NotFound") {
+			return observation{}, r, nil
 		}
 
-		return observation{}, "", awsError(errAWS, "SNS", "GetTopicAttributes", err)
+		return observation{}, r, awsError(errAWS, "SNS", "GetTopicAttributes", err)
 	}
 
-	return observation{Present: true}, classify(nil, out.ResultMetadata).RequestID, nil
+	return observation{Present: true}, classify(nil, out.ResultMetadata), nil
 }
 
 // send は、書き込みの操作を1回送ります（再試行しない）。err は SDK のエラーをそのまま返し、呼び手が classify で分ける。

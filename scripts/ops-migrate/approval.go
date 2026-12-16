@@ -61,9 +61,22 @@ type ghRun struct {
 	DisplayTitle string `json:"display_title"`
 	Status       string `json:"status"`
 	Conclusion   string `json:"conclusion"`
+	Event        string `json:"event"`
+	RunAttempt   int    `json:"run_attempt"`
+	Path         string `json:"path"`
 	Repository   struct {
 		FullName string `json:"full_name"`
 	} `json:"repository"`
+}
+
+func opsWorkflowPath(env string) string {
+	return ".github/workflows/ops-migrate-" + env + ".yaml"
+}
+
+// fromOpsWorkflow は、run が env の ops-migrate の workflow の、workflow_dispatch で起動した最初の attempt かを返します。
+// 別の workflow や再実行の attempt の、同じ題の run を承認として受けない。
+func fromOpsWorkflow(run ghRun, env string) bool {
+	return run.Event == "workflow_dispatch" && run.RunAttempt == 1 && run.Path == opsWorkflowPath(env)
 }
 
 // readRun は、run を読み、それが repository の run であることを確かめます。
@@ -100,7 +113,8 @@ func titleMatches(title, kind, env, executionID, digest, version string, lines [
 	return slices.Equal(slices.Compact(slices.Clone(got)), got) && slices.Equal(got, want)
 }
 
-// buildApproval は、承認の記録を組みます（ADR-0606 決定12・15）。applyRun は apply を起動している実行中（in_progress）の run で、題が
+// buildApproval は、承認の記録を組みます（ADR-0606 決定12・15）。applyRun と approveRun は、どちらも env の ops-migrate の
+// workflow の最初の attempt の workflow_dispatch の run（fromOpsWorkflow）に限る。applyRun は apply を起動している実行中（in_progress）の run で、題が
 // `ops-apply <env> <実行 ID> <digest> <版 ID>` にちょうど当たり、`<env>-ops-apply` の承認を受けていることを要する。
 // manifest が approve の行を持てば、approveRun は applyRun と別の、同じ repository の success で終わった run で、題が
 // `ops-approve <env> <実行 ID> <digest> <版 ID> <approve の行の digest>...`（行の digest の集合がちょうど一致）に当たり、
@@ -110,8 +124,8 @@ func buildApproval(api ghactions.API, m manifest, digest, version, env, reposito
 	if err != nil {
 		return approvalRecord{}, err
 	}
-	if run.Status != "in_progress" || !titleMatches(run.DisplayTitle, "ops-apply", env, m.ExecutionID, digest, version, nil) {
-		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s の題が、この manifest の apply の題の形に当たりません", applyRun)
+	if run.Status != "in_progress" || !fromOpsWorkflow(run, env) || !titleMatches(run.DisplayTitle, "ops-apply", env, m.ExecutionID, digest, version, nil) {
+		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s が、env の ops-migrate の workflow の最初の attempt の、実行中の、この manifest の apply の題の run ではありません", applyRun)
 	}
 	environment := env + "-ops-apply"
 	approver, err := runApprover(api, applyRun, environment)
@@ -160,9 +174,9 @@ func reconfirmRun(api ghactions.API, m manifest, digest, version, env, repositor
 	if err != nil {
 		return "", err
 	}
-	if re.Status != "completed" || re.Conclusion != "success" ||
+	if re.Status != "completed" || re.Conclusion != "success" || !fromOpsWorkflow(re, env) ||
 		!titleMatches(re.DisplayTitle, "ops-approve", env, m.ExecutionID, digest, version, digests) {
-		return "", xerrors.Wrapf(errNotApproved, "run %s は、この manifest の approve の行の再確認の題を持つ、success で終わった run ではありません", approveRun)
+		return "", xerrors.Wrapf(errNotApproved, "run %s は、env の ops-migrate の workflow の最初の attempt の、この manifest の approve の行の再確認の題を持つ、success で終わった run ではありません", approveRun)
 	}
 
 	return runApprover(api, approveRun, env+"-ops-approve")

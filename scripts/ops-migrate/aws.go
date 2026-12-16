@@ -79,6 +79,7 @@ var (
 // 検証したので、ここでは検証しない。
 type oidcClaims struct {
 	RunID       string `json:"run_id"`
+	RunAttempt  string `json:"run_attempt"`
 	Repository  string `json:"repository"`
 	Environment string `json:"environment"`
 }
