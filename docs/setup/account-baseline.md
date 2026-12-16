@@ -88,7 +88,7 @@
 1. `conftest/plan/decl.json` の `stateful_protection.allow` の `sandbox-workload` に、taint された region の VPC Block Public Access の address だけを、理由を添えて足す Pull Request を作り、線へ merge する。ほかの address を名指さない
 2. 線を sandbox のデプロイブランチへ昇格する。その merge の後の apply が、taint された resource を置き換える
 3. 置き換えの後、すぐに `stateful_protection.allow` の `sandbox-workload` の項目を外す Pull Request を作り、線へ merge する。許可を残したままの sandbox の plan は、当てる削除の無い許可として `PLAN-STATE-02` が落とすので、以後の sandbox の apply が止まる
-4. 許可を外した後の sandbox への昇格の Pull Request の plan（`plan-sandbox-workload`）で、その region の VPC Block Public Access の差分が0件であることを確かめる。置き換えの削除の側が provider の既定のリージョンの設定を外すので（#50838）、既定のリージョンの差分も0件であることを確かめる。差分が残れば、その昇格の apply が置き直す
+4. 許可を外した後の sandbox への昇格の Pull Request の plan の本体の job（`run-plan-sandbox-workload`）の要約と、そこから取り出す plan の全文で、その region の VPC Block Public Access の差分が0件であることを確かめる。置き換えの削除の側が provider の既定のリージョンの設定を外すので（#50838）、既定のリージョンの差分も0件であることを確かめる。差分が残れば、その昇格の apply が置き直す
 
 ### 3.5 deny-baseline-stop が拒むことを、sandbox で確かめる
 
