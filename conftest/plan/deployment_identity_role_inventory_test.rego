@@ -13,7 +13,7 @@ service_read := fixture.doc("aws_iam_policy", sprintf("%saws_iam_policy.service_
 
 pairs(keys) := [x | some k in keys; some x in [role(k), inline(k)]]
 
-valid := pairs(["apply_identity", "this[\"apply\"]", "this[\"plan\"]", "this[\"unlock\"]", "this[\"unlock_identity\"]"])
+valid := pairs(["apply_identity", "this[\"apply\"]", "this[\"plan\"]", "this[\"unlock\"]", "this[\"unlock_identity\"]", "this[\"ops_plan\"]", "this[\"ops_apply\"]", "this[\"ops_verify\"]"])
 
 sandbox_roles := pairs(["this[\"cleanup\"]", "this[\"integration\"]", "this[\"integration_config\"]"])
 

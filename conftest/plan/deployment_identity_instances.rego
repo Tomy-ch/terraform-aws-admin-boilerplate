@@ -166,6 +166,12 @@ deny contains msg if {
 
 deny contains msg if {
 	some i in members
+	some m in data.plan.deployment_identity_ops_roles.deny with input as lib.member_view(i) with data.policy_plan as lib.member_decl with data.plan.lib.member_form as true with data.plan.lib.instance_env as i.env
+	msg := sprintf("[PLAN-DIM-01] instance %s: %s", [i.name, m])
+}
+
+deny contains msg if {
+	some i in members
 	management := lib.canonical_account
 	some m in data.plan.deployment_identity_organization_trail.deny with input as lib.member_view(i) with data.policy_plan as lib.member_decl with data.plan.lib.member_form as true with data.plan.lib.instance_env as i.env with data.plan.lib.instance_management_account as management
 	msg := sprintf("[PLAN-DIM-01] instance %s: %s", [i.name, m])

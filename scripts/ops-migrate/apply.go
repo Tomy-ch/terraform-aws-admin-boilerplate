@@ -25,6 +25,7 @@ var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // 起動した run、ApproveRunID は approve の行の再確認を受けた run です。
 type applyFlags struct {
 	commonFlags
+	ManifestKey  string
 	Digest       string
 	VersionID    string
 	Repository   string
@@ -66,6 +67,8 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 // validate は、apply の起動の値の形を確かめます。
 func (f applyFlags) validate() error {
 	switch {
+	case !validManifestKey(f.ManifestKey, f.Env, f.ExecutionID):
+		return xerrors.Wrap(errUsage, "-manifest-key が、env と実行 ID の manifest の key の形ではありません")
 	case !digestPattern.MatchString(f.Digest):
 		return xerrors.Wrap(errUsage, "-digest は64桁の16進ではありません")
 	case !validVersionID(f.VersionID):
@@ -114,11 +117,7 @@ func openApply(ctx context.Context, f applyFlags, workdir string, d deps) (apply
 	}
 	a.svc = d.services(f.Region, a.s)
 	a.lg = ledger{api: a.svc.ledger, bucket: f.Bucket}
-	key, err := recordKey(recordManifest, f.Env, f.ExecutionID, 0, 0)
-	if err != nil {
-		return applyContext{}, err
-	}
-	body, err := a.lg.get(ctx, key, f.VersionID)
+	body, err := a.lg.get(ctx, f.ManifestKey, f.VersionID)
 	if err != nil {
 		return applyContext{}, err
 	}
@@ -126,6 +125,9 @@ func openApply(ctx context.Context, f applyFlags, workdir string, d deps) (apply
 		return applyContext{}, xerrors.Wrap(errMismatch, "版 ID で読んだ manifest の digest が起動の入力と違います")
 	}
 	if a.m, err = decodeManifest(body); err != nil {
+		return applyContext{}, err
+	}
+	if err := checkManifestKey(a.m, f.ManifestKey, f.Env, f.ExecutionID); err != nil {
 		return applyContext{}, err
 	}
 	if err := checkManifest(a.m, f, a.s, mechanism, a.ctl.digest, d.now()); err != nil {

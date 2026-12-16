@@ -11,22 +11,15 @@ locals {
   bucket_name = "${var.name}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
   # aws_s3_bucket.this.arn は作成の plan で決まらない。S3 の ARN は region とアカウントを持たないので名前から組める。
   bucket_arn = "arn:${data.aws_partition.current.partition}:s3:::${local.bucket_name}"
-  account    = data.aws_caller_identity.current.account_id
 
-  writer_pairs = flatten([for e in sort(keys(var.writers)) : [for a in sort(setunion(var.writers[e].plan, var.writers[e].apply)) : { env = e, arn = a }]])
+  writer_pairs = flatten([for e in sort(keys(var.writers)) : [for a in sort(setunion(var.writers[e].plan, var.writers[e].apply)) : { env = e, arn = a, role = contains(var.writers[e].plan, a) ? "plan" : "apply" }]])
   reader_pairs = flatten([for e in sort(keys(var.readers)) : [for a in sort(var.readers[e]) : { env = e, arn = a }]])
 }
 
 # ARN が apply で決まる場合も、Key Policy と Bucket Policy を書き込む前に precondition を評価する。鍵は output の inputs_id を経て待つ。
 resource "terraform_data" "inputs" {
   lifecycle {
-    # 鍵は、同じアカウントの role に接頭辞の下の復号だけを許す形を持たない（modules/kms の users.roles の read は object を名指す）。
-    # 読めない読み手を Bucket Policy だけに置かない。
-    precondition {
-      condition     = alltrue([for p in local.reader_pairs : split(":", p.arn)[4] != local.account])
-      error_message = "readers に、記録の Bucket と同じアカウントの role は渡せません。"
-    }
-    # 書き手に復号を許さない（ops-ledger/ADR-0201）。読み手と兼ねると、鍵と Bucket Policy の読み取りが書き手に付く。
+    # plan の書き手に復号を許さない（ops-ledger/ADR-0201 決定4）。読み手と兼ねると、鍵と Bucket Policy の読み取りが plan の書き手に付く。
     precondition {
       condition     = length(setintersection(toset([for p in local.writer_pairs : p.arn]), toset([for p in local.reader_pairs : p.arn]))) == 0
       error_message = "同じ role を writers と readers の両方に渡さないでください。"

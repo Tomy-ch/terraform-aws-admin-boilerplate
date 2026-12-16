@@ -12,8 +12,7 @@ import (
 type recordKind int
 
 const (
-	recordManifest recordKind = iota
-	recordApproval
+	recordApproval recordKind = iota
 	recordAttemptStart
 	recordIntent
 	recordResult
@@ -24,7 +23,53 @@ const (
 var (
 	recordEnvPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	executionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	// assumedRoleIDPattern は、STS が返す AssumedRoleId（`<role の ID>:<session の名前>`）の形です。
+	assumedRoleIDPattern = regexp.MustCompile(`^(AROA[0-9A-Z]{1,124}):([A-Za-z0-9+=,.@_-]{2,64})$`)
 )
+
+// Bucket Policy が `${aws:userid}` 配下の manifest だけに書き込みを許すため、key に STS の `AssumedRoleId` を使う。
+func manifestKey(env, executionID, assumedRoleID string) (string, error) {
+	if _, err := executionPrefix(env, executionID); err != nil {
+		return "", err
+	}
+	m := assumedRoleIDPattern.FindStringSubmatch(assumedRoleID)
+	if m == nil || m[2] != executionID {
+		return "", xerrors.Wrap(errRecordKey, "AssumedRoleId が role の ID と実行 ID の組ではありません")
+	}
+
+	return env + "/" + assumedRoleID + "/manifest.json", nil
+}
+
+func validManifestKey(key, env, executionID string) bool {
+	id, ok := strings.CutPrefix(key, env+"/")
+	if !ok {
+		return false
+	}
+	id, ok = strings.CutSuffix(id, "/manifest.json")
+	if !ok {
+		return false
+	}
+	want, err := manifestKey(env, executionID, id)
+
+	return err == nil && want == key
+}
+
+func checkManifestKey(m manifest, key, env, executionID string) error {
+	want, err := manifestKey(env, executionID, m.PlanSession.AssumedRoleID)
+	if err != nil || want != key {
+		return xerrors.Wrap(errMismatch, "manifest の plan の session から組み直した key が、読んだ key と違います")
+	}
+
+	return nil
+}
+
+func executionPrefix(env, executionID string) (string, error) {
+	if !recordEnvPattern.MatchString(env) || !executionPattern.MatchString(executionID) {
+		return "", xerrors.Wrap(errRecordKey, "env か実行 ID の形が誤っています")
+	}
+
+	return env + "/" + executionID + "/", nil
+}
 
 // approvalRecord は、承認の記録です。manifest の digest と版 ID の組に結び付け、approve の行の本人による再確認を含む
 // （ADR-0606 決定12・15）。
@@ -117,20 +162,18 @@ type readResultRecord struct {
 }
 
 func recordKey(kind recordKind, env, executionID string, attempt, line int) (string, error) {
-	if !recordEnvPattern.MatchString(env) || !executionPattern.MatchString(executionID) {
-		return "", xerrors.Wrap(errRecordKey, "env か実行 ID の形が誤っています")
+	prefix, err := executionPrefix(env, executionID)
+	if err != nil {
+		return "", err
 	}
 
-	base := env + "/" + executionID
-	needAttempt := kind >= recordApproval && kind <= recordResolution
+	base := strings.TrimSuffix(prefix, "/")
 	needLine := kind == recordIntent || kind == recordResult || kind == recordResolution
-	if needAttempt != (attempt > 0) || needLine != (line > 0) || attempt < 0 || line < 0 {
+	if attempt < 1 || needLine != (line > 0) || line < 0 {
 		return "", xerrors.Wrapf(errRecordKey, "種類 %d に試行 %d と行 %d は合いません", kind, attempt, line)
 	}
 
 	switch kind {
-	case recordManifest:
-		return base + "/manifest.json", nil
 	case recordApproval:
 		return fmt.Sprintf("%s/attempt-%d/approval.json", base, attempt), nil
 	case recordAttemptStart:
