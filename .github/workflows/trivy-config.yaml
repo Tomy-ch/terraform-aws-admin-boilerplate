@@ -18,6 +18,7 @@ on:
       - 'production'
       - 'staging'
       - 'develop'
+      - 'sandbox'
       - 'release/**'
       - 'hotfix/**'
     paths:
