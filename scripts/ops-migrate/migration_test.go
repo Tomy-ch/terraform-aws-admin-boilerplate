@@ -100,3 +100,58 @@ func Test_parseLine(t *testing.T) {
 		})
 	}
 }
+
+func Test_substituteAccount(t *testing.T) {
+	t.Parallel()
+
+	const account = "111122223333"
+	for name, c := range map[string]struct {
+		argv, want []string
+	}{
+		"値の ${account_id} を置き換える": {
+			[]string{"sns", "delete-topic", "--topic-arn", "arn:aws:sns:r:${account_id}:t"},
+			[]string{"sns", "delete-topic", "--topic-arn", "arn:aws:sns:r:111122223333:t"},
+		},
+		"1つの値の中の複数の印を置き換える": {
+			[]string{"sns", "delete-topic", "--topic-arn", "${account_id}-${account_id}"},
+			[]string{"sns", "delete-topic", "--topic-arn", "111122223333-111122223333"},
+		},
+		"$ の無い行はそのまま": {
+			[]string{"kms", "delete-alias", "--alias-name", "alias/a"},
+			[]string{"kms", "delete-alias", "--alias-name", "alias/a"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := substituteAccount(c.argv, account)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, c := range map[string]struct {
+		argv    []string
+		account string
+	}{
+		"サービスの $":            {[]string{"${account_id}", "delete-topic", "--topic-arn", "t"}, account},
+		"操作の $":              {[]string{"sns", "${account_id}", "--topic-arn", "t"}, account},
+		"option の名前の $":      {[]string{"sns", "delete-topic", "--${account_id}", "t"}, account},
+		"2つ目の option の名前の $": {[]string{"kms", "schedule-key-deletion", "--key-id", "k", "--$x", "7"}, account},
+		"印の外の $":             {[]string{"sns", "delete-topic", "--topic-arn", "$HOME"}, account},
+		"別の名前の印":             {[]string{"sns", "delete-topic", "--topic-arn", "${account}"}, account},
+		"印の前の余分な $":          {[]string{"sns", "delete-topic", "--topic-arn", "$${account_id}"}, account},
+		"閉じない印":              {[]string{"sns", "delete-topic", "--topic-arn", "${account_id"}, account},
+		"12桁でない account":     {[]string{"sns", "delete-topic", "--topic-arn", "t"}, "11112222333"},
+		"13桁の account":       {[]string{"sns", "delete-topic", "--topic-arn", "t"}, "1111222233334"},
+		"数字でない account":      {[]string{"sns", "delete-topic", "--topic-arn", "t"}, "11112222333x"},
+		"空の account":         {[]string{"sns", "delete-topic", "--topic-arn", "t"}, ""},
+	} {
+		t.Run(name+"は errMigration", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := substituteAccount(c.argv, c.account)
+			require.ErrorIs(t, err, errMigration)
+		})
+	}
+}
