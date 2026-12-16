@@ -1215,11 +1215,27 @@ func jobName(j wfJob) string {
 // （make ci-sandbox-reuse を走らせる job。ちょうど1つ）を needs に過不足なく持ち、if: を always() にし、決まった判定の
 // step（[sandboxJudgeRun]）と、Pull Request の head の commit の HEAD_SHA で判定する。apply の job を
 // required の context にすると、if: が偽の skip と needs 先の失敗の skip が成功として数えられる。同じ workflow に
-// apply の job が無ければ、判定する対象が無いので違反にする。ruleset がこの context を required としているのに報告する
-// job が無いことは [directFindings] が見る。
+// apply の job が無ければ、判定する対象が無いので違反にする。照合の job（make ci-sandbox-reuse）を持つ workflow に判定の
+// job がちょうど1つ無ければ違反にする —— ruleset がこの context を required としないので、[directFindings] は判定の
+// job の欠けを見ない。
 func sandboxJudgeFindings(docs []wfDoc, download gomodules.Download) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, d := range docs {
+		judges, reuse := 0, 0
+		for _, j := range d.jobs {
+			switch {
+			case j.id == requiredchecks.SandboxContext:
+				judges++
+			case runsEntry(j, reuseRun):
+				reuse++
+			}
+		}
+		if reuse > 0 && judges != 1 {
+			findings = append(findings, lintreport.Finding{
+				File: d.file, Line: 1,
+				Message: fmt.Sprintf("照合の job（make ci-sandbox-reuse）を持つ workflow に、判定の job `%s` がちょうど1つ要ります（%d 件）", requiredchecks.SandboxContext, judges),
+			})
+		}
 		for _, j := range d.jobs {
 			if j.id != requiredchecks.SandboxContext {
 				continue

@@ -129,6 +129,15 @@ func Test_orderFindings(t *testing.T) {
 		"PR_NUMBER が無い": {
 			from: "          PR_NUMBER: ${{ github.event.pull_request.number }}\n", to: "", want: "env の `PR_NUMBER` を",
 		},
+		"受付の step に shell: を置く": {
+			from: "      - name: Order\n", to: "      - name: Order\n        shell: bash\n", want: "shell: を置けません",
+		},
+		"受付の step に working-directory: を置く": {
+			from: "      - name: Order\n", to: "      - name: Order\n        working-directory: x\n", want: "working-directory: を置けません",
+		},
+		"受付の step の env に MAKEFLAGS を足す": {
+			from: "          GH_TOKEN: ${{ github.token }}\n", to: "          GH_TOKEN: ${{ github.token }}\n          MAKEFLAGS: -n\n", want: "env に `MAKEFLAGS` を置けません",
+		},
 		"env が無い": {
 			from: "        env:\n          GH_TOKEN: ${{ github.token }}\n          BASE_REF: ${{ github.base_ref }}\n          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          PR_NUMBER: ${{ github.event.pull_request.number }}\n", to: "", want: "env の `GH_TOKEN` を",
 		},
@@ -165,6 +174,17 @@ func Test_orderStepFindings(t *testing.T) {
 		got := collect(t, src)
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0], "の step の後に置いてください")
+	})
+
+	t.Run("受付の step に id を置いても違反にしない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, collect(t, strings.Replace(orderWorkflow, "      - name: Order\n", "      - name: Order\n        id: order\n", 1)))
+	})
+
+	t.Run("env が mapping でなければ、4つの値の欠けとして落ちる", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(orderWorkflow, "        env:\n          GH_TOKEN: ${{ github.token }}\n          BASE_REF: ${{ github.base_ref }}\n          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          PR_NUMBER: ${{ github.event.pull_request.number }}\n", "        env: ${{ fromJSON(x) }}\n", 1)
+		assert.Len(t, collect(t, src), 4)
 	})
 
 	t.Run("run が文字列でない step は数えない", func(t *testing.T) {

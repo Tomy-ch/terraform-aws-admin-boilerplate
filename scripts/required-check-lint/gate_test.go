@@ -1766,9 +1766,18 @@ func Test_sandboxJudgeFindings(t *testing.T) {
 		assert.Contains(t, messages(sandboxJudgeFindings([]wfDoc{sandboxDoc(t, "", "")}, gomodules.Download{})), "判定の step より前の step に run: を置けません")
 	})
 
-	t.Run("判定の job の無い workflow は対象にしない", func(t *testing.T) {
+	// ruleset がこの context を required としないので、判定の job の欠けを見るのはこの検査だけである。
+	t.Run("照合の job を持つ workflow に判定の job が無ければ落ちる", func(t *testing.T) {
 		t.Parallel()
 		d := sandboxDoc(t, "  sandbox-apply:\n", "  other-judge:\n")
+		got := sandboxJudgeFindings([]wfDoc{d}, sandboxfixture.Download(t))
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "判定の job `sandbox-apply` がちょうど1つ要ります（0 件）")
+	})
+
+	t.Run("照合の job も判定の job も無い workflow は対象にしない", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/other.yaml", "on:\n  pull_request:\njobs:\n  a:\n    steps:\n      - run: make ci-apply-sandbox-identity RUNNER_MODE=host\n")
 		assert.Empty(t, sandboxJudgeFindings([]wfDoc{d}, sandboxfixture.Download(t)))
 	})
 

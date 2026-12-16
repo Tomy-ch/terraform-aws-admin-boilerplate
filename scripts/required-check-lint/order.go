@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -22,6 +23,9 @@ var orderEnv = []string{
 	"HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
 	"PR_NUMBER: ${{ github.event.pull_request.number }}",
 }
+
+// orderStepKeys は、受付の step に置いてよいキー。
+var orderStepKeys = []string{"name", "id", "env", "run"}
 
 // orderFindings は、after を持つデプロイブランチごとに、その宛先の gate の workflow（deploy-gate-<env>.yaml）の出所の検査の
 // job（deploy-source-check-<env>）が受付を走らせることを検査します。workflow か job が無ければ違反にする —— 受付を
@@ -86,16 +90,27 @@ func orderStepFindings(j wfJob, add func(int, string, ...any)) {
 			if source < 0 {
 				add(r.Line, "`%s` の step は、`%s` の step の後に置いてください", orderRun, sourceRun)
 			}
-			for _, key := range []string{"if", "continue-on-error"} {
-				if k, _ := lookup(st, key); k != nil {
-					add(k.Line, "`%s` の step に %s: を置けません。受付を飛ばしたまま required を満たします", orderRun, key)
+			// if・continue-on-error は受付を飛ばすか失敗を無視し、shell・working-directory と余分な env（MAKEFLAGS など）は
+			// make の振る舞いを替える。どれも、受付を走らせないまま required を満たす。
+			for i := 0; i+1 < len(st.Content); i += 2 {
+				if k := st.Content[i]; !slices.Contains(orderStepKeys, k.Value) {
+					add(k.Line, "`%s` の step に %s: を置けません。受付を走らせないまま required を満たします", orderRun, k.Value)
 				}
 			}
 			_, env := lookup(st, "env")
+			want := map[string]string{}
 			for _, kv := range orderEnv {
-				name, want, _ := strings.Cut(kv, ": ")
-				if _, v := lookup(env, name); v == nil || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != want {
-					add(r.Line, "`%s` の step の env の `%s` を `%s` にしてください", orderRun, name, want)
+				name, value, _ := strings.Cut(kv, ": ")
+				want[name] = value
+				if _, v := lookup(env, name); v == nil || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != value {
+					add(r.Line, "`%s` の step の env の `%s` を `%s` にしてください", orderRun, name, value)
+				}
+			}
+			if env != nil && env.Kind == yaml.MappingNode {
+				for i := 0; i < len(env.Content); i += 2 {
+					if k := env.Content[i]; want[k.Value] == "" {
+						add(k.Line, "`%s` の step の env に `%s` を置けません。make の振る舞いを替えます", orderRun, k.Value)
+					}
 				}
 			}
 		}
