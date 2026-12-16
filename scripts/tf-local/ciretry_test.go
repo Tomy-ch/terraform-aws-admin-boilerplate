@@ -4395,7 +4395,7 @@ func Test_retryExclusiveCopyDrift(t *testing.T) {
 			map[string]any{"role_name": retryRoleName, "policy_arns": []any{retryOldARN}}, map[string]any{"role_name": retryRoleName, "policy_arns": []any{retryOldARN, retryNewARN}})
 		done := []string{retryPolicyAdr, retryAttachAdr}
 		assert.True(t, retryExclusiveCopyDrift(p, drift, []string{"policy_arns"}, retryEvidence{Completed: done, Created: map[string]string{retryPolicyAdr: retryNewARN}}, state))
-		other := retryEvidence{Completed: done, Created: map[string]string{retryModule + "aws_iam_policy.other[0]": retryNewARN}}
+		other := retryEvidence{Completed: done, Created: map[string]string{retryModule + "aws_iam_policy.audit_evidence_read[1]": retryNewARN}}
 		assert.False(t, retryExclusiveCopyDrift(p, drift, []string{"policy_arns"}, other, state))
 	})
 
@@ -4469,7 +4469,7 @@ func Test_retryPolicyCopyDrift(t *testing.T) {
 		drift := copyRC(t, retryPolicyAdr, managedPolicyType, []string{"update"}, map[string]any{"arn": retryNewARN, "attachment_count": 0}, map[string]any{"arn": retryNewARN, "attachment_count": 1})
 		done := []string{retryPolicyAdr, retryAttachAdr}
 		assert.True(t, retryPolicyCopyDrift(p, drift, []string{"attachment_count"}, retryEvidence{Completed: done, Created: map[string]string{retryPolicyAdr: retryNewARN}}, state))
-		other := retryEvidence{Completed: done, Created: map[string]string{retryModule + "aws_iam_policy.other[0]": retryNewARN}}
+		other := retryEvidence{Completed: done, Created: map[string]string{retryModule + "aws_iam_policy.audit_evidence_read[1]": retryNewARN}}
 		assert.False(t, retryPolicyCopyDrift(p, drift, []string{"attachment_count"}, other, state))
 	})
 
