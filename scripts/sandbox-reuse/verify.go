@@ -43,7 +43,7 @@ var (
 	errRecord = xerrors.New("apply の記録を一意に読めません")
 	// stepRecord は、apply の step の名前が持つ Pull Request の記録。値は GitHub が event から入れる。
 	stepRecord = regexp.MustCompile(`^(Apply the (?:identity|workload) root) for pull request ([1-9][0-9]*) from (\S+) to (\S+) at ([0-9a-f]{40})$`)
-	jobURL     = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/actions/runs/([0-9]+)/job/([0-9]+)$`)
+	jobURL     = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/actions/runs/([0-9]+)/job/([0-9]+)$`)
 	fullSHA    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
@@ -275,8 +275,15 @@ func deploymentJob(a api, in input, d deployment, environment string, r root) (j
 		}
 	}
 	m := jobURL.FindStringSubmatch(logURL)
-	if m == nil || m[1] != in.repo {
+	if m == nil {
 		return job{}, xerrors.Wrapf(errRecord, "deployment %d の status の log_url を job として読めません（%q）", d.ID, logURL)
+	}
+	same, err := a.sameRepo(in, m[1])
+	if err != nil {
+		return job{}, err
+	}
+	if !same {
+		return job{}, xerrors.Wrapf(errRecord, "deployment %d の status の log_url が別のリポジトリ %q を指します", d.ID, m[1])
 	}
 	jobID, err1 := strconv.ParseInt(m[3], 10, 64)
 	runID, err2 := strconv.ParseInt(m[2], 10, 64)

@@ -60,6 +60,13 @@ identity-wildcard-allows-check:
 identity-wildcard-allows-propose:
 	@$(call RUN_SCRIPT,identity-wildcard-allows,propose -inputs "$(TF_POLICY_INPUT)/run/env/inputs")
 
+# Terraform の外の AWS の操作の制御ファイル（ADR-0606 決定9-11、scripts/ops-migrate）。canary は ops-migrate が本検査の前に走らせる。
+OPS_CONTROL = ops/control.json
+
+.PHONY: ops-migrate-check ## Terraform の外の AWS の操作の制御ファイル（ops/control.json）の静的な検査
+ops-migrate-check:
+	@$(call RUN_SCRIPT,ops-migrate,check -control $(OPS_CONTROL))
+
 # reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる（-j2 で Rego のテストと
 # 並べると、ホストとツールランナーが同じ tmp/bin の道具を建て合う）。CI は Rego のテストを別の job で走らせ、tf-policy-eval
 # を呼ぶ。

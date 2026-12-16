@@ -236,6 +236,26 @@ func Test_evaluate(t *testing.T) {
 			assert.False(t, c.heldByWindow())
 		})
 
+		// mise の版の先頭は年なので、年を跨いだ版を major 跨ぎとして待たせると、窓を満たしても上がらない。
+		t.Run("mise 本体は年を跨いだ版も窓を満たせば更新先に選ぶ", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/repos/jdx/mise/releases?per_page=100": `[
+					{"tag_name":"v2027.1.3","published_at":"` + daysAgo(2) + `","prerelease":false,"draft":false},
+					{"tag_name":"v2027.1.0","published_at":"` + daysAgo(20) + `","prerelease":false,"draft":false},
+					{"tag_name":"v2026.12.0","published_at":"` + daysAgo(40) + `","prerelease":false,"draft":false}
+				]`,
+			})
+
+			c := evaluate(t.Context(), client, tool{
+				key: miseSelfKey, version: "2026.12.0", backend: miseSelfKey, self: true,
+			}, outdatedNow)
+
+			require.NoError(t, c.err)
+			assert.Equal(t, "2027.1.0", c.eligible)
+			assert.True(t, c.actionable())
+		})
+
 		t.Run("major を跨ぐ版は更新先に選ばない", func(t *testing.T) {
 			t.Parallel()
 			client := upstreamStub(t, map[string]string{
@@ -470,6 +490,31 @@ func Test_outdatedReport(t *testing.T) {
 			assert.Contains(t, body, "| **"+semgrepNewer+"** | 20d | `"+semgrepFile+"`（同じファイルの `SEMGREP_RULES_SHA256` も同時に上げる） |")
 		})
 
+		// mise 本体を [tools] へ足すと、min_version の写しも digest も動かないまま宣言だけが2つになる。
+		t.Run("mise 本体の行は min_version と pin-mise-resolve を添える", func(t *testing.T) {
+			t.Parallel()
+			body := outdatedReport([]candidate{
+				{
+					tool:     tool{key: miseSelfKey, version: "2026.11.7", backend: miseSelfKey, file: miseFile, self: true},
+					eligible: "2026.12.0", eligibleAge: 14, window: releaseWindowDays,
+				},
+			}, outdatedNow)
+
+			assert.Contains(t, body, "| **2026.12.0** | 14d | `"+miseFile+"`（`min_version` を上げ、`make pin-mise-resolve` で写しを書く） |")
+		})
+
+		t.Run("窓待ちの mise 本体の行も min_version と pin-mise-resolve を添える", func(t *testing.T) {
+			t.Parallel()
+			body := outdatedReport([]candidate{
+				{
+					tool:   tool{key: miseSelfKey, version: "2026.12.0", backend: miseSelfKey, file: miseFile, self: true},
+					latest: "2026.12.8", latestAge: 1, window: releaseWindowDays,
+				},
+			}, outdatedNow)
+
+			assert.Contains(t, body, "| `"+miseSelfKey+"`（`min_version`。上げるときは `make pin-mise-resolve` で写しを書く） | 2026.12.0 | 2026.12.8 | 1d | 14d |")
+		})
+
 		t.Run("版の宣言の行は SEMGREP_RULES_SHA256 に触れない", func(t *testing.T) {
 			t.Parallel()
 			body := outdatedReport([]candidate{
@@ -480,6 +525,7 @@ func Test_outdatedReport(t *testing.T) {
 			}, outdatedNow)
 
 			assert.NotContains(t, body, "SEMGREP_RULES_SHA256")
+			assert.NotContains(t, body, "min_version")
 		})
 
 		t.Run("どちらも無ければ両方の節がなしになる", func(t *testing.T) {

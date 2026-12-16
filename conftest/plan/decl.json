@@ -1349,37 +1349,7 @@
         "aws_ssoadmin_permission_set"
       ],
       "allow": {
-        "admin-workload": [
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
-        ],
-        "security-workload": [
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
-        ],
         "log-archive-workload": [
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
-        ],
-        "dev-workload": [
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
-        ],
-        "stg-workload": [
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
-        ],
-        "prd-workload": [
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
-          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
-        ],
-        "sandbox-workload": [
           {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
           {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
           {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
@@ -1844,7 +1814,8 @@
         ]
       },
       "cross_account_describers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
-      "cross_account_readers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
+      "cross_account_writers": ["module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"],
+      "cross_account_readers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this", "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"],
       "named_administrators": ["module.organization_baseline.module.ec2_report.aws_kms_key_policy.this"],
       "named_user_statement_sids": ["BootstrapExecutorKeyAdministration"],
       "provisioned": {

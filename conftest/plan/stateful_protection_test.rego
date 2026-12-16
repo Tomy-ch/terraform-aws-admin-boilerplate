@@ -955,8 +955,9 @@ test_violation_unknown_update_without_owned_declaration if {
 	fixture.has("[PLAN-STATE-08] p.json: module.x.aws_kms_key.this の policy を書く変更です", msgs)
 }
 
-# 宣言の許可（ops-notification の us-east-1 の Topic と鍵の撤去。ops-notification/ADR-0001 決定1）が、7つの workload root の
-# 旧の address（index なし）の削除と管理からの除外に当たり、index を付けた address には当たらない。
+# 宣言の許可（ops-notification の us-east-1 の Topic と鍵の撤去。ops-notification/ADR-0001 決定1）が、まだ当てていない
+# log-archive の workload root の旧の address（index なし）の削除と管理からの除外に当たり、index を付けた address と、当て終えて
+# 許可を外した root には当たらない。
 ops_retired := [
 	["module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "aws_sns_topic"],
 	["module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "aws_kms_key"],
@@ -969,14 +970,20 @@ ops_state(root, actions, suffix) := [{"path": sprintf("%s.json", [root]), "conte
 }}]
 
 test_pass_declared_ops_notification_us_east_1_retirement if {
-	every e in ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"] {
-		every actions in [["delete"], ["forget"]] {
-			count(stateful_protection.deny) == 0 with input as ops_state(sprintf("%s-workload", [e]), actions, "")
-		}
+	every actions in [["delete"], ["forget"]] {
+		count(stateful_protection.deny) == 0 with input as ops_state("log-archive-workload", actions, "")
 	}
 }
 
 test_violation_declared_ops_notification_us_east_1_retirement_with_index if {
-	msgs := stateful_protection.deny with input as ops_state("dev-workload", ["delete"], "[0]")
-	fixture.has("[PLAN-STATE-01] dev-workload.json: 保護の対象 module.ops_notification.module.us_east_1_topic[0].aws_kms_key.this を", msgs)
+	msgs := stateful_protection.deny with input as ops_state("log-archive-workload", ["delete"], "[0]")
+	fixture.has("[PLAN-STATE-01] log-archive-workload.json: 保護の対象 module.ops_notification.module.us_east_1_topic[0].aws_kms_key.this を", msgs)
+}
+
+test_violation_ops_notification_us_east_1_retirement_in_applied_roots if {
+	every e in ["admin", "security", "dev", "stg", "prd", "sandbox"] {
+		root := sprintf("%s-workload", [e])
+		msgs := stateful_protection.deny with input as ops_state(root, ["forget"], "")
+		fixture.has(sprintf("[PLAN-STATE-01] %s.json: 保護の対象 module.ops_notification.module.us_east_1_topic.aws_kms_key.this を", [root]), msgs)
+	}
 }
