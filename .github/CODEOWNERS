@@ -75,6 +75,8 @@ scripts/replica-probe-account-baseline/   @Tomy-ch
 scripts/replica-probe-private-aws-access/ @Tomy-ch
 scripts/replica-probe-image-registry/     @Tomy-ch
 scripts/replica-probe-security-tooling/   @Tomy-ch
+scripts/replica-probe-ops-notification/   @Tomy-ch
+scripts/replica-probe-ops-ledger/         @Tomy-ch
 scripts/sandbox-cleanup/                  @Tomy-ch
 scripts/replica-scope/                    @Tomy-ch
 scripts/lib/replica/                      @Tomy-ch
