@@ -68,6 +68,7 @@
 | `name` | environment の名前。`<env>-<role>`（role は `scripts/lib/cientry` の登録簿の role）は `usecases/deployment-identity` の role の信頼条件が名指す名前の写し。`env/` の root が `deployment-identity` へ渡す `env` ごとに、その `env` を対象とする種別の role（種別が対象の env を限るなら、その env だけ）の名前が揃い、どの `env` にも当たらないか、その `env` に作らない role の `<env>-<role>` の名前が無いことを `repo-settings-check` が見る（ADR-0501 決定5 の但し書き、deployment-identity/ADR-0001 決定1）。`validation.env` の env は、その root が在るときだけ数える（「branches.json」）。登録簿の role と `deployment-identity` が作る role の過不足の無い一致は `lib/cientry` のテストが見る |
 | `deploy_from` | `protected`（保護対象のブランチだけ。use case を対象とする種別の role の名前は、これだけを受けます）、`protected-and-pull-requests`（同 + Pull Request の ref `refs/pull/*/merge`）、`deploy-branch`（名前の env のデプロイブランチ1つだけ。`deployment-identity` の `<env>-<role>` の名前にだけ使えます）、`pull-requests`（Pull Request の ref `refs/pull/*/merge` だけ。`branches.json` の `validation.env` の env の、`push` で起動する種別の role の名前にだけ使えます）、`deploy-env-branches`（env を持つデプロイブランチだけ。`validation.env` の env の lock の解除の role と ops-migrate の role の名前にだけ使えます）、`any`（deployment branch policy を持たない） |
 | `can_admins_bypass` | 管理者による保護の迂回。`false` だけを受けます（ADR-0602 決定14） |
+| `reviewers` | 承認者（ADR-0603 決定46）。記号 `"repository-owner"` の1要素の一覧 `["repository-owner"]` だけを受けます。ops-migrate の apply の environment `<env>-ops-apply` と承認の environment `<env>-ops-approve` には必須で、ほかの environment は空の一覧も含めて持てません |
 
 - パターンはこのファイルに書きません。`deploy_from` の種類から、`branches.json` を都度展開します。environment のパターンの `*` は `/` に当たらないので、`lines` は1階層（`release/*`）だけを許します。ruleset が保護する集合より狭く、許可の側は狭い方へ倒れます。
 - 名前の接尾辞の role が `deploy_from` を決めます。登録簿で `pull_request` で起動する種別の role の名前は `protected-and-pull-requests` だけ、ほかの role の名前は `deploy-branch` だけを受け、`repo-settings-check` が見ます（ADR-0602 決定14）。`pull_request` で起動しない種別の environment は、保護パターンに当たる新しいブランチからは使えません。
@@ -75,8 +76,12 @@
   - 例外として、`branches.json` の `validation.env` の env の、`push` で起動する種別の role（apply と apply-identity）の名前は `pull-requests` だけを受けます（ADR-0602 決定14 の例外）。lock の解除の role（unlock と unlock-identity）と、env を対象とする種別の role（ops-migrate の ops-plan・ops-apply・ops-verify）の名前は `deploy-env-branches` だけを受けます。sandbox はデプロイブランチを持たず、sandbox への apply を起動する Pull Request の base は env を持つデプロイブランチで、デプロイブランチは Pull Request の merge でだけ進むためです（同 決定14）。その env の plan の role の名前は上の規則のままです。
 - 新しい environment を参照する workflow は、その environment を `make apply-environments` で宣言から作り、必要な secret を置いてから merge します。先に merge すると、走った workflow が GitHub に保護なしの environment を作らせます。手順は [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段5 が持ちます。
   - environment を信頼条件に持つ role を足す変更は、その environment を参照する workflow をまだ足さなくても、role が作られる前に同じ手順を行います。role の信頼条件は environment の名前で限り、ブランチの制限は environment が持つので（ADR-0602 決定14）、environment が無いまま role が在ると、その名前を workflow に書いたブランチが、保護なしの environment を GitHub に作らせて role を引き受けられます。検証の器の env（sandbox）の role は、昇格の Pull Request で走る job `apply-sandbox-identity` が作るので、その変更を運ぶ昇格の Pull Request を開く前に行います。
-- 承認者と待機時間は持たず、突合は実態にそれらが無いことを要求します。ADR-0601 決定7 が任意とする機構を使わない選択です。
-  - このリポジトリで承認者を置かないのは、単独メンテナで承認できる人が自分しかいないためです。 <!-- sample:line -->
+- 承認の environment `<env>-ops-approve` は登録簿の role を持たず、対の `<env>-ops-apply` から決まります。`deploy_from` は対と同じものだけを受け、パターンは対の env から展開します。片方だけの宣言は `repo-settings-check` が落とします。ops-migrate の承認だけの run の job が使います（ADR-0606）。
+- 承認者は `reviewers` を宣言した environment だけが持ちます。
+  - 適用（`make apply-environments`）は、`GET /repos/{owner}/{repo}` の `owner` を読み、`type` が `User` でなければ何も送らずに失敗します。`User` なら、記号をその `id` に解き、`reviewers` を `[{"type": "User", "id": <id>}]`、`prevent_self_review` を `false` として送ります。承認者は所有者だけなので、自分の起動した run を承認できなければ誰も承認できません。
+  - 突合（`make repo-settings-drift`）は、`protection_rules` の `required_reviewers` の `reviewers[].type`・`reviewers[].reviewer.id` と `prevent_self_review` を読み、承認者がちょうど所有者（`User`）1件で `prevent_self_review` が `false` であることを要求します。所有者を読めなければ失敗します。
+  - ほかの environment は承認者を持たず、どの environment も待機時間を持たず、突合は実態にそれらが無いことを要求します。ADR-0601 決定7 が任意とする機構を、ops-migrate の承認のほかには使わない選択です。
+  - ほかの environment に承認者を置かないのは、単独メンテナで承認できる人が自分しかいないためです。 <!-- sample:line -->
 - `copilot` は Copilot coding agent が作る environment です。宣言に含め、管理者の迂回を無効にします。
 - `can_admins_bypass` は GitHub の REST の文書に載っていない値です。適用はこれを送り、突合は応答の値を見ます。適用の後も突合が「迂回が有効」と報告するなら、environment の設定画面で "Allow administrators to bypass configured protection rules" を外してください。
 
