@@ -440,6 +440,20 @@ func Test_ciCredentials(t *testing.T) {
 		})
 	}
 
+	for _, role := range cientry.OpsRoles() {
+		t.Run(role+" の role は errOpsRole で、token を取らず assume せず profile を置かない", func(t *testing.T) {
+			t.Parallel()
+			tool, calls := fakeAssume(t, map[string]string{"default.out": credsJSON})
+			fetch, fetched := fakeFetch(oidcBody(immutable), nil)
+			d, base, home := ciDeps(t, tool, fetch)
+			_, err := ciCredentials(credArgs(base, "tmp/ci-plan", "-role", role), d, &bytes.Buffer{})
+			require.ErrorIs(t, err, errOpsRole)
+			assert.Empty(t, calls())
+			assert.Empty(t, *fetched)
+			assert.NoDirExists(t, filepath.Join(home, ".aws"))
+		})
+	}
+
 	t.Run("引数の誤りは errUsage", func(t *testing.T) {
 		t.Parallel()
 		d, base, _ := ciDeps(t, nil, nil)
@@ -659,6 +673,21 @@ func Test_ciAssumeDenied(t *testing.T) {
 		_, calls, _, _, err := run(t, denied(nil), "CI_ACCOUNT_ID=x")
 		require.ErrorIs(t, err, errRole)
 		assert.Empty(t, calls)
+	})
+
+	t.Run("段2 の ops-migrate の role も引き受けを試み、拒否を確かめる", func(t *testing.T) {
+		t.Parallel()
+		tool, calls := fakeAssume(t, denied(nil))
+		fetch, _ := fakeFetch(oidcBody(immutable), nil)
+		d, base, _ := ciDeps(t, tool, fetch)
+		d.deniedRoles = func(string) []string { return cientry.OpsRoles() }
+		got, err := ciAssumeDenied(credArgs(base, "tmp/ci-plan"), d, &bytes.Buffer{})
+		require.NoError(t, err)
+		require.Len(t, calls(), len(cientry.OpsRoles()))
+		for i, role := range cientry.OpsRoles() {
+			assert.Equal(t, stepAssumeRole+" "+role+" gha-denied-8-1 region=ap-northeast-1 imds=true leak=", calls()[i])
+		}
+		assert.Equal(t, "✅ 3 個の role の assume がすべて拒否されました", got)
 	})
 
 	t.Run("拒否を確かめる role が1つも無ければ errUsage で、token を取らず assume しない", func(t *testing.T) {

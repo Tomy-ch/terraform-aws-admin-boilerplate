@@ -199,7 +199,13 @@ func Test_names_ciRoles(t *testing.T) {
 	got := testNames("").ciRoles()
 
 	assert.Equal(t, []string{"plan", "apply", "apply-identity", "unlock-identity", "unlock"}, got)
-	assert.ElementsMatch(t, cientry.RolesFor("admin"), got, "登録簿の、管理アカウントの env（admin）に作る role をすべて、1回ずつ確かめる")
+	var rootRoles []string
+	for _, k := range cientry.Kinds() {
+		if k.Targets("admin") && !k.EnvOnly() {
+			rootRoles = append(rootRoles, k.Roles()...)
+		}
+	}
+	assert.ElementsMatch(t, slices.Compact(slices.Sorted(slices.Values(rootRoles))), got, "登録簿の、管理アカウントの env（admin）に作る root の role をすべて、1回ずつ確かめる。env を対象とする種別（ops-migrate）の role は bootstrap の経路に無い")
 }
 
 func Test_names_roleName(t *testing.T) {
@@ -808,7 +814,7 @@ func Test_checkVerify(t *testing.T) {
 		result string
 	}{
 		{verifyOptions{stage: "stage1"}, "# 結果: 4 件のうち NG 4 件"},
-		{verifyOptions{stage: "before-apply"}, "# 結果: 35 件のうち NG 35 件"},
+		{verifyOptions{stage: "before-apply"}, "# 結果: 38 件のうち NG 38 件"},
 		{verifyOptions{stage: "stage4"}, "# 結果: 29 件のうち NG 27 件"},
 		{verifyOptions{stage: "stage4", executor: "bob"}, "# 結果: 29 件のうち NG 28 件"},
 		{verifyOptions{stage: "permissions"}, "# 結果: " + strconv.Itoa(permissionsBase+governanceGated+workloadGatedCount+budgetsGatedCount) + " 件のうち NG " + strconv.Itoa(permissionsNG) + " 件（確かめていない区分 2）"},

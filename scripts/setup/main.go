@@ -175,6 +175,12 @@
 //	  alarm が無く、どれもそのルールの metric を見る）が宣言と一致し、外した env のほかの prefix がどれも複製のルールに運ばれる
 //	  （-usecase と -env は drain-check と同じ）
 //
+// 入口（ops-ledger の手順書。-usecase は記録の Bucket を呼ぶ workload root の env/log-archive）:
+//
+//	ops-ledger-stage2-check  identity root の段2 の前: log-archive の資格情報で、記録の鍵の alias が Enabled の鍵を指し、Key Policy
+//	                         の CrossAccountDescribeKey の文が log-archive のほかの env のアカウントの root に alias を指した
+//	                         DescribeKey だけを許し、記録の Bucket の既定の保持が COMPLIANCE・retention_days の日数（その module の字面）
+//
 // env の一覧、OU の階層、メールの形、break-glass の user と role と password policy、委任管理者のサービスの主体、
 // ops-notification の Topic と Chatbot の構成の名前と Chatbot の region、dns-zone の env の一覧と zone の名前と
 // 委任の NS と DS の形、audit-evidence の保管庫の保持の日数と Config の配信元の数と Bucket Policy の文、account-baseline の
@@ -667,6 +673,12 @@ var entries = map[string]entry{
 		terraform: true, needsEnv: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return checkGuardDutyRetireRemoval(o, c, t.out)
+		},
+	},
+	"ops-ledger-stage2-check": {
+		terraform: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return checkOpsLedgerStage2(o, c, t.out)
 		},
 	},
 	"staging-placement-check": {

@@ -35,11 +35,10 @@ type attemptLog struct {
 // readHistory は、実行 ID の下の試行の記録をすべて読み、試行の番号の順に返します。知らない形の key、開始の記録の無い
 // 試行、試行と行の番号が key と合わない記録、意図の無い結果は errRecord です。
 func readHistory(ctx context.Context, l ledger, env, executionID string) ([]attemptLog, error) {
-	base, err := recordKey(recordManifest, env, executionID, 0, 0)
+	prefix, err := executionPrefix(env, executionID)
 	if err != nil {
 		return nil, err
 	}
-	prefix := base[:len(base)-len("manifest.json")]
 	vs, err := l.versions(ctx, prefix+"attempt-")
 	if err != nil {
 		return nil, err

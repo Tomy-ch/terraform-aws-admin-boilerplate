@@ -77,7 +77,9 @@ expected_regions(a) := declared_regions if not used_action(a)
 
 # role ごとの inline policy の address と、付けてよい customer managed policy の address。評価している instance の env でない
 # env に限った policy（lib.env_excluded）は除く。
-roles := {
+roles := object.union(base_roles, ops_roles)
+
+base_roles := {
 	"plan": {
 		"inline": object.get(object.get(di, "plan_role", {}), "policy", ""),
 		"managed": [p | some p in lib.as_array(object.get(object.get(di, "plan_role", {}), "managed_policies", [])); not p in lib.env_excluded],
@@ -90,6 +92,11 @@ roles := {
 		"inline": object.get(object.get(di, "apply_identity_role", {}), "policy", ""),
 		"managed": [p | some p in lib.as_array(object.get(object.get(di, "apply_identity_role", {}), "managed_policies", [])); not p in lib.env_excluded],
 	},
+}
+
+ops_roles := {k: {"inline": object.get(r, "policy", ""), "managed": []} |
+	some k, r in object.get(object.get(di, "ops_roles", {}), "roles", {})
+	is_object(r)
 }
 
 # 対の文の頁（workload.image_registry_roles）は、宣言した address のうち入力に在るものだけを apply の role の policy に数える。
@@ -502,9 +509,10 @@ deny contains msg if {
 	msg := sprintf("[PLAN-REGION-06] data.policy_plan.deployment_identity.used_region_services が、重複の無い、空でない service の接頭辞（英小文字・数字・ハイフン）の配列ではありません: %v", [used_service_list])
 }
 
-# 対象の policy が入力に無いと、01・02 は何も見ずに通る。
+# 対象の policy が入力に無いと、01・02 は何も見ずに通る。ops-migrate の role の policy の有無は plan.deployment_identity_ops_roles の
+# 00 が見る。
 deny contains msg if {
-	some role, cfg in roles
+	some role, cfg in base_roles
 	some address in array.concat([cfg.inline], cfg.managed)
 	count({r | some r in lib.readable; r.document.attr == "policy"; r.document.address == address}) == 0
 	msg := sprintf("[PLAN-REGION-03] %s の role の policy %q が入力に無いか、読めません。address が変わったなら data.policy_plan.deployment_identity を直してください", [role, address])

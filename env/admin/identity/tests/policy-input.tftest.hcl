@@ -200,6 +200,24 @@ override_resource {
   values          = { arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-unlock-identity" }
 }
 
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_role.this["ops_plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_role.this["ops_apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-apply" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_role.this["ops_verify"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-verify" }
+}
+
 # state Bucket は import の取り込み先なので override で与える。出力の Bucket は、deployment_identity の
 # plan_output_bucket_arn の validation を通すため、ARN だけ形のある値にする。
 override_resource {
