@@ -68,13 +68,14 @@ session policy は呼び手が自分に課すだけで、強制できず、Polic
 ## 保証範囲
 
 - 保証すること: Bucket Policy の文が決定1〜3 の形と並びであること。plan の role の書き込みの Allow が、自分の session の manifest の key だけを名指すこと。apply の role が、自分の env の記録の一覧と読み取りを持つこと
-- 保証しないこと: Bucket と鍵の設定を変える操作が拒まれること（決定6）。書き手の IAM policy が、この Bucket Policy の許可と一致すること（書き手の role を持つ `deployment-identity` が見る）。実際の AWS で、拒むべき要求が拒まれること（実環境テストは別の変更で足す）。実際の要求で、`:` を含む key への書き込みが通ることと、別のアカウントの plan の role の要求で `${aws:userid}` が置き換わること（最初の sandbox の ops-plan の起動で確かめる）。plan の role を作り直すと role の ID が変わり、manifest の key の形が変わること（前の key の manifest は残り、読みは渡された key と版 ID で引くので壊れない）
+- 保証しないこと: Bucket と鍵の設定を変える操作が拒まれること（決定6）。書き手の IAM policy が、この Bucket Policy の許可と一致すること（書き手の role を持つ `deployment-identity` が見る）。実際の AWS で、書き手でない主体の書き込み、plan の書き手の manifest の外の書き込み、複製の書き込み、別のアカウントの書き手と読み手の要求が、期待どおりに拒まれるか通ること（sandbox の複製は、検証の role だけを env `sandbox` の apply の書き手に置く1つのアカウントの構成である）。どの文が拒否を決めたか（複製は拒否の種類だけを見る）。実際の要求で、`:` を含む key への書き込みが通ることと、別のアカウントの plan の role の要求で `${aws:userid}` が置き換わること（最初の sandbox の ops-plan の起動で確かめる）。plan の role を作り直すと role の ID が変わり、manifest の key の形が変わること（前の key の manifest は残り、読みは渡された key と版 ID で引くので壊れない）
 
 ## 検証方法
 
 - Unit Test（`internal/ledger-bucket/tests/policy.tftest.hcl` の `statements`）: Bucket Policy の文の完全一致
 - Policy Test（`plan.env_ops_ledger` の `PLAN-OPL-04`）: log-archive の workload root の mock の plan で、plan の role を名指す Allow が、その env の plan の role だけに `<env>/${aws:userid}/manifest.json` への `s3:PutObject` だけを許すこと
 - Contract Test（`tests/validation.tftest.hcl`）: `writers`・`readers` の受ける形と拒む形
+- Integration（sandbox）（`make ci-test-sandbox-ops-ledger`、`scripts/replica-probe-ops-ledger`）: 実際の AWS で、TLS でない要求、`If-None-Match` の無い put、同じ key への2回目の条件付きの put（412）、env の接頭辞の外の key、記録の鍵でない暗号化（AES256・鍵を省いた `aws:kms`・アクセスログの鍵）、保持と legal hold の変更、版の削除、保持か legal hold を指定する put が拒まれ、記録の鍵の条件付きの put が通ること
 
 ## 影響
 

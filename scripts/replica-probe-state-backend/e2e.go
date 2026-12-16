@@ -59,7 +59,7 @@ func e2e(s *replica.Stage) error {
 		},
 		func() error {
 			return s.Report.ExpectDenied(aws, "TLS でない（http の endpoint の）list-objects-v2 の要求", replica.ResourceDeny,
-				replica.S3Args("list-objects-v2", b, region, "--max-keys", "1", "--endpoint-url", "http://s3."+region+".amazonaws.com")...)
+				replica.S3Args("list-objects-v2", b, region, "--max-keys", "1", "--endpoint-url", replica.PlainHTTPS3Endpoint(region))...)
 		},
 		func() error {
 			_, _, err := s.Report.ExpectAllowed(aws, "https の list-objects-v2 の要求", replica.S3Args("list-objects-v2", b, region, "--max-keys", "1")...)

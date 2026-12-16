@@ -642,6 +642,11 @@ ci-test-sandbox-ops-notification: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,
 ci-test-sandbox-ops-notification:
 	@$(call CI_TEST,sandbox,ops-notification)
 
+.PHONY: ci-test-sandbox-ops-ledger ## [CI] sandbox アカウントで ops-ledger の実環境テストの複製（記録の Bucket）を作り、照らし、消す
+ci-test-sandbox-ops-ledger: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)
+ci-test-sandbox-ops-ledger:
+	@$(call CI_TEST,sandbox,ops-ledger)
+
 .PHONY: ci-test-sandbox-account-baseline ## [CI] sandbox アカウントで account-baseline の実環境テストの複製（Config）を作り、照らし、消す
 ci-test-sandbox-account-baseline: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration-config)
 ci-test-sandbox-account-baseline:

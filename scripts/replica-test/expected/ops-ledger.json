@@ -1,0 +1,51 @@
+{
+  "usecase": "ops-ledger",
+  "name_prefix": "itol",
+  "project_max_length": 13,
+  "fixture_vars": ["integration_role_arn"],
+  "kinds": {
+    "s3-bucket": {
+      "names": [
+        { "name": "sandbox-ops-ledger", "output": "bucket_name" }
+      ],
+      "delete": "none"
+    },
+    "kms-key": {
+      "keys": [
+        { "arn_output": "kms_key_arn", "id_output": "kms_key_id" },
+        { "arn_output": "access_log_kms_key_arn", "id_output": "access_log_kms_key_id" }
+      ],
+      "delete": "none"
+    },
+    "kms-alias": {
+      "names": [
+        { "name": "sandbox-ops-ledger", "output": "kms_alias_name" },
+        { "name": "sandbox-ops-ledger-access-log", "output": "access_log_kms_alias_name" }
+      ],
+      "delete": "none"
+    },
+    "log-group": {
+      "names": [
+        { "name": "sandbox-ops-ledger-access-log", "output": "log_group_name" }
+      ],
+      "delete": "none"
+    },
+    "log-delivery-source": {
+      "names": [
+        { "name": "sandbox-ops-ledger-access-log", "output": "delivery_source_name" }
+      ],
+      "delete": "none"
+    },
+    "log-delivery-destination": {
+      "names": [
+        { "name": "sandbox-ops-ledger-access-log", "output": "delivery_destination_name" }
+      ],
+      "delete": "none"
+    }
+  },
+  "residue": [
+    { "kind": "kms-key", "state": "PendingDeletion", "deletion_after_days": 30, "tolerance_hours": 24 }
+  ],
+  "probes": ["settings", "write", "lock"],
+  "destroy": ["clean"]
+}
