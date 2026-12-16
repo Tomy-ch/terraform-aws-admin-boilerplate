@@ -21,7 +21,7 @@ finops を配線するメンバーアカウント（security・log-archive・san
 
 ### 3.1 配線の前に、anomaly monitor と subscription と予算が無いことを確かめる
 
-sandbox の apply は、昇格の Pull Request を開いた時点で走る。sandbox では、その Pull Request を開く前に行う。ほかのメンバーアカウントでは、そのデプロイブランチへの merge の前に行う。
+メンバーアカウントでは、そのデプロイブランチへの merge の前に行う。
 
 1. 次の入口が、すべての項目を `✅`・`❌` で出す。1つでも NG なら NG で終わる
 

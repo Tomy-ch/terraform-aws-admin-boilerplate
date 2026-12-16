@@ -47,8 +47,6 @@
 
 5. `make repo-settings-drift` で、宣言と実態に承認者数の例外（同じ節）のほかにずれが無いことを確かめ、その出力を Pull Request に書く
 
-検証の器の env（`.github/settings/branches.json` の `validation`。sandbox）は、デプロイブランチを持たず、その identity root（`env/<env>/identity`）が在るときだけ environment を求める（[`.github/settings/README.md`](../../.github/settings/README.md) の「branches.json」）。立ち上げの Pull Request は environment を足さず、上の 1-5 は行わない。environment と secret は、`env/<env>/identity` を足す Pull Request の merge の前に用意する。`sandbox-apply` はどの ruleset の required にも足さない（3.3 の検証の器の env の読み替えの手順4）。
-
 ### 3.2 admin への昇格の後
 
 1. 昇格の apply の job が成功したことを確かめる
@@ -89,15 +87,6 @@ import が読み戻さない属性（`deletion_window_in_days` と `bypass_polic
    4. `gh workflow run terraform-unlock-<env>.yaml --ref <branch>` の run が緑で、`unlock-<env>-identity` のログに 2 と同じ lock の ID が出ることを確かめる。段5 の手順6 の 3（一時 IAM user で lock file を見る）は行わず、この ID の一致で lock が外れたことを確かめる
    5. `<branch>` の最新の apply の run を「Re-run all jobs」で再実行し、緑で plan の要約が `No changes.` であることを確かめる。3 の間に lock で落ちた run があれば、それも再実行する
 
-検証の器の env（sandbox）は Pull Request の plan もデプロイブランチも lock を残す job も持たないので、上の手順を次に読み替える。取り込みは、release から env を持つデプロイブランチへの昇格の Pull Request の `sandbox-apply` が行う（[`.github/workflows/README.md`](../../.github/workflows/README.md) の「sandbox の apply の job」）。
-
-1. `env/sandbox/identity` を足す Pull Request の merge の前に、その Pull Request のブランチで `make apply-environments` を、続けて `make setup-organization-baseline-member-env-secrets PROFILE=<管理アカウントの profile> ENVIRONMENTS=sandbox-apply,sandbox-apply-identity,sandbox-unlock,sandbox-unlock-identity,sandbox-integration,sandbox-integration-config,sandbox-cleanup REPO=<owner>/<リポジトリ>` を行う。validation の deploy の系統のリポジトリの secret `SLACK_WEBHOOK_URL_DEPLOY_VALIDATION` が無ければ、sandbox の apply の成功と失敗は通知されない（[`.github/workflows/README.md`](../../.github/workflows/README.md) の「通知の起動条件」）。Pull Request の CI の `plan-admin-identity` が、管理アカウントの state の sandbox の構成物がすべて `env/sandbox/identity` の `import` block に在ることを示すことを確かめる
-2. merge の後の最初の昇格の Pull Request で、`sandbox-apply` の `apply-sandbox-identity` が取り込みだけ（add と destroy は0、update は state の鍵と出力の鍵の2件）を示して緑になることを確かめ、件数と address をその Pull Request に書く。`sandbox-apply` は required ではなく、落ちても昇格は止まらない
-3. 次の昇格の Pull Request の `sandbox-apply` が `No changes.` で緑になることを確かめ、その run の URL をその昇格の Pull Request に書く
-4. `sandbox-apply` は `deploy-*` の ruleset の required に足さない（ほかの宛先の受付の条件に数えない。ADR-0603 決定35）
-5. `make repo-settings-drift` で、宣言と実態に承認者数の例外のほかにずれが無いことを確かめ、その出力を 2 の昇格の Pull Request に書く
-6. lock を残す job は無いので、lock の解除は lock の無い状態で試す。sandbox の apply が走っていないときに、env を持つデプロイブランチから `gh workflow run terraform-unlock-sandbox.yaml --ref <branch>` を起動し、`unlock-sandbox-identity` と `unlock-sandbox-workload` が成功して「Remove a stale state lock」に「✅ lock はありません。何も消しません」が出ることを確かめ、run の URL を 2 の昇格の Pull Request に書く。古い lock の読み取りと削除は、lock が残る障害が起きるまで sandbox の role では試せない（[`.github/workflows/README.md`](../../.github/workflows/README.md) の「sandbox の apply の job」の保証しないこと）。apply が lock を残したら、35 分の後に、env を持つデプロイブランチから `gh workflow run terraform-unlock-sandbox.yaml --ref <branch>` で外す。lock の解除の workflow は起動するブランチの木に要るので、最初の昇格の apply が残した lock は、その昇格を merge して木がデプロイブランチに届いてから外す（2 のとおり、この時点の失敗は昇格を止めない）
-
 取り込みの apply から立ち上げを閉じるまで、同じ構成物を管理アカウントとメンバーアカウントの両方の state が持つ。この間に `usecases/state-backend`・`usecases/deployment-identity`・`modules/s3`・`modules/kms` を変える Pull Request を release へ merge すると、先に昇格した側の apply が当て、他方の plan と drift に差分が出る。この間は、それらを変える Pull Request を merge しない。merge したなら、admin とメンバーの両方へ昇格してから閉じる。
 
 v1.0.0 までの手元の apply の例外を持つ root（dev・stg・prd）では、取り込みの apply がメンバーの state Bucket の Bucket Policy と state の鍵の Key Policy に break-glass の role の例外を足し、管理アカウントの state は同じ2つを例外なしで持ち続ける。この間の `plan-admin-identity` と drift はその2件ずつの update を示す。この間は、立ち上げを閉じる apply のほかに管理アカウントの identity root を当てない（昇格も手元の apply も）。当てると例外が外れ、メンバーの plan が変更ありになって、閉じる Pull Request の検査（3.4）が落ちる。前の段落の両方への昇格も、管理アカウントを先にし、メンバーを後にする。当ててしまったら、メンバーへ release を昇格し直して例外を戻してから閉じる <!-- v1.0.0 で削除: #141 -->
@@ -107,7 +96,6 @@ v1.0.0 までの手元の apply の例外を持つ root（dev・stg・prd）で�
 3.3 の5（lock の解除の試行）の後に行う。3.3 の4（メンバーの identity root の plan が変更なし）は、この Pull Request の CI が求める（[ADR-0604](../adr/0604-state-split-by-apply-role.md) 決定6）。
 
 - 管理アカウントの identity root に `removed` block があると、メンバーの identity root の plan の入口の段 `ci-bootstrap-close` が、そのメンバーの plan が変更なしで、取り込んだ `module.state_backend`・`module.deployment_identity`（添字を付けずに呼ぶ）の resource を持つことを求める。満たさなければ、リリース線の gate が `call-terraform-plan-<env>` で落ちる
-- 検証の器の env（`.github/settings/branches.json` の `validation`。sandbox）は Pull Request の plan を持たない。その env を手放す `removed` block には、管理アカウントの plan の入口の同じ段が、その env の identity root と、管理アカウントのデプロイブランチの ruleset（`.github/settings/rulesets/deploy-<branch>.json`）の required の `sandbox-apply` と、`ci.mk` の `ci-apply-<env>-identity` を求める。`deploy-*` の ruleset の宣言は `sandbox-apply` を required にしない（3.3 の検証の器の env の読み替えの手順4）ので、この段は検証の器の env を手放す `removed` block を通さない。検証の器の env の立ち上げは閉じず、その `removed` block を足す Pull Request を作らない。この節の番号付きの手順は、検証の器の env には当てない
 - 管理アカウントの plan の入口の同じ段は、手放す env のメンバーの plan が gate に数えられることを求める。`removed` block のファイルを変えたリリース線宛の Pull Request で gate が走らせる（`.github/settings/checks.json` と `.github/settings/branches.json`）、`plan_env` がその env の required の検査があり、`.makefiles/terraform/operation/ci.mk` に `ci-plan-<env>-identity` があること
 - 管理アカウントの plan の入口の同じ段は、`removed` block の有無を問わず、メンバーの構成物（`module.<ユースケース>_<env>` の下）の削除と置換と、`moved` block でその module の外へ移すこと（メンバー同士の module の間も含む）を1件でも含む plan を落とす。手放しは `removed` block の管理からの除外（forget）であり、削除ではない。下の 1 で `removed` block に替えるはずの module が1つでも消えるだけだと、その module の resource は削除として plan に出る。管理アカウントの apply の入口（`ci-apply-admin-identity`）も、当てる直前の plan に同じ削除と移動の判定を掛ける（取り込みと順序は plan の入口だけが見る）
 - `removed` block の `from` は `module.<ユースケース>_<env>`（`-` は `_`）の module 1つ、`destroy` は `false` にする。管理アカウントの identity root のほかの形の `removed` block は、段が読めずに落とす
@@ -185,12 +173,3 @@ workload root を足す Pull Request の release への merge の前に行う。
 9. 次の 9時（Asia/Tokyo）に、channel にそのアカウントの心拍が2通届くことを確かめ、結果を Pull Request に書く。管理アカウントの心拍とは、本文の `env:` で区別する
 10. lock の解除を一度試す。`gh workflow run terraform-lock-hold-<env>.yaml --ref <branch>` の run が終わった後に `gh workflow run terraform-unlock-<env>.yaml --ref <branch>` を走らせ、`hold-<env>-workload`・`unlock-<env>-workload` が成功し、次の apply の run が変更なしで成功することを確かめる
 11. 次の drift の run で、`drift-<env>-workload` が drift なしで終わることを確かめる
-
-検証の器の env（sandbox）は Pull Request の plan もデプロイブランチも lock を残す job も持たず、workload root は昇格の Pull Request の `sandbox-apply` が merge の前に当てる（[`.github/workflows/README.md`](../../.github/workflows/README.md) の「sandbox の apply の job」）。上の手順を次に読み替える。
-
-- 手順1・2 は、`env/sandbox` を足す Pull Request の merge の前に行う
-- 手順3 の environment は `sandbox-apply`・`sandbox-unlock` で、3.3 の検証の器の env の読み替えの手順1 で secret を置いてある。在ることだけを確かめる
-- 手順4・5 は行わない。判定の job `sandbox-apply` が workload root の apply の job も待つ
-- 手順6・7 は、merge の後の最初の昇格の Pull Request で、`apply-sandbox-identity` に続いて `apply-sandbox-workload` が成功し、その apply の job のログで作成が `ops-notification` の resource だけで destroy が0であることを merge の前に確かめ、件数をその Pull Request に書く
-- 手順8・9 はそのまま行う
-- 手順10・11 は行わない。lock を残す job も drift の job も無い。apply が lock を残したら、3.3 の読み替えの手順6 と同じく `gh workflow run terraform-unlock-sandbox.yaml --ref <branch>` で外す
