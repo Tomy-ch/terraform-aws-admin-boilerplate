@@ -57,7 +57,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
    - 機構の binary の digest
    - 制御ファイルの digest
    - 作成と失効の時刻
-   - plan の session（session の ARN・access key の ID・窓）
+   - plan の session（session の ARN・AssumedRoleId・access key の ID・窓）
    - 行
    資格情報を含めない。
 5. 各行は、前提（書き込みの直前に読み直す読み取りの条件）と、再開の型（決定14）と、公開してよい要約（`scripts/lib/publicdiag` の文法に合うもの）を持つ。
@@ -113,12 +113,12 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 ### 承認と保証
 
 12. CI の経路
-    - plan は、読み取りだけを許す用途の role で、environment `<env>-ops-plan` で実行する。apply は、書き込みの用途の role で、承認者を持つ environment `<env>-ops-apply` で実行する。2つの role の信頼条件は、それぞれの environment で限る（ADR-0602 (bootstrap-and-ci-authentication) 決定14）。承認の前に、apply の role を引き受けられない。session は RoleSessionName を実行 ID とし、apply は返った assumed-role の session の名前が実行 ID であることを確かめる（AssumeRoleWithWebIdentity は要求で SourceIdentity を設定できない）。plan の role の信頼条件は、RoleSessionName を実行 ID の形に限る（deployment-identity/ADR-0201 決定27）。apply の workflow を起動できるのは workflow_dispatch に限り（workflow の起動条件）、`<env>-ops-apply` に入れる ref は宣言したブランチに限る（environment の deployment branch policy）。ADR-0602 (bootstrap-and-ci-authentication) 決定14 の割当（信頼条件は environment、ref は deployment branch policy、起動の event は workflow の起動条件）に従う。
+    - plan は、読み取りだけを許す用途の role で、environment `<env>-ops-plan` で実行する。apply は、書き込みの用途の role で、承認者を持つ environment `<env>-ops-apply` で実行する。2つの role の信頼条件は、それぞれの environment で限る（ADR-0602 (bootstrap-and-ci-authentication) 決定14）。承認の前に、apply の role を引き受けられない。session は RoleSessionName を実行 ID とし、apply は返った assumed-role の session の名前が実行 ID であることを確かめる（AssumeRoleWithWebIdentity は要求で SourceIdentity を設定できない）。apply の workflow を起動できるのは workflow_dispatch に限り（workflow の起動条件）、`<env>-ops-apply` に入れる ref は宣言したブランチに限る（environment の deployment branch policy）。ADR-0602 (bootstrap-and-ci-authentication) 決定14 の割当（信頼条件は environment、ref は deployment branch policy、起動の event は workflow の起動条件）に従う。
     - plan の role は、読み取りのほかに、証跡の Bucket の、自分の session の manifest の key への `s3:PutObject` と、その書き込みに要る証跡の鍵の暗号操作（データ鍵の生成）だけを持つ（ADR-0602 (bootstrap-and-ci-authentication) 決定13 の、plan の出力の書き込みと同じ形。鍵が別のアカウントに在るときは、Key Policy と主体の側の IAM の両方で許す。ADR-0301 (least-privilege-policy) 決定12）。ほかの変更系の権限を持たない。manifest の key は `<env>/<plan の role の ID>:<実行 ID>/manifest.json` とし、証跡の Bucket の Bucket Policy と plan の role の IAM policy の Allow の Resource を `<env>/${aws:userid}/manifest.json` で限る（assumed-role の session の `aws:userid` は `<role の ID>:<session の名前>`。ops-ledger/ADR-0102 (ledger-bucket-policy) 決定3）。plan は STS の応答の AssumedRoleId から key を組んで出す。
     - environment の承認者は、宣言（`.github/settings/environments.json`）と、その適用と実態の照合が持つ。いまの宣言は承認者を受けず、適用は承認者を外す。そのため、CI の経路を入れる変更で、ADR-0603 (branch-protection-and-required-checks) と、その宣言と適用を改める。所有者1人の運用では、`<env>-ops-apply` と `<env>-ops-approve` の承認者は所有者本人で、自己レビューの防止は有効にしない（有効にすると誰も承認できない）。この承認は二者承認ではなく、決定15 の「本人による再確認」と同じ扱いとする。両 environment の承認者の ID と、自己レビューの防止の設定と、管理者による迂回の禁止を、宣言と実態で照らす。
     - 承認の記録（environment の承認を受けた run の ID と承認者、`approve` の行の再確認の記録）を、manifest の digest と版 ID の組に結び付けて証跡の Bucket に置く。apply は、書き込みの前に、その記録が、同じ digest と版 ID の組に対する、`<env>-ops-apply` の承認であり、`approve` の行のすべての再確認を含むことを確かめる。違う組の記録と、再確認の欠けた記録を拒む。入力の digest と Bucket の中身が一致するだけでは、承認済みとしない。
-    - manifest の本体は、plan が証跡の Bucket に置く（決定16）。workflow の artifact と起動の入力には、manifest の key と digest と、置いた object の版 ID だけを渡す（決定18）。apply と照合は、渡された key が起動の env と実行 ID の manifest の key の形であることを確かめてから、その key を版 ID で読む。
-    - apply の role は、書く前に manifest と試行の記録を読むので、証跡の Bucket の自分の env の記録の一覧と読み取りと、その復号を持つ（ops-ledger/ADR-0102 決定3、ops-ledger/ADR-0201 (ledger-key) 決定2）。
+    - manifest の本体は、plan が証跡の Bucket に置く（決定16）。workflow の artifact と起動の入力には、manifest の key と digest と、置いた object の版 ID だけを渡す（決定18）。apply と照合は、読んだ manifest の plan の session の AssumedRoleId と起動の実行 ID から key（`<env>/<AssumedRoleId>/manifest.json`）を組み直し、渡された key と違えば何も実行しない。apply は key を版 ID で、照合は唯一の版で読む。
+    - apply の role は、書く前に manifest と試行の記録を読むので、証跡の Bucket の自分の env の記録の版の一覧（`s3:ListBucketVersions`）と、版 ID を添えた読み取り（`s3:GetObjectVersion`）と、その復号を持つ（ops-ledger/ADR-0102 決定3、ops-ledger/ADR-0201 (ledger-key) 決定2）。
     - apply は、書き込みの前に、次をすべて確かめる。1つでも違えば、何も実行しない。
       - 証跡の Bucket から版 ID で読んだ manifest の digest が、起動の入力の digest と一致する。
       - 資格情報の主体・account・partition・region が、manifest の値と一致する。
@@ -281,7 +281,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 - ADR-0702 (repository-operations-substrate) 決定24・26・27 に、この機構の扱いを足す。決定24：SDK を使い、外部の道具を起動しない。決定26・27：手順の実行との関係と、CI での書き込み。
 - ADR-0601 (change-delivery-path)・ADR-0603 (branch-protection-and-required-checks)・ADR-0702 (repository-operations-substrate) の改めと、この ADR の Accepted は、CI の経路を入れる1つの変更で行う。それまで、この ADR が定める経路は使わない。
 - `scripts/go.mod` に AWS SDK for Go v2 の依存が入る。go-cooldown の窓と脆弱性の走査の対象になる。
-- log-archive のアカウントに、証跡の Bucket と鍵を持つユースケース `ops-ledger` が増える。apply の順は3段になる：各 env の identity root が用途の role を作る（段1）、log-archive の workload root が `ops-ledger` を作る、log-archive の外の identity root が証跡の鍵の文を置く（段2）。証跡の Bucket と鍵を守る SCP（ops-ledger/ADR-0105）は、`ops-ledger` の apply の後に、管理アカウントの identity root で当てる。順の決定は deployment-identity/ADR-0201 決定27 と ops-ledger/ADR-0105 決定4 が持つ。
+- log-archive のアカウントに、証跡の Bucket と鍵を持つユースケース `ops-ledger` が増える。apply の順：各 env の identity root が用途の role を作る（段1）。log-archive の workload root が、CI の昇格の apply で `ops-ledger` を作る（手元の apply は SCP で止まる。ops-ledger/ADR-0105 決定4）。log-archive の外の identity root が証跡の鍵の文を置く段2 の変更で、CI の入口の登録簿も、用途の role の assume の拒否を確かめ始める。その後、sandbox で最初の plan を起動する。順の決定は deployment-identity/ADR-0201 決定27 と ops-ledger/ADR-0105 決定4 が持つ。
 - identity root（deployment-identity）に、env ごとの用途の role と boundary が増える。
 - GitHub の environment が env ごとに3つ増え（`<env>-ops-plan`・`<env>-ops-apply`・`<env>-ops-approve`。`.github/settings/environments.json`）、env ごとの workflow が増える。environment の承認者を宣言して適用するため、ADR-0603 (branch-protection-and-required-checks) と、repository の設定の道具を改める。
 - 手順書は、この機構の make の入口を名指す。
