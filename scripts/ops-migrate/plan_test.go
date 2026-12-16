@@ -1,0 +1,464 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func Test_commonFlags_validate(t *testing.T) {
+	t.Parallel()
+
+	ok := commonFlags{Env: "sandbox", ExecutionID: "e-1", Control: "c.json", Bucket: testBucket, Region: testRegion, RoleARN: planRole}
+	t.Run("形の合う値は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, ok.validate())
+	})
+
+	for name, mutate := range map[string]func(*commonFlags){
+		"env が空": func(f *commonFlags) { f.Env = "" },
+		"実行 ID が1文字（STS の下限の2文字に満たない）": func(f *commonFlags) { f.ExecutionID = "e" },
+		"実行 ID が大文字":     func(f *commonFlags) { f.ExecutionID = "E-1" },
+		"control が空":     func(f *commonFlags) { f.Control = "" },
+		"Bucket の名前が大文字": func(f *commonFlags) { f.Bucket = "Ledger" },
+		"region の形でない":   func(f *commonFlags) { f.Region = "tokyo" },
+		"role の ARN でない": func(f *commonFlags) { f.RoleARN = "arn:aws:iam::" + testAccount + ":user/u" },
+	} {
+		t.Run(name+"なら errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			f := ok
+			mutate(&f)
+			require.ErrorIs(t, f.validate(), errUsage)
+		})
+	}
+}
+
+func Test_loadControl(t *testing.T) {
+	t.Parallel()
+
+	t.Run("検査を通る制御ファイルの照合の形と digest を返す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		got, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		assert.Len(t, got.rules, 7)
+		assert.Equal(t, digestOf([]byte(testControl)), got.digest)
+	})
+
+	for name, c := range map[string]struct {
+		body string
+		want error
+	}{
+		"検査が落ちる制御ファイルは errViolation": {`{"version":1,"rules":[{"id":"a","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":" "}]}`, errViolation},
+		"解釈できない制御ファイルは errShape":     {`{"version":1`, errShape},
+		"ルール0件は errNoRules":          {`{"version":1,"rules":[]}`, errNoRules},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.write(t, "control.json", c.body)
+			_, err := loadControl(w.dir, "control.json", testNow)
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+
+	t.Run("読めないファイルは errRead", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := loadControl(t.TempDir(), "none.json", testNow)
+		require.ErrorIs(t, err, errRead)
+	})
+}
+
+func fixedClock() time.Time { return testNow }
+
+func Test_planLines(t *testing.T) {
+	t.Parallel()
+
+	rules := func(t *testing.T, w *world) []compiledRule {
+		t.Helper()
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+
+		return ctl.rules
+	}
+	svc := func(w *world) services { return services{kms: w.kms, sns: w.sns} }
+	mig := func(lines ...[]string) migration {
+		return migration{Version: 1, Basis: basis{RemovedBy: 1}, Lines: lines}
+	}
+	delKey := []string{"kms", "schedule-key-deletion", "--key-id", "k1", "--pending-window-in-days", "7"}
+
+	t.Run("行ごとに前提を観測で埋め、照合の結果・再開の型・公開の要約を持つ", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		got, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"kms", "delete-alias", "--alias-name", "alias/a"}), "sandbox", fixedClock)
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, 1, got[0].N)
+		assert.Equal(t, []precondition{{
+			Op: operation{"kms", "describe-key", map[string]any{"key-id": "k1"}}, Argv: []string{"kms", "describe-key", "--key-id", "k1"}, Expect: "key-id=k1;key-state=Enabled",
+		}}, got[0].Preconditions)
+		assert.Equal(t, actionAllow, got[0].Action)
+		assert.Equal(t, "del-key", got[0].Rule)
+		assert.Equal(t, resumePostcondition, got[0].Resume)
+		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion", got[0].PublicSummary)
+		assert.Equal(t, []string{"kms", "describe-key", "--key-id", "alias/a"}, got[1].Preconditions[0].Argv, "alias の前提は alias の名前で鍵を読む")
+		assert.Empty(t, w.kms.sends, "plan は書き込みを送らない")
+	})
+
+	for name, c := range map[string]struct {
+		line   []string
+		states map[string]string
+		want   error
+	}{
+		"書き込める状態でない鍵（削除の予約済み）は errPrecondition": {delKey, map[string]string{"k1": "PendingDeletion"}, errPrecondition},
+		"無い鍵は errPrecondition":          {delKey, map[string]string{}, errPrecondition},
+		"apply の段で許されない書き込みは errDenied": {[]string{"kms", "schedule-key-deletion", "--key-id", "k1"}, nil, errDenied},
+		"読み取りの行は errMigration":          {[]string{"kms", "describe-key", "--key-id", "k1"}, nil, errMigration},
+		"組み込みの拒否に当たる行は errBuiltin":      {[]string{"kms", "schedule-key-deletion", "--key-id", "file://k"}, nil, errBuiltin},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			if c.states != nil {
+				w.kms.states = c.states
+			}
+			_, err := planLines(context.Background(), svc(w), rules(t, w), mig(c.line), "sandbox", fixedClock)
+			require.ErrorIs(t, err, c.want)
+			assert.Empty(t, w.kms.sends)
+		})
+	}
+
+	t.Run("前提の読み取りが plan の段で許されなければ、読まずに errDenied", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "control.json", strings.Replace(testControl, `{"id":"read-key","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"鍵を読む"},`, "", 1))
+		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", fixedClock)
+		require.ErrorIs(t, err, errDenied)
+		assert.Zero(t, w.kms.reads)
+	})
+
+	t.Run("前提の読み取りが apply の段で許されなければ errDenied（apply が読み直せない）", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "control.json", strings.Replace(testControl, `{"id":"reread-key","match":["kms","describe-key","--key-id","*"],"action":"allow","phase":"apply","reason":"鍵を読み直す"},`, "", 1))
+		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", fixedClock)
+		require.ErrorIs(t, err, errDenied)
+	})
+
+	t.Run("前の行を読む間に plan の段の読み取りのルールが期限を過ぎれば、後の行を読まずに errDenied", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "control.json", strings.Replace(testControl, `"action":"allow","reason":"鍵を読む"}`, `"action":"allow","reason":"鍵を読む","expires":"2026-12-15T00:00:01Z"}`, 1))
+		calls := 0
+		clock := func() time.Time {
+			calls++
+			if calls > 3 {
+				return testNow.Add(time.Second)
+			}
+
+			return testNow
+		}
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		_, err = planLines(context.Background(), svc(w), ctl.rules, mig(delKey, []string{"kms", "schedule-key-deletion", "--key-id", "alias/a", "--pending-window-in-days", "7"}), "sandbox", clock)
+		require.ErrorIs(t, err, errDenied)
+		assert.Equal(t, 1, w.kms.reads, "1行目だけを読む")
+	})
+
+	t.Run("読み取りの AWS のエラーは errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		_, err := planLines(context.Background(), services{sns: &fakeSNS{}, kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, rules(t, w), mig(delKey), "sandbox", fixedClock)
+		require.ErrorIs(t, err, errAWS)
+	})
+}
+
+type errKMS struct{ err error }
+
+func (e errKMS) DescribeKey(context.Context, *kms.DescribeKeyInput, ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {
+	return nil, e.err
+}
+
+func (e errKMS) ScheduleKeyDeletion(context.Context, *kms.ScheduleKeyDeletionInput, ...func(*kms.Options)) (*kms.ScheduleKeyDeletionOutput, error) {
+	return nil, e.err
+}
+
+func (e errKMS) DeleteAlias(context.Context, *kms.DeleteAliasInput, ...func(*kms.Options)) (*kms.DeleteAliasOutput, error) {
+	return nil, e.err
+}
+
+func Test_runPlan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("manifest を If-None-Match で置き、digest と版 ID と公開の要約だけを出す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		var out bytes.Buffer
+		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &out, w.deps()))
+
+		body := w.ledger.body(t, "sandbox/e-1/manifest.json")
+		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n"+
+			"manifest_digest="+digestOf(body)+"\nmanifest_version_id=v1\n", out.String())
+		m := w.manifest(t)
+		assert.Equal(t, testAccount, m.Account)
+		assert.Equal(t, "aws", m.Partition)
+		assert.Equal(t, applyRole, m.ExpectedRole)
+		assert.Equal(t, "md", m.MechanismDigest)
+		assert.Equal(t, digestOf([]byte(testControl)), m.ControlDigest)
+		assert.Equal(t, "sha256:"+digestOf([]byte(testMigration)), m.MigrationBlob)
+		assert.Equal(t, "2026-12-15T00:00:00Z", m.Created)
+		assert.Equal(t, "2026-12-16T00:00:00Z", m.Expires)
+		assert.Equal(t, planSessionRecord{
+			SessionARN:  "arn:aws:sts::" + testAccount + ":assumed-role/proj-sandbox-ci-ops-plan/e-1",
+			AccessKeyID: "AK-proj-sandbox-ci-ops-plan", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z",
+		}, m.PlanSession)
+		assert.NotContains(t, string(body), "secret", "資格情報を含めない")
+		assert.Equal(t, []string{"sandbox/e-1/manifest.json"}, w.ledger.keys())
+		assert.Empty(t, w.kms.sends)
+		assert.Empty(t, w.sns.sends)
+	})
+
+	t.Run("同じ実行 ID の manifest が既に在れば errRecordExists で、上書きしない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		before := w.ledger.body(t, "sandbox/e-1/manifest.json")
+		w.advance(1)
+		err := runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps())
+		require.ErrorIs(t, err, errRecordExists)
+		assert.Equal(t, before, w.ledger.body(t, "sandbox/e-1/manifest.json"))
+	})
+
+	t.Run("根拠の欠けた移行のファイルは、role を引き受けずに errMigration", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "migration.json", `{"version":1,"basis":{},"lines":[["sns","delete-topic","--topic-arn","t"]]}`)
+		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), errMigration)
+		assert.Empty(t, w.sts.calls)
+	})
+
+	for name, mutate := range map[string]func(*planFlags){
+		"-migration が無い":        func(f *planFlags) { f.Migration = "" },
+		"-apply-role-arn の形が違う": func(f *planFlags) { f.ApplyRoleARN = "r" },
+		"-repository の形が違う":     func(f *planFlags) { f.Repository = "o" },
+		"-commit が40桁の16進でない":   func(f *planFlags) { f.Commit = "HEAD" },
+	} {
+		t.Run(name+"なら errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			f := w.planFlags()
+			mutate(&f)
+			require.ErrorIs(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.deps()), errUsage)
+			assert.Empty(t, w.ledger.keys())
+		})
+	}
+
+	t.Run("読めない移行のファイルは errRead", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		f := w.planFlags()
+		f.Migration = "none.json"
+		require.ErrorIs(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.deps()), errRead)
+	})
+
+	t.Run("role を引き受けられなければ errAssume で、何も置かない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.sts.err = apiErr{code: "AccessDenied", status: 403}
+		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), errAssume)
+		assert.Empty(t, w.ledger.keys())
+	})
+
+	t.Run("置いた manifest を読み直さない（plan の role は証跡の鍵で復号できない）", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.ledger.failGet = func(string) error { return apiErr{code: "AccessDenied", status: 403} }
+		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()))
+	})
+
+	t.Run("Put の応答の版 ID が null なら、出さずに errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		d := w.deps()
+		d.services = func(string, session) services {
+			return services{kms: w.kms, sns: w.sns, ledger: &scriptedLedger{put: &s3.PutObjectOutput{VersionId: aws.String("null")}}}
+		}
+		var out bytes.Buffer
+		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &out, d), errRecord)
+		assert.NotContains(t, out.String(), "manifest_version_id")
+	})
+
+	t.Run("要約を書いた後に digest と版 ID だけを出せなければ errOutput", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		out := &failOn{word: "manifest_digest"}
+		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, out, w.deps()), errOutput)
+		assert.Contains(t, out.String(), "診断: service=sns; operation=DeleteTopic", "要約は書けている")
+	})
+
+	t.Run("出力に資格情報と AWS のエラーの文を含めない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		d := w.deps()
+		d.services = func(string, session) services {
+			return services{kms: errKMS{secretErr{apiErr{code: "AccessDeniedException", status: 400}}}, sns: w.sns, ledger: w.ledger}
+		}
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), []string{"plan", "-env", "sandbox", "-execution-id", "e-1", "-control", "control.json",
+			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-regions", testRegion, "-migration", "migration.json",
+			"-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit}, &out, &errOut, w.dir, d)
+		assert.Equal(t, 2, code)
+		assert.NotContains(t, out.String()+errOut.String(), "SECRET-IDENT")
+		assert.NotContains(t, out.String()+errOut.String(), "secret message")
+		assert.Contains(t, errOut.String(), errAWS.Error())
+		assert.Contains(t, errOut.String(), "code=AccessDeniedException")
+	})
+
+}
+
+func Test_printSummaries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("書けなければ errOutput", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, printSummaries(failWriter{}, []manifestLine{{PublicSummary: "診断: service=sns; operation=DeleteTopic"}}), errOutput)
+		require.ErrorIs(t, printSummaries(failWriter{}, []manifestLine{{PublicSummary: "x"}}), errOutput, "伏せた数も書けなければ")
+	})
+
+	t.Run("文法に合う要約だけを出し、合わない要約は数だけを出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+		require.NoError(t, printSummaries(&out, []manifestLine{
+			{PublicSummary: "診断: service=kms; operation=DeleteAlias"},
+			{PublicSummary: "診断: service=kms; operation=Delete " + testAccount},
+			{PublicSummary: ""},
+		}))
+		assert.Equal(t, "診断: service=kms; operation=DeleteAlias\n伏せた要約: 2\n", out.String())
+	})
+
+	t.Run("すべて合えば伏せた数を出さない", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+		require.NoError(t, printSummaries(&out, []manifestLine{{PublicSummary: "診断: service=sns; operation=DeleteTopic"}}))
+		assert.Equal(t, "診断: service=sns; operation=DeleteTopic\n", out.String())
+	})
+}
+
+func Test_auditControl(t *testing.T) {
+	t.Parallel()
+
+	t.Run("期限を過ぎたルールを持つ当時の制御ファイルも、検査せずに照合の形にする", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		body := strings.Replace(testControl, `"reason":"鍵を読む"}`, `"reason":"鍵を読む","expires":"2000-01-01T00:00:00Z"}`, 1)
+		w.write(t, "control.json", body)
+		got, err := auditControl(w.dir, "control.json")
+		require.NoError(t, err)
+		assert.Len(t, got.rules, 7)
+		assert.Equal(t, digestOf([]byte(body)), got.digest)
+		assert.False(t, got.rules[0].expires.IsZero())
+	})
+
+	for name, c := range map[string]struct {
+		body string
+		want error
+	}{
+		"解釈できない制御ファイル":   {`{"version":1`, errShape},
+		"正規表現を解釈できないルール": {`{"version":1,"rules":[{"id":"a","match":["kms","describe-key","re:("],"action":"deny","reason":"r"}]}`, errShape},
+		"期限の形の誤ったルール":    {`{"version":1,"rules":[{"id":"a","match":["kms","describe-key"],"action":"deny","reason":"r","expires":"x"}]}`, errShape},
+	} {
+		t.Run(name+"は "+c.want.Error(), func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.write(t, "control.json", c.body)
+			_, err := auditControl(w.dir, "control.json")
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+
+	t.Run("読めなければ errRead", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := auditControl(t.TempDir(), "none.json")
+		require.ErrorIs(t, err, errRead)
+	})
+}
+
+type failOn struct {
+	bytes.Buffer
+	word string
+}
+
+func (f *failOn) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(f.word)) {
+		return 0, errNoResponse
+	}
+
+	return f.Buffer.Write(p)
+}
+
+// secretErr は、文に公開してはならない識別の文字列を持つ AWS のエラーの偽物です。
+type secretErr struct{ apiErr }
+
+func (secretErr) Error() string { return "api error SECRET-IDENT" }
+
+func Test_planLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前提を観測で埋めた行を組む", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		got, err := planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/a"}, 3, "sandbox", fixedClock)
+		require.NoError(t, err)
+		assert.Equal(t, 3, got.N)
+		assert.Equal(t, "key-id=k2;key-state=Enabled", got.Preconditions[0].Expect)
+		assert.Equal(t, "del-alias", got.Rule)
+	})
+
+	t.Run("無い alias は errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		_, err = planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/x"}, 1, "sandbox", fixedClock)
+		require.ErrorIs(t, err, errPrecondition)
+	})
+}

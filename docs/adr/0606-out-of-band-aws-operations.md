@@ -51,12 +51,13 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 4. manifest は、型と配列の境界を保つ、鍵の順と空白を固定した JSON とし、承認の対象をその SHA-256 とする。manifest は次を含む。
    - 一回限りの実行 ID
    - リポジトリと commit
-   - 移行のファイルの path と blob
-   - env・account・partition・region
+   - 移行のファイルの path と SHA-256
+   - env・account・partition・region と、照合（決定17）で CloudTrail を引くリージョンの集合（region を含む）
    - 期待する role の ARN
    - 機構の binary の digest
    - 制御ファイルの digest
    - 作成と失効の時刻
+   - plan の session（session の ARN・access key の ID・窓）
    - 行
    資格情報を含めない。
 5. 各行は、前提（書き込みの直前に読み直す読み取りの条件）と、再開の型（決定14）と、公開してよい要約（`scripts/lib/publicdiag` の文法に合うもの）を持つ。
@@ -102,7 +103,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 11. 制御ファイルより前に、機構の Go が持つ組み込みの拒否を当てる。制御ファイルで上書きできない。
     - 引数の外への道
       - `--cli-input-json`・`--cli-input-yaml`
-      - 値の `file://`・`fileb://`・`http://`・`https://`
+      - 値の、URI の scheme と `://` で始まるもの（`file://`・`fileb://`・`http://`・`https://` を含む）
       - endpoint・profile・debug・CA・署名の省略の option
       - そのほかのグローバルの option
     - AWS の中で任意の実行か権限の昇格になる操作（一覧は機構の Go が持つ）
@@ -112,10 +113,10 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 ### 承認と保証
 
 12. CI の経路
-    - plan は、読み取りだけを許す用途の role で、environment `<env>-ops-plan` で実行する。apply は、書き込みの用途の role で、承認者を持つ environment `<env>-ops` で実行する。2つの role の信頼条件は、それぞれの environment で限る（ADR-0602 (bootstrap-and-ci-authentication) 決定14）。承認の前に、apply の role を引き受けられない。apply の workflow を起動できるのは workflow_dispatch に限り（workflow の起動条件）、`<env>-ops` に入れる ref は宣言したブランチに限る（environment の deployment branch policy）。ADR-0602 (bootstrap-and-ci-authentication) 決定14 の割当（信頼条件は environment、ref は deployment branch policy、起動の event は workflow の起動条件）に従う。
+    - plan は、読み取りだけを許す用途の role で、environment `<env>-ops-plan` で実行する。apply は、書き込みの用途の role で、承認者を持つ environment `<env>-ops-apply` で実行する。2つの role の信頼条件は、それぞれの environment で限る（ADR-0602 (bootstrap-and-ci-authentication) 決定14）。承認の前に、apply の role を引き受けられない。session は RoleSessionName を実行 ID とし、apply は返った assumed-role の session の名前が実行 ID であることを確かめる（AssumeRoleWithWebIdentity は要求で SourceIdentity を設定できない）。apply の workflow を起動できるのは workflow_dispatch に限り（workflow の起動条件）、`<env>-ops-apply` に入れる ref は宣言したブランチに限る（environment の deployment branch policy）。ADR-0602 (bootstrap-and-ci-authentication) 決定14 の割当（信頼条件は environment、ref は deployment branch policy、起動の event は workflow の起動条件）に従う。
     - plan の role は、読み取りのほかに、証跡の Bucket の、その実行 ID の manifest の key への `s3:PutObject` と、その書き込みに要る証跡の鍵の暗号操作（データ鍵の生成）だけを持つ（ADR-0602 (bootstrap-and-ci-authentication) 決定13 の、plan の出力の書き込みと同じ形。鍵が別のアカウントに在るときは、Key Policy と主体の側の IAM の両方で許す。ADR-0301 (least-privilege-policy) 決定12）。ほかの変更系の権限を持たない。
-    - environment の承認者は、宣言（`.github/settings/environments.json`）と、その適用と実態の照合が持つ。いまの宣言は承認者を受けず、適用は承認者を外す。そのため、CI の経路を入れる変更で、ADR-0603 (branch-protection-and-required-checks) と、その宣言と適用を改める。所有者1人の運用では、`<env>-ops` と `<env>-ops-approve` の承認者は所有者本人で、自己レビューの防止は有効にしない（有効にすると誰も承認できない）。この承認は二者承認ではなく、決定15 の「本人による再確認」と同じ扱いとする。両 environment の承認者の ID と、自己レビューの防止の設定と、管理者による迂回の禁止を、宣言と実態で照らす。
-    - 承認の記録（environment の承認を受けた run の ID と承認者、`approve` の行の再確認の記録）を、manifest の digest と版 ID の組に結び付けて証跡の Bucket に置く。apply は、書き込みの前に、その記録が、同じ digest と版 ID の組に対する、`<env>-ops` の承認であり、`approve` の行のすべての再確認を含むことを確かめる。違う組の記録と、再確認の欠けた記録を拒む。入力の digest と Bucket の中身が一致するだけでは、承認済みとしない。
+    - environment の承認者は、宣言（`.github/settings/environments.json`）と、その適用と実態の照合が持つ。いまの宣言は承認者を受けず、適用は承認者を外す。そのため、CI の経路を入れる変更で、ADR-0603 (branch-protection-and-required-checks) と、その宣言と適用を改める。所有者1人の運用では、`<env>-ops-apply` と `<env>-ops-approve` の承認者は所有者本人で、自己レビューの防止は有効にしない（有効にすると誰も承認できない）。この承認は二者承認ではなく、決定15 の「本人による再確認」と同じ扱いとする。両 environment の承認者の ID と、自己レビューの防止の設定と、管理者による迂回の禁止を、宣言と実態で照らす。
+    - 承認の記録（environment の承認を受けた run の ID と承認者、`approve` の行の再確認の記録）を、manifest の digest と版 ID の組に結び付けて証跡の Bucket に置く。apply は、書き込みの前に、その記録が、同じ digest と版 ID の組に対する、`<env>-ops-apply` の承認であり、`approve` の行のすべての再確認を含むことを確かめる。違う組の記録と、再確認の欠けた記録を拒む。入力の digest と Bucket の中身が一致するだけでは、承認済みとしない。
     - manifest の本体は、plan が証跡の Bucket に置く（決定16）。workflow の artifact と起動の入力には、manifest の digest と、置いた object の版 ID だけを渡す（決定18）。
     - apply は、書き込みの前に、次をすべて確かめる。1つでも違えば、何も実行しない。
       - 証跡の Bucket から版 ID で読んだ manifest の digest が、起動の入力の digest と一致する。
@@ -156,7 +157,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 17. 照合（verify）は、CloudTrail の管理 event を、試行ごとの主体の session と時刻の窓（決定14 の試行の開始の記録の時刻から、終了の時刻か、それが無ければ資格情報の失効の時刻まで）で引き、両方向で行う。plan の session も同じ形で記録して引く。plan の session の要求は、承認行ではなく、plan の段で許した読み取り（`phase: plan` のルール）と照らし、当たらない要求を「承認行の無い要求」として挙げる。
     - 承認行に対応する要求
     - AWS にあって承認行の無い要求
-    状態は、一致・要求 ID の欠け・照合待ち（配信の前）・候補が複数・承認行の無い要求に分ける。時刻の近さだけで一致と決めない。記録の Put（S3 の data event）の照合は、この ADR の対象外とする。
+    状態は、一致・要求 ID の欠け・照合待ち（配信の前）・候補が複数・承認行の無い要求に分ける。時刻の近さだけで一致と決めない。記録の Put（S3 の data event）の照合は、この ADR の対象外とする。照合は manifest のリージョンの集合のすべてで引き、行・読み取りに対応付けるのは manifest の region の event に限る。読み取りは送る前に意図を、応答の後に要求 ID を記録し、照合は要求 ID で対応付ける。
 18. 公開の出力（job の要約、Pull Request）には、各行の公開してよい要約と、照合の状態の数だけを出す。argv の全体・AWS のエラーの文・応答は、証跡の Bucket にだけ置く。
 
 ### 手元の経路
@@ -255,7 +256,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 | 7・8 | Unit Test：機構が外部のプログラムを起動しないこと（起動の口を持たない）、SDK が共有の設定ファイルを読まないこと、1つの行の要求の数を記録すること |
 | 9・10 | Unit Test：同じ読み取りの操作が、`phase: plan` のルールだけで許されているとき、plan の段では許され、apply の段（書き込みの直前の読み直し）では拒まれる。逆も同じ。`ops-migrate check` の各条件の落ちる例と通る例（未知の項目、重複した JSON の鍵、必須の欠け、空の `reason`、期限切れ、正規表現の解釈の失敗、`match` の形、死んだルール、`allow` と `approve` の部分的な重なり、規則0件）。plan の段で書き込みの操作を拒むこと。`check` の入力は制御ファイルの path で、同じ起動の中で、本走査の前に落ちるべき制御ファイルの canary を当てる（ADR-0702 (repository-operations-substrate) 決定25）。静的な検査として、`check` を CI の必須検査に入れる（ADR-0702 (repository-operations-substrate) 決定5・19） |
 | 11 | Unit Test：組み込みの拒否の一覧の各要素が、制御ファイルの `allow` に当たっても拒まれる |
-| 12 | Policy Test（identity root の reference の plan）：apply の用途の role の Allow の Action が、宣言した許可リストの操作の集合に含まれること（許す形で照らす）。記録先・鍵・trail・role 自身の権限を変える Action を含まないこと。2つの role の信頼条件が、それぞれの environment に限られること。repository の設定の検査：`<env>-ops` と `<env>-ops-approve` の承認者の ID・自己レビューの防止の設定・管理者による迂回の禁止が宣言と一致すること。plan の role の変更系の権限が、証跡の Bucket の manifest の key への `s3:PutObject` と、その書き込みに要る証跡の鍵のデータ鍵の生成だけであること。2つの role の信頼条件が、それぞれの environment に限られること。repository の設定の検査：`<env>-ops` の deployment branch policy が宣言したブランチに限られること。workflow の検査：apply の workflow の起動条件が workflow_dispatch だけであること |
+| 12 | Policy Test（identity root の reference の plan）：apply の用途の role の Allow の Action が、宣言した許可リストの操作の集合に含まれること（許す形で照らす）。記録先・鍵・trail・role 自身の権限を変える Action を含まないこと。2つの role の信頼条件が、それぞれの environment に限られること。repository の設定の検査：`<env>-ops-apply` と `<env>-ops-approve` の承認者の ID・自己レビューの防止の設定・管理者による迂回の禁止が宣言と一致すること。plan の role の変更系の権限が、証跡の Bucket の manifest の key への `s3:PutObject` と、その書き込みに要る証跡の鍵のデータ鍵の生成だけであること。2つの role の信頼条件が、それぞれの environment に限られること。repository の設定の検査：`<env>-ops-apply` の deployment branch policy が宣言したブランチに限られること。workflow の検査：apply の workflow の起動条件が workflow_dispatch だけであること |
 | 13 | 決定12・14・17・19 の検査の組で見る（CI の経路の保証は決定12 の検査、手元の経路の検出は決定17 の照合）。保証の書き分けそのものは、検査を持たない |
 | 12・14 | Unit Test：apply の書き込みの前の照合（manifest の digest、主体・account・partition・region、binary と制御ファイルの digest）のどれかが違えば、書き込みを送らない。`attempt-<k>` を同時に取る2つの起動の片方だけが進む。前の試行が終了も失効もしていないとき、次の k の起動が何も送らずに終える。承認の記録が無い manifest、違う digest か版 ID の組の承認の記録、`approve` の行の再確認が欠けた記録で、apply が書き込みを送らない |
 | 14 | Unit Test：再開の各型（`token` は同じトークンで送り直す、`postcondition` は送らずに読み取りで確かめる、`replan` は送らずに止まる）と、結果不明の停止 |
@@ -279,7 +280,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 - `scripts/go.mod` に AWS SDK for Go v2 の依存が入る。go-cooldown の窓と脆弱性の走査の対象になる。
 - log-archive のアカウントに、証跡の Bucket と鍵を持つユースケース `ops-ledger` が増える。
 - identity root（deployment-identity）に、env ごとの用途の role と boundary が増える。
-- GitHub の environment が env ごとに3つ増え（`<env>-ops-plan`・`<env>-ops`・`<env>-ops-approve`。`.github/settings/environments.json`）、env ごとの workflow が増える。environment の承認者を宣言して適用するため、ADR-0603 (branch-protection-and-required-checks) と、repository の設定の道具を改める。
+- GitHub の environment が env ごとに3つ増え（`<env>-ops-plan`・`<env>-ops-apply`・`<env>-ops-approve`。`.github/settings/environments.json`）、env ごとの workflow が増える。environment の承認者を宣言して適用するため、ADR-0603 (branch-protection-and-required-checks) と、repository の設定の道具を改める。
 - 手順書は、この機構の make の入口を名指す。
 
 ## 見直し条件

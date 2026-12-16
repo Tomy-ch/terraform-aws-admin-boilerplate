@@ -38,7 +38,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -105,7 +104,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -169,7 +167,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -236,7 +233,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -287,6 +283,10 @@ jobs:
       - name: Check that removed internal addresses have moved or removed blocks
         run: make -k moved-check RUNNER_MODE=host
 
+      # Terraform の外の AWS の操作の制御ファイルの静的な検査（ADR-0606 決定9-11）。
+      - name: Check the control file of the out-of-band AWS operations
+        run: make ops-migrate-check RUNNER_MODE=host
+
   tf-validate-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -316,7 +316,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -383,7 +382,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -457,7 +455,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -521,7 +518,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -605,7 +601,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -672,7 +667,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -746,7 +740,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -810,7 +803,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -893,7 +885,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org
@@ -957,7 +948,6 @@ jobs:
             productionresultssa32.blob.core.windows.net
             mise.jdx.dev
             mise-versions.jdx.dev
-            mise.run
             mise.en.dev
             aquaproj.github.io
             proxy.golang.org

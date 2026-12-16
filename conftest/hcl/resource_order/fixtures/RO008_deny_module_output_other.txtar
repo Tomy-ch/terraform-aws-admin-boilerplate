@@ -1,0 +1,18 @@
+-- m/main.tf --
+module "ledger" {
+  source = "../ledger"
+}
+
+module "key" {
+  source       = "../kms"
+  create_after = module.ledger.bucket_arn
+}
+
+module "key_null" {
+  source       = "../kms"
+  create_after = null
+}
+
+module "key_missing" {
+  source = "../kms"
+}
