@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,6 +34,9 @@ var opsEnvKeys = map[string][]string{
 	cientry.OpsApply:  {"CI_ACCOUNT_ID", "CI_OPS_PARTITION", "CI_OPS_REGION", "CI_OPS_EXECUTION_ID", "CI_OPS_LEDGER_BUCKET", "CI_OPS_MANIFEST_KEY", "CI_OPS_DIGEST", "CI_OPS_VERSION_ID", "CI_OPS_APPROVE_RUN_ID", "GITHUB_TOKEN"},
 	cientry.OpsVerify: {"CI_ACCOUNT_ID", "CI_OPS_PARTITION", "CI_OPS_REGION", "CI_OPS_EXECUTION_ID", "CI_OPS_LEDGER_BUCKET", "CI_OPS_MANIFEST_KEY", "CI_OPS_LEDGER_KEY_ARN"},
 }
+
+// opsWorkflowFile は、ops の workflow のファイルの名前。1つ目の部分一致が env である。
+var opsWorkflowFile = regexp.MustCompile(`^ops-migrate-(` + envWord + `)\.ya?ml$`)
 
 // opsEntry は、ops の種別のどれかの入口の字面（make の有無を問わない）。
 var opsEntry = func() *regexp.Regexp {
@@ -186,7 +190,7 @@ func checkOpsApprove(file string, job workflow.Job, envs environments, w workflo
 		findings = append(findings, finding(at, "environment %s の job に id-token を置かないでください。approve の行の再確認は資格情報を持ちません", env))
 	}
 	switch values, pat, ok := permissionsBlock(job.Lines, "    "); {
-	case !ok || unreadable(values):
+	case !ok || unreadable(values) || !slices.Contains(values, "contents: read"):
 		findings = append(findings, finding(job.Number, "environment %s の job の permissions を contents: read の1行で書いてください。workflow の permissions を引き継がせません", env))
 	default:
 		for _, v := range values {
@@ -213,10 +217,16 @@ var opsRoleNames = map[string]string{cientry.OpsPlan: "plan", cientry.OpsApply: 
 // checkOpsWorkflow は、ops の job を持つ workflow が、1つの env の ops の入口と再確認だけを持ち、plan・approve・
 // apply・verify の job をちょうど1つずつ持つことを検査します。別の env や別の種別の入口を混ぜると、environment の
 // 承認者と起動の制限が workflow ごとに決まらなくなる。役割の欠けた workflow は、その mode を黙って何もせずに通す。
-// ops の job か ops の environment を使う job を1つでも持つ workflow を、ops の workflow とする。
+// ファイルの名前が `ops-migrate-<env>.yaml` の workflow と、ops の job か ops の environment を使う job を1つでも持つ
+// workflow を、ops の workflow とする。前者は役割の job がすべて消えても ops の workflow のままで、入口と再確認の env は
+// ファイルの名前の env に限る。
 func checkOpsWorkflow(file string, jobs []workflow.Job) []lintreport.Finding {
 	envs := map[string]int{}
-	ops := false
+	fileEnv := ""
+	if m := opsWorkflowFile.FindStringSubmatch(filepath.Base(file)); m != nil {
+		fileEnv = m[1]
+	}
+	ops := fileEnv != ""
 	roles := map[string]int{}
 	var findings []lintreport.Finding
 	for _, job := range jobs {
@@ -251,6 +261,18 @@ func checkOpsWorkflow(file string, jobs []workflow.Job) []lintreport.Finding {
 			if entryLine(l.Text) && !opsEntry.MatchString(l.Text) {
 				findings = append(findings, lintreport.Finding{File: file, Line: l.Number, Message: fmt.Sprintf("job %s: ops の job を持つ workflow に、ほかの種別の CI の入口を置かないでください", job.ID)})
 			}
+		}
+	}
+	if fileEnv != "" {
+		var other []string
+		for e := range envs {
+			if e != fileEnv {
+				other = append(other, e)
+			}
+		}
+		if len(other) > 0 {
+			slices.Sort(other)
+			findings = append(findings, lintreport.Finding{File: file, Line: 1, Message: fmt.Sprintf("%s は env %s の入口と再確認だけを持ってください（%s）", filepath.Base(file), fileEnv, strings.Join(other, ", "))})
 		}
 	}
 	if len(envs) > 1 {

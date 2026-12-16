@@ -241,6 +241,28 @@ func Test_ranRoots(t *testing.T) {
 			assert.Empty(t, got)
 		})
 
+		t.Run("root に触れない入口の名前を run: のコメントに書くだけのジョブは、空の root の集合で返さない", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, ".github/workflows/a.yaml", workflowHead+"  one:\n    steps:\n      - name: Show\n        run: make --version # ci-opsplan-t\n"+
+				"  two:\n    steps:\n      - name: Show\n        run: make lint ci-opsplan-t\n")
+			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("root に触れない入口を oidc-job-lint の受ける形の run: で呼ぶジョブは、空の root の集合で返す", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, ".github/workflows/a.yaml", workflowHead+
+				"  one:\n    steps:\n      - name: Run\n        run : make ci-opsplan-t RUNNER_MODE=host\n"+
+				"  two:\n    steps:\n      - run: make RUNNER_MODE=host ci-opsplan-t\n"+
+				"  three:\n    steps:\n      - name: Run\n        \"run\": make -k ci-opsplan-t\n")
+			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {}, "a.yaml:two": {}, "a.yaml:three": {}}, got)
+		})
+
 		t.Run("root に触れない入口と触れる入口を呼ぶジョブは、触れる root だけを返す", func(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
@@ -401,4 +423,26 @@ func Test_ssot_checkBindings(t *testing.T) {
 			assert.Contains(t, err.Error(), "a.yaml:one")
 		})
 	})
+}
+
+func Test_runsEntry(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]bool{
+		"        run: make ci-opsplan-t RUNNER_MODE=host":   true,
+		"      - run : make -k ci-opsplan-t":                true,
+		`        "run": make RUNNER_MODE=host ci-opsplan-t`: true,
+		"        run: make --version # ci-opsplan-t":        false,
+		"        run: make ci-opsplan-t # 説明":               false,
+		"        run: make lint ci-opsplan-t":               false,
+		"        run: echo make ci-opsplan-t":               false,
+		"        run: make ci-opsplan-tx":                   false,
+		"          TARGET: make ci-opsplan-t":               false,
+		"        run: make ci-opsplan-t RUNNER_MODE=docker": false,
+	} {
+		t.Run(text, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, runsEntry(workflow.Line{Text: text}, "ci-opsplan-t"))
+		})
+	}
 }

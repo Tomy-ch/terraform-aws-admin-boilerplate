@@ -383,10 +383,10 @@ jobs:
           DIGEST: ${{ inputs.digest }}
           VERSION_ID: ${{ inputs.version_id }}
           LINE_DIGESTS: ${{ inputs.line_digests }}
-        # 形は apply が照らす題の形（scripts/ops-migrate の版 ID の形と、行の digest を1つの空白で区切った重複の無い並び）に揃える。
+        # 形は apply が照らす題の形（scripts/ops-migrate の版 ID の形と版を持たない object の "null" の拒否と、行の digest を1つの空白で区切った重複の無い並び）に揃える。
         run: |
           hex='[0-9a-f]{64}'
-          [[ $EXECUTION_ID =~ ^gh-[1-9][0-9]*-[1-9][0-9]*$ && $DIGEST =~ ^${hex}$ && $VERSION_ID =~ ^[A-Za-z0-9._-]{1,1000}$ ]] || {
+          [[ $EXECUTION_ID =~ ^gh-[1-9][0-9]*-[1-9][0-9]*$ && $DIGEST =~ ^${hex}$ && $VERSION_ID =~ ^[A-Za-z0-9._-]{1,1000}$ && $VERSION_ID != null ]] || {
             echo "::error::execution_id・digest・version_id は plan の出力の形で渡してください"
             exit 1
           }

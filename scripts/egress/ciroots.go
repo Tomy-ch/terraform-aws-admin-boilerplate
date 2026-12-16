@@ -31,8 +31,10 @@ var (
 	ciTokenRe = regexp.MustCompile(`[A-Za-z0-9_-]+`)
 	// stepNameLineRe は step の名前の行。名前に入口の名前が在っても、それを実行しているとは数えない。
 	stepNameLineRe = regexp.MustCompile(`^\s+(?:- )?name:`)
-	// makeRunRe は、step の run: の値が make で始まる行。
-	makeRunRe = regexp.MustCompile(`^\s+(?:- )?run:[ \t]*make\s`)
+	// entryRunRe は、step の run: の値が、make・-k（任意）・入口1つ・前後どちらかの RUNNER_MODE=host だけで成る行。1つ目の
+	// 部分一致が実行する入口である。oidc-job-lint の makeRun（入口の run: として受ける形）と同じ形に保つ。コメントを持つ行は
+	// 当たらない。
+	entryRunRe = regexp.MustCompile(`^ {6}(?:- | {2})["']?run["']?[ \t]*:[ \t]*make(?:\s+-k)?(?:\s+RUNNER_MODE=host)?\s+(ci-[a-z0-9-]+)(?:\s+RUNNER_MODE=host)?[ \t]*$`)
 )
 
 var entryPrefixes = func() []string {
@@ -101,8 +103,8 @@ func rootPath(e cientry.Entry) string {
 
 // ranRoots は workflow のジョブごとに、そのジョブが CI の入口を通して触れる root を返す。1 つの root を
 // lock の解除と plan / apply / lock を残す入口の両方で触れるジョブは、その root で Terraform を実行するとみなす。
-// root に触れない入口（env を対象とする種別）だけを step の `run: make` で呼ぶジョブは、空の rootRuns で返す。その入口の
-// 名前を表示や env: の値に書くだけのジョブは、入口を呼ぶジョブに数えない。
+// root に触れない入口（env を対象とする種別）だけを step の run: の入口の形（runsEntry）で呼ぶジョブは、空の rootRuns で返す。
+// その入口の名前を表示・コメント・env: の値に書くだけのジョブは、入口を呼ぶジョブに数えない。
 func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[string]rootRuns, error) {
 	ran := map[string]rootRuns{}
 	for _, name := range names {
@@ -125,7 +127,7 @@ func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[st
 					if !ok {
 						return nil, xerrors.Wrap(errCITargetUnknown, fmt.Sprintf("%s %d 行目: %s（%s）", key, l.Number, tok, cientry.Makefile))
 					}
-					if e.root == "" && !makeRunRe.MatchString(l.Text) {
+					if e.root == "" && !runsEntry(l, tok) {
 						continue
 					}
 					if ran[key] == nil {
@@ -140,6 +142,12 @@ func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[st
 		}
 	}
 	return ran, nil
+}
+
+// runsEntry は、行が step の run: として入口 tok だけを実行する形（entryRunRe）かを返す。
+func runsEntry(l workflow.Line, tok string) bool {
+	m := entryRunRe.FindStringSubmatch(l.Text)
+	return m != nil && m[1] == tok
 }
 
 // entryTokens は 1 行のうち CI の入口の名前とみなすトークンを返す。コメントと step の名前の行は読まない。

@@ -254,6 +254,24 @@ func Test_buildApproval(t *testing.T) {
 		"再確認の run の workflow が apply と別": {func(t *testing.T, w *world, _ manifest, _, _ string) {
 			w.setRunField(t, approveRun, "path", ".github/workflows/admin-recovery-approve.yaml")
 		}, approveRun},
+		"apply の run の応答に event が無い": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.dropRunField(t, applyRun, "event")
+		}, approveRun},
+		"apply の run の応答に run_attempt が無い": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.dropRunField(t, applyRun, "run_attempt")
+		}, approveRun},
+		"apply の run の応答に path が無い": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.dropRunField(t, applyRun, "path")
+		}, approveRun},
+		"再確認 の run の応答に event が無い": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.dropRunField(t, approveRun, "event")
+		}, approveRun},
+		"再確認 の run の応答に run_attempt が無い": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.dropRunField(t, approveRun, "run_attempt")
+		}, approveRun},
+		"再確認 の run の応答に path が無い": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.dropRunField(t, approveRun, "path")
+		}, approveRun},
 		"再確認の run が無い":           {func(*testing.T, *world, manifest, string, string) {}, ""},
 		"再確認の run が apply の run": {func(*testing.T, *world, manifest, string, string) {}, applyRun},
 		"再確認の run の承認が無い": {func(_ *testing.T, w *world, _ manifest, _, _ string) {

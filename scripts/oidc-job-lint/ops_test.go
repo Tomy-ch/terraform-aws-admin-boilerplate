@@ -426,6 +426,15 @@ func Test_checkOpsApprove(t *testing.T) {
 			}
 		})
 
+		for name, to := range map[string]string{"値の無い": "    permissions:\n", "空の": "    permissions: {}\n"} {
+			t.Run(name+" permissions を落とす", func(t *testing.T) {
+				t.Parallel()
+				src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
+					"    environment: sandbox-ops-approve\n"+to)
+				assert.Contains(t, messages(approve(t, src, opsEnvs)), "job の permissions を contents: read の1行で書いてください")
+			})
+		}
+
 		t.Run("job の permissions が無ければ落とす", func(t *testing.T) {
 			t.Parallel()
 			src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
@@ -501,6 +510,22 @@ func Test_checkOpsWorkflow(t *testing.T) {
 			t.Parallel()
 			src := opsWorkflow + "  verify2:\n    needs: gate\n    runs-on: ubuntu-24.04\n    environment: sandbox-ops-verify\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: make ci-opsverify-sandbox RUNNER_MODE=host\n"
 			assert.Contains(t, messages(jobsOf(src)), "（verify の job が 2 件）")
+		})
+
+		t.Run("ops-migrate-<env>.yaml から4つの役割の job がすべて消えれば落とす", func(t *testing.T) {
+			t.Parallel()
+			src, _, found := strings.Cut(opsWorkflow, "  plan:\n")
+			require.True(t, found)
+			got := messages(checkOpsWorkflow("ops-migrate-sandbox.yaml", infoOf(src).jobs))
+			for _, role := range []string{"plan", "approve", "apply", "verify"} {
+				assert.Contains(t, got, "（"+role+" の job が 0 件）", role)
+			}
+		})
+
+		t.Run("ops-migrate-<env>.yaml の入口の env がファイルの名前の env と違えば落とす", func(t *testing.T) {
+			t.Parallel()
+			got := messages(checkOpsWorkflow("ops-migrate-dev.yaml", infoOf(opsWorkflow).jobs))
+			assert.Contains(t, got, "ops-migrate-dev.yaml は env dev の入口と再確認だけを持ってください（sandbox）")
 		})
 	})
 }

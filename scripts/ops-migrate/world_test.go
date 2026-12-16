@@ -579,6 +579,19 @@ func (w *world) setRunField(t *testing.T, id, key string, value any) {
 	w.github["/repos/o/r/actions/runs/"+id] = string(body)
 }
 
+// dropRunField は、置いた run の応答から1つの欄を除きます。
+func (w *world) dropRunField(t *testing.T, id, key string) {
+	t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var run map[string]any
+	require.NoError(t, json.Unmarshal([]byte(w.github["/repos/o/r/actions/runs/"+id]), &run))
+	delete(run, key)
+	body, err := json.Marshal(run)
+	require.NoError(t, err)
+	w.github["/repos/o/r/actions/runs/"+id] = string(body)
+}
+
 func (w *world) applyFlags(digest, version string) applyFlags {
 	return applyFlags{commonFlags: w.common(applyRole), ManifestKey: testManifestKey, Digest: digest, VersionID: version, Repository: testRepo, RunID: applyRun, ApproveRunID: approveRun}
 }
