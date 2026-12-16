@@ -165,6 +165,15 @@ func Test_computeDiff(t *testing.T) {
 		assert.Equal(t, []string{"ruleset lines の bypass_actors（write 権限の無い読み取りには返らない）"}, d.Unobserved)
 	})
 
+	t.Run("承認者を宣言した environment を所有者の ID で照らす", func(t *testing.T) {
+		t.Parallel()
+		w := desired{OwnerID: 42, Envs: []desiredEnv{{Name: "copilot", Reviewers: true}}}
+		got := live{Envs: map[string]liveEnv{"copilot": {CanAdminsBypass: boolPtr(false), Reviewers: []liveReviewer{{Type: reviewerTypeUser, ID: 42}}, PreventSelfReview: boolPtr(false)}}}
+		assert.Empty(t, computeDiff(w, got).findings())
+		w.OwnerID = 7
+		assert.Equal(t, []string{"environment copilot: 承認者がリポジトリの所有者だけではありません"}, computeDiff(w, got).findings())
+	})
+
 	t.Run("environment の差分を集める", func(t *testing.T) {
 		t.Parallel()
 		got := matching
@@ -532,14 +541,14 @@ func Test_diffEnv(t *testing.T) {
 
 	t.Run("一致すれば差分が無い", func(t *testing.T) {
 		t.Parallel()
-		ed := diffEnv(custom, map[string]liveEnv{"e": okEnv})
+		ed := diffEnv(custom, map[string]liveEnv{"e": okEnv}, 0)
 		assert.Empty(t, ed.Findings)
 		assert.False(t, ed.Put)
 	})
 
 	t.Run("実在しなければ作り、パターンを足す", func(t *testing.T) {
 		t.Parallel()
-		ed := diffEnv(custom, map[string]liveEnv{})
+		ed := diffEnv(custom, map[string]liveEnv{}, 0)
 		assert.True(t, ed.Put)
 		assert.Equal(t, []string{"main", "release/*"}, ed.AddPatterns)
 		assert.Equal(t, []string{"実在しません"}, ed.Findings)
@@ -549,7 +558,7 @@ func Test_diffEnv(t *testing.T) {
 		t.Parallel()
 		got := okEnv
 		got.CanAdminsBypass = boolPtr(true)
-		ed := diffEnv(custom, map[string]liveEnv{"e": got})
+		ed := diffEnv(custom, map[string]liveEnv{"e": got}, 0)
 		assert.True(t, ed.Put)
 		assert.Equal(t, []string{"管理者による保護の迂回が有効です"}, ed.Findings)
 	})
@@ -558,7 +567,7 @@ func Test_diffEnv(t *testing.T) {
 		t.Parallel()
 		got := okEnv
 		got.CanAdminsBypass = nil
-		ed := diffEnv(custom, map[string]liveEnv{"e": got})
+		ed := diffEnv(custom, map[string]liveEnv{"e": got}, 0)
 		assert.True(t, ed.Put)
 		assert.Equal(t, []string{"can_admins_bypass が応答にありません"}, ed.Findings)
 	})
@@ -566,8 +575,8 @@ func Test_diffEnv(t *testing.T) {
 	t.Run("承認者だけでもずれとする", func(t *testing.T) {
 		t.Parallel()
 		got := okEnv
-		got.Reviewers = 1
-		ed := diffEnv(custom, map[string]liveEnv{"e": got})
+		got.Reviewers = []liveReviewer{{Type: reviewerTypeUser, ID: 42}}
+		ed := diffEnv(custom, map[string]liveEnv{"e": got}, 42)
 		assert.True(t, ed.Put)
 		assert.Equal(t, []string{"承認者が設定されています"}, ed.Findings)
 	})
@@ -576,7 +585,7 @@ func Test_diffEnv(t *testing.T) {
 		t.Parallel()
 		got := okEnv
 		got.WaitTimer = 5
-		ed := diffEnv(custom, map[string]liveEnv{"e": got})
+		ed := diffEnv(custom, map[string]liveEnv{"e": got}, 0)
 		assert.True(t, ed.Put)
 		assert.Equal(t, []string{"待機時間が設定されています"}, ed.Findings)
 	})
@@ -585,14 +594,14 @@ func Test_diffEnv(t *testing.T) {
 		t.Parallel()
 		got := okEnv
 		got.RulesMissing = true
-		ed := diffEnv(custom, map[string]liveEnv{"e": got})
+		ed := diffEnv(custom, map[string]liveEnv{"e": got}, 0)
 		assert.True(t, ed.Put)
 		assert.Equal(t, []string{"protection_rules が応答にありません"}, ed.Findings)
 	})
 
 	t.Run("custom の宣言に policy の無い実態はずれとする", func(t *testing.T) {
 		t.Parallel()
-		ed := diffEnv(custom, map[string]liveEnv{"e": {CanAdminsBypass: boolPtr(false)}})
+		ed := diffEnv(custom, map[string]liveEnv{"e": {CanAdminsBypass: boolPtr(false)}}, 0)
 		assert.True(t, ed.Put)
 		assert.Equal(t, []string{"main", "release/*"}, ed.AddPatterns)
 		assert.Equal(t, []string{
@@ -604,14 +613,14 @@ func Test_diffEnv(t *testing.T) {
 
 	t.Run("any に policy があればずれとする", func(t *testing.T) {
 		t.Parallel()
-		ed := diffEnv(anyEnv, map[string]liveEnv{"e": {CanAdminsBypass: boolPtr(false), Policy: &protected}})
+		ed := diffEnv(anyEnv, map[string]liveEnv{"e": {CanAdminsBypass: boolPtr(false), Policy: &protected}}, 0)
 		assert.True(t, ed.Put)
 		assert.Equal(t, []string{"宣言に無い deployment branch policy があります"}, ed.Findings)
 	})
 
 	t.Run("any に policy が無ければ一致", func(t *testing.T) {
 		t.Parallel()
-		ed := diffEnv(anyEnv, map[string]liveEnv{"e": {CanAdminsBypass: boolPtr(false)}})
+		ed := diffEnv(anyEnv, map[string]liveEnv{"e": {CanAdminsBypass: boolPtr(false)}}, 0)
 		assert.Empty(t, ed.Findings)
 	})
 
@@ -619,16 +628,45 @@ func Test_diffEnv(t *testing.T) {
 		t.Parallel()
 		got := okEnv
 		got.Policy = &protected
-		ed := diffEnv(custom, map[string]liveEnv{"e": got})
+		ed := diffEnv(custom, map[string]liveEnv{"e": got}, 0)
 		assert.True(t, ed.Put)
 		assert.Equal(t, []string{"deployment branch policy が宣言のパターンだけを許す形ではありません"}, ed.Findings)
+	})
+
+	gated := custom
+	gated.Reviewers = true
+	gatedOK := okEnv
+	gatedOK.Reviewers = []liveReviewer{{Type: reviewerTypeUser, ID: 42}}
+	gatedOK.PreventSelfReview = boolPtr(false)
+
+	t.Run("承認者を宣言した environment は所有者だけが承認者なら差分が無い", func(t *testing.T) {
+		t.Parallel()
+		ed := diffEnv(gated, map[string]liveEnv{"e": gatedOK}, 42)
+		assert.Empty(t, ed.Findings)
+		assert.False(t, ed.Put)
+	})
+
+	t.Run("承認者を宣言した environment の承認者のずれを PUT で直す", func(t *testing.T) {
+		t.Parallel()
+		got := gatedOK
+		got.Reviewers = nil
+		ed := diffEnv(gated, map[string]liveEnv{"e": got}, 42)
+		assert.True(t, ed.Put)
+		assert.Equal(t, []string{"承認者が設定されていません"}, ed.Findings)
+	})
+
+	t.Run("承認者を宣言した environment が実在しなければ作る", func(t *testing.T) {
+		t.Parallel()
+		ed := diffEnv(gated, map[string]liveEnv{}, 42)
+		assert.True(t, ed.Put)
+		assert.Equal(t, []string{"実在しません"}, ed.Findings)
 	})
 
 	t.Run("パターンの過不足を足し引きする", func(t *testing.T) {
 		t.Parallel()
 		got := okEnv
 		got.Patterns = map[string]int64{"main": 1, "feature/*": 9, "tag:v*": 10}
-		ed := diffEnv(custom, map[string]liveEnv{"e": got})
+		ed := diffEnv(custom, map[string]liveEnv{"e": got}, 0)
 		assert.False(t, ed.Put)
 		assert.Equal(t, []string{"release/*"}, ed.AddPatterns)
 		assert.Equal(t, []int64{9, 10}, ed.RemovePatterns)
@@ -638,6 +676,44 @@ func Test_diffEnv(t *testing.T) {
 			"宣言に無いパターン tag:v* があります",
 		}, ed.Findings)
 	})
+}
+
+func Test_diffReviewers(t *testing.T) {
+	t.Parallel()
+
+	const owner = int64(42)
+	user := func(id int64) liveReviewer { return liveReviewer{Type: reviewerTypeUser, ID: id} }
+	matching := liveEnv{Reviewers: []liveReviewer{user(owner)}, PreventSelfReview: boolPtr(false)}
+
+	cases := []struct {
+		name  string
+		want  bool
+		got   liveEnv
+		owner int64
+		out   []string
+	}{
+		{"宣言しない environment に承認者が無ければ差分が無い", false, liveEnv{}, owner, nil},
+		{"宣言しない environment の承認者はずれとする", false, liveEnv{Reviewers: []liveReviewer{user(owner)}}, owner, []string{"承認者が設定されています"}},
+		{"宣言しない environment の型の読めない承認者もずれとする", false, liveEnv{Reviewers: []liveReviewer{{}}}, owner, []string{"承認者が設定されています"}},
+		{"所有者だけが承認者で prevent_self_review が偽なら差分が無い", true, matching, owner, nil},
+		{"承認者が無ければずれとする", true, liveEnv{}, owner, []string{"承認者が設定されていません"}},
+		{"ほかの User が承認者ならずれとする", true, liveEnv{Reviewers: []liveReviewer{user(7)}, PreventSelfReview: boolPtr(false)}, owner, []string{"承認者がリポジトリの所有者だけではありません"}},
+		{"所有者とほかの承認者が居ればずれとする", true, liveEnv{Reviewers: []liveReviewer{user(owner), user(7)}, PreventSelfReview: boolPtr(false)}, owner, []string{"承認者がリポジトリの所有者だけではありません"}},
+		{"同じ ID の Team はずれとする", true, liveEnv{Reviewers: []liveReviewer{{Type: "Team", ID: owner}}, PreventSelfReview: boolPtr(false)}, owner, []string{"承認者がリポジトリの所有者だけではありません"}},
+		{"所有者の ID が無ければ ID を読めない承認者もずれとする", true, liveEnv{Reviewers: []liveReviewer{{Type: reviewerTypeUser}}, PreventSelfReview: boolPtr(false)}, 0, []string{"承認者がリポジトリの所有者だけではありません"}},
+		{"prevent_self_review が真ならずれとする", true, liveEnv{Reviewers: []liveReviewer{user(owner)}, PreventSelfReview: boolPtr(true)}, owner, []string{"起動した本人の承認を禁じています"}},
+		{"prevent_self_review が応答に無ければずれとする", true, liveEnv{Reviewers: []liveReviewer{user(owner)}}, owner, []string{"prevent_self_review が応答にありません"}},
+		{"protection_rules を観測していなければ、承認者は別のずれに任せる", true, liveEnv{RulesMissing: true}, owner, nil},
+		{"宣言しない environment に、承認者を読めない承認者の規則が在ればずれとする", false, liveEnv{ReviewerRule: true, ReviewersMissing: true}, owner, []string{"承認者の規則があります（承認者を応答から読めません）"}},
+		{"宣言しない environment に、承認者の無い承認者の規則が在ればずれとする", false, liveEnv{ReviewerRule: true}, owner, []string{"承認者の規則があります"}},
+		{"承認者の規則の承認者を読めなければずれとする", true, liveEnv{ReviewerRule: true, ReviewersMissing: true, PreventSelfReview: boolPtr(false)}, owner, []string{"承認者を応答から読めません"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.out, diffReviewers(tc.want, tc.got, tc.owner))
+		})
+	}
 }
 
 func Test_diffVulnerabilityReporting(t *testing.T) {
@@ -770,6 +846,19 @@ func Test_planRequests(t *testing.T) {
 		assert.Equal(t, "PUT", reqs[3].Method)
 		assert.Equal(t, "/repos/o/r/environments/copilot", reqs[3].Path)
 		assert.Nil(t, reqs[3].Body.(map[string]any)["deployment_branch_policy"])
+	})
+
+	t.Run("承認者を宣言した environment の PUT は所有者を承認者にする", func(t *testing.T) {
+		t.Parallel()
+		w := desired{OwnerID: 42, Envs: []desiredEnv{{Name: "a-ops-apply", Patterns: []string{"main"}, Reviewers: true}}}
+		d := diff{Envs: []envDiff{{Name: "a-ops-apply", Put: true, Findings: []string{"x"}}}}
+		assert.Equal(t, []request{{Method: "PUT", Path: "/repos/o/r/environments/a-ops-apply", Body: map[string]any{
+			"wait_timer":               0,
+			"prevent_self_review":      false,
+			"reviewers":                []map[string]any{{"type": reviewerTypeUser, "id": int64(42)}},
+			"deployment_branch_policy": &customOnly,
+			"can_admins_bypass":        false,
+		}}}, planRequests(d, w, "o/r", onlyEnvironments))
 	})
 
 	t.Run("PUT が要らなければパターンだけを直す", func(t *testing.T) {

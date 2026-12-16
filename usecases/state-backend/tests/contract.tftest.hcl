@@ -110,9 +110,8 @@ run "outputs" {
   }
 }
 
-# 2つの出力の Bucket の暗号化は、state の鍵の、Key Policy の置き換えを待つ key_arn を使う（state-backend/ADR-0201 決定5）。
-# output_key_arn は、出力の鍵の、待たない key_arn_for_iam を返す。値はどれも同じ形なので、2つの module の出力を
-# 別の値に置き換えて、どれがどこへ渡るかを見る。
+# key_arn と key_arn_for_iam は同じ鍵なら同値になるため、配線の取り違えを検出できるよう、2つの module の
+# 4つの出力に異なる ARN を与える（state-backend/ADR-0201 決定5）。
 run "output_key_arn_wiring" {
   command = plan
 
@@ -175,8 +174,7 @@ run "output_key_alias_name" {
   }
 }
 
-# 出力の鍵は、切り替えの前に書いた版を読むために、書き手の3つの role に state の鍵と同じ接頭辞の文を、読み手の permission set に
-# 2つの出力の Bucket の復号だけを許したまま残る（state-backend/ADR-0201 決定5・10）。
+# 切り替えの前に出力の鍵で暗号化した版を読み続けられるよう、Key Policy の文を固定する（state-backend/ADR-0201 決定5・10）。
 run "output_key_policy" {
   command = plan
 

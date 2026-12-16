@@ -1186,6 +1186,42 @@ func Test_check(t *testing.T) {
 		assert.Empty(t, f)
 	})
 
+	t.Run("規則を満たす ops の workflow は、資格情報を取る ops の job を対象に数え、違反0件", func(t *testing.T) {
+		t.Parallel()
+
+		n, f := check("ops-migrate-sandbox.yaml", opsWorkflow, opsEnvs)
+		assert.Equal(t, 3, n)
+		assert.Empty(t, f, messages(f))
+	})
+
+	t.Run("ops の job は ops の規則で見て、資格情報の入口を求めない", func(t *testing.T) {
+		t.Parallel()
+
+		_, f := check("ops-migrate-sandbox.yaml", replaced(t, opsWorkflow, "make ci-opsverify-sandbox", "make ci-opsverify-dev"), opsEnvs)
+		assert.Contains(t, messages(f), "job verify: environment sandbox-ops-verify が、入口の role の dev-ops-verify と一致しません")
+		assert.NotContains(t, messages(f), "ci-aws-credentials を1回だけ呼んでください")
+	})
+
+	t.Run("id-token を持つ再確認の job は、対象に数えず違反にする", func(t *testing.T) {
+		t.Parallel()
+
+		src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
+			"    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n      id-token: write\n")
+		n, f := check("ops-migrate-sandbox.yaml", src, opsEnvs)
+		assert.Equal(t, 3, n)
+		require.Len(t, f, 1, messages(f))
+		assert.Contains(t, f[0].Message, "job approve: environment sandbox-ops-approve の job に id-token を置かないでください")
+	})
+
+	t.Run("資格情報を取らない job の environment も、宣言に無ければ違反にする", func(t *testing.T) {
+		t.Parallel()
+
+		src := replaced(t, opsWorkflow, "  gate:\n    runs-on: ubuntu-24.04\n", "  gate:\n    runs-on: ubuntu-24.04\n    environment: missing\n")
+		_, f := check("ops-migrate-sandbox.yaml", src, opsEnvs)
+		require.Len(t, f, 1, messages(f))
+		assert.Contains(t, f[0].Message, "job gate: environment missing が environments.json にありません")
+	})
+
 	t.Run("id-token を渡して reusable workflow を呼ぶ job は、対象にせず呼び出しの形だけを見る", func(t *testing.T) {
 		t.Parallel()
 
@@ -6070,7 +6106,8 @@ func Test_namedKinds(t *testing.T) {
 		t.Parallel()
 		got, err := namedKinds(cientry.Lookup)
 		require.NoError(t, err)
-		assert.Len(t, got, 7)
+		assert.Len(t, got, 10)
+		assert.Equal(t, cientry.OpsApply, got[cientry.OpsApply].Name)
 		assert.Equal(t, cientry.Hold, got[cientry.Hold].Name)
 		assert.Equal(t, cientry.Drift, got[cientry.Drift].Name)
 		assert.Equal(t, cientry.Test, got[cientry.Test].Name)

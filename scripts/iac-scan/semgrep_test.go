@@ -67,6 +67,7 @@ func Test_runSemgrep(t *testing.T) {
 			PidsLimit:   1024,
 			Command: []string{
 				"semgrep", "scan", "--config", "terraform", "--metrics", "off", "--disable-version-check", "--error", "--strict",
+				"--timeout", "30",
 				"--json-output=/tmp/out/results.json", "--sarif-output=/tmp/out/results.sarif", "/work/src",
 			},
 			WorkingDir: "/work/cfg",
