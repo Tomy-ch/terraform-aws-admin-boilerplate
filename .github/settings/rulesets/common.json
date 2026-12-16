@@ -13,6 +13,7 @@
         "refs/heads/production",
         "refs/heads/staging",
         "refs/heads/develop",
+        "refs/heads/sandbox",
         "refs/heads/release/**/*",
         "refs/heads/hotfix/**/*"
       ]

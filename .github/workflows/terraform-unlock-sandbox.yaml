@@ -1,7 +1,6 @@
 name: Terraform Unlock sandbox
 
-# sandbox アカウントの identity root と workload root の state に、apply の job の timeout を超えて残った lock を外す。人が env を持つ
-# デプロイブランチから起動する（README.md の「sandbox の apply の job」）。
+# sandbox アカウントの identity root と workload root の state に、apply の job の timeout を超えて残った lock を外す。人が起動する。
 # 規則は README.md の「lock の解除の job」。手順の定義は .makefiles/terraform/operation/ci.mk だけが持つ。
 
 on:
@@ -16,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # terraform-apply-sandbox.yaml の sandbox-infra-code-gate と同じ検出。資格情報の下でリポジトリのコードを走らせる前に置く。
+  # terraform-apply-sandbox.yaml の apply-infra-code-gate と同じ検出。資格情報の下でリポジトリのコードを走らせる前に置く。
   unlock-infra-code-gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -142,7 +141,7 @@ jobs:
 
   unlock-sandbox-identity:
     needs: unlock-infra-code-gate
-    # ref では絞らない。どのブランチから起動できるかは environment が限る（env を持つデプロイブランチだけ）。
+    # ref では絞らない。どのブランチから起動できるかは environment が限る（デプロイブランチだけ）。
     if: ${{ needs.unlock-infra-code-gate.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15

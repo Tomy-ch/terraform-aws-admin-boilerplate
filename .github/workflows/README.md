@@ -109,7 +109,7 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
 | --- | --- | --- |
 | `deploy-gate-<env>.yaml` | `deploy-source-check-<env>` | その宛先へ入る commit の出所（ADR-0603 決定31。判定の内容は「apply の job」） |
 | `deploy-gate-admin.yaml` | `plan-admin-identity`・`plan-admin-workload` | env `admin` の plan の判定（「plan の job」） |
-| `deploy-gate-<env>.yaml`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`） | `plan-<env>-identity`・`plan-<env>-workload` | メンバーアカウントの env の plan の判定（「plan の job」） |
+| `deploy-gate-<env>.yaml`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`・`sandbox`） | `plan-<env>-identity`・`plan-<env>-workload` | メンバーアカウントの env の plan の判定（「plan の job」） |
 
 - **宛先に依る検査は、宛先ごとの workflow に置き、その宛先宛の Pull Request でだけ起動する。** 昇格は1つの線の先頭の
   commit をすべての宛先へ並べて運ぶので、昇格の Pull Request は同じ head の commit を持つ。check は commit に付くので、
@@ -158,15 +158,9 @@ ruleset が直接 required とする context は、merge の前に**報告され
 - `checks.json` が名指す workflow が、下の「gate が呼ぶ workflow」の形であること
 - `line-verify.yaml` が push だけで起動し、job の id `gate`・`line-gate` がそれぞれの workflow の外に無く、
   `call-<name>` の id が required の context と同じ名前でないこと
-- sandbox への apply の context `sandbox-apply` を報告する判定の job が、同じ workflow の apply の job
-  （`make ci-apply-*`）と照合の job（`make ci-sandbox-reuse`。ちょうど1つ）を `needs` に過不足なく持ち、`if:` が
-  `always()` で、`make ci-sandbox-judge`（`RUNNER_MODE=host`）だけを起動する step が env の `NEEDS` に
-  `${{ toJSON(needs) }}` と、`HEAD_SHA` に Pull Request の head の commit を受け取ること。判定の step より前の
-  `run:` は、egress の生成した step と、`go-modules` の action と同じ download の step（「Go のモジュールの取得」）だけで
-  あること。同じ workflow に apply の job が無いことも落とす（「sandbox の apply の job」）
 - plan の context（`checks.json` の `plan_env` を持つ検査の `contexts`）`plan-<env>-<root>` を報告する判定の job が、同じ
   workflow の `make ci-plan-<env>-<root>` を走らせる plan の本体の job だけを `needs` に持ち、`if:` が `always()` で、
-  `make ci-needs-judge` だけで判定すること（sandbox への apply の判定の job と同じ形）。同じ workflow に本体がちょうど
+  `make ci-needs-judge` だけで判定すること。同じ workflow に本体がちょうど
   1つ無いことも落とす（「plan の job」）。逆向きに、`pull_request` で起動する workflow の plan の本体が宣言の context を
   持たないことも落とす
 - 宛先1つの ruleset だけが required とする context の workflow が、`pull_request` だけで起動し、`branches:` の印を持つこと
@@ -213,7 +207,7 @@ identity root と workload root を plan する。置き場は2つある。
 | --- | --- | --- |
 | `terraform-plan.yaml` の `admin-identity`・`admin-workload` | gate が `call-terraform-plan-admin` で呼ぶ（`checks.json` の `terraform-plan-admin`）。`plan_env` が `admin` なので、base が `admin` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
 | `deploy-gate-admin.yaml` の `run-plan-admin-identity`・`run-plan-admin-workload` | デプロイブランチ `admin` 宛の Pull Request。path で絞らない —— AWS の側の状態は、どのファイルを変えたかと無関係に plan を変える | 同じ workflow の判定の job `plan-admin-identity`・`plan-admin-workload` を、`deploy-admin` の ruleset が直接 required とする（`checks.json` の `terraform-plan-admin` の `contexts`） |
-| `terraform-plan-<env>.yaml` の `<env>-identity`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`）・`<env>-workload`（同じ `<env>`） | gate が `call-terraform-plan-<env>` で呼ぶ（`checks.json` の `terraform-plan-<env>`）。`plan_env` が `<env>` なので、base が `<env>` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
+| `terraform-plan-<env>.yaml` の `<env>-identity`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`・`sandbox`）・`<env>-workload`（同じ `<env>`） | gate が `call-terraform-plan-<env>` で呼ぶ（`checks.json` の `terraform-plan-<env>`）。`plan_env` が `<env>` なので、base が `<env>` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
 | `deploy-gate-<env>.yaml` の `run-plan-<env>-identity`・`run-plan-<env>-workload` | env `<env>` のデプロイブランチ宛の Pull Request（admin と同じ理由） | 同じ workflow の判定の job `plan-<env>-identity`・`plan-<env>-workload` を、`deploy-<env>` の ruleset が直接 required とする（`checks.json` の `terraform-plan-<env>` の `contexts`） |
 
 線の検証は plan を呼ばない（「線の検証」）。
@@ -222,7 +216,7 @@ identity root と workload root を plan する。置き場は2つある。
   `detect-infra-code`、その成功を待つ plan の本体 `run-plan-<env>-<root>`、本体だけを `needs` に持つ判定の job
   `plan-<env>-<root>`（`if: ${{ always() }}`、`make ci-needs-judge`）を持つ。本体を直接 required にすると、検出の
   job の失敗で skip された本体が成功として数えられ、検出が落ちた Pull Request を merge できる。判定の job は本体の
-  `failure`・`cancelled`・`skipped` を、どれも不合格にする。判定の job は sandbox への apply の判定の job と同じく、
+  `failure`・`cancelled`・`skipped` を、どれも不合格にする。判定の job は
   Pull Request の base の commit を checkout して `make ci-needs-judge` を走らせる。plan の行は本体の job のログにあり、
   判定の job のログには無い（`make pr-plan` の `CHECK` は本体の job の名前）。形は `make required-check-lint` が見る
 
@@ -283,8 +277,8 @@ identity root と workload root を plan する。置き場は2つある。
 `apply-admin-workload` は environment `admin-apply` の下で apply の role を取って workload root を apply する。path で絞らない。
 メンバーアカウントの root は、env ごとの `terraform-apply-<env>.yaml` の `apply-<env>-identity` と `apply-<env>-workload` が、
 env のデプロイブランチへの push で、それぞれ environment `<env>-apply-identity` と `<env>-apply` の下で同じ形に apply する
-（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`）。デプロイブランチの名前は
-`branches.json` が env に対応づける（`security`・`log-archive` は env と同じ、`dev`・`stg`・`prd` は `develop`・`staging`・`production`）。
+（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`・`sandbox`）。デプロイブランチの名前は
+`branches.json` が env に対応づける（`security`・`log-archive`・`sandbox` は env と同じ、`dev`・`stg`・`prd` は `develop`・`staging`・`production`）。
 `on.push.branches` は `branches.json` から `make repo-settings-apply` が生成し、`make repo-settings-check` が
 ずれを落とす（[`.github/settings/README.md`](../settings/README.md) の「branches.json」）。
 
@@ -375,13 +369,12 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   `env/<env>/`（workload root）に限り（ADR-0604 決定5）、それぞれに Pull Request で起動する plan の job が1つ以上、
   apply の job と lock の解除の job と lock を残す job がちょうど1つずつ要る。make の入口は `ci-<種別>-<env>-<root>`
   （種別は `scripts/lib/cientry` の登録簿の種別、`<root>` は `identity` か `workload`）。root を足す変更は、同じ変更でその job を足す。
-  検証の器の env（sandbox）の root は例外で、Pull Request の plan と lock を残す job を置かない（「sandbox の apply」の節）
   配置と job の過不足は `make oidc-job-lint` が、root が呼ぶ usecase と backend の設定（key が ADR-0604 決定7 の値で、
   lock file を使う）は `make root-check` が落とす
 - **env ごとに、apply の workflow と lock の解除の workflow と lock を残す workflow を1つずつ置く。** 1つの workflow が複数の env の apply を
   持つと、`on.push.branches` を1つのデプロイブランチに決められない（`make repo-settings-check`）。同じ env の
   identity root と workload root の apply の job は同じ workflow に置く。lock の解除の job と lock を残す job も、それぞれ env ごとの
-  workflow にまとめる（sandbox は lock を残す workflow を持たない）。workflow のファイル名は変えない —— `apply-revert` は最後に成功した run を workflow の
+  workflow にまとめる。workflow のファイル名は変えない —— `apply-revert` は最後に成功した run を workflow の
   ファイル名で引くので、改名はその履歴を断つ。env `admin` の workflow は env の無い名前（`terraform-apply.yaml` など）の
   まま置き、ほかの env の workflow は `terraform-{plan,apply,unlock,lock-hold}-<env>.yaml` と名付ける
 - **workload root の apply の全文は、apply の出力の Bucket に置く。** identity root の全文は plan の出力の
@@ -409,112 +402,6 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   デフォルトブランチの先頭と、成立した merge の木は見ない。照合を呼ばない merge（GitHub の画面など）と、照合から merge
   の成立までの間の割り込みも見ない（ADR-0603 決定40 と保証範囲）
 
-### sandbox の apply の job
-
-検証の器の env（`branches.json` の `validation.env`。sandbox。ADR-0601 決定4 の例外）は、デプロイブランチを持たない。
-env を持つデプロイブランチへ線（`release/`・`hotfix/`）から入る Pull Request の時点で、その head の commit の木を
-sandbox へ apply する。その成功は merge の条件に数えない（ADR-0601 決定3・4・6、ADR-0602 決定14、ADR-0603 決定35）。
-
-identity root（`env/sandbox/identity/`）と workload root（`env/sandbox/`）の apply と lock の解除を、
-`terraform-apply-sandbox.yaml`・`terraform-unlock-sandbox.yaml` が持つ。下の形の検査の規則は、実物とテストの
-fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
-
-形は次のとおりである。
-
-- **起動は env を持つデプロイブランチ宛の Pull Request だけである。** `on.pull_request` の `branches:` は印
-  `# branch-set: deploy-env`、`types` は `opened`・`synchronize`・`reopened`・`edited` で、`paths:` を置かない。
-  head の branch は、apply の job の `if:` の `(startsWith(github.head_ref, ...) || ...)` の群（行末の印
-  `# branch-set: lines`）で線に限る。群は `make repo-settings-apply` が生成し、群の外の項は手で書く
-- **environment は Pull Request の ref だけを許す。** apply の job の environment（`sandbox-apply-identity`・
-  `sandbox-apply`）の `deploy_from` は `pull-requests`（`refs/pull/*/merge` だけ）で、`validation.env` の名前から
-  `repo-settings-check` が要求する。apply の workflow の `on.push.branches` の生成には数えない
-- **apply する木は Pull Request の head の commit である。** apply の job と、`needs` の検出・順序・層・root の
-  検査の job は `ref: ${{ github.event.pull_request.head.sha }}` を checkout する。出所の検査の job
-  （`sandbox-source-check`）は base の commit で `make deploy-source-check` を走らせ、head が `from` の線から
-  来たことを確かめる。その job の `run:` は、`make deploy-source-check` と、`go-modules` の action と同じ download の
-  step（「Go のモジュールの取得」）だけである。`from` が `release/` だけの間は、`hotfix/` の head はここで落ちる
-- **拒否は資格情報より前の step の失敗にする。** `refuse-untrusted` は fork（`head.repo.id`）と、
-  `github.actor` と Pull Request を開いた主体（`pull_request.user.login`）の Dependabot を拒む。`refuse-stale` は
-  head の commit（`pull_request.head.sha`）を、`git ls-remote` で取り直した head の branch（`github.head_ref`）の
-  先頭と比べる
-- **identity root と workload root を同じ run で identity → workload の順に当てる。** concurrency は
-  workflow 全体に字面の group で1つ置き、`cancel-in-progress: false` とする。job には置かない
-- **apply の前に、照合の job `sandbox-apply-reuse` が同じ head の commit の信頼できる成功を探す**（ADR-0601 決定4）。
-  照合の job は資格情報を持たず（permissions は `contents`・`actions`・`deployments`・`pull-requests` の read だけ）、
-  前提の検査の job のうち `sandbox-source-check` だけを待ち（木の検査の成功は、実 apply ではその run に、省く run では
-  成功元の attempt に求める）、`refuse-untrusted`・`refuse-stale` の後に base の commit で
-  `make ci-sandbox-reuse`（`scripts/sandbox-reuse`）を走らせる。workflow 全体の concurrency の中で走るので、照合は
-  排他を取った後である。照合が読むのは Actions の記録だけで、check の名前は読まない。
-  - sandbox の environment の deployment を新しい順にたどり、status が指す job の記録から、apply の step を開始した
-    最新の job を root ごとに決める。deployment は索引で、事実は job の記録から読む（deployment は `deployments: write`
-    を持つ主体が API で作れるので、作成が job の開始より後のものは読まない）。最新は apply の step の開始の時刻で決め、
-    最新の開始より30時間（GitHub が job を待たせる24時間と、1つの job の実行の6時間）以上前に作られた deployment で走査を
-    止める。concurrency の group による直列は前提にしない。最新より前に始まった apply が最新の開始の時刻まで走っていれば
-    （同じ時刻も、終わりの時刻が無いときも）、成功は無いとする。step の記録が無く取り消された job は、job の終わりの時刻に始めたとみなす
-  - 2つの最新の apply が、同じ run の同じ attempt で、照合する commit を、拒否の2つの step を apply の前に終えたうえで、identity の
-    apply が終わった後に workload の apply を始める順に当てて成功し、その attempt の前提の検査が成功し、run の head の
-    branch が apply の step の記録の head と一致し、記録の Pull Request が、同じリポジトリの線から env を持つ
-    デプロイブランチへの、Dependabot が作成したものでない Pull Request であるときだけ、成功元とする。記録を読み切れない
-    （頁・欠落・同時刻・step の記録の欠け・null の応答）ときは照合を失敗にする。照合全体は3分で打ち切る
-  - apply の step の名前は `Apply the <root> root for pull request <番号> from <head> to <base> at <commit>` で、値は
-    GitHub が event から入れる。番号の前に `#` を置かない（YAML のコメントになる）
-  - 照合の結果は `decision`（apply の job が読む指示）と、省くときの成功元の run・attempt・SHA・Pull Request である。
-    成功元を特定したときだけ `decision=reuse`、成功が無ければ `decision=apply` で、apply の job は `decision == 'apply'`
-    のときだけ走る。記録を読み切れなければ照合の job を失敗にし、apply も判定も通らない。照合器は Pull Request の
-    base の木のものが走るので、この動作は base のデプロイブランチにこの照合器が入った後の昇格から効く。base の木に
-    入口（`ci-sandbox-reuse:`・`ci-sandbox-judge:`）が無ければ、照合の job か判定の job が失敗し、昇格は止まる
-- **sandbox への apply の結果は判定の job `sandbox-apply` が報告する。** どの ruleset もこの context を required と
-  しない（ほかの宛先の受付の条件に数えない。ADR-0603 決定35）。落ちても昇格は止まらず、本番の前に実環境へ当てる確かめは
-  `production` の受付（決定43）が持つ。判定の job は `if: ${{ always() }}`、`needs` は照合の job と
-  同じ workflow の apply の job のすべてで、`make ci-sandbox-judge`（`scripts/ci-gate` の `sandbox`）が判定する。
-  合格は、照合が apply を指示して2つの apply が成功した形と、照合が成功元の run・attempt・Pull Request・完全な SHA を
-  出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0601 決定4）。判定に木の検査を
-  待たせると、省く run でもその検査の失敗で判定が落ち、失敗した job だけの再実行が前の attempt の照合の指示を引き継ぐ。apply の job を直接 required に
-  すると、`if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。照合の job と判定の job は Pull Request の
-  base の commit を checkout して照合器と判定器を走らせるので、Pull Request の側で照合器や判定器を書き換えても効かない
-- **revert・Pull Request の plan・drift・lock を残す job を置かない。** sandbox には戻す先のデプロイブランチも、
-  比べるデプロイブランチの木も無い。apply の role は Pull Request の起動でだけ引き受けるので、手動の起動で lock を
-  取る job も作れない（ADR-0604 決定8）。sandbox の state は最後に当てた Pull Request の木である。plan の
-  environment（`sandbox-plan`）は宣言だけ在り、assume する job は無い
-
-- **残った lock は env を持つデプロイブランチから外す。** `terraform-unlock-sandbox.yaml` の lock の解除の job は、
-  ほかの env と同じく `workflow_dispatch` だけで起動し、`refuse-stale` で起動したブランチの先頭に限る。environment
-  （`sandbox-unlock-identity`・`sandbox-unlock`）の `deploy_from` は `deploy-env-branches` で、env を持つデプロイ
-  ブランチ（sandbox への apply を起動する Pull Request の base）だけを許す（ADR-0602 決定14）。デプロイブランチは
-  Pull Request の merge でだけ進むので、起動する workflow はレビューを経た定義である。concurrency の group は
-  sandbox の apply と分ける
-
-`make oidc-job-lint` が apply の job と照合の job の形と、sandbox の root の網羅（apply 1、lock の解除 1、Pull Request の plan 0、
-drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-env-branches` の environment を使うことを見る。`make required-check-lint` が判定の job の形を
-見る（「直接 required とする context は必ず報告される」）。
-
-保証しないこと:
-
-- **同じリポジトリの Pull Request は、sandbox の apply の role を assume できる。** environment は
-  `refs/pull/*/merge` だけを見るので、base と head の名前を問わず、同じリポジトリのどの Pull Request の run も
-  通る。workflow は Pull Request の側のものなので、拒否の step と `needs` を外した job を書ける。
-  `make oidc-job-lint` の規則は merge された木のずれにしか効かない（ADR-0602 の保証しないこと。決定14）
-- **後の run に押し出された run の扱い。** 待機中に同じ group の後の run に置き換わった run は、check を作らない
-  （2026-12-12 の昇格の run の記録）。実行中の run を手で取り消したとき、判定の job が `always()` で走って失敗を
-  報告することは確かめていない
-- **成功元の run を起動した Pull Request。** run の記録は起動した Pull Request を持たないので、照合は apply の step の
-  名前の記録（GitHub が event から入れる値）と、run の head の branch・commit の一致で結ぶ。Pull Request の側の workflow の
-  定義を書き換えた run は、記録も前提の job も偽れる（ADR-0603 決定34 と同じ層の限界）
-- **同じ head の複数の Pull Request。** 1つの線から複数のデプロイブランチへ昇格すると、同じ head の commit で
-  複数の run が起動する。check は commit ごとに workflow の最新の check suite を見るので、1つの run の
-  `sandbox-apply` の結果が、同じ commit のほかの Pull Request に表示される。共有してよいのはその commit の木の
-  sandbox への実 apply の実績だけで、出所の検査は各宛先の required が持つ（ADR-0603 決定31）。照合は、別の Pull
-  Request の run の成功を受け取る前に、その run の出所の検査と拒否と実 apply の順を記録で確かめる
-- **照合の前の準備の時間。** 照合の上限（3分）は照合器の起動から数える。拒否・checkout・Go の準備・ビルドが長引いて
-  job の上限（20分）に達すると、照合の job は失敗し、apply も判定も通らない（閉じる向き。走り直す）
-- **記録を消せる主体。** 書き込みの権限を持つ主体は、終わった deployment を API で消せる。後からの apply の記録を
-  消すと、照合は古い成功を最新と読む。照合が見るのは CI の記録の範囲である
-- **CI の外からの sandbox の変更。** 所有者の手元からの apply は deployment を残さないので、照合に見えない
-- **人の再実行での `github.actor` の値。** `refuse-untrusted` は `github.actor` と `pull_request.user.login` の
-  両方を見るので、どちらの値でも Dependabot を拒む
-- **lock を残す job による事前の評価。** sandbox の lock の解除の role は、lock が残る障害が起きるまで実物で
-  評価されない（ADR-0604 決定8）
-
 ### sandbox の検証の job
 
 `terraform-test-sandbox.yaml` の `test-sandbox-<use-case>`（`test-sandbox-state-backend`・`test-sandbox-audit-evidence`・
@@ -533,7 +420,7 @@ audit-evidence と private-aws-access と image-registry と account-baseline �
 打ち切りや失敗で残った複製は、同じ use case の次の run の残存の照合が余剰として数えて赤にし、人が `make leftovers-report-sandbox` で特定して消す（audit-evidence は、記録中の trail が残ると、消すまで保管庫への配信が続くことがある）。run は毎日ではないので、次の run は、その use case の宣言か依存が変わるか、人が手動で起動するまで来ない。
 
 sandbox の apply の job と分けるのは、複製の作成と破棄が env への apply ではないからである。sandbox の apply は
-Pull Request の木を env の state へ当て、検証は複製を local の state で作って消す。複製を作り消す権限は apply 系の role に
+デプロイブランチの木を env の state へ当て、検証は複製を local の state で作って消す。複製を作り消す権限は apply 系の role に
 持たせず、検証の role（`<project>-sandbox-ci-integration`）だけが持つ（ADR-0602 決定13）。apply の group で直列にすると、
 検証の run が sandbox の apply の run を押し出しうる（ADR-0601 決定4）。
 
@@ -1048,8 +935,7 @@ mode ごとに別の run にするのは、apply が**自分の run** の題と�
 - **concurrency を置かない。** 同じ group に新しい run が並ぶと、既存の pending の run は取り消されて置き換わる。承認を
   待つ apply の run が pending に当たるかを GitHub の文書は述べておらず、後の起動に黙って取り消されうる。試行の排他は
   ops-migrate の記録（`attempt-<k>` の `If-None-Match`）が持つ
-- **起動できるブランチは environment が限る。** ops の environment の `deploy_from` は、sandbox が env を持つ
-  デプロイブランチ（`deploy-env-branches`）、ほかの env がその env のデプロイブランチ（`deploy-branch`）で、
+- **起動できるブランチは environment が限る。** ops の environment の `deploy_from` は、その env のデプロイブランチ（`deploy-branch`）で、
   `can_admins_bypass` は false である。role の信頼条件は environment の名前で job を限る（ADR-0602 決定14）ので、
   merge されていない workflow の job は role を引き受けられず、再確認の承認も受けられない
 - **承認者は所有者1人である。** `<env>-ops-apply` と `<env>-ops-approve` の承認者は、`environments.json` の記号
@@ -1145,7 +1031,7 @@ truthy 側へ置く。
 | `terraform-apply.yaml:revert-plan`、`terraform-apply.yaml:revert-push` | 15 | 同上（新設）。terraform を呼ばない |
 | `deploy-gate-admin.yaml` の plan の本体の2 job、`terraform-plan.yaml` の plan の2 job、`terraform-apply.yaml` の apply の2 job、`terraform-drift.yaml` の drift の2 job | 30 | AWS の API を呼ぶ。role の session（3600 秒）より短く置く |
 | `terraform-{plan,apply,unlock,lock-hold}-<env>.yaml`・`deploy-gate-<env>.yaml`・`terraform-drift.yaml` のメンバーアカウントの env の job | admin の同じ役割の job と同じ | 同上 |
-| `deploy-gate-<env>.yaml` の判定の job（`plan-<env>-identity`・`plan-<env>-workload`） | 15 | 実測できる完了 run が無い（新設）。`terraform-apply-sandbox.yaml:sandbox-apply` と同じ形の判定だけを走らせる |
+| `deploy-gate-<env>.yaml` の判定の job（`plan-<env>-identity`・`plan-<env>-workload`） | 15 | 実測できる完了 run が無い（新設）。判定だけを走らせる |
 | `terraform-test-sandbox.yaml:test-sandbox-state-backend` | 45 | 実測 約4分。打ち切られると destroy まで届かず複製が残るので、式より長く、検証の role の session（3600 秒）より短く置く |
 | `terraform-test-sandbox.yaml:test-sandbox-audit-evidence` | 55 | 実測できる完了 run が無い（新設）。書き手の trail の配信を30秒おきに40回まで読む（待ちは合わせて19分30秒と、読み取りの時間）。打ち切られると destroy まで届かず複製が残るので、待ちに apply と destroy の分を足し、検証の role の session（3600 秒）より短く置く |
 | `terraform-test-sandbox.yaml:test-sandbox-private-aws-access` | 45 | 完了 run の実測が無い。帯域外の関連付けの段の読み直し（最長5分）と、subnet の追加と取り外し、その戻しに伴う ENI の作成と削除の待ちを含む。打ち切られると destroy まで届かず複製が残るので、検証の role の session（3600 秒）より短く置く |
@@ -1386,7 +1272,7 @@ resource を外すときは、宛先の許可を2段で外す。削除の apply 
    呼ばなくなった region の宛先は `type` の宣言から外す。job の class と `extra` は外さない —— `egress-check` が
    同じ変更での削除を求めるのは `type` の宣言とその宛先であって、job の許可ではない。
 2. その変更を、その root を apply する各デプロイブランチへ昇格し、各 env のその root で削除の apply が成功したことを
-   確かめる。sandbox は、昇格の PR が同じ head を sandbox へ apply した成功を確かめる。
+   確かめる。
 3. その後の変更で、使われなくなった class と `extra` を job から外す。class を引き続き使う job が在るときは、その
    class の `hosts` から、それを使うどの job も要らなくなった宛先だけを外す。
 
@@ -1397,7 +1283,7 @@ resource を外すときは、宛先の許可を2段で外す。削除の apply 
 この順序を落とす検査は置いていない。守るべき条件は「削除の apply が env と root ごとに成功するまで、その root を
 実行する job の許可を残す」であり、apply の成功を env と root ごとに受付で確かめる仕組みは admin の通常の昇格
 （ADR-0603 決定40〜42）にしか無い。2つの木（デプロイブランチと昇格の head）を比べる検査は「2段で昇格した」までしか
-言えず、削除の apply が失敗した後の 3 と、どのデプロイブランチの昇格でも動く sandbox を守らない。昇格の受付で
+言えず、削除の apply が失敗した後の 3 を守らない。昇格の受付で
 この順序を守る検査は #1883 が扱う。
 
 塞がれた宛先は、run の job summary に bullfrog が出す接続ごとの判定の表に現れる。job のログからは
@@ -1458,8 +1344,8 @@ action は次の順に進む。
    verify は `go.sum` を読まないので、2 の後でなければ連鎖が閉じない
 4. 復元が外れたときだけ保存する。保存は make より前に行い、job のコードが触れた後の内容を保存しない
 
-base の commit を checkout する job（`deploy-gate-<env>.yaml` の `deploy-source-check-<env>` と、sandbox の apply の出所の検査の
-job と判定の job）は、その木に action が在るとは限らない。これらの job だけは 2 と同じ再試行を inline の `run:` で
+base の commit を checkout する job（`deploy-gate-<env>.yaml` の `deploy-source-check-<env>` と判定の
+job）は、その木に action が在るとは限らない。これらの job だけは 2 と同じ再試行を inline の `run:` で
 持つ。env の名前と値と本文が action と同じであることは検査が見る。出所の検査の job と判定の job の `run:` を閉じた
 集合に限る検査も、この step だけはちょうど同じときに認める（`scripts/lib/gomodules`）。`make go-modules-lint` が、action の順と
 中身、`setup-mise` からの呼び出し、`actions/setup-go` を使う job の呼び出しと、この例外の形を見る。
