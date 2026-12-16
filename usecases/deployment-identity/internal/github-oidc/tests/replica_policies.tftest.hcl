@@ -705,6 +705,23 @@ run "replica_policies_in_sandbox" {
     error_message = "ops-ledger の頁の Resource の名前の pattern が、実名の正例（itol<run>-sandbox-ops-ledger…）に当たらないか、常駐の名前（tabp-sandbox-ops-ledger…）に当たります。"
   }
 
+  # object の文の Resource の * は / にも当たる。別の itol の Bucket の、名前の後ろの形を key に持つ object にも当たるのは、既知の性質
+  # （deployment-identity/ADR-0201 決定23 の保証しないこと）。log-archive の記録の Bucket と audit-evidence の複製の Bucket には当たらない。
+  assert {
+    condition = alltrue([
+      for a, want in {
+        "arn:aws:s3:::itol12345-other/x-sandbox-ops-ledger-111111111111-ap-northeast-1-an/sandbox/x.json" = true
+        "arn:aws:s3:::tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an/sandbox/x.json"          = false
+        "arn:aws:s3:::itae12345-sandbox-audit-111111111111-ap-northeast-1-an/x.json"                      = false
+        "arn:aws:s3:::itae12345-sandbox-ops-ledger-111111111111-ap-northeast-1-an/x.json"                 = false
+        } : anytrue([
+          for r in flatten([for st in jsondecode(aws_iam_policy.replica["integration-ops-ledger"].policy).Statement : st.Resource if contains(["ManageLedgerReplicaObjects", "GovernLedgerReplicaObjects"], st.Sid)]) :
+          length(regexall("^${replace(replace(r, ".", "\\."), "*", ".*")}$", a)) > 0
+      ]) == want
+    ])
+    error_message = "ops-ledger の object の文の Resource が、別の itol の Bucket の名前の後ろの形を key に持つ object（既知の性質）に当たらないか、log-archive の記録の Bucket か itae の Bucket の object に当たります。"
+  }
+
   assert {
     condition = jsondecode(aws_iam_policy.replica["integration-image-registry"].policy) == {
       Version = "2012-10-17"
@@ -1684,6 +1701,38 @@ run "image_registry_prefix_follows_input" {
     error_message = "接頭辞の入力を変えたとき、image-registry の repository と push の role の tag の条件の文（7 文）の run の値が、入力の接頭辞 zzimagez* になっていません。"
   }
 
+}
+
+# ops-ledger の接頭辞だけを変えると、2枚の頁の Resource と tag の条件がその接頭辞に従い、字面の itol が残らない。
+run "ops_ledger_prefix_follows_input" {
+  command = plan
+
+  variables {
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "zzledger", security-tooling = "itst" }
+  }
+
+  assert {
+    condition = alltrue([
+      for k in ["integration-ops-ledger", "integration-ops-ledger-2"] :
+      !strcontains(aws_iam_policy.replica[k].policy, "itol") && alltrue([
+        for st in jsondecode(aws_iam_policy.replica[k].policy).Statement : alltrue([
+          for r in flatten([st.Resource]) : strcontains(r, ":zzledger*-sandbox-ops-ledger") || strcontains(r, ":::zzledger*-sandbox-ops-ledger") || strcontains(r, "/zzledger*-sandbox-ops-ledger") || endswith(r, ":key/*") || endswith(r, ":delivery:*")
+        ])
+      ])
+    ]) && length(aws_iam_policy.replica) == 15
+    error_message = "ops-ledger の接頭辞を変えても、頁の文に itol が残るか、Resource が入力の接頭辞の複製の名前（と region の鍵・delivery）になっていません。"
+  }
+
+  assert {
+    condition = toset(flatten([
+      for k in ["integration-ops-ledger", "integration-ops-ledger-2"] : [
+        for st in jsondecode(aws_iam_policy.replica[k].policy).Statement : [
+          for op, m in try(st.Condition, {}) : [for key, v in m : v if endswith(key, "/tabp:run")]
+        ]
+      ]
+    ])) == toset(["zzledger*"])
+    error_message = "ops-ledger の接頭辞を変えても、頁の tag の条件の tabp:run が入力の接頭辞（zzledger*）だけになっていません。"
+  }
 }
 
 run "private_aws_access_tag_conditions_follow_input" {
