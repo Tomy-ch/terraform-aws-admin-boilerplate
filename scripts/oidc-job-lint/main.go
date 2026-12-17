@@ -172,10 +172,12 @@ const (
 	defaultWorkflowsDir     = ".github/workflows"
 	defaultEnvironmentsFile = ".github/settings/environments.json"
 	defaultRootsDir         = "env"
-	refuseUntrusted         = "refuse-untrusted"
-	refuseStale             = "refuse-stale"
-	refuseOffDefault        = "refuse-off-default"
-	eventWorkflowCall       = "workflow_call"
+	// defaultCheckSetsFile は、CI の job が呼ぶ検査の組の宣言。
+	defaultCheckSetsFile = ".makefiles/terraform/check-sets.mk"
+	refuseUntrusted      = "refuse-untrusted"
+	refuseStale          = "refuse-stale"
+	refuseOffDefault     = "refuse-off-default"
+	eventWorkflowCall    = "workflow_call"
 	// deployFromPullRequests は、Pull Request の ref だけを許す environment の種類（repo-settings の宣言の値）。
 	deployFromPullRequests = "pull-requests"
 	// deployFromDeployEnvBranches は、env を持つデプロイブランチだけを許す environment の種類。検証の器の env の
@@ -355,11 +357,14 @@ var (
 	errEnvDecl     = xerrors.New("environments.json を読めません")
 	errStepShape   = xerrors.New("step が `- ` の1つの mapping ではありません")
 	errStepCR      = xerrors.New("step の行に CR があります。行の検査と YAML の読みとで行の切れ目が違います")
+	// errCheckSet は、検査の組の宣言を読めない・組の変数が無い・2つ在る・空・行を継ぐことを表す。組の入口が何を走らせるかを
+	// 読めないまま入口の行を数えると、apply の job が待つ検査を走らせない job を、走らせる job と数える。
+	errCheckSet = xerrors.New("検査の組の宣言を読めません")
 )
 
 func main() {
 	log.SetFlags(0)
-	if err := run(defaultWorkflowsDir, defaultEnvironmentsFile, checksdecl.File, branchdecl.File, defaultRootsDir, os.Stdout); err != nil {
+	if err := run(defaultWorkflowsDir, defaultEnvironmentsFile, checksdecl.File, branchdecl.File, defaultRootsDir, defaultCheckSetsFile, os.Stdout); err != nil {
 		if xerrors.Is(err, errNoTarget) || xerrors.Is(err, checksdecl.ErrNoChecks) {
 			log.Printf("❌ oidc-job-lint: %v", err)
 			os.Exit(2)
@@ -370,11 +375,20 @@ func main() {
 
 // run は dir の workflow を検査します。checksFile は検査の宣言で、required: true の検査の workflow を Pull Request の
 // 必須検査の workflow とする。branchesFile は分岐の宣言で、validation が名指す検証の器の env を読む。rootsDir が
-// 空でなければ、その下の root ごとに CI の経路があることも見る。
-func run(dir, envFile, checksFile, branchesFile, rootsDir string, out io.Writer) error {
+// 空でなければ、その下の root ごとに CI の経路があることも見る。setsFile が空でなければ、そこが宣言する検査の組の入口
+// （staticSet）の行を、組が含む apply の job が待つ検査の行とも数える。空なら組の入口を数えない。
+func run(dir, envFile, checksFile, branchesFile, rootsDir, setsFile string, out io.Writer) error {
 	envs, err := readEnvironments(envFile)
 	if err != nil {
 		return err
+	}
+	prGateKinds := applyGates
+	if setsFile != "" {
+		set, err := readCheckSet(setsFile, staticSet.variable)
+		if err != nil {
+			return err
+		}
+		prGateKinds = withCheckSet(applyGates, staticSet, set)
 	}
 	b, err := branchdecl.Read(branchesFile)
 	if err != nil {
@@ -440,7 +454,7 @@ func run(dir, envFile, checksFile, branchesFile, rootsDir string, out io.Writer)
 		groups = append(groups, groupRecords(p, string(raw))...)
 		// 複数の検査を走らせる job では、job 単位の違反が検査ごとに同じ文で出るので、1件にする。
 		seen := map[lintreport.Finding]bool{}
-		for _, g := range applyGates {
+		for _, g := range prGateKinds {
 			n, f = checkRequiredGateJobs(p, string(raw), required, g)
 			prGates[g.noun] += n
 			for _, x := range f {
@@ -3915,4 +3929,60 @@ func checkDriftReport(report workflow.Job, wantNeeds []string, finding func(int,
 		findings = append(findings, finding(report.Number, "report は make ci-report-drift を1回だけ走らせてください（%d 回）", runs))
 	}
 	return findings
+}
+
+// checkSet は、CI の job が呼ぶ検査の組の入口と、組の一覧を持つ make の変数です。
+type checkSet struct {
+	target, variable string
+}
+
+// staticSet は、TFLint と HCL の Conftest の検査を束ねた入口。terraform-gates.yaml の tf-lint の job が呼ぶ。
+var staticSet = checkSet{target: "tf-static-check", variable: "TF_STATIC_CHECKS"}
+
+var setVariable = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)[ \t]*:?=[ \t]*(.*?)[ \t]*$`)
+
+// readCheckSet は、file の make の変数 variable の値（空白区切りの make のターゲット）を返します。変数の行がちょうど1つで、
+// 値が行を継がず、1つ以上のターゲットを持つときだけ受け付け、外れれば errCheckSet です。
+func readCheckSet(file, variable string) ([]string, error) {
+	raw, err := os.ReadFile(filepath.Clean(file))
+	if err != nil {
+		return nil, xerrors.Wrapf(errCheckSet, "%s: %v", file, err)
+	}
+	var found []string
+	defined := 0
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		m := setVariable.FindStringSubmatch(line)
+		if m == nil || m[1] != variable {
+			continue
+		}
+		defined++
+		if strings.HasSuffix(m[2], "\\") {
+			return nil, xerrors.Wrapf(errCheckSet, "%s: %s の値が次の行へ続きます", file, variable)
+		}
+		found = strings.Fields(m[2])
+	}
+	switch {
+	case defined == 0:
+		return nil, xerrors.Wrapf(errCheckSet, "%s に %s がありません", file, variable)
+	case defined > 1:
+		return nil, xerrors.Wrapf(errCheckSet, "%s に %s が %d 個あります", file, variable, defined)
+	case len(found) == 0:
+		return nil, xerrors.Wrapf(errCheckSet, "%s の %s が空です", file, variable)
+	}
+
+	return found, nil
+}
+
+// withCheckSet は、gates のうち、組の一覧 targets が検査（check の make のターゲット）を含むものに、組の入口の行も
+// 数える marks を持たせた写しを返します。一覧に無い検査の gate は、入口の行を数えません。
+func withCheckSet(gates []gate, set checkSet, targets []string) []gate {
+	out := make([]gate, len(gates))
+	for i, g := range gates {
+		out[i] = g
+		if slices.Contains(targets, strings.TrimPrefix(g.check, "make ")) {
+			out[i].marks = regexp.MustCompile(g.marks.String() + `|` + makeRun(regexp.QuoteMeta(set.target)).String())
+		}
+	}
+
+	return out
 }
