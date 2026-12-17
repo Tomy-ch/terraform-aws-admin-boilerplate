@@ -226,10 +226,9 @@ func Test_denyLock(t *testing.T) {
 		assertPublic(t, out.String())
 	})
 
-	t.Run("延長の期限は、既定の保持の期限より後", func(t *testing.T) {
+	t.Run("延長の保持は、残りの日数を切り捨てで数えても既定の日数を超える長さ", func(t *testing.T) {
 		t.Parallel()
 
-		// 残りの日数を切り捨てで数えても、既定の日数より大きくなる長さにする。
 		assert.GreaterOrEqual(t, extendedRetention, (defaultDays+1)*24*time.Hour+retainTolerance)
 	})
 
@@ -251,11 +250,11 @@ func Test_denyLock(t *testing.T) {
 			calls int
 			want  string
 		}{
-			"L1": {holdKey, []replicatest.Result{passes}, 1, ""}, "L2": {putRetention, []replicatest.Result{passes}, 2, ""},
-			"L3": {deleteKey, []replicatest.Result{passes}, 3, ""}, "L4": {deleteVerKey, []replicatest.Result{passes}, 4, ""},
-			"L5": {deleteVerKey, []replicatest.Result{deniedDelete, passes}, 5, ""}, "L6": {putKey(retentionOnWriteKey), []replicatest.Result{passes}, 6, "❌ L6: 既定より短い保持（GOVERNANCE）を指定する条件付きの put-object の要求が、拒まれなかった"},
+			"L1": {holdKey, []replicatest.Result{passes}, 1, "❌ L1: 記録の版の legal hold を書く（OFF にする）要求が、拒まれなかった"}, "L2": {putRetention, []replicatest.Result{passes}, 2, "❌ L2: 記録の版の保持を、既定より長く延ばす要求が、拒まれなかった"},
+			"L3": {deleteKey, []replicatest.Result{passes}, 3, "❌ L3: 記録の key を、版を指定せずに消す要求が、拒まれなかった"}, "L4": {deleteVerKey, []replicatest.Result{passes}, 4, "❌ L4: 記録の版を消す要求が、拒まれなかった"},
+			"L5": {deleteVerKey, []replicatest.Result{deniedDelete, passes}, 5, "❌ L5: 記録の版を、保持の bypass を付けて消す要求が、拒まれなかった"}, "L6": {putKey(retentionOnWriteKey), []replicatest.Result{passes}, 6, "❌ L6: 既定より短い保持（GOVERNANCE）を指定する条件付きの put-object の要求が、拒まれなかった"},
 			"L7": {putKey(longRetentionOnWriteKey), []replicatest.Result{passes}, 7, "❌ L7: 既定より長い保持（GOVERNANCE）を指定する条件付きの put-object の要求が、拒まれなかった"},
-			"L8": {putKey(legalHoldOnWriteKey), []replicatest.Result{identityDeny("PutObject", "s3:PutObject")}, 8, ""},
+			"L8": {putKey(legalHoldOnWriteKey), []replicatest.Result{identityDeny("PutObject", "s3:PutObject")}, 8, "❌ L8: legal hold（OFF）を指定する条件付きの put-object の要求が、期待と違う種類の policy の明示の Deny で拒まれた"},
 		} {
 			h := newHarness(t, lockResponses())
 			h.aws.Queue[c.key] = c.queue
@@ -265,9 +264,7 @@ func Test_denyLock(t *testing.T) {
 			require.ErrorIs(t, s.Report.Result(), replica.ErrNG, name)
 			assert.Equal(t, wantLockArgs()[2:2+c.calls], h.aws.CallArgs, name)
 			assert.Contains(t, out.String(), "⚠️ 期待どおりに拒まれなかったので、後の拒否の確かめを送らない", name)
-			if c.want != "" {
-				assert.Contains(t, out.String(), c.want, name)
-			}
+			assert.Contains(t, out.String(), c.want, name)
 		}
 	})
 
