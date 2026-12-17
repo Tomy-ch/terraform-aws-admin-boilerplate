@@ -569,9 +569,24 @@ extra = [
 [job."sonarcloud.yaml:report"]
 classes = []
 
-# 取り除いた後の木で Terraform の検査を走らせる（provider の取得）。opa と conftest は GitHub Release から入る。
+# 取り除いた後の木で terraform fmt を走らせる（terraform 本体の取得）。
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
+
+# 以下の4つは、取り除いた後の木で terraform-gates.yaml と Security の道具の job と同じ検査を走らせる。取りに行く先も同じ。
+[job."sample-remove-check.yaml:removed-tf-validate-test"]
+classes = ["terraform"]
+
+[job."sample-remove-check.yaml:removed-tf-lint"]
+classes = ["terraform"]
+
+[job."sample-remove-check.yaml:removed-tf-policy"]
+classes = ["terraform"]
+
+# Checkov・KICS・Semgrep はイメージを Docker Hub から取り、Semgrep のルールは codeload.github.com（base）から取る。
+# Trivy は DB と checks バンドルを trivy の先から取る。
+[job."sample-remove-check.yaml:removed-iac-scan"]
+classes = ["trivy", "docker-hub"]
 # sample:end
 
 # terraform 本体は releases.hashicorp.com から入る（aqua registry の hashicorp/terraform）。
