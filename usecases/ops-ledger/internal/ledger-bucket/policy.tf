@@ -69,6 +69,15 @@ locals {
       Resource  = local.objects
       Condition = { NumericLessThan = { "s3:object-lock-remaining-retention-days" = tostring(var.retention.days) } }
     },
+    # COMPLIANCE の版は期限まで誰も消せないので、既定より長い保持は取り消せない保管になる。
+    {
+      Sid       = "DenyLongRetentionOnWrite"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:PutObject"
+      Resource  = local.objects
+      Condition = { NumericGreaterThan = { "s3:object-lock-remaining-retention-days" = tostring(var.retention.days) } }
+    },
     {
       Sid       = "DenyLegalHoldOnWrite"
       Effect    = "Deny"

@@ -198,7 +198,7 @@ func Test_putArgs(t *testing.T) {
 	t.Run("outsideKey だけが書き手の env の接頭辞の外", func(t *testing.T) {
 		t.Parallel()
 
-		for _, k := range []string{recordKey, unconditionalKey, namedKeyKey, aes256Key, managedKeyKey, otherKeyKey, retentionOnWriteKey, legalHoldOnWriteKey} {
+		for _, k := range []string{recordKey, unconditionalKey, namedKeyKey, aes256Key, managedKeyKey, otherKeyKey, retentionOnWriteKey, longRetentionOnWriteKey, legalHoldOnWriteKey} {
 			assert.True(t, strings.HasPrefix(k, "sandbox/"), k)
 		}
 

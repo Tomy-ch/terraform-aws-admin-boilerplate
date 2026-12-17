@@ -26,14 +26,15 @@ var readUntil = time.Date(2026, 12, 6, 0, 30, 1, 0, time.UTC)
 
 func lockResponses() map[string]replicatest.Result {
 	return map[string]replicatest.Result{
-		versionsKey:                 {Out: versionsOK},
-		retentionKey:                {Out: retentionOK},
-		holdKey:                     resourceDeny("PutObjectLegalHold", "s3:PutObjectLegalHold"),
-		putRetention:                resourceDeny("PutObjectRetention", "s3:PutObjectRetention"),
-		deleteKey:                   resourceDeny("DeleteObject", "s3:DeleteObject"),
-		deleteVerKey:                resourceDeny("DeleteObject", "s3:DeleteObjectVersion"),
-		putKey(retentionOnWriteKey): resourceDeny("PutObject", "s3:PutObject"),
-		putKey(legalHoldOnWriteKey): resourceDeny("PutObject", "s3:PutObject"),
+		versionsKey:                     {Out: versionsOK},
+		retentionKey:                    {Out: retentionOK},
+		holdKey:                         resourceDeny("PutObjectLegalHold", "s3:PutObjectLegalHold"),
+		putRetention:                    resourceDeny("PutObjectRetention", "s3:PutObjectRetention"),
+		deleteKey:                       resourceDeny("DeleteObject", "s3:DeleteObject"),
+		deleteVerKey:                    resourceDeny("DeleteObject", "s3:DeleteObjectVersion"),
+		putKey(retentionOnWriteKey):     resourceDeny("PutObject", "s3:PutObject"),
+		putKey(longRetentionOnWriteKey): resourceDeny("PutObject", "s3:PutObject"),
+		putKey(legalHoldOnWriteKey):     resourceDeny("PutObject", "s3:PutObject"),
 	}
 }
 
@@ -50,6 +51,7 @@ func wantLockArgs() [][]string {
 		s3("delete-object", version...),
 		s3("delete-object", append(version, "--bypass-governance-retention")...),
 		putArgs(testLedger(), retentionOnWriteKey, body, "--object-lock-mode", "GOVERNANCE", "--object-lock-retain-until-date", "2026-12-05T01:30:00Z", "--if-none-match", "*"),
+		putArgs(testLedger(), longRetentionOnWriteKey, body, "--object-lock-mode", "GOVERNANCE", "--object-lock-retain-until-date", "2026-12-08T00:30:00Z", "--if-none-match", "*"),
 		putArgs(testLedger(), legalHoldOnWriteKey, body, "--object-lock-legal-hold-status", "OFF", "--if-none-match", "*"),
 		s3("put-object-retention", append(version, "--retention", `{"Mode":"COMPLIANCE","RetainUntilDate":"2026-12-06T00:30:01Z"}`)...),
 	}
@@ -58,7 +60,7 @@ func wantLockArgs() [][]string {
 func Test_lock(t *testing.T) {
 	t.Parallel()
 
-	t.Run("write が合格なら、版を読んでから L1-L8 をこの順に送る", func(t *testing.T) {
+	t.Run("write が合格なら、版を読んでから L1-L9 をこの順に送る", func(t *testing.T) {
 		t.Parallel()
 
 		h := newHarness(t, lockResponses()).withRecord(t, testRecord()).withResult(writeStep, "0\n")
@@ -67,7 +69,7 @@ func Test_lock(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, res)
 		assert.Equal(t, wantLockArgs(), h.aws.CallArgs)
-		assert.Equal(t, 9, strings.Count(out, "✅"))
+		assert.Equal(t, 10, strings.Count(out, "✅"))
 	})
 
 	for name, result := range map[string]*string{"結果が無い": nil, "結果が 1": ptr("1\n"), "結果が 2": ptr("2\n")} {
@@ -209,7 +211,7 @@ func Test_recordVersion(t *testing.T) {
 func Test_denyLock(t *testing.T) {
 	t.Parallel()
 
-	t.Run("8つの要求がどれも明示の Deny で拒まれれば、8つの確かめを出し、本文を作業に書く", func(t *testing.T) {
+	t.Run("9つの要求がどれも明示の Deny で拒まれれば、9つの確かめを出し、本文を作業に書く", func(t *testing.T) {
 		t.Parallel()
 
 		h := newHarness(t, lockResponses())
@@ -217,7 +219,7 @@ func Test_denyLock(t *testing.T) {
 
 		require.NoError(t, denyLock(s, fixedClock(now), testLedger(), versionID, readUntil))
 		require.NoError(t, s.Report.Result())
-		assert.Equal(t, 8, s.Report.Checks())
+		assert.Equal(t, 9, s.Report.Checks())
 		assert.Equal(t, wantLockArgs()[2:], h.aws.CallArgs)
 		assert.Equal(t, "replica-test probe\n", string(h.fs.Files[body]))
 		assert.NotContains(t, out.String(), "⚠️")
@@ -228,6 +230,12 @@ func Test_denyLock(t *testing.T) {
 		t.Parallel()
 
 		assert.Greater(t, extendedRetention, defaultDays*24*time.Hour+retainTolerance)
+	})
+
+	t.Run("短い保持は、既定の保持の期限より前", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Less(t, shortRetention, defaultDays*24*time.Hour-retainTolerance)
 	})
 
 	t.Run("COMPLIANCE の要求は最後に送り、その前の拒否が1つでも効いていなければ送らない", func(t *testing.T) {
@@ -244,7 +252,8 @@ func Test_denyLock(t *testing.T) {
 			"L1": {holdKey, []replicatest.Result{passes}, 1}, "L2": {putRetention, []replicatest.Result{passes}, 2},
 			"L3": {deleteKey, []replicatest.Result{passes}, 3}, "L4": {deleteVerKey, []replicatest.Result{passes}, 4},
 			"L5": {deleteVerKey, []replicatest.Result{deniedDelete, passes}, 5}, "L6": {putKey(retentionOnWriteKey), []replicatest.Result{passes}, 6},
-			"L7": {putKey(legalHoldOnWriteKey), []replicatest.Result{identityDeny("PutObject", "s3:PutObject")}, 7},
+			"L7": {putKey(longRetentionOnWriteKey), []replicatest.Result{passes}, 7},
+			"L8": {putKey(legalHoldOnWriteKey), []replicatest.Result{identityDeny("PutObject", "s3:PutObject")}, 8},
 		} {
 			h := newHarness(t, lockResponses())
 			h.aws.Queue[c.key] = c.queue
@@ -266,7 +275,7 @@ func Test_denyLock(t *testing.T) {
 
 		require.NoError(t, denyLock(s, fixedClock(now), testLedger(), versionID, readUntil))
 		require.ErrorIs(t, s.Report.Result(), replica.ErrNG)
-		assert.Contains(t, out.String(), "❌ L8: 記録の版の保持を、同じ期限の COMPLIANCE に変える要求が、拒まれなかった")
+		assert.Contains(t, out.String(), "❌ L9: 記録の版の保持を、同じ期限の COMPLIANCE に変える要求が、拒まれなかった")
 		assert.NotContains(t, out.String(), "⚠️")
 	})
 
