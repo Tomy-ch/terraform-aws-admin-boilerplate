@@ -360,9 +360,7 @@ func sandboxRun(t *testing.T, tree sandboxfixture.Tree, roots bool) (string, err
 	}
 	var out bytes.Buffer
 	err := run(filepath.Join(root, sandboxfixture.WorkflowsDir), filepath.Join(root, sandboxfixture.EnvironmentsFile),
-		filepath.Join(root, sandboxfixture.ChecksFile), filepath.Join(root, sandboxfixture.BranchesFile), rootsDir, checkset.Targets,
-
-		&out)
+		filepath.Join(root, sandboxfixture.ChecksFile), filepath.Join(root, sandboxfixture.BranchesFile), rootsDir, checkset.Targets, &out)
 
 	return out.String(), err
 }

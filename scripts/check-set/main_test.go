@@ -242,7 +242,11 @@ func Test_checkMakeFlags(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, flags := range []string{"", " ", "k", "ks", "k -j4", " -j -l2 -I/usr/include/intq -C/x/intq --jobserver-auth=3,4 --no-print-directory", "k -- X=-i Y=intq", "RUNNER_MODE=host"} {
+		for _, flags := range []string{"", " ", "k", "ks", "k -j4", " -j -l2 -I/usr/include/intq -C/x/intq --jobserver-auth=3,4 --no-print-directory", "k -- X=-i Y=intq", "RUNNER_MODE=host",
+			// -- の後ろの、値の中のエスケープした空白で分かれた語は見ない。
+			`k -- X=a\ -i`,
+			// GNU Make 3.81 で観測した形（-j の併用、引数を取る flag の値が別の語になる形）。
+			" --no-print-directory -k --jobserver-fds=3,4 -j -- FOO=1", "kI /tmp", "l 2 -k", " --jobserver-fds=3,4 -j"} {
 			t.Run(flags+" は通す", func(t *testing.T) {
 				t.Parallel()
 				require.NoError(t, checkMakeFlags(flags))
@@ -253,7 +257,11 @@ func Test_checkMakeFlags(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, flags := range []string{"i", "ki", "n", "kt", "q", "k -i", "-n", "--ignore-errors", "--just-print", "--dry-run", "--recon", "--touch", "--question", "k --dry-run -- X=1"} {
+		for _, flags := range []string{"i", "ki", "n", "kt", "q", "k -i", "-n", "--ignore-errors", "--just-print", "--dry-run", "--recon", "--touch", "--question", "k --dry-run -- X=1",
+			// GNU Make 3.81 で観測した、-j の併用で短い flag が - 付きの別の語に散らばる形。
+			" --no-print-directory -k --jobserver-fds=3,4 -j -i -- FOO=1",
+			// 3.81 は短い flag が無いと -- を置かないので、値の中のエスケープした空白の後ろを flag と読む。安全側の誤りとして受け入れる。
+			`Y=a\ -i`} {
 			t.Run(flags+" は落とす", func(t *testing.T) {
 				t.Parallel()
 				require.ErrorIs(t, checkMakeFlags(flags), errMakeFlags)
