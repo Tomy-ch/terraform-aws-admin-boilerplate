@@ -157,6 +157,7 @@ scripts/lib/tfexec/                        @Tomy-ch
 scripts/lib/toolrun/                       @Tomy-ch
 scripts/lib/toolrun/tooltest/              @Tomy-ch
 scripts/lib/bootstrapclose/                @Tomy-ch
+scripts/lib/checkset/                      @Tomy-ch
 scripts/lib/cientry/                       @Tomy-ch
 scripts/lib/harden/                        @Tomy-ch
 scripts/lib/misetoml/                      @Tomy-ch
@@ -169,6 +170,9 @@ scripts/lib/tfregion/                      @Tomy-ch
 .makefiles/terraform/resource-order.mk     @Tomy-ch
 .makefiles/terraform/layer.mk              @Tomy-ch
 .github/workflows/terraform-gates.yaml     @Tomy-ch
+# sample:begin
+.github/workflows/sample-remove-check.yaml @Tomy-ch
+# sample:end
 .github/workflows/terraform-plan.yaml      @Tomy-ch
 .github/workflows/terraform-apply.yaml     @Tomy-ch
 .github/workflows/terraform-unlock.yaml    @Tomy-ch
