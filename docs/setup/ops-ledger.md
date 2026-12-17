@@ -11,7 +11,7 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 | identity の段1 | 7つの env の identity root（`ops_ledger_key_lookup = false`） | ops-migrate の3つの role。鍵の文は無い |
 | 記録の Bucket | log-archive の workload root（CI の昇格の apply） | 記録の Bucket・鍵・alias・アクセスログ。Key Policy が各 env の role を名指す |
 | identity の段2 | log-archive のほかの6つの env の identity root（`ops_ledger_key_lookup = true`） | 各 role の IAM policy が、alias から引いた鍵の完全な ARN を名指す。CI の入口の登録簿は、ops の3つの種別の assume の拒否を確かめ始める |
-| 最初の plan | sandbox の ops-plan の起動 | plan の書き込みが、実際の要求で通る（3.5） |
+| 最初の plan | dev の ops-plan の起動 | plan の書き込みが、実際の要求で通る（3.5） |
 
 人が行うのは、各段の apply と、段2 へ切り替える前の確認1つである。エージェントは、どの段の apply も、この手順書の入口も起動しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
 
@@ -85,7 +85,7 @@ plan の role（`<project>-<env>-ci-ops-plan`）の書き込みには、所有�
 
 記録の Bucket の plan の書き手は、各 env の ci-ops-plan の role だけである。その role は GitHub の OIDC だけを信頼し、`<env>-ops-plan` の environment の job だけが引き受けられる。break-glass の role と read-only の profile は書き手でないので、Bucket Policy の `DenyObjectWriteByNonWriter` が書き込みを拒む。そのため、人が打つ1つの入口では、この2つを実際の要求で確かめられない。
 
-2つは、段2 の後の、sandbox での最初の ops-plan の起動（[`ops-migrate.md`](ops-migrate.md) の 3.4）で確かめる。それまで、sandbox のほかの env の ops-migrate の workflow を足さない（sandbox の workflow だけが在る）。
+2つは、段2 の後の、dev での最初の ops-plan の起動（[`ops-migrate.md`](ops-migrate.md) の 3.4）で確かめる。それまで、dev のほかの env の ops-migrate の workflow を足さない（dev の workflow だけが在る）。
 
 ## 4. トラブルシューティング
 
