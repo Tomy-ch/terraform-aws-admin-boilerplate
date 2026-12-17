@@ -49,7 +49,7 @@ func wantLockArgs() [][]string {
 		s3("delete-object", "--key", recordKey),
 		s3("delete-object", version...),
 		s3("delete-object", append(version, "--bypass-governance-retention")...),
-		putArgs(testLedger(), retentionOnWriteKey, body, "--object-lock-mode", "GOVERNANCE", "--object-lock-retain-until-date", "2026-12-06T00:30:00Z", "--if-none-match", "*"),
+		putArgs(testLedger(), retentionOnWriteKey, body, "--object-lock-mode", "GOVERNANCE", "--object-lock-retain-until-date", "2026-12-05T01:30:00Z", "--if-none-match", "*"),
 		putArgs(testLedger(), legalHoldOnWriteKey, body, "--object-lock-legal-hold-status", "OFF", "--if-none-match", "*"),
 		s3("put-object-retention", append(version, "--retention", `{"Mode":"COMPLIANCE","RetainUntilDate":"2026-12-06T00:30:01Z"}`)...),
 	}

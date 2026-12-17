@@ -15,13 +15,15 @@ const (
 	// extendedRetention は、延長の拒否の確かめが求める保持の長さ。既定（1日）より長く、通ってしまったときの害を小さくする
 	// ために短く置く。
 	extendedRetention = 3 * 24 * time.Hour
+	// shortRetention は、短い保持の拒否の確かめが書き込みで指定する保持の長さ。既定（1日）より短い。
+	shortRetention = time.Hour
 
 	writeStep = "write"
 
 	deleteObjectOp = "delete-object"
 )
 
-// lock は、W2 が書いた記録の版への、保持と legal hold を変える要求と版を消す要求、保持か legal hold を指定する書き込みが、
+// lock は、W2 が書いた記録の版への、保持と legal hold を変える要求と版を消す要求、既定より短い保持か legal hold を指定する書き込みが、
 // 記録の Bucket の Bucket Policy（resource-based policy）の明示の Deny で拒まれることを確かめます。
 //
 // 拒否の確かめは対照を置けない（通る要求は、保持を変えるか版を消す）ので、拒否の種類を判定にする。同じ run の write の段が
@@ -96,11 +98,11 @@ func recordVersion(s *replica.Stage, l ledger) (string, bool, error) {
 	return versions[0].VersionID, true, nil
 }
 
-// denyLock は、記録の版 versionID への要求と、保持か legal hold を指定する書き込みが、resource-based policy の明示の Deny で
+// denyLock は、記録の版 versionID への要求と、既定より短い保持か legal hold を指定する書き込みが、resource-based policy の明示の Deny で
 // 拒まれることを確かめます。until は、版のいまの保持の期限。
 //
 // 順は、通ってしまったときに破棄を妨げないものから。legal hold を OFF にする（何も変えない）、保持の延長（bypass で消せる）、
-// 版を指定しない削除（delete marker を置く）、版の削除、bypass を付けた版の削除（版が消える）、保持を指定する書き込み
+// 版を指定しない削除（delete marker を置く）、版の削除、bypass を付けた版の削除（版が消える）、既定より短い保持を指定する書き込み
 // （GOVERNANCE。bypass で消せる）、legal hold を指定する書き込み（OFF を指定するので、通っても hold は掛からない）、同じ期限の
 // COMPLIANCE（期限まで誰も消せず、この run の destroy が落ちて複製が残る）。1つでも期待どおりに拒まれなければ、後の要求を
 // 送らないので、COMPLIANCE の要求は、ほかの7つの拒否が効いているときだけ送る。
@@ -122,9 +124,9 @@ func denyLock(s *replica.Stage, c clock, l ledger, versionID string, until time.
 		{"L4: 記録の版を消す要求", replica.S3Args(deleteObjectOp, l.bucket, l.region, version...)},
 		{"L5: 記録の版を、保持の bypass を付けて消す要求", replica.S3Args(deleteObjectOp, l.bucket, l.region, append(version, "--bypass-governance-retention")...)},
 		{
-			"L6: 保持（GOVERNANCE）を指定する条件付きの put-object の要求",
+			"L6: 既定より短い保持（GOVERNANCE）を指定する条件付きの put-object の要求",
 			putArgs(l, retentionOnWriteKey, body, append([]string{
-				"--object-lock-mode", defaultMode, "--object-lock-retain-until-date", c.now().Add(defaultDays * 24 * time.Hour).UTC().Format(time.RFC3339),
+				"--object-lock-mode", defaultMode, "--object-lock-retain-until-date", c.now().Add(shortRetention).UTC().Format(time.RFC3339),
 			}, ifNoneMatch...)...),
 		},
 		{"L7: legal hold（OFF）を指定する条件付きの put-object の要求", putArgs(l, legalHoldOnWriteKey, body, append([]string{"--object-lock-legal-hold-status", "OFF"}, ifNoneMatch...)...)},

@@ -48,13 +48,26 @@ locals {
       Action    = ["s3:PutObjectRetention", "s3:PutObjectLegalHold", "s3:BypassGovernanceRetention"]
       Resource  = local.objects
     },
+    # header を省いた書き込みが既定の保持の値で条件キーを持つかは公式に記載が無いので、キーの有無でなく値で拒む（ops-ledger/ADR-0102 決定1）。
+    # 否定の演算子は条件キーが無い要求で真になるので、Null で値が在ることを確かめてから比べる。
     {
-      Sid       = "DenyRetentionOnWrite"
+      Sid       = "DenyOtherLockModeOnWrite"
       Effect    = "Deny"
       Principal = "*"
       Action    = "s3:PutObject"
       Resource  = local.objects
-      Condition = { Null = { "s3:object-lock-mode" = "false" } }
+      Condition = {
+        Null            = { "s3:object-lock-mode" = "false" }
+        StringNotEquals = { "s3:object-lock-mode" = var.retention.mode }
+      }
+    },
+    {
+      Sid       = "DenyShortRetentionOnWrite"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:PutObject"
+      Resource  = local.objects
+      Condition = { NumericLessThan = { "s3:object-lock-remaining-retention-days" = tostring(var.retention.days) } }
     },
     {
       Sid       = "DenyLegalHoldOnWrite"
