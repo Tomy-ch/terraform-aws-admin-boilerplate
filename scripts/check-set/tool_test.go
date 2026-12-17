@@ -1,0 +1,52 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/fakeexec"
+)
+
+func Test_runMake(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引数をそのまま渡し、0 以外の終了コードもエラーにせずに返す", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			log := filepath.Join(dir, "args")
+			fake := filepath.Join(dir, "make")
+			fakeexec.Write(t, fake, "#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+log+"'\nexit 3\n", 0o700)
+			code, err := runMake(fake, []string{"-k", "a b"})
+			require.NoError(t, err)
+			assert.Equal(t, 3, code)
+			got, err := os.ReadFile(log)
+			require.NoError(t, err)
+			assert.Equal(t, "-k\na b\n", string(got))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("起動できなければ errTool", func(t *testing.T) {
+			t.Parallel()
+			_, err := runMake(filepath.Join(t.TempDir(), "missing"), nil)
+			require.ErrorIs(t, err, errTool)
+		})
+
+		t.Run("シグナルで終われば errTool", func(t *testing.T) {
+			t.Parallel()
+			fake := filepath.Join(t.TempDir(), "make")
+			fakeexec.Write(t, fake, "#!/bin/sh\nkill -TERM $$\n", 0o700)
+			_, err := runMake(fake, nil)
+			require.ErrorIs(t, err, errTool)
+		})
+	})
+}

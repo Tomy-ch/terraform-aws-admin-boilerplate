@@ -6,7 +6,7 @@
 何を求めるかは ADR が持ち、ここには再掲しない。
 
 起動は `make moved-check` で、CI では `terraform-gates.yaml` の `tf-lint`（Pull Request の gate・線の検証・定期の検証が
-呼ぶ）が走らせる。
+呼ぶ）が、`moved-verify` を `make tf-static-check` の組の中で、`moved-detect` を別の step で走らせる。
 
 | 段 | make | 判定するもの |
 | --- | --- | --- |

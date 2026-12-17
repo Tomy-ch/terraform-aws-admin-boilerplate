@@ -434,11 +434,9 @@ jobs:
           git add -A
 
       # moved-detect は走らせない: 比べる先は検査する commit の最初の親（取り除く前の木）なので、この木では判定にならない。
-      - name: Run TFLint and the static Conftest checks after the removal
-        run: make tf-static-check RUNNER_MODE=host
-
-      - name: Detect infrastructure code after the removal
-        run: make -k infra-code-gate RUNNER_MODE=host
+      # -k: 静的な検査が落ちても、インフラ内コードの検出の結果を出す。
+      - name: Run TFLint, the static Conftest checks and the infrastructure code detection after the removal
+        run: make -k tf-static-check infra-code-gate RUNNER_MODE=host
 
   removed-tf-policy:
     runs-on: ubuntu-24.04
