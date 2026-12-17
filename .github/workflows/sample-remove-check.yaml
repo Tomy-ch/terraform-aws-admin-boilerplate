@@ -140,8 +140,11 @@ jobs:
       - name: Check the sample markers and the manifest
         run: make sample-remove-check RUNNER_MODE=host
 
+      # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples
-        run: make setup-remove-samples RUNNER_MODE=host
+        run: |
+          make setup-remove-samples RUNNER_MODE=host
+          git add -A
 
       # Looser than the engine on purpose, so a marker it failed to recognise still shows up here.
       # git grep exits 1 for no match and 2 or more for its own failure.
@@ -290,8 +293,11 @@ jobs:
           tools: aqua:hashicorp/terraform go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples
-        run: make setup-remove-samples RUNNER_MODE=host
+        run: |
+          make setup-remove-samples RUNNER_MODE=host
+          git add -A
 
       # -k: validate が落ちても test と plan の期待値の結果を出す。どれが落ちても step は落ちる。
       - name: Run terraform validate, terraform test and the bootstrap plan expectation check after the removal
@@ -422,13 +428,15 @@ jobs:
           tools: aqua:terraform-linters/tflint github:terraform-linters/tflint-ruleset-aws aqua:hashicorp/terraform aqua:open-policy-agent/conftest aqua:open-policy-agent/opa go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples
-        run: make setup-remove-samples RUNNER_MODE=host
+        run: |
+          make setup-remove-samples RUNNER_MODE=host
+          git add -A
 
-      # moved-check は除く: 比べる先は検査する commit の最初の親（取り除く前の木）で、取り除いた宣言を消えた宣言と読む。
-      # 派生リポジトリは最初の apply の前に取り除くので、引き継ぐ state が無い。
+      # moved-detect は除く: 比べる先は検査する commit の最初の親（取り除く前の木）なので、この木では判定にならない。
       - name: Run TFLint and the HCL Conftest checks after the removal
-        run: make -k tf-lint resource-order-check layer-check root-check ops-migrate-check infra-code-gate RUNNER_MODE=host
+        run: make -k tf-lint resource-order-check layer-check root-check moved-verify ops-migrate-check infra-code-gate RUNNER_MODE=host
 
   removed-tf-policy:
     runs-on: ubuntu-24.04
@@ -555,8 +563,11 @@ jobs:
           tools: aqua:hashicorp/terraform aqua:open-policy-agent/conftest aqua:open-policy-agent/opa go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples
-        run: make setup-remove-samples RUNNER_MODE=host
+        run: |
+          make setup-remove-samples RUNNER_MODE=host
+          git add -A
 
       # Rego のテストは shard に分けずに全体を、plan への適用は reference と env の root のすべてへ。
       - name: Run the Rego tests and apply the Policy to the plans after the removal
@@ -702,8 +713,11 @@ jobs:
           tools: go aqua:aquasecurity/trivy
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples
-        run: make setup-remove-samples RUNNER_MODE=host
+        run: |
+          make setup-remove-samples RUNNER_MODE=host
+          git add -A
 
       - name: Run the Security tool after the removal
         env:

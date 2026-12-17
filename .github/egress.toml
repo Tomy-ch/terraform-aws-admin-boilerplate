@@ -573,7 +573,7 @@ classes = []
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
 
-# 以下の4つは、取り除いた後の木で terraform-gates.yaml と Security の道具の job と同じ検査を走らせる。取りに行く先も同じ。
+# 以下の4つは、取り除いた後の木で terraform-gates.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
 [job."sample-remove-check.yaml:removed-tf-validate-test"]
 classes = ["terraform"]
 
@@ -584,7 +584,7 @@ classes = ["terraform"]
 classes = ["terraform"]
 
 # Checkov・KICS・Semgrep はイメージを Docker Hub から取り、Semgrep のルールは codeload.github.com（base）から取る。
-# Trivy は DB と checks バンドルを trivy の先から取る。
+# Trivy は DB と checks バンドルを trivy の先から取る。bullfrog は job 単位なので、matrix の4つは4つの道具の先の和集合を共有する。
 [job."sample-remove-check.yaml:removed-iac-scan"]
 classes = ["trivy", "docker-hub"]
 # sample:end

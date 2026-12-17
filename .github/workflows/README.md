@@ -1044,7 +1044,7 @@ truthy 側へ置く。
 | `sonarcloud.yaml` の2 job | 15 | 同上（新設） <!-- sample:line --> |
 | `sample-remove-check.yaml:sample-remove-check` | 15 | 実測 約2分 <!-- sample:line --> |
 | `sample-remove-check.yaml:removed-tf-validate-test`、`sample-remove-check.yaml:removed-tf-policy` | 45 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-validate-test` と同じ範囲、`tf-policy-rego` と `tf-policy-plan` を1つの job にした範囲を走らせる。上限はそれぞれの job と同じに置く <!-- sample:line --> |
-| `sample-remove-check.yaml:removed-tf-lint`、`sample-remove-check.yaml:removed-iac-scan` | 15 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-lint` と `infra-code-gate`、Security の4つの道具の job と同じ検査を走らせる <!-- sample:line --> |
+| `sample-remove-check.yaml:removed-tf-lint`、`sample-remove-check.yaml:removed-iac-scan` | 15 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-lint`（moved-check のうち、最初の親と比べる moved-detect を除く）と `infra-code-gate`、Security の4つの道具の job と同じ検査を走らせる <!-- sample:line --> |
 | `checkov.yaml:checkov`、`kics.yaml:kics`、`semgrep.yaml:semgrep`、`trivy-secret.yaml:trivy-secret` | 15 | 実測できる完了 run が無い（新設） |
 | `secret-scan.yaml` | 15 | 実測は Pull Request のみ。週次（`secret-scan-schedule.yaml` が呼ぶ）は履歴全体を走査し、完了 run が無い |
 | `hygiene.yaml` の2 job、`scorecard.yaml:scorecard` | 15 | 実測できる完了 run が無い（新設） |
