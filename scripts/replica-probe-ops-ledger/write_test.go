@@ -204,6 +204,18 @@ func Test_putArgs(t *testing.T) {
 
 		assert.False(t, strings.HasPrefix(outsideKey, "sandbox/"))
 	})
+
+	t.Run("書き込みの key は互いに別", func(t *testing.T) {
+		t.Parallel()
+
+		keys := []string{recordKey, unconditionalKey, namedKeyKey, outsideKey, aes256Key, managedKeyKey, otherKeyKey, retentionOnWriteKey, longRetentionOnWriteKey, legalHoldOnWriteKey}
+		seen := map[string]struct{}{}
+		for _, k := range keys {
+			seen[k] = struct{}{}
+		}
+
+		assert.Len(t, seen, len(keys))
+	})
 }
 
 func Test_checkRecordWrite(t *testing.T) {

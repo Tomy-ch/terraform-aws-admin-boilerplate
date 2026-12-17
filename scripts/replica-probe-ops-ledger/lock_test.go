@@ -229,7 +229,8 @@ func Test_denyLock(t *testing.T) {
 	t.Run("延長の期限は、既定の保持の期限より後", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Greater(t, extendedRetention, defaultDays*24*time.Hour+retainTolerance)
+		// 残りの日数を切り捨てで数えても、既定の日数より大きくなる長さにする。
+		assert.GreaterOrEqual(t, extendedRetention, (defaultDays+1)*24*time.Hour+retainTolerance)
 	})
 
 	t.Run("短い保持は、既定の保持の期限より前", func(t *testing.T) {
@@ -248,12 +249,13 @@ func Test_denyLock(t *testing.T) {
 			key   string
 			queue []replicatest.Result
 			calls int
+			want  string
 		}{
-			"L1": {holdKey, []replicatest.Result{passes}, 1}, "L2": {putRetention, []replicatest.Result{passes}, 2},
-			"L3": {deleteKey, []replicatest.Result{passes}, 3}, "L4": {deleteVerKey, []replicatest.Result{passes}, 4},
-			"L5": {deleteVerKey, []replicatest.Result{deniedDelete, passes}, 5}, "L6": {putKey(retentionOnWriteKey), []replicatest.Result{passes}, 6},
-			"L7": {putKey(longRetentionOnWriteKey), []replicatest.Result{passes}, 7},
-			"L8": {putKey(legalHoldOnWriteKey), []replicatest.Result{identityDeny("PutObject", "s3:PutObject")}, 8},
+			"L1": {holdKey, []replicatest.Result{passes}, 1, ""}, "L2": {putRetention, []replicatest.Result{passes}, 2, ""},
+			"L3": {deleteKey, []replicatest.Result{passes}, 3, ""}, "L4": {deleteVerKey, []replicatest.Result{passes}, 4, ""},
+			"L5": {deleteVerKey, []replicatest.Result{deniedDelete, passes}, 5, ""}, "L6": {putKey(retentionOnWriteKey), []replicatest.Result{passes}, 6, "❌ L6: 既定より短い保持（GOVERNANCE）を指定する条件付きの put-object の要求が、拒まれなかった"},
+			"L7": {putKey(longRetentionOnWriteKey), []replicatest.Result{passes}, 7, "❌ L7: 既定より長い保持（GOVERNANCE）を指定する条件付きの put-object の要求が、拒まれなかった"},
+			"L8": {putKey(legalHoldOnWriteKey), []replicatest.Result{identityDeny("PutObject", "s3:PutObject")}, 8, ""},
 		} {
 			h := newHarness(t, lockResponses())
 			h.aws.Queue[c.key] = c.queue
@@ -263,6 +265,9 @@ func Test_denyLock(t *testing.T) {
 			require.ErrorIs(t, s.Report.Result(), replica.ErrNG, name)
 			assert.Equal(t, wantLockArgs()[2:2+c.calls], h.aws.CallArgs, name)
 			assert.Contains(t, out.String(), "⚠️ 期待どおりに拒まれなかったので、後の拒否の確かめを送らない", name)
+			if c.want != "" {
+				assert.Contains(t, out.String(), c.want, name)
+			}
 		}
 	})
 
