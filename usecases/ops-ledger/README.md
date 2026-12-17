@@ -44,7 +44,7 @@ unsupported:
 | --- | --- |
 | log-archive と sandbox 以外のアカウントに置く、複数の Bucket を置く | [ops-ledger/ADR-0001](docs/adr/0001-log-archive-placement.md) |
 | ops-migrate のほかの書き手（AWS のサービス、人の直接の書き込み） | [ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md) |
-| 書き手が object ごとに保持を指定すること、legal hold | Bucket Policy が拒む（同上） |
+| 書き手が object ごとに既定と違う mode の保持か既定より短い保持を指定すること、legal hold | Bucket Policy が拒む（同上） |
 | リージョン間の複製、MFA delete、event notification | [ops-ledger/ADR-0104](docs/adr/0104-deviations-replication-mfa-delete-notifications.md) |
 | storage class の移行 | 記録は小さく、費用の最適化の一意の推奨が無い |
 | 記録の Put の、CloudTrail の data event による照合 | ADR-0606 の決定17 の対象外 |
@@ -87,7 +87,7 @@ mock では検出できない故障モードと、それを見るもの:
 - `If-None-Match` の無い書き込みが拒まれ、条件付きの書き込みが既に在る key で 412 になること —— 複製の `write` が、条件の無い put の拒否と、同じ key への2回目の条件付きの put の `PreconditionFailed` を見る（Integration）
 - 暗号化の header を省いた書き込みが、Bucket の既定の暗号化で記録の鍵を使い、既定の保持が掛かること、`kms:Decrypt` を持たない書き手の単一の `PutObject` が通ること —— 複製の `write` が、検証の role（同じアカウントの書き手）の条件付きの put が通り、版が記録の鍵の SSE-KMS（Bucket Key なし）で、GOVERNANCE・書いた時刻から1日で保持されることを見る（Integration）。別のアカウントの書き手と、multipart の書き込みは見ない
 - 書き手の env の接頭辞の外の key・記録の鍵でない暗号化（AES256、鍵を省いた `aws:kms`、アクセスログの鍵）の書き込みが拒まれること —— 複製の `write` が、resource-based policy の明示の Deny で拒まれることを見る（対照は、記録の鍵を名指す条件付きの put）
-- 保持と legal hold の変更、版の削除、保持か legal hold を指定する書き込みが拒まれること —— 複製の `lock` が、書いた版への legal hold を OFF にする要求・保持の延長・版を指定しない削除・版の削除・bypass を付けた版の削除・保持を指定する put・legal hold（OFF）を指定する put・同じ期限の COMPLIANCE が、resource-based policy の明示の Deny で拒まれることを、通ってしまっても破棄を妨げない順に見る（Integration）。どの文が効いたかは見ない（文の Action と条件は Unit が持つ）
+- 保持と legal hold の変更、版の削除、既定より短い保持か legal hold を指定する書き込みが拒まれること —— 複製の `lock` が、書いた版への legal hold を OFF にする要求・保持の延長・版を指定しない削除・版の削除・bypass を付けた版の削除・既定より短い保持を指定する put・legal hold（OFF）を指定する put・同じ期限の COMPLIANCE が、resource-based policy の明示の Deny で拒まれることを、通ってしまっても破棄を妨げない順に見る（Integration）。どの文が効いたかは見ない（文の Action と条件は Unit が持つ）
 - sandbox で `force_destroy` が GOVERNANCE の版を消せること（Bucket Policy が先に消え、destroy する主体が `s3:BypassGovernanceRetention` を要る） —— 複製の destroy が、書いた版を残した Bucket を消せること（Integration）
 - 書き手でない主体の書き込み、plan の書き手の manifest の外の書き込み、複製の書き込みが拒まれること —— 見ない。複製は書き手でない主体と plan の書き手を持たず、複製のルールを置かない。文の形は Unit の Bucket Policy の完全一致が見る
 - 別のアカウントの書き手と読み手が、Bucket Policy と Key Policy で書け、読めること —— 見ない。複製は1つのアカウントに置く
