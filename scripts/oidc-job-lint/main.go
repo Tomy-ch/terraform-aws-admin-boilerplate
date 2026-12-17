@@ -360,7 +360,7 @@ var (
 
 func main() {
 	log.SetFlags(0)
-	if err := run(defaultWorkflowsDir, defaultEnvironmentsFile, checksdecl.File, branchdecl.File, defaultRootsDir, os.Stdout); err != nil {
+	if err := run(defaultWorkflowsDir, defaultEnvironmentsFile, checksdecl.File, branchdecl.File, defaultRootsDir, checkset.Targets, os.Stdout); err != nil {
 		if xerrors.Is(err, errNoTarget) || xerrors.Is(err, checksdecl.ErrNoChecks) {
 			log.Printf("❌ oidc-job-lint: %v", err)
 			os.Exit(2)
@@ -372,13 +372,13 @@ func main() {
 // run は dir の workflow を検査します。checksFile は検査の宣言で、required: true の検査の workflow を Pull Request の
 // 必須検査の workflow とする。branchesFile は分岐の宣言で、validation が名指す検証の器の env を読む。rootsDir が
 // 空でなければ、その下の root ごとに CI の経路があることも見る。検査の組の入口（staticSet）の行は、
-// 組の一覧（lib/checkset）が含む apply の job が待つ検査の行とも数える。
-func run(dir, envFile, checksFile, branchesFile, rootsDir string, out io.Writer) error {
+// 組の一覧（targetsOf。main は lib/checkset の Targets を渡す）が含む apply の job が待つ検査の行とも数える。
+func run(dir, envFile, checksFile, branchesFile, rootsDir string, targetsOf func(string) ([]string, error), out io.Writer) error {
 	envs, err := readEnvironments(envFile)
 	if err != nil {
 		return err
 	}
-	set, err := checkset.Targets(staticSet)
+	set, err := targetsOf(staticSet)
 	if err != nil {
 		return err
 	}

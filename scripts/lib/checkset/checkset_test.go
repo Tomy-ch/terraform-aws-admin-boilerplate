@@ -13,11 +13,26 @@ func TestTargets(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("組の検査を宣言の順で返す", func(t *testing.T) {
+		for name, want := range map[string][]string{
+			"tf-static-check":  {"tf-lint", "resource-order-check", "layer-check", "root-check", "moved-verify", "ops-migrate-check"},
+			"tf-validate-test": {"tf-validate", "tf-test", "check-plan-expected"},
+			"iac-scan":         {"checkov", "kics", "semgrep", "trivy-config"},
+		} {
+			t.Run(name+" の検査を宣言の順で返す", func(t *testing.T) {
+				t.Parallel()
+				got, err := Targets(name)
+				require.NoError(t, err)
+				assert.Equal(t, want, got)
+			})
+		}
+
+		t.Run("どの組も、組の入口（自分とほかの組の名前）を検査に含まない", func(t *testing.T) {
 			t.Parallel()
-			got, err := Targets("tf-validate-test")
-			require.NoError(t, err)
-			assert.Equal(t, []string{"tf-validate", "tf-test", "check-plan-expected"}, got)
+			for name, targets := range sets {
+				for entry := range sets {
+					assert.NotContains(t, targets, entry, name)
+				}
+			}
 		})
 
 		t.Run("返した一覧を書き換えても宣言は変わらない", func(t *testing.T) {

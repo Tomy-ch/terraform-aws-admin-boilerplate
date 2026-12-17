@@ -714,6 +714,6 @@ jobs:
           make setup-remove-samples RUNNER_MODE=host
           git add -A
 
-      # 道具の一覧は .makefiles/terraform/check-sets.mk が持つ。
+      # 道具の一覧は scripts/lib/checkset が持つ。
       - name: Run the Security tools after the removal
         run: make iac-scan RUNNER_MODE=host

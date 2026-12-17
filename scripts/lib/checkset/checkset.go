@@ -9,7 +9,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// ErrUnknown は、名指した組が無いか、一覧が空であることを表します。
+// ErrUnknown は、名指した組が無いことを表します。
 var ErrUnknown = xerrors.New("検査の組がありません")
 
 // sets は、組の名前（make の入口のターゲット）から、走らせる検査の make のターゲットへの対応です。
@@ -23,10 +23,10 @@ var sets = map[string][]string{
 	"iac-scan": {"checkov", "kics", "semgrep", "trivy-config"},
 }
 
-// Targets は、組 name の検査の make のターゲットを、宣言の順で返します。組が無いか空なら ErrUnknown です。
+// Targets は、組 name の検査の make のターゲットを、宣言の順で返します。組が無ければ ErrUnknown です。
 func Targets(name string) ([]string, error) {
 	t, ok := sets[name]
-	if !ok || len(t) == 0 {
+	if !ok {
 		return nil, xerrors.Wrapf(ErrUnknown, "%q", name)
 	}
 

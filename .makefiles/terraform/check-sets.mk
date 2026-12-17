@@ -5,6 +5,8 @@
 ## terraform-gates.yaml の tf-lint・tf-validate-test の job と、sample-remove-check.yaml の取り除いた後の木の job が呼ぶ。
 ## PR の木の Security の道具は、道具ごとの workflow が道具の入口を直に呼ぶ（iac-scan を呼ぶのは取り除いた後の木だけ）。
 
+# check-set はホストで走らせる: 子の make が RUNNER_MODE に応じて検査の前置き（ツールランナーの docker を含む）を選び、
+# terraform などホストの道具を起動する。
 CHECK_SET = @$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make "$(MAKE)" -out tmp/check-set)
 
 check-set-passed/%: %
