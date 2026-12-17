@@ -51,9 +51,8 @@ run "ops_roles_follow_the_naming_rule" {
       dev           = { plan = "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-plan", apply = "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-apply", verify = "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-verify" }
       stg           = { plan = "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-plan", apply = "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-apply", verify = "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-verify" }
       prd           = { plan = "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-plan", apply = "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-apply", verify = "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-verify" }
-      sandbox       = { plan = "arn:aws:iam::777777777777:role/tabp-sandbox-ci-ops-plan", apply = "arn:aws:iam::777777777777:role/tabp-sandbox-ci-ops-apply", verify = "arn:aws:iam::777777777777:role/tabp-sandbox-ci-ops-verify" }
     }
-    error_message = "ops-migrate の role の ARN が、7つの env の、組織の読み取りの管理アカウントと共有のアカウントの ID の一覧のアカウントの <project>-<env>-ci-ops-<plan|apply|verify> になっていません。"
+    error_message = "ops-migrate の role の ARN が、6つの env の、組織の読み取りの管理アカウントと共有のアカウントの ID の一覧のアカウントの <project>-<env>-ci-ops-<plan|apply|verify> になっていません。"
   }
 
   assert {

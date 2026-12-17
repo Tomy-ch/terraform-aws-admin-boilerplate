@@ -40,6 +40,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 1. Terraform の宣言の外の AWS の書き込みは、`ops-migrate`（運用機構。ADR-0702 (repository-operations-substrate) 決定1）の plan と apply で行う。対象は、どの root の宣言にも無い資源と、`removed` で state から外した資源に限る。
    - 移行のファイルは、対象が宣言の外である根拠を必須の欄に持つ（state から外した Pull Request、または Terraform が作らない理由）。
    - 移行のファイルは、リポジトリの `ops/` の下に置く（制御ファイルを除く）。plan は、その下の正規化した相対 path だけを受ける。
+   - 移行のファイルの行は、書き込みの操作の argv をそのまま書く。値の要素の中の `${account_id}` だけは、plan が plan の session のアカウント（STS が返した、引き受けた role の session の ARN のアカウント）に置き換える。値でない要素（サービス・操作・option の名前）の `$` と、値の中の `${account_id}` の外の `$` は受けない。
    - Terraform の宣言で持てる資源の変更と、drift の解消（ADR-0601 (change-delivery-path) 決定13）に使わない。
 2. 実環境テストの検証と掃除（ADR-0401 (testing-policy) 決定14、ADR-0702 (repository-operations-substrate) 決定26 の driver）と、`scripts/setup` の入口（ADR-0702 (repository-operations-substrate) 決定26・27）は、この ADR の対象外とする。`scripts/setup` の書き込みの入口をこの機構へ移すときは、入口ごとにこの ADR と ADR-0702 (repository-operations-substrate) を改める。
 
@@ -59,8 +60,8 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
    - 制御ファイルの digest
    - 作成と失効の時刻
    - plan の session（session の ARN・AssumedRoleId・access key の ID・窓）
-   - 行
-   資格情報を含めない。
+   - 行（argv は決定1 の置き換えの後のもの）
+   資格情報を含めない。承認の digest と、制御ファイルの照合（決定6・9）は、置き換えの後の argv に当てる。
 5. 各行は、前提（書き込みの直前に読み直す読み取りの条件）と、再開の型（決定14）と、公開してよい要約（`scripts/lib/publicdiag` の文法に合うもの）を持つ。
 
 ### 実行
@@ -109,6 +110,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
       - そのほかのグローバルの option
     - AWS の中で任意の実行か権限の昇格になる操作（一覧は機構の Go が持つ）
     - ASCII でない文字・制御文字・NUL を含む値（型で名指して許すものを除く）
+    - 組み込みの拒否は、決定1 の置き換えの後の argv に当てる。
     - 一覧の変更は、機構の Go と、この ADR の変更として行う。
 
 ### 承認と保証
@@ -217,7 +219,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 | 評価軸 | 案A | 案C | 案D | 案E | 採用案 |
 | --- | --- | --- | --- | --- | --- |
 | Security | 低（CLI の解釈で迂回できる） | 中（state Bucket の拒否を緩める） | 中（常駐の主体） | 中（承認の記録が無い） | 高（SDK・組み込みの拒否・専用の role・COMPLIANCE） |
-| Testability | 低 | 中 | 低 | 中 | 高（芯は AWS 無しでテストでき、採用の試験を sandbox で行う） |
+| Testability | 低 | 中 | 低 | 中 | 高（芯は AWS 無しでテストでき、採用の試験を dev で行う） |
 | Contract Clarity | 低 | 中 | 中 | 中 | 高（manifest の digest が承認の対象） |
 | Maintainability | 中 | 中 | 低 | 中（入口ごとに Go） | 中（planner と操作ごとに Go） |
 | Scope Control | 低 | 中 | 低 | 高 | 高（対象を宣言の外に限る） |
@@ -249,10 +251,10 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
   - 記録の Put の、AWS の側の照合
   - 二者承認
   - plan の role を引き受けられる主体が、ほかの実行 ID を session の名前にして先に manifest を置き、その実行 ID の plan を失敗させること（先取り）。plan の role を引き受けられるのは、デプロイブランチの workflow_dispatch の `<env>-ops-plan` の job だけである。先に置かれた manifest は `If-None-Match` と Object Lock が上書きを拒むので、後の plan は失敗し、置き換えは起きない。承認は manifest の digest と版 ID の組に結び付くので、先に置かれた manifest は、その組の承認なしには実行されない
-  - 実際の要求で、`:` を含む manifest の key への書き込みが通ることと、別のアカウントの plan の role の要求で、証跡の Bucket の Bucket Policy の `${aws:userid}` が置き換わること。所有者の手元の入口では確かめられない（plan の role は GitHub の OIDC だけを信頼し、ほかの主体は証跡の Bucket の書き手でない）。sandbox の workflow での最初の plan から照合までで確かめる。それまで、workflow は sandbox のものだけを置き、ほかの env の workflow を足さない（「影響」の apply の順）
+  - 実際の要求で、`:` を含む manifest の key への書き込みが通ることと、別のアカウントの plan の role の要求で、証跡の Bucket の Bucket Policy の `${aws:userid}` が置き換わること。所有者の手元の入口では確かめられない（plan の role は GitHub の OIDC だけを信頼し、ほかの主体は証跡の Bucket の書き手でない）。dev の workflow での最初の plan から照合までで確かめる。それまで、workflow は dev のものだけを置き、ほかの env の workflow を足さない（「影響」の apply の順）
   - workflow を足す前の env の経路を、workflow の有無のほかの仕組みで閉じること。守りは workflow の有無で決まり、environment の deployment branch policy（デプロイブランチに限る）が、merge されていない workflow の job の environment への入場を拒むので、その job は role を引き受けられない（role の信頼条件は environment で限る）
   - 終了コードでの、結果不明と照合待ちの区別。CI の入口（make）を通すと、どちらも同じ失敗の終了コードになる。どちらかはログで読む
-  - `actions: read` の `GITHUB_TOKEN` で、run の承認の一覧を読めること。GitHub の文書は read の権限で読めると述べるが、`GITHUB_TOKEN` の権限との対応を述べていない。sandbox の最初の apply で確かめる
+  - `actions: read` の `GITHUB_TOKEN` で、run の承認の一覧を読めること。GitHub の文書は read の権限で読めると述べるが、`GITHUB_TOKEN` の権限との対応を述べていない。dev の最初の apply で確かめる
 
 ## 検証方法
 
@@ -260,7 +262,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 
 | 決定 | 検証 |
 | --- | --- |
-| 1 | Unit Test：移行のファイルの根拠の欄が空なら `check` と plan が落ちる。根拠の中身の正しさ（対象が本当に宣言の外か）は、移行のファイルを足す Pull Request のレビューが見る（機械の検査を持たない）。移行のファイルの path が `ops/` の下の正規化した相対 path でないか、制御ファイルなら plan が落ちる |
+| 1 | Unit Test：移行のファイルの根拠の欄が空なら `check` と plan が落ちる。根拠の中身の正しさ（対象が本当に宣言の外か）は、移行のファイルを足す Pull Request のレビューが見る（機械の検査を持たない）。移行のファイルの path が `ops/` の下の正規化した相対 path でないか、制御ファイルなら plan が落ちる。移行のファイルの `${account_id}` が plan の session のアカウントに置き換わって manifest に入り、値でない要素の `$` と、値の中のほかの `$` で plan が落ちる |
 | 2 | 対象外の機構を定める決定で、検査を持たない。`scripts/setup` の入口を移すときは、決定2 のとおり ADR を改める |
 | 3・5 | Unit Test：planner が作る行が型付きの操作だけで、前提・再開の型・公開の要約を欠けば落ちる |
 | 4 | Unit Test：manifest の符号化が決定的で、要素の境界の違う argv が別の digest になる |
@@ -278,14 +280,14 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 | 18 | Unit Test：公開の出力が、公開してよい要約と照合の状態の数のほかを含めば落ちる（`scripts/lib/publicdiag` の文法）。plan の出力が、manifest の key・digest・版 ID・実行 ID・`approve` の行の digest の行を持つこと |
 | 20 | 人の規律（AGENTS.md のトリップワイヤ8）。機械の検査を持たない |
 
-受け入れの試験（sandbox、手動の起動）：受け入れの移行のファイルで、plan・approve・apply・verify を通す。
+受け入れの試験（dev、手動の起動）：受け入れの移行のファイルで、plan・approve・apply・verify を通す。
 
 - 受け入れの移行のファイルは、`approve` の行を1つ以上持つ。中身と、それに当たる制御ファイルの `approve` のルールは、所有者が決める。行の操作は、機構の型付きの操作の表に在るものに限る。
-- その書き込みの権限（sandbox の ops-apply の role の inline policy の Action と対象）は、CI の経路を入れる変更の時点では無い。deployment-identity/ADR-0201 決定27 のとおり、その移行のファイルを足す変更が権限も足し、受け入れの Pull Request は、移行のファイルと制御ファイルのルールと権限を一緒に持つ。
-- 例：所有者が、機構の外（break-glass の role など）で、Terraform の名前と重ならない使い捨ての SNS の Topic を先に作る。受け入れの移行のファイルは、その Topic の `sns delete-topic` の1行を持ち、その行が制御ファイルの `approve` のルールに当たる。受け入れの Pull Request は、sandbox の ops-apply の role に、その Topic の ARN ちょうどへの `sns:DeleteTopic` を足す。
+- その書き込みの権限（dev の ops-apply の role の inline policy の Action と対象）は、CI の経路を入れる変更の時点では無い。deployment-identity/ADR-0201 決定27 のとおり、その移行のファイルを足す変更が権限も足し、受け入れの Pull Request は、移行のファイルと制御ファイルのルールと権限を一緒に持つ。
+- 例：所有者が、機構の外（break-glass の role など）で、Terraform の名前と重ならない使い捨ての SNS の Topic を先に作る。受け入れの移行のファイルは、その Topic の `sns delete-topic` の1行を持ち、その行が制御ファイルの `approve` のルールに当たる。受け入れの Pull Request は、dev の ops-apply の role に、その Topic の ARN ちょうどへの `sns:DeleteTopic` を足す。
 - apply か verify が落ちて対象が残ったときは、所有者が break-glass の role で消すか、次の移行のファイルで消す。どちらにするかは所有者が決める。
 
-採用の試験（sandbox、手動の起動）：AWS が受理した直後にプロセスを止め、同じ承認で再開して、次を確かめる。
+採用の試験（dev、手動の起動）：AWS が受理した直後にプロセスを止め、同じ承認で再開して、次を確かめる。
 
 - 副作用を重ねないこと（`token` の型は同じトークンで送り直してよく、`postcondition` と `replan` の型は送り直さない）
 - 未確定の行を特定できること
@@ -295,9 +297,9 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 
 - ADR-0601 (change-delivery-path) 決定11 の閉じた一覧に、この経路を足す。
 - ADR-0702 (repository-operations-substrate) 決定1・24・26・27 に、この機構の扱いを足す。決定1：運用機構の対象に含める。決定24：SDK を使い、外部の道具を起動しない。決定26・27：手順の実行との関係と、CI での書き込み。ADR-0602 (bootstrap-and-ci-authentication) 決定13・14 に、ops の3つの role と、その environment と起動条件を足す。ADR-0603 (branch-protection-and-required-checks) 決定46 に、environment の承認者を足す。
-- ADR-0601 (change-delivery-path)・ADR-0602 (bootstrap-and-ci-authentication)・ADR-0603 (branch-protection-and-required-checks)・ADR-0702 (repository-operations-substrate) の改めは、CI の経路を入れる変更で行う。この ADR の Accepted は、sandbox の実際の要求での確かめ（下の apply の順の最後）の後の、ADR だけの変更で行う。
+- ADR-0601 (change-delivery-path)・ADR-0602 (bootstrap-and-ci-authentication)・ADR-0603 (branch-protection-and-required-checks)・ADR-0702 (repository-operations-substrate) の改めは、CI の経路を入れる変更で行う。この ADR の Accepted は、dev の実際の要求での確かめ（下の apply の順の最後）の後の、ADR だけの変更で行う。
 - `scripts/go.mod` に AWS SDK for Go v2 の依存が入る。go-cooldown の窓と脆弱性の走査の対象になる。
-- log-archive のアカウントに、証跡の Bucket と鍵を持つユースケース `ops-ledger` が増える。apply の順：各 env の identity root が用途の role を作る（段1）。log-archive の workload root が、CI の昇格の apply で `ops-ledger` を作る（手元の apply は SCP で止まる。ops-ledger/ADR-0105 決定4）。log-archive の外の identity root が証跡の鍵の文を置く段2 の変更で、CI の入口の登録簿も、用途の role の assume の拒否を確かめ始める。その後、CI の経路を入れる変更が、7つの env の environment と承認者の宣言と、sandbox の workflow だけを入れる。その merge の前に、所有者が environment を適用して実態と照らす。merge の後、sandbox で最初の plan から照合までを、受け入れの移行のファイル（「検証方法」の受け入れの試験）の実際の要求で通し、保証しないことに挙げた実際の要求の性質を確かめる。ほかの6つの env の workflow は、その確かめと、この ADR の Accepted の後に足す。順の決定は deployment-identity/ADR-0201 決定27 と ops-ledger/ADR-0105 決定4 が持つ。手順は `docs/setup/ops-migrate.md` が持つ。
+- log-archive のアカウントに、証跡の Bucket と鍵を持つユースケース `ops-ledger` が増える。apply の順：各 env の identity root が用途の role を作る（段1）。log-archive の workload root が、CI の昇格の apply で `ops-ledger` を作る（手元の apply は SCP で止まる。ops-ledger/ADR-0105 決定4）。log-archive の外の identity root が証跡の鍵の文を置く段2 の変更で、CI の入口の登録簿も、用途の role の assume の拒否を確かめ始める。その後、CI の経路を入れる変更が、7つの env の environment と承認者の宣言と、dev の workflow だけを入れる。その merge の前に、所有者が environment を適用して実態と照らす。merge の後、dev で最初の plan から照合までを、受け入れの移行のファイル（「検証方法」の受け入れの試験）の実際の要求で通し、保証しないことに挙げた実際の要求の性質を確かめる。ほかの6つの env の workflow は、その確かめと、この ADR の Accepted の後に足す。順の決定は deployment-identity/ADR-0201 決定27 と ops-ledger/ADR-0105 決定4 が持つ。手順は `docs/setup/ops-migrate.md` が持つ。
 - identity root（deployment-identity）に、env ごとの用途の role と boundary が増える。
 - GitHub の environment が env ごとに4つ増え（`<env>-ops-plan`・`<env>-ops-apply`・`<env>-ops-approve`・`<env>-ops-verify`。`.github/settings/environments.json`）、env ごとの workflow（`ops-migrate-<env>.yaml`）が増える。environment の承認者を宣言して適用するため、ADR-0603 (branch-protection-and-required-checks) 決定46 と、repository の設定の道具を改める。
 - 手順書は、この機構の make の入口を名指す。
