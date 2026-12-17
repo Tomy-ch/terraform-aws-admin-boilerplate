@@ -299,9 +299,8 @@ jobs:
           make setup-remove-samples RUNNER_MODE=host
           git add -A
 
-      # -k: validate が落ちても test と plan の期待値の結果を出す。どれが落ちても step は落ちる。
       - name: Run terraform validate, terraform test and the bootstrap plan expectation check after the removal
-        run: make -k tf-validate tf-test check-plan-expected RUNNER_MODE=host
+        run: make tf-validate-test RUNNER_MODE=host
 
   removed-tf-lint:
     runs-on: ubuntu-24.04
@@ -434,9 +433,12 @@ jobs:
           make setup-remove-samples RUNNER_MODE=host
           git add -A
 
-      # moved-detect は除く: 比べる先は検査する commit の最初の親（取り除く前の木）なので、この木では判定にならない。
-      - name: Run TFLint and the HCL Conftest checks after the removal
-        run: make -k tf-lint resource-order-check layer-check root-check moved-verify ops-migrate-check infra-code-gate RUNNER_MODE=host
+      # moved-detect は走らせない: 比べる先は検査する commit の最初の親（取り除く前の木）なので、この木では判定にならない。
+      - name: Run TFLint and the static Conftest checks after the removal
+        run: make tf-static-check RUNNER_MODE=host
+
+      - name: Detect infrastructure code after the removal
+        run: make -k infra-code-gate RUNNER_MODE=host
 
   removed-tf-policy:
     runs-on: ubuntu-24.04
@@ -574,13 +576,8 @@ jobs:
         run: make tf-policy RUNNER_MODE=host
 
   removed-iac-scan:
-    name: removed-iac-scan (${{ matrix.tool }})
-    strategy:
-      fail-fast: false
-      matrix:
-        tool: [checkov, kics, semgrep, trivy-config]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -719,7 +716,6 @@ jobs:
           make setup-remove-samples RUNNER_MODE=host
           git add -A
 
-      - name: Run the Security tool after the removal
-        env:
-          TOOL: ${{ matrix.tool }}
-        run: make "$TOOL" RUNNER_MODE=host
+      # 道具の一覧は .makefiles/terraform/check-sets.mk が持つ。
+      - name: Run the Security tools after the removal
+        run: make iac-scan RUNNER_MODE=host
