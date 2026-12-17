@@ -98,6 +98,8 @@ mock では検出できない故障モードと、それを見るもの:
 
 - 書き手の IAM policy が、Key Policy と Bucket Policy の許可と一致すること（書き手の role を持つ `deployment-identity` が見る）
 - sandbox の複製のテストが、書き手でない主体の書き込みの拒否、plan の書き手の manifest への限定、複製の書き込みの拒否、別のアカウントの書き手と読み手、サーバーアクセスログの到達、COMPLIANCE の保持、lifecycle の失効を確かめること。複製は検証の role だけを書き手に置く1つのアカウントの構成で、sandbox の保持は GOVERNANCE・1日である
+- 既定と違う mode の保持を指定する書き込みが、実際の AWS で拒まれること。複製の既定は GOVERNANCE で、違う mode は COMPLIANCE になり、通れば消せない版を作るので送らない。文の形は Unit の Bucket Policy の完全一致が見る
+- 保持の残りの日数の数え方（端数の扱い）。公式に記載が無く、既定と1日に満たない差の保持が拒まれるかは、複製の短い保持の書き込みの結果に依る
 - 版 ID を指定した削除の拒否に、`s3:DeleteObjectVersion` のほかに `s3:DeleteObject` の Deny も要るか（[ops-ledger/ADR-0101](docs/adr/0101-object-lock-retention.md) 決定5）。Bucket Policy が両方を拒むので、複製の拒否の確かめはどちらの文が効いたかを区別できない
 - 複製のテストの、COMPLIANCE への変更の拒否の確かめが、通ってしまったときに何も残さないこと。Bucket Policy がその拒否を欠いていると、確かめの要求が書いた版を COMPLIANCE（期限は、その版のいまの期限のまま）に変え、その run の destroy が落ちる。確かめは、ほかの8つの拒否が効いているときだけ、最後に送る
 - 複製のテストが落ちた後の片付け。打ち切りや destroy の失敗で残った複製は、掃除の job が消さない。次の run の残存の照合が余剰として赤にし、人が消す
