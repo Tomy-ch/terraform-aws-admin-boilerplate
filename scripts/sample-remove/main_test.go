@@ -132,36 +132,12 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, w.String(), "外す pin（1 件）:")
 			assert.NoFileExists(t, filepath.Join(root, "scan.properties"))
 		})
-
-		t.Run("targets は検査の対象を追記し、何も書き換えない", func(t *testing.T) {
-			t.Parallel()
-			root, list := fixtureTree(t)
-			writeTree(t, root, map[string]string{"usecases/u/main.tf": "# sample:line\n"})
-			list = append(list, "usecases/u/main.tf")
-			out := filepath.Join(t.TempDir(), "out")
-			require.NoError(t, run([]string{"targets", "-out", out}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{}))
-			b, err := os.ReadFile(out)
-			require.NoError(t, err)
-			assert.Equal(t, "tf_dirs=usecases/u\nrego_packages=\n", string(b))
-			assert.FileExists(t, filepath.Join(root, "scan.properties"))
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("targets は検査を選べない置き場の印で、何も書かずに落ちる", func(t *testing.T) {
-			t.Parallel()
-			root, list := fixtureTree(t)
-			writeTree(t, root, map[string]string{"main.tf": "# sample:line\n"})
-			list = append(list, "main.tf")
-			out := filepath.Join(t.TempDir(), "out")
-			err := run([]string{"targets", "-out", out}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
-			require.ErrorIs(t, err, errUnsupportedTarget)
-			assert.NoFileExists(t, out)
-		})
-
-		for _, args := range [][]string{nil, {"bogus"}, {"check", "x"}, {"apply", "--force"}, {"apply", "--dry-run", "x"}, {"targets"}, {"targets", "-out"}, {"targets", "-out", ""}, {"targets", "-o", "x"}} {
+		for _, args := range [][]string{nil, {"bogus"}, {"check", "x"}, {"apply", "--force"}, {"apply", "--dry-run", "x"}} {
 			t.Run("引数 "+strings.Join(args, " ")+" は使い方のエラーにする", func(t *testing.T) {
 				t.Parallel()
 				err := run(args, t.TempDir(), fixtureDomains, noList, &bytes.Buffer{})

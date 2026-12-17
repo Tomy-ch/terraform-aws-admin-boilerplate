@@ -142,52 +142,6 @@ func TestShardRegex(t *testing.T) {
 	})
 }
 
-func TestSelectPackages(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("名指した package のテストだけを、順を保って返す", func(t *testing.T) {
-			t.Parallel()
-			got, err := SelectPackages(ids("a:test_1", "b:test_1", "b:test_2", "c:test_1"), []string{"c", "b"})
-			require.NoError(t, err)
-			assert.Equal(t, ids("b:test_1", "b:test_2", "c:test_1"), got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("テストを持たない package があれば ErrNoInput", func(t *testing.T) {
-			t.Parallel()
-			_, err := SelectPackages(ids("a:test_1"), []string{"a", "b"})
-			require.ErrorIs(t, err, ErrNoInput)
-		})
-
-		t.Run("空の名前は ErrUsage", func(t *testing.T) {
-			t.Parallel()
-			_, err := SelectPackages(ids("a:test_1"), []string{"a", ""})
-			require.ErrorIs(t, err, ErrUsage)
-		})
-	})
-}
-
-func TestPackagesRegex(t *testing.T) {
-	t.Parallel()
-
-	t.Run("名指した package のテストの完全な名前にだけ一致する", func(t *testing.T) {
-		t.Parallel()
-		re := regexp.MustCompile(PackagesRegex([]string{"plan.a_test", "plan.b_test"}))
-		assert.True(t, re.MatchString("data.plan.a_test.test_x"))
-		assert.True(t, re.MatchString("data.plan.b_test.test_y"))
-		assert.False(t, re.MatchString("data.plan.ab_test.test_x"), "package の名前の点は文字どおりに照らす")
-		assert.False(t, re.MatchString("data.plan.a_test_extra.test_x"))
-		assert.False(t, re.MatchString("data.plan.a_test.sub.test_x"))
-		assert.False(t, re.MatchString("plan.a_test.test_x"), "opa は data. から照合する")
-	})
-}
-
 func TestParseShard(t *testing.T) {
 	t.Parallel()
 

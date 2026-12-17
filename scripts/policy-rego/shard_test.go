@@ -106,34 +106,6 @@ func Test_runShard(t *testing.T) {
 		assert.NoFileExists(t, filepath.Join(root, reportsDir, "verify-1-of-2.json"), "前の起動の報告は消す")
 	})
 
-	t.Run("-packages は名指した package のテストだけを選んで走らせ、その分を突き合わせる", func(t *testing.T) {
-		log := fakeTools(t, report(pass("test_pass_a"), pass("test_violation_b")))
-		var w bytes.Buffer
-		other := map[string]string{
-			"conftest/plan/q.rego":      strings.ReplaceAll(policyOK, "plan.p", "plan.q"),
-			"conftest/plan/q_test.rego": strings.ReplaceAll(policyTestOK, "plan.p_test", "plan.q_test"),
-		}
-		require.NoError(t, runShard([]string{"-shard", "1/1", "-packages", "plan.p_test"}, &w, repo(t, other), ciEnv{}), "選ばない package のテストを欠けと数えない")
-		assert.Contains(t, w.String(), "✅ Rego のテスト 2 件\n")
-		raw, err := os.ReadFile(filepath.Clean(log))
-		require.NoError(t, err)
-		assert.Contains(t, string(raw), `--run ^data\.(?:plan\.p_test)\.[^.]+$`)
-	})
-
-	t.Run("-packages がテストを持たない package を名指せば、opa test を起動せずに ErrNoInput", func(t *testing.T) {
-		log := fakeTools(t, report(pass("test_violation_b")))
-		err := runShard([]string{"-shard", "1/1", "-packages", "plan.p_test,plan.missing_test"}, &bytes.Buffer{}, repo(t, nil), ciEnv{})
-		require.ErrorIs(t, err, regotest.ErrNoInput)
-		assert.NoFileExists(t, log)
-	})
-
-	t.Run("-packages は -shard 1/1 のほかと使えば ErrUsage", func(t *testing.T) {
-		log := fakeTools(t, "[]")
-		err := runShard([]string{"-shard", "1/2", "-packages", "plan.p_test"}, &bytes.Buffer{}, repo(t, nil), ciEnv{})
-		require.ErrorIs(t, err, regotest.ErrUsage)
-		assert.NoFileExists(t, log)
-	})
-
 	t.Run("宣言の上限の 1/10 を超えたケースを警告し、成功で返す", func(t *testing.T) {
 		fakeTools(t, report(took("test_violation_b", 7_000_000_000)))
 		var w bytes.Buffer

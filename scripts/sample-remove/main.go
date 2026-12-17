@@ -2,7 +2,6 @@
 //
 //	check            印の形と manifest を確かめる（書き換えなし・CI 用）
 //	apply [--dry-run] 印の区間を取り除き、manifest のパスを消し、使われなくなった pin を外す
-//	targets -out <file> 取り除いた後の木で走らせる Terraform の単位と Rego の package を、step の出力の形で追記する
 //
 // サンプルとは、派生リポジトリが自分の構成に差し替えるか、外部の契約を要するために外して
 // よいものを指す。ファイルごと消すものは manifest が、ファイルの一部だけを消すものは
@@ -79,7 +78,7 @@ var manifest = []domain{
 }
 
 var (
-	errUsage   = xerrors.New("❌ usage: sample-remove <check|apply [--dry-run]|targets -out <file>>")
+	errUsage   = xerrors.New("❌ usage: sample-remove <check|apply [--dry-run]>")
 	errNoFiles = xerrors.New("❌ git ls-files が1件も返しませんでした")
 	// errNoTargets は、印が1つも無いことを表す。manifest のパスだけでは、印の解釈が壊れて何も拾わなく
 	// なった状態と区別できない。
@@ -156,16 +155,6 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 			return nil
 		}
 		return apply(root, p)
-	case args[0] == "targets" && len(args) == 3 && args[1] == "-out" && args[2] != "":
-		p, err := build(root, ds, list)
-		if err != nil {
-			return err
-		}
-		t, err := scope(root, p)
-		if err != nil {
-			return err
-		}
-		return writeTargets(w, args[2], t)
 	default:
 		return errUsage
 	}

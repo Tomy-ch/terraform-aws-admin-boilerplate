@@ -80,23 +80,15 @@ func runShard(args []string, w io.Writer, root string, ci ciEnv) error {
 	fset := flag.NewFlagSet("policy-rego shard", flag.ContinueOnError)
 	fset.SetOutput(w)
 	shard := fset.String("shard", "", "<番号>/<本数>")
-	packages := fset.String("packages", "", "走らせる package（カンマ区切り。-shard 1/1 のときだけ）")
 	if err := fset.Parse(args); err != nil {
 		return xerrors.Wrapf(regotest.ErrUsage, "%v", err)
 	}
 	if *shard == "" || fset.NArg() > 0 {
-		return xerrors.Wrap(regotest.ErrUsage, "policy-rego shard -shard <番号>/<本数> [-packages <package>,...]")
+		return xerrors.Wrap(regotest.ErrUsage, "policy-rego shard -shard <番号>/<本数>")
 	}
 	k, n, err := regotest.ParseShard(*shard)
 	if err != nil {
 		return err
-	}
-	var only []string
-	if *packages != "" {
-		if n != 1 {
-			return xerrors.Wrap(regotest.ErrUsage, "-packages は -shard 1/1 とだけ使えます")
-		}
-		only = strings.Split(*packages, ",")
 	}
 	fmt.Fprintf(w, "CPU: %d（%s）\n", runtime.NumCPU(), cpuModel("/proc/cpuinfo"))
 
@@ -143,13 +135,6 @@ func runShard(args []string, w io.Writer, root string, ci ciEnv) error {
 	if err != nil {
 		return err
 	}
-	run := ""
-	if only != nil {
-		if ids, err = regotest.SelectPackages(ids, only); err != nil {
-			return err
-		}
-		run = regotest.PackagesRegex(only)
-	}
 	if n > len(ids) {
 		return xerrors.Wrapf(regotest.ErrNoInput, "shard の本数 %d が、宣言の Rego のテスト %d 件より多い", n, len(ids))
 	}
@@ -163,10 +148,7 @@ func runShard(args []string, w io.Writer, root string, ci ciEnv) error {
 	if err := clearReports(reports); err != nil {
 		return err
 	}
-	if run == "" {
-		run = regotest.ShardRegex(regotest.ShardClasses(ids, n)[k-1])
-	}
-	out, err := opaTest(ctx, root, timeout, run)
+	out, err := opaTest(ctx, root, timeout, regotest.ShardRegex(regotest.ShardClasses(ids, n)[k-1]))
 	if err != nil {
 		return err
 	}
