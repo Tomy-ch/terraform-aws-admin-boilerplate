@@ -40,6 +40,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 1. Terraform の宣言の外の AWS の書き込みは、`ops-migrate`（運用機構。ADR-0702 (repository-operations-substrate) 決定1）の plan と apply で行う。対象は、どの root の宣言にも無い資源と、`removed` で state から外した資源に限る。
    - 移行のファイルは、対象が宣言の外である根拠を必須の欄に持つ（state から外した Pull Request、または Terraform が作らない理由）。
    - 移行のファイルは、リポジトリの `ops/` の下に置く（制御ファイルを除く）。plan は、その下の正規化した相対 path だけを受ける。
+   - 移行のファイルの行は、書き込みの操作の argv をそのまま書く。値の要素の中の `${account_id}` だけは、plan が plan の session のアカウント（STS が返した、引き受けた role の session の ARN のアカウント）に置き換える。値でない要素（サービス・操作・option の名前）の `$` と、値の中の `${account_id}` の外の `$` は受けない。
    - Terraform の宣言で持てる資源の変更と、drift の解消（ADR-0601 (change-delivery-path) 決定13）に使わない。
 2. 実環境テストの検証と掃除（ADR-0401 (testing-policy) 決定14、ADR-0702 (repository-operations-substrate) 決定26 の driver）と、`scripts/setup` の入口（ADR-0702 (repository-operations-substrate) 決定26・27）は、この ADR の対象外とする。`scripts/setup` の書き込みの入口をこの機構へ移すときは、入口ごとにこの ADR と ADR-0702 (repository-operations-substrate) を改める。
 
@@ -59,8 +60,8 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
    - 制御ファイルの digest
    - 作成と失効の時刻
    - plan の session（session の ARN・AssumedRoleId・access key の ID・窓）
-   - 行
-   資格情報を含めない。
+   - 行（argv は決定1 の置き換えの後のもの）
+   資格情報を含めない。承認の digest と、制御ファイルの照合（決定6・9）は、置き換えの後の argv に当てる。
 5. 各行は、前提（書き込みの直前に読み直す読み取りの条件）と、再開の型（決定14）と、公開してよい要約（`scripts/lib/publicdiag` の文法に合うもの）を持つ。
 
 ### 実行
@@ -109,6 +110,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
       - そのほかのグローバルの option
     - AWS の中で任意の実行か権限の昇格になる操作（一覧は機構の Go が持つ）
     - ASCII でない文字・制御文字・NUL を含む値（型で名指して許すものを除く）
+    - 組み込みの拒否は、決定1 の置き換えの後の argv に当てる。
     - 一覧の変更は、機構の Go と、この ADR の変更として行う。
 
 ### 承認と保証
@@ -260,7 +262,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 
 | 決定 | 検証 |
 | --- | --- |
-| 1 | Unit Test：移行のファイルの根拠の欄が空なら `check` と plan が落ちる。根拠の中身の正しさ（対象が本当に宣言の外か）は、移行のファイルを足す Pull Request のレビューが見る（機械の検査を持たない）。移行のファイルの path が `ops/` の下の正規化した相対 path でないか、制御ファイルなら plan が落ちる |
+| 1 | Unit Test：移行のファイルの根拠の欄が空なら `check` と plan が落ちる。根拠の中身の正しさ（対象が本当に宣言の外か）は、移行のファイルを足す Pull Request のレビューが見る（機械の検査を持たない）。移行のファイルの path が `ops/` の下の正規化した相対 path でないか、制御ファイルなら plan が落ちる。移行のファイルの `${account_id}` が plan の session のアカウントに置き換わって manifest に入り、値でない要素の `$` と、値の中のほかの `$` で plan が落ちる |
 | 2 | 対象外の機構を定める決定で、検査を持たない。`scripts/setup` の入口を移すときは、決定2 のとおり ADR を改める |
 | 3・5 | Unit Test：planner が作る行が型付きの操作だけで、前提・再開の型・公開の要約を欠けば落ちる |
 | 4 | Unit Test：manifest の符号化が決定的で、要素の境界の違う argv が別の digest になる |
