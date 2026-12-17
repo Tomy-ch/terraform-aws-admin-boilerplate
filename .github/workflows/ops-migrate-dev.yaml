@@ -1,10 +1,10 @@
-name: Ops Migrate sandbox
+name: Ops Migrate dev
 
-# sandbox アカウントの、Terraform の宣言の外の AWS の書き込み（ADR-0606）。所有者が mode を選んで1つずつ起動し、前の run の
+# dev アカウントの、Terraform の宣言の外の AWS の書き込み（ADR-0606）。所有者が mode を選んで1つずつ起動し、前の run の
 # 出力を次の run の入力に渡す（README.md の「ops-migrate の job」）。mode ごとに別の run にするのは、apply が自分の run の題と、
 # approve の行の再確認の別の run の題を照らすためである。手順の定義は .makefiles/terraform/operation/ci.mk だけが持つ。
 # run-name の形は scripts/ops-migrate の承認の照合（apply・approve の題）が持つ。
-run-name: ${{ inputs.mode == 'apply' && format('ops-apply sandbox {0} {1} {2}', inputs.execution_id, inputs.digest, inputs.version_id) || inputs.mode == 'approve' && format('ops-approve sandbox {0} {1} {2} {3}', inputs.execution_id, inputs.digest, inputs.version_id, inputs.line_digests) || format('ops-{0} sandbox', inputs.mode) }}
+run-name: ${{ inputs.mode == 'apply' && format('ops-apply dev {0} {1} {2}', inputs.execution_id, inputs.digest, inputs.version_id) || inputs.mode == 'approve' && format('ops-approve dev {0} {1} {2} {3}', inputs.execution_id, inputs.digest, inputs.version_id, inputs.line_digests) || format('ops-{0} dev', inputs.mode) }}
 
 on:
   workflow_dispatch:
@@ -187,7 +187,7 @@ jobs:
     if: ${{ needs.ops-infra-code-gate.result == 'success' && inputs.mode == 'plan' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: sandbox-ops-plan
+    environment: dev-ops-plan
     permissions:
       contents: read
       id-token: write
@@ -298,14 +298,14 @@ jobs:
           CI_OPS_LEDGER_BUCKET: ${{ secrets.OPS_LEDGER_BUCKET }}
           CI_OPS_REGIONS: ${{ inputs.regions }}
           CI_OPS_MIGRATION: ${{ inputs.migration }}
-        run: make ci-opsplan-sandbox RUNNER_MODE=host
+        run: make ci-opsplan-dev RUNNER_MODE=host
 
   # approve の行の再確認。資格情報を持たず、承認を受けて入力の形を確かめて成功する。apply はこの run の題と承認を照らす。
   approve:
     if: ${{ inputs.mode == 'approve' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: sandbox-ops-approve
+    environment: dev-ops-approve
     permissions:
       contents: read
     steps:
@@ -396,7 +396,7 @@ jobs:
           }
           read -r -a lines <<< "$LINE_DIGESTS"
           [ "$(printf '%s\n' "${lines[@]}" | sort -u | wc -l)" -eq "${#lines[@]}" ] || { echo "::error::line_digests に同じ digest が2回あります"; exit 1; }
-          echo "ops-approve sandbox $EXECUTION_ID $DIGEST $VERSION_ID $LINE_DIGESTS" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "ops-approve dev $EXECUTION_ID $DIGEST $VERSION_ID $LINE_DIGESTS" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # re-run は ops-migrate が拒む。再開は新しい dispatch で行う（README.md の「ops-migrate の job」）。
   apply:
@@ -404,7 +404,7 @@ jobs:
     if: ${{ needs.ops-infra-code-gate.result == 'success' && inputs.mode == 'apply' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: sandbox-ops-apply
+    environment: dev-ops-apply
     permissions:
       contents: read
       id-token: write
@@ -519,7 +519,7 @@ jobs:
           CI_OPS_VERSION_ID: ${{ inputs.version_id }}
           CI_OPS_APPROVE_RUN_ID: ${{ inputs.approve_run_id }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: make ci-opsapply-sandbox RUNNER_MODE=host
+        run: make ci-opsapply-dev RUNNER_MODE=host
 
   # apply の終わりから15分以上たってから起動する。照合待ち（CloudTrail の遅れ）で落ちたら、同じ入力で起動し直す。
   verify:
@@ -527,7 +527,7 @@ jobs:
     if: ${{ needs.ops-infra-code-gate.result == 'success' && inputs.mode == 'verify' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: sandbox-ops-verify
+    environment: dev-ops-verify
     permissions:
       contents: read
       id-token: write
@@ -667,4 +667,4 @@ jobs:
           CI_OPS_LEDGER_BUCKET: ${{ secrets.OPS_LEDGER_BUCKET }}
           CI_OPS_MANIFEST_KEY: ${{ inputs.manifest_key }}
           CI_OPS_LEDGER_KEY_ARN: ${{ secrets.OPS_LEDGER_KEY_ARN }}
-        run: make ci-opsverify-sandbox RUNNER_MODE=host
+        run: make ci-opsverify-dev RUNNER_MODE=host
