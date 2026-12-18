@@ -107,7 +107,7 @@ mock では検出できない故障モードと、それを見るもの:
 - 複製のテストが落ちた後の片付け。打ち切りや destroy の失敗で残った複製は、掃除の job が消さない。次の run の残存の照合が余剰として赤にし、人が消す
 - 複製のテストの、配送（delivery）そのものと Log Group の resource policy の残りの照合。期待残存の照合は、Bucket・鍵・alias・配送元・配送先・Log Group を数え、配送と resource policy を数えない
 - Bucket・鍵・配送の設定の統制が届かない範囲（管理アカウントの主体、`sts:AssumeRoot` の root のセッションなど）。[ops-ledger/ADR-0105](docs/adr/0105-ledger-config-changed-only-by-ci-apply.md) の保証しないこと
-- 実際の要求で、`:` を含む key への書き込みが通ることと、別のアカウントの plan の role の要求で Bucket Policy の `${aws:userid}` が置き換わること。plan の書き手（各 env の ci-ops-plan の role）は GitHub の OIDC でしか引き受けられないので、所有者の手元の入口では確かめられない。最初の sandbox の ops-plan の起動で確かめ、それまで ops-plan の workflow を有効にしない（[ops-ledger 手順書](../../docs/setup/ops-ledger.md)）
+- 実際の要求で、`:` を含む key への書き込みが通ることと、別のアカウントの plan の role の要求で Bucket Policy の `${aws:userid}` が置き換わること。plan の書き手（各 env の ci-ops-plan の role）は GitHub の OIDC でしか引き受けられないので、所有者の手元の入口では確かめられない。最初の dev の ops-plan の起動で確かめ、それまで ops-plan の workflow を有効にしない（[ops-ledger 手順書](../../docs/setup/ops-ledger.md)）
 
 ## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
 
