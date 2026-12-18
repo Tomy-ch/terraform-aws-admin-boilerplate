@@ -100,9 +100,9 @@ func TestKinds(t *testing.T) {
 				{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true, IdentityRole: "plan", WorkloadRole: "plan"},
 				{Name: Test, Terraform: true, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch}, UsecaseRole: "integration", UsecaseRoles: map[string]string{"account-baseline": "integration-config"}, Envs: []string{"sandbox"}},
 				{Name: Cleanup, Terraform: false, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch}, UsecaseRole: "cleanup", Envs: []string{"sandbox"}},
-				{Name: OpsPlan, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-plan", AssumeDeniedFrom: DeniedAfterStage2},
-				{Name: OpsApply, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-apply", AssumeDeniedFrom: DeniedAfterStage2},
-				{Name: OpsVerify, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-verify", AssumeDeniedFrom: DeniedAfterStage2},
+				{Name: OpsPlan, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-plan", AssumeDeniedFrom: DeniedAlways},
+				{Name: OpsApply, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-apply", AssumeDeniedFrom: DeniedAlways},
+				{Name: OpsVerify, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-verify", AssumeDeniedFrom: DeniedAlways},
 			}, Kinds())
 		})
 
@@ -257,22 +257,21 @@ func TestDeniedRoles(t *testing.T) {
 
 		t.Run("pull_request で起動する plan の role を除き、env の role を登録簿の順で返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"apply-identity", "apply", "unlock-identity", "unlock"}, DeniedRoles("admin"))
+			assert.Equal(t, []string{"apply-identity", "apply", "unlock-identity", "unlock", "ops-plan", "ops-apply", "ops-verify"}, DeniedRoles("admin"))
 		})
 
 		t.Run("検証の器の env では、検証の role と掃除の role も拒否の対象に入る", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"apply-identity", "apply", "unlock-identity", "unlock", "integration", "integration-config", "cleanup"}, DeniedRoles("sandbox"))
+			assert.Equal(t, []string{"apply-identity", "apply", "unlock-identity", "unlock", "integration", "integration-config", "cleanup", "ops-plan", "ops-apply", "ops-verify"}, DeniedRoles("sandbox"))
 		})
 
-		t.Run("段2 から確かめる ops-migrate の role は拒否の対象に入らない", func(t *testing.T) {
+		t.Run("常に確かめる ops-migrate の role は、記録を置く env でも拒否の対象に入る", func(t *testing.T) {
 			t.Parallel()
 			for _, name := range []string{OpsPlan, OpsApply, OpsVerify} {
 				k, ok := Lookup(name)
 				require.True(t, ok)
-				require.Equal(t, DeniedAfterStage2, k.AssumeDeniedFrom)
-				assert.NotContains(t, DeniedRoles("admin"), k.EnvRole)
-				assert.NotContains(t, DeniedRoles("sandbox"), k.EnvRole)
+				require.Equal(t, DeniedAlways, k.AssumeDeniedFrom)
+				assert.Contains(t, DeniedRoles(LedgerEnv), k.EnvRole)
 			}
 		})
 

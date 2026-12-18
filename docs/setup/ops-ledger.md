@@ -13,6 +13,8 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 | identity の段2 | log-archive のほかの6つの env の identity root（`ops_ledger_key_lookup = true`） | 各 role の IAM policy が、alias から引いた鍵の完全な ARN を名指す。CI の入口の登録簿は、ops の3つの種別の assume の拒否を確かめ始める |
 | 最初の plan | dev の ops-plan の起動 | plan の書き込みが、実際の要求で通る（3.5） |
 
+リポジトリの宣言は段2 である（6つの identity root の `ops_ledger_key_lookup` が `true`、CI の入口の登録簿の ops の3つの種別が `DeniedAlways`）。記録の Bucket がまだ無いアカウントの組に当てるときは、段1 の宣言（`false` と `DeniedAfterStage2`）に戻してから identity の段1 を apply し、3.3 で段2 に戻す。段2 の宣言のまま記録の鍵の無いアカウントで plan すると、3.3 の 2 と同じ data source のエラーで落ちる。
+
 人が行うのは、各段の apply と、段2 へ切り替える前の確認1つである。エージェントは、どの段の apply も、この手順書の入口も起動しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
 
 | 実施者 | 担当 |
@@ -63,10 +65,10 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 
 ### 3.3 段2 に切り替える
 
-1. 1つの Pull Request で、次の2つを変える
+1. 段1 の宣言から始めたときは、1つの Pull Request で、次の2つを段2 に戻す（このリポジトリの宣言は既に段2 である）
    - admin・security・dev・stg・prd・sandbox の identity root（`env/<env>/identity/main.tf`）の `local.ops_ledger_key_lookup` を `true` にする。log-archive の identity root には、この local が無い（鍵の Key Policy が log-archive の role を名指す）
    - CI の入口の登録簿（`scripts/lib/cientry/cientry.go`）の ops の3つの種別（`opsplan`・`opsapply`・`opsverify`）の `AssumeDeniedFrom` を `DeniedAfterStage2` から `DeniedAlways` にする。6つの root の段と登録簿の一致は `TestCheckOpsStage` が見るので、片方だけを変えた Pull Request は go test で落ちる
-2. merge の後、admin・security・dev・stg・prd の identity root を apply する（[`organization-baseline.md`](organization-baseline.md) の 3.14 の `make local-plan-<env>-identity`・`make local-apply-<env>-identity`）。sandbox は、sandbox のデプロイブランチへの昇格の後の `apply-sandbox-identity` が apply する
+2. 段2 の宣言の merge の後、admin・security・dev・stg・prd の identity root を apply する（[`organization-baseline.md`](organization-baseline.md) の 3.14 の `make local-plan-<env>-identity`・`make local-apply-<env>-identity`）。sandbox は、sandbox のデプロイブランチへの昇格の後の `apply-sandbox-identity` が apply する
    - plan は、alias が無いか、`kms:DescribeKey` が拒まれると、data source のエラーで落ちる。返った鍵が log-archive のアカウントの Enabled の鍵でなければ、postcondition で落ちる。どちらも 3.2 をやり直す
 
 ### 3.4 守りの範囲

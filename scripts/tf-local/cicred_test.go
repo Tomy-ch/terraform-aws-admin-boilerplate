@@ -633,7 +633,7 @@ func Test_ciAssumeDenied(t *testing.T) {
 			assert.Contains(t, out, "✅ "+role+" の role の assume は拒否されました（AccessDenied）\n")
 		}
 		assert.NotContains(t, strings.Join(calls, "\n"), " plan ")
-		assert.Equal(t, "✅ 4 個の role の assume がすべて拒否されました", got)
+		assert.Equal(t, "✅ 7 個の role の assume がすべて拒否されました", got)
 	})
 
 	t.Run("assume が通った role で失敗し、後の role を試さない", func(t *testing.T) {

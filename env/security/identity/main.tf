@@ -2,9 +2,9 @@
 locals {
   project = "tabp"
   env     = "security"
-  # ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。段1（false）は記録の鍵を引かず、role に鍵の文を置かない。
-  # log-archive の workload root が記録の鍵を作った後に、段2（true）にする変更で、deployment-identity が鍵を引いて鍵の文を置く。
-  ops_ledger_key_lookup = false
+  # ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。true（段2）は log-archive の記録の鍵を alias から引き、
+  # role に鍵の文を置く。CI の入口の登録簿の、ops の role の assume の拒否を確かめ始める時点と一致させる（scripts/lib/cientry）。
+  ops_ledger_key_lookup = true
 }
 
 module "state_backend" {

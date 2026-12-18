@@ -285,6 +285,12 @@ run "without_identity_center" {
     }
   }
 
+  # 段2 の記録の鍵の読み（deployment-identity の postcondition）を通すため、log-archive のアカウントの有効な鍵にする。
+  override_data {
+    target = module.deployment_identity.data.aws_kms_key.ops_ledger
+    values = { arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789", aws_account_id = "222222222222", enabled = true, key_state = "Enabled" }
+  }
+
   assert {
     condition     = module.deployment_identity.identity_center_read_policy == null
     error_message = "Identity Center のインスタンスが無いのに、deployment-identity が Identity Center の読み取りの policy を作っています。"
