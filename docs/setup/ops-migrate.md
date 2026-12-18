@@ -79,13 +79,18 @@ merge までの間、ほかの checkout（承認者を宣言していない版�
 - 行の操作は、ops-migrate の型付きの操作の表（`scripts/ops-migrate/op.go`）に在るものに限る
 - その書き込みの権限（dev の ops-apply の role の inline policy の Action と対象）は、この段では無い。[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定27 のとおり、その移行のファイルを足す変更が、権限も足す。受け入れの Pull Request は、移行のファイルと、`ops/control.json` のルールと、その権限を一緒に持つ
 
-例（表に在る型だけを使う）:
+例（表に在る型だけを使う。このリポジトリの受け入れの形）:
 
-1. 所有者が、ops-migrate の外（break-glass の role など）で、使い捨ての SNS の Topic `<project>-dev-ops-accept-<日付>` を先に作る。名前は、Terraform が持つどの名前とも重ならないものにする。どの usecase の名前の接頭辞（例: `<project>-dev-ops-notification`）とも、どちら向きにも前方一致させない。削除の権限は Topic の完全な ARN に限るので権限は広がらないが、名前の取り違えで Terraform の資源を消すことを防ぐ
-2. 受け入れの移行のファイルは、`sns delete-topic --topic-arn <その Topic の ARN>` の1行を持ち、その行が `ops/control.json` の `approve` のルールに当たる
-3. 受け入れの Pull Request が、dev の ops-apply の role に、その Topic の ARN ちょうどへの `sns:DeleteTopic` を足し、`ops/control.json` に、その `approve` のルールを足す
+1. 所有者が、ops-migrate の外（break-glass の role など）で、使い捨ての SNS の Topic `<project>-dev-ops-accept` を、dev の home の region に先に作る。名前は、Terraform が持つどの名前とも重ならないものにする。どの usecase の名前の接頭辞（例: `<project>-dev-ops-notification`）とも、どちら向きにも前方一致させない。削除の権限は Topic の完全な ARN に限るので権限は広がらないが、名前の取り違えで Terraform の資源を消すことを防ぐ。日付を付けないのは、apply か verify が落ちて作り直すときに、権限とルールを変える Pull Request を要らなくするためである
+2. 受け入れの移行のファイル（`ops/0001-ops-accept-delete-topic.json`）は、`sns delete-topic --topic-arn arn:aws:sns:<region>:${account_id}:<project>-dev-ops-accept` の1行を持つ。`${account_id}` は plan が plan の session のアカウントに置き換えるので、アカウントの ID をリポジトリに書かない
+3. 受け入れの Pull Request が、次を一緒に足す
+   - dev の identity root の deployment-identity の入力 `ops_topic_deletions` に、その Topic の名前。dev の ops-apply の role に、その Topic の完全な ARN への `sns:DeleteTopic` が入る
+   - `ops/control.json` の、その行に当たる `approve` のルール（`phase` は `apply`、`env` は `dev`、`expires` は受け入れの窓）
+   - 同じ Topic の `sns get-topic-attributes` を `phase` `apply` で許すルール。apply は書き込みの直前に前提を読み直し、その読み取りを `apply` の phase で照らす。`phase` を省いたルールは `plan` にだけ効く
 
-apply か verify が落ちて Topic が残ったときは、所有者が break-glass の role で消すか、次の移行のファイルで消す。どちらにするかは所有者が決める。
+apply か verify が落ちて Topic が残ったときは、所有者が break-glass の role で消すか、同じ名前で作り直して同じ移行のファイルで起動し直す。どちらにするかは所有者が決める。
+
+受け入れの後は、`ops_topic_deletions` を空に戻し、`ops/control.json` の受け入れの2つのルールを外す Pull Request で、削除の権限を外す。ルールは `expires` を過ぎると `make ops-migrate-check` が落とすので、その前に外す。
 
 1. plan を起動する
 
