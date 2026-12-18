@@ -360,5 +360,5 @@ deny contains msg if {
 	some s in allows("ops_apply")
 	"sns:deletetopic" in actions(s)
 	not topic_delete_ok(s, "ops_apply")
-	msg := sprintf("[PLAN-OPS-08] %s: sns:DeleteTopic の Allow %s が、Action をそれだけにし、名前が %s- で始まる Topic の完全な ARN を並べた条件の無い文ではありません", [decl.roles.ops_apply.policy, object.get(s, "Sid", ""), topic_prefix("ops_apply")])
+	msg := sprintf("[PLAN-OPS-08] %s: sns:DeleteTopic の Allow %s が、Action をそれだけにし、ReadTargetTopics と同じ partition・region・ただ1つのアカウントの、名前が %s- で始まり %s-ops-notification とどちら向きにも前方一致しない Topic の完全な ARN を並べた条件の無い文ではありません", [decl.roles.ops_apply.policy, object.get(s, "Sid", ""), topic_prefix("ops_apply"), topic_prefix("ops_apply")])
 }
