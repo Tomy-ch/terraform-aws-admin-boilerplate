@@ -16,7 +16,7 @@ module "state_backend" {
     unlock          = module.deployment_identity.unlock_role_arn
   }
   bootstrap_executor_user_name = local.bootstrap_executor_user_name
-  # state-backend の break_glass_role_arn（variables.tf）。 v1.0.0 で削除: #141
+  # v1.0.0 で削除: #141
   break_glass_role_arn = module.organization_baseline.break_glass_role_arn
 }
 
