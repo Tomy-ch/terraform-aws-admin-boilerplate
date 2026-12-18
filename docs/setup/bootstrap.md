@@ -224,7 +224,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
 > **重要**: 段2 では apply しない。
 
-最初の plan の前に、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `false` にして（`module "organization_baseline"` の `identity_center` が `null` になる）commit する。ほかの行は変えない。`identity_center` が null の間は、渡す値も null になる。この commit は段3 の Pull Request に含める。IAM Identity Center は組織の後でしか有効にできず、`identity_center` があると段2-4 の plan が Identity Center のインスタンスを読めずに落ちる。Identity Center は段5 の後に [organization-baseline 手順書](organization-baseline.md#33-identity-center-を有効にする) の 3.3 で有効にし、その手順7 で戻す。
+最初の plan の前に、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `false` にして（`module "organization_baseline"` の `identity_center` が `null` になる）commit する。あわせて、ops-migrate の role を段1 の宣言に戻す（6つの identity root の `ops_ledger_key_lookup` を `false`、CI の入口の登録簿の ops の3つの種別を `DeniedAfterStage2`。log-archive の記録の鍵がまだ無いので、段2 の宣言のままでは記録の鍵の読みで落ちる。段2 へは [ops-ledger 手順書](ops-ledger.md) の 3.3 で戻す）。ほかの行は変えない。`identity_center` が null の間は、渡す値も null になる。この commit は段3 の Pull Request に含める。IAM Identity Center は組織の後でしか有効にできず、`identity_center` があると段2-4 の plan が Identity Center のインスタンスを読めずに落ちる。Identity Center は段5 の後に [organization-baseline 手順書](organization-baseline.md#33-identity-center-を有効にする) の 3.3 で有効にし、その手順7 で戻す。
 
 1. init する。段2 から段4 の `make` には `TF_LOCAL_MISSING_STATE_KEY=sse-s3` を付ける
 
