@@ -13,7 +13,7 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 | identity の段2 | log-archive のほかの6つの env の identity root（`ops_ledger_key_lookup = true`） | 各 role の IAM policy が、alias から引いた鍵の完全な ARN を名指す。CI の入口の登録簿は、ops の3つの種別の assume の拒否を確かめ始める |
 | 最初の plan | dev の ops-plan の起動 | plan の書き込みが、実際の要求で通る（3.5） |
 
-リポジトリの宣言は段2 である（6つの identity root の `ops_ledger_key_lookup` が `true`、CI の入口の登録簿の ops の3つの種別が `DeniedAlways`）。記録の Bucket がまだ無いアカウントの組に当てるときは、段1 の宣言（`false` と `DeniedAfterStage2`）に戻してから identity の段1 を apply し、3.3 で段2 に戻す。段2 の宣言のまま記録の鍵の無いアカウントで plan すると、3.3 の 2 と同じ data source のエラーで落ちる。
+リポジトリの宣言は段2 である（log-archive のほかの identity root の `ops_ledger_key_lookup` が `true`、CI の入口の登録簿の ops の3つの種別が `DeniedAlways`）。記録の Bucket がまだ無いアカウントの組に当てるときは、段1 の宣言（`false` と `DeniedAfterStage2`）に戻してから identity の段1 を apply し、3.3 で段2 に戻す。段2 の宣言のまま記録の鍵の無いアカウントで plan すると、3.3 の 2 と同じ data source のエラーで落ちる。
 
 人が行うのは、各段の apply と、段2 へ切り替える前の確認1つである。エージェントは、どの段の apply も、この手順書の入口も起動しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
 
