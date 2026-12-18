@@ -321,6 +321,29 @@ run "rejects_migration_topic_prefixing_managed_topic" {
   expect_failures = [aws_iam_role_policy.this]
 }
 
+run "rejects_migration_topic_extending_managed_topic" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-dev-ops-notificationx"]
+  }
+
+  expect_failures = [aws_iam_role_policy.this]
+}
+
+run "accepts_migration_topic_near_managed_topic" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-dev-ops-notif-x"]
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.this["ops_apply"].policy).Statement : s.Resource if s.Sid == "DeleteMigrationTopics"]) == ["arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notif-x"]
+    error_message = "Terraform が置く Topic と前方一致しない名前が、Topic の削除の文に入りません。"
+  }
+}
+
 run "rejects_duplicate_migration_topics" {
   command = plan
 

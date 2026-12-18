@@ -354,6 +354,9 @@ test_violation_topic_delete_shape if {
 		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-"]),
 		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-devx-ops"]),
 		topic_delete(["*"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-notification"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-notification-x"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops"]),
 		topic_delete(["arn:aws:sns:ap-northeast-1:999999999999:tabp-dev-ops-accept"]),
 		topic_delete(["arn:aws:sns:eu-west-1:111111111111:tabp-dev-ops-accept"]),
 		topic_delete(["arn:aws-cn:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]),
@@ -372,3 +375,23 @@ test_violation_topic_delete_outside_apply if {
 		fixture.has("[PLAN-OPS-07]", messages("dev", with_statement(k, topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]))))
 	}
 }
+
+test_pass_topic_delete_near_managed_name if {
+	count(messages("dev", with_topic_delete(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-notif-x"])))) == 0
+}
+
+# 削除の範囲は前提の読み取りの Topic から読むので、それが無いか、アカウントが1つに決まらなければ落とす。
+test_violation_topic_delete_without_read_scope if {
+	good := topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"])
+	no_read := object.union(with_topic_delete(good), {"ops_apply": [x | some x in with_topic_delete(good).ops_apply; object.get(x, "Sid", "") != "ReadTargetTopics"]})
+	two_accounts := object.union(with_topic_delete(good), {"ops_apply": [y |
+		some x in with_topic_delete(good).ops_apply
+		y := widen_read(x)
+	]})
+	fixture.has("[PLAN-OPS-08]", messages("dev", no_read))
+	fixture.has("[PLAN-OPS-08]", messages("dev", two_accounts))
+}
+
+widen_read(x) := object.union(x, {"Resource": array.concat(x.Resource, ["arn:aws:sns:ap-northeast-1:999999999999:tabp-dev-*"])}) if x.Sid == "ReadTargetTopics"
+
+widen_read(x) := x if object.get(x, "Sid", "") != "ReadTargetTopics"

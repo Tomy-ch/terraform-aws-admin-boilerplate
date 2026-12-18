@@ -333,9 +333,15 @@ migration_topic(res, k) if {
 	is_string(res)
 	m := regex.find_all_string_submatch_n(`^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}):([A-Za-z0-9_-]+)$`, res, 1)[0]
 	m[1] in read_topic_scopes(k)
+	count({split(x, ":")[4] | some x in read_topic_scopes(k)}) == 1
 	prefix := sprintf("%s-", [topic_prefix(k)])
 	startswith(m[2], prefix)
 	count(m[2]) > count(prefix)
+
+	# Terraform が置く ops-notification の Topic（deployment-identity/ADR-0201 決定13）と、どちら向きにも前方一致しない。
+	managed := sprintf("%s-ops-notification", [topic_prefix(k)])
+	not startswith(m[2], managed)
+	not startswith(managed, m[2])
 }
 
 topic_delete_ok(s, k) if {

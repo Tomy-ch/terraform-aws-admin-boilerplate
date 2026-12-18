@@ -633,6 +633,32 @@ run "rejects_ops_topic_deletions_prefixing_managed_topic" {
   expect_failures = [var.ops_topic_deletions]
 }
 
+run "rejects_ops_topic_deletions_extending_managed_topic" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-notification-x"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "accepts_ops_topic_deletions_near_managed_topic" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-notif-x"]
+  }
+}
+
 run "rejects_project_over_33_chars" {
   command = plan
 
