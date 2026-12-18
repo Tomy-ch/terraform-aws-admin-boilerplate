@@ -198,11 +198,23 @@ func Test_putArgs(t *testing.T) {
 	t.Run("outsideKey だけが書き手の env の接頭辞の外", func(t *testing.T) {
 		t.Parallel()
 
-		for _, k := range []string{recordKey, unconditionalKey, namedKeyKey, aes256Key, managedKeyKey, otherKeyKey, retentionOnWriteKey, legalHoldOnWriteKey} {
+		for _, k := range []string{recordKey, unconditionalKey, namedKeyKey, aes256Key, managedKeyKey, otherKeyKey, retentionOnWriteKey, longRetentionOnWriteKey, legalHoldOnWriteKey} {
 			assert.True(t, strings.HasPrefix(k, "sandbox/"), k)
 		}
 
 		assert.False(t, strings.HasPrefix(outsideKey, "sandbox/"))
+	})
+
+	t.Run("書き込みの key は互いに別", func(t *testing.T) {
+		t.Parallel()
+
+		keys := []string{recordKey, unconditionalKey, namedKeyKey, outsideKey, aes256Key, managedKeyKey, otherKeyKey, retentionOnWriteKey, longRetentionOnWriteKey, legalHoldOnWriteKey}
+		seen := map[string]struct{}{}
+		for _, k := range keys {
+			seen[k] = struct{}{}
+		}
+
+		assert.Len(t, seen, len(keys))
 	})
 }
 

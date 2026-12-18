@@ -44,7 +44,9 @@ run "statements" {
       { Sid = "DenyObjectWriteByNonWriter", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { ArnNotEquals = { "aws:PrincipalArn" = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] } } },
       { Sid = "DenyObjectDeletion", Effect = "Deny", Principal = "*", Action = ["s3:DeleteObject", "s3:DeleteObjectVersion"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*" },
       { Sid = "DenyRetentionAndHold", Effect = "Deny", Principal = "*", Action = ["s3:PutObjectRetention", "s3:PutObjectLegalHold", "s3:BypassGovernanceRetention"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*" },
-      { Sid = "DenyRetentionOnWrite", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:object-lock-mode" = "false" } } },
+      { Sid = "DenyOtherLockModeOnWrite", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:object-lock-mode" = "false" }, StringNotEquals = { "s3:object-lock-mode" = "COMPLIANCE" } } },
+      { Sid = "DenyShortRetentionOnWrite", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { NumericLessThan = { "s3:object-lock-remaining-retention-days" = "731" } } },
+      { Sid = "DenyLongRetentionOnWrite", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { NumericGreaterThan = { "s3:object-lock-remaining-retention-days" = "731" } } },
       { Sid = "DenyLegalHoldOnWrite", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:object-lock-legal-hold" = "false" } } },
       { Sid = "DenyObjectEncryptionOtherThanKms", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:x-amz-server-side-encryption" = "false" }, StringNotEquals = { "s3:x-amz-server-side-encryption" = "aws:kms" } } },
       { Sid = "DenyObjectEncryptionWithOtherKey", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "false" }, StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab" } } },
@@ -61,7 +63,7 @@ run "statements" {
       { Sid = "AllowListLogArchive", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] }, Action = "s3:ListBucketVersions", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an", Condition = { StringLike = { "s3:prefix" = ["log-archive/*"] } } },
       { Sid = "AllowReadLogArchive", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] }, Action = "s3:GetObjectVersion", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*" },
     ]
-    error_message = "Bucket Policy が、拒否の11文と、env ごとの書き込みの範囲の拒否（plan は manifest だけ）と、書き手の文（plan は自分の session の manifest だけ）と、読み手と apply の書き手の版の一覧と版 ID の読み取り（s3:ListBucketVersions・s3:GetObjectVersion だけ）の文の並びになっていません。"
+    error_message = "Bucket Policy が、拒否の13文と、env ごとの書き込みの範囲の拒否（plan は manifest だけ）と、書き手の文（plan は自分の session の manifest だけ）と、読み手と apply の書き手の版の一覧と版 ID の読み取り（s3:ListBucketVersions・s3:GetObjectVersion だけ）の文の並びになっていません。"
   }
 
   assert {
@@ -86,6 +88,23 @@ run "principals" {
       ]
     }
     error_message = "principals が、env と role の ARN（書き手は plan か apply か）の組を env と ARN の順に並べた列になっていないか、plan で決まりません。"
+  }
+}
+
+run "lock_on_write_follows_retention" {
+  command = plan
+  variables {
+    retention     = { mode = "GOVERNANCE", days = 1 }
+    force_destroy = true
+  }
+
+  assert {
+    condition = { for s in jsondecode(aws_s3_bucket_policy.this.policy).Statement : s.Sid => s.Condition if contains(["DenyOtherLockModeOnWrite", "DenyShortRetentionOnWrite", "DenyLongRetentionOnWrite"], s.Sid) } == {
+      DenyOtherLockModeOnWrite  = { Null = { "s3:object-lock-mode" = "false" }, StringNotEquals = { "s3:object-lock-mode" = "GOVERNANCE" } }
+      DenyShortRetentionOnWrite = { NumericLessThan = { "s3:object-lock-remaining-retention-days" = "1" } }
+      DenyLongRetentionOnWrite  = { NumericGreaterThan = { "s3:object-lock-remaining-retention-days" = "1" } }
+    }
+    error_message = "書き込みの保持の拒否が、入力の既定の mode と日数を比べていません。"
   }
 }
 
