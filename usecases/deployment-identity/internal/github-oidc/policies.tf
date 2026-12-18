@@ -3170,6 +3170,12 @@ resource "aws_iam_role_policy" "this" {
       error_message = "ops_ledger_key_arn は、log-archive のほかの env で、log_archive_account_id のアカウントの、role と同じ partition とリージョンの鍵の完全な ARN にしてください。"
     }
 
+    # 移行が消す Topic は自分の env の接頭辞の下で、Terraform が置く Topic の名前とどちら向きにも前方一致しない（決定27 の書き込みの操作）。
+    precondition {
+      condition     = alltrue([for n in var.ops_topic_deletions : startswith(n, "${var.name_prefix}-") && length(n) > length(var.name_prefix) + 1 && !anytrue([for o in local.ops_regional_names : startswith(n, o.topic) || startswith(o.topic, n)])])
+      error_message = "ops_topic_deletions の名前は `<name_prefix>-` で始めてその後ろを空にせず、Terraform が置く Topic（`<name_prefix>-ops-notification` ほか）の名前とどちら向きにも前方一致させないでください。"
+    }
+
     # 検証と掃除の role の文は Sid の順の表で並べる。表に無い文は文書から落ち、文の無い Sid は表の参照で落ちる。
     precondition {
       condition = (

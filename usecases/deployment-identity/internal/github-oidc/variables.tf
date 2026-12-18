@@ -143,14 +143,14 @@ variable "ops_ledger_key_arn" {
 }
 
 variable "ops_topic_deletions" {
-  description = "ops-migrate の移行が消す SNS Topic の名前（deployment-identity/ADR-0201 決定27 の書き込みの操作）。ops-apply の role に、自分のアカウントの provider の region のこれらの Topic の完全な ARN への `sns:DeleteTopic` を置く。空なら置かない。名前は `<name_prefix>-` で始め、英数字と `-`・`_` だけにする。"
+  description = "ops-migrate の移行が消す SNS Topic の名前（deployment-identity/ADR-0201 決定27 の書き込みの操作）。ops-apply の role に、自分のアカウントの provider の region のこれらの Topic の完全な ARN への `sns:DeleteTopic` を置く。空なら置かない。名前は `<name_prefix>-` で始め、英数字と `-`・`_` だけにし、Terraform が置く Topic の名前とどちら向きにも前方一致させない。"
   type        = list(string)
   default     = []
   nullable    = false
 
   validation {
-    condition     = length(var.ops_topic_deletions) <= 10 && length(distinct(var.ops_topic_deletions)) == length(var.ops_topic_deletions) && alltrue([for n in var.ops_topic_deletions : can(regex("^[A-Za-z0-9_-]{1,256}$", n)) && startswith(n, "${var.name_prefix}-") && length(n) > length(var.name_prefix) + 1])
-    error_message = "ops_topic_deletions は10件以下の重複の無い Topic の名前にし、それぞれ `<name_prefix>-` で始めてその後ろを空にせず、英数字と `-`・`_` だけの256文字以下にしてください。"
+    condition     = length(var.ops_topic_deletions) <= 10 && length(distinct(var.ops_topic_deletions)) == length(var.ops_topic_deletions) && alltrue([for n in var.ops_topic_deletions : can(regex("^[A-Za-z0-9_-]{1,256}$", n))])
+    error_message = "ops_topic_deletions は10件以下の重複の無い Topic の名前にし、それぞれ英数字と `-`・`_` だけの256文字以下にしてください。"
   }
 }
 

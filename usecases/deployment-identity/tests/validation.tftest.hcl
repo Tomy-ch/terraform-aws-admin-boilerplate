@@ -605,6 +605,34 @@ run "rejects_ops_topic_deletions_without_suffix" {
   expect_failures = [var.ops_topic_deletions]
 }
 
+run "rejects_ops_topic_deletions_under_managed_topic" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-notification"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_ops_topic_deletions_prefixing_managed_topic" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-noti"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
 run "rejects_project_over_33_chars" {
   command = plan
 

@@ -288,7 +288,7 @@ run "rejects_migration_topic_of_other_env" {
     ops_topic_deletions = ["tabp-stg-ops-accept"]
   }
 
-  expect_failures = [var.ops_topic_deletions]
+  expect_failures = [aws_iam_role_policy.this]
 }
 
 run "rejects_migration_topic_without_suffix" {
@@ -298,7 +298,27 @@ run "rejects_migration_topic_without_suffix" {
     ops_topic_deletions = ["tabp-dev-"]
   }
 
-  expect_failures = [var.ops_topic_deletions]
+  expect_failures = [aws_iam_role_policy.this]
+}
+
+run "rejects_migration_topic_under_managed_topic" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-dev-ops-notification-us-east-1"]
+  }
+
+  expect_failures = [aws_iam_role_policy.this]
+}
+
+run "rejects_migration_topic_prefixing_managed_topic" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-dev-ops"]
+  }
+
+  expect_failures = [aws_iam_role_policy.this]
 }
 
 run "rejects_duplicate_migration_topics" {
