@@ -32,7 +32,11 @@ var (
 	migrationKeys = map[string]bool{"version": true, "basis": true, "lines": true}
 	basisKeys     = map[string]bool{"removed_by": true, "unmanaged_reason": true}
 	decimalInt    = regexp.MustCompile(`^(?:0|-?[1-9][0-9]{0,9})$`)
+	accountID     = regexp.MustCompile(`^[0-9]{12}$`)
 )
+
+// accountPlaceholder は、移行のファイルの値に書ける唯一の置き換えの印です（ADR-0606 決定1）。
+const accountPlaceholder = "${account_id}"
 
 // decodeMigration は、移行のファイルを厳しく読みます。未知の鍵・重複した鍵・null・余分な内容と、根拠の欠けか両方の
 // 指定、行の0件は errMigration です。
@@ -124,4 +128,28 @@ func parseLine(argv []string) (operation, error) {
 	}
 
 	return op, nil
+}
+
+// substituteAccount は、argv の値にある accountPlaceholder を plan の session の account に置き換えます。値以外の `$` と、
+// 値の中の accountPlaceholder の外の `$` は errMigration です（ADR-0606 決定1）。
+func substituteAccount(argv []string, account string) ([]string, error) {
+	if !accountID.MatchString(account) {
+		return nil, xerrors.Wrap(errMigration, "置き換えの account が12桁の数字ではありません")
+	}
+	out := make([]string, len(argv))
+	for i, e := range argv {
+		out[i] = e
+		if !strings.Contains(e, "$") {
+			continue
+		}
+		if i < 3 || i%2 == 0 {
+			return nil, xerrors.Wrapf(errMigration, "%d 番目の要素は値でないので $ を含められません", i+1)
+		}
+		if strings.Contains(strings.ReplaceAll(e, accountPlaceholder, ""), "$") {
+			return nil, xerrors.Wrapf(errMigration, "%d 番目の要素の $ は %s の形に限ります", i+1, accountPlaceholder)
+		}
+		out[i] = strings.ReplaceAll(e, accountPlaceholder, account)
+	}
+
+	return out, nil
 }
