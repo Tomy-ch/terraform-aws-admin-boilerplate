@@ -311,6 +311,19 @@ run "rejects_duplicate_migration_topics" {
   expect_failures = [var.ops_topic_deletions]
 }
 
+run "accepts_10_migration_topics_of_256_chars" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = [for i in range(10) : format("tabp-dev-%0247d", i)]
+  }
+
+  assert {
+    condition     = length(one([for s in jsondecode(aws_iam_role_policy.this["ops_apply"].policy).Statement : s.Resource if s.Sid == "DeleteMigrationTopics"])) == 10
+    error_message = "256文字の名前の10件の Topic が、ops-apply の Topic の削除の文に入りません。"
+  }
+}
+
 run "rejects_too_many_migration_topics" {
   command = plan
 

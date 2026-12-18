@@ -320,12 +320,22 @@ deny contains msg if {
 # （deployment-identity/ADR-0201 決定27 の書き込みの操作）。ops-plan と ops-verify は PLAN-OPS-07 が止める。
 topic_prefix(k) := trim_suffix(after(decl.roles[k].role).name, "-ci-ops-apply")
 
+# 削除できる Topic の partition・region・アカウントは、同じ role の前提の読み取り（ReadTargetTopics）の Topic と同じ段に限る。
+read_topic_scopes(k) := {m[1] |
+	some s in allows(k)
+	object.get(s, "Sid", "") == "ReadTargetTopics"
+	some res in lib.as_array(object.get(s, "Resource", []))
+	is_string(res)
+	m := regex.find_all_string_submatch_n(`^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}):[A-Za-z0-9_-]+-\*$`, res, 1)[0]
+}
+
 migration_topic(res, k) if {
 	is_string(res)
-	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:([A-Za-z0-9_-]+)$`, res, 1)[0]
+	m := regex.find_all_string_submatch_n(`^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}):([A-Za-z0-9_-]+)$`, res, 1)[0]
+	m[1] in read_topic_scopes(k)
 	prefix := sprintf("%s-", [topic_prefix(k)])
-	startswith(m[1], prefix)
-	count(m[1]) > count(prefix)
+	startswith(m[2], prefix)
+	count(m[2]) > count(prefix)
 }
 
 topic_delete_ok(s, k) if {

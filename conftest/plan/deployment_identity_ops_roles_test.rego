@@ -354,6 +354,12 @@ test_violation_topic_delete_shape if {
 		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-"]),
 		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-devx-ops"]),
 		topic_delete(["*"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:999999999999:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws:sns:eu-west-1:111111111111:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws-cn:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept", "*"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept", "arn:aws:sns:ap-northeast-1:111111111111:tabp-stg-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept", "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-*"]),
 		object.union(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]), {"Action": ["sns:DeleteTopic", "sns:GetTopicAttributes"]}),
 		object.union(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]), {"Condition": {"StringEquals": {"aws:ResourceTag/x": "y"}}}),
 	] {

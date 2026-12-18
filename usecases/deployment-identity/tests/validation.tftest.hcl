@@ -537,6 +537,74 @@ run "rejects_ops_topic_deletions_with_wildcard" {
   expect_failures = [var.ops_topic_deletions]
 }
 
+run "accepts_10_ops_topic_deletions_of_256_chars" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = [for i in range(10) : format("tabp-dev-%0247d", i)]
+  }
+}
+
+run "rejects_11_ops_topic_deletions" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = [for i in range(11) : "tabp-dev-ops-${i}"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_257_char_ops_topic_deletion" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = [format("tabp-dev-%0248d", 0)]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_duplicate_ops_topic_deletions" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-accept", "tabp-dev-ops-accept"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_ops_topic_deletions_without_suffix" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
 run "rejects_project_over_33_chars" {
   command = plan
 
