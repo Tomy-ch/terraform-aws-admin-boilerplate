@@ -491,6 +491,52 @@ run "rejects_25_image_registry_repositories" {
   expect_failures = [var.image_registry_repositories]
 }
 
+# ops_topic_deletions は自分の env の接頭辞の Topic の名前だけを受け、ops-apply の role に渡す（deployment-identity/ADR-0201 決定27）。
+run "accepts_ops_topic_deletions" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-accept"]
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(module.github_oidc.role_policies["ops_apply"]).Statement : s.Resource if s.Sid == "DeleteMigrationTopics"]) == ["arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-accept"]
+    error_message = "ops_topic_deletions が、ops-apply の role の Topic の削除の文に渡りません。"
+  }
+}
+
+run "rejects_ops_topic_deletions_of_other_env" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-stg-ops-accept"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_ops_topic_deletions_with_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-*"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
 run "rejects_project_over_33_chars" {
   command = plan
 

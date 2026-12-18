@@ -223,6 +223,114 @@ run "ops_policies_without_ledger_key" {
   }
 }
 
+# 移行が消す Topic は、ops-apply の role だけに、自分のアカウントの provider の region の完全な ARN で置く（決定27 の書き込みの操作）。
+run "ops_apply_deletes_migration_topics" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-dev-ops-accept", "tabp-dev-ops_b"]
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_iam_role_policy.this["ops_apply"].policy).Statement : s if s.Sid == "DeleteMigrationTopics"] == [{
+      Sid      = "DeleteMigrationTopics"
+      Effect   = "Allow"
+      Action   = "sns:DeleteTopic"
+      Resource = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-accept", "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops_b"]
+    }]
+    error_message = "ops-apply の role に、渡した Topic の完全な ARN だけへの sns:DeleteTopic の文がありません。"
+  }
+
+  assert {
+    condition     = contains(one([for s in jsondecode(aws_iam_role_policy.this["ops_apply"].policy).Statement : s.Action if s.Sid == "DenyOpsOutsideRegions"]), "sns:DeleteTopic")
+    error_message = "ops-apply の role の region の Deny が、sns:DeleteTopic を拒みません。"
+  }
+
+  assert {
+    condition     = alltrue([for k in ["ops_plan", "ops_verify"] : !strcontains(aws_iam_role_policy.this[k].policy, "sns:DeleteTopic")])
+    error_message = "ops-plan か ops-verify に sns:DeleteTopic があります。書き込みの操作は ops-apply だけに置きます。"
+  }
+}
+
+run "ops_apply_without_migration_topics" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for k in ["ops_plan", "ops_apply", "ops_verify"] : !strcontains(aws_iam_role_policy.this[k].policy, "sns:DeleteTopic")])
+    error_message = "ops_topic_deletions が空なのに、ops-migrate の role に sns:DeleteTopic があります。"
+  }
+}
+
+run "rejects_migration_topic_with_wildcard" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-dev-*"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_migration_topic_as_arn" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-accept"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_migration_topic_of_other_env" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-stg-ops-accept"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_migration_topic_without_suffix" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-dev-"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_duplicate_migration_topics" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-dev-ops-accept", "tabp-dev-ops-accept"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_too_many_migration_topics" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = [for i in range(11) : "tabp-dev-ops-${i}"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_too_long_migration_topic" {
+  command = plan
+
+  variables {
+    ops_topic_deletions = ["tabp-dev-${join("", [for i in range(248) : "a"])}"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
 # log-archive は記録の Bucket と鍵を持つ。鍵は Key Policy が role を名指すので、IAM の鍵の文を置かない（repository-wide/ADR-0301 決定12）。
 run "ops_policies_in_log_archive" {
   command = plan
@@ -432,6 +540,8 @@ run "ops_policy_length" {
     break_glass_arns        = [for i in range(4) : format("arn:aws-us-gov:iam::123456789012:group/break-glass/%0128d", i)]
     log_archive_account_id  = "210987654321"
     ops_ledger_key_arn      = "arn:aws-us-gov:kms:us-isof-south-1:210987654321:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    # 名前は `<name_prefix>-` と合わせて256文字で、10件。
+    ops_topic_deletions = [for i in range(10) : format("abcdefghijklmnopqrstuvwxyz0123456-sandbox-%0214d", i)]
   }
 
   override_data {
@@ -452,7 +562,7 @@ run "ops_policy_length" {
   }
 
   assert {
-    condition     = alltrue([for k in ["ops_plan", "ops_apply", "ops_verify"] : length(aws_iam_role.this[k].name) <= 64 && length(aws_iam_role_policy.this[k].policy) <= 9216 && strcontains(aws_iam_role_policy.this[k].policy, var.ops_ledger_key_arn)])
-    error_message = "境界の入力で、ops-migrate の role の名前が 64 文字か、inline policy が 9,216 文字（決定21 の 90%）を超えるか、記録の鍵の文がありません: ${join(", ", [for k in ["ops_plan", "ops_apply", "ops_verify"] : "${k}=${length(aws_iam_role_policy.this[k].policy)}"])}"
+    condition     = alltrue([for k in ["ops_plan", "ops_apply", "ops_verify"] : length(aws_iam_role.this[k].name) <= 64 && length(aws_iam_role_policy.this[k].policy) <= 9216 && strcontains(aws_iam_role_policy.this[k].policy, var.ops_ledger_key_arn)]) && strcontains(aws_iam_role_policy.this["ops_apply"].policy, "DeleteMigrationTopics")
+    error_message = "境界の入力で、ops-migrate の role の名前が 64 文字か、inline policy が 9,216 文字（決定21 の 90%）を超えるか、記録の鍵の文か Topic の削除の文がありません: ${join(", ", [for k in ["ops_plan", "ops_apply", "ops_verify"] : "${k}=${length(aws_iam_role_policy.this[k].policy)}"])}"
   }
 }

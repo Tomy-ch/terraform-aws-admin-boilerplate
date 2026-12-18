@@ -111,7 +111,7 @@ test_violation_action_outside_closed_set if {
 	every pr in [
 		["ops_plan", {"Sid": "X", "Effect": "Allow", "Action": "s3:GetObjectVersion", "Resource": sprintf("%s/dev/*", [bucket])}],
 		["ops_apply", {"Sid": "X", "Effect": "Allow", "Action": "kms:ScheduleKeyDeletion", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/*"}],
-		["ops_apply", {"Sid": "X", "Effect": "Allow", "Action": "sns:DeleteTopic", "Resource": "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-x"}],
+		["ops_apply", {"Sid": "X", "Effect": "Allow", "Action": "sns:SetTopicAttributes", "Resource": "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-x"}],
 		["ops_verify", {"Sid": "X", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/dev/*", [bucket])}],
 		["ops_verify", {"Sid": "X", "Effect": "Allow", "Action": "cloudtrail:StopLogging", "Resource": "*"}],
 	] {
@@ -327,5 +327,42 @@ test_violation_malformed_declaration if {
 		{"ledger_env": "log-archive", "roles": object.union(data.policy_plan.deployment_identity.ops_roles.roles, {"ops_plan": object.union(data.policy_plan.deployment_identity.ops_roles.roles.ops_plan, {"actions": ["S3:PutObject"]})})},
 	] {
 		fixture.has("[PLAN-OPS-00] 宣言", p.deny) with input as input_of("dev", dev_statements) with data.policy_plan as with_ops_roles(d)
+	}
+}
+
+# 移行の Topic の削除（deployment-identity/ADR-0201 決定27 の書き込みの操作）。
+topic_delete(res) := {"Sid": "DeleteMigrationTopics", "Effect": "Allow", "Action": "sns:DeleteTopic", "Resource": res}
+
+with_topic_delete(s) := object.union(dev_statements, {"ops_apply": array.concat(
+	[x | some x in dev_statements.ops_apply; x.Effect == "Allow"],
+	[s, region_deny(["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey", "s3:GetObjectVersion", "s3:ListBucketVersions", "s3:PutObject", "sns:DeleteTopic", "sns:GetTopicAttributes"])],
+)})
+
+test_pass_topic_delete_of_own_env if {
+	count(messages("dev", with_topic_delete(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept", "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops_b"])))) == 0
+}
+
+test_violation_topic_delete_shape if {
+	every s in [
+		topic_delete("arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"),
+		topic_delete([]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-*"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-?"]),
+		topic_delete(["arn:aws:sns:*:111111111111:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:*:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-stg-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-devx-ops"]),
+		topic_delete(["*"]),
+		object.union(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]), {"Action": ["sns:DeleteTopic", "sns:GetTopicAttributes"]}),
+		object.union(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]), {"Condition": {"StringEquals": {"aws:ResourceTag/x": "y"}}}),
+	] {
+		fixture.has("[PLAN-OPS-08]", messages("dev", with_topic_delete(s)))
+	}
+}
+
+test_violation_topic_delete_outside_apply if {
+	every k in ["ops_plan", "ops_verify"] {
+		fixture.has("[PLAN-OPS-07]", messages("dev", with_statement(k, topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]))))
 	}
 }

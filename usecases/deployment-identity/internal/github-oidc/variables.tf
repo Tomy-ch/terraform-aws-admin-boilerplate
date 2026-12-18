@@ -142,6 +142,18 @@ variable "ops_ledger_key_arn" {
   default     = null
 }
 
+variable "ops_topic_deletions" {
+  description = "ops-migrate の移行が消す SNS Topic の名前（deployment-identity/ADR-0201 決定27 の書き込みの操作）。ops-apply の role に、自分のアカウントの provider の region のこれらの Topic の完全な ARN への `sns:DeleteTopic` を置く。空なら置かない。名前は `<name_prefix>-` で始め、英数字と `-`・`_` だけにする。"
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(var.ops_topic_deletions) <= 10 && length(distinct(var.ops_topic_deletions)) == length(var.ops_topic_deletions) && alltrue([for n in var.ops_topic_deletions : can(regex("^[A-Za-z0-9_-]{1,256}$", n)) && startswith(n, "${var.name_prefix}-") && length(n) > length(var.name_prefix) + 1])
+    error_message = "ops_topic_deletions は10件以下の重複の無い Topic の名前にし、それぞれ `<name_prefix>-` で始めてその後ろを空にせず、英数字と `-`・`_` だけの256文字以下にしてください。"
+  }
+}
+
 variable "replica_prefixes" {
   description = "実環境テストの複製を作る usecase と、その複製の名前の接頭辞の対応（deployment-identity/ADR-0201 決定23）。検証の role と掃除の role と Config の検証の role（同 決定25）の Allow の Resource と、掃除の role の鍵の tag の条件を、この接頭辞から組む。"
   type        = map(string)

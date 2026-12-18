@@ -48,6 +48,7 @@ locals {
       ] : s if local.ops_ledger_bucket_arn != null],
       [for s in [{ Sid = "UseLedgerKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.ops_ledger_key_arn, Condition = local.ops_ledger_key_condition.apply }] : s if local.ops_ledger_key],
       local.ops_read_statements,
+      [for s in [{ Sid = "DeleteMigrationTopics", Effect = "Allow", Action = "sns:DeleteTopic", Resource = [for n in var.ops_topic_deletions : "arn:${data.aws_partition.current.partition}:sns:${local.regional_arn_suffix}:${n}"] }] : s if length(var.ops_topic_deletions) > 0],
     )
     ops_verify = concat(
       [for s in [

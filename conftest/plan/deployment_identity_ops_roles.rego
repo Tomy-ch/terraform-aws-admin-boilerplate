@@ -315,3 +315,34 @@ deny contains msg if {
 	role == after(decl.roles[k].role).name
 	msg := sprintf("[PLAN-OPS-06] %s: ops-migrate の role %s に managed policy を付けています", [c.rc.address, role])
 }
+
+# 08: 移行の Topic の削除は、Action をそれだけにし、自分の env の名前の Topic の完全な ARN を並べた条件の無い文に置く
+# （deployment-identity/ADR-0201 決定27 の書き込みの操作）。ops-plan と ops-verify は PLAN-OPS-07 が止める。
+topic_prefix(k) := trim_suffix(after(decl.roles[k].role).name, "-ci-ops-apply")
+
+migration_topic(res, k) if {
+	is_string(res)
+	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:([A-Za-z0-9_-]+)$`, res, 1)[0]
+	prefix := sprintf("%s-", [topic_prefix(k)])
+	startswith(m[1], prefix)
+	count(m[1]) > count(prefix)
+}
+
+topic_delete_ok(s, k) if {
+	actions(s) == {"sns:deletetopic"}
+	res := object.get(s, "Resource", null)
+	is_array(res)
+	count(res) > 0
+	every x in res {
+		migration_topic(x, k)
+	}
+	not "Condition" in object.keys(s)
+}
+
+deny contains msg if {
+	well_formed_decl
+	some s in allows("ops_apply")
+	"sns:deletetopic" in actions(s)
+	not topic_delete_ok(s, "ops_apply")
+	msg := sprintf("[PLAN-OPS-08] %s: sns:DeleteTopic の Allow %s が、Action をそれだけにし、名前が %s- で始まる Topic の完全な ARN を並べた条件の無い文ではありません", [decl.roles.ops_apply.policy, object.get(s, "Sid", ""), topic_prefix("ops_apply")])
+}

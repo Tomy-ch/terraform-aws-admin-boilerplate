@@ -37,6 +37,7 @@ module "github_oidc" {
 
   log_archive_account_id = var.log_archive_account_id
   ops_ledger_key_arn     = one(data.aws_kms_key.ops_ledger[*].arn)
+  ops_topic_deletions    = var.ops_topic_deletions
   management_account_id  = var.management_account_id
   organization_id        = var.organization_id
   audit_evidence_sources = var.audit_evidence_sources
