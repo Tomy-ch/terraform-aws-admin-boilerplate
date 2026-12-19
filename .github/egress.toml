@@ -1188,19 +1188,19 @@ classes = ["mise", "aws-state"]
 classes = ["mise", "aws-state"]
 
 # ops-migrate の job（README.md の「ops-migrate の job」）。資格情報は ops-migrate が引き受け、approve の job は資格情報を持たない。
-[job."ops-migrate-sandbox.yaml:ops-infra-code-gate"]
+[job."ops-migrate-dev.yaml:ops-infra-code-gate"]
 classes = ["mise"]
 
-[job."ops-migrate-sandbox.yaml:plan"]
+[job."ops-migrate-dev.yaml:plan"]
 classes = ["go", "aws-ops"]
 
-[job."ops-migrate-sandbox.yaml:approve"]
+[job."ops-migrate-dev.yaml:approve"]
 classes = []
 
-[job."ops-migrate-sandbox.yaml:apply"]
+[job."ops-migrate-dev.yaml:apply"]
 classes = ["go", "aws-ops"]
 
-[job."ops-migrate-sandbox.yaml:verify"]
+[job."ops-migrate-dev.yaml:verify"]
 classes = ["go", "aws-ops-trail"]
 
 [job."terraform-test-sandbox.yaml:test-infra-code-gate"]

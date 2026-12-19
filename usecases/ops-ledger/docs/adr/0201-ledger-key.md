@@ -51,7 +51,7 @@ plan は manifest を書くだけで、記録を読まない。復号を足す�
 ## 保証範囲
 
 - 保証すること: 鍵の利用者が決定2 の分け方であること。Bucket の既定の暗号化が、この鍵の SSE-KMS で Bucket Key を使わないこと
-- 保証しないこと: 書き手と読み手の IAM policy が、Key Policy と同じ許可を持つこと（書き手の role を持つ `deployment-identity` が見る）。実際の要求で、単一の PutObject がデータ鍵の生成だけの許可で通ること（公式の記述に依り、最初の sandbox の ops-plan の起動で確かめる）
+- 保証しないこと: 書き手と読み手の IAM policy が、Key Policy と同じ許可を持つこと（書き手の role を持つ `deployment-identity` が見る）。実際の要求で、単一の PutObject がデータ鍵の生成だけの許可で通ること（公式の記述に依り、最初の dev の ops-plan の起動で確かめる）
 
 ## 検証方法
 
