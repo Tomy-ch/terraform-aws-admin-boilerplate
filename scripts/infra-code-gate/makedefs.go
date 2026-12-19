@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -349,7 +350,9 @@ func (d *makeDefs) checkSetJudges(entries []string) (bool, error) {
 		}
 	}
 	judges := false
-	for t, r := range d.rules {
+	// target の名前の順に見る: 結果と最初に返すエラーを、定義を読んだ map の順に依らせない。
+	for _, t := range slices.Sorted(maps.Keys(d.rules)) {
+		r := d.rules[t]
 		if !slices.ContainsFunc(slices.Concat(r.targetVars, r.recipe), mentionsCheckSet) {
 			continue
 		}
