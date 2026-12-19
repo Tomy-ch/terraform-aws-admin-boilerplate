@@ -13,9 +13,8 @@ mock_provider "aws" {
   mock_data "aws_organizations_organization" {
     defaults = { master_account_id = "999999999999" }
   }
-  # 共有の ID の一覧は、実物と同じく sandbox も載せる。
   mock_data "aws_ssm_parameter" {
-    defaults = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\"}" }
+    defaults = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\"}" }
   }
   mock_data "aws_kms_alias" {
     defaults = { target_key_id = "1234abcd-12ab-34cd-56ef-1234567890ab" }

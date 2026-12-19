@@ -14,7 +14,7 @@ const (
 	listRoots   = "organizations list-roots"
 	rootsJSON   = `{"Roots":[{"Id":"r-1","PolicyTypes":[{"Type":"SERVICE_CONTROL_POLICY","Status":"ENABLED"},{"Type":"RESOURCE_CONTROL_POLICY","Status":"ENABLED"}]}]}`
 	topOUsCall  = "organizations list-organizational-units-for-parent --parent-id r-1"
-	topOUsJSON  = `{"OrganizationalUnits":[{"Name":"Security"},{"Name":"Workloads"},{"Name":"Sandbox"}]}`
+	topOUsJSON  = `{"OrganizationalUnits":[{"Name":"Security"},{"Name":"Workloads"}]}`
 	orgFeatures = "iam list-organizations-features"
 	listSSO     = "sso-admin list-instances"
 	ssoJSON     = `{"Instances":[{"InstanceArn":"arn:aws:sso:::instance/ssoins-1","IdentityStoreId":"d-1","OwnerAccountId":"111111111111","Status":"ACTIVE"}]}`
@@ -119,9 +119,9 @@ func Test_checkOrganization(t *testing.T) {
 		"宣言に無い種類が有効なら NG": {listRoots, `{"Roots":[{"Id":"r-1","PolicyTypes":[{"Type":"SERVICE_CONTROL_POLICY","Status":"ENABLED"},{"Type":"RESOURCE_CONTROL_POLICY","Status":"ENABLED"},{"Type":"TAG_POLICY","Status":"ENABLED"}]}]}`,
 			"❌ Root で ENABLED の policy の種類"},
 		"Root の直下の OU が足りなければ NG":   {topOUsCall, `{"OrganizationalUnits":[{"Name":"Security"}]}`, "❌ Root の直下の OU"},
-		"宣言に無い OU が在れば NG":          {topOUsCall, `{"OrganizationalUnits":[{"Name":"Security"},{"Name":"Workloads"},{"Name":"Sandbox"},{"Name":"Extra"}]}`, "❌ Root の直下の OU"},
+		"宣言に無い OU が在れば NG":          {topOUsCall, `{"OrganizationalUnits":[{"Name":"Security"},{"Name":"Workloads"},{"Name":"Extra"}]}`, "❌ Root の直下の OU"},
 		"IAM の機能が足りなければ NG":         {orgFeatures, `{"EnabledFeatures":["RootSessions"]}`, "❌ IAM の組織の機能"},
-		"Root の直下の OU が0件なら NG":     {topOUsCall, `{"OrganizationalUnits":[]}`, "❌ Root の直下の OU が Sandbox・Security・Workloads（今: なし）"},
+		"Root の直下の OU が0件なら NG":     {topOUsCall, `{"OrganizationalUnits":[]}`, "❌ Root の直下の OU が Security・Workloads（今: なし）"},
 		"IAM の組織の機能の欄が無ければ NG":      {orgFeatures, `{}`, "❌ IAM の組織の機能が RootCredentialsManagement・RootSessions（今: なし）"},
 		"Root の policy の種類が0件なら NG": {listRoots, `{"Roots":[{"Id":"r-1","PolicyTypes":[]}]}`, "❌ Root で ENABLED の policy の種類"},
 		"FeatureSet が無ければ NG":       {"organizations describe-organization", `{"Organization":{}}`, "❌ FeatureSet が ALL（今: ）"},

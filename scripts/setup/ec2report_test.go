@@ -61,7 +61,7 @@ var ec2Want = map[string]ec2Expectation{
 	"instance_metadata_defaults.http_tokens_enforced":        {"instance_metadata_defaults", "HttpTokensEnforced", `"enabled"`, true},
 }
 
-// ec2Measured は、sandbox の report の要約の AttributeName と MostFrequentValue の実測。
+// ec2Measured は、report の要約の AttributeName と MostFrequentValue の実測。
 var ec2Measured = [][2]string{
 	{"allowed_images_settings", `{"State":"disabled"}`},
 	{"vpc_encryption_control", `{"State":"default-state","Mode":"unmanaged"}`},

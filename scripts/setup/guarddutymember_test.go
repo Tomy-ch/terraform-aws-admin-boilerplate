@@ -60,7 +60,7 @@ func gdmDetector(status string, features, agents map[string]string) string {
 	return `{"Status":"` + status + `","ServiceRole":"x","Features":[` + strings.Join(parts, ",") + `]}`
 }
 
-// gdmWorld は、sandbox のアカウント（対応表の sandbox の ID）の資格情報で、どのリージョンの detector も宣言どおりの世界。
+// gdmWorld は、prd のアカウント（対応表の prd の ID）の資格情報で、どのリージョンの detector も宣言どおりの世界。
 func gdmWorld(t *testing.T) *fakeAWS {
 	t.Helper()
 
@@ -68,7 +68,7 @@ func gdmWorld(t *testing.T) *fakeAWS {
 		"sts get-caller-identity":             ok(`{"Account":"333333333333","Arn":"arn:aws:sts::333333333333:assumed-role/ReadOnly/alice"}`),
 		"organizations describe-organization": ok(`{"Organization":{"Id":"o-1","MasterAccountId":"111111111111"}}`),
 		gdAccountIDs:                          gdIDs(gdIDsJSON),
-		imsAccountInfo:                        ok(`{"AccountName":"tabp-sandbox","AccountState":"ACTIVE"}`),
+		imsAccountInfo:                        ok(`{"AccountName":"tabp-prd","AccountState":"ACTIVE"}`),
 		gdmListDetectors:                      ok(`{"DetectorIds":["d-1"]}`),
 		gdmGetDetector:                        ok(gdmDetector("ENABLED", nil, nil)),
 		gdmGetRole:                            ok(`{"Role":{"RoleName":"AWSServiceRoleForAmazonGuardDuty"}}`),
@@ -79,7 +79,7 @@ func runGuardDutyMember(t *testing.T, f *fakeAWS, files map[string]string) (stri
 	t.Helper()
 
 	o := testOptionsUC(files)
-	o.env = "sandbox"
+	o.env = "prd"
 
 	org, err := readOrganization(o.readFile, testUsecase, testProject)
 	require.NoError(t, err)
@@ -250,7 +250,7 @@ func Test_checkGuardDutyMember(t *testing.T) {
 		out, err := runGuardDutyMember(t, f, gdFiles())
 		require.NoError(t, err)
 		assert.NotContains(t, out, "❌")
-		assert.Contains(t, out, "# tabp-sandbox の GuardDuty のメンバーの側の確認")
+		assert.Contains(t, out, "# tabp-prd の GuardDuty のメンバーの側の確認")
 		assert.Contains(t, out, "# 読むリージョン: 2（ap-northeast-1・us-east-1）。ほかのリージョンは読まない")
 		assert.Contains(t, out, "✅ us-east-1 の detector が ENABLED（今: ENABLED）")
 		assert.Contains(t, out, "✅ us-east-1 の保護プラン CLOUD_TRAIL・DNS_LOGS・FLOW_LOGS・S3_DATA_EVENTS・EKS_AUDIT_LOGS・EBS_MALWARE_PROTECTION・RDS_LOGIN_EVENTS・"+
@@ -322,7 +322,7 @@ func Test_checkGuardDutyMember(t *testing.T) {
 
 		var out bytes.Buffer
 
-		err := run([]string{"guardduty-member-check", "-project", testProject, "-region", testRegion, "-usecase", testUsecase, "-env", "sandbox"}, &out, d)
+		err := run([]string{"guardduty-member-check", "-project", testProject, "-region", testRegion, "-usecase", testUsecase, "-env", "prd"}, &out, d)
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out.String(), "❌ ap-northeast-1 の detector がちょうど1つ在る（今: 0）")
 		assert.Empty(t, f.writes())
@@ -346,7 +346,7 @@ func Test_checkGuardDutyMember(t *testing.T) {
 			},
 			"対応表に ENV が無い": func(f *fakeAWS) { f.responses[gdAccountIDs] = gdIDs(`{"dev":"444444444444"}`) },
 			"ACTIVE でない": func(f *fakeAWS) {
-				f.responses[imsAccountInfo] = ok(`{"AccountName":"tabp-sandbox","AccountState":"SUSPENDED"}`)
+				f.responses[imsAccountInfo] = ok(`{"AccountName":"tabp-prd","AccountState":"SUSPENDED"}`)
 			},
 		} {
 			f := gdmWorld(t)
@@ -358,14 +358,14 @@ func Test_checkGuardDutyMember(t *testing.T) {
 		}
 	})
 
-	t.Run("-env sandbox に dev のアカウントの資格情報なら、取り違えを名指して errPrecondition で、アカウントも GuardDuty も読まない", func(t *testing.T) {
+	t.Run("-env prd に dev のアカウントの資格情報なら、取り違えを名指して errPrecondition で、アカウントも GuardDuty も読まない", func(t *testing.T) {
 		t.Parallel()
 
 		f := gdmWorld(t)
 		f.responses["sts get-caller-identity"] = ok(`{"Account":"444444444444","Arn":"arn:aws:sts::444444444444:assumed-role/ReadOnly/alice"}`)
 		_, err := runGuardDutyMember(t, f, gdFiles())
 		require.ErrorIs(t, err, errPrecondition)
-		assert.Contains(t, err.Error(), "対応表の tabp-sandbox の ID ではありません（今: 対応表の tabp-dev）")
+		assert.Contains(t, err.Error(), "対応表の tabp-prd の ID ではありません（今: 対応表の tabp-dev）")
 		assert.NotContains(t, f.ops(), imsAccountInfo)
 		assert.NotContains(t, strings.Join(f.ops(), "\n"), "guardduty")
 	})
@@ -531,10 +531,10 @@ func Test_guardDutyDetector_observedAgents(t *testing.T) {
 func Test_requireGuardDutyMember(t *testing.T) {
 	t.Parallel()
 
-	gdmOrg := organization{members: []memberAccount{{env: "security"}, {env: "sandbox"}, {env: "dev"}}}
+	gdmOrg := organization{members: []memberAccount{{env: "security"}, {env: "prd"}, {env: "dev"}}}
 
 	o := testOptions()
-	o.env = "sandbox"
+	o.env = "prd"
 
 	t.Run("資格情報が対応表の ENV の ID で ACTIVE なら、partition を返す", func(t *testing.T) {
 		t.Parallel()
@@ -548,10 +548,10 @@ func Test_requireGuardDutyMember(t *testing.T) {
 		t.Parallel()
 
 		f := gdmWorld(t)
-		f.responses[gdAccountIDs] = gdIDs(`{"sandbox":"555555555555"}`)
+		f.responses[gdAccountIDs] = gdIDs(`{"prd":"555555555555"}`)
 		_, err := requireGuardDutyMember(o, testClient(f), gdmOrg)
 		require.ErrorIs(t, err, errPrecondition)
-		assert.Contains(t, err.Error(), "対応表の tabp-sandbox の ID ではありません")
+		assert.Contains(t, err.Error(), "対応表の tabp-prd の ID ではありません")
 		assert.NotContains(t, err.Error(), "333333333333")
 		assert.NotContains(t, f.ops(), imsAccountInfo)
 	})
@@ -561,7 +561,7 @@ func Test_requireGuardDutyMember(t *testing.T) {
 
 		f := gdmWorld(t)
 		other := o
-		other.env = "prd"
+		other.env = "stg"
 		_, err := requireGuardDutyMember(other, testClient(f), gdmOrg)
 		require.ErrorIs(t, err, errDeclShape)
 		assert.Empty(t, f.joined())
@@ -602,16 +602,16 @@ func Test_requireGuardDutyMember(t *testing.T) {
 		assert.NotContains(t, f.ops(), imsAccountInfo)
 	})
 
-	wider := organization{members: append(slices.Clone(gdmOrg.members), memberAccount{env: "prd"})}
+	wider := organization{members: append(slices.Clone(gdmOrg.members), memberAccount{env: "stg"})}
 
 	for name, tc := range map[string]struct {
 		ids     awsResult
 		org     organization
 		missing string
 	}{
-		"空": {gdIDs(`{}`), gdmOrg, "security・sandbox・dev"},
-		"宣言のメンバーの一部を欠く":                 {gdIDs(gdIDsJSON), wider, "prd"},
-		"件数は同じで dev の代わりに宣言に無い prd を持つ": {gdIDs(renamedIDs(t, "dev", "prd")), gdmOrg, "dev"},
+		"空": {gdIDs(`{}`), gdmOrg, "security・prd・dev"},
+		"宣言のメンバーの一部を欠く":                 {gdIDs(gdIDsJSON), wider, "stg"},
+		"件数は同じで dev の代わりに宣言に無い stg を持つ": {gdIDs(renamedIDs(t, "dev", "stg")), gdmOrg, "dev"},
 	} {
 		t.Run("管理アカウントの env で、対応表が"+name+"なら errPrecondition で、アカウントの情報を読まない", func(t *testing.T) {
 			t.Parallel()
@@ -657,8 +657,8 @@ func Test_requireGuardDutyMember(t *testing.T) {
 	})
 
 	for name, tc := range map[string]struct{ ids, msg string }{
-		"メンバーの env が管理アカウントの ID": {`{"sandbox":"333333333333","dev":"111111111111"}`, "env dev が管理アカウントに解けます"},
-		"2つの env が同じ ID":         {`{"sandbox":"333333333333","dev":"333333333333"}`, "env dev と sandbox が同じアカウントに解けます"},
+		"メンバーの env が管理アカウントの ID": {`{"prd":"333333333333","dev":"111111111111"}`, "env dev が管理アカウントに解けます"},
+		"2つの env が同じ ID":         {`{"prd":"333333333333","dev":"333333333333"}`, "env dev と prd が同じアカウントに解けます"},
 	} {
 		t.Run(name+"なら、資格情報と比べる前に errAWSResponse", func(t *testing.T) {
 			t.Parallel()
@@ -676,7 +676,7 @@ func Test_requireGuardDutyMember(t *testing.T) {
 		t.Parallel()
 
 		f := gdmWorld(t)
-		f.responses[gdAccountIDs] = gdIDs(`{"sandbox":"x"}`)
+		f.responses[gdAccountIDs] = gdIDs(`{"prd":"x"}`)
 		_, err := requireGuardDutyMember(o, testClient(f), gdmOrg)
 		require.ErrorIs(t, err, errAWSResponse)
 	})
@@ -705,17 +705,17 @@ func Test_requireActiveAccount(t *testing.T) {
 	t.Run("ACTIVE なら通す", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, requireActiveAccount(testClient(gdmWorld(t)), "tabp-sandbox"))
+		require.NoError(t, requireActiveAccount(testClient(gdmWorld(t)), "tabp-prd"))
 	})
 
 	t.Run("ACTIVE でなければ、名前と状態を添えて errPrecondition", func(t *testing.T) {
 		t.Parallel()
 
 		f := gdmWorld(t)
-		f.responses[imsAccountInfo] = ok(`{"AccountName":"tabp-sandbox","AccountState":"SUSPENDED"}`)
-		err := requireActiveAccount(testClient(f), "tabp-sandbox")
+		f.responses[imsAccountInfo] = ok(`{"AccountName":"tabp-prd","AccountState":"SUSPENDED"}`)
+		err := requireActiveAccount(testClient(f), "tabp-prd")
 		require.ErrorIs(t, err, errPrecondition)
-		assert.Contains(t, err.Error(), "tabp-sandbox が ACTIVE ではありません（今: SUSPENDED）")
+		assert.Contains(t, err.Error(), "tabp-prd が ACTIVE ではありません（今: SUSPENDED）")
 	})
 
 	t.Run("読めなければ errAWSFailed", func(t *testing.T) {
@@ -723,6 +723,6 @@ func Test_requireActiveAccount(t *testing.T) {
 
 		f := gdmWorld(t)
 		f.responses[imsAccountInfo] = fail(t, "An error occurred (AccessDeniedException) when calling the GetAccountInformation operation: denied")
-		require.ErrorIs(t, requireActiveAccount(testClient(f), "tabp-sandbox"), errAWSFailed)
+		require.ErrorIs(t, requireActiveAccount(testClient(f), "tabp-prd"), errAWSFailed)
 	})
 }

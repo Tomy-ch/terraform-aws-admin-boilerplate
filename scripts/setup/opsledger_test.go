@@ -22,10 +22,10 @@ const (
 	oplDescribe  = "kms describe-key --key-id " + oplAliasARN
 	oplKeyPolicy = "kms get-key-policy --key-id " + oplKeyARN + " --policy-name default"
 	oplLock      = "s3api get-object-lock-configuration --bucket " + oplBucket
-	oplIDs       = `{"security":"333333333333","log-archive":"` + auditLA + `","dev":"444444444444","stg":"555555555555","prd":"666666666666","sandbox":"777777777777"}`
+	oplIDs       = `{"security":"333333333333","log-archive":"` + auditLA + `","dev":"444444444444","stg":"555555555555","prd":"666666666666","legacy":"777777777777"}`
 )
 
-// oplIDs の sandbox は対応表に残るが、宣言の ops_envs に無いので Key Policy は名指さない。
+// oplIDs の legacy は対応表に在るが、宣言の ops_envs に無いので Key Policy は名指さない。
 var oplRoots = []string{
 	"arn:aws:iam::" + auditAdmin + ":root", "arn:aws:iam::333333333333:root", "arn:aws:iam::444444444444:root",
 	"arn:aws:iam::555555555555:root", "arn:aws:iam::666666666666:root",
@@ -202,7 +202,7 @@ func Test_checkOpsLedgerStage2(t *testing.T) {
 		require.ErrorIs(t, err, errNG)
 	})
 
-	t.Run("対応表に残る宣言の外の env（sandbox）の root を鍵が名指せば NG", func(t *testing.T) {
+	t.Run("対応表に在る宣言の外の env（legacy）の root を鍵が名指せば NG", func(t *testing.T) {
 		t.Parallel()
 
 		responses := oplResponses(t)
@@ -402,7 +402,7 @@ func Test_checkOpsLedgerDescribers(t *testing.T) {
 func Test_describerRoots(t *testing.T) {
 	t.Parallel()
 
-	ids := map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": "333333333333", "sandbox": "777777777777", "alias-of-la": auditLA, "dup": "333333333333"}
+	ids := map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": "333333333333", "legacy": "777777777777", "alias-of-la": auditLA, "dup": "333333333333"}
 	la := auditCaller{account: auditLA, partition: "aws-us-gov"}
 
 	t.Run("宣言の env の root を、資格情報のアカウントを除いて辞書順で重ねずに返す", func(t *testing.T) {

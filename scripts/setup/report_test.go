@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 func Test_newReport(t *testing.T) {
@@ -72,5 +74,33 @@ func Test_report_result(t *testing.T) {
 		r := newReport(&out, "T")
 		require.ErrorIs(t, r.result(), errNG)
 		assert.Contains(t, out.String(), "❌ 確かめた項目がありません")
+	})
+}
+
+func Test_unreadable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("失敗が無ければ、行の文をそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "行", unreadable("行", nil))
+	})
+
+	t.Run("失敗が在れば、読めないと添える", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "行（読めない: x）", unreadable("行", xerrors.New("x")))
+	})
+}
+
+func Test_setDiff(t *testing.T) {
+	t.Parallel()
+
+	t.Run("足りないものと余るものを整列して返し、余るものの重複をまとめる", func(t *testing.T) {
+		t.Parallel()
+
+		missing, extra := setDiff([]string{"b", "a", "c"}, []string{"c", "z", "y", "z"})
+		assert.Equal(t, []string{"a", "b"}, missing)
+		assert.Equal(t, []string{"y", "z"}, extra)
 	})
 }

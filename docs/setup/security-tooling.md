@@ -56,7 +56,7 @@ make setup-security-tooling-notification-check PROFILE=<security の profile>
 make setup-security-tooling-sample-findings PROFILE=<security の break-glass の role の profile>
 ```
 
-- profile は、break-glass の user の profile を `source_profile` に、security のアカウントの break-glass の role を `role_arn` に持つ（`organization-baseline.md` の 3.7 の手順2 と同じ形）
+- profile は、break-glass の user の profile を `source_profile` に、security のアカウントの break-glass の role を `role_arn` に持つ（`organization-baseline.md` の 3.10 の手順4 と同じ形）
 - 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、作らずに止まる。主体の名前とアカウント ID の末尾を出し、project の名前の入力を求めてから、provider の region の detector に、型を1つだけ名指して作る
 - コンソールの「Generate sample findings」は使わない。全部の型の sample finding を作り、そのすべてが通知される
 - security の Slack の channel に、finding の通知が1通届くことを見る。届かなければ 3.1 を行い、alarm と dead-letter queue の message の数を読む
@@ -89,9 +89,9 @@ make setup-security-tooling-aggregator-check PROFILE=<security の profile>
 - provider の region に、aggregator `<project>-organization` がちょうど1つ在り、ほかの aggregator が無いこと
 - その source が組織の1つで、すべてのリージョンを集め、Config に渡している role が、このアカウントの `<project>-security-sec-config-org` であること（ARN の全体を比べる）
 - source の状態の行が1つ以上在り、どの行も `SUCCEEDED` であること。成功でない行は、リージョンと状態と error code を出す。英字と下線だけの1〜64文字の語と、リージョンの名前の形でない値は、出さずに印に替える
-- Config の記録を置く env（`account-baseline` の宣言で、sandbox のほか）のアカウントごとに、resource が1件以上集まっていること。期待の env とリージョンは `account-baseline` の宣言から導き（リージョンは使うリージョンで、各 env の root の provider のリージョンと us-east-1。env によって違うか、root の provider のリージョンを読めなければ、aggregator を読まずに 2 で終わる）、env のアカウントの ID は、組織が共有する対応表から引く。記録を置く env が対応表に無いか、対応表が宣言に無い env を持つか、2つの env が同じアカウントに解ければ、aggregator を読まずに 2 で終わる
+- Config の記録を置く env（`account-baseline` の宣言）のアカウントごとに、resource が1件以上集まっていること。期待の env とリージョンは `account-baseline` の宣言から導き（リージョンは使うリージョンで、各 env の root の provider のリージョンと us-east-1。env によって違うか、root の provider のリージョンを読めなければ、aggregator を読まずに 2 で終わる）、env のアカウントの ID は、組織が共有する対応表から引く。記録を置く env が対応表に無いか、対応表が宣言に無い env を持つか、2つの env が同じアカウントに解ければ、aggregator を読まずに 2 で終わる
 - アカウントごとの数にも、データの在る宣言のアカウントが現れること
-- 宣言の外のアカウントのデータが無いこと。sandbox のデータは、行として出すだけである（由来は、この確認では判定しない）
+- 宣言の外のアカウントのデータが無いこと
 
 どれかが違えば `❌` を出して NG で終わる。合否に数えないものを3つ出す。
 
@@ -235,7 +235,6 @@ Security Hub CSPM の標準を組織で有効にするかを決める前に行�
 - 組織の analyzer が、メンバーアカウントの資源の外部アクセスを実際に finding にすること。3.10 は analyzer の状態だけを見る
 
 - aggregator の source の状態の行の粒度（組織に1つか、リージョンごとか）と、`SourceId` の中身。3.4 は、行の数を決め打ちにしない
-- recorder の無いアカウント（sandbox）が、aggregator の状態や結果にどう現れるか
 - aggregator を置いてから、データが集まるまでの時間
 
 - break-glass の role でない主体が sample finding を作ろうとしたときに、AWS が拒むこと（security に割り当てる permission set は、GuardDuty の書き込みを持たない見込みである）

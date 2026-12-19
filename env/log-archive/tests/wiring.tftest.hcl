@@ -12,7 +12,7 @@ mock_provider "aws" {
     defaults = { id = "o-abcdefghij", master_account_id = "222222222222" }
   }
   mock_data "aws_ssm_parameter" {
-    defaults = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\",\"sandbox\":\"777777777777\"}" }
+    defaults = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\"}" }
   }
   mock_data "aws_iam_role" {
     defaults = {
@@ -96,25 +96,13 @@ run "guardduty_finding_accounts_are_shared_accounts_without_retired" {
 
   override_data {
     target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\"}" }
+    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\"}" }
   }
 
   assert {
     condition     = local.audit_evidence_writers.guardduty.finding_account_ids == toset(["111111111111", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666"])
-    error_message = "workload root の GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧の sandbox を除く値と管理アカウントになっていません。"
+    error_message = "workload root の GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧から guardduty_retired_envs を除いた値と管理アカウントになっていません。"
   }
-}
-
-# 外す env が共有のアカウントの ID の一覧に無ければ、plan で止まる（docs/setup/audit-evidence.md の 6）。
-run "retired_env_missing_from_shared_list_fails" {
-  command = plan
-
-  override_data {
-    target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\"}" }
-  }
-
-  expect_failures = [data.aws_ssm_parameter.account_ids]
 }
 
 # plan の Policy Test（PLAN-AUDIT-07）は、期待の finding のアカウントから外す env を、この root の local ではなく宣言
@@ -152,7 +140,7 @@ run "config_source_dev_takes_its_own_id" {
 
   override_data {
     target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"222222222222\",\"stg\":\"111111111111\",\"prd\":\"111111111111\",\"sandbox\":\"777777777777\"}" }
+    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"222222222222\",\"stg\":\"111111111111\",\"prd\":\"111111111111\"}" }
   }
 
   assert {
@@ -166,7 +154,7 @@ run "config_source_stg_takes_its_own_id" {
 
   override_data {
     target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\",\"sandbox\":\"777777777777\"}" }
+    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\"}" }
   }
 
   assert {
@@ -180,7 +168,7 @@ run "config_source_prd_takes_its_own_id" {
 
   override_data {
     target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"111111111111\",\"stg\":\"111111111111\",\"prd\":\"222222222222\",\"sandbox\":\"777777777777\"}" }
+    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"111111111111\",\"stg\":\"111111111111\",\"prd\":\"222222222222\"}" }
   }
 
   assert {

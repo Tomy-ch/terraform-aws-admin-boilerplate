@@ -857,7 +857,7 @@ func Test_checkMemberAccounts(t *testing.T) {
 		t.Parallel()
 
 		org := testOrg(t)
-		org.members = []memberAccount{{env: "sandbox", ouPath: []string{"Sandbox"}}}
+		org.members = []memberAccount{{env: "prd", ouPath: []string{"Extra"}}}
 		_, err := check(t, memberAccountsWorld(t, "", allAccountsJSON), testOptions(), org)
 		require.ErrorIs(t, err, errOUNotFound)
 	})
