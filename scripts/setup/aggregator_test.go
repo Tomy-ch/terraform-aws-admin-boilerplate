@@ -40,10 +40,9 @@ func aggAccount(d string) string {
 
 func aggSecurity() string { return aggAccount("3") }
 func aggDev() string      { return aggAccount("4") }
-func aggSandbox() string  { return aggAccount("5") }
 func aggStranger() string { return aggAccount("6") }
 
-// aggPlaced は、fixture の account-baseline が Config の記録を置く env（sandbox のほか）の、env の順のアカウントの ID。
+// aggPlaced は、fixture の account-baseline が Config の記録を置く env の、env の順のアカウントの ID。
 func aggPlaced() []string {
 	return []string{auditAdmin, aggDev(), aggAccount("7"), aggAccount("9"), aggSecurity(), aggAccount("8")}
 }
@@ -66,7 +65,7 @@ func aggFiles() map[string]string {
 		path.Join(ab, "../../modules/default-regions", moduleOutputsFile): abRegionsTF,
 	}
 
-	for _, env := range []string{"admin", "security", "log-archive", sandboxEnv, "dev", "stg", "prd"} {
+	for _, env := range []string{"admin", "security", "log-archive", "dev", "stg", "prd"} {
 		files[path.Join(testUsecase, envRootsFromSectool, env, "providers.tf")] = "provider \"aws\" {\n  region = \"" + testRegion + "\"\n}\n"
 	}
 
@@ -83,7 +82,7 @@ func aggOptions() options {
 
 func aggIDs() map[string]string {
 	return map[string]string{
-		"admin": auditAdmin, "security": aggSecurity(), "dev": aggDev(), sandboxEnv: aggSandbox(),
+		"admin": auditAdmin, "security": aggSecurity(), "dev": aggDev(),
 		"log-archive": aggAccount("7"), "stg": aggAccount("8"), "prd": aggAccount("9"),
 	}
 }
@@ -275,7 +274,7 @@ func Test_expectedAggregation(t *testing.T) {
 		t.Parallel()
 
 		files := aggFiles()
-		for _, env := range []string{"admin", "security", "log-archive", sandboxEnv, "dev", "stg", "prd"} {
+		for _, env := range []string{"admin", "security", "log-archive", "dev", "stg", "prd"} {
 			files[path.Join(testUsecase, envRootsFromSectool, env, "providers.tf")] = "provider \"aws\" {\n  region = \"us-east-1\"\n}\n"
 		}
 
@@ -288,18 +287,20 @@ func Test_expectedAggregation(t *testing.T) {
 		assert.Equal(t, []string{"us-east-1"}, regions)
 	})
 
-	t.Run("記録を置かない sandbox の root の providers.tf は読まない（無くても通る）", func(t *testing.T) {
+	t.Run("記録を置かない env の root の providers.tf は読まない（無くても通る）", func(t *testing.T) {
 		t.Parallel()
 
 		files := aggFiles()
-		delete(files, path.Join(testUsecase, envRootsFromSectool, sandboxEnv, "providers.tf"))
+		files[path.Join(testUsecase, accountBaselineFromSectool, abMainFile)] = abMainSkipping("stg")
+		delete(files, path.Join(testUsecase, envRootsFromSectool, "stg", "providers.tf"))
 
 		o := aggOptions()
 		o.readFile = readFiles(files)
 
-		_, regions, err := expectedAggregation(o, aggIDs(), "aws")
+		sources, regions, err := expectedAggregation(o, aggIDs(), "aws")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"ap-northeast-1", "us-east-1"}, regions)
+		assert.NotContains(t, sources, aggregatorSource{"stg", aggAccount("8")})
 	})
 
 	t.Run("env の root の provider のリージョンが env によって違えば errDeclShape", func(t *testing.T) {
@@ -359,20 +360,23 @@ func Test_expectedAggregation(t *testing.T) {
 		require.ErrorIs(t, err, errAWSResponse)
 	})
 
-	t.Run("recorder を置かない env（sandbox）は、対応表に無くてもよい", func(t *testing.T) {
+	t.Run("recorder を置かない env は、対応表に無くてもよい", func(t *testing.T) {
 		t.Parallel()
 
+		o := aggOptions()
+		o.readFile = readFiles(withFile(aggFiles(), path.Join(accountBaselineFromSectool, abMainFile), abMainSkipping("stg")))
+
 		ids := aggIDs()
-		delete(ids, sandboxEnv)
-		sources, _, err := expectedAggregation(aggOptions(), ids, "aws")
+		delete(ids, "stg")
+		sources, _, err := expectedAggregation(o, ids, "aws")
 		require.NoError(t, err)
-		assert.Len(t, sources, 6)
+		assert.Len(t, sources, 5)
 	})
 
 	t.Run("2つの env が同じアカウントに解ければ errAWSResponse", func(t *testing.T) {
 		t.Parallel()
 
-		for _, pair := range [][2]string{{"prd", "dev"}, {sandboxEnv, "dev"}} {
+		for _, pair := range [][2]string{{"prd", "dev"}, {"security", "dev"}} {
 			ids := aggIDs()
 			ids[pair[0]] = ids[pair[1]]
 			_, _, err := expectedAggregation(aggOptions(), ids, "aws")
@@ -422,9 +426,10 @@ func Test_expectedAggregation(t *testing.T) {
 		o := aggOptions()
 		files := aggFiles()
 		ab := path.Join(testUsecase, accountBaselineFromSectool)
-		files[path.Join(ab, abVariablesFile)] = strings.Replace(abVariablesTF, `contains(["admin", "security", "log-archive", "sandbox", "dev", "stg", "prd"], var.env)`, `contains(["sandbox"], var.env)`, 1)
+		files[path.Join(ab, abVariablesFile)] = strings.Replace(abVariablesTF, `contains(["admin", "security", "log-archive", "dev", "stg", "prd"], var.env)`, `contains(["stg"], var.env)`, 1)
+		files[path.Join(ab, abMainFile)] = abMainSkipping("stg")
 		o.readFile = readFiles(files)
-		_, _, err := expectedAggregation(o, map[string]string{sandboxEnv: aggSandbox()}, "aws")
+		_, _, err := expectedAggregation(o, map[string]string{"stg": aggAccount("8")}, "aws")
 		require.ErrorIs(t, err, errDeclShape)
 	})
 
@@ -460,12 +465,12 @@ func Test_checkAggregator(t *testing.T) {
 	t.Run("アカウントの ID を出さない", func(t *testing.T) {
 		t.Parallel()
 
-		responses := with(okAggregatorResponses(), aggByAccount, counts(groupByAccount, group(auditAdmin, "1"), group(aggSandbox(), "2"), group(aggStranger(), "3")))
+		responses := with(okAggregatorResponses(), aggByAccount, counts(groupByAccount, group(auditAdmin, "1"), group(aggDev(), "2"), group(aggStranger(), "3")))
 		responses[describeAggStatus] = statusRows(statusRow("ap-northeast-1", "FAILED", "AccessDenied for "+aggDev()), statusRow("o-abcdefghij", "o-abcdefghij", "o-abcdefghij"))
 		out, _, err := runAggregator(t, responses)
 		require.ErrorIs(t, err, errNG)
 
-		for _, id := range []string{auditAdmin, aggSecurity(), aggDev(), aggSandbox(), aggStranger(), "o-abcdefghij"} {
+		for _, id := range []string{auditAdmin, aggSecurity(), aggDev(), aggStranger(), "o-abcdefghij"} {
 			assert.NotContains(t, out, id)
 		}
 	})
@@ -592,7 +597,7 @@ func Test_checkAggregator(t *testing.T) {
 		assert.Contains(t, out, "resource が集まっている組: 11/12")
 	})
 
-	t.Run("sandbox のデータは行として出すだけで、宣言の外のアカウントのデータは ❌", func(t *testing.T) {
+	t.Run("宣言の外のアカウントのデータは ❌ で、数が0なら数えない", func(t *testing.T) {
 		t.Parallel()
 
 		base := []string{}
@@ -600,12 +605,7 @@ func Test_checkAggregator(t *testing.T) {
 			base = append(base, group(id, "15"))
 		}
 
-		out, _, err := runAggregator(t, with(okAggregatorResponses(), aggByAccount, counts(groupByAccount, append(base, group(aggSandbox(), "2"))...)))
-		require.NoError(t, err)
-		assert.Contains(t, out, "  sandbox: recorder を置かない env のデータが在ります（resource 2 件。由来は、この確認では判定しません）")
-		assert.Contains(t, out, "✅ 宣言の外のアカウントのデータが無い（0 アカウント）")
-
-		out, _, err = runAggregator(t, with(okAggregatorResponses(), aggByAccount, counts(groupByAccount, append(base, group(aggStranger(), "2"))...)))
+		out, _, err := runAggregator(t, with(okAggregatorResponses(), aggByAccount, counts(groupByAccount, append(base, group(aggStranger(), "2"))...)))
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out, "❌ 宣言の外のアカウントのデータが無い（1 アカウント）")
 
@@ -957,7 +957,7 @@ func Test_checkAggregatorCoverage(t *testing.T) {
 		var out bytes.Buffer
 
 		rep := newReport(&out, "t")
-		err := checkAggregatorCoverage(testClient(newFakeAWS(t, responses)), d, sources, regions, aggIDs(), rep, &out)
+		err := checkAggregatorCoverage(testClient(newFakeAWS(t, responses)), d, sources, regions, rep, &out)
 
 		return out.String(), rep, err
 	}

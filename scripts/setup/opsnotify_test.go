@@ -18,7 +18,7 @@ const (
 	type = string
 
 	validation {
-		condition     = contains(["admin", "security", "log-archive", "sandbox", "dev", "stg", "prd"], var.env)
+		condition     = contains(["admin", "security", "log-archive", "dev", "stg", "prd"], var.env)
 		error_message = "x"
 	}
 }

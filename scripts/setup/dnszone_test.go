@@ -23,7 +23,7 @@ const (
 	type = string
 
 	validation {
-		condition     = contains(["dev", "stg", "prd", "sandbox"], var.env)
+		condition     = contains(["dev", "stg", "prd"], var.env)
 		error_message = "x"
 	}
 }
@@ -743,20 +743,13 @@ func Test_printDelegationValues(t *testing.T) {
 		assert.Contains(t, out.String(), "ACTIVE ではありません")
 	})
 
-	for name, env := range map[string]string{"prd": "prd", "sandbox": "sandbox"} {
-		t.Run(name+" の zone は errEnvNotApplicable で aws を起動しない", func(t *testing.T) {
-			t.Parallel()
+	t.Run("prd の zone は errEnvNotApplicable で aws を起動しない", func(t *testing.T) {
+		t.Parallel()
 
-			f := newFakeAWS(t, nil)
-			zone := apexZone
-			if env != "prd" {
-				zone = env + "." + apexZone
-			}
-
-			require.ErrorIs(t, printDelegationValues(dnsOptions(env, zone), testClient(f), &bytes.Buffer{}), errEnvNotApplicable)
-			assert.Empty(t, f.calls)
-		})
-	}
+		f := newFakeAWS(t, nil)
+		require.ErrorIs(t, printDelegationValues(dnsOptions("prd", apexZone), testClient(f), &bytes.Buffer{}), errEnvNotApplicable)
+		assert.Empty(t, f.calls)
+	})
 
 	t.Run("NS が delegations の形に合わなければ errPrecondition で何も出さない", func(t *testing.T) {
 		t.Parallel()

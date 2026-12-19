@@ -880,7 +880,7 @@ func Test_requireSecurityAccount(t *testing.T) {
 	})
 
 	for name, body := range map[string]string{
-		"別のアカウント":     `{"AccountName":"tabp-sandbox","AccountState":"ACTIVE"}`,
+		"別のアカウント":     `{"AccountName":"tabp-dev","AccountState":"ACTIVE"}`,
 		"ACTIVE でない":  `{"AccountName":"tabp-security","AccountState":"SUSPENDED"}`,
 		"名前の無い応答":     `{}`,
 		"別の project":  `{"AccountName":"other-security","AccountState":"ACTIVE"}`,
@@ -947,7 +947,7 @@ func Test_createSampleFinding(t *testing.T) {
 	t.Run("security のアカウントでなければ、detector を読まず、書かない", func(t *testing.T) {
 		t.Parallel()
 
-		f := newFakeAWS(t, map[string]awsResult{getAccountInfo: ok(`{"AccountName":"tabp-sandbox","AccountState":"ACTIVE"}`)})
+		f := newFakeAWS(t, map[string]awsResult{getAccountInfo: ok(`{"AccountName":"tabp-dev","AccountState":"ACTIVE"}`)})
 		term, _ := tty(testProject + "\n")
 		require.ErrorIs(t, createSampleFinding(sectoolOptions(), testClient(f, "guardduty create-sample-findings"), term), errPrecondition)
 		assert.Equal(t, []string{"account get-account-information"}, f.ops())
@@ -1998,7 +1998,7 @@ func Test_checkUsageAlarmNotify(t *testing.T) {
 	t.Run("security のアカウントでなければ、alarm を読まず、書かない", func(t *testing.T) {
 		t.Parallel()
 
-		f := newFakeAWS(t, map[string]awsResult{getAccountInfo: ok(`{"AccountName":"tabp-sandbox","AccountState":"ACTIVE"}`)})
+		f := newFakeAWS(t, map[string]awsResult{getAccountInfo: ok(`{"AccountName":"tabp-dev","AccountState":"ACTIVE"}`)})
 		_, err := run(t, usageOptions(usageAlarmTF), f)
 		require.ErrorIs(t, err, errPrecondition)
 		assert.Equal(t, []string{getAccountInfo}, f.ops())

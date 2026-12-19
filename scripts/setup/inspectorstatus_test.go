@@ -39,10 +39,10 @@ func Test_showInspectorStatus(t *testing.T) {
 		assert.NotContains(t, out, "✅")
 		assert.NotContains(t, out, "❌")
 		assert.Contains(t, out, "Root での INSPECTOR_POLICY の状態: ENABLED")
-		assert.Contains(t, out, "実効の Inspector の policy: sandbox: 在る")
+		assert.Contains(t, out, "実効の Inspector の policy: prd: 在る")
 		assert.Contains(t, out, "実効の Inspector の policy: dev: 無い")
 		assert.Contains(t, out, "## ap-northeast-1（自動の有効化: すべて false）")
-		assert.Contains(t, out, "  sandbox: 関連づけ ENABLED、ec2=ENABLED ecr=ENABLED lambda=ENABLED lambdaCode=ENABLED")
+		assert.Contains(t, out, "  prd: 関連づけ ENABLED、ec2=ENABLED ecr=ENABLED lambda=ENABLED lambdaCode=ENABLED")
 		assert.Contains(t, out, "  security: 関連づけ 一覧に無い、")
 		assert.NotContains(t, out, "333333333333")
 	})
@@ -56,7 +56,7 @@ func Test_showInspectorStatus(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, out, "Root での INSPECTOR_POLICY の状態: 無い")
 		assert.NotContains(t, strings.Join(f.joined(), "\n"), "describe-effective-policy")
-		assert.Contains(t, out, "  sandbox: 関連づけ ENABLED")
+		assert.Contains(t, out, "  prd: 関連づけ ENABLED")
 	})
 
 	t.Run("アカウントごとの失敗は、無効と読まずに失敗として出す", func(t *testing.T) {
@@ -67,7 +67,7 @@ func Test_showInspectorStatus(t *testing.T) {
 			`],"failedAccounts":[{"accountId":"333333333333","errorCode":"ACCESS_DENIED"}]}`)
 		out, err := runShowInspectorStatus(t, f)
 		require.NoError(t, err)
-		assert.Contains(t, out, "  sandbox: 関連づけ ENABLED、状態を読めない（ACCESS_DENIED）")
+		assert.Contains(t, out, "  prd: 関連づけ ENABLED、状態を読めない（ACCESS_DENIED）")
 	})
 
 	t.Run("どのアカウントの状態も読めなければ、errAWSResponse", func(t *testing.T) {
@@ -99,7 +99,7 @@ func Test_showInspectorStatus(t *testing.T) {
 			`],"failedAccounts":[{"accountId":"444444444444","errorCode":"ACCESS_DENIED"}]}`)
 		out, err := runShowInspectorStatus(t, f)
 		require.NoError(t, err)
-		assert.Contains(t, out, "  sandbox: 関連づけ ENABLED、ec2=ENABLED ecr=欄が無い")
+		assert.Contains(t, out, "  prd: 関連づけ ENABLED、ec2=ENABLED ecr=欄が無い")
 	})
 
 	t.Run("宣言の scan type の欄が無く、宣言の外の欄だけなら、errAWSResponse", func(t *testing.T) {
@@ -173,7 +173,7 @@ func imsWorld(t *testing.T) *fakeAWS {
 
 	return newFakeAWS(t, map[string]awsResult{
 		"sts get-caller-identity": ok(`{"Account":"333333333333","Arn":"arn:aws:sts::333333333333:assumed-role/ReadOnly/alice"}`),
-		imsAccountInfo:            ok(`{"AccountName":"tabp-sandbox","AccountState":"ACTIVE"}`),
+		imsAccountInfo:            ok(`{"AccountName":"tabp-prd","AccountState":"ACTIVE"}`),
 		inspectorGetRole:          ok(`{"Role":{"RoleName":"AWSServiceRoleForAmazonInspector2"}}`),
 		imsScanConfig: ok(`{"registryId":"333333333333","scanningConfiguration":{"scanType":"ENHANCED","rules":[` +
 			`{"scanFrequency":"CONTINUOUS_SCAN","repositoryFilters":[{"filter":"*","filterType":"WILDCARD"}]}]}}`),
@@ -184,7 +184,7 @@ func runMemberStatus(t *testing.T, f *fakeAWS) (string, error) {
 	t.Helper()
 
 	o := testOptionsUC(icFiles())
-	o.env = "sandbox"
+	o.env = "prd"
 
 	var out bytes.Buffer
 
@@ -222,7 +222,7 @@ func Test_showInspectorMemberStatus(t *testing.T) {
 	t.Run("資格情報が ENV の ACTIVE のアカウントでなければ errPrecondition で、何も読まない", func(t *testing.T) {
 		t.Parallel()
 
-		for _, info := range []string{`{"AccountName":"tabp-dev","AccountState":"ACTIVE"}`, `{"AccountName":"tabp-sandbox","AccountState":"SUSPENDED"}`} {
+		for _, info := range []string{`{"AccountName":"tabp-dev","AccountState":"ACTIVE"}`, `{"AccountName":"tabp-prd","AccountState":"SUSPENDED"}`} {
 			f := imsWorld(t)
 			f.responses[imsAccountInfo] = ok(info)
 			_, err := runMemberStatus(t, f)
@@ -237,12 +237,12 @@ func Test_showInspectorMemberStatus(t *testing.T) {
 
 		f := imsWorld(t)
 		f.responses[imsScanConfig] = ok(`{"scanningConfiguration":{"scanType":"ENHANCED","rules":[` +
-			`{"scanFrequency":"SCAN_ON_PUSH","repositoryFilters":[{"filter":"tabp-sandbox/*","filterType":"WILDCARD"},{"filter":"app","filterType":"WILDCARD"}]},` +
+			`{"scanFrequency":"SCAN_ON_PUSH","repositoryFilters":[{"filter":"tabp-prd/*","filterType":"WILDCARD"},{"filter":"app","filterType":"WILDCARD"}]},` +
 			`{"scanFrequency":"CONTINUOUS_SCAN","repositoryFilters":[]}]}}`)
 		out, err := runMemberStatus(t, f)
 		require.NoError(t, err)
 		assert.Contains(t, out, "ap-northeast-1: ENHANCED、規則 2\n"+
-			"  規則 1: 頻度 SCAN_ON_PUSH、filter tabp-sandbox/* (WILDCARD)、app (WILDCARD)\n"+
+			"  規則 1: 頻度 SCAN_ON_PUSH、filter tabp-prd/* (WILDCARD)、app (WILDCARD)\n"+
 			"  規則 2: 頻度 CONTINUOUS_SCAN、filter なし\n")
 	})
 
