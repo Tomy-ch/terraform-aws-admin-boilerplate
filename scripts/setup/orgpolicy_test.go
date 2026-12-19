@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -123,9 +124,11 @@ func Test_scopeWant(t *testing.T) {
 
 	org := organization{members: []memberAccount{{env: "dev", ouPath: []string{"Workloads", "NonProd"}}, {env: "prd", ouPath: []string{"Workloads", "Prod"}}}}
 
-	t.Run("子の OU に置くメンバーも親の付け先の範囲に数える", func(t *testing.T) {
+	t.Run("子の OU に置くメンバーも親の付け先の範囲に数え、ほかの OU のメンバーは数えない", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"dev", "prd"}, scopeWant([]string{"Workloads"}, org))
+
+		withSecurity := organization{members: append(slices.Clone(org.members), memberAccount{env: "log-archive", ouPath: []string{"Security"}})}
+		assert.Equal(t, []string{"dev", "prd"}, scopeWant([]string{"Workloads"}, withSecurity))
 	})
 
 	t.Run("付け先の下にメンバーが無ければ空", func(t *testing.T) {

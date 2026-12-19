@@ -1300,6 +1300,16 @@ run "bootstrap_closed" {
     }
     error_message = "deny-state-write は、立ち上げ中のアカウントが無くても Security・Workloads に付きます（organization-baseline/ADR-0101 決定10）。"
   }
+
+  # アカウントへの直の付けが在る形（env/admin/identity と同じ）でも、どの付けも deny-detection-stop の policy を付けない。
+  assert {
+    condition = (
+      length([for k, a in aws_organizations_policy_attachment.this : k if startswith(k, "deny-bootstrap-role/")]) == 5 &&
+      alltrue([for k, a in aws_organizations_policy_attachment.this : a.policy_id == aws_organizations_policy.this["deny-bootstrap-role"].id if startswith(k, "deny-bootstrap-role/")]) &&
+      length([for a in aws_organizations_policy_attachment.this : a if a.policy_id == aws_organizations_policy.this["deny-detection-stop"].id]) == 0
+    )
+    error_message = "立ち上げを終えた5つのメンバーへの直の付けが deny-bootstrap-role の policy を付けていないか、deny-detection-stop の policy を付ける付けがあります。"
+  }
 }
 
 run "emails_must_match_accounts" {

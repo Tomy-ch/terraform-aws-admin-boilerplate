@@ -713,6 +713,7 @@ test_violation_unused_regions_exceptions if {
 		"identity の role": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 10), ["arn:aws:iam::123456789012:role/tabp-security-ci-apply-identity"]), unused_break_glass_exceptions),
 		"アカウントが *": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 10), ["arn:aws:iam::*:role/tabp-security-ci-plan"]), unused_break_glass_exceptions),
 		"退役した sandbox の role": array.concat(array.concat(unused_ci_exceptions, ["arn:aws:iam::444444444444:role/tabp-sandbox-ci-plan"]), unused_break_glass_exceptions),
+		"break-glass の role の重複で 10＋6": array.concat(unused_ci_exceptions, array.concat(unused_break_glass_exceptions, [unused_break_glass_exceptions[0]])),
 	}
 	every _, v in cases {
 		fixture.has("[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が", p.deny) with input as plan_with(unused_with([{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": v}]), valid_attachments) with data.policy_plan as pp(decl)

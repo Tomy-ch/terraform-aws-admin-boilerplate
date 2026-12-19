@@ -57,7 +57,7 @@ run "accepts_boundary_inputs" {
 }
 
 # 入力 organization は、決定21 の境界（ID の形、policy の型、OU とメンバーの key、policy の件数）の中だけを受ける（deployment-identity/ADR-0201 決定21）。
-# 実の組織の形（SCP の ID は8文字、ほかの型は10文字、自前の policy は17件）と、境界の最長（10文字の ID の RCP を24件）を受ける。
+# 実の組織の形（SCP の ID は8文字、ほかの型は10文字、自前の policy は16件）と、境界の最長（10文字の ID の RCP を24件）を受ける。
 run "accepts_organization_real_shape" {
   command = plan
 
@@ -69,7 +69,7 @@ run "accepts_organization_real_shape" {
       member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
       organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
       policy_arns = merge(
-        { for i in range(12) : format("scp%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-%08d", i + 1) },
+        { for i in range(11) : format("scp%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-%08d", i + 1) },
         { for i in range(2) : format("rcp%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) },
         { ec2-defaults = "arn:aws:organizations::123456789012:policy/o-exampleorg/declarative_policy_ec2/p-0000000003", guardduty-enablement = "arn:aws:organizations::123456789012:policy/o-exampleorg/guardduty_policy/p-0000000004", inspector-scans = "arn:aws:organizations::123456789012:policy/o-exampleorg/inspector_policy/p-0000000005" },
       )

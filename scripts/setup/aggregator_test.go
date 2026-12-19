@@ -614,6 +614,61 @@ func Test_checkAggregator(t *testing.T) {
 		assert.Contains(t, out, "✅ 宣言の外のアカウントのデータが無い（0 アカウント）")
 	})
 
+	// stg に recorder を置かない宣言で、stg は対応表に在るが期待のアカウントではない。
+	runSkippingStg := func(t *testing.T, responses map[string]awsResult) (string, *fakeAWS, error) {
+		t.Helper()
+
+		o := aggOptions()
+		o.readFile = readFiles(withFile(aggFiles(), path.Join(accountBaselineFromSectool, abMainFile), abMainSkipping("stg")))
+		f := newFakeAWS(t, responses)
+
+		var out bytes.Buffer
+
+		err := checkAggregator(o, testClient(f), &out)
+
+		return out.String(), f, err
+	}
+
+	stg := aggAccount("8")
+
+	t.Run("recorder を置かない env のアカウントにデータが在れば ❌ で、数が0なら数えない", func(t *testing.T) {
+		t.Parallel()
+
+		base := []string{}
+		for _, id := range aggPlaced() {
+			if id != stg {
+				base = append(base, group(id, "15"))
+			}
+		}
+
+		out, f, err := runSkippingStg(t, with(okAggregatorResponses(), aggByAccount, counts(groupByAccount, append(base, group(stg, "1"))...)))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ 宣言の外のアカウントのデータが無い（1 アカウント）")
+		assert.NotContains(t, f.joined(), aggByRegion(stg))
+
+		out, _, err = runSkippingStg(t, with(okAggregatorResponses(), aggByAccount, counts(groupByAccount, append(base, group(stg, "0"))...)))
+		require.NoError(t, err)
+		assert.Contains(t, out, "✅ 宣言の外のアカウントのデータが無い（0 アカウント）")
+	})
+
+	t.Run("recorder を置かない env と置く env が同じアカウントに解ければ errAWSResponse で、aggregator を読まない", func(t *testing.T) {
+		t.Parallel()
+
+		items := []string{}
+		for env, id := range aggIDs() {
+			if env == "stg" {
+				id = aggDev()
+			}
+			if env != "admin" {
+				items = append(items, `"`+env+`":"`+id+`"`)
+			}
+		}
+
+		_, f, err := runSkippingStg(t, with(okAggregatorResponses(), accountIDsParam, paramResponse(`{`+strings.Join(items, ",")+`}`)))
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.NotContains(t, f.joined(), describeAggregators)
+	})
+
 	t.Run("アカウントごとの数に、データの在る宣言のアカウントが現れなければ ❌", func(t *testing.T) {
 		t.Parallel()
 

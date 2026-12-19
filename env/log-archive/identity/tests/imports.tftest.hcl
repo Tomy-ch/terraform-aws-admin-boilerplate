@@ -438,6 +438,15 @@ run "guardduty_retiring_account_at_cap" {
     )
     error_message = "identity root の集合と、同じ一覧から legacy も除いた集合の差が legacy の ID だけになっていないか、件数が退役の一覧を除いた8件になっていません。"
   }
+
+  # Config の送信元は config_source_envs の6つだけで、共有の一覧の残り（old・legacy）を入れない。GuardDuty との差はその2つの ID。
+  assert {
+    condition = (
+      local.audit_evidence_sources.config_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"]) &&
+      setsubtract(local.audit_evidence_sources.guardduty_finding_account_ids, local.audit_evidence_sources.config_account_ids) == toset(["777777777777", "888888888888"])
+    )
+    error_message = "audit-evidence の boundary の送信元が、Config は config_source_envs の6つの env の ID だけ、GuardDuty との差は共有の一覧の残りの2つの ID になっていません。"
+  }
 }
 
 # 払い出しは dev・stg・prd の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
