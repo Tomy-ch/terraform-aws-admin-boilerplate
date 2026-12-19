@@ -218,6 +218,8 @@ func Test_checkOpsLedgerStage2(t *testing.T) {
 
 			responses := oplResponses(t)
 			responses[accountIDsParam] = accountIDsOf(t, `{"security":"333333333333","log-archive":"`+auditLA+`","dev":"444444444444"}`)
+			// 対応表の欠けは KMS を読む前に止めるので、Key Policy の応答を置かない（読めば fake が落とす）。
+			delete(responses, oplKeyPolicy)
 			if aliasMissing {
 				responses[oplDescribe] = fail(t, "An error occurred (NotFoundException) when calling the DescribeKey operation")
 			}
