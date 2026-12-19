@@ -63,11 +63,11 @@ data "aws_region" "current" {}
 data "aws_kms_key" "ops_ledger" {
   count = var.ops_ledger_key_lookup ? 1 : 0
 
-  key_id = "arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${var.log_archive_account_id}:alias/${var.project}-log-archive-ops-ledger"
+  key_id = "arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${var.ops_ledger_key_account_id}:alias/${var.project}-log-archive-ops-ledger"
 
   lifecycle {
     postcondition {
-      condition     = self.aws_account_id == var.log_archive_account_id && self.enabled && self.key_state == "Enabled"
+      condition     = self.aws_account_id == var.ops_ledger_key_account_id && self.enabled && self.key_state == "Enabled"
       error_message = "記録の鍵の alias が、log-archive のアカウントの有効な鍵を指していません（アカウント ${self.aws_account_id}、enabled ${self.enabled}、key_state ${self.key_state}）。"
     }
   }

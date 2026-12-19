@@ -52,15 +52,16 @@ module "deployment_identity" {
     repository_id       = "1370808564"
     previous_repository = "terraform-aws-boilerplate"
   }
-  state_bucket_arn        = module.state_backend.bucket_arn
-  state_key_arn           = module.state_backend.state_key_arn
-  output_key_arn          = module.state_backend.output_key_arn
-  plan_output_bucket_arn  = module.state_backend.plan_output_bucket_arn
-  apply_output_bucket_arn = module.state_backend.apply_output_bucket_arn
-  break_glass_arns        = [local.break_glass_arn]
-  management_account_id   = data.aws_organizations_organization.this.master_account_id
-  log_archive_account_id  = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
-  ops_ledger_key_lookup   = local.ops_ledger_key_lookup
+  state_bucket_arn          = module.state_backend.bucket_arn
+  state_key_arn             = module.state_backend.state_key_arn
+  output_key_arn            = module.state_backend.output_key_arn
+  plan_output_bucket_arn    = module.state_backend.plan_output_bucket_arn
+  apply_output_bucket_arn   = module.state_backend.apply_output_bucket_arn
+  break_glass_arns          = [local.break_glass_arn]
+  management_account_id     = data.aws_organizations_organization.this.master_account_id
+  log_archive_account_id    = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
+  ops_ledger_key_lookup     = local.ops_ledger_key_lookup
+  ops_ledger_key_account_id = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
   service = {
     github = {
       owner         = "Tomy-ch"

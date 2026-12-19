@@ -15,18 +15,19 @@ mock_provider "aws" {
 }
 
 variables {
-  project                 = "tabp"
-  env                     = "dev"
-  github                  = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789" }
-  state_bucket_arn        = "arn:aws:s3:::tabp-dev-tfstate-123456789012-ap-northeast-1-an"
-  state_key_arn           = "arn:aws:kms:ap-northeast-1:123456789012:key/abcdef01-2345-6789-abcd-ef0123456789"
-  output_key_arn          = "arn:aws:kms:ap-northeast-1:123456789012:key/5678abcd-2345-6789-abcd-ef0123456789"
-  plan_output_bucket_arn  = "arn:aws:s3:::tabp-dev-tfplan-123456789012-ap-northeast-1-an"
-  apply_output_bucket_arn = "arn:aws:s3:::tabp-dev-tfapply-123456789012-ap-northeast-1-an"
-  break_glass_arns        = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
-  provision_service       = false
-  log_archive_account_id  = "333333333333"
-  ops_ledger_key_lookup   = true
+  project                   = "tabp"
+  env                       = "dev"
+  github                    = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789" }
+  state_bucket_arn          = "arn:aws:s3:::tabp-dev-tfstate-123456789012-ap-northeast-1-an"
+  state_key_arn             = "arn:aws:kms:ap-northeast-1:123456789012:key/abcdef01-2345-6789-abcd-ef0123456789"
+  output_key_arn            = "arn:aws:kms:ap-northeast-1:123456789012:key/5678abcd-2345-6789-abcd-ef0123456789"
+  plan_output_bucket_arn    = "arn:aws:s3:::tabp-dev-tfplan-123456789012-ap-northeast-1-an"
+  apply_output_bucket_arn   = "arn:aws:s3:::tabp-dev-tfapply-123456789012-ap-northeast-1-an"
+  break_glass_arns          = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  provision_service         = false
+  log_archive_account_id    = "333333333333"
+  ops_ledger_key_lookup     = true
+  ops_ledger_key_account_id = "333333333333"
 
   ledger_key = "arn:aws:kms:ap-northeast-1:333333333333:key/9999abcd-12ab-34cd-56ef-1234567890ab"
 }
@@ -132,14 +133,40 @@ run "rejects_stage_2_in_log_archive" {
   expect_failures = [var.ops_ledger_key_lookup]
 }
 
-run "rejects_stage_2_without_log_archive" {
+run "rejects_stage_2_without_key_account" {
   command = plan
 
   variables {
-    log_archive_account_id = null
+    ops_ledger_key_account_id = null
   }
 
   expect_failures = [var.ops_ledger_key_lookup]
+}
+
+# 鍵を探す ID は、記録のアカウント（log_archive_account_id）と別に受け、返った鍵のアカウントもその ID と照らす。
+run "stage_2_checks_key_against_key_account" {
+  command = plan
+
+  variables {
+    ops_ledger_key_account_id = "444444444444"
+  }
+
+  override_data {
+    target = data.aws_kms_key.ops_ledger
+    values = { arn = "arn:aws:kms:ap-northeast-1:333333333333:key/9999abcd-12ab-34cd-56ef-1234567890ab", aws_account_id = "333333333333", enabled = true, key_state = "Enabled" }
+  }
+
+  expect_failures = [data.aws_kms_key.ops_ledger]
+}
+
+run "rejects_malformed_key_account" {
+  command = plan
+
+  variables {
+    ops_ledger_key_account_id = "33333333333"
+  }
+
+  expect_failures = [var.ops_ledger_key_account_id]
 }
 
 # key_state だけが Enabled で enabled が偽の鍵も拒む（enabled の検査が key_state に畳まれていないこと）。

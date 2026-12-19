@@ -52,6 +52,8 @@ module "deployment_identity" {
 
   log_archive_account_id = lookup(module.organization_baseline.account_ids, "log-archive", null)
   ops_ledger_key_lookup  = local.ops_ledger_key_lookup
+  # 鍵を探す ID は、organization_baseline の変更を待たずに読む前回の apply の値（repository-wide/ADR-0605 決定10）。
+  ops_ledger_key_account_id = one([for v in data.aws_ssm_parameter.account_ids[*].insecure_value : jsondecode(v)["log-archive"]])
 
   organization = module.organization_baseline.organization
 
@@ -87,6 +89,13 @@ module "organization_baseline" {
 
   organization_policy_attach_role_arn = module.deployment_identity.organization_policy_attach_role_arn
   bootstrap_executor_user_name        = local.bootstrap_executor_user_name
+}
+
+# 段2 だけで読む。段1 では parameter の存在を求めない（新しい組織では、この root の初回の apply が作る）。
+data "aws_ssm_parameter" "account_ids" {
+  count = local.ops_ledger_key_lookup ? 1 : 0
+
+  name = "/tabp/organization-baseline/account-ids"
 }
 
 locals {
