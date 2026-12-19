@@ -763,12 +763,6 @@ run "policies" {
         Resource = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
       },
       {
-        Sid      = "ManageOutputKey"
-        Effect   = "Allow"
-        Action   = ["kms:EnableKeyRotation", "kms:PutKeyPolicy"]
-        Resource = "arn:aws:kms:ap-northeast-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
-      },
-      {
         Sid       = "CreateChatbotServiceLinkedRole"
         Effect    = "Allow"
         Action    = "iam:CreateServiceLinkedRole"
@@ -796,7 +790,7 @@ run "policies" {
         Condition = { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3"] } }
       },
     ]
-    error_message = "apply-identity の role の manage の policy の文書が、3つの Bucket の設定、apply の出力の Bucket の作成、OIDC provider の管理、state の鍵の rotation と Key Policy の設定、出力の鍵と alias の作成、Chatbot の service-linked role の作成と description の更新、apply と plan の role への付与だけになっていません。"
+    error_message = "apply-identity の role の manage の policy の文書が、3つの Bucket の設定、apply の出力の Bucket の作成、OIDC provider の管理、state の鍵の rotation と Key Policy の設定、鍵と alias の作成、Chatbot の service-linked role の作成と description の更新、apply と plan の role への付与だけになっていません。"
   }
 
   assert {
@@ -2016,7 +2010,6 @@ run "key_arn_follows_input" {
       one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadOutputKey"]),
       one([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s.Resource[1] if(s.Effect == "Deny" && contains(flatten([try(s.Action, [])]), "kms:ScheduleKeyDeletion") && !can(s.Condition))]),
       one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ReadOutputKey"]),
-      one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Resource if s.Sid == "ManageOutputKey"]),
       ] == [
       "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789",
       "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789",
@@ -2025,9 +2018,8 @@ run "key_arn_follows_input" {
       "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789",
       "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789",
       "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789",
-      "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789",
     ]
-    error_message = "plan の読み取り、apply の Deny、apply-identity の読み取りと manage の policy の管理の Resource が、入力の鍵の ARN になっていません。"
+    error_message = "plan の読み取り、apply の Deny、apply-identity の読み取りと manage の policy の state の鍵の管理の Resource が、入力の鍵の ARN になっていません。"
   }
 }
 
@@ -2130,7 +2122,7 @@ run "accepts_break_glass_role_name_with_underscore_outside_admin" {
     env                          = "dev"
     image_registry_repositories  = ["app"]
     provision_service            = true
-    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}

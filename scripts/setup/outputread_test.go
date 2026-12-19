@@ -47,12 +47,6 @@ module "kms" {
 
 	name = local.state_name
 }
-
-module "output_kms" {
-	source = "../../modules/kms"
-
-	name = "${var.project}-${var.env}-tfoutput"
-}
 `
 	orBackendDecl = `terraform {
 	backend "s3" {
@@ -986,7 +980,7 @@ func Test_readOutputReadDecl(t *testing.T) {
 		"鍵の name が local の属性の参照": {"dev", func(m map[string]string) {
 			m[backend] = strings.Replace(orBackendTF, "name = local.state_name", "name = local.state_name.x", 1)
 		}, errDeclShape},
-		"鍵の module が出力の鍵だけ": {"dev", func(m map[string]string) {
+		"鍵の module の名前が kms でない": {"dev", func(m map[string]string) {
 			m[backend] = strings.Replace(orBackendTF, `module "kms"`, `module "state_kms"`, 1)
 		}, errDeclShape},
 		"state-backend が無い": {"dev", func(m map[string]string) { delete(m, backend) }, errHCL},
@@ -1345,11 +1339,11 @@ func Test_getObject(t *testing.T) {
 	})
 }
 
-func Test_outputKeyARN(t *testing.T) {
+func Test_stateKeyARN(t *testing.T) {
 	t.Parallel()
 
 	key := func(r awsResult) (string, error) {
-		return outputKeyARN(testClient(newFakeAWS(t, map[string]awsResult{"kms describe-key --key-id alias/a": r})), "alias/a")
+		return stateKeyARN(testClient(newFakeAWS(t, map[string]awsResult{"kms describe-key --key-id alias/a": r})), "alias/a")
 	}
 
 	t.Run("Enabled の鍵の ARN を返す", func(t *testing.T) {

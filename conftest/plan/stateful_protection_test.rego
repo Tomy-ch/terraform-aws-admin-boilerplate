@@ -979,3 +979,77 @@ test_violation_ops_notification_us_east_1_retirement_after_apply if {
 		}
 	}
 }
+
+# --- 管理から外す旧の出力の鍵（宣言 stateful_protection.allow をそのまま読む） ---
+
+# root ごとに forget する address。aws_kms_alias は保護の型の外なので、許可には載らない。
+retired_own := [
+	{"address": "module.state_backend.module.output_kms.aws_kms_key.this", "type": "aws_kms_key"},
+	{"address": "module.state_backend.module.output_kms.aws_kms_key_policy.this", "type": "aws_kms_key_policy"},
+	{"address": "module.state_backend.module.output_kms.aws_kms_alias.this", "type": "aws_kms_alias"},
+]
+
+retired_service := [
+	{"address": "module.state_backend.module.service_backend[0].aws_kms_key.output", "type": "aws_kms_key"},
+	{"address": "module.state_backend.module.service_backend[0].aws_kms_alias.output", "type": "aws_kms_alias"},
+]
+
+retired_roots := {
+	"admin-identity": retired_own,
+	"security-identity": retired_own,
+	"log-archive-identity": retired_own,
+	"dev-identity": array.concat(retired_own, retired_service),
+	"stg-identity": array.concat(retired_own, retired_service),
+	"prd-identity": array.concat(retired_own, retired_service),
+}
+
+retired_plan(root, rcs, prior) := plan_with_state(sprintf("tmp/ci-plan/%s.json", [root]), rcs, prior)
+
+forgets(xs) := [change(x.address, x.type, ["forget"]) | some x in xs]
+
+retired_messages(root, rcs, prior) := {m |
+	some m in stateful_protection.deny with input as retired_plan(root, rcs, prior)
+	regex.match(`^\[PLAN-STATE-(01|02|11)\]`, m)
+}
+
+# 6つの root のそれぞれで、宣言の許可が、その root の保護の型の forget とちょうど合う。
+test_pass_retired_output_keys_forget_in_every_root if {
+	every root, xs in retired_roots {
+		count(retired_messages(root, forgets(xs), [x.address | some x in xs])) == 0
+	}
+	count(retired_roots) == count(data.policy_plan.stateful_protection.allow)
+}
+
+# 宣言の許可は、root ごとに、forget する address のうち保護の型のものとちょうど同じである（本リポジトリの2件、払い出しで3件）。
+test_retired_output_keys_allow_matches_protected_forgets if {
+	protected := {t | some t in data.policy_plan.stateful_protection.protected_types}
+	every root, xs in retired_roots {
+		{a.address | some a in data.policy_plan.stateful_protection.allow[root]} == {x.address | some x in xs; x.type in protected}
+	}
+	count([a | some _, entries in data.policy_plan.stateful_protection.allow; some a in entries]) == 15
+}
+
+test_violation_retired_output_key_forget_missing if {
+	every root, xs in retired_roots {
+		rest := [x | some x in xs; x.type != "aws_kms_key_policy"]
+		some m in retired_messages(root, forgets(rest), [x.address | some x in xs])
+		startswith(m, sprintf("[PLAN-STATE-02] tmp/ci-plan/%s.json: 許可の宣言 module.state_backend.module.output_kms.aws_kms_key_policy.this", [root]))
+	}
+}
+
+test_violation_retired_output_key_forget_beyond_allow if {
+	every root, xs in retired_roots {
+		extra := {"address": "module.state_backend.module.kms.aws_kms_key.this", "type": "aws_kms_key"}
+		all := array.concat(xs, [extra])
+		some m in retired_messages(root, forgets(all), [x.address | some x in all])
+		startswith(m, sprintf("[PLAN-STATE-01] tmp/ci-plan/%s.json: 保護の対象 module.state_backend.module.kms.aws_kms_key.this", [root]))
+	}
+}
+
+# 当てた後の plan（前の state にも removal にも無い）は、許可が残る限り root ごとに 11 で落ちる。
+test_violation_retired_output_key_allow_left_after_apply if {
+	every root, _ in retired_roots {
+		some m in retired_messages(root, [], [])
+		startswith(m, sprintf("[PLAN-STATE-11] tmp/ci-plan/%s.json", [root]))
+	}
+}

@@ -992,7 +992,7 @@ func ciPermissionsStep(args []string, d deps, stdout io.Writer) (string, error) 
 	return "✅ CI の role の権限が表と一致しました", s.save(statePath)
 }
 
-// ciRunPermissions は、plan の JSON と Policy Test の宣言（出力の鍵の作成の宣言を bootstrap-check が読む）を作業ディレクトリへ
+// ciRunPermissions は、plan の JSON と Policy Test の宣言（policy_structures の宣言を bootstrap-check が読む）を作業ディレクトリへ
 // 写し、bootstrap-check を project と region の operand で
 // 1回だけ起動します。bootstrap-check の出力は、12桁の数字を伏せてから stdout と stderr へ
 // 出します（bootstrap-check も伏せる。二重の守り）。bootstrap-check が書いた aws の error の文は全文へ足し、ログには

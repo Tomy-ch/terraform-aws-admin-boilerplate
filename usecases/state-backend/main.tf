@@ -60,18 +60,13 @@ module "kms" {
   }
 }
 
-# 2つの出力の Bucket が state の鍵へ切り替える前に書いた版を読む鍵。割当は state-backend/ADR-0201 決定5・10。
-module "output_kms" {
-  source = "../../modules/kms"
+# 出力の Bucket は state の鍵で暗号化する（state-backend/ADR-0201 決定5）。使わない出力の鍵を、消さずに state から外す。CI の apply
+# の role は鍵を消せないので、削除の予約は所有者が break-glass の role で行う（deployment-identity/ADR-0201 決定18）。
+removed {
+  from = module.output_kms
 
-  name = "${var.project}-${var.env}-tfoutput"
-  users = {
-    roles = [
-      { arn = var.ci_role_arns.plan, via = "s3", access = "read-write", object_prefixes = module.plan_output.writer_object_prefixes[var.ci_role_arns.plan] },
-      { arn = var.ci_role_arns.apply_identity, via = "s3", access = "read-write", object_prefixes = module.plan_output.writer_object_prefixes[var.ci_role_arns.apply_identity] },
-      { arn = var.ci_role_arns.apply, via = "s3", access = "read-write", object_prefixes = module.apply_output.writer_object_prefixes[var.ci_role_arns.apply] },
-    ]
-    permission_sets = local.output_readers
+  lifecycle {
+    destroy = false
   }
 }
 

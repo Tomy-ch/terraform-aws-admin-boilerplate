@@ -61,7 +61,7 @@ variables {
     Bool         = { "kms:MultiRegion" = "false" }
   }
   provision_service     = true
-  service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+  service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
   service_state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
 }
 
@@ -108,7 +108,7 @@ run "service_in_dev" {
           BoolIfExists         = { "kms:MultiRegion" = "false" }
         }
       },
-      { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = [for n in ["tfstate", "tfoutput"] : "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-svc-dev-${n}"] },
+      { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = [for n in ["tfstate"] : "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-svc-dev-${n}"] },
       {
         Sid       = "CreateServicePlanRole"
         Effect    = "Allow"
@@ -192,7 +192,6 @@ run "service_in_dev" {
       "apply_identity|inline|ReadStateKey",
       "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceKeyAliases",
       "apply_identity|tabp-dev-ci-apply-identity-manage|DescribeOpsLedgerKey",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|ManageOutputKey",
       "apply_identity|tabp-dev-ci-apply-identity-manage|ManageStateKey",
       "plan|inline|ReadOutputKey",
       "plan|inline|ReadStateKey",
@@ -210,13 +209,13 @@ run "service_in_dev" {
       one([for st in [for x in jsondecode(aws_iam_policy.workload_read.policy).Statement : x if contains(keys(x), "Sid")] : [st.Action, st.Resource, st.Condition] if st.Sid == "ReadWorkloadKeys"]),
       one([for st in [for x in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : x if contains(keys(x), "Sid")] : [st.Action, st.Resource] if st.Sid == "DescribeLogArchiveKeys"]),
       ] == [
-      [[["kms:EnableKeyRotation", "kms:PutKeyPolicy"], "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"], [["kms:EnableKeyRotation", "kms:PutKeyPolicy"], "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"]],
+      [[["kms:EnableKeyRotation", "kms:PutKeyPolicy"], "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"]],
       [[["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"], [["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"]],
       [[["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"], [["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"]],
       [["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], ["arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:us-east-1:111111111111:key/*"], var.service_key_conditions],
       ["kms:DescribeKey", "arn:aws:kms:ap-northeast-1:333333333333:key/*"],
     ]
-    error_message = "dev の、この変更の前から在る鍵の文（state の鍵と出力の鍵の管理と、plan と apply-identity の読み取り、workload の鍵の読み取り、log-archive の鍵の参照）の中身が変わっています。"
+    error_message = "dev の、この変更の前から在る鍵の文（state の鍵の管理と、plan と apply-identity の読み取り、workload の鍵の読み取り、log-archive の鍵の参照）の中身が変わっています。"
   }
 
   # 走査の候補の policy が、各 role に実際に付く managed policy をすべて覆う（候補に無い policy が黙って走査から落ちない）。
@@ -267,7 +266,7 @@ run "service_follows_region_and_partition" {
     env                         = "stg"
     image_registry_repositories = ["app"]
     provision_service           = true
-    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "acme-svc-stg-tfstate-111111111111-us-gov-west-1-an", plan = "acme-svc-stg-tfplan-111111111111-us-gov-west-1-an", apply = "acme-svc-stg-tfapply-111111111111-us-gov-west-1-an" }, key_alias_names = { state = "alias/acme-svc-stg-tfstate", output = "alias/acme-svc-stg-tfoutput" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "acme-svc-stg-tfstate-111111111111-us-gov-west-1-an", plan = "acme-svc-stg-tfplan-111111111111-us-gov-west-1-an", apply = "acme-svc-stg-tfapply-111111111111-us-gov-west-1-an" }, key_alias_names = { state = "alias/acme-svc-stg-tfstate" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn       = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     state_bucket_arn            = "arn:aws-us-gov:s3:::acme-stg-tfstate-111111111111-us-gov-west-1-an"
     state_key_arn               = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -297,7 +296,7 @@ run "service_follows_region_and_partition" {
       ] == [
       [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws-us-gov:s3:::acme-svc-stg-${n}-111111111111-us-gov-west-1-an"],
       "arn:aws-us-gov:ssm:us-gov-west-1:111111111111:parameter/acme/deployment-identity/service-contract",
-      [for n in ["tfstate", "tfoutput"] : "arn:aws-us-gov:kms:us-gov-west-1:111111111111:alias/acme-svc-stg-${n}"],
+      [for n in ["tfstate"] : "arn:aws-us-gov:kms:us-gov-west-1:111111111111:alias/acme-svc-stg-${n}"],
       { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::111111111111:policy/acme-stg-ci-service-resource-boundary" } },
       "us-gov-west-1",
       { StringEquals = { "aws:RequestedRegion" = "us-gov-west-1" } },
@@ -335,7 +334,7 @@ run "service_follows_region_and_partition" {
           BoolIfExists         = { "kms:MultiRegion" = "false" }
         }
       },
-      { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = [for n in ["tfstate", "tfoutput"] : "arn:aws-us-gov:kms:us-gov-west-1:111111111111:alias/acme-svc-stg-${n}"] },
+      { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = [for n in ["tfstate"] : "arn:aws-us-gov:kms:us-gov-west-1:111111111111:alias/acme-svc-stg-${n}"] },
       {
         Sid       = "CreateServicePlanRole"
         Effect    = "Allow"
@@ -389,7 +388,7 @@ run "service_in_prd" {
     env                         = "prd"
     image_registry_repositories = ["app"]
     provision_service           = true
-    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn       = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     state_bucket_arn            = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn      = "arn:aws:s3:::tabp-prd-tfplan-111111111111-ap-northeast-1-an"
@@ -426,7 +425,7 @@ run "service_in_prd" {
           BoolIfExists         = { "kms:MultiRegion" = "false" }
         }
       },
-      { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = [for n in ["tfstate", "tfoutput"] : "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-svc-prd-${n}"] },
+      { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = [for n in ["tfstate"] : "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-svc-prd-${n}"] },
       {
         Sid       = "CreateServicePlanRole"
         Effect    = "Allow"
@@ -835,7 +834,7 @@ run "service_two_state_keys" {
   command = plan
 
   variables {
-    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "2", state_keys = ["a/terraform.tfstate", "b/terraform.tfstate"], registry_project = "acmesvc" }
+    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate" }, contract_version = "2", state_keys = ["a/terraform.tfstate", "b/terraform.tfstate"], registry_project = "acmesvc" }
   }
 
   assert {
@@ -883,7 +882,7 @@ run "service_registry_project_same_as_project" {
   command = plan
 
   variables {
-    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "tabp" }
+    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "tabp" }
   }
 
   expect_failures = [aws_ssm_parameter.service_contract]

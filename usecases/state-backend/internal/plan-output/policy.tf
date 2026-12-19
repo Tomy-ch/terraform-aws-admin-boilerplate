@@ -20,7 +20,7 @@ locals {
     }
   ]
 
-  # 書き手が暗号化の header で既定の鍵を外せば、出力の鍵の Key Policy が読み手を限らなくなる（決定10）。否定の演算子は
+  # 書き手が暗号化の header で既定の鍵を外せば、state の鍵の Key Policy が読み手を限らなくなる（決定10）。否定の演算子は
   # 条件キーが無い要求で真になるので、Null で header が在ることを確かめてから値を比べる（modules/s3 の state Bucket と同じ形）。
   encryption_statements = [
     {

@@ -8,7 +8,7 @@ output "bucket_names" {
 }
 
 output "key_alias_names" {
-  description = "state の鍵と出力の鍵の alias の名前。入力だけから決まる。"
+  description = "state の鍵の alias の名前（`state`）。入力だけから決まる。"
   value       = local.alias_names
 }
 
@@ -17,19 +17,9 @@ output "state_key_arn" {
   value       = aws_kms_key.state.arn
 }
 
-output "output_key_arn" {
-  description = "出力の鍵の ARN。"
-  value       = aws_kms_key.output.arn
-}
-
 output "state_key_policy" {
   description = "state の鍵の Key Policy（JSON の文字列）。テストが文を確かめるための出力。"
   value       = aws_kms_key.state.policy
-}
-
-output "output_key_policy" {
-  description = "出力の鍵の Key Policy（JSON の文字列）。テストが文を確かめるための出力。"
-  value       = aws_kms_key.output.policy
 }
 
 output "state_object_writers" {

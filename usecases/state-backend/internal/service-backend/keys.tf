@@ -2,7 +2,7 @@
 # e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # e38a8e0a（tag）: tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たない。撤回: 共通の tag 入力を配線したとき。
 
-# 2本の鍵は、最初の CreateKey から最終の Key Policy を持つ。同じ鍵を指す aws_kms_key_policy は置かない（state-backend/ADR-0002
+# 鍵は、最初の CreateKey から最終の Key Policy を持つ。同じ鍵を指す aws_kms_key_policy は置かない（state-backend/ADR-0002
 # 決定7。層の宣言の inline_owned_modules）。文書は conftest/plan の plan.kms_key_policy が見る（kms_key_policy.provisioned）。
 
 data "aws_caller_identity" "current" {}
@@ -74,14 +74,9 @@ locals {
         Resource  = "*"
         Condition = { StringEquals = merge(local.via_s3, { "kms:EncryptionContext:aws:s3:arn" = local.lock_objects }) }
       },
-    ])
-  })
-
-  output_key_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = concat(local.administration, [
+      # 出力の書き手は、state と lock の文と分けて、それぞれが書く出力の Bucket の object に限る（state-backend/ADR-0002 決定7）。
       {
-        Sid       = "ServicePlanViaS3ReadWrite"
+        Sid       = "ServicePlanOutputViaS3ReadWrite"
         Effect    = "Allow"
         Principal = { AWS = [var.service_role_arns.plan] }
         Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
@@ -92,7 +87,7 @@ locals {
         }
       },
       {
-        Sid       = "ServiceBackendViaS3ReadWrite"
+        Sid       = "ServiceBackendOutputViaS3ReadWrite"
         Effect    = "Allow"
         Principal = { AWS = [var.service_role_arns.backend] }
         Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
@@ -149,27 +144,25 @@ resource "aws_kms_key" "state" {
   }
 }
 
-resource "aws_kms_key" "output" {
-  depends_on = [var.provisioning_grant]
-
-  description                        = "${local.name_prefix}-tfoutput"
-  key_usage                          = "ENCRYPT_DECRYPT"
-  customer_master_key_spec           = "SYMMETRIC_DEFAULT"
-  multi_region                       = false
-  is_enabled                         = true
-  enable_key_rotation                = true
-  rotation_period_in_days            = 365
-  deletion_window_in_days            = 30
-  bypass_policy_lockout_safety_check = false
-  policy                             = local.output_key_policy
-}
-
 resource "aws_kms_alias" "state" {
   name          = local.alias_names.state
   target_key_id = aws_kms_key.state.key_id
 }
 
-resource "aws_kms_alias" "output" {
-  name          = local.alias_names.output
-  target_key_id = aws_kms_key.output.key_id
+# 出力の Bucket は state の鍵で暗号化する。使わない出力の鍵と alias を、消さずに state から外す。削除の予約は所有者が break-glass の
+# role で行う（state-backend/ADR-0002 決定7 はどの CI の role にも kms:ScheduleKeyDeletion を許さない）。
+removed {
+  from = aws_kms_key.output
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_kms_alias.output
+
+  lifecycle {
+    destroy = false
+  }
 }

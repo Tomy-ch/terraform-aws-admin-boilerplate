@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/tfoutput"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 
 	"github.com/stretchr/testify/assert"
@@ -90,6 +91,8 @@ func Test_entries(t *testing.T) {
 			"ops-subscriptions-check":                    nil,
 			"ops-resubscribe":                            {"chatbot update-slack-channel-configuration"},
 			"ops-us-east-1-retire":                       {"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"},
+			"state-backend-output-key-versions":          nil,
+			"state-backend-output-key-retire":            {"kms put-key-policy", "kms schedule-key-deletion", "kms delete-alias"},
 			"audit-vault-check":                          nil,
 			"audit-describe-key-check":                   nil,
 			"audit-writer-check":                         nil,
@@ -164,6 +167,8 @@ func Test_entries(t *testing.T) {
 			"audit-guardduty-replication-backfill":       {"s3api head-object"},
 			"audit-guardduty-replication-backfill-check": {"s3api head-object"},
 			"audit-guardduty-retire-drain-check":         {"s3api head-object"},
+			"state-backend-output-key-versions":          {"s3api head-object"},
+			"state-backend-output-key-retire":            {"s3api head-object"},
 		}
 
 		for name, e := range entries {
@@ -358,6 +363,21 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", updateCall(opsUSTopicARN)},
+		// 版が1件在る Bucket を通し、R の client が namedReads の head-object を打つことを見る。
+		"state-backend-output-key-versions": {[]string{"-usecase", testUsecase, "-profiles", okrProfiles("ro-"), "-require-switched"}, func(t *testing.T) *fakeAWS {
+			return okrWorld(t, okrSpec{})
+		}, "", "s3api head-object --bucket " + okrBucket("prd", false, tfoutput.BucketApply) + " --key pr/1 --version-id v1" + okrRead("prd")},
+		// 9本とも PendingDeletion で alias だけが残る世界で、控えを書かずに alias を消し、読み戻す。
+		"state-backend-output-key-retire": {[]string{"-usecase", testUsecase, "-profiles", okrProfiles("bg-"), "-read-profiles", okrProfiles("ro-"), "-evidence", okrEvidenceFile, "-apply"}, func(t *testing.T) *fakeAWS {
+			state := map[string]string{}
+			for _, env := range outputKeyRetireEnvs {
+				for _, k := range okrKeysOf(env) {
+					state[k.id] = keyStatePending
+				}
+			}
+
+			return okrWorld(t, okrSpec{state: state})
+		}, "tabp\n", okrDelAlias("prd", true)},
 		"ops-us-east-1-retire": {[]string{"-usecase", testUsecase, "-profiles", "dev=bg-dev", "-apply"}, func(t *testing.T) *fakeAWS {
 			return retireWithProfile(retireWorld(t, nil), "bg-dev")
 		}, "tabp\n", retireDelAlias + " --profile bg-dev"},
@@ -474,6 +494,7 @@ func Test_entries(t *testing.T) {
 		"audit-guardduty-retire-drain-check":         {gdRootPath: auditGDRootTF},
 		"audit-guardduty-retire-removal-check":       {gdRootPath: retireRootTF([]string{"dev"})},
 		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(), "ops-us-east-1-retire": retireFiles(),
+		"state-backend-output-key-versions": okrFiles(t), "state-backend-output-key-retire": okrFiles(t),
 		"dns-delegation-values": dnsFiles(), "dns-signing-check": dnsFiles(), "dns-ksk-activate": dnsFiles(),
 		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
@@ -601,8 +622,13 @@ func Test_entries(t *testing.T) {
 				assert.Equal(t, []string{"organizations list-accounts --profile " + icOrgProfile, "organizations describe-organization --profile " + icOrgProfile,
 					"sts get-caller-identity"}, f.joined()[:3])
 			case entries[name].perProfile:
-				// 主体の確かめは、組ごとの profile の client で行う。
-				assert.Equal(t, "sts get-caller-identity --profile bg-dev", f.joined()[0])
+				// 主体の確かめは、組ごとの profile の client で行う。退役の鍵の入口は、読み取りの R を先に確かめる。
+				first := map[string]string{
+					"ops-us-east-1-retire":              "sts get-caller-identity --profile bg-dev",
+					"state-backend-output-key-versions": "sts get-caller-identity" + okrRead("admin"),
+					"state-backend-output-key-retire":   "sts get-caller-identity" + okrRead("admin"),
+				}
+				assert.Equal(t, first[name], f.joined()[0])
 			case len(entries[name].writes) > 0:
 				assert.Equal(t, "sts get-caller-identity", f.joined()[0])
 			case strings.HasPrefix(name, "audit-") || readsCaller[name]:
@@ -862,6 +888,60 @@ func Test_parseArgs(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, o.groups)
 	})
+
+	okrVersions := []string{"state-backend-output-key-versions", "-project", "p", "-usecase", "u", "-profiles", "dev=a"}
+	okrRetire := []string{"state-backend-output-key-retire", "-project", "p", "-usecase", "u", "-profiles", "dev=b", "-read-profiles", "dev=a", "-evidence", "e.json"}
+
+	t.Run("退役の鍵の2つの入口は、それぞれの旗を受ける", func(t *testing.T) {
+		t.Parallel()
+
+		o, e, err := parseArgs(append(slices.Clone(okrVersions), "-require-switched"))
+		require.NoError(t, err)
+		assert.True(t, o.requireSwitched)
+		assert.True(t, e.perProfile)
+		assert.False(t, e.apply)
+		assert.Empty(t, e.writes)
+
+		o, e, err = parseArgs(append(slices.Clone(okrRetire), "-apply"))
+		require.NoError(t, err)
+		assert.Equal(t, "dev=a", o.readProfiles)
+		assert.Equal(t, "e.json", o.evidence)
+		assert.True(t, o.apply)
+		assert.True(t, e.perProfile)
+		assert.True(t, e.apply)
+		assert.NotEmpty(t, e.writes)
+	})
+
+	for name, tc := range map[string]struct {
+		args []string
+		msg  string
+	}{
+		"読む入口に -read-profiles":      {append(slices.Clone(okrVersions), "-read-profiles", "dev=a"), "-read-profiles は"},
+		"読む入口に -evidence":           {append(slices.Clone(okrVersions), "-evidence", "e.json"), "-evidence は"},
+		"読む入口に -apply":              {append(slices.Clone(okrVersions), "-apply"), "-apply は"},
+		"書く入口に -require-switched":   {append(slices.Clone(okrRetire), "-require-switched"), "-require-switched は"},
+		"書く入口に -read-profiles が無い":  {append(slices.Clone(okrRetire[:7]), "-evidence", "e.json"), "-read-profiles は"},
+		"書く入口に -evidence が無い":       {slices.Clone(okrRetire[:9]), "-evidence は"},
+		"ほかの入口に -read-profiles":     {[]string{"ops-us-east-1-retire", "-project", "p", "-usecase", "u", "-profiles", "dev=a", "-read-profiles", "dev=a"}, "-read-profiles は"},
+		"ほかの入口に -evidence":          {[]string{"stacksets-access", "-project", "p", "-region", "r", "-evidence", "e.json"}, "-evidence は"},
+		"ほかの入口に -require-switched":  {[]string{"stacksets-access", "-project", "p", "-region", "r", "-require-switched"}, "-require-switched は"},
+		"読む入口に空の -read-profiles":    {append(slices.Clone(okrVersions), "-read-profiles="), "-read-profiles は"},
+		"読む入口に空の -evidence":         {append(slices.Clone(okrVersions), "-evidence="), "-evidence は"},
+		"書く入口に偽の -require-switched": {append(slices.Clone(okrRetire), "-require-switched=false"), "-require-switched は"},
+		"読む入口に -env":                {append(slices.Clone(okrVersions), "-env", "dev"), "-region と -env を受けず"},
+		"読む入口に -region":             {append(slices.Clone(okrVersions), "-region", "r"), "-region と -env を受けず"},
+		"書く入口に -env":                {append(slices.Clone(okrRetire), "-env", "dev"), "-region と -env を受けず"},
+		"書く入口に -region":             {append(slices.Clone(okrRetire), "-region", "r"), "-region と -env を受けず"},
+		"書く入口に -profiles が無い":       {[]string{"state-backend-output-key-retire", "-project", "p", "-usecase", "u", "-read-profiles", "dev=a", "-evidence", "e.json"}, "-profiles は"},
+	} {
+		t.Run(name+"なら errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := parseArgs(tc.args)
+			require.ErrorIs(t, err, errUsage)
+			assert.Contains(t, err.Error(), tc.msg)
+		})
+	}
 
 	bad := map[string]struct {
 		args []string

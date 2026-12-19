@@ -110,11 +110,10 @@ type names struct {
 	prefix   string
 	executor string
 
-	bucket         string
-	planBucket     string
-	applyBucket    string
-	keyAlias       string
-	outputKeyAlias string
+	bucket      string
+	planBucket  string
+	applyBucket string
+	keyAlias    string
 
 	plan           string
 	apply          string
@@ -133,7 +132,6 @@ func newNames(o verifyOptions, account string) names {
 		account: account, region: o.region, project: o.project, prefix: prefix, executor: o.executor,
 		bucket: bucket("tfstate"), planBucket: bucket("tfplan"), applyBucket: bucket("tfapply"),
 		keyAlias:       "alias/" + prefix + "-tfstate",
-		outputKeyAlias: "alias/" + prefix + "-tfoutput",
 		plan:           ciRole(cientry.Plan, cientry.RootIdentity),
 		apply:          ciRole(cientry.Apply, cientry.RootWorkload),
 		applyIdentity:  ciRole(cientry.Apply, cientry.RootIdentity),
