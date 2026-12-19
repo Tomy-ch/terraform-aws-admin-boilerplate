@@ -13,8 +13,9 @@ import (
 )
 
 // 配信元は、admin（管理アカウント、auditAdmin）と log-archive（auditLA）の2つで組む。宣言に無いアカウントには
-// stagingProdAccount を使う。
+// undeclaredAccount を使う。
 const (
+	undeclaredAccount = "555555555555"
 	auditConfigBase   = "AWSLogs/" + auditAdmin + "/Config/"
 	auditLABase       = "AWSLogs/" + auditLA + "/Config/"
 	listLandingBase   = "s3api list-objects-v2 --bucket " + auditLanding + " --prefix "
@@ -461,13 +462,13 @@ func Test_checkConfigSourcePolicy(t *testing.T) {
 		},
 		"配信の文が1つ多い": {
 			func(t *testing.T) awsResult {
-				return landingPolicyOf(t, deliveryOf(auditAdmin), deliveryOf(auditLA), deliveryOf(stagingProdAccount))
+				return landingPolicyOf(t, deliveryOf(auditAdmin), deliveryOf(auditLA), deliveryOf(undeclaredAccount))
 			},
 			line(2, 3), []string{"  宣言に無いアカウントの配信の文: 1 件\n"},
 		},
 		"数は同じで、アカウントが1つ違う": {
 			func(t *testing.T) awsResult {
-				return landingPolicyOf(t, deliveryOf(auditAdmin), deliveryOf(stagingProdAccount))
+				return landingPolicyOf(t, deliveryOf(auditAdmin), deliveryOf(undeclaredAccount))
 			},
 			line(2, 2), []string{"  Bucket Policy に配信の文が無い配信元: log-archive\n", "  宣言に無いアカウントの配信の文: 1 件\n"},
 		},
@@ -498,7 +499,7 @@ func Test_checkConfigSourcePolicy(t *testing.T) {
 		},
 		"宣言の文はそろうが、別の Sid で、宣言に無いアカウントの配信を許す文が在る": {
 			func(t *testing.T) awsResult {
-				return landingPolicyOf(t, deliveryOf(auditAdmin), deliveryOf(auditLA), changed(deliveryOf(stagingProdAccount), "Sid", "SandboxDelivery"))
+				return landingPolicyOf(t, deliveryOf(auditAdmin), deliveryOf(auditLA), changed(deliveryOf(undeclaredAccount), "Sid", "OtherDelivery"))
 			},
 			line(2, 3), []string{malformedLine + "1 件\n"},
 		},
@@ -530,7 +531,7 @@ func Test_checkConfigSourcePolicy(t *testing.T) {
 		"aws:SourceAccount の片方が正しく、大文字と小文字の違う key のもう片方が複数のアカウント": {
 			func(t *testing.T) awsResult {
 				return landingPolicyOf(t, deliveryOf(auditAdmin), changed(deliveryOf(auditLA), "Condition",
-					map[string]any{"StringEquals": map[string]any{"aws:SourceAccount": auditLA, "AWS:SourceAccount": []string{auditLA, stagingProdAccount}}}))
+					map[string]any{"StringEquals": map[string]any{"aws:SourceAccount": auditLA, "AWS:SourceAccount": []string{auditLA, undeclaredAccount}}}))
 			},
 			line(2, 2), []string{"  Bucket Policy に配信の文が無い配信元: log-archive\n", malformedLine + "1 件\n"},
 		},
@@ -1641,9 +1642,9 @@ func Test_auditAccountIDs(t *testing.T) {
 	})
 
 	for name, value := range map[string]string{
-		"対応表の log-archive が別のアカウント":                `{"log-archive":"` + stagingProdAccount + `"}`,
+		"対応表の log-archive が別のアカウント":                `{"log-archive":"` + undeclaredAccount + `"}`,
 		"対応表に log-archive が無い":                     `{"dev":"` + auditLA + `"}`,
-		"対応表の log-archive とほかの env の ID が入れ替わっている": `{"log-archive":"` + stagingProdAccount + `","prd":"` + auditLA + `"}`,
+		"対応表の log-archive とほかの env の ID が入れ替わっている": `{"log-archive":"` + undeclaredAccount + `","prd":"` + auditLA + `"}`,
 	} {
 		t.Run(name+"なら errPrecondition で、ID を文に載せない", func(t *testing.T) {
 			t.Parallel()

@@ -11,15 +11,12 @@ decl := {
 	"organizational_units": {
 		"Security": "module.o.aws_organizations_organizational_unit.top[\"Security\"]",
 		"Workloads": "module.o.aws_organizations_organizational_unit.top[\"Workloads\"]",
-		"Sandbox": "module.o.aws_organizations_organizational_unit.top[\"Sandbox\"]",
-		"PolicyStaging": "module.o.aws_organizations_organizational_unit.top[\"PolicyStaging\"]",
 		"Prod": "module.o.aws_organizations_organizational_unit.workloads[\"Prod\"]",
 		"NonProd": "module.o.aws_organizations_organizational_unit.workloads[\"NonProd\"]",
 	},
 	"accounts": {
-		"log-archive": {"address": "module.o.aws_organizations_account.this[\"log-archive\"]", "ou": "PolicyStaging"},
+		"log-archive": {"address": "module.o.aws_organizations_account.this[\"log-archive\"]", "ou": "Security"},
 		"security": {"address": security_account, "ou": "Security"},
-		"sandbox": {"address": sandbox_address, "ou": "Sandbox"},
 		"dev": {"address": "module.o.aws_organizations_account.this[\"dev\"]", "ou": "NonProd"},
 		"stg": {"address": "module.o.aws_organizations_account.this[\"stg\"]", "ou": "NonProd"},
 		"prd": {"address": "module.o.aws_organizations_account.this[\"prd\"]", "ou": "Prod"},
@@ -27,20 +24,19 @@ decl := {
 	"policies": {k: sprintf("module.o.aws_organizations_policy.this[%q]", [k]) | some k in policy_keys},
 	"attachments": {
 		"deny-leave-and-close": ["Root"],
-		"deny-root-user": ["Security", "Workloads", "Sandbox", "PolicyStaging"],
-		"deny-state-write": ["Security", "Workloads", "Sandbox", "PolicyStaging"],
-		"protect-governance-roles": ["Security", "Workloads", "Sandbox", "PolicyStaging"],
-		"deny-guardduty-stop": ["Sandbox", "PolicyStaging"],
-		"deny-baseline-stop": ["Security", "Workloads", "Sandbox", "PolicyStaging"],
-		"deny-enable-region": ["Security", "Workloads", "Sandbox", "PolicyStaging"],
+		"deny-root-user": ["Security", "Workloads"],
+		"deny-state-write": ["Security", "Workloads"],
+		"protect-governance-roles": ["Security", "Workloads"],
+		"deny-baseline-stop": ["Security", "Workloads"],
+		"deny-enable-region": ["Security", "Workloads"],
 		"protect-log-vault": ["Security"],
-		"data-perimeter-prod-resources": ["NonProd", "Sandbox", "PolicyStaging"],
-		"data-perimeter-org-principals": ["Security", "Workloads", "Sandbox", "PolicyStaging"],
+		"data-perimeter-prod-resources": ["NonProd"],
+		"data-perimeter-org-principals": ["Security", "Workloads"],
 		"data-perimeter-prod-principals": ["Prod"],
-		"ec2-defaults": ["Security", "Workloads", "Sandbox", "PolicyStaging"],
-		"deny-detection-stop": ["PolicyStaging"],
-		"inspector-scans": ["Sandbox", "PolicyStaging"],
-		"guardduty-enablement": ["Security", "Workloads", "Sandbox", "PolicyStaging", "Management"],
+		"ec2-defaults": ["Security", "Workloads"],
+		"deny-detection-stop": [],
+		"inspector-scans": ["Security", "Workloads"],
+		"guardduty-enablement": ["Security", "Workloads", "Management"],
 	},
 	"guardduty": {"features": guardduty_features, "runtime_agents": guardduty_agents},
 	"inspector": {"scan_types": ["ec2_scanning", "ecr_scanning", "lambda_standard_scanning"], "lambda_code_unavailable_regions": ["us-west-1"]},
@@ -50,7 +46,7 @@ decl := {
 }
 
 policy_keys := [
-	"deny-leave-and-close", "deny-root-user", "deny-state-write", "protect-governance-roles", "deny-guardduty-stop",
+	"deny-leave-and-close", "deny-root-user", "deny-state-write", "protect-governance-roles",
 	"deny-baseline-stop", "deny-enable-region", "protect-log-vault",
 	"data-perimeter-prod-resources", "data-perimeter-org-principals", "data-perimeter-prod-principals", "ec2-defaults",
 	"deny-detection-stop", "inspector-scans", "guardduty-enablement",
@@ -107,12 +103,12 @@ guardduty_policy(address, doc) := change(address, "aws_organizations_policy", {
 unused_not_actions := ["iam:*", "organizations:*", "sts:*"]
 
 unused_account_ids := {
-	"security": "123456789012", "log-archive": "222222222222", "sandbox": "444444444444",
+	"security": "123456789012", "log-archive": "222222222222",
 	"dev": "818181818181", "stg": "828282828282", "prd": "838383838383",
 }
 
 unused_ci_exceptions := [sprintf("arn:aws:iam::%s:role/tabp-%s-ci-%s", [unused_account_ids[env], env, suffix]) |
-	some env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"]
+	some env in ["security", "log-archive", "dev", "stg", "prd"]
 	some suffix in ["plan", "apply"]
 ]
 
@@ -120,7 +116,7 @@ unused_ci_exceptions := [sprintf("arn:aws:iam::%s:role/tabp-%s-ci-%s", [unused_a
 default unused_break_glass_exceptions := []
 
 # メンバーの env の break-glass の role（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
-unused_break_glass_exceptions := [sprintf("arn:aws:iam::%s:role/break-glass/tabp-break-glass", [unused_account_ids[env]]) | some env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"]] # v1.0.0 で削除: #141
+unused_break_glass_exceptions := [sprintf("arn:aws:iam::%s:role/break-glass/tabp-break-glass", [unused_account_ids[env]]) | some env in ["security", "log-archive", "dev", "stg", "prd"]] # v1.0.0 で削除: #141
 
 unused_exceptions := array.concat(unused_ci_exceptions, unused_break_glass_exceptions)
 
@@ -193,18 +189,14 @@ vault_statements := [
 	{"Sid": "ReplicationRolePass", "Effect": "Deny", "Action": "iam:PassRole", "Resource": ["arn:aws:iam::*:role/tabp-log-archive-audit-cfg-replication", "arn:aws:iam::*:role/tabp-log-archive-audit-gd-replication"], "Condition": vault_exception},
 ]
 
-sandbox_address := "module.o.aws_organizations_account.this[\"sandbox\"]"
-
 baseline_address := "module.o.aws_organizations_policy.this[\"deny-baseline-stop\"]"
 
-baseline_config_actions := [
+# policies.tf の DenyBaselineStop の Action と同じ一覧。
+baseline_actions := [
+	"access-analyzer:CreateArchiveRule", "access-analyzer:DeleteAnalyzer", "access-analyzer:UpdateArchiveRule",
 	"config:DeleteConfigurationRecorder", "config:DeleteDeliveryChannel", "config:DeleteRetentionConfiguration",
 	"config:PutConfigurationRecorder", "config:PutDeliveryChannel", "config:PutRetentionConfiguration",
 	"config:StopConfigurationRecorder",
-]
-
-baseline_other_actions := [
-	"access-analyzer:CreateArchiveRule", "access-analyzer:DeleteAnalyzer", "access-analyzer:UpdateArchiveRule",
 	"ec2:CreateVpcBlockPublicAccessExclusion", "ec2:DisableEbsEncryptionByDefault",
 	"ec2:ModifyVpcBlockPublicAccessExclusion", "ec2:ModifyVpcBlockPublicAccessOptions",
 	"ecr:PutRegistryScanningConfiguration",
@@ -213,20 +205,14 @@ baseline_other_actions := [
 	"ssm:ResetServiceSetting", "ssm:UpdateServiceSetting",
 ]
 
-baseline_actions := array.concat(baseline_other_actions, baseline_config_actions)
-
-apply_roles(project) := [sprintf("arn:aws:iam::*:role/%s-%s-ci-apply", [project, env]) | some env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"]]
-
-config_role := "arn:aws:iam::444444444444:role/tabp-sandbox-ci-integration-config"
+apply_roles(project) := [sprintf("arn:aws:iam::*:role/%s-%s-ci-apply", [project, env]) | some env in ["security", "log-archive", "dev", "stg", "prd"]]
 
 baseline_statement(sid, actions, exceptions) := {"Sid": sid, "Effect": "Deny", "Action": actions, "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": exceptions}}}
 
-# policies.tf と同じ順。Statement[0] がそのほかの Action、Statement[1] が Config の Action。
-other_statement := baseline_statement("DenyBaselineStop", baseline_other_actions, apply_roles("tabp"))
+# policies.tf と同じ順。Statement[0] が安全側の設定の停止と変更の Action。
+stop_statement := baseline_statement("DenyBaselineStop", baseline_actions, apply_roles("tabp"))
 
-config_statement := baseline_statement("DenyBaselineConfigStop", baseline_config_actions, array.concat(apply_roles("tabp"), [config_role]))
-
-# 既定の VPC と既定の subnet の作成は、主体の例外を持たない3つ目の文で拒む（account-baseline/ADR-0201 決定7）。
+# 既定の VPC と既定の subnet の作成は、主体の例外を持たない2つ目の文で拒む（account-baseline/ADR-0201 決定7）。
 default_vpc_statement := {"Sid": "DenyDefaultVpcCreation", "Effect": "Deny", "Action": ["ec2:CreateDefaultSubnet", "ec2:CreateDefaultVpc"], "Resource": "*"}
 
 change(address, type, after) := {"address": address, "type": type, "change": {"actions": ["create"], "after": after, "after_unknown": {}}}
@@ -240,8 +226,7 @@ valid_docs := {
 	"deny-root-user": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [{"Effect": "Deny", "Action": "*", "Resource": "*", "Condition": {"ArnLike": {"aws:PrincipalArn": "arn:aws:iam::*:root"}, "Null": {"aws:AssumedRoot": "true"}}}]},
 	"deny-state-write": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [{"Effect": "Deny", "Action": ["s3:PutObject*"], "Resource": "arn:aws:s3:::tabp-*-tfstate-*/*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": ["arn:aws:iam::*:role/tabp-dev-ci-apply", bg_pattern]}}}]},
 	"protect-governance-roles": {"Type": "SERVICE_CONTROL_POLICY", "Statement": array.concat([governance_roles_base], identity_center_statements)},
-	"deny-guardduty-stop": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [{"Effect": "Deny", "Action": ["guardduty:DeleteDetector"], "Resource": "*"}]},
-	"deny-baseline-stop": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [other_statement, config_statement, default_vpc_statement]},
+	"deny-baseline-stop": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [stop_statement, default_vpc_statement]},
 	"deny-enable-region": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [enable_region_statement, unused_statement]},
 	"protect-log-vault": {"Type": "SERVICE_CONTROL_POLICY", "Statement": vault_statements},
 	"data-perimeter-prod-resources": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [{"Effect": "Deny", "Action": "*", "Resource": "*", "Condition": {"ForAnyValue:StringLike": {"aws:ResourceOrgPaths": concat("", [prod_path, "*"])}}}]},
@@ -256,14 +241,11 @@ base := [
 	change("module.o.aws_organizations_organization.this", "aws_organizations_organization", {"id": "o-exampleorg1", "master_account_id": management_id, "roots": [{"id": "r-exam"}], "enabled_policy_types": enabled_types}),
 	ou("Security", "top", "ou-exam-security"),
 	ou("Workloads", "top", "ou-exam-workload"),
-	ou("Sandbox", "top", "ou-exam-sandboxx"),
-	ou("PolicyStaging", "top", "ou-exam-staginga"),
 	ou("Prod", "workloads", "ou-exam-prodprod"),
 	ou("NonProd", "workloads", "ou-exam-nonprodx"),
 	change("module.b.aws_iam_role.this", "aws_iam_role", {"name": "tabp-break-glass", "path": "/break-glass/"}),
-	change("module.o.aws_organizations_account.this[\"log-archive\"]", "aws_organizations_account", {"id": "222222222222", "parent_id": "ou-exam-staginga"}),
+	change("module.o.aws_organizations_account.this[\"log-archive\"]", "aws_organizations_account", {"id": "222222222222", "parent_id": "ou-exam-security"}),
 	change(security_account, "aws_organizations_account", {"id": "123456789012", "parent_id": "ou-exam-security"}),
-	change(sandbox_address, "aws_organizations_account", {"id": "444444444444", "parent_id": "ou-exam-sandboxx"}),
 	change("module.o.aws_organizations_account.this[\"dev\"]", "aws_organizations_account", {"id": "818181818181", "parent_id": "ou-exam-nonprodx"}),
 	change("module.o.aws_organizations_account.this[\"stg\"]", "aws_organizations_account", {"id": "828282828282", "parent_id": "ou-exam-nonprodx"}),
 	change("module.o.aws_organizations_account.this[\"prd\"]", "aws_organizations_account", {"id": "838383838383", "parent_id": "ou-exam-prodprod"}),
@@ -296,8 +278,8 @@ attachment(key, target) := change(sprintf("module.o.aws_organizations_policy_att
 management_id := "management-account"
 
 target_ids := {
-	"Management": management_id, "Root": "r-exam", "Security": "ou-exam-security", "Workloads": "ou-exam-workload", "Sandbox": "ou-exam-sandboxx",
-	"PolicyStaging": "ou-exam-staginga", "Prod": "ou-exam-prodprod", "NonProd": "ou-exam-nonprodx",
+	"Management": management_id, "Root": "r-exam", "Security": "ou-exam-security", "Workloads": "ou-exam-workload",
+	"Prod": "ou-exam-prodprod", "NonProd": "ou-exam-nonprodx",
 }
 
 valid_attachments := [attachment(k, target_ids[n]) |
@@ -334,14 +316,40 @@ test_violation_missing_attachment if {
 	fixture.has("[PLAN-ORG-01]", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
 
-# 最終の付け先に Sandbox を含まない SCP は、広げた後に PolicyStaging に残さない。
-test_violation_scp_without_sandbox_left_on_policy_staging if {
-	inp := plan_with(valid_docs, array.concat(valid_attachments, [attachment("protect-log-vault", target_ids.PolicyStaging)]))
-	fixture.has("[PLAN-ORG-01] policy protect-log-vault の付け先", p.deny) with input as inp with data.policy_plan as pp(decl)
+unattached_message(key) := sprintf("[PLAN-ORG-00] 宣言の attachments に %s の付け先の空でない並びがありません", [key])
+
+with_targets(key, targets) := object.union(object.remove(decl, ["attachments"]), {"attachments": object.union(object.remove(decl.attachments, [key]), {key: targets})})
+
+# 本体だけを置く deny-detection-stop は、空の付け先の並びで通る。ほかの policy の空の並びは通さない。
+test_pass_detection_stop_without_targets if {
+	decl.attachments["deny-detection-stop"] == []
+	not fixture.has(unattached_message("deny-detection-stop"), p.deny) with input as valid with data.policy_plan as pp(decl)
+	d := with_targets("deny-root-user", [])
+	inp := plan_with(valid_docs, [a | some a in valid_attachments; a.change.after.policy_id != "p-deny-root-user"])
+	msgs := p.deny with input as inp with data.policy_plan as pp(d)
+	fixture.has(unattached_message("deny-root-user"), msgs)
+	not fixture.has(unattached_message("deny-detection-stop"), msgs)
+}
+
+# 空でよいのは並びだけで、並びでない値と key の欠けは落とす。
+test_violation_detection_stop_targets_not_array if {
+	every v in [null, "Security", {}, 0] {
+		fixture.has(unattached_message("deny-detection-stop"), p.deny) with input as valid with data.policy_plan as pp(with_targets("deny-detection-stop", v))
+	}
+	d := object.union(object.remove(decl, ["attachments"]), {"attachments": object.remove(decl.attachments, ["deny-detection-stop"])})
+	fixture.has(unattached_message("deny-detection-stop"), p.deny) with input as valid with data.policy_plan as pp(d)
+}
+
+# 空の宣言の deny-detection-stop を、どの付け先へ付けても落とす。
+test_violation_detection_stop_attached if {
+	every target in ["Root", "Security", "Workloads", "Prod", "NonProd", "Management"] {
+		inp := plan_with(valid_docs, array.concat(valid_attachments, [attachment("deny-detection-stop", target_ids[target])]))
+		fixture.has("[PLAN-ORG-01] policy deny-detection-stop の付け先", p.deny) with input as inp with data.policy_plan as pp(decl)
+	}
 }
 
 test_violation_scp_missing_one_target if {
-	kept := [a | some a in valid_attachments; a.change.after != {"policy_id": "p-deny-root-user", "target_id": target_ids.Sandbox}]
+	kept := [a | some a in valid_attachments; a.change.after != {"policy_id": "p-deny-root-user", "target_id": target_ids.Workloads}]
 	count(kept) == count(valid_attachments) - 1
 	inp := plan_with(valid_docs, kept)
 	fixture.has("[PLAN-ORG-01] policy deny-root-user の付け先", p.deny) with input as inp with data.policy_plan as pp(decl)
@@ -361,43 +369,28 @@ test_violation_ec2_defaults_missing_one_ou if {
 	fixture.has("[PLAN-ORG-01] policy ec2-defaults の付け先", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
 
-# 最終の付け先へ広げた declarative policy を、PolicyStaging の写しから外せば落とす。
-test_violation_ec2_defaults_missing_policy_staging if {
-	kept := [a | some a in valid_attachments; a.change.after != {"policy_id": "p-ec2-defaults", "target_id": target_ids.PolicyStaging}]
-	count(kept) == count(valid_attachments) - 1
-	inp := plan_with(valid_docs, kept)
-	fixture.has("[PLAN-ORG-01] policy ec2-defaults の付け先", p.deny) with input as inp with data.policy_plan as pp(decl)
-}
-
 # 付け先が複数の RCP でも、付け先の集合が宣言と一致しなければ落とす（足す・残す・取り違える）。
 test_violation_rcp_prod_principals_on_nonprod if {
 	inp := plan_with(valid_docs, array.concat(valid_attachments, [attachment("data-perimeter-prod-principals", target_ids.NonProd)]))
 	fixture.has("[PLAN-ORG-01] policy data-perimeter-prod-principals の付け先", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
 
-# 最終の付け先に Sandbox を含まない RCP は、PolicyStaging に残さない。
-test_violation_rcp_without_sandbox_left_on_policy_staging if {
-	inp := plan_with(valid_docs, array.concat(valid_attachments, [attachment("data-perimeter-prod-principals", target_ids.PolicyStaging)]))
-	fixture.has("[PLAN-ORG-01] policy data-perimeter-prod-principals の付け先", p.deny) with input as inp with data.policy_plan as pp(decl)
-}
-
-# 最終の付け先に Sandbox を含む RCP は、PolicyStaging からも外さない（organization-baseline/ADR-0101 決定4）。
-test_violation_sandbox_rcp_missing_from_policy_staging if {
-	kept := [a | some a in valid_attachments; a.change.after != {"policy_id": "p-data-perimeter-org-principals", "target_id": target_ids.PolicyStaging}]
+test_violation_rcp_missing_one_target if {
+	kept := [a | some a in valid_attachments; a.change.after != {"policy_id": "p-data-perimeter-org-principals", "target_id": target_ids.Security}]
 	count(kept) == count(valid_attachments) - 1
 	inp := plan_with(valid_docs, kept)
 	fixture.has("[PLAN-ORG-01] policy data-perimeter-org-principals の付け先", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
 
 test_violation_rcp_target_swapped if {
-	kept := [a | some a in valid_attachments; a.change.after != {"policy_id": "p-data-perimeter-org-principals", "target_id": target_ids.Sandbox}]
+	kept := [a | some a in valid_attachments; a.change.after != {"policy_id": "p-data-perimeter-org-principals", "target_id": target_ids.Workloads}]
 	count(kept) == count(valid_attachments) - 1
 	inp := plan_with(valid_docs, array.concat(kept, [attachment("data-perimeter-org-principals", target_ids.NonProd)]))
 	fixture.has("[PLAN-ORG-01] policy data-perimeter-org-principals の付け先", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
 
 test_violation_other_policy_on_root if {
-	d := object.union(decl, {"attachments": object.union(decl.attachments, {"deny-root-user": ["PolicyStaging", "Root"]})})
+	d := object.union(decl, {"attachments": object.union(decl.attachments, {"deny-root-user": ["Security", "Workloads", "Root"]})})
 	inp := plan_with(valid_docs, array.concat(valid_attachments, [attachment("deny-root-user", "r-exam")]))
 	fixture.has("[PLAN-ORG-02]", p.deny) with input as inp with data.policy_plan as pp(d)
 }
@@ -413,7 +406,7 @@ test_violation_root_user_blocks_assume_root if {
 }
 
 test_violation_scp_blocks_bucket_policy_unlock if {
-	docs := with_doc("deny-guardduty-stop", {"Effect": "Deny", "Action": ["guardduty:DeleteDetector", "s3:*BucketPolicy"], "Resource": "*"})
+	docs := with_doc("deny-leave-and-close", {"Effect": "Deny", "Action": ["account:CloseAccount", "s3:*BucketPolicy"], "Resource": "*"})
 	fixture.has("[PLAN-ORG-04]", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
@@ -431,9 +424,9 @@ test_violation_state_write_without_break_glass if {
 	fixture.has("[PLAN-ORG-05]", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
-test_violation_break_glass_exempt_from_detection if {
-	docs := with_doc("deny-guardduty-stop", {"Effect": "Deny", "Action": ["guardduty:DeleteDetector"], "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": bg_pattern}}})
-	fixture.has("[PLAN-ORG-05]", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
+test_violation_break_glass_exempt_outside_state_write if {
+	docs := with_doc("deny-leave-and-close", {"Effect": "Deny", "Action": ["account:CloseAccount"], "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": bg_pattern}}})
+	fixture.has("[PLAN-ORG-05] SCP deny-leave-and-close が break-glass の role を例外にしています", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
 exec_pattern := "arn:aws:iam::*:role/stacksets-exec-*"
@@ -526,16 +519,16 @@ test_violation_identity_center_missing_with_stacksets_exception if {
 	not fixture.has("[PLAN-ORG-06]", saml_missing)
 }
 
-# 文が protect-governance-roles の外（別の SCP）に在っても、最終の付け先の policy が拒まない。
-trial_decl := object.union(decl, {
+# 文が protect-governance-roles の外（別の SCP）に在れば、protect-governance-roles が拒まない。
+other_policy_decl := object.union(decl, {
 	"policies": {"protect-identity-center-roles": "module.o.aws_organizations_policy.this[\"protect-identity-center-roles\"]"},
-	"attachments": {"protect-identity-center-roles": ["PolicyStaging"]},
+	"attachments": {"protect-identity-center-roles": ["Security"]},
 })
 
 test_violation_identity_center_in_other_policy if {
 	docs := object.union(with_statements("protect-governance-roles", [governance_roles_base]), {"protect-identity-center-roles": {"Type": "SERVICE_CONTROL_POLICY", "Statement": identity_center_statements}})
-	attachments := array.concat(valid_attachments, [attachment("protect-identity-center-roles", target_ids.PolicyStaging)])
-	msgs := p.deny with input as plan_with(docs, attachments) with data.policy_plan as pp(trial_decl)
+	attachments := array.concat(valid_attachments, [attachment("protect-identity-center-roles", target_ids.Security)])
+	msgs := p.deny with input as plan_with(docs, attachments) with data.policy_plan as pp(other_policy_decl)
 	fixture.has("[PLAN-ORG-16] protect-governance-roles に、arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*", msgs)
 	fixture.has("[PLAN-ORG-16] protect-governance-roles に、arn:aws:iam::*:saml-provider/AWSSSO_*", msgs)
 }
@@ -623,11 +616,6 @@ test_violation_rcp_blocks_web_identity if {
 	fixture.has("[PLAN-ORG-07]", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
-test_violation_guardduty_scp_denies_config if {
-	docs := with_doc("deny-guardduty-stop", {"Effect": "Deny", "Action": ["guardduty:DeleteDetector", "config:StopConfigurationRecorder"], "Resource": "*"})
-	fixture.has("[PLAN-ORG-08]", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
-}
-
 test_violation_required_policy_missing_from_declaration if {
 	d := object.union(object.remove(decl, ["policies"]), {"policies": object.remove(decl.policies, ["deny-root-user"])})
 	fixture.has("[PLAN-ORG-00] 宣言の policies に deny-root-user", p.deny) with input as valid with data.policy_plan as pp(d)
@@ -639,7 +627,7 @@ test_violation_required_ou_missing_from_declaration if {
 }
 
 test_violation_duplicate_attachment if {
-	dup := change("module.o.aws_organizations_policy_attachment.this[\"deny-root-user/y\"]", "aws_organizations_policy_attachment", {"policy_id": "p-deny-root-user", "target_id": "ou-exam-staginga"})
+	dup := change("module.o.aws_organizations_policy_attachment.this[\"deny-root-user/y\"]", "aws_organizations_policy_attachment", {"policy_id": "p-deny-root-user", "target_id": "ou-exam-security"})
 	inp := plan_with(valid_docs, array.concat(valid_attachments, [dup]))
 	fixture.has("[PLAN-ORG-01] policy deny-root-user が同じ付け先に2回", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
@@ -679,7 +667,7 @@ test_violation_not_action_degenerate_shape if {
 # 形を専用の規則が閉じない policy は、元の文を残して NotAction の文を足しても落とす（拒む範囲が黙って広がる）。
 test_violation_not_action_added_to_other_policy if {
 	extra := {"Sid": "X", "Effect": "Deny", "NotAction": ["iam:*", "s3:*", "sqs:*"], "Resource": "*"}
-	cases := {"deny-guardduty-stop", "deny-detection-stop", "deny-baseline-stop", "data-perimeter-org-principals"}
+	cases := {"deny-leave-and-close", "deny-detection-stop", "deny-baseline-stop", "data-perimeter-org-principals"}
 	every key in cases {
 		docs := object.union(valid_docs, {key: {"Type": valid_docs[key].Type, "Statement": array.concat(valid_docs[key].Statement, [extra])}})
 		fixture.has(sprintf("[PLAN-ORG-04] policy %s の文 X が NotAction を使っています", [key]), p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
@@ -719,11 +707,13 @@ test_violation_unused_regions_shape if {
 
 test_violation_unused_regions_exceptions if {
 	cases := {
-		"1つ欠ける": array.concat(array.slice(unused_ci_exceptions, 1, 12), unused_break_glass_exceptions),
-		"同じ role の重複で12": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 12), [unused_ci_exceptions[1]]), unused_break_glass_exceptions),
-		"project が2つ": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 12), ["arn:aws:iam::123456789012:role/other-security-ci-plan"]), unused_break_glass_exceptions),
-		"identity の role": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 12), ["arn:aws:iam::123456789012:role/tabp-security-ci-apply-identity"]), unused_break_glass_exceptions),
-		"アカウントが *": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 12), ["arn:aws:iam::*:role/tabp-security-ci-plan"]), unused_break_glass_exceptions),
+		"1つ欠ける": array.concat(array.slice(unused_ci_exceptions, 1, 10), unused_break_glass_exceptions),
+		"同じ role の重複で10": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 10), [unused_ci_exceptions[1]]), unused_break_glass_exceptions),
+		"project が2つ": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 10), ["arn:aws:iam::123456789012:role/other-security-ci-plan"]), unused_break_glass_exceptions),
+		"identity の role": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 10), ["arn:aws:iam::123456789012:role/tabp-security-ci-apply-identity"]), unused_break_glass_exceptions),
+		"アカウントが *": array.concat(array.concat(array.slice(unused_ci_exceptions, 1, 10), ["arn:aws:iam::*:role/tabp-security-ci-plan"]), unused_break_glass_exceptions),
+		"退役した sandbox の role": array.concat(array.concat(unused_ci_exceptions, ["arn:aws:iam::444444444444:role/tabp-sandbox-ci-plan"]), unused_break_glass_exceptions),
+		"break-glass の role の重複で 10＋6": array.concat(unused_ci_exceptions, array.concat(unused_break_glass_exceptions, [unused_break_glass_exceptions[0]])),
 	}
 	every _, v in cases {
 		fixture.has("[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が", p.deny) with input as plan_with(unused_with([{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": v}]), valid_attachments) with data.policy_plan as pp(decl)
@@ -734,38 +724,38 @@ test_violation_unused_regions_exceptions if {
 test_violation_unused_regions_break_glass_exceptions if { # v1.0.0 で削除: #141
 	cases := { # v1.0.0 で削除: #141
 		"break-glass の role が無い": unused_ci_exceptions, # v1.0.0 で削除: #141
-		"1つ欠ける": array.concat(unused_ci_exceptions, array.slice(unused_break_glass_exceptions, 1, 6)), # v1.0.0 で削除: #141
-		"アカウントが別の env": array.concat(unused_ci_exceptions, array.concat(array.slice(unused_break_glass_exceptions, 1, 6), ["arn:aws:iam::999999999999:role/break-glass/tabp-break-glass"])), # v1.0.0 で削除: #141
-		"path が違う": array.concat(unused_ci_exceptions, array.concat(array.slice(unused_break_glass_exceptions, 1, 6), ["arn:aws:iam::123456789012:role/tabp-break-glass"])), # v1.0.0 で削除: #141
-		"アカウントが *": array.concat(unused_ci_exceptions, array.concat(array.slice(unused_break_glass_exceptions, 1, 6), ["arn:aws:iam::*:role/break-glass/tabp-break-glass"])), # v1.0.0 で削除: #141
+		"1つ欠ける": array.concat(unused_ci_exceptions, array.slice(unused_break_glass_exceptions, 1, 5)), # v1.0.0 で削除: #141
+		"アカウントが別の env": array.concat(unused_ci_exceptions, array.concat(array.slice(unused_break_glass_exceptions, 1, 5), ["arn:aws:iam::999999999999:role/break-glass/tabp-break-glass"])), # v1.0.0 で削除: #141
+		"path が違う": array.concat(unused_ci_exceptions, array.concat(array.slice(unused_break_glass_exceptions, 1, 5), ["arn:aws:iam::123456789012:role/tabp-break-glass"])), # v1.0.0 で削除: #141
+		"アカウントが *": array.concat(unused_ci_exceptions, array.concat(array.slice(unused_break_glass_exceptions, 1, 5), ["arn:aws:iam::*:role/break-glass/tabp-break-glass"])), # v1.0.0 で削除: #141
 	} # v1.0.0 で削除: #141
 	every _, v in cases { # v1.0.0 で削除: #141
 		fixture.has("[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が", p.deny) with input as plan_with(unused_with([{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": v}]), valid_attachments) with data.policy_plan as pp(decl) # v1.0.0 で削除: #141
 	} # v1.0.0 で削除: #141
 } # v1.0.0 で削除: #141
 
-# break-glass の role の path が plan で決まらなければ、6つを組めないので、CI の role の 12 だけの文でも落とす。 v1.0.0 で削除: #141
+# break-glass の role の path が plan で決まらなければ、例外を組めないので、CI の role だけの文でも落とす。 v1.0.0 で削除: #141
 test_violation_unused_regions_break_glass_unknown if { # v1.0.0 で削除: #141
 	bg := "module.b.aws_iam_role.this" # v1.0.0 で削除: #141
 	unknown := {"address": bg, "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-break-glass"}, "after_unknown": {"path": true}}} # v1.0.0 で削除: #141
 	docs := unused_with([{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": unused_ci_exceptions}]) # v1.0.0 で削除: #141
 	inp := fixture.plan(array.concat(array.concat([c | some c in base; c.address != bg], [unknown]), array.concat([policy(k, d) | some k, d in docs], valid_attachments))) # v1.0.0 で削除: #141
-	fixture.has("[PLAN-ORG-15] v1.0.0 までの break-glass の role の例外の6つを", p.deny) with input as inp with data.policy_plan as pp(decl) # v1.0.0 で削除: #141
+	fixture.has("[PLAN-ORG-15] v1.0.0 までの break-glass の role の例外の", p.deny) with input as inp with data.policy_plan as pp(decl) # v1.0.0 で削除: #141
 } # v1.0.0 で削除: #141
 
-# 12個すべてを別の project に揃えても、policy の名前の project と違えば落とす。
+# 例外のすべてを別の project に揃えても、policy の名前の project と違えば落とす。
 test_violation_unused_regions_exceptions_other_project if {
 	others := [replace(v, "role/tabp-", "role/other-") | some v in unused_exceptions]
 	docs := unused_with([{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": others}])
 	fixture.has("[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外の role の project other が、policy の名前の project tabp と違います", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
-# 例外の ARN のアカウントが、その env のアカウントでなければ落とす（dev の role を sandbox のアカウントで名指す）。
+# 例外の ARN のアカウントが、その env のアカウントでなければ落とす（dev の role を stg のアカウントで名指す）。
 test_violation_unused_regions_exception_other_account if {
-	swapped := [replace(v, "818181818181:role/tabp-dev", "444444444444:role/tabp-dev") | some v in unused_exceptions]
+	swapped := [replace(v, "818181818181:role/tabp-dev", "828282828282:role/tabp-dev") | some v in unused_exceptions]
 	docs := unused_with([{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": swapped}])
 	every suffix in ["plan", "apply"] {
-		fixture.has(sprintf("[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外 arn:aws:iam::444444444444:role/tabp-dev-ci-%s のアカウントが、宣言の dev のアカウントの ID ではない", [suffix]), p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
+		fixture.has(sprintf("[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外 arn:aws:iam::828282828282:role/tabp-dev-ci-%s のアカウントが、宣言の dev のアカウントの ID ではない", [suffix]), p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 	}
 }
 
@@ -868,8 +858,8 @@ test_violation_resource_paths_outside_prod_do_not_spare_root_session if {
 }
 
 test_violation_empty_principal_list_does_not_spare_root_session if {
-	docs := with_doc("deny-guardduty-stop", {"Effect": "Deny", "Action": ["s3:PutBucketPolicy"], "Resource": "*", "Condition": {"ArnLike": {"aws:PrincipalArn": []}}})
-	fixture.has("[PLAN-ORG-04] SCP deny-guardduty-stop", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
+	docs := with_doc("deny-leave-and-close", {"Effect": "Deny", "Action": ["s3:PutBucketPolicy"], "Resource": "*", "Condition": {"ArnLike": {"aws:PrincipalArn": []}}})
+	fixture.has("[PLAN-ORG-04] SCP deny-leave-and-close", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
 test_violation_state_write_exception_with_wildcard_env if {
@@ -924,12 +914,12 @@ test_violation_policy_content_not_json if {
 }
 
 test_violation_required_policy_without_statement_key if {
-	empty := change("module.o.aws_organizations_policy.this[\"deny-guardduty-stop\"]", "aws_organizations_policy", {"id": "p-deny-guardduty-stop", "type": "SERVICE_CONTROL_POLICY", "content": "{}"})
+	empty := change("module.o.aws_organizations_policy.this[\"deny-leave-and-close\"]", "aws_organizations_policy", {"id": "p-deny-leave-and-close", "type": "SERVICE_CONTROL_POLICY", "content": "{}"})
 	inp := fixture.plan(array.concat(
-		array.concat(base, [policy(k, d) | some k, d in valid_docs; k != "deny-guardduty-stop"]),
+		array.concat(base, [policy(k, d) | some k, d in valid_docs; k != "deny-leave-and-close"]),
 		array.concat([empty], valid_attachments),
 	))
-	fixture.has("[PLAN-ORG-00] policy deny-guardduty-stop が文を持ちません", p.deny) with input as inp with data.policy_plan as pp(decl)
+	fixture.has("[PLAN-ORG-00] policy deny-leave-and-close が文を持ちません", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
 
 test_violation_policy_type_missing if {
@@ -947,25 +937,25 @@ test_violation_attachments_declaration_missing if {
 }
 
 test_violation_attachment_of_undeclared_policy if {
-	stray := change("module.o.aws_organizations_policy_attachment.this[\"stray\"]", "aws_organizations_policy_attachment", {"policy_id": "p-other", "target_id": "ou-exam-staginga"})
+	stray := change("module.o.aws_organizations_policy_attachment.this[\"stray\"]", "aws_organizations_policy_attachment", {"policy_id": "p-other", "target_id": "ou-exam-security"})
 	inp := plan_with(valid_docs, array.concat(valid_attachments, [stray]))
 	fixture.has("[PLAN-ORG-01] module.o.aws_organizations_policy_attachment.this[\"stray\"] が宣言の外の policy", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
 
 test_violation_attachment_policy_id_missing if {
-	missing := change("module.o.aws_organizations_policy_attachment.this[\"m\"]", "aws_organizations_policy_attachment", {"target_id": "ou-exam-staginga"})
+	missing := change("module.o.aws_organizations_policy_attachment.this[\"m\"]", "aws_organizations_policy_attachment", {"target_id": "ou-exam-security"})
 	inp := plan_with(valid_docs, array.concat(valid_attachments, [missing]))
 	fixture.has("[PLAN-ORG-01] module.o.aws_organizations_policy_attachment.this[\"m\"] の policy_id", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
 
 test_pass_role_only_condition_spares_root_session if {
-	docs := with_doc("deny-guardduty-stop", {"Effect": "Deny", "Action": ["guardduty:DeleteDetector", "s3:PutBucketPolicy"], "Resource": "*", "Condition": {"ArnLike": {"aws:PrincipalArn": ["arn:aws:iam::*:role/x"]}}})
+	docs := with_doc("deny-leave-and-close", {"Effect": "Deny", "Action": ["account:CloseAccount", "s3:PutBucketPolicy"], "Resource": "*", "Condition": {"ArnLike": {"aws:PrincipalArn": ["arn:aws:iam::*:role/x"]}}})
 	not fixture.has("[PLAN-ORG-04]", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
 test_violation_role_and_root_condition_does_not_spare_root_session if {
-	docs := with_doc("deny-guardduty-stop", {"Effect": "Deny", "Action": ["guardduty:DeleteDetector", "s3:PutBucketPolicy"], "Resource": "*", "Condition": {"ArnLike": {"aws:PrincipalArn": ["arn:aws:iam::*:role/x", "arn:aws:iam::*:root"]}}})
-	fixture.has("[PLAN-ORG-04] SCP deny-guardduty-stop が、sts:AssumeRoot の回復の Action s3:putbucketpolicy", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
+	docs := with_doc("deny-leave-and-close", {"Effect": "Deny", "Action": ["account:CloseAccount", "s3:PutBucketPolicy"], "Resource": "*", "Condition": {"ArnLike": {"aws:PrincipalArn": ["arn:aws:iam::*:role/x", "arn:aws:iam::*:root"]}}})
+	fixture.has("[PLAN-ORG-04] SCP deny-leave-and-close が、sts:AssumeRoot の回復の Action s3:putbucketpolicy", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
 state_write_with(exception) := with_doc("deny-state-write", {"Effect": "Deny", "Action": ["s3:PutObject*"], "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": [exception, bg_pattern]}}})
@@ -1006,11 +996,6 @@ test_pass_state_write_exception_unlock_identity if {
 	not fixture.has("[PLAN-ORG-05]", p.deny) with input as plan_with(state_write_with("arn:aws:iam::*:role/tabp-log-archive-ci-unlock-identity"), valid_attachments) with data.policy_plan as pp(decl)
 }
 
-test_violation_guardduty_policy_without_actions if {
-	docs := with_doc("deny-guardduty-stop", {"Effect": "Deny", "Action": [], "Resource": "*"})
-	fixture.has("[PLAN-ORG-08] deny-guardduty-stop が guardduty:DeleteDetector を拒んでいません", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
-}
-
 test_violation_enable_region_with_condition if {
 	docs := with_doc("deny-enable-region", {"Effect": "Deny", "Action": "account:EnableRegion", "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": bg_pattern}}})
 	fixture.has("[PLAN-ORG-09] deny-enable-region", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
@@ -1021,9 +1006,9 @@ test_violation_enable_region_other_action if {
 	fixture.has("[PLAN-ORG-09] deny-enable-region", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
-# deny-baseline-stop の負例は、例外を持つ正しい2文の1箇所だけを変え、PLAN-ORG-09 の deny-baseline-stop の違反の集合を完全一致で
+# deny-baseline-stop の負例は、例外を持つ正しい文の1箇所だけを変え、PLAN-ORG-09 の deny-baseline-stop の違反の集合を完全一致で
 # 見る。既定の VPC の作成の文は、文書を組むときに後ろへ足す（その文の負例は baseline_raw で組む）。
-valid_statements := [other_statement, config_statement]
+valid_statements := [stop_statement]
 
 baseline_docs(statements) := baseline_raw_docs(array.concat(statements, [default_vpc_statement]))
 
@@ -1053,8 +1038,6 @@ baseline_after(statements) := {
 	"content": json.marshal({"Version": "2012-10-17", "Statement": array.concat(statements, [default_vpc_statement])}),
 }
 
-sandbox_account(after) := change(sandbox_address, "aws_organizations_account", after)
-
 baseline_msgs(rcs, d) := {m | some m in all; startswith(m, "[PLAN-ORG-09] deny-baseline-stop")} if {
 	all := p.deny with input as fixture.plan(rcs) with data.policy_plan as pp(d)
 }
@@ -1067,13 +1050,11 @@ baseline_clean(rcs) if {
 
 lower_set(xs) := {lower(x) | some x in xs}
 
-kind_labels := ["そのほか", "Config"]
+stop_label := "安全側の設定の停止と変更"
 
-exception_wants := ["メンバーの env の CI の apply の role", "メンバーの env の CI の apply の role と sandbox の Config の検証の role"]
+expected_exceptions := [{v | some v in apply_roles("tabp")}]
 
-expected_exceptions := [{v | some v in apply_roles("tabp")}, ({v | some v in apply_roles("tabp")} | {config_role})]
-
-r1(n) := sprintf("[PLAN-ORG-09] deny-baseline-stop の文が %d つです。Config の Action の文と、そのほかの Action の文と、既定の VPC の作成の文の3つだけにしてください", [n])
+r1(n) := sprintf("[PLAN-ORG-09] deny-baseline-stop の文が %d つです。安全側の設定の停止と変更の文と、既定の VPC の作成の文の2つだけにしてください", [n])
 
 r2(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の key が Sid・Effect・Action・Resource・Condition の5つではありません", [i])
 
@@ -1081,9 +1062,9 @@ r3(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] が Effect 
 
 r4(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action に、文字列でない要素か、同じ Action の重複が在ります", [i])
 
-r5(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action が、Config の Action・そのほかの Action・既定の VPC の作成の Action のうち2つ以上に跨るか、どれも含みません", [i])
+r5(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action が、安全側の設定の停止と変更の Action と既定の VPC の作成の Action の両方に跨るか、どちらも含みません", [i])
 
-r6(i, extra, missing) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（%s の Action）の Action が、account-baseline/ADR-0201 決定1 の一覧と一致しません（余分 %v、不足 %v）", [i, kind_labels[i], extra, missing])
+r6(i, extra, missing) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（%s の Action）の Action が、account-baseline/ADR-0201 決定1 の一覧と一致しません（余分 %v、不足 %v）", [i, stop_label, extra, missing])
 
 r7(a) := sprintf("[PLAN-ORG-09] deny-baseline-stop が %s を拒んでいません", [a])
 
@@ -1093,133 +1074,71 @@ r9(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の条件�
 
 r10(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の例外に、文字列でない要素か、同じ値の重複が在ります", [i])
 
-# kind は文の種類（0 がそのほか、1 が Config）。3つ目の文のように、文の位置と種類が違う入力のために分けて受ける。
-r_exception(i, kind, extra, missing) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（%s の Action）の例外が、%s の集合と一致しません（余分 %v、不足 %v）", [i, kind_labels[kind], exception_wants[kind], extra, missing])
-
-# 正しい2文の i 番目の例外を got にしたときの違反。
-r_exceptions(i, got) := r_exception(i, i, got - expected_exceptions[i], expected_exceptions[i] - got)
-
-r13 := "[PLAN-ORG-09] deny-baseline-stop の Config の文の例外に要る sandbox のアカウントの ID が、宣言の accounts と plan から12桁に決まりません"
+# 安全側の設定の停止と変更の Action を持つ i 番目の文の例外を got にしたときの違反。
+r_exceptions(i, got) := sprintf(
+	"[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（%s の Action）の例外が、メンバーの env の CI の apply の role の集合と一致しません（余分 %v、不足 %v）",
+	[i, stop_label, got - expected_exceptions[0], expected_exceptions[0] - got],
+)
 
 r14 := "[PLAN-ORG-09] deny-baseline-stop の policy の name から project が決まりません（<project>-deny-baseline-stop の形ではありません）"
 
-test_pass_baseline_stop_statement_order if {
-	baseline_clean(baseline_rcs([config_statement, other_statement]))
-}
-
 test_pass_baseline_stop_action_case if {
-	baseline_clean(baseline_rcs([
-		with_actions(other_statement, [upper(a) | some a in baseline_other_actions]),
-		with_actions(config_statement, [lower(a) | some a in baseline_config_actions]),
-	]))
+	n := count(baseline_actions)
+	baseline_clean(baseline_rcs([with_actions(stop_statement, array.concat(
+		[upper(a) | some a in array.slice(baseline_actions, 0, 10)],
+		[lower(a) | some a in array.slice(baseline_actions, 10, n)],
+	))]))
 }
 
 test_pass_baseline_stop_exception_order if {
-	baseline_clean(baseline_rcs([
-		with_exceptions(other_statement, array.reverse(apply_roles("tabp"))),
-		with_exceptions(config_statement, array.concat([config_role], array.reverse(apply_roles("tabp")))),
-	]))
-}
-
-test_pass_baseline_stop_follows_sandbox_id if {
-	statements := swap(1, with_exceptions(config_statement, array.concat(apply_roles("tabp"), ["arn:aws:iam::555555555555:role/tabp-sandbox-ci-integration-config"])))
-
-	# deny-enable-region の使うリージョンの外への要求の拒否の例外も sandbox のアカウントの ID で名指すので、同じ ID に揃える。
-	unused := json.patch(unused_statement, [{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": [replace(v, "444444444444:", "555555555555:") | some v in unused_exceptions]}])
-	rcs := replace_rc(replace_rc(baseline_rcs(statements), sandbox_account({"id": "555555555555", "parent_id": "ou-exam-sandboxx"})), policy("deny-enable-region", {"Type": "SERVICE_CONTROL_POLICY", "Statement": [enable_region_statement, unused]}))
-	baseline_clean(rcs)
+	baseline_clean(baseline_rcs([with_exceptions(stop_statement, array.reverse(apply_roles("tabp")))]))
 }
 
 test_pass_baseline_stop_follows_project if {
-	statements := [
-		with_exceptions(other_statement, apply_roles("other")),
-		with_exceptions(config_statement, array.concat(apply_roles("other"), ["arn:aws:iam::444444444444:role/other-sandbox-ci-integration-config"])),
-	]
+	statements := [with_exceptions(stop_statement, apply_roles("other"))]
 	after := set_key(baseline_after(statements), "name", "other-deny-baseline-stop")
 	baseline_clean(replace_rc(baseline_rcs(statements), change(baseline_address, "aws_organizations_policy", after)))
 }
 
-# 文 i から Action を1つずつ欠くと、その Action についての 09 の2つ（文の Action の一覧との不一致と、全体での拒否の欠け）だけになる。
-baseline_stop_missing_action(i) if {
-	s := valid_statements[i]
-	every a in s.Action {
-		got := baseline_violations(swap(i, with_actions(s, [x | some x in s.Action; x != a])))
-		got == {r6(i, set(), {lower(a)}), r7(lower(a))}
+# Action を1つずつ欠くと、その Action についての 09 の2つ（文の Action の一覧との不一致と、全体での拒否の欠け）だけになる。
+# 1つのテストの時間を抑えるため、一覧の前半と後半に分ける。
+baseline_stop_missing_action(actions) if {
+	every a in actions {
+		got := baseline_violations([with_actions(stop_statement, [x | some x in stop_statement.Action; x != a])])
+		got == {r6(0, set(), {lower(a)}), r7(lower(a))}
 	}
 }
 
 test_violation_baseline_stop_missing_action if {
-	count(valid_statements) == 2
+	count(valid_statements) == 1
 	valid_statements[0].Sid == "DenyBaselineStop"
-	baseline_stop_missing_action(0)
+	baseline_stop_missing_action(array.slice(stop_statement.Action, 0, 11))
 }
 
-test_violation_baseline_config_stop_missing_action if {
-	valid_statements[1].Sid == "DenyBaselineConfigStop"
-	baseline_stop_missing_action(1)
+test_violation_baseline_stop_missing_action_rest if {
+	baseline_stop_missing_action(array.slice(stop_statement.Action, 11, count(stop_statement.Action)))
 }
 
-test_violation_baseline_stop_config_action_in_both if {
-	got := baseline_violations(swap(0, with_actions(other_statement, array.concat(baseline_other_actions, ["config:StopConfigurationRecorder"]))))
-	got == {r5(0), r8("config:stopconfigurationrecorder")}
+# 例外の無い既定の VPC の作成の文に、安全側の設定の Action を重ねると、CI の apply の role まで拒む。
+test_violation_baseline_stop_action_also_in_default_vpc_statement if {
+	a := "config:StopConfigurationRecorder"
+	got := baseline_raw_violations([stop_statement, with_actions(default_vpc_statement, array.concat(default_vpc_statement.Action, [a]))])
+	got == {r2(1), r5(1), r8(lower(a)), r9(1)}
 }
 
-test_violation_baseline_stop_other_action_in_both if {
-	got := baseline_violations(swap(1, with_actions(config_statement, array.concat(baseline_config_actions, ["ec2:DisableEbsEncryptionByDefault"]))))
-	got == {r5(1), r8("ec2:disableebsencryptionbydefault")}
-}
-
-# 検証の role が Config の外の Action で例外になる形。
-test_violation_baseline_stop_other_action_moved_to_config if {
+# 安全側の設定の Action を、例外の無い既定の VPC の作成の文へ移す形。
+test_violation_baseline_stop_action_moved_to_default_vpc_statement if {
 	moved := "ec2:DisableEbsEncryptionByDefault"
-	got := baseline_violations([
-		with_actions(other_statement, [a | some a in baseline_other_actions; a != moved]),
-		with_actions(config_statement, array.concat(baseline_config_actions, [moved])),
+	got := baseline_raw_violations([
+		with_actions(stop_statement, [a | some a in baseline_actions; a != moved]),
+		with_actions(default_vpc_statement, array.concat(default_vpc_statement.Action, [moved])),
 	])
-	got == {r5(1), r6(0, set(), {lower(moved)})}
+	got == {r2(1), r5(1), r6(0, set(), {lower(moved)}), r9(1)}
 }
 
 test_violation_baseline_stop_extra_action if {
-	got := baseline_violations(swap(1, with_actions(config_statement, array.concat(baseline_config_actions, ["config:StartConfigurationRecorder"]))))
-	got == {r6(1, {"config:startconfigurationrecorder"}, set())}
-}
-
-test_violation_baseline_stop_config_role_on_other_statement if {
-	got := baseline_violations(swap(0, with_exceptions(other_statement, array.concat(apply_roles("tabp"), [config_role]))))
-	got == {r_exceptions(0, expected_exceptions[1])}
-}
-
-test_violation_baseline_stop_config_role_account if {
-	every account in ["*", "222222222222", "999999999999", "4444*"] {
-		v := sprintf("arn:aws:iam::%s:role/tabp-sandbox-ci-integration-config", [account])
-		got := baseline_violations(swap(1, with_exceptions(config_statement, array.concat(apply_roles("tabp"), [v]))))
-		got == {r_exceptions(1, expected_exceptions[0] | {v})}
-	}
-}
-
-test_violation_baseline_stop_config_role_name if {
-	names := [
-		"role/tabp-sandbox-ci-integration", "role/tabp-sandbox-ci-cleanup", "role/tabp-sandbox-ci-integration-config*",
-		"role/tabp-dev-ci-integration-config", "role/other-sandbox-ci-integration-config",
-		"role/x/tabp-sandbox-ci-integration-config",
-	]
-	every name in names {
-		v := sprintf("arn:aws:iam::444444444444:%s", [name])
-		got := baseline_violations(swap(1, with_exceptions(config_statement, array.concat(apply_roles("tabp"), [v]))))
-		got == {r_exceptions(1, expected_exceptions[0] | {v})}
-	}
-}
-
-test_violation_baseline_stop_config_role_missing if {
-	got := baseline_violations(swap(1, with_exceptions(config_statement, apply_roles("tabp"))))
-	got == {r_exceptions(1, expected_exceptions[0])}
-}
-
-# sandbox の ID だけが変わり、文書の ARN が古いまま。
-test_violation_baseline_stop_config_role_stale_account if {
-	rcs := replace_rc(baseline_rcs(valid_statements), sandbox_account({"id": "555555555555", "parent_id": "ou-exam-sandboxx"}))
-	got := baseline_msgs(rcs, decl)
-	got == {r_exception(1, 1, {config_role}, {"arn:aws:iam::555555555555:role/tabp-sandbox-ci-integration-config"})}
+	got := baseline_violations([with_actions(stop_statement, array.concat(baseline_actions, ["config:StartConfigurationRecorder"]))])
+	got == {r6(0, {"config:startconfigurationrecorder"}, set())}
 }
 
 test_violation_baseline_stop_apply_role_missing if {
@@ -1238,6 +1157,14 @@ test_violation_baseline_stop_extra_exception if {
 			got := baseline_violations(swap(i, with_exceptions(s, array.concat(s.Condition.ArnNotLike["aws:PrincipalArn"], [v]))))
 			got == {r_exceptions(i, expected_exceptions[i] | {v})}
 		}
+	}
+}
+
+# 退役した sandbox の role は、例外の集合に戻さない。
+test_violation_baseline_stop_retired_sandbox_roles if {
+	every v in ["arn:aws:iam::*:role/tabp-sandbox-ci-apply", "arn:aws:iam::444444444444:role/tabp-sandbox-ci-integration-config"] {
+		got := baseline_violations([with_exceptions(stop_statement, array.concat(apply_roles("tabp"), [v]))])
+		got == {r_exceptions(0, expected_exceptions[0] | {v})}
 	}
 }
 
@@ -1321,32 +1248,17 @@ test_violation_baseline_stop_exception_elements if {
 	}
 }
 
+# 同じ例外の同じ文を3つ目に足すと、文の数と、両方の文に在る Action を落とす。
 test_violation_baseline_stop_third_statement if {
-	third := baseline_statement("DenyBaselineConfigStopAgain", baseline_config_actions, apply_roles("tabp"))
-	got := baseline_violations([other_statement, config_statement, third])
-	got == {r1(4), r_exception(2, 1, set(), {config_role})} | {r8(a) | some a in lower_set(baseline_config_actions)}
+	third := baseline_statement("DenyBaselineStopAgain", baseline_actions, apply_roles("tabp"))
+	got := baseline_violations([stop_statement, third])
+	got == {r1(3)} | {r8(a) | some a in lower_set(baseline_actions)}
 }
 
+# 2つの種類の Action を1つの文に合わせると、既定の VPC の作成も CI の apply の role の例外を持つ。
 test_violation_baseline_stop_single_statement if {
-	got := baseline_violations([baseline_statement("DenyBaselineStop", baseline_actions, apply_roles("tabp"))])
-	got == {r1(2), r5(0)}
-}
-
-test_violation_baseline_stop_sandbox_not_declared if {
-	d := object.union(object.remove(decl, ["accounts"]), {"accounts": object.remove(decl.accounts, ["sandbox"])})
-	baseline_msgs(baseline_rcs(valid_statements), d) == {r13}
-}
-
-test_violation_baseline_stop_sandbox_id_not_twelve_digits if {
-	every id in [null, "44444444444", "4444444444444", "44444444444a", 444444444444] {
-		rcs := replace_rc(baseline_rcs(valid_statements), sandbox_account({"id": id, "parent_id": "ou-exam-sandboxx"}))
-		baseline_msgs(rcs, decl) == {r13}
-	}
-}
-
-test_violation_baseline_stop_sandbox_id_unknown if {
-	rc := {"address": sandbox_address, "type": "aws_organizations_account", "change": {"actions": ["create"], "after": {"parent_id": "ou-exam-sandboxx"}, "after_unknown": {"id": true}}}
-	baseline_msgs(replace_rc(baseline_rcs(valid_statements), rc), decl) == {r13}
+	got := baseline_raw_violations([baseline_statement("DenyBaselineStop", array.concat(baseline_actions, default_vpc_statement.Action), apply_roles("tabp"))])
+	got == {r1(1), r5(0)}
 }
 
 test_violation_baseline_stop_policy_name if {
@@ -1411,48 +1323,28 @@ test_violation_baseline_stop_missing_from_declaration if {
 }
 
 test_violation_baseline_stop_apply_roles_other_project_in_document if {
-	got := baseline_violations([
-		with_exceptions(other_statement, apply_roles("other")),
-		with_exceptions(config_statement, array.concat(apply_roles("other"), [config_role])),
-	])
-	got == {
-		r_exceptions(0, {v | some v in apply_roles("other")}),
-		r_exceptions(1, {v | some v in apply_roles("other")} | {config_role}),
-	}
-}
-
-test_violation_baseline_stop_exceptions_swapped if {
-	got := baseline_violations([
-		with_exceptions(other_statement, array.concat(apply_roles("tabp"), [config_role])),
-		with_exceptions(config_statement, apply_roles("tabp")),
-	])
-	got == {r_exceptions(0, expected_exceptions[1]), r_exceptions(1, expected_exceptions[0])}
+	got := baseline_violations([with_exceptions(stop_statement, apply_roles("other"))])
+	got == {r_exceptions(0, {v | some v in apply_roles("other")})}
 }
 
 test_violation_baseline_stop_action_empty if {
-	got := baseline_violations(swap(0, with_actions(other_statement, [])))
-	got == {r5(0)} | {r7(a) | some a in lower_set(baseline_other_actions)}
+	got := baseline_violations([with_actions(stop_statement, [])])
+	got == {r5(0)} | {r7(a) | some a in lower_set(baseline_actions)}
 }
 
 test_violation_baseline_stop_action_unknown_only if {
-	got := baseline_violations(swap(0, with_actions(other_statement, ["ec2:StartInstances"])))
-	got == {r5(0)} | {r7(a) | some a in lower_set(baseline_other_actions)}
+	got := baseline_violations([with_actions(stop_statement, ["ec2:StartInstances"])])
+	got == {r5(0)} | {r7(a) | some a in lower_set(baseline_actions)}
 }
 
 test_violation_baseline_stop_other_extra_action if {
-	got := baseline_violations(swap(0, with_actions(other_statement, array.concat(baseline_other_actions, ["ec2:StartInstances"]))))
+	got := baseline_violations([with_actions(stop_statement, array.concat(baseline_actions, ["ec2:StartInstances"]))])
 	got == {r6(0, {"ec2:startinstances"}, set())}
 }
 
 test_violation_baseline_stop_action_in_both_case if {
-	got := baseline_violations(swap(0, with_actions(other_statement, array.concat(baseline_other_actions, ["CONFIG:STOPCONFIGURATIONRECORDER"]))))
-	got == {r5(0), r8("config:stopconfigurationrecorder")}
-}
-
-test_violation_baseline_stop_config_role_case if {
-	v := "arn:aws:iam::444444444444:role/Tabp-sandbox-ci-integration-config"
-	got := baseline_violations(swap(1, with_exceptions(config_statement, array.concat(apply_roles("tabp"), [v]))))
-	got == {r_exceptions(1, expected_exceptions[0] | {v})}
+	got := baseline_violations([with_actions(stop_statement, array.concat(baseline_actions, ["EC2:CREATEDEFAULTVPC"]))])
+	got == {r5(0), r8("ec2:createdefaultvpc")}
 }
 
 test_violation_baseline_stop_policy_name_prefixed if {
@@ -1469,16 +1361,11 @@ test_violation_baseline_stop_not_action if {
 }
 
 test_violation_baseline_stop_wildcard_action if {
-	got := baseline_violations(swap(1, with_actions(config_statement, array.concat(baseline_config_actions, ["config:*"]))))
-	got == {r6(1, {"config:*"}, set())}
+	got := baseline_violations([with_actions(stop_statement, array.concat(baseline_actions, ["config:*"]))])
+	got == {r6(0, {"config:*"}, set())}
 	every i, s in valid_statements {
 		baseline_violations(swap(i, with_actions(s, ["*"]))) == {r5(i)} | {r7(a) | some a in lower_set(s.Action)}
 	}
-}
-
-test_violation_baseline_stop_sandbox_absent_from_plan if {
-	rcs := [rc | some rc in baseline_rcs(valid_statements); rc.address != sandbox_address]
-	baseline_msgs(rcs, decl) == {r13}
 }
 
 test_violation_baseline_stop_condition_not_object if {
@@ -1735,7 +1622,7 @@ test_violation_vault_condition_shapes if {
 
 test_violation_vault_log_archive_id_not_known if {
 	account := "module.o.aws_organizations_account.this[\"log-archive\"]"
-	changes := array.concat([c | some c in base; c.address != account], [change(account, "aws_organizations_account", {"id": null, "parent_id": "ou-exam-staginga"})])
+	changes := array.concat([c | some c in base; c.address != account], [change(account, "aws_organizations_account", {"id": null, "parent_id": "ou-exam-security"})])
 	inp := fixture.plan(array.concat(array.concat(changes, [policy(k, d) | some k, d in valid_docs]), valid_attachments))
 	fixture.has("[PLAN-ORG-11] protect-log-vault の条件 StringEquals", p.deny) with input as inp with data.policy_plan as pp(decl)
 }
@@ -2608,17 +2495,17 @@ test_violation_code_unavailable_outside_regions if {
 }
 
 test_violation_inspector_attached_to_undeclared_target if {
-	inp := fixture.plan(array.concat(inspector_rcs(valid_inspector_doc), [attachment("inspector-scans", target_ids.Security)]))
+	inp := fixture.plan(array.concat(inspector_rcs(valid_inspector_doc), [attachment("inspector-scans", target_ids.Prod)]))
 	only(inspector_msgs(inp, decl), "[PLAN-ORG-01] policy inspector-scans の付け先")
 }
 
 test_violation_inspector_attached_twice if {
-	inp := fixture.plan(array.concat(inspector_rcs(valid_inspector_doc), [change("module.o.aws_organizations_policy_attachment.this[\"inspector-scans/again\"]", "aws_organizations_policy_attachment", {"policy_id": "p-inspector-scans", "target_id": target_ids.Sandbox})]))
+	inp := fixture.plan(array.concat(inspector_rcs(valid_inspector_doc), [change("module.o.aws_organizations_policy_attachment.this[\"inspector-scans/again\"]", "aws_organizations_policy_attachment", {"policy_id": "p-inspector-scans", "target_id": target_ids.Workloads})]))
 	fixture.has("[PLAN-ORG-01] policy inspector-scans が同じ付け先に2回付いています", inspector_msgs(inp, decl))
 }
 
 test_violation_inspector_attached_to_root if {
-	d := with_key(decl, "attachments", object.union(decl.attachments, {"inspector-scans": ["Sandbox", "PolicyStaging", "Root"]}))
+	d := with_key(decl, "attachments", object.union(decl.attachments, {"inspector-scans": ["Security", "Workloads", "Root"]}))
 	inp := fixture.plan(array.concat(inspector_rcs(valid_inspector_doc), [attachment("inspector-scans", target_ids.Root)]))
 	only(inspector_msgs(inp, d), "[PLAN-ORG-02] Root に inspector-scans が付いています")
 }
@@ -2780,7 +2667,7 @@ test_violation_guardduty_attached_to_undeclared_target if {
 }
 
 test_violation_guardduty_attached_to_root if {
-	d := with_key(decl, "attachments", object.union(decl.attachments, {"guardduty-enablement": ["Security", "Workloads", "Sandbox", "PolicyStaging", "Management", "Root"]}))
+	d := with_key(decl, "attachments", object.union(decl.attachments, {"guardduty-enablement": ["Security", "Workloads", "Management", "Root"]}))
 	inp := fixture.plan(array.concat(guardduty_rcs(valid_guardduty_doc), [attachment("guardduty-enablement", target_ids.Root)]))
 	only(inspector_msgs(inp, d), "[PLAN-ORG-02] Root に guardduty-enablement が付いています")
 }
@@ -2814,12 +2701,12 @@ test_violation_other_policy_attached_to_management if {
 	only(inspector_msgs(inp, decl), "[PLAN-ORG-01] policy deny-root-user の付け先")
 }
 
-sandbox_id := [c.change.after.id | some c in base; c.address == sandbox_address][0]
+prd_id := [c.change.after.id | some c in base; c.address == "module.o.aws_organizations_account.this[\"prd\"]"][0]
 
 test_violation_management_id_is_member if {
 	rcs := [x |
 		some c in guardduty_rcs(valid_guardduty_doc)
-		x := {true: with_key(c, "change", with_key(c.change, "after", with_key(c.change.after, "master_account_id", sandbox_id))), false: c}[c.address == "module.o.aws_organizations_organization.this"]
+		x := {true: with_key(c, "change", with_key(c.change, "after", with_key(c.change.after, "master_account_id", prd_id))), false: c}[c.address == "module.o.aws_organizations_organization.this"]
 	]
 	fixture.has("[PLAN-ORG-00] 組織の管理アカウントの ID が、宣言のメンバーアカウントの ID と同じです", inspector_msgs(fixture.plan(rcs), decl))
 }
@@ -2860,35 +2747,35 @@ r_dv_keys(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（�
 
 test_violation_default_vpc_statement_missing if {
 	got := baseline_raw_violations(valid_statements)
-	got == {r1(2), r7("ec2:createdefaultsubnet"), r7("ec2:createdefaultvpc")}
+	got == {r1(1), r7("ec2:createdefaultsubnet"), r7("ec2:createdefaultvpc")}
 }
 
 test_violation_default_vpc_statement_with_exception if {
 	excepted := object.union(default_vpc_statement, {"Condition": {"ArnNotLike": {"aws:PrincipalArn": apply_roles("tabp")}}})
 	got := baseline_raw_violations(array.concat(valid_statements, [excepted]))
-	got == {r_dv_keys(2)}
+	got == {r_dv_keys(1)}
 }
 
 test_violation_default_vpc_statement_action_missing if {
 	got := baseline_raw_violations(array.concat(valid_statements, [set_key(default_vpc_statement, "Action", ["ec2:CreateDefaultVpc"])]))
 	got == {
-		sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[2]（既定の VPC の作成 の Action）の Action が、account-baseline/ADR-0201 決定7 の一覧と一致しません（余分 %v、不足 %v）", [set(), {"ec2:createdefaultsubnet"}]),
+		sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[1]（既定の VPC の作成 の Action）の Action が、account-baseline/ADR-0201 決定7 の一覧と一致しません（余分 %v、不足 %v）", [set(), {"ec2:createdefaultsubnet"}]),
 		r7("ec2:createdefaultsubnet"),
 	}
 }
 
 test_violation_default_vpc_action_in_excepted_statement if {
-	got := baseline_raw_violations([with_actions(other_statement, array.concat(baseline_other_actions, ["ec2:CreateDefaultVpc"])), config_statement, default_vpc_statement])
+	got := baseline_raw_violations([with_actions(stop_statement, array.concat(baseline_actions, ["ec2:CreateDefaultVpc"])), default_vpc_statement])
 	got == {r5(0), r8("ec2:createdefaultvpc")}
 }
 
 test_pass_default_vpc_statement_first if {
-	baseline_clean(baseline_raw_rcs([default_vpc_statement, other_statement, config_statement]))
+	baseline_clean(baseline_raw_rcs([default_vpc_statement, stop_statement]))
 }
 
 test_violation_default_vpc_statement_keys if {
-	baseline_raw_violations(array.concat(valid_statements, [object.remove(default_vpc_statement, ["Sid"])])) == {r_dv_keys(2)}
-	baseline_raw_violations(array.concat(valid_statements, [object.union(default_vpc_statement, {"Principal": "*"})])) == {r_dv_keys(2)}
+	baseline_raw_violations(array.concat(valid_statements, [object.remove(default_vpc_statement, ["Sid"])])) == {r_dv_keys(1)}
+	baseline_raw_violations(array.concat(valid_statements, [object.union(default_vpc_statement, {"Principal": "*"})])) == {r_dv_keys(1)}
 }
 
 test_violation_vault_exception_any_account if {

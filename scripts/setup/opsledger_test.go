@@ -20,12 +20,12 @@ const (
 	oplDescribe  = "kms describe-key --key-id " + oplAliasARN
 	oplKeyPolicy = "kms get-key-policy --key-id " + oplKeyARN + " --policy-name default"
 	oplLock      = "s3api get-object-lock-configuration --bucket " + oplBucket
-	oplIDs       = `{"security":"333333333333","log-archive":"` + auditLA + `","dev":"444444444444","stg":"555555555555","prd":"666666666666","sandbox":"777777777777"}`
+	oplIDs       = `{"security":"333333333333","log-archive":"` + auditLA + `","dev":"444444444444","stg":"555555555555","prd":"666666666666"}`
 )
 
 var oplRoots = []string{
 	"arn:aws:iam::" + auditAdmin + ":root", "arn:aws:iam::333333333333:root", "arn:aws:iam::444444444444:root",
-	"arn:aws:iam::555555555555:root", "arn:aws:iam::666666666666:root", "arn:aws:iam::777777777777:root",
+	"arn:aws:iam::555555555555:root", "arn:aws:iam::666666666666:root",
 }
 
 func oplRootTF(attrs ...string) string {

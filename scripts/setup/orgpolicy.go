@@ -62,10 +62,10 @@ func hasServiceRole(c *client, name string) (bool, error) {
 	return false, err
 }
 
-// readFinalTargets は、policies.tf の locals の final_targets から key の OU の名前を読む。literal でないか、key が無いか、
+// readPolicyTargets は、policies.tf の locals の policy_targets から key の OU の名前を読む。literal でないか、key が無いか、
 // 空でない文字列の並びでなければ errDeclShape。
-func readFinalTargets(body *hclsyntax.Body, key string) ([]string, error) {
-	attr, err := singleLocal(body, "final_targets")
+func readPolicyTargets(body *hclsyntax.Body, key string) ([]string, error) {
+	attr, err := singleLocal(body, "policy_targets")
 	if err != nil {
 		return nil, err
 	}
@@ -76,18 +76,18 @@ func readFinalTargets(body *hclsyntax.Body, key string) ([]string, error) {
 	}
 
 	if !all.Type().IsObjectType() || !all.Type().HasAttribute(key) {
-		return nil, xerrors.Wrap(errDeclShape, "locals の final_targets に "+key+" がありません")
+		return nil, xerrors.Wrap(errDeclShape, "locals の policy_targets に "+key+" がありません")
 	}
 
 	// stringList は文字列単体も1つの並びとして読むが、Terraform の付け先の for 式は文字列を反復できない。
 	v := all.GetAttr(key)
 	if !v.Type().IsTupleType() && !v.Type().IsListType() {
-		return nil, xerrors.Wrap(errDeclShape, "locals の final_targets の "+key+" が、空でない OU の名前の並びではありません")
+		return nil, xerrors.Wrap(errDeclShape, "locals の policy_targets の "+key+" が、空でない OU の名前の並びではありません")
 	}
 
 	targets, err := stringList(v)
 	if err != nil || len(targets) == 0 {
-		return nil, xerrors.Wrap(errDeclShape, "locals の final_targets の "+key+" が、空でない OU の名前の並びではありません")
+		return nil, xerrors.Wrap(errDeclShape, "locals の policy_targets の "+key+" が、空でない OU の名前の並びではありません")
 	}
 
 	return targets, nil
@@ -373,9 +373,9 @@ func policyTargets(orgc *client, policyType, name string) ([]policyTarget, error
 	return *targets.Targets, nil
 }
 
-// checkPolicyTargets は、policy name の付け先が、宣言の付け先に withStaging を当てた OU のそれぞれ（宣言の OU の path で
-// 解いた ID の OU）と、accounts の直に付くアカウント（ID から表示の名前へ）とちょうど一致することを1行で判定し、その OU の
-// ID を返す（範囲の計算は、PolicyStaging に置いたアカウントも含め、この OU の ID の集合で行う。直に付くアカウントは含めない）。
+// checkPolicyTargets は、policy name の付け先が、宣言の付け先の OU のそれぞれ（宣言の OU の path で解いた ID の OU）と、
+// accounts の直に付くアカウント（ID から表示の名前へ）とちょうど一致することを1行で判定し、その OU の ID を返す（範囲の
+// 計算は、この OU の ID の集合で行う。直に付くアカウントは含めない）。
 // 同じ名前の別の OU やアカウントへの付け先は、名前が合っても一致としない。OU は型 ORGANIZATIONAL_UNIT、直に付くアカウントは
 // 型 ACCOUNT のときだけ一致と数える。
 func checkPolicyTargets(orgc *client, r *report, org organization, policyType, name string, declared []string, accounts map[string]string) ([]string, bool, error) {
@@ -384,7 +384,7 @@ func checkPolicyTargets(orgc *client, r *report, org organization, policyType, n
 		return nil, false, err
 	}
 
-	want := withStaging(declared)
+	want := slices.Clone(declared)
 	ids := make([]string, 0, len(want))
 
 	for _, t := range want {
@@ -435,9 +435,9 @@ func checkPolicyTargets(orgc *client, r *report, org organization, policyType, n
 }
 
 // checkMembersPlaced は、範囲（want）の宣言のメンバーのそれぞれが、宣言の OU（ouPath を resolveOU で解いた OU）の直下に
-// 在ることを1行で判定する。範囲は PolicyStaging の写しの付け先も覆うので、PolicyStaging に置いたアカウントでも範囲と
-// 実効の policy の行は通る。この行は、それを最終の付け先での受け入れと取り違えないためのもので、3.7 の試しの間は
-// sandbox について ❌ になるのが期待の観測である。範囲の env に ACTIVE のアカウントが無ければ、それも直下に無いと数える。
+// 在ることを1行で判定する。範囲は付け先の OU を祖先に持つアカウントなので、宣言の OU の下の別の OU に置いたアカウントでも
+// 範囲と実効の policy の行は通る。この行は、それを宣言の OU での受け入れと取り違えないためのもの。範囲の env に ACTIVE の
+// アカウントが無ければ、それも直下に無いと数える。
 func checkMembersPlaced(orgc *client, r *report, m orgMembers, org organization, want []string) error {
 	var off []string
 
@@ -482,17 +482,6 @@ func checkMembersPlaced(orgc *client, r *report, m orgMembers, org organization,
 	r.check(len(off) == 0, "範囲のメンバーのそれぞれが、宣言の OU の直下に在る"+map[bool]string{true: "", false: "（" + strings.Join(off, "・") + "）"}[len(off) == 0])
 
 	return nil
-}
-
-// withStaging は、最終の付け先 targets に、Sandbox を含むときだけ PolicyStaging を足した、policy が付くべき先
-// （organization-baseline/ADR-0101 決定4）。
-func withStaging(targets []string) []string {
-	want := slices.Clone(targets)
-	if slices.Contains(targets, "Sandbox") {
-		want = append(want, stagingOU)
-	}
-
-	return want
 }
 
 // memberAccountPartition は、資格情報が ACTIVE の <project>-<env> のアカウントのもの（account get-account-information）で

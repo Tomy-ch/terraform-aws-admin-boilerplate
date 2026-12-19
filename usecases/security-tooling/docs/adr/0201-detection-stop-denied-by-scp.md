@@ -44,19 +44,19 @@ AWS の仕様のうち、この決定が依る事実は次である。
 
    `<p>` は `<project>-security-sec-cloudtrail-logs` である。名前はこのユースケースの README の固定の名前に揃える。Config が引き受ける role の名前（`<project>-security-sec-config-org`）は、この表が決め、wildcard を付けずに名指す。role は security-tooling/ADR-0302 (organization-config-aggregator) がこの名前で置く。GuardDuty の通知の構成物の名前は、この表が決める。rule は `<project>-security-sec-guardduty` と、接頭辞 `<project>-security-sec-guardduty-` の名前、alarm は同じ接頭辞の名前である。dead-letter queue は同じ接頭辞の名前（`<project>-security-sec-guardduty-dlq`）で、その鍵の alias は `alias/<project>-security-sec-guardduty-dlq` である。構成物は security-tooling/ADR-0103 (guardduty-finding-notification) がこの名前で置き、rule は default の event bus に置く。この接頭辞は、このユースケースが通知の経路の rule・alarm・queue と、queue の鍵の alias に使う名前として決める。ほかの rule・alarm・queue・alias と、custom の event bus の名前には使わない（名前の約束で、検査は持たない）。文は、Resource に当たる ARN について、表の Action を security の CI の apply のほか（`DenyGuardDutyNotificationQueueChange` は、決定2 の root のセッションも除く）に拒む。rule の接頭辞は、名前がこの接頭辞で始まる custom の event bus の下の rule にも当たる。通知の経路でない資源も、ARN が当たれば対象に入る。要求が評価に載せる ARN が文の Resource に当たる限り、文が付く OU のどのアカウントでも、決定2 の例外のほかの主体は、その資源に表の Action を呼べない。決定2 の例外は、この SCP が拒まないというだけで、その主体に権限を与えるものではない。
 
-2. 例外は、security のアカウントの CI の apply の role の ARN（`arn:aws:iam::<security のアカウントの ID>:role/<project>-security-ci-apply`）1つとし、`ArnNotLike` の `aws:PrincipalArn` で外す。アカウントの ID を ARN に入れ、名前だけでは当てない。Workloads・Sandbox の主体は同じ名前の role を作っても例外に入らず、そこではこの SCP が例外なしに効く。 `DenyGuardDutyNotificationQueueChange` だけは、これに加えて、`sts:AssumeRoot` の root のセッションを `Null` の `aws:AssumedRoot` で外す。`sqs:SetQueueAttributes` は、管理アカウントの主体が、閉め出された queue policy を解く回復の Action だからである（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定8、`PLAN-ORG-04`）。
+2. 例外は、security のアカウントの CI の apply の role の ARN（`arn:aws:iam::<security のアカウントの ID>:role/<project>-security-ci-apply`）1つとし、`ArnNotLike` の `aws:PrincipalArn` で外す。アカウントの ID を ARN に入れ、名前だけでは当てない。Workloads の主体は同じ名前の role を作っても例外に入らず、そこではこの SCP が例外なしに効く。 `DenyGuardDutyNotificationQueueChange` だけは、これに加えて、`sts:AssumeRoot` の root のセッションを `Null` の `aws:AssumedRoot` で外す。`sqs:SetQueueAttributes` は、管理アカウントの主体が、閉め出された queue policy を解く回復の Action だからである（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定8、`PLAN-ORG-04`）。
 3. `DenyOrganizationTrailStop` は例外を置かない。security の CI の apply の role はこの2つの Action を持たない。組織の trail を消すときは、管理アカウントの主体が消す。
 4. 管理アカウントでだけ呼ぶ Action（委任管理者の指定と解除。`guardduty:DisableOrganizationAdminAccount`・`inspector2:DisableDelegatedAdminAccount`・`securityhub:DisableOrganizationAdminAccount`・`macie2:DisableOrganizationAdminAccount`・`cloudtrail:DeregisterOrganizationDelegatedAdmin`・`organizations:DeregisterDelegatedAdministrator`）は入れない。SCP は管理アカウントに効かず、入れると拒んでいると読める文が残る。
 5. break-glass の role を例外にしない（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9、`PLAN-ORG-05`）。Log Group の鍵を予定削除するときは、先に `DenyTrailKeyChange` を外す変更を昇格してから、人が予定削除する。
-6. 検知の有効化（`guardduty:CreateDetector`・`inspector2:Enable`・`macie2:EnableMacie`・`securityhub:EnableSecurityHub`・`securityhub:CreateFindingAggregator`）も拒む。検知の有効化は、委任管理者の組織の設定、security の CI の apply、Organizations の有効化の policy（Inspector。security-tooling/ADR-0401）が行い、メンバーが自分で有効にする経路を置かない。メンバーの主体が有効にした設定は、`deny-detection-stop` の下では掃除の CI も break-glass も消せず、課金が残る。
-7. `deny-detection-stop` は、organization-baseline/ADR-0101 (organizational-units-and-policies) 決定4 に従い PolicyStaging で試してから、Security・Workloads・Sandbox へ広げる。広げた後、Sandbox の GuardDuty の拒否（`deny-guardduty-stop`）を置き換える。付け替えは、付けてから外す順に、別の昇格で行う。
-8. 守る構成物を足す変更（GuardDuty の publishing destination・threat list、Security Hub の新しい形など）は、その構成物を変える Action を同じ変更でこの SCP の文と `PLAN-ORG-12` に足し、確かめの入口（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定11）の一覧に、その Action の要求か打たない理由を足す。Macie の文は、Macie の構成物を置く変更より先に置く（PolicyStaging の試しを、ほかの文と同じ回にするため）。
+6. 検知の有効化（`guardduty:CreateDetector`・`inspector2:Enable`・`macie2:EnableMacie`・`securityhub:EnableSecurityHub`・`securityhub:CreateFindingAggregator`）も拒む。検知の有効化は、委任管理者の組織の設定、security の CI の apply、Organizations の有効化の policy（Inspector。security-tooling/ADR-0401）が行い、メンバーが自分で有効にする経路を置かない。メンバーの主体が有効にした設定は、`deny-detection-stop` の下では break-glass も消せず、課金が残る。
+7. `deny-detection-stop` は本体だけを置き、どこにも付けない（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定4）。Security・Workloads へ付けるのは、security の CI の apply の例外が効くことを確かめる手順を持つ別の変更とする。付けるまで、決定1 の Action はどの OU でも拒まれない。
+8. 守る構成物を足す変更（GuardDuty の publishing destination・threat list、Security Hub の新しい形など）は、その構成物を変える Action を同じ変更でこの SCP の文と `PLAN-ORG-12` に足す。
 
 ## 検討した代替案
 
 ### 案A: 例外を名前だけで当てる（`arn:aws:iam::*:role/<project>-security-ci-apply`）
 
-account-baseline/ADR-0201 と audit-evidence/ADR-0105 の形に揃う。しかし Workloads・Sandbox の主体が同じ名前の role を作れば、例外に入って GuardDuty と Security Hub を止められる。例外を持たない文を別に置くと、Security で security の CI の apply の要求も拒む。
+account-baseline/ADR-0201 と audit-evidence/ADR-0105 の形に揃う。しかし Workloads の主体が同じ名前の role を作れば、例外に入って GuardDuty と Security Hub を止められる。例外を持たない文を別に置くと、Security で security の CI の apply の要求も拒む。
 
 ### 案B: trail の5つの Action をすべて例外つきにする
 
@@ -68,7 +68,7 @@ Action は約30に減る。しかし抑止の規則や transformer で finding �
 
 ### 案D: 有効化を拒まず、メンバーが有効にした設定は SCP を外す変更を昇格してから消す
 
-有効化の Action を入れずに済む。しかし消すたびに外す昇格と戻す昇格が要り、その間 Sandbox に検知の拒否が無い。
+有効化の Action を入れずに済む。しかし消すたびに外す昇格と戻す昇格が要り、その間 Workloads に検知の拒否が無い。
 
 ### 評価
 
@@ -94,9 +94,9 @@ Action は約30に減る。しかし抑止の規則や transformer で finding �
 - 保証しないこと: 管理アカウントの主体の操作。SCP は管理アカウントに効かない
 - 保証しないこと: service-linked role と AWS のサービスの主体の操作。SCP はそれらに効かない
 - 保証しないこと: security の CI の apply の role を誤って使うか、その role を書き換えられる主体（security の apply-identity の role、break-glass の role）が、その role を経て検知を止めること
-- 保証しないこと: アカウント単位の CloudWatch Logs の policy（`logs:PutAccountPolicy`。transformer・data protection・subscription filter）。Resource で trail の Log Group に限れず、拒むと Workloads・Sandbox のアカウント単位の設定をすべて止める。Log Group 単位の transformer は、アカウント単位のものに優先する（CloudWatch Logs User Guide）
+- 保証しないこと: アカウント単位の CloudWatch Logs の policy（`logs:PutAccountPolicy`。transformer・data protection・subscription filter）。Resource で trail の Log Group に限れず、拒むと Workloads のアカウント単位の設定をすべて止める。Log Group 単位の transformer は、アカウント単位のものに優先する（CloudWatch Logs User Guide）
 - 保証しないこと: subscription filter（`logs:PutSubscriptionFilter`）。事象の写しを別の宛先へ送るだけで、Log Group の事象と metric filter を変えない
-- 保証しないこと: `DenyTrailKeyChange` が実環境で鍵の要求を拒むこと。鍵の ARN は作成まで決まらず、alias の付いた仮の鍵を作る要求は何かを変える（repository-wide/ADR-0702 決定27）ので、PolicyStaging でも広げた後も実環境では試さず、Policy Test と Unit Test の文の一致だけが見る。`DenyTrailAliasChange` が実環境で alias の要求を拒むことも同じである。その要求は alias と鍵の両方の resource を要し、存在しない alias への要求は鍵の ARN を持たない
+- 保証しないこと: `DenyTrailKeyChange` が実環境で鍵の要求を拒むこと。鍵の ARN は作成まで決まらず、alias の付いた仮の鍵を作る要求は何かを変える（repository-wide/ADR-0702 決定27）ので、Policy Test と Unit Test の文の一致だけが見る。`DenyTrailAliasChange` が実環境で alias の要求を拒むことも同じである。その要求は alias と鍵の両方の resource を要し、存在しない alias への要求は鍵の ARN を持たない
 - 保証しないこと: 組織の trail の Log Group の鍵の、rotation の無効化（`kms:DisableKeyRotation`）と grant の作成（`kms:CreateGrant`）。どちらも、trail の配送と Log Group の事象と alarm を止めず、隠さない。`DenyTrailKeyChange` が拒むのは、鍵を使えなくする操作（`kms:DisableKey`・`kms:PutKeyPolicy`・`kms:ScheduleKeyDeletion`）だけである
 - 保証しないこと: GuardDuty の finding の書き出し先の作成・変更・削除（`guardduty:CreatePublishingDestination`・`UpdatePublishingDestination`・`DeletePublishingDestination`）。書き出し先は security-tooling/ADR-0104 (guardduty-finding-export) が持つが、この SCP は書き出し先の Action を拒む文を持たない
 - 保証しないこと: 接頭辞 `<project>-security-sec-guardduty-` の rule・alarm・queue と、鍵の alias が、通知の経路の構成物だけであること。文は名前で拒むだけで、その名前の資源が何であるかを見ない
@@ -104,23 +104,23 @@ Action は約30に減る。しかし抑止の規則や transformer で finding �
 - 保証しないこと: GuardDuty の finding の個別の archive と更新、Security Hub の finding の更新、alarm の状態の変更（`cloudwatch:SetAlarmState`）。人の triage と通知の経路の確認の操作である
 - 保証しないこと: `ops-notification` の Topic の変更。Topic は `ops-notification` の持ち物である
 - 保証しないこと: dead-letter queue の message を、ほかの受け取りから一時的に隠す操作（`sqs:ChangeMessageVisibility`。受け取り `sqs:ReceiveMessage` そのものも、queue の visibility timeout の間、受け取った message を隠す）。隠せるのは1回の受け取りにつき最長 12 時間で（Amazon SQS Developer Guide）、受け取りを繰り返せば隠し続けられる。message は消えず、queue の保持期間まで残る。溜まったことの知らせは、queue へ送られたことで出すので、隠しても止まらない
-- 保証しないこと: `DenyGuardDutyNotificationQueueChange` が、実環境で要求を拒むこと。PolicyStaging の試しは `DenyGuardDutyNotificationQueueChange` を試さない（PolicyStaging に居るアカウントには queue が無く、存在しない queue への要求が SCP の評価まで届くことを確かめていない）。Policy Test と Unit Test の文の一致だけが見る
-- 保証しないこと: `DenyGuardDutyNotificationKeyChange` が実環境で鍵の要求を拒むこと。`DenyTrailKeyChange` と同じ理由で、PolicyStaging でも広げた後も実環境では試さず、Policy Test と Unit Test の文の一致だけが見る。`DenyGuardDutyNotificationAliasChange` も同じである
+- 保証しないこと: 決定1 の Action の拒否。`deny-detection-stop` は付け先を持たない（決定7）
+- 保証しないこと: `DenyGuardDutyNotificationKeyChange` が実環境で鍵の要求を拒むこと。`DenyTrailKeyChange` と同じく、Policy Test と Unit Test の文の一致だけが見る。`DenyGuardDutyNotificationAliasChange` も同じである
 - 保証しないこと: 通知の dead-letter queue の鍵の、rotation の無効化（`kms:DisableKeyRotation`）と grant の作成（`kms:CreateGrant`）。どちらも、queue への書き込みを止めず、隠さない
-- 保証しないこと: 例外の経路（security の CI の apply が決定1 の Action を呼んで通ること）。確かめる検査は無く、広げた後の security の CI の apply の結果で分かる。決定1 の「構成物の実装」が「まだ無い」の行は、その構成物を置く変更の apply まで分からない
+- 保証しないこと: 例外の経路（security の CI の apply が決定1 の Action を呼んで通ること）。確かめる検査は無く、付けた後の security の CI の apply の結果で分かる。決定1 の「構成物の実装」が「まだ無い」の行は、その構成物を置く変更の apply まで分からない
 
 ## 検証方法
 
 - Unit Test: `usecases/organization-baseline/internal/organization/tests/organization.tftest.hcl` の `detection_scp` が、`deny-detection-stop` の文の Action・Resource・条件の完全一致と、例外の ARN が security のアカウントの ID を持つことを固定する。`detection_scp_project` が、Resource と例外が `project` から組まれることを見る。同じファイルの `policies` が、文書の大きさが上限の内であることを見る
 - Policy Test（`make tf-policy`）: `PLAN-ORG-12` が、決定1 の Action と Resource の組のすべてを Deny の文が拒み、例外が plan の security のアカウントの ID を持つ CI の apply の role だけで（queue の文は、それに `Null` の `aws:AssumedRoot` を足した形だけで、ほかの文はこの条件を持たず）、`DenyOrganizationTrailStop` が条件を持たず、2つの鍵の文が `kms:ResourceAliases` で、それぞれ trail の鍵の alias と通知の dead-letter queue の鍵の alias のどちらか1つに限り、Resource `*` の文が GuardDuty・Inspector・Macie・Security Hub・Config の外の Action を拒まないことを見る。`PLAN-ORG-05` が break-glass を例外にしないことを、`PLAN-ORG-04` が `sts:AssumeRoot` の回復の Action を root のセッションに拒まないことを見る
-- 実環境: PolicyStaging に sandbox を移した間に、`make setup-organization-baseline-staging-probe` が、拒まれなければ何も変えない要求で文ごとの拒否を確かめる。試さない文とその理由は、付け先を広げる Pull Request に書く（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定11）。例外の経路は、広げた後に security の CI の apply が決定1 の Action を呼んで通ることで分かる。拒まれたら CloudTrail で拒否の Action と主体を確かめ、例外を直す変更を先に通す。最終の付け先へ広げた後に文を足す・変える変更は、昇格の後に人が `make setup-organization-baseline-deny-probe` を sandbox の break-glass の role で打って確かめる。1つの Action の拒否を、同じ文の別の Action の拒否として扱わない。打たない Action は、理由とともに入口の出力に出る。鍵・alias・dead-letter queue の5つの文は、広げた後も打たない（保証しないこと）
+- 実環境: 拒否は確かめない（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定11）。例外の経路は、付けた後に security の CI の apply が決定1 の Action を呼んで通ることで分かる。拒まれたら CloudTrail で拒否の Action と主体を確かめ、例外を直す変更を先に通す
 
 ## 未確認
 
-Service Authorization Reference（2026-12-06 に取得。`sqs:` は 2026-12-08、`macie2:` は 2026-12-11）で、決定1 の Action がすべて在ることと resource 型を確かめた。次は確かめきれていない。PolicyStaging の試しでは、`DenyTrailAlarmChange` には `cloudwatch:DeleteAlarms` だけを、`DenyGuardDutyNotificationChange` には `cloudwatch:DeleteAlarms` と `events:DeleteRule` だけを打つ。`events:DeleteRule` は default bus の固定名の rule と接頭辞に一致する試行専用名の rule に各1件を打つ。それぞれの rule の ARN が評価に載ってこの SCP が要求を拒むかは、実環境で確かめる。下の mute rule、残る4つの `events:` の Action、`sqs:` の7つの Action は試しでは打たず、Policy Test が文書の形だけを見る。
+Service Authorization Reference（2026-12-06 に取得。`sqs:` は 2026-12-08、`macie2:` は 2026-12-11）で、決定1 の Action がすべて在ることと resource 型を確かめた。次は確かめきれていない。
 
 - `cloudwatch:PutAlarmMuteRule` の必須の resource 型は `alarm-mute-rule` で、`alarm` は必須でない。mute rule の要求が alarm の ARN を評価に載せないなら、`DenyTrailAlarmChange` と `DenyGuardDutyNotificationChange` は mute rule による通知の抑止を拒まない
-- `kms:DeleteAlias`・`kms:UpdateAlias` は alias と key の両方を必須の resource 型に持つ。存在しない alias への要求は鍵の ARN を持たないので、`DenyTrailAliasChange` は PolicyStaging では試さない
+- `kms:DeleteAlias`・`kms:UpdateAlias` は alias と key の両方を必須の resource 型に持つ。存在しない alias への要求は鍵の ARN を持たない
 - `events:*` の5つの Action は、`rule-on-default-event-bus` と `rule-on-custom-event-bus` のどちらも必須の印を持たない。default bus の rule の ARN（`rule/<名前>`）が評価に載ることは、GuardDuty の通知を置く変更の apply までに確かめる
 - `sqs:` の7つの Action は `queue` を必須の resource 型に持つ。存在しない queue への要求が、SCP の評価より先に「queue が無い」で返るかは確かめていない。`sqs:StartMessageMoveTask` の要求が評価に載せる queue の ARN が、移す元の queue であることも確かめていない
 - alias の変更が鍵の認可に効くまで、最長5分掛かりうる（AWS KMS Developer Guide）。alias が付く前の鍵は、`DenyGuardDutyNotificationKeyChange` の条件に当たらない
@@ -128,9 +128,9 @@ Service Authorization Reference（2026-12-06 に取得。`sqs:` は 2026-12-08�
 
 ## 影響
 
-- Security Hub を local configuration で使うと、メンバーの env の CI が自分のコントロールを無効にする要求（`UpdateStandardsControl`・`BatchUpdateStandardsControlAssociations`・`BatchDisableStandards`）を、`DenySecurityHubChange` が Workloads・Sandbox で拒む。この SCP は central configuration か declarative policy を前提にし、local configuration を採る変更は同じ変更で `DenySecurityHubChange` の例外か付け先を改める
+- Security Hub を local configuration で使うと、メンバーの env の CI が自分のコントロールを無効にする要求（`UpdateStandardsControl`・`BatchUpdateStandardsControlAssociations`・`BatchDisableStandards`）を、`DenySecurityHubChange` が Workloads で拒む。この SCP は central configuration か declarative policy を前提にし、local configuration を採る変更は同じ変更で `DenySecurityHubChange` の例外か付け先を改める
 - GuardDuty の組織の設定（auto-enable）がメンバーの detector をメンバーの主体で作るなら、`guardduty:CreateDetector` がそれを拒む。service-linked role で作るなら SCP は効かない。GuardDuty を置く変更は、作る主体を公式の文書で確かめ、メンバーの主体なら同じ変更でこの文を改める
-- `DenyMacieChange` は、抑止（`ARCHIVE`）と保存した検索（`NOOP`）が共用する `macie2:CreateFindingsFilter` と `macie2:UpdateFindingsFilter` を区別しないため、Security・Workloads・Sandbox では、決定2 の例外を除き、保存した検索の作成と変更も拒む
+- `DenyMacieChange` は、抑止（`ARCHIVE`）と保存した検索（`NOOP`）が共用する `macie2:CreateFindingsFilter` と `macie2:UpdateFindingsFilter` を区別しないため、Security・Workloads では、決定2 の例外を除き、保存した検索の作成と変更も拒む
 - security の CI の apply の role の名前を変える変更は、この SCP の例外も改める
 - 決定1 の名前を変える変更（このユースケースの固定の名前、GuardDuty の通知の名前）は、この SCP の Resource も改める
 - dead-letter queue に溜まった event を消す操作と、別の queue へ移す操作は、決定2 の例外のほかの主体について、この SCP が拒む（実環境で拒むことは、保証範囲と未確認のとおり、確かめていない）。この SCP は `sqs:ReceiveMessage` を拒まない。人が読むには、別に権限が要る。読んだ event は queue に残り、queue の保持期間が過ぎたときに消える。溜まったことの知らせは、queue の深さではなく、queue へ送られたことで出す（GuardDuty の通知を置く決定が持つ）

@@ -25,7 +25,7 @@ const (
 )
 
 // guardDutyDecl は、organization-baseline の Terraform から literal として読む、GuardDuty の有効化の policy の宣言。
-// features は guardduty_features、agents は guardduty_runtime_agents、targets は final_targets の guardduty-enablement。
+// features は guardduty_features、agents は guardduty_runtime_agents、targets は policy_targets の guardduty-enablement。
 type guardDutyDecl struct {
 	features []string
 	agents   []string
@@ -33,7 +33,7 @@ type guardDutyDecl struct {
 	shape    inspectorShape
 }
 
-// readGuardDutyDecl は、policies.tf の guardduty_features・guardduty_runtime_agents・final_targets の guardduty-enablement と、
+// readGuardDutyDecl は、policies.tf の guardduty_features・guardduty_runtime_agents・policy_targets の guardduty-enablement と、
 // 委任管理者の指定のリージョンの集合（policy の enablement の key と同じ var.delegated_admin_regions）を読む。Terraform を
 // 起動せず、読めない宣言の形（空の文字列・重複を含む一覧、foundational の無い保護プラン、保護プランの中の
 // runtime_monitoring を含む）は errDeclShape。
@@ -69,7 +69,7 @@ func readGuardDutyDecl(o options) (guardDutyDecl, error) {
 		return guardDutyDecl{}, xerrors.Wrap(errDeclShape, "locals の guardduty_features に "+guardDutyRuntime+" が在ります（runtime_monitoring は guardduty_block が別に書く）")
 	}
 
-	targets, err := readFinalTargets(body, guardDutyPolicyKey)
+	targets, err := readPolicyTargets(body, guardDutyPolicyKey)
 	if err != nil {
 		return guardDutyDecl{}, err
 	}

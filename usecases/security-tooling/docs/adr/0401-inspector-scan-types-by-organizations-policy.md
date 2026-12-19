@@ -53,7 +53,7 @@ repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。照らし�
 - 代替案: 「検討した代替案」の案C・案D
 - 見直し条件: 末尾の「見直し条件」の節
 
-同じ行のうち、外れないもの: "Amazon Inspector MUST be enabled for all member accounts."（最終の付け先はメンバーのすべてを覆う）、"Amazon Inspector MUST be automatically enabled for any new member account."（OU への付けで満たす。新しく加わったアカウントへの効き目は観測していない。organization-baseline/ADR-0101 の保証範囲）、"The Amazon Inspector delegated administrator MUST be set to the Security Tooling account."、"Amazon Inspector EC2 vulnerability scanning SHOULD be enabled."、"Amazon Inspector ECR image vulnerability scanning SHOULD be enabled."、"Amazon Inspector Lambda function and layers vulnerability scanning SHOULD be enabled."（3つとも、使うリージョンのすべてで有効にする。決定2。使うリージョンの外で有効にしないことは repository-wide/ADR-0209 の逸脱が持つ）。この行は member accounts を言い、管理アカウントを範囲に入れないこと（決定6）は外れない。
+同じ行のうち、外れないもの: "Amazon Inspector MUST be enabled for all member accounts."（付け先はメンバーのすべてを覆う）、"Amazon Inspector MUST be automatically enabled for any new member account."（OU への付けで満たす。新しく加わったアカウントへの効き目は観測していない。organization-baseline/ADR-0101 の保証範囲）、"The Amazon Inspector delegated administrator MUST be set to the Security Tooling account."、"Amazon Inspector EC2 vulnerability scanning SHOULD be enabled."、"Amazon Inspector ECR image vulnerability scanning SHOULD be enabled."、"Amazon Inspector Lambda function and layers vulnerability scanning SHOULD be enabled."（3つとも、使うリージョンのすべてで有効にする。決定2。使うリージョンの外で有効にしないことは repository-wide/ADR-0209 の逸脱が持つ）。この行は member accounts を言い、管理アカウントを範囲に入れないこと（決定6）は外れない。
 
 ## 検討した代替案
 

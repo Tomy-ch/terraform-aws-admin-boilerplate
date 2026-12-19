@@ -1198,7 +1198,13 @@
         "aws_iam_account_password_policy",
         "aws_ssoadmin_permission_set"
       ],
-      "allow": {},
+      "allow": {
+        "admin-identity": [
+          {"address": "module.organization_baseline.module.organization.aws_organizations_account.retired_sandbox", "previous_address": "module.organization_baseline.module.organization.aws_organizations_account.this[\"sandbox\"]", "actions": ["forget"], "reason": "sandbox のアカウントを、組織から外さず追跡だけを外す。閉じるのは管理アカウントの所有者の手"},
+          {"address": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.retired_sandbox", "previous_address": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"Sandbox\"]", "actions": ["forget"], "reason": "Sandbox の OU を、閉じたアカウントが組織に残る間は消せないので、追跡だけを外す。消すのは所有者の手"},
+          {"address": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.retired_policy_staging", "previous_address": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"PolicyStaging\"]", "actions": ["forget"], "reason": "PolicyStaging の OU を、policy の試しをやめたので追跡だけを外す。消すのは所有者の手"}
+        ]
+      },
       "shorten_allow": {}
     },
     "inline_arguments": {
@@ -1218,8 +1224,6 @@
       "organizational_units": {
         "Security": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"Security\"]",
         "Workloads": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"Workloads\"]",
-        "Sandbox": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"Sandbox\"]",
-        "PolicyStaging": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"PolicyStaging\"]",
         "Prod": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.workloads[\"Prod\"]",
         "NonProd": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.workloads[\"NonProd\"]"
       },
@@ -1243,10 +1247,6 @@
         "prd": {
           "address": "module.organization_baseline.module.organization.aws_organizations_account.this[\"prd\"]",
           "ou": "Prod"
-        },
-        "sandbox": {
-          "address": "module.organization_baseline.module.organization.aws_organizations_account.this[\"sandbox\"]",
-          "ou": "Sandbox"
         }
       },
       "policies": {
@@ -1254,7 +1254,6 @@
         "deny-bootstrap-role": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-bootstrap-role\"]",
         "deny-state-write": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-state-write\"]",
         "protect-governance-roles": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"protect-governance-roles\"]",
-        "deny-guardduty-stop": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-guardduty-stop\"]",
         "deny-detection-stop": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-detection-stop\"]",
         "deny-root-user": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-root-user\"]",
         "deny-iam-user": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-iam-user\"]",
@@ -1275,28 +1274,16 @@
         "deny-bootstrap-role": [],
         "deny-state-write": [
           "Security",
-          "Workloads",
-          "Sandbox",
-          "PolicyStaging"
+          "Workloads"
         ],
         "protect-governance-roles": [
           "Security",
-          "Workloads",
-          "Sandbox",
-          "PolicyStaging"
+          "Workloads"
         ],
-        "deny-guardduty-stop": [
-          "Sandbox",
-          "PolicyStaging"
-        ],
-        "deny-detection-stop": [
-          "PolicyStaging"
-        ],
+        "deny-detection-stop": [],
         "deny-root-user": [
           "Security",
-          "Workloads",
-          "Sandbox",
-          "PolicyStaging"
+          "Workloads"
         ],
         "deny-iam-user": [
           "Security",
@@ -1304,50 +1291,36 @@
         ],
         "deny-baseline-stop": [
           "Security",
-          "Workloads",
-          "Sandbox",
-          "PolicyStaging"
+          "Workloads"
         ],
         "deny-enable-region": [
           "Security",
-          "Workloads",
-          "Sandbox",
-          "PolicyStaging"
+          "Workloads"
         ],
         "protect-log-vault": [
           "Security"
         ],
         "data-perimeter-prod-resources": [
-          "NonProd",
-          "Sandbox",
-          "PolicyStaging"
+          "NonProd"
         ],
         "data-perimeter-org-principals": [
           "Security",
-          "Workloads",
-          "Sandbox",
-          "PolicyStaging"
+          "Workloads"
         ],
         "data-perimeter-prod-principals": [
           "Prod"
         ],
         "ec2-defaults": [
           "Security",
-          "Workloads",
-          "Sandbox",
-          "PolicyStaging"
+          "Workloads"
         ],
         "inspector-scans": [
           "Security",
-          "Workloads",
-          "Sandbox",
-          "PolicyStaging"
+          "Workloads"
         ],
         "guardduty-enablement": [
           "Security",
           "Workloads",
-          "Sandbox",
-          "PolicyStaging",
           "Management"
         ]
       },
@@ -1738,7 +1711,7 @@
     },
     "audit_evidence_guardduty_findings": {
       "fixed": {"audit-evidence": ["444444444444", "666666666666"]},
-      "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"], "retired_envs": {"log-archive-workload": ["sandbox"]}}
+      "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"], "retired_envs": {"log-archive-workload": []}}
     },
     "audit_evidence": {
       "bucket": "module.audit_evidence.module.archive.aws_s3_bucket.this",
