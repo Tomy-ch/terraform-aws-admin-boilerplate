@@ -43,7 +43,7 @@ image-registry と `modules/kms` に tags の変数を足す形。repository-wid
 
 - 保証すること: repository がこの usecase の CMK で暗号化され、Key Policy が ECR 経由の `kms:CreateGrant` の許可先を、入力 `registry_manager_role_arn` が示す role に限ること
 - 保証すること: `project` と `project_repositories` の repository が同じ1本の鍵を使うこと。このユースケースの中で、`aws.shared_key` を使う資源が鍵・Key Policy・alias に限られ、`aws.repository` と `aws.project_repository` を使う資源がそれぞれ決定4に定めた `aws_ecr_repository` に限られること。
-- 保証しないこと: 呼び出し元が `registry_manager_role_arn` に指定した role（本リポジトリの workload root では apply の role、サービス基盤のリポジトリへの移管の後は資源の role）の要求で、ECR が Key Policy のこの形で grant を作れること。Integration（sandbox の複製）が見るのは、検証の role での grant の作成と廃止である
+- 保証しないこと: 呼び出し元が `registry_manager_role_arn` に指定した role（本リポジトリの workload root では apply の role、サービス基盤のリポジトリへの移管の後は資源の role）の要求で、ECR が Key Policy のこの形で grant を作れること。repository の作成で ECR が repository ごとの grant を作り、削除で廃止すること。どちらも実際の AWS では確かめない。Unit Test と Policy Test が見るのは Key Policy の文である
 - 保証しないこと: 呼び手が各別名に渡す provider のアカウント・リージョン・role と既定の tag が決定4を満たすこと、呼び手が移管前後の token と provider を決定5どおりに割り当てること、呼び手がその provider をほかの用途にも使うことを防ぐこと。
 
 ## 検証方法
@@ -54,7 +54,6 @@ image-registry と `modules/kms` に tags の変数を足す形。repository-wid
 - Policy Test（`plan.image_registry` の PLAN-ECR-13）: grant を許す role の名前の接頭辞を、同じ instance の鍵の alias から取る
 - Policy Test（`plan.kms_key_policy`）: Key Policy の委任と Principal の形（`PLAN-KMS-*`）
 - Security: Checkov CKV_AWS_136、KICS 0e32d561、Trivy AVD-AWS-0033
-- Integration（sandbox の複製）: `grants` が repository の作成の後に repository ごとの grant が在ることを、`grants-retired` が repository の削除の後に grant が残っていないことを見る。作り手は検証の role で、IAM の側に `kms:CreateGrant` を持たず、ECR 経由の `kms:RetireGrant` を持つ
 
 ## 影響
 

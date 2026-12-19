@@ -7,7 +7,7 @@
 
 ## Context
 
-記録は customer managed key で暗号化する（Security Hub S3.17）。書き手の多くは log-archive と別のアカウントの role で、KMS は別のアカウントの主体に、Key Policy と主体のアカウントの IAM policy の両方の許可を求める（repository-wide/ADR-0301 (least-privilege-policy) 決定12 の但し書き）。KMS は、Key Policy の主体が在って見えることを求める（AWS KMS API Reference「PutKeyPolicy」）。`modules/kms` は、別のアカウントの role に、S3 を経た復号（`cross_account_s3_readers`）と、S3 を経たデータ鍵の生成（`cross_account_s3_writers`）を、同じアカウントの role に、S3 を経たデータ鍵の生成だけ（`access = "write"`）・生成と復号（`access = "read-write"`）・復号だけ（`access = "read"`）を、接頭辞の下の object に限って許す。別のアカウントの identity root は、記録の鍵の ARN を alias の ARN から DescribeKey で引く（deployment-identity/ADR-0201 決定27。`modules/kms` の `describe_key_accounts`）。Bucket Key を使うと、暗号化コンテキストが Bucket の ARN になり、KMS の CloudTrail に object ごとの記録が残らない。
+記録は customer managed key で暗号化する（Security Hub S3.17）。書き手の多くは log-archive と別のアカウントの role で、KMS は別のアカウントの主体に、Key Policy と主体のアカウントの IAM policy の両方の許可を求める（repository-wide/ADR-0301 (least-privilege-policy) 決定12 の但し書き）。KMS は、Key Policy の主体が在って見えることを求める（AWS KMS API Reference「PutKeyPolicy」）。`modules/kms` は、別のアカウントの role に、S3 を経た復号（`cross_account_s3_readers`）と、S3 を経たデータ鍵の生成（`cross_account_s3_writers`）を、同じアカウントの role に、S3 を経たデータ鍵の生成だけ（`access = "write"`）・生成と復号（`access = "read-write"`）・復号だけ（`access = "read"`）を、接頭辞の下の object に限って許す。別のアカウントの identity root は、記録の鍵の ARN を alias の ARN から DescribeKey で引く（deployment-identity/ADR-0201 決定24。`modules/kms` の `describe_key_accounts`）。Bucket Key を使うと、暗号化コンテキストが Bucket の ARN になり、KMS の CloudTrail に object ごとの記録が残らない。
 
 ## Decision
 
@@ -20,7 +20,7 @@
    - 書き手と読み手の、log-archive と別のアカウントの root に、記録の鍵の alias を指した `kms:DescribeKey` だけを許す（`describe_key_accounts`。条件 `kms:RequestAlias`）。暗号操作を許さない
 3. Bucket の既定の暗号化は、この鍵の SSE-KMS とし、Bucket Key を使わない。
 4. 書き手と読み手の role は、在った後に名指す。同じ role を `writers` と `readers` の両方に置かない（plan の書き手に復号が付く）。apply の書き手の復号は、`readers` を経ずに決定2 が与える。この入力の検査は、鍵の書き込みより前に落とす。
-5. 書き手は単一の PutObject で書く。単一の SSE-KMS の PutObject に要る KMS の Action は、データ鍵の生成だけである（Amazon S3 User Guide「[Using server-side encryption with AWS KMS keys (SSE-KMS)](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html)」）。multipart の書き込みは復号も要るので、plan の書き手はできない。このユースケースを env から呼ぶのは、各 env の identity root が ops-migrate の role を作った後（段1）とし、別のアカウントの identity root が記録の鍵の文を置く段2 は、このユースケースの apply の後とする（deployment-identity/ADR-0201 決定27）。
+5. 書き手は単一の PutObject で書く。単一の SSE-KMS の PutObject に要る KMS の Action は、データ鍵の生成だけである（Amazon S3 User Guide「[Using server-side encryption with AWS KMS keys (SSE-KMS)](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html)」）。multipart の書き込みは復号も要るので、plan の書き手はできない。このユースケースを env から呼ぶのは、各 env の identity root が ops-migrate の role を作った後（段1）とし、別のアカウントの identity root が記録の鍵の文を置く段2 は、このユースケースの apply の後とする（deployment-identity/ADR-0201 決定24）。
 
 ## 検討した代替案
 

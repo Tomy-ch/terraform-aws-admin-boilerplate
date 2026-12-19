@@ -44,21 +44,6 @@ mock_provider "aws" {
 }
 
 mock_provider "aws" {
-  alias           = "sandbox"
-  override_during = plan
-
-  mock_data "aws_caller_identity" {
-    defaults = { account_id = "333333333333" }
-  }
-  mock_data "aws_region" {
-    defaults = { region = "ap-northeast-1" }
-  }
-  mock_data "aws_partition" {
-    defaults = { partition = "aws" }
-  }
-}
-
-mock_provider "aws" {
   alias           = "dev"
   override_during = plan
 
@@ -267,60 +252,6 @@ override_resource {
 }
 
 override_resource {
-  target          = module.state_backend_sandbox.module.s3.aws_s3_bucket.this
-  override_during = plan
-  values = {
-    arn                 = "arn:aws:s3:::tabp-sandbox-tfstate-333333333333-ap-northeast-1-an"
-    acceleration_status = null
-    acl                 = null
-    policy              = null
-    request_payer       = null
-  }
-}
-
-override_resource {
-  target          = module.state_backend_sandbox.module.plan_output.aws_s3_bucket.this
-  override_during = plan
-  values = {
-    arn                 = "arn:aws:s3:::tabp-sandbox-tfplan-333333333333-ap-northeast-1-an"
-    acceleration_status = null
-    acl                 = null
-    policy              = null
-    request_payer       = null
-  }
-}
-
-override_resource {
-  target          = module.state_backend_sandbox.module.apply_output.aws_s3_bucket.this
-  override_during = plan
-  values = {
-    arn                 = "arn:aws:s3:::tabp-sandbox-tfapply-333333333333-ap-northeast-1-an"
-    acceleration_status = null
-    acl                 = null
-    policy              = null
-    request_payer       = null
-  }
-}
-
-override_resource {
-  target          = module.state_backend_sandbox.module.kms.aws_kms_key.this
-  override_during = plan
-  values = {
-    arn    = "arn:aws:kms:ap-northeast-1:333333333333:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    policy = null
-  }
-}
-
-override_resource {
-  target          = module.state_backend_sandbox.module.output_kms.aws_kms_key.this
-  override_during = plan
-  values = {
-    arn    = "arn:aws:kms:ap-northeast-1:333333333333:key/5678abcd-12ab-34cd-56ef-1234567890ab"
-    policy = null
-  }
-}
-
-override_resource {
   target          = module.state_backend_dev.module.s3.aws_s3_bucket.this
   override_during = plan
   values = {
@@ -483,60 +414,6 @@ override_resource {
 }
 
 override_resource {
-  target          = module.state_backend_sandbox.module.service_backend[0].module.s3.aws_s3_bucket.this
-  override_during = plan
-  values = {
-    arn                 = "arn:aws:s3:::tabp-svc-sandbox-tfstate-333333333333-ap-northeast-1-an"
-    acceleration_status = null
-    acl                 = null
-    policy              = null
-    request_payer       = null
-  }
-}
-
-override_resource {
-  target          = module.state_backend_sandbox.module.service_backend[0].module.plan_output.aws_s3_bucket.this
-  override_during = plan
-  values = {
-    arn                 = "arn:aws:s3:::tabp-svc-sandbox-tfplan-333333333333-ap-northeast-1-an"
-    acceleration_status = null
-    acl                 = null
-    policy              = null
-    request_payer       = null
-  }
-}
-
-override_resource {
-  target          = module.state_backend_sandbox.module.service_backend[0].module.apply_output.aws_s3_bucket.this
-  override_during = plan
-  values = {
-    arn                 = "arn:aws:s3:::tabp-svc-sandbox-tfapply-333333333333-ap-northeast-1-an"
-    acceleration_status = null
-    acl                 = null
-    policy              = null
-    request_payer       = null
-  }
-}
-
-# 払い出す鍵の policy は宣言の文書のまま plan で決まるので、ARN だけを与える。
-override_resource {
-  target          = module.state_backend_sandbox.module.service_backend[0].aws_kms_key.state
-  override_during = plan
-  values = {
-    arn = "arn:aws:kms:ap-northeast-1:333333333333:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
-  }
-}
-
-# 払い出す鍵の policy は宣言の文書のまま plan で決まるので、ARN だけを与える。
-override_resource {
-  target          = module.state_backend_sandbox.module.service_backend[0].aws_kms_key.output
-  override_during = plan
-  values = {
-    arn = "arn:aws:kms:ap-northeast-1:333333333333:key/bbbb1111-12ab-34cd-56ef-1234567890ab"
-  }
-}
-
-override_resource {
   target          = module.state_backend_dev.module.service_backend[0].module.s3.aws_s3_bucket.this
   override_during = plan
   values = {
@@ -593,10 +470,10 @@ override_resource {
 run "policy_input" {
   command = plan
 
-  # 払い出す鍵と Bucket の検査（plan.kms_key_policy の 16、plan.service_backend）が何も見ずに通らないよう、dev と sandbox の
-  # instance が払い出すことを固定する。
+  # 払い出す鍵と Bucket の検査（plan.kms_key_policy の 16、plan.service_backend）が何も見ずに通らないよう、dev の instance が
+  # 払い出すことを固定する。
   assert {
-    condition     = module.state_backend_dev.service_bucket_names != null && module.state_backend_sandbox.service_bucket_names != null
-    error_message = "reference の dev か sandbox の instance が払い出していません（provision_service = true を外すと、払い出しの検査が入力を失います）。"
+    condition     = module.state_backend_dev.service_bucket_names != null
+    error_message = "reference の dev の instance が払い出していません（provision_service = true を外すと、払い出しの検査が入力を失います）。"
   }
 }

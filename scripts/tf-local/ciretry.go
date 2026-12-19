@@ -1374,25 +1374,11 @@ func retryDeadline(s ciState) time.Time {
 	return time.Unix(s.Started, 0).Add(applyJobTimeout - retrySetupAllowance - retryFinishReserve)
 }
 
-// retryHeadCurrent は、待った後も、checkout した commit が起動したブランチの先頭であることを確かめます。Pull Request の
-// 契機（sandbox）は head のブランチと head の commit を、push と手動の契機（デプロイブランチ）は起動した ref と commit を
-// 比べる。リポジトリは公開なので、checkout が残した origin へ資格情報なしで ls-remote する。git の stderr は全文にだけ
-// 書く。確かめられなければ理由を返す。
+// retryHeadCurrent は、待った後も、checkout した commit が起動したブランチの先頭であることを確かめます。起動した ref と
+// commit を比べる。リポジトリは公開なので、checkout が残した origin へ資格情報なしで ls-remote する。git の stderr は全文に
+// だけ書く。確かめられなければ理由を返す。
 func retryHeadCurrent(s ciState, d deps) string {
 	ref, sha := envValue(d.environ, "GITHUB_REF_NAME"), envValue(d.environ, "GITHUB_SHA")
-	if envValue(d.environ, "GITHUB_EVENT_NAME") == "pull_request" {
-		ref, sha = envValue(d.environ, "GITHUB_HEAD_REF"), ""
-		var event struct {
-			PullRequest struct {
-				Head struct {
-					SHA string `json:"sha"`
-				} `json:"head"`
-			} `json:"pull_request"`
-		}
-		if raw, err := d.readFile(envValue(d.environ, "GITHUB_EVENT_PATH")); err == nil && json.Unmarshal(raw, &event) == nil {
-			sha = event.PullRequest.Head.SHA
-		}
-	}
 	if ref == "" || sha == "" {
 		return "起動した commit とブランチが分かりません"
 	}

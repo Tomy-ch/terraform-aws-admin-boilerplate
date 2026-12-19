@@ -1,4 +1,4 @@
-# 各 role の Action は ops-migrate が送る API から導く（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0606
+# 各 role の Action は ops-migrate が送る API から導く（deployment-identity/ADR-0201 決定24、repository-wide/ADR-0606
 # 決定12・17）。
 locals {
   ops_ledger_account_id = local.object_lock_configurable ? data.aws_caller_identity.current.account_id : var.log_archive_account_id
@@ -7,7 +7,7 @@ locals {
   ops_records_arn       = "${coalesce(local.ops_ledger_bucket_arn, "-")}/${var.env}/*"
   ops_manifest_arn      = "${coalesce(local.ops_ledger_bucket_arn, "-")}/${var.env}/*/manifest.json"
   # aws:userid は assumed-role の session で `<role の ID>:<session の名前>` になり、session の名前は実行 ID
-  # （repository-wide/ADR-0606 決定12、deployment-identity/ADR-0201 決定27）。
+  # （repository-wide/ADR-0606 決定12、deployment-identity/ADR-0201 決定24）。
   ops_own_manifest_arn = "${coalesce(local.ops_ledger_bucket_arn, "-")}/${var.env}/$${aws:userid}/manifest.json"
   # log-archive の role は Key Policy が名指すので、IAM の鍵の文を置かない（repository-wide/ADR-0301 決定12）。
   ops_ledger_key = !local.object_lock_configurable && var.ops_ledger_key_arn != null

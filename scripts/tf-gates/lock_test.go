@@ -459,9 +459,9 @@ func Test_runLockSync(t *testing.T) {
 		assert.Equal(t, before, snapshot(t, base))
 	})
 
-	t.Run("検証の fixture は root でなく、その lock が追跡されていれば、どちらも書かずに落とす", func(t *testing.T) {
+	t.Run("tests の下のディレクトリは root でなく、その lock が追跡されていれば、どちらも書かずに落とす", func(t *testing.T) {
 		t.Parallel()
-		const fixture = "usecases/u/tests/integration/f"
+		const fixture = "usecases/u/tests/x/f"
 		base, args := lockRepo(t, testLock, map[string]string{fixture + "/main.tf": "", fixture + "/.terraform.lock.hcl": "old\n"})
 		before := snapshot(t, base)
 		lsFiles := tracked("env/admin/.terraform.lock.hcl", "usecases/u/reference/.terraform.lock.hcl", "providers/.terraform.lock.hcl", fixture+"/.terraform.lock.hcl")
@@ -473,9 +473,9 @@ func Test_runLockSync(t *testing.T) {
 		assert.Equal(t, before, snapshot(t, base))
 	})
 
-	t.Run("検証の fixture の追跡されていない lock は、check で求めず apply で写さない", func(t *testing.T) {
+	t.Run("tests の下の追跡されていない lock は、check で求めず apply で写さない", func(t *testing.T) {
 		t.Parallel()
-		const fixture = "usecases/u/tests/integration/f"
+		const fixture = "usecases/u/tests/x/f"
 		base, args := lockRepo(t, testLock, map[string]string{fixture + "/main.tf": ""})
 		var out bytes.Buffer
 		require.NoError(t, runLockSync("lock-check", false, args, &out, rootLocks))

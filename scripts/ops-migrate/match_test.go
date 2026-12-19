@@ -132,7 +132,7 @@ func Test_compiledRule_applies(t *testing.T) {
 		"phase を省いたルールは apply に効かない": {rule{}, phaseApply, "dev", testNow, false},
 		"phase: apply は apply に効く":   {rule{Phase: phaseApply}, phaseApply, "dev", testNow, true},
 		"phase: apply は plan に効かない":  {rule{Phase: phaseApply}, phasePlan, "dev", testNow, false},
-		"env に在る env に効く":            {rule{Env: []string{"dev", "sandbox"}}, phasePlan, "sandbox", testNow, true},
+		"env に在る env に効く":            {rule{Env: []string{"dev", "stg"}}, phasePlan, "stg", testNow, true},
 		"env に無い env に効かない":          {rule{Env: []string{"dev"}}, phasePlan, "prd", testNow, false},
 		"expires の1ナノ秒前は効く":          {rule{Expires: exp}, phasePlan, "dev", testNow.Add(-time.Nanosecond), true},
 		"expires のその瞬間は効かない（含まない）":   {rule{Expires: exp}, phasePlan, "dev", testNow, false},

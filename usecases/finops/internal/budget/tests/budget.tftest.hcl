@@ -8,8 +8,8 @@ mock_provider "aws" {
 }
 
 variables {
-  name_prefix            = "tabp-sandbox"
-  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+  name_prefix            = "tabp-dev"
+  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
   monthly_amount_usd     = 70
 }
 
@@ -17,7 +17,7 @@ run "budget" {
   command = plan
 
   assert {
-    condition     = aws_budgets_budget.this.name == "tabp-sandbox-monthly-cost"
+    condition     = aws_budgets_budget.this.name == "tabp-dev-monthly-cost"
     error_message = "予算の名前が <name_prefix>-monthly-cost になっていません。"
   }
 
@@ -49,7 +49,7 @@ run "budget" {
         comparison_operator       = "GREATER_THAN"
         threshold                 = n.threshold
         threshold_type            = "PERCENTAGE"
-        subscriber_sns_topic_arns = toset(["arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"])
+        subscriber_sns_topic_arns = toset(["arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"])
       }
     ])
     error_message = "予算の通知が、実績の85%・100%と予測の100%の3つで、notification_topic_arn を宛先にしていません。"
@@ -66,7 +66,7 @@ run "rejects_topic_in_other_account" {
   command = plan
 
   variables {
-    notification_topic_arn = "arn:aws:sns:ap-northeast-1:210987654321:tabp-sandbox-ops-notification"
+    notification_topic_arn = "arn:aws:sns:ap-northeast-1:210987654321:tabp-dev-ops-notification"
   }
 
   expect_failures = [aws_budgets_budget.this]
@@ -76,7 +76,7 @@ run "rejects_topic_in_other_partition" {
   command = plan
 
   variables {
-    notification_topic_arn = "arn:aws-us-gov:sns:us-gov-west-1:123456789012:tabp-sandbox-ops-notification"
+    notification_topic_arn = "arn:aws-us-gov:sns:us-gov-west-1:123456789012:tabp-dev-ops-notification"
   }
 
   expect_failures = [aws_budgets_budget.this]

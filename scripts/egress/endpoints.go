@@ -41,7 +41,7 @@ var (
 	errBlockCount   = xerrors.New("Terraform のブロックの件数が字面と解析で一致しません")
 	// errNoReferenceRoots は usecase の reference の root が 1 件も無いエラー。
 	errNoReferenceRoots = xerrors.New("usecases/*/reference の root が 1 件もありません")
-	// errReferenceMissing は reference の root を持たない usecase のエラー（ADR-0401 決定11）。持たない usecase は、
+	// errReferenceMissing は reference の root を持たない usecase のエラー（ADR-0401 決定9）。持たない usecase は、
 	// region の解決の事前の検査から黙って外れる。
 	errReferenceMissing = xerrors.New("reference の root を持たない usecase があります")
 )

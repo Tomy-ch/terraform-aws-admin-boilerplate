@@ -13,8 +13,8 @@ AWS Organizations のベストプラクティスは、管理アカウントを�
 
 ## Decision
 
-1. 管理アカウントに、OIDC provider と CI の role を置く。CI の role は、CI の入口の種別が取る role である。その集合の正本は CI の入口の種別の登録簿（`scripts/lib/cientry`）で、このユースケースが作る role（`internal/github-oidc` の `local.roles`）と README の role の表の役割の列は、登録簿と過不足なく一致する（`lib/cientry` のテストが見る）。登録簿の種別が対象の env を限るとき、その種別の role は、その env でだけ作り、一致は env ごとに、その env を対象に含む種別の集合と見る（例: 実環境テストの複製を作り消す検証の role は、検証の器の env でだけ作る。repository-wide/ADR-0602 決定13）。各 role の名前・GitHub の environment・使う場面は README の role の表が持つ。
-2. CI の role の権限は、管理アカウントの bootstrap の構成物と state に要る分に限る（deployment-identity/ADR-0201 (enumerated-permissions)）。管理アカウントの workload の usecase のための権限は、その usecase を足す変更が apply の role へ足す。ops-migrate の用途の3つの role（ops-plan・ops-apply・ops-verify。repository-wide/ADR-0606 決定12）は、どのアカウントでも、log-archive の記録の Bucket（`ops-ledger`）の自分の env の記録の書き込みと読み取り、型付きの操作の読み取り、照合の CloudTrail の読み取りだけを持ち、Terraform の宣言の資源を書く権限を持たない（deployment-identity/ADR-0201 決定27）。
+1. 管理アカウントに、OIDC provider と CI の role を置く。CI の role は、CI の入口の種別が取る role である。その集合の正本は CI の入口の種別の登録簿（`scripts/lib/cientry`）で、このユースケースが作る role（`internal/github-oidc` の `local.roles`）と README の role の表の役割の列は、登録簿と過不足なく一致する（`lib/cientry` のテストが見る）。登録簿の種別が対象の env を限るとき、その種別の role は、その env でだけ作り、一致は env ごとに、その env を対象に含む種別の集合と見る。各 role の名前・GitHub の environment・使う場面は README の role の表が持つ。
+2. CI の role の権限は、管理アカウントの bootstrap の構成物と state に要る分に限る（deployment-identity/ADR-0201 (enumerated-permissions)）。管理アカウントの workload の usecase のための権限は、その usecase を足す変更が apply の role へ足す。ops-migrate の用途の3つの role（ops-plan・ops-apply・ops-verify。repository-wide/ADR-0606 決定12）は、どのアカウントでも、log-archive の記録の Bucket（`ops-ledger`）の自分の env の記録の書き込みと読み取り、型付きの操作の読み取り、照合の CloudTrail の読み取りだけを持ち、Terraform の宣言の資源を書く権限を持たない（deployment-identity/ADR-0201 決定24）。
 
 ## 検討した代替案
 

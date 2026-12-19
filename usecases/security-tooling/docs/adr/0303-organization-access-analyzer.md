@@ -90,9 +90,7 @@ IAM User Guide は管理アカウントにも作れると書く。security-tooli
 | 4 | — | `plan.stateful_protection` の保護の型の宣言 | — |
 | 5 | — | — | `scripts/setup` の Go のテスト（判定、使うリージョンの外を読まないこと、書き込まないこと、宣言の形の崩れで止まること） |
 
-- 実環境テスト（Integration Test）は置いていない。組織の analyzer は、組織と委任管理者の登録に依り、検証のアカウントに複製を作れない。repository-wide/ADR-0401 (testing-policy) 決定17 の様式で記録する
-  - 置くのに要るもの（費用）: 検証の組織か、検証のアカウントへの委任の登録。検証の role に analyzer の作成と削除の権限
-  - 検出できなくなる故障モードと、残る観測。**残る観測は、実環境テストの代わりにならない**
+- Integration Test と E2E Test は実環境で走らせない（repository-wide/ADR-0401 (testing-policy) 決定5）。plan・昇格の apply・drift のほかに残る観測と、それが見ない故障モードを、同 決定12 の様式で記録する。**残る観測は、Integration Test の代わりにならない**
 
     | 故障モード | 残る観測 |
     | --- | --- |

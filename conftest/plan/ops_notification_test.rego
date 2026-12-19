@@ -5,21 +5,21 @@ import data.plan.ops_notification as gate
 
 m := "module.ops_notification."
 
-topic_arn := "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+topic_arn := "arn:aws:sns:ap-northeast-1:123456789012:tabp-stg-ops-notification"
 
-group_arn := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-sandbox-ops-heartbeat"
+group_arn := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-stg-ops-heartbeat"
 
-us_east_1_topic_arn := "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+us_east_1_topic_arn := "arn:aws:sns:us-east-1:123456789012:tabp-stg-ops-notification-us-east-1"
 
-us_east_1_group_arn := "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-sandbox-ops-us-east-1"
+us_east_1_group_arn := "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-stg-ops-us-east-1"
 
-heartbeat_arn := "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat"
+heartbeat_arn := "arn:aws:iam::123456789012:role/tabp-stg-ops-heartbeat"
 
-chat_arn := "arn:aws:iam::123456789012:role/tabp-sandbox-ops-chat"
+chat_arn := "arn:aws:iam::123456789012:role/tabp-stg-ops-chat"
 
-read_arn := "arn:aws:iam::123456789012:policy/tabp-sandbox-ops-chat-read"
+read_arn := "arn:aws:iam::123456789012:policy/tabp-stg-ops-chat-read"
 
-boundary := "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+boundary := "arn:aws:iam::123456789012:policy/tabp-stg-workload-boundary"
 
 services := ["budgets", "cloudwatch", "costalerts", "events"]
 
@@ -73,17 +73,17 @@ base := {
 	"us_east_1_topic": rc("aws_sns_topic", "module.us_east_1_alarm_topic[0].aws_sns_topic.this", {"arn": us_east_1_topic_arn, "policy": null, "region": "us-east-1"}),
 	"us_east_1_topic_policy": rc("aws_sns_topic_policy", "module.us_east_1_alarm_topic[0].aws_sns_topic_policy.this", {"arn": us_east_1_topic_arn, "policy": doc(us_east_1_topic_policy_statements), "region": "us-east-1"}),
 	"us_east_1_cmk": rc("aws_kms_key", "module.us_east_1_alarm_topic[0].aws_kms_key.this", {"region": "us-east-1"}),
-	"us_east_1_alias": rc("aws_kms_alias", "module.us_east_1_alarm_topic[0].aws_kms_alias.this", {"name": "alias/tabp-sandbox-ops-notification-us-east-1", "region": "us-east-1"}),
+	"us_east_1_alias": rc("aws_kms_alias", "module.us_east_1_alarm_topic[0].aws_kms_alias.this", {"name": "alias/tabp-stg-ops-notification-us-east-1", "region": "us-east-1"}),
 	"us_east_1_key_policy": rc("aws_kms_key_policy", "module.us_east_1_alarm_topic[0].aws_kms_key_policy.this", {"key_id": "k2", "policy": doc(us_east_1_key_statements), "region": "us-east-1"}),
-	"heartbeat_role": rc("aws_iam_role", "module.heartbeat.aws_iam_role.this", {"name": "tabp-sandbox-ops-heartbeat", "arn": heartbeat_arn, "permissions_boundary": boundary, "assume_role_policy": doc(heartbeat_trust)}),
-	"heartbeat_policy": rc("aws_iam_role_policy", "module.heartbeat.aws_iam_role_policy.this", {"name": "publish", "role": "tabp-sandbox-ops-heartbeat", "policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": [topic_arn, us_east_1_topic_arn]}])}),
-	"group": rc("aws_scheduler_schedule_group", "module.heartbeat.aws_scheduler_schedule_group.this", {"name": "tabp-sandbox-ops-heartbeat", "arn": group_arn}),
+	"heartbeat_role": rc("aws_iam_role", "module.heartbeat.aws_iam_role.this", {"name": "tabp-stg-ops-heartbeat", "arn": heartbeat_arn, "permissions_boundary": boundary, "assume_role_policy": doc(heartbeat_trust)}),
+	"heartbeat_policy": rc("aws_iam_role_policy", "module.heartbeat.aws_iam_role_policy.this", {"name": "publish", "role": "tabp-stg-ops-heartbeat", "policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": [topic_arn, us_east_1_topic_arn]}])}),
+	"group": rc("aws_scheduler_schedule_group", "module.heartbeat.aws_scheduler_schedule_group.this", {"name": "tabp-stg-ops-heartbeat", "arn": group_arn}),
 	"schedule": rc("aws_scheduler_schedule", "module.heartbeat.aws_scheduler_schedule.this", {"target": [{"arn": topic_arn, "role_arn": heartbeat_arn}]}),
-	"us_east_1_group": rc("aws_scheduler_schedule_group", "module.heartbeat.aws_scheduler_schedule_group.us_east_1[0]", {"name": "tabp-sandbox-ops-us-east-1", "arn": us_east_1_group_arn, "region": "us-east-1"}),
+	"us_east_1_group": rc("aws_scheduler_schedule_group", "module.heartbeat.aws_scheduler_schedule_group.us_east_1[0]", {"name": "tabp-stg-ops-us-east-1", "arn": us_east_1_group_arn, "region": "us-east-1"}),
 	"us_east_1_schedule": rc("aws_scheduler_schedule", "module.heartbeat.aws_scheduler_schedule.us_east_1[0]", {"target": [{"arn": us_east_1_topic_arn, "role_arn": heartbeat_arn}], "region": "us-east-1"}),
-	"chat_role": rc("aws_iam_role", "module.chat.aws_iam_role.this", {"name": "tabp-sandbox-ops-chat", "arn": chat_arn, "permissions_boundary": boundary, "assume_role_policy": doc(chat_trust)}),
+	"chat_role": rc("aws_iam_role", "module.chat.aws_iam_role.this", {"name": "tabp-stg-ops-chat", "arn": chat_arn, "permissions_boundary": boundary, "assume_role_policy": doc(chat_trust)}),
 	"chat_policy": rc("aws_iam_policy", "module.chat.aws_iam_policy.read", {"arn": read_arn, "policy": doc(read_statements)}),
-	"attachments": rc("aws_iam_role_policy_attachments_exclusive", "module.chat.aws_iam_role_policy_attachments_exclusive.this", {"role_name": "tabp-sandbox-ops-chat", "policy_arns": [read_arn]}),
+	"attachments": rc("aws_iam_role_policy_attachments_exclusive", "module.chat.aws_iam_role_policy_attachments_exclusive.this", {"role_name": "tabp-stg-ops-chat", "policy_arns": [read_arn]}),
 	"configuration": rc("aws_chatbot_slack_channel_configuration", "module.chat.aws_chatbot_slack_channel_configuration.this", {"iam_role_arn": chat_arn, "guardrail_policy_arns": [read_arn], "user_authorization_required": true, "sns_topic_arns": [topic_arn, us_east_1_topic_arn]}),
 }
 
@@ -204,7 +204,7 @@ test_violation_extra_iam_publisher if {
 test_violation_heartbeat_trust if {
 	every statements in [
 		[object.remove(heartbeat_trust[0], ["Condition"])],
-		[object.union(heartbeat_trust[0], {"Condition": {"StringEquals": {"aws:SourceArn": "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-sandbox-ops-heartbeat/x"}}})],
+		[object.union(heartbeat_trust[0], {"Condition": {"StringEquals": {"aws:SourceArn": "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-stg-ops-heartbeat/x"}}})],
 		[object.union(heartbeat_trust[0], {"Principal": {"Service": "events.amazonaws.com"}})],
 		array.concat(heartbeat_trust, chat_trust),
 	] {
@@ -366,7 +366,7 @@ test_violation_us_east_1_publishers_differ if {
 
 test_violation_us_east_1_key_without_heartbeat if {
 	statements := [s | some s in us_east_1_key_statements; object.get(s, "Sid", "") != "RolesViaSns0"]
-	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\"] と、module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key_policy.this", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
+	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-stg-ops-heartbeat\"] と、module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key_policy.this", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
 }
 
 test_violation_heartbeat_trust_single_group if {
@@ -403,7 +403,7 @@ test_violation_us_east_1_region if {
 	every k in ["us_east_1_topic", "us_east_1_topic_policy", "us_east_1_cmk", "us_east_1_alias", "us_east_1_key_policy", "us_east_1_group", "us_east_1_schedule"] {
 		fixture.has(sprintf("[PLAN-NOTIFY-09] %s の region", [base[k].address]), messages(with_after(k, {"region": "ap-northeast-1"})))
 	}
-	t := "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+	t := "arn:aws:sns:ap-northeast-1:123456789012:tabp-stg-ops-notification-us-east-1"
 	fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
 }
 
@@ -479,8 +479,8 @@ test_violation_publisher_only_on_us_east_1_key if {
 	role_y := "arn:aws:iam::123456789012:role/y"
 	extra_role := rc("aws_iam_role", "module.y.aws_iam_role.this", {"name": "y", "arn": role_y, "permissions_boundary": boundary, "assume_role_policy": doc(chat_trust)})
 	extra_policy := rc("aws_iam_role_policy", "module.y.aws_iam_role_policy.this", {"name": "p", "role": "y", "policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": us_east_1_topic_arn}])})
-	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
-	not fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.kms.aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
+	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-stg-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
+	not fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-stg-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.kms.aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
 }
 
 test_violation_heartbeat_trust_order_or_us_east_1_only if {
@@ -503,7 +503,7 @@ test_violation_us_east_1_region_absent_or_other if {
 }
 
 test_violation_us_east_1_topic_in_other_account_or_partition if {
-	every t in ["arn:aws:sns:us-east-1:210987654321:tabp-sandbox-ops-notification-us-east-1", "arn:aws-us-gov:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"] {
+	every t in ["arn:aws:sns:us-east-1:210987654321:tabp-stg-ops-notification-us-east-1", "arn:aws-us-gov:sns:us-east-1:123456789012:tabp-stg-ops-notification-us-east-1"] {
 		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
 	}
 }
@@ -520,7 +520,7 @@ with_publisher(statement) := object.union(base, {
 test_violation_publisher_resource_policy_variable if {
 	every s in [
 		{"Effect": "Allow", "Action": "sns:Publish", "Resource": sprintf("%s:${aws:PrincipalTag/topic}", [topic_prefix])},
-		{"Effect": "Allow", "Action": "sns:Publish", "Resource": [sprintf("%s:other", [topic_prefix]), sprintf("%s:tabp-${aws:PrincipalTag/env, 'sandbox'}-ops-notification", [topic_prefix])]},
+		{"Effect": "Allow", "Action": "sns:Publish", "Resource": [sprintf("%s:other", [topic_prefix]), sprintf("%s:tabp-${aws:PrincipalTag/env, 'stg'}-ops-notification", [topic_prefix])]},
 		{"Effect": "Allow", "Action": "sns:Publish", "Resource": [sprintf("%s:${aws:username}", [topic_prefix]), sprintf("%s:other", [topic_prefix])]},
 		{"Effect": "Allow", "NotAction": "s3:GetObject", "Resource": sprintf("%s:${*}", [topic_prefix])},
 		{"Effect": "Allow", "Action": "sns:Publish", "Resource": [topic_arn, sprintf("%s:${aws:username}", [topic_prefix])]},
@@ -582,7 +582,7 @@ test_violation_alarm_actions_not_declared if {
 }
 
 test_violation_us_east_1_topic_arn_shape if {
-	every t in ["arn:aws:s3:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"] {
+	every t in ["arn:aws:s3:us-east-1:123456789012:tabp-stg-ops-notification-us-east-1"] {
 		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
 	}
 }

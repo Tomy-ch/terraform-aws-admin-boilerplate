@@ -1,12 +1,9 @@
 ## CI が Terraform を動かす入口（.github/workflows/deploy-gate.yaml と terraform-plan.yaml・terraform-plan-<env>.yaml の plan と、
 ## terraform-apply.yaml・terraform-apply-<env>.yaml の apply と、terraform-drift.yaml の drift の検出）と、state に残った lock を
 ## 外す入口（terraform-unlock.yaml・terraform-unlock-<env>.yaml）と、lock を外さずに残す入口（terraform-lock-hold.yaml・
-## terraform-lock-hold-<env>.yaml）。<env> はメンバーアカウントの identity root と workload root の env。加えて、検証の器の env で
-## use case の実環境テストの複製を作り、照らし、消す検証の入口（ci-test-<env>-<use-case>。ADR-0401 決定14、ADR-0602 決定13）と、
-## 期待残存の照合が余剰とした複製を消す掃除の入口（ci-cleanup-<env>-<use-case>。ADR-0401 決定16、ADR-0602 決定13）
+## terraform-lock-hold-<env>.yaml）。<env> はメンバーアカウントの identity root と workload root の env。
 ##
-## ここは scripts/tf-local と、検証の入口では scripts/replica-run（段の順は Go が持つ）を、掃除の入口では scripts/replica-test の照合と
-## scripts/sandbox-cleanup の段を起動する順序だけを持つ。段は1回の起動で1つの目的の道具だけを固定の引数で起動し、
+## ここは scripts/tf-local の段を起動する順序だけを持つ。段は1回の起動で1つの目的の道具だけを固定の引数で起動し、
 ## 値の算出と判定を持ち、段の間の値は CI_STATE のファイルで運ぶ（ADR-0702 決定3・24）。資格情報は ci-credentials が
 ## OIDC の token で role を1回だけ assume し、使い捨てのランナーの ~/.aws の profile に置く。後の段は AWS_* を外した
 ## 環境で、その profile だけを使う。plan と apply には、入口の CI_POLICY_NAMESPACES の Policy を掛ける。
@@ -39,8 +36,6 @@ POLICY_NAMESPACES_STG_IDENTITY := plan.stateful_protection plan.kms_key_policy p
 POLICY_NAMESPACES_STG_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.registry_scanning plan.kms_key_policy plan.resource_policy_exclusive plan.image_registry plan.image_registry_publisher plan.publisher_trust plan.workload_role_boundary plan.sns_sender_names
 POLICY_NAMESPACES_PRD_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend
 POLICY_NAMESPACES_PRD_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.registry_scanning plan.kms_key_policy plan.resource_policy_exclusive plan.image_registry plan.image_registry_publisher plan.publisher_trust plan.workload_role_boundary plan.sns_sender_names
-POLICY_NAMESPACES_SANDBOX_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend
-POLICY_NAMESPACES_SANDBOX_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.registry_scanning plan.kms_key_policy plan.resource_policy_exclusive plan.image_registry plan.image_registry_publisher plan.publisher_trust plan.workload_role_boundary plan.sns_sender_names
 
 # 段の state のファイル。root の名前（$(1)-$(2)）は、decl.json の allow の鍵と同じになる。$(1)=env $(2)=root
 CI_STATE = $(CI_PLAN_DIR)/$(1)-$(2).json
@@ -142,48 +137,6 @@ define CI_UNLOCK
 @$(call TF_LOCAL,ci-unlock -project $(TF_LOCAL_PROJECT) -env $(1) -root $(2) -profile $(TF_LOCAL_PROFILE) -base $(TF_BASE))
 endef
 
-# 検証の入口の作業の置き場（replica-test の -work。絶対パス）。$(1)=env $(2)=use case
-CI_TEST_WORK = $(abspath $(CI_PLAN_DIR)/test-$(1)-$(2))
-CI_TEST_DECL = scripts/replica-test/expected/$(1).json
-
-# $(1)=env $(2)=use case。段の順と引数は scripts/replica-run が宣言（CI_TEST_DECL と同じ file）と検証の中身の段の登録から組み、検証の driver
-# （scripts/replica-test）と検証の中身（scripts/replica-probe-<use case>）を順に起動する。どの段が落ちても後片付けまで起動し、
-# verdict の終了コードで終える。段は AWS_* を外した環境で、入口の profile だけを使う（ADR-0702 決定24・26）。最後の verdict は、
-# replica-run が起動されなかったとき、段の結果が1つも無いことを 2 として落とす。前の run の結果を読まないように、最初に結果の置き場を消す。
-define CI_TEST
-@rm -rf "$(call CI_TEST_WORK,$(1),$(2))/results"
-@mkdir -p "$(call CI_TEST_WORK,$(1),$(2))"
-@$(call BUILD_SCRIPT_HOST,replica-test)
-@$(call BUILD_SCRIPT_HOST,replica-probe-$(2))
-@$(call BUILD_SCRIPT_HOST,replica-run)
-@./$(SCRIPT_BIN)/replica-run -usecase $(2) -work "$(call CI_TEST_WORK,$(1),$(2))" -bin $(abspath $(SCRIPT_BIN)) -region "$$($(call TF_LOCAL,region "$(TF_BASE)/env/$(1)"))" -resident $(TF_LOCAL_PROJECT) -profile $(TF_LOCAL_PROFILE)
-@./$(SCRIPT_BIN)/replica-test verdict -decl $(call CI_TEST_DECL,$(2)) -work "$(call CI_TEST_WORK,$(1),$(2))"
-endef
-
-# 掃除の入口の作業の置き場（replica-test leftovers・postcheck と sandbox-cleanup の -work。絶対パス）。検証の入口の置き場とは分ける。
-# $(1)=env $(2)=use case
-CI_CLEANUP_WORK = $(abspath $(CI_PLAN_DIR)/cleanup-$(1)-$(2))
-
-# $(1)=env $(2)=use case。段の順序と判定は .github/workflows/README.md の「掃除」。どの段が落ちても verdict まで走らせ、
-# 段を起動してよいかは各段が入口で前の段の結果を読んで決める。
-# 段は AWS_* を外した環境で、入口の profile だけを使う（ADR-0702 決定24・26）。期待するアカウントは environment の secret。
-define CI_CLEANUP
-@mkdir -p "$(call CI_CLEANUP_WORK,$(1),$(2))"
-@$(call BUILD_SCRIPT_HOST,replica-test)
-@$(call BUILD_SCRIPT_HOST,sandbox-cleanup)
-@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$(1)")); \
-	work="$(call CI_CLEANUP_WORK,$(1),$(2))"; \
-	rt="env $$unset_env AWS_PROFILE=$(TF_LOCAL_PROFILE) AWS_EC2_METADATA_DISABLED=true ./$(SCRIPT_BIN)/replica-test"; \
-	sc="env $$unset_env AWS_EC2_METADATA_DISABLED=true ./$(SCRIPT_BIN)/sandbox-cleanup"; \
-	$$rt leftovers -decl $(call CI_TEST_DECL,$(2)) -region "$$region" -work "$$work" -resident $(TF_LOCAL_PROJECT) || true; \
-	$$sc guard -region "$$region" -profile $(TF_LOCAL_PROFILE) -work "$$work" -project $(TF_LOCAL_PROJECT) -expected-account "$$CI_ACCOUNT_ID" || true; \
-	$$sc nuke -mode dry-run -profile $(TF_LOCAL_PROFILE) -work "$$work" -aws-nuke aws-nuke || true; \
-	$$sc nuke -mode remove -profile $(TF_LOCAL_PROFILE) -work "$$work" -aws-nuke aws-nuke || true; \
-	$$sc schedule-keys -profile $(TF_LOCAL_PROFILE) -work "$$work" || true; \
-	$$rt postcheck -decl $(call CI_TEST_DECL,$(2)) -region "$$region" -work "$$work" -resident $(TF_LOCAL_PROJECT) || true; \
-	./$(SCRIPT_BIN)/sandbox-cleanup verdict -work "$$work"
-endef
-
 # $(1)=env $(2)=root。lock の解除を障害の前に試すために、apply の role で root の lock を取り、外さずに残す
 # （ADR-0604 決定8）。どの段が落ちても、そこで止まる。
 define CI_HOLD
@@ -196,7 +149,7 @@ define CI_HOLD
 @$(call TF_LOCAL,ci-hold-verify -state "$(call CI_STATE,$(1),$(2))")
 endef
 
-# ops-migrate の plan・apply・照合の入口（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定27）。terraform を呼ばず、
+# ops-migrate の plan・apply・照合の入口（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定24）。terraform を呼ばず、
 # ci-aws-credentials も使わない。ops-migrate が OIDC の token で入口の role を1回だけ引き受け、RoleSessionName を実行 ID に
 # する。入口が決めるのは env と role だけで、ほかの値は workflow が環境変数で渡し、レシピに展開せず字面のまま渡す。
 # CI_OPS_PARTITION・CI_ACCOUNT_ID は role の ARN を、CI_OPS_EXECUTION_ID・CI_OPS_LEDGER_BUCKET・CI_OPS_REGION は
@@ -586,108 +539,6 @@ ci-drift-prd-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,plan)
 ci-drift-prd-workload:
 	@$(call CI_DRIFT,prd,workload)
 
-.PHONY: ci-plan-sandbox-identity ## [CI] sandbox アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
-ci-plan-sandbox-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SANDBOX_IDENTITY)
-ci-plan-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,plan)
-ci-plan-sandbox-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
-ci-plan-sandbox-identity:
-	@$(call CI_PLAN,sandbox,identity)
-
-.PHONY: ci-apply-sandbox-identity ## [CI] sandbox アカウントの identity root を plan し直し、Policy を通った plan を apply する
-ci-apply-sandbox-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SANDBOX_IDENTITY)
-ci-apply-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,apply-identity)
-ci-apply-sandbox-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
-ci-apply-sandbox-identity:
-	@$(call CI_APPLY,sandbox,identity)
-
-.PHONY: ci-unlock-sandbox-identity ## [CI] sandbox アカウントの identity root の state に、apply の job の timeout を超えて残った lock を外す
-ci-unlock-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,unlock-identity)
-ci-unlock-sandbox-identity:
-	@$(call CI_UNLOCK,sandbox,identity)
-
-.PHONY: ci-hold-sandbox-identity ## [CI] sandbox アカウントの identity root の state に lock を取り、外さずに残す（lock の解除の試行）
-ci-hold-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,apply-identity)
-ci-hold-sandbox-identity:
-	@$(call CI_HOLD,sandbox,identity)
-
-.PHONY: ci-drift-sandbox-identity ## [CI] sandbox アカウントの identity root をデプロイブランチの木で plan し、drift を判定する
-ci-drift-sandbox-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,plan)
-ci-drift-sandbox-identity:
-	@$(call CI_DRIFT,sandbox,identity)
-
-.PHONY: ci-plan-sandbox-workload ## [CI] sandbox アカウントの workload root を plan し、全文を plan の出力の Bucket に置く
-ci-plan-sandbox-workload: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SANDBOX_WORKLOAD)
-ci-plan-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,plan)
-ci-plan-sandbox-workload:
-	@$(call CI_PLAN,sandbox,workload)
-
-.PHONY: ci-apply-sandbox-workload ## [CI] sandbox アカウントの workload root を plan し直し、Policy を通った plan を apply する
-ci-apply-sandbox-workload: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SANDBOX_WORKLOAD)
-ci-apply-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,apply)
-ci-apply-sandbox-workload:
-	@$(call CI_APPLY,sandbox,workload)
-
-.PHONY: ci-unlock-sandbox-workload ## [CI] sandbox アカウントの workload root の state に、apply の job の timeout を超えて残った lock を外す
-ci-unlock-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,unlock)
-ci-unlock-sandbox-workload:
-	@$(call CI_UNLOCK,sandbox,workload)
-
-.PHONY: ci-hold-sandbox-workload ## [CI] sandbox アカウントの workload root の state に lock を取り、外さずに残す（lock の解除の試行）
-ci-hold-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,apply)
-ci-hold-sandbox-workload:
-	@$(call CI_HOLD,sandbox,workload)
-
-.PHONY: ci-drift-sandbox-workload ## [CI] sandbox アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
-ci-drift-sandbox-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,plan)
-ci-drift-sandbox-workload:
-	@$(call CI_DRIFT,sandbox,workload)
-
-# 検証の入口は検証の器の env にだけ置く（ADR-0602 決定13・14）。
-.PHONY: ci-test-sandbox-state-backend ## [CI] sandbox アカウントで state-backend の実環境テストの複製を作り、照らし、消す
-ci-test-sandbox-state-backend: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)
-ci-test-sandbox-state-backend:
-	@$(call CI_TEST,sandbox,state-backend)
-
-.PHONY: ci-test-sandbox-audit-evidence ## [CI] sandbox アカウントで audit-evidence の実環境テストの複製を作り、照らし、消す
-ci-test-sandbox-audit-evidence: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)
-ci-test-sandbox-audit-evidence:
-	@$(call CI_TEST,sandbox,audit-evidence)
-
-.PHONY: ci-test-sandbox-private-aws-access ## [CI] sandbox アカウントで private-aws-access の実環境テストの複製を作り、照らし、消す
-ci-test-sandbox-private-aws-access: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)
-ci-test-sandbox-private-aws-access:
-	@$(call CI_TEST,sandbox,private-aws-access)
-
-.PHONY: ci-test-sandbox-image-registry ## [CI] sandbox アカウントで image-registry の実環境テストの複製を作り、照らし、消す
-ci-test-sandbox-image-registry: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)
-ci-test-sandbox-image-registry:
-	@$(call CI_TEST,sandbox,image-registry)
-
-.PHONY: ci-test-sandbox-security-tooling ## [CI] sandbox アカウントで security-tooling の実環境テストの複製（GuardDuty の finding の通知の経路）を作り、照らし、消す
-ci-test-sandbox-security-tooling: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)
-ci-test-sandbox-security-tooling:
-	@$(call CI_TEST,sandbox,security-tooling)
-
-.PHONY: ci-test-sandbox-ops-notification ## [CI] sandbox アカウントで ops-notification の実環境テストの複製（Chatbot の構成を除く）を作り、照らし、消す
-ci-test-sandbox-ops-notification: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)
-ci-test-sandbox-ops-notification:
-	@$(call CI_TEST,sandbox,ops-notification)
-
-.PHONY: ci-test-sandbox-ops-ledger ## [CI] sandbox アカウントで ops-ledger の実環境テストの複製（記録の Bucket）を作り、照らし、消す
-ci-test-sandbox-ops-ledger: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)
-ci-test-sandbox-ops-ledger:
-	@$(call CI_TEST,sandbox,ops-ledger)
-
-.PHONY: ci-test-sandbox-account-baseline ## [CI] sandbox アカウントで account-baseline の実環境テストの複製（Config）を作り、照らし、消す
-ci-test-sandbox-account-baseline: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration-config)
-ci-test-sandbox-account-baseline:
-	@$(call CI_TEST,sandbox,account-baseline)
-
-.PHONY: ci-cleanup-sandbox-state-backend ## [CI] sandbox アカウントで、state-backend の期待残存の照合が余剰とした複製を aws-nuke の dry-run に照らしてから消し、鍵の削除を予約し、残りを照らし直す
-ci-cleanup-sandbox-state-backend: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,cleanup)
-ci-cleanup-sandbox-state-backend:
-	@$(call CI_CLEANUP,sandbox,state-backend)
-
 # ops-migrate の入口は、env ごとに plan・apply・照合の3つを置く（ADR-0606 決定12）。
 
 .PHONY: ci-opsplan-admin ## [CI] 管理アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く
@@ -779,18 +630,3 @@ ci-opsapply-prd:
 ci-opsverify-prd: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,ops-verify)
 ci-opsverify-prd:
 	@$(call CI_OPSVERIFY,prd)
-
-.PHONY: ci-opsplan-sandbox ## [CI] sandbox アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く
-ci-opsplan-sandbox: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,ops-plan)
-ci-opsplan-sandbox:
-	@$(call CI_OPSPLAN,sandbox)
-
-.PHONY: ci-opsapply-sandbox ## [CI] sandbox アカウントで、承認した manifest の行を実行し、意図と結果を記録する
-ci-opsapply-sandbox: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,ops-apply)
-ci-opsapply-sandbox:
-	@$(call CI_OPSAPPLY,sandbox)
-
-.PHONY: ci-opsverify-sandbox ## [CI] sandbox アカウントで、記録を CloudTrail の管理 event と照らす
-ci-opsverify-sandbox: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,ops-verify)
-ci-opsverify-sandbox:
-	@$(call CI_OPSVERIFY,sandbox)

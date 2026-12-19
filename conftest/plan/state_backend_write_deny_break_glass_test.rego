@@ -395,9 +395,9 @@ test_pass_break_glass_member_roots if {
 }
 
 test_violation_break_glass_in_root_without_the_exception if {
-	msgs := messages_for(on_root("sandbox-identity", bg_statements, bg_key_statements, []), bg_decl)
-	fixture.has("[PLAN-SBW-01] input/sandbox-identity.json: writer 以外の書き込みを拒否する文の例外", msgs)
-	fixture.has(sprintf("[PLAN-SBW-04] input/sandbox-identity.json: 宣言した writer でない %s を閉じ込める文があります", [bg]), msgs)
+	msgs := messages_for(on_root("other-identity", bg_statements, bg_key_statements, []), bg_decl)
+	fixture.has("[PLAN-SBW-01] input/other-identity.json: writer 以外の書き込みを拒否する文の例外", msgs)
+	fixture.has(sprintf("[PLAN-SBW-04] input/other-identity.json: 宣言した writer でない %s を閉じ込める文があります", [bg]), msgs)
 	fixture.has("[PLAN-SBW-06] state の鍵の暗号操作を許す principal", msgs)
 }
 

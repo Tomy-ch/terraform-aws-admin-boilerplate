@@ -1,5 +1,5 @@
 variable "project" {
-  description = "AWS 資源の名前の先頭に置くプロジェクトの token。最も長い名前は alias `alias/<project>-sandbox-dns-query-logs`。"
+  description = "AWS 資源の名前の先頭に置くプロジェクトの token。最も長い名前は alias `alias/<project>-<env>-dns-query-logs`。"
   type        = string
   nullable    = false
 
@@ -11,13 +11,13 @@ variable "project" {
 }
 
 variable "env" {
-  description = "zone を置くアカウントの env の token。workload を持つ dev・stg・prd・sandbox に限る。prd の zone が apex_domain そのもので、ほかは `<env>.<apex_domain>` になる。"
+  description = "zone を置くアカウントの env の token。workload を持つ dev・stg・prd に限る。prd の zone が apex_domain そのもので、ほかは `<env>.<apex_domain>` になる。"
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env)
-    error_message = "env は dev / stg / prd / sandbox のいずれかにしてください。"
+    condition     = contains(["dev", "stg", "prd"], var.env)
+    error_message = "env は dev / stg / prd のいずれかにしてください。"
   }
 }
 
@@ -72,7 +72,7 @@ variable "query_log_retention_days" {
 }
 
 variable "query_log_deletion_protection" {
-  description = "クエリログの Log Group の削除を拒むか。sandbox のように destroy する環境では false にする。"
+  description = "クエリログの Log Group の削除を拒むか。destroy する環境では false にする。"
   type        = bool
   nullable    = false
 }

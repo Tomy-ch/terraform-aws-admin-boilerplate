@@ -209,14 +209,13 @@ IAM Identity Center の文書の手順である。外部 IdP を前提とし、I
 - Security（ADR-0501 決定6 の道具）: 暗号化・public access block・secure transport 等の Secure by Default の設定が有効であること。道具の既定ルールが本リポジトリの書き方を検出しない設定は、ADR-0402 決定6 の表の下の文により Policy Test が持つ。
 - Unit Test: 権限語彙と入力の組合せに対する導出結果を検証する。
 - 人の手順: break-glass で実際にサインインして role を引き受けることを定期的に試す。通知の確かめは、通知の経路（#610）を配線する変更が足す。手順と頻度は `organization-baseline` の README の検証方法が持つ。
-- Integration / E2E Test: 意図した通信のみが成立し、意図しない通信が拒否されることを実環境で検証する。
 - Static Analysis（Conftest、HCL のソース。`conftest/hcl/layer/` の `LY309`）: `aws_iam_role_policy_attachment` の `policy_arn` が、`local` と `each` を辿った先で同じ module の `aws_iam_policy` だけを参照するか、partition の部分だけを `data.aws_partition` から組む AWS managed policy の ARN であること（決定21）。Policy Test の入力は構成を持たないので、参照は HCL のソースで見る
 - Static Analysis: policy JSONを受け取るvariableが存在しないことを検査する（ADR-0204と共通）。
 
 ## 影響
 
 - 権限語彙の拡張は、Policy Testの期待集合の更新を伴う。
-- 実環境での権限境界の検証が、E2E Testの必須項目になる。
+- 意図した通信のみが成立し、意図しない通信が拒否されることは、実環境で検証しない（ADR-0401 決定5）。Policy Test が見るのは plan の上の policy の文書であり、実際の要求が拒まれることではない。
 - 利用者が必要とする権限がboilerplateの語彙に存在しない場合、ADR-0102 決定5の3択で判断される。
 
 ## 見直し条件
