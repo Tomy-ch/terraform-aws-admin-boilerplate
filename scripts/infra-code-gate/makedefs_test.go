@@ -150,6 +150,85 @@ func Test_makeDefs_toolsFrom(t *testing.T) {
 	}
 }
 
+func Test_makeDefs_checkSetJudges(t *testing.T) {
+	t.Parallel()
+
+	const (
+		layer = "layer-check:\n\t@$(call RUN_SCRIPT_HOST,layer-tool,x)\n"
+		entry = "\t@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make \"$(MAKE)\")\n"
+	)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, c := range map[string]struct {
+			body string
+			want bool
+		}{
+			"組が入口の検査を含む組の入口（-set $@）なら判定する": {layer + "tf-static-check:\n" + entry, true},
+			"組の名前を字面で書いた組の入口も判定する":          {layer + "x:\n\t@$(call RUN_SCRIPT_HOST,check-set,run -set tf-static-check -make \"$(MAKE)\")\n", true},
+			"組が入口の検査を含まない組の入口なら判定しない":       {layer + "iac-scan:\n" + entry, false},
+			"組の入口が無ければ判定しない":                {layer, false},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": c.body}))
+				require.NoError(t, err)
+				got, err := d.checkSetJudges([]string{"layer-check"})
+				require.NoError(t, err)
+				assert.Equal(t, c.want, got)
+			})
+		}
+
+		t.Run("判定する組の入口があれば、toolsFrom が check-set を入口の道具と並べて返す", func(t *testing.T) {
+			t.Parallel()
+			d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": layer + "tf-static-check:\n" + entry}))
+			require.NoError(t, err)
+			tools, err := d.toolsFrom([]string{"layer-check"})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"check-set", "layer-tool"}, tools)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, body := range map[string]string{
+			"組の入口の組が lib/checkset に無い": layer + "nope:\n" + entry,
+			"check-set を変数の中で起動する":     layer + "CS = @$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make \"$(MAKE)\")\ntf-static-check:\n\t$(CS)\n",
+			"check-set を字面のほかの引数で起動する": layer + "tf-static-check:\n\t@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make make)\n",
+			"check-set を別の前置きで起動する":    layer + "tf-static-check:\n\t@$(call RUN_SCRIPT,check-set,run -set $@ -make \"$(MAKE)\")\n",
+		} {
+			t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+				t.Parallel()
+				d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": body}))
+				require.NoError(t, err)
+				_, err = d.checkSetJudges([]string{"layer-check"})
+				require.ErrorIs(t, err, errMakeDefs)
+				_, err = d.toolsFrom([]string{"layer-check"})
+				require.ErrorIs(t, err, errMakeDefs)
+			})
+		}
+	})
+}
+
+func Test_launchesCheckSet(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]int{
+		"@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make \"$(MAKE)\")":  1,
+		"$(call RUN_SCRIPT,check-set) $(call BUILD_SCRIPT_HOST, check-set)": 2,
+		"$(call RUN_SCRIPT_HOST,check-set-x,run)":                           0,
+		"$(call OTHER,check-set)":                                           0,
+		"echo check-set":                                                    0,
+	} {
+		t.Run(text+" の起動を数える", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, launchesCheckSet(text))
+		})
+	}
+}
+
 func Test_makeDefs_outsideFiles(t *testing.T) {
 	t.Parallel()
 
