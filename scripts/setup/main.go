@@ -93,6 +93,17 @@
 //	ops-subscriptions-check  3.4 手順1: 2つの Topic のそれぞれに Chatbot の購読がちょうど1つ在る（-usecase）
 //	ops-resubscribe          3.4 手順2: 購読の無い Topic を Chatbot の構成から外して保存し、足し直して保存する（-usecase）
 //
+// 入口（organization-baseline の手順書の、state-backend の旧の出力の鍵の退役。-usecase は usecases/state-backend。-env と
+// -region は受けず、env と region は -profiles の env と、その identity root の provider から決める）:
+//
+//	state-backend-output-key-versions 6つの env の、読み取りの permission set（read_only）の role の資格情報（-profiles）で、
+//	                         18の出力の Bucket の既定の鍵と全版の鍵を読み、旧の出力の鍵の版が無いことを判定する。
+//	                         -require-switched なら払い出しの Bucket の既定の鍵が払い出しの state の鍵であることを求める
+//	state-backend-output-key-retire   6つの env の break-glass の role の資格情報（-profiles）と読み取りの資格情報（-read-profiles）で、
+//	                         全 env の前提を読み取りだけで確かめてから、-apply なら旧の出力の鍵9本の削除を予約し alias を消す。
+//	                         払い出しの3本は、今の Key Policy を tmp/owner/b3-retire/ に控えてから BreakGlassKeyRetire の文を足す。
+//	                         -evidence の統括の記録は、形と揃いだけを確かめ、記録が事実であることは確かめない（gh を起動しない）
+//
 // 入口（security-tooling の手順書。資格情報は security のアカウントのもの、-region はその workload root の provider の region、
 // -usecase は usecases/security-tooling）:
 //
@@ -232,6 +243,9 @@ type deps struct {
 	sleep     func(time.Duration)
 	// plan は、SCP の試しの一覧を差し替える。nil なら scpProbePlan を使う。
 	plan *scpPlan
+	// readBackup・writeBackup は、払い出しの鍵の Key Policy の控えを retireBackupDir の下で読み書きする。
+	readBackup  func(string) ([]byte, bool, error)
+	writeBackup func(string, []byte) error
 }
 
 type options struct {
@@ -257,6 +271,15 @@ type options struct {
 	denyAWS      []*client
 	// profiles は、perProfile の入口が受ける「<env>=<profile>」の空白区切りの並び。
 	profiles string
+	// readProfiles は、state-backend-output-key-retire が版の照合と読み取りに使う「<env>=<profile>」の並び（read_only の
+	// permission set）。evidence は、その入口が受ける統括の記録の file。
+	readProfiles string
+	evidence     string
+	// requireSwitched は、state-backend-output-key-versions が「予約の前」の判定をするか。
+	requireSwitched bool
+	// readBackup・writeBackup は、払い出しの鍵の Key Policy の控えを読み、初回だけ書く。
+	readBackup  func(string) ([]byte, bool, error)
+	writeBackup func(string, []byte) error
 	// since は、audit-writer-check が Config の配信を「この時刻以後」に限る UTC の時刻。空なら限らない。
 	since string
 	// kind は、sectool-alarm-notify が状態を倒す使用の alarm の種類。空なら宣言の先頭。
@@ -265,7 +288,7 @@ type options struct {
 	environments string
 	repo         string
 	replace      bool
-	// apply は、account-baseline-default-vpc が書くか（無ければ読み取りの結果を出すだけ）。
+	// apply は、-apply を受ける入口が書くか（無ければ読み取りの結果を出すだけ）。
 	apply bool
 
 	readFile  func(string) ([]byte, error)
@@ -312,6 +335,11 @@ type entry struct {
 	// perProfile は、-env・-region と make の AWS_PROFILE の代わりに、-profiles（<env>=<profile> の並び）を必ず受け、入口が
 	// profile ごとの client で回るか。資格情報の主体の確かめも、入口が profile ごとに行う。
 	perProfile bool
+	// readProfiles・evidence は、-read-profiles・-evidence を必ず受けるか。requireSwitched は、-require-switched（省ける）を
+	// 受けるか。
+	readProfiles    bool
+	evidence        bool
+	requireSwitched bool
 	// bootstrap は、組織より前の bootstrap の手順で、資格情報が一時 IAM user であることを書き込みの前提にするか。
 	bootstrap bool
 	// account は、各アカウントで行う手順で、資格情報の主体とアカウントを出すことだけを書き込みの前提にするか
@@ -544,6 +572,19 @@ var entries = map[string]entry{
 		writes: []string{"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"}, terraform: true, apply: true, perProfile: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return retireOpsUsEast1All(o, c, t)
+		},
+	},
+	"state-backend-output-key-versions": {
+		namedReads: []string{headObjectRead}, terraform: true, perProfile: true, requireSwitched: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return checkOutputKeyVersions(o, c, t)
+		},
+	},
+	"state-backend-output-key-retire": {
+		writes: []string{"kms put-key-policy", "kms schedule-key-deletion", "kms delete-alias"}, namedReads: []string{headObjectRead},
+		terraform: true, apply: true, perProfile: true, readProfiles: true, evidence: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return retireOutputKeys(o, c, t)
 		},
 	},
 	"ops-resubscribe": {
@@ -802,6 +843,7 @@ func main() {
 	os.Exit(execute(os.Args[1:], os.Stdout, deps{
 		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, writeFile: writeSetupRecord, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
 		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"),
+		readBackup: readRetireBackup, writeBackup: writeRetireBackup,
 	}))
 }
 
@@ -959,6 +1001,9 @@ func parseArgs(args []string) (options, entry, error) {
 	fs.StringVar(&o.since, "since", "", "")
 	fs.BoolVar(&o.apply, "apply", false, "")
 	fs.StringVar(&o.profiles, "profiles", "", "")
+	fs.StringVar(&o.readProfiles, "read-profiles", "", "")
+	fs.StringVar(&o.evidence, "evidence", "", "")
+	fs.BoolVar(&o.requireSwitched, "require-switched", false, "")
 
 	// make は省いた KIND も -kind "" で渡すので、受ける入口にだけ定義し、ほかの入口では空でも使い方の誤りにする。
 	if e.kind {
@@ -979,9 +1024,15 @@ func parseArgs(args []string) (options, entry, error) {
 	case o.project == "", o.region == "" && !e.perProfile:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-project と -region は必須です")
 	case e.perProfile && (given["region"] || given["env"]):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "ops-us-east-1-retire は -region と -env を受けず、env と region を -profiles の env から決めます")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "ops-us-east-1-retire と state-backend-output-key- の入口は -region と -env を受けず、env と region を -profiles の env から決めます")
 	case e.perProfile != (o.profiles != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-profiles は ops-us-east-1-retire にだけ必ず渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-profiles は ops-us-east-1-retire と state-backend-output-key- の入口にだけ必ず渡します")
+	case e.readProfiles != (o.readProfiles != ""):
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-read-profiles は state-backend-output-key-retire にだけ必ず渡します")
+	case e.evidence != (o.evidence != ""):
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-evidence は state-backend-output-key-retire にだけ必ず渡します")
+	case o.requireSwitched && !e.requireSwitched:
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-require-switched は state-backend-output-key-versions にだけ渡します")
 	case (e.usecase || e.terraform) != (o.usecase != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-usecase は Terraform を読む入口にだけ渡します")
 	case e.needsTarget && (o.env == "") == (o.ou == ""):
@@ -1009,7 +1060,7 @@ func parseArgs(args []string) (options, entry, error) {
 	case o.since != "" && !e.since:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
 	case o.apply && !e.apply:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc と ops-us-east-1-retire にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc と ops-us-east-1-retire と state-backend-output-key-retire にだけ渡します")
 	case o.showIDs && !e.ids:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
 	}
@@ -1064,6 +1115,7 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	var err error
 
 	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep
+	o.readBackup, o.writeBackup = d.readBackup, d.writeBackup
 
 	o.plan = scpProbePlan
 	if d.plan != nil {
