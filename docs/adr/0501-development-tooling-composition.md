@@ -7,7 +7,7 @@
 
 ## Context
 
-ADR-0401 はテストレイヤーと検出すべき故障モードを定義したが、決定19 で実装形式を意図的に固定していない。実装形式が決まらない限り、各レイヤーは「誰が検査するのか」を持たず、決定として不完全な状態が残る（ADR-0401 決定3）。
+ADR-0401 はテストレイヤーと検出すべき故障モードを定義したが、決定14 で実装形式を意図的に固定していない。実装形式が決まらない限り、各レイヤーは「誰が検査するのか」を持たず、決定として不完全な状態が残る（ADR-0401 決定3）。
 
 Terraform 本体が提供するのは `fmt` / `validate` / `test` / `plan` / `show` であり、次はいずれも持たない。
 
@@ -37,15 +37,9 @@ Security は事情が違う。誤設定の規則は道具ごとに独立に書�
    - 本リポジトリ固有の価値がある
    - 継続的に利用される
 
-   実環境テストの余剰の削除の実行役として aws-nuke（ekristen 版）を採る（ADR-0702 決定26 の掃除の driver が起動する）。
-   削除の対象の判定は持たせない（ADR-0401 決定16 の照合が持つ）。鍵の削除の予約は持たせない（待機を固定するため。
-   掃除の driver が `aws` で行う）。見直し条件: aws-nuke の filter で照合の余剰の識別子の完全一致を書けなくなったとき、
-   対象の型が増えないまま版の見直しが追いつかないとき、配布物の供給網の検証が成り立たないとき。そのときは、型ごとの
-   `aws` の削除（ADR-0702 決定26 の掃除の driver）で採り直す。
-
 ### レイヤーと道具の割当
 
-4. ADR-0401 決定4 のレイヤーへ、次のとおり道具を割り当てる。各レイヤーの権威を1つとする。ただし Static Analysis は決定5 のとおり、Integration は決定10 のとおり範囲で2つに分け、Security は決定6 のとおり複数の道具をそれぞれゲートとして併用する。
+4. ADR-0401 決定4 のレイヤーへ、次のとおり道具を割り当てる。各レイヤーの権威を1つとする。ただし Static Analysis は決定5 のとおり範囲で2つに分け、Security は決定6 のとおり複数の道具をそれぞれゲートとして併用する。
 
    | レイヤー | 道具 | 実 AWS |
    | --- | --- | --- |
@@ -55,8 +49,8 @@ Security は事情が違う。誤設定の規則は道具ごとに独立に書�
    | Unit | `terraform test`（mock provider。`command = plan` を基本とし、plan で値が決まらない値の検査に限って `command = apply` を用いる） | 不要 |
    | Contract | `terraform test` | 不要 |
    | Policy | Conftest / OPA（入力は plan の JSON 表現の `resource_changes`。決定8。Policy のテストは OPA の CLI（`opa test`）が、適用は Conftest が持ち、OPA の版は Conftest の内蔵に揃える） | 不要 |
-   | Integration | `terraform test`（実 provider）。検証の fixture（ADR-0102 決定12）を apply と destroy の間で調べる検証は、検証の driver（決定10）が terraform を exec する | 必要 |
-   | E2E | 検証の driver が AWS CLI を exec する（決定10） | 必要 |
+   | Integration | なし。実環境で走らせない（ADR-0401 決定5）。担う故障の種類は、CI の `terraform plan`、デプロイブランチへの merge の後の `terraform apply`、下の Drift の行が見る（決定10） | - |
+   | E2E | なし。実環境で走らせない（ADR-0401 決定5、決定10） | - |
    | Cost | Infracost | 不要 |
    | Drift | `terraform plan -detailed-exitcode`（判定は plan の JSON の `resource_changes` と `resource_drift`。ADR-0601 決定12） | 必要 |
 
@@ -104,9 +98,9 @@ Security は事情が違う。誤設定の規則は道具ごとに独立に書�
 
    OpenSSF Scorecard は、リポジトリの供給網の衛生（参照の固定、token の権限、危険な workflow など）を定期的に報告するために、権威を持たない補助として併用する。必須検査にせず、スコアで Pull Request を止めない。結果は code scanning へ SARIF で送り、OpenSSF の公開 API へ送らない —— 公開は job の step を特定の action に限る API の条件を要し、runner の封じ込め（ADR-0702 決定20-23）を先頭に置く本リポジトリの job はそれを満たさない。上流の action は docker で動き、runner の封じ込めの下では daemon によるホストのパスの mount が拒まれるので、CLI を直接実行する（ADR-0503 決定7）。所見が zizmor・Trivy・参照の固定の検査と重なる場合、判定はそれらに従う。
 7. Static Analysis / Security / Unit / Contract / Policy は AWS credentials なしで完了すること（ADR-0401 決定6）。Unit Test では `mock_provider` / `mock_resource` / `mock_data` を用い、実 AWS API へ依存しない。
-8. Policy Test の入力を、plan の JSON 表現の `resource_changes` とする（例外は ADR-0402 決定11）。資格情報なしでは mock provider の下の `terraform test -json -verbose` の `test_plan`、実 plan では `terraform show -json` の出力から得る。前者は版付きで文書化された形式ではないので、Policy が `plan_format_version` を検査する。これにより ADR-0401 決定19 の要件を満たす。
+8. Policy Test の入力を、plan の JSON 表現の `resource_changes` とする（例外は ADR-0402 決定11）。資格情報なしでは mock provider の下の `terraform test -json -verbose` の `test_plan`、実 plan では `terraform show -json` の出力から得る。前者は版付きで文書化された形式ではないので、Policy が `plan_format_version` を検査する。これにより ADR-0401 決定14 の要件を満たす。
 9. Unit Test と Policy Test を混同しない。入力から構成を導出するロジックの検証（既定値、条件分岐、`for_each`、ARN 組み立て）は Unit、アーキテクチャ invariant の強制（public access 禁止、wildcard 禁止、暗号化必須）は Policy とする。同一の性質を両方へ書かない。
-10. 実システムの振る舞いの検証は、`terraform test` で表現できないものに限り、検証の driver へ移す。Terraform 内部の構造検証のために検証の driver を使用しない。検証の driver は運用機構（ADR-0702 決定1）として `scripts/` に置く。検証の driver が持つのは、検証の fixture の apply と destroy（state の置き場は ADR-0102 決定12）、その間の terraform（読み戻しの plan）と AWS CLI（Terraform の外からの要求）の exec、destroy の後の残存の照合（ADR-0401 決定16）である。`terraform test` は、manifest が pin する版（決定19）では、apply と destroy の間に外の検証を挟めない。run の後片付けを止める機構（run の `skip_cleanup`、`terraform test cleanup`）は experimental の build にしか無い。Terratest は採らない。検証の driver が持つのは、目的ごとの terraform と AWS CLI の起動と出力の判定であり（目的の間の順序は、道具を起動しない検証の入口の運用機構が持つ。ADR-0702 決定24）、運用機構の形（ADR-0702 決定3）に収まる。公開の面へ出す値を許可の文法に限る部品（ADR-0602 決定13）も運用機構が既に持つ。Terratest を足すと、同じ起動と判定を、別の依存の上で持ち直すことになる。
+10. 実環境で resource を作って調べる道具（apply と destroy の間に外の検証を挟む driver、Terratest、実 provider の `terraform test`）を置かない。Integration と E2E の故障の種類は、ADR-0401 決定5 の表の場所（CI の plan、デプロイブランチの apply、drift の検出）で見る。そこで見ないものは、それを持つユースケースの ADR が保証しないこととして記す（ADR-0401 決定12）。
 
 ### テストの配置
 
@@ -197,7 +191,7 @@ Security は事情が違う。誤設定の規則は道具ごとに独立に書�
 
     security / policy の道具が配線されている場合、それらも実行する。
 
-29. 既存 resource を変更する場合、変更の種類に対応するテスト層（Unit / Contract / Policy / Integration）を先に追加または更新する。
+29. 既存 resource を変更する場合、変更の種類に対応するテスト層（Unit / Contract / Policy）を先に追加または更新する。
 30. Unit Test で確認できる内容について、実 AWS へ resource を作成しない。優先順位を mock → plan → 実 provider → 実 AWS とする。
 
 ### 導入順序
@@ -248,12 +242,12 @@ Terraform Cloud / Spacelift 等が提供する検証と実行に統合する。�
 
 ## 保証範囲
 
-- 保証すること: ADR-0401 の各レイヤーに実行可能な道具が割り当てられ、各範囲の権威が1つであること（Static Analysis は決定5 の範囲で2つ、Integration は決定10 の範囲で2つ、Security は決定6 の道具がそれぞれゲートであること）。抑止が理由とともに記録されていること
-- 保証しないこと: 各道具が検出する範囲の網羅性と、Security の道具の和集合の網羅性。道具が報告しない誤りが存在しないこと。Release の契機（ADR-0401 決定8）で Integration と E2E が走ること。その配線は #816 が持つ
+- 保証すること: ADR-0401 の各レイヤーのうち Integration・E2E を除くもの（ADR-0401 決定5）に、実行可能な道具が割り当てられ、各範囲の権威が1つであること（Static Analysis は決定5 の範囲で2つ、Security は決定6 の道具がそれぞれゲートであること）。抑止が理由とともに記録されていること
+- 保証しないこと: 各道具が検出する範囲の網羅性と、Security の道具の和集合の網羅性。道具が報告しない誤りが存在しないこと。Integration と E2E の故障の種類のうち、ADR-0401 決定5 の表が plan・apply・drift に割り当てないもの
 
 ## 検証方法
 
-- Static Analysis: 決定4 の各レイヤーに対応する CI ジョブが存在すること
+- Static Analysis: 決定4 の、道具を持つ各レイヤーに対応する CI ジョブが存在すること
 - Static Analysis: 決定5 の構造の規約の Rego が、違反する入力と違反しない入力の両方のテストを持つこと（ADR-0402 決定8 と同じ規律）
 - Static Analysis: 決定5 の入力を作る運用機構のテストが、入力が0件のとき、構文として解析できないファイルがあるとき、
   読んだファイルの集合が独立の走査と食い違うときに、エラーとなることを固定すること（ADR-0702 決定13-15）
@@ -270,14 +264,12 @@ Terraform Cloud / Spacelift 等が提供する検証と実行に統合する。�
 
 - 決定4 の表が、ADR-0401 のレイヤーについて、どの検査を誰が持つかの唯一の記述になる。同表のレイヤーに属さない検査の割当は、それを定める ADR が持つ（Secret Scan は ADR-0302 決定2）。
 - 検出結果の抑止が、道具ごとの設定ファイルか、決定13 の inline の形か、ゲートが読む宣言で、理由付きで残る。Security の同じ誤設定の抑止は、道具の数だけ置かれる。
-- 実 AWS を必要とする検証は Integration / E2E に限られ、それ以外は credentials なしで完結する。
-- apply と destroy の間に Terraform の外の検証を挟むユースケースは、`terraform test` ではなく、検証の fixture と検証の driver で検証する。検証の driver は運用機構として、`scripts/` の Unit Test の対象になる。
-- Release の契機（ADR-0401 決定8）で Integration と E2E を走らせる配線は #816 が持つ。それまで、Release の前に E2E が走ったことは保証されない。
+- 実 AWS を必要とする Integration / E2E を走らせないので、テストは credentials なしで完結する。
 
 ## 見直し条件
 
 - `terraform test` が Policy Test 相当の表明を、外部 policy engine なしで表現できるようになった場合
-- `terraform test` の、run の後片付けを止めて外の検証を挟む機構が、experimental の build の外で使えるようになった場合（決定10）
+- 実環境で resource を作って調べる検証を、専用のアカウントと掃除の機構を持たずに走らせる手段が得られた場合（決定10）
 - 割り当てた道具のいずれかが保守されなくなった場合
 - Security 以外の同一レイヤーに2つ目の道具が必要という判断が反復して発生した場合
 - Security の道具のいずれかが、他の道具と同じ規則集合を取り込むようになった場合（出どころの基準を満たさなくなる）

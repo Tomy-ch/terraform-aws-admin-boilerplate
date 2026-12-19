@@ -194,7 +194,7 @@ overlapping_prefixes if {
 
 well_formed if {
 	is_object(wl)
-	object.keys(wl) - {"boundary_usecases", "boundary_patterns", "image_registry_roles"} == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "sandbox_account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies", "ungranted_actions"}
+	object.keys(wl) - {"boundary_usecases", "boundary_patterns", "image_registry_roles"} == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies", "ungranted_actions"}
 	every k, _ in policy_suffixes {
 		nonempty_string(wl[k])
 	}
@@ -242,11 +242,6 @@ well_formed if {
 	every x in wl.account_iam_writes {
 		is_string(x)
 		regex.match(`^iam:(Create|Delete|Update)AccountPasswordPolicy$`, x)
-	}
-	is_array(wl.sandbox_account_iam_writes)
-	every x in wl.sandbox_account_iam_writes {
-		is_string(x)
-		regex.match(`^iam:(Create|Delete)AccountAlias$`, x)
 	}
 	well_formed_ungranted
 	nonempty_string(apply_policy)
@@ -376,7 +371,7 @@ boundary_instances := {c.rc.address |
 
 deny contains msg if {
 	not well_formed
-	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・audit_evidence_2・audit_evidence_read_2・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・boundary_usecases（省ける。組の boundary の key から、usecase と、英小文字か数字で始まる英小文字・数字・ハイフンの重複の無い role の名前の空でない配列 roles への object）・usecases（usecase を key にし、usecase の名前の boundary か boundary_usecases の組の boundary のどちらかを持つ、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・sandbox_account_iam_writes（account alias の作成・削除の iam: の Action の配列。env が sandbox の instance にだけ許す）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
+	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・audit_evidence_2・audit_evidence_read_2・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・boundary_usecases（省ける。組の boundary の key から、usecase と、英小文字か数字で始まる英小文字・数字・ハイフンの重複の無い role の名前の空でない配列 roles への object）・usecases（usecase を key にし、usecase の名前の boundary か boundary_usecases の組の boundary のどちらかを持つ、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
 }
 
 deny contains msg if {
@@ -543,15 +538,6 @@ account_iam_write(a, r) if {
 	a in {lower(x) | some x in wl.account_iam_writes}
 }
 
-# account alias の書き込みは、env が sandbox の instance にだけ許す（account-baseline/ADR-0104、deployment-identity/ADR-0201 決定13）。
-account_iam_write(a, r) if {
-	r == "*"
-
-	# instance_env の既定は null で、型の検査が文字列との比較を拒むので、表記で比べる。
-	sprintf("%v", [lib.instance_env]) == "sandbox"
-	a in {lower(x) | some x in wl.sandbox_account_iam_writes}
-}
-
 condition_values(s, op, key) := lib.as_array(object.get(object.get(object.get(s, "Condition", {}), op, {}), key, []))
 
 # --- PLAN-AWP-01: IAM の書き込みの Resource ---
@@ -713,7 +699,7 @@ service_publish(s) if {
 	lib.as_array(s.Condition.ArnLike["aws:PrincipalArn"]) == [sprintf("arn:%s:iam::%s:role/%s-ecr-publish-*", [partition, account, scope])]
 }
 
-# name_prefix（<project>-<env>）の env の部分。image-registry の env（dev・stg・prd・sandbox）はハイフンを含まない。
+# name_prefix（<project>-<env>）の env の部分。image-registry の env（dev・stg・prd）はハイフンを含まない。
 env_segment := parts[count(parts) - 1] if {
 	parts := split(name_prefix, "-")
 }
@@ -1088,7 +1074,7 @@ deny contains msg if {
 }
 
 # instance の provider の region。plan に region を持つ resource が無いので、同じ instance の plan と apply の role の inline policy
-# が名指す state の鍵の ARN から取る（plan.deployment_identity_integration_role と同じ出どころ）。1つに決まらなければ、region を
+# が名指す state の鍵の ARN から取る。1つに決まらなければ、region を
 # 持つ公開名と Bucket の名前の照合はどれも成り立たず、落ちる側に倒れる。
 state_key_regions contains m[1] if {
 	some address in [apply_policy, plan_policy]
@@ -1154,7 +1140,7 @@ workload_role_arn(r) if {
 }
 
 workload_role_arn(r) if {
-	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
+	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd"}
 	prefix := iam_arn("role", sprintf("%s-ecr-publish-", [name_prefix]))
 	startswith(r, prefix)
 	name := substring(r, count(prefix), -1)
@@ -1192,7 +1178,7 @@ pair_allowed("plan", a, r) if {
 # サービス基盤のリポジトリの CI の4つの role の refresh の読み取り（plan と apply-identity が共有する払い出しの読み取りの policy。
 # deployment-identity/ADR-0003、ADR-0201 決定7・21）。払い出しを持つ env の plan の role だけに、完全な ARN の4本を許す。
 pair_allowed("plan", a, r) if {
-	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
+	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd"}
 	a in role_read_actions
 	some x in ["plan", "backend", "resource", "unlock"]
 	r == iam_arn("role", sprintf("%s-ci-service-%s", [name_prefix, x]))
@@ -1204,7 +1190,7 @@ pair_allowed("plan", a, r) if {
 service_bucket_prefix := sprintf("%s-svc-%s", [split(name_prefix, "-")[0], substring(name_prefix, count(split(name_prefix, "-")[0]) + 1, -1)])
 
 pair_allowed("plan", a, r) if {
-	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
+	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd"}
 	a in bucket_config_reads
 	some kind in ["tfstate", "tfplan", "tfapply"]
 	r == sprintf("arn:%s:s3:::%s-%s-%s-%s-an", [partition, service_bucket_prefix, kind, account, provider_region])

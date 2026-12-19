@@ -8,8 +8,8 @@ mock_provider "aws" {
 }
 
 variables {
-  name               = "tabp-sandbox-ops-notification-us-east-1"
-  heartbeat_role_arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat"
+  name               = "tabp-dev-ops-notification-us-east-1"
+  heartbeat_role_arn = "arn:aws:iam::123456789012:role/tabp-dev-ops-heartbeat"
   alarm_name_prefix  = "tabp-"
 }
 
@@ -52,12 +52,12 @@ run "key_policy" {
         {
           Sid       = "RolesViaSns0"
           Effect    = "Allow"
-          Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat"] }
+          Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ops-heartbeat"] }
           Action    = ["kms:Decrypt", "kms:GenerateDataKey*"]
           Resource  = "*"
           Condition = { StringEquals = {
             "kms:ViaService"                         = "sns.us-east-1.amazonaws.com"
-            "kms:EncryptionContext:aws:sns:topicArn" = ["arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"]
+            "kms:EncryptionContext:aws:sns:topicArn" = ["arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"]
           } }
         },
         {
@@ -91,7 +91,7 @@ run "topic_policy" {
           Effect    = "Deny"
           Principal = "*"
           Action    = "sns:Publish"
-          Resource  = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+          Resource  = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"
           Condition = { Bool = { "aws:SecureTransport" = "false" } }
         },
         {
@@ -99,7 +99,7 @@ run "topic_policy" {
           Effect    = "Deny"
           Principal = { Service = "cloudwatch.amazonaws.com" }
           Action    = "sns:Publish"
-          Resource  = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+          Resource  = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"
           Condition = { ArnNotLike = { "aws:SourceArn" = "arn:aws:cloudwatch:us-east-1:123456789012:alarm:tabp-*" } }
         },
         {
@@ -107,7 +107,7 @@ run "topic_policy" {
           Effect    = "Allow"
           Principal = { Service = "cloudwatch.amazonaws.com" }
           Action    = "sns:Publish"
-          Resource  = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+          Resource  = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"
           Condition = { StringEquals = { "aws:SourceAccount" = "123456789012" } }
         },
       ]

@@ -137,31 +137,9 @@ variable "log_archive_account_id" {
 }
 
 variable "ops_ledger_key_arn" {
-  description = "ops-migrate の記録の鍵（log-archive の ops-ledger）の完全な ARN。log-archive のほかの env の identity root が alias の ARN から引いて渡す（deployment-identity/ADR-0201 決定27）。null なら ops-migrate の role に鍵の文を置かない。log-archive では渡さない。"
+  description = "ops-migrate の記録の鍵（log-archive の ops-ledger）の完全な ARN。log-archive のほかの env の identity root が alias の ARN から引いて渡す（deployment-identity/ADR-0201 決定24）。null なら ops-migrate の role に鍵の文を置かない。log-archive では渡さない。"
   type        = string
   default     = null
-}
-
-variable "replica_prefixes" {
-  description = "実環境テストの複製を作る usecase と、その複製の名前の接頭辞の対応（deployment-identity/ADR-0201 決定23）。検証の role と掃除の role と Config の検証の role（同 決定25）の Allow の Resource と、掃除の role の鍵の tag の条件を、この接頭辞から組む。"
-  type        = map(string)
-  nullable    = false
-
-  validation {
-    condition     = length(var.replica_prefixes) > 0 && alltrue([for u, p in var.replica_prefixes : can(regex("^[a-z][a-z0-9-]{0,63}$", u)) && can(regex("^[a-z]{2,8}$", p))])
-    error_message = "replica_prefixes は空にせず、key は usecase の名前、値は英小文字2〜8文字の接頭辞にしてください。"
-  }
-
-  validation {
-    condition     = alltrue([for u in ["state-backend", "audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification", "ops-ledger", "security-tooling"] : contains(keys(var.replica_prefixes), u)])
-    error_message = "replica_prefixes は、state-backend と audit-evidence と account-baseline と private-aws-access と image-registry と ops-notification と ops-ledger と security-tooling の接頭辞を持たせてください。検証の role と掃除の role と Config の検証の role の文は、その複製の名前から組みます。"
-  }
-
-  # 同じ接頭辞と、片方が他方の前方一致になる接頭辞は、usecase の名前の空間を重ねる。
-  validation {
-    condition     = alltrue([for ka, a in var.replica_prefixes : alltrue([for kb, b in var.replica_prefixes : ka == kb || !startswith(a, b)])])
-    error_message = "replica_prefixes の接頭辞は、互いの前方一致にしないでください（同じ値も受けません）。"
-  }
 }
 
 variable "provision_service" {
@@ -211,13 +189,13 @@ variable "audit_evidence_sources" {
 }
 
 variable "image_registry_repositories" {
-  description = "image-registry の repository の論理名の集合。repository と push の role の完全な ARN をこの値から組む。env が dev・stg・prd・sandbox のときだけ渡す（空でよい）。"
+  description = "image-registry の repository の論理名の集合。repository と push の role の完全な ARN をこの値から組む。env が dev・stg・prd のときだけ渡す（空でよい）。"
   type        = set(string)
   default     = []
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env) || length(var.image_registry_repositories) == 0
-    error_message = "image_registry_repositories は、env が dev・stg・prd・sandbox のときだけ渡してください。"
+    condition     = contains(["dev", "stg", "prd"], var.env) || length(var.image_registry_repositories) == 0
+    error_message = "image_registry_repositories は、env が dev・stg・prd のときだけ渡してください。"
   }
 }

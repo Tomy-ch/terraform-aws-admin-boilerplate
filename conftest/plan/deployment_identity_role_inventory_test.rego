@@ -15,8 +15,6 @@ pairs(keys) := [x | some k in keys; some x in [role(k), inline(k)]]
 
 valid := pairs(["apply_identity", "this[\"apply\"]", "this[\"plan\"]", "this[\"unlock\"]", "this[\"unlock_identity\"]", "this[\"ops_plan\"]", "this[\"ops_apply\"]", "this[\"ops_verify\"]"])
 
-sandbox_roles := pairs(["this[\"cleanup\"]", "this[\"integration\"]", "this[\"integration_config\"]"])
-
 service_pair := pairs(["service[\"backend\"]", "service[\"plan\"]", "service[\"resource\"]", "service[\"unlock\"]"])
 
 di := data.policy_plan.deployment_identity
@@ -59,7 +57,7 @@ test_pass_other_types_not_counted if {
 	count(messages(array.concat(valid, [attachment]))) == 0
 }
 
-# #1091 の負例: Config の検証の role を、名前と中身を変えずに宣言に無い address へ移した形。env に依らず落ちる。
+# #1091 の負例: role を宣言に無い address に置いた形。env に依らず落ちる。
 test_violation_config_check_role_at_undeclared_address if {
 	moved := [role("config_check"), inline("config_check")]
 	msgs := messages(array.concat(valid, moved))
@@ -89,31 +87,13 @@ test_violation_declared_always_missing if {
 	count(msgs) == 1
 }
 
-# 同じ resource の、宣言に無い index key の role も落ちる（env を限る規則は宣言の index key だけを引く）。
+# 同じ resource の、宣言に無い index key の role も落ちる。
 test_violation_undeclared_index_key if {
-	shadow := [role("this[\"integration_shadow\"]"), inline("this[\"integration_shadow\"]")]
+	shadow := [role("this[\"plan_shadow\"]"), inline("this[\"plan_shadow\"]")]
 	msgs := p.deny with input as fixture.plan(array.concat(valid, shadow)) with data.plan.lib.instance_env as "dev"
-	fixture.has("[PLAN-RINV-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_role.this[\"integration_shadow\"] が deployment_identity.module_roles の宣言にありません", msgs)
-	fixture.has("[PLAN-RINV-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"integration_shadow\"] が", msgs)
+	fixture.has("[PLAN-RINV-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_role.this[\"plan_shadow\"] が deployment_identity.module_roles の宣言にありません", msgs)
+	fixture.has("[PLAN-RINV-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"plan_shadow\"] が", msgs)
 	count(msgs) == 2
-}
-
-test_pass_sandbox_roles_in_sandbox if {
-	count(p.deny) == 0 with input as fixture.plan(array.concat(valid, sandbox_roles)) with data.plan.lib.instance_env as "sandbox"
-}
-
-test_violation_sandbox_roles_outside_sandbox if {
-	every env in [null, "dev", "log-archive"] {
-		msgs := p.deny with input as fixture.plan(array.concat(valid, [role("this[\"integration_config\"]")])) with data.plan.lib.instance_env as env
-		fixture.has("[PLAN-RINV-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_role.this[\"integration_config\"] は env sandbox に限った role の構成物です", msgs)
-		count(msgs) == 1
-	}
-}
-
-test_violation_sandbox_role_missing_in_sandbox if {
-	msgs := p.deny with input as fixture.plan(array.concat(valid, [x | some x in sandbox_roles; x != inline("this[\"cleanup\"]")])) with data.plan.lib.instance_env as "sandbox"
-	fixture.has("[PLAN-RINV-01] deployment_identity.module_roles の env_only の module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"cleanup\"] が、env sandbox の instance の入力にありません", msgs)
-	count(msgs) == 1
 }
 
 test_violation_service_roles_missing_with_service_read_policy if {
@@ -148,31 +128,26 @@ test_violation_service_read_policy_missing if {
 test_violation_declaration_shapes if {
 	a := sprintf("%saws_iam_role.this[\"plan\"]", [g])
 	b := sprintf("%saws_iam_role.apply_identity", [g])
-	e := {}
 	w := [sprintf("%saws_iam_role.service[\"plan\"]", [g])]
 	bad := [
 		"x",
 		[a],
-		{"always": [a], "with_service": w},
-		{"always": [], "env_only": e, "with_service": w},
-		{"always": [a], "env_only": e, "with_service": [a]},
-		{"always": [a, a], "env_only": e, "with_service": w},
-		{"always": [a], "env_only": e, "with_service": w, "extra": []},
-		{"always": [a], "env_only": {"sandbox": []}, "with_service": w},
-		{"always": [a], "env_only": {"Sandbox": [b]}, "with_service": w},
-		{"always": [a], "env_only": {"sandbox": [a]}, "with_service": w},
-		{"always": [a], "env_only": {"sandbox": b}, "with_service": w},
-		{"always": [a], "env_only": [], "with_service": w},
-		{"always": [concat("", [b, "[0][1]"])], "env_only": e, "with_service": w},
-		{"always": [sprintf("%saws_iam_role.this[plan]", [g])], "env_only": e, "with_service": w},
-		{"always": [sprintf("%saws_iam_policy.x", [g])], "env_only": e, "with_service": w},
-		{"always": [a, "module.other.aws_iam_role.x"], "env_only": e, "with_service": w},
-		{"always": a, "env_only": e, "with_service": w},
-		{"always": [a, 1], "env_only": e, "with_service": w},
-		{"always": [b], "env_only": e, "with_service": "x"},
-		{"always": [a], "env_only": e, "with_service": []},
-		{"always": ["module.ops_notification.aws_iam_role.this"], "env_only": e, "with_service": ["module.ops_notification.aws_iam_role_policy.this"]},
-		{"always": [a, "module.ops_notification.aws_iam_role.this"], "env_only": e, "with_service": [b]},
+		{"always": [a]},
+		{"always": [], "with_service": w},
+		{"always": [a], "with_service": [a]},
+		{"always": [a, a], "with_service": w},
+		{"always": [a], "with_service": w, "extra": []},
+		{"always": [a], "env_only": {}, "with_service": w},
+		{"always": [concat("", [b, "[0][1]"])], "with_service": w},
+		{"always": [sprintf("%saws_iam_role.this[plan]", [g])], "with_service": w},
+		{"always": [sprintf("%saws_iam_policy.x", [g])], "with_service": w},
+		{"always": [a, "module.other.aws_iam_role.x"], "with_service": w},
+		{"always": a, "with_service": w},
+		{"always": [a, 1], "with_service": w},
+		{"always": [b], "with_service": "x"},
+		{"always": [a], "with_service": []},
+		{"always": ["module.ops_notification.aws_iam_role.this"], "with_service": ["module.ops_notification.aws_iam_role_policy.this"]},
+		{"always": [a, "module.ops_notification.aws_iam_role.this"], "with_service": [b]},
 	]
 	every d in bad {
 		only_shape_error(messages_for(valid, d))

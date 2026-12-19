@@ -11,7 +11,7 @@ import (
 func sampleManifest() manifest {
 	return manifest{
 		Format: manifestFormat, ExecutionID: "e1", Repository: "o/r", Commit: "c", MigrationPath: "ops/m.json", MigrationBlob: "b",
-		Env: "sandbox", Account: "000000000000", Partition: "aws", Region: "ap-northeast-1", ExpectedRole: "arn:aws:iam::000000000000:role/r",
+		Env: "dev", Account: "000000000000", Partition: "aws", Region: "ap-northeast-1", ExpectedRole: "arn:aws:iam::000000000000:role/r",
 		MechanismDigest: "md", ControlPath: "ops/control.json", ControlDigest: "cd", Created: "2026-12-15T00:00:00Z", Expires: "2026-12-16T00:00:00Z",
 		Lines: []manifestLine{{
 			N:    1,
@@ -34,7 +34,7 @@ func Test_encodeManifest(t *testing.T) {
 		got, err := encodeManifest(sampleManifest())
 		require.NoError(t, err)
 		assert.Equal(t, `{"format":1,"execution_id":"e1","repository":"o/r","commit":"c","migration_path":"ops/m.json","migration_blob":"b",`+
-			`"env":"sandbox","account":"000000000000","partition":"aws","region":"ap-northeast-1","regions":[],"expected_role":"arn:aws:iam::000000000000:role/r",`+
+			`"env":"dev","account":"000000000000","partition":"aws","region":"ap-northeast-1","regions":[],"expected_role":"arn:aws:iam::000000000000:role/r",`+
 			`"mechanism_digest":"md","control_path":"ops/control.json","control_digest":"cd","created":"2026-12-15T00:00:00Z","expires":"2026-12-16T00:00:00Z",`+
 			`"plan_session":{"session_arn":"","assumed_role_id":"","access_key_id":"","started":"","credential_expiry":""},`+
 			`"lines":[{"n":1,"op":{"service":"sns","operation":"delete-topic","args":{"topic-arn":"t"}},"argv":["sns","delete-topic","--topic-arn","t"],`+
@@ -221,7 +221,7 @@ func Test_decodeManifest(t *testing.T) {
 func Test_loadManifest(t *testing.T) {
 	t.Parallel()
 
-	const key = "sandbox/AROAPLAN:e1/manifest.json"
+	const key = "dev/AROAPLAN:e1/manifest.json"
 	encode := func(t *testing.T, mutate func(*manifest)) []byte {
 		t.Helper()
 
@@ -238,7 +238,7 @@ func Test_loadManifest(t *testing.T) {
 	t.Run("key と plan の session と、region を含む重複の無いリージョンの集合を持つ manifest を返す", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := loadManifest(encode(t, func(*manifest) {}), key, "sandbox", "e1")
+		got, err := loadManifest(encode(t, func(*manifest) {}), key, "dev", "e1")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"us-east-1", "ap-northeast-1"}, got.Regions)
 	})
@@ -246,14 +246,14 @@ func Test_loadManifest(t *testing.T) {
 	t.Run("字面の読めない manifest は errManifest", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := loadManifest([]byte("x"), key, "sandbox", "e1")
+		_, err := loadManifest([]byte("x"), key, "dev", "e1")
 		require.ErrorIs(t, err, errManifest)
 	})
 
 	t.Run("plan の session から組み直した key が違えば errMismatch", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := loadManifest(encode(t, func(m *manifest) { m.PlanSession.AssumedRoleID = "AROAOTHER:e1" }), key, "sandbox", "e1")
+		_, err := loadManifest(encode(t, func(m *manifest) { m.PlanSession.AssumedRoleID = "AROAOTHER:e1" }), key, "dev", "e1")
 		require.ErrorIs(t, err, errMismatch)
 	})
 
@@ -268,7 +268,7 @@ func Test_loadManifest(t *testing.T) {
 		t.Run("リージョンの集合が"+name+"なら errManifest", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := loadManifest(encode(t, func(m *manifest) { m.Regions = regions }), key, "sandbox", "e1")
+			_, err := loadManifest(encode(t, func(m *manifest) { m.Regions = regions }), key, "dev", "e1")
 			require.ErrorIs(t, err, errManifest)
 		})
 	}

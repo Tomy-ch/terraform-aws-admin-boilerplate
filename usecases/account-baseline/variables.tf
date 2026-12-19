@@ -17,22 +17,28 @@ variable "project" {
 }
 
 variable "env" {
-  description = "account-baseline を置くアカウントの env の token。管理アカウントは `admin`。`sandbox` では AWS Config を置かず、`admin` では IAM の password policy を置かない。"
+  description = "account-baseline を置くアカウントの env の token。管理アカウントは `admin`。`admin` では IAM の password policy を置かない。"
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["admin", "security", "log-archive", "sandbox", "dev", "stg", "prd"], var.env)
-    error_message = "env は admin / security / log-archive / sandbox / dev / stg / prd のいずれかにしてください。"
+    condition     = contains(["admin", "security", "log-archive", "dev", "stg", "prd"], var.env)
+    error_message = "env は admin / security / log-archive / dev / stg / prd のいずれかにしてください。"
   }
 }
 
 variable "config_delivery" {
-  description = "AWS Config の配信先。ログ保管のアカウントの audit-evidence の Config の受けの Bucket の名前（`config_bucket_name`）と、証跡の鍵の ARN。sandbox では null を渡し、sandbox の外では null を受けない。"
+  description = "AWS Config の配信先。ログ保管のアカウントの audit-evidence の Config の受けの Bucket の名前（`config_bucket_name`）と、証跡の鍵の ARN。"
   type = object({
     bucket_name = string
     kms_key_arn = string
   })
+
+  # nullable = false の拒否は terraform test の expect_failures で名指せないので、null を validation で落とす。
+  validation {
+    condition     = var.config_delivery != null
+    error_message = "config_delivery は null にできません。"
+  }
 
   validation {
     condition     = var.config_delivery == null || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.config_delivery.bucket_name))
@@ -46,8 +52,13 @@ variable "config_delivery" {
 }
 
 variable "config_history_retention_days" {
-  description = "AWS Config の構成の履歴を保持する日数。sandbox では null を渡し、sandbox の外では null を受けない。"
+  description = "AWS Config の構成の履歴を保持する日数。"
   type        = number
+
+  validation {
+    condition     = var.config_history_retention_days != null
+    error_message = "config_history_retention_days は null にできません。"
+  }
 
   validation {
     condition     = var.config_history_retention_days == null || var.config_history_retention_days >= 30 && var.config_history_retention_days <= 2557 && floor(var.config_history_retention_days) == var.config_history_retention_days

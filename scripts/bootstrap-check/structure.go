@@ -47,7 +47,7 @@ type structureDecl struct {
 	structure string
 	policies  map[string]structurePolicy
 	// allowDeferral が偽なら、本文が決まらない policy は評価できない。真なら構造による代わりの評価を許す。
-	// CI が許可を渡す条件は deployment-identity/ADR-0201 決定26 の6。
+	// CI が許可を渡す条件は deployment-identity/ADR-0201 決定23 の6。
 	allowDeferral bool
 }
 

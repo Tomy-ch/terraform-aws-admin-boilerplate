@@ -16,7 +16,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。記録を置く env の identity root は段を持たず、ほかの env の
+// ops-migrate の role の段（deployment-identity/ADR-0201 決定24）。記録を置く env の identity root は段を持たず、ほかの env の
 // identity root は `locals` の [OpsStageLocal] に段を持つ。
 const (
 	// OpsStageLocal は、identity root が記録の鍵を引くか（段2 なら true）の local の名前。

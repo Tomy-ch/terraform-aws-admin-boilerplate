@@ -100,9 +100,9 @@ run "longest_names_fit" {
 
   variables {
     project = "abcdefghijklmnopqrst"
-    env     = "sandbox"
+    env     = "prd"
     repository_permissions_boundary_arns = {
-      abcdefghijklmnopqrst = "arn:aws:iam::123456789012:policy/abcdefghijklmnopqrst-sandbox-ci-boundary-image-registry-abcdefghijklmnopqrst"
+      abcdefghijklmnopqrst = "arn:aws:iam::123456789012:policy/abcdefghijklmnopqrst-prd-ci-boundary-image-registry-abcdefghijklmnopqrst"
     }
     repositories = {
       abcdefghijklmnopqrst = {
@@ -112,7 +112,7 @@ run "longest_names_fit" {
           owner_id      = "1000001"
           repository    = "go-boilerplate"
           repository_id = "2000001"
-          environment   = "sandbox-publish"
+          environment   = "prd-publish"
         }
       }
     }
@@ -213,7 +213,7 @@ run "longest_project_repository_names_fit" {
   command = plan
 
   variables {
-    env = "sandbox"
+    env = "prd"
     project_repositories = {
       abcdefghijklmnopqrst = {
         abcdefghijklmnopqrst = {
@@ -223,7 +223,7 @@ run "longest_project_repository_names_fit" {
             owner_id      = "1000001"
             repository    = "go-boilerplate"
             repository_id = "2000001"
-            environment   = "sandbox-publish"
+            environment   = "prd-publish"
           }
         }
       }
@@ -231,7 +231,7 @@ run "longest_project_repository_names_fit" {
   }
 
   assert {
-    condition     = output.project_publisher_role_arns["abcdefghijklmnopqrst"]["abcdefghijklmnopqrst"] == "arn:aws:iam::123456789012:role/abcdefghijklmnopqrst-sandbox-ecr-publish-abcdefghijklmnopqrst"
+    condition     = output.project_publisher_role_arns["abcdefghijklmnopqrst"]["abcdefghijklmnopqrst"] == "arn:aws:iam::123456789012:role/abcdefghijklmnopqrst-prd-ecr-publish-abcdefghijklmnopqrst"
     error_message = "上限の長さの token と論理名で、push の role の名前が <token>-<env>-ecr-publish-<論理名> になっていません。"
   }
 }

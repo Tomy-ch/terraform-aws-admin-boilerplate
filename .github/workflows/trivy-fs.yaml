@@ -9,7 +9,6 @@ on:
       - 'production'
       - 'staging'
       - 'develop'
-      - 'sandbox'
       - 'release/**'
       - 'hotfix/**'
   workflow_dispatch:

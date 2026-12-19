@@ -42,7 +42,7 @@ key_prefix(path, usecase) := m[1] if {
 	]
 	count(names) == 1
 	is_string(names[0])
-	m := regex.find_all_string_submatch_n(`^alias/([a-z0-9-]+-(dev|stg|prd|sandbox))-ecr$`, names[0], 1)[0]
+	m := regex.find_all_string_submatch_n(`^alias/([a-z0-9-]+-(dev|stg|prd))-ecr$`, names[0], 1)[0]
 }
 
 of(path, inst, address) := [c.rc | some c in lib.changes; c.path == path; ir.is(c.rc.address, address); instance(c.rc.address) == inst]

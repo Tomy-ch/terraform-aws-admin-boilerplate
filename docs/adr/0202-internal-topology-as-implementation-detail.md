@@ -101,7 +101,6 @@
 
 - Contract Test: 公開variable / outputのschemaをsnapshotとして固定し、差分を破壊的変更判定のトリガーとする。
 - Unit Test: 内部構成を変更した際も、ユースケースが宣言する性質（ネットワーク境界、権限、telemetry送信先）がplanレベルで維持されることを検証する。
-- Integration / E2E Test: 利用者視点の振る舞いが内部構成変更の前後で一致することを検証する。
 - Static Analysis（`make moved-check`）: Pull Request・線の検証・定期の検証の木で、検査する commit の最初の親の木と比べ、`usecases`・`modules`・`env` の `resource` と `module` の宣言（block の単位）のうち、前に在って後に無いもののそれぞれに、その宣言を `from` に名指す `moved` か `removed` の block が、同じ module か、それを呼ぶ module（呼び出しの名前を前に足した address）に在ることを求める。`for_each`・`count` の key の集合の変更（宣言が同じで instance の key だけが変わるもの）と、`data` と、`tests`・`reference` の木は見ない。
 
 ## 影響
