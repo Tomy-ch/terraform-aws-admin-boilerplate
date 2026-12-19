@@ -256,7 +256,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # moved の検査が比べる、検査する commit の最初の親を手元に持つ（moved-check は fetch しない）。
+          # moved の検査が比べる、検査する commit の最初の親を手元に持つ（moved-detect は fetch しない）。
           fetch-depth: 2
 
       # go: この job の検査が走らせる scripts/ の道具をここからビルドする。どの検査がどれを走らせるかは .makefiles/terraform/ が持つ。
@@ -267,25 +267,13 @@ jobs:
           tools: aqua:terraform-linters/tflint github:terraform-linters/tflint-ruleset-aws aqua:hashicorp/terraform aqua:open-policy-agent/conftest aqua:open-policy-agent/opa go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Run TFLint
-        run: make tf-lint RUNNER_MODE=host
-
-      # Static Analysis の Conftest の側で、TFLint と同じ層なのでこの job に置く（ADR-0501 決定4）。
-      - name: Check the resource order
-        run: make -k resource-order-check RUNNER_MODE=host
-
-      - name: Check the layer rules
-        run: make -k layer-check RUNNER_MODE=host
-
-      - name: Check the root composition and backend settings
-        run: make -k root-check RUNNER_MODE=host
+      # TFLint と、TFLint と同じ層の Conftest の検査（ADR-0501 決定4）と、Terraform の外の AWS の操作の制御ファイルの検査
+      # （ADR-0606 決定9-11）。一覧は scripts/lib/checkset が持ち、検査ごとに名前と合否を1行ずつ出す。
+      - name: Run TFLint and the static Conftest checks
+        run: make tf-static-check RUNNER_MODE=host
 
       - name: Check that removed internal addresses have moved or removed blocks
-        run: make -k moved-check RUNNER_MODE=host
-
-      # Terraform の外の AWS の操作の制御ファイルの静的な検査（ADR-0606 決定9-11）。
-      - name: Check the control file of the out-of-band AWS operations
-        run: make ops-migrate-check RUNNER_MODE=host
+        run: make moved-detect RUNNER_MODE=host
 
   tf-validate-test:
     runs-on: ubuntu-24.04
@@ -413,10 +401,10 @@ jobs:
           tools: aqua:hashicorp/terraform go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # -k: validate が落ちても test の結果を出す。どれが落ちても step は落ちる。
+      # 一覧は scripts/lib/checkset が持つ。validate が落ちても test の結果を出し、どれが落ちても step は落ちる。
       # この step に secret を渡さない: init は PR の構成が解決した provider をそのまま走らせる。
       - name: Run terraform validate, terraform test and the bootstrap plan expectation check
-        run: make -k tf-validate tf-test check-plan-expected RUNNER_MODE=host
+        run: make tf-validate-test RUNNER_MODE=host
 
   # Rego のテストは CPU で律速するので、shard に分けて別の runner で走らせる。各 shard は自分の報告を宣言と突き合わせて
   # 落ち、tf-policy の job が全 shard の報告を集めて突き合わせる。shard の本数は matrix の値の数で、policy-rego shard へ
