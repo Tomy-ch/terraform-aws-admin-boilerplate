@@ -61,3 +61,13 @@ run "non_region_rejected" {
 
   expect_failures = [var.regions]
 }
+
+run "one_non_region_rejected" {
+  command = plan
+
+  variables {
+    regions = ["us-east-1", "global"]
+  }
+
+  expect_failures = [var.regions]
+}

@@ -1,6 +1,5 @@
 # このリポジトリの開発に使う組織の、security のアカウントの Security Hub CSPM の標準の購読（security-tooling/ADR-0404 の
-# 「このリポジトリの運用（公式推奨からの逸脱）」）。点検の間のほかは購読を1つも置かない。置く形は internal/securityhub-standards の
-# Unit Test が見る。
+# 「このリポジトリの運用（公式推奨からの逸脱）」）。値の形は internal/securityhub-standards の Unit Test が見る。
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012" }
@@ -22,11 +21,16 @@ variables {
   finding_export_bucket_name = "t4bp-log-archive-audit-gd-222222222222-ap-northeast-1-an"
 }
 
-run "no_subscription_outside_check" {
+# 置く値と外す値のどちらでも通る: 外す値（既定）では module を置かず、置く値では module を1つ置き、使うリージョンの各リージョンに
+# 2つの標準を購読する。点検の PR は securityhub_standards_on だけを変える。
+run "subscriptions_follow_switch" {
   command = plan
 
   assert {
-    condition     = length(module.securityhub_standards) == 0
-    error_message = "点検の間のほか（securityhub_standards_on が false）に、Security Hub CSPM の標準の購読の module が置かれています。"
+    condition = length(module.securityhub_standards) <= 1 && alltrue([for m in module.securityhub_standards : jsonencode(m.subscriptions) == jsonencode({
+      "ap-northeast-1" = ["arn:aws:securityhub:::ruleset/cis-aws-foundations-benchmark/v/1.2.0", "arn:aws:securityhub:ap-northeast-1::standards/aws-foundational-security-best-practices/v/1.0.0"]
+      "us-east-1"      = ["arn:aws:securityhub:::ruleset/cis-aws-foundations-benchmark/v/1.2.0", "arn:aws:securityhub:us-east-1::standards/aws-foundational-security-best-practices/v/1.0.0"]
+    })])
+    error_message = "Security Hub CSPM の標準の購読の module が2つ以上あるか、置く値で、使うリージョンの各リージョンに2つの標準を購読していません。"
   }
 }

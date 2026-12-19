@@ -1077,6 +1077,20 @@ run "finding_notification_in_us_east_1" {
     condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:us-east-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"] } } }])
     error_message = "provider の region が us-east-1 の security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence と記録の鍵の公開名の kms:RequestAlias になっていません。"
   }
+  # sample:begin
+
+  # 使うリージョンが us-east-1 だけのとき、Security Hub CSPM の標準の購読の Allow の hub と、plan と apply の Deny のリージョンが us-east-1 だけになる。
+  assert {
+    condition = [for p in [aws_iam_policy.security_tooling[0], aws_iam_policy.security_tooling_read[0]] : [for st in jsondecode(p.policy).Statement : [st.Sid, st.Resource] if strcontains(jsonencode(st), "securityhub:")]] == [
+      [["ManageSecurityHubStandards", ["arn:aws:securityhub:us-east-1:123456789012:hub/default"]]],
+      [["ReadSecurityHubStandards", ["arn:aws:securityhub:us-east-1:123456789012:hub/default"]]],
+      ] && [for r in ["plan", "apply"] : [for st in jsondecode(aws_iam_role_policy.this[r].policy).Statement : st.Condition if strcontains(jsonencode(st), "securityhub:")]] == [
+      [{ StringNotEquals = { "aws:RequestedRegion" = ["us-east-1"] } }],
+      [{ StringNotEquals = { "aws:RequestedRegion" = ["us-east-1"] } }],
+    ]
+    error_message = "provider の region が us-east-1 のとき、Security Hub CSPM の標準の購読の Allow の hub と、plan と apply の Deny のリージョンが us-east-1 だけになっていません。"
+  }
+  # sample:end
 }
 # aws-cn の security の instance。使うリージョンの集合を持たない partition では、Macie の Allow と Deny を置かない。
 run "security_tooling_in_aws_cn" {
@@ -1776,6 +1790,17 @@ run "security_tooling_other_account" {
     target = aws_iam_openid_connect_provider.github
     values = { arn = "arn:aws:iam::210987654321:oidc-provider/token.actions.githubusercontent.com" }
   }
+  # sample:begin
+
+  # 別の caller のアカウントでも、Security Hub CSPM の標準の購読の Allow の hub の ARN がそのアカウントのものになる。
+  assert {
+    condition = [for p in [aws_iam_policy.security_tooling[0], aws_iam_policy.security_tooling_read[0]] : [for st in jsondecode(p.policy).Statement : [st.Sid, st.Resource] if strcontains(jsonencode(st), "securityhub:")]] == [
+      [["ManageSecurityHubStandards", ["arn:aws:securityhub:ap-northeast-1:210987654321:hub/default", "arn:aws:securityhub:us-east-1:210987654321:hub/default"]]],
+      [["ReadSecurityHubStandards", ["arn:aws:securityhub:ap-northeast-1:210987654321:hub/default", "arn:aws:securityhub:us-east-1:210987654321:hub/default"]]],
+    ]
+    error_message = "caller のアカウントが 210987654321 のとき、Security Hub CSPM の標準の購読の Allow の hub の ARN が、そのアカウントの使うリージョンの hub になっていません。"
+  }
+  # sample:end
 }
 run "organization_trail_follows_project" {
   command = apply
