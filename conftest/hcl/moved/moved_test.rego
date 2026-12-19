@@ -23,6 +23,7 @@ denies_with(head_doc, base_bundle) := result if {
 		with data.moved_base as base_bundle
 		with data.hcl_parsed_files as parsed_of(head_doc)
 		with data.hcl_block_counts as blocks_of(head_doc)
+		with data.deploy_envs as ["dev"]
 }
 
 denies_counts(head_doc, base_bundle, parsed, blocks) := result if {
@@ -30,12 +31,14 @@ denies_counts(head_doc, base_bundle, parsed, blocks) := result if {
 		with data.moved_base as base_bundle
 		with data.hcl_parsed_files as parsed
 		with data.hcl_block_counts as blocks
+		with data.deploy_envs as ["dev"]
 }
 
 denies_no_base(head_doc) := result if {
 	result := deny with input as head_doc
 		with data.hcl_parsed_files as parsed_of(head_doc)
 		with data.hcl_block_counts as blocks_of(head_doc)
+		with data.deploy_envs as ["dev"]
 }
 
 first_of(doc, type) := min({i | some i, b in doc.blocks; b.type == type})
@@ -80,7 +83,9 @@ fixture_cases := {
 	"MV101_deny_other_caller_source_switched",
 	"MV101_deny_removed_missing",
 	"MV101_deny_resource_renamed_without_moved",
+	"MV101_deny_identity_root_deleted_env_declared",
 	"MV101_deny_root_dir_deleted_env_declared",
+	"MV101_deny_root_dir_with_tests_left",
 	"MV101_deny_wrong_from_in_target_parent",
 	"MV102_deny_unresolvable_from",
 }
@@ -427,25 +432,28 @@ test_hcl_lib_is_tf_used if {
 }
 
 # 退役した env の root。宣言から env が消えていれば、root のディレクトリごとの削除を移行手段なしに通す。
-deploy_without_old := [{"branch": "develop", "env": "dev"}]
-
-deploy_with_old := [{"branch": "develop", "env": "dev"}, {"branch": "old", "env": "old"}]
-
-denies_deploy(name, deploy) := result if {
+denies_envs(name, envs) := result if {
 	result := deny with input as tree_of(fx(name), "head/")
 		with data.moved_base as bundle_of(tree_of(fx(name), "base/"))
 		with data.hcl_parsed_files as parsed_of(tree_of(fx(name), "head/"))
 		with data.hcl_block_counts as blocks_of(tree_of(fx(name), "head/"))
-		with data.deploy as deploy
+		with data.deploy_envs as envs
+}
+
+denies_without_envs(name) := result if {
+	result := deny with input as tree_of(fx(name), "head/")
+		with data.moved_base as bundle_of(tree_of(fx(name), "base/"))
+		with data.hcl_parsed_files as parsed_of(tree_of(fx(name), "head/"))
+		with data.hcl_block_counts as blocks_of(tree_of(fx(name), "head/"))
 }
 
 test_MV101_allow_root_dir_deleted_env_retired if {
-	count(denies_deploy("MV101_allow_root_dir_deleted_env_retired", deploy_without_old)) == 0
+	count(denies_envs("MV101_allow_root_dir_deleted_env_retired", ["dev"])) == 0
 }
 
 # ディレクトリを消しただけで、宣言に env が残っていれば落とす。
 test_MV101_deny_root_dir_deleted_env_declared if {
-	msgs := with_id(denies_deploy("MV101_deny_root_dir_deleted_env_declared", deploy_with_old), "MV101")
+	msgs := with_id(denies_envs("MV101_deny_root_dir_deleted_env_declared", ["dev", "old"]), "MV101")
 	count(msgs) == 2
 	some m in msgs
 	contains(m, "env/old の module.u")
@@ -453,24 +461,45 @@ test_MV101_deny_root_dir_deleted_env_declared if {
 	contains(n, "env/old/identity の aws_sqs_queue.id")
 }
 
-# 宣言が読めないか空なら、退役と認めず、MV003 と MV101 の両方で落とす。
+# 宣言に env が残ったまま identity root だけを消せば落とす。
+test_MV101_deny_identity_root_deleted_env_declared if {
+	msgs := with_id(denies_envs("MV101_deny_identity_root_deleted_env_declared", ["dev", "old"]), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "env/old/identity の aws_sqs_queue.id")
+}
+
+# root の下に tests のファイルが残れば、ディレクトリごと消えたと認めない。
+test_MV101_deny_root_dir_with_tests_left if {
+	msgs := with_id(denies_envs("MV101_deny_root_dir_with_tests_left", ["dev"]), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "env/old の module.u")
+}
+
+# env の集合が無いか、空か、env の形でない要素を持てば、退役と認めず、消えた root が無くても MV003 で落とす。
 test_MV003_deny_env_decl_unreadable if {
-	msgs := denies("MV003_deny_env_decl_unreadable")
-	count(with_id(msgs, "MV003")) == 2
+	msgs := denies_without_envs("MV003_deny_env_decl_unreadable")
+	count(with_id(msgs, "MV003")) == 1
 	count(with_id(msgs, "MV101")) == 2
 }
 
 test_MV003_deny_env_decl_empty if {
-	msgs := denies_deploy("MV003_deny_env_decl_unreadable", [])
-	count(with_id(msgs, "MV003")) == 2
+	msgs := denies_envs("MV003_deny_env_decl_unreadable", [])
+	count(with_id(msgs, "MV003")) == 1
 	count(with_id(msgs, "MV101")) == 2
 }
 
-test_MV003_deny_env_decl_without_env if {
-	msgs := denies_deploy("MV003_deny_env_decl_unreadable", [{"branch": "develop"}])
-	count(with_id(msgs, "MV003")) == 2
+test_MV003_deny_env_decl_malformed if {
+	every envs in [["dev", "old "], ["dev", ""], ["dev", 1], "dev"] {
+		count(with_id(denies_envs("MV003_deny_env_decl_unreadable", envs), "MV003")) == 1
+	}
+}
+
+test_MV003_deny_env_decl_empty_without_retired_root if {
+	count(with_id(denies_envs(ok, []), "MV003")) == 1
 }
 
 test_MV003_allow_env_decl_readable if {
-	count(with_id(denies_deploy("MV003_deny_env_decl_unreadable", deploy_with_old), "MV003")) == 0
+	count(with_id(denies_envs("MV003_deny_env_decl_unreadable", ["dev", "old"]), "MV003")) == 0
 }

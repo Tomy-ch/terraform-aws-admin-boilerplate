@@ -1,0 +1,26 @@
+-- base/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- base/usecases/u/main.tf --
+resource "aws_sqs_queue" "a" {}
+-- base/env/dev/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- base/env/old/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- base/env/old/identity/main.tf --
+resource "aws_sqs_queue" "id" {}
+-- head/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- head/usecases/u/main.tf --
+resource "aws_sqs_queue" "a" {}
+-- head/env/dev/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- head/env/old/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}

@@ -32,7 +32,11 @@ resource "aws_iam_account_password_policy" "this" {
   hard_expiry                    = false
 }
 
-# sandbox のアカウントだけが置いた account alias。どの env にも置かない。
+# sandbox のアカウントだけが置いた account alias。どの env にも置かず、state に残っていても AWS からは消さずに追跡だけを外す。
 removed {
   from = aws_iam_account_alias.this
+
+  lifecycle {
+    destroy = false
+  }
 }

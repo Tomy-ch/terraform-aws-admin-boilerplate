@@ -125,14 +125,17 @@ func Test_run(t *testing.T) {
 		})
 
 		for name, args := range map[string][]string{
-			"引数が無い":             nil,
-			"サブコマンドが違う":         {"head", "-out", "x"},
-			"-out が無い":          {"base"},
-			"-out の値が空":         {"base", "-out", ""},
-			"余分な引数が在る":          {"base", "-out", "x", "y"},
-			"bundle の -out が無い": {"bundle", "-doc", "a", "-counts", "b"},
-			"bundle に余分な引数":     {"bundle", "-doc", "a", "-counts", "b", "-out", "c", "d"},
-			"bundle の知らないフラグ":   {"bundle", "-x", "1"},
+			"引数が無い":                nil,
+			"サブコマンドが違う":            {"head", "-out", "x"},
+			"-out が無い":             {"base"},
+			"-out の値が空":            {"base", "-out", ""},
+			"余分な引数が在る":             {"base", "-out", "x", "y"},
+			"bundle の -out が無い":    {"bundle", "-doc", "a", "-counts", "b"},
+			"bundle に余分な引数":        {"bundle", "-doc", "a", "-counts", "b", "-out", "c", "d"},
+			"bundle の知らないフラグ":      {"bundle", "-x", "1"},
+			"envs の -out が無い":      {"envs", "-branches", "a"},
+			"envs の -branches が無い": {"envs", "-out", "a"},
+			"envs に余分な引数":          {"envs", "-branches", "a", "-out", "b", "c"},
 		} {
 			t.Run(name+"なら使い方の誤り", func(t *testing.T) {
 				t.Parallel()
@@ -253,6 +256,62 @@ func Test_bundle(t *testing.T) {
 			counts := write(t, dir, "counts.json", `{"hcl_parsed_files":[],"hcl_block_counts":{}}`)
 			err := run([]string{"bundle", "-doc", filepath.Join(dir, "none.json"), "-counts", counts, "-out", filepath.Join(dir, "o.json")}, nil, nil, io.Discard)
 			require.ErrorIs(t, err, errBundle)
+		})
+	})
+}
+
+func Test_envs(t *testing.T) {
+	t.Parallel()
+
+	const valid = `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "develop", "env": "dev", "from": ["release/"]}, {"branch": "production", "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
+
+	write := func(t *testing.T, body string) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		p := filepath.Join(dir, "branches.json")
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+
+		return p, filepath.Join(dir, "out.json")
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("env を持つデプロイブランチの env だけを deploy_envs へ書く", func(t *testing.T) {
+			t.Parallel()
+			in, out := write(t, valid)
+
+			require.NoError(t, run([]string{"envs", "-branches", in, "-out", out}, nil, nil, io.Discard))
+
+			raw, err := os.ReadFile(out)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"deploy_envs":["admin","dev"]}`, string(raw))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, body := range map[string]string{
+			"JSON でない": `{`,
+			"空":        ``,
+			"env の値が宣言の規則に合わない":  strings.Replace(valid, `"env": "dev"`, `"env": "dev "`, 1),
+			"知らない鍵を持つ":           strings.Replace(valid, `"deploy":`, `"x": 1, "deploy":`, 1),
+			"env を持つデプロイブランチが無い": `{"deploy": [{"branch": "production", "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`,
+		} {
+			t.Run(name+"なら落とし、何も書かない", func(t *testing.T) {
+				t.Parallel()
+				in, out := write(t, body)
+				require.ErrorIs(t, run([]string{"envs", "-branches", in, "-out", out}, nil, nil, io.Discard), errEnvs)
+				assert.NoFileExists(t, out)
+			})
+		}
+
+		t.Run("宣言のファイルが無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			err := run([]string{"envs", "-branches", filepath.Join(dir, "none.json"), "-out", filepath.Join(dir, "o.json")}, nil, nil, io.Discard)
+			require.ErrorIs(t, err, errEnvs)
 		})
 	})
 }

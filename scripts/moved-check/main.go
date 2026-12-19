@@ -3,9 +3,12 @@
 //
 //	moved-check base -out <dir>
 //	moved-check bundle -doc <hcl-input.json> -counts <hcl-counts.json> -out <file>
+//	moved-check envs -branches <branches.json> -out <file>
 //
 // bundle は、取り出した木の hcl-input の JSON と独立の数え（hcl-tally の hcl-counts.json）を、Conftest の data の鍵
-// moved_base の下へまとめる。HEAD の木の JSON と鍵が重ならないように。
+// moved_base の下へまとめる。HEAD の木の JSON と鍵が重ならないように。envs は、デプロイブランチの宣言を lib/branchdecl で
+// 読み、宣言された env を data の鍵 deploy_envs へ書く。root のディレクトリごと消えた env が宣言からも消えているかを、
+// 検査が正本と同じ読み方の集合で決めるため。
 //
 // 親の commit は手元に在るものだけを使い、fetch しない（checkout の fetch-depth を2にして持たせる）。手元に無ければ、
 // 比べる相手が無いので落とす。
@@ -25,14 +28,16 @@ import (
 	"regexp"
 	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/gittree"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 var (
-	errUsage  = xerrors.New("使い方: moved-check base -out <dir> | moved-check bundle -doc <file> -counts <file> -out <file>")
+	errUsage  = xerrors.New("使い方: moved-check base -out <dir> | moved-check bundle -doc <file> -counts <file> -out <file> | moved-check envs -branches <file> -out <file>")
 	errBundle = xerrors.New("比べる木の JSON をまとめられません")
+	errEnvs   = xerrors.New("デプロイブランチの宣言から env の集合を作れません")
 	errParent = xerrors.New("検査する commit の最初の親を、手元の commit として読めません")
 	errGit    = xerrors.New("git が失敗しました")
 
@@ -64,6 +69,17 @@ func run(args, environ []string, git gitFunc, out io.Writer) error {
 		}
 
 		return bundle(*doc, *counts, *target, out)
+	}
+	if len(args) > 0 && args[0] == "envs" {
+		fs := flag.NewFlagSet("envs", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		branches := fs.String("branches", "", "")
+		target := fs.String("out", "", "")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *branches == "" || *target == "" {
+			return errUsage
+		}
+
+		return envs(*branches, *target, out)
 	}
 	if len(args) != 3 || args[0] != "base" || args[1] != "-out" || args[2] == "" {
 		return errUsage
@@ -146,6 +162,34 @@ func bundle(docPath, countsPath, outPath string, out io.Writer) error {
 		return xerrors.Wrap(errBundle, err.Error())
 	}
 	_, err = fmt.Fprintf(out, "✅ moved-check bundle: %s と %s を %s の moved_base へまとめました\n", docPath, countsPath, outPath)
+
+	return xerrors.Wrap(err, "出力")
+}
+
+// envs は、branchesPath の宣言を branchdecl.Read で読み、env を持つデプロイブランチの env を、data の鍵 deploy_envs の
+// 配列として outPath へ書きます。宣言が読めないか、env が1つも無ければ errEnvs です。
+func envs(branchesPath, outPath string, out io.Writer) error {
+	b, err := branchdecl.Read(branchesPath)
+	if err != nil {
+		return xerrors.Wrap(errEnvs, err.Error())
+	}
+	list := []string{}
+	for _, d := range b.Deploy {
+		if d.Env != "" {
+			list = append(list, d.Env)
+		}
+	}
+	if len(list) == 0 {
+		return xerrors.Wrapf(errEnvs, "%s に env を持つデプロイブランチがありません", branchesPath)
+	}
+	raw, err := json.Marshal(map[string]any{"deploy_envs": list})
+	if err != nil {
+		return xerrors.Wrap(errEnvs, err.Error())
+	}
+	if err := os.WriteFile(outPath, raw, 0o600); err != nil { //nolint:gosec // G703: make の入口が渡す、この道具の出力の置き場
+		return xerrors.Wrap(errEnvs, err.Error())
+	}
+	_, err = fmt.Fprintf(out, "✅ moved-check envs: %s の env %d 件を %s の deploy_envs へ書きました\n", branchesPath, len(list), outPath)
 
 	return xerrors.Wrap(err, "出力")
 }

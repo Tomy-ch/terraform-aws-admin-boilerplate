@@ -283,8 +283,9 @@ cov4(d, a) if {
 }
 
 # 退役した env の root。env の root のディレクトリが HEAD の木から丸ごと消え、その env がデプロイブランチの宣言
-# （.github/settings/branches.json の deploy。make moved-check が data へ渡す）からも消えているときだけ、その root の
-# 宣言は移行手段を持たずに消えてよい。state はその env のアカウントと一緒に捨てる。
+# （.github/settings/branches.json の deploy。make moved-check が scripts/moved-check envs で lib/branchdecl の読み方の
+# env の集合を data の deploy_envs へ渡す）からも消えているときだけ、その root の宣言は移行手段を持たずに消えてよい。
+# state はその env のアカウントと一緒に捨てる。
 root_env(d) := m[0][1] if {
 	m := regex.find_all_string_submatch_n(`^env/([^/]+)(/identity)?$`, d, 1)
 	count(m) == 1
@@ -296,15 +297,15 @@ dir_present(d) if {
 }
 
 deploy_decl_ok if {
-	is_array(data.deploy)
-	count(data.deploy) > 0
-	every e in data.deploy {
-		is_string(e.env)
-		e.env != ""
+	is_array(data.deploy_envs)
+	count(data.deploy_envs) > 0
+	every e in data.deploy_envs {
+		is_string(e)
+		regex.match(`^[a-z0-9]+(-[a-z0-9]+)*$`, e)
 	}
 }
 
-declared_envs := {e.env | some e in data.deploy} if deploy_decl_ok
+declared_envs := {e | some e in data.deploy_envs} if deploy_decl_ok
 
 root_gone(d) if {
 	root_env(d)
@@ -318,12 +319,8 @@ retired_root(d) if {
 }
 
 deny contains msg if {
-	base_ok
-	hcl.input_ok
-	some [d, _] in gone
-	root_gone(d)
 	not deploy_decl_ok
-	msg := sprintf("MV003 [env の宣言が読めない] %s が丸ごと消えましたが、退役を確かめる env の宣言（.github/settings/branches.json の deploy）が読めないか空です → make moved-check から起動する", [d])
+	msg := "MV003 [env の宣言が読めない] 退役を確かめる env の集合（data.deploy_envs。.github/settings/branches.json の deploy から作る）が無いか、空か、env の形でない要素を持ちます → make moved-check から起動する"
 }
 
 deny contains msg if {
