@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/checkset"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -16,6 +18,13 @@ const (
 	makefilePath = "Makefile"
 	makeDefsDir  = ".makefiles/"
 )
+
+// checkSetLine は、組の入口の recipe の行（.makefiles/terraform/check-sets.mk）の字面です。check-set は、組の名前を
+// target の名前（$@）で受け、lib/checkset の組の target を子の make で走らせて、その合否を判定する。
+const checkSetLine = `@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make "$(MAKE)")`
+
+// checkSetWord は、道具の名前 check-set を語として含む字面です（check-set-passed などは含まない）。
+var checkSetWord = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])check-set(?:[^A-Za-z0-9_-]|$)`)
 
 var (
 	errMakeDefs = xerrors.New("起動の定義（make）を解けません")
@@ -194,7 +203,8 @@ func stripComment(l string) string {
 
 // toolsFrom は、entries の target から、前提・recipe・recipe が展開する変数と call の先・$(MAKE) で呼ぶ target を辿り、
 // scriptLaunchers が起動する scripts/ の道具の名前を昇順で返します。入口が無い、道具の名前が字面で決まらない、
-// 定義の無い call、$(MAKE) の target が字面で決まらない、道具が1つも無いことはエラーです。
+// 定義の無い call、$(MAKE) の target が字面で決まらない、entries から辿る道具が1つも無いことはエラーです。entries の
+// どれかを組に含む組の入口があれば、その合否を判定する check-set も返します（checkSetJudges）。
 func (d *makeDefs) toolsFrom(entries []string) ([]string, error) {
 	tools := map[string]bool{}
 	seenTargets := map[string]bool{}
@@ -310,12 +320,68 @@ func (d *makeDefs) toolsFrom(entries []string) ([]string, error) {
 	if len(tools) == 0 {
 		return nil, xerrors.Wrapf(errMakeDefs, "保護する入口 %s から起動する道具がありません", strings.Join(entries, "・"))
 	}
+	// 0件の判定の後に足す: 合否を判定する道具が、検査の道具の欠落を隠さないようにする。
+	judges, err := d.checkSetJudges(entries)
+	if err != nil {
+		return nil, err
+	}
+	if judges {
+		tools["check-set"] = true
+	}
 	out := make([]string, 0, len(tools))
 	for t := range tools {
 		out = append(out, t)
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// checkSetJudges は、組の入口のうち、組が entries のどれかを含むものがあるかを返します。その入口では、check-set が
+// entries の検査の合否を判定する（ADR-0103 決定14 の結果の判定）。組の入口は、recipe が checkSetLine の1行だけで、
+// target の名前が lib/checkset の組である rule とする。check-set をそのほかの形（変数・target ごとの変数の中、ほかの
+// 字面、ほかの行と並べる、組でない target）で起動することはエラーです。読めない形を判定の外に置くと、check-set が
+// code owner の対象から黙って外れるか、入口の名前と違う組を走らせる。すべての定義を見てから返す。
+func (d *makeDefs) checkSetJudges(entries []string) (bool, error) {
+	for name, vs := range d.vars {
+		for _, v := range vs {
+			if mentionsCheckSet(v) {
+				return false, xerrors.Wrapf(errMakeDefs, "変数 %s が check-set を起動します。組の入口の recipe に字面で書いてください", name)
+			}
+		}
+	}
+	judges := false
+	// target の名前の順に見る: 結果と最初に返すエラーを、定義を読んだ map の順に依らせない。
+	for _, t := range slices.Sorted(maps.Keys(d.rules)) {
+		r := d.rules[t]
+		if !slices.ContainsFunc(slices.Concat(r.targetVars, r.recipe), mentionsCheckSet) {
+			continue
+		}
+		for _, v := range r.targetVars {
+			if mentionsCheckSet(v) {
+				return false, xerrors.Wrapf(errMakeDefs, "target %s の変数が check-set を起動します。組の入口の recipe に字面で書いてください", t)
+			}
+		}
+		if len(r.recipe) != 1 || strings.TrimSpace(r.recipe[0]) != checkSetLine {
+			return false, xerrors.Wrapf(errMakeDefs, "target %s が check-set を組の入口の recipe（%s の1行）のほかの形で起動します", t, checkSetLine)
+		}
+		ts, err := checkset.Targets(t)
+		if err != nil {
+			return false, xerrors.Wrapf(errMakeDefs, "target %s の check-set の組を辿れません: %v", t, err)
+		}
+		for _, x := range ts {
+			if slices.Contains(entries, x) {
+				judges = true
+			}
+		}
+	}
+
+	return judges, nil
+}
+
+// mentionsCheckSet は、text が道具の名前 check-set を語として含むかを返します。call を解かずに名前で見る: 入れ子の call や
+// 変数で包んだ起動も、組の入口の字面のほかの形として拒むため。
+func mentionsCheckSet(text string) bool {
+	return checkSetWord.MatchString(text)
 }
 
 // ruleFor は、target の rule を返します。字面の rule が無ければ、% を含む規則のうち当たるものを足し合わせて返す
