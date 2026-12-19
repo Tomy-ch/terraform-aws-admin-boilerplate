@@ -329,11 +329,18 @@ read_topic_scopes(k) := {m[1] |
 	m := regex.find_all_string_submatch_n(`^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}):[A-Za-z0-9_-]+-\*$`, res, 1)[0]
 }
 
+# 削除は provider の region に限る（決定27）。記録の Bucket の名前の region は、role と同じ provider の region から組まれる。
+provider_regions contains m[1] if {
+	some b in ledger_buckets
+	m := regex.find_all_string_submatch_n(`-ops-ledger-[0-9]{12}-([a-z0-9-]+)-an$`, b, 1)[0]
+}
+
 migration_topic(res, k) if {
 	is_string(res)
 	m := regex.find_all_string_submatch_n(`^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}):([A-Za-z0-9_-]+)$`, res, 1)[0]
 	m[1] in read_topic_scopes(k)
 	count({split(x, ":")[4] | some x in read_topic_scopes(k)}) == 1
+	provider_regions == {split(m[1], ":")[3]}
 	prefix := sprintf("%s-", [topic_prefix(k)])
 	startswith(m[2], prefix)
 	count(m[2]) > count(prefix)
@@ -360,5 +367,5 @@ deny contains msg if {
 	some s in allows("ops_apply")
 	"sns:deletetopic" in actions(s)
 	not topic_delete_ok(s, "ops_apply")
-	msg := sprintf("[PLAN-OPS-08] %s: sns:DeleteTopic の Allow %s が、Action をそれだけにし、ReadTargetTopics と同じ partition・region・ただ1つのアカウントの、名前が %s- で始まり %s-ops-notification とどちら向きにも前方一致しない Topic の完全な ARN を並べた条件の無い文ではありません", [decl.roles.ops_apply.policy, object.get(s, "Sid", ""), topic_prefix("ops_apply"), topic_prefix("ops_apply")])
+	msg := sprintf("[PLAN-OPS-08] %s: sns:DeleteTopic の Allow %s が、Action をそれだけにし、ReadTargetTopics と同じ partition・region・ただ1つのアカウントで、region が記録の Bucket の region（provider の region）の、名前が %s- で始まり %s-ops-notification とどちら向きにも前方一致しない Topic の完全な ARN を並べた条件の無い文ではありません", [decl.roles.ops_apply.policy, object.get(s, "Sid", ""), topic_prefix("ops_apply"), topic_prefix("ops_apply")])
 }

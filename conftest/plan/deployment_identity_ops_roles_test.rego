@@ -395,3 +395,30 @@ test_violation_topic_delete_without_read_scope if {
 widen_read(x) := object.union(x, {"Resource": array.concat(x.Resource, ["arn:aws:sns:ap-northeast-1:999999999999:tabp-dev-*"])}) if x.Sid == "ReadTargetTopics"
 
 widen_read(x) := x if object.get(x, "Sid", "") != "ReadTargetTopics"
+
+# 前提の読み取りは us-east-1 の Topic も含むが、削除は provider の region（記録の Bucket の region）に限る。
+read_with_us_east_1(x) := object.union(x, {"Resource": array.concat(x.Resource, ["arn:aws:sns:us-east-1:111111111111:tabp-dev-*"])}) if x.Sid == "ReadTargetTopics"
+
+read_with_us_east_1(x) := x if object.get(x, "Sid", "") != "ReadTargetTopics"
+
+with_us_east_1_read(stmts) := object.union(stmts, {"ops_apply": [read_with_us_east_1(x) | some x in stmts.ops_apply]})
+
+test_pass_topic_delete_in_provider_region_with_us_east_1_read if {
+	count(messages("dev", with_us_east_1_read(with_topic_delete(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]))))) == 0
+}
+
+test_violation_topic_delete_outside_provider_region if {
+	fixture.has("[PLAN-OPS-08]", messages("dev", with_us_east_1_read(with_topic_delete(topic_delete(["arn:aws:sns:us-east-1:111111111111:tabp-dev-ops-accept"])))))
+	fixture.has("[PLAN-OPS-08]", messages("dev", with_us_east_1_read(with_topic_delete(topic_delete([
+		"arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept",
+		"arn:aws:sns:us-east-1:111111111111:tabp-dev-ops-accept",
+	])))))
+}
+
+# 記録の Bucket が無ければ provider の region を読めないので、削除の文を落とす。
+test_violation_topic_delete_without_ledger_bucket if {
+	stmts := with_topic_delete(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]))
+	no_ledger := {k: [x | some x in v; not startswith(object.get(x, "Sid", ""), "Write"); not startswith(object.get(x, "Sid", ""), "Read"); not startswith(object.get(x, "Sid", ""), "List")] | some k, v in stmts}
+	kept := {k: array.concat(v, [x | some x in stmts[k]; object.get(x, "Sid", "") == "ReadTargetTopics"]) | some k, v in no_ledger}
+	fixture.has("[PLAN-OPS-08]", messages("dev", kept))
+}
