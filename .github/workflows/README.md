@@ -253,9 +253,10 @@ identity root と workload root を plan する。置き場は2つある。
 - **plan の role を assume した後、plan の前に、apply 系の role の assume が拒否されることを確かめる。**
   `make ci-assume-denied` が同じ job の OIDC token で、`pull_request` で起動する種別のほかのすべての role
   （`scripts/lib/cientry` の `DeniedRoles` が登録簿から求める）を assume し、
-  すべてが STS の `AccessDenied` でなければ落ちる。ops-migrate の3つの role（ops-plan・ops-apply・ops-verify）は、
-  log-archive の外の identity root が段2（`ops_ledger_key_lookup = true`。deployment-identity/ADR-0201 決定24）に
-  入るまで、この確かめから外す（登録簿の `AssumeDeniedFrom`。段との一致は `lib/cientry` のテストが見る）。資格情報は置かない。plan の job のこの step は skip できず、
+  すべてが STS の `AccessDenied` でなければ落ちる。ops-migrate の3つの role（ops-plan・ops-apply・ops-verify）も
+  確かめる。log-archive の外の identity root を段1（`ops_ledger_key_lookup = false`。deployment-identity/ADR-0201 決定24）で
+  宣言する間は、role の無いアカウントが在りうるので、登録簿の `AssumeDeniedFrom` でこの確かめから外す（段との一致は
+  `lib/cientry` のテストが見る）。資格情報は置かない。plan の job のこの step は skip できず、
   欠ければ `make oidc-job-lint` が落ちる。失敗した assume は run ごとに CloudTrail に残る（session 名は `gha-denied-` で始まる）
 - **リリース線宛の plan は、管理アカウントの今の状態に対する差分である。** 管理アカウントへ当たっているのは
   デプロイブランチ `admin` の木なので、リリース線へ merge されてまだ `admin` へ昇格していない変更も差分に出る

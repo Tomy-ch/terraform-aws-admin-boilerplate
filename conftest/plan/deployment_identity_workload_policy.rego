@@ -843,14 +843,43 @@ denies(address) := {s | some s in lib.statements(doc(address).body); s.Effect ==
 # env を限った apply の role だけの Deny（宣言 env_only_apply_denies。key は instance の env）。env_only_policies と同じく、評価している
 # instance の env の分は在ることを、ほかの env の分は無いことを求める。env を持たない正規の instance では、どの env の分も
 # ほかの env の分である（lib.env_excluded と同じ読み方）。
-env_apply_denies(env) := {sid | some sid in wl.env_only_apply_denies[env]}
+# sample:begin
+# このリポジトリの開発に使う組織の、security の Security Hub CSPM の標準の購読の Deny（security-tooling/ADR-0404 の「このリポジトリの
+# 運用（公式推奨からの逸脱）」）。宣言（JSON）は印を持てないので、取り除くと消えるここに置く。リージョンを限る Deny でもある。
+sample_env_only_apply_denies := {"security": {"DenySecurityHubOutsideUsedRegions"}}
 
-all_env_apply_denies := {sid | some env, _ in wl.env_only_apply_denies; some sid in env_apply_denies(env)}
+sample_regional_denies := {"DenySecurityHubOutsideUsedRegions"}
 
+# env を限った Deny を持つ env は、宣言（JSON）の env と、上の宣言の env の和。宣言（JSON）から env が消えても、上の Deny を求める。
+env_only_envs := {env | some env, _ in wl.env_only_apply_denies} | {env | some env, _ in sample_env_only_apply_denies}
+
+# sample:end
+# sample:replace-begin
+env_apply_denies(env) := {sid | some sid in wl.env_only_apply_denies[env]} | object.get(sample_env_only_apply_denies, env, set())
+
+# sample:replace-with
+# = env_apply_denies(env) := {sid | some sid in wl.env_only_apply_denies[env]}
+# sample:replace-end
+
+# sample:replace-begin
+all_env_apply_denies := {sid | some env in env_only_envs; some sid in env_apply_denies(env)}
+
+# sample:replace-with
+# = all_env_apply_denies := {sid | some env, _ in wl.env_only_apply_denies; some sid in env_apply_denies(env)}
+# sample:replace-end
+
+# sample:replace-begin
 required_env_apply_denies := env_apply_denies(lib.instance_env) if {
 	is_string(lib.instance_env)
-	lib.instance_env in object.keys(wl.env_only_apply_denies)
+	lib.instance_env in env_only_envs
 } else := set()
+
+# sample:replace-with
+# = required_env_apply_denies := env_apply_denies(lib.instance_env) if {
+# = 	is_string(lib.instance_env)
+# = 	lib.instance_env in object.keys(wl.env_only_apply_denies)
+# = } else := set()
+# sample:replace-end
 
 # リージョンの集合（repository-wide/ADR-0209。宣言 default_regions）を持たない partition では、Terraform はリージョンを限る
 # Deny（宣言 regional_denies）を、それが覆う Allow ごと置かない。partition は apply の role の policy の ARN から1つに決める。
@@ -871,7 +900,12 @@ without_region_set if {
 	not partition in object.keys(region_sets)
 }
 
-omitted_regional_denies := {sid | some sid in wl.regional_denies} if without_region_set
+# sample:replace-begin
+omitted_regional_denies := {sid | some sid in wl.regional_denies} | sample_regional_denies if without_region_set
+
+# sample:replace-with
+# = omitted_regional_denies := {sid | some sid in wl.regional_denies} if without_region_set
+# sample:replace-end
 
 else := set()
 
@@ -918,13 +952,24 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AWP-05] apply の role の %s に、宣言した apply の role だけの Deny %s がありません（deployment-identity/ADR-0201 決定5）", [apply_policy, sid])
 }
 
+# sample:replace-begin
 deny contains msg if {
 	well_formed
 	doc(apply_policy)
 	some sid in (all_env_apply_denies - required_env_apply_denies)
 	count({s | some s in denies(apply_policy); object.get(s, "Sid", "") == sid}) > 0
-	msg := sprintf("[PLAN-AWP-05] apply の role の %s に、env %v に限った Deny %s が在ります（deployment_identity.workload.env_only_apply_denies）", [apply_policy, sort([env | some env, _ in wl.env_only_apply_denies; sid in env_apply_denies(env)]), sid])
+	msg := sprintf("[PLAN-AWP-05] apply の role の %s に、env %v に限った Deny %s が在ります（deployment_identity.workload.env_only_apply_denies）", [apply_policy, sort([env | some env in env_only_envs; sid in env_apply_denies(env)]), sid])
 }
+
+# sample:replace-with
+# = deny contains msg if {
+# = 	well_formed
+# = 	doc(apply_policy)
+# = 	some sid in (all_env_apply_denies - required_env_apply_denies)
+# = 	count({s | some s in denies(apply_policy); object.get(s, "Sid", "") == sid}) > 0
+# = 	msg := sprintf("[PLAN-AWP-05] apply の role の %s に、env %v に限った Deny %s が在ります（deployment_identity.workload.env_only_apply_denies）", [apply_policy, sort([env | some env, _ in wl.env_only_apply_denies; sid in env_apply_denies(env)]), sid])
+# = }
+# sample:replace-end
 
 boundary_removal_denied if {
 	some s in denies(apply_policy)
