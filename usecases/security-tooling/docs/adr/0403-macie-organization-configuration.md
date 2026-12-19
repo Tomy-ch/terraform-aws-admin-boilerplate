@@ -38,7 +38,7 @@ SCP `deny-detection-stop` は、Macie を止める操作と設定を変える操
 repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。
 
 - 外れる公式推奨: AWS SRA の "If S3 objects are encrypted with an AWS KMS key that you manage, you MUST add the Macie service-linked role as a key user to that KMS key"
-- 外れる範囲: state と plan・apply の出力の鍵（すべてのアカウント）、ec2-report の鍵（管理アカウント）、証跡の保管庫と Config の受けと GuardDuty の受けの object のうち、Macie に復号を許していない証跡の鍵で暗号化したもの
+- 外れる範囲: state の鍵（plan と apply の出力もこの鍵で暗号化する。すべてのアカウント）、ec2-report の鍵（管理アカウント）、証跡の保管庫と Config の受けと GuardDuty の受けの object のうち、Macie に復号を許していない証跡の鍵で暗号化したもの
 - 外れる理由: state と出力は秘密を含みうる。鍵は CI の role ごとに object を名指して復号を限っている（state-backend の README、`PLAN-SBW-06`）。保管庫は長期の証跡で、読み手を限っている（audit-evidence/ADR-0102）。service-linked role には SCP が効かない。Config の受けは保管庫と同じ証跡の鍵を使い、その鍵の復号を Macie に許していない。受けは現行版の失効と非現行版の削除をそれぞれ1日に設定し、複製未完了の版は失効の対象から外れる。自動検出で特定の object が失効前に検査されることは保証できず、Macie の復号を S3 経由で受けの object だけに限れることも確かめられていない。このため、資源の設定に混じった機微情報を Config の受けの本文から見つける用途は持たない
 - 影響
   - security: その object について Macie はメタデータだけを見る（"If Macie isn't allowed to use the applicable KMS key, Macie can only store and report metadata for the object."）
