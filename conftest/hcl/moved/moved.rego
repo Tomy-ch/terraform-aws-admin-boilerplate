@@ -282,10 +282,55 @@ cov4(d, a) if {
 	}
 }
 
+# 退役した env の root。env の root のディレクトリが HEAD の木から丸ごと消え、その env がデプロイブランチの宣言
+# （.github/settings/branches.json の deploy。make moved-check が data へ渡す）からも消えているときだけ、その root の
+# 宣言は移行手段を持たずに消えてよい。state はその env のアカウントと一緒に捨てる。
+root_env(d) := m[0][1] if {
+	m := regex.find_all_string_submatch_n(`^env/([^/]+)(/identity)?$`, d, 1)
+	count(m) == 1
+}
+
+dir_present(d) if {
+	some f in head.files
+	startswith(f.path, concat("", [d, "/"]))
+}
+
+deploy_decl_ok if {
+	is_array(data.deploy)
+	count(data.deploy) > 0
+	every e in data.deploy {
+		is_string(e.env)
+		e.env != ""
+	}
+}
+
+declared_envs := {e.env | some e in data.deploy} if deploy_decl_ok
+
+root_gone(d) if {
+	root_env(d)
+	not dir_present(d)
+}
+
+retired_root(d) if {
+	deploy_decl_ok
+	root_gone(d)
+	not root_env(d) in declared_envs
+}
+
+deny contains msg if {
+	base_ok
+	hcl.input_ok
+	some [d, _] in gone
+	root_gone(d)
+	not deploy_decl_ok
+	msg := sprintf("MV003 [env の宣言が読めない] %s が丸ごと消えましたが、退役を確かめる env の宣言（.github/settings/branches.json の deploy）が読めないか空です → make moved-check から起動する", [d])
+}
+
 deny contains msg if {
 	base_ok
 	hcl.input_ok
 	some [d, a] in gone
+	not retired_root(d)
 	not cov4(d, a)
 	msg := sprintf("MV101 [移行手段が無い] %s の %s が消えましたが、それを from に名指す moved か removed が、%s にも、そのすべての呼び手（module.<呼び出し>. を前に足した address）にもありません（ADR-0202 決定6）", [d, a, d])
 }

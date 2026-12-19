@@ -26,6 +26,6 @@ moved-detect:
 	@$(call RUN_SCRIPT_HOST,moved-check,bundle -doc $(MV_OUT)/base-input/hcl-input.json -counts $(MV_OUT)/base-input/hcl-counts.json -out $(MV_OUT)/moved-base.json)
 	@$(call HCL_TALLY,.,$(MV_OUT)/head,$(MV_ROOTS))
 	@$(call HCL_INPUT,.,$(MV_OUT)/head,$(MV_ROOTS))
-	-@$(GO_TOOL) $(CONFTEST_BIN) test $(foreach p,$(MV_POLICY),-p $(p)) --data $(MV_OUT)/moved-base.json --data $(MV_OUT)/head/hcl-counts.json \
+	-@$(GO_TOOL) $(CONFTEST_BIN) test $(foreach p,$(MV_POLICY),-p $(p)) --data $(MV_OUT)/moved-base.json --data $(MV_OUT)/head/hcl-counts.json --data .github/settings/branches.json \
 		--namespace $(MV_NS) --no-color -o json $(MV_OUT)/head/hcl-input.json > $(MV_OUT)/result.json
 	@$(call RUN_SCRIPT,tf-local,policy-result -namespace $(MV_NS) -rego $(MV_REGO) $(MV_OUT)/result.json)

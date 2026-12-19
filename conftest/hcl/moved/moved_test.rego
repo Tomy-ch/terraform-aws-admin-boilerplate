@@ -48,6 +48,7 @@ ok := "MV101_allow_moved_in_module"
 
 fixture_cases := {
 	"MV002_deny_empty_base",
+	"MV003_deny_env_decl_unreadable",
 	"MV002_deny_root_missing",
 	"MV101_allow_child_renamed_in_target",
 	"MV101_allow_count_to_for_each",
@@ -62,6 +63,7 @@ fixture_cases := {
 	"MV101_allow_multi_level_to_child_kept",
 	"MV101_allow_reference_caller_ignored",
 	"MV101_allow_removed",
+	"MV101_allow_root_dir_deleted_env_retired",
 	"MV101_allow_tests_and_reference_ignored",
 	"MV101_allow_whole_resource_moved_with_for_each",
 	"MV101_deny_ambiguous_call_target",
@@ -78,6 +80,7 @@ fixture_cases := {
 	"MV101_deny_other_caller_source_switched",
 	"MV101_deny_removed_missing",
 	"MV101_deny_resource_renamed_without_moved",
+	"MV101_deny_root_dir_deleted_env_declared",
 	"MV101_deny_wrong_from_in_target_parent",
 	"MV102_deny_unresolvable_from",
 }
@@ -421,4 +424,53 @@ test_outside_state_only_directly_under_module if {
 
 test_hcl_lib_is_tf_used if {
 	hcl.is_tf("a.tf")
+}
+
+# 退役した env の root。宣言から env が消えていれば、root のディレクトリごとの削除を移行手段なしに通す。
+deploy_without_old := [{"branch": "develop", "env": "dev"}]
+
+deploy_with_old := [{"branch": "develop", "env": "dev"}, {"branch": "old", "env": "old"}]
+
+denies_deploy(name, deploy) := result if {
+	result := deny with input as tree_of(fx(name), "head/")
+		with data.moved_base as bundle_of(tree_of(fx(name), "base/"))
+		with data.hcl_parsed_files as parsed_of(tree_of(fx(name), "head/"))
+		with data.hcl_block_counts as blocks_of(tree_of(fx(name), "head/"))
+		with data.deploy as deploy
+}
+
+test_MV101_allow_root_dir_deleted_env_retired if {
+	count(denies_deploy("MV101_allow_root_dir_deleted_env_retired", deploy_without_old)) == 0
+}
+
+# ディレクトリを消しただけで、宣言に env が残っていれば落とす。
+test_MV101_deny_root_dir_deleted_env_declared if {
+	msgs := with_id(denies_deploy("MV101_deny_root_dir_deleted_env_declared", deploy_with_old), "MV101")
+	count(msgs) == 2
+	some m in msgs
+	contains(m, "env/old の module.u")
+	some n in msgs
+	contains(n, "env/old/identity の aws_sqs_queue.id")
+}
+
+# 宣言が読めないか空なら、退役と認めず、MV003 と MV101 の両方で落とす。
+test_MV003_deny_env_decl_unreadable if {
+	msgs := denies("MV003_deny_env_decl_unreadable")
+	count(with_id(msgs, "MV003")) == 2
+	count(with_id(msgs, "MV101")) == 2
+}
+
+test_MV003_deny_env_decl_empty if {
+	msgs := denies_deploy("MV003_deny_env_decl_unreadable", [])
+	count(with_id(msgs, "MV003")) == 2
+	count(with_id(msgs, "MV101")) == 2
+}
+
+test_MV003_deny_env_decl_without_env if {
+	msgs := denies_deploy("MV003_deny_env_decl_unreadable", [{"branch": "develop"}])
+	count(with_id(msgs, "MV003")) == 2
+}
+
+test_MV003_allow_env_decl_readable if {
+	count(with_id(denies_deploy("MV003_deny_env_decl_unreadable", deploy_with_old), "MV003")) == 0
 }
