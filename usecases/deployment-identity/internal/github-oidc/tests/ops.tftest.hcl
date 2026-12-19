@@ -621,4 +621,9 @@ run "ops_policy_length" {
     condition     = alltrue([for k in ["ops_plan", "ops_apply", "ops_verify"] : length(aws_iam_role.this[k].name) <= 64 && length(aws_iam_role_policy.this[k].policy) <= 9216 && strcontains(aws_iam_role_policy.this[k].policy, var.ops_ledger_key_arn)]) && strcontains(aws_iam_role_policy.this["ops_apply"].policy, "DeleteMigrationTopics")
     error_message = "境界の入力で、ops-migrate の role の名前が 64 文字か、inline policy が 9,216 文字（決定21 の 90%）を超えるか、記録の鍵の文か Topic の削除の文がありません: ${join(", ", [for k in ["ops_plan", "ops_apply", "ops_verify"] : "${k}=${length(aws_iam_role_policy.this[k].policy)}"])}"
   }
+  # 削除の文の ARN も、上書きした partition・region と自分のアカウントから組む（aws と provider の region に固定しない）。
+  assert {
+    condition     = [for st in jsondecode(aws_iam_role_policy.this["ops_apply"].policy).Statement : st.Resource if try(st.Sid, "") == "DeleteMigrationTopics"] == [[for n in var.ops_topic_deletions : "arn:aws-us-gov:sns:us-isof-south-1:123456789012:${n}"]]
+    error_message = "境界の入力で、Topic の削除の文の Resource が、上書きした partition・region・アカウントと入力の名前から組んだ10件の完全な ARN ではありません。"
+  }
 }
