@@ -212,14 +212,22 @@ func Test_checkOpsLedgerStage2(t *testing.T) {
 		assert.Contains(t, out, "❌ Key Policy の CrossAccountDescribeKey の文が、local ops_envs の log-archive のほかの 5 つの env")
 	})
 
-	t.Run("宣言の env が対応表に無ければ errPrecondition", func(t *testing.T) {
-		t.Parallel()
+	for name, aliasMissing := range map[string]bool{"": false, "（alias も無い）": true} {
+		t.Run("宣言の env が対応表に無ければ、見出しも項目も出さずに errPrecondition"+name, func(t *testing.T) {
+			t.Parallel()
 
-		responses := oplResponses(t)
-		responses[accountIDsParam] = accountIDsOf(t, `{"security":"333333333333","log-archive":"`+auditLA+`","dev":"444444444444"}`)
-		_, err := runOpsLedgerStage2(t, oplGoodRoot, responses)
-		require.ErrorIs(t, err, errPrecondition)
-	})
+			responses := oplResponses(t)
+			responses[accountIDsParam] = accountIDsOf(t, `{"security":"333333333333","log-archive":"`+auditLA+`","dev":"444444444444"}`)
+			if aliasMissing {
+				responses[oplDescribe] = fail(t, "An error occurred (NotFoundException) when calling the DescribeKey operation")
+			}
+			out, err := runOpsLedgerStage2(t, oplGoodRoot, responses)
+			require.ErrorIs(t, err, errPrecondition)
+			assert.NotContains(t, out, "# log-archive の ops-ledger")
+			assert.NotContains(t, out, "✅")
+			assert.NotContains(t, out, "❌")
+		})
+	}
 
 	t.Run("保持の日数が宣言と違えば NG", func(t *testing.T) {
 		t.Parallel()
@@ -323,7 +331,10 @@ func Test_checkOpsLedgerDescribers(t *testing.T) {
 
 		f := newFakeAWS(t, map[string]awsResult{oplKeyPolicy: result})
 		r := newReport(&out, "t")
-		err := checkOpsLedgerDescribers(testClient(f), r, oplKeyARN, n, la, ids, []string{"admin", "security"})
+		want, err := describerRoots(ids, la, []string{"admin", "security"})
+		require.NoError(t, err)
+
+		err = checkOpsLedgerDescribers(testClient(f), r, oplKeyARN, n, want)
 		if err != nil {
 			return out.String(), err
 		}
@@ -383,14 +394,6 @@ func Test_checkOpsLedgerDescribers(t *testing.T) {
 
 		_, err := run(t, fail(t, "An error occurred (AccessDeniedException) when calling the GetKeyPolicy operation"))
 		require.ErrorIs(t, err, errAWSFailed)
-	})
-
-	t.Run("宣言の env が対応表に無ければ、Key Policy を読まずに errPrecondition", func(t *testing.T) {
-		t.Parallel()
-
-		f := newFakeAWS(t, map[string]awsResult{})
-		err := checkOpsLedgerDescribers(testClient(f), newReport(&bytes.Buffer{}, "t"), oplKeyARN, n, la, ids, []string{"admin", "dev"})
-		require.ErrorIs(t, err, errPrecondition)
 	})
 }
 
@@ -458,6 +461,8 @@ func Test_readOpsLedgerEnvs(t *testing.T) {
 		"writers が ops_envs を参照しない":      oplEnvsTF + oplRootTF(append(attrs, `writers = {}`, `readers = { for e in local.ops_envs : e => [] }`)...),
 		"readers が無い":                    oplEnvsTF + oplRootTF(append(attrs, `writers = { for e in local.ops_envs : e => {} }`)...),
 		"readers が別の local を参照する":        oplEnvsTF + oplRootTF(append(attrs, `writers = { for e in local.ops_envs : e => {} }`, `readers = { for e in local.other : e => [] }`)...),
+		"writers が if で env を絞る":         oplEnvsTF + oplRootTF(append(attrs, `writers = { for e in local.ops_envs : e => {} if e != "dev" }`, `readers = { for e in local.ops_envs : e => [] }`)...),
+		"readers が for 式でない":             oplEnvsTF + oplRootTF(append(attrs, `writers = { for e in local.ops_envs : e => {} }`, `readers = merge({ for e in local.ops_envs : e => [] }, {})`)...),
 	}
 	for name, root := range cases {
 		t.Run(name+"なら errDeclShape", func(t *testing.T) {
@@ -601,7 +606,7 @@ func Test_stringOrList(t *testing.T) {
 	}
 }
 
-func Test_refersOpsEnvs(t *testing.T) {
+func Test_forEachOpsEnv(t *testing.T) {
 	t.Parallel()
 
 	attr := func(t *testing.T, expr string) *hclsyntax.Attribute {
@@ -613,29 +618,34 @@ func Test_refersOpsEnvs(t *testing.T) {
 		return f.Body.(*hclsyntax.Body).Attributes["x"]
 	}
 
-	t.Run("式の中に local の名前の参照が在れば真", func(t *testing.T) {
+	t.Run("local.ops_envs の各 env を絞らずに key にする for 式なら真", func(t *testing.T) {
 		t.Parallel()
 
-		assert.True(t, refersOpsEnvs(attr(t, `{ for e in local.ops_envs : e => local.other[e] }`)))
+		assert.True(t, forEachOpsEnv(attr(t, `{ for e in local.ops_envs : e => local.other[e] }`)))
 	})
 
 	cases := map[string]string{
-		"別の local だけ":      `local.ops_envs_x`,
-		"local でない同じ名前":    `var.ops_envs`,
-		"local の属性でなく添字だけ": `local["ops_envs"]`,
-		"参照が無い":            `["dev"]`,
+		"if で絞る":            `{ for e in local.ops_envs : e => [] if e != "dev" }`,
+		"key が反復の値でない":      `{ for e in local.ops_envs : "x-${e}" => [] }`,
+		"index と値の2つの変数で回す": `{ for i, e in local.ops_envs : e => [] }`,
+		"group にする":         `{ for e in local.ops_envs : e => [e]... }`,
+		"反復元が別の local":      `{ for e in local.ops_envs_x : e => [] }`,
+		"反復元が関数で包まれている":     `{ for e in slice(local.ops_envs, 0, 1) : e => [] }`,
+		"tuple の for 式":     `[for e in local.ops_envs : e]`,
+		"for 式でない":          `merge({ for e in local.ops_envs : e => [] }, {})`,
+		"local でない同じ名前を回す":  `{ for e in var.ops_envs : e => [] }`,
 	}
 	for name, expr := range cases {
 		t.Run(name+"なら偽", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, refersOpsEnvs(attr(t, expr)))
+			assert.False(t, forEachOpsEnv(attr(t, expr)))
 		})
 	}
 
 	t.Run("argument が無ければ偽", func(t *testing.T) {
 		t.Parallel()
 
-		assert.False(t, refersOpsEnvs(nil))
+		assert.False(t, forEachOpsEnv(nil))
 	})
 }

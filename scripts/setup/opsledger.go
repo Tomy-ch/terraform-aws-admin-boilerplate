@@ -123,8 +123,8 @@ func readOpsLedgerEnvs(o options) ([]string, error) {
 	}
 
 	for _, name := range []string{"writers", "readers"} {
-		if !refersOpsEnvs(modules[0].Body.Attributes[name]) {
-			return nil, xerrors.Wrapf(errDeclShape, "module %q の %s が local.%s を参照しません", opsLedgerModule, name, opsLedgerEnvsLocal)
+		if !forEachOpsEnv(modules[0].Body.Attributes[name]) {
+			return nil, xerrors.Wrapf(errDeclShape, "module %q の %s が、local.%s の各 env を絞らずに key にする for 式ではありません", opsLedgerModule, name, opsLedgerEnvsLocal)
 		}
 	}
 
@@ -143,22 +143,30 @@ func readOpsLedgerEnvs(o options) ([]string, error) {
 	return envs, nil
 }
 
-func refersOpsEnvs(attr *hclsyntax.Attribute) bool {
+// forEachOpsEnv は、attr が `{ for e in local.ops_envs : e => ... }` の形（反復元が local.ops_envs そのもの、key が
+// 反復の値、if の絞り込みが無い）なら真。この形でなければ、Key Policy の主体の集合を ops_envs から読めない。
+func forEachOpsEnv(attr *hclsyntax.Attribute) bool {
 	if attr == nil {
 		return false
 	}
 
-	for _, tr := range attr.Expr.Variables() {
-		if tr.RootName() != "local" || len(tr) < 2 {
-			continue
-		}
-
-		if a, ok := tr[1].(hcl.TraverseAttr); ok && a.Name == opsLedgerEnvsLocal {
-			return true
-		}
+	f, ok := attr.Expr.(*hclsyntax.ForExpr)
+	if !ok || f.KeyExpr == nil || f.CondExpr != nil || f.Group || f.KeyVar != "" {
+		return false
 	}
 
-	return false
+	coll, ok := f.CollExpr.(*hclsyntax.ScopeTraversalExpr)
+	if !ok || len(coll.Traversal) != 2 || coll.Traversal.RootName() != "local" {
+		return false
+	}
+
+	if a, ok := coll.Traversal[1].(hcl.TraverseAttr); !ok || a.Name != opsLedgerEnvsLocal {
+		return false
+	}
+
+	key, ok := f.KeyExpr.(*hclsyntax.ScopeTraversalExpr)
+
+	return ok && len(key.Traversal) == 1 && key.Traversal.RootName() == f.ValVar
 }
 
 // identity root の段2で記録の鍵を alias から引くための事前確認（deployment-identity/ADR-0201 決定27）。
@@ -188,6 +196,12 @@ func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 		return err
 	}
 
+	// 宣言の env が対応表に無ければ、見出しと項目を出す前に止める。
+	want, err := describerRoots(ids, la, envs)
+	if err != nil {
+		return err
+	}
+
 	n := opsLedgerNamesOf(o.project, o.region, la)
 	r := newReport(w, "log-archive の ops-ledger（identity root の段2 の前の確認）")
 
@@ -207,7 +221,7 @@ func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 	r.check(keyOK && resp.Key.State == "Enabled", "記録の鍵の alias（"+n.alias+"）が、このアカウントの Enabled の鍵を指す")
 
 	if keyOK {
-		if err := checkOpsLedgerDescribers(c, r, resp.Key.Arn, n, la, ids, envs); err != nil {
+		if err := checkOpsLedgerDescribers(c, r, resp.Key.Arn, n, want); err != nil {
 			return err
 		}
 	} else {
@@ -222,12 +236,7 @@ func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 }
 
 // 出力にはアカウント ID を載せず、アカウント数だけを出す。
-func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNames, la auditCaller, ids map[string]string, envs []string) error {
-	want, err := describerRoots(ids, la, envs)
-	if err != nil {
-		return err
-	}
-
+func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNames, want []string) error {
 	var resp struct {
 		Policy string `json:"Policy"`
 	}
