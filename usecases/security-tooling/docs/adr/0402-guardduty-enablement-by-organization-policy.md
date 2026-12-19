@@ -22,7 +22,7 @@ policy の文書は、保護プランごとに `enabled`・`disabled` を、リ�
 ## Decision
 
 1. GuardDuty の本体と保護プランの有効化は、Organizations の GuardDuty policy で持つ。委任管理者の auto-enable の設定は使わない。policy の型の有効化・作成・付けは `organization-baseline` が持ち（organization-baseline/ADR-0101 決定14）、この ADR は policy の中身と、有効にする範囲を決める。
-2. 保護プランは、policy が書けるものをすべて有効にし、入力にしない。sandbox も同じ範囲とする。
+2. 保護プランは、policy が書けるものをすべて有効にし、入力にしない。
 
    | policy のキー | 追加の構成 |
    | --- | --- |
@@ -37,7 +37,7 @@ policy の文書は、保護プランごとに `enabled`・`disabled` を、リ�
 
 3. リージョンは、使うリージョン（repository-wide/ADR-0209 決定8 の集合）の、リージョンごとのブロックで書く。リージョンごとのブロックは `default` を継がないので、どのブロックにも決定2 の表のすべてを書く。`default` のブロックを置かない。`default` は、集合の外のリージョンと将来のリージョンに当たる。
 4. 値は `@@assign` の `enabled` だけを書く。`disabled` を1つも書かない（`disabled` は、覆うアカウントで有効なものを止める）。子の policy の演算子を制限する指定（`@@operators_allowed_for_child_policies`）を置かない。子の policy を作って付けられる主体は親の policy も変えられ、付けは Policy Test が宣言と一致させる。
-5. 有効にするアカウントは、OU（Security・Workloads・Sandbox）の下のすべてのアカウントと、管理アカウントとする。管理アカウントには、policy を直に付ける。管理アカウントに要る service-linked role と、付けの順は、organization-baseline/ADR-0101 決定14 が持つ。
+5. 有効にするアカウントは、OU（Security・Workloads）の下のすべてのアカウントと、管理アカウントとする。管理アカウントには、policy を直に付ける。管理アカウントに要る service-linked role と、付けの順は、organization-baseline/ADR-0101 決定14 が持つ。
 6. detector を Terraform の resource として持たない。detector は、policy が有効にした結果として在る。`finding_publishing_frequency` と tag を決めない。
 7. 無効化された・消えた detector を、人が直に直す常設の経路を持たない。SCP `deny-detection-stop` は、detector と組織の設定を変える Action を、security の CI の apply のほかに拒む（security-tooling/ADR-0201 (detection-stop-denied-by-scp)）。復旧のための例外を、その SCP に足さない。直すには、有効化の policy か、CI の role の権限と処理を変える変更を昇格する。
 
