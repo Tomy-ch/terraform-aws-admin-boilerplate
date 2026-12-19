@@ -124,6 +124,16 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SVB-00] %s: 払い出しの %s が入力に無いか、文書として読めません", [m.path, state_key(m)])
 }
 
+# 鍵が state Bucket の下の object を1つも許さなければ、書き手を閉じ込める 02・03 の照合の対象が空になって黙って通る。
+deny contains msg if {
+	some m in modules
+	doc_at(m.path, state_key(m))
+	bucket_arn(m, state_bucket(m))
+	some role in ["backend", "unlock"]
+	count(contract_objects(m, role)) == 0
+	msg := sprintf("[PLAN-SVB-00] %s: 払い出しの state の鍵 %s が、サービス基盤の %s の role に state Bucket %s の下の object を許していません", [m.path, state_key(m), role, bucket_arn(m, state_bucket(m))])
+}
+
 # 同じ アカウントの主体には Bucket Policy の Allow だけで権限が付く。払い出しの Bucket Policy は Deny だけを持つ。
 deny contains msg if {
 	some m in modules

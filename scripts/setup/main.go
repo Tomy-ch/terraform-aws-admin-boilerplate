@@ -1027,6 +1027,12 @@ func parseArgs(args []string) (options, entry, error) {
 		return options{}, entry{}, xerrors.Wrap(errUsage, "ops-us-east-1-retire と state-backend-output-key- の入口は -region と -env を受けず、env と region を -profiles の env から決めます")
 	case e.perProfile != (o.profiles != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-profiles は ops-us-east-1-retire と state-backend-output-key- の入口にだけ必ず渡します")
+	case !e.readProfiles && given["read-profiles"]:
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-read-profiles は state-backend-output-key-retire にだけ渡します")
+	case !e.evidence && given["evidence"]:
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-evidence は state-backend-output-key-retire にだけ渡します")
+	case !e.requireSwitched && given["require-switched"]:
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-require-switched は state-backend-output-key-versions にだけ渡します")
 	case e.readProfiles != (o.readProfiles != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-read-profiles は state-backend-output-key-retire にだけ必ず渡します")
 	case e.evidence != (o.evidence != ""):

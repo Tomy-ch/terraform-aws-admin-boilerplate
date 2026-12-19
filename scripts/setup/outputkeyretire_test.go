@@ -693,13 +693,13 @@ func Test_requireRetireCallers(t *testing.T) {
 func Test_readAliasTargets(t *testing.T) {
 	t.Parallel()
 
-	t.Run("参照先を持つ alias だけを、名前から鍵 ID へ返す", func(t *testing.T) {
+	t.Run("alias を名前から鍵 ID へ返し、参照先の欠けた alias も空の ID で残す", func(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, map[string]awsResult{"kms list-aliases": okrAliasesJSON(t, map[string]string{"alias/a": "k1"})})
 		got, err := readAliasTargets(testClient(f))
 		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"alias/a": "k1"}, got)
+		assert.Equal(t, map[string]string{"alias/a": "k1", "alias/aws/s3": ""}, got)
 	})
 
 	for name, resp := range map[string]string{
@@ -757,6 +757,8 @@ func Test_resolveRetireAliases(t *testing.T) {
 		"退役の ID が state の鍵の ID と同じ": func(m map[string]string) { m["alias/tabp-dev-tfstate"] = okrOwnIDs["dev"] },
 		"退役の ID が払い出しの state の鍵と同じ": func(m map[string]string) { m["alias/tabp-svc-dev-tfstate"] = okrOwnIDs["dev"] },
 		"払い出しの退役の ID が state の鍵と同じ": func(m map[string]string) { m["alias/tabp-dev-tfstate"] = serviceRetiringKeyIDs["dev"] },
+		"退役の鍵の alias の参照先が欠ける":      func(m map[string]string) { m[okrOutputAlias("dev", false)] = "" },
+		"state の鍵の alias の参照先が欠ける":  func(m map[string]string) { m["alias/tabp-dev-tfstate"] = "" },
 	} {
 		t.Run(name+"なら errPrecondition", func(t *testing.T) {
 			t.Parallel()
@@ -1221,7 +1223,10 @@ func Test_readRetireEvidence(t *testing.T) {
 		})
 	}
 
-	for name, ev := range map[string]string{"JSON でない": "x", "配列の後ろに余分": okrEvidence(t, nil) + "[]", "空の配列": "[]"} {
+	dup := strings.Replace(okrEvidence(t, nil), `"apply_result":"success"`, `"apply_result":"failure","apply_result":"success"`, 1)
+	require.NotEqual(t, okrEvidence(t, nil), dup)
+
+	for name, ev := range map[string]string{"JSON でない": "x", "配列の後ろに余分": okrEvidence(t, nil) + "[]", "空の配列": "[]", "同じ行に同じ欄が2つ在る": dup} {
 		t.Run(name+"なら errPrecondition", func(t *testing.T) {
 			t.Parallel()
 
@@ -1259,13 +1264,17 @@ func Test_requireNoManageOutputKey(t *testing.T) {
 		policy, version awsResult
 		want            error
 	}{
-		"ManageOutputKey の文が在る": {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Statement":[{"Sid":"ManageOutputKey"}]}}}`), errPrecondition},
-		"policy が無い":            {awsResult{}, awsResult{}, errAWSFailed},
-		"既定の版を読めない":             {ok(`{"Policy":{}}`), awsResult{}, errAWSResponse},
-		"版が 403":                {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), awsResult{}, errAWSFailed},
-		"Statement が無い":         {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Version":"2012-10-17"}}}`), errAWSResponse},
-		"Statement が配列でない":      {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Statement":{"Sid":"ManageOutputKey"}}}}`), errAWSResponse},
-		"版が無い":                  {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{}`), errAWSResponse},
+		"ManageOutputKey の文が在る":                {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Statement":[{"Sid":"ManageOutputKey"}]}}}`), errPrecondition},
+		"ManageOutputKey の文が1つの object で在る":    {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Statement":{"Sid":"ManageOutputKey"}}}}`), errPrecondition},
+		"ManageOutputKey の Sid が escape で書かれる": {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Statement":[{"Sid":"ManageOutputKey"}]}}}`), errPrecondition},
+		"policy が無い":      {awsResult{}, awsResult{}, errAWSFailed},
+		"既定の版を読めない":       {ok(`{"Policy":{}}`), awsResult{}, errAWSResponse},
+		"版が 403":          {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), awsResult{}, errAWSFailed},
+		"Statement が無い":   {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Version":"2012-10-17"}}}`), errAWSResponse},
+		"文が object でない":   {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Statement":[null]}}}`), errAWSResponse},
+		"Statement が文字列":  {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Statement":"x"}}}`), errAWSResponse},
+		"Statement が空の配列": {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{"PolicyVersion":{"Document":{"Statement":[]}}}`), errAWSResponse},
+		"版が無い":            {ok(`{"Policy":{"DefaultVersionId":"v3"}}`), ok(`{}`), errAWSResponse},
 	} {
 		t.Run(name+"なら、文が無いと読まずに止まる", func(t *testing.T) {
 			t.Parallel()
@@ -1530,8 +1539,12 @@ func Test_planServiceKeyPolicy(t *testing.T) {
 	otherPrincipal := strings.Replace(added, ":root\"},\"Resource\":\"*\",\"Sid\":\"BreakGlassKeyRetire\"", ":user/x\"},\"Resource\":\"*\",\"Sid\":\"BreakGlassKeyRetire\"", 1)
 	changedOrig := strings.Replace(added, "kms:Describe*", "kms:*", 1)
 	sessionARN := strings.ReplaceAll(orig, "role/break-glass/tabp-break-glass", "role/tabp-break-glass")
+	// 足した文は最後に在るので、break-glass の role の ARN の最後の出現が足した文の Condition である。
+	at := strings.LastIndex(added, "role/break-glass/tabp-break-glass")
+	otherCondition := added[:at] + "role/break-glass/tabp-other" + added[at+len("role/break-glass/tabp-break-glass"):]
+	require.Contains(t, otherCondition, `"Sid":"BreakGlassKeyRetire"`)
 
-	for _, changed := range []string{otherAction, otherPrincipal, changedOrig} {
+	for _, changed := range []string{otherAction, otherPrincipal, changedOrig, otherCondition} {
 		require.NotEqual(t, added, changed)
 	}
 
@@ -1546,6 +1559,7 @@ func Test_planServiceKeyPolicy(t *testing.T) {
 		"同じ Sid が2件":                           {orig, true, dup},
 		"Action が違う":                           {orig, true, otherAction},
 		"Principal が違う":                        {orig, true, otherPrincipal},
+		"足した文の Condition だけが違う":                {orig, true, otherCondition},
 		"元の文が控えと違う":                            {orig, true, changedOrig},
 		"控えに既に文が在る":                            {added, true, added},
 		"BreakGlassKeyRecovery の値が path を含まない": {"", false, sessionARN},
@@ -1932,6 +1946,42 @@ func Test_retireOutputKey(t *testing.T) {
 		assert.NotContains(t, f.joined(), okrGetPolicy(svc, "dev"))
 	})
 
+	t.Run("put の直後の読み戻しで止まったら予約せず、打ち直しは控えを保ち、put を繰り返さずに予約から進む", func(t *testing.T) {
+		t.Parallel()
+
+		store := newMemBackup()
+		opts := okrRetireOptions(t, okrFiles(t), store, true)
+		put := okrPutPolicy(svc, "dev", okrAdded(t, "dev"))
+
+		first := okrWorld(t, okrSpec{})
+		first.onWrite(put, map[string]awsResult{okrGetPolicy(svc, "dev"): fail(t, "An error occurred (AccessDenied) when calling the GetKeyPolicy operation")})
+
+		require.Error(t, retireOutputKey(opts, okrTarget(first, "dev", true), &bytes.Buffer{}))
+		assert.Equal(t, []string{put}, first.writes())
+		require.Len(t, store.writes, 1)
+		saved := store.files[store.writes[0]]
+		assert.JSONEq(t, okrServicePolicy("dev"), string(saved))
+
+		again := okrWorld(t, okrSpec{})
+		again.responses[okrGetPolicy(svc, "dev")] = okrPolicyJSON(t, okrAdded(t, "dev"))
+
+		require.NoError(t, retireOutputKey(opts, okrTarget(again, "dev", true), &bytes.Buffer{}))
+		assert.Equal(t, []string{okrSchedule(svc, "dev"), okrDelAlias("dev", true)}, again.writes())
+		assert.Len(t, store.writes, 1)
+		assert.Equal(t, saved, store.files[store.writes[0]])
+	})
+
+	t.Run("確認の前に PendingDeletion と読んだ鍵が Enabled に戻っていれば、予約も policy の書き換えもしない", func(t *testing.T) {
+		t.Parallel()
+
+		f := okrWorld(t, okrSpec{})
+		tg := okrTarget(f, "dev", true)
+		tg.state = keyStatePending
+
+		require.ErrorIs(t, retireOutputKey(okrRetireOptions(t, okrFiles(t), newMemBackup(), true), tg, &bytes.Buffer{}), errPrecondition)
+		assert.Empty(t, f.writes())
+	})
+
 	t.Run("alias を消す直前の読み直しで参照先が変わっていれば、消さない", func(t *testing.T) {
 		t.Parallel()
 
@@ -2062,6 +2112,20 @@ func Test_retireOutputKeys(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(out.String(), "project の名前"))
 	})
 
+	t.Run("最後の env の控えが今の Key Policy と合わなければ、段A で止まり、確認を求めず、控えも AWS も書かない", func(t *testing.T) {
+		t.Parallel()
+
+		f := okrWorld(t, okrSpec{})
+		store := newMemBackup()
+		store.files[retireBackupName(okrKeysOf("prd")[1])] = []byte(strings.Replace(okrServicePolicy("prd"), "kms:Describe*", "kms:*", 1))
+		term, out := tty("tabp\n")
+
+		require.ErrorIs(t, retireOutputKeys(okrRetireOptions(t, okrFiles(t), store, true), okrClient(f), term), errPrecondition)
+		assert.Empty(t, f.writes())
+		assert.Empty(t, store.writes)
+		assert.NotContains(t, out.String(), "project の名前")
+	})
+
 	t.Run("確認が拒まれたら、控えも AWS も書かない", func(t *testing.T) {
 		t.Parallel()
 
@@ -2124,6 +2188,27 @@ func Test_retireOutputKeys(t *testing.T) {
 		assert.Contains(t, out.String(), "9本とも削除の予約が済み")
 	})
 
+	t.Run("9本とも済んでいても、削除の予定日を読み戻せない鍵が在れば 0 で終わらない", func(t *testing.T) {
+		t.Parallel()
+
+		spec := okrSpec{state: map[string]string{}, noAlias: map[string]bool{}}
+
+		for _, env := range outputKeyRetireEnvs {
+			for _, k := range okrKeysOf(env) {
+				spec.state[k.id] = keyStatePending
+				spec.noAlias[k.id] = true
+			}
+		}
+
+		f := okrWorld(t, spec)
+		id := okrOwnIDs["stg"]
+		f.responses["kms describe-key --key-id "+id+okrWrite("stg")] = ok(`{"KeyMetadata":{"KeyId":"` + id + `","Arn":"arn:aws:kms:` + testRegion + `:x:key/` + id + `","KeyState":"PendingDeletion","KeyManager":"CUSTOMER"}}`)
+		term, _ := tty("")
+
+		require.Error(t, retireOutputKeys(okrRetireOptions(t, okrFiles(t), newMemBackup(), true), okrClient(f), term))
+		assert.Empty(t, f.writes())
+	})
+
 	t.Run("段A が欠ければ、事前表示も非ゼロ", func(t *testing.T) {
 		t.Parallel()
 
@@ -2145,4 +2230,68 @@ func Test_retireOutputKeys(t *testing.T) {
 		want := okrAllWrites(t)[:5]
 		assert.Equal(t, want, f.writes())
 	})
+}
+
+func Test_noDuplicateKeys(t *testing.T) {
+	t.Parallel()
+
+	for name, doc := range map[string]string{
+		"欄の重ならない入れ子の object と配列": `[{"a":1,"b":{"a":2}},{"a":[{"a":3}]}]`,
+		"空の配列": `[]`,
+	} {
+		t.Run(name+"なら通す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, noDuplicateKeys([]byte(doc)))
+		})
+	}
+
+	for name, doc := range map[string]string{
+		"行の同じ欄":    `[{"a":"failure","a":"success"}]`,
+		"入れ子の同じ欄":  `[{"x":{"b":1,"b":2}}]`,
+		"JSON でない": `[{"a":`,
+	} {
+		t.Run(name+"なら止める", func(t *testing.T) {
+			t.Parallel()
+
+			require.Error(t, noDuplicateKeys([]byte(doc)))
+		})
+	}
+}
+
+func Test_policyStatements(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		doc  string
+		want []iamStatementSid
+	}{
+		"配列の文":            {`{"Statement":[{"Sid":"A"},{"Effect":"Allow"}]}`, []iamStatementSid{{Sid: "A"}, {}}},
+		"1つの object の文":   {`{"Statement":{"Sid":"A"}}`, []iamStatementSid{{Sid: "A"}}},
+		"escape で書いた Sid": {`{"Statement":[{"Sid":"\u0041"}]}`, []iamStatementSid{{Sid: "A"}}},
+	} {
+		t.Run(name+"を Sid の並びとして読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := policyStatements(json.RawMessage(tc.doc))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	for name, doc := range map[string]string{
+		"Statement が無い":   `{}`,
+		"文が null":         `{"Statement":[null]}`,
+		"Statement が文字列":  `{"Statement":"x"}`,
+		"Statement が空の配列": `{"Statement":[]}`,
+		"Sid が文字列でない":     `{"Statement":[{"Sid":1}]}`,
+		"本文が JSON でない":    `x`,
+	} {
+		t.Run(name+"なら errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := policyStatements(json.RawMessage(doc))
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
 }

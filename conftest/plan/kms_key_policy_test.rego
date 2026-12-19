@@ -2594,3 +2594,29 @@ test_pass_retired_output_keys_forget if {
 test_violation_retired_output_keys_forget_without_live_key_policy if {
 	fixture.has("[PLAN-KMS-00]", p.deny) with input as fixture.plan(retired_forgets)
 }
+
+# 実の宣言（kms_key_policy.provisioned と層の宣言 inline_owned_modules）のままで、払い出しの state の鍵が 16 の対象である。
+# 宣言から現役の鍵の address が消えると、fixture で宣言を差し替えるほかのケースは緑のまま、この2件が落ちる。
+test_pass_provisioned_state_key_with_real_declarations if {
+	count(p.deny) == 0 with input as fixture.plan([key_policy([root, via_s3]), prov_key(prov_indexed(prov_state), good_prov)])
+}
+
+test_violation_provisioned_state_key_with_real_declarations if {
+	extra := json.patch(prov_read, [{"op": "replace", "path": "/Sid", "value": "Extra"}, {"op": "replace", "path": "/Action", "value": ["kms:Decrypt"]}])
+	some m in p.deny with input as fixture.plan([key_policy([root, via_s3]), prov_key(prov_indexed(prov_state), array.concat(good_prov, [extra]))])
+	startswith(m, "[PLAN-KMS-16]")
+	contains(m, prov_indexed(prov_state))
+	contains(m, "の文 Extra が")
+}
+
+# 払い出しの鍵の種類は state だけで、output の宣言は形の誤りとして落とす。
+test_violation_provisioned_decl_output_kind if {
+	msgs := prov_deny_with([prov_key(prov_indexed(prov_state), good_prov)], prov_owned, {prov_state: "output"})
+	some m in msgs
+	startswith(m, "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が")
+}
+
+# backend の出力の文が2件でも落ちる。
+test_violation_provisioned_backend_output_writer_twice if {
+	has16(array.concat(good_prov, [json.patch(prov_out_apply, [{"op": "replace", "path": "/Sid", "value": "Again"}])]), "サービス基盤の apply の backend の role の出力の文が 2 件です")
+}

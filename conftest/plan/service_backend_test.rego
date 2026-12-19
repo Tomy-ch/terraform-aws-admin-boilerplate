@@ -347,3 +347,16 @@ test_violation_key_output_objects_differ_from_writer_prefixes if {
 	some m2 in messages(rcs2)
 	contains(m2, "がサービス基盤の plan の role に許す出力の object")
 }
+
+# 鍵の state と lock の object が実の state Bucket と別の Bucket を指すと、02・03 の照合の対象が空になる。空なら落とす。
+test_violation_contract_objects_outside_state_bucket if {
+	other := json.marshal(key_policy)
+	moved := replace(other, state_name, "tabp-svc-dev-tfstate-other")
+	k := json.patch(state_key, [{"op": "replace", "path": "/change/after/policy", "value": moved}])
+	msgs := messages(array.concat([k], [x | some x in good; x != state_key]))
+	some m in msgs
+	startswith(m, "[PLAN-SVB-00]")
+	contains(m, "サービス基盤の backend の role に state Bucket")
+	some m2 in msgs
+	contains(m2, "サービス基盤の unlock の role に state Bucket")
+}

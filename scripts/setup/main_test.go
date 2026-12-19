@@ -916,20 +916,23 @@ func Test_parseArgs(t *testing.T) {
 		args []string
 		msg  string
 	}{
-		"読む入口に -read-profiles":     {append(slices.Clone(okrVersions), "-read-profiles", "dev=a"), "-read-profiles は"},
-		"読む入口に -evidence":          {append(slices.Clone(okrVersions), "-evidence", "e.json"), "-evidence は"},
-		"読む入口に -apply":             {append(slices.Clone(okrVersions), "-apply"), "-apply は"},
-		"書く入口に -require-switched":  {append(slices.Clone(okrRetire), "-require-switched"), "-require-switched は"},
-		"書く入口に -read-profiles が無い": {append(slices.Clone(okrRetire[:7]), "-evidence", "e.json"), "-read-profiles は"},
-		"書く入口に -evidence が無い":      {slices.Clone(okrRetire[:9]), "-evidence は"},
-		"ほかの入口に -read-profiles":    {[]string{"ops-us-east-1-retire", "-project", "p", "-usecase", "u", "-profiles", "dev=a", "-read-profiles", "dev=a"}, "-read-profiles は"},
-		"ほかの入口に -evidence":         {[]string{"stacksets-access", "-project", "p", "-region", "r", "-evidence", "e.json"}, "-evidence は"},
-		"ほかの入口に -require-switched": {[]string{"stacksets-access", "-project", "p", "-region", "r", "-require-switched"}, "-require-switched は"},
-		"読む入口に -env":               {append(slices.Clone(okrVersions), "-env", "dev"), "-region と -env を受けず"},
-		"読む入口に -region":            {append(slices.Clone(okrVersions), "-region", "r"), "-region と -env を受けず"},
-		"書く入口に -env":               {append(slices.Clone(okrRetire), "-env", "dev"), "-region と -env を受けず"},
-		"書く入口に -region":            {append(slices.Clone(okrRetire), "-region", "r"), "-region と -env を受けず"},
-		"書く入口に -profiles が無い":      {[]string{"state-backend-output-key-retire", "-project", "p", "-usecase", "u", "-read-profiles", "dev=a", "-evidence", "e.json"}, "-profiles は"},
+		"読む入口に -read-profiles":      {append(slices.Clone(okrVersions), "-read-profiles", "dev=a"), "-read-profiles は"},
+		"読む入口に -evidence":           {append(slices.Clone(okrVersions), "-evidence", "e.json"), "-evidence は"},
+		"読む入口に -apply":              {append(slices.Clone(okrVersions), "-apply"), "-apply は"},
+		"書く入口に -require-switched":   {append(slices.Clone(okrRetire), "-require-switched"), "-require-switched は"},
+		"書く入口に -read-profiles が無い":  {append(slices.Clone(okrRetire[:7]), "-evidence", "e.json"), "-read-profiles は"},
+		"書く入口に -evidence が無い":       {slices.Clone(okrRetire[:9]), "-evidence は"},
+		"ほかの入口に -read-profiles":     {[]string{"ops-us-east-1-retire", "-project", "p", "-usecase", "u", "-profiles", "dev=a", "-read-profiles", "dev=a"}, "-read-profiles は"},
+		"ほかの入口に -evidence":          {[]string{"stacksets-access", "-project", "p", "-region", "r", "-evidence", "e.json"}, "-evidence は"},
+		"ほかの入口に -require-switched":  {[]string{"stacksets-access", "-project", "p", "-region", "r", "-require-switched"}, "-require-switched は"},
+		"読む入口に空の -read-profiles":    {append(slices.Clone(okrVersions), "-read-profiles="), "-read-profiles は"},
+		"読む入口に空の -evidence":         {append(slices.Clone(okrVersions), "-evidence="), "-evidence は"},
+		"書く入口に偽の -require-switched": {append(slices.Clone(okrRetire), "-require-switched=false"), "-require-switched は"},
+		"読む入口に -env":                {append(slices.Clone(okrVersions), "-env", "dev"), "-region と -env を受けず"},
+		"読む入口に -region":             {append(slices.Clone(okrVersions), "-region", "r"), "-region と -env を受けず"},
+		"書く入口に -env":                {append(slices.Clone(okrRetire), "-env", "dev"), "-region と -env を受けず"},
+		"書く入口に -region":             {append(slices.Clone(okrRetire), "-region", "r"), "-region と -env を受けず"},
+		"書く入口に -profiles が無い":       {[]string{"state-backend-output-key-retire", "-project", "p", "-usecase", "u", "-read-profiles", "dev=a", "-evidence", "e.json"}, "-profiles は"},
 	} {
 		t.Run(name+"なら errUsage", func(t *testing.T) {
 			t.Parallel()

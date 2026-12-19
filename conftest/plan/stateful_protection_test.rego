@@ -1020,6 +1020,15 @@ test_pass_retired_output_keys_forget_in_every_root if {
 	count(retired_roots) == count(data.policy_plan.stateful_protection.allow)
 }
 
+# 宣言の許可は、root ごとに、forget する address のうち保護の型のものとちょうど同じである（本リポジトリの2件、払い出しで3件）。
+test_retired_output_keys_allow_matches_protected_forgets if {
+	protected := {t | some t in data.policy_plan.stateful_protection.protected_types}
+	every root, xs in retired_roots {
+		{a.address | some a in data.policy_plan.stateful_protection.allow[root]} == {x.address | some x in xs; x.type in protected}
+	}
+	count([a | some _, entries in data.policy_plan.stateful_protection.allow; some a in entries]) == 15
+}
+
 test_violation_retired_output_key_forget_missing if {
 	every root, xs in retired_roots {
 		rest := [x | some x in xs; x.type != "aws_kms_key_policy"]

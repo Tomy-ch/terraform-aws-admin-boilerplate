@@ -1157,6 +1157,12 @@ run "service_outputs" {
     error_message = "service_state_key_arn が払い出した state の鍵を指していません。"
   }
 
+  # 払い出す鍵は1本なので、払い出しの module は出力の鍵の出力を持たない。
+  assert {
+    condition     = sort(keys(module.service_backend[0])) == sort(["bucket_names", "key_alias_names", "state_key_arn", "state_key_policy", "state_object_writers"])
+    error_message = "払い出しの module の出力の名前の集合が、3つの Bucket の名前・state の鍵の alias と ARN と Key Policy・state Bucket の書き手になっていません。"
+  }
+
   # 払い出しの Bucket と alias は、本リポジトリのものと交わらない（state-backend/ADR-0002 決定5）。
   assert {
     condition     = length(setintersection(toset(values(output.service_bucket_names)), toset([output.bucket_name, output.plan_output_bucket_name, module.apply_output.bucket_name]))) == 0

@@ -323,10 +323,8 @@ func readAliasTargets(c *client) (map[string]string, error) {
 		}
 
 		seen[a.AliasName] = true
-
-		if a.TargetKeyID != "" {
-			out[a.AliasName] = a.TargetKeyID
-		}
+		// 参照先の欠けた alias も名前で残す。退役の alias の欠けた参照先を「alias が無い」と読まない。
+		out[a.AliasName] = a.TargetKeyID
 	}
 
 	return out, nil
@@ -348,8 +346,8 @@ func resolveRetireAliases(project string, keys []retiringKey, aliases map[string
 		prefix := retireNamePrefix(project, k.env, k.service)
 
 		stateID, ok := aliases["alias/"+prefix+"-tfstate"]
-		if !ok {
-			return nil, xerrors.Wrapf(errPrecondition, "alias/%s-tfstate がありません。退役の ID が現役の鍵と重ならないことを確かめられません", prefix)
+		if !ok || stateID == "" {
+			return nil, xerrors.Wrapf(errPrecondition, "alias/%s-tfstate が無いか参照先が欠けています。退役の ID が現役の鍵と重ならないことを確かめられません", prefix)
 		}
 
 		target, aliased := aliases["alias/"+prefix+"-tfoutput"]
@@ -689,6 +687,10 @@ func readRetireEvidence(o options, w io.Writer) ([]retireEvidence, error) {
 		return nil, xerrors.Join(errPrecondition, xerrors.Wrap(err, "統括の記録を読めません"))
 	}
 
+	if err := noDuplicateKeys(b); err != nil {
+		return nil, xerrors.Join(errPrecondition, xerrors.Wrap(err, "統括の記録に、同じ行の同じ欄が2つあります"))
+	}
+
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
 
@@ -745,6 +747,61 @@ func readRetireEvidence(o options, w io.Writer) ([]retireEvidence, error) {
 	return rows, nil
 }
 
+// noDuplicateKeys は、JSON の文書のどの object にも、同じ名前の欄が2つ無いこと。encoding/json は後の値を採るので、
+// 矛盾する2つの値の片方だけを読まないために、復号の前に字句で確かめる。
+func noDuplicateKeys(b []byte) error {
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+
+	var walk func() error
+
+	walk = func() error {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+
+		d, ok := tok.(json.Delim)
+		if !ok {
+			return nil
+		}
+
+		switch d {
+		case '{':
+			seen := map[string]bool{}
+
+			for dec.More() {
+				k, err := dec.Token()
+				if err != nil {
+					return err
+				}
+
+				name, _ := k.(string)
+				if seen[name] {
+					return xerrors.Wrapf(errPrecondition, "欄 %q が2つあります", name)
+				}
+
+				seen[name] = true
+
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for dec.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		}
+
+		_, err = dec.Token()
+
+		return err
+	}
+
+	return walk()
+}
+
 // requireNoManageOutputKey は、env のカスタマー管理ポリシー <project>-<env>-ci-apply-identity-manage の既定の版に Sid
 // ManageOutputKey の文が無いことを、R の client で確かめる（PR-1 の apply の副作用）。policy が無い・版を読めない・Statement を
 // 読めないことを「文が無い」と読まない。
@@ -779,21 +836,61 @@ func requireNoManageOutputKey(o options, e *retireEnv) error {
 		return xerrors.Wrap(errAWSResponse, "iam get-policy-version: 版を読めません")
 	}
 
-	var doc struct {
-		Statement []map[string]json.RawMessage `json:"Statement"`
+	stmts, err := policyStatements(version.PolicyVersion.Document)
+	if err != nil {
+		return err
 	}
 
-	if err := json.Unmarshal(version.PolicyVersion.Document, &doc); err != nil || doc.Statement == nil {
-		return xerrors.Wrap(errAWSResponse, "iam get-policy-version: 本文の Statement を配列として読めません")
-	}
-
-	for _, s := range doc.Statement {
-		if string(s["Sid"]) == `"`+manageOutputKeySid+`"` {
+	for _, s := range stmts {
+		if s.Sid == manageOutputKeySid {
 			return xerrors.Wrapf(errPrecondition, "env %s の %s-%s-ci-apply-identity-manage に %s の文が在ります。PR-1 の apply が済んでいません", e.env, o.project, e.env, manageOutputKeySid)
 		}
 	}
 
 	return nil
+}
+
+// iamStatementSid は、IAM の policy の文のうち、Sid だけを読んだもの。
+type iamStatementSid struct {
+	Sid string `json:"Sid"`
+}
+
+// policyStatements は、IAM の policy の本文の Statement を、配列でも1つの object でも文の並びとして読む。文が object でなければ
+// errAWSResponse。Sid は JSON の文字列として復号して比べるので、escape で書かれた Sid も同じ名前と読む。
+func policyStatements(doc json.RawMessage) ([]iamStatementSid, error) {
+	var body struct {
+		Statement json.RawMessage `json:"Statement"`
+	}
+
+	if err := json.Unmarshal(doc, &body); err != nil || len(body.Statement) == 0 {
+		return nil, xerrors.Wrap(errAWSResponse, "iam get-policy-version: 本文の Statement を読めません")
+	}
+
+	var raws []json.RawMessage
+	if err := json.Unmarshal(body.Statement, &raws); err != nil {
+		raws = []json.RawMessage{body.Statement}
+	}
+
+	if len(raws) == 0 {
+		return nil, xerrors.Wrap(errAWSResponse, "iam get-policy-version: 本文の Statement が空です")
+	}
+
+	out := make([]iamStatementSid, 0, len(raws))
+
+	for _, r := range raws {
+		if !strings.HasPrefix(strings.TrimSpace(string(r)), "{") {
+			return nil, xerrors.Wrap(errAWSResponse, "iam get-policy-version: 本文の文が object ではありません")
+		}
+
+		var st iamStatementSid
+		if err := json.Unmarshal(r, &st); err != nil {
+			return nil, xerrors.Wrap(errAWSResponse, "iam get-policy-version: 本文の文の Sid を読めません")
+		}
+
+		out = append(out, st)
+	}
+
+	return out, nil
 }
 
 // keyMeta は、鍵 ID で読んだ鍵の状態と、削除の予定日（予約していなければ空）。
@@ -1344,6 +1441,11 @@ func retireOutputKey(o options, tg *keyRetireTarget, w io.Writer) error {
 		return err
 	}
 
+	// 段A で PendingDeletion と読んで「alias だけを消す」と出した鍵は、確認の後に Enabled へ戻っていても予約しない。
+	if tg.state == keyStatePending && meta.state != keyStatePending {
+		return xerrors.Wrapf(errPrecondition, "鍵 %s の状態が、確認の前の %s から %s に変わりました。書きません", k.id, tg.state, meta.state)
+	}
+
 	switch meta.state {
 	case keyStateEnabled:
 		if k.service {
@@ -1444,9 +1546,9 @@ func retireOutputKeys(o options, c *client, t *terminal) error {
 	}
 
 	if pending == 0 {
-		fmt.Fprintln(t.out, "✅ 9本とも削除の予約が済み、alias もありません。書きません")
+		fmt.Fprintln(t.out, "9本とも削除の予約が済み、alias もありません。書かずに読み戻します")
 
-		return nil
+		return verifyOutputKeysRetired(o, targets, t.out)
 	}
 
 	if !o.apply {

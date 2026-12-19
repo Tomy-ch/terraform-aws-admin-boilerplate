@@ -402,6 +402,11 @@ CI の plan と apply の全文は、state の鍵の Key Policy が読み手に�
 | `pr2_revision` | 後の片付けの変更の head の commit（40桁）。6行で同じ |
 | `pr2_plan_run`・`pr2_plan_attempt`・`pr2_plan_changes` | その root の、片付けの変更の plan の run と attempt と、旧の鍵の address の変更の件数。件数は `0` |
 
+`pr1_plan_result` を `pass` にするのは、その plan の変わる resource の一覧の `forget` の行のすべてが、次のその root の address とちょうど一致し、どれも操作が `forget` だけで、delete・置換・見込みに無い create が0件で、旧の鍵への Deny を持つ resource（apply の role の inline policy と各 boundary）が一覧に出ないときだけである。件数だけで決めない。
+
+- 6つの root: `module.state_backend.module.output_kms.aws_kms_key.this`・`module.state_backend.module.output_kms.aws_kms_key_policy.this`・`module.state_backend.module.output_kms.aws_kms_alias.this`
+- dev・stg・prd では加えて: `module.state_backend.module.service_backend[0].aws_kms_key.output`・`module.state_backend.module.service_backend[0].aws_kms_alias.output`
+
 ### 3.13 Identity Center の user が MFA を失ったとき
 
 管理アカウントへ入る Identity Center の user が1人で、その MFA の装置を失うと、`organization_admin` で入れなくなる。
