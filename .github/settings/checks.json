@@ -154,6 +154,7 @@
         "modules/s3/**",
         "docs/setup/bootstrap.md",
         "conftest/plan/decl.json",
+        "ops/**",
         "mise.toml",
         "mise.lock"
       ],

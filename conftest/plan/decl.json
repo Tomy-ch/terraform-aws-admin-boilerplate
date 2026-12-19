@@ -453,7 +453,7 @@
         "ledger_env": "log-archive",
         "roles": {
           "ops_plan": {"role": "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_plan\"]", "policy": "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_plan\"]", "actions": ["kms:describekey", "kms:generatedatakey", "s3:putobject", "sns:gettopicattributes"]},
-          "ops_apply": {"role": "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_apply\"]", "policy": "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_apply\"]", "actions": ["kms:decrypt", "kms:describekey", "kms:generatedatakey", "s3:getobjectversion", "s3:listbucketversions", "s3:putobject", "sns:gettopicattributes"]},
+          "ops_apply": {"role": "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_apply\"]", "policy": "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_apply\"]", "actions": ["kms:decrypt", "kms:describekey", "kms:generatedatakey", "s3:getobjectversion", "s3:listbucketversions", "s3:putobject", "sns:deletetopic", "sns:gettopicattributes"]},
           "ops_verify": {"role": "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_verify\"]", "policy": "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_verify\"]", "actions": ["cloudtrail:lookupevents", "kms:decrypt", "s3:getobjectversion", "s3:listbucketversions"]}
         }
       },

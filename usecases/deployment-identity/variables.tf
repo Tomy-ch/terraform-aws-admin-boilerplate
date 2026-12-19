@@ -296,14 +296,38 @@ variable "log_archive_account_id" {
 }
 
 variable "ops_ledger_key_lookup" {
-  description = "ops-migrate の role の段（deployment-identity/ADR-0201 決定24）。true（段2）なら、log-archive の記録の鍵の alias の ARN（`arn:<partition>:kms:<region>:<log_archive_account_id>:alias/<project>-log-archive-ops-ledger`）から記録の鍵を引き、ops-migrate の role に、その鍵の完全な ARN を名指す鍵の文を置く。false（段1）なら鍵を引かず、鍵の文を置かない（log-archive の外の env では、記録の鍵の暗号化を伴う書き込みと読み取りが拒まれる）。true は、env が log-archive でなく、log_archive_account_id を渡すときに限る（log-archive の role は記録の鍵の Key Policy が名指す）。"
+  description = "ops-migrate の role の段（deployment-identity/ADR-0201 決定24）。true（段2）なら、log-archive の記録の鍵の alias の ARN（`arn:<partition>:kms:<region>:<ops_ledger_key_account_id>:alias/<project>-log-archive-ops-ledger`）から記録の鍵を引き、ops-migrate の role に、その鍵の完全な ARN を名指す鍵の文を置く。false（段1）なら鍵を引かず、鍵の文を置かない（log-archive の外の env では、記録の鍵の暗号化を伴う書き込みと読み取りが拒まれる）。true は、env が log-archive でなく、ops_ledger_key_account_id を渡すときに限る（log-archive の role は記録の鍵の Key Policy が名指す）。"
   type        = bool
   default     = false
   nullable    = false
 
   validation {
-    condition     = !var.ops_ledger_key_lookup || (var.env != "log-archive" && var.log_archive_account_id != null)
-    error_message = "ops_ledger_key_lookup を true にできるのは、env が log-archive でなく、log_archive_account_id を渡すときだけです。log-archive の role は記録の鍵の Key Policy が名指します。"
+    # log_archive_account_id を参照しない。管理アカウントでは組織の変更が残る plan で、鍵の読みが apply へ延びる（決定24）。
+    condition     = !var.ops_ledger_key_lookup || (var.env != "log-archive" && var.ops_ledger_key_account_id != null)
+    error_message = "ops_ledger_key_lookup を true にできるのは、env が log-archive でなく、ops_ledger_key_account_id を渡すときだけです。log-archive の role は記録の鍵の Key Policy が名指します。"
+  }
+}
+
+variable "ops_ledger_key_account_id" {
+  description = "段2（ops_ledger_key_lookup が true）で記録の鍵の alias の ARN を組む、log-archive のアカウントの ID（deployment-identity/ADR-0201 決定24、repository-wide/ADR-0605 決定10）。鍵を探すことにだけ使い、返った鍵の ARN のアカウントは log_archive_account_id と照らす。メンバーアカウントの identity root は log_archive_account_id と同じ値を、管理アカウントの identity root はアカウントの ID の一覧の parameter から読んだ値を渡す。段1 では null でよい。"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ops_ledger_key_account_id == null || can(regex("^[0-9]{12}$", var.ops_ledger_key_account_id))
+    error_message = "ops_ledger_key_account_id は12桁のアカウント ID にしてください。"
+  }
+}
+
+variable "ops_topic_deletions" {
+  description = "ops-migrate の移行が消す SNS Topic の名前（deployment-identity/ADR-0201 決定24 の書き込みの操作）。ops-apply の role に、自分のアカウントの provider の region のこれらの Topic の完全な ARN への `sns:DeleteTopic` を置く。空なら置かない。名前は `<project>-<env>-` で始め、Terraform が置く Topic の名前とどちら向きにも前方一致させず、英数字と `-`・`_` だけの256文字以下で、10件以下にする。"
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(var.ops_topic_deletions) <= 10 && length(distinct(var.ops_topic_deletions)) == length(var.ops_topic_deletions) && alltrue([for n in var.ops_topic_deletions : can(regex("^[A-Za-z0-9_-]{1,256}$", n)) && startswith(n, "${var.project}-${var.env}-") && length(n) > length("${var.project}-${var.env}-") && !startswith(n, "${var.project}-${var.env}-ops-notification") && !startswith("${var.project}-${var.env}-ops-notification", n)])
+    error_message = "ops_topic_deletions は10件以下の重複の無い Topic の名前にし、それぞれ `<project>-<env>-` で始めてその後ろを空にせず、Terraform が置く Topic（`<project>-<env>-ops-notification` ほか）の名前とどちら向きにも前方一致させず、英数字と `-`・`_` だけの256文字以下にしてください。"
   }
 }
 
