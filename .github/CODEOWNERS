@@ -53,7 +53,6 @@ scripts/ci-gate/                      @Tomy-ch
 .github/workflows/deploy-gate-dev.yaml @Tomy-ch
 .github/workflows/deploy-gate-stg.yaml @Tomy-ch
 .github/workflows/deploy-gate-prd.yaml @Tomy-ch
-.github/workflows/deploy-gate-sandbox.yaml @Tomy-ch
 
 # Trivy の秘密の走査（gate の合否に数えない）と、走査の定期実行とその失敗と検出の通知。通知の job を通知の系統の宣言ごと
 # 外しても、検査は通る。
@@ -69,19 +68,6 @@ scripts/ci-gate/                      @Tomy-ch
 .makefiles/terraform/operation/ci.mk      @Tomy-ch
 scripts/tf-local/                         @Tomy-ch
 scripts/oidc-job-lint/                    @Tomy-ch
-scripts/replica-test/                     @Tomy-ch
-scripts/replica-probe-state-backend/      @Tomy-ch
-scripts/replica-probe-audit-evidence/     @Tomy-ch
-scripts/replica-probe-account-baseline/   @Tomy-ch
-scripts/replica-probe-private-aws-access/ @Tomy-ch
-scripts/replica-probe-image-registry/     @Tomy-ch
-scripts/replica-probe-security-tooling/   @Tomy-ch
-scripts/replica-probe-ops-notification/   @Tomy-ch
-scripts/replica-probe-ops-ledger/         @Tomy-ch
-scripts/sandbox-cleanup/                  @Tomy-ch
-scripts/replica-scope/                    @Tomy-ch
-scripts/lib/replica/                      @Tomy-ch
-scripts/lib/leftover/                     @Tomy-ch
 scripts/lib/publicdiag/                   @Tomy-ch
 # 出所の検査と判定の job が run: の閉じた集合の外に置ける download の step の正本と、その比べ方。書き換えると、閉じた集合の
 # 外の run: を正本として通せる。
@@ -162,7 +148,6 @@ scripts/lib/checkset/                      @Tomy-ch
 scripts/lib/cientry/                       @Tomy-ch
 scripts/lib/harden/                        @Tomy-ch
 scripts/lib/misetoml/                      @Tomy-ch
-scripts/lib/sandboxfixture/                @Tomy-ch
 scripts/lib/tflock/                        @Tomy-ch
 scripts/lib/tfoutput/                      @Tomy-ch
 scripts/lib/tfregion/                      @Tomy-ch
@@ -190,7 +175,6 @@ scripts/lib/tfregion/                      @Tomy-ch
 .github/workflows/terraform-plan-dev.yaml              @Tomy-ch
 .github/workflows/terraform-plan-stg.yaml              @Tomy-ch
 .github/workflows/terraform-plan-prd.yaml              @Tomy-ch
-.github/workflows/terraform-plan-sandbox.yaml          @Tomy-ch
 .github/workflows/terraform-apply-dev.yaml             @Tomy-ch
 .github/workflows/terraform-apply-stg.yaml             @Tomy-ch
 .github/workflows/terraform-apply-prd.yaml             @Tomy-ch
@@ -200,10 +184,6 @@ scripts/lib/tfregion/                      @Tomy-ch
 .github/workflows/terraform-lock-hold-dev.yaml         @Tomy-ch
 .github/workflows/terraform-lock-hold-stg.yaml         @Tomy-ch
 .github/workflows/terraform-lock-hold-prd.yaml         @Tomy-ch
-.github/workflows/terraform-lock-hold-sandbox.yaml     @Tomy-ch
-.github/workflows/terraform-apply-sandbox.yaml         @Tomy-ch
-.github/workflows/terraform-unlock-sandbox.yaml        @Tomy-ch
-.github/workflows/terraform-test-sandbox.yaml          @Tomy-ch
 # Terraform の外の AWS の書き込みの CI の経路（ADR-0606）。ops の role の資格情報がどの job に届くかを、この定義が決める。
 .github/workflows/ops-migrate-dev.yaml                 @Tomy-ch
 .github/CODEOWNERS                         @Tomy-ch

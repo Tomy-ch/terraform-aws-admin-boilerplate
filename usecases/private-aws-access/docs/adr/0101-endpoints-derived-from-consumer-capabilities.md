@@ -72,12 +72,12 @@ AWS Security Hub の AWS Foundational Security Best Practices は、VPC ごと�
 - reference の構成で、endpoint の集合・endpoint と Security Group の対応・規則の送信元が宣言と一致することは、Policy（`PLAN-PAA-00`・`05`・`06`）が両方向で突き合わせる。
 - 3つの association 型と egress の規則がこのユースケースの下に無いことは、Policy（`PLAN-PAA-04`）と層の検査（`LY307`）が見る。
 - stg と prd で同じ消費者を渡すことは保証しない。env の配線の変更が見る。
+- 帯域外で変えた関連付け（Security Group の追加、subnet と Route Table の追加と取り外し）が plan の差分に出て、その plan の apply で宣言どおりに戻ることは保証しない。Provider の読み戻しに依り、mock のテストは見ず、実際の AWS でも確かめない（repository-wide/ADR-0401 (testing-policy) 決定12）。
 
 ## 検証方法
 
 - `internal/interface-endpoints/tests/endpoints.tftest.hcl`・`security_groups.tftest.hcl`、`internal/gateway-endpoint/tests/endpoint.tftest.hcl`、`tests/composition.tftest.hcl`。
 - `conftest/plan/private_aws_access.rego`。
-- 帯域外で変えた関連付け（Security Group の追加、subnet と Route Table の追加と取り外し）が plan の差分に出て、その plan の apply で宣言どおりに戻ることは、sandbox の実環境テスト（`scripts/replica-probe-private-aws-access` の `oob-inject`・`oob-plan`・`oob-restore`・`oob-verify` の段）が、`logs` の interface 型と S3 の gateway 型の endpoint の1つずつで見る。mock のテストは見ない。
 
 ## 影響
 

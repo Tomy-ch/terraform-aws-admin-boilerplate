@@ -42,7 +42,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
    - 移行のファイルは、リポジトリの `ops/` の下に置く（制御ファイルを除く）。plan は、その下の正規化した相対 path だけを受ける。
    - 移行のファイルの行は、書き込みの操作の argv をそのまま書く。値の要素の中の `${account_id}` だけは、plan が plan の session のアカウント（STS が返した、引き受けた role の session の ARN のアカウント）に置き換える。値でない要素（サービス・操作・option の名前）の `$` と、値の中の `${account_id}` の外の `$` は受けない。
    - Terraform の宣言で持てる資源の変更と、drift の解消（ADR-0601 (change-delivery-path) 決定13）に使わない。
-2. 実環境テストの検証と掃除（ADR-0401 (testing-policy) 決定14、ADR-0702 (repository-operations-substrate) 決定26 の driver）と、`scripts/setup` の入口（ADR-0702 (repository-operations-substrate) 決定26・27）は、この ADR の対象外とする。`scripts/setup` の書き込みの入口をこの機構へ移すときは、入口ごとにこの ADR と ADR-0702 (repository-operations-substrate) を改める。
+2. `scripts/setup` の入口（ADR-0702 (repository-operations-substrate) 決定26・27）は、この ADR の対象外とする。`scripts/setup` の書き込みの入口をこの機構へ移すときは、入口ごとにこの ADR と ADR-0702 (repository-operations-substrate) を改める。
 
 ### plan と manifest
 
@@ -283,7 +283,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 受け入れの試験（dev、手動の起動）：受け入れの移行のファイルで、plan・approve・apply・verify を通す。
 
 - 受け入れの移行のファイルは、`approve` の行を1つ以上持つ。中身と、それに当たる制御ファイルの `approve` のルールは、所有者が決める。行の操作は、機構の型付きの操作の表に在るものに限る。
-- その書き込みの権限（dev の ops-apply の role の inline policy の Action と対象）は、CI の経路を入れる変更の時点では無い。deployment-identity/ADR-0201 決定27 のとおり、その移行のファイルを足す変更が権限も足し、受け入れの Pull Request は、移行のファイルと制御ファイルのルールと権限を一緒に持つ。
+- その書き込みの権限（dev の ops-apply の role の inline policy の Action と対象）は、CI の経路を入れる変更の時点では無い。deployment-identity/ADR-0201 決定24 のとおり、その移行のファイルを足す変更が権限も足し、受け入れの Pull Request は、移行のファイルと制御ファイルのルールと権限を一緒に持つ。
 - 例：所有者が、機構の外（break-glass の role など）で、Terraform の名前と重ならない使い捨ての SNS の Topic を先に作る。受け入れの移行のファイルは、その Topic の `sns delete-topic` の1行を持ち、その行が制御ファイルの `approve` のルールに当たる。受け入れの Pull Request は、dev の ops-apply の role に、その Topic の ARN ちょうどへの `sns:DeleteTopic` を足す。
 - apply か verify が落ちて対象が残ったときは、所有者が break-glass の role で消すか、次の移行のファイルで消す。どちらにするかは所有者が決める。
 
@@ -299,7 +299,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 - ADR-0702 (repository-operations-substrate) 決定1・24・26・27 に、この機構の扱いを足す。決定1：運用機構の対象に含める。決定24：SDK を使い、外部の道具を起動しない。決定26・27：手順の実行との関係と、CI での書き込み。ADR-0602 (bootstrap-and-ci-authentication) 決定13・14 に、ops の3つの role と、その environment と起動条件を足す。ADR-0603 (branch-protection-and-required-checks) 決定46 に、environment の承認者を足す。
 - ADR-0601 (change-delivery-path)・ADR-0602 (bootstrap-and-ci-authentication)・ADR-0603 (branch-protection-and-required-checks)・ADR-0702 (repository-operations-substrate) の改めは、CI の経路を入れる変更で行う。この ADR の Accepted は、dev の実際の要求での確かめ（下の apply の順の最後）の後の、ADR だけの変更で行う。
 - `scripts/go.mod` に AWS SDK for Go v2 の依存が入る。go-cooldown の窓と脆弱性の走査の対象になる。
-- log-archive のアカウントに、証跡の Bucket と鍵を持つユースケース `ops-ledger` が増える。apply の順：各 env の identity root が用途の role を作る（段1）。log-archive の workload root が、CI の昇格の apply で `ops-ledger` を作る（手元の apply は SCP で止まる。ops-ledger/ADR-0105 決定4）。log-archive の外の identity root が証跡の鍵の文を置く段2 の変更で、CI の入口の登録簿も、用途の role の assume の拒否を確かめ始める。その後、CI の経路を入れる変更が、7つの env の environment と承認者の宣言と、dev の workflow だけを入れる。その merge の前に、所有者が environment を適用して実態と照らす。merge の後、dev で最初の plan から照合までを、受け入れの移行のファイル（「検証方法」の受け入れの試験）の実際の要求で通し、保証しないことに挙げた実際の要求の性質を確かめる。ほかの6つの env の workflow は、その確かめと、この ADR の Accepted の後に足す。順の決定は deployment-identity/ADR-0201 決定27 と ops-ledger/ADR-0105 決定4 が持つ。手順は `docs/setup/ops-migrate.md` が持つ。
+- log-archive のアカウントに、証跡の Bucket と鍵を持つユースケース `ops-ledger` が増える。apply の順：各 env の identity root が用途の role を作る（段1）。log-archive の workload root が、CI の昇格の apply で `ops-ledger` を作る（手元の apply は SCP で止まる。ops-ledger/ADR-0105 決定4）。log-archive の外の identity root が証跡の鍵の文を置く段2 の変更で、CI の入口の登録簿も、用途の role の assume の拒否を確かめ始める。CI の経路を入れる変更（6つの env の environment と承認者の宣言と、dev の workflow）は、段2 の前後を問わない。dev での最初の plan は、段2 の apply の後に起動する。その merge の前に、所有者が environment を適用して実態と照らす。merge の後、dev で最初の plan から照合までを、受け入れの移行のファイル（「検証方法」の受け入れの試験）の実際の要求で通し、保証しないことに挙げた実際の要求の性質を確かめる。ほかの5つの env の workflow は、その確かめと、この ADR の Accepted の後に足す。順の決定は deployment-identity/ADR-0201 決定24 と ops-ledger/ADR-0105 決定4 が持つ。手順は `docs/setup/ops-migrate.md` が持つ。
 - identity root（deployment-identity）に、env ごとの用途の role と boundary が増える。
 - GitHub の environment が env ごとに4つ増え（`<env>-ops-plan`・`<env>-ops-apply`・`<env>-ops-approve`・`<env>-ops-verify`。`.github/settings/environments.json`）、env ごとの workflow（`ops-migrate-<env>.yaml`）が増える。environment の承認者を宣言して適用するため、ADR-0603 (branch-protection-and-required-checks) 決定46 と、repository の設定の道具を改める。
 - 手順書は、この機構の make の入口を名指す。

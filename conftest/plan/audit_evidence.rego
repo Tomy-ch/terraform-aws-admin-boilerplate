@@ -73,7 +73,7 @@ retention := r if {
 	dr := object.get(rule[0], "default_retention", [])
 	count(dr) == 1
 	r := dr[0]
-	r.mode in {"COMPLIANCE", "GOVERNANCE"}
+	r.mode == "COMPLIANCE"
 	is_number(r.days)
 	r.days >= 1
 }
@@ -81,7 +81,7 @@ retention := r if {
 deny contains msg if {
 	after("object_lock_configuration")
 	not retention
-	msg := sprintf("[PLAN-AUDIT-01] %s が、mode（COMPLIANCE か GOVERNANCE）と日数を持つ既定の保持を1つ持ちません", [address("object_lock_configuration")])
+	msg := sprintf("[PLAN-AUDIT-01] %s が、mode が COMPLIANCE で日数を持つ既定の保持を1つ持ちません", [address("object_lock_configuration")])
 }
 
 expiration_days contains e.days if {

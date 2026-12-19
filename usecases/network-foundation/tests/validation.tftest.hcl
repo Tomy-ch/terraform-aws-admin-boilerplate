@@ -92,12 +92,14 @@ run "accepts_env_prd" {
   }
 }
 
-run "accepts_env_sandbox" {
+run "rejects_env_sandbox" {
   command = plan
 
   variables {
     env = "sandbox"
   }
+
+  expect_failures = [var.env]
 }
 
 run "rejects_env_admin" {
@@ -262,15 +264,6 @@ run "rejects_unlimited_retention" {
   }
 
   expect_failures = [var.flow_logs_retention_days]
-}
-
-run "accepts_project_of_42_characters_with_sandbox" {
-  command = plan
-
-  variables {
-    project = join("", [for i in range(42) : "a"])
-    env     = "sandbox"
-  }
 }
 
 run "accepts_project_with_digits" {

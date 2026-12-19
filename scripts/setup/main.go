@@ -178,7 +178,7 @@
 // 入口（ops-ledger の手順書。-usecase は記録の Bucket を呼ぶ workload root の env/log-archive）:
 //
 //	ops-ledger-stage2-check  identity root の段2 の前: log-archive の資格情報で、記録の鍵の alias が Enabled の鍵を指し、Key Policy
-//	                         の CrossAccountDescribeKey の文が log-archive のほかの env のアカウントの root に alias を指した
+//	                         の CrossAccountDescribeKey の文が local ops_envs の log-archive のほかの env のアカウントの root に alias を指した
 //	                         DescribeKey だけを許し、記録の Bucket の既定の保持が COMPLIANCE・retention_days の日数（その module の字面）
 //
 // env の一覧、OU の階層、メールの形、break-glass の user と role と password policy、委任管理者のサービスの主体、

@@ -13,29 +13,29 @@ mock_provider "aws" {
 override_resource {
   target          = aws_scheduler_schedule_group.this
   override_during = plan
-  values          = { arn = "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-sandbox-ops-heartbeat" }
+  values          = { arn = "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-dev-ops-heartbeat" }
 }
 
 override_resource {
   target          = aws_scheduler_schedule_group.us_east_1
   override_during = plan
-  values          = { arn = "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-sandbox-ops-us-east-1" }
+  values          = { arn = "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-dev-ops-us-east-1" }
 }
 
 variables {
-  name                     = "tabp-sandbox-ops-heartbeat"
-  us_east_1_name           = "tabp-sandbox-ops-us-east-1"
-  env                      = "sandbox"
-  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
-  us_east_1_topic_arn      = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  name                     = "tabp-dev-ops-heartbeat"
+  us_east_1_name           = "tabp-dev-ops-us-east-1"
+  env                      = "dev"
+  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
+  us_east_1_topic_arn      = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"
+  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-dev-workload-boundary"
 }
 
 run "role" {
   command = plan
 
   assert {
-    condition     = aws_iam_role.this.name == "tabp-sandbox-ops-heartbeat" && aws_iam_role.this.max_session_duration == 3600
+    condition     = aws_iam_role.this.name == "tabp-dev-ops-heartbeat" && aws_iam_role.this.max_session_duration == 3600
     error_message = "role の名前か max_session_duration が違います。"
   }
 
@@ -53,7 +53,7 @@ run "role" {
         Action    = "sts:AssumeRole"
         Condition = { StringEquals = {
           "aws:SourceAccount" = "123456789012"
-          "aws:SourceArn"     = ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-sandbox-ops-us-east-1"]
+          "aws:SourceArn"     = ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-dev-ops-heartbeat", "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-dev-ops-us-east-1"]
         } }
       }]
     }
@@ -73,17 +73,17 @@ run "role" {
   }
 
   assert {
-    condition     = aws_iam_role_policy.this.name == "publish" && aws_iam_role_policy.this.role == "tabp-sandbox-ops-heartbeat"
+    condition     = aws_iam_role_policy.this.name == "publish" && aws_iam_role_policy.this.role == "tabp-dev-ops-heartbeat"
     error_message = "inline policy の名前か付け先の role が違います。"
   }
 
   assert {
-    condition     = aws_iam_role_policies_exclusive.this.role_name == "tabp-sandbox-ops-heartbeat" && aws_iam_role_policies_exclusive.this.policy_names == toset(["publish"])
+    condition     = aws_iam_role_policies_exclusive.this.role_name == "tabp-dev-ops-heartbeat" && aws_iam_role_policies_exclusive.this.policy_names == toset(["publish"])
     error_message = "inline policy の排他が publish だけを残す形になっていません。"
   }
 
   assert {
-    condition     = aws_iam_role_policy_attachments_exclusive.this.role_name == "tabp-sandbox-ops-heartbeat" && length(aws_iam_role_policy_attachments_exclusive.this.policy_arns) == 0
+    condition     = aws_iam_role_policy_attachments_exclusive.this.role_name == "tabp-dev-ops-heartbeat" && length(aws_iam_role_policy_attachments_exclusive.this.policy_arns) == 0
     error_message = "managed policy の排他が、何も付けない形になっていません。"
   }
 }
@@ -98,7 +98,7 @@ run "role_without_us_east_1" {
   }
 
   assert {
-    condition     = jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceArn"] == ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-sandbox-ops-heartbeat"]
+    condition     = jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceArn"] == ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-dev-ops-heartbeat"]
     error_message = "us-east-1 の Topic を置かないときに、role の信頼が provider の region の schedule group だけになっていません。"
   }
 

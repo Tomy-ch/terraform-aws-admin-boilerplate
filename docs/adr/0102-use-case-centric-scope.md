@@ -68,9 +68,8 @@
     | usecase | `usecases/<use-case>/` | 公開契約（決定2）と、module の合成 |
     | 一般 module | `modules/<module>/` | どのユースケースでも同じ形で成立する機構の resource と、その不変条件。resource を持たず、repository-wide の ADR が定める不変の値だけを出力する module を含む（例: ADR-0209 の `modules/default-regions`） |
     | usecase の module | `usecases/<use-case>/internal/<module>/` | 一般 module で表せない、そのユースケースに固有の機構 |
-    | 検証の fixture | `usecases/<use-case>/tests/integration/<名前>/` | 実環境テスト（ADR-0401 決定14）が使う構成。そのユースケースの root だけを呼べる。ただし、root がアカウントかリージョンに1つしか置けない設定を常駐させるユースケース（ADR-0401 決定14 の区分。層の宣言の `singletons` に持ち主として在るユースケース）では、検証の器に常駐させない設定だけを持つ自分の `internal/` の module を、root の代わりに呼べる。呼べる module は、層の宣言が名指す。どちらの場合も、fixture が呼ぶ module は1つまでである。provider と、実行の識別子とユースケースの tag（ADR-0401 決定15 の tag）の `default_tags` を持てる。そのユースケースの入力が名指す前提の resource（空の role 等）を持てる。検証の中身が帯域外の操作の対象にする、ユースケースに渡さない resource（予備の subnet 等）を持てる。env から呼ばれない。root として apply するときは local の state で行う。そのユースケースの backend への書き込みを確かめる fixture は、local の state でなく、同じ run が作った複製の backend を指す |
 
-    `internal/` は必要なときにだけ置く。ユースケースの推奨構成は `usecases/<use-case>/reference/` に置く（ADR-0401 決定11-13）。リポジトリ直下に置かない。
+    `internal/` は必要なときにだけ置く。ユースケースの推奨構成は `usecases/<use-case>/reference/` に置く（ADR-0401 決定9-11）。リポジトリ直下に置かない。
 
 13. 公開契約と semver の保証の対象は usecase だけとする。env は利用者が値を持つ層であり、module は決定9 のとおり内部実装である。
 14. `usecases/<use-case>/` 直下の `*.tf` に、`resource` block と `provider` block を置かない。対象は直下に限り、`internal/` と `reference/` は含まない。ユースケースごとの差異は module の合成と入出力で表し、不変条件の強制は module が持つ。usecase は env から呼ばれる子 module なので、root module にしか置けない block（`import`、`terraform` の `backend` と `cloud`）もここには置かない。
@@ -78,7 +77,7 @@
 16. ユースケースの間で共有するのは、module のコードと resource の実体の2つであり、扱いを分ける。
 
     - module のコード: 一般 module として `modules/` に置き、各ユースケースが呼ぶ。共有のための別の置き場を設けない
-    - resource の実体: 持ち主のユースケースが1つだけ作り、他のユースケースへは ARN、ID、Endpoint、DNS 名などの識別子で渡す。受け側のユースケースは識別子を `variable` で受け、自分が呼ぶ module へ渡す。env が送り側の output をそこへ渡す。root をまたぐ受け渡しは remote state または SSM Parameter で行う。remote state は送り側の state 全体の読み取りを要するので、どちらを使うかと、受け側に許す権限は ADR-0301 に従う。ただし、送り側の公開契約が名前の規則を固定し、受け側がその識別子で得る権限が IAM の条件で同じ値に限られている識別子は、env が名前の規則とアカウント・partition から組んで渡してよい。受け渡しの経路を持たない代わりに、env の Unit Test が送り側の module を同じテストで走らせ、組んだ値と送り側の output が一致することを確かめる。一致しなければ、IAM の条件が受け側の apply を拒む。送り側の公開契約が名前の規則（AWS が名前を決める構成物では、その名前を決める入力。OIDC provider の issuer の URL など）を固定し、受け側がその識別子を resource-based policy か信頼条件の主体としてだけ使う識別子も、env が名前の規則とアカウント・partition から組んで渡してよい。この識別子は IAM の条件では同じ値に限られないので、受け側の root の実 plan に掛かる Policy Test が、その主体の ARN の全体を、plan が独立に読むアカウントと partition と固定の名前から組んだ値と照らし、違うか読めなければ apply の前に落とす。env の Unit Test での送り側の output との照合は、同じく要る
+    - resource の実体: 持ち主のユースケースが1つだけ作り、他のユースケースへは ARN、ID、Endpoint、DNS 名などの識別子で渡す。受け側のユースケースは識別子を `variable` で受け、自分が呼ぶ module へ渡す。env が送り側の output をそこへ渡す。root をまたぐ受け渡しは remote state または SSM Parameter で行う。remote state は送り側の state 全体の読み取りを要するので、どちらを使うかと、受け側に許す権限は ADR-0301 に従う。ただし、送り側の公開契約が名前の規則を固定し、受け側がその識別子で得る権限が IAM の条件で同じ値に限られている識別子は、env が名前の規則とアカウント・partition から組んで渡してよい。受け渡しの経路を持たない代わりに、env の Unit Test が送り側の module を同じテストで走らせ、組んだ値と送り側の output が一致することを確かめる。一致しなければ、IAM の条件が受け側の apply を拒む。送り側の公開契約が名前の規則（AWS が名前を決める構成物では、その名前を決める入力。OIDC provider の issuer の URL など）を固定し、受け側がその識別子を resource-based policy か信頼条件の主体としてだけ使う識別子も、env が名前の規則とアカウント・partition から組んで渡してよい。この識別子は IAM の条件では同じ値に限られないので、受け側の root の実 plan に掛かる Policy Test が、その主体の ARN の全体を、plan が独立に読むアカウントと partition と固定の名前から組んだ値と照らし、違うか読めなければ apply の前に落とす。env の Unit Test での送り側の output との照合は、同じく要る。同じ root の中で、送り側の変更を待たずに plan で読む必要がある識別子は、送り側が書いた SSM Parameter を data source で読んでよい（前回の apply の値になる）。そのときは送り側の output と照らし、不一致のときに止まる時点は ADR-0605 決定10 に従う。この経路は ADR-0605 決定10 の管理アカウントの記録鍵の読みに限る
 
       ただし、AWS が名前を決めるアカウントに1つの構成物（ADR-0602 決定1 のアカウントの前提の構成物）は、受け側がその名前で data source から読んでよい。受け渡しの経路も、env が組む値も持たない。存在と実体は受け側の plan が確かめ、無ければ plan で失敗する（ADR-0604 決定3）
     - 他のユースケースの内部 resource の address へ依存しない
@@ -90,7 +89,6 @@
     - `internal/` の module は、`modules/` と、同じユースケースの `internal/` だけを指す
     - 一般 module は `modules/` だけを指す。一般 module の間の参照は循環させない
     - `reference/` は、それを持つユースケースだけを指す
-    - 検証の fixture は、それを持つユースケース（`../../..`）だけを指す。決定12 のただし書きに当たる fixture は、代わりに、それを持つユースケースの `internal/` の module を1つだけ指す
 
     `source` はリポジトリ内の相対パスに限り（ADR-0205 決定3）、正規化した後のパスで判定する。
 

@@ -15,11 +15,10 @@
 | ID | タイトル | Status |
 | --- | --- | --- |
 | [0101](0101-default-regions-per-partition.md) | リージョンごとの設定を、partition ごとの既定で有効な全リージョンに置き、有効なリージョンが集合の外なら plan を止める | Accepted |
-| [0102](0102-config-recorder-except-sandbox.md) | AWS Config を sandbox の外の全アカウントの使うリージョンで記録し、log-archive へ配信する | Accepted |
+| [0102](0102-config-recorder-in-every-account.md) | AWS Config を全アカウントの使うリージョンで記録し、log-archive へ配信する | Accepted |
 | [0103](0103-service-linked-roles-by-arn-reference.md) | このユースケースは、AWS Config の記録に要る service-linked role だけを持つ | Accepted |
-| [0104](0104-account-alias-in-sandbox.md) | sandbox にだけ、アカウントの ID を含む account alias を置く | Accepted |
-| [0105](0105-registry-scanning-in-member-used-regions.md) | ECR の registry のスキャンの設定を、管理アカウントの外の使うリージョンに、ENHANCED・継続スキャン・全 repository で置く | Accepted |
-| [0106](0106-no-default-vpc.md) | 既定の VPC を、7つのアカウントの既定で有効な全リージョンで消し、在れば plan を止める | Accepted |
+| [0104](0104-registry-scanning-in-member-used-regions.md) | ECR の registry のスキャンの設定を、管理アカウントの外の使うリージョンに、ENHANCED・継続スキャン・全 repository で置く | Accepted |
+| [0105](0105-no-default-vpc.md) | 既定の VPC を、6つのアカウントの既定で有効な全リージョンで消し、在れば plan を止める | Accepted |
 
 ### 02 組織の拒否
 

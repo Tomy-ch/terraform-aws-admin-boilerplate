@@ -124,6 +124,20 @@ override_resource {
   target = module.state_backend.module.s3.aws_s3_bucket_versioning.this
 }
 
+# 段2 の記録の鍵の読み（repository-wide/ADR-0605 決定10）。鍵を探す ID はアカウントの ID の一覧の parameter から読み、
+# 返った鍵は organization_baseline の log-archive のアカウントの有効な鍵にする。
+override_data {
+  target          = data.aws_ssm_parameter.account_ids[0]
+  override_during = plan
+  values          = { insecure_value = "{\"log-archive\":\"111111111111\"}" }
+}
+
+override_data {
+  target          = module.deployment_identity.data.aws_kms_key.ops_ledger[0]
+  override_during = plan
+  values          = { arn = "arn:aws:kms:ap-northeast-1:111111111111:key/abcdef01-2345-6789-abcd-ef0123456789", aws_account_id = "111111111111", enabled = true, key_state = "Enabled" }
+}
+
 run "admin_state_bucket_name" {
   command = plan
 
@@ -219,6 +233,18 @@ run "admin_identity_center" {
     error_message = "deployment-identity が払い出す permission set の所有の tag が、tabp:permission-set-owner = organization-baseline ではありません。"
   }
 
+  # 記録の鍵は、この run の log-archive のアカウントの鍵にする。
+  override_data {
+    target          = data.aws_ssm_parameter.account_ids[0]
+    override_during = plan
+    values          = { insecure_value = "{\"log-archive\":\"444444444444\"}" }
+  }
+  override_data {
+    target          = module.deployment_identity.data.aws_kms_key.ops_ledger[0]
+    override_during = plan
+    values          = { arn = "arn:aws:kms:ap-northeast-1:444444444444:key/abcdef01-2345-6789-abcd-ef0123456789", aws_account_id = "444444444444", enabled = true, key_state = "Enabled" }
+  }
+
   # メンバーアカウントの ID は作るまで決まらないので、plan で決まる値にする。
   override_resource {
     target          = module.organization_baseline.module.organization.aws_organizations_account.this["security"]
@@ -285,6 +311,18 @@ run "without_identity_center" {
     }
   }
 
+  # 記録の鍵は、この run の log-archive のアカウントの鍵にする。
+  override_data {
+    target          = data.aws_ssm_parameter.account_ids[0]
+    override_during = plan
+    values          = { insecure_value = "{\"log-archive\":\"222222222222\"}" }
+  }
+  override_data {
+    target          = module.deployment_identity.data.aws_kms_key.ops_ledger[0]
+    override_during = plan
+    values          = { arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789", aws_account_id = "222222222222", enabled = true, key_state = "Enabled" }
+  }
+
   assert {
     condition     = module.deployment_identity.identity_center_read_policy == null
     error_message = "Identity Center のインスタンスが無いのに、deployment-identity が Identity Center の読み取りの policy を作っています。"
@@ -313,7 +351,7 @@ run "no_service_provisioning" {
   }
 }
 
-# ops-migrate の3つの role（deployment-identity/ADR-0201 決定27）。段の local と登録簿の一致は scripts/lib/cientry の
+# ops-migrate の3つの role（deployment-identity/ADR-0201 決定24）。段の local と登録簿の一致は scripts/lib/cientry の
 # TestCheckOpsStage が、記録の鍵の読みと検査は deployment-identity のテストが、段の両方の値で見る。
 run "ops_roles" {
   command = plan

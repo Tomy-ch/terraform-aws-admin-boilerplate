@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -20,6 +22,9 @@ const (
 	// opsLedgerDescribeSid は、記録の鍵の Key Policy の、別のアカウントの root に alias を指した DescribeKey だけを許す文の
 	// Sid（modules/kms の describe_key_accounts）。
 	opsLedgerDescribeSid = "CrossAccountDescribeKey"
+	// opsLedgerEnvsLocal は、workload root の、記録の書き手と読み手の env を並べる local。module "ops_ledger" の writers と
+	// readers はこれから組み、Key Policy の DescribeKey の主体はその role のアカウントになる。
+	opsLedgerEnvsLocal = "ops_envs"
 )
 
 type opsLedgerNames struct {
@@ -89,9 +94,89 @@ func readOpsLedgerDays(o options) (int, error) {
 	return int(n), nil
 }
 
-// identity root の段2で記録の鍵を alias から引くための事前確認（deployment-identity/ADR-0201 決定27）。
+// readOpsLedgerEnvs は、workload root の local ops_envs の字面から、log-archive を除いた env を辞書順で返す。module
+// "ops_ledger" の writers と readers が local.ops_envs を参照しなければ、その local は Key Policy の正本ではないので誤り。
+func readOpsLedgerEnvs(o options) ([]string, error) {
+	body, err := parseFile(o.readFile, path.Join(o.usecase, auditRootFile))
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		decl    []*hclsyntax.Attribute
+		modules []*hclsyntax.Block
+	)
+
+	for _, b := range body.Blocks {
+		switch {
+		case b.Type == "locals":
+			if a, ok := b.Body.Attributes[opsLedgerEnvsLocal]; ok {
+				decl = append(decl, a)
+			}
+		case b.Type == "module" && len(b.Labels) == 1 && b.Labels[0] == opsLedgerModule:
+			modules = append(modules, b)
+		}
+	}
+
+	if len(decl) != 1 || len(modules) != 1 {
+		return nil, xerrors.Wrapf(errDeclShape, "local %s が %d 件、module %q が %d 件", opsLedgerEnvsLocal, len(decl), opsLedgerModule, len(modules))
+	}
+
+	for _, name := range []string{"writers", "readers"} {
+		if !forEachOpsEnv(modules[0].Body.Attributes[name]) {
+			return nil, xerrors.Wrapf(errDeclShape, "module %q の %s が、local.%s の各 env を絞らずに key にする for 式ではありません", opsLedgerModule, name, opsLedgerEnvsLocal)
+		}
+	}
+
+	envs, err := literalStrings(decl[0])
+	if err != nil {
+		return nil, err
+	}
+
+	envs = slices.DeleteFunc(envs, func(e string) bool { return e == auditEnv })
+	if len(envs) == 0 {
+		return nil, xerrors.Wrapf(errDeclShape, "local %s に %s のほかの env がありません", opsLedgerEnvsLocal, auditEnv)
+	}
+
+	sort.Strings(envs)
+
+	return envs, nil
+}
+
+// forEachOpsEnv は、attr が `{ for e in local.ops_envs : e => ... }` の形（反復元が local.ops_envs そのもの、key が
+// 反復の値、if の絞り込みが無い）なら真。この形でなければ、Key Policy の主体の集合を ops_envs から読めない。
+func forEachOpsEnv(attr *hclsyntax.Attribute) bool {
+	if attr == nil {
+		return false
+	}
+
+	f, ok := attr.Expr.(*hclsyntax.ForExpr)
+	if !ok || f.KeyExpr == nil || f.CondExpr != nil || f.Group || f.KeyVar != "" {
+		return false
+	}
+
+	coll, ok := f.CollExpr.(*hclsyntax.ScopeTraversalExpr)
+	if !ok || len(coll.Traversal) != 2 || coll.Traversal.RootName() != "local" {
+		return false
+	}
+
+	if a, ok := coll.Traversal[1].(hcl.TraverseAttr); !ok || a.Name != opsLedgerEnvsLocal {
+		return false
+	}
+
+	key, ok := f.KeyExpr.(*hclsyntax.ScopeTraversalExpr)
+
+	return ok && len(key.Traversal) == 1 && key.Traversal.RootName() == f.ValVar
+}
+
+// identity root の段2で記録の鍵を alias から引くための事前確認（deployment-identity/ADR-0201 決定24）。
 func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 	days, err := readOpsLedgerDays(o)
+	if err != nil {
+		return err
+	}
+
+	envs, err := readOpsLedgerEnvs(o)
 	if err != nil {
 		return err
 	}
@@ -107,6 +192,12 @@ func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 	}
 
 	ids, err := auditAccountIDs(c, la, o.project, org)
+	if err != nil {
+		return err
+	}
+
+	// 宣言の env が対応表に無ければ、見出しと項目を出す前に止める。
+	want, err := describerRoots(ids, la, envs)
 	if err != nil {
 		return err
 	}
@@ -130,7 +221,7 @@ func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 	r.check(keyOK && resp.Key.State == "Enabled", "記録の鍵の alias（"+n.alias+"）が、このアカウントの Enabled の鍵を指す")
 
 	if keyOK {
-		if err := checkOpsLedgerDescribers(c, r, resp.Key.Arn, n, la, ids); err != nil {
+		if err := checkOpsLedgerDescribers(c, r, resp.Key.Arn, n, want); err != nil {
 			return err
 		}
 	} else {
@@ -145,7 +236,7 @@ func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 }
 
 // 出力にはアカウント ID を載せず、アカウント数だけを出す。
-func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNames, la auditCaller, ids map[string]string) error {
+func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNames, want []string) error {
 	var resp struct {
 		Policy string `json:"Policy"`
 	}
@@ -159,8 +250,7 @@ func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNa
 		return err
 	}
 
-	want := describerRoots(ids, la)
-	label := fmt.Sprintf("Key Policy の %s の文が、log-archive のほかの %d つの env のアカウントの root に、alias を指した DescribeKey だけを許す", opsLedgerDescribeSid, len(want))
+	label := fmt.Sprintf("Key Policy の %s の文が、local %s の log-archive のほかの %d つの env のアカウントの root に、alias を指した DescribeKey だけを許す", opsLedgerDescribeSid, opsLedgerEnvsLocal, len(want))
 
 	if st == nil {
 		r.ng(label + "（文がありません）")
@@ -173,11 +263,18 @@ func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNa
 	return nil
 }
 
-func describerRoots(ids map[string]string, la auditCaller) []string {
+// describerRoots は、宣言の env のアカウントの root を辞書順で重ねずに返す。Key Policy は自分のアカウントを名指さないので、
+// 資格情報のアカウントは除く。対応表に無い env は errPrecondition（組織に無い env を宣言している）。
+func describerRoots(ids map[string]string, la auditCaller, envs []string) ([]string, error) {
 	var out []string
 
-	for env, id := range ids {
-		if env == auditEnv || id == la.account {
+	for _, env := range envs {
+		id, ok := ids[env]
+		if !ok || id == "" {
+			return nil, xerrors.Wrap(errPrecondition, "local "+opsLedgerEnvsLocal+" の "+env+" が、アカウントの ID の対応表にありません")
+		}
+
+		if id == la.account {
 			continue
 		}
 
@@ -186,7 +283,7 @@ func describerRoots(ids map[string]string, la auditCaller) []string {
 
 	sort.Strings(out)
 
-	return slices.Compact(out)
+	return slices.Compact(out), nil
 }
 
 func keyPolicyStatement(policy, sid string) (map[string]json.RawMessage, error) {

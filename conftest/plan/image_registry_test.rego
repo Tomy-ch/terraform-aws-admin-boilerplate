@@ -597,7 +597,7 @@ test_violation_publisher_policy_unreadable_when_not_created if {
 # dev・stg・prd の workload_roots に、image-registry の鍵と Key Policy の組が、実装の address のまま在る。
 test_workload_roots_declare_image_registry_key if {
 	pair := {"target": "module.image_registry.module.kms.aws_kms_key.this", "policy": key_policy_address}
-	every e in ["dev", "stg", "prd", "sandbox"] {
+	every e in ["dev", "stg", "prd"] {
 		pair in data.policy_plan.workload_roots[sprintf("%s-workload", [e])].resource_policies
 	}
 }

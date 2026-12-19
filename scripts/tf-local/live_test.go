@@ -796,7 +796,7 @@ func Test_ciLivePermissionsStep(t *testing.T) {
 	})
 }
 
-// make の入口と同じ順で段を起動し、deployment-identity/ADR-0201 決定26 の6を確かめる。
+// make の入口と同じ順で段を起動し、deployment-identity/ADR-0201 決定23 の6を確かめる。
 func Test_ciLivePermissions_finish(t *testing.T) {
 	t.Parallel()
 

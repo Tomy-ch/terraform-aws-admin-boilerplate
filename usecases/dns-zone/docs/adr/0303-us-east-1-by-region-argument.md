@@ -26,7 +26,7 @@ provider の alias と、一般 module の `region` の入力は、repository-wi
 ## 保証範囲
 
 - 各資源の region と、クエリログの鍵・Key Policy・Log Group の値は `internal/*/tests/` が見る。Log Group・その鍵・resource policy・DNSSEC の鍵・alarm が us-east-1 にあることは PLAN-DNS-02・03・04 が見る。
-- `region` 引数を実際の AWS が受けることは確かめていない。sandbox の workload root（`env/sandbox/`）がこのユースケースを呼んだときに、sandbox のデプロイブランチの apply で確かめる。
+- `region` 引数を実際の AWS が受けることは確かめていない。env の workload root がこのユースケースを呼んだときに、prd より先に apply される dev・stg のデプロイブランチの apply で確かめる（repository-wide/ADR-0401 (testing-policy) 決定5）。
 
 ## 検証方法
 

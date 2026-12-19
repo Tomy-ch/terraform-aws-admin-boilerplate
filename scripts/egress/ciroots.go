@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
-	"terraform-aws-boilerplate/scripts/lib/replica"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -84,21 +83,11 @@ func ciEntries(entries []cientry.Entry) map[string]ciEntry {
 	for _, e := range entries {
 		root := ""
 		if !e.Kind.EnvOnly() {
-			root = rootPath(e)
+			root = e.Root.Dir(e.Env)
 		}
 		targets[e.Target] = ciEntry{root: root, terraform: e.Kind.Terraform}
 	}
 	return targets
-}
-
-// rootPath は入口が Terraform を実行するディレクトリを返す。env の root の配置は ADR-0604 決定5 が、use case を対象とする
-// 種別（cientry.Kind.Usecase）の入口では、その use case の検証の fixture（ADR-0102 決定12）の置き場が決める。検証の入口が
-// backend の書き込みを確かめる別の fixture は型を持たず（backend の呼び出しは型を経ない）、root に数えない。
-func rootPath(e cientry.Entry) string {
-	if e.Kind.Usecase() {
-		return path.Join("usecases", e.Usecase, "tests", "integration", replica.ReplicaFixture)
-	}
-	return e.Root.Dir(e.Env)
 }
 
 func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[string]rootRuns, error) {

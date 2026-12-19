@@ -47,7 +47,7 @@ EventBridge Scheduler は SNS の Publish を templated target として呼べ�
 
 ## 保証範囲
 
-2つの schedule の固定値・本文・信頼と権限の文書は Unit Test（`internal/heartbeat/tests/`）が、信頼と権限の形は Policy Test（`PLAN-NOTIFY-04`・`05`）が見る。心拍が実際に Slack に届くことと、壊れた経路で届かなくなることは、設計の意図であり、sandbox の Integration Test と管理アカウントの apply の後の着信でだけ確かめる。
+2つの schedule の固定値・本文・信頼と権限の文書は Unit Test（`internal/heartbeat/tests/`）が、信頼と権限の形は Policy Test（`PLAN-NOTIFY-04`・`05`）が見る。心拍が実際に Slack に届くことと、壊れた経路で届かなくなることは、設計の意図であり、管理アカウントの apply の後の着信でだけ確かめる。
 
 ## 検証方法
 
@@ -62,4 +62,4 @@ Scheduler の schedule は Terraform 以外に何も作らない。心拍の本�
 - 心拍の本文が機微な値を持つとき（決定7）
 - アカウントの外で死活を見る仕組み（obp）が稼働したとき
 - 運用の始業の時刻か、通知を見る人の timezone が変わったとき
-- `<aws.scheduler.scheduled-time>` が SNS の templated target で置換されないと sandbox で分かったとき
+- `<aws.scheduler.scheduled-time>` が SNS の templated target で置換されないと分かったとき

@@ -31,15 +31,15 @@ SCP は管理アカウントに効かない。break-glass の role を SCP の�
    | `s3:PutAccountPublicAccessBlock` | アカウントの S3 Public Access Block |
    | `elasticmapreduce:PutBlockPublicAccessConfiguration` | EMR の block public access |
    | `ssm:UpdateServiceSetting`・`ssm:ResetServiceSetting` | SSM document の公開共有と Automation のログの出力先 |
-   | `iam:CreateAccountAlias`・`iam:DeleteAccountAlias` | account alias（名前の変更と削除。account-baseline/ADR-0104） |
-   | `ecr:PutRegistryScanningConfiguration` | ECR の registry のスキャンの設定（BASIC への変更、規則と filter の変更、削除。account-baseline/ADR-0105） |
+   | `iam:CreateAccountAlias`・`iam:DeleteAccountAlias` | account alias（作成と削除） |
+   | `ecr:PutRegistryScanningConfiguration` | ECR の registry のスキャンの設定（BASIC への変更、規則と filter の変更、削除。account-baseline/ADR-0104） |
 
-2. `deny-baseline-stop` の例外は、メンバーの env（security・log-archive・sandbox・dev・stg・prd）ごとの CI の apply の role（`<project>-<env>-ci-apply`）とし、名前を env を固定して名指す。このユースケースを apply するのはその role であり、設定を戻す経路もそれである。加えて、Config の7つの Action に限り、sandbox のアカウントの Config の検証の role（`<project>-sandbox-ci-integration-config`。deployment-identity/ADR-0201 決定25）を、アカウントを固定して例外にする。sandbox は Config を常駐させず（account-baseline/ADR-0102 決定6）、この role が Config の検証の fixture を作り、壊す。Config のほかの Action（EBS・PAB・account alias ほか）の例外には入れない。そのために、`deny-baseline-stop` の文を、Config の Action とそのほかに分ける。
+2. `deny-baseline-stop` の例外は、メンバーの env（security・log-archive・sandbox・dev・stg・prd）ごとの CI の apply の role（`<project>-<env>-ci-apply`）とし、名前を env を固定して名指す。このユースケースを apply するのはその role であり、設定を戻す経路もそれである。加えて、Config の7つの Action に限り、sandbox のアカウントの Config の検証の role（`<project>-sandbox-ci-integration-config`。deployment-identity/ADR-0201 決定25）を、アカウントを固定して例外にする。sandbox は Config を常駐させず、この role が Config の検証の fixture を作り、壊す。Config のほかの Action（EBS・PAB・account alias ほか）の例外には入れない。そのために、`deny-baseline-stop` の文を、Config の Action とそのほかに分ける。
 3. break-glass の role を `deny-baseline-stop` の例外にしない。break-glass を例外にする SCP を `deny-state-write` に限る決定（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）と、それを守る `PLAN-ORG-05` に揃える。設定が壊れたときの回復は、CI の apply の経路で行う。CI の経路が使えないときは、break-glass で state と CI の経路を直してから、CI の apply で戻す。
 4. opt-in のリージョンの有効化（`account:EnableRegion`）を、`organization-baseline` の SCP `deny-enable-region` で、例外なしに拒む。opt-in のリージョンを使うときは、account-baseline/ADR-0101 (default-regions-per-partition) の集合を変える変更と同じ変更で、この SCP の文を改める。CI の apply の role にも開けると、集合を変える前にリージョンが有効になり、account-baseline/ADR-0101 (default-regions-per-partition) 決定3 の検出でそのアカウントの plan が止まる。
 5. どちらの SCP も、organization-baseline/ADR-0101 (organizational-units-and-policies) 決定4 に従い PolicyStaging に付けて始め、確かめた後で Security・Workloads・Sandbox へ広げる。Sandbox にも付けるのは、sandbox も Config の外の設定を常駐させるからである。
 6. 管理アカウントには SCP が効かない。管理アカウントの設定の停止と opt-in のリージョンの有効化は、どちらの SCP も拒めない。opt-in のリージョンは account-baseline/ADR-0101 (default-regions-per-partition) 決定3 の plan の検出だけが事後に見る。
-7. 既定の VPC と既定の subnet の作成（`ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet`）を、`deny-baseline-stop` の、主体の例外を持たない別の文（Resource `"*"`）で拒む（account-baseline/ADR-0106 (no-default-vpc) 決定4）。決定2 の CI の apply の role の例外は、この文に置かない。このユースケースは既定の VPC を作らず、作り直しは CI の apply の経路でも戻す設定ではないからである。管理アカウントでは、決定6 のとおり拒めない。
+7. 既定の VPC と既定の subnet の作成（`ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet`）を、`deny-baseline-stop` の、主体の例外を持たない別の文（Resource `"*"`）で拒む（account-baseline/ADR-0105 (no-default-vpc) 決定4）。決定2 の CI の apply の role の例外は、この文に置かない。このユースケースは既定の VPC を作らず、作り直しは CI の apply の経路でも戻す設定ではないからである。管理アカウントでは、決定6 のとおり拒めない。
 
 ## 検討した代替案
 
@@ -96,7 +96,7 @@ CI の経路が使えないときにも、break-glass で設定を直せる。�
 AWS の公式の文書で次を確かめきれていない。PolicyStaging での確認で拒まれることを見る。
 
 - アカウントの Public Access Block を消す操作（`DeletePublicAccessBlock`）に要る権限。`s3:PutAccountPublicAccessBlock` が要ることは、設定の操作（`PutPublicAccessBlock`）についてだけ文書で確かめた。消す操作に別の Action が要るなら、決定1 は削除を拒まない
-- Inspector の有効化が ECR の registry のスキャンの設定を書く主体。Organizations User Guide の SCP の頁は「SCPs do not affect any service-linked role.」と書くので、書き手が Inspector の service-linked role（`AWSServiceRoleForAmazonInspector2`）なら、`deny-baseline-stop` は有効化を妨げない。その role の permission policy に `ecr:PutRegistryScanningConfiguration` が在ることは、Inspector の service-linked role の頁が policy を載せないので確かめていない。書き手が有効化を呼んだ主体なら、`deny-baseline-stop` が効いた後の有効化（新しいメンバー、Inspector の有効化のやり直し）は ENHANCED を書けない。所有者の読み取り（`make setup-organization-baseline-inspector-member-status`）で見えるのは有効化の後の設定と service-linked role の有無までで、書き手は見えない。PolicyStaging での確認も、この項を確かめない（account-baseline/ADR-0105）
+- Inspector の有効化が ECR の registry のスキャンの設定を書く主体。Organizations User Guide の SCP の頁は「SCPs do not affect any service-linked role.」と書くので、書き手が Inspector の service-linked role（`AWSServiceRoleForAmazonInspector2`）なら、`deny-baseline-stop` は有効化を妨げない。その role の permission policy に `ecr:PutRegistryScanningConfiguration` が在ることは、Inspector の service-linked role の頁が policy を載せないので確かめていない。書き手が有効化を呼んだ主体なら、`deny-baseline-stop` が効いた後の有効化（新しいメンバー、Inspector の有効化のやり直し）は ENHANCED を書けない。所有者の読み取り（`make setup-organization-baseline-inspector-member-status`）で見えるのは有効化の後の設定と service-linked role の有無までで、書き手は見えない。PolicyStaging での確認も、この項を確かめない（account-baseline/ADR-0104）
 
 確かめたもの: config・access-analyzer・ec2（`DisableEbsEncryptionByDefault`・`CreateVpcBlockPublicAccessExclusion`。`ModifyVpcBlockPublicAccessOptions`・`ModifyVpcBlockPublicAccessExclusion` は VPC の IAM のポリシーの例）・elasticmapreduce・ssm・account の Action は、Service Authorization Reference と各 API の文書で確かめた。
 
@@ -104,7 +104,6 @@ AWS の公式の文書で次を確かめきれていない。PolicyStaging で�
 
 - このユースケースに設定を足す変更は、その設定を止める Action を `deny-baseline-stop` に足し、`PLAN-ORG-09` と `baseline_scps` の一覧と、確かめの入口の一覧（要求か打たない理由）を同じ変更で改める
 - メンバーの CI の apply の role の名前を変える変更は、`deny-baseline-stop` の例外も改める
-- sandbox の掃除の CI（#76）の role は例外にしないので、掃除の設定は常駐の設定を対象から外す必要がある
 - EBS の既定の暗号化の鍵を CMK にする変更は、`ec2:ModifyEbsDefaultKmsKeyId`・`ec2:ResetEbsDefaultKmsKeyId` を決定1 に足す
 
 ## 見直し条件

@@ -16,7 +16,7 @@ locals {
   stacksets_exec_role_arn_pattern = "arn:aws:iam::*:role/stacksets-exec-*"
   bootstrap_read_role_arn_pattern = "arn:aws:iam::*:role${var.bootstrap_read_role_path}${var.bootstrap_read_role_name}"
   baseline_apply_role_patterns    = [for env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"] : "arn:aws:iam::*:role/${var.project}-${env}-ci-apply"]
-  # sandbox の Config の検証の role（`<project>-sandbox-ci-integration-config`。deployment-identity/ADR-0201 決定25）。アカウントを固定する。
+  # sandbox の Config の検証の role（`<project>-sandbox-ci-integration-config`。account-baseline/ADR-0201 決定2）。アカウントを固定する。
   baseline_config_integration_role_arn = "arn:aws:iam::${aws_organizations_account.this["sandbox"].id}:role/${var.project}-sandbox-ci-integration-config"
 
   # audit-evidence の構成物の名前の先頭（`<project>-<env>-audit`）。
@@ -403,7 +403,7 @@ locals {
           ArnNotLike = { "aws:PrincipalArn" = concat(local.baseline_apply_role_patterns, [local.baseline_config_integration_role_arn]) }
         }
         }, {
-        # 既定の VPC は消したまま置く。作り直しは CI の apply の role にも開けない（account-baseline/ADR-0106 決定4）。
+        # 既定の VPC は消したまま置く。作り直しは CI の apply の role にも開けない（account-baseline/ADR-0105 決定4）。
         Sid      = "DenyDefaultVpcCreation"
         Effect   = "Deny"
         Action   = ["ec2:CreateDefaultSubnet", "ec2:CreateDefaultVpc"]

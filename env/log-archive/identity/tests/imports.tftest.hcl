@@ -347,19 +347,16 @@ run "break_glass_arn" {
 }
 
 # audit-evidence の boundary の送信元（deployment-identity/ADR-0201 決定15）。共有の ID の一覧と管理アカウントの ID から、Config は
-# sandbox を除く6つの env を、GuardDuty の finding の所属アカウントは sandbox を含む全部から、この root の guardduty_retired_envs の env を
-# 除いて引く（期待は mock の env と ID の対応から組む）。
+# config_source_envs の6つの env を、GuardDuty の finding の所属アカウントは全部から、この root の guardduty_retired_envs の env を除いて引く。
 run "audit_evidence_sources_from_shared_ids" {
   command = plan
 
   assert {
     condition = local.audit_evidence_sources == {
-      config_account_ids = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"])
-      guardduty_finding_account_ids = toset([
-        for e, id in { admin = "999999999999", security = "222222222222", "log-archive" = "111111111111", dev = "444444444444", stg = "555555555555", prd = "666666666666", sandbox = "777777777777" } : id if !contains(local.guardduty_retired_envs, e)
-      ])
+      config_account_ids            = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"])
+      guardduty_finding_account_ids = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"])
     }
-    error_message = "audit-evidence の boundary の送信元が、Config は管理アカウントと共有の ID の一覧の sandbox を除く6つの env、GuardDuty は sandbox を含む全部から guardduty_retired_envs の env を除いたものになっていません。"
+    error_message = "audit-evidence の boundary の送信元が、Config は管理アカウントと共有の ID の一覧の sandbox を除く6つの env、GuardDuty は共有の ID の一覧の sandbox を除く値と管理アカウントになっていません。"
   }
 
   # module の呼び出しは、送信元の local をそのまま渡す（terraform test は子 module の resource を読めないので、渡し方を字面で見る）。
@@ -403,18 +400,24 @@ run "guardduty_finding_accounts_match_workload_root" {
     error_message = "identity root が、アカウントの ID の一覧の parameter を、管理アカウントの完全な ARN で読んでいません。"
   }
 
-  # 退役の一覧が空のとき、集合は共有の一覧のすべての値と管理アカウントになる（mock の sandbox を含む）。
-  assert {
-    condition     = length(local.guardduty_retired_envs) > 0 || local.guardduty_finding_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777"])
-    error_message = "退役の env の無い identity root の GuardDuty の finding の所属アカウントが、共有の一覧のすべての値と管理アカウントになっていません。"
-  }
-
   # 2つの退役の一覧を RT303 が見ること。その宣言が、この root と workload root の guardduty_retired_envs を名指していること
   # （Rego のテストは実際の宣言を読まない）。
   assert {
     condition     = length(local.guardduty_retired_envs) >= 0 && jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.retired_envs == { superset = "env/log-archive", subset = "env/log-archive/identity", name = "guardduty_retired_envs", protected_envs = ["security"], source = { type = "aws_ssm_parameter", name = "account_ids", attribute = "insecure_value" } }
     error_message = "conftest/hcl/root/decl.json の retired_envs が、log-archive の workload root を上位、identity root を部分集合とする guardduty_retired_envs と、外せない委任管理者の security と、共有の一覧の data source（data.aws_ssm_parameter.account_ids の insecure_value）を名指していません。"
   }
+}
+
+# 外す env が共有のアカウントの ID の一覧に無ければ、plan で止まる（docs/setup/audit-evidence.md の 6）。
+run "retired_env_missing_from_shared_list_fails" {
+  command = plan
+
+  override_data {
+    target = data.aws_ssm_parameter.account_ids
+    values = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\"}" }
+  }
+
+  expect_failures = [data.aws_ssm_parameter.account_ids]
 }
 
 # 退役の中間状態（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。共有の一覧に、workload root だけが
@@ -466,7 +469,7 @@ run "no_service_provisioning" {
   }
 }
 
-# log-archive の ops-migrate の role は、記録の鍵の Key Policy が名指すので、identity root は記録の鍵を引かない（deployment-identity/ADR-0201 決定27）。
+# log-archive の ops-migrate の role は、記録の鍵の Key Policy が名指すので、identity root は記録の鍵を引かない（deployment-identity/ADR-0201 決定24）。
 run "ops_roles" {
   command = plan
 

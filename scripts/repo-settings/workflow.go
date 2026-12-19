@@ -20,34 +20,15 @@ func isApplySuffix(suffix string) bool {
 	return roleSuffixOf(suffix, cientry.EventPush)
 }
 
-// isUnlockSuffix は、lock の解除の role の environment の接尾辞かを返します。
-func isUnlockSuffix(suffix string) bool {
-	k, ok := cientry.Lookup(cientry.Unlock)
-	return ok && (suffix == "-"+k.Role(cientry.RootIdentity) || suffix == "-"+k.Role(cientry.RootWorkload))
-}
-
 // isPullRequestSuffix は、pull_request で起動する種別の role の environment の接尾辞かを返します。
 func isPullRequestSuffix(suffix string) bool {
 	return roleSuffixOf(suffix, cientry.EventPullRequest)
 }
 
-// isUsecaseSuffix は、root ではなく use case を対象とする種別（検証の入口）の role の environment の接尾辞かを返します。
-func isUsecaseSuffix(suffix string) bool {
-	return slices.ContainsFunc(cientry.Kinds(), func(k cientry.Kind) bool {
-		return k.Usecase() && slices.Contains(k.Roles(), strings.TrimPrefix(suffix, "-")) && strings.HasPrefix(suffix, "-")
-	})
-}
-
-func isEnvRoleSuffix(suffix string) bool {
-	return slices.ContainsFunc(cientry.Kinds(), func(k cientry.Kind) bool {
-		return k.EnvOnly() && suffix == "-"+k.EnvRole
-	})
-}
-
 // roleSuffixOf は、suffix が、起動として event を許す種別のどれかの root の種類の role の接尾辞 `-<role>` かを返します。
 func roleSuffixOf(suffix, event string) bool {
 	return slices.ContainsFunc(cientry.Kinds(), func(k cientry.Kind) bool {
-		return !k.Usecase() && slices.Contains(k.Events, event) &&
+		return !k.EnvOnly() && slices.Contains(k.Events, event) &&
 			(suffix == "-"+k.Role(cientry.RootIdentity) || suffix == "-"+k.Role(cientry.RootWorkload))
 	})
 }
@@ -108,10 +89,9 @@ type workflowEdit struct {
 
 // renderApplyTriggers は、apply の environment を使う job を持つ workflow の on.push.branches を、その env の
 // デプロイブランチ1つへ生成し直します（ADR-0603 決定2-3）。env は job の environment の名前から決めるので、
-// workflow に印は要らない。検証の器の env の apply の job は Pull Request で起動するので数えない（[applyEnvs]）。
-// 対象が1件も無いとき、1つの workflow が複数の env の apply を持つとき、env のデプロイブランチが無いとき、
-// on.push.branches をブロック形式の一覧で持たないときは失敗する。書き込みはしない。declared は environment の宣言。
-func renderApplyTriggers(root string, b branches, declared []environment) ([]workflowEdit, error) {
+// workflow に印は要らない。対象が1件も無いとき、1つの workflow が複数の env の apply を持つとき、env のデプロイ
+// ブランチが無いとき、on.push.branches をブロック形式の一覧で持たないときは失敗する。書き込みはしない。
+func renderApplyTriggers(root string, b branches) ([]workflowEdit, error) {
 	dir := filepath.Join(root, workflowsDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -130,7 +110,7 @@ func renderApplyTriggers(root string, b branches, declared []environment) ([]wor
 			return nil, xerrors.Wrapf(err, "%s の読み取り", path)
 		}
 		rel, _ := filepath.Rel(root, path)
-		envs, err := applyEnvs(string(src), b, declared)
+		envs, err := applyEnvs(string(src))
 		if err != nil {
 			return nil, xerrors.Wrapf(err, "%s", rel)
 		}
@@ -161,10 +141,8 @@ func renderApplyTriggers(root string, b branches, declared []environment) ([]wor
 // —— 読めない形を対象外と読むと、その workflow の起動条件が宣言から外れる（ADR-0702 決定14）。job の
 // steps: の列（[workflow.StepsSpan]）の中の行は step の入力なので読まない。sharedEnvKinds の入口を走らせる
 // job の environment は、読めることだけを確かめて数えない。その入口とほかの CI の入口を併せ持つ job は失敗する
-// —— 数えないと apply の environment が起動条件の生成から黙って外れる。検証の器の env（b の validation）の
-// environment は数えず、その deploy_from が pull-requests でなければ失敗する —— 名前だけで外すと、push で起動する
-// apply が起動条件の生成から外れる。declared は environment の宣言。
-func applyEnvs(src string, b branches, declared []environment) ([]string, error) {
+// —— 数えないと apply の environment が起動条件の生成から黙って外れる。
+func applyEnvs(src string) ([]string, error) {
 	var envs []string
 	for _, job := range workflow.SplitJobs(src).Jobs {
 		shared := isSharedEnvJob(job)
@@ -183,12 +161,6 @@ func applyEnvs(src string, b branches, declared []environment) ([]string, error)
 			name := m[1] + m[2] + m[3]
 			env, suffix, ok := splitIdentity(name)
 			if !ok || shared || !isApplySuffix(suffix) {
-				continue
-			}
-			if env == b.ValidationEnv() {
-				if i := slices.IndexFunc(declared, func(e environment) bool { return e.Name == name }); i < 0 || declared[i].DeployFrom != deployFromPullRequests {
-					return nil, xerrors.Wrapf(errTrigger, "job %s の environment %s は検証の器の env のものですが、deploy_from が %s ではありません", job.ID, name, deployFromPullRequests)
-				}
 				continue
 			}
 			if !slices.Contains(envs, env) {

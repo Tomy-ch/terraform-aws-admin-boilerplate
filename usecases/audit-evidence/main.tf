@@ -26,7 +26,7 @@ locals {
   audit_reader_role_arn = var.audit_reader_account_id == null ? null : "arn:${data.aws_partition.current.partition}:iam::${var.audit_reader_account_id}:role/${var.project}-security-sec-audit-reader"
 
   # 保持の使い分けの根拠は audit-evidence/ADR-0101。
-  retention = var.env == "sandbox" ? { mode = "GOVERNANCE", days = 1 } : { mode = "COMPLIANCE", days = var.retention_days }
+  retention = { mode = "COMPLIANCE", days = var.retention_days }
 }
 
 module "archive_key" {
@@ -72,7 +72,7 @@ module "access_log" {
   name                = local.access_log_name
   retention_days      = var.access_log_retention_days
   kms_key_arn         = module.access_log_key.key_arn
-  deletion_protection = var.env != "sandbox"
+  deletion_protection = true
   delivery_sources    = concat([local.access_log_name], local.landing ? [local.landing_access_log_name] : [], local.guardduty == null ? [] : [local.guardduty_landing_access_log_name])
 }
 
@@ -82,7 +82,7 @@ module "archive" {
   name                       = local.name
   kms_key_arn                = module.archive_key.key_arn
   retention                  = local.retention
-  force_destroy              = var.env == "sandbox"
+  force_destroy              = false
   writers                    = var.writers
   access_log_source_name     = local.access_log_name
   access_log_destination_arn = module.access_log.delivery_destination_arn
@@ -98,7 +98,7 @@ module "config_landing" {
   kms_key_arn                = module.archive_key.key_arn
   vault_bucket_name          = module.archive.bucket_name
   config_source_accounts     = var.writers.config_source_accounts
-  force_destroy              = var.env == "sandbox"
+  force_destroy              = false
   permissions_boundary_arn   = var.permissions_boundary_arns.config
   access_log_source_name     = local.landing_access_log_name
   access_log_destination_arn = module.access_log.delivery_destination_arn
@@ -118,7 +118,7 @@ module "guardduty_landing" {
     finding_account_ids    = local.guardduty.finding_account_ids
     folder_writer_role_arn = local.folder_writer_role_arn
   }
-  force_destroy              = var.env == "sandbox"
+  force_destroy              = false
   permissions_boundary_arn   = var.permissions_boundary_arns.guardduty
   access_log_source_name     = local.guardduty_landing_access_log_name
   access_log_destination_arn = module.access_log.delivery_destination_arn

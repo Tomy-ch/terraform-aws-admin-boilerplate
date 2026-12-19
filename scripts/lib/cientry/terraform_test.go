@@ -95,20 +95,20 @@ func TestParseTerraformRoles(t *testing.T) {
 
 		t.Run("envs の tuple を書かれた順で読み、envs の無い行は nil にする", func(t *testing.T) {
 			t.Parallel()
-			got, err := ParseTerraformRoles([]byte(rolesSrc(roleRow("plan", "plan", "plan"), envsRow("integration", "integration", `["sandbox", "dev"]`))))
+			got, err := ParseTerraformRoles([]byte(rolesSrc(roleRow("plan", "plan", "plan"), envsRow("integration", "integration", `["stg", "dev"]`))))
 			require.NoError(t, err)
 			require.Len(t, got, 2)
 			assert.Nil(t, got[0].Envs)
-			assert.Equal(t, []string{"sandbox", "dev"}, got[1].Envs)
+			assert.Equal(t, []string{"stg", "dev"}, got[1].Envs)
 		})
 
 		t.Run("複数行の envs の tuple と末尾のカンマを読む", func(t *testing.T) {
 			t.Parallel()
-			src := "locals {\n  roles = {\n    integration = {\n      name        = \"${var.name_prefix}-ci-integration\"\n      environment = \"${var.env}-integration\"\n      envs        = [\n        \"sandbox\",\n      ]\n    }\n  }\n}\n"
+			src := "locals {\n  roles = {\n    integration = {\n      name        = \"${var.name_prefix}-ci-integration\"\n      environment = \"${var.env}-integration\"\n      envs        = [\n        \"stg\",\n      ]\n    }\n  }\n}\n"
 			got, err := ParseTerraformRoles([]byte(src))
 			require.NoError(t, err)
 			require.Len(t, got, 1)
-			assert.Equal(t, []string{"sandbox"}, got[0].Envs)
+			assert.Equal(t, []string{"stg"}, got[0].Envs)
 		})
 
 		t.Run("コメントと文字列の中の environment を件数に数えない", func(t *testing.T) {
@@ -143,21 +143,21 @@ func TestParseTerraformRoles(t *testing.T) {
 			{"行の値が参照", rolesSrc("    plan = local.plan\n"), "値が object のリテラルではありません"},
 			{"余分な属性", rolesSrc(`    plan = { name = "${var.name_prefix}-ci-plan", environment = "${var.env}-plan", arn = "x" }` + "\n"), "name と environment と envs に限ります"},
 			{"属性のキーが引用符付き", rolesSrc(`    plan = { "name" = "${var.name_prefix}-ci-plan", environment = "${var.env}-plan" }` + "\n"), "name と environment と envs に限ります"},
-			{"envs だけで name と environment が無い", rolesSrc(`    plan = { envs = ["sandbox"] }` + "\n"), "両方がありません"},
+			{"envs だけで name と environment が無い", rolesSrc(`    plan = { envs = ["stg"] }` + "\n"), "両方がありません"},
 			{"envs が重複", rolesSrc(`    plan = { name = "${var.name_prefix}-ci-plan", environment = "${var.env}-plan", envs = ["a"], envs = ["b"] }` + "\n"), "envs が重複"},
 			{"envs が空の tuple", rolesSrc(envsRow("plan", "plan", "[]")), "の envs は"},
-			{"envs が文字列", rolesSrc(envsRow("plan", "plan", `"sandbox"`)), "の envs は"},
+			{"envs が文字列", rolesSrc(envsRow("plan", "plan", `"stg"`)), "の envs は"},
 			{"envs が参照", rolesSrc(envsRow("plan", "plan", "var.envs")), "の envs は"},
-			{"envs が関数の呼び出し", rolesSrc(envsRow("plan", "plan", `tolist(["sandbox"])`)), "の envs は"},
-			{"envs が for 式", rolesSrc(envsRow("plan", "plan", `[for e in ["sandbox"] : e]`)), "の envs は"},
-			{"envs が括弧の式", rolesSrc(envsRow("plan", "plan", `(["sandbox"])`)), "の envs は"},
+			{"envs が関数の呼び出し", rolesSrc(envsRow("plan", "plan", `tolist(["stg"])`)), "の envs は"},
+			{"envs が for 式", rolesSrc(envsRow("plan", "plan", `[for e in ["stg"] : e]`)), "の envs は"},
+			{"envs が括弧の式", rolesSrc(envsRow("plan", "plan", `(["stg"])`)), "の envs は"},
 			{"envs の要素が参照", rolesSrc(envsRow("plan", "plan", "[var.env]")), "の envs は"},
 			{"envs の要素が template", rolesSrc(envsRow("plan", "plan", `["${var.env}"]`)), "の envs は"},
 			{"envs の要素が数", rolesSrc(envsRow("plan", "plan", "[1]")), "の envs は"},
-			{"envs の要素が env の形でない", rolesSrc(envsRow("plan", "plan", `["Sandbox"]`)), "の envs は"},
+			{"envs の要素が env の形でない", rolesSrc(envsRow("plan", "plan", `["Dev"]`)), "の envs は"},
 			{"envs の要素が空文字", rolesSrc(envsRow("plan", "plan", `[""]`)), "の envs は"},
-			{"envs の要素が重複", rolesSrc(envsRow("plan", "plan", `["sandbox", "sandbox"]`)), "の envs は"},
-			{"envs の要素が heredoc", rolesSrc("    plan = {\n      name = \"${var.name_prefix}-ci-plan\"\n      environment = \"${var.env}-plan\"\n      envs = [<<EOT\nsandbox\nEOT\n      ]\n    }\n"), "の envs は"},
+			{"envs の要素が重複", rolesSrc(envsRow("plan", "plan", `["stg", "stg"]`)), "の envs は"},
+			{"envs の要素が heredoc", rolesSrc("    plan = {\n      name = \"${var.name_prefix}-ci-plan\"\n      environment = \"${var.env}-plan\"\n      envs = [<<EOT\nstg\nEOT\n      ]\n    }\n"), "の envs は"},
 			{"name が無い", rolesSrc(`    plan = { environment = "${var.env}-plan" }` + "\n"), "両方がありません"},
 			{"environment が無い", rolesSrc(`    plan = { name = "${var.name_prefix}-ci-plan" }` + "\n"), "両方がありません"},
 			{"name が重複", rolesSrc(`    plan = { name = "${var.name_prefix}-ci-plan", name = "${var.name_prefix}-ci-plan" }` + "\n"), "name が重複"},
@@ -232,10 +232,10 @@ func Test_parseTerraformRow(t *testing.T) {
 
 		t.Run("envs を読む", func(t *testing.T) {
 			t.Parallel()
-			src := "{\n  integration = { envs = [\"sandbox\"], name = \"${var.name_prefix}-ci-integration\", environment = \"${var.env}-integration\" }\n}"
+			src := "{\n  integration = { envs = [\"stg\"], name = \"${var.name_prefix}-ci-integration\", environment = \"${var.env}-integration\" }\n}"
 			got, err := parseTerraformRow([]byte(src), item(t, src))
 			require.NoError(t, err)
-			assert.Equal(t, []string{"sandbox"}, got.Envs)
+			assert.Equal(t, []string{"stg"}, got.Envs)
 		})
 	})
 
@@ -291,9 +291,9 @@ func Test_envList(t *testing.T) {
 
 		t.Run("引用符の env の文字列を書かれた順で返す", func(t *testing.T) {
 			t.Parallel()
-			got, ok := read(t, `["sandbox", "log-archive"]`)
+			got, ok := read(t, `["stg", "log-archive"]`)
 			require.True(t, ok)
-			assert.Equal(t, []string{"sandbox", "log-archive"}, got)
+			assert.Equal(t, []string{"stg", "log-archive"}, got)
 		})
 	})
 
@@ -301,8 +301,8 @@ func Test_envList(t *testing.T) {
 		t.Parallel()
 
 		for _, src := range []string{
-			"[]", `"sandbox"`, "var.envs", `["sandbox", var.env]`, `["${var.env}"]`, `["a${var.env}"]`, "[1]", "[true]",
-			`["Sandbox"]`, `[""]`, `["a", "a"]`, `(["a"])`, `[for e in ["a"] : e]`, `{ a = "a" }`, "[<<EOT\na\nEOT\n]",
+			"[]", `"stg"`, "var.envs", `["stg", var.env]`, `["${var.env}"]`, `["a${var.env}"]`, "[1]", "[true]",
+			`["Dev"]`, `[""]`, `["a", "a"]`, `(["a"])`, `[for e in ["a"] : e]`, `{ a = "a" }`, "[<<EOT\na\nEOT\n]",
 		} {
 			t.Run(src+" を読まない", func(t *testing.T) {
 				t.Parallel()
@@ -581,28 +581,12 @@ func TestCheckTerraformRoles(t *testing.T) {
 			assert.Contains(t, err.Error(), "${var.name_prefix}-cd-plan")
 		})
 
-		t.Run("env を限る種別の role の行に envs が無ければ弾く", func(t *testing.T) {
-			t.Parallel()
-			rows := append(registryRowsWithout("integration"), roleRow("integration", "integration", "integration"))
-			err := CheckTerraformRoles(parse(t, rows...))
-			require.ErrorIs(t, err, ErrTerraformRole)
-			assert.Contains(t, err.Error(), "integration の envs なし（すべての env） は、登録簿の種別が対象とする env [sandbox] と違います")
-		})
-
-		t.Run("env を限る種別の role の行の envs が違えば弾く", func(t *testing.T) {
-			t.Parallel()
-			rows := append(registryRowsWithout("integration"), envsRow("integration", "integration", `["sandbox", "dev"]`))
-			err := CheckTerraformRoles(parse(t, rows...))
-			require.ErrorIs(t, err, ErrTerraformRole)
-			assert.Contains(t, err.Error(), "[sandbox, dev]")
-		})
-
 		t.Run("env を限らない role の行が envs を持てば弾く", func(t *testing.T) {
 			t.Parallel()
-			rows := append(registryRowsWithout(Plan), envsRow("plan", "plan", `["sandbox"]`))
+			rows := append(registryRowsWithout(Plan), envsRow("plan", "plan", `["stg"]`))
 			err := CheckTerraformRoles(parse(t, rows...))
 			require.ErrorIs(t, err, ErrTerraformRole)
-			assert.Contains(t, err.Error(), "plan の envs [sandbox] は、登録簿の種別が対象とする env なし（すべての env） と違います")
+			assert.Contains(t, err.Error(), "plan の envs [stg] は、登録簿の種別が対象とする env なし（すべての env） と違います")
 		})
 
 		t.Run("行が無ければ弾く", func(t *testing.T) {
@@ -632,8 +616,8 @@ func Test_registry_checkTerraformRoles(t *testing.T) {
 			t.Parallel()
 			u := registry{
 				{Name: "a", IdentityRole: "a-identity", WorkloadRole: "a"},
-				{Name: "u", UsecaseRole: "u", Envs: []string{"x"}},
-				{Name: "v", UsecaseRole: "u", Envs: []string{"y"}},
+				{Name: "u", EnvRole: "u", Envs: []string{"x"}},
+				{Name: "v", EnvRole: "u", Envs: []string{"y"}},
 			}
 			urow := row("u")
 			urow.Envs = []string{"y", "x"}
@@ -644,7 +628,7 @@ func Test_registry_checkTerraformRoles(t *testing.T) {
 			t.Parallel()
 			u := registry{
 				{Name: "a", IdentityRole: "s", WorkloadRole: "a"},
-				{Name: "u", UsecaseRole: "s", Envs: []string{"x"}},
+				{Name: "u", EnvRole: "s", Envs: []string{"x"}},
 			}
 			assert.NoError(t, u.checkTerraformRoles([]TerraformRole{row("s"), row("a")}))
 		})
@@ -679,14 +663,29 @@ func Test_registry_checkTerraformRoles(t *testing.T) {
 		t.Run("env を限る種別の role の行の envs が、種別の env の和の一部だけなら弾く", func(t *testing.T) {
 			t.Parallel()
 			u := registry{
-				{Name: "u", UsecaseRole: "u", Envs: []string{"x"}},
-				{Name: "v", UsecaseRole: "u", Envs: []string{"y"}},
+				{Name: "u", EnvRole: "u", Envs: []string{"x"}},
+				{Name: "v", EnvRole: "u", Envs: []string{"y"}},
 			}
 			urow := row("u")
 			urow.Envs = []string{"x"}
 			err := u.checkTerraformRoles([]TerraformRole{urow})
 			require.ErrorIs(t, err, ErrTerraformRole)
 			assert.Contains(t, err.Error(), "[x, y]")
+		})
+
+		t.Run("dev だけを対象とする種別の role の行は、envs が無くても dev 以外の env を足しても弾く", func(t *testing.T) {
+			t.Parallel()
+			u := registry{{Name: "u", EnvRole: "u", Envs: []string{"dev"}}}
+			for name, envs := range map[string][]string{"envs が無い": nil, "envs が dev と stg": {"dev", "stg"}} {
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					urow := row("u")
+					urow.Envs = envs
+					err := u.checkTerraformRoles([]TerraformRole{urow})
+					require.ErrorIs(t, err, ErrTerraformRole)
+					assert.Contains(t, err.Error(), "登録簿の種別が対象とする env [dev] と違います")
+				})
+			}
 		})
 
 		t.Run("登録簿が空なら、行の有無を問わず弾く", func(t *testing.T) {
@@ -726,7 +725,7 @@ func Test_envsText(t *testing.T) {
 
 		t.Run("env を角括弧の中に並べる", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "[sandbox, dev]", envsText([]string{"sandbox", "dev"}))
+			assert.Equal(t, "[stg, dev]", envsText([]string{"stg", "dev"}))
 		})
 	})
 
