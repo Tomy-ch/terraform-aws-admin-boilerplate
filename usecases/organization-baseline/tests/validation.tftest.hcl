@@ -142,6 +142,17 @@ run "rejects_unknown_env_in_bootstrapping" {
   expect_failures = [var.bootstrapping]
 }
 
+# 外した sandbox の env を、立ち上げの中に受けない。
+run "rejects_retired_sandbox_in_bootstrapping" {
+  command = plan
+
+  variables {
+    bootstrapping = ["sandbox"]
+  }
+
+  expect_failures = [var.bootstrapping]
+}
+
 run "rejects_wildcard_bootstrap_read_principal" {
   command = plan
 

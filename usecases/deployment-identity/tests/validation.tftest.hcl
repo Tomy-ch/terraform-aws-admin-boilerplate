@@ -330,6 +330,24 @@ run "rejects_organization_retired_ou" {
   expect_failures = [var.organization]
 }
 
+run "rejects_organization_retired_policy_staging_ou" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
 run "rejects_organization_25_policies" {
   command = plan
 
@@ -2419,4 +2437,26 @@ run "rejects_image_registry_repository_name_with_trailing_hyphen" {
   }
 
   expect_failures = [var.image_registry_repositories]
+}
+
+# 外した sandbox の env を、立ち上げと Identity Center の割当先のメンバーとして受けない。
+run "rejects_bootstrap_account_for_retired_sandbox" {
+  command = plan
+
+  variables {
+    bootstrap_member_account_ids = { sandbox = "111111111111" }
+  }
+
+  expect_failures = [var.bootstrap_member_account_ids]
+}
+
+run "rejects_identity_center_account_for_retired_sandbox" {
+  command = plan
+
+  variables {
+    identity_center_instance_arn       = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+    identity_center_member_account_ids = { sandbox = "222222222222" }
+  }
+
+  expect_failures = [var.identity_center_member_account_ids]
 }

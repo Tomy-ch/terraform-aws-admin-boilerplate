@@ -37,12 +37,11 @@ entry_fits(a, r) if {
 	object.get(a, "actions", null) in {null, r.actions}
 }
 
-matched(root, address) if {
+# 許可の項目 a が、この plan の削除・置換・管理からの除外のどれかに当たること。同じ address の別の項目の当たりで数えない。
+matched(root, a) if {
 	some r in removals
 	r.root == root
-	r.address == address
-	some a in object.get(decl.allow, root, [])
-	a.address == address
+	r.address == a.address
 	entry_fits(a, r)
 }
 
@@ -410,7 +409,7 @@ deny contains msg if {
 	some f in input
 	root := root_of(f.path)
 	some a in object.get(decl.allow, root, [])
-	not matched(root, a.address)
+	not matched(root, a)
 	in_prior_state(f, a.address)
 	msg := sprintf("[PLAN-STATE-02] %s: 許可の宣言 %s が、この plan のどの削除・置換・管理からの除外にも当たりません", [f.path, a.address])
 }
@@ -420,7 +419,7 @@ deny contains msg if {
 	some f in input
 	root := root_of(f.path)
 	some a in object.get(decl.allow, root, [])
-	not matched(root, a.address)
+	not matched(root, a)
 	not in_prior_state(f, a.address)
 	msg := sprintf("[PLAN-STATE-11] %s: 許可の宣言 %s の address が、この plan の前の state に在りません。当て終えた削除・管理からの除外の項目なら取り除き、まだ作っていない resource の項目なら、作る変更が当たった後に足してください", [f.path, a.address])
 }

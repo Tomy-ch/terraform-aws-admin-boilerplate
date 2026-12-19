@@ -55,7 +55,7 @@ make setup-security-tooling-notification-check PROFILE=<security の profile>
 make setup-security-tooling-sample-findings PROFILE=<security の break-glass の role の profile>
 ```
 
-- profile は、break-glass の user の profile を `source_profile` に、security のアカウントの break-glass の role を `role_arn` に持つ（`organization-baseline.md` の 3.7 の手順2 と同じ形）
+- profile は、break-glass の user の profile を `source_profile` に、security のアカウントの break-glass の role を `role_arn` に持つ（`organization-baseline.md` の 3.10 の手順4 と同じ形）
 - 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、作らずに止まる。主体の名前とアカウント ID の末尾を出し、project の名前の入力を求めてから、provider の region の detector に、型を1つだけ名指して作る
 - コンソールの「Generate sample findings」は使わない。全部の型の sample finding を作り、そのすべてが通知される
 - security の Slack の channel に、finding の通知が1通届くことを見る。届かなければ 3.1 を行い、alarm と dead-letter queue の message の数を読む

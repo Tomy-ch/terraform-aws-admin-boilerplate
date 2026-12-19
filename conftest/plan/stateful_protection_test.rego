@@ -1025,3 +1025,13 @@ test_violation_allow_entry_with_non_array_actions if {
 	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [rc], [retired_account]) with data.policy_plan.stateful_protection as retire_decl(object.union(retire_entry, {"actions": "forget"}))
 	fixture.has("[PLAN-STATE-00]", msgs)
 }
+
+# 同じ移す先の2つの許可は、当たった移しの項目だけが使われたと数える。
+test_violation_unused_allow_entry_with_same_address if {
+	other := object.union(retire_entry, {"previous_address": "module.organization_baseline.module.organization.aws_organizations_account.this[\"legacy\"]"})
+	d := {"protected_types": ["aws_s3_bucket", "aws_s3_bucket_lifecycle_configuration", "aws_ecr_lifecycle_policy", "aws_organizations_account"], "allow": {"admin-identity": [retire_entry, other]}}
+	rc := moved_change(retired_account, retire_entry.previous_address, ["forget"])
+	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [rc], [retired_account]) with data.policy_plan.stateful_protection as d
+	fixture.has("[PLAN-STATE-02]", msgs)
+	not fixture.has("[PLAN-STATE-01]", msgs)
+}

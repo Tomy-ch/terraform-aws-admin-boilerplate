@@ -52,7 +52,6 @@ variables {
       "deny-bootstrap-role"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005"
       "deny-detection-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006"
       "deny-enable-region"             = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007"
-      "deny-guardduty-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008"
       "deny-iam-user"                  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009"
       "deny-leave-and-close"           = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010"
       "deny-root-user"                 = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011"
@@ -1424,7 +1423,6 @@ run "policies" {
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011",
