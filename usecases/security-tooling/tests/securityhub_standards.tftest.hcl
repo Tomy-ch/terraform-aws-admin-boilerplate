@@ -22,15 +22,30 @@ variables {
 }
 
 # 置く値と外す値のどちらでも通る: 外す値（既定）では module を置かず、置く値では module を1つ置き、使うリージョンの各リージョンに
-# 2つの標準を購読する。点検の PR は securityhub_standards_on だけを変える。
+# 2つの標準を購読する。点検の PR は securityhub_standards_on だけを変える。値はテストから読めないので、ファイルの字面から読む。
 run "subscriptions_follow_switch" {
   command = plan
 
   assert {
-    condition = length(module.securityhub_standards) <= 1 && alltrue([for m in module.securityhub_standards : jsonencode(m.subscriptions) == jsonencode({
+    condition = length(module.securityhub_standards) == (can(regex("securityhub_standards_on\\s*=\\s*true", file("securityhub-standards.tf"))) ? 1 : 0) && alltrue([for m in module.securityhub_standards : jsonencode(m.subscriptions) == jsonencode({
       "ap-northeast-1" = ["arn:aws:securityhub:::ruleset/cis-aws-foundations-benchmark/v/1.2.0", "arn:aws:securityhub:ap-northeast-1::standards/aws-foundational-security-best-practices/v/1.0.0"]
       "us-east-1"      = ["arn:aws:securityhub:::ruleset/cis-aws-foundations-benchmark/v/1.2.0", "arn:aws:securityhub:us-east-1::standards/aws-foundational-security-best-practices/v/1.0.0"]
     })])
-    error_message = "Security Hub CSPM の標準の購読の module が2つ以上あるか、置く値で、使うリージョンの各リージョンに2つの標準を購読していません。"
+    error_message = "Security Hub CSPM の標準の購読の module の数が securityhub_standards_on の値（true なら1、false なら0）と違うか、置く値で、使うリージョンの各リージョンに2つの標準を購読していません。"
+  }
+}
+
+# provider の region が us-east-1 なら、置く値で購読するのは us-east-1 だけである（repository-wide/ADR-0209 決定8）。
+run "subscriptions_follow_home_us_east_1" {
+  command = plan
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "us-east-1" }
+  }
+
+  assert {
+    condition     = alltrue([for m in module.securityhub_standards : keys(m.subscriptions) == ["us-east-1"]])
+    error_message = "provider の region が us-east-1 のとき、置く値で、us-east-1 のほかのリージョンに標準を購読しています。"
   }
 }
