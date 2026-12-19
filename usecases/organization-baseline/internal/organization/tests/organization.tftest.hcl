@@ -1367,8 +1367,8 @@ run "emails_must_not_misspell_accounts" {
   expect_failures = [aws_organizations_account.this]
 }
 
-# 外した env（sandbox）の key は、parameter から外すまでの間だけ余ってよい。昇格の検査は直前の apply の版でも plan する。
-run "emails_accept_retired_env_key" {
+# 外した env（sandbox）の key も、ほかの余る key と同じく受けない。
+run "emails_must_not_have_retired_env_key" {
   command = plan
 
   override_data {
@@ -1376,10 +1376,7 @@ run "emails_accept_retired_env_key" {
     values = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
   }
 
-  assert {
-    condition     = keys(aws_organizations_account.this) == ["dev", "log-archive", "prd", "security", "stg"]
-    error_message = "外した env の key が余る parameter で、メンバーアカウントが宣言の5つの env にならないか、plan が止まります。"
-  }
+  expect_failures = [aws_organizations_account.this]
 }
 
 run "emails_must_not_have_other_extra_key" {
@@ -1388,18 +1385,6 @@ run "emails_must_not_have_other_extra_key" {
   override_data {
     target = data.aws_ssm_parameter.member_account_emails
     values = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"legacy\":\"legacy@example.com\"}" }
-  }
-
-  expect_failures = [aws_organizations_account.this]
-}
-
-# 外した env の key は、宣言の env の代わりにならない。
-run "emails_retired_key_does_not_replace_member" {
-  command = plan
-
-  override_data {
-    target = data.aws_ssm_parameter.member_account_emails
-    values = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
   }
 
   expect_failures = [aws_organizations_account.this]
