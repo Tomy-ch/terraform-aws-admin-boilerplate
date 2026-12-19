@@ -17,7 +17,7 @@ root_of(path) := trim_suffix(base, ".json") if {
 
 # 置換は actions に delete を含む（["delete", "create"] か ["create", "delete"]）。removed block の destroy = false は
 # forget になり、実体を残したまま管理から外す。外した後の同じ型の作成が、実体の設定を黙って置き換えうる。
-removals contains {"root": root_of(f.path), "path": f.path, "address": rc.address, "type": rc.type, "actions": rc.change.actions} if {
+removals contains {"root": root_of(f.path), "path": f.path, "address": rc.address, "previous_address": object.get(rc, "previous_address", null), "type": rc.type, "actions": rc.change.actions} if {
 	some f in input
 	some rc in f.contents.resource_changes
 	object.get(rc, "mode", "managed") == "managed"
@@ -25,15 +25,25 @@ removals contains {"root": root_of(f.path), "path": f.path, "address": rc.addres
 	a in {"delete", "forget"}
 }
 
-allowed(root, address) if {
-	some a in object.get(decl.allow, root, [])
-	a.address == address
+allowed(r) if {
+	some a in object.get(decl.allow, r.root, [])
+	a.address == r.address
+	entry_fits(a, r)
+}
+
+# 許可の項目が移す前の address（previous_address）と actions を持つなら、その移しとその actions だけに当てる。
+entry_fits(a, r) if {
+	object.get(a, "previous_address", null) in {null, r.previous_address}
+	object.get(a, "actions", null) in {null, r.actions}
 }
 
 matched(root, address) if {
 	some r in removals
 	r.root == root
 	r.address == address
+	some a in object.get(decl.allow, root, [])
+	a.address == address
+	entry_fits(a, r)
 }
 
 # plan の前の state に address の resource が在ること。state の無い root の plan は prior_state を持たず、どの address も
@@ -353,6 +363,9 @@ well_formed(d) if {
 			is_string(e.address)
 			is_string(e.reason)
 			e.reason != ""
+			is_string(object.get(e, "previous_address", "-"))
+			object.get(e, "previous_address", "-") != ""
+			is_array(object.get(e, "actions", []))
 		}
 	}
 	is_object(object.get(d, "shorten_allow", {}))
@@ -383,13 +396,13 @@ deny contains msg if {
 
 deny contains msg if {
 	not well_formed(decl)
-	msg := "[PLAN-STATE-00] 宣言の policy_plan.stateful_protection が、protected_types（aws_s3_bucket と aws_s3_bucket_lifecycle_configuration と aws_ecr_lifecycle_policy を含む）と allow・shorten_allow（root ごとの address と空でない reason の並び）の形を満たしていません"
+	msg := "[PLAN-STATE-00] 宣言の policy_plan.stateful_protection が、protected_types（aws_s3_bucket と aws_s3_bucket_lifecycle_configuration と aws_ecr_lifecycle_policy を含む）と allow・shorten_allow（root ごとの address と空でない reason の並び。allow は移す前の address と actions を任意で持つ）の形を満たしていません"
 }
 
 deny contains msg if {
 	some r in removals
 	r.type in decl.protected_types
-	not allowed(r.root, r.address)
+	not allowed(r)
 	msg := sprintf("[PLAN-STATE-01] %s: 保護の対象 %s を%sします。意図した変更なら、root %s の許可の宣言に address と理由を足してください", [r.path, r.address, verb(r.actions), r.root])
 }
 
