@@ -13,7 +13,7 @@ mock_provider "aws" {
     defaults = { id = "o-abcdefghij", master_account_id = "222222222222" }
   }
   mock_data "aws_ssm_parameter" {
-    defaults = { insecure_value = "{\"log-archive\":\"123456789012\",\"security\":\"333333333333\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\"}" }
+    defaults = { insecure_value = "{\"log-archive\":\"123456789012\",\"security\":\"333333333333\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\"}" }
   }
   mock_data "aws_iam_role" {
     defaults = {

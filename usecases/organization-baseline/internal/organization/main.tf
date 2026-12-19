@@ -38,13 +38,40 @@ locals {
 }
 
 resource "aws_organizations_organizational_unit" "top" {
-  for_each = toset(["Security", "Workloads", "Sandbox", "PolicyStaging"])
+  for_each = toset(["Security", "Workloads"])
 
   name      = each.key
   parent_id = local.root_id
 
   lifecycle {
     prevent_destroy = true
+  }
+}
+
+# 使わなくなった OU は、Terraform の追跡だけを外す。閉じたアカウントが組織に残る間は空にならないので、消すのは所有者の手。
+moved {
+  from = aws_organizations_organizational_unit.top["Sandbox"]
+  to   = aws_organizations_organizational_unit.retired_sandbox
+}
+
+removed {
+  from = aws_organizations_organizational_unit.retired_sandbox
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+moved {
+  from = aws_organizations_organizational_unit.top["PolicyStaging"]
+  to   = aws_organizations_organizational_unit.retired_policy_staging
+}
+
+removed {
+  from = aws_organizations_organizational_unit.retired_policy_staging
+
+  lifecycle {
+    destroy = false
   }
 }
 
