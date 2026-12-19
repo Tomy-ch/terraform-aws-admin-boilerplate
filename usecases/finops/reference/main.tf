@@ -13,12 +13,12 @@ module "finops_admin" {
   anomaly_threshold_usd  = 50
 }
 
-module "finops_sandbox" {
+module "finops_dev" {
   source = "../"
 
   project                = "tabp"
-  env                    = "sandbox"
-  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+  env                    = "dev"
+  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
   monthly_budget_usd     = 70
   anomaly_threshold_usd  = 20
 }

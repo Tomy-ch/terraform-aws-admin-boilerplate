@@ -100,14 +100,6 @@ run "accepts_env_prd" {
   }
 }
 
-run "accepts_env_sandbox" {
-  command = plan
-
-  variables {
-    env = "sandbox"
-  }
-}
-
 run "rejects_env_admin" {
   command = plan
 

@@ -6,7 +6,7 @@ locals {
   account         = data.aws_caller_identity.current.account_id
 
   # 保持の使い分けの根拠は ops-ledger/ADR-0101。
-  retention = var.env == "sandbox" ? { mode = "GOVERNANCE", days = 1 } : { mode = "COMPLIANCE", days = var.retention_days }
+  retention = { mode = "COMPLIANCE", days = var.retention_days }
 
   writer_pairs = module.ledger.principals.writers
   reader_pairs = module.ledger.principals.readers
@@ -25,7 +25,7 @@ module "ledger_key" {
     cross_account_s3_writers = [for p in local.writer_pairs : { arn = p.arn, object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
     cross_account_s3_readers = [for p in concat([for w in local.writer_pairs : w if w.role == "apply"], local.reader_pairs) : { arn = p.arn, object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
   }
-  # 別のアカウントの書き手と読み手が、identity root で記録の鍵の ARN を alias から引く（deployment-identity/ADR-0201 決定27）。
+  # 別のアカウントの書き手と読み手が、identity root で記録の鍵の ARN を alias から引く（deployment-identity/ADR-0201 決定24）。
   describe_key_accounts = toset([for p in concat(local.writer_pairs, local.reader_pairs) : split(":", p.arn)[4] if split(":", p.arn)[4] != local.account])
 }
 
@@ -43,7 +43,7 @@ module "access_log" {
   name                = local.access_log_name
   retention_days      = var.access_log_retention_days
   kms_key_arn         = module.access_log_key.key_arn
-  deletion_protection = var.env != "sandbox"
+  deletion_protection = true
   delivery_sources    = [local.access_log_name]
 }
 
@@ -53,7 +53,7 @@ module "ledger" {
   name                       = local.name
   kms_key_arn                = module.ledger_key.key_arn
   retention                  = local.retention
-  force_destroy              = var.env == "sandbox"
+  force_destroy              = false
   writers                    = var.writers
   readers                    = var.readers
   access_log_source_name     = local.access_log_name

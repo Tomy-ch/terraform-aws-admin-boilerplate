@@ -403,7 +403,7 @@ locals {
           ArnNotLike = { "aws:PrincipalArn" = concat(local.baseline_apply_role_patterns, [local.baseline_config_integration_role_arn]) }
         }
         }, {
-        # 既定の VPC は消したまま置く。作り直しは CI の apply の role にも開けない（account-baseline/ADR-0106 決定4）。
+        # 既定の VPC は消したまま置く。作り直しは CI の apply の role にも開けない（account-baseline/ADR-0105 決定4）。
         Sid      = "DenyDefaultVpcCreation"
         Effect   = "Deny"
         Action   = ["ec2:CreateDefaultSubnet", "ec2:CreateDefaultVpc"]

@@ -9,8 +9,8 @@ mock_provider "aws" {
 
 variables {
   project                = "tabp"
-  env                    = "sandbox"
-  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+  env                    = "dev"
+  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
   monthly_budget_usd     = 70
   anomaly_threshold_usd  = 20
 }
@@ -95,7 +95,7 @@ run "rejects_non_topic_arn" {
   command = plan
 
   variables {
-    notification_topic_arn = "arn:aws:sqs:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+    notification_topic_arn = "arn:aws:sqs:ap-northeast-1:123456789012:tabp-dev-ops-notification"
   }
 
   expect_failures = [var.notification_topic_arn]
@@ -105,7 +105,7 @@ run "rejects_fifo_topic" {
   command = plan
 
   variables {
-    notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification.fifo"
+    notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification.fifo"
   }
 
   expect_failures = [var.notification_topic_arn]

@@ -126,13 +126,13 @@ run "apex_domain_accepts_subdomain" {
   }
 }
 
-run "delegations_rejects_sandbox_key" {
+run "delegations_rejects_prd_key" {
   command = plan
 
   variables {
     env = "prd"
     delegations = {
-      sandbox = { name_servers = ["ns-1.awsdns-01.com", "ns-2.awsdns-02.net", "ns-3.awsdns-03.org", "ns-4.awsdns-04.co.uk"] }
+      prd = { name_servers = ["ns-1.awsdns-01.com", "ns-2.awsdns-02.net", "ns-3.awsdns-03.org", "ns-4.awsdns-04.co.uk"] }
     }
   }
 

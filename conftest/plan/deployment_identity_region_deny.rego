@@ -518,7 +518,7 @@ deny contains msg if {
 	msg := sprintf("[PLAN-REGION-03] %s の role の policy %q が入力に無いか、読めません。address が変わったなら data.policy_plan.deployment_identity を直してください", [role, address])
 }
 
-# --- PLAN-REGION-11: 既定の VPC（account-baseline/ADR-0106 決定3・5） ---
+# --- PLAN-REGION-11: 既定の VPC（account-baseline/ADR-0105 決定3・5） ---
 
 # 既定の VPC の削除と作成の Action。plan と apply の role は、どれも許さない（削除は所有者の一度だけの入口が持つ）。
 default_vpc_writes := {
@@ -565,14 +565,14 @@ deny contains msg if {
 	some x in plan_apply_allows
 	some t in default_vpc_writes
 	covers_action(x.s, t)
-	msg := sprintf("[PLAN-REGION-11] %s: %s の role の %s の Allow が %s を許しています。既定の VPC の削除と作成は CI の role に与えません（account-baseline/ADR-0106 決定5）", [x.path, x.role, x.address, t])
+	msg := sprintf("[PLAN-REGION-11] %s: %s の role の %s の Allow が %s を許しています。既定の VPC の削除と作成は CI の role に与えません（account-baseline/ADR-0105 決定5）", [x.path, x.role, x.address, t])
 }
 
 deny contains msg if {
 	some x in plan_apply_allows
 	covers_action(x.s, "ec2:describevpcs")
 	not describe_vpcs_shape(x.s)
-	msg := sprintf("[PLAN-REGION-11] %s: %s の role の %s の、ec2:DescribeVpcs を許す Allow が、Resource \"*\" と、ec2:Region を既定で有効な集合ちょうどに限る条件だけの形ではありません（account-baseline/ADR-0106 決定3、repository-wide/ADR-0209 決定4）", [x.path, x.role, x.address])
+	msg := sprintf("[PLAN-REGION-11] %s: %s の role の %s の、ec2:DescribeVpcs を許す Allow が、Resource \"*\" と、ec2:Region を既定で有効な集合ちょうどに限る条件だけの形ではありません（account-baseline/ADR-0105 決定3、repository-wide/ADR-0209 決定4）", [x.path, x.role, x.address])
 }
 
 deny contains msg if {
@@ -584,7 +584,7 @@ deny contains msg if {
 }
 
 # account-baseline のリージョンごとの読み取り（EBS の既定の暗号化）を持つ role には、既定の VPC の読み取りも在る
-# （account-baseline/ADR-0106 決定3）。文が消えると、Allow とそれを拒む Deny がともに消え、上の2つの規則は何も見ない。
+# （account-baseline/ADR-0105 決定3）。文が消えると、Allow とそれを拒む Deny がともに消え、上の2つの規則は何も見ない。
 baseline_reader(role) if {
 	some x in plan_apply_allows
 	x.role == role
@@ -604,5 +604,5 @@ deny contains msg if {
 	some role in ["plan", "apply"]
 	baseline_reader(role)
 	not describe_vpcs_ready(role)
-	msg := sprintf("[PLAN-REGION-11] %s の role が account-baseline のリージョンごとの読み取りを持つのに、ec2:DescribeVpcs を既定で有効な集合に限って許す Allow と、集合の外で拒む Deny の組がありません（account-baseline/ADR-0106 決定3）", [role])
+	msg := sprintf("[PLAN-REGION-11] %s の role が account-baseline のリージョンごとの読み取りを持つのに、ec2:DescribeVpcs を既定で有効な集合に限って許す Allow と、集合の外で拒む Deny の組がありません（account-baseline/ADR-0105 決定3）", [role])
 }

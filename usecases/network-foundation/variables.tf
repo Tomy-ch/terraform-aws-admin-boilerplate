@@ -3,7 +3,7 @@ variable "project" {
   type        = string
   nullable    = false
 
-  # ハイフンを許すと `<project>-<env>` の境目を名前から読めなくなる。42 は `<project>-sandbox` が modules/vpc の name の上限 50 に収まる長さ。
+  # ハイフンを許すと `<project>-<env>` の境目を名前から読めなくなる。42 文字の project でも `<project>-<env>` は modules/vpc の name の上限 50 に収まる。
   validation {
     condition     = can(regex("^[a-z0-9]{1,42}$", var.project))
     error_message = "project は英小文字と数字だけで、42 文字以下にしてください。"
@@ -11,13 +11,13 @@ variable "project" {
 }
 
 variable "env" {
-  description = "VPC を置くアカウントの env の token。workload を持つ dev・stg・prd・sandbox に限る。"
+  description = "VPC を置くアカウントの env の token。workload を持つ dev・stg・prd に限る。"
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env)
-    error_message = "env は dev / stg / prd / sandbox のいずれかにしてください。"
+    condition     = contains(["dev", "stg", "prd"], var.env)
+    error_message = "env は dev / stg / prd のいずれかにしてください。"
   }
 }
 
@@ -80,7 +80,7 @@ variable "flow_logs_retention_days" {
 }
 
 variable "flow_logs_deletion_protection" {
-  description = "VPC Flow Logs の Log Group の削除を拒むか。sandbox のように destroy する環境では false にする。"
+  description = "VPC Flow Logs の Log Group の削除を拒むか。destroy する環境では false にする。"
   type        = bool
   nullable    = false
 }

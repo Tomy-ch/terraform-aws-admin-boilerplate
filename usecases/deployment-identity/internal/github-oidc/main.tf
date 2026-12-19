@@ -26,26 +26,18 @@ locals {
     apply_identity  = { name = "${var.name_prefix}-ci-apply-identity", environment = "${var.env}-apply-identity" }
     unlock_identity = { name = "${var.name_prefix}-ci-unlock-identity", environment = "${var.env}-unlock-identity" }
     unlock          = { name = "${var.name_prefix}-ci-unlock", environment = "${var.env}-unlock" }
-    integration     = { name = "${var.name_prefix}-ci-integration", environment = "${var.env}-integration", envs = ["sandbox"] }
-    cleanup         = { name = "${var.name_prefix}-ci-cleanup", environment = "${var.env}-cleanup", envs = ["sandbox"] }
-    # Config の検証の role（deployment-identity/ADR-0201 決定25）。
-    integration_config = { name = "${var.name_prefix}-ci-integration-config", environment = "${var.env}-integration-config", envs = ["sandbox"] }
-    ops_plan           = { name = "${var.name_prefix}-ci-ops-plan", environment = "${var.env}-ops-plan" }
-    ops_apply          = { name = "${var.name_prefix}-ci-ops-apply", environment = "${var.env}-ops-apply" }
-    ops_verify         = { name = "${var.name_prefix}-ci-ops-verify", environment = "${var.env}-ops-verify" }
+    ops_plan        = { name = "${var.name_prefix}-ci-ops-plan", environment = "${var.env}-ops-plan" }
+    ops_apply       = { name = "${var.name_prefix}-ci-ops-apply", environment = "${var.env}-ops-apply" }
+    ops_verify      = { name = "${var.name_prefix}-ci-ops-verify", environment = "${var.env}-ops-verify" }
   }
 
-  # envs を持つ役割は、その env でだけ作る（deployment-identity/ADR-0001 決定1、ADR-0201 決定23-25）。
-  env_roles   = { for k, r in local.roles : k => r if contains(try(r.envs, [var.env]), var.env) }
-  integration = contains(keys(local.env_roles), "integration")
-
   # apply-identity は他の role を管理する権限を持つので、resource を分けて先に書き込む（deployment-identity/ADR-0201 決定4）。
-  ci_roles = { for k, r in local.env_roles : k => r if k != "apply_identity" }
+  ci_roles = { for k, r in local.roles : k => r if k != "apply_identity" }
 
   # role の作成を待たずに決まる ARN。apply-identity の policy が、まだ無い role を管理する権限を先に持てる。
-  role_arns = { for k, r in local.env_roles : k => "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${r.name}" }
+  role_arns = { for k, r in local.roles : k => "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${r.name}" }
 
-  trust_policies = { for k, r in local.env_roles : k => jsonencode({
+  trust_policies = { for k, r in local.roles : k => jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
@@ -91,7 +83,7 @@ moved {
 }
 
 resource "aws_iam_role_policies_exclusive" "this" {
-  for_each = local.env_roles
+  for_each = local.roles
 
   role_name    = local.all_roles[each.key].name
   policy_names = [local.all_policies[each.key].name]
@@ -423,7 +415,7 @@ resource "aws_iam_policy" "audit_evidence_read_2" {
   }
 }
 
-# image-registry の管理と読み取り。dev・stg・prd・sandbox の apply の role と、読み取りは plan の role にも付ける（deployment-identity/ADR-0201 決定13・17）。
+# image-registry の管理と読み取り。dev・stg・prd の apply の role と、読み取りは plan の role にも付ける（deployment-identity/ADR-0201 決定13・17）。
 resource "aws_iam_policy" "image_registry" {
   count = local.image_registry_policies ? 1 : 0
 
@@ -538,20 +530,6 @@ resource "aws_iam_role_policy_attachment" "plan_boundary_read" {
   depends_on = [aws_iam_role_policy_attachment.manage_2]
 }
 
-# 検証の role と掃除の role の、usecase ごとの文（deployment-identity/ADR-0201 決定7・21・23・24）。
-resource "aws_iam_policy" "replica" {
-  for_each = { for k, p in local.replica_policies : k => p if local.integration }
-
-  name = "${var.name_prefix}-ci-${each.key}"
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = each.value.statements
-  })
-
-  # 頁の作成と版の更新の権限は manage-3 に在る。
-  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_role_policy_attachment.manage_3]
-}
-
 # apply の role が作る role の permissions boundary。role を作る usecase ごとに1つ（deployment-identity/ADR-0201 決定15）。
 resource "aws_iam_policy" "boundary" {
   for_each = local.boundary_policy_names
@@ -574,27 +552,6 @@ resource "aws_iam_policy" "boundary" {
 
   # 論理名ごとの boundary は、apply-identity の role が manage-2 と boundary-read を持ってから作る。
   depends_on = [aws_iam_role_policy.apply_identity, aws_iam_role_policy_attachment.manage_2, aws_iam_role_policy_attachment.boundary_read]
-}
-
-# 検証の role と掃除の role の usecase ごとの policy の管理と付与（deployment-identity/ADR-0201 決定21）。検証の器の env の
-# apply-identity の role にだけ付ける。作成と付与の権限は核に在るので、核の書き込みの後に作る。
-resource "aws_iam_policy" "manage_3" {
-  count = length(local.replica_policy_attach_statements) > 0 ? 1 : 0
-
-  name = local.manage_3_policy_name
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = local.manage_3_statements
-  })
-
-  depends_on = [aws_iam_role_policy.apply_identity]
-}
-
-resource "aws_iam_role_policy_attachment" "manage_3" {
-  count = length(aws_iam_policy.manage_3)
-
-  role       = aws_iam_role.apply_identity.name
-  policy_arn = aws_iam_policy.manage_3[0].arn
 }
 
 # 付け外しは policy ごとの attachment に持たせ、policy_arn で policy を参照する（repository-wide/ADR-0301 決定21、deployment-identity/ADR-0201 決定7）。
@@ -807,17 +764,7 @@ resource "aws_iam_role_policy_attachment" "plan_governance_read_2" {
   policy_arn = aws_iam_policy.governance_read_2[0].arn
 }
 
-# Allow の頁を付ける前に、常駐リソースを守る inline Deny を有効にする。
-resource "aws_iam_role_policy_attachment" "replica" {
-  for_each = aws_iam_policy.replica
-
-  role       = aws_iam_role.this[local.replica_policies[each.key].role].name
-  policy_arn = aws_iam_policy.replica[each.key].arn
-
-  depends_on = [aws_iam_role_policy.this, aws_iam_role_policy_attachment.manage_3]
-}
-
-# サービス基盤のリポジトリへの払い出しの読み取り（policies_service.tf）。dev・stg・prd・sandbox の plan と apply-identity の role に付ける。
+# サービス基盤のリポジトリへの払い出しの読み取り（policies_service.tf）。dev・stg・prd の plan と apply-identity の role に付ける。
 resource "aws_iam_policy" "service_read" {
   count = local.service_provisioned ? 1 : 0
 
@@ -864,7 +811,7 @@ resource "aws_iam_role_policy_attachment" "plan_service_read" {
 }
 
 resource "aws_iam_role_policy_attachments_exclusive" "this" {
-  for_each = local.env_roles
+  for_each = local.roles
 
   role_name   = local.all_roles[each.key].name
   policy_arns = lookup(local.managed_policy_arns, each.key, [])
@@ -895,7 +842,6 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.image_registry_read,
     aws_iam_role_policy_attachment.image_registry_roles,
     aws_iam_role_policy_attachment.manage_2,
-    aws_iam_role_policy_attachment.manage_3,
     aws_iam_role_policy_attachment.boundary_read,
     aws_iam_role_policy_attachment.plan_boundary_read,
     aws_iam_role_policy_attachment.plan_workload_read,
@@ -910,7 +856,6 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.service_read,
     aws_iam_role_policy_attachment.plan_service_read,
     aws_iam_role_policy_attachment.service_manage,
-    aws_iam_role_policy_attachment.replica,
   ]
 }
 

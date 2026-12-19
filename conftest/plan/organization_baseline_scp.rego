@@ -565,7 +565,7 @@ guardduty_stop_shape if {
 }
 
 # account-baseline の設定を止める Action（account-baseline/ADR-0201 決定1）。例外の違う Config の Action と、そのほかに分ける（同 決定2）。
-# 既定の VPC と既定の subnet の作成は、主体の例外を持たない3つ目の文で拒む（同 決定7、account-baseline/ADR-0106 決定4）。
+# 既定の VPC と既定の subnet の作成は、主体の例外を持たない3つ目の文で拒む（同 決定7、account-baseline/ADR-0105 決定4）。
 baseline_actions := {
 	"config": {
 		"config:deleteconfigurationrecorder", "config:deletedeliverychannel", "config:deleteretentionconfiguration",

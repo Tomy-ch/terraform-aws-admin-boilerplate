@@ -6,7 +6,7 @@ ob_decl := {"unused_regions": {"used_regions": ["ap-northeast-1", "us-east-1"]}}
 
 ab_decl := {"regional": {"analyzer": "aws_accessanalyzer_analyzer"}}
 
-reference_instances := {"module.account_baseline_dev": "dev", "module.account_baseline_sandbox": "sandbox", "module.account_baseline_admin": "admin"}
+reference_instances := {"module.account_baseline_dev": "dev", "module.account_baseline_admin": "admin"}
 
 rs_decl := {"type": "aws_ecr_registry_scanning_configuration", "excluded_envs": ["admin"], "reference": {"root": "account-baseline", "instances": reference_instances}}
 
@@ -35,7 +35,7 @@ analyzer(instance, env) := {
 member(instance, env) := [analyzer(instance, env), good(instance, "ap-northeast-1"), good(instance, "us-east-1")]
 
 reference := plan_of("tmp/tf-policy/account-baseline.json", array.concat(
-	array.concat(member("module.account_baseline_dev", "dev"), member("module.account_baseline_sandbox", "sandbox")),
+	member("module.account_baseline_dev", "dev"),
 	[analyzer("module.account_baseline_admin", "admin")],
 ))
 
@@ -61,7 +61,7 @@ test_pass_reference if {
 
 # 実 plan（env の root）。apply の後の読み戻しは no-op で、after に値を持つ。
 test_pass_real_plan_readback if {
-	every env in ["security", "log-archive", "dev", "stg", "prd", "sandbox"] {
+	every env in ["security", "log-archive", "dev", "stg", "prd"] {
 		rcs := [noop(r) | some r in member("module.account_baseline", env)]
 		count(denies(plan_of(sprintf("tmp/ci-policy/%s-workload.json", [env]), rcs))) == 0
 	}
@@ -145,7 +145,7 @@ test_violation_unknown if {
 
 # analyzer の無い instance の設定は、ほかの instance が正しくても検査の外に落とさない。
 test_violation_config_without_instance if {
-	orphan := rsc("module.account_baseline_sandbox", "us-east-1", {"scan_type": "BASIC", "rule": []})
+	orphan := rsc("module.account_baseline_stg", "us-east-1", {"scan_type": "BASIC", "rule": []})
 	msgs := denies(plan_of("tmp/ci-policy/dev-workload.json", array.concat(member("module.account_baseline", "dev"), [orphan])))
 	only("[PLAN-RSC-04]", msgs)
 	some m in msgs
@@ -154,7 +154,7 @@ test_violation_config_without_instance if {
 
 # reference の plan は、宣言した instance と env の組がすべて在る。1つ欠けると落ちる。
 test_violation_reference_instance_missing if {
-	every missing in ["module.account_baseline_dev", "module.account_baseline_sandbox", "module.account_baseline_admin"] {
+	every missing in ["module.account_baseline_dev", "module.account_baseline_admin"] {
 		rcs := [r | some r in reference[0].contents.resource_changes; not startswith(r.address, sprintf("%s.", [missing]))]
 		msgs := denies(reference_with(rcs))
 		only("[PLAN-RSC-05]", msgs)
@@ -166,7 +166,7 @@ test_violation_reference_instance_missing if {
 # reference の instance の env が宣言と違えば落ちる。
 test_violation_reference_instance_env_mismatch if {
 	rcs := array.concat(
-		array.concat(member("module.account_baseline_dev", "stg"), member("module.account_baseline_sandbox", "sandbox")),
+		member("module.account_baseline_dev", "stg"),
 		[analyzer("module.account_baseline_admin", "admin")],
 	)
 	only("[PLAN-RSC-05]", denies(reference_with(rcs)))

@@ -18,20 +18,20 @@ mock_provider "aws" {
 
 override_resource {
   target = aws_iam_role.this
-  values = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-chat" }
+  values = { arn = "arn:aws:iam::123456789012:role/tabp-dev-ops-chat" }
 }
 
 override_resource {
   target = aws_iam_policy.read
-  values = { arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-ops-chat-read" }
+  values = { arn = "arn:aws:iam::123456789012:policy/tabp-dev-ops-chat-read" }
 }
 
 variables {
-  name                     = "tabp-sandbox-ops-chat"
+  name                     = "tabp-dev-ops-chat"
   slack                    = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" }
-  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
-  us_east_1                = { topic_arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
+  us_east_1                = { topic_arn = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1" }
+  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-dev-workload-boundary"
 }
 
 run "configuration" {
@@ -45,7 +45,7 @@ run "configuration" {
       aws_chatbot_slack_channel_configuration.this.logging_level,
       aws_chatbot_slack_channel_configuration.this.region,
       ] == [
-      "tabp-sandbox-ops-chat",
+      "tabp-dev-ops-chat",
       "T07EA123LEP",
       "C07EZ1ABC23",
       "NONE",
@@ -178,9 +178,9 @@ run "rejects_partition_outside_aws" {
   }
 
   variables {
-    topic_arn                = "arn:aws-us-gov:sns:us-gov-west-1:123456789012:tabp-sandbox-ops-notification"
+    topic_arn                = "arn:aws-us-gov:sns:us-gov-west-1:123456789012:tabp-dev-ops-notification"
     us_east_1                = null
-    permissions_boundary_arn = "arn:aws-us-gov:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+    permissions_boundary_arn = "arn:aws-us-gov:iam::123456789012:policy/tabp-dev-workload-boundary"
   }
 
   expect_failures = [aws_chatbot_slack_channel_configuration.this]

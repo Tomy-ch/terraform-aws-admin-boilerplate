@@ -88,28 +88,6 @@ run "log_archive_bucket" {
   }
 }
 
-# sandbox の Bucket は、このユースケースの検証のためだけに置く（ops-ledger/ADR-0101）。
-run "sandbox_bucket" {
-  command = apply
-
-  variables {
-    env = "sandbox"
-  }
-
-  override_resource {
-    target = module.ledger.aws_s3_bucket.this
-    values = {
-      id  = "tabp-sandbox-ops-ledger-123456789012-ap-northeast-1-an"
-      arn = "arn:aws:s3:::tabp-sandbox-ops-ledger-123456789012-ap-northeast-1-an"
-    }
-  }
-
-  assert {
-    condition     = module.ledger.retention == { mode = "GOVERNANCE", days = 1 } && module.ledger.force_destroy == true
-    error_message = "sandbox の保持が GOVERNANCE の1日でないか、force_destroy が無効です。"
-  }
-}
-
 # plan の role は manifest だけ、apply の role は `<env>/` の下を書ける（ops-ledger/ADR-0102）。文の完全一致は internal/ledger-bucket/tests/policy.tftest.hcl が持つ。
 run "writer_wiring" {
   command = apply
@@ -187,16 +165,16 @@ run "key_users" {
 }
 
 # Bucket Policy の上限は 20 KB（Amazon S3 User Guide「Bucket policies for Amazon S3」）、Key Policy の上限は 32 KB（AWS KMS Developer Guide「Quotas」）。
-run "policy_lengths_with_seven_envs" {
+run "policy_lengths_with_six_envs" {
   command = apply
 
   variables {
     project = "abcdefghi"
-    writers = { for i, e in ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"] : e => {
+    writers = { for i, e in ["admin", "security", "log-archive", "dev", "stg", "prd"] : e => {
       plan  = ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-plan"]
       apply = ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-apply"]
     } }
-    readers = { for i, e in ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"] : e => ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-verify"] }
+    readers = { for i, e in ["admin", "security", "log-archive", "dev", "stg", "prd"] : e => ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-verify"] }
   }
 
   override_data {
@@ -216,6 +194,6 @@ run "policy_lengths_with_seven_envs" {
 
   assert {
     condition     = length(module.ledger.bucket_policy) <= 20480 && length(module.ledger_key.key_policy) <= 32768
-    error_message = "7つの env で、Bucket Policy が 20,480 文字か、Key Policy が 32,768 文字を超えます: Bucket Policy ${length(module.ledger.bucket_policy)}、Key Policy ${length(module.ledger_key.key_policy)}"
+    error_message = "6つの env で、Bucket Policy が 20,480 文字か、Key Policy が 32,768 文字を超えます: Bucket Policy ${length(module.ledger.bucket_policy)}、Key Policy ${length(module.ledger_key.key_policy)}"
   }
 }
