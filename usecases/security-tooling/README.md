@@ -29,8 +29,11 @@
 | GuardDuty と保護プランを、どのリージョンで有効にするかの中身（`organization-baseline` の有効化の policy `guardduty-enablement`。型・policy・付け先は `organization-baseline` が持つ） | [security-tooling/ADR-0402](docs/adr/0402-guardduty-enablement-by-organization-policy.md) | 在る（このユースケースに resource は無い） |
 | Macie の委任管理者の組織の設定（使うリージョンごとに、新しいアカウントで Macie を自動で有効にする）と、security 自身の Macie の session（委任管理者の指定が有効にしたものを、呼ぶ root が import で取り込む） | [security-tooling/ADR-0403](docs/adr/0403-macie-organization-configuration.md) | 在る |
 | 既に在るメンバーアカウントを、Macie のメンバーにすること | [security-tooling/ADR-0403](docs/adr/0403-macie-organization-configuration.md) | 所有者の入口 `make setup-security-tooling-macie-members` が足す（Terraform は持たない。[理由](#macie-のメンバーを入口で足す理由)） |
+| security のアカウントの Security Hub CSPM の標準の購読（使うリージョンごとに AWS Foundational Security Best Practices v1.0.0 と CIS AWS Foundations Benchmark v1.2.0。このリポジトリの開発に使う組織だけ） | [security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」 | 月に1回の点検の間だけ在る <!-- sample:line --> |
 
-Security Hub の構成物は、このユースケースに無い（委任管理者の指定は `organization-baseline` が持ち、有効化と設定は別の決定が持つ）。Inspector の scan の設定（scan mode、deep inspection の path、ECR の再スキャンの期間、抑止の filter）は既定のままで、このユースケースは resource を置かない（[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md) 決定3）。finding は security のアカウントの Inspector に集まり、finding の通知は置いていない。GuardDuty の有効化は `organization-baseline` の有効化の policy が配り（[security-tooling/ADR-0402](docs/adr/0402-guardduty-enablement-by-organization-policy.md)）、finding の通知の rule はその detector の finding を受ける。finding の書き出しは、使うリージョンに detector が在ることを前提にし、無ければ plan で止まる。組織の analyzer の finding は security のアカウントの IAM Access Analyzer に集まり、finding の通知は置いていない。これらを止める操作と隠す操作の拒否は、[security-tooling/ADR-0201](docs/adr/0201-detection-stop-denied-by-scp.md) が決めている。
+Security Hub CSPM の標準・control・組織の設定・リージョンの集約は、どのユースケースにも無い（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md)）。`organization-baseline` が使うリージョンごとに security を委任管理者に指定し、その指定が、security のアカウントの、そのリージョンの Security Hub CSPM を有効にする（Security Hub User Guide）。標準と control の状態は Terraform の外にあり、plan には現れない。Inspector の scan の設定（scan mode、deep inspection の path、ECR の再スキャンの期間、抑止の filter）は既定のままで、このユースケースは resource を置かない（[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md) 決定3）。finding は security のアカウントの Inspector に集まり、finding の通知は置いていない。GuardDuty の有効化は `organization-baseline` の有効化の policy が配り（[security-tooling/ADR-0402](docs/adr/0402-guardduty-enablement-by-organization-policy.md)）、finding の通知の rule はその detector の finding を受ける。finding の書き出しは、使うリージョンに detector が在ることを前提にし、無ければ plan で止まる。組織の analyzer の finding は security のアカウントの IAM Access Analyzer に集まり、finding の通知は置いていない。これらを止める操作と隠す操作の拒否は、[security-tooling/ADR-0201](docs/adr/0201-detection-stop-denied-by-scp.md) が決めている。
+
+このリポジトリの開発に使う組織では、security のアカウントの標準の購読を、月に1回の点検の間だけ、このユースケースが持つ（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」）。 <!-- sample:line -->
 
 ## 実行形態とネットワーク境界
 
@@ -97,6 +100,7 @@ supported:
 - 使うリージョンごとの、Macie の委任管理者の組織の設定（`auto_enable = true`）と、委任管理者の指定が有効にした security の Macie の session の取り込み（[security-tooling/ADR-0403](docs/adr/0403-macie-organization-configuration.md)）
 - 既に在るメンバーアカウント（共有のアカウントの ID の一覧の security のほかのすべて）を、所有者の入口 `make setup-security-tooling-macie-members` で、使うリージョンごとに1回だけ Macie のメンバーに足すこと（同）
 - 使うリージョンごとの、組織を対象にした IAM Access Analyzer の外部アクセスの analyzer 1つ（[security-tooling/ADR-0303](docs/adr/0303-organization-access-analyzer.md)）
+- このリポジトリの開発に使う組織で、security のアカウントの使うリージョンごとに、2つの標準の購読を、月に1回の点検の間だけ置くこと（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」） <!-- sample:line -->
 
 unsupported:
 
@@ -115,6 +119,7 @@ unsupported:
 - 調査用の role に、保持と legal hold の読み取りと、保管庫の書き込み・削除を許すこと（[security-tooling/ADR-0501](docs/adr/0501-audit-evidence-reader-role.md)）
 - このユースケースから GuardDuty と保護プランを有効・無効にすること。`organization-baseline` の有効化の policy が持つ（[security-tooling/ADR-0402](docs/adr/0402-guardduty-enablement-by-organization-policy.md)）。委任管理者の組織の設定（auto-enable）、`RDS_DATA_RISK`・`AI_ANALYST`、Malware Protection for S3、detector の `finding_publishing_frequency` と tag
 - GuardDuty の finding の書き出しの宛先を GuardDuty の受けの Bucket のほかにすること、prefix・tag・書き出しの頻度を変えること、使うリージョンの外の書き出し。`modules/default-regions` の `used_by_partition` が持たない partition（`aws` のほか）では plan を止める（[security-tooling/ADR-0104](docs/adr/0104-guardduty-finding-export.md)）
+- Security Hub CSPM の標準・control・組織の設定（新しいアカウントでの自動の有効化）・central configuration・Security Hub CSPM の Organizations の policy・リージョンの集約（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md)）。足すときは、その変更が ADR-0404 を改める
 - AWS Config の組織のルールと conformance pack（[security-tooling/ADR-0301](docs/adr/0301-no-organization-config-rules.md)）。配布に要る委任の登録（`config-multiaccountsetup.amazonaws.com`）も持たない
 - `modules/default-regions` の `used_by_partition` が持たない partition（`aws` のほか）。Macie を置くリージョンが決まらないので、plan を止める（[security-tooling/ADR-0403](docs/adr/0403-macie-organization-configuration.md)）
 - Macie の session を、このユースケースから作ること・止めること・設定を変えること（`status`・`finding_publishing_frequency`）。CI の role は `EnableMacie`・`DisableMacie`・`UpdateMacieSession` を持たない。session の削除の plan は `PLAN-STATE-01` が落とす
@@ -144,6 +149,7 @@ unsupported:
 - 先に apply が要るもの: security の identity root（trail と Log Group と role の権限、GuardDuty の finding の通知の rule と queue の権限、finding の書き出し先の権限（書き出し先の作成・更新・削除と、GuardDuty の受けの Bucket の `s3:GetBucketLocation`・`s3:PutObject`）、Config の aggregator の権限と Config への PassRole、boundary、log-archive の鍵の DescribeKey）、log-archive の workload root（`audit-evidence` の Key Policy が、trail を作る security のアカウントに alias の ARN からの DescribeKey を許す。GuardDuty の受けの Bucket とその folder が在り、その Bucket Policy と鍵の Key Policy が、`writers.guardduty` の detector の書き出しを許す）、CloudTrail と Config の信頼アクセス（人の手順 3.9）と、Config の委任管理者の指定（管理アカウントの identity root）
 - IAM Access Analyzer: 次の順に行う。(1) 信頼アクセスを人の手順で有効にし、確かめる（`docs/setup/organization-baseline.md` の 3.9。委任管理者の登録は、信頼アクセスが有効でないと `SERVICE_ACCESS_NOT_ENABLED` で拒まれる）。(2) 管理アカウントの identity root で、Access Analyzer の委任管理者を security に指定する（`organization-baseline`）。(3) security の identity root で、security の CI の plan と apply の role に、使うリージョンの組織の analyzer の読み取りと作成の権限を足す。(4) security の workload root を apply する。security の workload root の中で、`account-baseline` のアカウントの analyzer と組織の analyzer の作成の順は決まっていない（依存を宣言していない）。security の CI の apply の role は、`account-baseline` の分として Access Analyzer の service-linked role の作成の権限を持つ
 - Macie: 先に、管理アカウントの identity root で、使うリージョンごとに Macie の委任管理者を security に指定する（`organization-baseline`。指定が security の Macie を有効にする）。security の identity root で、security の CI の plan と apply の role に Macie の権限（組織の設定の読み書きと、session の読み取り）を足す。メンバーの作成は CI に与えない
+- Security Hub CSPM の標準の購読（このリポジトリの開発に使う組織だけ）: 先に、security の identity root で、security の CI の plan と apply の role に、標準の購読の権限を足して適用する。その後に、購読を置く security の workload root の変更を出す <!-- sample:line -->
 - 判断 Issue: #473（このユースケース）、#610（break-glass と root の通知）
 
 ## 検証方法
@@ -204,6 +210,14 @@ mock では検出できない故障モード:
 - そのため Terraform はメンバーを持たず、security の CI の role に `CreateMember` を与えない。所有者が `make setup-security-tooling-macie-members`（`docs/setup/security-tooling.md` の 3.7）で1回足す。相手は共有のアカウントの ID の一覧の security のほかのすべてで、メールは管理アカウントの資格情報で組織のアカウントの一覧から読む。組織に新しく加わるアカウントは、組織の設定の `auto_enable` が覆う
 - メンバーの状態は state にも drift の検出にも載らない。`make setup-security-tooling-macie-check` が、使うリージョンごとにすべての組が `Enabled` であることを見る
 
+## Security Hub CSPM の標準を有効にするか
+
+推奨は、資源を置いた後に、継続した検出の措置として、組織のアカウントで Security Hub CSPM の標準を有効にすることである。標準の control は、組織に配らない AWS Config のルール（[security-tooling/ADR-0301](docs/adr/0301-no-organization-config-rules.md) の種類 A）の評価を負う。標準が有効でないアカウントとリージョンでは、その評価は行われない。
+
+費用は、security check の数、ほかのサービスから取り込む finding の数、security check に要る AWS Config の構成項目で決まる。資源の数と、有効にするアカウントとリージョンの数で増える（AWS Security Hub CSPM の料金の頁）。無料期間は30日で、Security Hub CSPM を有効にしたアカウントとリージョンの組ごとに付く。期間の中では、使い続けたときの月の費用の見積もりが出る（同）。security のアカウントで有効な標準と、無料期間の残りは、アカウントとリージョンごとに読む。この期間と見積もりで額を確かめ、保守費として出せるかを費用の持ち主と相談してから決める。確かめ方は [手順書の 3.11](../../docs/setup/security-tooling.md#311-security-hub-cspm-の費用を確かめる) が持つ。
+
+有効にすると決めたら、組織への構成（Security Hub CSPM の declarative policy か central configuration）を Terraform で持つ変更を足し、ADR-0404 を改める。SCP `deny-detection-stop` が付いた OU のアカウントでは、security の CI の apply の role のほかの主体は、標準を止めること、control を変えること、組織の設定と configuration policy を変えることと外すことを拒まれる（[security-tooling/ADR-0201](docs/adr/0201-detection-stop-denied-by-scp.md)）。そこで要らない標準を止めるのも、security の CI の apply を経る変更である。
+
 ## 保証しないもの
 
 - CloudWatch Logs の取り込みの料金。量は trail を置いてから、Log Group の `IncomingBytes` で確かめる
@@ -219,6 +233,7 @@ mock では検出できない故障モード:
 - IAM Access Analyzer の組織の analyzer について: 組織の各アカウントの資源の外部アクセスが finding になること、使うリージョンの外の資源の外部アクセス（そのリージョンには組織の analyzer を置かない）、finding が人に知らされること（通知は置かない）。一覧は [security-tooling/ADR-0303](docs/adr/0303-organization-access-analyzer.md) の保証範囲が持つ
 - `audit-evidence` の trail の名前と、このユースケースの trail の名前の一致。両側を `<project>-organization` に固定するテストはそれぞれに在るが、2つの root の plan を突き合わせる検査は無い
 - Macie について: 組織の設定が新しいアカウントで Macie を有効にすること、既に在るメンバーアカウントがメンバーであり続けること（入口で足した後は、確かめの入口だけが見る）、メンバーの Bucket の監視が動くこと、自動の機微データ検出が `ENABLED`・`ALL` であり続けること（確かめの入口を打ったときだけ分かる）、自動の機微データ検出が鍵の外の object を実際に検査すること、Macie の料金。一覧は [security-tooling/ADR-0403](docs/adr/0403-macie-organization-configuration.md) の保証範囲が持つ
+- Security Hub CSPM について: どの標準と control が、組織のどのアカウントとリージョンで有効か、finding が人に知らされること、費用。一覧は [security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の保証範囲が持つ
 
 ## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
 
@@ -226,6 +241,7 @@ mock では検出できない故障モード:
 
 - 参照した一次資料: [AWS SRA の Security Tooling のアカウント](https://docs.aws.amazon.com/prescriptive-guidance/latest/security-reference-architecture/security-tooling.html)、CloudTrail User Guide（[Organization trails](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/creating-trail-organization.html)、[Prepare for creating a trail for your organization](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/creating-an-organizational-trail-prepare.html)、[Delegated administrator](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-delegated-administrator.html)、[Role policy document for CloudTrail to use CloudWatch Logs](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-required-policy-for-cloudwatch-logs.html)、[Concepts](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-concepts.html)、[AWS console sign-in events](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-aws-console-sign-in-events.html)）、[CloudWatch Logs User Guide の KMS による暗号化](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html)、[IAM User Guide の CloudTrail との統合](https://docs.aws.amazon.com/IAM/latest/UserGuide/cloudtrail-integration.html)、Amazon EventBridge User Guide（[CloudTrail の事象](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-service-event-cloudtrail.html)、[リージョン越え](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-region.html)）、[Amazon SNS の鍵の管理](https://docs.aws.amazon.com/sns/latest/dg/sns-key-management.html)、[Security Hub の CloudTrail の control](https://docs.aws.amazon.com/securityhub/latest/userguide/cloudtrail-controls.html)・[CloudWatch の control](https://docs.aws.amazon.com/securityhub/latest/userguide/cloudwatch-controls.html)、[Service Authorization Reference の AWS KMS](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awskeymanagementservice.html)、hashicorp/terraform-provider-aws#51505
 - AWS Provider 6.73.0（このリポジトリの lock の版）の `aws_cloudtrail` の schema と `internal/service/cloudtrail/trail.go`（作成・読み取り・更新で呼ぶ API）
+- Security Hub CSPM（参照日: 2026-12-17）: Security Hub User Guide の「Designating a delegated administrator」「Central configuration」「Free trial」、AWS Security Hub CSPM の料金の頁
 - GuardDuty の finding の通知（参照日: 2026-12-08）: GuardDuty User Guide（[Processing GuardDuty findings with Amazon EventBridge](https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_findings_eventbridge.html)、[Getting started with GuardDuty](https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_settingup.html)）、Amazon EventBridge User Guide（[Using dead-letter queues to process undelivered events](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-rule-dlq.html)、[Troubleshooting Amazon EventBridge](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-troubleshooting.html)、[Monitoring Amazon EventBridge](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-monitoring.html)）、Amazon SQS Developer Guide（[Key management](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html)）。AWS Provider 6.73.0 の `aws_cloudwatch_event_rule`・`aws_cloudwatch_event_target`・`aws_sqs_queue`・`aws_sqs_queue_policy`・`aws_cloudwatch_metric_alarm` の schema（`terraform validate` で引数の名前を確かめた）
 - AWS Config のルールと conformance pack（参照日: 2026-12-08）: [AWS SRA の Security Tooling のアカウント](https://docs.aws.amazon.com/prescriptive-guidance/latest/security-reference-architecture/security-tooling.html)と、[その checklist](https://docs.aws.amazon.com/prescriptive-guidance/latest/security-reference-architecture/checklist.html)、AWS Config の FAQ
 - GuardDuty の有効化（参照日: 2026-12-09・11）: AWS Organizations User Guide（[Amazon GuardDuty policies](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_guardduty.html)、[GuardDuty policy syntax](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_guardduty_syntax.html)）、GuardDuty User Guide（[Managing accounts using organization policies](https://docs.aws.amazon.com/guardduty/latest/ug/guardduty-organization-policies.html)、[How organization policies work](https://docs.aws.amazon.com/guardduty/latest/ug/guardduty-organization-policies-how-it-works.html)）、GuardDuty API Reference（[GetDetector](https://docs.aws.amazon.com/guardduty/latest/APIReference/API_GetDetector.html)、[DetectorFeatureConfigurationResult](https://docs.aws.amazon.com/guardduty/latest/APIReference/API_DetectorFeatureConfigurationResult.html)）、[AWS SRA の checklist](https://docs.aws.amazon.com/prescriptive-guidance/latest/security-reference-architecture/checklist.html) の Amazon GuardDuty の行、[Amazon GuardDuty pricing](https://aws.amazon.com/guardduty/pricing/)
@@ -278,6 +294,7 @@ mock では検出できない故障モード:
 - trail の `kms_key_id` に alias の ARN を渡すこと（API は受ける）: CloudTrail は key の ARN を返すので、plan に差分が残り続ける
 - provider の文書の「`is_organization_trail` は管理アカウントでだけ作れる」: AWS の文書（Delegated administrator）は委任管理者からの作成を認める。AWS の文書に従う
 - 組織の trail を作る主体の最小権限のうち4つ（信頼アクセスの有効化と無効化、service-linked role の作成、S3 の暗号化の設定）: deployment-identity/ADR-0201 の「公式推奨からの逸脱」
+- Security Hub CSPM の declarative policy（Security Hub User Guide の推奨）と central configuration（AWS SRA）で、組織に標準を構成すること: [security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「公式推奨からの逸脱」
 
 ## 公式推奨からの逸脱（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定11）
 
@@ -294,3 +311,7 @@ GuardDuty の finding の通知を、provider の region の1リージョンに�
 AWS Config の組織のルールと conformance pack を配らないこと（SRA は、共通の組織のルールを委任管理者から配ることを、checklist は conformance pack を一様に配ることを SHOULD とする）の記録は、[security-tooling/ADR-0301](docs/adr/0301-no-organization-config-rules.md) の「公式推奨からの逸脱」が持つ。
 
 管理アカウントを Macie のメンバーにすること、Macie の service-linked role に state・出力・証跡の鍵の復号を許すこと（AWS SRA）から外れる記録は、[security-tooling/ADR-0403](docs/adr/0403-macie-organization-configuration.md) の「公式推奨からの逸脱」が持つ。
+
+Security Hub CSPM を、declarative policy（Security Hub User Guide）でも central configuration（AWS SRA）でも組織に構成しないことの記録は、[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「公式推奨からの逸脱」が持つ。
+
+このリポジトリの開発に使う組織で、Security Hub CSPM の標準を月に1回の点検の間のほかは止めることの記録は、[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」が持つ。 <!-- sample:line -->
