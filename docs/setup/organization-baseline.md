@@ -299,14 +299,14 @@ break-glass の user の `aws login` のセッションから、break-glass の 
    - 入口は、そのアカウントの CI の入口が全文を置く先（plan の `pr/`、drift の `branch/`、apply の `apply/`。identity root と workload root のそれぞれ）ごとに、最新の全文を選ぶ
    - 全文を `<project>-terraform-plan` の role が取り出せ、state の鍵で暗号化されていること。同じ全文を `DENY_PROFILES` の role が読むと `AccessDenied` になること。`<project>-terraform-plan` の role が、state Bucket の identity root の state を読むと `AccessDenied` になること
    - `PROFILE` が `<project>-terraform-plan` の role でないとき、`DENY_PROFILES` に `<project>-read-only`（管理アカウントでは `<project>-organization-admin` も）の role が無いときは、S3 を読まずに終わる
-   - `object が在る` の行が `❌` なら、その入口の run を待ってやり直す。`取り出せる` の行が `✅` で `暗号化され` の行だけが `❌` で、その入口の最後の run が、2つの出力の Bucket を state の鍵へ切り替える apply より前なら、最新の全文は切り替えの前の版（出力の鍵で暗号化されたもの）でありうる。その入口で切り替えの後の run が全文を1件書くのを待ってやり直す。切り替えの後の run の全文で同じ行が `❌` なら、待たずに、その行を確認に通らない項目として扱う（鍵のほかに、空の全文と SHA-256 の欠けでも `❌` になる）
+   - `object が在る` の行が `❌` なら、その入口の run を待ってやり直す。`取り出せる` の行が `✅` で `暗号化され` の行だけが `❌` なら、その行を確認に通らない項目として扱う（鍵のほかに、空の全文と SHA-256 の欠けでも `❌` になる）
    - 最後の行が `❌ 確認に通らない項目があります` なら、確かめは終わっていて、上の `❌` の行が通らなかった項目である。最後の行がそれ以外の `❌` の診断（aws の失敗、読めない応答、宣言の読みの失敗）なら、そこで止まっていて、先に `✅` の行が出ていても確かめは終わっていない（資格情報の期限、profile の名前、網を見てやり直す）
 
    入口は読み取りだけを行い、全文を手元のファイルに書かない。Bucket の名前・アカウントの ID・key は入口が組み、出力に出さない。入口が見るのは、最新の全文を取り出せることと拒まれることまでで、取り出した中身が、ログが名指す run の全文であることは見ない。資格情報のアカウントは、Bucket の名前（env とアカウントを含む）が在ることでだけ確かめる。終えたら、[SSO の一時の profile](#sso-の一時の-profile) の手順3・4 のとおりに `<project>-terraform-plan-temp` を消す。管理アカウントでは `<project>-org-admin-temp-sso` も消す。結果は env の名前と成否だけを Pull Request に書く
 
 #### plan と apply の全文を読む
 
-CI の plan と apply の全文は、state の鍵の Key Policy が読み手に名指す `<project>-terraform-plan` の permission set の role で読む（[state-backend/ADR-0201](../../usecases/state-backend/docs/adr/0201-plan-output-bucket.md) 決定10）。2つの出力の Bucket を state の鍵へ切り替える前に書いた版は、出力の鍵の Key Policy が同じ role を名指すので、同じ手順で読める（同 決定5）。Key Policy は role の名前の pattern（`AWSReservedSSO_<project>-terraform-plan_*`）で名指すので、名前が `<project>-terraform-plan_` で始まる別の permission set を作って割り当てれば、その role も読める（同 決定10 の但し書き）。`<project>-terraform-plan` は日常の profile にしない（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定7）。
+CI の plan と apply の全文は、state の鍵の Key Policy が読み手に名指す `<project>-terraform-plan` の permission set の role で読む（[state-backend/ADR-0201](../../usecases/state-backend/docs/adr/0201-plan-output-bucket.md) 決定10）。Key Policy は role の名前の pattern（`AWSReservedSSO_<project>-terraform-plan_*`）で名指すので、名前が `<project>-terraform-plan_` で始まる別の permission set を作って割り当てれば、その role も読める（同 決定10 の但し書き）。`<project>-terraform-plan` は日常の profile にしない（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定7）。
 
 特定の run の全文を人が読むときの手順である（失敗の診断、plan の差分の読み直し）。読めることと読めないことの確かめは、上の手順9 の入口で行う。
 
@@ -316,7 +316,7 @@ CI の plan と apply の全文は、state の鍵の Key Policy が読み手に�
 4. `openssl dgst -sha256 -binary tmp/full-output.txt | base64` が、ログの `sha256=` の値と同じであることを確かめる
 5. 読み終えたら `tmp/full-output.txt` を消し、下の [SSO の一時の profile](#sso-の一時の-profile) の手順3・4 のとおりに `<project>-terraform-plan-temp` を消す
 
-この permission set に許す state の鍵と出力の鍵の復号は、2つの出力の Bucket の object に限る。state Bucket の state と lock file は、state の鍵で暗号化されていれば、この profile でも読めない。
+この permission set に許す state の鍵の復号は、2つの出力の Bucket の object に限る。state Bucket の state と lock file は、state の鍵で暗号化されていれば、この profile でも読めない。
 
 #### SSO の一時の profile
 
@@ -342,6 +342,65 @@ CI の plan と apply の全文は、state の鍵の Key Policy が読み手に�
    別のアカウントへ移るときは、`sso_account_id` だけを打ち直す
 3. 終えたら、`~/.aws/config` から `[profile <名前>]` の節を消す（`aws` に節を消すコマンドは無い）。SSO から取った role の資格情報は `~/.aws/cli/cache` に残り、permission set のセッションの長さが過ぎるまで使えるので、`~/.aws/cli/cache` の file もすべて消す（ほかの profile の分は、次の呼び出しで取り直す）
 4. `aws configure list-profiles | grep -E '^[0-9]{12}_|terraform-plan-temp|org-admin-temp'` が何も出さないことを確かめる。ポータルの既定の名前（`<アカウント ID>_<permission set>`）の節が出たら、前の Access keys の写しの残りなので消す
+
+#### 旧の出力の鍵を退役する
+
+2つの出力の Bucket を state の鍵へ寄せ、旧の出力の鍵を Terraform の state から外す変更の apply が、6つの identity root（admin・security・log-archive・dev・stg・prd）で済んだ後に行う。旧の出力の鍵は、本リポジトリの `alias/<project>-<env>-tfoutput` の6本と、払い出しの `alias/<project>-svc-<env>-tfoutput`（dev・stg・prd）の3本である。CI の role は鍵の削除を予約できないので、break-glass の role で予約する（[state-backend/ADR-0002](../../usecases/state-backend/docs/adr/0002-service-state-backend.md) 決定7、[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定18）。
+
+2つの入口は、6つの env のアカウントを1回で回す。`PROFILES`・`READ_PROFILES` は `<env>=<profile>` を空白で区切った並びで、6つの env をちょうど1回ずつ渡す。欠けも余りも、どのアカウントにも打つ前に止まる。region は各 env の identity root の provider から読む。
+
+- 読み取りの profile は、各アカウントの `<project>-read-only` の permission set の role で作る（上の日常の profile と同じ作り方）。入口は、資格情報が permission set の role のセッションで、その permission set が `<project>-read-only` で、組織が共有するアカウントの ID の一覧でその env のアカウントであることを確かめる
+- break-glass の profile は、3.10 と 3.14 の名前の規約（`<project>-<env>-breakglass`）の profile である。入口は、資格情報が同じアカウントの `<project>-break-glass` の role のセッションであることを確かめる
+
+1. 版の照合（読むだけ）。旧の鍵で暗号化された版が出力の Bucket に残っていないことを確かめる
+
+   ```sh
+   make setup-state-backend-output-key-versions PROFILES="admin=<read-only の profile> security=<read-only の profile> log-archive=<read-only の profile> dev=<read-only の profile> stg=<read-only の profile> prd=<read-only の profile>" REQUIRE_SWITCHED=1
+   ```
+
+   - 18の出力の Bucket（本リポジトリの plan と apply の12、払い出しの6）の既定の鍵と、全版の鍵（版ごとの `head-object` の `SSEKMSKeyId`）を読む。削除の印は数だけ数える
+   - 本リポジトリの Bucket は、既定の鍵が state の鍵で、旧の鍵と、state の鍵でも旧の鍵でもない鍵の版が0件であること。state の鍵の版は在ってよい
+   - 払い出しの Bucket は、版も削除の印も0件であること。既定の鍵は、`REQUIRE_SWITCHED=1` なら払い出しの state の鍵（予約の前の判定）、無ければ払い出しの旧の出力の鍵（変更の merge の前の判定）であること
+   - 読み取りの失敗（`AccessDenied` を含む）、頁が終わらない一覧、`SSEKMSKeyId` の無い版は、そこまでを0件として出さずに止まる
+2. 退役の事前表示（書かない）。`APPLY=` を明示し、親の環境の `APPLY=1` をこの呼び出しに持ち込まない
+
+   ```sh
+   make setup-state-backend-output-key-retire PROFILES="admin=<break-glass の profile> security=<break-glass の profile> log-archive=<break-glass の profile> dev=<break-glass の profile> stg=<break-glass の profile> prd=<break-glass の profile>" READ_PROFILES="admin=<read-only の profile> security=<read-only の profile> log-archive=<read-only の profile> dev=<read-only の profile> stg=<read-only の profile> prd=<read-only の profile>" EVIDENCE=tmp/owner/b3-retire/apply-evidence.json APPLY=
+   ```
+
+   入口は、どの env にも書く前に、6つの env のすべてで次を読み取りだけで確かめ、1つでも欠ければ非ゼロで終わる。
+
+   - `EVIDENCE` の記録（下の表）の形と揃い
+   - カスタマー管理ポリシー `<project>-<env>-ci-apply-identity-manage` の既定の版に `ManageOutputKey` の文が無いこと（policy や版を読めないことを「文が無い」と読まない）
+   - 9本の鍵を ID で読めて、状態が `Enabled` か `PendingDeletion` であること。`NotFound`・`Disabled` ほかは止まる
+   - 9本の ID が互いに異なり、各アカウントの `alias/<project>-<env>-tfstate`（払い出しの env では `alias/<project>-svc-<env>-tfstate` も）の参照先と重ならないこと。`-tfoutput` の alias が在れば、その参照先が退役の ID と同じであること
+   - 手順1 の `REQUIRE_SWITCHED=1` と同じ判定
+   - 払い出しの `Enabled` の鍵の Key Policy が、下の控えと照らして進められる形であること
+
+   対象の9本と、それぞれに書くことを出す。9本とも `PendingDeletion` で alias が無ければ、何も書かずに 0 で終わる
+3. 書き込み。手順2 の出力を確かめてから打つ
+
+   ```sh
+   make setup-state-backend-output-key-retire PROFILES="admin=<break-glass の profile> security=<break-glass の profile> log-archive=<break-glass の profile> dev=<break-glass の profile> stg=<break-glass の profile> prd=<break-glass の profile>" READ_PROFILES="admin=<read-only の profile> security=<read-only の profile> log-archive=<read-only の profile> dev=<read-only の profile> stg=<read-only の profile> prd=<read-only の profile>" EVIDENCE=tmp/owner/b3-retire/apply-evidence.json APPLY=1
+   ```
+
+   - 入口は手順2 の確かめをやり直し、最初の書き込みの前に project の名前の打ち込みを求める。拒んだとき・端末でないときは、控えも AWS も書かずに非ゼロで終わる
+   - 本リポジトリの6本は、`Enabled` なら鍵 ID を指定して30日の待ちで削除を予約し、alias が在ればその後に消す
+   - 払い出しの3本は、`Enabled` なら、今の Key Policy を `tmp/owner/b3-retire/<env>-svc-tfoutput-<鍵 ID>-key-policy.json` に初回だけ保存し（既に在る控えは置き換えない。`tmp`・`tmp/owner`・`tmp/owner/b3-retire` が symlink なら書かない）、その後に Sid `BreakGlassKeyRetire` の1文（break-glass の role に `kms:ScheduleKeyDeletion` と `kms:DeleteAlias` だけを許す）を足して読み戻し、削除を予約し、alias が在れば消す。今の Key Policy が控えに同じ1文を足した形なら、put を飛ばして予約から進む
+   - `PendingDeletion` の鍵には、Key Policy の書き換えと予約を繰り返さず、alias が残っていれば alias だけを消す。alias は、消す直前に参照先を読み直し、退役の ID と同じときだけ消す
+   - 終わりに9本を鍵 ID で読み戻し、どれも `PendingDeletion` で削除の予定日が在り、alias が無いときだけ 0 で終わる
+   - 途中で止まったときは、同じコマンドを打ち直す。入口は鍵 ID で状態を読み、済んだ鍵を飛ばす
+
+`EVIDENCE` は、6つの identity root の分の行を持つ JSON の配列である。1行は次の欄を持つ。入口は記録の形と揃いを確かめるだけで、記録が事実であること（run が実在し成功したこと）は確かめず、`gh` も起動しない。読んだ記録は手順2・3 の出力に出すので、目で照らす。
+
+| 欄 | 値 |
+| --- | --- |
+| `root` | `admin-identity`・`security-identity`・`log-archive-identity`・`dev-identity`・`stg-identity`・`prd-identity` のどれか。6行で重ならない |
+| `pr1_revision` | 旧の鍵を state から外した変更の merge commit（40桁）。6行で同じ |
+| `apply_run`・`apply_attempt`・`apply_result` | その root のデプロイの apply の run と attempt と結果。結果は `success` |
+| `pr1_plan_run`・`pr1_plan_attempt`・`pr1_plan_result`・`pr1_plan_forgets` | その root の、上の変更の Pull Request の plan の run と attempt と、照合の結果と forget の件数。結果は `pass`、件数は admin・security・log-archive が `3`、dev・stg・prd が `5` |
+| `pr2_revision` | 後の片付けの変更の head の commit（40桁）。6行で同じ |
+| `pr2_plan_run`・`pr2_plan_attempt`・`pr2_plan_changes` | その root の、片付けの変更の plan の run と attempt と、旧の鍵の address の変更の件数。件数は `0` |
 
 ### 3.13 Identity Center の user が MFA を失ったとき
 

@@ -36,7 +36,7 @@ variable "state_key_arn" {
 }
 
 variable "output_key_arn" {
-  description = "plan と apply の出力の鍵の ARN。plan と apply-identity の鍵の Action と、apply の role の鍵の Deny の Resource をこの鍵に絞る。"
+  description = "退役中の旧の出力の鍵の ARN（identity root が鍵 ID から組む）。apply の role と boundary の鍵の Deny の Resource と、その鍵を Terraform の管理から外す apply の refresh の読み取り（plan と apply-identity の ReadOutputKey）にだけ使う（deployment-identity/ADR-0201 決定4）。"
   type        = string
 }
 
@@ -163,8 +163,7 @@ variable "service" {
       apply = string
     })
     key_alias_names = object({
-      state  = string
-      output = string
+      state = string
     })
     contract_version = string
     state_keys       = set(string)

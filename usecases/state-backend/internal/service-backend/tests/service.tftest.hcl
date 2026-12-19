@@ -53,12 +53,12 @@ run "names" {
   }
 
   assert {
-    condition     = output.key_alias_names == { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }
-    error_message = "払い出す鍵の alias が alias/<project>-svc-<env>-tfstate・-tfoutput になっていません。"
+    condition     = output.key_alias_names == { state = "alias/tabp-svc-dev-tfstate" }
+    error_message = "払い出す鍵の alias が alias/<project>-svc-<env>-tfstate の1つになっていません。"
   }
 
   assert {
-    condition     = aws_kms_alias.state.name == output.key_alias_names.state && aws_kms_alias.output.name == output.key_alias_names.output
+    condition     = aws_kms_alias.state.name == output.key_alias_names.state
     error_message = "alias の resource と出力の名前が食い違っています。"
   }
 }
@@ -67,7 +67,7 @@ run "keys" {
   command = plan
 
   assert {
-    condition = alltrue([for k in [aws_kms_key.state, aws_kms_key.output] :
+    condition = alltrue([for k in [aws_kms_key.state] :
       k.key_usage == "ENCRYPT_DECRYPT" && k.customer_master_key_spec == "SYMMETRIC_DEFAULT" && k.multi_region == false && k.is_enabled == true &&
       k.enable_key_rotation == true && k.rotation_period_in_days == 365 && k.deletion_window_in_days == 30 && k.bypass_policy_lockout_safety_check == false
     ])
@@ -75,12 +75,12 @@ run "keys" {
   }
 }
 
-# 2本に共通の文。暗号操作を名指した相手だけに許し、アカウントへの委任は break-glass に限った回復の1文。
+# 管理と回復の文。暗号操作を名指した相手だけに許し、アカウントへの委任は break-glass に限った回復の1文。
 run "key_policies_common" {
   command = plan
 
   assert {
-    condition = alltrue([for doc in [jsondecode(output.state_key_policy), jsondecode(output.output_key_policy)] :
+    condition = alltrue([for doc in [jsondecode(output.state_key_policy)] :
       [for s in doc.Statement : s if s.Sid == "BreakGlassKeyRecovery"] == [{
         Sid       = "BreakGlassKeyRecovery"
         Effect    = "Allow"
@@ -94,14 +94,14 @@ run "key_policies_common" {
   }
 
   assert {
-    condition = alltrue([for doc in [jsondecode(output.state_key_policy), jsondecode(output.output_key_policy)] :
+    condition = alltrue([for doc in [jsondecode(output.state_key_policy)] :
       length([for s in doc.Statement : s if try(s.Principal.AWS, null) == "arn:aws:iam::123456789012:root"]) == 1
     ])
     error_message = "アカウントへの委任が回復の1文のほかにもあります。"
   }
 
   assert {
-    condition = alltrue([for doc in [jsondecode(output.state_key_policy), jsondecode(output.output_key_policy)] :
+    condition = alltrue([for doc in [jsondecode(output.state_key_policy)] :
       [for s in doc.Statement : { p = s.Principal.AWS, a = s.Action } if contains(["ApplyIdentityKeyAdministration", "PlanRoleRead"], s.Sid)] == [
         { p = ["arn:aws:iam::123456789012:role/tabp-dev-ci-apply-identity"], a = ["kms:CreateAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy"] },
         { p = ["arn:aws:iam::123456789012:role/tabp-dev-ci-plan"], a = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"] },
@@ -111,14 +111,14 @@ run "key_policies_common" {
   }
 
   assert {
-    condition = alltrue([for doc in [jsondecode(output.state_key_policy), jsondecode(output.output_key_policy)] :
+    condition = alltrue([for doc in [jsondecode(output.state_key_policy)] :
       length([for s in doc.Statement : s if anytrue([for a in flatten([s.Action]) : contains(["kms:Decrypt", "kms:GenerateDataKey"], a)]) && anytrue([for p in flatten([try(s.Principal.AWS, [])]) : contains(["arn:aws:iam::123456789012:role/tabp-dev-ci-plan", "arn:aws:iam::123456789012:role/tabp-dev-ci-apply-identity"], p)])]) == 0
     ])
     error_message = "本リポジトリの CI の role に、払い出す鍵の暗号操作を許しています（state-backend/ADR-0002 決定4）。"
   }
 
   assert {
-    condition     = alltrue([for doc in [jsondecode(output.state_key_policy), jsondecode(output.output_key_policy)] : length([for s in doc.Statement : s if contains(flatten([s.Action]), "kms:ScheduleKeyDeletion")]) == 0])
+    condition     = alltrue([for doc in [jsondecode(output.state_key_policy)] : length([for s in doc.Statement : s if contains(flatten([s.Action]), "kms:ScheduleKeyDeletion")]) == 0])
     error_message = "払い出す鍵の Key Policy が鍵の削除を許しています。"
   }
 }
@@ -172,33 +172,53 @@ run "state_key_policy" {
           ]
         } }
       }
+      ServicePlanOutputViaS3ReadWrite = {
+        Sid       = "ServicePlanOutputViaS3ReadWrite"
+        Effect    = "Allow"
+        Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"] }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
+          StringLike = { "kms:EncryptionContext:aws:s3:arn" = [
+            "arn:aws:s3:::tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an/branch/*",
+            "arn:aws:s3:::tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an/pr/*",
+          ] }
+        }
+      }
+      ServiceBackendOutputViaS3ReadWrite = {
+        Sid       = "ServiceBackendOutputViaS3ReadWrite"
+        Effect    = "Allow"
+        Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend"] }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
+          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/apply/*"] }
+        }
+      }
     }
-    error_message = "state の鍵のサービス基盤の role の文が、plan は state の復号、apply は state と lock の復号と生成、unlock は lock の復号だけになっていません（state-backend/ADR-0002 決定7）。"
+    error_message = "state の鍵のサービス基盤の role の文が、plan は state の復号と plan の出力の pr/・branch/ の復号と生成、apply は state と lock の復号と生成と apply の出力の apply/ の復号と生成、unlock は lock の復号だけで、state と出力が別の文になっていません（state-backend/ADR-0002 決定7）。"
   }
 
   assert {
-    condition     = sort([for s in jsondecode(output.state_key_policy).Statement : s.Sid]) == sort(["ApplyIdentityKeyAdministration", "PlanRoleRead", "BreakGlassKeyRecovery", "ServicePlanViaS3Read", "ServiceBackendViaS3ReadWrite", "ServiceUnlockViaS3Read"])
+    condition     = sort([for s in jsondecode(output.state_key_policy).Statement : s.Sid]) == sort(["ApplyIdentityKeyAdministration", "PlanRoleRead", "BreakGlassKeyRecovery", "ServicePlanViaS3Read", "ServiceBackendViaS3ReadWrite", "ServiceUnlockViaS3Read", "ServicePlanOutputViaS3ReadWrite", "ServiceBackendOutputViaS3ReadWrite", "PermissionSetsViaS3Read0"])
     error_message = "state の鍵の Key Policy の文の集合が想定と違います。"
   }
 }
 
-run "output_key_policy" {
+# 人の読み手の文と、lock の解除の role が出力に触れないこと。
+run "state_key_policy_output_readers" {
   command = plan
 
   assert {
-    condition = { for s in jsondecode(output.output_key_policy).Statement : s.Sid => s.Condition if startswith(s.Sid, "Service") || startswith(s.Sid, "PermissionSets") } == {
-      ServicePlanViaS3ReadWrite = {
-        StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
-        StringLike = { "kms:EncryptionContext:aws:s3:arn" = [
-          "arn:aws:s3:::tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an/branch/*",
-          "arn:aws:s3:::tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an/pr/*",
-        ] }
-      }
-      ServiceBackendViaS3ReadWrite = {
-        StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
-        StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/apply/*"] }
-      }
-      PermissionSetsViaS3Read0 = {
+    condition = [for s in jsondecode(output.state_key_policy).Statement : s if s.Sid == "PermissionSetsViaS3Read0"] == [{
+      Sid       = "PermissionSetsViaS3Read0"
+      Effect    = "Allow"
+      Principal = { AWS = "*" }
+      Action    = "kms:Decrypt"
+      Resource  = "*"
+      Condition = {
         StringEquals = { "kms:CallerAccount" = "123456789012", "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
         ArnLike      = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-terraform-plan_*" }
         StringLike = { "kms:EncryptionContext:aws:s3:arn" = [
@@ -206,22 +226,23 @@ run "output_key_policy" {
           "arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/*",
         ] }
       }
-    }
-    error_message = "出力の鍵の文が、サービスの plan は plan の Bucket の pr/・branch/、apply は apply の Bucket の apply/、人の読み手は permission set の role の両方の Bucket の復号だけになっていません。"
+    }]
+    error_message = "人の読み手の文が、permission set の role に限った、2つの出力の Bucket の object の復号だけの1文になっていません（state-backend/ADR-0201 決定10）。"
   }
 
   assert {
-    condition = { for s in jsondecode(output.output_key_policy).Statement : s.Sid => [s.Principal, s.Action] if startswith(s.Sid, "Service") || startswith(s.Sid, "PermissionSets") } == {
-      ServicePlanViaS3ReadWrite    = [{ AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"] }, ["kms:Decrypt", "kms:GenerateDataKey"]]
-      ServiceBackendViaS3ReadWrite = [{ AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend"] }, ["kms:Decrypt", "kms:GenerateDataKey"]]
-      PermissionSetsViaS3Read0     = [{ AWS = "*" }, "kms:Decrypt"]
-    }
-    error_message = "出力の鍵の文の主体と操作が想定と違います。"
+    condition     = [for s in jsondecode(output.state_key_policy).Statement : s.Sid if contains(flatten([try(s.Principal.AWS, [])]), "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock")] == ["ServiceUnlockViaS3Read"]
+    error_message = "lock の解除の role に、lock の復号の文のほかの文があります。"
   }
+}
+
+# 鍵の ARN は plan では決まらないので、mock の apply で読む。
+run "bucket_keys" {
+  command = apply
 
   assert {
-    condition     = length([for s in jsondecode(output.output_key_policy).Statement : s if contains(flatten([try(s.Principal.AWS, [])]), "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock")]) == 0
-    error_message = "出力の鍵が lock の解除の role に許しています。"
+    condition     = module.s3.kms_key_arn == aws_kms_key.state.arn && module.plan_output.kms_key_arn == aws_kms_key.state.arn && module.apply_output.kms_key_arn == aws_kms_key.state.arn
+    error_message = "払い出す3つの Bucket の暗号化が、同じ state の鍵を使っていません。"
   }
 }
 

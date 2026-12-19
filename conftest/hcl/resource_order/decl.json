@@ -543,12 +543,6 @@
       },
       {
         "module": "usecases/state-backend/internal/service-backend",
-        "resource": "aws_kms_key.output",
-        "after": "var.provisioning_grant",
-        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
-      },
-      {
-        "module": "usecases/state-backend/internal/service-backend",
         "call": "s3",
         "target": "modules/s3",
         "input": "create_after",

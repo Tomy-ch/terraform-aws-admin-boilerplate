@@ -16,11 +16,6 @@ override_resource {
   values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab" }
 }
 
-override_resource {
-  target = module.output_kms.aws_kms_key.this
-  values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab" }
-}
-
 variables {
   provision_service                       = false
   project                                 = "tabp"
@@ -90,16 +85,6 @@ run "outputs" {
   }
 
   assert {
-    condition     = output.output_key_arn == module.output_kms.key_arn_for_iam
-    error_message = "output_key_arn が、Key Policy の置き換えを待たない出力の鍵の ARN を返していません。"
-  }
-
-  assert {
-    condition     = output.output_key_arn != output.state_key_arn
-    error_message = "出力の鍵が state の鍵と分かれていません。"
-  }
-
-  assert {
     condition     = module.plan_output.kms_key_arn == output.state_key_arn
     error_message = "plan の出力の Bucket の既定の暗号化が state の鍵を名指していません。"
   }
@@ -110,9 +95,9 @@ run "outputs" {
   }
 }
 
-# key_arn と key_arn_for_iam は同じ鍵なら同値になるため、配線の取り違えを検出できるよう、2つの module の
-# 4つの出力に異なる ARN を与える（state-backend/ADR-0201 決定5）。
-run "output_key_arn_wiring" {
+# key_arn と key_arn_for_iam は同じ鍵なら同値になるため、配線の取り違えを検出できるよう、2つの出力に異なる ARN を与える
+# （state-backend/ADR-0201 決定5）。
+run "output_bucket_key_wiring" {
   command = plan
 
   override_module {
@@ -125,24 +110,9 @@ run "output_key_arn_wiring" {
     }
   }
 
-  override_module {
-    target = module.output_kms
-    outputs = {
-      key_arn         = "arn:aws:kms:ap-northeast-1:123456789012:key/11111111-12ab-34cd-56ef-1234567890ab"
-      key_arn_for_iam = "arn:aws:kms:ap-northeast-1:123456789012:key/22222222-12ab-34cd-56ef-1234567890ab"
-      alias_name      = "alias/tabp-admin-tfoutput"
-      key_policy      = "{}"
-    }
-  }
-
   assert {
     condition     = module.plan_output.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/33333333-12ab-34cd-56ef-1234567890ab" && module.apply_output.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/33333333-12ab-34cd-56ef-1234567890ab"
     error_message = "2つの出力の Bucket の暗号化が、Key Policy の置き換えを待つ state の鍵の key_arn を使っていません。"
-  }
-
-  assert {
-    condition     = output.output_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/22222222-12ab-34cd-56ef-1234567890ab"
-    error_message = "output_key_arn が、出力の鍵の key_arn_for_iam を返していません。"
   }
 }
 
@@ -155,111 +125,8 @@ run "output_reader_permission_set_name_wiring" {
   }
 
   assert {
-    condition     = one([for s in jsondecode(module.output_kms.key_policy).Statement : s.Condition.ArnLike["aws:PrincipalArn"] if startswith(s.Sid, "PermissionSetsViaS3Read")]) == "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-ops-reader_*"
-    error_message = "output_reader_permission_set_name が、出力の鍵の読み手の文の permission set の名前へ渡っていません。"
-  }
-}
-
-run "output_key_alias_name" {
-  command = plan
-
-  assert {
-    condition     = output.output_key_alias_name == "alias/tabp-admin-tfoutput"
-    error_message = "output_key_alias_name が alias/<project>-<env>-tfoutput になっていません。"
-  }
-
-  assert {
-    condition     = output.output_key_alias_name == module.output_kms.alias_name
-    error_message = "output_key_alias_name が出力の鍵の alias を返していません。"
-  }
-}
-
-# 切り替えの前に出力の鍵で暗号化した版を読み続けられるよう、Key Policy の文を固定する（state-backend/ADR-0201 決定5・10）。
-run "output_key_policy" {
-  command = plan
-
-  assert {
-    condition = [for s in jsondecode(module.output_kms.key_policy).Statement : s if s.Sid != "AccountKeyAdministration"] == [
-      {
-        Sid       = "RolesViaS3ReadWrite0"
-        Effect    = "Allow"
-        Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-admin-ci-apply"] }
-        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
-        Resource  = "*"
-        Condition = {
-          StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
-          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/apply/*"] }
-        }
-      },
-      {
-        Sid       = "RolesViaS3ReadWrite1"
-        Effect    = "Allow"
-        Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity"] }
-        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
-        Resource  = "*"
-        Condition = {
-          StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
-          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/apply/*"] }
-        }
-      },
-      {
-        Sid       = "RolesViaS3ReadWrite2"
-        Effect    = "Allow"
-        Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-admin-ci-plan"] }
-        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
-        Resource  = "*"
-        Condition = {
-          StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
-          StringLike = { "kms:EncryptionContext:aws:s3:arn" = [
-            "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/branch/*",
-            "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/pr/*",
-          ] }
-        }
-      },
-      {
-        Sid       = "PermissionSetsViaS3Read0"
-        Effect    = "Allow"
-        Principal = { AWS = "*" }
-        Action    = "kms:Decrypt"
-        Resource  = "*"
-        Condition = {
-          StringEquals = {
-            "kms:CallerAccount" = "123456789012"
-            "kms:ViaService"    = "s3.ap-northeast-1.amazonaws.com"
-          }
-          ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-terraform-plan_*" }
-          StringLike = { "kms:EncryptionContext:aws:s3:arn" = [
-            "arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/*",
-            "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/*",
-          ] }
-        }
-      },
-    ]
-    error_message = "出力の鍵の Key Policy の委任のほかの文が、3つの書き手の文と、permission set の読み手の1文になっていません。"
-  }
-
-  assert {
-    condition = (
-      jsondecode(module.output_kms.key_policy).Statement[0].Sid == "AccountKeyAdministration"
-      && length([for s in jsondecode(module.output_kms.key_policy).Statement : s if s.Sid == "AccountKeyAdministration"]) == 1
-      && jsondecode(module.output_kms.key_policy).Statement[0].Principal == { AWS = "arn:aws:iam::123456789012:root" }
-      && !contains(jsondecode(module.output_kms.key_policy).Statement[0].Action, "kms:Decrypt")
-    )
-    error_message = "出力の鍵の Key Policy の先頭が、暗号操作を含まないアカウントへの管理の委任になっていません。"
-  }
-}
-
-# break-glass の role は出力の鍵に名指さない（break-glass が触れるのは state と lock file だけ）。
-run "output_key_policy_without_break_glass" {
-  command = plan
-
-  variables {
-    break_glass_role_arn = "arn:aws:iam::123456789012:role/tabp-admin-break-glass"
-  }
-
-  assert {
-    condition     = !strcontains(module.output_kms.key_policy, "break-glass")
-    error_message = "出力の鍵の Key Policy が break-glass の role を名指しています。"
+    condition     = one([for s in jsondecode(module.kms.key_policy).Statement : s.Condition.ArnLike["aws:PrincipalArn"] if startswith(s.Sid, "PermissionSetsViaS3Read")]) == "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-ops-reader_*"
+    error_message = "output_reader_permission_set_name が、state の鍵の読み手の文の permission set の名前へ渡っていません。"
   }
 }
 
@@ -1183,7 +1050,7 @@ run "service_absent_outside_provisioning_envs" {
   command = plan
 
   assert {
-    condition     = output.service_bucket_names == null && output.service_key_alias_names == null && output.service_state_key_arn == null && output.service_output_key_arn == null
+    condition     = output.service_bucket_names == null && output.service_key_alias_names == null && output.service_state_key_arn == null
     error_message = "払い出さない env（admin）で、払い出しの出力が null になっていません。"
   }
 
@@ -1266,11 +1133,6 @@ run "service_outputs" {
     values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaaaaaa-12ab-34cd-56ef-1234567890ab" }
   }
 
-  override_resource {
-    target = module.service_backend[0].aws_kms_key.output
-    values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/bbbbbbbb-12ab-34cd-56ef-1234567890ab" }
-  }
-
   assert {
     condition = output.service_bucket_names == {
       state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an"
@@ -1286,13 +1148,13 @@ run "service_outputs" {
   }
 
   assert {
-    condition     = output.service_key_alias_names == { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }
+    condition     = output.service_key_alias_names == { state = "alias/tabp-svc-dev-tfstate" }
     error_message = "service_key_alias_names が払い出す鍵の alias を返していません。"
   }
 
   assert {
-    condition     = output.service_state_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/aaaaaaaa-12ab-34cd-56ef-1234567890ab" && output.service_output_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/bbbbbbbb-12ab-34cd-56ef-1234567890ab"
-    error_message = "払い出した鍵の ARN の出力が、それぞれの鍵を指していません。"
+    condition     = output.service_state_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/aaaaaaaa-12ab-34cd-56ef-1234567890ab"
+    error_message = "service_state_key_arn が払い出した state の鍵を指していません。"
   }
 
   # 払い出しの Bucket と alias は、本リポジトリのものと交わらない（state-backend/ADR-0002 決定5）。
@@ -1302,7 +1164,7 @@ run "service_outputs" {
   }
 
   assert {
-    condition     = length(setintersection(toset(values(output.service_key_alias_names)), toset([output.state_key_alias_name, output.output_key_alias_name]))) == 0
+    condition     = length(setintersection(toset(values(output.service_key_alias_names)), toset([output.state_key_alias_name]))) == 0
     error_message = "払い出す鍵の alias が本リポジトリの鍵の alias と交わります。"
   }
 }

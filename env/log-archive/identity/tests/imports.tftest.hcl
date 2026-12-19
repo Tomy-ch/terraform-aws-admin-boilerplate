@@ -138,27 +138,6 @@ override_resource {
   target = module.state_backend.module.kms.aws_kms_key_policy.this
 }
 
-# 出力の鍵の ID は、出力の鍵の alias の data source から取る。state の鍵と別の値にする。
-override_data {
-  target = data.aws_kms_alias.output
-  values = { target_key_id = "5678abcd-12ab-34cd-56ef-1234567890ab" }
-}
-
-# CI の role の policy が出力の鍵の ARN を持つので、ARN を既知の値にする。
-override_resource {
-  target          = module.state_backend.module.output_kms.aws_kms_key.this
-  override_during = plan
-  values          = { arn = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab" }
-}
-
-override_resource {
-  target = module.state_backend.module.output_kms.aws_kms_alias.this
-}
-
-override_resource {
-  target = module.state_backend.module.output_kms.aws_kms_key_policy.this
-}
-
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_openid_connect_provider.github
 }
@@ -328,12 +307,13 @@ run "state_key_id_from_alias" {
   }
 }
 
-run "output_key_id_from_alias" {
+# 退役中の旧の出力の鍵の ARN は、state の鍵の ARN の頭に literal の鍵 ID を継いで組む（deployment-identity/ADR-0201 決定4）。
+run "retiring_output_key_arn" {
   command = plan
 
   assert {
-    condition     = data.aws_kms_alias.output.name == "alias/tabp-log-archive-tfoutput" && data.aws_kms_alias.output.target_key_id == "5678abcd-12ab-34cd-56ef-1234567890ab"
-    error_message = "出力の鍵の ID を、出力の鍵の alias の data source から取っていません。"
+    condition     = local.retiring_output_key_arn == "arn:aws:kms:ap-northeast-1:111111111111:key/726fb9d2-4ef9-4223-8004-11a96688cd65"
+    error_message = "退役中の旧の出力の鍵の ARN が、state の鍵と同じ partition・リージョン・アカウントの、literal の鍵 ID の ARN になっていません。"
   }
 }
 
@@ -462,8 +442,7 @@ run "no_service_provisioning" {
     condition = (
       module.deployment_identity.service_role_arns == null && module.deployment_identity.service_handoff == null &&
       module.deployment_identity.service_provisioning_grant == null && module.state_backend.service_bucket_names == null &&
-      module.state_backend.service_key_alias_names == null && module.state_backend.service_state_key_arn == null &&
-      module.state_backend.service_output_key_arn == null
+      module.state_backend.service_key_alias_names == null && module.state_backend.service_state_key_arn == null
     )
     error_message = "log-archive の identity root に、払い出しの構成物があります。"
   }

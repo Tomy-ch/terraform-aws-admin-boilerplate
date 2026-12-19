@@ -6,7 +6,7 @@ locals {
   service_provisioned = var.provision_service
 
   service_bucket_arns = local.service_provisioned ? [for k in ["state", "plan", "apply"] : "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names[k]}"] : []
-  service_alias_arns  = local.service_provisioned ? [for k in ["state", "output"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:${var.service.key_alias_names[k]}"] : []
+  service_alias_arns  = local.service_provisioned ? [for k in ["state"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:${var.service.key_alias_names[k]}"] : []
   service_role_arns   = [for r in ["plan", "backend", "resource", "unlock"] : "${local.iam_arn_prefix}:role/${var.name_prefix}-ci-service-${r}"]
   # CI の4つの role に1つずつ付ける boundary（deployment-identity/ADR-0003 決定5）。作成と版の更新は ManageCiPolicies が持つ。
   service_boundary_arns = { for r in ["plan", "backend", "resource", "unlock"] : r => "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-service-${r}-boundary" }
@@ -48,7 +48,7 @@ locals {
       }
     },
     # 鍵は最終の Key Policy を CreateKey の要求に載せて作り、鍵の側の管理（alias の付与・回転・Key Policy の更新）と読み取りは
-    # その Key Policy が role を名指して許す。IAM では既存の鍵に届く `key/*` の文を置かず、alias の側だけを2本の ARN に限る。
+    # その Key Policy が role を名指して許す。IAM では既存の鍵に届く `key/*` の文を置かず、alias の側だけを state の鍵の alias の ARN に限る。
     { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = local.service_alias_arns },
     # 4つの role は役割の boundary を付けて作り、付け替えを許さない（deployment-identity/ADR-0003 決定5）。
     # role ごとに、その役割の boundary だけを付けられる。
