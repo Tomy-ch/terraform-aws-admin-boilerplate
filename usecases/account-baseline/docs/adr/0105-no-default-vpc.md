@@ -1,4 +1,4 @@
-# ADR-0106: 既定の VPC を、7つのアカウントの既定で有効な全リージョンで消し、在れば plan を止める
+# ADR-0105: 既定の VPC を、6つのアカウントの既定で有効な全リージョンで消し、在れば plan を止める
 
 - Status: Accepted
 - Date: 2026-12-14
@@ -15,7 +15,7 @@ AWS Control Tower は、Account Factory で作るアカウントと landing zone
 
 ## Decision
 
-1. 7つのアカウントの、repository-wide/ADR-0209 (default-regions-for-regional-controls) 決定2 の集合のすべてのリージョンで、既定の VPC を持たない。対象は、管理アカウントを含む7つのアカウントと集合の17リージョンの組である。
+1. 6つのアカウントの、repository-wide/ADR-0209 (default-regions-for-regional-controls) 決定2 の集合のすべてのリージョンで、既定の VPC を持たない。対象は、管理アカウントを含む6つのアカウントと集合の17リージョンの組である。
 2. 既に在る既定の VPC は、所有者が repository-wide/ADR-0702 (repository-operations-substrate) 決定27 の書き込みの入口で一度だけ消す（repository-wide/ADR-0601 (change-delivery-path) 決定11 の例外）。入口は、組ごとに、ENI・instance・VPC endpoint・NAT gateway・peering・既定でない subnet・既定でない security group・main でない経路表を数え、どれかが在る組と、読み取りが揃わない組には書かない。消すのは既定の subnet・Internet Gateway・既定の VPC だけとする。書く直前に依存を読み直し、最後に読み戻して0件を確かめる。
 3. `internal/regional-controls` は、集合のリージョンごとに既定の VPC を読み、0件のときだけ通す postcondition で plan を止める。読み取りの失敗と拒否も plan を止める。
 4. 既定の VPC と既定の subnet の作成（`ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet`）は、`deny-baseline-stop` の、主体の例外を持たない文で拒む（account-baseline/ADR-0201 (baseline-settings-changed-only-by-ci-apply)）。管理アカウントでは、決定3 の plan の検査で再出現を見つけるだけである。
@@ -54,14 +54,14 @@ AWS Control Tower は、Account Factory で作るアカウントと landing zone
 
 ## 保証範囲
 
-- 保証すること: 7つのアカウントの17リージョンの実 plan で、既定の VPC が在れば plan が落ちること。メンバーの6つのアカウントで、CI の apply の role を含むすべての主体の既定の VPC と既定の subnet の作成を SCP が拒むこと（文の形まで）
+- 保証すること: 6つのアカウントの17リージョンの実 plan で、既定の VPC が在れば plan が落ちること。メンバーの5つのアカウントで、CI の apply の role を含むすべての主体の既定の VPC と既定の subnet の作成を SCP が拒むこと（文の形まで）
 - 保証しないこと: 管理アカウントで、root・break-glass・CI の role が既定の VPC を作り直すことを止めること。次の plan までの検出の遅れ。既定の subnet を暗黙に使う起動設定の移行。SCP の実際の拒否（EC2 の作成の Action は、応答から SCP の拒否と判定できないので打たない。判定できる手段を確かめたら実測に数える）
 
 ## 検証方法
 
 - Unit Test: `internal/regional-controls/tests/` が、mock の17リージョンすべてで既定の VPC が0件なら plan が通り、1つのリージョンで1件なら postcondition で落ちることを確かめる
 - Policy Test: `deny-baseline-stop` に、主体の例外を持たない `ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet` の Deny が在ることと、CI の plan・apply の role の既定の VPC の読み取りが17リージョンに限られ、削除の Action を持たないことを確かめる（`PLAN-ORG-*`、`PLAN-REGION-*`）
-- 実 plan: 7つの workload root の CI の plan が、決定3 の検査を評価して通ること
+- 実 plan: 6つの workload root の CI の plan が、決定3 の検査を評価して通ること
 - 初回の削除: 入口が、組ごとに依存を数えて書かない組を出し、消した組を読み戻して0件と記録すること（`docs/setup/account-baseline.md`）
 
 ## 影響

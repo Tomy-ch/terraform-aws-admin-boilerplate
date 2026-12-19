@@ -9,7 +9,7 @@
 
 S3 は、版の削除と版管理の停止に MFA を要求する MFA delete と、object の上書きと削除を期間で禁じる Object Lock を持つ。Security Hub の S3.20 は MFA delete を推奨する。
 
-MFA delete は Bucket の所有者（root）しか有効にできず、lifecycle の設定と併用できない。bootstrap は root を使わず（`docs/setup/bootstrap.md`）、state Bucket は lifecycle を持つ（state-backend/ADR-0103 (expire-noncurrent-state-versions)）。Object Lock は、S3 backend が lock file（`<key>.tflock`）を置いて消す動作と、sandbox の複製の破棄に干渉する。
+MFA delete は Bucket の所有者（root）しか有効にできず、lifecycle の設定と併用できない。bootstrap は root を使わず（`docs/setup/bootstrap.md`）、state Bucket は lifecycle を持つ（state-backend/ADR-0103 (expire-noncurrent-state-versions)）。Object Lock は、S3 backend が lock file（`<key>.tflock`）を置いて消す動作と、Bucket の破棄に干渉する。
 
 ## Decision
 
@@ -26,7 +26,7 @@ root での操作が要り、bootstrap の実行者を一時 IAM user に限る�
 
 ### 案B: Object Lock（governance）を掛ける
 
-lock file の削除が保持期間に当たる。sandbox の複製を destroy できなくなる。
+lock file の削除が保持期間に当たる。保持期間の間、Bucket を destroy できなくなる。
 
 ### 評価
 
