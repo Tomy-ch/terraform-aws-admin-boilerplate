@@ -277,9 +277,17 @@ messages_for(rcs, d) := msgs if {
 messages(workload) := messages_for(world(workload, valid_boundary, valid_apply), decl)
 
 # env security の instance の評価（plan.deployment_identity_instances が lib.instance_env を与える）。
+# sample:replace-begin
+# security の instance の一般の評価。sample の Deny（sample_env_only_apply_denies）は、それを主題にするテストが見る。
 security_messages_for(rcs, d) := msgs if {
-	msgs := messages_for(rcs, d) with data.plan.lib.instance_env as "security"
+	msgs := messages_for(rcs, d) with data.plan.lib.instance_env as "security" with p.sample_env_only_apply_denies as {}
 }
+
+# sample:replace-with
+# = security_messages_for(rcs, d) := msgs if {
+# = 	msgs := messages_for(rcs, d) with data.plan.lib.instance_env as "security"
+# = }
+# sample:replace-end
 
 security_messages(security_tooling) := security_messages_for(security_world(security_tooling), decl)
 
@@ -739,7 +747,12 @@ with_env_deny(rcs) := array.concat(without(rcs, apply_address), [apply_rc(array.
 
 # security の instance では在ることを求め、boundary と比べる集合から除く（boundary に無くても AWP-05 の一致の違反にならない）。
 test_pass_env_apply_deny_in_its_env if {
-	msgs := messages_for(with_env_deny(valid_security_world), env_decl) with data.plan.lib.instance_env as "security"
+	# sample:replace-begin
+	msgs := messages_for(with_env_deny(valid_security_world), env_decl) with data.plan.lib.instance_env as "security" with p.sample_env_only_apply_denies as {}
+
+	# sample:replace-with
+	# = msgs := messages_for(with_env_deny(valid_security_world), env_decl) with data.plan.lib.instance_env as "security"
+	# sample:replace-end
 	count([m | some m in msgs; contains(m, "PLAN-AWP-05")]) == 0
 }
 
@@ -835,7 +848,12 @@ real_regional_decl := json.patch(decl, [
 
 regional_deny_statement(sid) := {"Sid": sid, "Effect": "Deny", "Action": "macie2:GetMember", "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-northeast-1"]}}}
 
-regional_statements := [regional_deny_statement(sid) | some sid in real_regional]
+# sample:replace-begin
+regional_statements := [regional_deny_statement(sid) | some sid in array.concat(real_regional, ["DenySecurityHubOutsideUsedRegions"])]
+
+# sample:replace-with
+# = regional_statements := [regional_deny_statement(sid) | some sid in real_regional]
+# sample:replace-end
 
 missing_msg(sid) := sprintf("[PLAN-AWP-05] apply の role の %s に、宣言した apply の role だけの Deny %s がありません", [apply_address, sid])
 
@@ -863,6 +881,53 @@ test_real_regional_denies_exempt_without_region_set if {
 	fixture.has(missing_msg("DenyBoundaryRemoval"), msgs)
 }
 
+# sample:begin
+# このリポジトリの開発に使う組織の、security の Security Hub CSPM の標準の購読の Deny（sample_env_only_apply_denies）。
+real_without_securityhub := [st | some st in regional_statements; st.Sid != "DenySecurityHubOutsideUsedRegions"]
+
+test_violation_sample_securityhub_deny_missing_in_security if {
+	fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs(array.concat(valid_apply, real_without_securityhub), real_regional_decl))
+}
+
+test_pass_sample_securityhub_deny_present_in_security if {
+	not fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs(array.concat(valid_apply, regional_statements), real_regional_decl))
+}
+
+test_pass_sample_securityhub_deny_exempt_without_region_set if {
+	not fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs(in_partition(bootstrap_denies, "aws-cn"), real_regional_decl))
+}
+
+# 宣言（JSON）が env を限った Deny を1つも持たなくても、security では sample の Deny を求める。
+no_env_decl := json.patch(decl, [
+	{"op": "replace", "path": "/workload/env_only_apply_denies", "value": {}},
+	{"op": "replace", "path": "/workload/regional_denies", "value": []},
+])
+
+# 宣言 default_regions は aws の集合を持つ fixture に固定する（実物の宣言から key が消えても、このケースの条件は変わらない）。
+aws_region_sets := {"aws": ["ap-northeast-1", "us-east-1"]}
+
+test_violation_sample_securityhub_deny_missing_without_declared_env if {
+	fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs_regions(valid_apply, no_env_decl, aws_region_sets))
+}
+
+test_violation_sample_securityhub_deny_outside_security_without_declared_env if {
+	msgs := p.deny with input as fixture.plan(apply_world(array.concat(valid_apply, [regional_deny_statement("DenySecurityHubOutsideUsedRegions")]))) with data.policy_plan as object.union(object.remove(data.policy_plan, ["deployment_identity", "default_regions"]), {"deployment_identity": no_env_decl, "default_regions": aws_region_sets}) with data.plan.lib.instance_env as "dev"
+	fixture.has(sprintf("[PLAN-AWP-05] apply の role の %s に、env [\"security\"] に限った Deny DenySecurityHubOutsideUsedRegions が在ります", [apply_address]), msgs)
+}
+
+# 宣言（JSON）と sample の宣言が同じ Sid を別の env に宣言すると、違反の文は両方の env を示す。
+test_violation_sample_securityhub_deny_envs_listed_from_both_declarations if {
+	stg_decl := json.patch(no_env_decl, [{"op": "replace", "path": "/workload/env_only_apply_denies", "value": {"stg": ["DenySecurityHubOutsideUsedRegions"], "prd": ["DenyOtherRegion"]}}])
+	msgs := p.deny with input as fixture.plan(apply_world(array.concat(valid_apply, [regional_deny_statement("DenySecurityHubOutsideUsedRegions")]))) with data.policy_plan as object.union(object.remove(data.policy_plan, ["deployment_identity", "default_regions"]), {"deployment_identity": stg_decl, "default_regions": aws_region_sets}) with data.plan.lib.instance_env as "dev"
+	fixture.has(sprintf("[PLAN-AWP-05] apply の role の %s に、env [\"security\", \"stg\"] に限った Deny DenySecurityHubOutsideUsedRegions が在ります", [apply_address]), msgs)
+}
+
+test_violation_sample_securityhub_deny_outside_security if {
+	msgs := messages_for(apply_world(array.concat(valid_apply, [regional_deny_statement("DenySecurityHubOutsideUsedRegions")])), real_regional_decl) with data.plan.lib.instance_env as "dev"
+	fixture.has(sprintf("[PLAN-AWP-05] apply の role の %s に、env [\"security\"] に限った Deny DenySecurityHubOutsideUsedRegions が在ります", [apply_address]), msgs)
+}
+
+# sample:end
 test_violation_boundary_removal_deny_shape if {
 	every s in [
 		{"Sid": "DenyBoundaryRemoval", "Effect": "Deny", "Action": "iam:DeleteRolePermissionsBoundary", "Resource": ops_roles},
