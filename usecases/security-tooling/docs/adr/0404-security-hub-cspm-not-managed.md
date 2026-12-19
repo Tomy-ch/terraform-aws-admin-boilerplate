@@ -74,9 +74,9 @@ repository-wide/ADR-0207 決定11 の記録。
 - 外れる理由: この組織は開発と検証のための組織で、標準を常時有効にする費用を出さない。評価の結果は、月に1回の点検で読む
 - ユースケース上の制約: security のアカウントで標準を止められる主体は、`DenySecurityHubChange` の例外の security の CI の apply の role だけである。SCP を変えずに止める経路を持つには、標準の購読を Terraform の resource で持ち、destroy で外す
 - 影響
-  - security: 点検の間のほかは、security のアカウントの control の評価が無い。種類 A の評価（security-tooling/ADR-0301 決定2）も、点検の間のほかは行われない。repository-wide/ADR-0601 (change-delivery-path) 決定23 の、Security Hub の ECS のコントロールによる事後の検出は、この組織では点検の間のほか成り立たず、同 決定23 の Config を常駐させない環境と同じく `check` block だけが残る。決定20 の一覧を使うユースケースを足す変更は、この組織での事後の検出を、この前提で確かめる
+  - security: 点検の間のほかは、security のアカウントの control の評価が無い。種類 A の評価（security-tooling/ADR-0301 決定2）も、点検の間のほかは行われない。repository-wide/ADR-0601 (change-delivery-path) 決定23 の、Security Hub の ECS のコントロールによる事後の検出は、この組織では成り立たない。標準を購読するのは security のアカウントだけで、点検の間に限るので、ECS の資源を置くアカウントの control は評価されない。事後の検出は `check` block だけが残る。決定20 の一覧を使うユースケースを足す変更は、この組織での事後の検出を、この前提で確かめる
   - availability: 影響しない
-  - cost: security check の課金は、購読を置いた間に限られる
+  - cost: security check の課金は、購読を置いた間に限られる。Terraform の外で有効にした標準は、この値では止まらない（state に無い）
 - 代替案
   - 購読を常時置く: 費用を常時出すことになる
   - SCP に人の経路の例外を足し、人がコンソールで標準を止めて戻す: 検知を止める操作の拒否に穴を開ける（security-tooling/ADR-0201 案D と同じ理由で採らない）
