@@ -31,3 +31,8 @@ resource "aws_iam_account_password_policy" "this" {
   max_password_age               = 90
   hard_expiry                    = false
 }
+
+# sandbox のアカウントだけが置いた account alias。どの env にも置かない。
+removed {
+  from = aws_iam_account_alias.this
+}

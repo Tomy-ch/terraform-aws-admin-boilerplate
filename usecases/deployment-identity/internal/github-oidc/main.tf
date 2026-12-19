@@ -864,3 +864,24 @@ module "default_regions" {
 
   home_region = data.aws_region.current.region
 }
+
+# sandbox の identity root だけが作った検証の構成物。どの env にも置かない。
+removed {
+  from = aws_iam_policy.replica
+}
+
+removed {
+  from = aws_iam_role_policy_attachment.replica
+}
+
+removed {
+  from = aws_iam_policy.manage_3
+}
+
+removed {
+  from = aws_iam_role_policy_attachment.manage_3
+}
+
+removed {
+  from = aws_iam_policy.integration_boundary
+}

@@ -64,6 +64,10 @@ func listDirs(s scan) ([]target, error) {
 			if err != nil {
 				return err
 			}
+			// 走査の root が tests の中を名指しても、tests の下は対象に数えない。
+			if slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), "tests") {
+				return nil
+			}
 			seen[filepath.ToSlash(rel)] = true
 
 			return nil

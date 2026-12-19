@@ -53,6 +53,14 @@ func Test_listDirs(t *testing.T) {
 		assert.Equal(t, []string{"usecases/b"}, rels)
 	})
 
+	t.Run("走査の root が tests の中を名指しても、tests の下は数えない", func(t *testing.T) {
+		t.Parallel()
+		base := tree(t, map[string]string{"usecases/x/tests/setup/main.tf": ""})
+		got, err := listDirs(scan{base: base, roots: []string{"usecases/x/tests/setup"}, log: io.Discard})
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
 	t.Run("setup module だけなら0件", func(t *testing.T) {
 		t.Parallel()
 		base := tree(t, map[string]string{"modules/a/tests/setup/main.tf": "", "usecases/.keep": "", "env/.keep": ""})
