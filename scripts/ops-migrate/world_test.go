@@ -43,14 +43,14 @@ const (
 	testExecution   = "e-1"
 	testRepo        = "o/r"
 	testCommit      = "0123456789abcdef0123456789abcdef01234567"
-	planRole        = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-plan"
-	applyRole       = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-apply"
-	verifyRole      = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-verify"
+	planRole        = "arn:aws:iam::" + testAccount + ":role/proj-dev-ci-ops-plan"
+	applyRole       = "arn:aws:iam::" + testAccount + ":role/proj-dev-ci-ops-apply"
+	verifyRole      = "arn:aws:iam::" + testAccount + ":role/proj-dev-ci-ops-verify"
 	testTopic       = "arn:aws:sns:" + testRegion + ":" + testAccount + ":t"
 	oidcURL         = "https://pipelines.actions.githubusercontent.com/token?x=1"
 	applyRun        = "101"
 	approveRun      = "202"
-	testManifestKey = "sandbox/AROAPROJSANDBOXCIOPSPLAN:" + testExecution + "/manifest.json"
+	testManifestKey = "dev/AROAPROJDEVCIOPSPLAN:" + testExecution + "/manifest.json"
 )
 
 // apiErr は、AWS が HTTP の応答で返したエラーの偽物です。
@@ -424,10 +424,10 @@ func newWorld(t *testing.T) *world {
 		trail:  &fakeTrail{pages: map[string][][]cttypes.Event{}},
 		sts:    &fakeSTS{},
 		github: map[string]string{
-			"/repos/o/r/actions/runs/" + applyRun + "/approvals":   `[{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"owner"}}]`,
-			"/repos/o/r/actions/runs/" + approveRun + "/approvals": `[{"state":"approved","environments":[{"name":"sandbox-ops-approve"}],"user":{"login":"owner"}}]`,
+			"/repos/o/r/actions/runs/" + applyRun + "/approvals":   `[{"state":"approved","environments":[{"name":"dev-ops-apply"}],"user":{"login":"owner"}}]`,
+			"/repos/o/r/actions/runs/" + approveRun + "/approvals": `[{"state":"approved","environments":[{"name":"dev-ops-approve"}],"user":{"login":"owner"}}]`,
 		},
-		claims: map[string]any{"run_id": applyRun, "run_attempt": "1", "repository": testRepo, "environment": "sandbox-ops-apply"},
+		claims: map[string]any{"run_id": applyRun, "run_attempt": "1", "repository": testRepo, "environment": "dev-ops-apply"},
 		env: map[string]string{
 			"ACTIONS_ID_TOKEN_REQUEST_URL": oidcURL, "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "bearer-x",
 			"GITHUB_TOKEN": "gh-x",
@@ -497,7 +497,7 @@ func (w *world) deps() deps {
 }
 
 func (w *world) common(role string) commonFlags {
-	return commonFlags{Env: "sandbox", ExecutionID: testExecution, Control: "control.json", Bucket: testBucket, Region: testRegion, RoleARN: role}
+	return commonFlags{Env: "dev", ExecutionID: testExecution, Control: "control.json", Bucket: testBucket, Region: testRegion, RoleARN: role}
 }
 
 func (w *world) planFlags() planFlags {
@@ -540,7 +540,7 @@ func (w *world) titles(t *testing.T) (apply, approve string) {
 
 	body := w.ledger.body(t, testManifestKey)
 	m := w.manifest(t)
-	head := "sandbox " + testExecution + " " + digestOf(body) + " v1"
+	head := "dev " + testExecution + " " + digestOf(body) + " v1"
 	words := []string{"ops-approve", head}
 	for _, l := range m.Lines {
 		if l.Action == actionApprove {
@@ -553,7 +553,7 @@ func (w *world) titles(t *testing.T) (apply, approve string) {
 	return "ops-apply " + head, strings.Join(words, " ")
 }
 
-const testWorkflowPath = ".github/workflows/ops-migrate-sandbox.yaml"
+const testWorkflowPath = ".github/workflows/ops-migrate-dev.yaml"
 
 func (w *world) setRun(id, title, status, conclusion string) {
 	body, _ := json.Marshal(map[string]any{

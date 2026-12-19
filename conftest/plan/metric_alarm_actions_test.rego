@@ -131,7 +131,7 @@ test_pass_alarm_name_with_topic_prefix if {
 }
 
 test_pass_alarm_without_topic_policy_in_plan if {
-	count(p.deny) == 0 with input as fixture.plan([alarm(named("itae1-sandbox-audit"), {})])
+	count(p.deny) == 0 with input as fixture.plan([alarm(named("other-dev-audit"), {})])
 }
 
 test_violation_alarm_name_outside_topic_prefix if {

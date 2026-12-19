@@ -88,7 +88,7 @@ func TestOpsStageRepo(t *testing.T) {
 			t.Parallel()
 			got, err := OpsStageRepo(repoRoot)
 			require.NoError(t, err)
-			assert.Len(t, got, 6)
+			assert.Len(t, got, 5)
 			assert.NotContains(t, got, LedgerEnv)
 		})
 	})

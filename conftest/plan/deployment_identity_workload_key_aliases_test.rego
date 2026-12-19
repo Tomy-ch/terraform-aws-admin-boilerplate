@@ -86,7 +86,6 @@ test_pass_each_env if {
 		["tabp-log-archive", ["audit", "audit-access-log"]],
 		["tabp-stg", ["ecr"]],
 		["tabp-prd", ["ecr"]],
-		["tabp-sandbox", ["ecr"]],
 	] {
 		count(messages_of(e[0], [alias_side(aliases(e[0], e[1])), key_side], [], [])) == 0
 	}

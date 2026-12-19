@@ -67,7 +67,7 @@ role の ARN を root をまたいで受ける口が増え、その role を奪�
 
 - Unit Test: `internal/archive-bucket/tests/policy.tftest.hcl` が、Config と GuardDuty の有無と mode ごとに文書の完全一致を mock の apply で確かめる。GuardDuty の文は `internal/landing/tests/` が見る
 - Policy Test: `PLAN-AUDIT-02`（Allow の形。調査用の role の読み取りの2文の形と、その2文が揃い同じ role を名指すこと）、`PLAN-AUDIT-03`（Deny の存在・例外の不在・日数と mode の一致、GuardDuty の受けの Bucket が GuardDuty の書き込みを許すときの GuardDuty の Deny 2文の形）、`PLAN-AUDIT-05`（調査用の role の、Bucket Policy と Key Policy の一致、trail の一致、GuardDuty の受けの Bucket と鍵の GuardDuty の detector の Action ごとの一致と `aws:SourceArn` の在ること）
-- Deny が実 API で拒むことは sandbox の検証で確かめる。どのテストも見ない
+- Deny が実 API で拒むことは確かめない。どのテストも見ない
 
 ## 影響
 

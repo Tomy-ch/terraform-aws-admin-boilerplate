@@ -46,7 +46,7 @@ func Test_findRegions(t *testing.T) {
 		"END を候補の段落と表の後ろへ動かす": {func(s string) string {
 			s = strings.Replace(s, exEnd+"\n", "", 1)
 
-			return strings.Replace(s, "| 掃除 |\n", "| 掃除 |\n"+exEnd+"\n", 1)
+			return strings.Replace(s, "| 読み取り |\n", "| 読み取り |\n"+exEnd+"\n", 1)
 		}, "生成した形でない行があります"},
 		"区間の中に表が2つある": {func(s string) string { return strings.Replace(s, exEnd, "\n    | 2つ目 |\n"+exEnd, 1) }, "生成した形でない行があります"},
 		"生成した表に手書きの行が直に続く": {func(s string) string {

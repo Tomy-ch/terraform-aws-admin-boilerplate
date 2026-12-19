@@ -77,7 +77,7 @@ func adrWith(exTable, exBody, s3Body string) string {
 
     | 行 | 対象の role・policy と文 | 用途 |
     | --- | --- | --- |
-    | R2 候補 | ` + "`DeleteReplicaAliases`" + ` | 掃除 |
+    | R2 候補 | ` + "`ReadAliases`" + ` | 読み取り |
 
 ` + s3Table + `
     <!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->` + s3Body + `

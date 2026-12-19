@@ -88,24 +88,6 @@ run "names" {
   }
 }
 
-run "sandbox_names" {
-  command = plan
-
-  variables {
-    env = "sandbox"
-  }
-
-  assert {
-    condition     = output.kms_alias_name == "alias/tabp-sandbox-audit"
-    error_message = "sandbox の証跡の鍵の alias が alias/<project>-<env>-audit になっていません。"
-  }
-
-  assert {
-    condition     = output.bucket_arn == "arn:aws:s3:::tabp-sandbox-audit-123456789012-ap-northeast-1-an"
-    error_message = "sandbox の保管の Bucket の名前が <project>-<env>-audit-<account>-<region>-an になっていません。"
-  }
-}
-
 # 長すぎる名前は internal/archive-bucket と internal/landing の precondition が落とす（各 module の tests）。
 # 受けの Bucket の名前は保管庫より `-cfg` の4字、`-gd` の3字長い。
 run "accepts_longest_project_without_config" {

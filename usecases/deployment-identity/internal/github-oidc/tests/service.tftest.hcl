@@ -41,7 +41,6 @@ override_resource {
 }
 
 variables {
-  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   name_prefix                  = "tabp-dev"
   env                          = "dev"
   image_registry_repositories  = ["app"]
@@ -473,97 +472,6 @@ run "service_in_prd" {
   }
 }
 
-run "service_in_sandbox" {
-  command = plan
-
-  variables {
-    name_prefix                 = "tabp-sandbox"
-    env                         = "sandbox"
-    image_registry_repositories = ["app"]
-    provision_service           = true
-    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
-    service_state_key_arn       = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    state_bucket_arn            = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
-    plan_output_bucket_arn      = "arn:aws:s3:::tabp-sandbox-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn     = "arn:aws:s3:::tabp-sandbox-tfapply-111111111111-ap-northeast-1-an"
-  }
-
-  assert {
-    condition = jsondecode(aws_iam_policy.service_read[0].policy).Statement == [
-      { Sid = "ReadServiceBuckets", Effect = "Allow", Action = concat(["s3:ListBucket"], [
-        "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration",
-        "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging",
-        "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration",
-        "s3:ListTagsForResource",
-      ]), Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-sandbox-${n}-111111111111-ap-northeast-1-an"] },
-      { Sid = "ReadServiceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"], Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-${r}"] },
-      { Sid = "ReadServiceContract", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
-      { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
-      ] && jsondecode(aws_iam_policy.service_manage[0].policy).Statement == [
-      { Sid = "CreateServiceBuckets", Effect = "Allow", Action = "s3:CreateBucket", Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-sandbox-${n}-111111111111-ap-northeast-1-an"] },
-      {
-        Sid      = "ConfigureServiceBuckets"
-        Effect   = "Allow"
-        Action   = ["s3:DeleteBucketPolicy", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"]
-        Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-sandbox-${n}-111111111111-ap-northeast-1-an"]
-      },
-      {
-        Sid      = "CreateServiceKeys"
-        Effect   = "Allow"
-        Action   = "kms:CreateKey"
-        Resource = "*"
-        Condition = {
-          StringEquals         = { "aws:RequestedRegion" = "ap-northeast-1", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" }
-          StringEqualsIfExists = { "kms:KeyOrigin" = "AWS_KMS" }
-          BoolIfExists         = { "kms:MultiRegion" = "false" }
-        }
-      },
-      { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = [for n in ["tfstate", "tfoutput"] : "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-svc-sandbox-${n}"] },
-      {
-        Sid       = "CreateServicePlanRole"
-        Effect    = "Allow"
-        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-        Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-plan"
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-service-plan-boundary" } }
-      },
-      {
-        Sid       = "CreateServiceBackendRole"
-        Effect    = "Allow"
-        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-        Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-backend"
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-service-backend-boundary" } }
-      },
-      {
-        Sid       = "CreateServiceResourceRole"
-        Effect    = "Allow"
-        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-        Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-resource"
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-service-resource-boundary" } }
-      },
-      {
-        Sid       = "CreateServiceUnlockRole"
-        Effect    = "Allow"
-        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-        Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-unlock"
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-service-unlock-boundary" } }
-      },
-      {
-        Sid      = "ManageServiceRoles"
-        Effect   = "Allow"
-        Action   = ["iam:DeleteRole", "iam:DeleteRolePolicy", "iam:ListInstanceProfilesForRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
-        Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-${r}"]
-      },
-      { Sid = "WriteServiceContract", Effect = "Allow", Action = "ssm:PutParameter", Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
-    ]
-    error_message = "sandbox の払い出しの読み取りの4文か、払い出しの管理の policy の10文が、固定した文と一致しません。"
-  }
-
-  assert {
-    condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(try(st.Sid, "") == "AttachPlanReadPolicy" ? jsonencode(merge(st, { Condition = merge(st.Condition, { ArnEquals = merge(st.Condition.ArnEquals, { "iam:PolicyARN" = [for a in st.Condition.ArnEquals["iam:PolicyARN"] : a if a != "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.name_prefix}-ci-service-read"] }) }) })) : jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServicePlanRole", "CreateServiceBackendRole", "CreateServiceResourceRole", "CreateServiceUnlockRole", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
-    error_message = "manage の policy の払い出しの文の外の文が、払い出しの構成物を名指しています（plan の role への付与の条件が名指す service-read の policy だけを除く）。"
-  }
-}
-
 run "no_service_in_security" {
   command = plan
 
@@ -981,12 +889,3 @@ run "service_registry_project_same_as_project" {
   expect_failures = [aws_ssm_parameter.service_contract]
 }
 
-run "service_registry_project_replica_prefix" {
-  command = plan
-
-  variables {
-    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "itsbsvc" }
-  }
-
-  expect_failures = [aws_ssm_parameter.service_contract]
-}

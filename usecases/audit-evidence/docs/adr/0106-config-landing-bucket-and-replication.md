@@ -13,7 +13,7 @@ S3 の複製は、Object Lock を持たない Bucket から Object Lock の既�
 
 GuardDuty User Guide「Exporting generated findings to Amazon S3」は Object Lock に触れない。書き出しの前に `AWSLogs/<account>/GuardDuty/<Region>` の folder を作り、GuardDuty は folder を作らないと書き、書き出しを設定する主体に `s3:GetBucketLocation`・`s3:PutObject` を求める。保管庫はサービスでない主体の書き込みを拒むので、保管庫に folder を置けない。書き出し先の作成を再試行したのと同じ秒に、受けの Bucket の key `AWSLogs/` への 0 byte の `REST.PUT.OBJECT` が 403 だった（audit-evidence/ADR-0102 の Context）。
 
-2026-12-13 に、sandbox アカウントの finding の object が、受けの Bucket の `AWSLogs/<sandbox のアカウント>/GuardDuty/ap-northeast-1/` の下に届いた。確認時点の複製ルールは `AWSLogs/<委任管理者のアカウント>/GuardDuty/` だけを対象としており、この key は対象外だった。この版の `ReplicationStatus` は `null` だった。
+メンバーのアカウントの finding の object は、受けの Bucket の `AWSLogs/<メンバーのアカウント>/GuardDuty/<Region>/` の下に届く。`AWSLogs/<委任管理者のアカウント>/GuardDuty/` だけを対象とする複製ルールでは、その key は対象外で、版の `ReplicationStatus` は `null` になる。
 
 ## Decision
 
@@ -68,6 +68,7 @@ Config の履歴と GuardDuty の finding が、受けの Bucket に書かれて
 - 保証すること: 受けの Bucket が Object Lock を持たず、versioning と証跡の鍵の SSE-KMS を持つこと。Config の受けの Bucket のルールが1つで、その filter の prefix が `AWSLogs/` であること。GuardDuty の受けの Bucket のルールが入力のアカウント ID ごとに1つで、各ルールの filter の prefix と ID が決定3に一致し、priority が重複しないこと。各ルールの replica の鍵が証跡の鍵で、delete marker を複製せず、metrics が有効であること。複製の role と Batch Replication の role の IAM の権限が決定4・8 の集合に一致し、KMS の Action を持たないこと。受けの Bucket Policy の文書が決定6 に一致すること。各ルールに対応する2つの alarm の対象ルール、metric、閾値、欠けた data の扱い、通知先が決定7に一致すること。GuardDuty の受けの Bucket の Bucket Policy の文書が決定6 に一致し、Deny の例外が folder の key と log-archive の CI の apply の role に限ること。folder の object が決定9 の key と空の中身に一致すること。GuardDuty の受けの Bucket の失効のルールが 0 byte の object を除くこと
 - 保証しないこと: Config が 0 byte の object を書くか。GuardDuty による key `AWSLogs/` への書き込みが成功するか、いつ何回成功するか、受けの Bucket に何版残るか
 - 保証しないこと: 入力の集合が、GuardDuty が実際に finding を書き出す全アカウントを網羅すること。新しいアカウントのルールを適用する前にその prefix に届いた版は、適用前のどのルールにも一致せず、保管庫に replica がないまま決定5の失効・削除の対象になりうる
+- 保証しないこと: sandbox のアカウントの GuardDuty の finding のうち、log-archive の複製の規則の対象から外れた後、アカウントが閉じられるまでに出たものが、保管庫に残ること。それらは GuardDuty 自身の保持（90日）で、アカウントが閉じられるまで読める
 - 保証しないこと: GuardDuty が各メンバーの finding をそのメンバーの prefix に書くこと、および folder を置かないその prefix への書き込みが成功すること。実環境で確かめた範囲は Context に記す
 - 保証しないこと: 複製される前に、受けの Bucket の版が消されないこと。Bucket Policy の Deny か複製のルールを外せる主体（`protect-log-vault` の例外の、log-archive の CI の apply の role）が、複製の前の版を消せる
 - 保証しないこと: replica の保持の起点が source の作成の時刻であること。起点が複製の時刻なら、保管庫の lifecycle（audit-evidence/ADR-0101 決定4）が保持の切れる前に delete marker を置き、複製の遅れの分だけ現行の版が隠れる。版は消えない

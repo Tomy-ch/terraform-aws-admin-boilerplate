@@ -28,7 +28,7 @@ func prior(addresses []string, changes ...string) []byte {
 	return []byte(`{` + state + `"resource_changes": [` + strings.Join(rc, ",") + `]}`)
 }
 
-const importsSandbox = `import {
+const importsStg = `import {
 	to = module.state_backend.module.s3.aws_s3_bucket.this
 	id = "b"
 }
@@ -42,9 +42,9 @@ import {
 
 func importsRepo(imports string) fstest.MapFS {
 	return fstest.MapFS{
-		"env/admin/identity/main.tf":      {Data: []byte("module \"state_backend\" {}\n")},
-		"env/sandbox/identity/main.tf":    {Data: []byte("module \"state_backend\" {}\n")},
-		"env/sandbox/identity/imports.tf": {Data: []byte(imports)},
+		"env/admin/identity/main.tf":  {Data: []byte("module \"state_backend\" {}\n")},
+		"env/stg/identity/main.tf":    {Data: []byte("module \"state_backend\" {}\n")},
+		"env/stg/identity/imports.tf": {Data: []byte(imports)},
 	}
 }
 
@@ -53,18 +53,18 @@ func TestCheckImports(t *testing.T) {
 
 	state := []string{
 		"module.state_backend.module.s3.aws_s3_bucket.this",
-		"module.state_backend_sandbox.module.s3.aws_s3_bucket.this",
-		`module.deployment_identity_sandbox.module.github_oidc.aws_iam_role.this["plan"]`,
-		`module.deployment_identity_sandbox.module.github_oidc.aws_iam_role.this["apply"]`,
+		"module.state_backend_stg.module.s3.aws_s3_bucket.this",
+		`module.deployment_identity_stg.module.github_oidc.aws_iam_role.this["plan"]`,
+		`module.deployment_identity_stg.module.github_oidc.aws_iam_role.this["apply"]`,
 		"module.deployment_identity_dev.module.github_oidc.aws_iam_role.this",
 		"module.organization_baseline.aws_organizations_account.this",
 	}
 
 	t.Run("identity root を持つメンバーの構成物がすべて import に在れば、env と件数の1行で通る", func(t *testing.T) {
 		t.Parallel()
-		lines, err := CheckImports(importsRepo(importsSandbox), prior(state), decl)
+		lines, err := CheckImports(importsRepo(importsStg), prior(state), decl)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"sandbox: 管理アカウントの state のメンバーの構成物 2 件のうち、env/sandbox/identity の import block に無いもの 0 件"}, lines)
+		assert.Equal(t, []string{"stg: 管理アカウントの state のメンバーの構成物 2 件のうち、env/stg/identity の import block に無いもの 0 件"}, lines)
 	})
 
 	t.Run("import に無い resource があれば、env と address を挙げて落ちる", func(t *testing.T) {
@@ -72,8 +72,8 @@ func TestCheckImports(t *testing.T) {
 		only := "import {\n  to = module.state_backend.module.s3.aws_s3_bucket.this\n  id = \"b\"\n}\n"
 		lines, err := CheckImports(importsRepo(only), prior(state), decl)
 		require.ErrorIs(t, err, ErrImports)
-		assert.Contains(t, err.Error(), "sandbox の module.deployment_identity.module.github_oidc.aws_iam_role.this")
-		assert.Equal(t, []string{"sandbox: 管理アカウントの state のメンバーの構成物 2 件のうち、env/sandbox/identity の import block に無いもの 1 件"}, lines)
+		assert.Contains(t, err.Error(), "stg の module.deployment_identity.module.github_oidc.aws_iam_role.this")
+		assert.Equal(t, []string{"stg: 管理アカウントの state のメンバーの構成物 2 件のうち、env/stg/identity の import block に無いもの 1 件"}, lines)
 	})
 
 	t.Run("import block が1つも無ければ、構成物をすべて挙げて落ちる", func(t *testing.T) {
@@ -85,7 +85,7 @@ func TestCheckImports(t *testing.T) {
 
 	t.Run("identity root を持たないメンバー（立ち上げの中）の構成物は見ない", func(t *testing.T) {
 		t.Parallel()
-		lines, err := CheckImports(importsRepo(importsSandbox), prior([]string{"module.state_backend_dev.module.s3.aws_s3_bucket.this"}), decl)
+		lines, err := CheckImports(importsRepo(importsStg), prior([]string{"module.state_backend_dev.module.s3.aws_s3_bucket.this"}), decl)
 		require.NoError(t, err)
 		assert.Empty(t, lines)
 	})
@@ -104,12 +104,12 @@ func TestCheckImports(t *testing.T) {
 		fsys["env/log-archive/identity/main.tf"] = &fstest.MapFile{Data: []byte("module \"state_backend\" {}\n")}
 		_, err := CheckImports(fsys, prior(append(state, "module.state_backend_log_archive.aws_kms_key.this")), decl)
 		require.ErrorIs(t, err, ErrImports)
-		assert.Contains(t, err.Error(), "log-archive の module.state_backend.aws_kms_key.this; sandbox の ")
+		assert.Contains(t, err.Error(), "log-archive の module.state_backend.aws_kms_key.this; stg の ")
 	})
 
 	t.Run("別の env の import にだけ在る構成物は、その env の取り込みに数えない", func(t *testing.T) {
 		t.Parallel()
-		fsys := importsRepo(importsSandbox)
+		fsys := importsRepo(importsStg)
 		fsys["env/log-archive/identity/main.tf"] = &fstest.MapFile{Data: []byte("module \"state_backend\" {}\n")}
 		_, err := CheckImports(fsys, prior([]string{"module.state_backend_log_archive.module.s3.aws_s3_bucket.this"}), decl)
 		require.ErrorIs(t, err, ErrImports)
@@ -125,7 +125,7 @@ func TestCheckImports(t *testing.T) {
 
 	t.Run("plan の JSON を読めなければ読めない", func(t *testing.T) {
 		t.Parallel()
-		_, err := CheckImports(importsRepo(importsSandbox), []byte(`{`), decl)
+		_, err := CheckImports(importsRepo(importsStg), []byte(`{`), decl)
 		require.ErrorIs(t, err, ErrInput)
 	})
 
@@ -133,7 +133,7 @@ func TestCheckImports(t *testing.T) {
 		t.Parallel()
 		_, err := CheckImports(importsRepo("import {\n  id = \"b\"\n}\n"), prior(state), decl)
 		require.ErrorIs(t, err, ErrInput)
-		assert.Contains(t, err.Error(), "env/sandbox/identity/imports.tf:1: import block の to がありません")
+		assert.Contains(t, err.Error(), "env/stg/identity/imports.tf:1: import block の to がありません")
 	})
 }
 
@@ -205,7 +205,7 @@ func TestCheckMemberDelete(t *testing.T) {
 	}
 
 	for name, c := range map[string]struct{ addr, actions string }{
-		"メンバーの構成物の削除は落ちる":                      {"module.state_backend_sandbox.module.s3.aws_s3_bucket.this", `["delete"]`},
+		"メンバーの構成物の削除は落ちる":                      {"module.state_backend_stg.module.s3.aws_s3_bucket.this", `["delete"]`},
 		"メンバーの構成物の置換は削除を含むので落ちる":               {"module.state_backend_dev.module.kms.aws_kms_key.this", `["create", "delete"]`},
 		"for_each の instance の削除も落ちる":          {`module.deployment_identity_log_archive.module.github_oidc.aws_iam_role.this["plan"]`, `["delete"]`},
 		"identity root を持たないメンバーの構成物の削除も落ちる":   {"module.state_backend_stg.module.s3.aws_s3_bucket.this", `["delete"]`},
@@ -222,8 +222,8 @@ func TestCheckMemberDelete(t *testing.T) {
 	}
 
 	for name, c := range map[string]struct{ addr, actions string }{
-		"removed block の手放し（forget）は削除でないので通る": {"module.state_backend_sandbox.module.s3.aws_s3_bucket.this", `["forget"]`},
-		"メンバーの構成物の変更は通る":                       {"module.state_backend_sandbox.module.s3.aws_s3_bucket.this", `["update"]`},
+		"removed block の手放し（forget）は削除でないので通る": {"module.state_backend_stg.module.s3.aws_s3_bucket.this", `["forget"]`},
+		"メンバーの構成物の変更は通る":                       {"module.state_backend_stg.module.s3.aws_s3_bucket.this", `["update"]`},
 		"管理アカウント自身の構成物の削除はこの判定の外":              {"module.state_backend.module.s3.aws_s3_bucket.this", `["delete"]`},
 		"bootstrap でない module の削除はこの判定の外":      {"module.organization_baseline.aws_organizations_account.this", `["delete"]`},
 		"module の外の resource の削除はこの判定の外":       {"aws_s3_bucket.state_backend_dev", `["delete"]`},
@@ -464,7 +464,7 @@ func Test_unicodeSpace(t *testing.T) {
 func Test_memberAddress(t *testing.T) {
 	t.Parallel()
 
-	envs := []string{"log-archive", "sandbox"}
+	envs := []string{"log-archive", "stg"}
 
 	t.Run("メンバーの module の address と env に読み替える", func(t *testing.T) {
 		t.Parallel()
@@ -502,10 +502,10 @@ func TestReadImports(t *testing.T) {
 
 	t.Run("ファイルをまたいで import の取り込み先を添字を外して読む", func(t *testing.T) {
 		t.Parallel()
-		fsys := importsRepo(importsSandbox)
-		fsys["env/sandbox/identity/more.tf"] = &fstest.MapFile{Data: []byte("import {\n  to = module.state_backend.aws_kms_key.this\n  id = \"k\"\n}\n")}
-		fsys["env/sandbox/identity/tests/imports.tftest.hcl"] = &fstest.MapFile{Data: []byte("import {\n}\n")}
-		got, err := ReadImports(fsys, "sandbox")
+		fsys := importsRepo(importsStg)
+		fsys["env/stg/identity/more.tf"] = &fstest.MapFile{Data: []byte("import {\n  to = module.state_backend.aws_kms_key.this\n  id = \"k\"\n}\n")}
+		fsys["env/stg/identity/tests/imports.tftest.hcl"] = &fstest.MapFile{Data: []byte("import {\n}\n")}
+		got, err := ReadImports(fsys, "stg")
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []string{
 			"module.state_backend.module.s3.aws_s3_bucket.this",
@@ -516,18 +516,18 @@ func TestReadImports(t *testing.T) {
 
 	t.Run(".tf の名前のディレクトリと .tf でないファイルは読まない", func(t *testing.T) {
 		t.Parallel()
-		fsys := importsRepo(importsSandbox)
-		fsys["env/sandbox/identity/x.tf/main.tf"] = &fstest.MapFile{Data: []byte("import {\n")}
-		fsys["env/sandbox/identity/x.tf.json/main.tf"] = &fstest.MapFile{Data: []byte("import {\n")}
-		fsys["env/sandbox/identity/README.md"] = &fstest.MapFile{Data: []byte("import {\n")}
-		got, err := ReadImports(fsys, "sandbox")
+		fsys := importsRepo(importsStg)
+		fsys["env/stg/identity/x.tf/main.tf"] = &fstest.MapFile{Data: []byte("import {\n")}
+		fsys["env/stg/identity/x.tf.json/main.tf"] = &fstest.MapFile{Data: []byte("import {\n")}
+		fsys["env/stg/identity/README.md"] = &fstest.MapFile{Data: []byte("import {\n")}
+		got, err := ReadImports(fsys, "stg")
 		require.NoError(t, err)
 		assert.Len(t, got, 2)
 	})
 
 	t.Run("import block の無い root は空を返す", func(t *testing.T) {
 		t.Parallel()
-		got, err := ReadImports(importsRepo(""), "sandbox")
+		got, err := ReadImports(importsRepo(""), "stg")
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -540,9 +540,9 @@ func TestReadImports(t *testing.T) {
 
 	t.Run(".tf.json が在れば読めない", func(t *testing.T) {
 		t.Parallel()
-		fsys := importsRepo(importsSandbox)
-		fsys["env/sandbox/identity/imports.tf.json"] = &fstest.MapFile{Data: []byte("{}")}
-		_, err := ReadImports(fsys, "sandbox")
+		fsys := importsRepo(importsStg)
+		fsys["env/stg/identity/imports.tf.json"] = &fstest.MapFile{Data: []byte("{}")}
+		_, err := ReadImports(fsys, "stg")
 		require.ErrorIs(t, err, ErrInput)
 	})
 }

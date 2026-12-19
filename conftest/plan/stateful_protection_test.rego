@@ -969,7 +969,7 @@ ops_state(root, actions) := [{"path": sprintf("%s.json", [root]), "contents": {
 }}]
 
 test_violation_ops_notification_us_east_1_retirement_after_apply if {
-	every e in ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"] {
+	every e in ["admin", "security", "log-archive", "dev", "stg", "prd"] {
 		root := sprintf("%s-workload", [e])
 		every actions in [["delete"], ["forget"]] {
 			msgs := stateful_protection.deny with input as ops_state(root, actions)

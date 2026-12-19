@@ -22,7 +22,7 @@ import (
 )
 
 // ci-live-permissions は、管理アカウントへの通常の昇格で、promotion-lock が名指した先行する apply の版の表を、CI の role の
-// 実際の本文で評価する段。回復の扱いを含む契約は deployment-identity/ADR-0201 決定26 の5・6。
+// 実際の本文で評価する段。回復の扱いを含む契約は deployment-identity/ADR-0201 決定23 の5・6。
 
 const (
 	stageLivePermissions = "live-permissions"

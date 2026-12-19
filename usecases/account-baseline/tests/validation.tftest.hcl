@@ -207,6 +207,14 @@ run "unknown_env" {
   expect_failures = [var.env]
 }
 
+run "sandbox_env" {
+  command = plan
+  variables {
+    env = "sandbox"
+  }
+  expect_failures = [var.env]
+}
+
 run "kms_alias_instead_of_key" {
   command = plan
   variables {
@@ -286,4 +294,24 @@ run "contact_phone_without_country_code" {
     }
   }
   expect_failures = [var.security_contact]
+}
+
+run "config_delivery_must_not_be_null" {
+  command = plan
+
+  variables {
+    config_delivery = null
+  }
+
+  expect_failures = [var.config_delivery]
+}
+
+run "config_history_retention_days_must_not_be_null" {
+  command = plan
+
+  variables {
+    config_history_retention_days = null
+  }
+
+  expect_failures = [var.config_history_retention_days]
 }

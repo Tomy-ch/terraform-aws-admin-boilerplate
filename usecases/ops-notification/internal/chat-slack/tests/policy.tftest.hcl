@@ -17,18 +17,18 @@ mock_provider "aws" {
 }
 
 variables {
-  name                     = "tabp-sandbox-ops-chat"
+  name                     = "tabp-dev-ops-chat"
   slack                    = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" }
-  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
-  us_east_1                = { topic_arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
+  us_east_1                = { topic_arn = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1" }
+  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-dev-workload-boundary"
 }
 
 run "policies" {
   command = plan
 
   assert {
-    condition     = aws_iam_policy.read.name == "tabp-sandbox-ops-chat-read" && aws_iam_policy.read.path == "/"
+    condition     = aws_iam_policy.read.name == "tabp-dev-ops-chat-read" && aws_iam_policy.read.path == "/"
     error_message = "読み取りの policy の名前か path が違います。"
   }
 
@@ -54,7 +54,7 @@ run "policies" {
   }
 
   assert {
-    condition     = aws_iam_role.this.name == "tabp-sandbox-ops-chat" && aws_iam_role.this.max_session_duration == 3600
+    condition     = aws_iam_role.this.name == "tabp-dev-ops-chat" && aws_iam_role.this.max_session_duration == 3600
     error_message = "channel role の名前か max_session_duration が違います。"
   }
 
@@ -77,12 +77,12 @@ run "policies" {
   }
 
   assert {
-    condition     = aws_iam_role_policies_exclusive.this.role_name == "tabp-sandbox-ops-chat" && length(aws_iam_role_policies_exclusive.this.policy_names) == 0
+    condition     = aws_iam_role_policies_exclusive.this.role_name == "tabp-dev-ops-chat" && length(aws_iam_role_policies_exclusive.this.policy_names) == 0
     error_message = "channel role の inline policy の排他が、何も残さない形になっていません。"
   }
 
   assert {
-    condition     = aws_iam_role_policy_attachments_exclusive.this.role_name == "tabp-sandbox-ops-chat"
+    condition     = aws_iam_role_policy_attachments_exclusive.this.role_name == "tabp-dev-ops-chat"
     error_message = "managed policy の排他が channel role に付いていません。"
   }
 }

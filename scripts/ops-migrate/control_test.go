@@ -46,11 +46,11 @@ func Test_decodeControl(t *testing.T) {
 		t.Parallel()
 
 		c, err := decodeControl([]byte(`{"version":1,"rules":[{"id":"a","match":["sns","delete-topic","--topic-arn","*"],
-			"action":"approve","reason":"r","phase":"apply","env":["sandbox"],"expires":"2027-01-01T00:00:00Z"}]}`))
+			"action":"approve","reason":"r","phase":"apply","env":["dev"],"expires":"2027-01-01T00:00:00Z"}]}`))
 		require.NoError(t, err)
 		assert.Equal(t, control{Version: 1, Rules: []rule{{
 			ID: "a", Match: []string{"sns", "delete-topic", "--topic-arn", "*"}, Action: "approve", Reason: "r",
-			Phase: "apply", Env: []string{"sandbox"}, Expires: "2027-01-01T00:00:00Z",
+			Phase: "apply", Env: []string{"dev"}, Expires: "2027-01-01T00:00:00Z",
 		}}}, c)
 	})
 

@@ -21,7 +21,7 @@ import (
 func Test_commonFlags_validate(t *testing.T) {
 	t.Parallel()
 
-	ok := commonFlags{Env: "sandbox", ExecutionID: "e-1", Control: "c.json", Bucket: testBucket, Region: testRegion, RoleARN: planRole}
+	ok := commonFlags{Env: "dev", ExecutionID: "e-1", Control: "c.json", Bucket: testBucket, Region: testRegion, RoleARN: planRole}
 	t.Run("形の合う値は通る", func(t *testing.T) {
 		t.Parallel()
 
@@ -108,7 +108,7 @@ func Test_planLines(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		got, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"kms", "delete-alias", "--alias-name", "alias/a"}), "sandbox", testAccount, fixedClock)
+		got, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"kms", "delete-alias", "--alias-name", "alias/a"}), "dev", testAccount, fixedClock)
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, 1, got[0].N)
@@ -141,7 +141,7 @@ func Test_planLines(t *testing.T) {
 			if c.states != nil {
 				w.kms.states = c.states
 			}
-			_, err := planLines(context.Background(), svc(w), rules(t, w), mig(c.line), "sandbox", testAccount, fixedClock)
+			_, err := planLines(context.Background(), svc(w), rules(t, w), mig(c.line), "dev", testAccount, fixedClock)
 			require.ErrorIs(t, err, c.want)
 			assert.Empty(t, w.kms.sends)
 		})
@@ -152,7 +152,7 @@ func Test_planLines(t *testing.T) {
 
 		w := newWorld(t)
 		w.write(t, "control.json", strings.Replace(testControl, `{"id":"read-key","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"鍵を読む"},`, "", 1))
-		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", testAccount, fixedClock)
+		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "dev", testAccount, fixedClock)
 		require.ErrorIs(t, err, errDenied)
 		assert.Zero(t, w.kms.reads)
 	})
@@ -162,7 +162,7 @@ func Test_planLines(t *testing.T) {
 
 		w := newWorld(t)
 		w.write(t, "control.json", strings.Replace(testControl, `{"id":"reread-key","match":["kms","describe-key","--key-id","*"],"action":"allow","phase":"apply","reason":"鍵を読み直す"},`, "", 1))
-		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", testAccount, fixedClock)
+		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "dev", testAccount, fixedClock)
 		require.ErrorIs(t, err, errDenied)
 	})
 
@@ -182,7 +182,7 @@ func Test_planLines(t *testing.T) {
 		}
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
-		_, err = planLines(context.Background(), svc(w), ctl.rules, mig(delKey, []string{"kms", "schedule-key-deletion", "--key-id", "alias/a", "--pending-window-in-days", "7"}), "sandbox", testAccount, clock)
+		_, err = planLines(context.Background(), svc(w), ctl.rules, mig(delKey, []string{"kms", "schedule-key-deletion", "--key-id", "alias/a", "--pending-window-in-days", "7"}), "dev", testAccount, clock)
 		require.ErrorIs(t, err, errDenied)
 		assert.Equal(t, 1, w.kms.reads, "1行目だけを読む")
 	})
@@ -191,7 +191,7 @@ func Test_planLines(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		_, err := planLines(context.Background(), services{sns: &fakeSNS{}, kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, rules(t, w), mig(delKey), "sandbox", testAccount, fixedClock)
+		_, err := planLines(context.Background(), services{sns: &fakeSNS{}, kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, rules(t, w), mig(delKey), "dev", testAccount, fixedClock)
 		require.ErrorIs(t, err, errAWS)
 	})
 }
@@ -238,9 +238,9 @@ func Test_runPlan(t *testing.T) {
 		assert.Equal(t, "2026-12-15T00:00:00Z", m.Created)
 		assert.Equal(t, "2026-12-16T00:00:00Z", m.Expires)
 		assert.Equal(t, planSessionRecord{
-			SessionARN:    "arn:aws:sts::" + testAccount + ":assumed-role/proj-sandbox-ci-ops-plan/e-1",
-			AssumedRoleID: "AROAPROJSANDBOXCIOPSPLAN:e-1",
-			AccessKeyID:   "AK-proj-sandbox-ci-ops-plan", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z",
+			SessionARN:    "arn:aws:sts::" + testAccount + ":assumed-role/proj-dev-ci-ops-plan/e-1",
+			AssumedRoleID: "AROAPROJDEVCIOPSPLAN:e-1",
+			AccessKeyID:   "AK-proj-dev-ci-ops-plan", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z",
 		}, m.PlanSession)
 		assert.NotContains(t, string(body), "secret", "資格情報を含めない")
 		assert.Equal(t, []string{testManifestKey}, w.ledger.keys())
@@ -303,7 +303,7 @@ func Test_runPlan(t *testing.T) {
 		w := newWorld(t)
 		f := w.planFlags()
 		f.RoleARN = strings.Replace(f.RoleARN, testAccount, other, 1)
-		w.sts.arn = "arn:aws:sts::" + other + ":assumed-role/proj-sandbox-ci-ops-plan/" + testExecution
+		w.sts.arn = "arn:aws:sts::" + other + ":assumed-role/proj-dev-ci-ops-plan/" + testExecution
 		topic := strings.Replace(testTopic, testAccount, other, 1)
 		w.sns.topics[topic] = true
 		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","arn:aws:sns:`+testRegion+`:${account_id}:t"]]}`)
@@ -505,7 +505,7 @@ func Test_runPlan(t *testing.T) {
 			return services{kms: errKMS{secretErr{apiErr{code: "AccessDeniedException", status: 400}}}, sns: w.sns, ledger: w.ledger}
 		}
 		var out, errOut bytes.Buffer
-		code := run(context.Background(), []string{"plan", "-env", "sandbox", "-execution-id", "e-1", "-control", "control.json",
+		code := run(context.Background(), []string{"plan", "-env", "dev", "-execution-id", "e-1", "-control", "control.json",
 			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-regions", testRegion, "-allowed-regions-file", "regions.tf", "-migration", "ops/migration.json",
 			"-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit}, &out, &errOut, w.dir, d)
 		assert.Equal(t, 2, code)
@@ -539,7 +539,7 @@ func Test_checkRegions(t *testing.T) {
 		t.Parallel()
 
 		g := f
-		g.RoleARN = "arn:aws-cn:iam::" + testAccount + ":role/proj-sandbox-ci-ops-plan"
+		g.RoleARN = "arn:aws-cn:iam::" + testAccount + ":role/proj-dev-ci-ops-plan"
 		require.NoError(t, checkRegions(w.dir, g, []string{testRegion}))
 		require.ErrorIs(t, checkRegions(w.dir, g, []string{testRegion, "us-east-1"}), errUsage)
 	})
@@ -729,7 +729,7 @@ func Test_planLine(t *testing.T) {
 		w := newWorld(t)
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
-		got, err := planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/a"}, 3, "sandbox", testAccount, fixedClock)
+		got, err := planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/a"}, 3, "dev", testAccount, fixedClock)
 		require.NoError(t, err)
 		assert.Equal(t, 3, got.N)
 		assert.Equal(t, "key-id=k2;key-state=Enabled", got.Preconditions[0].Expect)
@@ -742,7 +742,7 @@ func Test_planLine(t *testing.T) {
 		w := newWorld(t)
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
-		_, err = planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/x"}, 1, "sandbox", testAccount, fixedClock)
+		_, err = planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/x"}, 1, "dev", testAccount, fixedClock)
 		require.ErrorIs(t, err, errPrecondition)
 	})
 }

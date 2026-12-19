@@ -37,13 +37,13 @@ delivery destination を使わない経路で、resource policy の形も違う�
 ## 意図的に捨てるもの
 
 - 同じアカウントの別の公開の zone からの書き込みを区別すること（Resource はこの Log Group だけに限る）。
-- us-east-1 の resource policy の枠の1つ（sandbox の複製を並行して作ると複製ごとに1つ）。
+- us-east-1 の resource policy の枠の1つ。
 - resolver の cache が答えた問い合わせの記録。
 
 ## 保証範囲
 
 - Log Group の名前、resource policy の文書は `internal/query-log/tests/` が見る。region・鍵・保持日数の下限・resource policy の形は PLAN-DNS-02 が見る。
-- Route 53 が、鍵で暗号化した Log Group と、絞った resource policy と `aws:SourceAccount` の条件を受けることは確かめていない。sandbox の workload root（`env/sandbox/`）がこのユースケースを呼んだときに、sandbox のデプロイブランチの apply で確かめる。
+- Route 53 が、鍵で暗号化した Log Group と、絞った resource policy と `aws:SourceAccount` の条件を受けることは確かめていない。env の workload root がこのユースケースを呼んだときに、prd より先に apply される dev・stg のデプロイブランチの apply で確かめる（repository-wide/ADR-0401 (testing-policy) 決定5）。
 
 ## 検証方法
 

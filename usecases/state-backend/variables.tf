@@ -14,8 +14,8 @@ variable "env" {
   type        = string
 
   validation {
-    condition     = contains(["dev", "stg", "prd", "sandbox", "admin", "security", "log-archive"], var.env)
-    error_message = "env は dev / stg / prd / sandbox / admin / security / log-archive のいずれかにしてください。"
+    condition     = contains(["dev", "stg", "prd", "admin", "security", "log-archive"], var.env)
+    error_message = "env は dev / stg / prd / admin / security / log-archive のいずれかにしてください。"
   }
 }
 
@@ -65,11 +65,6 @@ variable "break_glass_role_arn" {
     error_message = "break_glass_role_arn は IAM role の ARN にしてください。user・root・ワイルドカードは受けません。"
   }
 
-  validation {
-    condition     = var.break_glass_role_arn == null || contains(["admin", "security", "log-archive", "dev", "stg", "prd"], var.env)
-    error_message = "break_glass_role_arn は env が admin・security・log-archive・dev・stg・prd のときだけ渡してください。"
-  }
-
   # 同じ role を CI の役割と break-glass に渡すと、どちらの権限で走ったかを Bucket Policy と Key Policy から読めない。
   validation {
     condition     = var.break_glass_role_arn == null || !contains(values(var.ci_role_arns), coalesce(var.break_glass_role_arn, "-"))
@@ -112,13 +107,13 @@ variable "plan_output_retention_days" {
 }
 
 variable "provision_service" {
-  description = "サービス基盤のリポジトリへ backend 一式（3つの Bucket と2本の鍵）を払い出すか（state-backend/ADR-0002 決定9）。true は env が dev・stg・prd・sandbox のどれかで、service を渡すときに限る。払い出しを置くかはこの値だけで決める。どの root が true にするかは同 決定10 が決め、root の Unit Test が見る。"
+  description = "サービス基盤のリポジトリへ backend 一式（3つの Bucket と2本の鍵）を払い出すか（state-backend/ADR-0002 決定9）。true は env が dev・stg・prd のどれかで、service を渡すときに限る。払い出しを置くかはこの値だけで決める。どの root が true にするかは同 決定10 が決め、root の Unit Test が見る。"
   type        = bool
   nullable    = false
 
   validation {
-    condition     = !var.provision_service || contains(["dev", "stg", "prd", "sandbox"], var.env)
-    error_message = "provision_service を true にできるのは、env が dev・stg・prd・sandbox のときだけです。"
+    condition     = !var.provision_service || contains(["dev", "stg", "prd"], var.env)
+    error_message = "provision_service を true にできるのは、env が dev・stg・prd のときだけです。"
   }
 }
 

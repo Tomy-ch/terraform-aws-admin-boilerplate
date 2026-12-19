@@ -11,7 +11,6 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
@@ -167,18 +166,6 @@ func Test_readRulesets(t *testing.T) {
 		assert.Equal(t, linesFixture, string(got[1].current))
 		assert.Equal(t, syncedLines, string(got[1].rendered))
 		assert.Equal(t, deployMainFixture, string(got[2].current))
-		assert.Equal(t, deployMainFixture, string(got[2].rendered))
-	})
-
-	// sandbox への apply は宛先の受付の条件に数えない。prd の宛先の受付は出所の検査の job の中で行う（ADR-0603 決定35・43）。
-	t.Run("検証の器の root が在っても deploy-* に sandbox への apply を生成しない", func(t *testing.T) {
-		t.Parallel()
-		root := writeRepo(t, syncedCommon)
-		writeFile(t, root, "env/sandbox/identity/main.tf", "")
-		got, err := read(t, root)
-		require.NoError(t, err)
-		require.Len(t, got, 3)
-		assert.NotContains(t, string(got[2].rendered), requiredchecks.SandboxContext)
 		assert.Equal(t, deployMainFixture, string(got[2].rendered))
 	})
 
@@ -401,16 +388,6 @@ func Test_deployRulesets(t *testing.T) {
 		assert.ErrorContains(t, err, deployMainFile)
 	})
 
-	t.Run("どのデプロイブランチの ruleset にも sandbox への apply を置かない", func(t *testing.T) {
-		t.Parallel()
-		got, err := deployRulesets(t.TempDir(), lineBranches(branchdecl.DeployBranch{Branch: "b", Env: "y"}, branchdecl.DeployBranch{Branch: "main", Env: "x"}), checks)
-		require.NoError(t, err)
-		require.Len(t, got, 2)
-		for _, r := range got {
-			assert.NotContains(t, string(r.rendered), requiredchecks.SandboxContext)
-		}
-	})
-
 	t.Run("今のファイルを読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
@@ -467,15 +444,14 @@ func Test_deployContexts(t *testing.T) {
 		checks []string
 		want   string
 	}{
-		"plan の context が出所の検査の接頭辞と同じ名前":          {[]string{plan("plan-x", "x", contextDeploySource)}, `"deploy-source-check" は、デプロイブランチの ruleset が別に required とする名前か、出所の検査の名前（deploy-source-check で始まる）です`},
-		"plan の context が線の検証と同じ名前":               {[]string{plan("plan-x", "x", "a1", contextLineGate)}, "別に required とする名前か、出所の検査の名前"},
-		"plan の context が宛先の出所の検査と同じ名前":           {[]string{plan("plan-x", "x", "deploy-source-check-x")}, "別に required とする名前か、出所の検査の名前"},
-		"別の env の plan の context が宛先の出所の検査と同じ名前":  {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", "deploy-source-check-x")}, "plan-y の context"},
-		"同じ env の2つの plan が同じ context":            {[]string{plan("plan-x-a", "x", "a1"), plan("plan-x-b", "x", "b1", "a1")}, "plan-x-a と plan-x-b が同じ context \"a1\""},
-		"別の env の2つの plan が同じ context":            {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", "a1")}, "plan-x と plan-y が同じ context \"a1\""},
-		"別の env の plan の context が決定31 の検査と同じ名前":  {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", contextDeploySource)}, "plan-y の context"},
-		"別の env の plan の context が線の検証と同じ名前":      {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", contextLineGate)}, "plan-y の context"},
-		"plan の context が sandbox への apply と同じ名前": {[]string{plan("plan-x", "x", requiredchecks.SandboxContext)}, "別に required とする名前か、出所の検査の名前"},
+		"plan の context が出所の検査の接頭辞と同じ名前":         {[]string{plan("plan-x", "x", contextDeploySource)}, `"deploy-source-check" は、デプロイブランチの ruleset が別に required とする名前か、出所の検査の名前（deploy-source-check で始まる）です`},
+		"plan の context が線の検証と同じ名前":              {[]string{plan("plan-x", "x", "a1", contextLineGate)}, "別に required とする名前か、出所の検査の名前"},
+		"plan の context が宛先の出所の検査と同じ名前":          {[]string{plan("plan-x", "x", "deploy-source-check-x")}, "別に required とする名前か、出所の検査の名前"},
+		"別の env の plan の context が宛先の出所の検査と同じ名前": {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", "deploy-source-check-x")}, "plan-y の context"},
+		"同じ env の2つの plan が同じ context":           {[]string{plan("plan-x-a", "x", "a1"), plan("plan-x-b", "x", "b1", "a1")}, "plan-x-a と plan-x-b が同じ context \"a1\""},
+		"別の env の2つの plan が同じ context":           {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", "a1")}, "plan-x と plan-y が同じ context \"a1\""},
+		"別の env の plan の context が決定31 の検査と同じ名前": {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", contextDeploySource)}, "plan-y の context"},
+		"別の env の plan の context が線の検証と同じ名前":     {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", contextLineGate)}, "plan-y の context"},
 	} {
 		t.Run(name+"なら失敗する", func(t *testing.T) {
 			t.Parallel()

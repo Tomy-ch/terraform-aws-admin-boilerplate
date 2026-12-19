@@ -18,10 +18,18 @@ variables {
   writers                   = { dev = { apply = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] } }
 }
 
-run "rejects_env_outside_log_archive_and_sandbox" {
+run "rejects_env_outside_log_archive" {
   command = plan
   variables {
     env = "dev"
+  }
+  expect_failures = [var.env]
+}
+
+run "rejects_env_sandbox" {
+  command = plan
+  variables {
+    env = "sandbox"
   }
   expect_failures = [var.env]
 }

@@ -563,10 +563,7 @@ func Test_envOf(t *testing.T) {
 		"unlock-identity を unlock と読まない":  {"security-unlock-identity", "security", true},
 		"role の接尾辞が無い":                    {"copilot", "", false},
 		"env が空":                          {"-plan", "", false},
-		"検証の器の env の検証の role":             {"sandbox-integration", "sandbox", true},
-		"検証の器でない env の検証の role":           {"admin-integration", "", false},
-		"検証の器の env の掃除の role":             {"sandbox-cleanup", "sandbox", true},
-		"検証の器でない env の掃除の role":           {"admin-cleanup", "", false},
+		"登録簿に無い role は env の role と読まない":  {"admin-integration", "", false},
 		"ops-migrate の role を plan と読まない": {"dev-ops-plan", "dev", true},
 		"予約した末尾で終わる env":                  {"dev-ops-unlock", "", false},
 	} {

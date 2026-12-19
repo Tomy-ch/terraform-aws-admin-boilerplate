@@ -20,7 +20,7 @@ mock_provider "aws" {
 
 override_resource {
   target = module.sns.aws_sns_topic.this
-  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification" }
+  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-stg-ops-notification" }
 }
 
 override_resource {
@@ -30,7 +30,7 @@ override_resource {
 
 override_resource {
   target = module.us_east_1_alarm_topic[0].aws_sns_topic.this
-  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
+  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-stg-ops-notification-us-east-1" }
 }
 
 override_resource {
@@ -40,25 +40,25 @@ override_resource {
 
 override_resource {
   target = module.heartbeat.aws_iam_role.this
-  values = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat" }
+  values = { arn = "arn:aws:iam::123456789012:role/tabp-stg-ops-heartbeat" }
 }
 
 override_resource {
   target = module.chat.aws_iam_role.this
-  values = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-chat" }
+  values = { arn = "arn:aws:iam::123456789012:role/tabp-stg-ops-chat" }
 }
 
 override_resource {
   target = module.chat.aws_iam_policy.read
-  values = { arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-ops-chat-read" }
+  values = { arn = "arn:aws:iam::123456789012:policy/tabp-stg-ops-chat-read" }
 }
 
 variables {
   notify_global_metric_alarms = true
   project                     = "tabp"
-  env                         = "sandbox"
+  env                         = "stg"
   chat                        = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
-  permissions_boundary_arn    = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  permissions_boundary_arn    = "arn:aws:iam::123456789012:policy/tabp-stg-workload-boundary"
 }
 
 run "applies_in_us_east_1_provider_with_distinct_names" {

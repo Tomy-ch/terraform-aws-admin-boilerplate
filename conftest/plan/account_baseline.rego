@@ -106,13 +106,10 @@ regions_of(path, instance, type) := {r |
 	r := after(c, "region")
 }
 
+# リージョンごとの設定と Config は、どの instance にも在る（account-baseline/ADR-0101・0102）。instance はどちらかの型を
+# 持つ module から数え、両方の型をその instance ごとに求める。片方の型だけから数えると、もう片方を丸ごと欠く instance を見落とす。
 instances contains {"path": c.path, "instance": instance_of(c.rc.address)} if {
-	some type in regional_types
-	some c in own_changes_of(type)
-}
-
-config_instances contains {"path": c.path, "instance": instance_of(c.rc.address)} if {
-	some type in config_types
+	some type in array.concat(regional_types, config_types)
 	some c in own_changes_of(type)
 }
 
@@ -192,7 +189,7 @@ deny contains msg if {
 }
 
 deny contains msg if {
-	some i in config_instances
+	some i in instances
 	some type in config_types
 	got := regions_of(i.path, i.instance, type)
 	got != used_regions
@@ -252,7 +249,7 @@ global_regions(path, instance) := [r |
 ]
 
 deny contains msg if {
-	some i in config_instances
+	some i in instances
 	count(global_regions(i.path, i.instance)) != 1
 	msg := sprintf("[PLAN-ACB-03] %s: %s でグローバルな resource を記録する recorder が、ちょうど1つのリージョンではありません（%v）", [i.path, i.instance, global_regions(i.path, i.instance)])
 }

@@ -265,11 +265,11 @@ func Test_deployBranch(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("デプロイブランチを持たない env（sandbox）は解かずに失敗する", func(t *testing.T) {
+		t.Run("デプロイブランチを持たない env は解かずに失敗する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			writeRepo(t, root, map[string]string{branchdecl.File: branchesOK})
-			_, err := deployBranch(root, "sandbox")
+			_, err := deployBranch(root, "qa")
 			require.ErrorIs(t, err, errDriftTargetEnv)
 		})
 
@@ -362,7 +362,7 @@ func Test_ciDriftTargetStep(t *testing.T) {
 		t.Run("デプロイブランチを持たない env は git を起動せずに失敗する", func(t *testing.T) {
 			t.Parallel()
 			f := newDriftFlow(t, nil)
-			require.ErrorIs(t, f.step("ci-drift-target", "-env", "sandbox"), errDriftTargetEnv)
+			require.ErrorIs(t, f.step("ci-drift-target", "-env", "qa"), errDriftTargetEnv)
 			assert.Empty(t, f.calls())
 		})
 

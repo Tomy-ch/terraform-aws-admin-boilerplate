@@ -3,7 +3,7 @@ package plan.sns_sender_names_test
 import data.plan.fixture
 import data.plan.sns_sender_names as p
 
-topic := "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+topic := "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
 
 statement(sid, effect, service, condition) := {"Sid": sid, "Effect": effect, "Principal": {"Service": service}, "Action": "sns:Publish", "Resource": topic, "Condition": condition}
 
@@ -52,7 +52,7 @@ budget01 := "[PLAN-SNSNAME-01] p.json: module.finops.module.budget.aws_budgets_b
 rule02 := "[PLAN-SNSNAME-02] p.json: module.notification.aws_cloudwatch_event_target.this"
 
 test_pass_names_within_topic_prefix if {
-	count(p.deny) == 0 with input as fixture.plan([topic_rc, good_policy, budget("tabp-sandbox-monthly-cost", [topic]), target("tabp-security-sec-guardduty", topic)])
+	count(p.deny) == 0 with input as fixture.plan([topic_rc, good_policy, budget("tabp-dev-monthly-cost", [topic]), target("tabp-security-sec-guardduty", topic)])
 }
 
 test_pass_no_budget_or_target if {
@@ -65,8 +65,8 @@ test_pass_sender_to_topic_outside_plan if {
 }
 
 test_violation_budget_name_outside_topic_prefix if {
-	msgs := p.deny with input as fixture.plan([topic_rc, good_policy, budget("itae1-sandbox-monthly-cost", [topic])])
-	fixture.has(sprintf("%s の名前 itae1-sandbox-monthly-cost が、%s の Topic Policy の Deny の接頭辞 tabp- で始まらないので、通知が拒まれます", [budget01, topic]), msgs)
+	msgs := p.deny with input as fixture.plan([topic_rc, good_policy, budget("other-dev-monthly-cost", [topic])])
+	fixture.has(sprintf("%s の名前 other-dev-monthly-cost が、%s の Topic Policy の Deny の接頭辞 tabp- で始まらないので、通知が拒まれます", [budget01, topic]), msgs)
 }
 
 test_violation_rule_name_outside_topic_prefix if {
@@ -75,7 +75,7 @@ test_violation_rule_name_outside_topic_prefix if {
 }
 
 test_violation_name_prefix_is_not_substring if {
-	every name in ["xtabp-sandbox", "tabp", ""] {
+	every name in ["xtabp-dev", "tabp", ""] {
 		budget_msg := sprintf("%s の名前 %v が、%s の Topic Policy の Deny の接頭辞 tabp- で始まらないので、通知が拒まれます", [budget01, name, topic])
 		budget_msg in p.deny with input as fixture.plan([topic_rc, good_policy, budget(name, [topic])])
 		rule_msg := sprintf("%s の rule %v が、%s の Topic Policy の Deny の接頭辞 tabp- で始まらないので、通知が拒まれます", [rule02, name, topic])

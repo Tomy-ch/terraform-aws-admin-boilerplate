@@ -15,7 +15,6 @@ mock_provider "aws" {
 }
 
 variables {
-  replica_prefixes        = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   name_prefix             = "tabp-dev"
   env                     = "dev"
   github                  = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789" }
@@ -422,8 +421,10 @@ run "ops_policy_length" {
   command = apply
 
   variables {
-    name_prefix             = "abcdefghijklmnopqrstuvwxyz0123456-sandbox"
-    env                     = "sandbox"
+    name_prefix             = "abcdefghijklmnopqrstuvwxyz0123456-security"
+    env                     = "security"
+    organization_id         = "o-abcdefghij"
+    management_account_id   = "444444444444"
     state_bucket_arn        = format("arn:aws-us-gov:s3:::%063d", 1)
     state_key_arn           = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn          = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
