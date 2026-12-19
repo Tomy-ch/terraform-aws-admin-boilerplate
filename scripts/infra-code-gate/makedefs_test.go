@@ -165,10 +165,11 @@ func Test_makeDefs_checkSetJudges(t *testing.T) {
 			body string
 			want bool
 		}{
-			"組が入口の検査を含む組の入口なら判定する":    {layer + "tf-static-check:\n" + entry, true},
-			"組が入口の検査を含まない組の入口なら判定しない": {layer + "iac-scan:\n" + entry, false},
-			"組の入口が無ければ判定しない":          {layer, false},
-			"含まない組の入口と含む組の入口が並べば判定する": {layer + "iac-scan:\n" + entry + "tf-static-check:\n" + entry, true},
+			"組の入口の字面（テストの側のリテラル）を判定する": {layer + "tf-static-check:\n\t@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make \"$(MAKE)\")\n", true},
+			"組が入口の検査を含む組の入口なら判定する":     {layer + "tf-static-check:\n" + entry, true},
+			"組が入口の検査を含まない組の入口なら判定しない":  {layer + "iac-scan:\n" + entry, false},
+			"組の入口が無ければ判定しない":           {layer, false},
+			"含まない組の入口と含む組の入口が並べば判定する":  {layer + "iac-scan:\n" + entry + "tf-static-check:\n" + entry, true},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -194,17 +195,19 @@ func Test_makeDefs_checkSetJudges(t *testing.T) {
 		t.Parallel()
 
 		for name, body := range map[string]string{
-			"組の入口の target が lib/checkset の組でない": layer + "nope:\n" + entry,
-			"正しい組の入口と、組でない target の入口が並ぶ":       layer + "tf-static-check:\n" + entry + "nope:\n" + entry,
-			"check-set を変数の中で起動する":              layer + "CS = " + checkSetLine + "\ntf-static-check:\n\t$(CS)\n",
-			"check-set を target ごとの変数の中で起動する":   layer + "tf-static-check: CS = " + checkSetLine + "\ntf-static-check:\n\t$(CS)\n",
-			"-set に target の名前と違う組を書く":          layer + "tf-static-check:\n\t@$(call RUN_SCRIPT_HOST,check-set,run -set iac-scan -make \"$(MAKE)\")\n",
-			"-make に $(MAKE) のほかを渡す":            layer + "tf-static-check:\n\t@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make make)\n",
-			"別の前置きで起動する":                        layer + "tf-static-check:\n\t@$(call RUN_SCRIPT,check-set,run -set $@ -make \"$(MAKE)\")\n",
-			"失敗を無視する - を付ける":                    layer + "tf-static-check:\n\t-" + checkSetLine + "\n",
-			"正しい呼び出しの後ろに引数を足す":                  layer + "tf-static-check:\n\t" + checkSetLine + " || true\n",
-			"組の入口の recipe にほかの行を並べる":            layer + "tf-static-check:\n" + entry + "\techo x\n",
-			"同じ rule の2行目に組でない組の呼び出しを置く":        layer + "tf-static-check:\n" + entry + "\t@$(call RUN_SCRIPT_HOST,check-set,run -set nope -make \"$(MAKE)\")\n",
+			"組の入口の target が lib/checkset の組でない":            layer + "nope:\n" + entry,
+			"正しい組の入口と、組でない target の入口が並ぶ":                  layer + "tf-static-check:\n" + entry + "nope:\n" + entry,
+			"check-set を変数の中で起動する":                         layer + "CS = " + checkSetLine + "\ntf-static-check:\n\t$(CS)\n",
+			"check-set を target ごとの変数の中で起動する":              layer + "tf-static-check: CS = " + checkSetLine + "\ntf-static-check:\n\t$(CS)\n",
+			"正しい recipe と、check-set を起動する target ごとの変数が並ぶ": layer + "tf-static-check: CS = " + checkSetLine + "\ntf-static-check:\n" + entry,
+			"入れ子の call で包んで起動する":                           layer + "WRAP = $(1)\ntf-static-check:\n\t@$(call WRAP,$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make \"$(MAKE)\"))\n",
+			"-set に target の名前と違う組を書く":                     layer + "tf-static-check:\n\t@$(call RUN_SCRIPT_HOST,check-set,run -set iac-scan -make \"$(MAKE)\")\n",
+			"-make に $(MAKE) のほかを渡す":                       layer + "tf-static-check:\n\t@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make make)\n",
+			"別の前置きで起動する":                                   layer + "tf-static-check:\n\t@$(call RUN_SCRIPT,check-set,run -set $@ -make \"$(MAKE)\")\n",
+			"失敗を無視する - を付ける":                               layer + "tf-static-check:\n\t-" + checkSetLine + "\n",
+			"正しい呼び出しの後ろに引数を足す":                             layer + "tf-static-check:\n\t" + checkSetLine + " || true\n",
+			"組の入口の recipe にほかの行を並べる":                       layer + "tf-static-check:\n" + entry + "\techo x\n",
+			"同じ rule の2行目に組でない組の呼び出しを置く":                   layer + "tf-static-check:\n" + entry + "\t@$(call RUN_SCRIPT_HOST,check-set,run -set nope -make \"$(MAKE)\")\n",
 		} {
 			t.Run(name+"なら errMakeDefs", func(t *testing.T) {
 				t.Parallel()
@@ -217,6 +220,17 @@ func Test_makeDefs_checkSetJudges(t *testing.T) {
 			})
 		}
 
+		t.Run("判定する組の入口と組でない target の入口が並べば、定義を読む順に依らず毎回 errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": layer + "tf-static-check:\n" + entry + "nope:\n" + entry}))
+			require.NoError(t, err)
+			// rule の map を読む順は起動ごとに変わる。判定する入口を先に読んで返す退行は、繰り返しのどこかで通る。
+			for range 32 {
+				_, err := d.checkSetJudges([]string{"layer-check"})
+				require.ErrorIs(t, err, errMakeDefs)
+			}
+		})
+
 		t.Run("組の入口が判定しても、保護する入口から辿る道具が0件なら errMakeDefs", func(t *testing.T) {
 			t.Parallel()
 			d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": "layer-check:\n\techo ok\ntf-static-check:\n" + entry}))
@@ -227,19 +241,22 @@ func Test_makeDefs_checkSetJudges(t *testing.T) {
 	})
 }
 
-func Test_launchesCheckSet(t *testing.T) {
+func Test_mentionsCheckSet(t *testing.T) {
 	t.Parallel()
 
-	for text, want := range map[string]int{
-		"@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make \"$(MAKE)\")":  1,
-		"$(call RUN_SCRIPT,check-set) $(call BUILD_SCRIPT_HOST, check-set)": 2,
-		"$(call RUN_SCRIPT_HOST,check-set-x,run)":                           0,
-		"$(call OTHER,check-set)":                                           0,
-		"echo check-set":                                                    0,
+	for text, want := range map[string]bool{
+		`@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make "$(MAKE)")`: true,
+		"$(call WRAP,$(call RUN_SCRIPT_HOST,check-set,run))":             true,
+		"$(call RUN_SCRIPT, check-set)":                                  true,
+		"check-set":                                                      true,
+		"$(call RUN_SCRIPT_HOST,check-set-x,run)":                        false,
+		"touch $(CHECK_SET_DIR)/$*":                                      false,
+		"x-check-set":                                                    false,
+		"check-sets":                                                     false,
 	} {
-		t.Run(text+" の起動を数える", func(t *testing.T) {
+		t.Run(text, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, want, launchesCheckSet(text))
+			assert.Equal(t, want, mentionsCheckSet(text))
 		})
 	}
 }

@@ -10,7 +10,7 @@
 # lib/checkset から辿る（ADR-0103 決定14）。
 
 check-set-passed/%: %
-	@$(if $(CHECK_SET_DIR),,$(error CHECK_SET_DIR は check-set が渡します))touch "$(CHECK_SET_DIR)/$*"
+	@$(if $(CHECK_SET_DIR),,$(error CHECK_SET_DIR は組の入口の起動が渡します))touch "$(CHECK_SET_DIR)/$*"
 
 .PHONY: tf-static-check ## TFLint と HCL の Conftest の検査と ops-migrate の制御ファイルの検査をまとめて走らせる（moved-detect を除く）
 tf-static-check:
