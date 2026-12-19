@@ -53,7 +53,6 @@ var (
 		"plan *: 1 件が allowed",
 		"apply *: 1 件が allowed",
 		"apply-identity *: 1 件が implicitDeny",
-		"apply-identity arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-admin-tfoutput: 1 件が implicitDeny",
 		"apply-identity arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-admin-x: 1 件が implicitDeny",
 		"apply-identity $sk: 8 件が implicitDeny",
 		"apply-identity $other: 2 件が implicitDeny",
@@ -396,7 +395,7 @@ var (
 
 const (
 	// permissions の件数。条件つきの確認の有無で変わる。
-	permissionsBase     = 180
+	permissionsBase     = 179
 	identityCenterGated = 44
 	// governance-4 が付いていないときだけ評価する行の数と、付き方を決められないときの注記。
 	keyPropertyRows      = 2
@@ -516,7 +515,6 @@ var permRowActions = []string{
 	"kms:ListAliases",
 	"kms:ListAliases",
 	"kms:CreateKey",
-	"kms:CreateAlias",
 	"kms:CreateAlias",
 	"kms:CreateAlias kms:ScheduleKeyDeletion kms:DisableKey kms:DisableKeyRotation kms:EnableKey kms:UpdateKeyDescription kms:TagResource kms:Decrypt",
 	"kms:DescribeKey kms:PutKeyPolicy",

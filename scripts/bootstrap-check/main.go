@@ -43,7 +43,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -77,13 +76,12 @@ type deps struct {
 	stdin       io.Reader
 	aws         awsFunc
 	getenv      func(string) string
-	now         func() time.Time
 	writeFile   func(string, []byte, os.FileMode) error
 }
 
 func main() {
 	os.Exit(execute(os.Args[1:], os.Stdout, deps{
-		expected: defaultExpected, conditional: defaultConditional, readFile: os.ReadFile, listDir: readDirNames, stdin: os.Stdin, aws: hostAWS("aws", "."), getenv: os.Getenv, now: time.Now, writeFile: writeNew,
+		expected: defaultExpected, conditional: defaultConditional, readFile: os.ReadFile, listDir: readDirNames, stdin: os.Stdin, aws: hostAWS("aws", "."), getenv: os.Getenv, writeFile: writeNew,
 	}))
 }
 
