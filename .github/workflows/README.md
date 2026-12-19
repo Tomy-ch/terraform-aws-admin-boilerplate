@@ -23,7 +23,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | lock の解除 | 人が手動で起動する | apply の job の timeout を超えて残った state の lock を外す |
 | lock を残す | 人が手動で起動する | lock の解除を障害の前に試すために、apply と同じ role で state の lock を取り、外さずに残す |
 | drift の検出 | 毎日と手動 | env ごとのアカウントの identity root と workload root を、デプロイブランチの先頭の木で plan し、drift を issue と通知に残す。適用しない |
-| ops-migrate | 人が手動で起動する | Terraform の宣言の外の AWS の書き込みを、plan・approve・apply・verify の mode ごとに1回ずつ行い、記録する |
+| ops-migrate | 人が手動で起動する | Terraform の宣言の外の AWS の書き込みを、plan・apply・verify（承認者を持つ env では approve も）の mode ごとに1回ずつ行い、記録する |
 | リリース昇格のゲート | デプロイブランチ宛の Pull Request | 修正版の無い脆弱性も含めて落とす |
 
 ブランチの名前は [`branches.json`](../settings/branches.json) から `make repo-settings-apply` が生成し、

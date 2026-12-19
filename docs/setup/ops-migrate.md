@@ -52,12 +52,13 @@ merge までの間、ほかの checkout（承認者を宣言していない版�
 
 env を、デプロイブランチの merge を承認とする形へ移す変更（`<env>-ops-apply` の承認者と `<env>-ops-approve` を宣言から外す）は、逆の順で行う。
 
-1. その変更を merge し、その env のデプロイブランチへ昇格する。approve の job を持たない workflow が先にデプロイブランチに在るようにする。先に environment を消すと、前の workflow がそれを参照しうる
-2. 1 の後に、`make apply-environments` で `<env>-ops-apply` の承認者を外す
-3. `make apply-environments` は、宣言から外した environment を消さない。`<env>-ops-approve` は、リポジトリの設定画面の Environments から消す
-4. `make repo-settings-drift` で、2 と同じ判断で、例外の外のずれが0件で、ops の environment の行が1件も無いことを確かめる
+1. その env の進行中の移行の照合（verify）を、先に済ませる。照合は、manifest の制御ファイルの digest と、checkout の `ops/control.json` の digest が違えば止まる。移行のためのルールを外す後片付けの変更は、照合の後に merge する
+2. その変更を merge し、その env のデプロイブランチへ昇格する。approve の job を持たない workflow が先にデプロイブランチに在るようにする。先に environment を消すと、前の workflow がそれを参照しうる
+3. 2 の後に、`make apply-environments` で `<env>-ops-apply` の承認者を外す
+4. `make apply-environments` は、宣言から外した environment を消さない。`<env>-ops-approve` は、リポジトリの設定画面の Environments から消す
+5. `make repo-settings-drift` で、3 と同じ判断で、例外の外のずれが0件で、ops の environment の行が1件も無いことを確かめる
 
-記録の形が変わる版をまたぐとき、前の版の binary は新しい版の承認の記録を読めない（未知の項目を拒む）。照合は、apply と同じ版か後の版で起動する。
+記録の形が変わる版をまたぐとき、前の版の binary は新しい版の承認の記録を読めない（未知の項目を拒む）。照合は、apply と同じ版か後の版の binary で、その移行の plan と同じ `ops/control.json` の木から起動する。
 
 ### 3.2 secret を置く
 
