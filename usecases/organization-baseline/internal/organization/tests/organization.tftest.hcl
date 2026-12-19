@@ -1288,9 +1288,36 @@ run "bootstrap_member_envs" {
 # 立ち上げ中のアカウントが無い形（env/admin/identity の値）。
 run "bootstrap_closed" {
   command = apply
+  # 前の run の state の作成済みのアカウントには override が効かないので、state を分ける。
+  state_key = "bootstrap_closed"
 
   variables {
     bootstrapping = []
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["security"]
+    values = { id = "222222222222" }
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["log-archive"]
+    values = { id = "333333333333" }
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["dev"]
+    values = { id = "444444444444" }
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["stg"]
+    values = { id = "555555555555" }
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["prd"]
+    values = { id = "666666666666" }
   }
 
   assert {
@@ -1304,11 +1331,17 @@ run "bootstrap_closed" {
   # アカウントへの直の付けが在る形（env/admin/identity と同じ）でも、どの付けも deny-detection-stop の policy を付けない。
   assert {
     condition = (
-      length([for k, a in aws_organizations_policy_attachment.this : k if startswith(k, "deny-bootstrap-role/")]) == 5 &&
+      { for k, a in aws_organizations_policy_attachment.this : k => a.target_id if startswith(k, "deny-bootstrap-role/") } == {
+        "deny-bootstrap-role/security"    = "222222222222"
+        "deny-bootstrap-role/log-archive" = "333333333333"
+        "deny-bootstrap-role/dev"         = "444444444444"
+        "deny-bootstrap-role/stg"         = "555555555555"
+        "deny-bootstrap-role/prd"         = "666666666666"
+      } &&
       alltrue([for k, a in aws_organizations_policy_attachment.this : a.policy_id == aws_organizations_policy.this["deny-bootstrap-role"].id if startswith(k, "deny-bootstrap-role/")]) &&
       length([for a in aws_organizations_policy_attachment.this : a if a.policy_id == aws_organizations_policy.this["deny-detection-stop"].id]) == 0
     )
-    error_message = "立ち上げを終えた5つのメンバーへの直の付けが deny-bootstrap-role の policy を付けていないか、deny-detection-stop の policy を付ける付けがあります。"
+    error_message = "立ち上げを終えた5つのメンバーへの直の付けが、それぞれのアカウントへ deny-bootstrap-role の policy を付けていないか、deny-detection-stop の policy を付ける付けがあります。"
   }
 }
 
