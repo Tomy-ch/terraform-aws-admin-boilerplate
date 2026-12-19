@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"terraform-aws-boilerplate/scripts/lib/checkset"
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/harden"
@@ -410,14 +411,14 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
 		goModulesAction(t, wf, "runs: [\n")
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &bytes.Buffer{}), gomodules.ErrUnreadable)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), gomodules.ErrUnreadable)
 	})
 
 	t.Run("go-modules の action の正本が環境を替える形を持てば、判定せずに落ちる", func(t *testing.T) {
 		t.Parallel()
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
 		goModulesAction(t, wf, "runs:\n  using: composite\n  steps:\n    - name: Download Go modules\n      shell: bash\n      run: |\n        GOWORK=off go -C scripts mod download\n        echo X=1 >> \"$GITHUB_ENV\"\n")
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &bytes.Buffer{}), gomodules.ErrUnsafe)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), gomodules.ErrUnsafe)
 	})
 
 	// 受付の job は base の commit を checkout するので、go-modules の action の正本と同じ download の step を inline に持てる。
@@ -431,7 +432,7 @@ func Test_run(t *testing.T) {
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: withDownload}, envDecl)
 		goModulesAction(t, wf, goModulesYAML)
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), "", &out), out.String())
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
 		assert.Contains(t, out.String(), "job 1 件")
 	})
 
@@ -439,7 +440,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: withDownload}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), fmt.Sprintf(":%d  job plan-admin-identity: 受付の job deploy-source-check-admin の run: は make deploy-source-check と make promotion-lock-gate だけ", downloadRun))
 	})
 
@@ -451,7 +452,7 @@ func Test_run(t *testing.T) {
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: src}, envDecl)
 		goModulesAction(t, wf, goModulesYAML)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		line := lineOf(src, strings.Index(src, strings.Join(downloadSteps, "\n"))) + slices.Index(downloadSteps, "        run: |")
 		assert.Contains(t, out.String(), fmt.Sprintf(":%d  job plan-admin-identity: 検出の job infra-code-gate の run: は make infra-code-gate だけ", line))
 	})
@@ -461,7 +462,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{"p.yaml": "on:\n  push:\nx: make ci-apply-a\n"}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "job の行として読めません")
 	})
 
@@ -470,7 +471,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: strings.Replace(planWorkflow, "      id-token: write\n", "", 1)}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "job plan-admin-identity は CI の入口")
 	})
 
@@ -479,7 +480,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow}, envDecl)
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), "", &out))
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out))
 		assert.Contains(t, out.String(), "job 2 件")
 	})
 
@@ -488,7 +489,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": replaced(t, applyWorkflow, "  revert-plan:\n", "  revert-gone:\n")}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "revert-plan の job がありません")
 	})
 
@@ -498,7 +499,7 @@ func Test_run(t *testing.T) {
 		callee := strings.Replace(planWorkflow, "on:\n  pull_request:\n", "on:\n  workflow_call:\n  push:\n", 1)
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "pr-call.yaml": callerWorkflow, "plan.yaml": callee}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "id-token: write を渡して呼ぶ ./.github/workflows/plan.yaml の起動は workflow_call だけにしてください（push, workflow_call）")
 	})
 
@@ -507,7 +508,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "pr-call.yaml": callerWorkflow}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "呼び出し先 ./.github/workflows/plan.yaml が "+wf+" にありません")
 	})
 
@@ -515,7 +516,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		wf, env := repoWith(t, map[string]string{"x.yaml": "on: push\njobs:\n  a:\n    steps:\n      - run: echo\n"}, envDecl)
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &bytes.Buffer{}), errNoTarget)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), errNoTarget)
 	})
 
 	t.Run("workflow を読めなければ失敗する", func(t *testing.T) {
@@ -524,7 +525,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow}, envDecl)
 		require.NoError(t, os.Chmod(filepath.Join(wf, "apply.yml"), 0))
-		err := run(wf, env, checksOf(env), "", &bytes.Buffer{})
+		err := run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{})
 		require.ErrorIs(t, err, fs.ErrPermission)
 		assert.Contains(t, err.Error(), "apply.yml の読み取り")
 	})
@@ -533,7 +534,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		wf, env := repoWith(t, nil, envDecl)
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &bytes.Buffer{}), errNoTarget)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), errNoTarget)
 	})
 
 	t.Run("対象が無くても違反があれば違反を報告する", func(t *testing.T) {
@@ -541,7 +542,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{"x.yaml": "on: push\npermissions:\n  id-token: write\njobs:\n  a:\n    steps:\n      - run: echo\n"}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "workflow 全体の permissions に id-token")
 	})
 
@@ -551,7 +552,7 @@ func Test_run(t *testing.T) {
 		bad := strings.Replace(planWorkflow, "    needs: infra-code-gate\n", "", 1)
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: bad}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "make infra-code-gate を走らせる job")
 	})
 
@@ -559,7 +560,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		_, env := repoWith(t, nil, envDecl)
-		err := run(filepath.Join(t.TempDir(), "missing"), env, checksOf(env), "", &bytes.Buffer{})
+		err := run(filepath.Join(t.TempDir(), "missing"), env, checksOf(env), "", checkset.Targets, &bytes.Buffer{})
 		require.Error(t, err)
 		require.NotErrorIs(t, err, errNoTarget)
 	})
@@ -568,7 +569,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
-		require.ErrorIs(t, run(wf, filepath.Join(t.TempDir(), "missing.json"), checksOf(env), "", &bytes.Buffer{}), errEnvDecl)
+		require.ErrorIs(t, run(wf, filepath.Join(t.TempDir(), "missing.json"), checksOf(env), "", checkset.Targets, &bytes.Buffer{}), errEnvDecl)
 	})
 
 	t.Run("Pull Request の必須検査が順序の検査を走らせなければ失敗する", func(t *testing.T) {
@@ -576,7 +577,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": strings.Replace(gatesWorkflow, "        run: make resource-order-check RUNNER_MODE=host\n", "        run: echo\n", 1)}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "make resource-order-check を走らせるものがありません")
 	})
 
@@ -586,7 +587,7 @@ func Test_run(t *testing.T) {
 		gates := replaced(t, gatesWorkflow, "  tf-lint:\n", "  tf-lint:\n    env:\n      X: y\n")
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": gates}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Equal(t, 1, strings.Count(out.String(), "必須検査の job に env: を置かないでください"))
 	})
 
@@ -597,7 +598,7 @@ func Test_run(t *testing.T) {
 		gates = replaced(t, gates, "        run: make layer-check RUNNER_MODE=host\n", "        run: make layer-check RUNNER_MODE=host\n        if: false\n")
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": gates}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "順序の検査の step に if:")
 		assert.Contains(t, out.String(), "層の検査の step に if:")
 	})
@@ -607,15 +608,69 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": strings.Replace(gatesWorkflow, "        run: make layer-check RUNNER_MODE=host\n", "        run: echo\n", 1)}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "make layer-check を走らせるものがありません")
+	})
+
+	t.Run("組の入口だけで3つの検査を走らせる必須検査の workflow を、3つの検査を走らせると数える", func(t *testing.T) {
+		t.Parallel()
+
+		bundled := replaced(t, gatesWorkflow, "      - name: Check the resource order\n        run: make resource-order-check RUNNER_MODE=host\n"+
+			"      - name: Check the layer rules\n        run: make layer-check RUNNER_MODE=host\n"+
+			"      - name: Check the root composition and backend settings\n        run: make root-check RUNNER_MODE=host\n",
+			"      - name: Run the static checks\n        run: make tf-static-check RUNNER_MODE=host\n")
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": bundled}, envDecl)
+		var out bytes.Buffer
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out))
+		assert.NotContains(t, out.String(), "を走らせるものがありません")
+	})
+
+	t.Run("組の一覧が層の検査を含まなければ、組の入口だけの workflow は層の検査を走らせないと数える", func(t *testing.T) {
+		t.Parallel()
+
+		bundled := replaced(t, gatesWorkflow, "      - name: Check the resource order\n        run: make resource-order-check RUNNER_MODE=host\n"+
+			"      - name: Check the layer rules\n        run: make layer-check RUNNER_MODE=host\n"+
+			"      - name: Check the root composition and backend settings\n        run: make root-check RUNNER_MODE=host\n",
+			"      - name: Run the static checks\n        run: make tf-static-check RUNNER_MODE=host\n")
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": bundled}, envDecl)
+		var asked []string
+		targetsOf := func(name string) ([]string, error) {
+			asked = append(asked, name)
+
+			return []string{"tf-lint", "resource-order-check", "root-check"}, nil
+		}
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", targetsOf, &out), errViolations)
+		assert.Equal(t, []string{staticSet}, asked)
+		assert.Contains(t, out.String(), "make layer-check を走らせるものがありません")
+		assert.Equal(t, 1, strings.Count(out.String(), "を走らせるものがありません"))
+	})
+
+	t.Run("組の一覧を引けなければ、判定せずに失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": gatesWorkflow}, envDecl)
+		var out bytes.Buffer
+		err := run(wf, env, checksOf(env), "", func(string) ([]string, error) { return nil, checkset.ErrUnknown }, &out)
+		require.ErrorIs(t, err, checkset.ErrUnknown)
+		assert.Empty(t, out.String())
+	})
+
+	t.Run("組の入口の step に if: を置けば違反", func(t *testing.T) {
+		t.Parallel()
+
+		bundled := replaced(t, gatesWorkflow, "        run: make layer-check RUNNER_MODE=host\n", "        run: make tf-static-check RUNNER_MODE=host\n        if: false\n")
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": bundled}, envDecl)
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+		assert.Contains(t, out.String(), "層の検査の step に if:")
 	})
 
 	t.Run("検査の宣言を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
-		require.ErrorIs(t, run(wf, env, filepath.Join(t.TempDir(), "missing.json"), "", &bytes.Buffer{}), checksdecl.ErrDecl)
+		require.ErrorIs(t, run(wf, env, filepath.Join(t.TempDir(), "missing.json"), "", checkset.Targets, &bytes.Buffer{}), checksdecl.ErrDecl)
 	})
 
 	for name, c := range map[string]struct {
@@ -631,7 +686,7 @@ func Test_run(t *testing.T) {
 
 			wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow}, envDecl)
 			require.NoError(t, os.WriteFile(checksOf(env), []byte(c.decl), 0o600))
-			require.ErrorIs(t, run(wf, env, checksOf(env), "", &bytes.Buffer{}), c.want)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), c.want)
 		})
 	}
 
@@ -674,7 +729,7 @@ func Test_run(t *testing.T) {
 			wf, env := repoWith(t, files, envDecl)
 			require.NoError(t, os.WriteFile(checksOf(env), []byte(c.decl), 0o600))
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), c.want)
 		})
 	}
@@ -685,7 +740,7 @@ func Test_run(t *testing.T) {
 		apply := replaced(t, applyWorkflow, "    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n", "    needs: [infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n")
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": apply}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "make infra-code-gate を走らせる job")
 	})
 }
@@ -4535,7 +4590,7 @@ func Test_runUnlock(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "unlock.yaml": unlockWorkflow}, envDecl)
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), "", &out), out.String())
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
 		assert.Contains(t, out.String(), "job 3 件")
 	})
 
@@ -4564,7 +4619,7 @@ func Test_runUnlock(t *testing.T) {
 
 			wf, env := repoWith(t, c.files, envDecl)
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), c.want)
 		})
 	}
@@ -5947,21 +6002,21 @@ func Test_runRoots(t *testing.T) {
 	t.Run("root ごとの CI の経路を数えて報せる", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), rootsWith(t, "admin/identity"), &out), out.String())
+		require.NoError(t, run(wf, env, checksOf(env), rootsWith(t, "admin/identity"), checkset.Targets, &out), out.String())
 		assert.Contains(t, out.String(), "root 1 件の CI の経路")
 	})
 
 	t.Run("経路の無い root があれば違反で失敗する", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), rootsWith(t, "admin/identity", "admin"), &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), rootsWith(t, "admin/identity", "admin"), checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "root admin-workload を apply する job が 0 件")
 	})
 
 	t.Run("root が1つも無ければ対象なしで失敗する", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), t.TempDir(), &out), errNoTarget)
+		require.ErrorIs(t, run(wf, env, checksOf(env), t.TempDir(), checkset.Targets, &out), errNoTarget)
 		assert.NotContains(t, out.String(), "違反")
 	})
 
@@ -5969,7 +6024,7 @@ func Test_runRoots(t *testing.T) {
 		t.Parallel()
 		bad, benv := repoWith(t, map[string]string{deployGateAdminFile: strings.Replace(planWorkflow, "      id-token: write\n", "", 1)}, envDecl)
 		var out bytes.Buffer
-		err := run(bad, benv, checksOf(benv), t.TempDir(), &out)
+		err := run(bad, benv, checksOf(benv), t.TempDir(), checkset.Targets, &out)
 		require.ErrorIs(t, err, errViolations)
 		assert.NotErrorIs(t, err, errNoTarget)
 		assert.Contains(t, out.String(), "job plan-admin-identity は CI の入口")
@@ -5978,7 +6033,7 @@ func Test_runRoots(t *testing.T) {
 	t.Run("root を渡さなければ root の有無を見ない", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), "", &out), out.String())
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
 		assert.Contains(t, out.String(), "root 0 件の CI の経路")
 	})
 }
@@ -6327,7 +6382,7 @@ func Test_runHold(t *testing.T) {
 
 		wf, env := repoWith(t, all(nil), envDecl)
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), "", &out), out.String())
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
 		assert.Contains(t, out.String(), "job 4 件")
 	})
 
@@ -6354,7 +6409,7 @@ func Test_runHold(t *testing.T) {
 			}
 			wf, env := repoWith(t, files, envDecl)
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), c.want)
 		})
 	}
@@ -7209,7 +7264,7 @@ func Test_checkDriftIsolation(t *testing.T) {
 			src := replaced(t, driftWorkflow, "  group: terraform-drift\n", "  group: terraform-apply-admin\n")
 			wf, env := repoWith(t, map[string]string{"d.yaml": src, "apply.yml": applyWorkflow}, envDecl)
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), "待っている drift と apply の run")
 		})
 	})
@@ -7225,7 +7280,7 @@ func Test_checkDriftWiring(t *testing.T) {
 			t.Parallel()
 			wf, env := repoWith(t, map[string]string{"d.yaml": replaced(t, driftWorkflow, "  report:\n", "  summary:\n")}, envDecl)
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), "report の job がありません")
 		})
 
@@ -8110,4 +8165,99 @@ func Test_refusalEvents(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, "schedule | workflow_dispatch", refusalEvents())
+}
+
+func Test_withCheckSet(t *testing.T) {
+	t.Parallel()
+
+	const entry = "        run: make tf-static-check RUNNER_MODE=host"
+	gateOf := func(t *testing.T, gates []gate, g gate) gate {
+		t.Helper()
+		i := slices.IndexFunc(gates, func(x gate) bool { return x.noun == g.noun })
+		require.GreaterOrEqual(t, i, 0, g.noun)
+
+		return gates[i]
+	}
+
+	t.Run("一覧が含む検査の gate だけが、入口の行を数える", func(t *testing.T) {
+		t.Parallel()
+		got := withCheckSet(applyGates, staticSet, []string{"tf-lint", "resource-order-check", "root-check"})
+		require.Len(t, got, len(applyGates))
+		assert.True(t, gateOf(t, got, orderGate).marks.MatchString(entry), "順序の検査")
+		assert.False(t, gateOf(t, got, layerGate).marks.MatchString(entry), "一覧に無い層の検査")
+		assert.True(t, gateOf(t, got, rootGate).marks.MatchString(entry), "root の検査")
+	})
+
+	for _, missing := range []gate{orderGate, layerGate, rootGate} {
+		t.Run("一覧に "+missing.check+" が無ければ、その gate だけが入口の行を数えない", func(t *testing.T) {
+			t.Parallel()
+			var list []string
+			for _, g := range applyGates {
+				if g.noun != missing.noun {
+					list = append(list, strings.TrimPrefix(g.check, "make "))
+				}
+			}
+			got := withCheckSet(applyGates, staticSet, list)
+			for _, g := range applyGates {
+				assert.Equal(t, g.noun != missing.noun, gateOf(t, got, g).marks.MatchString(entry), g.noun)
+			}
+		})
+	}
+
+	t.Run("一覧が空なら、3つの gate を返し、どれも入口の行を数えずに自分の検査の行だけを数える", func(t *testing.T) {
+		t.Parallel()
+		got := withCheckSet(applyGates, staticSet, nil)
+		require.Len(t, got, len(applyGates))
+		for _, g := range applyGates {
+			x := gateOf(t, got, g)
+			assert.False(t, x.marks.MatchString(entry), g.noun)
+			for _, other := range applyGates {
+				assert.Equal(t, other.noun == g.noun, x.marks.MatchString("        run: "+other.check+" RUNNER_MODE=host"), g.noun+" と "+other.noun)
+			}
+		}
+	})
+
+	t.Run("一覧が含む検査の gate も、元の検査の行を数えたまま", func(t *testing.T) {
+		t.Parallel()
+		got := withCheckSet(applyGates, staticSet, []string{"resource-order-check", "layer-check", "root-check"})
+		assert.True(t, gateOf(t, got, orderGate).marks.MatchString("        run: make resource-order-check RUNNER_MODE=host"))
+		assert.True(t, gateOf(t, got, layerGate).marks.MatchString("        run: make layer-check RUNNER_MODE=host"))
+		assert.True(t, gateOf(t, got, rootGate).marks.MatchString("        run: make root-check RUNNER_MODE=host"))
+	})
+
+	t.Run("元の gate を書き換えない", func(t *testing.T) {
+		t.Parallel()
+		_ = withCheckSet(applyGates, staticSet, []string{"resource-order-check", "layer-check", "root-check"})
+		for _, g := range applyGates {
+			assert.False(t, g.marks.MatchString(entry), g.noun)
+		}
+	})
+
+	t.Run("入口の名前に前方一致・後方一致するだけの行は数えない", func(t *testing.T) {
+		t.Parallel()
+		got := gateOf(t, withCheckSet(applyGates, staticSet, []string{"resource-order-check"}), orderGate)
+		for _, l := range []string{"        run: make tf-static-check-x RUNNER_MODE=host", "        run: make x-tf-static-check"} {
+			assert.False(t, got.marks.MatchString(l), l)
+		}
+	})
+
+	t.Run("入口の名前の . を任意の1文字と読まない", func(t *testing.T) {
+		t.Parallel()
+		got := gateOf(t, withCheckSet(applyGates, "tf.static", []string{"resource-order-check"}), orderGate)
+		assert.True(t, got.marks.MatchString("        run: make tf.static"))
+		assert.False(t, got.marks.MatchString("        run: make tfXstatic"))
+	})
+}
+
+func Test_staticSet(t *testing.T) {
+	t.Parallel()
+
+	t.Run("組の入口が lib/checkset の組で、apply の job が待つ3つの検査を含む", func(t *testing.T) {
+		t.Parallel()
+		got, err := checkset.Targets(staticSet)
+		require.NoError(t, err)
+		for _, g := range applyGates {
+			assert.Contains(t, got, strings.TrimPrefix(g.check, "make "), g.noun)
+		}
+	})
 }

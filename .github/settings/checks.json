@@ -210,6 +210,7 @@
         "scripts/policy-rego/**",
         "scripts/policy-rego-check/**",
         "scripts/tf-gates/**",
+        "scripts/check-set/**",
         "scripts/lib/**",
         "scripts/go.mod",
         "scripts/go.sum",

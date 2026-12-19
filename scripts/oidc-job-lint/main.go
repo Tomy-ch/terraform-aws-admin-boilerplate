@@ -121,6 +121,7 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"terraform-aws-boilerplate/scripts/lib/checkset"
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/harden"
@@ -294,7 +295,7 @@ var (
 
 func main() {
 	log.SetFlags(0)
-	if err := run(defaultWorkflowsDir, defaultEnvironmentsFile, checksdecl.File, defaultRootsDir, os.Stdout); err != nil {
+	if err := run(defaultWorkflowsDir, defaultEnvironmentsFile, checksdecl.File, defaultRootsDir, checkset.Targets, os.Stdout); err != nil {
 		if xerrors.Is(err, errNoTarget) || xerrors.Is(err, checksdecl.ErrNoChecks) {
 			log.Printf("❌ oidc-job-lint: %v", err)
 			os.Exit(2)
@@ -304,12 +305,18 @@ func main() {
 }
 
 // run は dir の workflow を検査します。checksFile は検査の宣言で、required: true の検査の workflow を Pull Request の
-// 必須検査の workflow とする。rootsDir が空でなければ、その下の root ごとに CI の経路があることも見る。
-func run(dir, envFile, checksFile, rootsDir string, out io.Writer) error {
+// 必須検査の workflow とする。rootsDir が空でなければ、その下の root ごとに CI の経路があることも見る。検査の組の入口
+// （staticSet）の行は、組の一覧（targetsOf。main は lib/checkset の Targets を渡す）が含む apply の job が待つ検査の行とも数える。
+func run(dir, envFile, checksFile, rootsDir string, targetsOf func(string) ([]string, error), out io.Writer) error {
 	envs, err := readEnvironments(envFile)
 	if err != nil {
 		return err
 	}
+	set, err := targetsOf(staticSet)
+	if err != nil {
+		return err
+	}
+	prGateKinds := withCheckSet(applyGates, staticSet, set)
 	if envs.download, err = gomodules.ReadBeside(dir); err != nil {
 		return err
 	}
@@ -369,7 +376,7 @@ func run(dir, envFile, checksFile, rootsDir string, out io.Writer) error {
 		groups = append(groups, groupRecords(p, string(raw))...)
 		// 複数の検査を走らせる job では、job 単位の違反が検査ごとに同じ文で出るので、1件にする。
 		seen := map[lintreport.Finding]bool{}
-		for _, g := range applyGates {
+		for _, g := range prGateKinds {
 			n, f = checkRequiredGateJobs(p, string(raw), required, g)
 			prGates[g.noun] += n
 			for _, x := range f {
@@ -3301,4 +3308,21 @@ func checkDriftReport(report workflow.Job, wantNeeds []string, finding func(int,
 		findings = append(findings, finding(report.Number, "report は make ci-report-drift を1回だけ走らせてください（%d 回）", runs))
 	}
 	return findings
+}
+
+// staticSet は、TFLint と HCL の Conftest の検査を束ねた組の入口（make のターゲットと lib/checkset の組の名前）。
+const staticSet = "tf-static-check"
+
+// withCheckSet は、gates のうち、組の一覧 targets が検査（check の make のターゲット）を含むものに、組の入口 set の行も
+// 数える marks を持たせた写しを返します。一覧に無い検査の gate は、入口の行を数えません。
+func withCheckSet(gates []gate, set string, targets []string) []gate {
+	out := make([]gate, len(gates))
+	for i, g := range gates {
+		out[i] = g
+		if slices.Contains(targets, strings.TrimPrefix(g.check, "make ")) {
+			out[i].marks = regexp.MustCompile(g.marks.String() + `|` + makeRun(regexp.QuoteMeta(set)).String())
+		}
+	}
+
+	return out
 }
