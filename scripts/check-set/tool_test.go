@@ -34,6 +34,15 @@ func Test_runMake(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "-k\na b\n", string(got))
 		})
+
+		t.Run("子が 0 で終われば、0 とエラー無しを返す", func(t *testing.T) {
+			t.Parallel()
+			fake := filepath.Join(t.TempDir(), "make")
+			fakeexec.Write(t, fake, "#!/bin/sh\nexit 0\n", 0o700)
+			code, err := runMake(fake, nil, &bytes.Buffer{}, &bytes.Buffer{})
+			require.NoError(t, err)
+			assert.Zero(t, code)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

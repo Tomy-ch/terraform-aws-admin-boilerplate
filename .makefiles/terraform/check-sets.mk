@@ -6,20 +6,20 @@
 ## PR の木の Security の道具は、道具ごとの workflow が道具の入口を直に呼ぶ（iac-scan を呼ぶのは取り除いた後の木だけ）。
 
 # check-set はホストで走らせる: 子の make が RUNNER_MODE に応じて検査の前置き（ツールランナーの docker を含む）を選び、
-# terraform などホストの道具を起動する。
-CHECK_SET = @$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make "$(MAKE)" -out tmp/check-set)
+# terraform などホストの道具を起動する。入口の行はこの字面のまま書く: infra-code-gate がこの形だけを読み、組の検査を
+# lib/checkset から辿る（ADR-0103 決定14）。
 
 check-set-passed/%: %
 	@$(if $(CHECK_SET_DIR),,$(error CHECK_SET_DIR は check-set が渡します))touch "$(CHECK_SET_DIR)/$*"
 
 .PHONY: tf-static-check ## TFLint と HCL の Conftest の検査と ops-migrate の制御ファイルの検査をまとめて走らせる（moved-detect を除く）
 tf-static-check:
-	$(CHECK_SET)
+	@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make "$(MAKE)")
 
 .PHONY: tf-validate-test ## terraform validate と terraform test と bootstrap の plan の期待値の検査をまとめて走らせる
 tf-validate-test:
-	$(CHECK_SET)
+	@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make "$(MAKE)")
 
 .PHONY: iac-scan ## Security の4つの道具（Checkov・KICS・Semgrep・Trivy の config）をまとめて走らせる
 iac-scan:
-	$(CHECK_SET)
+	@$(call RUN_SCRIPT_HOST,check-set,run -set $@ -make "$(MAKE)")

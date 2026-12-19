@@ -1,11 +1,12 @@
 // check-set は、CI の job が呼ぶ検査の組（lib/checkset）を走らせ、検査ごとに名前と合否を1行ずつ出します。
 //
-//	check-set run -set <組> -make <make のパス> -out <置き場>
+//	check-set run -set <組> -make <make のパス>
 //
 // 組の検査は1回の子の make で -k に走らせる（tf-init などの前提を共有する）。子の make は、検査が通るたびに
-// `check-set-passed/<検査>` のレシピで <置き場>/<組>/<検査> を作る（.makefiles/terraform/check-sets.mk）。子の make が
-// 0 以外で終わるか、印の無い検査が1つでもあれば落ちる。組が無い・空、置き場を作れない、make を起動できない、使い方の
-// 誤りは終了コード 2、落ちた検査は 1 です。
+// `check-set-passed/<検査>` のレシピで、起動ごとに OS の一時ディレクトリの下へ作る置き場に <検査> の印を作る
+// （.makefiles/terraform/check-sets.mk）。子の make が 0 以外で終わるか、印の無い検査が1つでもあれば落ちる。make のほかの
+// 道具は起動しない（ADR-0702 決定24）。組が無い・空、置き場を作れない、make を起動できない、使い方の誤りは終了コード 2、
+// 落ちた検査は 1 です。
 package main
 
 import (
@@ -22,8 +23,9 @@ import (
 )
 
 var (
-	errUsage  = xerrors.New("使い方: check-set run -set <組> -make <make のパス> -out <置き場>")
+	errUsage  = xerrors.New("使い方: check-set run -set <組> -make <make のパス>")
 	errOut    = xerrors.New("印の置き場を用意できません")
+	errEmpty  = xerrors.New("組の検査が0件です")
 	errFailed = xerrors.New("落ちた検査があります")
 	// errMakeFlags は、呼び手の make が、失敗を無視するか検査を走らせない flag（-i・-n・-t・-q）を子へ渡すことを表す。
 	// 子の make は失敗した検査の後でも印を残すか、何も走らせずに印を残す。
@@ -31,7 +33,7 @@ var (
 )
 
 func main() {
-	err := run(os.Args[1:], os.Stdout, ".", os.Getenv("MAKEFLAGS"), runMake)
+	err := run(os.Args[1:], os.Stdout, "", os.Getenv("MAKEFLAGS"), checkset.Targets, runMake)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "❌ check-set: %v\n", err)
 	}
@@ -53,8 +55,9 @@ func exitCode(err error) int {
 // 終わったときは errTool です。
 type maker func(path string, args []string, stdout, stderr io.Writer) (int, error)
 
-// run は、root を作業ディレクトリとして組を走らせます。makeflags は呼び手の make の MAKEFLAGS（子の make が受け継ぐ）。
-func run(args []string, w io.Writer, root, makeflags string, mk maker) error {
+// run は組を走らせます。parent は印の置き場を作る親（空なら OS の一時ディレクトリ）、makeflags は呼び手の make の
+// MAKEFLAGS（子の make が受け継ぐ）、targetsOf は組の名前から検査の一覧を返します（lib/checkset）。
+func run(args []string, w io.Writer, parent, makeflags string, targetsOf func(string) ([]string, error), mk maker) error {
 	if len(args) == 0 || args[0] != "run" {
 		return errUsage
 	}
@@ -62,23 +65,26 @@ func run(args []string, w io.Writer, root, makeflags string, mk maker) error {
 	fset.SetOutput(w)
 	name := fset.String("set", "", "組の名前")
 	makePath := fset.String("make", "", "make のパス（$(MAKE)）")
-	out := fset.String("out", "", "印の置き場")
 	if err := fset.Parse(args[1:]); err != nil {
 		return xerrors.Wrapf(errUsage, "%v", err)
 	}
-	if *name == "" || *makePath == "" || *out == "" || fset.NArg() > 0 {
+	if *name == "" || *makePath == "" || fset.NArg() > 0 {
 		return errUsage
 	}
 	if err := checkMakeFlags(makeflags); err != nil {
 		return err
 	}
-	targets, err := checkset.Targets(*name)
+	targets, err := targetsOf(*name)
 	if err != nil {
 		return err
 	}
-	dir, cleanup, err := prepare(root, *out, *name)
+	// 0件で子の make を起動すると、ゴールが無いので既定のゴールを走らせる。
+	if len(targets) == 0 {
+		return xerrors.Wrapf(errEmpty, "%s", *name)
+	}
+	dir, cleanup, err := workdir.Temp(parent, "check-set-"+*name+"-")
 	if err != nil {
-		return err
+		return xerrors.Wrapf(errOut, "%v", err)
 	}
 	defer cleanup()
 	makeArgs := []string{"--no-print-directory", "-k", "CHECK_SET_DIR=" + dir}
@@ -93,27 +99,11 @@ func run(args []string, w io.Writer, root, makeflags string, mk maker) error {
 	return report(w, dir, targets, code)
 }
 
-// prepare は、root/out の下に、起動ごとに別の空の置き場を作り、そのパスと後片付けを返します。out はリポジトリ直下の
-// tmp/ の下の相対パスに限る（検証は lib/workdir）。起動ごとに分けるのは、同じ組を同時に走らせた別の起動の印を読まないため。
-func prepare(root, out, name string) (string, func(), error) {
-	base, err := workdir.Resolve(root, filepath.ToSlash(out))
-	if err != nil {
-		return "", nil, xerrors.Wrapf(errOut, "%v", err)
-	}
-	if err := os.MkdirAll(base, 0o750); err != nil {
-		return "", nil, xerrors.Wrapf(errOut, "%s: %v", base, err)
-	}
-	dir, cleanup, err := workdir.Temp(base, name+"-")
-	if err != nil {
-		return "", nil, xerrors.Wrapf(errOut, "%s: %v", base, err)
-	}
-
-	return dir, cleanup, nil
-}
-
-// ignoringFlags は、失敗を無視するか検査を走らせない make の flag の1文字と長い名前。
+// ignoringFlags は、失敗を無視するか検査を走らせない make の flag の1文字と長い名前。argShort は、引数を取る1文字の
+// flag。- 付きの語でこれに当たった後ろの文字は、その引数である（-ki は k と i、-Iintq は I とその引数）。
 var (
 	ignoringShort = "intq"
+	argShort      = "CEfIjlOoW"
 	ignoringLong  = []string{"--ignore-errors", "--just-print", "--dry-run", "--recon", "--touch", "--question"}
 )
 
@@ -138,8 +128,10 @@ func checkMakeFlags(makeflags string) error {
 
 			continue
 		case strings.HasPrefix(f, "-") && len(f) > 1:
-			// 引数を取る flag（-I<dir>・-j<数> など）の値は見ない。flag の文字は先頭の1文字だけ。
-			short = f[1:2]
+			short = f[1:]
+			if k := strings.IndexAny(short, argShort); k >= 0 {
+				short = short[:k]
+			}
 		case i == 0:
 			short = f
 		}
@@ -152,10 +144,10 @@ func checkMakeFlags(makeflags string) error {
 }
 
 // report は、検査ごとに印の有無を ✅・❌ の1行で出し、子の make の終了コード code が 0 でないか、印の無い検査が在れば
-// errFailed を返します。
+// errFailed を返します。検査が0件なら errEmpty です。
 func report(w io.Writer, dir string, targets []string, code int) error {
 	if len(targets) == 0 {
-		return xerrors.Wrap(errFailed, "検査が0件です")
+		return errEmpty
 	}
 	var failed []string
 	for _, t := range targets {
