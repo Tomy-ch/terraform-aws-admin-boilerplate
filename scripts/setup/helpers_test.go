@@ -39,7 +39,7 @@ locals {
 }
 
 resource "aws_organizations_organizational_unit" "top" {
-	for_each  = toset(["Security", "Workloads", "Sandbox"])
+	for_each  = toset(["Security", "Workloads"])
 	name      = each.key
 	parent_id = local.root_id
 }

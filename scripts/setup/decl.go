@@ -197,3 +197,30 @@ func localItemString(body *hclsyntax.Body, local, key string, ctx *hcl.EvalConte
 
 	return v.AsString(), nil
 }
+
+func stringList(v cty.Value) ([]string, error) {
+	if !v.IsWhollyKnown() || v.IsNull() {
+		return nil, errDeclShape
+	}
+
+	if v.Type() == cty.String {
+		return []string{v.AsString()}, nil
+	}
+
+	if !v.Type().IsTupleType() && !v.Type().IsListType() {
+		return nil, errDeclShape
+	}
+
+	var out []string
+
+	for it := v.ElementIterator(); it.Next(); {
+		_, e := it.Element()
+		if e.Type() != cty.String || e.IsNull() {
+			return nil, errDeclShape
+		}
+
+		out = append(out, e.AsString())
+	}
+
+	return out, nil
+}

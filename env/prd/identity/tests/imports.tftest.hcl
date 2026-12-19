@@ -347,7 +347,7 @@ run "account_ids_parameter_arn" {
   }
 }
 
-# 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8・9、state-backend/ADR-0002
+# 払い出しは dev・stg・prd の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8・9、state-backend/ADR-0002
 # 決定10）。role と鍵の ARN が plan で未確定でも、role の組と名前は provision_service と入力だけで決まる。払い出しの boundary と
 # 契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
 run "service_provisioning_counts" {

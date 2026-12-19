@@ -6,6 +6,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zclconf/go-cty/cty"
 )
 
 func Test_variableBlock(t *testing.T) {
@@ -155,9 +156,9 @@ func Test_requireEnv(t *testing.T) {
 	t.Run("一覧に無ければ errEnvName で、宣言の一覧を添える", func(t *testing.T) {
 		t.Parallel()
 
-		err := requireEnv(parseBody(t, envVariableTF), "sandbox")
+		err := requireEnv(parseBody(t, envVariableTF), "admin")
 		require.ErrorIs(t, err, errEnvName)
-		assert.Contains(t, err.Error(), "sandbox（宣言: dev・stg・prd）")
+		assert.Contains(t, err.Error(), "admin（宣言: dev・stg・prd）")
 	})
 
 	t.Run("宣言を読めなければ errDeclShape", func(t *testing.T) {
@@ -285,6 +286,42 @@ func Test_localItemString(t *testing.T) {
 
 			_, err := localItemString(parseBody(t, src), tc.local, tc.key, ctx(t))
 			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}
+
+func Test_stringList(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		v    cty.Value
+		want []string
+		err  bool
+	}{
+		"文字列は1要素":      {cty.StringVal("a"), []string{"a"}, false},
+		"tuple は要素の並び": {cty.TupleVal([]cty.Value{cty.StringVal("a"), cty.StringVal("b")}), []string{"a", "b"}, false},
+		"空の tuple は空":  {cty.EmptyTupleVal, nil, false},
+		"null は誤り":     {cty.NullVal(cty.String), nil, true},
+		"未知の値は誤り":      {cty.UnknownVal(cty.String), nil, true},
+		"数は誤り":         {cty.NumberIntVal(1), nil, true},
+		"object は誤り":   {cty.ObjectVal(map[string]cty.Value{"a": cty.StringVal("b")}), nil, true},
+		"null の要素は誤り":  {cty.TupleVal([]cty.Value{cty.NullVal(cty.String)}), nil, true},
+		"数の要素は誤り":      {cty.TupleVal([]cty.Value{cty.NumberIntVal(1)}), nil, true},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := stringList(tc.v)
+			if tc.err {
+				require.ErrorIs(t, err, errDeclShape)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }
