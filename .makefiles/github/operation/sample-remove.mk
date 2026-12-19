@@ -6,6 +6,9 @@
 sample-remove-check:
 	@$(call RUN_SCRIPT,sample-remove,check)
 
-.PHONY: setup-remove-samples ## サンプル（SonarCloud・dependency-review を含む）を取り除く。DRY_RUN=1 で計画だけを表示
+.PHONY: setup-remove-samples ## サンプル（SonarCloud・dependency-review を含む）を取り除き、egress の生成物を作り直す。DRY_RUN=1 で計画だけを表示
+# 取り除いた後に、印を持てない生成物（workflow の bullfrog の区間）を .github/egress.toml から作り直す。DRY_RUN では何も書かないので、
+# 作り直す対象が無く、作り直さない。
 setup-remove-samples:
 	@$(call RUN_SCRIPT,sample-remove,apply$(if $(DRY_RUN), --dry-run,))
+	$(if $(DRY_RUN),,@$(MAKE) --no-print-directory egress-apply)

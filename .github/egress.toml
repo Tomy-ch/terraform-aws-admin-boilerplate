@@ -172,6 +172,11 @@ hosts = [
   "sqs.ap-northeast-1.amazonaws.com",
   "guardduty.{used-regions}.amazonaws.com",
   "macie2.{used-regions}.amazonaws.com",
+  # sample:begin
+  # このリポジトリの開発に使う組織の、security のアカウントの Security Hub CSPM の標準の購読（security-tooling/ADR-0404 の
+  # 「このリポジトリの運用（公式推奨からの逸脱）」）。
+  "securityhub.{used-regions}.amazonaws.com",
+  # sample:end
 ]
 
 # 管理アカウントの identity root の、委任管理者の指定と IAM Identity Center（organization-baseline）の型の宛先。workload root の
