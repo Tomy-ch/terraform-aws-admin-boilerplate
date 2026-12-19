@@ -290,7 +290,7 @@ test_violation_deny_not_unconditional_shape if {
 }
 
 test_violation_deny_values_differ_from_retention if {
-	every rc in [lock("GOVERNANCE", 731), lock("COMPLIANCE", 365)] {
+	every rc in [lock("COMPLIANCE", 365)] {
 		"[PLAN-AUDIT-03] " in ids(replace(replace(valid, rc), lifecycle(rc.change.after.rule[0].default_retention[0].days)))
 	}
 }
@@ -398,12 +398,13 @@ test_violation_retention_degenerate_shapes if {
 	}
 }
 
-test_pass_governance_one_day if {
+# 既定の保持は COMPLIANCE に限る。GOVERNANCE は、日数と失効と bucket policy を揃えても落ちる。
+test_violation_governance_retention if {
 	rcs := replace(replace(valid, lock("GOVERNANCE", 1)), lifecycle(1))
 	altered := [d | some d in denies; not d.Sid in {"DenyRetentionBeyondDefault", "DenyOtherLockMode"}]
 	retention := json.patch(denies[3], [{"op": "replace", "path": "/Condition/NumericGreaterThan/s3:object-lock-remaining-retention-days", "value": "1"}])
 	mode := json.patch(denies[4], [{"op": "replace", "path": "/Condition/StringNotEquals/s3:object-lock-mode", "value": "GOVERNANCE"}])
-	count(msgs(replace(rcs, bucket_policy(array.concat(altered, [retention, mode, replication_deny(["222222222222"]), trail_write]))))) == 0
+	"[PLAN-AUDIT-01] " in ids(replace(rcs, bucket_policy(array.concat(altered, [retention, mode, replication_deny(["222222222222"]), trail_write]))))
 }
 
 test_violation_no_effective_expiration if {
@@ -1434,7 +1435,7 @@ test_violation_guardduty_landing_name_unknown if {
 
 test_violation_folder_writer_other_ci_apply_role if {
 	base := guardduty_base({"ap-northeast-1"})
-	other := "arn:aws:iam::123456789012:role/tabp-sandbox-ci-apply"
+	other := "arn:aws:iam::123456789012:role/tabp-dev-ci-apply"
 	b := [
 		base[0],
 		json.patch(base[1], [{"op": "replace", "path": "/Condition/ArnNotEquals/aws:PrincipalArn", "value": other}]),

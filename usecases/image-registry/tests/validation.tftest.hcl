@@ -73,6 +73,16 @@ run "rejects_admin_env" {
   expect_failures = [var.env]
 }
 
+run "rejects_sandbox_env" {
+  command = plan
+
+  variables {
+    env = "sandbox"
+  }
+
+  expect_failures = [var.env]
+}
+
 run "rejects_uppercase_project" {
   command = plan
 

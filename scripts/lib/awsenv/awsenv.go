@@ -41,17 +41,3 @@ var (
 func Unset(name string) bool {
 	return slices.Contains(UnsetNames, name) || slices.ContainsFunc(UnsetPrefixes, func(p string) bool { return strings.HasPrefix(name, p) })
 }
-
-// Without は、`名前=値` の並び environ から、Unset が外す変数を除いた並びを、元の順で返します。
-func Without(environ []string) []string {
-	env := make([]string, 0, len(environ))
-
-	for _, kv := range environ {
-		name, _, _ := strings.Cut(kv, "=")
-		if !Unset(name) {
-			env = append(env, kv)
-		}
-	}
-
-	return env
-}

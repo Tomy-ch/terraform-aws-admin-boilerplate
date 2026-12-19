@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -186,14 +185,14 @@ func deployRulesets(root string, b branches, checks checksdecl.Decl) ([]rulesetD
 
 // deployContexts は、env のデプロイブランチの ruleset が required とする context を、その宛先の決定31 の検査、
 // checks.json の宣言の順のその env の plan、線の検証の順に返します（ADR-0603 決定12・35）。plan の
-// context が出所の検査の名前（接頭辞だけのものを含む）か sandbox への apply か線の検証と同じ名前か、2つの plan の検査が同じ context を名指す
+// context が出所の検査の名前（接頭辞だけのものを含む）か線の検証と同じ名前か、2つの plan の検査が同じ context を名指す
 // ときは失敗します —— 1つの check が2つの required を満たし、片方の検査が走らなくても ruleset は通る。
 func deployContexts(env string, checks checksdecl.Decl) ([]string, error) {
 	owner := map[string]string{}
 	for _, c := range checks.Checks {
 		for _, ctx := range c.Contexts {
 			switch prev, ok := owner[ctx]; {
-			case ctx == contextDeploySource || strings.HasPrefix(ctx, contextDeploySource+"-") || ctx == contextLineGate || ctx == requiredchecks.SandboxContext:
+			case ctx == contextDeploySource || strings.HasPrefix(ctx, contextDeploySource+"-") || ctx == contextLineGate:
 				return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s の context %q は、デプロイブランチの ruleset が別に required とする名前か、出所の検査の名前（%s で始まる）です", checksdecl.File, c.Name, ctx, contextDeploySource)
 			case ok && prev != c.Name:
 				return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s と %s が同じ context %q を名指しています", checksdecl.File, prev, c.Name, ctx)

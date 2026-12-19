@@ -2,7 +2,7 @@
 locals {
   project = "tabp"
   env     = "dev"
-  # ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。段1（false）は記録の鍵を引かず、role に鍵の文を置かない。
+  # ops-migrate の role の段（deployment-identity/ADR-0201 決定24）。段1（false）は記録の鍵を引かず、role に鍵の文を置かない。
   # log-archive の workload root が記録の鍵を作った後に、段2（true）にする変更で、deployment-identity が鍵を引いて鍵の文を置く。
   ops_ledger_key_lookup = false
   # image-registry の repository の論理名。workload root（env/dev/main.tf）の同じ local と同じ字面にする。conftest/hcl/root の検査が

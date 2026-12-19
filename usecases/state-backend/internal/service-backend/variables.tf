@@ -10,13 +10,13 @@ variable "project" {
 }
 
 variable "env" {
-  description = "払い出す env。dev・stg・prd・sandbox のどれか（state-backend/ADR-0002 決定1）。"
+  description = "払い出す env。dev・stg・prd のどれか（state-backend/ADR-0002 決定1）。"
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env)
-    error_message = "env は dev・stg・prd・sandbox のどれかにしてください。"
+    condition     = contains(["dev", "stg", "prd"], var.env)
+    error_message = "env は dev・stg・prd のどれかにしてください。"
   }
 }
 

@@ -17,11 +17,11 @@ mock_provider "aws" {
 }
 
 variables {
-  name                     = "tabp-sandbox-ops-chat"
+  name                     = "tabp-dev-ops-chat"
   slack                    = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" }
-  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
-  us_east_1                = { topic_arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
+  us_east_1                = { topic_arn = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1" }
+  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-dev-workload-boundary"
 }
 
 run "accepts_64_character_name" {
@@ -46,7 +46,7 @@ run "rejects_name_with_dot" {
   command = plan
 
   variables {
-    name = "tabp.sandbox"
+    name = "tabp.dev"
   }
 
   expect_failures = [var.name]
@@ -96,7 +96,7 @@ run "rejects_topic_name_instead_of_arn" {
   command = plan
 
   variables {
-    topic_arn = "tabp-sandbox-ops-notification"
+    topic_arn = "tabp-dev-ops-notification"
   }
 
   expect_failures = [var.topic_arn]
@@ -106,7 +106,7 @@ run "rejects_topic_in_another_account" {
   command = plan
 
   variables {
-    topic_arn = "arn:aws:sns:ap-northeast-1:210987654321:tabp-sandbox-ops-notification"
+    topic_arn = "arn:aws:sns:ap-northeast-1:210987654321:tabp-dev-ops-notification"
   }
 
   expect_failures = [aws_chatbot_slack_channel_configuration.this]
@@ -116,7 +116,7 @@ run "rejects_us_east_1_topic_in_another_region" {
   command = plan
 
   variables {
-    us_east_1 = { topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
+    us_east_1 = { topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification-us-east-1" }
   }
 
   expect_failures = [var.us_east_1]
@@ -126,7 +126,7 @@ run "rejects_us_east_1_topic_in_another_account" {
   command = plan
 
   variables {
-    us_east_1 = { topic_arn = "arn:aws:sns:us-east-1:210987654321:tabp-sandbox-ops-notification-us-east-1" }
+    us_east_1 = { topic_arn = "arn:aws:sns:us-east-1:210987654321:tabp-dev-ops-notification-us-east-1" }
   }
 
   expect_failures = [aws_chatbot_slack_channel_configuration.this]
@@ -136,7 +136,7 @@ run "rejects_us_east_1_topic_in_another_partition" {
   command = plan
 
   variables {
-    us_east_1 = { topic_arn = "arn:aws-us-gov:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
+    us_east_1 = { topic_arn = "arn:aws-us-gov:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1" }
   }
 
   expect_failures = [aws_chatbot_slack_channel_configuration.this]
@@ -156,7 +156,7 @@ run "rejects_boundary_in_another_account" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::210987654321:policy/tabp-sandbox-workload-boundary"
+    permissions_boundary_arn = "arn:aws:iam::210987654321:policy/tabp-dev-workload-boundary"
   }
 
   expect_failures = [aws_iam_role.this]

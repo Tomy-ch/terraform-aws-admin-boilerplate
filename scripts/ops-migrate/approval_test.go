@@ -29,16 +29,16 @@ func Test_runApprover(t *testing.T) {
 		body string
 		want string
 	}{
-		"environment の承認者":        {`[{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"owner"}}]`, "owner"},
-		"2人の承認者は、重ねずに名前の順につなぐ":    {`[{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"b"}},{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"a"}},{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"b"}}]`, "a,b"},
-		"ほかの environment の拒否は見ない": {`[{"state":"rejected","environments":[{"name":"dev-ops-apply"}],"user":{"login":"x"}},{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"owner"}}]`, "owner"},
+		"environment の承認者":        {`[{"state":"approved","environments":[{"name":"dev-ops-apply"}],"user":{"login":"owner"}}]`, "owner"},
+		"2人の承認者は、重ねずに名前の順につなぐ":    {`[{"state":"approved","environments":[{"name":"dev-ops-apply"}],"user":{"login":"b"}},{"state":"approved","environments":[{"name":"dev-ops-apply"}],"user":{"login":"a"}},{"state":"approved","environments":[{"name":"dev-ops-apply"}],"user":{"login":"b"}}]`, "a,b"},
+		"ほかの environment の拒否は見ない": {`[{"state":"rejected","environments":[{"name":"stg-ops-apply"}],"user":{"login":"x"}},{"state":"approved","environments":[{"name":"dev-ops-apply"}],"user":{"login":"owner"}}]`, "owner"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			w := newWorld(t)
 			w.github[path] = c.body
-			got, err := runApprover(testAPI(t, w), "7", "sandbox-ops-apply")
+			got, err := runApprover(testAPI(t, w), "7", "dev-ops-apply")
 			require.NoError(t, err)
 			assert.Equal(t, c.want, got)
 		})
@@ -46,16 +46,16 @@ func Test_runApprover(t *testing.T) {
 
 	for name, body := range map[string]string{
 		"承認が無い":                 `[]`,
-		"ほかの environment の承認だけ": `[{"state":"approved","environments":[{"name":"sandbox-ops-approve"}],"user":{"login":"owner"}}]`,
-		"拒否が在る":                 `[{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"a"}},{"state":"rejected","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"b"}}]`,
-		"承認者が無い":                `[{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{}}]`,
+		"ほかの environment の承認だけ": `[{"state":"approved","environments":[{"name":"dev-ops-approve"}],"user":{"login":"owner"}}]`,
+		"拒否が在る":                 `[{"state":"approved","environments":[{"name":"dev-ops-apply"}],"user":{"login":"a"}},{"state":"rejected","environments":[{"name":"dev-ops-apply"}],"user":{"login":"b"}}]`,
+		"承認者が無い":                `[{"state":"approved","environments":[{"name":"dev-ops-apply"}],"user":{}}]`,
 	} {
 		t.Run(name+"なら errNotApproved", func(t *testing.T) {
 			t.Parallel()
 
 			w := newWorld(t)
 			w.github[path] = body
-			_, err := runApprover(testAPI(t, w), "7", "sandbox-ops-apply")
+			_, err := runApprover(testAPI(t, w), "7", "dev-ops-apply")
 			require.ErrorIs(t, err, errNotApproved)
 		})
 	}
@@ -63,14 +63,14 @@ func Test_runApprover(t *testing.T) {
 	t.Run("読めなければ errGitHub", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := runApprover(testAPI(t, newWorld(t)), "8", "sandbox-ops-apply")
+		_, err := runApprover(testAPI(t, newWorld(t)), "8", "dev-ops-apply")
 		require.ErrorIs(t, err, errGitHub)
 	})
 
 	t.Run("数字でない run の ID は、読まずに errUsage", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := runApprover(testAPI(t, newWorld(t)), "../x", "sandbox-ops-apply")
+		_, err := runApprover(testAPI(t, newWorld(t)), "../x", "dev-ops-apply")
 		require.ErrorIs(t, err, errUsage)
 	})
 }
@@ -130,14 +130,14 @@ func Test_fromOpsWorkflow(t *testing.T) {
 	t.Run("env の workflow の最初の attempt の workflow_dispatch の run なら真", func(t *testing.T) {
 		t.Parallel()
 
-		assert.True(t, fromOpsWorkflow(ok, "sandbox"))
+		assert.True(t, fromOpsWorkflow(ok, "dev"))
 	})
 
 	for name, mutate := range map[string]func(*ghRun){
 		"event が push":       func(r *ghRun) { r.Event = "push" },
 		"run_attempt が 2":    func(r *ghRun) { r.RunAttempt = 2 },
 		"run_attempt が無い":    func(r *ghRun) { r.RunAttempt = 0 },
-		"ほかの env の workflow": func(r *ghRun) { r.Path = ".github/workflows/ops-migrate-dev.yaml" },
+		"ほかの env の workflow": func(r *ghRun) { r.Path = ".github/workflows/ops-migrate-stg.yaml" },
 		"path が無い":           func(r *ghRun) { r.Path = "" },
 	} {
 		t.Run(name+"なら偽", func(t *testing.T) {
@@ -145,7 +145,7 @@ func Test_fromOpsWorkflow(t *testing.T) {
 
 			r := ok
 			mutate(&r)
-			assert.False(t, fromOpsWorkflow(r, "sandbox"))
+			assert.False(t, fromOpsWorkflow(r, "dev"))
 		})
 	}
 }
@@ -158,17 +158,17 @@ func Test_titleMatches(t *testing.T) {
 		lines []string
 		want  bool
 	}{
-		"apply の題にちょうど当たる":                  {"ops-apply sandbox e-1 d v1", nil, true},
-		"approve の行の digest の集合が同じ（順は問わない）": {"ops-approve sandbox e-1 d v1 l2 l1", []string{"l1", "l2"}, true},
-		"digest と版 ID を2組持つ題":               {"ops-apply sandbox e-1 d v1 d2 v2", nil, false},
-		"版 ID が違う":                          {"ops-apply sandbox e-1 d v2", nil, false},
-		"実行 ID が違う":                         {"ops-apply sandbox e-2 d v1", nil, false},
-		"env が違う":                           {"ops-apply dev e-1 d v1", nil, false},
-		"種類が違う":                             {"ops-approve sandbox e-1 d v1", nil, false},
-		"行の digest が足りない":                   {"ops-approve sandbox e-1 d v1 l1", []string{"l1", "l2"}, false},
-		"余分な行の digest":                      {"ops-approve sandbox e-1 d v1 l1 l2 l3", []string{"l1", "l2"}, false},
-		"重複した行の digest":                     {"ops-approve sandbox e-1 d v1 l1 l1", []string{"l1", "l1"}, false},
-		"区切りが空白1つでない":                       {"ops-apply  sandbox e-1 d v1", nil, false},
+		"apply の題にちょうど当たる":                  {"ops-apply dev e-1 d v1", nil, true},
+		"approve の行の digest の集合が同じ（順は問わない）": {"ops-approve dev e-1 d v1 l2 l1", []string{"l1", "l2"}, true},
+		"digest と版 ID を2組持つ題":               {"ops-apply dev e-1 d v1 d2 v2", nil, false},
+		"版 ID が違う":                          {"ops-apply dev e-1 d v2", nil, false},
+		"実行 ID が違う":                         {"ops-apply dev e-2 d v1", nil, false},
+		"env が違う":                           {"ops-apply stg e-1 d v1", nil, false},
+		"種類が違う":                             {"ops-approve dev e-1 d v1", nil, false},
+		"行の digest が足りない":                   {"ops-approve dev e-1 d v1 l1", []string{"l1", "l2"}, false},
+		"余分な行の digest":                      {"ops-approve dev e-1 d v1 l1 l2 l3", []string{"l1", "l2"}, false},
+		"重複した行の digest":                     {"ops-approve dev e-1 d v1 l1 l1", []string{"l1", "l1"}, false},
+		"区切りが空白1つでない":                       {"ops-apply  dev e-1 d v1", nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -177,7 +177,7 @@ func Test_titleMatches(t *testing.T) {
 			if name == "種類が違う" {
 				kind = "ops-apply"
 			}
-			assert.Equal(t, c.want, titleMatches(c.title, kind, "sandbox", "e-1", "d", "v1", c.lines))
+			assert.Equal(t, c.want, titleMatches(c.title, kind, "dev", "e-1", "d", "v1", c.lines))
 		})
 	}
 }
@@ -195,7 +195,7 @@ func Test_buildApproval(t *testing.T) {
 	build := func(t *testing.T, w *world, m manifest, d, v, approve string) (approvalRecord, error) {
 		t.Helper()
 
-		return buildApproval(testAPI(t, w), m, d, v, "sandbox", testRepo, applyRun, approve)
+		return buildApproval(testAPI(t, w), m, d, v, "dev", testRepo, applyRun, approve)
 	}
 
 	t.Run("apply の承認と、approve の行の再確認を、manifest と行の digest に結び付けて組む", func(t *testing.T) {
@@ -207,7 +207,7 @@ func Test_buildApproval(t *testing.T) {
 		ld, err := lineDigest(m.Lines[1])
 		require.NoError(t, err)
 		assert.Equal(t, approvalRecord{
-			ManifestDigest: d, VersionID: v, Environment: "sandbox-ops-apply", RunID: applyRun, Approver: "owner",
+			ManifestDigest: d, VersionID: v, Environment: "dev-ops-apply", RunID: applyRun, Approver: "owner",
 			Reconfirmations: []reconfirmation{{Line: 2, LineDigest: ld, RunID: approveRun, Approver: "owner"}},
 		}, got)
 	})
@@ -243,7 +243,7 @@ func Test_buildApproval(t *testing.T) {
 			w.setRunField(t, applyRun, "event", "push")
 		}, approveRun},
 		"apply の run の workflow が env の ops-migrate の workflow でない": {func(t *testing.T, w *world, _ manifest, _, _ string) {
-			w.setRunField(t, applyRun, "path", ".github/workflows/ops-migrate-dev.yaml")
+			w.setRunField(t, applyRun, "path", ".github/workflows/ops-migrate-stg.yaml")
 		}, approveRun},
 		"再確認の run の event が workflow_dispatch でない": {func(t *testing.T, w *world, _ manifest, _, _ string) {
 			w.setRunField(t, approveRun, "event", "push")
@@ -332,20 +332,20 @@ func Test_checkApproval(t *testing.T) {
 	ld, err := lineDigest(m.Lines[1])
 	require.NoError(t, err)
 	good := approvalRecord{
-		ManifestDigest: d, VersionID: v, Environment: "sandbox-ops-apply", RunID: applyRun, Approver: "owner",
+		ManifestDigest: d, VersionID: v, Environment: "dev-ops-apply", RunID: applyRun, Approver: "owner",
 		Reconfirmations: []reconfirmation{{Line: 2, LineDigest: ld, RunID: approveRun, Approver: "owner"}},
 	}
 
 	t.Run("同じ組の apply の承認で、approve の行の再確認をすべて含めば通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, checkApproval(good, m, d, v, "sandbox"))
+		require.NoError(t, checkApproval(good, m, d, v, "dev"))
 	})
 
 	for name, mutate := range map[string]func(*approvalRecord){
 		"違う digest":      func(r *approvalRecord) { r.ManifestDigest = strings.Repeat("1", 64) },
 		"違う版 ID":         func(r *approvalRecord) { r.VersionID = "v9" },
-		"違う environment": func(r *approvalRecord) { r.Environment = "sandbox-ops-plan" },
+		"違う environment": func(r *approvalRecord) { r.Environment = "dev-ops-plan" },
 		"run が無い":        func(r *approvalRecord) { r.RunID = "" },
 		"承認者が無い":         func(r *approvalRecord) { r.Approver = "" },
 		"再確認が欠ける":        func(r *approvalRecord) { r.Reconfirmations = nil },
@@ -367,7 +367,7 @@ func Test_checkApproval(t *testing.T) {
 			r := good
 			r.Reconfirmations = append([]reconfirmation(nil), good.Reconfirmations...)
 			mutate(&r)
-			require.ErrorIs(t, checkApproval(r, m, d, v, "sandbox"), errNotApproved)
+			require.ErrorIs(t, checkApproval(r, m, d, v, "dev"), errNotApproved)
 		})
 	}
 
@@ -388,19 +388,19 @@ func Test_checkApproval(t *testing.T) {
 	t.Run("2つの approve の行の再確認が1つの run の、行の順の記録なら通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "sandbox"))
+		require.NoError(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "dev"))
 	})
 
 	t.Run("2つの approve の行の再確認が別々の run なら errNotApproved", func(t *testing.T) {
 		t.Parallel()
 
-		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, "303"}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "sandbox"), errNotApproved)
+		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, "303"}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "dev"), errNotApproved)
 	})
 
 	t.Run("再確認が行の順に並ばなければ errNotApproved", func(t *testing.T) {
 		t.Parallel()
 
-		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{2, 1}, [2]string{ld, ld1}), two, d, v, "sandbox"), errNotApproved)
+		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{2, 1}, [2]string{ld, ld1}), two, d, v, "dev"), errNotApproved)
 	})
 }
 
@@ -422,7 +422,7 @@ func Test_reconfirmRun(t *testing.T) {
 		t.Parallel()
 
 		w, m, d, v, digests := setup(t)
-		got, err := reconfirmRun(testAPI(t, w), m, d, v, "sandbox", testRepo, applyRun, approveRun, digests)
+		got, err := reconfirmRun(testAPI(t, w), m, d, v, "dev", testRepo, applyRun, approveRun, digests)
 		require.NoError(t, err)
 		assert.Equal(t, "owner", got)
 	})
@@ -432,7 +432,7 @@ func Test_reconfirmRun(t *testing.T) {
 			t.Parallel()
 
 			w, m, d, v, digests := setup(t)
-			_, err := reconfirmRun(testAPI(t, w), m, d, v, "sandbox", testRepo, applyRun, run, digests)
+			_, err := reconfirmRun(testAPI(t, w), m, d, v, "dev", testRepo, applyRun, run, digests)
 			require.ErrorIs(t, err, errNotApproved)
 		})
 	}
@@ -441,7 +441,7 @@ func Test_reconfirmRun(t *testing.T) {
 		t.Parallel()
 
 		w, m, d, v, _ := setup(t)
-		_, err := reconfirmRun(testAPI(t, w), m, d, v, "sandbox", testRepo, applyRun, approveRun, []string{strings.Repeat("0", 64)})
+		_, err := reconfirmRun(testAPI(t, w), m, d, v, "dev", testRepo, applyRun, approveRun, []string{strings.Repeat("0", 64)})
 		require.ErrorIs(t, err, errNotApproved)
 	})
 }

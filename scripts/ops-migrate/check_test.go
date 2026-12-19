@@ -278,7 +278,7 @@ func Test_checkRule(t *testing.T) {
 		t.Parallel()
 
 		r := rule{ID: "del-1", Match: []string{"sns", "delete-topic", "--topic-arn", "*"}, Action: actionApprove, Reason: "r",
-			Phase: phaseApply, Env: []string{"sandbox", "dev"}, Expires: "2026-12-15T00:00:01Z"}
+			Phase: phaseApply, Env: []string{"stg", "dev"}, Expires: "2026-12-15T00:00:01Z"}
 		assert.Empty(t, checkRule(r, testNow))
 	})
 

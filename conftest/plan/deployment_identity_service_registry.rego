@@ -115,7 +115,7 @@ ecr_statement(s) if {
 
 dedicated_arn(x, pair) if {
 	is_string(x)
-	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/([a-z0-9]{1,20})-(dev|stg|prd|sandbox)/\*$`, x, 1)[0]
+	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/([a-z0-9]{1,20})-(dev|stg|prd)/\*$`, x, 1)[0]
 	m[1] == pair.value
 }
 

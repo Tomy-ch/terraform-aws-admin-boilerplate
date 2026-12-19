@@ -11,13 +11,13 @@ variable "project" {
 }
 
 variable "env" {
-  description = "endpoint を置くアカウントの env の token。VPC を持つ dev・stg・prd・sandbox に限る。"
+  description = "endpoint を置くアカウントの env の token。VPC を持つ dev・stg・prd に限る。"
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env)
-    error_message = "env は dev / stg / prd / sandbox のいずれかにしてください。"
+    condition     = contains(["dev", "stg", "prd"], var.env)
+    error_message = "env は dev / stg / prd のいずれかにしてください。"
   }
 }
 

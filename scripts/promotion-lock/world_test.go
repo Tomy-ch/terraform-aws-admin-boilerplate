@@ -46,8 +46,7 @@ const branchesJSON = `{
   ],
   "lines": { "release": "release/", "hotfix": "hotfix/" },
   "line_version": "v<major>.<minor>.<patch>",
-  "revert": "revert/",
-  "validation": { "env": "sandbox" }
+  "revert": "revert/"
 }
 `
 

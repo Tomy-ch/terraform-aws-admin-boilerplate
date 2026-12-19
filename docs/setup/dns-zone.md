@@ -11,7 +11,7 @@
 
 前提:
 
-- 各環境のアカウントの workload root が `dns-zone` を呼べること（dev・stg・prd・sandbox の workload root は在るが、`dns-zone` を呼ばない。dev・stg・prd の配線は #814）
+- 各環境のアカウントの workload root が `dns-zone` を呼べること（dev・stg・prd の workload root は在るが、`dns-zone` を呼ばない。dev・stg・prd の配線は #814）
 - 同じアカウントの us-east-1 に、DNSSEC の alarm の通知先の Topic があること（#421）
 - この手順書の make の入口は、zone を置くアカウントの profile（`PROFILE`）、その env の名前（`ENV`）、zone の名前（`ZONE`。prd は `<apex_domain>`、ほかは `<env>.<apex_domain>`）を受け、region を `ENV` の workload root（`env/<ENV>`）の provider の region から読む
 
@@ -19,7 +19,6 @@
 
 - prd のアカウントに apex の zone（`<apex_domain>`）があり、registrar の NS と DS がその zone を指す
 - dev と stg のアカウントに `<env>.<apex_domain>` の zone があり、prd の zone がその NS と DS を委任の record として持つ
-- sandbox のアカウントに `sandbox.<apex_domain>` の zone がある。委任しない
 - どの zone も DNSSEC で署名され、クエリログを us-east-1 の Log Group へ送る
 
 ## 3. 手順
