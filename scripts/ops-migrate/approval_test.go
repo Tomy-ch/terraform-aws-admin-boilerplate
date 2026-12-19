@@ -212,15 +212,38 @@ func Test_buildApproval(t *testing.T) {
 		}, got)
 	})
 
-	t.Run("承認者を持つ env では、token の claim に ref・sha・actor が在っても environment の承認を要する", func(t *testing.T) {
-		t.Parallel()
+	for env, branch := range map[string]string{"stg": "staging", "prd": "production"} {
+		claims := oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: env + "-ops-apply", Ref: "refs/heads/" + branch, SHA: testRunSHA, Actor: testActor}
 
-		w, m, d, v := setup(t)
-		w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
-		claims := oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: "stg-ops-apply", Ref: "refs/heads/staging", SHA: testRunSHA, Actor: testActor}
-		_, err := buildApproval(testAPI(t, w), m, d, v, "stg", testRepo, applyRun, approveRun, claims, "refs/heads/staging")
-		require.ErrorIs(t, err, errNotApproved)
-	})
+		t.Run(env+"は、デプロイブランチの claim が揃い、allow の行だけで再確認の run が無くても、environment の承認を読んで記録する", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorldIn(t, env)
+			d, v := w.plan(t)
+			m := w.manifest(t)
+			m.Lines = m.Lines[:1]
+			got, err := buildApproval(testAPI(t, w), m, d, v, env, testRepo, applyRun, "", claims, "refs/heads/"+branch)
+			require.NoError(t, err)
+			assert.Equal(t, approvalRecord{
+				ManifestDigest: d, VersionID: v, Environment: env + "-ops-apply", Basis: basisEnvironment, RunID: applyRun, Approver: "owner",
+				Reconfirmations: []reconfirmation{},
+			}, got)
+			assert.Contains(t, w.githubPaths(), "/repos/o/r/actions/runs/"+applyRun+"/approvals")
+		})
+
+		t.Run(env+"は、デプロイブランチの claim が揃い、allow の行だけでも、environment の承認が無ければ errNotApproved", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorldIn(t, env)
+			d, v := w.plan(t)
+			m := w.manifest(t)
+			m.Lines = m.Lines[:1]
+			w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
+			_, err := buildApproval(testAPI(t, w), m, d, v, env, testRepo, applyRun, "", claims, "refs/heads/"+branch)
+			require.ErrorIs(t, err, errNotApproved)
+			assert.Contains(t, w.githubPaths(), "/repos/o/r/actions/runs/"+applyRun+"/approvals")
+		})
+	}
 
 	t.Run("approve の行が無ければ再確認の run を読まない", func(t *testing.T) {
 		t.Parallel()
@@ -425,6 +448,15 @@ func Test_deployBranchRecord(t *testing.T) {
 		})
 	}
 
+	t.Run("宣言の ref も claim の ref も空なら errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		claims := devClaims()
+		claims.Ref = ""
+		_, err := deployBranchRecord(m, d, v, "dev-ops-apply", applyRun, "", claims, "")
+		require.ErrorIs(t, err, errNotApproved)
+	})
+
 	t.Run("manifest に approve の行があれば errMergeApprove", func(t *testing.T) {
 		t.Parallel()
 
@@ -501,7 +533,7 @@ func Test_checkApproval(t *testing.T) {
 			r := good
 			r.Reconfirmations = append([]reconfirmation(nil), good.Reconfirmations...)
 			mutate(&r)
-			require.ErrorIs(t, checkApproval(r, m, d, v, "stg", ""), errNotApproved)
+			require.ErrorIs(t, checkApproval(r, m, d, v, "stg", testDeployRef), errNotApproved)
 		})
 	}
 
@@ -573,7 +605,7 @@ func Test_checkApproval(t *testing.T) {
 
 		r := deploy
 		r.Environment = "stg-ops-apply"
-		require.ErrorIs(t, checkApproval(r, allowOnly, d, v, "stg", ""), errNotApproved)
+		require.ErrorIs(t, checkApproval(r, allowOnly, d, v, "stg", testDeployRef), errNotApproved, "ref を合わせ、根拠の種類だけが違う")
 	})
 }
 
@@ -657,6 +689,14 @@ func Test_checkDeployBranchValues(t *testing.T) {
 		t.Parallel()
 
 		require.ErrorIs(t, checkDeployBranchValues(good, m, ""), errNotApproved)
+	})
+
+	t.Run("宣言の ref も記録の ref も空なら errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		r := good
+		r.Ref = ""
+		require.ErrorIs(t, checkDeployBranchValues(r, m, ""), errNotApproved)
 	})
 }
 

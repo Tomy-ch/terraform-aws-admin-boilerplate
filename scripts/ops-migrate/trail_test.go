@@ -974,6 +974,33 @@ func Test_openAudit(t *testing.T) {
 		_, err := openAudit(context.Background(), verifyFlagsOf(w), w.dir, w.deps())
 		require.ErrorIs(t, err, errMismatch)
 	})
+
+	t.Run("dev の、根拠の種類の無い旧い形の記録（approve の行の再確認つき）を、当時の制御ファイルで照らして通す", func(t *testing.T) {
+		t.Parallel()
+
+		// 根拠の種類を足す前の dev の受け入れの形：approve の行を持つ manifest と、当時の制御ファイル（env を限らない approve）。
+		w := newWorldIn(t, "dev")
+		_, version := w.plan(t)
+		w.write(t, "control.json", testControl)
+		m := w.manifest(t)
+		m.Lines[1].Action, m.Lines[1].Rule = actionApprove, "del-topic"
+		m.ControlDigest = digestOf([]byte(testControl))
+		body, err := encodeManifest(m)
+		require.NoError(t, err)
+		w.ledger.objects[0].body = body
+		digest := digestOf(body)
+		ld, err := lineDigest(m.Lines[1])
+		require.NoError(t, err)
+		legacy := `{"manifest_digest":"` + digest + `","version_id":"` + version + `","environment":"dev-ops-apply","run_id":"` + applyRun +
+			`","approver":"owner","reconfirmations":[{"line":2,"line_digest":"` + ld + `","run_id":"` + approveRun + `","approver":"owner"}]}`
+		w.putAttemptBody(t, []byte(legacy), digest, applyRun)
+
+		a, err := openAudit(context.Background(), verifyFlagsOf(w), w.dir, w.deps())
+		require.NoError(t, err)
+		require.Len(t, a.hist, 1)
+		assert.Empty(t, a.hist[0].Approval.Basis)
+		assert.Equal(t, digestOf([]byte(legacy)), a.hist[0].ApprovalDigest)
+	})
 }
 
 func Test_readAuditManifest(t *testing.T) {

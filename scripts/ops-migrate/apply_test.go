@@ -129,6 +129,11 @@ func Test_runApply(t *testing.T) {
 				w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
 			}, errNotApproved},
 			"approve の行の再確認の run が無い": {func(_ *testing.T, _ *world, f *applyFlags) { f.ApproveRunID = "" }, errNotApproved},
+			"再確認の run が正常終了しても承認が0件なら試行も書き込みも増えない": {func(t *testing.T, w *world, _ *applyFlags) {
+				_, approve := w.titles(t)
+				w.setRun(approveRun, approve, "completed", "success")
+				w.github["/repos/o/r/actions/runs/"+approveRun+"/approvals"] = `[]`
+			}, errNotApproved},
 			"再確認の run の題の行の digest だけが違う": {func(t *testing.T, w *world, _ *applyFlags) {
 				_, approve := w.titles(t)
 				words := strings.Fields(approve)
@@ -188,10 +193,23 @@ func Test_runApply(t *testing.T) {
 		w := newWorldIn(t, "dev")
 		digest, version := w.plan(t)
 		w.putDeployBranchAttempt(t, digest, version)
+		const sha2, actor2 = "fedcba9876543210fedcba9876543210fedcba98", "other-owner"
+		w.claims["sha"], w.claims["actor"] = sha2, actor2
 		_, err := apply(t, w, w.applyFlags(digest, version))
 		require.NoError(t, err)
 		assert.Contains(t, w.ledger.keys(), "dev/e-1/attempt-2/end.json")
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
+
+		approvalBody := w.ledger.body(t, "dev/e-1/attempt-2/approval.json")
+		var rec approvalRecord
+		require.NoError(t, strictJSON(approvalBody, &rec))
+		assert.Equal(t, approvalRecord{
+			ManifestDigest: digest, VersionID: version, Environment: "dev-ops-apply", Basis: basisDeployBranch, RunID: applyRun,
+			Ref: testDeployRef, SHA: sha2, Actor: actor2,
+		}, rec, "再開の試行は、前の試行の承認でなく、この run の claim を記録する")
+		var start attemptStartRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "dev/e-1/attempt-2/start.json"), &start))
+		assert.Equal(t, [2]string{applyRun, digestOf(approvalBody)}, [2]string{start.RunID, start.ApprovalDigest})
 	})
 
 	t.Run("デプロイブランチの merge を承認とする env で、照合のどれかが違えば、承認も試行も記録せず、何も送らない", func(t *testing.T) {
@@ -1474,15 +1492,33 @@ func Test_deployRef(t *testing.T) {
 		return dir
 	}
 
-	t.Run("宣言から env のデプロイブランチの完全な ref を返す", func(t *testing.T) {
+	for env, want := range map[string]string{"dev": "refs/heads/develop", "stg": "refs/heads/staging", "prd": "refs/heads/production"} {
+		t.Run("宣言から "+env+" のデプロイブランチの完全な ref を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := deployRef(write(t, testBranches), env)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	}
+
+	t.Run("宣言の dev のブランチの名前を変えれば、新しい ref だけを承認と照らす", func(t *testing.T) {
 		t.Parallel()
 
-		dir := write(t, testBranches)
-		for env, want := range map[string]string{"dev": "refs/heads/develop", "stg": "refs/heads/staging", "prd": "refs/heads/production"} {
-			got, err := deployRef(dir, env)
-			require.NoError(t, err)
-			assert.Equal(t, want, got, env)
-		}
+		ref, err := deployRef(write(t, strings.ReplaceAll(testBranches, `"develop"`, `"dev-main"`)), "dev")
+		require.NoError(t, err)
+		assert.Equal(t, "refs/heads/dev-main", ref)
+		m := manifest{Lines: []manifestLine{{N: 1, Action: actionAllow}}}
+		renamed := devClaims()
+		renamed.Ref = ref
+		rec, err := deployBranchRecord(m, "d", "v1", "dev-ops-apply", applyRun, "", renamed, ref)
+		require.NoError(t, err)
+		require.NoError(t, checkDeployBranchValues(rec, m, ref))
+		_, err = deployBranchRecord(m, "d", "v1", "dev-ops-apply", applyRun, "", devClaims(), ref)
+		require.ErrorIs(t, err, errNotApproved, "旧い名前の ref の claim")
+		old := rec
+		old.Ref = testDeployRef
+		require.ErrorIs(t, checkDeployBranchValues(old, m, ref), errNotApproved, "旧い名前の ref の履歴")
 	})
 
 	t.Run("宣言にデプロイブランチの無い env は errNotApproved", func(t *testing.T) {

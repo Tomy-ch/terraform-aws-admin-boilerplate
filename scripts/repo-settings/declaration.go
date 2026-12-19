@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -160,10 +164,33 @@ func readEnvironments(path string) ([]environment, error) {
 	if err := branchdecl.DecodeStrict(path, &envs, environmentKeys); err != nil {
 		return nil, err
 	}
+	if err := rejectNullReviewers(path); err != nil {
+		return nil, err
+	}
 	if err := validateEnvironments(envs); err != nil {
 		return nil, xerrors.Wrapf(err, "%s", path)
 	}
 	return envs, nil
+}
+
+// rejectNullReviewers は、path の宣言のどれかの environment が reviewers に null を書いていれば errDeclaration を返します。
+// encoding/json は null を省略と同じ nil にするので、承認者を持てない environment（省略だけが正しい形）に書いた null が
+// 省略として通る。
+func rejectNullReviewers(path string) error {
+	src, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return xerrors.Wrapf(err, "%s の読み取り", path)
+	}
+	var raw []map[string]json.RawMessage
+	if err := json.Unmarshal(src, &raw); err != nil {
+		return xerrors.Wrapf(errDeclaration, "%s: %v", path, err)
+	}
+	for i, e := range raw {
+		if v, ok := e["reviewers"]; ok && string(bytes.TrimSpace(v)) == "null" {
+			return xerrors.Wrapf(errDeclaration, "%s: %d 件目の environment の reviewers が null です。承認者を持たないなら reviewers を書かないでください", path, i+1)
+		}
+	}
+	return nil
 }
 
 // validateEnvironments は、名前の接尾辞と deploy_from の対応（ADR-0602 決定14）を宣言の側で固定します。

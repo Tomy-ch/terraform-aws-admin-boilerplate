@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -463,6 +464,28 @@ func Test_checkOpsWorkflow(t *testing.T) {
 		})
 	})
 
+	t.Run("dev の workflow から全 ops job が消えれば不足する3役を各1件報告する", func(t *testing.T) {
+		t.Parallel()
+		const file = ".github/workflows/ops-migrate-dev.yaml"
+		const form = "env dev の ops の workflow は plan・apply・verify の job をちょうど1つずつ持ち、approve の job を持たないでください。env dev はデプロイブランチの merge を承認とします（%s の job が 0 件）"
+		src := strings.Join([]string{
+			"on:",
+			"  workflow_dispatch:",
+			"jobs:",
+			"  gate:",
+			"    runs-on: ubuntu-24.04",
+			"    steps:",
+			"      - run: echo x",
+			"",
+		}, "\n")
+		got := checkOpsWorkflow(file, infoOf(src).jobs)
+		assert.Equal(t, []lintreport.Finding{
+			{File: file, Line: 1, Message: fmt.Sprintf(form, "plan")},
+			{File: file, Line: 1, Message: fmt.Sprintf(form, "apply")},
+			{File: file, Line: 1, Message: fmt.Sprintf(form, "verify")},
+		}, got)
+	})
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -607,29 +630,32 @@ func Test_checkOpsRoleCounts(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("デプロイブランチの merge を承認とする env が approve の job を持てば落とす", func(t *testing.T) {
-			t.Parallel()
-			got := messages(checkOpsRoleCounts("w.yaml", "dev", all))
-			assert.Contains(t, got, "env dev はデプロイブランチの merge を承認とします（approve の job が 1 件）")
-		})
-
-		t.Run("承認者を持つ env が approve の job を持たなければ落とす", func(t *testing.T) {
-			t.Parallel()
-			got := messages(checkOpsRoleCounts("w.yaml", "prd", without(opsApproveSuffix)))
-			assert.Contains(t, got, "（approve の job が 0 件）")
-		})
-
-		t.Run("env が決まらない workflow は承認者を持つ env の形で数える", func(t *testing.T) {
-			t.Parallel()
-			got := messages(checkOpsRoleCounts("w.yaml", "", without(opsApproveSuffix)))
-			assert.Contains(t, got, "ops の workflow は plan・approve・apply・verify の job をちょうど1つずつ持ってください（approve の job が 0 件）")
-		})
-
-		t.Run("デプロイブランチの merge を承認とする env でも plan の job が無ければ落とす", func(t *testing.T) {
-			t.Parallel()
-			got := messages(checkOpsRoleCounts("w.yaml", "dev", map[string]int{cientry.OpsApply: 1, cientry.OpsVerify: 1}))
-			assert.Contains(t, got, "（plan の job が 0 件）")
-		})
+		const approverForm = "ops の workflow は plan・approve・apply・verify の job をちょうど1つずつ持ってください（%s の job が %d 件）"
+		const mergeForm = "env dev の ops の workflow は plan・apply・verify の job をちょうど1つずつ持ち、approve の job を持たないでください。env dev はデプロイブランチの merge を承認とします（%s の job が %d 件）"
+		for name, c := range map[string]struct {
+			env   string
+			roles map[string]int
+			want  []string
+		}{
+			"デプロイブランチの merge を承認とする env が approve の job を持てば落とす": {"dev", all, []string{fmt.Sprintf(mergeForm, "approve", 1)}},
+			"承認者を持つ env が approve の job を持たなければ落とす":              {"prd", without(opsApproveSuffix), []string{fmt.Sprintf(approverForm, "approve", 0)}},
+			"env が決まらない workflow は承認者を持つ env の形で数える":             {"", without(opsApproveSuffix), []string{fmt.Sprintf(approverForm, "approve", 0)}},
+			"デプロイブランチの merge を承認とする env でも plan の job が無ければ落とす": {
+				"dev", map[string]int{cientry.OpsApply: 1, cientry.OpsVerify: 1}, []string{fmt.Sprintf(mergeForm, "plan", 0)},
+			},
+			"デプロイブランチの merge を承認とする env の役割がすべて無ければ、不足する3役を各1件落とす": {
+				"dev", map[string]int{}, []string{fmt.Sprintf(mergeForm, "plan", 0), fmt.Sprintf(mergeForm, "apply", 0), fmt.Sprintf(mergeForm, "verify", 0)},
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				want := make([]lintreport.Finding, 0, len(c.want))
+				for _, m := range c.want {
+					want = append(want, lintreport.Finding{File: "w.yaml", Line: 1, Message: m})
+				}
+				assert.Equal(t, want, checkOpsRoleCounts("w.yaml", c.env, c.roles))
+			})
+		}
 	})
 }
 

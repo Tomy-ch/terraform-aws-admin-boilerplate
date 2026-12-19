@@ -183,7 +183,12 @@ func (r *approvalRecord) UnmarshalJSON(data []byte) error {
 	if err := keysOfShape(keys, shape); err != nil {
 		return err
 	}
-	if re, ok := keys["reconfirmations"]; ok {
+	re, hasRe := keys["reconfirmations"]
+	if _, isEnv := shape.(*environmentApproval); isEnv && (!hasRe || bytes.Equal(bytes.TrimSpace(re), []byte("null"))) {
+		// 新しい environment の形は、再確認が0件でも空の配列を書く。欠けと null は、書いた記録ではない。
+		return xerrors.Wrap(errRecord, "environment の形の承認の記録に、再確認の配列がありません")
+	}
+	if hasRe {
 		if err := checkReconfirmationKeys(re); err != nil {
 			return err
 		}

@@ -377,6 +377,22 @@ func Test_approvalRecord_UnmarshalJSON(t *testing.T) {
 			require.ErrorIs(t, strictJSON([]byte(body), &got), errRecord)
 		})
 	}
+
+	t.Run("新しい environment 記録の再確認0件は空配列を受け、欠落と null を拒む", func(t *testing.T) {
+		t.Parallel()
+
+		zero := `{"manifest_digest":"d","version_id":"v","environment":"stg-ops-apply","basis":"environment","run_id":"1","approver":"a","reconfirmations":[]}`
+		var got approvalRecord
+		require.NoError(t, strictJSON([]byte(zero), &got))
+		assert.Equal(t, []reconfirmation{}, got.Reconfirmations)
+		for name, body := range map[string]string{
+			"欠落":   strings.Replace(zero, `,"reconfirmations":[]`, ``, 1),
+			"null": strings.Replace(zero, `"reconfirmations":[]`, `"reconfirmations":null`, 1),
+		} {
+			var r approvalRecord
+			require.ErrorIs(t, strictJSON([]byte(body), &r), errRecord, name)
+		}
+	})
 }
 
 func Test_exactKeys(t *testing.T) {
@@ -396,12 +412,15 @@ func Test_exactKeys(t *testing.T) {
 		"閉じない":       `{"a":1`,
 		"余分な内容":      `{"a":1} 2`,
 		"空":          ``,
+		"最初の項目の後の鍵が壊れている": `{"a":1,2:3}`,
+		"最初の項目の後の値が壊れている": `{"a":1,"b":nul}`,
 	} {
 		t.Run(name+"は errRecord", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := exactKeys([]byte(body))
+			got, err := exactKeys([]byte(body))
 			require.ErrorIs(t, err, errRecord)
+			assert.Nil(t, got, "途中まで読んだ鍵を返さない")
 		})
 	}
 }
@@ -438,6 +457,7 @@ func Test_checkReconfirmationKeys(t *testing.T) {
 	for name, raw := range map[string]string{
 		"配列でない":          `{}`,
 		"要素の鍵が重複する":      `[{"line":2,"line":3}]`,
+		"2つ目の要素だけ鍵が重複する": `[{"line":2,"approver":"a"},{"line":3,"line":4}]`,
 		"要素の鍵の大文字小文字が違う": `[{"Approver":"a"}]`,
 		"要素が object でない": `[1]`,
 	} {

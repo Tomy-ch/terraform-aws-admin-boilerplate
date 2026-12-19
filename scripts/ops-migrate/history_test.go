@@ -911,7 +911,7 @@ func Test_checkAttemptApproval(t *testing.T) {
 			t.Parallel()
 
 			a := withApproval(t, hist[0], deploy(env))
-			require.ErrorIs(t, checkAttemptApproval(&a, allowOnly, digest, version, env, refFor(env)), errNotApproved)
+			require.ErrorIs(t, checkAttemptApproval(&a, allowOnly, digest, version, env, testDeployRef), errNotApproved, "ref を合わせ、根拠の種類だけが違う")
 		})
 	}
 

@@ -1190,7 +1190,10 @@ func Test_check(t *testing.T) {
 		t.Parallel()
 
 		_, f := check("ops-migrate-stg.yaml", withoutApproveJob(t, opsWorkflow), opsEnvs)
-		assert.Contains(t, messages(f), "ops の workflow は plan・approve・apply・verify の job をちょうど1つずつ持ってください（approve の job が 0 件）")
+		assert.Equal(t, []lintreport.Finding{{
+			File: "ops-migrate-stg.yaml", Line: 1,
+			Message: "ops の workflow は plan・approve・apply・verify の job をちょうど1つずつ持ってください（approve の job が 0 件）",
+		}}, f)
 	})
 
 	t.Run("ops の job は ops の規則で見て、資格情報の入口を求めない", func(t *testing.T) {

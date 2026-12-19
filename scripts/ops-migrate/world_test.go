@@ -147,12 +147,14 @@ type fakeSNS struct {
 	mu      sync.Mutex
 	topics  map[string]bool
 	sendErr error
+	reads   int
 	sends   []string
 }
 
 func (f *fakeSNS) GetTopicAttributes(_ context.Context, in *sns.GetTopicAttributesInput, _ ...func(*sns.Options)) (*sns.GetTopicAttributesOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.reads++
 	if !f.topics[aws.ToString(in.TopicArn)] {
 		return nil, apiErr{code: "NotFound", status: 404, reqID: "req-get"}
 	}

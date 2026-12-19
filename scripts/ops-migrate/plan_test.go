@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,69 +109,36 @@ func Test_planLines(t *testing.T) {
 	}
 	delKey := []string{"kms", "schedule-key-deletion", "--key-id", "k1", "--pending-window-in-days", "7"}
 
-	t.Run("写しと正本のずれ: 実物の制御ファイルと受け入れの移行は、dev で approve の行を作らず、許すルールの無い stg では拒まれる", func(t *testing.T) {
+	t.Run("写しと正本のずれ: 実物の制御ファイルと受け入れの移行の組にずれが無い", func(t *testing.T) {
 		t.Parallel()
 
 		// 移行のファイルと、それを許す制御ファイルのルールの組を確かめるので、実物を読む（ADR-0702 決定17 の但し書き）。
-		// 実物の中身（受け入れのルールの有無）に依らず成り立つことだけを見る。
-		repo := filepath.Join("..", "..")
-		at := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
-		clock := func() time.Time { return at }
-		c, err := readControl(filepath.Join(repo, "ops", "control.json"))
-		require.NoError(t, err)
-		findings, _, err := checkControl(c, at)
-		require.NoError(t, err)
-		mergeOnly := map[string]bool{}
-		var rules []compiledRule
-		for _, r := range c.Rules {
-			if r.Action == actionApprove && len(r.Env) > 0 && !slices.ContainsFunc(r.Env, func(e string) bool { return !cientry.OpsMergeApproved(e) }) {
-				mergeOnly[r.ID] = true
-			}
-			cr, err := compileRule(r)
-			require.NoError(t, err)
-			rules = append(rules, cr)
-		}
-		got := map[string]bool{}
-		for _, f := range findings {
-			require.ErrorIs(t, f.err, errMergeApprove, "%s: merge を承認とする env だけの approve のほかに所見があります", f.rule)
-			got[f.rule] = true
-		}
-		assert.Equal(t, mergeOnly, got, "所見は、merge を承認とする env だけに限った approve のルールにちょうど当たる")
-
-		const accept = "ops/0001-ops-accept-delete-topic.json"
-		if _, err := os.Stat(filepath.Join(repo, accept)); os.IsNotExist(err) {
-			return
-		}
-		src, err := readMigration(repo, accept)
-		require.NoError(t, err)
-		m, err := decodeMigration(src)
-		require.NoError(t, err)
-		topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-dev-ops-accept"
-		fake := &fakeSNS{topics: map[string]bool{topic: true}}
-
-		lines, err := planLines(context.Background(), services{sns: fake}, rules, m, "dev", testAccount, clock)
-		if err == nil {
-			for _, l := range lines {
-				assert.Equal(t, actionAllow, l.Action, "dev の manifest は approve の行を持たない（行 %d）", l.N)
-			}
-		} else if !xerrors.Is(err, errMergeApprove) {
-			require.ErrorIs(t, err, errDenied)
-		}
-
-		stgAllowed := true
-		for _, raw := range m.Lines {
-			argv, err := substituteAccount(raw, testAccount)
-			require.NoError(t, err)
-			if d := decide(rules, argv, phaseApply, "stg", at); d.Action != actionAllow && d.Action != actionApprove {
-				stgAllowed = false
-			}
-		}
-		if !stgAllowed {
-			_, err = planLines(context.Background(), services{sns: fake}, rules, m, "stg", testAccount, clock)
-			require.ErrorIs(t, err, errDenied)
-		}
-		assert.Empty(t, fake.sends, "plan は書き込みを送らない")
+		assert.Empty(t, acceptanceDrift(t, filepath.Join("..", "..")))
 	})
+
+	for name, c := range map[string]struct {
+		control   string
+		migration bool
+		drift     bool
+	}{
+		"後片付けの後（移行あり・受け入れのルール無し）は、ずれが無く dev も stg も拒む": {testAcceptBaseControl, true, false},
+		"受け入れの最中（移行あり・dev に限った approve と読み直し）は、ずれが無い":  {testAcceptActiveControl, true, false},
+		"移行が無いのに受け入れのルールが残れば、ずれを報告する":                  {testAcceptActiveControl, false, true},
+		"移行も受け入れのルールも無ければ、ずれが無い":                       {testAcceptBaseControl, false, false},
+		"削除のルールだけが残り読み直しのルールが無ければ、ずれを報告する":             {testAcceptDeleteOnlyControl, true, true},
+	} {
+		t.Run("受け入れの組の検査: "+name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "ops"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "ops", "control.json"), []byte(c.control), 0o600))
+			if c.migration {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, testAcceptMigrationPath), []byte(testAcceptMigration), 0o600))
+			}
+			assert.Equal(t, c.drift, len(acceptanceDrift(t, dir)) > 0, "%v", acceptanceDrift(t, dir))
+		})
+	}
 
 	t.Run("デプロイブランチの merge を承認とする env では、approve のルールに当たる行を、前提を読まずに errMergeApprove", func(t *testing.T) {
 		t.Parallel()
@@ -179,6 +147,7 @@ func Test_planLines(t *testing.T) {
 		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"sns", "delete-topic", "--topic-arn", testTopic}), "dev", testAccount, fixedClock)
 		require.ErrorIs(t, err, errMergeApprove)
 		assert.Equal(t, 1, w.kms.reads, "前の行だけを読む")
+		assert.Zero(t, w.sns.reads, "approve の行の前提の topic を読まない")
 		_, err = planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"sns", "delete-topic", "--topic-arn", testTopic}), "stg", testAccount, fixedClock)
 		require.NoError(t, err, "承認者を持つ env では approve の行になる")
 	})
@@ -849,7 +818,7 @@ func Test_planLine(t *testing.T) {
 		require.ErrorIs(t, err, errPrecondition)
 	})
 
-	t.Run("デプロイブランチの merge を承認とする env で approve のルールに当たれば、送らずに errMergeApprove", func(t *testing.T) {
+	t.Run("デプロイブランチの merge を承認とする env で approve のルールに当たれば、前提を読まず送らずに errMergeApprove", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
@@ -858,6 +827,7 @@ func Test_planLine(t *testing.T) {
 		sns := &fakeSNS{topics: map[string]bool{testTopic: true}}
 		_, err = planLine(context.Background(), services{sns: sns}, ctl.rules, []string{"sns", "delete-topic", "--topic-arn", testTopic}, 1, "dev", testAccount, fixedClock)
 		require.ErrorIs(t, err, errMergeApprove)
+		assert.Zero(t, sns.reads, "前提の topic を読まない")
 		assert.Empty(t, sns.sends)
 	})
 }
@@ -951,4 +921,113 @@ func Test_readMigration(t *testing.T) {
 		_, err := readMigration(t.TempDir(), "ops/m.json")
 		require.ErrorIs(t, err, errRead)
 	})
+}
+
+// 受け入れの組の検査の入力です。testAcceptBaseControl は受け入れのルールを持たない制御ファイル、testAcceptActiveControl は
+// dev に限った削除の approve と apply の段の読み直しを足したもの、testAcceptDeleteOnlyControl は削除の approve だけを
+// 足したものです。
+const (
+	testAcceptMigrationPath = "ops/0001-ops-accept-delete-topic.json"
+	testAcceptTopicPattern  = `re:arn:aws:sns:ap-northeast-1:[0-9]{12}:tabp-dev-ops-accept`
+	testAcceptMigration     = `{"version":1,"basis":{"unmanaged_reason":"r"},"lines":[["sns","delete-topic","--topic-arn","arn:aws:sns:ap-northeast-1:${account_id}:tabp-dev-ops-accept"]]}`
+	testAcceptBaseRules     = `{"id":"sns-get-topic-attributes","match":["sns","get-topic-attributes","--topic-arn","*"],"action":"allow","reason":"r"}`
+	testAcceptDeleteRule    = `{"id":"accept-delete","match":["sns","delete-topic","--topic-arn","` + testAcceptTopicPattern + `"],"action":"approve","phase":"apply","env":["dev"],"reason":"r"}`
+	testAcceptReadRule      = `{"id":"accept-read","match":["sns","get-topic-attributes","--topic-arn","` + testAcceptTopicPattern + `"],"action":"allow","phase":"apply","env":["dev"],"reason":"r"}`
+
+	testAcceptBaseControl       = `{"version":1,"rules":[` + testAcceptBaseRules + `]}`
+	testAcceptActiveControl     = `{"version":1,"rules":[` + testAcceptBaseRules + `,` + testAcceptDeleteRule + `,` + testAcceptReadRule + `]}`
+	testAcceptDeleteOnlyControl = `{"version":1,"rules":[` + testAcceptBaseRules + `,` + testAcceptDeleteRule + `]}`
+)
+
+// acceptanceDrift は、repo の制御ファイル（ops/control.json）と受け入れの移行（testAcceptMigrationPath）の組のずれを
+// 返します。ずれは次のとおり。
+//   - check の所見が、merge を承認とする env だけに限った approve のルールのものにちょうど当たらない。
+//   - 受け入れの Topic を名指すルール（削除と読み直し）の片方だけが在るか、移行が無いのにどちらかが在る。
+//   - 移行が在るとき、dev の plan が approve の行を作るか、errMergeApprove と errDenied のほかで落ちるか、受け入れの
+//     Topic を消すルールが無いのに拒まない。stg の plan が、stg で許すルールが無いのに拒まない。
+func acceptanceDrift(t *testing.T, repo string) []string {
+	t.Helper()
+
+	at := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return at }
+	c, err := readControl(filepath.Join(repo, "ops", "control.json"))
+	require.NoError(t, err)
+	findings, _, err := checkControl(c, at)
+	require.NoError(t, err)
+	var drift []string
+	mergeOnly, got := map[string]bool{}, map[string]bool{}
+	var rules []compiledRule
+	for _, r := range c.Rules {
+		if r.Action == actionApprove && len(r.Env) > 0 && !slices.ContainsFunc(r.Env, func(e string) bool { return !cientry.OpsMergeApproved(e) }) {
+			mergeOnly[r.ID] = true
+		}
+		cr, err := compileRule(r)
+		require.NoError(t, err)
+		rules = append(rules, cr)
+	}
+	for _, f := range findings {
+		if !xerrors.Is(f.err, errMergeApprove) {
+			drift = append(drift, f.rule+": check の所見 "+f.err.Error())
+		}
+		got[f.rule] = true
+	}
+	if !maps.Equal(mergeOnly, got) {
+		drift = append(drift, "check の所見が、merge を承認とする env だけの approve に当たりません")
+	}
+
+	topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-dev-ops-accept"
+	names := func(e elem) bool {
+		return (e.kind == elemLiteral && e.text == topic) || (e.kind == elemRegexp && e.re.MatchString(topic))
+	}
+	var deletes, reads int
+	for _, r := range rules {
+		if len(r.elems) < 2 || !slices.ContainsFunc(r.elems[2:], names) {
+			continue
+		}
+		switch r.elems[1].text {
+		case "delete-topic":
+			deletes++
+		case "get-topic-attributes":
+			reads++
+		}
+	}
+	if (deletes > 0) != (reads > 0) {
+		drift = append(drift, "受け入れの Topic の削除と読み直しのルールの片方だけがあります")
+	}
+	src, err := readMigration(repo, testAcceptMigrationPath)
+	if err != nil {
+		if deletes+reads > 0 {
+			drift = append(drift, "受け入れの移行が無いのに、受け入れの Topic を名指すルールが残っています")
+		}
+
+		return drift
+	}
+	m, err := decodeMigration(src)
+	require.NoError(t, err)
+	fake := &fakeSNS{topics: map[string]bool{topic: true}}
+	lines, err := planLines(context.Background(), services{sns: fake}, rules, m, "dev", testAccount, clock)
+	switch {
+	case err == nil && slices.ContainsFunc(lines, func(l manifestLine) bool { return l.Action != actionAllow }):
+		drift = append(drift, "dev の plan が allow でない行を作りました")
+	case err != nil && !xerrors.Is(err, errMergeApprove) && !xerrors.Is(err, errDenied):
+		drift = append(drift, "dev の plan が想定の外で落ちました: "+err.Error())
+	case deletes == 0 && !xerrors.Is(err, errDenied):
+		drift = append(drift, "受け入れの Topic を消すルールが無いのに、dev の plan が拒みません")
+	}
+	stgAllowed := true
+	for _, raw := range m.Lines {
+		argv, err := substituteAccount(raw, testAccount)
+		require.NoError(t, err)
+		if d := decide(rules, argv, phaseApply, "stg", at); d.Action != actionAllow && d.Action != actionApprove {
+			stgAllowed = false
+		}
+	}
+	if _, err := planLines(context.Background(), services{sns: fake}, rules, m, "stg", testAccount, clock); !stgAllowed && !xerrors.Is(err, errDenied) {
+		drift = append(drift, "stg で許すルールが無いのに、stg の plan が拒みません")
+	}
+	if len(fake.sends) > 0 {
+		drift = append(drift, "plan が書き込みを送りました")
+	}
+
+	return drift
 }
