@@ -1,7 +1,7 @@
 # Policy Test の入力を作る（make tf-policy）。ID と ARN を与える理由は conftest/plan/README.md の「入力」。
 mock_provider "aws" {
   mock_data "aws_ssm_parameter" {
-    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\"}" }
   }
   override_during = plan
 
@@ -20,7 +20,7 @@ mock_provider "aws" {
   alias = "permission_set_owner"
 
   mock_data "aws_ssm_parameter" {
-    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\"}" }
   }
   override_during = plan
 
@@ -56,18 +56,6 @@ override_resource {
   target          = module.organization_baseline.module.organization.aws_organizations_organizational_unit.top["Workloads"]
   override_during = plan
   values          = { id = "ou-exam-workload", arn = "arn:aws:organizations::111111111111:ou/o-exampleorg1/ou-exam-workload" }
-}
-
-override_resource {
-  target          = module.organization_baseline.module.organization.aws_organizations_organizational_unit.top["Sandbox"]
-  override_during = plan
-  values          = { id = "ou-exam-sandboxx", arn = "arn:aws:organizations::111111111111:ou/o-exampleorg1/ou-exam-sandboxx" }
-}
-
-override_resource {
-  target          = module.organization_baseline.module.organization.aws_organizations_organizational_unit.top["PolicyStaging"]
-  override_during = plan
-  values          = { id = "ou-exam-staginga", arn = "arn:aws:organizations::111111111111:ou/o-exampleorg1/ou-exam-staginga" }
 }
 
 override_resource {
@@ -136,13 +124,6 @@ override_resource {
   target          = module.organization_baseline.module.organization.aws_organizations_account.this["prd"]
   override_during = plan
   values          = { id = "777777777777" }
-}
-
-# deny-baseline-stop の Config の文が、sandbox のアカウントの ID で検証の role を名指す（PLAN-ORG-09）。
-override_resource {
-  target          = module.organization_baseline.module.organization.aws_organizations_account.this["sandbox"]
-  override_during = plan
-  values          = { id = "444444444444" }
 }
 
 override_resource {

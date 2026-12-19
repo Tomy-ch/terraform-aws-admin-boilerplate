@@ -10,7 +10,6 @@ locals {
     dev           = aws_organizations_organizational_unit.workloads["NonProd"].id
     stg           = aws_organizations_organizational_unit.workloads["NonProd"].id
     prd           = aws_organizations_organizational_unit.workloads["Prod"].id
-    sandbox       = aws_organizations_organizational_unit.top["Sandbox"].id
   }
 }
 
@@ -47,5 +46,20 @@ resource "aws_organizations_account" "this" {
       condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", local.member_account_emails[each.key]))
       error_message = "parameter /<project>/organization-baseline/member-account-emails の値がメールの形ではありません。"
     }
+  }
+}
+
+# 閉じるアカウントは、組織から外さず Terraform の追跡だけを外す。閉じるのは管理アカウントの所有者の手（organization-baseline/ADR-0101）。
+# removed は for_each の instance を名指せないので、単独の address へ移してから外す。
+moved {
+  from = aws_organizations_account.this["sandbox"]
+  to   = aws_organizations_account.retired_sandbox
+}
+
+removed {
+  from = aws_organizations_account.retired_sandbox
+
+  lifecycle {
+    destroy = false
   }
 }

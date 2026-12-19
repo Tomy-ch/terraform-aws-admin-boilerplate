@@ -54,7 +54,7 @@ locals {
   config_source_envs = ["admin", "security", "log-archive", "dev", "stg", "prd"]
   # GuardDuty の finding の所属アカウントから外す env（docs/setup/audit-evidence.md の 6）。identity root の
   # 同じ名前の local はこの部分集合にする。conftest/hcl/root の RT303 が字面の形と包含を見る。
-  guardduty_retired_envs = ["sandbox"]
+  guardduty_retired_envs = []
   # GuardDuty の書き出しの key は finding のアカウントの prefix を持つ。組織のすべてのアカウントがメンバー（security-tooling/ADR-0402 決定5）。
   guardduty_finding_account_ids = toset([for e, id in local.account_ids : id if !contains(local.guardduty_retired_envs, e)])
 
