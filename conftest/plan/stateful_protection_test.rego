@@ -1049,6 +1049,13 @@ real_retire_change(r, from, actions) := {"address": concat("", [org_prefix, r.to
 
 real_retire_plan(rcs) := plan_with_state("tmp/ci-plan/admin-identity.json", rcs, [concat("", [org_prefix, r.to]) | some r in real_retirements])
 
+# 実際の宣言の許可に、外した3つの移す先の address は無い（ほかの address の許可を足す余地は残す）。
+test_pass_real_decl_allow_has_no_retired_address if {
+	every r in real_retirements {
+		not concat("", [org_prefix, r.to]) in {a.address | some a in object.get(data.policy_plan.stateful_protection.allow, "admin-identity", [])}
+	}
+}
+
 # 許可は回収した。実際の宣言では、同じ移しの forget も保護の対象の除外として落ちる。
 test_violation_real_decl_has_no_allow_for_retirements if {
 	rcs := [real_retire_change(r, concat("", [org_prefix, r.from]), ["forget"]) | some r in real_retirements]
