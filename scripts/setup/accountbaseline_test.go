@@ -237,7 +237,7 @@ func Test_readConfigShape(t *testing.T) {
 	})
 
 	// ADR-0702 決定17 の但し書き: 写しと正本のずれを検出する検査は、実物を読む。
-	t.Run("実際の account-baseline を読め、sandbox だけが Config を置かず、集合が使うリージョン（-region と us-east-1）", func(t *testing.T) {
+	t.Run("実際の account-baseline を読め、どの env も Config を置き、集合が使うリージョン（-region と us-east-1）", func(t *testing.T) {
 		t.Parallel()
 
 		_, self, _, ok := runtime.Caller(0)
@@ -249,11 +249,11 @@ func Test_readConfigShape(t *testing.T) {
 		o.readFile = os.ReadFile
 		o.region = "eu-west-1"
 
-		for _, env := range []string{"admin", "security", "log-archive", "sandbox", "dev", "stg", "prd"} {
+		for _, env := range []string{"admin", "security", "log-archive", "dev", "stg", "prd"} {
 			o.env = env
 			got, err := readConfigShape(o)
 			require.NoError(t, err, env)
-			assert.Equal(t, env != "sandbox", got.placed, env)
+			assert.True(t, got.placed, env)
 			assert.Equal(t, []string{"eu-west-1", "us-east-1"}, got.regions["aws"], env)
 		}
 	})

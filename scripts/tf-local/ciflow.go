@@ -24,7 +24,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/policyresult"
-	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
 	"terraform-aws-boilerplate/scripts/lib/tfoutput"
 	"terraform-aws-boilerplate/scripts/lib/toolrun"
 	"terraform-aws-boilerplate/scripts/lib/workdir"
@@ -1058,8 +1057,8 @@ func maskDigits(s string) string {
 }
 
 // closeRequired は、入口が立ち上げを閉じる順序の段（ADR-0604 決定6）を要ること。identity root の plan の入口と apply の
-// 入口で要る。apply の入口は、当てる直前の plan を判定する —— Pull Request の plan を持たない検証の器の env では、そこが
-// 判定の唯一の場所であり、管理アカウントでは Pull Request の plan の後の state の変化を見る場所である。management が空なら
+// 入口で要る。apply の入口は、当てる直前の plan を判定する —— Pull Request の plan の後の state の変化を見る場所である。
+// management が空なら
 // 要らない —— apply の入口では、ciPrepareState が root の宣言を読めずに先に落ちる。
 func closeRequired(mode, root, management string) bool {
 	if root != string(cientry.RootIdentity) {
@@ -1193,7 +1192,7 @@ func ciRunBootstrapClose(s ciState, d deps, stdout io.Writer) (string, error) {
 		}
 		if err == nil {
 			var more []string
-			more, err = ciCloseManagement(fsys, d.root, decl, targets)
+			more, err = ciCloseManagement(fsys, d.root, targets)
 			lines = append(lines, more...)
 		}
 	default:
@@ -1218,7 +1217,7 @@ func ciRunBootstrapClose(s ciState, d deps, stdout io.Writer) (string, error) {
 	return fmt.Sprintf("✅ 立ち上げを閉じる順序を満たします（removed block %d 件）", len(targets)), nil
 }
 
-func ciCloseManagement(fsys fs.FS, root string, decl bootstrapclose.Decl, targets []bootstrapclose.Target) ([]string, error) {
+func ciCloseManagement(fsys fs.FS, root string, targets []bootstrapclose.Target) ([]string, error) {
 	if len(targets) == 0 {
 		return nil, nil
 	}
@@ -1239,36 +1238,7 @@ func ciCloseManagement(fsys fs.FS, root string, decl bootstrapclose.Decl, target
 		return nil, errors.Join(bootstrapclose.ErrInput, err)
 	}
 
-	contexts, err := managementContexts(root, decl, targets, branches)
-	if err != nil {
-		return nil, errors.Join(bootstrapclose.ErrInput, err)
-	}
-
-	return bootstrapclose.CheckManagement(targets, checks, entries, branches, contexts, requiredchecks.SandboxContext)
-}
-
-// managementContexts は、管理アカウントのデプロイブランチの ruleset の宣言が required とする context です。検証の器の env を
-// 手放す Target が無ければ読まない。
-func managementContexts(root string, decl bootstrapclose.Decl, targets []bootstrapclose.Target, b branchdecl.Branches) ([]string, error) {
-	if b.ValidationEnv() == "" || len(bootstrapclose.ForEnv(targets, b.ValidationEnv())) == 0 {
-		return nil, nil
-	}
-	dep, ok := b.DeployForEnv(decl.ManagementEnv)
-	if !ok {
-		return nil, xerrors.Newf("%s に管理アカウントの env %s のデプロイブランチがありません", branchdecl.File, decl.ManagementEnv)
-	}
-	all, err := requiredchecks.ReadDir(filepath.Join(root, requiredchecks.Dir))
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, c := range all {
-		if filepath.Base(c.File) == "deploy-"+dep.Branch+".json" {
-			out = append(out, c.Name)
-		}
-	}
-
-	return out, nil
+	return bootstrapclose.CheckManagement(targets, checks, entries, branches)
 }
 
 // ciApplyStep は ci-apply です。Policy を通った plan だけを apply し（ADR-0601 決定6、ADR-0604 決定11）、limit を

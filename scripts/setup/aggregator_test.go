@@ -234,7 +234,7 @@ func Test_expectedAggregation(t *testing.T) {
 		assert.Equal(t, []string{"ap-northeast-1", "us-east-1"}, regions)
 	})
 
-	t.Run("実物の宣言では、sandbox のほかの6つの env と、env の root の provider のリージョンと us-east-1 になる", func(t *testing.T) {
+	t.Run("実物の宣言では、6つの env と、env の root の provider のリージョンと us-east-1 になる", func(t *testing.T) {
 		t.Parallel()
 
 		_, self, _, ok := runtime.Caller(0)
@@ -245,7 +245,7 @@ func Test_expectedAggregation(t *testing.T) {
 		o.usecase, o.readFile = filepath.Join(root, "usecases", "security-tooling"), os.ReadFile
 
 		ids := map[string]string{}
-		for i, env := range []string{"admin", "security", "log-archive", sandboxEnv, "dev", "stg", "prd"} {
+		for i, env := range []string{"admin", "security", "log-archive", "dev", "stg", "prd"} {
 			ids[env] = aggAccount(string(rune('1' + i)))
 		}
 

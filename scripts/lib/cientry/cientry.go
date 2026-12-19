@@ -1,9 +1,8 @@
 // Package cientry は CI の入口の種別と種別ごとの属性の登録簿と、.makefiles/terraform/operation/ci.mk の
 // 入口の読み取りです。
 //
-// 入口は `ci-<種別>-<env>-<root>` のターゲットで、その振る舞いは ci.mk の `define CI_<種別>` が持ちます。root の代わりに
-// use case を対象とする種別（[Kind.Usecase]）の入口は `ci-<種別>-<env>-<use-case>`、root も use case も持たず env を対象と
-// する種別（[Kind.EnvOnly]）の入口は `ci-<種別>-<env>` です。種別は対象の env を限れます（[Kind.Targets]）。
+// 入口は `ci-<種別>-<env>-<root>` のターゲットで、その振る舞いは ci.mk の `define CI_<種別>` が持ちます。root を持たず
+// env を対象とする種別（[Kind.EnvOnly]）の入口は `ci-<種別>-<env>` です。種別は対象の env を限れます（[Kind.Targets]）。
 // 種別を足すときは、ci.mk の define と入口に加えて、登録簿に1件足します。ci.mk に在って登録簿に無い種別と
 // role のずれは [Parse] が、登録簿に在って ci.mk に入口が無い種別は [CheckDeclared] が落とします。
 //
@@ -13,7 +12,6 @@ package cientry
 
 import (
 	"fmt"
-	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -33,8 +31,6 @@ const (
 	Unlock    = "unlock"
 	Hold      = "hold"
 	Drift     = "drift"
-	Test      = "test"
-	Cleanup   = "cleanup"
 	OpsPlan   = "opsplan"
 	OpsApply  = "opsapply"
 	OpsVerify = "opsverify"
@@ -90,7 +86,7 @@ const (
 	// DeniedAlways は、role を作る identity root の段によらず確かめる。
 	DeniedAlways DenyStage = iota
 	// DeniedAfterStage2 は、identity root が段2（`ops_ledger_key_lookup = true`）に入ってから拒否を確かめる
-	// （deployment-identity/ADR-0201 決定27）。
+	// （deployment-identity/ADR-0201 決定24）。
 	DeniedAfterStage2
 )
 
@@ -100,26 +96,16 @@ type Kind struct {
 	Name      string
 	Terraform bool
 	Lock      Lock
-	// Events は起動として許すイベント。入口を走らせる workflow の起動は、この空でない部分集合に限る。例外は、
-	// branches.json の validation が名指す検証の器の env の apply の入口で、その job の environment が Pull Request の
-	// ref だけを許すとき、pull_request だけで起動する（ADR-0601 決定4、ADR-0602 決定14。oidc-job-lint の
-	// checkSandboxApply）。例外は登録簿の値ではなく、environment の env と種類で分ける。
+	// Events は起動として許すイベント。入口を走らせる workflow の起動は、この空でない部分集合に限る。
 	Events []string
 	// Daily は、入口を走らせる workflow が schedule を1日1回の cron 1つで持つことを要求する。Events に schedule を
 	// 持つ種別だけが立てられる。
 	Daily bool
 	// IdentityRole と WorkloadRole は、identity root と workload root の入口が取る role
-	// （ADR-0604 決定3・4・8）。UsecaseRole を持つ種別では空。
+	// （ADR-0604 決定3・4・8）。EnvRole を持つ種別では空。
 	IdentityRole string
 	WorkloadRole string
-	// UsecaseRole は、root ではなく use case を対象とする種別の入口が取る role。root の種類の role を持つ種別では空。
-	UsecaseRole string
-	// UsecaseRoles は、use case ごとに、UsecaseRole の代わりに取る role（use case の名前 → role）。アカウントかリージョンに
-	// 1つしか置けない設定を作って消す use case の入口が、専用の role を取る（ADR-0602 決定13）。UsecaseRole を持つ種別だけが
-	// 持てる。
-	UsecaseRoles map[string]string
-	// EnvRole は、root も use case も持たず env を対象とする種別の入口が取る role。root の種類の role か use case の
-	// role を持つ種別では空。
+	// EnvRole は、root を持たず env を対象とする種別の入口が取る role。root の種類の role を持つ種別では空。
 	EnvRole string
 	// Envs は種別が対象とする env。空ならすべての env を対象とする。種別の role は、対象の env でだけ作る
 	// （deployment-identity/ADR-0001 決定1）。
@@ -128,8 +114,8 @@ type Kind struct {
 	AssumeDeniedFrom DenyStage
 }
 
-// Role は root の種類 r の入口が取る role を返します。知らない root の種類と、use case か env を対象とする種別には
-// 空文字を返します。
+// Role は root の種類 r の入口が取る role を返します。知らない root の種類と、env を対象とする種別には空文字を
+// 返します。
 func (k Kind) Role(r Root) string {
 	switch r {
 	case RootIdentity:
@@ -140,12 +126,7 @@ func (k Kind) Role(r Root) string {
 	return ""
 }
 
-// Usecase は、種別の入口が root ではなく use case を対象とするかを返します。
-func (k Kind) Usecase() bool {
-	return k.UsecaseRole != ""
-}
-
-// EnvOnly は、種別の入口が root も use case も持たず env を対象とするかを返します。
+// EnvOnly は、種別の入口が root を持たず env を対象とするかを返します。
 func (k Kind) EnvOnly() bool {
 	return k.EnvRole != ""
 }
@@ -155,29 +136,10 @@ func (k Kind) Targets(env string) bool {
 	return len(k.Envs) == 0 || slices.Contains(k.Envs, env)
 }
 
-// UsecaseRoleFor は、use case を対象とする種別の、use case usecase の入口が取る role を返します。use case ごとの role
-// （UsecaseRoles）が無ければ UsecaseRole です。root の種類の role を持つ種別には空文字を返します。
-func (k Kind) UsecaseRoleFor(usecase string) string {
-	if role, ok := k.UsecaseRoles[usecase]; ok {
-		return role
-	}
-	return k.UsecaseRole
-}
-
-// Roles は種別の入口が取る role を、重複を除いて返します。順は identity、workload か、use case の role（UsecaseRole の後に、
-// use case ごとの role を use case の名前の順）か、env の role です。
+// Roles は種別の入口が取る role を、重複を除いて返します。順は identity、workload か、env の role です。
 func (k Kind) Roles() []string {
 	if k.EnvOnly() {
 		return []string{k.EnvRole}
-	}
-	if k.Usecase() {
-		out := []string{k.UsecaseRole}
-		for _, u := range slices.Sorted(maps.Keys(k.UsecaseRoles)) {
-			if role := k.UsecaseRoles[u]; !slices.Contains(out, role) {
-				out = append(out, role)
-			}
-		}
-		return out
 	}
 	if k.IdentityRole == k.WorkloadRole {
 		return []string{k.IdentityRole}
@@ -188,20 +150,17 @@ func (k Kind) Roles() []string {
 func (k Kind) clone() Kind {
 	k.Events = slices.Clone(k.Events)
 	k.Envs = slices.Clone(k.Envs)
-	k.UsecaseRoles = maps.Clone(k.UsecaseRoles)
 	return k
 }
 
 // Entry は ci.mk の入口1件です。
 type Entry struct {
-	// Target は ci-<種別>-<env>-<root> か ci-<種別>-<env>-<use-case> か ci-<種別>-<env>。
+	// Target は ci-<種別>-<env>-<root> か ci-<種別>-<env>。
 	Target string
 	Kind   Kind
 	Env    string
-	// Root と Usecase は、種別が use case を対象とするか（[Kind.Usecase]）でどちらか一方だけを持ちます。env を対象とする
-	// 種別（[Kind.EnvOnly]）では、どちらも空です。
-	Root    Root
-	Usecase string
+	// Root は、env を対象とする種別（[Kind.EnvOnly]）では空です。
+	Root Root
 	// Role は入口の TF_LOCAL_PROFILE が名指す role。
 	Role string
 	// Line はルール行の行番号（1始まり）。
@@ -223,22 +182,18 @@ var (
 	errRegistry = xerrors.New("CI の入口の種別の登録簿が不正です")
 )
 
-const (
-	envWord     = `[a-z0-9]+(?:-[a-z0-9]+)*`
-	usecaseWord = `[a-z][a-z0-9]*(?:-[a-z0-9]+)*`
-)
+const envWord = `[a-z0-9]+(?:-[a-z0-9]+)*`
 
 var (
 	kindNameRe = regexp.MustCompile(`^[a-z]+$`)
 	roleRe     = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)*$`)
 	ruleRe     = regexp.MustCompile(`^(ci-[a-z0-9-]+):$`)
-	callRe     = regexp.MustCompile(`^\t@\$\(call CI_([A-Z]+),(` + envWord + `)(?:,(` + usecaseWord + `))?\)$`)
+	callRe     = regexp.MustCompile(`^\t@\$\(call CI_([A-Z]+),(` + envWord + `)(?:,([a-z]+))?\)$`)
 	// callWordsRe は種別の名前が1語でない呼び出し。
 	callWordsRe = regexp.MustCompile(`^\t@\$\(call CI_[A-Z]+_[A-Z_]+,`)
 	profileRe   = regexp.MustCompile(`^(ci-[a-z0-9-]+): TF_LOCAL_PROFILE := \$\(call CI_PROFILE,(` + envWord + `),([a-z-]+)\)$`)
 	defineRe    = regexp.MustCompile(`^define CI_([A-Z_]+)$`)
 	envRe       = regexp.MustCompile(`^` + envWord + `$`)
-	usecaseRe   = regexp.MustCompile(`^` + usecaseWord + `$`)
 )
 
 // ValidEnv は、env が入口の名前の env の形（英小文字と数字の語をハイフンでつないだもの）かを返します。予約した末尾
@@ -295,7 +250,7 @@ func (r registry) splitEnvironment(name string) (string, string, bool) {
 // callPrefix は入口の呼び出しの行の字面。読めた入口の件数と突き合わせる（ADR-0702 決定15）。
 const callPrefix = "\t@$(call CI_"
 
-// nonEntries は ci- で始まるが入口ではないターゲット。root も use case も持たない。名前は種別の入口の接頭辞
+// nonEntries は ci- で始まるが入口ではないターゲット。root を持たない。名前は種別の入口の接頭辞
 // （ci-<種別>-）で始めない —— workflow の検査は、その接頭辞で始まる語を入口として数える。
 var nonEntries = []string{"ci-aws-credentials", "ci-assume-denied", "ci-target-drift", "ci-report-drift"}
 
@@ -313,17 +268,7 @@ var std = func() registry {
 			IdentityRole: "apply-identity", WorkloadRole: "apply"},
 		Kind{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true,
 			IdentityRole: "plan", WorkloadRole: "plan"},
-		// 検証の器の env の実環境テストの複製を作り消す（ADR-0602 決定13・14、ADR-0401 決定14）。
-		// push はデフォルトブランチの、宣言か依存の変わった use case だけを走らせる（ADR-0401 決定8）。
-		Kind{Name: Test, Terraform: true, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch},
-			UsecaseRole: "integration", Envs: []string{"sandbox"},
-			// account-baseline の Config は、専用の role が作り消す（deployment-identity/ADR-0201 決定25）。
-			UsecaseRoles: map[string]string{"account-baseline": "integration-config"}},
-		// 検証の器の env の実環境テストの期待残存の照合が余剰とした resource を消す（ADR-0602 決定13・14、ADR-0401
-		// 決定16）。terraform を呼ばない。
-		Kind{Name: Cleanup, Terraform: false, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch},
-			UsecaseRole: "cleanup", Envs: []string{"sandbox"}},
-		// 資格情報は ops-migrate が引き受ける（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定27）。
+		// 資格情報は ops-migrate が引き受ける（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定24）。
 		Kind{Name: OpsPlan, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch},
 			EnvRole: "ops-plan", AssumeDeniedFrom: DeniedAfterStage2},
 		Kind{Name: OpsApply, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch},
@@ -380,27 +325,16 @@ func newRegistry(kinds ...Kind) (registry, error) {
 			}
 		}
 		modes := 0
-		for _, has := range []bool{k.IdentityRole != "" || k.WorkloadRole != "", k.Usecase(), k.EnvOnly()} {
+		for _, has := range []bool{k.IdentityRole != "" || k.WorkloadRole != "", k.EnvOnly()} {
 			if has {
 				modes++
 			}
 		}
 		if modes != 1 {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: root の種類の role と use case の role と env の role のどれか1つだけを持ちます", k.Name)
+			return nil, xerrors.Wrapf(errRegistry, "種別 %s: root の種類の role と env の role のどちらか一方だけを持ちます", k.Name)
 		}
-		if !k.Usecase() && !k.EnvOnly() && (k.IdentityRole == "" || k.WorkloadRole == "") {
+		if !k.EnvOnly() && (k.IdentityRole == "" || k.WorkloadRole == "") {
 			return nil, xerrors.Wrapf(errRegistry, "種別 %s: identity root と workload root の role の両方が要ります", k.Name)
-		}
-		if len(k.UsecaseRoles) > 0 && !k.Usecase() {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: use case ごとの role は、use case の role を持つ種別だけが持てます", k.Name)
-		}
-		for u, role := range k.UsecaseRoles {
-			if !usecaseRe.MatchString(u) {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: use case ごとの role の use case %q を読めません", k.Name, u)
-			}
-			if role == k.UsecaseRole {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: use case %s の role が、種別の use case の role と同じです", k.Name, u)
-			}
 		}
 		if k.AssumeDeniedFrom < DeniedAlways || k.AssumeDeniedFrom > DeniedAfterStage2 {
 			return nil, xerrors.Wrapf(errRegistry, "種別 %s: 拒否を確かめ始める時点 %d を知りません", k.Name, k.AssumeDeniedFrom)
@@ -588,9 +522,8 @@ func MustPattern(prefix, suffix string, kinds ...Kind) *regexp.Regexp {
 //
 // ci- で始まるターゲットは、入口か、入口でないと名指したもの（nonEntries）の
 // どちらかでなければなりません。入口は、`.PHONY` の行・`TF_LOCAL_PROFILE` の行・ルール行を1つずつ持ち、
-// ルール行の次の行が `$(call CI_<種別>,<env>,<identity|workload>)` で、その種別の define を持ちます。use case を
-// 対象とする種別では、3つ目の引数が identity と workload のどちらでもない use case の名前で、env を対象とする種別では
-// 3つ目の引数を持ちません。env が予約した末尾（[ReservedEnv]）で終われば [ErrParse] です。
+// ルール行の次の行が `$(call CI_<種別>,<env>,<identity|workload>)` で、その種別の define を持ちます。env を対象とする
+// 種別では3つ目の引数を持ちません。env が予約した末尾（[ReservedEnv]）で終われば [ErrParse] です。
 // 形を読めなければ [ErrParse]、種別が登録簿に無ければ [ErrKindUnknown]、TF_LOCAL_PROFILE の role が
 // 登録簿と一致しなければ [ErrRole]、種別が入口の env を対象としなければ [ErrEnv] を返します。入口が1件も無ければ
 // [ErrParse] です。
@@ -642,7 +575,7 @@ func parseRules(lines []string) ([]Entry, error) {
 			if callWordsRe.MatchString(next) {
 				reason = "。種別は1語（[a-z]+）に限ります"
 			}
-			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の次の行が $(call CI_<種別>,<env>[,<identity|workload|use-case>]) ではありません%s", i+1, target, reason))
+			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の次の行が $(call CI_<種別>,<env>[,<identity|workload>]) ではありません%s", i+1, target, reason))
 		}
 		name, env, last := strings.ToLower(c[1]), c[2], c[3]
 		want := "ci-" + name + "-" + env
@@ -666,24 +599,13 @@ func parseRules(lines []string) ([]Entry, error) {
 			}
 			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の種別 %s の呼び出しは %s", i+1, target, name, want))
 		}
-		isRoot := last == string(RootIdentity) || last == string(RootWorkload)
-		if !k.EnvOnly() && k.Usecase() == isRoot {
-			want := "identity か workload です"
-			if k.Usecase() {
-				want = "identity と workload のどちらでもない use case の名前です"
-			}
-			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の種別 %s の呼び出しの3つ目の引数は %s", i+1, target, name, want))
+		if !k.EnvOnly() && last != string(RootIdentity) && last != string(RootWorkload) {
+			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の種別 %s の呼び出しの3つ目の引数は identity か workload です", i+1, target, name))
 		}
 		if !k.Targets(env) {
 			return nil, xerrors.Wrap(ErrEnv, fmt.Sprintf("%d 行目: %s（種別 %s が対象とする env は %s）", i+1, target, name, strings.Join(k.Envs, ", ")))
 		}
-		e := Entry{Target: target, Kind: k, Env: env, Line: i + 1}
-		switch {
-		case k.Usecase():
-			e.Usecase = last
-		case !k.EnvOnly():
-			e.Root = Root(last)
-		}
+		e := Entry{Target: target, Kind: k, Env: env, Root: Root(last), Line: i + 1}
 		entries = append(entries, e)
 	}
 	return entries, nil
@@ -739,10 +661,7 @@ func checkTargets(lines []string, entries []Entry) error {
 			return xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の TF_LOCAL_PROFILE の env %s が入口の env %s と違います", n+1, target, m[2], e.Env))
 		}
 		want := e.Kind.Role(e.Root)
-		switch {
-		case e.Kind.Usecase():
-			want = e.Kind.UsecaseRoleFor(e.Usecase)
-		case e.Kind.EnvOnly():
+		if e.Kind.EnvOnly() {
 			want = e.Kind.EnvRole
 		}
 		if m[3] != want {
