@@ -55,6 +55,7 @@ include .makefiles/terraform/policy-timeout.mk
 include .makefiles/terraform/policy.mk
 include .makefiles/terraform/check-plan.mk
 include .makefiles/terraform/partitions-drift.mk
+include .makefiles/terraform/check-sets.mk
 include .makefiles/terraform/operation/local.mk
 include .makefiles/terraform/operation/ci.mk
 # 手順書の人の手順
