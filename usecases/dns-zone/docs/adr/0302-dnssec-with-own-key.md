@@ -44,7 +44,7 @@ AWS が追加の防御として勧める構成を持たない。subdomain takeov
 ## 保証範囲
 
 - 鍵の種別・region・Key Policy は `internal/dnssec-key/tests/` と PLAN-DNS-03 と `plan.kms_key_policy` が見る。KSK と署名の状態、alarm の metric・region・通知先は `internal/zone/tests/` と PLAN-DNS-04 が見る。
-- Key Policy の2文の `aws:SourceAccount` を Route 53 が受けて KSK を作れること、KSK を作る role に鍵の権限が要らないことは確かめていない。sandbox の workload root（`env/sandbox/`）がこのユースケースを呼んだときに、sandbox のデプロイブランチの apply で確かめる。
+- Key Policy の2文の `aws:SourceAccount` を Route 53 が受けて KSK を作れること、KSK を作る role に鍵の権限が要らないことは確かめていない。env の workload root がこのユースケースを呼んだときに、prd より先に apply される dev・stg のデプロイブランチの apply で確かめる（repository-wide/ADR-0401 (testing-policy) 決定5）。
 
 ## 検証方法
 
@@ -52,7 +52,7 @@ AWS が追加の防御として勧める構成を持たない。subdomain takeov
 
 ## 影響
 
-- 削除待ちの DNSSEC の鍵は、sandbox の複製の destroy の後の期待残存になる（Security Hub KMS.3）。
+- destroy の後、DNSSEC の鍵は削除待ちのまま残る（Security Hub KMS.3）。
 - Security Hub の KMS.4 が非対称の鍵に Finding を出すなら、README の「公式推奨からの逸脱」の記録が対応する。
 
 ## 見直し条件

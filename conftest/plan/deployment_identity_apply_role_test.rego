@@ -389,14 +389,14 @@ test_violation_target_type_absent if {
 # env を限った型は、その env の instance では在ることを求め、ほかの env と正規の instance（instance_env が null）では求めない。
 test_violation_env_limited_type_absent if {
 	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
-	d := json.patch(with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]}), [{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"dev": [], "sandbox": [], "security": []}}])
+	d := json.patch(with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "stg"]}), [{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"dev": [], "stg": [], "security": []}}])
 	msgs_dev := messages_for(rcs, d) with data.plan.lib.instance_env as "dev"
 	fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", msgs_dev)
 }
 
 test_no_violation_env_limited_type_outside_envs if {
 	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
-	d := json.patch(with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]}), [{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"dev": [], "sandbox": [], "security": []}}])
+	d := json.patch(with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "stg"]}), [{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"dev": [], "stg": [], "security": []}}])
 	msgs_security := messages_for(rcs, d) with data.plan.lib.instance_env as "security"
 	not fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", messages_for(rcs, d))
 	not fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", msgs_security)
@@ -825,11 +825,11 @@ image_registry_read_address := sprintf("%saws_iam_policy.image_registry_read[0]"
 image_registry_read_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-image-registry-read", [account])
 
 # security-tooling の2つの policy は env security の instance にだけ、audit-evidence の policy は env log-archive の
-# instance にだけ、image-registry の2つの policy は env dev・stg・prd・sandbox の instance にだけ在る
+# instance にだけ、image-registry の2つの policy は env dev・stg・prd の instance にだけ在る
 # （deployment_identity.env_only_policies）。
 with_two_workload_decl := json.patch(with_type("aws_iam_policy", {"class": "target"}), [
 	{"op": "add", "path": "/deployment_identity/workload", "value": {"policy": workload_policy_address, "read_policy": read_policy_address, "read_policy_2": read_2_policy_address, "policy_2": policy_2_address, "policy_3": policy_3_address, "security_tooling": security_tooling_address, "security_tooling_read": security_tooling_read_address, "audit_evidence": audit_evidence_address, "audit_evidence_read": audit_evidence_read_address, "audit_evidence_2": audit_evidence_2_address, "audit_evidence_read_2": audit_evidence_read_2_address, "image_registry": image_registry_address, "image_registry_read": image_registry_read_address, "service_linked_roles": [slr_service]}},
-	{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"security": [security_tooling_address, security_tooling_read_address], "log-archive": [audit_evidence_address, audit_evidence_read_address, audit_evidence_2_address, audit_evidence_read_2_address], "dev": [image_registry_address, image_registry_read_address], "stg": [image_registry_address, image_registry_read_address], "prd": [image_registry_address, image_registry_read_address], "sandbox": [image_registry_address, image_registry_read_address]}},
+	{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"security": [security_tooling_address, security_tooling_read_address], "log-archive": [audit_evidence_address, audit_evidence_read_address, audit_evidence_2_address, audit_evidence_read_2_address], "dev": [image_registry_address, image_registry_read_address], "stg": [image_registry_address, image_registry_read_address], "prd": [image_registry_address, image_registry_read_address]}},
 ])
 
 all_workload_arns := [workload_policy_arn, read_policy_arn, read_2_policy_arn, policy_2_arn, policy_3_arn]
@@ -904,7 +904,7 @@ test_violation_log_archive_instance_without_audit_evidence if {
 }
 
 test_violation_audit_evidence_attached_outside_log_archive if {
-	every env in [null, "security", "sandbox"] {
+	every env in [null, "security", "dev"] {
 		msgs := messages_for(audit_world(all_audit_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
 		fixture.has(sprintf("[PLAN-APPLY-05] p.json: %s の policy_arns", [exclusives[1].address]), msgs)
 	}
@@ -915,7 +915,7 @@ test_violation_audit_evidence_read_alone if {
 	world := [r | some r in audit_world(all_audit_arns); r.address != audit_evidence_read_address]
 	fixture.has("[PLAN-APPLY-05] data.policy_plan.deployment_identity.workload.audit_evidence_read", audit_messages_for(world))
 	read_only := array.concat(all_workload_arns, [audit_evidence_read_arn])
-	every env in [null, "security", "sandbox"] {
+	every env in [null, "security", "dev"] {
 		msgs := messages_for(audit_world(read_only), with_two_workload_decl) with data.plan.lib.instance_env as env
 		fixture.has(sprintf("[PLAN-APPLY-05] p.json: %s の policy_arns", [exclusives[1].address]), msgs)
 	}
@@ -942,7 +942,7 @@ image_world(arns) := array.concat(
 	]),
 )
 
-image_registry_envs := ["dev", "stg", "prd", "sandbox"]
+image_registry_envs := ["dev", "stg", "prd"]
 
 test_pass_image_registry_instances_attach_image_registry if {
 	every env in image_registry_envs {
@@ -2048,7 +2048,7 @@ test_pass_provisioned_bucket_all_denied if {
 # 宣言の契約の parameter の型は、払い出しの4つの env に限った strict の target（deployment-identity/ADR-0003 決定6・9）。env を1つ落とすか
 # strict を外すと、その env の parameter の欠落か読み取りの Deny の抜けが黙って通る。
 test_declared_contract_parameter_type if {
-	data.policy_plan.deployment_identity.apply_role.bootstrap.types.aws_ssm_parameter == {"class": "target", "envs": ["dev", "prd", "sandbox", "stg"], "strict": true}
+	data.policy_plan.deployment_identity.apply_role.bootstrap.types.aws_ssm_parameter == {"class": "target", "envs": ["dev", "prd", "stg"], "strict": true}
 }
 
 # push の role の書き込みの対の文の頁（workload.image_registry_roles）は、宣言した address のうち入力に在るものだけを apply の role に

@@ -22,8 +22,8 @@ variable "env" {
   nullable    = false
 
   validation {
-    condition     = contains(["admin", "security", "log-archive", "sandbox", "dev", "stg", "prd"], var.env)
-    error_message = "env は admin / security / log-archive / sandbox / dev / stg / prd のいずれかにしてください。"
+    condition     = contains(["admin", "security", "log-archive", "dev", "stg", "prd"], var.env)
+    error_message = "env は admin / security / log-archive / dev / stg / prd のいずれかにしてください。"
   }
 }
 

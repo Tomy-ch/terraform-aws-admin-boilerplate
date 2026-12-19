@@ -34,7 +34,7 @@ NAT Gateway 越しの通信で元の送信元と宛先が分からない。
 ## 意図的に捨てるもの
 
 - 鍵を Log Group ごとに分けない構成（このユースケースの Log Group は1つ）
-- sandbox の destroy の後、鍵が削除の猶予のあいだ残ること（network-foundation/ADR-0001）
+- destroy の後、鍵が削除の猶予のあいだ残ること
 
 ## 保証範囲
 
@@ -45,7 +45,6 @@ NAT Gateway 越しの通信で元の送信元と宛先が分からない。
 ## 検証方法
 
 - `conftest/plan/network_foundation_test.rego`・`tests/composition.tftest.hcl`
-- 配送の成否は、sandbox の workload root（`env/sandbox/`）がこのユースケースを呼んだときに、sandbox のデプロイブランチの apply で確かめる。
 
 ## 影響
 

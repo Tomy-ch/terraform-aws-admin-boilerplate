@@ -19,7 +19,7 @@ run "enhanced_continuous_for_all_repositories_per_region" {
         rules     = [{ scan_frequency = "CONTINUOUS_SCAN", filters = [{ filter = "*", filter_type = "WILDCARD" }] }]
       }
     })
-    error_message = "registry のスキャンの設定が、ENHANCED・継続スキャン・filter * の規則1つになっていません（account-baseline/ADR-0105 決定1）。"
+    error_message = "registry のスキャンの設定が、ENHANCED・継続スキャン・filter * の規則1つになっていません（account-baseline/ADR-0104 決定1）。"
   }
 }
 

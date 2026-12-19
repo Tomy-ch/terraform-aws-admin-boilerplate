@@ -100,12 +100,14 @@ run "accepts_env_prd" {
   }
 }
 
-run "accepts_env_sandbox" {
+run "rejects_env_sandbox" {
   command = plan
 
   variables {
     env = "sandbox"
   }
+
+  expect_failures = [var.env]
 }
 
 run "rejects_env_admin" {

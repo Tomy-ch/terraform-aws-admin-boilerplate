@@ -8,9 +8,9 @@ mock_provider "aws" {
 }
 
 variables {
-  name_prefix            = "tabp-sandbox"
+  name_prefix            = "tabp-dev"
   scope                  = "account"
-  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
   threshold_usd          = 100
 }
 
@@ -23,7 +23,7 @@ run "account_scope" {
   }
 
   assert {
-    condition     = aws_ce_anomaly_monitor.this.name == "tabp-sandbox-services"
+    condition     = aws_ce_anomaly_monitor.this.name == "tabp-dev-services"
     error_message = "scope = account の monitor の名前が <name_prefix>-services になっていません。"
   }
 
@@ -56,7 +56,7 @@ run "subscription" {
   command = plan
 
   assert {
-    condition     = aws_ce_anomaly_subscription.this.name == "tabp-sandbox-immediate"
+    condition     = aws_ce_anomaly_subscription.this.name == "tabp-dev-immediate"
     error_message = "subscription の名前が <name_prefix>-immediate になっていません。"
   }
 
@@ -64,7 +64,7 @@ run "subscription" {
   assert {
     condition = aws_ce_anomaly_subscription.this.subscriber == toset([{
       type    = "SNS"
-      address = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+      address = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
     }])
     error_message = "subscription の宛先が notification_topic_arn の SNS になっていません。"
   }
@@ -111,7 +111,7 @@ run "rejects_topic_in_other_account" {
   command = plan
 
   variables {
-    notification_topic_arn = "arn:aws:sns:ap-northeast-1:210987654321:tabp-sandbox-ops-notification"
+    notification_topic_arn = "arn:aws:sns:ap-northeast-1:210987654321:tabp-dev-ops-notification"
   }
 
   expect_failures = [aws_ce_anomaly_subscription.this]
@@ -121,7 +121,7 @@ run "rejects_topic_in_other_partition" {
   command = plan
 
   variables {
-    notification_topic_arn = "arn:aws-cn:sns:cn-north-1:123456789012:tabp-sandbox-ops-notification"
+    notification_topic_arn = "arn:aws-cn:sns:cn-north-1:123456789012:tabp-dev-ops-notification"
   }
 
   expect_failures = [aws_ce_anomaly_subscription.this]

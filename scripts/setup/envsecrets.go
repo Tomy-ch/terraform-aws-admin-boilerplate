@@ -178,7 +178,7 @@ func targetEnvironments(o options) ([]string, error) {
 }
 
 // envOf は、environment 名 `<env>-<role>` の env。切り方は CI の入口の種別の登録簿（lib/cientry の SplitEnvironment）に
-// 従い、env を対象としない種別の role（例: 検証の器の env の外の検証の role）は env の role と読まない。
+// 従い、env を対象としない種別の role は env の role と読まない。
 func envOf(name string) (string, bool) {
 	base, r, ok := cientry.SplitEnvironment(name)
 	if !ok || !slices.Contains(cientry.RolesFor(base), r) {

@@ -39,7 +39,7 @@ body:
     id: verification
     attributes:
       label: 検証方法
-      description: "`docs/adr/0401-testing-policy.md` 決定4・14。"
+      description: "`docs/adr/0401-testing-policy.md` 決定4。"
     validations:
       required: true
   - type: textarea
@@ -48,7 +48,7 @@ body:
       label: 完了条件
       description: チェックの印は自動では検証されません。
       value: |
-        - [ ] 経路が sandbox で成立する
+        - [ ] 経路が dev への昇格の apply で成立する
         - [ ] 失敗の検知と復旧を確かめる
     validations:
       required: true

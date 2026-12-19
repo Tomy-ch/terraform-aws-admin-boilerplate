@@ -71,26 +71,3 @@ func TestUnset(t *testing.T) {
 		})
 	}
 }
-
-func TestWithout(t *testing.T) {
-	t.Parallel()
-
-	t.Run("外す変数を除き、残りを元の順で返す", func(t *testing.T) {
-		t.Parallel()
-
-		got := Without([]string{"PATH=/bin", "AWS_ACCESS_KEY_ID=x", "HOME=/h", "TF_VAR_a=1", "GITHUB_RUN_ID=9", "AWS_PROFILE=p"})
-		assert.Equal(t, []string{"PATH=/bin", "HOME=/h", "GITHUB_RUN_ID=9"}, got)
-	})
-
-	t.Run("値に = を含む変数は名前で判定する", func(t *testing.T) {
-		t.Parallel()
-
-		assert.Equal(t, []string{"X=AWS_PROFILE=p"}, Without([]string{"X=AWS_PROFILE=p", "AWS_REGION=a=b"}))
-	})
-
-	t.Run("空の並びは空で返す", func(t *testing.T) {
-		t.Parallel()
-
-		assert.Empty(t, Without(nil))
-	})
-}

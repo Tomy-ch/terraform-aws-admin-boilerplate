@@ -13,14 +13,14 @@
 
 ## Decision
 
-1. VPC を持つ各環境のアカウント（dev・stg・prd・sandbox）で、AWS の service への interface 型と gateway 型の VPC Endpoint、その Security Group と ingress の規則、endpoint policy、endpoint の alarm を、このユースケースだけが持つ。
+1. VPC を持つ各環境のアカウント（dev・stg・prd）で、AWS の service への interface 型と gateway 型の VPC Endpoint、その Security Group と ingress の規則、endpoint policy、endpoint の alarm を、このユースケースだけが持つ。
 2. VPC・subnet・Route Table を持たない。`network-foundation` の出力（`vpc_id`・`private_subnet_ids`・`private_route_table_ids`）を、env から入力で受ける（repository-wide/ADR-0102 (use-case-centric-scope) 決定16）。data source で VPC を引かない。
 3. endpoint を使う消費者は endpoint を作らない。消費者は自分の Security Group の ID と、使う機能を `ingress_from` に渡し、このユースケースの出力（機能ごとの Security Group の ID、S3 の prefix list の ID）を自分の Security Group の egress の規則の宛先に使う。
 4. 消費者の Security Group とその egress の規則は、消費者の module が持つ。このユースケースは持たない。
 5. tag を付けない。共通の tag の入力が配線されるまで、module ごとの tag の入力を作らない（repository-wide/ADR-0204 (no-generic-escape-hatch) 決定5）。
 6. experimental で始める（repository-wide/ADR-0102 決定19）。stable へ昇格する条件は、次のすべてを満たすことである。
 
-    - sandbox の実環境テストで、作成・設定の読み戻し・破棄・残存の照合が通る
+    - このユースケースを呼ぶ env のデプロイブランチの apply で作成が通り、その後の drift の検出が差を出さない
     - VPC の中のクライアントから、許可した Security Group からは機能の操作が endpoint を通って成功し、許可していない Security Group からは届かないことを、実環境で確かめる
     - 最初の消費者の module が、`ingress_from` と2つの出力を、形を変えずに使える
 
@@ -58,7 +58,7 @@ endpoint の集合、機能ごとの Security Group の分け方、endpoint poli
 ## 検証方法
 
 - `tests/contract.tftest.hcl`・`tests/validation.tftest.hcl`・`tests/composition.tftest.hcl` と、`internal/` の2つの module のテスト。
-- 決定6 の条件は、実環境の観測で確かめる。どの mock のテストも見ない。1つ目の条件は、sandbox の実環境テスト（`terraform-test-sandbox.yaml` の job `test-sandbox-private-aws-access`）が見る。2つ目と3つ目の条件は、まだどの検査も見ない。VPC に workload を置く最初の消費者のユースケースを足す変更で確かめる。
+- 決定6 の条件は、実環境の観測で確かめる。どの mock のテストも見ない。1つ目の条件は、このユースケースを env から呼ぶ変更の後に、デプロイブランチの apply と drift の検出（repository-wide/ADR-0601 (change-delivery-path) 決定12）が見る。2つ目と3つ目の条件は、まだどの検査も見ない。VPC に workload を置く最初の消費者のユースケースを足す変更で確かめる。
 
 ## 影響
 

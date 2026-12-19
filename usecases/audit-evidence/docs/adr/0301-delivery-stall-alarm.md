@@ -46,7 +46,7 @@ trail だけの途絶の検知。Config が書き込んでいる間は、trail �
 ## 保証範囲
 
 - 保証すること: alarm の metric・期間・閾値・`treat_missing_data` が決定1・2 のとおりで、3つの action が入力の Topic だけを指すこと
-- 保証しないこと: 実際の途絶で alarm が鳴ること。sandbox では書き手が居ないので alarm が鳴り続けること
+- 保証しないこと: 実際の途絶で alarm が鳴ること
 
 ## 検証方法
 

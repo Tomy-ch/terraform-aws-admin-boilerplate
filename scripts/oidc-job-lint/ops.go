@@ -85,7 +85,7 @@ func checkOpsJob(file string, job workflow.Job, permissions []string, kind strin
 	findings = append(findings, checkOpsLines(job, kind, entry, finding)...)
 	findings = append(findings, checkOpsHidden(job, kind, entry, w, finding)...)
 	findings = append(findings, checkSteps(job, entry, finding)...)
-	return append(findings, checkDetection(job, w.jobs, false, "", w.envs.download, finding)...)
+	return append(findings, checkDetection(job, w.jobs, "", w.envs.download, finding)...)
 }
 
 // checkOpsEnvironment は、job の environment が字面で want に一致し、宣言に在ることを検査します。role の信頼条件は

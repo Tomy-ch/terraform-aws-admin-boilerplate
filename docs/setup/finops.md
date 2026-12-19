@@ -9,7 +9,7 @@
 | そのアカウントの読み取りの profile を持つ人 | 配線の前の確認 |
 | リポジトリの管理者 | root が finops を呼ぶ Pull Request |
 
-finops を配線するメンバーアカウント（security・log-archive・sandbox・dev・stg・prd）のそれぞれで、そのアカウントの読み取りの profile で行う。管理アカウントは対象にしない。管理アカウントは、bootstrap の構成物の AWS services monitor と subscription を持つのが正しい（[`bootstrap.md`](bootstrap.md) の 2-4、finops/ADR-0001 決定4）。
+finops を配線するメンバーアカウント（security・log-archive・dev・stg・prd）のそれぞれで、そのアカウントの読み取りの profile で行う。管理アカウントは対象にしない。管理アカウントは、bootstrap の構成物の AWS services monitor と subscription を持つのが正しい（[`bootstrap.md`](bootstrap.md) の 2-4、finops/ADR-0001 決定4）。
 
 そのアカウントの workload root が、ops-notification を呼んで apply されていること。finops の通知の宛先は同じアカウントの ops-notification の Topic で、この手順書の入口も、その Topic で見ているアカウントを確かめる。入口は、region を `ENV` の workload root（`env/<ENV>`）の provider の region から読む。その root が無い env では動かない。
 

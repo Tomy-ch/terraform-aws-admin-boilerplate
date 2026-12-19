@@ -494,7 +494,7 @@ workload_messages(rcs) := found if {
 }
 
 test_pass_every_ops_notification_root_create_plan if {
-	every e in ["dev", "stg", "prd", "sandbox"] {
+	every e in ["dev", "stg", "prd"] {
 		r := sprintf("%s-workload", [e])
 		pairs := data.policy_plan.workload_roots[r].resource_policies
 		count(pairs) == 2

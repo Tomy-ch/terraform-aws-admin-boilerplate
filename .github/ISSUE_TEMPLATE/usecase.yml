@@ -56,18 +56,17 @@ body:
     id: verification
     attributes:
       label: 検証方法
-      description: どのテスト層で何を確かめるか（`docs/adr/0401-testing-policy.md` 決定4・14-16）。
+      description: どのテスト層で何を確かめるか（`docs/adr/0401-testing-policy.md` 決定4）。
     validations:
       required: true
   - type: textarea
     id: done
     attributes:
       label: 完了条件
-      description: sandbox で破棄できないユースケースは、`docs/adr/0401-testing-policy.md` 決定14 の区分に従って2・3項目めを置き換えます。チェックの印は自動では検証されません。
+      description: チェックの印は自動では検証されません。
       value: |
         - [ ] mock のユニット（`terraform test` と `mock_provider`）が通る
-        - [ ] sandbox で apply → 検証 → destroy が通る
-        - [ ] destroy 後の残存の検出が0件（期待残存を宣言したものは、その照合で余剰0件。`docs/adr/0401-testing-policy.md` 決定16）
+        - [ ] Contract Test と Policy Test が通る
         - [ ] `docs/adr/0103-infrastructure-code-gate.md` のゲートと層の検査を通る
         - [ ] 公開契約と関連する ADR・文書が更新されている
     validations:

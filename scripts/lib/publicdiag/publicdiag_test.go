@@ -296,7 +296,7 @@ func TestValid(t *testing.T) {
 		},
 		{
 			name: "資源の名前",
-			line: "診断: kind=residue; resource=itsb1a2b3c4d1-sandbox-tfstate",
+			line: "診断: kind=residue; resource=tabp-dev-tfstate",
 		},
 		{
 			name: "閉じた語彙の外の鍵の状態",

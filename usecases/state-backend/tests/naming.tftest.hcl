@@ -38,23 +38,6 @@ run "name_follows_project_env" {
 }
 
 # 超えたときに落とすのは modules/s3 の precondition で、expect_failures は子 module の resource を指せない。
-# sandbox は払い出す Bucket（<project>-svc-sandbox-tfstate-…）が最も長く、project は12文字まで（state-backend/ADR-0002 決定5）。
-run "project_at_limit_with_sandbox" {
-  command = plan
-
-  variables {
-    project           = "abcdefghijkl"
-    env               = "sandbox"
-    provision_service = true
-    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-plan", backend = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-backend", unlock = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", provisioning_grant = "tabp-ci-apply-identity-20261214000000000000000001" }
-  }
-
-  assert {
-    condition     = length(output.service_bucket_names.state) == 63 && length(output.service_bucket_names.apply) == 63
-    error_message = "project が12文字で env が sandbox のとき、払い出す Bucket の名前で plan が通っていません。"
-  }
-}
-
 run "project_at_limit_with_log_archive" {
   command = plan
 
@@ -184,6 +167,17 @@ run "env_unknown" {
   variables {
     project = "tabp"
     env     = "mgmt"
+  }
+
+  expect_failures = [var.env]
+}
+
+run "env_sandbox" {
+  command = plan
+
+  variables {
+    project = "tabp"
+    env     = "sandbox"
   }
 
   expect_failures = [var.env]

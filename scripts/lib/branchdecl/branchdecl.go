@@ -4,7 +4,7 @@
 // 読み手は repo-settings（ruleset・environment・workflow の起動条件の生成と、デプロイブランチへ入る
 // Pull Request の検査）、apply-revert（revert のブランチの名前と、revert を置く commit の判定）、base-branch
 // （最新のリリースライン）、release（タグの基点と線の名前）、repo-setup（初期化で作るブランチと消す線）、
-// oidc-job-lint（検証の器の env）、required-check-lint（宛先ごとの印の集合の展開）である。
+// required-check-lint（宛先ごとの印の集合の展開）である。
 // 同じ宣言を各々が別の規則で読むと、一方の検査を通る宣言がもう一方で壊れる（ADR-0702 決定11）。
 package branchdecl
 
@@ -35,22 +35,6 @@ type Branches struct {
 	// Revert は、apply の失敗を戻す revert のブランチの接頭辞（`/` で終わる）。保護しないので、ruleset と
 	// environment のパターンには展開しない。
 	Revert string `json:"revert"`
-	// Validation は、デプロイブランチを持たない検証の器の env（ADR-0601 決定4 の例外）を名指す。省略できる。
-	Validation *Validation `json:"validation,omitempty"`
-}
-
-// Validation は、検証の器の宣言である。env を持つデプロイブランチへ線から入る Pull Request の時点で、
-// その木をこの env へ当てる。
-type Validation struct {
-	Env string `json:"env"`
-}
-
-// ValidationEnv は、検証の器の env を返します。宣言に validation が無ければ空を返す。
-func (b Branches) ValidationEnv() string {
-	if b.Validation == nil {
-		return ""
-	}
-	return b.Validation.Env
 }
 
 // Lines は、線の役割ごとの接頭辞である。役割は [Roles] に閉じ、どれも欠かせない。
@@ -249,7 +233,7 @@ var (
 )
 
 var branchKeys = map[string]bool{
-	"deploy": true, "lines": true, "line_version": true, "revert": true, "validation": true,
+	"deploy": true, "lines": true, "line_version": true, "revert": true,
 	"branch": true, "env": true, "from": true, "release_base": true, "after": true,
 	RoleRelease: true, RoleHotfix: true,
 }
@@ -260,7 +244,7 @@ func Read(path string) (Branches, error) {
 	if err := DecodeStrict(path, &b, branchKeys); err != nil {
 		return Branches{}, err
 	}
-	if err := rejectNullValidation(path); err != nil {
+	if err := rejectNullAfter(path); err != nil {
 		return Branches{}, err
 	}
 	if err := Validate(b); err != nil {
@@ -269,9 +253,9 @@ func Read(path string) (Branches, error) {
 	return b, nil
 }
 
-// rejectNullValidation は、path の宣言の validation か、deploy の要素の after の値が null なら ErrDeclaration を返します。
+// rejectNullAfter は、path の宣言の deploy の要素の after の値が null なら ErrDeclaration を返します。
 // encoding/json は null を省略と同じ nil にするので、書いたつもりの宣言が、宣言なしとして通る。
-func rejectNullValidation(path string) error {
+func rejectNullAfter(path string) error {
 	src, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return xerrors.Wrapf(err, "%s の読み取り", path)
@@ -279,9 +263,6 @@ func rejectNullValidation(path string) error {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(src, &top); err != nil {
 		return xerrors.Wrapf(ErrDeclaration, "%s: %v", path, err)
-	}
-	if v, ok := top["validation"]; ok && string(bytes.TrimSpace(v)) == "null" {
-		return xerrors.Wrapf(ErrDeclaration, "%s: validation が null です。検証の器を持たないなら validation を書かないでください", path)
 	}
 	var deploy []map[string]json.RawMessage
 	if raw, ok := top["deploy"]; ok {
@@ -298,8 +279,8 @@ func rejectNullValidation(path string) error {
 }
 
 // Validate は、固定名と接頭辞の形と重複、線の役割が揃っていること、版の形、release_base の印がちょうど1つで
-// あること、デプロイブランチの env と from、revert の接頭辞の有無と、それが lines と重ならないこと、validation の
-// env を確かめます。
+// あること、デプロイブランチの env と from、revert の接頭辞の有無と、それが lines と重ならないことを
+// 確かめます。
 func Validate(b Branches) error {
 	if len(b.Deploy) == 0 && b.Lines == (Lines{}) {
 		return ErrEmpty
@@ -337,9 +318,6 @@ func Validate(b Branches) error {
 	}
 	if bases != 1 {
 		return xerrors.Wrapf(ErrDeclaration, "release_base の印を持つ deploy の entry が %d 件あります（ちょうど1件）", bases)
-	}
-	if err := validateValidation(b.Validation, envs); err != nil {
-		return err
 	}
 	if err := validateAfter(b); err != nil {
 		return err
@@ -383,21 +361,6 @@ func validateAfter(b Branches) error {
 				}
 			}
 		}
-	}
-	return nil
-}
-
-// validateValidation は、validation が在るなら、その env が env の形で、デプロイブランチの env（envs）と
-// 重ならないことを確かめます。重なると、同じ env がデプロイブランチからも Pull Request からも当てられる。
-func validateValidation(v *Validation, envs map[string]bool) error {
-	if v == nil {
-		return nil
-	}
-	if !envRe.MatchString(v.Env) {
-		return xerrors.Wrapf(ErrDeclaration, "validation の env %q", v.Env)
-	}
-	if envs[v.Env] {
-		return xerrors.Wrapf(ErrDeclaration, "validation の env %q はデプロイブランチの env です", v.Env)
 	}
 	return nil
 }

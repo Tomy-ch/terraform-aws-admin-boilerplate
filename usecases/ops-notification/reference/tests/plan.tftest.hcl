@@ -18,7 +18,7 @@ mock_provider "aws" {
 
 override_resource {
   target = module.ops_notification.module.sns.aws_sns_topic.this
-  values = { arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification" }
+  values = { arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-stg-ops-notification" }
 }
 
 override_resource {
@@ -28,7 +28,7 @@ override_resource {
 
 override_resource {
   target = module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this
-  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
+  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-stg-ops-notification-us-east-1" }
 }
 
 override_resource {
@@ -38,17 +38,17 @@ override_resource {
 
 override_resource {
   target = module.ops_notification.module.heartbeat.aws_iam_role.this
-  values = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat" }
+  values = { arn = "arn:aws:iam::123456789012:role/tabp-stg-ops-heartbeat" }
 }
 
 override_resource {
   target = module.ops_notification.module.chat.aws_iam_role.this
-  values = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-chat" }
+  values = { arn = "arn:aws:iam::123456789012:role/tabp-stg-ops-chat" }
 }
 
 override_resource {
   target = module.ops_notification.module.chat.aws_iam_policy.read
-  values = { arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-ops-chat-read" }
+  values = { arn = "arn:aws:iam::123456789012:policy/tabp-stg-ops-chat-read" }
 }
 
 override_resource {

@@ -116,16 +116,6 @@ func Test_ciEntries(t *testing.T) {
 				})
 				continue
 			}
-			if k.Usecase() {
-				t.Run(k.Name+" の入口を use case の検証の fixture のパスと、その種別が Terraform を実行するかに写す", func(t *testing.T) {
-					t.Parallel()
-					got := ciEntries([]cientry.Entry{{Target: "ci-" + k.Name + "-t-uc", Kind: k, Env: "t", Usecase: "uc"}})
-					assert.Equal(t, map[string]ciEntry{
-						"ci-" + k.Name + "-t-uc": {root: "usecases/uc/tests/integration/replica", terraform: k.Terraform},
-					}, got)
-				})
-				continue
-			}
 			t.Run(k.Name+" の入口を root のパスと、その種別が Terraform を実行するかに写す", func(t *testing.T) {
 				t.Parallel()
 				got := ciEntries([]cientry.Entry{
@@ -143,47 +133,6 @@ func Test_ciEntries(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, ciEntries(nil))
 		})
-	})
-}
-
-func Test_rootPath(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		apply, ok := cientry.Lookup(cientry.Apply)
-		require.True(t, ok)
-		test, ok := cientry.Lookup(cientry.Test)
-		require.True(t, ok)
-
-		t.Run("identity は env の下の identity を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "env/admin/identity", rootPath(cientry.Entry{Kind: apply, Env: "admin", Root: cientry.RootIdentity}))
-		})
-
-		t.Run("workload は env の直下を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "env/admin", rootPath(cientry.Entry{Kind: apply, Env: "admin", Root: cientry.RootWorkload}))
-		})
-
-		t.Run("use case を対象とする入口は、env を問わず use case の検証の fixture を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "usecases/state-backend/tests/integration/replica", rootPath(cientry.Entry{Kind: test, Env: "sandbox", Usecase: "state-backend"}))
-		})
-
-		t.Run("terraform を実行しない use case の入口（掃除）も、同じ use case の検証の fixture を返す", func(t *testing.T) {
-			t.Parallel()
-			cleanup, ok := cientry.Lookup(cientry.Cleanup)
-			require.True(t, ok)
-			assert.Equal(t, "usecases/state-backend/tests/integration/replica", rootPath(cientry.Entry{Kind: cleanup, Env: "sandbox", Usecase: "state-backend"}))
-		})
-
-		t.Run("use case を対象とする入口は Root を読まない", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "usecases/uc/tests/integration/replica", rootPath(cientry.Entry{Kind: test, Env: "sandbox", Usecase: "uc", Root: cientry.RootIdentity}))
-		})
-
 	})
 }
 

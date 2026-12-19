@@ -8,7 +8,7 @@
 
 | ID | タイトル | Status |
 | --- | --- | --- |
-| [0001](0001-one-vpc-per-environment-account.md) | 各環境のアカウントに VPC を1つ置き、sandbox では常駐させない | Accepted |
+| [0001](0001-one-vpc-per-environment-account.md) | 各環境のアカウントに VPC を1つ置く | Accepted |
 
 ### 01 トポロジ
 

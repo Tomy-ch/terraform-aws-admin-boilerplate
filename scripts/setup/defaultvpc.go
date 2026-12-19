@@ -9,10 +9,10 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// 既定の VPC の一度だけの削除（account-baseline/ADR-0106 決定2、repository-wide/ADR-0601 決定11 の例外）。
+// 既定の VPC の一度だけの削除（account-baseline/ADR-0105 決定2、repository-wide/ADR-0601 決定11 の例外）。
 const (
 	// regionalControlsSource は、ADR-0209 の集合のリージョンを regions に受ける module の source。削除の対象の
-	// リージョンは、この module が受ける集合と同じにする（account-baseline/ADR-0106 決定1）。
+	// リージョンは、この module が受ける集合と同じにする（account-baseline/ADR-0105 決定1）。
 	regionalControlsSource = "./internal/regional-controls"
 
 	ec2DeleteSubnet          = "ec2 delete-subnet"
@@ -399,7 +399,7 @@ func describeDefaultVpc(d defaultVpc) string {
 }
 
 // deleteDefaultVpcs は、-env のアカウントの、ADR-0209 の集合のリージョンの既定の VPC を読み、依存の無いものだけを消す
-// （account-baseline/ADR-0106 決定2）。-apply が無ければ、読み取りの結果を出すだけで書かない。-apply があれば、project の
+// （account-baseline/ADR-0105 決定2）。-apply が無ければ、読み取りの結果を出すだけで書かない。-apply があれば、project の
 // 名前の打ち込みを受けてから、リージョンごとに読み直して同じなら消し、消した後を読み直して無いことを確かめる。
 // 読めないリージョンと依存の在るリージョンには書かない。
 func deleteDefaultVpcs(o options, c *client, t *terminal) error {

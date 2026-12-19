@@ -92,7 +92,7 @@ Config.1（"Config.1 requires that AWS Config is enabled in all Regions in which
 - 保証すること: module を呼ぶ Terraform の消費者が同じ集合を使うこと（同じ module の出力）。写しが Terraform の集合とずれないこと（`decl.json` は Policy Test、`region_set` は集合に置く root を実行する job があるときの `make egress-check`）。CI の role の、ARN のリージョンを `*` にした Allow の Action が、同じ role の inline policy か、同じ role に付く customer managed policy の、集合（使うリージョンに置く resource の Action は、使うリージョン）の外を拒む Deny に含まれ、その Deny の集合が宣言と一致すること（Policy Test）。CI の role の Allow が名指すリージョン（ARN のリージョンが `*` でも `?` を含むものでもないもの）が、使うリージョンに限られること（Policy Test）。決定4 の但し書きの、Deny を置かずに Resource で使うリージョンに限る Allow は、これで限る。決定4 は決定2 の集合のリージョンを列挙する Allow も認めるが、この検査は使うリージョンの外を名指す Allow を落とす。決定2 の集合の列挙を使う最初の変更が、この検査を、Action ごとの対象の集合まで広げる。resource-level 権限を持たないリージョンごとの Action が Deny に含まれること（Unit Test）。`region = each.key` の集合を解けない構成が、CI の root と reference の root で落ちること
 - 保証しないこと: リージョンを列挙した Allow に、同じ role の対象の集合の外を拒む Deny が伴うこと（決定4）。Deny と Allow の対応の Policy Test は、ARN のリージョンを `*` にした Allow だけを見る。列挙した Allow のリージョンが使うリージョンの中に在ることは、上の名指すリージョンの検査が見る
 - 保証しないこと: 消費者が module を呼ばずに同じ集合を literal で書くことを拒むこと。レビューだけが見る
-- 保証しないこと: 実際の AWS で Deny が集合の外の要求を拒むこと（sandbox の Integration Test の経路が無い間は確かめない）。集合のすべてのリージョンでサービスが提供されること（決定7 は、置く usecase が着手のときに確かめる）
+- 保証しないこと: 実際の AWS で Deny が集合の外の要求を拒むこと（Policy Test が見るのは Deny の文の形であり、実際の要求ではない。ADR-0401 決定5）。集合のすべてのリージョンでサービスが提供されること（決定7 は、置く usecase が着手のときに確かめる）
 
 ## 検証方法
 
