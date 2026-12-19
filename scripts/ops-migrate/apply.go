@@ -157,7 +157,7 @@ func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext) (in
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := checkApproval(rec, a.m, f.Digest, f.VersionID, f.Env); err != nil {
+	if err := checkApproval(rec, a.m, f.Digest, f.VersionID, f.Env, a.deployRef); err != nil {
 		return 0, nil, err
 	}
 	approvalBody, err := canonicalJSON(rec)
@@ -168,7 +168,7 @@ func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext) (in
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := validateHistory(hist, a.m, f.Digest, f.VersionID, f.Env); err != nil {
+	if err := validateHistory(hist, a.m, f.Digest, f.VersionID, f.Env, a.deployRef); err != nil {
 		return 0, nil, err
 	}
 	k, err := nextAttempt(hist, d.now())

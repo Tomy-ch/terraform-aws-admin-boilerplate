@@ -465,7 +465,7 @@ func Test_checkApproval(t *testing.T) {
 	t.Run("同じ組の apply の承認で、approve の行の再確認をすべて含めば通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, checkApproval(good, m, d, v, "stg"))
+		require.NoError(t, checkApproval(good, m, d, v, "stg", ""))
 	})
 
 	for name, mutate := range map[string]func(*approvalRecord){
@@ -501,7 +501,7 @@ func Test_checkApproval(t *testing.T) {
 			r := good
 			r.Reconfirmations = append([]reconfirmation(nil), good.Reconfirmations...)
 			mutate(&r)
-			require.ErrorIs(t, checkApproval(r, m, d, v, "stg"), errNotApproved)
+			require.ErrorIs(t, checkApproval(r, m, d, v, "stg", ""), errNotApproved)
 		})
 	}
 
@@ -522,19 +522,19 @@ func Test_checkApproval(t *testing.T) {
 	t.Run("2つの approve の行の再確認が1つの run の、行の順の記録なら通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "stg"))
+		require.NoError(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "stg", ""))
 	})
 
 	t.Run("2つの approve の行の再確認が別々の run なら errNotApproved", func(t *testing.T) {
 		t.Parallel()
 
-		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, "303"}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "stg"), errNotApproved)
+		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, "303"}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "stg", ""), errNotApproved)
 	})
 
 	t.Run("再確認が行の順に並ばなければ errNotApproved", func(t *testing.T) {
 		t.Parallel()
 
-		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{2, 1}, [2]string{ld, ld1}), two, d, v, "stg"), errNotApproved)
+		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{2, 1}, [2]string{ld, ld1}), two, d, v, "stg", ""), errNotApproved)
 	})
 
 	allowOnly := m
@@ -547,7 +547,7 @@ func Test_checkApproval(t *testing.T) {
 	t.Run("デプロイブランチの merge を承認とする env では、デプロイブランチの形の記録が通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, checkApproval(deploy, allowOnly, d, v, "dev"))
+		require.NoError(t, checkApproval(deploy, allowOnly, d, v, "dev", testDeployRef))
 	})
 
 	for name, mutate := range map[string]func(*approvalRecord){
@@ -564,7 +564,7 @@ func Test_checkApproval(t *testing.T) {
 
 			r := deploy
 			mutate(&r)
-			require.ErrorIs(t, checkApproval(r, allowOnly, d, v, "dev"), errNotApproved)
+			require.ErrorIs(t, checkApproval(r, allowOnly, d, v, "dev", testDeployRef), errNotApproved)
 		})
 	}
 
@@ -573,7 +573,7 @@ func Test_checkApproval(t *testing.T) {
 
 		r := deploy
 		r.Environment = "stg-ops-apply"
-		require.ErrorIs(t, checkApproval(r, allowOnly, d, v, "stg"), errNotApproved)
+		require.ErrorIs(t, checkApproval(r, allowOnly, d, v, "stg", ""), errNotApproved)
 	})
 }
 
@@ -591,11 +591,11 @@ func Test_checkApprovalValues(t *testing.T) {
 	t.Run("根拠の種類と env の組を見ず、根拠の種類ごとの値を見る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, checkApprovalValues(deploy, m, d, v, "dev"))
-		require.NoError(t, checkApprovalValues(legacy, m, d, v, "stg"))
+		require.NoError(t, checkApprovalValues(deploy, m, d, v, "dev", testDeployRef))
+		require.NoError(t, checkApprovalValues(legacy, m, d, v, "stg", ""))
 		env := legacy
 		env.Basis = basisEnvironment
-		require.NoError(t, checkApprovalValues(env, m, d, v, "stg"))
+		require.NoError(t, checkApprovalValues(env, m, d, v, "stg", ""))
 	})
 
 	for name, c := range map[string]struct {
@@ -617,7 +617,7 @@ func Test_checkApprovalValues(t *testing.T) {
 
 			r := c.rec
 			c.mutate(&r)
-			require.ErrorIs(t, checkApprovalValues(r, m, d, v, c.env), errNotApproved)
+			require.ErrorIs(t, checkApprovalValues(r, m, d, v, c.env, refFor(c.env)), errNotApproved)
 		})
 	}
 }
@@ -631,12 +631,14 @@ func Test_checkDeployBranchValues(t *testing.T) {
 	t.Run("ref・sha・起動者を持ち、承認者と再確認を持たない記録は通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, checkDeployBranchValues(good, m))
+		require.NoError(t, checkDeployBranchValues(good, m, testDeployRef))
 	})
 
 	for name, mutate := range map[string]func(*approvalRecord, *manifest){
 		"ref が refs/heads/ でない":    func(r *approvalRecord, _ *manifest) { r.Ref = "refs/tags/develop" },
 		"ref のブランチの名前が空":           func(r *approvalRecord, _ *manifest) { r.Ref = "refs/heads/" },
+		"ref が宣言と別のデプロイブランチ":       func(r *approvalRecord, _ *manifest) { r.Ref = "refs/heads/staging" },
+		"ref がブランチの名前だけ":           func(r *approvalRecord, _ *manifest) { r.Ref = "develop" },
 		"sha が40桁の16進でない":          func(r *approvalRecord, _ *manifest) { r.SHA = "x" },
 		"起動者が無い":                   func(r *approvalRecord, _ *manifest) { r.Actor = "" },
 		"承認者を持つ":                   func(r *approvalRecord, _ *manifest) { r.Approver = "owner" },
@@ -648,9 +650,14 @@ func Test_checkDeployBranchValues(t *testing.T) {
 
 			r, mm := good, m
 			mutate(&r, &mm)
-			require.ErrorIs(t, checkDeployBranchValues(r, mm), errNotApproved)
+			require.ErrorIs(t, checkDeployBranchValues(r, mm, testDeployRef), errNotApproved)
 		})
 	}
+	t.Run("宣言の ref が空なら、記録の ref が何でも errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, checkDeployBranchValues(good, m, ""), errNotApproved)
+	})
 }
 
 func Test_checkReconfirmations(t *testing.T) {

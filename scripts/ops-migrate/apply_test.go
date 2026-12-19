@@ -182,6 +182,18 @@ func Test_runApply(t *testing.T) {
 		assert.Contains(t, w.ledger.keys(), "dev/e-1/attempt-1/end.json")
 	})
 
+	t.Run("デプロイブランチの merge を承認とする env で、前の試行の承認の記録が宣言のデプロイブランチの ref なら、試行 2 として再開する", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorldIn(t, "dev")
+		digest, version := w.plan(t)
+		w.putDeployBranchAttempt(t, digest, version)
+		_, err := apply(t, w, w.applyFlags(digest, version))
+		require.NoError(t, err)
+		assert.Contains(t, w.ledger.keys(), "dev/e-1/attempt-2/end.json")
+		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
+	})
+
 	t.Run("デプロイブランチの merge を承認とする env で、照合のどれかが違えば、承認も試行も記録せず、何も送らない", func(t *testing.T) {
 		t.Parallel()
 
@@ -224,6 +236,9 @@ func Test_runApply(t *testing.T) {
 			}, errMergeApprove},
 			"前の試行の承認の記録が environment の形": {func(t *testing.T, w *world, f *applyFlags) {
 				w.putEnvironmentAttempt(t, f.Digest, f.VersionID)
+			}, errNotApproved},
+			"前の試行の承認の記録が別のデプロイブランチの ref": {func(t *testing.T, w *world, f *applyFlags) {
+				w.putDeployBranchAttemptOn(t, f.Digest, f.VersionID, "refs/heads/staging")
 			}, errNotApproved},
 		} {
 			t.Run(name, func(t *testing.T) {

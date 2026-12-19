@@ -162,7 +162,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, workdir s
 // publicSentinels は、publicError が名指す sentinel を、具体的なものから順に並べたものです。
 var publicSentinels = []error{
 	errResultUnknown, errManifestEnded, errReplan, errAttemptActive, errAttemptTaken, errPrecondition, errManifestExpired,
-	errNotApproved, errMismatch, errDenied, errBuiltin, errUnknownOp, errOpArgs, errMigration, errManifest,
+	errMergeApprove, errNotApproved, errMismatch, errDenied, errBuiltin, errUnknownOp, errOpArgs, errMigration, errManifest,
 	errAssume, errOIDC, errAWS, errTrail, errGitHub, errRecordExists, errRecordMissing, errRecordKey, errRecord,
 	errVerifyFindings, errVerifyPending, errOutput, errRedirect, errViolation, errNoRules, errShape, errRegionSet, errRead, errEncode, errUsage,
 }

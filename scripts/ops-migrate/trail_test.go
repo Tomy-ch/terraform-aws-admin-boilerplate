@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,8 @@ import (
 	cttypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 )
 
 const (
@@ -122,6 +126,30 @@ func Test_runVerify(t *testing.T) {
 		out, err := run(w, verifyFlagsOf(w))
 		require.NoError(t, err)
 		assert.Contains(t, out, "照合: 一致=2; 要求IDの欠け=0; 照合待ち=0; 候補が複数=0; 承認行の無い要求=0\n")
+	})
+
+	t.Run("dev の試行の承認の記録の ref が宣言と別のデプロイブランチなら、照らし合わせずに errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorldIn(t, "dev")
+		digest, version := w.plan(t)
+		w.putDeployBranchAttemptOn(t, digest, version, "refs/heads/staging")
+		w.advance(2 * time.Hour)
+		_, err := run(w, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errNotApproved)
+		assert.Empty(t, w.trail.calls)
+	})
+
+	t.Run("dev で分岐のパターンの宣言を読めなければ、role を引き受けずに errRead", func(t *testing.T) {
+		t.Parallel()
+
+		w := appliedEnv(t, "dev", "")
+		require.NoError(t, os.Remove(filepath.Join(w.dir, branchdecl.File)))
+		calls := len(w.sts.calls)
+		_, err := run(w, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errRead)
+		assert.Len(t, w.sts.calls, calls)
+		assert.Empty(t, w.trail.calls)
 	})
 
 	t.Run("dev の試行の承認の記録が environment の形なら、照らし合わせずに errNotApproved", func(t *testing.T) {

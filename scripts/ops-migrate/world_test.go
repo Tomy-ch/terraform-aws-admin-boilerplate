@@ -723,13 +723,20 @@ func (w *world) putAttemptBody(t *testing.T, body []byte, digest, runID string) 
 	require.NoError(t, lg.putJSON(context.Background(), prefix+"end.json", attemptEndRecord{Attempt: 1, Ended: testNow.Add(-90 * time.Minute).Format(time.RFC3339Nano)}))
 }
 
-// putDeployBranchAttempt は、デプロイブランチの形の承認の記録を持つ、前の試行を置きます。
+// putDeployBranchAttempt は、宣言のデプロイブランチの ref の、デプロイブランチの形の承認の記録を持つ、前の試行を置きます。
 func (w *world) putDeployBranchAttempt(t *testing.T, digest, version string) {
+	t.Helper()
+
+	w.putDeployBranchAttemptOn(t, digest, version, testDeployRef)
+}
+
+// putDeployBranchAttemptOn は、ref の、デプロイブランチの形の承認の記録を持つ、前の試行を置きます。
+func (w *world) putDeployBranchAttemptOn(t *testing.T, digest, version, ref string) {
 	t.Helper()
 
 	w.putAttempt(t, approvalRecord{
 		ManifestDigest: digest, VersionID: version, Environment: w.name + "-ops-apply", Basis: basisDeployBranch, RunID: "303",
-		Ref: testDeployRef, SHA: testRunSHA, Actor: testActor,
+		Ref: ref, SHA: testRunSHA, Actor: testActor,
 	})
 }
 
@@ -741,4 +748,13 @@ func (w *world) putEnvironmentAttempt(t *testing.T, digest, version string) {
 		ManifestDigest: digest, VersionID: version, Environment: w.name + "-ops-apply", Basis: basisEnvironment, RunID: "303",
 		Approver: "owner", Reconfirmations: []reconfirmation{},
 	})
+}
+
+// refFor は、env の承認の記録の照合に渡す、宣言のデプロイブランチの ref です（承認者を持つ env では空）。
+func refFor(env string) string {
+	if cientry.OpsMergeApproved(env) {
+		return testDeployRef
+	}
+
+	return ""
 }

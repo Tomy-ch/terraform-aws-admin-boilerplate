@@ -17,6 +17,9 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/cientry"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 func Test_commonFlags_validate(t *testing.T) {
@@ -105,13 +108,11 @@ func Test_planLines(t *testing.T) {
 	}
 	delKey := []string{"kms", "schedule-key-deletion", "--key-id", "k1", "--pending-window-in-days", "7"}
 
-	t.Run("写しと正本のずれ: 実物の受け入れの移行は、実物の制御ファイルで dev でも stg でも manifest にならない", func(t *testing.T) {
+	t.Run("写しと正本のずれ: 実物の制御ファイルと受け入れの移行は、dev で approve の行を作らず、許すルールの無い stg では拒まれる", func(t *testing.T) {
 		t.Parallel()
 
 		// 移行のファイルと、それを許す制御ファイルのルールの組を確かめるので、実物を読む（ADR-0702 決定17 の但し書き）。
-		// 受け入れのルール（acceptRule。dev だけに限った approve）は、後片付けが制御ファイルから外す。外す前は check がその
-		// 1件だけを挙げ、外した後は何も挙げない。どちらでも、dev の plan は承認者の再確認を要する行を manifest にしない。
-		const acceptRule = "sns-delete-ops-accept-topic"
+		// 実物の中身（受け入れのルールの有無）に依らず成り立つことだけを見る。
 		repo := filepath.Join("..", "..")
 		at := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 		clock := func() time.Time { return at }
@@ -119,17 +120,22 @@ func Test_planLines(t *testing.T) {
 		require.NoError(t, err)
 		findings, _, err := checkControl(c, at)
 		require.NoError(t, err)
+		mergeOnly := map[string]bool{}
 		var rules []compiledRule
 		for _, r := range c.Rules {
+			if r.Action == actionApprove && len(r.Env) > 0 && !slices.ContainsFunc(r.Env, func(e string) bool { return !cientry.OpsMergeApproved(e) }) {
+				mergeOnly[r.ID] = true
+			}
 			cr, err := compileRule(r)
 			require.NoError(t, err)
 			rules = append(rules, cr)
 		}
-		if slices.ContainsFunc(c.Rules, func(r rule) bool { return r.ID == acceptRule }) {
-			requireOnly(t, findings, acceptRule, errMergeApprove)
-		} else {
-			assert.Empty(t, findings, "%v", errsOf(findings))
+		got := map[string]bool{}
+		for _, f := range findings {
+			require.ErrorIs(t, f.err, errMergeApprove, "%s: merge を承認とする env だけの approve のほかに所見があります", f.rule)
+			got[f.rule] = true
 		}
+		assert.Equal(t, mergeOnly, got, "所見は、merge を承認とする env だけに限った approve のルールにちょうど当たる")
 
 		const accept = "ops/0001-ops-accept-delete-topic.json"
 		if _, err := os.Stat(filepath.Join(repo, accept)); os.IsNotExist(err) {
@@ -142,14 +148,27 @@ func Test_planLines(t *testing.T) {
 		topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-dev-ops-accept"
 		fake := &fakeSNS{topics: map[string]bool{topic: true}}
 
-		_, err = planLines(context.Background(), services{sns: fake}, rules, m, "dev", testAccount, clock)
-		if slices.ContainsFunc(c.Rules, func(r rule) bool { return r.ID == acceptRule }) {
-			require.ErrorIs(t, err, errMergeApprove)
-		} else {
+		lines, err := planLines(context.Background(), services{sns: fake}, rules, m, "dev", testAccount, clock)
+		if err == nil {
+			for _, l := range lines {
+				assert.Equal(t, actionAllow, l.Action, "dev の manifest は approve の行を持たない（行 %d）", l.N)
+			}
+		} else if !xerrors.Is(err, errMergeApprove) {
 			require.ErrorIs(t, err, errDenied)
 		}
-		_, err = planLines(context.Background(), services{sns: fake}, rules, m, "stg", testAccount, clock)
-		require.ErrorIs(t, err, errDenied)
+
+		stgAllowed := true
+		for _, raw := range m.Lines {
+			argv, err := substituteAccount(raw, testAccount)
+			require.NoError(t, err)
+			if d := decide(rules, argv, phaseApply, "stg", at); d.Action != actionAllow && d.Action != actionApprove {
+				stgAllowed = false
+			}
+		}
+		if !stgAllowed {
+			_, err = planLines(context.Background(), services{sns: fake}, rules, m, "stg", testAccount, clock)
+			require.ErrorIs(t, err, errDenied)
+		}
 		assert.Empty(t, fake.sends, "plan は書き込みを送らない")
 	})
 

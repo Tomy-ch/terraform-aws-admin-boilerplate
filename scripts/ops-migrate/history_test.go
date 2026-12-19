@@ -256,7 +256,7 @@ func Test_validateHistory(t *testing.T) {
 	t.Run("apply が置いた記録は通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, validateHistory(hist(t), m, digest, version, "stg"))
+		require.NoError(t, validateHistory(hist(t), m, digest, version, "stg", ""))
 	})
 
 	t.Run("dev の apply が置いた記録は通る", func(t *testing.T) {
@@ -268,7 +268,7 @@ func Test_validateHistory(t *testing.T) {
 		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "dev", testExecution)
 		require.NoError(t, err)
 		require.Len(t, h, 1)
-		require.NoError(t, validateHistory(h, w.manifest(t), digest, version, "dev"))
+		require.NoError(t, validateHistory(h, w.manifest(t), digest, version, "dev", testDeployRef))
 	})
 
 	// 根拠の種類の無い記録は、組み直さずに、置かれた字面のまま読む。字面の空白と鍵の順は canonicalJSON と違えてある。
@@ -295,7 +295,7 @@ func Test_validateHistory(t *testing.T) {
 			require.Len(t, h, 1)
 			assert.Equal(t, digestOf([]byte(body)), h[0].ApprovalDigest)
 			assert.Empty(t, h[0].Approval.Basis)
-			require.NoError(t, validateHistory(h, m, digest, version, env))
+			require.NoError(t, validateHistory(h, m, digest, version, env, refFor(env)))
 		})
 	}
 
@@ -318,7 +318,7 @@ func Test_validateHistory(t *testing.T) {
 	t.Run("記録が無ければ通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, validateHistory(nil, m, digest, version, "stg"))
+		require.NoError(t, validateHistory(nil, m, digest, version, "stg", ""))
 	})
 
 	for name, c := range map[string]struct {
@@ -371,7 +371,7 @@ func Test_validateHistory(t *testing.T) {
 
 			h := hist(t)
 			c.mutate(&h[0])
-			require.ErrorIs(t, validateHistory(h, m, digest, version, "stg"), c.want)
+			require.ErrorIs(t, validateHistory(h, m, digest, version, "stg", ""), c.want)
 		})
 	}
 
@@ -384,7 +384,7 @@ func Test_validateHistory(t *testing.T) {
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Intents[1] = h[0].Intents[1]
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg"), errRecord)
+		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg", ""), errRecord)
 	})
 
 	t.Run("AWS のエラーで終わった後の試行が行を処理すれば errRecord", func(t *testing.T) {
@@ -398,13 +398,13 @@ func Test_validateHistory(t *testing.T) {
 		delete(h[0].Results, 2)
 		delete(h[0].Reads, 2)
 		delete(h[0].ReadResults, 2)
-		require.NoError(t, validateHistory(h, m, digest, version, "stg"), "AWS のエラーで止まった試行1だけなら通る")
+		require.NoError(t, validateHistory(h, m, digest, version, "stg", ""), "AWS のエラーで止まった試行1だけなら通る")
 		next := *newAttemptLog()
 		next.Start = h[0].Start
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Reads[2] = []readRecord{{Attempt: 2, Line: 2, Index: 1, Argv: m.Lines[1].Preconditions[0].Argv, Written: h[0].Start.Started}}
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg"), errRecord)
+		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg", ""), errRecord)
 	})
 }
 
@@ -447,7 +447,7 @@ func Test_validResolution(t *testing.T) {
 
 		h := hist(t)
 		assert.True(t, check(h))
-		require.NoError(t, validateHistory(h, m, digest, version, "stg"))
+		require.NoError(t, validateHistory(h, m, digest, version, "stg", ""))
 	})
 
 	for name, mutate := range map[string]func([]attemptLog){
@@ -495,7 +495,7 @@ func Test_validResolution(t *testing.T) {
 		r := h[1].Resolutions[1]
 		r.Observed = "key-id=k1;key-state=Enabled"
 		h[1].Resolutions[1] = r
-		require.ErrorIs(t, validateHistory(h, m, digest, version, "stg"), errRecord)
+		require.ErrorIs(t, validateHistory(h, m, digest, version, "stg", ""), errRecord)
 	})
 }
 
@@ -508,7 +508,7 @@ func Test_validateAttempt(t *testing.T) {
 		a := newAttemptLog()
 		a.Start = attemptStartRecord{Attempt: 1, ManifestDigest: "d", RunID: "1", ApprovalDigest: strings.Repeat("a", 64), SessionARN: "s", AccessKeyID: "k",
 			Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"}
-		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "stg", map[int]bool{}, false))
+		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "stg", "", map[int]bool{}, false))
 	})
 }
 
@@ -828,7 +828,7 @@ func Test_checkAttemptApproval(t *testing.T) {
 		t.Parallel()
 
 		a := hist[0]
-		require.NoError(t, checkAttemptApproval(&a, m, digest, version, "stg"))
+		require.NoError(t, checkAttemptApproval(&a, m, digest, version, "stg", ""))
 	})
 
 	for name, mutate := range map[string]func(*attemptLog){
@@ -841,7 +841,7 @@ func Test_checkAttemptApproval(t *testing.T) {
 
 			a := hist[0]
 			mutate(&a)
-			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "stg"), errNotApproved)
+			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "stg", ""), errNotApproved)
 		})
 	}
 
@@ -872,7 +872,7 @@ func Test_checkAttemptApproval(t *testing.T) {
 			t.Parallel()
 
 			a := withApproval(t, hist[0], legacy(env))
-			require.NoError(t, checkAttemptApproval(&a, m, digest, version, env))
+			require.NoError(t, checkAttemptApproval(&a, m, digest, version, env, refFor(env)))
 		})
 
 		t.Run(env+"の、根拠の種類の無い旧い形の記録で、再確認が欠ければ errNotApproved", func(t *testing.T) {
@@ -881,14 +881,14 @@ func Test_checkAttemptApproval(t *testing.T) {
 			head, _, ok := strings.Cut(legacy(env), `"reconfirmations"`)
 			require.True(t, ok)
 			a := withApproval(t, hist[0], head+`"reconfirmations":[]}`)
-			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, env), errNotApproved)
+			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, env, refFor(env)), errNotApproved)
 		})
 
 		t.Run(env+"の、根拠の種類の無い旧い形の記録で、承認者が無ければ errNotApproved", func(t *testing.T) {
 			t.Parallel()
 
 			a := withApproval(t, hist[0], strings.Replace(legacy(env), `"approver":"owner","reconfirmations"`, `"approver":"","reconfirmations"`, 1))
-			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, env), errNotApproved)
+			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, env, refFor(env)), errNotApproved)
 		})
 	}
 
@@ -896,7 +896,14 @@ func Test_checkAttemptApproval(t *testing.T) {
 		t.Parallel()
 
 		a := withApproval(t, hist[0], deploy("dev"))
-		require.NoError(t, checkAttemptApproval(&a, allowOnly, digest, version, "dev"))
+		require.NoError(t, checkAttemptApproval(&a, allowOnly, digest, version, "dev", testDeployRef))
+	})
+
+	t.Run("dev の、別のデプロイブランチの ref の記録は errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		a := withApproval(t, hist[0], strings.Replace(deploy("dev"), testDeployRef, "refs/heads/staging", 1))
+		require.ErrorIs(t, checkAttemptApproval(&a, allowOnly, digest, version, "dev", testDeployRef), errNotApproved)
 	})
 
 	for _, env := range []string{"stg", "prd"} {
@@ -904,7 +911,7 @@ func Test_checkAttemptApproval(t *testing.T) {
 			t.Parallel()
 
 			a := withApproval(t, hist[0], deploy(env))
-			require.ErrorIs(t, checkAttemptApproval(&a, allowOnly, digest, version, env), errNotApproved)
+			require.ErrorIs(t, checkAttemptApproval(&a, allowOnly, digest, version, env, refFor(env)), errNotApproved)
 		})
 	}
 
@@ -913,7 +920,7 @@ func Test_checkAttemptApproval(t *testing.T) {
 
 		body := strings.Replace(legacy("dev"), `"run_id"`, `"basis":"environment","run_id"`, 1)
 		a := withApproval(t, hist[0], body)
-		require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "dev"), errNotApproved)
+		require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "dev", testDeployRef), errNotApproved)
 	})
 }
 

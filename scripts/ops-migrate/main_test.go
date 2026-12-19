@@ -181,11 +181,13 @@ func Test_publicError(t *testing.T) {
 		err  error
 		want string
 	}{
-		"sentinel の文だけを出し、入力の値を出さない": {xerrors.Wrapf(errBuiltin, "値 %q", "AKIASECRETVALUE"), errBuiltin.Error()},
-		"行の番号を添える":                   {atLine(2, xerrors.Wrap(errPrecondition, "x")), errPrecondition.Error() + "（行 2）"},
-		"具体的な sentinel を選ぶ":          {xerrors.Wrap(xerrors.Wrap(errResultUnknown, "x"), errRecord.Error()), errResultUnknown.Error()},
-		"publicdiag の診断を添える":         {atLine(1, awsError(errAWS, "KMS", "DeleteAlias", apiErr{code: "NotFoundException", status: 400})), errAWS.Error() + "（行 1） 診断: kind=api-error; service=KMS; operation=DeleteAlias; status=400; code=NotFoundException"},
-		"知らない誤りは定型の文":                {xerrors.New("AKIASECRETVALUE"), "失敗しました"},
+		"sentinel の文だけを出し、入力の値を出さない":            {xerrors.Wrapf(errBuiltin, "値 %q", "AKIASECRETVALUE"), errBuiltin.Error()},
+		"行の番号を添える":                              {atLine(2, xerrors.Wrap(errPrecondition, "x")), errPrecondition.Error() + "（行 2）"},
+		"具体的な sentinel を選ぶ":                     {xerrors.Wrap(xerrors.Wrap(errResultUnknown, "x"), errRecord.Error()), errResultUnknown.Error()},
+		"publicdiag の診断を添える":                    {atLine(1, awsError(errAWS, "KMS", "DeleteAlias", apiErr{code: "NotFoundException", status: 400})), errAWS.Error() + "（行 1） 診断: kind=api-error; service=KMS; operation=DeleteAlias; status=400; code=NotFoundException"},
+		"知らない誤りは定型の文":                           {xerrors.New("AKIASECRETVALUE"), "失敗しました"},
+		"dev の approve の行の拒否は理由を出し、ルールの名前を出さない": {atLine(2, xerrors.Wrapf(errMergeApprove, "approve のルール %q に当たります", "AKIASECRETVALUE")), errMergeApprove.Error() + "（行 2）"},
+		"approve の行の拒否を、承認の欠けより先に選ぶ":            {xerrors.Join(errNotApproved, errMergeApprove), errMergeApprove.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

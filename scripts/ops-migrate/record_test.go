@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -347,17 +348,26 @@ func Test_approvalRecord_UnmarshalJSON(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{
-		"basis が空文字":               strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":""`, 1),
-		"basis が null":             strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":null`, 1),
-		"basis を知らない":              strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":"merge"`, 1),
-		"basis の大文字小文字が違う":         strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":"Environment"`, 1),
-		"basis が数":                 strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":1`, 1),
-		"environment の形に ref を混ぜる": strings.Replace(testEnvironmentApprovalJSON, `"run_id":"1"`, `"run_id":"1","ref":"refs/heads/develop"`, 1),
-		"デプロイブランチの形に承認者を混ぜる":       strings.Replace(testDeployBranchApprovalJSON, `"run_id":"1"`, `"run_id":"1","approver":"a"`, 1),
-		"デプロイブランチの形に再確認を混ぜる":       strings.Replace(testDeployBranchApprovalJSON, `"run_id":"1"`, `"run_id":"1","reconfirmations":[]`, 1),
-		"旧い形にデプロイブランチの sha を混ぜる":   strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","sha":"`+testRunSHA+`"`, 1),
-		"知らない項目":                   strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","x":1`, 1),
-		"object でない":               `[]`,
+		"basis が空文字":                strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":""`, 1),
+		"basis が null":              strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":null`, 1),
+		"basis を知らない":               strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":"merge"`, 1),
+		"basis の大文字小文字が違う":          strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":"Environment"`, 1),
+		"basis が数":                  strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":1`, 1),
+		"environment の形に ref を混ぜる":  strings.Replace(testEnvironmentApprovalJSON, `"run_id":"1"`, `"run_id":"1","ref":"refs/heads/develop"`, 1),
+		"デプロイブランチの形に承認者を混ぜる":        strings.Replace(testDeployBranchApprovalJSON, `"run_id":"1"`, `"run_id":"1","approver":"a"`, 1),
+		"デプロイブランチの形に再確認を混ぜる":        strings.Replace(testDeployBranchApprovalJSON, `"run_id":"1"`, `"run_id":"1","reconfirmations":[]`, 1),
+		"旧い形にデプロイブランチの sha を混ぜる":    strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","sha":"`+testRunSHA+`"`, 1),
+		"知らない項目":                    strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","x":1`, 1),
+		"basis の鍵が重複する（後勝ちで別の形になる）": strings.Replace(testDeployBranchApprovalJSON, `"basis":"deploy-branch"`, `"basis":"deploy-branch","basis":"environment"`, 1),
+		"basis と Basis の両方を持つ":      strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":"environment","Basis":"deploy-branch"`, 1),
+		"旧い形に Basis を混ぜる":           strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","Basis":"deploy-branch"`, 1),
+		"旧い形に BASIS を混ぜる":           strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","BASIS":"environment"`, 1),
+		"大文字の鍵で値を上書きする":             strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","Run_ID":"9"`, 1),
+		"旧い形の鍵が重複する":                strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","run_id":"9"`, 1),
+		"再確認の要素の鍵が重複する":             strings.Replace(testLegacyApprovalJSON, `"line":2,`, `"line":2,"line":3,`, 1),
+		"再確認の要素の鍵の大文字小文字が違う":        strings.Replace(testLegacyApprovalJSON, `"line":2,`, `"Line":2,`, 1),
+		"object の後に余分な内容":           testLegacyApprovalJSON + `{}`,
+		"object でない":                `[]`,
 	} {
 		t.Run(name+"は errRecord", func(t *testing.T) {
 			t.Parallel()
@@ -365,6 +375,76 @@ func Test_approvalRecord_UnmarshalJSON(t *testing.T) {
 			var got approvalRecord
 			require.ErrorIs(t, got.UnmarshalJSON([]byte(body)), errRecord)
 			require.ErrorIs(t, strictJSON([]byte(body), &got), errRecord)
+		})
+	}
+}
+
+func Test_exactKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最上位の鍵と値を、鍵の字面のまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := exactKeys([]byte(`{"a":1,"B":{"a":2}}`))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]json.RawMessage{"a": json.RawMessage(`1`), "B": json.RawMessage(`{"a":2}`)}, got)
+	})
+
+	for name, body := range map[string]string{
+		"重複した鍵":      `{"a":1,"a":2}`,
+		"object でない": `[1]`,
+		"閉じない":       `{"a":1`,
+		"余分な内容":      `{"a":1} 2`,
+		"空":          ``,
+	} {
+		t.Run(name+"は errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := exactKeys([]byte(body))
+			require.ErrorIs(t, err, errRecord)
+		})
+	}
+}
+
+func Test_keysOfShape(t *testing.T) {
+	t.Parallel()
+
+	t.Run("形の json の鍵の名前だけなら通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, keysOfShape(map[string]json.RawMessage{"line": nil, "approver": nil}, &reconfirmation{}))
+	})
+
+	for name, key := range map[string]string{"大文字小文字の違う鍵": "Line", "形に無い鍵": "basis"} {
+		t.Run(name+"は errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, keysOfShape(map[string]json.RawMessage{key: nil}, &reconfirmation{}), errRecord)
+		})
+	}
+}
+
+func Test_checkReconfirmationKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("null・空の配列・鍵の字面の合う要素は通る", func(t *testing.T) {
+		t.Parallel()
+
+		for _, raw := range []string{`null`, `[]`, `[{"line":2,"line_digest":"ld","run_id":"2","approver":"a"}]`} {
+			require.NoError(t, checkReconfirmationKeys(json.RawMessage(raw)), raw)
+		}
+	})
+
+	for name, raw := range map[string]string{
+		"配列でない":          `{}`,
+		"要素の鍵が重複する":      `[{"line":2,"line":3}]`,
+		"要素の鍵の大文字小文字が違う": `[{"Approver":"a"}]`,
+		"要素が object でない": `[1]`,
+	} {
+		t.Run(name+"は errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkReconfirmationKeys(json.RawMessage(raw)), errRecord)
 		})
 	}
 }

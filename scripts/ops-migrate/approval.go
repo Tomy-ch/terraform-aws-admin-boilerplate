@@ -225,22 +225,23 @@ func approvalBasis(env string) string {
 }
 
 // checkApproval は、この apply が組んだ承認の記録が、env の形（approvalBasis）の記録で、buildApproval の組める値で
-// あることを確かめます。旧い形（Basis が空）の記録は受けない。違えば errNotApproved です。
-func checkApproval(rec approvalRecord, m manifest, digest, version, env string) error {
+// あることを確かめます。旧い形（Basis が空）の記録は受けない。deployRef は checkApprovalValues と同じです。違えば
+// errNotApproved です。
+func checkApproval(rec approvalRecord, m manifest, digest, version, env, deployRef string) error {
 	if rec.Basis != approvalBasis(env) {
 		return xerrors.Wrapf(errNotApproved, "承認の記録の根拠の種類 %q が env %s の形ではありません", rec.Basis, env)
 	}
 
-	return checkApprovalValues(rec, m, digest, version, env)
+	return checkApprovalValues(rec, m, digest, version, env, deployRef)
 }
 
 // checkApprovalValues は、承認の記録が、同じ digest と版 ID の組に対する `<env>-ops-apply` の、run の ID を持つ記録で、
 // 根拠の種類ごとの値を持つことを確かめます。根拠の種類と env の組は呼び手が確かめる。
 //
-// basisDeployBranch の記録は、`refs/heads/` の ref・40桁の16進の sha・起動者を持ち、承認者と再確認を持たず、manifest は
-// approve の行を持たない。basisEnvironment と旧い形の記録は、承認者を持ち、ref・sha・起動者を持たず、再確認は
+// basisDeployBranch の記録は、deployRef（呼び手が宣言から引いた、その env のデプロイブランチの完全な ref）にちょうど
+// 一致する ref・40桁の16進の sha・起動者を持ち、承認者と再確認を持たず、manifest は approve の行を持たない。basisEnvironment と旧い形の記録は、承認者を持ち、ref・sha・起動者を持たず、再確認は
 // checkReconfirmations の条件を満たす。違えば errNotApproved です。
-func checkApprovalValues(rec approvalRecord, m manifest, digest, version, env string) error {
+func checkApprovalValues(rec approvalRecord, m manifest, digest, version, env, deployRef string) error {
 	switch {
 	case rec.ManifestDigest != digest || rec.VersionID != version:
 		return xerrors.Wrap(errNotApproved, "承認の記録が別の digest か版 ID の組のものです")
@@ -250,7 +251,7 @@ func checkApprovalValues(rec approvalRecord, m manifest, digest, version, env st
 		return xerrors.Wrap(errNotApproved, "承認の記録に run がありません")
 	}
 	if rec.Basis == basisDeployBranch {
-		return checkDeployBranchValues(rec, m)
+		return checkDeployBranchValues(rec, m, deployRef)
 	}
 	if rec.Approver == "" || rec.Ref != "" || rec.SHA != "" || rec.Actor != "" {
 		return xerrors.Wrap(errNotApproved, "承認の記録に承認者が無いか、デプロイブランチの記録の値があります")
@@ -259,10 +260,9 @@ func checkApprovalValues(rec approvalRecord, m manifest, digest, version, env st
 	return checkReconfirmations(rec, m)
 }
 
-func checkDeployBranchValues(rec approvalRecord, m manifest) error {
-	branch, ok := strings.CutPrefix(rec.Ref, "refs/heads/")
+func checkDeployBranchValues(rec approvalRecord, m manifest, deployRef string) error {
 	switch {
-	case !ok || branch == "" || !commitPattern.MatchString(rec.SHA) || rec.Actor == "":
+	case deployRef == "" || rec.Ref != deployRef || !commitPattern.MatchString(rec.SHA) || rec.Actor == "":
 		return xerrors.Wrap(errNotApproved, "デプロイブランチの承認の記録に ref・sha・起動者が欠けるか誤っています")
 	case rec.Approver != "" || len(rec.Reconfirmations) > 0:
 		return xerrors.Wrap(errNotApproved, "デプロイブランチの承認の記録が承認者か再確認を持ちます")
