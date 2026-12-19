@@ -166,7 +166,7 @@ func Test_resolveOU(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, orgTree())
-		_, err := resolveOU(testClient(f), []string{"Sandbox"})
+		_, err := resolveOU(testClient(f), []string{"Extra"})
 		require.ErrorIs(t, err, errOUNotFound)
 	})
 

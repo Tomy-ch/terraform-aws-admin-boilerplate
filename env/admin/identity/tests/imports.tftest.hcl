@@ -2,7 +2,7 @@
 # mock の provider からは import できないので、取り込み先をすべて override する。
 mock_provider "aws" {
   mock_data "aws_ssm_parameter" {
-    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\"}" }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012", arn = "arn:aws:sts::123456789012:assumed-role/tabp-admin-ci-plan/session" }
@@ -38,7 +38,7 @@ mock_provider "aws" {
   alias = "permission_set_owner"
 
   mock_data "aws_ssm_parameter" {
-    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\"}" }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012", arn = "arn:aws:sts::123456789012:assumed-role/tabp-admin-ci-plan/session" }
@@ -191,17 +191,17 @@ run "admin_identity_center" {
   }
 
   assert {
-    condition     = length(local.identity_center.management_assignments) == 5 && length(local.identity_center.member_assignments) == 25
-    error_message = "管理アカウントの割当は permission set 5つ、メンバー6つへの割当は organization_admin の外の4つずつと、security への audit_reader の1つです。"
+    condition     = length(local.identity_center.management_assignments) == 5 && length(local.identity_center.member_assignments) == 21
+    error_message = "管理アカウントの割当は permission set 5つ、メンバー5つへの割当は organization_admin の外の4つずつと、security への audit_reader の1つです。"
   }
 
   assert {
     condition = (
-      toset([for a in local.identity_center.member_assignments : a.account if a.group == "operators"]) == toset(["security", "log-archive", "dev", "stg", "prd", "sandbox"]) &&
+      toset([for a in local.identity_center.member_assignments : a.account if a.group == "operators"]) == toset(["security", "log-archive", "dev", "stg", "prd"]) &&
       toset([for a in local.identity_center.member_assignments : a.permission_set if a.group == "operators"]) == toset(["read_only", "terraform_plan", "billing", "support"]) &&
       toset([for a in local.identity_center.member_assignments : a.group]) == toset(["operators", "auditors"])
     )
-    error_message = "メンバーへの割当が、6つのメンバーアカウントへ organization_admin の外の4つを operators の group で割り当てていません。"
+    error_message = "メンバーへの割当が、5つのメンバーアカウントへ organization_admin の外の4つを operators の group で割り当てていません。"
   }
 
   assert {
@@ -271,11 +271,6 @@ run "admin_identity_center" {
     override_during = plan
     values          = { id = "222222222222", arn = "arn:aws:organizations::123456789012:account/o-exampleorg/222222222222" }
   }
-  override_resource {
-    target          = module.organization_baseline.module.organization.aws_organizations_account.this["sandbox"]
-    override_during = plan
-    values          = { id = "222222222222", arn = "arn:aws:organizations::123456789012:account/o-exampleorg/222222222222" }
-  }
 }
 
 # identity_center を null にした採用者（docs/setup/bootstrap.md 段3）の形。organization-baseline の出力だけを差し替え、
@@ -287,7 +282,7 @@ run "without_identity_center" {
     target = module.organization_baseline
     outputs = {
       break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
-      account_ids                  = { security = "111111111111", "log-archive" = "222222222222", dev = "111111111111", stg = "111111111111", prd = "222222222222", sandbox = "222222222222" }
+      account_ids                  = { security = "111111111111", "log-archive" = "222222222222", dev = "111111111111", stg = "111111111111", prd = "222222222222" }
       account_ids_parameter_arn    = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/organization-baseline/account-ids"
       bootstrapping_account_ids    = {}
       bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
@@ -335,7 +330,7 @@ run "check_plan" {
   command = plan
 }
 
-# 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
+# 払い出しは dev・stg・prd の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
 # 決定10）。払い出しの boundary と契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
 run "no_service_provisioning" {
   command = plan

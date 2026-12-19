@@ -46,12 +46,12 @@ var inspectorStatuses = []string{"ENABLING", "ENABLED", "DISABLING", "DISABLED",
 type inspectorDecl struct {
 	scans       []inspectorScan
 	unavailable []string
-	// targets は、final_targets の inspector-scans の OU の名前。
+	// targets は、policy_targets の inspector-scans の OU の名前。
 	targets []string
 	shape   inspectorShape
 }
 
-// readInspectorDecl は、policies.tf の inspector_scan_types・inspector_code_unavailable_regions・final_targets の
+// readInspectorDecl は、policies.tf の inspector_scan_types・inspector_code_unavailable_regions・policy_targets の
 // inspector-scans と、委任管理者の指定のリージョンの集合を読む。Terraform を起動せず、読めない宣言の形は errDeclShape。
 func readInspectorDecl(o options) (inspectorDecl, error) {
 	shape, err := readInspectorShape(o)
@@ -104,7 +104,7 @@ func readInspectorDecl(o options) (inspectorDecl, error) {
 		return inspectorDecl{}, xerrors.Wrap(errDeclShape, "locals の inspector_code_unavailable_regions が文字列の並びではありません")
 	}
 
-	targets, err := readFinalTargets(body, inspectorPolicyKey)
+	targets, err := readPolicyTargets(body, inspectorPolicyKey)
 	if err != nil {
 		return inspectorDecl{}, err
 	}

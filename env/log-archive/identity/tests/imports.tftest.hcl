@@ -12,9 +12,8 @@ mock_provider "aws" {
   mock_data "aws_organizations_organization" {
     defaults = { master_account_id = "999999999999" }
   }
-  # sandbox も載る共有の ID の一覧。Config の送信元に sandbox が入らないことを見る。
   mock_data "aws_ssm_parameter" {
-    defaults = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\"}" }
+    defaults = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\"}" }
   }
   mock_data "aws_kms_alias" {
     defaults = { target_key_id = "1234abcd-12ab-34cd-56ef-1234567890ab" }
@@ -356,7 +355,7 @@ run "audit_evidence_sources_from_shared_ids" {
       config_account_ids            = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"])
       guardduty_finding_account_ids = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"])
     }
-    error_message = "audit-evidence の boundary の送信元が、Config は管理アカウントと共有の ID の一覧の sandbox を除く6つの env、GuardDuty は共有の ID の一覧の sandbox を除く値と管理アカウントになっていません。"
+    error_message = "audit-evidence の boundary の送信元が、Config は管理アカウントと config_source_envs の6つの env、GuardDuty は共有の ID の一覧から guardduty_retired_envs を除いた値と管理アカウントになっていません。"
   }
 
   # module の呼び出しは、送信元の local をそのまま渡す（terraform test は子 module の resource を読めないので、渡し方を字面で見る）。
@@ -408,18 +407,6 @@ run "guardduty_finding_accounts_match_workload_root" {
   }
 }
 
-# 外す env が共有のアカウントの ID の一覧に無ければ、plan で止まる（docs/setup/audit-evidence.md の 6）。
-run "retired_env_missing_from_shared_list_fails" {
-  command = plan
-
-  override_data {
-    target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\"}" }
-  }
-
-  expect_failures = [data.aws_ssm_parameter.account_ids]
-}
-
 # 退役の中間状態（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。共有の一覧に、workload root だけが
 # guardduty_retired_envs に足した env（legacy）を置く。identity root は自分の退役の一覧の env だけを除くので、legacy の ID を保持し、
 # workload root と同じ一覧から引く集合（legacy も除く）との差はその ID だけになる。workload root の値はこの root のテストから
@@ -431,13 +418,13 @@ run "guardduty_retiring_account_at_cap" {
 
   override_data {
     target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\",\"legacy\":\"888888888888\"}" }
+    values = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"old\":\"777777777777\",\"legacy\":\"888888888888\"}" }
   }
 
   # identity root の集合は、共有の一覧と管理アカウントから自分の退役の一覧の env を除いたもので、legacy の ID を含む。
   assert {
     condition = local.guardduty_finding_account_ids == toset([
-      for e, id in { admin = "999999999999", security = "222222222222", "log-archive" = "111111111111", dev = "444444444444", stg = "555555555555", prd = "666666666666", sandbox = "777777777777", legacy = "888888888888" } : id if !contains(local.guardduty_retired_envs, e)
+      for e, id in { admin = "999999999999", security = "222222222222", "log-archive" = "111111111111", dev = "444444444444", stg = "555555555555", prd = "666666666666", old = "777777777777", legacy = "888888888888" } : id if !contains(local.guardduty_retired_envs, e)
     ]) && contains(local.guardduty_finding_account_ids, "888888888888") && contains(local.guardduty_finding_account_ids, "222222222222")
     error_message = "identity root の GuardDuty の集合が、共有の一覧と管理アカウントから自分の guardduty_retired_envs を除いたものでないか、workload root だけが外した env の ID か委任管理者の ID を含んでいません。"
   }
@@ -451,9 +438,18 @@ run "guardduty_retiring_account_at_cap" {
     )
     error_message = "identity root の集合と、同じ一覧から legacy も除いた集合の差が legacy の ID だけになっていないか、件数が退役の一覧を除いた8件になっていません。"
   }
+
+  # Config の送信元は config_source_envs の6つだけで、共有の一覧の残り（old・legacy）を入れない。GuardDuty との差はその2つの ID。
+  assert {
+    condition = (
+      local.audit_evidence_sources.config_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"]) &&
+      setsubtract(local.audit_evidence_sources.guardduty_finding_account_ids, local.audit_evidence_sources.config_account_ids) == toset(["777777777777", "888888888888"])
+    )
+    error_message = "audit-evidence の boundary の送信元が、Config は config_source_envs の6つの env の ID だけ、GuardDuty との差は共有の一覧の残りの2つの ID になっていません。"
+  }
 }
 
-# 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
+# 払い出しは dev・stg・prd の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
 # 決定10）。払い出しの boundary と契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
 run "no_service_provisioning" {
   command = plan
