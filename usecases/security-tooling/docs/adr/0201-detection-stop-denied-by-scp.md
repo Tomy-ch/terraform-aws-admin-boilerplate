@@ -44,6 +44,10 @@ AWS の仕様のうち、この決定が依る事実は次である。
 
    `<p>` は `<project>-security-sec-cloudtrail-logs` である。名前はこのユースケースの README の固定の名前に揃える。Config が引き受ける role の名前（`<project>-security-sec-config-org`）は、この表が決め、wildcard を付けずに名指す。role は security-tooling/ADR-0302 (organization-config-aggregator) がこの名前で置く。GuardDuty の通知の構成物の名前は、この表が決める。rule は `<project>-security-sec-guardduty` と、接頭辞 `<project>-security-sec-guardduty-` の名前、alarm は同じ接頭辞の名前である。dead-letter queue は同じ接頭辞の名前（`<project>-security-sec-guardduty-dlq`）で、その鍵の alias は `alias/<project>-security-sec-guardduty-dlq` である。構成物は security-tooling/ADR-0103 (guardduty-finding-notification) がこの名前で置き、rule は default の event bus に置く。この接頭辞は、このユースケースが通知の経路の rule・alarm・queue と、queue の鍵の alias に使う名前として決める。ほかの rule・alarm・queue・alias と、custom の event bus の名前には使わない（名前の約束で、検査は持たない）。文は、Resource に当たる ARN について、表の Action を security の CI の apply のほか（`DenyGuardDutyNotificationQueueChange` は、決定2 の root のセッションも除く）に拒む。rule の接頭辞は、名前がこの接頭辞で始まる custom の event bus の下の rule にも当たる。通知の経路でない資源も、ARN が当たれば対象に入る。要求が評価に載せる ARN が文の Resource に当たる限り、文が付く OU のどのアカウントでも、決定2 の例外のほかの主体は、その資源に表の Action を呼べない。決定2 の例外は、この SCP が拒まないというだけで、その主体に権限を与えるものではない。
 
+   <!-- sample:begin -->
+   このリポジトリの開発に使う組織では、`DenySecurityHubChange` の「構成物の実装」に、security のアカウントの標準の購読が加わる。購読は月に1回の点検の間だけ在り、security の CI の apply が置いて外す（security-tooling/ADR-0404 (security-hub-cspm-not-managed) の「このリポジトリの運用（公式推奨からの逸脱）」）。外す `BatchDisableStandards` は、決定2 の例外の role だけが呼ぶ。文の Action と Resource は変えない。
+   <!-- sample:end -->
+
 2. 例外は、security のアカウントの CI の apply の role の ARN（`arn:aws:iam::<security のアカウントの ID>:role/<project>-security-ci-apply`）1つとし、`ArnNotLike` の `aws:PrincipalArn` で外す。アカウントの ID を ARN に入れ、名前だけでは当てない。Workloads の主体は同じ名前の role を作っても例外に入らず、そこではこの SCP が例外なしに効く。 `DenyGuardDutyNotificationQueueChange` だけは、これに加えて、`sts:AssumeRoot` の root のセッションを `Null` の `aws:AssumedRoot` で外す。`sqs:SetQueueAttributes` は、管理アカウントの主体が、閉め出された queue policy を解く回復の Action だからである（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定8、`PLAN-ORG-04`）。
 3. `DenyOrganizationTrailStop` は例外を置かない。security の CI の apply の role はこの2つの Action を持たない。組織の trail を消すときは、管理アカウントの主体が消す。
 4. 管理アカウントでだけ呼ぶ Action（委任管理者の指定と解除。`guardduty:DisableOrganizationAdminAccount`・`inspector2:DisableDelegatedAdminAccount`・`securityhub:DisableOrganizationAdminAccount`・`macie2:DisableOrganizationAdminAccount`・`cloudtrail:DeregisterOrganizationDelegatedAdmin`・`organizations:DeregisterDelegatedAdministrator`）は入れない。SCP は管理アカウントに効かず、入れると拒んでいると読める文が残る。
@@ -51,6 +55,7 @@ AWS の仕様のうち、この決定が依る事実は次である。
 6. 検知の有効化（`guardduty:CreateDetector`・`inspector2:Enable`・`macie2:EnableMacie`・`securityhub:EnableSecurityHub`・`securityhub:CreateFindingAggregator`）も拒む。検知の有効化は、委任管理者の組織の設定、security の CI の apply、Organizations の有効化の policy（Inspector。security-tooling/ADR-0401）が行い、メンバーが自分で有効にする経路を置かない。メンバーの主体が有効にした設定は、`deny-detection-stop` の下では break-glass も消せず、課金が残る。
 7. `deny-detection-stop` は本体だけを置き、どこにも付けない（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定4）。Security・Workloads へ付けるのは、security の CI の apply の例外が効くことを確かめる手順を持つ別の変更とする。付けるまで、決定1 の Action はどの OU でも拒まれない。
 8. 守る構成物を足す変更（GuardDuty の publishing destination・threat list、Security Hub の新しい形など）は、その構成物を変える Action を同じ変更でこの SCP の文と `PLAN-ORG-12` に足す。
+   このリポジトリの開発に使う組織の標準の購読（security-tooling/ADR-0404 の「このリポジトリの運用（公式推奨からの逸脱）」）は、この決定の「守る構成物を足す変更」に当たる。購読を止める Action（`securityhub:BatchDisableStandards`）は決定1 の文と `PLAN-ORG-12` に既に在り、足す Action は無い。購読を置く Action（`securityhub:BatchEnableStandards`）は検知を止めも隠しもしないので、文に足さない。 <!-- sample:line -->
 
 ## 検討した代替案
 
@@ -129,6 +134,7 @@ Service Authorization Reference（2026-12-06 に取得。`sqs:` は 2026-12-08�
 ## 影響
 
 - Security Hub を local configuration で使うと、メンバーの env の CI が自分のコントロールを無効にする要求（`UpdateStandardsControl`・`BatchUpdateStandardsControlAssociations`・`BatchDisableStandards`）を、`DenySecurityHubChange` が Workloads で拒む。この SCP は central configuration か declarative policy を前提にし、local configuration を採る変更は同じ変更で `DenySecurityHubChange` の例外か付け先を改める
+- このリポジトリの開発に使う組織の標準の購読（security-tooling/ADR-0404 の「このリポジトリの運用（公式推奨からの逸脱）」）は、security のアカウントだけに、決定2 の例外の role が置く。メンバーの env の CI の要求を増やさないので、上の項の付け先と例外の変更は要らない。組織の方式を決めるものではなく、見直し条件の「Security Hub の設定の方式を決めたとき」には当たらない <!-- sample:line -->
 - GuardDuty の組織の設定（auto-enable）がメンバーの detector をメンバーの主体で作るなら、`guardduty:CreateDetector` がそれを拒む。service-linked role で作るなら SCP は効かない。GuardDuty を置く変更は、作る主体を公式の文書で確かめ、メンバーの主体なら同じ変更でこの文を改める
 - `DenyMacieChange` は、抑止（`ARCHIVE`）と保存した検索（`NOOP`）が共用する `macie2:CreateFindingsFilter` と `macie2:UpdateFindingsFilter` を区別しないため、Security・Workloads では、決定2 の例外を除き、保存した検索の作成と変更も拒む
 - security の CI の apply の role の名前を変える変更は、この SCP の例外も改める

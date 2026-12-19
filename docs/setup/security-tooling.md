@@ -14,6 +14,7 @@ security のアカウントの GuardDuty の finding を、`ops-notification` �
 | security のアカウントを読める人 | Macie の session・組織の設定・メンバーの状態・自動の機微データ検出の確かめ（3.8） |
 | break-glass を使える人 | 使用の alarm が Slack まで届くことの確かめ（3.9） |
 | security のアカウントを読める人 | IAM Access Analyzer の組織の外部アクセスの analyzer の確かめ（3.10） |
+| security のアカウントを読める人と、請求を読める人 | Security Hub CSPM の費用の確かめ（3.11） |
 
 この手順書の make の入口は、region を security の workload root（`env/security`）の provider の region から読む。通知の経路は、その1リージョンにだけ在る。ほかのリージョンの finding は通知されない。
 
@@ -219,6 +220,16 @@ make setup-security-tooling-access-analyzer-check PROFILE=<security の profile>
 - 使うリージョンごとに、type が `ORGANIZATION` の analyzer の一覧を読み、ちょうど1つで、名前が宣言の名前で、type が `ORGANIZATION` で、状態が `ACTIVE` であることを見る。0件・2件以上・名前の違い・type の違い・`ACTIVE` でない状態と、読めなかった一覧は `❌` で、ほかのリージョンへ進む。宣言の外の analyzer の名前は出さない。状態が `ACTIVE` でなければ、`statusReason` の code を添える
 - `DISABLED` は、委任管理者の指定か信頼アクセスが外れたときに現れる（IAM User Guide）。`make setup-organization-baseline-delegated-admin-check`・`-service-access-check` で、管理アカウントの側を確かめる。`FAILED` は、メンバーアカウントの service-linked role を作れなかったときに現れる（IAM Access Analyzer API Reference）
 
+### 3.11 Security Hub CSPM の費用を確かめる
+
+Security Hub CSPM の標準を組織で有効にするかを決める前に行う（[README](../../usecases/security-tooling/README.md#security-hub-cspm-の標準を有効にするか)）。読み取りだけで行う。
+
+1. security のアカウントの使うリージョンごとに、有効な標準を `aws securityhub get-enabled-standards` で読む。
+2. 同じアカウントとリージョンごとに、Security Hub CSPM のコンソールの Usage を読む。security check と finding の数と、無料期間の残りが出る（Security Hub User Guide）。値はそのアカウントとリージョンの分だけである。
+3. 無料期間の中なら、同じアカウントとリージョンで使い続けたときの月の費用の見積もりを読む（AWS Security Hub CSPM の料金の頁）。期間が終わっていれば、請求で Security Hub CSPM と AWS Config の額を読む。
+4. メンバーのアカウントに広げたときの額は、security check の単価、finding の取り込みの単価と月の無料の枠、構成項目の単価（料金の頁）を使い、アカウントとリージョンの数と資源の数から見積もる。
+5. 額と、それを保守費として出せるかを、費用の持ち主と相談する。
+
 ## 4. 確かめていないこと
 
 - 組織の analyzer が、メンバーアカウントの資源の外部アクセスを実際に finding にすること。3.10 は analyzer の状態だけを見る
@@ -237,3 +248,4 @@ make setup-security-tooling-access-analyzer-check PROFILE=<security の profile>
 - GuardDuty が、folder の在る GuardDuty の受けの Bucket へ finding を書けること。3.6 が状態と、最初の finding の後のアクセスログと replica を読むまで分からない
 - 書き出し先の作成のときに、GuardDuty が呼び手の資格情報で受けの Bucket を確かめるか。security の CI の role は受けの Bucket への `s3:GetBucketLocation`・`s3:PutObject` を持つが、受けの Bucket の Bucket Policy はその role を許さないので、確かめるならその要求は拒まれる（作成の結果への影響は未確認）
 - `get-findings-statistics` の `COUNT_BY_SEVERITY` が、archived の finding を数えるか（数えなければ、archived の finding だけを持つ detector を 0 件と読んで消す）
+- 委任管理者の指定が、security のアカウントで既定の標準も有効にするか（Security Hub User Guide の指定の頁は書いていない）。3.11 の手順1 は、指定の後の状態を読むだけである
