@@ -114,6 +114,7 @@
       "resource.aws_scheduler_schedule_group": {"executes_code": false},
       "resource.aws_security_group": {"executes_code": false},
       "resource.aws_securityhub_organization_admin_account": {"executes_code": false},
+      "resource.aws_securityhub_standards_subscription": {"executes_code": false},
       "resource.aws_sns_topic": {"executes_code": false},
       "resource.aws_sns_topic_policy": {"executes_code": false},
       "resource.aws_spot_fleet_request": {"executes_code": true, "body_args": ["launch_specification.user_data"]},

@@ -448,7 +448,7 @@ locals {
     [for s in [{ Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.account_ids_parameter_arn }] : s if local.management],
     [for a in local.shared_account_ids_parameter_arns : { Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = a }],
     # log-archive の鍵は、この provider のリージョンに在ることを前提にする。鍵の ID は入力に持たないので、要求の alias の名前で限る（決定17）。
-    # 記録の鍵の alias は、identity root の plan が記録の鍵の ARN を引くためのもの（決定27）。
+    # 記録の鍵の alias は、identity root の plan が記録の鍵の ARN を引くためのもの（決定24）。
     [for id in compact([var.log_archive_account_id]) : {
       Sid       = "DescribeLogArchiveKeys"
       Effect    = "Allow"
@@ -475,7 +475,7 @@ locals {
   ) : []
   # audit-evidence（log-archive）: アクセスログの Log Group と配送先、保管庫と2つの受けの Bucket の配送元、保管庫の途絶の alarm、
   # 受けの Bucket の複製の alarm（GuardDuty は finding の所属アカウントごと）。ops-ledger（log-archive）: 記録の Bucket のアクセスログの
-  # Log Group と配送先と、記録の Bucket の配送元（決定27）。
+  # Log Group と配送先と、記録の Bucket の配送元（決定24）。
   audit_access_log            = "${local.usecase_iam_all["audit-evidence"].prefix}access-log"
   audit_log_group_names       = local.object_lock_configurable ? [local.audit_access_log, local.ops_ledger_access_log] : []
   audit_delivery_sources      = local.object_lock_configurable ? concat([for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"], [local.ops_ledger_access_log]) : []
@@ -713,6 +713,9 @@ locals {
     local.security_tooling_finding_export_destination_statements,
     local.security_tooling_macie_manage_statements,
     local.security_tooling_analyzer_manage_statements,
+    # sample:begin
+    local.security_tooling_securityhub_manage_statements,
+    # sample:end
     [
       # aggregator の削除と tag の書き込みは与えない（決定18）。削除は、集めたデータも消す。
       { Sid = "PutConfigAggregator", Effect = "Allow", Action = "config:PutConfigurationAggregator", Resource = local.config_aggregator_arn, Condition = { Null = { "aws:TagKeys" = "true" } } },
@@ -779,6 +782,25 @@ locals {
       Resource  = "*"
       Condition = { StringNotEquals = { "aws:RequestedRegion" = local.used_regions } }
   }] : s if local.security && length(statements) > 0] }
+  # sample:begin
+  # このリポジトリの開発に使う組織の、security のアカウントの Security Hub CSPM の標準の購読（security-tooling/ADR-0404 の
+  # 「このリポジトリの運用（公式推奨からの逸脱）」）。Provider の購読の resource は、作成に BatchEnableStandards、読みと待ちに
+  # GetEnabledStandards、削除に BatchDisableStandards を呼ぶ。3つとも resource 型 hub を持つ（Service Authorization Reference）ので、
+  # Resource を使うリージョンの hub の ARN に限り、DenySecurityHubOutsideUsedRegions で使うリージョンの外を拒む（ADR-0209 決定4）。
+  securityhub_hub_arns                           = [for r in local.used_regions : "arn:${data.aws_partition.current.partition}:securityhub:${r}:${data.aws_caller_identity.current.account_id}:hub/default"]
+  security_tooling_securityhub_manage_statements = [for s in [{ Sid = "ManageSecurityHubStandards", Effect = "Allow", Action = ["securityhub:BatchDisableStandards", "securityhub:BatchEnableStandards"], Resource = local.securityhub_hub_arns }] : s if length(local.used_regions) > 0]
+  security_tooling_securityhub_read_statements   = [for s in [{ Sid = "ReadSecurityHubStandards", Effect = "Allow", Action = "securityhub:GetEnabledStandards", Resource = local.securityhub_hub_arns }] : s if length(local.used_regions) > 0]
+  securityhub_region_deny = { for role, statements in {
+    plan  = local.security_tooling_securityhub_read_statements
+    apply = concat(local.security_tooling_securityhub_read_statements, local.security_tooling_securityhub_manage_statements)
+    } : role => [for s in [{
+      Sid       = "DenySecurityHubOutsideUsedRegions"
+      Effect    = "Deny"
+      Action    = sort(flatten([for st in statements : st.Action]))
+      Resource  = "*"
+      Condition = { StringNotEquals = { "aws:RequestedRegion" = local.used_regions } }
+  }] : s if local.security && length(statements) > 0] }
+  # sample:end
   security_tooling_read_statements = concat(
     [
       { Sid = "ReadSecurityToolingRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["security-tooling"] },
@@ -790,6 +812,9 @@ locals {
     local.security_tooling_finding_export_read_statements,
     local.security_tooling_macie_read_statements,
     local.security_tooling_analyzer_read_statements,
+    # sample:begin
+    local.security_tooling_securityhub_read_statements,
+    # sample:end
     [
       # DescribeConfigurationAggregators は resource-level 権限を持たない（Service Authorization Reference）。aggregator を置く
       # provider の region の endpoint への要求に限る。
@@ -1761,6 +1786,9 @@ locals {
       local.delegated_admin_region_deny.plan,
       local.finding_export_region_deny.plan,
       local.macie_region_deny.plan,
+      # sample:begin
+      local.securityhub_region_deny.plan,
+      # sample:end
     )
 
     apply = concat([
@@ -1781,7 +1809,11 @@ locals {
         Resource  = local.anomaly_detection_arns
         Condition = { Null = { "aws:ResourceTag/${local.bootstrap_tag_key}" = "false" } }
       },
-    ], local.baseline_region_deny.apply, local.finding_export_region_deny.apply, local.macie_region_deny.apply)
+      # sample:replace-begin
+    ], local.baseline_region_deny.apply, local.finding_export_region_deny.apply, local.macie_region_deny.apply, local.securityhub_region_deny.apply)
+    # sample:replace-with
+    # = ], local.baseline_region_deny.apply, local.finding_export_region_deny.apply, local.macie_region_deny.apply)
+    # sample:replace-end
 
     apply_identity = concat(
       # 同じ Resource を使う読み取り操作を1文にまとめ、inline policy の文字数を抑える（決定21）。
@@ -1928,5 +1960,12 @@ resource "aws_iam_role_policy" "this" {
       )
       error_message = "ops_ledger_key_arn は、log-archive のほかの env で、log_archive_account_id のアカウントの、role と同じ partition とリージョンの鍵の完全な ARN にしてください。"
     }
+
+    # 移行が消す Topic は自分の env の接頭辞の下で、Terraform が置く Topic の名前とどちら向きにも前方一致しない（決定24 の書き込みの操作）。
+    precondition {
+      condition     = alltrue([for n in var.ops_topic_deletions : startswith(n, "${var.name_prefix}-") && length(n) > length(var.name_prefix) + 1 && !anytrue([for o in local.ops_regional_names : startswith(n, o.topic) || startswith(o.topic, n)])])
+      error_message = "ops_topic_deletions の名前は `<name_prefix>-` で始めてその後ろを空にせず、Terraform が置く Topic（`<name_prefix>-ops-notification` ほか）の名前とどちら向きにも前方一致させないでください。"
+    }
+
   }
 }

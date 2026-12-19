@@ -66,6 +66,16 @@ var manifest = []domain{
 		checks:  []string{"dependency-review"},
 	},
 	{
+		// このリポジトリの開発に使う組織の、security のアカウントの Security Hub CSPM の標準の購読
+		// （security-tooling/ADR-0404 の「このリポジトリの運用（公式推奨からの逸脱）」）。
+		name: "securityhub-standards",
+		paths: []string{
+			"usecases/security-tooling/securityhub-standards.tf",
+			"usecases/security-tooling/internal/securityhub-standards",
+			"usecases/security-tooling/tests/securityhub_standards.tftest.hcl",
+		},
+	},
+	{
 		name: "sample-remove",
 		paths: []string{
 			"scripts/sample-remove",
