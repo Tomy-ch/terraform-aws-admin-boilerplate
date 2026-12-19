@@ -864,6 +864,9 @@ sample_env_only_apply_denies := {"security": {"DenySecurityHubOutsideUsedRegions
 
 sample_regional_denies := {"DenySecurityHubOutsideUsedRegions"}
 
+# env を限った Deny を持つ env は、宣言（JSON）の env と、上の宣言の env の和。宣言（JSON）から env が消えても、上の Deny を求める。
+env_only_envs := {env | some env, _ in wl.env_only_apply_denies} | {env | some env, _ in sample_env_only_apply_denies}
+
 # sample:end
 # sample:replace-begin
 env_apply_denies(env) := {sid | some sid in wl.env_only_apply_denies[env]} | object.get(sample_env_only_apply_denies, env, set())
@@ -872,12 +875,25 @@ env_apply_denies(env) := {sid | some sid in wl.env_only_apply_denies[env]} | obj
 # = env_apply_denies(env) := {sid | some sid in wl.env_only_apply_denies[env]}
 # sample:replace-end
 
-all_env_apply_denies := {sid | some env, _ in wl.env_only_apply_denies; some sid in env_apply_denies(env)}
+# sample:replace-begin
+all_env_apply_denies := {sid | some env in env_only_envs; some sid in env_apply_denies(env)}
 
+# sample:replace-with
+# = all_env_apply_denies := {sid | some env, _ in wl.env_only_apply_denies; some sid in env_apply_denies(env)}
+# sample:replace-end
+
+# sample:replace-begin
 required_env_apply_denies := env_apply_denies(lib.instance_env) if {
 	is_string(lib.instance_env)
-	lib.instance_env in object.keys(wl.env_only_apply_denies)
+	lib.instance_env in env_only_envs
 } else := set()
+
+# sample:replace-with
+# = required_env_apply_denies := env_apply_denies(lib.instance_env) if {
+# = 	is_string(lib.instance_env)
+# = 	lib.instance_env in object.keys(wl.env_only_apply_denies)
+# = } else := set()
+# sample:replace-end
 
 # リージョンの集合（repository-wide/ADR-0209。宣言 default_regions）を持たない partition では、Terraform はリージョンを限る
 # Deny（宣言 regional_denies）を、それが覆う Allow ごと置かない。partition は apply の role の policy の ARN から1つに決める。

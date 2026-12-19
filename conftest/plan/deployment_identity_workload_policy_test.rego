@@ -279,9 +279,17 @@ messages_for(rcs, d) := msgs if {
 messages(workload) := messages_for(world(workload, valid_boundary, valid_apply), decl)
 
 # env security の instance の評価（plan.deployment_identity_instances が lib.instance_env を与える）。
+# sample:replace-begin
+# security の instance の一般の評価。sample の Deny（sample_env_only_apply_denies）は、それを主題にするテストが見る。
 security_messages_for(rcs, d) := msgs if {
-	msgs := messages_for(rcs, d) with data.plan.lib.instance_env as "security"
+	msgs := messages_for(rcs, d) with data.plan.lib.instance_env as "security" with p.sample_env_only_apply_denies as {}
 }
+
+# sample:replace-with
+# = security_messages_for(rcs, d) := msgs if {
+# = 	msgs := messages_for(rcs, d) with data.plan.lib.instance_env as "security"
+# = }
+# sample:replace-end
 
 security_messages(security_tooling) := security_messages_for(security_world(security_tooling), decl)
 
@@ -893,6 +901,16 @@ test_pass_sample_securityhub_deny_present_in_security if {
 
 test_pass_sample_securityhub_deny_exempt_without_region_set if {
 	not fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs(in_partition(bootstrap_denies, "aws-cn"), real_regional_decl))
+}
+
+# 宣言（JSON）が env を限った Deny を1つも持たなくても、security では sample の Deny を求める。
+no_env_decl := json.patch(decl, [
+	{"op": "replace", "path": "/workload/env_only_apply_denies", "value": {}},
+	{"op": "replace", "path": "/workload/regional_denies", "value": []},
+])
+
+test_violation_sample_securityhub_deny_missing_without_declared_env if {
+	fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs(valid_apply, no_env_decl))
 }
 
 test_violation_sample_securityhub_deny_outside_security if {
