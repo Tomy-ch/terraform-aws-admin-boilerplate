@@ -128,6 +128,8 @@ module "deployment_identity_dev" {
   project                     = "tabp"
   env                         = "dev"
   image_registry_repositories = ["app"]
+  # Policy Test の PLAN-OPS-08 が、移行の Topic の削除の文を plan で検査する（deployment-identity/ADR-0201 決定24）。
+  ops_topic_deletions = ["tabp-dev-ops-accept"]
   github = {
     owner               = "Tomy-ch"
     owner_id            = "182787471"

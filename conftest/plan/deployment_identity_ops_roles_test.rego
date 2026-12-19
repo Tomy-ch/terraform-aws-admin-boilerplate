@@ -111,7 +111,7 @@ test_violation_action_outside_closed_set if {
 	every pr in [
 		["ops_plan", {"Sid": "X", "Effect": "Allow", "Action": "s3:GetObjectVersion", "Resource": sprintf("%s/dev/*", [bucket])}],
 		["ops_apply", {"Sid": "X", "Effect": "Allow", "Action": "kms:ScheduleKeyDeletion", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/*"}],
-		["ops_apply", {"Sid": "X", "Effect": "Allow", "Action": "sns:DeleteTopic", "Resource": "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-x"}],
+		["ops_apply", {"Sid": "X", "Effect": "Allow", "Action": "sns:SetTopicAttributes", "Resource": "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-x"}],
 		["ops_verify", {"Sid": "X", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/dev/*", [bucket])}],
 		["ops_verify", {"Sid": "X", "Effect": "Allow", "Action": "cloudtrail:StopLogging", "Resource": "*"}],
 	] {
@@ -328,4 +328,97 @@ test_violation_malformed_declaration if {
 	] {
 		fixture.has("[PLAN-OPS-00] 宣言", p.deny) with input as input_of("dev", dev_statements) with data.policy_plan as with_ops_roles(d)
 	}
+}
+
+# 移行の Topic の削除（deployment-identity/ADR-0201 決定24 の書き込みの操作）。
+topic_delete(res) := {"Sid": "DeleteMigrationTopics", "Effect": "Allow", "Action": "sns:DeleteTopic", "Resource": res}
+
+with_topic_delete(s) := object.union(dev_statements, {"ops_apply": array.concat(
+	[x | some x in dev_statements.ops_apply; x.Effect == "Allow"],
+	[s, region_deny(["kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey", "s3:GetObjectVersion", "s3:ListBucketVersions", "s3:PutObject", "sns:DeleteTopic", "sns:GetTopicAttributes"])],
+)})
+
+test_pass_topic_delete_of_own_env if {
+	count(messages("dev", with_topic_delete(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept", "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops_b"])))) == 0
+}
+
+test_violation_topic_delete_shape if {
+	every s in [
+		topic_delete("arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"),
+		topic_delete([]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-*"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-?"]),
+		topic_delete(["arn:aws:sns:*:111111111111:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:*:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-stg-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-devx-ops"]),
+		topic_delete(["*"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-notification"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-notification-x"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:999999999999:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws:sns:eu-west-1:111111111111:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws-cn:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept", "*"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept", "arn:aws:sns:ap-northeast-1:111111111111:tabp-stg-ops-accept"]),
+		topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept", "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-*"]),
+		object.union(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]), {"Action": ["sns:DeleteTopic", "sns:GetTopicAttributes"]}),
+		object.union(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]), {"Condition": {"StringEquals": {"aws:ResourceTag/x": "y"}}}),
+	] {
+		fixture.has("[PLAN-OPS-08]", messages("dev", with_topic_delete(s)))
+	}
+}
+
+test_violation_topic_delete_outside_apply if {
+	every k in ["ops_plan", "ops_verify"] {
+		fixture.has("[PLAN-OPS-07]", messages("dev", with_statement(k, topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]))))
+	}
+}
+
+test_pass_topic_delete_near_managed_name if {
+	count(messages("dev", with_topic_delete(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-notif-x"])))) == 0
+}
+
+# 削除の範囲は前提の読み取りの Topic から読むので、それが無いか、アカウントが1つに決まらなければ落とす。
+test_violation_topic_delete_without_read_scope if {
+	good := topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"])
+	no_read := object.union(with_topic_delete(good), {"ops_apply": [x | some x in with_topic_delete(good).ops_apply; object.get(x, "Sid", "") != "ReadTargetTopics"]})
+	two_accounts := object.union(with_topic_delete(good), {"ops_apply": [y |
+		some x in with_topic_delete(good).ops_apply
+		y := widen_read(x)
+	]})
+	fixture.has("[PLAN-OPS-08]", messages("dev", no_read))
+	fixture.has("[PLAN-OPS-08]", messages("dev", two_accounts))
+}
+
+widen_read(x) := object.union(x, {"Resource": array.concat(x.Resource, ["arn:aws:sns:ap-northeast-1:999999999999:tabp-dev-*"])}) if x.Sid == "ReadTargetTopics"
+
+widen_read(x) := x if object.get(x, "Sid", "") != "ReadTargetTopics"
+
+# 前提の読み取りは us-east-1 の Topic も含むが、削除は provider の region（記録の Bucket の region）に限る。
+read_with_us_east_1(x) := object.union(x, {"Resource": array.concat(x.Resource, ["arn:aws:sns:us-east-1:111111111111:tabp-dev-*"])}) if x.Sid == "ReadTargetTopics"
+
+read_with_us_east_1(x) := x if object.get(x, "Sid", "") != "ReadTargetTopics"
+
+with_us_east_1_read(stmts) := object.union(stmts, {"ops_apply": [read_with_us_east_1(x) | some x in stmts.ops_apply]})
+
+test_pass_topic_delete_in_provider_region_with_us_east_1_read if {
+	count(messages("dev", with_us_east_1_read(with_topic_delete(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]))))) == 0
+}
+
+test_violation_topic_delete_outside_provider_region if {
+	fixture.has("[PLAN-OPS-08]", messages("dev", with_us_east_1_read(with_topic_delete(topic_delete(["arn:aws:sns:us-east-1:111111111111:tabp-dev-ops-accept"])))))
+	fixture.has("[PLAN-OPS-08]", messages("dev", with_us_east_1_read(with_topic_delete(topic_delete([
+		"arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept",
+		"arn:aws:sns:us-east-1:111111111111:tabp-dev-ops-accept",
+	])))))
+}
+
+# 記録の Bucket が無ければ provider の region を読めないので、削除の文を落とす。
+test_violation_topic_delete_without_ledger_bucket if {
+	stmts := with_topic_delete(topic_delete(["arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-ops-accept"]))
+	no_ledger := {k: [x | some x in v; not startswith(object.get(x, "Sid", ""), "Write"); not startswith(object.get(x, "Sid", ""), "Read"); not startswith(object.get(x, "Sid", ""), "List")] | some k, v in stmts}
+	kept := {k: array.concat(v, [x | some x in stmts[k]; object.get(x, "Sid", "") == "ReadTargetTopics"]) | some k, v in no_ledger}
+	fixture.has("[PLAN-OPS-08]", messages("dev", kept))
 }
