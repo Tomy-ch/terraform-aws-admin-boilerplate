@@ -547,6 +547,174 @@ run "rejects_25_image_registry_repositories" {
   expect_failures = [var.image_registry_repositories]
 }
 
+# ops_topic_deletions は自分の env の接頭辞の Topic の名前だけを受け、ops-apply の role に渡す（deployment-identity/ADR-0201 決定24）。
+run "accepts_ops_topic_deletions" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-accept"]
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(module.github_oidc.role_policies["ops_apply"]).Statement : s.Resource if s.Sid == "DeleteMigrationTopics"]) == ["arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-accept"]
+    error_message = "ops_topic_deletions が、ops-apply の role の Topic の削除の文に渡りません。"
+  }
+}
+
+run "rejects_ops_topic_deletions_of_other_env" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-stg-ops-accept"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_ops_topic_deletions_with_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-*"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "accepts_10_ops_topic_deletions_of_256_chars" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = [for i in range(10) : format("tabp-dev-%0247d", i)]
+  }
+}
+
+run "rejects_11_ops_topic_deletions" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = [for i in range(11) : "tabp-dev-ops-${i}"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_257_char_ops_topic_deletion" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = [format("tabp-dev-%0248d", 0)]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_duplicate_ops_topic_deletions" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-accept", "tabp-dev-ops-accept"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_ops_topic_deletions_without_suffix" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_ops_topic_deletions_under_managed_topic" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-notification"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_ops_topic_deletions_prefixing_managed_topic" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-noti"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "rejects_ops_topic_deletions_extending_managed_topic" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-notification-x"]
+  }
+
+  expect_failures = [var.ops_topic_deletions]
+}
+
+run "accepts_ops_topic_deletions_near_managed_topic" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    ops_topic_deletions          = ["tabp-dev-ops-notif-x"]
+  }
+}
+
 run "rejects_project_over_33_chars" {
   command = plan
 

@@ -247,6 +247,26 @@ override_resource {
   override_during = plan
 }
 
+# 段2 の記録の鍵の読み（repository-wide/ADR-0605 決定10）。鍵を探す ID はアカウントの ID の一覧の parameter から読み、
+# 返った鍵は organization_baseline の log-archive のアカウントの有効な鍵にする。
+override_data {
+  target          = data.aws_ssm_parameter.account_ids[0]
+  override_during = plan
+  values          = { insecure_value = "{\"log-archive\":\"111111111111\"}" }
+}
+
+override_data {
+  target          = module.deployment_identity.data.aws_kms_key.ops_ledger[0]
+  override_during = plan
+  values          = { arn = "arn:aws:kms:ap-northeast-1:111111111111:key/abcdef01-2345-6789-abcd-ef0123456789", aws_account_id = "111111111111", enabled = true, key_state = "Enabled" }
+}
+
 run "policy_input" {
   command = plan
+
+  # 段1 では parameter を読まない（新しい組織の初回の apply の前には無い）。
+  assert {
+    condition     = length(data.aws_ssm_parameter.account_ids) == (local.ops_ledger_key_lookup ? 1 : 0)
+    error_message = "アカウントの ID の一覧の parameter の読みが、ops-migrate の段（local.ops_ledger_key_lookup）に結び付いていません。"
+  }
 }
