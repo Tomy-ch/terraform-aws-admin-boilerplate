@@ -118,7 +118,7 @@ unsupported:
 
 ## 検証方法
 
-区分は「破棄すると認証や組織の構造を失う」（[scope.md 第11.1節](../../docs/v1.0-plan/scope.md)、[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定14）。sandbox での apply と destroy、残存検出を行わない。代わりに次を行う。
+実環境テスト（Integration / E2E）は持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)）。代わりに次を行う。
 
 - Unit Test（`terraform test` + `mock_provider`）: `internal/organization` が OU の木、policy の文書と付け先、文書の大きさ、メンバーアカウントの名前・メール・置く OU と立ち上げの SCP の付け先を、`internal/break-glass` が user・group・role・password policy と、メンバーの role を配る StackSet を、`internal/bootstrap-access` が立ち上げの読み取りの role を配る StackSet を、`internal/account-ids` がアカウントの ID の一覧の parameter と共有を、`internal/access` が permission set・排他の付与・inline policy の文と長さ・割当と、インスタンスと主体の parameter の検査を、`internal/ec2-report` が account status report の Bucket・Bucket Policy・鍵の Key Policy・role の信頼と inline policy を固定する。`tests/` が入力の検査と出力の配線を固定する
 - Policy Test: `plan.organization_baseline_scp`（`PLAN-ORG-*`）と `plan.organization_baseline_break_glass`（`PLAN-BG-*`）と `plan.organization_baseline_bootstrap_read`（`PLAN-BR-*`）と `plan.organization_baseline_access`（`PLAN-IDC-*`）と `plan.organization_baseline_ec2_report`（`PLAN-EC2R-*`）と `plan.iam_role_attachment_pairing`（`PLAN-ATTACH-*`）が、reference の mock の plan で見る。実 plan には掛けない。共有が組織の外の principal を許さないことは `plan.ram_resource_share`（`PLAN-RAM-01`）が見る
@@ -128,7 +128,7 @@ unsupported:
 
 人が行う手順は [`docs/setup/organization-baseline.md`](../../docs/setup/organization-baseline.md) が持つ。break-glass を実際に使えることは、45日より短い間隔（毎月）で人が確かめる。
 
-破棄しない形で検出できなくなる故障モード（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定17）:
+破棄しない形で検出できなくなる故障モード（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定12）:
 
 | 故障モード | 起きたときの症状 | 代わりに検出するもの |
 | --- | --- | --- |
@@ -179,7 +179,7 @@ unsupported:
 - account status report の出力を、呼び手と同じアカウントの Bucket に identity policy だけで書く形と、書き込みに `s3:PutObject` と鍵の生成が要ること（AWS Organizations User Guide。鍵は Key Policy が名指す。[organization-baseline/ADR-0102](docs/adr/0102-ec2-account-status-report.md) 決定1・3）
 - `ec2:StartDeclarativePoliciesReport`・`ec2:DescribeDeclarativePoliciesReports` を Resource `"*"` で、要約の読み取りと取り消しを `declarative-policies-report` の resource で与える（Service Authorization Reference）
 - `deny-baseline-stop` を1つの SCP のまま2つの文に分け、Config の Action の文にだけ sandbox の Config の検証の role の例外を足す（[account-baseline/ADR-0201](../account-baseline/docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md) 決定2）。明示の Deny は1つでも当たれば Deny になるので、同じ Action を両方の文に置かない（IAM User Guide「How AWS enforcement code logic evaluates requests to allow or deny access」）。否定の演算子に並べた値は NOR で評価され、ARN の演算子は ARN を成分ごとに比べるので、アカウントの欄を ID に固定した値は、ほかのアカウントの同じ名前の role に当たらない（同「Conditions with multiple context keys or values」「IAM JSON policy elements: Condition operators」）。`aws:PrincipalArn` には role の ARN を書き、引き受けたセッションの ARN を書かない（同「AWS global condition context keys」）。Config の7つの Action の名前（Service Authorization Reference の AWS Config）。SCP の文の変更は付いているすべてのアカウントに直ちに効き、SCP は権限を与えない（AWS Organizations User Guide「Updating organization policies with AWS Organizations」「Service control policies (SCPs)」）
-- `deny-baseline-stop` の3つ目の文で、既定の VPC と既定の subnet の作成（`ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet`）を、CI の apply の role を含むどの主体にも拒む（[account-baseline/ADR-0201](../account-baseline/docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md) 決定7、[account-baseline/ADR-0106](../account-baseline/docs/adr/0106-no-default-vpc.md) 決定4）。主体の例外の条件を持たない
+- `deny-baseline-stop` の3つ目の文で、既定の VPC と既定の subnet の作成（`ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet`）を、CI の apply の role を含むどの主体にも拒む（[account-baseline/ADR-0201](../account-baseline/docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md) 決定7、[account-baseline/ADR-0105](../account-baseline/docs/adr/0105-no-default-vpc.md) 決定4）。主体の例外の条件を持たない
 - 条件キーの ARN は ID に変換されず、同じ名前で作り直した role にも当たる（IAM User Guide「AWS JSON policy elements: Principal」）。例外が role の在る無しと引き受けられる主体を見ないことを、[account-baseline/ADR-0201](../account-baseline/docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md) の保証しないことに書く
 - `deny-baseline-stop` が拒む `access-analyzer:DeleteAnalyzer`・`access-analyzer:CreateArchiveRule`・`access-analyzer:UpdateArchiveRule` は、IAM の Action として載っている（Service Authorization Reference「Actions, resources, and condition keys for AWS IAM Access Analyzer」の Actions の表。service prefix は `access-analyzer`、どれも Access level は Write）
 - 使うリージョンの外への要求を拒む SCP の形（`Effect: Deny`・`NotAction` で global のサービスを外す・`Resource: "*"`・`StringNotEquals aws:RequestedRegion`・`ArnNotLike aws:PrincipalARN` の例外）と `NotAction` の一覧（aws-samples/service-control-policy-examples の `Region-controls/Deny-access-to-AWS-based-on-the-requested-AWS-region.json`、commit `d6e8a4312360`。42件を原文と照らして一致。AWS Organizations User Guide の SCP の例の頁は、この repository を案内する）。一覧は `config:*`・`kms:*`・`sts:*` を含む。それらを外す理由は原文に無い

@@ -8,9 +8,9 @@ mock_provider "aws" {
 }
 
 variables {
-  name_prefix            = "tabp-sandbox"
+  name_prefix            = "tabp-dev"
   scope                  = "account"
-  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
   threshold_usd          = 100
 }
 
@@ -56,7 +56,7 @@ run "rejects_fifo_topic" {
   command = plan
 
   variables {
-    notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification.fifo"
+    notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification.fifo"
   }
 
   expect_failures = [var.notification_topic_arn]
@@ -66,7 +66,7 @@ run "rejects_name_prefix_with_upper_case" {
   command = plan
 
   variables {
-    name_prefix = "Tabp-sandbox"
+    name_prefix = "Tabp-dev"
   }
 
   expect_failures = [var.name_prefix]
@@ -104,7 +104,7 @@ run "rejects_non_topic_arn" {
   command = plan
 
   variables {
-    notification_topic_arn = "arn:aws:sqs:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+    notification_topic_arn = "arn:aws:sqs:ap-northeast-1:123456789012:tabp-dev-ops-notification"
   }
 
   expect_failures = [var.notification_topic_arn]

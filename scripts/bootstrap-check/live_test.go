@@ -689,7 +689,7 @@ func Test_checkLiveDrift(t *testing.T) {
 }
 
 // Test_checkLivePermissions_deferred は、候補の plan で既知部分が通った行が、確定した本文では拒まれることを、同じ評価器の
-// 2つの入口で確かめる（deployment-identity/ADR-0201 決定26 の3・5）。
+// 2つの入口で確かめる（deployment-identity/ADR-0201 決定23 の3・5）。
 func Test_checkLivePermissions_deferred(t *testing.T) {
 	t.Parallel()
 

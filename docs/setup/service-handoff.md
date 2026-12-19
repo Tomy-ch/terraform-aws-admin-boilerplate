@@ -2,7 +2,7 @@
 
 ## 1. 設定の概要
 
-dev・stg・prd・sandbox の identity root が払い出した値を、サービス基盤のリポジトリの保護された environment に secret として置く（repository-wide/ADR-0605 決定7）。値は、その env の払い出しの契約の parameter（`/<project>/deployment-identity/service-contract`。同 決定8）から入口が読む。人は値を写さない。
+dev・stg・prd の identity root が払い出した値を、サービス基盤のリポジトリの保護された environment に secret として置く（repository-wide/ADR-0605 決定7）。値は、その env の払い出しの契約の parameter（`/<project>/deployment-identity/service-contract`。同 決定8）から入口が読む。人は値を写さない。
 
 | 実施者 | 担当 |
 | --- | --- |

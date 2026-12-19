@@ -200,7 +200,7 @@ audit_world(audit_evidence) := array.concat(valid_world, [audit_evidence_rc(audi
 
 valid_audit_world := audit_world(valid_audit_evidence)
 
-# env dev・stg・prd・sandbox の instance だけに在る image-registry の policy と boundary（decl の env_only_policies）。role を
+# env dev・stg・prd の instance だけに在る image-registry の policy と boundary（decl の env_only_policies）。role を
 # どのサービスにも渡さない。
 ecr_boundary_arn := sprintf("%s:policy/tabp-admin-ci-boundary-image-registry", [iam])
 
@@ -229,7 +229,7 @@ image_world(image_registry) := array.concat(valid_world, [image_registry_rc(imag
 
 valid_image_world := image_world(valid_image_registry)
 
-image_registry_envs := ["dev", "stg", "prd", "sandbox"]
+image_registry_envs := ["dev", "stg", "prd"]
 
 decl := {
 	"apply_role": {"policy": apply_address},
@@ -256,7 +256,6 @@ decl := {
 		},
 		"service_linked_roles": ["config.amazonaws.com", "management.chatbot.amazonaws.com"],
 		"account_iam_writes": ["iam:UpdateAccountPasswordPolicy"],
-		"sandbox_account_iam_writes": ["iam:CreateAccountAlias", "iam:DeleteAccountAlias"],
 		"apply_only_denies": ["DenyBoundaryRemoval"],
 		"env_only_apply_denies": {},
 		"regional_denies": [],
@@ -268,7 +267,6 @@ decl := {
 		"dev": [ecr_boundary_address, image_registry_address, image_registry_read_address],
 		"stg": [ecr_boundary_address, image_registry_address, image_registry_read_address],
 		"prd": [ecr_boundary_address, image_registry_address, image_registry_read_address],
-		"sandbox": [ecr_boundary_address, image_registry_address, image_registry_read_address],
 	},
 }
 
@@ -429,10 +427,6 @@ test_violation_declaration_malformed if {
 		[{"op": "replace", "path": "/workload/ungranted_actions", "value": ["*"]}],
 		[{"op": "replace", "path": "/workload/ungranted_actions", "value": ["DeleteTopic"]}],
 		[{"op": "replace", "path": "/workload/ungranted_actions", "value": ["sns:DeleteTopic", "sns:deletetopic"]}],
-		[{"op": "remove", "path": "/workload/sandbox_account_iam_writes"}],
-		[{"op": "replace", "path": "/workload/sandbox_account_iam_writes", "value": ["iam:UpdateAccountPasswordPolicy"]}],
-		[{"op": "replace", "path": "/workload/sandbox_account_iam_writes", "value": ["iam:*"]}],
-		[{"op": "replace", "path": "/workload/sandbox_account_iam_writes", "value": "iam:CreateAccountAlias"}],
 		[{"op": "remove", "path": "/apply_role"}],
 	] {
 		fixture.has(malformed, messages_for(valid_world, json.patch(decl, patch)))
@@ -1250,32 +1244,21 @@ test_violation_audit_boundary_deny_differs if {
 	fixture.has(audit_awp05, msgs)
 }
 
-# account alias の書き込みは、宣言に在っても env が sandbox の instance でなければ通さない（account-baseline/ADR-0104）。
+# account alias の書き込みは、どの env の instance にも許さない。
 alias_writes := [
 	{"Effect": "Allow", "Action": "iam:CreateAccountAlias", "Resource": "*"},
 	{"Effect": "Allow", "Action": "iam:DeleteAccountAlias", "Resource": "*"},
 ]
 
-test_violation_alias_write_outside_sandbox if {
-	every env in [null, "dev", "security"] {
+test_violation_alias_write if {
+	every env in [null, "dev", "security", "log-archive"] {
 		msgs := messages_2(array.concat(valid_policy_2, alias_writes)) with data.plan.lib.instance_env as env
 		fixture.has(sprintf("[PLAN-AWP-01] p.json: %s の Allow が iam:createaccountalias を * に許しています", [policy_2_address]), msgs)
 		fixture.has(sprintf("[PLAN-AWP-01] p.json: %s の Allow が iam:deleteaccountalias を * に許しています", [policy_2_address]), msgs)
 	}
 }
 
-test_pass_alias_write_in_sandbox if {
-	msgs := messages_2(array.concat(valid_policy_2, alias_writes)) with data.plan.lib.instance_env as "sandbox"
-	count({m | some m in msgs; contains(m, "[PLAN-AWP-01]")}) == 0
-}
-
-test_violation_alias_write_in_sandbox_outside_declaration if {
-	d := json.patch(decl, [{"op": "replace", "path": "/workload/sandbox_account_iam_writes", "value": []}])
-	msgs := messages_for(array.concat(without(valid_world, policy_2_address), [policy_2_rc(array.concat(valid_policy_2, alias_writes))]), d) with data.plan.lib.instance_env as "sandbox"
-	fixture.has(sprintf("[PLAN-AWP-01] p.json: %s の Allow が iam:createaccountalias を * に許しています", [policy_2_address]), msgs)
-}
-
-# --- image-registry（env dev・stg・prd・sandbox の instance。role を渡さない usecase） ---
+# --- image-registry（env dev・stg・prd の instance。role を渡さない usecase） ---
 
 test_pass_image_registry_instances if {
 	every env in image_registry_envs {
@@ -2117,7 +2100,7 @@ service_role(x) := sprintf("%s:role/tabp-admin-ci-service-%s", [iam, x])
 service_role_read := {"Effect": "Allow", "Action": ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], "Resource": [service_role("plan"), service_role("backend"), service_role("resource"), service_role("unlock")]}
 
 test_pass_service_role_read_on_plan_in_provisioned_envs if {
-	every env in ["dev", "stg", "prd", "sandbox"] {
+	every env in ["dev", "stg", "prd"] {
 		count([m | some m in messages_for(plan_world([service_role_read]), plan_decl); contains(m, "PLAN-AWP-06")]) == 0 with data.plan.lib.instance_env as env
 	}
 }
@@ -2152,7 +2135,7 @@ service_bucket(kind) := sprintf("arn:aws:s3:::tabp-svc-admin-%s-123456789012-ap-
 service_bucket_read := {"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketPolicy", "s3:GetEncryptionConfiguration", "s3:ListTagsForResource", "s3:GetReplicationConfiguration"], "Resource": [service_bucket("tfstate"), service_bucket("tfplan"), service_bucket("tfapply")]}
 
 test_pass_service_bucket_read_on_plan_in_provisioned_envs if {
-	every env in ["dev", "stg", "prd", "sandbox"] {
+	every env in ["dev", "stg", "prd"] {
 		count([m | some m in messages_for(plan_world([service_bucket_read]), plan_decl); contains(m, "PLAN-AWP-06")]) == 0 with data.plan.lib.instance_env as env
 	}
 }
@@ -2426,7 +2409,7 @@ test_pass_ungranted_action_in_deny_or_plan_role if {
 test_violation_object_lock_outside_log_archive if {
 	statement := {"Effect": "Allow", "Action": "s3:PutBucketObjectLockConfiguration", "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"}
 	rcs := array.concat(without(valid_world, workload_address), [workload_rc(array.concat(valid_workload, [statement]))])
-	every env in [null, "security", "dev", "sandbox"] {
+	every env in [null, "security", "dev", "stg"] {
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an に許しています", [workload_address]), messages_for(rcs, decl)) with data.plan.lib.instance_env as env
 	}
 }
@@ -2457,7 +2440,7 @@ test_pass_ops_ledger_bucket_in_log_archive if {
 
 test_violation_ops_ledger_bucket_outside_log_archive if {
 	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, ops_ledger_statements))])
-	every env in [null, "security", "dev", "sandbox"] {
+	every env in [null, "security", "dev", "stg"] {
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を %s に許しています", [policy_3_address, ops_ledger_bucket]), messages_for(rcs, decl)) with data.plan.lib.instance_env as env
 	}
 }

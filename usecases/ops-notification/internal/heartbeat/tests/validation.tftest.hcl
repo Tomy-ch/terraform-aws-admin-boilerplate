@@ -11,12 +11,12 @@ mock_provider "aws" {
 }
 
 variables {
-  name                     = "tabp-sandbox-ops-heartbeat"
-  us_east_1_name           = "tabp-sandbox-ops-us-east-1"
-  env                      = "sandbox"
-  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
-  us_east_1_topic_arn      = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  name                     = "tabp-dev-ops-heartbeat"
+  us_east_1_name           = "tabp-dev-ops-us-east-1"
+  env                      = "dev"
+  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
+  us_east_1_topic_arn      = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"
+  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-dev-workload-boundary"
 }
 
 run "accepts_64_character_name" {
@@ -59,7 +59,7 @@ run "rejects_us_east_1_name_with_slash" {
   command = plan
 
   variables {
-    us_east_1_name = "tabp/sandbox"
+    us_east_1_name = "tabp/dev"
   }
 
   expect_failures = [var.us_east_1_name]
@@ -69,7 +69,7 @@ run "rejects_name_with_slash" {
   command = plan
 
   variables {
-    name = "tabp/sandbox"
+    name = "tabp/dev"
   }
 
   expect_failures = [var.name]
@@ -89,7 +89,7 @@ run "rejects_uppercase_env" {
   command = plan
 
   variables {
-    env = "Sandbox"
+    env = "Dev"
   }
 
   expect_failures = [var.env]
@@ -109,7 +109,7 @@ run "rejects_topic_name_instead_of_arn" {
   command = plan
 
   variables {
-    topic_arn = "tabp-sandbox-ops-notification"
+    topic_arn = "tabp-dev-ops-notification"
   }
 
   expect_failures = [var.topic_arn]
@@ -119,7 +119,7 @@ run "rejects_fifo_topic" {
   command = plan
 
   variables {
-    topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification.fifo"
+    topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification.fifo"
   }
 
   expect_failures = [var.topic_arn]
@@ -129,7 +129,7 @@ run "rejects_topic_in_another_account" {
   command = plan
 
   variables {
-    topic_arn = "arn:aws:sns:ap-northeast-1:210987654321:tabp-sandbox-ops-notification"
+    topic_arn = "arn:aws:sns:ap-northeast-1:210987654321:tabp-dev-ops-notification"
   }
 
   expect_failures = [aws_iam_role_policy.this]
@@ -139,7 +139,7 @@ run "rejects_topic_in_another_region" {
   command = plan
 
   variables {
-    topic_arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification"
+    topic_arn = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification"
   }
 
   expect_failures = [aws_iam_role_policy.this]
@@ -149,7 +149,7 @@ run "rejects_us_east_1_topic_in_another_region" {
   command = plan
 
   variables {
-    us_east_1_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+    us_east_1_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification-us-east-1"
   }
 
   expect_failures = [var.us_east_1_topic_arn]
@@ -159,7 +159,7 @@ run "rejects_us_east_1_topic_in_another_account" {
   command = plan
 
   variables {
-    us_east_1_topic_arn = "arn:aws:sns:us-east-1:210987654321:tabp-sandbox-ops-notification-us-east-1"
+    us_east_1_topic_arn = "arn:aws:sns:us-east-1:210987654321:tabp-dev-ops-notification-us-east-1"
   }
 
   expect_failures = [aws_iam_role_policy.this]
@@ -169,7 +169,7 @@ run "rejects_us_east_1_topic_in_another_partition" {
   command = plan
 
   variables {
-    us_east_1_topic_arn = "arn:aws-us-gov:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+    us_east_1_topic_arn = "arn:aws-us-gov:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"
   }
 
   expect_failures = [aws_iam_role_policy.this]
@@ -189,7 +189,7 @@ run "rejects_role_arn_as_boundary" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::123456789012:role/tabp-sandbox-workload-boundary"
+    permissions_boundary_arn = "arn:aws:iam::123456789012:role/tabp-dev-workload-boundary"
   }
 
   expect_failures = [var.permissions_boundary_arn]
@@ -199,7 +199,7 @@ run "rejects_boundary_in_another_account" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::210987654321:policy/tabp-sandbox-workload-boundary"
+    permissions_boundary_arn = "arn:aws:iam::210987654321:policy/tabp-dev-workload-boundary"
   }
 
   expect_failures = [aws_iam_role.this]

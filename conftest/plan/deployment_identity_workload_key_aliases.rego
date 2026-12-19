@@ -92,9 +92,9 @@ usecase_aliases(env) := names if {
 
 usecase_aliases("security") := ["sec-cloudtrail-logs", "sec-guardduty-dlq"]
 
-usecase_aliases(env) := ["ecr"] if env in {"dev", "stg", "prd", "sandbox"}
+usecase_aliases(env) := ["ecr"] if env in {"dev", "stg", "prd"}
 
-usecase_aliases(env) := [] if not env in {"log-archive", "security", "dev", "stg", "prd", "sandbox"}
+usecase_aliases(env) := [] if not env in {"log-archive", "security", "dev", "stg", "prd"}
 
 expected_alias_arns(w) := regional | east if {
 	[project, env] := name_parts(w)
@@ -182,7 +182,7 @@ placed_alias(s, r, w) if {
 	alias_shape(s, w)
 }
 
-# 鍵側の権限は workload policy の鍵側の文で検査する（deployment-identity/ADR-0201 決定17・27）。
+# 鍵側の権限は workload policy の鍵側の文で検査する（deployment-identity/ADR-0201 決定17・24）。
 placed_alias(s, r, w) if {
 	kind(r.document) == "workload_3"
 	name_parts(w)[1] == "log-archive"

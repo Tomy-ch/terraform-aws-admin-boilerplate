@@ -40,7 +40,7 @@ provider の region の Topic と揃うが、送る者の居ない許可が3つ�
 
 ## 保証範囲
 
-固定の集合は `tests/composition.tftest.hcl` が、Topic Policy と Key Policy の送り手が宣言の集合と一致することは Policy Test が見る。実際に4つの経路が拒まれずに届くことは、sandbox の Integration Test で人が確かめる（README の「検証方法」）。
+固定の集合は `tests/composition.tftest.hcl` が、Topic Policy と Key Policy の送り手が宣言の集合と一致することは Policy Test が見る。実際に4つの経路が拒まれずに届くことは保証しない。apply の後の着信で人が確かめる（README の「検証方法」、repository-wide/ADR-0401 (testing-policy) 決定12）。
 
 ## 検証方法
 
@@ -53,5 +53,5 @@ provider の region の Topic と揃うが、送る者の居ない許可が3つ�
 ## 見直し条件
 
 - 4つのほかに、同じアカウントのサービスから Topic へ送る送り手が要るとき
-- EventBridge の送信が暗号化コンテキストの条件で拒まれると sandbox で分かったとき（送り手の usecase が role を持つ形へ移る）
+- EventBridge の送信が暗号化コンテキストの条件で拒まれると分かったとき（送り手の usecase が role を持つ形へ移る）
 - us-east-1 の EventBridge の rule から送る送り手が要るとき（us-east-1 の Topic に `events` を足す）

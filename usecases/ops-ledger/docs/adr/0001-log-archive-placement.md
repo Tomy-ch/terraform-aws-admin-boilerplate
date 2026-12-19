@@ -1,4 +1,4 @@
-# ADR-0001: 記録の Bucket を log-archive のアカウントに1つ置き、sandbox にはこのユースケースの検証のためだけに置く
+# ADR-0001: 記録の Bucket を log-archive のアカウントに1つ置く
 
 - Status: Accepted
 - Date: 2026-12-15
@@ -9,12 +9,10 @@
 
 repository-wide/ADR-0606 (out-of-band-aws-operations) 決定16 は、ops-migrate の記録を、log-archive のアカウントの専用の証跡の Bucket に置き、その Bucket をこのユースケースが持つと定めた。記録は、記録される操作を行う主体（各 env の CI の role と break-glass）から消せない場所に要る。log-archive のアカウントは、組織の証跡の保管庫（audit-evidence）を持ち、ほかのアカウントの主体が設定を変えられない場所として扱われている。
 
-Object Lock の COMPLIANCE の object は、保持が切れるまでアカウントを閉じる以外に消せない（Amazon S3 User Guide「Locking objects with Object Lock」）。sandbox で使うと、掃除で消せない費用になる。
-
 ## Decision
 
 1. 記録の Bucket は、組織に1つだけ、log-archive のアカウントの provider の region に置く。env ごとの記録は、key の接頭辞 `<env>/` で分ける。
-2. 入力 `env` は `log-archive` と `sandbox` だけを受ける。sandbox には、このユースケース自身の検証（作って消す実環境テスト）のためだけに置き、ops-migrate の記録先にしない。
+2. 入力 `env` は `log-archive` だけを受ける。
 3. Bucket の名前は `<project>-<env>-ops-ledger-<account>-<region>-an` とし、account regional namespace で作る。
 4. このユースケースを env/log-archive から呼ぶのは、書き手の role が在った後とする（ADR-0201 (ledger-key) 決定4）。
 
@@ -47,12 +45,12 @@ Object Lock の COMPLIANCE の object は、保持が切れるまでアカウン
 
 ## 保証範囲
 
-- 保証すること: 入力 `env` が log-archive か sandbox であり、Bucket の名前が決定3 の形であること
+- 保証すること: 入力 `env` が log-archive であり、Bucket の名前が決定3 の形であること
 - 保証しないこと: 実際に置くアカウント（呼ぶ root と、その資格情報が決める）。このユースケースが env/log-archive から呼ばれていること（決定4 の後）
 
 ## 検証方法
 
-- Contract Test（`tests/validation.tftest.hcl`）: `env` が log-archive と sandbox の外なら拒む
+- Contract Test（`tests/validation.tftest.hcl`）: `env` が log-archive の外なら拒む
 - Unit Test（`tests/ledger.tftest.hcl`）: Bucket の名前
 - Unit Test（`internal/ledger-bucket/tests/bucket.tftest.hcl`）: Bucket の namespace
 

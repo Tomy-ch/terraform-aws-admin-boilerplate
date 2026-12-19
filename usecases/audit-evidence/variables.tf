@@ -10,17 +10,17 @@ variable "project" {
 }
 
 variable "env" {
-  description = "置くアカウントの env の token。組織の証跡を保管するログ保管のアカウントは `log-archive`、検証は `sandbox`。log-archive は保持を COMPLIANCE で、sandbox は GOVERNANCE の1日で掛ける。"
+  description = "置くアカウントの env の token。組織の証跡を保管するログ保管のアカウントの `log-archive` だけを受ける。保持は COMPLIANCE で掛ける。"
   type        = string
 
   validation {
-    condition     = contains(["log-archive", "sandbox"], var.env)
-    error_message = "env は log-archive か sandbox にしてください。"
+    condition     = var.env == "log-archive"
+    error_message = "env は log-archive にしてください。"
   }
 }
 
 variable "retention_days" {
-  description = "証跡の各版を Object Lock でロックし、その後に失効させるまでの日数。log-archive では取り消せない（COMPLIANCE）。sandbox では使わず、1日で掛ける。"
+  description = "証跡の各版を Object Lock でロックし、その後に失効させるまでの日数。取り消せない（COMPLIANCE）。"
   type        = number
   nullable    = false
 

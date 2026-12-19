@@ -136,7 +136,6 @@ Service Authorization Reference（2026-12-06 に取得。`sqs:` は 2026-12-08�
 - Security Hub を local configuration で使うと、メンバーの env の CI が自分のコントロールを無効にする要求（`UpdateStandardsControl`・`BatchUpdateStandardsControlAssociations`・`BatchDisableStandards`）を、`DenySecurityHubChange` が Workloads・Sandbox で拒む。この SCP は central configuration か declarative policy を前提にし、local configuration を採る変更は同じ変更で `DenySecurityHubChange` の例外か付け先を改める
 - このリポジトリの開発に使う組織の標準の購読（security-tooling/ADR-0404 の「このリポジトリの運用（公式推奨からの逸脱）」）は、security のアカウントだけに、決定2 の例外の role が置く。メンバーの env の CI の要求を増やさないので、上の項の付け先と例外の変更は要らない。組織の方式を決めるものではなく、見直し条件の「Security Hub の設定の方式を決めたとき」には当たらない <!-- sample:line -->
 - GuardDuty の組織の設定（auto-enable）がメンバーの detector をメンバーの主体で作るなら、`guardduty:CreateDetector` がそれを拒む。service-linked role で作るなら SCP は効かない。GuardDuty を置く変更は、作る主体を公式の文書で確かめ、メンバーの主体なら同じ変更でこの文を改める
-- sandbox の掃除の CI の role は例外にしないので、掃除の対象から検知の設定を外す必要がある
 - `DenyMacieChange` は、抑止（`ARCHIVE`）と保存した検索（`NOOP`）が共用する `macie2:CreateFindingsFilter` と `macie2:UpdateFindingsFilter` を区別しないため、Security・Workloads・Sandbox では、決定2 の例外を除き、保存した検索の作成と変更も拒む
 - security の CI の apply の role の名前を変える変更は、この SCP の例外も改める
 - 決定1 の名前を変える変更（このユースケースの固定の名前、GuardDuty の通知の名前）は、この SCP の Resource も改める

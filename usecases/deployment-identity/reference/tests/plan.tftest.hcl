@@ -52,24 +52,6 @@ mock_provider "aws" {
 }
 
 mock_provider "aws" {
-  alias = "sandbox"
-
-  # 値を与える理由は、上の無名の mock_provider "aws" と同じ。
-  mock_resource "aws_iam_policy" {
-    defaults = { arn = "arn:aws:iam::333333333333:policy/mock" }
-  }
-  mock_data "aws_caller_identity" {
-    defaults = { account_id = "333333333333" }
-  }
-  mock_data "aws_region" {
-    defaults = { region = "ap-northeast-1" }
-  }
-  mock_data "aws_partition" {
-    defaults = { partition = "aws" }
-  }
-}
-
-mock_provider "aws" {
   alias = "dev"
 
   # 値を与える理由は、上の無名の mock_provider "aws" と同じ。
@@ -139,14 +121,13 @@ run "reference_roles" {
   }
   assert {
     condition = {
-      sandbox                      = module.deployment_identity_sandbox.service_role_arns
-      dev                          = module.deployment_identity_dev.service_role_arns
-      stg                          = module.deployment_identity_stg.service_role_arns
-      prd                          = module.deployment_identity_prd.service_role_arns
-      } == { for e, a in { sandbox = "333333333333", dev = "444444444444", stg = "555555555555", prd = "666666666666" } : e => {
+      dev                      = module.deployment_identity_dev.service_role_arns
+      stg                      = module.deployment_identity_stg.service_role_arns
+      prd                      = module.deployment_identity_prd.service_role_arns
+      } == { for e, a in { dev = "444444444444", stg = "555555555555", prd = "666666666666" } : e => {
         for k in ["plan", "backend", "resource", "unlock"] : k => "arn:aws:iam::${a}:role/tabp-${e}-ci-service-${k}"
     } }
-    error_message = "払い出しの4つの env の instance に、サービス基盤の CI の4つの role がそろっていません。"
+    error_message = "払い出しの3つの env の instance に、サービス基盤の CI の4つの role がそろっていません。"
   }
 
   assert {
@@ -154,7 +135,7 @@ run "reference_roles" {
       module.deployment_identity.service_role_arns, module.deployment_identity.service_handoff,
       module.deployment_identity_security.service_role_arns, module.deployment_identity_security.service_handoff,
       module.deployment_identity_log_archive.service_role_arns, module.deployment_identity_log_archive.service_handoff,
-    ] : o == null]) && alltrue([for o in [module.deployment_identity_sandbox.service_handoff, module.deployment_identity_dev.service_handoff, module.deployment_identity_stg.service_handoff, module.deployment_identity_prd.service_handoff] : o != null])
-    error_message = "管理・security・log-archive の instance にサービス基盤の CI の role か引き渡しの値があるか、払い出しの4つの env の instance に引き渡しの値がありません。"
+    ] : o == null]) && alltrue([for o in [module.deployment_identity_dev.service_handoff, module.deployment_identity_stg.service_handoff, module.deployment_identity_prd.service_handoff] : o != null])
+    error_message = "管理・security・log-archive の instance にサービス基盤の CI の role か引き渡しの値があるか、払い出しの3つの env の instance に引き渡しの値がありません。"
   }
 }

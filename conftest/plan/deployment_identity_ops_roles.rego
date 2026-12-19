@@ -1,4 +1,4 @@
-# deployment-identity の ops-migrate の3つの role（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0606
+# deployment-identity の ops-migrate の3つの role（deployment-identity/ADR-0201 決定24、repository-wide/ADR-0606
 # 決定12・17）。検査の一覧は `conftest/plan/README.md` の `plan.deployment_identity_ops_roles` を参照。
 package plan.deployment_identity_ops_roles
 
@@ -203,7 +203,7 @@ deny contains msg if {
 }
 
 # plan の role の書き込みは、自分の session の manifest に限る。aws:userid は `<role の ID>:<session の名前>` で、session の名前は
-# 実行 ID（repository-wide/ADR-0606 決定12・16、deployment-identity/ADR-0201 決定27）。
+# 実行 ID（repository-wide/ADR-0606 決定12・16、deployment-identity/ADR-0201 決定24）。
 own_manifest(res, env) if {
 	b := bucket_of(res)
 	res == sprintf("%s/%s/${aws:userid}/manifest.json", [b, env])

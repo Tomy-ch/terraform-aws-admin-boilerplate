@@ -7,7 +7,7 @@
 
 ## Context
 
-基盤系アラームの通知先（`ops-notification` が出力する SNS Topic の ARN）は、各ユースケースの入力契約に含める規則がある。CloudWatch の metric alarm は、その metric を出す resource を持つ module が持つ。このユースケースの resource（VPC、subnet、Route Table、既定の Security Group、Flow Logs、配送 role、鍵、Log Group）のうち CloudWatch の metric を出すのは Log Group だけで、その流入の metric は、ENI の無い VPC（このユースケースだけを apply した直後と sandbox）では途絶えるのが平常である。Flow Logs の配送の失敗は metric にならない。
+基盤系アラームの通知先（`ops-notification` が出力する SNS Topic の ARN）は、各ユースケースの入力契約に含める規則がある。CloudWatch の metric alarm は、その metric を出す resource を持つ module が持つ。このユースケースの resource（VPC、subnet、Route Table、既定の Security Group、Flow Logs、配送 role、鍵、Log Group）のうち CloudWatch の metric を出すのは Log Group だけで、その流入の metric は、ENI の無い VPC（このユースケースだけを apply した直後）では途絶えるのが平常である。Flow Logs の配送の失敗は metric にならない。
 
 ## Decision
 
