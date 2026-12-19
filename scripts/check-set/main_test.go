@@ -117,6 +117,31 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, "✅ tf-validate\n❌ tf-test\n✅ check-plan-expected\n", w.String())
 			assert.DirExists(t, stale, "別の起動の置き場を消さない")
 		})
+
+		t.Run("同じ親と組で重なった2つの起動は、別の置き場を使い、互いの印を読まず消さない", func(t *testing.T) {
+			t.Parallel()
+			parent := t.TempDir()
+			inner := &fakeMake{pass: map[string]bool{"tf-validate": true}}
+			var innerOut bytes.Buffer
+			var innerErr error
+			outer := &fakeMake{pass: all(t, "tf-validate-test")}
+			nested := func(path string, a []string, so, se io.Writer) (int, error) {
+				code, err := outer.run(path, a, so, se)
+				// 1回目の印が置き場に在る間に、2回目を起動する。
+				innerErr = run(args("tf-validate-test"), &innerOut, parent, "", checkset.Targets, inner.run)
+				for x := range outer.pass {
+					assert.FileExists(t, filepath.Join(outer.dir, x), "2回目の後片付けが1回目の印を消さない")
+				}
+
+				return code, err
+			}
+			var w bytes.Buffer
+			require.NoError(t, run(args("tf-validate-test"), &w, parent, "", checkset.Targets, nested))
+			assert.Equal(t, "✅ tf-validate\n✅ tf-test\n✅ check-plan-expected\n", w.String())
+			require.ErrorIs(t, innerErr, errFailed, "1回目の印で2回目の未通過の検査が通らない")
+			assert.Equal(t, "✅ tf-validate\n❌ tf-test\n❌ check-plan-expected\n", innerOut.String())
+			assert.NotEqual(t, outer.dir, inner.dir)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -237,7 +262,7 @@ func Test_checkMakeFlags(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, flags := range []string{"i", "ki", "n", "kt", "q", "k -i", "-n", "-ki", "-sn", "-kI/x -t", "--ignore-errors", "--just-print", "--dry-run", "--recon", "--touch", "--question", "k --dry-run -- X=1",
+		for _, flags := range []string{"i", "ki", "n", "kt", "q", "k -i", "-n", "-ki", "-sn", "-kiI/x", "-kI/x -t", "--ignore-errors", "--just-print", "--dry-run", "--recon", "--touch", "--question", "k --dry-run -- X=1",
 			// GNU Make 3.81 で観測した、-j の併用で短い flag が - 付きの別の語に散らばる形。
 			" --no-print-directory -k --jobserver-fds=3,4 -j -i -- FOO=1",
 			// 3.81 は短い flag が無いと -- を置かないので、値の中のエスケープした空白の後ろを flag と読む。安全側の誤りとして受け入れる。

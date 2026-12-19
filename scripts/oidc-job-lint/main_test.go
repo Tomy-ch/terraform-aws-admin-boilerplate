@@ -9531,14 +9531,16 @@ func Test_withCheckSet(t *testing.T) {
 		})
 	}
 
-	t.Run("一覧が空なら、3つの gate を返し、どれも入口の行を数えずに元の行だけを数える", func(t *testing.T) {
+	t.Run("一覧が空なら、3つの gate を返し、どれも入口の行を数えずに自分の検査の行だけを数える", func(t *testing.T) {
 		t.Parallel()
 		got := withCheckSet(applyGates, staticSet, nil)
 		require.Len(t, got, len(applyGates))
 		for _, g := range applyGates {
 			x := gateOf(t, got, g)
 			assert.False(t, x.marks.MatchString(entry), g.noun)
-			assert.True(t, x.marks.MatchString("        run: "+g.check+" RUNNER_MODE=host"), g.noun)
+			for _, other := range applyGates {
+				assert.Equal(t, other.noun == g.noun, x.marks.MatchString("        run: "+other.check+" RUNNER_MODE=host"), g.noun+" と "+other.noun)
+			}
 		}
 	})
 
