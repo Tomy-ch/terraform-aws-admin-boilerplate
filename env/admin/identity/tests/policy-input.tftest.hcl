@@ -263,4 +263,10 @@ override_data {
 
 run "policy_input" {
   command = plan
+
+  # 段1 では parameter を読まない（新しい組織の初回の apply の前には無い）。
+  assert {
+    condition     = length(data.aws_ssm_parameter.account_ids) == (local.ops_ledger_key_lookup ? 1 : 0)
+    error_message = "アカウントの ID の一覧の parameter の読みが、ops-migrate の段（local.ops_ledger_key_lookup）に結び付いていません。"
+  }
 }

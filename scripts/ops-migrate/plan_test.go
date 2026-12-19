@@ -135,6 +135,8 @@ func Test_planLines(t *testing.T) {
 
 		_, err = planLines(context.Background(), services{sns: fake}, ctl.rules, m, "stg", testAccount, clock)
 		require.ErrorIs(t, err, errDenied)
+		// 前提の読み取りの拒否と区別するため、削除の行そのものが stg の apply で拒まれることも見る。
+		assert.Equal(t, actionDeny, decide(ctl.rules, got[0].Argv, phaseApply, "stg", at).Action)
 	})
 
 	t.Run("行ごとに前提を観測で埋め、照合の結果・再開の型・公開の要約を持つ", func(t *testing.T) {
