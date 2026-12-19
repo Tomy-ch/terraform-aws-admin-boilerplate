@@ -87,7 +87,7 @@ var (
 	resultPattern = regexp.MustCompile(`^[a-z_]+$`)
 
 	errDriftTarget       = xerrors.New("❌ デプロイブランチの先頭の commit を決められません")
-	errDriftTargetEnv    = xerrors.New("❌ env にデプロイブランチがありません。デプロイブランチを持たない env（sandbox）の drift の木は、sandbox の apply の経路が決めます")
+	errDriftTargetEnv    = xerrors.New("❌ env にデプロイブランチがありません。drift の木はデプロイブランチの先頭で決めます")
 	errDriftJSON         = xerrors.New("❌ plan の JSON の resource_drift を読めません")
 	errDriftOwned        = xerrors.New("❌ ADR-0601 決定20 の一覧を読めないので、drift を判定しません")
 	errDriftFound        = xerrors.New("❌ drift があります（一覧は job summary）")

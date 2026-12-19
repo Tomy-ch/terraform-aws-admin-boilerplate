@@ -2,7 +2,7 @@
 
 ## 1. 設定の概要
 
-dev・stg・prd・sandbox の workload root が `image-registry` を呼び、CI の apply が repository と push の role を作る（[`usecases/image-registry/README.md`](../../usecases/image-registry/README.md)）。push の role の信頼条件は、発火側のリポジトリ（`Tomy-ch/go-boilerplate`）の environment `<env>-publish` の名前までしか見ない。そのため、environment の保護は発火側のリポジトリで人が置く（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定19）。
+dev・stg・prd の workload root が `image-registry` を呼び、CI の apply が repository と push の role を作る（[`usecases/image-registry/README.md`](../../usecases/image-registry/README.md)）。push の role の信頼条件は、発火側のリポジトリ（`Tomy-ch/go-boilerplate`）の environment `<env>-publish` の名前までしか見ない。そのため、environment の保護は発火側のリポジトリで人が置く（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定19）。
 
 | 実施者 | 担当 |
 | --- | --- |
@@ -13,7 +13,7 @@ environment を置くのは、image-registry を呼ぶ変更を含む最初の�
 
 ## 2. 設定完了後の状態
 
-発火側のリポジトリに、`dev-publish`・`stg-publish`・`prd-publish`・`sandbox-publish` の4つの environment が在る。それぞれが次を満たす。
+発火側のリポジトリに、`dev-publish`・`stg-publish`・`prd-publish` の3つの environment が在る。それぞれが次を満たす。
 
 - required reviewers に所有者（user ID 182787471）が在る
 - deployment branch policy が保護ブランチに限られている（`protected_branches` が `true`、`custom_branch_policies` が `false`）
@@ -36,7 +36,7 @@ gh api repos/Tomy-ch/go-boilerplate/actions/oidc/customization/sub
 一覧を読めることを確かめ、4つの名前のそれぞれが在るかを、一覧に名前が在るかどうかで見分ける。名前ごとの取得（`GET .../environments/<名前>`）の応答は、無いときの status code を GitHub の REST の文書が載せないので、在るかの判定に使わない。
 
 ```sh
-names=$(gh api --paginate repos/Tomy-ch/go-boilerplate/environments --jq '.environments[].name') && for e in dev stg prd sandbox; do printf '%s\n' "$names" | grep -qx "$e-publish" && echo "$e-publish: 在る" || echo "$e-publish: 無い"; done
+names=$(gh api --paginate repos/Tomy-ch/go-boilerplate/environments --jq '.environments[].name') && for e in dev stg prd; do printf '%s\n' "$names" | grep -qx "$e-publish" && echo "$e-publish: 在る" || echo "$e-publish: 無い"; done
 ```
 
 - 一覧の読み取り（`gh api`）が失敗すれば、何も出さずに止まる。権限か通信を直して読み直す
@@ -61,7 +61,7 @@ JSON
 4つの名前のそれぞれで、reviewer と deployment branch policy を読む。
 
 ```sh
-for e in dev stg prd sandbox; do gh api "repos/Tomy-ch/go-boilerplate/environments/$e-publish" --jq "{name, reviewers: [.protection_rules[] | select(.reviewers) | .reviewers[].reviewer.id], branch: .deployment_branch_policy}"; done
+for e in dev stg prd; do gh api "repos/Tomy-ch/go-boilerplate/environments/$e-publish" --jq "{name, reviewers: [.protection_rules[] | select(.reviewers) | .reviewers[].reviewer.id], branch: .deployment_branch_policy}"; done
 ```
 
 - `reviewers` が `[182787471]` であること

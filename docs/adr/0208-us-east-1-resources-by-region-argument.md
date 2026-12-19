@@ -41,7 +41,7 @@ us-east-1 にしか出ない metric は、ほかの region の alarm から見�
 
 - CI の role の権限が provider の region と us-east-1 に及び、aws の外の partition では及ばないことは、CI の role を持つ usecase の Unit Test が見る。
 - us-east-1 に資源を置く usecase の、資源の region と文書の形は、その usecase の Unit Test と Policy Test が見る。属性の値が一般 module と一致することは、両方の Unit Test が同じ値を固定することで保つ。片方の値を変えたときにもう片方を変え忘れても、どの検査も落ちない。
-- `region` 引数を実際の AWS が受けることは、usecase ごとの sandbox の Integration Test が見る。sandbox の Integration Test を走らせる経路が無い間は確かめない。
+- `region` 引数を実際の AWS が受けることは、us-east-1 に資源を置く usecase の、デプロイブランチへの昇格の apply が初めて見る（ADR-0401 決定5）。mock の Unit Test は引数の値だけを見る。
 
 ## 検証方法
 

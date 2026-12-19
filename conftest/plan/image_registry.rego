@@ -342,13 +342,13 @@ name_prefix(c) := prefix if {
 	count(names) == 1
 	name := names[0]
 	is_string(name)
-	m := regex.find_all_string_submatch_n(`^alias/([a-z0-9-]+-(dev|stg|prd|sandbox))-ecr$`, name, 1)[0]
+	m := regex.find_all_string_submatch_n(`^alias/([a-z0-9-]+-(dev|stg|prd))-ecr$`, name, 1)[0]
 	prefix := m[1]
 }
 
 # CI が渡す plan のファイルの名前 <env>-workload.json に依る。名前を変えるときは workload_env も合わせる。
 workload_env(path) := m[1] if {
-	m := regex.find_all_string_submatch_n(`^(dev|stg|prd|sandbox)-workload$`, lib.root_name(path), 1)[0]
+	m := regex.find_all_string_submatch_n(`^(dev|stg|prd)-workload$`, lib.root_name(path), 1)[0]
 }
 
 env_consistent(path, _) if not workload_env(path)

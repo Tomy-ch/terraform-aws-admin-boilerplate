@@ -123,7 +123,7 @@ func Test_bootstrapFreeTree(t *testing.T) {
 			want:  verdict{reason: "env/admin/identity/providers.tf: provider aws.security が module の出力（module.organization_baseline）を参照する"},
 		},
 		"両方が崩れていれば、両方の理由を出す": {
-			files: tree("module \"organization_baseline\" {\n  source        = \"../../../usecases/organization-baseline\"\n  bootstrapping = [\"sandbox\"]\n}\n", memberProvider),
+			files: tree("module \"organization_baseline\" {\n  source        = \"../../../usecases/organization-baseline\"\n  bootstrapping = [\"dev\"]\n}\n", memberProvider),
 			want:  verdict{reason: "env/admin/identity/main.tf: bootstrapping に立ち上げの中のアカウントが 1 個在る。env/admin/identity/providers.tf: provider aws.security が module の出力（module.organization_baseline）を参照する"},
 		},
 		"organization-baseline の module が無ければ、検査の対象を失ったものとして NG": {

@@ -85,6 +85,14 @@ run "rejects_other_env" {
   expect_failures = [var.env]
 }
 
+run "rejects_env_sandbox" {
+  command = plan
+  variables {
+    env = "sandbox"
+  }
+  expect_failures = [var.env]
+}
+
 run "rejects_retention_below_365" {
   command = plan
   variables {

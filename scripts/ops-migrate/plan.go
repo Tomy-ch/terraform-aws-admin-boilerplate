@@ -352,7 +352,7 @@ func printSummaries(out io.Writer, lines []manifestLine) error {
 }
 
 // checkRegions は照合時の `LookupEvents` が ops role のリージョン Deny に当たらないよう、manifest
-// のリージョンを制限する（deployment-identity/ADR-0201 決定27）。
+// のリージョンを制限する（deployment-identity/ADR-0201 決定24）。
 func checkRegions(workdir string, f planFlags, regions []string) error {
 	if f.AllowedRegionsFile == "" {
 		return xerrors.Wrap(errUsage, "-allowed-regions-file がありません")

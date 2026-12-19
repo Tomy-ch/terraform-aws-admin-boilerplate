@@ -3,7 +3,7 @@ package plan.sns_topic_policy_test
 import data.plan.fixture
 import data.plan.sns_topic_policy as gate
 
-arn := "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+arn := "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
 
 topic_address := "module.x.module.sns.aws_sns_topic.this"
 
@@ -177,7 +177,7 @@ test_pass_removed_topic_is_not_checked if {
 }
 
 test_violation_malformed_policy_arn if {
-	every bad in ["arn:aws:sns", "tabp-sandbox-ops-notification", "arn:aws:sns:ap-northeast-1:12345:t"] {
+	every bad in ["arn:aws:sns", "tabp-dev-ops-notification", "arn:aws:sns:ap-northeast-1:12345:t"] {
 		rc := json.patch(policy(policy_address, good), [{"op": "replace", "path": "/change/after/arn", "value": bad}])
 		fixture.has(sprintf("[PLAN-SNS-00] p.json: module.x.module.sns.aws_sns_topic_policy.this の arn %s が SNS の Topic の ARN の形ではありません", [bad]), messages([topic, rc]))
 	}
@@ -334,7 +334,7 @@ test_alarm_prefix_of_undefined_without_alarm_deny if {
 }
 
 test_alarm_prefix_of_needs_policy_attached_to_that_topic if {
-	other := "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-other"
+	other := "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-other"
 	attached_elsewhere := json.patch(policy(policy_address, good), [{"op": "replace", "path": "/change/after/arn", "value": other}])
 	other_topic := json.patch(topic, [{"op": "replace", "path": "/change/after/arn", "value": other}])
 	not gate.alarm_prefix_at("p.json", arn) with input as fixture.plan([topic, other_topic, attached_elsewhere])
@@ -351,7 +351,7 @@ test_pass_tls_deny_with_aws_star_is_not_extra if {
 
 test_alarm_prefix_of_reads_policy_with_unknown_attachment if {
 	unknown := json.patch(policy(policy_address, good), [{"op": "remove", "path": "/change/after/arn"}])
-	named_topic := object.union(topic, {"change": {"after": {"name": "tabp-sandbox-ops-notification"}}})
+	named_topic := object.union(topic, {"change": {"after": {"name": "tabp-dev-ops-notification"}}})
 	gate.alarm_prefix_at("p.json", arn) == "tabp-" with input as fixture.plan([named_topic, unknown])
 }
 
@@ -368,13 +368,13 @@ test_pass_deny_on_other_action_is_not_counted if {
 
 test_alarm_prefix_of_unknown_attachment_needs_topic_in_same_module if {
 	unknown := json.patch(policy(policy_address, good), [{"op": "remove", "path": "/change/after/arn"}])
-	other_module_topic := object.union(json.patch(topic, [{"op": "replace", "path": "/address", "value": "module.z.module.sns.aws_sns_topic.this"}]), {"change": {"after": {"name": "tabp-sandbox-ops-notification"}}})
+	other_module_topic := object.union(json.patch(topic, [{"op": "replace", "path": "/address", "value": "module.z.module.sns.aws_sns_topic.this"}]), {"change": {"after": {"name": "tabp-dev-ops-notification"}}})
 	not gate.alarm_prefix_at("p.json", arn) with input as fixture.plan([other_module_topic, unknown])
 }
 
 test_alarm_prefix_of_unknown_attachment_needs_topic_name_match if {
 	unknown := json.patch(policy(policy_address, good), [{"op": "remove", "path": "/change/after/arn"}])
-	renamed_topic := object.union(topic, {"change": {"after": {"name": "tabp-sandbox-other"}}})
+	renamed_topic := object.union(topic, {"change": {"after": {"name": "tabp-dev-other"}}})
 	not gate.alarm_prefix_at("p.json", arn) with input as fixture.plan([renamed_topic, unknown])
 }
 
@@ -409,7 +409,7 @@ test_prefix_at_reads_only_same_path if {
 
 test_prefix_at_unknown_attachment_needs_topic_in_same_path if {
 	unknown := json.patch(policy(policy_address, good), [{"op": "remove", "path": "/change/after/arn"}])
-	named_topic := json.patch(topic, [{"op": "replace", "path": "/change/after", "value": {"name": "tabp-sandbox-ops-notification", "policy": null}}])
+	named_topic := json.patch(topic, [{"op": "replace", "path": "/change/after", "value": {"name": "tabp-dev-ops-notification", "policy": null}}])
 	split_files := [
 		{"path": "p.json", "contents": {"plan_format_version": "1.2", "resource_changes": [unknown]}},
 		{"path": "q.json", "contents": {"plan_format_version": "1.2", "resource_changes": [named_topic]}},
@@ -430,7 +430,7 @@ test_prefix_at_undefined_with_more_than_one_sender_deny if {
 	gate.prefix_at("p.json", arn, "budgets") == "tabp-" with input as fixture.plan([topic, policy(policy_address, extra)])
 }
 
-gov_arn := "arn:aws-us-gov:sns:us-gov-west-1:123456789012:tabp-sandbox-ops-notification"
+gov_arn := "arn:aws-us-gov:sns:us-gov-west-1:123456789012:tabp-dev-ops-notification"
 
 gov_policy(statements) := {
 	"address": policy_address,

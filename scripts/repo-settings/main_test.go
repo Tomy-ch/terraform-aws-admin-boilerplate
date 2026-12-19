@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,8 +18,6 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/cooldown"
-	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
-	"terraform-aws-boilerplate/scripts/lib/sandboxfixture"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
@@ -140,14 +137,6 @@ const applyEnvsJSON = `{"name": "x-apply", "protection_rules": [], "can_admins_b
 			{"name": "x-ops-apply", "protection_rules": [` + ownerReviewers + `], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "x-ops-approve", "protection_rules": [` + ownerReviewers + `], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "x-ops-verify", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},`
-
-func fixtureEnvLine(name, from string) string {
-	reviewers := ""
-	if requiresReviewers(name) {
-		reviewers = `, "reviewers": ["repository-owner"]`
-	}
-	return ",\n  { \"name\": \"" + name + "\", \"deploy_from\": \"" + from + "\", \"can_admins_bypass\": false" + reviewers + " }"
-}
 
 func appendFile(t *testing.T, dir, name, body string) {
 	t.Helper()
@@ -596,143 +585,6 @@ func Test_driftedRulesets(t *testing.T) {
 
 func Test_applyOrCheck(t *testing.T) {
 	t.Parallel()
-
-	t.Run("sandbox の木", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("check は生成し直しても差分が無く、sandbox の apply の workflow を push の起動条件の生成に数えない", func(t *testing.T) {
-			t.Parallel()
-			var out bytes.Buffer
-			require.NoError(t, applyOrCheck(sandboxfixture.Write(t, sandboxfixture.New()), true, &out))
-			assert.Contains(t, out.String(), "environment 21 件")
-			assert.Contains(t, out.String(), "apply の workflow 1 件")
-			assert.Contains(t, out.String(), "分岐の集合の印 6 件（workflow 4 件）")
-		})
-
-		t.Run("check は sandbox の apply の job の if: の線の群のずれを報せる", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "startsWith(github.head_ref, 'hotfix/')", "startsWith(github.head_ref, 'feature/')")
-			require.ErrorIs(t, applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{}), errSetDrift)
-		})
-
-		// 生成し直す前の形そのもの（sandbox-apply を line-gate の前に置いた required）を戻す。
-		t.Run("旧生成形どおりの sandbox-apply が残る deploy-admin.json を drift として報せる", func(t *testing.T) {
-			t.Parallel()
-			old := "          {\n            \"context\": \"sandbox-apply\",\n            \"integration_id\": 15368\n          },\n          {\n            \"context\": \"line-gate\","
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.RulesetsDir+"/deploy-admin.json", "          {\n            \"context\": \"line-gate\",", old)
-			err := applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{})
-			require.ErrorIs(t, err, errRulesetDrift)
-			assert.ErrorContains(t, err, "deploy-admin.json")
-		})
-
-		t.Run("validation が指す sandbox の identity root があっても deploy ruleset に sandbox-apply を生成しない", func(t *testing.T) {
-			t.Parallel()
-			root := sandboxfixture.Write(t, sandboxfixture.New())
-			got, err := readDeclarations(root)
-			require.NoError(t, err)
-			var deploy []byte
-			for _, r := range got.rulesets {
-				if strings.HasSuffix(r.spec.path, "/deploy-admin.json") {
-					deploy = r.rendered
-				}
-			}
-			require.NotNil(t, deploy)
-			assert.Contains(t, string(deploy), "\"context\": \"line-gate\"")
-			assert.NotContains(t, string(deploy), requiredchecks.SandboxContext)
-		})
-
-		t.Run("検証の器の root が無ければ、deploy-* に sandbox への apply を生成しない", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New().
-				Without(t, sandboxfixture.SandboxIdentityRoot).
-				Without(t, sandboxfixture.SandboxWorkloadRoot).
-				Without(t, sandboxfixture.SandboxWorkflow)
-			for _, e := range [][2]string{{"sandbox-plan", "protected-and-pull-requests"}, {"sandbox-apply", "pull-requests"}, {"sandbox-apply-identity", "pull-requests"}, {"sandbox-unlock-identity", "deploy-env-branches"}, {"sandbox-unlock", "deploy-env-branches"}, {"sandbox-integration", "protected"}, {"sandbox-integration-config", "protected"}, {"sandbox-cleanup", "protected"}, {"sandbox-ops-plan", "deploy-env-branches"}, {"sandbox-ops-apply", "deploy-env-branches"}, {"sandbox-ops-approve", "deploy-env-branches"}, {"sandbox-ops-verify", "deploy-env-branches"}} {
-				tree = tree.Replace(t, sandboxfixture.EnvironmentsFile, fixtureEnvLine(e[0], e[1]), "")
-			}
-			root := sandboxfixture.Write(t, tree)
-			require.NoError(t, applyOrCheck(root, false, &bytes.Buffer{}))
-			got, err := os.ReadFile(filepath.Join(root, sandboxfixture.RulesetsDir, "deploy-admin.json")) //nolint:gosec // t.TempDir の下
-			require.NoError(t, err)
-			assert.NotContains(t, string(got), requiredchecks.SandboxContext)
-			assert.Contains(t, string(got), "\"context\": \"line-gate\"")
-		})
-
-		// 管理アカウントの root は検証の器の env の deployment-identity を呼ぶが、その env の root は無い。
-		bootstrapping := func(t *testing.T) sandboxfixture.Tree {
-			t.Helper()
-			tree := sandboxfixture.New().
-				Without(t, sandboxfixture.SandboxIdentityRoot).
-				Without(t, sandboxfixture.SandboxWorkloadRoot).
-				Without(t, sandboxfixture.SandboxWorkflow).
-				Replace(t, sandboxfixture.AdminIdentityRoot, "  env    = \"admin\"\n}\n", "  env    = \"admin\"\n}\n\nmodule \"deployment_identity_sandbox\" {\n  source = \"../../../usecases/deployment-identity\"\n  env    = \"sandbox\"\n}\n")
-			return tree
-		}
-		sandboxEnvironments := [][2]string{{"sandbox-plan", "protected-and-pull-requests"}, {"sandbox-apply", "pull-requests"}, {"sandbox-apply-identity", "pull-requests"}, {"sandbox-unlock-identity", "deploy-env-branches"}, {"sandbox-unlock", "deploy-env-branches"}, {"sandbox-integration", "protected"}, {"sandbox-integration-config", "protected"}, {"sandbox-cleanup", "protected"}, {"sandbox-ops-plan", "deploy-env-branches"}, {"sandbox-ops-apply", "deploy-env-branches"}, {"sandbox-ops-approve", "deploy-env-branches"}, {"sandbox-ops-verify", "deploy-env-branches"}}
-
-		t.Run("管理アカウントの root が検証の器の env を呼んでも、その root が無ければ sandbox への apply も environment も求めない", func(t *testing.T) {
-			t.Parallel()
-			tree := bootstrapping(t)
-			for _, e := range sandboxEnvironments {
-				tree = tree.Replace(t, sandboxfixture.EnvironmentsFile, fixtureEnvLine(e[0], e[1]), "")
-			}
-			root := sandboxfixture.Write(t, tree)
-			require.NoError(t, applyOrCheck(root, false, &bytes.Buffer{}))
-			got, err := os.ReadFile(filepath.Join(root, sandboxfixture.RulesetsDir, "deploy-admin.json")) //nolint:gosec // t.TempDir の下
-			require.NoError(t, err)
-			assert.NotContains(t, string(got), requiredchecks.SandboxContext)
-		})
-
-		t.Run("検証の器の root が無い間に sandbox の environment を宣言すれば拒む", func(t *testing.T) {
-			t.Parallel()
-			err := applyOrCheck(sandboxfixture.Write(t, bootstrapping(t)), true, &bytes.Buffer{})
-			require.ErrorIs(t, err, errEnvironmentMismatch)
-			assert.Contains(t, err.Error(), "environment sandbox-apply に当たる deployment-identity の env がありません")
-		})
-
-		t.Run("検証の器の identity が読めなければ、読めた root だけで判定せずに失敗する", func(t *testing.T) {
-			t.Parallel()
-			tree := bootstrapping(t)
-			for _, e := range sandboxEnvironments {
-				tree = tree.Replace(t, sandboxfixture.EnvironmentsFile, fixtureEnvLine(e[0], e[1]), "")
-			}
-			tree["env/sandbox/identity"] = ""
-			err := applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{})
-			require.ErrorIs(t, err, syscall.ENOTDIR)
-		})
-
-		t.Run("検証の器の root が在るのに、その env の deployment-identity をどこも呼ばなければ拒む", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxIdentityRoot, "module \"deployment_identity\" {\n  source = \"../../../usecases/deployment-identity\"\n  env    = \"sandbox\"\n}\n", "terraform {\n  required_version = \">= 1.0\"\n}\n")
-			err := applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{})
-			require.ErrorIs(t, err, errValidationRoot)
-		})
-
-		t.Run("validation を外せば、pull-requests の environment を拒む", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.BranchesFile, ",\n  \"validation\": { \"env\": \"sandbox\" }", "")
-			err := applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{})
-			require.ErrorIs(t, err, errDeclaration)
-			assert.Contains(t, err.Error(), "sandbox-apply")
-		})
-
-		t.Run("validation を外し environment を deploy-branch にすれば、デプロイブランチが無いとして今日と同じく落ちる", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New().
-				Replace(t, sandboxfixture.BranchesFile, ",\n  \"validation\": { \"env\": \"sandbox\" }", "").
-				Replace(t, sandboxfixture.EnvironmentsFile, "\"pull-requests\"", "\"deploy-branch\"").
-				Replace(t, sandboxfixture.EnvironmentsFile, "\"deploy-env-branches\"", "\"deploy-branch\"")
-			err := applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{})
-			require.ErrorIs(t, err, errDeployMismatch)
-			assert.Contains(t, err.Error(), "env sandbox のデプロイブランチがありません")
-		})
-
-		t.Run("sandbox の apply の environment が deploy-branch なら拒む", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.EnvironmentsFile, "{ \"name\": \"sandbox-apply\", \"deploy_from\": \"pull-requests\"", "{ \"name\": \"sandbox-apply\", \"deploy_from\": \"deploy-branch\"")
-			require.ErrorIs(t, applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{}), errDeclaration)
-		})
-	})
 
 	t.Run("apply は include の区間を書き換える", func(t *testing.T) {
 		t.Parallel()

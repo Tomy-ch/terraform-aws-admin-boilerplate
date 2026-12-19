@@ -8,13 +8,6 @@ variable "project" {
     error_message = "project は英小文字と数字だけにしてください。"
   }
 
-  # 複製を作る usecase の接頭辞は、検証の role が作る複製の名前の空間で、常駐の名前と重ねない
-  # （deployment-identity/ADR-0201 決定23）。
-  validation {
-    condition     = alltrue([for p in values(local.replica_prefixes) : !startswith(var.project, p)])
-    error_message = "project は、実環境テストの複製の名前の接頭辞（${join("・", sort(values(local.replica_prefixes)))}）で始めないでください。"
-  }
-
   # 最も長い role 名 `<project>-log-archive-ci-unlock-identity` を IAM の上限の64文字に収める。
   validation {
     condition     = length(var.project) <= 33
@@ -27,8 +20,8 @@ variable "env" {
   type        = string
 
   validation {
-    condition     = contains(["dev", "stg", "prd", "sandbox", "admin", "security", "log-archive"], var.env)
-    error_message = "env は dev / stg / prd / sandbox / admin / security / log-archive のいずれかにしてください。"
+    condition     = contains(["dev", "stg", "prd", "admin", "security", "log-archive"], var.env)
+    error_message = "env は dev / stg / prd / admin / security / log-archive のいずれかにしてください。"
   }
 }
 
@@ -303,7 +296,7 @@ variable "log_archive_account_id" {
 }
 
 variable "ops_ledger_key_lookup" {
-  description = "ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。true（段2）なら、log-archive の記録の鍵の alias の ARN（`arn:<partition>:kms:<region>:<log_archive_account_id>:alias/<project>-log-archive-ops-ledger`）から記録の鍵を引き、ops-migrate の role に、その鍵の完全な ARN を名指す鍵の文を置く。false（段1）なら鍵を引かず、鍵の文を置かない（log-archive の外の env では、記録の鍵の暗号化を伴う書き込みと読み取りが拒まれる）。true は、env が log-archive でなく、log_archive_account_id を渡すときに限る（log-archive の role は記録の鍵の Key Policy が名指す）。"
+  description = "ops-migrate の role の段（deployment-identity/ADR-0201 決定24）。true（段2）なら、log-archive の記録の鍵の alias の ARN（`arn:<partition>:kms:<region>:<log_archive_account_id>:alias/<project>-log-archive-ops-ledger`）から記録の鍵を引き、ops-migrate の role に、その鍵の完全な ARN を名指す鍵の文を置く。false（段1）なら鍵を引かず、鍵の文を置かない（log-archive の外の env では、記録の鍵の暗号化を伴う書き込みと読み取りが拒まれる）。true は、env が log-archive でなく、log_archive_account_id を渡すときに限る（log-archive の role は記録の鍵の Key Policy が名指す）。"
   type        = bool
   default     = false
   nullable    = false
@@ -315,18 +308,18 @@ variable "ops_ledger_key_lookup" {
 }
 
 variable "provision_service" {
-  description = "サービス基盤のリポジトリへの払い出しの CI の4つの role・役割ごとの boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。true は env が dev・stg・prd・sandbox のどれかで、service を渡すときに限る。同じ identity root の state-backend の provision_service と同じ値を渡す。"
+  description = "サービス基盤のリポジトリへの払い出しの CI の4つの role・役割ごとの boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。true は env が dev・stg・prd のどれかで、service を渡すときに限る。同じ identity root の state-backend の provision_service と同じ値を渡す。"
   type        = bool
   nullable    = false
 
   validation {
-    condition     = !var.provision_service || contains(["dev", "stg", "prd", "sandbox"], var.env)
-    error_message = "provision_service を true にできるのは、env が dev・stg・prd・sandbox のときだけです。"
+    condition     = !var.provision_service || contains(["dev", "stg", "prd"], var.env)
+    error_message = "provision_service を true にできるのは、env が dev・stg・prd のときだけです。"
   }
 }
 
 variable "service" {
-  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（正の整数の文字列）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token（所有者が割り当てる。英小文字と数字の1〜20文字で、本リポジトリの project と異なり、実環境テストの複製の接頭辞で始まらない。deployment-identity/ADR-0003 決定7）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）。provision_service が true なら必ず渡し、false なら渡さない。"
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（正の整数の文字列）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token（所有者が割り当てる。英小文字と数字の1〜20文字で、本リポジトリの project と異なる。deployment-identity/ADR-0003 決定7）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）。provision_service が true なら必ず渡し、false なら渡さない。"
   type = object({
     github = object({
       owner         = string
@@ -366,10 +359,10 @@ variable "service" {
     condition     = var.service == null ? true : can(regex("^[a-z0-9]{1,20}$", var.service.registry_project))
     error_message = "service.registry_project は英小文字と数字の1〜20文字にしてください（image-registry の project の形）。"
   }
-  # 権限と boundary はこの token から範囲を組むので、本リポジトリと複製の範囲に重ならないことを、資源を作る前に見る。
+  # 権限と boundary はこの token から範囲を組むので、本リポジトリの範囲に重ならないことを、資源を作る前に見る。
   validation {
-    condition     = var.service == null ? true : (var.service.registry_project != var.project && alltrue([for p in values(local.replica_prefixes) : !startswith(var.service.registry_project, p)]))
-    error_message = "service.registry_project は、project と同じにせず、実環境テストの複製の名前の接頭辞（${join("・", sort(values(local.replica_prefixes)))}）で始めないでください。"
+    condition     = var.service == null ? true : var.service.registry_project != var.project
+    error_message = "service.registry_project は、project と同じにしないでください。"
   }
 
   validation {
@@ -443,14 +436,14 @@ variable "audit_evidence_sources" {
 }
 
 variable "image_registry_repositories" {
-  description = "image-registry の repository の論理名の集合（deployment-identity/ADR-0201 決定13）。同じ env の workload root が image-registry の `repositories` に渡すキーと同じ集合で、repository `<project>-<env>/<論理名>` と push の role `<project>-<env>-ecr-publish-<論理名>` の完全な ARN をこの値から組む。env が dev・stg・prd・sandbox のときだけ渡す（空でよい）。空のときは image-registry の管理と読み取りの policy を作らない。"
+  description = "image-registry の repository の論理名の集合（deployment-identity/ADR-0201 決定13）。同じ env の workload root が image-registry の `repositories` に渡すキーと同じ集合で、repository `<project>-<env>/<論理名>` と push の role `<project>-<env>-ecr-publish-<論理名>` の完全な ARN をこの値から組む。env が dev・stg・prd のときだけ渡す（空でよい）。空のときは image-registry の管理と読み取りの policy を作らない。"
   type        = set(string)
   default     = []
   nullable    = false
 
   validation {
-    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env) || length(var.image_registry_repositories) == 0
-    error_message = "image_registry_repositories は、env が dev・stg・prd・sandbox のときだけ渡してください。"
+    condition     = contains(["dev", "stg", "prd"], var.env) || length(var.image_registry_repositories) == 0
+    error_message = "image_registry_repositories は、env が dev・stg・prd のときだけ渡してください。"
   }
 
   validation {

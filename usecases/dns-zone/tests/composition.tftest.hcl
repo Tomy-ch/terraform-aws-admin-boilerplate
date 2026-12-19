@@ -55,19 +55,19 @@ run "child_environment_zone_is_under_the_apex" {
 
   variables {
     project = "acme"
-    env     = "sandbox"
+    env     = "stg"
   }
 
   assert {
-    condition     = output.zone_name == "sandbox.example.com"
+    condition     = output.zone_name == "stg.example.com"
     error_message = "prd のほかの zone の名前が <env>.<apex_domain> ではありません。"
   }
   assert {
-    condition     = module.query_log.log_group_name == "/aws/route53/sandbox.example.com"
+    condition     = module.query_log.log_group_name == "/aws/route53/stg.example.com"
     error_message = "クエリログの Log Group が /aws/route53/<zone の名前> ではありません。"
   }
   assert {
-    condition     = module.dnssec_key.alias_name == "alias/acme-sandbox-dns-dnssec"
+    condition     = module.dnssec_key.alias_name == "alias/acme-stg-dns-dnssec"
     error_message = "DNSSEC の鍵の alias が <project>-<env>-dns-dnssec ではありません。"
   }
 }
@@ -109,21 +109,6 @@ run "stg_env_rejects_delegations" {
 
   variables {
     env = "stg"
-    delegations = {
-      dev = {
-        name_servers = ["ns-1.awsdns-01.com", "ns-2.awsdns-02.net", "ns-3.awsdns-03.org", "ns-4.awsdns-04.co.uk"]
-      }
-    }
-  }
-
-  expect_failures = [output.zone_name]
-}
-
-run "sandbox_env_rejects_delegations" {
-  command = plan
-
-  variables {
-    env = "sandbox"
     delegations = {
       dev = {
         name_servers = ["ns-1.awsdns-01.com", "ns-2.awsdns-02.net", "ns-3.awsdns-03.org", "ns-4.awsdns-04.co.uk"]

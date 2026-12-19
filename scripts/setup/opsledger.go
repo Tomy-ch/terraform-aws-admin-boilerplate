@@ -89,7 +89,7 @@ func readOpsLedgerDays(o options) (int, error) {
 	return int(n), nil
 }
 
-// identity root の段2で記録の鍵を alias から引くための事前確認（deployment-identity/ADR-0201 決定27）。
+// identity root の段2で記録の鍵を alias から引くための事前確認（deployment-identity/ADR-0201 決定24）。
 func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 	days, err := readOpsLedgerDays(o)
 	if err != nil {

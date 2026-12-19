@@ -33,16 +33,16 @@ func Test_readHistory(t *testing.T) {
 		t.Parallel()
 
 		l := putRecords(t, map[string]string{
-			"sandbox/e-1/manifest.json":                `{}`,
-			"sandbox/e-1/attempt-1/start.json":         `{"attempt":1,"manifest_digest":"d","run_id":"1","session_arn":"s","access_key_id":"AK1","started":"t","credential_expiry":"x"}`,
-			"sandbox/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1,"argv":["a","b"],"written":"t"}`,
-			"sandbox/e-1/attempt-2/start.json":         `{"attempt":2,"manifest_digest":"d","run_id":"2","session_arn":"s","access_key_id":"AK2","started":"t","credential_expiry":"x"}`,
-			"sandbox/e-1/attempt-2/line-1/intent.json": `{"attempt":2,"line":1,"argv":["a","b"],"written":"t"}`,
-			"sandbox/e-1/attempt-2/line-1/result.json": `{"attempt":2,"line":1,"requests":1,"request_ids":["r"],"written":"t"}`,
-			"sandbox/e-1/attempt-2/end.json":           `{"attempt":2,"ended":"t"}`,
-			"sandbox/e-10/attempt-1/start.json":        `{"attempt":9}`,
+			"dev/e-1/manifest.json":                `{}`,
+			"dev/e-1/attempt-1/start.json":         `{"attempt":1,"manifest_digest":"d","run_id":"1","session_arn":"s","access_key_id":"AK1","started":"t","credential_expiry":"x"}`,
+			"dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1,"argv":["a","b"],"written":"t"}`,
+			"dev/e-1/attempt-2/start.json":         `{"attempt":2,"manifest_digest":"d","run_id":"2","session_arn":"s","access_key_id":"AK2","started":"t","credential_expiry":"x"}`,
+			"dev/e-1/attempt-2/line-1/intent.json": `{"attempt":2,"line":1,"argv":["a","b"],"written":"t"}`,
+			"dev/e-1/attempt-2/line-1/result.json": `{"attempt":2,"line":1,"requests":1,"request_ids":["r"],"written":"t"}`,
+			"dev/e-1/attempt-2/end.json":           `{"attempt":2,"ended":"t"}`,
+			"dev/e-10/attempt-1/start.json":        `{"attempt":9}`,
 		})
-		got, err := readHistory(context.Background(), l, "sandbox", "e-1")
+		got, err := readHistory(context.Background(), l, "dev", "e-1")
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, "AK1", got[0].Start.AccessKeyID)
@@ -58,12 +58,12 @@ func Test_readHistory(t *testing.T) {
 		t.Parallel()
 
 		l := putRecords(t, map[string]string{
-			"sandbox/e-1/attempt-1/start.json":             start(1),
-			"sandbox/e-1/attempt-1/line-1/intent.json":     `{"attempt":1,"line":1}`,
-			"sandbox/e-1/attempt-2/start.json":             start(2),
-			"sandbox/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1,"observed":"absent","written":"t"}`,
+			"dev/e-1/attempt-1/start.json":             start(1),
+			"dev/e-1/attempt-1/line-1/intent.json":     `{"attempt":1,"line":1}`,
+			"dev/e-1/attempt-2/start.json":             start(2),
+			"dev/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1,"observed":"absent","written":"t"}`,
 		})
-		got, err := readHistory(context.Background(), l, "sandbox", "e-1")
+		got, err := readHistory(context.Background(), l, "dev", "e-1")
 		require.NoError(t, err)
 		assert.Equal(t, resolutionRecord{Attempt: 2, Line: 1, IntentAttempt: 1, Observed: "absent", Written: "t"}, got[1].Resolutions[1])
 		assert.Empty(t, got[1].Results)
@@ -73,37 +73,37 @@ func Test_readHistory(t *testing.T) {
 		t.Parallel()
 
 		got, err := readHistory(context.Background(), putRecords(t, map[string]string{
-			"sandbox/e-1/attempt-1/start.json": start(1), "sandbox/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
-			"sandbox/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":1}`,
-		}), "sandbox", "e-1")
+			"dev/e-1/attempt-1/start.json": start(1), "dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
+			"dev/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":1}`,
+		}), "dev", "e-1")
 		require.ErrorIs(t, err, errRecord)
 		assert.Nil(t, got)
 	})
 
 	for name, records := range map[string]map[string]string{
 		"同じ試行の意図を名指す解決": {
-			"sandbox/e-1/attempt-1/start.json": start(1), "sandbox/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
-			"sandbox/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":1}`,
+			"dev/e-1/attempt-1/start.json": start(1), "dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
+			"dev/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":1}`,
 		},
 		"後の試行を名指す解決": {
-			"sandbox/e-1/attempt-1/start.json": start(1), "sandbox/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":2}`,
-			"sandbox/e-1/attempt-2/start.json": start(2), "sandbox/e-1/attempt-2/line-1/intent.json": `{"attempt":2,"line":1}`,
+			"dev/e-1/attempt-1/start.json": start(1), "dev/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":2}`,
+			"dev/e-1/attempt-2/start.json": start(2), "dev/e-1/attempt-2/line-1/intent.json": `{"attempt":2,"line":1}`,
 		},
 		"意図の無い試行を名指す解決": {
-			"sandbox/e-1/attempt-1/start.json": start(1),
-			"sandbox/e-1/attempt-2/start.json": start(2), "sandbox/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1}`,
+			"dev/e-1/attempt-1/start.json": start(1),
+			"dev/e-1/attempt-2/start.json": start(2), "dev/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1}`,
 		},
 		"結果の在る意図を名指す解決": {
-			"sandbox/e-1/attempt-1/start.json": start(1), "sandbox/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
-			"sandbox/e-1/attempt-1/line-1/result.json":     `{"attempt":1,"line":1}`,
-			"sandbox/e-1/attempt-2/start.json":             start(2),
-			"sandbox/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1}`,
+			"dev/e-1/attempt-1/start.json": start(1), "dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
+			"dev/e-1/attempt-1/line-1/result.json":     `{"attempt":1,"line":1}`,
+			"dev/e-1/attempt-2/start.json":             start(2),
+			"dev/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1}`,
 		},
 	} {
 		t.Run(name+"は errRecord", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readHistory(context.Background(), putRecords(t, records), "sandbox", "e-1")
+			_, err := readHistory(context.Background(), putRecords(t, records), "dev", "e-1")
 			require.ErrorIs(t, err, errRecord)
 		})
 	}
@@ -111,24 +111,24 @@ func Test_readHistory(t *testing.T) {
 	t.Run("記録が無ければ空", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := readHistory(context.Background(), putRecords(t, nil), "sandbox", "e-1")
+		got, err := readHistory(context.Background(), putRecords(t, nil), "dev", "e-1")
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
 
 	for name, records := range map[string]map[string]string{
-		"知らない形の key":     {"sandbox/e-1/attempt-1/other.json": `{}`},
-		"開始の記録の無い試行":     {"sandbox/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`},
-		"飛んだ試行の番号":       {"sandbox/e-1/attempt-2/start.json": `{"attempt":2}`},
-		"中身の試行が key と違う": {"sandbox/e-1/attempt-1/start.json": `{"attempt":2}`},
-		"中身の行が key と違う":  {"sandbox/e-1/attempt-1/start.json": `{"attempt":1}`, "sandbox/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":2}`},
-		"意図の無い結果":        {"sandbox/e-1/attempt-1/start.json": `{"attempt":1}`, "sandbox/e-1/attempt-1/line-1/result.json": `{"attempt":1,"line":1}`},
-		"未知の鍵を持つ記録":      {"sandbox/e-1/attempt-1/start.json": `{"attempt":1,"x":1}`},
+		"知らない形の key":     {"dev/e-1/attempt-1/other.json": `{}`},
+		"開始の記録の無い試行":     {"dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`},
+		"飛んだ試行の番号":       {"dev/e-1/attempt-2/start.json": `{"attempt":2}`},
+		"中身の試行が key と違う": {"dev/e-1/attempt-1/start.json": `{"attempt":2}`},
+		"中身の行が key と違う":  {"dev/e-1/attempt-1/start.json": `{"attempt":1}`, "dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":2}`},
+		"意図の無い結果":        {"dev/e-1/attempt-1/start.json": `{"attempt":1}`, "dev/e-1/attempt-1/line-1/result.json": `{"attempt":1,"line":1}`},
+		"未知の鍵を持つ記録":      {"dev/e-1/attempt-1/start.json": `{"attempt":1,"x":1}`},
 	} {
 		t.Run(name+"は errRecord", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readHistory(context.Background(), putRecords(t, records), "sandbox", "e-1")
+			_, err := readHistory(context.Background(), putRecords(t, records), "dev", "e-1")
 			require.ErrorIs(t, err, errRecord)
 		})
 	}
@@ -136,7 +136,7 @@ func Test_readHistory(t *testing.T) {
 	t.Run("形の誤った env は errRecordKey", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := readHistory(context.Background(), putRecords(t, nil), "Sandbox", "e-1")
+		_, err := readHistory(context.Background(), putRecords(t, nil), "Dev", "e-1")
 		require.ErrorIs(t, err, errRecordKey)
 	})
 }
@@ -246,7 +246,7 @@ func Test_validateHistory(t *testing.T) {
 	m := w.manifest(t)
 	hist := func(t *testing.T) []attemptLog {
 		t.Helper()
-		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "sandbox", "e-1")
+		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "dev", "e-1")
 		require.NoError(t, err)
 		require.Len(t, h, 1)
 
@@ -256,13 +256,13 @@ func Test_validateHistory(t *testing.T) {
 	t.Run("apply が置いた記録は通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, validateHistory(hist(t), m, digest, version, "sandbox"))
+		require.NoError(t, validateHistory(hist(t), m, digest, version, "dev"))
 	})
 
 	t.Run("記録が無ければ通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, validateHistory(nil, m, digest, version, "sandbox"))
+		require.NoError(t, validateHistory(nil, m, digest, version, "dev"))
 	})
 
 	for name, c := range map[string]struct {
@@ -315,7 +315,7 @@ func Test_validateHistory(t *testing.T) {
 
 			h := hist(t)
 			c.mutate(&h[0])
-			require.ErrorIs(t, validateHistory(h, m, digest, version, "sandbox"), c.want)
+			require.ErrorIs(t, validateHistory(h, m, digest, version, "dev"), c.want)
 		})
 	}
 
@@ -328,7 +328,7 @@ func Test_validateHistory(t *testing.T) {
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Intents[1] = h[0].Intents[1]
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "sandbox"), errRecord)
+		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "dev"), errRecord)
 	})
 
 	t.Run("AWS のエラーで終わった後の試行が行を処理すれば errRecord", func(t *testing.T) {
@@ -342,13 +342,13 @@ func Test_validateHistory(t *testing.T) {
 		delete(h[0].Results, 2)
 		delete(h[0].Reads, 2)
 		delete(h[0].ReadResults, 2)
-		require.NoError(t, validateHistory(h, m, digest, version, "sandbox"), "AWS のエラーで止まった試行1だけなら通る")
+		require.NoError(t, validateHistory(h, m, digest, version, "dev"), "AWS のエラーで止まった試行1だけなら通る")
 		next := *newAttemptLog()
 		next.Start = h[0].Start
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Reads[2] = []readRecord{{Attempt: 2, Line: 2, Index: 1, Argv: m.Lines[1].Preconditions[0].Argv, Written: h[0].Start.Started}}
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "sandbox"), errRecord)
+		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "dev"), errRecord)
 	})
 }
 
@@ -370,7 +370,7 @@ func Test_validResolution(t *testing.T) {
 	m := w.manifest(t)
 	hist := func(t *testing.T) []attemptLog {
 		t.Helper()
-		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "sandbox", "e-1")
+		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "dev", "e-1")
 		require.NoError(t, err)
 		require.Len(t, h, 2)
 
@@ -391,7 +391,7 @@ func Test_validResolution(t *testing.T) {
 
 		h := hist(t)
 		assert.True(t, check(h))
-		require.NoError(t, validateHistory(h, m, digest, version, "sandbox"))
+		require.NoError(t, validateHistory(h, m, digest, version, "dev"))
 	})
 
 	for name, mutate := range map[string]func([]attemptLog){
@@ -439,7 +439,7 @@ func Test_validResolution(t *testing.T) {
 		r := h[1].Resolutions[1]
 		r.Observed = "key-id=k1;key-state=Enabled"
 		h[1].Resolutions[1] = r
-		require.ErrorIs(t, validateHistory(h, m, digest, version, "sandbox"), errRecord)
+		require.ErrorIs(t, validateHistory(h, m, digest, version, "dev"), errRecord)
 	})
 }
 
@@ -452,7 +452,7 @@ func Test_validateAttempt(t *testing.T) {
 		a := newAttemptLog()
 		a.Start = attemptStartRecord{Attempt: 1, ManifestDigest: "d", RunID: "1", ApprovalDigest: strings.Repeat("a", 64), SessionARN: "s", AccessKeyID: "k",
 			Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"}
-		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "sandbox", map[int]bool{}, false))
+		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "dev", map[int]bool{}, false))
 	})
 }
 
@@ -541,7 +541,7 @@ func appliedHistory(t *testing.T) (manifest, string, string, []attemptLog) {
 	w := newWorld(t)
 	digest, version := w.plan(t)
 	require.NoError(t, runApply(context.Background(), w.applyFlags(digest, version), w.dir, &bytes.Buffer{}, w.deps()))
-	h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "sandbox", "e-1")
+	h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "dev", "e-1")
 	require.NoError(t, err)
 
 	return w.manifest(t), digest, version, h
@@ -772,7 +772,7 @@ func Test_checkAttemptApproval(t *testing.T) {
 		t.Parallel()
 
 		a := hist[0]
-		require.NoError(t, checkAttemptApproval(&a, m, digest, version, "sandbox"))
+		require.NoError(t, checkAttemptApproval(&a, m, digest, version, "dev"))
 	})
 
 	for name, mutate := range map[string]func(*attemptLog){
@@ -785,7 +785,7 @@ func Test_checkAttemptApproval(t *testing.T) {
 
 			a := hist[0]
 			mutate(&a)
-			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "sandbox"), errNotApproved)
+			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "dev"), errNotApproved)
 		})
 	}
 }

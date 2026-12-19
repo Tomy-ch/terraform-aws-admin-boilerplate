@@ -257,20 +257,6 @@ run "state_bucket_writers" {
 
 # 63文字ちょうどは、Bucket を作る module の名前の定義を通っても plan が通る。64文字で落とすのは modules/s3 と internal/plan-output の
 # precondition で、expect_failures は子 module の resource を指せないので、それぞれの module の name_too_long が持つ。
-run "name_at_limit_sandbox" {
-  command = plan
-
-  variables {
-    project = "abcdefghijkl"
-    env     = "sandbox"
-  }
-
-  assert {
-    condition     = length(output.bucket_names.state) == 63 && length(output.bucket_names.apply) == 63
-    error_message = "project が12文字で env が sandbox のとき、plan が通っていません。"
-  }
-}
-
 run "name_at_limit_dev" {
   command = plan
 
@@ -279,7 +265,7 @@ run "name_at_limit_dev" {
   }
 
   assert {
-    condition     = length(output.bucket_names.state) == 63
+    condition     = length(output.bucket_names.state) == 63 && length(output.bucket_names.apply) == 63
     error_message = "project が16文字で env が dev のとき、plan が通っていません。"
   }
 }
@@ -343,6 +329,16 @@ run "env_admin_rejected" {
 
   variables {
     env = "admin"
+  }
+
+  expect_failures = [var.env]
+}
+
+run "env_sandbox_rejected" {
+  command = plan
+
+  variables {
+    env = "sandbox"
   }
 
   expect_failures = [var.env]

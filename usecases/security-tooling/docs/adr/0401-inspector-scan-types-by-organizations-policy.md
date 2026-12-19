@@ -103,7 +103,7 @@ policy が持つ scan type は、委任管理者の側から変えられない�
 ## 影響
 
 - security の CI の role に、Inspector の権限を足さない。security の root に差分は無い
-- 範囲のアカウントで、Inspector の課金が、走査した資源の数に応じて生じる。sandbox も範囲に在る
+- 範囲のアカウントで、Inspector の課金が、走査した資源の数に応じて生じる
 - Inspector の ECR のスキャンを有効にする操作は、registry のスキャンの設定を ENHANCED に書き換える（image-registry/ADR-0301 の Context）。その設定の持ち主（`account-baseline`）が配線するときは、Inspector が先に置いた設定を取り込む
 - メンバーと委任管理者は、policy が持つ scan type を、Inspector の API で止められない（Context）
 

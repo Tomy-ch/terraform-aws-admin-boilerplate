@@ -60,16 +60,12 @@ func Test_roleARN(t *testing.T) {
 		})
 	}
 
-	t.Run("env を限る種別の役割は、その env の ARN を組む", func(t *testing.T) {
+	t.Run("env を対象とする種別の役割は、その env の ARN を組む", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := roleARN("tabp", "sandbox", "integration", account)
+		got, err := roleARN("tabp", "dev", "ops-plan", account)
 		require.NoError(t, err)
-		assert.Equal(t, "arn:aws:iam::123456789012:role/tabp-sandbox-ci-integration", got)
-
-		got, err = roleARN("tabp", "sandbox", "cleanup", account)
-		require.NoError(t, err)
-		assert.Equal(t, "arn:aws:iam::123456789012:role/tabp-sandbox-ci-cleanup", got)
+		assert.Equal(t, "arn:aws:iam::123456789012:role/tabp-dev-ci-ops-plan", got)
 	})
 
 	t.Run("ハイフンでつないだ env の ARN を組む", func(t *testing.T) {
@@ -657,9 +653,9 @@ func Test_planKey(t *testing.T) {
 			assert.False(t, tfoutput.IsObjectOf(key, "log-archive", cientry.RootIdentity), key)
 		}
 
-		key, err := applyKey("12", "3", "sandbox-identity")
+		key, err := applyKey("12", "3", "dev-identity")
 		require.NoError(t, err)
-		assert.True(t, tfoutput.IsObjectOf(key, "sandbox", cientry.RootIdentity), key)
+		assert.True(t, tfoutput.IsObjectOf(key, "dev", cientry.RootIdentity), key)
 	})
 
 	t.Run("Pull Request の plan は pr/ の下に置く", func(t *testing.T) {

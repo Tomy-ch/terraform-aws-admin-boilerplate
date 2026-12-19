@@ -1,5 +1,5 @@
 # サービス基盤のリポジトリへの払い出し（deployment-identity/ADR-0003、state-backend/ADR-0002、deployment-identity/ADR-0201 決定3）。
-# 払い出しは provision_service が true の identity root（dev・stg・prd・sandbox）だけが持ち、その apply-identity の role が作り
+# 払い出しは provision_service が true の identity root（dev・stg・prd）だけが持ち、その apply-identity の role が作り
 # 設定する。CI の4つの role は `<project>-<env>-ci-service-` で始め、決定5 の Deny（`role/<project>-<env>-ci-*`）に入れる。
 locals {
   # Bucket と alias の名前は state-backend の出力を使う（deployment-identity/ADR-0003 決定9）。

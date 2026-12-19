@@ -33,11 +33,11 @@ run "names_the_resources_from_project_and_env" {
 
   variables {
     project = "acme"
-    env     = "sandbox"
+    env     = "stg"
   }
 
   assert {
-    condition     = length(module.interface_endpoints.alarm_names) == 4 && alltrue([for a in module.interface_endpoints.alarm_names : startswith(a, "acme-sandbox-vpce-")])
+    condition     = length(module.interface_endpoints.alarm_names) == 4 && alltrue([for a in module.interface_endpoints.alarm_names : startswith(a, "acme-stg-vpce-")])
     error_message = "alarm が4つ無いか、名前が <project>-<env>-vpce- で始まっていません。"
   }
 }

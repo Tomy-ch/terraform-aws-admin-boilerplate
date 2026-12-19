@@ -54,7 +54,7 @@ run "every_region" {
   }
 }
 
-# 既定の VPC を、宣言の集合のすべてのリージョンで読み、どれにも無ければ通す（account-baseline/ADR-0106 決定3）。
+# 既定の VPC を、宣言の集合のすべてのリージョンで読み、どれにも無ければ通す（account-baseline/ADR-0105 決定3）。
 run "no_default_vpc" {
   command = plan
 

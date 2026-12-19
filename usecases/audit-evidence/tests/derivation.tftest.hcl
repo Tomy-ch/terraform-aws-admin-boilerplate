@@ -84,25 +84,6 @@ run "log_archive" {
 
 }
 
-run "sandbox" {
-  command = plan
-
-  variables {
-    env = "sandbox"
-  }
-
-  assert {
-    condition     = module.archive.retention == { mode = "GOVERNANCE", days = 1 }
-    error_message = "sandbox の既定の保持が、GOVERNANCE の1日になっていません。"
-  }
-
-  assert {
-    condition     = module.archive.force_destroy == true
-    error_message = "sandbox の Bucket が force_destroy を持っていません。"
-  }
-
-}
-
 run "key_policy_wiring" {
   command = plan
 

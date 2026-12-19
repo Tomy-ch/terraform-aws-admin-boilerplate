@@ -10,17 +10,17 @@ variable "project" {
 }
 
 variable "env" {
-  description = "置くアカウントの env の token。記録を保管するログ保管のアカウントは `log-archive`、このユースケースの検証は `sandbox`。log-archive は保持を COMPLIANCE で、sandbox は GOVERNANCE の1日で掛ける（ops-ledger/ADR-0101）。"
+  description = "置くアカウントの env の token。記録を保管するログ保管のアカウントの `log-archive` だけを受ける。保持は COMPLIANCE で掛ける（ops-ledger/ADR-0101）。"
   type        = string
 
   validation {
-    condition     = contains(["log-archive", "sandbox"], var.env)
-    error_message = "env は log-archive か sandbox にしてください。"
+    condition     = var.env == "log-archive"
+    error_message = "env は log-archive にしてください。"
   }
 }
 
 variable "retention_days" {
-  description = "記録の各版を Object Lock でロックする日数。log-archive では取り消せない（COMPLIANCE）。lifecycle は現在の版を失効させない（ops-ledger/ADR-0101）。sandbox では使わず、1日で掛ける。"
+  description = "記録の各版を Object Lock でロックする日数。取り消せない（COMPLIANCE）。lifecycle は現在の版を失効させない（ops-ledger/ADR-0101）。"
   type        = number
   nullable    = false
 

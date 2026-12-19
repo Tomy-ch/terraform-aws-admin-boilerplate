@@ -43,15 +43,15 @@ run "names_the_flow_logs_resources_from_project_and_env" {
 
   variables {
     project = "acme"
-    env     = "sandbox"
+    env     = "stg"
   }
 
   assert {
-    condition     = module.flow_logs.log_group_name == "/acme/sandbox/network-foundation/vpc-flow-logs"
+    condition     = module.flow_logs.log_group_name == "/acme/stg/network-foundation/vpc-flow-logs"
     error_message = "Flow Logs の Log Group の名前が /<project>/<env>/network-foundation/vpc-flow-logs ではありません。"
   }
   assert {
-    condition     = module.kms.alias_name == "alias/acme-sandbox-network-flow-logs"
+    condition     = module.kms.alias_name == "alias/acme-stg-network-flow-logs"
     error_message = "Flow Logs の鍵の alias が <project>-<env>-network-flow-logs ではありません。"
   }
 }

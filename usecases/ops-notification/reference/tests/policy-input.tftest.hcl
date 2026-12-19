@@ -23,7 +23,7 @@ override_resource {
   target          = module.ops_notification.module.sns.aws_sns_topic.this
   override_during = plan
   values = {
-    arn    = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+    arn    = "arn:aws:sns:ap-northeast-1:123456789012:tabp-stg-ops-notification"
     policy = null
   }
 }
@@ -41,7 +41,7 @@ override_resource {
   target          = module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this
   override_during = plan
   values = {
-    arn    = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+    arn    = "arn:aws:sns:us-east-1:123456789012:tabp-stg-ops-notification-us-east-1"
     policy = null
   }
 }
@@ -58,31 +58,31 @@ override_resource {
 override_resource {
   target          = module.ops_notification.module.heartbeat.aws_scheduler_schedule_group.us_east_1[0]
   override_during = plan
-  values          = { arn = "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-sandbox-ops-us-east-1" }
+  values          = { arn = "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-stg-ops-us-east-1" }
 }
 
 override_resource {
   target          = module.ops_notification.module.heartbeat.aws_scheduler_schedule_group.this
   override_during = plan
-  values          = { arn = "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-sandbox-ops-heartbeat" }
+  values          = { arn = "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-stg-ops-heartbeat" }
 }
 
 override_resource {
   target          = module.ops_notification.module.heartbeat.aws_iam_role.this
   override_during = plan
-  values          = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat" }
+  values          = { arn = "arn:aws:iam::123456789012:role/tabp-stg-ops-heartbeat" }
 }
 
 override_resource {
   target          = module.ops_notification.module.chat.aws_iam_role.this
   override_during = plan
-  values          = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-chat" }
+  values          = { arn = "arn:aws:iam::123456789012:role/tabp-stg-ops-chat" }
 }
 
 override_resource {
   target          = module.ops_notification.module.chat.aws_iam_policy.read
   override_during = plan
-  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-ops-chat-read" }
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-stg-ops-chat-read" }
 }
 
 override_resource {
