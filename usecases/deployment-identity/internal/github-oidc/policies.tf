@@ -448,7 +448,7 @@ locals {
     [for s in [{ Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.account_ids_parameter_arn }] : s if local.management],
     [for a in local.shared_account_ids_parameter_arns : { Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = a }],
     # log-archive の鍵は、この provider のリージョンに在ることを前提にする。鍵の ID は入力に持たないので、要求の alias の名前で限る（決定17）。
-    # 記録の鍵の alias は、identity root の plan が記録の鍵の ARN を引くためのもの（決定27）。
+    # 記録の鍵の alias は、identity root の plan が記録の鍵の ARN を引くためのもの（決定24）。
     [for id in compact([var.log_archive_account_id]) : {
       Sid       = "DescribeLogArchiveKeys"
       Effect    = "Allow"
@@ -475,7 +475,7 @@ locals {
   ) : []
   # audit-evidence（log-archive）: アクセスログの Log Group と配送先、保管庫と2つの受けの Bucket の配送元、保管庫の途絶の alarm、
   # 受けの Bucket の複製の alarm（GuardDuty は finding の所属アカウントごと）。ops-ledger（log-archive）: 記録の Bucket のアクセスログの
-  # Log Group と配送先と、記録の Bucket の配送元（決定27）。
+  # Log Group と配送先と、記録の Bucket の配送元（決定24）。
   audit_access_log            = "${local.usecase_iam_all["audit-evidence"].prefix}access-log"
   audit_log_group_names       = local.object_lock_configurable ? [local.audit_access_log, local.ops_ledger_access_log] : []
   audit_delivery_sources      = local.object_lock_configurable ? concat([for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"], [local.ops_ledger_access_log]) : []
@@ -1960,5 +1960,12 @@ resource "aws_iam_role_policy" "this" {
       )
       error_message = "ops_ledger_key_arn は、log-archive のほかの env で、log_archive_account_id のアカウントの、role と同じ partition とリージョンの鍵の完全な ARN にしてください。"
     }
+
+    # 移行が消す Topic は自分の env の接頭辞の下で、Terraform が置く Topic の名前とどちら向きにも前方一致しない（決定24 の書き込みの操作）。
+    precondition {
+      condition     = alltrue([for n in var.ops_topic_deletions : startswith(n, "${var.name_prefix}-") && length(n) > length(var.name_prefix) + 1 && !anytrue([for o in local.ops_regional_names : startswith(n, o.topic) || startswith(o.topic, n)])])
+      error_message = "ops_topic_deletions の名前は `<name_prefix>-` で始めてその後ろを空にせず、Terraform が置く Topic（`<name_prefix>-ops-notification` ほか）の名前とどちら向きにも前方一致させないでください。"
+    }
+
   }
 }

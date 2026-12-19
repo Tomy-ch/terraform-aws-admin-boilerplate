@@ -270,11 +270,11 @@ var std = func() registry {
 			IdentityRole: "plan", WorkloadRole: "plan"},
 		// 資格情報は ops-migrate が引き受ける（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定24）。
 		Kind{Name: OpsPlan, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch},
-			EnvRole: "ops-plan", AssumeDeniedFrom: DeniedAfterStage2},
+			EnvRole: "ops-plan", AssumeDeniedFrom: DeniedAlways},
 		Kind{Name: OpsApply, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch},
-			EnvRole: "ops-apply", AssumeDeniedFrom: DeniedAfterStage2},
+			EnvRole: "ops-apply", AssumeDeniedFrom: DeniedAlways},
 		Kind{Name: OpsVerify, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch},
-			EnvRole: "ops-verify", AssumeDeniedFrom: DeniedAfterStage2},
+			EnvRole: "ops-verify", AssumeDeniedFrom: DeniedAlways},
 	)
 	if err != nil {
 		panic(err)

@@ -10,8 +10,10 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 | --- | --- | --- |
 | identity の段1 | 6つの env の identity root（`ops_ledger_key_lookup = false`） | ops-migrate の3つの role。鍵の文は無い |
 | 記録の Bucket | log-archive の workload root（CI の昇格の apply） | 記録の Bucket・鍵・alias・アクセスログ。Key Policy が各 env の role を名指す |
-| identity の段2 | log-archive のほかの5つの env の identity root（`ops_ledger_key_lookup = true`） | 各 role の IAM policy が、alias から引いた鍵の完全な ARN を名指す。CI の入口の登録簿は、ops の3つの種別の assume の拒否を確かめ始める |
+| identity の段2 | admin・security・dev・stg・prd の identity root（`ops_ledger_key_lookup = true`） | 各 role の IAM policy が、alias から引いた鍵の完全な ARN を名指す。CI の入口の登録簿は、ops の3つの種別の assume の拒否を確かめ始める |
 | 最初の plan | dev の ops-plan の起動 | plan の書き込みが、実際の要求で通る（3.5） |
+
+リポジトリの宣言は段2 である（admin・security・dev・stg・prd の identity root の `ops_ledger_key_lookup` が `true`、CI の入口の登録簿の ops の3つの種別が `DeniedAlways`）。記録の Bucket がまだ無いアカウントの組に当てるときは、段1 の宣言（`false` と `DeniedAfterStage2`）に戻してから identity の段1 を apply し、3.3 で段2 に戻す。段2 の宣言のまま記録の鍵の無いアカウントで plan すると、3.3 の 2 と同じ data source のエラーで落ちる。
 
 人が行うのは、各段の apply と、段2 へ切り替える前の確認1つである。エージェントは、どの段の apply も、この手順書の入口も起動しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
 
@@ -30,8 +32,8 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 ## 2. 設定完了後の状態
 
 - log-archive のアカウントに、記録の Bucket（`<project>-log-archive-ops-ledger-<アカウント ID>-<region>-an`）が在り、Object Lock の既定の保持が COMPLIANCE・`env/log-archive/main.tf` の `module "ops_ledger"` の `retention_days` の日数である
-- 記録の鍵の alias（`alias/<project>-log-archive-ops-ledger`）が Enabled の鍵を指し、その Key Policy が、log-archive のほかの env のアカウントの root に、その alias を指した `kms:DescribeKey` だけを許す
-- log-archive のほかの5つの env の identity root が `ops_ledger_key_lookup = true` で apply され、ops-migrate の role の IAM policy が記録の鍵の完全な ARN を名指す
+- 記録の鍵の alias（`alias/<project>-log-archive-ops-ledger`）が Enabled の鍵を指し、その Key Policy が、記録の書き手と読み手の env（`env/log-archive/main.tf` の local `ops_envs`）のうち log-archive のほかの env のアカウントの root に、その alias を指した `kms:DescribeKey` だけを許す
+- admin・security・dev・stg・prd の identity root が `ops_ledger_key_lookup = true` で apply され、ops-migrate の role の IAM policy が記録の鍵の完全な ARN を名指す
 - `protect-log-vault` が、記録の Bucket・鍵・alias・配送の変更を、log-archive のアカウントの CI の apply の role の外に拒む（管理アカウントの identity root が当てる。段によらない）
 
 ## 3. 手順
@@ -52,21 +54,21 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
    ```
 
    - 記録の鍵の alias が、このアカウントの Enabled の鍵を指すこと。alias が無ければ、Key Policy を読まずに NG を出す
-   - 鍵の Key Policy の `CrossAccountDescribeKey` の文が、log-archive のほかの env のアカウントの root（管理アカウントと、管理アカウントが組織へ共有するアカウントの ID の一覧の env）のちょうどその集合に、alias を指した `kms:DescribeKey` だけを Allow で許すこと
+   - 鍵の Key Policy の `CrossAccountDescribeKey` の文が、`env/log-archive/main.tf` の local `ops_envs`（`module "ops_ledger"` の `writers`・`readers` をこれから組む）の log-archive のほかの env のアカウントの root のちょうどその集合に、alias を指した `kms:DescribeKey` だけを Allow で許すこと。アカウントは、管理アカウントと、管理アカウントが組織へ共有するアカウントの ID の一覧から引く。一覧に在って `ops_envs` に無い env（閉じる前のアカウントなど）は名指さない
    - 記録の Bucket の Object Lock が有効で、既定の保持が COMPLIANCE・`module "ops_ledger"` の `retention_days` の日数であること
 
    入口は、資格情報のアカウントが、共有のアカウントの ID の一覧の log-archive であることを先に確かめる。違えば項目を出さずに止まる。出力は項目と env のアカウントの数だけで、アカウントの ID を出さない。
 
-2. 見出しの行（`# log-archive の ops-ledger（identity root の段2 の前の確認）`）と項目の行が出ず、入口が `❌` で始まる診断の1行だけを出して終わったときは、確かめられていない。`module "ops_ledger"` が無いか、`project`・`retention_days` が字面でなければ、宣言の形の誤りで止まる。aws の失敗なら、資格情報の期限と読み取りの権限（`kms:DescribeKey`・`kms:GetKeyPolicy`・`s3:GetBucketObjectLockConfiguration`・`ssm:GetParameter`・`organizations:DescribeOrganization`）を見てから、1 をやり直す
+2. 見出しの行（`# log-archive の ops-ledger（identity root の段2 の前の確認）`）と項目の行が出ず、入口が `❌` で始まる診断の1行だけを出して終わったときは、確かめられていない。`module "ops_ledger"` が無いか、`project`・`retention_days`・local `ops_envs` が字面でないか、`writers`・`readers` が local `ops_envs` から組まれていなければ、宣言の形の誤りで止まる。`ops_envs` の env が共有のアカウントの ID の一覧に無ければ、前提の誤りで止まる。aws の失敗なら、資格情報の期限と読み取りの権限（`kms:DescribeKey`・`kms:GetKeyPolicy`・`s3:GetBucketObjectLockConfiguration`・`ssm:GetParameter`・`organizations:DescribeOrganization`）を見てから、1 をやり直す
 
 3. NG なら段2 へ切り替えない。alias か保持の行が NG なら、3.1 の apply が済んでいない。Key Policy の行が NG なら、`env/log-archive/main.tf` の書き手と読み手の env と、共有のアカウントの ID の一覧が食い違っている。どちらが正しいかを確かめ、直した apply の後に 1 をやり直す
 
 ### 3.3 段2 に切り替える
 
-1. 1つの Pull Request で、次の2つを変える
+1. 段1 の宣言から始めたときは、1つの Pull Request で、次の2つを段2 に戻す（このリポジトリの宣言は既に段2 である）
    - admin・security・dev・stg・prd の identity root（`env/<env>/identity/main.tf`）の `local.ops_ledger_key_lookup` を `true` にする。log-archive の identity root には、この local が無い（鍵の Key Policy が log-archive の role を名指す）
-   - CI の入口の登録簿（`scripts/lib/cientry/cientry.go`）の ops の3つの種別（`opsplan`・`opsapply`・`opsverify`）の `AssumeDeniedFrom` を `DeniedAfterStage2` から `DeniedAlways` にする。6つの root の段と登録簿の一致は `TestCheckOpsStage` が見るので、片方だけを変えた Pull Request は go test で落ちる
-2. merge の後、admin・security・dev・stg・prd の identity root を apply する（[`organization-baseline.md`](organization-baseline.md) の 3.14 の `make local-plan-<env>-identity`・`make local-apply-<env>-identity`）
+   - CI の入口の登録簿（`scripts/lib/cientry/cientry.go`）の ops の3つの種別（`opsplan`・`opsapply`・`opsverify`）の `AssumeDeniedFrom` を `DeniedAfterStage2` から `DeniedAlways` にする。root の段と登録簿の一致は `TestCheckOpsStage` が見るので、片方だけを変えた Pull Request は go test で落ちる
+2. 段2 の宣言の merge の後、admin・security・dev・stg・prd の identity root を apply する（[`organization-baseline.md`](organization-baseline.md) の 3.14 の `make local-plan-<env>-identity`・`make local-apply-<env>-identity`）
    - plan は、alias が無いか、`kms:DescribeKey` が拒まれると、data source のエラーで落ちる。返った鍵が log-archive のアカウントの Enabled の鍵でなければ、postcondition で落ちる。どちらも 3.2 をやり直す
 
 ### 3.4 守りの範囲
@@ -94,3 +96,5 @@ plan の role（`<project>-<env>-ci-ops-plan`）の書き込みには、所有�
 | 3.1 の apply が、Key Policy か Bucket Policy の書き込みで、policy の主体の誤りとして落ちる | 名指す ops-migrate の role のどれかが無い。6つの env の identity root が段1 で apply されているかを確かめ、欠けた root を apply してから 3.1 をやり直す |
 | 3.1 を手元の apply で当てて AccessDenied で落ちる | `protect-log-vault` が break-glass の role を例外にしない。記録の Bucket は log-archive の CI の昇格の apply で作る |
 | 3.3 の plan が `kms:DescribeKey` の AccessDenied か NotFound で落ちる | 3.2 をやり直す。3.2 が通るなら、その env の identity root の plan の role と apply-identity の role の `DescribeOpsLedgerKey` の文が、段1 の apply で入っているかを確かめる |
+| 管理アカウントの identity root の段2 の plan が、`/<project>/organization-baseline/account-ids` の parameter の `ParameterNotFound` で落ちる | 段2 では、記録の鍵の alias の ARN を組む log-archive のアカウントの ID を、この root が作るアカウントの ID の一覧の parameter から読む。parameter が無いと、admin の workload root と、メンバーアカウントの identity root と、sandbox を除くメンバーアカウントの workload root の plan も、同じ parameter の読みで落ちる（この変更の前から）。戻し方は決まっていない（#2002） |
+| 管理アカウントの identity root の段2 の plan が、ops の role の inline policy の precondition（`ops_ledger_key_arn は、…`）で落ちる | アカウントの ID の一覧の parameter の log-archive と、organization-baseline の output の log-archive が違う。parameter は前回の apply の値なので、冒頭のとおりリポジトリの宣言を段1 に戻し（すべての identity root の `ops_ledger_key_lookup` と登録簿を1つの Pull Request で変える。admin だけを戻すと `TestCheckOpsStage` が落とす）、admin の identity root を apply して parameter を書き直してから、3.3 で段2 に戻す |
