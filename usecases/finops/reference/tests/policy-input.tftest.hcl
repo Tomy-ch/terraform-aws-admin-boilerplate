@@ -17,7 +17,7 @@ override_resource {
 }
 
 override_resource {
-  target          = module.finops_sandbox.module.cost_anomaly.aws_ce_anomaly_monitor.this
+  target          = module.finops_dev.module.cost_anomaly.aws_ce_anomaly_monitor.this
   override_during = plan
   values          = { arn = "arn:aws:ce::123456789012:anomalymonitor/2234abcd-12ab-34cd-56ef-1234567890ab" }
 }

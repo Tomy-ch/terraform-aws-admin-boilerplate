@@ -465,7 +465,7 @@ var scpProbePlan = scpPlan{
 	}, {
 		sids:     []string{"DenyBaselineConfigStop"},
 		operator: "ArnNotLike", value: "arn:aws:iam::${account:sandbox}:role/" + projectMark + "-sandbox-ci-integration-config",
-		reason: "例外の主体（sandbox の Config の検証の role。deployment-identity/ADR-0201 決定25）の資格情報では打たないので、その主体が拒まれないことは試さない",
+		reason: "例外の主体（sandbox の Config の検証の role。account-baseline/ADR-0201 決定2）の資格情報では打たないので、その主体が拒まれないことは試さない",
 	}}, applyRoleExceptions("security", "log-archive", "sandbox", "dev", "stg", "prd")...),
 	untestedPolicies: []stagingUntested{},
 }

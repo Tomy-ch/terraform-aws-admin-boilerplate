@@ -32,7 +32,7 @@ locals {
   ]
   state_key_arn_prefix = "arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/"
 
-  identity_role_arns = [for k in keys(local.env_roles) : local.role_arns[k]]
+  identity_role_arns = [for k in keys(local.roles) : local.role_arns[k]]
 
   iam_arn_prefix  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}"
   ci_arn_patterns = ["${local.iam_arn_prefix}:role/${var.name_prefix}-ci-*", "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-*"]
@@ -56,7 +56,7 @@ locals {
   # pattern で、audit-evidence は複製の role だけを渡し、Batch Replication の role を渡さない（決定13）。image-registry の role は
   # どのサービスにも渡さない（passed_to が空）ので、pass_roles の文を policy に結ばない。
   security       = var.env == "security"
-  image_registry = contains(["dev", "stg", "prd", "sandbox"], var.env)
+  image_registry = contains(["dev", "stg", "prd"], var.env)
   # 管理と読み取りの policy は、repository の論理名が在るときだけ置く（決定13）。サービス基盤のリポジトリが作る push の role 専用の
   # boundary（image-registry）は、払い出しを持つ env だけに置く（決定15）。
   image_registry_policies = local.image_registry && length(var.image_registry_repositories) > 0
@@ -196,10 +196,7 @@ locals {
     local.image_registry_boundary_page_arns,
     local.image_registry_roles_page_arns,
     local.service_read_policy_arns,
-    local.replica_policy_arns.integration,
-    local.replica_policy_arns.cleanup,
     local.core_boundary_policy_arns,
-    [for a in [local.integration_boundary_arn] : a if local.integration],
     [for a in values(local.service_boundary_arns) : a if local.service_provisioned],
   )))
 
@@ -300,11 +297,9 @@ locals {
   governance_policy_arns     = [for a in concat([local.governance_policy_arn, local.governance_2_policy_arn], [for n in [local.governance_5_policy_name, local.governance_6_policy_name] : "${local.iam_arn_prefix}:policy/${n}"]) : a if local.management]
   manage_policy_name         = "${var.name_prefix}-ci-apply-identity-manage"
   manage_policy_arn          = "${local.iam_arn_prefix}:policy/${local.manage_policy_name}"
-  manage_3_policy_name       = "${var.name_prefix}-ci-apply-identity-manage-3"
-  manage_3_policy_arns       = [for a in ["${local.iam_arn_prefix}:policy/${local.manage_3_policy_name}"] : a if length(local.replica_policy_attach_statements) > 0]
   members_policy_name        = "${var.name_prefix}-ci-apply-identity-members"
   members_policy_arns        = [for a in ["${local.iam_arn_prefix}:policy/${local.members_policy_name}"] : a if local.management]
-  apply_identity_policy_arns = concat([local.manage_policy_arn], local.governance_policy_arns, local.members_policy_arns, local.service_manage_policy_arns, local.manage_3_policy_arns)
+  apply_identity_policy_arns = concat([local.manage_policy_arn], local.governance_policy_arns, local.members_policy_arns, local.service_manage_policy_arns)
   # image-registry の論理名ごとの boundary の書き込みと読み取りの置き場（決定21）。その2つの policy の管理と apply-identity の
   # role への付与は核に置き、作る前に許しておく。
   manage_2_policy_name              = "${var.name_prefix}-ci-apply-identity-manage-2"
@@ -340,8 +335,6 @@ locals {
     apply_identity = concat(local.apply_identity_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_3_policy_arns : [], local.ec2_report ? local.governance_4_policy_arns : [], local.service_read_policy_arns, local.manage_2_policy_arns, local.boundary_read_policy_arns)
     apply          = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_2_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns, [for x in keys(local.image_registry_roles_pages) : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-apply-image-registry-${x}"])
     plan           = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_read_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_read_2_policy_arns : [], local.service_read_policy_arns, local.boundary_read_policy_arns)
-    integration    = local.replica_policy_arns.integration
-    cleanup        = local.replica_policy_arns.cleanup
   }
 
   regional_arn_suffix = "${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}"
@@ -412,26 +405,22 @@ locals {
   ssm_service_setting_arns = [for id in ["documents/console/public-sharing-permission", "automation/customer-script-log-destination"] : "arn:${data.aws_partition.current.partition}:ssm:${local.baseline_arn_suffix}:servicesetting/ssm/${id}"]
   ec2_region_condition     = { StringEquals = { "ec2:Region" = local.baseline_regions } }
   # アカウントに1つの設定と global のサービス（account・IAM・S3 の Public Access Block）は、リージョンで限らない。
-  baseline_account_read_statements = concat([
+  baseline_account_read_statements = [
     { Sid = "ReadAlternateContact", Effect = "Allow", Action = "account:GetAlternateContact", Resource = local.account_arn },
     { Sid = "ReadConfigServiceLinkedRole", Effect = "Allow", Action = "iam:GetRole", Resource = local.config_slr_arn },
     { Sid = "ReadAccountPublicAccessBlock", Effect = "Allow", Action = "s3:GetAccountPublicAccessBlock", Resource = "*" },
     { Sid = "ReadPasswordPolicy", Effect = "Allow", Action = "iam:GetAccountPasswordPolicy", Resource = "*" },
-    ], [
-    # account alias は sandbox だけに置く（account-baseline/ADR-0104）。
-    for s in [{ Sid = "ListAccountAliases", Effect = "Allow", Action = "iam:ListAccountAliases", Resource = "*" }] : s if var.env == "sandbox"
-  ])
+  ]
   # registry のスキャンの設定で管理アカウントを外すのは、Inspector の範囲に合わせるため（security-tooling/ADR-0401 決定6）。
   # resource-level 権限を持たず、削除も同じ PutRegistryScanningConfiguration で BASIC に戻す。
   registry_scanning_read_statements   = local.management ? [] : [{ Sid = "ReadRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:GetRegistryScanningConfiguration", Resource = "*" }]
   registry_scanning_manage_statements = local.management ? [] : [{ Sid = "PutRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:PutRegistryScanningConfiguration", Resource = "*" }]
-  # Config の recorder は、それを作る env にだけ置く。sandbox の workload root は Config を構成しない（決定13、例外表の C3）。
-  config_recorder_read_statements = [for s in [
+  config_recorder_read_statements = [
     { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = local.config_recorder_arn },
-  ] : s if var.env != "sandbox"]
-  config_recorder_manage_statements = [for s in [
+  ]
+  config_recorder_manage_statements = [
     { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:PutConfigurationRecorder", "config:StartConfigurationRecorder"], Resource = local.config_recorder_arn },
-  ] : s if var.env != "sandbox"]
+  ]
   baseline_regional_read_statements = concat(local.config_recorder_read_statements, [
     { Sid = "ReadAnalyzers", Effect = "Allow", Action = "access-analyzer:GetAnalyzer", Resource = local.analyzer_arn },
     { Sid = "ReadSsmServiceSettings", Effect = "Allow", Action = "ssm:GetServiceSetting", Resource = local.ssm_service_setting_arns },
@@ -440,7 +429,7 @@ locals {
     { Sid = "ReadEbsEncryptionByDefault", Effect = "Allow", Action = "ec2:GetEbsEncryptionByDefault", Resource = "*", Condition = local.ec2_region_condition },
     { Sid = "DescribeRegions", Effect = "Allow", Action = "ec2:DescribeRegions", Resource = "*", Condition = local.ec2_region_condition },
     { Sid = "ReadVpcBlockPublicAccess", Effect = "Allow", Action = "ec2:DescribeVpcBlockPublicAccessOptions", Resource = "*", Condition = local.ec2_region_condition },
-    # 既定の VPC が無いことの検査（account-baseline/ADR-0106 決定3）。削除の権限は与えない（同 決定5）。
+    # 既定の VPC が無いことの検査（account-baseline/ADR-0105 決定3）。削除の権限は与えない（同 決定5）。
     { Sid = "ReadDefaultVpcs", Effect = "Allow", Action = "ec2:DescribeVpcs", Resource = "*", Condition = local.ec2_region_condition },
     { Sid = "ReadEmrBlockPublicAccess", Effect = "Allow", Action = "elasticmapreduce:GetBlockPublicAccessConfiguration", Resource = "*" },
   ], local.registry_scanning_read_statements)
@@ -459,7 +448,7 @@ locals {
     [for s in [{ Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.account_ids_parameter_arn }] : s if local.management],
     [for a in local.shared_account_ids_parameter_arns : { Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = a }],
     # log-archive の鍵は、この provider のリージョンに在ることを前提にする。鍵の ID は入力に持たないので、要求の alias の名前で限る（決定17）。
-    # 記録の鍵の alias は、identity root の plan が記録の鍵の ARN を引くためのもの（決定27）。
+    # 記録の鍵の alias は、identity root の plan が記録の鍵の ARN を引くためのもの（決定24）。
     [for id in compact([var.log_archive_account_id]) : {
       Sid       = "DescribeLogArchiveKeys"
       Effect    = "Allow"
@@ -486,7 +475,7 @@ locals {
   ) : []
   # audit-evidence（log-archive）: アクセスログの Log Group と配送先、保管庫と2つの受けの Bucket の配送元、保管庫の途絶の alarm、
   # 受けの Bucket の複製の alarm（GuardDuty は finding の所属アカウントごと）。ops-ledger（log-archive）: 記録の Bucket のアクセスログの
-  # Log Group と配送先と、記録の Bucket の配送元（決定27）。
+  # Log Group と配送先と、記録の Bucket の配送元（決定24）。
   audit_access_log            = "${local.usecase_iam_all["audit-evidence"].prefix}access-log"
   audit_log_group_names       = local.object_lock_configurable ? [local.audit_access_log, local.ops_ledger_access_log] : []
   audit_delivery_sources      = local.object_lock_configurable ? concat([for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"], [local.ops_ledger_access_log]) : []
@@ -554,11 +543,6 @@ locals {
     { Sid = "PutAccountPublicAccessBlock", Effect = "Allow", Action = "s3:PutAccountPublicAccessBlock", Resource = "*" },
     ], local.management ? [] : [
     { Sid = "UpdatePasswordPolicy", Effect = "Allow", Action = "iam:UpdateAccountPasswordPolicy", Resource = "*" },
-    ], [
-    for s in [
-      { Sid = "CreateAccountAlias", Effect = "Allow", Action = "iam:CreateAccountAlias", Resource = "*" },
-      { Sid = "DeleteAccountAlias", Effect = "Allow", Action = "iam:DeleteAccountAlias", Resource = "*" },
-    ] : s if var.env == "sandbox"
   ])
   baseline_regional_manage_statements = concat(local.config_recorder_manage_statements, [
     { Sid = "CreateAnalyzers", Effect = "Allow", Action = "access-analyzer:CreateAnalyzer", Resource = local.analyzer_arn },
@@ -1640,22 +1624,14 @@ locals {
       Condition = { StringNotEquals = { "aws:RequestedRegion" = local.used_regions } }
   }] : s if local.baseline_supported && local.management] }
 
-  ci_policy_management_statements = concat([
+  ci_policy_management_statements = [
     # 核に残す付与は apply-identity の role への分だけ（決定21）。
     {
       Sid      = "ManageCiPolicies"
       Effect   = "Allow"
       Action   = local.ci_policy_manage_actions
-      Resource = [for a in local.ci_policy_arns : a if !contains(local.replica_page_arns, a)]
+      Resource = local.ci_policy_arns
     },
-    # 検証の role と掃除の role の頁の読み取りは、manage-3 が壊れても refresh が通るよう核に残す。頁の数で核が伸びないよう、
-    # role ごとの頁の名前の接頭辞で与える（決定13 の例外表の R7）。
-    ], [for s in [{
-      Sid      = "ReadReplicaPolicies"
-      Effect   = "Allow"
-      Action   = local.ci_policy_read_actions
-      Resource = [for role in ["integration", "cleanup"] : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-${role}-*" if length(local.replica_policy_arns[role]) > 0]
-    }] : s if length(local.replica_page_arns) > 0], [
     {
       Sid       = "AttachApplyIdentityPolicies"
       Effect    = "Allow"
@@ -1663,7 +1639,7 @@ locals {
       Resource  = local.role_arns.apply_identity
       Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.apply_identity_policy_arns, local.shared_read_policy_arns, local.governance_3_policy_arns, local.governance_4_policy_arns, local.image_registry_boundary_page_arns) } }
     },
-  ])
+  ]
   # apply・plan の role への付与は核の外（決定21）。
   ci_policy_attach_statements = [
     {
@@ -1682,21 +1658,6 @@ locals {
       Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_read_policy_arns, local.shared_read_policy_arns) } }
     },
   ]
-  # 検証の role と掃除の role の usecase ごとの頁の管理と、その付与は、検証の器の env の apply-identity の role にだけ付ける
-  # manage-3 に置く（決定21）。manage-3 自体の管理と付与は核に残す。
-  replica_page_arns = concat(local.replica_policy_arns.integration, local.replica_policy_arns.cleanup)
-  manage_3_statements = concat(
-    [for s in [{ Sid = "ManageReplicaPolicies", Effect = "Allow", Action = local.ci_policy_write_actions, Resource = local.replica_page_arns }] : s if length(local.replica_page_arns) > 0],
-    local.replica_policy_attach_statements,
-  )
-  # 付与は role ごとの文に分ける。検証の role の policy を掃除の role に付けられないようにする。
-  replica_policy_attach_statements = [for role, sid in { integration = "AttachIntegrationReplicaPolicies", cleanup = "AttachCleanupReplicaPolicies" } : {
-    Sid       = sid
-    Effect    = "Allow"
-    Action    = "iam:AttachRolePolicy"
-    Resource  = local.role_arns[role]
-    Condition = { ArnEquals = { "iam:PolicyARN" = local.replica_policy_arns[role] } }
-  } if length(local.replica_policy_arns[role]) > 0]
 
   # apply-identity の role の、核の外の権限（deployment-identity/ADR-0201 決定21）。
   manage_statements = concat([
@@ -1736,1203 +1697,7 @@ locals {
     local.ci_policy_attach_statements,
   )
 
-  # 検証の role（deployment-identity/ADR-0201 決定23）と掃除の role（同 決定24）。
-  project                   = split("-", var.name_prefix)[0]
-  integration_boundary_name = "${var.name_prefix}-ci-integration-boundary"
-  integration_boundary_arn  = "${local.iam_arn_prefix}:policy/${local.integration_boundary_name}"
-  replica_name_prefix       = { for u, p in var.replica_prefixes : u => "${p}*-${var.env}-" }
-  replica_key_arn           = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
-  resident_key_arn          = "arn:${data.aws_partition.current.partition}:kms:*:${data.aws_caller_identity.current.account_id}:key/*"
-
-  # tag の key は複製の fixture の default_tags の key（project に依らない字面）と同じにする。
-  replica_key_tag_condition = { for u, p in var.replica_prefixes : u => {
-    StringLike   = { "aws:ResourceTag/tabp:run" = "${p}*" }
-    StringEquals = { "aws:ResourceTag/tabp:usecase" = u }
-  } }
-  # 読み取りの文の条件。無い対象への要求では資源の tag の key が要求の文脈に無く、拒否でなく各 API の不在の応答が返る。
-  replica_read_tag_condition = { for u, p in var.replica_prefixes : u => {
-    StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "${p}*" }
-    StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = u }
-  } }
-  # 作成と tag の書き込みの条件。付ける tag を複製の2つの key と値に限る。
-  replica_request_tag_condition = { for u, p in var.replica_prefixes : u => {
-    StringLike                  = { "aws:RequestTag/tabp:run" = "${p}*" }
-    StringEquals                = { "aws:RequestTag/tabp:usecase" = u }
-    "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-  } }
-  # 作成に伴う tag 付けの候補の条件（決定13 の改定候補）。要求の tag の対と key の閉じに、資源の tag の対の必須を重ねる。run は
-  # 要求側も資源側も接頭辞で照らすので、両値の一致は求めない。
-  replica_create_tag_condition = { for u, p in var.replica_prefixes : u => {
-    StringLike                  = { "aws:RequestTag/tabp:run" = "${p}*", "aws:ResourceTag/tabp:run" = "${p}*" }
-    StringEquals                = { "aws:RequestTag/tabp:usecase" = u, "aws:ResourceTag/tabp:usecase" = u }
-    "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-  } }
-  # 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件と、run と usecase の tag の対を、その usecase の値で必須にする。
-  # 対は usecase ごとの文に置き、別の usecase の接頭辞と名前の組に一致させない。
-  replica_key_property_condition = {
-    StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-    Bool         = { "kms:MultiRegion" = "false" }
-  }
-  replica_owned_key_condition = { for u, c in local.replica_key_tag_condition : u => merge(c, {
-    StringEquals = merge(local.replica_key_property_condition.StringEquals, c.StringEquals)
-    Bool         = local.replica_key_property_condition.Bool
-  }) }
-  # 既存の鍵の管理と、alias 操作の鍵の側。
-  replica_key_manage_actions = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
-  # CreateKey の Tags が要する kms:TagResource の条件（決定13 の改定候補）。鍵の4条件と、要求の tag の対と key の閉じと、資源の
-  # tag の対の必須。鍵の性質と usecase の tag を同じ StringEquals に置く。
-  replica_create_key_condition = { for u, c in local.replica_create_tag_condition : u => merge(c, {
-    StringEquals = merge(local.replica_key_property_condition.StringEquals, c.StringEquals)
-    Bool         = local.replica_key_property_condition.Bool
-  }) }
-
-  # 複製の S3 の Resource は Bucket の名前の run の部分に * を含む。object の ARN ではほかの Bucket の同じ形の key にも当たるので、アカウントで限る。
-  replica_account_condition         = { StringEquals = { "s3:ResourceAccount" = data.aws_caller_identity.current.account_id } }
-  state_backend_replica_bucket_arns = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:${data.aws_partition.current.partition}:s3:::${local.replica_name_prefix["state-backend"]}${n}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"]
-  state_backend_replica_alias_arns  = [for n in ["tfstate", "tfoutput"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.replica_name_prefix["state-backend"]}${n}"]
-  state_backend_replica_role_arn    = "${local.iam_arn_prefix}:role/${local.replica_name_prefix["state-backend"]}ci-*"
-
-  # audit-evidence の複製（決定23 の audit-evidence の項）。名前は usecases/audit-evidence の導出（<project>-<env>-audit…）に合わせる。
-  audit_evidence_replica_name              = "${local.replica_name_prefix["audit-evidence"]}audit"
-  audit_evidence_replica_vault_arn         = "arn:${data.aws_partition.current.partition}:s3:::${local.audit_evidence_replica_name}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
-  audit_evidence_replica_landing_arn       = "arn:${data.aws_partition.current.partition}:s3:::${local.audit_evidence_replica_name}-cfg-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
-  audit_evidence_replica_bucket_arns       = [local.audit_evidence_replica_vault_arn, local.audit_evidence_replica_landing_arn]
-  audit_evidence_replica_role_arns         = [for n in ["replication", "batch-replication"] : "${local.iam_arn_prefix}:role/${local.audit_evidence_replica_name}-cfg-${n}"]
-  audit_evidence_replica_logs_arn          = "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}"
-  audit_evidence_replica_log_group         = "${local.audit_evidence_replica_logs_arn}:log-group:${local.audit_evidence_replica_name}-access-log"
-  audit_evidence_replica_destination       = "${local.audit_evidence_replica_logs_arn}:delivery-destination:${local.audit_evidence_replica_name}-access-log"
-  audit_evidence_replica_sources           = [for n in ["access-log", "cfg-access-log"] : "${local.audit_evidence_replica_logs_arn}:delivery-source:${local.audit_evidence_replica_name}-${n}"]
-  audit_evidence_replica_log_group_arns    = [local.audit_evidence_replica_log_group]
-  audit_evidence_replica_delivery_end_arns = concat(local.audit_evidence_replica_sources, [local.audit_evidence_replica_destination])
-  audit_evidence_replica_trail_arn         = "arn:${data.aws_partition.current.partition}:cloudtrail:${local.regional_arn_suffix}:trail/${local.audit_evidence_replica_name}-it"
-  # image-registry の複製（決定23 の image-registry の項）。名前は usecases/image-registry の main.tf の導出に合わせる。
-  image_registry_replica_repository_arn = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${trimsuffix(local.replica_name_prefix["image-registry"], "-")}/*"
-  image_registry_replica_role_arn       = "${local.iam_arn_prefix}:role/${local.replica_name_prefix["image-registry"]}ecr-publish-*"
-  image_registry_replica_alias_arn      = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.replica_name_prefix["image-registry"]}ecr"
-  # CreateDelivery と UpdateDeliveryConfiguration は配送元と配送先の resource type も要するので、Resource に並べる。
-  audit_evidence_replica_delivery_arns    = concat(local.audit_evidence_replica_sources, [local.audit_evidence_replica_destination, "${local.audit_evidence_replica_logs_arn}:delivery:*"])
-  audit_evidence_replica_notify_topic_arn = "arn:${data.aws_partition.current.partition}:sns:${local.regional_arn_suffix}:${local.audit_evidence_replica_name}-notify"
-  audit_evidence_replica_request_condition = {
-    StringLike                  = { "aws:RequestTag/tabp:run" = "${var.replica_prefixes["audit-evidence"]}*" }
-    StringEquals                = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }
-    "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-  }
-  audit_evidence_replica_monitor_arns = concat(local.audit_evidence_replica_alarm_arns, local.audit_evidence_replica_log_group_arns, [local.audit_evidence_replica_trail_arn])
-  audit_evidence_replica_alarm_arns = [for n in [
-    "${local.audit_evidence_replica_name}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled",
-    "${local.audit_evidence_replica_name}-cfg-replication-failed",
-    "${local.audit_evidence_replica_name}-cfg-replication-delayed",
-  ] : "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm:${n}"]
-
-  # 1枚の policy に入らないので、頁を手で割る。1枚目は S3・KMS の alias・IAM、2枚目は CloudWatch Logs の配送、3枚目は CloudWatch・Log Group・CloudTrail、
-  # 4枚目は KMS の鍵。
-  audit_evidence_integration_pages = [
-    [
-      {
-        Sid       = "CreateAuditReplicaBuckets"
-        Effect    = "Allow"
-        Action    = "s3:CreateBucket"
-        Resource  = local.audit_evidence_replica_bucket_arns
-        Condition = { StringEquals = { "s3:ResourceAccount" = data.aws_caller_identity.current.account_id, "s3:x-amz-bucket-namespace" = "account-regional" } }
-      },
-      {
-        Sid       = "ManageAuditReplicaBuckets"
-        Effect    = "Allow"
-        Action    = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration"]))
-        Resource  = local.audit_evidence_replica_bucket_arns
-        Condition = local.replica_account_condition
-      },
-      # s3:AllowVendedLogDeliveryForResource は s3:ResourceAccount を受けないので、配送元と log の種類で限る別の文にする。
-      {
-        Sid      = "AllowAuditReplicaLogDelivery"
-        Effect   = "Allow"
-        Action   = "s3:AllowVendedLogDeliveryForResource"
-        Resource = local.audit_evidence_replica_bucket_arns
-        Condition = {
-          StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }
-          ArnLike      = { "s3:deliverySourceArn" = local.audit_evidence_replica_sources }
-        }
-      },
-      {
-        Sid       = "ConfigureAuditReplicaVault"
-        Effect    = "Allow"
-        Action    = ["s3:GetMetricsConfiguration", "s3:PutBucketObjectLockConfiguration", "s3:PutMetricsConfiguration"]
-        Resource  = local.audit_evidence_replica_vault_arn
-        Condition = local.replica_account_condition
-      },
-      { Sid = "PutAuditReplicaReplication", Effect = "Allow", Action = "s3:PutReplicationConfiguration", Resource = local.audit_evidence_replica_landing_arn, Condition = local.replica_account_condition },
-      {
-        Sid       = "ManageAuditReplicaObjects"
-        Effect    = "Allow"
-        Action    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectRetention", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
-        Resource  = [for a in local.audit_evidence_replica_bucket_arns : "${a}/*"]
-        Condition = local.replica_account_condition
-      },
-      # 保管庫の object にだけ与える（決定23 の audit-evidence の項）。
-      {
-        Sid       = "GovernAuditReplicaVaultObjects"
-        Effect    = "Allow"
-        Action    = ["s3:BypassGovernanceRetention", "s3:PutObjectLegalHold", "s3:PutObjectRetention"]
-        Resource  = "${local.audit_evidence_replica_vault_arn}/*"
-        Condition = local.replica_account_condition
-      },
-      {
-        Sid      = "ManageAuditReplicaKeyAliases"
-        Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = [for n in ["", "-access-log"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.audit_evidence_replica_name}${n}"]
-      },
-      {
-        Sid       = "WriteAuditReplicaRoles"
-        Effect    = "Allow"
-        Action    = ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy"]
-        Resource  = local.audit_evidence_replica_role_arns
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = local.integration_boundary_arn } }
-      },
-      {
-        Sid       = "ReadAuditReplicaRoles"
-        Effect    = "Allow"
-        Action    = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
-        Resource  = local.audit_evidence_replica_role_arns
-        Condition = local.replica_read_tag_condition["audit-evidence"]
-      },
-      { Sid = "TagAuditReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.audit_evidence_replica_role_arns, Condition = local.replica_create_tag_condition["audit-evidence"] },
-      # 受けの Bucket の複製の設定の書き込みが、複製の role を S3 へ渡す。Batch Replication の role は渡さない。
-      {
-        Sid       = "PassAuditReplicaReplicationRole"
-        Effect    = "Allow"
-        Action    = "iam:PassRole"
-        Resource  = local.audit_evidence_replica_role_arns[0]
-        Condition = { StringEquals = { "iam:PassedToService" = "s3.amazonaws.com" } }
-      },
-    ],
-    concat(
-      [
-        # ForAllValues は空の一覧にも成り立つので、Null を外さない。
-        {
-          Sid      = "PutAuditReplicaDeliverySources"
-          Effect   = "Allow"
-          Action   = "logs:PutDeliverySource"
-          Resource = local.audit_evidence_replica_sources
-          Condition = {
-            "ForAllValues:ArnLike" = { "logs:LogGeneratingResourceArns" = local.audit_evidence_replica_bucket_arns }
-            Null                   = { "logs:LogGeneratingResourceArns" = "false" }
-          }
-        },
-        {
-          Sid       = "PutAuditReplicaDeliveryDestination"
-          Effect    = "Allow"
-          Action    = "logs:PutDeliveryDestination"
-          Resource  = local.audit_evidence_replica_destination
-          Condition = { ArnLike = { "logs:DeliveryDestinationResourceArn" = local.audit_evidence_replica_log_group } }
-        },
-        # Service Authorization Reference は logs:DeleteDeliverySource の resource type を delivery destination とするので、両方の形を並べる。
-        # logs:TagResource は tag を伴う PutDeliverySource と PutDeliveryDestination が要する。
-        { Sid = "TagAuditReplicaDeliveryEnds", Effect = "Allow", Action = "logs:TagResource", Resource = local.audit_evidence_replica_delivery_end_arns, Condition = local.replica_request_tag_condition["audit-evidence"] },
-        {
-          Sid       = "ManageAuditReplicaDeliveryEnds"
-          Effect    = "Allow"
-          Action    = ["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource"]
-          Resource  = local.audit_evidence_replica_delivery_end_arns
-          Condition = local.replica_key_tag_condition["audit-evidence"]
-        },
-        {
-          Sid       = "ReadAuditReplicaDeliveryEnds"
-          Effect    = "Allow"
-          Action    = ["logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"]
-          Resource  = local.audit_evidence_replica_delivery_end_arns
-          Condition = local.replica_read_tag_condition["audit-evidence"]
-        },
-        {
-          Sid      = "CreateAuditReplicaDeliveries"
-          Effect   = "Allow"
-          Action   = "logs:CreateDelivery"
-          Resource = local.audit_evidence_replica_delivery_arns
-          Condition = {
-            StringLike   = { "aws:RequestTag/tabp:run" = "${var.replica_prefixes["audit-evidence"]}*" }
-            StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }
-          }
-        },
-        # logs:TagResource は tag を伴う CreateDelivery が要する。delivery は名前を持たないので、資源の tag の対を持たない delivery を
-        # 除くのは、資源の tag の対の必須である。
-        { Sid = "TagAuditReplicaDeliveries", Effect = "Allow", Action = "logs:TagResource", Resource = "${local.audit_evidence_replica_logs_arn}:delivery:*", Condition = local.replica_create_tag_condition["audit-evidence"] },
-        {
-          Sid       = "ManageAuditReplicaDeliveries"
-          Effect    = "Allow"
-          Action    = ["logs:DeleteDelivery", "logs:GetDelivery", "logs:ListTagsForResource", "logs:UpdateDeliveryConfiguration"]
-          Resource  = local.audit_evidence_replica_delivery_arns
-          Condition = local.replica_key_tag_condition["audit-evidence"]
-        },
-      ],
-      [{ Sid = "LogsDescribeResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" }],
-      # Log Group の resource policy は resource type も、対象を限る条件 key も持たない。リージョンだけを限る。
-      [for a in ["PutResourcePolicy", "DeleteResourcePolicy"] : { Sid = "Logs${a}", Effect = "Allow", Action = "logs:${a}", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = data.aws_region.current.region } } }],
-      # delivery source と delivery destination の一覧も resource type を持たない。残存の照合が、どの run の複製も残っていないことを数える。
-      [for a in ["DescribeDeliverySources", "DescribeDeliveryDestinations"] : { Sid = "Logs${a}", Effect = "Allow", Action = "logs:${a}", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = data.aws_region.current.region } } }],
-    ),
-    concat(
-      [
-        # alarm の通知先を、fixture が渡す複製の Topic の名前の形に限る。PutMetricAlarm は既存 alarm を上書きでき、その場合は Tags が無視される。
-        {
-          Sid       = "CreateAuditReplicaAlarms"
-          Effect    = "Allow"
-          Action    = "cloudwatch:PutMetricAlarm"
-          Resource  = local.audit_evidence_replica_alarm_arns
-          Condition = merge(local.audit_evidence_replica_request_condition, { "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = local.audit_evidence_replica_notify_topic_arn } })
-        },
-        # alarm の接頭辞の列挙は、名前の ARN の Resource では通らない。残存の照合が、どの run の複製も残っていないことを数える。
-        # このリージョンの常駐の alarm の名前と構成も読める。
-        { Sid = "CloudwatchDescribeAlarms", Effect = "Allow", Action = "cloudwatch:DescribeAlarms", Resource = "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm:*" },
-      ],
-      [
-        { Sid = "CreateAuditReplicaLogGroups", Effect = "Allow", Action = "logs:CreateLogGroup", Resource = local.audit_evidence_replica_log_group_arns, Condition = local.replica_request_tag_condition["audit-evidence"] },
-        # tag を伴う PutMetricAlarm と CreateLogGroup が要する tag 付けは、資源の tag の対も必須にし、名前の合う既存の alarm と Log Group の
-        # 取り込みを拒む。Action と Resource は service ごとに組み、別の service の ARN には当たらない。tag を伴う CreateLogGroup の
-        # logs:TagResource は、末尾に :* を付けた Log Group の ARN で評価される（決定23 の audit-evidence の項）。
-        {
-          Sid       = "TagAuditReplicaMonitors"
-          Effect    = "Allow"
-          Action    = ["cloudwatch:TagResource", "logs:TagResource"]
-          Resource  = concat(local.audit_evidence_replica_alarm_arns, local.audit_evidence_replica_log_group_arns, ["${local.audit_evidence_replica_log_group}:*"])
-          Condition = local.replica_create_tag_condition["audit-evidence"]
-        },
-        { Sid = "LogsDescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
-        # fixture の書き手の trail（決定23 の audit-evidence の項）。
-        { Sid = "CreateAuditReplicaTrail", Effect = "Allow", Action = ["cloudtrail:AddTags", "cloudtrail:CreateTrail"], Resource = local.audit_evidence_replica_trail_arn, Condition = local.replica_request_tag_condition["audit-evidence"] },
-        { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
-        # 頁の長さのため、alarm・Log Group・trail の変更と削除を1つの文に、読み取りを1つの文にまとめる。Action と Resource は service
-        # ごとに組み、別の service の ARN には当たらない。変更と削除の限り方は private_access_integration_pages の SNS の文と同じ。
-        {
-          Sid       = "ManageAuditReplicaResources"
-          Effect    = "Allow"
-          Action    = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
-          Resource  = local.audit_evidence_replica_monitor_arns
-          Condition = local.replica_key_tag_condition["audit-evidence"]
-        },
-        {
-          Sid       = "ReadAuditReplicaResources"
-          Effect    = "Allow"
-          Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"]
-          Resource  = local.audit_evidence_replica_monitor_arns
-          Condition = local.replica_read_tag_condition["audit-evidence"]
-        },
-      ],
-    ),
-    [
-      { Sid = "ManageAuditReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["audit-evidence"] },
-      { Sid = "TagAuditReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["audit-evidence"] },
-    ],
-  ]
-
-  # 複製名は usecases/ops-ledger の名前の導出に合わせる（deployment-identity/ADR-0201 決定23）。
-  ops_ledger_replica_name        = "${local.replica_name_prefix["ops-ledger"]}ops-ledger"
-  ops_ledger_replica_bucket_arn  = "arn:${data.aws_partition.current.partition}:s3:::${local.ops_ledger_replica_name}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
-  ops_ledger_replica_access_log  = "${local.ops_ledger_replica_name}-access-log"
-  ops_ledger_replica_logs_arn    = "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}"
-  ops_ledger_replica_log_group   = "${local.ops_ledger_replica_logs_arn}:log-group:${local.ops_ledger_replica_access_log}"
-  ops_ledger_replica_source      = "${local.ops_ledger_replica_logs_arn}:delivery-source:${local.ops_ledger_replica_access_log}"
-  ops_ledger_replica_destination = "${local.ops_ledger_replica_logs_arn}:delivery-destination:${local.ops_ledger_replica_access_log}"
-  ops_ledger_replica_ends        = [local.ops_ledger_replica_source, local.ops_ledger_replica_destination]
-  # CreateDelivery と UpdateDeliveryConfiguration は配送元と配送先の resource type も要するので、Resource に並べる。
-  ops_ledger_replica_delivery_arns = concat(local.ops_ledger_replica_ends, ["${local.ops_ledger_replica_logs_arn}:delivery:*"])
-
-  # Resource が "*" の Logs 権限は audit_evidence_integration_pages の文を使う。
-  ops_ledger_integration_pages = [
-    [
-      {
-        Sid       = "CreateLedgerReplicaBucket"
-        Effect    = "Allow"
-        Action    = "s3:CreateBucket"
-        Resource  = local.ops_ledger_replica_bucket_arn
-        Condition = { StringEquals = { "s3:ResourceAccount" = data.aws_caller_identity.current.account_id, "s3:x-amz-bucket-namespace" = "account-regional" } }
-      },
-      {
-        Sid       = "ManageLedgerReplicaBucket"
-        Effect    = "Allow"
-        Action    = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketObjectLockConfiguration", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration"]))
-        Resource  = local.ops_ledger_replica_bucket_arn
-        Condition = local.replica_account_condition
-      },
-      # s3:AllowVendedLogDeliveryForResource は s3:ResourceAccount を受けないので、配送元と log の種類で限る別の文にする。
-      {
-        Sid      = "AllowLedgerReplicaLogDelivery"
-        Effect   = "Allow"
-        Action   = "s3:AllowVendedLogDeliveryForResource"
-        Resource = local.ops_ledger_replica_bucket_arn
-        Condition = {
-          StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }
-          ArnLike      = { "s3:deliverySourceArn" = local.ops_ledger_replica_source }
-        }
-      },
-      {
-        Sid       = "ManageLedgerReplicaObjects"
-        Effect    = "Allow"
-        Action    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectRetention", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
-        Resource  = "${local.ops_ledger_replica_bucket_arn}/*"
-        Condition = local.replica_account_condition
-      },
-      # 保持の操作の拒否を確かめるためと、destroy で保持の残る版を消すため（決定23 の ops-ledger の項）。
-      {
-        Sid       = "GovernLedgerReplicaObjects"
-        Effect    = "Allow"
-        Action    = ["s3:BypassGovernanceRetention", "s3:PutObjectLegalHold", "s3:PutObjectRetention"]
-        Resource  = "${local.ops_ledger_replica_bucket_arn}/*"
-        Condition = local.replica_account_condition
-      },
-      {
-        Sid      = "ManageLedgerReplicaKeyAliases"
-        Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = [for n in [local.ops_ledger_replica_name, local.ops_ledger_replica_access_log] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${n}"]
-      },
-      { Sid = "ManageLedgerReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["ops-ledger"] },
-      { Sid = "TagLedgerReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["ops-ledger"] },
-    ],
-    [
-      # ForAllValues は空の一覧にも成り立つので、Null を外さない。
-      {
-        Sid      = "PutLedgerReplicaDeliverySource"
-        Effect   = "Allow"
-        Action   = "logs:PutDeliverySource"
-        Resource = local.ops_ledger_replica_source
-        Condition = {
-          "ForAllValues:ArnLike" = { "logs:LogGeneratingResourceArns" = local.ops_ledger_replica_bucket_arn }
-          Null                   = { "logs:LogGeneratingResourceArns" = "false" }
-        }
-      },
-      {
-        Sid       = "PutLedgerReplicaDeliveryDestination"
-        Effect    = "Allow"
-        Action    = "logs:PutDeliveryDestination"
-        Resource  = local.ops_ledger_replica_destination
-        Condition = { ArnLike = { "logs:DeliveryDestinationResourceArn" = local.ops_ledger_replica_log_group } }
-      },
-      # Service Authorization Reference は logs:DeleteDeliverySource の resource type を delivery destination とするので、両方の形を並べる。
-      # logs:TagResource は tag を伴う PutDeliverySource と PutDeliveryDestination が要する。
-      { Sid = "TagLedgerReplicaDeliveryEnds", Effect = "Allow", Action = "logs:TagResource", Resource = local.ops_ledger_replica_ends, Condition = local.replica_request_tag_condition["ops-ledger"] },
-      {
-        Sid       = "ManageLedgerReplicaDeliveryEnds"
-        Effect    = "Allow"
-        Action    = ["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource"]
-        Resource  = local.ops_ledger_replica_ends
-        Condition = local.replica_key_tag_condition["ops-ledger"]
-      },
-      # 頁の長さのため、配送元・配送先と Log Group の読み取りを1つの文にまとめる。
-      {
-        Sid       = "ReadLedgerReplicaLogResources"
-        Effect    = "Allow"
-        Action    = ["logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"]
-        Resource  = concat(local.ops_ledger_replica_ends, [local.ops_ledger_replica_log_group])
-        Condition = local.replica_read_tag_condition["ops-ledger"]
-      },
-      {
-        Sid      = "CreateLedgerReplicaDelivery"
-        Effect   = "Allow"
-        Action   = "logs:CreateDelivery"
-        Resource = local.ops_ledger_replica_delivery_arns
-        Condition = {
-          StringLike   = { "aws:RequestTag/tabp:run" = "${var.replica_prefixes["ops-ledger"]}*" }
-          StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-ledger" }
-        }
-      },
-      # logs:TagResource は tag を伴う CreateDelivery と CreateLogGroup が要する。delivery は名前を持たないので、資源の tag の対を
-      # 持たない delivery を除くのは、資源の tag の対の必須である。tag を伴う CreateLogGroup の logs:TagResource は、末尾に :* を
-      # 付けた Log Group の ARN で評価される（決定23 の audit-evidence の項）。
-      {
-        Sid       = "TagLedgerReplicaLogResources"
-        Effect    = "Allow"
-        Action    = "logs:TagResource"
-        Resource  = ["${local.ops_ledger_replica_logs_arn}:delivery:*", local.ops_ledger_replica_log_group, "${local.ops_ledger_replica_log_group}:*"]
-        Condition = local.replica_create_tag_condition["ops-ledger"]
-      },
-      {
-        Sid       = "ManageLedgerReplicaDelivery"
-        Effect    = "Allow"
-        Action    = ["logs:DeleteDelivery", "logs:GetDelivery", "logs:ListTagsForResource", "logs:UpdateDeliveryConfiguration"]
-        Resource  = local.ops_ledger_replica_delivery_arns
-        Condition = local.replica_key_tag_condition["ops-ledger"]
-      },
-      { Sid = "CreateLedgerReplicaLogGroup", Effect = "Allow", Action = "logs:CreateLogGroup", Resource = local.ops_ledger_replica_log_group, Condition = local.replica_request_tag_condition["ops-ledger"] },
-      {
-        Sid       = "ManageLedgerReplicaLogGroup"
-        Effect    = "Allow"
-        Action    = ["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
-        Resource  = local.ops_ledger_replica_log_group
-        Condition = local.replica_key_tag_condition["ops-ledger"]
-      },
-    ],
-  ]
-
-  # ops-notification の複製（決定23 の ops-notification の項）。名前は usecases/ops-notification の導出（<project>-<env>-ops-…）に合わせる。
-  # usecase は、topic・鍵・alias・schedule group・schedule を provider のリージョンと us-east-1 に、Slack の channel の構成を
-  # global に作る（ops-notification/ADR-0001 決定1、repository-wide/ADR-0208）。
-  ops_notification_replica_name          = "${local.replica_name_prefix["ops-notification"]}ops"
-  ops_notification_replica_east_suffix   = "us-east-1:${data.aws_caller_identity.current.account_id}"
-  ops_notification_replica_east          = data.aws_partition.current.partition == "aws"
-  ops_notification_replica_regions       = distinct(concat([data.aws_region.current.region], local.ops_notification_replica_east ? ["us-east-1"] : []))
-  ops_notification_replica_list_regions  = { StringEquals = { "aws:RequestedRegion" = local.ops_notification_replica_regions } }
-  ops_notification_replica_east_key_arn  = "arn:${data.aws_partition.current.partition}:kms:${local.ops_notification_replica_east_suffix}:key/*"
-  ops_notification_replica_heartbeat_arn = "${local.iam_arn_prefix}:role/${local.ops_notification_replica_name}-heartbeat"
-  ops_notification_replica_chat_role_arn = "${local.iam_arn_prefix}:role/${local.ops_notification_replica_name}-chat"
-  ops_notification_replica_role_arns     = [local.ops_notification_replica_heartbeat_arn, local.ops_notification_replica_chat_role_arn]
-  ops_notification_replica_policy_arn    = "${local.iam_arn_prefix}:policy/${local.ops_notification_replica_name}-chat-read"
-  ops_notification_replica_chat_arn      = "arn:${data.aws_partition.current.partition}:chatbot::${data.aws_caller_identity.current.account_id}:chat-configuration/slack-channel/${local.ops_notification_replica_name}-chat"
-  ops_notification_replica_topic_arns = [for i, arn in [
-    "arn:${data.aws_partition.current.partition}:sns:${local.regional_arn_suffix}:${local.ops_notification_replica_name}-notification",
-    "arn:${data.aws_partition.current.partition}:sns:${local.ops_notification_replica_east_suffix}:${local.ops_notification_replica_name}-notification-us-east-1",
-  ] : arn if i == 0 || local.ops_notification_replica_east]
-  ops_notification_replica_alias_arns = [for i, arn in [
-    "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.ops_notification_replica_name}-notification",
-    "arn:${data.aws_partition.current.partition}:kms:${local.ops_notification_replica_east_suffix}:alias/${local.ops_notification_replica_name}-notification-us-east-1",
-  ] : arn if i == 0 || local.ops_notification_replica_east]
-  ops_notification_replica_group_arns = [for i, arn in [
-    "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule-group/${local.ops_notification_replica_name}-heartbeat",
-    "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule-group/${local.ops_notification_replica_name}-us-east-1",
-  ] : arn if i == 0 || local.ops_notification_replica_east]
-  # schedule は、同じ名前の group の中に在る。
-  ops_notification_replica_schedule_arns = [for i, arn in [
-    "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/${local.ops_notification_replica_name}-heartbeat",
-    "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/${local.ops_notification_replica_name}-us-east-1",
-  ] : arn if i == 0 || local.ops_notification_replica_east]
-  # schedule group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可され、その評価の resource は文字どおり
-  # schedule/<group>/* である。group の資源の tag の対を必須にする（決定23 の Scheduler の項）。
-  ops_notification_replica_group_schedule_arns = [for i, arn in [
-    "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/*",
-    "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/*",
-  ] : arn if i == 0 || local.ops_notification_replica_east]
-  ops_notification_replica_boundary_condition = { StringEquals = { "iam:PermissionsBoundary" = local.integration_boundary_arn } }
-  ops_notification_replica_request_condition = {
-    StringLike                  = { "aws:RequestTag/tabp:run" = "${var.replica_prefixes["ops-notification"]}*" }
-    StringEquals                = { "aws:RequestTag/tabp:usecase" = "ops-notification" }
-    "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-  }
-
-  # us-east-1 は aws の partition の region なので、ほかの partition では、us-east-1 の文と Resource を置かない
-  # （repository-wide/ADR-0208 決定5）。頁の集合は partition に依らず同じにする。
-  ops_notification_integration_pages = [for page in local.ops_notification_replica_pages : [
-    for st in page : st if local.ops_notification_replica_east || st.Sid != "ManageOpsReplicaEastKeys"
-  ]]
-  # 1枚の policy に入らないので、頁を手で割る。1枚目は SNS・Scheduler、2枚目は IAM、3枚目は KMS の鍵と alias・Chatbot。
-  # resource type を持たない Action は、1つの Action を1つの文にして "*" で与える（決定1）。
-  ops_notification_replica_pages = [
-    [
-      { Sid = "CreateOpsReplicaTopics", Effect = "Allow", Action = "sns:CreateTopic", Resource = local.ops_notification_replica_topic_arns, Condition = local.ops_notification_replica_request_condition },
-      # tag を伴う作成が要する tag 付けは、資源の tag の対も必須にする。Action と Resource は service ごとに組む。
-      {
-        Sid       = "TagOpsReplicaResources"
-        Effect    = "Allow"
-        Action    = ["scheduler:TagResource", "sns:TagResource"]
-        Resource  = concat(local.ops_notification_replica_topic_arns, local.ops_notification_replica_group_arns)
-        Condition = local.replica_create_tag_condition["ops-notification"]
-      },
-      # 頁の長さのため、Topic と schedule group の変更と削除を1つの文に、読み取りを1つの文にまとめる。Action と Resource は service
-      # ごとに組み、別の service の ARN には当たらない。変更と削除の限り方は private_access_integration_pages の SNS の文と同じ。
-      {
-        Sid       = "ManageOpsReplicaResources"
-        Effect    = "Allow"
-        Action    = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
-        Resource  = concat(local.ops_notification_replica_topic_arns, local.ops_notification_replica_group_arns)
-        Condition = local.replica_key_tag_condition["ops-notification"]
-      },
-      {
-        Sid       = "ReadOpsReplicaResources"
-        Effect    = "Allow"
-        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-        Resource  = concat(local.ops_notification_replica_topic_arns, local.ops_notification_replica_group_arns)
-        Condition = local.replica_read_tag_condition["ops-notification"]
-      },
-      { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = local.ops_notification_replica_list_regions },
-      { Sid = "SnsListSubscriptions", Effect = "Allow", Action = "sns:ListSubscriptions", Resource = "*", Condition = local.ops_notification_replica_list_regions },
-      { Sid = "CreateOpsReplicaScheduleGroups", Effect = "Allow", Action = "scheduler:CreateScheduleGroup", Resource = local.ops_notification_replica_group_arns, Condition = local.replica_request_tag_condition["ops-notification"] },
-      # schedule は tag を持てないが、この4つの要求は schedule を入れる group の tag を aws:ResourceTag として評価する。
-      {
-        Sid       = "ManageOpsReplicaSchedules"
-        Effect    = "Allow"
-        Action    = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
-        Resource  = local.ops_notification_replica_schedule_arns
-        Condition = local.replica_key_tag_condition["ops-notification"]
-      },
-      { Sid = "DeleteOpsReplicaGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = local.ops_notification_replica_group_schedule_arns, Condition = local.replica_key_tag_condition["ops-notification"] },
-      { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = local.ops_notification_replica_list_regions },
-      { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = local.ops_notification_replica_list_regions },
-    ],
-    [
-      { Sid = "WriteOpsReplicaRoles", Effect = "Allow", Action = ["iam:CreateRole", "iam:DeleteRole"], Resource = local.ops_notification_replica_role_arns, Condition = local.ops_notification_replica_boundary_condition },
-      # inline policy を持つのは心拍の role だけ。
-      { Sid = "WriteOpsReplicaHeartbeatPolicy", Effect = "Allow", Action = ["iam:DeleteRolePolicy", "iam:PutRolePolicy"], Resource = local.ops_notification_replica_heartbeat_arn, Condition = local.ops_notification_replica_boundary_condition },
-      {
-        Sid       = "ReadOpsReplicaRoles"
-        Effect    = "Allow"
-        Action    = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
-        Resource  = local.ops_notification_replica_role_arns
-        Condition = local.replica_read_tag_condition["ops-notification"]
-      },
-      { Sid = "TagOpsReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.ops_notification_replica_role_arns, Condition = local.replica_create_tag_condition["ops-notification"] },
-      # 検証の role が managed policy の付与を持つのは、この1組だけ: 付ける先は複製の channel role、付ける policy は複製の読み取りの
-      # policy、role は全拒否の boundary を持つ。
-      {
-        Sid      = "AttachOpsReplicaChatPolicy"
-        Effect   = "Allow"
-        Action   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
-        Resource = local.ops_notification_replica_chat_role_arn
-        Condition = {
-          ArnLike      = { "iam:PolicyARN" = local.ops_notification_replica_policy_arn }
-          StringEquals = { "iam:PermissionsBoundary" = local.integration_boundary_arn }
-        }
-      },
-      { Sid = "CreateOpsReplicaChatPolicy", Effect = "Allow", Action = "iam:CreatePolicy", Resource = local.ops_notification_replica_policy_arn, Condition = local.replica_request_tag_condition["ops-notification"] },
-      { Sid = "TagOpsReplicaChatPolicy", Effect = "Allow", Action = "iam:TagPolicy", Resource = local.ops_notification_replica_policy_arn, Condition = local.replica_create_tag_condition["ops-notification"] },
-      { Sid = "ManageOpsReplicaChatPolicy", Effect = "Allow", Action = "iam:DeletePolicy", Resource = local.ops_notification_replica_policy_arn, Condition = local.replica_key_tag_condition["ops-notification"] },
-      { Sid = "ReadOpsReplicaChatPolicy", Effect = "Allow", Action = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"], Resource = local.ops_notification_replica_policy_arn, Condition = local.replica_read_tag_condition["ops-notification"] },
-      { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
-      { Sid = "PassOpsReplicaHeartbeatRole", Effect = "Allow", Action = "iam:PassRole", Resource = local.ops_notification_replica_heartbeat_arn, Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } } },
-      { Sid = "PassOpsReplicaChatRole", Effect = "Allow", Action = "iam:PassRole", Resource = local.ops_notification_replica_chat_role_arn, Condition = { StringEquals = { "iam:PassedToService" = "chatbot.amazonaws.com" } } },
-    ],
-    [
-      { Sid = "ManageOpsReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["ops-notification"] },
-      # 頁の長さのため、provider のリージョンと us-east-1 の鍵への kms:TagResource を1つの文にする。
-      { Sid = "TagOpsReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = distinct(concat([local.replica_key_arn], local.ops_notification_replica_east ? [local.ops_notification_replica_east_key_arn] : [])), Condition = local.replica_create_key_condition["ops-notification"] },
-      # us-east-1 の鍵の管理と読み取り。us-east-1 で鍵を走査する照合は無いので、読み取りも同じ条件で限る。否定の確認の対照を持たないので
-      # kms:UntagResource は与えない。
-      {
-        Sid       = "ManageOpsReplicaEastKeys"
-        Effect    = "Allow"
-        Action    = sort(concat(local.replica_key_manage_actions, ["kms:DescribeKey", "kms:ListResourceTags"]))
-        Resource  = local.ops_notification_replica_east_key_arn
-        Condition = local.replica_owned_key_condition["ops-notification"]
-      },
-      { Sid = "ManageOpsReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.ops_notification_replica_alias_arns },
-      # usecase が data source で読む。
-      { Sid = "ReadChatbotServiceLinkedRole", Effect = "Allow", Action = "iam:GetRole", Resource = "${local.iam_arn_prefix}:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot" },
-      # 作成は resource type を持たないので、要求の tag の対で限る。
-      {
-        Sid      = "ChatbotCreateSlackChannelConfiguration"
-        Effect   = "Allow"
-        Action   = "chatbot:CreateSlackChannelConfiguration"
-        Resource = "*"
-        Condition = {
-          StringLike   = { "aws:RequestTag/tabp:run" = "${var.replica_prefixes["ops-notification"]}*" }
-          StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }
-        }
-      },
-      { Sid = "TagOpsReplicaChatConfiguration", Effect = "Allow", Action = "chatbot:TagResource", Resource = local.ops_notification_replica_chat_arn, Condition = local.replica_request_tag_condition["ops-notification"] },
-      {
-        Sid       = "ManageOpsReplicaChatConfiguration"
-        Effect    = "Allow"
-        Action    = ["chatbot:DeleteSlackChannelConfiguration", "chatbot:UpdateSlackChannelConfiguration"]
-        Resource  = local.ops_notification_replica_chat_arn
-        Condition = local.replica_key_tag_condition["ops-notification"]
-      },
-      { Sid = "ChatbotDescribeSlackChannelConfigurations", Effect = "Allow", Action = "chatbot:DescribeSlackChannelConfigurations", Resource = "*" },
-    ],
-  ]
-
-  # private-aws-access の複製（決定23 の private-aws-access の項）。EC2 の資源は ARN が ID で、名前で限れない。作成は要求の
-  # tag の対、変更と削除は資源の tag の対で限る。Topic と alarm は名前を持つので、名前で限る。
-  private_access_replica_name    = "${local.replica_name_prefix["private-aws-access"]}vpce"
-  private_access_replica_ec2_arn = "arn:${data.aws_partition.current.partition}:ec2:${local.regional_arn_suffix}"
-  private_access_replica_ec2_arns = { for t in ["vpc", "subnet", "route-table", "security-group", "vpc-endpoint", "security-group-rule"] :
-  t => "${local.private_access_replica_ec2_arn}:${t}/*" }
-  private_access_replica_topic_arn = "arn:${data.aws_partition.current.partition}:sns:${local.regional_arn_suffix}:${local.private_access_replica_name}-notify"
-  private_access_replica_alarm_arns = [for n in ["ecr-api", "ecr-dkr", "logs", "secretsmanager"] :
-  "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm:${local.private_access_replica_name}-${n}-packets-dropped"]
-  # 付けてよい tag の key を、fixture の default_tags の2つに閉じる。ほかの key を付けられると、資源の tag を条件にする
-  # ほかの文の内へ複製を持ち込める。
-  private_access_replica_request_condition = {
-    StringLike                  = { "aws:RequestTag/tabp:run" = "${var.replica_prefixes["private-aws-access"]}*" }
-    StringEquals                = { "aws:RequestTag/tabp:usecase" = "private-aws-access" }
-    "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-  }
-  # 作成の Action と、それが作る resource type。ec2:CreateTags を作成の時だけに限る条件の値にも使う。
-  private_access_replica_ec2_creates = {
-    CreateVpc                     = "vpc"
-    CreateSubnet                  = "subnet"
-    CreateRouteTable              = "route-table"
-    CreateSecurityGroup           = "security-group"
-    CreateVpcEndpoint             = "vpc-endpoint"
-    AuthorizeSecurityGroupIngress = "security-group-rule"
-  }
-  # 既に在る資源への EC2 の書き込み。usecase の tag の値が違う資源への要求を、Deny でも拒む（DenyForeignEc2Change）。
-  # AuthorizeSecurityGroupIngress は新しい規則も作るが、Deny の Resource は Security Group の型で、規則の型に当たらない。
-  # ほかの作成の Action は入れない。新しい資源が Deny の Resource の型に当たり、資源の tag をまだ持たないので、作成を拒む。
-  private_access_replica_ec2_changes = [
-    "ec2:AssociateRouteTable", "ec2:AuthorizeSecurityGroupIngress", "ec2:DeleteRouteTable", "ec2:DeleteSecurityGroup", "ec2:DeleteSubnet", "ec2:DeleteVpc", "ec2:DeleteVpcEndpoints",
-    "ec2:DisassociateRouteTable", "ec2:ModifyVpcAttribute", "ec2:ModifyVpcEndpoint", "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress",
-  ]
-  private_access_replica_region_condition = { StringEquals = { "aws:RequestedRegion" = data.aws_region.current.region } }
-  # endpoint の接続先を、ユースケースが置く service（interface 型の4つと S3 の gateway 型）に限る。条件 key を受けるのは作成の
-  # Action だけ（変更の Action は受けない）。
-  private_access_replica_endpoint_services = [for s in ["ecr.api", "ecr.dkr", "logs", "s3", "secretsmanager"] :
-  "com.amazonaws.${data.aws_region.current.region}.${s}"]
-  private_access_replica_create_conditions = { for a, t in local.private_access_replica_ec2_creates : a => merge(
-    local.private_access_replica_request_condition,
-    try({ CreateVpcEndpoint = { StringEquals = merge(local.private_access_replica_request_condition.StringEquals, { "ec2:VpceServiceName" = local.private_access_replica_endpoint_services }) } }[a], {}),
-  ) }
-
-  # 1枚目は EC2 の作成・変更・tag、2枚目は読み取りと SNS・CloudWatch。
-  private_access_integration_pages = [
-    concat(
-      # 新しい資源は要求の tag で限る。1 Action = 新しい型 1つ。親の型を同じ文に置くと、tag を付けた資源をどの親にも作れる。
-      [for a in ["CreateVpc", "CreateSubnet", "CreateRouteTable", "CreateSecurityGroup", "CreateVpcEndpoint", "AuthorizeSecurityGroupIngress"] : {
-        Sid       = "PrivateAccessReplica${a}"
-        Effect    = "Allow"
-        Action    = "ec2:${a}"
-        Resource  = local.private_access_replica_ec2_arns[local.private_access_replica_ec2_creates[a]]
-        Condition = local.private_access_replica_create_conditions[a]
-      }],
-      [
-        # 作成の Action の親（既に在る資源）と、変更と破棄。DescribeVpcAttribute は VPC の resource type を持つ。
-        # RevokeSecurityGroupEgress は aws_security_group の Create が、ModifyVpcAttribute は DNS hostnames の設定が、
-        # ModifyVpcEndpoint は関連付けを宣言へ戻す Update が呼ぶ。
-        {
-          Sid    = "ManagePrivateAccessReplicaNetwork"
-          Effect = "Allow"
-          Action = sort(distinct(concat(
-            local.private_access_replica_ec2_changes,
-            [for a, t in local.private_access_replica_ec2_creates : "ec2:${a}" if a != "CreateVpc"],
-            ["ec2:DescribeVpcAttribute"],
-          )))
-          Resource  = [for t in ["vpc", "subnet", "route-table", "security-group", "vpc-endpoint"] : local.private_access_replica_ec2_arns[t]]
-          Condition = local.replica_key_tag_condition["private-aws-access"]
-        },
-        # 作成の要求に tag が在ると、EC2 は ec2:CreateTags も認可する。作成の時のほかの tag 付けと ec2:DeleteTags は与えない。
-        {
-          Sid      = "TagPrivateAccessReplicaOnCreate"
-          Effect   = "Allow"
-          Action   = "ec2:CreateTags"
-          Resource = [for t in ["vpc", "subnet", "route-table", "security-group", "vpc-endpoint", "security-group-rule"] : local.private_access_replica_ec2_arns[t]]
-          Condition = merge(local.private_access_replica_request_condition, {
-            StringEquals = { "aws:RequestTag/tabp:usecase" = "private-aws-access", "ec2:CreateAction" = sort(keys(local.private_access_replica_ec2_creates)) }
-          })
-        },
-        # 2枚目の Topic と alarm の作成が要する tag 付け。資源の tag の対も必須にする。Action と Resource は service ごとに組む。
-        # 頁の長さのため、この頁に置く。
-        {
-          Sid       = "TagPrivateAccessReplicaResources"
-          Effect    = "Allow"
-          Action    = ["cloudwatch:TagResource", "sns:TagResource"]
-          Resource  = concat([local.private_access_replica_topic_arn], local.private_access_replica_alarm_arns)
-          Condition = local.replica_create_tag_condition["private-aws-access"]
-        },
-      ],
-    ),
-    concat(
-      # EC2 の Describe と sns:ListTopics は resource type を持たない。リージョンだけを限る。
-      [for a in [
-        "DescribeNetworkAcls", "DescribeNetworkInterfaces", "DescribePrefixLists", "DescribeRouteTables", "DescribeSecurityGroupRules",
-        "DescribeSecurityGroups", "DescribeSubnets", "DescribeVpcEndpointServices", "DescribeVpcEndpoints", "DescribeVpcs",
-      ] : { Sid = "Ec2${a}", Effect = "Allow", Action = "ec2:${a}", Resource = "*", Condition = local.private_access_replica_region_condition }],
-      [
-        { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = local.private_access_replica_region_condition },
-        # 作成と tag 付けは要求の tag の対で、変更と削除は資源の tag の対で限る。読み取りは資源の tag の対を IfExists で限る。
-        # IfExists でない条件は、無い対象への要求を不在の応答でなく拒否にするので、破棄の後の読み直しが不在を見分けられない。
-        { Sid = "CreatePrivateAccessReplicaTopic", Effect = "Allow", Action = "sns:CreateTopic", Resource = local.private_access_replica_topic_arn, Condition = local.private_access_replica_request_condition },
-        { Sid = "ManagePrivateAccessReplicaTopic", Effect = "Allow", Action = ["sns:DeleteTopic", "sns:SetTopicAttributes"], Resource = local.private_access_replica_topic_arn, Condition = local.replica_key_tag_condition["private-aws-access"] },
-        { Sid = "ReadPrivateAccessReplicaTopic", Effect = "Allow", Action = ["sns:GetTopicAttributes", "sns:ListTagsForResource"], Resource = local.private_access_replica_topic_arn, Condition = local.replica_read_tag_condition["private-aws-access"] },
-        # alarm の通知先を複製の Topic に限る。PutMetricAlarm は既に在る alarm の設定を上書きでき、そのとき Tags は無視される。
-        {
-          Sid       = "CreatePrivateAccessReplicaAlarms"
-          Effect    = "Allow"
-          Action    = "cloudwatch:PutMetricAlarm"
-          Resource  = local.private_access_replica_alarm_arns
-          Condition = merge(local.private_access_replica_request_condition, { "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = local.private_access_replica_topic_arn } })
-        },
-        { Sid = "ManagePrivateAccessReplicaAlarms", Effect = "Allow", Action = "cloudwatch:DeleteAlarms", Resource = local.private_access_replica_alarm_arns, Condition = local.replica_key_tag_condition["private-aws-access"] },
-        { Sid = "ReadPrivateAccessReplicaAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.private_access_replica_alarm_arns, Condition = local.replica_read_tag_condition["private-aws-access"] },
-      ],
-    ),
-  ]
-
-  resident_alarm_deny_statement = { Sid = "DenyResidentAlarms", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:cloudwatch:*:${data.aws_caller_identity.current.account_id}:alarm:${local.project}-*" }
-  resident_logs_deny_statement  = { Sid = "DenyResidentLogs", Effect = "Deny", Action = "*", Resource = [for t in ["log-group", "delivery-source", "delivery-destination"] : "arn:${data.aws_partition.current.partition}:logs:*:${data.aws_caller_identity.current.account_id}:${t}:${local.project}-*"] }
-  resident_topic_deny_statement = { Sid = "DenyResidentTopics", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:sns:*:${data.aws_caller_identity.current.account_id}:${local.project}-*" }
-
-  image_registry_integration_pages = [[
-    { Sid = "CreateImageReplicaRepositories", Effect = "Allow", Action = "ecr:CreateRepository", Resource = local.image_registry_replica_repository_arn, Condition = local.replica_request_tag_condition["image-registry"] },
-    { Sid = "TagImageReplicaRepositories", Effect = "Allow", Action = "ecr:TagResource", Resource = local.image_registry_replica_repository_arn, Condition = local.replica_create_tag_condition["image-registry"] },
-    {
-      Sid    = "ManageImageReplicaRepositories"
-      Effect = "Allow"
-      Action = [
-        "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepository", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability",
-        "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy",
-      ]
-      Resource  = local.image_registry_replica_repository_arn
-      Condition = local.replica_key_tag_condition["image-registry"]
-    },
-    {
-      Sid       = "ReadImageReplicaRepositories"
-      Effect    = "Allow"
-      Action    = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
-      Resource  = local.image_registry_replica_repository_arn
-      Condition = local.replica_read_tag_condition["image-registry"]
-    },
-    # destroy 後の残存照合は、名前を指定せずに repository を一覧し、応答を複製名の接頭辞で絞る。
-    # 常駐の repository を保護する Deny は、NotAction で ecr:DescribeRepositories を除く（決定23）。
-    { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/*" },
-    # 複数の種類の policy が拒むとき、AWS が報せる理由は1つで、どれかは決まっていない。許可が無いと、複製の repository policy の
-    # 明示の Deny が拒んだことを見分けられない。
-    { Sid = "ProbeImageReplicaRepositoryDeny", Effect = "Allow", Action = ["ecr:BatchDeleteImage", "ecr:PutImage"], Resource = local.image_registry_replica_repository_arn, Condition = local.replica_key_tag_condition["image-registry"] },
-    {
-      Sid       = "WriteImageReplicaRoles"
-      Effect    = "Allow"
-      Action    = ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy"]
-      Resource  = local.image_registry_replica_role_arn
-      Condition = { StringEquals = { "iam:PermissionsBoundary" = local.integration_boundary_arn } }
-    },
-    {
-      Sid       = "ReadImageReplicaRoles"
-      Effect    = "Allow"
-      Action    = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
-      Resource  = local.image_registry_replica_role_arn
-      Condition = local.replica_read_tag_condition["image-registry"]
-    },
-    { Sid = "TagImageReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.image_registry_replica_role_arn, Condition = local.replica_create_tag_condition["image-registry"] },
-    { Sid = "ManageImageReplicaKeyAlias", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.image_registry_replica_alias_arn] },
-    { Sid = "ManageImageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["image-registry"] },
-    { Sid = "TagImageReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["image-registry"] },
-    # repository の作成と削除で ECR が鍵の grant を作り、廃止することを読む。
-    { Sid = "ListKeyGrants", Effect = "Allow", Action = "kms:ListGrants", Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["image-registry"] },
-    # ECR は repository を消した主体の資格で grant を廃止する。kms:RetireGrant は Key Policy では効かないので、IAM の側に置く
-    # （Amazon ECR User Guide「Encryption at rest」、AWS KMS Developer Guide「Retiring and revoking grants」）。
-    {
-      Sid       = "RetireImageReplicaKeyGrants"
-      Effect    = "Allow"
-      Action    = "kms:RetireGrant"
-      Resource  = local.replica_key_arn
-      Condition = { StringEquals = { "kms:ViaService" = "ecr.${data.aws_region.current.region}.amazonaws.com" } }
-    },
-  ]]
-
-  # replica_name_prefix は実行先の env を埋め込むため、ここでは使わない。複製名は deployment-identity/ADR-0201 決定23を参照。
-  security_tooling_replica_prefix    = var.replica_prefixes["security-tooling"]
-  security_tooling_replica_name      = "${local.security_tooling_replica_prefix}*-security-sec-guardduty"
-  security_tooling_replica_rule_arn  = "arn:${data.aws_partition.current.partition}:events:${local.regional_arn_suffix}:rule/${local.security_tooling_replica_name}"
-  security_tooling_replica_queue_arn = "arn:${data.aws_partition.current.partition}:sqs:${local.regional_arn_suffix}:${local.security_tooling_replica_name}-dlq"
-  security_tooling_replica_topic_arn = "arn:${data.aws_partition.current.partition}:sns:${local.regional_arn_suffix}:${local.security_tooling_replica_prefix}*-security-ops-notification"
-  security_tooling_replica_alias_arns = [for n in ["${local.security_tooling_replica_prefix}*-security-ops-notification", "${local.security_tooling_replica_name}-dlq"] :
-  "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${n}"]
-  security_tooling_replica_alarm_arns = [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] :
-  "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm:${local.security_tooling_replica_name}-${n}"]
-  security_tooling_replica_request_condition = {
-    StringLike                  = { "aws:RequestTag/tabp:run" = "${local.security_tooling_replica_prefix}*" }
-    StringEquals                = { "aws:RequestTag/tabp:usecase" = "security-tooling" }
-    "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-  }
-  security_tooling_replica_resource_arns    = concat([local.security_tooling_replica_rule_arn, local.security_tooling_replica_queue_arn, local.security_tooling_replica_topic_arn], local.security_tooling_replica_alarm_arns)
-  security_tooling_replica_region_condition = { StringEquals = { "aws:RequestedRegion" = data.aws_region.current.region } }
-
-  # 一覧権限は、alarm が `audit_evidence_integration_pages`、Topic が `private_access_integration_pages` に依存する。この頁には重ねて足さない。
-  security_tooling_integration_pages = [[
-    { Sid = "CreateFindingReplicaRule", Effect = "Allow", Action = "events:PutRule", Resource = local.security_tooling_replica_rule_arn, Condition = local.security_tooling_replica_request_condition },
-    # events:TargetArn は target の ARN の配列で、dead-letter queue の ARN を含まない（Service Authorization Reference）。
-    # IAM は dead-letter queue の宛先を限らない。ForAllValues は空の一覧にも成り立つので、Null を外さない。
-    {
-      Sid      = "PutFindingReplicaTarget"
-      Effect   = "Allow"
-      Action   = "events:PutTargets"
-      Resource = local.security_tooling_replica_rule_arn
-      Condition = {
-        "ForAllValues:ArnLike" = { "events:TargetArn" = [local.security_tooling_replica_topic_arn] }
-        Null                   = { "events:TargetArn" = "false" }
-      }
-    },
-    { Sid = "CreateFindingReplicaQueue", Effect = "Allow", Action = "sqs:CreateQueue", Resource = local.security_tooling_replica_queue_arn, Condition = local.security_tooling_replica_request_condition },
-    # この2つの一覧権限が必要な理由は deployment-identity/ADR-0201 決定23の Events・SQS の項を参照。
-    { Sid = "EventsListRules", Effect = "Allow", Action = "events:ListRules", Resource = "*", Condition = local.security_tooling_replica_region_condition },
-    { Sid = "SqsListQueues", Effect = "Allow", Action = "sqs:ListQueues", Resource = "*", Condition = local.security_tooling_replica_region_condition },
-    { Sid = "CreateFindingReplicaTopic", Effect = "Allow", Action = "sns:CreateTopic", Resource = local.security_tooling_replica_topic_arn, Condition = local.security_tooling_replica_request_condition },
-    # PutMetricAlarm は既存 alarm を上書きでき、その場合は Tags が無視される。
-    {
-      Sid       = "CreateFindingReplicaAlarms"
-      Effect    = "Allow"
-      Action    = "cloudwatch:PutMetricAlarm"
-      Resource  = local.security_tooling_replica_alarm_arns
-      Condition = merge(local.security_tooling_replica_request_condition, { "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = local.security_tooling_replica_topic_arn } })
-    },
-    # 変更と削除の限り方は private_access_integration_pages の SNS の文と同じ。頁の長さのため、rule・queue・Topic・alarm を
-    # 1つの文にまとめる。
-    {
-      Sid       = "ManageFindingReplicaResources"
-      Effect    = "Allow"
-      Action    = ["cloudwatch:DeleteAlarms", "events:DeleteRule", "events:RemoveTargets", "sns:DeleteTopic", "sns:SetTopicAttributes", "sqs:DeleteQueue", "sqs:SetQueueAttributes"]
-      Resource  = local.security_tooling_replica_resource_arns
-      Condition = local.replica_key_tag_condition["security-tooling"]
-    },
-    {
-      Sid       = "ReadFindingReplicaResources"
-      Effect    = "Allow"
-      Action    = ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]
-      Resource  = [local.security_tooling_replica_rule_arn, local.security_tooling_replica_queue_arn, local.security_tooling_replica_topic_arn]
-      Condition = local.replica_read_tag_condition["security-tooling"]
-    },
-    { Sid = "ReadFindingReplicaAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.security_tooling_replica_alarm_arns, Condition = local.replica_read_tag_condition["security-tooling"] },
-    ], [
-    { Sid = "ManageFindingReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.security_tooling_replica_alias_arns },
-    { Sid = "ManageFindingReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["security-tooling"] },
-    { Sid = "TagFindingReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["security-tooling"] },
-    # 1枚目の rule・queue・Topic・alarm の作成が要する tag 付け。資源の tag の対も必須にし、Action と Resource は service ごとに組む。
-    # 頁の長さのため、この頁に置く。
-    {
-      Sid       = "TagFindingReplicaResources"
-      Effect    = "Allow"
-      Action    = ["cloudwatch:TagResource", "events:TagResource", "sns:TagResource", "sqs:TagQueue"]
-      Resource  = local.security_tooling_replica_resource_arns
-      Condition = local.replica_create_tag_condition["security-tooling"]
-    },
-  ]]
-
-  # 複製を作る usecase ごとの塊。integration は検証の role の Allow、cleanup は掃除の role の Allow、deny は、その usecase が
-  # 足す service の常駐の構成物を守る Deny（2つの role の inline policy に置く）。
-  replica_usecases = {
-    state-backend = {
-      integration = [
-        {
-          Sid       = "CreateReplicaBuckets"
-          Effect    = "Allow"
-          Action    = "s3:CreateBucket"
-          Resource  = local.state_backend_replica_bucket_arns
-          Condition = { StringEquals = { "s3:x-amz-bucket-namespace" = "account-regional" } }
-        },
-        # s3:PutLifecycleConfiguration は DeleteBucketLifecycle も、s3:ListBucketMultipartUploads は検証の driver が Bucket を空にする
-        # 前の途中の upload の列挙が要する。s3:TagResource は与えない。Provider は、tag を伴う CreateBucket が s3:TagResource で
-        # 拒まれると、tag を外して作り直し、s3:PutBucketTagging で付ける。
-        {
-          Sid      = "ManageReplicaBuckets"
-          Effect   = "Allow"
-          Action   = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration"]))
-          Resource = local.state_backend_replica_bucket_arns
-        },
-        {
-          Sid       = "ManageReplicaObjects"
-          Effect    = "Allow"
-          Action    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
-          Resource  = [for a in local.state_backend_replica_bucket_arns : "${a}/*"]
-          Condition = local.replica_account_condition
-        },
-        { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.state_backend_replica_alias_arns },
-        { Sid = "ManageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["state-backend"] },
-        { Sid = "TagReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["state-backend"] },
-        # 検証の driver の否定の確認の対照（この run の鍵への、その鍵が持たない tag の key の要求）だけが要る。外せる tag の key を限る。
-        {
-          Sid      = "UntagReplicaKeys"
-          Effect   = "Allow"
-          Action   = "kms:UntagResource"
-          Resource = local.replica_key_arn
-          Condition = merge(local.replica_owned_key_condition["state-backend"], {
-            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:replica-test-probe"] }
-            Null                        = { "aws:TagKeys" = "false" }
-          })
-        },
-        {
-          Sid       = "CreateReplicaRoles"
-          Effect    = "Allow"
-          Action    = "iam:CreateRole"
-          Resource  = local.state_backend_replica_role_arn
-          Condition = { StringEquals = { "iam:PermissionsBoundary" = local.integration_boundary_arn } }
-        },
-        # iam:PermissionsBoundary を受けない Action は、その条件の文に入れない。
-        { Sid = "ManageReplicaRoles", Effect = "Allow", Action = "iam:DeleteRole", Resource = local.state_backend_replica_role_arn, Condition = local.replica_key_tag_condition["state-backend"] },
-        {
-          Sid       = "ReadReplicaRoles"
-          Effect    = "Allow"
-          Action    = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
-          Resource  = local.state_backend_replica_role_arn
-          Condition = local.replica_read_tag_condition["state-backend"]
-        },
-        { Sid = "TagReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.state_backend_replica_role_arn, Condition = local.replica_create_tag_condition["state-backend"] },
-      ]
-      cleanup = [
-        {
-          Sid      = "ReadReplicaBuckets"
-          Effect   = "Allow"
-          Action   = ["s3:GetBucketLocation", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketTagging", "s3:ListBucket", "s3:ListBucketVersions"]
-          Resource = local.state_backend_replica_bucket_arns
-        },
-        # aws-nuke の S3Bucket の Remove は、中身を消す前に Bucket Policy と logging を外す。
-        { Sid = "RemoveReplicaBuckets", Effect = "Allow", Action = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:PutBucketLogging"], Resource = local.state_backend_replica_bucket_arns },
-        { Sid = "RemoveReplicaObjects", Effect = "Allow", Action = ["s3:DeleteObject", "s3:DeleteObjectVersion"], Resource = [for a in local.state_backend_replica_bucket_arns : "${a}/*"], Condition = local.replica_account_condition },
-        { Sid = "ScheduleReplicaKeyDeletion", Effect = "Allow", Action = "kms:ScheduleKeyDeletion", Resource = local.replica_key_arn, Condition = local.replica_key_tag_condition["state-backend"] },
-        { Sid = "DeleteReplicaAliases", Effect = "Allow", Action = "kms:DeleteAlias", Resource = local.state_backend_replica_alias_arns },
-        { Sid = "DeleteReplicaAliasesOfKeys", Effect = "Allow", Action = "kms:DeleteAlias", Resource = local.replica_key_arn, Condition = local.replica_key_tag_condition["state-backend"] },
-        { Sid = "RemoveReplicaRoles", Effect = "Allow", Action = "iam:DeleteRole", Resource = local.state_backend_replica_role_arn, Condition = local.replica_key_tag_condition["state-backend"] },
-        { Sid = "ReadReplicaRoles", Effect = "Allow", Action = "iam:GetRole", Resource = local.state_backend_replica_role_arn, Condition = local.replica_read_tag_condition["state-backend"] },
-      ]
-      deny = []
-    }
-    # 掃除は audit-evidence の複製を消さない（決定24）。常駐を守る Deny は2つの role の両方に置く。
-    audit-evidence = {
-      integration = flatten(local.audit_evidence_integration_pages)
-      cleanup     = []
-      deny = [
-        local.resident_logs_deny_statement,
-        local.resident_alarm_deny_statement,
-        { Sid = "DenyResidentTrails", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:cloudtrail:*:${data.aws_caller_identity.current.account_id}:trail/${local.project}-*" },
-      ]
-    }
-    # account-baseline の複製（Config）は、検証の role と掃除の role に文を持たない。専用の role の inline policy に置く（決定25）。
-    account-baseline = { integration = [], cleanup = [], deny = [] }
-    # 掃除は private-aws-access の複製を消さない（決定24）。EC2 の資源は名前を持たないので、常駐を名前の Deny で守れない。
-    # usecase の tag の値がこの usecase でない資源（tag を持たない資源を含む。否定の演算子は key が無いと真）への、既に在る
-    # 資源への書き込みを拒む。規則の追加（AuthorizeSecurityGroupIngress）のほかの作成の Action は入れない。Resource に規則の型を
-    # 置かない（新しい資源は資源の tag をまだ持たないので、作成を拒む）。EC2 の複製を作る usecase を足すときは、値を並べる。
-    private-aws-access = {
-      integration = flatten(local.private_access_integration_pages)
-      cleanup     = []
-      deny = [
-        local.resident_alarm_deny_statement,
-        local.resident_topic_deny_statement,
-        {
-          Sid       = "DenyForeignEc2Change"
-          Effect    = "Deny"
-          Action    = local.private_access_replica_ec2_changes
-          Resource  = [for t in ["vpc", "subnet", "route-table", "security-group", "vpc-endpoint"] : "arn:${data.aws_partition.current.partition}:ec2:*:${data.aws_caller_identity.current.account_id}:${t}/*"]
-          Condition = { StringNotEquals = { "aws:ResourceTag/tabp:usecase" = "private-aws-access" } }
-        },
-      ]
-    }
-    # 掃除は image-registry の複製を消さない（決定24）。Deny が一覧を拒まない理由は、ListRepositories の文に書く。
-    image-registry = {
-      integration = flatten(local.image_registry_integration_pages)
-      cleanup     = []
-      deny = [
-        { Sid = "DenyResidentRepositories", Effect = "Deny", NotAction = "ecr:DescribeRepositories", Resource = "arn:${data.aws_partition.current.partition}:ecr:*:${data.aws_caller_identity.current.account_id}:repository/${local.project}-*" },
-      ]
-    }
-    # 掃除は ops-notification の複製を消さない（決定24）。常駐を守る Deny は2つの role の両方に置く。
-    ops-notification = {
-      integration = flatten(local.ops_notification_integration_pages)
-      cleanup     = []
-      deny = [
-        local.resident_topic_deny_statement,
-        { Sid = "DenyResidentSchedules", Effect = "Deny", Action = "*", Resource = [for t in ["schedule-group/", "schedule/", "schedule/*/"] : "arn:${data.aws_partition.current.partition}:scheduler:*:${data.aws_caller_identity.current.account_id}:${t}${local.project}-*"] },
-        { Sid = "DenyResidentChatConfigurations", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:chatbot:*:${data.aws_caller_identity.current.account_id}:chat-configuration/slack-channel/${local.project}-*" },
-      ]
-    }
-    ops-ledger = {
-      integration = flatten(local.ops_ledger_integration_pages)
-      cleanup     = []
-      deny        = [local.resident_logs_deny_statement]
-    }
-    # target の付け外しも rule の ARN で評価される。常駐 rule の Deny は target 操作も覆うこと。
-    security-tooling = {
-      integration = flatten(local.security_tooling_integration_pages)
-      cleanup     = []
-      deny = [
-        local.resident_alarm_deny_statement,
-        local.resident_topic_deny_statement,
-        { Sid = "DenyResidentEventRules", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:events:*:${data.aws_caller_identity.current.account_id}:rule/${local.project}-*" },
-        { Sid = "DenyResidentQueues", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:sqs:*:${data.aws_caller_identity.current.account_id}:${local.project}-*" },
-      ]
-    }
-  }
-
-  # usecase に依らない文。鍵は作成の時点で名前を持たないので、鍵の作成と管理と読み取りは usecase の塊に置かない。
-  resident_deny_statements = [
-    { Sid = "DenyResidentBuckets", Effect = "Deny", Action = "*", Resource = ["arn:${data.aws_partition.current.partition}:s3:::${local.project}-*", "arn:${data.aws_partition.current.partition}:s3:::${local.project}-*/*"] },
-    # modules/kms の Key Policy は鍵の管理をアカウントへ委ねるので、常駐の鍵の守りはこの2つの文で決まる。
-    {
-      Sid       = "DenyResidentKeyChange"
-      Effect    = "Deny"
-      Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"]
-      Resource  = local.resident_key_arn
-      Condition = { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = "alias/${local.project}-*" } }
-    },
-    { Sid = "DenyResidentAliasChange", Effect = "Deny", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = "arn:${data.aws_partition.current.partition}:kms:*:${data.aws_caller_identity.current.account_id}:alias/${local.project}-*" },
-    { Sid = "DenyResidentIam", Effect = "Deny", Action = "*", Resource = ["${local.iam_arn_prefix}:role/${local.project}-*", "${local.iam_arn_prefix}:policy/${local.project}-*"] },
-  ]
-  # 検証の role にだけ置く Deny。複製の rule の Resource（rule/<接頭辞>*-…）の * は / にも当たり、custom event bus の rule
-  # （rule/<bus>/<rule>）に届く。掃除の role は events の Allow を持たないので、置かない。
-  # ops-notification の期待残存の宣言は us-east-1 でも鍵を走査するので、検証の role だけに us-east-1 の鍵の読み取りを条件なしで与える
-  # （決定13 の R1）。掃除の role と Config の検証の role には置かない。
-  integration_only_allow_statements = local.ops_notification_replica_east ? [
-    { Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.ops_notification_replica_east_key_arn },
-  ] : []
-  integration_only_deny_statements = [
-    # 鍵を作れるのは、検証の role が鍵を管理できる region（provider の region と、ops-notification の東部）に限る。
-    { Sid = "DenyKeyCreateOutsideRegion", Effect = "Deny", Action = "kms:CreateKey", Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = local.ops_notification_replica_regions } } },
-    local.path_iam_deny_statement,
-    { Sid = "DenyCustomBusRules", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:events:*:${data.aws_caller_identity.current.account_id}:rule/*/*" },
-  ]
-  integration_common_statements = concat(local.resident_deny_statements, [
-    { Sid = "ListAllMyBuckets", Effect = "Allow", Action = "s3:ListAllMyBuckets", Resource = "*" },
-    # 作成の時点の鍵の tag の評価を文書で確かめられないので、tag の条件に頼らない。
-    {
-      Sid      = "CreateReplicaKeys"
-      Effect   = "Allow"
-      Action   = "kms:CreateKey"
-      Resource = "*"
-      Condition = {
-        StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" }
-        StringEqualsIfExists = { "kms:KeyOrigin" = "AWS_KMS" }
-        BoolIfExists         = { "kms:MultiRegion" = "false" }
-      }
-    },
-    # destroy の後の残存の照合は region のすべての鍵を読むので、読み取りに条件を付けない（決定13 の例外表の行）。鍵の管理は
-    # usecase ごとの文に置く。
-    { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.replica_key_arn },
-    { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
-    { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
-    local.lockout_bypass_deny_statement,
-    { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
-  ])
-  # 複製の IAM の Resource の * は / にも当たり、DenyResidentIam の当たらない path つきの role と policy に届く。path つきの IAM への
-  # 要求は iam:GetRole（検証の role は Chatbot の service-linked role を読む）のほかを拒む。Config の検証の role は service-linked role を作るので、置かない。
-  path_iam_deny_statement = { Sid = "DenyPathIam", Effect = "Deny", NotAction = "iam:GetRole", Resource = ["${local.iam_arn_prefix}:role/*/*", "${local.iam_arn_prefix}:policy/*/*"] }
-  cleanup_common_statements = concat(local.resident_deny_statements, [local.path_iam_deny_statement], [
-    { Sid = "ListAllMyBuckets", Effect = "Allow", Action = "s3:ListAllMyBuckets", Resource = "*" },
-    { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.replica_key_arn },
-    { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
-    { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
-    { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
-    # アカウントの取り違えの確かめ（aws-nuke の起動時の確認と、掃除の driver の guard）。
-    { Sid = "DescribeRegions", Effect = "Allow", Action = "ec2:DescribeRegions", Resource = "*" },
-    { Sid = "ListAccountAliases", Effect = "Allow", Action = "iam:ListAccountAliases", Resource = "*" },
-    { Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" },
-  ])
-
-  # inline policy の中の文の並び。表と文の Sid の集合の一致は、aws_iam_role_policy.this の precondition が見る。
-  integration_sid_order = [for sid in local.integration_sid_order_all : sid if sid != "ReadEastKeys" || local.ops_notification_replica_east]
-  integration_sid_order_all = [
-    "ListAllMyBuckets", "DenyResidentBuckets",
-    "CreateReplicaKeys", "ReadKeys", "ReadEastKeys", "ListKeys", "ListKeyAliases",
-    "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass", "DenyKeyCreateOutsideRegion",
-    "IamListRoles", "DenyResidentIam", "DenyPathIam",
-    "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
-    "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues", "DenyCustomBusRules",
-  ]
-  cleanup_sid_order = [
-    "ListAllMyBuckets", "ReadReplicaBuckets", "RemoveReplicaBuckets", "RemoveReplicaObjects", "DenyResidentBuckets",
-    "ReadKeys", "ListKeys", "ListKeyAliases", "ScheduleReplicaKeyDeletion", "DeleteReplicaAliases", "DeleteReplicaAliasesOfKeys",
-    "DenyResidentKeyChange", "DenyResidentAliasChange", "RemoveReplicaRoles", "ReadReplicaRoles", "IamListRoles", "DenyResidentIam", "DenyPathIam",
-    "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
-    "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues",
-    "DescribeRegions", "ListAccountAliases", "DescribeOrganization",
-  ]
-  # role ごとの、inline policy に Allow を置く usecase。検証の role の Allow はどの usecase のものも customer managed policy に置く（決定21）。
-  replica_inline_usecases = { integration = [], cleanup = ["state-backend"] }
-  # 検証の role と掃除の role のどちらにも文を置かない usecase。文は専用の role（決定25）の inline policy に在る。
-  replica_dedicated_usecases = ["account-baseline"]
-  # role ごとの、inline に置かない usecase の頁（policy 1枚 = 文の list 1つ）。頁を持たない role には器を作らない。
-  replica_managed_pages = {
-    state-backend      = { integration = [local.replica_usecases["state-backend"].integration], cleanup = [] }
-    audit-evidence     = { integration = local.audit_evidence_integration_pages, cleanup = [] }
-    private-aws-access = { integration = local.private_access_integration_pages, cleanup = [] }
-    image-registry     = { integration = local.image_registry_integration_pages, cleanup = [] }
-    ops-notification   = { integration = local.ops_notification_integration_pages, cleanup = [] }
-    ops-ledger         = { integration = local.ops_ledger_integration_pages, cleanup = [] }
-    security-tooling   = { integration = local.security_tooling_integration_pages, cleanup = [] }
-  }
-  replica_policies = merge([for u, roles in local.replica_managed_pages : merge([for role, pages in roles : {
-    for i, statements in pages : "${role}-${u}${i == 0 ? "" : "-${i + 1}"}" => { role = role, statements = statements }
-  }]...)]...)
-  replica_policy_arns = { for role in ["integration", "cleanup"] : role => [
-    for k in sort(keys(local.replica_policies)) : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-${k}" if local.replica_policies[k].role == role && local.integration
-  ] }
-  # 同じ Sid の文は1つに畳む（複数の usecase が同じ service の常駐を守る Deny を持つ）。字面が違えば precondition が落とす。
-  integration_statement_json_by_sid = { for s in concat(local.integration_common_statements, flatten([for u in local.replica_inline_usecases.integration : local.replica_usecases[u].integration]), flatten([for u, c in local.replica_usecases : c.deny]), local.integration_only_allow_statements, local.integration_only_deny_statements) : s.Sid => jsonencode(s)... }
-  cleanup_statement_json_by_sid     = { for s in concat(local.cleanup_common_statements, flatten([for u in local.replica_inline_usecases.cleanup : local.replica_usecases[u].cleanup]), flatten([for u, c in local.replica_usecases : c.deny])) : s.Sid => jsonencode(s)... }
-  integration_statement_by_sid      = { for sid, js in local.integration_statement_json_by_sid : sid => jsondecode(js[0]) }
-  cleanup_statement_by_sid          = { for sid, js in local.cleanup_statement_json_by_sid : sid => jsondecode(js[0]) }
-  integration_statements            = [for sid in local.integration_sid_order : local.integration_statement_by_sid[sid]]
-  cleanup_statements = concat(
-    [for sid in local.cleanup_sid_order : local.cleanup_statement_by_sid[sid]],
-    [for a in local.shared_account_ids_parameter_arns : { Sid = "ReadAccountIdsParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = a }],
-  )
-
-  # Config の検証の role（deployment-identity/ADR-0201 決定25）。account-baseline の検証の fixture が、Config の recorder・delivery channel・
-  # retention configuration・service-linked role と、配信先の Bucket・鍵・alias を作り、消す。
-  config_replica_name          = trimsuffix(local.replica_name_prefix["account-baseline"], "-")
-  config_replica_recorder_arns = [for r in local.used_regions : "arn:${data.aws_partition.current.partition}:config:${r}:${data.aws_caller_identity.current.account_id}:configuration-recorder/${local.config_replica_name}/*"]
-  config_replica_bucket_arn    = "arn:${data.aws_partition.current.partition}:s3:::${local.config_replica_name}-config-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
-  config_replica_alias_arn     = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.config_replica_name}-config"
-  # リージョンごとの文。recorder の ARN は repository-wide/ADR-0209 決定8 の使うリージョンを並べる。Resource が `"*"` の文は、
-  # DenyConfigOutsideRegions で使うリージョンに限る。
-  # delivery channel と retention configuration の Action と ListConfigurationRecorders は resource type を持たない
-  # （Service Authorization Reference）ので、1つの Action を1つの文にして `"*"` で与える（決定1）。
-  config_replica_regional_statements = [
-    { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = local.config_replica_recorder_arns },
-    { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:DeleteConfigurationRecorder", "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder"], Resource = local.config_replica_recorder_arns },
-    # 作る前の確かめは、名前に依らずに recorder の有無を読む。
-    { Sid = "ListConfigRecorders", Effect = "Allow", Action = "config:ListConfigurationRecorders", Resource = "*" },
-    { Sid = "ReadDeliveryChannels", Effect = "Allow", Action = "config:DescribeDeliveryChannels", Resource = "*" },
-    { Sid = "PutDeliveryChannels", Effect = "Allow", Action = "config:PutDeliveryChannel", Resource = "*" },
-    { Sid = "DeleteDeliveryChannels", Effect = "Allow", Action = "config:DeleteDeliveryChannel", Resource = "*" },
-    { Sid = "ReadRetentionConfigurations", Effect = "Allow", Action = "config:DescribeRetentionConfigurations", Resource = "*" },
-    { Sid = "PutRetentionConfigurations", Effect = "Allow", Action = "config:PutRetentionConfiguration", Resource = "*" },
-    { Sid = "DeleteRetentionConfigurations", Effect = "Allow", Action = "config:DeleteRetentionConfiguration", Resource = "*" },
-  ]
-  config_integration_statements = concat(
-    # 検証の role の usecase に依らない文のうち、IAM の role の一覧を除く。この role は複製の role を作らない。
-    [for s in local.integration_common_statements : s if s.Sid != "IamListRoles"],
-    [
-      {
-        Sid       = "CreateReplicaBuckets"
-        Effect    = "Allow"
-        Action    = "s3:CreateBucket"
-        Resource  = local.config_replica_bucket_arn
-        Condition = { StringEquals = { "s3:x-amz-bucket-namespace" = "account-regional" } }
-      },
-      {
-        Sid      = "ManageReplicaBuckets"
-        Effect   = "Allow"
-        Action   = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration"]))
-        Resource = local.config_replica_bucket_arn
-      },
-      {
-        Sid       = "ManageReplicaObjects"
-        Effect    = "Allow"
-        Action    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
-        Resource  = "${local.config_replica_bucket_arn}/*"
-        Condition = local.replica_account_condition
-      },
-      { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.config_replica_alias_arn] },
-      { Sid = "ManageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["account-baseline"] },
-      { Sid = "TagReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["account-baseline"] },
-      { Sid = "CreateConfigServiceLinkedRole", Effect = "Allow", Action = "iam:CreateServiceLinkedRole", Resource = local.config_slr_arn, Condition = { StringEquals = { "iam:AWSServiceName" = "config.amazonaws.com" } } },
-      { Sid = "ReadConfigServiceLinkedRole", Effect = "Allow", Action = ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"], Resource = local.config_slr_arn },
-      # service-linked role が無いとき名前で引く GetRole は、path を持たない ARN で評価される。作る前の確かめと destroy の後の段が、
-      # 無いことを NoSuchEntity で読む。
-      { Sid = "ReadAbsentConfigServiceLinkedRole", Effect = "Allow", Action = "iam:GetRole", Resource = "${local.iam_arn_prefix}:role/AWSServiceRoleForConfig" },
-      # service-linked role の所有は、実行の識別子の tag で決める。IAM は作成で tag を受けないので、作成の後の要求で付ける。
-      # 付けられる tag を複製の2つの key と値に限り、付けられるのを、2つの tag のそれぞれが無いか複製の値を持つ role に、消せるのを、
-      # その2つの tag を持つ role に限る。
-      {
-        Sid      = "TagConfigServiceLinkedRole"
-        Effect   = "Allow"
-        Action   = "iam:TagRole"
-        Resource = local.config_slr_arn
-        Condition = {
-          StringLike                  = { "aws:RequestTag/tabp:run" = "${var.replica_prefixes["account-baseline"]}*" }
-          StringEquals                = { "aws:RequestTag/tabp:usecase" = "account-baseline" }
-          "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-          StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "${var.replica_prefixes["account-baseline"]}*" }
-          StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "account-baseline" }
-        }
-      },
-      { Sid = "DeleteConfigServiceLinkedRole", Effect = "Allow", Action = "iam:DeleteServiceLinkedRole", Resource = local.config_slr_arn, Condition = local.replica_key_tag_condition["account-baseline"] },
-      { Sid = "PassConfigServiceLinkedRole", Effect = "Allow", Action = "iam:PassRole", Resource = local.config_slr_arn, Condition = { StringEquals = { "iam:PassedToService" = "config.amazonaws.com" } } },
-      # 鍵の Allow は provider の region の key/* で、ほかの usecase の複製の鍵にも当たる。alias を持たない鍵（作成の直後）と、
-      # この role の複製の alias だけを持つ鍵のほかは、変えさせない。
-      {
-        Sid       = "DenyOtherKeyChange"
-        Effect    = "Deny"
-        Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"]
-        Resource  = local.resident_key_arn
-        Condition = { "ForAnyValue:StringNotLike" = { "kms:ResourceAliases" = "alias/${local.config_replica_name}-config" } }
-      },
-      # 鍵を消せるのは provider の region だけなので、作れるのもそこに限る。
-      { Sid = "DenyKeyCreateOutsideRegion", Effect = "Deny", Action = "kms:CreateKey", Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = data.aws_region.current.region } } },
-    ],
-    [for s in local.config_replica_regional_statements : s if local.baseline_supported],
-    [for s in [{
-      Sid       = "DenyConfigOutsideRegions"
-      Effect    = "Deny"
-      Action    = sort(distinct(flatten([for st in local.config_replica_regional_statements : st.Action])))
-      Resource  = "*"
-      Condition = { StringNotEquals = { "aws:RequestedRegion" = local.used_regions } }
-    }] : s if local.baseline_supported],
-  )
+  project = split("-", var.name_prefix)[0]
 
   # 決定1。apply-identity と apply の role に同じ文で置く。
   lockout_bypass_deny_statement = { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } }
@@ -3057,12 +1822,6 @@ locals {
       { Sid = "RemoveIdentityLock", Effect = "Allow", Action = ["s3:DeleteObject", "s3:GetObject"], Resource = "${local.identity_state_key}.tflock" },
     ]
 
-    integration = local.integration_statements
-
-    cleanup = local.cleanup_statements
-
-    integration_config = local.config_integration_statements
-
     ops_plan   = local.ops_statements.ops_plan
     ops_apply  = local.ops_statements.ops_apply
     ops_verify = local.ops_statements.ops_verify
@@ -3170,39 +1929,11 @@ resource "aws_iam_role_policy" "this" {
       error_message = "ops_ledger_key_arn は、log-archive のほかの env で、log_archive_account_id のアカウントの、role と同じ partition とリージョンの鍵の完全な ARN にしてください。"
     }
 
-    # 移行が消す Topic は自分の env の接頭辞の下で、Terraform が置く Topic の名前とどちら向きにも前方一致しない（決定27 の書き込みの操作）。
+    # 移行が消す Topic は自分の env の接頭辞の下で、Terraform が置く Topic の名前とどちら向きにも前方一致しない（決定24 の書き込みの操作）。
     precondition {
       condition     = alltrue([for n in var.ops_topic_deletions : startswith(n, "${var.name_prefix}-") && length(n) > length(var.name_prefix) + 1 && !anytrue([for o in local.ops_regional_names : startswith(n, o.topic) || startswith(o.topic, n)])])
       error_message = "ops_topic_deletions の名前は `<name_prefix>-` で始めてその後ろを空にせず、Terraform が置く Topic（`<name_prefix>-ops-notification` ほか）の名前とどちら向きにも前方一致させないでください。"
     }
 
-    # 検証と掃除の role の文は Sid の順の表で並べる。表に無い文は文書から落ち、文の無い Sid は表の参照で落ちる。
-    precondition {
-      condition = (
-        toset(local.integration_sid_order) == toset(keys(local.integration_statement_by_sid)) && length(local.integration_sid_order) == length(local.integration_statement_by_sid) &&
-        toset(local.cleanup_sid_order) == toset(keys(local.cleanup_statement_by_sid)) && length(local.cleanup_sid_order) == length(local.cleanup_statement_by_sid)
-      )
-      error_message = "検証の role か掃除の role の文の Sid が、並びの表（integration_sid_order・cleanup_sid_order）と一致しません。"
-    }
-
-    precondition {
-      condition = alltrue([for js in concat(values(local.integration_statement_json_by_sid), values(local.cleanup_statement_json_by_sid)) :
-      length(distinct(js)) == 1])
-      error_message = "検証の role か掃除の role の文に、同じ Sid で字面の違うものが在ります。同じ文は1つの local を参照してください。"
-    }
-
-    precondition {
-      condition = (
-        toset(keys(local.replica_usecases)) == toset(keys(var.replica_prefixes)) &&
-        length(setsubtract(toset(concat(keys(local.replica_managed_pages), flatten(values(local.replica_inline_usecases)))), toset(keys(local.replica_usecases)))) == 0 &&
-        length(setintersection(toset(keys(local.replica_managed_pages)), toset(local.replica_dedicated_usecases))) == 0 &&
-        alltrue([for role in ["integration", "cleanup"] : alltrue([for u, c in local.replica_usecases :
-          (contains(local.replica_inline_usecases[role], u) ? 1 : 0) + (length(try(local.replica_managed_pages[u][role], [])) > 0 ? 1 : 0) == (length(c[role]) > 0 ? 1 : 0) &&
-          (contains(local.replica_inline_usecases[role], u) ? true : jsonencode(flatten(try(local.replica_managed_pages[u][role], []))) == jsonencode(c[role]))
-        ])]) &&
-        alltrue([for u in local.replica_dedicated_usecases : length(concat(local.replica_usecases[u].integration, local.replica_usecases[u].cleanup, local.replica_usecases[u].deny)) == 0])
-      )
-      error_message = "複製を作る usecase の塊（replica_usecases）と接頭辞の入力（replica_prefixes）が一致しないか、role ごとに、usecase の Allow が inline policy と customer managed policy のちょうど一方に置かれていないか、頁の文が塊の文と同じでないか、塊に無い usecase か専用の role に置く usecase の頁が在るか、専用の role に置く usecase が検証の role か掃除の role の文を持っています。"
-    }
   }
 }

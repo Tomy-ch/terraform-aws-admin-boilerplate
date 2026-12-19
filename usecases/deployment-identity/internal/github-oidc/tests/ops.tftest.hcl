@@ -15,7 +15,6 @@ mock_provider "aws" {
 }
 
 variables {
-  replica_prefixes        = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   name_prefix             = "tabp-dev"
   env                     = "dev"
   github                  = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789" }
@@ -156,7 +155,7 @@ run "ops_policies_with_ledger_key" {
     error_message = "ops-verify の role の文が、自分の env の記録の版での読み取りと一覧・記録の鍵の復号・LookupEvents・region の Deny になっていません。"
   }
 
-  # identity root が記録の鍵を alias から解決するための `DescribeKey`（決定27）。
+  # identity root が記録の鍵を alias から解決するための `DescribeKey`（決定24）。
   assert {
     condition = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s if s.Sid == "DescribeOpsLedgerKey"] == [{
       Sid       = "DescribeOpsLedgerKey"
@@ -223,7 +222,7 @@ run "ops_policies_without_ledger_key" {
   }
 }
 
-# 移行が消す Topic は、ops-apply の role だけに、自分のアカウントの provider の region の完全な ARN で置く（決定27 の書き込みの操作）。
+# 移行が消す Topic は、ops-apply の role だけに、自分のアカウントの provider の region の完全な ARN で置く（決定24 の書き込みの操作）。
 run "ops_apply_deletes_migration_topics" {
   command = plan
 
@@ -420,7 +419,7 @@ run "ops_policies_in_log_archive" {
   }
 }
 
-# 管理アカウントの初回ブートストラップでは、記録先アカウント ID を渡さない（決定27）。
+# 管理アカウントの初回ブートストラップでは、記録先アカウント ID を渡さない（決定24）。
 run "ops_policies_without_log_archive" {
   command = plan
 
@@ -586,8 +585,10 @@ run "ops_policy_length" {
   command = apply
 
   variables {
-    name_prefix             = "abcdefghijklmnopqrstuvwxyz0123456-sandbox"
-    env                     = "sandbox"
+    name_prefix             = "abcdefghijklmnopqrstuvwxyz0123456-security"
+    env                     = "security"
+    organization_id         = "o-abcdefghij"
+    management_account_id   = "444444444444"
     state_bucket_arn        = format("arn:aws-us-gov:s3:::%063d", 1)
     state_key_arn           = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn          = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -597,7 +598,7 @@ run "ops_policy_length" {
     log_archive_account_id  = "210987654321"
     ops_ledger_key_arn      = "arn:aws-us-gov:kms:us-isof-south-1:210987654321:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     # 名前は `<name_prefix>-` と合わせて256文字で、10件。
-    ops_topic_deletions = [for i in range(10) : format("abcdefghijklmnopqrstuvwxyz0123456-sandbox-%0214d", i)]
+    ops_topic_deletions = [for i in range(10) : format("abcdefghijklmnopqrstuvwxyz0123456-security-%0213d", i)]
   }
 
   override_data {

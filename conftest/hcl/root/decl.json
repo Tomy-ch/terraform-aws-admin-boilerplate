@@ -49,15 +49,6 @@
       },
       {
         "dirs": [
-          "env/sandbox",
-          "env/sandbox/identity"
-        ],
-        "names": {
-          "image_registry_repositories": "name_list"
-        }
-      },
-      {
-        "dirs": [
           "env/stg",
           "env/stg/identity"
         ],
@@ -71,7 +62,6 @@
         "dirs": [
           "env/dev/identity",
           "env/prd/identity",
-          "env/sandbox/identity",
           "env/stg/identity"
         ],
         "module": "deployment_identity",
@@ -87,7 +77,7 @@
       "source": {"type": "aws_ssm_parameter", "name": "account_ids", "attribute": "insecure_value"}
     },
     "service_provisioning": {
-      "envs": ["dev", "prd", "sandbox", "stg"],
+      "envs": ["dev", "prd", "stg"],
       "backend": "state-backend",
       "identity": "deployment-identity"
     }

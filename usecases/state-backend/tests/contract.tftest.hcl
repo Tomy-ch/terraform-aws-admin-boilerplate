@@ -1123,20 +1123,6 @@ run "break_glass_prd" {
 }
 
 # v1.0.0 で削除: #141
-run "break_glass_other_env" {
-  command = plan
-
-  variables {
-    env                  = "sandbox"
-    provision_service    = true
-    service              = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-plan", backend = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-backend", unlock = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", provisioning_grant = "tabp-ci-apply-identity-20261214000000000000000001" }
-    break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"
-  }
-
-  expect_failures = [var.break_glass_role_arn]
-}
-
-# v1.0.0 で削除: #141
 run "break_glass_user" {
   command = plan
 
@@ -1223,7 +1209,7 @@ run "provision_without_service_rejected" {
   command = plan
 
   variables {
-    env               = "sandbox"
+    env               = "stg"
     provision_service = true
   }
 
@@ -1264,20 +1250,6 @@ run "service_provisioning_grant_empty_rejected" {
   }
 
   expect_failures = [var.service]
-}
-
-# 複製は env に sandbox を使い、払い出さない（同 決定10）。
-run "sandbox_without_provision" {
-  command = plan
-
-  variables {
-    env = "sandbox"
-  }
-
-  assert {
-    condition     = length(module.service_backend) == 0 && output.service_bucket_names == null
-    error_message = "provision_service が false の sandbox で、払い出しの module が置かれています。"
-  }
 }
 
 run "service_outputs" {

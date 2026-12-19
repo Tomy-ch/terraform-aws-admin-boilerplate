@@ -1,4 +1,4 @@
-# deployment-identity の ops-migrate の3つの role（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0606
+# deployment-identity の ops-migrate の3つの role（deployment-identity/ADR-0201 決定24、repository-wide/ADR-0606
 # 決定12・17）。検査の一覧は `conftest/plan/README.md` の `plan.deployment_identity_ops_roles` を参照。
 package plan.deployment_identity_ops_roles
 
@@ -203,7 +203,7 @@ deny contains msg if {
 }
 
 # plan の role の書き込みは、自分の session の manifest に限る。aws:userid は `<role の ID>:<session の名前>` で、session の名前は
-# 実行 ID（repository-wide/ADR-0606 決定12・16、deployment-identity/ADR-0201 決定27）。
+# 実行 ID（repository-wide/ADR-0606 決定12・16、deployment-identity/ADR-0201 決定24）。
 own_manifest(res, env) if {
 	b := bucket_of(res)
 	res == sprintf("%s/%s/${aws:userid}/manifest.json", [b, env])
@@ -317,7 +317,7 @@ deny contains msg if {
 }
 
 # 08: 移行の Topic の削除は、Action をそれだけにし、自分の env の名前の Topic の完全な ARN を並べた条件の無い文に置く
-# （deployment-identity/ADR-0201 決定27 の書き込みの操作）。ops-plan と ops-verify は PLAN-OPS-07 が止める。
+# （deployment-identity/ADR-0201 決定24 の書き込みの操作）。ops-plan と ops-verify は PLAN-OPS-07 が止める。
 topic_prefix(k) := trim_suffix(after(decl.roles[k].role).name, "-ci-ops-apply")
 
 # 削除できる Topic の partition・region・アカウントは、同じ role の前提の読み取り（ReadTargetTopics）の Topic と同じ段に限る。
@@ -329,7 +329,7 @@ read_topic_scopes(k) := {m[1] |
 	m := regex.find_all_string_submatch_n(`^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}):[A-Za-z0-9_-]+-\*$`, res, 1)[0]
 }
 
-# 削除は provider の region に限る（決定27）。記録の Bucket の名前の region は、role と同じ provider の region から組まれる。
+# 削除は provider の region に限る（決定24）。記録の Bucket の名前の region は、role と同じ provider の region から組まれる。
 provider_regions contains m[1] if {
 	some b in ledger_buckets
 	m := regex.find_all_string_submatch_n(`-ops-ledger-[0-9]{12}-([a-z0-9-]+)-an$`, b, 1)[0]

@@ -40,17 +40,17 @@ const addedDecl = `{"checks": [
 	{"name": "new", "workflow": "new.yaml", "paths": [], "scope": "tree", "required": true}
 ]}`
 
-// sandboxDeployHead は、同じ変更で env sandbox のデプロイブランチと、その env の plan の検査を足した Pull Request の木の宣言。
-// base（branchesFixture・repoDecl）は sandbox を知らない。
-var sandboxDeployHead = map[string]string{
+// newDeployHead は、同じ変更で env qa のデプロイブランチと、その env の plan の検査を足した Pull Request の木の宣言。
+// base（branchesFixture・repoDecl）は qa を知らない。
+var newDeployHead = map[string]string{
 	branchdecl.File: strings.Replace(branchesFixture, `{ "branch": "production", "release_base": true }`, `{ "branch": "production", "release_base": true },
-		{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] }`, 1),
+		{ "branch": "qa", "env": "qa", "from": ["release/"] }`, 1),
 	checksdecl.File: `{"checks": [
 	{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true},
 	{"name": "go", "workflow": "go.yaml", "paths": ["**/*.go"], "scope": "tree", "required": true},
-	{"name": "plan-sandbox", "workflow": "plan-sandbox.yaml", "paths": ["env/**"], "scope": "tree", "required": true, "plan_env": "sandbox", "contexts": ["plan-sandbox-identity"]}
+	{"name": "plan-qa", "workflow": "plan-qa.yaml", "paths": ["env/**"], "scope": "tree", "required": true, "plan_env": "qa", "contexts": ["plan-qa-identity"]}
 ]}`,
-	"env/sandbox/main.tf": "# x\n",
+	"env/qa/main.tf": "# x\n",
 }
 
 // fakeGit は、rev ごとの木と、rng の差分で変わったファイルを持つ偽の git。numstat が nil でなければ、--numstat は
@@ -171,10 +171,10 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			outFile := filepath.Join(t.TempDir(), "out")
 			var out bytes.Buffer
-			require.NoError(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, sandboxDeployHead).reader(), envOf(nil), &out))
+			require.NoError(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, newDeployHead).reader(), envOf(nil), &out))
 			got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
 			require.NoError(t, err)
-			assert.Equal(t, "run=[\"always\",\"plan-sandbox\"]\n", string(got))
+			assert.Equal(t, "run=[\"always\",\"plan-qa\"]\n", string(got))
 		})
 
 		t.Run("changes は足した検査が無ければ Pull Request の木の分岐の宣言を読まず、壊れていても既存の検査を出力する", func(t *testing.T) {
@@ -199,18 +199,18 @@ func Test_run(t *testing.T) {
 
 		t.Run("changes は同じ変更が足した2つのデプロイブランチの env の plan の検査を、既存の検査に続けて宣言の順に両方出力する", func(t *testing.T) {
 			t.Parallel()
-			head := maps.Clone(sandboxDeployHead)
+			head := maps.Clone(newDeployHead)
 			// 分岐の宣言は extra を先に置き、出力が検査の宣言の順に従うことを見る。
-			head[branchdecl.File] = strings.Replace(head[branchdecl.File], `{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] }`, `{ "branch": "extra", "env": "extra", "from": ["release/"] },
-		{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] }`, 1)
-			head[checksdecl.File] = strings.Replace(head[checksdecl.File], `"contexts": ["plan-sandbox-identity"]}`, `"contexts": ["plan-sandbox-identity"]},
+			head[branchdecl.File] = strings.Replace(head[branchdecl.File], `{ "branch": "qa", "env": "qa", "from": ["release/"] }`, `{ "branch": "extra", "env": "extra", "from": ["release/"] },
+		{ "branch": "qa", "env": "qa", "from": ["release/"] }`, 1)
+			head[checksdecl.File] = strings.Replace(head[checksdecl.File], `"contexts": ["plan-qa-identity"]}`, `"contexts": ["plan-qa-identity"]},
 	{"name": "plan-extra", "workflow": "plan-extra.yaml", "paths": ["env/**"], "scope": "tree", "required": true, "plan_env": "extra", "contexts": ["plan-extra-identity"]}`, 1)
 			outFile := filepath.Join(t.TempDir(), "out")
 			var out bytes.Buffer
 			require.NoError(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, head).reader(), envOf(nil), &out))
 			got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
 			require.NoError(t, err)
-			assert.Equal(t, "run=[\"always\",\"plan-sandbox\",\"plan-extra\"]\n", string(got))
+			assert.Equal(t, "run=[\"always\",\"plan-qa\",\"plan-extra\"]\n", string(got))
 		})
 
 		t.Run("judge は PR の木で外した検査を判定せず、表に載せる", func(t *testing.T) {
@@ -244,26 +244,15 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "| go | はい | はい | success | ✅ |")
 		})
 
-		t.Run("sandbox は宣言を読まず、実際に apply した形を合格にし、表を summary へ書く", func(t *testing.T) {
-			t.Parallel()
-			summary := filepath.Join(t.TempDir(), "summary")
-			needs := `{"sandbox-apply-reuse": {"result": "success", "outputs": {"decision": "apply"}}, "apply-sandbox-identity": {"result": "success"}, "apply-sandbox-workload": {"result": "success"}}`
-			var out bytes.Buffer
-			require.NoError(t, run([]string{"sandbox", "--head", sandboxHead, "--summary", summary}, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": needs}), &out))
-			got, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
-			require.NoError(t, err)
-			assert.Contains(t, string(got), "| sandbox-apply-reuse | はい | はい | success decision=apply | ✅ |")
-		})
-
 		t.Run("needs は宣言を読まず、needs がすべて success なら合格し、表を summary へ書く", func(t *testing.T) {
 			t.Parallel()
 			summary := filepath.Join(t.TempDir(), "summary")
-			needs := `{"apply-sandbox-identity": {"result": "success"}, "apply-sandbox-workload": {"result": "success"}}`
+			needs := `{"apply-dev-identity": {"result": "success"}, "apply-dev-workload": {"result": "success"}}`
 			var out bytes.Buffer
 			require.NoError(t, run([]string{"needs", "--summary", summary}, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": needs}), &out))
 			got, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
 			require.NoError(t, err)
-			assert.Contains(t, string(got), "| apply-sandbox-workload | はい | はい | success | ✅ |")
+			assert.Contains(t, string(got), "| apply-dev-workload | はい | はい | success | ✅ |")
 		})
 	})
 
@@ -272,15 +261,15 @@ func Test_run(t *testing.T) {
 
 		t.Run("judge は同じ変更が足したデプロイブランチの env の plan の検査の失敗を不合格にする", func(t *testing.T) {
 			t.Parallel()
-			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"plan-sandbox\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-plan-sandbox": {"result": "failure"}}`
+			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"plan-qa\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-plan-qa": {"result": "failure"}}`
 			var out bytes.Buffer
-			require.ErrorIs(t, run(prArgs("judge"), repoOf(repoDecl, sandboxDeployHead).reader(), envOf(map[string]string{"NEEDS": needs}), &out), errFailed)
-			assert.Contains(t, out.String(), "| plan-sandbox | はい | はい | failure | ❌ |")
+			require.ErrorIs(t, run(prArgs("judge"), repoOf(repoDecl, newDeployHead).reader(), envOf(map[string]string{"NEEDS": needs}), &out), errFailed)
+			assert.Contains(t, out.String(), "| plan-qa | はい | はい | failure | ❌ |")
 		})
 
 		t.Run("changes は足した検査があり Pull Request の木の分岐の宣言の JSON が壊れていれば ErrDeclaration を返し、出力を作らない", func(t *testing.T) {
 			t.Parallel()
-			head := maps.Clone(sandboxDeployHead)
+			head := maps.Clone(newDeployHead)
 			head[branchdecl.File] = "{"
 			outFile := filepath.Join(t.TempDir(), "out")
 			var out bytes.Buffer
@@ -291,10 +280,10 @@ func Test_run(t *testing.T) {
 
 		t.Run("needs は skipped の job があれば不合格", func(t *testing.T) {
 			t.Parallel()
-			needs := `{"apply-sandbox-identity": {"result": "success"}, "apply-sandbox-workload": {"result": "skipped"}}`
+			needs := `{"apply-dev-identity": {"result": "success"}, "apply-dev-workload": {"result": "skipped"}}`
 			var out bytes.Buffer
 			require.ErrorIs(t, run([]string{"needs"}, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": needs}), &out), errFailed)
-			assert.Contains(t, out.String(), "| apply-sandbox-workload | はい | はい | skipped | ❌ |")
+			assert.Contains(t, out.String(), "| apply-dev-workload | はい | はい | skipped | ❌ |")
 		})
 
 		for name, raw := range map[string]string{"無い": "", "空": "{}", "JSON でない": "{", "null": "null"} {
@@ -309,32 +298,6 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			require.ErrorIs(t, run([]string{"needs"}, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": `{"a": null}`}), &out), errFailed)
-		})
-
-		t.Run("sandbox は省く指示に apply が走れば不合格", func(t *testing.T) {
-			t.Parallel()
-			needs := `{"sandbox-apply-reuse": {"result": "success", "outputs": {"decision": "reuse", "source-run": "1", "source-attempt": "1", "source-pr": "2", "source-sha": "` + sandboxHead + `"}}, "apply-sandbox-identity": {"result": "success"}, "apply-sandbox-workload": {"result": "success"}}`
-			var out bytes.Buffer
-			require.ErrorIs(t, run([]string{"sandbox", "--head", sandboxHead}, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": needs}), &out), errSandbox)
-		})
-
-		for name, args := range map[string][]string{
-			"--head が無い":       {"sandbox"},
-			"--head が短い":       {"sandbox", "--head", "abc"},
-			"宣言の引数を受け取る":       {"sandbox", "--head", sandboxHead, "--decl-rev", "base"},
-			"--base-ref を受け取る": {"sandbox", "--head", sandboxHead, "--base-ref", "admin"},
-		} {
-			t.Run("sandbox は"+name+"なら誤りにする", func(t *testing.T) {
-				t.Parallel()
-				var out bytes.Buffer
-				require.ErrorIs(t, run(args, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": `{"a": {"result": "success"}}`}), &out), errUsage)
-			})
-		}
-
-		t.Run("sandbox は NEEDS が無ければ誤りにする", func(t *testing.T) {
-			t.Parallel()
-			var out bytes.Buffer
-			require.ErrorIs(t, run([]string{"sandbox", "--head", sandboxHead}, fakeGit{}.reader(), envOf(map[string]string{}), &out), errNeeds)
 		})
 
 		t.Run("needs は宣言の引数を受け取らない", func(t *testing.T) {

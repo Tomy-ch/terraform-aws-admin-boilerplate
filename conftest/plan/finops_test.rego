@@ -3,7 +3,7 @@ package plan.finops_test
 import data.plan.finops as p
 import data.plan.fixture
 
-topic := "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+topic := "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
 
 notification(type, threshold) := {
 	"notification_type": type,

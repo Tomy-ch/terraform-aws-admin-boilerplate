@@ -131,7 +131,7 @@ module "account_baseline" {
 }
 
 locals {
-  # workload root は identity root の state を読めないため、role ARN は deployment-identity/ADR-0201 決定27 の命名規則から組む。
+  # workload root は identity root の state を読めないため、role ARN は deployment-identity/ADR-0201 決定24 の命名規則から組む。
   ops_envs      = ["admin", "security", "log-archive", "dev", "stg", "prd"]
   ops_role_arns = { for e in local.ops_envs : e => { for r in ["plan", "apply", "verify"] : r => "arn:${data.aws_partition.current.partition}:iam::${local.account_ids[e]}:role/tabp-${e}-ci-ops-${r}" } }
 }

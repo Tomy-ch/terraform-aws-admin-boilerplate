@@ -20,7 +20,7 @@ const nonEntryBlock = ".PHONY: ci-aws-credentials ## x\n" +
 	"ci-aws-credentials:\n" +
 	"\t@$(if $(CI_ENV),,$(error x))$(call TF_LOCAL,ci-credentials -env $(CI_ENV) -role $(CI_ROLE))\n"
 
-// fixture は登録簿どおりの ci.mk の本文を組む。entries は {種別, env, root か use case}。env を対象とする種別は3つ目を空にする。
+// fixture は登録簿どおりの ci.mk の本文を組む。entries は {種別, env, root}。env を対象とする種別は3つ目を空にする。
 // 登録簿に無い種別の role は plan にする。
 func fixture(entries ...[3]string) string {
 	var b strings.Builder
@@ -39,13 +39,9 @@ func fixture(entries ...[3]string) string {
 		}
 		role := "plan"
 		if k, ok := Lookup(e[0]); ok {
-			switch {
-			case k.Usecase():
-				role = k.UsecaseRoleFor(e[2])
-			case k.EnvOnly():
+			role = k.Role(Root(e[2]))
+			if k.EnvOnly() {
 				role = k.EnvRole
-			default:
-				role = k.Role(Root(e[2]))
 			}
 		}
 		b.WriteString(".PHONY: " + target + " ## [CI] x\n" +
@@ -65,15 +61,7 @@ func allEntries(env string) [][3]string {
 			out = append(out, [3]string{k.Name, env, ""})
 			continue
 		}
-		if !k.Usecase() {
-			out = append(out, [3]string{k.Name, env, "identity"}, [3]string{k.Name, env, "workload"})
-			continue
-		}
-		e := env
-		if len(k.Envs) > 0 {
-			e = k.Envs[0]
-		}
-		out = append(out, [3]string{k.Name, e, "uc-x"})
+		out = append(out, [3]string{k.Name, env, "identity"}, [3]string{k.Name, env, "workload"})
 	}
 	return out
 }
@@ -100,8 +88,6 @@ func TestKinds(t *testing.T) {
 				{Name: Unlock, Terraform: false, Lock: LockRemove, Events: []string{EventWorkflowDispatch}, IdentityRole: "unlock-identity", WorkloadRole: "unlock"},
 				{Name: Hold, Terraform: true, Lock: LockKeep, Events: []string{EventWorkflowDispatch}, IdentityRole: "apply-identity", WorkloadRole: "apply"},
 				{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true, IdentityRole: "plan", WorkloadRole: "plan"},
-				{Name: Test, Terraform: true, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch}, UsecaseRole: "integration", UsecaseRoles: map[string]string{"account-baseline": "integration-config"}, Envs: []string{"sandbox"}},
-				{Name: Cleanup, Terraform: false, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch}, UsecaseRole: "cleanup", Envs: []string{"sandbox"}},
 				{Name: OpsPlan, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-plan", AssumeDeniedFrom: stage},
 				{Name: OpsApply, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-apply", AssumeDeniedFrom: stage},
 				{Name: OpsVerify, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-verify", AssumeDeniedFrom: stage},
@@ -111,15 +97,11 @@ func TestKinds(t *testing.T) {
 		t.Run("返り値を書き換えても次の呼び出しは変わらない", func(t *testing.T) {
 			t.Parallel()
 			got := Kinds()
-			cleanup := slices.IndexFunc(got, func(k Kind) bool { return k.Name == Cleanup })
-			require.GreaterOrEqual(t, cleanup, 0)
 			got[0].Name = "x"
 			got[1].Events[0] = "x"
-			got[cleanup].Envs[0] = "x"
 			again := Kinds()
 			assert.Equal(t, Plan, again[0].Name)
 			assert.Equal(t, EventPush, again[1].Events[0])
-			assert.Equal(t, "sandbox", again[cleanup].Envs[0])
 		})
 	})
 }
@@ -144,7 +126,7 @@ func TestLookup(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, name := range []string{Plan, Apply, Unlock, Hold, Drift, Test} {
+		for _, name := range []string{Plan, Apply, Unlock, Hold, Drift, OpsPlan, OpsApply, OpsVerify} {
 			t.Run(name+" を引ける", func(t *testing.T) {
 				t.Parallel()
 				k, ok := Lookup(name)
@@ -160,11 +142,6 @@ func TestLookup(t *testing.T) {
 			k.Events[0] = "x"
 			again, _ := Lookup(Apply)
 			assert.Equal(t, EventPush, again.Events[0])
-			test, ok := Lookup(Test)
-			require.True(t, ok)
-			test.Envs[0] = "x"
-			again, _ = Lookup(Test)
-			assert.Equal(t, []string{"sandbox"}, again.Envs)
 		})
 	})
 
@@ -190,7 +167,7 @@ func TestRoles(t *testing.T) {
 
 		t.Run("種別の順に、対象の env を問わず role を重複なく返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"plan", "apply-identity", "apply", "unlock-identity", "unlock", "integration", "integration-config", "cleanup", "ops-plan", "ops-apply", "ops-verify"}, Roles())
+			assert.Equal(t, []string{"plan", "apply-identity", "apply", "unlock-identity", "unlock", "ops-plan", "ops-apply", "ops-verify"}, Roles())
 		})
 	})
 }
@@ -201,24 +178,10 @@ func TestRolesFor(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("検証の器の env は、env を限る test と cleanup の role を含む", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, []string{"plan", "apply-identity", "apply", "unlock-identity", "unlock", "integration", "integration-config", "cleanup", "ops-plan", "ops-apply", "ops-verify"}, RolesFor("sandbox"))
-		})
-
-		t.Run("ほかの env は、env を限る test と cleanup の role を含まない", func(t *testing.T) {
+		t.Run("env を限る種別が無いので、どの env にも登録簿のすべての role を返す", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []string{"plan", "apply-identity", "apply", "unlock-identity", "unlock", "ops-plan", "ops-apply", "ops-verify"}, RolesFor("admin"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("env が空なら、env を限らない種別の role だけを返す", func(t *testing.T) {
-			t.Parallel()
-			assert.NotContains(t, RolesFor(""), "integration")
-			assert.NotContains(t, RolesFor(""), "cleanup")
+			assert.Equal(t, Roles(), RolesFor("dev"))
 		})
 	})
 }
@@ -228,7 +191,7 @@ func Test_registry_rolesFor(t *testing.T) {
 
 	r := registry{
 		{Name: "a", IdentityRole: "a-identity", WorkloadRole: "s"},
-		{Name: "b", UsecaseRole: "b", Envs: []string{"x"}},
+		{Name: "b", EnvRole: "b", Envs: []string{"x"}},
 		{Name: "c", IdentityRole: "c-identity", WorkloadRole: "s"},
 	}
 
@@ -266,11 +229,6 @@ func TestDeniedRoles(t *testing.T) {
 		t.Run("pull_request で起動する plan の role を除き、env の role を登録簿の順で返す", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, append([]string{"apply-identity", "apply", "unlock-identity", "unlock"}, ops...), DeniedRoles("admin"))
-		})
-
-		t.Run("検証の器の env では、検証の role と掃除の role も拒否の対象に入る", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, append([]string{"apply-identity", "apply", "unlock-identity", "unlock", "integration", "integration-config", "cleanup"}, ops...), DeniedRoles("sandbox"))
 		})
 
 		t.Run("ops-migrate の role は、段2 なら記録を置く env でも拒否の対象に入り、段1 なら入らない", func(t *testing.T) {
@@ -379,7 +337,7 @@ func Test_registry_deniedRoles(t *testing.T) {
 			t.Parallel()
 			r := registry{
 				{Name: "b", Lock: LockRelease, Events: []string{EventPush}, IdentityRole: "b-identity", WorkloadRole: "b"},
-				{Name: "u", Lock: LockSkip, Events: []string{EventSchedule}, UsecaseRole: "u", Envs: []string{"y"}},
+				{Name: "u", Lock: LockSkip, Events: []string{EventSchedule}, EnvRole: "u", Envs: []string{"y"}},
 			}
 			assert.Equal(t, []string{"b-identity", "b"}, r.deniedRoles("x"))
 			assert.Equal(t, []string{"b-identity", "b", "u"}, r.deniedRoles("y"))
@@ -406,7 +364,7 @@ func Test_registry_deniedRoles(t *testing.T) {
 
 		t.Run("env を対象とする種別が無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
-			r := registry{{Name: "u", Lock: LockSkip, Events: []string{EventSchedule}, UsecaseRole: "u", Envs: []string{"y"}}}
+			r := registry{{Name: "u", Lock: LockSkip, Events: []string{EventSchedule}, EnvRole: "u", Envs: []string{"y"}}}
 			assert.Empty(t, r.deniedRoles("x"))
 		})
 	})
@@ -417,9 +375,9 @@ func Test_registry_roleEnvs(t *testing.T) {
 
 	r := registry{
 		{Name: "a", IdentityRole: "s", WorkloadRole: "a"},
-		{Name: "b", UsecaseRole: "u", Envs: []string{"y", "x"}},
-		{Name: "c", UsecaseRole: "u", Envs: []string{"z", "x"}},
-		{Name: "d", UsecaseRole: "s", Envs: []string{"y"}},
+		{Name: "b", EnvRole: "u", Envs: []string{"y", "x"}},
+		{Name: "c", EnvRole: "u", Envs: []string{"z", "x"}},
+		{Name: "d", EnvRole: "s", Envs: []string{"y"}},
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -459,7 +417,7 @@ func Test_registry_roles(t *testing.T) {
 				{Name: "a", Lock: LockSkip, IdentityRole: "a", WorkloadRole: "a"},
 				{Name: "b", Lock: LockRelease, IdentityRole: "b-identity", WorkloadRole: "b"},
 				{Name: "c", Lock: LockKeep, IdentityRole: "b-identity", WorkloadRole: "c"},
-				{Name: "d", Lock: LockSkip, UsecaseRole: "d", Envs: []string{"x"}},
+				{Name: "d", Lock: LockSkip, EnvRole: "d", Envs: []string{"x"}},
 			}
 			assert.Equal(t, []string{"a", "b-identity", "b", "c", "d"}, r.roles())
 		})
@@ -493,13 +451,6 @@ func TestKind_Role(t *testing.T) {
 		})
 	}
 
-	t.Run("use case を対象とする種別は、どの root にも空", func(t *testing.T) {
-		t.Parallel()
-		u := Kind{UsecaseRole: "u"}
-		assert.Empty(t, u.Role(RootIdentity))
-		assert.Empty(t, u.Role(RootWorkload))
-	})
-
 	t.Run("env を対象とする種別は、どの root にも空", func(t *testing.T) {
 		t.Parallel()
 		e := Kind{EnvRole: "e"}
@@ -530,49 +481,14 @@ func TestKind_EnvOnly(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("root の種類の role か use case の role だけなら偽", func(t *testing.T) {
+		t.Run("root の種類の role だけなら偽", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, Kind{IdentityRole: "a-identity", WorkloadRole: "a"}.EnvOnly())
-			assert.False(t, Kind{UsecaseRole: "u"}.EnvOnly())
 		})
 
 		t.Run("零値は偽", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, Kind{}.EnvOnly())
-		})
-	})
-}
-
-func TestKind_Usecase(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("UsecaseRole を持てば真", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, Kind{UsecaseRole: "u"}.Usecase())
-		})
-
-		t.Run("登録簿の test と cleanup は use case を対象とし、ほかは use case を対象としない", func(t *testing.T) {
-			t.Parallel()
-			for _, k := range Kinds() {
-				assert.Equal(t, k.Name == Test || k.Name == Cleanup, k.Usecase(), k.Name)
-			}
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("root の種類の role だけなら偽", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, Kind{IdentityRole: "a-identity", WorkloadRole: "a"}.Usecase())
-		})
-
-		t.Run("零値は偽", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, Kind{}.Usecase())
 		})
 	})
 }
@@ -587,10 +503,10 @@ func TestKind_Targets(t *testing.T) {
 	}{
 		"env を限らなければ、どの env も対象":  {nil, "admin", true},
 		"env を限らなければ、空の env も対象":  {nil, "", true},
-		"限った env は対象":             {[]string{"dev", "sandbox"}, "sandbox", true},
-		"限った env のほかは対象でない":       {[]string{"sandbox"}, "admin", false},
-		"限った env の接頭辞は対象でない":      {[]string{"sandbox"}, "sand", false},
-		"env を限るとき、空の env は対象でない": {[]string{"sandbox"}, "", false},
+		"限った env は対象":             {[]string{"stg", "dev"}, "dev", true},
+		"限った env のほかは対象でない":       {[]string{"dev"}, "admin", false},
+		"限った env の接頭辞は対象でない":      {[]string{"dev"}, "de", false},
+		"env を限るとき、空の env は対象でない": {[]string{"dev"}, "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -606,60 +522,15 @@ func TestKind_Roles(t *testing.T) {
 		kind Kind
 		want []string
 	}{
-		"identity、workload の順":                {Kind{IdentityRole: "a-identity", WorkloadRole: "a"}, []string{"a-identity", "a"}},
-		"identity と workload が同じなら1つ":         {Kind{IdentityRole: "plan", WorkloadRole: "plan"}, []string{"plan"}},
-		"use case を対象とすれば use case の role だけ": {Kind{UsecaseRole: "u", Envs: []string{"x"}}, []string{"u"}},
-		"env を対象とすれば env の role だけ":           {Kind{EnvRole: "e"}, []string{"e"}},
-		"use case ごとの role は、use case の role の後に use case の名前の順": {
-			Kind{UsecaseRole: "u", UsecaseRoles: map[string]string{"b": "u-x", "a": "u-y", "c": "u-x"}}, []string{"u", "u-y", "u-x"},
-		},
+		"identity、workload の順":        {Kind{IdentityRole: "a-identity", WorkloadRole: "a"}, []string{"a-identity", "a"}},
+		"identity と workload が同じなら1つ": {Kind{IdentityRole: "plan", WorkloadRole: "plan"}, []string{"plan"}},
+		"env を対象とすれば env の role だけ":   {Kind{EnvRole: "e"}, []string{"e"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, c.want, c.kind.Roles())
 		})
 	}
-}
-
-func TestKind_UsecaseRoleFor(t *testing.T) {
-	t.Parallel()
-
-	k := Kind{UsecaseRole: "u", UsecaseRoles: map[string]string{"a": "u-a"}}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("use case ごとの role を持つ use case は、その role", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "u-a", k.UsecaseRoleFor("a"))
-		})
-
-		t.Run("持たない use case は、種別の use case の role", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "u", k.UsecaseRoleFor("b"))
-			assert.Equal(t, "u", Kind{UsecaseRole: "u"}.UsecaseRoleFor("a"))
-		})
-
-		t.Run("登録簿の test は、account-baseline にだけ Config の検証の role を取らせる", func(t *testing.T) {
-			t.Parallel()
-			test, ok := Lookup(Test)
-			require.True(t, ok)
-			assert.Equal(t, "integration-config", test.UsecaseRoleFor("account-baseline"))
-			assert.Equal(t, "integration", test.UsecaseRoleFor("state-backend"))
-			cleanup, ok := Lookup(Cleanup)
-			require.True(t, ok)
-			assert.Equal(t, "cleanup", cleanup.UsecaseRoleFor("account-baseline"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("root の種類の role を持つ種別は空", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, Kind{IdentityRole: "a-identity", WorkloadRole: "a"}.UsecaseRoleFor("a"))
-		})
-	})
 }
 
 func TestKind_clone(t *testing.T) {
@@ -670,12 +541,11 @@ func TestKind_clone(t *testing.T) {
 
 		t.Run("Events と Envs を複製する", func(t *testing.T) {
 			t.Parallel()
-			k := Kind{Name: "a", Events: []string{EventPush}, Envs: []string{"x"}, UsecaseRoles: map[string]string{"u": "r"}}
+			k := Kind{Name: "a", Events: []string{EventPush}, Envs: []string{"x"}}
 			c := k.clone()
-			c.Events[0], c.Envs[0], c.UsecaseRoles["u"] = "y", "y", "y"
+			c.Events[0], c.Envs[0] = "y", "y"
 			assert.Equal(t, []string{EventPush}, k.Events)
 			assert.Equal(t, []string{"x"}, k.Envs)
-			assert.Equal(t, map[string]string{"u": "r"}, k.UsecaseRoles)
 		})
 	})
 
@@ -789,47 +659,23 @@ func TestParse(t *testing.T) {
 					target += "-" + want[2]
 				}
 				e := Entry{Target: target, Kind: k, Env: want[1], Line: slices.Index(lines, target+":") + 1}
-				switch {
-				case k.Usecase():
-					e.Usecase, e.Role = want[2], k.UsecaseRole
-				case k.EnvOnly():
+				if k.EnvOnly() {
 					e.Role = k.EnvRole
-				default:
+				} else {
 					e.Root, e.Role = Root(want[2]), k.Role(Root(want[2]))
 				}
 				assert.Equal(t, e, got[i])
 			}
 		})
 
-		t.Run("env を対象とする種別の入口は、root も use case も持たず env の role を持つ", func(t *testing.T) {
+		t.Run("env を対象とする種別の入口は、root を持たず env の role を持つ", func(t *testing.T) {
 			t.Parallel()
 			got, err := Parse(fixture([3]string{OpsPlan, "dev", ""}))
 			require.NoError(t, err)
 			require.Len(t, got, 1)
 			assert.Equal(t, "ci-opsplan-dev", got[0].Target)
 			assert.Empty(t, got[0].Root)
-			assert.Empty(t, got[0].Usecase)
 			assert.Equal(t, "ops-plan", got[0].Role)
-		})
-
-		t.Run("use case を対象とする種別の入口は、root を持たず use case と use case の role を持つ", func(t *testing.T) {
-			t.Parallel()
-			got, err := Parse(fixture([3]string{Test, "sandbox", "state-backend"}))
-			require.NoError(t, err)
-			require.Len(t, got, 1)
-			assert.Equal(t, "ci-test-sandbox-state-backend", got[0].Target)
-			assert.Equal(t, "state-backend", got[0].Usecase)
-			assert.Empty(t, got[0].Root)
-			assert.Equal(t, "integration", got[0].Role)
-		})
-
-		t.Run("use case ごとの role を持つ use case の入口は、その role を持つ", func(t *testing.T) {
-			t.Parallel()
-			got, err := Parse(fixture([3]string{Test, "sandbox", "account-baseline"}))
-			require.NoError(t, err)
-			require.Len(t, got, 1)
-			assert.Equal(t, "account-baseline", got[0].Usecase)
-			assert.Equal(t, "integration-config", got[0].Role)
 		})
 
 		t.Run("drift の入口でないターゲット（ci-target-drift・ci-report-drift）を入口として読まない", func(t *testing.T) {
@@ -874,14 +720,8 @@ func TestParse(t *testing.T) {
 			"root の種別の3つ目の引数が identity / workload でない": {func(*testing.T) string {
 				return "ci-plan-t-other:\n\t@$(call CI_PLAN,t,other)\n"
 			}, ErrParse, "種別 plan の呼び出しの3つ目の引数は identity か workload です"},
-			"use case の種別の3つ目の引数が identity": {func(*testing.T) string {
-				return "ci-test-sandbox-identity:\n\t@$(call CI_TEST,sandbox,identity)\n"
-			}, ErrParse, "種別 test の呼び出しの3つ目の引数は identity と workload のどちらでもない use case の名前です"},
-			"use case の種別の3つ目の引数が workload": {func(*testing.T) string {
-				return "ci-test-sandbox-workload:\n\t@$(call CI_TEST,sandbox,workload)\n"
-			}, ErrParse, "の名前です"},
-			"3つ目の引数が数字で始まる": {func(*testing.T) string {
-				return "ci-test-sandbox-1uc:\n\t@$(call CI_TEST,sandbox,1uc)\n"
+			"3つ目の引数が英小文字の1語でない": {func(*testing.T) string {
+				return "ci-plan-t-1uc:\n\t@$(call CI_PLAN,t,1uc)\n"
 			}, ErrParse, "の次の行が"},
 			"env の種別の呼び出しが3つ目の引数を持つ": {func(*testing.T) string {
 				return "ci-opsplan-dev-identity:\n\t@$(call CI_OPSPLAN,dev,identity)\n"
@@ -895,16 +735,6 @@ func TestParse(t *testing.T) {
 			"入口の env が予約した語そのもの": {func(*testing.T) string {
 				return fixture([3]string{OpsPlan, "ops", ""})
 			}, ErrParse, "env ops は予約した末尾で終わります"},
-			"use case の種別が対象としない env": {func(*testing.T) string { return fixture([3]string{Test, "admin", "state-backend"}) }, ErrEnv, "ci-test-admin-state-backend（種別 test が対象とする env は sandbox）"},
-			"use case の入口の TF_LOCAL_PROFILE の role が登録簿と違う": {func(t *testing.T) string {
-				return replaced(t, fixture([3]string{Test, "sandbox", "state-backend"}), "$(call CI_PROFILE,sandbox,integration)", "$(call CI_PROFILE,sandbox,apply)")
-			}, ErrRole, "role apply（登録簿は integration）"},
-			"use case ごとの role を持つ use case の入口が、種別の use case の role を取る": {func(t *testing.T) string {
-				return replaced(t, fixture([3]string{Test, "sandbox", "account-baseline"}), "$(call CI_PROFILE,sandbox,integration-config)", "$(call CI_PROFILE,sandbox,integration)")
-			}, ErrRole, "role integration（登録簿は integration-config）"},
-			"use case ごとの role を持たない use case の入口が、ほかの use case の role を取る": {func(t *testing.T) string {
-				return replaced(t, fixture([3]string{Test, "sandbox", "state-backend"}), "$(call CI_PROFILE,sandbox,integration)", "$(call CI_PROFILE,sandbox,integration-config)")
-			}, ErrRole, "role integration-config（登録簿は integration）"},
 			"種別が登録簿に無い": {func(*testing.T) string { return fixture([3]string{"import", "t", "identity"}) }, ErrKindUnknown, "ci-import-t-identity（種別 import）"},
 			"種別の名前が1語でない": {func(*testing.T) string {
 				return "ci-force-unlock-t-identity:\n\t@$(call CI_FORCE_UNLOCK,t,identity)\n"
@@ -1115,25 +945,14 @@ func Test_newRegistry(t *testing.T) {
 			assert.NoError(t, err)
 		})
 
-		t.Run("use case の role と対象の env を持つ種別を持ち、Envs を複製する", func(t *testing.T) {
+		t.Run("env の role と対象の env を持つ種別を持ち、Envs を複製する", func(t *testing.T) {
 			t.Parallel()
-			envs := []string{"sandbox", "dev"}
-			u := Kind{Name: "u", Lock: LockSkip, Events: []string{EventSchedule}, UsecaseRole: "u", Envs: envs}
+			envs := []string{"stg", "dev"}
+			u := Kind{Name: "u", Lock: LockSkip, Events: []string{EventSchedule}, EnvRole: "u", Envs: envs}
 			r, err := newRegistry(valid(), u)
 			require.NoError(t, err)
 			envs[0] = "x"
-			assert.Equal(t, []string{"sandbox", "dev"}, r[1].Envs)
-		})
-
-		t.Run("use case ごとの role を持つ種別を持ち、UsecaseRoles を複製する", func(t *testing.T) {
-			t.Parallel()
-			roles := map[string]string{"a": "u-b"}
-			u := Kind{Name: "u", Lock: LockSkip, Events: []string{EventSchedule}, UsecaseRole: "u", UsecaseRoles: roles}
-			r, err := newRegistry(valid(), u)
-			require.NoError(t, err)
-			roles["a"] = "x"
-			assert.Equal(t, map[string]string{"a": "u-b"}, r[1].UsecaseRoles)
-			assert.Equal(t, []string{"a-identity", "a", "u", "u-b"}, r.roles())
+			assert.Equal(t, []string{"stg", "dev"}, r[1].Envs)
 		})
 
 		t.Run("role の末尾が別の role と同じでも持てる", func(t *testing.T) {
@@ -1157,41 +976,26 @@ func Test_newRegistry(t *testing.T) {
 		t.Parallel()
 
 		for name, mutate := range map[string]func(k *Kind){
-			"名前が空":                                    func(k *Kind) { k.Name = "" },
-			"名前が大文字":                                  func(k *Kind) { k.Name = "Plan" },
-			"名前が2語":                                   func(k *Kind) { k.Name = "force-unlock" },
-			"lock の扱いが無い":                             func(k *Kind) { k.Lock = 0 },
-			"lock の扱いが範囲の外":                           func(k *Kind) { k.Lock = LockRemove + 1 },
-			"起動のイベントが無い":                              func(k *Kind) { k.Events = nil },
-			"起動のイベントが重複する":                            func(k *Kind) { k.Events = []string{EventPush, EventPush} },
-			"起動のイベントを知らない":                            func(k *Kind) { k.Events = []string{"merge_group"} },
-			"1日1回を要求するのに schedule が無い":                func(k *Kind) { k.Events, k.Daily = []string{EventWorkflowDispatch}, true },
-			"identity root の role が空":                 func(k *Kind) { k.IdentityRole = "" },
-			"workload root の role が空":                 func(k *Kind) { k.WorkloadRole = "" },
-			"role の形が違う":                              func(k *Kind) { k.WorkloadRole = "A_b" },
-			"root の種類の role と use case の role の両方を持つ": func(k *Kind) { k.UsecaseRole = "u" },
-			"root の種類の role も use case の role も無い":    func(k *Kind) { k.IdentityRole, k.WorkloadRole = "", "" },
-			"use case の role の形が違う":                   func(k *Kind) { k.IdentityRole, k.WorkloadRole, k.UsecaseRole = "", "", "U" },
-			"root の種類の role を持つ種別が use case ごとの role を持つ": func(k *Kind) { k.UsecaseRoles = map[string]string{"u": "a-u"} },
-			"use case ごとの role の use case の形が違う": func(k *Kind) {
-				k.IdentityRole, k.WorkloadRole, k.UsecaseRole, k.UsecaseRoles = "", "", "u", map[string]string{"U": "u-x"}
-			},
-			"use case ごとの role が種別の use case の role と同じ": func(k *Kind) {
-				k.IdentityRole, k.WorkloadRole, k.UsecaseRole, k.UsecaseRoles = "", "", "u", map[string]string{"a": "u"}
-			},
-			"use case ごとの role の形が違う": func(k *Kind) {
-				k.IdentityRole, k.WorkloadRole, k.UsecaseRole, k.UsecaseRoles = "", "", "u", map[string]string{"a": "U_x"}
-			},
-			"対象の env の形が違う":                      func(k *Kind) { k.Envs = []string{"Sandbox"} },
+			"名前が空":                               func(k *Kind) { k.Name = "" },
+			"名前が大文字":                             func(k *Kind) { k.Name = "Plan" },
+			"名前が2語":                              func(k *Kind) { k.Name = "force-unlock" },
+			"lock の扱いが無い":                        func(k *Kind) { k.Lock = 0 },
+			"lock の扱いが範囲の外":                      func(k *Kind) { k.Lock = LockRemove + 1 },
+			"起動のイベントが無い":                         func(k *Kind) { k.Events = nil },
+			"起動のイベントが重複する":                       func(k *Kind) { k.Events = []string{EventPush, EventPush} },
+			"起動のイベントを知らない":                       func(k *Kind) { k.Events = []string{"merge_group"} },
+			"1日1回を要求するのに schedule が無い":           func(k *Kind) { k.Events, k.Daily = []string{EventWorkflowDispatch}, true },
+			"identity root の role が空":            func(k *Kind) { k.IdentityRole = "" },
+			"workload root の role が空":            func(k *Kind) { k.WorkloadRole = "" },
+			"role の形が違う":                         func(k *Kind) { k.WorkloadRole = "A_b" },
+			"root の種類の role も env の role も無い":    func(k *Kind) { k.IdentityRole, k.WorkloadRole = "", "" },
+			"対象の env の形が違う":                      func(k *Kind) { k.Envs = []string{"Dev"} },
 			"対象の env が空文字":                       func(k *Kind) { k.Envs = []string{""} },
-			"対象の env が重複する":                      func(k *Kind) { k.Envs = []string{"sandbox", "sandbox"} },
+			"対象の env が重複する":                      func(k *Kind) { k.Envs = []string{"dev", "dev"} },
 			"root の種類の role と env の role の両方を持つ": func(k *Kind) { k.EnvRole = "e" },
-			"use case の role と env の role の両方を持つ": func(k *Kind) {
-				k.IdentityRole, k.WorkloadRole, k.UsecaseRole, k.EnvRole = "", "", "u", "e"
-			},
-			"env の role の形が違う":               func(k *Kind) { k.IdentityRole, k.WorkloadRole, k.EnvRole = "", "", "E_x" },
-			"拒否を確かめ始める時点が範囲の外":               func(k *Kind) { k.Events, k.AssumeDeniedFrom = []string{EventWorkflowDispatch}, DeniedAfterStage2+1 },
-			"pull_request で起動する種別が段2 から確かめる": func(k *Kind) { k.AssumeDeniedFrom = DeniedAfterStage2 },
+			"env の role の形が違う":                   func(k *Kind) { k.IdentityRole, k.WorkloadRole, k.EnvRole = "", "", "E_x" },
+			"拒否を確かめ始める時点が範囲の外":                   func(k *Kind) { k.Events, k.AssumeDeniedFrom = []string{EventWorkflowDispatch}, DeniedAfterStage2+1 },
+			"pull_request で起動する種別が段2 から確かめる":     func(k *Kind) { k.AssumeDeniedFrom = DeniedAfterStage2 },
 		} {
 			t.Run(name+"なら弾く", func(t *testing.T) {
 				t.Parallel()
@@ -1306,7 +1110,7 @@ func Test_registry_checkDeclared(t *testing.T) {
 	})
 }
 
-func Test_parseRules(t *testing.T) {
+func Test_registry_parseRules(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -1314,23 +1118,23 @@ func Test_parseRules(t *testing.T) {
 
 		t.Run("入口でないと名指したターゲットを除き、ルール行と呼び出しの行から入口を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := parseRules(strings.Split("ci-aws-credentials:\n\t@x\nci-unlock-t-workload:\n\t@$(call CI_UNLOCK,t,workload)\n", "\n"))
+			got, err := std.parseRules(strings.Split("ci-aws-credentials:\n\t@x\nci-unlock-t-workload:\n\t@$(call CI_UNLOCK,t,workload)\n", "\n"))
 			require.NoError(t, err)
 			unlock, _ := Lookup(Unlock)
 			assert.Equal(t, []Entry{{Target: "ci-unlock-t-workload", Kind: unlock, Env: "t", Root: RootWorkload, Line: 3}}, got)
 		})
 
-		t.Run("use case を対象とする種別の入口は Usecase に use case の名前を持つ", func(t *testing.T) {
+		t.Run("env を対象とする種別の入口は root を持たない", func(t *testing.T) {
 			t.Parallel()
-			got, err := parseRules([]string{"ci-test-sandbox-state-backend:", "\t@$(call CI_TEST,sandbox,state-backend)"})
+			got, err := std.parseRules([]string{"ci-opsplan-dev:", "\t@$(call CI_OPSPLAN,dev)"})
 			require.NoError(t, err)
-			test, _ := Lookup(Test)
-			assert.Equal(t, []Entry{{Target: "ci-test-sandbox-state-backend", Kind: test, Env: "sandbox", Usecase: "state-backend", Line: 1}}, got)
+			opsPlan, _ := Lookup(OpsPlan)
+			assert.Equal(t, []Entry{{Target: "ci-opsplan-dev", Kind: opsPlan, Env: "dev", Line: 1}}, got)
 		})
 
 		t.Run("ルール行が無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
-			got, err := parseRules([]string{"all:"})
+			got, err := std.parseRules([]string{"all:"})
 			require.NoError(t, err)
 			assert.Empty(t, got)
 		})
@@ -1341,26 +1145,32 @@ func Test_parseRules(t *testing.T) {
 
 		t.Run("呼び出しの無いルール行を弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseRules([]string{"ci-x:", "\t@echo"})
+			_, err := std.parseRules([]string{"ci-x:", "\t@echo"})
 			require.ErrorIs(t, err, ErrParse)
 		})
 
 		t.Run("登録簿に無い種別を弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseRules([]string{"ci-import-t-identity:", "\t@$(call CI_IMPORT,t,identity)"})
+			_, err := std.parseRules([]string{"ci-import-t-identity:", "\t@$(call CI_IMPORT,t,identity)"})
 			require.ErrorIs(t, err, ErrKindUnknown)
 		})
 
-		t.Run("root の種別に use case の名前を渡せば弾く", func(t *testing.T) {
+		t.Run("root の種別に identity と workload のどちらでもない語を渡せば弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseRules([]string{"ci-plan-t-state-backend:", "\t@$(call CI_PLAN,t,state-backend)"})
+			_, err := std.parseRules([]string{"ci-plan-t-other:", "\t@$(call CI_PLAN,t,other)"})
 			require.ErrorIs(t, err, ErrParse)
 		})
 
-		t.Run("種別が対象としない env の入口を弾く", func(t *testing.T) {
+		t.Run("種別が対象としない env の入口を弾き、対象とする env の入口は読む", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseRules([]string{"ci-test-dev-state-backend:", "\t@$(call CI_TEST,dev,state-backend)"})
+			r, err := newRegistry(Kind{Name: "u", Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "u", Envs: []string{"dev"}})
+			require.NoError(t, err)
+			got, err := r.parseRules([]string{"ci-u-dev:", "\t@$(call CI_U,dev)"})
+			require.NoError(t, err)
+			assert.Equal(t, []Entry{{Target: "ci-u-dev", Kind: r[0], Env: "dev", Line: 1}}, got)
+			_, err = r.parseRules([]string{"ci-u-stg:", "\t@$(call CI_U,stg)"})
 			require.ErrorIs(t, err, ErrEnv)
+			assert.Contains(t, err.Error(), "ci-u-stg（種別 u が対象とする env は dev）")
 		})
 	})
 }
@@ -1390,12 +1200,12 @@ func Test_checkTargets(t *testing.T) {
 			require.NoError(t, checkTargets([]string{".PHONY: ci-plan-t-identity ci-aws-credentials plan-t-identity ## x", profile, "ci-plan-t-identity:", "ci-aws-credentials: SHELL := /bin/bash"}, entries()))
 		})
 
-		t.Run("use case の入口には use case の role を埋める", func(t *testing.T) {
+		t.Run("env の入口には env の role を埋める", func(t *testing.T) {
 			t.Parallel()
-			test, _ := Lookup(Test)
-			got := []Entry{{Target: "ci-test-sandbox-uc", Kind: test, Env: "sandbox", Usecase: "uc", Line: 2}}
-			require.NoError(t, checkTargets([]string{".PHONY: ci-test-sandbox-uc ## x", "ci-test-sandbox-uc: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)"}, got))
-			assert.Equal(t, "integration", got[0].Role)
+			opsPlan, _ := Lookup(OpsPlan)
+			got := []Entry{{Target: "ci-opsplan-dev", Kind: opsPlan, Env: "dev", Line: 2}}
+			require.NoError(t, checkTargets([]string{".PHONY: ci-opsplan-dev ## x", "ci-opsplan-dev: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,ops-plan)"}, got))
+			assert.Equal(t, "ops-plan", got[0].Role)
 		})
 	})
 
@@ -1421,13 +1231,13 @@ func Test_checkTargets(t *testing.T) {
 			require.ErrorIs(t, err, ErrRole)
 		})
 
-		t.Run("use case の入口が root の種類の role を名指せば弾く", func(t *testing.T) {
+		t.Run("env の入口が root の種類の role を名指せば弾く", func(t *testing.T) {
 			t.Parallel()
-			test, _ := Lookup(Test)
-			got := []Entry{{Target: "ci-test-sandbox-uc", Kind: test, Env: "sandbox", Usecase: "uc", Line: 2}}
-			err := checkTargets([]string{".PHONY: ci-test-sandbox-uc ## x", "ci-test-sandbox-uc: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,plan)"}, got)
+			opsPlan, _ := Lookup(OpsPlan)
+			got := []Entry{{Target: "ci-opsplan-dev", Kind: opsPlan, Env: "dev", Line: 2}}
+			err := checkTargets([]string{".PHONY: ci-opsplan-dev ## x", "ci-opsplan-dev: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,plan)"}, got)
 			require.ErrorIs(t, err, ErrRole)
-			assert.Contains(t, err.Error(), "登録簿は integration")
+			assert.Contains(t, err.Error(), "登録簿は ops-plan")
 		})
 	})
 }
@@ -1493,7 +1303,7 @@ func TestReservedEnv(t *testing.T) {
 		"dev":     false,
 		"ops-dev": false,
 		"devops":  false,
-		"sandbox": false,
+		"stg":     false,
 		"opsx":    false,
 		"x-ops-y": false,
 		"":        false,
@@ -1584,7 +1394,7 @@ func TestSplitEnvironment(t *testing.T) {
 		"長い role を先に当てる":                {"dev-ops-plan", "dev", "ops-plan", true},
 		"ops の role の無い接尾辞は短い role で切る": {"dev-plan", "dev", "plan", true},
 		"ハイフンを含む env と role":            {"log-archive-apply-identity", "log-archive", "apply-identity", true},
-		"検証の role":                      {"sandbox-integration-config", "sandbox", "integration-config", true},
+		"identity root の role":          {"stg-unlock-identity", "stg", "unlock-identity", true},
 		"env が予約した末尾で終われば偽":             {"dev-ops-unlock", "", "", false},
 		"env が空なら偽":                     {"ops-plan", "", "", false},
 		"どの role にも当たらなければ偽":            {"dev-other", "", "", false},

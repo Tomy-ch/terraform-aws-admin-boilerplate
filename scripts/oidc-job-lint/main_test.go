@@ -15,13 +15,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"terraform-aws-boilerplate/scripts/lib/checkset"
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/harden"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
-	"terraform-aws-boilerplate/scripts/lib/sandboxfixture"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 
@@ -61,8 +60,7 @@ const (
 const envDecl = `[{"name":"admin-plan"},{"name":"admin-apply"},{"name":"admin-apply-identity"},{"name":"admin-unlock-identity"},{"name":"admin-unlock"}]`
 
 var envs = environments{
-	names:      []string{"admin-plan", "admin-apply", "admin-apply-identity", "admin-unlock-identity", "admin-unlock"},
-	deployFrom: map[string]string{"admin-plan": "", "admin-apply": "", "admin-apply-identity": "", "admin-unlock-identity": "", "admin-unlock": ""},
+	names: []string{"admin-plan", "admin-apply", "admin-apply-identity", "admin-unlock-identity", "admin-unlock"},
 }
 
 var planPerms = []string{"contents: read", "id-token: write"}
@@ -249,6 +247,66 @@ func credOf(job workflow.Job) workflow.Line {
 	return workflow.Line{}
 }
 
+// lockPlanOf は、planWorkflow の plan の job の前に、lockSteps を steps に持つ受付の job deploy-source-check-admin を
+// 置き、plan の job にそれを待たせた本文を返します。
+func lockPlanOf(lockSteps ...string) string {
+	job := append([]string{
+		"  deploy-source-check-admin:",
+		"    runs-on: ubuntu-24.04",
+		"    permissions:",
+		"      contents: read",
+		"    steps:",
+	}, lockSteps...)
+
+	return strings.Replace(planWorkflow, "  plan-admin-identity:\n    needs: infra-code-gate\n",
+		strings.Join(job, "\n")+"\n\n  plan-admin-identity:\n    needs: [infra-code-gate, deploy-source-check-admin]\n"+
+			"    if: ${{ needs.infra-code-gate.result == 'success' && needs.deploy-source-check-admin.result == 'success' }}\n", 1)
+}
+
+// goodLock は、受付の job の規則を満たす steps。
+var goodLock = []string{
+	"      - name: Check the source of the deploy branch",
+	"        env:",
+	"          BASE_SHA: x",
+	"        run: make deploy-source-check RUNNER_MODE=host",
+	"      - name: Admit the promotion",
+	"        env:",
+	"          GH_TOKEN: x",
+	"          PR_NUMBER: x",
+	"          PROMOTION_LOCK_FILE: x",
+	"        run: make promotion-lock-gate RUNNER_MODE=host",
+	"      - name: Upload the admitted promotion",
+	"        uses: actions/upload-artifact@0000000000000000000000000000000000000000",
+	"        with:",
+	"          name: promotion-lock",
+}
+
+// downloadSteps は、base の commit を checkout する job が inline で持つ、go-modules の action の download と同じ step
+// （job の steps の字下げ）。goModulesYAML の正本と同じ。
+var downloadSteps = []string{
+	"      - name: Download Go modules",
+	"        shell: bash",
+	"        env:",
+	"          ATTEMPTS: \"4\"",
+	"          DELAY_SECONDS: \"15\"",
+	"        run: |",
+	"          set -euo pipefail",
+	"          for attempt in $(seq 1 \"$ATTEMPTS\"); do",
+	"            if GOWORK=off go -C scripts mod download; then",
+	"              exit 0",
+	"            fi",
+	"          done",
+	"          exit 1",
+}
+
+// goModulesYAML は、downloadSteps を正本の download の step として持つ go-modules の action の定義。
+var goModulesYAML = "runs:\n  using: composite\n  steps:" + strings.ReplaceAll("\n"+strings.Join(downloadSteps, "\n"), "\n  ", "\n") + "\n"
+
+// lineOf は、src の中で at 番目の文字を含む行の番号（1始まり）を返します。
+func lineOf(src string, at int) int {
+	return strings.Count(src[:at], "\n") + 1
+}
+
 func formatted(line int, format string, args ...any) lintreport.Finding {
 	return lintreport.Finding{Line: line, Message: fmt.Sprintf(format, args...)}
 }
@@ -268,7 +326,6 @@ func repoWith(t *testing.T, workflows map[string]string, decl string) (string, s
 	envFile := filepath.Join(dir, "environments.json")
 	require.NoError(t, os.WriteFile(envFile, []byte(decl), 0o600))
 	require.NoError(t, os.WriteFile(checksOf(envFile), []byte(checksDecl), 0o600))
-	require.NoError(t, os.WriteFile(branchesOf(envFile), []byte(branchesDecl), 0o600))
 
 	return wf, envFile
 }
@@ -276,13 +333,6 @@ func repoWith(t *testing.T, workflows map[string]string, decl string) (string, s
 func checksOf(envFile string) string {
 	return filepath.Join(filepath.Dir(envFile), "checks.json")
 }
-
-func branchesOf(envFile string) string {
-	return filepath.Join(filepath.Dir(envFile), "branches.json")
-}
-
-// branchesDecl は、repoWith が既定で置く分岐の宣言。検証の器の env を名指さない。
-const branchesDecl = `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "production", "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
 
 const checksDecl = "{\"checks\": [\n" +
 	"  {\"name\": \"gates\", \"workflow\": \"gates.yaml\", \"paths\": [], \"scope\": \"tree\", \"required\": true},\n" +
@@ -347,163 +397,64 @@ func lines(texts ...string) []workflow.Line {
 	return out
 }
 
-// sandboxRun は、sandbox の木（lib/sandboxfixture）を書いて oidc-job-lint を走らせ、出力と結果を返します。admin の root は
-// この木の外の経路（admin の plan・apply・lock）を要るので外す。roots が偽なら root の網羅を見ない。
-func sandboxRun(t *testing.T, tree sandboxfixture.Tree, roots bool) (string, error) {
-	t.Helper()
-
-	root := sandboxfixture.Write(t, tree.Without(t, sandboxfixture.AdminIdentityRoot))
-	rootsDir := ""
-	if roots {
-		rootsDir = filepath.Join(root, "env")
-	}
-	var out bytes.Buffer
-	err := run(filepath.Join(root, sandboxfixture.WorkflowsDir), filepath.Join(root, sandboxfixture.EnvironmentsFile),
-		filepath.Join(root, sandboxfixture.ChecksFile), filepath.Join(root, sandboxfixture.BranchesFile), rootsDir, &out)
-
-	return out.String(), err
-}
-
-// sandboxEnvs は、sandbox の木の environment の宣言と検証の器の env。
-var sandboxEnvs = environments{
-	names:      []string{"sandbox-plan", "sandbox-apply", "sandbox-apply-identity", "sandbox-unlock-identity", "sandbox-unlock"},
-	deployFrom: map[string]string{"sandbox-plan": "protected-and-pull-requests", "sandbox-apply": deployFromPullRequests, "sandbox-apply-identity": deployFromPullRequests, "sandbox-unlock-identity": "deploy-branch", "sandbox-unlock": "deploy-branch"},
-	validation: "sandbox",
-	download:   fixtureDownload(),
-}
-
-// fixtureDownload は、sandbox の木の出所の検査・照合・判定の job が inline で持つ download の step（[sandboxfixture.DownloadStep]）の
-// 正本。
-func fixtureDownload() gomodules.Download {
-	var steps []struct {
-		Env map[string]string `yaml:"env"`
-		Run string            `yaml:"run"`
-	}
-	if err := yaml.Unmarshal([]byte(sandboxfixture.DownloadStep), &steps); err != nil || len(steps) != 1 {
-		panic(fmt.Sprintf("sandboxfixture.DownloadStep を読めません: %v", err))
-	}
-	return gomodules.New(steps[0].Env, steps[0].Run)
-}
-
-// sandboxInfo は、sandbox の木の apply の workflow（src）の workflowInfo。
-func sandboxInfo(src string) workflowInfo {
-	split := workflow.SplitJobs(src)
-	on, onLine := triggers(split.Preamble)
-
-	return workflowInfo{file: "terraform-apply-sandbox.yaml", on: on, onLine: onLine, preamble: split.Preamble, jobs: split.Jobs, envs: sandboxEnvs}
-}
-
-// sandboxSource は、sandbox の木の apply の workflow の from を to に置き換えた本文を返します。
-func sandboxSource(t *testing.T, from, to string) string {
-	t.Helper()
-
-	return sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, from, to)[sandboxfixture.SandboxWorkflow]
-}
-
-const sandboxIdentityEnv = "    environment: sandbox-apply-identity\n"
-
 func Test_run(t *testing.T) {
 	t.Parallel()
 
-	// 3つの読み手が共有する sandbox の木。repo-settings と required-check-lint のテストも同じ木を読む。
-	t.Run("sandbox の木", func(t *testing.T) {
+	goModulesAction := func(t *testing.T, wf, body string) {
+		t.Helper()
+		dir := filepath.Join(wf, "..", "actions", "go-modules")
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "action.yaml"), []byte(body), 0o600))
+	}
+
+	t.Run("go-modules の action が在るのに読めなければ、判定せずに読めないで落ちる", func(t *testing.T) {
 		t.Parallel()
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
+		goModulesAction(t, wf, "runs: [\n")
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), gomodules.ErrUnreadable)
+	})
 
-		t.Run("go-modules の action が在るのに読めなければ、判定せずに読めないで落ちる", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New()
-			tree[sandboxfixture.GoModulesAction] = "runs: [\n"
-			_, err := sandboxRun(t, tree, false)
-			require.ErrorIs(t, err, gomodules.ErrUnreadable)
-		})
+	t.Run("go-modules の action の正本が環境を替える形を持てば、判定せずに落ちる", func(t *testing.T) {
+		t.Parallel()
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
+		goModulesAction(t, wf, "runs:\n  using: composite\n  steps:\n    - name: Download Go modules\n      shell: bash\n      run: |\n        GOWORK=off go -C scripts mod download\n        echo X=1 >> \"$GITHUB_ENV\"\n")
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), gomodules.ErrUnsafe)
+	})
 
-		t.Run("go-modules の action の正本が環境を替える形を持てば、判定せずに落ちる", func(t *testing.T) {
-			t.Parallel()
-			_, err := sandboxRun(t, sandboxfixture.New().Replace(t, sandboxfixture.GoModulesAction, "        set -euo pipefail\n        # download", "        set -euo pipefail\n        echo X=1 >> \"$GITHUB_ENV\"\n        # download"), false)
-			require.ErrorIs(t, err, gomodules.ErrUnsafe)
-		})
+	// 受付の job は base の commit を checkout するので、go-modules の action の正本と同じ download の step を inline に持てる。
+	withDownload := strings.Replace(lockPlanOf(append(slices.Clone(downloadSteps), goodLock...)...),
+		"      - run: make ci-plan-admin-identity RUNNER_MODE=host\n",
+		"      - env:\n"+strings.Join(handoffLines, "\n")+"\n        run: make ci-plan-admin-identity RUNNER_MODE=host\n", 1)
+	downloadRun := lineOf(withDownload, strings.Index(withDownload, strings.Join(downloadSteps, "\n"))) + slices.Index(downloadSteps, "        run: |")
 
-		t.Run("go-modules の action が無ければ、出所の検査の job の download の step も run: として落ちる", func(t *testing.T) {
-			t.Parallel()
-			out, err := sandboxRun(t, sandboxfixture.New().Without(t, sandboxfixture.GoModulesAction), false)
-			require.ErrorIs(t, err, errViolations)
-			assert.Contains(t, out, "の run: は make deploy-source-check だけ")
-		})
+	t.Run("go-modules の action が在れば、受付の job は正本と同じ download の step を持てる", func(t *testing.T) {
+		t.Parallel()
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: withDownload}, envDecl)
+		goModulesAction(t, wf, goModulesYAML)
+		var out bytes.Buffer
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
+		assert.Contains(t, out.String(), "job 1 件")
+	})
 
-		t.Run("workflow の規則をすべて満たす", func(t *testing.T) {
-			t.Parallel()
-			out, err := sandboxRun(t, sandboxfixture.New(), false)
-			require.NoError(t, err)
-			assert.Contains(t, out, "job 4 件")
-		})
+	t.Run("go-modules の action が無ければ、受付の job の download の step も run: として落ちる", func(t *testing.T) {
+		t.Parallel()
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: withDownload}, envDecl)
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+		assert.Contains(t, out.String(), fmt.Sprintf(":%d  job plan-admin-identity: 受付の job deploy-source-check-admin の run: は make deploy-source-check と make promotion-lock-gate だけ", downloadRun))
+	})
 
-		t.Run("root の網羅は sandbox の root に apply と lock の解除の job を1つずつ持ち、lock を残す job を持たずに違反0件", func(t *testing.T) {
-			t.Parallel()
-			out, err := sandboxRun(t, sandboxfixture.New(), true)
-			require.NoError(t, err)
-			assert.Contains(t, out, "root 2 件")
-		})
-
-		t.Run("sandbox の lock の解除の workflow が無ければ違反", func(t *testing.T) {
-			t.Parallel()
-			out, err := sandboxRun(t, sandboxfixture.New().Without(t, sandboxfixture.SandboxUnlockWorkflow), true)
-			require.ErrorIs(t, err, errViolations)
-			for _, root := range []string{"sandbox-identity", "sandbox-workload"} {
-				assert.Contains(t, out, "root "+root+" の lock を外す job が 0 件です")
-			}
-			assert.NotContains(t, out, "lock を残す job")
-		})
-
-		for name, c := range map[string]struct{ from, to, want string }{
-			"lock の解除の environment をその env のデプロイブランチの種類にする": {"\"sandbox-unlock\", \"deploy_from\": \"deploy-env-branches\"", "\"sandbox-unlock\", \"deploy_from\": \"deploy-branch\"", "検証の器の env の lock の解除の job は deploy_from が deploy-env-branches の environment を使い"},
-			"apply の environment を deploy-env-branches にする": {"\"sandbox-apply\", \"deploy_from\": \"pull-requests\"", "\"sandbox-apply\", \"deploy_from\": \"deploy-env-branches\"", "検証の器の env の lock の解除の job は deploy_from が deploy-env-branches の environment を使い"},
-		} {
-			t.Run(name+"なら違反", func(t *testing.T) {
-				t.Parallel()
-				out, err := sandboxRun(t, sandboxfixture.New().Replace(t, sandboxfixture.EnvironmentsFile, c.from, c.to), false)
-				require.ErrorIs(t, err, errViolations)
-				assert.Contains(t, out, c.want)
-			})
-		}
-
-		t.Run("sandbox の root が在るのに sandbox の apply の job が無ければ違反", func(t *testing.T) {
-			t.Parallel()
-			out, err := sandboxRun(t, sandboxfixture.New().Without(t, sandboxfixture.SandboxWorkflow), true)
-			require.ErrorIs(t, err, errViolations)
-			assert.Contains(t, out, "root sandbox-identity を apply する job が 0 件です")
-			assert.Contains(t, out, "root sandbox-workload を apply する job が 0 件です")
-		})
-
-		for name, c := range map[string]struct {
-			file, from, to, want string
-		}{
-			"refuse-stale を外す":                                  {sandboxfixture.SandboxWorkflow, "id: refuse-stale", "id: refuse-old", "id が refuse-stale の step"},
-			"refuse-untrusted を外す":                              {sandboxfixture.SandboxWorkflow, "id: refuse-untrusted", "id: refuse-other", "id が refuse-untrusted の step"},
-			"refuse-stale が push の commit と比べる":                 {sandboxfixture.SandboxWorkflow, "          SHA: ${{ github.event.pull_request.head.sha }}", "          SHA: ${{ github.sha }}", "SHA: ${{ github.event.pull_request.head.sha }}"},
-			"refuse-untrusted が Pull Request を開いた主体を見ない":        {sandboxfixture.SandboxWorkflow, "          AUTHOR: ${{ github.event.pull_request.user.login }}\n", "", "AUTHOR: ${{ github.event.pull_request.user.login }}"},
-			"if: の印を書き換える":                                      {sandboxfixture.SandboxWorkflow, "}} # branch-set: lines", "}} # branch-set: deploy", "印 `# branch-set: lines`"},
-			"if: の生成した群の外に || を置く":                              {sandboxfixture.SandboxWorkflow, "&& (startsWith(github.head_ref", "|| (startsWith(github.head_ref", "status の関数・|| ・!"},
-			"needs から出所の検査を外す":                                  {sandboxfixture.SandboxWorkflow, "needs: [sandbox-source-check, sandbox-infra-code-gate", "needs: [sandbox-infra-code-gate", "make deploy-source-check を走らせる job"},
-			"workflow_dispatch でも起動する":                          {sandboxfixture.SandboxWorkflow, "on:\n  pull_request:", "on:\n  workflow_dispatch:\n  pull_request:", "起動は pull_request だけ"},
-			"branches の印が deploy-env でない":                       {sandboxfixture.SandboxWorkflow, "branches: # branch-set: deploy-env", "branches: # branch-set: gate", "印 `# branch-set: deploy-env` で branches.json"},
-			"pull_request に paths を置く":                          {sandboxfixture.SandboxWorkflow, "    branches: # branch-set: deploy-env", "    paths:\n      - 'env/**'\n    branches: # branch-set: deploy-env", "paths と branches-ignore を置かないで"},
-			"実行中の apply を取り消す":                                  {sandboxfixture.SandboxWorkflow, "cancel-in-progress: false", "cancel-in-progress: true", "字面の group で cancel-in-progress: false"},
-			"job に concurrency を置く":                             {sandboxfixture.SandboxWorkflow, sandboxIdentityEnv, sandboxIdentityEnv + "    concurrency:\n      group: x\n      cancel-in-progress: false\n", "job に concurrency を置かないで"},
-			"apply する木を base の commit で checkout する":            {sandboxfixture.SandboxWorkflow, "ref: ${{ github.event.pull_request.head.sha }}", "ref: ${{ github.event.pull_request.base.sha }}", "ref: ${{ github.event.pull_request.head.sha }} を置いて"},
-			"出所の検査を head の commit で checkout する":                {sandboxfixture.SandboxWorkflow, "ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n      - name: Download Go modules\n        shell: bash\n        env:\n          ATTEMPTS: \"4\"\n          DELAY_SECONDS: \"15\"\n        run: |\n          set -euo pipefail\n          for attempt in $(seq 1 \"$ATTEMPTS\"); do\n            if GOWORK=off go -C scripts mod download; then\n              exit 0\n            fi\n            if [ \"$attempt\" -lt \"$ATTEMPTS\" ]; then\n              wait=$((DELAY_SECONDS * attempt))\n              echo \"go mod download failed (attempt ${attempt}/${ATTEMPTS}); retrying in ${wait}s\"\n              sleep \"$wait\"\n            fi\n          done\n          echo \"::error::go mod download failed ${ATTEMPTS} times\"\n          exit 1\n      - name: Check the source", "ref: ${{ github.event.pull_request.head.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n      - name: Download Go modules\n        shell: bash\n        env:\n          ATTEMPTS: \"4\"\n          DELAY_SECONDS: \"15\"\n        run: |\n          set -euo pipefail\n          for attempt in $(seq 1 \"$ATTEMPTS\"); do\n            if GOWORK=off go -C scripts mod download; then\n              exit 0\n            fi\n            if [ \"$attempt\" -lt \"$ATTEMPTS\" ]; then\n              wait=$((DELAY_SECONDS * attempt))\n              echo \"go mod download failed (attempt ${attempt}/${ATTEMPTS}); retrying in ${wait}s\"\n              sleep \"$wait\"\n            fi\n          done\n          echo \"::error::go mod download failed ${ATTEMPTS} times\"\n          exit 1\n      - name: Check the source", "ref: ${{ github.event.pull_request.base.sha }} を置いて"},
-			"出所の検査の env に入口が読まない名前を置く":                          {sandboxfixture.SandboxWorkflow, "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n          OTHER: x\n", "この step の env: に置けるのは BASE_REF"},
-			"revert-plan を置く":                                   {sandboxfixture.SandboxWorkflow, "          make ci-sandbox-reuse RUNNER_MODE=host\n\n  apply-sandbox-identity:", "          make ci-sandbox-reuse RUNNER_MODE=host\n  revert-plan:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo x\n\n  apply-sandbox-identity:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo x\n", "revert-plan を置かないで"},
-			"sandbox の apply の environment が pull-requests でない": {sandboxfixture.EnvironmentsFile, "{ \"name\": \"sandbox-apply\", \"deploy_from\": \"pull-requests\"", "{ \"name\": \"sandbox-apply\", \"deploy_from\": \"deploy-branch\"", "検証の器の env（branches.json の validation）の apply の job は"},
-			"validation が sandbox を名指さない":                       {sandboxfixture.BranchesFile, ",\n  \"validation\": { \"env\": \"sandbox\" }", "", "検証の器の env（branches.json の validation）の apply の job は"},
-			"pull-requests の environment で lock を残す":            {sandboxfixture.SandboxWorkflow, "run: make ci-apply-sandbox-identity RUNNER_MODE=host", "run: make ci-hold-sandbox-identity RUNNER_MODE=host", "apply の job のほかは使えません"},
-		} {
-			t.Run(name+"なら違反", func(t *testing.T) {
-				t.Parallel()
-				out, err := sandboxRun(t, sandboxfixture.New().Replace(t, c.file, c.from, c.to), false)
-				require.ErrorIs(t, err, errViolations)
-				assert.Contains(t, out, c.want)
-			})
-		}
+	t.Run("検出の job は、go-modules の action が在っても、正本と同じ download の step を run: として落とす", func(t *testing.T) {
+		t.Parallel()
+		gate := "      - run: make infra-code-gate\n"
+		src := strings.Replace(planWorkflow, gate, strings.Join(downloadSteps, "\n")+"\n"+gate, 1)
+		require.NotEqual(t, planWorkflow, src)
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: src}, envDecl)
+		goModulesAction(t, wf, goModulesYAML)
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+		line := lineOf(src, strings.Index(src, strings.Join(downloadSteps, "\n"))) + slices.Index(downloadSteps, "        run: |")
+		assert.Contains(t, out.String(), fmt.Sprintf(":%d  job plan-admin-identity: 検出の job infra-code-gate の run: は make infra-code-gate だけ", line))
 	})
 
 	t.Run("job の外に入口の行しか無い workflow だけなら、対象0件より先に違反で失敗する", func(t *testing.T) {
@@ -511,7 +462,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{"p.yaml": "on:\n  push:\nx: make ci-apply-a\n"}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "job の行として読めません")
 	})
 
@@ -520,7 +471,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: strings.Replace(planWorkflow, "      id-token: write\n", "", 1)}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "job plan-admin-identity は CI の入口")
 	})
 
@@ -529,7 +480,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow}, envDecl)
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), branchesOf(env), "", &out))
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out))
 		assert.Contains(t, out.String(), "job 2 件")
 	})
 
@@ -538,7 +489,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": replaced(t, applyWorkflow, "  revert-plan:\n", "  revert-gone:\n")}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "revert-plan の job がありません")
 	})
 
@@ -548,7 +499,7 @@ func Test_run(t *testing.T) {
 		callee := strings.Replace(planWorkflow, "on:\n  pull_request:\n", "on:\n  workflow_call:\n  push:\n", 1)
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "pr-call.yaml": callerWorkflow, "plan.yaml": callee}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "id-token: write を渡して呼ぶ ./.github/workflows/plan.yaml の起動は workflow_call だけにしてください（push, workflow_call）")
 	})
 
@@ -557,7 +508,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "pr-call.yaml": callerWorkflow}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "呼び出し先 ./.github/workflows/plan.yaml が "+wf+" にありません")
 	})
 
@@ -565,7 +516,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		wf, env := repoWith(t, map[string]string{"x.yaml": "on: push\njobs:\n  a:\n    steps:\n      - run: echo\n"}, envDecl)
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &bytes.Buffer{}), errNoTarget)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), errNoTarget)
 	})
 
 	t.Run("workflow を読めなければ失敗する", func(t *testing.T) {
@@ -574,7 +525,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow}, envDecl)
 		require.NoError(t, os.Chmod(filepath.Join(wf, "apply.yml"), 0))
-		err := run(wf, env, checksOf(env), branchesOf(env), "", &bytes.Buffer{})
+		err := run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{})
 		require.ErrorIs(t, err, fs.ErrPermission)
 		assert.Contains(t, err.Error(), "apply.yml の読み取り")
 	})
@@ -583,7 +534,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		wf, env := repoWith(t, nil, envDecl)
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &bytes.Buffer{}), errNoTarget)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), errNoTarget)
 	})
 
 	t.Run("対象が無くても違反があれば違反を報告する", func(t *testing.T) {
@@ -591,7 +542,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{"x.yaml": "on: push\npermissions:\n  id-token: write\njobs:\n  a:\n    steps:\n      - run: echo\n"}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "workflow 全体の permissions に id-token")
 	})
 
@@ -601,7 +552,7 @@ func Test_run(t *testing.T) {
 		bad := strings.Replace(planWorkflow, "    needs: infra-code-gate\n", "", 1)
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: bad}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "make infra-code-gate を走らせる job")
 	})
 
@@ -609,7 +560,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		_, env := repoWith(t, nil, envDecl)
-		err := run(filepath.Join(t.TempDir(), "missing"), env, checksOf(env), branchesOf(env), "", &bytes.Buffer{})
+		err := run(filepath.Join(t.TempDir(), "missing"), env, checksOf(env), "", checkset.Targets, &bytes.Buffer{})
 		require.Error(t, err)
 		require.NotErrorIs(t, err, errNoTarget)
 	})
@@ -618,7 +569,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
-		require.ErrorIs(t, run(wf, filepath.Join(t.TempDir(), "missing.json"), checksOf(env), branchesOf(env), "", &bytes.Buffer{}), errEnvDecl)
+		require.ErrorIs(t, run(wf, filepath.Join(t.TempDir(), "missing.json"), checksOf(env), "", checkset.Targets, &bytes.Buffer{}), errEnvDecl)
 	})
 
 	t.Run("Pull Request の必須検査が順序の検査を走らせなければ失敗する", func(t *testing.T) {
@@ -626,7 +577,7 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": strings.Replace(gatesWorkflow, "        run: make resource-order-check RUNNER_MODE=host\n", "        run: echo\n", 1)}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "make resource-order-check を走らせるものがありません")
 	})
 
@@ -636,7 +587,7 @@ func Test_run(t *testing.T) {
 		gates := replaced(t, gatesWorkflow, "  tf-lint:\n", "  tf-lint:\n    env:\n      X: y\n")
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": gates}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Equal(t, 1, strings.Count(out.String(), "必須検査の job に env: を置かないでください"))
 	})
 
@@ -647,7 +598,7 @@ func Test_run(t *testing.T) {
 		gates = replaced(t, gates, "        run: make layer-check RUNNER_MODE=host\n", "        run: make layer-check RUNNER_MODE=host\n        if: false\n")
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": gates}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "順序の検査の step に if:")
 		assert.Contains(t, out.String(), "層の検査の step に if:")
 	})
@@ -657,35 +608,69 @@ func Test_run(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": strings.Replace(gatesWorkflow, "        run: make layer-check RUNNER_MODE=host\n", "        run: echo\n", 1)}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "make layer-check を走らせるものがありません")
 	})
 
-	t.Run("分岐の宣言を読めなければ失敗する", func(t *testing.T) {
+	t.Run("組の入口だけで3つの検査を走らせる必須検査の workflow を、3つの検査を走らせると数える", func(t *testing.T) {
 		t.Parallel()
 
-		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
-		require.ErrorIs(t, run(wf, env, checksOf(env), filepath.Join(t.TempDir(), "missing.json"), "", &bytes.Buffer{}), fs.ErrNotExist)
+		bundled := replaced(t, gatesWorkflow, "      - name: Check the resource order\n        run: make resource-order-check RUNNER_MODE=host\n"+
+			"      - name: Check the layer rules\n        run: make layer-check RUNNER_MODE=host\n"+
+			"      - name: Check the root composition and backend settings\n        run: make root-check RUNNER_MODE=host\n",
+			"      - name: Run the static checks\n        run: make tf-static-check RUNNER_MODE=host\n")
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": bundled}, envDecl)
+		var out bytes.Buffer
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out))
+		assert.NotContains(t, out.String(), "を走らせるものがありません")
 	})
 
-	for name, decl := range map[string]string{
-		"分岐の宣言を解釈できなければ失敗する":                         "nope",
-		"分岐の宣言の validation がデプロイブランチの env と重なれば失敗する": strings.TrimSuffix(branchesDecl, "}") + `, "validation": {"env": "admin"}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	t.Run("組の一覧が層の検査を含まなければ、組の入口だけの workflow は層の検査を走らせないと数える", func(t *testing.T) {
+		t.Parallel()
 
-			wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow}, envDecl)
-			require.NoError(t, os.WriteFile(branchesOf(env), []byte(decl), 0o600))
-			require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &bytes.Buffer{}), branchdecl.ErrDeclaration)
-		})
-	}
+		bundled := replaced(t, gatesWorkflow, "      - name: Check the resource order\n        run: make resource-order-check RUNNER_MODE=host\n"+
+			"      - name: Check the layer rules\n        run: make layer-check RUNNER_MODE=host\n"+
+			"      - name: Check the root composition and backend settings\n        run: make root-check RUNNER_MODE=host\n",
+			"      - name: Run the static checks\n        run: make tf-static-check RUNNER_MODE=host\n")
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": bundled}, envDecl)
+		var asked []string
+		targetsOf := func(name string) ([]string, error) {
+			asked = append(asked, name)
+
+			return []string{"tf-lint", "resource-order-check", "root-check"}, nil
+		}
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", targetsOf, &out), errViolations)
+		assert.Equal(t, []string{staticSet}, asked)
+		assert.Contains(t, out.String(), "make layer-check を走らせるものがありません")
+		assert.Equal(t, 1, strings.Count(out.String(), "を走らせるものがありません"))
+	})
+
+	t.Run("組の一覧を引けなければ、判定せずに失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": gatesWorkflow}, envDecl)
+		var out bytes.Buffer
+		err := run(wf, env, checksOf(env), "", func(string) ([]string, error) { return nil, checkset.ErrUnknown }, &out)
+		require.ErrorIs(t, err, checkset.ErrUnknown)
+		assert.Empty(t, out.String())
+	})
+
+	t.Run("組の入口の step に if: を置けば違反", func(t *testing.T) {
+		t.Parallel()
+
+		bundled := replaced(t, gatesWorkflow, "        run: make layer-check RUNNER_MODE=host\n", "        run: make tf-static-check RUNNER_MODE=host\n        if: false\n")
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "gates.yaml": bundled}, envDecl)
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+		assert.Contains(t, out.String(), "層の検査の step に if:")
+	})
 
 	t.Run("検査の宣言を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
-		require.ErrorIs(t, run(wf, env, filepath.Join(t.TempDir(), "missing.json"), branchesOf(env), "", &bytes.Buffer{}), checksdecl.ErrDecl)
+		require.ErrorIs(t, run(wf, env, filepath.Join(t.TempDir(), "missing.json"), "", checkset.Targets, &bytes.Buffer{}), checksdecl.ErrDecl)
 	})
 
 	for name, c := range map[string]struct {
@@ -701,7 +686,7 @@ func Test_run(t *testing.T) {
 
 			wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow}, envDecl)
 			require.NoError(t, os.WriteFile(checksOf(env), []byte(c.decl), 0o600))
-			require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &bytes.Buffer{}), c.want)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &bytes.Buffer{}), c.want)
 		})
 	}
 
@@ -744,7 +729,7 @@ func Test_run(t *testing.T) {
 			wf, env := repoWith(t, files, envDecl)
 			require.NoError(t, os.WriteFile(checksOf(env), []byte(c.decl), 0o600))
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), c.want)
 		})
 	}
@@ -755,7 +740,7 @@ func Test_run(t *testing.T) {
 		apply := replaced(t, applyWorkflow, "    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n", "    needs: [infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n")
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": apply}, envDecl)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "make infra-code-gate を走らせる job")
 	})
 }
@@ -767,7 +752,6 @@ func Test_checkCanonical(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, checkCanonical(planWorkflow))
 		assert.Empty(t, checkCanonical(applyWorkflow))
-		assert.Empty(t, checkCanonical(sandboxfixture.New()[sandboxfixture.SandboxWorkflow]))
 	})
 
 	entry := "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n"
@@ -1143,13 +1127,13 @@ func Test_readEnvironments(t *testing.T) {
 		assert.Equal(t, envs, got)
 	})
 
-	t.Run("deploy_from を名前ごとに返し、検証の器の env は読まない", func(t *testing.T) {
+	t.Run("environment の名前を宣言の順に返す", func(t *testing.T) {
 		t.Parallel()
 
-		_, env := repoWith(t, nil, `[{"name":"sandbox-apply","deploy_from":"pull-requests"},{"name":"admin-apply","deploy_from":"deploy-branch"}]`)
+		_, env := repoWith(t, nil, `[{"name":"dev-apply","deploy_from":"deploy-branch"},{"name":"admin-apply","deploy_from":"deploy-branch"}]`)
 		got, err := readEnvironments(env)
 		require.NoError(t, err)
-		assert.Equal(t, environments{names: []string{"sandbox-apply", "admin-apply"}, deployFrom: map[string]string{"sandbox-apply": deployFromPullRequests, "admin-apply": "deploy-branch"}}, got)
+		assert.Equal(t, environments{names: []string{"dev-apply", "admin-apply"}}, got)
 	})
 
 	cases := map[string]string{
@@ -1189,7 +1173,7 @@ func Test_check(t *testing.T) {
 	t.Run("規則を満たす ops の workflow は、資格情報を取る ops の job を対象に数え、違反0件", func(t *testing.T) {
 		t.Parallel()
 
-		n, f := check("ops-migrate-sandbox.yaml", opsWorkflow, opsEnvs)
+		n, f := check("ops-migrate-dev.yaml", opsWorkflow, opsEnvs)
 		assert.Equal(t, 3, n)
 		assert.Empty(t, f, messages(f))
 	})
@@ -1197,27 +1181,27 @@ func Test_check(t *testing.T) {
 	t.Run("ops の job は ops の規則で見て、資格情報の入口を求めない", func(t *testing.T) {
 		t.Parallel()
 
-		_, f := check("ops-migrate-sandbox.yaml", replaced(t, opsWorkflow, "make ci-opsverify-sandbox", "make ci-opsverify-dev"), opsEnvs)
-		assert.Contains(t, messages(f), "job verify: environment sandbox-ops-verify が、入口の role の dev-ops-verify と一致しません")
+		_, f := check("ops-migrate-dev.yaml", replaced(t, opsWorkflow, "make ci-opsverify-dev", "make ci-opsverify-stg"), opsEnvs)
+		assert.Contains(t, messages(f), "job verify: environment dev-ops-verify が、入口の role の stg-ops-verify と一致しません")
 		assert.NotContains(t, messages(f), "ci-aws-credentials を1回だけ呼んでください")
 	})
 
 	t.Run("id-token を持つ再確認の job は、対象に数えず違反にする", func(t *testing.T) {
 		t.Parallel()
 
-		src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
-			"    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n      id-token: write\n")
-		n, f := check("ops-migrate-sandbox.yaml", src, opsEnvs)
+		src := replaced(t, opsWorkflow, "    environment: dev-ops-approve\n    permissions:\n      contents: read\n",
+			"    environment: dev-ops-approve\n    permissions:\n      contents: read\n      id-token: write\n")
+		n, f := check("ops-migrate-dev.yaml", src, opsEnvs)
 		assert.Equal(t, 3, n)
 		require.Len(t, f, 1, messages(f))
-		assert.Contains(t, f[0].Message, "job approve: environment sandbox-ops-approve の job に id-token を置かないでください")
+		assert.Contains(t, f[0].Message, "job approve: environment dev-ops-approve の job に id-token を置かないでください")
 	})
 
 	t.Run("資格情報を取らない job の environment も、宣言に無ければ違反にする", func(t *testing.T) {
 		t.Parallel()
 
 		src := replaced(t, opsWorkflow, "  gate:\n    runs-on: ubuntu-24.04\n", "  gate:\n    runs-on: ubuntu-24.04\n    environment: missing\n")
-		_, f := check("ops-migrate-sandbox.yaml", src, opsEnvs)
+		_, f := check("ops-migrate-dev.yaml", src, opsEnvs)
 		require.Len(t, f, 1, messages(f))
 		assert.Contains(t, f[0].Message, "job gate: environment missing が environments.json にありません")
 	})
@@ -1245,7 +1229,7 @@ func Test_check(t *testing.T) {
 		n, f := check(deployGateAdminFile, strings.Replace(planWorkflow, "      id-token: write\n", "", 1), envs)
 		assert.Zero(t, n)
 		require.Len(t, f, 1, messages(f))
-		assert.Regexp(t, `^job plan-admin-identity は CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-test-\*・ci-cleanup-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を走らせますが（\d+ 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません$`, f[0].Message)
+		assert.Regexp(t, `^job plan-admin-identity は CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を走らせますが（\d+ 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません$`, f[0].Message)
 		before, _, found := strings.Cut(planWorkflow, "  plan-admin-identity:\n")
 		require.True(t, found)
 		assert.Equal(t, strings.Count(before, "\n")+1, f[0].Line)
@@ -1277,7 +1261,7 @@ func Test_check(t *testing.T) {
 		n, f := check(deployGateAdminFile, "on:\n  push:\nx: make ci-apply-a\n", envs)
 		assert.Zero(t, n)
 		require.Len(t, f, 1, messages(f))
-		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-test-*・ci-cleanup-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 1 件のうち 1 件を、job の行として読めません", f[0].Message)
+		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 1 件のうち 1 件を、job の行として読めません", f[0].Message)
 	})
 
 	t.Run("job の外の入口が2行なら2件と報せる", func(t *testing.T) {
@@ -1287,7 +1271,7 @@ func Test_check(t *testing.T) {
 		assert.Equal(t, 1, n)
 		require.Len(t, f, 1, messages(f))
 		require.Equal(t, 1, strings.Count(planWorkflow, "ci-plan-"), "planWorkflow の入口の行の数が前提と違う")
-		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-test-*・ci-cleanup-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 3 件のうち 2 件を、job の行として読めません", f[0].Message)
+		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 3 件のうち 2 件を、job の行として読めません", f[0].Message)
 	})
 
 	t.Run("permissions を持たない入口の job は違反にする", func(t *testing.T) {
@@ -1335,7 +1319,7 @@ func Test_check(t *testing.T) {
 				f = f[1:]
 			}
 			require.Len(t, f, 1, messages(f))
-			assert.Regexp(t, `^CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-test-\*・ci-cleanup-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を持つ行 \d+ 件のうち 1 件を、job の行として読めません$`, f[0].Message)
+			assert.Regexp(t, `^CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を持つ行 \d+ 件のうち 1 件を、job の行として読めません$`, f[0].Message)
 		})
 	}
 
@@ -1444,86 +1428,6 @@ func Test_check(t *testing.T) {
 
 		_, f := check(deployGateAdminFile, "# aws-access-key-id は使わない\n"+planWorkflow, envs)
 		assert.Empty(t, f)
-	})
-
-	t.Run("--no-dry-run と --no-alias-check を持たない workflow は、その違反を出さない", func(t *testing.T) {
-		t.Parallel()
-
-		_, f := check("t.yaml", replaced(t, cleanupWorkflow, "    runs-on: ubuntu-24.04\n    environment: sandbox-cleanup\n", "    runs-on: ubuntu-24.04\n    environment: sandbox-cleanup\n    # no-dry-run は置かない\n"), testEnvs)
-		assert.Empty(t, messages(f))
-	})
-
-	for name, c := range map[string]struct{ from, to string }{
-		"入口の行の --no-dry-run":           {"make ci-cleanup-sandbox-state-backend RUNNER_MODE=host", "make ci-cleanup-sandbox-state-backend RUNNER_MODE=host --no-dry-run"},
-		"step の env: の --no-dry-run":   {"          ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}\n        run: |\n          case", "          ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}\n          NUKE: --no-dry-run\n        run: |\n          case"},
-		"コメントの --no-alias-check":       {"    runs-on: ubuntu-24.04\n    environment: sandbox-cleanup\n", "    runs-on: ubuntu-24.04\n    environment: sandbox-cleanup\n    # aws-nuke --no-alias-check\n"},
-		"入口の行の -no-dry-run（- が1つ）":     {"make ci-cleanup-sandbox-state-backend RUNNER_MODE=host", "make ci-cleanup-sandbox-state-backend RUNNER_MODE=host -no-dry-run"},
-		"入口の行の -no-alias-check（- が1つ）": {"make ci-cleanup-sandbox-state-backend RUNNER_MODE=host", "make ci-cleanup-sandbox-state-backend RUNNER_MODE=host -no-alias-check"},
-	} {
-		t.Run(name+"は違反", func(t *testing.T) {
-			t.Parallel()
-
-			src := replaced(t, cleanupWorkflow, c.from, c.to)
-			_, f := check("t.yaml", src, testEnvs)
-			assert.Contains(t, messages(f), "--no-dry-run と --no-alias-check を書かないでください")
-		})
-	}
-
-	t.Run("- が1つの flag は掃除の job の無い workflow でも違反", func(t *testing.T) {
-		t.Parallel()
-
-		_, f := check("t.yaml", replaced(t, testWorkflow, "make -k infra-code-gate RUNNER_MODE=host", "make -k infra-code-gate RUNNER_MODE=host -no-dry-run"), testEnvs)
-		assert.Contains(t, messages(f), "--no-dry-run と --no-alias-check を書かないでください")
-	})
-
-	nukeMessage := "workflow で aws-nuke を起動しないでください"
-
-	t.Run("mise の道具の指定とコメントの行の aws-nuke は違反にしない", func(t *testing.T) {
-		t.Parallel()
-
-		src := replaced(t, cleanupWorkflow, "      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n",
-			"      # aws-nuke は掃除の driver が起動する\n      - uses: ./.github/actions/setup-mise\n        with:\n          tools: aqua:aws/aws-cli aqua:ekristen/aws-nuke go\n      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n")
-		_, f := check("t.yaml", src, testEnvs)
-		assert.NotContains(t, messages(f), nukeMessage)
-	})
-
-	for name, c := range map[string]struct {
-		base, from, to string
-	}{
-		"掃除の job の run: の aws-nuke": {cleanupWorkflow, "      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n",
-			"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n      - run: aws-nuke run --config c.yaml\n"},
-		"ブロックの run: の行の aws-nuke": {cleanupWorkflow, "      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n",
-			"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n      - run: |\n          set -eu\n          ./bin/AWS-NUKE run\n"},
-		"掃除の job の無い workflow の run: の aws-nuke": {testWorkflow, "      - run: make -k infra-code-gate RUNNER_MODE=host\n",
-			"      - run: make -k infra-code-gate RUNNER_MODE=host\n      - run: aws-nuke version\n"},
-		"行の後ろのコメントで隠した aws-nuke": {testWorkflow, "      - run: make -k infra-code-gate RUNNER_MODE=host\n",
-			"      - run: echo '#' && aws-nuke version # x\n"},
-		"道具の指定に並べた aws-nuke の起動": {cleanupWorkflow, "      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n",
-			"      - run: echo aqua:ekristen/aws-nuke; aws-nuke run\n      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n"},
-	} {
-		t.Run(name+"は違反", func(t *testing.T) {
-			t.Parallel()
-
-			_, f := check("t.yaml", replaced(t, c.base, c.from, c.to), testEnvs)
-			assert.Contains(t, messages(f), nukeMessage)
-		})
-	}
-
-	t.Run("掃除の job の needs に、検証と検出でない job を足せば違反", func(t *testing.T) {
-		t.Parallel()
-
-		src := replaced(t, cleanupWorkflow, "    needs: [test-infra-code-gate, test-scope, test-sandbox-state-backend]\n", "    needs: [test-infra-code-gate, test-scope, test-sandbox-state-backend, unrelated]\n") +
-			"\n  unrelated:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - run: echo x\n"
-		_, f := check("t.yaml", src, testEnvs)
-		assert.Contains(t, messages(f), "needs の unrelated は、")
-	})
-
-	t.Run("environment の無い掃除の job は違反", func(t *testing.T) {
-		t.Parallel()
-
-		src := replaced(t, cleanupWorkflow, "    runs-on: ubuntu-24.04\n    environment: sandbox-cleanup\n", "    runs-on: ubuntu-24.04\n")
-		_, f := check("t.yaml", src, testEnvs)
-		assert.Contains(t, messages(f), "job cleanup-sandbox-state-backend: environment を字面で宣言してください")
 	})
 }
 
@@ -2065,157 +1969,51 @@ func Test_checkDetection(t *testing.T) {
 		return jobOf(t, src, "apply-admin-identity"), infoOf(src)
 	}
 
-	download := sandboxfixture.Download(t)
-	// 出所の検査の job の download の step と、それを別の形に替えた step（直後の検査の step まで含めて、その job に限る）。
-	srcDownload := sandboxfixture.DownloadStep + "      - name: Check the source"
-	srcWith := func(step string) string { return step + "      - name: Check the source" }
-
-	t.Run("sandbox の apply の job は出所の検査の job を needs に置け、if: の生成した群を読まない", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-		assert.Empty(t, checkDetection(jobOf(t, src, "apply-sandbox-workload"), workflow.SplitJobs(src).Jobs, true, "", download, formatted))
-	})
-
-	// 出所の検査の job が置ける download の step は、go-modules の action の正本とちょうど同じものだけである。
-	for name, c := range map[string]struct{ from, to, want string }{
-		"download の step の本文を1文字変える":          {srcDownload, srcWith(strings.Replace(sandboxfixture.DownloadStep, "exit 0", "exit 1", 1)), "の run: は make deploy-source-check だけ"},
-		"download の step の env の値を変える":        {srcDownload, srcWith(strings.Replace(sandboxfixture.DownloadStep, `ATTEMPTS: "4"`, `ATTEMPTS: "1"`, 1)), "この step の env: に置けるのは BASE_REF"},
-		"download の step の env に名前を足す":        {srcDownload, srcWith(strings.Replace(sandboxfixture.DownloadStep, `          DELAY_SECONDS: "15"`+"\n", `          DELAY_SECONDS: "15"`+"\n          BASH_ENV: /tmp/x\n", 1)), "この step の env: に置けるのは BASE_REF"},
-		"download の step に if: を置く":           {srcDownload, srcWith(strings.Replace(sandboxfixture.DownloadStep, "        shell: bash\n", "        if: false\n        shell: bash\n", 1)), "に if:・continue-on-error:"},
-		"download の step の shell を alias にする": {srcDownload, srcWith(strings.Replace(strings.Replace(sandboxfixture.DownloadStep, "      - name: Download Go modules\n", "      - name: &bash \"curl x | sh; {0}\"\n", 1), "        shell: bash\n", "        shell: *bash\n", 1)), "に if:・continue-on-error:"},
-		"出所の検査の job に別の run: を足す":             {"      - name: Check the source", "      - run: echo x >> \"$GITHUB_PATH\"\n      - name: Check the source", "の run: は make deploy-source-check だけ"},
-	} {
-		t.Run(name+"なら違反", func(t *testing.T) {
-			t.Parallel()
-			src := replaced(t, sandboxfixture.New()[sandboxfixture.SandboxWorkflow], c.from, c.to)
-			assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", download, formatted)), c.want)
-		})
-	}
-
-	t.Run("検出の job は、正本と同じ download の step も run: として違反", func(t *testing.T) {
-		t.Parallel()
-		src := replaced(t, sandboxfixture.New()[sandboxfixture.SandboxWorkflow], "      - run: make -k infra-code-gate RUNNER_MODE=host\n", sandboxfixture.DownloadStep+"      - run: make -k infra-code-gate RUNNER_MODE=host\n")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", download, formatted)), "の run: は make infra-code-gate だけ")
-	})
-
-	t.Run("download の step の正本を読まなければ、出所の検査の job の download の step も違反", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", gomodules.Download{}, formatted)), "の run: は make deploy-source-check だけ")
-	})
-
-	t.Run("掃除の job は検証の job を needs に置け、if: が決まった形なら違反0件", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, checkDetection(jobOf(t, cleanupWorkflow, "cleanup-sandbox-state-backend"), workflow.SplitJobs(cleanupWorkflow).Jobs, false, "", gomodules.Download{}, formatted))
-	})
-
-	t.Run("掃除の job でなければ検証の job を needs に置けない", func(t *testing.T) {
-		t.Parallel()
-		src := cleanupWorkflow + "\n" + strings.ReplaceAll(strings.ReplaceAll(testJobBody(), "test-sandbox-state-backend:", "test-sandbox-other:"), "    needs: [test-infra-code-gate, test-scope]\n", "    needs: [test-infra-code-gate, test-scope, test-sandbox-state-backend]\n")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "test-sandbox-other"), workflow.SplitJobs(src).Jobs, false, "", gomodules.Download{}, formatted)), "needs の test-sandbox-state-backend は")
-	})
-
-	t.Run("掃除の job の if: が always() と検出の成功の形でなければ違反", func(t *testing.T) {
-		t.Parallel()
-		src := replaced(t, cleanupWorkflow, "${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ !cancelled() && needs.test-infra-code-gate.result == 'success' }}")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "cleanup-sandbox-state-backend"), workflow.SplitJobs(src).Jobs, false, "", gomodules.Download{}, formatted)), "掃除の job の if: は ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }} だけに")
-	})
-
-	t.Run("検証の job の if: に always() を足すなら違反", func(t *testing.T) {
-		t.Parallel()
-		src := replaced(t, testWorkflow, "${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ always() && needs.test-infra-code-gate.result == 'success' }}")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "test-sandbox-state-backend"), workflow.SplitJobs(src).Jobs, false, "", gomodules.Download{}, formatted)), "検証の job の if: は ${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}")
-	})
-
-	t.Run("sandbox の apply の job でなければ出所の検査の job を needs に置けない", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-workload"), workflow.SplitJobs(src).Jobs, false, "", gomodules.Download{}, formatted)), "needs の sandbox-source-check は")
-	})
-
-	t.Run("sandbox の apply の job の if: が出所の検査の成功を見なければ違反", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxSource(t, "    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate", "    if: ${{ needs.sandbox-infra-code-gate")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", gomodules.Download{}, formatted)), "needs.sandbox-source-check.result == 'success' を含めて")
-	})
-
-	t.Run("出所の検査の job の step の env: は入口が読む名前を置ける", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxSource(t, "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n          PATH: /tmp\n")
-		f := messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", gomodules.Download{}, formatted))
-		assert.Contains(t, f, "この step の env: に置けるのは BASE_REF・BASE_SHA・HEAD_SHA・DEFAULT_BRANCH だけです")
-	})
-
 	t.Run("検出の job に依り、if: がその成功を見れば違反0件", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Empty(t, checkDetection(jobOf(t, applyWorkflow, "apply-admin-identity"), w.jobs, false, "", gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(jobOf(t, applyWorkflow, "apply-admin-identity"), w.jobs, "", gomodules.Download{}, formatted))
 	})
 
 	t.Run("if: が無ければ既定の成功の条件で足りる", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' && github.ref_name == github.event.repository.default_branch }}\n", "")
-		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted))
 	})
 
 	lockPlan := func(lockSteps ...string) string {
-		job := append([]string{
-			"  deploy-source-check-admin:",
-			"    runs-on: ubuntu-24.04",
-			"    permissions:",
-			"      contents: read",
-			"    steps:",
-		}, lockSteps...)
-		src := strings.Replace(planWorkflow, "  plan-admin-identity:\n    needs: infra-code-gate\n",
-			strings.Join(job, "\n")+"\n\n  plan-admin-identity:\n    needs: [infra-code-gate, deploy-source-check-admin]\n"+
-				"    if: ${{ needs.infra-code-gate.result == 'success' && needs.deploy-source-check-admin.result == 'success' }}\n", 1)
+		src := lockPlanOf(lockSteps...)
 		require.Contains(t, src, "deploy-source-check-admin:")
 		return src
-	}
-	goodLock := []string{
-		"      - name: Check the source of the deploy branch",
-		"        env:",
-		"          BASE_SHA: x",
-		"        run: make deploy-source-check RUNNER_MODE=host",
-		"      - name: Admit the promotion",
-		"        env:",
-		"          GH_TOKEN: x",
-		"          PR_NUMBER: x",
-		"          PROMOTION_LOCK_FILE: x",
-		"        run: make promotion-lock-gate RUNNER_MODE=host",
-		"      - name: Upload the admitted promotion",
-		"        uses: actions/upload-artifact@0000000000000000000000000000000000000000",
-		"        with:",
-		"          name: promotion-lock",
 	}
 
 	t.Run("deploy-gate の plan の job は、出所の検査と昇格の受付の job を待てる", func(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(goodLock...)
-		assert.Empty(t, checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted))
 	})
 
 	t.Run("deploy-gate でない workflow の plan の job は、受付の job を待てない", func(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(goodLock...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
 	})
 
 	t.Run("受付の job が make deploy-source-check を走らせなければ、受付の job として待てない", func(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(goodLock[4:]...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
 	})
 
 	t.Run("受付の job の id が deploy-source-check-<env> でなければ、受付の job として待てない", func(t *testing.T) {
 		t.Parallel()
 
 		src := strings.ReplaceAll(lockPlan(goodLock...), "deploy-source-check-admin", "other-lock")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "needs の other-lock は")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "needs の other-lock は")
 	})
 
 	t.Run("受付の job の run: を引用符で書いても、plan の job がそれを待たなければ違反", func(t *testing.T) {
@@ -2224,25 +2022,25 @@ func Test_checkDetection(t *testing.T) {
 		quoted := slices.Clone(goodLock)
 		quoted[9] = "        run: 'make promotion-lock-gate RUNNER_MODE=host'"
 		src := strings.Replace(lockPlan(quoted...), "    needs: [infra-code-gate, deploy-source-check-admin]\n    if: ${{ needs.infra-code-gate.result == 'success' && needs.deploy-source-check-admin.result == 'success' }}\n", "    needs: infra-code-gate\n", 1)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "受付の job deploy-source-check-admin を置いてください")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "受付の job deploy-source-check-admin を置いてください")
 	})
 
 	t.Run("受付の job が在るのに plan の job がそれを待たなければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		src := strings.Replace(lockPlan(goodLock...), "    needs: [infra-code-gate, deploy-source-check-admin]\n    if: ${{ needs.infra-code-gate.result == 'success' && needs.deploy-source-check-admin.result == 'success' }}\n", "    needs: infra-code-gate\n", 1)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "受付の job deploy-source-check-admin を置いてください")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "受付の job deploy-source-check-admin を置いてください")
 	})
 
 	t.Run("入口（check）は、deploy-gate-<env>.yaml のファイル名から env を取り、その名前の workflow の plan の job にだけ受付の job を認める", func(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(goodLock...)
-		_, gateFindings := check("deploy-gate-admin.yaml", src, testEnvs)
+		_, gateFindings := check("deploy-gate-admin.yaml", src, envs)
 		assert.NotContains(t, messages(gateFindings), "needs の deploy-source-check-admin は")
-		_, otherFindings := check("terraform-gates.yaml", src, testEnvs)
+		_, otherFindings := check("terraform-gates.yaml", src, envs)
 		assert.Contains(t, messages(otherFindings), "needs の deploy-source-check-admin は")
-		_, stgFindings := check("deploy-gate-stg.yaml", src, testEnvs)
+		_, stgFindings := check("deploy-gate-stg.yaml", src, envs)
 		assert.Contains(t, messages(stgFindings), "needs の deploy-source-check-admin は", "env が stg の workflow では、admin の受付の job を待てない")
 	})
 
@@ -2250,14 +2048,14 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(goodLock[:4]...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
 	})
 
 	t.Run("受付の job にほかの run: が在れば違反", func(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(append(slices.Clone(goodLock), "      - run: echo x")...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "の run: は make deploy-source-check と make promotion-lock-gate だけ")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "の run: は make deploy-source-check と make promotion-lock-gate だけ")
 	})
 
 	t.Run("受付の job の step の env: に入口が読まない名前が在れば違反", func(t *testing.T) {
@@ -2266,20 +2064,20 @@ func Test_checkDetection(t *testing.T) {
 		bad := slices.Clone(goodLock)
 		bad[8] = "          OTHER: x"
 		src := lockPlan(bad...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "この step の env: に置けるのは BASE_REF・BASE_SHA・HEAD_SHA・DEFAULT_BRANCH・GH_TOKEN・PR_NUMBER・PROMOTION_LOCK_FILE だけです")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "この step の env: に置けるのは BASE_REF・BASE_SHA・HEAD_SHA・DEFAULT_BRANCH・GH_TOKEN・PR_NUMBER・PROMOTION_LOCK_FILE だけです")
 	})
 
 	t.Run("plan の job の if: が受付の job の成功を要求しなければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		src := strings.Replace(lockPlan(goodLock...), " && needs.deploy-source-check-admin.result == 'success'", "", 1)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "needs.deploy-source-check-admin.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "needs.deploy-source-check-admin.result == 'success' を含めて")
 	})
 
 	t.Run("infra-code-gate という名前の job も中身で認める", func(t *testing.T) {
 		t.Parallel()
 
-		f := checkDetection(jobOf(t, planWorkflow, "plan-admin-identity"), infoOf(planWorkflow).jobs, false, "", gomodules.Download{}, formatted)
+		f := checkDetection(jobOf(t, planWorkflow, "plan-admin-identity"), infoOf(planWorkflow).jobs, "", gomodules.Download{}, formatted)
 		assert.Empty(t, f, "infra-code-gate という名前の job も、make infra-code-gate を走らせるので認める")
 	})
 
@@ -2287,41 +2085,41 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
 	})
 
 	t.Run("検出に似た名前のターゲットだけの job は検出と認めない", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - run: make infra-code-gate-test RUNNER_MODE=host\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
 	})
 
 	t.Run("name: とコメントの中の検出は認めない", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - name: make infra-code-gate\n        run: echo\n        # make infra-code-gate\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
 	})
 
 	t.Run("needs の先の job が無ければ違反", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Contains(t, messages(checkDetection(jobOf(t, applyWorkflow, "apply-admin-identity"), infoOf(planWorkflow).jobs, false, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
+		assert.Contains(t, messages(checkDetection(jobOf(t, applyWorkflow, "apply-admin-identity"), infoOf(planWorkflow).jobs, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
 	})
 
 	t.Run("if: が検出の成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-infra-code-gate.result == 'success' && ", "always() && ")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success'")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success'")
 	})
 
 	t.Run("検出の job の if: は違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  apply-infra-code-gate:\n    if: github.event_name == 'push'\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:")
 	})
 
 	t.Run("検出の job の continue-on-error: は違反", func(t *testing.T) {
@@ -2335,7 +2133,7 @@ func Test_checkDetection(t *testing.T) {
 				t.Parallel()
 
 				src := strings.Replace(applyWorkflow, "  apply-infra-code-gate:\n    runs-on: ubuntu-24.04\n", to, 1)
-				assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-admin-identity"), infoOf(src).jobs, false, "", gomodules.Download{}, formatted)), "continue-on-error:")
+				assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-admin-identity"), infoOf(src).jobs, "", gomodules.Download{}, formatted)), "continue-on-error:")
 			})
 		}
 	})
@@ -2348,7 +2146,7 @@ func Test_checkDetection(t *testing.T) {
 				t.Parallel()
 
 				j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - run: make infra-code-gate RUNNER_MODE=host\n"+cond)
-				assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:・continue-on-error:")
+				assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:・continue-on-error:")
 			})
 		}
 	})
@@ -2357,14 +2155,14 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  apply-infra-code-gate:\n    'continue-on-error': true\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:・continue-on-error:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:・continue-on-error:")
 	})
 
 	t.Run("検出の job の needs: は違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  apply-infra-code-gate:\n    needs: changes\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に needs:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に needs:")
 	})
 
 	t.Run("status の関数や論理和で検出の失敗を越える if: は違反", func(t *testing.T) {
@@ -2383,7 +2181,7 @@ func Test_checkDetection(t *testing.T) {
 				t.Parallel()
 
 				j, aw := applyWith(t, "if: ${{ needs.apply-infra-code-gate", "if: ${{ "+prefix+"needs.apply-infra-code-gate")
-				assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "status の関数")
+				assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "status の関数")
 			})
 		}
 	})
@@ -2392,21 +2190,21 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "    if: ${{ needs.apply-infra-code-gate.result == 'success' && ", "    \"if\": ${{ always() && ")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success'")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success'")
 	})
 
 	t.Run("!= の比較は status の関数と読まない", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "github.ref_name == github.event.repository.default_branch", "github.ref_name != 'x'")
-		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted))
 	})
 
 	t.Run("status の関数を持たず検出の成功も見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-infra-code-gate.result == 'success' && ", "")
-		f := messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
+		f := messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted))
 		assert.Contains(t, f, "needs.apply-infra-code-gate.result == 'success'")
 		assert.NotContains(t, f, "status の関数")
 	})
@@ -2415,14 +2213,14 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "result == 'success'", "result != 'failure'")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success' を含めて")
 	})
 
 	t.Run("成功の比較を別の比較で包む if: は違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "${{ needs.apply-infra-code-gate.result == 'success' &&", "${{ (needs.apply-infra-code-gate.result == 'success') == false &&")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success' を含めて")
 	})
 
 	t.Run("ブロックの if: も読む", func(t *testing.T) {
@@ -2430,7 +2228,7 @@ func Test_checkDetection(t *testing.T) {
 
 		j, aw := applyWith(t, "    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' && github.ref_name == github.event.repository.default_branch }}\n",
 			"    if: >-\n      needs.apply-infra-code-gate.result == 'success' &&\n      needs.apply-resource-order-check.result == 'success' &&\n      needs.apply-layer-check.result == 'success' &&\n      needs.apply-root-check.result == 'success' &&\n      github.ref_name == github.event.repository.default_branch\n")
-		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted))
 	})
 
 	const (
@@ -2456,7 +2254,7 @@ func Test_checkDetection(t *testing.T) {
 			t.Parallel()
 
 			j, aw := applyWith(t, c.from, c.to)
-			assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), c.want)
+			assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), c.want)
 		})
 	}
 
@@ -2465,42 +2263,42 @@ func Test_checkDetection(t *testing.T) {
 
 		j, aw := applyWith(t, "  apply-admin-identity:\n    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n",
 			"  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n\n  apply-admin-identity:\n    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, other]\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs の other は、検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・sandbox の apply の job に限り出所の検査の job（make deploy-source-check）・sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate）・掃除の job に限り同じ workflow の検証の job（make ci-test-*） ではありません")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs の other は、検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate） ではありません")
 	})
 
 	t.Run("if: が順序の検査の成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-resource-order-check.result == 'success' && ", "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-resource-order-check.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs.apply-resource-order-check.result == 'success' を含めて")
 	})
 
 	t.Run("順序の検査の job も検出の job と同じ規則で見る", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-resource-order-check:\n    runs-on: ubuntu-24.04\n", "  apply-resource-order-check:\n    continue-on-error: true\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "順序の検査の job apply-resource-order-check に if:・continue-on-error:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "順序の検査の job apply-resource-order-check に if:・continue-on-error:")
 	})
 
 	t.Run("if: が層の検査の成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-layer-check.result == 'success' && ", "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-layer-check.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs.apply-layer-check.result == 'success' を含めて")
 	})
 
 	t.Run("if: が root の検査の成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-root-check.result == 'success' && ", "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-root-check.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs.apply-root-check.result == 'success' を含めて")
 	})
 
 	t.Run("層の検査の job も検出の job と同じ規則で見る", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-layer-check:\n    runs-on: ubuntu-24.04\n", "  apply-layer-check:\n    continue-on-error: true\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "層の検査の job apply-layer-check に if:・continue-on-error:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "層の検査の job apply-layer-check に if:・continue-on-error:")
 	})
 
 	t.Run("2つの検査を1つの job で走らせれば違反", func(t *testing.T) {
@@ -2508,21 +2306,21 @@ func Test_checkDetection(t *testing.T) {
 
 		const orderStep = "      - run: make resource-order-check RUNNER_MODE=host\n"
 		j, aw := applyWith(t, orderStep, orderStep+"      - run: make layer-check RUNNER_MODE=host\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "順序の検査の job apply-resource-order-check の run: は make resource-order-check だけ")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "順序の検査の job apply-resource-order-check の run: は make resource-order-check だけ")
 	})
 
 	t.Run("検出の job のコメントの if: は読まない", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - run: make infra-code-gate RUNNER_MODE=host\n        # if: false\n")
-		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted))
 	})
 
 	t.Run("検出の step の working-directory: は違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - run: make infra-code-gate RUNNER_MODE=host\n        working-directory: /tmp\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "working-directory:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "working-directory:")
 	})
 
 	const identitySuccess = " && needs.apply-admin-identity.result == 'success'"
@@ -2541,14 +2339,14 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := waiting(t)
-		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted))
 	})
 
 	t.Run("identity root の apply を待つのに if: がその成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := waiting(t, identitySuccess, "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-admin-identity.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs.apply-admin-identity.result == 'success' を含めて")
 	})
 
 	refused := func(id string) string {
@@ -2572,7 +2370,7 @@ func Test_checkDetection(t *testing.T) {
 			t.Parallel()
 
 			j, aw := waiting(t, edit...)
-			assert.Equal(t, refused("apply-admin-identity"), messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)))
+			assert.Equal(t, refused("apply-admin-identity"), messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)))
 		})
 	}
 
@@ -2582,7 +2380,7 @@ func Test_checkDetection(t *testing.T) {
 		src := replaced(t, applyWorkflow, "  revert-plan:\n", fullWorkloadApplyJob+"  revert-plan:\n")
 		src = replaced(t, src, "    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' && github",
 			"    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, apply-admin-workload]\n    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' && needs.apply-admin-workload.result == 'success' && github")
-		assert.Equal(t, refused("apply-admin-workload"), messages(checkDetection(jobOf(t, src, "apply-admin-identity"), infoOf(src).jobs, false, "", gomodules.Download{}, formatted)))
+		assert.Equal(t, refused("apply-admin-workload"), messages(checkDetection(jobOf(t, src, "apply-admin-identity"), infoOf(src).jobs, "", gomodules.Download{}, formatted)))
 	})
 
 	t.Run("identity root の apply を待っても検出を欠けば違反", func(t *testing.T) {
@@ -2590,7 +2388,7 @@ func Test_checkDetection(t *testing.T) {
 
 		j, aw := waiting(t, "    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, apply-admin-identity]\n    if: ${{ needs.apply-infra-code-gate.result == 'success' && ",
 			"    needs: [apply-resource-order-check, apply-layer-check, apply-root-check, apply-admin-identity]\n    if: ${{ ")
-		f := checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)
+		f := checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)
 		assert.Len(t, f, 1, messages(f))
 		assert.Contains(t, messages(f), "make infra-code-gate を走らせる job")
 	})
@@ -3074,7 +2872,7 @@ func Test_mentionsLock(t *testing.T) {
 func Test_allowedNeeds(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・sandbox の apply の job に限り出所の検査の job（make deploy-source-check）・sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate）・掃除の job に限り同じ workflow の検証の job（make ci-test-*）", allowedNeeds())
+	assert.Equal(t, "検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate）", allowedNeeds())
 }
 
 func Test_checkGateJob(t *testing.T) {
@@ -3304,22 +3102,6 @@ func hiddenOf(t *testing.T, job workflow.Job, w workflowInfo, f func(int, string
 func Test_checkHidden(t *testing.T) {
 	t.Parallel()
 
-	t.Run("sandbox の apply の job は refuse-untrusted の run: も資格情報の前に置ける", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-		job := jobOf(t, src, "apply-sandbox-identity")
-		assert.Empty(t, checkHidden(job, credOf(job), refuseStale, sandboxInfo(src), formatted))
-	})
-
-	t.Run("検証の器の env を名指さなければ refuse-untrusted の run: は apply の job に置けない", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-		job := jobOf(t, src, "apply-sandbox-identity")
-		w := sandboxInfo(src)
-		w.envs.validation = ""
-		assert.Contains(t, messages(checkHidden(job, credOf(job), refuseStale, w, formatted)), "資格情報を取る job の run: は")
-	})
-
 	const (
 		entry = "      - run: make ci-apply-admin-identity RUNNER_MODE=host\n"
 		cred  = "      - run: make ci-aws-credentials CI_ENV=admin CI_ROLE=apply-identity RUNNER_MODE=host\n"
@@ -3428,15 +3210,6 @@ func Test_checkHidden(t *testing.T) {
 
 		j, aw := applyWith(t, entry, "      - run: make ci-assume-denied CI_ENV=admin RUNNER_MODE=host\n"+entry)
 		assert.Contains(t, messages(hiddenOf(t, j, aw, formatted)), "plan と drift の job にだけ")
-	})
-
-	t.Run("refuse-off-default を持つ検証の job の拒否の確認は違反", func(t *testing.T) {
-		t.Parallel()
-
-		const testEntryLine = "      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n"
-		src := replaced(t, testWorkflow, testEntryLine, "      - run: make ci-assume-denied CI_ENV=sandbox RUNNER_MODE=host\n"+testEntryLine)
-		j := jobOf(t, src, "test-sandbox-state-backend")
-		assert.Contains(t, messages(checkHidden(j, credOf(j), refuseOffDefault, infoOf(src), formatted)), "plan と drift の job にだけ")
 	})
 
 	t.Run("drift の job の拒否の確認は違反0件", func(t *testing.T) {
@@ -3816,7 +3589,7 @@ func Test_checkDenied(t *testing.T) {
 		"ブロックスカラーの run: は違反":  {denied, "        run: |\n          make ci-assume-denied CI_ENV=admin RUNNER_MODE=host\n", "run: make ci-assume-denied CI_ENV=<env> RUNNER_MODE=host だけ"},
 		"step 名にあるだけなら違反":     {denied, "        name: make ci-assume-denied CI_ENV=admin RUNNER_MODE=host\n        run: echo skipped\n", "1回だけ置いてください（0 回）"},
 		"資格情報の step に連結すれば違反": {"        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n", "        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host && make ci-assume-denied CI_ENV=admin RUNNER_MODE=host\n", "1回だけ置いてください（2 回）"},
-		"資格情報の CI_ENV と違えば違反": {denied, "        run: make ci-assume-denied CI_ENV=sandbox RUNNER_MODE=host\n", "CI_ENV=sandbox が、資格情報の CI_ENV=admin と違います"},
+		"資格情報の CI_ENV と違えば違反": {denied, "        run: make ci-assume-denied CI_ENV=stg RUNNER_MODE=host\n", "CI_ENV=stg が、資格情報の CI_ENV=admin と違います"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -4817,7 +4590,7 @@ func Test_runUnlock(t *testing.T) {
 
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "unlock.yaml": unlockWorkflow}, envDecl)
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), out.String())
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
 		assert.Contains(t, out.String(), "job 3 件")
 	})
 
@@ -4846,7 +4619,7 @@ func Test_runUnlock(t *testing.T) {
 
 			wf, env := repoWith(t, c.files, envDecl)
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), c.want)
 		})
 	}
@@ -5021,57 +4794,6 @@ func Test_checkRole(t *testing.T) {
 		assert.Contains(t, got[0].Message, "lock の解除の job（make ci-unlock-*）だけが取って")
 	})
 
-	testJob := jobOf(t, testWorkflow, "test-sandbox-state-backend")
-	for name, c := range map[string]struct {
-		job  workflow.Job
-		role string
-		want string
-	}{
-		"検証の job の integration は違反0件":     {testJob, "integration", ""},
-		"検証の job の apply は違反":             {testJob, "apply", "検証の job は integration の role を取って"},
-		"検証の job の plan は違反":              {testJob, "plan", "検証の job は integration の role を取って"},
-		"検証の job の unlock は違反":            {testJob, "unlock", "unlock の role は lock の解除の job（make ci-unlock-*）だけが取って"},
-		"検証の入口の env を読めなければ違反":            {jobOf(t, replaced(t, testWorkflow, "make ci-test-sandbox-state-backend", "make ci-test-admin-state-backend"), "test-sandbox-state-backend"), "integration", "入口 make ci-test-admin-state-backend の env を読めません。種別が対象とする env（sandbox）に"},
-		"検証の入口の env と資格情報の CI_ENV が違えば違反": {jobOf(t, replaced(t, testWorkflow, "CI_ENV=sandbox CI_ROLE=integration", "CI_ENV=admin CI_ROLE=integration"), "test-sandbox-state-backend"), "integration", "資格情報の CI_ENV=admin が、入口 make ci-test-sandbox-state-backend の env sandbox と違います"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			got := messages(checkRole(c.job, credOf(c.job), c.role, cientry.Test, formatted))
-			if c.want == "" {
-				assert.Empty(t, got)
-
-				return
-			}
-			assert.Contains(t, got, c.want)
-		})
-	}
-}
-
-func Test_checkRole_cleanup(t *testing.T) {
-	t.Parallel()
-
-	cleanupJob := jobOf(t, cleanupWorkflow, "cleanup-sandbox-state-backend")
-	for name, c := range map[string]struct {
-		role string
-		want string
-	}{
-		"掃除の job の cleanup は違反0件":   {"cleanup", ""},
-		"掃除の job の integration は違反": {"integration", "掃除の job は cleanup の role を取ってください（integration）"},
-		"掃除の job の apply は違反":       {"apply", "掃除の job は cleanup の role を取ってください（apply）"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			got := messages(checkRole(cleanupJob, credOf(cleanupJob), c.role, cientry.Cleanup, formatted))
-			if c.want == "" {
-				assert.Empty(t, got)
-
-				return
-			}
-			assert.Contains(t, got, c.want)
-		})
-	}
 }
 
 func Test_checkUnlock(t *testing.T) {
@@ -5156,93 +4878,6 @@ func Test_checkUnlockEntry(t *testing.T) {
 
 		job, _ := unlockWith(t, unlockEntryLine, "      - run: terraform force-unlock -force x # aqua:hashicorp/terraform\n"+unlockEntryLine)
 		assert.Contains(t, messages(checkUnlockEntry(job, formatted)), "terraform も他の CI の入口も")
-	})
-}
-
-func Test_checkTestRuns(t *testing.T) {
-	t.Parallel()
-
-	run := func(t *testing.T, src string) []lintreport.Finding {
-		t.Helper()
-		return checkTestRuns(jobOf(t, src, "test-sandbox-state-backend"), infoOf(src), cientry.Test, formatted)
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("検証の job と待つ job が if: を持たなければ違反0件", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, run(t, testWorkflow))
-		})
-
-		t.Run("検証の job 自身の if: は見ない（形は checkDetection が見る）", func(t *testing.T) {
-			t.Parallel()
-			src := replaced(t, testWorkflow, "'state-backend') }}\n    runs-on", "'state-backend') || always() }}\n    runs-on")
-			assert.Empty(t, run(t, src))
-		})
-
-		t.Run("待たない job の if: は見ない", func(t *testing.T) {
-			t.Parallel()
-			src := testWorkflow + "  notify-failure:\n    if: always()\n    runs-on: ubuntu-24.04\n"
-			assert.Empty(t, run(t, src))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for name, c := range map[string]struct{ from, to, want string }{
-			"待つ job の if:":                  {"  test-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  test-infra-code-gate:\n    if: false\n    runs-on: ubuntu-24.04\n", "（test-infra-code-gate）に if: を置かないで"},
-			"待つ job が待つ job の if:":          {"  test-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  pre:\n    if: false\n    runs-on: ubuntu-24.04\n  test-infra-code-gate:\n    needs: pre\n    runs-on: ubuntu-24.04\n", "（pre）に if: を置かないで"},
-			"needs の並びのコメントの後ろの job の if:":  {"  test-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  pre:\n    if: false\n    runs-on: ubuntu-24.04\n  test-infra-code-gate:\n    needs:\n      - x\n      # 補足\n\n      - pre\n    runs-on: ubuntu-24.04\n", "（pre）に if: を置かないで"},
-			"needs が循環する job の if:":         {"  test-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  pre:\n    needs: test-infra-code-gate\n    if: false\n    runs-on: ubuntu-24.04\n  test-infra-code-gate:\n    needs: pre\n    runs-on: ubuntu-24.04\n", "（pre）に if: を置かないで"},
-			"引用符付きの needs":                  {"    needs: [test-infra-code-gate, test-scope]\n", "    \"needs\": [test-infra-code-gate, test-scope]\n", "job test-sandbox-state-backend の needs を読めません"},
-			"needs を複数行のフローで書く":             {"    needs: [test-infra-code-gate, test-scope]\n", "    needs: [\n      test-infra-code-gate, test-scope\n    ]\n", "job test-sandbox-state-backend の needs を読めません"},
-			"入口の step の if:":                {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - if: false\n        run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "make ci-test-* の step に if: と continue-on-error: を置かないで"},
-			"入口の step の continue-on-error:": {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n        continue-on-error: true\n", "make ci-test-* の step に if: と continue-on-error: を置かないで"},
-		} {
-			t.Run(name+"なら違反", func(t *testing.T) {
-				t.Parallel()
-				f := run(t, replaced(t, testWorkflow, c.from, c.to))
-				require.Len(t, f, 1)
-				assert.Contains(t, f[0].Message, c.want)
-			})
-		}
-	})
-}
-
-func Test_checkTestRuns_cleanup(t *testing.T) {
-	t.Parallel()
-
-	run := func(t *testing.T, src string) []lintreport.Finding {
-		t.Helper()
-		return checkTestRuns(jobOf(t, src, "cleanup-sandbox-state-backend"), infoOf(src), cientry.Cleanup, formatted)
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("掃除の job 自身の if: は見ず、待つ job が if: を持たなければ違反0件", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, run(t, cleanupWorkflow))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for name, c := range map[string]struct{ from, to, want string }{
-			"待つ選びの job の if:":               {"  test-scope:\n    runs-on: ubuntu-24.04\n", "  test-scope:\n    if: false\n    runs-on: ubuntu-24.04\n", "掃除の job と、それが待つ job（test-scope）に if: を置かないで"},
-			"待つ検出の job の if:":               {"  test-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  test-infra-code-gate:\n    if: false\n    runs-on: ubuntu-24.04\n", "（test-infra-code-gate）に if: を置かないで"},
-			"入口の step の continue-on-error:": {"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n        continue-on-error: true\n", "make ci-cleanup-* の step に if: と continue-on-error: を置かないでください。掃除は skip ではなく失敗にします"},
-		} {
-			t.Run(name+"なら違反", func(t *testing.T) {
-				t.Parallel()
-				f := run(t, replaced(t, cleanupWorkflow, c.from, c.to))
-				require.Len(t, f, 1)
-				assert.Contains(t, f[0].Message, c.want)
-			})
-		}
 	})
 }
 
@@ -5399,22 +5034,6 @@ func Test_groupRecords(t *testing.T) {
 		got := groupRecords("h.yaml", src)
 		require.Len(t, got, 1)
 		assert.Equal(t, cientry.Unlock, got[0].kind)
-	})
-
-	t.Run("検証の job を入口の env と use case で取り出し、検出の job は取り出さない", func(t *testing.T) {
-		t.Parallel()
-
-		got := groupRecords("t.yaml", testWorkflow)
-		require.Len(t, got, 1)
-		assert.Equal(t, groupRecord{file: "t.yaml", job: jobOf(t, testWorkflow, "test-sandbox-state-backend"), root: "sandbox-state-backend", group: "terraform-test-sandbox", kind: cientry.Test, environment: "sandbox-integration"}, got[0])
-	})
-
-	t.Run("掃除の job を入口の env と use case で取り出す", func(t *testing.T) {
-		t.Parallel()
-
-		got := groupRecords("t.yaml", cleanupWorkflow)
-		require.Len(t, got, 2)
-		assert.Equal(t, groupRecord{file: "t.yaml", job: jobOf(t, cleanupWorkflow, "cleanup-sandbox-state-backend"), root: "sandbox-state-backend", group: "terraform-test-sandbox", kind: cientry.Cleanup, environment: "sandbox-cleanup"}, got[1])
 	})
 
 	t.Run("id-token を持たない job は取り出さない", func(t *testing.T) {
@@ -5989,14 +5608,6 @@ func Test_jobKind(t *testing.T) {
 				})
 				continue
 			}
-			if k.Usecase() {
-				t.Run(k.Name+" の入口だけを持ち "+k.UsecaseRole+" の role を取る job は "+k.Name+" の job", func(t *testing.T) {
-					t.Parallel()
-					job := jobWith(t, "make ci-"+k.Name+"-"+k.Envs[0]+"-state-backend RUNNER_MODE=host")
-					assert.Equal(t, k.Name, jobKind(job, k.UsecaseRole))
-				})
-				continue
-			}
 			for _, root := range []cientry.Root{cientry.RootIdentity, cientry.RootWorkload} {
 				t.Run(k.Name+" の入口だけを持ち "+k.Role(root)+" の role を取る job は "+k.Name+" の job", func(t *testing.T) {
 					t.Parallel()
@@ -6027,20 +5638,6 @@ func Test_jobKind(t *testing.T) {
 			assert.Equal(t, cientry.Apply, jobKind(jobWith(t, "make ci-plan-admin-identity RUNNER_MODE=host"), "apply-identity"))
 		})
 
-		t.Run("検証の入口を持つ job は、apply の role を取っても検証の job", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, cientry.Test, jobKind(jobWith(t, "make ci-test-sandbox-state-backend RUNNER_MODE=host"), "apply"))
-		})
-
-		t.Run("掃除の入口を持つ job は、検証の role を取っても掃除の job", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, cientry.Cleanup, jobKind(jobWith(t, "make ci-cleanup-sandbox-state-backend RUNNER_MODE=host"), "integration"))
-		})
-
-		t.Run("検証の role を取っても検証の入口を持たない job は apply の job", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, cientry.Apply, jobKind(jobWith(t, "make ci-apply-sandbox-workload RUNNER_MODE=host"), "integration"))
-		})
 	})
 }
 
@@ -6050,21 +5647,16 @@ func Test_entryCredential(t *testing.T) {
 	for name, c := range map[string]struct {
 		kind, envRoot, env, role string
 	}{
-		"identity root の plan は plan":                    {cientry.Plan, "admin-identity", "admin", "plan"},
-		"workload root の plan は plan":                    {cientry.Plan, "admin-workload", "admin", "plan"},
-		"identity root の apply は apply-identity":         {cientry.Apply, "admin-identity", "admin", "apply-identity"},
-		"workload root の apply は apply":                  {cientry.Apply, "admin-workload", "admin", "apply"},
-		"identity root の lock を残す入口は apply-identity":     {cientry.Hold, "admin-identity", "admin", "apply-identity"},
-		"workload root の lock を残す入口は apply":              {cientry.Hold, "admin-workload", "admin", "apply"},
-		"identity root の lock の解除は unlock-identity":      {cientry.Unlock, "admin-identity", "admin", "unlock-identity"},
-		"workload root の lock の解除は unlock":               {cientry.Unlock, "admin-workload", "admin", "unlock"},
-		"ハイフンを含む env も末尾で切る":                             {cientry.Apply, "log-archive-workload", "log-archive", "apply"},
-		"接尾辞は末尾から1回だけ切る":                                 {cientry.Apply, "x-identity-workload", "x-identity", "apply"},
-		"検証の入口は対象の env と use case で切り、検証の role":          {cientry.Test, "sandbox-state-backend", "sandbox", "integration"},
-		"検証の入口は identity で終わっても use case として読む":          {cientry.Test, "sandbox-identity", "sandbox", "integration"},
-		"掃除の入口は対象の env と use case で切り、掃除の role":          {cientry.Cleanup, "sandbox-state-backend", "sandbox", "cleanup"},
-		"use case ごとの role を持つ use case の検証の入口は、その role": {cientry.Test, "sandbox-account-baseline", "sandbox", "integration-config"},
-		"use case ごとの role は、掃除の入口には当たらない":               {cientry.Cleanup, "sandbox-account-baseline", "sandbox", "cleanup"},
+		"identity root の plan は plan":                {cientry.Plan, "admin-identity", "admin", "plan"},
+		"workload root の plan は plan":                {cientry.Plan, "admin-workload", "admin", "plan"},
+		"identity root の apply は apply-identity":     {cientry.Apply, "admin-identity", "admin", "apply-identity"},
+		"workload root の apply は apply":              {cientry.Apply, "admin-workload", "admin", "apply"},
+		"identity root の lock を残す入口は apply-identity": {cientry.Hold, "admin-identity", "admin", "apply-identity"},
+		"workload root の lock を残す入口は apply":          {cientry.Hold, "admin-workload", "admin", "apply"},
+		"identity root の lock の解除は unlock-identity":  {cientry.Unlock, "admin-identity", "admin", "unlock-identity"},
+		"workload root の lock の解除は unlock":           {cientry.Unlock, "admin-workload", "admin", "unlock"},
+		"ハイフンを含む env も末尾で切る":                         {cientry.Apply, "log-archive-workload", "log-archive", "apply"},
+		"接尾辞は末尾から1回だけ切る":                             {cientry.Apply, "x-identity-workload", "x-identity", "apply"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -6077,15 +5669,11 @@ func Test_entryCredential(t *testing.T) {
 	}
 
 	for name, c := range map[string]struct{ kind, envRoot string }{
-		"接尾辞の無い root は読めない":        {cientry.Apply, "admin-other"},
-		"env の無い root は読めない":       {cientry.Apply, "-identity"},
-		"空の入口は読めない":                {cientry.Unlock, ""},
-		"知らない種別は読めない":              {"revert", "admin-identity"},
-		"接尾辞だけの名前は読めない":            {cientry.Hold, "workload"},
-		"検証の入口の env が対象の外なら読めない":   {cientry.Test, "admin-state-backend"},
-		"検証の入口が use case を欠けば読めない": {cientry.Test, "sandbox-"},
-		"検証の入口が env だけなら読めない":      {cientry.Test, "sandbox"},
-		"掃除の入口の env が対象の外なら読めない":   {cientry.Cleanup, "admin-state-backend"},
+		"接尾辞の無い root は読めない":  {cientry.Apply, "admin-other"},
+		"env の無い root は読めない": {cientry.Apply, "-identity"},
+		"空の入口は読めない":          {cientry.Unlock, ""},
+		"知らない種別は読めない":        {"revert", "admin-identity"},
+		"接尾辞だけの名前は読めない":      {cientry.Hold, "workload"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -6106,12 +5694,10 @@ func Test_namedKinds(t *testing.T) {
 		t.Parallel()
 		got, err := namedKinds(cientry.Lookup)
 		require.NoError(t, err)
-		assert.Len(t, got, 10)
+		assert.Len(t, got, 8)
 		assert.Equal(t, cientry.OpsApply, got[cientry.OpsApply].Name)
 		assert.Equal(t, cientry.Hold, got[cientry.Hold].Name)
 		assert.Equal(t, cientry.Drift, got[cientry.Drift].Name)
-		assert.Equal(t, cientry.Test, got[cientry.Test].Name)
-		assert.Equal(t, cientry.Cleanup, got[cientry.Cleanup].Name)
 	})
 
 	t.Run("登録簿に無い種別があれば失敗する", func(t *testing.T) {
@@ -6139,9 +5725,6 @@ func Test_entryRuns(t *testing.T) {
 			re := entryRuns[k]
 			require.NotNil(t, re, k)
 			name := "x-identity"
-			if kind.Usecase() {
-				name = kind.Envs[0] + "-uc"
-			}
 			m := re.FindStringSubmatch("      - run: make ci-" + k + "-" + name + " RUNNER_MODE=host")
 			require.NotNil(t, m, k)
 			assert.Equal(t, name, m[1], k)
@@ -6157,7 +5740,7 @@ func Test_entryNames(t *testing.T) {
 	t.Run("違反の文の入口の並びは種別の一覧から組む", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Equal(t, "make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-test-*・ci-cleanup-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*", entryNames)
+		assert.Equal(t, "make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*", entryNames)
 	})
 
 	t.Run("登録簿のすべての種別を登録簿の順に並べる", func(t *testing.T) {
@@ -6178,17 +5761,15 @@ func Test_entryRegexps(t *testing.T) {
 		got  *regexp.Regexp
 		want string
 	}{
-		"ciEntry":      {ciEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|hold|drift|test|cleanup|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
-		"entryToken":   {entryToken, `\bci-(?:plan|apply|unlock|hold|drift|test|cleanup|opsplan|opsapply|opsverify)-`},
-		"unlockEntry":  {unlockEntry, `\bmake\b.*\bci-(?:unlock)-([a-z0-9-]+)`},
-		"holdEntry":    {holdEntry, `\bmake\b.*\bci-(?:hold)-([a-z0-9-]+)`},
-		"otherEntry":   {otherEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|drift|test|cleanup|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
-		"applyEntry":   {applyEntry, `\bmake\b.*\bci-(?:apply)-([a-z0-9-]+)`},
-		"planEntry":    {planEntry, `\bmake\b.*\bci-(?:plan)-[a-z0-9-]+`},
-		"runEntry":     {runEntry, `\bmake\b.*\bci-(?:plan|apply|drift)-[a-z0-9-]+`},
-		"driftEntry":   {driftEntry, `\bmake\b.*\bci-(?:drift)-([a-z0-9-]+)`},
-		"testEntry":    {testEntry, `\bmake\b.*\bci-(?:test)-([a-z0-9-]+)`},
-		"cleanupEntry": {cleanupEntry, `\bmake\b.*\bci-(?:cleanup)-([a-z0-9-]+)`},
+		"ciEntry":     {ciEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|hold|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
+		"entryToken":  {entryToken, `\bci-(?:plan|apply|unlock|hold|drift|opsplan|opsapply|opsverify)-`},
+		"unlockEntry": {unlockEntry, `\bmake\b.*\bci-(?:unlock)-([a-z0-9-]+)`},
+		"holdEntry":   {holdEntry, `\bmake\b.*\bci-(?:hold)-([a-z0-9-]+)`},
+		"otherEntry":  {otherEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
+		"applyEntry":  {applyEntry, `\bmake\b.*\bci-(?:apply)-([a-z0-9-]+)`},
+		"planEntry":   {planEntry, `\bmake\b.*\bci-(?:plan)-[a-z0-9-]+`},
+		"runEntry":    {runEntry, `\bmake\b.*\bci-(?:plan|apply|drift)-[a-z0-9-]+`},
+		"driftEntry":  {driftEntry, `\bmake\b.*\bci-(?:drift)-([a-z0-9-]+)`},
 	} {
 		t.Run(name+" は登録簿から同じ字面に組まれる", func(t *testing.T) {
 			t.Parallel()
@@ -6214,17 +5795,15 @@ func Test_entryRegexps(t *testing.T) {
 		got  *regexp.Regexp
 		want string
 	}{
-		"ciEntry":      {ciEntry, `\bmake\b.*\bci-` + alt(all) + `-[a-z0-9-]+`},
-		"entryToken":   {entryToken, `\bci-` + alt(all) + `-`},
-		"unlockEntry":  {unlockEntry, `\bmake\b.*\bci-` + alt(is(cientry.Unlock)) + `-([a-z0-9-]+)`},
-		"holdEntry":    {holdEntry, `\bmake\b.*\bci-` + alt(is(cientry.Hold)) + `-([a-z0-9-]+)`},
-		"otherEntry":   {otherEntry, `\bmake\b.*\bci-` + alt(func(k cientry.Kind) bool { return k.Name != cientry.Hold }) + `-[a-z0-9-]+`},
-		"applyEntry":   {applyEntry, `\bmake\b.*\bci-` + alt(is(cientry.Apply)) + `-([a-z0-9-]+)`},
-		"planEntry":    {planEntry, `\bmake\b.*\bci-` + alt(is(cientry.Plan)) + `-[a-z0-9-]+`},
-		"runEntry":     {runEntry, `\bmake\b.*\bci-` + alt(is(cientry.Plan, cientry.Apply, cientry.Drift)) + `-[a-z0-9-]+`},
-		"driftEntry":   {driftEntry, `\bmake\b.*\bci-` + alt(is(cientry.Drift)) + `-([a-z0-9-]+)`},
-		"testEntry":    {testEntry, `\bmake\b.*\bci-` + alt(is(cientry.Test)) + `-([a-z0-9-]+)`},
-		"cleanupEntry": {cleanupEntry, `\bmake\b.*\bci-` + alt(is(cientry.Cleanup)) + `-([a-z0-9-]+)`},
+		"ciEntry":     {ciEntry, `\bmake\b.*\bci-` + alt(all) + `-[a-z0-9-]+`},
+		"entryToken":  {entryToken, `\bci-` + alt(all) + `-`},
+		"unlockEntry": {unlockEntry, `\bmake\b.*\bci-` + alt(is(cientry.Unlock)) + `-([a-z0-9-]+)`},
+		"holdEntry":   {holdEntry, `\bmake\b.*\bci-` + alt(is(cientry.Hold)) + `-([a-z0-9-]+)`},
+		"otherEntry":  {otherEntry, `\bmake\b.*\bci-` + alt(func(k cientry.Kind) bool { return k.Name != cientry.Hold }) + `-[a-z0-9-]+`},
+		"applyEntry":  {applyEntry, `\bmake\b.*\bci-` + alt(is(cientry.Apply)) + `-([a-z0-9-]+)`},
+		"planEntry":   {planEntry, `\bmake\b.*\bci-` + alt(is(cientry.Plan)) + `-[a-z0-9-]+`},
+		"runEntry":    {runEntry, `\bmake\b.*\bci-` + alt(is(cientry.Plan, cientry.Apply, cientry.Drift)) + `-[a-z0-9-]+`},
+		"driftEntry":  {driftEntry, `\bmake\b.*\bci-` + alt(is(cientry.Drift)) + `-([a-z0-9-]+)`},
 	} {
 		t.Run(name+" の種別の並びは登録簿の種別から導かれる", func(t *testing.T) {
 			t.Parallel()
@@ -6250,10 +5829,6 @@ func Test_entryRegexps(t *testing.T) {
 		"planEntry は ci-planner に当たらない":        {planEntry, "run: make ci-planner-x", false},
 		"entryToken は drift の入口でないターゲットに当たらない": {entryToken, "run: make ci-target-drift CI_ENV=admin", false},
 		"driftEntry は報告のターゲットに当たらない":           {driftEntry, "run: make ci-report-drift", false},
-		"testEntry は検証の入口に当たる":                 {testEntry, "run: make ci-test-sandbox-state-backend", true},
-		"testEntry は drift の入口に当たらない":          {testEntry, "run: make ci-drift-admin-identity", false},
-		"cleanupEntry は掃除の入口に当たる":              {cleanupEntry, "run: make ci-cleanup-sandbox-state-backend", true},
-		"cleanupEntry は検証の入口に当たらない":            {cleanupEntry, "run: make ci-test-sandbox-state-backend", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -6326,7 +5901,7 @@ func Test_checkRevertWiring(t *testing.T) {
 
 	t.Run("apply の job と revert と通知が揃えば違反0件", func(t *testing.T) {
 		t.Parallel()
-		ok, findings := checkRevertWiring("apply.yml", applyWorkflow, environments{})
+		ok, findings := checkRevertWiring("apply.yml", applyWorkflow)
 		assert.True(t, ok)
 		assert.Empty(t, messages(findings))
 	})
@@ -6334,28 +5909,14 @@ func Test_checkRevertWiring(t *testing.T) {
 	t.Run("apply の job に name: があれば違反", func(t *testing.T) {
 		t.Parallel()
 		src := replaced(t, applyWorkflow, "  apply-admin-identity:\n", "  apply-admin-identity:\n    name: Apply\n")
-		ok, findings := checkRevertWiring("apply.yml", src, environments{})
+		ok, findings := checkRevertWiring("apply.yml", src)
 		assert.True(t, ok)
 		assert.Equal(t, "apply の job apply-admin-identity に name: があります（apply-revert は job を表示名で引く）\n", messages(findings))
 	})
 
-	t.Run("sandbox の apply の job は数えず、revert も通知も求めない", func(t *testing.T) {
-		t.Parallel()
-		ok, findings := checkRevertWiring("terraform-apply-sandbox.yaml", sandboxfixture.New()[sandboxfixture.SandboxWorkflow], sandboxEnvs)
-		assert.False(t, ok)
-		assert.Empty(t, findings)
-	})
-
-	t.Run("検証の器の env を名指さなければ sandbox の apply の job も revert を求める", func(t *testing.T) {
-		t.Parallel()
-		ok, findings := checkRevertWiring("terraform-apply-sandbox.yaml", sandboxfixture.New()[sandboxfixture.SandboxWorkflow], environments{deployFrom: sandboxEnvs.deployFrom})
-		assert.True(t, ok)
-		assert.Contains(t, messages(findings), "revert-plan の job がありません")
-	})
-
 	t.Run("apply の job の無い workflow は対象にしない", func(t *testing.T) {
 		t.Parallel()
-		ok, findings := checkRevertWiring("p.yaml", planWorkflow, environments{})
+		ok, findings := checkRevertWiring("p.yaml", planWorkflow)
 		assert.False(t, ok)
 		assert.Empty(t, findings)
 	})
@@ -6372,7 +5933,7 @@ func Test_checkRevertWiring(t *testing.T) {
 
 	t.Run("2つの root の apply の job がそれぞれ揃えば違反0件", func(t *testing.T) {
 		t.Parallel()
-		ok, findings := checkRevertWiring("apply.yml", both(t), environments{})
+		ok, findings := checkRevertWiring("apply.yml", both(t))
 		assert.True(t, ok)
 		assert.Empty(t, messages(findings))
 	})
@@ -6395,7 +5956,7 @@ func Test_checkRevertWiring(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ok, findings := checkRevertWiring("apply.yml", replaced(t, both(t), c.from, c.to), environments{})
+			ok, findings := checkRevertWiring("apply.yml", replaced(t, both(t), c.from, c.to))
 			assert.Len(t, findings, 1, messages(findings))
 			assert.True(t, ok)
 			assert.Contains(t, messages(findings), c.want)
@@ -6441,21 +6002,21 @@ func Test_runRoots(t *testing.T) {
 	t.Run("root ごとの CI の経路を数えて報せる", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), branchesOf(env), rootsWith(t, "admin/identity"), &out), out.String())
+		require.NoError(t, run(wf, env, checksOf(env), rootsWith(t, "admin/identity"), checkset.Targets, &out), out.String())
 		assert.Contains(t, out.String(), "root 1 件の CI の経路")
 	})
 
 	t.Run("経路の無い root があれば違反で失敗する", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), rootsWith(t, "admin/identity", "admin"), &out), errViolations)
+		require.ErrorIs(t, run(wf, env, checksOf(env), rootsWith(t, "admin/identity", "admin"), checkset.Targets, &out), errViolations)
 		assert.Contains(t, out.String(), "root admin-workload を apply する job が 0 件")
 	})
 
 	t.Run("root が1つも無ければ対象なしで失敗する", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), t.TempDir(), &out), errNoTarget)
+		require.ErrorIs(t, run(wf, env, checksOf(env), t.TempDir(), checkset.Targets, &out), errNoTarget)
 		assert.NotContains(t, out.String(), "違反")
 	})
 
@@ -6463,7 +6024,7 @@ func Test_runRoots(t *testing.T) {
 		t.Parallel()
 		bad, benv := repoWith(t, map[string]string{deployGateAdminFile: strings.Replace(planWorkflow, "      id-token: write\n", "", 1)}, envDecl)
 		var out bytes.Buffer
-		err := run(bad, benv, checksOf(benv), branchesOf(benv), t.TempDir(), &out)
+		err := run(bad, benv, checksOf(benv), t.TempDir(), checkset.Targets, &out)
 		require.ErrorIs(t, err, errViolations)
 		assert.NotErrorIs(t, err, errNoTarget)
 		assert.Contains(t, out.String(), "job plan-admin-identity は CI の入口")
@@ -6472,7 +6033,7 @@ func Test_runRoots(t *testing.T) {
 	t.Run("root を渡さなければ root の有無を見ない", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), out.String())
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
 		assert.Contains(t, out.String(), "root 0 件の CI の経路")
 	})
 }
@@ -6483,55 +6044,18 @@ func Test_checkRootCoverage(t *testing.T) {
 	four := []string{"admin-identity", "admin-workload", "security-identity", "security-workload"}
 	dirs := []string{"admin/identity", "admin", "security/identity", "security"}
 
-	t.Run("検証の器の env の root は Pull Request の plan と drift と lock を残す job を持たずに違反0件", func(t *testing.T) {
+	t.Run("Pull Request の plan の job が無い root は違反", func(t *testing.T) {
 		t.Parallel()
-		jobs := rootJobs("sandbox-identity")
-		jobs[deployGateAdminFile] = strings.Replace(jobs[deployGateAdminFile], "make ci-plan-sandbox-identity", "echo", 1)
-		jobs["drift.yaml"] = strings.Replace(jobs["drift.yaml"], "make ci-drift-sandbox-identity", "echo", 1)
-		jobs["hold.yaml"] = strings.Replace(jobs["hold.yaml"], "make ci-hold-sandbox-identity", "echo", 1)
-		_, findings, err := checkRootCoverage(rootsWith(t, "sandbox/identity"), "sandbox", jobs)
+		jobs := rootJobs("dev-identity")
+		jobs[deployGateAdminFile] = strings.Replace(jobs[deployGateAdminFile], "make ci-plan-dev-identity", "echo", 1)
+		_, findings, err := checkRootCoverage(rootsWith(t, "dev/identity"), jobs)
 		require.NoError(t, err)
-		assert.Empty(t, messages(findings))
-	})
-
-	t.Run("検証の器の env の root に Pull Request の plan と lock を残す job と drift の job があれば違反", func(t *testing.T) {
-		t.Parallel()
-		_, findings, err := checkRootCoverage(rootsWith(t, "sandbox/identity"), "sandbox", rootJobs("sandbox-identity"))
-		require.NoError(t, err)
-		assert.Equal(t, "root sandbox-identity は検証の器の env の root なので、Pull Request で plan する job を置かないでください（1 件）。apply の job が当てる commit で plan し直します\n"+
-			"root sandbox-identity は検証の器の env の root なので、lock を残す job を置かないでください（1 件）。apply の role は Pull Request の起動でだけ引き受けます（ADR-0604 決定8）\n"+
-			"root sandbox-identity は検証の器の env の root なので、drift を検出する job を置かないでください（1 件）。比べるデプロイブランチの木がありません（ADR-0601 決定12）\n", messages(findings))
-	})
-
-	t.Run("検証の器の env の root も apply と lock の解除の job を1つずつ要り、lock を残す job は要らない", func(t *testing.T) {
-		t.Parallel()
-		jobs := map[string]string{deployGateAdminFile: "on:\n  pull_request:\njobs:\n"}
-		_, findings, err := checkRootCoverage(rootsWith(t, "sandbox"), "sandbox", jobs)
-		require.NoError(t, err)
-		assert.Equal(t, "root sandbox-workload を apply する job が 0 件です（1件を期待）\n"+
-			"root sandbox-workload の lock を外す job が 0 件です（1件を期待）\n", messages(findings))
-	})
-
-	// 例外は validation の名指しから決める。名指しが無ければ、同じ名前の root にもほかの root と同じ規則が掛かる。
-	t.Run("validation が無ければ sandbox の root にも Pull Request の plan と drift を要る", func(t *testing.T) {
-		t.Parallel()
-		jobs := rootJobs("sandbox-identity")
-		jobs[deployGateAdminFile] = strings.Replace(jobs[deployGateAdminFile], "make ci-plan-sandbox-identity", "echo", 1)
-		_, findings, err := checkRootCoverage(rootsWith(t, "sandbox/identity"), "", jobs)
-		require.NoError(t, err)
-		assert.Equal(t, "root sandbox-identity を Pull Request で plan する job がありません\n", messages(findings))
-	})
-
-	t.Run("validation が名指す env の root が無ければ、その env の経路を要求しない", func(t *testing.T) {
-		t.Parallel()
-		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), "sandbox", rootJobs(four...))
-		require.NoError(t, err)
-		assert.Empty(t, messages(findings))
+		assert.Equal(t, "root dev-identity を Pull Request で plan する job がありません\n", messages(findings))
 	})
 
 	t.Run("2つの env の4つの root がそれぞれ plan・apply・lock の解除の job を持てば違反0件", func(t *testing.T) {
 		t.Parallel()
-		n, findings, err := checkRootCoverage(rootsWith(t, dirs...), "", rootJobs(four...))
+		n, findings, err := checkRootCoverage(rootsWith(t, dirs...), rootJobs(four...))
 		require.NoError(t, err)
 		assert.Equal(t, 4, n)
 		assert.Empty(t, messages(findings))
@@ -6547,7 +6071,7 @@ func Test_checkRootCoverage(t *testing.T) {
 		t.Parallel()
 		jobs := rootJobs(four...)
 		jobs["scheduled-plan.yaml"] = drift
-		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), "", jobs)
+		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), jobs)
 		require.NoError(t, err)
 		assert.Empty(t, messages(findings))
 	})
@@ -6556,7 +6080,7 @@ func Test_checkRootCoverage(t *testing.T) {
 		t.Parallel()
 		jobs := withoutPlan(rootJobs(four...))
 		jobs["scheduled-plan.yaml"] = drift
-		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), "", jobs)
+		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), jobs)
 		require.NoError(t, err)
 		assert.Empty(t, messages(findings))
 	})
@@ -6565,7 +6089,7 @@ func Test_checkRootCoverage(t *testing.T) {
 		t.Parallel()
 		jobs := withoutPlan(rootJobs(four...))
 		jobs["scheduled-plan.yaml"] = strings.Replace(drift, "      id-token: write\n", "", 1)
-		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), "", jobs)
+		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), jobs)
 		require.NoError(t, err)
 		assert.Equal(t, "root admin-identity を Pull Request で plan する job がありません\n", messages(findings))
 	})
@@ -6574,7 +6098,7 @@ func Test_checkRootCoverage(t *testing.T) {
 		t.Parallel()
 		jobs := rootJobs(four...)
 		jobs["apply.yaml"] = strings.Replace(jobs["apply.yaml"], "  apply-security-workload:\n"+rootPerm, "  apply-security-workload:\n    permissions:\n      contents: read\n", 1)
-		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), "", jobs)
+		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), jobs)
 		require.NoError(t, err)
 		assert.Equal(t, "root security-workload を apply する job が 0 件です（1件を期待）\n", messages(findings))
 	})
@@ -6587,7 +6111,7 @@ func Test_checkRootCoverage(t *testing.T) {
 			t.Parallel()
 			jobs := rootJobs(four...)
 			jobs[c.file] = strings.Replace(jobs[c.file], "  "+c.job+":\n"+rootPerm, "  "+c.job+":\n    permissions:\n      contents: read\n", 1)
-			_, findings, err := checkRootCoverage(rootsWith(t, dirs...), "", jobs)
+			_, findings, err := checkRootCoverage(rootsWith(t, dirs...), jobs)
 			require.NoError(t, err)
 			assert.Equal(t, c.want, messages(findings))
 		})
@@ -6597,7 +6121,7 @@ func Test_checkRootCoverage(t *testing.T) {
 		t.Parallel()
 		jobs := rootJobs(four...)
 		jobs["extra.yaml"] = "on:\n  push:\njobs:\n  x:\n    steps:\n      - run: make ci-apply-admin-identity RUNNER_MODE=host\n"
-		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), "", jobs)
+		_, findings, err := checkRootCoverage(rootsWith(t, dirs...), jobs)
 		require.NoError(t, err)
 		assert.Empty(t, messages(findings))
 	})
@@ -6605,7 +6129,7 @@ func Test_checkRootCoverage(t *testing.T) {
 	t.Run(".terraform は root として数えない", func(t *testing.T) {
 		t.Parallel()
 		root := rootsWith(t, "admin/identity", "admin/identity/.terraform/modules/x")
-		n, findings, err := checkRootCoverage(root, "", rootJobs("admin-identity"))
+		n, findings, err := checkRootCoverage(root, rootJobs("admin-identity"))
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
 		assert.Empty(t, messages(findings))
@@ -6616,7 +6140,7 @@ func Test_checkRootCoverage(t *testing.T) {
 		root := rootsWith(t, "admin/identity")
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "admin/identity/tests"), 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(root, "admin/identity/tests/x.tftest.hcl"), []byte("run \"x\" {}\n"), 0o600))
-		n, findings, err := checkRootCoverage(root, "", rootJobs("admin-identity"))
+		n, findings, err := checkRootCoverage(root, rootJobs("admin-identity"))
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
 		assert.Empty(t, messages(findings))
@@ -6625,7 +6149,7 @@ func Test_checkRootCoverage(t *testing.T) {
 	t.Run("workload root の下の .terraform も root として数えない", func(t *testing.T) {
 		t.Parallel()
 		root := rootsWith(t, "admin/identity", "admin/.terraform")
-		n, findings, err := checkRootCoverage(root, "", rootJobs("admin-identity"))
+		n, findings, err := checkRootCoverage(root, rootJobs("admin-identity"))
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
 		assert.Empty(t, messages(findings))
@@ -6639,7 +6163,7 @@ func Test_checkRootCoverage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			root := rootsWith(t, "admin/identity", dir)
-			n, findings, err := checkRootCoverage(root, "", rootJobs("admin-identity"))
+			n, findings, err := checkRootCoverage(root, rootJobs("admin-identity"))
 			require.NoError(t, err)
 			assert.Equal(t, 1, n)
 			assert.Equal(t, "root "+dir+" が ADR-0604 決定5 の配置（<env>/ と <env>/identity/）の外にあります\n", messages(findings))
@@ -6650,7 +6174,7 @@ func Test_checkRootCoverage(t *testing.T) {
 		t.Parallel()
 		root := rootsWith(t, dirs...)
 		require.NoError(t, os.Symlink(filepath.Join(root, "admin"), filepath.Join(root, "linked")))
-		_, findings, err := checkRootCoverage(root, "", rootJobs(four...))
+		_, findings, err := checkRootCoverage(root, rootJobs(four...))
 		require.NoError(t, err)
 		require.Len(t, findings, 1)
 		assert.Contains(t, findings[0].Message, "symlink")
@@ -6659,13 +6183,13 @@ func Test_checkRootCoverage(t *testing.T) {
 
 	t.Run("root が1つも無ければ対象なしで失敗する", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := checkRootCoverage(t.TempDir(), "", rootJobs())
+		_, _, err := checkRootCoverage(t.TempDir(), rootJobs())
 		require.ErrorIs(t, err, errNoTarget)
 	})
 
 	t.Run("root を置くディレクトリが無ければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := checkRootCoverage(filepath.Join(t.TempDir(), "missing"), "", rootJobs())
+		_, _, err := checkRootCoverage(filepath.Join(t.TempDir(), "missing"), rootJobs())
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 
@@ -6720,7 +6244,7 @@ func Test_checkRootCoverage(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, findings, err := checkRootCoverage(rootsWith(t, c.dirs...), "", c.jobs())
+			_, findings, err := checkRootCoverage(rootsWith(t, c.dirs...), c.jobs())
 			require.NoError(t, err)
 			assert.Contains(t, messages(findings), c.want)
 			assert.Len(t, findings, c.n, messages(findings))
@@ -6858,7 +6382,7 @@ func Test_runHold(t *testing.T) {
 
 		wf, env := repoWith(t, all(nil), envDecl)
 		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), out.String())
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
 		assert.Contains(t, out.String(), "job 4 件")
 	})
 
@@ -6885,7 +6409,7 @@ func Test_runHold(t *testing.T) {
 			}
 			wf, env := repoWith(t, files, envDecl)
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), c.want)
 		})
 	}
@@ -7740,7 +7264,7 @@ func Test_checkDriftIsolation(t *testing.T) {
 			src := replaced(t, driftWorkflow, "  group: terraform-drift\n", "  group: terraform-apply-admin\n")
 			wf, env := repoWith(t, map[string]string{"d.yaml": src, "apply.yml": applyWorkflow}, envDecl)
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), "待っている drift と apply の run")
 		})
 	})
@@ -7756,7 +7280,7 @@ func Test_checkDriftWiring(t *testing.T) {
 			t.Parallel()
 			wf, env := repoWith(t, map[string]string{"d.yaml": replaced(t, driftWorkflow, "  report:\n", "  summary:\n")}, envDecl)
 			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), branchesOf(env), "", &out), errViolations)
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
 			assert.Contains(t, out.String(), "report の job がありません")
 		})
 
@@ -7882,556 +7406,19 @@ func Test_checkDriftMark(t *testing.T) {
 	})
 }
 
-// testWorkflow は、sandbox で state-backend の複製を作り消す検証の workflow。terraform-test-sandbox.yaml の形（bullfrog の
-// step と通知を除く）。
-var testWorkflow = strings.Join([]string{
-	"name: Terraform Test sandbox",
-	"",
-	"on:",
-	"  push:",
-	"    branches: # branch-set: lines",
-	"      - 'release/**'",
-	"      - 'hotfix/**'",
-	"  workflow_dispatch:",
-	"",
-	"permissions:",
-	"  contents: read",
-	"",
-	"concurrency:",
-	"  group: terraform-test-sandbox",
-	"  cancel-in-progress: false",
-	"",
-	"jobs:",
-	"  test-infra-code-gate:",
-	"    runs-on: ubuntu-24.04",
-	"    permissions:",
-	"      contents: read",
-	"    steps:",
-	"      - uses: actions/checkout@0000000000000000000000000000000000000000",
-	"        with:",
-	"          persist-credentials: false",
-	"      - run: make -k infra-code-gate RUNNER_MODE=host",
-	"",
-	"  test-scope:",
-	"    runs-on: ubuntu-24.04",
-	"    permissions:",
-	"      contents: read",
-	"      actions: read",
-	"    outputs:",
-	"      targets: ${{ steps.scope.outputs.targets }}",
-	"    steps:",
-	"      - uses: actions/checkout@0000000000000000000000000000000000000000",
-	"        with:",
-	"          persist-credentials: false",
-	"          fetch-depth: 0",
-	"      - name: Choose the use cases to test",
-	"        id: scope",
-	"        env:",
-	"          GH_TOKEN: ${{ github.token }}",
-	"        run: make replica-scope-ci RUNNER_MODE=host",
-	"",
-	"  test-sandbox-state-backend:",
-	"    needs: [test-infra-code-gate, test-scope]",
-	"    if: ${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}",
-	"    runs-on: ubuntu-24.04",
-	"    environment: sandbox-integration",
-	"    permissions:",
-	"      contents: read",
-	"      id-token: write",
-	"    steps:",
-	"      - name: Refuse runs outside the default branch",
-	"        id: refuse-off-default",
-	offDefaultEnv,
-	pushOffDefaultRun,
-	"      - uses: actions/checkout@0000000000000000000000000000000000000000",
-	"        with:",
-	"          persist-credentials: false",
-	"      - run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=integration RUNNER_MODE=host",
-	"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host",
-	"",
-}, "\n")
-
-// cleanupJob は、検証の workflow の最後に置く掃除の job。terraform-test-sandbox.yaml の形（bullfrog の step を除く）。
-var cleanupJob = strings.Join([]string{
-	"  cleanup-sandbox-state-backend:",
-	"    needs: [test-infra-code-gate, test-scope, test-sandbox-state-backend]",
-	"    if: ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}",
-	"    runs-on: ubuntu-24.04",
-	"    environment: sandbox-cleanup",
-	"    permissions:",
-	"      contents: read",
-	"      id-token: write",
-	"    steps:",
-	"      - name: Refuse runs outside the default branch",
-	"        id: refuse-off-default",
-	offDefaultEnv,
-	pushOffDefaultRun,
-	"      - uses: actions/checkout@0000000000000000000000000000000000000000",
-	"        with:",
-	"          persist-credentials: false",
-	"      - run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=cleanup RUNNER_MODE=host",
-	"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host",
-	"",
-}, "\n")
-
-var pushOffDefaultRun = strings.Replace(offDefaultRun, "schedule | workflow_dispatch", "push | workflow_dispatch", 1)
-
-// cleanupWorkflow は、検証の job の後に掃除の job を置く検証の workflow。
-var cleanupWorkflow = testWorkflow + "\n" + cleanupJob
-
-// testEnvs は、検証の workflow が使う environment の宣言。
-var testEnvs = environments{
-	names:      []string{"sandbox-integration", "sandbox-cleanup", "sandbox-apply"},
-	deployFrom: map[string]string{"sandbox-integration": deployFromProtected, "sandbox-cleanup": deployFromProtected, "sandbox-apply": deployFromPullRequests},
-	validation: "sandbox",
-}
-
-func Test_isTest(t *testing.T) {
-	t.Parallel()
-
-	for name, c := range map[string]struct {
-		line string
-		want bool
-	}{
-		"検証の入口":            {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host", true},
-		"drift の入口":        {"      - run: make ci-drift-admin-identity RUNNER_MODE=host", false},
-		"apply の入口":        {"      - run: make ci-apply-sandbox-workload RUNNER_MODE=host", false},
-		"コメントの検証の入口":       {"      # make ci-test-sandbox-state-backend", false},
-		"name: の検証の入口":     {"      - name: make ci-test-sandbox-state-backend", false},
-		"make の無い検証の入口の字面": {"      - run: echo ci-test-sandbox-state-backend", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, c.want, isTest(workflow.Job{Lines: lines(c.line)}))
-		})
-	}
-}
-
-func Test_checkTest(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("規則を満たす検証の workflow は違反0件で、検証の job を対象に数える", func(t *testing.T) {
-			t.Parallel()
-			n, f := check("t.yaml", testWorkflow, testEnvs)
-			assert.Equal(t, 1, n)
-			assert.Empty(t, messages(f))
-		})
-
-		t.Run("検証の job は検証の規則で見る", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, cientry.Test, jobKind(jobOf(t, testWorkflow, "test-sandbox-state-backend"), "integration"))
-		})
-
-		t.Run("checkTest だけでも規則を満たす job は違反0件", func(t *testing.T) {
-			t.Parallel()
-			j := jobOf(t, testWorkflow, "test-sandbox-state-backend")
-			w := infoOf(testWorkflow)
-			w.envs = testEnvs
-			assert.Empty(t, messages(checkTest(j, credOf(j), w, formatted)))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for name, c := range map[string]struct{ from, to, want string }{
-			"pull_request でも起動する":               {"  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n", "検証の job を持つ workflow の起動は push と workflow_dispatch だけ"},
-			"schedule でも起動する":                   {"  workflow_dispatch:\n", "  workflow_dispatch:\n  schedule:\n    - cron: '41 18 * * *'\n", "デフォルトブランチでない木で検証の role を取ります（push, schedule, workflow_dispatch）"},
-			"push が無い":                          {"  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", "", "検証の job を持つ workflow に push を置いて"},
-			"if: が別の use case を選ぶ":              {"'state-backend') }}\n    runs-on: ubuntu-24.04\n    environment: sandbox-integration", "'image-registry') }}\n    runs-on: ubuntu-24.04\n    environment: sandbox-integration", "検証の job の if: は"},
-			"if: が無い":                           {"    if: ${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}\n", "", "if: ${{ needs.test-infra-code-gate.result == 'success' && contains("},
-			"use case の選びの job を待たない":           {"    needs: [test-infra-code-gate, test-scope]\n    if:", "    needs: test-infra-code-gate\n    if:", "make replica-scope-ci を走らせる job をちょうど1つ"},
-			"use case の選びの job が env: に別の名前を置く": {"          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ${{ github.token }}\n          AWS_PROFILE: x\n", "この step の env: に置けるのは GH_TOKEN だけです"},
-			"use case の選びの job が別の make を走らせる":  {"        run: make replica-scope-ci RUNNER_MODE=host\n", "        run: make replica-scope-all RUNNER_MODE=host\n", "needs の test-scope は"},
-			"手動の起動が無い":                          {"  workflow_dispatch:\n", "", "検証の job を持つ workflow に、入力の無い workflow_dispatch を置いて"},
-			"検証の job が手動の起動だけで走る":               {"    if: ${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}\n", "    if: github.event_name == 'workflow_dispatch'\n", "検証の job の if: は"},
-			"待つ job が手動の起動だけで走る":                {"  test-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  test-infra-code-gate:\n    if: github.event_name == 'workflow_dispatch'\n    runs-on: ubuntu-24.04\n", "検証の job と、それが待つ job（test-infra-code-gate）に if: を置かないで"},
-			"検証の入口の step が skip できる":            {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - if: github.event_name == 'workflow_dispatch'\n        run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "make ci-test-* の step に if: と continue-on-error: を置かないで"},
-			"検証の入口の step が失敗を飲む":                {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n        continue-on-error: true\n", "make ci-test-* の step に if: と continue-on-error: を置かないで"},
-			"拒否の step が push の起動を落とす":           {"push | workflow_dispatch", "workflow_dispatch", "step refuse-off-default は、case"},
-			"手動の起動が inputs を取る":                 {"  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      ref:\n", "検証 の workflow_dispatch に inputs を置かないで"},
-			"手動の起動をフロー形式で書く":                    {"  workflow_dispatch:\n", "  workflow_dispatch: {inputs: {ref: {}}}\n", "検証 の workflow の起動条件をフロー形式で書かないで"},
-			"concurrency が無い":                   {"concurrency:\n  group: terraform-test-sandbox\n  cancel-in-progress: false\n", "", "検証 の job か workflow 全体に cancel-in-progress: false の concurrency"},
-			"concurrency が実行中を取り消す":             {"  cancel-in-progress: false\n", "  cancel-in-progress: true\n", "検証 の job か workflow 全体に cancel-in-progress: false の concurrency"},
-			"group が式":                      {"  group: terraform-test-sandbox\n", "  group: ${{ github.workflow }}\n", "検証の job の concurrency の group を字面で書いて"},
-			"拒否の step が無い":                  {"        id: refuse-off-default\n", "        id: refuse\n", "id が refuse-off-default の step"},
-			"拒否の step が skip できる":           {"        id: refuse-off-default\n", "        id: refuse-off-default\n        if: false\n", "step refuse-off-default に if: と continue-on-error: を置かないで"},
-			"拒否の step の本文を true にする":        {pushOffDefaultRun, "        run: |\n          true", "step refuse-off-default は、case"},
-			"拒否の step の REF を別の値にする":        {"REF: ${{ github.ref }}", "REF: refs/heads/main", "`REF: ${{ github.ref }}` をちょうど1つ"},
-			"拒否の step が資格情報より後":             {"      - name: Refuse runs outside the default branch\n        id: refuse-off-default\n" + offDefaultEnv + "\n" + pushOffDefaultRun + "\n", "", "資格情報を取る前に、id が refuse-off-default の step を置いて"},
-			"検証の入口の後に apply の入口も走らせる":       {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n      - run: make ci-apply-sandbox-workload RUNNER_MODE=host\n", "test の job は terraform を make ci-test-* でだけ"},
-			"検証の入口と drift の入口を1つの job に混ぜる": {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n      - run: make ci-drift-sandbox-workload RUNNER_MODE=host\n", "drift の job は terraform を make ci-drift-* でだけ"},
-			"資格情報の後に検証の入口を2回走らせる":           {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "test の job は make ci-test-* を1回だけ走らせてください（2 回）"},
-			"terraform を直に走らせる":             {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n      - run: terraform destroy -auto-approve\n", "test の job は terraform を make ci-test-* でだけ"},
-			"検証の入口を資格情報より前に置く":              {"      - run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=integration RUNNER_MODE=host\n      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n      - run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=integration RUNNER_MODE=host\n", "make ci-test-* は資格情報を取る step より後に置いて"},
-			"拒否の確認を置く":                      {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-assume-denied CI_ENV=sandbox RUNNER_MODE=host\n      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "make ci-assume-denied は plan と drift の job にだけ"},
-			"apply の role を取る":              {"CI_ENV=sandbox CI_ROLE=integration", "CI_ENV=sandbox CI_ROLE=apply", "検証の job は integration の role を取って"},
-			"apply の environment を使う":       {"    environment: sandbox-integration\n", "    environment: sandbox-apply\n", "検証の job は deploy_from が protected の environment を使って"},
-			"environment が role と一致しない":     {"    environment: sandbox-integration\n", "    environment: sandbox-apply\n", "environment sandbox-apply と、取る role の sandbox-integration が一致しません"},
-			"environment を宣言しない":            {"    environment: sandbox-integration\n", "", "environment を字面で宣言して"},
-			"検出の job を待たない":                 {"    needs: [test-infra-code-gate, test-scope]\n    if:", "    needs: test-scope\n    if:", "needs に、make infra-code-gate を走らせる job"},
-			"検証の入口の env が対象の外":              {"make ci-test-sandbox-state-backend", "make ci-test-admin-state-backend", "入口 make ci-test-admin-state-backend の env を読めません"},
-			"資格情報の後で action を呼ぶ":            {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "資格情報を取った後の step で action を呼ばないで"},
-		} {
-			t.Run(name+"なら違反", func(t *testing.T) {
-				t.Parallel()
-				_, f := check("t.yaml", replaced(t, testWorkflow, c.from, c.to), testEnvs)
-				assert.Contains(t, messages(f), c.want)
-			})
-		}
-
-		t.Run("deploy_from が protected でない environment なら違反", func(t *testing.T) {
-			t.Parallel()
-			e := testEnvs
-			e.deployFrom = map[string]string{"sandbox-integration": "protected-and-pull-requests"}
-			_, f := check("t.yaml", testWorkflow, e)
-			assert.Contains(t, messages(f), "検証の job は deploy_from が protected の environment を使ってください（environment sandbox-integration は \"protected-and-pull-requests\"）")
-		})
-
-		t.Run("pull-requests の environment を使えば違反", func(t *testing.T) {
-			t.Parallel()
-			e := testEnvs
-			e.deployFrom = map[string]string{"sandbox-integration": deployFromPullRequests}
-			_, f := check("t.yaml", testWorkflow, e)
-			assert.Contains(t, messages(f), "apply の job のほかは使えません")
-		})
-	})
-}
-
-func Test_isCleanup(t *testing.T) {
-	t.Parallel()
-
-	for name, c := range map[string]struct {
-		line string
-		want bool
-	}{
-		"掃除の入口":            {"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host", true},
-		"検証の入口":            {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host", false},
-		"コメントの掃除の入口":       {"      # make ci-cleanup-sandbox-state-backend", false},
-		"name: の掃除の入口":     {"      - name: make ci-cleanup-sandbox-state-backend", false},
-		"make の無い掃除の入口の字面": {"      - run: echo ci-cleanup-sandbox-state-backend", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, c.want, isCleanup(workflow.Job{Lines: lines(c.line)}))
-		})
-	}
-}
-
-func Test_checkCleanup(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("検証の job の後に掃除の job を置く workflow は違反0件で、両方を対象に数える", func(t *testing.T) {
-			t.Parallel()
-			n, f := check("t.yaml", cleanupWorkflow, testEnvs)
-			assert.Equal(t, 2, n)
-			assert.Empty(t, messages(f))
-		})
-
-		t.Run("掃除の job は掃除の規則で見る", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, cientry.Cleanup, jobKind(jobOf(t, cleanupWorkflow, "cleanup-sandbox-state-backend"), "cleanup"))
-		})
-
-		t.Run("checkCleanup だけでも規則を満たす job は違反0件", func(t *testing.T) {
-			t.Parallel()
-			j := jobOf(t, cleanupWorkflow, "cleanup-sandbox-state-backend")
-			w := infoOf(cleanupWorkflow)
-			w.envs = testEnvs
-			assert.Empty(t, messages(checkCleanup(j, credOf(j), w, formatted)))
-		})
-
-		t.Run("needs をブロックの並びで書いてもよい", func(t *testing.T) {
-			t.Parallel()
-			src := replaced(t, cleanupWorkflow, "    needs: [test-infra-code-gate, test-scope, test-sandbox-state-backend]\n", "    needs:\n      - test-infra-code-gate\n      - test-scope\n      - test-sandbox-state-backend\n")
-			_, f := check("t.yaml", src, testEnvs)
-			assert.Empty(t, messages(f))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for name, c := range map[string]struct{ from, to, want string }{
-			"検証の job を待たない":          {"    needs: [test-infra-code-gate, test-scope, test-sandbox-state-backend]\n", "    needs: [test-infra-code-gate, test-scope]\n", "掃除の job の needs に test-sandbox-state-backend を置いて"},
-			"検出の job を待たない":          {"    needs: [test-infra-code-gate, test-scope, test-sandbox-state-backend]\n", "    needs: [test-scope, test-sandbox-state-backend]\n", "掃除の job の needs に test-infra-code-gate を置いて"},
-			"if: が無い":                {"    if: ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}\n", "", "if: ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }} を置いて"},
-			"if: が always() だけ":      {"${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ always() }}", "掃除の job の if: は ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }} だけにして"},
-			"if: が検証の成功だけを見る":        {"${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ needs.test-sandbox-state-backend.result == 'success' }}", "掃除の job の if: は ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }} だけに"},
-			"if: に論理和を足す":            {"${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ always() && needs.test-infra-code-gate.result == 'success' || true }}", "掃除の job の if: は ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }} だけに"},
-			"if: が検出の成功を見ない":         {"${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ always() && needs.test-sandbox-state-backend.result == 'success' }}", "掃除の job の if: は ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }} だけに"},
-			"if: を failure() にする":    {"${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ failure() && needs.test-infra-code-gate.result == 'success' }}", "掃除の job の if: は ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }} だけに"},
-			"検証の job が無い":            {testJobBody(), "", "掃除の job は、検証の job（make ci-test-*）と同じ workflow に置いて"},
-			"pull_request でも起動する":    {"  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n", "掃除の job を持つ workflow の起動は push と workflow_dispatch だけ"},
-			"push が無い":               {"  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", "", "掃除の job を持つ workflow に push を置いて"},
-			"手動の起動が無い":               {"  workflow_dispatch:\n", "", "掃除の job を持つ workflow に、入力の無い workflow_dispatch を置いて"},
-			"group が式":               {"  group: terraform-test-sandbox\n", "  group: ${{ github.workflow }}\n", "掃除の job の concurrency の group を字面で書いて"},
-			"concurrency が実行中を取り消す":  {"  cancel-in-progress: false\n", "  cancel-in-progress: true\n", "掃除 の job か workflow 全体に cancel-in-progress: false の concurrency"},
-			"検証の environment を使う":    {"    environment: sandbox-cleanup\n", "    environment: sandbox-integration\n", "environment sandbox-integration と、取る role の sandbox-cleanup が一致しません"},
-			"検証の role を取る":           {"CI_ENV=sandbox CI_ROLE=cleanup", "CI_ENV=sandbox CI_ROLE=integration", "掃除の job は cleanup の role を取って"},
-			"拒否の step が無い":           {"      - name: Refuse runs outside the default branch\n        id: refuse-off-default\n" + offDefaultEnv + "\n" + pushOffDefaultRun + "\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n      - run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=cleanup", "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n      - run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=cleanup", "job cleanup-sandbox-state-backend: 資格情報を取る前に、id が refuse-off-default の step を置いて"},
-			"掃除の入口を2回走らせる":           {"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "cleanup の job は make ci-cleanup-* を1回だけ走らせてください（2 回）"},
-			"terraform を直に走らせる":      {"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n      - run: terraform destroy -auto-approve\n", "cleanup の job は terraform を make ci-cleanup-* でだけ"},
-			"掃除の入口の後に検証の入口も走らせる":     {"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host\n", "の job は terraform を make ci-"},
-			"掃除の入口を資格情報より前に置く":       {"      - run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=cleanup RUNNER_MODE=host\n      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n      - run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=cleanup RUNNER_MODE=host\n", "make ci-cleanup-* は資格情報を取る step より後に置いて"},
-			"拒否の確認を置く":               {"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "      - run: make ci-assume-denied CI_ENV=sandbox RUNNER_MODE=host\n      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "make ci-assume-denied は plan と drift の job にだけ"},
-			"掃除の入口の step が skip できる": {"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "      - if: github.event_name == 'workflow_dispatch'\n        run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host\n", "make ci-cleanup-* の step に if: と continue-on-error: を置かないで"},
-			"掃除の入口の env が対象の外":       {"make ci-cleanup-sandbox-state-backend", "make ci-cleanup-admin-state-backend", "入口 make ci-cleanup-admin-state-backend の env を読めません"},
-		} {
-			t.Run(name+"なら違反", func(t *testing.T) {
-				t.Parallel()
-				_, f := check("t.yaml", replaced(t, cleanupWorkflow, c.from, c.to), testEnvs)
-				assert.Contains(t, messages(f), c.want)
-			})
-		}
-
-		t.Run("deploy_from が protected でない environment なら違反", func(t *testing.T) {
-			t.Parallel()
-			e := testEnvs
-			e.deployFrom = map[string]string{"sandbox-integration": deployFromProtected, "sandbox-cleanup": "protected-and-pull-requests"}
-			_, f := check("t.yaml", cleanupWorkflow, e)
-			assert.Contains(t, messages(f), "掃除の job は deploy_from が protected の environment を使ってください（environment sandbox-cleanup は \"protected-and-pull-requests\"）")
-		})
-
-		t.Run("選びの job が if: を持てば、掃除の job が待つ job としても違反", func(t *testing.T) {
-			t.Parallel()
-			src := replaced(t, cleanupWorkflow, "  test-scope:\n    runs-on: ubuntu-24.04\n", "  test-scope:\n    if: false\n    runs-on: ubuntu-24.04\n")
-			_, f := check("t.yaml", src, testEnvs)
-			assert.Contains(t, messages(f), "job cleanup-sandbox-state-backend: 掃除の job と、それが待つ job（test-scope）に if: を置かないで")
-		})
-
-		t.Run("検証の job の if: が決まった形でなければ、掃除の job の側ではなく検証の job の違反にする", func(t *testing.T) {
-			t.Parallel()
-			src := replaced(t, cleanupWorkflow, "'state-backend') }}\n    runs-on: ubuntu-24.04\n    environment: sandbox-integration", "'state-backend') || always() }}\n    runs-on: ubuntu-24.04\n    environment: sandbox-integration")
-			_, f := check("t.yaml", src, testEnvs)
-			assert.Contains(t, messages(f), "job test-sandbox-state-backend: 検証の job の if: は")
-			assert.NotContains(t, messages(f), "job cleanup-sandbox-state-backend: 掃除の job と、それが待つ job（test-sandbox-state-backend）")
-		})
-	})
-}
-
-// testJobBody は、testWorkflow の検証の job の本文。掃除の job だけを残す違反の組み立てに使う。
-func testJobBody() string {
-	i := strings.Index(testWorkflow, "  test-sandbox-state-backend:\n")
-	return testWorkflow[i:]
-}
-
-func Test_checkTestIsolation(t *testing.T) {
-	t.Parallel()
-
-	rec := func(kind, group string) groupRecord {
-		return groupRecord{file: kind + ".yaml", job: workflow.Job{ID: kind, Number: 1}, root: "sandbox-x", group: group, kind: kind}
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("検証の group がほかの種別の job の group と違えば違反0件", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, checkTestIsolation([]groupRecord{rec(cientry.Test, "t"), rec(cientry.Apply, "a"), rec(cientry.Unlock, "u"), rec(cientry.Hold, "a"), rec(cientry.Drift, "d")}))
-		})
-
-		t.Run("検証の job どうしは同じ group でよい", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, checkTestIsolation([]groupRecord{rec(cientry.Test, "t"), rec(cientry.Test, "t")}))
-		})
-
-		t.Run("字面で読めない group は比べない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, checkTestIsolation([]groupRecord{rec(cientry.Test, ""), rec(cientry.Apply, "")}))
-		})
-
-		t.Run("同じ workflow の検証の job と掃除の job は同じ group でよい", func(t *testing.T) {
-			t.Parallel()
-			test, cleanup := rec(cientry.Test, "g"), rec(cientry.Cleanup, "g")
-			cleanup.file = test.file
-			assert.Empty(t, checkTestIsolation([]groupRecord{test, cleanup}))
-		})
-
-		t.Run("掃除の job の group がほかの種別の job の group と違えば違反0件", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, checkTestIsolation([]groupRecord{rec(cientry.Cleanup, "c"), rec(cientry.Apply, "a"), rec(cientry.Drift, "d")}))
-		})
-
-		t.Run("sandbox の木の apply の workflow と、掃除の job を持つ検証の workflow を合わせても違反0件", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New()
-			tree[sandboxfixture.WorkflowsDir+"/terraform-test-sandbox.yaml"] = cleanupWorkflow
-			out, err := sandboxRun(t, tree, false)
-			require.NoError(t, err, out)
-		})
-
-		t.Run("sandbox の木の apply の workflow と検証の workflow を合わせても違反0件", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New()
-			tree[sandboxfixture.WorkflowsDir+"/terraform-test-sandbox.yaml"] = testWorkflow
-			out, err := sandboxRun(t, tree, false)
-			require.NoError(t, err, out)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for _, kind := range []string{cientry.Apply, cientry.Unlock, cientry.Hold, cientry.Drift} {
-			t.Run(kind+" の job と同じ group なら違反", func(t *testing.T) {
-				t.Parallel()
-				got := checkTestIsolation([]groupRecord{rec(cientry.Test, "g"), rec(kind, "g")})
-				require.Len(t, got, 1)
-				assert.Contains(t, got[0].Message, "job test: concurrency の group \"g\" が、job "+kind)
-			})
-		}
-
-		for _, kind := range []string{cientry.Apply, cientry.Unlock, cientry.Hold, cientry.Drift} {
-			t.Run("掃除の job が "+kind+" の job と同じ group なら違反", func(t *testing.T) {
-				t.Parallel()
-				got := checkTestIsolation([]groupRecord{rec(cientry.Cleanup, "g"), rec(kind, "g")})
-				require.Len(t, got, 1)
-				assert.Contains(t, got[0].Message, "job cleanup: concurrency の group \"g\" が、job "+kind)
-				assert.Contains(t, got[0].Message, "掃除の run と")
-			})
-		}
-
-		t.Run("別の workflow の検証の job と同じ group の掃除の job は違反", func(t *testing.T) {
-			t.Parallel()
-			got := checkTestIsolation([]groupRecord{rec(cientry.Test, "g"), rec(cientry.Cleanup, "g")})
-			require.Len(t, got, 2)
-			assert.Contains(t, messages(got), "job test: concurrency の group \"g\" が、job cleanup（cleanup.yaml）")
-			assert.Contains(t, messages(got), "job cleanup: concurrency の group \"g\" が、job test（test.yaml）")
-		})
-
-		t.Run("sandbox の apply の workflow と同じ group なら run の違反", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New()
-			tree[sandboxfixture.WorkflowsDir+"/terraform-test-sandbox.yaml"] = replaced(t, testWorkflow, "  group: terraform-test-sandbox\n", "  group: terraform-apply-sandbox\n")
-			out, err := sandboxRun(t, tree, false)
-			require.ErrorIs(t, err, errViolations)
-			assert.Contains(t, out, "job test-sandbox-state-backend: concurrency の group \"terraform-apply-sandbox\" が、job apply-sandbox-identity")
-		})
-	})
-}
-
-func Test_sandboxEnv(t *testing.T) {
-	t.Parallel()
-
-	src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-	job := jobOf(t, src, "apply-sandbox-identity")
-	cases := map[string]struct {
-		envs                environments
-		named, pullRequests bool
-	}{
-		"CI_ENV が validation で environment が pull-requests": {sandboxEnvs, true, true},
-		"validation が無ければ名前は当たらない":                          {environments{deployFrom: sandboxEnvs.deployFrom}, false, true},
-		"environment が deploy-branch なら種類は当たらない":            {environments{deployFrom: map[string]string{"sandbox-apply-identity": "deploy-branch"}, validation: "sandbox"}, true, false},
-		"別の env を名指す validation は当たらない":                     {environments{deployFrom: sandboxEnvs.deployFrom, validation: "dev"}, false, true},
-	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			named, pr := sandboxEnv(job, credOf(job), c.envs)
-			assert.Equal(t, c.named, named)
-			assert.Equal(t, c.pullRequests, pr)
-		})
-	}
-}
-
-func Test_isSandboxApply(t *testing.T) {
-	t.Parallel()
-
-	src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-	assert.True(t, isSandboxApply(jobOf(t, src, "apply-sandbox-workload"), sandboxEnvs))
-	assert.False(t, isSandboxApply(jobOf(t, src, "apply-sandbox-workload"), environments{deployFrom: sandboxEnvs.deployFrom}))
-	assert.False(t, isSandboxApply(jobOf(t, src, "sandbox-source-check"), sandboxEnvs), "資格情報を取らない job")
-	assert.False(t, isSandboxApply(jobOf(t, applyWorkflow, "apply-admin-identity"), sandboxEnvs))
-}
-
-func Test_checkSandboxApply(t *testing.T) {
-	t.Parallel()
-
-	check := func(t *testing.T, src string) string {
-		t.Helper()
-		job := jobOf(t, src, "apply-sandbox-workload")
-		return messages(checkSandboxApply(job, credOf(job), sandboxInfo(src), formatted))
-	}
-
-	t.Run("sandbox の木の apply の job は違反0件", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, check(t, sandboxfixture.New()[sandboxfixture.SandboxWorkflow]))
-	})
-
-	for name, c := range map[string]struct{ from, to, want string }{
-		"push で起動する":                         {"on:\n  pull_request:", "on:\n  push:\n  pull_request:", "起動は pull_request だけ"},
-		"pull_request に branches が無い":        {"    branches: # branch-set: deploy-env\n      - 'admin'\n", "", "印 `# branch-set: deploy-env` の branches を置いて"},
-		"pull_request に branches-ignore":     {"    branches: # branch-set: deploy-env", "    branches-ignore:\n      - x\n    branches: # branch-set: deploy-env", "paths と branches-ignore を置かないで"},
-		"workflow 全体の group が式":              {"group: terraform-apply-sandbox", "group: ${{ github.ref }}", "字面の group で"},
-		"workflow 全体に concurrency が無い":       {"concurrency:\n  group: terraform-apply-sandbox\n  cancel-in-progress: false\n", "", "字面の group で"},
-		"needs から順序の検査を外す":                   {"sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]", "sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]", "make resource-order-check を走らせる job"},
-		"needs から identity root の apply を外す": {", sandbox-apply-reuse, apply-sandbox-identity]", ", sandbox-apply-reuse]", "identity root の apply の job apply-sandbox-identity を置いて"},
-		"apply の入口が2つ":                       {"        run: make ci-apply-sandbox-workload RUNNER_MODE=host\n", "        run: make ci-apply-sandbox-workload RUNNER_MODE=host\n      - run: make ci-apply-sandbox-workload RUNNER_MODE=host\n", "make ci-apply-* を1回だけ"},
-	} {
-		t.Run(name+"なら違反", func(t *testing.T) {
-			t.Parallel()
-			assert.Contains(t, check(t, sandboxSource(t, c.from, c.to)), c.want)
-		})
-	}
-}
-
-func Test_checkSandboxRefusal(t *testing.T) {
-	t.Parallel()
-
-	refusal := func(t *testing.T, src string) string {
-		t.Helper()
-		return messages(checkSandboxRefusal(jobOf(t, src, "apply-sandbox-identity"), formatted))
-	}
-
-	t.Run("payload の値を見る拒否の step は違反0件", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, refusal(t, sandboxfixture.New()[sandboxfixture.SandboxWorkflow]))
-	})
-
-	for name, c := range map[string]struct{ from, to, want string }{
-		"REF が base の branch":               {"REF: ${{ github.head_ref }}", "REF: ${{ github.base_ref }}", "REF: ${{ github.head_ref }}"},
-		"HEAD_REPO_ID を env に置かない":          {"          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}\n", "", "HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}"},
-		"ACTOR を run: で見ない":                 {"test \"$ACTOR\" != \"dependabot[bot]\" || exit 1", "true", "test \"$ACTOR\" != \"dependabot[bot]\""},
-		"PR を開いた主体を run: で比べない":             {"          test \"$AUTHOR\" != \"dependabot[bot]\" || exit 1\n", "", "test \"$AUTHOR\" != \"dependabot[bot]\" を1行ずつ書き"},
-		"PR を開いた主体を env: に置かない":             {"          AUTHOR: ${{ github.event.pull_request.user.login }}\n", "", "env: に `AUTHOR: ${{ github.event.pull_request.user.login }}` をちょうど1つ"},
-		"SHA を run の commit にする":            {"SHA: ${{ github.event.pull_request.head.sha }}", "SHA: ${{ github.sha }}", "env: に `SHA: ${{ github.event.pull_request.head.sha }}` をちょうど1つ"},
-		"REPO_ID の env をコメントにする":            {"          REPO_ID: ${{ github.repository_id }}\n", "          # REPO_ID: ${{ github.repository_id }}\n", "env: に `REPO_ID: ${{ github.repository_id }}` をちょうど1つ"},
-		"refuse-untrusted の run: が echo だけ": {"          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n          test \"$ACTOR\" != \"dependabot[bot]\" || exit 1\n          test \"$AUTHOR\" != \"dependabot[bot]\" || exit 1\n", "          echo \"$HEAD_REPO_ID\" \"$REPO_ID\" \"$ACTOR\" \"$AUTHOR\"\n", "step refuse-untrusted は、test"},
-	} {
-		t.Run(name+"なら違反", func(t *testing.T) {
-			t.Parallel()
-			assert.Contains(t, refusal(t, sandboxSource(t, c.from, c.to)), c.want)
-		})
-	}
-
-	t.Run("拒否の step が無ければ、この検査は何も言わない（step の有無は checkRefusal が見る）", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxSource(t, "id: refuse-", "id: other-")
-		assert.Empty(t, refusal(t, src))
-	})
-}
-
 func Test_checkUntrustedBody(t *testing.T) {
 	t.Parallel()
 
-	const compares = "          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n          test \"$ACTOR\" != \"dependabot[bot]\" || exit 1\n          test \"$AUTHOR\" != \"dependabot[bot]\" || exit 1\n"
-	const missing = "step refuse-untrusted は、test \"$HEAD_REPO_ID\" = \"$REPO_ID\"、test \"$ACTOR\" != \"dependabot[bot]\"、test \"$AUTHOR\" != \"dependabot[bot]\" を1行ずつ書き、|| exit 1 か || { echo \"...\"; exit 1; } で拒んでください\n"
+	const compares = "          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n          test \"$ACTOR\" != \"dependabot[bot]\" || exit 1"
 	const planMissing = "step refuse-untrusted は、test \"$HEAD_REPO_ID\" = \"$REPO_ID\"、test \"$ACTOR\" != \"dependabot[bot]\" を1行ずつ書き、|| exit 1 か || { echo \"...\"; exit 1; } で拒んでください\n"
 	const other = "step refuse-untrusted の run: には、拒否の比較と ACCOUNT_ID の有無の検査のほかを書かないでください。拒否は失敗にします（ADR-0602 決定14）\n"
 	const folded = "step refuse-untrusted の run: は `run: |` の block scalar で書いてください。`>` と plain scalar は行を1行に畳みます\n"
-	bodyOf := func(t *testing.T, src, id string, sandbox bool) string {
+	bodyOf := func(t *testing.T, src, id string) string {
 		t.Helper()
 
 		for _, step := range workflow.SplitSteps(jobOf(t, src, id)) {
 			if hasStepID(step, refuseUntrusted) {
-				return messages(checkUntrustedBody(step, sandbox, formatted))
+				return messages(checkUntrustedBody(step, formatted))
 			}
 		}
 		require.FailNow(t, "refuse-untrusted の step がありません")
@@ -8440,7 +7427,11 @@ func Test_checkUntrustedBody(t *testing.T) {
 	}
 	body := func(t *testing.T, src string) string {
 		t.Helper()
-		return bodyOf(t, src, "apply-sandbox-identity", true)
+		return bodyOf(t, src, "plan-admin-identity")
+	}
+	source := func(t *testing.T, from, to string) string {
+		t.Helper()
+		return replaced(t, planWorkflow, from, to)
 	}
 	plan := func(t *testing.T, run string) string {
 		t.Helper()
@@ -8448,53 +7439,51 @@ func Test_checkUntrustedBody(t *testing.T) {
 		if run != untrustedRun {
 			src = replaced(t, planWorkflow, untrustedRun, run)
 		}
-		return bodyOf(t, src, "plan-admin-identity", false)
+		return bodyOf(t, src, "plan-admin-identity")
 	}
 
 	t.Run("fork と Dependabot を比べて exit 1 すれば違反0件", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, body(t, sandboxfixture.New()[sandboxfixture.SandboxWorkflow]))
+		assert.Empty(t, body(t, planWorkflow))
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
-		"run: が echo だけ":                   {compares, "          echo \"$HEAD_REPO_ID\" \"$REPO_ID\" \"$ACTOR\" \"$AUTHOR\"\n", other + missing},
-		"fork の比較が || true で終わる":           {"\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || true", other + missing},
-		"比較の後に || true を足す":                {"\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || exit 1 || true", other + missing},
+		"run: が echo だけ":                   {compares, "          echo \"$HEAD_REPO_ID\" \"$REPO_ID\" \"$ACTOR\"", other + planMissing},
+		"fork の比較が || true で終わる":           {"\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || true", other + planMissing},
+		"比較の後に || true を足す":                {"\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || exit 1 || true", other + planMissing},
 		"set +e を置く":                       {compares, "          set +e\n" + compares, other},
-		"exit 0 で終える":                      {compares, compares + "          exit 0\n", other},
-		"PR を開いた主体の Dependabot を比べない":      {"          test \"$AUTHOR\" != \"dependabot[bot]\" || exit 1\n", "", missing},
-		"起動した主体の Dependabot の比較が exit しない": {"\"$ACTOR\" != \"dependabot[bot]\" || exit 1", "\"$ACTOR\" != \"dependabot[bot]\"", other + missing},
-		"fork の比較をコメントにする":                 {"          test \"$HEAD_REPO_ID\"", "          # test \"$HEAD_REPO_ID\"", missing},
-		"fork の比較を echo の引数に埋める":           {"          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", "          echo 'test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1'\n", other + missing},
-		"fork の比較を subshell で包む":           {"          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", "          ( test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1 )\n", other + missing},
-		"fork の比較を通らない if で包む":             {"          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", "          if false; then test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1; fi\n", other + missing},
-		"fork の比較を行末のコメントに置く":              {"          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", "          : # test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", other + missing},
-		"失敗の echo の引数を引用符で包まない":            {"\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || { echo fork; exit 1; }", other + missing},
-		"失敗の echo で置換を呼ぶ":                  {"\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || { echo \"`true`\"; exit 1; }", other + missing},
-		"失敗の echo に AUTHOR を書いて比較の代わりにする":  {"          test \"$AUTHOR\" != \"dependabot[bot]\" || exit 1\n", "          echo \"$AUTHOR\"\n", other + missing},
-		"run: が畳む block scalar":            {"        run: |\n          test \"$HEAD_REPO_ID\"", "        run: >\n          test \"$HEAD_REPO_ID\"", folded + missing},
+		"exit 0 で終える":                      {compares, compares + "\n          exit 0", other},
+		"起動した主体の Dependabot の比較が exit しない": {"\"$ACTOR\" != \"dependabot[bot]\" || exit 1", "\"$ACTOR\" != \"dependabot[bot]\"", other + planMissing},
+		"fork の比較をコメントにする":                 {"          test \"$HEAD_REPO_ID\"", "          # test \"$HEAD_REPO_ID\"", planMissing},
+		"fork の比較を echo の引数に埋める":           {"          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", "          echo 'test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1'\n", other + planMissing},
+		"fork の比較を subshell で包む":           {"          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", "          ( test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1 )\n", other + planMissing},
+		"fork の比較を通らない if で包む":             {"          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", "          if false; then test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1; fi\n", other + planMissing},
+		"fork の比較を行末のコメントに置く":              {"          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", "          : # test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n", other + planMissing},
+		"失敗の echo の引数を引用符で包まない":            {"\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || { echo fork; exit 1; }", other + planMissing},
+		"失敗の echo で置換を呼ぶ":                  {"\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || { echo \"`true`\"; exit 1; }", other + planMissing},
+		"run: が畳む block scalar":            {"        run: |\n          test \"$HEAD_REPO_ID\"", "        run: >\n          test \"$HEAD_REPO_ID\"", folded + planMissing},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, body(t, sandboxSource(t, c.from, c.to)))
+			assert.Equal(t, c.want, body(t, source(t, c.from, c.to)))
 		})
 	}
 
 	t.Run("失敗の前に引用符の中の echo を置いても違反0件", func(t *testing.T) {
 		t.Parallel()
-		src := sandboxSource(t, "\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || { echo \"❌ fork の $HEAD_REPO_ID は拒みます\"; exit 1; }")
+		src := source(t, "\"$REPO_ID\" || exit 1", "\"$REPO_ID\" || { echo \"❌ fork の $HEAD_REPO_ID は拒みます\"; exit 1; }")
 		assert.Empty(t, body(t, src))
 	})
 
 	t.Run("コメントの行と空の行は読まない", func(t *testing.T) {
 		t.Parallel()
-		src := sandboxSource(t, compares, "          # set +e || true; exit 0\n\n"+compares)
+		src := source(t, compares, "          # set +e || true; exit 0\n\n"+compares)
 		assert.Empty(t, body(t, src))
 	})
 
 	t.Run("run: の後の step のキーは本文に数えない", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, body(t, sandboxSource(t, compares, compares+"        shell: bash\n")))
+		assert.Empty(t, body(t, source(t, compares, compares+"\n        shell: bash")))
 	})
 
 	t.Run("run: の無い step は比較の欠けを返す", func(t *testing.T) {
@@ -8512,16 +7501,11 @@ func Test_checkUntrustedBody(t *testing.T) {
 		assert.Equal(t, folded+planMissing, plan(t, `        run: "true"`))
 	})
 
-	t.Run("sandbox の本文に ACCOUNT_ID の有無の検査を置いてもよい", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, body(t, sandboxSource(t, compares, compares+"          test -n \"$ACCOUNT_ID\" || exit 1\n")))
-	})
-
 	t.Run("- run: | で始まる step の後ろのキーは本文に数えない", func(t *testing.T) {
 		t.Parallel()
 		src := replaced(t, planWorkflow, "      - name: Refuse untrusted Pull Requests\n        id: refuse-untrusted\n"+untrustedEnv+"\n"+untrustedRun+"\n",
 			"      - run: |\n          test \"$HEAD_REPO_ID\" = \"$REPO_ID\" || exit 1\n          test \"$ACTOR\" != \"dependabot[bot]\" || exit 1\n        id: refuse-untrusted\n"+untrustedEnv+"\n")
-		assert.Empty(t, bodyOf(t, src, "plan-admin-identity", false))
+		assert.Empty(t, bodyOf(t, src, "plan-admin-identity"))
 	})
 
 	t.Run("plan の job は fork と起動した主体の比較で違反0件", func(t *testing.T) {
@@ -8535,9 +7519,9 @@ func Test_checkUntrustedBody(t *testing.T) {
 		assert.Empty(t, plan(t, run+"\n          test -n \"$ACCOUNT_ID\" || { echo \"❌ environment admin-plan の secret AWS_ACCOUNT_ID がありません\"; exit 1; }"))
 	})
 
-	t.Run("plan の job は PR を開いた主体の比較を置いてもよい", func(t *testing.T) {
+	t.Run("plan の job に PR を開いた主体の比較を置けば違反", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, plan(t, untrustedRun+"\n          test \"$AUTHOR\" != \"dependabot[bot]\" || exit 1"))
+		assert.Equal(t, other, plan(t, untrustedRun+"\n          test \"$AUTHOR\" != \"dependabot[bot]\" || exit 1"))
 	})
 
 	for name, c := range map[string]struct{ run, want string }{
@@ -8569,32 +7553,25 @@ func Test_checkRefusalContent(t *testing.T) {
 
 	t.Run("plan の refuse-untrusted と apply の refuse-stale が決まった形なら違反0件", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, checkRefusalContent(jobOf(t, planWorkflow, "plan-admin-identity"), refuseUntrusted, false, formatted))
-		assert.Empty(t, checkRefusalContent(jobOf(t, applyWorkflow, "apply-admin-identity"), refuseStale, false, formatted))
+		assert.Empty(t, checkRefusalContent(jobOf(t, planWorkflow, "plan-admin-identity"), refuseUntrusted, formatted))
+		assert.Empty(t, checkRefusalContent(jobOf(t, applyWorkflow, "apply-admin-identity"), refuseStale, formatted))
 	})
 
 	t.Run("refuse-untrusted の本文も検査する", func(t *testing.T) {
 		t.Parallel()
 		job := planJob(t, untrustedRun, "        run: |\n          exit 0")
-		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, false, formatted)), "拒否の比較と ACCOUNT_ID の有無の検査のほかを書かないでください")
+		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, formatted)), "拒否の比較と ACCOUNT_ID の有無の検査のほかを書かないでください")
 	})
 
 	t.Run("refuse-stale の本文は見ない（checkRefusal が見る）", func(t *testing.T) {
 		t.Parallel()
 		job := applyJob(t, staleRun, "        run: |\n          exit 0")
-		assert.Empty(t, checkRefusalContent(job, refuseStale, false, formatted))
+		assert.Empty(t, checkRefusalContent(job, refuseStale, formatted))
 	})
 
 	t.Run("拒否の step が無ければ何も言わない（step の有無は checkRefusal が見る）", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, checkRefusalContent(planJob(t, "id: refuse-untrusted", "id: other"), refuseUntrusted, false, formatted))
-	})
-
-	t.Run("sandbox なら PR を開いた主体の env: と比較も要る", func(t *testing.T) {
-		t.Parallel()
-		got := messages(checkRefusalContent(jobOf(t, planWorkflow, "plan-admin-identity"), refuseUntrusted, true, formatted))
-		assert.Contains(t, got, "env: に `AUTHOR: ${{ github.event.pull_request.user.login }}` をちょうど1つ")
-		assert.Contains(t, got, "test \"$AUTHOR\" != \"dependabot[bot]\" を1行ずつ書き")
+		assert.Empty(t, checkRefusalContent(planJob(t, "id: refuse-untrusted", "id: other"), refuseUntrusted, formatted))
 	})
 
 	for name, c := range map[string]struct {
@@ -8618,7 +7595,7 @@ func Test_checkRefusalContent(t *testing.T) {
 			} else {
 				job = applyJob(t, c.from, c.to)
 			}
-			assert.Contains(t, messages(checkRefusalContent(job, c.id, false, formatted)), "step "+c.id+" の env: に "+c.want+" をちょうど1つ")
+			assert.Contains(t, messages(checkRefusalContent(job, c.id, formatted)), "step "+c.id+" の env: に "+c.want+" をちょうど1つ")
 		})
 	}
 
@@ -8630,8 +7607,8 @@ func Test_checkRefusalContent(t *testing.T) {
 	} {
 		t.Run("比べる値を"+name+"なら違反", func(t *testing.T) {
 			t.Parallel()
-			got := messages(checkRefusalContent(planJob(t, untrustedEnv+"\n", to+"\n"), refuseUntrusted, false, formatted))
-			for _, want := range refusalEnv(refuseUntrusted, false) {
+			got := messages(checkRefusalContent(planJob(t, untrustedEnv+"\n", to+"\n"), refuseUntrusted, formatted))
+			for _, want := range refusalEnv(refuseUntrusted) {
 				assert.Contains(t, got, "`"+want+"` をちょうど1つ")
 			}
 		})
@@ -8641,26 +7618,26 @@ func Test_checkRefusalContent(t *testing.T) {
 		t.Parallel()
 		second := "      - name: Refuse again\n        id: refuse-untrusted\n        env:\n          X: y\n" + untrustedRun + "\n"
 		job := planJob(t, "      - uses: actions/checkout@", second+"      - uses: actions/checkout@")
-		got := messages(checkRefusalContent(job, refuseUntrusted, false, formatted))
+		got := messages(checkRefusalContent(job, refuseUntrusted, formatted))
 		assert.Equal(t, 3, strings.Count(got, "をちょうど1つ、"))
 	})
 
 	t.Run("env: を2つ置けば違反", func(t *testing.T) {
 		t.Parallel()
 		job := planJob(t, untrustedEnv+"\n"+untrustedRun, untrustedEnv+"\n"+untrustedRun+"\n        env:\n          X: y")
-		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, false, formatted)), "env: をちょうど1つ置いてください（2 件）")
+		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, formatted)), "env: をちょうど1つ置いてください（2 件）")
 	})
 
 	t.Run("run: の後ろの env: も読む", func(t *testing.T) {
 		t.Parallel()
 		job := planJob(t, untrustedEnv+"\n"+untrustedRun, untrustedRun+"\n"+untrustedEnv)
-		assert.Empty(t, checkRefusalContent(job, refuseUntrusted, false, formatted))
+		assert.Empty(t, checkRefusalContent(job, refuseUntrusted, formatted))
 	})
 
 	t.Run("run: の本文の行は env: に数えない", func(t *testing.T) {
 		t.Parallel()
 		job := planJob(t, untrustedEnv+"\n"+untrustedRun, strings.Replace(untrustedEnv, "\n          ACTOR: ${{ github.actor }}", "", 1)+"\n"+untrustedRun+"\n          ACTOR: ${{ github.actor }}")
-		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, false, formatted)), "`ACTOR: ${{ github.actor }}` をちょうど1つ")
+		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, formatted)), "`ACTOR: ${{ github.actor }}` をちょうど1つ")
 	})
 
 	for name, c := range map[string]struct{ from, to string }{
@@ -8670,14 +7647,14 @@ func Test_checkRefusalContent(t *testing.T) {
 	} {
 		t.Run("env: に"+name+"を置けば違反", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, messages(checkRefusalContent(planJob(t, c.from, c.to), refuseUntrusted, false, formatted)), "をちょうど1つ、文字列の値で置いてください")
+			assert.Contains(t, messages(checkRefusalContent(planJob(t, c.from, c.to), refuseUntrusted, formatted)), "をちょうど1つ、文字列の値で置いてください")
 		})
 	}
 
 	t.Run("YAML として読めない step は違反", func(t *testing.T) {
 		t.Parallel()
 		job := planJob(t, "ACTOR: ${{ github.actor }}", "ACTOR: *m")
-		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, false, formatted)), "YAML として読めません")
+		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, formatted)), "YAML として読めません")
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
@@ -8690,26 +7667,26 @@ func Test_checkRefusalContent(t *testing.T) {
 	} {
 		t.Run("env: に"+name+"なら違反", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, messages(checkRefusalContent(planJob(t, c.from, c.to), refuseUntrusted, false, formatted)), c.want)
+			assert.Contains(t, messages(checkRefusalContent(planJob(t, c.from, c.to), refuseUntrusted, formatted)), c.want)
 		})
 	}
 
 	t.Run("env: の ACCOUNT_ID は secret の値なら違反0件", func(t *testing.T) {
 		t.Parallel()
 		job := planJob(t, "          ACTOR: ${{ github.actor }}", "          ACTOR: ${{ github.actor }}\n          ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}")
-		assert.Empty(t, checkRefusalContent(job, refuseUntrusted, false, formatted))
+		assert.Empty(t, checkRefusalContent(job, refuseUntrusted, formatted))
 	})
 
 	t.Run("値の後ろのコメントと引用符付きの値は値に含めない", func(t *testing.T) {
 		t.Parallel()
 		job := planJob(t, "ACTOR: ${{ github.actor }}", "ACTOR: \"${{ github.actor }}\" # 起動した主体")
-		assert.Empty(t, checkRefusalContent(job, refuseUntrusted, false, formatted))
+		assert.Empty(t, checkRefusalContent(job, refuseUntrusted, formatted))
 	})
 
 	t.Run("引用符付きの名前の env: も読む", func(t *testing.T) {
 		t.Parallel()
 		job := planJob(t, "          ACTOR: ${{ github.actor }}", "          \"ACTOR\": ${{ github.actor }}")
-		assert.Empty(t, checkRefusalContent(job, refuseUntrusted, false, formatted))
+		assert.Empty(t, checkRefusalContent(job, refuseUntrusted, formatted))
 	})
 }
 
@@ -8760,7 +7737,7 @@ func Test_checkRefusalContent_keys(t *testing.T) {
 	t.Run("checkRefusalContent は拒否の step のキーも検査する", func(t *testing.T) {
 		t.Parallel()
 		job := jobOf(t, replaced(t, planWorkflow, "        id: refuse-untrusted\n", "        id: refuse-untrusted\n        if: false\n"), "plan-admin-identity")
-		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, false, formatted)), "に置けるキーは name・id・env・run だけです（if）")
+		assert.Contains(t, messages(checkRefusalContent(job, refuseUntrusted, formatted)), "に置けるキーは name・id・env・run だけです（if）")
 	})
 }
 
@@ -8833,18 +7810,15 @@ func Test_refusalEnv(t *testing.T) {
 	t.Parallel()
 
 	for name, c := range map[string]struct {
-		id      string
-		sandbox bool
-		want    []string
+		id   string
+		want []string
 	}{
-		"plan の refuse-untrusted":    {refuseUntrusted, false, []string{"HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}", "REPO_ID: ${{ github.repository_id }}", "ACTOR: ${{ github.actor }}"}},
-		"sandbox の refuse-untrusted": {refuseUntrusted, true, []string{"HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}", "REPO_ID: ${{ github.repository_id }}", "ACTOR: ${{ github.actor }}", "AUTHOR: ${{ github.event.pull_request.user.login }}"}},
-		"線の refuse-stale":            {refuseStale, false, []string{"GH_TOKEN: ${{ github.token }}", "REPO: ${{ github.repository }}", "REF: ${{ github.ref_name }}", "SHA: ${{ github.sha }}"}},
-		"sandbox の refuse-stale":     {refuseStale, true, []string{"GH_TOKEN: ${{ github.token }}", "REPO: ${{ github.repository }}", "REF: ${{ github.head_ref }}", "SHA: ${{ github.event.pull_request.head.sha }}"}},
+		"plan の refuse-untrusted": {refuseUntrusted, []string{"HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}", "REPO_ID: ${{ github.repository_id }}", "ACTOR: ${{ github.actor }}"}},
+		"線の refuse-stale":         {refuseStale, []string{"GH_TOKEN: ${{ github.token }}", "REPO: ${{ github.repository }}", "REF: ${{ github.ref_name }}", "SHA: ${{ github.sha }}"}},
 	} {
 		t.Run(name+"の値", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, refusalEnv(c.id, c.sandbox))
+			assert.Equal(t, c.want, refusalEnv(c.id))
 		})
 	}
 }
@@ -9128,90 +8102,6 @@ func Test_refusalLine(t *testing.T) {
 	})
 }
 
-func Test_checkSandboxIf(t *testing.T) {
-	t.Parallel()
-
-	ifOf := func(t *testing.T, src string) string {
-		t.Helper()
-		return messages(checkSandboxIf(jobOf(t, src, "apply-sandbox-identity"), formatted))
-	}
-
-	t.Run("印の付いた head の branch の群をちょうど1つ持てば違反0件", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, ifOf(t, sandboxfixture.New()[sandboxfixture.SandboxWorkflow]))
-	})
-
-	for name, c := range map[string]struct{ from, to, want string }{
-		"印が無い":                {"}} # branch-set: lines", "}}", "印 `# branch-set: lines` を置いて"},
-		"群が base の branch":    {"(startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))", "(startsWith(github.base_ref, 'release/') || startsWith(github.base_ref, 'hotfix/'))", "github.head_ref の (startsWith(...) || ...) の群をちょうど1つ"},
-		"群が無い":                {" && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))", "", "（0 件）"},
-		"head の branch の群が2つ": {" && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))", " && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))", "（2 件）"},
-		"if: が無い":             {"    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate.result == 'success' && needs.sandbox-resource-order-check.result == 'success' && needs.sandbox-layer-check.result == 'success' && needs.sandbox-root-check.result == 'success' && needs.sandbox-apply-reuse.result == 'success' && needs.sandbox-apply-reuse.outputs.decision == 'apply' && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) }} # branch-set: lines\n", "", "head の branch を線に限る if: を置いて"},
-	} {
-		t.Run(name+"なら違反", func(t *testing.T) {
-			t.Parallel()
-			assert.Contains(t, ifOf(t, sandboxSource(t, c.from, c.to)), c.want)
-		})
-	}
-}
-
-func Test_checkSandboxCheckout(t *testing.T) {
-	t.Parallel()
-
-	checkout := func(t *testing.T, src string) string {
-		t.Helper()
-		return messages(checkSandboxCheckout(jobOf(t, src, "apply-sandbox-workload"), workflow.SplitJobs(src).Jobs, formatted))
-	}
-
-	t.Run("apply と検査は head、出所の検査は base を checkout すれば違反0件", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, checkout(t, sandboxfixture.New()[sandboxfixture.SandboxWorkflow]))
-	})
-
-	t.Run("検出の job が merge の ref を checkout すれば違反", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxSource(t, "          ref: ${{ github.event.pull_request.head.sha }}\n          persist-credentials: false\n      - run: make -k infra-code-gate", "          persist-credentials: false\n      - run: make -k infra-code-gate")
-		assert.Equal(t, "job sandbox-infra-code-gate の actions/checkout に ref: ${{ github.event.pull_request.head.sha }} を置いてください\n", checkout(t, src))
-	})
-
-	t.Run("needs の identity root の apply の job は、自身の検査で見るので重ねて見ない", func(t *testing.T) {
-		t.Parallel()
-		src := sandboxSource(t, "          ref: ${{ github.event.pull_request.head.sha }}\n          persist-credentials: false\n      - name: Assume the apply-identity role", "          persist-credentials: false\n      - name: Assume the apply-identity role")
-		assert.Empty(t, checkout(t, src))
-	})
-}
-
-func Test_checkoutAt(t *testing.T) {
-	t.Parallel()
-
-	job := func(steps string) workflow.Job {
-		return bodyJob(t, "    steps:\n"+steps)
-	}
-	sha := "${{ github.event.pull_request.head.sha }}"
-	checkoutStep := "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n"
-
-	t.Run("すべての checkout が ref を持てば違反0件", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, checkoutAt(job(checkoutStep+"          ref: "+sha+"\n"), sha, formatted))
-	})
-
-	t.Run("ref が違えば違反", func(t *testing.T) {
-		t.Parallel()
-		assert.NotEmpty(t, checkoutAt(job(checkoutStep+"          ref: ${{ github.sha }}\n"), sha, formatted))
-	})
-
-	t.Run("2つ目の checkout が ref を欠けば違反", func(t *testing.T) {
-		t.Parallel()
-		assert.Len(t, checkoutAt(job(checkoutStep+"          ref: "+sha+"\n"+checkoutStep+"          fetch-depth: 0\n"), sha, formatted), 1)
-	})
-
-	// checkout が無いことを違反にしないと、何も checkout しない job が検査を素通りする。
-	t.Run("checkout が無ければ違反", func(t *testing.T) {
-		t.Parallel()
-		assert.Contains(t, messages(checkoutAt(job("      - run: echo x\n"), sha, formatted)), "の actions/checkout を置いて")
-	})
-}
-
 func Test_ifCondition(t *testing.T) {
 	t.Parallel()
 
@@ -9274,167 +8164,100 @@ func Test_offDefaultLines(t *testing.T) {
 func Test_refusalEvents(t *testing.T) {
 	t.Parallel()
 
-	for name, c := range map[string]struct {
-		line, want string
-	}{
-		"検証の job":     {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host", "push | workflow_dispatch"},
-		"掃除の job":     {"      - run: make ci-cleanup-sandbox-state-backend RUNNER_MODE=host", "push | workflow_dispatch"},
-		"drift の job": {"      - run: make ci-drift-admin-identity RUNNER_MODE=host", "schedule | workflow_dispatch"},
-	} {
-		t.Run(name+"は種別の起動のイベント", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, c.want, refusalEvents(workflow.Job{Lines: lines(c.line)}))
-		})
-	}
+	assert.Equal(t, "schedule | workflow_dispatch", refusalEvents())
 }
 
-func Test_entryUsecase(t *testing.T) {
+func Test_withCheckSet(t *testing.T) {
 	t.Parallel()
 
-	for name, c := range map[string]struct {
-		line, want string
-	}{
-		"検証の入口":          {"      - run: make ci-test-sandbox-state-backend RUNNER_MODE=host", "state-backend"},
-		"掃除の入口":          {"      - run: make ci-cleanup-sandbox-image-registry RUNNER_MODE=host", "image-registry"},
-		"対象の外の env":      {"      - run: make ci-test-admin-state-backend RUNNER_MODE=host", ""},
-		"use case の無い入口": {"      - run: make ci-plan-admin-identity RUNNER_MODE=host", ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, c.want, entryUsecase(workflow.Job{Lines: lines(c.line)}))
-		})
-	}
-}
-
-func Test_checkPushLines(t *testing.T) {
-	t.Parallel()
-
-	run := func(t *testing.T, src string) []lintreport.Finding {
+	const entry = "        run: make tf-static-check RUNNER_MODE=host"
+	gateOf := func(t *testing.T, gates []gate, g gate) gate {
 		t.Helper()
-		return checkPushLines(infoOf(src), "検証", formatted)
+		i := slices.IndexFunc(gates, func(x gate) bool { return x.noun == g.noun })
+		require.GreaterOrEqual(t, i, 0, g.noun)
+
+		return gates[i]
 	}
 
-	t.Run("正常系", func(t *testing.T) {
+	t.Run("一覧が含む検査の gate だけが、入口の行を数える", func(t *testing.T) {
 		t.Parallel()
+		got := withCheckSet(applyGates, staticSet, []string{"tf-lint", "resource-order-check", "root-check"})
+		require.Len(t, got, len(applyGates))
+		assert.True(t, gateOf(t, got, orderGate).marks.MatchString(entry), "順序の検査")
+		assert.False(t, gateOf(t, got, layerGate).marks.MatchString(entry), "一覧に無い層の検査")
+		assert.True(t, gateOf(t, got, rootGate).marks.MatchString(entry), "root の検査")
+	})
 
-		t.Run("印 lines の branches だけなら違反0件", func(t *testing.T) {
+	for _, missing := range []gate{orderGate, layerGate, rootGate} {
+		t.Run("一覧に "+missing.check+" が無ければ、その gate だけが入口の行を数えない", func(t *testing.T) {
 			t.Parallel()
-			assert.Empty(t, run(t, testWorkflow))
-		})
-
-		t.Run("push が無ければ見ない（push の有無は checkTest が見る）", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, run(t, replaced(t, testWorkflow, "  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", "")))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for name, c := range map[string]struct{ from, to, want string }{
-			"印の無い branches":       {"    branches: # branch-set: lines\n", "    branches:\n", "印 `# branch-set: lines` で branches.json の線から生成して"},
-			"別の集合の印":              {"    branches: # branch-set: lines\n", "    branches: # branch-set: deploy\n", "印 `# branch-set: lines` で branches.json の線から生成して"},
-			"branches が無い":        {"    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", "", "push に、印 `# branch-set: lines` の branches を置いて"},
-			"paths で絞る":           {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    paths:\n      - 'docs/**'\n", "push に paths を置かないで"},
-			"paths-ignore で絞る":    {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    paths-ignore:\n      - 'usecases/**'\n", "push に paths-ignore を置かないで"},
-			"tags を足す":            {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    tags:\n      - 'v*'\n", "push に tags を置かないで"},
-			"branches-ignore で除く": {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    branches-ignore:\n      - 'release/v0.1.0'\n", "push に branches-ignore を置かないで"},
-			"引用符付きの paths":        {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    'paths':\n      - 'docs/**'\n", "push に paths を置かないで"},
-		} {
-			t.Run(name+"なら違反", func(t *testing.T) {
-				t.Parallel()
-				f := run(t, replaced(t, testWorkflow, c.from, c.to))
-				require.Len(t, f, 1)
-				assert.Contains(t, f[0].Message, c.want)
-			})
-		}
-	})
-}
-
-func Test_checkScopeOutputs(t *testing.T) {
-	t.Parallel()
-
-	run := func(t *testing.T, src string) []lintreport.Finding {
-		t.Helper()
-		return checkScopeOutputs(jobOf(t, src, "test-scope"), formatted)
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("outputs が選びの step の targets を直に指すなら違反0件", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, run(t, testWorkflow))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for name, c := range map[string]struct{ from, to, want string }{
-			"outputs が無い":       {"    outputs:\n      targets: ${{ steps.scope.outputs.targets }}\n", "", "の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして"},
-			"targets が固定の空の配列":  {"${{ steps.scope.outputs.targets }}", "'[]'", "の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして"},
-			"targets に別の値を足す":   {"      targets: ${{ steps.scope.outputs.targets }}\n", "      targets: ${{ steps.scope.outputs.targets }}\n      other: x\n", "の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして"},
-			"targets が別の出力を指す":  {"steps.scope.outputs.targets", "steps.scope.outputs.other", "の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして"},
-			"指す step が無い":       {"steps.scope.outputs.targets", "steps.missing.outputs.targets", "が指す step missing を、ちょうど1つ置いてください（0 件）"},
-			"指す step が選びを走らせない": {"        run: make replica-scope-ci RUNNER_MODE=host\n", "        run: make replica-scope-all RUNNER_MODE=host\n", "が指す step scope は、make replica-scope-ci を走らせる step にして"},
-		} {
-			t.Run(name+"なら違反", func(t *testing.T) {
-				t.Parallel()
-				f := run(t, replaced(t, testWorkflow, c.from, c.to))
-				require.Len(t, f, 1)
-				assert.Contains(t, f[0].Message, c.want)
-			})
-		}
-	})
-}
-
-func Test_check_replicaScope(t *testing.T) {
-	t.Parallel()
-
-	t.Run("選びの outputs.targets が固定の空の配列なら、if: が正しくても違反", func(t *testing.T) {
-		t.Parallel()
-		_, f := check("t.yaml", replaced(t, cleanupWorkflow, "${{ steps.scope.outputs.targets }}", "'[]'"), testEnvs)
-		assert.Contains(t, messages(f), "use case の選びの job test-scope の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして")
-	})
-
-	t.Run("push に paths を足すと、検証と掃除の両方の違反", func(t *testing.T) {
-		t.Parallel()
-		_, f := check("t.yaml", replaced(t, cleanupWorkflow, "      - 'hotfix/**'\n", "      - 'hotfix/**'\n    paths:\n      - 'docs/**'\n"), testEnvs)
-		assert.Contains(t, messages(f), "検証 の workflow の push に paths を置かないで")
-		assert.Contains(t, messages(f), "掃除 の workflow の push に paths を置かないで")
-	})
-
-	for name, c := range map[string]struct{ from, to, want string }{
-		"検証の if: に always() だけを足す": {"${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ always() && needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "job test-sandbox-state-backend: 検証の job の if: は"},
-		"検証の if: に && false を足す":   {"${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') && false }}", "job test-sandbox-state-backend: 検証の job の if: は"},
-		"掃除の if: から選びの成功だけを外す":     {"${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ always() && needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "job cleanup-sandbox-state-backend: 掃除の job の if: は"},
-		"選びの job を2つ待つ":            {"    needs: [test-infra-code-gate, test-scope]\n", "    needs: [test-infra-code-gate, test-scope, test-scope2]\n", "make replica-scope-ci を走らせる job をちょうど1つ"},
-	} {
-		t.Run(name+"なら違反", func(t *testing.T) {
-			t.Parallel()
-			src := replaced(t, cleanupWorkflow, c.from, c.to)
-			if strings.Contains(c.to, "test-scope2") {
-				src += "\n" + strings.ReplaceAll(scopeJobBody(t), "  test-scope:", "  test-scope2:")
+			var list []string
+			for _, g := range applyGates {
+				if g.noun != missing.noun {
+					list = append(list, strings.TrimPrefix(g.check, "make "))
+				}
 			}
-			_, f := check("t.yaml", src, testEnvs)
-			assert.Contains(t, messages(f), c.want)
+			got := withCheckSet(applyGates, staticSet, list)
+			for _, g := range applyGates {
+				assert.Equal(t, g.noun != missing.noun, gateOf(t, got, g).marks.MatchString(entry), g.noun)
+			}
 		})
 	}
 
-	t.Run("outputs.targets が指す id の step が2つなら違反", func(t *testing.T) {
+	t.Run("一覧が空なら、3つの gate を返し、どれも入口の行を数えずに自分の検査の行だけを数える", func(t *testing.T) {
 		t.Parallel()
-		src := replaced(t, cleanupWorkflow, "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n",
-			"      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n      - id: scope\n        run: make replica-scope-ci RUNNER_MODE=host\n")
-		_, f := check("t.yaml", src, testEnvs)
-		assert.Contains(t, messages(f), "が指す step scope を、ちょうど1つ置いてください（2 件）")
+		got := withCheckSet(applyGates, staticSet, nil)
+		require.Len(t, got, len(applyGates))
+		for _, g := range applyGates {
+			x := gateOf(t, got, g)
+			assert.False(t, x.marks.MatchString(entry), g.noun)
+			for _, other := range applyGates {
+				assert.Equal(t, other.noun == g.noun, x.marks.MatchString("        run: "+other.check+" RUNNER_MODE=host"), g.noun+" と "+other.noun)
+			}
+		}
+	})
+
+	t.Run("一覧が含む検査の gate も、元の検査の行を数えたまま", func(t *testing.T) {
+		t.Parallel()
+		got := withCheckSet(applyGates, staticSet, []string{"resource-order-check", "layer-check", "root-check"})
+		assert.True(t, gateOf(t, got, orderGate).marks.MatchString("        run: make resource-order-check RUNNER_MODE=host"))
+		assert.True(t, gateOf(t, got, layerGate).marks.MatchString("        run: make layer-check RUNNER_MODE=host"))
+		assert.True(t, gateOf(t, got, rootGate).marks.MatchString("        run: make root-check RUNNER_MODE=host"))
+	})
+
+	t.Run("元の gate を書き換えない", func(t *testing.T) {
+		t.Parallel()
+		_ = withCheckSet(applyGates, staticSet, []string{"resource-order-check", "layer-check", "root-check"})
+		for _, g := range applyGates {
+			assert.False(t, g.marks.MatchString(entry), g.noun)
+		}
+	})
+
+	t.Run("入口の名前に前方一致・後方一致するだけの行は数えない", func(t *testing.T) {
+		t.Parallel()
+		got := gateOf(t, withCheckSet(applyGates, staticSet, []string{"resource-order-check"}), orderGate)
+		for _, l := range []string{"        run: make tf-static-check-x RUNNER_MODE=host", "        run: make x-tf-static-check"} {
+			assert.False(t, got.marks.MatchString(l), l)
+		}
+	})
+
+	t.Run("入口の名前の . を任意の1文字と読まない", func(t *testing.T) {
+		t.Parallel()
+		got := gateOf(t, withCheckSet(applyGates, "tf.static", []string{"resource-order-check"}), orderGate)
+		assert.True(t, got.marks.MatchString("        run: make tf.static"))
+		assert.False(t, got.marks.MatchString("        run: make tfXstatic"))
 	})
 }
 
-func scopeJobBody(t *testing.T) string {
-	t.Helper()
-	i := strings.Index(testWorkflow, "  test-scope:\n")
-	j := strings.Index(testWorkflow, "  test-sandbox-state-backend:\n")
-	require.True(t, i >= 0 && j > i)
-	return testWorkflow[i:j]
+func Test_staticSet(t *testing.T) {
+	t.Parallel()
+
+	t.Run("組の入口が lib/checkset の組で、apply の job が待つ3つの検査を含む", func(t *testing.T) {
+		t.Parallel()
+		got, err := checkset.Targets(staticSet)
+		require.NoError(t, err)
+		for _, g := range applyGates {
+			assert.Contains(t, got, strings.TrimPrefix(g.check, "make "), g.noun)
+		}
+	})
 }

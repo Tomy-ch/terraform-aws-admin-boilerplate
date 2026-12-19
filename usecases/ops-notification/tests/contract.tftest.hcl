@@ -19,7 +19,7 @@ mock_provider "aws" {
 
 override_resource {
   target = module.sns.aws_sns_topic.this
-  values = { arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification" }
+  values = { arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-stg-ops-notification" }
 }
 
 override_resource {
@@ -29,7 +29,7 @@ override_resource {
 
 override_resource {
   target = module.us_east_1_alarm_topic[0].aws_sns_topic.this
-  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
+  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-stg-ops-notification-us-east-1" }
 }
 
 override_resource {
@@ -40,25 +40,25 @@ override_resource {
 # mock の apply では、ARN を検証する引数へ渡る値を与える。
 override_resource {
   target = module.heartbeat.aws_iam_role.this
-  values = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat" }
+  values = { arn = "arn:aws:iam::123456789012:role/tabp-stg-ops-heartbeat" }
 }
 
 override_resource {
   target = module.chat.aws_iam_role.this
-  values = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-chat" }
+  values = { arn = "arn:aws:iam::123456789012:role/tabp-stg-ops-chat" }
 }
 
 override_resource {
   target = module.chat.aws_iam_policy.read
-  values = { arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-ops-chat-read" }
+  values = { arn = "arn:aws:iam::123456789012:policy/tabp-stg-ops-chat-read" }
 }
 
 variables {
   notify_global_metric_alarms = true
   project                     = "tabp"
-  env                         = "sandbox"
+  env                         = "stg"
   chat                        = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
-  permissions_boundary_arn    = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  permissions_boundary_arn    = "arn:aws:iam::123456789012:policy/tabp-stg-workload-boundary"
 }
 
 run "outputs" {
@@ -70,7 +70,7 @@ run "outputs" {
   }
 
   assert {
-    condition     = output.us_east_1_topic_arn == "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+    condition     = output.us_east_1_topic_arn == "arn:aws:sns:us-east-1:123456789012:tabp-stg-ops-notification-us-east-1"
     error_message = "us_east_1_topic_arn が internal/us-east-1-topic の us-east-1 の Topic の ARN を返していません。"
   }
 }
@@ -80,7 +80,7 @@ run "topic_arn_known_at_plan" {
   command = plan
 
   assert {
-    condition     = output.topic_arn == "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+    condition     = output.topic_arn == "arn:aws:sns:ap-northeast-1:123456789012:tabp-stg-ops-notification"
     error_message = "topic_arn が plan の時点で決まっていません。作成の plan で alarm の宛先を読む検査が値を読めなくなります。"
   }
 }

@@ -21,7 +21,7 @@ ADR-0102 決定16 は、root をまたぐ識別子の受け渡しを remote stat
 - Organizations の DescribeOrganization は、メンバーアカウントからも呼べる。組織の ID・ARN と管理アカウントの ID を返す（AWS Organizations API Reference）。アカウントの一覧（ListAccounts）は、管理アカウントか委任管理者からしか呼べない
 - Systems Manager の advanced tier の parameter は、AWS RAM で組織か OU へ共有できる。共有の宛先は読み取りだけの permission を受け、値を変えられない。RAM の組織との共有を有効にしてからでないと、組織を宛先にできない（Systems Manager User Guide「Working with shared parameters」）
 
-dev・stg・prd・sandbox のアカウントには、本リポジトリの identity root が Bucket・鍵・role を払い出した後、それを使ってサービス基盤のリポジトリも apply する（ADR-0604 (state-split-by-apply-role) 決定14）。サービス基盤のリポジトリの CI は、認証と backend の初期化に、それらの識別子を要る。認証の前の値は AWS から読めない。
+dev・stg・prd のアカウントには、本リポジトリの identity root が Bucket・鍵・role を払い出した後、それを使ってサービス基盤のリポジトリも apply する（ADR-0604 (state-split-by-apply-role) 決定14）。サービス基盤のリポジトリの CI は、認証と backend の初期化に、それらの識別子を要る。認証の前の値は AWS から読めない。
 
 ## Decision
 
@@ -46,7 +46,7 @@ dev・stg・prd・sandbox のアカウントには、本リポジトリの ident
 
 ### アカウントをまたぐ鍵の ARN
 
-10. log-archive の鍵の ARN は parameter に載せない。受け側は、log-archive のアカウントの ID（決定2）と送り側の公開名から組んだ固定の alias の ARN を `data.aws_kms_key` に渡して読む。audit-evidence の保管庫の鍵（audit-evidence/ADR-0201 決定5、deployment-identity/ADR-0201 決定17）と、ops-migrate の記録の鍵（deployment-identity/ADR-0201 決定27）が、この経路を使う。鍵の ARN は AWS が受け側の読みで返す値であり、写すと送り側の apply の後でしか直らないからである（案D と同じ理由）。読みの権限は、送り側の Key Policy が受け側のアカウントに `kms:RequestAlias` を alias に限って許す `kms:DescribeKey` と、受け側の CI の role の同じ形の `kms:DescribeKey` である。管理アカウントの identity root は、ops-migrate の記録鍵の alias の ARN を組む log-archive のアカウントの ID を、同じ root の organization-baseline が書くアカウントの ID の一覧の parameter から、data source で読む（前回の apply の値）。組織の変更が残る plan でも鍵を読むためである。読みは段2（deployment-identity/ADR-0201 決定27）だけに置き、段1 では parameter の存在を求めない。読んだ ID は鍵を探すことにだけ使い、記録の Bucket・暗号化の文脈・返った鍵の ARN の照合には organization-baseline の output の ID を使う。二つが違えば、記録の鍵を名指す inline policy を書き込む前に止まる（両方が plan で決まれば plan で止まる）。
+10. log-archive の鍵の ARN は parameter に載せない。受け側は、log-archive のアカウントの ID（決定2）と送り側の公開名から組んだ固定の alias の ARN を `data.aws_kms_key` に渡して読む。audit-evidence の保管庫の鍵（audit-evidence/ADR-0201 決定5、deployment-identity/ADR-0201 決定17）と、ops-migrate の記録の鍵（deployment-identity/ADR-0201 決定24）が、この経路を使う。鍵の ARN は AWS が受け側の読みで返す値であり、写すと送り側の apply の後でしか直らないからである（案D と同じ理由）。読みの権限は、送り側の Key Policy が受け側のアカウントに `kms:RequestAlias` を alias に限って許す `kms:DescribeKey` と、受け側の CI の role の同じ形の `kms:DescribeKey` である。管理アカウントの identity root は、ops-migrate の記録鍵の alias の ARN を組む log-archive のアカウントの ID を、同じ root の organization-baseline が書くアカウントの ID の一覧の parameter から、data source で読む（前回の apply の値）。組織の変更が残る plan でも鍵を読むためである。読みは段2（deployment-identity/ADR-0201 決定24）だけに置き、段1 では parameter の存在を求めない。読んだ ID は鍵を探すことにだけ使い、記録の Bucket・暗号化の文脈・返った鍵の ARN の照合には organization-baseline の output の ID を使う。二つが違えば、記録の鍵を名指す inline policy を書き込む前に止まる（両方が plan で決まれば plan で止まる）。
 
 ## 検討した代替案
 

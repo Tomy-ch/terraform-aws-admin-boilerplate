@@ -351,7 +351,7 @@ run "no_service_provisioning" {
   }
 }
 
-# ops-migrate の3つの role（deployment-identity/ADR-0201 決定27）。段の local と登録簿の一致は scripts/lib/cientry の
+# ops-migrate の3つの role（deployment-identity/ADR-0201 決定24）。段の local と登録簿の一致は scripts/lib/cientry の
 # TestCheckOpsStage が、記録の鍵の読みと検査は deployment-identity のテストが、段の両方の値で見る。
 run "ops_roles" {
   command = plan

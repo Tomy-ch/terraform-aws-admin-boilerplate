@@ -32,15 +32,11 @@ resource "aws_iam_account_password_policy" "this" {
   hard_expiry                    = false
 }
 
-resource "aws_iam_account_alias" "this" {
-  count = var.account_alias == null ? 0 : 1
-
-  account_alias = var.account_alias
+# sandbox のアカウントだけが置いた account alias。どの env にも置かず、state に残っていても AWS からは消さずに追跡だけを外す。
+removed {
+  from = aws_iam_account_alias.this
 
   lifecycle {
-    precondition {
-      condition     = can(regex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", var.account_alias)) && !strcontains(var.account_alias, "--")
-      error_message = "account alias は3文字以上63文字以内の英小文字・数字・ハイフンにしてください（project が長すぎる可能性があります）。"
-    }
+    destroy = false
   }
 }

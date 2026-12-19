@@ -319,8 +319,8 @@ resource "aws_ssm_parameter" "service_contract" {
 
   lifecycle {
     precondition {
-      condition     = var.service.registry_project != local.project && !anytrue([for _, p in var.replica_prefixes : startswith(var.service.registry_project, p)])
-      error_message = "service.registry_project が、本リポジトリの project と同じか、実環境テストの複製の接頭辞で始まります。"
+      condition     = var.service.registry_project != local.project
+      error_message = "service.registry_project が、本リポジトリの project と同じです。"
     }
   }
 

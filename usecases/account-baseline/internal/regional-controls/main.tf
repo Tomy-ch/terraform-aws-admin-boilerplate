@@ -4,7 +4,7 @@
 # 引数なしで、このアカウントで有効なリージョンを返す。
 data "aws_regions" "enabled" {}
 
-# 既定の VPC は持たない（account-baseline/ADR-0106 決定1・3）。在れば plan を止める。読み取りの失敗と拒否も plan を止める。
+# 既定の VPC は持たない（account-baseline/ADR-0105 決定1・3）。在れば plan を止める。読み取りの失敗と拒否も plan を止める。
 # 消すのは所有者の一度だけの入口（同 決定2、docs/setup/account-baseline.md の 3.6）で、ここでは消さない。
 data "aws_vpcs" "default" {
   for_each = var.regions
@@ -19,7 +19,7 @@ data "aws_vpcs" "default" {
   lifecycle {
     postcondition {
       condition     = length(self.ids) == 0
-      error_message = "${each.key} に既定の VPC が在ります（${join(", ", self.ids)}）。make setup-account-baseline-default-vpc-check で依存を確かめ、-delete で消します（account-baseline/ADR-0106）。"
+      error_message = "${each.key} に既定の VPC が在ります（${join(", ", self.ids)}）。make setup-account-baseline-default-vpc-check で依存を確かめ、-delete で消します（account-baseline/ADR-0105）。"
     }
   }
 }

@@ -10,9 +10,9 @@
 | そのアカウントのコンソールに入れる人 | Chatbot への workspace の認可、ID の控え |
 | リポジトリの管理者 | ID を env の値に書く Pull Request と、apply の後の確認 |
 
-7つのアカウント（admin・security・log-archive・sandbox・dev・stg・prd）のそれぞれで、そのアカウントの workload root が ops-notification を呼ぶ変更の merge より前に行う。認可の前に apply すると、Chatbot の構成の作成が失敗する見込みである（確かめていない）。
+6つのアカウント（admin・security・log-archive・dev・stg・prd）のそれぞれで、そのアカウントの workload root が ops-notification を呼ぶ変更の merge より前に行う。認可の前に apply すると、Chatbot の構成の作成が失敗する見込みである（確かめていない）。
 
-そのアカウントの identity root が、workload root より先に apply されていること。Chatbot の service-linked role（`AWSServiceRoleForAWSChatbot`）は identity root の `deployment-identity` が作り、workload root はそれを名前で読む。無ければ workload root の plan が落ちる（[`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md) の「plan で落ちたときに見るもの」）。sandbox のアカウントでも、role は sandbox の identity root の apply で作る（[member-bootstrap 手順書](member-bootstrap.md) の 3.3）。role を CLI やコンソールで作らない。identity root の apply が名前の重複で落ちる。role が在ることは、そのアカウントの profile で確かめる（`ENV` は env の名前）
+そのアカウントの identity root が、workload root より先に apply されていること。Chatbot の service-linked role（`AWSServiceRoleForAWSChatbot`）は identity root の `deployment-identity` が作り、workload root はそれを名前で読む。無ければ workload root の plan が落ちる（[`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md) の「plan で落ちたときに見るもの」）。role を CLI やコンソールで作らない。identity root の apply が名前の重複で落ちる。role が在ることは、そのアカウントの profile で確かめる（`ENV` は env の名前）
 
 ```sh
 make setup-ops-notification-chatbot-role-check PROFILE=<そのアカウントの profile> ENV=<env>
@@ -32,7 +32,7 @@ make setup-ops-notification-chatbot-role-check PROFILE=<そのアカウントの
 ### 3.1 通知を受ける channel を用意する
 
 1. Slack で、通知を受ける channel を作る。channel はアカウントごとに分けても、複数のアカウントで1つを共有してもよい。共有するときは、各 env の root に同じ ID を書き、channel を作るのは最初の1回だけにする。Chatbot の構成はアカウントごとに作られ、アカウントを越えない
-2. 名前は `#<project>-aws-<env>-ops` を勧める。`<project>` は env の root が usecase に渡す `project` の値、`<env>` は env の名前（`admin`・`security`・`log-archive`・`sandbox`・`dev`・`stg`・`prd`）を略さずに書く
+2. 名前は `#<project>-aws-<env>-ops` を勧める。`<project>` は env の root が usecase に渡す `project` の値、`<env>` は env の名前（`admin`・`security`・`log-archive`・`dev`・`stg`・`prd`）を略さずに書く
    - `aws` で、AWS からの通知の channel だとわかり、ほかの用途の channel と紛れない
    - `<project>` で始まるので、channel の一覧でまとまる
    - `<env>` と `ops` は、ops-notification が作る resource の名前 `<project>-<env>-ops-*` とたどれる
@@ -89,7 +89,7 @@ us-east-1 の Topic・鍵・心拍は、us-east-1 にしか出ない metric の 
 2. 次の入口で、各アカウントの対象を読む。書かない。env と、そのアカウントの break-glass の role の profile の組を、空白で区切って並べる
 
    ```sh
-   make setup-ops-notification-us-east-1-retire PROFILES="admin=<profile> security=<profile> log-archive=<profile> dev=<profile> stg=<profile> prd=<profile> sandbox=<profile>"
+   make setup-ops-notification-us-east-1-retire PROFILES="admin=<profile> security=<profile> log-archive=<profile> dev=<profile> stg=<profile> prd=<profile>"
    ```
 
    入口は、アカウントごとに次を確かめてから、us-east-1 の Topic と alias の有無と、鍵の状態を出す。どれかに外れれば、そのアカウントで止まる

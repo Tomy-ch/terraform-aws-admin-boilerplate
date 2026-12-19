@@ -46,7 +46,7 @@ used_regions := {r | some r in used_region_list}
 instance_of(address) := regex.find_n(`^module\.[^.\[]+(\[[^\]]*\])?`, address, 1)[0]
 
 # env は analyzer の名前（<project>-<env>-external。account-baseline の README）の env の token から読む。
-envs := ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"]
+envs := ["admin", "security", "log-archive", "dev", "stg", "prd"]
 
 env_of(name) := e if {
 	is_string(name)
@@ -115,7 +115,7 @@ deny contains msg if {
 	found := [region_of(c) | some c in cs]
 	want := expected_regions(env)
 	not exactly_once(found, want)
-	msg := sprintf("[PLAN-RSC-01] %s: %s（env %s）の registry のスキャンの設定のリージョン %v が、使うリージョンのそれぞれにちょうど1つではありません（期待 %v。管理アカウントは0。account-baseline/ADR-0105 決定2）", [i.path, i.instance, env, found, sort(want)])
+	msg := sprintf("[PLAN-RSC-01] %s: %s（env %s）の registry のスキャンの設定のリージョン %v が、使うリージョンのそれぞれにちょうど1つではありません（期待 %v。管理アカウントは0。account-baseline/ADR-0104 決定2）", [i.path, i.instance, env, found, sort(want)])
 }
 
 # 設定は在るが、同じ file と instance の analyzer が無い。instance の env を読めないので、期待に当てられない。
@@ -164,7 +164,7 @@ deny contains msg if {
 	not unknown(c, "rule")
 	after := c.rc.change.after
 	not values_ok(after)
-	msg := sprintf("[PLAN-RSC-02] %s: %s が、ENHANCED・継続スキャン・filter *（WILDCARD）の規則1つになっていません（scan_type %v、rule %v。account-baseline/ADR-0105 決定1）", [c.path, c.rc.address, object.get(after, "scan_type", null), object.get(after, "rule", null)])
+	msg := sprintf("[PLAN-RSC-02] %s: %s が、ENHANCED・継続スキャン・filter *（WILDCARD）の規則1つになっていません（scan_type %v、rule %v。account-baseline/ADR-0104 決定1）", [c.path, c.rc.address, object.get(after, "scan_type", null), object.get(after, "rule", null)])
 }
 
 values_ok(after) if {

@@ -1,6 +1,6 @@
 # image-registry
 
-発火側（GBp を使うアプリケーションの CI）が push するコンテナイメージを、1つの環境アカウントに保管するユースケース。ECR の private repository と、発火側が assume する push の role を持つ。常駐層であり（`docs/v1.0-plan/scope.md` 第10.2節）、各環境アカウント（dev / stg / prd / sandbox）の workload root から呼ばれる（#94。共有基盤用のアカウントは設けない）。
+発火側（GBp を使うアプリケーションの CI）が push するコンテナイメージを、1つの環境アカウントに保管するユースケース。ECR の private repository と、発火側が assume する push の role を持つ。常駐層であり（`docs/v1.0-plan/scope.md` 第10.2節）、各環境アカウント（dev / stg / prd）の workload root から呼ばれる（#94。共有基盤用のアカウントは設けない）。
 
 ## 解決する問題
 
@@ -20,7 +20,7 @@ AWS のマネージドサービス（ECR）だけで、コードを実行しな�
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
 | `project` | `string`（小文字と数字、20文字以内） | 名前の先頭の token |
-| `env` | `string`（`dev` / `stg` / `prd` / `sandbox`） | 名前の2つ目の token。管理アカウントにワークロードを置かないので `admin` を受けない |
+| `env` | `string`（`dev` / `stg` / `prd`） | 名前の2つ目の token。管理アカウントにワークロードを置かないので `admin` を受けない |
 | `repositories` | `map(object({ retained_images = number, publisher = object({ owner, owner_id, repository, repository_id, environment }) }))` | キーは論理名（小文字・数字・ハイフン、20文字以内）。repository は `<project>-<env>/<論理名>` になる。`retained_images` はタグ付きのイメージを残す件数（2 以上の整数）。`publisher` はその repository へ push してよい GitHub のリポジトリ（所有者・名前・変わらない数値の ID）と environment |
 | `github_oidc_provider_arn` | `string`（GitHub Actions の OIDC provider の ARN） | `deployment-identity` の `github_oidc_provider_arn` |
 | `registry_manager_role_arn` | `string`（IAM role の ARN） | このユースケースを apply する role（workload root の apply の role）。repository の暗号化の鍵に、ECR 経由の grant の作成と廃止をこの role に限って許す |
@@ -93,6 +93,10 @@ unsupported:
 - 発火側の environment が保護されていること。GitHub の environment の deployment branch policy と承認は、発火側のリポジトリが持つ（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定19）。置く手順は [`docs/setup/image-registry.md`](../../docs/setup/image-registry.md)
 - このユースケースの repository が継続スキャンされること。registry のスキャンの設定と Inspector の有効化による（[image-registry/ADR-0301](docs/adr/0301-registry-scanning-owned-by-account-baseline.md)）
 - Inspector が有効であること（`organization-baseline` の有効化の policy による）
+- 次は、実際の AWS で確かめるテストを持たない
+  - 鍵の grant が repository ごとに作られること
+  - AWS に格納された repository の設定・lifecycle policy・repository policy の文が、このユースケースの決めた形であること
+  - repository の削除で、ECR が鍵の grant を廃止すること
 
 ## 所有者
 
@@ -103,25 +107,23 @@ unsupported:
 - ユースケース: `deployment-identity`（`github_oidc_provider_arn`、apply の role の ARN、`permissions_boundary_arns` の `image-registry` と `image-registry-<論理名>`）
 - 外部: GitHub Actions の OIDC（発火側のリポジトリと environment）
 - 判断 Issue: #94（ECR を各環境アカウントに置く）、#95（digest の供給経路。[ADR-0601](../../docs/adr/0601-change-delivery-path.md) 決定20-23）
-- sandbox の掃除 CI は、照合が余剰とした state-backend の複製だけを、識別子の一致で消す。照合は、候補を、Bucket・role・alias は複製に固有の名前の形で、鍵は実行の識別子と usecase の2つの tag で絞り、型は S3 の Bucket・IAM の role・KMS の鍵と alias に限る。消すかどうかは、そのうえで alias の参照先の鍵と、鍵の状態も見て決める。このユースケースの repository は、その型に無い。鍵と push の role は、複製の名前の形と tag を持たない。このユースケースの実環境テストの複製（接頭辞 `itir`）は、掃除 CI が消さない（期待残存の宣言の消し方が、どの種類も `none`）。打ち切られた run の複製は、次の run の検証の残存の照合が余剰として赤にし、人が消す。複製の push の role は inline policy を持つので、aws-nuke の `IAMRole.Remove` では消せない
-- workload root の apply の role（`deployment-identity`）が、ECR・IAM・KMS の作成と設定の権限を持つ。ECR の repository の分は `<project>-<env>-ci-apply-image-registry` と `-image-registry-read` が、push の role の書き込みは論理名ごとの対の文の `<project>-<env>-ci-apply-image-registry-roles`（`-roles-2`・`-roles-3`）が、push の role の読み取りと鍵の分は共有の workload の policy が持つ（[deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定13）。鍵の grant の作成は Key Policy の `RolesViaEcrGrant` が許し、IAM の側には `kms:CreateGrant` を与えていない。repository の削除で ECR が送る grant の廃止（`kms:RetireGrant`）は、消す主体の資格で送られ、Key Policy では効かないので、消す主体の IAM の側に要る（AWS KMS Developer Guide「Retiring and revoking grants」）。apply の role は repository を消さないので、`kms:RetireGrant` を持たない。複製の作り手の検証の role は、IAM の側に `kms:ListGrants` と、ECR 経由の `kms:RetireGrant` を持つ
+- workload root の apply の role（`deployment-identity`）が、ECR・IAM・KMS の作成と設定の権限を持つ。ECR の repository の分は `<project>-<env>-ci-apply-image-registry` と `-image-registry-read` が、push の role の書き込みは論理名ごとの対の文の `<project>-<env>-ci-apply-image-registry-roles`（`-roles-2`・`-roles-3`）が、push の role の読み取りと鍵の分は共有の workload の policy が持つ（[deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定13）。鍵の grant の作成は Key Policy の `RolesViaEcrGrant` が許し、IAM の側には `kms:CreateGrant` を与えていない。repository の削除で ECR が送る grant の廃止（`kms:RetireGrant`）は、消す主体の資格で送られ、Key Policy では効かないので、消す主体の IAM の側に要る（AWS KMS Developer Guide「Retiring and revoking grants」）。apply の role は repository を消さないので、`kms:RetireGrant` を持たない
 
 ## 検証方法
 
 - Unit Test（mock）: `internal/repository/tests/` が lifecycle の文書・repository policy・push の role の信頼条件と権限の Resource と permissions boundary・入力の検査を、`tests/naming.tftest.hcl` が名前を、`tests/validation.tftest.hcl` が入力の検査を、`tests/contract.tftest.hcl` が公開 output を、`reference/tests/plan.tftest.hcl` が reference の値を確かめる。鍵の Key Policy の `RolesViaEcr` の文は `modules/kms` のテストが見る
 - Policy Test（`make tf-policy`）: `reference/tests/policy-input.tftest.hcl` の plan に対して、`plan.image_registry`（`PLAN-ECR-*`）が repository ごとに1つの lifecycle policy と repository policy、件数だけで消す lifecycle、`force_delete = false`、Allow の無い repository policy の Deny の形を、`plan.image_registry_publisher`（`PLAN-PUB-*`）が push の role の Action の完全一致と Resource と排他と permissions boundary の名前を、`plan.publisher_trust`（`PLAN-PUBTRUST-*`）が信頼条件の形を、`plan.stateful_protection` が repository・lifecycle policy の削除と置換と、保持件数の短縮（`PLAN-STATE-09`）と読めない件数（`PLAN-STATE-10`）を確かめる。Policy の一覧は [`conftest/plan/README.md`](../../conftest/plan/README.md)
 - Security（`make trivy-config` / `checkov` / `kics` / `semgrep`）: 不変タグ（Trivy AVD-AWS-0031、Checkov CKV_AWS_51、KICS d1846b12）、repository 単位の scan on push（Trivy AVD-AWS-0030、Checkov CKV_AWS_163）、CMK（Checkov CKV_AWS_136、KICS 0e32d561）、public の repository policy（Trivy AVD-AWS-0032、Checkov CKV_AWS_32）、repository policy の存在（KICS 69e7c320）
-- Integration（sandbox の実 apply）: `make ci-test-sandbox-image-registry`（`terraform-test-sandbox.yaml` の `test-sandbox-image-registry`）が、検証の fixture（`tests/integration/replica/`。repository 2件、push の宛先はこのリポジトリの environment `sandbox-integration`、push の role は検証の全拒否の boundary の下）から、接頭辞 `itir` の複製を作って破棄する（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定14 の「複製を作れる」）。apply と destroy の間に、検証の中身（`scripts/replica-probe-image-registry`）が、鍵の grant が repository ごとに在ること（`grants`）、repository の設定・lifecycle policy・repository policy の文が usecase の決めた形であること（`settings`）、repository policy の2つの Deny が、検証の role の `ecr:PutImage` と `ecr:BatchDeleteImage` を実際に拒むこと（`policy-deny`）、検証の role の常駐への Deny（`deny`）を確かめ、destroy の後に、ECR が鍵の grant を廃止したこと（`grants-retired`）を確かめる。残りは期待残存の宣言（`scripts/replica-test/expected/image-registry.json`）と照らす
+- 実環境テスト（Integration / E2E）: 持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)）。
 
-検出できない故障モード（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定17）:
+検出できない故障モード（[ADR-0401](../../docs/adr/0401-testing-policy.md)）:
 
 - push の Action の過不足。docker・buildx・cosign（referrer 方式）の実 push が、語彙の外の Action を要るかどうか
 - ENHANCED の registry の下で、repository 単位の `scan_on_push` がどう扱われるか。plan に差分が出続けないか
-- repository policy の Deny（Principal にアカウント）が、検証の role のほかの IAM 主体にも効くこと（Integration の `policy-deny` が見るのは検証の role だけ）。`ecr:BatchDeleteImage` の Deny が lifecycle による削除を止めないこと
-- workload root の apply の role で、ECR が grant を作れること。CI の経路で確かめる検査は無く、repository を足す apply が落ちることで気づく。Integration が見るのは、複製の作り手の検証の role（Key Policy の `RolesViaEcrGrant` に名指され、IAM の側に `kms:CreateGrant` を持たない）での作成と、その role の IAM の ECR 経由の `kms:RetireGrant` での廃止である
+- repository policy の Deny（Principal にアカウント）が、アカウントの IAM 主体の `ecr:PutImage` と `ecr:BatchDeleteImage` を実際に拒むこと。`ecr:BatchDeleteImage` の Deny が lifecycle による削除を止めないこと
+- workload root の apply の role で、ECR が grant を作れること。CI の経路で確かめる検査は無く、repository を足す apply が落ちることで気づく
 - 常駐の repository を消す主体の IAM の側に、ECR 経由の `kms:RetireGrant` が在ること。無いと ECR の grant の廃止が拒まれて grant が残り、鍵の grant の上限に数えられる（Amazon ECR User Guide「Encryption at rest」）
 - OCI 1.1 の referrer が、lifecycle の `tagged` の件数に数えられないこと
-- sandbox の常駐の drift。定期 plan（`terraform-drift.yaml`）は dev・stg・prd の workload root を plan するが、sandbox の workload root は plan しない。sandbox の掃除 CI が照合して消すのは state-backend の複製の余剰だけである。候補は名前の形と tag と型で絞られ、資源がどのユースケースのものかを別に確かめる検査は無い
 
 ## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
 
@@ -143,7 +145,7 @@ unsupported:
 - untagged のイメージを日数で消す規則（lifecycle の例の定番）: 署名と attestation の referrer は subject と一緒に消えるので要らず、digest だけで push したイメージを消しうる（[image-registry/ADR-0203](docs/adr/0203-count-based-lifecycle.md)）
 - lifecycle の archive（`transition`）: archive のイメージは pull できず rollback を壊す
 - `aws_ecr_account_setting`: registry policy と blob mounting を使わない
-- registry 単位のスキャンの設定（Image tag mutability の頁の「private registry 単位で指定するのがベストプラクティス」、Inspector.2）をこのユースケースが持つこと: 設定はアカウント×リージョンに1つで、複製を作るこのユースケースの持ち物にしない（[image-registry/ADR-0301](docs/adr/0301-registry-scanning-owned-by-account-baseline.md)）
+- registry 単位のスキャンの設定（Image tag mutability の頁の「private registry 単位で指定するのがベストプラクティス」、Inspector.2）をこのユースケースが持つこと: 設定はアカウント×リージョンに1つで、このユースケースの持ち物にしない（[image-registry/ADR-0301](docs/adr/0301-registry-scanning-owned-by-account-baseline.md)）
 
 ## 公式推奨からの逸脱（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定11）
 

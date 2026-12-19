@@ -7,7 +7,7 @@
 
 ## Context
 
-Security Hub の ECR.1 は push 時か継続のスキャンを、Inspector.2（FSBP）は Inspector の ECR のスキャン（ENHANCED）を求める。AWS はスキャンの設定を private registry 単位で置くことを推奨し、repository 単位の `PutImageScanningConfiguration` の非推奨化を予告している。registry のスキャンの設定はアカウント×リージョンに1つで、2つの宣言は互いに上書きし、destroy すると BASIC（規則なし）に戻る。Inspector の ECR のスキャンを有効にする操作も、同じ設定を ENHANCED に書き換える（Amazon Inspector User Guide「Activating a scan type」）。このユースケースは実環境テストで複製を作る区分にあり（repository-wide/ADR-0401 (testing-policy) 決定14）、検証の fixture はユースケースの root だけを呼ぶ（repository-wide/ADR-0102 (use-case-centric-scope) 決定12）。root がアカウントに1つの設定を持つと、複製が常駐の設定を上書きする。Trivy（AVD-AWS-0030）と Checkov（CKV_AWS_163）は repository 単位の `scan_on_push` だけを見る。
+Security Hub の ECR.1 は push 時か継続のスキャンを、Inspector.2（FSBP）は Inspector の ECR のスキャン（ENHANCED）を求める。AWS はスキャンの設定を private registry 単位で置くことを推奨し、repository 単位の `PutImageScanningConfiguration` の非推奨化を予告している。registry のスキャンの設定はアカウント×リージョンに1つで、2つの宣言は互いに上書きし、destroy すると BASIC（規則なし）に戻る。Inspector の ECR のスキャンを有効にする操作も、同じ設定を ENHANCED に書き換える（Amazon Inspector User Guide「Activating a scan type」）。root がアカウントに1つの設定を持つと、`account-baseline` の宣言と同じ設定を上書きし合う。Trivy（AVD-AWS-0030）と Checkov（CKV_AWS_163）は repository 単位の `scan_on_push` だけを見る。
 
 ## Decision
 
@@ -20,7 +20,7 @@ Security Hub の ECR.1 は push 時か継続のスキャンを、Inspector.2（F
 
 ### 案A: このユースケースが registry のスキャンの設定を持つ
 
-複製が常駐の設定を上書きする。複製から外すには、fixture が root を呼ばない形（層の規則に反する）か、root に設定を作らない入力（安全側の設定を外す口）が要る。Inspector の有効化とも書き手が重なる。
+アカウントに1つの設定の持ち主が `account-baseline` と2つになり、互いに上書きし合う。Inspector の有効化とも書き手が重なる。
 
 ### 案B: `security-tooling` が持つ
 

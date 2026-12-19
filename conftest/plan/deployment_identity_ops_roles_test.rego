@@ -330,7 +330,7 @@ test_violation_malformed_declaration if {
 	}
 }
 
-# 移行の Topic の削除（deployment-identity/ADR-0201 決定27 の書き込みの操作）。
+# 移行の Topic の削除（deployment-identity/ADR-0201 決定24 の書き込みの操作）。
 topic_delete(res) := {"Sid": "DeleteMigrationTopics", "Effect": "Allow", "Action": "sns:DeleteTopic", "Resource": res}
 
 with_topic_delete(s) := object.union(dev_statements, {"ops_apply": array.concat(

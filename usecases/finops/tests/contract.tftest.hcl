@@ -9,8 +9,8 @@ mock_provider "aws" {
 
 variables {
   project                = "tabp"
-  env                    = "sandbox"
-  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
+  env                    = "dev"
+  notification_topic_arn = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
   monthly_budget_usd     = 70
   anomaly_threshold_usd  = 20
 }
@@ -19,7 +19,7 @@ run "member_account_wiring" {
   command = plan
 
   assert {
-    condition     = module.budget.budget.name == "tabp-sandbox-monthly-cost"
+    condition     = module.budget.budget.name == "tabp-dev-monthly-cost"
     error_message = "予算の名前が <project>-<env>-monthly-cost になっていません。"
   }
 
@@ -34,7 +34,7 @@ run "member_account_wiring" {
   }
 
   assert {
-    condition     = module.cost_anomaly.monitor == { name = "tabp-sandbox-services", dimension = "SERVICE" }
+    condition     = module.cost_anomaly.monitor == { name = "tabp-dev-services", dimension = "SERVICE" }
     error_message = "メンバーアカウントの monitor が AWS のサービスごとになっていません。"
   }
 
@@ -49,7 +49,7 @@ run "member_account_wiring" {
   }
 
   assert {
-    condition     = module.cost_anomaly.subscription.name == "tabp-sandbox-immediate"
+    condition     = module.cost_anomaly.subscription.name == "tabp-dev-immediate"
     error_message = "subscription の名前が <project>-<env>-immediate になっていません。"
   }
 }

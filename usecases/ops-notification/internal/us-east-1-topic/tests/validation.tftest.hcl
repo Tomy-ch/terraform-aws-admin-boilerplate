@@ -8,8 +8,8 @@ mock_provider "aws" {
 }
 
 variables {
-  name               = "tabp-sandbox-ops-notification-us-east-1"
-  heartbeat_role_arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat"
+  name               = "tabp-dev-ops-notification-us-east-1"
+  heartbeat_role_arn = "arn:aws:iam::123456789012:role/tabp-dev-ops-heartbeat"
   alarm_name_prefix  = "tabp-"
 }
 
@@ -17,7 +17,7 @@ run "rejects_name_with_slash" {
   command = plan
 
   variables {
-    name = "tabp/sandbox"
+    name = "tabp/dev"
   }
 
   expect_failures = [var.name]
@@ -55,7 +55,7 @@ run "rejects_policy_arn_as_role" {
   command = plan
 
   variables {
-    heartbeat_role_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-ops-heartbeat"
+    heartbeat_role_arn = "arn:aws:iam::123456789012:policy/tabp-dev-ops-heartbeat"
   }
 
   expect_failures = [var.heartbeat_role_arn]
@@ -65,7 +65,7 @@ run "rejects_role_in_another_account" {
   command = plan
 
   variables {
-    heartbeat_role_arn = "arn:aws:iam::210987654321:role/tabp-sandbox-ops-heartbeat"
+    heartbeat_role_arn = "arn:aws:iam::210987654321:role/tabp-dev-ops-heartbeat"
   }
 
   expect_failures = [aws_kms_key_policy.this]
@@ -76,7 +76,7 @@ run "rejects_role_in_another_partition" {
   command = plan
 
   variables {
-    heartbeat_role_arn = "arn:aws-us-gov:iam::123456789012:role/tabp-sandbox-ops-heartbeat"
+    heartbeat_role_arn = "arn:aws-us-gov:iam::123456789012:role/tabp-dev-ops-heartbeat"
   }
 
   expect_failures = [aws_kms_key_policy.this]
@@ -91,7 +91,7 @@ run "rejects_partition_outside_aws" {
   }
 
   variables {
-    heartbeat_role_arn = "arn:aws-us-gov:iam::123456789012:role/tabp-sandbox-ops-heartbeat"
+    heartbeat_role_arn = "arn:aws-us-gov:iam::123456789012:role/tabp-dev-ops-heartbeat"
   }
 
   expect_failures = [aws_kms_key.this]

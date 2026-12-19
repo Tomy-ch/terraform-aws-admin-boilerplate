@@ -65,7 +65,7 @@ on:
       commit:
         description: >-
           通知に載せる、適用した commit。空なら起動の commit（github.sha）。Pull Request の起動で head の木を
-          当てる呼び出し側（sandbox の apply）は、merge の commit ではなく head の commit を渡す。
+          当てる呼び出し側は、merge の commit ではなく head の commit を渡す。
         required: false
         type: string
         default: ''

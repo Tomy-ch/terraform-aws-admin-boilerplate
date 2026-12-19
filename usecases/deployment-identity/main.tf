@@ -1,17 +1,3 @@
-locals {
-  # 実環境テストの複製を作る usecase と、その複製の名前の接頭辞（deployment-identity/ADR-0201 決定23）。
-  replica_prefixes = {
-    state-backend      = "itsb"
-    audit-evidence     = "itae"
-    account-baseline   = "itab"
-    private-aws-access = "itpa"
-    image-registry     = "itir"
-    ops-notification   = "iton"
-    ops-ledger         = "itol"
-    security-tooling   = "itst"
-  }
-}
-
 module "github_oidc" {
   source = "./internal/github-oidc"
 
@@ -44,8 +30,6 @@ module "github_oidc" {
 
   image_registry_repositories = var.image_registry_repositories
 
-  replica_prefixes = local.replica_prefixes
-
   provision_service     = var.provision_service
   service               = var.service
   service_state_key_arn = var.service_state_key_arn
@@ -59,7 +43,7 @@ data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
 # 段2の plan には、log-archive の記録鍵 alias が存在し、identity root の role にその alias 経由の `DescribeKey`
-# が許可されていることが必要（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0605 決定10）。
+# が許可されていることが必要（deployment-identity/ADR-0201 決定24、repository-wide/ADR-0605 決定10）。
 data "aws_kms_key" "ops_ledger" {
   count = var.ops_ledger_key_lookup ? 1 : 0
 

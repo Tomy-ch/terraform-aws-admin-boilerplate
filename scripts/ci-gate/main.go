@@ -4,7 +4,6 @@
 //	judge:   Pull Request の gate の判定。走るべき検査を自分で決め直し、needs の結果と照らす。
 //	line:    線の検証の判定。線への push で、木の検査がすべて success であることを見る。
 //	needs:   needs のすべての job が success であることの判定。宣言を読まない。
-//	sandbox: sandbox への apply の判定（ADR-0601 決定4）。照合の job の指示と apply の job の結果を照らす。宣言を読まない。
 //
 // 宣言（checks.json と branches.json）は、引数の rev の木から読む。gate は Pull Request の base の commit を渡す ——
 // Pull Request の木の宣言で判定すると、その Pull Request が宣言を1行変えるだけで自分の検査を省ける。changes と judge は
@@ -60,7 +59,7 @@ type options struct {
 
 func run(args []string, g gitReader, getenv func(string) string, out io.Writer) error {
 	if len(args) == 0 {
-		return xerrors.Wrap(errUsage, "ci-gate <changes|judge|line|needs|sandbox> [flags]")
+		return xerrors.Wrap(errUsage, "ci-gate <changes|judge|line|needs> [flags]")
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet(sub, flag.ContinueOnError)
@@ -68,12 +67,12 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 	var o options
 	fs.StringVar(&o.declRev, "decl-rev", "", "宣言を読む rev（Pull Request では base の commit）")
 	fs.StringVar(&o.base, "base", "", "差分の基点の commit")
-	fs.StringVar(&o.head, "head", "", "差分の先の commit（changes・judge は検査の増減をこの木の宣言から読む）。sandbox: Pull Request の head の commit")
+	fs.StringVar(&o.head, "head", "", "差分の先の commit（changes・judge は検査の増減をこの木の宣言から読む）")
 	fs.StringVar(&o.baseRef, "base-ref", "", "Pull Request の base のブランチ名")
 	fs.StringVar(&o.event, "event", "", "line: 起動したイベント")
 	fs.StringVar(&o.ref, "ref", "", "line: 起動した ref")
 	fs.StringVar(&o.output, "output", "", "changes: 出力を追記するファイル（GITHUB_OUTPUT）")
-	fs.StringVar(&o.summary, "summary", "", "judge・line・needs・sandbox: 判定の表を追記するファイル（GITHUB_STEP_SUMMARY）")
+	fs.StringVar(&o.summary, "summary", "", "judge・line・needs: 判定の表を追記するファイル（GITHUB_STEP_SUMMARY）")
 	if err := fs.Parse(args[1:]); err != nil {
 		return xerrors.Wrapf(errUsage, "%v", err)
 	}
@@ -87,20 +86,6 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 		}
 		rows, verdict := judgeNeeds(needs)
 		return report(o.summary, "needs", rows, verdict, out)
-	}
-	if sub == "sandbox" {
-		if o.declRev != "" || o.base != "" || o.baseRef != "" || o.event != "" || o.ref != "" || o.output != "" {
-			return xerrors.Wrap(errUsage, "sandbox が受け取るのは --head と --summary だけです")
-		}
-		if !sha40.MatchString(o.head) {
-			return xerrors.Wrapf(errUsage, "sandbox の --head %q は完全な SHA ではありません", o.head)
-		}
-		needs, err := parseNeeds(getenv("NEEDS"))
-		if err != nil {
-			return err
-		}
-		rows, verdict := judgeSandbox(needs, o.head)
-		return report(o.summary, "sandbox-apply", rows, verdict, out)
 	}
 	if o.declRev == "" {
 		return xerrors.Wrap(errUsage, "--decl-rev が要ります")

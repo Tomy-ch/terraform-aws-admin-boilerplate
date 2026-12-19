@@ -12,13 +12,12 @@ import (
 )
 
 var opsEnvs = environments{
-	names:      []string{"sandbox-ops-plan", "sandbox-ops-approve", "sandbox-ops-apply", "sandbox-ops-verify"},
-	deployFrom: map[string]string{},
+	names: []string{"dev-ops-plan", "dev-ops-approve", "dev-ops-apply", "dev-ops-verify"},
 }
 
 var opsWorkflow = strings.Join([]string{
-	"name: Ops Migrate sandbox",
-	"run-name: ops-${{ inputs.mode }} sandbox",
+	"name: Ops Migrate dev",
+	"run-name: ops-${{ inputs.mode }} dev",
 	"on:",
 	"  workflow_dispatch:",
 	"    inputs:",
@@ -38,7 +37,7 @@ var opsWorkflow = strings.Join([]string{
 	"    needs: gate",
 	"    if: ${{ needs.gate.result == 'success' && inputs.mode == 'plan' }}",
 	"    runs-on: ubuntu-24.04",
-	"    environment: sandbox-ops-plan",
+	"    environment: dev-ops-plan",
 	"    permissions:",
 	"      contents: read",
 	"      id-token: write",
@@ -53,12 +52,12 @@ var opsWorkflow = strings.Join([]string{
 	"        env:",
 	"          CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}",
 	"          CI_OPS_MIGRATION: ${{ inputs.migration }}",
-	"        run: make ci-opsplan-sandbox RUNNER_MODE=host",
+	"        run: make ci-opsplan-dev RUNNER_MODE=host",
 	"",
 	"  approve:",
 	"    if: ${{ inputs.mode == 'approve' }}",
 	"    runs-on: ubuntu-24.04",
-	"    environment: sandbox-ops-approve",
+	"    environment: dev-ops-approve",
 	"    permissions:",
 	"      contents: read",
 	"    steps:",
@@ -71,7 +70,7 @@ var opsWorkflow = strings.Join([]string{
 	"    needs: gate",
 	"    if: ${{ needs.gate.result == 'success' && inputs.mode == 'apply' }}",
 	"    runs-on: ubuntu-24.04",
-	"    environment: sandbox-ops-apply",
+	"    environment: dev-ops-apply",
 	"    permissions:",
 	"      contents: read",
 	"      id-token: write",
@@ -84,13 +83,13 @@ var opsWorkflow = strings.Join([]string{
 	"        env:",
 	"          CI_OPS_DIGEST: ${{ inputs.digest }}",
 	"          GITHUB_TOKEN: ${{ github.token }}",
-	"        run: make ci-opsapply-sandbox RUNNER_MODE=host",
+	"        run: make ci-opsapply-dev RUNNER_MODE=host",
 	"",
 	"  verify:",
 	"    needs: gate",
 	"    if: ${{ needs.gate.result == 'success' && inputs.mode == 'verify' }}",
 	"    runs-on: ubuntu-24.04",
-	"    environment: sandbox-ops-verify",
+	"    environment: dev-ops-verify",
 	"    permissions:",
 	"      contents: read",
 	"      id-token: write",
@@ -98,13 +97,13 @@ var opsWorkflow = strings.Join([]string{
 	"      - name: Verify",
 	"        env:",
 	"          CI_OPS_LEDGER_KEY_ARN: ${{ secrets.OPS_LEDGER_KEY_ARN }}",
-	"        run: make ci-opsverify-sandbox RUNNER_MODE=host",
+	"        run: make ci-opsverify-dev RUNNER_MODE=host",
 	"",
 }, "\n")
 
 func opsInfo(src string) workflowInfo {
 	w := infoOf(src)
-	w.file = "ops-migrate-sandbox.yaml"
+	w.file = "ops-migrate-dev.yaml"
 	w.envs = opsEnvs
 	return w
 }
@@ -136,7 +135,7 @@ func Test_opsKindOf(t *testing.T) {
 			assert.Empty(t, opsKindOf(jobOf(t, opsWorkflow, "gate")))
 			assert.Empty(t, opsKindOf(jobOf(t, opsWorkflow, "approve")))
 			src := replaced(t, opsWorkflow, "      - run: make -k infra-code-gate RUNNER_MODE=host",
-				"      # make ci-opsplan-sandbox\n      - name: make ci-opsapply-sandbox\n        run: make -k infra-code-gate RUNNER_MODE=host")
+				"      # make ci-opsplan-dev\n      - name: make ci-opsapply-dev\n        run: make -k infra-code-gate RUNNER_MODE=host")
 			assert.Empty(t, opsKindOf(jobOf(t, src, "gate")))
 		})
 	})
@@ -161,7 +160,7 @@ func Test_opsApproveEnv(t *testing.T) {
 
 		t.Run("接尾辞を持たないか env が空なら偽を返す", func(t *testing.T) {
 			t.Parallel()
-			for _, name := range []string{"sandbox-ops-apply", "-ops-approve", "ops-approve"} {
+			for _, name := range []string{"dev-ops-apply", "-ops-approve", "ops-approve"} {
 				_, ok := opsApproveEnv(name)
 				assert.False(t, ok, name)
 			}
@@ -189,8 +188,8 @@ func Test_checkOpsJob(t *testing.T) {
 
 		t.Run("apply でない job の actions: read を落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "    environment: sandbox-ops-verify\n    permissions:\n      contents: read\n",
-				"    environment: sandbox-ops-verify\n    permissions:\n      contents: read\n      actions: read\n")
+			src := replaced(t, opsWorkflow, "    environment: dev-ops-verify\n    permissions:\n      contents: read\n",
+				"    environment: dev-ops-verify\n    permissions:\n      contents: read\n      actions: read\n")
 			got := opsJob(t, src, "verify")
 			assert.Contains(t, messages(got), "actions: read は apply の job だけが置けます")
 		})
@@ -211,17 +210,17 @@ func Test_checkOpsJob(t *testing.T) {
 
 		t.Run("入口が2回なら落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "        run: make ci-opsplan-sandbox RUNNER_MODE=host",
-				"        run: make ci-opsplan-sandbox RUNNER_MODE=host\n      - run: make ci-opsplan-sandbox RUNNER_MODE=host")
+			src := replaced(t, opsWorkflow, "        run: make ci-opsplan-dev RUNNER_MODE=host",
+				"        run: make ci-opsplan-dev RUNNER_MODE=host\n      - run: make ci-opsplan-dev RUNNER_MODE=host")
 			got := opsJob(t, src, "plan")
 			assert.Contains(t, messages(got), "make ci-opsplan-<env> を1回だけ走らせてください（2 回）")
 		})
 
 		t.Run("入口の env と environment が違えば落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "make ci-opsplan-sandbox", "make ci-opsplan-dev")
+			src := replaced(t, opsWorkflow, "make ci-opsplan-dev", "make ci-opsplan-stg")
 			got := opsJob(t, src, "plan")
-			assert.Contains(t, messages(got), "environment sandbox-ops-plan が、入口の role の dev-ops-plan と一致しません")
+			assert.Contains(t, messages(got), "environment dev-ops-plan が、入口の role の stg-ops-plan と一致しません")
 		})
 
 		t.Run("検出の job を待たなければ落とす", func(t *testing.T) {
@@ -251,7 +250,7 @@ func Test_checkOpsEnvironment(t *testing.T) {
 
 		t.Run("字面で一致し宣言に在れば違反を出さない", func(t *testing.T) {
 			t.Parallel()
-			assert.Empty(t, checkOpsEnvironment(jobOf(t, opsWorkflow, "plan"), "sandbox-ops-plan", opsEnvs, finding))
+			assert.Empty(t, checkOpsEnvironment(jobOf(t, opsWorkflow, "plan"), "dev-ops-plan", opsEnvs, finding))
 		})
 	})
 
@@ -261,16 +260,16 @@ func Test_checkOpsEnvironment(t *testing.T) {
 		t.Run("environment が無いか式なら落とす", func(t *testing.T) {
 			t.Parallel()
 			for _, to := range []string{"", "    environment: ${{ inputs.env }}\n"} {
-				src := replaced(t, opsWorkflow, "    environment: sandbox-ops-plan\n", to)
-				got := checkOpsEnvironment(jobOf(t, src, "plan"), "sandbox-ops-plan", opsEnvs, finding)
-				assert.Contains(t, messages(got), "environment を字面で sandbox-ops-plan と宣言してください", to)
+				src := replaced(t, opsWorkflow, "    environment: dev-ops-plan\n", to)
+				got := checkOpsEnvironment(jobOf(t, src, "plan"), "dev-ops-plan", opsEnvs, finding)
+				assert.Contains(t, messages(got), "environment を字面で dev-ops-plan と宣言してください", to)
 			}
 		})
 
 		t.Run("宣言に無ければ落とす", func(t *testing.T) {
 			t.Parallel()
-			got := checkOpsEnvironment(jobOf(t, opsWorkflow, "plan"), "sandbox-ops-plan", environments{names: []string{"x"}}, finding)
-			assert.Contains(t, messages(got), "environment sandbox-ops-plan が environments.json にありません")
+			got := checkOpsEnvironment(jobOf(t, opsWorkflow, "plan"), "dev-ops-plan", environments{names: []string{"x"}}, finding)
+			assert.Contains(t, messages(got), "environment dev-ops-plan が environments.json にありません")
 		})
 	})
 }
@@ -300,9 +299,9 @@ func Test_checkOpsLines(t *testing.T) {
 		t.Parallel()
 
 		cases := map[string]struct{ add, want string }{
-			"資格情報の入口":    {"      - run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=ops-plan RUNNER_MODE=host", "make ci-aws-credentials と make ci-assume-denied を使わないでください"},
-			"拒否の確認":      {"      - run: make ci-assume-denied CI_ENV=sandbox RUNNER_MODE=host", "make ci-aws-credentials と make ci-assume-denied を使わないでください"},
-			"ほかの CI の入口": {"      - run: make ci-plan-sandbox-workload RUNNER_MODE=host", "ほかに CI の入口を走らせないでください"},
+			"資格情報の入口":    {"      - run: make ci-aws-credentials CI_ENV=dev CI_ROLE=ops-plan RUNNER_MODE=host", "make ci-aws-credentials と make ci-assume-denied を使わないでください"},
+			"拒否の確認":      {"      - run: make ci-assume-denied CI_ENV=dev RUNNER_MODE=host", "make ci-aws-credentials と make ci-assume-denied を使わないでください"},
+			"ほかの CI の入口": {"      - run: make ci-plan-dev-workload RUNNER_MODE=host", "ほかに CI の入口を走らせないでください"},
 			"terraform":  {"      - run: terraform plan", "terraform を走らせないでください"},
 		}
 		for name, c := range cases {
@@ -354,14 +353,14 @@ func Test_checkOpsHidden(t *testing.T) {
 
 		t.Run("入口の step の if: を落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "        run: make ci-opsplan-sandbox RUNNER_MODE=host", "        if: always()\n        run: make ci-opsplan-sandbox RUNNER_MODE=host")
+			src := replaced(t, opsWorkflow, "        run: make ci-opsplan-dev RUNNER_MODE=host", "        if: always()\n        run: make ci-opsplan-dev RUNNER_MODE=host")
 			assert.Contains(t, messages(hidden(t, src, "plan", cientry.OpsPlan)), "ops の入口の step に if:・continue-on-error:・shell:・working-directory: を置かないでください")
 		})
 
 		t.Run("job の env: と workflow の env: と MAKEFLAGS と GITHUB_ENV を落とす", func(t *testing.T) {
 			t.Parallel()
 			src := replaced(t, opsWorkflow, "permissions:\n  contents: read\njobs:", "env:\n  MAKEFLAGS: -n\npermissions:\n  contents: read\njobs:")
-			src = replaced(t, src, "    environment: sandbox-ops-plan\n", "    environment: sandbox-ops-plan\n    env:\n      X: y\n")
+			src = replaced(t, src, "    environment: dev-ops-plan\n", "    environment: dev-ops-plan\n    env:\n      X: y\n")
 			src = replaced(t, src, "          tools: go\n", "          tools: go\n      - uses: x/y@0000000000000000000000000000000000000000 # GITHUB_ENV\n")
 			got := messages(hidden(t, src, "plan", cientry.OpsPlan))
 			assert.Contains(t, got, "MAKEFLAGS と MAKEFILES を渡さないでください")
@@ -394,14 +393,14 @@ func Test_checkOpsApprove(t *testing.T) {
 
 		t.Run("id-token を落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
-				"    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n      id-token: write\n")
+			src := replaced(t, opsWorkflow, "    environment: dev-ops-approve\n    permissions:\n      contents: read\n",
+				"    environment: dev-ops-approve\n    permissions:\n      contents: read\n      id-token: write\n")
 			assert.Contains(t, messages(approve(t, src, opsEnvs)), "id-token を置かないでください")
 		})
 
 		t.Run("CI の入口を落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "        run: echo \"$DIGEST\"", "        run: make ci-opsapply-sandbox RUNNER_MODE=host")
+			src := replaced(t, opsWorkflow, "        run: echo \"$DIGEST\"", "        run: make ci-opsapply-dev RUNNER_MODE=host")
 			assert.Contains(t, messages(approve(t, src, opsEnvs)), "CI の入口を走らせないでください")
 		})
 
@@ -413,14 +412,14 @@ func Test_checkOpsApprove(t *testing.T) {
 
 		t.Run("宣言に無い environment を落とす", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, messages(approve(t, opsWorkflow, environments{names: []string{"x"}})), "sandbox-ops-approve が environments.json にありません")
+			assert.Contains(t, messages(approve(t, opsWorkflow, environments{names: []string{"x"}})), "dev-ops-approve が environments.json にありません")
 		})
 
 		t.Run("contents: read のほかの権限を落とす", func(t *testing.T) {
 			t.Parallel()
 			for _, add := range []string{"actions: read", "actions: write", "pull-requests: write"} {
-				src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
-					"    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n      "+add+"\n")
+				src := replaced(t, opsWorkflow, "    environment: dev-ops-approve\n    permissions:\n      contents: read\n",
+					"    environment: dev-ops-approve\n    permissions:\n      contents: read\n      "+add+"\n")
 				assert.Contains(t, messages(approve(t, src, opsEnvs)), "permissions は contents: read だけにしてください（"+add+"）", add)
 			}
 		})
@@ -428,16 +427,16 @@ func Test_checkOpsApprove(t *testing.T) {
 		for name, to := range map[string]string{"値の無い": "    permissions:\n", "空の": "    permissions: {}\n"} {
 			t.Run(name+" permissions を落とす", func(t *testing.T) {
 				t.Parallel()
-				src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
-					"    environment: sandbox-ops-approve\n"+to)
+				src := replaced(t, opsWorkflow, "    environment: dev-ops-approve\n    permissions:\n      contents: read\n",
+					"    environment: dev-ops-approve\n"+to)
 				assert.Contains(t, messages(approve(t, src, opsEnvs)), "job の permissions を contents: read の1行で書いてください")
 			})
 		}
 
 		t.Run("job の permissions が無ければ落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
-				"    environment: sandbox-ops-approve\n")
+			src := replaced(t, opsWorkflow, "    environment: dev-ops-approve\n    permissions:\n      contents: read\n",
+				"    environment: dev-ops-approve\n")
 			assert.Contains(t, messages(approve(t, src, opsEnvs)), "job の permissions を contents: read の1行で書いてください")
 		})
 	})
@@ -469,36 +468,36 @@ func Test_checkOpsWorkflow(t *testing.T) {
 
 		t.Run("別の env の ops の入口を混ぜれば落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "make ci-opsverify-sandbox", "make ci-opsverify-dev")
-			assert.Contains(t, messages(jobsOf(src)), "1つの env の入口と再確認だけを持ってください（dev, sandbox）")
+			src := replaced(t, opsWorkflow, "make ci-opsverify-dev", "make ci-opsverify-stg")
+			assert.Contains(t, messages(jobsOf(src)), "1つの env の入口と再確認だけを持ってください（dev, stg）")
 		})
 
 		t.Run("別の env の再確認を混ぜれば落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n", "    environment: dev-ops-approve\n")
-			assert.Contains(t, messages(jobsOf(src)), "（dev, sandbox）")
+			src := replaced(t, opsWorkflow, "    environment: dev-ops-approve\n", "    environment: stg-ops-approve\n")
+			assert.Contains(t, messages(jobsOf(src)), "（dev, stg）")
 		})
 
 		t.Run("ほかの種別の CI の入口を落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "      - run: make -k infra-code-gate RUNNER_MODE=host", "      - run: make ci-unlock-sandbox-workload RUNNER_MODE=host")
+			src := replaced(t, opsWorkflow, "      - run: make -k infra-code-gate RUNNER_MODE=host", "      - run: make ci-unlock-dev-workload RUNNER_MODE=host")
 			assert.Contains(t, messages(jobsOf(src)), "job gate: ops の job を持つ workflow に、ほかの種別の CI の入口を置かないでください")
 		})
 
 		removals := map[string]struct{ from, to, want string }{
-			"plan の入口と id-token": {"      id-token: write\n    steps:\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n      - uses: ./.github/actions/setup-mise\n        with:\n          tools: go\n      - name: Plan\n        env:\n          CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}\n          CI_OPS_MIGRATION: ${{ inputs.migration }}\n        run: make ci-opsplan-sandbox RUNNER_MODE=host\n",
+			"plan の入口と id-token": {"      id-token: write\n    steps:\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n      - uses: ./.github/actions/setup-mise\n        with:\n          tools: go\n      - name: Plan\n        env:\n          CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}\n          CI_OPS_MIGRATION: ${{ inputs.migration }}\n        run: make ci-opsplan-dev RUNNER_MODE=host\n",
 				"    steps:\n      - run: echo x\n", "plan の job"},
-			"verify の入口と id-token": {"      id-token: write\n    steps:\n      - name: Verify\n        env:\n          CI_OPS_LEDGER_KEY_ARN: ${{ secrets.OPS_LEDGER_KEY_ARN }}\n        run: make ci-opsverify-sandbox RUNNER_MODE=host\n",
+			"verify の入口と id-token": {"      id-token: write\n    steps:\n      - name: Verify\n        env:\n          CI_OPS_LEDGER_KEY_ARN: ${{ secrets.OPS_LEDGER_KEY_ARN }}\n        run: make ci-opsverify-dev RUNNER_MODE=host\n",
 				"    steps:\n      - run: echo x\n", "verify の job"},
 			"apply の job":   {"  apply:\n", "  applyx:\n", ""},
-			"approve の job": {"    environment: sandbox-ops-approve\n", "", "approve の job"},
+			"approve の job": {"    environment: dev-ops-approve\n", "", "approve の job"},
 		}
 		for name, c := range removals {
 			t.Run(name+"を取り除けば落とす", func(t *testing.T) {
 				t.Parallel()
 				src := replaced(t, opsWorkflow, c.from, c.to)
 				if c.want == "" {
-					src = strings.Replace(src, "make ci-opsapply-sandbox RUNNER_MODE=host", "echo x", 1)
+					src = strings.Replace(src, "make ci-opsapply-dev RUNNER_MODE=host", "echo x", 1)
 					c.want = "apply の job"
 				}
 				assert.Contains(t, messages(jobsOf(src)), "ops の workflow は plan・approve・apply・verify の job をちょうど1つずつ持ってください（"+c.want+" が 0 件）")
@@ -507,7 +506,7 @@ func Test_checkOpsWorkflow(t *testing.T) {
 
 		t.Run("同じ役割の job が2つなら落とす", func(t *testing.T) {
 			t.Parallel()
-			src := opsWorkflow + "  verify2:\n    needs: gate\n    runs-on: ubuntu-24.04\n    environment: sandbox-ops-verify\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: make ci-opsverify-sandbox RUNNER_MODE=host\n"
+			src := opsWorkflow + "  verify2:\n    needs: gate\n    runs-on: ubuntu-24.04\n    environment: dev-ops-verify\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: make ci-opsverify-dev RUNNER_MODE=host\n"
 			assert.Contains(t, messages(jobsOf(src)), "（verify の job が 2 件）")
 		})
 
@@ -515,7 +514,7 @@ func Test_checkOpsWorkflow(t *testing.T) {
 			t.Parallel()
 			src, _, found := strings.Cut(opsWorkflow, "  plan:\n")
 			require.True(t, found)
-			got := messages(checkOpsWorkflow("ops-migrate-sandbox.yaml", infoOf(src).jobs))
+			got := messages(checkOpsWorkflow("ops-migrate-dev.yaml", infoOf(src).jobs))
 			for _, role := range []string{"plan", "approve", "apply", "verify"} {
 				assert.Contains(t, got, "（"+role+" の job が 0 件）", role)
 			}
@@ -523,8 +522,8 @@ func Test_checkOpsWorkflow(t *testing.T) {
 
 		t.Run("ops-migrate-<env>.yaml の入口の env がファイルの名前の env と違えば落とす", func(t *testing.T) {
 			t.Parallel()
-			got := messages(checkOpsWorkflow("ops-migrate-dev.yaml", infoOf(opsWorkflow).jobs))
-			assert.Contains(t, got, "ops-migrate-dev.yaml は env dev の入口と再確認だけを持ってください（sandbox）")
+			got := messages(checkOpsWorkflow("ops-migrate-stg.yaml", infoOf(opsWorkflow).jobs))
+			assert.Contains(t, got, "ops-migrate-stg.yaml は env stg の入口と再確認だけを持ってください（dev）")
 		})
 	})
 }
@@ -548,12 +547,12 @@ func Test_checkDeclaredEnvironment(t *testing.T) {
 		t.Run("宣言に無い environment を落とす", func(t *testing.T) {
 			t.Parallel()
 			got := checkDeclaredEnvironment("w.yaml", jobOf(t, opsWorkflow, "approve"), environments{names: []string{"x"}})
-			assert.Contains(t, messages(got), "job approve: environment sandbox-ops-approve が environments.json にありません")
+			assert.Contains(t, messages(got), "job approve: environment dev-ops-approve が environments.json にありません")
 		})
 
 		t.Run("式の environment を落とす", func(t *testing.T) {
 			t.Parallel()
-			src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n", "    environment: ${{ inputs.env }}\n")
+			src := replaced(t, opsWorkflow, "    environment: dev-ops-approve\n", "    environment: ${{ inputs.env }}\n")
 			got := checkDeclaredEnvironment("w.yaml", jobOf(t, src, "approve"), opsEnvs)
 			assert.Contains(t, messages(got), "environment を字面で宣言してください")
 		})

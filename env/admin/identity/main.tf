@@ -99,7 +99,7 @@ data "aws_ssm_parameter" "account_ids" {
 }
 
 locals {
-  # ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。true（段2）は log-archive の記録の鍵を alias から引き、
+  # ops-migrate の role の段（deployment-identity/ADR-0201 決定24）。true（段2）は log-archive の記録の鍵を alias から引き、
   # role に鍵の文を置く。CI の入口の登録簿の、ops の role の assume の拒否を確かめ始める時点と一致させる（scripts/lib/cientry）。
   ops_ledger_key_lookup = true
 

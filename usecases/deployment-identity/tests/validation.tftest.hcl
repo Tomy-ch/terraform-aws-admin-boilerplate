@@ -491,7 +491,7 @@ run "rejects_25_image_registry_repositories" {
   expect_failures = [var.image_registry_repositories]
 }
 
-# ops_topic_deletions は自分の env の接頭辞の Topic の名前だけを受け、ops-apply の role に渡す（deployment-identity/ADR-0201 決定27）。
+# ops_topic_deletions は自分の env の接頭辞の Topic の名前だけを受け、ops-apply の role に渡す（deployment-identity/ADR-0201 決定24）。
 run "accepts_ops_topic_deletions" {
   command = plan
 
@@ -1033,23 +1033,6 @@ run "accepts_log_archive" {
   }
 }
 
-run "accepts_sandbox" {
-  command = plan
-
-  variables {
-    env                          = "sandbox"
-    image_registry_repositories  = ["app"]
-    organization                 = null
-    bootstrap_read_role          = null
-    bootstrap_member_account_ids = {}
-  }
-
-  assert {
-    condition     = module.github_oidc.roles.apply_identity == { name = "tabp-sandbox-ci-apply-identity", environment = "sandbox-apply-identity" }
-    error_message = "env が sandbox の role と environment の名前になっていません。"
-  }
-}
-
 run "accepts_break_glass_names_at_iam_limit" {
   command = plan
 
@@ -1184,6 +1167,17 @@ run "rejects_unknown_env" {
   expect_failures = [var.env]
 }
 
+run "rejects_sandbox_env" {
+  command = plan
+
+  variables {
+    env          = "sandbox"
+    organization = null
+  }
+
+  expect_failures = [var.env]
+}
+
 run "rejects_hyphen_in_project" {
   command = plan
 
@@ -1192,71 +1186,6 @@ run "rejects_hyphen_in_project" {
   }
 
   expect_failures = [var.project]
-}
-
-# project の validation と IAM の文は local.replica_prefixes を、Policy Test は conftest/plan/decl.json の replica_usecases を読むので、
-# ずれると片方だけが新しい接頭辞を知る。
-run "replica_prefixes_match_policy_declaration" {
-  command = plan
-
-  assert {
-    condition     = length(local.replica_prefixes) > 0 && local.replica_prefixes == { for u, c in jsondecode(file("../../conftest/plan/decl.json")).policy_plan.deployment_identity.replica_usecases : u => c.prefix }
-    error_message = "複製の接頭辞の表（replica_prefixes）が空か、conftest/plan/decl.json の deployment_identity.replica_usecases の usecase と接頭辞の対応と一致していません。"
-  }
-}
-
-# 接頭辞は検証の role が作る複製の名前の空間（deployment-identity/ADR-0201 決定23）。
-run "rejects_project_with_replica_prefix" {
-  command = plan
-
-  variables {
-    project = "itsbtabp"
-  }
-
-  expect_failures = [var.project]
-}
-
-run "rejects_project_with_audit_evidence_replica_prefix" {
-  command = plan
-
-  variables {
-    project = "itaetabp"
-  }
-
-  expect_failures = [var.project]
-}
-
-run "rejects_project_with_private_aws_access_replica_prefix" {
-  command = plan
-
-  variables {
-    project = "itpatabp"
-  }
-
-  expect_failures = [var.project]
-}
-
-run "rejects_project_with_image_registry_replica_prefix" {
-  command = plan
-
-  variables {
-    project = "itirtabp"
-  }
-
-  expect_failures = [var.project]
-}
-
-run "accepts_project_with_part_of_replica_prefix" {
-  command = plan
-
-  variables {
-    project = "itsx"
-  }
-
-  assert {
-    condition     = module.github_oidc.roles.plan.name == "itsx-admin-ci-plan"
-    error_message = "itsb で始まらない project が、そのまま role 名に組まれていません。"
-  }
 }
 
 run "accepts_key_arn_in_other_partition" {
@@ -1962,7 +1891,7 @@ run "provision_service_without_service" {
   command = plan
 
   variables {
-    env                          = "sandbox"
+    env                          = "dev"
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -2147,22 +2076,6 @@ run "service_registry_project_same_as_project" {
     bootstrap_member_account_ids = {}
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "tabp" }
-    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
-  }
-
-  expect_failures = [var.service]
-}
-
-run "service_registry_project_replica_prefix" {
-  command = plan
-
-  variables {
-    env                          = "prd"
-    organization                 = null
-    bootstrap_read_role          = null
-    bootstrap_member_account_ids = {}
-    provision_service            = true
-    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "itirsvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
   }
 
@@ -2568,7 +2481,7 @@ run "rejects_organization_with_malformed_root_arn" {
   expect_failures = [var.organization]
 }
 
-# 決定13。image-registry の repository の論理名は、dev・stg・prd・sandbox だけが渡す（空でよい）。
+# 決定13。image-registry の repository の論理名は、dev・stg・prd だけが渡す（空でよい）。
 run "rejects_image_registry_repositories_outside_image_envs" {
   command = plan
 

@@ -15,7 +15,7 @@ import (
 
 // live-permissions は、管理アカウントへの昇格の required の plan の中で、先行する apply（直列化の promotion-lock が
 // 名指したもの）の版の木の表の全行を、5つの CI の role に実際に付いている本文で評価する（deployment-identity/ADR-0201
-// 決定26）。plan は、その版の木の identity root を plan の role で plan したもので、CI の policy と付与に変更があれば、
+// 決定23）。plan は、その版の木の identity root を plan の role で plan したもので、CI の policy と付与に変更があれば、
 // 実際の本文と付与が版の宣言と違うので落とす。
 
 var (
@@ -233,7 +233,7 @@ func parseLiveDriftArgs(args []string) (liveDriftOptions, error) {
 }
 
 // checkLiveDrift は live-drift です。導入前の版（評価器も構造の宣言も持たない版）を、その版自身の plan-permissions で
-// 評価する前に、版の plan に CI の policy と付与の変更が無いことだけを確かめる（deployment-identity/ADR-0201 決定26 の5）。
+// 評価する前に、版の plan に CI の policy と付与の変更が無いことだけを確かめる（deployment-identity/ADR-0201 決定23 の5）。
 // AWS は呼ばない。
 func checkLiveDrift(o liveDriftOptions, out io.Writer, d deps) error {
 	raw, err := d.readFile(o.plan)

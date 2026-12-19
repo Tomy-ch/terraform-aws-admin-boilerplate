@@ -22,7 +22,7 @@ Terraform の宣言の外の AWS の書き込み（[ADR-0606](../adr/0606-out-of
 
 ## 2. 設定完了後の状態
 
-- GitHub の environment `<env>-ops-plan`・`-ops-apply`・`-ops-approve`・`-ops-verify` が7つの env に在り、`-ops-apply` と `-ops-approve` の承認者がリポジトリの所有者1人である。`make repo-settings-drift` の、ADR-0603 決定7 の例外（承認者数の要件）の外のずれが0件である
+- GitHub の environment `<env>-ops-plan`・`-ops-apply`・`-ops-approve`・`-ops-verify` が6つの env に在り、`-ops-apply` と `-ops-approve` の承認者がリポジトリの所有者1人である。`make repo-settings-drift` の、ADR-0603 決定7 の例外（承認者数の要件）の外のずれが0件である
 - dev の ops の environment に、secret `AWS_ACCOUNT_ID`・`OPS_LEDGER_BUCKET`（plan・apply・照合）と `OPS_LEDGER_KEY_ARN`（照合）が在る
 - dev で、`approve` の行を1つ以上持つ受け入れの移行のファイルの plan・approve・apply・verify が通り、3.4 の5つの性質を確かめている
 
@@ -77,7 +77,7 @@ merge までの間、ほかの checkout（承認者を宣言していない版�
 
 - `approve` の行を1つ以上持つ。中身と、それに当たる `ops/control.json` の `approve` のルールは所有者が決める。移行のファイルは0行を受けず、行は書き込みの操作に限るので、読み取りだけでは受け入れを通せない。`approve` の行が無ければ、再確認の run の承認を読む確かめ（下の 5）も行えない
 - 行の操作は、ops-migrate の型付きの操作の表（`scripts/ops-migrate/op.go`）に在るものに限る
-- その書き込みの権限（dev の ops-apply の role の inline policy の Action と対象）は、この段では無い。[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定27 のとおり、その移行のファイルを足す変更が、権限も足す。受け入れの Pull Request は、移行のファイルと、`ops/control.json` のルールと、その権限を一緒に持つ
+- その書き込みの権限（dev の ops-apply の role の inline policy の Action と対象）は、この段では無い。[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定24 のとおり、その移行のファイルを足す変更が、権限も足す。受け入れの Pull Request は、移行のファイルと、`ops/control.json` のルールと、その権限を一緒に持つ
 
 例（表に在る型だけを使う。このリポジトリの受け入れの形）:
 
