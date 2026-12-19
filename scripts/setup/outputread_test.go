@@ -795,7 +795,7 @@ func Test_outputTargets(t *testing.T) {
 		orCIEntry("drift", "dev", "identity", "plan") + orCIEntry("drift", "dev", "workload", "plan") +
 		orCIEntry("apply", "dev", "identity", "apply-identity") + orCIEntry("apply", "dev", "workload", "apply") +
 		orCIEntry("unlock", "dev", "identity", "unlock-identity") +
-		orCIEntry("apply", "sandbox", "identity", "apply-identity") + orCIEntry("apply", "sandbox", "workload", "apply")
+		orCIEntry("apply", "prd", "identity", "apply-identity") + orCIEntry("apply", "prd", "workload", "apply")
 
 	t.Run("plan・drift・apply の入口を持つ env は6つで、lock を外す入口は数えない", func(t *testing.T) {
 		t.Parallel()
@@ -815,7 +815,7 @@ func Test_outputTargets(t *testing.T) {
 	t.Run("apply の入口しか持たない env は2つ", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := targets("sandbox", all)
+		got, err := targets("prd", all)
 		require.NoError(t, err)
 		assert.Equal(t, []outputTarget{
 			{"apply の identity root の全文（apply/）", "tfplan", "apply/", cientry.RootIdentity},

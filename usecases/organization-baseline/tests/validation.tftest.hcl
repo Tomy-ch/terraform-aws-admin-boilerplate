@@ -1,6 +1,6 @@
 mock_provider "aws" {
   mock_data "aws_ssm_parameter" {
-    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\"}" }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "111111111111" }
@@ -28,7 +28,7 @@ mock_provider "aws" {
   alias = "permission_set_owner"
 
   mock_data "aws_ssm_parameter" {
-    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\"}" }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "111111111111" }
@@ -128,7 +128,7 @@ run "accepts_member_envs_in_bootstrapping" {
   command = plan
 
   variables {
-    bootstrapping = ["security", "log-archive", "dev", "stg", "prd", "sandbox"]
+    bootstrapping = ["security", "log-archive", "dev", "stg", "prd"]
   }
 }
 
@@ -137,6 +137,17 @@ run "rejects_unknown_env_in_bootstrapping" {
 
   variables {
     bootstrapping = ["security", "admin"]
+  }
+
+  expect_failures = [var.bootstrapping]
+}
+
+# 外した sandbox の env を、立ち上げの中に受けない。
+run "rejects_retired_sandbox_in_bootstrapping" {
+  command = plan
+
+  variables {
+    bootstrapping = ["sandbox"]
   }
 
   expect_failures = [var.bootstrapping]

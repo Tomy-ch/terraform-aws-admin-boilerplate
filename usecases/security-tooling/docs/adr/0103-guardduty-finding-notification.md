@@ -150,7 +150,7 @@ SQS の管理の鍵を使う形は、鍵の資源が要らず、人が読むの�
 - finding の通知は、Chatbot の描画が載せるなら、アカウントの ID と resource の ARN を Slack へ運ぶ
 - GuardDuty のコンソールの「Generate sample findings」は、全部の型の sample finding を作る。event pattern は絞らないので、そのすべてが rule に当たる。手順書は、コンソールで押さず、入口を使うと書く
 - security-tooling の公開の入力が1つ増える（`dlq_reader_permission_set_name`）
-- 毎月の break-glass の試験の手順に、security の break-glass の role の profile で sample finding を打つ手順が要る。いまの 3.6 は、コンソールで、管理アカウントと、メンバーのうち1つの role へ切り替える手順である。CLI でメンバーの break-glass の role を使う先例は、3.7 の `staging-probe`（sandbox）に在る
+- 毎月の break-glass の試験の手順に、security の break-glass の role の profile で sample finding を打つ手順が要る。いまの 3.6 は、コンソールで、管理アカウントと、メンバーのうち1つの role へ切り替える手順である。CLI でメンバーの break-glass の role を使う先例は無い
 
 ## 見直し条件
 
