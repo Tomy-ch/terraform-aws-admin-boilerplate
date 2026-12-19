@@ -438,7 +438,7 @@ path の skip で報告を埋める形が残る。
 - Static Analysis: 宣言に bypass の列挙が存在しないこと（決定22）
 - Static Analysis: environment の宣言で、管理者による保護の迂回が無効であること（決定4・22）
 - Static Analysis（make repo-settings-check）: 承認者が、承認者を持つ env の `<env>-ops-apply` と `<env>-ops-approve` にだけ記号 `repository-owner` の1要素で在り、
-  デプロイブランチの merge を承認とする envの `<env>-ops-apply` に承認者が無く、`<env>-ops-approve` の宣言が無く、
+  デプロイブランチの merge を承認とする env の `<env>-ops-apply` に承認者が無く、`<env>-ops-approve` の宣言が無く、
   承認の environment の対の apply の environment が宣言に在って、deployment branch policy の種類が同じであること（決定46）
 - 突合の検査（make repo-settings-drift）: 承認者の ID の集合がちょうど所有者1人で、自己レビューの防止が無効であること。ほかの environment に
   承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定46。Unit Test は scripts/repo-settings）
