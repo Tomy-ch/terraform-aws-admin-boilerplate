@@ -745,7 +745,12 @@ with_env_deny(rcs) := array.concat(without(rcs, apply_address), [apply_rc(array.
 
 # security の instance では在ることを求め、boundary と比べる集合から除く（boundary に無くても AWP-05 の一致の違反にならない）。
 test_pass_env_apply_deny_in_its_env if {
-	msgs := messages_for(with_env_deny(valid_security_world), env_decl) with data.plan.lib.instance_env as "security"
+	# sample:replace-begin
+	msgs := messages_for(with_env_deny(valid_security_world), env_decl) with data.plan.lib.instance_env as "security" with p.sample_env_only_apply_denies as {}
+
+	# sample:replace-with
+	# = msgs := messages_for(with_env_deny(valid_security_world), env_decl) with data.plan.lib.instance_env as "security"
+	# sample:replace-end
 	count([m | some m in msgs; contains(m, "PLAN-AWP-05")]) == 0
 }
 
@@ -841,7 +846,12 @@ real_regional_decl := json.patch(decl, [
 
 regional_deny_statement(sid) := {"Sid": sid, "Effect": "Deny", "Action": "macie2:GetMember", "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-northeast-1"]}}}
 
-regional_statements := [regional_deny_statement(sid) | some sid in real_regional]
+# sample:replace-begin
+regional_statements := [regional_deny_statement(sid) | some sid in array.concat(real_regional, ["DenySecurityHubOutsideUsedRegions"])]
+
+# sample:replace-with
+# = regional_statements := [regional_deny_statement(sid) | some sid in real_regional]
+# sample:replace-end
 
 missing_msg(sid) := sprintf("[PLAN-AWP-05] apply の role の %s に、宣言した apply の role だけの Deny %s がありません", [apply_address, sid])
 
@@ -869,6 +879,28 @@ test_real_regional_denies_exempt_without_region_set if {
 	fixture.has(missing_msg("DenyBoundaryRemoval"), msgs)
 }
 
+# sample:begin
+# このリポジトリの開発に使う組織の、security の Security Hub CSPM の標準の購読の Deny（sample_env_only_apply_denies）。
+real_without_securityhub := [st | some st in regional_statements; st.Sid != "DenySecurityHubOutsideUsedRegions"]
+
+test_violation_sample_securityhub_deny_missing_in_security if {
+	fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs(array.concat(valid_apply, real_without_securityhub), real_regional_decl))
+}
+
+test_pass_sample_securityhub_deny_present_in_security if {
+	not fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs(array.concat(valid_apply, regional_statements), real_regional_decl))
+}
+
+test_pass_sample_securityhub_deny_exempt_without_region_set if {
+	not fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs(in_partition(bootstrap_denies, "aws-cn"), real_regional_decl))
+}
+
+test_violation_sample_securityhub_deny_outside_security if {
+	msgs := messages_for(apply_world(array.concat(valid_apply, [regional_deny_statement("DenySecurityHubOutsideUsedRegions")])), real_regional_decl) with data.plan.lib.instance_env as "dev"
+	fixture.has(sprintf("[PLAN-AWP-05] apply の role の %s に、env [\"security\"] に限った Deny DenySecurityHubOutsideUsedRegions が在ります", [apply_address]), msgs)
+}
+
+# sample:end
 test_violation_boundary_removal_deny_shape if {
 	every s in [
 		{"Sid": "DenyBoundaryRemoval", "Effect": "Deny", "Action": "iam:DeleteRolePermissionsBoundary", "Resource": ops_roles},

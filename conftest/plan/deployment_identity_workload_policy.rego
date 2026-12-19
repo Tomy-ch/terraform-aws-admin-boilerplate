@@ -857,7 +857,20 @@ denies(address) := {s | some s in lib.statements(doc(address).body); s.Effect ==
 # env を限った apply の role だけの Deny（宣言 env_only_apply_denies。key は instance の env）。env_only_policies と同じく、評価している
 # instance の env の分は在ることを、ほかの env の分は無いことを求める。env を持たない正規の instance では、どの env の分も
 # ほかの env の分である（lib.env_excluded と同じ読み方）。
-env_apply_denies(env) := {sid | some sid in wl.env_only_apply_denies[env]}
+# sample:begin
+# このリポジトリの開発に使う組織の、security の Security Hub CSPM の標準の購読の Deny（security-tooling/ADR-0404 の「このリポジトリの
+# 運用（公式推奨からの逸脱）」）。宣言（JSON）は印を持てないので、取り除くと消えるここに置く。リージョンを限る Deny でもある。
+sample_env_only_apply_denies := {"security": {"DenySecurityHubOutsideUsedRegions"}}
+
+sample_regional_denies := {"DenySecurityHubOutsideUsedRegions"}
+
+# sample:end
+# sample:replace-begin
+env_apply_denies(env) := {sid | some sid in wl.env_only_apply_denies[env]} | object.get(sample_env_only_apply_denies, env, set())
+
+# sample:replace-with
+# = env_apply_denies(env) := {sid | some sid in wl.env_only_apply_denies[env]}
+# sample:replace-end
 
 all_env_apply_denies := {sid | some env, _ in wl.env_only_apply_denies; some sid in env_apply_denies(env)}
 
@@ -885,7 +898,12 @@ without_region_set if {
 	not partition in object.keys(region_sets)
 }
 
-omitted_regional_denies := {sid | some sid in wl.regional_denies} if without_region_set
+# sample:replace-begin
+omitted_regional_denies := {sid | some sid in wl.regional_denies} | sample_regional_denies if without_region_set
+
+# sample:replace-with
+# = omitted_regional_denies := {sid | some sid in wl.regional_denies} if without_region_set
+# sample:replace-end
 
 else := set()
 

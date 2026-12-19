@@ -729,6 +729,9 @@ locals {
     local.security_tooling_finding_export_destination_statements,
     local.security_tooling_macie_manage_statements,
     local.security_tooling_analyzer_manage_statements,
+    # sample:begin
+    local.security_tooling_securityhub_manage_statements,
+    # sample:end
     [
       # aggregator の削除と tag の書き込みは与えない（決定18）。削除は、集めたデータも消す。
       { Sid = "PutConfigAggregator", Effect = "Allow", Action = "config:PutConfigurationAggregator", Resource = local.config_aggregator_arn, Condition = { Null = { "aws:TagKeys" = "true" } } },
@@ -795,6 +798,25 @@ locals {
       Resource  = "*"
       Condition = { StringNotEquals = { "aws:RequestedRegion" = local.used_regions } }
   }] : s if local.security && length(statements) > 0] }
+  # sample:begin
+  # このリポジトリの開発に使う組織の、security のアカウントの Security Hub CSPM の標準の購読（security-tooling/ADR-0404 の
+  # 「このリポジトリの運用（公式推奨からの逸脱）」）。Provider の購読の resource は、作成に BatchEnableStandards、読みと待ちに
+  # GetEnabledStandards、削除に BatchDisableStandards を呼ぶ。3つとも resource 型 hub を持つ（Service Authorization Reference）ので、
+  # Resource を使うリージョンの hub の ARN に限り、DenySecurityHubOutsideUsedRegions で使うリージョンの外を拒む（ADR-0209 決定4）。
+  securityhub_hub_arns                           = [for r in local.used_regions : "arn:${data.aws_partition.current.partition}:securityhub:${r}:${data.aws_caller_identity.current.account_id}:hub/default"]
+  security_tooling_securityhub_manage_statements = [for s in [{ Sid = "ManageSecurityHubStandards", Effect = "Allow", Action = ["securityhub:BatchDisableStandards", "securityhub:BatchEnableStandards"], Resource = local.securityhub_hub_arns }] : s if length(local.used_regions) > 0]
+  security_tooling_securityhub_read_statements   = [for s in [{ Sid = "ReadSecurityHubStandards", Effect = "Allow", Action = "securityhub:GetEnabledStandards", Resource = local.securityhub_hub_arns }] : s if length(local.used_regions) > 0]
+  securityhub_region_deny = { for role, statements in {
+    plan  = local.security_tooling_securityhub_read_statements
+    apply = concat(local.security_tooling_securityhub_read_statements, local.security_tooling_securityhub_manage_statements)
+    } : role => [for s in [{
+      Sid       = "DenySecurityHubOutsideUsedRegions"
+      Effect    = "Deny"
+      Action    = sort(flatten([for st in statements : st.Action]))
+      Resource  = "*"
+      Condition = { StringNotEquals = { "aws:RequestedRegion" = local.used_regions } }
+  }] : s if local.security && length(statements) > 0] }
+  # sample:end
   security_tooling_read_statements = concat(
     [
       { Sid = "ReadSecurityToolingRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["security-tooling"] },
@@ -806,6 +828,9 @@ locals {
     local.security_tooling_finding_export_read_statements,
     local.security_tooling_macie_read_statements,
     local.security_tooling_analyzer_read_statements,
+    # sample:begin
+    local.security_tooling_securityhub_read_statements,
+    # sample:end
     [
       # DescribeConfigurationAggregators は resource-level 権限を持たない（Service Authorization Reference）。aggregator を置く
       # provider の region の endpoint への要求に限る。
@@ -2996,6 +3021,9 @@ locals {
       local.delegated_admin_region_deny.plan,
       local.finding_export_region_deny.plan,
       local.macie_region_deny.plan,
+      # sample:begin
+      local.securityhub_region_deny.plan,
+      # sample:end
     )
 
     apply = concat([
@@ -3016,7 +3044,11 @@ locals {
         Resource  = local.anomaly_detection_arns
         Condition = { Null = { "aws:ResourceTag/${local.bootstrap_tag_key}" = "false" } }
       },
-    ], local.baseline_region_deny.apply, local.finding_export_region_deny.apply, local.macie_region_deny.apply)
+      # sample:replace-begin
+    ], local.baseline_region_deny.apply, local.finding_export_region_deny.apply, local.macie_region_deny.apply, local.securityhub_region_deny.apply)
+    # sample:replace-with
+    # = ], local.baseline_region_deny.apply, local.finding_export_region_deny.apply, local.macie_region_deny.apply)
+    # sample:replace-end
 
     apply_identity = concat(
       # 同じ Resource を使う読み取り操作を1文にまとめ、inline policy の文字数を抑える（決定21）。
