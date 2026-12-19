@@ -1036,7 +1036,7 @@ test_violation_unused_allow_entry_with_same_address if {
 	not fixture.has("[PLAN-STATE-01]", msgs)
 }
 
-# 実際の宣言（conftest/plan/decl.json）の admin-identity の forget の許可3件を、organization-baseline の moved と同じ移しで照らす。
+# organization-baseline の moved と同じ移しを、実際の宣言（conftest/plan/decl.json）で照らす。
 org_prefix := "module.organization_baseline.module.organization."
 
 real_retirements := [
@@ -1049,21 +1049,11 @@ real_retire_change(r, from, actions) := {"address": concat("", [org_prefix, r.to
 
 real_retire_plan(rcs) := plan_with_state("tmp/ci-plan/admin-identity.json", rcs, [concat("", [org_prefix, r.to]) | some r in real_retirements])
 
-test_pass_real_allow_entries_for_retirements if {
+# 許可は回収した。実際の宣言では、同じ移しの forget も保護の対象の除外として落ちる。
+test_violation_real_decl_has_no_allow_for_retirements if {
 	rcs := [real_retire_change(r, concat("", [org_prefix, r.from]), ["forget"]) | some r in real_retirements]
 	msgs := stateful_protection.deny with input as real_retire_plan(rcs)
-	count({m | some m in msgs; contains(m, "[PLAN-STATE-")}) == 0
-}
-
-test_violation_real_allow_entries_reject_delete_or_other_source if {
-	every i, r in real_retirements {
-		every variant in [{"from": concat("", [org_prefix, r.from]), "actions": ["delete"]}, {"from": concat("", [org_prefix, "aws_organizations_account.this[\"dev\"]"]), "actions": ["forget"]}] {
-			rcs := [c |
-				some j, q in real_retirements
-				c := real_retire_change(q, object.get({i: variant.from}, j, concat("", [org_prefix, q.from])), object.get({i: variant.actions}, j, ["forget"]))
-			]
-			msgs := stateful_protection.deny with input as real_retire_plan(rcs)
-			fixture.has(sprintf("[PLAN-STATE-01] tmp/ci-plan/admin-identity.json: 保護の対象 %s%s", [org_prefix, r.to]), msgs)
-		}
+	every r in real_retirements {
+		fixture.has(sprintf("[PLAN-STATE-01] tmp/ci-plan/admin-identity.json: 保護の対象 %s%s", [org_prefix, r.to]), msgs)
 	}
 }
