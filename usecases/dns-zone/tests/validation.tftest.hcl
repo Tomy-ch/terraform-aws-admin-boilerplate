@@ -88,6 +88,16 @@ run "env_rejects_admin" {
   expect_failures = [var.env]
 }
 
+run "env_rejects_sandbox" {
+  command = plan
+
+  variables {
+    env = "sandbox"
+  }
+
+  expect_failures = [var.env]
+}
+
 run "apex_domain_rejects_uppercase" {
   command = plan
 

@@ -207,6 +207,14 @@ run "unknown_env" {
   expect_failures = [var.env]
 }
 
+run "sandbox_env" {
+  command = plan
+  variables {
+    env = "sandbox"
+  }
+  expect_failures = [var.env]
+}
+
 run "kms_alias_instead_of_key" {
   command = plan
   variables {

@@ -265,7 +265,7 @@ run "name_at_limit_dev" {
   }
 
   assert {
-    condition     = length(output.bucket_names.state) == 63
+    condition     = length(output.bucket_names.state) == 63 && length(output.bucket_names.apply) == 63
     error_message = "project が16文字で env が dev のとき、plan が通っていません。"
   }
 }
@@ -329,6 +329,16 @@ run "env_admin_rejected" {
 
   variables {
     env = "admin"
+  }
+
+  expect_failures = [var.env]
+}
+
+run "env_sandbox_rejected" {
+  command = plan
+
+  variables {
+    env = "sandbox"
   }
 
   expect_failures = [var.env]

@@ -246,6 +246,66 @@ func credOf(job workflow.Job) workflow.Line {
 	return workflow.Line{}
 }
 
+// lockPlanOf は、planWorkflow の plan の job の前に、lockSteps を steps に持つ受付の job deploy-source-check-admin を
+// 置き、plan の job にそれを待たせた本文を返します。
+func lockPlanOf(lockSteps ...string) string {
+	job := append([]string{
+		"  deploy-source-check-admin:",
+		"    runs-on: ubuntu-24.04",
+		"    permissions:",
+		"      contents: read",
+		"    steps:",
+	}, lockSteps...)
+
+	return strings.Replace(planWorkflow, "  plan-admin-identity:\n    needs: infra-code-gate\n",
+		strings.Join(job, "\n")+"\n\n  plan-admin-identity:\n    needs: [infra-code-gate, deploy-source-check-admin]\n"+
+			"    if: ${{ needs.infra-code-gate.result == 'success' && needs.deploy-source-check-admin.result == 'success' }}\n", 1)
+}
+
+// goodLock は、受付の job の規則を満たす steps。
+var goodLock = []string{
+	"      - name: Check the source of the deploy branch",
+	"        env:",
+	"          BASE_SHA: x",
+	"        run: make deploy-source-check RUNNER_MODE=host",
+	"      - name: Admit the promotion",
+	"        env:",
+	"          GH_TOKEN: x",
+	"          PR_NUMBER: x",
+	"          PROMOTION_LOCK_FILE: x",
+	"        run: make promotion-lock-gate RUNNER_MODE=host",
+	"      - name: Upload the admitted promotion",
+	"        uses: actions/upload-artifact@0000000000000000000000000000000000000000",
+	"        with:",
+	"          name: promotion-lock",
+}
+
+// downloadSteps は、base の commit を checkout する job が inline で持つ、go-modules の action の download と同じ step
+// （job の steps の字下げ）。goModulesYAML の正本と同じ。
+var downloadSteps = []string{
+	"      - name: Download Go modules",
+	"        shell: bash",
+	"        env:",
+	"          ATTEMPTS: \"4\"",
+	"          DELAY_SECONDS: \"15\"",
+	"        run: |",
+	"          set -euo pipefail",
+	"          for attempt in $(seq 1 \"$ATTEMPTS\"); do",
+	"            if GOWORK=off go -C scripts mod download; then",
+	"              exit 0",
+	"            fi",
+	"          done",
+	"          exit 1",
+}
+
+// goModulesYAML は、downloadSteps を正本の download の step として持つ go-modules の action の定義。
+var goModulesYAML = "runs:\n  using: composite\n  steps:" + strings.ReplaceAll("\n"+strings.Join(downloadSteps, "\n"), "\n  ", "\n") + "\n"
+
+// lineOf は、src の中で at 番目の文字を含む行の番号（1始まり）を返します。
+func lineOf(src string, at int) int {
+	return strings.Count(src[:at], "\n") + 1
+}
+
 func formatted(line int, format string, args ...any) lintreport.Finding {
 	return lintreport.Finding{Line: line, Message: fmt.Sprintf(format, args...)}
 }
@@ -358,6 +418,42 @@ func Test_run(t *testing.T) {
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: planWorkflow}, envDecl)
 		goModulesAction(t, wf, "runs:\n  using: composite\n  steps:\n    - name: Download Go modules\n      shell: bash\n      run: |\n        GOWORK=off go -C scripts mod download\n        echo X=1 >> \"$GITHUB_ENV\"\n")
 		require.ErrorIs(t, run(wf, env, checksOf(env), "", &bytes.Buffer{}), gomodules.ErrUnsafe)
+	})
+
+	// 受付の job は base の commit を checkout するので、go-modules の action の正本と同じ download の step を inline に持てる。
+	withDownload := strings.Replace(lockPlanOf(append(slices.Clone(downloadSteps), goodLock...)...),
+		"      - run: make ci-plan-admin-identity RUNNER_MODE=host\n",
+		"      - env:\n"+strings.Join(handoffLines, "\n")+"\n        run: make ci-plan-admin-identity RUNNER_MODE=host\n", 1)
+	downloadRun := lineOf(withDownload, strings.Index(withDownload, strings.Join(downloadSteps, "\n"))) + slices.Index(downloadSteps, "        run: |")
+
+	t.Run("go-modules の action が在れば、受付の job は正本と同じ download の step を持てる", func(t *testing.T) {
+		t.Parallel()
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: withDownload}, envDecl)
+		goModulesAction(t, wf, goModulesYAML)
+		var out bytes.Buffer
+		require.NoError(t, run(wf, env, checksOf(env), "", &out), out.String())
+		assert.Contains(t, out.String(), "job 1 件")
+	})
+
+	t.Run("go-modules の action が無ければ、受付の job の download の step も run: として落ちる", func(t *testing.T) {
+		t.Parallel()
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: withDownload}, envDecl)
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		assert.Contains(t, out.String(), fmt.Sprintf(":%d  job plan-admin-identity: 受付の job deploy-source-check-admin の run: は make deploy-source-check と make promotion-lock-gate だけ", downloadRun))
+	})
+
+	t.Run("検出の job は、go-modules の action が在っても、正本と同じ download の step を run: として落とす", func(t *testing.T) {
+		t.Parallel()
+		gate := "      - run: make infra-code-gate\n"
+		src := strings.Replace(planWorkflow, gate, strings.Join(downloadSteps, "\n")+"\n"+gate, 1)
+		require.NotEqual(t, planWorkflow, src)
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: src}, envDecl)
+		goModulesAction(t, wf, goModulesYAML)
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", &out), errViolations)
+		line := lineOf(src, strings.Index(src, strings.Join(downloadSteps, "\n"))) + slices.Index(downloadSteps, "        run: |")
+		assert.Contains(t, out.String(), fmt.Sprintf(":%d  job plan-admin-identity: 検出の job infra-code-gate の run: は make infra-code-gate だけ", line))
 	})
 
 	t.Run("job の外に入口の行しか無い workflow だけなら、対象0件より先に違反で失敗する", func(t *testing.T) {
@@ -1832,34 +1928,9 @@ func Test_checkDetection(t *testing.T) {
 	})
 
 	lockPlan := func(lockSteps ...string) string {
-		job := append([]string{
-			"  deploy-source-check-admin:",
-			"    runs-on: ubuntu-24.04",
-			"    permissions:",
-			"      contents: read",
-			"    steps:",
-		}, lockSteps...)
-		src := strings.Replace(planWorkflow, "  plan-admin-identity:\n    needs: infra-code-gate\n",
-			strings.Join(job, "\n")+"\n\n  plan-admin-identity:\n    needs: [infra-code-gate, deploy-source-check-admin]\n"+
-				"    if: ${{ needs.infra-code-gate.result == 'success' && needs.deploy-source-check-admin.result == 'success' }}\n", 1)
+		src := lockPlanOf(lockSteps...)
 		require.Contains(t, src, "deploy-source-check-admin:")
 		return src
-	}
-	goodLock := []string{
-		"      - name: Check the source of the deploy branch",
-		"        env:",
-		"          BASE_SHA: x",
-		"        run: make deploy-source-check RUNNER_MODE=host",
-		"      - name: Admit the promotion",
-		"        env:",
-		"          GH_TOKEN: x",
-		"          PR_NUMBER: x",
-		"          PROMOTION_LOCK_FILE: x",
-		"        run: make promotion-lock-gate RUNNER_MODE=host",
-		"      - name: Upload the admitted promotion",
-		"        uses: actions/upload-artifact@0000000000000000000000000000000000000000",
-		"        with:",
-		"          name: promotion-lock",
 	}
 
 	t.Run("deploy-gate の plan の job は、出所の検査と昇格の受付の job を待てる", func(t *testing.T) {

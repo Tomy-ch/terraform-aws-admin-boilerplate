@@ -999,6 +999,17 @@ run "rejects_unknown_env" {
   expect_failures = [var.env]
 }
 
+run "rejects_sandbox_env" {
+  command = plan
+
+  variables {
+    env          = "sandbox"
+    organization = null
+  }
+
+  expect_failures = [var.env]
+}
+
 run "rejects_hyphen_in_project" {
   command = plan
 

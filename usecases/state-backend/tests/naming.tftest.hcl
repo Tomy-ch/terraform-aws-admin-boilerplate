@@ -172,6 +172,17 @@ run "env_unknown" {
   expect_failures = [var.env]
 }
 
+run "env_sandbox" {
+  command = plan
+
+  variables {
+    project = "tabp"
+    env     = "sandbox"
+  }
+
+  expect_failures = [var.env]
+}
+
 run "env_uppercase" {
   command = plan
 

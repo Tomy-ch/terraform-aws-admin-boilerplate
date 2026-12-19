@@ -1100,7 +1100,7 @@ func Test_registry_checkDeclared(t *testing.T) {
 	})
 }
 
-func Test_parseRules(t *testing.T) {
+func Test_registry_parseRules(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -1108,7 +1108,7 @@ func Test_parseRules(t *testing.T) {
 
 		t.Run("入口でないと名指したターゲットを除き、ルール行と呼び出しの行から入口を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := parseRules(strings.Split("ci-aws-credentials:\n\t@x\nci-unlock-t-workload:\n\t@$(call CI_UNLOCK,t,workload)\n", "\n"))
+			got, err := std.parseRules(strings.Split("ci-aws-credentials:\n\t@x\nci-unlock-t-workload:\n\t@$(call CI_UNLOCK,t,workload)\n", "\n"))
 			require.NoError(t, err)
 			unlock, _ := Lookup(Unlock)
 			assert.Equal(t, []Entry{{Target: "ci-unlock-t-workload", Kind: unlock, Env: "t", Root: RootWorkload, Line: 3}}, got)
@@ -1116,7 +1116,7 @@ func Test_parseRules(t *testing.T) {
 
 		t.Run("env を対象とする種別の入口は root を持たない", func(t *testing.T) {
 			t.Parallel()
-			got, err := parseRules([]string{"ci-opsplan-dev:", "\t@$(call CI_OPSPLAN,dev)"})
+			got, err := std.parseRules([]string{"ci-opsplan-dev:", "\t@$(call CI_OPSPLAN,dev)"})
 			require.NoError(t, err)
 			opsPlan, _ := Lookup(OpsPlan)
 			assert.Equal(t, []Entry{{Target: "ci-opsplan-dev", Kind: opsPlan, Env: "dev", Line: 1}}, got)
@@ -1124,7 +1124,7 @@ func Test_parseRules(t *testing.T) {
 
 		t.Run("ルール行が無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
-			got, err := parseRules([]string{"all:"})
+			got, err := std.parseRules([]string{"all:"})
 			require.NoError(t, err)
 			assert.Empty(t, got)
 		})
@@ -1135,20 +1135,32 @@ func Test_parseRules(t *testing.T) {
 
 		t.Run("呼び出しの無いルール行を弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseRules([]string{"ci-x:", "\t@echo"})
+			_, err := std.parseRules([]string{"ci-x:", "\t@echo"})
 			require.ErrorIs(t, err, ErrParse)
 		})
 
 		t.Run("登録簿に無い種別を弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseRules([]string{"ci-import-t-identity:", "\t@$(call CI_IMPORT,t,identity)"})
+			_, err := std.parseRules([]string{"ci-import-t-identity:", "\t@$(call CI_IMPORT,t,identity)"})
 			require.ErrorIs(t, err, ErrKindUnknown)
 		})
 
 		t.Run("root の種別に identity と workload のどちらでもない語を渡せば弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseRules([]string{"ci-plan-t-other:", "\t@$(call CI_PLAN,t,other)"})
+			_, err := std.parseRules([]string{"ci-plan-t-other:", "\t@$(call CI_PLAN,t,other)"})
 			require.ErrorIs(t, err, ErrParse)
+		})
+
+		t.Run("種別が対象としない env の入口を弾き、対象とする env の入口は読む", func(t *testing.T) {
+			t.Parallel()
+			r, err := newRegistry(Kind{Name: "u", Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "u", Envs: []string{"dev"}})
+			require.NoError(t, err)
+			got, err := r.parseRules([]string{"ci-u-dev:", "\t@$(call CI_U,dev)"})
+			require.NoError(t, err)
+			assert.Equal(t, []Entry{{Target: "ci-u-dev", Kind: r[0], Env: "dev", Line: 1}}, got)
+			_, err = r.parseRules([]string{"ci-u-stg:", "\t@$(call CI_U,stg)"})
+			require.ErrorIs(t, err, ErrEnv)
+			assert.Contains(t, err.Error(), "ci-u-stg（種別 u が対象とする env は dev）")
 		})
 	})
 }

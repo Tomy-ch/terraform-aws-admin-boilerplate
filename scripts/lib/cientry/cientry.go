@@ -529,7 +529,7 @@ func MustPattern(prefix, suffix string, kinds ...Kind) *regexp.Regexp {
 // [ErrParse] です。
 func Parse(data string) ([]Entry, error) {
 	lines := strings.Split(data, "\n")
-	entries, err := parseRules(lines)
+	entries, err := std.parseRules(lines)
 	if err != nil {
 		return nil, err
 	}
@@ -554,7 +554,7 @@ func Parse(data string) ([]Entry, error) {
 	return entries, nil
 }
 
-func parseRules(lines []string) ([]Entry, error) {
+func (r registry) parseRules(lines []string) ([]Entry, error) {
 	var entries []Entry
 	for i, l := range lines {
 		m := ruleRe.FindStringSubmatch(l)
@@ -585,11 +585,12 @@ func parseRules(lines []string) ([]Entry, error) {
 		if target != want {
 			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の呼び出しは %s の入口です", i+1, target, want))
 		}
-		k, ok := Lookup(name)
-		if !ok {
+		at := slices.IndexFunc(r, func(k Kind) bool { return k.Name == name })
+		if at < 0 {
 			return nil, xerrors.Wrap(ErrKindUnknown, fmt.Sprintf("%d 行目: %s（種別 %s）", i+1, target, name))
 		}
-		if std.reservedEnv(env) {
+		k := r[at].clone()
+		if r.reservedEnv(env) {
 			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の env %s は予約した末尾で終わります", i+1, target, env))
 		}
 		if k.EnvOnly() != (last == "") {

@@ -673,6 +673,21 @@ func Test_registry_checkTerraformRoles(t *testing.T) {
 			assert.Contains(t, err.Error(), "[x, y]")
 		})
 
+		t.Run("dev だけを対象とする種別の role の行は、envs が無くても dev 以外の env を足しても弾く", func(t *testing.T) {
+			t.Parallel()
+			u := registry{{Name: "u", EnvRole: "u", Envs: []string{"dev"}}}
+			for name, envs := range map[string][]string{"envs が無い": nil, "envs が dev と stg": {"dev", "stg"}} {
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					urow := row("u")
+					urow.Envs = envs
+					err := u.checkTerraformRoles([]TerraformRole{urow})
+					require.ErrorIs(t, err, ErrTerraformRole)
+					assert.Contains(t, err.Error(), "登録簿の種別が対象とする env [dev] と違います")
+				})
+			}
+		})
+
 		t.Run("登録簿が空なら、行の有無を問わず弾く", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, registry{}.checkTerraformRoles(nil), errRegistry)

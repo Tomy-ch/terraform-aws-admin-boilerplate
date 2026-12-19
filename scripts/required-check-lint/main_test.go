@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -164,6 +165,52 @@ func treeWith(files map[string]string) map[string]string {
 	return tree
 }
 
+// editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
+
+// planJudgeTree は、validTree に env admin の plan の検査（context は plan-admin-identity）を足し、その判定の job が
+// 判定の step より前に downloadStep を inline で持つ木を返す。go-modules の action は置かない。
+func planJudgeTree() map[string]string {
+	tree := validTree()
+	tree["checks.json"] = `{"checks": [
+  {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
+  {"name": "b", "workflow": "b.yaml", "paths": ["x/**"], "scope": "change", "required": true},
+  {"name": "terraform-plan-admin", "workflow": "terraform-plan-admin.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["plan-admin-identity"]}
+]}`
+	tree["wf/terraform-plan-admin.yaml"] = "on:\n  workflow_call:\njobs:\n  p:\n    runs-on: x\n"
+	tree["wf/pr-gate.yaml"] = strings.Replace(tree["wf/pr-gate.yaml"], `  gate:
+    needs: [changes, call-a, call-b]
+`, `  call-terraform-plan-admin:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-admin')) }}
+    uses: ./.github/workflows/terraform-plan-admin.yaml
+  gate:
+    needs: [changes, call-a, call-b, call-terraform-plan-admin]
+`, 1)
+	tree["wf/deploy-gate-admin.yaml"] += `  run-plan-admin-identity:
+    needs: deploy-source-check-admin
+    runs-on: x
+    steps:
+      - run: make ci-plan-admin-identity RUNNER_MODE=host
+  plan-admin-identity:
+    needs: [run-plan-admin-identity]
+    if: ${{ always() }}
+    runs-on: x
+    permissions:
+      contents: read
+    steps:
+` + downloadStep + `      - name: Judge the identity plan
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: make ci-needs-judge RUNNER_MODE=host
+`
+	return tree
+}
+
+// editorconfig-checker-enable
+
+// goModulesAction は、downloadStep を正本の download の step として持つ go-modules の action の定義。
+var goModulesAction = "runs:\n  using: composite\n  steps:" + strings.ReplaceAll("\n"+strings.TrimSuffix(downloadStep, "\n"), "\n  ", "\n") + "\n"
+
 func treeFiles() ([]string, error) { return []string{"x/a.go", "y.md"}, nil }
 
 func runArgs(root string) []string {
@@ -198,6 +245,15 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run(runArgs(root), treeFiles, &out))
 			assert.Contains(t, out.String(), "ruleset の required context 3 件、検査 2 件と workflow 6 件")
 		})
+
+		t.Run("go-modules の action が在れば、plan の判定の job は判定の step より前に正本と同じ download の step を持てる", func(t *testing.T) {
+			t.Parallel()
+			tree := planJudgeTree()
+			tree["actions/go-modules/action.yaml"] = goModulesAction
+			var out bytes.Buffer
+			require.NoError(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), out.String())
+			assert.Contains(t, out.String(), "検査 3 件と workflow 7 件")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -214,6 +270,16 @@ func Test_run(t *testing.T) {
 			action := "runs:\n  using: composite\n  steps:\n    - name: Download Go modules\n      shell: bash\n      run: |\n        GOWORK=off go -C scripts mod download\n        echo X=1 >> \"$GITHUB_ENV\"\n"
 			root := writeFixture(t, treeWith(map[string]string{"actions/go-modules/action.yaml": action}))
 			require.ErrorIs(t, run(runArgs(root), treeFiles, &bytes.Buffer{}), gomodules.ErrUnsafe)
+		})
+
+		t.Run("go-modules の action が無ければ、plan の判定の job の download の step も run: として落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := planJudgeTree()
+			src := tree["wf/deploy-gate-admin.yaml"]
+			at := strings.Index(src, downloadStep) + strings.Index(downloadStep, "        run: |")
+			var out bytes.Buffer
+			require.ErrorIs(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), fmt.Sprintf(":%d  job `plan-admin-identity` の判定の step より前の step に run: を置けません", strings.Count(src[:at], "\n")+1))
 		})
 
 		t.Run("違反は件数とともに、ファイルの順に並べて落ちる", func(t *testing.T) {

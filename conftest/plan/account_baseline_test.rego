@@ -126,11 +126,11 @@ test_pass_every_region if {
 # Config を丸ごと欠く instance も、リージョンごとの設定から instance として数え、Config の型ごとに落とす。
 test_violation_instance_without_config if {
 	msgs := denies(array.concat(ok, no_config("stg")))
-	every type in ["aws_config_configuration_recorder", "aws_config_delivery_channel", "aws_config_configuration_recorder_status", "aws_config_retention_configuration"] {
-		fixture.has(sprintf("[PLAN-ACB-01] tmp/tf-policy/account-baseline.json: module.stg の %s が、宣言の使うリージョンの集合に過不足なく在りません", [type]), msgs)
-	}
-	fixture.has("[PLAN-ACB-03] tmp/tf-policy/account-baseline.json: module.stg でグローバルな resource を記録する recorder が", msgs)
-	not fixture.has("module.dev", msgs)
+	expected := {sprintf("[PLAN-ACB-01] tmp/tf-policy/account-baseline.json: module.stg の %s が、宣言の使うリージョンの集合に過不足なく在りません（足りない %v、余る %v）", [type, {"ap-northeast-1", "us-east-1"}, set()]) |
+		some type in ["aws_config_configuration_recorder", "aws_config_delivery_channel", "aws_config_configuration_recorder_status", "aws_config_retention_configuration"]
+	} | {sprintf("[PLAN-ACB-03] tmp/tf-policy/account-baseline.json: module.stg でグローバルな resource を記録する recorder が、ちょうど1つのリージョンではありません（%v）", [[]])}
+	msgs == expected
+	count(msgs) == 5
 }
 
 test_pass_deleted_unsafe_setting_is_not_read if {
@@ -209,6 +209,19 @@ test_violation_config_region_missing if {
 test_violation_config_without_recorder_in_instance if {
 	partial := [rc | some rc in config("stg", "ap-northeast-1", true); rc.type == "aws_config_delivery_channel"]
 	fixture.has("[PLAN-ACB-01]", denies(array.concat(ok, partial)))
+}
+
+# リージョンごとの設定を丸ごと欠く instance も、Config の型から instance として数え、リージョンごとの型と SSM の設定ごとに落とす。
+test_violation_instance_without_regional if {
+	stg := array.concat(config("stg", "ap-northeast-1", true), config("stg", "us-east-1", false))
+	msgs := denies(array.concat(ok, stg))
+	missing := {"ap-northeast-1", "us-east-1"}
+	expected := {sprintf("[PLAN-ACB-01] tmp/tf-policy/account-baseline.json: module.stg の %s が、宣言のリージョンの集合に過不足なく在りません（足りない %v、余る %v）", [type, missing, set()]) |
+		some type in ["aws_ebs_encryption_by_default", "aws_accessanalyzer_analyzer", "aws_emr_block_public_access_configuration", "aws_vpc_block_public_access_options"]
+	} | {sprintf("[PLAN-ACB-01] tmp/tf-policy/account-baseline.json: module.stg の SSM の設定 %s が、宣言のリージョンの集合に過不足なく在りません（足りない %v、余る %v）", [id, missing, set()]) |
+		some id in ["/ssm/documents/console/public-sharing-permission", "/ssm/automation/customer-script-log-destination"]
+	}
+	msgs == expected
 }
 
 test_violation_region_unknown if {
