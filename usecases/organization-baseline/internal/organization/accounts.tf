@@ -10,7 +10,6 @@ locals {
     dev           = aws_organizations_organizational_unit.workloads["NonProd"].id
     stg           = aws_organizations_organizational_unit.workloads["NonProd"].id
     prd           = aws_organizations_organizational_unit.workloads["Prod"].id
-    sandbox       = aws_organizations_organizational_unit.top["Sandbox"].id
   }
 }
 
@@ -21,6 +20,8 @@ data "aws_ssm_parameter" "member_account_emails" {
 
 locals {
   member_account_emails = jsondecode(data.aws_ssm_parameter.member_account_emails.value)
+  # 組織から外した env。parameter から key を外すまでの間、余る key として受ける（organization-baseline/ADR-0101）。
+  retired_member_envs = ["sandbox"]
 }
 
 # role_name・iam_user_access_to_billing・close_on_deletion は書かず、既定（OrganizationAccountAccessRole・ALLOW・閉じない）に任せる。
@@ -39,13 +40,28 @@ resource "aws_organizations_account" "this" {
     prevent_destroy = true
 
     precondition {
-      condition     = can(tomap(local.member_account_emails)) && toset(keys(local.member_account_emails)) == toset(keys(local.member_accounts))
-      error_message = "parameter /<project>/organization-baseline/member-account-emails の JSON の key が、メンバーアカウントの env の一覧と一致しません。"
+      condition     = can(tomap(local.member_account_emails)) && setsubtract(toset(keys(local.member_account_emails)), toset(local.retired_member_envs)) == toset(keys(local.member_accounts))
+      error_message = "parameter /<project>/organization-baseline/member-account-emails の JSON の key が、メンバーアカウントの env の一覧（外した env の key は余ってよい）と一致しません。"
     }
 
     precondition {
       condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", local.member_account_emails[each.key]))
       error_message = "parameter /<project>/organization-baseline/member-account-emails の値がメールの形ではありません。"
     }
+  }
+}
+
+# 閉じるアカウントは、組織から外さず Terraform の追跡だけを外す。閉じるのは管理アカウントの所有者の手（organization-baseline/ADR-0101）。
+# removed は for_each の instance を名指せないので、単独の address へ移してから外す。
+moved {
+  from = aws_organizations_account.this["sandbox"]
+  to   = aws_organizations_account.retired_sandbox
+}
+
+removed {
+  from = aws_organizations_account.retired_sandbox
+
+  lifecycle {
+    destroy = false
   }
 }

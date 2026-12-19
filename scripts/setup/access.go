@@ -16,6 +16,8 @@ const (
 	ramRole               = "AWSServiceRoleForResourceAccessManager"
 	serviceQuotasRegion   = "us-east-1"
 	accountsQuotaName     = "Maximum number of accounts"
+	// orgRootEnv は、organization-baseline を呼ぶ root（env/admin/identity）。
+	orgRootEnv = "admin/identity"
 )
 
 var (

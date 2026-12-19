@@ -52,12 +52,6 @@
 //	break-glass-login      3.4 手順1: パスワードの無い break-glass の user に、伏せて打ち込んだパスワードを置く（-usecase）
 //	break-glass-check      3.4 の確認: パスワードと FIDO の MFA だけが在り、アクセスキーが無く、password policy が宣言どおり（-usecase）
 //	break-glass-usage-check 3.6 の忘れ: break-glass の user のサインインと role の引き受けが45日以内（-usecase）
-//	staging-placement-check 3.7 手順1 の後: 組織の管理アカウントの資格情報で、sandbox のアカウントの親が PolicyStaging で、
-//	                       PolicyStaging に直接付く policy が宣言の一覧と一致する（-usecase）
-//	staging-probe          3.7 手順2: PolicyStaging の SCP の拒否を確かめる。配置の確かめに -org-profile を使う。試す要求が
-//	                       無ければ前提と試さない一覧を出して 2 で終わる（-usecase・-org-profile）
-//	organization-baseline-deny-probe 3.18: 通常の配置の sandbox で、break-glass の role への SCP の明示の拒否を行ごとに確かめる。
-//	                       配置の確かめに -org-profile を使う（-usecase・-org-profile）
 //	ec2-report             3.15 手順1: report の role の資格情報で、EC2 の account status report を始め、ReportId を出す
 //	                       （-usecase。-env か -ou のちょうど1つ）
 //	ec2-report-check       3.15 手順2: ec2-report が出した ReportId の report を、終わるまで待ち、要約を ec2-defaults と突き合わせる
@@ -189,10 +183,10 @@
 // 終了コードは、0 が完了か確認の一致、1 が確認の NG か、実環境の状態が前提に合わず書かなかったこと（OU や
 // Root が決まらない、同じ名前のアカウント、使われているメール、在るアカウントのメールの変更、Chatbot の構成や
 // zone や KSK や registrar の状態、String でない代替の連絡先の parameter、Config の受けの Bucket と複製のルールと
-// Batch Replication の role の状態、sandbox の break-glass の role のセッションでない資格情報、ec2-impact・ec2-defaults-check の
+// Batch Replication の role の状態、ec2-impact・ec2-defaults-check の
 // -env のアカウントでない資格情報、output-read-check の permission set の role でない資格情報と足りない -deny-profiles、
 // member-email-update・ec2-report・ec2-impact・ec2-defaults-check の対応表に無い env）、2 がそれ以外（引数の誤り、ほかの入口の宣言に無い
-// env や zone の名前、Config を置かない env、PolicyStaging で試す SCP の文が無いこと、入力したメールや連絡先や確認コードの形の誤り、伏せた2回の入力の
+// env や zone の名前、Config を置かない env、入力したメールや連絡先や確認コードの形の誤り、伏せた2回の入力の
 // 不一致、確認の入力の不一致、aws の失敗、読めない応答）。-ids を付けない限り、12桁の数字（アカウント ID）は伏せる。
 package main
 
@@ -230,8 +224,6 @@ type deps struct {
 	gh        ghFunc
 	now       func() time.Time
 	sleep     func(time.Duration)
-	// plan は、SCP の試しの一覧を差し替える。nil なら scpProbePlan を使う。
-	plan *scpPlan
 }
 
 type options struct {
@@ -248,7 +240,6 @@ type options struct {
 	// ou は、Root の直下の OU の名前。reportID は、ec2-report が出した ReportId。
 	ou       string
 	reportID string
-	plan     scpPlan
 	// orgProfile は、組織の管理アカウントの profile。orgAWS は、その profile で aws を起動する client。
 	orgProfile string
 	orgAWS     *client
@@ -317,16 +308,10 @@ type entry struct {
 	// account は、各アカウントで行う手順で、資格情報の主体とアカウントを出すことだけを書き込みの前提にするか
 	// （組織の管理アカウントであることを求めない）。
 	account bool
-	// sandbox は、資格情報が sandbox のアカウントの break-glass の role のセッションであることを、書き込まない入口でも
-	// 前提にするか。
-	sandbox bool
 	// ec2Report は、資格情報が組織の管理アカウントの report の role のセッションであることを、書き込まない入口でも
 	// 前提にするか。
 	ec2Report bool
-	// orgDeny は、資格情報が ACTIVE の sandbox の break-glass の role のセッションで、sandbox が通常の配置に在ることを前提に
-	// するか（organization-baseline-deny-probe）。
-	orgDeny bool
-	run     func(o options, c *client, t *terminal, org organization) error
+	run       func(o options, c *client, t *terminal, org organization) error
 }
 
 var entries = map[string]entry{
@@ -687,24 +672,6 @@ var entries = map[string]entry{
 			return checkOpsLedgerStage2(o, c, t.out)
 		},
 	},
-	"staging-placement-check": {
-		terraform: true,
-		run: func(o options, c *client, t *terminal, _ organization) error {
-			return checkStagingPlacement(o, c, t.out)
-		},
-	},
-	"staging-probe": {
-		writes: scpProbeWrites, terraform: true, sandbox: true, needsOrgProfile: true,
-		run: func(o options, c *client, t *terminal, _ organization) error {
-			return probeStagingPolicies(o, o.plan, c, t)
-		},
-	},
-	"organization-baseline-deny-probe": {
-		writes: scpProbeWrites, terraform: true, orgDeny: true, needsOrgProfile: true,
-		run: func(o options, c *client, t *terminal, _ organization) error {
-			return probeOrganizationDeny(o, o.plan, c, t)
-		},
-	},
 	"ec2-report": {
 		writes: []string{"ec2 start-declarative-policies-report"}, usecase: true, needsTarget: true, ids: true, ec2Report: true,
 		run: startEc2Report,
@@ -993,7 +960,7 @@ func parseArgs(args []string) (options, entry, error) {
 	case e.needsReportID != (o.reportID != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-report-id は ec2-report-check にだけ必ず渡します")
 	case e.needsOrgProfile != (o.orgProfile != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-org-profile は ec2-impact・ec2-defaults-check・inspector-status・inspector-check・sectool-macie-members・staging-probe・organization-baseline-deny-probe にだけ必ず渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-org-profile は ec2-impact・ec2-defaults-check・inspector-status・inspector-check・sectool-macie-members にだけ必ず渡します")
 	case e.needsDenyProfiles != (o.denyProfiles != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-deny-profiles は output-read-check にだけ必ず渡します")
 	case e.needsUser != (o.user != ""):
@@ -1065,11 +1032,6 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 
 	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep
 
-	o.plan = scpProbePlan
-	if d.plan != nil {
-		o.plan = *d.plan
-	}
-
 	var org organization
 
 	if e.usecase {
@@ -1086,7 +1048,7 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	t := newTerminal(d.stdin, out, d.isTTY)
 	t.hidden, t.begin = d.hidden, d.begin
 
-	if !e.perProfile && (len(e.writes) > 0 || e.ec2Report || e.sandbox || e.orgDeny) {
+	if !e.perProfile && (len(e.writes) > 0 || e.ec2Report) {
 		check := requireManagementAccount
 
 		switch {
@@ -1096,12 +1058,6 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 			check = requireBootstrapUser
 		case e.account:
 			check = requireAccountCaller
-		case e.orgDeny:
-			check = func(c *client, profile string, w io.Writer) error { return requireOrgDenyCaller(o, c, profile, w) }
-		case e.sandbox:
-			check = func(c *client, profile string, w io.Writer) error {
-				return requireSandboxBreakGlass(o, o.plan, c, profile, w)
-			}
 		}
 
 		if err := check(c, profile, out); err != nil {

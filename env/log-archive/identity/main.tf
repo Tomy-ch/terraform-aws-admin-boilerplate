@@ -70,7 +70,7 @@ locals {
   # GuardDuty の finding の所属アカウントから外す env。workload root（env/log-archive/main.tf）の同じ名前の local の部分集合にし、
   # workload root が外した後の別の昇格で足す（docs/setup/audit-evidence.md の 6）。conftest/hcl/root の
   # RT303 が字面の形と包含を見る。
-  guardduty_retired_envs = ["sandbox"]
+  guardduty_retired_envs = []
   # GuardDuty の finding の所属アカウント（共有の一覧と管理アカウントから、退役の env を除く）。workload root と同じ式で引く。
   guardduty_finding_account_ids = toset([for e, id in local.account_ids : id if !contains(local.guardduty_retired_envs, e)])
   # deployment-identity へそのまま渡す。tests/imports.tftest.hcl がこの値の全体を見る。

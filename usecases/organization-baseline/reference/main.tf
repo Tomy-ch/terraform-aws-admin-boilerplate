@@ -22,7 +22,7 @@ module "organization_baseline" {
   project                      = "tabp"
   bootstrap_read_principal_arn = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
   # 立ち上げ中のアカウントをすべて入れる（decl.json の deny-bootstrap-role の付け先は空）。
-  bootstrapping = ["security", "log-archive", "dev", "stg", "prd", "sandbox"]
+  bootstrapping = ["security", "log-archive", "dev", "stg", "prd"]
 
   state_bucket_arn        = "arn:aws:s3:::tabp-admin-tfstate-111111111111-ap-northeast-1-an"
   plan_output_bucket_arn  = "arn:aws:s3:::tabp-admin-tfplan-111111111111-ap-northeast-1-an"

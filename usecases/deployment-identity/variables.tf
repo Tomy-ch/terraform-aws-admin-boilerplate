@@ -141,8 +141,8 @@ variable "bootstrap_member_account_ids" {
   nullable    = false
 
   validation {
-    condition     = alltrue([for k, v in var.bootstrap_member_account_ids : contains(["dev", "stg", "prd", "sandbox", "security", "log-archive"], k) && can(regex("^[0-9]{12}$", v))])
-    error_message = "bootstrap_member_account_ids は、メンバーの env（dev / stg / prd / sandbox / security / log-archive）から12桁のアカウント ID への対応にしてください。"
+    condition     = alltrue([for k, v in var.bootstrap_member_account_ids : contains(["dev", "stg", "prd", "security", "log-archive"], k) && can(regex("^[0-9]{12}$", v))])
+    error_message = "bootstrap_member_account_ids は、メンバーの env（dev / stg / prd / security / log-archive）から12桁のアカウント ID への対応にしてください。"
   }
 }
 
@@ -183,8 +183,8 @@ variable "identity_center_member_account_ids" {
   nullable    = false
 
   validation {
-    condition     = alltrue([for k, v in var.identity_center_member_account_ids : contains(["dev", "stg", "prd", "sandbox", "security", "log-archive"], k) && can(regex("^[0-9]{12}$", v))])
-    error_message = "identity_center_member_account_ids は、メンバーの env（dev / stg / prd / sandbox / security / log-archive）から12桁のアカウント ID への対応にしてください。"
+    condition     = alltrue([for k, v in var.identity_center_member_account_ids : contains(["dev", "stg", "prd", "security", "log-archive"], k) && can(regex("^[0-9]{12}$", v))])
+    error_message = "identity_center_member_account_ids は、メンバーの env（dev / stg / prd / security / log-archive）から12桁のアカウント ID への対応にしてください。"
   }
 }
 
@@ -223,12 +223,12 @@ variable "organization" {
 
   validation {
     condition = var.organization == null || try(
-      alltrue([for k in keys(var.organization.organizational_unit_arns) : contains(["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"], k)])
-      && alltrue([for k in keys(var.organization.member_account_arns) : contains(["dev", "stg", "prd", "sandbox", "security", "log-archive"], k)])
+      alltrue([for k in keys(var.organization.organizational_unit_arns) : contains(["Security", "Workloads", "Prod", "NonProd"], k)])
+      && alltrue([for k in keys(var.organization.member_account_arns) : contains(["dev", "stg", "prd", "security", "log-archive"], k)])
       && length(var.organization.policy_arns) <= 24,
       false,
     )
-    error_message = "organization の OU は organization-baseline の6つ（Security・Workloads・Sandbox・PolicyStaging・Prod・NonProd）、メンバーは6つの env、policy は24件までにしてください（deployment-identity/ADR-0201 決定21 の境界）。"
+    error_message = "organization の OU は organization-baseline の4つ（Security・Workloads・Prod・NonProd）、メンバーは5つの env、policy は24件までにしてください（deployment-identity/ADR-0201 決定21 の境界）。"
   }
 
   validation {
