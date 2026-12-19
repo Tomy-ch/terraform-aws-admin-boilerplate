@@ -909,8 +909,16 @@ no_env_decl := json.patch(decl, [
 	{"op": "replace", "path": "/workload/regional_denies", "value": []},
 ])
 
+# 宣言 default_regions は aws の集合を持つ fixture に固定する（実物の宣言から key が消えても、このケースの条件は変わらない）。
+aws_region_sets := {"aws": ["ap-northeast-1", "us-east-1"]}
+
 test_violation_sample_securityhub_deny_missing_without_declared_env if {
-	fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs(valid_apply, no_env_decl))
+	fixture.has(missing_msg("DenySecurityHubOutsideUsedRegions"), security_msgs_regions(valid_apply, no_env_decl, aws_region_sets))
+}
+
+test_violation_sample_securityhub_deny_outside_security_without_declared_env if {
+	msgs := p.deny with input as fixture.plan(apply_world(array.concat(valid_apply, [regional_deny_statement("DenySecurityHubOutsideUsedRegions")]))) with data.policy_plan as object.union(object.remove(data.policy_plan, ["deployment_identity", "default_regions"]), {"deployment_identity": no_env_decl, "default_regions": aws_region_sets}) with data.plan.lib.instance_env as "dev"
+	fixture.has(sprintf("[PLAN-AWP-05] apply の role の %s に、env [\"security\"] に限った Deny DenySecurityHubOutsideUsedRegions が在ります", [apply_address]), msgs)
 }
 
 test_violation_sample_securityhub_deny_outside_security if {

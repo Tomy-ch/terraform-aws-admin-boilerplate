@@ -966,13 +966,24 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AWP-05] apply の role の %s に、宣言した apply の role だけの Deny %s がありません（deployment-identity/ADR-0201 決定5）", [apply_policy, sid])
 }
 
+# sample:replace-begin
 deny contains msg if {
 	well_formed
 	doc(apply_policy)
 	some sid in (all_env_apply_denies - required_env_apply_denies)
 	count({s | some s in denies(apply_policy); object.get(s, "Sid", "") == sid}) > 0
-	msg := sprintf("[PLAN-AWP-05] apply の role の %s に、env %v に限った Deny %s が在ります（deployment_identity.workload.env_only_apply_denies）", [apply_policy, sort([env | some env, _ in wl.env_only_apply_denies; sid in env_apply_denies(env)]), sid])
+	msg := sprintf("[PLAN-AWP-05] apply の role の %s に、env %v に限った Deny %s が在ります（deployment_identity.workload.env_only_apply_denies）", [apply_policy, sort([env | some env in env_only_envs; sid in env_apply_denies(env)]), sid])
 }
+
+# sample:replace-with
+# = deny contains msg if {
+# = 	well_formed
+# = 	doc(apply_policy)
+# = 	some sid in (all_env_apply_denies - required_env_apply_denies)
+# = 	count({s | some s in denies(apply_policy); object.get(s, "Sid", "") == sid}) > 0
+# = 	msg := sprintf("[PLAN-AWP-05] apply の role の %s に、env %v に限った Deny %s が在ります（deployment_identity.workload.env_only_apply_denies）", [apply_policy, sort([env | some env, _ in wl.env_only_apply_denies; sid in env_apply_denies(env)]), sid])
+# = }
+# sample:replace-end
 
 boundary_removal_denied if {
 	some s in denies(apply_policy)
