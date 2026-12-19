@@ -459,7 +459,7 @@ make setup-organization-baseline-ec2-report-cancel PROFILE=<project>-ec2-report
 
 ### 3.16 Inspector の有効化の policy を付けた後に確かめる
 
-Inspector の有効化の policy（`inspector-scans`）は、サービスの有効な状態を配る policy で、PolicyStaging では試さない。最終の付け先のうち Sandbox に先に付け、sandbox の実効の policy とサービスの側の状態を読み取りで確かめてから、残りの付け先へ広げる（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) 決定4・13、[ADR-0401](../adr/0401-testing-policy.md) 決定14）。確かめるのはその時点の状態で、policy が状態を変えたことではない。どの入口も読み取りだけで、AWS の状態を変えない。
+Inspector の有効化の policy（`inspector-scans`）は、サービスの有効な状態を配る policy で、PolicyStaging では試さない。最終の付け先のうち Sandbox に先に付け、sandbox の実効の policy とサービスの側の状態を読み取りで確かめてから、残りの付け先へ広げる（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) 決定4・13）。確かめるのはその時点の状態で、policy が状態を変えたことではない。どの入口も読み取りだけで、AWS の状態を変えない。
 
 下の 1 と 2 は、既存の組織に付ける変更の前に行う。新しい組織を一から立てるときは、組織・メンバー・委任管理者の指定・付けが bootstrap の段4 の同じ apply で作られるので、1 と 2 を挟めない。3.12 で security と sandbox の `<project>-read-only` の permission set の profile が使えるようになってから、4 から行う。5 の待つ上限は、その profile が使えるようになった時から数える。6 に書くものは、4 の出力と、初めて `✅` になった時刻と、付けた後の registry のスキャンの設定だけである。基準の観測が無いので、「前から有効だった組」と「有効に変わった組」は分けず、registry のスキャンの設定の前後も比べない。
 
