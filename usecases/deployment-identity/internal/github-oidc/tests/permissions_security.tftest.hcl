@@ -1084,10 +1084,10 @@ run "finding_notification_in_us_east_1" {
     condition = [for p in [aws_iam_policy.security_tooling[0], aws_iam_policy.security_tooling_read[0]] : [for st in jsondecode(p.policy).Statement : [st.Sid, st.Resource] if strcontains(jsonencode(st), "securityhub:")]] == [
       [["ManageSecurityHubStandards", ["arn:aws:securityhub:us-east-1:123456789012:hub/default"]]],
       [["ReadSecurityHubStandards", ["arn:aws:securityhub:us-east-1:123456789012:hub/default"]]],
-      ] && [for r in ["plan", "apply"] : [for st in jsondecode(aws_iam_role_policy.this[r].policy).Statement : [st.Sid, st.Effect, st.Action, st.Resource, st.Condition] if strcontains(jsonencode(st), "securityhub:")]] == [
-      [["DenySecurityHubOutsideUsedRegions", "Deny", ["securityhub:GetEnabledStandards"], "*", { StringNotEquals = { "aws:RequestedRegion" = ["us-east-1"] } }]],
-      [["DenySecurityHubOutsideUsedRegions", "Deny", ["securityhub:BatchDisableStandards", "securityhub:BatchEnableStandards", "securityhub:GetEnabledStandards"], "*", { StringNotEquals = { "aws:RequestedRegion" = ["us-east-1"] } }]],
-    ]
+      ] && jsonencode([for r in ["plan", "apply"] : [for st in jsondecode(aws_iam_role_policy.this[r].policy).Statement : st if strcontains(jsonencode(st), "securityhub:")]]) == jsonencode([
+        [{ Action = ["securityhub:GetEnabledStandards"], Condition = { StringNotEquals = { "aws:RequestedRegion" = ["us-east-1"] } }, Effect = "Deny", Resource = "*", Sid = "DenySecurityHubOutsideUsedRegions" }],
+        [{ Action = ["securityhub:BatchDisableStandards", "securityhub:BatchEnableStandards", "securityhub:GetEnabledStandards"], Condition = { StringNotEquals = { "aws:RequestedRegion" = ["us-east-1"] } }, Effect = "Deny", Resource = "*", Sid = "DenySecurityHubOutsideUsedRegions" }],
+    ])
     error_message = "provider の region が us-east-1 のとき、Security Hub CSPM の標準の購読の Allow の hub と、plan と apply の Deny のリージョンが us-east-1 だけになっていません。"
   }
   # sample:end

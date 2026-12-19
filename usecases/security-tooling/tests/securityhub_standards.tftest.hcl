@@ -22,12 +22,12 @@ variables {
 }
 
 # 置く値と外す値のどちらでも通る: 外す値（既定）では module を置かず、置く値では module を1つ置き、使うリージョンの各リージョンに
-# 2つの標準を購読する。点検の PR は securityhub_standards_on だけを変える。値はテストから読めないので、ファイルの字面から読む。
+# 2つの標準を購読する。点検の PR は securityhub_standards_on だけを変える。値はテストから読めないので、ファイルの代入の行（コメントでない行）の字面から読む。
 run "subscriptions_follow_switch" {
   command = plan
 
   assert {
-    condition = length(module.securityhub_standards) == (can(regex("securityhub_standards_on\\s*=\\s*true", file("securityhub-standards.tf"))) ? 1 : 0) && alltrue([for m in module.securityhub_standards : jsonencode(m.subscriptions) == jsonencode({
+    condition = length(module.securityhub_standards) == (can(regex("(?m)^\\s*securityhub_standards_on\\s*=\\s*true\\s*$", file("securityhub-standards.tf"))) ? 1 : 0) && alltrue([for m in module.securityhub_standards : jsonencode(m.subscriptions) == jsonencode({
       "ap-northeast-1" = ["arn:aws:securityhub:::ruleset/cis-aws-foundations-benchmark/v/1.2.0", "arn:aws:securityhub:ap-northeast-1::standards/aws-foundational-security-best-practices/v/1.0.0"]
       "us-east-1"      = ["arn:aws:securityhub:::ruleset/cis-aws-foundations-benchmark/v/1.2.0", "arn:aws:securityhub:us-east-1::standards/aws-foundational-security-best-practices/v/1.0.0"]
     })])
@@ -45,7 +45,7 @@ run "subscriptions_follow_home_us_east_1" {
   }
 
   assert {
-    condition     = alltrue([for m in module.securityhub_standards : keys(m.subscriptions) == ["us-east-1"]])
-    error_message = "provider の region が us-east-1 のとき、置く値で、us-east-1 のほかのリージョンに標準を購読しています。"
+    condition     = length(module.securityhub_standards) == (can(regex("(?m)^\\s*securityhub_standards_on\\s*=\\s*true\\s*$", file("securityhub-standards.tf"))) ? 1 : 0) && alltrue([for m in module.securityhub_standards : keys(m.subscriptions) == ["us-east-1"]])
+    error_message = "provider の region が us-east-1 のとき、module の数が securityhub_standards_on の値と違うか、置く値で、us-east-1 のほかのリージョンに標準を購読しています。"
   }
 }

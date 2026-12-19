@@ -921,6 +921,13 @@ test_violation_sample_securityhub_deny_outside_security_without_declared_env if 
 	fixture.has(sprintf("[PLAN-AWP-05] apply の role の %s に、env [\"security\"] に限った Deny DenySecurityHubOutsideUsedRegions が在ります", [apply_address]), msgs)
 }
 
+# 宣言（JSON）と sample の宣言が同じ Sid を別の env に宣言すると、違反の文は両方の env を示す。
+test_violation_sample_securityhub_deny_envs_listed_from_both_declarations if {
+	stg_decl := json.patch(no_env_decl, [{"op": "replace", "path": "/workload/env_only_apply_denies", "value": {"stg": ["DenySecurityHubOutsideUsedRegions"]}}])
+	msgs := p.deny with input as fixture.plan(apply_world(array.concat(valid_apply, [regional_deny_statement("DenySecurityHubOutsideUsedRegions")]))) with data.policy_plan as object.union(object.remove(data.policy_plan, ["deployment_identity", "default_regions"]), {"deployment_identity": stg_decl, "default_regions": aws_region_sets}) with data.plan.lib.instance_env as "dev"
+	fixture.has(sprintf("[PLAN-AWP-05] apply の role の %s に、env [\"security\", \"stg\"] に限った Deny DenySecurityHubOutsideUsedRegions が在ります", [apply_address]), msgs)
+}
+
 test_violation_sample_securityhub_deny_outside_security if {
 	msgs := messages_for(apply_world(array.concat(valid_apply, [regional_deny_statement("DenySecurityHubOutsideUsedRegions")])), real_regional_decl) with data.plan.lib.instance_env as "dev"
 	fixture.has(sprintf("[PLAN-AWP-05] apply の role の %s に、env [\"security\"] に限った Deny DenySecurityHubOutsideUsedRegions が在ります", [apply_address]), msgs)
