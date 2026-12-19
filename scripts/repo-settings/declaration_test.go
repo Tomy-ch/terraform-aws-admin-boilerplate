@@ -202,6 +202,14 @@ func Test_validateEnvironments(t *testing.T) {
 		{"承認の environment に対の apply が無ければ拒む", []environment{gated("a-ops-approve", deployFromDeployBranch)}, errDeclaration},
 		{"ほかの environment が承認者を持つ宣言は拒む", []environment{gated("a-ops-plan", deployFromDeployBranch)}, errDeclaration},
 		{"deployment-identity の名前でない environment が承認者を持つ宣言は拒む", []environment{gated("copilot", deployFromAny)}, errDeclaration},
+		{"merge を承認とする env は、承認者の無い apply と承認の environment の無い組で通る", []environment{
+			env("dev-ops-plan", deployFromDeployBranch, off),
+			env("dev-ops-apply", deployFromDeployBranch, off),
+			env("dev-ops-verify", deployFromDeployBranch, off),
+		}, nil},
+		{"merge を承認とする env の apply が承認者を持つ宣言は拒む", []environment{gated("dev-ops-apply", deployFromDeployBranch)}, errDeclaration},
+		{"merge を承認とする env の承認の environment は拒む", []environment{env("dev-ops-apply", deployFromDeployBranch, off), gated("dev-ops-approve", deployFromDeployBranch)}, errDeclaration},
+		{"承認者を持つ env は、dev の形（承認者の無い apply だけ）を拒む", []environment{env("stg-ops-apply", deployFromDeployBranch, off)}, errDeclaration},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -466,12 +474,38 @@ func Test_requiresReviewers(t *testing.T) {
 	t.Parallel()
 
 	want := map[string]bool{
-		"admin-ops-apply": true, "admin-ops-approve": true, "dev-ops-apply": true, "dev-ops-approve": true,
+		"admin-ops-apply": true, "admin-ops-approve": true, "dev-ops-apply": false, "dev-ops-approve": true, "stg-ops-apply": true,
 		"admin-ops-plan": false, "admin-ops-verify": false, "admin-apply": false, "admin-apply-identity": false,
 		"ops-approve": false, "ops-apply": false, "copilot": false,
 	}
 	for name, w := range want {
 		assert.Equal(t, w, requiresReviewers(name), name)
+	}
+}
+
+func Test_mergeApprovedEnv(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		want   string
+		wantOK bool
+	}{
+		{"dev-ops-apply", "dev", true},
+		{"dev-ops-approve", "dev", true},
+		{"dev-ops-plan", "", false},
+		{"dev-apply", "", false},
+		{"stg-ops-apply", "", false},
+		{"stg-ops-approve", "", false},
+		{"ops-apply", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := mergeApprovedEnv(tc.name)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.want, got)
+		})
 	}
 }
 
@@ -520,6 +554,11 @@ func Test_validateReviewers(t *testing.T) {
 		{"記号とほかの値の組は拒む", "a-ops-apply", list(reviewerRepositoryOwner, "team"), true},
 		{"ほかの environment の記号は拒む", "a-apply", list(reviewerRepositoryOwner), true},
 		{"ほかの environment の空の一覧は拒む", "copilot", list(), true},
+		{"merge を承認とする env の apply は省略で通る", "dev-ops-apply", nil, false},
+		{"merge を承認とする env の apply の記号は拒む", "dev-ops-apply", list(reviewerRepositoryOwner), true},
+		{"merge を承認とする env の apply の空の一覧は拒む", "dev-ops-apply", list(), true},
+		{"merge を承認とする env の承認の environment は承認者があっても拒む", "dev-ops-approve", list(reviewerRepositoryOwner), true},
+		{"merge を承認とする env の承認の environment は承認者が無くても拒む", "dev-ops-approve", nil, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -557,6 +596,10 @@ func Test_checkApprovePairs(t *testing.T) {
 		err := checkApprovePairs(names("a-ops-apply", "b-ops-apply", "b-ops-approve"))
 		require.ErrorIs(t, err, errDeclaration)
 		assert.ErrorContains(t, err, "a-ops-approve")
+	})
+	t.Run("merge を承認とする env の apply には、承認の environment を求めない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkApprovePairs(names("dev-ops-apply", "stg-ops-apply", "stg-ops-approve")))
 	})
 	t.Run("承認の environment だけなら拒み、欠けた名前を出す", func(t *testing.T) {
 		t.Parallel()

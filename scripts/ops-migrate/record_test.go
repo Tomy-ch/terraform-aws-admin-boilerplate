@@ -62,7 +62,7 @@ func Test_recordKey(t *testing.T) {
 		want string
 		v    any
 	}{
-		"承認の記録": {
+		"旧い形の承認の記録": {
 			`{"manifest_digest":"d","version_id":"v","environment":"dev-ops","run_id":"1","approver":"a","reconfirmations":[{"line":2,"line_digest":"ld","run_id":"2","approver":"a"}]}`,
 			approvalRecord{
 				ManifestDigest: "d", VersionID: "v", Environment: "dev-ops", RunID: "1", Approver: "a",
@@ -261,4 +261,110 @@ func Test_readKeyOf(t *testing.T) {
 		_, err = readKeyOf("Dev", "e-1", 1, 1, 1, ".json")
 		require.ErrorIs(t, err, errRecordKey)
 	})
+}
+
+// 次の3つは、根拠の種類ごとの承認の記録の、置かれる字面です。
+const (
+	testEnvironmentApprovalJSON  = `{"manifest_digest":"d","version_id":"v","environment":"stg-ops-apply","basis":"environment","run_id":"1","approver":"a","reconfirmations":[{"line":2,"line_digest":"ld","run_id":"2","approver":"a"}]}`
+	testDeployBranchApprovalJSON = `{"manifest_digest":"d","version_id":"v","environment":"dev-ops-apply","basis":"deploy-branch","run_id":"1","ref":"refs/heads/develop","sha":"` + testRunSHA + `","actor":"owner"}`
+	testLegacyApprovalJSON       = `{"manifest_digest":"d","version_id":"v","environment":"dev-ops-apply","run_id":"1","approver":"a","reconfirmations":[{"line":2,"line_digest":"ld","run_id":"2","approver":"a"}]}`
+)
+
+var (
+	testEnvironmentApproval = approvalRecord{
+		ManifestDigest: "d", VersionID: "v", Environment: "stg-ops-apply", Basis: basisEnvironment, RunID: "1", Approver: "a",
+		Reconfirmations: []reconfirmation{{Line: 2, LineDigest: "ld", RunID: "2", Approver: "a"}},
+	}
+	testDeployBranchApproval = approvalRecord{
+		ManifestDigest: "d", VersionID: "v", Environment: "dev-ops-apply", Basis: basisDeployBranch, RunID: "1",
+		Ref: "refs/heads/develop", SHA: testRunSHA, Actor: "owner",
+	}
+	testLegacyApproval = approvalRecord{
+		ManifestDigest: "d", VersionID: "v", Environment: "dev-ops-apply", RunID: "1", Approver: "a",
+		Reconfirmations: []reconfirmation{{Line: 2, LineDigest: "ld", RunID: "2", Approver: "a"}},
+	}
+)
+
+func Test_approvalRecord_MarshalJSON(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		v    approvalRecord
+		want string
+	}{
+		"environment の形": {testEnvironmentApproval, testEnvironmentApprovalJSON},
+		"デプロイブランチの形":     {testDeployBranchApproval, testDeployBranchApprovalJSON},
+		"根拠の種類の無い旧い形":    {testLegacyApproval, testLegacyApprovalJSON},
+		"再確認の無い environment の形は空の配列を書く": {
+			approvalRecord{ManifestDigest: "d", VersionID: "v", Environment: "stg-ops-apply", Basis: basisEnvironment, RunID: "1", Approver: "a"},
+			`{"manifest_digest":"d","version_id":"v","environment":"stg-ops-apply","basis":"environment","run_id":"1","approver":"a","reconfirmations":[]}`,
+		},
+		"デプロイブランチの形は、ほかの形の値を書かない": {
+			func() approvalRecord {
+				r := testDeployBranchApproval
+				r.Approver, r.Reconfirmations = "a", []reconfirmation{{Line: 2}}
+
+				return r
+			}(),
+			testDeployBranchApprovalJSON,
+		},
+	} {
+		t.Run(name+"の鍵の名前と順を固定する", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := canonicalJSON(c.v)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, string(got))
+		})
+	}
+
+	t.Run("知らない根拠の種類は errEncode", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := canonicalJSON(approvalRecord{Basis: "other"})
+		require.ErrorIs(t, err, errEncode)
+	})
+}
+
+func Test_approvalRecord_UnmarshalJSON(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		body string
+		want approvalRecord
+	}{
+		"environment の形":          {testEnvironmentApprovalJSON, testEnvironmentApproval},
+		"デプロイブランチの形":              {testDeployBranchApprovalJSON, testDeployBranchApproval},
+		"basis の項目の無い記録は旧い形として読む": {testLegacyApprovalJSON, testLegacyApproval},
+	} {
+		t.Run(name+"を読む", func(t *testing.T) {
+			t.Parallel()
+
+			var got approvalRecord
+			require.NoError(t, strictJSON([]byte(c.body), &got))
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, body := range map[string]string{
+		"basis が空文字":               strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":""`, 1),
+		"basis が null":             strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":null`, 1),
+		"basis を知らない":              strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":"merge"`, 1),
+		"basis の大文字小文字が違う":         strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":"Environment"`, 1),
+		"basis が数":                 strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":1`, 1),
+		"environment の形に ref を混ぜる": strings.Replace(testEnvironmentApprovalJSON, `"run_id":"1"`, `"run_id":"1","ref":"refs/heads/develop"`, 1),
+		"デプロイブランチの形に承認者を混ぜる":       strings.Replace(testDeployBranchApprovalJSON, `"run_id":"1"`, `"run_id":"1","approver":"a"`, 1),
+		"デプロイブランチの形に再確認を混ぜる":       strings.Replace(testDeployBranchApprovalJSON, `"run_id":"1"`, `"run_id":"1","reconfirmations":[]`, 1),
+		"旧い形にデプロイブランチの sha を混ぜる":   strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","sha":"`+testRunSHA+`"`, 1),
+		"知らない項目":                   strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","x":1`, 1),
+		"object でない":               `[]`,
+	} {
+		t.Run(name+"は errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			var got approvalRecord
+			require.ErrorIs(t, got.UnmarshalJSON([]byte(body)), errRecord)
+			require.ErrorIs(t, strictJSON([]byte(body), &got), errRecord)
+		})
+	}
 }

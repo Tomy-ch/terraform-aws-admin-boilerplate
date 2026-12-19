@@ -69,8 +69,21 @@ func requiresReviewers(name string) bool {
 	if _, ok := approvePair(name); ok {
 		return true
 	}
-	_, role, ok := cientry.SplitEnvironment(name)
-	return ok && role == opsApplyRole()
+	env, role, ok := cientry.SplitEnvironment(name)
+	return ok && role == opsApplyRole() && !cientry.OpsMergeApproved(env)
+}
+
+// mergeApprovedEnv は、name が、デプロイブランチの merge を承認とする env（[cientry.OpsMergeApproved]）の ops-migrate の
+// apply か承認の environment なら、その env を返します（ADR-0603 決定46）。
+func mergeApprovedEnv(name string) (string, bool) {
+	if pair, ok := approvePair(name); ok {
+		name = pair
+	}
+	env, role, ok := cientry.SplitEnvironment(name)
+	if !ok || role != opsApplyRole() || !cientry.OpsMergeApproved(env) {
+		return "", false
+	}
+	return env, true
 }
 
 func envBase(name string) (string, bool) {
@@ -81,6 +94,15 @@ func envBase(name string) (string, bool) {
 }
 
 func validateReviewers(e environment) error {
+	if env, ok := mergeApprovedEnv(e.Name); ok {
+		if _, approve := approvePair(e.Name); approve {
+			return xerrors.Wrapf(errDeclaration, "environment %q は宣言できません（env %s はデプロイブランチの merge を承認とし、承認の environment を持ちません）", e.Name, env)
+		}
+		if e.Reviewers != nil {
+			return xerrors.Wrapf(errDeclaration, "environment %q は reviewers を持てません（env %s はデプロイブランチの merge を承認とします）", e.Name, env)
+		}
+		return nil
+	}
 	if !requiresReviewers(e.Name) {
 		if e.Reviewers != nil {
 			return xerrors.Wrapf(errDeclaration, "environment %q は reviewers を持てません（持てるのは ops-migrate の apply と承認の environment だけです）", e.Name)
@@ -103,7 +125,7 @@ func checkApprovePairs(envs []environment) error {
 		if pair, ok := approvePair(e.Name); ok && !names[pair] {
 			missing = append(missing, pair)
 		}
-		if base, role, ok := cientry.SplitEnvironment(e.Name); ok && role == opsApplyRole() && !names[base+"-"+opsApproveRole] {
+		if base, role, ok := cientry.SplitEnvironment(e.Name); ok && role == opsApplyRole() && !cientry.OpsMergeApproved(base) && !names[base+"-"+opsApproveRole] {
 			missing = append(missing, base+"-"+opsApproveRole)
 		}
 	}

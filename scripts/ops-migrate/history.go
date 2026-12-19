@@ -387,12 +387,17 @@ func checkLineRange(a *attemptLog, lines int) error {
 }
 
 // checkAttemptApproval は、試行が、開始の記録の名指す、この manifest の承認の記録を、試行の run で持つことを確かめます。
+// 記録の根拠の種類は env の形（approvalBasis）に限るが、根拠の種類を持たない旧い形の記録は、承認者と approve の
+// 行の再確認の検査で受ける。
 func checkAttemptApproval(a *attemptLog, m manifest, digest, version, env string) error {
 	k := a.Start.Attempt
 	if a.Approval == nil || a.ApprovalDigest != a.Start.ApprovalDigest {
 		return xerrors.Wrapf(errNotApproved, "試行 %d の承認の記録が無いか、開始の記録が名指すものと違います", k)
 	}
-	if err := checkApproval(*a.Approval, m, digest, version, env); err != nil {
+	if b := a.Approval.Basis; b != "" && b != approvalBasis(env) {
+		return xerrors.Wrapf(errNotApproved, "試行 %d の承認の記録の根拠の種類 %q が env %s の形ではありません", k, b, env)
+	}
+	if err := checkApprovalValues(*a.Approval, m, digest, version, env); err != nil {
 		return xerrors.Wrapf(err, "試行 %d", k)
 	}
 	if a.Approval.RunID != a.Start.RunID {

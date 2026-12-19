@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -71,15 +72,125 @@ func executionPrefix(env, executionID string) (string, error) {
 	return env + "/" + executionID + "/", nil
 }
 
-// approvalRecord は、承認の記録です。manifest の digest と版 ID の組に結び付け、approve の行の本人による再確認を含む
-// （ADR-0606 決定12・15）。
+// 承認の記録の根拠の種類です（ADR-0606 決定12）。basisEnvironment は environment の承認者による承認、basisDeployBranch
+// はデプロイブランチの merge を承認とする env の、デプロイブランチの run による起動です。
+const (
+	basisEnvironment  = "environment"
+	basisDeployBranch = "deploy-branch"
+)
+
+// approvalRecord は、承認の記録です。manifest の digest と版 ID の組に結び付ける（ADR-0606 決定12・15）。
+//
+// Basis が basisEnvironment の記録は、承認者と approve の行の本人による再確認（無ければ空の配列）を持つ。
+// basisDeployBranch の記録は、run の OIDC の claim の Ref・SHA・Actor（起動者）を持ち、承認者と再確認を持たない。
+// Basis が空の記録は、根拠の種類の項目を持たない旧い形で、試行の記録を読むときにだけ受ける（checkAttemptApproval）。
+// JSON の形は MarshalJSON と UnmarshalJSON が決める。
 type approvalRecord struct {
+	ManifestDigest  string
+	VersionID       string
+	Environment     string
+	Basis           string
+	RunID           string
+	Approver        string
+	Reconfirmations []reconfirmation
+	Ref             string
+	SHA             string
+	Actor           string
+}
+
+// legacyApproval は、根拠の種類を持たない旧い形の承認の記録の JSON です。
+type legacyApproval struct {
 	ManifestDigest  string           `json:"manifest_digest"`
 	VersionID       string           `json:"version_id"`
 	Environment     string           `json:"environment"`
 	RunID           string           `json:"run_id"`
 	Approver        string           `json:"approver"`
 	Reconfirmations []reconfirmation `json:"reconfirmations"`
+}
+
+type environmentApproval struct {
+	ManifestDigest  string           `json:"manifest_digest"`
+	VersionID       string           `json:"version_id"`
+	Environment     string           `json:"environment"`
+	Basis           string           `json:"basis"`
+	RunID           string           `json:"run_id"`
+	Approver        string           `json:"approver"`
+	Reconfirmations []reconfirmation `json:"reconfirmations"`
+}
+
+type deployBranchApproval struct {
+	ManifestDigest string `json:"manifest_digest"`
+	VersionID      string `json:"version_id"`
+	Environment    string `json:"environment"`
+	Basis          string `json:"basis"`
+	RunID          string `json:"run_id"`
+	Ref            string `json:"ref"`
+	SHA            string `json:"sha"`
+	Actor          string `json:"actor"`
+}
+
+// MarshalJSON は、根拠の種類の形で書きます。その形に無い項目は書かない（混ぜた値は checkApproval が拒む）。
+func (r approvalRecord) MarshalJSON() ([]byte, error) {
+	switch r.Basis {
+	case basisEnvironment:
+		re := r.Reconfirmations
+		if re == nil {
+			re = []reconfirmation{}
+		}
+
+		return json.Marshal(environmentApproval{r.ManifestDigest, r.VersionID, r.Environment, r.Basis, r.RunID, r.Approver, re})
+	case basisDeployBranch:
+		return json.Marshal(deployBranchApproval{r.ManifestDigest, r.VersionID, r.Environment, r.Basis, r.RunID, r.Ref, r.SHA, r.Actor})
+	case "":
+		return json.Marshal(legacyApproval{r.ManifestDigest, r.VersionID, r.Environment, r.RunID, r.Approver, r.Reconfirmations})
+	}
+
+	return nil, xerrors.Wrapf(errEncode, "承認の記録の根拠の種類 %q を知りません", r.Basis)
+}
+
+// UnmarshalJSON は、basis の項目の有無と値で形を選び、その形に無い項目を拒んで読みます。basis の項目が無ければ旧い形
+// として読み、空文字・null・知らない値は拒む。読めなければ errRecord です。
+func (r *approvalRecord) UnmarshalJSON(data []byte) error {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return xerrors.Wrapf(errRecord, "承認の記録を読めません: %v", err)
+	}
+	raw, has := keys["basis"]
+	if !has {
+		var v legacyApproval
+		if err := strictJSON(data, &v); err != nil {
+			return err
+		}
+		*r = approvalRecord{ManifestDigest: v.ManifestDigest, VersionID: v.VersionID, Environment: v.Environment, RunID: v.RunID, Approver: v.Approver, Reconfirmations: v.Reconfirmations}
+
+		return nil
+	}
+	var basis *string
+	if err := json.Unmarshal(raw, &basis); err != nil {
+		return xerrors.Wrapf(errRecord, "承認の記録の basis が文字列ではありません: %v", err)
+	}
+	switch {
+	case basis == nil:
+		return xerrors.Wrap(errRecord, "承認の記録の basis が null です")
+	case *basis == basisEnvironment:
+		var v environmentApproval
+		if err := strictJSON(data, &v); err != nil {
+			return err
+		}
+		*r = approvalRecord{ManifestDigest: v.ManifestDigest, VersionID: v.VersionID, Environment: v.Environment, Basis: v.Basis, RunID: v.RunID, Approver: v.Approver, Reconfirmations: v.Reconfirmations}
+
+		return nil
+	case *basis == basisDeployBranch:
+		var v deployBranchApproval
+		if err := strictJSON(data, &v); err != nil {
+			return err
+		}
+		*r = approvalRecord{ManifestDigest: v.ManifestDigest, VersionID: v.VersionID, Environment: v.Environment, Basis: v.Basis, RunID: v.RunID, Ref: v.Ref, SHA: v.SHA, Actor: v.Actor}
+
+		return nil
+	}
+
+	return xerrors.Wrapf(errRecord, "承認の記録の basis %q を知りません", *basis)
 }
 
 // reconfirmation は、approve の行1つの本人による再確認です。
