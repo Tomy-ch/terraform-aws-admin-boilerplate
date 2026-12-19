@@ -500,6 +500,16 @@ test_MV003_deny_env_decl_empty_without_retired_root if {
 	count(with_id(denies_envs(ok, []), "MV003")) == 1
 }
 
+# lib/branchdecl が受ける env の名前（ハイフンの続きと末尾を含む）は、そのまま集合として受ける。
+test_MV003_allow_env_decl_branchdecl_names if {
+	count(with_id(denies_envs("MV003_deny_env_decl_unreadable", ["dev", "qa--blue", "qa-"]), "MV003")) == 0
+}
+
+# 宣言から外した env なら、workload root が残っていても identity root だけを退役できる。
+test_MV101_allow_identity_root_deleted_env_retired if {
+	count(denies_envs("MV101_deny_identity_root_deleted_env_declared", ["dev"])) == 0
+}
+
 test_MV003_allow_env_decl_readable if {
 	count(with_id(denies_envs("MV003_deny_env_decl_unreadable", ["dev", "old"]), "MV003")) == 0
 }

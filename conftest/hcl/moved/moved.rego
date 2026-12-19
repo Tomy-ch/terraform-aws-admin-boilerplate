@@ -301,7 +301,7 @@ deploy_decl_ok if {
 	count(data.deploy_envs) > 0
 	every e in data.deploy_envs {
 		is_string(e)
-		regex.match(`^[a-z0-9]+(-[a-z0-9]+)*$`, e)
+		regex.match(`^[a-z0-9][a-z0-9-]*$`, e)
 	}
 }
 

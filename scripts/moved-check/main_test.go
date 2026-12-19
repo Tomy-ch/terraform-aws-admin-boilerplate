@@ -263,7 +263,7 @@ func Test_bundle(t *testing.T) {
 func Test_envs(t *testing.T) {
 	t.Parallel()
 
-	const valid = `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "develop", "env": "dev", "from": ["release/"]}, {"branch": "production", "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
+	const valid = `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "develop", "env": "dev", "from": ["release/"]}, {"branch": "qa", "env": "qa--blue", "from": ["release/"]}, {"branch": "production", "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
 
 	write := func(t *testing.T, body string) (string, string) {
 		t.Helper()
@@ -285,7 +285,7 @@ func Test_envs(t *testing.T) {
 
 			raw, err := os.ReadFile(out)
 			require.NoError(t, err)
-			assert.JSONEq(t, `{"deploy_envs":["admin","dev"]}`, string(raw))
+			assert.JSONEq(t, `{"deploy_envs":["admin","dev","qa--blue"]}`, string(raw))
 		})
 	})
 
