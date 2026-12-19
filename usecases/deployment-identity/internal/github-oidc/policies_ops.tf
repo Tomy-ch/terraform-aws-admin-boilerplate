@@ -48,6 +48,7 @@ locals {
       ] : s if local.ops_ledger_bucket_arn != null],
       [for s in [{ Sid = "UseLedgerKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.ops_ledger_key_arn, Condition = local.ops_ledger_key_condition.apply }] : s if local.ops_ledger_key],
       local.ops_read_statements,
+      [for s in [{ Sid = "DeleteMigrationTopics", Effect = "Allow", Action = "sns:DeleteTopic", Resource = [for n in var.ops_topic_deletions : "arn:${data.aws_partition.current.partition}:sns:${local.regional_arn_suffix}:${n}"] }] : s if length(var.ops_topic_deletions) > 0],
     )
     ops_verify = concat(
       [for s in [
@@ -71,7 +72,7 @@ locals {
     Condition = { StringNotEquals = { "aws:RequestedRegion" = local.ops_regions } }
   }]) }
 
-  # identity root の plan と refresh が、記録の鍵の ARN を alias の ARN から引く（決定27）。log-archive の鍵の ID は入力に
+  # identity root の plan と refresh が、記録の鍵の ARN を alias の ARN から引く（決定24）。log-archive の鍵の ID は入力に
   # 持たないので、要求の alias の名前で限る（決定17 の DescribeLogArchiveKeys と同じ形）。
   ops_ledger_describe_statements = [for id in compact([var.log_archive_account_id]) : {
     Sid       = "DescribeOpsLedgerKey"
