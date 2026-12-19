@@ -217,7 +217,7 @@ func Test_readOUHierarchy(t *testing.T) {
 		h := testHierarchy(t)
 		assert.Equal(t, []string{"Security"}, h["top"]["Security"])
 		assert.Equal(t, []string{"Workloads", "NonProd"}, h["workloads"]["NonProd"])
-		assert.Len(t, h["top"], 3)
+		assert.Len(t, h["top"], 2)
 		assert.Len(t, h["workloads"], 2)
 	})
 
@@ -439,7 +439,7 @@ locals {
 			errMemberAccountsShape,
 		},
 		"env が重複すれば errMemberAccountsShape": {
-			"locals {\n  member_accounts = {\n    a = aws_organizations_organizational_unit.top[\"Security\"].id\n    \"a\" = aws_organizations_organizational_unit.top[\"Sandbox\"].id\n  }\n}\n",
+			"locals {\n  member_accounts = {\n    a = aws_organizations_organizational_unit.top[\"Security\"].id\n    \"a\" = aws_organizations_organizational_unit.top[\"Workloads\"].id\n  }\n}\n",
 			errMemberAccountsShape,
 		},
 	}

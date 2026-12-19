@@ -4015,7 +4015,7 @@ func Test_checkAuditWriter(t *testing.T) {
 	t.Run("対応表の log-archive が資格情報のアカウントでなければ、受けの Bucket を読まずに止める", func(t *testing.T) {
 		t.Parallel()
 
-		_, f, err := runWriter(t, with(writerResponses(t), accountIDsParam, accountIDsOf(t, `{"log-archive":"`+stagingProdAccount+`"}`)))
+		_, f, err := runWriter(t, with(writerResponses(t), accountIDsParam, accountIDsOf(t, `{"log-archive":"`+undeclaredAccount+`"}`)))
 		require.ErrorIs(t, err, errPrecondition)
 		assert.NotContains(t, f.joined(), getLandingPolicy)
 	})
@@ -4149,7 +4149,7 @@ func Test_checkAuditWriter(t *testing.T) {
 		code int
 	}{
 		"Bucket Policy の配信元が合わない": {getLandingPolicy, func(t *testing.T) awsResult {
-			return landingPolicyOf(t, deliveryOf(auditAdmin), deliveryOf(stagingProdAccount))
+			return landingPolicyOf(t, deliveryOf(auditAdmin), deliveryOf(undeclaredAccount))
 		}, 1},
 		"Bucket Policy を読めない":       {getLandingPolicy, func(*testing.T) awsResult { return ok(`{"Policy":"not json"}`) }, 2},
 		"replica が無い":               {getLAReplicaRet, func(t *testing.T) awsResult { return fail(t, noSuchKey) }, 1},
@@ -4159,7 +4159,7 @@ func Test_checkAuditWriter(t *testing.T) {
 		"object の一覧の次の頁が拒まれる":       {nextPage, func(t *testing.T) awsResult { return fail(t, denied("ListObjectsV2")) }, 2},
 		"object の一覧の継続の token が欠ける": {listLAObjects, func(*testing.T) awsResult { return ok(`{"KeyCount":0,"IsTruncated":true}`) }, 2},
 		"対応表の log-archive が別のアカウント": {accountIDsParam, func(t *testing.T) awsResult {
-			return accountIDsOf(t, `{"log-archive":"`+stagingProdAccount+`"}`)
+			return accountIDsOf(t, `{"log-archive":"`+undeclaredAccount+`"}`)
 		}, 1},
 		"組織の ID の形が違う":            {describeOrg, func(*testing.T) awsResult { return orgOf("o-x") }, 2},
 		"すべて通る":                   {"", nil, 0},

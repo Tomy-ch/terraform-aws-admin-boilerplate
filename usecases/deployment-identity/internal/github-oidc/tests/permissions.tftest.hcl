@@ -37,15 +37,12 @@ variables {
       "dev"         = "arn:aws:organizations::123456789012:account/o-exampleorg/333333333333"
       "stg"         = "arn:aws:organizations::123456789012:account/o-exampleorg/444444444444"
       "prd"         = "arn:aws:organizations::123456789012:account/o-exampleorg/555555555555"
-      "sandbox"     = "arn:aws:organizations::123456789012:account/o-exampleorg/666666666666"
     }
     organizational_unit_arns = {
-      "Security"      = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001"
-      "Workloads"     = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001"
-      "Sandbox"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sbx00001"
-      "PolicyStaging" = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-stg00001"
-      "Prod"          = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001"
-      "NonProd"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001"
+      "Security"  = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001"
+      "Workloads" = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001"
+      "Prod"      = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001"
+      "NonProd"   = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001"
     }
     policy_arns = {
       "data-perimeter-org-principals"  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000001"
@@ -55,7 +52,6 @@ variables {
       "deny-bootstrap-role"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005"
       "deny-detection-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006"
       "deny-enable-region"             = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007"
-      "deny-guardduty-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008"
       "deny-iam-user"                  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009"
       "deny-leave-and-close"           = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010"
       "deny-root-user"                 = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011"
@@ -1410,9 +1406,7 @@ run "policies" {
         Action = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
         Resource = [
           "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001",
-          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-stg00001",
           "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001",
-          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sbx00001",
           "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001",
           "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001",
         ]
@@ -1429,7 +1423,6 @@ run "policies" {
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011",
@@ -1450,7 +1443,6 @@ run "policies" {
           "arn:aws:organizations::123456789012:account/o-exampleorg/333333333333",
           "arn:aws:organizations::123456789012:account/o-exampleorg/222222222222",
           "arn:aws:organizations::123456789012:account/o-exampleorg/555555555555",
-          "arn:aws:organizations::123456789012:account/o-exampleorg/666666666666",
           "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111",
           "arn:aws:organizations::123456789012:account/o-exampleorg/444444444444",
         ]

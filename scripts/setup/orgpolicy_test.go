@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -121,11 +122,13 @@ func Test_orgMembers_ids(t *testing.T) {
 func Test_scopeWant(t *testing.T) {
 	t.Parallel()
 
-	org := organization{members: []memberAccount{{env: "dev", ouPath: []string{"Workloads", "NonProd"}}, {env: "prd", ouPath: []string{"Workloads", "Prod"}}, {env: "sandbox", ouPath: []string{"Sandbox"}}}}
+	org := organization{members: []memberAccount{{env: "dev", ouPath: []string{"Workloads", "NonProd"}}, {env: "prd", ouPath: []string{"Workloads", "Prod"}}}}
 
-	t.Run("子の OU に置くメンバーも親の付け先の範囲に数える", func(t *testing.T) {
+	t.Run("子の OU に置くメンバーも親の付け先の範囲に数え、ほかの OU のメンバーは数えない", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"dev", "prd"}, scopeWant([]string{"Workloads"}, org))
+
+		withSecurity := organization{members: append(slices.Clone(org.members), memberAccount{env: "log-archive", ouPath: []string{"Security"}})}
+		assert.Equal(t, []string{"dev", "prd"}, scopeWant([]string{"Workloads"}, withSecurity))
 	})
 
 	t.Run("付け先の下にメンバーが無ければ空", func(t *testing.T) {
@@ -147,7 +150,7 @@ func Test_targetOUPath(t *testing.T) {
 
 	t.Run("メンバーの置き場に無ければ Root の直下と読む", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"Sandbox"}, targetOUPath("Sandbox", org))
+		assert.Equal(t, []string{"Security"}, targetOUPath("Security", org))
 	})
 }
 
@@ -155,23 +158,27 @@ func Test_scopeGot(t *testing.T) {
 	t.Parallel()
 
 	world := orgMembers{accounts: []orgAccount{{ID: "222222222222"}, {ID: "333333333333"}, {ID: "444444444444"}},
-		names: map[string]string{"222222222222": "security", "333333333333": "sandbox", "444444444444": "dev"}}
+		names: map[string]string{"222222222222": "security", "333333333333": "prd", "444444444444": "dev"}}
 
 	t.Run("祖先のどれかが付け先なら範囲に数える", func(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		got, err := scopeGot(&client{aws: f.fn(), region: testRegion, profile: icOrgProfile}, world, []string{"ou-r1ab-workload"})
+		got, err := scopeGot(&client{aws: f.fn(), region: testRegion, profile: icOrgProfile}, world, []string{"ou-r1ab-nonprod0"})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"dev"}, got)
+
+		got, err = scopeGot(&client{aws: f.fn(), region: testRegion, profile: icOrgProfile}, world, []string{"ou-r1ab-workload"})
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"dev", "prd"}, got)
 	})
 
 	t.Run("親が2つ在れば errAWSResponse", func(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-parents --child-id 222222222222"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-security"},{"Id":"ou-r1ab-sandbox0"}]}`)
-		_, err := scopeGot(&client{aws: f.fn(), region: testRegion, profile: icOrgProfile}, world, []string{"ou-r1ab-sandbox0"})
+		f.responses["organizations list-parents --child-id 222222222222"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-security"},{"Id":"ou-r1ab-prod0000"}]}`)
+		_, err := scopeGot(&client{aws: f.fn(), region: testRegion, profile: icOrgProfile}, world, []string{"ou-r1ab-prod0000"})
 		require.ErrorIs(t, err, errAWSResponse)
 	})
 
@@ -179,8 +186,8 @@ func Test_scopeGot(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-parents --child-id 222222222222"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-sandbox0","Type":"ACCOUNT"}]}`)
-		_, err := scopeGot(&client{aws: f.fn(), region: testRegion, profile: icOrgProfile}, world, []string{"ou-r1ab-sandbox0"})
+		f.responses["organizations list-parents --child-id 222222222222"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-prod0000","Type":"ACCOUNT"}]}`)
+		_, err := scopeGot(&client{aws: f.fn(), region: testRegion, profile: icOrgProfile}, world, []string{"ou-r1ab-prod0000"})
 		require.ErrorIs(t, err, errAWSResponse)
 		assert.Contains(t, err.Error(), "security の親の種類か ID の形")
 	})
@@ -196,12 +203,12 @@ func Test_policyTargets(t *testing.T) {
 
 		got, err := policyTargets(org(icWorld(t)), inspectorPolicyType, "tabp-inspector-scans")
 		require.NoError(t, err)
-		assert.Equal(t, []policyTarget{{ID: "ou-r1ab-sandbox0", Type: "ORGANIZATIONAL_UNIT", Name: "Sandbox"}, {ID: "ou-r1ab-staging0", Type: "ORGANIZATIONAL_UNIT", Name: "PolicyStaging"}}, got)
+		assert.Equal(t, []policyTarget{{ID: "ou-r1ab-prod0000", Type: "ORGANIZATIONAL_UNIT", Name: "Prod"}}, got)
 	})
 
 	for name, resp := range map[string]string{
-		"TargetId の無い付け先": `{"Targets":[{"Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"}]}`,
-		"Type の無い付け先":     `{"Targets":[{"TargetId":"ou-r1ab-sandbox0","Name":"Sandbox"}]}`,
+		"TargetId の無い付け先": `{"Targets":[{"Type":"ORGANIZATIONAL_UNIT","Name":"Prod"}]}`,
+		"Type の無い付け先":     `{"Targets":[{"TargetId":"ou-r1ab-prod0000","Name":"Prod"}]}`,
 		"Targets が無い":     `{}`,
 	} {
 		t.Run(name+"なら errAWSResponse", func(t *testing.T) {
@@ -230,7 +237,7 @@ func Test_policyTargets(t *testing.T) {
 	}
 }
 
-func Test_readFinalTargets(t *testing.T) {
+func Test_readPolicyTargets(t *testing.T) {
 	t.Parallel()
 
 	read := func(t *testing.T, src string) ([]string, error) {
@@ -239,23 +246,23 @@ func Test_readFinalTargets(t *testing.T) {
 		body, err := parseFile(readFiles(map[string]string{"p.tf": src}), "p.tf")
 		require.NoError(t, err)
 
-		return readFinalTargets(body, "k")
+		return readPolicyTargets(body, "k")
 	}
 
 	t.Run("key の OU の名前を読む", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := read(t, "locals {\n  final_targets = {\n    k = [\"Sandbox\", \"Prod\"]\n    j = []\n  }\n}\n")
+		got, err := read(t, "locals {\n  policy_targets = {\n    k = [\"Security\", \"Prod\"]\n    j = []\n  }\n}\n")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"Sandbox", "Prod"}, got)
+		assert.Equal(t, []string{"Security", "Prod"}, got)
 	})
 
 	for name, src := range map[string]string{
-		"final_targets が無い": "locals {\n  x = 1\n}\n",
-		"key が無い":           "locals {\n  final_targets = {\n    j = [\"Sandbox\"]\n  }\n}\n",
-		"key が空":            "locals {\n  final_targets = {\n    k = []\n  }\n}\n",
-		"literal でない":       "locals {\n  final_targets = var.targets\n}\n",
-		"文字列単体":             "locals {\n  final_targets = {\n    k = \"Sandbox\"\n  }\n}\n",
+		"policy_targets が無い": "locals {\n  x = 1\n}\n",
+		"key が無い":            "locals {\n  policy_targets = {\n    j = [\"Prod\"]\n  }\n}\n",
+		"key が空":             "locals {\n  policy_targets = {\n    k = []\n  }\n}\n",
+		"literal でない":        "locals {\n  policy_targets = var.targets\n}\n",
+		"文字列単体":              "locals {\n  policy_targets = {\n    k = \"Prod\"\n  }\n}\n",
 	} {
 		t.Run(name+"なら errDeclShape", func(t *testing.T) {
 			t.Parallel()
@@ -274,7 +281,7 @@ func Test_readEffectivePolicy(t *testing.T) {
 	read := func(t *testing.T, r awsResult) (string, bool, error) {
 		t.Helper()
 
-		return readEffectivePolicy(testClient(newFakeAWS(t, map[string]awsResult{call: r})), "GUARDDUTY_POLICY", "333333333333", "sandbox")
+		return readEffectivePolicy(testClient(newFakeAWS(t, map[string]awsResult{call: r})), "GUARDDUTY_POLICY", "333333333333", "prd")
 	}
 
 	t.Run("key の在る object なら、その PolicyContent を返す", func(t *testing.T) {
@@ -302,7 +309,7 @@ func Test_readEffectivePolicy(t *testing.T) {
 
 			_, _, err := read(t, ok(`{"EffectivePolicy":{"PolicyContent":`+content+`}}`))
 			require.ErrorIs(t, err, errAWSResponse)
-			assert.Contains(t, err.Error(), "describe-effective-policy（sandbox）")
+			assert.Contains(t, err.Error(), "describe-effective-policy（prd）")
 		})
 	}
 
@@ -318,20 +325,20 @@ func Test_readEffectivePolicy(t *testing.T) {
 func Test_readOrgMembers(t *testing.T) {
 	t.Parallel()
 
-	org := organization{members: []memberAccount{{env: "security"}, {env: "sandbox"}}}
+	org := organization{members: []memberAccount{{env: "security"}, {env: "prd"}}}
 
 	t.Run("管理アカウントと ACTIVE でないアカウントを除き、宣言に無い名前に印を付ける", func(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, map[string]awsResult{
 			"organizations list-accounts": ok(`{"Accounts":[{"Id":"111111111111","Name":"tabp-admin","State":"ACTIVE"},{"Id":"222222222222","Name":"tabp-security","State":"ACTIVE"},` +
-				`{"Id":"333333333333","Name":"sandbox","State":"ACTIVE"},{"Id":"444444444444","Name":"tabp-dev","State":"SUSPENDED"}]}`),
+				`{"Id":"333333333333","Name":"prd","State":"ACTIVE"},{"Id":"444444444444","Name":"tabp-dev","State":"SUSPENDED"}]}`),
 			"organizations describe-organization": ok(`{"Organization":{"MasterAccountId":"111111111111"}}`),
 		})
 		m, err := readOrgMembers(testClient(f), testProject, org)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"222222222222", "333333333333"}, m.ids())
-		assert.Equal(t, map[string]string{"222222222222": "security", "333333333333": "宣言に無いアカウント sandbox"}, m.names)
+		assert.Equal(t, map[string]string{"222222222222": "security", "333333333333": "宣言に無いアカウント prd"}, m.names)
 		assert.Equal(t, "111111111111", m.management)
 	})
 
@@ -365,28 +372,11 @@ func Test_readOrgMembers(t *testing.T) {
 	}
 }
 
-func Test_withStaging(t *testing.T) {
-	t.Parallel()
-
-	t.Run("Sandbox を含めば PolicyStaging を足し、元の並びを変えない", func(t *testing.T) {
-		t.Parallel()
-
-		in := []string{"Security", "Sandbox"}
-		assert.Equal(t, []string{"Security", "Sandbox", "PolicyStaging"}, withStaging(in))
-		assert.Equal(t, []string{"Security", "Sandbox"}, in)
-	})
-
-	t.Run("Sandbox を含まなければそのまま", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, []string{"Prod"}, withStaging([]string{"Prod"}))
-	})
-}
-
 func Test_memberAccountPartition(t *testing.T) {
 	t.Parallel()
 
 	o := testOptions()
-	o.env = "sandbox"
+	o.env = "prd"
 
 	world := func(t *testing.T, arn, info string) *fakeAWS {
 		t.Helper()
@@ -397,14 +387,14 @@ func Test_memberAccountPartition(t *testing.T) {
 	t.Run("ACTIVE の <project>-<env> なら partition を返す", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := memberAccountPartition(o, testClient(world(t, "arn:aws-cn:sts::333333333333:assumed-role/R/a", `{"AccountName":"tabp-sandbox","AccountState":"ACTIVE"}`)))
+		got, err := memberAccountPartition(o, testClient(world(t, "arn:aws-cn:sts::333333333333:assumed-role/R/a", `{"AccountName":"tabp-prd","AccountState":"ACTIVE"}`)))
 		require.NoError(t, err)
 		assert.Equal(t, "aws-cn", got)
 	})
 
 	for name, info := range map[string]string{
 		"名前が違う":      `{"AccountName":"tabp-dev","AccountState":"ACTIVE"}`,
-		"ACTIVE でない": `{"AccountName":"tabp-sandbox","AccountState":"SUSPENDED"}`,
+		"ACTIVE でない": `{"AccountName":"tabp-prd","AccountState":"SUSPENDED"}`,
 	} {
 		t.Run(name+"なら errPrecondition", func(t *testing.T) {
 			t.Parallel()
@@ -417,7 +407,7 @@ func Test_memberAccountPartition(t *testing.T) {
 	t.Run("ARN から partition を読めなければ errAWSResponse で、アカウントの情報を読まない", func(t *testing.T) {
 		t.Parallel()
 
-		f := world(t, "x", `{"AccountName":"tabp-sandbox","AccountState":"ACTIVE"}`)
+		f := world(t, "x", `{"AccountName":"tabp-prd","AccountState":"ACTIVE"}`)
 		_, err := memberAccountPartition(o, testClient(f))
 		require.ErrorIs(t, err, errAWSResponse)
 		assert.NotContains(t, f.ops(), imsAccountInfo)
@@ -427,10 +417,10 @@ func Test_memberAccountPartition(t *testing.T) {
 func Test_checkPolicyTargets(t *testing.T) {
 	t.Parallel()
 
-	org := organization{members: []memberAccount{{env: "sandbox", ouPath: []string{"Sandbox"}}}}
+	org := organization{members: []memberAccount{{env: "prd", ouPath: []string{"Workloads", "Prod"}}}}
 	targetsCall := "organizations list-targets-for-policy --policy-id p-1" + icOrg
 
-	checkWith := func(t *testing.T, targets string, accounts map[string]string) (string, []string, bool, error) {
+	checkWith := func(t *testing.T, targets string, declared []string, accounts map[string]string) (string, []string, bool, error) {
 		t.Helper()
 
 		f := icWorld(t)
@@ -439,7 +429,7 @@ func Test_checkPolicyTargets(t *testing.T) {
 		var out bytes.Buffer
 
 		r := newReport(&out, "x")
-		ids, same, err := checkPolicyTargets(&client{aws: f.fn(), region: testRegion, profile: icOrgProfile}, r, org, inspectorPolicyType, "tabp-inspector-scans", []string{"Sandbox"}, accounts)
+		ids, same, err := checkPolicyTargets(&client{aws: f.fn(), region: testRegion, profile: icOrgProfile}, r, org, inspectorPolicyType, "tabp-inspector-scans", declared, accounts)
 
 		return out.String(), ids, same, err
 	}
@@ -447,13 +437,15 @@ func Test_checkPolicyTargets(t *testing.T) {
 	check := func(t *testing.T, targets string) (string, []string, bool, error) {
 		t.Helper()
 
-		return checkWith(t, targets, nil)
+		return checkWith(t, targets, []string{"Security", "Prod"}, nil)
 	}
 
 	const (
-		ous     = `{"TargetId":"ou-r1ab-staging0","Type":"ORGANIZATIONAL_UNIT","Name":"PolicyStaging"},{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"}`
-		direct  = "管理アカウント"
-		directs = "宣言の Sandbox・PolicyStaging・" + direct
+		security = `{"TargetId":"ou-r1ab-security","Type":"ORGANIZATIONAL_UNIT","Name":"Security"}`
+		prod     = `{"TargetId":"ou-r1ab-prod0000","Type":"ORGANIZATIONAL_UNIT","Name":"Prod"}`
+		ous      = security + `,` + prod
+		direct   = "管理アカウント"
+		directs  = "宣言の Security・Prod・" + direct
 	)
 
 	accounts := map[string]string{"mgmt-id": direct}
@@ -461,56 +453,69 @@ func Test_checkPolicyTargets(t *testing.T) {
 	t.Run("直に付くアカウントが型 ACCOUNT で一致すれば通し、OU の ID だけを返す", func(t *testing.T) {
 		t.Parallel()
 
-		out, ids, same, err := checkWith(t, `{"Targets":[`+ous+`,{"TargetId":"mgmt-id","Type":"ACCOUNT","Name":"tabp-admin"}]}`, accounts)
+		out, ids, same, err := checkWith(t, `{"Targets":[`+ous+`,{"TargetId":"mgmt-id","Type":"ACCOUNT","Name":"tabp-admin"}]}`, []string{"Security", "Prod"}, accounts)
 		require.NoError(t, err)
 		assert.True(t, same)
-		assert.Equal(t, []string{"ou-r1ab-sandbox0", "ou-r1ab-staging0"}, ids)
-		assert.Contains(t, out, "✅ tabp-inspector-scans の付け先が、"+directs+"（今: PolicyStaging・Sandbox・tabp-admin）")
+		assert.Equal(t, []string{"ou-r1ab-security", "ou-r1ab-prod0000"}, ids)
+		assert.Contains(t, out, "✅ tabp-inspector-scans の付け先が、"+directs+"（今: Security・Prod・tabp-admin）")
 	})
 
 	for name, tc := range map[string]struct{ targets, now string }{
-		"直に付くアカウントが無い":         {`{"Targets":[` + ous + `]}`, "今: PolicyStaging・Sandbox"},
-		"直に付くアカウントの ID の型が OU": {`{"Targets":[` + ous + `,{"TargetId":"mgmt-id","Type":"ORGANIZATIONAL_UNIT","Name":"x"}]}`, "今: PolicyStaging・Sandbox・x（宣言の OU でない ORGANIZATIONAL_UNIT）"},
-		"別のアカウントに付く":           {`{"Targets":[` + ous + `,{"TargetId":"other-id","Type":"ACCOUNT","Name":"tabp-dev"}]}`, "今: PolicyStaging・Sandbox・tabp-dev（宣言の OU でない ACCOUNT）"},
+		"直に付くアカウントが無い":         {`{"Targets":[` + ous + `]}`, "今: Security・Prod"},
+		"直に付くアカウントの ID の型が OU": {`{"Targets":[` + ous + `,{"TargetId":"mgmt-id","Type":"ORGANIZATIONAL_UNIT","Name":"x"}]}`, "今: Security・Prod・x（宣言の OU でない ORGANIZATIONAL_UNIT）"},
+		"別のアカウントに付く":           {`{"Targets":[` + ous + `,{"TargetId":"other-id","Type":"ACCOUNT","Name":"tabp-dev"}]}`, "今: Security・Prod・tabp-dev（宣言の OU でない ACCOUNT）"},
 	} {
 		t.Run("直に付くアカウントを宣言して"+name+"なら ❌", func(t *testing.T) {
 			t.Parallel()
 
-			out, _, same, err := checkWith(t, tc.targets, accounts)
+			out, _, same, err := checkWith(t, tc.targets, []string{"Security", "Prod"}, accounts)
 			require.NoError(t, err)
 			assert.False(t, same)
 			assert.Contains(t, out, "❌ tabp-inspector-scans の付け先が、"+directs+"（"+tc.now+"）")
 		})
 	}
 
-	t.Run("宣言の OU の ID と付け先の ID が一致すれば通し、PolicyStaging を含む OU の ID を返す", func(t *testing.T) {
+	t.Run("宣言の OU の ID と付け先の ID が一致すれば、並びが違っても通し、宣言の順に OU の ID を返す", func(t *testing.T) {
 		t.Parallel()
 
-		out, ids, same, err := check(t, `{"Targets":[{"TargetId":"ou-r1ab-staging0","Type":"ORGANIZATIONAL_UNIT","Name":"PolicyStaging"},{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"}]}`)
+		out, ids, same, err := check(t, `{"Targets":[`+prod+`,`+security+`]}`)
 		require.NoError(t, err)
 		assert.True(t, same)
-		assert.Equal(t, []string{"ou-r1ab-sandbox0", "ou-r1ab-staging0"}, ids)
-		assert.Contains(t, out, "✅ tabp-inspector-scans の付け先が、宣言の Sandbox・PolicyStaging（今: PolicyStaging・Sandbox）")
+		assert.Equal(t, []string{"ou-r1ab-security", "ou-r1ab-prod0000"}, ids)
+		assert.Contains(t, out, "✅ tabp-inspector-scans の付け先が、宣言の Security・Prod（今: Prod・Security）")
+	})
+
+	t.Run("付け先は宣言の OU だけで、宣言に無い OU を足さない", func(t *testing.T) {
+		t.Parallel()
+
+		out, ids, same, err := checkWith(t, `{"Targets":[`+prod+`]}`, []string{"Prod"}, nil)
+		require.NoError(t, err)
+		assert.True(t, same)
+		assert.Equal(t, []string{"ou-r1ab-prod0000"}, ids)
+		assert.Contains(t, out, "✅ tabp-inspector-scans の付け先が、宣言の Prod（今: Prod）")
 	})
 
 	for name, tc := range map[string]struct{ targets, now string }{
 		"別の親の下の同じ名前の OU": {
-			`{"Targets":[{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"},{"TargetId":"ou-r1ab-otherou1","Type":"ORGANIZATIONAL_UNIT","Name":"PolicyStaging"}]}`,
-			"今: Sandbox・PolicyStaging（宣言の OU でない ORGANIZATIONAL_UNIT）",
+			`{"Targets":[` + security + `,{"TargetId":"ou-r1ab-otherou1","Type":"ORGANIZATIONAL_UNIT","Name":"Prod"}]}`,
+			"今: Security・Prod（宣言の OU でない ORGANIZATIONAL_UNIT）",
 		},
 		"OU と同じ ID を名乗るアカウント": {
-			`{"Targets":[{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"},{"TargetId":"ou-r1ab-staging0","Type":"ACCOUNT","Name":"PolicyStaging"}]}`,
-			"今: Sandbox・PolicyStaging（宣言の OU でない ACCOUNT）",
+			`{"Targets":[` + security + `,{"TargetId":"ou-r1ab-prod0000","Type":"ACCOUNT","Name":"Prod"}]}`,
+			"今: Security・Prod（宣言の OU でない ACCOUNT）",
 		},
-		"宣言の2つと重なる Sandbox": {
-			`{"Targets":[{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"},{"TargetId":"ou-r1ab-staging0","Type":"ORGANIZATIONAL_UNIT","Name":"PolicyStaging"},` +
-				`{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"}]}`,
-			"今: Sandbox・PolicyStaging・Sandbox",
+		"宣言の2つと重なる Prod": {
+			`{"Targets":[` + ous + `,` + prod + `]}`,
+			"今: Security・Prod・Prod",
+		},
+		"宣言に無い OU が余る": {
+			`{"Targets":[` + ous + `,{"TargetId":"ou-r1ab-nonprod0","Type":"ORGANIZATIONAL_UNIT","Name":"NonProd"}]}`,
+			"今: Security・Prod・NonProd（宣言の OU でない ORGANIZATIONAL_UNIT）",
 		},
 		"付け先が空": {`{"Targets":[]}`, "今: なし"},
 		"同じ OU への重複": {
-			`{"Targets":[{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"},{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"}]}`,
-			"今: Sandbox・Sandbox",
+			`{"Targets":[` + prod + `,` + prod + `]}`,
+			"今: Prod・Prod",
 		},
 	} {
 		t.Run(name+"なら ❌", func(t *testing.T) {
@@ -519,7 +524,7 @@ func Test_checkPolicyTargets(t *testing.T) {
 			out, _, same, err := check(t, tc.targets)
 			require.NoError(t, err)
 			assert.False(t, same)
-			assert.Contains(t, out, "❌ tabp-inspector-scans の付け先が、宣言の Sandbox・PolicyStaging（"+tc.now+"）")
+			assert.Contains(t, out, "❌ tabp-inspector-scans の付け先が、宣言の Security・Prod（"+tc.now+"）")
 		})
 	}
 }
@@ -561,11 +566,11 @@ func Test_readParent(t *testing.T) {
 	read := func(t *testing.T, resp string) (orgParent, error) {
 		t.Helper()
 
-		return readParent(testClient(newFakeAWS(t, map[string]awsResult{call: ok(resp)})), "333333333333", "sandbox")
+		return readParent(testClient(newFakeAWS(t, map[string]awsResult{call: ok(resp)})), "333333333333", "prd")
 	}
 
 	for name, resp := range map[string]string{
-		"OU":   `{"Parents":[{"Id":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT"}]}`,
+		"OU":   `{"Parents":[{"Id":"ou-r1ab-prod0000","Type":"ORGANIZATIONAL_UNIT"}]}`,
 		"Root": `{"Parents":[{"Id":"r-r1ab","Type":"ROOT"}]}`,
 	} {
 		t.Run(name+"の親を読む", func(t *testing.T) {
@@ -580,9 +585,9 @@ func Test_readParent(t *testing.T) {
 	for name, resp := range map[string]string{
 		"親が無い":              `{"Parents":[]}`,
 		"親が2つ":              `{"Parents":[{"Id":"r-r1ab","Type":"ROOT"},{"Id":"r-r1ab","Type":"ROOT"}]}`,
-		"種類が無い":             `{"Parents":[{"Id":"ou-r1ab-sandbox0"}]}`,
+		"種類が無い":             `{"Parents":[{"Id":"ou-r1ab-prod0000"}]}`,
 		"OU の ID が Root の形": `{"Parents":[{"Id":"r-r1ab","Type":"ORGANIZATIONAL_UNIT"}]}`,
-		"Root の ID が OU の形": `{"Parents":[{"Id":"ou-r1ab-sandbox0","Type":"ROOT"}]}`,
+		"Root の ID が OU の形": `{"Parents":[{"Id":"ou-r1ab-prod0000","Type":"ROOT"}]}`,
 		"OU の ID が短い":       `{"Parents":[{"Id":"ou-sbx","Type":"ORGANIZATIONAL_UNIT"}]}`,
 	} {
 		t.Run(name+"なら errAWSResponse", func(t *testing.T) {
@@ -597,8 +602,8 @@ func Test_readParent(t *testing.T) {
 func Test_checkMembersPlaced(t *testing.T) {
 	t.Parallel()
 
-	org := organization{members: []memberAccount{{env: "sandbox", ouPath: []string{"Sandbox"}}, {env: "dev", ouPath: []string{"Workloads", "NonProd"}}}}
-	members := orgMembers{accounts: []orgAccount{{ID: "333333333333"}, {ID: "444444444444"}}, names: map[string]string{"333333333333": "sandbox", "444444444444": "dev"}}
+	org := organization{members: []memberAccount{{env: "prd", ouPath: []string{"Workloads", "Prod"}}, {env: "dev", ouPath: []string{"Workloads", "NonProd"}}}}
+	members := orgMembers{accounts: []orgAccount{{ID: "333333333333"}, {ID: "444444444444"}}, names: map[string]string{"333333333333": "prd", "444444444444": "dev"}}
 
 	placed := func(t *testing.T, f *fakeAWS, m orgMembers, want []string) string {
 		t.Helper()
@@ -615,17 +620,16 @@ func Test_checkMembersPlaced(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-organizational-units-for-parent --parent-id ou-r1ab-workload"+icOrg] = ok(`{"OrganizationalUnits":[{"Id":"ou-r1ab-nonprod0","Name":"NonProd"}]}`)
-		assert.Equal(t, "# x\n✅ 範囲のメンバーのそれぞれが、宣言の OU の直下に在る\n", placed(t, f, members, []string{"dev", "sandbox"}))
+		assert.Equal(t, "# x\n✅ 範囲のメンバーのそれぞれが、宣言の OU の直下に在る\n", placed(t, f, members, []string{"dev", "prd"}))
 	})
 
-	t.Run("PolicyStaging に在るか ACTIVE のアカウントが無ければ、env ごとに名指して ❌", func(t *testing.T) {
+	t.Run("宣言の OU の下の別の OU に在るか ACTIVE のアカウントが無ければ、env ごとに名指して ❌", func(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-parents --child-id 333333333333"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-staging0","Type":"ORGANIZATIONAL_UNIT"}]}`)
+		f.responses["organizations list-parents --child-id 333333333333"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-prodsub0","Type":"ORGANIZATIONAL_UNIT"}]}`)
 		m := orgMembers{accounts: members.accounts[:1], names: members.names}
-		assert.Contains(t, placed(t, f, m, []string{"dev", "sandbox"}),
-			"❌ 範囲のメンバーのそれぞれが、宣言の OU の直下に在る（dev（ACTIVE のアカウントが無い）・sandbox（宣言の OU Sandbox の直下に無い））")
+		assert.Contains(t, placed(t, f, m, []string{"dev", "prd"}),
+			"❌ 範囲のメンバーのそれぞれが、宣言の OU の直下に在る（dev（ACTIVE のアカウントが無い）・prd（宣言の OU Workloads/Prod の直下に無い））")
 	})
 }

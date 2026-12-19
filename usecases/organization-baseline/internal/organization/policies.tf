@@ -8,16 +8,14 @@ locals {
 
   # メンバーの CI の apply 系と lock の解除の role（deployment-identity の `<project>-<env>-ci-<役割>`）。
   state_writer_role_patterns = flatten([
-    for env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"] : [
+    for env in ["security", "log-archive", "dev", "stg", "prd"] : [
       for suffix in ["apply", "apply-identity", "unlock", "unlock-identity"] : "arn:aws:iam::*:role/${var.project}-${env}-ci-${suffix}"
     ]
   ])
   break_glass_role_arn_pattern    = "arn:aws:iam::*:role${var.break_glass_role_path}${var.break_glass_role_name}"
   stacksets_exec_role_arn_pattern = "arn:aws:iam::*:role/stacksets-exec-*"
   bootstrap_read_role_arn_pattern = "arn:aws:iam::*:role${var.bootstrap_read_role_path}${var.bootstrap_read_role_name}"
-  baseline_apply_role_patterns    = [for env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"] : "arn:aws:iam::*:role/${var.project}-${env}-ci-apply"]
-  # sandbox の Config の検証の role（`<project>-sandbox-ci-integration-config`。account-baseline/ADR-0201 決定2）。アカウントを固定する。
-  baseline_config_integration_role_arn = "arn:aws:iam::${aws_organizations_account.this["sandbox"].id}:role/${var.project}-sandbox-ci-integration-config"
+  baseline_apply_role_patterns    = [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::*:role/${var.project}-${env}-ci-apply"]
 
   # audit-evidence の構成物の名前の先頭（`<project>-<env>-audit`）。
   vault_prefix    = "${var.project}-log-archive-audit"
@@ -32,12 +30,12 @@ locals {
   # 名前だけでなく、その env のアカウントの ID で限る。
   unused_region_exception_patterns = concat(
     flatten([
-      for env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"] : [
+      for env in ["security", "log-archive", "dev", "stg", "prd"] : [
         for suffix in ["plan", "apply"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role/${var.project}-${env}-ci-${suffix}"
       ]
     ]),
     # メンバーの break-glass の role。所有者の手元の plan・apply と VPC BPA の取り込み直しのため（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
-    [for env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role${var.break_glass_role_path}${var.break_glass_role_name}"], # v1.0.0 で削除: #141
+    [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role${var.break_glass_role_path}${var.break_glass_role_name}"], # v1.0.0 で削除: #141
   )
 
   # 例外は名前だけでなく security のアカウントの ID で限る（security-tooling/ADR-0201 決定2）。
@@ -110,21 +108,6 @@ locals {
         Resource = "arn:aws:iam::*:saml-provider/AWSSSO_*"
       }]
     }
-    deny-guardduty-stop = {
-      description = "sandbox で GuardDuty を止めることと消すことを拒む。"
-      statements = [{
-        Sid    = "DenyGuardDutyStop"
-        Effect = "Deny"
-        Action = [
-          "guardduty:DeleteDetector",
-          "guardduty:DisassociateFromAdministratorAccount",
-          "guardduty:DisassociateFromMasterAccount",
-          "guardduty:UpdateDetector",
-        ]
-        Resource = "*"
-      }]
-    }
-    # 中身は security-tooling が決める（security-tooling/ADR-0201）。
     deny-detection-stop = {
       description = "組織の検知を止めることと隠すことを、security の CI の apply の role の外に拒む。"
       statements = [
@@ -361,7 +344,7 @@ locals {
     }
     # 中身は account-baseline が決める（account-baseline/ADR-0201）。
     deny-baseline-stop = {
-      description = "account-baseline のアカウント単位の安全側の設定を、CI の apply の role の外が止めることと変えることを拒む。Config の Action だけは、sandbox の Config の検証の role も外す。既定の VPC と既定の subnet の作成は、どの主体にも拒む。"
+      description = "account-baseline のアカウント単位の安全側の設定を、CI の apply の role の外が止めることと変えることを拒む。既定の VPC と既定の subnet の作成は、どの主体にも拒む。"
       statements = [{
         Sid    = "DenyBaselineStop"
         Effect = "Deny"
@@ -369,6 +352,13 @@ locals {
           "access-analyzer:CreateArchiveRule",
           "access-analyzer:DeleteAnalyzer",
           "access-analyzer:UpdateArchiveRule",
+          "config:DeleteConfigurationRecorder",
+          "config:DeleteDeliveryChannel",
+          "config:DeleteRetentionConfiguration",
+          "config:PutConfigurationRecorder",
+          "config:PutDeliveryChannel",
+          "config:PutRetentionConfiguration",
+          "config:StopConfigurationRecorder",
           "ec2:CreateVpcBlockPublicAccessExclusion",
           "ec2:DisableEbsEncryptionByDefault",
           "ec2:ModifyVpcBlockPublicAccessExclusion",
@@ -384,23 +374,6 @@ locals {
         Resource = "*"
         Condition = {
           ArnNotLike = { "aws:PrincipalArn" = local.baseline_apply_role_patterns }
-        }
-        }, {
-        # 例外が違う Action だけを分ける。同じ Action を上の文にも置くと、上の文が検証の role を拒む。
-        Sid    = "DenyBaselineConfigStop"
-        Effect = "Deny"
-        Action = [
-          "config:DeleteConfigurationRecorder",
-          "config:DeleteDeliveryChannel",
-          "config:DeleteRetentionConfiguration",
-          "config:PutConfigurationRecorder",
-          "config:PutDeliveryChannel",
-          "config:PutRetentionConfiguration",
-          "config:StopConfigurationRecorder",
-        ]
-        Resource = "*"
-        Condition = {
-          ArnNotLike = { "aws:PrincipalArn" = concat(local.baseline_apply_role_patterns, [local.baseline_config_integration_role_arn]) }
         }
         }, {
         # 既定の VPC は消したまま置く。作り直しは CI の apply の role にも開けない（account-baseline/ADR-0105 決定4）。
@@ -749,23 +722,21 @@ locals {
     },
   )
 
-  # 最終の付け先へ広げた policy と、その OU（organization-baseline/ADR-0101 決定5〜7・13・14）。広げた policy は、最終の付け先に
-  # Sandbox を含むものだけを PolicyStaging にも付けたままにする（同 決定4。試しの間の sandbox に Sandbox の policy を効かせる）。
-  final_targets = {
-    deny-state-write               = ["Security", "Workloads", "Sandbox"]
-    protect-governance-roles       = ["Security", "Workloads", "Sandbox"]
-    deny-root-user                 = ["Security", "Workloads", "Sandbox"]
+  # policy と、その付け先の OU（organization-baseline/ADR-0101 決定5〜7・13・14）。
+  policy_targets = {
+    deny-state-write               = ["Security", "Workloads"]
+    protect-governance-roles       = ["Security", "Workloads"]
+    deny-root-user                 = ["Security", "Workloads"]
     deny-iam-user                  = ["Security", "Workloads"]
-    deny-guardduty-stop            = ["Sandbox"]
-    deny-baseline-stop             = ["Security", "Workloads", "Sandbox"]
+    deny-baseline-stop             = ["Security", "Workloads"]
     protect-log-vault              = ["Security"]
-    deny-enable-region             = ["Security", "Workloads", "Sandbox"]
-    data-perimeter-org-principals  = ["Security", "Workloads", "Sandbox"]
+    deny-enable-region             = ["Security", "Workloads"]
+    data-perimeter-org-principals  = ["Security", "Workloads"]
     data-perimeter-prod-principals = ["Prod"]
-    data-perimeter-prod-resources  = ["NonProd", "Sandbox"]
-    ec2-defaults                   = ["Security", "Workloads", "Sandbox"]
-    inspector-scans                = ["Security", "Workloads", "Sandbox"]
-    guardduty-enablement           = ["Security", "Workloads", "Sandbox"]
+    data-perimeter-prod-resources  = ["NonProd"]
+    ec2-defaults                   = ["Security", "Workloads"]
+    inspector-scans                = ["Security", "Workloads"]
+    guardduty-enablement           = ["Security", "Workloads"]
   }
 
   ou_ids = merge(
@@ -773,16 +744,10 @@ locals {
     { for k, ou in aws_organizations_organizational_unit.workloads : k => ou.id },
   )
 
-  # 付け先。新しい policy は PolicyStaging で試してから広げる（organization-baseline/ADR-0101）。
   attachments = merge(
     { "deny-leave-and-close/root" = { policy = "deny-leave-and-close", target_id = local.root_id } },
-    { for k in [
-      "deny-detection-stop",
-    ] : "${k}/policy-staging" => { policy = k, target_id = aws_organizations_organizational_unit.top["PolicyStaging"].id } },
-    { for a in flatten([for p, ous in local.final_targets : [for ou in ous : { policy = p, ou = ou }]]) :
+    { for a in flatten([for p, ous in local.policy_targets : [for ou in ous : { policy = p, ou = ou }]]) :
     "${a.policy}/${lower(a.ou)}" => { policy = a.policy, target_id = local.ou_ids[a.ou] } },
-    { for p, ous in local.final_targets :
-    "${p}/policy-staging-sandbox" => { policy = p, target_id = aws_organizations_organizational_unit.top["PolicyStaging"].id } if contains(ous, "Sandbox") },
     # 立ち上げを終えたアカウントでは、OrganizationAccountAccessRole を使わせない（organization-baseline/ADR-0101）。
     { for k, a in aws_organizations_account.this : "deny-bootstrap-role/${k}" => { policy = "deny-bootstrap-role", target_id = a.id } if !contains(var.bootstrapping, k) },
   )
@@ -843,43 +808,17 @@ resource "aws_organizations_policy_attachment" "management" {
   }
 }
 
-# 広げても PolicyStaging に残る付けの、広げる前の address。
+# 付け先を外した policy は、Terraform の追跡だけを外す。消すのは管理アカウントの所有者の手。CI の role の統制の policy は
+# この policy の ARN に依存するので、Terraform で消すと、本文から ARN が外れた後に削除を打ち、拒まれる。
 moved {
-  from = aws_organizations_policy_attachment.this["protect-governance-roles/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["protect-governance-roles/policy-staging-sandbox"]
+  from = aws_organizations_policy.this["deny-guardduty-stop"]
+  to   = aws_organizations_policy.retired_guardduty_stop
 }
 
-moved {
-  from = aws_organizations_policy_attachment.this["deny-root-user/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-root-user/policy-staging-sandbox"]
-}
+removed {
+  from = aws_organizations_policy.retired_guardduty_stop
 
-moved {
-  from = aws_organizations_policy_attachment.this["deny-guardduty-stop/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-guardduty-stop/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["deny-baseline-stop/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-baseline-stop/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["deny-enable-region/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-enable-region/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["data-perimeter-prod-resources/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["data-perimeter-prod-resources/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["deny-state-write/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-state-write/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["ec2-defaults/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["ec2-defaults/policy-staging-sandbox"]
+  lifecycle {
+    destroy = false
+  }
 }
