@@ -1,9 +1,10 @@
 // Package ghactions は、GitHub の REST から、デプロイブランチの先頭と、その先頭への push の apply の run の結果を、読み切れる
 // 応答だけで読みます。
 //
-// 読み手は promotion-lock（admin の昇格の受付、ADR-0603 決定40〜42）と promotion-order（prd の昇格の受付）である。
-// どちらも、読み切れない応答・欠けた行・問いと合わない記録を成功に数えない。同じ証拠を道具ごとに別の規則で読むと、一方が
-// 拒む応答をもう一方が受け付ける。
+// 読み手は promotion-lock（admin の昇格の受付、ADR-0603 決定40〜42）と promotion-order（prd の昇格の受付）と
+// promotion-egress（昇格の egress の許可の受付）である。
+// いずれも、読み切れない応答・欠けた行・問いと合わない記録を成功に数えない。同じ証拠を道具ごとに別の規則で読むと、ある道具が
+// 拒む応答を別の道具が受け付ける。
 package ghactions
 
 import (
