@@ -585,7 +585,13 @@ classes = ["mise"]
 [job."pr-gate.yaml:gate"]
 classes = ["mise"]
 
+[job."pr-gate.yaml:gate-evidence"]
+classes = ["mise"]
+
 [job."line-verify.yaml:line-gate"]
+classes = ["mise"]
+
+[job."line-verify.yaml:line-match"]
 classes = ["mise"]
 
 [job."deploy-gate-admin.yaml:deploy-source-check-admin"]
