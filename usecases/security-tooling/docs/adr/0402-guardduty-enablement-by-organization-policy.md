@@ -87,7 +87,7 @@ repository-wide/ADR-0207 決定11 の記録。
 
 - 外れる公式推奨: AWS Security Reference Architecture の checklist の "GuardDuty detector MUST be enabled for all member accounts and the management account." と "GuardDuty detector MUST be automatically enabled for all new member accounts using organization auto-enable feature"（後者は、上の逸脱の記録で OU に付けた policy で満たすとしたもの）
 - 外れる理由: この組織は開発と検証のための組織で、守る計算資源を置いていない。GuardDuty を常時有効にする費用を出さない
-- ユースケース上の制約: detector と組織の設定を変える Action は、security の CI の apply のほかに SCP が拒み（security-tooling/ADR-0201）、復旧のための例外を置かない（決定7）。止める経路は policy の中身だけである
+- ユースケース上の制約: policy が持つ設定は、委任管理者もメンバーも GuardDuty の API で変えられない（GuardDuty User Guide の GuardDuty policies の considerations）。検知を止める操作を拒む SCP（security-tooling/ADR-0201）は、この組織では付け先を持たない（organization-baseline/ADR-0101 決定4）。止める経路は policy の中身だけである
 - 影響
   - security: 組織のすべてのアカウントと使うリージョンで、GuardDuty の検知が無い。finding の通知（security-tooling/ADR-0103）と書き出し（security-tooling/ADR-0104）に届く finding も無い
   - availability: 影響しない
@@ -102,7 +102,7 @@ repository-wide/ADR-0207 決定11 の記録。
   - prd に計算資源を置くとき
   - GuardDuty を常時有効にする費用を出すと決めたとき
 
-保証すること: policy の文書が、決定2 の表のキーと追加の構成をすべて `disabled` で持ち、使うリージョンの集合と過不足の無いリージョンのブロックだけを持ち、`default` と `enabled` と演算子の制限を持たないこと（`organization-baseline` の Unit Test と Policy Test `PLAN-ORG-14`）。
+保証すること: policy の文書が、決定2 の表のキーと追加の構成をすべて `disabled` で持ち、使うリージョンの集合と過不足の無いリージョンのブロックだけを持ち、`default` と `enabled` と演算子の制限を持たないこと（`organization-baseline` の Unit Test と Contract Test が切り替えと照らす。`enabled` と `disabled` の混在は Policy Test `PLAN-ORG-14` が拒む）。
 
 保証しないこと: 止める形の policy が、付けた範囲のアカウントで実際に GuardDuty を止めること。止めた後の detector の状態。
 <!-- sample:end -->
