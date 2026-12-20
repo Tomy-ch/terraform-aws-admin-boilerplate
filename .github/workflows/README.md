@@ -959,6 +959,21 @@ Go には `min-release-age` に相当するものが無い。`go get` に「新�
 期限切れで全 Pull Request を落とさないためである（[ADR-0603](../../docs/adr/0603-branch-protection-and-required-checks.md)
 決定11）。それを落とすのはスケジュール実行の audit である。
 
+## AWS CLI の署名
+
+AWS CLI の配布元は照合値を公開しないので、`mise.lock` の AWS CLI の照合値は、lock を作るときに mise が
+配布物から計算した値である。Linux の zip には配布元が PGP の署名を出すので、`aws-cli-signature.yaml` は
+その照合値が、配布元の鍵（`scripts/versions/awscli-team.gpg`。指紋は `scripts/versions` の宣言）で署名を
+照らした配布物の値であることを確かめる（[ADR-0503](../../docs/adr/0503-tool-execution-form.md) 決定2）。
+
+Pull Request で走るのは、照合の入力（`mise.lock`・`mise.toml`、鍵、照合の実装とその依存、起動の定義）に
+当たる変更だけである（`checks.json` の `paths`）。走った検査は、base...HEAD で変わったファイルが
+`mise.toml` と `mise.lock` だけで、AWS CLI の entry が base と同じときだけ、配布元へ要求せずに通す。
+それ以外 —— 鍵や照合の実装が変わった変更を含む —— は Linux の2つとも照らす。base を取れなければ落ちる。
+日付の経過だけで落ちる検査は置かない —— 鍵の期限が過ぎて落ちるのは、照合の入力を変えた変更と、lock を
+作り直す `make mise-lock` だけである（[ADR-0603](../../docs/adr/0603-branch-protection-and-required-checks.md)
+決定11）。macOS の pkg は、配布元が署名を出さないので照らさない。
+
 ## ランナーの封じ込め
 
 このディレクトリのすべての job は、最初の step で `bullfrogsec/bullfrog` を `egress-policy: block`・
