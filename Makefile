@@ -26,6 +26,7 @@ include .makefiles/go/golangci-lint.mk
 include .makefiles/go/test.mk
 # Markdown関連
 include .makefiles/markdown/lint.mk
+include .makefiles/markdown/makefiles-readme.mk
 include .makefiles/agents/codex.mk
 
 # リポジトリの衛生
@@ -76,6 +77,7 @@ include .makefiles/docker/node-tools.mk
 # GitHub関連
 include .makefiles/github/operation/setup-repository.mk
 
+# 一覧を読むだけの入口を docker に依らせないため、ホストで起動する。
 .PHONY: help
 help:
-	@grep -hE '^\.PHONY: [a-zA-Z0-9_-]+ ##' $(MAKEFILE_LIST) | sed 's/^\.PHONY: //' | awk -F' ## ' '{printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}' | sort
+	@$(call RUN_SCRIPT_HOST,makefiles-readme,help)

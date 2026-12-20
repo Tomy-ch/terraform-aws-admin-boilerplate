@@ -47,6 +47,8 @@ Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS F
 | EMR の block public access | リージョン | 有効。公開を許す port は 22 だけ | EMR.2 | - |
 | ECR の registry のスキャンの設定 | リージョン | 使うリージョンだけに置く。`ENHANCED`、規則1つ（`CONTINUOUS_SCAN`、filter `*`）（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md)） | ECR.1・Inspector.2 | `admin` |
 
+このリポジトリの開発に使う組織では、Inspector を止める間、ECR の registry のスキャンの設定を `BASIC` で宣言する（規則は同じ）。切り替えは `internal/registry-scanning/main.tf` の `inspector_on` で、organization-baseline の `inspector_on` と同じ値にする（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md) の「このリポジトリの運用」）。 <!-- sample:line -->
+
 service-linked role は、Config のものだけを持つ（[account-baseline/ADR-0103](docs/adr/0103-service-linked-roles-by-arn-reference.md)）。
 
 ## supported / unsupported
@@ -114,6 +116,8 @@ unsupported:
 | Policy（削除の保護） | `PLAN-STATE-*`（`stateful_protection.protected_types` の15型。PAB・代替の連絡先・password policy・account alias・EBS の既定の暗号化・analyzer・SSM のサービス設定・EMR の block public access・VPC Block Public Access・ECR の registry のスキャンの設定・SLR・recorder・delivery channel・recorder の status・retention の削除と置換）。reference の plan は作成しか持たないので、ここでは効かない。型が宣言から外れることは `conftest/plan/stateful_protection_test.rego` が落とす | CI の実 plan（`plan.stateful_protection`）。account-baseline を呼ぶ root（`env/admin/`・`env/security/`・`env/log-archive/`・`env/dev/`・`env/stg/`・`env/prd/`）の plan にだけ効く |
 | Static | 層の規則（アカウントかリージョンに1つの型を、ほかのユースケース・env・一般 module が宣言しないこと（`LY401`）を含む）、型の分類 | `make layer-check`、`make infra-code-gate` |
 | drift | 実 API が読み戻す設定の値が宣言と違わないこと | 各 env の workload root の、apply の後の plan が差分を出さないこと（`terraform-drift.yaml`） |
+
+このリポジトリの開発に使う組織では、Inspector を止める間、registry のスキャンの設定の Unit Test と `PLAN-RSC-02` は `ENHANCED` の代わりに `BASIC` を見る（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md) の「このリポジトリの運用」）。 <!-- sample:line -->
 
 KICS の e592a0c5（IAM Access Analyzer）は、analyzer を宣言しない `internal/account-controls/main.tf` と `internal/config-recorder/main.tf` と `internal/registry-scanning/main.tf` で抑止する。KICS はファイルごとに analyzer の宣言を求める。理由と撤回の条件は各ファイルの先頭が持つ。
 
