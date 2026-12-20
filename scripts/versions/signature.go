@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -144,7 +143,7 @@ func awsCLITargetsOf(platforms []string, locked []misetoml.LockEntry) ([]awsTarg
 				continue
 			}
 
-			return nil, "", xerrors.Wrapf(errSignature, "lockfile_platforms の %s を照らすか照らさないかが決まっていません（awsCLILinuxArch に足すか、照らさない理由を記録する）", p)
+			return nil, "", xerrors.Wrapf(errSignature, "lockfile_platforms の %q を照らすか照らさないかが決まっていません（awsCLILinuxArch に足すか、照らさない理由を記録する）", p)
 		}
 		src, ok := entry.Platforms[p]
 		if !ok {
@@ -152,7 +151,7 @@ func awsCLITargetsOf(platforms []string, locked []misetoml.LockEntry) ([]awsTarg
 		}
 		want := awsCLIHost + "awscli-exe-linux-" + arch + "-" + entry.Version + ".zip"
 		if src.URL != want {
-			return nil, "", xerrors.Wrapf(errSignature, "%s の %s の url は %s です（%s のはず）", awsCLITool, p, src.URL, want)
+			return nil, "", xerrors.Wrapf(errSignature, "%s の %s の url は %q です（%s のはず）", awsCLITool, p, src.URL, want)
 		}
 		if !checksumRe.MatchString(src.Checksum) {
 			return nil, "", xerrors.Wrapf(errSignature, "%s の %s の照合値 %q が sha256 ではありません", awsCLITool, p, src.Checksum)
@@ -230,7 +229,9 @@ func httpFetch(url string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	// 取得先は awsCLITargetsOf が配布元の url に固定したものなので、ほかの宛先へ移らない。
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -271,11 +272,11 @@ func checkSignature(root, base string, out io.Writer, sig signatureDeps) error {
 	if strings.HasPrefix(base, "-") {
 		return xerrors.Wrap(errUsage, "base が - で始まります")
 	}
-	changed, err := gitOutput(root, sig.git, "diff", "--name-only", "--no-renames", base+"...HEAD", "--")
+	changed, err := gitOutput(root, sig.git, "diff", "--name-only", "-z", "--no-renames", base+"...HEAD", "--")
 	if err != nil {
 		return err
 	}
-	files := strings.Fields(changed)
+	files := slices.DeleteFunc(strings.Split(changed, "\x00"), func(f string) bool { return f == "" })
 	if !slices.ContainsFunc(files, func(f string) bool { return !slices.Contains(signatureInputFiles, f) }) {
 		same, err := sameAWSCLIInputs(root, base, sig.git)
 		if err != nil {
@@ -326,8 +327,8 @@ func sameAWSCLIInputs(root, base string, git toolFunc) (bool, error) {
 	return a == b, nil
 }
 
-// awsCLIInputs は、照合の入力を1つの文字列に並べます。比べる欄は、版と、照らす platform ごとの url と照合値と、
-// lock の AWS CLI の entry の全 platform の url と照合値です（照らさない macOS の欄が変わっても、照らし直しへ送る）。
+// awsCLIInputs は、照合の入力を1つの文字列に並べます。比べるのは、照らす platform ごとの url と照合値と、lock の
+// AWS CLI の entry の区画の字面すべてです（照らさない macOS の欄や、パーサーが読まない欄が変わっても、照らし直しへ送る）。
 func awsCLIInputs(mise, lock []byte) (string, error) {
 	platforms, found, err := misetoml.LockfilePlatforms(mise)
 	if err != nil {
@@ -348,10 +349,7 @@ func awsCLIInputs(mise, lock []byte) (string, error) {
 	for _, t := range targets {
 		parts = append(parts, t.platform+" "+t.url+" "+t.checksum)
 	}
-	entry := locked[slices.IndexFunc(locked, func(e misetoml.LockEntry) bool { return e.Key == awsCLITool })]
-	for _, p := range slices.Sorted(maps.Keys(entry.Platforms)) {
-		parts = append(parts, "lock "+p+" "+entry.Platforms[p].URL+" "+entry.Platforms[p].Checksum)
-	}
+	parts = append(parts, awsCLISections(lock))
 
 	return strings.Join(parts, "\n"), nil
 }
@@ -362,8 +360,25 @@ func gitOutput(root string, git toolFunc, operands ...string) (string, error) {
 		return "", err
 	}
 	if r.Code != 0 {
-		return "", xerrors.Wrapf(errSignature, "git %s の終了コード %d: %s", strings.Join(operands, " "), r.Code, strings.TrimSpace(r.Combined))
+		return "", xerrors.Wrapf(errSignature, "git %s の終了コード %d: %q", strings.Join(operands, " "), r.Code, strings.TrimSpace(r.Combined))
 	}
 
 	return r.Stdout, nil
+}
+
+// awsCLISections は、lock のうち AWS CLI の entry の区画（`[[tools."aqua:aws/aws-cli"]]` と、その platform の区画）の
+// 行を、書かれた順につないで返します。
+func awsCLISections(lock []byte) string {
+	var b strings.Builder
+	in := false
+	for line := range strings.Lines(string(lock)) {
+		if strings.HasPrefix(line, "[") {
+			in = strings.HasPrefix(line, `[[tools."`+awsCLITool+`"]]`) || strings.HasPrefix(line, `[tools."`+awsCLITool+`".`)
+		}
+		if in {
+			b.WriteString(line)
+		}
+	}
+
+	return b.String()
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ const stepMiseLock = "mise-lock"
 var (
 	errLock       = xerrors.New("mise.lock が mise.toml の宣言と合いません")
 	errLockFailed = xerrors.New("mise lock が失敗しました")
+	errLockStale  = xerrors.New("候補を作っている間に mise.toml か mise.lock が変わりました（もう一度 make mise-lock）")
 )
 
 // offGitHubSource は、GitHub Release の外の配布元の host と、url の path が始まるべき接頭辞の一覧です。
@@ -78,7 +80,8 @@ const candidateDir = "tmp"
 //
 // 候補は root の下の一時ディレクトリに mise.toml と既存の mise.lock を写して作り、checkLock と verify（AWS CLI の
 // 署名の照合）が両方通ったそのファイルだけを root の mise.lock へ rename します。どちらかが落ちれば、root の
-// mise.lock は1バイトも変えません（ADR-0503 決定2）。
+// mise.lock は1バイトも変えません（ADR-0503 決定2）。置く直前に root の mise.toml と mise.lock が写した時点のままかを
+// 確かめ、変わっていれば置きません（並んで走った make mise-lock や、その間の編集を、古い候補で上書きしない）。
 func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, verify func(dir string, out io.Writer) error) error {
 	tools, err := lockTools(root)
 	if err != nil {
@@ -96,20 +99,27 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	if err := os.MkdirAll(parent, 0o750); err != nil {
 		return xerrors.Wrap(err, parent)
 	}
+	parent, err = filepath.Abs(parent)
+	if err != nil {
+		return xerrors.Wrap(err, parent)
+	}
 	dir, cleanup, err := workdir.Temp(parent, "mise-lock-")
 	if err != nil {
 		return xerrors.Wrap(err, parent)
 	}
 	defer cleanup()
-	if err := copyFile(filepath.Join(root, miseFile), filepath.Join(dir, miseFile), true); err != nil {
+	mise, err := copyFile(filepath.Join(root, miseFile), filepath.Join(dir, miseFile), true)
+	if err != nil {
 		return err
 	}
-	if err := copyFile(filepath.Join(root, misetoml.LockFile), filepath.Join(dir, misetoml.LockFile), false); err != nil {
+	lock, err := copyFile(filepath.Join(root, misetoml.LockFile), filepath.Join(dir, misetoml.LockFile), false)
+	if err != nil {
 		return err
 	}
 
-	// 候補のディレクトリの mise.toml は新しい path なので、mise は信頼の設定が無いと読まない。
-	env := append(os.Environ(), "MISE_TRUSTED_CONFIG_PATHS="+dir)
+	// 候補のディレクトリの mise.toml は新しい path なので、mise は信頼の設定が無いと読まない。設定の探索は候補の
+	// ディレクトリで止め、root の mise.toml と mise.lock を読み書きさせない。
+	env := append(os.Environ(), "MISE_TRUSTED_CONFIG_PATHS="+dir, "MISE_CEILING_PATHS="+parent)
 	cmd := tool(context.Background(), dir, env, stepMiseLock, keys...)
 	cmd.Stdout, cmd.Stderr = out, out
 	code, err := toolrun.Exec(cmd)
@@ -125,28 +135,49 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	if err := verify(dir, out); err != nil {
 		return err
 	}
+	if err := unchanged(filepath.Join(root, miseFile), mise); err != nil {
+		return err
+	}
+	if err := unchanged(filepath.Join(root, misetoml.LockFile), lock); err != nil {
+		return err
+	}
 
 	return xerrors.Wrap(os.Rename(filepath.Join(dir, misetoml.LockFile), filepath.Join(root, misetoml.LockFile)), misetoml.LockFile)
 }
 
-// copyFile は src を dst へ写します。required でなければ、src が無いときは何もしません。
-func copyFile(src, dst string, required bool) error {
+// copyFile は src を dst へ写し、写した中身を返します。required でなければ、src が無いときは何もせず nil を返します。
+func copyFile(src, dst string, required bool) ([]byte, error) {
 	data, err := os.ReadFile(filepath.Clean(src))
 	if err != nil {
 		if !required && os.IsNotExist(err) {
-			return nil
+			return nil, nil
 		}
 
-		return xerrors.Wrap(err, src)
+		return nil, xerrors.Wrap(err, src)
 	}
 
 	r, err := os.OpenRoot(filepath.Dir(dst))
 	if err != nil {
-		return xerrors.Wrap(err, dst)
+		return nil, xerrors.Wrap(err, dst)
 	}
 	defer func() { _ = r.Close() }()
 
-	return xerrors.Wrap(r.WriteFile(filepath.Base(dst), data, 0o600), dst)
+	return data, xerrors.Wrap(r.WriteFile(filepath.Base(dst), data, 0o600), dst)
+}
+
+// unchanged は、path の中身が want のままかを確かめます。want が nil なら、path が無いままであることを確かめます。
+func unchanged(path string, want []byte) error {
+	got, err := os.ReadFile(filepath.Clean(path))
+	switch {
+	case want == nil && os.IsNotExist(err):
+		return nil
+	case err != nil && !os.IsNotExist(err):
+		return xerrors.Wrap(err, path)
+	case want == nil || err != nil || !bytes.Equal(got, want):
+		return xerrors.Wrap(errLockStale, path)
+	}
+
+	return nil
 }
 
 // checkLock は、mise.lock が mise.toml の宣言と同じ道具・版を持ち、lockfile_platforms の各 platform の取得元が
@@ -598,6 +629,9 @@ func lockedMakefile(content []byte) string {
 	calls, words := 0, 0
 	for _, r := range recipes {
 		words += strings.Count(r, "MISE_LOCKED")
+		if msg := strayMise(r); msg != "" {
+			return msg
+		}
 		for _, m := range makeMiseCallRe.FindAllStringSubmatch(r, -1) {
 			if slices.Contains(makeUnlockedSubcommands, m[2]) {
 				continue
@@ -623,6 +657,37 @@ func lockedMakefile(content []byte) string {
 	}
 	if words != calls {
 		return fmt.Sprintf("レシピの MISE_LOCKED が %d 箇所で、道具を入れる mise の呼び出しの %d 件と合いません（代入のほかで書き換えない）", words, calls)
+	}
+
+	return ""
+}
+
+// quotedRe は、レシピの1行の中の引用符で囲んだ文字列です（中の語はコマンドとして読まない）。
+var quotedRe = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+
+// commandVMiseRe は、mise が在るかだけを見る `command -v mise` です。
+var commandVMiseRe = regexp.MustCompile(`command[ \t]+-v[ \t]+mise\b`)
+
+// miseWordRe は、レシピの1行の中の mise の語です。
+var miseWordRe = regexp.MustCompile(`\bmise\b`)
+
+// strayMise は、引用符の外の mise の語が、makeMiseCallRe の呼び出しか、在るかを見る `command -v mise` の
+// どちらかであるかを見ます。どちらでもない語（`command mise install` や `env mise i` のように、呼び出しの数えに
+// 入らずに道具を入れうる形）があれば理由を返します。
+func strayMise(recipe string) string {
+	line := quotedRe.ReplaceAllStringFunc(recipe, func(q string) string { return strings.Repeat(" ", len(q)) })
+	known := map[int]bool{}
+	// 代入の並び（群 1）は後ろの空白まで取るので、群 1 の終わりが mise の語の頭になる。
+	for _, m := range makeMiseCallRe.FindAllStringSubmatchIndex(line, -1) {
+		known[m[3]] = true
+	}
+	for _, m := range commandVMiseRe.FindAllStringIndex(line, -1) {
+		known[m[1]-len("mise")] = true
+	}
+	for _, m := range miseWordRe.FindAllStringIndex(line, -1) {
+		if !known[m[0]] {
+			return fmt.Sprintf("mise の呼び出しとして読めない語があります: %q", strings.TrimSpace(recipe))
+		}
 	}
 
 	return ""
