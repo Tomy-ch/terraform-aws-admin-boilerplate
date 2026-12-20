@@ -972,7 +972,7 @@ AWS CLI の配布元は照合値を公開しないので、`mise.lock` の AWS C
 Pull Request で走るのは、照合の入力（`mise.lock`・`mise.toml`、鍵、照合の実装とその依存、起動の定義）に
 当たる変更だけである（`checks.json` の `paths`）。走った検査は、base...HEAD で変わったファイルが
 `mise.toml` と `mise.lock` だけで、AWS CLI の entry が base と同じときだけ、配布元へ要求せずに通す。
-それ以外 —— 鍵や照合の実装が変わった変更を含む —— は Linux の2つとも照らす。base を取れなければ落ちる。
+それ以外 —— 鍵や照合の実装が変わった変更を含む —— は Linux の2つとも照らす。base は gate の変更の判定と同じイベントの base の SHA で、履歴はすべて取る。base を読めなければ落ちる。
 日付の経過だけで落ちる検査は置かない —— 鍵の期限が過ぎて落ちるのは、照合の入力を変えた変更と、lock を
 作り直す `make mise-lock` だけである（[ADR-0603](../../docs/adr/0603-branch-protection-and-required-checks.md)
 決定11）。macOS の pkg は、配布元が署名を出さないので照らさない。
