@@ -70,18 +70,18 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), s1(env))
 		w := okWorld(env, "develop", tip)
-		w.runs = append(w.runs, runRow{id: 501, attempt: 1, status: "completed"})
+		w.runs = append(w.runs, runRow{id: 501, attempt: 1, status: "completed", sha: tip})
 		var out bytes.Buffer
 		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateVars(head, t.TempDir())), w, testRoot, r.withDecl(), realGit, &out))
 		assert.Equal(t, "promotion-egress: verdict error", lastLine(out.String()))
 	})
 
 	for name, mutate := range map[string]func(m map[string]string){
-		"T21 GH_TOKEN が無い":                       func(m map[string]string) { delete(m, "GH_TOKEN") },
-		"T21 HEAD_SHA が短い":                       func(m map[string]string) { m["HEAD_SHA"] = "abc1234" },
-		"T21 BASE_REF がデプロイブランチでない":              func(m map[string]string) { m["BASE_REF"] = "release/v1.0.0" },
-		"T21 PR_NUMBER が無い":                      func(m map[string]string) { delete(m, "PR_NUMBER") },
-		"T21 GITHUB_REPOSITORY が owner/repo でない": func(m map[string]string) { m["GITHUB_REPOSITORY"] = "x" },
+		"GH_TOKEN が無い":                       func(m map[string]string) { delete(m, "GH_TOKEN") },
+		"HEAD_SHA が短い":                       func(m map[string]string) { m["HEAD_SHA"] = "abc1234" },
+		"BASE_REF がデプロイブランチでない":              func(m map[string]string) { m["BASE_REF"] = "release/v1.0.0" },
+		"PR_NUMBER が無い":                      func(m map[string]string) { delete(m, "PR_NUMBER") },
+		"GITHUB_REPOSITORY が owner/repo でない": func(m map[string]string) { m["GITHUB_REPOSITORY"] = "x" },
 	} {
 		t.Run(name+"なら 2 で、REST を読まない", func(t *testing.T) {
 			t.Parallel()
@@ -217,6 +217,19 @@ func Test_runGate(t *testing.T) {
 		assert.Equal(t, "promotion-egress: verdict error", lastLine(out.String()))
 	})
 
+	t.Run("受け付けない判定と書き込みの失敗が重なれば、返す誤りが両方を持つ", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
+		w := okWorld(env, "develop", tip)
+		w.jobs["apply-dev-workload"] = "failure"
+		m := gateVars(head, t.TempDir())
+		m["GITHUB_OUTPUT"] = filepath.Join(t.TempDir(), "missing", "out")
+		err := dispatch([]string{"gate"}, getenvOf(m), w, testRoot, r.withDecl(), realGit, &bytes.Buffer{})
+		require.ErrorIs(t, err, errAllowB)
+		require.ErrorIs(t, err, errWrite)
+		assert.Equal(t, "error", verdict(err))
+	})
+
 	t.Run("summary に書けなければ、受け付ける判定でも失敗", func(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), s1(env))
@@ -252,6 +265,17 @@ func Test_runCheck(t *testing.T) {
 		var out bytes.Buffer
 		require.Equal(t, 0, run([]string{"check", "--pr", strconv.Itoa(testPR), "--head", head}, getenvOf(checkEnv), w, testRoot, r.withDecl(), realGit, &out))
 		assert.Equal(t, 2, w.pullReads)
+		lastTip, lastPull := -1, -1
+		for i, c := range w.calls {
+			switch {
+			case strings.HasSuffix(c, "/git/ref/heads/develop"):
+				lastTip = i
+			case strings.HasSuffix(c, "/pulls/"+strconv.Itoa(testPR)):
+				lastPull = i
+			}
+		}
+		assert.Equal(t, len(w.calls)-1, lastPull, "Pull Request の読み直しが最後の読み取り")
+		assert.Less(t, lastTip, lastPull, "先頭の読み直しの後に Pull Request を読み直す")
 	})
 
 	for name, after := range map[string]func(head string) map[string]any{

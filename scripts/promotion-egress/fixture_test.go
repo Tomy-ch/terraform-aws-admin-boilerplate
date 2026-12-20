@@ -224,7 +224,7 @@ func evOf(id, wl string) evidence {
 // gitT は、dir で実の git を起動し、標準出力を返します。git の env は TestMain が外側のリポジトリから切り離す。
 func gitT(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	full := append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}, args...)
+	full := append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-c", "core.attributesFile=" + os.DevNull}, args...)
 	cmd := exec.CommandContext(t.Context(), "git", full...) //nolint:gosec // テストが組んだ引数
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
@@ -249,6 +249,8 @@ func newRepo(t *testing.T) *repo {
 	t.Helper()
 	dir := t.TempDir()
 	gitT(t, dir, "init", "-q")
+	// 利用者の設定の attributesFile が archive の export-ignore・export-subst に効かないよう、リポジトリの設定で外す。
+	gitT(t, dir, "config", "core.attributesFile", os.DevNull)
 	return &repo{t: t, dir: dir}
 }
 

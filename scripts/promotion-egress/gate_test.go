@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -141,5 +142,53 @@ func Test_gate(t *testing.T) {
 		r, tip, head := promotion(t, s1(env), s1(env))
 		_, err := gate(okWorld(env, "develop", tip).api(), realGit, r.dir, filepath.Join(t.TempDir(), "missing"), "develop", env, head)
 		require.ErrorIs(t, err, errTree)
+	})
+
+	t.Run("prd: develop・staging の両 root の成功が在っても、production の root の不成功で許可を減らす候補を拒み、先行を読まない", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1("prd"), s1("prd").workloadJobs("prd", "classes = [\"wl\"]"))
+		w := okWorld("prd", "production", tip)
+		w.jobs["apply-prd-workload"] = "failure"
+		w.otherTips = map[string]string{"develop": otherTip, "staging": missing}
+		for i, p := range []struct{ branch, env, sha string }{{"develop", "dev", otherTip}, {"staging", "stg", missing}} {
+			w.runs = append(w.runs, runRow{workflow: namesOf(p.env).applyWF, branch: p.branch, id: int64(600 + i), attempt: 1, status: "completed", sha: p.sha,
+				jobs: map[string]string{"apply-" + p.env + "-identity": "success", "apply-" + p.env + "-workload": "success"}})
+		}
+		o, err := gate(w.api(), realGit, r.dir, t.TempDir(), "production", "prd", head)
+		require.ErrorIs(t, err, errAllowB)
+		assert.Contains(t, strings.Join(o.roots[1].reasons, "\n"), "m.example.com を通しません（条件B")
+		for _, c := range w.calls {
+			for _, s := range []string{"develop", "staging", "terraform-apply-dev.yaml", "terraform-apply-stg.yaml", "/actions/runs/600/", "/actions/runs/601/"} {
+				assert.NotContains(t, c, s)
+			}
+		}
+	})
+
+	t.Run("admin: 一致する回復の承認の run が在っても、admin の root の不成功で許可を減らす候補を拒み、承認を読まない", func(t *testing.T) {
+		t.Parallel()
+		for _, c := range []struct {
+			cand tree
+			want error
+		}{
+			{cand: s1("admin").workloadJobs("admin", "classes = [\"wl\"]"), want: errAllowB},
+			{cand: s1("admin")},
+		} {
+			r, tip, head := promotion(t, s1("admin"), c.cand)
+			w := okWorld("admin", "admin", tip)
+			w.jobs["apply-admin-workload"] = "failure"
+			w.runs = append(w.runs, runRow{workflow: "admin-recovery-approve.yaml", id: 700, attempt: 1, status: "completed", sha: tip,
+				jobs: map[string]string{"approve": "success"}})
+			o, err := gate(w.api(), realGit, r.dir, t.TempDir(), "admin", "admin", head)
+			if c.want == nil {
+				require.NoError(t, err, "許可を残す候補")
+			} else {
+				require.ErrorIs(t, err, c.want)
+				assert.Contains(t, strings.Join(o.roots[1].reasons, "\n"), "m.example.com を通しません（条件B")
+			}
+			for _, call := range w.calls {
+				assert.NotContains(t, call, "admin-recovery-approve")
+				assert.NotContains(t, call, "/actions/runs/700/")
+			}
+		}
 	})
 }

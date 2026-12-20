@@ -145,13 +145,13 @@ func Test_fileRegionsIn(t *testing.T) {
 		t.Run("aws の provider が無ければ弾く", func(t *testing.T) {
 			t.Parallel()
 			_, err := fileRegionsIn(openRoot(t, endpointRepo(t, "resource \"aws_x\" \"x\" {}\n")), "r")
-			require.ErrorIs(t, err, errRegionUnknown)
+			require.ErrorIs(t, err, ErrRegionUnknown)
 		})
 
 		t.Run("provider の region がリテラルでなければ弾く", func(t *testing.T) {
 			t.Parallel()
 			_, err := fileRegionsIn(openRoot(t, endpointRepo(t, "provider \"aws\" {\n  region = var.r\n}\n")), "r")
-			require.ErrorIs(t, err, errRegionUnknown)
+			require.ErrorIs(t, err, ErrRegionUnknown)
 		})
 	})
 }
@@ -180,7 +180,7 @@ func Test_dirRegions(t *testing.T) {
 			t.Parallel()
 			repo := endpointRepo(t, "provider \"aws\" {}\n")
 			err := dirRegions(openRoot(t, repo), "r", map[string]bool{})
-			require.ErrorIs(t, err, errRegionUnknown)
+			require.ErrorIs(t, err, ErrRegionUnknown)
 			assert.Contains(t, err.Error(), "r/main.tf")
 		})
 	})
@@ -493,14 +493,14 @@ func Test_newWalker(t *testing.T) {
 			t.Parallel()
 			repo := endpointRepo(t, "provider \"aws\" {\n  region = \"eu-west-1\"\n}\nprovider \"aws\" {\n  alias  = \"b\"\n  region = \"us-east-1\"\n}\n")
 			_, err := newWalker(openRoot(t, repo), "r").region.rootRegion()
-			require.ErrorIs(t, err, errRegionNotOne)
+			require.ErrorIs(t, err, ErrRegionNotOne)
 		})
 
 		t.Run("root に aws の provider が無ければ弾く", func(t *testing.T) {
 			t.Parallel()
 			repo := endpointRepo(t, "resource \"aws_x\" \"x\" {}\n")
 			_, err := newWalker(openRoot(t, repo), "r").region.rootRegion()
-			require.ErrorIs(t, err, errRegionUnknown)
+			require.ErrorIs(t, err, ErrRegionUnknown)
 		})
 	})
 }
@@ -951,7 +951,7 @@ func Test_checkRegions(t *testing.T) {
 			t.Parallel()
 			repo := endpointRepo(t, provider+"provider \"aws\" {\n  alias  = \"us\"\n  region = \"us-east-1\"\n}\n")
 			err := regionsErr(repo, []string{"r"}, map[string]typeUse{"aws_kms_": atProvider("kms.ap-northeast-1.amazonaws.com")})
-			require.ErrorIs(t, err, errRegionNotOne)
+			require.ErrorIs(t, err, ErrRegionNotOne)
 			assert.Contains(t, err.Error(), "ap-northeast-1, us-east-1")
 		})
 
@@ -959,7 +959,7 @@ func Test_checkRegions(t *testing.T) {
 			t.Parallel()
 			repo := endpointRepo(t, "resource \"aws_x\" \"x\" {}\n")
 			err := regionsErr(repo, []string{"r"}, map[string]typeUse{"aws_kms_": atProvider("kms.ap-northeast-1.amazonaws.com")})
-			require.ErrorIs(t, err, errRegionUnknown)
+			require.ErrorIs(t, err, ErrRegionUnknown)
 		})
 
 		t.Run("wildcard の付いた global の宛先は突き合わせから外さない", func(t *testing.T) {
@@ -972,7 +972,7 @@ func Test_checkRegions(t *testing.T) {
 		t.Run("global の宛先が混ざっていても、provider を読めなければ弾く", func(t *testing.T) {
 			t.Parallel()
 			uses := map[string]typeUse{"aws_organizations_": atProvider("organizations.us-east-1.amazonaws.com", "kms.ap-northeast-1.amazonaws.com")}
-			require.ErrorIs(t, regionsErr(t.TempDir(), []string{"missing"}, uses), errRegionUnknown)
+			require.ErrorIs(t, regionsErr(t.TempDir(), []string{"missing"}, uses), ErrRegionUnknown)
 		})
 
 		t.Run("global の宛先と同じサービスでも、別の region の宛先は弾く", func(t *testing.T) {
@@ -1030,7 +1030,7 @@ func Test_providerRegions(t *testing.T) {
 			t.Parallel()
 			repo := endpointRepo(t, "provider \"other\" {}\n")
 			_, err := providerRegions(repo, []string{"r"})
-			require.ErrorIs(t, err, errRegionUnknown)
+			require.ErrorIs(t, err, ErrRegionUnknown)
 		})
 
 		t.Run("ファイルの失敗を伝播する", func(t *testing.T) {
@@ -1191,7 +1191,7 @@ func Test_fileRegions(t *testing.T) {
 			t.Run(name+"なら弾く", func(t *testing.T) {
 				t.Parallel()
 				repo := endpointRepo(t, body)
-				require.ErrorIs(t, fileRegions(openRoot(t, repo), "r/main.tf", map[string]bool{}), errRegionUnknown)
+				require.ErrorIs(t, fileRegions(openRoot(t, repo), "r/main.tf", map[string]bool{}), ErrRegionUnknown)
 			})
 		}
 

@@ -261,8 +261,10 @@ func TestLatestApplyJobs(t *testing.T) {
 
 	t.Run("求める job が空なら読めない", func(t *testing.T) {
 		t.Parallel()
-		_, err := LatestApplyJobs(API{G: &paged{}, Base: testBase}, testWorkflow, "develop", shaA, nil)
+		g := &paged{}
+		_, err := LatestApplyJobs(API{G: g, Base: testBase}, testWorkflow, "develop", shaA, nil)
 		require.ErrorIs(t, err, ErrAPI)
+		assert.Empty(t, g.calls, "REST を読まない")
 	})
 }
 
@@ -284,9 +286,10 @@ func TestAttemptJobs(t *testing.T) {
 	})
 
 	for name, job := range map[string]string{
-		"完了していない job":           `{"name": "x", "status": "in_progress", "run_attempt": 1}`,
-		"知らない conclusion":       `{"name": "x", "status": "completed", "conclusion": "neutral", "run_attempt": 1}`,
-		"未完了なのに conclusion を持つ": `{"name": "x", "status": "queued", "conclusion": "success", "run_attempt": 1}`,
+		"完了していない job":              `{"name": "x", "status": "in_progress", "run_attempt": 1}`,
+		"知らない conclusion":          `{"name": "x", "status": "completed", "conclusion": "neutral", "run_attempt": 1}`,
+		"未完了なのに conclusion を持つ":    `{"name": "x", "status": "queued", "conclusion": "success", "run_attempt": 1}`,
+		"未完了なのに失敗の conclusion を持つ": `{"name": "x", "status": "queued", "conclusion": "failure", "run_attempt": 1}`,
 	} {
 		t.Run("求めた job が"+name+"なら読めない誤り", func(t *testing.T) {
 			t.Parallel()

@@ -75,23 +75,25 @@ func Test_judge(t *testing.T) {
 		ev         evidence
 		want       error // nil なら受け付ける
 		reason     string
+		// onlyIn が空でなければ、理由がその root にだけ在ることも見る。
+		onlyIn string
 	}
 	cases := map[string]tc{
-		"T1 module と許可を同じ変更で外す候補は、条件A で root・job・宛先を名指して拒む": {
+		"module と許可を同じ変更で外す候補は、条件A で root・job・宛先を名指して拒む": {
 			base: func() tree { return s0(env) }, cand: func() tree { return dropC(s0(env).dropM()) },
 			ev: evOf(success, success), want: errAllowA, reason: "env/dev: terraform-plan-dev.yaml:dev-workload が m.example.com を通しません",
 		},
-		"T1' 第一段（module と型だけ外し、許可を残す）は受け付ける": {
+		"第一段（module と型だけ外し、許可を残す）は受け付ける": {
 			base: func() tree { return s0(env) }, cand: func() tree { return s1(env) }, ev: evOf(success, success),
 		},
-		"T2 第一段の成功の後の第二段（許可を外す）は受け付ける": {
+		"第一段の成功の後の第二段（許可を外す）は受け付ける": {
 			base: func() tree { return s1(env) }, cand: func() tree { return dropC(s1(env)) }, ev: evOf(success, success),
 		},
-		"T3 第一段の apply が失敗した後の第二段は、条件B で拒む": {
+		"第一段の apply が失敗した後の第二段は、条件B で拒む": {
 			base: func() tree { return s1(env) }, cand: func() tree { return dropC(s1(env)) }, ev: evOf(success, failure),
 			want: errAllowB, reason: "m.example.com を通しません（条件B",
 		},
-		"T3' 失敗の後に、許可を残して HCL だけ直す候補は受け付ける": {
+		"失敗の後に、許可を残して HCL だけ直す候補は受け付ける": {
 			base: func() tree { return s1(env) },
 			cand: func() tree {
 				tr := s1(env)
@@ -100,44 +102,61 @@ func Test_judge(t *testing.T) {
 			},
 			ev: evOf(success, failure),
 		},
-		"T3'' 失敗の後の revert（module・型・許可を戻す）は受け付ける": {
+		"失敗の後の revert（module・型・許可を戻す）は受け付ける": {
 			base: func() tree { return s1(env) }, cand: func() tree { return s0(env) }, ev: evOf(success, failure),
 		},
-		"T4 identity が失敗し workload が skip のとき、workload の許可を外す候補を拒む": {
+		"identity が失敗し workload が skip のとき、workload の許可を外す候補を拒む": {
 			base: func() tree { return s1(env) }, cand: func() tree { return dropC(s1(env)) }, ev: evOf(failure, failure), want: errAllowB,
 		},
-		"T5 identity だけ成功のとき、identity の job の許可だけ外す候補は受け付ける": {
+		"identity だけ成功のとき、identity の job の許可だけ外す候補は受け付ける": {
 			base: func() tree { return withIdentityC(s1(env)) }, cand: func() tree { return s1(env) }, ev: evOf(success, failure),
 		},
-		"T5' identity だけ成功のとき、workload の job の許可を外す候補を拒む": {
+		"identity だけ成功のとき、workload の job の許可を外す候補を拒む": {
 			base: func() tree { return withIdentityC(s1(env)) }, cand: func() tree { return dropC(withIdentityC(s1(env))) }, ev: evOf(success, failure), want: errAllowB,
 		},
-		"T6' 完了した attempt に apply の job が無ければ、許可を外す候補を拒む": {
+		"identity の job だけが要る宛先を通さなければ、条件A で identity だけを名指して拒む": {
+			base: func() tree { return s1(env) },
+			cand: func() tree {
+				n := namesOf(env)
+				return s1(env).section(jobHeader(n.planID), "classes = []").section(jobHeader(n.applyID), "classes = []")
+			},
+			ev: evOf(success, success), want: errAllowA, onlyIn: "env/dev/identity",
+			reason: "env/dev/identity: terraform-plan-dev.yaml:dev-identity が iam.example.com を通しません（条件A",
+		},
+		"identity だけ失敗のとき、identity の job の許可を減らす候補を、条件B で identity だけを名指して拒む": {
+			base: func() tree { return withIdentityC(s1(env)) }, cand: func() tree { return s1(env) },
+			ev: evOf(failure, success), want: errAllowB, onlyIn: "env/dev/identity",
+			reason: "env/dev/identity: terraform-plan-dev.yaml:dev-identity が m.example.com を通しません（条件B",
+		},
+		"identity の apply の job だけが無くても拒む": {
+			base: func() tree { return s1(env) }, cand: func() tree { return s1(env) }, ev: evOf(stateAbsent, success), want: errJobAbsent, onlyIn: "env/dev/identity",
+		},
+		"完了した attempt に apply の job が無ければ、許可を外す候補を拒む": {
 			base: func() tree { return s1(env) }, cand: func() tree { return dropC(s1(env)) }, ev: evOf(success, stateAbsent), want: errJobAbsent,
 		},
-		"T6' 完了した attempt に apply の job が無ければ、許可を残す候補も拒む": {
+		"完了した attempt に apply の job が無ければ、許可を残す候補も拒む": {
 			base: func() tree { return s1(env) }, cand: func() tree { return s1(env) }, ev: evOf(stateAbsent, stateAbsent), want: errJobAbsent,
 		},
-		"T7 未完了の attempt では、許可を外す候補を条件B で拒む": {
+		"未完了の attempt では、許可を外す候補を条件B で拒む": {
 			base: func() tree { return s1(env) }, cand: func() tree { return dropC(s1(env)) }, ev: evOf(stateRunning, stateRunning), want: errAllowB,
 		},
-		"T7 未完了の attempt でも、許可を残す候補は受け付ける": {
+		"未完了の attempt でも、許可を残す候補は受け付ける": {
 			base: func() tree { return s1(env) }, cand: func() tree { return s1(env) }, ev: evOf(stateRunning, stateRunning),
 		},
-		"T8 region を module と region_set の両方から外す候補は、外した region の ECR の宛先を名指して拒む": {
+		"region を module と region_set の両方から外す候補は、外した region の ECR の宛先を名指して拒む": {
 			base: func() tree { return regionTree("ap-northeast-1", "us-east-1") }, cand: func() tree { return regionTree("ap-northeast-1") },
 			ev: evOf(success, success), want: errAllowA, reason: "が api.ecr.us-east-1.amazonaws.com を通しません（条件A",
 		},
-		"T8' region の第一段（HCL と型だけ外し、extra で旧 region の宛先を残す）は受け付ける": {
+		"region の第一段（HCL と型だけ外し、extra で旧 region の宛先を残す）は受け付ける": {
 			base: func() tree { return regionTree("ap-northeast-1", "us-east-1") }, cand: regionFirstStage, ev: evOf(success, success),
 		},
-		"T8'' region の第二段は、その root の成功の後なら受け付ける": {
+		"region の第二段は、その root の成功の後なら受け付ける": {
 			base: regionFirstStage, cand: func() tree { return regionTree("ap-northeast-1") }, ev: evOf(success, success),
 		},
-		"T8'' region の第二段は、その root の失敗の後なら拒む": {
+		"region の第二段は、その root の失敗の後なら拒む": {
 			base: regionFirstStage, cand: func() tree { return regionTree("ap-northeast-1") }, ev: evOf(success, failure), want: errAllowB,
 		},
-		"T8p provider の region を変えて東京の宛先も外す候補は、東京の宛先を名指して拒む": {
+		"provider の region を変えて東京の宛先も外す候補は、東京の宛先を名指して拒む": {
 			base: func() tree {
 				return providerTree("ap-northeast-1", "[\"kms.ap-northeast-1.amazonaws.com\", \"kms.us-east-1.amazonaws.com\"]")
 			},
@@ -146,7 +165,14 @@ func Test_judge(t *testing.T) {
 			want:   errAllowA,
 			reason: "が kms.ap-northeast-1.amazonaws.com を通しません",
 		},
-		"T8p provider の region を変えても東京の宛先を保つ候補は受け付ける": {
+		"us-east-1 の宛先だけを許す候補は、基準の provider が us-east-1 なら受け付ける": {
+			base: func() tree {
+				return providerTree("us-east-1", "[\"kms.ap-northeast-1.amazonaws.com\", \"kms.us-east-1.amazonaws.com\"]")
+			},
+			cand: func() tree { return providerTree("us-east-1", "[\"kms.us-east-1.amazonaws.com\"]") },
+			ev:   evOf(success, success),
+		},
+		"provider の region を変えても東京の宛先を保つ候補は受け付ける": {
 			base: func() tree {
 				return providerTree("ap-northeast-1", "[\"kms.ap-northeast-1.amazonaws.com\", \"kms.us-east-1.amazonaws.com\"]")
 			},
@@ -155,90 +181,94 @@ func Test_judge(t *testing.T) {
 			},
 			ev: evOf(success, success),
 		},
-		"T9 class を外して同じ宛先を extra に置く候補は、成功の後に受け付ける": {
+		"class を外して同じ宛先を extra に置く候補は、成功の後に受け付ける": {
 			base: func() tree { return s1(env) }, cand: func() tree { return moveCToExtra(s1(env)) }, ev: evOf(success, success),
 		},
-		"T9 class を外して同じ宛先を extra に置く候補は、失敗の後も受け付ける（実効の許可で比べる）": {
+		"class を外して同じ宛先を extra に置く候補は、失敗の後も受け付ける（実効の許可で比べる）": {
 			base: func() tree { return s1(env) }, cand: func() tree { return moveCToExtra(s1(env)) }, ev: evOf(success, failure),
 		},
-		"T9' includes から外しても、extra が同じ宛先を保てば受け付ける": {
+		"includes から外しても、extra が同じ宛先を保てば受け付ける": {
 			base: includesTree,
 			cand: func() tree {
 				return includesTree().section("class.wl", "hosts = [\"kms.example.com\"]").workloadJobs(env, "classes = [\"wl\"]\nextra = [\"m.example.com\"]")
 			},
 			ev: evOf(success, failure),
 		},
-		"T9' includes から外して同じ宛先を保たなければ拒む": {
+		"includes から外して同じ宛先を保たなければ拒む": {
 			base: includesTree,
 			cand: func() tree { return includesTree().section("class.wl", "hosts = [\"kms.example.com\"]") },
 			ev:   evOf(success, failure), want: errAllowB,
 		},
-		"T9'' module と class を同時に外しても、extra が要る宛先を保てば受け付ける": {
+		"module と class を同時に外しても、extra が要る宛先を保てば受け付ける": {
 			base: func() tree { return s0(env) }, cand: func() tree { return moveCToExtra(s0(env).dropM()) }, ev: evOf(success, success),
 		},
-		"T10 ワイルドカードを具体名へ縮める候補を拒む": {
+		"ワイルドカードを具体名へ縮める候補を拒む": {
 			base: func() tree { return withExtra("*.example.net") }, cand: func() tree { return withExtra("a.example.net") }, ev: evOf(success, failure), want: errAllowB,
 		},
-		"T10 ワイルドカードを深いワイルドカードへ縮める候補を拒む": {
+		"ワイルドカードを深いワイルドカードへ縮める候補を拒む": {
 			base: func() tree { return withExtra("*.example.net") }, cand: func() tree { return withExtra("*.svc.example.net") }, ev: evOf(success, failure), want: errAllowB,
 		},
-		"T10' ワイルドカードを広げる候補は受け付ける": {
+		"ワイルドカードを広げる候補は受け付ける": {
 			base: func() tree { return withExtra("*.svc.example.net") }, cand: func() tree { return withExtra("*.example.net") }, ev: evOf(success, failure),
 		},
-		"T10' 同じ字面のワイルドカードは受け付ける": {
+		"同じ字面のワイルドカードは受け付ける": {
 			base: func() tree { return withExtra("*.example.net") }, cand: func() tree { return withExtra("*.example.net") }, ev: evOf(success, failure),
 		},
-		"T10' 具体名をワイルドカードで保つ候補は受け付ける": {
+		"具体名をワイルドカードで保つ候補は受け付ける": {
 			base: func() tree { return withExtra("a.example.net") }, cand: func() tree { return withExtra("*.example.net") }, ev: evOf(success, failure),
 		},
-		"T10'' apex をワイルドカードだけにする候補を拒む（*. は apex を含まない）": {
+		"apex をワイルドカードだけにする候補を拒む（*. は apex を含まない）": {
 			base: func() tree { return withExtra("example.net") }, cand: func() tree { return withExtra("*.example.net") }, ev: evOf(success, failure), want: errAllowB,
 		},
-		"T10i base の ips だけを外す候補は受け付ける（比べるのはドメインだけ）": {
+		"base の ips だけを外す候補は受け付ける（比べるのはドメインだけ）": {
 			base: func() tree { return s1(env) }, cand: func() tree { return s1(env).section("class.base", "hosts = [\"github.com\"]") }, ev: evOf(success, failure),
 		},
-		"T11 基準の audit の job を block にする候補を拒む": {
+		"基準の audit の job を block にする候補を拒む": {
 			base: func() tree { return s1(env).section(jobHeader(namesOf(env).planWL), "egress_policy = \"audit\"") },
 			cand: func() tree { return s1(env) },
 			ev:   evOf(success, failure), want: errAuditB,
 		},
-		"T12 job を改名して許可を1つ減らす候補を拒む": {
+		"job を改名して許可を1つ減らす候補を拒む": {
 			base: func() tree { return s1(env) }, cand: func() tree { return renamePlanWL(s1(env), "classes = [\"wl\"]") }, ev: evOf(success, failure), want: errAllowB,
 		},
-		"T12 job を改名しても許可を保つ候補は受け付ける": {
+		"job を改名しても許可を保つ候補は受け付ける": {
 			base: func() tree { return s1(env) }, cand: func() tree { return renamePlanWL(s1(env), "classes = [\"wl\", \"c\"]") }, ev: evOf(success, failure),
 		},
-		"T12' identity だけを実行していた job が workload も実行し始め、workload の job の和に足りなければ拒む": {
+		"identity だけを実行していた job が workload も実行し始め、workload の job の和に足りなければ拒む": {
 			base: func() tree { return s1(env) }, cand: func() tree { return identityJobRunsWorkload("classes = [\"idn\", \"wl\"]") }, ev: evOf(success, failure), want: errAllowB,
 		},
-		"T12' identity だけを実行していた job が workload も実行し始め、workload の job の和まで広げれば受け付ける": {
+		"identity だけを実行していた job が workload も実行し始め、workload の job の和まで広げれば受け付ける": {
 			base: func() tree { return s1(env) }, cand: func() tree { return identityJobRunsWorkload("classes = [\"idn\", \"wl\", \"c\"]") }, ev: evOf(success, failure),
 		},
-		"T12'' 新しい job が、許可の違う2つの job の片方の許可だけなら拒む": {
+		"新しい job が、許可の違う2つの job の片方の許可だけなら拒む": {
 			base: twoRunnersTree, cand: func() tree { return renamePlanWL(twoRunnersTree(), "classes = [\"wl\", \"c\"]") }, ev: evOf(success, failure), want: errAllowB,
 		},
-		"T12'' 新しい job が、許可の違う2つの job の和を持てば受け付ける": {
+		"新しい job が、許可の違う2つの job の和を持てば受け付ける": {
 			base: twoRunnersTree, cand: func() tree { return renamePlanWL(twoRunnersTree(), "classes = [\"wl\", \"c\", \"d\"]") }, ev: evOf(success, failure),
 		},
-		"T12'' 和を取る job に audit があれば、新しい block の job を拒む": {
+		"和を取る job に audit があれば、新しい block の job を拒む": {
 			base: func() tree {
 				return twoRunnersTree().section(jobHeader(namesOf(env).planWL), "egress_policy = \"audit\"")
 			},
 			cand: func() tree { return renamePlanWL(twoRunnersTree(), "classes = [\"wl\", \"c\", \"d\"]") },
 			ev:   evOf(success, failure), want: errAuditB,
 		},
-		"T24 受付を起動しない基準の木でも、両 root の成功なら条件A だけで受け付ける": {
+		"受付を起動しない基準の木でも、両 root の成功なら条件A だけで受け付ける": {
 			base: unwiredTree, cand: func() tree { return s1(env) }, ev: evOf(success, success),
 		},
-		"T24 受付を起動しない基準の木で workload が失敗なら、許可を変えない候補も拒む": {
+		"受付を起動しない基準の木で両 root が成功でも、要る宛先を通さない候補は条件A で拒む": {
+			base: unwiredTree, cand: func() tree { return s1(env).workloadJobs(env, "classes = [\"c\"]") }, ev: evOf(success, success),
+			want: errAllowA, onlyIn: "env/dev", reason: "env/dev: terraform-plan-dev.yaml:dev-workload が kms.example.com を通しません（条件A",
+		},
+		"受付を起動しない基準の木で workload が失敗なら、許可を変えない候補も拒む": {
 			base: unwiredTree, cand: func() tree { return s1(env) }, ev: evOf(success, failure), want: errNotWired,
 		},
-		"T24 受付を起動しない基準の木で attempt が未完了なら、許可を変えない候補も拒む": {
+		"受付を起動しない基準の木で attempt が未完了なら、許可を変えない候補も拒む": {
 			base: unwiredTree, cand: func() tree { return s1(env) }, ev: evOf(stateRunning, stateRunning), want: errNotWired,
 		},
 	}
 	for _, step := range []string{"if: ${{ always() }}", "continue-on-error: true"} {
-		cases["T24' 受付の step に "+step+" を持つ基準の木は受付を起動する形と読まない"] = tc{
+		cases["受付の step に "+step+" を持つ基準の木は受付を起動する形と読まない"] = tc{
 			base: func() tree {
 				tr := s1(env)
 				tr[".github/workflows/deploy-gate-dev.yaml"] = gateFile(env, sourceStep, strings.Replace(egressStep, "        run: make promotion", "        "+step+"\n        run: make promotion", 1))
@@ -247,7 +277,7 @@ func Test_judge(t *testing.T) {
 			cand: func() tree { return s1(env) }, ev: evOf(success, failure), want: errNotWired,
 		}
 	}
-	cases["T24' 受付の step が別の job に在る基準の木は受付を起動する形と読まない"] = tc{
+	cases["受付の step が別の job に在る基準の木は受付を起動する形と読まない"] = tc{
 		base: func() tree {
 			tr := s1(env)
 			tr[".github/workflows/deploy-gate-dev.yaml"] = workflowFile(wfJob(gateJobPrefix+env, sourceStep), wfJob("other", egressStep))
@@ -270,8 +300,29 @@ func Test_judge(t *testing.T) {
 			require.ErrorIs(t, err, c.want)
 			assert.True(t, isReject(err) || xerrors.Is(err, errJobAbsent))
 			assert.Contains(t, reasonsOf(vs), c.reason)
+			if c.onlyIn != "" {
+				for _, v := range vs {
+					if v.dir == c.onlyIn {
+						assert.NotEmpty(t, v.reasons, v.dir)
+					} else {
+						assert.Empty(t, v.reasons, v.dir)
+					}
+				}
+			}
 		})
 	}
+
+	t.Run("片方の root の apply の job が無ければ、もう片方は照らさずに unjudged と記録する", func(t *testing.T) {
+		t.Parallel()
+		vs, err := judged(t, s1(env), dropC(s1(env)), evOf(success, stateAbsent))
+		require.ErrorIs(t, err, errJobAbsent)
+		require.Len(t, vs, 2)
+		assert.Equal(t, ruleNone, vs[0].rule)
+		assert.Empty(t, vs[0].reasons)
+		got := report(testPR, otherTip, outcome{tip: tipSHA, ev: evOf(success, stateAbsent), treesRead: true, roots: vs})
+		assert.Contains(t, got, "promotion-egress: env/dev/identity success - unjudged\n")
+		assert.Contains(t, got, "promotion-egress: env/dev absent - reject\n")
+	})
 
 	t.Run("片方だけ成功のとき、成功の root は条件A、不成功の root は条件A+B を記録する", func(t *testing.T) {
 		t.Parallel()

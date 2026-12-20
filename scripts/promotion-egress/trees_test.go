@@ -214,7 +214,11 @@ func Test_verifyTree(t *testing.T) {
 		git := func(string, ...string) ([]byte, error) {
 			return []byte("160000 commit " + tipSHA + "\tenv/dev/sub\x00"), nil
 		}
-		require.ErrorIs(t, verifyTree(git, t.TempDir(), tipSHA, t.TempDir()), errTree)
+		out := t.TempDir()
+		tree{"env/dev/sub": ""}.writeTo(t, out)
+		err := verifyTree(git, t.TempDir(), tipSHA, out)
+		require.ErrorIs(t, err, errTree)
+		assert.Contains(t, err.Error(), "data として読めません", "項目の種類で落ちる")
 	})
 }
 
@@ -265,23 +269,23 @@ func Test_readTree(t *testing.T) {
 	}
 	n := namesOf(env)
 	cases := map[string]tc{
-		"T16 宣言に env の root が無ければ拒む": {base: true, want: errNoRoot, tree: func() tree {
+		"宣言に env の root が無ければ拒む": {base: true, want: errNoRoot, tree: func() tree {
 			tr := s1(env)
 			tr[".github/workflows/"+n.planWF] = workflowFile(wfJob("dev-identity", runStep("make ci-plan-dev-identity RUNNER_MODE=host")))
 			tr[".github/workflows/"+n.applyWF] = workflowFile(wfJob("apply-dev-identity", runStep("make ci-apply-dev-identity RUNNER_MODE=host")))
 			return tr.section(rootHeader("env/dev"), "").section(jobHeader(n.planWL), "").section(jobHeader(n.applyWL), "")
 		}},
-		"T16 root の型が0件なら拒む": {base: true, want: egressdecl.ErrNoTypes, tree: func() tree {
+		"root の型が0件なら拒む": {base: true, want: egressdecl.ErrNoTypes, tree: func() tree {
 			tr := s1(env)
 			tr["env/dev/main.tf"] = "locals {}\n"
 			return tr
 		}},
-		"T16 型は在るが、完全な型名の hosts = [] だけで宛先が0件なら拒む": {base: true, want: errNoHosts, tree: func() tree {
+		"型は在るが、完全な型名の hosts = [] だけで宛先が0件なら拒む": {base: true, want: errNoHosts, tree: func() tree {
 			tr := s1(env)
 			tr["env/dev/main.tf"] = "data \"aws_none\" \"n\" {}\n"
 			return tr.section("type.aws_none", "hosts = []")
 		}},
-		"T16 候補で root の Terraform を実行する job が0件なら拒む": {base: false, want: errNoRunner, tree: func() tree {
+		"候補で root の Terraform を実行する job が0件なら拒む": {base: false, want: errNoRunner, tree: func() tree {
 			tr := s1(env)
 			tr[cientry.Makefile] = defaultCIMake(env, [3]string{cientry.Unlock, env, "workload"})
 			tr[".github/workflows/"+n.planWF] = workflowFile(wfJob("dev-identity", runStep("make ci-plan-dev-identity RUNNER_MODE=host")))
@@ -291,11 +295,11 @@ func Test_readTree(t *testing.T) {
 				section(jobHeader("terraform-unlock-dev.yaml:unlock-dev-workload"), "classes = []").
 				section(rootHeader("env/dev"), jobsLine("terraform-unlock-dev.yaml:unlock-dev-workload"))
 		}},
-		"T16 基準で apply の job が0件なら拒む":         {base: true, want: errApplyJob, tree: func() tree { return withoutApplyWL(s1(env)) }},
-		"T16 基準で apply の入口を2つの job が実行すれば拒む":  {base: true, want: errApplyJob, tree: func() tree { return withTwoApplyWL(s1(env)) }},
-		"T12a 候補で apply の job を消せば拒む":         {base: false, want: errApplyJob, tree: func() tree { return withoutApplyWL(s1(env)) }},
-		"T12a 候補で apply の入口を2つの job が実行すれば拒む": {base: false, want: errApplyJob, tree: func() tree { return withTwoApplyWL(s1(env)) }},
-		"T12b apply の job が無く、入口の名前を run: でない行に持つ job だけなら拒む": {base: true, want: errApplyJob, tree: func() tree {
+		"基準で apply の job が0件なら拒む":        {base: true, want: errApplyJob, tree: func() tree { return withoutApplyWL(s1(env)) }},
+		"基準で apply の入口を2つの job が実行すれば拒む": {base: true, want: errApplyJob, tree: func() tree { return withTwoApplyWL(s1(env)) }},
+		"候補で apply の job を消せば拒む":         {base: false, want: errApplyJob, tree: func() tree { return withoutApplyWL(s1(env)) }},
+		"候補で apply の入口を2つの job が実行すれば拒む": {base: false, want: errApplyJob, tree: func() tree { return withTwoApplyWL(s1(env)) }},
+		"apply の job が無く、入口の名前を run: でない行に持つ job だけなら拒む": {base: true, want: errApplyJob, tree: func() tree {
 			return withNoteJob(withoutApplyWL(s1(env)))
 		}},
 		"2つの root の apply の job の workflow が違えば拒む": {base: true, want: errApplyJob, tree: func() tree {
@@ -331,22 +335,22 @@ func Test_readTree(t *testing.T) {
 				strings.Replace(wfJob("apply-dev-workload", runStep("make ci-apply-dev-workload RUNNER_MODE=host")), "    runs-on:", "    strategy:\n      matrix:\n        x: [1]\n    runs-on:", 1))
 			return tr
 		}},
-		"T17 候補の宣言を解釈できなければ拒む": {base: false, want: egressdecl.ErrSSOTSyntax, tree: func() tree {
+		"候補の宣言を解釈できなければ拒む": {base: false, want: egressdecl.ErrSSOTSyntax, tree: func() tree {
 			tr := s1(env)
 			tr[egressdecl.File] += "\nnot toml\n"
 			return tr
 		}},
-		"T17 候補の workflow が ci.mk に無い入口を呼べば拒む": {base: false, want: errRead, tree: func() tree {
+		"候補の workflow が ci.mk に無い入口を呼べば拒む": {base: false, want: errRead, tree: func() tree {
 			tr := s1(env)
 			tr[cientry.Makefile] = ciMake([3]string{cientry.Plan, env, "workload"}, [3]string{cientry.Apply, env, "identity"}, [3]string{cientry.Apply, env, "workload"})
 			return tr
 		}},
-		"T8q 基準の provider の region が0個なら拒む": {base: true, want: errRead, tree: func() tree {
+		"基準の provider の region が0個なら拒む": {base: true, want: egressdecl.ErrRegionUnknown, tree: func() tree {
 			tr := providerTree("ap-northeast-1", "[\"kms.ap-northeast-1.amazonaws.com\"]")
 			tr["env/dev/main.tf"] = "resource \"aws_kms_key\" \"k\" {}\n"
 			return tr
 		}},
-		"T8q 基準の provider の region が2個なら拒む": {base: true, want: errRead, tree: func() tree {
+		"基準の provider の region が2個なら拒む": {base: true, want: egressdecl.ErrRegionNotOne, tree: func() tree {
 			tr := providerTree("ap-northeast-1", "[\"kms.ap-northeast-1.amazonaws.com\"]")
 			tr["env/dev/main.tf"] = "provider \"aws\" {\n  region = \"ap-northeast-1\"\n}\nprovider \"aws\" {\n  alias  = \"u\"\n  region = \"us-east-1\"\n}\nresource \"aws_kms_key\" \"k\" {}\n"
 			return tr

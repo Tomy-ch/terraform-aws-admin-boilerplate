@@ -97,10 +97,18 @@ func Test_readEvidence(t *testing.T) {
 		require.ErrorIs(t, err, ghactions.ErrNoApply)
 	})
 
+	t.Run("問う先頭の SHA が run の記録と違えば、その run を証拠にしない", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld(env, "develop", tipSHA)
+		_, err := readEvidence(w.api(), "develop", otherTip, factsOf(t, s1(env), env, true))
+		require.ErrorIs(t, err, ghactions.ErrNoApply)
+		assert.Zero(t, w.jobsCalls())
+	})
+
 	t.Run("run が2件なら ErrManyApplies", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld(env, "develop", tipSHA)
-		w.runs = append(w.runs, runRow{id: 501, attempt: 1, status: "completed"})
+		w.runs = append(w.runs, runRow{id: 501, attempt: 1, status: "completed", sha: tipSHA})
 		_, err := readEvidence(w.api(), "develop", tipSHA, factsOf(t, s1(env), env, true))
 		require.ErrorIs(t, err, ghactions.ErrManyApplies)
 	})
@@ -112,7 +120,7 @@ func Test_readEvidence(t *testing.T) {
 		"同名の apply の job が2件": {mutate: func(w *world) {
 			w.jobsBody = `{"total_count": 2, "jobs": [{"name": "apply-dev-workload", "status": "completed", "conclusion": "success", "run_attempt": 1}, {"name": "apply-dev-workload", "status": "completed", "conclusion": "success", "run_attempt": 1}]}`
 		}},
-		"run の記録が問いと違う": {mutate: func(w *world) { w.runs[0].sha = otherTip }},
+		"run の記録が問いと違う": {mutate: func(w *world) { w.runs[0].sha, w.runs[0].forced = otherTip, true }},
 	} {
 		t.Run(""+name+"なら読めない誤り", func(t *testing.T) {
 			t.Parallel()
@@ -190,10 +198,11 @@ func Test_confirm(t *testing.T) {
 	})
 
 	for name, mutate := range map[string]func(w *world){
-		"T15 判定の間に先頭が進む":                func(w *world) { w.tips = []string{otherTip} },
-		"T15 attempt が増える":              func(w *world) { w.runs[0].attempt = 2 },
-		"T15 job の結果が変わる":               func(w *world) { w.jobs["apply-dev-workload"] = "failure" },
-		"T7' 読み直しで未完了から完了へ変わる（job を読む）": nil,
+		"判定の間に先頭が進む":                func(w *world) { w.tips = []string{otherTip} },
+		"attempt が増える":              func(w *world) { w.runs[0].attempt = 2 },
+		"job の結果が変わる":               func(w *world) { w.jobs["apply-dev-workload"] = "failure" },
+		"run の id だけが変わる":           func(w *world) { w.runs[0].id = 501 },
+		"読み直しで未完了から完了へ変わる（job を読む）": nil,
 	} {
 		t.Run(name+"なら拒む", func(t *testing.T) {
 			t.Parallel()
@@ -210,6 +219,15 @@ func Test_confirm(t *testing.T) {
 			require.ErrorIs(t, confirm(w.api(), "develop", ev, base), errMoved)
 		})
 	}
+
+	t.Run("両 root が running のまま status だけ queued から in_progress へ変われば拒む", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld(env, "develop", tipSHA)
+		w.runs[0].status = "queued"
+		ev, base := read(t, w)
+		w.runs[0].status = "in_progress"
+		require.ErrorIs(t, confirm(w.api(), "develop", ev, base), errMoved)
+	})
 
 	t.Run("読み直しで run が無くなれば、その誤りを返す", func(t *testing.T) {
 		t.Parallel()
