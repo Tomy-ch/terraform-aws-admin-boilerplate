@@ -2427,12 +2427,86 @@ test_violation_inspector_code_regions if {
 }
 
 # enable_in_regions が正しいときに、disable_in_regions が空でないことだけで落ちる。
+# sample:replace-begin
 test_violation_inspector_disable_regions_alone if {
 	v := {"enable_in_regions": {"@@assign": used_regions}, "disable_in_regions": {"@@assign": ["us-west-1"]}}
 	msgs := inspector_msgs(inspector_input(with_enablement("ec2_scanning", v)), decl)
-	only(msgs, "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions が空ではありません")
+	only(msgs, "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions が [] と違います")
 }
 
+# sample:replace-with
+# = test_violation_inspector_disable_regions_alone if {
+# = 	v := {"enable_in_regions": {"@@assign": used_regions}, "disable_in_regions": {"@@assign": ["us-west-1"]}}
+# = 	msgs := inspector_msgs(inspector_input(with_enablement("ec2_scanning", v)), decl)
+# = 	only(msgs, "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions が空ではありません")
+# = }
+# sample:replace-end
+
+# sample:begin
+# このリポジトリの開発に使う組織の止める形（security-tooling/ADR-0401 の「このリポジトリの運用」）: 有効にするリージョンを
+# すべて空にし、点検の間に有効にするリージョンを無効にするリージョンへ移す。
+inspector_stop(regions) := {"enable_in_regions": {"@@assign": []}, "disable_in_regions": {"@@assign": regions}}
+
+stopped_inspector_doc := {"inspector": {"enablement": {
+	"ec2_scanning": inspector_stop(used_regions),
+	"ecr_scanning": inspector_stop(used_regions),
+	"lambda_standard_scanning": object.union(inspector_stop(used_regions), {"lambda_code_scanning": inspector_stop(used_regions)}),
+}}}
+
+stopped_enablement := stopped_inspector_doc.inspector.enablement
+
+with_stopped(k, v) := {"inspector": {"enablement": with_key(stopped_enablement, k, v)}}
+
+test_pass_sample_inspector_stopped if {
+	count(inspector_msgs(inspector_input(stopped_inspector_doc), decl)) == 0
+}
+
+# 止める形でも、無効にするリージョンは宣言の used_regions を読み、Lambda code は提供の無いリージョンを引く。
+test_pass_sample_inspector_stopped_follows_declared_used_regions if {
+	doc := {"inspector": {"enablement": {
+		"ec2_scanning": inspector_stop(["us-east-1", "us-west-1"]),
+		"ecr_scanning": inspector_stop(["us-east-1", "us-west-1"]),
+		"lambda_standard_scanning": object.union(inspector_stop(["us-east-1", "us-west-1"]), {"lambda_code_scanning": inspector_stop(["us-east-1"])}),
+	}}}
+	count(org13(inspector_msgs(inspector_input(doc), west_decl))) == 0
+}
+
+# 1つの scan type だけを止める形（または点検の間の形）にした混在は、その scan type か、止めていない側の不一致で落ちる。
+test_violation_sample_inspector_mixed if {
+	every name in ["ec2_scanning", "ecr_scanning"] {
+		msgs := org13(inspector_msgs(inspector_input(with_enablement(name, inspector_stop(used_regions))), decl))
+		count(msgs) == 2
+		every m in msgs {
+			startswith(m, sprintf("[PLAN-ORG-13] inspector-scans の %s の ", [name]))
+		}
+	}
+	msgs := org13(inspector_msgs(inspector_input(with_stopped("ec2_scanning", inspector_scan(used_regions))), decl))
+	count(msgs) > 0
+	every m in msgs {
+		not startswith(m, "[PLAN-ORG-13] inspector-scans の ec2_scanning ")
+	}
+}
+
+# 止める形で、無効にするリージョンの不足・余分・提供の無いリージョンの混入と、有効と無効がどちらも空の形を拒む。
+test_violation_sample_inspector_stopped_regions if {
+	every v in [
+		inspector_stop(["ap-northeast-1"]),
+		inspector_stop(default_regions.aws),
+		inspector_stop([]),
+	] {
+		only(org13(inspector_msgs(inspector_input(with_stopped("ec2_scanning", v)), decl)), "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions が")
+	}
+	code_doc := with_stopped("lambda_standard_scanning", object.union(inspector_stop(used_regions), {"lambda_code_scanning": inspector_stop(default_regions.aws)}))
+	only(org13(inspector_msgs(inspector_input(code_doc), decl)), "[PLAN-ORG-13] inspector-scans の lambda_standard_scanning.lambda_code_scanning の disable_in_regions が")
+	empty := {"inspector": {"enablement": {
+		"ec2_scanning": inspector_stop([]),
+		"ecr_scanning": inspector_stop([]),
+		"lambda_standard_scanning": object.union(inspector_stop([]), {"lambda_code_scanning": inspector_stop([])}),
+	}}}
+	count(org13(inspector_msgs(inspector_input(empty), decl))) == 4
+}
+
+# sample:end
 # 期待は宣言の used_regions を読む。東京の写しを直書きした実装を、別の使うリージョンの宣言で落とす。us-west-1 は
 # テストの宣言で Lambda code の提供の無いリージョンなので、code は us-east-1 だけになる。
 west_decl := json.patch(decl, [{"op": "replace", "path": "/unused_regions/used_regions", "value": ["us-east-1", "us-west-1"]}])
