@@ -30,6 +30,7 @@ Lambda code scanning は、Inspector が提供するリージョンが限られ�
    | Lambda code（`lambda_standard_scanning.lambda_code_scanning`） | 使うリージョンのうち、Lambda code scanning を提供するもの（提供するリージョン: ap-northeast-1・ap-southeast-1・ap-southeast-2・eu-central-1・eu-north-1・eu-west-1・eu-west-2・us-east-1・us-east-2・us-west-2） |
 
    Code Security（`code_repository_scanning`）と AMI（`ami_scanning`）は、policy に書かない。有効にも無効にも固定しない。無効にするリージョンは、どの scan type にも書かない。
+   このリポジトリの開発に使う組織では、月に1回の点検の間のほかは、上の表の scan type をすべて止める。表の「有効にするリージョン」を無効にするリージョンに書き、有効にするリージョンを空にする（「このリポジトリの運用（公式推奨からの逸脱）」）。 <!-- sample:line -->
 3. scan の設定（scan mode、deep inspection の path、ECR の再スキャンの期間）と抑止の filter は、既定のままとする。このユースケースは、Inspector の resource を置かない。委任管理者の組織の設定（新しいアカウントの自動の有効化）、メンバーの関連づけ、アカウントごとの有効化も置かない。
 4. finding は、委任管理者である security のアカウントの Inspector に集まる。finding の通知は置かない。
 5. scan を止める操作と、finding を隠す操作の拒否は、security-tooling/ADR-0201 (detection-stop-denied-by-scp) が持つ。
@@ -54,6 +55,39 @@ repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。照らし�
 - 見直し条件: 末尾の「見直し条件」の節
 
 同じ行のうち、外れないもの: "Amazon Inspector MUST be enabled for all member accounts."（付け先はメンバーのすべてを覆う）、"Amazon Inspector MUST be automatically enabled for any new member account."（OU への付けで満たす。新しく加わったアカウントへの効き目は観測していない。organization-baseline/ADR-0101 の保証範囲）、"The Amazon Inspector delegated administrator MUST be set to the Security Tooling account."、"Amazon Inspector EC2 vulnerability scanning SHOULD be enabled."、"Amazon Inspector ECR image vulnerability scanning SHOULD be enabled."、"Amazon Inspector Lambda function and layers vulnerability scanning SHOULD be enabled."（3つとも、使うリージョンのすべてで有効にする。決定2。使うリージョンの外で有効にしないことは repository-wide/ADR-0209 の逸脱が持つ）。この行は member accounts を言い、管理アカウントを範囲に入れないこと（決定6）は外れない。
+
+<!-- sample:begin -->
+## このリポジトリの運用（公式推奨からの逸脱）
+
+この節は、このリポジトリの開発に使う組織にだけ当たる。決定2 の有効と無効の向きについて、この節が決定2 に優先する。
+
+1. 月に1回の点検の間は、決定2 のとおり有効にする。
+2. 点検の間のほかは、決定2 の表の scan type のそれぞれについて、表の「有効にするリージョン」を無効にするリージョン（`disable_in_regions`）に書き、有効にするリージョン（`enable_in_regions`）を空にする。Lambda code は、提供の無いリージョンを書かない。
+3. 切り替えは、policy の中身だけで行う。付け先と policy の数は変えない（organization-baseline/ADR-0101 決定13）。Inspector の API で個々のアカウントを止める経路は、policy が持つ scan type には無い（Context）。
+4. 置く変更と戻す変更は、それぞれ1つの Pull Request で、管理アカウントの identity root の CI の apply が適用する。
+
+repository-wide/ADR-0207 決定11 の記録。
+
+- 外れる公式推奨: 上の「外れないもの」の "Amazon Inspector MUST be enabled for all member accounts."、"Amazon Inspector MUST be automatically enabled for any new member account."、EC2・ECR・Lambda function and layers の vulnerability scanning の SHOULD と、Lambda code scanning の SHOULD（提供の在るリージョン）。点検の間のほかは、どれも満たさない
+- 外れる理由: この組織は開発と検証のための組織で、Inspector を常時有効にする費用を出さない。走査の結果は、月に1回の点検で読む
+- ユースケース上の制約: policy が持つ scan type は、委任管理者もメンバーも Inspector の API で止められない（Context）。止める経路は policy の中身だけである
+- 影響
+  - security: 点検の間のほかは、EC2・ECR・Lambda の脆弱性の走査が無い。`image-registry` の registry の走査（image-registry/ADR-0301）も止まる
+  - availability: 影響しない
+  - cost: policy が持つ scan type の、付け先の下のアカウントの、使うリージョンの課金は、点検の間に限られる。Code Security・AMI と、管理アカウント（決定6）と、使うリージョンの外の課金は、この切り替えで止まらない
+  - 止めた間と戻した後の、ECR の registry のスキャンの設定（account-baseline/ADR-0104）の値は、保証しない
+  - 新しいメンバーのアカウントの workload root の最初の apply は、点検の間に行う（account-baseline/ADR-0104 決定4 の前提が、止める間は成り立たない）
+- 代替案
+  - 常時有効にする: 費用を常時出すことになる
+  - policy を外す: 外しても Inspector は止まらない（有効化の policy は状態を配るだけで、外しても状態は残る）。付け先を変える変更は、付けた後の読み取りの確かめを伴う（organization-baseline/ADR-0101 決定4）
+- 見直し条件
+  - 月に1回の点検をやめるとき
+  - Inspector を常時有効にする費用を出すと決めたとき
+
+保証すること: policy の文書が、点検の間の形（決定2 のとおり）と止める間の形のどちらかちょうどに一致し、scan type とリージョンの混在が無いこと（organization-baseline の Unit Test と Policy Test `PLAN-ORG-13`）。
+
+保証しないこと: 止める形の policy が、付けた範囲のアカウントで実際に走査を止めること。戻した後に走査が再開すること。点検の間に走査が終わること。
+<!-- sample:end -->
 
 ## 検討した代替案
 
@@ -89,6 +123,7 @@ policy が持つ scan type は、委任管理者の側から変えられない�
 ## 保証範囲
 
 - 保証すること: policy の文書の scan type とリージョンが、決定2 と一致すること（`organization-baseline` の Unit Test と Policy Test。organization-baseline/ADR-0101 の検証方法）
+  - このリポジトリの開発に使う組織では、点検の間のほかは、決定2 と一致する代わりに「このリポジトリの運用（公式推奨からの逸脱）」の止める形と一致すること <!-- sample:line -->
 - 保証しないこと: policy が、付けた範囲のアカウントとリージョンで、実際に Inspector を有効にすること。有効になるまでの時間。付けた後の確認は人が行う
 - 保証しないこと: finding が security のアカウントに集まること（AWS のサービスの仕様に依る。確認の入口は finding の集約を読まない）
 - 保証しないこと: 提供の無いリージョンの Lambda code scanning。管理アカウントの Inspector
@@ -99,6 +134,7 @@ policy が持つ scan type は、委任管理者の側から変えられない�
 
 - 文書の形: `organization-baseline` の Unit Test（policy の文書の完全一致）と Policy Test（`plan.organization_baseline_scp`）
 - 実環境: 付けた後に、人が `make setup-organization-baseline-inspector-check` で、範囲のアカウントの実効の policy と、Inspector の API で読んだ scan type ごとの状態を見る（organization-baseline/ADR-0101 の検証方法）
+  - このリポジトリの開発に使う組織では、入口は、宣言の形（点検の間か、止める間か）に合わせて実効の policy と状態を見る <!-- sample:line -->
 
 ## 影響
 
