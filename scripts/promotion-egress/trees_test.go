@@ -11,7 +11,6 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/egressdecl"
-	"terraform-aws-boilerplate/scripts/lib/egressgate"
 	"terraform-aws-boilerplate/scripts/lib/gittree"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -466,14 +465,14 @@ func Test_wiredGate(t *testing.T) {
 		"受付の step が無い":              {file: gateFile(env, sourceStep), want: false},
 		"受付の step が出所の検査より前":        {file: gateFile(env, egressStep, sourceStep), want: false},
 		"受付の step が2つ":              {file: gateFile(env, sourceStep, egressStep, egressStep), want: false},
-		"受付の step が別の job":          {file: workflowFile(wfJob(egressgate.JobPrefix+env, sourceStep), wfJob("other", egressStep)), want: false},
+		"受付の step が別の job":          {file: gateFile(env, sourceStep) + wfJob("other", egressStep), want: false},
 		"job が if: を持つ":             {file: strings.Replace(gateFile(env), "    runs-on:", "    if: false\n    runs-on:", 1), want: false},
 		"job が actions: read を持たない": {file: strings.Replace(gateFile(env), "      actions: read\n", "", 1), want: false},
 		"job が needs: を持つ（依存の skip で job ごと skip される）": {file: strings.Replace(gateFile(env), "    runs-on:", "    needs: [other]\n    runs-on:", 1), want: false},
 		"job が continue-on-error": {file: strings.Replace(gateFile(env), "    runs-on:", "    continue-on-error: true\n    runs-on:", 1), want: false},
 		"受付の step が if: を持つ":      {file: gateFile(env, sourceStep, strings.Replace(egressStep, "        run:", "        if: false\n        run:", 1)), want: false},
 		"受付の step の env の値が違う":    {file: gateFile(env, sourceStep, strings.Replace(egressStep, "${{ github.base_ref }}", "develop", 1)), want: false},
-		"別の env の job 名":          {file: workflowFile(wfJob(egressgate.JobPrefix+"stg", sourceStep, egressStep)), want: false},
+		"別の env の job 名":          {file: gateFile("stg"), want: false},
 		"受付の入口に引数を足した run":        {file: gateFile(env, sourceStep, strings.Replace(egressStep, "RUNNER_MODE=host", "RUNNER_MODE=host X=1", 1)), want: false},
 	}
 	for name, c := range cases {

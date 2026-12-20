@@ -76,6 +76,16 @@ func Test_egressFindings(t *testing.T) {
 		assert.Empty(t, egressFindings(egressBranches, "wf", docs, map[string]bool{"deploy-gate-prd.yaml": true}))
 	})
 
+	t.Run("先行を名指さない宛先でも受付の step が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		docs := egressDocs(t, egressWorkflow("prd", egressPerms, egressSourceStep, egressOrderStep, egressGateStep))
+		docs["deploy-gate-dev.yaml"] = parsed(t, "wf/deploy-gate-dev.yaml", egressWorkflow("dev", egressPerms, egressSourceStep))
+		got := egressFindings(egressBranches, "wf", docs, nil)
+		require.Len(t, got, 1)
+		assert.Equal(t, "wf/deploy-gate-dev.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "の step がちょうど1つ要ります（実際: 0）")
+	})
+
 	for name, c := range map[string]struct{ src, want string }{
 		"受付の step が無い":                {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressOrderStep), want: "の step がちょうど1つ要ります（実際: 0）"},
 		"受付の step が if: の下にある":        {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressOrderStep, strings.Replace(egressGateStep, "        run:", "        if: ${{ always() }}\n        run:", 1)), want: "step に if: を置けません"},
