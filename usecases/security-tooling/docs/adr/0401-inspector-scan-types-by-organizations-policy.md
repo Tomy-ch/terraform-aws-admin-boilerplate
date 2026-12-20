@@ -64,7 +64,7 @@ repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。照らし�
 1. 月に1回の点検の間は、決定2 のとおり有効にする。
 2. 点検の間のほかは、決定2 の表の scan type のそれぞれについて、表の「有効にするリージョン」を無効にするリージョン（`disable_in_regions`）に書き、有効にするリージョン（`enable_in_regions`）を空にする。Lambda code は、提供の無いリージョンを書かない。
 3. 切り替えは、policy の中身だけで行う。付け先と policy の数は変えない（organization-baseline/ADR-0101 決定13）。Inspector の API で個々のアカウントを止める経路は、policy が持つ scan type には無い（Context）。
-4. 置く変更と戻す変更は、それぞれ1つの Pull Request で、管理アカウントの identity root の CI の apply が適用する。
+4. 置く変更と戻す変更は、それぞれ1つの Pull Request で、organization-baseline と account-baseline の切り替えを一緒に変える。管理アカウントの identity root の CI の apply を先に、5つのアカウントの workload root の apply を後に当てる（account-baseline/ADR-0104 の「このリポジトリの運用」）。
 
 repository-wide/ADR-0207 決定11 の記録。
 
@@ -75,7 +75,7 @@ repository-wide/ADR-0207 決定11 の記録。
   - security: 点検の間のほかは、EC2・ECR・Lambda の脆弱性の走査が無い。`image-registry` の registry の走査（image-registry/ADR-0301）も止まる
   - availability: 影響しない
   - cost: policy が持つ scan type の、付け先の下のアカウントの、使うリージョンの課金は、点検の間に限られる。Code Security・AMI と、管理アカウント（決定6）と、使うリージョンの外の課金は、この切り替えで止まらない
-  - 止めた間と戻した後の、ECR の registry のスキャンの設定（account-baseline/ADR-0104）の値は、保証しない
+  - 止める間、Inspector は ECR の registry のスキャンの設定を `BASIC` に変える。account-baseline は止める間 `BASIC` を宣言する（account-baseline/ADR-0104 の「このリポジトリの運用」）。戻した後に Inspector が `ENHANCED` に戻すかは保証しない
   - 新しいメンバーのアカウントの workload root の最初の apply は、点検の間に行う（account-baseline/ADR-0104 決定4 の前提が、止める間は成り立たない）
 - 代替案
   - 常時有効にする: 費用を常時出すことになる
