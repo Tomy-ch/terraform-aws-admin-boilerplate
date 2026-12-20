@@ -48,7 +48,7 @@
 
 ## 人が先に行うこと
 
-- Slack の workspace を、そのアカウントの Chatbot のコンソールで認可し、team ID と channel ID を env の値に書く。認可は OAuth で、コマンドにできない。7つのアカウントそれぞれで要る。workspace の持ち主と、通知を見る channel は利用者が決める。手順は [`docs/setup/ops-notification.md`](../../docs/setup/ops-notification.md)
+- Slack の workspace を、そのアカウントの Chatbot のコンソールで認可し、team ID と channel ID を env の値に書く。認可は OAuth で、コマンドにできない。6つのアカウントそれぞれで要る。workspace の持ち主と、通知を見る channel は利用者が決める。手順は [`docs/setup/ops-notification.md`](../../docs/setup/ops-notification.md)
 - 認可の前に apply すると、Chatbot の構成の作成が失敗する見込みである（確かめていない）
 - 同じアカウントの identity root を先に apply する。Chatbot の service-linked role（`AWSServiceRoleForAWSChatbot`）は identity root の `deployment-identity` が作り、このユースケースは作らずに名前で読む。無ければ plan で落ちる（[ops-notification/ADR-0201](docs/adr/0201-chat-destination-read-only.md) 決定9）
 
