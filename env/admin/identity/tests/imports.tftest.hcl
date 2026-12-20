@@ -212,7 +212,7 @@ run "admin_identity_center" {
 
   assert {
     condition     = keys(module.organization_baseline.bootstrapping_account_ids) == []
-    error_message = "管理アカウントの identity root が、立ち上げにアカウントを入れています（6つのメンバーアカウントはすべて閉じたまま）。"
+    error_message = "管理アカウントの identity root が、立ち上げにアカウントを入れています（5つのメンバーアカウントはすべて閉じたまま）。"
   }
 
   # organization-baseline のインスタンスと、割当を置くメンバーアカウントだけが、deployment-identity の Identity Center の権限へ届くこと。
