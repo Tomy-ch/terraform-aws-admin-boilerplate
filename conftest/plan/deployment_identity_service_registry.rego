@@ -289,7 +289,20 @@ owned_key_read(r, s) if {
 
 deny contains msg if {
 	some [r, s, x, id] in pattern_hits
-	msg := sprintf("%s %s: %s の %s が、引き継ぐ資源に当たる pattern %s に許します。引き継ぐ資源は完全な ARN の期待の文だけで許してください", [id, r.document.path, r.document.address, object.get(s, "Sid", ""), x])
+	id == "[PLAN-SRG-06]"
+	msg := sprintf("[PLAN-SRG-06] %s: %s の %s が、引き継ぐ資源に当たる pattern %s に許します。引き継ぐ資源は完全な ARN の期待の文だけで許してください", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
+}
+
+deny contains msg if {
+	some [r, s, x, id] in pattern_hits
+	id == "[PLAN-SRG-07]"
+	msg := sprintf("[PLAN-SRG-07] %s: %s の %s が、引き継ぐ資源に当たる pattern %s に許します。引き継ぐ資源は完全な ARN の期待の文だけで許してください", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
+}
+
+deny contains msg if {
+	some [r, s, x, id] in pattern_hits
+	id == "[PLAN-SRG-09]"
+	msg := sprintf("[PLAN-SRG-09] %s: %s の %s が、引き継ぐ資源に当たる pattern %s に許します。引き継ぐ資源は完全な ARN の期待の文だけで許してください", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
 }
 
 pair_resources(pair) := {pair.repository, pair.key, pair.role}
@@ -375,17 +388,55 @@ deny contains msg if {
 deny contains msg if {
 	some r in service_docs
 	pair := pair_of(r)
-	some g in expected_groups(pair, r.document.address) - actual_groups(r, pair)
+	some g in (expected_groups(pair, r.document.address) - actual_groups(r, pair))
 	some id in group_ids(g, pair)
-	msg := sprintf("%s %s: %s に、引き継ぐ資源への期待の文（Resource %v、条件 %v、Action %v）がありません", [id, r.document.path, r.document.address, g[0], g[1], g[2]])
+	id == "[PLAN-SRG-06]"
+	msg := sprintf("[PLAN-SRG-06] %s: %s に、引き継ぐ資源への期待の文（Resource %v、条件 %v、Action %v）がありません", [r.document.path, r.document.address, g[0], g[1], g[2]])
 }
 
 deny contains msg if {
 	some r in service_docs
 	pair := pair_of(r)
-	some g in actual_groups(r, pair) - expected_groups(pair, r.document.address)
+	some g in (expected_groups(pair, r.document.address) - actual_groups(r, pair))
 	some id in group_ids(g, pair)
-	msg := sprintf("%s %s: %s が、引き継ぐ資源への期待の外の文（Resource %v、条件 %v、Action %v）を持ちます", [id, r.document.path, r.document.address, g[0], g[1], g[2]])
+	id == "[PLAN-SRG-07]"
+	msg := sprintf("[PLAN-SRG-07] %s: %s に、引き継ぐ資源への期待の文（Resource %v、条件 %v、Action %v）がありません", [r.document.path, r.document.address, g[0], g[1], g[2]])
+}
+
+deny contains msg if {
+	some r in service_docs
+	pair := pair_of(r)
+	some g in (expected_groups(pair, r.document.address) - actual_groups(r, pair))
+	some id in group_ids(g, pair)
+	id == "[PLAN-SRG-09]"
+	msg := sprintf("[PLAN-SRG-09] %s: %s に、引き継ぐ資源への期待の文（Resource %v、条件 %v、Action %v）がありません", [r.document.path, r.document.address, g[0], g[1], g[2]])
+}
+
+deny contains msg if {
+	some r in service_docs
+	pair := pair_of(r)
+	some g in (actual_groups(r, pair) - expected_groups(pair, r.document.address))
+	some id in group_ids(g, pair)
+	id == "[PLAN-SRG-06]"
+	msg := sprintf("[PLAN-SRG-06] %s: %s が、引き継ぐ資源への期待の外の文（Resource %v、条件 %v、Action %v）を持ちます", [r.document.path, r.document.address, g[0], g[1], g[2]])
+}
+
+deny contains msg if {
+	some r in service_docs
+	pair := pair_of(r)
+	some g in (actual_groups(r, pair) - expected_groups(pair, r.document.address))
+	some id in group_ids(g, pair)
+	id == "[PLAN-SRG-07]"
+	msg := sprintf("[PLAN-SRG-07] %s: %s が、引き継ぐ資源への期待の外の文（Resource %v、条件 %v、Action %v）を持ちます", [r.document.path, r.document.address, g[0], g[1], g[2]])
+}
+
+deny contains msg if {
+	some r in service_docs
+	pair := pair_of(r)
+	some g in (actual_groups(r, pair) - expected_groups(pair, r.document.address))
+	some id in group_ids(g, pair)
+	id == "[PLAN-SRG-09]"
+	msg := sprintf("[PLAN-SRG-09] %s: %s が、引き継ぐ資源への期待の外の文（Resource %v、条件 %v、Action %v）を持ちます", [r.document.path, r.document.address, g[0], g[1], g[2]])
 }
 
 # 引継ぎの1組の外の、本リポジトリの token の完全な ARN（repository・鍵の ID・push の role）。引継ぎの無い module では、すべてが組の外。
