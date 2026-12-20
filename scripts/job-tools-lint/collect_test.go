@@ -1,0 +1,181 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// runScriptLine は、runner.mk の RUN_SCRIPT_HOST が展開する形の行です。
+const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; go -C scripts build -o "$PWD/tmp/bin/tf-policy" ./tf-policy; exec "./tmp/bin/tf-policy" plan -base "." -out "$x"'`
+
+func Test_newNeeds(t *testing.T) {
+	t.Parallel()
+	n := newNeeds()
+	assert.NotNil(t, n.Names)
+	assert.NotNil(t, n.Built)
+}
+
+func Test_collectLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		require.NoError(t, collectLine(runScriptLine, n))
+		assert.Equal(t, map[string]bool{"sh": true, "mkdir": true, "go": true}, n.Names)
+		assert.Equal(t, map[string]bool{"tf-policy": true}, n.Built)
+		require.Len(t, n.Tools, 1)
+		assert.Equal(t, "tf-policy", n.Tools[0].Tool)
+		assert.Equal(t, []string{"plan", "-base", ".", "-out", ""}, n.Tools[0].Args, "字面で決まらない引数は空")
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		cases := map[string]string{
+			"shell として読めない":    "sh -c 'x",
+			"名前が字面で決まらない":      `"$tool" --version`,
+			"eval は読めない":       "eval make x",
+			"sh -c の本文が決まらない":  `sh -c "$body"`,
+			"tmp/bin の外のパス":    "./bin/x run",
+			"サブコマンドが決まらない":     `./tmp/bin/t "$sub"`,
+			"env の読めない option": "env -u X terraform",
+		}
+		for name, line := range cases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, collectLine(line, newNeeds()), errCollect)
+			})
+		}
+	})
+}
+
+func Test_collectCalls(t *testing.T) {
+	t.Parallel()
+	calls, err := parseCalls(`exec "$0" "$@"`)
+	require.NoError(t, err)
+	n := newNeeds()
+	pos := &positional{zero: "./tmp/bin/secret-scan", args: []string{"gitleaks-range", "-from", ""}, lit: []bool{true, true, false}, pathBin: true}
+	require.NoError(t, collectCalls(calls, pos, n))
+	require.Len(t, n.Tools, 1)
+	assert.Equal(t, toolRun{Tool: "secret-scan", Args: []string{"gitleaks-range", "-from", ""}, PathBin: true, Built: map[string]bool{}}, n.Tools[0],
+		"$0 と \"$@\" を外側の引数に束ね、PATH を引き継ぐ")
+}
+
+func Test_pathHasBin(t *testing.T) {
+	t.Parallel()
+	call := func(src string) shCall {
+		cs, err := parseCalls(src)
+		require.NoError(t, err)
+		return cs[0]
+	}
+	assert.True(t, pathHasBin(call(`PATH="/r/tmp/bin:$PATH" x`)))
+	assert.True(t, pathHasBin(call(`PATH=/r/tmp/bin x`)))
+	assert.False(t, pathHasBin(call(`PATH="$PATH:/r/tmp/bin" x`)), "先頭でなければ探す順で負ける")
+	assert.False(t, pathHasBin(call(`PATH="$d" x`)), "先頭が字面で決まらない")
+	assert.False(t, pathHasBin(call(`x`)))
+}
+
+func Test_collectCall(t *testing.T) {
+	t.Parallel()
+	collect := func(t *testing.T, src string) *needs {
+		t.Helper()
+		n := newNeeds()
+		require.NoError(t, collectLine(src, n))
+		return n
+	}
+
+	t.Run("組み込みは数えない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, collect(t, "set -eu; export A=1; cd x; test -f y; trap 'rm -f z' EXIT").Names["set"])
+		assert.True(t, collect(t, "trap 'rm -f z' EXIT; true").Names["rm"], "trap の本文は後で実行される")
+		require.ErrorIs(t, collectLine(`trap "$cleanup" EXIT`, newNeeds()), errCollect, "trap の本文が字面で決まらない")
+	})
+
+	t.Run("exec の後ろを起動として読む", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[string]bool{"opa": true}, collect(t, "exec opa test").Names)
+	})
+
+	t.Run("env の代入と字面で決まらない option の後ろを読む", func(t *testing.T) {
+		t.Parallel()
+		n := collect(t, `env $(env | sed -n 's/x/-u y/p') -i A=1 B="$c" GOWORK=off go -C scripts test ./...`)
+		assert.True(t, n.Names["go"])
+		assert.True(t, n.Names["env"])
+		assert.True(t, n.Names["sed"], "置換の中の起動")
+		assert.True(t, n.GoTest)
+	})
+
+	t.Run("env だけでもよい", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[string]bool{"env": true}, collect(t, "env").Names)
+	})
+
+	t.Run("go test を印す", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, collect(t, "go -C scripts test ./...").GoTest)
+		assert.False(t, collect(t, "go -C scripts vet ./...").GoTest)
+	})
+}
+
+func Test_goBuild(t *testing.T) {
+	t.Parallel()
+	call := func(src string) shCall {
+		cs, err := parseCalls(src)
+		require.NoError(t, err)
+		return cs[0]
+	}
+	got, ok := goBuild(call(`go -C scripts build -o "$PWD/tmp/bin/x" ./x`))
+	assert.True(t, ok)
+	assert.Equal(t, "x", got)
+	_, ok = goBuild(call(`go -C scripts build -o "$PWD/tmp/bin/y" ./x`))
+	assert.False(t, ok, "出力と道具の名前が違う")
+	_, ok = goBuild(call(`go -C scripts build -o out/x ./x`))
+	assert.False(t, ok, "tmp/bin の外")
+	_, ok = goBuild(call(`go -C scripts test ./x`))
+	assert.False(t, ok)
+}
+
+func Test_collectShC(t *testing.T) {
+	t.Parallel()
+	n := newNeeds()
+	require.NoError(t, collectLine(`sh -c 'exec ./tmp/bin/node-tools "$@"' node-tools exec -dir /a commitlint`, n))
+	require.Len(t, n.Tools, 1)
+	assert.Equal(t, []string{"exec", "-dir", "/a", "commitlint"}, n.Tools[0].Args)
+	assert.True(t, n.Names["sh"])
+	require.ErrorIs(t, collectLine("sh x.sh", newNeeds()), errCollect, "-c でない sh は読めない")
+}
+
+func Test_collectPathRun(t *testing.T) {
+	t.Parallel()
+	n := newNeeds()
+	n.Built["provider-schema"] = true
+	require.NoError(t, collectLine(`PATH="/r/tmp/bin:$PATH" "$PWD/tmp/bin/tf-policy" plan`, n))
+	require.Len(t, n.Tools, 1)
+	assert.True(t, n.Tools[0].PathBin)
+	assert.Equal(t, map[string]bool{"provider-schema": true}, n.Tools[0].Built, "この起動より前にビルドしたもの")
+	n.Built["later"] = true
+	assert.False(t, n.Tools[0].Built["later"], "後のビルドは、この起動の供給にならない")
+}
+
+func Test_positional_bind(t *testing.T) {
+	t.Parallel()
+	cs, err := parseCalls(`x "$0" "$1" "$2" "$@" y`)
+	require.NoError(t, err)
+	var nilPos *positional
+	assert.Equal(t, cs[0], nilPos.bind(cs[0]), "外側が無ければそのまま")
+	got := (&positional{zero: "z", args: []string{"a"}, lit: []bool{true}}).bind(cs[0])
+	assert.Equal(t, []string{"x", "z", "a", "", "a", "y"}, got.Words, "足りない位置引数は空")
+}
+
+func Test_shCall_add(t *testing.T) {
+	t.Parallel()
+	var c shCall
+	c.add("a", true, "")
+	c.add("", false, "@")
+	assert.Equal(t, []string{"a", ""}, c.Words)
+	assert.Equal(t, []bool{true, false}, c.Literal)
+	assert.Equal(t, []string{"a", ""}, c.Prefix)
+	assert.Equal(t, []string{"", "@"}, c.Params)
+}

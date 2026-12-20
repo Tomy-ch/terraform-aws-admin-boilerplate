@@ -1,0 +1,191 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const e2eMakefile = `include .makefiles/x.mk
+fmt:
+	@sh -c 'set -eu; mkdir -p tmp/bin; go -C scripts build -o "$$PWD/tmp/bin/tool" ./tool; exec "./tmp/bin/tool" fmt'
+`
+
+func e2eWorkflow(tools string) string {
+	return lines(
+		"name: t",
+		"on: pull_request",
+		"jobs:",
+		"  fmt:",
+		"    runs-on: ubuntu-24.04",
+		"    steps:",
+		"      - uses: ./.github/actions/setup-mise",
+		"        with:",
+		"          tools: "+tools,
+		"      - run: make fmt RUNNER_MODE=host",
+	)
+}
+
+const e2eDecl = `{
+	"commands": {"sh": {"from": "runner"}, "mkdir": {"from": "runner"}, "go": {"from": "go"}, "terraform": {"from": "mise:aqua:hashicorp/terraform"}}
+}`
+
+// e2eRepo は、Makefile・workflow・宣言・scripts/ の Go module を持つ小さな木を作ります。
+func e2eRepo(t *testing.T, workflow, declJSON string) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"Makefile":                      e2eMakefile,
+		".makefiles/x.mk":               "",
+		".github/workflows/a.yaml":      workflow,
+		".github/job-tools.json":        declJSON,
+		"scripts/go.mod":                "module " + modulePath + "\n\ngo 1.22\n",
+		"scripts/tool/main.go":          fixtureTool,
+		"scripts/lib/hook/hook.go":      fixtureHook,
+		"scripts/lib/hook/hook_test.go": "package hook\nfunc TestX(t *testing.T) { testenv.RequireShellcheck(t) }\n",
+	}
+	for p, c := range files {
+		full := filepath.Join(dir, p)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+		require.NoError(t, os.WriteFile(full, []byte(c), 0o600))
+	}
+	return dir
+}
+
+func e2eEnv(t *testing.T, repo string) env {
+	t.Helper()
+	_, err := exec.LookPath("make")
+	require.NoError(t, err)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	return env{repo: repo, self: self, emptyDir: t.TempDir()}
+}
+
+func Test_run(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		repo := e2eRepo(t, e2eWorkflow("go aqua:hashicorp/terraform"), e2eDecl)
+		var out bytes.Buffer
+		require.NoError(t, run(context.Background(), e2eEnv(t, repo), &out))
+		assert.Contains(t, out.String(), "make の起動 1 件")
+		assert.Contains(t, out.String(), "exclusions 0 件")
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		// 端から端まで: workflow → make の展開 → Go の道具の導出 → 足りない指定、の順に辿って落ちる。
+		t.Run("Go の道具が起動する道具が tools に無い", func(t *testing.T) {
+			t.Parallel()
+			repo := e2eRepo(t, e2eWorkflow("go"), e2eDecl)
+			var out bytes.Buffer
+			err := run(context.Background(), e2eEnv(t, repo), &out)
+			require.ErrorIs(t, err, errViolations)
+			assert.Contains(t, out.String(), "terraform（tool fmt）")
+		})
+
+		t.Run("古い除外は落ちる", func(t *testing.T) {
+			t.Parallel()
+			stale := strings.Replace(e2eDecl, "\n}", `, "exclusions": [{"tool": "tool", "sub": "fmt", "name": "opa", "reason": "fmt の導出に出ない"}]`+"\n}", 1)
+			repo := e2eRepo(t, e2eWorkflow("go aqua:hashicorp/terraform"), stale)
+			err := run(context.Background(), e2eEnv(t, repo), &bytes.Buffer{})
+			require.ErrorIs(t, err, errStale)
+		})
+
+		t.Run("make を走らせる job が無ければ0件のエラー", func(t *testing.T) {
+			t.Parallel()
+			wf := lines("jobs:", "  a:", "    steps:", "      - run: echo make x")
+			err := run(context.Background(), e2eEnv(t, e2eRepo(t, wf, e2eDecl)), &bytes.Buffer{})
+			require.ErrorIs(t, err, errNoTarget)
+		})
+
+		t.Run("宣言が無ければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			repo := e2eRepo(t, e2eWorkflow("go"), e2eDecl)
+			require.NoError(t, os.Remove(filepath.Join(repo, ".github", "job-tools.json")))
+			require.ErrorIs(t, run(context.Background(), e2eEnv(t, repo), &bytes.Buffer{}), errDecl)
+		})
+
+		t.Run("make の定義に展開できない形があれば落ちる", func(t *testing.T) {
+			t.Parallel()
+			repo := e2eRepo(t, e2eWorkflow("go"), e2eDecl)
+			require.NoError(t, os.WriteFile(filepath.Join(repo, ".makefiles", "x.mk"), []byte(".ONESHELL:\n"), 0o600))
+			require.ErrorIs(t, run(context.Background(), e2eEnv(t, repo), &bytes.Buffer{}), errPrecheck)
+		})
+
+		t.Run("壊れた workflow が1つでもあれば落ちる", func(t *testing.T) {
+			t.Parallel()
+			repo := e2eRepo(t, e2eWorkflow("go"), e2eDecl)
+			require.NoError(t, os.WriteFile(filepath.Join(repo, ".github", "workflows", "b.yml"), []byte("jobs: [\n"), 0o600))
+			require.ErrorIs(t, run(context.Background(), e2eEnv(t, repo), &bytes.Buffer{}), errRead)
+		})
+
+		t.Run("入口を展開できなければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			wf := strings.Replace(e2eWorkflow("go"), "make fmt", "make no-such-target", 1)
+			require.ErrorIs(t, run(context.Background(), e2eEnv(t, e2eRepo(t, wf, e2eDecl)), &bytes.Buffer{}), errExpand)
+		})
+	})
+}
+
+func Test_runMain(t *testing.T) {
+	t.Skip("作業ディレクトリ・自分自身のパス・PATH の make から run の引数を組むだけで、判断を持たない")
+}
+
+func Test_collectMakes(t *testing.T) {
+	t.Parallel()
+	f, err := readWorkflow("w.yaml", []byte(lines(
+		"jobs:",
+		"  a:",
+		"    steps:",
+		"      - run: make x",
+		"      - run: make y && make z",
+		"  b:",
+		"    steps:",
+		"      - run: echo hi",
+		"  c:",
+		"    uses: ./o.yaml",
+	)))
+	require.NoError(t, err)
+	makes, jobs, err := collectMakes([]wfFile{f})
+	require.NoError(t, err)
+	assert.Len(t, makes, 3)
+	assert.Equal(t, 1, jobs, "make を走らせる job だけを数える")
+
+	bad, err := readWorkflow("w.yaml", []byte(lines("jobs:", "  a:", "    steps:", "      - run: make \"$t\"")))
+	require.NoError(t, err)
+	_, _, err = collectMakes([]wfFile{bad})
+	require.ErrorIs(t, err, errMakeArgs)
+}
+
+func Test_readWorkflows(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte(lines("jobs:", "  a:", "    steps:", "      - run: make x")), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("x"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o750))
+	files, err := readWorkflows(dir, ".github/workflows")
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, ".github/workflows/a.yaml", files[0].Path, "位置は木からの相対パス")
+
+	_, err = readWorkflows(t.TempDir(), "x")
+	require.ErrorIs(t, err, errRead, "workflow が無い")
+	_, err = readWorkflows(filepath.Join(dir, "missing"), "x")
+	require.ErrorIs(t, err, errRead, "ディレクトリが無い")
+}
+
+func Test_sortedKeys(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"a", "b"}, sortedKeys(map[string]int{"b": 1, "a": 2}))
+	assert.Empty(t, sortedKeys(map[string]bool{}))
+}
