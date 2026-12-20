@@ -664,7 +664,7 @@ locals {
   # このリポジトリの開発に使う組織では、月に1回の点検の間だけ true にする（security-tooling/ADR-0401 の
   # 「このリポジトリの運用（公式推奨からの逸脱）」）。false の間は、有効にするリージョンを無効にするリージョンへ移す。
   # 点検の PR はこの値だけを変える。make setup-organization-baseline-inspector-check もこの値を literal として読む。
-  inspector_on = false
+  inspector_on = true
   # sample:end
   # sample:replace-begin
   inspector_scan = {
