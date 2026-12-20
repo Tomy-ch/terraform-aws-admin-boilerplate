@@ -92,7 +92,8 @@ resourceを生成しないため影響は小さいように見えるが、依存
 ## 検証方法
 
 - Static Analysis: `module` blockの `source` がリポジトリ内相対パスのみであることを検査する。
-- Static Analysis: `required_providers` および `required_version` の宣言が存在することを検査する。
+- Static Analysis: 各 module が `required_version` を宣言し、Provider を使う module が使う Provider の `required_providers` を宣言していることを検査する。
+- Static Analysis: module の `required_version` の下限が、その module が呼ぶリポジトリ内の module の下限を下回らないことを検査する（`make layer-check`）。
 - レビュー: `required_providers` と `required_version` の下限が、使う機能から導かれていること（決定7・8）。機械では判定できないため、下限を変える Pull Request のレビューの観点とする
 - CI: pin と正本（決定9）に従って初期化し、対象のテストが成功すること。Provider の版の更新の合格の条件は決定10 の各テストレイヤーとする
 - Contract Test: provider version更新時に、公開契約のsnapshotが変化しないことを検証する。
