@@ -652,6 +652,9 @@ jobs:
   # judges on it yet.
   gate-evidence:
     needs: gate
+    # The implicit success() looks at the whole needs chain, and path-filtered checks are skipped there, so
+    # judge on the gate's own result.
+    if: ${{ !cancelled() && needs.gate.result == 'success' }}
     # Shadow stage only: a failure of this job must not turn the pull request red. Remove when the match
     # joins line-gate's verdict (stage 4 of the plan).
     continue-on-error: true
