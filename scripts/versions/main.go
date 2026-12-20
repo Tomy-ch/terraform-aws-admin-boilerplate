@@ -96,6 +96,12 @@ func bakedRe(anchor, closing string) *regexp.Regexp {
 		`(?m)^([^#\n]*?` + regexp.QuoteMeta(anchor) + `)` + versionPattern + `(` + regexp.QuoteMeta(closing) + `)`)
 }
 
+// topLevelJSONRe は、2つの空白で字下げした JSON の最上位の key の文字列の値を取ります。入れ子の同じ key（字下げが
+// 深い）や、字下げや空白の違う書き方には当たらないので、写す先は最上位の1件だけになる。
+func topLevelJSONRe(key string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^(  ` + regexp.QuoteMeta(`"`+key+`": "`) + `)` + versionPattern + `(")`)
+}
+
 func miseInstallRe(tool string) *regexp.Regexp {
 	return bakedRe(`mise install "`+tool+`@`, `"`)
 }
@@ -346,7 +352,7 @@ func rules(v declared) []rule {
 		toolsDockerfile = "docker/tools/Dockerfile"
 		hostToolsMk     = ".makefiles/host-tools.mk"
 		// 層の検査（conftest/hcl/layer）が、required_version の下限が pin と同じでないことを見るために読む pin
-		// （ADR-0502 決定2）。
+		// （ADR-0502 決定2）。Rego は最上位の terraform_pin を読むので、照合も最上位の字下げ（2つの空白）の行に限る。
 		layerDecl = "conftest/hcl/layer/decl.json"
 	)
 
@@ -357,7 +363,7 @@ func rules(v declared) []rule {
 		{label: "terraform の導入", file: hostToolsMk, re: miseInstallRe(terraformTool), version: v.Terraform, count: 1},
 		{label: "AWS CLI の導入", file: hostToolsMk, re: miseInstallRe(awsCLITool), version: v.AWSCLI, count: 1},
 		{label: "pnpm の導入", file: hostToolsMk, re: miseInstallRe(pnpmTool), version: v.Pnpm, count: 1},
-		{label: "層の検査の terraform の pin", file: layerDecl, re: bakedRe(`"terraform_pin": "`, `"`), version: v.Terraform, count: 1},
+		{label: "層の検査の terraform の pin", file: layerDecl, re: topLevelJSONRe("terraform_pin"), version: v.Terraform, count: 1},
 		// ベースイメージの実ランタイムと突き合わせる側の値（ADR-0503 決定3）。イメージの
 		// タグ（golang / node イメージの行）が合っていても、tag が指す中身がずれていればこちらが落とす。
 		{label: "go の照合値", file: toolsDockerfile, re: shellVarRe("declared_go"), version: v.Go, count: 1},
