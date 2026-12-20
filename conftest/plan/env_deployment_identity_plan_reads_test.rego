@@ -384,6 +384,7 @@ test_violation_attachment_arn_and_name if {
 	}
 	nameless := object.union(a_managed([folders, topics]), {"change": {"after": {"name": null}}})
 	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), nameless]), reads), "[PLAN-PREAD-05] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の名前が plan で決まらないか空です")
+	not has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), nameless]), reads), "[PLAN-PREAD-05] root env-a-identity の宣言の managed policy の文書")
 }
 
 # 付け先: 宣言の inline の文書が別の role に付く、宣言の外の inline の文書が付く、個別の attachment の数が合わない。

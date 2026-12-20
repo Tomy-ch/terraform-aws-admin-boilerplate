@@ -432,12 +432,13 @@ deny contains msg if {
 	msg := sprintf("[PLAN-PREAD-05] root %s の入力に、plan の role（%s）の名前がありません", [root, object.get(plan_role, "role", "")])
 }
 
-# 2つの文書から同じ ARN が組み上がると、集合に畳まれて対の照合が1件の欠けを見落とす。
+# 2つの文書から同じ ARN が組み上がると、集合に畳まれて対の照合が1件の欠けを見落とす（名前の無い文書は別の規則が落とす）。
 deny contains msg if {
 	well_formed_decl
 	some root in decl.roots
-	count(expected_managed_arns(root)) != count(managed_documents(root))
-	msg := sprintf("[PLAN-PREAD-05] root %s の宣言の managed policy の文書 %d 件から、重ならない ARN が %d 件しか組めません", [root, count(managed_documents(root)), count(expected_managed_arns(root))])
+	named := {d | some d in managed_documents(root); document_name(d)}
+	count(expected_managed_arns(root)) != count(named)
+	msg := sprintf("[PLAN-PREAD-05] root %s の宣言の managed policy の文書 %d 件から、重ならない ARN が %d 件しか組めません", [root, count(named), count(expected_managed_arns(root))])
 }
 
 deny contains msg if {
