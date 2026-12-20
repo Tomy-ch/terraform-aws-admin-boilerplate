@@ -740,6 +740,31 @@ test_pass_transfer_root_forgotten if {
 	not fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(rcs)
 }
 
+# alias を残し、引き継ぐ repository だけを外した入力で、Key Policy が残れば欠落を出し、Key Policy も外せば出さない。
+test_transfer_root_forgotten_key_policy_only if {
+	repo := real.repository_module
+	kept := [x |
+		some r in real.resource_changes("no-op")
+		x := forget_if(r, in_repo(r, repo))
+	]
+	fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(kept)
+	dropped := [x |
+		some r in real.resource_changes("no-op")
+		x := forget_if(r, in_repo_or_key_policy(r, repo))
+	]
+	not fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(dropped)
+}
+
+forget_if(r, true) := forget(r)
+
+forget_if(r, false) := r
+
+in_repo(r, repo) := startswith(r.address, sprintf("%s.", [repo]))
+
+in_repo_or_key_policy(r, _) if lib.strip_index(r.address) == key_policy_address
+
+in_repo_or_key_policy(r, repo) := in_repo(r, repo) if lib.strip_index(r.address) != key_policy_address
+
 test_violation_transferred_repository_name_unknown if {
 	app := sprintf("%s.aws_ecr_repository.this", [real.repository_module])
 	rcs := [x |
