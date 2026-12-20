@@ -1,7 +1,8 @@
 # 層の規則
 
 [ADR-0102](../../../docs/adr/0102-use-case-centric-scope.md) 決定14・16・17・18 の層の規則と、
-[ADR-0301](../../../docs/adr/0301-least-privilege-policy.md) 決定21 の attachment の参照を、HCL のソースで検査する
+[ADR-0301](../../../docs/adr/0301-least-privilege-policy.md) 決定21 の attachment の参照と、[ADR-0205](../../../docs/adr/0205-module-dependency-policy.md) 決定8・
+[ADR-0502](../../../docs/adr/0502-execution-engine-selection.md) 決定2 の Terraform 本体の下限を、HCL のソースで検査する
 （各 ADR の検証方法。[ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) 決定5 がソースの構造の規約として
 Conftest に割り当てる）。何を禁じるかは ADR が持ち、ここには再掲しない。検査(3)でどの参照を辿り、何を違反とするかは
 ここが持つ（同 検証方法）。
@@ -56,6 +57,10 @@ symlink は実体のファイルで書く）。
 | `LY310` | `inline_owned_modules` が名指す module のディレクトリに、宣言した引数を書く宣言した型の resource が無いか、`addresses` の resource（型と名前）がその module の中で引数を書く親でない | 宣言を消すか、ディレクトリか address を直す |
 | `LY303` | 使われている resource の型が、宣言の `attachments` にも `not_attachments` にも無い。親の型に現れるだけでは分類に数えない | 下の基準で分類し、宣言に足す |
 | `LY401` | アカウントかリージョンに1つしか置けないと宣言した型（`singletons`）の resource が、宣言した持ち主の usecase の下（`usecases/<持ち主>/`）の外に在る。env の root、一般 module、ほかの usecase の宣言を落とす（決定16）。data source は見ない | 持ち主の usecase に置き、ほかの usecase は識別子を受け取る |
+| `LY501` | `.tf` の module の呼び出しで、呼び手の `required_version` の下限が、呼ぶ module の下限を下回る。Terraform は呼ぶ module の `required_version` も満たすことを求めるので、呼び手は宣言した下限で初期化できない（ADR-0205 決定8）。テストの `run` の `module` は見ない（テストに固有の要求は呼び手に伝わらない） | 呼び手の下限を、呼ぶ module の下限以上にする |
+| `LY502` | `required_version` を `>= x.y.z` で始まる文字列のリテラルとして読めない、1つのディレクトリに2つ以上ある、または module の呼び出しの呼び手か呼び先が宣言していない | `>= x.y.z, < 2.0.0` の形で1つだけ書く |
+| `LY503` | `required_version` の下限が、`mise.toml` の Terraform の pin（宣言の `terraform_pin`）と同じ（ADR-0502 決定2） | 下限を使う機能から導く |
+| `LY504` | 宣言の `terraform_pin` が `x.y.z` の文字列でない | `make versions-apply` で `mise.toml` の版を写す |
 
 ## 層の決め方
 
@@ -131,6 +136,8 @@ partition の別名の `local` が循環するか、定義の無い `local` を�
 ## 宣言
 
 [`decl.json`](decl.json) が持つ。
+
+- `terraform_pin`: `mise.toml` の Terraform の版の写し。`make versions-apply` が書き、`make versions-check` がずれを落とす。`LY503` が読む
 
 - `attachments`: attachment 型の resource の型ごとに、`parents`（親を指す引数から、親として認める型の配列へ）と
   `optional`（宣言したどの親の引数も書かなくてよいか）を持つ。引数は `protected_resource.s3_bucket.bucket_name` の
