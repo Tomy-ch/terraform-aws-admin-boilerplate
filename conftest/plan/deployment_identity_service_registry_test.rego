@@ -426,3 +426,42 @@ test_violation_transfer_new_key_remains if {
 	}
 	count(ids(tr_msgs(plan_role, array.concat(plan_tr_statements, [owned_key])), "[PLAN-SRG-08]")) == 0
 }
+
+# 払い出しの契約の版は、4つの文書と独立に、その module が引継ぎを要るかを決める（deployment-identity/ADR-0003 決定4）。
+contract_rc(version) := {"address": sprintf("%saws_ssm_parameter.service_contract[0]", [m]), "type": "aws_ssm_parameter", "change": {"actions": ["create"], "after": {"value": json.marshal({"contract_version": version})}, "after_unknown": {}}}
+
+# 版 3 で4つの文書から引継ぎの文を一斉に消すと落ち、同じ4つの文書は版 2 なら通る。版 2 で引継ぎの文が在れば落ちる。
+test_violation_transfer_all_removed_at_version_3 if {
+	ids(msgs(array.concat(array.concat(base, good_docs), [contract_rc("3")])), "[PLAN-SRG-00]") == {sprintf("[PLAN-SRG-00] p.json: %s の払い出しの契約の版が 3（引継ぎの権限を払い出した版）なのに、plan の role の inline policy から引継ぎの1組が決まりません。引継ぎの文が消えています", [m])}
+	count(msgs(array.concat(array.concat(base, good_docs), [contract_rc("2")]))) == 0
+	count(msgs(array.concat(array.concat(base, tr_docs), [contract_rc("3")]))) == 0
+	count(ids(msgs(array.concat(array.concat(base, tr_docs), [contract_rc("2")])), "[PLAN-SRG-00]")) == 1
+}
+
+# 組の資源に当たる部分 wildcard の Resource は、正しい文がそろっていても落ちる。
+test_violation_transfer_partial_wildcards if {
+	every c in [
+		[resource_role, {"Sid": "X", "Effect": "Allow", "Action": "kms:PutKeyPolicy", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/1234*"}, "[PLAN-SRG-07]"],
+		[resource_boundary, {"Effect": "Allow", "Action": "kms:PutKeyPolicy", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/1234*"}, "[PLAN-SRG-07]"],
+		[resource_role, {"Sid": "X", "Effect": "Allow", "Action": "iam:PutRolePolicy", "Resource": "arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-*"}, "[PLAN-SRG-09]"],
+		[resource_boundary, {"Effect": "Allow", "Action": "iam:PutRolePolicy", "Resource": "arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-*"}, "[PLAN-SRG-09]"],
+		[plan_role, {"Sid": "X", "Effect": "Allow", "Action": "ecr:GetRepositoryPolicy", "Resource": "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/a?p"}, "[PLAN-SRG-06]"],
+	] {
+		base_statements := {resource_role: tr_resource, resource_boundary: boundary_tr_statements, plan_role: plan_tr_statements}[c[0]]
+		some msg in tr_msgs(c[0], array.concat(base_statements, [c[1]]))
+		startswith(msg, sprintf("%s p.json: %s の ", [c[2], c[0]]))
+		contains(msg, "引き継ぐ資源に当たる pattern")
+	}
+	# Resource "*" と、plan の role の所有の対を条件にした鍵の pattern の読み取りは当たらない。
+	count([msg | some msg in msgs(array.concat(base, tr_docs)); contains(msg, "引き継ぐ資源に当たる pattern")]) == 0
+}
+
+# 組の資源と、整列で先に来るほかの種類の ARN を同居させた文は、Resource の並びによらず期待の外の文として落ちる。
+test_violation_transfer_mixed_resources if {
+	user := "arn:aws:iam::111111111111:user/someone"
+	every resources in [[tr_key, user], [user, tr_key]] {
+		extra := {"Sid": "X", "Effect": "Allow", "Action": "kms:DescribeKey", "Resource": resources}
+		some msg in tr_msgs(resource_role, array.concat(tr_resource, [extra]))
+		startswith(msg, sprintf("[PLAN-SRG-07] p.json: %s が、引き継ぐ資源への期待の外の文", [resource_role]))
+	}
+}

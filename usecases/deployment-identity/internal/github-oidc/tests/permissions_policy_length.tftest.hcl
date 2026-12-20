@@ -2284,6 +2284,16 @@ run "policy_length_service_transfer" {
     error_message = "引継ぎの境界の run で、付け替えの文か、共有の boundary の引継ぎの組か、資源の role の boundary の引き継いだ鍵の ECR 経由の文が揃っていません。"
   }
 
+  # 引継ぎの repository・鍵・push の role の管理の文が、資源の role の inline policy と boundary に在ることを先に見る（欠けると短い文書で通る）。
+  assert {
+    condition = alltrue([for doc in [aws_iam_role_policy.service["resource"].policy, aws_iam_policy.service_boundary["resource"].policy] : alltrue([
+      length([for st in jsondecode(doc).Statement : st if st.Effect == "Allow" && flatten([st.Resource]) == ["arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/repository-name-0000"] && contains(flatten([st.Action]), "ecr:SetRepositoryPolicy")]) == 1,
+      length([for st in jsondecode(doc).Statement : st if st.Effect == "Allow" && flatten([st.Resource]) == ["arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/7e7e7e7e-12ab-34cd-56ef-1234567890ab"] && contains(flatten([st.Action]), "kms:PutKeyPolicy")]) == 1,
+      length([for st in jsondecode(doc).Statement : st if st.Effect == "Allow" && flatten([st.Resource]) == ["arn:aws-us-gov:iam::123456789012:role/${var.name_prefix}-ecr-publish-repository-name-0000"] && contains(flatten([st.Action]), "iam:PutRolePolicy") && try(st.Condition.StringEquals["iam:PermissionsBoundary"], "") == "arn:aws-us-gov:iam::123456789012:policy/${var.name_prefix}-ci-boundary-image-registry"]) == 1,
+    ])])
+    error_message = "引継ぎの境界の run で、資源の role の inline policy か boundary に、引継ぎの repository・鍵・push の role の管理の文がそろっていません。"
+  }
+
   # 論理名ごとの repository と push の role の完全な ARN が、24件すべて文に並ぶ。
   assert {
     condition = [

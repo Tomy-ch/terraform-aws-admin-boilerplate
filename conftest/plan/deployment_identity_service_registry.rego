@@ -209,6 +209,68 @@ transfer_pairs[[path, m]] := pair if {
 
 pair_of(r) := transfer_pairs[[r.document.path, module_of(r.document.address)]]
 
+# 払い出しの契約の parameter の版（deployment-identity/ADR-0003 決定4。版 "3" は引継ぎの権限を払い出した版、"2" は引継ぎの無い版）。
+# 4つの文書の文と独立に、その module が引継ぎを要るかを決める。値が plan で決まらなければ決めない（plan の role の3文で決める）。
+contract_version(path, m) := v if {
+	some c in lib.changes
+	c.path == path
+	c.rc.address == concat("", [m, "aws_ssm_parameter.service_contract[0]"])
+	c.rc.change.actions != ["forget"]
+	is_string(c.rc.change.after.value)
+	json.is_valid(c.rc.change.after.value)
+	v := json.unmarshal(c.rc.change.after.value).contract_version
+}
+
+service_contract_modules contains [path, m] if {
+	some [path, m, _] in plan_inlines
+	contract_version(path, m)
+}
+
+deny contains msg if {
+	some [path, m] in service_contract_modules
+	contract_version(path, m) == "3"
+	not transfer_pairs[[path, m]]
+	msg := sprintf("[PLAN-SRG-00] %s: %s の払い出しの契約の版が 3（引継ぎの権限を払い出した版）なのに、plan の role の inline policy から引継ぎの1組が決まりません。引継ぎの文が消えています", [path, m])
+}
+
+deny contains msg if {
+	some [path, m] in service_contract_modules
+	contract_version(path, m) != "3"
+	transfer_anchored[[path, m]]
+	msg := sprintf("[PLAN-SRG-00] %s: %s の払い出しの契約の版が %s なのに、plan の role の inline policy に引継ぎの文があります（引継ぎの権限は版 3 で払い出す）", [path, m, contract_version(path, m)])
+}
+
+# 組の資源に当たる、組の ARN でない pattern の Resource（Resource "*" を除く）。引き継ぐ資源には完全な ARN の文だけを置く。plan の role と
+# その boundary の、所有の tag の対を条件にした鍵の pattern の読み取り（ReadServiceRegistryKey）だけは、所有の tag を持たない引き継いだ
+# 鍵に当たらないので除く。
+pattern_hits contains [r, s, x, id] if {
+	some r in service_docs
+	pair := pair_of(r)
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+	some x in lib.as_array(object.get(s, "Resource", []))
+	is_string(x)
+	x != "*"
+	regex.match(`[*?]`, x)
+	some [element, id] in [[pair.repository, "[PLAN-SRG-06]"], [pair.key, "[PLAN-SRG-07]"], [pair.role, "[PLAN-SRG-09]"]]
+	regex.match(sprintf("^%s$", [lib.iam_regex(x)]), element)
+	not owned_key_read(r, s)
+}
+
+owned_key_read(r, s) if {
+	not resource_address(r.document.address)
+	some k, _ in object.get(object.get(s, "Condition", {}), "StringEquals", {})
+	regex.match(`^aws:ResourceTag/[A-Za-z0-9_.-]+:registry-owner$`, k)
+	every a in lib.lower_all(s.Action) {
+		a in transfer_key_reads
+	}
+}
+
+deny contains msg if {
+	some [r, s, x, id] in pattern_hits
+	msg := sprintf("%s %s: %s の %s が、引き継ぐ資源に当たる pattern %s に許します。引き継ぐ資源は完全な ARN の期待の文だけで許してください", [id, r.document.path, r.document.address, object.get(s, "Sid", ""), x])
+}
+
 pair_resources(pair) := {pair.repository, pair.key, pair.role}
 
 boundary_address(a) if contains(a, ".aws_iam_policy.service_boundary[")
@@ -275,12 +337,13 @@ actual_groups(r, pair) := {[k[0], k[1], sort({lower(a) |
 	k := group_key(s)
 }
 
-# 期待の組の、Resource の種類ごとの規則の ID（repository は 06、鍵は 07、push の role は 09）。
-group_id(g) := "[PLAN-SRG-06]" if contains(g[0][0], ":repository/")
-
-group_id(g) := "[PLAN-SRG-07]" if contains(g[0][0], ":key/")
-
-group_id(g) := "[PLAN-SRG-09]" if contains(g[0][0], ":role/")
+# 組の規則の ID。Resource の並びと、ほかの種類の ARN との同居によらず、組の Resource が名指す引継ぎの資源ごとに1つ（repository は 06、
+# 鍵は 07、push の role は 09）。
+group_ids(g, pair) := {id |
+	some x in g[0]
+	some [element, id] in [[pair.repository, "[PLAN-SRG-06]"], [pair.key, "[PLAN-SRG-07]"], [pair.role, "[PLAN-SRG-09]"]]
+	x == element
+}
 
 deny contains msg if {
 	some [path, m] in transfer_anchored
@@ -292,14 +355,16 @@ deny contains msg if {
 	some r in service_docs
 	pair := pair_of(r)
 	some g in expected_groups(pair, r.document.address) - actual_groups(r, pair)
-	msg := sprintf("%s %s: %s に、引き継ぐ資源への期待の文（Resource %v、条件 %v、Action %v）がありません", [group_id(g), r.document.path, r.document.address, g[0], g[1], g[2]])
+	some id in group_ids(g, pair)
+	msg := sprintf("%s %s: %s に、引き継ぐ資源への期待の文（Resource %v、条件 %v、Action %v）がありません", [id, r.document.path, r.document.address, g[0], g[1], g[2]])
 }
 
 deny contains msg if {
 	some r in service_docs
 	pair := pair_of(r)
 	some g in actual_groups(r, pair) - expected_groups(pair, r.document.address)
-	msg := sprintf("%s %s: %s が、引き継ぐ資源への期待の外の文（Resource %v、条件 %v、Action %v）を持ちます", [group_id(g), r.document.path, r.document.address, g[0], g[1], g[2]])
+	some id in group_ids(g, pair)
+	msg := sprintf("%s %s: %s が、引き継ぐ資源への期待の外の文（Resource %v、条件 %v、Action %v）を持ちます", [id, r.document.path, r.document.address, g[0], g[1], g[2]])
 }
 
 # 引継ぎの1組の外の、本リポジトリの token の完全な ARN（repository・鍵の ID・push の role）。引継ぎの無い module では、すべてが組の外。

@@ -658,9 +658,16 @@ test_violation_transfer_grant_other_shapes if {
 		[resource_boundary_address, json.patch(transfer_grant, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": "ecr.eu-west-1.amazonaws.com"}]), transfer_anchors],
 		[resource_boundary_address, json.patch(transfer_grant, [{"op": "remove", "path": "/Condition/Bool"}]), transfer_anchors],
 		[resource_boundary_address, json.patch(transfer_grant, [{"op": "add", "path": "/Condition/StringEquals/aws:PrincipalAccount", "value": "123456789012"}]), transfer_anchors],
-		[resource_boundary_address, object.union(transfer_grant, {"Action": ["kms:CreateGrant", "kms:Decrypt"]}), transfer_anchors],
 		[service_boundary_address, transfer_grant, transfer_anchors],
 	] {
 		fixture.has("[PLAN-IAM-04]", transfer_grant_msgs(c[0], c[1], c[2]))
+	}
+}
+
+# Action を足した文は外さず、暗号操作ごとに対象の boundary を名指して落とす。
+test_violation_transfer_grant_with_other_action if {
+	msgs := transfer_grant_msgs(resource_boundary_address, object.union(transfer_grant, {"Action": ["kms:CreateGrant", "kms:Decrypt"]}), transfer_anchors)
+	every a in ["kms:creategrant", "kms:decrypt"] {
+		fixture.has(sprintf("[PLAN-IAM-04] p.json: %s の policy が KMS の暗号操作 %s を IAM で許可しています", [resource_boundary_address, a]), msgs)
 	}
 }

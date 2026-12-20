@@ -894,6 +894,16 @@ run "service_transfer" {
     error_message = "役割ごとの boundary の Deny が、引き継ぐ鍵・repository・push の role を名指しています。"
   }
 
+  # 引継ぎは Deny を変えない。資源の role の boundary の Deny は、引継ぎの有無によらない lockout の検査の迂回の Deny と、plan の role の
+  # boundary と共有の Deny の全文だけ。
+  assert {
+    condition = jsonencode([for st in jsondecode(aws_iam_policy.service_boundary["resource"].policy).Statement : st if st.Effect == "Deny"]) == jsonencode(concat(
+      [{ Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } }, Effect = "Deny", Resource = "*" }],
+      [for st in jsondecode(aws_iam_policy.service_boundary["plan"].policy).Statement : st if st.Effect == "Deny"],
+    ))
+    error_message = "引き継いだ env の資源の role の boundary の Deny が、plan の role の boundary の Deny と違います。"
+  }
+
   # 共有の push の role 専用の boundary は、引き継いだ repository への push を、引き継いだ push の role との組に限って許す（決定15）。
   assert {
     condition = [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st if try(st.Sid, "") == "PublishTransferred0"] == [{
@@ -941,18 +951,29 @@ run "service_transfer" {
   }
 }
 
-# 論理名が identity root の論理名に無いなら（管理側から外した後）、付け替えの文は置かず、引継ぎの組の文は残る。
+# 引き継ぐ論理名だけを identity root の論理名から外し、別の論理名を残すと、残る論理名の対の文の頁は従来のまま、付け替えの文だけが消え、
+# 共有の boundary の引継ぎの組は同じ repository と push の role のまま残る（deployment-identity/ADR-0201 決定14・15）。
 run "service_transfer_after_logical_name_removed" {
   command = apply
 
   variables {
-    image_registry_repositories = []
+    image_registry_repositories = ["web"]
     service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "3", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", transfer = { key_id = "7e7e7e7e-12ab-34cd-56ef-1234567890ab", repositories = ["app"] } }
   }
 
   assert {
-    condition     = length(aws_iam_policy.image_registry_roles) == 0 && length([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st if try(st.Sid, "") == "PublishTransferred0"]) == 1
-    error_message = "論理名を外した後に、付け替えの文の頁が残るか、共有の boundary の引継ぎの文が消えています。"
+    condition = (
+      keys(aws_iam_policy.image_registry_roles) == ["roles"] &&
+      [for st in jsondecode(aws_iam_policy.image_registry_roles["roles"].policy).Statement : [st.Resource, st.Condition]] == [["arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-web", { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry-web" } }]]
+    )
+    error_message = "残る論理名の対の文の頁が、その論理名の対の文1つだけになっていません（付け替えの文が残っています）。"
+  }
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : [st.Resource, st.Condition] if try(st.Sid, "") == "PublishTransferred0"] == [
+      ["arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/app", { ArnEquals = { "aws:PrincipalArn" = "arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-app" } }],
+    ]
+    error_message = "論理名を外した後の共有の boundary の引継ぎの組が、app の repository と push の role のままではありません。"
   }
 }
 
