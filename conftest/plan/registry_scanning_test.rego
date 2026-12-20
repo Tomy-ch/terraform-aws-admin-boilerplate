@@ -149,6 +149,47 @@ test_violation_sample_basic_rules if {
 	}
 }
 
+# 複数の env の plan を1つの入力で渡しても、すべて BASIC なら混在としない。
+test_pass_sample_basic_across_envs if {
+	files := array.concat(
+		plan_of("tmp/ci-policy/dev-workload.json", [noop(r) | some r in basic_member("module.account_baseline", "dev")]),
+		plan_of("tmp/ci-policy/stg-workload.json", [noop(r) | some r in basic_member("module.account_baseline", "stg")]),
+	)
+	count(denies(files)) == 0
+}
+
+# reference の plan（mock、作成）は BASIC の作成を受ける。実 plan は BASIC への update と作成を拒む。
+test_sample_basic_create_only_in_reference if {
+	count(denies(reference_with(array.concat(basic_member("module.account_baseline_dev", "dev"), [analyzer("module.account_baseline_admin", "admin")])))) == 0
+	every action in [["update"], ["create"]] {
+		rcs := [object.union(r, {"change": object.union(r.change, {"actions": action})}) | some r in basic_member("module.account_baseline", "dev")]
+		msgs := denies(plan_of("tmp/ci-policy/dev-workload.json", rcs))
+		only("[PLAN-RSC-02]", msgs)
+		some m in msgs
+		contains(m, "の BASIC が no-op ではありません")
+	}
+}
+
+# 決めた2つの値の外は、すべてのリージョンが同じ値でも拒む。
+test_violation_sample_other_scan_type_everywhere if {
+	rcs := [analyzer("module.account_baseline_dev", "dev"), rsc("module.account_baseline_dev", "ap-northeast-1", {"scan_type": "OTHER", "rule": good_rules}), rsc("module.account_baseline_dev", "us-east-1", {"scan_type": "OTHER", "rule": good_rules})]
+	msgs := denies(ref_with(rcs))
+	only("[PLAN-RSC-02]", msgs)
+	count(msgs) == 2
+}
+
+# unknown の scan_type は混在の集合に入れない（PLAN-RSC-03 だけが出る）。
+test_violation_sample_unknown_not_counted_as_mixed if {
+	unknown_one := {
+		"address": "module.account_baseline_dev.module.registry_scanning[0].aws_ecr_registry_scanning_configuration.this[\"ap-northeast-1\"]",
+		"mode": "managed",
+		"type": "aws_ecr_registry_scanning_configuration",
+		"change": {"actions": ["create"], "after": {"region": "ap-northeast-1", "rule": good_rules}, "after_unknown": {"scan_type": true}},
+	}
+	msgs := denies(ref_with([analyzer("module.account_baseline_dev", "dev"), unknown_one, noop(basic("module.account_baseline_dev", "us-east-1"))]))
+	only("[PLAN-RSC-03]", msgs)
+}
+
 # リージョンの間と、env の間の scan_type の混在を拒む。
 test_violation_sample_mixed_scan_types if {
 	mixed_regions := [analyzer("module.account_baseline_dev", "dev"), basic("module.account_baseline_dev", "ap-northeast-1"), good("module.account_baseline_dev", "us-east-1")]

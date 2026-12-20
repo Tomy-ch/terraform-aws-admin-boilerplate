@@ -195,6 +195,18 @@ deny contains msg if {
 	msg := sprintf("[PLAN-RSC-02] registry のスキャンの設定の scan_type が混ざっています（%v）。Inspector を止める間はすべて BASIC、点検の間はすべて ENHANCED にします（account-baseline/ADR-0104 の「このリポジトリの運用」）", [sort(scan_types)])
 }
 
+# 実 plan（reference の root の外）では、BASIC は Inspector が書いた値と一致する no-op だけを受ける。BASIC への update・作成は、
+# ECR の API が文書で受けると書いていない BASIC と CONTINUOUS_SCAN の組を PUT する（account-baseline/ADR-0104 の「このリポジトリの運用」）。
+deny contains msg if {
+	well_formed_decl
+	some i in instances
+	lib.root_name(i.path) != decl.reference.root
+	some c in configs(i.path, i.instance)
+	object.get(c.rc.change.after, "scan_type", null) == "BASIC"
+	c.rc.change.actions != ["no-op"]
+	msg := sprintf("[PLAN-RSC-02] %s: %s の BASIC が no-op ではありません（%v）。Inspector を止める間は、管理アカウントの identity root を先に当て、Inspector が書いた BASIC と一致させます（account-baseline/ADR-0104 の「このリポジトリの運用」）", [c.path, c.rc.address, c.rc.change.actions])
+}
+
 # sample:end
 
 deny contains msg if {
