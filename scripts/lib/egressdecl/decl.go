@@ -557,6 +557,12 @@ func (s *Decl) Allowed(key string) ([]string, bool, error) {
 	return hosts, j.policy == policyAudit, nil
 }
 
+// HasJob は、鍵（`<workflow ファイル名>:<job id>`）のジョブを宣言しているかを返す。
+func (s *Decl) HasJob(key string) bool {
+	_, ok := s.jobs[key]
+	return ok
+}
+
 // Jobs はジョブの鍵（`<workflow ファイル名>:<job id>`）を宣言の順で返す。
 func (s *Decl) Jobs() []string { return slices.Clone(s.jobOrder) }
 

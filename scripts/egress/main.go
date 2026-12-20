@@ -532,7 +532,7 @@ func (s *ssot) rewriteFile(name, data string, used map[string]bool) (string, err
 }
 
 func (s *ssot) checkJob(key string) error {
-	if !slices.Contains(s.Jobs(), key) {
+	if !s.HasJob(key) {
 		return xerrors.Wrap(errJobMissing, key+"（"+ssotFile+" へ追加してください）")
 	}
 	return nil

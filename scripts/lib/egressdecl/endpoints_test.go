@@ -1218,6 +1218,16 @@ func Test_Decl_RootHosts(t *testing.T) {
 			assert.Equal(t, map[string][]string{"aws_kms_": {"kms.test"}, "aws_none": nil}, got)
 		})
 
+		t.Run("返した宛先を書き換えても、宣言の宛先は変わらない", func(t *testing.T) {
+			t.Parallel()
+			s := endpointSSOT(t, "[type.aws_kms_]\nhosts = [\"kms.test\"]\n")
+			repo := endpointRepo(t, "resource \"aws_kms_key\" \"k\" {}\n")
+			got, err := s.RootHosts(repo, "r")
+			require.NoError(t, err)
+			got["aws_kms_"][0] = "other.test"
+			assert.Equal(t, []string{"kms.test"}, s.TypeHosts("aws_kms_"))
+		})
+
 		t.Run("module を辿り、root が型を置く region の宛先だけを返す", func(t *testing.T) {
 			t.Parallel()
 			s := endpointSSOT(t, "[type.aws_kms_]\nhosts = [\"kms.ap-northeast-1.amazonaws.com\", \"kms.us-east-1.amazonaws.com\"]\n")

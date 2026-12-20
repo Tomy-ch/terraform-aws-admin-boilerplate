@@ -1058,3 +1058,14 @@ func Test_Decl_TypeHosts(t *testing.T) {
 		})
 	})
 }
+
+func Test_Decl_HasJob(t *testing.T) {
+	t.Parallel()
+
+	s := mustParse(t, testSSOT)
+	for _, key := range s.Jobs() {
+		assert.True(t, s.HasJob(key), key)
+	}
+	assert.False(t, s.HasJob("missing.yaml:none"))
+	assert.False(t, s.HasJob(""))
+}

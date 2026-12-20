@@ -204,7 +204,7 @@ func checkRegions(repo string, dirs []string, uses map[string]typeUse) (map[stri
 			}
 		}
 		if len(hosts) == 0 {
-			called[name] = u.hosts
+			called[name] = slices.Clone(u.hosts)
 			continue
 		}
 		placed := map[string]bool{}
