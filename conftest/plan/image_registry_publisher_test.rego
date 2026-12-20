@@ -320,3 +320,31 @@ test_violation_project_role_with_per_name_boundary if {
 		count(pub05_of(named("svc-dev/api", {"name": "svc-dev-ecr-publish-api", "permissions_boundary": b}))) == 1
 	}
 }
+
+# 引継ぎの宣言 transfers の root の引き継ぐ論理名では、鍵を持つ project の repository の push の role にも共有の boundary を求める
+# （deployment-identity/ADR-0201 決定15）。宣言の無い root と、宣言に無い論理名では論理名ごとの boundary を求める。
+
+pub05_app := sprintf("[PLAN-PUB-05] dev-workload.json: %s.aws_iam_role.publisher", [real.repository_module])
+
+test_pass_untransferred_real_plan_shapes_without_declaration if {
+	every shape in real.shapes {
+		count(p.deny) == 0 with input as real.plan_of(real.untransferred_resource_changes(shape)) with data.policy_plan as transfers_as({})
+	}
+}
+
+test_violation_logical_boundary_on_transfer_root if {
+	every shape in real.shapes {
+		fixture.has(pub05_app, p.deny) with input as real.plan_of(real.untransferred_resource_changes(shape))
+	}
+}
+
+test_violation_shared_boundary_without_transfer if {
+	every transfers in [{}, {"stg-workload": ["app"]}, {"dev-workload": ["web"]}] {
+		every shape in real.shapes {
+			fixture.has(pub05_app, p.deny) with input as real.plan(shape) with data.policy_plan as transfers_as(transfers)
+		}
+	}
+}
+
+# with で object を当てると宣言の object と合わさるので、宣言ごと差し替える。
+transfers_as(t) := json.patch(data.policy_plan, [{"op": "replace", "path": "/image_registry/transfers", "value": t}])

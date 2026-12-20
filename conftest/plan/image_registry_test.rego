@@ -645,3 +645,56 @@ test_violation_repository_outside_declared_modules if {
 	renamed := [object.union(rc, {"address": strings.replace_n({"module.project_repository[": "module.extra_repository["}, rc.address)}) | some rc in real.resource_changes("create")]
 	fixture.has("[PLAN-ECR-00] dev-workload.json: module.image_registry.module.extra_repository[\"svc/api\"].aws_ecr_repository.this が、宣言した repository", p.deny) with input as real.plan_of(renamed)
 }
+
+# 引継ぎ（deployment-identity/ADR-0003 決定7）の宣言 transfers の root では、鍵の ECR 経由の grant の主体をサービス基盤の資源の role に
+# 求め、宣言の無い root では管理側の apply の role に求める（image-registry/ADR-0201 の検証方法）。
+
+test_pass_untransferred_real_plan_shapes_without_declaration if {
+	every shape in real.shapes {
+		count(p.deny) == 0 with input as real.plan_of(real.untransferred_resource_changes(shape)) with data.policy_plan as transfers_as({})
+	}
+}
+
+test_violation_untransferred_principal_on_transfer_root if {
+	every shape in real.shapes {
+		fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as real.plan_of(real.untransferred_resource_changes(shape))
+	}
+}
+
+test_violation_transferred_principal_without_declaration if {
+	every transfers in [{}, {"stg-workload": ["app"]}] {
+		every shape in real.shapes {
+			fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as real.plan(shape) with data.policy_plan as transfers_as(transfers)
+		}
+	}
+}
+
+# 主体の名前は資源の role ちょうどである。同じ接頭辞のほかの role や、ほかの env の資源の role は通さない。
+test_violation_transfer_root_other_principal if {
+	every other in ["tabp-dev-ci-service-plan", "tabp-stg-ci-service-resource", "tabp-dev-ci-service-resource-x"] {
+		role := sprintf("arn:aws:iam::%s:role/%s", [real.account, other])
+		rcs := [x |
+			some r in real.resource_changes("no-op")
+			x := with_manager(r, role)
+		]
+		fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as real.plan_of(rcs)
+	}
+}
+
+with_manager(r, _) := r if lib.strip_index(r.address) != key_policy_address
+
+with_manager(r, role) := json.patch(r, [{"op": "replace", "path": "/change/after/policy", "value": strings.replace_n({real.manager: role}, r.change.after.policy)}]) if {
+	lib.strip_index(r.address) == key_policy_address
+}
+
+test_violation_transfers_declaration_malformed if {
+	every bad in [null, [], "dev-workload", {"dev-workload": []}, {"dev-workload": "app"}, {"dev-workload": [1]}] {
+		d := json.patch(data.policy_plan, [{"op": "replace", "path": "/image_registry/transfers", "value": bad}])
+		fixture.has("[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.transfers", p.deny) with input as real.plan("no-op") with data.policy_plan as d
+	}
+	absent := json.patch(data.policy_plan, [{"op": "remove", "path": "/image_registry/transfers"}])
+	fixture.has("[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.transfers", p.deny) with input as real.plan("no-op") with data.policy_plan as absent
+}
+
+# with で object を当てると宣言の object と合わさるので、宣言ごと差し替える。
+transfers_as(t) := json.patch(data.policy_plan, [{"op": "replace", "path": "/image_registry/transfers", "value": t}])

@@ -124,6 +124,34 @@ deny contains msg if {
 	msg := "[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.publisher.role が無いか、文字列ではありません"
 }
 
+# 引継ぎ（deployment-identity/ADR-0003 決定7）を宣言した root と、その root で引き継ぐ論理名。CI は root ごとに別の job で検査し、
+# workload root の plan は identity root の引継ぎの入力を持たないので、宣言から読む。
+deny contains msg if {
+	not well_formed_transfers(object.get(object.get(data.policy_plan, "image_registry", {}), "transfers", null))
+	msg := "[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.transfers が無いか、root の名前から1件以上の論理名の配列への object ではありません"
+}
+
+well_formed_transfers(t) if {
+	is_object(t)
+	every _, names in t {
+		is_array(names)
+		count(names) > 0
+		every n in names {
+			is_string(n)
+		}
+	}
+}
+
+default transferred(_) := set()
+
+transferred(path) := {n | some n in cfg.transfers[lib.root_name(path)]} if well_formed_transfers(cfg.transfers)
+
+# 鍵の ECR 経由の grant を許す role。引継ぎの root ではサービス基盤の資源の role、ほかでは管理側の apply の role である
+# （image-registry/ADR-0201 の検証方法）。
+manager_suffix(path) := "ci-service-resource" if count(transferred(path)) > 0
+
+manager_suffix(path) := "ci-apply" if count(transferred(path)) == 0
+
 deny contains msg if {
 	some address in present_variants(cfg.publisher.role)
 	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == address}) == 0
@@ -268,7 +296,7 @@ deny contains msg if {
 deny contains msg if {
 	some c in principal_changes(cfg.key_policy)
 	not names_only_manager(c)
-	msg := sprintf("[PLAN-ECR-13] %s: %s の RolesViaEcrGrant と RolesViaEcr の文がちょうど1つずつ在り、kms:ViaService が ECR の文のどれもが Principal の AWS に arn:<partition>:iam::<account>:role/<name_prefix>-ci-apply だけを名指す形になっていません（<partition> と <account> は AccountKeyAdministration の値、<name_prefix> は同じ鍵の module の alias（alias/<name_prefix>-ecr）から読み、<env>-workload の root ではその env で終わる）", [c.path, c.rc.address])
+	msg := sprintf("[PLAN-ECR-13] %s: %s の RolesViaEcrGrant と RolesViaEcr の文がちょうど1つずつ在り、kms:ViaService が ECR の文のどれもが Principal の AWS に arn:<partition>:iam::<account>:role/<name_prefix>-ci-apply（宣言 data.policy_plan.image_registry.transfers に root が在れば <name_prefix>-ci-service-resource）だけを名指す形になっていません（<partition> と <account> は AccountKeyAdministration の値、<name_prefix> は同じ鍵の module の alias（alias/<name_prefix>-ecr）から読み、<env>-workload の root ではその env で終わる）", [c.path, c.rc.address])
 }
 
 deny contains msg if {
@@ -399,7 +427,7 @@ names_only_manager(c) if {
 	s := source(c.path, usecase_instance(c.rc.address))
 	prefix := name_prefix(c)
 	env_consistent(c.path, prefix)
-	role := sprintf("arn:%s:iam::%s:role/%s-ci-apply", [s.partition, s.account, prefix])
+	role := sprintf("arn:%s:iam::%s:role/%s-%s", [s.partition, s.account, prefix, manager_suffix(c.path)])
 	body := document_of(c)
 	every sid in ["RolesViaEcrGrant", "RolesViaEcr"] {
 		named := [x | some x in lib.statements(body); is_object(x); object.get(x, "Sid", null) == sid]

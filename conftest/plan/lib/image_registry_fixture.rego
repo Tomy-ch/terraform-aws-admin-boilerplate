@@ -22,16 +22,23 @@ role_arn := arn_of_role(role_name)
 
 arn_of_role(n) := sprintf("arn:aws:iam::%s:role/%s", [account, n])
 
-manager := sprintf("arn:aws:iam::%s:role/tabp-dev-ci-apply", [account])
+# dev は引継ぎ（deployment-identity/ADR-0003 決定7）を宣言した root で、鍵の ECR 経由の grant はサービス基盤の資源の role に許し、
+# 引き継ぐ論理名の push の role は共有の boundary を付ける。宣言の無い root の形は untransferred_* が持つ。
+manager := sprintf("arn:aws:iam::%s:role/tabp-dev-ci-service-resource", [account])
+
+untransferred_manager := sprintf("arn:aws:iam::%s:role/tabp-dev-ci-apply", [account])
 
 provider_arn := sprintf("arn:aws:iam::%s:oidc-provider/token.actions.githubusercontent.com", [account])
 
 account_root := sprintf("arn:aws:iam::%s:root", [account])
 
-# 鍵を持つ project の repository の role は論理名ごとの boundary を、ほかの token の repository の role は払い出し専用の boundary を付ける。
-boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry-app", [account])
-
+# 鍵を持つ project の repository の role は論理名ごとの boundary（引き継ぐ論理名では共有の boundary）を、ほかの token の repository の
+# role は払い出し専用の boundary を付ける。
 project_boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry", [account])
+
+boundary := project_boundary
+
+untransferred_boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry-app", [account])
 
 key_id := "1234abcd-12ab-34cd-56ef-1234567890ab"
 
@@ -93,12 +100,12 @@ publisher_document_of(repository) := json.marshal({"Version": "2012-10-17", "Sta
 	{"Sid": "RegistryLogin", "Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
 ]})
 
-key_document(shape) := json.marshal({"Version": "2012-10-17", "Statement": [
+key_document(shape, mgr) := json.marshal({"Version": "2012-10-17", "Statement": [
 	{"Sid": "AccountKeyAdministration", "Effect": "Allow", "Principal": {"AWS": account_root}, "Action": ["kms:DescribeKey", "kms:PutKeyPolicy"], "Resource": "*"},
 	{
 		"Sid": "RolesViaEcrGrant",
 		"Effect": "Allow",
-		"Principal": {"AWS": one(shape, manager)},
+		"Principal": {"AWS": one(shape, mgr)},
 		"Action": "kms:CreateGrant",
 		"Resource": "*",
 		"Condition": {"StringEquals": {"kms:ViaService": "ecr.ap-northeast-1.amazonaws.com"}, "Bool": {"kms:GrantIsForAWSResource": "true"}},
@@ -106,7 +113,7 @@ key_document(shape) := json.marshal({"Version": "2012-10-17", "Statement": [
 	{
 		"Sid": "RolesViaEcr",
 		"Effect": "Allow",
-		"Principal": {"AWS": one(shape, manager)},
+		"Principal": {"AWS": one(shape, mgr)},
 		"Action": "kms:DescribeKey",
 		"Resource": "*",
 		"Condition": {"StringEquals": {"kms:ViaService": "ecr.ap-northeast-1.amazonaws.com"}},
@@ -173,12 +180,12 @@ repository_resources(module, n, role, role_boundary) := [
 	},
 ]
 
-resources(shape) := array.concat(
-	array.concat(repository_resources(repository_module, name, role_name, boundary), repository_resources(project_repository_module, "svc-dev/api", "svc-dev-ecr-publish-api", project_boundary)),
-	key_resources(shape),
+resources(shape, mgr, bnd) := array.concat(
+	array.concat(repository_resources(repository_module, name, role_name, bnd), repository_resources(project_repository_module, "svc-dev/api", "svc-dev-ecr-publish-api", project_boundary)),
+	key_resources(shape, mgr),
 )
 
-key_resources(shape) := [
+key_resources(shape, mgr) := [
 	{
 		"address": sprintf("%s.aws_kms_key.this", [kms_module]),
 		"type": "aws_kms_key",
@@ -186,13 +193,13 @@ key_resources(shape) := [
 			"key_usage": "ENCRYPT_DECRYPT", "customer_master_key_spec": "SYMMETRIC_DEFAULT", "multi_region": false, "is_enabled": true,
 			"enable_key_rotation": true, "rotation_period_in_days": 365, "deletion_window_in_days": 30, "bypass_policy_lockout_safety_check": false,
 		},
-		"computed": {"arn": key_arn, "id": key_id, "key_id": key_id, "policy": key_document(shape)},
+		"computed": {"arn": key_arn, "id": key_id, "key_id": key_id, "policy": key_document(shape, mgr)},
 		"unwritten": {"description": "", "custom_key_store_id": "", "xks_key_id": "", "tags": {}, "tags_all": {}},
 	},
 	{
 		"address": sprintf("%s.aws_kms_key_policy.this", [kms_module]),
 		"type": "aws_kms_key_policy",
-		"written": {"policy": key_document(shape), "bypass_policy_lockout_safety_check": false},
+		"written": {"policy": key_document(shape, mgr), "bypass_policy_lockout_safety_check": false},
 		"computed": {"id": key_id, "key_id": key_id},
 		"unwritten": {},
 	},
@@ -237,7 +244,9 @@ resource_change(r, shape) := {
 	"change": change(r, shape),
 }
 
-resource_changes(shape) := [resource_change(r, shape) | some r in resources(shape)]
+resource_changes(shape) := [resource_change(r, shape) | some r in resources(shape, manager, boundary)]
+
+untransferred_resource_changes(shape) := [resource_change(r, shape) | some r in resources(shape, untransferred_manager, untransferred_boundary)]
 
 plan_of(rcs) := [{"path": "dev-workload.json", "contents": {
 	"format_version": "1.2",

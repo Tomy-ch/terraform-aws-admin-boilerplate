@@ -816,6 +816,7 @@
       "lifecycle_policy": "module.image_registry.module.repository.aws_ecr_lifecycle_policy.this",
       "repository_policy": "module.image_registry.module.repository.aws_ecr_repository_policy.this",
       "key_policy": "module.image_registry.module.kms.aws_kms_key_policy.this",
+      "transfers": {"dev-workload": ["app"]},
       "publisher": {
         "role": "module.image_registry.module.repository.aws_iam_role.publisher",
         "policy": "module.image_registry.module.repository.aws_iam_role_policy.publisher",
