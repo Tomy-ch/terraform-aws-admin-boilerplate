@@ -453,9 +453,17 @@ test_violation_action_outside_plan_reads if {
 	not fixture.has(plan_role_06("s3:putobject"), msgs)
 }
 
-# 宣言が無いか形が違えば、和集合は空で、どの Action も落ちる。文字列でない宣言の要素は和集合に入らない。
+# 宣言が無いか形が違えば、和集合は空で、どの Action も落ちる。1つの要素の形が違うだけでも、ほかの要素の Action も使わない。
 test_violation_plan_reads_missing if {
-	every d in [{}, "none", {"a": "none"}, {"a": ["none"]}, {"a": [{"roots": ["r"], "actions": [1]}]}] {
+	every d in [
+		{}, "none", {"a": "none"}, {"a": []}, {"a": ["none"]},
+		{"a": [{"roots": ["r"], "actions": [1]}]},
+		{"a": [{"actions": ["s3:GetObject", "s3:PutObject"]}]},
+		{"a": [{"roots": [], "actions": ["s3:GetObject", "s3:PutObject"]}]},
+		{"a": [{"roots": ["r"], "actions": "s3:GetObject"}]},
+		{"a": [{"roots": ["r"], "actions": ["s3:GetObject", "s3:PutObject"], "extra": 1}]},
+		{"a": [{"roots": ["r"], "actions": ["s3:GetObject", "s3:PutObject"]}], "b": [{"roots": ["r"], "actions": [1]}]},
+	] {
 		msgs := p.deny with input as with_role([fixture.allow("s3:GetObject"), write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads_policies as d
 		fixture.has(plan_role_06("s3:getobject"), msgs)
 		fixture.has(plan_role_06("s3:putobject"), msgs)

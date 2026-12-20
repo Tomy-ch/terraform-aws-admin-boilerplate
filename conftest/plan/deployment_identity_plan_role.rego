@@ -285,14 +285,33 @@ deny contains msg if {
 # （deployment-identity/ADR-0201 決定8）。立ち上げの読み取りの role の引き受けは、メンバーの立ち上げの間だけ現れるので宣言の外に置く。
 plan_reads_policies := object.get(object.get(data.policy_plan, "deployment_identity_plan_reads", {}), "policies", {})
 
+# 宣言の形が崩れていれば、和集合は使わずに空とし、どの Action も落とす（形の詳しい検査は PLAN-PREAD-00 が持つ）。
+well_formed_plan_reads if {
+	is_object(plan_reads_policies)
+	count(plan_reads_policies) > 0
+	every _, vs in plan_reads_policies {
+		is_array(vs)
+		count(vs) > 0
+		every v in vs {
+			is_object(v)
+			object.keys(v) == {"roots", "actions"}
+			is_array(v.roots)
+			count(v.roots) > 0
+			every r in v.roots { is_string(r) }
+			is_array(v.actions)
+			count(v.actions) > 0
+			every x in v.actions { is_string(x) }
+		}
+	}
+}
+
 declared_plan_actions := {lower(x) |
 	some _, vs in plan_reads_policies
-	is_array(vs)
 	some v in vs
-	is_object(v)
-	some x in object.get(v, "actions", [])
-	is_string(x)
-}
+	some x in v.actions
+} if well_formed_plan_reads
+
+else := set()
 
 deny contains msg if {
 	some a in allows

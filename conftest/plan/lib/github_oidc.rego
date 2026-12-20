@@ -64,3 +64,7 @@ github_subs_consistent(eq) if {
 		github_sub_consistent(object.union(eq, {sprintf("%s:sub", [github_issuer]): x}))
 	}
 }
+
+# plan の role が引き受けてよいのは、メンバーの立ち上げの読み取りの role だけである（deployment-identity/ADR-0201 決定22）。
+# env の入力にも掛ける package が読むので、deny を持たない共有の package に置く。
+bootstrap_read_role_arn := `^arn:aws:iam::([0-9]{12}):role/bootstrap/[a-z0-9]+-bootstrap-read$`

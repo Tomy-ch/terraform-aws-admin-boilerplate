@@ -3,7 +3,6 @@
 # この入力には plan.input を掛けないので、入力の形もここで見る。
 package plan.env_deployment_identity_plan_reads
 
-import data.plan.deployment_identity_bootstrap_assume as bootstrap_assume
 import data.plan.lib
 
 default decl := null
@@ -103,11 +102,15 @@ well_formed_data_statement(s) if {
 	well_formed_condition(s.condition)
 }
 
+# env_mock_roots に在る identity root は、すべて数える（宣言から外した root の plan を黙って読まないことを防ぐ）。
+identity_roots := {r | some r, v in env_roots; regex.match(`^env/[a-z]+(?:-[a-z]+)*/identity$`, object.get(v, "dir", ""))}
+
 well_formed_decl if {
 	is_object(decl)
 	object.keys(decl) == {"roots", "policies", "data_actions", "data_statements"}
 	strings_set(decl.roots)
 	every r in decl.roots { wired_root(r) }
+	{r | some r in decl.roots} == identity_roots
 	is_object(decl.policies)
 	object.keys(decl.policies) == plan_role_addresses
 	every _, vs in decl.policies { well_formed_policy(vs) }
@@ -117,7 +120,7 @@ well_formed_decl if {
 	is_string(want_version)
 }
 
-deny contains "[PLAN-PREAD-00] 宣言 data.policy_plan.deployment_identity_plan_reads が無いか、roots・policies・data_actions・data_statements の形が違います。roots の各 root は env-<env>-identity の名前で、env_mock_roots に dir env/<env>/identity とこの package の namespaces を持ち、deployment_identity_wildcard_allows.root_values に値を持つこと。policies のキーは plan の role に付く policy の address（deployment_identity.plan_role の policy と managed_policies）とちょうど同じで、各 address の中で1つの root は1つの集合にだけ属すること。Action は wildcard を含まない <service>:<Action> で、小文字にして重ならないこと。data_statements の行は、data_actions の Action を1つ以上持つこと" if {
+deny contains "[PLAN-PREAD-00] 宣言 data.policy_plan.deployment_identity_plan_reads が無いか、roots・policies・data_actions・data_statements の形が違います。roots は env_mock_roots の identity root（dir が env/<env>/identity）とちょうど同じで、各 root は env-<env>-identity の名前で、この package の namespaces を持ち、deployment_identity_wildcard_allows.root_values に値を持つこと。policies のキーは plan の role に付く policy の address（deployment_identity.plan_role の policy と managed_policies）とちょうど同じで、各 address の中で1つの root は1つの集合にだけ属すること。Action は wildcard を含まない <service>:<Action> で、小文字にして重ならないこと。data_statements の行は、data_actions の Action を1つ以上持つこと" if {
 	not well_formed_decl
 }
 
@@ -206,10 +209,13 @@ allow_statements contains {"root": d.root, "path": d.path, "address": d.address,
 	some i, s in statements_of(parsed(d))
 	is_object(s)
 	s.Effect == "Allow"
-	not bootstrap_read_assume(s)
+	not bootstrap_read_assume(d.address, s)
 }
 
-bootstrap_read_assume(s) if {
+inline_address := relative(object.get(plan_role, "policy", null))
+
+bootstrap_read_assume(address, s) if {
+	address == inline_address
 	[x] := lib.as_array(object.get(s, "Action", []))
 	is_string(x)
 	lower(x) == "sts:assumerole"
@@ -218,7 +224,7 @@ bootstrap_read_assume(s) if {
 	count(resources) > 0
 	every r in resources {
 		is_string(r)
-		regex.match(bootstrap_assume.bootstrap_read_role_arn, r)
+		regex.match(lib.bootstrap_read_role_arn, r)
 	}
 }
 
@@ -345,6 +351,15 @@ deny contains msg if {
 	well_formed_decl
 	some s in decl.data_statements
 	some root in s.roots
+	[a] := statements_with_sid(root, s.address, s.sid)
+	not matches(a, s)
+	msg := sprintf("[PLAN-PREAD-04] data_statements の %s の %s が、root %s の入力で、宣言の Action・Resource・Condition の組と一致しない Allow の文に置き換わっています", [s.address, s.sid, root])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some s in decl.data_statements
+	some root in s.roots
 	count(files_of(root)) == 1
 	count(statements_with_sid(root, s.address, s.sid)) != 1
 	msg := sprintf("[PLAN-PREAD-04] data_statements の %s の %s が、root %s の入力に Allow の文としてちょうど1つありません。直したなら、宣言の行からその root を外してください", [s.address, s.sid, root])
@@ -371,4 +386,90 @@ deny contains msg if {
 	some t in array.concat(s.resources, condition_values(s.condition))
 	contains(expand(t, root), "{")
 	msg := sprintf("[PLAN-PREAD-04] data_statements の %s の %s の %s を、root %s の root_values で置き換えられません", [s.address, s.sid, t, root])
+}
+
+# plan の role に実際に付く policy（排他の resource が残す集合）が、宣言の address の文書とちょうど同じであること。宣言の
+# address の文書だけを数えると、別の policy が付いても見えない。mock の ARN は policy ごとに区別できないので、名前で照らす。
+plan_role_name(root) := name if {
+	some f in files_of(root)
+	some rc in f.contents.resource_changes
+	relative(rc.address) == relative(object.get(plan_role, "role", null))
+	name := change_of(rc).after.name
+	is_string(name)
+}
+
+exclusives(root, type, key) := [v |
+	some f in files_of(root)
+	some rc in f.contents.resource_changes
+	is_object(rc)
+	rc.type == type
+	not removing(rc)
+	object.get(object.get(change_of(rc), "after", {}), "role_name", null) == plan_role_name(root)
+	v := object.get(change_of(rc).after, key, null)
+]
+
+policy_name_of(arn) := name if {
+	is_string(arn)
+	parts := split(arn, ":policy/")
+	count(parts) == 2
+	name := regex.replace(parts[1], `^.*/`, "")
+}
+
+# root のその address の policy の名前（文書の after.name）。
+document_names(root) := {d.after.name: d.address | some d in documents; d.root == root; is_string(d.after.name)}
+
+deny contains msg if {
+	well_formed_decl
+	some root in decl.roots
+	count(files_of(root)) == 1
+	not plan_role_name(root)
+	msg := sprintf("[PLAN-PREAD-05] root %s の入力に、plan の role（%s）の名前がありません", [root, object.get(plan_role, "role", "")])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some root in decl.roots
+	plan_role_name(root)
+	some type in ["aws_iam_role_policy_attachments_exclusive", "aws_iam_role_policies_exclusive"]
+	n := count(exclusives(root, type, "role_name"))
+	n != 1
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role の %s が %d 件です（1件を期待）", [root, type, n])
+}
+
+attached_managed(root) := {policy_name_of(a) | some arns in exclusives(root, "aws_iam_role_policy_attachments_exclusive", "policy_arns"); some a in arns}
+
+deny contains msg if {
+	well_formed_decl
+	some root in decl.roots
+	[arns] := exclusives(root, "aws_iam_role_policy_attachments_exclusive", "policy_arns")
+	some a in lib.as_array(arns)
+	not policy_name_of(a) in object.keys(document_names(root))
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role に、宣言の address の文書に当たらない managed policy %v が付きます", [root, a])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some root in decl.roots
+	[arns] := exclusives(root, "aws_iam_role_policy_attachments_exclusive", "policy_arns")
+	not is_array(arns)
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role の managed policy の排他の policy_arns が、plan で決まる配列ではありません", [root])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some root in decl.roots
+	count(exclusives(root, "aws_iam_role_policy_attachments_exclusive", "policy_arns")) == 1
+	some name, address in document_names(root)
+	address != inline_address
+	not name in attached_managed(root)
+	msg := sprintf("[PLAN-PREAD-05] root %s の宣言の %s（%s）が、plan の role の managed policy の排他に在りません", [root, address, name])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some root in decl.roots
+	[names] := exclusives(root, "aws_iam_role_policies_exclusive", "policy_names")
+	inline_names := {d.after.name | some d in documents; d.root == root; d.address == inline_address}
+	{n | some n in lib.as_array(names)} != inline_names
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role の inline policy の排他 %v が、宣言の inline policy の名前 %v とちょうど同じではありません", [root, names, inline_names])
 }
