@@ -1,4 +1,4 @@
-package main
+package egressdecl
 
 import (
 	"fmt"
@@ -12,9 +12,9 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// errRegionSet は `region = each.key` のブロックの for_each を、region の集合として解けないときのエラー。
+// ErrRegionSet は `region = each.key` のブロックの for_each を、region の集合として解けないときのエラー。
 // 解ける形は閉じた一覧（scripts/README.md の egress/ の行）で、ほかの形と、空の集合、region の形でない要素を拒む。
-var errRegionSet = xerrors.New("ブロックの for_each を region の集合として解けません")
+var ErrRegionSet = xerrors.New("ブロックの for_each を region の集合として解けません")
 
 // moduleCall は module ブロックの source と、呼ばれる側の var へ渡す引数。
 type moduleCall struct {
@@ -113,7 +113,7 @@ func isEachKey(expr hclsyntax.Expression) bool {
 func (e *regionEvaluator) forEachRegions(b *hclsyntax.Block, sc *scope) ([]string, error) {
 	attr, ok := b.Body.Attributes["for_each"]
 	if !ok {
-		return nil, xerrors.Wrap(errRegionSet, "for_each が無いブロックの each.key です")
+		return nil, xerrors.Wrap(ErrRegionSet, "for_each が無いブロックの each.key です")
 	}
 	top := attr.Expr
 	for {
@@ -124,7 +124,7 @@ func (e *regionEvaluator) forEachRegions(b *hclsyntax.Block, sc *scope) ([]strin
 		top = p.Expression
 	}
 	if _, ok := top.(*hclsyntax.TupleConsExpr); ok {
-		return nil, xerrors.Wrap(errRegionSet, "for_each の tuple は toset で包んでください（Terraform は tuple を受けません）")
+		return nil, xerrors.Wrap(ErrRegionSet, "for_each の tuple は toset で包んでください（Terraform は tuple を受けません）")
 	}
 	v, err := e.eval(attr.Expr, sc)
 	if err != nil {
@@ -138,12 +138,12 @@ func (e *regionEvaluator) forEachRegions(b *hclsyntax.Block, sc *scope) ([]strin
 		}
 	}
 	if len(keys) == 0 {
-		return nil, xerrors.Wrap(errRegionSet, "空の集合です")
+		return nil, xerrors.Wrap(ErrRegionSet, "空の集合です")
 	}
 	regions := sortedKeys(keys)
 	for _, r := range regions {
 		if !regionLabelRe.MatchString(r) {
-			return nil, xerrors.Wrap(errRegionSet, fmt.Sprintf("%q は region の形ではありません", r))
+			return nil, xerrors.Wrap(ErrRegionSet, fmt.Sprintf("%q は region の形ではありません", r))
 		}
 	}
 	return regions, nil
@@ -157,14 +157,14 @@ func (e *regionEvaluator) eval(expr hclsyntax.Expression, sc *scope) (regionValu
 		return e.eval(x.Expression, sc)
 	case *hclsyntax.FunctionCallExpr:
 		if x.Name != "toset" || len(x.Args) != 1 || x.ExpandFinal {
-			return regionValue{}, xerrors.Wrap(errRegionSet, at+": 関数 "+x.Name+" は解けません")
+			return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": 関数 "+x.Name+" は解けません")
 		}
 		v, err := e.eval(x.Args[0], sc)
 		if err != nil {
 			return regionValue{}, err
 		}
 		if v.isMap() {
-			return regionValue{}, xerrors.Wrap(errRegionSet, at+": toset の引数が map です")
+			return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": toset の引数が map です")
 		}
 		return v, nil
 	case *hclsyntax.TupleConsExpr:
@@ -180,7 +180,7 @@ func (e *regionEvaluator) eval(expr hclsyntax.Expression, sc *scope) (regionValu
 				return regionValue{}, err
 			}
 			if !v.scalar || len(v.set) != 1 {
-				return regionValue{}, xerrors.Wrap(errRegionSet, at+": 要素が文字列のリテラルか、region 1 つの文字列に解ける参照ではありません")
+				return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": 要素が文字列のリテラルか、region 1 つの文字列に解ける参照ではありません")
 			}
 			for r := range v.set {
 				set[r] = true
@@ -192,7 +192,7 @@ func (e *regionEvaluator) eval(expr hclsyntax.Expression, sc *scope) (regionValu
 		for _, item := range x.Items {
 			k, ok := literalString(item.KeyExpr)
 			if !ok {
-				return regionValue{}, xerrors.Wrap(errRegionSet, at+": key がリテラルではありません")
+				return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": key がリテラルではありません")
 			}
 			entries[k] = item.ValueExpr
 		}
@@ -206,7 +206,7 @@ func (e *regionEvaluator) eval(expr hclsyntax.Expression, sc *scope) (regionValu
 		}
 		return e.index(coll, x.Key, at)
 	}
-	return regionValue{}, xerrors.Wrap(errRegionSet, fmt.Sprintf("%s: %T の式は解けません", at, expr))
+	return regionValue{}, xerrors.Wrap(ErrRegionSet, fmt.Sprintf("%s: %T の式は解けません", at, expr))
 }
 
 // traversal は local・var・module の参照を解き、続く添字と属性を map の key として当てる。
@@ -227,14 +227,14 @@ func (e *regionEvaluator) traversal(t hcl.Traversal, sc *scope, at string) (regi
 	case "local":
 		n, ok := name(1)
 		if !ok {
-			return regionValue{}, xerrors.Wrap(errRegionSet, at+": local の名前を読めません")
+			return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": local の名前を読めません")
 		}
 		v, err = e.local(sc, n, at)
 		rest = t[2:]
 	case "var":
 		n, ok := name(1)
 		if !ok {
-			return regionValue{}, xerrors.Wrap(errRegionSet, at+": var の名前を読めません")
+			return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": var の名前を読めません")
 		}
 		v, err = e.variable(sc, n, at)
 		rest = t[2:]
@@ -242,7 +242,7 @@ func (e *regionEvaluator) traversal(t hcl.Traversal, sc *scope, at string) (regi
 		call, ok1 := name(1)
 		out, ok2 := name(2)
 		if !ok1 || !ok2 {
-			return regionValue{}, xerrors.Wrap(errRegionSet, at+": module の出力の参照を読めません")
+			return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": module の出力の参照を読めません")
 		}
 		v, err = e.output(sc, call, out, at)
 		rest = t[3:]
@@ -252,11 +252,11 @@ func (e *regionEvaluator) traversal(t hcl.Traversal, sc *scope, at string) (regi
 		label, ok2 := name(2)
 		attr, ok3 := name(3)
 		if !ok1 || !ok2 || !ok3 || typ != "aws_region" || attr != "region" || len(t) != 4 {
-			return regionValue{}, xerrors.Wrap(errRegionSet, at+": data の参照は data.aws_region.<name>.region だけを解けます")
+			return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": data の参照は data.aws_region.<name>.region だけを解けます")
 		}
 		// provider も region も書かない宣言だけを、その root の aws の provider の region と読む。
 		if !sc.mod.regionData[label] {
-			return regionValue{}, xerrors.Wrap(errRegionSet, at+": data.aws_region."+label+" が、provider も region も書かない宣言として同じ module に在りません")
+			return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": data.aws_region."+label+" が、provider も region も書かない宣言として同じ module に在りません")
 		}
 		region, rerr := e.rootRegion()
 		if rerr != nil {
@@ -264,7 +264,7 @@ func (e *regionEvaluator) traversal(t hcl.Traversal, sc *scope, at string) (regi
 		}
 		return regionValue{set: map[string]bool{region: true}, scalar: true}, nil
 	default:
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": "+t.RootName()+" の参照は解けません")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": "+t.RootName()+" の参照は解けません")
 	}
 	if err != nil {
 		return regionValue{}, err
@@ -276,11 +276,11 @@ func (e *regionEvaluator) traversal(t hcl.Traversal, sc *scope, at string) (regi
 			key = s.Name
 		case hcl.TraverseIndex:
 			if s.Key.Type() != cty.String {
-				return regionValue{}, xerrors.Wrap(errRegionSet, at+": 添字が文字列ではありません")
+				return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": 添字が文字列ではありません")
 			}
 			key = s.Key.AsString()
 		default:
-			return regionValue{}, xerrors.Wrap(errRegionSet, at+": 参照の形を読めません")
+			return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": 参照の形を読めません")
 		}
 		if v, err = e.entry(v, key, at); err != nil {
 			return regionValue{}, err
@@ -292,11 +292,11 @@ func (e *regionEvaluator) traversal(t hcl.Traversal, sc *scope, at string) (regi
 func (e *regionEvaluator) local(sc *scope, n, at string) (regionValue, error) {
 	expr, ok := sc.mod.locals[n]
 	if !ok {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": local."+n+" がありません")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": local."+n+" がありません")
 	}
 	key := fmt.Sprintf("%p local.%s", sc, n)
 	if e.active[key] {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": local."+n+" が循環しています")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": local."+n+" が循環しています")
 	}
 	e.active[key] = true
 	defer delete(e.active, key)
@@ -305,11 +305,11 @@ func (e *regionEvaluator) local(sc *scope, n, at string) (regionValue, error) {
 
 func (e *regionEvaluator) variable(sc *scope, n, at string) (regionValue, error) {
 	if sc.caller == nil {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": root の var."+n+" は解けません")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": root の var."+n+" は解けません")
 	}
 	expr, ok := sc.args[n]
 	if !ok {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": 呼び手が var."+n+" を渡していません（既定値は読みません）")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": 呼び手が var."+n+" を渡していません（既定値は読みません）")
 	}
 	return e.eval(expr, sc.caller)
 }
@@ -317,7 +317,7 @@ func (e *regionEvaluator) variable(sc *scope, n, at string) (regionValue, error)
 func (e *regionEvaluator) output(sc *scope, callName, out, at string) (regionValue, error) {
 	call, ok := sc.mod.calls[callName]
 	if !ok {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": module."+callName+" がありません")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": module."+callName+" がありません")
 	}
 	child, err := e.load(joinModule(sc.mod.dir, call.source))
 	if err != nil {
@@ -325,12 +325,12 @@ func (e *regionEvaluator) output(sc *scope, callName, out, at string) (regionVal
 	}
 	expr, ok := child.outputs[out]
 	if !ok {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": module."+callName+"."+out+" がありません")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": module."+callName+"."+out+" がありません")
 	}
 	// 同じ output を評価の途中でもう一度求めるのは、module の呼び出しが循環するときだけである。
 	key := child.dir + " output." + out
 	if e.active[key] {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": module."+callName+"."+out+" が循環しています")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": module."+callName+"."+out+" が循環しています")
 	}
 	e.active[key] = true
 	defer delete(e.active, key)
@@ -340,11 +340,11 @@ func (e *regionEvaluator) output(sc *scope, callName, out, at string) (regionVal
 // index は map の、式の添字を解く。添字は data.aws_partition.<name>.partition に限る。partition の添字は、値の集合のうち root の aws の provider の region を含む entry がちょうど 1 つのとき、その entry を選ぶ。
 func (e *regionEvaluator) index(coll regionValue, key hclsyntax.Expression, at string) (regionValue, error) {
 	if !coll.isMap() {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": 添字を取る値が map ではありません")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": 添字を取る値が map ではありません")
 	}
 	// 文字列のリテラルの添字は、HCL が参照の TraverseIndex に畳むので traversal が解く。
 	if !isPartitionRef(key) {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": 添字が data.aws_partition の partition ではありません")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": 添字が data.aws_partition の partition ではありません")
 	}
 	region, err := e.rootRegion()
 	if err != nil {
@@ -363,18 +363,18 @@ func (e *regionEvaluator) index(coll regionValue, key hclsyntax.Expression, at s
 		}
 	}
 	if len(picked) != 1 {
-		return regionValue{}, xerrors.Wrap(errRegionSet, fmt.Sprintf("%s: provider の region %s を含む partition の entry が %d 個です（%s）", at, region, len(picked), strings.Join(picked, ", ")))
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, fmt.Sprintf("%s: provider の region %s を含む partition の entry が %d 個です（%s）", at, region, len(picked), strings.Join(picked, ", ")))
 	}
 	return value, nil
 }
 
 func (e *regionEvaluator) entry(v regionValue, key, at string) (regionValue, error) {
 	if !v.isMap() {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": "+key+" を取る値が map ではありません")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": "+key+" を取る値が map ではありません")
 	}
 	expr, ok := v.entries[key]
 	if !ok {
-		return regionValue{}, xerrors.Wrap(errRegionSet, at+": key "+key+" がありません")
+		return regionValue{}, xerrors.Wrap(ErrRegionSet, at+": key "+key+" がありません")
 	}
 	return e.eval(expr, v.scope)
 }
