@@ -102,7 +102,7 @@ run "policy_length" {
   state_key = "policy_length"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -341,7 +341,7 @@ run "policy_length_governance_read" {
   state_key = "policy_length_governance_read"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -493,7 +493,7 @@ run "policy_length_governance_read_aws" {
   state_key = "policy_length_governance_read_aws"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws:organizations::123456789012:root/o-0000000001/r-0001"
@@ -655,7 +655,7 @@ run "policy_length_outside_admin" {
   }
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -868,7 +868,7 @@ run "policy_length_aws" {
   state_key = "policy_length_aws"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws:organizations::123456789012:root/o-0000000001/r-0001"
@@ -1428,7 +1428,7 @@ run "policy_length_security" {
   }
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -1906,7 +1906,7 @@ run "policy_length_image_registry" {
   }
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -2094,7 +2094,7 @@ run "policy_length_image_registry_max" {
   state_key = "policy_length_image_registry_max"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
