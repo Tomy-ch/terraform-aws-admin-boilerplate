@@ -98,7 +98,7 @@ us-east-1 の委任管理者の finding とメンバーの finding が、90 日�
 
 保証すること: 書き出し先の module の数が `guardduty_export_on` の値と一致すること（`tests/export.tftest.hcl`）。`guardduty_export_on` が `true` なら `guardduty_on` も `true` であること（同）。security の mock の plan の書き出し先が、使うリージョンのすべてで0か、すべてでちょうど1つであること（`PLAN-GDW-01`）。
 
-保証しないこと: 項2 の ID が、戻した後の detector の ID と一致すること（ID は検査できない。項4 の順と、`make setup-security-tooling-export-check` の確かめが負う）。止める前の確かめの後に生まれた finding と、止める間に生まれた finding の書き出し（detector が消えれば、どちらも残らない）。
+保証しないこと: 項2 の ID が、戻した後の detector の ID と一致すること（ID は検査できない。項4 の順と、`make setup-security-tooling-export-check` の確かめが負う）。止める前の確かめで保管庫への配送を確かめられなかった finding（確かめの時点で配送を待っていたものを含む）と、止める間に生まれた finding の書き出し（detector が消えれば、どちらも残らない）。
 <!-- sample:end -->
 
 ## 見直し条件
