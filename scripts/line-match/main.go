@@ -34,7 +34,7 @@ var (
 
 const (
 	apiTimeout = 30 * time.Second
-	apiBudget  = 5 * time.Minute
+	apiBudget  = 10 * time.Minute
 )
 
 func main() {

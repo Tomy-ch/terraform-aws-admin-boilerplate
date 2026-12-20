@@ -31,11 +31,13 @@ type Getter interface {
 }
 
 // HTTPGetter は、token を付けて GitHub の REST を読む [Getter]。Deadline を過ぎた要求は送らない。artifact の zip の取得は
-// 別のホストへの redirect になり、net/http は別のホストへ Authorization を渡さない。
+// 別のホストへの redirect になり、net/http は別のホストへ Authorization を渡さない。MaxBody が正なら、本体をその
+// バイト数を超えて受け取らず、超えたものは [ErrAPI]。
 type HTTPGetter struct {
 	Client   *http.Client
 	Token    string
 	Deadline time.Time
+	MaxBody  int64
 }
 
 // Get は、u を1回読み、本体と次の頁の URL を返します。200 でなければ [ErrAPI]。
@@ -54,9 +56,16 @@ func (h HTTPGetter) Get(u string) ([]byte, string, error) {
 		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
+	r := io.Reader(resp.Body)
+	if h.MaxBody > 0 {
+		r = io.LimitReader(resp.Body, h.MaxBody+1)
+	}
+	body, err := io.ReadAll(r)
 	if err != nil {
 		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+	}
+	if h.MaxBody > 0 && int64(len(body)) > h.MaxBody {
+		return nil, "", xerrors.Wrapf(ErrAPI, "%s: 本体が上限 %d バイトを超えます", u, h.MaxBody)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", xerrors.Wrapf(ErrAPI, "%s: HTTP %d", u, resp.StatusCode)

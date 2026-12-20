@@ -652,6 +652,9 @@ jobs:
   # judges on it yet.
   gate-evidence:
     needs: gate
+    # Shadow stage only: a failure of this job must not turn the pull request red. Remove when the match
+    # joins line-gate's verdict (stage 4 of the plan).
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -805,5 +808,5 @@ jobs:
           retention-days: 30
 
       - name: Note a recording failure
-        if: steps.record.outcome != 'success' || steps.upload.outcome != 'success'
+        if: ${{ (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && (steps.record.outcome != 'success' || steps.upload.outcome != 'success') }}
         run: echo "- 線の照合の証拠を記録できませんでした（影の段。判定には影響しません）" >> "$GITHUB_STEP_SUMMARY"

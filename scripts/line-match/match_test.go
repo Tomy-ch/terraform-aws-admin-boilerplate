@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,7 +31,7 @@ func runsURL() string {
 	return base + "/actions/workflows/pr-gate.yaml/runs?event=pull_request&head_sha=" + shaH + "&per_page=100"
 }
 func artifactsURL(attempt string) string {
-	return base + "/actions/runs/7/artifacts?per_page=100&name=gate-evidence-" + attempt
+	return base + "/actions/runs/7/artifacts?name=gate-evidence-" + attempt + "&per_page=100"
 }
 func jobsURL() string    { return base + "/actions/runs/7/attempts/1/jobs?per_page=100" }
 func compareURL() string { return base + "/compare/" + shaP + "..." + shaM }
@@ -54,8 +56,11 @@ func runJSON(id int, attempt int, created, conclusion string) map[string]any {
 		"pull_requests": []any{map[string]any{"number": 5, "base": map[string]any{"ref": lineBranch, "sha": shaCP}}}}
 }
 
+// jobSeq は、job の行の id を重ならないように振ります。
+var jobSeq atomic.Int64
+
 func jobJSON(name, conclusion string) map[string]any {
-	return map[string]any{"name": name, "status": "completed", "conclusion": conclusion, "run_attempt": 1}
+	return map[string]any{"id": jobSeq.Add(1), "name": name, "status": "completed", "conclusion": conclusion, "run_attempt": 1}
 }
 
 // scenario は、照合が成り立つ一式の応答を返します。各テストが一部を壊す。
@@ -70,8 +75,8 @@ func scenario(t *testing.T) *fakeGetter {
 		base + "/git/commits/" + shaC: mustJSON(t, map[string]any{"sha": shaC, "tree": map[string]any{"sha": treeM},
 			"parents": []any{map[string]any{"sha": shaCP}, map[string]any{"sha": shaH}}}),
 		base + "/git/commits/" + shaCP: mustJSON(t, map[string]any{"sha": shaCP, "tree": map[string]any{"sha": treeP}, "parents": []any{}}),
-		jobsURL(): mustJSON(t, map[string]any{"total_count": 3, "jobs": []any{
-			jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success"), jobJSON("call-b / z", "success")}}),
+		jobsURL(): mustJSON(t, map[string]any{"total_count": 4, "jobs": []any{
+			jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success"), jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "success")}}),
 		base + "/git/commits/" + shaM: commitJSON(t, shaM, treeM, shaP, shaH),
 		base + "/git/commits/" + shaP: commitJSON(t, shaP, treeP),
 		compareURL():                  filesJSON(t, map[string]any{"filename": "usecases/x/main.tf"}),
@@ -88,10 +93,10 @@ func commitJSON(t *testing.T, s, tree string, parents ...string) string {
 	return mustJSON(t, map[string]any{"sha": s, "tree": map[string]any{"sha": tree}, "parents": ps})
 }
 
-// workflows は、検査の workflow の定義です（a は2つの job、b は1つ）。
+// workflows は、検査の workflow の定義です（a は2つの job、b は terraform-gates と同じ形の、式の名前を持つ 2 shard の matrix）。
 var workflows = map[string]string{
 	"a.yaml": "jobs:\n  x:\n    runs-on: u\n  y:\n    runs-on: u\n",
-	"b.yaml": "jobs:\n  z:\n    runs-on: u\n",
+	"b.yaml": "jobs:\n  z:\n    name: z (${{ matrix.shard }}/${{ strategy.job-total }})\n    strategy:\n      matrix:\n        shard: [1, 2]\n    runs-on: u\n",
 }
 
 func readWorkflow(name string) ([]byte, error) {
@@ -213,16 +218,16 @@ func Test_matchPush(t *testing.T) {
 				f.bodies[base+"/git/commits/"+shaP] = commitJSON(t, shaP, sha("7"))
 			}, catParentMismatch},
 			"再利用する検査の子 job が失敗": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 3, "jobs": []any{jobJSON("call-a / x", "failure"), jobJSON("call-a / y", "success"), jobJSON("call-b / z", "success")}})
+				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 4, "jobs": []any{jobJSON("call-a / x", "failure"), jobJSON("call-a / y", "success"), jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "success")}})
 			}, catChecksMissing},
 			"再利用する検査が skipped": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 3, "jobs": []any{jobJSON("call-a / x", "skipped"), jobJSON("call-a / y", "success"), jobJSON("call-b / z", "success")}})
+				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 4, "jobs": []any{jobJSON("call-a / x", "skipped"), jobJSON("call-a / y", "success"), jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "success")}})
 			}, catChecksMissing},
 			"再利用する検査の job が無い": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 1, "jobs": []any{jobJSON("call-b / z", "success")}})
+				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 2, "jobs": []any{jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "success")}})
 			}, catChecksMissing},
 			"job の一覧を読み切れない": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 5, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-b / z", "success")}})
+				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 5, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "success")}})
 			}, catAPIError},
 			"照合の間に最新の run が変わった": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				first := f.bodies[runsURL()]
@@ -231,17 +236,39 @@ func Test_matchPush(t *testing.T) {
 				f.after = map[string][]string{runsURL(): {first, second}}
 			}, catRunChanged},
 			"子 job の1つだけが欠ける（兄弟は成功）": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 2, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-b / z", "success")}})
+				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 3, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "success")}})
 			}, catChecksMissing},
 			"期待に無い子 job がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 4, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success"),
-					jobJSON("call-a / extra", "success"), jobJSON("call-b / z", "success")}})
+				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 5, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success"),
+					jobJSON("call-a / extra", "success"), jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "success")}})
 			}, catChecksMissing},
-			"run の base の sha だけが違っても記録だけ": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+			"run の base の sha だけが違う": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				r := runJSON(7, 1, "2026-12-20T00:00:00Z", "success")
 				r["pull_requests"] = []any{map[string]any{"number": 5, "base": map[string]any{"ref": lineBranch, "sha": sha("9")}}}
 				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{r}})
-			}, catMatch},
+			}, catBaseMismatch},
+			"run が Pull Request の base の sha を持たない": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				r := runJSON(7, 1, "2026-12-20T00:00:00Z", "success")
+				r["pull_requests"] = []any{map[string]any{"number": 5, "base": map[string]any{"ref": lineBranch}}}
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{r}})
+			}, catBaseMismatch},
+			"matrix の shard の1つだけが欠ける": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 3, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success"),
+					jobJSON("call-b / z (1/2)", "success")}})
+			}, catChecksMissing},
+			"matrix の shard が重なる": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 4, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success"),
+					jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (1/2)", "success")}})
+			}, catChecksMissing},
+			"artifact の一覧が件数に届かない": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[artifactsURL("1")] = mustJSON(t, map[string]any{"total_count": 2, "artifacts": []any{map[string]any{"id": 9, "name": "gate-evidence-1", "expired": false, "size_in_bytes": 512}}})
+			}, catAPIError},
+			"次の頁が同じリポジトリの別の一覧": {func(_ *testing.T, f *fakeGetter, _ *matchInput) {
+				f.next = map[string]string{artifactsURL("1"): base + "/actions/runs/8/artifacts?name=gate-evidence-1&per_page=100&page=2"}
+			}, catAPIError},
+			"次の頁が読んだ頁に戻る": {func(_ *testing.T, f *fakeGetter, _ *matchInput) {
+				f.next = map[string]string{pullsURL(): pullsURL()}
+			}, catAPIError},
 			"証拠の base の sha だけが違う": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				e := goodEvidence()
 				e.BaseSHA = sha("9")
@@ -257,13 +284,14 @@ func Test_matchPush(t *testing.T) {
 				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{runJSON(7, 1, "bad", "success")}})
 			}, catAPIError},
 			"Pull Request の別の頁に重複": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				f.next = map[string]string{pullsURL(): base + "/pulls-page2"}
-				f.bodies[base+"/pulls-page2"] = mustJSON(t, []any{map[string]any{"number": 6, "merged_at": "x", "merge_commit_sha": shaM,
+				f.next = map[string]string{pullsURL(): pullsURL() + "&page=2"}
+				f.bodies[pullsURL()+"&page=2"] = mustJSON(t, []any{map[string]any{"number": 6, "merged_at": "x", "merge_commit_sha": shaM,
 					"base": map[string]any{"ref": lineBranch}, "head": map[string]any{"sha": shaH}}})
 			}, catAPIError},
 			"artifact の別の頁に重複": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				f.next = map[string]string{artifactsURL("1"): base + "/artifacts-page2"}
-				f.bodies[base+"/artifacts-page2"] = mustJSON(t, map[string]any{"total_count": 2, "artifacts": []any{map[string]any{"id": 10, "name": "gate-evidence-1", "expired": false, "size_in_bytes": 512}}})
+				f.next = map[string]string{artifactsURL("1"): artifactsURL("1") + "&page=2"}
+				f.bodies[artifactsURL("1")] = mustJSON(t, map[string]any{"total_count": 2, "artifacts": []any{map[string]any{"id": 9, "name": "gate-evidence-1", "expired": false, "size_in_bytes": 512}}})
+				f.bodies[artifactsURL("1")+"&page=2"] = mustJSON(t, map[string]any{"total_count": 2, "artifacts": []any{map[string]any{"id": 10, "name": "gate-evidence-1", "expired": false, "size_in_bytes": 512}}})
 			}, catNoEvidence},
 			"次の頁が別のホスト": {func(_ *testing.T, f *fakeGetter, _ *matchInput) {
 				f.next = map[string]string{pullsURL(): "https://evil.example/next"}
@@ -288,6 +316,27 @@ func Test_matchPush(t *testing.T) {
 			"push の commit を読めない": {func(_ *testing.T, f *fakeGetter, _ *matchInput) { delete(f.bodies, base+"/git/commits/"+shaM) }, catAPIError},
 			"差分を読めない":             {func(_ *testing.T, f *fakeGetter, _ *matchInput) { delete(f.bodies, compareURL()) }, catAPIError},
 		}
+		evidenceMods := map[string]func(e *Evidence){
+			"版":         func(e *Evidence) { e.Version = 2 },
+			"リポジトリ":     func(e *Evidence) { e.Repository = "x/y" },
+			"run":       func(e *Evidence) { e.RunID = 8 },
+			"PR":        func(e *Evidence) { e.PR = 6 },
+			"head":      func(e *Evidence) { e.HeadSHA = shaM },
+			"線":         func(e *Evidence) { e.BaseRef = "release/v0" },
+			"木の OID の形": func(e *Evidence) { e.CheckedTree = "short" },
+			"第1親の木":     func(e *Evidence) { e.ParentTree = sha("9") },
+			"base と第1親": func(e *Evidence) { e.Parent = sha("9") },
+		}
+		for name, mod := range evidenceMods {
+			cases["証拠の欄が違う: "+name] = struct {
+				mod  func(t *testing.T, f *fakeGetter, i *matchInput)
+				want string
+			}{func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				e := goodEvidence()
+				mod(&e)
+				f.bodies[base+"/actions/artifacts/9/zip"] = zipOf(t, map[string]string{evidenceFile: mustJSON(t, e)})
+			}, catEvidenceBroken}
+		}
 		for name, tc := range cases {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -302,6 +351,17 @@ func Test_matchPush(t *testing.T) {
 			})
 		}
 	})
+}
+
+func Test_rereadRun(t *testing.T) {
+	t.Parallel()
+	f := scenario(t)
+	r, ok := rereadRun(api(f), shaH, 5, lineBranch)
+	assert.True(t, ok)
+	assert.Equal(t, int64(7), r.ID)
+	delete(f.bodies, runsURL())
+	_, ok = rereadRun(api(f), shaH, 5, lineBranch)
+	assert.False(t, ok, "読めなければ ok が false")
 }
 
 func Test_definitionHits(t *testing.T) {
@@ -339,8 +399,8 @@ func Test_latestGateRun(t *testing.T) {
 	}})
 	other := runJSON(9, 1, "2026-12-21T00:00:00Z", "success")
 	other["path"] = ".github/workflows/other.yaml"
-	f.next = map[string]string{runsURL(): base + "/page2"}
-	f.bodies[base+"/page2"] = mustJSON(t, map[string]any{"total_count": 3, "workflow_runs": []any{other}})
+	f.next = map[string]string{runsURL(): runsURL() + "&page=2"}
+	f.bodies[runsURL()+"&page=2"] = mustJSON(t, map[string]any{"total_count": 3, "workflow_runs": []any{other}})
 	r, err := latestGateRun(api(f), shaH, 5, lineBranch)
 	require.NoError(t, err)
 	assert.Equal(t, int64(8), r.ID, "全頁を読み、ほかの workflow を除いて、作られた時刻の最後")
@@ -410,59 +470,171 @@ func Test_evidenceMismatch(t *testing.T) {
 func Test_runJobs(t *testing.T) {
 	t.Parallel()
 	f := scenario(t)
-	f.next = map[string]string{jobsURL(): base + "/jobs-page2"}
+	f.next = map[string]string{jobsURL(): jobsURL() + "&page=2"}
 	f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 2, "jobs": []any{jobJSON("call-a / x", "success")}})
-	f.bodies[base+"/jobs-page2"] = mustJSON(t, map[string]any{"total_count": 2, "jobs": []any{jobJSON("call-a / y", "success")}})
-	jobs, err := runJobs(api(f), gateRun{ID: 7, RunAttempt: 1})
+	f.bodies[jobsURL()+"&page=2"] = mustJSON(t, map[string]any{"total_count": 2, "jobs": []any{jobJSON("call-a / y", "success")}})
+	jobs, err := runJobs(api(f), 7, 1)
 	require.NoError(t, err)
 	assert.Len(t, jobs, 2, "全頁を読む")
-	f.bodies[base+"/jobs-page2"] = mustJSON(t, map[string]any{"total_count": 3, "jobs": []any{jobJSON("call-a / y", "success")}})
-	_, err = runJobs(api(f), gateRun{ID: 7, RunAttempt: 1})
-	require.ErrorIs(t, err, ghactions.ErrAPI, "件数が合わない")
+	f.bodies[jobsURL()+"&page=2"] = mustJSON(t, map[string]any{"total_count": 3, "jobs": []any{jobJSON("call-a / y", "success")}})
+	_, err = runJobs(api(f), 7, 1)
+	require.ErrorIs(t, err, ghactions.ErrAPI, "頁の間で件数が変わる")
+}
+
+func Test_listAll(t *testing.T) {
+	t.Parallel()
+	type row struct {
+		ID int64 `json:"id"`
+	}
+	id := func(r row) int64 { return r.ID }
+	first := base + "/things?per_page=100"
+	page := func(total int, ids ...int) string {
+		rows := make([]any, 0, len(ids))
+		for _, i := range ids {
+			rows = append(rows, map[string]any{"id": i})
+		}
+		return mustJSON(t, map[string]any{"total_count": total, "items": rows})
+	}
+
+	t.Run("同じ一覧の次の頁を、/repositories/<id> の形も含めて辿る", func(t *testing.T) {
+		t.Parallel()
+		second := apiRoot + "/repositories/42/things?per_page=100&page=2"
+		f := &fakeGetter{bodies: map[string]string{first: page(2, 1), second: page(2, 2), base: `{"id": 42, "full_name": "o/r"}`},
+			next: map[string]string{first: second}}
+		got, err := listAll(api(f), "/things", url.Values{}, "items", id)
+		require.NoError(t, err)
+		assert.Equal(t, []row{{1}, {2}}, got)
+	})
+
+	cases := map[string]func(f *fakeGetter){
+		"件数に届かない":         func(f *fakeGetter) { f.bodies[first] = page(2, 1) },
+		"id が重なる":         func(f *fakeGetter) { f.next[first] = first + "&page=2"; f.bodies[first+"&page=2"] = page(2, 1) },
+		"id が無い":          func(f *fakeGetter) { f.bodies[first] = page(1, 0) },
+		"頁の間で件数が変わる":      func(f *fakeGetter) { f.next[first] = first + "&page=2"; f.bodies[first+"&page=2"] = page(3, 2) },
+		"件数に達した後に次の頁":     func(f *fakeGetter) { f.next[first] = first + "&page=2" },
+		"次の頁が別の path":     func(f *fakeGetter) { f.next[first] = base + "/other?per_page=100&page=2" },
+		"次の頁の問いが違う":       func(f *fakeGetter) { f.next[first] = first + "&page=2&name=x" },
+		"次の頁が別のホスト":       func(f *fakeGetter) { f.next[first] = "https://evil.example/things?per_page=100&page=2" },
+		"次の頁が別のリポジトリの id": func(f *fakeGetter) { f.next[first] = apiRoot + "/repositories/43/things?per_page=100&page=2" },
+		"total_count が無い": func(f *fakeGetter) { f.bodies[first] = `{"items": []}` },
+		"行の欄が null":       func(f *fakeGetter) { f.bodies[first] = `{"total_count": 0, "items": null}` },
+		"一覧を読めない":         func(f *fakeGetter) { delete(f.bodies, first) },
+	}
+	for name, mod := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeGetter{bodies: map[string]string{first: page(1, 1), base: `{"id": 42, "full_name": "o/r"}`}, next: map[string]string{}}
+			mod(f)
+			_, err := listAll(api(f), "/things", url.Values{}, "items", id)
+			require.ErrorIs(t, err, ghactions.ErrAPI)
+		})
+	}
+
+	t.Run("配列の頁は total_count を持たない", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeGetter{bodies: map[string]string{first: `[{"id": 1}, {"id": 2}]`}}
+		got, err := listAll(api(f), "/things", url.Values{}, "", id)
+		require.NoError(t, err)
+		assert.Len(t, got, 2)
+	})
+}
+
+func Test_listPage(t *testing.T) {
+	t.Parallel()
+	f := &fakeGetter{bodies: map[string]string{base + "/x": `{"total_count": 1, "items": [1]}`, base + "/y": `{"total_count": "a", "items": []}`}}
+	items, n, _, err := listPage[int](api(f), base+"/x", "items")
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, items)
+	assert.Equal(t, 1, n)
+	_, _, _, err = listPage[int](api(f), base+"/y", "items")
+	require.ErrorIs(t, err, ghactions.ErrAPI, "total_count を読めない")
+	_, _, _, err = listPage[int](api(f), base+"/z", "items")
+	require.ErrorIs(t, err, ghactions.ErrAPI, "頁を読めない")
+}
+
+func Test_sameList(t *testing.T) {
+	t.Parallel()
+	prefix := base + "/things?"
+	assert.True(t, sameList(prefix+"per_page=100&page=3", prefix, "per_page=100"))
+	assert.False(t, sameList(base+"/thingsX?per_page=100", prefix, "per_page=100"), "path の続き")
+	assert.False(t, sameList(prefix+"per_page=100#x", prefix, "per_page=100"), "fragment")
+	assert.False(t, sameList(prefix+"per_page=%zz", prefix, "per_page=100"), "問いを読めない")
 }
 
 func Test_expectedChildren(t *testing.T) {
 	t.Parallel()
 	read := func(string) ([]byte, error) {
 		return []byte("jobs:\n  plain:\n    runs-on: u\n  named:\n    name: Nice name\n    runs-on: u\n" +
-			"  shard:\n    strategy:\n      matrix:\n        n: [1, 2]\n    runs-on: u\n  cond:\n    if: always()\n    runs-on: u\n" +
-			"  nested:\n    uses: ./.github/workflows/x.yaml\n"), nil
+			"  shard:\n    name: s (${{ matrix.n }}/${{ strategy.job-total }})\n    strategy:\n      matrix:\n        n: [1, 2]\n    runs-on: u\n"), nil
 	}
 	got, err := expectedChildren(read, checksdecl.Check{Name: "c", Workflow: "c.yaml"})
 	require.NoError(t, err)
-	assert.Equal(t, []childSpec{{Name: "Nice name"}, {Name: "cond", Optional: true}, {Name: "nested", Nested: true}, {Name: "plain"}, {Name: "shard", Matrix: true}}, got)
+	assert.Equal(t, []string{"Nice name", "plain", "s (1/2)", "s (2/2)"}, got)
 
-	expr := func(string) ([]byte, error) { return []byte("jobs:\n  a:\n    name: ${{ matrix.x }}\n"), nil }
-	_, err = expectedChildren(expr, checksdecl.Check{Name: "c", Workflow: "c.yaml"})
-	require.ErrorIs(t, err, errUsage, "名前が式で決まる")
+	for name, body := range map[string]string{
+		"名前の式を読めない":    "jobs:\n  a:\n    name: ${{ inputs.x }}\n",
+		"入れ子の再利用の呼び出し": "jobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n",
+		"job が0件":      "name: x\n",
+		"YAML でない":     "jobs: [",
+	} {
+		_, err := expectedChildren(func(string) ([]byte, error) { return []byte(body), nil }, checksdecl.Check{Name: "c", Workflow: "c.yaml"})
+		require.ErrorIs(t, err, errUsage, name)
+	}
 	_, err = expectedChildren(func(string) ([]byte, error) { return nil, os.ErrNotExist }, checksdecl.Check{Name: "c", Workflow: "c.yaml"})
 	require.ErrorIs(t, err, errUsage, "workflow を読めない")
-	_, err = expectedChildren(func(string) ([]byte, error) { return []byte("name: x\n"), nil }, checksdecl.Check{Name: "c", Workflow: "c.yaml"})
-	require.ErrorIs(t, err, errUsage, "job が0件")
+}
+
+func Test_jobNames(t *testing.T) {
+	t.Parallel()
+	got, err := jobNames("id", "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"id"}, got, "名前が無ければ job の id")
+	got, err = jobNames("id", "", map[string]any{"v": []any{"a", "b"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"id (a)", "id (b)"}, got, "式の無い名前には値を付ける")
+	got, err = jobNames("id", "t ${{matrix.v}} ${{ strategy.job-index }}", map[string]any{"v": []any{1, 2}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"t 1 0", "t 2 1"}, got)
+
+	for name, tc := range map[string]struct {
+		name   string
+		matrix map[string]any
+	}{
+		"matrix の無い式の名前": {"${{ matrix.v }}", nil},
+		"key が2つ":        {"", map[string]any{"a": []any{1}, "b": []any{2}}},
+		"値の列でない":         {"", map[string]any{"a": "x"}},
+		"空の列":            {"", map[string]any{"a": []any{}}},
+		"値が入れ子":          {"", map[string]any{"a": []any{map[string]any{"x": 1}}}},
+		"別の key の式":      {"${{ matrix.other }}", map[string]any{"a": []any{1}}},
+	} {
+		_, err := jobNames("id", tc.name, tc.matrix)
+		require.Error(t, err, name)
+	}
 }
 
 func Test_judgeChildren(t *testing.T) {
 	t.Parallel()
-	want := []childSpec{{Name: "plain"}, {Name: "shard", Matrix: true}, {Name: "cond", Optional: true}, {Name: "nested", Nested: true}}
+	want := []string{"plain", "shard (1/2)", "shard (2/2)"}
+	j := func(name, status, conclusion string, attempt int) job {
+		return job{Name: name, Status: status, Conclusion: conclusion, RunAttempt: attempt}
+	}
 	ok := []job{
-		{Name: "call-c / plain", Status: "completed", Conclusion: "success", RunAttempt: 1},
-		{Name: "call-c / shard (1/2)", Status: "completed", Conclusion: "success", RunAttempt: 1},
-		{Name: "call-c / shard (2/2)", Status: "completed", Conclusion: "success", RunAttempt: 1},
-		{Name: "call-c / cond", Status: "completed", Conclusion: "skipped", RunAttempt: 1},
-		{Name: "call-c / nested / inner", Status: "completed", Conclusion: "success", RunAttempt: 1},
-		{Name: "call-cc / plain", Status: "completed", Conclusion: "failure", RunAttempt: 1},
+		j("call-c / plain", "completed", "success", 1),
+		j("call-c / shard (1/2)", "completed", "success", 1),
+		j("call-c / shard (2/2)", "completed", "success", 1),
+		j("call-cc / plain", "completed", "failure", 1),
 	}
 	status, seen := judgeChildren("call-c", want, ok, 1)
-	assert.Equal(t, "success", status, "if: の job の skipped は許し、別の呼び出しの job は数えない")
-	assert.Len(t, seen, 5)
+	assert.Equal(t, "success", status, "別の呼び出しの job は数えない")
+	assert.Equal(t, []string{"call-c / plain=success", "call-c / shard (1/2)=success", "call-c / shard (2/2)=success"}, seen)
 
 	bad := map[string][]job{
-		"shard が0件":             {ok[0], ok[3], ok[4]},
-		"plain が2件":             append([]job{ok[0]}, ok...),
-		"if: の無い job が skipped": {{Name: "call-c / plain", Status: "completed", Conclusion: "skipped", RunAttempt: 1}, ok[1], ok[3], ok[4]},
-		"別の attempt":            {{Name: "call-c / plain", Status: "completed", Conclusion: "success", RunAttempt: 2}, ok[1], ok[3], ok[4]},
-		"未完了":                   {{Name: "call-c / plain", Status: "in_progress", RunAttempt: 1}, ok[1], ok[3], ok[4]},
-		"期待に無い job":             append(ok[:5:5], job{Name: "call-c / extra", Status: "completed", Conclusion: "success", RunAttempt: 1}),
+		"shard の1つが欠ける": {ok[0], ok[1]},
+		"plain が2件":     {ok[0], ok[0], ok[1], ok[2]},
+		"skipped":       {j("call-c / plain", "completed", "skipped", 1), ok[1], ok[2]},
+		"別の attempt":    {j("call-c / plain", "completed", "success", 2), ok[1], ok[2]},
+		"未完了":           {j("call-c / plain", "in_progress", "", 1), ok[1], ok[2]},
+		"期待に無い job":     {ok[0], ok[1], ok[2], j("call-c / extra", "completed", "success", 1)},
 	}
 	for name, jobs := range bad {
 		status, _ := judgeChildren("call-c", want, jobs, 1)
@@ -476,15 +648,62 @@ func Test_firstBad(t *testing.T) {
 	assert.Equal(t, "y", firstBad("y", "x"), "最初の理由を保つ")
 }
 
-func Test_pages(t *testing.T) {
+func Test_compareLine(t *testing.T) {
 	t.Parallel()
-	f := &fakeGetter{bodies: map[string]string{base + "/p1": "{}", base + "/p2": "{}", apiRoot + "/repositories/1/p3": "{}"},
-		next: map[string]string{base + "/p1": base + "/p2", base + "/p2": apiRoot + "/repositories/1/p3"}}
-	n := 0
-	require.NoError(t, pages(api(f), base+"/p1", func() any { n++; return &map[string]any{} }))
-	assert.Equal(t, 3, n, "同じリポジトリの REST の次の頁を辿る")
-	f.next[base+"/p1"] = "https://evil.example/x"
-	require.ErrorIs(t, pages(api(f), base+"/p1", func() any { return &map[string]any{} }), ghactions.ErrAPI)
+	lineJobs := base + "/actions/runs/11/attempts/1/jobs?per_page=100"
+	matched := func(t *testing.T, f *fakeGetter) (Result, matchInput) {
+		t.Helper()
+		i := in()
+		i.lineRun, i.lineTry = 11, 1
+		r := matchPush(api(f), repoName, i)
+		require.Equal(t, catMatch, r.Category, r.Detail)
+		return r, i
+	}
+
+	t.Run("線の側で失敗した検査を食い違いとして記録する", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		f.bodies[lineJobs] = mustJSON(t, map[string]any{"total_count": 5, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success"),
+			jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "failure"), jobJSON("line-match", "success")}})
+		r, i := matched(t, f)
+		compareLine(api(f), i, &r)
+		assert.Equal(t, map[string]string{"a": "success", "b": "failure:call-b / z (2/2)"}, r.LineChecks)
+		assert.Equal(t, []string{"b"}, r.Diverge)
+		assert.Empty(t, r.LineCompareError)
+		assert.Equal(t, catMatch, r.Category, "分類は変えない")
+	})
+
+	t.Run("線の側に無い検査は absent で、食い違いに数えない", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		f.bodies[lineJobs] = mustJSON(t, map[string]any{"total_count": 2, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success")}})
+		r, i := matched(t, f)
+		compareLine(api(f), i, &r)
+		assert.Equal(t, "absent", r.LineChecks["b"])
+		assert.Empty(t, r.Diverge)
+	})
+
+	t.Run("線の側の job を読めなければ理由を残す", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		r, i := matched(t, f)
+		compareLine(api(f), i, &r)
+		assert.NotEmpty(t, r.LineCompareError)
+		assert.Nil(t, r.LineChecks)
+	})
+
+	t.Run("gate の子 job を読めていない照合と、線の run の無い入力では読まない", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		i := in()
+		i.lineRun, i.lineTry = 11, 1
+		r := Result{Category: catNoPR}
+		compareLine(api(f), i, &r)
+		assert.Zero(t, f.reads[lineJobs])
+		r = Result{Category: catMatch, Children: map[string][]string{}}
+		compareLine(api(f), in(), &r)
+		assert.Zero(t, f.reads[lineJobs])
+	})
 }
 
 func Test_gateRun_baseSHA(t *testing.T) {
@@ -511,6 +730,12 @@ func Test_waitGateRun(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "completed", r.Status)
 	assert.Equal(t, 1, slept, "終わるまで読み直す")
+
+	f = scenario(t)
+	f.after = map[string][]string{runsURL(): {mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{running}}), "not json"}}
+	r, err = waitGateRun(api(f), shaH, 5, i)
+	require.NoError(t, err, "待つ間の読み直しに失敗しても、最後に読めた run を返す")
+	assert.Equal(t, "in_progress", r.Status)
 }
 
 func Test_summaryOf(t *testing.T) {
@@ -519,6 +744,11 @@ func Test_summaryOf(t *testing.T) {
 	assert.Contains(t, s, "**match**")
 	assert.Contains(t, s, "#5")
 	assert.Less(t, strings.Index(s, "| a |"), strings.Index(s, "| b |"), "検査の名前の順")
+	s = summaryOf(Result{SHA: shaM, Category: catMatch, Checks: map[string]string{"a": "success"}, LineChecks: map[string]string{"a": "failure:x"},
+		Diverge: []string{"a"}, LineCompareError: "e"})
+	assert.Contains(t, s, "| a | success | failure:x |")
+	assert.Contains(t, s, "食い違う検査: a")
+	assert.Contains(t, s, "読めません: e")
 }
 
 func Test_reusable(t *testing.T) {

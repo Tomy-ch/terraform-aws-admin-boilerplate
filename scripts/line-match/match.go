@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -52,6 +53,7 @@ const (
 	catRunNotSuccess  = "run-not-success"
 	catNoEvidence     = "no-evidence"
 	catEvidenceBroken = "evidence-mismatch"
+	catBaseMismatch   = "base-mismatch"
 	catTreeMismatch   = "tree-mismatch"
 	catParentMismatch = "parent-mismatch"
 	catChecksMissing  = "checks-incomplete"
@@ -83,29 +85,34 @@ var definitionPaths = []string{
 	".makefiles/",
 }
 
-// Result は、1つの push の照合の結果です。LineRunID・LineRunAttempt は、この照合を記録した線の検証の run で、その run の
-// 全検査の job の結果と、Children（gate の run の、再利用する検査の子 job の結果）を、後から突き合わせられる。
+// Result は、1つの push の照合の結果です。Checks・Children は gate の run の、LineChecks・LineChildren はこの照合を
+// 記録した線の検証の run（LineRunID・LineRunAttempt）の、再利用する検査ごとの結果と子 job の結果。Diverge は、両方の
+// run に在る検査のうち、成否が食い違うもの。
 type Result struct {
-	Version        int                 `json:"version"`
-	SHA            string              `json:"sha"`
-	Ref            string              `json:"ref"`
-	Category       string              `json:"category"`
-	Detail         string              `json:"detail,omitempty"`
-	LineRunID      int64               `json:"line_run_id,omitempty"`
-	LineRunAttempt int                 `json:"line_run_attempt,omitempty"`
-	PR             int                 `json:"pr,omitempty"`
-	RunID          int64               `json:"run_id,omitempty"`
-	RunAttempt     int                 `json:"run_attempt,omitempty"`
-	RunBaseSHA     string              `json:"run_base_sha,omitempty"`
-	TreeMatch      *bool               `json:"tree_match,omitempty"`
-	ParentMatch    *bool               `json:"parent_match,omitempty"`
-	Definition     []string            `json:"definition_paths,omitempty"`
-	Checks         map[string]string   `json:"checks,omitempty"`
-	Children       map[string][]string `json:"children,omitempty"`
+	Version          int                 `json:"version"`
+	SHA              string              `json:"sha"`
+	Ref              string              `json:"ref"`
+	Category         string              `json:"category"`
+	Detail           string              `json:"detail,omitempty"`
+	LineRunID        int64               `json:"line_run_id,omitempty"`
+	LineRunAttempt   int                 `json:"line_run_attempt,omitempty"`
+	PR               int                 `json:"pr,omitempty"`
+	RunID            int64               `json:"run_id,omitempty"`
+	RunAttempt       int                 `json:"run_attempt,omitempty"`
+	RunBaseSHA       string              `json:"run_base_sha,omitempty"`
+	TreeMatch        *bool               `json:"tree_match,omitempty"`
+	ParentMatch      *bool               `json:"parent_match,omitempty"`
+	Definition       []string            `json:"definition_paths,omitempty"`
+	Checks           map[string]string   `json:"checks,omitempty"`
+	Children         map[string][]string `json:"children,omitempty"`
+	LineChecks       map[string]string   `json:"line_checks,omitempty"`
+	LineChildren     map[string][]string `json:"line_children,omitempty"`
+	Diverge          []string            `json:"diverge,omitempty"`
+	LineCompareError string              `json:"line_compare_error,omitempty"`
 }
 
 // matchInput は、照合の入力です。workflow は、push の commit の木の workflow の定義を読む（子 job の期待の集合を組む）。
-// sleep と waitTries は、gate の run が終わるのを待つ間隔と回数。
+// sleep と waitTries は、gate の run が終わるのを待つ間隔と回数。lineRun・lineTry は、この照合を走らせている線の検証の run。
 type matchInput struct {
 	sha       string
 	branch    string
@@ -120,9 +127,8 @@ type matchInput struct {
 
 const waitInterval = 30 * time.Second
 
-// defaultWaitTries は、gate の run が終わるのを待つ回数です（30 秒ごと、約 10 分）。required の gate が緑になって
-// すぐ merge すると、gate の後の gate-evidence がまだ走っていることがある。
-const defaultWaitTries = 20
+// defaultWaitTries は、gate の run が終わるのを待つ回数です（30 秒ごと、約 5 分。REST の期限 apiBudget の内に収める）。
+const defaultWaitTries = 10
 
 func runMatch(args []string, d deps) error {
 	fs := flag.NewFlagSet("match", flag.ContinueOnError)
@@ -159,6 +165,7 @@ func runMatch(args []string, d deps) error {
 		},
 		sleep: time.Sleep, waitTries: defaultWaitTries, lineRun: lineRun, lineTry: lineTry}
 	r := matchPush(a, repo, in)
+	compareLine(a, in, &r)
 	body, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return xerrors.Wrapf(errWrite, "%v", err)
@@ -252,6 +259,9 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 	if why := evidenceMismatch(ev, repo, run, pr, head, in.branch); why != "" {
 		return fail(catEvidenceBroken, "%s", why)
 	}
+	if r.RunBaseSHA != ev.BaseSHA {
+		return fail(catBaseMismatch, "run が報告する Pull Request #%d の base %q と、証拠の base %s が違います", pr, r.RunBaseSHA, ev.BaseSHA)
+	}
 	checked, err := ghactions.CommitOf(a, ev.CheckedSHA)
 	if err != nil {
 		return fail(catNoEvidence, "検査した commit を読めません: %v", err)
@@ -274,7 +284,7 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 	tm, pm := m.Tree == ev.CheckedTree, p.Tree == ev.ParentTree
 	r.TreeMatch, r.ParentMatch = &tm, &pm
 
-	jobs, err := runJobs(a, run)
+	jobs, err := runJobs(a, run.ID, run.RunAttempt)
 	if err != nil {
 		return fail(catAPIError, "%v", err)
 	}
@@ -284,8 +294,7 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 		if err != nil {
 			return fail(catAPIError, "%v", err)
 		}
-		status, seen := judgeChildren(checksdecl.CallerJob(c.Name), want, jobs, run.RunAttempt)
-		r.Checks[c.Name], r.Children[c.Name] = status, seen
+		r.Checks[c.Name], r.Children[c.Name] = judgeChildren(checksdecl.CallerJob(c.Name), want, jobs, run.RunAttempt)
 	}
 
 	again, err := latestGateRun(a, head, pr, in.branch)
@@ -311,15 +320,59 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 	return r
 }
 
-// waitGateRun は、gate の run の最新の attempt が終わるまで、間隔を置いて読み直します。上限の回数で終わらなければ、
-// 最後に読んだ run を返す（呼び手が未完了として分類する）。
+// compareLine は、gate の run の子 job の結果を読めた照合について、線の検証の run（この照合を走らせている run）の同じ
+// 検査の子 job の結果を読み、両方に在る検査の成否の食い違いを記録します。線の検証の run の中では、線の検査が終わった後に
+// 走る（影の段）。読めなければ理由を残し、分類は変えない。
+func compareLine(a ghactions.API, in matchInput, r *Result) {
+	if r.Children == nil || in.lineRun < 1 || in.lineTry < 1 {
+		return
+	}
+	jobs, err := runJobs(a, in.lineRun, in.lineTry)
+	if err != nil {
+		r.LineCompareError = err.Error()
+		return
+	}
+	r.LineChecks, r.LineChildren = map[string]string{}, map[string][]string{}
+	for _, c := range in.reuse {
+		want, err := expectedChildren(in.workflow, c)
+		if err != nil {
+			r.LineCompareError = err.Error()
+			return
+		}
+		caller := checksdecl.CallerJob(c.Name)
+		status, seen := judgeChildren(caller, want, jobs, in.lineTry)
+		if len(seen) == 0 {
+			status = "absent"
+		}
+		r.LineChecks[c.Name], r.LineChildren[c.Name] = status, seen
+		if status != "absent" && (status == "success") != (r.Checks[c.Name] == "success") {
+			r.Diverge = append(r.Diverge, c.Name)
+		}
+	}
+}
+
+// waitGateRun は、gate の run の最新の attempt が終わるまで、間隔を置いて読み直します。上限の回数で終わらないか、待つ間の
+// 読み直しに失敗すれば、最後に読めた run を返す（呼び手が未完了として分類する）。
 func waitGateRun(a ghactions.API, head string, pr int, in matchInput) (gateRun, error) {
 	run, err := latestGateRun(a, head, pr, in.branch)
-	for i := 0; err == nil && run.Status != "completed" && i < in.waitTries; i++ {
-		in.sleep(waitInterval)
-		run, err = latestGateRun(a, head, pr, in.branch)
+	if err != nil {
+		return run, err
 	}
-	return run, err
+	for i := 0; run.Status != "completed" && i < in.waitTries; i++ {
+		in.sleep(waitInterval)
+		next, ok := rereadRun(a, head, pr, in.branch)
+		if !ok {
+			break
+		}
+		run = next
+	}
+	return run, nil
+}
+
+// rereadRun は、待つ間の読み直しです。読めなければ ok が false で、呼び手は最後に読めた run を使う。
+func rereadRun(a ghactions.API, head string, pr int, branch string) (gateRun, bool) {
+	r, err := latestGateRun(a, head, pr, branch)
+	return r, err == nil
 }
 
 // definitionHits は、files のうち definitionPaths に当たるものを返します。
@@ -377,20 +430,97 @@ func changedFiles(a ghactions.API, baseSHA, headSHA string) ([]string, error) {
 	return out, nil
 }
 
-// pages は、u から次の頁を辿って、各頁を decode させます。次の頁の URL は、同じリポジトリの REST（Base か、Root の
-// /repositories/<id>）だけを辿る。それ以外へは token を付けた要求を送らない。
-func pages(a ghactions.API, u string, page func() any) error {
-	for u != "" {
-		next, err := a.Page(u, page())
-		if err != nil {
-			return err
+// listAll は、rel の一覧を、すべての頁を読んで返します。field が空なら頁は配列、そうでなければ total_count と field の
+// 配列を持つ。次は読み切れない応答として失敗にする: 形が違う、頁の間で total_count が変わる、同じ id が2回現れる、id が
+// 無い、件数が total_count と合わない、次の頁の URL が同じ一覧の問いでない（このリポジトリの REST か、同じ id の
+// /repositories/<id> の、同じ path で、page の外の問いが同じ）・既に読んだ URL である・行の無い頁や件数に達した後に次の
+// 頁がある。
+func listAll[T any](a ghactions.API, rel string, q url.Values, field string, id func(T) int64) ([]T, error) {
+	q.Set("per_page", "100")
+	first := q.Encode()
+	prefix := a.Base + rel + "?"
+	idPrefix := ""
+	var all []T
+	seen, visited := map[int64]bool{}, map[string]bool{}
+	total := -1
+	for u := prefix + first; u != ""; {
+		if idPrefix == "" && a.Root != "" && strings.HasPrefix(u, a.Root+"/repositories/") {
+			b, err := a.IDBase()
+			if err != nil {
+				return nil, err
+			}
+			idPrefix = b + rel + "?"
 		}
-		if next != "" && !strings.HasPrefix(next, a.Base+"/") && (a.Root == "" || !strings.HasPrefix(next, a.Root+"/repositories/")) {
-			return xerrors.Wrapf(ghactions.ErrAPI, "%s: 次の頁 %s が、このリポジトリの REST ではありません", u, next)
+		same := sameList(u, prefix, first) || (idPrefix != "" && sameList(u, idPrefix, first))
+		if visited[u] || !same {
+			return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の次の頁の URL を使えません: %s", rel, u)
+		}
+		visited[u] = true
+		items, n, next, err := listPage[T](a, u, field)
+		if err != nil {
+			return nil, err
+		}
+		if n >= 0 {
+			if total >= 0 && n != total {
+				return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の total_count が頁の間で変わります", rel)
+			}
+			total = n
+		}
+		for _, it := range items {
+			k := id(it)
+			if k < 1 || seen[k] {
+				return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の行 %d の id が欠けているか重なっています", rel, k)
+			}
+			seen[k] = true
+			all = append(all, it)
+		}
+		if next != "" && (len(items) == 0 || (total >= 0 && len(all) >= total)) {
+			return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s が、読み切った後か行の無い頁で次の頁を示します", rel)
 		}
 		u = next
 	}
-	return nil
+	if total >= 0 && total != len(all) {
+		return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s を読み切れません（%d 件のうち %d 件）", rel, total, len(all))
+	}
+	return all, nil
+}
+
+// listPage は、一覧の1頁を読みます。n は total_count（field が空なら -1）。
+func listPage[T any](a ghactions.API, u, field string) ([]T, int, string, error) {
+	var items []T
+	if field == "" {
+		next, err := a.Page(u, &items)
+		return items, -1, next, err
+	}
+	var p map[string]json.RawMessage
+	next, err := a.Page(u, &p)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	tc, ok1 := p["total_count"]
+	rows, ok2 := p[field]
+	var n int
+	if !ok1 || !ok2 || json.Unmarshal(tc, &n) != nil || json.Unmarshal(rows, &items) != nil || items == nil {
+		return nil, 0, "", xerrors.Wrapf(ghactions.ErrAPI, "%s: 一覧の形が違います", u)
+	}
+	return items, n, next, nil
+}
+
+// sameList は、u が prefix の一覧の URL で、頁の番号（page）を除く問いが first と同じかを返します。
+func sameList(u, prefix, first string) bool {
+	if !strings.HasPrefix(u, prefix) || strings.Contains(u, "#") {
+		return false
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return false
+	}
+	q, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return false
+	}
+	q.Del("page")
+	return q.Encode() == first
 }
 
 // mergedPR は、M を merge した、この線を base とする Pull Request の番号と、merge の時の head を返します。全頁を読む。
@@ -406,14 +536,7 @@ func mergedPR(a ghactions.API, sha, branch string) (int, string, error) {
 			SHA string `json:"sha"`
 		} `json:"head"`
 	}
-	var all []pull
-	var cur []pull
-	err := pages(a, a.Base+"/commits/"+url.PathEscape(sha)+"/pulls?per_page=100", func() any {
-		all = append(all, cur...)
-		cur = nil
-		return &cur
-	})
-	all = append(all, cur...)
+	all, err := listAll(a, "/commits/"+url.PathEscape(sha)+"/pulls", url.Values{}, "", func(p pull) int64 { return int64(p.Number) })
 	if err != nil {
 		return 0, "", err
 	}
@@ -455,7 +578,7 @@ type gateRun struct {
 	} `json:"pull_requests"`
 }
 
-// baseSHA は、run の Pull Request pr の base の sha です（記録のため。照合の条件には使わない）。
+// baseSHA は、run の Pull Request pr の base の sha です。無ければ空。
 func (r gateRun) baseSHA(pr int) string {
 	for _, p := range r.PullRequests {
 		if p.Number == pr {
@@ -466,49 +589,27 @@ func (r gateRun) baseSHA(pr int) string {
 }
 
 // latestGateRun は、head の、Pull Request pr の、この線を base とする gate の run のうち、作られた時刻の最後のものを返します。
-// 全頁を読み、読んだ run の数が total_count と合わない、同じ id が2回出る、作られた時刻を読めないときは誤り。最後が2つ以上
-// あれば errAmbiguous、無ければ errNotFound。
+// 一覧は listAll の検証を通し、候補の作られた時刻を読めなければ誤り。最後が2つ以上あれば errAmbiguous、無ければ errNotFound。
 func latestGateRun(a ghactions.API, head string, pr int, branch string) (gateRun, error) {
-	q := url.Values{"event": {"pull_request"}, "head_sha": {head}, "per_page": {"100"}}
-	u := a.Base + "/actions/workflows/" + gateWorkflowFile + "/runs?" + q.Encode()
-	type page struct {
-		TotalCount *int       `json:"total_count"`
-		Runs       *[]gateRun `json:"workflow_runs"`
-	}
-	var got []page
-	if err := pages(a, u, func() any { got = append(got, page{}); return &got[len(got)-1] }); err != nil {
+	q := url.Values{"event": {"pull_request"}, "head_sha": {head}}
+	runs, err := listAll(a, "/actions/workflows/"+gateWorkflowFile+"/runs", q, "workflow_runs", func(r gateRun) int64 { return r.ID })
+	if err != nil {
 		return gateRun{}, err
 	}
-	seen := map[int64]bool{}
-	read, total := 0, -1
 	var cands []gateRun
-	for _, p := range got {
-		if p.TotalCount == nil || p.Runs == nil || (total >= 0 && *p.TotalCount != total) {
-			return gateRun{}, xerrors.Wrapf(ghactions.ErrAPI, "%s: run の一覧を読めません", u)
+	for _, r := range runs {
+		if r.Path != gateWorkflow || r.Event != "pull_request" || r.HeadSHA != head || r.RunAttempt < 1 {
+			continue
 		}
-		total = *p.TotalCount
-		for _, r := range *p.Runs {
-			if seen[r.ID] {
-				return gateRun{}, xerrors.Wrapf(ghactions.ErrAPI, "%s: run %d が2回出ます", u, r.ID)
-			}
-			seen[r.ID] = true
-			read++
-			if r.Path != gateWorkflow || r.Event != "pull_request" || r.HeadSHA != head || r.RunAttempt < 1 {
-				continue
-			}
-			for _, pr0 := range r.PullRequests {
-				if pr0.Number == pr && pr0.Base.Ref == branch {
-					if _, err := time.Parse(time.RFC3339, r.CreatedAt); err != nil {
-						return gateRun{}, xerrors.Wrapf(ghactions.ErrAPI, "run %d の作られた時刻 %q を読めません", r.ID, r.CreatedAt)
-					}
-					cands = append(cands, r)
-					break
+		for _, p := range r.PullRequests {
+			if p.Number == pr && p.Base.Ref == branch {
+				if _, err := time.Parse(time.RFC3339, r.CreatedAt); err != nil {
+					return gateRun{}, xerrors.Wrapf(ghactions.ErrAPI, "run %d の作られた時刻 %q を読めません", r.ID, r.CreatedAt)
 				}
+				cands = append(cands, r)
+				break
 			}
 		}
-	}
-	if read != total {
-		return gateRun{}, xerrors.Wrapf(ghactions.ErrAPI, "%s: run を読み切れません（%d / %d）", u, read, total)
 	}
 	if len(cands) == 0 {
 		return gateRun{}, xerrors.Wrapf(errNotFound, "head %s の Pull Request #%d の gate の run がありません", head, pr)
@@ -527,7 +628,7 @@ func created(r gateRun) time.Time {
 }
 
 // evidenceOf は、run の attempt の証拠の artifact を読みます。名前は gate-evidence-<attempt> で、全頁を読んでちょうど1つ、
-// 期限切れでなく、大きさが上限の内であることを求める。
+// 期限切れでなく、大きさが上限の内であることを求める。zip は上限を超えて受け取らない。
 func evidenceOf(a ghactions.API, run gateRun) (Evidence, error) {
 	name := evidencePrefix + strconv.Itoa(run.RunAttempt)
 	type artifact struct {
@@ -536,24 +637,15 @@ func evidenceOf(a ghactions.API, run gateRun) (Evidence, error) {
 		Expired     bool   `json:"expired"`
 		SizeInBytes int64  `json:"size_in_bytes"`
 	}
-	type page struct {
-		TotalCount *int        `json:"total_count"`
-		Artifacts  *[]artifact `json:"artifacts"`
-	}
-	var got []page
-	u := fmt.Sprintf("%s/actions/runs/%d/artifacts?per_page=100&name=%s", a.Base, run.ID, url.QueryEscape(name))
-	if err := pages(a, u, func() any { got = append(got, page{}); return &got[len(got)-1] }); err != nil {
+	all, err := listAll(a, fmt.Sprintf("/actions/runs/%d/artifacts", run.ID), url.Values{"name": {name}}, "artifacts",
+		func(x artifact) int64 { return x.ID })
+	if err != nil {
 		return Evidence{}, err
 	}
 	var hits []artifact
-	for _, p := range got {
-		if p.TotalCount == nil || p.Artifacts == nil {
-			return Evidence{}, xerrors.Wrapf(ghactions.ErrAPI, "%s: artifact の一覧を読めません", u)
-		}
-		for _, x := range *p.Artifacts {
-			if x.Name == name && !x.Expired {
-				hits = append(hits, x)
-			}
+	for _, x := range all {
+		if x.Name == name && !x.Expired {
+			hits = append(hits, x)
 		}
 	}
 	if len(hits) != 1 {
@@ -561,6 +653,10 @@ func evidenceOf(a ghactions.API, run gateRun) (Evidence, error) {
 	}
 	if hits[0].SizeInBytes <= 0 || hits[0].SizeInBytes > maxArtifactBytes {
 		return Evidence{}, xerrors.Wrapf(errNotFound, "%s の大きさ %d バイトは、上限 %d の外です", name, hits[0].SizeInBytes, maxArtifactBytes)
+	}
+	if h, ok := a.G.(ghactions.HTTPGetter); ok {
+		h.MaxBody = maxArtifactBytes
+		a.G = h
 	}
 	raw, err := a.Raw(fmt.Sprintf("/actions/artifacts/%d/zip", hits[0].ID))
 	if err != nil {
@@ -635,129 +731,151 @@ func evidenceMismatch(e Evidence, repo string, run gateRun, pr int, head, branch
 
 // job は、run の attempt の job の一覧の1行です。
 type job struct {
+	ID         int64  `json:"id"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	RunAttempt int    `json:"run_attempt"`
 }
 
-// runJobs は、run の attempt の job を全頁読みます。読んだ数が total_count と合わなければ誤り。
-func runJobs(a ghactions.API, run gateRun) ([]job, error) {
-	type page struct {
-		TotalCount *int   `json:"total_count"`
-		Jobs       *[]job `json:"jobs"`
-	}
-	var got []page
-	u := fmt.Sprintf("%s/actions/runs/%d/attempts/%d/jobs?per_page=100", a.Base, run.ID, run.RunAttempt)
-	if err := pages(a, u, func() any { got = append(got, page{}); return &got[len(got)-1] }); err != nil {
-		return nil, err
-	}
-	var jobs []job
-	total := -1
-	for _, p := range got {
-		if p.TotalCount == nil || p.Jobs == nil {
-			return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s: job の一覧を読めません", u)
-		}
-		total = *p.TotalCount
-		jobs = append(jobs, *p.Jobs...)
-	}
-	if total != len(jobs) {
-		return nil, xerrors.Wrapf(ghactions.ErrAPI, "run %d の job を読み切れません（%d / %d）", run.ID, len(jobs), total)
-	}
-	return jobs, nil
+// runJobs は、run の attempt の job を、listAll の検証を通して全頁読みます。
+func runJobs(a ghactions.API, id int64, attempt int) ([]job, error) {
+	return listAll(a, fmt.Sprintf("/actions/runs/%d/attempts/%d/jobs", id, attempt), url.Values{}, "jobs", func(j job) int64 { return j.ID })
 }
 
-// childSpec は、検査の呼び出しの子 job の期待の1つです。Name は表示の名前、Matrix は matrix の shard（名前の後ろに
-// " (…)" が付き、1つ以上）、Nested は呼ぶ workflow の中の再利用の呼び出し（名前の後ろに " / …" が付き、1つ以上）、
-// Optional は if: を持ち、skipped を許すもの。
-type childSpec struct {
-	Name     string
-	Matrix   bool
-	Nested   bool
-	Optional bool
-}
+// expr は、workflow の式（${{ … }}）の1つです。
+var expr = regexp.MustCompile(`\$\{\{\s*([^}]*?)\s*\}\}`)
 
-// expectedChildren は、検査の workflow の定義（push の commit の木のもの）から、呼び出しの子 job の期待の集合を組みます。
-// 表示の名前が式で決まる job は、名前を読めないので誤り。
-func expectedChildren(read func(string) ([]byte, error), c checksdecl.Check) ([]childSpec, error) {
+// expectedChildren は、検査の workflow の定義（push の commit の木のもの）から、呼び出しの子 job の表示の名前の期待の
+// 集合を組みます。matrix は、1つの key の値の列だけを展開し、名前の中の matrix.<key>・strategy.job-index・
+// strategy.job-total の式を置き換える（式を持たない名前には GitHub と同じく " (<値>)" を付ける）。それ以外の式・matrix の
+// 形・入れ子の再利用の呼び出しは、名前を組めないので誤り。
+func expectedChildren(read func(string) ([]byte, error), c checksdecl.Check) ([]string, error) {
 	raw, err := read(c.Workflow)
 	if err != nil {
 		return nil, xerrors.Wrapf(errUsage, "検査 %s の workflow %s: %v", c.Name, c.Workflow, err)
 	}
 	var wf struct {
 		Jobs map[string]struct {
-			Name     string         `yaml:"name"`
-			If       any            `yaml:"if"`
-			Uses     string         `yaml:"uses"`
-			Strategy map[string]any `yaml:"strategy"`
+			Name     string `yaml:"name"`
+			Uses     string `yaml:"uses"`
+			Strategy struct {
+				Matrix map[string]any `yaml:"matrix"`
+			} `yaml:"strategy"`
 		} `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(raw, &wf); err != nil || len(wf.Jobs) == 0 {
 		return nil, xerrors.Wrapf(errUsage, "検査 %s の workflow %s の job を読めません: %v", c.Name, c.Workflow, err)
 	}
-	var out []childSpec
+	var out []string
 	for id, j := range wf.Jobs {
-		name := id
-		if j.Name != "" {
-			if strings.Contains(j.Name, "${{") {
-				return nil, xerrors.Wrapf(errUsage, "検査 %s の job %s の名前が式で決まります", c.Name, id)
-			}
-			name = j.Name
+		if j.Uses != "" {
+			return nil, xerrors.Wrapf(errUsage, "検査 %s の job %s は再利用の呼び出しで、子 job の名前を組めません", c.Name, id)
 		}
-		_, matrix := j.Strategy["matrix"]
-		out = append(out, childSpec{Name: name, Matrix: matrix, Nested: j.Uses != "", Optional: j.If != nil})
+		names, err := jobNames(id, j.Name, j.Strategy.Matrix)
+		if err != nil {
+			return nil, xerrors.Wrapf(errUsage, "検査 %s の job %s: %v", c.Name, id, err)
+		}
+		out = append(out, names...)
 	}
-	sort.Slice(out, func(i, k int) bool { return out[i].Name < out[k].Name })
+	sort.Strings(out)
 	return out, nil
 }
 
-// judgeChildren は、呼び出し caller の子 job を、期待の集合と一対一で照らします。結果は success か、成り立たない理由。
-// seen は、見た子 job の「名前=結論」の並び（記録のため）。
-func judgeChildren(caller string, want []childSpec, jobs []job, attempt int) (string, []string) {
-	var mine []job
-	var seen []string
-	for _, j := range jobs {
-		if strings.HasPrefix(j.Name, caller+" / ") {
-			mine = append(mine, j)
-			c := j.Conclusion
-			if j.Status != "completed" {
-				c = j.Status
+// jobNames は、1つの job の表示の名前を、matrix の shard ごとに返します。
+func jobNames(id, name string, matrix map[string]any) ([]string, error) {
+	if name == "" {
+		name = id
+	}
+	if matrix == nil {
+		if expr.MatchString(name) {
+			return nil, xerrors.Wrapf(errUsage, "名前 %q が式で決まります", name)
+		}
+		return []string{name}, nil
+	}
+	if len(matrix) != 1 {
+		return nil, xerrors.Wrapf(errUsage, "matrix の key が %d 個あります（1つだけを読む）", len(matrix))
+	}
+	var key string
+	var values []any
+	for k, v := range matrix {
+		key = k
+		list, ok := v.([]any)
+		if !ok || len(list) == 0 {
+			return nil, xerrors.Wrapf(errUsage, "matrix の %s が値の列ではありません", k)
+		}
+		values = list
+	}
+	total := strconv.Itoa(len(values))
+	var out []string
+	for i, v := range values {
+		switch v.(type) {
+		case string, int, float64, bool:
+		default:
+			return nil, xerrors.Wrapf(errUsage, "matrix の %s の値 %v を名前にできません", key, v)
+		}
+		val := fmt.Sprint(v)
+		if !expr.MatchString(name) {
+			out = append(out, name+" ("+val+")")
+			continue
+		}
+		var bad string
+		n := expr.ReplaceAllStringFunc(name, func(s string) string {
+			switch e := expr.FindStringSubmatch(s)[1]; e {
+			case "matrix." + key:
+				return val
+			case "strategy.job-index":
+				return strconv.Itoa(i)
+			case "strategy.job-total":
+				return total
+			default:
+				bad = e
+				return s
 			}
-			seen = append(seen, j.Name+"="+c)
+		})
+		if bad != "" {
+			return nil, xerrors.Wrapf(errUsage, "名前の式 %q を読めません", bad)
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+// judgeChildren は、呼び出し caller の子 job を、期待の名前の集合と一対一で照らします。期待の名前ごとにちょうど1つ、
+// 同じ attempt で completed・success であり、期待に無い子 job が無ければ success、そうでなければ最初の理由。
+// seen は、見た子 job の「名前=結論」の並び（記録のため）。
+func judgeChildren(caller string, want []string, jobs []job, attempt int) (string, []string) {
+	count := map[string]int{}
+	var seen []string
+	status := "success"
+	for _, j := range jobs {
+		child, ok := strings.CutPrefix(j.Name, caller+" / ")
+		if !ok {
+			continue
+		}
+		c := j.Conclusion
+		if j.Status != "completed" {
+			c = j.Status
+		}
+		seen = append(seen, j.Name+"="+c)
+		count[child]++
+		switch {
+		case !slices.Contains(want, child):
+			status = firstBad(status, "unexpected:"+j.Name)
+		case j.RunAttempt != attempt:
+			status = firstBad(status, "other-attempt:"+j.Name)
+		case j.Status != "completed":
+			status = firstBad(status, j.Status+":"+j.Name)
+		case j.Conclusion != "success":
+			status = firstBad(status, j.Conclusion+":"+j.Name)
+		}
+	}
+	for _, w := range want {
+		if count[w] != 1 {
+			status = firstBad(status, fmt.Sprintf("count-%d:%s / %s", count[w], caller, w))
 		}
 	}
 	sort.Strings(seen)
-	used := make([]bool, len(mine))
-	status := "success"
-	for _, w := range want {
-		n := 0
-		for i, j := range mine {
-			rest, ok := strings.CutPrefix(j.Name, caller+" / "+w.Name)
-			hit := ok && ((rest == "" && !w.Matrix && !w.Nested) || (w.Matrix && strings.HasPrefix(rest, " (")) || (w.Nested && strings.HasPrefix(rest, " / ")))
-			if !hit {
-				continue
-			}
-			used[i] = true
-			n++
-			switch {
-			case j.RunAttempt != attempt:
-				status = firstBad(status, "other-attempt:"+j.Name)
-			case j.Status != "completed":
-				status = firstBad(status, j.Status+":"+j.Name)
-			case j.Conclusion == "skipped" && w.Optional:
-			case j.Conclusion != "success":
-				status = firstBad(status, j.Conclusion+":"+j.Name)
-			}
-		}
-		if n == 0 || (!w.Matrix && !w.Nested && n > 1) {
-			status = firstBad(status, fmt.Sprintf("count-%d:%s / %s", n, caller, w.Name))
-		}
-	}
-	for i, u := range used {
-		if !u {
-			status = firstBad(status, "unexpected:"+mine[i].Name)
-		}
-	}
 	return status, seen
 }
 
@@ -778,15 +896,21 @@ func summaryOf(r Result) string {
 	if r.PR > 0 {
 		fmt.Fprintf(&b, "- Pull Request: #%d（gate の run %d・attempt %d）\n", r.PR, r.RunID, r.RunAttempt)
 	}
+	if len(r.Diverge) > 0 {
+		fmt.Fprintf(&b, "- gate と線で成否が食い違う検査: %s\n", strings.Join(r.Diverge, "、"))
+	}
+	if r.LineCompareError != "" {
+		fmt.Fprintf(&b, "- 線の検査の結果を読めません: %s\n", r.LineCompareError)
+	}
 	if len(r.Checks) > 0 {
-		b.WriteString("\n| 検査 | gate の run の結果 |\n| --- | --- |\n")
+		b.WriteString("\n| 検査 | gate の run の結果 | 線の検証の run の結果 |\n| --- | --- | --- |\n")
 		names := make([]string, 0, len(r.Checks))
 		for n := range r.Checks {
 			names = append(names, n)
 		}
 		sort.Strings(names)
 		for _, n := range names {
-			fmt.Fprintf(&b, "| %s | %s |\n", n, r.Checks[n])
+			fmt.Fprintf(&b, "| %s | %s | %s |\n", n, r.Checks[n], r.LineChecks[n])
 		}
 	}
 	return b.String()
