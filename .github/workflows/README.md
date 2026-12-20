@@ -1133,6 +1133,11 @@ GitHub API に問い合わせない —— 問い合わせると、並ぶ Pull R
 `docker/tools/Dockerfile` の版と照合値を書き、宣言とのずれは `make pin-mise-check` が落とす。
 上げた版には、`make tool-cooldown-gate` が `github:jdx/mise` の Release の公開時刻に14日の窓を掛ける。
 
+`tools` には、その job が走らせる make の入口が起動する道具を、make の step より前に並べる。recipe か Go の道具に新しい
+道具の起動を足したら、それを走らせる job の `tools` にも足す。足し漏れは `make job-tools-lint`（`actions-lint` の前提）が
+Pull Request の時点で落とす。名前と供給元の対応と、過大近似の除外は [`job-tools.json`](../job-tools.json) が持つ
+（[`scripts/README.md`](../../scripts/README.md) の `job-tools-lint/` の行）。
+
 ### Go のモジュールの取得
 
 `scripts/` の Go の道具を建てる job は、make より前に [`go-modules`](../actions/go-modules/action.yaml) を通る。

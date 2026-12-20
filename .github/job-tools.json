@@ -1,0 +1,267 @@
+{
+  "commands": {
+    "actionlint": {
+      "from": "mise:actionlint"
+    },
+    "aws": {
+      "from": "mise:aqua:aws/aws-cli"
+    },
+    "conftest": {
+      "from": "mise:aqua:open-policy-agent/conftest"
+    },
+    "curl": {
+      "from": "runner"
+    },
+    "docker": {
+      "from": "runner"
+    },
+    "editorconfig-checker": {
+      "from": "mise:aqua:editorconfig-checker/editorconfig-checker"
+    },
+    "env": {
+      "from": "runner"
+    },
+    "false": {
+      "from": "runner"
+    },
+    "gh": {
+      "from": "runner"
+    },
+    "git": {
+      "from": "runner"
+    },
+    "gitleaks": {
+      "from": "mise:aqua:gitleaks/gitleaks"
+    },
+    "go": {
+      "from": "go"
+    },
+    "gofmt": {
+      "from": "go"
+    },
+    "golangci-lint": {
+      "from": "mise:golangci-lint"
+    },
+    "govulncheck": {
+      "from": "mise:go:golang.org/x/vuln/cmd/govulncheck"
+    },
+    "hadolint": {
+      "from": "mise:hadolint"
+    },
+    "make": {
+      "from": "runner"
+    },
+    "mise": {
+      "from": "mise:mise"
+    },
+    "mkdir": {
+      "from": "runner"
+    },
+    "mktemp": {
+      "from": "runner"
+    },
+    "mv": {
+      "from": "runner"
+    },
+    "node": {
+      "from": "mise:node"
+    },
+    "opa": {
+      "from": "mise:aqua:open-policy-agent/opa"
+    },
+    "pnpm": {
+      "from": "mise:aqua:pnpm/pnpm"
+    },
+    "provider-schema": {
+      "from": "built"
+    },
+    "rm": {
+      "from": "runner"
+    },
+    "rmdir": {
+      "from": "runner"
+    },
+    "sed": {
+      "from": "runner"
+    },
+    "sh": {
+      "from": "runner"
+    },
+    "shellcheck": {
+      "from": "mise:shellcheck"
+    },
+    "terraform": {
+      "from": "mise:aqua:hashicorp/terraform"
+    },
+    "tflint": {
+      "from": "mise:aqua:terraform-linters/tflint"
+    },
+    "touch": {
+      "from": "runner"
+    },
+    "trivy": {
+      "from": "mise:aqua:aquasecurity/trivy"
+    },
+    "trufflehog": {
+      "from": "mise:aqua:trufflesecurity/trufflehog"
+    },
+    "typos": {
+      "from": "mise:aqua:crate-ci/typos"
+    },
+    "zizmor": {
+      "from": "mise:aqua:zizmorcore/zizmor"
+    }
+  },
+  "dynamic": [
+    {
+      "at": "bootstrap-check.hostAWS$1",
+      "runs": "name:aws",
+      "reason": "main が hostAWS に渡す名前 aws を、closure の中で exec.LookPath で PATH から探す"
+    },
+    {
+      "at": "check-set.runMake",
+      "runs": "make",
+      "reason": "-make で受けた呼び手の make（$(MAKE)）を、パスのまま起動する"
+    },
+    {
+      "at": "node-tools.canaryCommand",
+      "runs": "self",
+      "reason": "os.Executable が返すこの道具自身を、canary の写しで起動し直す"
+    },
+    {
+      "at": "node-tools.execProcess",
+      "runs": "npm",
+      "reason": "lockfile から入れた node_modules/.bin の npm の道具に process を置き換える。shebang が node を PATH から探す"
+    },
+    {
+      "at": "tf-local.appliedCommand",
+      "runs": "tool:bootstrap-check",
+      "reason": "make が tmp/bin にビルドした bootstrap-check を絶対パスで起動する"
+    },
+    {
+      "at": "tf-local.liveToolCommand",
+      "runs": "tool:bootstrap-check",
+      "reason": "make が tmp/bin にビルドした bootstrap-check を絶対パスで起動する"
+    },
+    {
+      "at": "tf-local.liveDriftCommand",
+      "runs": "tool:bootstrap-check",
+      "reason": "make が tmp/bin にビルドした bootstrap-check を絶対パスで起動する"
+    },
+    {
+      "at": "tf-local.permissionsCommand",
+      "runs": "tool:bootstrap-check",
+      "reason": "make が tmp/bin にビルドした bootstrap-check を絶対パスで起動する"
+    }
+  ],
+  "exclusions": [
+    {
+      "tool": "secret-scan",
+      "sub": "gitleaks-range",
+      "name": "trivy",
+      "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "gitleaks-range",
+      "name": "trufflehog",
+      "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "gitleaks-line",
+      "name": "trivy",
+      "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "gitleaks-line",
+      "name": "trufflehog",
+      "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "gitleaks-history",
+      "name": "trivy",
+      "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "gitleaks-history",
+      "name": "trufflehog",
+      "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "trufflehog-range",
+      "name": "gitleaks",
+      "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "trufflehog-range",
+      "name": "trivy",
+      "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "trufflehog-line",
+      "name": "gitleaks",
+      "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "trufflehog-line",
+      "name": "trivy",
+      "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "trufflehog-history",
+      "name": "gitleaks",
+      "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "trufflehog-history",
+      "name": "trivy",
+      "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "trivy",
+      "name": "gitleaks",
+      "reason": "command の段の switch は、trivy の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "secret-scan",
+      "sub": "trivy",
+      "name": "trufflehog",
+      "reason": "command の段の switch は、trivy の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "iac-scan",
+      "sub": "checkov",
+      "name": "trivy",
+      "reason": "command の段の switch は、docker compose の段だけに入る（trivy-config の段は trivy-config のサブコマンドだけ）。段を closure の自由変数で渡すので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "iac-scan",
+      "sub": "kics",
+      "name": "trivy",
+      "reason": "command の段の switch は、docker compose の段だけに入る（trivy-config の段は trivy-config のサブコマンドだけ）。段を closure の自由変数で渡すので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "iac-scan",
+      "sub": "semgrep",
+      "name": "trivy",
+      "reason": "command の段の switch は、docker compose の段だけに入る（trivy-config の段は trivy-config のサブコマンドだけ）。段を closure の自由変数で渡すので、導出は全部の段を辿る"
+    },
+    {
+      "tool": "tf-gates",
+      "sub": "fmt",
+      "name": "tflint",
+      "reason": "command の段の switch は、terraform の段だけに入る（tflint の段は lint だけ）。段を closure の自由変数で渡すので、導出は全部の段を辿る"
+    }
+  ]
+}
