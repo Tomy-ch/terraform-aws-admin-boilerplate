@@ -298,15 +298,39 @@ func Test_readExportOff(t *testing.T) {
 		_, err := readExportOff(optionsWith("module {"))
 		require.ErrorIs(t, err, errHCL)
 	})
+}
 
-	t.Run("実の宣言（usecases/security-tooling）の切り替えを読む", func(t *testing.T) {
+func Test_requireSecurityID(t *testing.T) {
+	t.Parallel()
+
+	ids := map[string]string{"log-archive": auditLA, "security": "333333333333"}
+	caller := func(account string) *fakeAWS {
+		return newFakeAWS(t, map[string]awsResult{
+			"sts get-caller-identity": ok(`{"Account":"` + account + `","Arn":"arn:aws:sts::` + account + `:assumed-role/ReadOnly/alice"}`),
+		})
+	}
+
+	t.Run("資格情報のアカウントが対応表の security の ID なら通す", func(t *testing.T) {
 		t.Parallel()
 
-		o := sectoolOptions()
-		o.usecase, o.readFile = realSectoolDir, os.ReadFile
+		require.NoError(t, requireSecurityID(testClient(caller("333333333333")), ids))
+	})
 
-		_, err := readExportOff(o)
-		require.NoError(t, err)
+	t.Run("資格情報のアカウントが対応表の security の ID でなければ、ID を出さずに errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		err := requireSecurityID(testClient(caller(auditLA)), ids)
+		require.ErrorIs(t, err, errPrecondition)
+		assert.NotContains(t, err.Error(), auditLA)
+		assert.NotContains(t, err.Error(), "333333333333")
+	})
+
+	t.Run("対応表に security が無ければ、sts を呼ばずに errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		f := caller("333333333333")
+		require.ErrorIs(t, requireSecurityID(testClient(f), map[string]string{"log-archive": auditLA}), errAWSResponse)
+		assert.Empty(t, f.joined())
 	})
 }
 
@@ -627,10 +651,20 @@ func Test_checkFindingExport(t *testing.T) {
 		return o
 	}
 
+	// stoppedWorld は、exportWorld に、資格情報のアカウントが対応表の security の ID（333333333333）である応答を足す。
+	stoppedWorld := func(t *testing.T) *fakeAWS {
+		t.Helper()
+
+		f := exportWorld(t)
+		f.responses["sts get-caller-identity"] = ok(`{"Account":"333333333333","Arn":"arn:aws:sts::333333333333:assumed-role/ReadOnly/alice"}`)
+
+		return f
+	}
+
 	t.Run("止める形の宣言で、使うリージョンのすべてで書き出し先が無ければ、detector の有無に関わらず通し、書き込まない", func(t *testing.T) {
 		t.Parallel()
 
-		f := exportWorld(t)
+		f := stoppedWorld(t)
 		f.seq = map[string][]awsResult{listExportDetectors: {ok(`{"DetectorIds":["d1"]}`), ok(`{"DetectorIds":[]}`)}}
 		f.responses[listDestinations] = ok(`{"Destinations":[]}`)
 
@@ -648,7 +682,7 @@ func Test_checkFindingExport(t *testing.T) {
 
 		var out bytes.Buffer
 
-		require.ErrorIs(t, checkFindingExport(stopped(), testClient(exportWorld(t)), &out), errNG)
+		require.ErrorIs(t, checkFindingExport(stopped(), testClient(stoppedWorld(t)), &out), errNG)
 		assert.Contains(t, out.String(), "❌ ap-northeast-1: 書き出し先が 1 個（止める形では無いはず）")
 		assert.Contains(t, out.String(), "❌ us-east-1: 書き出し先が 1 個（止める形では無いはず）")
 	})
@@ -667,5 +701,49 @@ func Test_checkFindingExport(t *testing.T) {
 		require.ErrorIs(t, checkFindingExport(o, testClient(f), &out), errDeclShape)
 		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
 	})
+
+	t.Run("止める形の宣言で、資格情報のアカウントが対応表の security の ID でなければ、GuardDuty を読まずに errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		f := stoppedWorld(t)
+		f.responses["sts get-caller-identity"] = ok(`{"Account":"` + auditLA + `","Arn":"arn:aws:sts::` + auditLA + `:assumed-role/ReadOnly/alice"}`)
+		f.responses[listExportDetectors] = ok(`{"DetectorIds":[]}`)
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkFindingExport(stopped(), testClient(f), &out), errPrecondition)
+		assert.NotContains(t, out.String(), "✅")
+		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
+	})
+
+	t.Run("止める形の宣言で、対応表に security が無ければ、GuardDuty を読まずに errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		f := stoppedWorld(t)
+		f.responses[accountIDsParam] = accountIDsOf(t, `{"log-archive":"`+auditLA+`"}`)
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkFindingExport(stopped(), testClient(f), &out), errAWSResponse)
+		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
+	})
+
+	for name, broken := range map[string]awsResult{
+		"一覧の読み取りが拒まれる":     fail(t, "An error occurred (AccessDeniedException) when calling the ListPublishingDestinations operation: x"),
+		"Destinations が無い": ok(`{}`),
+	} {
+		t.Run("止める形の宣言で、片方のリージョンの書き出し先の"+name+"なら、そのリージョンを名指して errNG", func(t *testing.T) {
+			t.Parallel()
+
+			f := stoppedWorld(t)
+			f.seq = map[string][]awsResult{listDestinations: {broken, ok(`{"Destinations":[]}`)}}
+
+			var out bytes.Buffer
+
+			require.ErrorIs(t, checkFindingExport(stopped(), testClient(f), &out), errNG)
+			assert.Contains(t, out.String(), "❌ ap-northeast-1: 読めない")
+			assert.Contains(t, out.String(), "✅ us-east-1: 書き出し先が無い（止める形）")
+		})
+	}
 	// sample:end
 }

@@ -120,6 +120,20 @@ deny contains msg if {
 # = }
 # sample:replace-end
 
+# sample:begin
+# 止める形の0件は、書き出し先の型の変更が無いことで読む。型を欠くか違う取り出しが0件に見えないよう、address が書き出し先の
+# resource の型を名指す変更には、その型を求める（security-tooling/ADR-0104 の「このリポジトリの運用」）。
+names_destination_type(addr) if contains(sprintf(".%s", [addr]), sprintf(".%s.", [lib.address_type(decl.destination)]))
+
+deny contains msg if {
+	well_formed_decl
+	some rc in changes_in(file_of(decl.security_root))
+	names_destination_type(object.get(rc, "address", ""))
+	not object.get(rc, "type", null) == lib.address_type(decl.destination)
+	msg := sprintf("[PLAN-GDW-01] %s: %v の type が %s ではありません（%v）", [file_of(decl.security_root).path, object.get(rc, "address", null), lib.address_type(decl.destination), object.get(rc, "type", null)])
+}
+
+# sample:end
 deny contains msg if {
 	well_formed_decl
 	some rc in destinations

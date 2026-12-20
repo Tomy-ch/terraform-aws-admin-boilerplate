@@ -574,7 +574,12 @@ func Test_checkStoppedDetector(t *testing.T) {
 			r := newReport(&out, "x")
 			checkStoppedDetector(&out, r, "r", tc.det, tc.n, []string{"CLOUD_TRAIL"})
 			assert.True(t, strings.HasPrefix(out.String(), "# x\n"+tc.want), out.String())
-			assert.Equal(t, tc.ok, r.result() == nil)
+
+			if tc.ok {
+				require.NoError(t, r.result())
+			} else {
+				require.ErrorIs(t, r.result(), errNG)
+			}
 		})
 	}
 

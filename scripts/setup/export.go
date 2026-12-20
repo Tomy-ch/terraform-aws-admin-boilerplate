@@ -128,6 +128,26 @@ func exportSwitchCount(attr *hclsyntax.Attribute) bool {
 	return isNumber(cond.TrueResult, 1) && isNumber(cond.FalseResult, 0)
 }
 
+// requireSecurityID は、資格情報のアカウント（sts get-caller-identity の Account）が、アカウントの ID の対応表（ids）の
+// security の ID であることを確かめる。対応表に security が無ければ errAWSResponse、ID が違えば errPrecondition。
+func requireSecurityID(c *client, ids map[string]string) error {
+	want, ok := ids[securityEnv]
+	if !ok {
+		return xerrors.Wrap(errAWSResponse, "ssm get-parameter: メンバーアカウントの ID の parameter に "+securityEnv+" がありません")
+	}
+
+	caller, err := readCaller(c)
+	if err != nil {
+		return quietAWS("sts get-caller-identity", err)
+	}
+
+	if caller.account != want {
+		return xerrors.Wrap(errPrecondition, "資格情報のアカウントは、組織が共有する対応表の "+securityEnv+" の ID ではありません。security のアカウントの read-only の profile を渡してください")
+	}
+
+	return nil
+}
+
 // readExportOff は、export.tf の module finding_export が exportSwitchCount の count を持つことを求め、locals の
 // guardduty_export_on を readSampleSwitch で読み、false なら止める形（書き出し先を置かない）と読む。count が無いか、ほかの
 // 形なら errDeclShape。
@@ -308,6 +328,14 @@ func checkFindingExport(o options, c *client, w io.Writer) error {
 	off, err := readExportOff(o)
 	if err != nil {
 		return err
+	}
+
+	// 止める形の ✅ は書き出し先の不在だけで決まるので、名前と ACTIVE に加えて、資格情報のアカウントが共有の対応表の
+	// security の ID であることを確かめる。ID は文に出さない。
+	if off {
+		if err := requireSecurityID(c, ids); err != nil {
+			return err
+		}
 	}
 
 	// sample:end
