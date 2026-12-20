@@ -1,6 +1,7 @@
 package ghactions
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -170,4 +171,134 @@ func TestJobSucceeded(t *testing.T) {
 		_, err := JobSucceeded(API{G: &fixed{body: `{"total_count": 0, "jobs": []}`, next: "https://x/2"}, Base: testBase}, 500, 1, "x")
 		require.ErrorIs(t, err, ErrAPI)
 	})
+}
+
+func Test_latestRun(t *testing.T) {
+	t.Parallel()
+
+	t.Run("唯一の run を返す", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{applyURL("develop", shaA): applyRunJSON(t, 500, 3, "develop", shaA, "queued")}}
+		r, err := latestRun(API{G: g, Base: testBase}, testWorkflow, "develop", shaA)
+		require.NoError(t, err)
+		assert.Equal(t, int64(500), r.ID)
+		assert.Equal(t, 3, r.RunAttempt)
+		assert.Equal(t, "queued", r.Status)
+	})
+
+	t.Run("0件は ErrNoApply、2件は ErrManyApplies、問いと合わない記録は ErrAPI", func(t *testing.T) {
+		t.Parallel()
+		zero := &paged{pages: map[string]string{applyURL("develop", shaA): `{"total_count": 0, "workflow_runs": []}`}}
+		_, err := latestRun(API{G: zero, Base: testBase}, testWorkflow, "develop", shaA)
+		require.ErrorIs(t, err, ErrNoApply)
+
+		row := func(id int) string {
+			return fmt.Sprintf(`{"id": %d, "run_attempt": 1, "head_sha": "%s", "head_branch": "develop", "event": "push", "path": ".github/workflows/%s", "status": "completed"}`, id, shaA, testWorkflow)
+		}
+		two := &paged{pages: map[string]string{applyURL("develop", shaA): `{"total_count": 2, "workflow_runs": [` + row(1) + `,` + row(2) + `]}`}}
+		_, err = latestRun(API{G: two, Base: testBase}, testWorkflow, "develop", shaA)
+		require.ErrorIs(t, err, ErrManyApplies)
+
+		other := &paged{pages: map[string]string{applyURL("develop", shaA): applyRunJSON(t, 500, 1, "develop", shaB, "completed")}}
+		_, err = latestRun(API{G: other, Base: testBase}, testWorkflow, "develop", shaA)
+		require.ErrorIs(t, err, ErrAPI)
+	})
+}
+
+func TestLatestApplyJobs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("完了した attempt の job の一覧を1回だけ読み、名前ごとの結果を返す", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{
+			applyURL("develop", shaA): applyRunJSON(t, 500, 2, "develop", shaA, "completed"),
+			jobsURL(500, 2):           jobsJSON(t, 2, map[string]string{"apply-x-identity": "success", "apply-x-workload": "failure"}),
+		}}
+		got, err := LatestApplyJobs(API{G: g, Base: testBase}, testWorkflow, "develop", shaA, testJobs)
+		require.NoError(t, err)
+		assert.Equal(t, ApplyJobs{RunID: 500, Attempt: 2, HeadSHA: shaA, Status: "completed",
+			Jobs: map[string]string{"apply-x-identity": JobSuccess, "apply-x-workload": JobNotSuccess}}, got)
+		assert.Equal(t, 1, countOf(g.calls, jobsURL(500, 2)))
+	})
+
+	t.Run("未完了なら job を読まず、status を返す", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{applyURL("develop", shaA): applyRunJSON(t, 500, 2, "develop", shaA, "in_progress")}}
+		got, err := LatestApplyJobs(API{G: g, Base: testBase}, testWorkflow, "develop", shaA, testJobs)
+		require.NoError(t, err)
+		assert.Equal(t, "in_progress", got.Status)
+		assert.Nil(t, got.Jobs)
+		assert.Zero(t, countOf(g.calls, jobsURL(500, 2)))
+	})
+
+	t.Run("求めた job が一覧に無ければ absent", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{
+			applyURL("develop", shaA): applyRunJSON(t, 500, 1, "develop", shaA, "completed"),
+			jobsURL(500, 1):           jobsJSON(t, 1, map[string]string{"other": "success"}),
+		}}
+		got, err := LatestApplyJobs(API{G: g, Base: testBase}, testWorkflow, "develop", shaA, testJobs)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"apply-x-identity": JobAbsent, "apply-x-workload": JobAbsent}, got.Jobs)
+	})
+
+	t.Run("run が0件・2件なら、それぞれの誤り", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{applyURL("develop", shaA): `{"total_count": 0, "workflow_runs": []}`}}
+		_, err := LatestApplyJobs(API{G: g, Base: testBase}, testWorkflow, "develop", shaA, testJobs)
+		require.ErrorIs(t, err, ErrNoApply)
+	})
+
+	t.Run("job の一覧を読めなければ読めない誤り", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{
+			applyURL("develop", shaA): applyRunJSON(t, 500, 1, "develop", shaA, "completed"),
+			jobsURL(500, 1):           `{"total_count": 1, "jobs": []}`,
+		}}
+		_, err := LatestApplyJobs(API{G: g, Base: testBase}, testWorkflow, "develop", shaA, testJobs)
+		require.ErrorIs(t, err, ErrAPI)
+	})
+
+	t.Run("求める job が空なら読めない", func(t *testing.T) {
+		t.Parallel()
+		_, err := LatestApplyJobs(API{G: &paged{}, Base: testBase}, testWorkflow, "develop", shaA, nil)
+		require.ErrorIs(t, err, ErrAPI)
+	})
+}
+
+func TestAttemptJobs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("success・失敗・skip・未完了・不在を名前ごとに分ける", func(t *testing.T) {
+		t.Parallel()
+		body := `{"total_count": 4, "jobs": [` +
+			`{"name": "s", "status": "completed", "conclusion": "success", "run_attempt": 1},` +
+			`{"name": "f", "status": "completed", "conclusion": "failure", "run_attempt": 1},` +
+			`{"name": "k", "status": "completed", "conclusion": "skipped", "run_attempt": 1},` +
+			`{"name": "r", "status": "in_progress", "run_attempt": 1}]}`
+		got, err := AttemptJobs(API{G: &fixed{body: body}, Base: testBase}, 500, 1, []string{"s", "f", "k", "r", "a"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"s": JobSuccess, "f": JobNotSuccess, "k": JobNotSuccess, "r": JobNotSuccess, "a": JobAbsent}, got)
+	})
+
+	t.Run("求めない名前の重複は見ない", func(t *testing.T) {
+		t.Parallel()
+		body := `{"total_count": 3, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}, {"name": "y", "status": "completed", "conclusion": "success", "run_attempt": 1}, {"name": "y", "status": "completed", "conclusion": "success", "run_attempt": 1}]}`
+		got, err := AttemptJobs(API{G: &fixed{body: body}, Base: testBase}, 500, 1, []string{"x"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"x": JobSuccess}, got)
+	})
+
+	for name, body := range map[string]string{
+		"件数が total_count と違う":      `{"total_count": 2, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
+		"どれかの job の記録が欠けている":       `{"total_count": 1, "jobs": [{"name": "z", "status": "completed", "run_attempt": 1}]}`,
+		"求めた名前の job が2つ":           `{"total_count": 2, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}, {"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
+		"求めた名前の job の attempt が違う": `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 2}]}`,
+	} {
+		t.Run(name+"なら読めない誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := AttemptJobs(API{G: &fixed{body: body}, Base: testBase}, 500, 1, []string{"x"})
+			require.ErrorIs(t, err, ErrAPI)
+		})
+	}
 }

@@ -498,3 +498,88 @@ func Test_Decl_Runners(t *testing.T) {
 		})
 	})
 }
+
+func Test_CIJobs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入口ごとに root と種別と run: で実行するかを返し、plan と apply を区別する", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, cientry.Makefile, ciMakeFixture([3]string{cientry.Plan, "t", "identity"}, [3]string{cientry.Apply, "t", "identity"}))
+			writeFile(t, repo, ".github/workflows/a.yaml", workflowHead+
+				"  one:\n    steps:\n      - name: Run\n        run: make ci-apply-t-identity RUNNER_MODE=host\n"+
+				"  two:\n    steps:\n      - name: Run\n        env:\n          X: ci-apply-t-identity\n        run: make ci-plan-t-identity\n"+
+				"  three:\n    steps:\n      - name: Run\n        run: echo none\n")
+			got, err := CIJobs(repo)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]CIJob{
+				"a.yaml:one": {Name: "one", Entries: []EntryUse{{Target: "ci-apply-t-identity", Root: "env/t/identity", Kind: cientry.Apply, Run: true}}},
+				"a.yaml:two": {Name: "two", Entries: []EntryUse{
+					{Target: "ci-apply-t-identity", Root: "env/t/identity", Kind: cientry.Apply, Run: false},
+					{Target: "ci-plan-t-identity", Root: "env/t/identity", Kind: cientry.Plan, Run: true},
+				}},
+			}, got)
+		})
+
+		t.Run("job の name: のリテラルを名前にする", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, cientry.Makefile, ciMakeFixture([3]string{cientry.Apply, "t", "identity"}))
+			writeFile(t, repo, ".github/workflows/a.yaml", workflowHead+"  one:\n    name: \"Apply\"\n    steps:\n      - name: Run\n        run: make ci-apply-t-identity\n")
+			got, err := CIJobs(repo)
+			require.NoError(t, err)
+			assert.Equal(t, "Apply", got["a.yaml:one"].Name)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ci.mk が無ければ弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := CIJobs(t.TempDir())
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		t.Run("ci.mk に無い入口を名指せば弾く", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, cientry.Makefile, testCIMake)
+			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-apply-t-identity"))
+			_, err := CIJobs(repo)
+			require.ErrorIs(t, err, errCITargetUnknown)
+		})
+
+		t.Run("job の外に入口の名前があれば弾く", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, cientry.Makefile, testCIMake)
+			writeFile(t, repo, ".github/workflows/a.yaml", "name: T\nenv:\n  X: ci-plan-t-identity\njobs:\n  one:\n    steps:\n      - run: echo\n")
+			_, err := CIJobs(repo)
+			require.ErrorIs(t, err, errCIOutsideJob)
+		})
+	})
+}
+
+func Test_jobName(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ lines, want string }{
+		"name: が無ければ job id":        {lines: "    runs-on: x\n", want: "j"},
+		"name: の素のリテラル":             {lines: "    name: Apply x\n", want: "Apply x"},
+		"name: の引用符付きのリテラル":         {lines: "    name: 'Apply'\n", want: "Apply"},
+		"name: が式なら空":               {lines: "    name: apply (${{ matrix.x }})\n", want: ""},
+		"name: がコメントを持てば空":          {lines: "    name: apply # c\n", want: ""},
+		"step の name: は job の名前でない": {lines: "    steps:\n      - name: Step\n", want: "j"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			split := workflow.SplitJobs(workflowHead + "  j:\n" + c.lines)
+			require.Len(t, split.Jobs, 1)
+			assert.Equal(t, c.want, jobName(split.Jobs[0]))
+		})
+	}
+}

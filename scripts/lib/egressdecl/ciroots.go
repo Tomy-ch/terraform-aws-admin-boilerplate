@@ -212,3 +212,105 @@ func (s *Decl) Runners(repo string) (map[string][]string, error) {
 	}
 	return out, nil
 }
+
+// jobNameRe は job の直下の name: の行。
+var jobNameRe = regexp.MustCompile(`^ {4}name[ \t]*:[ \t]*(.*?)[ \t]*$`)
+
+// EntryUse は、ジョブの1行が名指す CI の入口1件。
+type EntryUse struct {
+	// Target は入口の名前（ci-<種別>-<env>-<root> か ci-<種別>-<env>）。
+	Target string
+	// Root は入口が触れる root のディレクトリ。env を対象とする種別の入口では空。
+	Root string
+	// Kind は入口の種別の名前（cientry.Kind.Name）。
+	Kind string
+	// Run は、その行が step の run: で、その入口だけを実行するか（oidc-job-lint の makeRun と同じ形）。
+	Run bool
+}
+
+// CIJob は、CI の入口を名指すジョブ1件。
+type CIJob struct {
+	// Name は、GitHub の REST の job の一覧に現れる名前。job の直下の name: のリテラル、無ければ job id。name: が式か
+	// コメントを持ち、名前を字面から決められなければ空。
+	Name string
+	// Entries は、ジョブの行が名指す入口を、行の順に並べたもの。
+	Entries []EntryUse
+}
+
+// CIJobs は repo の workflow（WorkflowFiles）と ci.mk を読み、CI の入口を名指すジョブごとに、名指す入口と、その行が入口を
+// run: で実行するかを返す。鍵は `<workflow ファイル名>:<job id>`。CheckCIRoots と違い、種別を Terraform を実行するかに
+// 縮めないので、plan と apply を区別できる。ci.mk に無い入口と job の外の入口の名前はエラー。
+func CIJobs(repo string) (map[string]CIJob, error) {
+	entries, err := cientry.ParseRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	files, err := WorkflowFiles(repo)
+	if err != nil {
+		return nil, err
+	}
+	r, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "open "+repo)
+	}
+	defer func() { _ = r.Close() }()
+	targets := make(map[string]cientry.Entry, len(entries))
+	for _, e := range entries {
+		targets[e.Target] = e
+	}
+	out := map[string]CIJob{}
+	for _, file := range files {
+		name := filepath.Base(file)
+		f := path.Join(".github", "workflows", name)
+		data, err := r.ReadFile(f)
+		if err != nil {
+			return nil, xerrors.Wrap(err, "read "+f)
+		}
+		split := workflow.SplitJobs(string(data))
+		for _, l := range split.Preamble {
+			if toks := entryTokens(l); len(toks) > 0 {
+				return nil, xerrors.Wrap(errCIOutsideJob, fmt.Sprintf("%s %d 行目: %s", name, l.Number, toks[0]))
+			}
+		}
+		for _, job := range split.Jobs {
+			key := name + ":" + job.ID
+			var uses []EntryUse
+			for _, l := range job.Lines {
+				for _, tok := range entryTokens(l) {
+					e, ok := targets[tok]
+					if !ok {
+						return nil, xerrors.Wrap(errCITargetUnknown, fmt.Sprintf("%s %d 行目: %s（%s）", key, l.Number, tok, cientry.Makefile))
+					}
+					root := ""
+					if !e.Kind.EnvOnly() {
+						root = e.Root.Dir(e.Env)
+					}
+					uses = append(uses, EntryUse{Target: tok, Root: root, Kind: e.Kind.Name, Run: runsEntry(l, tok)})
+				}
+			}
+			if len(uses) > 0 {
+				out[key] = CIJob{Name: jobName(job), Entries: uses}
+			}
+		}
+	}
+	return out, nil
+}
+
+// jobName は、job の CIJob.Name を返す。
+func jobName(job workflow.Job) string {
+	for _, l := range job.Lines {
+		m := jobNameRe.FindStringSubmatch(l.Text)
+		if m == nil {
+			continue
+		}
+		v := m[1]
+		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+			v = v[1 : len(v)-1]
+		}
+		if v == "" || strings.ContainsAny(v, "#\"'") || strings.Contains(v, "${{") {
+			return ""
+		}
+		return v
+	}
+	return job.ID
+}
