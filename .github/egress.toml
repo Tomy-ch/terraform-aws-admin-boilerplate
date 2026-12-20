@@ -434,6 +434,11 @@ classes = ["mise"]
 [job."repo-settings.yaml:repo-settings-check"]
 classes = ["mise"]
 
+[job."aws-cli-signature.yaml:aws-cli-signature"]
+classes = ["go"]
+# 署名を照らす AWS CLI の配布物と署名の配布元。
+extra = ["awscli.amazonaws.com"]
+
 [job."go-cooldown.yaml:go-cooldown"]
 classes = ["mise"]
 
