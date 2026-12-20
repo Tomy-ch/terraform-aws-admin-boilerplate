@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"terraform-aws-boilerplate/scripts/lib/misetoml"
 	"terraform-aws-boilerplate/scripts/lib/toolrun"
@@ -31,6 +32,7 @@ var (
 	errLock       = xerrors.New("mise.lock が mise.toml の宣言と合いません")
 	errLockFailed = xerrors.New("mise lock が失敗しました")
 	errLockStale  = xerrors.New("候補を作っている間に mise.toml か mise.lock が変わりました（もう一度 make mise-lock）")
+	errLockBusy   = xerrors.New("ほかの make mise-lock が走っています")
 )
 
 // offGitHubSource は、GitHub Release の外の配布元の host と、url の path が始まるべき接頭辞の一覧です。
@@ -80,8 +82,9 @@ const candidateDir = "tmp"
 //
 // 候補は root の下の一時ディレクトリに mise.toml と既存の mise.lock を写して作り、checkLock と verify（AWS CLI の
 // 署名の照合）が両方通ったそのファイルだけを root の mise.lock へ rename します。どちらかが落ちれば、root の
-// mise.lock は1バイトも変えません（ADR-0503 決定2）。置く直前に root の mise.toml と mise.lock が写した時点のままかを
-// 確かめ、変わっていれば置きません（並んで走った make mise-lock や、その間の編集を、古い候補で上書きしない）。
+// mise.lock は1バイトも変えません（ADR-0503 決定2）。並んで走る writeLock は排他し、置く直前に root の mise.toml と
+// mise.lock が写した時点のままかを確かめて、その間の手での編集を古い候補で上書きしません（確かめと置き換えの間の
+// 編集は捕まえません）。
 func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, verify func(dir string, out io.Writer) error) error {
 	tools, err := lockTools(root)
 	if err != nil {
@@ -103,6 +106,11 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	if err != nil {
 		return xerrors.Wrap(err, parent)
 	}
+	unlock, err := lockExclusive(filepath.Join(parent, "mise-lock.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	dir, cleanup, err := workdir.Temp(parent, "mise-lock-")
 	if err != nil {
 		return xerrors.Wrap(err, parent)
@@ -163,6 +171,25 @@ func copyFile(src, dst string, required bool) ([]byte, error) {
 	defer func() { _ = r.Close() }()
 
 	return data, xerrors.Wrap(r.WriteFile(filepath.Base(dst), data, 0o600), dst)
+}
+
+// lockExclusive は path を開いて排他の flock を取り、外す関数を返します。ほかが持っていれば errLockBusy です。
+// flock はプロセスが終われば外れるので、落ちたプロセスの残した印で止まりません。
+func lockExclusive(path string) (func(), error) {
+	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, xerrors.Wrap(err, path)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if xerrors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errLockBusy
+		}
+
+		return nil, xerrors.Wrap(err, path)
+	}
+
+	return func() { _ = f.Close() }, nil
 }
 
 // unchanged は、path の中身が want のままかを確かめます。want が nil なら、path が無いままであることを確かめます。
@@ -599,95 +626,71 @@ func lockedDockerfile(content []byte) string {
 	return ""
 }
 
-// makeMiseCallRe は、make のレシピの1行の中の、コマンドの位置の mise の呼び出しと、その直前の環境変数の代入の並びです。
-var makeMiseCallRe = regexp.MustCompile(`(?:^|[;&|(][ \t]*)((?:[A-Za-z_][A-Za-z0-9_]*=\S*[ \t]+)*)mise[ \t]+(\S+)`)
+// hostToolsTarget は、手元の導入の make の target です。
+const hostToolsTarget = "host-tools-install"
 
-// makeUnlockedSubcommands は、道具を入れないので MISE_LOCKED を課さない mise のサブコマンドです。
-var makeUnlockedSubcommands = []string{"reshim", "--version"}
+// hostToolsLineRes は、手元の導入の target のレシピに置いてよい行の形です（`\` の継続を1行に読み、頭の `@+-` を
+// 外した形）。道具を入れる行は、同じコマンドの頭に MISE_LOCKED=1 を持つ1つの mise install だけにする。
+var (
+	hostToolsInstallRe = regexp.MustCompile(`^MISE_LOCKED=1 mise install "[^"\s]+@[^"\s]+"$`)
+	hostToolsOtherRes  = []*regexp.Regexp{
+		// mise が在るかを見る行。在れば何もしない。
+		regexp.MustCompile(`^command -v mise >/dev/null 2>&1 \|\| \{ echo "[^"]*"; exit 1; \}$`),
+		regexp.MustCompile(`^mise reshim$`),
+		regexp.MustCompile(`^echo "[^"]*"$`),
+	}
+	makeTargetRe = regexp.MustCompile(`^([A-Za-z0-9_.%-]+)[ \t]*:`)
+	miseWordRe   = regexp.MustCompile(`\bmise\b`)
+)
 
-// lockedMakefile は、make のレシピ（タブで始まる行。`\` の継続を1行に読む）の mise の呼び出しが、reshim と
-// --version を除いてどれも、同じコマンドの頭に MISE_LOCKED=1 をちょうど1つ持ち、レシピの MISE_LOCKED の語がその
-// 代入のほかに無く、そうした呼び出しが1つ以上あるかを見ます。問題が無ければ空を返します。
+// lockedMakefile は、host-tools-install のレシピの行がどれも hostToolsInstallRe か hostToolsOtherRes の形で、道具を
+// 入れる行が1つ以上あり、ほかの target のレシピが mise の語を持たないかを見ます。読めない形の行は、道具を入れて
+// いないと言えないので落とします。問題が無ければ空を返します。
 func lockedMakefile(content []byte) string {
-	var recipes []string
+	type recipe struct{ target, line string }
+	var recipes []recipe
+	target := ""
 	cont := false
 	for line := range strings.Lines(string(content)) {
 		trimmed := strings.TrimRight(line, "\r\n")
 		switch {
 		case cont:
-			recipes[len(recipes)-1] += " " + strings.TrimSpace(strings.TrimSuffix(trimmed, "\\"))
+			last := &recipes[len(recipes)-1]
+			last.line = strings.TrimSpace(last.line) + " " + strings.TrimSpace(strings.TrimSuffix(trimmed, "\\"))
 		case strings.HasPrefix(trimmed, "\t"):
-			recipes = append(recipes, strings.TrimLeft(strings.TrimPrefix(strings.TrimSuffix(trimmed, "\\"), "\t"), "@+- \t"))
+			recipes = append(recipes, recipe{target, strings.TrimLeft(strings.TrimPrefix(strings.TrimSuffix(trimmed, "\\"), "\t"), "@+- \t")})
 		default:
 			cont = false
+			if m := makeTargetRe.FindStringSubmatch(trimmed); m != nil {
+				target = m[1]
+			}
 
 			continue
 		}
 		cont = strings.HasSuffix(trimmed, "\\")
 	}
 
-	calls, words := 0, 0
+	installs := 0
 	for _, r := range recipes {
-		words += strings.Count(r, "MISE_LOCKED")
-		if msg := strayMise(r); msg != "" {
-			return msg
+		r.line = strings.TrimSpace(r.line)
+		if r.target != hostToolsTarget {
+			if miseWordRe.MatchString(r.line) || strings.Contains(r.line, "MISE_LOCKED") {
+				return fmt.Sprintf("%s のほかの target（%s）のレシピが mise を呼びます: %q", hostToolsTarget, r.target, r.line)
+			}
+
+			continue
 		}
-		for _, m := range makeMiseCallRe.FindAllStringSubmatch(r, -1) {
-			if slices.Contains(makeUnlockedSubcommands, m[2]) {
-				continue
-			}
-			calls++
-			assigns := strings.Fields(m[1])
-			n := 0
-			for _, a := range assigns {
-				if v, ok := strings.CutPrefix(a, "MISE_LOCKED="); ok {
-					n++
-					if v != "1" {
-						return fmt.Sprintf("mise %s の MISE_LOCKED が %s です", m[2], v)
-					}
-				}
-			}
-			if n != 1 {
-				return fmt.Sprintf("mise %s が、同じコマンドの頭に MISE_LOCKED=1 を持ちません（%d 件）", m[2], n)
-			}
+		if hostToolsInstallRe.MatchString(r.line) {
+			installs++
+
+			continue
+		}
+		if !slices.ContainsFunc(hostToolsOtherRes, func(re *regexp.Regexp) bool { return re.MatchString(r.line) }) {
+			return fmt.Sprintf("%s のレシピに、道具を MISE_LOCKED=1 の mise install だけで入れると読めない行があります: %q", hostToolsTarget, r.line)
 		}
 	}
-	if calls == 0 {
-		return "道具を入れる mise の呼び出しがありません"
-	}
-	if words != calls {
-		return fmt.Sprintf("レシピの MISE_LOCKED が %d 箇所で、道具を入れる mise の呼び出しの %d 件と合いません（代入のほかで書き換えない）", words, calls)
-	}
-
-	return ""
-}
-
-// quotedRe は、レシピの1行の中の引用符で囲んだ文字列です（中の語はコマンドとして読まない）。
-var quotedRe = regexp.MustCompile(`"[^"]*"|'[^']*'`)
-
-// commandVMiseRe は、mise が在るかだけを見る `command -v mise` です。
-var commandVMiseRe = regexp.MustCompile(`command[ \t]+-v[ \t]+mise\b`)
-
-// miseWordRe は、レシピの1行の中の mise の語です。
-var miseWordRe = regexp.MustCompile(`\bmise\b`)
-
-// strayMise は、引用符の外の mise の語が、makeMiseCallRe の呼び出しか、在るかを見る `command -v mise` の
-// どちらかであるかを見ます。どちらでもない語（`command mise install` や `env mise i` のように、呼び出しの数えに
-// 入らずに道具を入れうる形）があれば理由を返します。
-func strayMise(recipe string) string {
-	line := quotedRe.ReplaceAllStringFunc(recipe, func(q string) string { return strings.Repeat(" ", len(q)) })
-	known := map[int]bool{}
-	// 代入の並び（群 1）は後ろの空白まで取るので、群 1 の終わりが mise の語の頭になる。
-	for _, m := range makeMiseCallRe.FindAllStringSubmatchIndex(line, -1) {
-		known[m[3]] = true
-	}
-	for _, m := range commandVMiseRe.FindAllStringIndex(line, -1) {
-		known[m[1]-len("mise")] = true
-	}
-	for _, m := range miseWordRe.FindAllStringIndex(line, -1) {
-		if !known[m[0]] {
-			return fmt.Sprintf("mise の呼び出しとして読めない語があります: %q", strings.TrimSpace(recipe))
-		}
+	if installs == 0 {
+		return hostToolsTarget + " に、道具を入れる行がありません"
 	}
 
 	return ""
