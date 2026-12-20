@@ -122,6 +122,14 @@ has(msgs, code) if {
 # 宣言どおりなら落ちない。単要素の配列と文字列、Action の並びと大文字小文字、Deny の文は問わない。
 test_pass_declared if {
 	count(msgs_under(valid, reads)) == 0
+	counted(valid)
+}
+
+# 空振りでないこと: 文書3件、Allow の文8件（Deny の1件を除く）、data の文3件を数える。
+counted(inp) if {
+	count(p.documents) == 3 with input as inp with data.policy_plan as decl_of(reads) with p.management_root as "env-a-identity"
+	count(p.allow_statements) == 8 with input as inp with data.policy_plan as decl_of(reads) with p.management_root as "env-a-identity"
+	count([a | some a in p.allow_statements; p.data_statement(a)]) == 3 with input as inp with data.policy_plan as decl_of(reads) with p.management_root as "env-a-identity"
 }
 
 # 退化した入力: 対象が数えられていることを、文と data の文の件数で確かめる。
@@ -168,12 +176,40 @@ test_violation_input_count if {
 	has(msgs_under(array.concat(valid, [file_b(valid_b)]), reads), "[PLAN-PREAD-00] identity root env-b-identity の入力が 2 件です")
 }
 
-test_violation_unreadable_document if {
-	unknown := object.union(object.remove(a_managed([]), ["change"]), {"change": {"actions": ["create"], "after": {"policy": null}}})
-	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), unknown]), reads), "[PLAN-PREAD-00]")
-	no_after := object.union(object.remove(a_managed([]), ["change"]), {"change": {"actions": ["create"]}})
-	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), no_after]), reads), "[PLAN-PREAD-00]")
-	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([])]), reads), "[PLAN-PREAD-00]")
+managed_with_change(change) := object.union(object.remove(a_managed([]), ["change"]), {"change": change})
+
+with_unreadable(r) := with_a([a_inline([state("111111111111", "a"), write_output, get_role]), r])
+
+test_violation_policy_after_missing if {
+	has(msgs_under(with_unreadable(managed_with_change({"actions": ["create"]})), reads), "[PLAN-PREAD-00] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の変更の after がありません")
+}
+
+test_violation_policy_json_unreadable if {
+	every policy in [null, "{not json", "[]"] {
+		has(msgs_under(with_unreadable(managed_with_change({"actions": ["create"], "after": {"name": "tabp-a-read", "policy": policy}})), reads), "[PLAN-PREAD-00] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の policy が plan で決まらないか、JSON の文書として読めません")
+	}
+}
+
+test_violation_statement_empty if {
+	every body in [{"Statement": []}, {"Version": "2012-10-17"}] {
+		has(msgs_under(with_unreadable(managed_with_change({"actions": ["create"], "after": {"name": "tabp-a-read", "policy": json.marshal(body)}})), reads), "[PLAN-PREAD-00] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の policy に Statement がありません")
+	}
+}
+
+# 入力のファイルがちょうど1件でも、形の版が違うか resource_changes が配列でなければ落ちる。
+test_violation_plan_input_shape if {
+	every contents in [{"plan_format_version": "1.1", "resource_changes": []}, {"plan_format_version": "1.2", "resource_changes": {}}, {"plan_format_version": "1.2"}] {
+		bad := {"path": "tmp/tf-policy/env/inputs/env-b-identity.json", "contents": contents}
+		has(msgs_under([file_a(valid_a), bad], reads), "[PLAN-PREAD-00] tmp/tf-policy/env/inputs/env-b-identity.json: plan_format_version が宣言の 1.2 でないか、resource_changes が配列ではありません")
+	}
+}
+
+# 宣言のキーが無ければ、既定の null を通って形の誤りになる。
+test_violation_missing_plan_reads_decl if {
+	d := object.remove(decl_of(reads), ["deployment_identity_plan_reads"])
+	has(p.deny, "[PLAN-PREAD-00] 宣言 data.policy_plan.deployment_identity_plan_reads が無いか") with input as valid with data.policy_plan as d
+	e := object.remove(decl_of(reads), ["deployment_identity_wildcard_allows"])
+	has(p.deny, "[PLAN-PREAD-00] 宣言 data.policy_plan.deployment_identity_plan_reads が無いか") with input as valid with data.policy_plan as e
 }
 
 # 宣言に無い Action は落ちる。宣言済みの Action でも、その root の集合に無ければ落ちる。
@@ -233,7 +269,7 @@ test_violation_data_statement_condition if {
 # folder を object 全体に広げると落ちる。
 test_violation_data_statement_folder_widened if {
 	f := object.union(folders, {"Resource": "arn:aws:s3:::tabp-a-gd-111111111111/*"})
-	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([f, topics])]), reads), "[PLAN-PREAD-03]")
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([f, topics])]), reads), "[PLAN-PREAD-03] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の ReadFolders（root env-a-identity）")
 }
 
 # data の Action を、宣言の無い別の文や Sid の無い文で足すと落ちる。
@@ -273,6 +309,7 @@ test_violation_unresolved_template if {
 test_pass_other_roots_ignored if {
 	other := {"path": "tmp/tf-policy/env/inputs/env-security.json", "contents": {"plan_format_version": "1.2", "resource_changes": [a_inline([{"Sid": "X", "Effect": "Allow", "Action": "logs:GetLogEvents", "Resource": "*"}])]}}
 	count(msgs_under(array.concat(valid, [other]), reads)) == 0
+	counted(array.concat(valid, [other]))
 }
 
 # 消す policy の文書は数えない。
@@ -280,6 +317,7 @@ test_pass_removed_policy_ignored if {
 	removed := object.union(object.remove(a_managed([]), ["change"]), {"change": {"actions": ["delete"], "after": null}})
 	b := [file_a(valid_a), file_b(array.concat(valid_b, [removed]))]
 	count(msgs_under(b, reads)) == 0
+	counted(b)
 }
 
 bootstrap_assume := {"Sid": "AssumeBootstrapRead", "Effect": "Allow", "Action": "sts:AssumeRole", "Resource": "arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read"}
@@ -392,4 +430,59 @@ test_violation_duplicate_managed_name if {
 	twin := rc("aws_iam_policy.read_2[0]", "aws_iam_policy", "tabp-a-read", [topics])
 	msgs := p.deny with input as with_a(array.concat(valid_a, [twin])) with data.policy_plan as d with p.management_root as "env-a-identity"
 	has(msgs, "[PLAN-PREAD-05] root env-a-identity の宣言の managed policy の文書 2 件から、重ならない ARN が 1 件しか組めません")
+}
+
+# 正常な Action・Resource を残したまま NotAction・NotResource を足しても落ちる。
+test_violation_action_and_notaction if {
+	s := object.union(get_role, {"NotAction": "iam:CreateRole"})
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, s]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-01] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] の Allow \"ReadRoles\" の Action が、文字列か文字列の配列でないか、NotAction を持ちます")
+}
+
+test_violation_resource_and_notresource if {
+	s := object.union(state("111111111111", "a"), {"NotResource": "arn:aws:s3:::x/*"})
+	has(msgs_under(with_a([a_inline([s, write_output, get_role]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-03] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] の ReadState（root env-a-identity）")
+}
+
+# data の文の宣言の件数（0件・2件）は 03 の件数の診断で、入力の文の件数は 04 の診断で区別する。
+test_violation_data_statement_declaration_count if {
+	other := object.union(state("111111111111", "a"), {"Sid": "ReadMore"})
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), other, write_output, get_role]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-03] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] の ReadMore は data を返す Action を持ちますが、data_statements に root env-a-identity の行がちょうど1つありません（0 件）")
+	dup := replacing("data_statements", [state_statement, folder_statement, object.union(state_statement, {"roots": ["env-a-identity"]})])
+	has(msgs_under(valid, dup), "[PLAN-PREAD-03] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] の ReadState は data を返す Action を持ちますが、data_statements に root env-a-identity の行がちょうど1つありません（2 件）")
+	has(msgs_under(with_a([a_inline([write_output, get_role]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-04] data_statements の aws_iam_role_policy.this[\"plan\"] の ReadState が、root env-a-identity の入力に Allow の文としてちょうど1つありません")
+}
+
+# 観測側の Action の大文字小文字は問わない。綴りを1文字ずらせば宣言に無い Action になる。宣言側は小文字にして重ねられない。
+test_case_variant_actions if {
+	upper := object.union(get_role, {"Action": ["IAM:GETROLE"]})
+	count(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, upper]), a_managed([folders, topics])]), reads)) == 0
+	typo := object.union(get_role, {"Action": ["iam:GetRoles"]})
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, typo]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-01] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] の Action iam:getroles")
+	r := replacing("policies", object.union(reads.policies, {inline_address: [{"roots": roots, "actions": ["s3:GetObject", "s3:GETOBJECT", "s3:PutObject", "iam:GetRole"]}]}))
+	has(msgs_under(valid, r), "[PLAN-PREAD-00]")
+}
+
+# 1つの address で root ごとに違う集合を宣言できる。片方の root の Action を入れ替えると、その root だけで 01 と 02 が落ちる。
+test_plan_actions_follow_root_variant if {
+	r := replacing("policies", object.union(reads.policies, {inline_address: [
+		{"roots": ["env-a-identity"], "actions": ["s3:GetObject", "s3:PutObject", "iam:GetRole"]},
+		{"roots": ["env-b-identity"], "actions": ["s3:GetObject", "s3:PutObject", "iam:ListRoles"]},
+	]}))
+	list_roles := object.union(get_role, {"Action": "iam:ListRoles"})
+	b := [file_a(valid_a), file_b([a_inline([state("222222222222", "b"), write_output, list_roles])])]
+	count(msgs_under(b, r)) == 0
+	msgs := msgs_under(valid, r)
+	has(msgs, "[PLAN-PREAD-01] tmp/tf-policy/env/inputs/env-b-identity.json: aws_iam_role_policy.this[\"plan\"] の Action iam:getrole")
+	has(msgs, "[PLAN-PREAD-02] 宣言の aws_iam_role_policy.this[\"plan\"] の Action iam:listroles が、root env-b-identity")
+	not has(msgs, "[PLAN-PREAD-01] tmp/tf-policy/env/inputs/env-a-identity.json")
+}
+
+# 排他の件数は型ごとに見る。plan の role の名前が決まらなければ落ちる。
+test_violation_exclusive_counts_by_type if {
+	no_managed := [role_of("a"), inline_exclusive("a", ["plan"]), attachment("a")]
+	has(msgs_under([file("env-a-identity", array.concat(no_managed, [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の aws_iam_role_policy_attachments_exclusive が 0 件です")
+	two_inline := [role_of("a"), inline_exclusive("a", ["plan"]), object.union(inline_exclusive("a", ["plan"]), {"address": "y"}), managed_exclusive("a", [read_arn]), attachment("a")]
+	has(msgs_under([file("env-a-identity", array.concat(two_inline, [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の aws_iam_role_policies_exclusive が 2 件です")
+	nameless_role := plain("aws_iam_role.this[\"plan\"]", "aws_iam_role", {"name": null})
+	has(msgs_under([file("env-a-identity", array.concat([nameless_role, inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn]), attachment("a")], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の入力に、plan の role")
 }

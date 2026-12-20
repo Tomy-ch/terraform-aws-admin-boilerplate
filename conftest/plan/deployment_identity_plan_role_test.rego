@@ -468,7 +468,7 @@ test_violation_plan_reads_missing if {
 		{"a": [{"roots": ["r"], "actions": ["s3:GetObject", "s3:PutObject"]}], "b": [{"roots": ["r"], "actions": [1]}]},
 		{"a": [{"roots": ["other"], "actions": ["s3:GetObject", "s3:PutObject"]}]},
 		{"a": [{"roots": ["r", "r"], "actions": ["s3:GetObject", "s3:PutObject"]}]},
-		{"a": [{"roots": ["r"], "actions": ["s3:GetObject", "s3:PutObject", "S3:GETOBJECT"]}]},
+		{"a": [{"roots": ["r"], "actions": ["s3:GetObject", "s3:PutObject", "s3:GETOBJECT"]}]},
 		{"a": [{"roots": ["r"], "actions": ["s3:Get*", "s3:PutObject"]}]},
 		{"a": [{"roots": ["r"], "actions": ["s3:GetObject"]}, {"roots": ["r"], "actions": ["s3:PutObject"]}]},
 	] {
@@ -490,4 +490,45 @@ test_plan_role_06_bootstrap_read_assume if {
 	not fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([assume, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
 	other := object.union(assume, {"Resource": "arn:aws:iam::333333333333:role/OrganizationAccountAccessRole"})
 	fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([other, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
+}
+
+# 宣言のキーが無ければ、実際の取得の経路（data.policy_plan）でも和集合は空になる。
+test_plan_role_06_missing_declaration if {
+	d := object.remove(data.policy_plan, ["deployment_identity_plan_reads"])
+	msgs := p.deny with input as with_role([fixture.allow("s3:GetObject"), write_output], []) with data.policy_plan as object.union(d, {"deployment_identity": decl})
+	fixture.has(plan_role_06("s3:getobject"), msgs)
+	fixture.has(plan_role_06("s3:putobject"), msgs)
+}
+
+# 有効な policies のまま、トップの roots が欠ける・空・重なると、和集合は空になる。
+test_plan_role_06_invalid_root_list if {
+	good := reads_for(["s3:GetObject"])
+	every r in [object.remove(good, ["roots"]), object.union(good, {"roots": []}), object.union(good, {"roots": ["env-admin-identity", "env-admin-identity"]})] {
+		p.declared_plan_actions == set() with p.plan_reads as r
+		msgs := p.deny with input as with_role([fixture.allow("s3:GetObject"), write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as r
+		fixture.has(plan_role_06("s3:getobject"), msgs)
+		fixture.has(plan_role_06("s3:putobject"), msgs)
+	}
+}
+
+# 和集合は、複数の address と root ごとの要素から作る。
+test_pass_plan_reads_union_across_policy_addresses_and_roots if {
+	r := {"roots": ["a", "b"], "policies": {
+		"x": [{"roots": ["a"], "actions": ["s3:GetObject"]}, {"roots": ["b"], "actions": ["iam:GetRole"]}],
+		"y": [{"roots": ["a", "b"], "actions": ["s3:PutObject", "SNS:GetTopicAttributes"]}],
+	}}
+	p.declared_plan_actions == set() with p.plan_reads as r
+	s := {"roots": ["a", "b"], "policies": object.union(r.policies, {"y": [{"roots": ["a", "b"], "actions": ["s3:PutObject", "sns:GetTopicAttributes"]}]})}
+	p.declared_plan_actions == {"s3:getobject", "iam:getrole", "s3:putobject", "sns:gettopicattributes"} with p.plan_reads as s
+}
+
+# 引き受けの例外は、Resource がすべて立ち上げの読み取りの role のときだけ。混在と空は落ちる。適合側は Allow が2件で deny 0件。
+test_plan_role_06_bootstrap_requires_all_resources if {
+	ok := {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": ["arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read"]}
+	count(p.allows) == 2 with input as with_role([ok, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
+	not fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([ok, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
+	every r in [["arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read", "arn:aws:iam::333333333333:role/other"], []] {
+		bad := object.union(ok, {"Resource": r})
+		fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([bad, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
+	}
 }
