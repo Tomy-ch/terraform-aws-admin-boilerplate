@@ -4,7 +4,6 @@
 # Security の道具はこのリポジトリの書き方の文書を検査しないので、Policy が持つ（ADR-0402 決定4）。
 package plan.iam_action_wildcard
 
-import data.plan.deployment_identity_service_registry as srg
 import data.plan.lib
 
 deny contains msg if {
@@ -299,13 +298,13 @@ wildcard(a) if regex.match(`^[*?]*\*[*?]*$`, a)
 wildcard(a) if regex.match(`^[^:]*:[*?]*\*[*?]*$`, a)
 
 # 鍵を引き継いだ env の資源の role の boundary の、引き継いだ鍵の ECR 経由の grant の作成の上限（deployment-identity/ADR-0003 決定4）。
-# 引継ぎの1組（plan.deployment_identity_service_registry の transfer_pairs）の鍵の完全な ARN ちょうどに、同じ region の ECR の
+# 引継ぎの1組（lib/service_transfer.rego の transfer_pairs）の鍵の完全な ARN ちょうどに、同じ region の ECR の
 # kms:ViaService と kms:GrantIsForAWSResource の true だけを条件にする文。引き継いだ鍵は所有の tag を持たない。
 service_boundary_via_ecr_transfer(r, s) if {
 	r.document.type == "aws_iam_policy"
 	r.document.address in service_boundary_addresses
 	endswith(r.document.address, `service_boundary["resource"]`)
-	pair := srg.pair_of(r)
+	pair := lib.transfer_pair_of(r)
 	object.keys(s) == {"Effect", "Action", "Resource", "Condition"}
 	lib.lower_all(s.Action) == ["kms:creategrant"]
 	s.Resource == pair.key

@@ -5,7 +5,6 @@
 # instance の env でなければ求めず、その usecase の接頭辞への書き込みも許さない。
 package plan.deployment_identity_workload_policy
 
-import data.plan.deployment_identity_service_registry as srg
 import data.plan.lib
 
 di := object.get(data.policy_plan, "deployment_identity", {})
@@ -720,9 +719,9 @@ transfer_publish(s) if {
 	lib.as_array(s.Condition.ArnEquals["aws:PrincipalArn"]) == [sprintf("arn:%s:iam::%s:role/%s-ecr-publish-%s", [partition, account, name_prefix, parts[0][5]])]
 }
 
-# usecase の名前の boundary の module の、引継ぎの1組（plan.deployment_identity_service_registry の transfer_pairs。plan の role の
+# usecase の名前の boundary の module の、引継ぎの1組（lib/service_transfer.rego の transfer_pairs。plan の role の
 # inline policy から決まり、ここで照らす文書の文に依らない）。
-transfer_pair_of(u) := srg.transfer_pairs[[doc(address).document.path, prefix]] if {
+transfer_pair_of(u) := lib.transfer_pairs[[doc(address).document.path, prefix]] if {
 	address := declared_boundaries[u]
 	prefix := regex.find_all_string_submatch_n(`^(.*\.)aws_iam_policy\.`, address, 1)[0][1]
 }

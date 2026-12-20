@@ -4,19 +4,12 @@ package plan.deployment_identity_service_registry
 
 import data.plan.lib
 
-module_pattern := `^(module\.deployment_identity[a-z_]*\.module\.github_oidc\.)`
-
-service_address(a) if regex.match(`^module\.deployment_identity[a-z_]*\.module\.github_oidc\.aws_iam_(role_policy\.service|policy\.service_boundary)\["(plan|resource)"\]$`, a)
-
 resource_address(a) if endswith(a, `["resource"]`)
 
-module_of(a) := regex.find_all_string_submatch_n(module_pattern, a, 1)[0][1]
+# 文書と引継ぎの1組の導き方は lib/service_transfer.rego が持つ（plan.iam_action_wildcard と共有する）。
+module_of(a) := lib.service_ci_module_of(a)
 
-service_docs contains r if {
-	some r in lib.readable
-	r.document.type in {"aws_iam_role_policy", "aws_iam_policy"}
-	service_address(r.document.address)
-}
+service_docs := lib.service_ci_docs
 
 # 払い出しの parameter は role の ARN を含み plan で値が決まらないため、同じ module の文書から所有の対を導く。PLAN-SRG-05 はその
 # 値を repository の ARN の token と照合する。
@@ -159,55 +152,13 @@ pair_repository_only(r, s) if {
 # 読み取りの文（Sid で名指す）と、資源の role の名前から決める。ほかの文書の文は、この組から組んだ期待の文の集合と照合し、組の外の
 # 完全な ARN と、組の外へ広げた文を落とす。
 
-plan_inline_suffix := `aws_iam_role_policy.service["plan"]`
+plan_inlines := lib.transfer_plan_inlines
 
-anchor_sids := {"ReadTransferredRepositories", "ReadTransferredKey", "ReadTransferredPushRoles"}
+transfer_anchored := lib.transfer_anchored
 
-anchor_statements(r, sid) := [s | some s in lib.statements(r.body); s.Effect == "Allow"; object.get(s, "Sid", "") == sid]
+transfer_pairs := lib.transfer_pairs
 
-plan_inlines contains [r.document.path, module_of(r.document.address), r] if {
-	some r in service_docs
-	endswith(r.document.address, plan_inline_suffix)
-}
-
-# 資源の role の名前（<name_prefix>-ci-service-resource）から name_prefix を取る。
-module_name_prefix(path, m) := trim_suffix(n, "-ci-service-resource") if {
-	some c in lib.changes
-	c.path == path
-	c.rc.address == concat("", [m, `aws_iam_role.service["resource"]`])
-	n := c.rc.change.after.name
-	is_string(n)
-	endswith(n, "-ci-service-resource")
-}
-
-transfer_anchored contains [path, m] if {
-	some [path, m, r] in plan_inlines
-	some sid in anchor_sids
-	count(anchor_statements(r, sid)) > 0
-}
-
-transfer_pairs[[path, m]] := pair if {
-	some [path, m, r] in plan_inlines
-	[rs] := anchor_statements(r, "ReadTransferredRepositories")
-	[ks] := anchor_statements(r, "ReadTransferredKey")
-	[ps] := anchor_statements(r, "ReadTransferredPushRoles")
-	[repo] := lib.as_array(rs.Resource)
-	[key] := lib.as_array(ks.Resource)
-	[role] := lib.as_array(ps.Resource)
-	np := module_name_prefix(path, m)
-	rm := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):ecr:([a-z0-9-]+):([0-9]{12}):repository/([^/]+)/([a-z0-9]+(?:-[a-z0-9]+)*)$`, repo, 1)[0]
-	rm[4] == np
-	count(rm[5]) <= 20
-	km := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):kms:([a-z0-9-]+):([0-9]{12}):key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, key, 1)[0]
-	[km[1], km[2], km[3]] == [rm[1], rm[2], rm[3]]
-	role == sprintf("arn:%s:iam::%s:role/%s-ecr-publish-%s", [rm[1], rm[3], np, rm[5]])
-	pair := {
-		"repository": repo, "key": key, "role": role, "region": rm[2], "logical": rm[5], "name_prefix": np,
-		"boundary": sprintf("arn:%s:iam::%s:policy/%s-ci-boundary-image-registry", [rm[1], rm[3], np]),
-	}
-}
-
-pair_of(r) := transfer_pairs[[r.document.path, module_of(r.document.address)]]
+pair_of(r) := lib.transfer_pair_of(r)
 
 # 払い出しの契約の parameter の版（deployment-identity/ADR-0003 決定4。版 "3" は引継ぎの権限を払い出した版、"2" は引継ぎの無い版）。
 # 4つの文書の文と独立に、その module が引継ぎを要るかを決める。値が plan で決まらなければ決めない（plan の role の3文で決める）。
