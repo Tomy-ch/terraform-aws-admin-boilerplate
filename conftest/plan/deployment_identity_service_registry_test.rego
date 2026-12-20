@@ -465,3 +465,26 @@ test_violation_transfer_mixed_resources if {
 		startswith(msg, sprintf("[PLAN-SRG-07] p.json: %s が、引き継ぐ資源への期待の外の文", [resource_role]))
 	}
 }
+
+# plan の role の boundary の、S3 を経た暗号操作の上限（key/* が引き継いだ鍵の ARN に当たる）は、Action・kms:ViaService・暗号化
+# コンテキストが正規の形（条件はその2つだけ）なら部分 wildcard として落とさない。形を外れると落ちる。
+s3_upper := {"Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*"]}}}
+
+test_pass_transfer_with_s3_crypto_upper_bound if {
+	count(tr_msgs(plan_boundary, array.concat(plan_tr_statements, [s3_upper]))) == 0
+}
+
+test_violation_transfer_s3_crypto_upper_bound_widened if {
+	every bad in [
+		object.remove(s3_upper, ["Condition"]),
+		json.patch(s3_upper, [{"op": "remove", "path": "/Condition/StringLike"}]),
+		json.patch(s3_upper, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["*"]}]),
+		json.patch(s3_upper, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": "ecr.ap-northeast-1.amazonaws.com"}]),
+		object.union(s3_upper, {"Action": ["kms:Decrypt", "kms:PutKeyPolicy"]}),
+		json.patch(s3_upper, [{"op": "add", "path": "/Condition/ArnLike", "value": {"aws:PrincipalArn": "*"}}]),
+	] {
+		some msg in tr_msgs(plan_boundary, array.concat(plan_tr_statements, [bad]))
+		startswith(msg, sprintf("[PLAN-SRG-07] p.json: %s の ", [plan_boundary]))
+		contains(msg, "引き継ぐ資源に当たる pattern")
+	}
+}

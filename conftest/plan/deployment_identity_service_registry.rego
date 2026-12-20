@@ -255,6 +255,27 @@ pattern_hits contains [r, s, x, id] if {
 	some [element, id] in [[pair.repository, "[PLAN-SRG-06]"], [pair.key, "[PLAN-SRG-07]"], [pair.role, "[PLAN-SRG-09]"]]
 	regex.match(sprintf("^%s$", [lib.iam_regex(x)]), element)
 	not owned_key_read(r, s)
+	not s3_crypto_upper_bound(r, s, pair)
+}
+
+# plan の role の boundary の、S3 を経た暗号操作の上限（deployment-identity/ADR-0003 決定5、state-backend/ADR-0002 決定7）。Action は
+# kms:Decrypt と kms:GenerateDataKey の内、条件は同じ region の S3 の kms:ViaService と、S3 の object の ARN（wildcard の Bucket を持たない）の
+# 暗号化コンテキストの StringLike だけ。暗号操作は払い出した鍵の Key Policy が名指す object に限られ、引き継いだ鍵の設定に届かない。
+s3_crypto_upper_bound(r, s, pair) if {
+	boundary_address(r.document.address)
+	not resource_address(r.document.address)
+	every a in lib.lower_all(s.Action) {
+		a in {"kms:decrypt", "kms:generatedatakey"}
+	}
+	object.keys(s.Condition) == {"StringEquals", "StringLike"}
+	s.Condition.StringEquals == {"kms:ViaService": sprintf("s3.%s.amazonaws.com", [pair.region])}
+	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
+	objects := lib.as_array(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
+	count(objects) > 0
+	every o in objects {
+		is_string(o)
+		regex.match(`^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]/.+$`, o)
+	}
 }
 
 owned_key_read(r, s) if {

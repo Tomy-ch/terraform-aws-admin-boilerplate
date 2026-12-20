@@ -2341,28 +2341,35 @@ test_pass_image_registry_transfer_pair if {
 test_violation_image_registry_transfer_swap_missing if {
 	msgs := name_messages(transfer_world(transfer_shared, valid_name_page))
 	fixture.has(sprintf("[PLAN-AWP-02] 組 image-registry-app の role %s への iam:putrolepermissionsboundary を許す boundary が", [publish_role("app")]), msgs)
-	fixture.has(sprintf("[PLAN-AWP-02] 引き継ぐ論理名 app の push の role %s を usecase の名前の boundary へ付け替える文が、対の文の頁に 0 個です", [publish_role("app")]), msgs)
+	fixture.has(sprintf("[PLAN-AWP-02] 引き継ぐ論理名 app の push の role %s を usecase の名前の boundary へ付け替える文が、apply の role の policy 全体に 0 個、対の文の頁に 0 個です", [publish_role("app")]), msgs)
 }
 
 # 共有の boundary の組の文と付け替えの文を一緒に消しても、引継ぎの1組は plan の role から決まるので両方の欠落を落とす。
 test_violation_image_registry_transfer_both_missing if {
 	msgs := name_messages(transfer_world(service_push_allow, valid_name_page))
 	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（usecase image-registry の名前の boundary）が、引継ぎの1組", [ecr_boundary_address]), msgs)
-	fixture.has(sprintf("[PLAN-AWP-02] 引き継ぐ論理名 app の push の role %s を usecase の名前の boundary へ付け替える文が、対の文の頁に 0 個です", [publish_role("app")]), msgs)
+	fixture.has(sprintf("[PLAN-AWP-02] 引き継ぐ論理名 app の push の role %s を usecase の名前の boundary へ付け替える文が、apply の role の policy 全体に 0 個、対の文の頁に 0 個です", [publish_role("app")]), msgs)
 }
 
 # 組の文と付け替えの文は、それぞれ文書の Statement の並びでちょうど1つ（同じ文の重複も2つと数える）。
 test_violation_image_registry_transfer_duplicates if {
 	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（usecase image-registry の名前の boundary）が、引継ぎの1組", [ecr_boundary_address]), name_messages(transfer_world(array.concat(transfer_shared, [transfer_publish_stmt("app")]), transfer_page)))
-	fixture.has(sprintf("[PLAN-AWP-02] 引き継ぐ論理名 app の push の role %s を usecase の名前の boundary へ付け替える文が、対の文の頁に 2 個です", [publish_role("app")]), name_messages(transfer_world(transfer_shared, array.concat(transfer_page, [transfer_swap("app")]))))
+	fixture.has(sprintf("[PLAN-AWP-02] 引き継ぐ論理名 app の push の role %s を usecase の名前の boundary へ付け替える文が、apply の role の policy 全体に 2 個、対の文の頁に 2 個です", [publish_role("app")]), name_messages(transfer_world(transfer_shared, array.concat(transfer_page, [transfer_swap("app")]))))
 }
 
 # 付け替えの文を対の文の頁から別の apply の role の policy へ移すと、対の文の頁では0個になり、移した先でも落ちる。
 test_violation_image_registry_transfer_swap_moved if {
 	rcs := array.concat(without(transfer_world(transfer_shared, valid_name_page), image_registry_address), [image_registry_rc(array.concat(name_image_registry, [transfer_swap("app")]))])
 	msgs := name_messages(rcs)
-	fixture.has(sprintf("[PLAN-AWP-02] 引き継ぐ論理名 app の push の role %s を usecase の名前の boundary へ付け替える文が、対の文の頁に 0 個です", [publish_role("app")]), msgs)
+	fixture.has(sprintf("[PLAN-AWP-02] 引き継ぐ論理名 app の push の role %s を usecase の名前の boundary へ付け替える文が、apply の role の policy 全体に 1 個、対の文の頁に 0 個です", [publish_role("app")]), msgs)
 	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s が、引き継ぐ論理名 app の push の role の付け替えの文を持ちます", [image_registry_address]), msgs)
+}
+
+# 付け替えの文を、対の文を持たない別の宣言した頁へ複製すると、全体で2個になり、複製した頁でも落ちる。
+test_violation_image_registry_transfer_swap_on_other_page if {
+	msgs := name_messages(array.concat(transfer_world(transfer_shared, transfer_page), [roles_page_rc("roles-2", [transfer_swap("app")])]))
+	fixture.has(sprintf("[PLAN-AWP-02] 引き継ぐ論理名 app の push の role %s を usecase の名前の boundary へ付け替える文が、apply の role の policy 全体に 2 個、対の文の頁に 1 個です", [publish_role("app")]), msgs)
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s が、引き継ぐ論理名 app の push の role の付け替えの文を持ちます", [roles_page_address("roles-2")]), msgs)
 }
 
 # 付け替えの文は、引継ぎの1組の role に、usecase の名前の boundary の条件で、iam:PutRolePermissionsBoundary だけを許す形に限る。

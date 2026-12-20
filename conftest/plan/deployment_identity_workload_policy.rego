@@ -756,13 +756,15 @@ deny contains msg if {
 	some u, p in boundary_patterns
 	pair := transfer_pair_of(u)
 	logical := pattern_boundaries[sprintf("%s%s", [p.key_prefix, pair.logical])]
-	n := count([st |
-		some a in paired_pages(pair.role, after(logical).arn)
+	pages := paired_pages(pair.role, after(logical).arn)
+	swaps := [a |
+		some a in role_documents.apply
 		some st in lib.statements(doc(a).body)
 		transfer_boundary_swap(st, pair.role, pair.boundary)
-	])
-	n != 1
-	msg := sprintf("[PLAN-AWP-02] 引き継ぐ論理名 %s の push の role %s を usecase の名前の boundary へ付け替える文が、対の文の頁に %d 個です。管理側に論理名が残る間は、対の文と同じ頁にちょうど1つにしてください（deployment-identity/ADR-0201 決定14）", [pair.logical, pair.role, n])
+	]
+	n := count([a | some a in swaps; a in pages])
+	[n, count(swaps)] != [1, 1]
+	msg := sprintf("[PLAN-AWP-02] 引き継ぐ論理名 %s の push の role %s を usecase の名前の boundary へ付け替える文が、apply の role の policy 全体に %d 個、対の文の頁に %d 個です。管理側に論理名が残る間は、全体でちょうど1つを対の文と同じ頁に置いてください（deployment-identity/ADR-0201 決定14）", [pair.logical, pair.role, count(swaps), n])
 }
 
 # 対の文の頁（その論理名の role に論理名の boundary を条件にした書き込みの文を持つ頁）。付け替えの文は、文書の Statement の並びで数える。
@@ -779,11 +781,14 @@ paired_pages(role, logical_arn) := {a |
 deny contains msg if {
 	some u, _ in boundary_patterns
 	pair := transfer_pair_of(u)
+	some u2, p in boundary_patterns
+	u2 == u
+	logical := pattern_boundaries[sprintf("%s%s", [p.key_prefix, pair.logical])]
 	some a in role_documents.apply
-	not a in present_roles_pages
+	not a in paired_pages(pair.role, after(logical).arn)
 	some st in lib.statements(doc(a).body)
 	transfer_boundary_swap(st, pair.role, pair.boundary)
-	msg := sprintf("[PLAN-AWP-02] %s: %s が、引き継ぐ論理名 %s の push の role の付け替えの文を持ちます。対の文の頁に置いてください（deployment-identity/ADR-0201 決定14・17）", [doc(a).document.path, a, pair.logical])
+	msg := sprintf("[PLAN-AWP-02] %s: %s が、引き継ぐ論理名 %s の push の role の付け替えの文を持ちます。対の文と同じ頁に置いてください（deployment-identity/ADR-0201 決定14・17）", [doc(a).document.path, a, pair.logical])
 }
 
 # 引き継ぐ論理名の push の role を usecase の名前の boundary へ付け替える文（決定14）。Action は iam:PutRolePermissionsBoundary だけ、
