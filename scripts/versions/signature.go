@@ -223,6 +223,11 @@ func verifyArtifact(t awsTarget, keyring openpgp.EntityList, fingerprint string,
 
 // httpFetch は url を GET し、200 の本文を返します。本文が maxArtifactBytes を超えればエラーです。
 func httpFetch(url string) ([]byte, error) {
+	return fetchLimited(url, maxArtifactBytes)
+}
+
+// fetchLimited は url を GET し、200 の本文を返します。本文が limit バイトを超えればエラーで、本文を返しません。
+func fetchLimited(url string, limit int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -239,12 +244,12 @@ func httpFetch(url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, xerrors.Newf("HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxArtifactBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > maxArtifactBytes {
-		return nil, xerrors.Newf("%d バイトを超えます", maxArtifactBytes)
+	if len(body) > limit {
+		return nil, xerrors.Newf("%d バイトを超えます", limit)
 	}
 
 	return body, nil
@@ -372,8 +377,9 @@ func awsCLISections(lock []byte) string {
 	var b strings.Builder
 	in := false
 	for line := range strings.Lines(string(lock)) {
-		if strings.HasPrefix(line, "[") {
-			in = strings.HasPrefix(line, `[[tools."`+awsCLITool+`"]]`) || strings.HasPrefix(line, `[tools."`+awsCLITool+`".`)
+		// 見出しの見分け方は misetoml.ParseLock と同じく、前後の空白を外して読む。
+		if head := strings.TrimSpace(line); strings.HasPrefix(head, "[") {
+			in = strings.HasPrefix(head, `[[tools."`+awsCLITool+`"]]`) || strings.HasPrefix(head, `[tools."`+awsCLITool+`".`)
 		}
 		if in {
 			b.WriteString(line)
