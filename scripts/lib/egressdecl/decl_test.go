@@ -881,7 +881,7 @@ func TestRead(t *testing.T) {
 		t.Run("リポジトリの宣言のファイルを読んで解析する", func(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
-			writeFile(t, repo, File, testSSOT)
+			writeFile(t, repo, ".github/egress.toml", testSSOT)
 			d, err := Read(repo)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"a.yaml:one", "b.yaml:two", "b.yaml:audited"}, d.Jobs())
@@ -968,9 +968,13 @@ func Test_Decl_BaseIPs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("base クラスの ips を返す", func(t *testing.T) {
+		t.Run("base クラスの ips を返し、返した値を変えても宣言は変わらない", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"127.0.0.100"}, mustParse(t, testSSOT).BaseIPs())
+			s := mustParse(t, testSSOT)
+			got := s.BaseIPs()
+			assert.Equal(t, []string{"127.0.0.100"}, got)
+			got[0] = "x"
+			assert.Equal(t, []string{"127.0.0.100"}, s.BaseIPs())
 		})
 
 		t.Run("base クラスが無ければ空を返す", func(t *testing.T) {
@@ -986,9 +990,12 @@ func Test_Decl_Roots(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("root のパスを宣言の順で返す", func(t *testing.T) {
+		t.Run("root のパスを宣言の順で返し、返した値を変えても宣言は変わらない", func(t *testing.T) {
 			t.Parallel()
 			s := mustParse(t, testSSOT+"\n[root.\"env/t\"]\njobs = [\"b.yaml:two\"]\n")
+			got := s.Roots()
+			assert.Equal(t, []string{"env/t/identity", "env/t"}, got)
+			got[0] = "x"
 			assert.Equal(t, []string{"env/t/identity", "env/t"}, s.Roots())
 		})
 	})
@@ -1005,6 +1012,15 @@ func Test_Decl_RootJobs(t *testing.T) {
 		t.Run("root が名指すジョブを宣言の順で返す", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []string{"a.yaml:one"}, s.RootJobs("env/t/identity"))
+		})
+
+		t.Run("複数のジョブを、辞書順でなく宣言の順のまま全件返し、返した値を変えても宣言は変わらない", func(t *testing.T) {
+			t.Parallel()
+			m := mustParse(t, testSSOT+"\n[root.\"env/t\"]\njobs = [\"b.yaml:two\", \"a.yaml:one\"]\n")
+			got := m.RootJobs("env/t")
+			assert.Equal(t, []string{"b.yaml:two", "a.yaml:one"}, got)
+			got[0] = "x"
+			assert.Equal(t, []string{"b.yaml:two", "a.yaml:one"}, m.RootJobs("env/t"))
 		})
 	})
 
@@ -1024,9 +1040,13 @@ func Test_Decl_Types(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("type を宣言の順で返す", func(t *testing.T) {
+		t.Run("type を宣言の順で返し、返した値を変えても宣言は変わらない", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"aws_x_", "aws_none"}, mustParse(t, testSSOT).Types())
+			s := mustParse(t, testSSOT)
+			got := s.Types()
+			assert.Equal(t, []string{"aws_x_", "aws_none"}, got)
+			got[0] = "x"
+			assert.Equal(t, []string{"aws_x_", "aws_none"}, s.Types())
 		})
 	})
 }
@@ -1037,9 +1057,13 @@ func Test_Decl_TypeHosts(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("type の宛先を返す", func(t *testing.T) {
+		t.Run("type の宛先を返し、返した値を変えても宣言は変わらない", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"i1.test"}, mustParse(t, testSSOT).TypeHosts("aws_x_"))
+			s := mustParse(t, testSSOT)
+			got := s.TypeHosts("aws_x_")
+			assert.Equal(t, []string{"i1.test"}, got)
+			got[0] = "x"
+			assert.Equal(t, []string{"i1.test"}, s.TypeHosts("aws_x_"))
 		})
 
 		t.Run("region_set を展開した宛先を返す", func(t *testing.T) {
