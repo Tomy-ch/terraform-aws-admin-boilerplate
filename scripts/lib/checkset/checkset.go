@@ -32,3 +32,15 @@ func Targets(name string) ([]string, error) {
 
 	return slices.Clone(t), nil
 }
+
+// ChildArgs は、targets の検査を走らせる子の make の引数を返します。dir は、検査ごとの合否の印を置くディレクトリです。各検査は
+// check-set-passed/<target> のゴールとして1回の子の make に渡す（共有の前提を1回だけ走らせ、-k で全部の検査の合否を取る）。
+// check-set と、その子の make を展開する job-tools-lint が同じ形を使います。
+func ChildArgs(dir string, targets []string) []string {
+	args := make([]string, 0, 3+len(targets))
+	args = append(args, "--no-print-directory", "-k", "CHECK_SET_DIR="+dir)
+	for _, t := range targets {
+		args = append(args, "check-set-passed/"+t)
+	}
+	return args
+}
