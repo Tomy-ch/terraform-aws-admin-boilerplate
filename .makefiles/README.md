@@ -140,6 +140,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `egress-check` | bullfrog の step の三つ組が SSOT と生成の形どおりで、status の関数を持つ step の if: が bullfrog の成功で始まるか検証（書き換えなし・CI/hook用） |
 | `enable-workflows` | disabled_fork 状態のワークフローを一括で有効化します |
 | `go-modules-lint` | Go のモジュールの取得が go-modules の action を通り、復元した cache を go.sum と突き合わせることを検査 |
+| `job-tools-lint` | job の make の入口が起動する道具を、その job の前の step が供給しているかを検査（.github/job-tools.json） |
 | `notify-channel-lint` | notify.yaml を呼ぶ job が、宣言した系統の secret を渡しているか検査 |
 | `oidc-job-lint` | OIDC で role を assume する job の environment・役割・起動条件を検査 |
 | `pin-actions-apply` | lockfile を元に uses: を SHA へ固定 |
