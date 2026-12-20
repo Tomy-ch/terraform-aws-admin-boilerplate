@@ -117,6 +117,8 @@ unsupported:
 | Static | 層の規則（アカウントかリージョンに1つの型を、ほかのユースケース・env・一般 module が宣言しないこと（`LY401`）を含む）、型の分類 | `make layer-check`、`make infra-code-gate` |
 | drift | 実 API が読み戻す設定の値が宣言と違わないこと | 各 env の workload root の、apply の後の plan が差分を出さないこと（`terraform-drift.yaml`） |
 
+このリポジトリの開発に使う組織では、Inspector を止める間、registry のスキャンの設定の Unit Test と `PLAN-RSC-02` は `ENHANCED` の代わりに `BASIC` を見る（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md) の「このリポジトリの運用」）。 <!-- sample:line -->
+
 KICS の e592a0c5（IAM Access Analyzer）は、analyzer を宣言しない `internal/account-controls/main.tf` と `internal/config-recorder/main.tf` と `internal/registry-scanning/main.tf` で抑止する。KICS はファイルごとに analyzer の宣言を求める。理由と撤回の条件は各ファイルの先頭が持つ。
 
 破棄しない形と mock で検出できない故障モード（[ADR-0401](../../docs/adr/0401-testing-policy.md)）:
