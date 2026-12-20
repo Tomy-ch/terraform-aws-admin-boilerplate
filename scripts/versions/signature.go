@@ -24,12 +24,26 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// awsCLITeamKey は、AWS CLI の配布元が Linux の zip の署名に使う公開鍵（AWS CLI の install の頁が載せる armored の
-// 鍵を、armor を外したバイナリにしたもの）です。鍵を差し替えるときは、同じ頁の鍵と指紋を照らし、awsCLITeamFingerprint
-// も揃えて直します。
+// awsCLITeamKeyHex は、AWS CLI の配布元が Linux の zip の署名に使う公開鍵（AWS CLI の install の頁が載せる armored の
+// 鍵）の armor を外したバイナリを、16進の文字で書いたものです（`xxd -p` の形。空白と改行は読まない）。バイナリのまま
+// 置くと、綴りと .editorconfig の検査がその追跡ファイルを走査できない。鍵を差し替えるときは、同じ頁の鍵と指紋を照らし、
+// awsCLITeamFingerprint も揃えて直します。
 //
-//go:embed awscli-team.gpg
-var awsCLITeamKey []byte
+//go:embed awscli-team.hex
+var awsCLITeamKeyHex string
+
+// awsCLITeamKey は awsCLITeamKeyHex を戻したバイナリの鍵です。16進として読めなければ空で、readKey が落とします。
+var awsCLITeamKey = decodeHexKey(awsCLITeamKeyHex)
+
+// decodeHexKey は、空白と改行を除いた16進の文字をバイト列に戻します。読めなければ nil を返します。
+func decodeHexKey(text string) []byte {
+	b, err := hex.DecodeString(strings.Join(strings.Fields(text), ""))
+	if err != nil {
+		return nil
+	}
+
+	return b
+}
 
 // awsCLITeamFingerprint は awsCLITeamKey の主鍵の指紋です。
 const awsCLITeamFingerprint = "FB5DB77FD5C118B80511ADA8A6310ACC4672475C"
