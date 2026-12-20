@@ -145,19 +145,21 @@ well_formed_transfers(t) if {
 	}
 }
 
-# 宣言した論理名の repository が、鍵を持つ project の repository として入力に在る。無ければ、引継ぎの形を求める先が無いまま、鍵の
+# 宣言した論理名の repository が、同じ usecase の instance の、鍵を持つ project の repository として入力に在る。無ければ、引継ぎの形を求める先が無いまま、鍵の
 # 主体だけが資源の role へ切り替わる。
 deny contains msg if {
 	some c in principal_changes(cfg.key_policy)
 	some logical in transferred(c.path)
 	prefix := name_prefix(c)
-	not transferred_repository_present(c.path, sprintf("%s/%s", [prefix, logical]))
+	not transferred_repository_present(c.path, usecase_instance(c.rc.address), sprintf("%s/%s", [prefix, logical]))
 	msg := sprintf("[PLAN-ECR-00] %s: 宣言 data.policy_plan.image_registry.transfers が引き継ぐ論理名 %s の repository（%s/%s）が、鍵を持つ project の repository として入力にありません", [c.path, logical, prefix, logical])
 }
 
-transferred_repository_present(path, name) if {
+# 鍵と同じ usecase の instance の repository に限る。同じファイルのほかの instance の repository では、その鍵の引継ぎの先にならない。
+transferred_repository_present(path, inst, name) if {
 	some r in declared_repositories
 	r.path == path
+	usecase_instance(r.address) == inst
 	r.name == name
 }
 

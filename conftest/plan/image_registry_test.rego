@@ -718,3 +718,37 @@ test_pass_transferred_repository_present if {
 	count({m | some m in p.deny; contains(m, "transfers が引き継ぐ")}) == 0 with input as real.plan("no-op")
 	fixture.has("[PLAN-ECR-00] dev-workload.json: 宣言 data.policy_plan.image_registry.transfers が引き継ぐ論理名 api の repository（tabp-dev/api）", p.deny) with input as real.plan("no-op") with data.policy_plan as transfers_as({"dev-workload": ["api"]})
 }
+
+transfer_absent_msg := "[PLAN-ECR-00] dev-workload.json: 宣言 data.policy_plan.image_registry.transfers が引き継ぐ論理名 app の repository（tabp-dev/app）"
+
+# 同じファイルのほかの usecase の instance にだけ引き継ぐ repository が在っても、鍵の instance の引継ぎの先にしない。
+test_violation_transferred_repository_in_other_instance if {
+	rcs := [x |
+		some r in real.resource_changes("no-op")
+		x := into_instance(r)
+	]
+	fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(rcs)
+}
+
+into_instance(r) := object.union(r, {"address": strings.replace_n({"module.image_registry.": "module.image_registry[\"a\"]."}, r.address)}) if startswith(r.address, real.kms_module)
+
+into_instance(r) := object.union(r, {"address": strings.replace_n({"module.image_registry.": "module.image_registry[\"b\"]."}, r.address)}) if not startswith(r.address, real.kms_module)
+
+# 管理から外す段（forget）は鍵の主体を作らないので、引継ぎの先も求めない。名前が plan で決まらない repository は、引継ぎの先にしない。
+test_pass_transfer_root_forgotten if {
+	rcs := [forget(r) | some r in real.resource_changes("no-op")]
+	not fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(rcs)
+}
+
+test_violation_transferred_repository_name_unknown if {
+	app := sprintf("%s.aws_ecr_repository.this", [real.repository_module])
+	rcs := [x |
+		some r in real.resource_changes("create")
+		x := name_unknown(r, app)
+	]
+	fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(rcs)
+}
+
+name_unknown(r, address) := r if r.address != address
+
+name_unknown(r, address) := json.patch(r, [{"op": "remove", "path": "/change/after/name"}, {"op": "add", "path": "/change/after_unknown/name", "value": true}]) if r.address == address
