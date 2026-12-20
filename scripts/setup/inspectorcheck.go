@@ -9,6 +9,13 @@ import (
 	"strconv"
 	"strings"
 
+	// sample:begin
+
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+
+	// sample:end
+
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -49,6 +56,7 @@ type inspectorDecl struct {
 	// targets は、policy_targets の inspector-scans の OU の名前。
 	targets []string
 	shape   inspectorShape
+	off     bool // sample:line
 }
 
 // readInspectorDecl は、policies.tf の inspector_scan_types・inspector_code_unavailable_regions・policy_targets の
@@ -109,8 +117,49 @@ func readInspectorDecl(o options) (inspectorDecl, error) {
 		return inspectorDecl{}, err
 	}
 
-	return inspectorDecl{scans: scans, unavailable: unavailable, targets: targets, shape: shape}, nil
+	// sample:begin
+	off, err := readInspectorOff(body)
+	if err != nil {
+		return inspectorDecl{}, err
+	}
+
+	// sample:end
+	// sample:replace-begin
+	return inspectorDecl{scans: scans, unavailable: unavailable, targets: targets, shape: shape, off: off}, nil
+	// sample:replace-with
+	// = return inspectorDecl{scans: scans, unavailable: unavailable, targets: targets, shape: shape}, nil
+	// sample:replace-end
 }
+
+// sample:begin
+
+// readInspectorOff は、policies.tf の locals の inspector_on（このリポジトリの開発に使う組織の、月に1回の点検の間だけ
+// true にする切り替え。security-tooling/ADR-0401 の「このリポジトリの運用」）を bool の literal として読み、false なら
+// 止める形の宣言と読む。
+func readInspectorOff(body *hclsyntax.Body) (bool, error) {
+	attr, err := singleLocal(body, "inspector_on")
+	if err != nil {
+		return false, err
+	}
+
+	// 式（1 == 2 など）も bool に評価できるので、字面が literal であることを先に求める。
+	if _, ok := attr.Expr.(*hclsyntax.LiteralValueExpr); !ok {
+		return false, xerrors.Wrap(errDeclShape, "locals の inspector_on が bool の literal ではありません")
+	}
+
+	v, err := literal(attr)
+	if err != nil {
+		return false, err
+	}
+
+	if v.Type() != cty.Bool {
+		return false, xerrors.Wrap(errDeclShape, "locals の inspector_on が bool の literal ではありません")
+	}
+
+	return v.False(), nil
+}
+
+// sample:end
 
 // scansIn は、region で状態が要る scan type（Lambda code は提供の在るリージョンだけ）。
 func (d inspectorDecl) scansIn(region string, regions []string) []inspectorScan {
@@ -218,6 +267,22 @@ func (e inspectorEffective) matches(d inspectorDecl, regions []string) (bool, st
 	}
 
 	for _, s := range d.scans {
+		// sample:begin
+		// 止める形では、有効の一覧が空で、無効のリージョンが宣言と集合として一致する。
+		if d.off {
+			missing, extra := setDiff(d.wantRegions(s, regions), e.disable[s.key])
+			if len(missing) > 0 || len(extra) > 0 {
+				diffs = append(diffs, fmt.Sprintf("%s の無効のリージョンに不足 %s・余分 %s", s.key, joinOrNone(missing), joinOrNone(extra)))
+			}
+
+			if len(e.enable[s.key]) > 0 {
+				diffs = append(diffs, s.key+" の有効のリージョンに "+strings.Join(e.enable[s.key], "・"))
+			}
+
+			continue
+		}
+
+		// sample:end
 		missing, extra := setDiff(d.wantRegions(s, regions), e.enable[s.key])
 		if len(missing) > 0 || len(extra) > 0 {
 			diffs = append(diffs, fmt.Sprintf("%s の有効のリージョンに不足 %s・余分 %s", s.key, joinOrNone(missing), joinOrNone(extra)))
@@ -596,6 +661,16 @@ func checkInspectorStates(c *client, w io.Writer, r *report, d inspectorDecl, wo
 			var off []string
 
 			for _, region := range d.wantRegions(scan, world.regions) {
+				// sample:begin
+				if d.off {
+					if states[region][a.ID].status[scan.field] != "DISABLED" {
+						off = append(off, region+"="+states[region][a.ID].status[scan.field])
+					}
+
+					continue
+				}
+
+				// sample:end
 				if states[region][a.ID].status[scan.field] != "ENABLED" {
 					off = append(off, region+"="+states[region][a.ID].status[scan.field])
 				}
@@ -606,6 +681,18 @@ func checkInspectorStates(c *client, w io.Writer, r *report, d inspectorDecl, wo
 			}
 		}
 
+		// sample:begin
+		if d.off {
+			r.check(len(lacks) == 0, scan.control+": 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）")
+
+			for _, l := range lacks {
+				fmt.Fprintf(w, "  止まっていない: %s\n", l)
+			}
+
+			continue
+		}
+
+		// sample:end
 		r.check(len(lacks) == 0, scan.control+": 範囲のアカウントのすべてが、宣言のリージョンのすべてで ENABLED")
 
 		for _, l := range lacks {
