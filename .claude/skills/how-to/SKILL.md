@@ -102,7 +102,7 @@ a target is named for what it does, not for how the goal was phrased.
 
 | Registry | What it holds | Index |
 | --- | --- | --- |
-| make targets | 正規の操作のほぼすべて | `make help`（**一覧の正本**）。どの `.mk` が何を担うかは `.makefiles/README.md` |
+| make targets | 正規の操作のほぼすべて | `make help` か `.makefiles/README.md` の領域ごとの節の表（どちらも**一覧の正本**である `.PHONY: <名前> ## <説明>` の宣言から生成する）。どの `.mk` が何を担うかは同じ README の散文 |
 | git hooks | commit / push 時に何が走るか | `.lefthook.yaml` |
 | CI | PR で何が走るか、どの環境で | `.github/workflows/` と同ディレクトリの `README.md` |
 | 運用機構 | 各ツールが何を解いているか | `scripts/README.md` |
@@ -116,8 +116,8 @@ a target is named for what it does, not for how the goal was phrased.
 Keyword search comes last, as a net for what the indexes missed.
 
 **存在の確認は `make help` で行う。** `.mk` に target 名を見つけたことは、それが実行できる
-ことを意味しない —— 条件は `.makefiles/README.md` が持つ。`make help` だけが、実際に解決される
-一覧を出す。
+ことを意味しない —— 条件は `.makefiles/README.md` が持つ。`make help` と同じ README の表だけが、
+`include` を辿った宣言から生成した一覧を出す。
 
 ## Step 3 — Establish the operational envelope
 
