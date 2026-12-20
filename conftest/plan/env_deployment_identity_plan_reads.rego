@@ -214,15 +214,13 @@ allow_statements contains {"root": d.root, "path": d.path, "address": d.address,
 
 inline_address := relative(object.get(plan_role, "policy", null))
 
-# 引き受けを持てるのは管理アカウントの plan の role だけである（決定22）。root_values で、管理アカウントの ID が自分の ID と同じ root。
-management_root(root) if {
-	v := object.get(root_values, root, {})
-	is_string(object.get(v, "account_id", null))
-	object.get(v, "management_account", null) == v.account_id
-}
+# 引き受けを持てるのは管理アカウントの plan の role だけである（決定22）。管理アカウントの identity root は env/admin/identity。
+management_root := "env-admin-identity"
+
+management_root_name(root) if root == management_root
 
 bootstrap_read_assume(root, address, s) if {
-	management_root(root)
+	management_root_name(root)
 	address == inline_address
 	[x] := lib.as_array(object.get(s, "Action", []))
 	is_string(x)
@@ -484,8 +482,9 @@ deny contains msg if {
 }
 
 # 排他は付いた集合の上限を決めるが、付け先は inline の文書と個別の attachment が持つ。宣言の inline の文書は plan の role に付き、
-# ほかの inline の文書は plan の role に付かず、plan の role への個別の attachment の数は宣言の managed policy の文書の数と同じであること。
-role_resources(root, type, key) := [relative(rc.address) |
+# ほかの inline の文書（module の外のものを含む）は plan の role に付かず、plan の role への個別の attachment は、宣言の managed
+# policy の文書と1つずつ対になること（mock の ARN は policy ごとの値にしてある）。
+role_resources(root, type, key) := [{"address": rc.address, "after": change_of(rc).after} |
 	some f in files_of(root)
 	some rc in f.contents.resource_changes
 	is_object(rc)
@@ -506,15 +505,23 @@ deny contains msg if {
 	well_formed_decl
 	some root in decl.roots
 	some a in role_resources(root, "aws_iam_role_policy", "role")
-	a != inline_address
-	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role に、宣言の外の inline policy %v が付きます", [root, a])
+	a.address != object.get(plan_role, "policy", null)
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role に、宣言の外の inline policy %v が付きます", [root, a.address])
 }
+
+attachment_arns(root) := [object.get(a.after, "policy_arn", null) | some a in role_resources(root, "aws_iam_role_policy_attachment", "role")]
 
 deny contains msg if {
 	well_formed_decl
 	some root in decl.roots
 	plan_role_name(root)
-	n := count(role_resources(root, "aws_iam_role_policy_attachment", "role"))
-	n != count(managed_documents(root))
-	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role への個別の attachment が %d 件で、宣言の managed policy の文書の %d 件と同じではありません", [root, n, count(managed_documents(root))])
+	arns := attachment_arns(root)
+	not attachments_match(arns, expected_managed_arns(root))
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role への個別の attachment の policy_arn %v が、宣言の managed policy の文書の ARN %v と1つずつ対になりません", [root, arns, sort([a | some a in expected_managed_arns(root)])])
+}
+
+attachments_match(arns, expected) if {
+	every a in arns { is_string(a) }
+	count(arns) == count(expected)
+	{a | some a in arns} == expected
 }

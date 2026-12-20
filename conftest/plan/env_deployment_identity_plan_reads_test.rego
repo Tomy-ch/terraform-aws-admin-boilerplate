@@ -67,7 +67,9 @@ managed_exclusive(env, arns) := plain("aws_iam_role_policy_attachments_exclusive
 
 read_arn := "arn:aws:iam::111111111111:policy/tabp-a-read"
 
-attachment(env) := plain("aws_iam_role_policy_attachment.plan_read[0]", "aws_iam_role_policy_attachment", {"role": sprintf("ci-plan-%s", [env]), "policy_arn": "arn:aws:iam::111111111111:policy/mock"})
+attachment(env) := attachment_to(env, read_arn)
+
+attachment_to(env, arn) := plain("aws_iam_role_policy_attachment.plan_read[0]", "aws_iam_role_policy_attachment", {"role": sprintf("ci-plan-%s", [env]), "policy_arn": arn})
 
 wiring_a := [role_of("a"), inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn]), attachment("a")]
 
@@ -109,7 +111,7 @@ valid := [file_a(valid_a), file_b(valid_b)]
 with_a(rcs) := [file_a(rcs), file_b(valid_b)]
 
 msgs_under(inp, r) := msgs if {
-	msgs := p.deny with input as inp with data.policy_plan as decl_of(r)
+	msgs := p.deny with input as inp with data.policy_plan as decl_of(r) with p.management_root as "env-a-identity"
 }
 
 has(msgs, code) if {
@@ -351,13 +353,34 @@ test_violation_attachment_targets if {
 	elsewhere := object.union(a_inline([state("111111111111", "a"), write_output, get_role]), {"change": {"after": {"role": "ci-other"}}})
 	has(msgs_under([file("env-a-identity", array.concat(wiring_a, [elsewhere, a_managed([folders, topics])])), file_b(valid_b)], reads), "[PLAN-PREAD-05] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] が plan の role（ci-plan-a）に付きません")
 	other_inline := plain("aws_iam_role_policy.other", "aws_iam_role_policy", {"role": "ci-plan-a", "name": "other", "policy": doc([topics])})
-	has(msgs_under(with_a(array.concat(valid_a, [other_inline])), reads), "[PLAN-PREAD-05] root env-a-identity の plan の role に、宣言の外の inline policy aws_iam_role_policy.other が付きます")
+	has(msgs_under(with_a(array.concat(valid_a, [other_inline])), reads), "[PLAN-PREAD-05] root env-a-identity の plan の role に、宣言の外の inline policy module.deployment_identity.module.github_oidc.aws_iam_role_policy.other が付きます")
 	extra_attachment := object.union(attachment("a"), {"address": sprintf("%s.aws_iam_role_policy_attachment.plan_extra", [prefix])})
-	has(msgs_under(with_a(array.concat(valid_a, [extra_attachment])), reads), "[PLAN-PREAD-05] root env-a-identity の plan の role への個別の attachment が 2 件で")
-	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn])], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role への個別の attachment が 0 件で")
+	has(msgs_under(with_a(array.concat(valid_a, [extra_attachment])), reads), "[PLAN-PREAD-05] root env-a-identity の plan の role への個別の attachment の policy_arn")
+	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn])], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role への個別の attachment の policy_arn [] が")
 }
 
 # 引き受けを外すのは管理アカウントの root だけで、メンバーの root では落とす。
 test_bootstrap_read_assume_only_management if {
 	has(msgs_under([file_a(valid_a), file_b([a_inline([state("222222222222", "b"), write_output, get_role, bootstrap_assume])])], reads), "[PLAN-PREAD-01] tmp/tf-policy/env/inputs/env-b-identity.json: aws_iam_role_policy.this[\"plan\"] の Action sts:assumerole")
+}
+
+# 個別の attachment は、宣言の managed policy の文書と1つずつ対になる。数が同じでも別の policy を指せば落ちる。
+test_violation_attachment_points_elsewhere if {
+	every arn in ["arn:aws:iam::111111111111:policy/tabp-a-apply", null, "arn:aws:iam::111111111111:policy/plan"] {
+		w := [role_of("a"), inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn]), attachment_to("a", arn)]
+		has(msgs_under([file("env-a-identity", array.concat(w, [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role への個別の attachment の policy_arn")
+	}
+}
+
+# module の外の inline policy が plan の role に付いても落ちる。
+test_violation_inline_outside_module if {
+	outside := {"address": "module.other.aws_iam_role_policy.extra", "type": "aws_iam_role_policy", "change": {"actions": ["create"], "after": {"role": "ci-plan-a", "name": "extra", "policy": doc([topics])}, "after_unknown": {}}}
+	has(msgs_under(with_a(array.concat(valid_a, [outside])), reads), "[PLAN-PREAD-05] root env-a-identity の plan の role に、宣言の外の inline policy module.other.aws_iam_role_policy.extra が付きます")
+}
+
+# 管理アカウントの root は env-admin-identity の名前で決まる（mock の ID の一致では決めない）。
+test_management_root_by_name if {
+	p.management_root_name("env-admin-identity")
+	not p.management_root_name("env-dev-identity")
+	has(p.deny, "[PLAN-PREAD-01]") with input as with_a([a_inline([state("111111111111", "a"), write_output, get_role, bootstrap_assume]), a_managed([folders, topics])]) with data.policy_plan as decl_of(reads)
 }
