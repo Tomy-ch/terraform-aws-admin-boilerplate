@@ -156,6 +156,9 @@ func Test_analyzer_recursiveLine(t *testing.T) {
 			_, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{goal}}, 0)
 			require.ErrorIs(t, err, errCollect, goal)
 		}
+		// 親に値があっても、追記の代入の実値は写せない（上書きとして読まない）。
+		_, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{"appended"}, Env: map[string]string{"MODE": "base"}}, 0)
+		require.ErrorIs(t, err, errCollect)
 	})
 
 	t.Run("子の make の前置きの予約の変数は、make を起動する前に落ちる", func(t *testing.T) {
