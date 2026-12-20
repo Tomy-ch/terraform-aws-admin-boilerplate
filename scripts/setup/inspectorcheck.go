@@ -142,6 +142,11 @@ func readInspectorOff(body *hclsyntax.Body) (bool, error) {
 		return false, err
 	}
 
+	// 式（1 == 2 など）も bool に評価できるので、字面が literal であることを先に求める。
+	if _, ok := attr.Expr.(*hclsyntax.LiteralValueExpr); !ok {
+		return false, xerrors.Wrap(errDeclShape, "locals の inspector_on が bool の literal ではありません")
+	}
+
 	v, err := literal(attr)
 	if err != nil {
 		return false, err

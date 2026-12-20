@@ -2506,6 +2506,12 @@ test_violation_sample_inspector_stopped_regions if {
 	count(org13(inspector_msgs(inspector_input(empty), decl))) == 4
 }
 
+# 止める形の無効の一覧の重複は、集合の比較では見えないので、件数の照合が拒む。
+test_violation_sample_inspector_stopped_duplicate if {
+	v := inspector_stop(array.concat(used_regions, [used_regions[0]]))
+	only(org13(inspector_msgs(inspector_input(with_stopped("ec2_scanning", v)), decl)), "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions に重複があります")
+}
+
 # sample:end
 # 期待は宣言の used_regions を読む。東京の写しを直書きした実装を、別の使うリージョンの宣言で落とす。us-west-1 は
 # テストの宣言で Lambda code の提供の無いリージョンなので、code は us-east-1 だけになる。

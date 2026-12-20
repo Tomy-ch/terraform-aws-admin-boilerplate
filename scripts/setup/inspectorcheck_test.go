@@ -105,6 +105,55 @@ func icStates(prdEC2 string) string {
 	return `{"accounts":[` + icState("222222222222", "ENABLED") + `,` + icState("333333333333", prdEC2) + `,` + icState("444444444444", "DISABLED") + `]}`
 }
 
+// sample:begin
+
+// icStoppedStates は、3つのアカウントのすべての scan type が DISABLED で、prd の欄だけを prd の値で上書きした応答。
+func icStoppedStates(prd map[string]string) string {
+	one := func(id string, over map[string]string) string {
+		field := func(k string) string {
+			st := "DISABLED"
+			if v, ok := over[k]; ok {
+				st = v
+			}
+
+			return `{"status":"` + st + `"}`
+		}
+
+		return `{"accountId":"` + id + `","state":` + icEnabledState + `,"resourceState":{"ec2":` + field("ec2") + `,"ecr":` + field("ecr") +
+			`,"lambda":` + field("lambda") + `,"lambdaCode":` + field("lambdaCode") + `}}`
+	}
+
+	return `{"accounts":[` + one("222222222222", nil) + `,` + one("333333333333", prd) + `,` + one("444444444444", nil) + `]}`
+}
+
+// icStoppedDoc は、止める形の実効の Inspector の policy の文書（Lambda code は提供の在る ap-northeast-1 だけを無効にする）。
+func icStoppedDoc(t *testing.T) string {
+	t.Helper()
+
+	scan := func(disable []string) map[string]any {
+		return map[string]any{"enable_in_regions": []string{}, "disable_in_regions": disable}
+	}
+	regions := []string{"ap-northeast-1", "us-east-1"}
+	lambda := scan(regions)
+	lambda["lambda_code_scanning"] = scan([]string{"ap-northeast-1"})
+	doc, err := json.Marshal(map[string]any{"inspector": map[string]any{"enablement": map[string]any{
+		"ec2_scanning": scan(regions), "ecr_scanning": scan(regions), "lambda_standard_scanning": lambda,
+	}}})
+	require.NoError(t, err)
+
+	resp, err := json.Marshal(map[string]any{"EffectivePolicy": map[string]any{"PolicyContent": string(doc)}})
+	require.NoError(t, err)
+
+	return string(resp)
+}
+
+// icStoppedFiles は、切り替え inspector_on を src の行に置き換えた宣言。
+func icStoppedFiles(src string) map[string]string {
+	return withFile(icFiles(), policiesFile, strings.Replace(icPoliciesTF, "\tinspector_on                       = true # sample:line\n", src, 1))
+}
+
+// sample:end
+
 func icEffective(id string) string {
 	return "organizations describe-effective-policy --policy-type INSPECTOR_POLICY --target-id " + id + icOrg
 }
@@ -459,7 +508,49 @@ func Test_checkInspector(t *testing.T) {
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errAWSResponse)
 		assert.NotContains(t, out, "Inspector.1")
+	}) // sample:begin
+
+	t.Run("止める形の宣言で、実効の policy が止める形で範囲が DISABLED なら通す", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		f.responses[icEffective("333333333333")] = ok(icStoppedDoc(t))
+		f.responses[icStatusCall] = ok(icStoppedStates(nil))
+		out, err := runCheckInspector(t, f, icStoppedFiles("\tinspector_on = false\n"))
+		require.NoError(t, err)
+		assert.NotContains(t, out, "❌")
+		assert.Contains(t, out, "✅ prd の実効の Inspector の policy が宣言と一致する")
+		assert.Contains(t, out, "✅ Inspector.2（ECR）: 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）")
 	})
+
+	t.Run("止める形の宣言で、実効の policy と状態が有効のままなら errNG", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := runCheckInspector(t, icWorld(t), icStoppedFiles("\tinspector_on = false\n"))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ prd の実効の Inspector の policy が宣言と一致する")
+	})
+
+	t.Run("切り替えを bool の literal として読めなければ、AWS を呼ばずに errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		for name, src := range map[string]string{
+			"無い":  "",
+			"式":   "\tinspector_on = 1 == 2\n",
+			"文字列": "\tinspector_on = \"false\"\n",
+			"変数":  "\tinspector_on = var.on\n",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				f := icWorld(t)
+				_, err := runCheckInspector(t, f, icStoppedFiles(src))
+				require.ErrorIs(t, err, errDeclShape)
+				assert.Empty(t, f.joined())
+			})
+		}
+	})
+	// sample:end
 }
 
 func Test_readInspectorDecl(t *testing.T) {
@@ -757,6 +848,16 @@ func Test_inspectorEffective_matches(t *testing.T) {
 			codeScanKey+" の無効のリージョンに不足 ap-northeast-1・余分 なし、"+codeScanKey+" の有効のリージョンに ap-northeast-1", diff)
 	})
 
+	t.Run("止める形の宣言で、有効の一覧だけが空でなければ通さない", func(t *testing.T) {
+		t.Parallel()
+
+		e := stopped()
+		e.enable["ec2_scanning"] = []string{"us-east-1"}
+		same, diff := e.matches(off, regions)
+		assert.False(t, same)
+		assert.Equal(t, "ec2_scanning の有効のリージョンに us-east-1", diff)
+	})
+
 	t.Run("点検の間の形の宣言で、止める形の文書を通さない", func(t *testing.T) {
 		t.Parallel()
 
@@ -970,20 +1071,11 @@ func Test_checkInspectorStates(t *testing.T) {
 	})
 	// sample:begin
 
-	// allStates は、3つのアカウントのすべての scan type が status である応答。
-	allStates := func(status string) string {
-		st := `{"status":"` + status + `"}`
-		one := func(id string) string {
-			return `{"accountId":"` + id + `","state":` + st + `,"resourceState":{"ec2":` + st + `,"ecr":` + st + `,"lambda":` + st + `,"lambdaCode":` + st + `}}`
-		}
-
-		return `{"accounts":[` + one("222222222222") + `,` + one("333333333333") + `,` + one("444444444444") + `]}`
-	}
-	stoppedWorld := func(t *testing.T, status string) (*fakeAWS, inspectorDecl, inspectorOrg) {
+	stoppedWorld := func(t *testing.T, prd map[string]string) (*fakeAWS, inspectorDecl, inspectorOrg) {
 		t.Helper()
 
 		f := icWorld(t)
-		f.responses[icStatusCall] = ok(allStates(status))
+		f.responses[icStatusCall] = ok(icStoppedStates(prd))
 		d, err := readInspectorDecl(testOptionsUC(icFiles()))
 		require.NoError(t, err)
 
@@ -997,7 +1089,7 @@ func Test_checkInspectorStates(t *testing.T) {
 	t.Run("止める形の宣言では、範囲のアカウントのすべてが DISABLED なら通す", func(t *testing.T) {
 		t.Parallel()
 
-		f, d, world := stoppedWorld(t, "DISABLED")
+		f, d, world := stoppedWorld(t, nil)
 
 		var out bytes.Buffer
 
@@ -1010,7 +1102,7 @@ func Test_checkInspectorStates(t *testing.T) {
 	t.Run("止める形の宣言で、ENABLED のままのアカウントを止まっていないと判定する", func(t *testing.T) {
 		t.Parallel()
 
-		f, d, world := stoppedWorld(t, "ENABLED")
+		f, d, world := stoppedWorld(t, map[string]string{"ec2": "ENABLED", "ecr": "ENABLED", "lambda": "ENABLED", "lambdaCode": "ENABLED"})
 
 		var out bytes.Buffer
 
@@ -1018,6 +1110,31 @@ func Test_checkInspectorStates(t *testing.T) {
 		require.ErrorIs(t, checkInspectorStates(namedClient(f, inspectorStatusRead), &out, r, d, world, map[string]bool{"333333333333": true}), errNG)
 		assert.Equal(t, 4, strings.Count(out.String(), "❌"))
 		assert.Contains(t, out.String(), "止まっていない: prd: ap-northeast-1=ENABLED")
+	})
+
+	t.Run("止める形の宣言で、ECR だけが有効のままなら ECR の行だけを止まっていないと判定する", func(t *testing.T) {
+		t.Parallel()
+
+		f, d, world := stoppedWorld(t, map[string]string{"ecr": "ENABLED"})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		require.ErrorIs(t, checkInspectorStates(namedClient(f, inspectorStatusRead), &out, r, d, world, map[string]bool{"333333333333": true}), errNG)
+		assert.Equal(t, 1, strings.Count(out.String(), "❌"))
+		assert.Contains(t, out.String(), "❌ Inspector.2（ECR）: 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）\n  止まっていない: prd: ap-northeast-1=ENABLED・us-east-1=ENABLED\n")
+	})
+
+	t.Run("止める形の宣言で、止める途中の DISABLING を止まったと判定しない", func(t *testing.T) {
+		t.Parallel()
+
+		f, d, world := stoppedWorld(t, map[string]string{"ec2": "DISABLING"})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		require.ErrorIs(t, checkInspectorStates(namedClient(f, inspectorStatusRead), &out, r, d, world, map[string]bool{"333333333333": true}), errNG)
+		assert.Contains(t, out.String(), "止まっていない: prd: ap-northeast-1=DISABLING・us-east-1=DISABLING")
 	})
 	// sample:end
 }
@@ -1060,6 +1177,7 @@ func Test_readInspectorOff(t *testing.T) {
 			"2つ在る":        "locals {\n  inspector_on = true\n}\nlocals {\n  inspector_on = false\n}\n",
 			"文字列":         "locals {\n  inspector_on = \"false\"\n}\n",
 			"literal でない": "locals {\n  inspector_on = var.x\n}\n",
+			"bool の式":     "locals {\n  inspector_on = (1 == 1)\n}\n",
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
