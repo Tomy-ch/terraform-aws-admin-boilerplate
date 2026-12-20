@@ -1249,6 +1249,82 @@ deny contains msg if {
 	msg := sprintf("LY401 [単一の型の持ち主] %s の %s は、アカウントかリージョンに1つしか置けない型で、持ち主のユースケース（%s）の外で宣言されています。後から apply した側が黙って上書きします（ADR-0102 決定16）→ 持ち主のユースケースに置き、ほかのユースケースは識別子を受け取る", [c.path, address(c), concat(", ", owners)])
 }
 
+# --- Terraform 本体の下限（ADR-0205 決定8、ADR-0502 決定2。LY501〜LY504） ---
+
+# 読める required_version は、`>= x.y.z` で始まる文字列のリテラル（`>= 1.11.0, < 2.0.0` の形）。
+version_pattern := `^\s*>=\s*([0-9]+\.[0-9]+\.[0-9]+)\s*(,.*)?$`
+
+# version_decls は、.tf の terraform block が書いた required_version の、ディレクトリと式の組。
+version_decls := {[hcl.dir(b.file), e] |
+	some b in hcl.tf_blocks(hcl.doc, "terraform")
+	e := hcl.direct_attr(hcl.scope_of(b), "required_version")
+}
+
+version_dirs := {d | some [d, _] in version_decls}
+
+lower_bound(e) := m[0][1] if {
+	v := hcl.literal_string(e)
+	m := regex.find_all_string_submatch_n(version_pattern, v, 1)
+	count(m) == 1
+}
+
+# bound_of は、ディレクトリの下限。宣言がちょうど1つで読めるときだけ決まる。
+bound_of(d) := b if {
+	es := {e | some [x, e] in version_decls; x == d}
+	count(es) == 1
+	some e in es
+	b := lower_bound(e)
+}
+
+call_ends(c) := {c.dir, t} if t := target(c)
+
+deny contains msg if {
+	some c in calls
+	t := target(c)
+	p := bound_of(c.dir)
+	q := bound_of(t)
+	semver.compare(q, p) > 0
+	msg := sprintf("LY501 [下限の逆転] %s の required_version の下限 %s が、呼ぶ module.%s（%s）の下限 %s を下回ります。Terraform は呼ぶ module の required_version も満たすことを求めます（ADR-0205 決定8）→ 呼び手の下限を %s 以上にする", [c.dir, p, c.name, t, q, q])
+}
+
+deny contains msg if {
+	some [d, e] in version_decls
+	not lower_bound(e)
+	msg := sprintf("LY502 [下限を読めない] %s の required_version を `>= x.y.z` で始まる文字列のリテラルとして読めません（ADR-0205 決定8）→ `>= x.y.z, < 2.0.0` の形で書く", [d])
+}
+
+deny contains msg if {
+	some d in version_dirs
+	count({e | some [x, e] in version_decls; x == d}) > 1
+	msg := sprintf("LY502 [下限を読めない] %s が required_version を2つ以上宣言しています（ADR-0205 決定8）→ 1つにする", [d])
+}
+
+deny contains msg if {
+	some c in calls
+	some d in call_ends(c)
+	d in dirs
+	not d in version_dirs
+	msg := sprintf("LY502 [下限を読めない] %s は module の呼び出し（%s の module.%s）に関わりますが、required_version を宣言していません（ADR-0205 決定8）→ versions.tf に宣言する", [d, c.dir, c.name])
+}
+
+default terraform_pin := null
+
+terraform_pin := data.terraform_pin if {
+	is_string(data.terraform_pin)
+	semver.is_valid(data.terraform_pin)
+}
+
+deny contains msg if {
+	terraform_pin == null
+	msg := "LY504 [pin の宣言] data.terraform_pin が x.y.z の文字列ではありません → mise.toml の Terraform の版を make versions-apply で conftest/hcl/layer/decl.json へ写す"
+}
+
+deny contains msg if {
+	some [d, e] in version_decls
+	lower_bound(e) == terraform_pin
+	msg := sprintf("LY503 [pin と同じ下限] %s の required_version の下限 %s が、mise.toml の Terraform の pin と同じです。CLI を上げるたびに下限が上がる構造になります（ADR-0502 決定2）→ 下限は使う機能から導く", [d, terraform_pin])
+}
+
 # --- HCL の入力（hcl-input の出力。ADR-0501 決定5） ---
 
 deny contains msg if {

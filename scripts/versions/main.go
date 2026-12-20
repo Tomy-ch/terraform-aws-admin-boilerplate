@@ -345,6 +345,9 @@ func rules(v declared) []rule {
 	const (
 		toolsDockerfile = "docker/tools/Dockerfile"
 		hostToolsMk     = ".makefiles/host-tools.mk"
+		// 層の検査（conftest/hcl/layer）が、required_version の下限が pin と同じでないことを見るために読む pin
+		// （ADR-0502 決定2）。
+		layerDecl = "conftest/hcl/layer/decl.json"
 	)
 
 	return []rule{
@@ -354,6 +357,7 @@ func rules(v declared) []rule {
 		{label: "terraform の導入", file: hostToolsMk, re: miseInstallRe(terraformTool), version: v.Terraform, count: 1},
 		{label: "AWS CLI の導入", file: hostToolsMk, re: miseInstallRe(awsCLITool), version: v.AWSCLI, count: 1},
 		{label: "pnpm の導入", file: hostToolsMk, re: miseInstallRe(pnpmTool), version: v.Pnpm, count: 1},
+		{label: "層の検査の terraform の pin", file: layerDecl, re: bakedRe(`"terraform_pin": "`, `"`), version: v.Terraform, count: 1},
 		// ベースイメージの実ランタイムと突き合わせる側の値（ADR-0503 決定3）。イメージの
 		// タグ（golang / node イメージの行）が合っていても、tag が指す中身がずれていればこちらが落とす。
 		{label: "go の照合値", file: toolsDockerfile, re: shellVarRe("declared_go"), version: v.Go, count: 1},
