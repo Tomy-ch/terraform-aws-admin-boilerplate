@@ -191,7 +191,7 @@ override_resource {
 
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read
-  values = { arn = "arn:aws:iam::111111111111:policy/mock" }
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-apply-workload-read" }
 }
 
 override_resource {
@@ -201,7 +201,7 @@ override_resource {
 
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read_2
-  values = { arn = "arn:aws:iam::111111111111:policy/mock" }
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-apply-workload-read-2" }
 }
 
 override_resource {
@@ -256,4 +256,22 @@ override_resource {
 
 run "policy_input" {
   command = plan
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read
+  override_during = plan
+  values          = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-apply-identity-boundary-read" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read
+  override_during = plan
+  values          = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-apply-image-registry-read" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.service_read
+  override_during = plan
+  values          = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-read" }
 }

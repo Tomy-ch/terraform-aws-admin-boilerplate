@@ -1196,22 +1196,61 @@ func Test_readInspectorOff(t *testing.T) {
 		assert.False(t, off)
 	})
 
-	t.Run("読めない宣言では止める形とも点検の間の形とも読まない", func(t *testing.T) {
+	t.Run("inspector_on を読み、ほかの名前の切り替えを読まない", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := readInspectorOff(body(t, "locals {\n  guardduty_on = false\n}\n"))
+		require.ErrorIs(t, err, errDeclShape)
+		assert.Contains(t, err.Error(), "inspector_on")
+	})
+}
+
+func Test_readSampleSwitch(t *testing.T) {
+	t.Parallel()
+
+	body := func(t *testing.T, src string) *hclsyntax.Body {
+		t.Helper()
+
+		b, err := parseFile(func(string) ([]byte, error) { return []byte(src), nil }, "x.tf")
+		require.NoError(t, err)
+
+		return b
+	}
+
+	t.Run("名指した切り替えの bool の literal を読む", func(t *testing.T) {
+		t.Parallel()
+
+		for src, want := range map[string]bool{
+			"locals {\n  x_on = true\n  y_on = false\n}\n": true,
+			"locals {\n  x_on = false\n  y_on = true\n}\n": false,
+		} {
+			got, err := readSampleSwitch(body(t, src), "x_on")
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		}
+	})
+
+	t.Run("読めない宣言では有効とも止める形とも読まず、名前を出して errDeclShape", func(t *testing.T) {
 		t.Parallel()
 
 		for name, src := range map[string]string{
-			"無い":          "locals {\n  x = true\n}\n",
-			"2つ在る":        "locals {\n  inspector_on = true\n}\nlocals {\n  inspector_on = false\n}\n",
-			"文字列":         "locals {\n  inspector_on = \"false\"\n}\n",
-			"literal でない": "locals {\n  inspector_on = var.x\n}\n",
-			"bool の式":     "locals {\n  inspector_on = (1 == 1)\n}\n",
-			"数":           "locals {\n  inspector_on = 0\n}\n",
+			"無い":            "locals {\n  y_on = true\n}\n",
+			"2つ在る":          "locals {\n  x_on = true\n}\nlocals {\n  x_on = false\n}\n",
+			"文字列":           "locals {\n  x_on = \"false\"\n}\n",
+			"literal でない":   "locals {\n  x_on = var.x\n}\n",
+			"local の参照":     "locals {\n  x_on = local.y\n}\n",
+			"bool の式":       "locals {\n  x_on = (1 == 1)\n}\n",
+			"括弧の無い bool の式": "locals {\n  x_on = 1 == 2\n}\n",
+			"否定":            "locals {\n  x_on = !true\n}\n",
+			"数":             "locals {\n  x_on = 0\n}\n",
+			"null":          "locals {\n  x_on = null\n}\n",
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 
-				_, err := readInspectorOff(body(t, src))
+				_, err := readSampleSwitch(body(t, src), "x_on")
 				require.ErrorIs(t, err, errDeclShape)
+				assert.Contains(t, err.Error(), "x_on")
 			})
 		}
 	})
