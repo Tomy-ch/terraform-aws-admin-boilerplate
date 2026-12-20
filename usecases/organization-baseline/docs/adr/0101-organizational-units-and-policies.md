@@ -55,6 +55,7 @@ SCP と RCP は管理アカウントに効かない。SCP はメンバーの roo
 13. Amazon Inspector の有効化の policy（`inspector-scans`）で、Inspector の scan を有効にする。有効にする scan type と、scan type ごとのリージョンは security-tooling/ADR-0401 が決め、この ADR は再掲しない。リージョンは repository-wide/ADR-0209 決定8 の使うリージョンの内に限る。`disable_in_regions` は空とし、`ALL_SUPPORTED` と、子の policy の演算子の制限（`@@operators_allowed_for_child_policies`）は使わない。付け先は Security・Workloads とする。付けは Inspector の委任管理者の指定の後に行う。管理アカウントには付けない。
     このリポジトリの開発に使う組織では、月に1回の点検の間のほかは、`enable_in_regions` を空にし、security-tooling/ADR-0401 が有効にするリージョンを `disable_in_regions` に書く（security-tooling/ADR-0401 の「このリポジトリの運用（公式推奨からの逸脱）」）。付け先と、`ALL_SUPPORTED` と演算子の制限を使わないことは変えない。 <!-- sample:line -->
 14. Amazon GuardDuty の有効化の policy（`guardduty-enablement`）で、GuardDuty と保護プランを有効にする。有効にする保護プランとリージョンは security-tooling/ADR-0402 が決め、この ADR は再掲しない。リージョンは repository-wide/ADR-0209 決定8 の使うリージョンの内に限り、リージョンごとのブロックで書き、`default` のブロックを置かない。`disabled` と、子の policy の演算子の制限（`@@operators_allowed_for_child_policies`）は使わない。付け先は Security・Workloads とする。管理アカウントには直に付け、付ける前に、管理アカウントに GuardDuty の service-linked role を同じ root で置く（role が無ければ、policy は管理アカウントで GuardDuty を有効にしない）。付けは GuardDuty の委任管理者の指定の後に行う。
+    このリポジトリの開発に使う組織では、値に `disabled` だけを使い、`enabled` を使わない（security-tooling/ADR-0402 の「このリポジトリの運用（公式推奨からの逸脱）」）。付け先と、`default` のブロックと演算子の制限を使わないことは変えない。 <!-- sample:line -->
 
 ## 公式推奨からの逸脱
 
@@ -149,6 +150,7 @@ Root へ付けると、誤りが組織のすべてのアカウントを止める
 - 保証すること: `inspector-scans` の文書の scan type とリージョンが宣言と一致すること、policy の型が組織で有効な型に在ること、宣言に無い Inspector の型の policy が plan に無いこと（`plan.organization_baseline_scp`）。usecase の root が使うリージョンを `default-regions` の `used_by_partition` から渡すこと（Contract Test）
   - このリポジトリの開発に使う組織では、宣言の形（点検の間か、止める間か）のどちらかちょうどに一致し、scan type とリージョンの混在が無いこと（`PLAN-ORG-13`） <!-- sample:line -->
 - 保証すること: `guardduty-enablement` の文書が、宣言の保護プランと agent の管理を、使うリージョンのブロックごとにすべて `@@assign` の `enabled` で持ち、`default` のブロックを持たないこと、宣言に無い GuardDuty の型の policy が plan に無いこと（`plan.organization_baseline_scp`）。usecase の root が使うリージョンを `default-regions` の `used_by_partition` から渡すこと（Contract Test）
+  - このリポジトリの開発に使う組織では、`enabled` の代わりに `disabled` で持つこと（`PLAN-ORG-14`） <!-- sample:line -->
 - 保証しないこと: 有効化の policy が状態を変えたという因果。付ける前から有効だったアカウントでは、確認が見るのは状態の一致だけである。新しく組織に加わったアカウントと、OU へ移ったアカウントへの効き目は、付けた後の確認が観測しない
 - 保証しないこと: メンバーの service-linked role（有効化の policy が当たる前提）
 - 保証しないこと: 組織の検知を止める操作と隠す操作の拒否。`deny-detection-stop` は付け先を持たない（決定4）
@@ -170,6 +172,7 @@ Root へ付けると、誤りが組織のすべてのアカウントを止める
 - Policy Test: `PLAN-ORG-00`・`PLAN-ORG-01` が、`deny-detection-stop` に限って付け先の空の並びを受け、plan のどの付けもそれに当たらないことを見る
 - 実環境: 付け先か文を変えた apply の後、止めてはならない経路が止まらないことを、各 env の CI の plan と apply の成功で見る。拒否そのものは確かめない（決定11）
 - 有効化の policy: Unit Test（文書の完全一致と付け先）、Contract Test（リージョンの集合を差し替える run）、`plan.organization_baseline_scp`（`PLAN-ORG-13`・`PLAN-ORG-14`）、`conftest/hcl/resource_order`（付けが委任管理者の指定に明示の依存を持つこと。管理アカウントへの GuardDuty の policy の付けは、GuardDuty の service-linked role にも明示の依存を持つこと）。実環境は、Inspector は `make setup-organization-baseline-inspector-check` で、範囲のアカウントの実効の policy と、Inspector の API で読んだ scan type ごとの状態を、scan type ごとに分けて見る。GuardDuty は `make setup-organization-baseline-guardduty-check` で付け先（管理アカウントへの直の付けを含む）・覆うアカウント・実効の policy（管理アカウントを含む）を、`make setup-organization-baseline-guardduty-member-check` で対象のアカウント（管理アカウントを含む）自身の detector と保護プランを見る。範囲が空のときは成功で終えない。付けた後に確認が通るまで待つ上限は、手順書が持つ
+  - このリポジトリの開発に使う組織では、3つの入口は、宣言の形（Inspector は点検の間か止める間か、GuardDuty は止める形）に合わせて、実効の policy と状態を見る <!-- sample:line -->
 
 ## 影響
 
