@@ -1,6 +1,6 @@
 # finops
 
-1つのアカウントに、月の予算（AWS Budgets）と費用の異常の検知（AWS Cost Anomaly Detection）を持ち、どちらの通知も同じアカウントの `ops-notification` の Topic へ送るユースケース。常駐層に属し（`docs/v1.0-plan/scope.md` 第10.2節）、7つのアカウントのそれぞれの workload root から呼ばれる。
+1つのアカウントに、月の予算（AWS Budgets）と費用の異常の検知（AWS Cost Anomaly Detection）を持ち、どちらの通知も同じアカウントの `ops-notification` の Topic へ送るユースケース。常駐層に属し（`docs/v1.0-plan/scope.md` 第10.2節）、6つのアカウントのそれぞれの workload root から呼ばれる。
 
 ## 解決する問題
 
@@ -37,7 +37,7 @@
 
 supported:
 
-- 7つのアカウントのそれぞれに1つずつ置き、そのアカウントの Topic へ通知する構成
+- 6つのアカウントのそれぞれに1つずつ置き、そのアカウントの Topic へ通知する構成
 - 管理アカウントで組織全体の予算と、メンバーアカウントごとの異常の検知を持つ構成
 
 unsupported:

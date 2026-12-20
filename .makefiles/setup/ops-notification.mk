@@ -29,7 +29,7 @@ setup-ops-notification-subscriptions-check:
 setup-ops-notification-resubscribe:
 	$(call SETUP_OPS_RUN,ops-resubscribe,-usecase "$(SETUP_OPS_USECASE)")
 
-# us-east-1 の撤去は、アカウントごとの break-glass の profile で、7つのアカウントを1回で回す（ops-notification/ADR-0001 決定1、
+# us-east-1 の撤去は、アカウントごとの break-glass の profile で、6つのアカウントを1回で回す（ops-notification/ADR-0001 決定1、
 # deployment-identity/ADR-0201 決定18）。PROFILES は「<env>=<profile>」を空白で区切った並びで、組の確かめと、env ごとの region と
 # profile での繰り返しは setup の入口が持つ。APPLY=1 のときだけ書き、ほかの値は打つ前に落とす。
 setup-ops-notification-us-east-1-retire: export SETUP_PROFILES = $(call literal_value,PROFILES)
