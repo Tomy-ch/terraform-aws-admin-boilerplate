@@ -167,10 +167,35 @@ deny contains msg if {
 	msg := sprintf("[PLAN-RSC-02] %s: %s が、ENHANCED・継続スキャン・filter *（WILDCARD）の規則1つになっていません（scan_type %v、rule %v。account-baseline/ADR-0104 決定1）", [c.path, c.rc.address, object.get(after, "scan_type", null), object.get(after, "rule", null)])
 }
 
+# sample:replace-begin
+# このリポジトリの開発に使う組織では、Inspector を止める間は BASIC を宣言する（account-baseline/ADR-0104 の「このリポジトリの運用」）。
+# 規則は決定1 のまま。scan_type の混在は下の規則が拒む。
 values_ok(after) if {
-	object.get(after, "scan_type", null) == "ENHANCED"
+	object.get(after, "scan_type", null) in {"ENHANCED", "BASIC"}
 	rules_ok(after)
 }
+
+# sample:replace-with
+# = values_ok(after) if {
+# = 	object.get(after, "scan_type", null) == "ENHANCED"
+# = 	rules_ok(after)
+# = }
+# sample:replace-end
+
+# sample:begin
+scan_types := {object.get(c.rc.change.after, "scan_type", null) |
+	some i in instances
+	some c in configs(i.path, i.instance)
+	not unknown(c, "scan_type")
+}
+
+deny contains msg if {
+	well_formed_decl
+	count(scan_types) > 1
+	msg := sprintf("[PLAN-RSC-02] registry のスキャンの設定の scan_type が混ざっています（%v）。Inspector を止める間はすべて BASIC、点検の間はすべて ENHANCED にします（account-baseline/ADR-0104 の「このリポジトリの運用」）", [sort(scan_types)])
+}
+
+# sample:end
 
 deny contains msg if {
 	well_formed_decl

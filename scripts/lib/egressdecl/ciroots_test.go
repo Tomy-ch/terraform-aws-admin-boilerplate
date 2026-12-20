@@ -1,8 +1,9 @@
-package main
+package egressdecl
 
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,7 +14,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func bindingSSOT(t *testing.T) *ssot {
+const workflowHead = "name: T\n\njobs:\n"
+
+// testCIMake は bindingSSOT の root を実行する CI の入口。
+var testCIMake = ciMakeFixture([3]string{cientry.Plan, "t", "identity"})
+
+// ciMakeFixture は cientry.Parse が読める ci.mk の本文を組む。entries は {種別, env, root}。
+// 登録簿に無い種別の role は plan にする。
+func ciMakeFixture(entries ...[3]string) string {
+	var b strings.Builder
+	var defined []string
+	for _, e := range entries {
+		if !slices.Contains(defined, e[0]) {
+			defined = append(defined, e[0])
+			b.WriteString("define CI_" + strings.ToUpper(e[0]) + "\nx\nendef\n")
+		}
+	}
+	for _, e := range entries {
+		target := "ci-" + e[0] + "-" + e[1] + "-" + e[2]
+		role := "plan"
+		if k, ok := cientry.Lookup(e[0]); ok {
+			role = k.Role(cientry.Root(e[2]))
+		}
+		b.WriteString(".PHONY: " + target + "\n" +
+			target + ": SHELL := /bin/bash\n" +
+			target + ": TF_LOCAL_PROFILE := $(call CI_PROFILE," + e[1] + "," + role + ")\n" +
+			target + ":\n\t@$(call CI_" + strings.ToUpper(e[0]) + "," + e[1] + "," + e[2] + ")\n")
+	}
+	return b.String()
+}
+
+func bindingSSOT(t *testing.T) *Decl {
 	t.Helper()
 	return mustParse(t, "[job.\"a.yaml:one\"]\nclasses = []\n[job.\"a.yaml:two\"]\nclasses = []\n[root.\"env/t/identity\"]\njobs = [\"a.yaml:one\"]\n")
 }
@@ -22,7 +53,7 @@ func ciWorkflow(jobID, run string) string {
 	return workflowHead + "  " + jobID + ":\n    steps:\n      - name: Run\n        run: " + run + "\n"
 }
 
-func Test_ssot_checkCIRoots(t *testing.T) {
+func Test_Decl_CheckCIRoots(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -33,9 +64,9 @@ func Test_ssot_checkCIRoots(t *testing.T) {
 			repo := t.TempDir()
 			writeFile(t, repo, cientry.Makefile, testCIMake)
 			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-plan-t-identity"))
-			got, err := bindingSSOT(t).checkCIRoots(repo, []string{"a.yaml"})
+			got, err := bindingSSOT(t).CheckCIRoots(repo, []string{"a.yaml"})
 			require.NoError(t, err)
-			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t/identity": true}}, got)
+			assert.Equal(t, map[string]RootRuns{"a.yaml:one": {"env/t/identity": true}}, got)
 		})
 
 		t.Run("登録簿の一部の種別の入口しか持たない ci.mk も読む", func(t *testing.T) {
@@ -43,9 +74,9 @@ func Test_ssot_checkCIRoots(t *testing.T) {
 			repo := t.TempDir()
 			writeFile(t, repo, cientry.Makefile, ciMakeFixture([3]string{cientry.Unlock, "t", "identity"}))
 			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-unlock-t-identity"))
-			got, err := bindingSSOT(t).checkCIRoots(repo, []string{"a.yaml"})
+			got, err := bindingSSOT(t).CheckCIRoots(repo, []string{"a.yaml"})
 			require.NoError(t, err)
-			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t/identity": false}}, got)
+			assert.Equal(t, map[string]RootRuns{"a.yaml:one": {"env/t/identity": false}}, got)
 		})
 	})
 
@@ -54,13 +85,13 @@ func Test_ssot_checkCIRoots(t *testing.T) {
 
 		t.Run("リポジトリを開けなければ弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := bindingSSOT(t).checkCIRoots(filepath.Join(t.TempDir(), "missing"), nil)
+			_, err := bindingSSOT(t).CheckCIRoots(filepath.Join(t.TempDir(), "missing"), nil)
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 
 		t.Run("ci.mk が無ければ弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := bindingSSOT(t).checkCIRoots(t.TempDir(), nil)
+			_, err := bindingSSOT(t).CheckCIRoots(t.TempDir(), nil)
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 
@@ -68,7 +99,7 @@ func Test_ssot_checkCIRoots(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
 			writeFile(t, repo, cientry.Makefile, "all:\n")
-			_, err := bindingSSOT(t).checkCIRoots(repo, nil)
+			_, err := bindingSSOT(t).CheckCIRoots(repo, nil)
 			require.ErrorIs(t, err, cientry.ErrParse)
 		})
 
@@ -77,7 +108,7 @@ func Test_ssot_checkCIRoots(t *testing.T) {
 			repo := t.TempDir()
 			writeFile(t, repo, cientry.Makefile, ciMakeFixture([3]string{cientry.Plan, "t", "identity"}, [3]string{"import", "t", "identity"}))
 			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-plan-t-identity"))
-			_, err := bindingSSOT(t).checkCIRoots(repo, []string{"a.yaml"})
+			_, err := bindingSSOT(t).CheckCIRoots(repo, []string{"a.yaml"})
 			require.ErrorIs(t, err, cientry.ErrKindUnknown)
 			assert.Contains(t, err.Error(), "ci-import-t-identity")
 		})
@@ -86,7 +117,7 @@ func Test_ssot_checkCIRoots(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
 			writeFile(t, repo, cientry.Makefile, testCIMake)
-			_, err := bindingSSOT(t).checkCIRoots(repo, []string{"missing.yaml"})
+			_, err := bindingSSOT(t).CheckCIRoots(repo, []string{"missing.yaml"})
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 
@@ -95,7 +126,7 @@ func Test_ssot_checkCIRoots(t *testing.T) {
 			repo := t.TempDir()
 			writeFile(t, repo, cientry.Makefile, testCIMake)
 			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make lint"))
-			_, err := bindingSSOT(t).checkCIRoots(repo, []string{"a.yaml"})
+			_, err := bindingSSOT(t).CheckCIRoots(repo, []string{"a.yaml"})
 			require.ErrorIs(t, err, errRootJobIdle)
 		})
 	})
@@ -159,7 +190,7 @@ func Test_ranRoots(t *testing.T) {
 				"  two:\n    steps:\n      - name: Lint\n        run: make lint\n")
 			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t/identity": true, "env/t": true}}, got)
+			assert.Equal(t, map[string]RootRuns{"a.yaml:one": {"env/t/identity": true, "env/t": true}}, got)
 		})
 
 		t.Run("lock を残す入口で触れる root は Terraform を実行する root とする", func(t *testing.T) {
@@ -168,7 +199,7 @@ func Test_ranRoots(t *testing.T) {
 			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-hold-t-identity"))
 			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t/identity": true}}, got)
+			assert.Equal(t, map[string]RootRuns{"a.yaml:one": {"env/t/identity": true}}, got)
 		})
 
 		t.Run("root に触れない入口だけを呼ぶジョブは、空の root の集合で返す", func(t *testing.T) {
@@ -177,7 +208,7 @@ func Test_ranRoots(t *testing.T) {
 			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-opsplan-t"))
 			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {}}, got)
+			assert.Equal(t, map[string]RootRuns{"a.yaml:one": {}}, got)
 		})
 
 		t.Run("root に触れない入口の名前を run: の外に書くだけのジョブは、空の root の集合で返さない", func(t *testing.T) {
@@ -209,7 +240,7 @@ func Test_ranRoots(t *testing.T) {
 				"  three:\n    steps:\n      - name: Run\n        \"run\": make -k ci-opsplan-t\n")
 			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {}, "a.yaml:two": {}, "a.yaml:three": {}}, got)
+			assert.Equal(t, map[string]RootRuns{"a.yaml:one": {}, "a.yaml:two": {}, "a.yaml:three": {}}, got)
 		})
 
 		t.Run("root に触れない入口と触れる入口を呼ぶジョブは、触れる root だけを返す", func(t *testing.T) {
@@ -218,7 +249,7 @@ func Test_ranRoots(t *testing.T) {
 			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-opsplan-t ci-plan-t-workload"))
 			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t": true}}, got)
+			assert.Equal(t, map[string]RootRuns{"a.yaml:one": {"env/t": true}}, got)
 		})
 
 		t.Run("ci.mk に無い lock を残す入口は未知の入口として落とす", func(t *testing.T) {
@@ -235,7 +266,7 @@ func Test_ranRoots(t *testing.T) {
 			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-unlock-t-identity"))
 			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t/identity": false}}, got)
+			assert.Equal(t, map[string]RootRuns{"a.yaml:one": {"env/t/identity": false}}, got)
 		})
 
 		for _, c := range []struct{ name, run string }{
@@ -248,7 +279,7 @@ func Test_ranRoots(t *testing.T) {
 				writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", c.run))
 				got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
 				require.NoError(t, err)
-				assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t/identity": true}}, got)
+				assert.Equal(t, map[string]RootRuns{"a.yaml:one": {"env/t/identity": true}}, got)
 			})
 		}
 
@@ -331,7 +362,7 @@ func Test_entryTokens(t *testing.T) {
 	})
 }
 
-func Test_ssot_checkBindings(t *testing.T) {
+func Test_Decl_checkBindings(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -339,12 +370,12 @@ func Test_ssot_checkBindings(t *testing.T) {
 
 		t.Run("実行する root と名指しが一致すれば成功する", func(t *testing.T) {
 			t.Parallel()
-			assert.NoError(t, bindingSSOT(t).checkBindings(map[string]rootRuns{"a.yaml:one": {"env/t/identity": true}}))
+			assert.NoError(t, bindingSSOT(t).checkBindings(map[string]RootRuns{"a.yaml:one": {"env/t/identity": true}}))
 		})
 
 		t.Run("lock の解除だけで root に触れるジョブも、名指しが一致すれば成功する", func(t *testing.T) {
 			t.Parallel()
-			assert.NoError(t, bindingSSOT(t).checkBindings(map[string]rootRuns{"a.yaml:one": {"env/t/identity": false}}))
+			assert.NoError(t, bindingSSOT(t).checkBindings(map[string]RootRuns{"a.yaml:one": {"env/t/identity": false}}))
 		})
 	})
 
@@ -353,21 +384,21 @@ func Test_ssot_checkBindings(t *testing.T) {
 
 		t.Run("宣言に無い root を実行するジョブを弾く", func(t *testing.T) {
 			t.Parallel()
-			err := bindingSSOT(t).checkBindings(map[string]rootRuns{"a.yaml:one": {"env/t/identity": true, "env/t": true}})
-			require.ErrorIs(t, err, errRootUnbound)
+			err := bindingSSOT(t).checkBindings(map[string]RootRuns{"a.yaml:one": {"env/t/identity": true, "env/t": true}})
+			require.ErrorIs(t, err, ErrRootUnbound)
 			assert.Contains(t, err.Error(), "env/t を実行します")
 		})
 
 		t.Run("root を名指されていないジョブが root を実行すれば弾く", func(t *testing.T) {
 			t.Parallel()
-			err := bindingSSOT(t).checkBindings(map[string]rootRuns{"a.yaml:one": {"env/t/identity": true}, "a.yaml:two": {"env/t/identity": false}})
-			require.ErrorIs(t, err, errRootUnbound)
+			err := bindingSSOT(t).checkBindings(map[string]RootRuns{"a.yaml:one": {"env/t/identity": true}, "a.yaml:two": {"env/t/identity": false}})
+			require.ErrorIs(t, err, ErrRootUnbound)
 			assert.Contains(t, err.Error(), "a.yaml:two")
 		})
 
 		t.Run("名指されたジョブが root を実行していなければ弾く", func(t *testing.T) {
 			t.Parallel()
-			err := bindingSSOT(t).checkBindings(map[string]rootRuns{})
+			err := bindingSSOT(t).checkBindings(map[string]RootRuns{})
 			require.ErrorIs(t, err, errRootJobIdle)
 			assert.Contains(t, err.Error(), "a.yaml:one")
 		})
@@ -394,4 +425,76 @@ func Test_runsEntry(t *testing.T) {
 			assert.Equal(t, want, runsEntry(workflow.Line{Text: text}, "ci-opsplan-t"))
 		})
 	}
+}
+
+func TestWorkflowFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run(".yaml と .yml の workflow を整列して返し、ほかの拡張子は返さない", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			for _, name := range []string{"b.yml", "a.yaml", "c.yaml", "README.md"} {
+				writeFile(t, repo, ".github/workflows/"+name, workflowHead)
+			}
+			got, err := WorkflowFiles(repo)
+			require.NoError(t, err)
+			dir := filepath.Join(repo, ".github", "workflows")
+			assert.Equal(t, []string{filepath.Join(dir, "a.yaml"), filepath.Join(dir, "b.yml"), filepath.Join(dir, "c.yaml")}, got)
+		})
+
+		t.Run("workflow のディレクトリが無ければ空を返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := WorkflowFiles(t.TempDir())
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+}
+
+func Test_Decl_Runners(t *testing.T) {
+	t.Parallel()
+
+	// runnerRepo は、one のジョブが plan を、two のジョブが lock の解除だけを、env/t/identity で呼ぶリポジトリ。
+	runnerRepo := func(t *testing.T) string {
+		t.Helper()
+		repo := t.TempDir()
+		writeFile(t, repo, cientry.Makefile, ciMakeFixture([3]string{cientry.Plan, "t", "identity"}, [3]string{cientry.Unlock, "t", "identity"}))
+		writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-plan-t-identity"))
+		writeFile(t, repo, ".github/workflows/b.yml", ciWorkflow("two", "make ci-unlock-t-identity"))
+		return repo
+	}
+	const jobs = "[job.\"a.yaml:one\"]\nclasses = []\n[job.\"b.yml:two\"]\nclasses = []\n"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("root ごとに、その root で Terraform を実行するジョブだけを返す", func(t *testing.T) {
+			t.Parallel()
+			s := mustParse(t, jobs+"[root.\"env/t/identity\"]\njobs = [\"b.yml:two\", \"a.yaml:one\"]\n")
+			got, err := s.Runners(runnerRepo(t))
+			require.NoError(t, err)
+			assert.Equal(t, map[string][]string{"env/t/identity": {"a.yaml:one"}}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ジョブが実行する root を宣言が名指していなければ弾く", func(t *testing.T) {
+			t.Parallel()
+			s := mustParse(t, jobs+"[root.\"env/t/identity\"]\njobs = [\"a.yaml:one\"]\n")
+			_, err := s.Runners(runnerRepo(t))
+			require.ErrorIs(t, err, ErrRootUnbound)
+			assert.Contains(t, err.Error(), "b.yml:two")
+		})
+
+		t.Run("ci.mk が無ければ弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := bindingSSOT(t).Runners(t.TempDir())
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	})
 }

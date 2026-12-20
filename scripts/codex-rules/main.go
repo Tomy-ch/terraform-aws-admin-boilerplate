@@ -5,7 +5,7 @@
 //	check   書かれた rules が生成し直したものと同じかを検査する（書き換えなし）
 //
 // **正本は make target の宣言である。** `Makefile` から `include` を辿った各ファイルの
-// `.PHONY: <name> ## <説明>` の行で、`make help` が拾う形と同じである。rules を手で書くと、
+// `.PHONY: <name> ## <説明>` の行で、読み方は scripts/lib/makedecl が持つ。rules を手で書くと、
 // target が足されたときに禁止が黙って欠ける。
 //
 // Codex の prefix_rule は argv の先頭の字句と完全一致で比べる。`make PROFILE=x <target>`・
@@ -16,10 +16,8 @@ package main
 import (
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -27,24 +25,20 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
+	"terraform-aws-boilerplate/scripts/lib/makedecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 const (
-	rootMakefile = "Makefile"
-	makefilesDir = ".makefiles"
-	rulesFile    = ".codex/rules/make-targets.rules"
-	filePerm     = 0o644
-	dirPerm      = 0o755
+	rulesFile = ".codex/rules/make-targets.rules"
+	filePerm  = 0o644
+	dirPerm   = 0o755
 )
 
 var (
-	errUsage       = xerrors.New("usage: codex-rules <apply|check>")
-	errRead        = xerrors.New("make の宣言を読めません")
-	errShape       = xerrors.New("make の宣言の形が想定と異なります")
-	errUnincluded  = xerrors.New("Makefile から include されていない .mk があります")
-	errDuplicate   = xerrors.New("同じ名前の target が2度宣言されています")
-	errNoTargets   = xerrors.New("`.PHONY: <name> ## <説明>` の宣言が1件もありません")
+	errUsage = xerrors.New("usage: codex-rules <apply|check>")
+	// errShape は、規則の行を読めないこと。
+	errShape       = makedecl.ErrShape
 	errUnknownName = xerrors.New("禁止の名前の一覧に、宣言に無い target があります")
 	errNoForbidden = xerrors.New("禁止する target が1件もありません")
 	errDrift       = xerrors.New("Codex の rules が make target の宣言からずれています")
@@ -94,18 +88,6 @@ type target struct {
 	desc string
 }
 
-// makefile は、include を辿って読んだ1つのファイル。name は root からの相対パスで、誤りの位置に使う。
-type makefile struct {
-	name    string
-	content string
-}
-
-// line は、`\` の行継続をつないだ1行。no は継続の始まりの行番号である。
-type line struct {
-	no   int
-	text string
-}
-
 // varDef は、単純な代入の値。ok が false なら、追記・shell の代入・define・異なる値の再代入のどれかで、
 // 値が1つに決まらない。
 type varDef struct {
@@ -114,22 +96,12 @@ type varDef struct {
 }
 
 var (
-	// includeRe と optIncludeRe は、行頭の空白を除いた行に当てる。make は空白で字下げした include も辿る。
-	includeRe = regexp.MustCompile(`^include[ \t]+(.*)$`)
-	// optIncludeRe は、読めなくても黙って進む include。読めない include を落とす検査が効かなくなるので拒む。
-	optIncludeRe = regexp.MustCompile(`^(-include|sinclude)(?:[ \t]|$)`)
-	// declRe は `make help` の grep と同じ形を掴む。
-	declRe = regexp.MustCompile(`^\.PHONY: ([a-zA-Z0-9_-]+) ##(.*)$`)
-	// phonyRe は、declRe と独立に `.PHONY` の行を掴む。`##` を持つのに declRe に当たらない行を落とすため。
-	phonyRe = regexp.MustCompile(`^ *\.PHONY[ \t]*:`)
 	// assignRe は、行頭の変数の代入。演算子の順は長いものを先に置く。
 	assignRe = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*([A-Za-z0-9_.]+)[ \t]*(\?=|:::=|::=|:=|\+=|!=|=)(.*)$`)
 	// targetVarRe は、規則の右辺のうち `;` より前が target 固有の変数の代入であるもの。make と同じく、
 	// 最初の語（export・override・private を除く）の直後に代入の演算子が来るものだけを掴む。
 	targetVarRe = regexp.MustCompile(`^[ \t]*(?:(?:export|override|private)[ \t]+)*[^\s=:#$;?+!]+[ \t]*(?:\?=|:::=|::=|:=|\+=|!=|=)`)
-	defineRe    = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*define[ \t]+([A-Za-z0-9_.]+)`)
-	endefRe     = regexp.MustCompile(`^endef(?:[ \t#]|$)`)
-	// directiveRe は、規則も変数も定義しない指令の行。include の形は readMakefiles が検査する。
+	// directiveRe は、規則も変数も定義しない指令の行。include の形は makedecl が検査する。
 	directiveRe = regexp.MustCompile(`^(?:(?:ifeq|ifneq|ifdef|ifndef|else|endif)(?:[ \t('"]|$)|(?:include|-include|sinclude|vpath)(?:[ \t]|$)|(?:(?:export|override)[ \t]+)*undefine[ \t]|(?:export|unexport)(?:[ \t]+[A-Za-z0-9_. \t]*)?$)`)
 	varNameRe   = regexp.MustCompile(`^[A-Za-z0-9_.]+$`)
 )
@@ -158,11 +130,11 @@ func run(args []string, root string, out io.Writer) error {
 		return errUsage
 	}
 
-	files, err := readMakefiles(root)
+	stmts, err := makedecl.Read(root)
 	if err != nil {
 		return err
 	}
-	targets, prereqs, err := parseDecls(files)
+	targets, prereqs, err := parseDecls(stmts)
 	if err != nil {
 		return err
 	}
@@ -195,137 +167,6 @@ func run(args []string, root string, out io.Writer) error {
 	fmt.Fprintf(out, "✅ codex-rules: 宣言 %d 件のうち禁止 %d 件を %s へ書きました\n", len(targets), len(forbidden), rulesFile)
 
 	return nil
-}
-
-// readMakefiles は、Makefile から include を辿ったファイルの内容を、辿った順に返します。
-//
-// 読めない include は落とす —— make 自身も落ちるが、ここで黙って飛ばすとその分の禁止が欠ける。
-// `.makefiles/` の下の `.mk` が1つでも辿られなければ errUnincluded で落とす。include の解釈が
-// 壊れたことを、走査と独立の経路（ディレクトリの走査）との差で見るためである（ADR-0702 決定15）。
-// 無いと扱うのは `.makefiles/` そのものが無いときだけで、読めない `.makefiles/` は errRead で落とす。
-// 空白で字下げした include も辿り、tab で始まる include は recipe と区別できないので errShape で落とす。
-// 読むのは root を開いた os.Root の中だけで、木の外を指す symlink も読まない。
-func readMakefiles(root string) ([]makefile, error) {
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, xerrors.Wrap(errRead, err.Error())
-	}
-	defer func() { _ = r.Close() }()
-
-	var files []makefile
-	seen := map[string]bool{}
-	queue := []string{rootMakefile}
-
-	for len(queue) > 0 {
-		rel := queue[0]
-		queue = queue[1:]
-		if seen[rel] {
-			continue
-		}
-		seen[rel] = true
-
-		data, err := r.ReadFile(rel)
-		if err != nil {
-			return nil, xerrors.Wrap(errRead, rel+": "+err.Error())
-		}
-		files = append(files, makefile{name: rel, content: string(data)})
-
-		for _, l := range logicalLines(string(data)) {
-			text := strings.TrimLeft(l.text, " \t")
-			if optIncludeRe.MatchString(text) {
-				return nil, xerrors.Wrap(errShape, rel+": 読めなくても進む include は使わない: "+l.text)
-			}
-			m := includeRe.FindStringSubmatch(text)
-			if m == nil {
-				continue
-			}
-			if strings.HasPrefix(l.text, "\t") {
-				return nil, xerrors.Wrap(errShape, rel+": tab で始まる include は recipe と区別できない: "+l.text)
-			}
-			body, _, _ := strings.Cut(m[1], "#")
-			names := strings.Fields(body)
-			if len(names) == 0 {
-				return nil, xerrors.Wrap(errShape, rel+": 名前の無い include: "+l.text)
-			}
-			for _, name := range names {
-				clean := path.Clean(name)
-				if strings.ContainsAny(name, "$*?[") || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
-					return nil, xerrors.Wrap(errShape, rel+": 展開や外を要する include は辿れない: "+name)
-				}
-				queue = append(queue, clean)
-			}
-		}
-	}
-
-	err = fs.WalkDir(r.FS(), makefilesDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if p == makefilesDir && d == nil && xerrors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-
-			return err
-		}
-		if !d.IsDir() && path.Ext(p) == ".mk" && !seen[p] {
-			return xerrors.Wrap(errUnincluded, p)
-		}
-
-		return nil
-	})
-	switch {
-	case err == nil:
-		return files, nil
-	case xerrors.Is(err, errUnincluded):
-		return nil, err
-	default:
-		return nil, xerrors.Wrap(errRead, err.Error())
-	}
-}
-
-// logicalLines は、`\` で終わる行を次の行とつないだ行を返します。make と同じく、継続の `\` の前後の
-// 空白は1つの空白にする。`\\` のように偶数個の `\` で終わる行は継続しない。
-func logicalLines(content string) []line {
-	continued := func(s string) bool { return (len(s)-len(strings.TrimRight(s, `\`)))%2 == 1 }
-	raw := strings.Split(content, "\n")
-	out := make([]line, 0, len(raw))
-	for i := 0; i < len(raw); i++ {
-		l := line{no: i + 1, text: raw[i]}
-		for continued(l.text) && i+1 < len(raw) {
-			i++
-			l.text = strings.TrimRight(l.text[:len(l.text)-1], " \t") + " " + strings.TrimLeft(raw[i], " \t")
-		}
-		out = append(out, l)
-	}
-
-	return out
-}
-
-// statements は、recipe の行（tab で始まる）と define の本文・endef を除いた行を返します。define の
-// 始まりの行は残す。入れ子の define は数えて閉じる。
-func statements(content string) []line {
-	var out []line
-	depth := 0
-	for _, l := range logicalLines(content) {
-		trimmed := strings.TrimLeft(l.text, " \t")
-		if depth > 0 {
-			switch {
-			case endefRe.MatchString(trimmed):
-				depth--
-			case defineRe.MatchString(trimmed):
-				depth++
-			}
-
-			continue
-		}
-		if strings.HasPrefix(l.text, "\t") {
-			continue
-		}
-		if defineRe.MatchString(trimmed) {
-			depth++
-		}
-		out = append(out, l)
-	}
-
-	return out
 }
 
 // scanTop は、`$(...)`・`${...}` の参照の外にある最初の stop の文字の位置を返します。無ければ -1。
@@ -362,11 +203,10 @@ func stripComment(s string) string {
 	return s
 }
 
-// collectVars は、include を辿った各ファイルの行頭の変数の代入を集めます。
+// collectVars は、include を辿った各ファイルの statement のうち、行頭の変数の代入を集めます。
 //
-// recipe の行と define の本文は読まない（statements）。行頭の空白は除く。`=`・`:=`・`::=`・`:::=`・`?=` の
-// 代入は値を持ち、同じ変数への異なる値の代入（ifeq の両側など）・`+=`・`!=`・define は値を決めない。
-func collectVars(files []makefile) map[string]varDef {
+// 行頭の空白は除く。`=`・`:=`・`::=`・`:::=`・`?=` の代入は値を持ち、同じ変数への異なる値の代入（ifeq の両側など）・`+=`・`!=`・define は値を決めない。
+func collectVars(stmts []makedecl.Statement) map[string]varDef {
 	vars := map[string]varDef{}
 	set := func(name string, def varDef) {
 		if prev, ok := vars[name]; ok && prev != def {
@@ -374,25 +214,23 @@ func collectVars(files []makefile) map[string]varDef {
 		}
 		vars[name] = def
 	}
-	for _, f := range files {
-		for _, l := range statements(f.content) {
-			text := strings.TrimLeft(l.text, " ")
-			if m := defineRe.FindStringSubmatch(text); m != nil {
-				set(m[1], varDef{})
+	for _, st := range stmts {
+		text := strings.TrimLeft(st.Text, " ")
+		if name, ok := makedecl.DefineName(text); ok {
+			set(name, varDef{})
 
-				continue
-			}
-			m := assignRe.FindStringSubmatch(text)
-			if m == nil {
-				continue
-			}
-			if m[2] == "+=" || m[2] == "!=" {
-				set(m[1], varDef{})
-
-				continue
-			}
-			set(m[1], varDef{value: strings.TrimSpace(stripComment(m[3])), ok: true})
+			continue
 		}
+		m := assignRe.FindStringSubmatch(text)
+		if m == nil {
+			continue
+		}
+		if m[2] == "+=" || m[2] == "!=" {
+			set(m[1], varDef{})
+
+			continue
+		}
+		set(m[1], varDef{value: strings.TrimSpace(stripComment(m[3])), ok: true})
 	}
 
 	return vars
@@ -449,11 +287,10 @@ func expand(s string, vars map[string]varDef, active map[string]bool) (string, e
 
 // parseDecls は、`.PHONY: <name> ## <説明>` の宣言と、規則の行の prerequisite を集めます。
 //
-// recipe と define の本文を除いた各行（statements）は、宣言・コメント・指令・変数の代入・規則の
-// どれかでなければならず、どれにも当たらない行は errShape で落とす —— 黙って読み飛ばすと、その行が
-// 作る prerequisite を辿る禁止が欠けるためである。`##` を持つ `.PHONY` の行が宣言の形に当たらなければ
-// errShape で落とす —— `make help` にも出ず、分類からも黙って外れるためである。`##` を持たない
-// `.PHONY` の行は、一覧に出さない補助の target として許す。
+// 宣言の読み取りと、その形の誤り・重複・0件の誤りは makedecl.Decls が持つ。各 statement は、宣言・
+// コメント・指令・変数の代入・規則のどれかでなければならず、どれにも当たらない行は errShape で落とす
+// —— 黙って読み飛ばすと、その行が作る prerequisite を辿る禁止が欠けるためである。宣言の行は `.PHONY` の
+// 規則として読み、特別な target なので prerequisite を集めない。
 //
 // 規則の target と prerequisite は形を問わず（`.`・`/`・`%` を含むものも）集め、`$(VAR)` は
 // collectVars の値で展開する。展開できなければ errShape で落とす。`;` より後は recipe、`|` は
@@ -463,51 +300,39 @@ func expand(s string, vars map[string]varDef, active map[string]bool) (string, e
 //
 // prerequisite の map は、prerequisite を持たない規則も nil の値で持つ。宣言の無い規則も
 // forbiddenSet が名前で分類するためである。
-func parseDecls(files []makefile) ([]target, map[string][]string, error) {
-	var targets []target
-	var patterns []patternRule
-	declared := map[string]bool{}
-	prereqs := map[string][]string{}
-	vars := collectVars(files)
-
-	for _, f := range files {
-		for _, l := range statements(f.content) {
-			at := fmt.Sprintf("%s:%d", f.name, l.no)
-			if m := declRe.FindStringSubmatch(l.text); m != nil {
-				if declared[m[1]] {
-					return nil, nil, xerrors.Wrap(errDuplicate, at+": "+m[1])
-				}
-				declared[m[1]] = true
-				targets = append(targets, target{name: m[1], desc: strings.TrimSpace(m[2])})
-
-				continue
-			}
-			if phonyRe.MatchString(l.text) && strings.Contains(l.text, "##") {
-				return nil, nil, xerrors.Wrap(errShape, at+": `.PHONY: <name> ## <説明>` の形でない宣言: "+l.text)
-			}
-			text := strings.TrimSpace(stripComment(strings.TrimLeft(l.text, " ")))
-			if text == "" || defineRe.MatchString(text) || directiveRe.MatchString(text) || assignRe.MatchString(text) {
-				continue
-			}
-			names, deps, ok, err := parseRule(text, vars)
-			if err != nil {
-				return nil, nil, xerrors.Wrap(err, at)
-			}
-			if !ok {
-				continue
-			}
-			for _, name := range names {
-				if strings.Contains(name, "%") {
-					patterns = append(patterns, patternRule{target: name, prereqs: deps})
-
-					continue
-				}
-				prereqs[name] = append(prereqs[name], deps...)
-			}
-		}
+func parseDecls(stmts []makedecl.Statement) ([]target, map[string][]string, error) {
+	decls, err := makedecl.Decls(stmts)
+	if err != nil {
+		return nil, nil, err
 	}
-	if len(targets) == 0 {
-		return nil, nil, errNoTargets
+	targets := make([]target, 0, len(decls))
+	for _, d := range decls {
+		targets = append(targets, target{name: d.Name, desc: d.Desc})
+	}
+	var patterns []patternRule
+	prereqs := map[string][]string{}
+	vars := collectVars(stmts)
+
+	for _, st := range stmts {
+		text := strings.TrimSpace(stripComment(strings.TrimLeft(st.Text, " ")))
+		if _, isDefine := makedecl.DefineName(text); text == "" || isDefine || directiveRe.MatchString(text) || assignRe.MatchString(text) {
+			continue
+		}
+		names, deps, ok, err := parseRule(text, vars)
+		if err != nil {
+			return nil, nil, xerrors.Wrap(err, fmt.Sprintf("%s:%d", st.File, st.Line))
+		}
+		if !ok {
+			continue
+		}
+		for _, name := range names {
+			if strings.Contains(name, "%") {
+				patterns = append(patterns, patternRule{target: name, prereqs: deps})
+
+				continue
+			}
+			prereqs[name] = append(prereqs[name], deps...)
+		}
 	}
 	if err := applyPatterns(patterns, targets, prereqs); err != nil {
 		return nil, nil, err
