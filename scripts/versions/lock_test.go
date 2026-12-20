@@ -208,9 +208,7 @@ func Test_writeLock(t *testing.T) {
 		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
 		require.NoError(t, err)
 		assert.Equal(t, lockSound, string(got))
-		entries, err := os.ReadDir(filepath.Join(root, candidateDir))
-		require.NoError(t, err)
-		assert.Empty(t, entries)
+		assert.Empty(t, candidates(t, root))
 	})
 
 	t.Run("lock が無くても候補を作れる", func(t *testing.T) {
@@ -252,9 +250,7 @@ func Test_writeLock(t *testing.T) {
 				got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
 				require.NoError(t, err)
 				assert.Equal(t, "old\n", string(got))
-				entries, err := os.ReadDir(filepath.Join(root, candidateDir))
-				require.NoError(t, err)
-				assert.Empty(t, entries)
+				assert.Empty(t, candidates(t, root))
 			})
 		}
 	})
@@ -309,33 +305,37 @@ func Test_unchanged(t *testing.T) {
 	require.ErrorIs(t, unchanged(filepath.Join(dir, "none"), []byte("x")), errLockStale, "在ったはずのファイルが無い")
 }
 
-func Test_strayMise(t *testing.T) {
+func Test_lockExclusive(t *testing.T) {
 	t.Parallel()
+	p := filepath.Join(t.TempDir(), "a.lock")
 
-	for name, line := range map[string]string{
-		"MISE_LOCKED の付いた呼び出し": `MISE_LOCKED=1 mise install "a@1"`,
-		"command -v mise":      `command -v mise >/dev/null 2>&1 || { echo "mise が要ります"; exit 1; }`,
-		"引用符の中の mise":          `echo "mise install を走らせます"`,
-		"reshim":               `mise reshim`,
-	} {
-		t.Run(name+"は空を返す", func(t *testing.T) {
-			t.Parallel()
+	unlock, err := lockExclusive(p)
+	require.NoError(t, err)
+	_, err = lockExclusive(p)
+	require.ErrorIs(t, err, errLockBusy, "持っている間は取れない")
+	unlock()
+	again, err := lockExclusive(p)
+	require.NoError(t, err, "外したら取れる")
+	again()
 
-			assert.Empty(t, strayMise(line))
-		})
-	}
+	_, err = lockExclusive(filepath.Join(t.TempDir(), "none", "a.lock"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
 
-	for name, line := range map[string]string{
-		"command の後の mise": `command mise install "a@1"`,
-		"env の後の mise":     `env mise i "a@1"`,
-		"exec の後の mise":    `exec mise install "a@1"`,
-	} {
-		t.Run(name+"は理由を返す", func(t *testing.T) {
-			t.Parallel()
+func Test_writeLock_busy(t *testing.T) {
+	t.Parallel()
+	root := lockRepo(t, lockMise, "old\n")
+	require.NoError(t, os.MkdirAll(filepath.Join(root, candidateDir), 0o700))
+	abs, err := filepath.Abs(filepath.Join(root, candidateDir, "mise-lock.lock"))
+	require.NoError(t, err)
+	unlock, err := lockExclusive(abs)
+	require.NoError(t, err)
+	t.Cleanup(unlock)
+	f := tooltest.New(t)
 
-			assert.Contains(t, strayMise(line), "読めない語")
-		})
-	}
+	require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockBusy)
+
+	assert.Nil(t, f.Calls(), "mise lock を起動しない")
 }
 
 func Test_copyFile(t *testing.T) {
@@ -778,11 +778,25 @@ const soundAction = "" +
 	"      run: |\n" +
 	"        mise install $TOOLS\n"
 
+// candidates は、root の tmp の下に残った候補のディレクトリの名前。排他の印のファイルは数えない。
+func candidates(t *testing.T, root string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, candidateDir))
+	require.NoError(t, err)
+	var dirs []string
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, e.Name())
+		}
+	}
+	return dirs
+}
+
 // passVerify は署名の照合を通す。署名の照合そのものは signature_test.go が持つ。
 func passVerify(string, io.Writer) error { return nil }
 
 // soundHostToolsMake は、3つの道具を MISE_LOCKED で入れる host-tools.mk。
-const soundHostToolsMake = "host-tools-install:\n\t@command -v mise >/dev/null 2>&1 \\\n\t\t|| { echo \"mise が要ります\"; exit 1; }\n\t@MISE_LOCKED=1 mise install \"a@1\"\n\t@MISE_LOCKED=1 mise install \"b@1\"\n\t@MISE_LOCKED=1 mise install \"c@1\"\n\t@mise reshim\n"
+const soundHostToolsMake = "host-tools-install:\n\t@command -v mise >/dev/null 2>&1 \\\n\t\t|| { echo \"mise が要ります\"; exit 1; }\n\t@MISE_LOCKED=1 mise install \"a@1\"\n\t@MISE_LOCKED=1 mise install \"b@1\"\n\t@MISE_LOCKED=1 mise install \"c@1\"\n\t@mise reshim\n\t@echo \"入れました\"\n"
 
 const soundToolsDockerfile = "# MISE_LOCKED=0 はコメント\nENV A=1 \\\n    MISE_LOCKED=1\nRUN mise install x\n"
 
@@ -990,24 +1004,16 @@ func Test_orphanEntries(t *testing.T) {
 func Test_lockedMakefile(t *testing.T) {
 	t.Parallel()
 
-	t.Run("道具を入れる mise の呼び出しがどれも MISE_LOCKED=1 を持てば空を返す", func(t *testing.T) {
+	t.Run("道具を入れる行がどれも MISE_LOCKED=1 の mise install なら空を返す", func(t *testing.T) {
 		t.Parallel()
 
 		assert.Empty(t, lockedMakefile([]byte(soundHostToolsMake)))
 	})
 
-	t.Run("reshim と --version は数えない", func(t *testing.T) {
+	t.Run("ほかの target と、レシピの外（コメント・変数の行）は mise を呼ばなければ見ない", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Empty(t, lockedMakefile([]byte("x:\n\t@mise --version\n\t@MISE_LOCKED=1 mise install \"a@1\"\n\t@mise reshim\n")))
-	})
-
-	t.Run("継続行を1行に読み、その中の呼び出しも見る", func(t *testing.T) {
-		t.Parallel()
-
-		got := lockedMakefile([]byte("x:\n\t@MISE_LOCKED=1 mise install \"a@1\" \\\n\t\t&& mise install \"b@1\"\n"))
-
-		assert.Contains(t, got, "mise install")
+		assert.Empty(t, lockedMakefile([]byte("## mise install は MISE_LOCKED で\nV = mise install x\nother:\n\t@echo x\n"+soundHostToolsMake)))
 	})
 
 	t.Run("壊れた形は理由を返す", func(t *testing.T) {
@@ -1015,16 +1021,18 @@ func Test_lockedMakefile(t *testing.T) {
 		tests := []struct {
 			name, content, want string
 		}{
-			{"1行だけ付け忘れた", strings.Replace(soundHostToolsMake, "\t@MISE_LOCKED=1 mise install \"b@1\"", "\t@mise install \"b@1\"", 1), "MISE_LOCKED=1 を持ちません"},
-			{"代入を別の行へ移した", "x:\n\t@MISE_LOCKED=1 true\n\t@mise install \"a@1\"\n", "MISE_LOCKED=1 を持ちません"},
-			{"export で別に書き換える", "x:\n\texport MISE_LOCKED=0; MISE_LOCKED=1 mise install \"a@1\"\n", "合いません"},
-			{"値が 1 でない", "x:\n\t@MISE_LOCKED=0 mise install \"a@1\"\n", "MISE_LOCKED が 0"},
-			{"代入が2つ", "x:\n\t@MISE_LOCKED=1 MISE_LOCKED=1 mise install \"a@1\"\n", "2 件"},
-			{"保護の無い install を足した", soundHostToolsMake + "\t@mise install \"d@1\"\n", "MISE_LOCKED=1 を持ちません"},
-			{"; の後の呼び出し", "x:\n\t@MISE_LOCKED=1 mise install \"a@1\"; mise use \"b@1\"\n", "mise use"},
-			{"道具を入れる呼び出しが無い", "x:\n\t@mise reshim\n", "ありません"},
+			{"1行だけ付け忘れた", strings.Replace(soundHostToolsMake, "\t@MISE_LOCKED=1 mise install \"b@1\"", "\t@mise install \"b@1\"", 1), "読めない行"},
+			{"代入を別の行へ移した", "host-tools-install:\n\t@MISE_LOCKED=1 true\n\t@mise install \"a@1\"\n", "読めない行"},
+			{"export で書き換える", "host-tools-install:\n\texport MISE_LOCKED=0; MISE_LOCKED=1 mise install \"a@1\"\n", "読めない行"},
+			{"値が 1 でない", "host-tools-install:\n\t@MISE_LOCKED=0 mise install \"a@1\"\n", "読めない行"},
+			{"保護の無い install を足した", soundHostToolsMake + "\t@mise install \"d@1\"\n", "読めない行"},
+			{"; で別の呼び出しを続ける", "host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a@1\"; mise use \"b@1\"\n", "読めない行"},
+			{"command で包む", strings.Replace(soundHostToolsMake, "\t@MISE_LOCKED=1 mise install \"b@1\"", "\t@command mise install \"b@1\"", 1), "読めない行"},
+			{"引用符の中のシェルで入れる", strings.Replace(soundHostToolsMake, "\t@MISE_LOCKED=1 mise install \"b@1\"", "\t@sh -c \"mise install b@1\"", 1), "読めない行"},
+			{"継続行の中の呼び出し", "host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a@1\" \\\n\t\t&& mise install \"b@1\"\n", "読めない行"},
+			{"ほかの target で mise を呼ぶ", soundHostToolsMake + "other:\n\t@mise install \"d@1\"\n", "ほかの target"},
+			{"道具を入れる行が無い", "host-tools-install:\n\t@mise reshim\n", "ありません"},
 			{"空", "", "ありません"},
-			{"command で包んで数えから外した", strings.Replace(soundHostToolsMake, "\t@MISE_LOCKED=1 mise install \"b@1\"", "\t@command mise install \"b@1\"", 1), "読めない語"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -1033,12 +1041,6 @@ func Test_lockedMakefile(t *testing.T) {
 				assert.Contains(t, lockedMakefile([]byte(tt.content)), tt.want)
 			})
 		}
-	})
-
-	t.Run("レシピの外（コメント・変数の行）の語は数えない", func(t *testing.T) {
-		t.Parallel()
-
-		assert.Empty(t, lockedMakefile([]byte("## mise install は MISE_LOCKED で\nV = mise install x\nx:\n\t@MISE_LOCKED=1 mise install \"a@1\"\n")))
 	})
 }
 
@@ -1058,7 +1060,7 @@ func Test_checkLockedInstalls_hostTools(t *testing.T) {
 	t.Run("host-tools.mk だけが外れれば errLock で、host-tools.mk だけを名指す", func(t *testing.T) {
 		t.Parallel()
 
-		err := checkLockedInstalls(write(t, "x:\n\t@mise install \"a@1\"\n"))
+		err := checkLockedInstalls(write(t, "host-tools-install:\n\t@mise install \"a@1\"\n"))
 
 		require.ErrorIs(t, err, errLock)
 		assert.Contains(t, err.Error(), hostToolsMake)
