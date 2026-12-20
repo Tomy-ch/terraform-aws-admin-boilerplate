@@ -4,7 +4,7 @@
 
 ## 解決する問題
 
-Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS Foundations Benchmark には、resource ではなくアカウントかアカウント×リージョンを単位に評価するコントロールがある。対応する設定はアカウントかリージョンに1つしか置けず、2つの宣言は互いに上書きする。このユースケースは、それらの設定の唯一の持ち主として、7つのアカウント（`docs/v1.0-plan/scope.md` 第10.1節）に同じ値で置く。
+Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS Foundations Benchmark には、resource ではなくアカウントかアカウント×リージョンを単位に評価するコントロールがある。対応する設定はアカウントかリージョンに1つしか置けず、2つの宣言は互いに上書きする。このユースケースは、それらの設定の唯一の持ち主として、6つのアカウント（`docs/v1.0-plan/scope.md` 第10.1節）に同じ値で置く。
 
 ## 実行形態とネットワーク境界
 
@@ -53,7 +53,7 @@ service-linked role は、Config のものだけを持つ（[account-baseline/AD
 
 supported:
 
-- 7つのアカウントの workload root から1つずつ呼ぶ構成
+- 6つのアカウントの workload root から1つずつ呼ぶ構成
 - aws の partition の、既定で有効な17のリージョンだけが有効なアカウント
 - `admin` で password policy と ECR の registry のスキャンの設定を置かない構成
 - Inspector の ECR のスキャンが有効になった後に、メンバーの workload root を apply する順序（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md) 決定4）
