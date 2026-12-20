@@ -26,6 +26,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
+	"terraform-aws-boilerplate/scripts/lib/mdscan"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -54,9 +55,10 @@ var (
 	// candidateRe は、印の候補。正規の印より広く拾い、綴りを誤った印を markerRe との差で落とす。
 	candidateRe = regexp.MustCompile(`(?i)<!--.*(BEGIN|END)_?MAKE`)
 	markerRe    = regexp.MustCompile(`^<!-- (BEGIN|END)_MAKE_TARGETS (\.|(?:[a-z0-9-]+/)+) -->$`)
-	headingRe   = regexp.MustCompile(`^(#{1,6}) (.*)$`)
+	// headingRe は ATX の見出し。CommonMark と同じく、行頭の空白3つまでの字下げ、本文の無い見出し、閉じの `#` の並びを認める。
+	headingRe   = regexp.MustCompile(`^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$`)
 	dirKeyRe    = regexp.MustCompile("^`((?:[a-z0-9-]+/)+)`$")
-	rowRe       = regexp.MustCompile("^\\| `[a-zA-Z0-9_-]+` \\| .* \\|$")
+	nameCellRe  = regexp.MustCompile("^ `[a-zA-Z0-9_-]+` $")
 	cellEscaper = strings.NewReplacer("|", `\|`, "<", "&lt;", ">", "&gt;")
 )
 
@@ -185,7 +187,8 @@ func headingKey(text string) string {
 
 // findRegions は、README の全体の印を検め、生成区間を現れた順に返します。
 //
-// 印の候補が markerRe に当たらなければ errMarker。次は errRegion で拒む —— 「領域ごとの節」の外の印、
+// 印の候補は見出しの行も含むすべての行で探し、markerRe に当たらないか、コードフェンスの中にあれば errMarker。
+// 見出しはコードフェンスの外の行だけを数える。次は errRegion で拒む —— 「領域ごとの節」の外の印、
 // 印のディレクトリと囲む `###` の見出しが対応しない区間（区間の入れ替え）、`###` の見出しをまたぐ対、
 // 入れ子、対の欠け、同じディレクトリの2つ目の区間、中身が空でも生成の形の表1つでもない区間（END が
 // 人の散文を巻き込んだもの）。区間が1つも無ければ errNoRegions。
@@ -195,9 +198,18 @@ func findRegions(lines []string) ([]region, error) {
 	inArea := false
 	sectionKey := ""
 	var open *region
+	var blocks mdscan.Blocks
 
 	for i, l := range lines {
-		if m := headingRe.FindStringSubmatch(l); m != nil && len(m[1]) <= 3 {
+		fenced := blocks.Next(l)
+		candidate := candidateRe.MatchString(l)
+		if candidate && fenced {
+			return nil, xerrors.Wrapf(errMarker, "%d 行目: 印の候補がコードフェンスの中にあります: %q", i+1, l)
+		}
+		if m := headingRe.FindStringSubmatch(l); m != nil && !fenced && len(m[1]) <= 3 {
+			if candidate {
+				return nil, xerrors.Wrapf(errMarker, "%d 行目: 印の候補が見出しの行にあります: %q", i+1, l)
+			}
 			if open != nil {
 				return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が見出しをまたいでいます", i+1, open.key)
 			}
@@ -211,7 +223,7 @@ func findRegions(lines []string) ([]region, error) {
 
 			continue
 		}
-		if !candidateRe.MatchString(l) {
+		if !candidate {
 			continue
 		}
 		m := markerRe.FindStringSubmatch(l)
@@ -269,12 +281,37 @@ func generatedShape(key string, body []string) error {
 		return xerrors.Wrapf(errRegion, "区間 %s の中身が生成した表の見出しで始まりません", key)
 	}
 	for _, r := range rows[2:] {
-		if !rowRe.MatchString(r) {
+		cells := splitRow(r)
+		if len(cells) != 4 || cells[0] != "" || cells[3] != "" || !nameCellRe.MatchString(cells[1]) ||
+			len(cells[2]) < 2 || cells[2][0] != ' ' || cells[2][len(cells[2])-1] != ' ' {
 			return xerrors.Wrapf(errRegion, "区間 %s の中に生成した形でない行があります: %q", key, r)
 		}
 	}
 
 	return nil
+}
+
+// splitRow は、表の行を、escape されていない `|` で分けます。奇数個の `\` が前に続く `|` は中身として残す。
+// 生成した行は、先頭と末尾の空の要素を含めてちょうど4つに分かれる。
+func splitRow(line string) []string {
+	var cells []string
+	start := 0
+	for i := 0; i < len(line); i++ {
+		if line[i] != '|' {
+			continue
+		}
+		backslashes := 0
+		for j := i - 1; j >= 0 && line[j] == '\\'; j-- {
+			backslashes++
+		}
+		if backslashes%2 == 1 {
+			continue
+		}
+		cells = append(cells, line[start:i])
+		start = i + 1
+	}
+
+	return append(cells, line[start:])
 }
 
 // renderTable は、区間の中身（前後の空行・見出し行・区切り行・宣言の行）を、渡された順で返します。

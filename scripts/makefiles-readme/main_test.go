@@ -140,6 +140,22 @@ func Test_run(t *testing.T) {
 			"  \x1b[36mroot-b                  \x1b[0m 直下 B\n", out.String())
 	})
 
+	t.Run("help は宣言の文字列から、2つ目の ` ## ` の後ろも、`\\` で継続した行も含めて説明の全体を出す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{
+			"Makefile":        "include .makefiles/a.mk\n",
+			".makefiles/a.mk": ".PHONY: demo ## 前半 ## 後半\n.PHONY: wrap ## 前半 \\\n\t後半\n",
+		})
+		var out bytes.Buffer
+
+		require.NoError(t, run([]string{"help"}, root, &out))
+		// 旧の help のレシピは、demo を「前半」、wrap を「前半 \」と出していた。
+		assert.Equal(t, ""+
+			"  \x1b[36mdemo                    \x1b[0m 前半 ## 後半\n"+
+			"  \x1b[36mwrap                    \x1b[0m 前半 後半\n", out.String())
+	})
+
 	t.Run("help は README の区間が壊れていても宣言だけで出す", func(t *testing.T) {
 		t.Parallel()
 		root := soundTree(t, "<!-- BEGIN_MAKE_TARGET docker/ -->\n")
@@ -252,6 +268,16 @@ func Test_run(t *testing.T) {
 				"<!-- END_MAKE_TARGETS docker/ -->\n", "", 1),
 				"Go の散文。\n", "Go の散文。\n<!-- END_MAKE_TARGETS docker/ -->\n", 1),
 			want: errRegion,
+		},
+		{
+			name:   "手で3つ目の列を足した行は errRegion",
+			readme: strings.Replace(appliedReadme, "| `go-test` | Go のテスト |", "| `go-test` | Go のテスト | 注記 |", 1),
+			want:   errRegion,
+		},
+		{
+			name:   "コードフェンスの中の印は errMarker",
+			readme: appliedReadme + "\n```markdown\n<!-- BEGIN_MAKE_TARGETS . -->\n<!-- END_MAKE_TARGETS . -->\n```\n",
+			want:   errMarker,
 		},
 		{
 			name: "END が後ろの散文を巻き込めば errRegion",
@@ -423,6 +449,29 @@ func Test_findRegions(t *testing.T) {
 		}, got)
 	})
 
+	t.Run("コードフェンスの中の見出しは節を区切らない", func(t *testing.T) {
+		t.Parallel()
+		for _, fence := range []string{"```", "~~~"} {
+			lines := strings.Split("## 領域ごとの節\n### 補足\n\n"+fence+"\n### `go/`\n## 領域ごとの節\n"+fence+"\n\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
+			_, err := findRegions(lines)
+			require.ErrorIs(t, err, errRegion, fence)
+
+			lines = strings.Split("## 領域ごとの節\n### `go/`\n\n"+fence+"\n### 補足\n# 別\n"+fence+"\n\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
+			got, err := findRegions(lines)
+			require.NoError(t, err, fence)
+			assert.Equal(t, []region{{key: "go/", begin: 8, end: 9}}, got, fence)
+		}
+	})
+
+	t.Run("空白で字下げした `###` の見出しも節を区切る", func(t *testing.T) {
+		t.Parallel()
+		lines := strings.Split("## 領域ごとの節\n### 補足\n   ### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
+
+		got, err := findRegions(lines)
+		require.NoError(t, err)
+		assert.Equal(t, []region{{key: "go/", begin: 3, end: 4}}, got)
+	})
+
 	t.Run("`####` の見出しは節を区切らない", func(t *testing.T) {
 		t.Parallel()
 		lines := strings.Split("## 領域ごとの節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n#### 小見出し\n", "\n")
@@ -456,6 +505,41 @@ func Test_findRegions(t *testing.T) {
 			want:  errRegion,
 		},
 		{name: "中身が生成の形でない区間は errRegion", input: "## 領域ごとの節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n散文\n<!-- END_MAKE_TARGETS go/ -->\n", want: errRegion},
+		{
+			name:  "空白で字下げした `###` の見出しの後の区間は、前の節ではなくその見出しの節として errRegion",
+			input: "## 領域ごとの節\n### `go/`\n   ### 補足\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n",
+			want:  errRegion,
+		},
+		{
+			name:  "空白で字下げした `##` の見出しは「領域ごとの節」を閉じ、後の区間は errRegion",
+			input: "## 領域ごとの節\n  ## 別の節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n",
+			want:  errRegion,
+		},
+		{
+			name:  "閉じの `#` を持つ見出しの後の区間は、その見出しの節として errRegion",
+			input: "## 領域ごとの節\n### `go/`\n### 補足 ###\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n",
+			want:  errRegion,
+		},
+		{
+			name:  "見出しの行の綴りの誤りの印は errMarker",
+			input: "## 領域ごとの節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n### 補足 <!-- BEGIN_MAKE_TARGET go/ -->\n",
+			want:  errMarker,
+		},
+		{
+			name:  "見出しの行の正規の形の印も errMarker",
+			input: "## 領域ごとの節\n### `go/` <!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n",
+			want:  errMarker,
+		},
+		{
+			name:  "``` のコードフェンスの中の印は errMarker",
+			input: "## 領域ごとの節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n\n```markdown\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n```\n",
+			want:  errMarker,
+		},
+		{
+			name:  "~~~ のコードフェンスの中の印は errMarker",
+			input: "## 領域ごとの節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n\n~~~\n<!-- BEGIN_MAKE_TARGET go/ -->\n~~~\n",
+			want:  errMarker,
+		},
 	}
 	for _, tc := range failures {
 		t.Run(tc.name, func(t *testing.T) {
@@ -478,6 +562,7 @@ func Test_generatedShape(t *testing.T) {
 		{name: "空行だけ", body: []string{"", "  "}},
 		{name: "前後に空行のある表", body: []string{"", tableHeader, tableSep, "| `a` | 説明 |", "| `b-c_1` |  |", ""}},
 		{name: "行の無い表", body: []string{tableHeader, tableSep}},
+		{name: "説明に escape した `\\|` を持つ行", body: []string{tableHeader, tableSep, "| `a` | 固定（MODE=&lt;a\\|b&gt;） |"}},
 	}
 	for _, tc := range oks {
 		t.Run(tc.name+"は通す", func(t *testing.T) {
@@ -499,12 +584,40 @@ func Test_generatedShape(t *testing.T) {
 		{name: "表の中の空行", body: []string{tableHeader, tableSep, "", "| `a` | 説明 |"}},
 		{name: "2つ目の表", body: []string{tableHeader, tableSep, "| `a` | 説明 |", tableHeader, tableSep}},
 		{name: "名前をバッククォートで囲まない行", body: []string{tableHeader, tableSep, "| a | 説明 |"}},
+		{name: "手で足した3つ目の列", body: []string{tableHeader, tableSep, "| `go-test` | Go のテスト | 注記 |"}},
+		{name: "escape しない `|` を説明に持つ行", body: []string{tableHeader, tableSep, "| `a` | x | y |"}},
+		{name: "`\\\\|` で escape が打ち消された `|` を持つ行", body: []string{tableHeader, tableSep, "| `a` | x\\\\| y |"}},
+		{name: "末尾の `|` の無い行", body: []string{tableHeader, tableSep, "| `a` | 説明"}},
+		{name: "説明のセルの前後に空白の無い行", body: []string{tableHeader, tableSep, "| `a` |説明|"}},
 	}
 	for _, tc := range failures {
 		t.Run(tc.name+"は errRegion", func(t *testing.T) {
 			t.Parallel()
 
 			require.ErrorIs(t, generatedShape("go/", tc.body), errRegion)
+		})
+	}
+}
+
+func Test_splitRow(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		line string
+		want []string
+	}{
+		{name: "生成した行は先頭と末尾の空の要素を含めて4つ", line: "| `a` | 説明 |", want: []string{"", " `a` ", " 説明 ", ""}},
+		{name: "`\\|` は中身として残す", line: "| `a` | x\\|y |", want: []string{"", " `a` ", " x\\|y ", ""}},
+		{name: "`\\\\|` は境界にする", line: "| `a` | x\\\\|y |", want: []string{"", " `a` ", " x\\\\", "y ", ""}},
+		{name: "3つ目の列は5つに分かれる", line: "| `a` | x | y |", want: []string{"", " `a` ", " x ", " y ", ""}},
+		{name: "`|` の無い行は1つ", line: "散文", want: []string{"散文"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, splitRow(tc.line))
 		})
 	}
 }
