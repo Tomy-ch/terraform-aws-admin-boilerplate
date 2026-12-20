@@ -966,7 +966,7 @@ Go には `min-release-age` に相当するものが無い。`go get` に「新�
 
 AWS CLI の配布元は照合値を公開しないので、`mise.lock` の AWS CLI の照合値は、lock を作るときに mise が
 配布物から計算した値である。Linux の zip には配布元が PGP の署名を出すので、`aws-cli-signature.yaml` は
-その照合値が、配布元の鍵（`scripts/versions/awscli-team.gpg`。指紋は `scripts/versions` の宣言）で署名を
+その照合値が、配布元の鍵（`scripts/versions/awscli-team.hex`。指紋は `scripts/versions` の宣言）で署名を
 照らした配布物の値であることを確かめる（[ADR-0503](../../docs/adr/0503-tool-execution-form.md) 決定2）。
 
 Pull Request で走るのは、照合の入力（`mise.lock`・`mise.toml`、鍵、照合の実装とその依存、起動の定義）に
