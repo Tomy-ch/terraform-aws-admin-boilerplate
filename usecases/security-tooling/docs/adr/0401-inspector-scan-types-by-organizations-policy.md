@@ -74,7 +74,7 @@ repository-wide/ADR-0207 決定11 の記録。
 - 影響
   - security: 点検の間のほかは、EC2・ECR・Lambda の脆弱性の走査が無い。`image-registry` の registry の走査（image-registry/ADR-0301）も止まる
   - availability: 影響しない
-  - cost: policy が持つ scan type の、付け先の下のアカウントの課金は、点検の間に限られる。Code Security・AMI と、管理アカウント（決定6）の課金は、この切り替えで止まらない
+  - cost: policy が持つ scan type の、付け先の下のアカウントの、使うリージョンの課金は、点検の間に限られる。Code Security・AMI と、管理アカウント（決定6）と、使うリージョンの外の課金は、この切り替えで止まらない
   - 止めた間と戻した後の、ECR の registry のスキャンの設定（account-baseline/ADR-0104）の値は、保証しない
   - 新しいメンバーのアカウントの workload root の最初の apply は、点検の間に行う（account-baseline/ADR-0104 決定4 の前提が、止める間は成り立たない）
 - 代替案
