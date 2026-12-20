@@ -1,0 +1,270 @@
+package plan.env_deployment_identity_plan_reads_test
+
+import data.plan.env_deployment_identity_plan_reads as p
+
+prefix := "module.deployment_identity.module.github_oidc"
+
+pkg := "plan.env_deployment_identity_plan_reads"
+
+roots := ["env-a-identity", "env-b-identity"]
+
+env_roots := {
+	"env-a-identity": {"dir": "env/a/identity", "namespaces": ["plan.env_guardduty_wiring", pkg]},
+	"env-b-identity": {"dir": "env/b/identity", "namespaces": ["plan.env_guardduty_wiring", pkg]},
+}
+
+root_values := {
+	"env-a-identity": {"partition": "aws", "region": "ap-northeast-1", "account_id": "111111111111", "env": "a"},
+	"env-b-identity": {"partition": "aws", "region": "ap-northeast-1", "account_id": "222222222222", "env": "b"},
+}
+
+inline_address := "aws_iam_role_policy.this[\"plan\"]"
+
+managed_address := "aws_iam_policy.read[0]"
+
+state_resources := ["arn:{partition}:s3:::tabp-{env}-tfstate-{account_id}-{region}-an/identity/terraform.tfstate"]
+
+state_statement := {"address": inline_address, "sid": "ReadState", "roots": roots, "actions": ["s3:GetObject"], "resources": state_resources, "condition": null}
+
+folder_statement := {
+	"address": managed_address, "sid": "ReadFolders", "roots": ["env-a-identity"], "actions": ["s3:GetObject", "s3:GetObjectTagging"],
+	"resources": ["arn:{partition}:s3:::tabp-{env}-gd-{account_id}/AWSLogs/*/"],
+	"condition": {"StringEquals": {"s3:ResourceAccount": "{account_id}"}},
+}
+
+reads := {
+	"roots": roots,
+	"policies": {
+		inline_address: [{"roots": roots, "actions": ["s3:GetObject", "s3:PutObject", "iam:GetRole"]}],
+		managed_address: [{"roots": ["env-a-identity"], "actions": ["s3:GetObject", "s3:GetObjectTagging", "sns:GetTopicAttributes"]}],
+	},
+	"data_actions": ["s3:GetObject", "logs:GetLogEvents"],
+	"data_statements": [state_statement, folder_statement],
+}
+
+decl_of(r) := {
+	"plan_format_version": "1.2",
+	"env_mock_roots": env_roots,
+	"deployment_identity_wildcard_allows": {"root_values": root_values},
+	"deployment_identity": {"plan_role": {"policy": sprintf("%s.%s", [prefix, inline_address]), "managed_policies": [sprintf("%s.%s", [prefix, managed_address])]}},
+	"deployment_identity_plan_reads": r,
+}
+
+replacing(key, value) := object.union(object.remove(reads, [key]), {key: value})
+
+doc(statements) := json.marshal({"Version": "2012-10-17", "Statement": statements})
+
+rc(address, type, statements) := {"address": sprintf("%s.%s", [prefix, address]), "type": type, "change": {"actions": ["create"], "after": {"policy": doc(statements)}, "after_unknown": {}}}
+
+file(root, rcs) := {"path": sprintf("tmp/tf-policy/env/inputs/%s.json", [root]), "contents": {"plan_format_version": "1.2", "resource_changes": rcs}}
+
+state(account, env) := {"Sid": "ReadState", "Effect": "Allow", "Action": "s3:GetObject", "Resource": sprintf("arn:aws:s3:::tabp-%s-tfstate-%s-ap-northeast-1-an/identity/terraform.tfstate", [env, account])}
+
+write_output := {"Sid": "WritePlanOutput", "Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::tabp-a-tfplan/pr/*"}
+
+get_role := {"Sid": "ReadRoles", "Effect": "Allow", "Action": ["iam:GetRole"], "Resource": "*"}
+
+folders := {"Sid": "ReadFolders", "Effect": "Allow", "Action": ["s3:GetObjectTagging", "s3:GetObject"], "Resource": ["arn:aws:s3:::tabp-a-gd-111111111111/AWSLogs/*/"], "Condition": {"StringEquals": {"s3:ResourceAccount": ["111111111111"]}}}
+
+topics := {"Sid": "ReadTopics", "Effect": "Allow", "Action": "sns:GetTopicAttributes", "Resource": "*"}
+
+log_denial := {"Sid": "DenyAll", "Effect": "Deny", "Action": "logs:GetLogEvents", "Resource": "*"}
+
+a_inline(statements) := rc(inline_address, "aws_iam_role_policy", statements)
+
+a_managed(statements) := rc(managed_address, "aws_iam_policy", statements)
+
+valid_a := [a_inline([state("111111111111", "a"), write_output, get_role, log_denial]), a_managed([folders, topics])]
+
+valid_b := [a_inline([state("222222222222", "b"), write_output, get_role])]
+
+valid := [file("env-a-identity", valid_a), file("env-b-identity", valid_b)]
+
+with_a(rcs) := [file("env-a-identity", rcs), file("env-b-identity", valid_b)]
+
+msgs_under(inp, r) := msgs if {
+	msgs := p.deny with input as inp with data.policy_plan as decl_of(r)
+}
+
+has(msgs, code) if {
+	some m in msgs
+	startswith(m, code)
+}
+
+# 宣言どおりなら落ちない。単要素の配列と文字列、Action の並びと大文字小文字、Deny の文は問わない。
+test_pass_declared if {
+	count(msgs_under(valid, reads)) == 0
+}
+
+# 退化した入力: 対象が数えられていることを、文と data の文の件数で確かめる。
+test_counts_documents_and_data_statements if {
+	count(p.documents) == 3 with input as valid with data.policy_plan as decl_of(reads)
+	count([a | some a in p.allow_statements; p.data_statement(a)]) == 3 with input as valid with data.policy_plan as decl_of(reads)
+}
+
+test_violation_decl_shape if {
+	every r in [
+		null,
+		object.remove(reads, ["data_actions"]),
+		object.union(reads, {"extra": 1}),
+		replacing("roots", []),
+		replacing("roots", ["env-c-identity"]),
+		replacing("policies", object.remove(reads.policies, [managed_address])),
+		replacing("policies", object.union(reads.policies, {"aws_iam_policy.other": [{"roots": roots, "actions": ["s3:ListBucket"]}]})),
+		replacing("policies", object.union(reads.policies, {inline_address: [{"roots": roots, "actions": ["s3:Get*"]}]})),
+		replacing("policies", object.union(reads.policies, {inline_address: [{"roots": roots, "actions": ["s3:GetObject", "S3:GETOBJECT"]}]})),
+		replacing("policies", object.union(reads.policies, {inline_address: [{"roots": roots, "actions": ["s3:GetObject"]}, {"roots": ["env-a-identity"], "actions": ["s3:PutObject"]}]})),
+		replacing("policies", object.union(reads.policies, {inline_address: []})),
+		replacing("data_actions", ["s3:GetObject", "s3:getobject"]),
+		replacing("data_statements", [object.union(state_statement, {"actions": ["iam:GetRole"]})]),
+		replacing("data_statements", [object.union(state_statement, {"address": "aws_iam_policy.other"})]),
+		replacing("data_statements", [object.union(state_statement, {"sid": ""})]),
+		replacing("data_statements", [object.union(state_statement, {"condition": {}})]),
+		replacing("data_statements", [object.union(state_statement, {"condition": {"StringEquals": {"k": 1}}})]),
+		replacing("data_statements", [object.remove(state_statement, ["condition"])]),
+	] {
+		has(msgs_under(valid, r), "[PLAN-PREAD-00]")
+	}
+}
+
+# env_mock_roots への配線と root_values が無い root は宣言できない。
+test_violation_root_not_wired if {
+	d := object.union(object.remove(decl_of(reads), ["env_mock_roots"]), {"env_mock_roots": {"env-a-identity": env_roots["env-a-identity"], "env-b-identity": {"dir": "env/b/identity", "namespaces": ["plan.env_guardduty_wiring"]}}})
+	has(p.deny, "[PLAN-PREAD-00]") with input as valid with data.policy_plan as d
+	e := object.union(object.remove(decl_of(reads), ["deployment_identity_wildcard_allows"]), {"deployment_identity_wildcard_allows": {"root_values": {"env-a-identity": root_values["env-a-identity"]}}})
+	has(p.deny, "[PLAN-PREAD-00]") with input as valid with data.policy_plan as e
+}
+
+test_violation_input_count if {
+	has(msgs_under([file("env-a-identity", valid_a)], reads), "[PLAN-PREAD-00] identity root env-b-identity の入力が 0 件です")
+	has(msgs_under(array.concat(valid, [file("env-b-identity", valid_b)]), reads), "[PLAN-PREAD-00] identity root env-b-identity の入力が 2 件です")
+}
+
+test_violation_unreadable_document if {
+	unknown := object.union(object.remove(a_managed([]), ["change"]), {"change": {"actions": ["create"], "after": {"policy": null}}})
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), unknown]), reads), "[PLAN-PREAD-00]")
+	no_after := object.union(object.remove(a_managed([]), ["change"]), {"change": {"actions": ["create"]}})
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), no_after]), reads), "[PLAN-PREAD-00]")
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([])]), reads), "[PLAN-PREAD-00]")
+}
+
+# 宣言に無い Action は落ちる。宣言済みの Action でも、その root の集合に無ければ落ちる。
+test_violation_undeclared_action if {
+	extra := object.union(topics, {"Sid": "ReadLogs", "Action": "logs:GetLogEvents"})
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([folders, topics, extra])]), reads), "[PLAN-PREAD-01] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の Action logs:getlogevents")
+	b_topics := [file("env-a-identity", valid_a), file("env-b-identity", array.concat(valid_b, [a_managed([topics])]))]
+	has(msgs_under(b_topics, reads), "[PLAN-PREAD-01] tmp/tf-policy/env/inputs/env-b-identity.json: aws_iam_policy.read[0] の Action sns:gettopicattributes")
+}
+
+test_violation_not_action_or_unreadable_action if {
+	every s in [
+		{"Sid": "X", "Effect": "Allow", "NotAction": "iam:CreateRole", "Resource": "*"},
+		{"Sid": "X", "Effect": "Allow", "Action": ["iam:GetRole", 1], "Resource": "*"},
+		{"Sid": "X", "Effect": "Allow", "Action": [], "Resource": "*"},
+		{"Sid": "X", "Effect": "Allow", "Resource": "*"},
+	] {
+		has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role, s]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-01]")
+	}
+}
+
+# 宣言にあって使われない Action と、付かなくなった policy は落ちる。
+test_violation_unused_declaration if {
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([folders])]), reads), "[PLAN-PREAD-02] 宣言の aws_iam_policy.read[0] の Action sns:gettopicattributes が、root env-a-identity")
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role])]), reads), "[PLAN-PREAD-02] 宣言の aws_iam_policy.read[0] が、root env-a-identity の入力にありません")
+}
+
+# data の Action を持つ文は、宣言の組とちょうど一致しなければ落ちる。
+test_violation_data_statement_widened if {
+	every s in [
+		object.union(state("111111111111", "a"), {"Resource": ["arn:aws:s3:::tabp-a-tfstate-111111111111-ap-northeast-1-an/identity/terraform.tfstate", "arn:aws:s3:::tabp-b-tfstate-222222222222-ap-northeast-1-an/identity/terraform.tfstate"]}),
+		object.union(state("111111111111", "a"), {"Resource": "arn:aws:s3:::tabp-a-tfstate-111111111111-ap-northeast-1-an/*"}),
+		object.union(state("111111111111", "a"), {"Action": ["s3:GetObject", "iam:GetRole"]}),
+		object.union(state("111111111111", "a"), {"Condition": {"StringEquals": {"s3:ResourceAccount": "111111111111"}}}),
+		object.union(state("111111111111", "a"), {"Resource": []}),
+		object.remove(state("111111111111", "a"), ["Resource"]),
+		object.union(object.remove(state("111111111111", "a"), ["Resource"]), {"NotResource": "arn:aws:s3:::x/*"}),
+	] {
+		has(msgs_under(with_a([a_inline([s, write_output, get_role]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-03] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] の ReadState（root env-a-identity）")
+	}
+}
+
+# Condition を外す・値を変える・演算子を変える・キーを足すと落ちる。
+test_violation_data_statement_condition if {
+	every c in [
+		null,
+		{"StringEquals": {"s3:ResourceAccount": "222222222222"}},
+		{"StringLike": {"s3:ResourceAccount": "111111111111"}},
+		{"StringEquals": {"s3:ResourceAccount": ["111111111111", "222222222222"]}},
+		{"StringEquals": {"s3:ResourceAccount": "111111111111", "aws:PrincipalAccount": "111111111111"}},
+	] {
+		f := object.union(object.remove(folders, ["Condition"]), {k: v | some k, v in {"Condition": c}; v != null})
+		has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([f, topics])]), reads), "[PLAN-PREAD-03] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の ReadFolders（root env-a-identity）")
+	}
+}
+
+# folder を object 全体に広げると落ちる。
+test_violation_data_statement_folder_widened if {
+	f := object.union(folders, {"Resource": "arn:aws:s3:::tabp-a-gd-111111111111/*"})
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([f, topics])]), reads), "[PLAN-PREAD-03]")
+}
+
+# data の Action を、宣言の無い別の文や Sid の無い文で足すと落ちる。
+test_violation_undeclared_data_statement if {
+	other := object.union(state("111111111111", "a"), {"Sid": "ReadMore"})
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), other, write_output, get_role]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-03] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] の ReadMore は data を返す Action を持ちますが")
+	no_sid := object.remove(state("111111111111", "a"), ["Sid"])
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), no_sid, write_output, get_role]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-03] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] に、data を返す Action を持つ Sid の無い文があります")
+}
+
+# data_actions に挙げた Action は、いま使われていなくても、足された時点で文の宣言を求める。
+test_violation_new_data_action_requires_statement if {
+	logs := {"Sid": "ReadLogs", "Effect": "Allow", "Action": "logs:GetLogEvents", "Resource": "*"}
+	r := replacing("policies", object.union(reads.policies, {managed_address: [{"roots": ["env-a-identity"], "actions": ["s3:GetObject", "s3:GetObjectTagging", "sns:GetTopicAttributes", "logs:GetLogEvents"]}]}))
+	msgs := msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([folders, topics, logs])]), r)
+	has(msgs, "[PLAN-PREAD-03] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の ReadLogs は data を返す Action を持ちますが")
+	not has(msgs, "[PLAN-PREAD-01]")
+}
+
+# 宣言の data の文が入力に無いか、2つあれば落ちる。宣言の行の重なりも落ちる。
+test_violation_declared_data_statement_missing if {
+	has(msgs_under(with_a([a_inline([write_output, get_role]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-04] data_statements の aws_iam_role_policy.this[\"plan\"] の ReadState が、root env-a-identity")
+	twice := [file("env-a-identity", valid_a), file("env-b-identity", [a_inline([state("222222222222", "b"), state("222222222222", "b"), write_output, get_role])])]
+	has(msgs_under(twice, reads), "[PLAN-PREAD-04] data_statements の aws_iam_role_policy.this[\"plan\"] の ReadState が、root env-b-identity")
+	dup := replacing("data_statements", [state_statement, folder_statement, object.union(state_statement, {"roots": ["env-a-identity"]})])
+	has(msgs_under(valid, dup), "[PLAN-PREAD-04] data_statements に aws_iam_role_policy.this[\"plan\"] の ReadState の行が2つあります")
+}
+
+test_violation_unresolved_template if {
+	r := replacing("data_statements", [object.union(state_statement, {"resources": ["arn:{partition}:s3:::{bucket}/x"]}), folder_statement])
+	has(msgs_under(valid, r), "[PLAN-PREAD-04] data_statements の aws_iam_role_policy.this[\"plan\"] の ReadState の arn:{partition}:s3:::{bucket}/x を、root env-a-identity")
+	c := replacing("data_statements", [state_statement, object.union(folder_statement, {"condition": {"StringEquals": {"s3:ResourceAccount": "{owner}"}}})])
+	has(msgs_under(valid, c), "[PLAN-PREAD-04] data_statements の aws_iam_policy.read[0] の ReadFolders の {owner} を、root env-a-identity")
+}
+
+# 宣言の root の外の入力（workload root）は見ない。
+test_pass_other_roots_ignored if {
+	other := {"path": "tmp/tf-policy/env/inputs/env-security.json", "contents": {"plan_format_version": "1.2", "resource_changes": [a_inline([{"Sid": "X", "Effect": "Allow", "Action": "logs:GetLogEvents", "Resource": "*"}])]}}
+	count(msgs_under(array.concat(valid, [other]), reads)) == 0
+}
+
+# 消す policy の文書は数えない。
+test_pass_removed_policy_ignored if {
+	removed := object.union(object.remove(a_managed([]), ["change"]), {"change": {"actions": ["delete"], "after": null}})
+	b := [file("env-a-identity", valid_a), file("env-b-identity", array.concat(valid_b, [removed]))]
+	count(msgs_under(b, reads)) == 0
+}
+
+bootstrap_assume := {"Sid": "AssumeBootstrapRead", "Effect": "Allow", "Action": "sts:AssumeRole", "Resource": "arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read"}
+
+# 立ち上げの読み取りの role の引き受けは、宣言の集合の外に置く。ほかの Action と混ぜた文、別の role、文字列でない要素は外さない。
+test_bootstrap_read_assume_exempt if {
+	count(msgs_under(with_a(array.concat([a_inline([state("111111111111", "a"), write_output, get_role, bootstrap_assume])], [a_managed([folders, topics])])), reads)) == 0
+	every s in [
+		object.union(bootstrap_assume, {"Action": ["sts:AssumeRole", "iam:GetRole"]}),
+		object.union(bootstrap_assume, {"Action": ["sts:AssumeRole", 1]}),
+		object.union(bootstrap_assume, {"Resource": "arn:aws:iam::333333333333:role/OrganizationAccountAccessRole"}),
+		object.union(bootstrap_assume, {"Resource": "*"}),
+	] {
+		has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role, s]), a_managed([folders, topics])]), reads), "[PLAN-PREAD-01]")
+	}
+}
