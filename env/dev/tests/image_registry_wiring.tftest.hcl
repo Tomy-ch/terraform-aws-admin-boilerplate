@@ -57,13 +57,19 @@ run "wires_image_registry" {
   }
 
   assert {
-    condition     = output.image_registry_permissions_boundary_arns == { app = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry-app" }
-    error_message = "image-registry の論理名ごとの permissions boundary が tabp-dev-ci-boundary-image-registry-app の1つになっていません。"
+    condition     = output.image_registry_permissions_boundary_arns == { app = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry" }
+    error_message = "引き継ぐ論理名 app の push の role の permissions boundary が、共有の tabp-dev-ci-boundary-image-registry になっていません。"
   }
 
   assert {
     condition     = output.image_registry_permissions_boundary_arn == "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry"
     error_message = "image-registry の permissions_boundary_arn に渡す boundary が tabp-dev-ci-boundary-image-registry になっていません。"
+  }
+
+  # app は引き継ぐ論理名なので、鍵の ECR 経由の grant はサービス基盤の資源の role に許す（deployment-identity/ADR-0003 決定7）。
+  assert {
+    condition     = output.image_registry_manager_role_arn == "arn:aws:iam::111111111111:role/tabp-dev-ci-service-resource"
+    error_message = "image-registry の鍵の ECR 経由の grant を許す role が、サービス基盤の資源の role tabp-dev-ci-service-resource になっていません。"
   }
 }
 

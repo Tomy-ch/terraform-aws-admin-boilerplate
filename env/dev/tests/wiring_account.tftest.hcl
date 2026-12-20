@@ -46,8 +46,13 @@ run "boundary_arn_is_built_from_the_account_and_partition" {
   }
 
   assert {
-    condition     = output.image_registry_permissions_boundary_arns == { app = "arn:aws-cn:iam::222222222222:policy/tabp-dev-ci-boundary-image-registry-app" }
+    condition     = output.image_registry_permissions_boundary_arns == { app = "arn:aws-cn:iam::222222222222:policy/tabp-dev-ci-boundary-image-registry" }
     error_message = "論理名ごとの permissions boundary の ARN が、apply するアカウントと partition から組まれていません。"
+  }
+
+  assert {
+    condition     = output.image_registry_manager_role_arn == "arn:aws-cn:iam::222222222222:role/tabp-dev-ci-service-resource"
+    error_message = "鍵の ECR 経由の grant を許す role の ARN が、apply するアカウントと partition から組まれていません。"
   }
 
   assert {

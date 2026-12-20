@@ -35,7 +35,8 @@
           "env/dev/identity"
         ],
         "names": {
-          "image_registry_repositories": "name_list"
+          "image_registry_repositories": "name_list",
+          "image_registry_transferred_repositories": "name_list"
         }
       },
       {

@@ -50,9 +50,11 @@ run "sender" {
       github           = { owner = "Tomy-ch", owner_id = "182787471", repository = "terraform-aws-service-boilerplate", repository_id = "1494671082" }
       bucket_names     = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }
       key_alias_names  = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }
-      contract_version = "2"
+      contract_version = "3"
       state_keys       = ["service/terraform.tfstate"]
       registry_project = "tasbp"
+      # 引継ぎは identity root と同じ論理名にする（deployment-identity/ADR-0003 決定7）。
+      transfer = { key_id = "7e7e7e7e-12ab-34cd-56ef-1234567890ab", repositories = ["app"] }
     }
     service_state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
     project               = "tabp"
@@ -88,13 +90,13 @@ run "receiver_matches_the_sender" {
   }
 
   assert {
-    condition     = output.image_registry_permissions_boundary_arns == { for k in local.image_registry_repositories : k => run.sender.permissions_boundary_arns["image-registry-${k}"] }
-    error_message = "root が組んだ論理名ごとの permissions boundary の ARN が、deployment-identity の permissions_boundary_arns[\"image-registry-<論理名>\"] と一致しません。"
+    condition     = output.image_registry_permissions_boundary_arns == { for k in local.image_registry_repositories : k => contains(local.image_registry_transferred_repositories, k) ? run.sender.permissions_boundary_arns["image-registry"] : run.sender.permissions_boundary_arns["image-registry-${k}"] }
+    error_message = "root が組んだ論理名ごとの permissions boundary の ARN が、引き継ぐ論理名では deployment-identity の permissions_boundary_arns[\"image-registry\"] と、ほかでは permissions_boundary_arns[\"image-registry-<論理名>\"] と一致しません。"
   }
 
   assert {
-    condition     = output.image_registry_manager_role_arn == run.sender.apply_role_arn
-    error_message = "root が組んだ image-registry の鍵の管理の role の ARN が、deployment-identity の apply_role_arn と一致しません。"
+    condition     = output.image_registry_manager_role_arn == run.sender.service_role_arns["resource"]
+    error_message = "root が組んだ image-registry の鍵の ECR 経由の grant を許す role の ARN が、deployment-identity の service_role_arns[\"resource\"]（サービス基盤の資源の role）と一致しません。"
   }
 
   assert {
