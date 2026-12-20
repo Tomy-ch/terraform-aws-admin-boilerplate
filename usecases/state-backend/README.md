@@ -181,5 +181,5 @@ Policy Test（`make tf-policy`）は `reference/tests/policy-input.tftest.hcl` �
 
 ## 版
 
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` と `override_resource` の要求であり、実行して確かめたのは 1.17.2（`mise.toml`）だけである。identity root は `>= 1.15.0`（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の `aws login` の条件）
+- Terraform は `>= 1.9.0, < 2.0.0`。下限は、variable の validation がほかの変数（`break_glass_role_arn` の validation が読む `ci_role_arns` ほか）を読むことの要求である（variable の validation がほかの値を読めるのは 1.9.0 から）。reference の宣言は、テストの `override_during`（1.11.0 から）の要求で `>= 1.11.0`。identity root は `>= 1.15.0`（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の `aws login` の条件）
 - AWS Provider は `>= 6.68.0, < 7.0.0`。reference と identity root の lock の版は `providers/` の正本が持つ
