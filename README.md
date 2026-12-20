@@ -1,4 +1,4 @@
-# terraform-aws-boilerplate
+# terraform-aws-admin-boilerplate
 
 **限定された AWS アーキテクチャとユースケースを、安全かつ再現可能な形で Terraform へエンコードした
 参照実装。** 汎用の Terraform module collection ではなく、**自由度より保証可能性を優先する**
