@@ -1,9 +1,10 @@
-package main
+package egressdecl
 
 import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -16,8 +17,9 @@ import (
 
 var (
 	errCITargetUnknown = xerrors.New("workflow が呼ぶ CI の入口が ci.mk にありません")
-	errRootUnbound     = xerrors.New("ジョブが実行する root を、SSOT の root がそのジョブとして名指していません")
-	errRootJobIdle     = xerrors.New("SSOT の root が名指すジョブが、その root を実行していません")
+	// ErrRootUnbound はジョブが実行する root を、宣言の root がそのジョブとして名指していないエラー。
+	ErrRootUnbound = xerrors.New("ジョブが実行する root を、SSOT の root がそのジョブとして名指していません")
+	errRootJobIdle = xerrors.New("SSOT の root が名指すジョブが、その root を実行していません")
 	// errCIOutsideJob は job の外（jobs: より前の env: など）に入口の名前がある workflow のエラー。
 	// どの job がそれを実行するかを読めない。
 	errCIOutsideJob = xerrors.New("workflow の job の外に CI の入口の名前があります")
@@ -51,12 +53,13 @@ type ciEntry struct {
 	terraform bool
 }
 
-// rootRuns は 1 ジョブが入口を通して触れる root ごとに、その root で Terraform を実行するかを持つ。
-type rootRuns map[string]bool
+// RootRuns は 1 ジョブが入口を通して触れる root ごとに、その root で Terraform を実行するかを持つ。
+type RootRuns map[string]bool
 
-// checkCIRoots は ci.mk と workflow を読み、ジョブが実行する root と SSOT の root の名指しを突き合わせ、
-// ジョブごとの rootRuns を返す。names は .github/workflows の下のファイル名。
-func (s *ssot) checkCIRoots(repo string, names []string) (map[string]rootRuns, error) {
+// CheckCIRoots は ci.mk と workflow を読み、ジョブが実行する root と SSOT の root の名指しを突き合わせ、
+// ジョブごとの RootRuns を返す。CI の入口を呼ばないジョブは返す map に無く、root に触れない入口（env を対象とする種別）
+// だけを run: で呼ぶジョブは空の RootRuns を持つ。names は .github/workflows の下のファイル名。
+func (s *Decl) CheckCIRoots(repo string, names []string) (map[string]RootRuns, error) {
 	entries, err := cientry.ParseRepo(repo)
 	if err != nil {
 		return nil, err
@@ -90,8 +93,8 @@ func ciEntries(entries []cientry.Entry) map[string]ciEntry {
 	return targets
 }
 
-func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[string]rootRuns, error) {
-	ran := map[string]rootRuns{}
+func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[string]RootRuns, error) {
+	ran := map[string]RootRuns{}
 	for _, name := range names {
 		f := path.Join(".github", "workflows", name)
 		data, err := repo.ReadFile(f)
@@ -116,7 +119,7 @@ func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[st
 						continue
 					}
 					if ran[key] == nil {
-						ran[key] = rootRuns{}
+						ran[key] = RootRuns{}
 					}
 					if e.root == "" {
 						continue
@@ -150,7 +153,7 @@ func entryTokens(l workflow.Line) []string {
 
 // checkBindings は、ジョブが実際に実行する root と、SSOT の root が名指すジョブが一致することを見る。
 // 宣言だけを起点にすると、名指したジョブが別の root も実行し始めたとき、その root の型は突き合わせを受けない。
-func (s *ssot) checkBindings(ran map[string]rootRuns) error {
+func (s *Decl) checkBindings(ran map[string]RootRuns) error {
 	keys := make([]string, 0, len(ran))
 	for key := range ran {
 		keys = append(keys, key)
@@ -159,7 +162,7 @@ func (s *ssot) checkBindings(ran map[string]rootRuns) error {
 	for _, key := range keys {
 		for _, dir := range sortedKeys(ran[key]) {
 			if r, ok := s.roots[dir]; !ok || !slices.Contains(r.jobs, key) {
-				return xerrors.Wrap(errRootUnbound, fmt.Sprintf("%s は %s を実行します（%s の root の jobs へ追加してください）", key, dir, ssotFile))
+				return xerrors.Wrap(ErrRootUnbound, fmt.Sprintf("%s は %s を実行します（%s の root の jobs へ追加してください）", key, dir, File))
 			}
 		}
 	}
@@ -171,4 +174,41 @@ func (s *ssot) checkBindings(ran map[string]rootRuns) error {
 		}
 	}
 	return nil
+}
+
+// WorkflowFiles は repo の .github/workflows の下の *.yaml と *.yml のパスを整列して返す。
+func WorkflowFiles(repo string) ([]string, error) {
+	var files []string
+	for _, ext := range []string{"*.yaml", "*.yml"} {
+		matched, err := filepath.Glob(filepath.Join(repo, ".github", "workflows", ext))
+		if err != nil {
+			return nil, xerrors.Wrap(err, "glob workflows")
+		}
+		files = append(files, matched...)
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// Runners は repo の workflow（WorkflowFiles）と ci.mk を読み、宣言の root ごとに、その root で Terraform を実行する
+// ジョブを root の jobs の順で返す。lock の解除の入口だけを呼ぶジョブは含めない。ジョブが実行する root と宣言の
+// 名指しの一致は CheckCIRoots が確かめ、一致しなければエラー。
+func (s *Decl) Runners(repo string) (map[string][]string, error) {
+	files, err := WorkflowFiles(repo)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(files))
+	for _, f := range files {
+		names = append(names, filepath.Base(f))
+	}
+	ran, err := s.CheckCIRoots(repo, names)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]string, len(s.rootOrder))
+	for _, name := range s.rootOrder {
+		out[name] = slices.DeleteFunc(slices.Clone(s.roots[name].jobs), func(key string) bool { return !ran[key][name] })
+	}
+	return out, nil
 }
