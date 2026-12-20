@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha1" //nolint:gosec // git の object の名前の算出に使う
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -115,7 +119,8 @@ func checkMerge(git gitFunc, dir, tip, head string) error {
 	return nil
 }
 
-// extract は、手元の commit sha の treePaths を git archive で取り出し、out へ data として展開します。
+// extract は、手元の commit sha の treePaths を git archive で取り出し、out へ data として展開します。展開した木が commit の木と
+// 一致することを verifyTree で確かめる（.gitattributes の export-ignore・export-subst は、archive を木と違えさせる）。
 func extract(git gitFunc, dir, sha, out string) error {
 	data, err := git(dir, append([]string{"archive", "--format=tar", sha, "--"}, treePaths...)...)
 	if err != nil {
@@ -124,7 +129,80 @@ func extract(git gitFunc, dir, sha, out string) error {
 	if err := gittree.Untar(data, out); err != nil {
 		return xerrors.Join(xerrors.Wrapf(errTree, "%s", sha), err)
 	}
+	return verifyTree(git, dir, sha, out)
+}
+
+// verifyTree は、out に展開したファイルの集合が、commit sha の treePaths の木（git ls-tree -r）と、path・mode・blob の
+// ハッシュで過不足なく一致することを確かめます。blob でない項目（submodule・symlink）を持つ木と、一致しない木は errTree。
+func verifyTree(git gitFunc, dir, sha, out string) error {
+	raw, err := git(dir, append([]string{"ls-tree", "-r", "-z", "--full-tree", sha, "--"}, treePaths...)...)
+	if err != nil {
+		return xerrors.Wrapf(errTree, "git ls-tree %s: %v", sha, err)
+	}
+	want := map[string][2]string{} // path → {mode, hash}
+	for _, rec := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
+		meta, path, ok := strings.Cut(rec, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 3 || f[1] != "blob" || (f[0] != "100644" && f[0] != "100755") {
+			return xerrors.Wrapf(errTree, "%s の木の項目 %q を data として読めません", sha, rec)
+		}
+		want[path] = [2]string{f[0], f[2]}
+	}
+	root, err := os.OpenRoot(out)
+	if err != nil {
+		return xerrors.Wrap(errTree, err.Error())
+	}
+	defer func() { _ = root.Close() }()
+	seen := 0
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		w, ok := want[p]
+		if !ok || !d.Type().IsRegular() {
+			return xerrors.Wrapf(errTree, "%s の木に無い %s が取り出されました", sha, p)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		mode := "100644"
+		if info.Mode().Perm()&0o100 != 0 {
+			mode = "100755"
+		}
+		body, err := root.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if mode != w[0] || blobHash(body, len(w[1])) != w[1] {
+			return xerrors.Wrapf(errTree, "%s の %s が木の blob と一致しません", sha, p)
+		}
+		seen++
+		return nil
+	})
+	if err != nil {
+		return xerrors.Join(errTree, err)
+	}
+	if seen != len(want) {
+		return xerrors.Wrapf(errTree, "%s の木の %d 件のうち %d 件しか取り出されていません", sha, len(want), seen)
+	}
 	return nil
+}
+
+// blobHash は、body を git の blob として持つときの object の名前を返します。size はリポジトリの object の名前の桁数
+// （SHA-1 は 40、SHA-256 は 64）。
+func blobHash(body []byte, size int) string {
+	header := fmt.Sprintf("blob %d\x00", len(body))
+	if size == sha256.Size*2 {
+		h := sha256.New()
+		h.Write([]byte(header))
+		h.Write(body)
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	h := sha1.New() //nolint:gosec // git の object の名前の算出であって、暗号の用途ではない
+	h.Write([]byte(header))
+	h.Write(body)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // readTree は、取り出した木 dir から、env の2つの root の判定の材料を読みます。base は基準の木か（要る宛先と配線も読む）。
@@ -241,8 +319,8 @@ func requiredHosts(d *egressdecl.Decl, dir, root string) ([]string, error) {
 	return out, nil
 }
 
-// wiredGate は、木の deploy-gate-<env>.yaml の deploy-source-check-<env> が、この受付を起動する形かを返します。job が if: も
-// continue-on-error: も持たず、出所の検査の step の後に、受付の入口だけを実行する step がちょうど1つ在り、その step が決まった
+// wiredGate は、木の deploy-gate-<env>.yaml の deploy-source-check-<env> が、この受付を起動する形かを返します。job が if:・
+// continue-on-error:・needs: のどれも持たず（needs: の job が skip されると、この job も skip されて required を満たす）、出所の検査の step の後に、受付の入口だけを実行する step がちょうど1つ在り、その step が決まった
 // キーと env だけを持つときに真。workflow が無い、job が無い、形が違うは偽（両 root の成功を要る側へ倒す）。読めない YAML は失敗。
 func wiredGate(dir, env string) (bool, error) {
 	file := filepath.Join(dir, ".github", "workflows", "deploy-gate-"+env+".yaml")
@@ -261,7 +339,7 @@ func wiredGate(dir, env string) (bool, error) {
 		return false, nil
 	}
 	job := lookup(lookup(doc.Content[0], "jobs"), gateJobPrefix+env)
-	if job == nil || job.Kind != yaml.MappingNode || lookup(job, "if") != nil || lookup(job, "continue-on-error") != nil {
+	if job == nil || job.Kind != yaml.MappingNode || lookup(job, "if") != nil || lookup(job, "continue-on-error") != nil || lookup(job, "needs") != nil {
 		return false, nil
 	}
 	steps := lookup(job, "steps")

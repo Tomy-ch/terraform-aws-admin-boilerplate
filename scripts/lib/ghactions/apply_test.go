@@ -269,16 +269,38 @@ func TestLatestApplyJobs(t *testing.T) {
 func TestAttemptJobs(t *testing.T) {
 	t.Parallel()
 
-	t.Run("success・失敗・skip・未完了・不在を名前ごとに分ける", func(t *testing.T) {
+	t.Run("success・読めた不成功・不在を名前ごとに分ける", func(t *testing.T) {
 		t.Parallel()
-		body := `{"total_count": 4, "jobs": [` +
+		body := `{"total_count": 6, "jobs": [` +
 			`{"name": "s", "status": "completed", "conclusion": "success", "run_attempt": 1},` +
 			`{"name": "f", "status": "completed", "conclusion": "failure", "run_attempt": 1},` +
+			`{"name": "c", "status": "completed", "conclusion": "cancelled", "run_attempt": 1},` +
 			`{"name": "k", "status": "completed", "conclusion": "skipped", "run_attempt": 1},` +
-			`{"name": "r", "status": "in_progress", "run_attempt": 1}]}`
-		got, err := AttemptJobs(API{G: &fixed{body: body}, Base: testBase}, 500, 1, []string{"s", "f", "k", "r", "a"})
+			`{"name": "t", "status": "completed", "conclusion": "timed_out", "run_attempt": 1},` +
+			`{"name": "r", "status": "completed", "conclusion": "action_required", "run_attempt": 1}]}`
+		got, err := AttemptJobs(API{G: &fixed{body: body}, Base: testBase}, 500, 1, []string{"s", "f", "c", "k", "t", "r", "a"})
 		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"s": JobSuccess, "f": JobNotSuccess, "k": JobNotSuccess, "r": JobNotSuccess, "a": JobAbsent}, got)
+		assert.Equal(t, map[string]string{"s": JobSuccess, "f": JobNotSuccess, "c": JobNotSuccess, "k": JobNotSuccess, "t": JobNotSuccess, "r": JobNotSuccess, "a": JobAbsent}, got)
+	})
+
+	for name, job := range map[string]string{
+		"完了していない job":           `{"name": "x", "status": "in_progress", "run_attempt": 1}`,
+		"知らない conclusion":       `{"name": "x", "status": "completed", "conclusion": "neutral", "run_attempt": 1}`,
+		"未完了なのに conclusion を持つ": `{"name": "x", "status": "queued", "conclusion": "success", "run_attempt": 1}`,
+	} {
+		t.Run("求めた job が"+name+"なら読めない誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := AttemptJobs(API{G: &fixed{body: `{"total_count": 1, "jobs": [` + job + `]}`}, Base: testBase}, 500, 1, []string{"x"})
+			require.ErrorIs(t, err, ErrAPI)
+		})
+	}
+
+	t.Run("求めない job の status と conclusion は問わない", func(t *testing.T) {
+		t.Parallel()
+		body := `{"total_count": 2, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}, {"name": "y", "status": "in_progress", "run_attempt": 1}]}`
+		got, err := AttemptJobs(API{G: &fixed{body: body}, Base: testBase}, 500, 1, []string{"x"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"x": JobSuccess}, got)
 	})
 
 	t.Run("求めない名前の重複は見ない", func(t *testing.T) {
@@ -301,4 +323,15 @@ func TestAttemptJobs(t *testing.T) {
 			require.ErrorIs(t, err, ErrAPI)
 		})
 	}
+}
+
+func Test_attemptJobs(t *testing.T) {
+	t.Parallel()
+
+	body := `{"total_count": 1, "jobs": [{"name": "x", "status": "in_progress", "run_attempt": 1}]}`
+	got, err := attemptJobs(API{G: &fixed{body: body}, Base: testBase}, 500, 1, []string{"x"}, false)
+	require.NoError(t, err, "strict でなければ、success でないものを不成功に数える")
+	assert.Equal(t, map[string]string{"x": JobNotSuccess}, got)
+	_, err = attemptJobs(API{G: &fixed{body: body}, Base: testBase}, 500, 1, []string{"x"}, true)
+	require.ErrorIs(t, err, ErrAPI)
 }

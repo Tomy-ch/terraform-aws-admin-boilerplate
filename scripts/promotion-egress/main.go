@@ -8,13 +8,14 @@
 //
 //	promotion-egress check --pr <番号> --head <SHA>
 //	    merge の直前に、今の先頭と今の応答で同じ判定をやり直す。Pull Request が open で、宛先が env を持つデプロイブランチで、
-//	    head が指定の SHA であることも確かめる。入力: GH_TOKEN・GITHUB_REPOSITORY・RUNNER_TEMP（任意）
+//	    head が指定の SHA であることを判定の前に確かめ、受け付ける前に読み直して変わっていないことも確かめる。入力: GH_TOKEN・GITHUB_REPOSITORY・RUNNER_TEMP（任意）
 //
 // 宣言（branches.json）と git の object は作業ディレクトリから読み、fetch しない。判定の時点のデプロイブランチの先頭の木（基準の
 // 木）と head の木（候補の木）は git archive で別のディレクトリへ data として取り出し、その木のコードは実行しない。
 //
-// 出す行は、`promotion-egress: base_wired <true|false>`、root ごとの `promotion-egress: <root> <state> <rule> <ok|reject>`
-// （state は success・not-success・running・absent、rule は A・A+B・success-required、判定に進まなかった root は -）、Pull Request が問いと合わないときの
+// 出す行は、`promotion-egress: base_wired <true|false>`、root ごとの `promotion-egress: <root> <state> <rule> <result>`
+// （state は success・not-success・running・absent、rule は A・A+B・success-required で判定に進まなかった root は -、result は
+// ok・reject・unjudged。unjudged は、ほかの root の証拠で判定を打ち切り、条件を照らさなかった root）、Pull Request が問いと合わないときの
 // `promotion-egress: pr mismatch`、最後に1行の `promotion-egress: verdict <accept|reject|error>`。GITHUB_OUTPUT には、判定まで
 // 進んだときに base_tip・apply_run_id・apply_run_attempt・base_wired・identity・workload を書く。token は認証にだけ使い、
 // どの出力にも書かない。
@@ -149,15 +150,11 @@ func runGate(a ghactions.API, b branchdecl.Branches, dir, tmp string, git gitFun
 	o, err := gate(a, git, dir, tmp, branch, env, head)
 	text := report(pr, head, o)
 	fmt.Fprint(out, text)
-	if werr := appendFile(getenv("GITHUB_STEP_SUMMARY"), text); werr != nil && err == nil {
-		return werr
-	}
+	errs := []error{err, appendFile(getenv("GITHUB_STEP_SUMMARY"), text)}
 	if len(o.roots) > 0 {
-		if werr := appendFile(getenv("GITHUB_OUTPUT"), outputs(o)); werr != nil && err == nil {
-			return werr
-		}
+		errs = append(errs, appendFile(getenv("GITHUB_OUTPUT"), outputs(o)))
 	}
-	return err
+	return xerrors.Join(errs...)
 }
 
 func runCheck(a ghactions.API, b branchdecl.Branches, dir, tmp string, git gitFunc, args []string, out io.Writer) error {
@@ -168,6 +165,38 @@ func runCheck(a ghactions.API, b branchdecl.Branches, dir, tmp string, git gitFu
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *pr < 1 || !ghactions.FullSHA.MatchString(*head) {
 		return xerrors.Wrapf(errUsage, "check --pr <番号> --head <完全な SHA>: %v", args)
 	}
+	p, err := readPull(a, *pr)
+	if err != nil {
+		return err
+	}
+	env, ok := envOf(b, p.base)
+	if p.state != "open" || p.head != *head || !ok {
+		fmt.Fprintln(out, "promotion-egress: pr mismatch")
+		return xerrors.Wrapf(errPRMismatch, "#%d が、env を持つデプロイブランチを宛先にする open な、head %s の Pull Request ではありません（state %q、base %q、head %q）", *pr, *head, p.state, p.base, p.head)
+	}
+	o, err := gate(a, git, dir, tmp, p.base, env, *head)
+	fmt.Fprint(out, report(*pr, *head, o))
+	if err != nil {
+		return err
+	}
+	again, err := readPull(a, *pr)
+	if err != nil {
+		return xerrors.Wrap(err, "読み直し")
+	}
+	if again != p {
+		fmt.Fprintln(out, "promotion-egress: pr mismatch")
+		return xerrors.Wrapf(errPRMismatch, "読み直しで #%d が変わりました（state %q、base %q、head %q）", *pr, again.state, again.base, again.head)
+	}
+	return nil
+}
+
+// pull は、Pull Request の state・head の SHA・base のブランチ。
+type pull struct {
+	state, head, base string
+}
+
+// readPull は、Pull Request を1回読みます。欄が欠けているか head が完全な SHA でなければ読めない誤り。
+func readPull(a ghactions.API, pr int) (pull, error) {
 	var p struct {
 		State string `json:"state"`
 		Head  struct {
@@ -177,20 +206,13 @@ func runCheck(a ghactions.API, b branchdecl.Branches, dir, tmp string, git gitFu
 			Ref string `json:"ref"`
 		} `json:"base"`
 	}
-	if err := a.One("/pulls/"+strconv.Itoa(*pr), &p); err != nil {
-		return err
+	if err := a.One("/pulls/"+strconv.Itoa(pr), &p); err != nil {
+		return pull{}, err
 	}
 	if p.State == "" || !ghactions.FullSHA.MatchString(p.Head.SHA) || p.Base.Ref == "" {
-		return xerrors.Wrapf(ghactions.ErrAPI, "#%d の state・head・base を読めません（state %q、head %q、base %q）", *pr, p.State, p.Head.SHA, p.Base.Ref)
+		return pull{}, xerrors.Wrapf(ghactions.ErrAPI, "#%d の state・head・base を読めません（state %q、head %q、base %q）", pr, p.State, p.Head.SHA, p.Base.Ref)
 	}
-	env, ok := envOf(b, p.Base.Ref)
-	if p.State != "open" || p.Head.SHA != *head || !ok {
-		fmt.Fprintln(out, "promotion-egress: pr mismatch")
-		return xerrors.Wrapf(errPRMismatch, "#%d が、env を持つデプロイブランチを宛先にする open な、head %s の Pull Request ではありません（state %q、base %q、head %q）", *pr, *head, p.State, p.Base.Ref, p.Head.SHA)
-	}
-	o, err := gate(a, git, dir, tmp, p.Base.Ref, env, *head)
-	fmt.Fprint(out, report(*pr, *head, o))
-	return err
+	return pull{state: p.State, head: p.Head.SHA, base: p.Base.Ref}, nil
 }
 
 // report は、受付の記録（機械の行と人の行）を組み立てます。機械の行の字面は、パッケージの説明のとおり。
@@ -208,8 +230,11 @@ func report(pr int, head string, o outcome) string {
 	}
 	for _, v := range o.roots {
 		mark := "ok"
-		if len(v.reasons) > 0 {
+		switch {
+		case len(v.reasons) > 0:
 			mark = "reject"
+		case v.rule == ruleNone:
+			mark = "unjudged"
 		}
 		fmt.Fprintf(&sb, "promotion-egress: %s %s %s %s\n", v.dir, v.state, v.rule, mark)
 		fmt.Fprintf(&sb, "ℹ️ %s: 証拠 %s・条件 %s・照らした job %d・要る宛先 %d\n", v.dir, v.state, v.rule, v.jobs, v.hosts)

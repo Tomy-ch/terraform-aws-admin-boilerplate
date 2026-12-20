@@ -153,6 +153,77 @@ func Test_extract(t *testing.T) {
 		require.ErrorIs(t, err, errTree)
 		require.ErrorIs(t, err, gittree.ErrTree)
 	})
+
+	for name, attr := range map[string]string{
+		"export-ignore で .tf を archive から外す木は落とす": "env/dev/main.tf export-ignore\n",
+		"export-subst で .tf の中身を書き換える木は落とす":       "env/dev/main.tf export-subst\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRepo(t)
+			tr := s0(env)
+			tr[".gitattributes"] = attr
+			tr["env/dev/main.tf"] += "# $Format:%H$\n"
+			sha := r.commit("", tr)
+			require.ErrorIs(t, extract(realGit, r.dir, sha, filepath.Join(t.TempDir(), "x")), errTree)
+		})
+	}
+}
+
+func Test_verifyTree(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (string, string, string) {
+		t.Helper()
+		r := newRepo(t)
+		sha := r.commit("", s1(env))
+		out := filepath.Join(t.TempDir(), "x")
+		require.NoError(t, extract(realGit, r.dir, sha, out))
+		return r.dir, sha, out
+	}
+	t.Run("取り出した木が commit の木と一致すれば通す", func(t *testing.T) {
+		t.Parallel()
+		dir, sha, out := setup(t)
+		require.NoError(t, verifyTree(realGit, dir, sha, out))
+	})
+
+	for name, mutate := range map[string]func(t *testing.T, out string){
+		"中身が違う": func(t *testing.T, out string) {
+			require.NoError(t, os.WriteFile(filepath.Join(out, "env", "dev", "main.tf"), []byte("locals {}\n"), 0o600))
+		},
+		"ファイルが欠ける": func(t *testing.T, out string) {
+			require.NoError(t, os.Remove(filepath.Join(out, "env", "dev", "main.tf")))
+		},
+		"木に無いファイルが在る": func(t *testing.T, out string) {
+			require.NoError(t, os.WriteFile(filepath.Join(out, "env", "dev", "extra.tf"), []byte("locals {}\n"), 0o600))
+		},
+		"mode が違う": func(t *testing.T, out string) {
+			require.NoError(t, os.Chmod(filepath.Join(out, "env", "dev", "main.tf"), 0o700))
+		},
+	} {
+		t.Run(name+"なら落とす", func(t *testing.T) {
+			t.Parallel()
+			dir, sha, out := setup(t)
+			mutate(t, out)
+			require.ErrorIs(t, verifyTree(realGit, dir, sha, out), errTree)
+		})
+	}
+
+	t.Run("blob でない項目（submodule）を持つ木は落とす", func(t *testing.T) {
+		t.Parallel()
+		git := func(string, ...string) ([]byte, error) {
+			return []byte("160000 commit " + tipSHA + "\tenv/dev/sub\x00"), nil
+		}
+		require.ErrorIs(t, verifyTree(git, t.TempDir(), tipSHA, t.TempDir()), errTree)
+	})
+}
+
+func Test_blobHash(t *testing.T) {
+	t.Parallel()
+
+	// `printf 'x\n' | git hash-object --stdin` と、同じ内容の SHA-256 の object の名前。
+	assert.Equal(t, "587be6b4c3f93f93c489c0111bba5596147a26cb", blobHash([]byte("x\n"), 40))
+	assert.Equal(t, "14f5162e2fe3d240d0d37aaab0f90e4af9a7cfa79639f3bab005b5bfb4174d9f", blobHash([]byte("x\n"), 64))
 }
 
 func Test_readTree(t *testing.T) {
@@ -239,6 +310,25 @@ func Test_readTree(t *testing.T) {
 			tr[".github/workflows/"+n.applyWF] = workflowFile(
 				wfJob("apply-dev-identity", runStep("make ci-apply-dev-identity RUNNER_MODE=host")),
 				strings.Replace(wfJob("apply-dev-workload", runStep("make ci-apply-dev-workload RUNNER_MODE=host")), "    runs-on:", "    name: apply (${{ github.ref }})\n    runs-on:", 1))
+			return tr
+		}},
+		"同じ workflow のほかの job の名前が apply の job の名前と重なれば拒む": {base: true, want: errApplyJob, tree: func() tree {
+			tr := s1(env)
+			tr[".github/workflows/"+n.applyWF] += strings.Replace(wfJob("notify", runStep("echo")), "    runs-on:", "    name: apply-dev-workload\n    runs-on:", 1)
+			return tr
+		}},
+		"apply の job の name: のキーが引用符付きなら拒む": {base: true, want: errApplyJob, tree: func() tree {
+			tr := s1(env)
+			tr[".github/workflows/"+n.applyWF] = workflowFile(
+				wfJob("apply-dev-identity", runStep("make ci-apply-dev-identity RUNNER_MODE=host")),
+				strings.Replace(wfJob("apply-dev-workload", runStep("make ci-apply-dev-workload RUNNER_MODE=host")), "    runs-on:", "    \"name\": apply-dev-identity\n    runs-on:", 1))
+			return tr
+		}},
+		"apply の job が matrix を持てば拒む": {base: true, want: errApplyJob, tree: func() tree {
+			tr := s1(env)
+			tr[".github/workflows/"+n.applyWF] = workflowFile(
+				wfJob("apply-dev-identity", runStep("make ci-apply-dev-identity RUNNER_MODE=host")),
+				strings.Replace(wfJob("apply-dev-workload", runStep("make ci-apply-dev-workload RUNNER_MODE=host")), "    runs-on:", "    strategy:\n      matrix:\n        x: [1]\n    runs-on:", 1))
 			return tr
 		}},
 		"T17 候補の宣言を解釈できなければ拒む": {base: false, want: egressdecl.ErrSSOTSyntax, tree: func() tree {
@@ -367,13 +457,14 @@ func Test_wiredGate(t *testing.T) {
 		file string // 空なら workflow を置かない
 		want bool
 	}{
-		"出所の検査の後に受付の step が1つ":    {file: gateFile(env), want: true},
-		"workflow が無い":            {file: "", want: false},
-		"受付の step が無い":            {file: gateFile(env, sourceStep), want: false},
-		"受付の step が出所の検査より前":      {file: gateFile(env, egressStep, sourceStep), want: false},
-		"受付の step が2つ":            {file: gateFile(env, sourceStep, egressStep, egressStep), want: false},
-		"受付の step が別の job":        {file: workflowFile(wfJob(gateJobPrefix+env, sourceStep), wfJob("other", egressStep)), want: false},
-		"job が if: を持つ":           {file: strings.Replace(gateFile(env), "    runs-on:", "    if: false\n    runs-on:", 1), want: false},
+		"出所の検査の後に受付の step が1つ": {file: gateFile(env), want: true},
+		"workflow が無い":         {file: "", want: false},
+		"受付の step が無い":         {file: gateFile(env, sourceStep), want: false},
+		"受付の step が出所の検査より前":   {file: gateFile(env, egressStep, sourceStep), want: false},
+		"受付の step が2つ":         {file: gateFile(env, sourceStep, egressStep, egressStep), want: false},
+		"受付の step が別の job":     {file: workflowFile(wfJob(gateJobPrefix+env, sourceStep), wfJob("other", egressStep)), want: false},
+		"job が if: を持つ":        {file: strings.Replace(gateFile(env), "    runs-on:", "    if: false\n    runs-on:", 1), want: false},
+		"job が needs: を持つ（依存の skip で job ごと skip される）": {file: strings.Replace(gateFile(env), "    runs-on:", "    needs: [other]\n    runs-on:", 1), want: false},
 		"job が continue-on-error": {file: strings.Replace(gateFile(env), "    runs-on:", "    continue-on-error: true\n    runs-on:", 1), want: false},
 		"受付の step が if: を持つ":      {file: gateFile(env, sourceStep, strings.Replace(egressStep, "        run:", "        if: false\n        run:", 1)), want: false},
 		"受付の step の env の値が違う":    {file: gateFile(env, sourceStep, strings.Replace(egressStep, "${{ github.base_ref }}", "develop", 1)), want: false},

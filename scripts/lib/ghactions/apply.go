@@ -3,6 +3,7 @@ package ghactions
 import (
 	"fmt"
 	"net/url"
+	"slices"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -119,17 +120,27 @@ func LatestApplyJobs(a API, workflow, branch, sha string, jobs []string) (ApplyJ
 // JobSucceeded は、run の attempt で、name の job が success であるかを返します。name の job が2つ以上在るか、その attempt
 // が問いと違えば、どれが対象かを決められないので読めない誤りにする（承認で置き換えられる不成功と区別する）。
 func JobSucceeded(a API, runID int64, attempt int, name string) (bool, error) {
-	rs, err := AttemptJobs(a, runID, attempt, []string{name})
+	rs, err := attemptJobs(a, runID, attempt, []string{name}, false)
 	if err != nil {
 		return false, err
 	}
 	return rs[name] == JobSuccess, nil
 }
 
-// AttemptJobs は、run の attempt の job の一覧を1回読み、names の job ごとに JobSuccess・JobNotSuccess・JobAbsent を返します。
-// 一覧を読み切れない、どれかの job の記録が欠けている、求めた名前の job が2つ以上在るかその attempt が問いと違う、は
-// [ErrAPI]。
+// notSuccessConclusions は、完了した job の conclusion のうち、読めた不成功として数えるもの。
+var notSuccessConclusions = []string{"failure", "cancelled", "skipped", "timed_out", "action_required"}
+
+// AttemptJobs は、完了した run の attempt の job の一覧を1回読み、names の job ごとに JobSuccess・JobNotSuccess・JobAbsent を
+// 返します。求めた job は completed で、conclusion が success なら JobSuccess、notSuccessConclusions のどれかなら
+// JobNotSuccess で、それ以外（completed でない status、知らない conclusion）は [ErrAPI]。一覧を読み切れない、どれかの job の
+// 記録が欠けている、求めた名前の job が2つ以上在るかその attempt が問いと違う、も [ErrAPI]。
 func AttemptJobs(a API, runID int64, attempt int, names []string) (map[string]string, error) {
+	return attemptJobs(a, runID, attempt, names, true)
+}
+
+// attemptJobs は、AttemptJobs と JobSucceeded の読み手。strict でなければ、求めた job の success でない status と
+// conclusion をすべて JobNotSuccess に数える（JobSucceeded の真偽の契約）。
+func attemptJobs(a API, runID int64, attempt int, names []string, strict bool) (map[string]string, error) {
 	var p jobsPage
 	path := fmt.Sprintf("/actions/runs/%d/attempts/%d/jobs?per_page=100", runID, attempt)
 	if err := a.One(path, &p); err != nil {
@@ -154,9 +165,13 @@ func AttemptJobs(a API, runID int64, attempt int, names []string) (map[string]st
 			return nil, xerrors.Wrapf(ErrAPI, "%s の %s の attempt が %d です", path, j.Name, j.RunAttempt)
 		}
 		count[j.Name]++
-		out[j.Name] = JobNotSuccess
-		if j.Status == "completed" && j.Conclusion == "success" {
+		switch {
+		case j.Status == "completed" && j.Conclusion == "success":
 			out[j.Name] = JobSuccess
+		case !strict || j.Status == "completed" && slices.Contains(notSuccessConclusions, j.Conclusion):
+			out[j.Name] = JobNotSuccess
+		default:
+			return nil, xerrors.Wrapf(ErrAPI, "%s の %s の status %q・conclusion %q を読めません", path, j.Name, j.Status, j.Conclusion)
 		}
 	}
 	for _, name := range names {

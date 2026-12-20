@@ -44,8 +44,11 @@ type world struct {
 	jobReads int
 	onJobs   func(w *world, n int)
 	pull     map[string]any
-	broken   map[string]bool // path の頭 → 読めない
-	calls    []string
+	// pullAfter が nil でなければ、Pull Request の2回目以降の読み取りでこちらを返す。
+	pullAfter map[string]any
+	pullReads int
+	broken    map[string]bool // path の頭 → 読めない
+	calls     []string
 }
 
 // okWorld は、env の宛先のデプロイブランチ branch の先頭 tip への push の apply が、両 root とも成功した世界。
@@ -132,6 +135,10 @@ func (w *world) route(path string, q url.Values) (any, string, error) {
 		}
 		return map[string]any{"total_count": len(js), "jobs": js}, "", nil
 	case path == "/pulls/"+strconv.Itoa(testPR):
+		w.pullReads++
+		if w.pullAfter != nil && w.pullReads > 1 {
+			return w.pullAfter, "", nil
+		}
 		return w.pull, "", nil
 	}
 	return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の path %s", path)

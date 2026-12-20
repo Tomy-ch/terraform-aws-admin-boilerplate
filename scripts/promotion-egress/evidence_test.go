@@ -28,7 +28,7 @@ func Test_readEvidence(t *testing.T) {
 		assert.Equal(t, 1, w.jobsCalls())
 	})
 
-	for conclusion, want := range map[string]string{"cancelled": stateNotSuccess, "skipped": stateNotSuccess, "in_progress": stateNotSuccess, "success": stateSuccess} {
+	for conclusion, want := range map[string]string{"failure": stateNotSuccess, "cancelled": stateNotSuccess, "skipped": stateNotSuccess, "timed_out": stateNotSuccess, "action_required": stateNotSuccess, "success": stateSuccess} {
 		t.Run("完了した attempt の workload の job が "+conclusion+" なら "+want, func(t *testing.T) {
 			t.Parallel()
 			w := okWorld(env, "develop", tipSHA)
@@ -36,6 +36,16 @@ func Test_readEvidence(t *testing.T) {
 			ev, err := readEvidence(w.api(), "develop", tipSHA, factsOf(t, s1(env), env, true))
 			require.NoError(t, err)
 			assert.Equal(t, want, ev.roots[cientry.RootWorkload])
+		})
+	}
+
+	for _, conclusion := range []string{"in_progress", "neutral"} {
+		t.Run("完了した attempt の workload の job が "+conclusion+" なら読めない誤り", func(t *testing.T) {
+			t.Parallel()
+			w := okWorld(env, "develop", tipSHA)
+			w.jobs["apply-dev-workload"] = conclusion
+			_, err := readEvidence(w.api(), "develop", tipSHA, factsOf(t, s1(env), env, true))
+			require.ErrorIs(t, err, ghactions.ErrAPI)
 		})
 	}
 

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -213,9 +215,6 @@ func (s *Decl) Runners(repo string) (map[string][]string, error) {
 	return out, nil
 }
 
-// jobNameRe は job の直下の name: の行。
-var jobNameRe = regexp.MustCompile(`^ {4}name[ \t]*:[ \t]*(.*?)[ \t]*$`)
-
 // EntryUse は、ジョブの1行が名指す CI の入口1件。
 type EntryUse struct {
 	// Target は入口の名前（ci-<種別>-<env>-<root> か ci-<種別>-<env>）。
@@ -230,8 +229,8 @@ type EntryUse struct {
 
 // CIJob は、CI の入口を名指すジョブ1件。
 type CIJob struct {
-	// Name は、GitHub の REST の job の一覧に現れる名前。job の直下の name: のリテラル、無ければ job id。name: が式か
-	// コメントを持ち、名前を字面から決められなければ空。
+	// Name は、GitHub の REST の job の一覧に現れる名前（jobNames）。字面から1つに決められないか、同じ workflow のほかの
+	// job の名前と重なりうるときは空。
 	Name string
 	// Entries は、ジョブの行が名指す入口を、行の順に並べたもの。
 	Entries []EntryUse
@@ -272,6 +271,7 @@ func CIJobs(repo string) (map[string]CIJob, error) {
 				return nil, xerrors.Wrap(errCIOutsideJob, fmt.Sprintf("%s %d 行目: %s", name, l.Number, toks[0]))
 			}
 		}
+		names := jobNames(data)
 		for _, job := range split.Jobs {
 			key := name + ":" + job.ID
 			var uses []EntryUse
@@ -289,28 +289,111 @@ func CIJobs(repo string) (map[string]CIJob, error) {
 				}
 			}
 			if len(uses) > 0 {
-				out[key] = CIJob{Name: jobName(job), Entries: uses}
+				out[key] = CIJob{Name: names[job.ID], Entries: uses}
 			}
 		}
 	}
 	return out, nil
 }
 
-// jobName は、job の CIJob.Name を返す。
-func jobName(job workflow.Job) string {
-	for _, l := range job.Lines {
-		m := jobNameRe.FindStringSubmatch(l.Text)
-		if m == nil {
+// jobPattern は、job 1つが REST の job の一覧に現れうる名前。exact はその名前そのもの、prefix は reusable workflow の
+// 呼び出しの job が現れる名前の頭（`<呼び出しの名前> / `）。どちらも空なら名前を字面から決められない。
+type jobPattern struct {
+	exact  string
+	prefix string
+}
+
+// jobNames は workflow の本文から、job id ごとの REST の名前を返します。名前を持てるのは、block の mapping で、キーがすべて
+// 素の字面で、matrix を持たず、reusable workflow を呼ばない job だけで、名前は直下の素の文字列の name:（式を持たない）か、
+// name: が無ければ job id。そのうえで、同じ workflow のどの job（CI の入口を呼ばない job も含む）とも名前が重なりえない
+// ときだけ返し、そうでなければ空にする。本文を YAML として読めなければ、どの job も空。
+func jobNames(data []byte) map[string]string {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) != 1 {
+		return nil
+	}
+	jobs := yamlValue(doc.Content[0], "jobs")
+	if jobs == nil || jobs.Kind != yaml.MappingNode {
+		return nil
+	}
+	pats := map[string]jobPattern{}
+	var ids []string
+	for i := 0; i+1 < len(jobs.Content); i += 2 {
+		id := jobs.Content[i].Value
+		ids = append(ids, id)
+		pats[id] = patternOf(id, jobs.Content[i+1])
+	}
+	out := map[string]string{}
+	for _, id := range ids {
+		n := pats[id].exact
+		if n == "" {
 			continue
 		}
-		v := m[1]
-		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
-			v = v[1 : len(v)-1]
+		unique := true
+		for _, other := range ids {
+			if other == id {
+				continue
+			}
+			p := pats[other]
+			if (p.exact == "" && p.prefix == "") || p.exact == n || (p.prefix != "" && strings.HasPrefix(n, p.prefix)) {
+				unique = false
+			}
 		}
-		if v == "" || strings.ContainsAny(v, "#\"'") || strings.Contains(v, "${{") {
-			return ""
+		if unique {
+			out[id] = n
 		}
-		return v
 	}
-	return job.ID
+	return out
+}
+
+// patternOf は、job id と job の本体の node から、その job が REST に現れうる名前を返します。
+func patternOf(id string, job *yaml.Node) jobPattern {
+	if job.Kind != yaml.MappingNode || job.Style&yaml.FlowStyle != 0 {
+		return jobPattern{}
+	}
+	var name *yaml.Node
+	uses := false
+	for i := 0; i+1 < len(job.Content); i += 2 {
+		k, v := job.Content[i], job.Content[i+1]
+		if k.Kind != yaml.ScalarNode || k.Style != 0 || k.Value == "<<" {
+			return jobPattern{}
+		}
+		switch k.Value {
+		case "name":
+			if name != nil {
+				return jobPattern{}
+			}
+			name = v
+		case "strategy":
+			if v.Kind != yaml.MappingNode || yamlValue(v, "matrix") != nil {
+				return jobPattern{}
+			}
+		case "uses":
+			uses = true
+		}
+	}
+	n := id
+	if name != nil {
+		if name.Kind != yaml.ScalarNode || name.Style != 0 || name.Tag != "!!str" || name.Value == "" || strings.Contains(name.Value, "${{") {
+			return jobPattern{}
+		}
+		n = name.Value
+	}
+	if uses {
+		return jobPattern{prefix: n + " / "}
+	}
+	return jobPattern{exact: n}
+}
+
+// yamlValue は、mapping の node から key の値を返します。node が mapping でないか key が無ければ nil。
+func yamlValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
 }
