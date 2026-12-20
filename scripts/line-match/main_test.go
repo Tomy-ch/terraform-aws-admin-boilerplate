@@ -79,7 +79,7 @@ func Test_runEvidence(t *testing.T) {
 	f := scenario(t)
 	d := apiDeps(evidenceEnv(), f)
 	out := filepath.Join(t.TempDir(), "e.json")
-	require.NoError(t, run([]string{"evidence", "--pr", "5", "--base-ref", lineBranch, "--base-sha", shaP, "--head-sha", shaH, "--out", out}, d))
+	require.NoError(t, run([]string{"evidence", "--pr", "5", "--base-ref", lineBranch, "--base-sha", shaCP, "--head-sha", shaH, "--out", out}, d))
 	raw, err := os.ReadFile(out)
 	require.NoError(t, err)
 	var e Evidence
@@ -99,7 +99,7 @@ func Test_buildEvidence(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		e, err := buildEvidence(apiDeps(evidenceEnv(), scenario(t)), 5, lineBranch, shaP, shaH)
+		e, err := buildEvidence(apiDeps(evidenceEnv(), scenario(t)), 5, lineBranch, shaCP, shaH)
 		require.NoError(t, err)
 		assert.Equal(t, evidenceVersion, e.Version)
 		assert.Equal(t, repoName, e.Repository)
@@ -109,15 +109,18 @@ func Test_buildEvidence(t *testing.T) {
 		t.Parallel()
 		env := evidenceEnv()
 		env["GITHUB_RUN_ATTEMPT"] = "0"
-		_, err := buildEvidence(apiDeps(env, scenario(t)), 5, lineBranch, shaP, shaH)
+		_, err := buildEvidence(apiDeps(env, scenario(t)), 5, lineBranch, shaCP, shaH)
 		require.ErrorIs(t, err, errUsage, "attempt を読めない")
 
-		_, err = buildEvidence(apiDeps(evidenceEnv(), scenario(t)), 5, lineBranch, shaP, shaM)
+		_, err = buildEvidence(apiDeps(evidenceEnv(), scenario(t)), 5, lineBranch, shaCP, shaM)
 		require.ErrorIs(t, err, ghactions.ErrAPI, "検査した commit の第2親が head でない")
+
+		_, err = buildEvidence(apiDeps(evidenceEnv(), scenario(t)), 5, lineBranch, shaP, shaH)
+		require.ErrorIs(t, err, ghactions.ErrAPI, "検査した commit の第1親が、イベントの base でない")
 
 		f := scenario(t)
 		delete(f.bodies, base+"/git/commits/"+shaCP)
-		_, err = buildEvidence(apiDeps(evidenceEnv(), f), 5, lineBranch, shaP, shaH)
+		_, err = buildEvidence(apiDeps(evidenceEnv(), f), 5, lineBranch, shaCP, shaH)
 		require.ErrorIs(t, err, ghactions.ErrAPI, "第1親を読めない")
 	})
 }

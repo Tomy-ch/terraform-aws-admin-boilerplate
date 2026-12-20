@@ -72,8 +72,8 @@ func buildEvidence(d deps, pr int, baseRef, baseSHA, headSHA string) (Evidence, 
 	if err != nil {
 		return Evidence{}, err
 	}
-	if len(c.Parents) != 2 || c.Parents[1] != headSHA {
-		return Evidence{}, xerrors.Wrapf(ghactions.ErrAPI, "検査した commit %s は、head %s を第2親に持つ merge ではありません", checked, headSHA)
+	if len(c.Parents) != 2 || c.Parents[1] != headSHA || c.Parents[0] != baseSHA {
+		return Evidence{}, xerrors.Wrapf(ghactions.ErrAPI, "検査した commit %s は、base %s と head %s を親に持つ merge ではありません", checked, baseSHA, headSHA)
 	}
 	p, err := ghactions.CommitOf(a, c.Parents[0])
 	if err != nil {

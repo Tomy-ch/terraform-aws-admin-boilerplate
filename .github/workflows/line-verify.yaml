@@ -429,7 +429,11 @@ jobs:
         with:
           cache: "false"
 
+      # Shadow stage only: a failure to match must not turn the line verification red. Remove
+      # continue-on-error when the match joins line-gate's verdict (stage 4 of the plan).
       - name: Match the pushed tree
+        id: match
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PUSH_CREATED: ${{ github.event.created }}
@@ -439,9 +443,16 @@ jobs:
           make ci-line-match RUNNER_MODE=host
 
       - name: Upload the match result
+        id: upload
+        if: steps.match.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: line-match-result
+          name: line-match-result-${{ github.run_attempt }}
           path: ${{ runner.temp }}/line-match/result.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Note a match failure
+        if: steps.match.outcome != 'success' || steps.upload.outcome != 'success'
+        run: echo "- 線の照合を記録できませんでした（影の段。判定には影響しません）" >> "$GITHUB_STEP_SUMMARY"
