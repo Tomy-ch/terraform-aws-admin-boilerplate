@@ -332,34 +332,85 @@ test_pass_transfer_statements if {
 	count(msgs(array.concat(base, tr_docs))) == 0
 }
 
-# 引き継ぐ repository は、所有の条件なしの完全な ARN に、その role の読み取りと設定の Action だけを許す。作成と tag と条件と、
-# ほかの Resource との混在は落ちる。plan の role は読み取りだけ。
-test_violation_transfer_repository_shapes if {
-	every c in [
-		[resource_role, json.patch(tr_manage_repo, [{"op": "add", "path": "/Action/-", "value": "ecr:CreateRepository"}])],
-		[resource_role, json.patch(tr_manage_repo, [{"op": "add", "path": "/Action/-", "value": "ecr:TagResource"}])],
-		[resource_role, object.union(tr_manage_repo, {"Condition": {"StringEquals": res}})],
-		[resource_role, object.union(tr_manage_repo, {"Resource": [tr_repo, "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/*"]})],
-		[plan_role, tr_manage_repo],
+plan_tr_statements := array.concat([read], tr_reads)
+
+boundary_tr_statements := array.concat(tr_resource, [via_describe, via_grant])
+
+without_sid(xs, sid) := [x | some x in xs; object.get(x, "Sid", "") != sid]
+
+without_stmt(xs, y) := [x | some x in xs; x != y]
+
+# plan の role の3つの読み取りの文から1組が決まらなければ、どの文書も照らせない。
+test_violation_transfer_pair_undecided if {
+	every statements in [
+		array.concat(plan_tr_statements, [tr_read_repo]),
+		array.concat(without_sid(plan_tr_statements, "ReadTransferredRepositories"), [object.union(tr_read_repo, {"Resource": [tr_repo, "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/web"]})]),
+		array.concat(without_sid(plan_tr_statements, "ReadTransferredRepositories"), [object.union(tr_read_repo, {"Resource": ["arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-stg/app"]})]),
+		array.concat(without_sid(plan_tr_statements, "ReadTransferredKey"), [object.union(tr_read_key, {"Resource": "arn:aws:kms:eu-west-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"})]),
+		array.concat(without_sid(plan_tr_statements, "ReadTransferredPushRoles"), [object.union(tr_read_role, {"Resource": ["arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-web"]})]),
+		without_sid(plan_tr_statements, "ReadTransferredKey"),
 	] {
-		statements := {resource_role: array.concat(tr_resource, [c[1]]), plan_role: array.concat(array.concat([read], tr_reads), [c[1]])}[c[0]]
-		count(ids(tr_msgs(c[0], statements), "[PLAN-SRG-06]")) >= 1
+		count(ids(tr_msgs(plan_role, statements), "[PLAN-SRG-00]")) == 1
 	}
 }
 
-# 引き継いだ鍵は、条件なしの読み取り・Key Policy と回転の設定と、資源の role の boundary の ECR 経由の2文だけを許す。
-test_violation_transfer_key_shapes if {
+# 1組から組んだ期待の文が、どの文書から欠けても落ちる（資源の role の boundary の ECR 経由の2文を含む）。
+test_violation_transfer_statement_missing if {
 	every c in [
-		[resource_role, object.union(tr_manage_key, {"Action": ["kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]})],
-		[resource_role, via_grant],
-		[resource_boundary, object.remove(via_grant, ["Condition"])],
-		[resource_boundary, json.patch(via_grant, [{"op": "remove", "path": "/Condition/Bool"}])],
-		[resource_boundary, object.union(via_describe, {"Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}}})],
-		[plan_role, tr_manage_key],
-		[resource_role, object.union(tr_read_key, {"Resource": [tr_key, "arn:aws:kms:ap-northeast-1:111111111111:key/*"]})],
+		[resource_boundary, without_stmt(boundary_tr_statements, via_grant), "[PLAN-SRG-07]"],
+		[resource_boundary, without_stmt(boundary_tr_statements, via_describe), "[PLAN-SRG-07]"],
+		[resource_role, without_sid(tr_resource, "ManageTransferredKey"), "[PLAN-SRG-07]"],
+		[resource_role, without_sid(tr_resource, "ManageTransferredRepositories"), "[PLAN-SRG-06]"],
+		[resource_role, without_sid(tr_resource, "ManageTransferredPushRoles"), "[PLAN-SRG-09]"],
+		[plan_boundary, without_sid(plan_tr_statements, "ReadTransferredPushRoles"), "[PLAN-SRG-09]"],
 	] {
-		base_statements := {resource_role: tr_resource, resource_boundary: array.concat(tr_resource, [via_describe, via_grant]), plan_role: array.concat([read], tr_reads)}[c[0]]
-		count(ids(tr_msgs(c[0], array.concat(base_statements, [c[1]])), "[PLAN-SRG-07]")) >= 1
+		some m in tr_msgs(c[0], c[1])
+		startswith(m, sprintf("%s p.json: %s に、引き継ぐ資源への期待の文", [c[2], c[0]]))
+	}
+}
+
+# 期待の文の Action・条件・Resource を広げるか変えると落ちる。plan の role は読み取りだけ。
+test_violation_transfer_statement_widened if {
+	every c in [
+		[resource_role, json.patch(tr_manage_repo, [{"op": "add", "path": "/Action/-", "value": "ecr:CreateRepository"}]), "[PLAN-SRG-06]"],
+		[resource_role, json.patch(tr_manage_repo, [{"op": "add", "path": "/Action/-", "value": "ecr:TagResource"}]), "[PLAN-SRG-06]"],
+		[resource_role, object.union(tr_manage_repo, {"Condition": {"StringEquals": res}}), "[PLAN-SRG-06]"],
+		[resource_role, object.union(tr_manage_key, {"Action": ["kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]}), "[PLAN-SRG-07]"],
+		[resource_role, via_grant, "[PLAN-SRG-07]"],
+		[resource_role, object.remove(tr_manage_role, ["Condition"]), "[PLAN-SRG-09]"],
+		[resource_role, object.union(tr_manage_role, {"Condition": {"StringEquals": {"iam:PermissionsBoundary": "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry-app"}}}), "[PLAN-SRG-09]"],
+		[resource_role, object.union(tr_manage_role, {"Action": ["iam:CreateRole"]}), "[PLAN-SRG-09]"],
+		[resource_role, object.union(tr_manage_role, {"Action": ["iam:DeleteRole"]}), "[PLAN-SRG-09]"],
+		[resource_role, object.union(tr_read_role, {"Sid": "X", "Action": ["iam:AttachRolePolicy"]}), "[PLAN-SRG-09]"],
+		[plan_role, tr_manage_repo, "[PLAN-SRG-06]"],
+		[plan_role, tr_manage_key, "[PLAN-SRG-07]"],
+		[plan_role, tr_manage_role, "[PLAN-SRG-09]"],
+	] {
+		base_statements := {resource_role: tr_resource, plan_role: plan_tr_statements}[c[0]]
+		some m in tr_msgs(c[0], array.concat(base_statements, [c[1]]))
+		startswith(m, sprintf("%s p.json: %s が、引き継ぐ資源への期待の外の文", [c[2], c[0]]))
+	}
+	# ECR 経由の上限の条件を変えると、期待の外の文になる。
+	every bad in [
+		object.remove(via_grant, ["Condition"]),
+		json.patch(via_grant, [{"op": "remove", "path": "/Condition/Bool"}]),
+		object.union(via_describe, {"Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}}}),
+		object.union(via_describe, {"Condition": {"StringEquals": {"kms:ViaService": "ecr.eu-west-1.amazonaws.com"}}}),
+	] {
+		some m in tr_msgs(resource_boundary, array.concat(without_stmt(without_stmt(boundary_tr_statements, via_grant), via_describe), [bad]))
+		startswith(m, sprintf("[PLAN-SRG-07] p.json: %s が、引き継ぐ資源への期待の外の文", [resource_boundary]))
+	}
+}
+
+# 1組の外の、本リポジトリの token の完全な ARN は、引継ぎの有無によらず落ちる。
+test_violation_transfer_stray_arns if {
+	other_repo := object.union(tr_read_repo, {"Sid": "X", "Resource": ["arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/other"]})
+	other_key := object.union(tr_read_key, {"Sid": "X", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"})
+	other_role := object.union(tr_read_role, {"Sid": "X", "Resource": ["arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-other"]})
+	every c in [[other_repo, "[PLAN-SRG-06]"], [other_key, "[PLAN-SRG-07]"], [other_role, "[PLAN-SRG-09]"]] {
+		count(ids(tr_msgs(plan_role, array.concat(plan_tr_statements, [c[0]])), c[1])) >= 1
+		# 引継ぎの無い module（plan の role に3つの読み取りの文が無い）でも落ちる。
+		count(ids(msgs(with_docs([doc(plan_role, [read, c[0]])])), c[1])) >= 1
 	}
 }
 
@@ -371,24 +422,7 @@ test_violation_transfer_new_key_remains if {
 	alias := {"Sid": "CreateServiceRegistryAlias", "Effect": "Allow", "Action": "kms:CreateAlias", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:alias/acmesvc-dev-ecr"}
 	every s in [new_key, owned_key, alias] {
 		count(ids(tr_msgs(resource_role, array.concat(tr_resource, [s])), "[PLAN-SRG-08]")) >= 1
-		count(ids(tr_msgs(resource_boundary, array.concat(array.concat(tr_resource, [via_describe, via_grant]), [s])), "[PLAN-SRG-08]")) >= 1
+		count(ids(tr_msgs(resource_boundary, array.concat(boundary_tr_statements, [s])), "[PLAN-SRG-08]")) >= 1
 	}
-	count(ids(tr_msgs(plan_role, array.concat(array.concat([read], tr_reads), [owned_key])), "[PLAN-SRG-08]")) == 0
-}
-
-# 引き継ぐ push の role は、条件なしの読み取りと、共有の push の role 専用の boundary を条件にした書き込みだけ。作成・削除・
-# managed policy の付け外しと、条件の欠落・別の boundary は落ちる。
-test_violation_transfer_role_shapes if {
-	every c in [
-		[resource_role, object.remove(tr_manage_role, ["Condition"])],
-		[resource_role, object.union(tr_manage_role, {"Condition": {"StringEquals": {"iam:PermissionsBoundary": "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry-app"}}})],
-		[resource_role, object.union(tr_manage_role, {"Action": ["iam:CreateRole"]})],
-		[resource_role, object.union(tr_manage_role, {"Action": ["iam:DeleteRole"]})],
-		[resource_role, object.union(tr_manage_role, {"Action": ["iam:AttachRolePolicy"]})],
-		[resource_role, object.union(tr_read_role, {"Action": ["iam:ListInstanceProfilesForRole"]})],
-		[plan_role, tr_manage_role],
-	] {
-		base_statements := {resource_role: tr_resource, plan_role: array.concat([read], tr_reads)}[c[0]]
-		count(ids(tr_msgs(c[0], array.concat(base_statements, [c[1]])), "[PLAN-SRG-09]")) >= 1
-	}
+	count(ids(tr_msgs(plan_role, array.concat(plan_tr_statements, [owned_key])), "[PLAN-SRG-08]")) == 0
 }

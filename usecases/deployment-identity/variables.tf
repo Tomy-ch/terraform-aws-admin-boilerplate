@@ -343,7 +343,7 @@ variable "provision_service" {
 }
 
 variable "service" {
-  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（正の整数の文字列）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token（所有者が割り当てる。英小文字と数字の1〜20文字で、本リポジトリの project と異なる。deployment-identity/ADR-0003 決定7）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）、transfer は本リポジトリからサービス基盤のリポジトリへ引き継ぐ既存の資源（省略できる。key_id は引き継ぐ共有鍵の ID、repositories は引き継ぐ repository の論理名。deployment-identity/ADR-0003 決定7・8）。provision_service が true なら必ず渡し、false なら渡さない。"
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（transfer を渡さないとき 2、渡すとき 3）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token（所有者が割り当てる。英小文字と数字の1〜20文字で、本リポジトリの project と異なる。deployment-identity/ADR-0003 決定7）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）、transfer は本リポジトリからサービス基盤のリポジトリへ引き継ぐ既存の資源（省略できる。key_id は引き継ぐ共有鍵の ID、repositories は引き継ぐ repository の論理名。deployment-identity/ADR-0003 決定7・8）。provision_service が true なら必ず渡し、false なら渡さない。"
   type = object({
     github = object({
       owner         = string
@@ -423,10 +423,11 @@ variable "service" {
     error_message = "service.transfer.repositories に1件以上の論理名を渡し、論理名は image-registry の repositories のキーと同じく小文字・数字・ハイフンだけの20文字以内で、先頭と末尾を小文字か数字にしてください。"
   }
 
-  # 版 "3" は、その env の引継ぎの権限を払い出した版（deployment-identity/ADR-0003 決定4）。
+  # 版 "2" は引継ぎの無い払い出し、版 "3" はその env の引継ぎの権限を払い出した版（deployment-identity/ADR-0003 決定4、repository-wide/ADR-0605
+  # 決定8）。transfer の有無と版を両向きに対にする。
   validation {
-    condition     = try(var.service.transfer, null) == null ? true : can(regex("^[1-9][0-9]*$", var.service.contract_version)) && try(tonumber(var.service.contract_version) >= 3, false)
-    error_message = "service.transfer を渡すときは、service.contract_version を 3 以上にしてください（引継ぎの権限を払い出した版）。"
+    condition     = var.service == null ? true : var.service.contract_version == (try(var.service.transfer, null) == null ? "2" : "3")
+    error_message = "service.contract_version は、service.transfer を渡さないときは 2、渡すときは 3 にしてください。"
   }
 
   validation {

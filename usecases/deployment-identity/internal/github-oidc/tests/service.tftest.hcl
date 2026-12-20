@@ -836,7 +836,7 @@ run "service_transfer" {
   command = apply
 
   variables {
-    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "3", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", transfer = { key_id = "1234abcd-12ab-34cd-56ef-1234567890ab", repositories = ["app"] } }
+    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "3", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", transfer = { key_id = "7e7e7e7e-12ab-34cd-56ef-1234567890ab", repositories = ["app"] } }
   }
 
   assert {
@@ -851,10 +851,10 @@ run "service_transfer" {
   assert {
     condition = [for st in jsondecode(aws_iam_role_policy.service["resource"].policy).Statement : st if startswith(st.Sid, "ReadTransferred") || startswith(st.Sid, "ManageTransferred")] == [
       { Sid = "ReadTransferredRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = ["arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/app"] },
-      { Sid = "ReadTransferredKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab" },
+      { Sid = "ReadTransferredKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/7e7e7e7e-12ab-34cd-56ef-1234567890ab" },
       { Sid = "ReadTransferredPushRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = ["arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-app"] },
       { Sid = "ManageTransferredRepositories", Effect = "Allow", Action = ["ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy"], Resource = ["arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/app"] },
-      { Sid = "ManageTransferredKey", Effect = "Allow", Action = ["kms:EnableKeyRotation", "kms:PutKeyPolicy"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab" },
+      { Sid = "ManageTransferredKey", Effect = "Allow", Action = ["kms:EnableKeyRotation", "kms:PutKeyPolicy"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/7e7e7e7e-12ab-34cd-56ef-1234567890ab" },
       { Sid = "ManageTransferredPushRoles", Effect = "Allow", Action = ["iam:DeleteRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"], Resource = ["arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-app"], Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry" } } },
     ]
     error_message = "引き継ぐ資源の資源の role の文が、完全な ARN への決定4 の Action と条件の組と一致しません。"
@@ -873,13 +873,25 @@ run "service_transfer" {
   assert {
     condition = (
       [for st in jsondecode(aws_iam_policy.service_boundary["resource"].policy).Statement : st if st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && startswith(try(st.Condition.StringEquals["kms:ViaService"], ""), "ecr.")] == [
-        { Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com" } } },
-        { Effect = "Allow", Action = "kms:CreateGrant", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" }, StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com" } } },
+        { Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/7e7e7e7e-12ab-34cd-56ef-1234567890ab", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com" } } },
+        { Effect = "Allow", Action = "kms:CreateGrant", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/7e7e7e7e-12ab-34cd-56ef-1234567890ab", Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" }, StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com" } } },
       ] &&
       length([for st in jsondecode(aws_iam_policy.service_boundary["resource"].policy).Statement : st if st.Effect == "Allow" && length(setintersection(toset(flatten([st.Action])), toset(["kms:CreateKey", "kms:TagResource", "kms:CreateAlias"]))) > 0]) == 0 &&
       length([for st in jsondecode(aws_iam_policy.service_boundary["resource"].policy).Statement : st if st.Effect == "Allow" && contains(flatten([st.Resource]), "arn:aws:kms:ap-northeast-1:111111111111:key/*")]) == 0
     )
     error_message = "引き継いだ env の資源の role の boundary に、所有の対の鍵への上限か新設の Action が残るか、引き継いだ鍵の ECR 経由の2文がありません。"
+  }
+
+  # 役割ごとの boundary の Deny は、引き継ぐ鍵・repository・push の role を名指さない（名指すと Allow の上限が効かなくなる）。
+  assert {
+    condition = alltrue(flatten([for _, b in aws_iam_policy.service_boundary : [
+      for st in jsondecode(b.policy).Statement : length(setintersection(toset(flatten([try(st.Resource, [])])), toset([
+        "arn:aws:kms:ap-northeast-1:111111111111:key/7e7e7e7e-12ab-34cd-56ef-1234567890ab",
+        "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/app",
+        "arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-app",
+      ]))) == 0 if st.Effect == "Deny"
+    ]]))
+    error_message = "役割ごとの boundary の Deny が、引き継ぐ鍵・repository・push の role を名指しています。"
   }
 
   # 共有の push の role 専用の boundary は、引き継いだ repository への push を、引き継いだ push の role との組に限って許す（決定15）。
@@ -905,6 +917,19 @@ run "service_transfer" {
     error_message = "対の文の頁に、引き継ぐ論理名の push の role を共有の boundary へ付け替える文が対の文の直後に1つだけありません。"
   }
 
+  # apply-identity の role は、identity root の data source が引き継ぐ鍵の ID を alias から読むための DescribeKey を、その alias が指す鍵に
+  # 限って持つ（deployment-identity/ADR-0201 決定13 の例外表の TK1）。
+  assert {
+    condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st if try(st.Sid, "") == "ReadTransferredKeyByAlias"] == [{
+      Sid       = "ReadTransferredKeyByAlias"
+      Effect    = "Allow"
+      Action    = "kms:DescribeKey"
+      Resource  = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+      Condition = { "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/tabp-dev-ecr" } }
+    }]
+    error_message = "引き継いだ env の apply-identity の role に、alias/tabp-dev-ecr に限った DescribeKey の文がちょうど1つありません。"
+  }
+
   # 新設を許す共有鍵の alias は無いので、契約の key_alias_name は項目を残して null（repository-wide/ADR-0605 決定8）。
   assert {
     condition = (
@@ -922,12 +947,22 @@ run "service_transfer_after_logical_name_removed" {
 
   variables {
     image_registry_repositories = []
-    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "3", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", transfer = { key_id = "1234abcd-12ab-34cd-56ef-1234567890ab", repositories = ["app"] } }
+    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "3", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", transfer = { key_id = "7e7e7e7e-12ab-34cd-56ef-1234567890ab", repositories = ["app"] } }
   }
 
   assert {
     condition     = length(aws_iam_policy.image_registry_roles) == 0 && length([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st if try(st.Sid, "") == "PublishTransferred0"]) == 1
     error_message = "論理名を外した後に、付け替えの文の頁が残るか、共有の boundary の引継ぎの文が消えています。"
+  }
+}
+
+# 引継ぎの無い env の apply-identity の role は、alias から鍵を読む DescribeKey を持たない。
+run "no_transfer_key_by_alias" {
+  command = plan
+
+  assert {
+    condition     = length([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st if try(st.Sid, "") == "ReadTransferredKeyByAlias"]) == 0
+    error_message = "引継ぎの無い env の apply-identity の role に、alias から鍵を読む DescribeKey の文があります。"
   }
 }
 

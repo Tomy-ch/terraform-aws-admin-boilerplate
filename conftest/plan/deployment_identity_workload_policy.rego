@@ -5,6 +5,7 @@
 # instance の env でなければ求めず、その usecase の接頭辞への書き込みも許さない。
 package plan.deployment_identity_workload_policy
 
+import data.plan.deployment_identity_service_registry as srg
 import data.plan.lib
 
 di := object.get(data.policy_plan, "deployment_identity", {})
@@ -680,7 +681,7 @@ deny contains msg if {
 	s.Effect == "Allow"
 	not login_only(s)
 	not service_publish(s)
-	not transfer_publish(s)
+	not pair_publish(s)
 	msg := sprintf("[PLAN-AWP-02] %s: %s（usecase %s の名前の boundary）の Allow %v が、ログインだけの文でも、ほかの token の repository の範囲をその範囲の push の role に限った文でもありません（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, u, object.get(s, "Sid", "")])
 }
 
@@ -719,14 +720,45 @@ transfer_publish(s) if {
 	lib.as_array(s.Condition.ArnEquals["aws:PrincipalArn"]) == [sprintf("arn:%s:iam::%s:role/%s-ecr-publish-%s", [partition, account, name_prefix, parts[0][5]])]
 }
 
-# usecase の名前の boundary の引継ぎの文が名指す push の role と、その boundary の ARN。
-transfer_swaps contains [role, after(address).arn] if {
-	some u, _ in boundary_patterns
+# usecase の名前の boundary の module の、引継ぎの1組（plan.deployment_identity_service_registry の transfer_pairs。plan の role の
+# inline policy から決まり、ここで照らす文書の文に依らない）。
+transfer_pair_of(u) := srg.transfer_pairs[[doc(address).document.path, prefix]] if {
 	address := declared_boundaries[u]
-	some s in lib.statements(doc(address).body)
-	s.Effect == "Allow"
+	prefix := regex.find_all_string_submatch_n(`^(.*\.)aws_iam_policy\.`, address, 1)[0][1]
+}
+
+# 引継ぎの1組の repository と push の role の組の文。
+pair_publish(s) if {
 	transfer_publish(s)
-	role := lib.as_array(s.Condition.ArnEquals["aws:PrincipalArn"])[0]
+	some u, _ in boundary_patterns
+	pair := transfer_pair_of(u)
+	lib.as_array(s.Resource) == [pair.repository]
+	lib.as_array(s.Condition.ArnEquals["aws:PrincipalArn"]) == [pair.role]
+}
+
+transfer_swaps contains [pair.role, pair.boundary] if {
+	some u, _ in boundary_patterns
+	pair := transfer_pair_of(u)
+}
+
+# 引継ぎの1組があれば、usecase の名前の boundary はその組の文をちょうど1つ持つ（決定15）。
+deny contains msg if {
+	some u, _ in boundary_patterns
+	pair := transfer_pair_of(u)
+	address := declared_boundaries[u]
+	n := count([s | some s in lib.statements(doc(address).body); s.Effect == "Allow"; pair_publish(s)])
+	n != 1
+	msg := sprintf("[PLAN-AWP-02] %s: %s（usecase %s の名前の boundary）が、引継ぎの1組（repository %s と push の role %s）の文を %d 個持ちます。ちょうど1つにしてください（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, u, pair.repository, pair.role, n])
+}
+
+# 引き継ぐ論理名が管理側の論理名に残る間（その論理名の boundary が在る間）は、付け替えの文がちょうど1つ在る（決定14）。
+deny contains msg if {
+	some u, p in boundary_patterns
+	pair := transfer_pair_of(u)
+	pattern_boundaries[sprintf("%s%s", [p.key_prefix, pair.logical])]
+	n := count([x | some x in workload_allows; transfer_boundary_swap(x.s, pair.role, pair.boundary)])
+	n != 1
+	msg := sprintf("[PLAN-AWP-02] 引き継ぐ論理名 %s の push の role %s を usecase の名前の boundary へ付け替える文が %d 個です。管理側に論理名が残る間はちょうど1つにしてください（deployment-identity/ADR-0201 決定14）", [pair.logical, pair.role, n])
 }
 
 # 引き継ぐ論理名の push の role を usecase の名前の boundary へ付け替える文（決定14）。Action は iam:PutRolePermissionsBoundary だけ、

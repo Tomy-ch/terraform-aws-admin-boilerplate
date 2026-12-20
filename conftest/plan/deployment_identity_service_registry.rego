@@ -145,213 +145,237 @@ repository_allows contains [r, s, pair] if {
 	s.Effect == "Allow"
 	ecr_statement(s)
 	pair := owner_pair(r.document.path, module_of(r.document.address))
-	not transfer_ecr(s, pair)
+	not pair_repository_only(r, s)
 }
 
-# --- 引き継ぐ既存の資源（deployment-identity/ADR-0003 決定4・7） ---
-# 本リポジトリの token の、完全な ARN の repository・鍵・push の role。所有の tag を持たないので所有の条件を求めず、Action と条件の組を見る。
-
-transfer_repo_arn(x, pair) if {
-	is_string(x)
-	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/([a-z0-9]{1,20})-(?:dev|stg|prd)/[a-z0-9]+(?:-[a-z0-9]+)*$`, x, 1)[0]
-	m[1] != pair.value
+# Resource が、その module の引継ぎの1組の repository の完全な ARN だけの文。
+pair_repository_only(r, s) if {
+	pair := pair_of(r)
+	lib.as_array(object.get(s, "Resource", [])) == [pair.repository]
 }
 
-# Resource のすべてが引き継ぐ repository の完全な ARN である文。
-transfer_ecr(s, pair) if {
-	rs := lib.as_array(object.get(s, "Resource", []))
-	count(rs) > 0
-	every x in rs {
-		transfer_repo_arn(x, pair)
+# --- 引き継ぐ既存の資源（deployment-identity/ADR-0003 決定4・5・7） ---
+# module ごとの引継ぎの1組（repository・鍵・push の role・共有の push の role 専用の boundary）を、plan の role の inline policy の3つの
+# 読み取りの文（Sid で名指す）と、資源の role の名前から決める。ほかの文書の文は、この組から組んだ期待の文の集合と照合し、組の外の
+# 完全な ARN と、組の外へ広げた文を落とす。
+
+plan_inline_suffix := `aws_iam_role_policy.service["plan"]`
+
+anchor_sids := {"ReadTransferredRepositories", "ReadTransferredKey", "ReadTransferredPushRoles"}
+
+anchor_statements(r, sid) := [s | some s in lib.statements(r.body); s.Effect == "Allow"; object.get(s, "Sid", "") == sid]
+
+plan_inlines contains [r.document.path, module_of(r.document.address), r] if {
+	some r in service_docs
+	endswith(r.document.address, plan_inline_suffix)
+}
+
+# 資源の role の名前（<name_prefix>-ci-service-resource）から name_prefix を取る。
+module_name_prefix(path, m) := trim_suffix(n, "-ci-service-resource") if {
+	some c in lib.changes
+	c.path == path
+	c.rc.address == concat("", [m, `aws_iam_role.service["resource"]`])
+	n := c.rc.change.after.name
+	is_string(n)
+	endswith(n, "-ci-service-resource")
+}
+
+transfer_anchored contains [path, m] if {
+	some [path, m, r] in plan_inlines
+	some sid in anchor_sids
+	count(anchor_statements(r, sid)) > 0
+}
+
+transfer_pairs[[path, m]] := pair if {
+	some [path, m, r] in plan_inlines
+	[rs] := anchor_statements(r, "ReadTransferredRepositories")
+	[ks] := anchor_statements(r, "ReadTransferredKey")
+	[ps] := anchor_statements(r, "ReadTransferredPushRoles")
+	[repo] := lib.as_array(rs.Resource)
+	[key] := lib.as_array(ks.Resource)
+	[role] := lib.as_array(ps.Resource)
+	np := module_name_prefix(path, m)
+	rm := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):ecr:([a-z0-9-]+):([0-9]{12}):repository/([^/]+)/([a-z0-9]+(?:-[a-z0-9]+)*)$`, repo, 1)[0]
+	rm[4] == np
+	count(rm[5]) <= 20
+	km := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):kms:([a-z0-9-]+):([0-9]{12}):key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, key, 1)[0]
+	[km[1], km[2], km[3]] == [rm[1], rm[2], rm[3]]
+	role == sprintf("arn:%s:iam::%s:role/%s-ecr-publish-%s", [rm[1], rm[3], np, rm[5]])
+	pair := {
+		"repository": repo, "key": key, "role": role, "region": rm[2], "logical": rm[5], "name_prefix": np,
+		"boundary": sprintf("arn:%s:iam::%s:policy/%s-ci-boundary-image-registry", [rm[1], rm[3], np]),
 	}
 }
 
-transfer_key_arn(x) if {
-	is_string(x)
-	regex.match(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, x)
-}
+pair_of(r) := transfer_pairs[[r.document.path, module_of(r.document.address)]]
 
-transfer_role_arn(x, pair) if {
-	is_string(x)
-	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/([a-z0-9]{1,20})-(?:dev|stg|prd)-ecr-publish-[a-z0-9]+(?:-[a-z0-9]+)*$`, x, 1)[0]
-	m[1] != pair.value
-}
+pair_resources(pair) := {pair.repository, pair.key, pair.role}
 
 boundary_address(a) if contains(a, ".aws_iam_policy.service_boundary[")
 
-transfer_repo_actions(address) := read_actions | (manage_actions - {"ecr:createrepository", "ecr:tagresource"}) if resource_address(address)
+transfer_repo_reads := {"ecr:describerepositories", "ecr:getlifecyclepolicy", "ecr:getrepositorypolicy", "ecr:listtagsforresource"}
 
-transfer_repo_actions(address) := read_actions if not resource_address(address)
+transfer_repo_manage := {"ecr:deletelifecyclepolicy", "ecr:deleterepositorypolicy", "ecr:putimagescanningconfiguration", "ecr:putimagetagmutability", "ecr:putlifecyclepolicy", "ecr:setrepositorypolicy"}
 
 transfer_key_reads := {"kms:describekey", "kms:getkeypolicy", "kms:getkeyrotationstatus", "kms:listresourcetags"}
 
-transfer_key_actions(address) := transfer_key_reads | {"kms:enablekeyrotation", "kms:putkeypolicy"} if resource_address(address)
-
-transfer_key_actions(address) := transfer_key_reads if not resource_address(address)
+transfer_key_manage := {"kms:enablekeyrotation", "kms:putkeypolicy"}
 
 transfer_role_reads := {"iam:getrole", "iam:getrolepolicy", "iam:listattachedrolepolicies", "iam:listrolepolicies"}
 
 transfer_role_writes := {"iam:deleterolepolicy", "iam:putrolepermissionsboundary", "iam:putrolepolicy", "iam:updateassumerolepolicy", "iam:updaterole", "iam:updateroledescription"}
 
-transfer_role_actions(address) := transfer_role_reads | transfer_role_writes if resource_address(address)
+# 文書ごとの期待の組。[Resource の整列, Condition（無ければ null）, Action の整列]。
+expected_groups(pair, address) := {
+	[[pair.repository], null, sort(transfer_repo_reads)],
+	[[pair.key], null, sort(transfer_key_reads)],
+	[[pair.role], null, sort(transfer_role_reads)],
+} if not resource_address(address)
 
-transfer_role_actions(address) := transfer_role_reads if not resource_address(address)
+expected_groups(pair, address) := {
+	[[pair.repository], null, sort(transfer_repo_reads | transfer_repo_manage)],
+	[[pair.key], null, sort(transfer_key_reads | transfer_key_manage)],
+	[[pair.role], null, sort(transfer_role_reads)],
+	[[pair.role], {"StringEquals": {"iam:PermissionsBoundary": pair.boundary}}, sort(transfer_role_writes)],
+} if {
+	resource_address(address)
+	not boundary_address(address)
+}
 
-service_allows contains [r, s, pair] if {
+# 資源の role の boundary は、加えて引き継いだ鍵の ECR 経由の DescribeKey と CreateGrant の上限を持つ。
+expected_groups(pair, address) := {
+	[[pair.repository], null, sort(transfer_repo_reads | transfer_repo_manage)],
+	[[pair.key], null, sort(transfer_key_reads | transfer_key_manage)],
+	[[pair.role], null, sort(transfer_role_reads)],
+	[[pair.role], {"StringEquals": {"iam:PermissionsBoundary": pair.boundary}}, sort(transfer_role_writes)],
+	[[pair.key], {"StringEquals": {"kms:ViaService": sprintf("ecr.%s.amazonaws.com", [pair.region])}}, ["kms:describekey"]],
+	[[pair.key], {"Bool": {"kms:GrantIsForAWSResource": "true"}, "StringEquals": {"kms:ViaService": sprintf("ecr.%s.amazonaws.com", [pair.region])}}, ["kms:creategrant"]],
+} if {
+	resource_address(address)
+	boundary_address(address)
+}
+
+touches_pair(s, pair) if {
+	some x in lib.as_array(object.get(s, "Resource", []))
+	x in pair_resources(pair)
+}
+
+group_key(s) := [sort(lib.as_array(object.get(s, "Resource", []))), object.get(s, "Condition", null)]
+
+actual_groups(r, pair) := {[k[0], k[1], sort({lower(a) |
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+	touches_pair(s, pair)
+	group_key(s) == k
+	some a in lib.as_array(object.get(s, "Action", []))
+})] |
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+	touches_pair(s, pair)
+	k := group_key(s)
+}
+
+# 期待の組の、Resource の種類ごとの規則の ID（repository は 06、鍵は 07、push の role は 09）。
+group_id(g) := "[PLAN-SRG-06]" if contains(g[0][0], ":repository/")
+
+group_id(g) := "[PLAN-SRG-07]" if contains(g[0][0], ":key/")
+
+group_id(g) := "[PLAN-SRG-09]" if contains(g[0][0], ":role/")
+
+deny contains msg if {
+	some [path, m] in transfer_anchored
+	not transfer_pairs[[path, m]]
+	msg := sprintf("[PLAN-SRG-00] %s: %s の plan の role の引継ぎの読み取りの3つの文から、引き継ぐ repository・鍵・push の role の1組が決まりません（各文がちょうど1つで、Resource が name_prefix の同じ partition・region・アカウントの完全な ARN 1つであること）", [path, m])
+}
+
+deny contains msg if {
+	some r in service_docs
+	pair := pair_of(r)
+	some g in expected_groups(pair, r.document.address) - actual_groups(r, pair)
+	msg := sprintf("%s %s: %s に、引き継ぐ資源への期待の文（Resource %v、条件 %v、Action %v）がありません", [group_id(g), r.document.path, r.document.address, g[0], g[1], g[2]])
+}
+
+deny contains msg if {
+	some r in service_docs
+	pair := pair_of(r)
+	some g in actual_groups(r, pair) - expected_groups(pair, r.document.address)
+	msg := sprintf("%s %s: %s が、引き継ぐ資源への期待の外の文（Resource %v、条件 %v、Action %v）を持ちます", [group_id(g), r.document.path, r.document.address, g[0], g[1], g[2]])
+}
+
+# 引継ぎの1組の外の、本リポジトリの token の完全な ARN（repository・鍵の ID・push の role）。引継ぎの無い module では、すべてが組の外。
+stray_repo(x, pair_res) if {
+	is_string(x)
+	regex.match(`^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/[^*?]+/[^*?]+$`, x)
+	not x in pair_res
+}
+
+stray_key(x, pair_res) if {
+	is_string(x)
+	regex.match(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+$`, x)
+	not x in pair_res
+}
+
+stray_role(x, pair_res) if {
+	is_string(x)
+	regex.match(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[^*?]+-ecr-publish-[^*?]+$`, x)
+	not x in pair_res
+}
+
+doc_pair_resources(r) := pair_resources(pair_of(r))
+
+doc_pair_resources(r) := set() if not pair_of(r)
+
+deny contains msg if {
+	some [r, s, pair] in repository_allows
+	some x in lib.as_array(object.get(s, "Resource", []))
+	stray_repo(x, doc_pair_resources(r))
+	not dedicated_arn(x, pair)
+	msg := sprintf("[PLAN-SRG-06] %s: %s の %s が、引き継ぐ1組の外の repository %s を許します", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
+}
+
+deny contains msg if {
 	some r in service_docs
 	some s in lib.statements(r.body)
 	s.Effect == "Allow"
-	pair := owner_pair(r.document.path, module_of(r.document.address))
-}
-
-deny contains msg if {
-	some [r, s, pair] in service_allows
-	transfer_ecr(s, pair)
-	some a in lib.lower_all(s.Action)
-	not a in transfer_repo_actions(r.document.address)
-	msg := sprintf("[PLAN-SRG-06] %s: %s の %s が、引き継ぐ repository に、この role に与えない %s を許します", [r.document.path, r.document.address, object.get(s, "Sid", ""), a])
-}
-
-deny contains msg if {
-	some [r, s, pair] in service_allows
-	transfer_ecr(s, pair)
-	"Condition" in object.keys(s)
-	msg := sprintf("[PLAN-SRG-06] %s: %s の %s が、引き継ぐ repository への許可に条件を置いています（引き継ぐ資源は所有の tag を持たず、完全な ARN で限る）", [r.document.path, r.document.address, object.get(s, "Sid", "")])
-}
-
-# 引き継ぐ repository の ARN と、ほかの Resource を1つの文に混ぜない。
-deny contains msg if {
-	some [r, s, pair] in service_allows
-	rs := lib.as_array(object.get(s, "Resource", []))
-	some x in rs
-	transfer_repo_arn(x, pair)
-	some y in rs
-	not transfer_repo_arn(y, pair)
-	msg := sprintf("[PLAN-SRG-06] %s: %s の %s が、引き継ぐ repository の ARN とほかの Resource %v を1つの文に持ちます", [r.document.path, r.document.address, object.get(s, "Sid", ""), y])
-}
-
-transfer_key_statement(s) if {
 	some x in lib.as_array(object.get(s, "Resource", []))
-	transfer_key_arn(x)
-}
-
-# 引き継いだ鍵の ECR 経由の上限（資源の role の boundary だけ）。DescribeKey は kms:ViaService だけ、CreateGrant は加えて
-# kms:GrantIsForAWSResource を条件にする。
-ecr_via(s) if {
-	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
-	regex.match(`^ecr\.[a-z0-9-]+\.amazonaws\.com$`, s.Condition.StringEquals["kms:ViaService"])
-}
-
-transfer_key_via_ok(address, s) if {
-	boundary_address(address)
-	resource_address(address)
-	lib.lower_all(s.Action) == ["kms:describekey"]
-	object.keys(s.Condition) == {"StringEquals"}
-	ecr_via(s)
-}
-
-transfer_key_via_ok(address, s) if {
-	boundary_address(address)
-	resource_address(address)
-	lib.lower_all(s.Action) == ["kms:creategrant"]
-	object.keys(s.Condition) == {"Bool", "StringEquals"}
-	ecr_via(s)
-	s.Condition.Bool == {"kms:GrantIsForAWSResource": "true"}
-}
-
-transfer_key_ok(address, s) if {
-	not "Condition" in object.keys(s)
-	every a in lib.lower_all(s.Action) {
-		a in transfer_key_actions(address)
-	}
-}
-
-transfer_key_ok(address, s) if transfer_key_via_ok(address, s)
-
-deny contains msg if {
-	some [r, s, _] in service_allows
-	transfer_key_statement(s)
-	not transfer_key_ok(r.document.address, s)
-	msg := sprintf("[PLAN-SRG-07] %s: %s の %s が、引き継いだ鍵の完全な ARN に、この role に与える読み取り・Key Policy と回転の設定（資源の role の boundary では ECR 経由の DescribeKey と CreateGrant）の外の Action か条件を許します", [r.document.path, r.document.address, object.get(s, "Sid", "")])
+	stray_key(x, doc_pair_resources(r))
+	msg := sprintf("[PLAN-SRG-07] %s: %s の %s が、引き継ぐ1組の外の鍵 %s を許します", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
 }
 
 deny contains msg if {
-	some [r, s, _] in service_allows
-	transfer_key_statement(s)
-	some x in lib.as_array(s.Resource)
-	not transfer_key_arn(x)
-	msg := sprintf("[PLAN-SRG-07] %s: %s の %s が、引き継いだ鍵の ARN とほかの Resource %v を1つの文に持ちます", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
+	some r in service_docs
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+	some x in lib.as_array(object.get(s, "Resource", []))
+	stray_role(x, doc_pair_resources(r))
+	msg := sprintf("[PLAN-SRG-09] %s: %s の %s が、引き継ぐ1組の外の push の role %s を許します", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
 }
 
 # 引き継いだ env の資源の role と boundary は、共有鍵を新設しない（deployment-identity/ADR-0003 決定4）。鍵の作成・tag・alias の作成と、
 # 所有の対で限った key/* への Allow を持たない。
-transfer_modules contains [r.document.path, module_of(r.document.address)] if {
-	some [r, s, _] in service_allows
-	resource_address(r.document.address)
-	transfer_key_statement(s)
-}
-
 new_key_actions := {"kms:createkey", "kms:tagresource", "kms:createalias", "kms:updatealias", "kms:deletealias"}
 
 deny contains msg if {
-	some [path, m] in transfer_modules
-	some [r, s, _] in service_allows
-	r.document.path == path
-	module_of(r.document.address) == m
+	some r in service_docs
+	pair_of(r)
 	resource_address(r.document.address)
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
 	some a in lib.lower_all(s.Action)
 	a in new_key_actions
 	msg := sprintf("[PLAN-SRG-08] %s: 鍵を引き継いだ env の %s の %s が %s を許します。引き継いだ env では共有鍵と alias を新設しません", [r.document.path, r.document.address, object.get(s, "Sid", ""), a])
 }
 
 deny contains msg if {
-	some [path, m] in transfer_modules
-	some [r, s, _] in service_allows
-	r.document.path == path
-	module_of(r.document.address) == m
+	some r in service_docs
+	pair_of(r)
 	resource_address(r.document.address)
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
 	some x in lib.as_array(object.get(s, "Resource", []))
 	is_string(x)
 	regex.match(`^arn:aws[a-z-]*:kms:[^:]*:[^:]*:key/\*$`, x)
 	msg := sprintf("[PLAN-SRG-08] %s: 鍵を引き継いだ env の %s の %s が、鍵の pattern %s に許します。引き継いだ鍵の完全な ARN に限ってください", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
-}
-
-transfer_role_statement(s, pair) if {
-	some x in lib.as_array(object.get(s, "Resource", []))
-	transfer_role_arn(x, pair)
-}
-
-transfer_role_ok(address, s) if {
-	not "Condition" in object.keys(s)
-	every a in lib.lower_all(s.Action) {
-		a in transfer_role_reads
-	}
-}
-
-# push の role の書き込みは、共有の push の role 専用の boundary を条件 iam:PermissionsBoundary にする（同 決定5）。
-transfer_role_ok(address, s) if {
-	resource_address(address)
-	every a in lib.lower_all(s.Action) {
-		a in transfer_role_writes
-	}
-	object.keys(s.Condition) == {"StringEquals"}
-	object.keys(s.Condition.StringEquals) == {"iam:PermissionsBoundary"}
-	regex.match(`^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[a-z0-9]+-(?:dev|stg|prd)-ci-boundary-image-registry$`, s.Condition.StringEquals["iam:PermissionsBoundary"])
-}
-
-deny contains msg if {
-	some [r, s, pair] in service_allows
-	transfer_role_statement(s, pair)
-	not transfer_role_ok(r.document.address, s)
-	msg := sprintf("[PLAN-SRG-09] %s: %s の %s が、引き継ぐ push の role に、読み取り（条件なし）か、共有の push の role 専用の boundary を条件にした書き込みの外を許します", [r.document.path, r.document.address, object.get(s, "Sid", "")])
-}
-
-deny contains msg if {
-	some [r, s, pair] in service_allows
-	transfer_role_statement(s, pair)
-	some x in lib.as_array(s.Resource)
-	not transfer_role_arn(x, pair)
-	msg := sprintf("[PLAN-SRG-09] %s: %s の %s が、引き継ぐ push の role の ARN とほかの Resource %v を1つの文に持ちます", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
 }
 
 deny contains msg if {

@@ -121,7 +121,7 @@ module "deployment_identity_dev" {
   source = "../"
 
   provision_service     = true
-  service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-444444444444-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-444444444444-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-444444444444-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "3", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", transfer = { key_id = "bbbb2222-12ab-34cd-56ef-1234567890ab", repositories = ["app"] } }
+  service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-444444444444-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-444444444444-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-444444444444-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "3", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", transfer = { key_id = "7e7e7e7e-12ab-34cd-56ef-1234567890ab", repositories = ["app"] } }
   service_state_key_arn = "arn:aws:kms:ap-northeast-1:444444444444:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
   providers = {
     aws = aws.dev

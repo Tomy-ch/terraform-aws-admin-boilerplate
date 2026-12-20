@@ -926,6 +926,15 @@ locals {
     Resource  = "${local.iam_arn_prefix}:role/${local.usecase_iam_all["image-registry"].prefix}publish-${k}"
     Condition = { StringEquals = { "iam:PermissionsBoundary" = b } }
   } }
+  # identity root の data source の aws_kms_alias が、引き継ぐ共有鍵の ID を alias から読むときの DescribeKey（決定13 の例外表の TK1、
+  # deployment-identity/ADR-0003 決定7・8）。plan の role は -ci-apply-workload-read の ReadWorkloadKeys が持つ。
+  service_transfer_key_by_alias = [for st in [{
+    Sid       = "ReadTransferredKeyByAlias"
+    Effect    = "Allow"
+    Action    = "kms:DescribeKey"
+    Resource  = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
+    Condition = { "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/${var.name_prefix}-ecr" } }
+  }] : st if local.service_transfer != null]
   # 引き継ぐ論理名の push の role を、共有の push の role 専用の boundary へ付け替える間だけの文（決定14、deployment-identity/ADR-0003
   # 決定5・7）。identity root の論理名から外すと、この文も消える。対の文と同じ頁に、対の文の直後に置く。
   image_registry_transfer_boundary_statements = { for k in local.service_transfer_names : k => {
@@ -1854,6 +1863,7 @@ locals {
       ],
       [for st in local.identity_read_statements : st if st.Sid != "ReadCiRoles"],
       [{ Sid = "WriteApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.plan_output_bucket_arn}/apply/*" }],
+      local.service_transfer_key_by_alias,
       local.ci_policy_management_statements,
       local.chatbot_slr_read_statements,
     )

@@ -2235,7 +2235,7 @@ run "policy_length_service_transfer" {
     image_registry_repositories  = [for i in range(24) : format("repository-name-%04d", i)]
     management_account_id        = format("%012d", 31)
     provision_service            = true
-    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvcabcdefghijklm", transfer = { key_id = "1234abcd-12ab-34cd-56ef-1234567890ab", repositories = ["repository-name-0000"] } }
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "3", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvcabcdefghijklm", transfer = { key_id = "7e7e7e7e-12ab-34cd-56ef-1234567890ab", repositories = ["repository-name-0000"] } }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -2279,7 +2279,7 @@ run "policy_length_service_transfer" {
     condition = (
       length([for st in jsondecode(aws_iam_policy.image_registry_roles["roles"].policy).Statement : st if st.Action == "iam:PutRolePermissionsBoundary"]) == 1 &&
       length([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st if startswith(try(st.Sid, ""), "PublishTransferred")]) == 1 &&
-      length([for st in jsondecode(aws_iam_policy.service_boundary["resource"].policy).Statement : st if try(st.Resource, "") == "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab" && try(st.Condition.StringEquals["kms:ViaService"], "") != ""]) == 2
+      length([for st in jsondecode(aws_iam_policy.service_boundary["resource"].policy).Statement : st if try(st.Resource, "") == "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/7e7e7e7e-12ab-34cd-56ef-1234567890ab" && try(st.Condition.StringEquals["kms:ViaService"], "") != ""]) == 2
     )
     error_message = "引継ぎの境界の run で、付け替えの文か、共有の boundary の引継ぎの組か、資源の role の boundary の引き継いだ鍵の ECR 経由の文が揃っていません。"
   }

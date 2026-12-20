@@ -626,3 +626,41 @@ test_violation_ops_ledger_key_users_not_array_or_duplicated if {
 		fixture.has(pr[1], p.deny) with input as fixture.plan([fixture.role_policy([fixture.allow("s3:GetObject")])]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as pr[0]
 	}
 }
+
+# 鍵を引き継いだ env の資源の role の boundary の、引き継いだ鍵の ECR 経由の grant の上限（deployment-identity/ADR-0003 決定4）。
+# 引継ぎの1組は、plan の role の inline policy の3つの読み取りの文と、資源の role の名前から決まる。
+transfer_key := "arn:aws:kms:ap-northeast-1:123456789012:key/7e7e7e7e-12ab-34cd-56ef-1234567890ab"
+
+transfer_grant := {"Effect": "Allow", "Action": "kms:CreateGrant", "Resource": transfer_key, "Condition": {"StringEquals": {"kms:ViaService": "ecr.ap-northeast-1.amazonaws.com"}, "Bool": {"kms:GrantIsForAWSResource": "true"}}}
+
+transfer_anchors := [
+	{"address": "module.deployment_identity.module.github_oidc.aws_iam_role.service[\"resource\"]", "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-service-resource"}, "after_unknown": {}}},
+	fixture.doc("aws_iam_role_policy", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"plan\"]", "policy", {"Statement": [
+		{"Sid": "ReadTransferredRepositories", "Effect": "Allow", "Action": ["ecr:DescribeRepositories"], "Resource": ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app"]},
+		{"Sid": "ReadTransferredKey", "Effect": "Allow", "Action": ["kms:DescribeKey"], "Resource": transfer_key},
+		{"Sid": "ReadTransferredPushRoles", "Effect": "Allow", "Action": ["iam:GetRole"], "Resource": ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"]},
+	]}),
+]
+
+transfer_grant_msgs(address, statement, anchors) := msgs if {
+	msgs := p.deny with input as fixture.plan(array.concat(anchors, [fixture.doc("aws_iam_policy", address, "policy", {"Statement": [statement]})])) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [resource_boundary_address, service_boundary_address]}
+}
+
+test_pass_transfer_grant_in_resource_boundary if {
+	count([m | some m in transfer_grant_msgs(resource_boundary_address, transfer_grant, transfer_anchors); startswith(m, "[PLAN-IAM-04]")]) == 0
+}
+
+# 引継ぎの1組が決まらない module、組の外の鍵、別の region の ECR、条件の足し引き、資源の role でない boundary は外さない。
+test_violation_transfer_grant_other_shapes if {
+	every c in [
+		[resource_boundary_address, transfer_grant, []],
+		[resource_boundary_address, object.union(transfer_grant, {"Resource": "arn:aws:kms:ap-northeast-1:123456789012:key/9999abcd-12ab-34cd-56ef-1234567890ab"}), transfer_anchors],
+		[resource_boundary_address, json.patch(transfer_grant, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": "ecr.eu-west-1.amazonaws.com"}]), transfer_anchors],
+		[resource_boundary_address, json.patch(transfer_grant, [{"op": "remove", "path": "/Condition/Bool"}]), transfer_anchors],
+		[resource_boundary_address, json.patch(transfer_grant, [{"op": "add", "path": "/Condition/StringEquals/aws:PrincipalAccount", "value": "123456789012"}]), transfer_anchors],
+		[resource_boundary_address, object.union(transfer_grant, {"Action": ["kms:CreateGrant", "kms:Decrypt"]}), transfer_anchors],
+		[service_boundary_address, transfer_grant, transfer_anchors],
+	] {
+		fixture.has("[PLAN-IAM-04]", transfer_grant_msgs(c[0], c[1], c[2]))
+	}
+}
