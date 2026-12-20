@@ -162,7 +162,7 @@ jobs:
       - name: The repository checks still pass after the removal
         shell: bash
         run: |
-          make -k egress-check pin-actions-check required-check-lint md-lint test-mapping RUNNER_MODE=host
+          make -k egress-check pin-actions-check required-check-lint md-lint test-mapping makefiles-readme-check codex-rules-check RUNNER_MODE=host
           GOWORK=off go -C scripts vet ./...
 
       - name: Terraform formatting still passes after the removal
