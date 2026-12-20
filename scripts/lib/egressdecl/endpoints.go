@@ -26,16 +26,17 @@ var (
 	// ErrNoTypes は root から型を 1 件も集められなかったエラー（ADR-0702 決定13）。
 	ErrNoTypes = xerrors.New("root から resource / data source の型が 1 件も見つかりません")
 	// ErrTypeUnmapped は root の型に当たる type が宣言に無いエラー。
-	ErrTypeUnmapped  = xerrors.New("SSOT の type に当たらない resource / data source の型があります")
-	errSymlink       = xerrors.New("Terraform の設定に symlink があります")
-	errRegionUnknown = xerrors.New("root の aws の provider の region をリテラルとして読めません")
+	ErrTypeUnmapped = xerrors.New("SSOT の type に当たらない resource / data source の型があります")
+	errSymlink      = xerrors.New("Terraform の設定に symlink があります")
+	// ErrRegionUnknown は root の aws の provider が無いか、その region をリテラルとして読めないエラー。
+	ErrRegionUnknown = xerrors.New("root の aws の provider の region をリテラルとして読めません")
 	// ErrRegionMismatch は type を置く region の宛先が type に無いエラー。
 	ErrRegionMismatch = xerrors.New("type を置く region に、その region の宛先がありません")
 	// ErrBlockRegion はブロックの region 引数を region のリテラルとして読めないエラー。
 	ErrBlockRegion = xerrors.New("ブロックの region 引数が region の形のリテラルではありません")
-	// errRegionNotOne は aws の provider の region が 2 つ以上の root のエラー。resource がどの provider を
+	// ErrRegionNotOne は aws の provider の region が 2 つ以上の root のエラー。resource がどの provider を
 	// 使うかを読まないので、region ごとの宛先の過不足を判定できない。
-	errRegionNotOne = xerrors.New("root の aws の provider の region が 1 つではありません")
+	ErrRegionNotOne = xerrors.New("root の aws の provider の region が 1 つではありません")
 	errBlockCount   = xerrors.New("Terraform のブロックの件数が字面と解析で一致しません")
 	// ErrNoReferenceRoots は usecase の reference の root が 1 件も無いエラー。
 	ErrNoReferenceRoots = xerrors.New("usecases/*/reference の root が 1 件もありません")
@@ -216,7 +217,7 @@ func checkRegions(repo string, dirs []string, uses map[string]typeUse) (map[stri
 						return nil, err
 					}
 					if len(regions) != 1 {
-						return nil, xerrors.Wrap(errRegionNotOne, strings.Join(regions, ", "))
+						return nil, xerrors.Wrap(ErrRegionNotOne, strings.Join(regions, ", "))
 					}
 					provider = regions[0]
 				}
@@ -267,7 +268,7 @@ func providerRegions(repo string, dirs []string) ([]string, error) {
 		}
 	}
 	if len(found) == 0 {
-		return nil, xerrors.Wrap(errRegionUnknown, "aws の provider がありません")
+		return nil, xerrors.Wrap(ErrRegionUnknown, "aws の provider がありません")
 	}
 	return sortedKeys(found), nil
 }
@@ -293,7 +294,7 @@ func fileRegionsIn(repo *os.Root, dir string) ([]string, error) {
 		return nil, err
 	}
 	if len(found) == 0 {
-		return nil, xerrors.Wrap(errRegionUnknown, dir+": aws の provider がありません")
+		return nil, xerrors.Wrap(ErrRegionUnknown, dir+": aws の provider がありません")
 	}
 	return sortedKeys(found), nil
 }
@@ -318,11 +319,11 @@ func fileRegions(repo *os.Root, file string, found map[string]bool) error {
 		line := fmt.Sprintf("%d 行目", b.TypeRange.Start.Line)
 		attr, ok := b.Body.Attributes["region"]
 		if !ok {
-			return xerrors.Wrap(errRegionUnknown, line+": region がありません")
+			return xerrors.Wrap(ErrRegionUnknown, line+": region がありません")
 		}
 		region, ok := regionLiteral(attr)
 		if !ok {
-			return xerrors.Wrap(errRegionUnknown, line+": region が region の形のリテラルではありません")
+			return xerrors.Wrap(ErrRegionUnknown, line+": region が region の形のリテラルではありません")
 		}
 		found[region] = true
 	}
@@ -367,7 +368,7 @@ func newWalker(repo *os.Root, root string) *walker {
 				return "", err
 			}
 			if len(regions) != 1 {
-				return "", xerrors.Wrap(errRegionNotOne, strings.Join(regions, ", "))
+				return "", xerrors.Wrap(ErrRegionNotOne, strings.Join(regions, ", "))
 			}
 			provider = regions[0]
 			return provider, nil
