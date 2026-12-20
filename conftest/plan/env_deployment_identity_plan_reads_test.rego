@@ -483,6 +483,6 @@ test_violation_exclusive_counts_by_type if {
 	has(msgs_under([file("env-a-identity", array.concat(no_managed, [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の aws_iam_role_policy_attachments_exclusive が 0 件です")
 	two_inline := [role_of("a"), inline_exclusive("a", ["plan"]), object.union(inline_exclusive("a", ["plan"]), {"address": "y"}), managed_exclusive("a", [read_arn]), attachment("a")]
 	has(msgs_under([file("env-a-identity", array.concat(two_inline, [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の aws_iam_role_policies_exclusive が 2 件です")
-	nameless_role := plain("aws_iam_role.this[\"plan\"]", "aws_iam_role", {"name": null})
+	nameless_role := object.union(plain("aws_iam_role.this[\"plan\"]", "aws_iam_role", {}), {"change": {"after_unknown": {"name": true}}})
 	has(msgs_under([file("env-a-identity", array.concat([nameless_role, inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn]), attachment("a")], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の入力に、plan の role")
 }

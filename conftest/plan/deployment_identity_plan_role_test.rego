@@ -522,12 +522,17 @@ test_pass_plan_reads_union_across_policy_addresses_and_roots if {
 	p.declared_plan_actions == {"s3:getobject", "iam:getrole", "s3:putobject", "sns:gettopicattributes"} with p.plan_reads as s
 }
 
-# 引き受けの例外は、Resource がすべて立ち上げの読み取りの role のときだけ。混在と空は落ちる。適合側は Allow が2件で deny 0件。
+# 引き受けの例外は、Resource がすべて立ち上げの読み取りの role のときだけ（立ち上げの中のアカウントごとの ARN を1文に並べる）。
+# 混在はどちらの順でも、空も落ちる。適合側は Allow が2件で deny 0件。
 test_plan_role_06_bootstrap_requires_all_resources if {
-	ok := {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": ["arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read"]}
+	ok := {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": ["arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read", "arn:aws:iam::444444444444:role/bootstrap/tabp-bootstrap-read"]}
 	count(p.allows) == 2 with input as with_role([ok, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
 	not fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([ok, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
-	every r in [["arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read", "arn:aws:iam::333333333333:role/other"], []] {
+	every r in [
+		["arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read", "arn:aws:iam::333333333333:role/other"],
+		["arn:aws:iam::333333333333:role/other", "arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read"],
+		[],
+	] {
 		bad := object.union(ok, {"Resource": r})
 		fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([bad, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
 	}
