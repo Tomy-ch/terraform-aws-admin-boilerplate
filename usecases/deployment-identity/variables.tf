@@ -343,7 +343,7 @@ variable "provision_service" {
 }
 
 variable "service" {
-  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（正の整数の文字列）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token（所有者が割り当てる。英小文字と数字の1〜20文字で、本リポジトリの project と異なる。deployment-identity/ADR-0003 決定7）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）。provision_service が true なら必ず渡し、false なら渡さない。"
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（正の整数の文字列）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token（所有者が割り当てる。英小文字と数字の1〜20文字で、本リポジトリの project と異なる。deployment-identity/ADR-0003 決定7）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）、transfer は本リポジトリからサービス基盤のリポジトリへ引き継ぐ既存の資源（省略できる。key_id は引き継ぐ共有鍵の ID、repositories は引き継ぐ repository の論理名。deployment-identity/ADR-0003 決定7・8）。provision_service が true なら必ず渡し、false なら渡さない。"
   type = object({
     github = object({
       owner         = string
@@ -363,6 +363,10 @@ variable "service" {
     contract_version = string
     state_keys       = set(string)
     registry_project = string
+    transfer = optional(object({
+      key_id       = string
+      repositories = set(string)
+    }))
   })
   default = null
 
@@ -406,6 +410,28 @@ variable "service" {
   validation {
     condition     = var.service == null ? true : length(var.service.state_keys) >= 1 && alltrue([for k in var.service.state_keys : can(regex("^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\\.tfstate$", k))])
     error_message = "service.state_keys に1つ以上の key を渡し、key は / で始めず、ワイルドカードと IAM の policy 変数の文字を含めず、空の区切り（//）を作らず、.tfstate で終わる形にしてください。"
+  }
+
+  # 鍵の ID と論理名は IAM の Resource へそのまま展開するので、ワイルドカードを含む値を受けない（deployment-identity/ADR-0003 決定7）。
+  validation {
+    condition     = try(var.service.transfer, null) == null ? true : can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.service.transfer.key_id))
+    error_message = "service.transfer.key_id は、単一リージョンの KMS の鍵の ID（小文字の UUID。alias・ARN・mrk- の鍵を除く）にしてください。"
+  }
+
+  validation {
+    condition     = try(var.service.transfer, null) == null ? true : var.service.transfer.repositories != null && length(var.service.transfer.repositories) >= 1 && alltrue([for k in var.service.transfer.repositories : length(k) <= 20 && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", k))])
+    error_message = "service.transfer.repositories に1件以上の論理名を渡し、論理名は image-registry の repositories のキーと同じく小文字・数字・ハイフンだけの20文字以内で、先頭と末尾を小文字か数字にしてください。"
+  }
+
+  # 版 "3" は、その env の引継ぎの権限を払い出した版（deployment-identity/ADR-0003 決定4）。
+  validation {
+    condition     = try(var.service.transfer, null) == null ? true : can(regex("^[1-9][0-9]*$", var.service.contract_version)) && try(tonumber(var.service.contract_version) >= 3, false)
+    error_message = "service.transfer を渡すときは、service.contract_version を 3 以上にしてください（引継ぎの権限を払い出した版）。"
+  }
+
+  validation {
+    condition     = try(var.service.transfer.repositories, null) == null ? true : length(var.service.transfer.repositories) == 1
+    error_message = "service.transfer.repositories の論理名は1件にしてください。引き継ぐ論理名ごとに組の文が伸び、入力の境界で、資源の role の boundary を 6,000 文字以下に、共有の push の role 専用の boundary を 5,529 文字以下に収められるのは1件までです（deployment-identity/ADR-0003 決定5、ADR-0201 決定21）。"
   }
 }
 

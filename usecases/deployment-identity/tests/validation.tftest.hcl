@@ -1915,6 +1915,123 @@ run "provision_service_in_dev" {
   }
 }
 
+# --- service.transfer（deployment-identity/ADR-0003 決定7・8）。省略は provision_service_in_dev が受ける ---
+
+run "service_transfer_one_repository" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", contract_version = "3", transfer = { key_id = "1234abcd-12ab-34cd-56ef-1234567890ab", repositories = ["app"] } }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  assert {
+    condition     = output.service_handoff.contract_version == "3"
+    error_message = "service.transfer に鍵の ID と論理名1件を渡した入力を受けていません。"
+  }
+}
+
+run "service_transfer_no_repository" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", contract_version = "3", transfer = { key_id = "1234abcd-12ab-34cd-56ef-1234567890ab", repositories = [] } }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_transfer_two_repositories" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", contract_version = "3", transfer = { key_id = "1234abcd-12ab-34cd-56ef-1234567890ab", repositories = ["app", "web"] } }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_transfer_repository_malformed" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", contract_version = "3", transfer = { key_id = "1234abcd-12ab-34cd-56ef-1234567890ab", repositories = ["App_1"] } }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_transfer_key_alias" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", contract_version = "3", transfer = { key_id = "alias/tabp-dev-ecr", repositories = ["app"] } }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_transfer_multi_region_key" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", contract_version = "3", transfer = { key_id = "mrk-1234abcd12ab34cd56ef1234567890ab", repositories = ["app"] } }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_transfer_contract_version_2" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc", contract_version = "2", transfer = { key_id = "1234abcd-12ab-34cd-56ef-1234567890ab", repositories = ["app"] } }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
 run "no_provision_service_outputs" {
   command = plan
 
