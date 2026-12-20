@@ -458,6 +458,7 @@ run "attachments" {
 
 # 既定のリージョンの集合を literal で書く形と、Lambda code の提供の無いリージョンを引き忘れる形を見分ける
 # （organization-baseline/ADR-0101 決定13、security-tooling/ADR-0401 決定2）。
+# sample:replace-begin
 run "inspector_policy" {
   command = plan
 
@@ -465,32 +466,74 @@ run "inspector_policy" {
     delegated_admin_regions = ["us-west-1", "us-east-1", "ap-northeast-1"]
   }
 
+  # 切り替え（output.inspector_mode.on）の値ごとに、期待の文書を1つに決める。点検の間は有効にするリージョンに、止める間は
+  # 無効にするリージョンに同じ集合を書き、反対の側は空にする（security-tooling/ADR-0401 の「このリポジトリの運用」）。
   assert {
-    condition = jsondecode(aws_organizations_policy.this["inspector-scans"].content) == {
+    condition = jsonencode(jsondecode(aws_organizations_policy.this["inspector-scans"].content)) == jsonencode({
       inspector = {
         enablement = {
           ec2_scanning = {
-            enable_in_regions  = { "@@assign" = ["ap-northeast-1", "us-east-1", "us-west-1"] }
-            disable_in_regions = { "@@assign" = [] }
+            enable_in_regions  = { "@@assign" = output.inspector_mode.on ? ["ap-northeast-1", "us-east-1", "us-west-1"] : [] }
+            disable_in_regions = { "@@assign" = output.inspector_mode.on ? [] : ["ap-northeast-1", "us-east-1", "us-west-1"] }
           }
           ecr_scanning = {
-            enable_in_regions  = { "@@assign" = ["ap-northeast-1", "us-east-1", "us-west-1"] }
-            disable_in_regions = { "@@assign" = [] }
+            enable_in_regions  = { "@@assign" = output.inspector_mode.on ? ["ap-northeast-1", "us-east-1", "us-west-1"] : [] }
+            disable_in_regions = { "@@assign" = output.inspector_mode.on ? [] : ["ap-northeast-1", "us-east-1", "us-west-1"] }
           }
           lambda_standard_scanning = {
-            enable_in_regions  = { "@@assign" = ["ap-northeast-1", "us-east-1", "us-west-1"] }
-            disable_in_regions = { "@@assign" = [] }
+            enable_in_regions  = { "@@assign" = output.inspector_mode.on ? ["ap-northeast-1", "us-east-1", "us-west-1"] : [] }
+            disable_in_regions = { "@@assign" = output.inspector_mode.on ? [] : ["ap-northeast-1", "us-east-1", "us-west-1"] }
             lambda_code_scanning = {
-              enable_in_regions  = { "@@assign" = ["ap-northeast-1", "us-east-1"] }
-              disable_in_regions = { "@@assign" = [] }
+              enable_in_regions  = { "@@assign" = output.inspector_mode.on ? ["ap-northeast-1", "us-east-1"] : [] }
+              disable_in_regions = { "@@assign" = output.inspector_mode.on ? [] : ["ap-northeast-1", "us-east-1"] }
             }
           }
         }
       }
-    }
-    error_message = "Inspector の policy の文書が、入力のリージョンの集合を整列して3つの scan type に書き、Lambda code scanning から提供の無いリージョンを引いた形と違います。"
+    })
+    error_message = "Inspector の policy の文書が、切り替えの値の側（点検の間は有効、止める間は無効）に入力のリージョンの集合を整列して3つの scan type に書き、Lambda code scanning から提供の無いリージョンを引き、反対の側を空にした形と違います。"
+  }
+
+  assert {
+    condition     = jsonencode(output.inspector_mode.scan) == jsonencode({ for k in ["ec2_scanning", "ecr_scanning", "lambda_standard_scanning"] : k => output.inspector_mode.on ? [] : ["ap-northeast-1", "us-east-1", "us-west-1"] }) && jsonencode(output.inspector_mode.code) == jsonencode(output.inspector_mode.on ? [] : ["ap-northeast-1", "us-east-1"])
+    error_message = "出力 inspector_mode の無効にするリージョンが、policy の文書と違います。"
   }
 }
+# sample:replace-with
+# = run "inspector_policy" {
+# =   command = plan
+# =
+# =   variables {
+# =     delegated_admin_regions = ["us-west-1", "us-east-1", "ap-northeast-1"]
+# =   }
+# =
+# =   assert {
+# =     condition = jsondecode(aws_organizations_policy.this["inspector-scans"].content) == {
+# =       inspector = {
+# =         enablement = {
+# =           ec2_scanning = {
+# =             enable_in_regions  = { "@@assign" = ["ap-northeast-1", "us-east-1", "us-west-1"] }
+# =             disable_in_regions = { "@@assign" = [] }
+# =           }
+# =           ecr_scanning = {
+# =             enable_in_regions  = { "@@assign" = ["ap-northeast-1", "us-east-1", "us-west-1"] }
+# =             disable_in_regions = { "@@assign" = [] }
+# =           }
+# =           lambda_standard_scanning = {
+# =             enable_in_regions  = { "@@assign" = ["ap-northeast-1", "us-east-1", "us-west-1"] }
+# =             disable_in_regions = { "@@assign" = [] }
+# =             lambda_code_scanning = {
+# =               enable_in_regions  = { "@@assign" = ["ap-northeast-1", "us-east-1"] }
+# =               disable_in_regions = { "@@assign" = [] }
+# =             }
+# =           }
+# =         }
+# =       }
+# =     }
+# =     error_message = "Inspector の policy の文書が、入力のリージョンの集合を整列して3つの scan type に書き、Lambda code scanning から提供の無いリージョンを引いた形と違います。"
+# =   }
+# = }
+# sample:replace-end
 
 # 保護プランとリージョンの正本は security-tooling/ADR-0402 決定2・3。リージョンごとのブロックは default を継がないので、
 # どのブロックも全部の保護プランを持つ。
