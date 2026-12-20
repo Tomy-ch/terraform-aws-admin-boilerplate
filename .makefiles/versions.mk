@@ -19,7 +19,10 @@ versions-check:
 mise-lock:
 	@$(call RUN_SCRIPT_HOST,versions,lock)
 
-## BASE は ref の名前を含みうるので、make にも sh -c の本文にも展開させず、引数として渡す。
+## BASE は ref の名前を含みうるので、make にも sh -c の本文にも展開させず、引数として渡す。make がコマンドラインの
+## 値を recipe の環境へ渡すときに展開しないよう、BASE を unexport する（make 3.81 は target ごとの unexport を持たない）。
+## ほかの target は BASE を recipe の字面で読み、環境からは読まない。
+unexport BASE
 aws-cli-signature-check: export SIGNATURE_BASE = $(call literal_value,BASE)
 aws-cli-signature-check:
 	@$(call RUN_SCRIPT_HOST_ARGS,versions) signature-check "$$SIGNATURE_BASE"
