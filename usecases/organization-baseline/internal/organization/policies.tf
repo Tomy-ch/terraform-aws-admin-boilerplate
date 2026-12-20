@@ -660,14 +660,31 @@ locals {
   # 集合のうち、Inspector が Lambda code scanning を提供しないリージョン。集合にリージョンが足されて Contract Test が赤になったら、
   # Inspector User Guide の Regions and endpoints でそのリージョンの提供を確かめてから、この一覧か期待値を直す。
   inspector_code_unavailable_regions = ["ap-northeast-2", "ap-northeast-3", "ap-south-1", "ca-central-1", "eu-west-3", "sa-east-1", "us-west-1"]
+  # sample:begin
+  # このリポジトリの開発に使う組織では、月に1回の点検の間だけ true にする（security-tooling/ADR-0401 の
+  # 「このリポジトリの運用（公式推奨からの逸脱）」）。false の間は、有効にするリージョンを無効にするリージョンへ移す。
+  # 点検の PR はこの値だけを変える。make setup-organization-baseline-inspector-check もこの値を literal として読む。
+  inspector_on = false
+  # sample:end
+  # sample:replace-begin
   inspector_scan = {
-    enable_in_regions  = { "@@assign" = sort(var.delegated_admin_regions) }
-    disable_in_regions = { "@@assign" = [] }
+    enable_in_regions  = { "@@assign" = local.inspector_on ? sort(var.delegated_admin_regions) : [] }
+    disable_in_regions = { "@@assign" = local.inspector_on ? [] : sort(var.delegated_admin_regions) }
   }
   inspector_code_scan = {
-    enable_in_regions  = { "@@assign" = sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) }
-    disable_in_regions = { "@@assign" = [] }
+    enable_in_regions  = { "@@assign" = local.inspector_on ? sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) : [] }
+    disable_in_regions = { "@@assign" = local.inspector_on ? [] : sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) }
   }
+  # sample:replace-with
+  # = inspector_scan = {
+  # =   enable_in_regions  = { "@@assign" = sort(var.delegated_admin_regions) }
+  # =   disable_in_regions = { "@@assign" = [] }
+  # = }
+  # = inspector_code_scan = {
+  # =   enable_in_regions  = { "@@assign" = sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) }
+  # =   disable_in_regions = { "@@assign" = [] }
+  # = }
+  # sample:replace-end
   inspector_policy = {
     inspector = {
       enablement = { for k in local.inspector_scan_types : k => merge(local.inspector_scan,

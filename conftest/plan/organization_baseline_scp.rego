@@ -1458,12 +1458,23 @@ deny contains msg if {
 	msg := sprintf("[PLAN-ORG-13] %s の %s の %s に重複があります", [inspector_key, name, k])
 }
 
+# sample:replace-begin
 deny contains msg if {
 	some name, v in scan_entries
 	xs := assigned(v, "disable_in_regions")
-	count(xs) > 0
-	msg := sprintf("[PLAN-ORG-13] %s の %s の disable_in_regions が空ではありません（%v）", [inspector_key, name, xs])
+	got := {x | some x in xs}
+	got != wanted_disable_regions(name)
+	msg := sprintf("[PLAN-ORG-13] %s の %s の disable_in_regions が %v と違います（余分 %v、不足 %v）", [inspector_key, name, sort(wanted_disable_regions(name)), sort(got - wanted_disable_regions(name)), sort(wanted_disable_regions(name) - got)])
 }
+
+# sample:replace-with
+# = deny contains msg if {
+# = 	some name, v in scan_entries
+# = 	xs := assigned(v, "disable_in_regions")
+# = 	count(xs) > 0
+# = 	msg := sprintf("[PLAN-ORG-13] %s の %s の disable_in_regions が空ではありません（%v）", [inspector_key, name, xs])
+# = }
+# sample:replace-end
 
 region_set := {r | some r in default_region_list}
 
@@ -1475,15 +1486,49 @@ wanted_regions(name) := declared_used_regions - code_unavailable if name == spri
 
 wanted_regions(name) := declared_used_regions if name != sprintf("%s.%s", [code_parent, code_key])
 
+# sample:begin
+# このリポジトリの開発に使う組織では、月に1回の点検の間のほかは、有効にするリージョンを無効にするリージョンへ移す
+# （security-tooling/ADR-0401 の「このリポジトリの運用（公式推奨からの逸脱）」）。文書が止める形かは、scan type の
+# すべての有効にするリージョンが空であることで読む。止める形と点検の間の形のどちらかちょうどを受け、混在を拒む。
+inspector_off if {
+	count(scan_entries) > 0
+	every _, v in scan_entries {
+		count(assigned(v, "enable_in_regions")) == 0
+	}
+}
+
+wanted_enable_regions(name) := set() if inspector_off
+
+wanted_enable_regions(name) := wanted_regions(name) if not inspector_off
+
+wanted_disable_regions(name) := wanted_regions(name) if inspector_off
+
+wanted_disable_regions(name) := set() if not inspector_off
+
+# sample:end
+
+# sample:replace-begin
 deny contains msg if {
 	count(declared_used_regions) > 0
 	inspector_decl_valid
 	some name, v in scan_entries
 	xs := assigned(v, "enable_in_regions")
 	got := {x | some x in xs}
-	got != wanted_regions(name)
-	msg := sprintf("[PLAN-ORG-13] %s の %s の enable_in_regions が %v と違います（余分 %v、不足 %v）", [inspector_key, name, wanted_regions(name), got - wanted_regions(name), wanted_regions(name) - got])
+	got != wanted_enable_regions(name)
+	msg := sprintf("[PLAN-ORG-13] %s の %s の enable_in_regions が %v と違います（余分 %v、不足 %v）", [inspector_key, name, sort(wanted_enable_regions(name)), sort(got - wanted_enable_regions(name)), sort(wanted_enable_regions(name) - got)])
 }
+
+# sample:replace-with
+# = deny contains msg if {
+# = 	count(declared_used_regions) > 0
+# = 	inspector_decl_valid
+# = 	some name, v in scan_entries
+# = 	xs := assigned(v, "enable_in_regions")
+# = 	got := {x | some x in xs}
+# = 	got != wanted_regions(name)
+# = 	msg := sprintf("[PLAN-ORG-13] %s の %s の enable_in_regions が %v と違います（余分 %v、不足 %v）", [inspector_key, name, wanted_regions(name), got - wanted_regions(name), wanted_regions(name) - got])
+# = }
+# sample:replace-end
 
 deny contains msg if {
 	strings_nonempty(default_region_list)
