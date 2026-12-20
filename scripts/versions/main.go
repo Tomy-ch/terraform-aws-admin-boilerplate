@@ -55,7 +55,7 @@ const (
 )
 
 var (
-	errUsage = xerrors.New("usage: versions <apply|check|lock|lock-check>")
+	errUsage = xerrors.New("usage: versions <apply|check|lock|lock-check|signature-check [base]>")
 	errDrift = xerrors.New("版の写しが mise.toml からずれています")
 	errShape = xerrors.New("版の宣言または写しの形が想定と異なります")
 )
@@ -290,13 +290,21 @@ type rule struct {
 func main() {
 	log.SetFlags(0)
 
-	if err := run(os.Args[1:], ".", os.Stdout, command, repoTables); err != nil {
+	if err := run(os.Args[1:], ".", os.Stdout, command, repoTables, repoSignature); err != nil {
 		log.Fatalf("%v", err)
 	}
 }
 
 // run は、サブコマンドを解釈して固定処理へ振り分けます（scripts/README.md の Test Strategy）。
-func run(args []string, root string, out io.Writer, tool toolFunc, tables sourceTables) error {
+func run(args []string, root string, out io.Writer, tool toolFunc, tables sourceTables, sig signatureDeps) error {
+	if len(args) > 0 && args[0] == "signature-check" {
+		rest := args[1:]
+		if len(rest) > 1 {
+			return errUsage
+		}
+
+		return checkSignature(root, strings.Join(rest, ""), out, sig)
+	}
 	if len(args) != 1 {
 		return errUsage
 	}
@@ -307,7 +315,7 @@ func run(args []string, root string, out io.Writer, tool toolFunc, tables source
 	case "check":
 		return applyAll(root, true, out)
 	case "lock":
-		return writeLock(root, out, tool, tables)
+		return writeLock(root, out, tool, tables, sig.verify)
 	case "lock-check":
 		if err := checkLock(root, tables); err != nil {
 			return err

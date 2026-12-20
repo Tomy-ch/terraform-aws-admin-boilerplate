@@ -54,7 +54,7 @@
 - [ ] MFA デバイス2台（例: セキュリティキー2本、またはセキュリティキー1本＋認証アプリ）。root と一時 IAM user で別の MFA を使うなら、その分も
 - [ ] root のメールアドレスとパスワード（パスワードマネージャー）
 - [ ] 一時 IAM user 用に生成した強いパスワード
-- [ ] AWS CLI 2.32.0 以上（`aws --version`）
+- [ ] AWS CLI 2.32.0 以上（`aws --version`）。リポジトリの `make host-tools-install` で、AWS CLI と Terraform が入っていない状態から入れる —— そのとき `mise.lock` の照合値で確かめる（既に入っている版は確かめ直さない。Intel の Mac は `mise.lock` に entry が無いので入らない。[README](../../README.md)「使い方」）
 - [ ] 今後も受信できる電話番号（primary contact に登録する）
 
 ### アカウントの準備
