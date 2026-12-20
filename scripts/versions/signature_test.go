@@ -492,6 +492,20 @@ func Test_fetchLimited(t *testing.T) {
 		assert.Nil(t, got)
 	})
 
+	t.Run("長さを示さずに流した本文も、上限内なら返す", func(t *testing.T) {
+		t.Parallel()
+		stream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("abc"))
+			w.(http.Flusher).Flush()
+		}))
+		t.Cleanup(stream.Close)
+
+		got, err := fetchLimited(stream.URL, 3)
+
+		require.NoError(t, err)
+		assert.Equal(t, "abc", string(got))
+	})
+
 	t.Run("上限を超えたら、本文の終わりを待たずにエラー", func(t *testing.T) {
 		t.Parallel()
 		release := make(chan struct{})
@@ -520,6 +534,7 @@ func Test_fetchLimited(t *testing.T) {
 		select {
 		case got := <-done:
 			require.Error(t, got.err)
+			assert.Contains(t, got.err.Error(), "3 バイトを超えます")
 			assert.Nil(t, got.body)
 		case <-time.After(5 * time.Second):
 			t.Fatal("上限を超えた後も本文の終わりを待っている")
@@ -698,20 +713,19 @@ func Test_checkSignature(t *testing.T) {
 		t.Parallel()
 		tests := []struct {
 			name, changed, baseLock, headLock string
-			fail                              []string
 		}{
 
-			{"base の lock に AWS CLI が無い", "mise.lock\n", "lockfile_version = 3\n", soundSigLock(), nil},
-			{"base の lock を読めない", "mise.lock\n", "壊れた lock\n", soundSigLock(), nil},
-			{"変わったファイルが無くても、base を読めなければ落ちる", "", "壊れた lock\n", soundSigLock(), nil},
-			{"作業木の lock を解釈できない", "mise.lock\n", soundSigLock(), "壊れた lock\n", nil},
+			{"base の lock に AWS CLI が無い", "mise.lock\n", "lockfile_version = 3\n", soundSigLock()},
+			{"base の lock を読めない", "mise.lock\n", "壊れた lock\n", soundSigLock()},
+			{"変わったファイルが無くても、base を読めなければ落ちる", "", "壊れた lock\n", soundSigLock()},
+			{"作業木の lock を解釈できない", "mise.lock\n", soundSigLock(), "壊れた lock\n"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 				r := &recorder{}
 
-				require.ErrorIs(t, checkSignature(lockRepo(t, sigMise, tt.headLock), sigBase, io.Discard, deps(r, sigGit(t, tt.changed, sigMise, tt.baseLock, tt.fail...))), errSignature)
+				require.ErrorIs(t, checkSignature(lockRepo(t, sigMise, tt.headLock), sigBase, io.Discard, deps(r, sigGit(t, tt.changed, sigMise, tt.baseLock))), errSignature)
 
 				assert.Equal(t, 0, r.calls)
 			})
