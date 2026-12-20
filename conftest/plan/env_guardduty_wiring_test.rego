@@ -84,6 +84,64 @@ test_violation_declared_root_without_the_namespace if {
 	fixture.has("[PLAN-GDW-00] 宣言 guardduty_wiring・env_mock_roots・plan_format_version の形が違います", msgs)
 }
 
+# sample:begin
+# このリポジトリの開発に使う組織の止める形（security-tooling/ADR-0104 の「このリポジトリの運用」）: 送り手の plan に書き出し先が
+# 無く、受け手は止める前の detector の ID を許したまま。
+test_pass_sample_no_destination_while_stopped if {
+	count(p.deny) == 0 with input as inputs([], [ok_policy])
+}
+
+# 止める apply の plan（書き出し先の削除だけ）も、書き出し先の無い形として受ける。
+test_pass_sample_destinations_being_deleted_while_stopped if {
+	gone := [{"address": sprintf("%s[%q]", [d.destination, r]), "type": "aws_guardduty_publishing_destination", "change": {"actions": ["delete"], "after": null, "after_unknown": {}}} | some r in d.regions]
+	count(p.deny) == 0 with input as inputs(gone, [ok_policy])
+}
+
+# 止める形を受けても、受け手の照合は変わらない。
+test_violation_sample_no_destination_with_bucket_policy_missing if {
+	msgs := p.deny with input as inputs([], [])
+	fixture.has(sprintf("[PLAN-GDW-02] tmp/tf-policy/run/env/inputs/%s.json: %s が 0 件", [d.log_archive_root, d.bucket_policy]), msgs)
+	count(msgs) == 1
+}
+
+# 0 件を受けるのは送り手の plan の全体で数えたときだけ。宣言の外のリージョンにだけ在る形は、宣言のリージョンのすべての欠けと
+# 宣言の外のリージョンで落ちる。
+test_violation_sample_destination_only_outside_declared_regions if {
+	msgs := p.deny with input as inputs([destination("eu-west-1", d.destination_arn)], [ok_policy])
+	every r in d.regions {
+		fixture.has(sprintf("[PLAN-GDW-01] tmp/tf-policy/run/env/inputs/%s.json: リージョン %s の書き出し先（%s）が 0 件", [d.security_root, r, d.destination]), msgs)
+	}
+	fixture.has(sprintf("[PLAN-GDW-01] tmp/tf-policy/run/env/inputs/%s.json: %s[\"eu-west-1\"] のリージョン", [d.security_root, d.destination]), msgs)
+	count(msgs) == count(d.regions) + 1
+}
+
+# 型を欠くか違う書き出し先の変更は、書き出し先の0件と読まず、address を名指して落とす。宣言の外の module の address も同じ。
+test_violation_sample_destination_type_missing_or_other if {
+	every rc in [
+		object.remove(destination(d.regions[0], d.destination_arn), ["type"]),
+		object.union(destination(d.regions[0], d.destination_arn), {"type": "aws_s3_bucket"}),
+		object.remove(object.union(destination(d.regions[0], d.destination_arn), {"address": "module.other.aws_guardduty_publishing_destination.x"}), ["type"]),
+		object.remove(object.union(destination(d.regions[0], d.destination_arn), {"address": "module.other.aws_guardduty_publishing_destination.this[\"stage]blue\"]"}), ["type"]),
+	] {
+		msgs := p.deny with input as inputs([rc], [ok_policy])
+		fixture.has(sprintf("[PLAN-GDW-01] tmp/tf-policy/run/env/inputs/%s.json: %s の type が aws_guardduty_publishing_destination ではありません", [d.security_root, rc.address]), msgs)
+		count(msgs) == 1
+	}
+}
+
+# module の名前が書き出し先の型と同じ字面でも、resource の型の位置が違えば数えない。
+test_pass_sample_module_named_like_destination_type if {
+	other := {"address": "module.aws_guardduty_publishing_destination.aws_s3_bucket.logs", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {}, "after_unknown": {}}}
+	count(p.deny) == 0 with input as inputs([other], [ok_policy])
+}
+
+# 書き出し先の型を名指さない address の、ほかの型の変更は数えない。
+test_pass_sample_other_type_without_destination_address if {
+	other := {"address": "module.security_tooling.aws_s3_bucket.publishing_destination_x", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {}, "after_unknown": {}}}
+	count(p.deny) == 0 with input as inputs([other], [ok_policy])
+}
+
+# sample:end
 test_violation_region_missing if {
 	msgs := p.deny with input as inputs([destination(d.regions[0], d.destination_arn)], [ok_policy])
 	fixture.has(sprintf("[PLAN-GDW-01] tmp/tf-policy/run/env/inputs/%s.json: リージョン %s の書き出し先", [d.security_root, d.regions[1]]), msgs)

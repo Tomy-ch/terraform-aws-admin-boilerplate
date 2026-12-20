@@ -270,6 +270,13 @@ jobs:
     permissions:
       contents: read
 
+  call-aws-cli-signature:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'aws-cli-signature')) }}
+    uses: ./.github/workflows/aws-cli-signature.yaml
+    permissions:
+      contents: read
+
   call-versions-check:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'versions-check')) }}
@@ -491,6 +498,7 @@ jobs:
       - call-secret-scan
       - call-tool-cooldown
       - call-go-cooldown
+      - call-aws-cli-signature
       - call-versions-check
       - call-zizmor
       - call-go-lint

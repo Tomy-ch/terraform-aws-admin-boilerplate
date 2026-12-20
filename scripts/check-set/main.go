@@ -87,11 +87,7 @@ func run(args []string, w io.Writer, parent, makeflags string, targetsOf func(st
 		return xerrors.Wrapf(errOut, "%v", err)
 	}
 	defer cleanup()
-	makeArgs := []string{"--no-print-directory", "-k", "CHECK_SET_DIR=" + dir}
-	for _, t := range targets {
-		makeArgs = append(makeArgs, "check-set-passed/"+t)
-	}
-	code, err := mk(*makePath, makeArgs, w, os.Stderr)
+	code, err := mk(*makePath, checkset.ChildArgs(dir, targets), w, os.Stderr)
 	if err != nil {
 		return err
 	}

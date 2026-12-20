@@ -537,6 +537,7 @@ run "inspector_policy" {
 
 # 保護プランとリージョンの正本は security-tooling/ADR-0402 決定2・3。リージョンごとのブロックは default を継がないので、
 # どのブロックも全部の保護プランを持つ。
+# sample:replace-begin
 run "guardduty_policy" {
   command = plan
 
@@ -544,31 +545,72 @@ run "guardduty_policy" {
     delegated_admin_regions = ["us-east-1", "ap-northeast-1"]
   }
 
+  # 切り替え（output.guardduty_mode.on）の値ごとに、すべての保護プランと agent の管理の status を1つに決める
+  # （security-tooling/ADR-0402 の「このリポジトリの運用」）。enabled と disabled の混在を落とす。
   assert {
     condition = jsondecode(aws_organizations_policy.this["guardduty-enablement"].content) == {
       guardduty = {
         enablement = { for r in ["ap-northeast-1", "us-east-1"] : r => {
-          foundational           = { status = { "@@assign" = "enabled" } }
-          s3_data_events         = { status = { "@@assign" = "enabled" } }
-          eks_audit_logs         = { status = { "@@assign" = "enabled" } }
-          ebs_malware_protection = { status = { "@@assign" = "enabled" } }
-          rds_login_events       = { status = { "@@assign" = "enabled" } }
-          lambda_network_logs    = { status = { "@@assign" = "enabled" } }
-          ai_protection          = { status = { "@@assign" = "enabled" } }
+          foundational           = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
+          s3_data_events         = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
+          eks_audit_logs         = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
+          ebs_malware_protection = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
+          rds_login_events       = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
+          lambda_network_logs    = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
+          ai_protection          = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
           runtime_monitoring = {
-            status = { "@@assign" = "enabled" }
+            status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" }
             additional_configuration = {
-              eks_addon_management         = { status = { "@@assign" = "enabled" } }
-              ec2_agent_management         = { status = { "@@assign" = "enabled" } }
-              ecs_fargate_agent_management = { status = { "@@assign" = "enabled" } }
+              eks_addon_management         = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
+              ec2_agent_management         = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
+              ecs_fargate_agent_management = { status = { "@@assign" = output.guardduty_mode.on ? "enabled" : "disabled" } }
             }
           }
         } }
       }
     }
-    error_message = "GuardDuty の policy の文書が、入力のリージョンごとのブロックに8つの保護プランと3つの agent の管理を enabled で書いた形と違います。default のブロックと disabled は書きません。"
+    error_message = "GuardDuty の policy の文書が、入力のリージョンごとのブロックに8つの保護プランと3つの agent の管理を、切り替えの値の status（有効なら enabled、止める間は disabled）だけで書いた形と違います。default のブロックは書きません。"
+  }
+
+  assert {
+    condition     = output.guardduty_mode.statuses == toset([output.guardduty_mode.on ? "enabled" : "disabled"])
+    error_message = "出力 guardduty_mode の status の集合が、切り替えの値の status の1つだけではありません。"
   }
 }
+# sample:replace-with
+# = run "guardduty_policy" {
+# =   command = plan
+# =
+# =   variables {
+# =     delegated_admin_regions = ["us-east-1", "ap-northeast-1"]
+# =   }
+# =
+# =   assert {
+# =     condition = jsondecode(aws_organizations_policy.this["guardduty-enablement"].content) == {
+# =       guardduty = {
+# =         enablement = { for r in ["ap-northeast-1", "us-east-1"] : r => {
+# =           foundational           = { status = { "@@assign" = "enabled" } }
+# =           s3_data_events         = { status = { "@@assign" = "enabled" } }
+# =           eks_audit_logs         = { status = { "@@assign" = "enabled" } }
+# =           ebs_malware_protection = { status = { "@@assign" = "enabled" } }
+# =           rds_login_events       = { status = { "@@assign" = "enabled" } }
+# =           lambda_network_logs    = { status = { "@@assign" = "enabled" } }
+# =           ai_protection          = { status = { "@@assign" = "enabled" } }
+# =           runtime_monitoring = {
+# =             status = { "@@assign" = "enabled" }
+# =             additional_configuration = {
+# =               eks_addon_management         = { status = { "@@assign" = "enabled" } }
+# =               ec2_agent_management         = { status = { "@@assign" = "enabled" } }
+# =               ecs_fargate_agent_management = { status = { "@@assign" = "enabled" } }
+# =             }
+# =           }
+# =         } }
+# =       }
+# =     }
+# =     error_message = "GuardDuty の policy の文書が、入力のリージョンごとのブロックに8つの保護プランと3つの agent の管理を enabled で書いた形と違います。default のブロックと disabled は書きません。"
+# =   }
+# = }
+# sample:replace-end
 
 run "inspector_policy_code_empty" {
   command = plan
