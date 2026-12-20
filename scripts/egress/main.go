@@ -10,9 +10,7 @@ package main
 import (
 	"fmt"
 	"log"
-	"net/netip"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,21 +18,16 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
+	"terraform-aws-boilerplate/scripts/lib/egressdecl"
 	"terraform-aws-boilerplate/scripts/lib/harden"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// scalarKeys はスカラーで書くキー。それ以外のキーは配列で書く。
-var scalarKeys = map[string]bool{"egress_policy": true}
-
-// elementMark は SSOT の本文に現れない文字で、配列の要素の位置を示す。
-const elementMark = "\x00"
-
 const (
-	ssotFile = ".github/egress.toml"
+	ssotFile = egressdecl.File
 	filePerm = 0o644
-	// policyAudit は許可リストを持たない唯一の egress-policy。
+	// policyAudit は egressdecl の policyAudit と同じ値で、Allowed の audit を with: の egress-policy へ写すのに使う。
 	policyAudit    = "audit"
 	policyBlock    = "block"
 	bullfrogAction = harden.Action
@@ -45,21 +38,10 @@ const (
 )
 
 var (
-	sectionRe   = regexp.MustCompile(`^\[(class|job|root|type|region_set)\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]$`)
-	scalarRe    = regexp.MustCompile(`^(\w+)\s*=\s*"([^"]*)"$`)
-	arrayHeadRe = regexp.MustCompile(`^(\w+)\s*=\s*\[(.*)$`)
-	quotedRe    = regexp.MustCompile(`"([^"]*)"`)
-	// domainRe は bullfrog の allowed-domains が受け付ける形のうち、先頭の `*.` だけをワイルドカードとして
-	// 許す。道具は途中や単独の `*` も通すが、意図より広い範囲を開けるので宣言で拒む。
-	domainRe = regexp.MustCompile(`^(?:\*\.)?[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$`)
-	// typeNameRe は resource / data source の型名。typePrefixRe は `_` で終わる接頭辞で、provider 名だけの
-	// 接頭辞（`aws_`）はサービスをまたいで当たるので、少なくとも 2 要素を要る。
-	typeNameRe   = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$`)
-	typePrefixRe = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)+_$`)
-	stepNameRe   = regexp.MustCompile(`^ {6}- name: \S`)
-	stepUsesRe   = regexp.MustCompile(`^ {8}uses: ` + regexp.QuoteMeta(bullfrogAction) + `@[0-9A-Za-z._-]+(?: # \S+)?$`)
-	stepWithRe   = regexp.MustCompile(`^ {8}with:$`)
-	stepIfRe     = regexp.MustCompile(`^ {8}if:(.*)$`)
+	stepNameRe = regexp.MustCompile(`^ {6}- name: \S`)
+	stepUsesRe = regexp.MustCompile(`^ {8}uses: ` + regexp.QuoteMeta(bullfrogAction) + `@[0-9A-Za-z._-]+(?: # \S+)?$`)
+	stepWithRe = regexp.MustCompile(`^ {8}with:$`)
+	stepIfRe   = regexp.MustCompile(`^ {8}if:(.*)$`)
 	// yamlAliasRe は、アンカー（`&name`）・エイリアス（`*name`）・マージキー（`<<:`）。`*.example.com` のような
 	// ワイルドカードは、`*` の直後が英数字でないので当たらない。
 	yamlAliasRe = regexp.MustCompile(`(?:^|[\s\[{,:])[&*][A-Za-z0-9_]|<<\s*:`)
@@ -70,36 +52,13 @@ var (
 	commentRe = regexp.MustCompile(`^\s*#`)
 	// reusableRe は reusable workflow を呼ぶジョブ（runner を持たない）の `uses:` 行。
 	reusableRe = regexp.MustCompile(`^ {4}uses:\s*\S`)
-	// elementListRe は、配列の `[` と `]` の間から引用符付きの要素を elementMark に置き換えた残りが取れる形。
-	elementListRe = regexp.MustCompile(`^\s*(?:\x00\s*,\s*)*(?:\x00\s*,?\s*)?$`)
 	// shallowLineRe は job の本文に現れてはならない、job の見出しより浅い（または桁0以外の
 	// 見出しと同じ桁の）行。切り出しが読めなかった見出しは、直前の job の本文にこの形で残る。
 	shallowLineRe = regexp.MustCompile(`^(?: {1,3}[^\s#]|\t)`)
-	// loopbackPrefix は allowed-ips に書ける範囲。allowed-ips はドメインの判定を経ずに通すので、
-	// runner 自身の中（ローカルの DNS 転送役）より外を開けさせない。
-	loopbackPrefix = netip.MustParsePrefix("127.0.0.0/8")
 )
 
 var (
-	errUsage      = xerrors.New("usage: egress <apply|check>")
-	errSSOTSyntax = xerrors.New("SSOT に解釈できない行があります")
-	// errSSOTDuplicate は、SSOT にセクション / キー / 配列要素の重複があった場合のエラー。
-	errSSOTDuplicate    = xerrors.New("SSOT に重複があります")
-	errSSOTUnknownClass = xerrors.New("SSOT が未定義のクラスを参照しています")
-	errSSOTClassCycle   = xerrors.New("SSOT のクラス継承が循環しています")
-	errSSOTBaseClass    = xerrors.New("base クラスは全ジョブへ暗黙に適用されるため classes に書けません")
-	// errSSOTPolicy は、egress_policy の値が不正、または audit ジョブが許可リストを持つ場合のエラー。
-	errSSOTPolicy = xerrors.New("SSOT の egress_policy が不正です")
-	// errSSOTDomain は、ポート付き・途中のワイルドカードなど、ドメイン名として書けない宛先のエラー。
-	errSSOTDomain     = xerrors.New("SSOT の宛先がドメイン名の形をしていません")
-	errSSOTIP         = xerrors.New("SSOT の ips が 127.0.0.0/8 内の IPv4 アドレスまたは CIDR ではありません")
-	errSSOTIPScope    = xerrors.New("ips は base クラスだけが持てます")
-	errSSOTUnknownJob = xerrors.New("SSOT の root が未定義のジョブを参照しています")
-	errSSOTRootPath   = xerrors.New("SSOT の root がリポジトリ内の正規化された相対パスではありません")
-	errSSOTTypeName   = xerrors.New("SSOT の type が resource / data source の型の接頭辞の形をしていません")
-	// errSSOTTypeHosts は、宛先の無い接頭辞の type のエラー。API を呼ばない型は型名そのもので宣言する。
-	errSSOTTypeHosts  = xerrors.New("SSOT の接頭辞の type が宛先を持ちません")
-	errSSOTRegionSet  = xerrors.New("SSOT の region_set か、宛先の {<set>} が不正です")
+	errUsage          = xerrors.New("usage: egress <apply|check>")
 	errWorkflowNoJobs = xerrors.New("jobs: を持たない workflow があります")
 	// errJobUnparsed は、reusable workflow の呼び出しでもないのに steps を読み取れないジョブのエラー。
 	// 読める形は scripts/lib/workflow の切り出しが決める。
@@ -122,61 +81,9 @@ var (
 	errEgressDrift   = xerrors.New("bullfrog の step が SSOT と生成の形からずれています")
 )
 
-type class struct {
-	includes []string
-	hosts    []string
-	ips      []string
-}
-
-// jobSpec は 1 ジョブの宣言。key は `<workflow ファイル名>:<job id>`。
-type jobSpec struct {
-	classes []string
-	extra   []string
-	policy  string
-}
-
-// rootSpec は CI が Terraform を実行する root 1 件の宣言。jobs はその root を実行するジョブ。
-type rootSpec struct {
-	jobs []string
-}
-
-// typeSpec は resource / data source の型の接頭辞 1 件が呼ぶ宛先。
-type typeSpec struct {
-	hosts []string
-}
-
-// regionSetSpec は region の集合 1 件。宛先の `{<name>}` を集合の各 region に展開する。
-type regionSetSpec struct {
-	regions []string
-}
-
-// ssot は .github/egress.toml の内容。*Order は各セクションの宣言順。
+// ssot は宣言に、生成器の検査（ジョブの許可リストと root の宛先の過不足、宣言の孤児）を足したもの。
 type ssot struct {
-	regionSets map[string]*regionSetSpec
-	classes    map[string]*class
-	jobs       map[string]*jobSpec
-	jobOrder   []string
-	roots      map[string]*rootSpec
-	rootOrder  []string
-	types      map[string]*typeSpec
-	typeOrder  []string
-	baseHosts  []string
-	baseIPs    []string
-}
-
-// section は解析中のセクション。どれか 1 つだけが nil でない。
-type section struct {
-	regionSet *regionSetSpec
-	class     *class
-	job       *jobSpec
-	root      *rootSpec
-	typ       *typeSpec
-}
-
-// orderedHosts は初出順を保ったまま重複を落とすホスト集合。
-type orderedHosts struct {
-	list []string
-	seen map[string]bool
+	*egressdecl.Decl
 }
 
 // target は 1 ジョブの bullfrog の三つ組（本体・回復・再試行。回復と再試行が無ければ在る分）のうち、生成器が書き直す範囲。
@@ -216,405 +123,6 @@ func run(args []string, wd func() (string, error)) error {
 		return applyOrCheck(root, true)
 	default:
 		return errUsage
-	}
-}
-
-func parseSSOT(data string) (*ssot, error) {
-	s := &ssot{
-		classes: map[string]*class{}, jobs: map[string]*jobSpec{},
-		roots: map[string]*rootSpec{}, types: map[string]*typeSpec{}, regionSets: map[string]*regionSetSpec{},
-	}
-	var cur section
-	var seen map[string]bool
-
-	lines := strings.Split(data, "\n")
-	for i := 0; i < len(lines); i++ {
-		line := strings.TrimSpace(stripComment(lines[i]))
-		if line == "" {
-			continue
-		}
-		if m := sectionRe.FindStringSubmatch(line); m != nil {
-			opened, err := s.openSection(m[1], m[2]+m[3])
-			if err != nil {
-				return nil, err
-			}
-			cur = opened
-			seen = map[string]bool{}
-			continue
-		}
-		if cur == (section{}) {
-			return nil, xerrors.Wrap(errSSOTSyntax, fmt.Sprintf("%d 行目: %q（セクションの外に値があります）", i+1, line))
-		}
-		key, values, next, err := parseAssignment(lines, i)
-		if err != nil {
-			return nil, err
-		}
-		i = next
-		if seen[key] {
-			return nil, xerrors.Wrap(errSSOTDuplicate, fmt.Sprintf("%d 行目: キー %q", i+1, key))
-		}
-		seen[key] = true
-		if err := assign(cur, key, values); err != nil {
-			return nil, xerrors.Wrap(err, fmt.Sprintf("%d 行目", i+1))
-		}
-	}
-	if err := s.expandRegionSets(); err != nil {
-		return nil, err
-	}
-	return s, s.validate()
-}
-
-var regionTemplateRe = regexp.MustCompile(`\{([^{}]*)\}`)
-
-// expandRegionSets は class・job の extra・type の宛先の `{<name>}` を、region_set の各 region に展開する。
-// 未知の集合、使われない集合、空の集合、region の形でない要素、1 つの宛先に 2 つ以上の `{}` を拒む。
-func (s *ssot) expandRegionSets() error {
-	for name, rs := range s.regionSets {
-		if len(rs.regions) == 0 {
-			return xerrors.Wrap(errSSOTRegionSet, name+": regions が空です")
-		}
-		for _, r := range rs.regions {
-			if !regionLabelRe.MatchString(r) {
-				return xerrors.Wrap(errSSOTRegionSet, fmt.Sprintf("%s: %q は region の形ではありません", name, r))
-			}
-		}
-	}
-	used := map[string]bool{}
-	expand := func(owner string, hosts []string) ([]string, error) {
-		var out []string
-		for _, h := range hosts {
-			m := regionTemplateRe.FindAllStringSubmatchIndex(h, -1)
-			if len(m) == 0 {
-				out = append(out, h)
-				continue
-			}
-			if len(m) > 1 {
-				return nil, xerrors.Wrap(errSSOTRegionSet, owner+": "+h+"（{} は 1 つだけ）")
-			}
-			name := h[m[0][2]:m[0][3]]
-			rs, ok := s.regionSets[name]
-			if !ok {
-				return nil, xerrors.Wrap(errSSOTRegionSet, owner+": "+h+"（region_set "+name+" がありません）")
-			}
-			used[name] = true
-			for _, r := range rs.regions {
-				out = append(out, h[:m[0][0]]+r+h[m[0][1]:])
-			}
-		}
-		// 展開した宛先と、同じリストのリテラルの宛先の重複を拒む（requireUnique と同じ理由）。
-		if err := requireUnique(out); err != nil {
-			return nil, xerrors.Wrap(err, owner)
-		}
-		return out, nil
-	}
-	var err error
-	for _, name := range sortedKeys(s.classes) {
-		if s.classes[name].hosts, err = expand("class "+name, s.classes[name].hosts); err != nil {
-			return err
-		}
-	}
-	for _, key := range s.jobOrder {
-		if s.jobs[key].extra, err = expand("job "+key, s.jobs[key].extra); err != nil {
-			return err
-		}
-	}
-	for _, name := range s.typeOrder {
-		if s.types[name].hosts, err = expand("type "+name, s.types[name].hosts); err != nil {
-			return err
-		}
-	}
-	for _, name := range sortedKeys(s.regionSets) {
-		if !used[name] {
-			return xerrors.Wrap(errSSOTRegionSet, name+"（どの宛先も使いません。"+ssotFile+" から削除してください）")
-		}
-	}
-	return nil
-}
-
-// stripComment は行末コメントを落とす。値のクオート内に `#` は現れない前提。
-func stripComment(line string) string {
-	if before, _, ok := strings.Cut(line, "#"); ok {
-		return before
-	}
-	return line
-}
-
-// openSection は kind のセクション name を登録し、以降の代入の宛先を返す。
-func (s *ssot) openSection(kind, name string) (section, error) {
-	dup := func() (section, error) { return section{}, xerrors.Wrap(errSSOTDuplicate, kind+" "+name) }
-	switch kind {
-	case "class":
-		if _, ok := s.classes[name]; ok {
-			return dup()
-		}
-		s.classes[name] = &class{}
-		return section{class: s.classes[name]}, nil
-	case "job":
-		if _, ok := s.jobs[name]; ok {
-			return dup()
-		}
-		s.jobs[name] = &jobSpec{}
-		s.jobOrder = append(s.jobOrder, name)
-		return section{job: s.jobs[name]}, nil
-	case "region_set":
-		if _, ok := s.regionSets[name]; ok {
-			return dup()
-		}
-		s.regionSets[name] = &regionSetSpec{}
-		return section{regionSet: s.regionSets[name]}, nil
-	case "root":
-		if _, ok := s.roots[name]; ok {
-			return dup()
-		}
-		s.roots[name] = &rootSpec{}
-		s.rootOrder = append(s.rootOrder, name)
-		return section{root: s.roots[name]}, nil
-	default:
-		if _, ok := s.types[name]; ok {
-			return dup()
-		}
-		s.types[name] = &typeSpec{}
-		s.typeOrder = append(s.typeOrder, name)
-		return section{typ: s.types[name]}, nil
-	}
-}
-
-// parseAssignment は lines[i] から始まる代入を読み、キー・値・消費した最終行を返す。
-// 配列は `]` が現れるまで後続行を取り込む。要素は二重引用符の文字列をカンマで区切ったものに限る。
-func parseAssignment(lines []string, i int) (string, []string, int, error) {
-	start := i
-	line := strings.TrimSpace(stripComment(lines[i]))
-	if m := scalarRe.FindStringSubmatch(line); m != nil {
-		if !scalarKeys[m[1]] {
-			return "", nil, 0, xerrors.Wrap(errSSOTSyntax, fmt.Sprintf("%d 行目: %s は配列で書く", i+1, m[1]))
-		}
-		return m[1], []string{m[2]}, i, nil
-	}
-	m := arrayHeadRe.FindStringSubmatch(line)
-	if m == nil {
-		return "", nil, 0, xerrors.Wrap(errSSOTSyntax, fmt.Sprintf("%d 行目: %q", i+1, line))
-	}
-	key, body := m[1], m[2]
-	if scalarKeys[key] {
-		return "", nil, 0, xerrors.Wrap(errSSOTSyntax, fmt.Sprintf("%d 行目: %s はスカラーで書く", i+1, key))
-	}
-	for !strings.Contains(body, "]") {
-		i++
-		if i >= len(lines) {
-			return "", nil, 0, xerrors.Wrap(errSSOTSyntax, "配列が閉じられていません: "+key)
-		}
-		body += "\n" + stripComment(lines[i])
-	}
-	inner, after, _ := strings.Cut(body, "]")
-	if strings.TrimSpace(after) != "" || !elementListRe.MatchString(quotedRe.ReplaceAllString(inner, elementMark)) {
-		return "", nil, 0, xerrors.Wrap(errSSOTSyntax, fmt.Sprintf("%d-%d 行目: %s（要素は二重引用符の文字列をカンマで区切る）", start+1, i+1, key))
-	}
-	var values []string
-	for _, q := range quotedRe.FindAllStringSubmatch(inner, -1) {
-		values = append(values, q[1])
-	}
-	return key, values, i, nil
-}
-
-func assign(cur section, key string, values []string) error {
-	if err := requireUnique(values); err != nil {
-		return xerrors.Wrap(err, key)
-	}
-	c, j := cur.class, cur.job
-	switch {
-	case c != nil && key == "includes":
-		c.includes = values
-	case c != nil && key == "hosts":
-		c.hosts = values
-	case c != nil && key == "ips":
-		c.ips = values
-	case j != nil && key == "classes":
-		j.classes = values
-	case j != nil && key == "extra":
-		j.extra = values
-	case j != nil && key == "egress_policy" && len(values) == 1:
-		j.policy = values[0]
-	case cur.root != nil && key == "jobs":
-		cur.root.jobs = values
-	case cur.typ != nil && key == "hosts":
-		cur.typ.hosts = values
-	case cur.regionSet != nil && key == "regions":
-		cur.regionSet.regions = values
-	default:
-		return xerrors.Wrap(errSSOTSyntax, "未知のキー "+key)
-	}
-	return nil
-}
-
-// requireUnique は同一リスト内の重複を弾く。重複は「どちらを直せばよいか」が読めなくなる。
-func requireUnique(values []string) error {
-	seen := map[string]bool{}
-	for _, v := range values {
-		if seen[v] {
-			return xerrors.Wrap(errSSOTDuplicate, v)
-		}
-		seen[v] = true
-	}
-	return nil
-}
-
-func validateDomain(d string) error {
-	if !domainRe.MatchString(d) {
-		return xerrors.Wrap(errSSOTDomain, d)
-	}
-	return nil
-}
-
-func validateIP(v string) error {
-	if a, err := netip.ParseAddr(v); err == nil && a.Is4() && loopbackPrefix.Contains(a) {
-		return nil
-	}
-	if p, err := netip.ParsePrefix(v); err == nil && p.Addr().Is4() &&
-		p.Bits() >= loopbackPrefix.Bits() && loopbackPrefix.Contains(p.Addr()) {
-		return nil
-	}
-	return xerrors.Wrap(errSSOTIP, v)
-}
-
-// validate は SSOT 単体で判定できる不整合を返す。
-func (s *ssot) validate() error {
-	if base, ok := s.classes["base"]; ok {
-		s.baseHosts = base.hosts
-		s.baseIPs = base.ips
-	}
-	for name, c := range s.classes {
-		if len(c.ips) > 0 && name != "base" {
-			return xerrors.Wrap(errSSOTIPScope, name)
-		}
-		for _, ip := range c.ips {
-			if err := validateIP(ip); err != nil {
-				return xerrors.Wrap(err, name)
-			}
-		}
-		for _, h := range c.hosts {
-			if err := validateDomain(h); err != nil {
-				return xerrors.Wrap(err, name)
-			}
-		}
-		for _, inc := range c.includes {
-			if _, ok := s.classes[inc]; !ok {
-				return xerrors.Wrap(errSSOTUnknownClass, name+" includes "+inc)
-			}
-		}
-	}
-	for _, key := range s.jobOrder {
-		if err := s.validateJob(key, s.jobs[key]); err != nil {
-			return err
-		}
-	}
-	for _, name := range s.rootOrder {
-		if err := s.validateRoot(name, s.roots[name]); err != nil {
-			return err
-		}
-	}
-	for _, name := range s.typeOrder {
-		prefix := typePrefixRe.MatchString(name)
-		if !prefix && !typeNameRe.MatchString(name) {
-			return xerrors.Wrap(errSSOTTypeName, name)
-		}
-		if prefix && len(s.types[name].hosts) == 0 {
-			return xerrors.Wrap(errSSOTTypeHosts, name)
-		}
-		for _, h := range s.types[name].hosts {
-			if err := validateDomain(h); err != nil {
-				return xerrors.Wrap(err, "type "+name)
-			}
-		}
-	}
-	return nil
-}
-
-func (s *ssot) validateRoot(name string, r *rootSpec) error {
-	if !filepath.IsLocal(name) || path.Clean(name) != name || name == "." || strings.Contains(name, `\`) {
-		return xerrors.Wrap(errSSOTRootPath, name)
-	}
-	for _, key := range r.jobs {
-		if _, ok := s.jobs[key]; !ok {
-			return xerrors.Wrap(errSSOTUnknownJob, name+" jobs "+key)
-		}
-	}
-	return nil
-}
-
-func (s *ssot) validateJob(key string, j *jobSpec) error {
-	switch j.policy {
-	case "", policyBlock:
-		j.policy = policyBlock
-	case policyAudit:
-		if len(j.classes) > 0 || len(j.extra) > 0 {
-			return xerrors.Wrap(errSSOTPolicy, key+": audit は許可リストを持ちません")
-		}
-	default:
-		return xerrors.Wrap(errSSOTPolicy, key+": "+j.policy)
-	}
-	for _, cn := range j.classes {
-		if cn == "base" {
-			return xerrors.Wrap(errSSOTBaseClass, key)
-		}
-		if _, ok := s.classes[cn]; !ok {
-			return xerrors.Wrap(errSSOTUnknownClass, key+" classes "+cn)
-		}
-	}
-	for _, h := range j.extra {
-		if err := validateDomain(h); err != nil {
-			return xerrors.Wrap(err, key)
-		}
-	}
-	_, err := s.hostsFor(key)
-	return err
-}
-
-// hostsFor は 1 ジョブの許可リストを算出する。base → classes（includes 展開込み）→ extra の順で、
-// 重複は初出を残す。並びを SSOT の宣言順に固定しているため、生成物の差分はレビューで読める。
-func (s *ssot) hostsFor(key string) ([]string, error) {
-	j := s.jobs[key]
-	if j.policy == policyAudit {
-		return nil, nil
-	}
-	out := &orderedHosts{seen: map[string]bool{}}
-	out.add(s.baseHosts)
-	for _, cn := range j.classes {
-		if err := s.expandClass(cn, out, map[string]bool{}); err != nil {
-			return nil, xerrors.Wrap(err, key)
-		}
-	}
-	out.add(j.extra)
-	return out.list, nil
-}
-
-// expandClass は includes を先に展開してからクラス自身の hosts を足す。
-func (s *ssot) expandClass(name string, out *orderedHosts, visiting map[string]bool) error {
-	if visiting[name] {
-		return xerrors.Wrap(errSSOTClassCycle, name)
-	}
-	visiting[name] = true
-	defer delete(visiting, name)
-
-	c, ok := s.classes[name]
-	if !ok {
-		return xerrors.Wrap(errSSOTUnknownClass, name)
-	}
-	for _, inc := range c.includes {
-		if err := s.expandClass(inc, out, visiting); err != nil {
-			return err
-		}
-	}
-	out.add(c.hosts)
-	return nil
-}
-
-func (o *orderedHosts) add(hosts []string) {
-	for _, h := range hosts {
-		if o.seen[h] {
-			continue
-		}
-		o.seen[h] = true
-		o.list = append(o.list, h)
 	}
 }
 
@@ -936,23 +444,15 @@ func renderWith(policy string, ips, hosts []string) []string {
 
 // applyOrCheck は SSOT を正本に bullfrog の step の三つ組を書き換える。dryRun=true は書かない。
 func applyOrCheck(root string, dryRun bool) error {
-	raw, err := os.ReadFile(filepath.Join(root, ssotFile)) //nolint:gosec // path is cwd + literal filename
-	if err != nil {
-		return xerrors.Wrap(err, "read "+ssotFile)
-	}
-	s, err := parseSSOT(string(raw))
+	d, err := egressdecl.Read(root)
 	if err != nil {
 		return err
 	}
-	var files []string
-	for _, ext := range []string{"*.yaml", "*.yml"} {
-		matched, err := filepath.Glob(filepath.Join(root, ".github", "workflows", ext))
-		if err != nil {
-			return xerrors.Wrap(err, "glob workflows")
-		}
-		files = append(files, matched...)
+	s := &ssot{Decl: d}
+	files, err := egressdecl.WorkflowFiles(root)
+	if err != nil {
+		return err
 	}
-	sort.Strings(files)
 
 	changes, used, err := s.planFiles(files)
 	if err != nil {
@@ -968,14 +468,14 @@ func applyOrCheck(root string, dryRun bool) error {
 	for _, f := range files {
 		names = append(names, filepath.Base(f))
 	}
-	ran, err := s.checkCIRoots(root, names)
+	ran, err := s.CheckCIRoots(root, names)
 	if err != nil {
 		return err
 	}
 	if err := s.checkEndpoints(root, ran); err != nil {
 		return err
 	}
-	if err := checkReferenceRegions(root); err != nil {
+	if err := egressdecl.CheckReferenceRegions(root); err != nil {
 		return err
 	}
 	return writeChanges(root, changes, dryRun)
@@ -1017,18 +517,22 @@ func (s *ssot) rewriteFile(name, data string, used map[string]bool) (string, err
 	lines := strings.Split(data, "\n")
 	// 後ろから差し替えて、先行する step の行番号を保つ。
 	for _, t := range slices.Backward(targets) {
-		hosts, err := s.hostsFor(t.jobKey)
+		hosts, audit, err := s.Allowed(t.jobKey)
 		if err != nil {
 			return "", err
 		}
-		block := harden.Render(t.uses, renderWith(s.jobs[t.jobKey].policy, s.baseIPs, hosts))
+		policy := policyBlock
+		if audit {
+			policy = policyAudit
+		}
+		block := harden.Render(t.uses, renderWith(policy, s.BaseIPs(), hosts))
 		lines = append(lines[:t.start:t.start], append(block, lines[t.end:]...)...)
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
 func (s *ssot) checkJob(key string) error {
-	if _, ok := s.jobs[key]; !ok {
+	if !s.HasJob(key) {
 		return xerrors.Wrap(errJobMissing, key+"（"+ssotFile+" へ追加してください）")
 	}
 	return nil
@@ -1038,7 +542,7 @@ func (s *ssot) checkJob(key string) error {
 // これをエラーにするのは fail-closed の一環（scripts/README.md の egress 行）。
 func orphanJobs(s *ssot, used map[string]bool) []string {
 	var orphans []string
-	for _, key := range s.jobOrder {
+	for _, key := range s.Jobs() {
 		if !used[key] {
 			orphans = append(orphans, key)
 		}
