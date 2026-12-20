@@ -191,7 +191,7 @@ override_resource {
 
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read
-  values = { arn = "arn:aws:iam::111111111111:policy/mock" }
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-security-ci-apply-workload-read" }
 }
 
 override_resource {
@@ -201,7 +201,7 @@ override_resource {
 
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read_2
-  values = { arn = "arn:aws:iam::111111111111:policy/mock" }
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-security-ci-apply-workload-read-2" }
 }
 
 override_resource {
@@ -216,7 +216,7 @@ override_resource {
 
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_policy.security_tooling_read
-  values = { arn = "arn:aws:iam::111111111111:policy/mock" }
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-security-ci-apply-security-tooling-read" }
 }
 
 override_resource {
