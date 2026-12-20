@@ -255,6 +255,18 @@ found_actions(root, address) := {x | some a in allow_statements; a.root == root;
 
 declared_actions(root, address) := {lower(x) | some v in decl.policies[address]; root in v.roots; some x in v.actions} | lib.sample_plan_read_actions_for(address, root)
 
+# サンプルだけが足す Action（lib.sample_plan_read_actions_for）を、宣言（JSON）の同じ address と root にも書くと、和で畳まれて重なりが
+# 見えない。どちらか一方にだけ置く。
+deny contains msg if {
+	well_formed_decl
+	some address, vs in decl.policies
+	some v in vs
+	some root in v.roots
+	some x in v.actions
+	lower(x) in lib.sample_plan_read_actions_for(address, root)
+	msg := sprintf("[PLAN-PREAD-00] 宣言の %s の %s（root %s）は、サンプルの宣言（plan.lib の sample_plan_read_actions）にも在ります。どちらか一方にだけ置いてください", [address, x, root])
+}
+
 declared_roots(address) := {r | some v in decl.policies[address]; some r in v.roots}
 
 deny contains msg if {

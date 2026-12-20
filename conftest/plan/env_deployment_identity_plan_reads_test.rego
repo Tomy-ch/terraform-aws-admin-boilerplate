@@ -500,3 +500,9 @@ sample_for(address, root) := {"sqs:getqueueattributes"} if {
 	address == managed_address
 	root == "env-a-identity"
 } else := set()
+
+# サンプルの宣言と宣言（JSON）の同じ address と root に同じ Action を書くと落ちる（大文字小文字を問わない）。
+test_violation_sample_action_also_declared if {
+	r := replacing("policies", object.union(reads.policies, {managed_address: [{"roots": ["env-a-identity"], "actions": ["s3:GetObject", "s3:GetObjectTagging", "sns:GetTopicAttributes", "sqs:GETQUEUEATTRIBUTES"]}]}))
+	has(p.deny, "[PLAN-PREAD-00] 宣言の aws_iam_policy.read[0] の sqs:GETQUEUEATTRIBUTES（root env-a-identity）は、サンプルの宣言") with input as valid with data.policy_plan as decl_of(r) with p.management_root as "env-a-identity" with data.plan.lib.sample_plan_read_actions_for as sample_for
+}
