@@ -1,0 +1,16 @@
+-- modules/a/main.tf --
+-- modules/a/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
+-- modules/a/tests/run.tftest.hcl --
+run "b" {
+  module {
+    source = "../b"
+  }
+}
+-- modules/b/main.tf --
+-- modules/b/versions.tf --
+terraform {
+  required_version = ">= 1.11.0, < 2.0.0"
+}

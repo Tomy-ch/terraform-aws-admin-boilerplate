@@ -446,6 +446,9 @@ func Test_run(t *testing.T) {
 			"package.json の依存の書式が違う":      {[]string{"docker", "tools", "node", "package.json"}, [2]string{`"markdownlint-cli2": "`, `"markdownlint-cli2" : "`}},
 			"host-tools.mk の pnpm の導入が無い": {[]string{".makefiles", "host-tools.mk"}, [2]string{"\t@mise install \"aqua:pnpm/pnpm@12.17.0\"\n", ""}},
 			"層の検査の宣言に pin が無い":            {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n", ""}},
+			"層の検査の pin が最上位でない":           {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.16.2\"\n  }"}},
+			"層の検査の pin が2つの空白の入れ子にだけ在る":   {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n  \"terraform_pin\": \"1.16.2\"\n  }"}},
+			"層の検査の pin が最上位と入れ子の2つに在る":    {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.15.0\"\n  }"}},
 			"node イメージの FROM が1件しか無い":     {[]string{"docker", "tools", "Dockerfile"}, [2]string{"FROM node:24.21.0-alpine@sha256:bbb AS node_tools_builder\n", ""}},
 		} {
 			t.Run(name+"なら errShape で落とし、何も書かない", func(t *testing.T) {
@@ -1198,6 +1201,28 @@ func Test_rules(t *testing.T) {
 			}, got)
 		})
 	})
+}
+
+func Test_checkLayerPin(t *testing.T) {
+	t.Parallel()
+
+	write := func(t *testing.T, content string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "decl.json")
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		return p
+	}
+
+	require.NoError(t, checkLayerPin(write(t, soundLayerDecl)))
+	for name, content := range map[string]string{
+		"JSON でない":      "{",
+		"最上位に無い":        "{\n  \"layer_decl\": {\n  \"terraform_pin\": \"1.16.2\"\n  }\n}\n",
+		"最上位が文字列でない":    "{\n  \"terraform_pin\": 1\n}\n",
+		"最上位と入れ子の2つに在る": "{\n  \"terraform_pin\": \"1.16.2\",\n  \"x\": {\n    \"terraform_pin\": \"1.15.0\"\n  }\n}\n",
+	} {
+		require.ErrorIs(t, checkLayerPin(write(t, content)), errShape, name)
+	}
+	require.ErrorIs(t, checkLayerPin(filepath.Join(t.TempDir(), "none")), os.ErrNotExist)
 }
 
 func Test_topLevelJSONRe(t *testing.T) {
