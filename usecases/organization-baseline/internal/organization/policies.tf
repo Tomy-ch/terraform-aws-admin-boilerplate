@@ -696,13 +696,30 @@ locals {
   # どのブロックも全部の保護プランを書く。
   guardduty_features       = ["foundational", "s3_data_events", "eks_audit_logs", "ebs_malware_protection", "rds_login_events", "lambda_network_logs", "ai_protection"]
   guardduty_runtime_agents = ["eks_addon_management", "ec2_agent_management", "ecs_fargate_agent_management"]
+  # sample:begin
+  # このリポジトリの開発に使う組織では、prd に計算資源を置くまで false にする（security-tooling/ADR-0402 の
+  # 「このリポジトリの運用（公式推奨からの逸脱）」）。false の間は、どのブロックも保護プランと agent の管理を disabled で書く。
+  # 戻す PR はこの値だけを変える。make setup-organization-baseline-guardduty-check と -member-check もこの値を literal として読む。
+  guardduty_on     = false
+  guardduty_status = local.guardduty_on ? "enabled" : "disabled"
+  # sample:end
+  # sample:replace-begin
   guardduty_block = merge(
-    { for k in local.guardduty_features : k => { status = { "@@assign" = "enabled" } } },
+    { for k in local.guardduty_features : k => { status = { "@@assign" = local.guardduty_status } } },
     { runtime_monitoring = {
-      status                   = { "@@assign" = "enabled" }
-      additional_configuration = { for k in local.guardduty_runtime_agents : k => { status = { "@@assign" = "enabled" } } }
+      status                   = { "@@assign" = local.guardduty_status }
+      additional_configuration = { for k in local.guardduty_runtime_agents : k => { status = { "@@assign" = local.guardduty_status } } }
     } },
   )
+  # sample:replace-with
+  # = guardduty_block = merge(
+  # =   { for k in local.guardduty_features : k => { status = { "@@assign" = "enabled" } } },
+  # =   { runtime_monitoring = {
+  # =     status                   = { "@@assign" = "enabled" }
+  # =     additional_configuration = { for k in local.guardduty_runtime_agents : k => { status = { "@@assign" = "enabled" } } }
+  # =   } },
+  # = )
+  # sample:replace-end
   guardduty_policy = {
     guardduty = {
       enablement = { for r in sort(var.delegated_admin_regions) : r => local.guardduty_block }

@@ -45,7 +45,7 @@ manifest が版を固定できる範囲には限りがある。
    どの経路も、manifest の宣言を写した同じ lockfile から入れる（決定17）。
 2. 版を並べ直した設定を、イメージ側にも CI の定義側にも置かない。第二の出所を作らない。決定10 の道具も、版の出所は1つである。
 
-   イメージのビルドと CI の定義が要る写し（ランタイムの照合値、パッケージマネージャの版と配布物の照合値、version manager 本体の版と配布物の照合値）と、mise の lockfile（mise.lock。manifest の各道具について、解決した版と、platform ごとの取得元と照合値を持つ）は、manifest の宣言から生成し、宣言との一致を検査する。手で並べ直さない。CI とイメージのビルドは、道具を mise.lock からだけ解決する設定で入れる（lock に宣言と同じ版の entry が無ければ、version manager が入れずに失敗する）。version manager 本体の版は、manifest が version manager に課す下限（mise.toml の `min_version`）を宣言とし、CI とイメージのビルドはその版の配布物を照合値で確かめて入れる。
+   イメージのビルドと CI の定義が要る写し（ランタイムの照合値、パッケージマネージャの版と配布物の照合値、version manager 本体の版と配布物の照合値）と、mise の lockfile（mise.lock。manifest の各道具について、解決した版と、platform ごとの取得元と照合値を持つ）は、manifest の宣言から生成し、宣言との一致を検査する。手で並べ直さない。CI とイメージのビルドは、道具を mise.lock からだけ解決する設定で入れる（lock に宣言と同じ版の entry が無ければ、version manager が入れずに失敗する）。version manager 本体の版は、manifest が version manager に課す下限（mise.toml の `min_version`）を宣言とし、CI とイメージのビルドはその版の配布物を照合値で確かめて入れる。手元の導入（make host-tools-install）も、道具を mise.lock からだけ解決する設定で入れる。AWS CLI の mise.lock の Linux の照合値は、lock を作るときに、配布元が配布物ごとに出す PGP の署名を配布元の鍵で照らした配布物から得る。署名を照らせない lock は採らず、元の lock を残す。照らす鍵は指紋で固定する。
 3. **ベースイメージが提供するランタイムの版が manifest の宣言と一致することを、イメージのビルド時に検査する。** 一致しない場合はビルドを失敗させる。3経路の版が黙って割れるのを、ビルドの時点で止める。
 
 ### 実行環境
@@ -133,6 +133,16 @@ manifest が版を固定できる範囲には限りがある。
 | Reproducibility | 低 | 高 | 中 | 高 |
 | 実行の速さ | 高 | 低 | 高 | 中 |
 
+### AWS CLI の配布物の確かめ方
+
+AWS CLI の配布元は照合値を公開せず、Linux の zip に PGP の署名を出す（macOS の pkg には出さない）。次を比べ、Linux の署名を lock の作成と照合の入力の変更のときに照らす形を採った。
+
+- 上流の定義（aqua-registry）へ照合値を足す: 写す公開値が無い。上流の定義が署名の照合を持てても、version manager がそれを lock の照合値の根拠にするかは別に決まる
+- lock の照合値を最初に取った配布物のまま受け入れ、記録だけする: Linux では配布元の署名で根拠を持てるので、持てる根拠を捨てることになる
+- すべての Pull Request の必須の検査で毎回署名を照らす: 配布元の障害で、照合と関係の無い Pull Request が落ちる
+- AWS CLI を manifest の pin から外し、手順書で人が署名を照らす: manifest による版の管理（ADR-0504 決定2）から外れ、AWS CLI を入れる CI の経路も manifest の外へ出る
+- GnuPG を道具として足す: 3つの実行環境へ同じ版で配る経路を新たに要する。署名の照合は既製の実装に任せ、lock の照合値と platform の集合の照合だけをこのリポジトリが持つ
+
 ## 意図的に捨てるもの
 
 - 3つの実行環境が同一であること
@@ -142,7 +152,7 @@ manifest が版を固定できる範囲には限りがある。
 ## 保証範囲
 
 - 保証すること: 道具ごとに版の出所が単一であること（manifest、または決定10 の `image:` の tag）。同一の検査の定義が1箇所にあること。install を要する道具が、利用者の環境に依らず同じ依存で実行されること。ランタイムの版が3経路で一致していること（ビルド時に検査する）。npm 側の道具の推移的な依存が、コンテナでもホストの経路でも、同じ lockfile の版と integrity で入ること（決定17・18）
-- 保証しないこと: 3つの実行環境が同一であること。Docker が利用できない環境での全検査の実行。手元でホストの経路を選んだときに、npm 側の道具を動かすランタイムの版が manifest の宣言と一致すること。手元の導入（make host-tools-install）が、mise.lock の取得元と照合値で道具を入れること。版は manifest が固定する。配布元が照合値を公開しない道具（AWS CLI）の mise.lock の照合値が、配布元の公開した値であること。その照合値は、lock を作るときに version manager が配布物から計算した値であり、その時点の配布物を信じる。
+- 保証しないこと: 3つの実行環境が同一であること。Docker が利用できない環境での全検査の実行。手元でホストの経路を選んだときに、npm 側の道具を動かすランタイムの版が manifest の宣言と一致すること。手元の導入（make host-tools-install）が lock の照合値で確かめるのは、mise.lock の platform（linux-x64・linux-arm64・macos-arm64）に新しく入れる取得物だけであること。既に入っている同じ版と、入った後に書き換えられたファイルは照らし直さない。mise.lock に entry の無い platform（Intel の Mac ほか）では、手元の導入は道具を入れない。AWS CLI の macOS の pkg の照合値が、配布元の真正性を表すこと。配布元は pkg の署名と期待の署名者を公開しておらず、その照合値は lock を作るときに version manager が配布物から計算した値であり、その時点の配布物を信じる。
 
 ## 検証方法
 
@@ -157,6 +167,8 @@ manifest が版を固定できる範囲には限りがある。
 - Static Analysis: イメージが取るパッケージマネージャの版が manifest の宣言と一致し、配布物の照合値が揃っていること（決定2、`make pin-pnpm-check`）
 - Static Analysis: CI とイメージのビルドが入れる version manager 本体の版が manifest の宣言と一致し、配布物の照合値が揃っていること（決定2、`make pin-mise-check`）
 - Static Analysis: mise.lock が manifest の道具を宣言と同じ版で持ち、lockfile_platforms の各 platform の取得元が道具の配布元を指すこと、と、CI とイメージのビルドが mise.lock からだけ道具を入れる設定を持つこと（決定2、`make versions-check`）
+- Static Analysis: 手元の導入の入口が、manifest の各道具を mise.lock からだけ入れる設定を持つこと（決定2、`make versions-check`）
+- **実行**: mise.lock の AWS CLI の Linux の2つの照合値が、配布元の鍵で署名を照らした配布物の値であること。照合の入力（AWS CLI の entry、鍵、照合の実装）が変わる Pull Request で走らせ、署名か照合値が合わなければ失敗する（決定2、`make aws-cli-signature-check`）。lock を作り直す入口も同じ照合を通し、通らなければ lock を置き換えない
 - Static Analysis: version manager の install から外す宣言が、manifest の npm 側の道具の集合と一致すること（決定1、`make versions-check`）
 - **実行**: version manager が manifest の npm 側の道具を install の対象にしないこと（決定1、`make mise-npm-disabled-check` を CI が走らせる）
 - **実行**: ホストの経路が、宣言の写しが lockfile からずれたとき、および lockfile の integrity が合わないときに道具の起動の前に失敗し、PATH の同名の道具へ退かないこと（決定17、`make node-tools-lock-check` の Go の入口が本走査の前に走らせる canary）

@@ -22,8 +22,10 @@ security のアカウントの GuardDuty の finding を、`ops-notification` �
 
 - security の provider の region に、rule `<project>-security-sec-guardduty` と、その dead-letter queue・鍵・配送の alarm 4つが在る
 - sample finding を作ると、security の Slack の channel に1通届く
+- このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は、上の1行は当たらない（3.2） <!-- sample:line -->
 - 配送の alarm は、どれも ALARM でない
 - 使うリージョンの finding の書き出し先が、GuardDuty の受けの Bucket へ書き出せている（`PUBLISHING`）
+- このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は、上の1行は当たらない（3.6） <!-- sample:line -->
 - 使うリージョンのそれぞれで、security の Macie の session が `ENABLED` で、委任管理者の組織の設定の `autoEnable` が `true` で、共有のアカウントの ID の一覧の security のほかのアカウントが Macie のメンバーとして `Enabled` で、自動の機微データ検出の `status` が `ENABLED`、メンバーへの自動の有効化（`autoEnableOrganizationMembers`）が `ALL` である（3.7・3.8）
 - 使うリージョンのそれぞれに、IAM Access Analyzer の type が `ORGANIZATION` の analyzer が、宣言の名前 `<project>-organization-external` の1つだけ在り、状態が `ACTIVE` である（3.10）
 
@@ -51,6 +53,8 @@ make setup-security-tooling-notification-check PROFILE=<security の profile>
 ### 3.2 sample finding で到達を確かめる
 
 経路を置いた直後に1回と、毎月の break-glass の試験（[`organization-baseline.md`](organization-baseline.md) の 3.6 の手順4）で行う。security のアカウントで sample finding を作れる人の主体は、break-glass の role だけである。使った日と目的を記録する。
+
+このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は行わない。有効に戻した後の最初の毎月の試験で行う（[security-tooling/ADR-0103](../../usecases/security-tooling/docs/adr/0103-guardduty-finding-notification.md) 決定7）。 <!-- sample:line -->
 
 ```sh
 make setup-security-tooling-sample-findings PROFILE=<security の break-glass の role の profile>
@@ -136,6 +140,8 @@ make setup-security-tooling-retired-regions-check PROFILE=<security の profile>
 ### 3.6 GuardDuty の finding の書き出し先を確かめる
 
 security の workload root へ finding の書き出し先を当てる昇格の apply の後と、alarm や監査の前に、security のアカウントの資格情報で行う（security-tooling/ADR-0104）。書き出し先を当てる前に、log-archive の workload root に GuardDuty の受けの Bucket と folder が在ることを、log-archive の read-only の profile で確かめておく（どちらも 404 でなく読めること）。受けの Bucket の Bucket Policy（`aws s3api get-bucket-policy`）に、GuardDuty の Allow の `AWSGuardDutyGetBucketLocation`・`AWSGuardDutyWrite` の2文が在り、`AWSGuardDutyGetBucketLocation` の Resource が受けの Bucket の ARN、`AWSGuardDutyWrite` の Resource がその ARN に `/*` を付けた値であることと、複製のルール（`aws s3api get-bucket-replication`）の filter の prefix が `AWSLogs/<security のアカウント>/GuardDuty/` であることも読む（audit-evidence/ADR-0102 決定2、ADR-0106 決定3）。書き出し先の作成を再試行した後は、成否にかかわらず、log-archive の read-only の profile で、受けの Bucket の key がちょうど `AWSLogs/` の object の版（`aws s3api list-object-versions`）の数と各版の大きさを記録する。版が無ければ0件と記録する（audit-evidence/ADR-0106 の検証方法）。
+
+このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は書き出し先を置かない。`export-check` は、使うリージョンのすべてで書き出し先が無いことを `✅` の条件にする。戻すときの順は [security-tooling/ADR-0104](../../usecases/security-tooling/docs/adr/0104-guardduty-finding-export.md) の「このリポジトリの運用」が持つ。 <!-- sample:line -->
 
 ```sh
 aws s3api head-object --profile <log-archive の read-only の profile> --bucket <project>-log-archive-audit-gd-<log-archive のアカウント>-<region>-an --key AWSLogs/<security のアカウント>/GuardDuty/<region>/
