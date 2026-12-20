@@ -124,6 +124,48 @@ test_violation_values if {
 	}
 }
 
+# sample:begin
+# このリポジトリの開発に使う組織では、Inspector を止める間は BASIC を宣言する（account-baseline/ADR-0104 の「このリポジトリの運用」）。
+basic(instance, region) := rsc(instance, region, {"scan_type": "BASIC", "rule": good_rules})
+
+basic_member(instance, env) := [analyzer(instance, env), basic(instance, "ap-northeast-1"), basic(instance, "us-east-1")]
+
+test_pass_sample_all_basic_with_rule if {
+	every env in ["security", "log-archive", "dev", "stg", "prd"] {
+		rcs := [noop(r) | some r in basic_member("module.account_baseline", env)]
+		count(denies(plan_of(sprintf("tmp/ci-policy/%s-workload.json", [env]), rcs))) == 0
+	}
+}
+
+# BASIC でも規則は決定1 のまま。規則の欠けと、頻度を変えた形を拒む。
+test_violation_sample_basic_rules if {
+	every rule_value in [[], [rule("SCAN_ON_PUSH", [["*", "WILDCARD"]])]] {
+		rcs := [
+			analyzer("module.account_baseline_dev", "dev"),
+			rsc("module.account_baseline_dev", "ap-northeast-1", {"scan_type": "BASIC", "rule": rule_value}),
+			basic("module.account_baseline_dev", "us-east-1"),
+		]
+		only("[PLAN-RSC-02]", denies(ref_with(rcs)))
+	}
+}
+
+# リージョンの間と、env の間の scan_type の混在を拒む。
+test_violation_sample_mixed_scan_types if {
+	mixed_regions := [analyzer("module.account_baseline_dev", "dev"), basic("module.account_baseline_dev", "ap-northeast-1"), good("module.account_baseline_dev", "us-east-1")]
+	msgs := denies(ref_with(mixed_regions))
+	only("[PLAN-RSC-02]", msgs)
+	some m in msgs
+	startswith(m, "[PLAN-RSC-02] registry のスキャンの設定の scan_type が混ざっています")
+	across_envs := array.concat(
+		plan_of("tmp/ci-policy/dev-workload.json", [noop(r) | some r in basic_member("module.account_baseline", "dev")]),
+		plan_of("tmp/ci-policy/stg-workload.json", [noop(r) | some r in member("module.account_baseline", "stg")]),
+	)
+	fixture_msgs := denies(across_envs)
+	some n in fixture_msgs
+	startswith(n, "[PLAN-RSC-02] registry のスキャンの設定の scan_type が混ざっています")
+}
+
+# sample:end
 test_violation_nested_unknown_in_rule if {
 	base := good("module.account_baseline_dev", "ap-northeast-1")
 	bad := object.union(base, {"change": object.union(base.change, {"after_unknown": {"rule": [{"repository_filter": [{"filter": true}]}]}})})
