@@ -480,9 +480,9 @@ test_violation_env_of_root if {
 	stg := "arn:aws:iam::123456789012:role/tabp-stg-ci-apply"
 	rcs := [repository({"name": "tabp-stg/api", "force_delete": false}), lifecycle(lifecycle_doc([count_rule(30)])), valid_repository_policy, role, key_policy([administration, ecr_grant({"AWS": [stg]}), ecr_describe({"AWS": [stg]})]), key_alias("alias/tabp-stg-ecr")]
 	as_dev := [{"path": "dev-workload.json", "contents": registry(rcs)[0].contents}]
-	fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as as_dev
+	fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as as_dev with data.policy_plan as transfers_as({})
 	as_stg := [{"path": "stg-workload.json", "contents": registry(rcs)[0].contents}]
-	not fixture.has("[PLAN-ECR-13]", p.deny) with input as as_stg
+	not fixture.has("[PLAN-ECR-13]", p.deny) with input as as_stg with data.policy_plan as transfers_as({})
 }
 
 test_violation_key_policy_unreadable if {
@@ -688,7 +688,12 @@ with_manager(r, role) := json.patch(r, [{"op": "replace", "path": "/change/after
 }
 
 test_violation_transfers_declaration_malformed if {
-	every bad in [null, [], "dev-workload", {"dev-workload": []}, {"dev-workload": "app"}, {"dev-workload": [1]}] {
+	every bad in [
+		null, [], "dev-workload", {"dev-workload": []}, {"dev-workload": "app"}, {"dev-workload": [1]},
+		{"dev-workload": [""]}, {"dev-workload": ["app", "ghost"]}, {"dev-workload": ["app", "app"]},
+		{"dev-workload": ["App"]}, {"dev-workload": ["-app"]}, {"dev-workload": ["app/x"]}, {"dev-workload": ["a234567890123456789012"]},
+		{"dev": ["app"]}, {"admin-workload": ["app"]}, {"dev-identity": ["app"]}, {"image-registry": ["app"]},
+	] {
 		d := json.patch(data.policy_plan, [{"op": "replace", "path": "/image_registry/transfers", "value": bad}])
 		fixture.has("[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.transfers", p.deny) with input as real.plan("no-op") with data.policy_plan as d
 	}
@@ -698,3 +703,18 @@ test_violation_transfers_declaration_malformed if {
 
 # with で object を当てると宣言の object と合わさるので、宣言ごと差し替える。
 transfers_as(t) := json.patch(data.policy_plan, [{"op": "replace", "path": "/image_registry/transfers", "value": t}])
+
+# 宣言した論理名の repository が入力に無ければ、主体と boundary がどちらも引継ぎの宣言と矛盾しない形でも落とす。
+test_violation_transferred_repository_absent if {
+	rcs := [real.resource_change(r, "no-op") | some r in real.resources("no-op", real.manager, real.untransferred_boundary)]
+	msgs := p.deny with input as real.plan_of(rcs) with data.policy_plan as transfers_as({"dev-workload": ["web"]})
+	fixture.has("[PLAN-ECR-00] dev-workload.json: 宣言 data.policy_plan.image_registry.transfers が引き継ぐ論理名 web の repository（tabp-dev/web）", msgs)
+	not fixture.has("[PLAN-ECR-13]", msgs)
+}
+
+# 宣言した論理名の repository が在れば通る（ほかの project の token の repository svc-dev/api の論理名を宣言しても、鍵を持つ project の
+# repository ではないので落とす）。
+test_pass_transferred_repository_present if {
+	count({m | some m in p.deny; contains(m, "transfers が引き継ぐ")}) == 0 with input as real.plan("no-op")
+	fixture.has("[PLAN-ECR-00] dev-workload.json: 宣言 data.policy_plan.image_registry.transfers が引き継ぐ論理名 api の repository（tabp-dev/api）", p.deny) with input as real.plan("no-op") with data.policy_plan as transfers_as({"dev-workload": ["api"]})
+}

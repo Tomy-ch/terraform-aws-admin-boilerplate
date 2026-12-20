@@ -128,18 +128,37 @@ deny contains msg if {
 # workload root の plan は identity root の引継ぎの入力を持たないので、宣言から読む。
 deny contains msg if {
 	not well_formed_transfers(object.get(object.get(data.policy_plan, "image_registry", {}), "transfers", null))
-	msg := "[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.transfers が無いか、root の名前から1件以上の論理名の配列への object ではありません"
+	msg := "[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.transfers が無いか、<env>-workload（env は dev・stg・prd）の root の名前から、論理名（小文字・数字・ハイフンの20文字以内）ちょうど1件の配列への object ではありません（deployment-identity/ADR-0003 決定7・8 の引継ぎは env ごとに1組）"
 }
 
 well_formed_transfers(t) if {
 	is_object(t)
-	every _, names in t {
+	every root, names in t {
+		regex.match(`^(dev|stg|prd)-workload$`, root)
 		is_array(names)
-		count(names) > 0
+		count(names) == 1
 		every n in names {
 			is_string(n)
+			count(n) <= 20
+			regex.match(`^[a-z0-9]+(-[a-z0-9]+)*$`, n)
 		}
 	}
+}
+
+# 宣言した論理名の repository が、鍵を持つ project の repository として入力に在る。無ければ、引継ぎの形を求める先が無いまま、鍵の
+# 主体だけが資源の role へ切り替わる。
+deny contains msg if {
+	some c in principal_changes(cfg.key_policy)
+	some logical in transferred(c.path)
+	prefix := name_prefix(c)
+	not transferred_repository_present(c.path, sprintf("%s/%s", [prefix, logical]))
+	msg := sprintf("[PLAN-ECR-00] %s: 宣言 data.policy_plan.image_registry.transfers が引き継ぐ論理名 %s の repository（%s/%s）が、鍵を持つ project の repository として入力にありません", [c.path, logical, prefix, logical])
+}
+
+transferred_repository_present(path, name) if {
+	some r in declared_repositories
+	r.path == path
+	r.name == name
 }
 
 default transferred(_) := set()
