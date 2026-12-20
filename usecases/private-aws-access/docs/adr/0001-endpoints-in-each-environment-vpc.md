@@ -59,7 +59,7 @@ endpoint の集合、機能ごとの Security Group の分け方、endpoint poli
 ## 検証方法
 
 - `tests/contract.tftest.hcl`・`tests/validation.tftest.hcl`・`tests/composition.tftest.hcl` と、`internal/` の2つの module のテスト。
-- 決定6 の1つ目の条件は、このユースケースを env から呼ぶ変更の後に、デプロイブランチの apply と drift の検出（repository-wide/ADR-0601 (change-delivery-path) 決定12）が見る。2つ目の条件は、このユースケースを呼ぶ env の plan に当てる Policy Test（`PLAN-PAA-06`）が見る。3つ目の条件は、まだどの検査も見ない。VPC に workload を置く最初の消費者のユースケースを足す変更で確かめる。
+- 決定6 の1つ目の条件は、このユースケースを env から呼ぶ変更の後に、デプロイブランチの apply と drift の検出（repository-wide/ADR-0601 (change-delivery-path) 決定12）が見る。2つ目の条件は、このユースケースを呼ぶ env の plan に当てる Policy Test（`PLAN-PAA-06`）が見る。いま `PLAN-PAA-06` が掛かるのは reference の plan だけで、env の plan には掛かっていない（`scripts/tf-policy` は `plan.env_` の名前空間だけを env の mock の plan に当てる）。このユースケースを最初に呼ぶ env を足す変更で、その env の mock の plan と消費者の宣言に同じ検査を配線する。3つ目の条件は、まだどの検査も見ない。VPC に workload を置く最初の消費者のユースケースを足す変更で確かめる。
 
 ## 影響
 
