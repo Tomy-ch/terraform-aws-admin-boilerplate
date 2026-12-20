@@ -71,10 +71,17 @@ bootstrap_read_role_arn := `^arn:aws:iam::([0-9]{12}):role/bootstrap/[a-z0-9]+-b
 
 # plan の role の Allow の Action のうち、サンプル（security の Security Hub CSPM の標準の購読。security-tooling/ADR-0404 の
 # 「このリポジトリの運用（公式推奨からの逸脱）」）だけが足すもの。宣言（JSON）は印を持てないので、取り除くと空になるここに置く。
-# policy の address から、root から Action の並びへの object（deployment_identity_plan_reads.policies と同じ形の Action）。
+# 使う側は、address と root ごとの並び（sample_plan_read_actions_for）と、小文字の和集合（sample_plan_read_action_set）だけを読む。
+# 空の object を走査すると型の検査が落ちるので、取り除いた後の形も関数と集合で置く。
 # sample:replace-begin
 sample_plan_read_actions := {"aws_iam_policy.security_tooling_read[0]": {"env-security-identity": ["securityhub:GetEnabledStandards"]}}
 
+sample_plan_read_actions_for(address, root) := object.get(object.get(sample_plan_read_actions, address, {}), root, [])
+
+sample_plan_read_action_set := {lower(x) | some _, by_root in sample_plan_read_actions; some _, xs in by_root; some x in xs}
+
 # sample:replace-with
-# = sample_plan_read_actions := {}
+# = sample_plan_read_actions_for(_, _) := []
+# =
+# = sample_plan_read_action_set := set()
 # sample:replace-end
