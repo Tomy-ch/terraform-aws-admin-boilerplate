@@ -33,7 +33,7 @@
 
 Security Hub CSPM の標準・control・組織の設定・リージョンの集約は、どのユースケースにも無い（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md)）。`organization-baseline` が使うリージョンごとに security を委任管理者に指定し、その指定が、security のアカウントの、そのリージョンの Security Hub CSPM を有効にする（Security Hub User Guide）。標準と control の状態は Terraform の外にあり、plan には現れない。Inspector の scan の設定（scan mode、deep inspection の path、ECR の再スキャンの期間、抑止の filter）は既定のままで、このユースケースは resource を置かない（[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md) 決定3）。finding は security のアカウントの Inspector に集まり、finding の通知は置いていない。GuardDuty の有効化は `organization-baseline` の有効化の policy が配り（[security-tooling/ADR-0402](docs/adr/0402-guardduty-enablement-by-organization-policy.md)）、finding の通知の rule はその detector の finding を受ける。finding の書き出しは、使うリージョンに detector が在ることを前提にし、無ければ plan で止まる。組織の analyzer の finding は security のアカウントの IAM Access Analyzer に集まり、finding の通知は置いていない。これらを止める操作と隠す操作の拒否は、[security-tooling/ADR-0201](docs/adr/0201-detection-stop-denied-by-scp.md) が決めている。
 
-このリポジトリの開発に使う組織では、security のアカウントの標準の購読を、月に1回の点検の間だけ、このユースケースが持つ（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」）。 <!-- sample:line -->
+このリポジトリの開発に使う組織では、security のアカウントの標準の購読を、月に1回の点検の間だけ、このユースケースが持つ（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」）。Inspector も、この組織では有効化の policy の中身で止めている（[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md) の同じ名前の節）。 <!-- sample:line -->
 
 ## 実行形態とネットワーク境界
 
@@ -314,4 +314,4 @@ AWS Config の組織のルールと conformance pack を配らないこと（SRA
 
 Security Hub CSPM を、declarative policy（Security Hub User Guide）でも central configuration（AWS SRA）でも組織に構成しないことの記録は、[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「公式推奨からの逸脱」が持つ。
 
-このリポジトリの開発に使う組織で、Security Hub CSPM の標準を月に1回の点検の間のほかは止めることの記録は、[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」が持つ。 <!-- sample:line -->
+このリポジトリの開発に使う組織で、Security Hub CSPM の標準と Inspector を月に1回の点検の間のほかは止めることの記録は、[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md)・[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md) の「このリポジトリの運用（公式推奨からの逸脱）」が持つ。 <!-- sample:line -->
