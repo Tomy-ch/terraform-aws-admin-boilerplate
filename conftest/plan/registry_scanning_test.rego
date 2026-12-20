@@ -158,15 +158,12 @@ test_pass_sample_basic_across_envs if {
 	count(denies(files)) == 0
 }
 
-# reference の plan（mock、作成）は BASIC の作成を受ける。実 plan は BASIC への update と作成を拒む。
-test_sample_basic_create_only_in_reference if {
-	count(denies(reference_with(array.concat(basic_member("module.account_baseline_dev", "dev"), [analyzer("module.account_baseline_admin", "admin")])))) == 0
-	every action in [["update"], ["create"]] {
-		rcs := [object.union(r, {"change": object.union(r.change, {"actions": action})}) | some r in basic_member("module.account_baseline", "dev")]
-		msgs := denies(plan_of("tmp/ci-policy/dev-workload.json", rcs))
-		only("[PLAN-RSC-02]", msgs)
-		some m in msgs
-		contains(m, "の BASIC が no-op ではありません")
+# 止める PR と戻す PR の plan は、管理アカウントの identity root の apply の前に走るので、BASIC への update と ENHANCED への update の
+# どちらも受ける（止める順と戻す順は手順が負う。account-baseline/ADR-0104 の「このリポジトリの運用」）。
+test_pass_sample_update_between_scan_types if {
+	every member_rcs in [basic_member("module.account_baseline", "dev"), member("module.account_baseline", "dev")] {
+		rcs := [object.union(r, {"change": object.union(r.change, {"actions": ["update"]})}) | some r in member_rcs]
+		count(denies(plan_of("tmp/ci-policy/dev-workload.json", rcs))) == 0
 	}
 }
 
@@ -186,7 +183,7 @@ test_violation_sample_unknown_not_counted_as_mixed if {
 		"type": "aws_ecr_registry_scanning_configuration",
 		"change": {"actions": ["create"], "after": {"region": "ap-northeast-1", "rule": good_rules}, "after_unknown": {"scan_type": true}},
 	}
-	msgs := denies(ref_with([analyzer("module.account_baseline_dev", "dev"), unknown_one, noop(basic("module.account_baseline_dev", "us-east-1"))]))
+	msgs := denies(ref_with([analyzer("module.account_baseline_dev", "dev"), unknown_one, basic("module.account_baseline_dev", "us-east-1")]))
 	only("[PLAN-RSC-03]", msgs)
 }
 
