@@ -64,21 +64,22 @@ repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。照らし�
 1. 月に1回の点検の間は、決定2 のとおり有効にする。
 2. 点検の間のほかは、決定2 の表の scan type のそれぞれについて、表の「有効にするリージョン」を無効にするリージョン（`disable_in_regions`）に書き、有効にするリージョン（`enable_in_regions`）を空にする。Lambda code は、提供の無いリージョンを書かない。
 3. 切り替えは、policy の中身だけで行う。付け先と policy の数は変えない（organization-baseline/ADR-0101 決定13）。Inspector の API で個々のアカウントを止める経路は、policy が持つ scan type には無い（Context）。
-4. 置く変更と戻す変更は、それぞれ1つの Pull Request で、管理アカウントの workload root の CI の apply が適用する。
+4. 置く変更と戻す変更は、それぞれ1つの Pull Request で、管理アカウントの identity root の CI の apply が適用する。
 
 repository-wide/ADR-0207 決定11 の記録。
 
-- 外れる公式推奨: 上の「外れないもの」の "Amazon Inspector MUST be enabled for all member accounts."、"Amazon Inspector MUST be automatically enabled for any new member account."、EC2・ECR・Lambda function and layers の vulnerability scanning の SHOULD。点検の間のほかは、どれも満たさない
+- 外れる公式推奨: 上の「外れないもの」の "Amazon Inspector MUST be enabled for all member accounts."、"Amazon Inspector MUST be automatically enabled for any new member account."、EC2・ECR・Lambda function and layers の vulnerability scanning の SHOULD と、Lambda code scanning の SHOULD（提供の在るリージョン）。点検の間のほかは、どれも満たさない
 - 外れる理由: この組織は開発と検証のための組織で、Inspector を常時有効にする費用を出さない。走査の結果は、月に1回の点検で読む
 - ユースケース上の制約: policy が持つ scan type は、委任管理者もメンバーも Inspector の API で止められない（Context）。止める経路は policy の中身だけである
 - 影響
   - security: 点検の間のほかは、EC2・ECR・Lambda の脆弱性の走査が無い。`image-registry` の registry の走査（image-registry/ADR-0301）も止まる
   - availability: 影響しない
-  - cost: Inspector の課金は、点検の間に限られる
-  - 止めた間と戻した後の、ECR の registry のスキャンの設定（account-baseline/ADR-0105）の値は、保証しない
+  - cost: policy が持つ scan type の、付け先の下のアカウントの課金は、点検の間に限られる。Code Security・AMI と、管理アカウント（決定6）の課金は、この切り替えで止まらない
+  - 止めた間と戻した後の、ECR の registry のスキャンの設定（account-baseline/ADR-0104）の値は、保証しない
+  - 新しいメンバーのアカウントの workload root の最初の apply は、点検の間に行う（account-baseline/ADR-0104 決定4 の前提が、止める間は成り立たない）
 - 代替案
   - 常時有効にする: 費用を常時出すことになる
-  - policy を外す: 外しても Inspector は止まらない。付け先を変える変更は、決定4 の PolicyStaging の試しを伴う（organization-baseline/ADR-0101 決定4）
+  - policy を外す: 外しても Inspector は止まらない（有効化の policy は状態を配るだけで、外しても状態は残る）。付け先を変える変更は、付けた後の読み取りの確かめを伴う（organization-baseline/ADR-0101 決定4）
 - 見直し条件
   - 月に1回の点検をやめるとき
   - Inspector を常時有効にする費用を出すと決めたとき
