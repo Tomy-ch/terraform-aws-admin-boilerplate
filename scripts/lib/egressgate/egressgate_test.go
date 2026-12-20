@@ -123,6 +123,9 @@ func TestCheckJob(t *testing.T) {
 		"受付の入口に引数を足した run":                 {src: workflowOf("dev", perms, sourceStep, strings.Replace(gateStep, "RUNNER_MODE=host\n", "RUNNER_MODE=host X=1\n", 1)), want: "ちょうど1つ要ります（実際: 0）"},
 		"job にマージキー":                       {src: "x: &a\n  if: false\nname: G\njobs:\n  " + JobPrefix + "dev:\n    <<: *a\n    runs-on: x\n" + perms + "    steps:\n" + sourceStep + gateStep, want: "マージキーか別名"},
 		"steps が無い":                        {src: "jobs:\n  " + JobPrefix + "dev:\n    runs-on: x\n" + perms, want: "steps の一覧がありません"},
+		"受付の step の後に別の step":              {src: workflowOf("dev", perms, sourceStep, gateStep, "      - name: Upload\n        run: echo x\n"), want: "job の最後の step に置いてください"},
+		"受付の step の env に同じ名前が2つ":          {src: workflowOf("dev", perms, sourceStep, strings.Replace(gateStep, "        env:\n", "        env:\n          BASE_REF: develop\n", 1)), want: "同じキーが2つあります"},
+		"job に同じキーが2つ":                     {src: workflowOf("dev", perms+"    permissions:\n      actions: write\n", sourceStep, gateStep), want: "同じキーが2つあります"},
 		"job が mapping でない":                {src: "jobs:\n  " + JobPrefix + "dev: x\n", want: "mapping ではありません"},
 	}
 	for name, c := range bad {
@@ -159,6 +162,16 @@ func Test_opaque(t *testing.T) {
 	assert.Equal(t, 2, opaque(doc.Content[0]))
 	require.NoError(t, yaml.Unmarshal([]byte("a: 1\n"), &doc))
 	assert.Zero(t, opaque(doc.Content[0]))
+}
+
+func Test_duplicated(t *testing.T) {
+	t.Parallel()
+
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("a:\n  b: 1\n  c: 2\n  b: 3\n"), &doc))
+	assert.Equal(t, 4, duplicated(doc.Content[0]))
+	require.NoError(t, yaml.Unmarshal([]byte("a:\n  b: 1\nc:\n  b: 2\n"), &doc))
+	assert.Zero(t, duplicated(doc.Content[0]), "別の mapping の同じキーは重複ではない")
 }
 
 func Test_runOf(t *testing.T) {

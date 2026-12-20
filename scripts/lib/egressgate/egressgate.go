@@ -84,9 +84,10 @@ func Check(root *yaml.Node, env string) []Finding {
 // CheckJob は、出所の検査の job（id、mapping の node と、その鍵の行）が、受付を起動する形かを判定します。次をすべて
 // 満たすときに空を返す。
 //
-//   - job が if:・continue-on-error:・needs: と、マージキー・別名を持たない
+//   - job が if:・continue-on-error:・needs: と、マージキー・別名と、同じ mapping の中の同じキーを持たない
 //   - job の permissions に `actions: read` が在る（受付が apply の run と job を読む）
-//   - 受付の入口だけを実行する step がちょうど1つ在り、出所の検査の step と、同じ job に在る admin・prd の受付の step の後に在る
+//   - 受付の入口だけを実行する step がちょうど1つ在り、出所の検査の step と、同じ job に在る admin・prd の受付の step の後の、
+//     job の最後の step である
 //   - その step が name・id・env・run だけを持ち、env が決まった4つの名前と値だけを持つ
 func CheckJob(job *yaml.Node, line int, id string) []Finding {
 	var out []Finding
@@ -99,6 +100,10 @@ func CheckJob(job *yaml.Node, line int, id string) []Finding {
 	}
 	if l := opaque(job); l != 0 {
 		add(l, "job `%s` にマージキーか別名を置けません。取り込んだ先のキーは、この検査から見えません", id)
+		return out
+	}
+	if l := duplicated(job); l != 0 {
+		add(l, "job `%s` の同じ mapping に同じキーが2つあります。この検査が読む値と、実行される値が食い違えます", id)
 		return out
 	}
 	for _, key := range jobKeys {
@@ -142,6 +147,9 @@ func CheckJob(job *yaml.Node, line int, id string) []Finding {
 		if i < lastPrior {
 			add(r.Line, "`%s` の step は、同じ job の admin・prd の受付の step の後に置いてください", Run)
 		}
+		if i != len(steps.Content)-1 {
+			add(r.Line, "`%s` の step は、job の最後の step に置いてください。失敗したとき、後ろの step（受付の記録の upload など）が走りません", Run)
+		}
 		out = append(out, stepFindings(st, r.Line)...)
 	}
 	return out
@@ -183,6 +191,27 @@ func opaque(n *yaml.Node) int {
 			return c.Line
 		}
 		if l := opaque(c); l != 0 {
+			return l
+		}
+	}
+	return 0
+}
+
+// duplicated は、node の下の mapping に同じキーが2つあれば、2つ目の行を返します。無ければ 0。yaml.Node へ読むときは、
+// 重複を誤りにしない。
+func duplicated(n *yaml.Node) int {
+	if n.Kind == yaml.MappingNode {
+		seen := map[string]bool{}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k := n.Content[i]
+			if seen[k.Value] {
+				return k.Line
+			}
+			seen[k.Value] = true
+		}
+	}
+	for _, c := range n.Content {
+		if l := duplicated(c); l != 0 {
 			return l
 		}
 	}
