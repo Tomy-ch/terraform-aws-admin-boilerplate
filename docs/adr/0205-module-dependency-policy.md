@@ -42,8 +42,8 @@ Terraformには、AWS公式・HashiCorp公式・community製の再利用module�
    | 契約への影響 | 内部構成が外部契約に従属する | resource schemaのみに従属する |
    | 設計判断の所有 | 外部 | 本リポジトリ |
 
-7. 各moduleは `required_providers` にversion制約を宣言する。制約は、検証済みの下限versionを起点とし、互換性を破壊し得るmajor更新を除外する形とする。上限を過度に固定しない。
-8. `required_version`（Terraform本体）も同様に、検証済みの下限を宣言する。
+7. 各moduleは、使用するProviderについて `required_providers` にversion制約を宣言する。下限は、moduleが実際に使う引数と振る舞いから導いた版とし、互換性を破壊し得るmajor更新を除外する形とする。上限を過度に固定しない。テストに使うProviderの版は決定9 に従う。
+8. `required_version`（Terraform本体）も同様に、module本体・そのテスト・呼び出すmoduleが実際に使う機能から導いた下限を宣言する。rootでは、そのrootの実行に要る前提を含む。テストに使うTerraformの版は manifest の pin（ADR-0502 決定2）とする。
 9. lock fileは、envとreferenceのroot（apply の起点、またはテストのfixtureとして `terraform init` を行う単位）で管理する。referenceはテストのfixtureを兼ねる（ADR-0401 決定10）。root でない module のディレクトリではlock fileを管理しない。provider の版の正本は `providers/.terraform.lock.hcl` の1つとし、各 provider の版を `providers/providers.toml` が1つに固定する。root の lock は正本と同じ内容とする。テストのために root でない module で行う init は、正本をそのディレクトリへ写し、`-lockfile=readonly` で行う。正本が固定する版は、公開からの待機期間に照らす（ADR-0702）。
 10. providerのversion更新は、ADR-0401の各テストレイヤーを通過することを条件とする。
 
@@ -87,12 +87,14 @@ resourceを生成しないため影響は小さいように見えるが、依存
 ## 保証範囲
 
 - 保証すること: boilerplateが生成する全構成の決定権を本リポジトリが所有すること
-- 保証しないこと: 外部moduleが提供する機能との同等性
+- 保証しないこと: 外部moduleが提供する機能との同等性。下限の版での動作。下限は使う機能から導いた版であり、その版でのテストの成功は求めない
 
 ## 検証方法
 
 - Static Analysis: `module` blockの `source` がリポジトリ内相対パスのみであることを検査する。
 - Static Analysis: `required_providers` および `required_version` の宣言が存在することを検査する。
+- レビュー: `required_providers` と `required_version` の下限が、使う機能から導かれていること（決定7・8）。機械では判定できないため、下限を変える Pull Request のレビューの観点とする
+- CI: pin と正本（決定9）に従って初期化し、対象のテストが成功すること。Provider の版の更新の合格の条件は決定10 の各テストレイヤーとする
 - Contract Test: provider version更新時に、公開契約のsnapshotが変化しないことを検証する。
 - Static Analysis: root の lock が正本と同じ内容であること、走査の root の下で git が追跡する lock が root のものに限られ、正本とどの root の lock も追跡されていること、正本の provider と版が `providers/providers.toml` の固定と一致することを検査する（`make tf-lock-check`。`make tf-init` が先に走らせる）。
 - 供給網の待機期間: 正本が固定する provider の版の公開時刻を Terraform Registry から取り、待機期間に照らす（`make tool-cooldown-gate`）。
