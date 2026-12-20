@@ -20,6 +20,7 @@ GuardDuty は、生成した finding を 90 日だけ持つ（GuardDuty User Gui
 ## Decision
 
 1. 使うリージョン（`modules/default-regions` の `used_by_partition`）のそれぞれで、security のアカウントの detector に書き出し先を1つ置く。detector は data source で読み、作らない。そのリージョンに detector が無ければ plan で止まる。`used_by_partition` が持たない partition では plan を止める。
+   このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間、書き出し先を置かない（「このリポジトリの運用」）。 <!-- sample:line -->
 2. 書き出し先は、log-archive の GuardDuty の受けの Bucket（audit-evidence/ADR-0106。入力 `finding_export_bucket_name`）と証跡の鍵（入力 `archive` の `kms_key_arn`）とする。受けの Bucket は Object Lock を持たず、同じリージョンの複製で保管庫へ運ぶ。保管庫は Object Lock の既定の保持を持ち、GuardDuty User Guide はその Bucket への書き出しに触れない。GuardDuty User Guide は、書き出しの前に `AWSLogs/<account>/GuardDuty/<Region>` の folder を作り、GuardDuty は folder を作らないと書く。保管庫はサービスでない主体の書き込みを拒むので folder を置けず、folder は audit-evidence が受けの Bucket に置く。書き出し先の ARN に prefix は置かない。書き出された finding を保管庫へ運ぶために受けの Bucket に置く複製ルールと、その対象のアカウントごとの prefix は、audit-evidence/ADR-0106 決定3に従う。メンバーの finding で観測した key は同 ADR の Context に記す。受けの Bucket で GuardDuty に許す `s3:PutObject` の Resource と要求元の条件は audit-evidence/ADR-0102 決定2が定める。tag は付けない。
 3. 保持は、複製の先の保管庫の既定の保持（audit-evidence の `retention_days`）に乗せ、この usecase は保持の入力を持たない。受けの Bucket に書かれてから複製されるまでの間、finding の object は WORM でない（audit-evidence/ADR-0106「意図的に捨てるもの」）。
 4. security の CI の apply の role に、書き出し先の作成・更新・削除と、書き出し先と detector の読み取りと、受けの Bucket の `s3:GetBucketLocation` と `AWSLogs/<security のアカウント>/GuardDuty/*` の `s3:PutObject` を与える（deployment-identity/ADR-0201 (enumerated-permissions) 決定13）。GuardDuty User Guide は、書き出しを設定する主体にこの2つを求める。受けの Bucket の Bucket Policy は、この role を許さない。`guardduty:TagResource` は与えない。
@@ -75,6 +76,8 @@ us-east-1 の委任管理者の finding とメンバーの finding が、90 日�
 | 4 | deployment-identity の `tests/permissions_security.tftest.hcl` が、security-tooling の2つの policy の全文（受けの Bucket の S3 の2文を含む）と、plan と apply の role の使うリージョンの外の Deny（provider の region が us-east-1 のときも）を見る | `PLAN-REGION-01`・`02` が、region を `*` にした Allow が使うリージョンの Deny で限られることを reference の plan で見る |
 | 5 | — | 入口の Go のテスト（`scripts/setup`）が、状態・宛先（GuardDuty の受けの Bucket の ARN との一致）・数の判定と、書き込まないことを見る。人が security の workload の apply の後に入口を打ち、最初の finding の後に受けの Bucket のアクセスログと保管庫の replica を読む |
 
+このリポジトリの開発に使う組織では、決定1 の行の Unit Test は、書き出し先の module の数が `guardduty_export_on` と一致することも見る。`PLAN-GDW-01` は、止める間の0件の形も受ける（「このリポジトリの運用」）。 <!-- sample:line -->
+
 ## 影響
 
 - security の CI の role は、使うリージョンの GuardDuty の書き出し先の権限と、受けの Bucket の S3 の2つを持つ（deployment-identity/ADR-0201 決定13）
@@ -82,6 +85,21 @@ us-east-1 の委任管理者の finding とメンバーの finding が、90 日�
 - 書き出し先が在る間、保管庫に finding の replica が `retention_days` の間残り、消せない
 - この usecase の昇格は、log-archive の workload root に GuardDuty の受けの Bucket と folder が在った後に当てる
 - log-archive の `writers.guardduty` の detector を変える変更は、この usecase の集合と同じ時に当てる
+
+<!-- sample:begin -->
+## このリポジトリの運用
+
+この節は、このリポジトリの開発に使う組織にだけ当たる。有効化の policy が GuardDuty を止める間（security-tooling/ADR-0402 の「このリポジトリの運用（公式推奨からの逸脱）」）、止めた後の detector が残るかは保証されない。そのため、detector が無いときに止まる決定1 の書き出しを、次のように扱う。
+
+1. 書き出し先の module は、`export.tf` の `guardduty_export_on`（bool の literal）が `true` のときだけ置く。止める間は `false` とする。`guardduty_export_on` が `true` なのは、`organization-baseline` の `guardduty_on` が `true` のときに限る。
+2. log-archive の `writers.guardduty` の detector の ID は、止める間も止める前の値のまま残す。受けの Bucket Policy と Key Policy は、無い detector の ARN を許したままになる。
+3. 止めるときは、security の workload root（書き出し先を消す）を先に、organization-baseline（policy を止める）を後に当てる。
+4. 戻すときは、organization-baseline（policy を有効にする）、log-archive の workload root（新しい detector の ID）、security の workload root（書き出し先を置く）の順に当てる。ID が変わっていなければ、log-archive の変更は要らない。書き出し先を置いた後に、決定5 の確かめを行う。
+
+保証すること: 書き出し先の module の数が `guardduty_export_on` の値と一致すること（`tests/export.tftest.hcl`）。`guardduty_export_on` が `true` なら `guardduty_on` も `true` であること（同）。security の mock の plan の書き出し先が、使うリージョンのすべてで0か、すべてでちょうど1つであること（`PLAN-GDW-01`）。
+
+保証しないこと: 項2 の ID が、戻した後の detector の ID と一致すること（ID は検査できない。項4 の順と、`make setup-security-tooling-export-check` の確かめが負う）。止める間に生まれた finding の書き出し。
+<!-- sample:end -->
 
 ## 見直し条件
 
