@@ -183,7 +183,7 @@ func Test_writeLock(t *testing.T) {
 	t.Run("候補は root の tmp の下の一時ディレクトリで作り、信頼の設定を渡し、通ったら root の lock を置き換えて一時ディレクトリを消す", func(t *testing.T) {
 		t.Parallel()
 		root := lockRepo(t, lockMise, "old\n")
-		f := tooltest.New(t, tooltest.WithPrelude(`pwd -P > "$ctl/dir"; printf '%s' "$MISE_TRUSTED_CONFIG_PATHS" > "$ctl/trusted"; printf '%s' "$MISE_CEILING_PATHS" > "$ctl/ceiling"; cat ./mise.lock > "$ctl/seen"; cp "$ctl/lock.src" ./mise.lock`))
+		f := tooltest.New(t, tooltest.WithPrelude(`pwd -P > "$ctl/dir"; printf '%s' "$MISE_TRUSTED_CONFIG_PATHS" > "$ctl/trusted"; printf '%s' "$MISE_CEILING_PATHS" > "$ctl/ceiling"; (cd "$MISE_TRUSTED_CONFIG_PATHS" && pwd -P) > "$ctl/trusted-real"; (cd "$MISE_CEILING_PATHS" && pwd -P) > "$ctl/ceiling-real"; cat ./mise.lock > "$ctl/seen"; cp "$ctl/lock.src" ./mise.lock`))
 		f.Set("lock", "src", lockSound)
 		var verified string
 		verify := func(dir string, _ io.Writer) error {
@@ -200,9 +200,9 @@ func Test_writeLock(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, parent, filepath.Dir(dir))
 		assert.True(t, filepath.IsAbs(f.Read("trusted")), "子の作業ディレクトリから見ても候補を指すよう、絶対パスで渡す")
-		assert.Equal(t, filepath.Base(dir), filepath.Base(f.Read("trusted")))
+		assert.Equal(t, dir, strings.TrimSpace(f.Read("trusted-real")), "信頼の設定は候補そのもの")
 		assert.True(t, filepath.IsAbs(f.Read("ceiling")))
-		assert.Equal(t, candidateDir, filepath.Base(f.Read("ceiling")), "設定の探索を候補の親で止め、root の mise.toml を読ませない")
+		assert.Equal(t, parent, strings.TrimSpace(f.Read("ceiling-real")), "設定の探索を候補の親で止め、root の mise.toml を読ませない")
 		assert.Equal(t, "old\n", f.Read("seen"), "既存の lock を写してから mise lock を起動する")
 		assert.Equal(t, lockSound, verified, "照らすのは mise lock が書いた候補")
 		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
@@ -254,43 +254,102 @@ func Test_writeLock(t *testing.T) {
 			})
 		}
 	})
-}
 
-func Test_writeLock_stale(t *testing.T) {
-	t.Parallel()
+	t.Run("root の入力が写した時点から変われば、置かずに errLockStale", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name, start, edit string
+			want              *string // nil なら root の lock が無いこと
+		}{
+			{"mise lock の間に root の mise.lock が書き換わった", "old\n", `printf 'new\n' > "$ROOT/mise.lock"`, ptr("new\n")},
+			{"mise lock の間に root の mise.toml が書き換わった", "old\n", `printf '\n' >> "$ROOT/mise.toml"`, ptr("old\n")},
+			{"mise lock の間に root の mise.lock が消えた", "old\n", `rm "$ROOT/mise.lock"`, nil},
+			{"lock が無いまま始め、その間に lock ができた", "", `printf 'new\n' > "$ROOT/mise.lock"`, ptr("new\n")},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				root := lockRepo(t, lockMise, tt.start)
+				f := tooltest.New(t, tooltest.WithPrelude(`ROOT='`+root+`'; `+tt.edit+`; cp "$ctl/lock.src" ./mise.lock`))
+				f.Set("lock", "src", lockSound)
 
-	tests := []struct {
-		name, edit string
-	}{
-		{"候補を作っている間に root の mise.lock が書き換わった", `printf 'new\n' > "$ROOT/mise.lock"`},
-		{"候補を作っている間に root の mise.toml が書き換わった", `printf '\n' >> "$ROOT/mise.toml"`},
-		{"候補を作っている間に root の mise.lock が消えた", `rm "$ROOT/mise.lock"`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name+"なら置かずに errLockStale", func(t *testing.T) {
-			t.Parallel()
-			root := lockRepo(t, lockMise, "old\n")
-			f := tooltest.New(t, tooltest.WithPrelude(`ROOT='`+root+`'; `+tt.edit+`; cp "$ctl/lock.src" ./mise.lock`))
-			f.Set("lock", "src", lockSound)
+				require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockStale)
 
-			require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockStale)
+				got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+				if tt.want == nil {
+					require.ErrorIs(t, err, os.ErrNotExist)
+				} else {
+					require.NoError(t, err)
+					assert.Equal(t, *tt.want, string(got))
+				}
+				assert.Empty(t, candidates(t, root))
+			})
+		}
+	})
 
-			got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
-			if err == nil {
-				assert.NotEqual(t, lockSound, string(got))
-			}
-		})
-	}
+	t.Run("署名の照合の間に root の lock が書き換われば、置かずに errLockStale", func(t *testing.T) {
+		t.Parallel()
+		root := lockRepo(t, lockMise, "old\n")
+		verify := func(string, io.Writer) error {
+			return os.WriteFile(filepath.Join(root, misetoml.LockFile), []byte("edited\n"), 0o600)
+		}
 
-	t.Run("lock が無いまま始め、その間に lock ができたら errLockStale", func(t *testing.T) {
+		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, fakeLock(t, lockSound).Tool(), lockTables, verify), errLockStale)
+
+		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+		require.NoError(t, err)
+		assert.Equal(t, "edited\n", string(got))
+		assert.Empty(t, candidates(t, root))
+	})
+
+	t.Run("ほかの writeLock が排他を持っていれば、mise lock を起動せずに errLockBusy", func(t *testing.T) {
+		t.Parallel()
+		root := lockRepo(t, lockMise, "old\n")
+		require.NoError(t, os.MkdirAll(filepath.Join(root, candidateDir), 0o700))
+		abs, err := filepath.Abs(filepath.Join(root, candidateDir, "mise-lock.lock"))
+		require.NoError(t, err)
+		unlock, err := lockExclusive(abs)
+		require.NoError(t, err)
+		t.Cleanup(unlock)
+		f := tooltest.New(t)
+
+		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockBusy)
+
+		assert.Nil(t, f.Calls())
+	})
+
+	t.Run("照合が終わるまで排他を持ち、落ちた後は外す", func(t *testing.T) {
+		t.Parallel()
+		root := lockRepo(t, lockMise, "old\n")
+		errVerify := xerrors.New("照合が落ちた")
+		second := tooltest.New(t)
+		verify := func(string, io.Writer) error {
+			require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, second.Tool(), lockTables, passVerify), errLockBusy)
+			return errVerify
+		}
+
+		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, fakeLock(t, lockSound).Tool(), lockTables, verify), errVerify)
+		assert.Nil(t, second.Calls(), "排他を持っている間、2つ目は mise lock を起動しない")
+
+		require.NoError(t, writeLock(root, &bytes.Buffer{}, fakeLock(t, lockSound).Tool(), lockTables, passVerify), "落ちた後は排他が外れている")
+	})
+
+	t.Run("既存の lock を読めなければ、mise lock を起動せずに落ち、候補も残さない", func(t *testing.T) {
 		t.Parallel()
 		root := lockRepo(t, lockMise, "")
-		f := tooltest.New(t, tooltest.WithPrelude(`printf 'new\n' > '`+root+`/mise.lock'; cp "$ctl/lock.src" ./mise.lock`))
-		f.Set("lock", "src", lockSound)
+		require.NoError(t, os.Mkdir(filepath.Join(root, misetoml.LockFile), 0o700))
+		f := tooltest.New(t)
 
-		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockStale)
+		err := writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify)
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), misetoml.LockFile)
+		assert.Nil(t, f.Calls())
+		assert.Empty(t, candidates(t, root))
 	})
 }
+
+func ptr(s string) *string { return &s }
 
 func Test_unchanged(t *testing.T) {
 	t.Parallel()
@@ -320,22 +379,6 @@ func Test_lockExclusive(t *testing.T) {
 
 	_, err = lockExclusive(filepath.Join(t.TempDir(), "none", "a.lock"))
 	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
-func Test_writeLock_busy(t *testing.T) {
-	t.Parallel()
-	root := lockRepo(t, lockMise, "old\n")
-	require.NoError(t, os.MkdirAll(filepath.Join(root, candidateDir), 0o700))
-	abs, err := filepath.Abs(filepath.Join(root, candidateDir, "mise-lock.lock"))
-	require.NoError(t, err)
-	unlock, err := lockExclusive(abs)
-	require.NoError(t, err)
-	t.Cleanup(unlock)
-	f := tooltest.New(t)
-
-	require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockBusy)
-
-	assert.Nil(t, f.Calls(), "mise lock を起動しない")
 }
 
 func Test_copyFile(t *testing.T) {
@@ -870,6 +913,38 @@ func Test_checkLockedInstalls(t *testing.T) {
 		require.ErrorIs(t, err, os.ErrNotExist)
 		assert.Contains(t, err.Error(), toolsDockerfile)
 	})
+
+	writeMake := func(t *testing.T, makefile string) string {
+		t.Helper()
+		root := t.TempDir()
+		for p, content := range map[string]string{setupMiseAction: soundAction, toolsDockerfile: soundToolsDockerfile, hostToolsMake: makefile} {
+			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(root, p), []byte(content), 0o600))
+		}
+		return root
+	}
+
+	t.Run("host-tools.mk だけが外れれば errLock で、host-tools.mk だけを名指す", func(t *testing.T) {
+		t.Parallel()
+
+		err := checkLockedInstalls(writeMake(t, "host-tools-install:\n\t@mise install \"a@1\"\n"))
+
+		require.ErrorIs(t, err, errLock)
+		assert.Contains(t, err.Error(), hostToolsMake)
+		assert.NotContains(t, err.Error(), setupMiseAction)
+		assert.NotContains(t, err.Error(), toolsDockerfile)
+	})
+
+	t.Run("host-tools.mk が無ければ、その path を添えたエラー", func(t *testing.T) {
+		t.Parallel()
+		root := writeMake(t, soundHostToolsMake)
+		require.NoError(t, os.Remove(filepath.Join(root, hostToolsMake)))
+
+		err := checkLockedInstalls(root)
+
+		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.Contains(t, err.Error(), hostToolsMake)
+	})
 }
 
 func Test_lockedAction(t *testing.T) {
@@ -1010,6 +1085,12 @@ func Test_lockedMakefile(t *testing.T) {
 		assert.Empty(t, lockedMakefile([]byte(soundHostToolsMake)))
 	})
 
+	t.Run("レシピの頭の @・+・- は外して読む", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, lockedMakefile([]byte("host-tools-install:\n\t+MISE_LOCKED=1 mise install \"a@1\"\n\t-@mise reshim\n")))
+	})
+
 	t.Run("ほかの target と、レシピの外（コメント・変数の行）は mise を呼ばなければ見ない", func(t *testing.T) {
 		t.Parallel()
 
@@ -1032,6 +1113,9 @@ func Test_lockedMakefile(t *testing.T) {
 			{"継続行の中の呼び出し", "host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a@1\" \\\n\t\t&& mise install \"b@1\"\n", "読めない行"},
 			{"ほかの target で mise を呼ぶ", soundHostToolsMake + "other:\n\t@mise install \"d@1\"\n", "ほかの target"},
 			{"道具を入れる行が無い", "host-tools-install:\n\t@mise reshim\n", "ありません"},
+			{"ほかの target で MISE_LOCKED だけを書く", soundHostToolsMake + "other:\n\t@MISE_LOCKED=0 true\n", "ほかの target"},
+			{"版の無い install", "host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a\"\n", "読めない行"},
+			{"引用符の無い install", "host-tools-install:\n\t@MISE_LOCKED=1 mise install a@1\n", "読めない行"},
 			{"空", "", "ありません"},
 		}
 		for _, tt := range tests {
@@ -1041,41 +1125,5 @@ func Test_lockedMakefile(t *testing.T) {
 				assert.Contains(t, lockedMakefile([]byte(tt.content)), tt.want)
 			})
 		}
-	})
-}
-
-func Test_checkLockedInstalls_hostTools(t *testing.T) {
-	t.Parallel()
-
-	write := func(t *testing.T, makefile string) string {
-		t.Helper()
-		root := t.TempDir()
-		for p, content := range map[string]string{setupMiseAction: soundAction, toolsDockerfile: soundToolsDockerfile, hostToolsMake: makefile} {
-			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o700))
-			require.NoError(t, os.WriteFile(filepath.Join(root, p), []byte(content), 0o600))
-		}
-		return root
-	}
-
-	t.Run("host-tools.mk だけが外れれば errLock で、host-tools.mk だけを名指す", func(t *testing.T) {
-		t.Parallel()
-
-		err := checkLockedInstalls(write(t, "host-tools-install:\n\t@mise install \"a@1\"\n"))
-
-		require.ErrorIs(t, err, errLock)
-		assert.Contains(t, err.Error(), hostToolsMake)
-		assert.NotContains(t, err.Error(), setupMiseAction)
-		assert.NotContains(t, err.Error(), toolsDockerfile)
-	})
-
-	t.Run("host-tools.mk が無ければ、その path を添えたエラー", func(t *testing.T) {
-		t.Parallel()
-		root := write(t, soundHostToolsMake)
-		require.NoError(t, os.Remove(filepath.Join(root, hostToolsMake)))
-
-		err := checkLockedInstalls(root)
-
-		require.ErrorIs(t, err, os.ErrNotExist)
-		assert.Contains(t, err.Error(), hostToolsMake)
 	})
 }

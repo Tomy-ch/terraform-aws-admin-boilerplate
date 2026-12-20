@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/misetoml"
+	"terraform-aws-boilerplate/scripts/lib/toolrun"
 	"terraform-aws-boilerplate/scripts/lib/toolrun/tooltest"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -390,7 +391,11 @@ func Test_run(t *testing.T) {
 
 			require.NoError(t, run([]string{"signature-check"}, root, io.Discard, nil, repoTables, sig))
 			assert.Equal(t, 1, calls)
-			require.Error(t, run([]string{"signature-check", "origin/base"}, root, io.Discard, nil, repoTables, sig), "git を起動できなければ落ちる")
+			require.ErrorIs(t, run([]string{"signature-check", "origin/base"}, root, io.Discard, nil, repoTables, sig), toolrun.ErrTool, "git を起動できなければ落ちる")
+			assert.Equal(t, 1, calls)
+
+			sig.git = sigGit(t, "", sigMise, soundSigLock()).Tool()
+			require.NoError(t, run([]string{"signature-check", sigBase}, root, io.Discard, nil, repoTables, sig), "base と同じ木なら照らさずに通す")
 			assert.Equal(t, 1, calls)
 		})
 
