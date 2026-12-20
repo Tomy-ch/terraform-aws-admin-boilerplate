@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -302,6 +303,25 @@ func Test_writeLock(t *testing.T) {
 		assert.Empty(t, candidates(t, root))
 	})
 
+	t.Run("署名の照合の間に root の mise.toml が書き換われば、置かずに errLockStale", func(t *testing.T) {
+		t.Parallel()
+		root := lockRepo(t, lockMise, "old\n")
+		edited := lockMise + "\n"
+		verify := func(string, io.Writer) error {
+			return os.WriteFile(filepath.Join(root, miseFile), []byte(edited), 0o600)
+		}
+
+		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, fakeLock(t, lockSound).Tool(), lockTables, verify), errLockStale)
+
+		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+		require.NoError(t, err)
+		assert.Equal(t, "old\n", string(got))
+		mise, err := os.ReadFile(filepath.Join(root, miseFile))
+		require.NoError(t, err)
+		assert.Equal(t, edited, string(mise))
+		assert.Empty(t, candidates(t, root))
+	})
+
 	t.Run("ほかの writeLock が排他を持っていれば、mise lock を起動せずに errLockBusy", func(t *testing.T) {
 		t.Parallel()
 		root := lockRepo(t, lockMise, "old\n")
@@ -342,7 +362,7 @@ func Test_writeLock(t *testing.T) {
 
 		err := writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify)
 
-		require.Error(t, err)
+		require.ErrorIs(t, err, syscall.EISDIR)
 		assert.Contains(t, err.Error(), misetoml.LockFile)
 		assert.Nil(t, f.Calls())
 		assert.Empty(t, candidates(t, root))

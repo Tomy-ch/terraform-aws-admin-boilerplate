@@ -399,6 +399,20 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, 1, calls)
 		})
 
+		t.Run("signature-check は照合の失敗を返し、照合には root を渡す", func(t *testing.T) {
+			t.Parallel()
+			errVerify := xerrors.New("照合が落ちた")
+			var dirs []string
+			sig := signatureDeps{verify: func(dir string, _ io.Writer) error { dirs = append(dirs, dir); return errVerify }}
+			root := lockRepo(t, sigMise, soundSigLock())
+
+			require.ErrorIs(t, run([]string{"signature-check"}, root, io.Discard, nil, repoTables, sig), errVerify)
+			sig.git = sigGit(t, "scripts/versions/signature.go\n", sigMise, soundSigLock()).Tool()
+			require.ErrorIs(t, run([]string{"signature-check", sigBase}, root, io.Discard, nil, repoTables, sig), errVerify)
+
+			assert.Equal(t, []string{root, root}, dirs)
+		})
+
 		t.Run("lock は署名の照合を候補に掛ける", func(t *testing.T) {
 			t.Parallel()
 			errVerify := xerrors.New("照合が落ちた")

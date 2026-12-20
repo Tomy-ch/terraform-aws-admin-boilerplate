@@ -233,6 +233,7 @@ func Test_verifyAWSCLI(t *testing.T) {
 			{"AWS CLI の entry が無い", sigMise, "lockfile_version = 3\n", "entry がありません"},
 			{"lockfile_platforms が無い", "[tools]\n\"aqua:aws/aws-cli\" = \"2.36.40\"\n", soundSigLock(), "lockfile_platforms がありません"},
 			{"lock を読めない", sigMise, "壊れた lock\n", "mise.lock"},
+			{"lockfile_platforms から linux-x64 が消えた", strings.Replace(sigMise, `"linux-x64", `, "", 1), soundSigLock(), "linux-x64 がありません"},
 			{"lock に linux-x64 の取得元が無い", sigMise, strings.Replace(soundSigLock(), `[tools."aqua:aws/aws-cli"."platforms.linux-x64"]`, `[tools."aqua:aws/aws-cli"."platforms.windows-x64"]`, 1), "linux-x64 の取得元がありません"},
 			{"lockfile_platforms が空（照らす対象が0件）", strings.Replace(sigMise, `["linux-x64", "linux-arm64", "macos-arm64"]`, `[]`, 1), soundSigLock(), "がありません"},
 			{"lockfile_platforms が macOS だけ（照らす対象が0件）", strings.Replace(sigMise, `["linux-x64", "linux-arm64", "macos-arm64"]`, `["macos-arm64"]`, 1), soundSigLock(), "がありません"},
@@ -491,6 +492,40 @@ func Test_fetchLimited(t *testing.T) {
 		assert.Nil(t, got)
 	})
 
+	t.Run("上限を超えたら、本文の終わりを待たずにエラー", func(t *testing.T) {
+		t.Parallel()
+		release := make(chan struct{})
+		hold := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("abcd"))
+			w.(http.Flusher).Flush()
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}))
+		// Cleanup は後に足したものから走る。止めている handler を先に放してから、server を閉じる。
+		t.Cleanup(hold.Close)
+		t.Cleanup(func() { close(release) })
+		type result struct {
+			body []byte
+			err  error
+		}
+		done := make(chan result, 1)
+
+		go func() {
+			body, err := fetchLimited(hold.URL, 3)
+			done <- result{body, err}
+		}()
+
+		select {
+		case got := <-done:
+			require.Error(t, got.err)
+			assert.Nil(t, got.body)
+		case <-time.After(5 * time.Second):
+			t.Fatal("上限を超えた後も本文の終わりを待っている")
+		}
+	})
+
 	t.Run("つながらなければエラー", func(t *testing.T) {
 		t.Parallel()
 		closed := httptest.NewServer(http.NotFoundHandler())
@@ -516,18 +551,28 @@ func Test_gitCommand(t *testing.T) {
 // sigBase は、テストが checkSignature に渡す base。
 const sigBase = "origin/base"
 
-// sigGit は、checkSignature が起動するはずの3つの git の呼び出し（sigBase...HEAD の変わったファイルと、sigBase の
-// mise.toml・mise.lock）にだけ答え、ほかの引数では 97 で終わる偽の git。fail に "mise" か "lock" を渡すと、その
-// show を 128 で終える。
+// sigGit は sigBase を base にした sigGitAt。
 func sigGit(t *testing.T, changed, baseMise, baseLock string, fail ...string) *tooltest.Fake {
 	t.Helper()
-	f := tooltest.New(t, tooltest.WithPrelude(`b='`+sigBase+`'
-case "$*" in
-"diff --name-only -z --no-renames $b...HEAD --") cat "$ctl/changed.src"; exit 0 ;;
-"show $b:mise.toml") [ -e "$ctl/fail.mise" ] && exit 128; cat "$ctl/mise.src"; exit 0 ;;
-"show $b:mise.lock") [ -e "$ctl/fail.lock" ] && exit 128; cat "$ctl/lock.src"; exit 0 ;;
-*) echo "想定しない git の呼び出し: $*" >&2; exit 97 ;;
-esac`))
+	return sigGitAt(t, sigBase, changed, baseMise, baseLock, fail...)
+}
+
+// sigGitAt は、checkSignature が起動するはずの3つの git の呼び出し（base...HEAD の変わったファイルと、base の
+// mise.toml・mise.lock）にだけ、引数の1つずつを照らして答え、ほかの呼び出しでは 97 で終わる偽の git。fail に
+// "mise" か "lock" を渡すと、その show を 128 で終える。
+func sigGitAt(t *testing.T, base, changed, baseMise, baseLock string, fail ...string) *tooltest.Fake {
+	t.Helper()
+	f := tooltest.New(t, tooltest.WithPrelude(`b='`+base+`'
+if [ "$#" -eq 6 ] && [ "$1" = diff ] && [ "$2" = --name-only ] && [ "$3" = -z ] && [ "$4" = --no-renames ] && [ "$5" = "$b...HEAD" ] && [ "$6" = -- ]; then
+	cat "$ctl/changed.src"; exit 0
+fi
+if [ "$#" -eq 2 ] && [ "$1" = show ] && [ "$2" = "$b:mise.toml" ]; then
+	[ -e "$ctl/fail.mise" ] && exit 128; cat "$ctl/mise.src"; exit 0
+fi
+if [ "$#" -eq 2 ] && [ "$1" = show ] && [ "$2" = "$b:mise.lock" ]; then
+	[ -e "$ctl/fail.lock" ] && exit 128; cat "$ctl/lock.src"; exit 0
+fi
+echo "想定しない git の呼び出し: $*" >&2; exit 97`))
 	f.Set("changed", "src", strings.ReplaceAll(changed, "\n", "\x00"))
 	f.Set("mise", "src", baseMise)
 	f.Set("lock", "src", baseLock)
@@ -599,6 +644,19 @@ func Test_checkSignature(t *testing.T) {
 		assert.Contains(t, out.String(), "配布元へ要求していません")
 	})
 
+	t.Run("渡した base をそのまま git に渡す", func(t *testing.T) {
+		t.Parallel()
+		const other = "0123456789abcdef0123456789abcdef01234567"
+		r := &recorder{}
+		git := sigGitAt(t, other, "mise.lock\n", sigMise, soundSigLock())
+
+		require.NoError(t, checkSignature(lockRepo(t, sigMise, otherTool), other, io.Discard, deps(r, git)))
+
+		assert.Equal(t, 0, r.calls)
+		assert.Len(t, git.Args(), 3)
+		require.ErrorIs(t, checkSignature(lockRepo(t, sigMise, otherTool), sigBase, io.Discard, deps(r, sigGitAt(t, other, "mise.lock\n", sigMise, soundSigLock()))), errSignature, "別の base を渡せば偽の git が答えない")
+	})
+
 	t.Run("base と同じ木なら、照らさずに通し、変わったファイルが無いと報告する", func(t *testing.T) {
 		t.Parallel()
 		r := &recorder{}
@@ -642,8 +700,7 @@ func Test_checkSignature(t *testing.T) {
 			name, changed, baseLock, headLock string
 			fail                              []string
 		}{
-			{"base の mise.toml の show が落ちる", "mise.lock\n", soundSigLock(), soundSigLock(), []string{"mise"}},
-			{"base の mise.lock の show が落ちる", "mise.lock\n", soundSigLock(), soundSigLock(), []string{"lock"}},
+
 			{"base の lock に AWS CLI が無い", "mise.lock\n", "lockfile_version = 3\n", soundSigLock(), nil},
 			{"base の lock を読めない", "mise.lock\n", "壊れた lock\n", soundSigLock(), nil},
 			{"変わったファイルが無くても、base を読めなければ落ちる", "", "壊れた lock\n", soundSigLock(), nil},
@@ -656,6 +713,32 @@ func Test_checkSignature(t *testing.T) {
 
 				require.ErrorIs(t, checkSignature(lockRepo(t, sigMise, tt.headLock), sigBase, io.Discard, deps(r, sigGit(t, tt.changed, sigMise, tt.baseLock, tt.fail...))), errSignature)
 
+				assert.Equal(t, 0, r.calls)
+			})
+		}
+	})
+
+	t.Run("base の show が落ちれば、その呼び出しと終了コードを添えて落ち、後の show を起動しない", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name, fail, call string
+			calls            int
+		}{
+			{"mise.toml", "mise", "show " + sigBase + ":mise.toml", 2},
+			{"mise.lock", "lock", "show " + sigBase + ":mise.lock", 3},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				r := &recorder{}
+				git := sigGit(t, "mise.lock\n", sigMise, soundSigLock(), tt.fail)
+
+				err := checkSignature(lockRepo(t, sigMise, soundSigLock()), sigBase, io.Discard, deps(r, git))
+
+				require.ErrorIs(t, err, errSignature)
+				assert.Contains(t, err.Error(), tt.call)
+				assert.Contains(t, err.Error(), "128")
+				assert.Len(t, git.Args(), tt.calls)
 				assert.Equal(t, 0, r.calls)
 			})
 		}
