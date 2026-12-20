@@ -88,7 +88,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 - 線の照合の影の段: `line-verify.yaml` の job `line-match`（`make ci-line-match`）は、push の commit が、merge の前に
   gate が検査した木と同じ入力を持つかを照らして記録するだけで、`line-gate` の `needs` に入らず、判定に使わない。証拠は
   `pr-gate.yaml` の job `gate-evidence`（`make ci-gate-evidence`。`gate` の成功を待つ）が置く artifact である。影の段の
-  間は、`line-match` は線の検査の後に走って両方の結果を並べ、2つの job は `continue-on-error` で、失敗しても Pull
+  間は、`line-match` は `line-gate` の後（つまり線の検査の後）に走って両方の結果を並べ、2つの job は `continue-on-error` で、失敗しても Pull
   Request と線を赤くしない。照らす事項は [`scripts/README.md`](../../scripts/README.md) の `line-match/` の行が持つ
 
 `scheduled-verify.yaml` は、毎日の schedule でデフォルトブランチの先頭に、手動の起動では選んだ ref に、`line-verify.yaml` と

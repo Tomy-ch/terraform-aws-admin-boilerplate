@@ -95,8 +95,9 @@ func commitJSON(t *testing.T, s, tree string, parents ...string) string {
 
 // workflows は、検査の workflow の定義です（a は2つの job、b は terraform-gates と同じ形の、式の名前を持つ 2 shard の matrix）。
 var workflows = map[string]string{
-	"a.yaml": "jobs:\n  x:\n    runs-on: u\n  y:\n    runs-on: u\n",
-	"b.yaml": "jobs:\n  z:\n    name: z (${{ matrix.shard }}/${{ strategy.job-total }})\n    strategy:\n      matrix:\n        shard: [1, 2]\n    runs-on: u\n",
+	"a.yaml":     "jobs:\n  x:\n    runs-on: u\n  y:\n    runs-on: u\n",
+	lineWorkflow: "jobs:\n  call-a:\n    uses: ./a.yaml\n  call-b:\n    uses: ./b.yaml\n  line-gate:\n    runs-on: u\n",
+	"b.yaml":     "jobs:\n  z:\n    name: z (${{ matrix.shard }}/${{ strategy.job-total }})\n    strategy:\n      matrix:\n        shard: [1, 2]\n    runs-on: u\n",
 }
 
 func readWorkflow(name string) ([]byte, error) {
@@ -506,29 +507,70 @@ func Test_listAll(t *testing.T) {
 		assert.Equal(t, []row{{1}, {2}}, got)
 	})
 
-	cases := map[string]func(f *fakeGetter){
-		"件数に届かない":         func(f *fakeGetter) { f.bodies[first] = page(2, 1) },
-		"id が重なる":         func(f *fakeGetter) { f.next[first] = first + "&page=2"; f.bodies[first+"&page=2"] = page(2, 1) },
-		"id が無い":          func(f *fakeGetter) { f.bodies[first] = page(1, 0) },
-		"頁の間で件数が変わる":      func(f *fakeGetter) { f.next[first] = first + "&page=2"; f.bodies[first+"&page=2"] = page(3, 2) },
-		"件数に達した後に次の頁":     func(f *fakeGetter) { f.next[first] = first + "&page=2" },
-		"次の頁が別の path":     func(f *fakeGetter) { f.next[first] = base + "/other?per_page=100&page=2" },
-		"次の頁の問いが違う":       func(f *fakeGetter) { f.next[first] = first + "&page=2&name=x" },
-		"次の頁が別のホスト":       func(f *fakeGetter) { f.next[first] = "https://evil.example/things?per_page=100&page=2" },
-		"次の頁が別のリポジトリの id": func(f *fakeGetter) { f.next[first] = apiRoot + "/repositories/43/things?per_page=100&page=2" },
-		"total_count が無い": func(f *fakeGetter) { f.bodies[first] = `{"items": []}` },
-		"行の欄が null":       func(f *fakeGetter) { f.bodies[first] = `{"total_count": 0, "items": null}` },
-		"一覧を読めない":         func(f *fakeGetter) { delete(f.bodies, first) },
+	// 各ケースは、総数2・1頁目に1件から始める。正しい次の頁なら2件目が読める状態で、次の頁を壊す。
+	second := first + "&page=2"
+	shape := map[string]func(f *fakeGetter){
+		"件数に届かない":     func(f *fakeGetter) { delete(f.next, first) },
+		"id が重なる":     func(f *fakeGetter) { f.bodies[second] = page(2, 1) },
+		"id が無い":      func(f *fakeGetter) { f.bodies[second] = page(2, 0) },
+		"頁の間で件数が変わる":  func(f *fakeGetter) { f.bodies[second] = page(3, 2) },
+		"件数に達した後に次の頁": func(f *fakeGetter) { f.next[second] = first + "&page=3"; f.bodies[first+"&page=3"] = page(2, 3) },
+		"total_count が負": func(f *fakeGetter) {
+			f.bodies[first] = page(-1, 1)
+			delete(f.next, first)
+		},
+		"total_count が無い": func(f *fakeGetter) { f.bodies[first] = `{"items": [{"id": 1}]}` },
+		"total_count が null": func(f *fakeGetter) {
+			f.bodies[first] = `{"total_count": null, "items": [{"id": 1}]}`
+			delete(f.next, first)
+		},
+		"行の欄が null": func(f *fakeGetter) { f.bodies[first] = `{"total_count": 0, "items": null}` },
+		"一覧を読めない":   func(f *fakeGetter) { delete(f.bodies, first) },
 	}
-	for name, mod := range cases {
+	for name, mod := range shape {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := &fakeGetter{bodies: map[string]string{first: page(1, 1), base: `{"id": 42, "full_name": "o/r"}`}, next: map[string]string{}}
+			f := &fakeGetter{bodies: map[string]string{first: page(2, 1), second: page(2, 2)}, next: map[string]string{first: second}}
 			mod(f)
 			_, err := listAll(api(f), "/things", url.Values{}, "items", id)
 			require.ErrorIs(t, err, ghactions.ErrAPI)
 		})
 	}
+
+	// 不正な次の頁の URL にも有効な2件目を置き、URL で拒んだこと（その URL を読まないこと）を確かめる。
+	badNext := map[string]string{
+		"頁を飛ばす":       first + "&page=3",
+		"頁の番号が2つ":     first + "&page=2&page=2",
+		"別の path":     base + "/other?per_page=100&page=2",
+		"問いが違う":       first + "&page=2&name=x",
+		"別のホスト":       "https://evil.example/things?per_page=100&page=2",
+		"別のリポジトリの id": apiRoot + "/repositories/43/things?per_page=100&page=2",
+		"読んだ頁に戻る":     first,
+	}
+	for name, next := range badNext {
+		t.Run("次の頁の URL を拒む: "+name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeGetter{bodies: map[string]string{first: page(2, 1), base: `{"id": 42, "full_name": "o/r"}`}, next: map[string]string{first: next}}
+			if next != first {
+				f.bodies[next] = page(2, 2)
+			}
+			_, err := listAll(api(f), "/things", url.Values{}, "items", id)
+			require.ErrorIs(t, err, ghactions.ErrAPI)
+			if next != first {
+				assert.Zero(t, f.reads[next], "拒んだ URL を読まない")
+			} else {
+				assert.Equal(t, 1, f.reads[first], "読んだ頁を読み直さない")
+			}
+		})
+	}
+
+	t.Run("配列の頁でも頁の飛ばしを拒む", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeGetter{bodies: map[string]string{first: `[{"id": 1}]`, first + "&page=3": `[{"id": 3}]`}, next: map[string]string{first: first + "&page=3"}}
+		_, err := listAll(api(f), "/things", url.Values{}, "", id)
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+		assert.Zero(t, f.reads[first+"&page=3"])
+	})
 
 	t.Run("配列の頁は total_count を持たない", func(t *testing.T) {
 		t.Parallel()
@@ -555,10 +597,14 @@ func Test_listPage(t *testing.T) {
 func Test_sameList(t *testing.T) {
 	t.Parallel()
 	prefix := base + "/things?"
-	assert.True(t, sameList(prefix+"per_page=100&page=3", prefix, "per_page=100"))
-	assert.False(t, sameList(base+"/thingsX?per_page=100", prefix, "per_page=100"), "path の続き")
-	assert.False(t, sameList(prefix+"per_page=100#x", prefix, "per_page=100"), "fragment")
-	assert.False(t, sameList(prefix+"per_page=%zz", prefix, "per_page=100"), "問いを読めない")
+	assert.True(t, sameList(prefix+"per_page=100", prefix, "per_page=100", 1))
+	assert.True(t, sameList(prefix+"per_page=100&page=3", prefix, "per_page=100", 3))
+	assert.False(t, sameList(prefix+"per_page=100&page=3", prefix, "per_page=100", 2), "頁を飛ばす")
+	assert.False(t, sameList(prefix+"per_page=100&page=1", prefix, "per_page=100", 1), "1頁目は番号を持たない")
+	assert.False(t, sameList(prefix+"per_page=100&page=x", prefix, "per_page=100", 2), "番号でない")
+	assert.False(t, sameList(base+"/thingsX?per_page=100", prefix, "per_page=100", 1), "path の続き")
+	assert.False(t, sameList(prefix+"per_page=100#x", prefix, "per_page=100", 1), "fragment")
+	assert.False(t, sameList(prefix+"per_page=%zz", prefix, "per_page=100", 1), "問いを読めない")
 }
 
 func Test_expectedChildren(t *testing.T) {
@@ -572,10 +618,12 @@ func Test_expectedChildren(t *testing.T) {
 	assert.Equal(t, []string{"Nice name", "plain", "s (1/2)", "s (2/2)"}, got)
 
 	for name, body := range map[string]string{
-		"名前の式を読めない":    "jobs:\n  a:\n    name: ${{ inputs.x }}\n",
-		"入れ子の再利用の呼び出し": "jobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n",
-		"job が0件":      "name: x\n",
-		"YAML でない":     "jobs: [",
+		"名前の式を読めない":                "jobs:\n  a:\n    name: ${{ inputs.x }}\n",
+		"入れ子の再利用の呼び出し":             "jobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n",
+		"job が0件":                  "name: x\n",
+		"YAML でない":                 "jobs: [",
+		"2つの job の名前が重なる":          "jobs:\n  a:\n    name: same\n  b:\n    name: same\n",
+		"matrix の名前が shard で変わらない": "jobs:\n  a:\n    name: t (${{ strategy.job-total }})\n    strategy:\n      matrix:\n        n: [1, 2]\n",
 	} {
 		_, err := expectedChildren(func(string) ([]byte, error) { return []byte(body), nil }, checksdecl.Check{Name: "c", Workflow: "c.yaml"})
 		require.ErrorIs(t, err, errUsage, name)
@@ -642,6 +690,17 @@ func Test_judgeChildren(t *testing.T) {
 	}
 }
 
+func Test_workflowJobIDs(t *testing.T) {
+	t.Parallel()
+	got, err := workflowJobIDs(readWorkflow, lineWorkflow)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"call-a": true, "call-b": true, "line-gate": true}, got)
+	_, err = workflowJobIDs(readWorkflow, "missing.yaml")
+	require.ErrorIs(t, err, errUsage, "読めない")
+	_, err = workflowJobIDs(func(string) ([]byte, error) { return []byte("on: push\n"), nil }, lineWorkflow)
+	require.ErrorIs(t, err, errUsage, "job が0件")
+}
+
 func Test_firstBad(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "x", firstBad("success", "x"))
@@ -673,14 +732,40 @@ func Test_compareLine(t *testing.T) {
 		assert.Equal(t, catMatch, r.Category, "分類は変えない")
 	})
 
-	t.Run("線の側に無い検査は absent で、食い違いに数えない", func(t *testing.T) {
+	t.Run("線の検証が呼ぶのに子 job が1つも無い検査は absent で、食い違いに数える", func(t *testing.T) {
 		t.Parallel()
 		f := scenario(t)
 		f.bodies[lineJobs] = mustJSON(t, map[string]any{"total_count": 2, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success")}})
 		r, i := matched(t, f)
 		compareLine(api(f), i, &r)
 		assert.Equal(t, "absent", r.LineChecks["b"])
+		assert.Equal(t, []string{"b"}, r.Diverge)
+	})
+
+	t.Run("線の検証が呼ばない検査は not-called で、比べない", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		f.bodies[lineJobs] = mustJSON(t, map[string]any{"total_count": 2, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success")}})
+		r, i := matched(t, f)
+		i.workflow = func(name string) ([]byte, error) {
+			if name == lineWorkflow {
+				return []byte("jobs:\n  call-a:\n    uses: ./a.yaml\n"), nil
+			}
+			return readWorkflow(name)
+		}
+		compareLine(api(f), i, &r)
+		assert.Equal(t, "not-called", r.LineChecks["b"])
 		assert.Empty(t, r.Diverge)
+	})
+
+	t.Run("線の検証の workflow を読めなければ理由を残す", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		r, i := matched(t, f)
+		i.workflow = func(string) ([]byte, error) { return nil, os.ErrNotExist }
+		compareLine(api(f), i, &r)
+		assert.NotEmpty(t, r.LineCompareError)
+		assert.Zero(t, f.reads[lineJobs], "job を読む前に止まる")
 	})
 
 	t.Run("線の側の job を読めなければ理由を残す", func(t *testing.T) {

@@ -320,11 +320,20 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 	return r
 }
 
+// lineWorkflow は、線の検証の workflow のファイルの名前です。
+const lineWorkflow = "line-verify.yaml"
+
 // compareLine は、gate の run の子 job の結果を読めた照合について、線の検証の run（この照合を走らせている run）の同じ
-// 検査の子 job の結果を読み、両方に在る検査の成否の食い違いを記録します。線の検証の run の中では、線の検査が終わった後に
-// 走る（影の段）。読めなければ理由を残し、分類は変えない。
+// 検査の子 job の結果を読み、成否の食い違いを記録します。線の検証の workflow が呼び出しの job を持たない検査は
+// not-called で、比べない。呼び出しを持つのに子 job が1つも無い検査は absent で、gate の側の成否と比べる。線の検証の
+// run の中では、線の検査が終わった後に走る（影の段）。読めなければ理由を残し、分類は変えない。
 func compareLine(a ghactions.API, in matchInput, r *Result) {
 	if r.Children == nil || in.lineRun < 1 || in.lineTry < 1 {
+		return
+	}
+	called, err := workflowJobIDs(in.workflow, lineWorkflow)
+	if err != nil {
+		r.LineCompareError = err.Error()
 		return
 	}
 	jobs, err := runJobs(a, in.lineRun, in.lineTry)
@@ -334,21 +343,44 @@ func compareLine(a ghactions.API, in matchInput, r *Result) {
 	}
 	r.LineChecks, r.LineChildren = map[string]string{}, map[string][]string{}
 	for _, c := range in.reuse {
+		caller := checksdecl.CallerJob(c.Name)
+		if !called[caller] {
+			r.LineChecks[c.Name] = "not-called"
+			continue
+		}
 		want, err := expectedChildren(in.workflow, c)
 		if err != nil {
 			r.LineCompareError = err.Error()
 			return
 		}
-		caller := checksdecl.CallerJob(c.Name)
 		status, seen := judgeChildren(caller, want, jobs, in.lineTry)
 		if len(seen) == 0 {
 			status = "absent"
 		}
 		r.LineChecks[c.Name], r.LineChildren[c.Name] = status, seen
-		if status != "absent" && (status == "success") != (r.Checks[c.Name] == "success") {
+		if (status == "success") != (r.Checks[c.Name] == "success") {
 			r.Diverge = append(r.Diverge, c.Name)
 		}
 	}
+}
+
+// workflowJobIDs は、workflow の job の id の集合を返します。読めない、job が0件は誤り。
+func workflowJobIDs(read func(string) ([]byte, error), name string) (map[string]bool, error) {
+	raw, err := read(name)
+	if err != nil {
+		return nil, xerrors.Wrapf(errUsage, "workflow %s: %v", name, err)
+	}
+	var wf struct {
+		Jobs map[string]any `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(raw, &wf); err != nil || len(wf.Jobs) == 0 {
+		return nil, xerrors.Wrapf(errUsage, "workflow %s の job を読めません: %v", name, err)
+	}
+	ids := map[string]bool{}
+	for id := range wf.Jobs {
+		ids[id] = true
+	}
+	return ids, nil
 }
 
 // waitGateRun は、gate の run の最新の attempt が終わるまで、間隔を置いて読み直します。上限の回数で終わらないか、待つ間の
@@ -443,7 +475,8 @@ func listAll[T any](a ghactions.API, rel string, q url.Values, field string, id 
 	var all []T
 	seen, visited := map[int64]bool{}, map[string]bool{}
 	total := -1
-	for u := prefix + first; u != ""; {
+	page := 1
+	for u := prefix + first; u != ""; page++ {
 		if idPrefix == "" && a.Root != "" && strings.HasPrefix(u, a.Root+"/repositories/") {
 			b, err := a.IDBase()
 			if err != nil {
@@ -451,7 +484,7 @@ func listAll[T any](a ghactions.API, rel string, q url.Values, field string, id 
 			}
 			idPrefix = b + rel + "?"
 		}
-		same := sameList(u, prefix, first) || (idPrefix != "" && sameList(u, idPrefix, first))
+		same := sameList(u, prefix, first, page) || (idPrefix != "" && sameList(u, idPrefix, first, page))
 		if visited[u] || !same {
 			return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の次の頁の URL を使えません: %s", rel, u)
 		}
@@ -499,15 +532,16 @@ func listPage[T any](a ghactions.API, u, field string) ([]T, int, string, error)
 	}
 	tc, ok1 := p["total_count"]
 	rows, ok2 := p[field]
-	var n int
-	if !ok1 || !ok2 || json.Unmarshal(tc, &n) != nil || json.Unmarshal(rows, &items) != nil || items == nil {
+	var n *int
+	if !ok1 || !ok2 || json.Unmarshal(tc, &n) != nil || n == nil || *n < 0 || json.Unmarshal(rows, &items) != nil || items == nil {
 		return nil, 0, "", xerrors.Wrapf(ghactions.ErrAPI, "%s: 一覧の形が違います", u)
 	}
-	return items, n, next, nil
+	return items, *n, next, nil
 }
 
-// sameList は、u が prefix の一覧の URL で、頁の番号（page）を除く問いが first と同じかを返します。
-func sameList(u, prefix, first string) bool {
+// sameList は、u が prefix の一覧の URL で、頁の番号（page）を除く問いが first と同じで、頁の番号が page（1頁目は
+// 番号を持たない）かを返します。頁を飛ばす次の頁の URL を受けない。
+func sameList(u, prefix, first string, page int) bool {
 	if !strings.HasPrefix(u, prefix) || strings.Contains(u, "#") {
 		return false
 	}
@@ -517,6 +551,13 @@ func sameList(u, prefix, first string) bool {
 	}
 	q, err := url.ParseQuery(parsed.RawQuery)
 	if err != nil {
+		return false
+	}
+	nums := q["page"]
+	switch {
+	case page == 1 && len(nums) != 0:
+		return false
+	case page > 1 && (len(nums) != 1 || nums[0] != strconv.Itoa(page)):
 		return false
 	}
 	q.Del("page")
@@ -779,6 +820,11 @@ func expectedChildren(read func(string) ([]byte, error), c checksdecl.Check) ([]
 		out = append(out, names...)
 	}
 	sort.Strings(out)
+	for i := 1; i < len(out); i++ {
+		if out[i] == out[i-1] {
+			return nil, xerrors.Wrapf(errUsage, "検査 %s の子 job の名前 %q が2つの job で重なり、一対一で照らせません", c.Name, out[i])
+		}
+	}
 	return out, nil
 }
 

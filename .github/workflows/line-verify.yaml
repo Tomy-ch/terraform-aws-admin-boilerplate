@@ -302,32 +302,12 @@ jobs:
 
   # Shadow stage of the line match: compare the pushed commit with the tree the gate checked before the
   # merge, and only record the result. line-gate does not need this job and nothing judges on it yet.
-  # It waits for the line checks so that it can record their results beside the gate's, and a failure
+  # It waits for line-gate, and so for every line check, so that it can record their results beside the
+  # gate's without listing the checks twice, and a failure
   # of this job must not turn the line verification red. Both are shadow-stage only: stage 4 of the
   # plan moves the match before the checks and removes continue-on-error.
   line-match:
-    needs:
-      - call-actions-lint
-      - call-docker-lint
-      - call-egress-check
-      - call-hygiene
-      - call-md-lint
-      - call-pin-actions-check
-      - call-pin-images-check
-      - call-pin-runners-check
-      - call-repo-settings-check
-      - call-sample-remove-check # sample:line
-      - call-secret-scan
-      - call-versions-check
-      - call-zizmor
-      - call-go-lint
-      - call-go-test
-      - call-tidy-check
-      - call-terraform-gates
-      - call-checkov
-      - call-kics
-      - call-semgrep
-      - call-trivy-config
+    needs: line-gate
     if: ${{ !cancelled() }}
     continue-on-error: true
     runs-on: ubuntu-24.04
@@ -482,4 +462,8 @@ jobs:
 
       - name: Note a match failure
         if: ${{ (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && (steps.match.outcome != 'success' || steps.upload.outcome != 'success') }}
-        run: echo "- 線の照合を記録できませんでした（影の段。判定には影響しません）" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          STEP_OUTCOME: ${{ steps.match.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+        run: |
+          echo "- 線の照合を記録できませんでした（影の段。判定には影響しません。記録の step: ${STEP_OUTCOME:-skipped}、upload: ${UPLOAD_OUTCOME:-skipped}。記録の step が skipped なら準備で止まった）" >> "$GITHUB_STEP_SUMMARY"

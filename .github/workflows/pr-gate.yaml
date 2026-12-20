@@ -809,4 +809,8 @@ jobs:
 
       - name: Note a recording failure
         if: ${{ (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && (steps.record.outcome != 'success' || steps.upload.outcome != 'success') }}
-        run: echo "- 線の照合の証拠を記録できませんでした（影の段。判定には影響しません）" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          STEP_OUTCOME: ${{ steps.record.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+        run: |
+          echo "- 線の照合の証拠を記録できませんでした（影の段。判定には影響しません。記録の step: ${STEP_OUTCOME:-skipped}、upload: ${UPLOAD_OUTCOME:-skipped}。記録の step が skipped なら準備で止まった）" >> "$GITHUB_STEP_SUMMARY"
