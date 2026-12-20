@@ -521,11 +521,14 @@ func Test_listAll(t *testing.T) {
 		},
 		"total_count が無い": func(f *fakeGetter) { f.bodies[first] = `{"items": [{"id": 1}]}` },
 		"total_count が null": func(f *fakeGetter) {
-			f.bodies[first] = `{"total_count": null, "items": [{"id": 1}]}`
+			f.bodies[first] = `{"total_count": null, "items": []}`
 			delete(f.next, first)
 		},
-		"行の欄が null": func(f *fakeGetter) { f.bodies[first] = `{"total_count": 0, "items": null}` },
-		"一覧を読めない":   func(f *fakeGetter) { delete(f.bodies, first) },
+		"行の欄が null": func(f *fakeGetter) {
+			f.bodies[first] = `{"total_count": 0, "items": null}`
+			delete(f.next, first)
+		},
+		"一覧を読めない": func(f *fakeGetter) { delete(f.bodies, first) },
 	}
 	for name, mod := range shape {
 		t.Run(name, func(t *testing.T) {
