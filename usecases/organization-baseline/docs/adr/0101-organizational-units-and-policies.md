@@ -53,6 +53,7 @@ SCP と RCP は管理アカウントに効かない。SCP はメンバーの roo
 12. 使うリージョンの外への要求の拒否は、AWS の例の SCP（aws-samples/service-control-policy-examples の「Deny access to AWS based on the requested AWS Region」）の形で書く。`Effect` は Deny、`NotAction` は例の一覧のまま、`Resource` は `"*"`、条件は `StringNotEquals aws:RequestedRegion`（使うリージョン）と `ArnNotLike aws:PrincipalArn`（例外）に、決定8 のための `Null aws:AssumedRoot = "true"` を足す。例外は、既定で有効な全リージョンの統制を読み書きするメンバーの env の CI の plan・apply の role で、名前とその env のアカウントの ID の両方で限る。break-glass の role は例外にしない（決定9）。
     v1.0.0 までは、メンバーの env の break-glass の role を例外に足す（決定9 の但し書き）。 <!-- v1.0.0 で削除: #141 -->
 13. Amazon Inspector の有効化の policy（`inspector-scans`）で、Inspector の scan を有効にする。有効にする scan type と、scan type ごとのリージョンは security-tooling/ADR-0401 が決め、この ADR は再掲しない。リージョンは repository-wide/ADR-0209 決定8 の使うリージョンの内に限る。`disable_in_regions` は空とし、`ALL_SUPPORTED` と、子の policy の演算子の制限（`@@operators_allowed_for_child_policies`）は使わない。付け先は Security・Workloads とする。付けは Inspector の委任管理者の指定の後に行う。管理アカウントには付けない。
+    このリポジトリの開発に使う組織では、月に1回の点検の間のほかは、`enable_in_regions` を空にし、security-tooling/ADR-0401 が有効にするリージョンを `disable_in_regions` に書く（security-tooling/ADR-0401 の「このリポジトリの運用（公式推奨からの逸脱）」）。付け先と、`ALL_SUPPORTED` と演算子の制限を使わないことは変えない。 <!-- sample:line -->
 14. Amazon GuardDuty の有効化の policy（`guardduty-enablement`）で、GuardDuty と保護プランを有効にする。有効にする保護プランとリージョンは security-tooling/ADR-0402 が決め、この ADR は再掲しない。リージョンは repository-wide/ADR-0209 決定8 の使うリージョンの内に限り、リージョンごとのブロックで書き、`default` のブロックを置かない。`disabled` と、子の policy の演算子の制限（`@@operators_allowed_for_child_policies`）は使わない。付け先は Security・Workloads とする。管理アカウントには直に付け、付ける前に、管理アカウントに GuardDuty の service-linked role を同じ root で置く（role が無ければ、policy は管理アカウントで GuardDuty を有効にしない）。付けは GuardDuty の委任管理者の指定の後に行う。
 
 ## 公式推奨からの逸脱
@@ -146,6 +147,7 @@ Root へ付けると、誤りが組織のすべてのアカウントを止める
 - 保証しないこと: 使うリージョンの外で、CI の plan・apply の role、service-linked role、管理アカウントの主体が動くこと。例の `NotAction` の Action（global のサービスと、`config:*`・`kms:*` など）が使うリージョンの外で打たれること
 - 保証しないこと: メンバーの中で CI の role を変えられる主体（メンバーの apply-identity の role、break-glass の role）が、CI の role を書き換えて state へ書くこと
 - 保証すること: `inspector-scans` の文書の scan type とリージョンが宣言と一致すること、policy の型が組織で有効な型に在ること、宣言に無い Inspector の型の policy が plan に無いこと（`plan.organization_baseline_scp`）。usecase の root が使うリージョンを `default-regions` の `used_by_partition` から渡すこと（Contract Test）
+  - このリポジトリの開発に使う組織では、宣言の形（点検の間か、止める間か）のどちらかちょうどに一致し、scan type とリージョンの混在が無いこと（`PLAN-ORG-13`） <!-- sample:line -->
 - 保証すること: `guardduty-enablement` の文書が、宣言の保護プランと agent の管理を、使うリージョンのブロックごとにすべて `@@assign` の `enabled` で持ち、`default` のブロックを持たないこと、宣言に無い GuardDuty の型の policy が plan に無いこと（`plan.organization_baseline_scp`）。usecase の root が使うリージョンを `default-regions` の `used_by_partition` から渡すこと（Contract Test）
 - 保証しないこと: 有効化の policy が状態を変えたという因果。付ける前から有効だったアカウントでは、確認が見るのは状態の一致だけである。新しく組織に加わったアカウントと、OU へ移ったアカウントへの効き目は、付けた後の確認が観測しない
 - 保証しないこと: メンバーの service-linked role（有効化の policy が当たる前提）
