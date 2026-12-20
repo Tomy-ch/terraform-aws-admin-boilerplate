@@ -2,5 +2,13 @@
 module "b" {
   source = "../b"
 }
+-- modules/a/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- modules/b/main.tf --
 # 空の module
+-- modules/b/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
