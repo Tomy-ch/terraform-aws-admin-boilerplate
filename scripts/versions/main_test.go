@@ -1200,6 +1200,22 @@ func Test_rules(t *testing.T) {
 	})
 }
 
+func Test_topLevelJSONRe(t *testing.T) {
+	t.Parallel()
+
+	re := topLevelJSONRe("terraform_pin")
+
+	assert.Equal(t, [][]string{{"  \"terraform_pin\": \"1.17.2\"", "  \"terraform_pin\": \"", "\""}},
+		re.FindAllStringSubmatch("{\n  \"terraform_pin\": \"1.17.2\",\n  \"x\": {}\n}\n", -1))
+	for name, in := range map[string]string{
+		"入れ子の同じ key":  "{\n  \"x\": {\n    \"terraform_pin\": \"1.17.2\"\n  }\n}\n",
+		"コロンの前の空白が違う": "{\n  \"terraform_pin\" : \"1.17.2\"\n}\n",
+		"コロンの後の空白が無い": "{\n  \"terraform_pin\":\"1.17.2\"\n}\n",
+	} {
+		assert.Empty(t, re.FindAllString(in, -1), name)
+	}
+}
+
 func Test_plan(t *testing.T) {
 	t.Parallel()
 
