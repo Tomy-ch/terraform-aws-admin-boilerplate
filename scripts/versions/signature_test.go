@@ -442,7 +442,7 @@ show) case "$2" in
 	*:mise.lock) cat "$ctl/lock.src"; exit 0 ;;
 	esac ;;
 esac`))
-	f.Set("changed", "src", changed)
+	f.Set("changed", "src", strings.ReplaceAll(changed, "\n", "\x00"))
 	f.Set("mise", "src", baseMise)
 	f.Set("lock", "src", baseLock)
 	return f
@@ -498,6 +498,8 @@ func Test_checkSignature(t *testing.T) {
 			{"mise.lock と一緒に別のファイルも変わった", "mise.lock\nscripts/go.sum\n", sigMise, soundSigLock(), otherTool},
 			{"AWS CLI の Linux の照合値が変わった", "mise.lock\n", sigMise, sigLock(urlX64, sumOf([]byte("前")), urlArm64, sumOf(zipArm64)), soundSigLock()},
 			{"macOS の照合値だけが変わった（照らすのは Linux の2つ）", "mise.lock\n", sigMise, soundSigLock(), strings.Replace(soundSigLock(), "cccc", "dddd", 1)},
+			{"パーサーが読まない欄（specifiers）だけが変わった", "mise.lock\n", sigMise, soundSigLock(), strings.Replace(soundSigLock(), "backend = \"aqua:aws/aws-cli\"\n", "backend = \"aqua:aws/aws-cli\"\nspecifiers = [\"2.36.40\"]\n", 1)},
+			{"空白を含む1つのパスを2つの名前と読まない", "mise.toml mise.lock\nmise.lock\n", sigMise, soundSigLock(), otherTool},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -596,8 +598,7 @@ func Test_awsCLIInputs(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, "2.36.40\nlinux-x64 "+urlX64+" "+sumOf(zipX64)+"\nlinux-arm64 "+urlArm64+" "+sumOf(zipArm64)+
-			"\nlock linux-arm64 "+urlArm64+" "+sumOf(zipArm64)+"\nlock linux-x64 "+urlX64+" "+sumOf(zipX64)+
-			"\nlock macos-arm64 https://awscli.amazonaws.com/AWSCLIV2-2.36.40.pkg sha256:"+strings.Repeat("c", 64), got)
+			"\n"+strings.TrimPrefix(soundSigLock(), "lockfile_version = 3\n\n"), got)
 	})
 
 	t.Run("lockfile_platforms が無い・読めない、lock を読めないなら errSignature", func(t *testing.T) {
@@ -648,4 +649,35 @@ func Test_gitOutput(t *testing.T) {
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, errSignature)
 	})
+}
+
+func Test_awsCLISections(t *testing.T) {
+	t.Parallel()
+
+	lock := "lockfile_version = 3\n\n[[tools.actionlint]]\nversion = \"1\"\n\n" + strings.TrimPrefix(soundSigLock(), "lockfile_version = 3\n\n") +
+		"\n[[tools.shellcheck]]\nversion = \"2\"\n"
+
+	got := awsCLISections([]byte(lock))
+
+	assert.Equal(t, strings.TrimPrefix(soundSigLock(), "lockfile_version = 3\n\n")+"\n", got)
+	assert.NotContains(t, got, "actionlint")
+	assert.NotContains(t, got, "shellcheck")
+}
+
+func Test_httpFetch_redirect(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/moved" {
+			http.Redirect(w, r, "/ok", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("移った先"))
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err := httpFetch(srv.URL + "/moved")
+
+	require.Error(t, err, "配布元の url から移らない")
+	assert.Contains(t, err.Error(), "302")
 }

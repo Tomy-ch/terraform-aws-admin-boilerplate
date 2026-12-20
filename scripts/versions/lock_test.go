@@ -183,7 +183,7 @@ func Test_writeLock(t *testing.T) {
 	t.Run("候補は root の tmp の下の一時ディレクトリで作り、信頼の設定を渡し、通ったら root の lock を置き換えて一時ディレクトリを消す", func(t *testing.T) {
 		t.Parallel()
 		root := lockRepo(t, lockMise, "old\n")
-		f := tooltest.New(t, tooltest.WithPrelude(`pwd -P > "$ctl/dir"; printf '%s' "$MISE_TRUSTED_CONFIG_PATHS" > "$ctl/trusted"; cat ./mise.lock > "$ctl/seen"; cp "$ctl/lock.src" ./mise.lock`))
+		f := tooltest.New(t, tooltest.WithPrelude(`pwd -P > "$ctl/dir"; printf '%s' "$MISE_TRUSTED_CONFIG_PATHS" > "$ctl/trusted"; printf '%s' "$MISE_CEILING_PATHS" > "$ctl/ceiling"; cat ./mise.lock > "$ctl/seen"; cp "$ctl/lock.src" ./mise.lock`))
 		f.Set("lock", "src", lockSound)
 		var verified string
 		verify := func(dir string, _ io.Writer) error {
@@ -199,7 +199,10 @@ func Test_writeLock(t *testing.T) {
 		parent, err := filepath.EvalSymlinks(filepath.Join(root, candidateDir))
 		require.NoError(t, err)
 		assert.Equal(t, parent, filepath.Dir(dir))
+		assert.True(t, filepath.IsAbs(f.Read("trusted")), "子の作業ディレクトリから見ても候補を指すよう、絶対パスで渡す")
 		assert.Equal(t, filepath.Base(dir), filepath.Base(f.Read("trusted")))
+		assert.True(t, filepath.IsAbs(f.Read("ceiling")))
+		assert.Equal(t, candidateDir, filepath.Base(f.Read("ceiling")), "設定の探索を候補の親で止め、root の mise.toml を読ませない")
 		assert.Equal(t, "old\n", f.Read("seen"), "既存の lock を写してから mise lock を起動する")
 		assert.Equal(t, lockSound, verified, "照らすのは mise lock が書いた候補")
 		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
@@ -257,6 +260,84 @@ func Test_writeLock(t *testing.T) {
 	})
 }
 
+func Test_writeLock_stale(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, edit string
+	}{
+		{"候補を作っている間に root の mise.lock が書き換わった", `printf 'new\n' > "$ROOT/mise.lock"`},
+		{"候補を作っている間に root の mise.toml が書き換わった", `printf '\n' >> "$ROOT/mise.toml"`},
+		{"候補を作っている間に root の mise.lock が消えた", `rm "$ROOT/mise.lock"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+"なら置かずに errLockStale", func(t *testing.T) {
+			t.Parallel()
+			root := lockRepo(t, lockMise, "old\n")
+			f := tooltest.New(t, tooltest.WithPrelude(`ROOT='`+root+`'; `+tt.edit+`; cp "$ctl/lock.src" ./mise.lock`))
+			f.Set("lock", "src", lockSound)
+
+			require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockStale)
+
+			got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+			if err == nil {
+				assert.NotEqual(t, lockSound, string(got))
+			}
+		})
+	}
+
+	t.Run("lock が無いまま始め、その間に lock ができたら errLockStale", func(t *testing.T) {
+		t.Parallel()
+		root := lockRepo(t, lockMise, "")
+		f := tooltest.New(t, tooltest.WithPrelude(`printf 'new\n' > '`+root+`/mise.lock'; cp "$ctl/lock.src" ./mise.lock`))
+		f.Set("lock", "src", lockSound)
+
+		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockStale)
+	})
+}
+
+func Test_unchanged(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a")
+	require.NoError(t, os.WriteFile(p, []byte("x"), 0o600))
+
+	require.NoError(t, unchanged(p, []byte("x")))
+	require.ErrorIs(t, unchanged(p, []byte("y")), errLockStale)
+	require.ErrorIs(t, unchanged(p, nil), errLockStale, "無かったはずのファイルが在る")
+	require.NoError(t, unchanged(filepath.Join(dir, "none"), nil))
+	require.ErrorIs(t, unchanged(filepath.Join(dir, "none"), []byte("x")), errLockStale, "在ったはずのファイルが無い")
+}
+
+func Test_strayMise(t *testing.T) {
+	t.Parallel()
+
+	for name, line := range map[string]string{
+		"MISE_LOCKED の付いた呼び出し": `MISE_LOCKED=1 mise install "a@1"`,
+		"command -v mise":      `command -v mise >/dev/null 2>&1 || { echo "mise が要ります"; exit 1; }`,
+		"引用符の中の mise":          `echo "mise install を走らせます"`,
+		"reshim":               `mise reshim`,
+	} {
+		t.Run(name+"は空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, strayMise(line))
+		})
+	}
+
+	for name, line := range map[string]string{
+		"command の後の mise": `command mise install "a@1"`,
+		"env の後の mise":     `env mise i "a@1"`,
+		"exec の後の mise":    `exec mise install "a@1"`,
+	} {
+		t.Run(name+"は理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, strayMise(line), "読めない語")
+		})
+	}
+}
+
 func Test_copyFile(t *testing.T) {
 	t.Parallel()
 
@@ -265,8 +346,10 @@ func Test_copyFile(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "a"), []byte("x"), 0o600))
 
-		require.NoError(t, copyFile(filepath.Join(dir, "a"), filepath.Join(dir, "b"), true))
+		data, err := copyFile(filepath.Join(dir, "a"), filepath.Join(dir, "b"), true)
+		require.NoError(t, err)
 
+		assert.Equal(t, "x", string(data))
 		got, err := os.ReadFile(filepath.Join(dir, "b"))
 		require.NoError(t, err)
 		assert.Equal(t, "x", string(got))
@@ -276,9 +359,11 @@ func Test_copyFile(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 
-		require.NoError(t, copyFile(filepath.Join(dir, "a"), filepath.Join(dir, "b"), false))
+		data, err := copyFile(filepath.Join(dir, "a"), filepath.Join(dir, "b"), false)
+		require.NoError(t, err)
+		assert.Nil(t, data)
 		assert.NoFileExists(t, filepath.Join(dir, "b"))
-		err := copyFile(filepath.Join(dir, "a"), filepath.Join(dir, "b"), true)
+		_, err = copyFile(filepath.Join(dir, "a"), filepath.Join(dir, "b"), true)
 		require.ErrorIs(t, err, os.ErrNotExist)
 		assert.Contains(t, err.Error(), filepath.Join(dir, "a"))
 	})
@@ -939,6 +1024,7 @@ func Test_lockedMakefile(t *testing.T) {
 			{"; の後の呼び出し", "x:\n\t@MISE_LOCKED=1 mise install \"a@1\"; mise use \"b@1\"\n", "mise use"},
 			{"道具を入れる呼び出しが無い", "x:\n\t@mise reshim\n", "ありません"},
 			{"空", "", "ありません"},
+			{"command で包んで数えから外した", strings.Replace(soundHostToolsMake, "\t@MISE_LOCKED=1 mise install \"b@1\"", "\t@command mise install \"b@1\"", 1), "読めない語"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
