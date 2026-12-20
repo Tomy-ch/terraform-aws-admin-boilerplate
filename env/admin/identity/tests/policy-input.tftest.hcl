@@ -270,3 +270,33 @@ run "policy_input" {
     error_message = "アカウントの ID の一覧の parameter の読みが、ops-migrate の段（local.ops_ledger_key_lookup）に結び付いていません。"
   }
 }
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_2
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_3
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read_2
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2" }
+}

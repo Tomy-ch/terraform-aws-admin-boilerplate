@@ -15,6 +15,7 @@ const (
 	gdPoliciesTF = `locals {
 	guardduty_features       = ["foundational", "s3_data_events", "eks_audit_logs", "ebs_malware_protection", "rds_login_events", "lambda_network_logs", "ai_protection"]
 	guardduty_runtime_agents = ["eks_addon_management", "ec2_agent_management", "ecs_fargate_agent_management"]
+	guardduty_on             = true # sample:line
 	policy_targets = {
 		inspector-scans      = ["Prod"]
 		guardduty-enablement = ["Prod"]
@@ -96,6 +97,38 @@ func gdBlock(e map[string]any, region string) map[string]any {
 
 	return b
 }
+
+// sample:begin
+
+// gdStoppedEnablement は、止める形の実効の GuardDuty の policy の enablement（どの保護プランと agent の status も disabled）。
+func gdStoppedEnablement() map[string]any {
+	e := gdEnablement()
+
+	for _, region := range gdRegions {
+		block := gdBlock(e, region)
+		for _, v := range block {
+			plan, _ := v.(map[string]any)
+			plan["status"] = "disabled"
+		}
+
+		rt, _ := block["runtime_monitoring"].(map[string]any)
+		agents, _ := rt["additional_configuration"].(map[string]any)
+
+		for _, v := range agents {
+			agent, _ := v.(map[string]any)
+			agent["status"] = "disabled"
+		}
+	}
+
+	return e
+}
+
+// gdStoppedFiles は、切り替え guardduty_on の行を src に置き換えた宣言。
+func gdStoppedFiles(src string) map[string]string {
+	return withFile(gdFiles(), policiesFile, strings.Replace(gdPoliciesTF, "\tguardduty_on             = true # sample:line\n", src, 1))
+}
+
+// sample:end
 
 // gdWorld は、組織の管理アカウントの資格情報で、guardduty-enablement が Prod と管理アカウントに付き、prd と管理アカウントの
 // 実効の policy が宣言どおりで、ほかのアカウントには実効の policy が無い世界。
@@ -244,7 +277,55 @@ func Test_readGuardDutyDecl(t *testing.T) {
 			assert.Empty(t, f.joined())
 		})
 	}
+	// sample:begin
+
+	t.Run("切り替え guardduty_on の false を止める形と、true を有効の形と読む", func(t *testing.T) {
+		t.Parallel()
+
+		on, err := readGuardDutyDecl(testOptionsUC(gdFiles()))
+		require.NoError(t, err)
+		assert.False(t, on.off)
+
+		off, err := readGuardDutyDecl(testOptionsUC(gdStoppedFiles("\tguardduty_on = false\n")))
+		require.NoError(t, err)
+		assert.True(t, off.off)
+	})
+
+	for name, src := range map[string]string{
+		"無い":  "",
+		"式":   "\tguardduty_on = 1 == 2\n",
+		"否定":  "\tguardduty_on = !true\n",
+		"文字列": "\tguardduty_on = \"false\"\n",
+		"数":   "\tguardduty_on = 0\n",
+		"変数":  "\tguardduty_on = var.on\n",
+	} {
+		t.Run("切り替えが"+name+"なら、名指して errDeclShape で、checkGuardDuty も AWS を呼ばない", func(t *testing.T) {
+			t.Parallel()
+
+			files := gdStoppedFiles(src)
+			_, err := readGuardDutyDecl(testOptionsUC(files))
+			require.ErrorIs(t, err, errDeclShape)
+			assert.Contains(t, err.Error(), "guardduty_on")
+
+			f := gdWorld(t)
+			_, err = runCheckGuardDuty(t, f, files)
+			require.ErrorIs(t, err, errDeclShape)
+			assert.Empty(t, f.joined())
+		})
+	}
+	// sample:end
 }
+
+// sample:begin
+
+func Test_guardDutyDecl_wantStatus(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "enabled", guardDutyDecl{}.wantStatus())
+	assert.Equal(t, "disabled", guardDutyDecl{off: true}.wantStatus())
+}
+
+// sample:end
 
 func Test_readGuardDutyEffective(t *testing.T) {
 	t.Parallel()
@@ -421,6 +502,79 @@ func Test_guardDutyEffective_matches(t *testing.T) {
 			require.ErrorIs(t, err, errAWSResponse)
 		})
 	}
+	// sample:begin
+
+	matchStopped := func(t *testing.T, enablement map[string]any, off bool) (bool, string) {
+		t.Helper()
+
+		b, err := json.Marshal(enablement)
+		require.NoError(t, err)
+
+		var e guardDutyEffective
+		require.NoError(t, json.Unmarshal(b, &e.regions))
+
+		same, diff, err := e.matches(guardDutyDecl{features: gdFeatures, agents: gdAgents, off: off}, gdRegions)
+		require.NoError(t, err)
+
+		return same, diff
+	}
+
+	t.Run("止める形の宣言で、どの status も disabled なら通す", func(t *testing.T) {
+		t.Parallel()
+
+		same, diff := matchStopped(t, gdStoppedEnablement(), true)
+		assert.True(t, same)
+		assert.Empty(t, diff)
+	})
+
+	t.Run("止める形の宣言で、宣言どおりに有効な policy は、すべての status を違いにする", func(t *testing.T) {
+		t.Parallel()
+
+		same, diff := matchStopped(t, gdEnablement(), true)
+		assert.False(t, same)
+		assert.Equal(t, len(gdRegions)*(len(gdFeatures)+1+len(gdAgents)), strings.Count(diff, " が enabled"))
+	})
+
+	t.Run("止める形の宣言で、1つのリージョンだけが有効なら、そのリージョンだけを違いにする", func(t *testing.T) {
+		t.Parallel()
+
+		e := gdStoppedEnablement()
+		e["us-east-1"] = gdEnablement()["us-east-1"]
+		same, diff := matchStopped(t, e, true)
+		assert.False(t, same)
+		assert.Contains(t, diff, "us-east-1 の foundational が enabled")
+		assert.NotContains(t, diff, "ap-northeast-1")
+	})
+
+	for name, edit := range map[string]func(e map[string]any){
+		"保護プラン": func(e map[string]any) {
+			gdBlock(e, "us-east-1")["s3_data_events"] = map[string]any{"status": "enabled"}
+		},
+		"agent": func(e map[string]any) {
+			rt, _ := gdBlock(e, "us-east-1")["runtime_monitoring"].(map[string]any)
+			agents, _ := rt["additional_configuration"].(map[string]any)
+			agents["ec2_agent_management"] = map[string]any{"status": "enabled"}
+		},
+	} {
+		t.Run("止める形の宣言で、1つの"+name+"だけが有効なら違いにする", func(t *testing.T) {
+			t.Parallel()
+
+			e := gdStoppedEnablement()
+			edit(e)
+			same, diff := matchStopped(t, e, true)
+			assert.False(t, same)
+			assert.Equal(t, 1, strings.Count(diff, " が enabled"))
+		})
+	}
+
+	t.Run("有効の宣言で、どの status も disabled なら違いにする", func(t *testing.T) {
+		t.Parallel()
+
+		same, diff := matchStopped(t, gdStoppedEnablement(), false)
+		assert.False(t, same)
+		assert.Equal(t, len(gdRegions)*(len(gdFeatures)+1+len(gdAgents)), strings.Count(diff, " が disabled"))
+	})
+	// sample:end
 }
 
 func Test_guardDutyAgentDiff(t *testing.T) {
@@ -429,7 +583,11 @@ func Test_guardDutyAgentDiff(t *testing.T) {
 	t.Run("agent がちょうど在り enabled なら違いは無い", func(t *testing.T) {
 		t.Parallel()
 
-		diffs, err := guardDutyAgentDiff("r", json.RawMessage(`{"a":{"status":"enabled"}}`), []string{"a"})
+		// sample:replace-begin
+		diffs, err := guardDutyAgentDiff("r", json.RawMessage(`{"a":{"status":"enabled"}}`), []string{"a"}, guardDutyEnabled)
+		// sample:replace-with
+		// = diffs, err := guardDutyAgentDiff("r", json.RawMessage(`{"a":{"status":"enabled"}}`), []string{"a"})
+		// sample:replace-end
 		require.NoError(t, err)
 		assert.Empty(t, diffs)
 	})
@@ -437,7 +595,11 @@ func Test_guardDutyAgentDiff(t *testing.T) {
 	t.Run("余分な agent を名指す", func(t *testing.T) {
 		t.Parallel()
 
-		diffs, err := guardDutyAgentDiff("r", json.RawMessage(`{"a":{"status":"enabled"},"b":{"status":"enabled"}}`), []string{"a"})
+		// sample:replace-begin
+		diffs, err := guardDutyAgentDiff("r", json.RawMessage(`{"a":{"status":"enabled"},"b":{"status":"enabled"}}`), []string{"a"}, guardDutyEnabled)
+		// sample:replace-with
+		// = diffs, err := guardDutyAgentDiff("r", json.RawMessage(`{"a":{"status":"enabled"},"b":{"status":"enabled"}}`), []string{"a"})
+		// sample:replace-end
 		require.NoError(t, err)
 		assert.Equal(t, []string{"r の runtime_monitoring の additional_configuration に不足 なし・余分 b"}, diffs)
 	})
@@ -445,9 +607,23 @@ func Test_guardDutyAgentDiff(t *testing.T) {
 	t.Run("object でなければ errAWSResponse", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := guardDutyAgentDiff("r", json.RawMessage(`[]`), []string{"a"})
+		// sample:replace-begin
+		_, err := guardDutyAgentDiff("r", json.RawMessage(`[]`), []string{"a"}, guardDutyEnabled)
+		// sample:replace-with
+		// = _, err := guardDutyAgentDiff("r", json.RawMessage(`[]`), []string{"a"})
+		// sample:replace-end
 		require.ErrorIs(t, err, errAWSResponse)
 	})
+	// sample:begin
+
+	t.Run("status の期待が disabled なら、disabled を受け、enabled の agent を名指す", func(t *testing.T) {
+		t.Parallel()
+
+		diffs, err := guardDutyAgentDiff("r", json.RawMessage(`{"a":{"status":"disabled"},"b":{"status":"enabled"}}`), []string{"a", "b"}, "disabled")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"r の runtime_monitoring の additional_configuration の b が enabled"}, diffs)
+	})
+	// sample:end
 }
 
 func Test_guardDutyPlanDiff(t *testing.T) {
@@ -456,7 +632,11 @@ func Test_guardDutyPlanDiff(t *testing.T) {
 	t.Run("enabled で、許した key だけなら違いは無く、欄を返す", func(t *testing.T) {
 		t.Parallel()
 
-		fields, diffs, err := guardDutyPlanDiff("w", json.RawMessage(`{"status":"enabled","additional_configuration":{}}`), []string{"status", "additional_configuration"})
+		// sample:replace-begin
+		fields, diffs, err := guardDutyPlanDiff("w", json.RawMessage(`{"status":"enabled","additional_configuration":{}}`), []string{"status", "additional_configuration"}, guardDutyEnabled)
+		// sample:replace-with
+		// = fields, diffs, err := guardDutyPlanDiff("w", json.RawMessage(`{"status":"enabled","additional_configuration":{}}`), []string{"status", "additional_configuration"})
+		// sample:replace-end
 		require.NoError(t, err)
 		assert.Empty(t, diffs)
 		assert.Contains(t, fields, "additional_configuration")
@@ -465,7 +645,11 @@ func Test_guardDutyPlanDiff(t *testing.T) {
 	t.Run("status の値と余分な key を違いにする", func(t *testing.T) {
 		t.Parallel()
 
-		_, diffs, err := guardDutyPlanDiff("w", json.RawMessage(`{"status":"disabled","b":1,"a":2}`), []string{"status"})
+		// sample:replace-begin
+		_, diffs, err := guardDutyPlanDiff("w", json.RawMessage(`{"status":"disabled","b":1,"a":2}`), []string{"status"}, guardDutyEnabled)
+		// sample:replace-with
+		// = _, diffs, err := guardDutyPlanDiff("w", json.RawMessage(`{"status":"disabled","b":1,"a":2}`), []string{"status"})
+		// sample:replace-end
 		require.NoError(t, err)
 		assert.Equal(t, []string{"w が disabled", "w に余分な key a・b"}, diffs)
 	})
@@ -474,10 +658,28 @@ func Test_guardDutyPlanDiff(t *testing.T) {
 		t.Run(name+"なら errAWSResponse", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := guardDutyPlanDiff("w", json.RawMessage(raw), []string{"status"})
+			// sample:replace-begin
+			_, _, err := guardDutyPlanDiff("w", json.RawMessage(raw), []string{"status"}, guardDutyEnabled)
+			// sample:replace-with
+			// = _, _, err := guardDutyPlanDiff("w", json.RawMessage(raw), []string{"status"})
+			// sample:replace-end
 			require.ErrorIs(t, err, errAWSResponse)
 		})
 	}
+	// sample:begin
+
+	t.Run("status の期待が disabled なら、disabled を受け、enabled を違いにする", func(t *testing.T) {
+		t.Parallel()
+
+		_, diffs, err := guardDutyPlanDiff("w", json.RawMessage(`{"status":"disabled"}`), []string{"status"}, "disabled")
+		require.NoError(t, err)
+		assert.Empty(t, diffs)
+
+		_, diffs, err = guardDutyPlanDiff("w", json.RawMessage(`{"status":"enabled"}`), []string{"status"}, "disabled")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"w が enabled"}, diffs)
+	})
+	// sample:end
 }
 
 func Test_checkGuardDuty(t *testing.T) {
@@ -908,6 +1110,34 @@ func Test_checkGuardDuty(t *testing.T) {
 		_, err := runCheckGuardDuty(t, f, gdFiles())
 		require.ErrorIs(t, err, errAWSResponse)
 	})
+	// sample:begin
+
+	t.Run("止める形の宣言で、範囲と管理アカウントの実効の policy のすべての status が disabled なら通す", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdWorld(t)
+		f.responses[gdEffective("333333333333")] = ok(gdDoc(t, gdStoppedEnablement()))
+		f.responses[gdEffective(gdMgmt)] = ok(gdDoc(t, gdStoppedEnablement()))
+		out, err := runCheckGuardDuty(t, f, gdStoppedFiles("\tguardduty_on = false\n"))
+		require.NoError(t, err)
+		assert.NotContains(t, out, "❌")
+		assert.Contains(t, out, "✅ prd の実効の GuardDuty の policy が宣言と一致する")
+		assert.Contains(t, out, "✅ 管理アカウントの実効の GuardDuty の policy が宣言と一致する")
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("止める形の宣言で、管理アカウントの実効の policy が有効のままなら errNG", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdWorld(t)
+		f.responses[gdEffective("333333333333")] = ok(gdDoc(t, gdStoppedEnablement()))
+		out, err := runCheckGuardDuty(t, f, gdStoppedFiles("\tguardduty_on = false\n"))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "✅ prd の実効の GuardDuty の policy が宣言と一致する")
+		assert.Contains(t, out, "❌ 管理アカウントの実効の GuardDuty の policy が宣言と一致する（")
+		assert.Equal(t, 1, strings.Count(out, "❌"))
+	})
+	// sample:end
 }
 
 func Test_checkGuardDutyEffective(t *testing.T) {
