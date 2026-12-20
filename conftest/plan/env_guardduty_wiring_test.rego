@@ -121,6 +121,7 @@ test_violation_sample_destination_type_missing_or_other if {
 		object.remove(destination(d.regions[0], d.destination_arn), ["type"]),
 		object.union(destination(d.regions[0], d.destination_arn), {"type": "aws_s3_bucket"}),
 		object.remove(object.union(destination(d.regions[0], d.destination_arn), {"address": "module.other.aws_guardduty_publishing_destination.x"}), ["type"]),
+		object.remove(object.union(destination(d.regions[0], d.destination_arn), {"address": "module.other.aws_guardduty_publishing_destination.this[\"stage]blue\"]"}), ["type"]),
 	] {
 		msgs := p.deny with input as inputs([rc], [ok_policy])
 		fixture.has(sprintf("[PLAN-GDW-01] tmp/tf-policy/run/env/inputs/%s.json: %s の type が aws_guardduty_publishing_destination ではありません", [d.security_root, rc.address]), msgs)

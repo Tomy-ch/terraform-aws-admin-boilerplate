@@ -481,7 +481,7 @@ run "guardduty_mode_follows_switch" {
   state_key = "inspector"
 
   assert {
-    condition     = module.organization.guardduty_mode.on == can(regex("(?m)^\\s*guardduty_on\\s*=\\s*true[ \\t]*(#.*|//.*)?$", replace(file("${path.module}/internal/organization/policies.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) && module.organization.guardduty_mode.statuses == toset([module.organization.guardduty_mode.on ? "enabled" : "disabled"])
+    condition     = module.organization.guardduty_mode.on == can(regex("(?m)^\\s*guardduty_on\\s*=\\s*true[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", replace(file("${path.module}/internal/organization/policies.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) && module.organization.guardduty_mode.statuses == toset([module.organization.guardduty_mode.on ? "enabled" : "disabled"])
     error_message = "出力 guardduty_mode の on が policies.tf の guardduty_on の値と違うか、GuardDuty の policy の status が、その値の status（有効なら enabled、止める間は disabled）の1つだけではありません。"
   }
 }

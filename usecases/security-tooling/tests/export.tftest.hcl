@@ -29,12 +29,12 @@ run "used_regions" {
   command = plan
 
   assert {
-    condition     = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*)?$", replace(file("export.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) ? 1 : 0) && alltrue([for m in module.finding_export : m.regions == toset(["ap-northeast-1", "us-east-1"])])
+    condition     = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", replace(file("export.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) ? 1 : 0) && alltrue([for m in module.finding_export : m.regions == toset(["ap-northeast-1", "us-east-1"])])
     error_message = "書き出し先の module の数が guardduty_export_on の値（true なら1、false なら0）と違うか、置く値で、書き出し先のリージョンが使うリージョン（provider の region と us-east-1）になっていません。"
   }
 
   assert {
-    condition = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*)?$", replace(file("export.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) ? 1 : 0) && alltrue([for m in module.finding_export : m.destinations == {
+    condition = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", replace(file("export.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) ? 1 : 0) && alltrue([for m in module.finding_export : m.destinations == {
       "ap-northeast-1" = { destination_arn = "arn:aws:s3:::t4bp-log-archive-audit-gd-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
       "us-east-1"      = { destination_arn = "arn:aws:s3:::t4bp-log-archive-audit-gd-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
     }])
@@ -72,10 +72,10 @@ run "export_switch_follows_enablement_switch" {
     condition = alltrue([for src in [{
       export = replace(file("export.tf"), "/(?ms)^\\s*/\\*.*?\\*//", "")
       on     = replace(file("../organization-baseline/internal/organization/policies.tf"), "/(?ms)^\\s*/\\*.*?\\*//", "")
-      }] : length(regexall("(?m)^\\s*guardduty_export_on\\s*=", src.export)) == 1 && length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*(true|false)[ \\t]*(#.*|//.*)?$", src.export)) == 1 &&
-      length(regexall("(?m)^\\s*guardduty_on\\s*=", src.on)) == 1 && length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*(true|false)[ \\t]*(#.*|//.*)?$", src.on)) == 1 &&
-      length(module.finding_export) == length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*)?$", src.export)) &&
-      (length(module.finding_export) == 0 || length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*true[ \\t]*(#.*|//.*)?$", src.on)) == 1)
+      }] : length(regexall("(?m)^\\s*guardduty_export_on\\s*=", src.export)) == 1 && length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*(true|false)[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", src.export)) == 1 &&
+      length(regexall("(?m)^\\s*guardduty_on\\s*=", src.on)) == 1 && length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*(true|false)[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", src.on)) == 1 &&
+      length(module.finding_export) == length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", src.export)) &&
+      (length(module.finding_export) == 0 || length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*true[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", src.on)) == 1)
     ])
     error_message = "guardduty_export_on か organization-baseline の guardduty_on の代入の行がちょうど1つの bool の literal ではないか、書き出し先の module の数が guardduty_export_on の値と違うか、書き出し先を置くのに guardduty_on が true ではありません（書き出し先は、有効化の policy が GuardDuty を有効にした後に置く）。"
   }

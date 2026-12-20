@@ -123,7 +123,7 @@ deny contains msg if {
 # sample:begin
 # 止める形の0件は、書き出し先の型の変更が無いことで読む。型を欠くか違う取り出しが0件に見えないよう、address の resource の型の
 # 位置（resource の名前と添字の直前）が書き出し先の型を名指す変更には、その型を求める（security-tooling/ADR-0104 の「このリポジトリの運用」）。
-names_destination_type(addr) if regex.match(sprintf(`(^|\.)%s\.[A-Za-z0-9_-]+(\[[^\]]*\])?$`, [lib.address_type(decl.destination)]), addr)
+names_destination_type(addr) if regex.match(sprintf(`(^|\.)%s\.[A-Za-z0-9_-]+(\[.*\])?$`, [lib.address_type(decl.destination)]), addr)
 
 deny contains msg if {
 	well_formed_decl
