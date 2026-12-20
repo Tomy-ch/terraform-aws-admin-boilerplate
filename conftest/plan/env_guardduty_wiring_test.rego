@@ -128,6 +128,12 @@ test_violation_sample_destination_type_missing_or_other if {
 	}
 }
 
+# module の名前が書き出し先の型と同じ字面でも、resource の型の位置が違えば数えない。
+test_pass_sample_module_named_like_destination_type if {
+	other := {"address": "module.aws_guardduty_publishing_destination.aws_s3_bucket.logs", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {}, "after_unknown": {}}}
+	count(p.deny) == 0 with input as inputs([other], [ok_policy])
+}
+
 # 書き出し先の型を名指さない address の、ほかの型の変更は数えない。
 test_pass_sample_other_type_without_destination_address if {
 	other := {"address": "module.security_tooling.aws_s3_bucket.publishing_destination_x", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {}, "after_unknown": {}}}

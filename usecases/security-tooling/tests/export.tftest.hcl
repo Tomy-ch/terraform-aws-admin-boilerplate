@@ -23,17 +23,18 @@ variables {
 # sample:replace-begin
 # 置く値と止める値のどちらでも通る: 止める値（このリポジトリの開発に使う組織の既定。security-tooling/ADR-0104 の
 # 「このリポジトリの運用」）では module を置かず、置く値では module を1つ置く。値はテストから読めないので、ファイルの代入の行の
-# 字面から読む。数の比較を先に置き、0件のときに残りの条件が黙って真になる形を落とす。
+# 字面から読む（読み方は export_switch_follows_enablement_switch と同じ）。数の比較を先に置き、0件のときに残りの条件が黙って
+# 真になる形を落とす。
 run "used_regions" {
   command = plan
 
   assert {
-    condition     = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true\\b", file("export.tf"))) ? 1 : 0) && alltrue([for m in module.finding_export : m.regions == toset(["ap-northeast-1", "us-east-1"])])
+    condition     = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*)?$", replace(file("export.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) ? 1 : 0) && alltrue([for m in module.finding_export : m.regions == toset(["ap-northeast-1", "us-east-1"])])
     error_message = "書き出し先の module の数が guardduty_export_on の値（true なら1、false なら0）と違うか、置く値で、書き出し先のリージョンが使うリージョン（provider の region と us-east-1）になっていません。"
   }
 
   assert {
-    condition = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true\\b", file("export.tf"))) ? 1 : 0) && alltrue([for m in module.finding_export : m.destinations == {
+    condition = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*)?$", replace(file("export.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) ? 1 : 0) && alltrue([for m in module.finding_export : m.destinations == {
       "ap-northeast-1" = { destination_arn = "arn:aws:s3:::t4bp-log-archive-audit-gd-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
       "us-east-1"      = { destination_arn = "arn:aws:s3:::t4bp-log-archive-audit-gd-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
     }])
@@ -62,18 +63,19 @@ run "used_regions" {
 # sample:begin
 # 戻すときの順（security-tooling/ADR-0104 の「このリポジトリの運用」）: guardduty_export_on が true なら、organization-baseline の
 # guardduty_on も true である。どちらも代入の行（コメントの行を除く）がちょうど1つで、値が bool の literal であることと、module の
-# 数がその値に従うことも見る。字面は代入の行だけを行頭から読み、値の後ろのコメントを許す。
+# 数がその値に従うことも見る。字面は、行頭から始まる /* */ を除いてから代入の行を行頭から読み、値の後ろには行末までのコメント
+# だけを許す（true && true などの式を literal と読まない）。
 run "export_switch_follows_enablement_switch" {
   command = plan
 
   assert {
     condition = alltrue([for src in [{
-      export = file("export.tf")
-      on     = file("../organization-baseline/internal/organization/policies.tf")
-      }] : length(regexall("(?m)^\\s*guardduty_export_on\\s*=", src.export)) == 1 && length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*(true|false)\\b", src.export)) == 1 &&
-      length(regexall("(?m)^\\s*guardduty_on\\s*=", src.on)) == 1 && length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*(true|false)\\b", src.on)) == 1 &&
-      length(module.finding_export) == length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*true\\b", src.export)) &&
-      (length(module.finding_export) == 0 || length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*true\\b", src.on)) == 1)
+      export = replace(file("export.tf"), "/(?ms)^\\s*/\\*.*?\\*//", "")
+      on     = replace(file("../organization-baseline/internal/organization/policies.tf"), "/(?ms)^\\s*/\\*.*?\\*//", "")
+      }] : length(regexall("(?m)^\\s*guardduty_export_on\\s*=", src.export)) == 1 && length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*(true|false)[ \\t]*(#.*|//.*)?$", src.export)) == 1 &&
+      length(regexall("(?m)^\\s*guardduty_on\\s*=", src.on)) == 1 && length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*(true|false)[ \\t]*(#.*|//.*)?$", src.on)) == 1 &&
+      length(module.finding_export) == length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*)?$", src.export)) &&
+      (length(module.finding_export) == 0 || length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*true[ \\t]*(#.*|//.*)?$", src.on)) == 1)
     ])
     error_message = "guardduty_export_on か organization-baseline の guardduty_on の代入の行がちょうど1つの bool の literal ではないか、書き出し先の module の数が guardduty_export_on の値と違うか、書き出し先を置くのに guardduty_on が true ではありません（書き出し先は、有効化の policy が GuardDuty を有効にした後に置く）。"
   }

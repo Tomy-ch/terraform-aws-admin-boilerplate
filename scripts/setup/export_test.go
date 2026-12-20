@@ -716,6 +716,19 @@ func Test_checkFindingExport(t *testing.T) {
 		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
 	})
 
+	t.Run("止める形の宣言で、sts get-caller-identity が拒まれれば、GuardDuty を読まずに errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		f := stoppedWorld(t)
+		f.responses["sts get-caller-identity"] = fail(t, "An error occurred (AccessDenied) when calling the GetCallerIdentity operation: denied")
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkFindingExport(stopped(), testClient(f), &out), errAWSFailed)
+		assert.NotContains(t, out.String(), "✅")
+		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
+	})
+
 	t.Run("止める形の宣言で、対応表に security が無ければ、GuardDuty を読まずに errAWSResponse", func(t *testing.T) {
 		t.Parallel()
 
