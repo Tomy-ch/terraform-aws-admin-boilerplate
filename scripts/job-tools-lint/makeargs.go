@@ -67,7 +67,7 @@ func stepMakes(p runPoint) ([]stepMake, error) {
 			return nil, xerrors.Wrapf(errMakeArgs, "%s: %v", where(), err)
 		}
 		if cleared && c.Name() == "make" {
-			return nil, xerrors.Wrapf(errMakeArgs, "%s: env -i の後ろの make は、job の env を受けないので読めません", where())
+			return nil, xerrors.Wrapf(errMakeArgs, "%s: env -i か変数を消す置換の後ろの make は、env を写せないので読めません", where())
 		}
 		if c.Name() != "make" {
 			// make を、読めない前置き（sudo・timeout・xargs など）の引数として起動する形は、検査から黙って外さずに落とす。

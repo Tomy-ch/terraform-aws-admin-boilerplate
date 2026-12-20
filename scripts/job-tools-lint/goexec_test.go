@@ -71,6 +71,8 @@ func run(args []string, r runner) int {
 		reg.f()
 	case "copied":
 		rel.g()
+	case "typed":
+		tc.h()
 	case "twogit":
 		gitA()
 		gitB()
@@ -95,6 +97,15 @@ type relay struct{ g func() }
 var rel = relay{g: noop}
 
 func init() { rel.g = reg.f }
+
+// typedCopy の field には、名前つきの関数型に変換した hooks の field の写しが入る（SSA の ChangeType を経る）。
+type Hook func()
+
+type typedCopy struct{ h Hook }
+
+var tc = typedCopy{h: Hook(noop)}
+
+func init() { tc.h = Hook(reg.f) }
 
 func gitA() { _ = exec.Command("git", "a") }
 
@@ -252,6 +263,11 @@ func Test_goProgram_analyze(t *testing.T) {
 
 	t.Run("field から field へ写した関数値の先の起動を取りこぼさない", func(t *testing.T) {
 		got, _ := analyzeNames(t, "copied")
+		assert.True(t, got["opa"])
+	})
+
+	t.Run("型の変換を経た field の写しの先の起動を取りこぼさない", func(t *testing.T) {
+		got, _ := analyzeNames(t, "typed")
 		assert.True(t, got["opa"])
 	})
 
@@ -551,4 +567,27 @@ func Test_isFieldLoad(t *testing.T) {
 	assert.Positive(t, loads, "rel.g = reg.f は field の写し")
 	assert.False(t, isFieldLoad(g.mains["tool"].Func("noop")), "関数そのものは field の読み出しではない")
 	_ = others
+}
+
+func Test_dependsOnField(t *testing.T) {
+	analyzeMu.Lock()
+	defer analyzeMu.Unlock()
+	g := fixtureProgram(t)
+	var found bool
+	for _, fn := range g.module {
+		if fn.Pkg != g.mains["tool"] {
+			continue
+		}
+		for _, b := range fn.Blocks {
+			for _, ins := range b.Instrs {
+				if st, ok := ins.(*ssa.Store); ok {
+					if _, isCT := st.Val.(*ssa.ChangeType); isCT && dependsOnField(st.Val, map[ssa.Value]bool{}) {
+						found = true
+					}
+				}
+			}
+		}
+	}
+	assert.True(t, found, "tc.h = Hook(reg.f) は、変換を経て field に依る")
+	assert.False(t, dependsOnField(g.mains["tool"].Func("noop"), map[ssa.Value]bool{}))
 }

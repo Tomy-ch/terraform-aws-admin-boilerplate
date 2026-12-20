@@ -212,7 +212,7 @@ func (g *goProgram) indexFieldFuncs() {
 				k := fieldKey(fa.X.Type(), fa.Field)
 				v := ev.eval(st.Val)
 				// field から field への写しは、写し元に後から入る値を、索引の1回の走査では運べない。写し先を不明とする。
-				if isFieldLoad(st.Val) || v.unknown || len(v.funcs) == 0 {
+				if dependsOnField(st.Val, map[ssa.Value]bool{}) || v.unknown || len(v.funcs) == 0 {
 					g.fieldUnknown[k] = true
 					continue
 				}
@@ -594,6 +594,32 @@ func sigKey(sig *types.Signature) string {
 	}
 	b.WriteString(")")
 	return b.String()
+}
+
+// dependsOnField は、値が、型の変換・interface への包み・phi を経て、struct の field の読み出しに依るかを返します。
+func dependsOnField(v ssa.Value, seen map[ssa.Value]bool) bool {
+	if seen[v] {
+		return false
+	}
+	seen[v] = true
+	if isFieldLoad(v) {
+		return true
+	}
+	switch x := v.(type) {
+	case *ssa.ChangeType:
+		return dependsOnField(x.X, seen)
+	case *ssa.Convert:
+		return dependsOnField(x.X, seen)
+	case *ssa.MakeInterface:
+		return dependsOnField(x.X, seen)
+	case *ssa.Phi:
+		for _, e := range x.Edges {
+			if dependsOnField(e, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isFieldLoad は、値が struct の field の読み出し（Field か、FieldAddr の load）かを返します。

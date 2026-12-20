@@ -114,6 +114,7 @@ func Test_collectCall(t *testing.T) {
 		assert.Equal(t, map[string]bool{"typos": true}, collect(t, "command typos").Names)
 		assert.Equal(t, map[string]bool{"typos": true}, collect(t, "command -- typos").Names, "-- の後ろも起動する")
 		assert.Empty(t, collect(t, "command -v typos").Names)
+		assert.Empty(t, collect(t, "command -p -v typos").Names, "-p の後ろの -v も問い合わせ")
 	})
 
 	t.Run("env だけでもよい", func(t *testing.T) {

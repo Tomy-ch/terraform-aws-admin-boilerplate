@@ -108,7 +108,7 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 				own.Names["env"] = true
 			}
 			if cleared {
-				return nil, xerrors.Wrapf(errCollect, "env -i の後ろの子の make は読めません: %s", line)
+				return nil, xerrors.Wrapf(errCollect, "env -i か変数を消す置換の後ろの子の make は、env を写せないので読めません: %s", line)
 			}
 			args := make([]string, 0, len(c.Words)-1)
 			for i := 1; i < len(c.Words); i++ {

@@ -39,6 +39,12 @@ badchild:
 	@$(MAKE) child PATH:=/x
 cleared:
 	@env -i $(MAKE) child
+unset:
+	@env $$(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') $(MAKE) child
+appended:
+	@MODE+=full $(MAKE) --no-print-directory modal
+reservedprefix:
+	@env PATH=/x $(MAKE) child
 loop:
 	@$(MAKE) loop
 echo-make:
@@ -144,10 +150,18 @@ func Test_analyzer_recursiveLine(t *testing.T) {
 		require.ErrorIs(t, err, errCollect, "PATH:= は展開を制御する変数の検査を通り抜ける")
 	})
 
-	t.Run("env -i の後ろの子の make は落ちる", func(t *testing.T) {
+	t.Run("env を写せない形の後ろの子の make は落ちる", func(t *testing.T) {
 		t.Parallel()
-		_, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{"cleared"}}, 0)
-		require.ErrorIs(t, err, errCollect)
+		for _, goal := range []string{"cleared", "unset", "appended"} {
+			_, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{goal}}, 0)
+			require.ErrorIs(t, err, errCollect, goal)
+		}
+	})
+
+	t.Run("子の make の前置きの予約の変数は、make を起動する前に落ちる", func(t *testing.T) {
+		t.Parallel()
+		_, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{"reservedprefix"}}, 0)
+		require.ErrorIs(t, err, errExpand)
 	})
 
 	t.Run("子の make も check-set も起動しない行は落ちる", func(t *testing.T) {

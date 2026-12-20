@@ -52,7 +52,7 @@ func Test_stepMakes(t *testing.T) {
 
 		t.Run("command -v make は問い合わせで、起動ではない", func(t *testing.T) {
 			t.Parallel()
-			ms, err := stepMakes(point("command -v make", false, nil))
+			ms, err := stepMakes(point("command -v make\ncommand -p -v make", false, nil))
 			require.NoError(t, err)
 			assert.Empty(t, ms)
 		})
@@ -80,6 +80,8 @@ func Test_stepMakes(t *testing.T) {
 			"timeout の引数の make": "timeout 60 make y",
 			"env の語が決まらない":      `env "$x" make y`,
 			"env -i の後ろの make":  "env -i make y",
+			"変数を消す置換の後ろの make":  `env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') make y`,
+			"ほかの置換の後ろの make":    "env $(printf make) fmt",
 			"入口が無い":             "make RUNNER_MODE=host",
 			"前置きの値が決まらない":       `X="$y" make a`,
 			"読めない引数":            "make a@b",

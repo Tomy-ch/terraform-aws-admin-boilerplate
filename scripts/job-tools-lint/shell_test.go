@@ -218,6 +218,7 @@ func Test_envUnsetSubst(t *testing.T) {
 	assert.True(t, envUnsetSubst(part(`x $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p')`)), "gates.mk の AWS_ENV_UNSET の形")
 	assert.False(t, envUnsetSubst(part(`x $(printf make)`)), "ほかの置換")
 	assert.False(t, envUnsetSubst(part(`x $(env | sed -n 's/x/make/p')`)), "-u の並びに展開しない sed")
+	assert.False(t, envUnsetSubst(part(`x $(env | sed -n 's/^\(PATH[A-Za-z0-9_]*\)=.*/-u \1/p')`)), "AWS_ でない名前を消す")
 	assert.False(t, envUnsetSubst(part(`x $(env | sed -n "$s")`)), "sed の本文が字面で決まらない")
 	assert.False(t, envUnsetSubst(part(`x $y`)), "置換でない")
 }
@@ -227,6 +228,8 @@ func Test_isCommandQuery(t *testing.T) {
 	assert.True(t, isCommandQuery(call0(t, "command -v make")))
 	assert.True(t, isCommandQuery(call0(t, "command -V make")))
 	assert.False(t, isCommandQuery(call0(t, "command -- make")))
+	assert.True(t, isCommandQuery(call0(t, "command -p -v make")))
+	assert.False(t, isCommandQuery(call0(t, "command -p make")))
 	assert.False(t, isCommandQuery(call0(t, "type make")))
 }
 
@@ -239,6 +242,10 @@ func Test_unwrapCallEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, cleared)
 	assert.Equal(t, map[string]string{"A": "1", "B": dynamicValue}, got.Assigns, "env の代入を起動の前置きの代入に移す")
+	_, _, cleared, err = unwrapCallEnv(call0(t, `env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') make x`))
+	require.NoError(t, err)
+	assert.True(t, cleared, "変数を消す置換は env を写せない")
+	assert.Equal(t, dynamicValue, call0(t, "A+=x make y").Assigns["A"], "追記の代入は外の値に依る")
 }
 
 func Test_shCall_from(t *testing.T) {

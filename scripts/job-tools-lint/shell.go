@@ -64,6 +64,12 @@ func parseCalls(src string) ([]shCall, error) {
 				c.AssignPrefix = map[string]string{}
 			}
 			v, prefix := "", ""
+			if a.Append {
+				// VAR+=値 の実値は、外の値に依る。
+				c.Assigns[a.Name.Value] = dynamicValue
+				c.AssignPrefix[a.Name.Value] = ""
+				continue
+			}
 			if a.Value != nil {
 				s, lit := wordLiteral(a.Value)
 				prefix = wordPrefix(a.Value)
@@ -174,8 +180,9 @@ func wordParam(w *syntax.Word) string {
 	return ""
 }
 
-// envUnsetScript は、env の出力から、名前の並びを env の -u の並びに書き換える sed の本文の形です。
-var envUnsetScript = regexp.MustCompile(`^s/\^\\\([A-Za-z0-9_\[\]-]+\*\\\)=\.\*/-u \\1/p$`)
+// envUnsetScript は、env の出力から AWS_ の名前の並びを env の -u の並びに書き換える sed の本文です
+// （.makefiles/terraform/gates.mk の AWS_ENV_UNSET と同じ字面）。
+const envUnsetScript = `s/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p`
 
 // envUnsetSubst は、語の部分が $(env | sed -n 's/^\(<名前>\)=.*/-u \1/p') の形（env の -u の並びに展開する）かを
 // 返します。.makefiles/terraform/gates.mk の AWS_ENV_UNSET の形で、ほかの置換は env の語として読めない。
@@ -207,7 +214,7 @@ func envUnsetSubst(p syntax.WordPart) bool {
 		}
 		words = append(words, v)
 	}
-	return words[0] == "sed" && words[1] == "-n" && envUnsetScript.MatchString(words[2])
+	return words[0] == "sed" && words[1] == "-n" && words[2] == envUnsetScript
 }
 
 // from は、i 番目の語から後ろを、同じ前置きの代入の起動にします。
@@ -236,7 +243,7 @@ func unwrapCall(c shCall) (out shCall, wrapped []string, err error) {
 	return out, wrapped, err
 }
 
-// unwrapCallEnv は unwrapCall と同じで、env -i で env を空にしたかも返します。
+// unwrapCallEnv は unwrapCall と同じで、env を写せない形で変えたか（env -i、-u の並びに展開する置換）も返します。
 func unwrapCallEnv(c shCall) (out shCall, wrapped []string, cleared bool, err error) {
 	for {
 		switch c.Name() {
@@ -270,6 +277,8 @@ func unwrapCallEnv(c shCall) (out shCall, wrapped []string, cleared bool, err er
 			for i < len(c.Words) {
 				switch {
 				case !c.Literal[i] && i < len(c.Subst) && c.Subst[i]:
+					// -u の並びで変数を消す。どれを消すかは env に依るので、後ろの make の env は写せない。
+					cleared = true
 				case !c.Literal[i] && envAssign.MatchString(c.Prefix[i]):
 					name, prefix, _ := strings.Cut(c.Prefix[i], "=")
 					assigns[name], prefixes[name] = dynamicValue, prefix
@@ -301,7 +310,19 @@ func unwrapCallEnv(c shCall) (out shCall, wrapped []string, cleared bool, err er
 
 // isCommandQuery は、command -v・-V（起動先の問い合わせ）の形かを返します。
 func isCommandQuery(c shCall) bool {
-	return c.Name() == "command" && len(c.Words) > 1 && (c.Words[1] == "-v" || c.Words[1] == "-V")
+	if c.Name() != "command" {
+		return false
+	}
+	for _, w := range c.Words[1:] {
+		switch w {
+		case "-v", "-V":
+			return true
+		case "-p":
+			continue
+		}
+		return false
+	}
+	return false
 }
 
 // queryWords は、$(shell ...) の問い合わせが、1つの単純な起動（パイプ・列・置換を持たず、語がすべて字面で決まり、
