@@ -508,7 +508,8 @@ func Test_checkInspector(t *testing.T) {
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errAWSResponse)
 		assert.NotContains(t, out, "Inspector.1")
-	}) // sample:begin
+	})
+	// sample:begin
 
 	t.Run("止める形の宣言で、実効の policy が止める形で範囲が DISABLED なら通す", func(t *testing.T) {
 		t.Parallel()
@@ -529,6 +530,19 @@ func Test_checkInspector(t *testing.T) {
 		out, err := runCheckInspector(t, icWorld(t), icStoppedFiles("\tinspector_on = false\n"))
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out, "❌ prd の実効の Inspector の policy が宣言と一致する")
+	})
+
+	t.Run("止める形の宣言で、実効の policy が止める形でも ECR が有効のままなら errNG", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		f.responses[icEffective("333333333333")] = ok(icStoppedDoc(t))
+		f.responses[icStatusCall] = ok(icStoppedStates(map[string]string{"ecr": "ENABLED"}))
+		out, err := runCheckInspector(t, f, icStoppedFiles("\tinspector_on = false\n"))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "✅ prd の実効の Inspector の policy が宣言と一致する")
+		assert.Contains(t, out, "❌ Inspector.2（ECR）")
+		assert.Equal(t, 1, strings.Count(out, "❌"))
 	})
 
 	t.Run("切り替えを bool の literal として読めなければ、AWS を呼ばずに errDeclShape", func(t *testing.T) {
@@ -1125,6 +1139,19 @@ func Test_checkInspectorStates(t *testing.T) {
 		assert.Contains(t, out.String(), "❌ Inspector.2（ECR）: 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）\n  止まっていない: prd: ap-northeast-1=ENABLED・us-east-1=ENABLED\n")
 	})
 
+	t.Run("止める形の宣言で、Lambda code だけが有効のままなら Lambda code の行だけを、提供の在るリージョンで判定する", func(t *testing.T) {
+		t.Parallel()
+
+		f, d, world := stoppedWorld(t, map[string]string{"lambdaCode": "ENABLED"})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		require.ErrorIs(t, checkInspectorStates(namedClient(f, inspectorStatusRead), &out, r, d, world, map[string]bool{"333333333333": true}), errNG)
+		assert.Equal(t, 1, strings.Count(out.String(), "❌"))
+		assert.Contains(t, out.String(), "❌ Inspector.3（Lambda code）: 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）\n  止まっていない: prd: ap-northeast-1=ENABLED\n")
+	})
+
 	t.Run("止める形の宣言で、止める途中の DISABLING を止まったと判定しない", func(t *testing.T) {
 		t.Parallel()
 
@@ -1178,6 +1205,7 @@ func Test_readInspectorOff(t *testing.T) {
 			"文字列":         "locals {\n  inspector_on = \"false\"\n}\n",
 			"literal でない": "locals {\n  inspector_on = var.x\n}\n",
 			"bool の式":     "locals {\n  inspector_on = (1 == 1)\n}\n",
+			"数":           "locals {\n  inspector_on = 0\n}\n",
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
