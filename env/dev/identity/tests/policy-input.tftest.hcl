@@ -143,6 +143,12 @@ override_resource {
 }
 
 # 出力の鍵の ID は、出力の鍵の alias の data source から取る。state の鍵と別の値にする。
+# 引き継ぐ共有鍵の alias は、state の鍵と出力の鍵と別の鍵を指す。
+override_data {
+  target = data.aws_kms_alias.image_registry_transfer
+  values = { target_key_id = "7e7e7e7e-12ab-34cd-56ef-1234567890ab" }
+}
+
 override_data {
   target = data.aws_kms_alias.output
   values = { target_key_id = "5678abcd-12ab-34cd-56ef-1234567890ab" }
