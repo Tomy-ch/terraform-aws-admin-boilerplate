@@ -154,6 +154,32 @@ func checkNodeToolsDeps(path string) error {
 // あることを検めます。**npm の道具が外れていないと、mise がリポジトリの lockfile を読まずに
 // 推移的な依存を解決し直して入れる**（ADR-0503 決定1）。余りは、宣言した道具を mise の外へ
 // 黙って落とす。
+// layerDeclFile は、層の検査の宣言です。最上位の terraform_pin に mise.toml の Terraform の版を写します。
+const layerDeclFile = "conftest/hcl/layer/decl.json"
+
+// checkLayerPin は、層の検査の宣言の terraform_pin が最上位の文字列として1つだけ在ることを検めます。rules の照合は
+// 行の字面で取るので、入れ子にだけ在る terraform_pin や、2つ在る terraform_pin を写し先と取り違えないようにする
+// （Rego は最上位の値を読む）。
+func checkLayerPin(path string) error {
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return err
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return xerrors.Wrap(errShape, layerDeclFile+": "+err.Error())
+	}
+	var pin string
+	if err := json.Unmarshal(top["terraform_pin"], &pin); err != nil {
+		return xerrors.Wrap(errShape, layerDeclFile+": 最上位の terraform_pin が文字列ではありません")
+	}
+	if n := strings.Count(string(data), `"terraform_pin"`); n != 1 {
+		return xerrors.Wrapf(errShape, "%s: terraform_pin が %d 箇所に在ります（最上位の1つにする）", layerDeclFile, n)
+	}
+
+	return nil
+}
+
 func checkDisableTools(path string) error {
 	tools, found, err := misetoml.DisableToolsFile(path)
 	if err != nil {
@@ -312,6 +338,9 @@ func applyAll(root string, dryRun bool, out io.Writer) error {
 	if err := checkDisableTools(filepath.Join(root, miseFile)); err != nil {
 		return err
 	}
+	if err := checkLayerPin(filepath.Join(root, layerDeclFile)); err != nil {
+		return err
+	}
 
 	changes, err := plan(rules(v), root)
 	if err != nil {
@@ -353,7 +382,7 @@ func rules(v declared) []rule {
 		hostToolsMk     = ".makefiles/host-tools.mk"
 		// 層の検査（conftest/hcl/layer）が、required_version の下限が pin と同じでないことを見るために読む pin
 		// （ADR-0502 決定2）。Rego は最上位の terraform_pin を読むので、照合も最上位の字下げ（2つの空白）の行に限る。
-		layerDecl = "conftest/hcl/layer/decl.json"
+		layerDecl = layerDeclFile
 	)
 
 	return []rule{

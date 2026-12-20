@@ -1253,7 +1253,7 @@ deny contains msg if {
 
 # 読める required_version は、`>= x.y.z` だけか、`>= x.y.z, < a.b.c` の文字列。下限の項を2つ持つ形や、ほかの演算子は
 # 読まない（どれが実効の下限かを決めない）。
-version_pattern := `^>= ([0-9]+\.[0-9]+\.[0-9]+)(, < [0-9]+\.[0-9]+\.[0-9]+)?$`
+version_pattern := `^>= ([0-9]+\.[0-9]+\.[0-9]+)(, < ([0-9]+\.[0-9]+\.[0-9]+))?$`
 
 # version_decls は、.tf の terraform block が書いた required_version の、[ディレクトリ, 式, ファイル, block の位置]。
 # 同じ値の宣言を2つ書いても畳まないよう、ファイルと block の位置を残す。
@@ -1273,7 +1273,13 @@ lower_bound(e) := m[0][1] if {
 	m := regex.find_all_string_submatch_n(version_pattern, v, 1)
 	count(m) == 1
 	semver.is_valid(m[0][1])
+	valid_upper(m[0][3])
 }
+
+# valid_upper は、上限が無いか、SemVer として正しいか。
+valid_upper(u) if u == ""
+
+valid_upper(u) if semver.is_valid(u)
 
 # bound_of は、ディレクトリの下限。宣言がちょうど1つで読めるときだけ決まる。
 bound_of(d) := b if {
