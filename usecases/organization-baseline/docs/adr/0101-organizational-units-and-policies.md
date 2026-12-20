@@ -150,7 +150,7 @@ Root へ付けると、誤りが組織のすべてのアカウントを止める
 - 保証すること: `inspector-scans` の文書の scan type とリージョンが宣言と一致すること、policy の型が組織で有効な型に在ること、宣言に無い Inspector の型の policy が plan に無いこと（`plan.organization_baseline_scp`）。usecase の root が使うリージョンを `default-regions` の `used_by_partition` から渡すこと（Contract Test）
   - このリポジトリの開発に使う組織では、宣言の形（点検の間か、止める間か）のどちらかちょうどに一致し、scan type とリージョンの混在が無いこと（`PLAN-ORG-13`） <!-- sample:line -->
 - 保証すること: `guardduty-enablement` の文書が、宣言の保護プランと agent の管理を、使うリージョンのブロックごとにすべて `@@assign` の `enabled` で持ち、`default` のブロックを持たないこと、宣言に無い GuardDuty の型の policy が plan に無いこと（`plan.organization_baseline_scp`）。usecase の root が使うリージョンを `default-regions` の `used_by_partition` から渡すこと（Contract Test）
-  - このリポジトリの開発に使う組織では、`enabled` の代わりに `disabled` で持つこと（`PLAN-ORG-14`） <!-- sample:line -->
+  - このリポジトリの開発に使う組織では、切り替えが止める形の間は、`enabled` の代わりに `disabled` で持つこと（Unit Test と Contract Test が切り替え `guardduty_on` と照らす）。`enabled` と `disabled` が混ざる形を拒むこと（`PLAN-ORG-14`） <!-- sample:line -->
 - 保証しないこと: 有効化の policy が状態を変えたという因果。付ける前から有効だったアカウントでは、確認が見るのは状態の一致だけである。新しく組織に加わったアカウントと、OU へ移ったアカウントへの効き目は、付けた後の確認が観測しない
 - 保証しないこと: メンバーの service-linked role（有効化の policy が当たる前提）
 - 保証しないこと: 組織の検知を止める操作と隠す操作の拒否。`deny-detection-stop` は付け先を持たない（決定4）
