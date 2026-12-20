@@ -71,3 +71,10 @@ func TestTargets(t *testing.T) {
 		}
 	})
 }
+
+func TestChildArgs(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"--no-print-directory", "-k", "CHECK_SET_DIR=/d", "check-set-passed/a", "check-set-passed/b"},
+		ChildArgs("/d", []string{"a", "b"}), "組の検査を1回の子の make のゴールに並べる")
+	assert.Equal(t, []string{"--no-print-directory", "-k", "CHECK_SET_DIR=/d"}, ChildArgs("/d", nil))
+}
