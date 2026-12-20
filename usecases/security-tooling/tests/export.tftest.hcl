@@ -20,23 +20,67 @@ variables {
   notify_topic_arn           = "arn:aws:sns:ap-northeast-1:123456789012:t4bp-security-ops-notification"
 }
 
+# sample:replace-begin
+# 置く値と止める値のどちらでも通る: 止める値（このリポジトリの開発に使う組織の既定。security-tooling/ADR-0104 の
+# 「このリポジトリの運用」）では module を置かず、置く値では module を1つ置く。値はテストから読めないので、ファイルの代入の行の
+# 字面から読む。数の比較を先に置き、0件のときに残りの条件が黙って真になる形を落とす。
 run "used_regions" {
   command = plan
 
   assert {
-    condition     = module.finding_export.regions == toset(["ap-northeast-1", "us-east-1"])
-    error_message = "書き出し先のリージョンが、使うリージョン（provider の region と us-east-1）になっていません。"
+    condition     = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true\\b", file("export.tf"))) ? 1 : 0) && alltrue([for m in module.finding_export : m.regions == toset(["ap-northeast-1", "us-east-1"])])
+    error_message = "書き出し先の module の数が guardduty_export_on の値（true なら1、false なら0）と違うか、置く値で、書き出し先のリージョンが使うリージョン（provider の region と us-east-1）になっていません。"
   }
 
   assert {
-    condition = module.finding_export.destinations == {
+    condition = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true\\b", file("export.tf"))) ? 1 : 0) && alltrue([for m in module.finding_export : m.destinations == {
       "ap-northeast-1" = { destination_arn = "arn:aws:s3:::t4bp-log-archive-audit-gd-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
       "us-east-1"      = { destination_arn = "arn:aws:s3:::t4bp-log-archive-audit-gd-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
-    }
-    error_message = "書き出し先の宛先と鍵が、入力 finding_export_bucket_name の Bucket と archive の鍵になっていません。"
+    }])
+    error_message = "書き出し先の module の数が guardduty_export_on の値と違うか、置く値で、書き出し先の宛先と鍵が入力 finding_export_bucket_name の Bucket と archive の鍵になっていません。"
+  }
+}
+# sample:replace-with
+# = run "used_regions" {
+# =   command = plan
+# =
+# =   assert {
+# =     condition     = module.finding_export.regions == toset(["ap-northeast-1", "us-east-1"])
+# =     error_message = "書き出し先のリージョンが、使うリージョン（provider の region と us-east-1）になっていません。"
+# =   }
+# =
+# =   assert {
+# =     condition = module.finding_export.destinations == {
+# =       "ap-northeast-1" = { destination_arn = "arn:aws:s3:::t4bp-log-archive-audit-gd-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
+# =       "us-east-1"      = { destination_arn = "arn:aws:s3:::t4bp-log-archive-audit-gd-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
+# =     }
+# =     error_message = "書き出し先の宛先と鍵が、入力 finding_export_bucket_name の Bucket と archive の鍵になっていません。"
+# =   }
+# = }
+# sample:replace-end
+
+# sample:begin
+# 戻すときの順（security-tooling/ADR-0104 の「このリポジトリの運用」）: guardduty_export_on が true なら、organization-baseline の
+# guardduty_on も true である。どちらも代入の行（コメントを除いた行）がちょうど1つで、値が bool の literal であることと、module の
+# 数がその値に従うことも見る。
+run "export_switch_follows_enablement_switch" {
+  command = plan
+
+  # 字面はコメント（/* */・#・//）を除いてから見る。
+  assert {
+    condition = alltrue([for src in [{
+      export = replace(replace(file("export.tf"), "/(?s)/\\*.*?\\*//", ""), "/(?m)(#|//).*$/", "")
+      on     = replace(replace(file("../organization-baseline/internal/organization/policies.tf"), "/(?s)/\\*.*?\\*//", ""), "/(?m)(#|//).*$/", "")
+      }] : length(regexall("(?m)^\\s*guardduty_export_on\\s*=", src.export)) == 1 && length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*(true|false)\\s*$", src.export)) == 1 &&
+      length(regexall("(?m)^\\s*guardduty_on\\s*=", src.on)) == 1 && length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*(true|false)\\s*$", src.on)) == 1 &&
+      length(module.finding_export) == length(regexall("(?m)^\\s*guardduty_export_on\\s*=\\s*true\\s*$", src.export)) &&
+      (length(module.finding_export) == 0 || length(regexall("(?m)^\\s*guardduty_on\\s*=\\s*true\\s*$", src.on)) == 1)
+    ])
+    error_message = "guardduty_export_on か organization-baseline の guardduty_on の代入の行がちょうど1つの bool の literal ではないか、書き出し先の module の数が guardduty_export_on の値と違うか、書き出し先を置くのに guardduty_on が true ではありません（書き出し先は、有効化の policy が GuardDuty を有効にした後に置く）。"
   }
 }
 
+# sample:end
 run "unsupported_partition" {
   command = plan
 

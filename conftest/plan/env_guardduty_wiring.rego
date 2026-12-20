@@ -97,13 +97,28 @@ destinations := [rc |
 	object.get(rc, "type", null) == lib.address_type(decl.destination)
 ]
 
+# sample:replace-begin
+# このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は書き出し先を置かない（security-tooling/ADR-0104 の
+# 「このリポジトリの運用」）。送り手の plan に書き出し先が1つも無い形を受け、1つでも在れば宣言のリージョンのすべてにちょうど1件を
+# 求める。
 deny contains msg if {
 	well_formed_decl
+	count(destinations) > 0
 	some r in decl.regions
 	n := count([rc | some rc in destinations; object.get(after(rc), "region", null) == r])
 	n != 1
 	msg := sprintf("[PLAN-GDW-01] %s: リージョン %s の書き出し先（%s）が %d 件です（ちょうど1件を求めます）", [file_of(decl.security_root).path, r, decl.destination, n])
 }
+
+# sample:replace-with
+# = deny contains msg if {
+# = 	well_formed_decl
+# = 	some r in decl.regions
+# = 	n := count([rc | some rc in destinations; object.get(after(rc), "region", null) == r])
+# = 	n != 1
+# = 	msg := sprintf("[PLAN-GDW-01] %s: リージョン %s の書き出し先（%s）が %d 件です（ちょうど1件を求めます）", [file_of(decl.security_root).path, r, decl.destination, n])
+# = }
+# sample:replace-end
 
 deny contains msg if {
 	well_formed_decl
