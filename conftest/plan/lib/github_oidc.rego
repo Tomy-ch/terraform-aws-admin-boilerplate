@@ -68,3 +68,13 @@ github_subs_consistent(eq) if {
 # plan の role が引き受けてよいのは、メンバーの立ち上げの読み取りの role だけである（deployment-identity/ADR-0201 決定22）。
 # env の入力にも掛ける package が読むので、deny を持たない共有の package に置く。
 bootstrap_read_role_arn := `^arn:aws:iam::([0-9]{12}):role/bootstrap/[a-z0-9]+-bootstrap-read$`
+
+# plan の role の Allow の Action のうち、サンプル（security の Security Hub CSPM の標準の購読。security-tooling/ADR-0404 の
+# 「このリポジトリの運用（公式推奨からの逸脱）」）だけが足すもの。宣言（JSON）は印を持てないので、取り除くと空になるここに置く。
+# policy の address から、root から Action の並びへの object（deployment_identity_plan_reads.policies と同じ形の Action）。
+# sample:replace-begin
+sample_plan_read_actions := {"aws_iam_policy.security_tooling_read[0]": {"env-security-identity": ["securityhub:GetEnabledStandards"]}}
+
+# sample:replace-with
+# = sample_plan_read_actions := {}
+# sample:replace-end

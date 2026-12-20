@@ -487,3 +487,12 @@ test_violation_exclusive_counts_by_type if {
 	nameless_role := object.union(plain("aws_iam_role.this[\"plan\"]", "aws_iam_role", {}), {"change": {"after_unknown": {"name": true}}})
 	has(msgs_under([file("env-a-identity", array.concat([nameless_role, inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn]), attachment("a")], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の入力に、plan の role")
 }
+
+# サンプルだけが足す Action は、その address と root の宣言に加わる。足した Action が使われなければ 02 で落ちる。
+test_sample_actions_join_declaration if {
+	sample := {managed_address: {"env-a-identity": ["sqs:GetQueueAttributes"]}}
+	queues := {"Sid": "ReadQueues", "Effect": "Allow", "Action": "sqs:GetQueueAttributes", "Resource": "*"}
+	inp := with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([folders, topics, queues])])
+	count(p.deny) == 0 with input as inp with data.policy_plan as decl_of(reads) with p.management_root as "env-a-identity" with data.plan.lib.sample_plan_read_actions as sample
+	has(p.deny, "[PLAN-PREAD-02] 宣言の aws_iam_policy.read[0] の Action sqs:getqueueattributes が、root env-a-identity") with input as valid with data.policy_plan as decl_of(reads) with p.management_root as "env-a-identity" with data.plan.lib.sample_plan_read_actions as sample
+}

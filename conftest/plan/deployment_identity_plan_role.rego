@@ -322,7 +322,7 @@ declared_plan_actions := {lower(x) |
 	some _, vs in plan_reads_policies
 	some v in vs
 	some x in v.actions
-} if well_formed_plan_reads
+} | {lower(x) | some _, by_root in lib.sample_plan_read_actions; some _, xs in by_root; some x in xs} if well_formed_plan_reads
 
 else := set()
 

@@ -519,7 +519,7 @@ test_pass_plan_reads_union_across_policy_addresses_and_roots if {
 	}}
 	p.declared_plan_actions == set() with p.plan_reads as r
 	s := {"roots": ["a", "b"], "policies": object.union(r.policies, {"y": [{"roots": ["a", "b"], "actions": ["s3:PutObject", "sns:GetTopicAttributes"]}]})}
-	p.declared_plan_actions == {"s3:getobject", "iam:getrole", "s3:putobject", "sns:gettopicattributes"} with p.plan_reads as s
+	p.declared_plan_actions == {"s3:getobject", "iam:getrole", "s3:putobject", "sns:gettopicattributes"} with p.plan_reads as s with data.plan.lib.sample_plan_read_actions as {}
 }
 
 # 引き受けの例外は、Resource がすべて立ち上げの読み取りの role のときだけ（立ち上げの中のアカウントごとの ARN を1文に並べる）。
@@ -536,4 +536,11 @@ test_plan_role_06_bootstrap_requires_all_resources if {
 		bad := object.union(ok, {"Resource": r})
 		fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([bad, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
 	}
+}
+
+# サンプルだけが足す Action（lib.sample_plan_read_actions）も和集合に入る。宣言の形が崩れていれば、それも使わない。
+test_plan_role_06_sample_actions if {
+	sample := {"aws_iam_policy.x[0]": {"env-admin-identity": ["securityhub:GetEnabledStandards"]}}
+	"securityhub:getenabledstandards" in p.declared_plan_actions with p.plan_reads as reads_for([]) with data.plan.lib.sample_plan_read_actions as sample
+	p.declared_plan_actions == set() with p.plan_reads as {"roots": [], "policies": {}} with data.plan.lib.sample_plan_read_actions as sample
 }
