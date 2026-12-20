@@ -384,3 +384,12 @@ test_management_root_by_name if {
 	not p.management_root_name("env-dev-identity")
 	has(p.deny, "[PLAN-PREAD-01]") with input as with_a([a_inline([state("111111111111", "a"), write_output, get_role, bootstrap_assume]), a_managed([folders, topics])]) with data.policy_plan as decl_of(reads)
 }
+
+# 2つの managed policy の文書が同じ名前なら、ARN が重なって対を数えられないので落とす。
+test_violation_duplicate_managed_name if {
+	r := replacing("policies", object.union(reads.policies, {"aws_iam_policy.read_2[0]": [{"roots": ["env-a-identity"], "actions": ["sns:GetTopicAttributes"]}]}))
+	d := object.union(decl_of(r), {"deployment_identity": {"plan_role": {"managed_policies": [sprintf("%s.%s", [prefix, managed_address]), sprintf("%s.aws_iam_policy.read_2[0]", [prefix])]}}})
+	twin := rc("aws_iam_policy.read_2[0]", "aws_iam_policy", "tabp-a-read", [topics])
+	msgs := p.deny with input as with_a(array.concat(valid_a, [twin])) with data.policy_plan as d with p.management_root as "env-a-identity"
+	has(msgs, "[PLAN-PREAD-05] root env-a-identity の宣言の managed policy の文書 2 件から、重ならない ARN が 1 件しか組めません")
+}
