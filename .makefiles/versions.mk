@@ -19,8 +19,10 @@ versions-check:
 mise-lock:
 	@$(call RUN_SCRIPT_HOST,versions,lock)
 
+## BASE は ref の名前を含みうるので、make にも sh -c の本文にも展開させず、引数として渡す。
+aws-cli-signature-check: export SIGNATURE_BASE = $(call literal_value,BASE)
 aws-cli-signature-check:
-	@$(call RUN_SCRIPT_HOST,versions,signature-check $(BASE))
+	@$(call RUN_SCRIPT_HOST_ARGS,versions) signature-check "$$SIGNATURE_BASE"
 
 ## コンテナを経由しない。コンテナの経路は起動の前にイメージを組み直し、その mise install は Dockerfile の写しの
 ## mise 本体で mise.toml を読むので、min_version を上げた後は下限で落ちて、写しを直すここまで届かない。

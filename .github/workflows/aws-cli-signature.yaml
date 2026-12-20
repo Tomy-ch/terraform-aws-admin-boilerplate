@@ -94,10 +94,13 @@ jobs:
             proxy.golang.org
             awscli.amazonaws.com
 
+      # The base commit must be reachable from the merge commit, so the history is fetched
+      # whole. The base is the event's base SHA, the same one the gate's change detection uses.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -111,29 +114,11 @@ jobs:
         with:
           cache: "false"
 
-      # The default checkout is shallow, so the base commit is absent. Without it the check
-      # cannot tell whether the change touched its inputs, and it fails instead of passing.
-      - name: Resolve gate base
-        id: base
-        shell: bash
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "${BASE_REF}" ]; then
-            echo "base=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          git fetch --no-tags --depth=200 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          echo "base=origin/${BASE_REF}" >> "$GITHUB_OUTPUT"
-
       # Without a base (a manual run), every Linux zip is checked against its signature.
       - name: Check AWS CLI checksums against the publisher signatures
         shell: bash
         env:
-          GATE_BASE: ${{ steps.base.outputs.base }}
+          GATE_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
 
