@@ -496,7 +496,7 @@ test_sample_actions_join_declaration if {
 	has(p.deny, "[PLAN-PREAD-02] 宣言の aws_iam_policy.read[0] の Action sqs:getqueueattributes が、root env-a-identity") with input as valid with data.policy_plan as decl_of(reads) with p.management_root as "env-a-identity" with data.plan.lib.sample_plan_read_actions_for as sample_for
 }
 
-sample_for(address, root) := ["sqs:GetQueueAttributes"] if {
+sample_for(address, root) := {"sqs:getqueueattributes"} if {
 	address == managed_address
 	root == "env-a-identity"
-} else := []
+} else := set()
