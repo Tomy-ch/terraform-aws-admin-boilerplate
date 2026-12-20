@@ -91,7 +91,7 @@ variable "github_oidc_provider_arn" {
 }
 
 variable "registry_manager_role_arn" {
-  description = "このユースケースを apply する role の ARN（workload root の apply の role）。repository の暗号化の鍵に、ECR 経由の grant の作成をこの role に限って許す。"
+  description = "repository の暗号化の鍵で、ECR 経由の grant の作成と kms:DescribeKey をこの role に限って許す role の ARN。通常はこのユースケースを apply する role（workload root の apply の role）、deployment-identity/ADR-0003 決定7 の引継ぎを宣言した env では、引き継ぐ側のサービス基盤の資源の role。"
   type        = string
 
   validation {
@@ -112,7 +112,7 @@ variable "permissions_boundary_arn" {
 }
 
 variable "repository_permissions_boundary_arns" {
-  description = "repositories の論理名ごとの、push の role に付ける permissions boundary の customer managed policy の ARN（`deployment-identity` の `permissions_boundary_arns` の `image-registry-<論理名>`）。キーは repositories のキーと同じ集合にする。このアカウントの policy にする。"
+  description = "repositories の論理名ごとの、push の role に付ける permissions boundary の customer managed policy の ARN（`deployment-identity` の `permissions_boundary_arns` の `image-registry-<論理名>`。引継ぎを宣言した env の引き継ぐ論理名には `image-registry`）。キーは repositories のキーと同じ集合にする。このアカウントの policy にする。"
   type        = map(string)
   nullable    = false
 

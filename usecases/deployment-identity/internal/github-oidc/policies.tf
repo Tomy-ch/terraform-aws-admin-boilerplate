@@ -926,7 +926,24 @@ locals {
     Resource  = "${local.iam_arn_prefix}:role/${local.usecase_iam_all["image-registry"].prefix}publish-${k}"
     Condition = { StringEquals = { "iam:PermissionsBoundary" = b } }
   } }
-  image_registry_roles_page_documents = { for n, ks in local.image_registry_roles_pages : n => { Version = "2012-10-17", Statement = [for k in ks : local.image_registry_role_pair_statements[k]] } }
+  # identity root の data source の aws_kms_alias が、引き継ぐ共有鍵の ID を alias から読むときの DescribeKey（決定13 の例外表の TK1、
+  # deployment-identity/ADR-0003 決定7・8）。plan の role は -ci-apply-workload-read の ReadWorkloadKeys が持つ。
+  service_transfer_key_by_alias = [for st in [{
+    Sid       = "ReadTransferredKeyByAlias"
+    Effect    = "Allow"
+    Action    = "kms:DescribeKey"
+    Resource  = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
+    Condition = { "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/${var.name_prefix}-ecr" } }
+  }] : st if local.service_transfer != null]
+  # 引き継ぐ論理名の push の role を、共有の push の role 専用の boundary へ付け替える間だけの文（決定14、deployment-identity/ADR-0003
+  # 決定5・7）。identity root の論理名から外すと、この文も消える。対の文と同じ頁に、対の文の直後に置く。
+  image_registry_transfer_boundary_statements = { for k in local.service_transfer_names : k => {
+    Effect    = "Allow"
+    Action    = "iam:PutRolePermissionsBoundary"
+    Resource  = "${local.iam_arn_prefix}:role/${local.usecase_iam_all["image-registry"].prefix}publish-${k}"
+    Condition = { StringEquals = { "iam:PermissionsBoundary" = lookup(local.boundary_policy_arns, "image-registry", "") } }
+  } if contains(var.image_registry_repositories, k) }
+  image_registry_roles_page_documents = { for n, ks in local.image_registry_roles_pages : n => { Version = "2012-10-17", Statement = flatten([for k in ks : concat([local.image_registry_role_pair_statements[k]], [for x in [lookup(local.image_registry_transfer_boundary_statements, k, null)] : x if x != null])]) } }
   # 論理名ごとの boundary の作成・版の更新・削除（manage-2）と読み取り（boundary-read）（決定21）。対の文の頁の apply の role への付与と、
   # boundary-read の plan の role への付与も manage-2 に置く（manage の policy の長さ）。付け外しは核の ManageCiRoles が持つ。
   manage_2_document = { Version = "2012-10-17", Statement = [
@@ -1110,10 +1127,12 @@ locals {
     # （`modules/kms` の `via = "ecr"`）。
     # サービス基盤のリポジトリが作る push の role 専用（deployment-identity/ADR-0003 決定5・7）。払い出しの token の repository の範囲と
     # push の role の範囲を対にし、本リポジトリの repository を許さない。払い出しの無い env では boundary を作らない。
-    "image-registry" = [
-      merge(local.image_registry_publish, { Sid = "PublishServiceRegistry", Resource = local.service_registry_repo_arn, Condition = { ArnLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } }),
-      local.image_registry_login,
-    ]
+    # 引き継いだ repository への push は、引き継いだ push の role との組に限る（決定15、deployment-identity/ADR-0003 決定7）。
+    "image-registry" = concat(
+      [merge(local.image_registry_publish, { Sid = "PublishServiceRegistry", Resource = local.service_registry_repo_arn, Condition = { ArnLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } })],
+      [for i, k in local.service_transfer_names : merge(local.image_registry_publish, { Sid = "PublishTransferred${i}", Resource = local.service_transfer_repo_arns[i], Condition = { ArnEquals = { "aws:PrincipalArn" = local.service_transfer_push_arns[i] } } })],
+      [local.image_registry_login],
+    )
     },
     # 論理名ごとの boundary（決定15）。push の語彙を、その論理名の repository の完全な ARN だけに置く。
     { for k, b in local.image_registry_boundary_keys : b => [merge(local.image_registry_publish, { Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/${k}" }), local.image_registry_login] },
@@ -1844,6 +1863,7 @@ locals {
       ],
       [for st in local.identity_read_statements : st if st.Sid != "ReadCiRoles"],
       [{ Sid = "WriteApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.plan_output_bucket_arn}/apply/*" }],
+      local.service_transfer_key_by_alias,
       local.ci_policy_management_statements,
       local.chatbot_slr_read_statements,
     )

@@ -82,6 +82,7 @@ deny contains msg if {
 	not boundary_via_service(r, s)
 	not service_boundary_via_s3(r, s)
 	not service_boundary_via_ecr(r, s)
+	not service_boundary_via_ecr_transfer(r, s)
 	not cross_account_key_reader(r, s)
 	not ops_ledger_key_user(r, s)
 	msg := sprintf("[PLAN-IAM-04] %s: %s の %s が KMS の暗号操作 %s を IAM で許可しています。鍵の Key Policy で principal を名指してください", [r.document.path, r.document.address, r.document.attr, c])
@@ -295,6 +296,20 @@ well_formed_key_reader(d) if {
 wildcard(a) if regex.match(`^[*?]*\*[*?]*$`, a)
 
 wildcard(a) if regex.match(`^[^:]*:[*?]*\*[*?]*$`, a)
+
+# 鍵を引き継いだ env の資源の role の boundary の、引き継いだ鍵の ECR 経由の grant の作成の上限（deployment-identity/ADR-0003 決定4）。
+# 引継ぎの1組（lib/service_transfer.rego の transfer_pairs）の鍵の完全な ARN ちょうどに、同じ region の ECR の
+# kms:ViaService と kms:GrantIsForAWSResource の true だけを条件にする文。引き継いだ鍵は所有の tag を持たない。
+service_boundary_via_ecr_transfer(r, s) if {
+	r.document.type == "aws_iam_policy"
+	r.document.address in service_boundary_addresses
+	endswith(r.document.address, `service_boundary["resource"]`)
+	pair := lib.transfer_pair_of(r)
+	object.keys(s) == {"Effect", "Action", "Resource", "Condition"}
+	lib.lower_all(s.Action) == ["kms:creategrant"]
+	s.Resource == pair.key
+	s.Condition == {"StringEquals": {"kms:ViaService": sprintf("ecr.%s.amazonaws.com", [pair.region])}, "Bool": {"kms:GrantIsForAWSResource": "true"}}
+}
 
 # 資源の role の boundary の、共有鍵の ECR 経由の grant の作成の上限（deployment-identity/ADR-0003 決定4）。Action は kms:CreateGrant だけ、
 # Resource は鍵の ARN 1つ、Condition は鍵と同じ region の ECR の1つの kms:ViaService と、所有の tag の対1つと、

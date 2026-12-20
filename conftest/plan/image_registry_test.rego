@@ -480,9 +480,9 @@ test_violation_env_of_root if {
 	stg := "arn:aws:iam::123456789012:role/tabp-stg-ci-apply"
 	rcs := [repository({"name": "tabp-stg/api", "force_delete": false}), lifecycle(lifecycle_doc([count_rule(30)])), valid_repository_policy, role, key_policy([administration, ecr_grant({"AWS": [stg]}), ecr_describe({"AWS": [stg]})]), key_alias("alias/tabp-stg-ecr")]
 	as_dev := [{"path": "dev-workload.json", "contents": registry(rcs)[0].contents}]
-	fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as as_dev
+	fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as as_dev with data.policy_plan as transfers_as({})
 	as_stg := [{"path": "stg-workload.json", "contents": registry(rcs)[0].contents}]
-	not fixture.has("[PLAN-ECR-13]", p.deny) with input as as_stg
+	not fixture.has("[PLAN-ECR-13]", p.deny) with input as as_stg with data.policy_plan as transfers_as({})
 }
 
 test_violation_key_policy_unreadable if {
@@ -645,3 +645,135 @@ test_violation_repository_outside_declared_modules if {
 	renamed := [object.union(rc, {"address": strings.replace_n({"module.project_repository[": "module.extra_repository["}, rc.address)}) | some rc in real.resource_changes("create")]
 	fixture.has("[PLAN-ECR-00] dev-workload.json: module.image_registry.module.extra_repository[\"svc/api\"].aws_ecr_repository.this が、宣言した repository", p.deny) with input as real.plan_of(renamed)
 }
+
+# 引継ぎ（deployment-identity/ADR-0003 決定7）の宣言 transfers の root では、鍵の ECR 経由の grant の主体をサービス基盤の資源の role に
+# 求め、宣言の無い root では管理側の apply の role に求める（image-registry/ADR-0201 の検証方法）。
+
+test_pass_untransferred_real_plan_shapes_without_declaration if {
+	every shape in real.shapes {
+		count(p.deny) == 0 with input as real.plan_of(real.untransferred_resource_changes(shape)) with data.policy_plan as transfers_as({})
+	}
+}
+
+test_violation_untransferred_principal_on_transfer_root if {
+	every shape in real.shapes {
+		fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as real.plan_of(real.untransferred_resource_changes(shape))
+	}
+}
+
+test_violation_transferred_principal_without_declaration if {
+	every transfers in [{}, {"stg-workload": ["app"]}] {
+		every shape in real.shapes {
+			fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as real.plan(shape) with data.policy_plan as transfers_as(transfers)
+		}
+	}
+}
+
+# 主体の名前は資源の role ちょうどである。同じ接頭辞のほかの role や、ほかの env の資源の role は通さない。
+test_violation_transfer_root_other_principal if {
+	every other in ["tabp-dev-ci-service-plan", "tabp-stg-ci-service-resource", "tabp-dev-ci-service-resource-x"] {
+		role := sprintf("arn:aws:iam::%s:role/%s", [real.account, other])
+		rcs := [x |
+			some r in real.resource_changes("no-op")
+			x := with_manager(r, role)
+		]
+		fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as real.plan_of(rcs)
+	}
+}
+
+with_manager(r, _) := r if lib.strip_index(r.address) != key_policy_address
+
+with_manager(r, role) := json.patch(r, [{"op": "replace", "path": "/change/after/policy", "value": strings.replace_n({real.manager: role}, r.change.after.policy)}]) if {
+	lib.strip_index(r.address) == key_policy_address
+}
+
+test_violation_transfers_declaration_malformed if {
+	every bad in [
+		null, [], "dev-workload", {"dev-workload": []}, {"dev-workload": "app"}, {"dev-workload": [1]},
+		{"dev-workload": [""]}, {"dev-workload": ["app", "ghost"]}, {"dev-workload": ["app", "app"]},
+		{"dev-workload": ["App"]}, {"dev-workload": ["-app"]}, {"dev-workload": ["app/x"]}, {"dev-workload": ["a234567890123456789012"]},
+		{"dev": ["app"]}, {"admin-workload": ["app"]}, {"dev-identity": ["app"]}, {"image-registry": ["app"]},
+	] {
+		d := json.patch(data.policy_plan, [{"op": "replace", "path": "/image_registry/transfers", "value": bad}])
+		fixture.has("[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.transfers", p.deny) with input as real.plan("no-op") with data.policy_plan as d
+	}
+	absent := json.patch(data.policy_plan, [{"op": "remove", "path": "/image_registry/transfers"}])
+	fixture.has("[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.transfers", p.deny) with input as real.plan("no-op") with data.policy_plan as absent
+}
+
+# with で object を当てると宣言の object と合わさるので、宣言ごと差し替える。
+transfers_as(t) := json.patch(data.policy_plan, [{"op": "replace", "path": "/image_registry/transfers", "value": t}])
+
+# 宣言した論理名の repository が入力に無ければ、主体と boundary がどちらも引継ぎの宣言と矛盾しない形でも落とす。
+test_violation_transferred_repository_absent if {
+	rcs := [real.resource_change(r, "no-op") | some r in real.resources("no-op", real.manager, real.untransferred_boundary)]
+	msgs := p.deny with input as real.plan_of(rcs) with data.policy_plan as transfers_as({"dev-workload": ["web"]})
+	fixture.has("[PLAN-ECR-00] dev-workload.json: 宣言 data.policy_plan.image_registry.transfers が引き継ぐ論理名 web の repository（tabp-dev/web）", msgs)
+	not fixture.has("[PLAN-ECR-13]", msgs)
+}
+
+# 宣言した論理名の repository が在れば通る（ほかの project の token の repository svc-dev/api の論理名を宣言しても、鍵を持つ project の
+# repository ではないので落とす）。
+test_pass_transferred_repository_present if {
+	count({m | some m in p.deny; contains(m, "transfers が引き継ぐ")}) == 0 with input as real.plan("no-op")
+	fixture.has("[PLAN-ECR-00] dev-workload.json: 宣言 data.policy_plan.image_registry.transfers が引き継ぐ論理名 api の repository（tabp-dev/api）", p.deny) with input as real.plan("no-op") with data.policy_plan as transfers_as({"dev-workload": ["api"]})
+}
+
+transfer_absent_msg := "[PLAN-ECR-00] dev-workload.json: 宣言 data.policy_plan.image_registry.transfers が引き継ぐ論理名 app の repository（tabp-dev/app）"
+
+# 同じファイルのほかの usecase の instance にだけ引き継ぐ repository が在っても、鍵の instance の引継ぎの先にしない。
+test_violation_transferred_repository_in_other_instance if {
+	rcs := [x |
+		some r in real.resource_changes("no-op")
+		x := into_instance(r)
+	]
+	fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(rcs)
+}
+
+into_instance(r) := object.union(r, {"address": strings.replace_n({"module.image_registry.": "module.image_registry[\"a\"]."}, r.address)}) if startswith(r.address, real.kms_module)
+
+into_instance(r) := object.union(r, {"address": strings.replace_n({"module.image_registry.": "module.image_registry[\"b\"]."}, r.address)}) if not startswith(r.address, real.kms_module)
+
+# 管理から外す段（forget）は鍵の主体を作らないので、引継ぎの先も求めない。名前が plan で決まらない repository は、引継ぎの先にしない。
+test_pass_transfer_root_forgotten if {
+	rcs := [forget(r) | some r in real.resource_changes("no-op")]
+	not fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(rcs)
+}
+
+# alias を残し、引き継ぐ repository だけを外した入力で、Key Policy が残れば欠落を出し、Key Policy も外せば出さない。
+test_transfer_root_forgotten_key_policy_only if {
+	repo := real.repository_module
+	kept := [x |
+		some r in real.resource_changes("no-op")
+		x := forget_if(r, in_repo(r, repo))
+	]
+	fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(kept)
+	dropped := [x |
+		some r in real.resource_changes("no-op")
+		x := forget_if(r, in_repo_or_key_policy(r, repo))
+	]
+	not fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(dropped)
+}
+
+forget_if(r, true) := forget(r)
+
+forget_if(r, false) := r
+
+in_repo(r, repo) := startswith(r.address, sprintf("%s.", [repo]))
+
+in_repo_or_key_policy(r, _) if lib.strip_index(r.address) == key_policy_address
+
+in_repo_or_key_policy(r, repo) := in_repo(r, repo) if lib.strip_index(r.address) != key_policy_address
+
+test_violation_transferred_repository_name_unknown if {
+	app := sprintf("%s.aws_ecr_repository.this", [real.repository_module])
+	rcs := [x |
+		some r in real.resource_changes("create")
+		x := name_unknown(r, app)
+	]
+	fixture.has(transfer_absent_msg, p.deny) with input as real.plan_of(rcs)
+}
+
+name_unknown(r, address) := r if r.address != address
+
+name_unknown(r, address) := json.patch(r, [{"op": "remove", "path": "/change/after/name"}, {"op": "add", "path": "/change/after_unknown/name", "value": true}]) if r.address == address

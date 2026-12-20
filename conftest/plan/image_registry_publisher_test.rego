@@ -320,3 +320,58 @@ test_violation_project_role_with_per_name_boundary if {
 		count(pub05_of(named("svc-dev/api", {"name": "svc-dev-ecr-publish-api", "permissions_boundary": b}))) == 1
 	}
 }
+
+# 引継ぎの宣言 transfers の root の引き継ぐ論理名では、鍵を持つ project の repository の push の role にも共有の boundary を求める
+# （deployment-identity/ADR-0201 決定15）。宣言の無い root と、宣言に無い論理名では論理名ごとの boundary を求める。
+
+pub05_app := sprintf("[PLAN-PUB-05] dev-workload.json: %s.aws_iam_role.publisher", [real.repository_module])
+
+test_pass_untransferred_real_plan_shapes_without_declaration if {
+	every shape in real.shapes {
+		count(p.deny) == 0 with input as real.plan_of(real.untransferred_resource_changes(shape)) with data.policy_plan as transfers_as({})
+	}
+}
+
+test_violation_logical_boundary_on_transfer_root if {
+	every shape in real.shapes {
+		fixture.has(pub05_app, p.deny) with input as real.plan_of(real.untransferred_resource_changes(shape))
+	}
+}
+
+test_violation_shared_boundary_without_transfer if {
+	every transfers in [{}, {"stg-workload": ["app"]}, {"dev-workload": ["web"]}] {
+		every shape in real.shapes {
+			fixture.has(pub05_app, p.deny) with input as real.plan(shape) with data.policy_plan as transfers_as(transfers)
+		}
+	}
+}
+
+# with で object を当てると宣言の object と合わさるので、宣言ごと差し替える。
+transfers_as(t) := json.patch(data.policy_plan, [{"op": "replace", "path": "/image_registry/transfers", "value": t}])
+
+# 同じ project の宣言した論理名と宣言に無い論理名が共存するとき、宣言した方だけが共有の boundary を付ける。片方ずつ入れ替えると、
+# 入れ替えた role の address にだけ PLAN-PUB-05 が出る。
+web_module := "module.image_registry.module.repository[\"web\"]"
+
+pub05_web := sprintf("[PLAN-PUB-05] dev-workload.json: %s.aws_iam_role.publisher", [web_module])
+
+with_web(app_boundary, web_boundary) := real.plan_of(array.concat(
+	[real.resource_change(r, "no-op") | some r in real.resources("no-op", real.manager, app_boundary)],
+	[real.resource_change(r, "no-op") | some r in real.repository_resources(web_module, "tabp-dev/web", "tabp-dev-ecr-publish-web", web_boundary)],
+))
+
+web_own := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry-web", [real.account])
+
+test_pass_transferred_and_other_logical_names if {
+	count(p.deny) == 0 with input as with_web(real.untransferred_boundary, real.project_boundary) with data.policy_plan as transfers_as({"dev-workload": ["web"]})
+}
+
+test_violation_transferred_and_other_logical_names_swapped if {
+	t := transfers_as({"dev-workload": ["web"]})
+	msgs_app := p.deny with input as with_web(real.project_boundary, real.project_boundary) with data.policy_plan as t
+	fixture.has(pub05_app, msgs_app)
+	not fixture.has(pub05_web, msgs_app)
+	msgs_web := p.deny with input as with_web(real.untransferred_boundary, web_own) with data.policy_plan as t
+	fixture.has(pub05_web, msgs_web)
+	not fixture.has(pub05_app, msgs_web)
+}

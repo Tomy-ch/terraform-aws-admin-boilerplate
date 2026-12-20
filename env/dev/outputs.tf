@@ -24,12 +24,12 @@ output "image_registry_permissions_boundary_arn" {
 }
 
 output "image_registry_permissions_boundary_arns" {
-  description = "image-registry が論理名ごとの push の role に付ける permissions boundary の ARN。deployment-identity の permissions_boundary_arns の image-registry-<論理名> と同じ名前の規則で組む。"
+  description = "image-registry が論理名ごとの push の role に付ける permissions boundary の ARN。deployment-identity の permissions_boundary_arns の image-registry-<論理名>（サービス基盤のリポジトリへ引き継ぐ論理名では image-registry）と同じ名前の規則で組む。"
   value       = local.image_registry_boundary_arns
 }
 
 output "image_registry_manager_role_arn" {
-  description = "image-registry の鍵が ECR 経由の grant を許す apply の role の ARN。deployment-identity の apply_role_arn と同じ名前の規則で組む。"
+  description = "image-registry の鍵が ECR 経由の grant を許す role の ARN。サービス基盤のリポジトリへ引き継ぐので、deployment-identity の service_role_arns の resource と同じ名前の規則で組む。"
   value       = local.registry_manager_role_arn
 }
 

@@ -8,6 +8,20 @@ locals {
   # image-registry の repository の論理名。workload root（env/dev/main.tf）の同じ local と同じ字面にする。conftest/hcl/root の検査が
   # 一致を見る（deployment-identity/ADR-0201 決定13）。
   image_registry_repositories = ["app"]
+  # サービス基盤のリポジトリへ引き継ぐ論理名。workload root（env/dev/main.tf）の同じ local と同じ字面にする（deployment-identity/ADR-0003 決定7）。
+  image_registry_transferred_repositories = ["app"]
+}
+
+# サービス基盤のリポジトリへ引き継ぐ共有鍵の ID を、image-registry の公開名の alias から読む（deployment-identity/ADR-0003 決定7・8）。
+data "aws_kms_alias" "image_registry_transfer" {
+  name = "alias/${local.project}-${local.env}-ecr"
+
+  lifecycle {
+    postcondition {
+      condition     = can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", self.target_key_id))
+      error_message = "alias/${local.project}-${local.env}-ecr の参照先が、単一リージョンの KMS の鍵の ID（小文字の UUID）ではありません（${self.target_key_id}）。"
+    }
+  }
 }
 
 module "state_backend" {
@@ -73,9 +87,10 @@ module "deployment_identity" {
     }
     bucket_names     = module.state_backend.service_bucket_names
     key_alias_names  = module.state_backend.service_key_alias_names
-    contract_version = "2"
+    contract_version = "3"
     state_keys       = local.service_state_keys
     registry_project = "tasbp"
+    transfer         = { key_id = data.aws_kms_alias.image_registry_transfer.target_key_id, repositories = local.image_registry_transferred_repositories }
   }
   service_state_key_arn = module.state_backend.service_state_key_arn
 

@@ -816,6 +816,7 @@
       "lifecycle_policy": "module.image_registry.module.repository.aws_ecr_lifecycle_policy.this",
       "repository_policy": "module.image_registry.module.repository.aws_ecr_repository_policy.this",
       "key_policy": "module.image_registry.module.kms.aws_kms_key_policy.this",
+      "transfers": {"dev-workload": ["app"]},
       "publisher": {
         "role": "module.image_registry.module.repository.aws_iam_role.publisher",
         "policy": "module.image_registry.module.repository.aws_iam_role_policy.publisher",
@@ -986,7 +987,7 @@
           {"address": "aws_iam_role_policy.this[\"ops_plan\"]", "sid": "ReadTargetTopics", "actions": ["sns:GetTopicAttributes"], "resources": ["arn:{partition}:sns:{region}:{account_id}:{project}-{env}-*", "arn:aws:sns:us-east-1:{account_id}:{project}-{env}-*"], "condition": null}
         ]
       },
-      "exception_rows_without_combos": {"S2": "S1", "S3": null, "AG1": null},
+      "exception_rows_without_combos": {"S2": "S1", "S3": null, "AG1": null, "TK1": null},
       "s3_object_statements": [
         {"address": "aws_iam_policy.boundary[\"audit-evidence-config\"]", "sid": "LandingObjects", "actions": ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"], "resources": ["arn:{partition}:s3:::{project}-{env}-audit-cfg-{account_id}-{region}-an/AWSLogs/*"], "condition": null},
         {"address": "aws_iam_policy.boundary[\"audit-evidence-config\"]", "sid": "ReplicateToVault", "actions": ["s3:ReplicateObject", "s3:ReplicateTags"], "resources": ["arn:{partition}:s3:::{project}-{env}-audit-{account_id}-{region}-an/AWSLogs/{account_id}/Config/*", "arn:{partition}:s3:::{project}-{env}-audit-{account_id}-{region}-an/AWSLogs/{dev_account}/Config/*", "arn:{partition}:s3:::{project}-{env}-audit-{account_id}-{region}-an/AWSLogs/{management_account}/Config/*", "arn:{partition}:s3:::{project}-{env}-audit-{account_id}-{region}-an/AWSLogs/{prd_account}/Config/*", "arn:{partition}:s3:::{project}-{env}-audit-{account_id}-{region}-an/AWSLogs/{security_account}/Config/*", "arn:{partition}:s3:::{project}-{env}-audit-{account_id}-{region}-an/AWSLogs/{stg_account}/Config/*"], "condition": null},

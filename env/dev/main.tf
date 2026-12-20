@@ -11,11 +11,15 @@ locals {
   image_registry_repositories   = ["app"]
   ops_notification_boundary_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-ops-notification"
   image_registry_boundary_arn   = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-image-registry"
+  # サービス基盤のリポジトリへ引き継ぐ論理名。identity root の同じ local（払い出しの transfer）と、Policy Test の宣言
+  # （conftest/plan/decl.json の image_registry.transfers の dev-workload）と同じ字面にする（deployment-identity/ADR-0003 決定7）。引き継ぐ論理名の push の role には共有の boundary を付け、鍵の ECR 経由の grant はサービス基盤の資源の role に許す
+  # （deployment-identity/ADR-0201 決定15、image-registry/ADR-0201 の検証方法）。
+  image_registry_transferred_repositories = ["app"]
   image_registry_boundary_arns = {
-    for k in local.image_registry_repositories : k => "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-image-registry-${k}"
+    for k in local.image_registry_repositories : k => contains(local.image_registry_transferred_repositories, k) ? local.image_registry_boundary_arn : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-image-registry-${k}"
   }
-  # apply の role と OIDC provider の ARN は、送り側の公開の名前の規則と一致させる（ADR-0102 決定16）。
-  registry_manager_role_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/tabp-${local.env}-ci-apply"
+  # 鍵の ECR 経由の grant を許す role と OIDC provider の ARN は、送り側の公開の名前の規則と一致させる（ADR-0102 決定16）。
+  registry_manager_role_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/tabp-${local.env}-ci-service-resource"
   github_oidc_provider_arn  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/token.actions.githubusercontent.com"
 }
 
