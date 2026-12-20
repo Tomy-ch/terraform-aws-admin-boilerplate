@@ -107,7 +107,7 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
 
 | workflow | job | 報告するもの |
 | --- | --- | --- |
-| `deploy-gate-<env>.yaml` | `deploy-source-check-<env>` | その宛先へ入る commit の出所（ADR-0603 決定31。判定の内容は「apply の job」） |
+| `deploy-gate-<env>.yaml` | `deploy-source-check-<env>` | その宛先へ入る commit の出所（ADR-0603 決定31。判定の内容は「apply の job」）。同じ job の egress の許可の受付（ADR-0603 決定46）は、宛先の先頭の木と head の木を data として開き、そのコードを実行しない |
 | `deploy-gate-admin.yaml` | `plan-admin-identity`・`plan-admin-workload` | env `admin` の plan の判定（「plan の job」） |
 | `deploy-gate-<env>.yaml`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`） | `plan-<env>-identity`・`plan-<env>-workload` | メンバーアカウントの env の plan の判定（「plan の job」） |
 
@@ -121,7 +121,9 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
 
 - 出所の検査の job は Pull Request の base の commit を checkout し（`ref: github.event.pull_request.base.sha`、
   `fetch-depth: 0`）、そこにある宣言と `scripts/repo-settings` で判定する。Pull Request は検査のコードと宣言を
-  書き換えられない。job の定義そのものは Pull Request の側のもので、書き換えうる。`deploy-gate-<env>.yaml` と
+  書き換えられない。egress の許可の受付（`make promotion-egress-gate`）も base の commit のコードで走り、head の木は手元の git の
+  object から取り出して data として読むだけで、その木の Makefile・Go・Terraform を実行しない。
+  job の定義そのものは Pull Request の側のもので、書き換えうる。`deploy-gate-<env>.yaml` と
   `scripts/repo-settings/` は code owner の対象に置く（ADR-0603 の保証しないこと）
 - 判定は base に依るので、`deploy-gate-<env>.yaml` は `pull_request` の `edited`（base の付け替えを含む）でも起動する。
   env を持つデプロイブランチへ base を付け替えた Pull Request で、付け替えた後の base の宛先の出所の検査と plan が走る。`types` が
@@ -752,7 +754,7 @@ environment の承認を持たない。その env の apply は、自分の run 
   merge されていない workflow の job は role を引き受けられず、再確認の承認も受けられない
 - **承認者は所有者1人である。** 承認者を持つ env の `<env>-ops-apply` と `<env>-ops-approve` の承認者は、`environments.json` の記号
   `repository-owner` を `make apply-environments` が所有者の ID に解いて置き、`make repo-settings-drift` が照らす
-  （ADR-0603 決定46）。`prevent_self_review` は false で、所有者は自分の起動を承認する
+  （ADR-0603 決定49）。`prevent_self_review` は false で、所有者は自分の起動を承認する
 
 再実行の扱い:
 
@@ -1088,11 +1090,22 @@ resource を外すときは、宛先の許可を2段で外す。削除の apply 
 見込む（確かめた run は無い）。塞がれた宛先は、上と同じく bullfrog の判定の表に現れる。直し方は、外した class か
 `extra` を戻して apply し直すことである。
 
-この順序を落とす検査は置いていない。守るべき条件は「削除の apply が env と root ごとに成功するまで、その root を
-実行する job の許可を残す」であり、apply の成功を env と root ごとに受付で確かめる仕組みは admin の通常の昇格
-（ADR-0603 決定40〜42）にしか無い。2つの木（デプロイブランチと昇格の head）を比べる検査は「2段で昇格した」までしか
-言えず、削除の apply が失敗した後の 3 を守らない。昇格の受付で
-この順序を守る検査は #1883 が扱う。
+昇格の受付（ADR-0603 決定46〜48）は、判定の時点の宛先のデプロイブランチの先頭の木から、その env の root ごとに要る宛先を展開する。
+head の木でその root の Terraform を実行する job が、その宛先のどれかを通さなければ、`deploy-source-check-<env>` の
+`make promotion-egress-gate` が失敗する。要る宛先は先頭の木の `type`・`region_set` と HCL から展開するので、先頭の木に
+まだ在る型の宛先の最後の許可を、module と同じ変更で外した昇格は落ちる（同じ宛先をほかの class か `extra` が保てば通る）。
+
+先頭への push の apply で、その root の apply の job の成功を確かめられないとき（失敗・取り消し・skip・実行中）に通るのは、
+先頭の木でその root を実行する job が許す宛先のドメインを減らさない head だけである。2 が失敗した後に 3 を昇格すると、
+先頭の木からは型が既に消えているが、ここで落ちる。失敗の修正と revert は、job の許可を保ったまま昇格する。
+成功の証拠は宛先の env 自身の root の apply の job だけで、prd の先行の成功（決定43）と admin の回復の承認（決定41）は
+これに代わらない。apply の run が無い・2つ以上ある・応答や木を読み切れない・対象が0件のときは、受付は成功しない。
+
+受付が見るのは、受付の時点の先頭と head の木と、apply の job の結論である。受付の後に先頭が動いたこと、実の AWS で削除が
+終わったことは見ない（ADR-0603 の保証範囲）。受付は、先頭・apply の run と attempt・root ごとの証拠の状態と課した条件を、
+step の output と job summary に残す。読むのは base の commit のコードで、head の木は data として開くので、
+`.github/egress.toml` の書き方と意味、workflow の job の形、`ci.mk` の入口の形を変える変更は、読み手を先に
+各デプロイブランチへ昇格してから使う。
 
 塞がれた宛先は、run の job summary に bullfrog が出す接続ごとの判定の表に現れる。job のログからは
 理由の見えない失敗に当たったとき読むのはそこで、直し方はクラスか `extra` を広げることであって、

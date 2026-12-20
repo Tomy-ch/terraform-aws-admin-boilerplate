@@ -24,7 +24,7 @@ type environment struct {
 	DeployFrom string `json:"deploy_from"`
 	// CanAdminsBypass は省略を許さないためにポインタで受ける。
 	CanAdminsBypass *bool `json:"can_admins_bypass"`
-	// Reviewers は承認者（ADR-0603 決定46）。省略と空の一覧を分けるためにポインタで受ける。値は記号
+	// Reviewers は承認者（ADR-0603 決定49）。省略と空の一覧を分けるためにポインタで受ける。値は記号
 	// [reviewerRepositoryOwner] だけで、適用と突合がリポジトリの所有者の ID に解く。
 	Reviewers *[]string `json:"reviewers"`
 }
@@ -78,7 +78,7 @@ func requiresReviewers(name string) bool {
 }
 
 // mergeApprovedEnv は、name が、デプロイブランチの merge を承認とする env（[cientry.OpsMergeApproved]）の ops-migrate の
-// apply か承認の environment なら、その env を返します（ADR-0603 決定46）。
+// apply か承認の environment なら、その env を返します（ADR-0603 決定49）。
 func mergeApprovedEnv(name string) (string, bool) {
 	if pair, ok := approvePair(name); ok {
 		name = pair
