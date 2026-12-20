@@ -70,7 +70,7 @@
 | [0603](0603-branch-protection-and-required-checks.md) | 分岐のパターンと保護設定を単一の宣言で管理し、required checkの基準を定める | Accepted |
 | [0604](0604-state-split-by-apply-role.md) | state を apply する role ごとに分け、env ごとに identity と workload の2つの root とする | Accepted |
 | [0605](0605-cross-account-values-via-shared-parameter.md) | アカウントをまたぐ識別子と、同一アカウントのリポジトリ間の払い出し値の受け渡しを定める | Accepted |
-| [0606](0606-out-of-band-aws-operations.md) | Terraform の外の AWS の書き込みを、承認した manifest だけで行い、記録する | Proposed |
+| [0606](0606-out-of-band-aws-operations.md) | Terraform の外の AWS の書き込みを、承認した manifest だけで行い、記録する | Accepted |
 
 ### 07 文書と運用機構
 
