@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 
@@ -497,4 +499,165 @@ func Test_Decl_Runners(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	})
+}
+
+func Test_CIJobs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入口ごとに root と種別と run: で実行するかを返し、plan と apply を区別する", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, cientry.Makefile, ciMakeFixture([3]string{cientry.Plan, "t", "identity"}, [3]string{cientry.Apply, "t", "identity"}))
+			writeFile(t, repo, ".github/workflows/a.yaml", workflowHead+
+				"  one:\n    steps:\n      - name: Run\n        run: make ci-apply-t-identity RUNNER_MODE=host\n"+
+				"  two:\n    steps:\n      - name: Run\n        env:\n          X: ci-apply-t-identity\n        run: make ci-plan-t-identity\n"+
+				"  three:\n    steps:\n      - name: Run\n        run: echo none\n")
+			got, err := CIJobs(repo)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]CIJob{
+				"a.yaml:one": {Name: "one", Entries: []EntryUse{{Target: "ci-apply-t-identity", Root: "env/t/identity", Kind: cientry.Apply, Run: true}}},
+				"a.yaml:two": {Name: "two", Entries: []EntryUse{
+					{Target: "ci-apply-t-identity", Root: "env/t/identity", Kind: cientry.Apply, Run: false},
+					{Target: "ci-plan-t-identity", Root: "env/t/identity", Kind: cientry.Plan, Run: true},
+				}},
+			}, got)
+		})
+
+		t.Run("job の name: のリテラルを名前にする", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, cientry.Makefile, ciMakeFixture([3]string{cientry.Apply, "t", "identity"}))
+			writeFile(t, repo, ".github/workflows/a.yaml", workflowHead+"  one:\n    name: Apply\n    steps:\n      - name: Run\n        run: make ci-apply-t-identity\n")
+			got, err := CIJobs(repo)
+			require.NoError(t, err)
+			assert.Equal(t, "Apply", got["a.yaml:one"].Name)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ci.mk が無ければ弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := CIJobs(t.TempDir())
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		t.Run("ci.mk に無い入口を名指せば弾く", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, cientry.Makefile, testCIMake)
+			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-apply-t-identity"))
+			_, err := CIJobs(repo)
+			require.ErrorIs(t, err, errCITargetUnknown)
+		})
+
+		t.Run("job の外に入口の名前があれば弾く", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, cientry.Makefile, testCIMake)
+			writeFile(t, repo, ".github/workflows/a.yaml", "name: T\nenv:\n  X: ci-plan-t-identity\njobs:\n  one:\n    steps:\n      - run: echo\n")
+			_, err := CIJobs(repo)
+			require.ErrorIs(t, err, errCIOutsideJob)
+		})
+	})
+}
+
+func Test_jobNames(t *testing.T) {
+	t.Parallel()
+
+	job := func(id, body string) string { return "  " + id + ":\n" + body + "    runs-on: x\n" }
+	for name, c := range map[string]struct {
+		jobs string
+		want map[string]string
+	}{
+		"name: が無ければ job id、素の name: ならその字面": {
+			jobs: job("a", "") + job("b", "    name: Apply b\n"),
+			want: map[string]string{"a": "a", "b": "Apply b"},
+		},
+		"name: のコメントは名前に含めない": {
+			jobs: job("a", "    name: apply # c\n"),
+			want: map[string]string{"a": "apply"},
+		},
+		"引用符付きの name: の値は決められない": {
+			jobs: job("a", "    name: 'Apply'\n"),
+			want: map[string]string{},
+		},
+		"name: が式なら決められない": {
+			jobs: job("a", "    name: apply (${{ matrix.x }})\n"),
+			want: map[string]string{},
+		},
+		"引用符付きのキーを持つ job は決められず、ほかの job も重なりうるので決めない": {
+			jobs: job("a", "    \"name\": Other\n") + job("b", ""),
+			want: map[string]string{},
+		},
+		"flow の mapping の job は決められない": {
+			jobs: "  a: {runs-on: x, name: b}\n" + job("b", ""),
+			want: map[string]string{},
+		},
+		"matrix を持つ job は決められない": {
+			jobs: job("a", "    strategy:\n      matrix:\n        x: [1]\n"),
+			want: map[string]string{},
+		},
+		"matrix を持たない strategy は妨げない": {
+			jobs: job("a", "    strategy:\n      fail-fast: false\n"),
+			want: map[string]string{"a": "a"},
+		},
+		"ほかの job の name: が自分の id と同じなら、どちらも決めない": {
+			jobs: job("apply", "") + job("other", "    name: apply\n"),
+			want: map[string]string{},
+		},
+		"reusable workflow の呼び出しの名前の頭に当たる名前は決めない": {
+			jobs: job("notify", "    uses: ./.github/workflows/n.yaml\n") + job("a", "    name: notify / send\n") + job("b", ""),
+			want: map[string]string{"b": "b"},
+		},
+		"name: が2つの job は決められない": {
+			jobs: job("a", "    name: x\n    name: y\n"),
+			want: map[string]string{},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := jobNames([]byte(workflowHead + c.jobs))
+			if got == nil {
+				got = map[string]string{}
+			}
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	t.Run("YAML として読めなければ、どの job も決めない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, jobNames([]byte("jobs: [\n")))
+	})
+}
+
+func Test_patternOf(t *testing.T) {
+	t.Parallel()
+
+	node := func(t *testing.T, body string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(body), &doc))
+		return doc.Content[0]
+	}
+	assert.Equal(t, jobPattern{exact: "j"}, patternOf("j", node(t, "runs-on: x\n")))
+	assert.Equal(t, jobPattern{prefix: "Call / "}, patternOf("j", node(t, "name: Call\nuses: ./x.yaml\n")))
+	assert.Equal(t, jobPattern{}, patternOf("j", node(t, "<<: {name: x}\n")), "merge キー")
+	assert.Equal(t, jobPattern{}, patternOf("j", node(t, "name: 1\n")), "文字列でない name")
+	assert.Equal(t, jobPattern{}, patternOf("j", node(t, "[1]\n")), "mapping でない job")
+}
+
+func Test_yamlValue(t *testing.T) {
+	t.Parallel()
+
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte("a: b\nl: [1]\n"), &doc))
+	assert.Equal(t, "b", yamlValue(doc.Content[0], "a").Value)
+	assert.Nil(t, yamlValue(doc.Content[0], "x"))
+	assert.Nil(t, yamlValue(yamlValue(doc.Content[0], "l"), "a"))
+	assert.Nil(t, yamlValue(nil, "a"))
 }
