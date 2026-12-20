@@ -28,7 +28,8 @@ func TestRead(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		writeTree(t, root, map[string]string{
-			"Makefile":          "include .makefiles/a.mk\n.PHONY: help\nhelp:\n\t@true\n",
+			"Makefile":          "include .makefiles/z.mk\ninclude .makefiles/a.mk\n.PHONY: help\nhelp:\n\t@true\n",
+			".makefiles/z.mk":   "hidden: init-z\n",
 			".makefiles/a.mk":   "include .makefiles/b/c.mk\ndefine X\nx: y\nendef\n.PHONY: a ## 説明 \\\n  続き\n",
 			".makefiles/b/c.mk": "",
 		})
@@ -36,10 +37,13 @@ func TestRead(t *testing.T) {
 		got, err := makedecl.Read(root)
 		require.NoError(t, err)
 		assert.Equal(t, []makedecl.Statement{
-			{File: "Makefile", Line: 1, Text: "include .makefiles/a.mk"},
-			{File: "Makefile", Line: 2, Text: ".PHONY: help"},
-			{File: "Makefile", Line: 3, Text: "help:"},
-			{File: "Makefile", Line: 5, Text: ""},
+			{File: "Makefile", Line: 1, Text: "include .makefiles/z.mk"},
+			{File: "Makefile", Line: 2, Text: "include .makefiles/a.mk"},
+			{File: "Makefile", Line: 3, Text: ".PHONY: help"},
+			{File: "Makefile", Line: 4, Text: "help:"},
+			{File: "Makefile", Line: 6, Text: ""},
+			{File: ".makefiles/z.mk", Line: 1, Text: "hidden: init-z"},
+			{File: ".makefiles/z.mk", Line: 2, Text: ""},
 			{File: ".makefiles/a.mk", Line: 1, Text: "include .makefiles/b/c.mk"},
 			{File: ".makefiles/a.mk", Line: 2, Text: "define X"},
 			{File: ".makefiles/a.mk", Line: 5, Text: ".PHONY: a ## 説明 続き"},

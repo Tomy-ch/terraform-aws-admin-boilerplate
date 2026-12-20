@@ -156,6 +156,51 @@ func Test_run(t *testing.T) {
 			"  \x1b[36mwrap                    \x1b[0m 前半 後半\n", out.String())
 	})
 
+	t.Run("`\\|` を含む説明と `\\` で終わる説明も、空の区間への apply の後に check が通る", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t, emptyReadme)
+		writeTree(t, root, map[string]string{
+			".makefiles/go/g.mk": ".PHONY: go-test ## Go のテスト\n.PHONY: go-pipe ## x\\|y\n.PHONY: go-tail ## 末尾 \\\\\n",
+		})
+
+		require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+		got := readReadme(t, root)
+		assert.Contains(t, got, "| `go-pipe` | x&#92;\\|y |\n")
+		assert.Contains(t, got, "| `go-tail` | 末尾 &#92;&#92; |\n")
+
+		var out bytes.Buffer
+		require.NoError(t, run([]string{"check"}, root, &out))
+		assert.Contains(t, out.String(), "✅ makefiles-readme:")
+	})
+
+	t.Run("help は宣言の文字列から、空白の無い `##説明` を読み、説明の末尾の空白を除いて出す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{
+			"Makefile":        "include .makefiles/a.mk\n",
+			".makefiles/a.mk": ".PHONY: nospace ##説明\n.PHONY: trailing ## 末尾に空白  \t\n",
+		})
+		var out bytes.Buffer
+
+		require.NoError(t, run([]string{"help"}, root, &out))
+		// 旧の help のレシピは、nospace を名前の列に「nospace ##説明」・説明を空で、trailing を末尾の空白ごと出していた。
+		assert.Equal(t, ""+
+			"  \x1b[36mnospace                 \x1b[0m 説明\n"+
+			"  \x1b[36mtrailing                \x1b[0m 末尾に空白\n", out.String())
+	})
+
+	t.Run("help は include されていない .mk があれば、何も出さず makedecl.ErrUnincluded", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		files := soundMakefiles()
+		files[".makefiles/hygiene/h.mk"] = ".PHONY: typos ## 綴り\n"
+		writeTree(t, root, files)
+		var out bytes.Buffer
+
+		require.ErrorIs(t, run([]string{"help"}, root, &out), makedecl.ErrUnincluded)
+		assert.Empty(t, out.String())
+	})
+
 	t.Run("help は README の区間が壊れていても宣言だけで出す", func(t *testing.T) {
 		t.Parallel()
 		root := soundTree(t, "<!-- BEGIN_MAKE_TARGET docker/ -->\n")
@@ -196,6 +241,7 @@ func Test_run(t *testing.T) {
 		files  map[string]string
 		readme string
 		want   error
+		msg    string
 	}{
 		{
 			name:   "正常な宣言と区間0件は errNoRegions",
@@ -268,6 +314,7 @@ func Test_run(t *testing.T) {
 				"<!-- END_MAKE_TARGETS docker/ -->\n", "", 1),
 				"Go の散文。\n", "Go の散文。\n<!-- END_MAKE_TARGETS docker/ -->\n", 1),
 			want: errRegion,
+			msg:  "13 行目: 区間 docker/ が見出しをまたいでいます",
 		},
 		{
 			name:   "手で3つ目の列を足した行は errRegion",
@@ -305,7 +352,11 @@ func Test_run(t *testing.T) {
 				writeTree(t, root, tc.files)
 				var out bytes.Buffer
 
-				require.ErrorIs(t, run([]string{sub}, root, &out), tc.want)
+				err := run([]string{sub}, root, &out)
+				require.ErrorIs(t, err, tc.want)
+				if tc.msg != "" {
+					assert.Contains(t, err.Error(), tc.msg)
+				}
 				assert.NotContains(t, out.String(), "✅")
 				assert.Equal(t, tc.readme, readReadme(t, root))
 			})
@@ -463,6 +514,15 @@ func Test_findRegions(t *testing.T) {
 		}
 	})
 
+	t.Run("閉じの `#` を持つ見出しも、閉じの `#` を除いて節のディレクトリを読む", func(t *testing.T) {
+		t.Parallel()
+		lines := strings.Split("## 領域ごとの節 ##\n### `go/` ###\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
+
+		got, err := findRegions(lines)
+		require.NoError(t, err)
+		assert.Equal(t, []region{{key: "go/", begin: 2, end: 3}}, got)
+	})
+
 	t.Run("空白で字下げした `###` の見出しも節を区切る", func(t *testing.T) {
 		t.Parallel()
 		lines := strings.Split("## 領域ごとの節\n### 補足\n   ### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
@@ -497,7 +557,7 @@ func Test_findRegions(t *testing.T) {
 		{name: "`###` の節より前の印は errRegion", input: "## 領域ごとの節\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", want: errRegion},
 		{name: "見出しの対応しない節の中の区間は errRegion", input: "## 領域ごとの節\n### 補足\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", want: errRegion},
 		{name: "「領域ごとの節」の後の `##` の節の区間は errRegion", input: "## 領域ごとの節\n## 別の節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", want: errRegion},
-		{name: "入れ子の BEGIN は errRegion", input: "## 領域ごとの節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- BEGIN_MAKE_TARGETS go/ -->\n", want: errRegion},
+		{name: "入れ子の BEGIN は、閉じる END があっても errRegion", input: "## 領域ごとの節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", want: errRegion},
 		{name: "BEGIN の無い END は errRegion", input: "## 領域ごとの節\n### `go/`\n<!-- END_MAKE_TARGETS go/ -->\n", want: errRegion},
 		{
 			name:  "同じディレクトリの見出しが2つあり、両方に区間があれば errRegion",
@@ -633,6 +693,17 @@ func Test_renderTable(t *testing.T) {
 		require.NoError(t, generatedShape("go/", got))
 	})
 
+	t.Run("`\\` を含む説明の行も生成の形として通る", func(t *testing.T) {
+		t.Parallel()
+
+		got := renderTable([]makedecl.Decl{{Name: "a", Desc: `x\|y`}, {Name: "b", Desc: `末尾 \`}, {Name: "c", Desc: `x\\|y`}})
+		assert.Equal(t, []string{
+			"", tableHeader, tableSep,
+			"| `a` | x&#92;\\|y |", "| `b` | 末尾 &#92; |", "| `c` | x&#92;&#92;\\|y |", "",
+		}, got)
+		require.NoError(t, generatedShape("go/", got))
+	})
+
 	t.Run("宣言が無ければ空の表", func(t *testing.T) {
 		t.Parallel()
 
@@ -663,6 +734,10 @@ func Test_escapeCell(t *testing.T) {
 			in:   "段4・段5: admin の environment に secret AWS_ACCOUNT_ID（資格情報のアカウントの ID）を置く。在れば書かない（ENVIRONMENTS=<env>[,<env>...] REPO=<owner>/<repo>、置き直すなら REPLACE=1）",
 			want: "段4・段5: admin の environment に secret AWS_ACCOUNT_ID（資格情報のアカウントの ID）を置く。在れば書かない（ENVIRONMENTS=&lt;env&gt;[,&lt;env&gt;...] REPO=&lt;owner&gt;/&lt;repo&gt;、置き直すなら REPLACE=1）",
 		},
+		{name: "`|` の前の `\\` は文字参照にし、`|` だけを escape する", in: `x\|y`, want: `x&#92;\|y`},
+		{name: "`|` の前に続く2つの `\\` も文字参照にする", in: `x\\|y`, want: `x&#92;&#92;\|y`},
+		{name: "末尾の `\\` は文字参照にする", in: `末尾 \`, want: `末尾 &#92;`},
+		{name: "`|` に続かない `\\` も文字参照にする", in: `a\b`, want: `a&#92;b`},
 		{
 			name: "tf-test の `*` はそのまま",
 			in:   "terraform test を実行（*.tftest.hcl を持つディレクトリ）",

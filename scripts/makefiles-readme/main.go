@@ -59,7 +59,7 @@ var (
 	headingRe   = regexp.MustCompile(`^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$`)
 	dirKeyRe    = regexp.MustCompile("^`((?:[a-z0-9-]+/)+)`$")
 	nameCellRe  = regexp.MustCompile("^ `[a-zA-Z0-9_-]+` $")
-	cellEscaper = strings.NewReplacer("|", `\|`, "<", "&lt;", ">", "&gt;")
+	cellEscaper = strings.NewReplacer(`\`, "&#92;", "|", `\|`, "<", "&lt;", ">", "&gt;")
 )
 
 // region は、1つの生成区間の印の行の位置（0 始まり）。
@@ -325,7 +325,9 @@ func renderTable(decls []makedecl.Decl) []string {
 	return append(out, "")
 }
 
-// escapeCell は、説明を表のセルに写すために、`|` を `\|`、`<` を `&lt;`、`>` を `&gt;` に置き換えます。
+// escapeCell は、説明を表のセルに写すために、`\` を `&#92;`、`|` を `\|`、`<` を `&lt;`、`>` を `&gt;` に置き換えます。
+// 説明の `\` を文字参照にするので、セルの中で `|` の前に続く `\` は escape の1つだけになり、どの説明も splitRow で
+// 2つのセルに戻る。
 func escapeCell(s string) string {
 	return cellEscaper.Replace(s)
 }
