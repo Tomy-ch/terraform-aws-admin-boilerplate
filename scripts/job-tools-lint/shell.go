@@ -56,7 +56,7 @@ func parseCalls(src string) ([]shCall, error) {
 			c.Literal = append(c.Literal, lit)
 			c.Prefix = append(c.Prefix, wordPrefix(w))
 			c.Params = append(c.Params, wordParam(w))
-			c.Subst = append(c.Subst, len(w.Parts) == 1 && isCmdSubst(w.Parts[0]))
+			c.Subst = append(c.Subst, len(w.Parts) == 1 && envUnsetSubst(w.Parts[0]))
 		}
 		for _, a := range ce.Assigns {
 			if c.Assigns == nil {
@@ -174,9 +174,40 @@ func wordParam(w *syntax.Word) string {
 	return ""
 }
 
-func isCmdSubst(p syntax.WordPart) bool {
-	_, ok := p.(*syntax.CmdSubst)
-	return ok
+// envUnsetScript は、env の出力から、名前の並びを env の -u の並びに書き換える sed の本文の形です。
+var envUnsetScript = regexp.MustCompile(`^s/\^\\\([A-Za-z0-9_\[\]-]+\*\\\)=\.\*/-u \\1/p$`)
+
+// envUnsetSubst は、語の部分が $(env | sed -n 's/^\(<名前>\)=.*/-u \1/p') の形（env の -u の並びに展開する）かを
+// 返します。.makefiles/terraform/gates.mk の AWS_ENV_UNSET の形で、ほかの置換は env の語として読めない。
+func envUnsetSubst(p syntax.WordPart) bool {
+	cs, ok := p.(*syntax.CmdSubst)
+	if !ok || len(cs.Stmts) != 1 {
+		return false
+	}
+	bc, ok := cs.Stmts[0].Cmd.(*syntax.BinaryCmd)
+	if !ok || bc.Op != syntax.Pipe {
+		return false
+	}
+	left, ok := bc.X.Cmd.(*syntax.CallExpr)
+	if !ok || len(left.Args) != 1 || len(left.Assigns) > 0 {
+		return false
+	}
+	if v, lit := wordLiteral(left.Args[0]); !lit || v != "env" {
+		return false
+	}
+	right, ok := bc.Y.Cmd.(*syntax.CallExpr)
+	if !ok || len(right.Args) != 3 || len(right.Assigns) > 0 {
+		return false
+	}
+	var words []string
+	for _, a := range right.Args {
+		v, lit := wordLiteral(a)
+		if !lit {
+			return false
+		}
+		words = append(words, v)
+	}
+	return words[0] == "sed" && words[1] == "-n" && envUnsetScript.MatchString(words[2])
 }
 
 // from は、i 番目の語から後ろを、同じ前置きの代入の起動にします。
@@ -201,20 +232,34 @@ var envAssign = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 // 名前です（env は env 自身の起動の要求になる）。command -v などの問い合わせの形は外さない。env の字面で決まらない語は、
 // 引用の無いコマンド置換（$(env | sed ...) が -u の並びに展開する形）だけを option として読み飛ばし、ほかは落とす。
 func unwrapCall(c shCall) (out shCall, wrapped []string, err error) {
+	out, wrapped, _, err = unwrapCallEnv(c)
+	return out, wrapped, err
+}
+
+// unwrapCallEnv は unwrapCall と同じで、env -i で env を空にしたかも返します。
+func unwrapCallEnv(c shCall) (out shCall, wrapped []string, cleared bool, err error) {
 	for {
 		switch c.Name() {
 		case "exec":
 			if len(c.Words) < 2 {
-				return c, wrapped, nil
+				return c, wrapped, cleared, nil
 			}
 			wrapped = append(wrapped, "exec")
 			c = c.from(1)
 		case "command":
-			if len(c.Words) < 2 || strings.HasPrefix(c.Words[1], "-") {
-				return c, wrapped, nil
+			// command -v・-V は起動先の問い合わせで、起動しない。command [-p] [--] <コマンド> は起動する。
+			i := 1
+			for i < len(c.Words) && (c.Words[i] == "-p" || c.Words[i] == "--") {
+				i++
+			}
+			if isCommandQuery(c) || i == len(c.Words) {
+				return c, wrapped, cleared, nil
+			}
+			if strings.HasPrefix(c.Words[i], "-") {
+				return c, wrapped, cleared, xerrors.Wrapf(errShell, "command の option %s は読めません", c.Words[i])
 			}
 			wrapped = append(wrapped, "command")
-			c = c.from(1)
+			c = c.from(i)
 		case "env":
 			wrapped = append(wrapped, "env")
 			assigns, prefixes := map[string]string{}, map[string]string{}
@@ -229,13 +274,14 @@ func unwrapCall(c shCall) (out shCall, wrapped []string, err error) {
 					name, prefix, _ := strings.Cut(c.Prefix[i], "=")
 					assigns[name], prefixes[name] = dynamicValue, prefix
 				case !c.Literal[i]:
-					return c, wrapped, xerrors.Wrapf(errShell, "env の語 %d が、option・代入・コマンドのどれか字面で決まりません", i)
+					return c, wrapped, cleared, xerrors.Wrapf(errShell, "env の語 %d が、option・代入・コマンドのどれか字面で決まりません", i)
 				case envAssign.MatchString(c.Words[i]):
 					name, value, _ := strings.Cut(c.Words[i], "=")
 					assigns[name], prefixes[name] = value, value
 				case c.Words[i] == "-i":
+					cleared = true
 				case strings.HasPrefix(c.Words[i], "-"):
-					return c, wrapped, xerrors.Wrapf(errShell, "env の option %s は読めません", c.Words[i])
+					return c, wrapped, cleared, xerrors.Wrapf(errShell, "env の option %s は読めません", c.Words[i])
 				default:
 					goto done
 				}
@@ -243,14 +289,19 @@ func unwrapCall(c shCall) (out shCall, wrapped []string, err error) {
 			}
 		done:
 			if i == len(c.Words) {
-				return shCall{}, wrapped, nil
+				return shCall{}, wrapped, cleared, nil
 			}
 			c = c.from(i)
 			c.Assigns, c.AssignPrefix = assigns, prefixes
 		default:
-			return c, wrapped, nil
+			return c, wrapped, cleared, nil
 		}
 	}
+}
+
+// isCommandQuery は、command -v・-V（起動先の問い合わせ）の形かを返します。
+func isCommandQuery(c shCall) bool {
+	return c.Name() == "command" && len(c.Words) > 1 && (c.Words[1] == "-v" || c.Words[1] == "-V")
 }
 
 // queryWords は、$(shell ...) の問い合わせが、1つの単純な起動（パイプ・列・置換を持たず、語がすべて字面で決まり、

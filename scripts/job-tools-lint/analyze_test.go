@@ -31,6 +31,14 @@ trivy-config:
 	@trivy config .
 compound:
 	@$(MAKE) --no-print-directory child && typos
+prefixed:
+	@MODE=full $(MAKE) --no-print-directory modal
+modal:
+	@$(if $(filter full,$(MODE)),typos,true) --version
+badchild:
+	@$(MAKE) child PATH:=/x
+cleared:
+	@env -i $(MAKE) child
 loop:
 	@$(MAKE) loop
 echo-make:
@@ -123,6 +131,25 @@ func Test_analyzer_recursiveLine(t *testing.T) {
 		assert.True(t, n.Names["typos"], "同じ行の後ろの起動")
 	})
 
+	t.Run("子の make の前置きの代入は、子の make の env になる", func(t *testing.T) {
+		t.Parallel()
+		n, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{"prefixed"}}, 0)
+		require.NoError(t, err)
+		assert.True(t, n.Names["typos"], "MODE=full のときだけ要る道具")
+	})
+
+	t.Run("子の make の読めない代入の形は落ちる", func(t *testing.T) {
+		t.Parallel()
+		_, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{"badchild"}}, 0)
+		require.ErrorIs(t, err, errCollect, "PATH:= は展開を制御する変数の検査を通り抜ける")
+	})
+
+	t.Run("env -i の後ろの子の make は落ちる", func(t *testing.T) {
+		t.Parallel()
+		_, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{"cleared"}}, 0)
+		require.ErrorIs(t, err, errCollect)
+	})
+
 	t.Run("子の make も check-set も起動しない行は落ちる", func(t *testing.T) {
 		t.Parallel()
 		_, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{"echo-make"}}, 0)
@@ -165,11 +192,13 @@ func Test_collectQuery(t *testing.T) {
 	n := newNeeds()
 	require.NoError(t, collectQuery("mise where github:a/b 2>/dev/null", n))
 	require.NoError(t, collectQuery("git symbolic-ref --quiet --short refs/remotes/origin/HEAD", n))
-	require.NoError(t, collectQuery("gh repo view --json nameWithOwner", n))
+	require.NoError(t, collectQuery("gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null", n))
 	assert.Equal(t, map[string]bool{"mise": true, "git": true, "gh": true}, n.Names)
 	assert.Equal(t, []string{"github:a/b"}, n.MiseWhere)
 	require.ErrorIs(t, collectQuery("date", n), errCollect)
 	require.ErrorIs(t, collectQuery("mise where a | tee x", n), errCollect, "パイプの右辺の起動を隠さない")
+	require.ErrorIs(t, collectQuery("git symbolic-ref HEAD --output=x", n), errCollect, "許した引数の列の外")
+	require.ErrorIs(t, collectQuery("gh repo view --web", n), errCollect, "許した引数の列の外")
 }
 
 func Test_needs_merge(t *testing.T) {

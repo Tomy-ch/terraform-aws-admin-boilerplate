@@ -17,6 +17,7 @@ var makeOptions = []string{"-k", "-s", "--no-print-directory", "--keep-going", "
 var (
 	makeVarAssign = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
 	makeGoal      = regexp.MustCompile(`^[A-Za-z0-9_.%/-]+$`)
+	jobsOption    = regexp.MustCompile(`^-j[0-9]*$`)
 )
 
 // displayCommands は、引数の make を起動ではなく文字として扱うコマンドです。
@@ -58,9 +59,15 @@ func stepMakes(p runPoint) ([]stepMake, error) {
 	for _, raw := range calls {
 		line := runLine(p.Step, raw.Line)
 		where := func() string { return p.Job.File + ":" + strconv.Itoa(line) }
-		c, _, err := unwrapCall(raw)
+		if isCommandQuery(raw) {
+			continue
+		}
+		c, _, cleared, err := unwrapCallEnv(raw)
 		if err != nil {
 			return nil, xerrors.Wrapf(errMakeArgs, "%s: %v", where(), err)
+		}
+		if cleared && c.Name() == "make" {
+			return nil, xerrors.Wrapf(errMakeArgs, "%s: env -i の後ろの make は、job の env を受けないので読めません", where())
 		}
 		if c.Name() != "make" {
 			// make を、読めない前置き（sudo・timeout・xargs など）の引数として起動する形は、検査から黙って外さずに落とす。
@@ -118,4 +125,22 @@ func runLine(s *wfStep, inner int) int {
 		return s.RunLine + inner
 	}
 	return s.RunLine + inner - 1
+}
+
+// checkChildArgs は、子の make の引数が、読む形（閉じた一覧の option・NAME=値・入口）だけかを確かめます。:= などの
+// コマンドラインの代入の形は、展開を制御する変数の検査を通り抜けるので落とす。
+func checkChildArgs(args []string) error {
+	for _, a := range args {
+		switch {
+		case strings.HasPrefix(a, "-"):
+			// -j<数> は並列の度合いで、何を走らせるかを変えない。recipe の子の make に限って読む。
+			if !slices.Contains(makeOptions, a) && !jobsOption.MatchString(a) {
+				return xerrors.Wrapf(errMakeArgs, "子の make の option %s は読めません", a)
+			}
+		case makeVarAssign.MatchString(a), makeGoal.MatchString(a):
+		default:
+			return xerrors.Wrapf(errMakeArgs, "子の make の引数 %q は読めません", a)
+		}
+	}
+	return nil
 }

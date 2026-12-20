@@ -47,6 +47,15 @@ func Test_checker_goNeeds(t *testing.T) {
 		assert.False(t, c.usedEx[2], "ほかの関数の起動を名指す除外は使われない")
 	})
 
+	t.Run("除外はその関数の起動だけを外し、同じ名前のほかの関数の起動は残す", func(t *testing.T) {
+		d := &decl{Exclusions: []exclusionDecl{{Tool: "tool", Sub: "twogit", Name: "git", At: "tool.gitA", Reason: "r"}}}
+		c := fixtureChecker(t, d)
+		got, err := c.goNeeds(toolKey{Tool: "tool", Sub: "twogit"}, 0)
+		require.NoError(t, err)
+		assert.True(t, got["git"], "gitB の起動が残る")
+		assert.True(t, c.usedEx[0])
+	})
+
 	t.Run("名前を解けない起動は、dynamic で受ける", func(t *testing.T) {
 		d := &decl{Dynamic: []dynamicDecl{{At: "tool.run", Runs: "name:custom", Reason: "r"}}}
 		c := fixtureChecker(t, d)

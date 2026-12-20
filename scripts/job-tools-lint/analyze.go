@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -96,7 +97,7 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 	own := newNeeds()
 	found := false
 	for _, raw := range calls {
-		c, wrapped, err := unwrapCall(raw)
+		c, wrapped, cleared, err := unwrapCallEnv(raw)
 		if err != nil {
 			return nil, xerrors.Wrapf(errCollect, "%s: %v", line, err)
 		}
@@ -106,6 +107,9 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 			if slices.Contains(wrapped, "env") {
 				own.Names["env"] = true
 			}
+			if cleared {
+				return nil, xerrors.Wrapf(errCollect, "env -i の後ろの子の make は読めません: %s", line)
+			}
 			args := make([]string, 0, len(c.Words)-1)
 			for i := 1; i < len(c.Words); i++ {
 				if !c.Literal[i] {
@@ -113,7 +117,25 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 				}
 				args = append(args, c.Words[i])
 			}
-			child, err := a.walk(ctx, childInvocation(parent, args), depth+1)
+			if err := checkChildArgs(args); err != nil {
+				return nil, xerrors.Wrapf(errCollect, "%s: %v", line, err)
+			}
+			inv := childInvocation(parent, args)
+			// 前置きの代入（env A=1 $(MAKE) ... を含む）は、子の make の env になる。
+			if len(c.Assigns) > 0 {
+				env := maps.Clone(inv.Env)
+				if env == nil {
+					env = map[string]string{}
+				}
+				for k, v := range c.Assigns {
+					if v == dynamicValue {
+						return nil, xerrors.Wrapf(errCollect, "子の make の前置きの %s の値が字面で決まりません: %s", k, line)
+					}
+					env[k] = v
+				}
+				inv.Env = env
+			}
+			child, err := a.walk(ctx, inv, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -181,9 +203,9 @@ func collectQuery(cmd string, n *needs) error {
 	case len(f) == 3 && f[0] == "mise" && f[1] == "where":
 		n.Names["mise"] = true
 		n.MiseWhere = append(n.MiseWhere, f[2])
-	case len(f) >= 2 && f[0] == "git" && f[1] == "symbolic-ref":
+	case slices.Equal(f, []string{"git", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"}):
 		n.Names["git"] = true
-	case len(f) >= 3 && f[0] == "gh" && f[1] == "repo" && f[2] == "view":
+	case slices.Equal(f, []string{"gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"}):
 		n.Names["gh"] = true
 	default:
 		return xerrors.Wrapf(errCollect, "$(shell ...) の問い合わせの一覧に無いものです: %s", cmd)

@@ -168,13 +168,14 @@ func Test_unwrapCall(t *testing.T) {
 			want    []string
 			wrapped []string
 		}{
-			"exec":                {"exec make a", []string{"make", "a"}, []string{"exec"}},
-			"command":             {"command typos -q", []string{"typos", "-q"}, []string{"command"}},
-			"command -v は外さない":    {"command -v typos", []string{"command", "-v", "typos"}, nil},
-			"env の代入と -i":         {"env -i A=1 go test", []string{"go", "test"}, []string{"env"}},
-			"env のコマンド置換は option": {"env $(env | sed -n 's/x/-u y/p') B=\"$c\" terraform", []string{"terraform"}, []string{"env"}},
-			"重ねた前置き":              {"exec env A=1 command opa", []string{"opa"}, []string{"exec", "env", "command"}},
-			"前置きの無い起動":            {"opa test", []string{"opa", "test"}, nil},
+			"exec":             {"exec make a", []string{"make", "a"}, []string{"exec"}},
+			"command":          {"command typos -q", []string{"typos", "-q"}, []string{"command"}},
+			"command -v は外さない": {"command -v typos", []string{"command", "-v", "typos"}, nil},
+			"env の代入と -i":      {"env -i A=1 go test", []string{"go", "test"}, []string{"env"}},
+			"env の決まった形のコマンド置換は option": {`env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') B="$c" terraform`, []string{"terraform"}, []string{"env"}},
+			"command -p -- の後ろを起動する":    {"command -p -- typos", []string{"typos"}, []string{"command"}},
+			"重ねた前置き":                    {"exec env A=1 command opa", []string{"opa"}, []string{"exec", "env", "command"}},
+			"前置きの無い起動":                  {"opa test", []string{"opa", "test"}, nil},
 		}
 		for name, tc := range cases {
 			t.Run(name, func(t *testing.T) {
@@ -197,8 +198,10 @@ func Test_unwrapCall(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		for name, src := range map[string]string{
-			"env の変数の語は決まらない":  `env "$tool" x`,
-			"env の読めない option": "env -u A x",
+			"env の変数の語は決まらない":      `env "$tool" x`,
+			"env の読めない option":     "env -u A x",
+			"env のほかのコマンド置換":       "env $(printf make) fmt",
+			"command の読めない option": "command -x typos",
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -209,10 +212,33 @@ func Test_unwrapCall(t *testing.T) {
 	})
 }
 
-func Test_isCmdSubst(t *testing.T) {
+func Test_envUnsetSubst(t *testing.T) {
 	t.Parallel()
-	assert.True(t, isCmdSubst(firstWord(t, "x $(y)", 1).Parts[0]))
-	assert.False(t, isCmdSubst(firstWord(t, "x $y", 1).Parts[0]))
+	part := func(src string) syntax.WordPart { return firstWord(t, src, 1).Parts[0] }
+	assert.True(t, envUnsetSubst(part(`x $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p')`)), "gates.mk の AWS_ENV_UNSET の形")
+	assert.False(t, envUnsetSubst(part(`x $(printf make)`)), "ほかの置換")
+	assert.False(t, envUnsetSubst(part(`x $(env | sed -n 's/x/make/p')`)), "-u の並びに展開しない sed")
+	assert.False(t, envUnsetSubst(part(`x $(env | sed -n "$s")`)), "sed の本文が字面で決まらない")
+	assert.False(t, envUnsetSubst(part(`x $y`)), "置換でない")
+}
+
+func Test_isCommandQuery(t *testing.T) {
+	t.Parallel()
+	assert.True(t, isCommandQuery(call0(t, "command -v make")))
+	assert.True(t, isCommandQuery(call0(t, "command -V make")))
+	assert.False(t, isCommandQuery(call0(t, "command -- make")))
+	assert.False(t, isCommandQuery(call0(t, "type make")))
+}
+
+func Test_unwrapCallEnv(t *testing.T) {
+	t.Parallel()
+	_, _, cleared, err := unwrapCallEnv(call0(t, "env -i A=1 make x"))
+	require.NoError(t, err)
+	assert.True(t, cleared, "env -i は env を空にする")
+	got, _, cleared, err := unwrapCallEnv(call0(t, "env A=1 B=\"$c\" make x"))
+	require.NoError(t, err)
+	assert.False(t, cleared)
+	assert.Equal(t, map[string]string{"A": "1", "B": dynamicValue}, got.Assigns, "env の代入を起動の前置きの代入に移す")
 }
 
 func Test_shCall_from(t *testing.T) {

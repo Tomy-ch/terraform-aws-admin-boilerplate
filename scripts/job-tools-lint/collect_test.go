@@ -42,6 +42,7 @@ func Test_collectLine(t *testing.T) {
 			"サブコマンドが決まらない":     `./tmp/bin/t "$sub"`,
 			"env の読めない option": "env -u X terraform",
 			"env の変数の語":        `env "$tool"`,
+			"env のほかのコマンド置換":   "env $(printf typos)",
 		}
 		for name, line := range cases {
 			t.Run(name, func(t *testing.T) {
@@ -101,7 +102,7 @@ func Test_collectCall(t *testing.T) {
 
 	t.Run("env の代入と字面で決まらない option の後ろを読む", func(t *testing.T) {
 		t.Parallel()
-		n := collect(t, `env $(env | sed -n 's/x/-u y/p') -i A=1 B="$c" GOWORK=off go -C scripts test ./...`)
+		n := collect(t, `env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') -i A=1 B="$c" GOWORK=off go -C scripts test ./...`)
 		assert.True(t, n.Names["go"])
 		assert.True(t, n.Names["env"])
 		assert.True(t, n.Names["sed"], "置換の中の起動")
@@ -111,6 +112,7 @@ func Test_collectCall(t *testing.T) {
 	t.Run("command の後ろを起動として読み、command -v は問い合わせ", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, map[string]bool{"typos": true}, collect(t, "command typos").Names)
+		assert.Equal(t, map[string]bool{"typos": true}, collect(t, "command -- typos").Names, "-- の後ろも起動する")
 		assert.Empty(t, collect(t, "command -v typos").Names)
 	})
 

@@ -211,7 +211,8 @@ func (g *goProgram) indexFieldFuncs() {
 				}
 				k := fieldKey(fa.X.Type(), fa.Field)
 				v := ev.eval(st.Val)
-				if v.unknown || len(v.funcs) == 0 {
+				// field から field への写しは、写し元に後から入る値を、索引の1回の走査では運べない。写し先を不明とする。
+				if isFieldLoad(st.Val) || v.unknown || len(v.funcs) == 0 {
 					g.fieldUnknown[k] = true
 					continue
 				}
@@ -593,4 +594,16 @@ func sigKey(sig *types.Signature) string {
 	}
 	b.WriteString(")")
 	return b.String()
+}
+
+// isFieldLoad は、値が struct の field の読み出し（Field か、FieldAddr の load）かを返します。
+func isFieldLoad(v ssa.Value) bool {
+	switch x := v.(type) {
+	case *ssa.Field:
+		return true
+	case *ssa.UnOp:
+		_, ok := x.X.(*ssa.FieldAddr)
+		return x.Op == token.MUL && ok
+	}
+	return false
 }

@@ -69,6 +69,11 @@ func run(args []string, r runner) int {
 		s.Start()
 	case "mixed":
 		reg.f()
+	case "copied":
+		rel.g()
+	case "twogit":
+		gitA()
+		gitB()
 	}
 	return 2
 }
@@ -83,6 +88,17 @@ func noop() {}
 func setHook(f func()) { reg.f = f }
 
 func init() { setHook(hook.Opa) }
+
+// relay の field には、hooks の field の写しが入る。写し元に後から入る値は、索引の1回の走査では運べない。
+type relay struct{ g func() }
+
+var rel = relay{g: noop}
+
+func init() { rel.g = reg.f }
+
+func gitA() { _ = exec.Command("git", "a") }
+
+func gitB() { _ = exec.Command("git", "b") }
 
 func runAWS(bin string) {
 	f := func() { _, _ = exec.LookPath(bin) }
@@ -231,6 +247,11 @@ func Test_goProgram_analyze(t *testing.T) {
 	// 関数を辿るので、解けない側の先の起動（opa）を取りこぼさない。
 	t.Run("既知と解けない値が混ざる field の先の起動を取りこぼさない", func(t *testing.T) {
 		got, _ := analyzeNames(t, "mixed")
+		assert.True(t, got["opa"])
+	})
+
+	t.Run("field から field へ写した関数値の先の起動を取りこぼさない", func(t *testing.T) {
+		got, _ := analyzeNames(t, "copied")
 		assert.True(t, got["opa"])
 	})
 
@@ -498,4 +519,36 @@ func Test_goProgram_inClosure(t *testing.T) {
 	for _, anon := range g.mains["tool"].Func("pair").AnonFuncs {
 		assert.True(t, g.inClosure(anon), "無名関数は外側の関数の package で判定する")
 	}
+}
+
+func Test_isFieldLoad(t *testing.T) {
+	analyzeMu.Lock()
+	defer analyzeMu.Unlock()
+	g := fixtureProgram(t)
+	var loads, others int
+	var blocks []*ssa.BasicBlock
+	for _, fn := range g.module {
+		if fn.Pkg == g.mains["tool"] {
+			blocks = append(blocks, fn.Blocks...)
+		}
+	}
+	for _, b := range blocks {
+		for _, ins := range b.Instrs {
+			st, ok := ins.(*ssa.Store)
+			if !ok {
+				continue
+			}
+			if _, isField := st.Addr.(*ssa.FieldAddr); !isField {
+				continue
+			}
+			if isFieldLoad(st.Val) {
+				loads++
+			} else {
+				others++
+			}
+		}
+	}
+	assert.Positive(t, loads, "rel.g = reg.f は field の写し")
+	assert.False(t, isFieldLoad(g.mains["tool"].Func("noop")), "関数そのものは field の読み出しではない")
+	_ = others
 }

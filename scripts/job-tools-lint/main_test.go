@@ -16,6 +16,8 @@ import (
 const e2eMakefile = `include .makefiles/x.mk
 fmt mixed dyn:
 	@sh -c 'set -eu; mkdir -p tmp/bin; go -C scripts build -o "$$PWD/tmp/bin/tool" ./tool; exec "./tmp/bin/tool" $@'
+both:
+	@$(MAKE) --no-print-directory fmt && typos --version
 `
 
 func e2eWorkflow(tools string) string {
@@ -109,6 +111,35 @@ func Test_run(t *testing.T) {
 			wf := strings.Replace(e2eWorkflow("go aqua:hashicorp/terraform"), "make fmt", "make dyn", 1)
 			err := run(context.Background(), e2eEnv(t, e2eRepo(t, wf, e2eDecl)), &bytes.Buffer{})
 			require.ErrorIs(t, err, errDynMissing)
+		})
+
+		// 読める前置き（env）を経た job の供給不足は、正常な job と同居しても、その job の位置で落ちる。
+		t.Run("env を経た make の job が tools を欠く", func(t *testing.T) {
+			t.Parallel()
+			wf := e2eWorkflow("go aqua:hashicorp/terraform") + lines(
+				"  wrapped:",
+				"    runs-on: ubuntu-24.04",
+				"    steps:",
+				"      - uses: ./.github/actions/setup-mise",
+				"        with:",
+				"          tools: go",
+				"      - run: env A=1 make fmt RUNNER_MODE=host",
+			)
+			var out bytes.Buffer
+			err := run(context.Background(), e2eEnv(t, e2eRepo(t, wf, e2eDecl)), &out)
+			require.ErrorIs(t, err, errViolations)
+			assert.Contains(t, out.String(), "job wrapped の make fmt が起動する terraform")
+			assert.NotContains(t, out.String(), "job fmt の")
+		})
+
+		t.Run("子の make と同じ行の後ろの道具が tools に無い", func(t *testing.T) {
+			t.Parallel()
+			wf := strings.Replace(e2eWorkflow("go aqua:hashicorp/terraform"), "make fmt", "make both", 1)
+			d := strings.Replace(e2eDecl, `"go": {"from": "go"}`, `"go": {"from": "go"}, "typos": {"from": "mise:aqua:crate-ci/typos"}`, 1)
+			var out bytes.Buffer
+			err := run(context.Background(), e2eEnv(t, e2eRepo(t, wf, d)), &out)
+			require.ErrorIs(t, err, errViolations)
+			assert.Contains(t, out.String(), "typos（recipe）")
 		})
 
 		// 1つの job が読めない make の起動を持てば、ほかの job が正常でも、黙って外さずに落ちる。

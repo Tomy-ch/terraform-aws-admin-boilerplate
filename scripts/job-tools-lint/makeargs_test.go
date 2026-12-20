@@ -50,6 +50,13 @@ func Test_stepMakes(t *testing.T) {
 			assert.Equal(t, []string{"c"}, ms[2].Goals)
 		})
 
+		t.Run("command -v make は問い合わせで、起動ではない", func(t *testing.T) {
+			t.Parallel()
+			ms, err := stepMakes(point("command -v make", false, nil))
+			require.NoError(t, err)
+			assert.Empty(t, ms)
+		})
+
 		t.Run("make の無い本文は0件", func(t *testing.T) {
 			t.Parallel()
 			ms, err := stepMakes(point("echo make x", false, nil))
@@ -72,6 +79,7 @@ func Test_stepMakes(t *testing.T) {
 			"読めない前置きの引数の make":  "sudo make y",
 			"timeout の引数の make": "timeout 60 make y",
 			"env の語が決まらない":      `env "$x" make y`,
+			"env -i の後ろの make":  "env -i make y",
 			"入口が無い":             "make RUNNER_MODE=host",
 			"前置きの値が決まらない":       `X="$y" make a`,
 			"読めない引数":            "make a@b",
@@ -91,4 +99,12 @@ func Test_runLine(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, 13, runLine(&wfStep{RunLine: 10, RunBlock: true}, 3), "ブロックの本文は run: の次の行から")
 	assert.Equal(t, 10, runLine(&wfStep{RunLine: 10}, 1), "plain の値は run: と同じ行から")
+}
+
+func Test_checkChildArgs(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, checkChildArgs([]string{"--no-print-directory", "-k", "-j2", "-j", "V=1", "a", "check-set-passed/b"}))
+	for _, bad := range [][]string{{"PATH:=x"}, {"V?=1"}, {"-C", "d"}, {"-n"}, {"a@b"}} {
+		require.ErrorIs(t, checkChildArgs(bad), errMakeArgs, "%v", bad)
+	}
 }

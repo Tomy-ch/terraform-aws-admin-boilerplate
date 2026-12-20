@@ -116,6 +116,10 @@ b:
 		_, err := e.expand(context.Background(), makeInvocation{Args: []string{"missing"}})
 		require.ErrorIs(t, err, errExpand, "無い入口")
 
+		long := writeMakefile(t, "a:\n\t@echo "+strings.Repeat("x", 17*1024*1024)+"\n")
+		_, err = testExpander(t, long).expand(context.Background(), makeInvocation{Args: []string{"a"}})
+		require.ErrorIs(t, err, errExpand, "読み切れない出力は、後ろの recipe を黙って捨てずに誤りにする")
+
 		// G204 の抑止の理由と記録の役の前提を守る: 展開を制御する変数を workflow から渡せば、make を起動せずに落とす。
 		dir := writeMakefile(t, "a:\n\t@touch ran\n")
 		e = testExpander(t, dir)
