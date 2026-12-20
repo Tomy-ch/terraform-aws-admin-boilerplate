@@ -29,6 +29,8 @@ checkov kics semgrep:
 	@docker compose run $@
 trivy-config:
 	@trivy config .
+compound:
+	@$(MAKE) --no-print-directory child && typos
 loop:
 	@$(MAKE) loop
 echo-make:
@@ -113,6 +115,14 @@ func Test_analyzer_recursiveLine(t *testing.T) {
 		assert.Equal(t, "check-set", n.Tools[0].Tool)
 	})
 
+	t.Run("子の make と同じ行の、ほかの起動も数える", func(t *testing.T) {
+		t.Parallel()
+		n, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{"compound"}}, 0)
+		require.NoError(t, err)
+		assert.True(t, n.Names["tflint"], "子の make の要求")
+		assert.True(t, n.Names["typos"], "同じ行の後ろの起動")
+	})
+
 	t.Run("子の make も check-set も起動しない行は落ちる", func(t *testing.T) {
 		t.Parallel()
 		_, err := fixtureAnalyzer(t).walk(ctx, makeInvocation{Args: []string{"echo-make"}}, 0)
@@ -159,6 +169,7 @@ func Test_collectQuery(t *testing.T) {
 	assert.Equal(t, map[string]bool{"mise": true, "git": true, "gh": true}, n.Names)
 	assert.Equal(t, []string{"github:a/b"}, n.MiseWhere)
 	require.ErrorIs(t, collectQuery("date", n), errCollect)
+	require.ErrorIs(t, collectQuery("mise where a | tee x", n), errCollect, "パイプの右辺の起動を隠さない")
 }
 
 func Test_needs_merge(t *testing.T) {

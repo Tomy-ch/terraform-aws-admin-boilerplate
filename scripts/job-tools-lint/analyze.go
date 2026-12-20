@@ -84,17 +84,28 @@ func (a *analyzer) walk(ctx context.Context, inv makeInvocation, depth int) (*ne
 	return n, nil
 }
 
-// recursiveLine は、-n でも make が実行する行（$(MAKE) を含む行）を読みます。読むのは、$(MAKE) を直接起動する行と、check-set
-// の組の入口の行だけで、ほかは落とします。行そのものの起動（check-set のビルドなど）は n に足し、子の make の要るものを返す。
+// recursiveLine は、-n でも make が実行する行（$(MAKE) を含む行）を読みます。行の中の全部の起動を読み、子の make は辿り直し、
+// check-set の組の入口は組の子の make を辿り直し、ほかの起動はその行の要求として n に足す。子の make も check-set も起動しない
+// 行は落とす（$(MAKE) を文字として使う形は、-n が実行するかが読めない）。返すのは子の make の要求の和。
 func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, line string, n *needs, depth int) (*needs, error) {
 	calls, err := parseCalls(line)
 	if err != nil {
 		return nil, xerrors.Wrapf(errCollect, "%s: %v", line, err)
 	}
-	for _, c := range calls {
-		// $(MAKE) は make 自身のパスに展開される（PATH で探したパスと同じとは限らない）。-n でも実行される行の中の、
-		// 名前の末尾が make の起動を子の make とする。
+	children := newNeeds()
+	own := newNeeds()
+	found := false
+	for _, raw := range calls {
+		c, wrapped, err := unwrapCall(raw)
+		if err != nil {
+			return nil, xerrors.Wrapf(errCollect, "%s: %v", line, err)
+		}
+		// $(MAKE) は make 自身のパスに展開される（PATH で探したパスと同じとは限らない）。名前の末尾が make の起動を子の
+		// make とする。
 		if name := c.Name(); name != "" && path.Base(name) == "make" {
+			if slices.Contains(wrapped, "env") {
+				own.Names["env"] = true
+			}
 			args := make([]string, 0, len(c.Words)-1)
 			for i := 1; i < len(c.Words); i++ {
 				if !c.Literal[i] {
@@ -102,12 +113,17 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 				}
 				args = append(args, c.Words[i])
 			}
-			return a.walk(ctx, childInvocation(parent, args), depth+1)
+			child, err := a.walk(ctx, childInvocation(parent, args), depth+1)
+			if err != nil {
+				return nil, err
+			}
+			children.merge(child)
+			found = true
+			continue
 		}
-	}
-	own := newNeeds()
-	if err := collectLine(line, own); err != nil {
-		return nil, err
+		if err := collectCalls([]shCall{raw}, nil, own); err != nil {
+			return nil, err
+		}
 	}
 	n.merge(own)
 	for _, t := range own.Tools {
@@ -122,9 +138,17 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 		if err != nil {
 			return nil, xerrors.Wrapf(errCollect, "%s: %v", line, err)
 		}
-		return a.walk(ctx, childInvocation(parent, checkset.ChildArgs(checkSetDir, targets)), depth+1)
+		child, err := a.walk(ctx, childInvocation(parent, checkset.ChildArgs(checkSetDir, targets)), depth+1)
+		if err != nil {
+			return nil, err
+		}
+		children.merge(child)
+		found = true
 	}
-	return nil, xerrors.Wrapf(errCollect, "-n でも実行される行のうち、子の make も check-set も起動しない行は読めません: %s", line)
+	if !found {
+		return nil, xerrors.Wrapf(errCollect, "-n でも実行される行のうち、子の make も check-set も起動しない行は読めません: %s", line)
+	}
+	return children, nil
 }
 
 // childInvocation は、子の make の起動を、親の env と、親の引数の変数の代入を引き継いで組みます。
@@ -147,11 +171,14 @@ func flagValue(args []string, name string) (string, bool) {
 	return "", false
 }
 
-// collectQuery は、$(shell ...) の問い合わせを読みます。閉じた一覧に無い問い合わせは落とします。
+// collectQuery は、$(shell ...) の問い合わせを読みます。閉じた一覧の、1つの単純な起動の形（queryWords）だけを受け、ほかは
+// 落とします。
 func collectQuery(cmd string, n *needs) error {
-	f := strings.Fields(cmd)
+	f, ok := queryWords(cmd)
 	switch {
-	case len(f) >= 3 && f[0] == "mise" && f[1] == "where":
+	case !ok:
+		return xerrors.Wrapf(errCollect, "$(shell ...) の問い合わせが1つの単純な起動ではありません: %s", cmd)
+	case len(f) == 3 && f[0] == "mise" && f[1] == "where":
 		n.Names["mise"] = true
 		n.MiseWhere = append(n.MiseWhere, f[2])
 	case len(f) >= 2 && f[0] == "git" && f[1] == "symbolic-ref":

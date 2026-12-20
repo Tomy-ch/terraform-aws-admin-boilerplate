@@ -81,17 +81,24 @@ func pathHasBin(c shCall) bool {
 
 func collectCall(c shCall, n *needs, pathBin bool) error {
 	pathBin = pathBin || pathHasBin(c)
+	u, wrapped, err := unwrapCall(c)
+	if err != nil {
+		return xerrors.Wrapf(errCollect, "%s: %v", strings.Join(c.Words, " "), err)
+	}
+	if slices.Contains(wrapped, "env") {
+		n.Names["env"] = true
+	}
+	if len(u.Words) == 0 {
+		return nil
+	}
+	c = u
+	pathBin = pathBin || pathHasBin(c)
 	name := c.Name()
 	switch {
 	case name == "":
 		return xerrors.Wrapf(errCollect, "起動の名前が字面で決まりません: %s", strings.Join(c.Words, " "))
 	case slices.Contains(unreadableBuiltins, name):
 		return xerrors.Wrapf(errCollect, "%s の中身は読めません: %s", name, strings.Join(c.Words, " "))
-	case name == "exec":
-		if len(c.Words) < 2 {
-			return nil
-		}
-		return collectCall(shCall{Words: c.Words[1:], Literal: c.Literal[1:], Prefix: c.Prefix[1:], Params: c.Params[1:], Assigns: c.Assigns, AssignPrefix: c.AssignPrefix, Line: c.Line}, n, pathBin)
 	case name == "trap":
 		// trap の本文は後で実行される（後始末の rm など）。字面で決まる本文を、起動として読む。
 		if len(c.Words) < 2 || c.Words[1] == "-" || strings.HasPrefix(c.Words[1], "-") {
@@ -107,22 +114,6 @@ func collectCall(c shCall, n *needs, pathBin bool) error {
 		return collectCalls(calls, nil, n)
 	case slices.Contains(shellBuiltins, name):
 		return nil
-	case name == "env":
-		// env [option]... [VAR=値]... <コマンド> の、後ろのコマンドを起動として読む。option は -i と、字面で決まらない語
-		// （$(env | sed ... -u X) のように、展開して -u の並びになるもの）を読み飛ばす。字面で決まらない語の中の起動は、
-		// 構文木の走査が別に集める。コマンドそのものは字面で決まらなければ落ちる（collectCall の名前の判定）。
-		n.Names[name] = true
-		i := 1
-		for i < len(c.Words) && (!c.Literal[i] || c.Words[i] == "-i" || makeVarAssign.MatchString(c.Words[i]) || makeVarAssign.MatchString(c.Prefix[i])) {
-			i++
-		}
-		if i < len(c.Words) && strings.HasPrefix(c.Words[i], "-") {
-			return xerrors.Wrapf(errCollect, "env の option %s は読めません: %s", c.Words[i], strings.Join(c.Words, " "))
-		}
-		if i == len(c.Words) {
-			return nil
-		}
-		return collectCall(shCall{Words: c.Words[i:], Literal: c.Literal[i:], Prefix: c.Prefix[i:], Params: c.Params[i:], Assigns: c.Assigns, AssignPrefix: c.AssignPrefix, Line: c.Line}, n, pathBin)
 	case name == "sh" || name == "bash":
 		return collectShC(c, n, pathBin)
 	case strings.Contains(name, "/"):
@@ -237,6 +228,7 @@ func (p *positional) bind(c shCall) shCall {
 }
 
 func (c *shCall) add(w string, lit bool, param string) {
+	c.Subst = append(c.Subst, false)
 	c.Words = append(c.Words, w)
 	c.Literal = append(c.Literal, lit)
 	if lit {

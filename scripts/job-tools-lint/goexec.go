@@ -109,7 +109,10 @@ type goProgram struct {
 	prog       *ssa.Program
 	mains      map[string]*ssa.Package
 	fieldFuncs map[string][]funcVal
-	module     []*ssa.Function
+	// fieldUnknown は、解けない値（引数で受けた関数など）が入りうる field です。その field の読み出しは、既知の候補が
+	// あっても解けない関数値として扱い、signature の合う全部の関数を辿らせる。
+	fieldUnknown map[string]bool
+	module       []*ssa.Function
 	// bySig は、module の関数（無名関数を含む）を、受け手を除いた signature で引く対応です。解けない関数値の呼び出しは、
 	// signature の合う全部の関数を辿る（取りこぼさない過大近似）。
 	bySig map[string][]*ssa.Function
@@ -148,7 +151,7 @@ func loadGoProgram(dir string, tools []string) (*goProgram, error) {
 	}
 	prog, ssaPkgs := ssautil.AllPackages(pkgs, ssa.InstantiateGenerics)
 	prog.Build()
-	g := &goProgram{prog: prog, mains: map[string]*ssa.Package{}, fieldFuncs: map[string][]funcVal{}, callMemo: map[string]absVal{}}
+	g := &goProgram{prog: prog, mains: map[string]*ssa.Package{}, fieldFuncs: map[string][]funcVal{}, fieldUnknown: map[string]bool{}, callMemo: map[string]absVal{}}
 	for i, p := range pkgs {
 		if ssaPkgs[i] == nil || p.Name != "main" {
 			return nil, xerrors.Wrapf(errGoExec, "%s は main package ではありません", p.PkgPath)
@@ -206,11 +209,12 @@ func (g *goProgram) indexFieldFuncs() {
 				if _, isFunc := st.Val.Type().Underlying().(*types.Signature); !isFunc {
 					continue
 				}
+				k := fieldKey(fa.X.Type(), fa.Field)
 				v := ev.eval(st.Val)
 				if v.unknown || len(v.funcs) == 0 {
+					g.fieldUnknown[k] = true
 					continue
 				}
-				k := fieldKey(fa.X.Type(), fa.Field)
 				g.fieldFuncs[k] = append(g.fieldFuncs[k], v.funcs...)
 			}
 		}
@@ -410,6 +414,9 @@ func (e *evaluator) evalUnOp(x *ssa.UnOp) absVal {
 // fieldFuncsOf は、func 型の field の読み出しを、その field に入れられうる関数値の集合に解きます。
 func (e *evaluator) fieldFuncsOf(t types.Type, idx int, ft types.Type) absVal {
 	if _, ok := ft.Underlying().(*types.Signature); !ok {
+		return unknownVal
+	}
+	if e.g.fieldUnknown[fieldKey(t, idx)] {
 		return unknownVal
 	}
 	var fs []funcVal

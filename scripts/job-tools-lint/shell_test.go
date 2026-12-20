@@ -149,3 +149,100 @@ func Test_wordParam(t *testing.T) {
 		})
 	}
 }
+
+func call0(t *testing.T, src string) shCall {
+	t.Helper()
+	cs, err := parseCalls(src)
+	require.NoError(t, err)
+	require.NotEmpty(t, cs)
+	return cs[0]
+}
+
+func Test_unwrapCall(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		cases := map[string]struct {
+			src     string
+			want    []string
+			wrapped []string
+		}{
+			"exec":                {"exec make a", []string{"make", "a"}, []string{"exec"}},
+			"command":             {"command typos -q", []string{"typos", "-q"}, []string{"command"}},
+			"command -v は外さない":    {"command -v typos", []string{"command", "-v", "typos"}, nil},
+			"env の代入と -i":         {"env -i A=1 go test", []string{"go", "test"}, []string{"env"}},
+			"env のコマンド置換は option": {"env $(env | sed -n 's/x/-u y/p') B=\"$c\" terraform", []string{"terraform"}, []string{"env"}},
+			"重ねた前置き":              {"exec env A=1 command opa", []string{"opa"}, []string{"exec", "env", "command"}},
+			"前置きの無い起動":            {"opa test", []string{"opa", "test"}, nil},
+		}
+		for name, tc := range cases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				got, wrapped, err := unwrapCall(call0(t, tc.src))
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got.Words)
+				assert.Equal(t, tc.wrapped, wrapped)
+			})
+		}
+
+		t.Run("env だけならコマンドは無い", func(t *testing.T) {
+			t.Parallel()
+			got, _, err := unwrapCall(call0(t, "env A=1"))
+			require.NoError(t, err)
+			assert.Empty(t, got.Words)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		for name, src := range map[string]string{
+			"env の変数の語は決まらない":  `env "$tool" x`,
+			"env の読めない option": "env -u A x",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				_, _, err := unwrapCall(call0(t, src))
+				require.ErrorIs(t, err, errShell)
+			})
+		}
+	})
+}
+
+func Test_isCmdSubst(t *testing.T) {
+	t.Parallel()
+	assert.True(t, isCmdSubst(firstWord(t, "x $(y)", 1).Parts[0]))
+	assert.False(t, isCmdSubst(firstWord(t, "x $y", 1).Parts[0]))
+}
+
+func Test_shCall_from(t *testing.T) {
+	t.Parallel()
+	c := call0(t, "A=1 exec make a")
+	got := c.from(1)
+	assert.Equal(t, []string{"make", "a"}, got.Words)
+	assert.Equal(t, map[string]string{"A": "1"}, got.Assigns, "前置きの代入は引き継ぐ")
+	assert.Len(t, got.Subst, 2)
+	short := shCall{Words: []string{"a", "b"}, Literal: []bool{true, true}, Prefix: []string{"a", "b"}, Params: []string{"", ""}}
+	assert.Len(t, short.from(1).Subst, 1, "Subst を持たない起動でも長さを揃える")
+}
+
+func Test_queryWords(t *testing.T) {
+	t.Parallel()
+	got, ok := queryWords("mise where github:a/b 2>/dev/null")
+	assert.True(t, ok)
+	assert.Equal(t, []string{"mise", "where", "github:a/b"}, got)
+	for name, src := range map[string]string{
+		"パイプ":       "mise where a | tee x",
+		"列":         "mise where a; date",
+		"ほかのリダイレクト": "mise where a > out",
+		"字面で決まらない語": "mise where $x",
+		"代入":        "A=1 mise where a",
+		"コマンド置換を含む": "mise where $(date)",
+		"読めない":      "mise where 'a",
+		"2つの文":      "a\nb",
+		"背景":        "mise where a &",
+	} {
+		_, ok := queryWords(src)
+		assert.False(t, ok, name)
+	}
+}

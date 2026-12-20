@@ -53,10 +53,13 @@ type dynamicDecl struct {
 	Reason string `json:"reason"`
 }
 
+// exclusionDecl は、道具とサブコマンドの起動で、関数 At の中の起動の名前 Name を、過大近似として要求から外します。関数で
+// 名指すので、同じ名前をほかの関数が起動するようになれば、除外に隠れない。
 type exclusionDecl struct {
 	Tool   string `json:"tool"`
 	Sub    string `json:"sub"`
 	Name   string `json:"name"`
+	At     string `json:"at"`
 	Reason string `json:"reason"`
 }
 
@@ -108,10 +111,10 @@ func readDecl(raw []byte) (*decl, error) {
 	}
 	seenEx := map[string]bool{}
 	for _, x := range d.Exclusions {
-		if x.Tool == "" || x.Name == "" || strings.TrimSpace(x.Reason) == "" {
-			return nil, xerrors.Wrapf(errDecl, "exclusions の項目に tool・name・reason のどれかがありません: %+v", x)
+		if x.Tool == "" || x.Name == "" || x.At == "" || strings.TrimSpace(x.Reason) == "" {
+			return nil, xerrors.Wrapf(errDecl, "exclusions の項目に tool・name・at・reason のどれかがありません: %+v", x)
 		}
-		k := x.Tool + " " + x.Sub + " " + x.Name
+		k := x.Tool + " " + x.Sub + " " + x.Name + " " + x.At
 		if seenEx[k] {
 			return nil, xerrors.Wrapf(errDecl, "exclusions の %s が重複しています", k)
 		}

@@ -10,7 +10,7 @@ import (
 const declOK = `{
 	"commands": {"git": {"from": "runner"}, "go": {"from": "go"}, "opa": {"from": "mise:aqua:open-policy-agent/opa"}, "p": {"from": "built"}},
 	"dynamic": [{"at": "t.f", "runs": "tool:x", "reason": "r"}, {"at": "t.g", "runs": "name:aws", "reason": "r"}],
-	"exclusions": [{"tool": "t", "sub": "s", "name": "opa", "reason": "r"}]
+	"exclusions": [{"tool": "t", "sub": "s", "name": "opa", "at": "t.command", "reason": "r"}]
 }`
 
 func Test_readDecl(t *testing.T) {
@@ -38,8 +38,9 @@ func Test_readDecl(t *testing.T) {
 			"dynamic の reason が空":    `{"commands": {"git": {"from": "runner"}}, "dynamic": [{"at": "f", "runs": "self", "reason": " "}]}`,
 			"dynamic の at が重複":       `{"commands": {"git": {"from": "runner"}}, "dynamic": [{"at": "f", "runs": "self", "reason": "r"}, {"at": "f", "runs": "make", "reason": "r"}]}`,
 			"dynamic の runs が知らない":   `{"commands": {"git": {"from": "runner"}}, "dynamic": [{"at": "f", "runs": "tool:", "reason": "r"}]}`,
-			"exclusions の reason が空": `{"commands": {"git": {"from": "runner"}}, "exclusions": [{"tool": "t", "name": "n", "reason": ""}]}`,
-			"exclusions が重複":         `{"commands": {"git": {"from": "runner"}}, "exclusions": [{"tool": "t", "name": "n", "reason": "r"}, {"tool": "t", "name": "n", "reason": "r"}]}`,
+			"exclusions の reason が空": `{"commands": {"git": {"from": "runner"}}, "exclusions": [{"tool": "t", "name": "n", "at": "f", "reason": ""}]}`,
+			"exclusions の at が無い":    `{"commands": {"git": {"from": "runner"}}, "exclusions": [{"tool": "t", "name": "n", "reason": "r"}]}`,
+			"exclusions が重複":         `{"commands": {"git": {"from": "runner"}}, "exclusions": [{"tool": "t", "name": "n", "at": "f", "reason": "r"}, {"tool": "t", "name": "n", "at": "f", "reason": "r"}]}`,
 		}
 		for name, src := range cases {
 			t.Run(name, func(t *testing.T) {

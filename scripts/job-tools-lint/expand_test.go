@@ -18,7 +18,14 @@ func TestMain(m *testing.M) {
 	if rec := os.Getenv(recordEnv); rec != "" {
 		os.Exit(recordMain(os.Args[1:], rec, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if fixtureDir != "" {
+		if root, err := os.OpenRoot(filepath.Dir(fixtureDir)); err == nil {
+			_ = root.RemoveAll(filepath.Base(fixtureDir))
+			_ = root.Close()
+		}
+	}
+	os.Exit(code)
 }
 
 // testExpander は、dir を木として、PATH の make とこのテストのバイナリで expander を作ります。
@@ -108,17 +115,39 @@ b:
 		e := testExpander(t, writeMakefile(t, "a:\n\t@true\n"))
 		_, err := e.expand(context.Background(), makeInvocation{Args: []string{"missing"}})
 		require.ErrorIs(t, err, errExpand, "無い入口")
+
+		// G204 の抑止の理由と記録の役の前提を守る: 展開を制御する変数を workflow から渡せば、make を起動せずに落とす。
+		dir := writeMakefile(t, "a:\n\t@touch ran\n")
+		e = testExpander(t, dir)
+		for _, inv := range []makeInvocation{
+			{Args: []string{"a", "SHELL=/bin/sh"}},
+			{Args: []string{"a", ".SHELLFLAGS=-ec"}},
+			{Args: []string{"a"}, Env: map[string]string{"PATH": "/usr/bin"}},
+			{Args: []string{"a"}, Env: map[string]string{"MAKEFLAGS": "-B"}},
+			{Args: []string{"a"}, Env: map[string]string{recordEnv: "/x"}},
+		} {
+			_, err := e.expand(context.Background(), inv)
+			require.ErrorIs(t, err, errExpand, "%v", inv)
+		}
+		assert.NoFileExists(t, filepath.Join(dir, "ran"))
 	})
 }
 
 func Test_joinRecipeLines(t *testing.T) {
 	t.Parallel()
-	got := joinRecipeLines("a b \\\n c\n\nd\n")
+	got, err := joinRecipeLines("a b \\\n c\n\nd\n")
+	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.Equal(t, []string{"a", "b", "c"}, strings.Fields(got[0]))
 	assert.Equal(t, "d", got[1])
-	assert.Equal(t, []string{"tail"}, joinRecipeLines("tail\\"), "最後の継続")
-	assert.Empty(t, joinRecipeLines(""))
+	got, err = joinRecipeLines("tail\\")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tail"}, got, "最後の継続")
+	got, err = joinRecipeLines("")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	_, err = joinRecipeLines(strings.Repeat("x", 17*1024*1024))
+	require.Error(t, err, "読み切れない行は、後ろの recipe を黙って捨てずに誤りにする")
 }
 
 func Test_splitRecords(t *testing.T) {
@@ -150,4 +179,11 @@ func Test_queryAnswer(t *testing.T) {
 	assert.Equal(t, "/job-tools-lint/mise-where/github:a_b", v)
 	_, ok = queryAnswer("git symbolic-ref HEAD")
 	assert.False(t, ok, "一覧の外は値を返さない（collectQuery が判定する）")
+}
+
+func Test_checkReserved(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, checkReserved(makeInvocation{Args: []string{"-k", "a", "V=1"}, Env: map[string]string{"RUNNER_MODE": "host"}}))
+	require.ErrorIs(t, checkReserved(makeInvocation{Args: []string{"MAKE=x"}}), errExpand)
+	require.ErrorIs(t, checkReserved(makeInvocation{Env: map[string]string{"HOME": "/h"}}), errExpand)
 }

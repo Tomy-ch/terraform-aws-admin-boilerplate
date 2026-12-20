@@ -141,7 +141,7 @@
     {
       "at": "tf-local.liveToolCommand",
       "runs": "tool:bootstrap-check",
-      "reason": "make が tmp/bin にビルドした bootstrap-check を絶対パスで起動する"
+      "reason": "指定の版の木からビルドした bootstrap-check を、作業ディレクトリの固定名（filepath.Join(dir, liveBin)）で起動する"
     },
     {
       "at": "tf-local.liveDriftCommand",
@@ -159,108 +159,126 @@
       "tool": "secret-scan",
       "sub": "gitleaks-range",
       "name": "trivy",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "gitleaks-range",
       "name": "trufflehog",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "gitleaks-line",
       "name": "trivy",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "gitleaks-line",
       "name": "trufflehog",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "gitleaks-history",
       "name": "trivy",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "gitleaks-history",
       "name": "trufflehog",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、gitleaks の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "trufflehog-range",
       "name": "gitleaks",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "trufflehog-range",
       "name": "trivy",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "trufflehog-line",
       "name": "gitleaks",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "trufflehog-line",
       "name": "trivy",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "trufflehog-history",
       "name": "gitleaks",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "trufflehog-history",
       "name": "trivy",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、trufflehog の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "trivy",
       "name": "gitleaks",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、trivy の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "secret-scan",
       "sub": "trivy",
       "name": "trufflehog",
+      "at": "secret-scan.command",
       "reason": "command の段の switch は、trivy の段と git の段だけに入る。段を表の値から引くので、導出は全部の段を辿る"
     },
     {
       "tool": "iac-scan",
       "sub": "checkov",
       "name": "trivy",
+      "at": "iac-scan.command",
       "reason": "command の段の switch は、docker compose の段だけに入る（trivy-config の段は trivy-config のサブコマンドだけ）。段を closure の自由変数で渡すので、導出は全部の段を辿る"
     },
     {
       "tool": "iac-scan",
       "sub": "kics",
       "name": "trivy",
+      "at": "iac-scan.command",
       "reason": "command の段の switch は、docker compose の段だけに入る（trivy-config の段は trivy-config のサブコマンドだけ）。段を closure の自由変数で渡すので、導出は全部の段を辿る"
     },
     {
       "tool": "iac-scan",
       "sub": "semgrep",
       "name": "trivy",
+      "at": "iac-scan.command",
       "reason": "command の段の switch は、docker compose の段だけに入る（trivy-config の段は trivy-config のサブコマンドだけ）。段を closure の自由変数で渡すので、導出は全部の段を辿る"
     },
     {
       "tool": "tf-gates",
       "sub": "fmt",
       "name": "tflint",
+      "at": "tf-gates.command",
       "reason": "command の段の switch は、terraform の段だけに入る（tflint の段は lint だけ）。段を closure の自由変数で渡すので、導出は全部の段を辿る"
     }
   ]

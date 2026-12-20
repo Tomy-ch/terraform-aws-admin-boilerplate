@@ -40,6 +40,16 @@ func Test_stepMakes(t *testing.T) {
 			assert.Equal(t, 12, m.Line)
 		})
 
+		t.Run("env・command・exec の後ろの make を読む", func(t *testing.T) {
+			t.Parallel()
+			ms, err := stepMakes(point("env A=1 make a\ncommand make b\nexec make c", false, nil))
+			require.NoError(t, err)
+			require.Len(t, ms, 3)
+			assert.Equal(t, "1", ms[0].Inv.Env["A"], "env の代入は make の env")
+			assert.Equal(t, []string{"b"}, ms[1].Goals)
+			assert.Equal(t, []string{"c"}, ms[2].Goals)
+		})
+
 		t.Run("make の無い本文は0件", func(t *testing.T) {
 			t.Parallel()
 			ms, err := stepMakes(point("echo make x", false, nil))
@@ -56,13 +66,16 @@ func Test_stepMakes(t *testing.T) {
 			"-f は読めない": "make -f x y",
 			// G204 の抑止の理由が言う「option は閉じた一覧で読む」を固定する。一覧の外の option は、Makefile を
 			// 変えないものでも拒む。
-			"一覧の外の -j":      "make -j4 y",
-			"一覧の外の -n":      "make -n y",
-			"一覧の外の --eval":  "make --eval=x y",
-			"入口が無い":         "make RUNNER_MODE=host",
-			"前置きの値が決まらない":   `X="$y" make a`,
-			"読めない引数":        "make a@b",
-			"shell として読めない": "make a 'b",
+			"一覧の外の -j":          "make -j4 y",
+			"一覧の外の -n":          "make -n y",
+			"一覧の外の --eval":      "make --eval=x y",
+			"読めない前置きの引数の make":  "sudo make y",
+			"timeout の引数の make": "timeout 60 make y",
+			"env の語が決まらない":      `env "$x" make y`,
+			"入口が無い":             "make RUNNER_MODE=host",
+			"前置きの値が決まらない":       `X="$y" make a`,
+			"読めない引数":            "make a@b",
+			"shell として読めない":     "make a 'b",
 		}
 		for name, src := range cases {
 			t.Run(name, func(t *testing.T) {

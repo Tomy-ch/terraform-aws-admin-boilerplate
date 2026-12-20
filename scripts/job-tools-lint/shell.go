@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -18,7 +19,9 @@ type shCall struct {
 	// Prefix[i] は、Words[i] の先頭の、字面で決まる部分です（Literal[i] なら Words[i] と同じ）。
 	Prefix []string
 	// Params[i] は、Words[i] がちょうど1つの位置引数か特殊な引数（$0・$1・"$@" など）なら、その名前です。
-	Params  []string
+	Params []string
+	// Subst[i] は、Words[i] が引用の無い1つのコマンド置換（$(...)）かを表します。展開の結果は語に分かれる。
+	Subst   []bool
 	Assigns map[string]string
 	// AssignPrefix は、Assigns の値の先頭の、字面で決まる部分です（PATH="/x/tmp/bin:$PATH" の /x/tmp/bin:）。
 	AssignPrefix map[string]string
@@ -53,6 +56,7 @@ func parseCalls(src string) ([]shCall, error) {
 			c.Literal = append(c.Literal, lit)
 			c.Prefix = append(c.Prefix, wordPrefix(w))
 			c.Params = append(c.Params, wordParam(w))
+			c.Subst = append(c.Subst, len(w.Parts) == 1 && isCmdSubst(w.Parts[0]))
 		}
 		for _, a := range ce.Assigns {
 			if c.Assigns == nil {
@@ -168,4 +172,117 @@ func wordParam(w *syntax.Word) string {
 		return v
 	}
 	return ""
+}
+
+func isCmdSubst(p syntax.WordPart) bool {
+	_, ok := p.(*syntax.CmdSubst)
+	return ok
+}
+
+// from は、i 番目の語から後ろを、同じ前置きの代入の起動にします。
+func (c shCall) from(i int) shCall {
+	out := shCall{Assigns: c.Assigns, AssignPrefix: c.AssignPrefix, Line: c.Line}
+	out.Words = c.Words[i:]
+	out.Literal = c.Literal[i:]
+	out.Prefix = c.Prefix[i:]
+	out.Params = c.Params[i:]
+	if len(c.Subst) >= len(c.Words) {
+		out.Subst = c.Subst[i:]
+	} else {
+		out.Subst = make([]bool, len(out.Words))
+	}
+	return out
+}
+
+// envAssign は、env の引数の NAME=値 の形です。
+var envAssign = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// unwrapCall は、後ろのコマンドを起動する前置き（exec・command・env）を外した起動を返します。wrapped は、外した前置きの
+// 名前です（env は env 自身の起動の要求になる）。command -v などの問い合わせの形は外さない。env の字面で決まらない語は、
+// 引用の無いコマンド置換（$(env | sed ...) が -u の並びに展開する形）だけを option として読み飛ばし、ほかは落とす。
+func unwrapCall(c shCall) (out shCall, wrapped []string, err error) {
+	for {
+		switch c.Name() {
+		case "exec":
+			if len(c.Words) < 2 {
+				return c, wrapped, nil
+			}
+			wrapped = append(wrapped, "exec")
+			c = c.from(1)
+		case "command":
+			if len(c.Words) < 2 || strings.HasPrefix(c.Words[1], "-") {
+				return c, wrapped, nil
+			}
+			wrapped = append(wrapped, "command")
+			c = c.from(1)
+		case "env":
+			wrapped = append(wrapped, "env")
+			assigns, prefixes := map[string]string{}, map[string]string{}
+			for k, v := range c.Assigns {
+				assigns[k], prefixes[k] = v, c.AssignPrefix[k]
+			}
+			i := 1
+			for i < len(c.Words) {
+				switch {
+				case !c.Literal[i] && i < len(c.Subst) && c.Subst[i]:
+				case !c.Literal[i] && envAssign.MatchString(c.Prefix[i]):
+					name, prefix, _ := strings.Cut(c.Prefix[i], "=")
+					assigns[name], prefixes[name] = dynamicValue, prefix
+				case !c.Literal[i]:
+					return c, wrapped, xerrors.Wrapf(errShell, "env の語 %d が、option・代入・コマンドのどれか字面で決まりません", i)
+				case envAssign.MatchString(c.Words[i]):
+					name, value, _ := strings.Cut(c.Words[i], "=")
+					assigns[name], prefixes[name] = value, value
+				case c.Words[i] == "-i":
+				case strings.HasPrefix(c.Words[i], "-"):
+					return c, wrapped, xerrors.Wrapf(errShell, "env の option %s は読めません", c.Words[i])
+				default:
+					goto done
+				}
+				i++
+			}
+		done:
+			if i == len(c.Words) {
+				return shCall{}, wrapped, nil
+			}
+			c = c.from(i)
+			c.Assigns, c.AssignPrefix = assigns, prefixes
+		default:
+			return c, wrapped, nil
+		}
+	}
+}
+
+// queryWords は、$(shell ...) の問い合わせが、1つの単純な起動（パイプ・列・置換を持たず、語がすべて字面で決まり、
+// リダイレクトは 2>/dev/null だけ）なら、その語を返します。記録の役と収集の側が同じ判定を使う。
+func queryWords(cmd string) ([]string, bool) {
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+	if err != nil || len(f.Stmts) != 1 {
+		return nil, false
+	}
+	st := f.Stmts[0]
+	if st.Negated || st.Background || st.Coprocess {
+		return nil, false
+	}
+	for _, r := range st.Redirs {
+		if r.N == nil || r.N.Value != "2" || r.Op != syntax.RdrOut || r.Word == nil {
+			return nil, false
+		}
+		if w, ok := wordLiteral(r.Word); !ok || w != "/dev/null" {
+			return nil, false
+		}
+	}
+	ce, ok := st.Cmd.(*syntax.CallExpr)
+	if !ok || len(ce.Assigns) > 0 || len(ce.Args) == 0 {
+		return nil, false
+	}
+	words := make([]string, 0, len(ce.Args))
+	for _, w := range ce.Args {
+		v, ok := wordLiteral(w)
+		if !ok || strings.Contains(v, "$PWD") {
+			return nil, false
+		}
+		words = append(words, v)
+	}
+	return words, true
 }

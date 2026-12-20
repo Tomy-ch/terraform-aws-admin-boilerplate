@@ -112,16 +112,24 @@ func (c *checker) goNeeds(k toolKey, depth int) (map[string]bool, error) {
 			if n == "" || strings.Contains(n, "/") {
 				continue // 空の名前は起動できず、/ を含む名前は PATH を探さない
 			}
+			if i, ok := c.exclusionFor(k, n, s.Fn); ok {
+				c.usedEx[i] = true
+				continue
+			}
 			out[n] = true
 		}
 	}
+	return out, nil
+}
+
+// exclusionFor は、道具とサブコマンド k の、関数 fn の中の起動の名前 name を外す除外の位置を返します。
+func (c *checker) exclusionFor(k toolKey, name, fn string) (int, bool) {
 	for i, x := range c.d.Exclusions {
-		if x.Tool == k.Tool && x.Sub == k.Sub && out[x.Name] {
-			delete(out, x.Name)
-			c.usedEx[i] = true
+		if x.Tool == k.Tool && x.Sub == k.Sub && x.Name == name && x.At == fn {
+			return i, true
 		}
 	}
-	return out, nil
+	return 0, false
 }
 
 func (c *checker) dynamicFor(fn string) (int, bool) {
@@ -218,7 +226,7 @@ func (c *checker) stale() []string {
 	var out []string
 	for i, x := range c.d.Exclusions {
 		if !c.usedEx[i] {
-			out = append(out, fmt.Sprintf("exclusions: %s %s の %s は導出に出ません", x.Tool, x.Sub, x.Name))
+			out = append(out, fmt.Sprintf("exclusions: %s %s の %s（%s）は導出に出ません", x.Tool, x.Sub, x.Name, x.At))
 		}
 	}
 	for i, x := range c.d.Dynamic {

@@ -19,6 +19,9 @@ var (
 	makeGoal      = regexp.MustCompile(`^[A-Za-z0-9_.%/-]+$`)
 )
 
+// displayCommands は、引数の make を起動ではなく文字として扱うコマンドです。
+var displayCommands = []string{"echo", "printf"}
+
 // dynamicArg は、字面で決まらない変数の値の代わりに置く記号の接頭辞です。
 const dynamicArg = "job-tools-lint-dynamic-"
 
@@ -52,12 +55,20 @@ func stepMakes(p runPoint) ([]stepMake, error) {
 		return nil, xerrors.Wrapf(errMakeArgs, "%s:%d: %v", p.Job.File, p.Step.RunLine, err)
 	}
 	var out []stepMake
-	for _, c := range calls {
+	for _, raw := range calls {
+		line := runLine(p.Step, raw.Line)
+		where := func() string { return p.Job.File + ":" + strconv.Itoa(line) }
+		c, _, err := unwrapCall(raw)
+		if err != nil {
+			return nil, xerrors.Wrapf(errMakeArgs, "%s: %v", where(), err)
+		}
 		if c.Name() != "make" {
+			// make を、読めない前置き（sudo・timeout・xargs など）の引数として起動する形は、検査から黙って外さずに落とす。
+			if !slices.Contains(displayCommands, raw.Name()) && slices.Contains(raw.Words[1:], "make") {
+				return nil, xerrors.Wrapf(errMakeArgs, "%s: %s の引数の make は読めません", where(), raw.Name())
+			}
 			continue
 		}
-		line := runLine(p.Step, c.Line)
-		where := func() string { return p.Job.File + ":" + strconv.Itoa(line) }
 		inv := makeInvocation{Env: makeEnv(p.Env)}
 		for k, v := range c.Assigns {
 			if v == dynamicValue {

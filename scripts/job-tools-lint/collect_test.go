@@ -41,6 +41,7 @@ func Test_collectLine(t *testing.T) {
 			"tmp/bin の外のパス":    "./bin/x run",
 			"サブコマンドが決まらない":     `./tmp/bin/t "$sub"`,
 			"env の読めない option": "env -u X terraform",
+			"env の変数の語":        `env "$tool"`,
 		}
 		for name, line := range cases {
 			t.Run(name, func(t *testing.T) {
@@ -105,6 +106,12 @@ func Test_collectCall(t *testing.T) {
 		assert.True(t, n.Names["env"])
 		assert.True(t, n.Names["sed"], "置換の中の起動")
 		assert.True(t, n.GoTest)
+	})
+
+	t.Run("command の後ろを起動として読み、command -v は問い合わせ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[string]bool{"typos": true}, collect(t, "command typos").Names)
+		assert.Empty(t, collect(t, "command -v typos").Names)
 	})
 
 	t.Run("env だけでもよい", func(t *testing.T) {

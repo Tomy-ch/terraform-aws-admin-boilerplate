@@ -33,13 +33,18 @@ func Test_checker_goNeeds(t *testing.T) {
 	defer analyzeMu.Unlock()
 
 	t.Run("除外を引き、使った除外を印す", func(t *testing.T) {
-		d := &decl{Exclusions: []exclusionDecl{{Tool: "tool", Sub: "fmt", Name: "terraform", Reason: "r"}, {Tool: "tool", Sub: "fmt", Name: "opa", Reason: "r"}}}
+		d := &decl{Exclusions: []exclusionDecl{
+			{Tool: "tool", Sub: "fmt", Name: "terraform", At: "tool.command", Reason: "r"},
+			{Tool: "tool", Sub: "fmt", Name: "opa", At: "tool.command", Reason: "r"},
+			{Tool: "tool", Sub: "fmt", Name: "terraform", At: "tool.other", Reason: "r"},
+		}}
 		c := fixtureChecker(t, d)
 		got, err := c.goNeeds(toolKey{Tool: "tool", Sub: "fmt"}, 0)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 		assert.True(t, c.usedEx[0])
 		assert.False(t, c.usedEx[1], "導出に出ない除外は使われない")
+		assert.False(t, c.usedEx[2], "ほかの関数の起動を名指す除外は使われない")
 	})
 
 	t.Run("名前を解けない起動は、dynamic で受ける", func(t *testing.T) {
@@ -79,6 +84,18 @@ func Test_checker_goNeeds(t *testing.T) {
 		_, err := c.goNeeds(toolKey{Tool: "tool", Sub: "fmt"}, maxDepth+1)
 		require.ErrorIs(t, err, errGoExec)
 	})
+}
+
+func Test_checker_exclusionFor(t *testing.T) {
+	t.Parallel()
+	c := newChecker(&decl{Exclusions: []exclusionDecl{{Tool: "t", Sub: "s", Name: "n", At: "t.f"}}}, nil, nil)
+	i, ok := c.exclusionFor(toolKey{Tool: "t", Sub: "s"}, "n", "t.f")
+	assert.True(t, ok)
+	assert.Zero(t, i)
+	_, ok = c.exclusionFor(toolKey{Tool: "t", Sub: "s"}, "n", "t.g")
+	assert.False(t, ok, "関数が違う")
+	_, ok = c.exclusionFor(toolKey{Tool: "t"}, "n", "t.f")
+	assert.False(t, ok, "サブコマンドが違う")
 }
 
 func Test_checker_dynamicFor(t *testing.T) {

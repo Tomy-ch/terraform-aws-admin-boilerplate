@@ -14,8 +14,8 @@ import (
 )
 
 const e2eMakefile = `include .makefiles/x.mk
-fmt:
-	@sh -c 'set -eu; mkdir -p tmp/bin; go -C scripts build -o "$$PWD/tmp/bin/tool" ./tool; exec "./tmp/bin/tool" fmt'
+fmt mixed dyn:
+	@sh -c 'set -eu; mkdir -p tmp/bin; go -C scripts build -o "$$PWD/tmp/bin/tool" ./tool; exec "./tmp/bin/tool" $@'
 `
 
 func e2eWorkflow(tools string) string {
@@ -93,9 +93,40 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "terraform（tool fmt）")
 		})
 
+		// 退化した入力: 既知と解けない値が混ざる関数値の先の起動（opa）を供給しない job は、過大近似で落ちる。
+		t.Run("解けない関数値の先の道具が tools に無い", func(t *testing.T) {
+			t.Parallel()
+			wf := strings.Replace(e2eWorkflow("go aqua:hashicorp/terraform"), "make fmt", "make mixed", 1)
+			d := strings.Replace(e2eDecl, `"go": {"from": "go"}`, `"go": {"from": "go"}, "opa": {"from": "mise:aqua:open-policy-agent/opa"}, "git": {"from": "runner"}, "docker": {"from": "runner"}, "tflint": {"from": "mise:aqua:terraform-linters/tflint"}, "aws": {"from": "mise:aqua:aws/aws-cli"}`, 1)
+			var out bytes.Buffer
+			err := run(context.Background(), e2eEnv(t, e2eRepo(t, wf, d)), &out)
+			require.ErrorIs(t, err, errViolations)
+			assert.Contains(t, out.String(), "opa（tool mixed）")
+		})
+
+		t.Run("名前を解けない起動が dynamic に無ければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			wf := strings.Replace(e2eWorkflow("go aqua:hashicorp/terraform"), "make fmt", "make dyn", 1)
+			err := run(context.Background(), e2eEnv(t, e2eRepo(t, wf, e2eDecl)), &bytes.Buffer{})
+			require.ErrorIs(t, err, errDynMissing)
+		})
+
+		// 1つの job が読めない make の起動を持てば、ほかの job が正常でも、黙って外さずに落ちる。
+		t.Run("読めない make の起動の job は、正常な job と同居しても落ちる", func(t *testing.T) {
+			t.Parallel()
+			wf := e2eWorkflow("go aqua:hashicorp/terraform") + lines(
+				"  wrapped:",
+				"    runs-on: ubuntu-24.04",
+				"    steps:",
+				"      - run: timeout 60 make fmt RUNNER_MODE=host",
+			)
+			err := run(context.Background(), e2eEnv(t, e2eRepo(t, wf, e2eDecl)), &bytes.Buffer{})
+			require.ErrorIs(t, err, errMakeArgs)
+		})
+
 		t.Run("古い除外は落ちる", func(t *testing.T) {
 			t.Parallel()
-			stale := strings.Replace(e2eDecl, "\n}", `, "exclusions": [{"tool": "tool", "sub": "fmt", "name": "opa", "reason": "fmt の導出に出ない"}]`+"\n}", 1)
+			stale := strings.Replace(e2eDecl, "\n}", `, "exclusions": [{"tool": "tool", "sub": "fmt", "name": "opa", "at": "tool.command", "reason": "fmt の導出に出ない"}]`+"\n}", 1)
 			repo := e2eRepo(t, e2eWorkflow("go aqua:hashicorp/terraform"), stale)
 			err := run(context.Background(), e2eEnv(t, repo), &bytes.Buffer{})
 			require.ErrorIs(t, err, errStale)

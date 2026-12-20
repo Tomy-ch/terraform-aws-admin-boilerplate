@@ -67,9 +67,22 @@ func run(args []string, r runner) int {
 	case "iface":
 		var s starter = gitStarter{}
 		s.Start()
+	case "mixed":
+		reg.f()
 	}
 	return 2
 }
+
+// hooks の field には、既知の関数（noop）と、引数で受けた関数（setHook）の両方が入る。
+type hooks struct{ f func() }
+
+var reg = hooks{f: noop}
+
+func noop() {}
+
+func setHook(f func()) { reg.f = f }
+
+func init() { setHook(hook.Opa) }
 
 func runAWS(bin string) {
 	f := func() { _, _ = exec.LookPath(bin) }
@@ -212,6 +225,13 @@ func Test_goProgram_analyze(t *testing.T) {
 		assert.False(t, got["other-leak"], "import の閉包の外")
 		assert.False(t, got["other-only"])
 		assert.NotEmpty(t, res.Unresolved, "解けない呼び出しの位置を返す")
+	})
+
+	// 退化した入力: 同じ field に既知の関数と解けない関数の両方が入る。既知の候補だけで閉じず、signature の合う全部の
+	// 関数を辿るので、解けない側の先の起動（opa）を取りこぼさない。
+	t.Run("既知と解けない値が混ざる field の先の起動を取りこぼさない", func(t *testing.T) {
+		got, _ := analyzeNames(t, "mixed")
+		assert.True(t, got["opa"])
 	})
 
 	t.Run("syscall.Exec は PATH を探さない", func(t *testing.T) {
