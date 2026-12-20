@@ -47,6 +47,8 @@ Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS F
 | EMR の block public access | リージョン | 有効。公開を許す port は 22 だけ | EMR.2 | - |
 | ECR の registry のスキャンの設定 | リージョン | 使うリージョンだけに置く。`ENHANCED`、規則1つ（`CONTINUOUS_SCAN`、filter `*`）（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md)） | ECR.1・Inspector.2 | `admin` |
 
+このリポジトリの開発に使う組織では、Inspector を止める間、ECR の registry のスキャンの設定を `BASIC` で宣言する（規則は同じ）。切り替えは `internal/registry-scanning/main.tf` の `inspector_on` で、organization-baseline の `inspector_on` と同じ値にする（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md) の「このリポジトリの運用」）。 <!-- sample:line -->
+
 service-linked role は、Config のものだけを持つ（[account-baseline/ADR-0103](docs/adr/0103-service-linked-roles-by-arn-reference.md)）。
 
 ## supported / unsupported
