@@ -18,6 +18,7 @@ Provider の `aws_ecr_registry_scanning_configuration` は、作成と更新で�
 ## Decision
 
 1. ECR の registry のスキャンの設定を `scan_type = "ENHANCED"` とし、規則を1つ置く。`scan_frequency = "CONTINUOUS_SCAN"`、filter は `*`（WILDCARD）とする。
+   このリポジトリの開発に使う組織では、Inspector を止める間は `scan_type` を `BASIC` にする（「このリポジトリの運用」）。規則は変えない。 <!-- sample:line -->
 2. 置くのは、管理アカウントの外の5つのアカウントの、使うリージョン（`modules/default-regions` の `used_by_partition`）とする。Inspector が有効な範囲と同じである。
 3. 既に在る設定を import しない。最初の apply は、宣言の値を PUT する。PUT の前の値は plan に出ないので、昇格の直前に、所有者が5つのアカウントの今の値を読む（`make setup-organization-baseline-inspector-member-status`）。宣言と違うアカウントが在れば、昇格を止める。違う値を宣言の値に揃えることは、取り込みではなく変更として、別に承認を得る。
 4. Inspector の有効化は持たない（account-baseline/ADR-0001 決定3）。新しいメンバーのアカウントでは、Inspector の ECR のスキャンが有効になった後に workload root を apply する。
@@ -66,6 +67,7 @@ Provider の `aws_ecr_registry_scanning_configuration` は、作成と更新で�
 ## 保証範囲
 
 - 保証すること: reference と5つのアカウントの workload root の plan で、この設定が使うリージョンのそれぞれにちょうど1つ在り、値が決定1 のとおりであること。BASIC への変更、規則の欠け、頻度と filter を変える変更、削除と置換を、plan の Policy が止めること。宣言と実際の値のずれが plan に出ること
+  - このリポジトリの開発に使う組織では、Inspector を止める間は、`ENHANCED` の代わりに `BASIC` であること（「このリポジトリの運用」） <!-- sample:line -->
 - 保証しないこと: repository が実際に継続スキャンされること。CI の apply の role が、値を変える PUT を通せること（最初の apply で分かるのは、同じ値の PUT が通ることまで）。所有者の読み取りから PUT までの間に変わった値（最初の apply が黙って宣言の値に揃える）。Inspector を無効にしてから有効にし直した後の値。組織の policy の下で、メンバーの主体が filter を狭められるか。Inspector の有効化の書き手が SCP の対象でないこと
 
 ## 検証方法
@@ -79,6 +81,21 @@ Provider の `aws_ecr_registry_scanning_configuration` は、作成と更新で�
 - 5つのアカウントの workload root の apply の role に、この設定の読み書きが要る（deployment-identity/ADR-0201 決定13）
 - CI の egress の class `aws-baseline` に、使うリージョンの ECR の API の宛先が加わる。宛先は class の単位なので、管理アカウントの workload の job にも開く
 - 設定の削除は、同じ `ecr:PutRegistryScanningConfiguration` で BASIC に戻す。apply の role の権限では、作成と削除を分けられない
+
+<!-- sample:begin -->
+## このリポジトリの運用
+
+この節は、このリポジトリの開発に使う組織にだけ当たる。security-tooling/ADR-0401 の「このリポジトリの運用（公式推奨からの逸脱）」が Inspector を止める間、Inspector は ECR の registry のスキャンの設定を `BASIC` に変え、規則（`CONTINUOUS_SCAN`・`*`・`WILDCARD`）は残す（2026-12-20 の読み取り。5つのアカウントの使うリージョンのすべて）。決定1 の宣言のままでは、各アカウントの plan に `BASIC` から `ENHANCED` への変更が出る。
+
+1. `internal/registry-scanning/main.tf` の `inspector_on`（bool の literal）が `false` の間は、`scan_type = "BASIC"` を宣言する。規則は決定1 のまま。値は organization-baseline の `inspector_on` と同じにする。
+2. 止めるときは、管理アカウントの identity root（Inspector の policy）を先に、5つのアカウントの workload root を後に当てる。後の apply は、Inspector が書いた値と宣言が一致するので PUT しない。
+3. 戻すときも、管理アカウントの identity root を先に、5つのアカウントの workload root を後に当てる。Inspector が `ENHANCED` に戻さなかったアカウントでは、後の apply が `ENHANCED` を PUT する。
+4. 新しいメンバーのアカウントの workload root の最初の apply は、点検の間に行う（security-tooling/ADR-0401 の同じ節）。
+
+保証すること: `scan_type` が `inspector_on` の値と一致し、account-baseline と organization-baseline の `inspector_on` が同じ値であること（`internal/registry-scanning/tests/`）。`PLAN-RSC-02` が、使うリージョンのすべてで同じ `scan_type`（`ENHANCED` か `BASIC`）と決定1 の規則を受けること。
+
+保証しないこと: `BASIC` と `CONTINUOUS_SCAN` の組を ECR の API が PUT で受けること（ECR API Reference の RegistryScanningRule は、`BASIC` の頻度を `SCAN_ON_PUSH` とする。今の値は Inspector が書いたもので、宣言と一致する間は PUT しない）。止める順と戻す順を逆にした apply が通ること。戻した後に Inspector が `ENHANCED` に戻すこと。
+<!-- sample:end -->
 
 ## 見直し条件
 
