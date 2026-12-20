@@ -8,6 +8,14 @@ import (
 	"strings"
 	"time"
 
+	// sample:begin
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+
+	// sample:end
+
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -38,12 +46,22 @@ func readExportRegions(o options) ([]string, error) {
 		return nil, err
 	}
 
-	// count や for_each を持つ module は、置かれないことがあり、読んだ集合が書き出し先を置くリージョンと限らない。
+	// sample:replace-begin
+	// count や for_each を持つ module は、置かれないことがあり、読んだ集合が書き出し先を置くリージョンと限らない。count は、
+	// このリポジトリの開発に使う組織の切り替え（exportSwitchCount）の形だけを受ける。置かれるかは readExportOff が読む。
 	for _, meta := range []string{"count", "for_each"} {
-		if _, ok := module.Body.Attributes[meta]; ok {
+		if attr, ok := module.Body.Attributes[meta]; ok && (meta != "count" || !exportSwitchCount(attr)) {
 			return nil, xerrors.Wrap(errDeclShape, "module "+exportModule+" が "+meta+" を持ちます")
 		}
 	}
+	// sample:replace-with
+	// = // count や for_each を持つ module は、置かれないことがあり、読んだ集合が書き出し先を置くリージョンと限らない。
+	// = for _, meta := range []string{"count", "for_each"} {
+	// = 	if _, ok := module.Body.Attributes[meta]; ok {
+	// = 		return nil, xerrors.Wrap(errDeclShape, "module "+exportModule+" が "+meta+" を持ちます")
+	// = 	}
+	// = }
+	// sample:replace-end
 
 	source, err := literalString(module.Body.Attributes["source"])
 	if err != nil {
@@ -78,6 +96,65 @@ func readExportRegions(o options) ([]string, error) {
 
 	return out, nil
 }
+
+// sample:begin
+
+// exportSwitch は、export.tf の locals の、書き出し先の module を置くかの切り替え（このリポジトリの開発に使う組織が、有効化の
+// policy が GuardDuty を止める間は false にする。security-tooling/ADR-0104 の「このリポジトリの運用」）。
+const exportSwitch = "guardduty_export_on"
+
+// exportSwitchCount は、attr が count = local.guardduty_export_on ? 1 : 0 の字面か。
+func exportSwitchCount(attr *hclsyntax.Attribute) bool {
+	cond, ok := attr.Expr.(*hclsyntax.ConditionalExpr)
+	if !ok {
+		return false
+	}
+
+	ref, ok := cond.Condition.(*hclsyntax.ScopeTraversalExpr)
+	if !ok || len(ref.Traversal) != 2 || ref.Traversal.RootName() != "local" {
+		return false
+	}
+
+	if a, ok := ref.Traversal[1].(hcl.TraverseAttr); !ok || a.Name != exportSwitch {
+		return false
+	}
+
+	isNumber := func(e hclsyntax.Expression, n int64) bool {
+		lit, ok := e.(*hclsyntax.LiteralValueExpr)
+
+		return ok && lit.Val.Type() == cty.Number && lit.Val.Equals(cty.NumberIntVal(n)).True()
+	}
+
+	return isNumber(cond.TrueResult, 1) && isNumber(cond.FalseResult, 0)
+}
+
+// readExportOff は、export.tf の module finding_export が exportSwitchCount の count を持つことを求め、locals の
+// guardduty_export_on を readSampleSwitch で読み、false なら止める形（書き出し先を置かない）と読む。count が無いか、ほかの
+// 形なら errDeclShape。
+func readExportOff(o options) (bool, error) {
+	body, err := parseFile(o.readFile, path.Join(o.usecase, exportFile))
+	if err != nil {
+		return false, err
+	}
+
+	module, err := singleModule(body, exportModule)
+	if err != nil {
+		return false, err
+	}
+
+	if attr, ok := module.Body.Attributes["count"]; !ok || !exportSwitchCount(attr) {
+		return false, xerrors.Wrap(errDeclShape, "module "+exportModule+" の count が local."+exportSwitch+" ? 1 : 0 ではありません")
+	}
+
+	on, err := readSampleSwitch(body, exportSwitch)
+	if err != nil {
+		return false, err
+	}
+
+	return !on, nil
+}
+
+// sample:end
 
 type publishingDestination struct {
 	id             string
@@ -227,6 +304,13 @@ func checkFindingExport(o options, c *client, w io.Writer) error {
 		return err
 	}
 
+	// sample:begin
+	off, err := readExportOff(o)
+	if err != nil {
+		return err
+	}
+
+	// sample:end
 	r := newReport(w, "GuardDuty の finding の書き出し先（security のアカウント、"+strings.Join(regions, "・")+"）")
 
 	for _, region := range regions {
@@ -237,6 +321,21 @@ func checkFindingExport(o options, c *client, w io.Writer) error {
 			continue
 		}
 
+		// sample:begin
+		// 止める形では、使うリージョンのすべてで書き出し先が無いことを求め、detector の数は判定しない。
+		if off {
+			line := region + ": 書き出し先が無い（止める形）"
+			if len(s.destinations) > 0 {
+				line = fmt.Sprintf("%s: 書き出し先が %d 個（止める形では無いはず）", region, len(s.destinations))
+			}
+
+			r.check(len(s.destinations) == 0, line)
+			fmt.Fprintf(w, "  判定しない: GuardDuty の detector が %d 個\n", len(s.detectors))
+
+			continue
+		}
+
+		// sample:end
 		r.check(s.healthy(dest), describeExport(s, dest))
 	}
 

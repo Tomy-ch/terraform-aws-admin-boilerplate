@@ -507,7 +507,90 @@ func Test_checkGuardDutyMember(t *testing.T) {
 		require.ErrorIs(t, err, errDeclShape)
 		assert.NotContains(t, strings.Join(f.ops(), "\n"), "guardduty")
 	})
+	// sample:begin
+
+	t.Run("止める形の宣言で、どのリージョンにも detector が無ければ通し、get-detector を呼ばない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdmWorld(t)
+		f.responses[gdmListDetectors] = ok(`{"DetectorIds":[]}`)
+		out, err := runGuardDutyMember(t, f, gdStoppedFiles("\tguardduty_on = false\n"))
+		require.NoError(t, err)
+		assert.NotContains(t, out, "❌")
+		assert.Contains(t, out, "✅ ap-northeast-1 の detector が無い（止める形）")
+		assert.Contains(t, out, "✅ us-east-1 の detector が無い（止める形）")
+		assert.Contains(t, out, "✅ AWSServiceRoleForAmazonGuardDuty が在る")
+		assert.Empty(t, calledRegions(f, "guardduty get-detector"))
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("止める形の宣言で、片方のリージョンに DISABLED の detector が残っていれば通し、保護プランを判定せずに出す", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdmWorld(t)
+		f.seq = map[string][]awsResult{gdmListDetectors: {ok(`{"DetectorIds":["d-1"]}`), ok(`{"DetectorIds":[]}`)}}
+		f.responses[gdmGetDetector] = ok(gdmDetector("DISABLED", nil, nil))
+		out, err := runGuardDutyMember(t, f, gdStoppedFiles("\tguardduty_on = false\n"))
+		require.NoError(t, err)
+		assert.NotContains(t, out, "❌")
+		assert.Contains(t, out, "✅ ap-northeast-1 の detector が DISABLED（止める形。今: DISABLED）")
+		assert.Contains(t, out, "  判定しない: 保護プラン: CLOUD_TRAIL ENABLED ManagedBy=ORGANIZATION_POLICY・")
+		assert.Contains(t, out, "✅ us-east-1 の detector が無い（止める形）")
+		assert.NotContains(t, out, "が ENABLED（今:")
+	})
+
+	t.Run("止める形の宣言で、ENABLED の detector が残っていれば errNG", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := runGuardDutyMember(t, gdmWorld(t), gdStoppedFiles("\tguardduty_on = false\n"))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ ap-northeast-1 の detector が DISABLED（止める形。今: ENABLED）")
+		assert.Contains(t, out, "❌ us-east-1 の detector が DISABLED（止める形。今: ENABLED）")
+	})
+	// sample:end
 }
+
+// sample:begin
+
+func Test_checkStoppedDetector(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		det  guardDutyDetector
+		n    int
+		want string
+		ok   bool
+	}{
+		"detector が無い":            {guardDutyDetector{}, 0, "✅ r の detector が無い（止める形）\n", true},
+		"DISABLED の detector が1つ": {guardDutyDetector{status: "DISABLED"}, 1, "✅ r の detector が DISABLED（止める形。今: DISABLED）\n", true},
+		"ENABLED の detector が1つ":  {guardDutyDetector{status: "ENABLED"}, 1, "❌ r の detector が DISABLED（止める形。今: ENABLED）\n", false},
+		"detector が2つ":            {guardDutyDetector{}, 2, "❌ r の detector が無いか、1つだけ在って DISABLED（止める形。今: 2 個）\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var out bytes.Buffer
+
+			r := newReport(&out, "x")
+			checkStoppedDetector(&out, r, "r", tc.det, tc.n, []string{"CLOUD_TRAIL"})
+			assert.True(t, strings.HasPrefix(out.String(), "# x\n"+tc.want), out.String())
+			assert.Equal(t, tc.ok, r.result() == nil)
+		})
+	}
+
+	t.Run("1つ在れば、保護プランと宣言の外の保護プランを判定せずに出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		det := guardDutyDetector{status: "DISABLED", features: []guardDutyFeature{{Name: "CLOUD_TRAIL", Status: "DISABLED"}, {Name: "X", Status: "ENABLED"}}}
+		checkStoppedDetector(&out, newReport(&out, "x"), "r", det, 1, []string{"CLOUD_TRAIL"})
+		assert.Contains(t, out.String(), "  判定しない: 保護プラン: CLOUD_TRAIL DISABLED ManagedBy=欄が無い・X ENABLED ManagedBy=欄が無い\n")
+		assert.Contains(t, out.String(), "  判定しない: 宣言の外の保護プラン: X\n")
+	})
+}
+
+// sample:end
 
 func Test_guardDutyDetector_observedAgents(t *testing.T) {
 	t.Parallel()
