@@ -1,6 +1,6 @@
 # ADR-0606: Terraform の外の AWS の書き込みを、承認した manifest だけで行い、記録する
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 - Scope: repository-wide
 - Related: ADR-0101, ADR-0204, ADR-0301, ADR-0401, ADR-0501, ADR-0504, ADR-0601, ADR-0602, ADR-0604, ADR-0701, ADR-0702, state-backend/ADR-0104, audit-evidence/ADR-0102

@@ -25,10 +25,9 @@
   入口（`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、読む parameter が無いので、どの env でも実行していない。
   受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方のリポジトリを使う dev の
   受け入れが確かめる
-- Terraform の外の AWS の書き込みの機構（[0606](docs/adr/0606-out-of-band-aws-operations.md)、Proposed）—— 運用機構 `ops-migrate` の check・plan・apply・verify、
-  各 env の identity root の用途の role、記録の Bucket（`ops-ledger`。log-archive の workload root が呼ぶ）と、6つの env の ops の
-  environment と、dev を除く env の承認者の宣言、dev の workflow は配線済みで、dev 以外の env の workflow は未作成である。dev での最初の plan から照合までの
-  確かめの後に、ほかの env の workflow を足し、0606 を Accepted にする変更がこの行を外す（#1909）
+- Terraform の外の AWS の書き込みの機構（[0606](docs/adr/0606-out-of-band-aws-operations.md)）の、dev 以外の env の workflow
+  （`ops-migrate-<env>.yaml`）は未作成である。機構・記録の Bucket・各 env の用途の role と ops の environment、dev の workflow は
+  配線済みである。ほかの env の workflow を足す変更がこの行を外す
 
 **未配線の道具について「実行した」と報告しない。** 配線され次第この節から外し、この節が空になったとき節ごと削除する。
 
