@@ -145,6 +145,213 @@ repository_allows contains [r, s, pair] if {
 	s.Effect == "Allow"
 	ecr_statement(s)
 	pair := owner_pair(r.document.path, module_of(r.document.address))
+	not transfer_ecr(s, pair)
+}
+
+# --- 引き継ぐ既存の資源（deployment-identity/ADR-0003 決定4・7） ---
+# 本リポジトリの token の、完全な ARN の repository・鍵・push の role。所有の tag を持たないので所有の条件を求めず、Action と条件の組を見る。
+
+transfer_repo_arn(x, pair) if {
+	is_string(x)
+	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/([a-z0-9]{1,20})-(?:dev|stg|prd)/[a-z0-9]+(?:-[a-z0-9]+)*$`, x, 1)[0]
+	m[1] != pair.value
+}
+
+# Resource のすべてが引き継ぐ repository の完全な ARN である文。
+transfer_ecr(s, pair) if {
+	rs := lib.as_array(object.get(s, "Resource", []))
+	count(rs) > 0
+	every x in rs {
+		transfer_repo_arn(x, pair)
+	}
+}
+
+transfer_key_arn(x) if {
+	is_string(x)
+	regex.match(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, x)
+}
+
+transfer_role_arn(x, pair) if {
+	is_string(x)
+	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/([a-z0-9]{1,20})-(?:dev|stg|prd)-ecr-publish-[a-z0-9]+(?:-[a-z0-9]+)*$`, x, 1)[0]
+	m[1] != pair.value
+}
+
+boundary_address(a) if contains(a, ".aws_iam_policy.service_boundary[")
+
+transfer_repo_actions(address) := read_actions | (manage_actions - {"ecr:createrepository", "ecr:tagresource"}) if resource_address(address)
+
+transfer_repo_actions(address) := read_actions if not resource_address(address)
+
+transfer_key_reads := {"kms:describekey", "kms:getkeypolicy", "kms:getkeyrotationstatus", "kms:listresourcetags"}
+
+transfer_key_actions(address) := transfer_key_reads | {"kms:enablekeyrotation", "kms:putkeypolicy"} if resource_address(address)
+
+transfer_key_actions(address) := transfer_key_reads if not resource_address(address)
+
+transfer_role_reads := {"iam:getrole", "iam:getrolepolicy", "iam:listattachedrolepolicies", "iam:listrolepolicies"}
+
+transfer_role_writes := {"iam:deleterolepolicy", "iam:putrolepermissionsboundary", "iam:putrolepolicy", "iam:updateassumerolepolicy", "iam:updaterole", "iam:updateroledescription"}
+
+transfer_role_actions(address) := transfer_role_reads | transfer_role_writes if resource_address(address)
+
+transfer_role_actions(address) := transfer_role_reads if not resource_address(address)
+
+service_allows contains [r, s, pair] if {
+	some r in service_docs
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+	pair := owner_pair(r.document.path, module_of(r.document.address))
+}
+
+deny contains msg if {
+	some [r, s, pair] in service_allows
+	transfer_ecr(s, pair)
+	some a in lib.lower_all(s.Action)
+	not a in transfer_repo_actions(r.document.address)
+	msg := sprintf("[PLAN-SRG-06] %s: %s の %s が、引き継ぐ repository に、この role に与えない %s を許します", [r.document.path, r.document.address, object.get(s, "Sid", ""), a])
+}
+
+deny contains msg if {
+	some [r, s, pair] in service_allows
+	transfer_ecr(s, pair)
+	"Condition" in object.keys(s)
+	msg := sprintf("[PLAN-SRG-06] %s: %s の %s が、引き継ぐ repository への許可に条件を置いています（引き継ぐ資源は所有の tag を持たず、完全な ARN で限る）", [r.document.path, r.document.address, object.get(s, "Sid", "")])
+}
+
+# 引き継ぐ repository の ARN と、ほかの Resource を1つの文に混ぜない。
+deny contains msg if {
+	some [r, s, pair] in service_allows
+	rs := lib.as_array(object.get(s, "Resource", []))
+	some x in rs
+	transfer_repo_arn(x, pair)
+	some y in rs
+	not transfer_repo_arn(y, pair)
+	msg := sprintf("[PLAN-SRG-06] %s: %s の %s が、引き継ぐ repository の ARN とほかの Resource %v を1つの文に持ちます", [r.document.path, r.document.address, object.get(s, "Sid", ""), y])
+}
+
+transfer_key_statement(s) if {
+	some x in lib.as_array(object.get(s, "Resource", []))
+	transfer_key_arn(x)
+}
+
+# 引き継いだ鍵の ECR 経由の上限（資源の role の boundary だけ）。DescribeKey は kms:ViaService だけ、CreateGrant は加えて
+# kms:GrantIsForAWSResource を条件にする。
+ecr_via(s) if {
+	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
+	regex.match(`^ecr\.[a-z0-9-]+\.amazonaws\.com$`, s.Condition.StringEquals["kms:ViaService"])
+}
+
+transfer_key_via_ok(address, s) if {
+	boundary_address(address)
+	resource_address(address)
+	lib.lower_all(s.Action) == ["kms:describekey"]
+	object.keys(s.Condition) == {"StringEquals"}
+	ecr_via(s)
+}
+
+transfer_key_via_ok(address, s) if {
+	boundary_address(address)
+	resource_address(address)
+	lib.lower_all(s.Action) == ["kms:creategrant"]
+	object.keys(s.Condition) == {"Bool", "StringEquals"}
+	ecr_via(s)
+	s.Condition.Bool == {"kms:GrantIsForAWSResource": "true"}
+}
+
+transfer_key_ok(address, s) if {
+	not "Condition" in object.keys(s)
+	every a in lib.lower_all(s.Action) {
+		a in transfer_key_actions(address)
+	}
+}
+
+transfer_key_ok(address, s) if transfer_key_via_ok(address, s)
+
+deny contains msg if {
+	some [r, s, _] in service_allows
+	transfer_key_statement(s)
+	not transfer_key_ok(r.document.address, s)
+	msg := sprintf("[PLAN-SRG-07] %s: %s の %s が、引き継いだ鍵の完全な ARN に、この role に与える読み取り・Key Policy と回転の設定（資源の role の boundary では ECR 経由の DescribeKey と CreateGrant）の外の Action か条件を許します", [r.document.path, r.document.address, object.get(s, "Sid", "")])
+}
+
+deny contains msg if {
+	some [r, s, _] in service_allows
+	transfer_key_statement(s)
+	some x in lib.as_array(s.Resource)
+	not transfer_key_arn(x)
+	msg := sprintf("[PLAN-SRG-07] %s: %s の %s が、引き継いだ鍵の ARN とほかの Resource %v を1つの文に持ちます", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
+}
+
+# 引き継いだ env の資源の role と boundary は、共有鍵を新設しない（deployment-identity/ADR-0003 決定4）。鍵の作成・tag・alias の作成と、
+# 所有の対で限った key/* への Allow を持たない。
+transfer_modules contains [r.document.path, module_of(r.document.address)] if {
+	some [r, s, _] in service_allows
+	resource_address(r.document.address)
+	transfer_key_statement(s)
+}
+
+new_key_actions := {"kms:createkey", "kms:tagresource", "kms:createalias", "kms:updatealias", "kms:deletealias"}
+
+deny contains msg if {
+	some [path, m] in transfer_modules
+	some [r, s, _] in service_allows
+	r.document.path == path
+	module_of(r.document.address) == m
+	resource_address(r.document.address)
+	some a in lib.lower_all(s.Action)
+	a in new_key_actions
+	msg := sprintf("[PLAN-SRG-08] %s: 鍵を引き継いだ env の %s の %s が %s を許します。引き継いだ env では共有鍵と alias を新設しません", [r.document.path, r.document.address, object.get(s, "Sid", ""), a])
+}
+
+deny contains msg if {
+	some [path, m] in transfer_modules
+	some [r, s, _] in service_allows
+	r.document.path == path
+	module_of(r.document.address) == m
+	resource_address(r.document.address)
+	some x in lib.as_array(object.get(s, "Resource", []))
+	is_string(x)
+	regex.match(`^arn:aws[a-z-]*:kms:[^:]*:[^:]*:key/\*$`, x)
+	msg := sprintf("[PLAN-SRG-08] %s: 鍵を引き継いだ env の %s の %s が、鍵の pattern %s に許します。引き継いだ鍵の完全な ARN に限ってください", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
+}
+
+transfer_role_statement(s, pair) if {
+	some x in lib.as_array(object.get(s, "Resource", []))
+	transfer_role_arn(x, pair)
+}
+
+transfer_role_ok(address, s) if {
+	not "Condition" in object.keys(s)
+	every a in lib.lower_all(s.Action) {
+		a in transfer_role_reads
+	}
+}
+
+# push の role の書き込みは、共有の push の role 専用の boundary を条件 iam:PermissionsBoundary にする（同 決定5）。
+transfer_role_ok(address, s) if {
+	resource_address(address)
+	every a in lib.lower_all(s.Action) {
+		a in transfer_role_writes
+	}
+	object.keys(s.Condition) == {"StringEquals"}
+	object.keys(s.Condition.StringEquals) == {"iam:PermissionsBoundary"}
+	regex.match(`^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[a-z0-9]+-(?:dev|stg|prd)-ci-boundary-image-registry$`, s.Condition.StringEquals["iam:PermissionsBoundary"])
+}
+
+deny contains msg if {
+	some [r, s, pair] in service_allows
+	transfer_role_statement(s, pair)
+	not transfer_role_ok(r.document.address, s)
+	msg := sprintf("[PLAN-SRG-09] %s: %s の %s が、引き継ぐ push の role に、読み取り（条件なし）か、共有の push の role 専用の boundary を条件にした書き込みの外を許します", [r.document.path, r.document.address, object.get(s, "Sid", "")])
+}
+
+deny contains msg if {
+	some [r, s, pair] in service_allows
+	transfer_role_statement(s, pair)
+	some x in lib.as_array(s.Resource)
+	not transfer_role_arn(x, pair)
+	msg := sprintf("[PLAN-SRG-09] %s: %s の %s が、引き継ぐ push の role の ARN とほかの Resource %v を1つの文に持ちます", [r.document.path, r.document.address, object.get(s, "Sid", ""), x])
 }
 
 deny contains msg if {

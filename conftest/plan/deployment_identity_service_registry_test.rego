@@ -288,3 +288,107 @@ test_canonical_instance_needs_service_role if {
 	ok := p.deny with input as [{"path": "dev.json", "contents": {"plan_format_version": "1.2", "resource_changes": [canonical_key]}}, {"path": "other.json", "contents": {"plan_format_version": "1.2", "resource_changes": canonical}}]
 	count(ok) == 0
 }
+
+# --- 引き継ぐ既存の資源（deployment-identity/ADR-0003 決定4・7） ---
+
+tr_repo := "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/app"
+
+tr_key := "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+
+tr_role := "arn:aws:iam::111111111111:role/tabp-dev-ecr-publish-app"
+
+shared_boundary := "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry"
+
+tr_read_repo := {"Sid": "ReadTransferredRepositories", "Effect": "Allow", "Action": ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], "Resource": [tr_repo]}
+
+tr_read_key := {"Sid": "ReadTransferredKey", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], "Resource": tr_key}
+
+tr_read_role := {"Sid": "ReadTransferredPushRoles", "Effect": "Allow", "Action": ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], "Resource": [tr_role]}
+
+tr_manage_repo := {"Sid": "ManageTransferredRepositories", "Effect": "Allow", "Action": ["ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy"], "Resource": [tr_repo]}
+
+tr_manage_key := {"Sid": "ManageTransferredKey", "Effect": "Allow", "Action": ["kms:EnableKeyRotation", "kms:PutKeyPolicy"], "Resource": tr_key}
+
+tr_manage_role := {"Sid": "ManageTransferredPushRoles", "Effect": "Allow", "Action": ["iam:DeleteRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"], "Resource": [tr_role], "Condition": {"StringEquals": {"iam:PermissionsBoundary": shared_boundary}}}
+
+via_describe := {"Effect": "Allow", "Action": "kms:DescribeKey", "Resource": tr_key, "Condition": {"StringEquals": {"kms:ViaService": "ecr.ap-northeast-1.amazonaws.com"}}}
+
+via_grant := {"Effect": "Allow", "Action": "kms:CreateGrant", "Resource": tr_key, "Condition": {"StringEquals": {"kms:ViaService": "ecr.ap-northeast-1.amazonaws.com"}, "Bool": {"kms:GrantIsForAWSResource": "true"}}}
+
+tr_reads := [tr_read_repo, tr_read_key, tr_read_role]
+
+tr_resource := array.concat([read, create, tag, manage], array.concat(tr_reads, [tr_manage_repo, tr_manage_key, tr_manage_role]))
+
+tr_docs := [
+	doc(resource_role, tr_resource),
+	doc(resource_boundary, array.concat(tr_resource, [via_describe, via_grant])),
+	doc(plan_role, array.concat([read], tr_reads)),
+	doc(plan_boundary, array.concat([read], tr_reads)),
+]
+
+tr_msgs(address, statements) := msgs(array.concat(array.concat(base, [doc(address, statements)]), [d | some d in tr_docs; d.address != address]))
+
+test_pass_transfer_statements if {
+	count(msgs(array.concat(base, tr_docs))) == 0
+}
+
+# 引き継ぐ repository は、所有の条件なしの完全な ARN に、その role の読み取りと設定の Action だけを許す。作成と tag と条件と、
+# ほかの Resource との混在は落ちる。plan の role は読み取りだけ。
+test_violation_transfer_repository_shapes if {
+	every c in [
+		[resource_role, json.patch(tr_manage_repo, [{"op": "add", "path": "/Action/-", "value": "ecr:CreateRepository"}])],
+		[resource_role, json.patch(tr_manage_repo, [{"op": "add", "path": "/Action/-", "value": "ecr:TagResource"}])],
+		[resource_role, object.union(tr_manage_repo, {"Condition": {"StringEquals": res}})],
+		[resource_role, object.union(tr_manage_repo, {"Resource": [tr_repo, "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/*"]})],
+		[plan_role, tr_manage_repo],
+	] {
+		statements := {resource_role: array.concat(tr_resource, [c[1]]), plan_role: array.concat(array.concat([read], tr_reads), [c[1]])}[c[0]]
+		count(ids(tr_msgs(c[0], statements), "[PLAN-SRG-06]")) >= 1
+	}
+}
+
+# 引き継いだ鍵は、条件なしの読み取り・Key Policy と回転の設定と、資源の role の boundary の ECR 経由の2文だけを許す。
+test_violation_transfer_key_shapes if {
+	every c in [
+		[resource_role, object.union(tr_manage_key, {"Action": ["kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]})],
+		[resource_role, via_grant],
+		[resource_boundary, object.remove(via_grant, ["Condition"])],
+		[resource_boundary, json.patch(via_grant, [{"op": "remove", "path": "/Condition/Bool"}])],
+		[resource_boundary, object.union(via_describe, {"Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}}})],
+		[plan_role, tr_manage_key],
+		[resource_role, object.union(tr_read_key, {"Resource": [tr_key, "arn:aws:kms:ap-northeast-1:111111111111:key/*"]})],
+	] {
+		base_statements := {resource_role: tr_resource, resource_boundary: array.concat(tr_resource, [via_describe, via_grant]), plan_role: array.concat([read], tr_reads)}[c[0]]
+		count(ids(tr_msgs(c[0], array.concat(base_statements, [c[1]])), "[PLAN-SRG-07]")) >= 1
+	}
+}
+
+# 鍵を引き継いだ env の資源の role と boundary に、共有鍵の新設の Allow と key/* への Allow は残らない。plan の role の所有の対を
+# 持つ鍵の読み取りは残してよい。
+test_violation_transfer_new_key_remains if {
+	new_key := {"Sid": "CreateServiceRegistryKey", "Effect": "Allow", "Action": "kms:CreateKey", "Resource": "*"}
+	owned_key := {"Sid": "ReadServiceRegistryKey", "Effect": "Allow", "Action": ["kms:DescribeKey"], "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/*"}
+	alias := {"Sid": "CreateServiceRegistryAlias", "Effect": "Allow", "Action": "kms:CreateAlias", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:alias/acmesvc-dev-ecr"}
+	every s in [new_key, owned_key, alias] {
+		count(ids(tr_msgs(resource_role, array.concat(tr_resource, [s])), "[PLAN-SRG-08]")) >= 1
+		count(ids(tr_msgs(resource_boundary, array.concat(array.concat(tr_resource, [via_describe, via_grant]), [s])), "[PLAN-SRG-08]")) >= 1
+	}
+	count(ids(tr_msgs(plan_role, array.concat(array.concat([read], tr_reads), [owned_key])), "[PLAN-SRG-08]")) == 0
+}
+
+# 引き継ぐ push の role は、条件なしの読み取りと、共有の push の role 専用の boundary を条件にした書き込みだけ。作成・削除・
+# managed policy の付け外しと、条件の欠落・別の boundary は落ちる。
+test_violation_transfer_role_shapes if {
+	every c in [
+		[resource_role, object.remove(tr_manage_role, ["Condition"])],
+		[resource_role, object.union(tr_manage_role, {"Condition": {"StringEquals": {"iam:PermissionsBoundary": "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry-app"}}})],
+		[resource_role, object.union(tr_manage_role, {"Action": ["iam:CreateRole"]})],
+		[resource_role, object.union(tr_manage_role, {"Action": ["iam:DeleteRole"]})],
+		[resource_role, object.union(tr_manage_role, {"Action": ["iam:AttachRolePolicy"]})],
+		[resource_role, object.union(tr_read_role, {"Action": ["iam:ListInstanceProfilesForRole"]})],
+		[plan_role, tr_manage_role],
+	] {
+		base_statements := {resource_role: tr_resource, plan_role: array.concat([read], tr_reads)}[c[0]]
+		count(ids(tr_msgs(c[0], array.concat(base_statements, [c[1]])), "[PLAN-SRG-09]")) >= 1
+	}
+}

@@ -609,6 +609,7 @@ deny contains msg if {
 	r in p.roles
 	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
 	not v in p.allowed
+	not transfer_boundary_swap(x.s, r, v)
 	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が組 %s の role %s への %s を、その組の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, b, r, a, sort(p.allowed), v])
 }
 
@@ -679,6 +680,7 @@ deny contains msg if {
 	s.Effect == "Allow"
 	not login_only(s)
 	not service_publish(s)
+	not transfer_publish(s)
 	msg := sprintf("[PLAN-AWP-02] %s: %s（usecase %s の名前の boundary）の Allow %v が、ログインだけの文でも、ほかの token の repository の範囲をその範囲の push の role に限った文でもありません（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, u, object.get(s, "Sid", "")])
 }
 
@@ -699,6 +701,51 @@ service_publish(s) if {
 	lib.as_array(s.Condition.ArnLike["aws:PrincipalArn"]) == [sprintf("arn:%s:iam::%s:role/%s-ecr-publish-*", [partition, account, scope])]
 }
 
+# 引き継いだ repository への push（決定15、deployment-identity/ADR-0003 決定7）。push の語彙のちょうど8つを、本リポジトリの token の
+# 論理名の repository の完全な ARN（provider の region とこのアカウント）1つに、条件 ArnEquals の aws:PrincipalArn でその論理名の push の
+# role の完全な ARN 1つに限って許す文。
+transfer_publish(s) if {
+	not "NotAction" in object.keys(s)
+	{a | some a in actions(s)} == data.plan.image_registry_publisher.publish_actions
+	not "NotResource" in object.keys(s)
+	rs := resources(s)
+	count(rs) == 1
+	parts := regex.find_all_string_submatch_n(`^arn:([^:]+):ecr:([^:]+):([0-9]{12}):repository/([^/]+)/([a-z0-9]+(?:-[a-z0-9]+)*)$`, rs[0], 1)
+	count(parts) == 1
+	[parts[0][1], parts[0][2], parts[0][3], parts[0][4]] == [partition, provider_region, account, name_prefix]
+	count(parts[0][5]) <= 20
+	object.keys(object.get(s, "Condition", {})) == {"ArnEquals"}
+	object.keys(s.Condition.ArnEquals) == {"aws:PrincipalArn"}
+	lib.as_array(s.Condition.ArnEquals["aws:PrincipalArn"]) == [sprintf("arn:%s:iam::%s:role/%s-ecr-publish-%s", [partition, account, name_prefix, parts[0][5]])]
+}
+
+# usecase の名前の boundary の引継ぎの文が名指す push の role と、その boundary の ARN。
+transfer_swaps contains [role, after(address).arn] if {
+	some u, _ in boundary_patterns
+	address := declared_boundaries[u]
+	some s in lib.statements(doc(address).body)
+	s.Effect == "Allow"
+	transfer_publish(s)
+	role := lib.as_array(s.Condition.ArnEquals["aws:PrincipalArn"])[0]
+}
+
+# 引き継ぐ論理名の push の role を usecase の名前の boundary へ付け替える文（決定14）。Action は iam:PutRolePermissionsBoundary だけ、
+# Resource はその role の完全な ARN 1つ、条件はその boundary の iam:PermissionsBoundary だけ。
+transfer_boundary_swap(s, r, v) if {
+	[r, v] in transfer_swaps
+	actions(s) == ["iam:putrolepermissionsboundary"]
+	resources(s) == [r]
+	boundary_only_condition(s)
+	condition_values(s, "StringEquals", "iam:PermissionsBoundary") == [v]
+}
+
+# 付け替えの間は、引き継ぐ論理名の role への iam:PutRolePermissionsBoundary に、組の boundary と usecase の名前の boundary の両方を求める。
+allowed_for(r, a, allowed) := allowed | {v | some [r2, v] in transfer_swaps; r2 == r} if {
+	a == "iam:putrolepermissionsboundary"
+	some [r2, _] in transfer_swaps
+	r2 == r
+} else := allowed
+
 # name_prefix（<project>-<env>）の env の部分。image-registry の env（dev・stg・prd）はハイフンを含まない。
 env_segment := parts[count(parts) - 1] if {
 	parts := split(name_prefix, "-")
@@ -713,8 +760,8 @@ deny contains msg if {
 	some b, p in boundary_pairs
 	some r in p.roles
 	some a in pair_role_manage
-	granted_boundaries(r, a) != p.allowed
-	msg := sprintf("[PLAN-AWP-02] 組 %s の role %s への %s を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [b, r, a, sort(granted_boundaries(r, a)), sort(p.allowed)])
+	granted_boundaries(r, a) != allowed_for(r, a, p.allowed)
+	msg := sprintf("[PLAN-AWP-02] 組 %s の role %s への %s を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [b, r, a, sort(granted_boundaries(r, a)), sort(allowed_for(r, a, p.allowed))])
 }
 
 paired_role(r) if {

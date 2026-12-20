@@ -2310,6 +2310,57 @@ test_pass_image_registry_usecase_boundary_service_only if {
 	count([m | some m in msgs; contains(m, "（usecase image-registry の名前の boundary）の Allow")]) == 0
 }
 
+# 引き継ぐ論理名（deployment-identity/ADR-0003 決定7）の push の role と repository の組を usecase の名前の boundary が許し、
+# 付け替えの間は、対の文の頁がその role への iam:PutRolePermissionsBoundary を usecase の名前の boundary の条件でも許す（決定14・15）。
+transfer_publish_stmt(name) := {"Effect": "Allow", "Action": service_push_actions, "Resource": sprintf("arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/%s", [name]), "Condition": {"ArnEquals": {"aws:PrincipalArn": publish_role(name)}}}
+
+transfer_swap(name) := {"Effect": "Allow", "Action": "iam:PutRolePermissionsBoundary", "Resource": publish_role(name), "Condition": {"StringEquals": {"iam:PermissionsBoundary": ecr_boundary_arn}}}
+
+transfer_shared := array.concat(service_push_allow, [transfer_publish_stmt("app")])
+
+transfer_page := [name_pair("app"), transfer_swap("app"), name_pair("web")]
+
+test_pass_image_registry_transfer_pair if {
+	count(name_messages(name_world_with(transfer_shared, transfer_page))) == 0
+}
+
+# 引継ぎの組があるのに付け替えの文が無いと、その role の付け替えが止まる。
+test_violation_image_registry_transfer_swap_missing if {
+	fixture.has(sprintf("[PLAN-AWP-02] 組 image-registry-app の role %s への iam:putrolepermissionsboundary を許す boundary が", [publish_role("app")]), name_messages(name_world_with(transfer_shared, valid_name_page)))
+}
+
+# 付け替えの文は、引継ぎの組が名指す role に、usecase の名前の boundary の条件で、iam:PutRolePermissionsBoundary だけを許す形に限る。
+test_violation_image_registry_transfer_swap_shapes if {
+	every page in [
+		[name_pair("app"), name_pair("web"), transfer_swap("web")],
+		[name_pair("app"), object.union(transfer_swap("app"), {"Action": ["iam:PutRolePermissionsBoundary", "iam:PutRolePolicy"]}), name_pair("web")],
+		[name_pair("app"), object.union(transfer_swap("app"), {"Resource": [publish_role("app"), publish_role("web")]}), name_pair("web")],
+	] {
+		some m in name_messages(name_world_with(transfer_shared, page))
+		startswith(m, sprintf("[PLAN-AWP-02] p.json: %s の Allow が組 image-registry-", [roles_page_address("roles")]))
+	}
+	count([m | some m in name_messages(name_world(transfer_page)); startswith(m, sprintf("[PLAN-AWP-02] p.json: %s の Allow が組 image-registry-app", [roles_page_address("roles")]))]) == 1
+}
+
+# 引継ぎの組の文は、push の語彙の8つを、本リポジトリの token の論理名の repository 1つに、その論理名の push の role の ArnEquals で
+# 限る形だけが通る。
+test_violation_image_registry_transfer_publish_shapes if {
+	ok := transfer_publish_stmt("app")
+	every allow in [
+		object.remove(ok, ["Condition"]),
+		object.union(ok, {"Condition": {"ArnLike": {"aws:PrincipalArn": publish_role("app")}}}),
+		object.union(ok, {"Condition": {"ArnEquals": {"aws:PrincipalArn": publish_role("web")}}}),
+		object.union(ok, {"Condition": {"ArnEquals": {"aws:PrincipalArn": [publish_role("app"), publish_role("web")]}}}),
+		object.union(ok, {"Resource": "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/*"}),
+		object.union(ok, {"Resource": "arn:aws:ecr:eu-west-1:123456789012:repository/tabp-admin/app"}),
+		object.union(ok, {"Resource": "arn:aws:ecr:ap-northeast-1:123456789012:repository/other-admin/app"}),
+		object.union(ok, {"Resource": ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/web"]}),
+		object.union(ok, {"Action": array.concat(service_push_actions, ["ecr:DeleteRepository"])}),
+	] {
+		fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（usecase image-registry の名前の boundary）の Allow ", [ecr_boundary_address]), name_messages(name_world_with(array.concat(service_push_allow, [allow]), valid_name_page)))
+	}
+}
+
 # 論理名ごとの boundary の名前と、頁の名前は、name_prefix と key から組む。
 test_violation_image_registry_name_boundary_name if {
 	bad := object.union(name_boundary_rc("web", name_allow("web")), {"change": {"after": {"name": "tabp-admin-ci-boundary-image-registry-app"}}})
