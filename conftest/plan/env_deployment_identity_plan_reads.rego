@@ -209,12 +209,20 @@ allow_statements contains {"root": d.root, "path": d.path, "address": d.address,
 	some i, s in statements_of(parsed(d))
 	is_object(s)
 	s.Effect == "Allow"
-	not bootstrap_read_assume(d.address, s)
+	not bootstrap_read_assume(d.root, d.address, s)
 }
 
 inline_address := relative(object.get(plan_role, "policy", null))
 
-bootstrap_read_assume(address, s) if {
+# 引き受けを持てるのは管理アカウントの plan の role だけである（決定22）。root_values で、管理アカウントの ID が自分の ID と同じ root。
+management_root(root) if {
+	v := object.get(root_values, root, {})
+	is_string(object.get(v, "account_id", null))
+	object.get(v, "management_account", null) == v.account_id
+}
+
+bootstrap_read_assume(root, address, s) if {
+	management_root(root)
 	address == inline_address
 	[x] := lib.as_array(object.get(s, "Action", []))
 	is_string(x)
@@ -408,15 +416,15 @@ exclusives(root, type, key) := [v |
 	v := object.get(change_of(rc).after, key, null)
 ]
 
-policy_name_of(arn) := name if {
-	is_string(arn)
-	parts := split(arn, ":policy/")
-	count(parts) == 2
-	name := regex.replace(parts[1], `^.*/`, "")
+# root のその address の文書の名前。名前が plan で決まらない文書は、期待の集合から黙って落ちないよう 05 で落とす。
+document_name(d) := d.after.name if {
+	is_string(d.after.name)
+	d.after.name != ""
 }
 
-# root のその address の policy の名前（文書の after.name）。
-document_names(root) := {d.after.name: d.address | some d in documents; d.root == root; is_string(d.after.name)}
+managed_documents(root) := {d | some d in documents; d.root == root; d.address != inline_address}
+
+expected_managed_arns(root) := {sprintf("arn:%s:iam::%s:policy/%s", [root_values[root].partition, root_values[root].account_id, document_name(d)]) | some d in managed_documents(root)}
 
 deny contains msg if {
 	well_formed_decl
@@ -424,6 +432,13 @@ deny contains msg if {
 	count(files_of(root)) == 1
 	not plan_role_name(root)
 	msg := sprintf("[PLAN-PREAD-05] root %s の入力に、plan の role（%s）の名前がありません", [root, object.get(plan_role, "role", "")])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some d in documents
+	not document_name(d)
+	msg := sprintf("[PLAN-PREAD-05] %s: %s の名前が plan で決まらないか空です", [d.path, d.address])
 }
 
 deny contains msg if {
@@ -436,40 +451,70 @@ deny contains msg if {
 	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role の %s が %d 件です（1件を期待）", [root, type, n])
 }
 
-attached_managed(root) := {policy_name_of(a) | some arns in exclusives(root, "aws_iam_role_policy_attachments_exclusive", "policy_arns"); some a in arns}
-
-deny contains msg if {
-	well_formed_decl
-	some root in decl.roots
-	[arns] := exclusives(root, "aws_iam_role_policy_attachments_exclusive", "policy_arns")
-	some a in lib.as_array(arns)
-	not policy_name_of(a) in object.keys(document_names(root))
-	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role に、宣言の address の文書に当たらない managed policy %v が付きます", [root, a])
+strings_or_empty(xs) if {
+	is_array(xs)
+	every x in xs { is_string(x) }
 }
 
 deny contains msg if {
 	well_formed_decl
 	some root in decl.roots
 	[arns] := exclusives(root, "aws_iam_role_policy_attachments_exclusive", "policy_arns")
-	not is_array(arns)
-	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role の managed policy の排他の policy_arns が、plan で決まる配列ではありません", [root])
+	not strings_or_empty(arns)
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role の managed policy の排他の policy_arns が、plan で決まる文字列の配列ではありません", [root])
 }
 
+# 排他が残す集合が、その root の宣言の managed policy の文書の ARN（partition・アカウント・名前）とちょうど同じであること。
 deny contains msg if {
 	well_formed_decl
 	some root in decl.roots
-	count(exclusives(root, "aws_iam_role_policy_attachments_exclusive", "policy_arns")) == 1
-	some name, address in document_names(root)
-	address != inline_address
-	not name in attached_managed(root)
-	msg := sprintf("[PLAN-PREAD-05] root %s の宣言の %s（%s）が、plan の role の managed policy の排他に在りません", [root, address, name])
+	[arns] := exclusives(root, "aws_iam_role_policy_attachments_exclusive", "policy_arns")
+	strings_or_empty(arns)
+	{a | some a in arns} != expected_managed_arns(root)
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role の managed policy の排他 %v が、宣言の managed policy の文書の ARN %v とちょうど同じではありません", [root, sort(arns), sort([a | some a in expected_managed_arns(root)])])
 }
 
 deny contains msg if {
 	well_formed_decl
 	some root in decl.roots
 	[names] := exclusives(root, "aws_iam_role_policies_exclusive", "policy_names")
-	inline_names := {d.after.name | some d in documents; d.root == root; d.address == inline_address}
+	inline_names := {document_name(d) | some d in documents; d.root == root; d.address == inline_address}
 	{n | some n in lib.as_array(names)} != inline_names
 	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role の inline policy の排他 %v が、宣言の inline policy の名前 %v とちょうど同じではありません", [root, names, inline_names])
+}
+
+# 排他は付いた集合の上限を決めるが、付け先は inline の文書と個別の attachment が持つ。宣言の inline の文書は plan の role に付き、
+# ほかの inline の文書は plan の role に付かず、plan の role への個別の attachment の数は宣言の managed policy の文書の数と同じであること。
+role_resources(root, type, key) := [relative(rc.address) |
+	some f in files_of(root)
+	some rc in f.contents.resource_changes
+	is_object(rc)
+	rc.type == type
+	not removing(rc)
+	object.get(object.get(change_of(rc), "after", {}), key, null) == plan_role_name(root)
+]
+
+deny contains msg if {
+	well_formed_decl
+	some d in documents
+	d.address == inline_address
+	object.get(d.after, "role", null) != plan_role_name(d.root)
+	msg := sprintf("[PLAN-PREAD-05] %s: %s が plan の role（%v）に付きません", [d.path, d.address, plan_role_name(d.root)])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some root in decl.roots
+	some a in role_resources(root, "aws_iam_role_policy", "role")
+	a != inline_address
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role に、宣言の外の inline policy %v が付きます", [root, a])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some root in decl.roots
+	plan_role_name(root)
+	n := count(role_resources(root, "aws_iam_role_policy_attachment", "role"))
+	n != count(managed_documents(root))
+	msg := sprintf("[PLAN-PREAD-05] root %s の plan の role への個別の attachment が %d 件で、宣言の managed policy の文書の %d 件と同じではありません", [root, n, count(managed_documents(root))])
 }

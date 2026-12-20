@@ -14,8 +14,8 @@ env_roots := {
 }
 
 root_values := {
-	"env-a-identity": {"partition": "aws", "region": "ap-northeast-1", "account_id": "111111111111", "env": "a"},
-	"env-b-identity": {"partition": "aws", "region": "ap-northeast-1", "account_id": "222222222222", "env": "b"},
+	"env-a-identity": {"partition": "aws", "region": "ap-northeast-1", "account_id": "111111111111", "management_account": "111111111111", "env": "a"},
+	"env-b-identity": {"partition": "aws", "region": "ap-northeast-1", "account_id": "222222222222", "management_account": "111111111111", "env": "b"},
 }
 
 inline_address := "aws_iam_role_policy.this[\"plan\"]"
@@ -67,7 +67,9 @@ managed_exclusive(env, arns) := plain("aws_iam_role_policy_attachments_exclusive
 
 read_arn := "arn:aws:iam::111111111111:policy/tabp-a-read"
 
-wiring_a := [role_of("a"), inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn])]
+attachment(env) := plain("aws_iam_role_policy_attachment.plan_read[0]", "aws_iam_role_policy_attachment", {"role": sprintf("ci-plan-%s", [env]), "policy_arn": "arn:aws:iam::111111111111:policy/mock"})
+
+wiring_a := [role_of("a"), inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn]), attachment("a")]
 
 wiring_b := [role_of("b"), inline_exclusive("b", ["plan"]), managed_exclusive("b", [])]
 
@@ -93,9 +95,14 @@ valid_a := [a_inline([state("111111111111", "a"), write_output, get_role, log_de
 
 valid_b := [a_inline([state("222222222222", "b"), write_output, get_role])]
 
-file_a(rcs) := file("env-a-identity", array.concat(wiring_a, rcs))
+# inline の文書は、その root の plan の role に付ける。
+on_role(r, env) := object.union(r, {"change": {"after": {"role": sprintf("ci-plan-%s", [env])}}}) if r.type == "aws_iam_role_policy"
 
-file_b(rcs) := file("env-b-identity", array.concat(wiring_b, rcs))
+else := r
+
+file_a(rcs) := file("env-a-identity", array.concat(wiring_a, [on_role(r, "a") | some r in rcs]))
+
+file_b(rcs) := file("env-b-identity", array.concat(wiring_b, [on_role(r, "b") | some r in rcs]))
 
 valid := [file_a(valid_a), file_b(valid_b)]
 
@@ -308,13 +315,13 @@ test_violation_identity_root_left_out if {
 # plan の role に実際に付く policy を照らす。
 test_violation_attachments if {
 	extra_arn := managed_exclusive("a", [read_arn, "arn:aws:iam::111111111111:policy/tabp-a-other"])
-	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_exclusive("a", ["plan"]), extra_arn], valid_a)), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role に、宣言の address の文書に当たらない managed policy")
+	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_exclusive("a", ["plan"]), extra_arn, attachment("a")], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の managed policy の排他")
 	not_attached := managed_exclusive("a", [])
-	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_exclusive("a", ["plan"]), not_attached], valid_a)), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の宣言の aws_iam_policy.read[0]（tabp-a-read）が")
+	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_exclusive("a", ["plan"]), not_attached, attachment("a")], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の managed policy の排他 [] が")
 	unknown := managed_exclusive("a", null)
-	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_exclusive("a", ["plan"]), unknown], valid_a)), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の managed policy の排他の policy_arns が")
+	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_exclusive("a", ["plan"]), unknown, attachment("a")], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の managed policy の排他の policy_arns が")
 	inline_extra := inline_exclusive("a", ["plan", "extra"])
-	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_extra, managed_exclusive("a", [read_arn])], valid_a)), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の inline policy の排他")
+	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_extra, managed_exclusive("a", [read_arn]), attachment("a")], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の inline policy の排他")
 }
 
 test_violation_attachment_wiring_missing if {
@@ -327,4 +334,30 @@ test_violation_attachment_wiring_missing if {
 # 立ち上げの読み取りの role の引き受けを外すのは、inline の plan の policy の文だけである。
 test_bootstrap_read_assume_only_inline if {
 	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), a_managed([folders, topics, bootstrap_assume])]), reads), "[PLAN-PREAD-01] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の Action sts:assumerole")
+}
+
+# 排他の ARN は partition・アカウント・名前まで照らす。名前の決まらない文書は落とす。
+test_violation_attachment_arn_and_name if {
+	every arn in ["arn:aws:iam::222222222222:policy/tabp-a-read", "arn:aws-cn:iam::111111111111:policy/tabp-a-read", "arn:aws:iam::111111111111:policy/x/tabp-a-read", "arn:aws:iam::111111111111:policy/plan"] {
+		w := [role_of("a"), inline_exclusive("a", ["plan"]), managed_exclusive("a", [arn]), attachment("a")]
+		has(msgs_under([file("env-a-identity", array.concat(w, [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role の managed policy の排他")
+	}
+	nameless := object.union(a_managed([folders, topics]), {"change": {"after": {"name": null}}})
+	has(msgs_under(with_a([a_inline([state("111111111111", "a"), write_output, get_role]), nameless]), reads), "[PLAN-PREAD-05] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_policy.read[0] の名前が plan で決まらないか空です")
+}
+
+# 付け先: 宣言の inline の文書が別の role に付く、宣言の外の inline の文書が付く、個別の attachment の数が合わない。
+test_violation_attachment_targets if {
+	elsewhere := object.union(a_inline([state("111111111111", "a"), write_output, get_role]), {"change": {"after": {"role": "ci-other"}}})
+	has(msgs_under([file("env-a-identity", array.concat(wiring_a, [elsewhere, a_managed([folders, topics])])), file_b(valid_b)], reads), "[PLAN-PREAD-05] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"plan\"] が plan の role（ci-plan-a）に付きません")
+	other_inline := plain("aws_iam_role_policy.other", "aws_iam_role_policy", {"role": "ci-plan-a", "name": "other", "policy": doc([topics])})
+	has(msgs_under(with_a(array.concat(valid_a, [other_inline])), reads), "[PLAN-PREAD-05] root env-a-identity の plan の role に、宣言の外の inline policy aws_iam_role_policy.other が付きます")
+	extra_attachment := object.union(attachment("a"), {"address": sprintf("%s.aws_iam_role_policy_attachment.plan_extra", [prefix])})
+	has(msgs_under(with_a(array.concat(valid_a, [extra_attachment])), reads), "[PLAN-PREAD-05] root env-a-identity の plan の role への個別の attachment が 2 件で")
+	has(msgs_under([file("env-a-identity", array.concat([role_of("a"), inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn])], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の plan の role への個別の attachment が 0 件で")
+}
+
+# 引き受けを外すのは管理アカウントの root だけで、メンバーの root では落とす。
+test_bootstrap_read_assume_only_management if {
+	has(msgs_under([file_a(valid_a), file_b([a_inline([state("222222222222", "b"), write_output, get_role, bootstrap_assume])])], reads), "[PLAN-PREAD-01] tmp/tf-policy/env/inputs/env-b-identity.json: aws_iam_role_policy.this[\"plan\"] の Action sts:assumerole")
 }

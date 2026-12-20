@@ -10,7 +10,10 @@ decl := {"plan_role": {"role": "module.x.aws_iam_role.this[\"plan\"]", "policy":
 plan_bucket := "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an"
 
 # PLAN-ROLE-06 の宣言の和集合。ほかの規則を見るテストは、使う Action を宣言した形を渡す。
-reads_for(actions) := {"aws_iam_role_policy.this[\"plan\"]": [{"roots": ["env-admin-identity"], "actions": array.concat(actions, ["s3:PutObject"])}]}
+# 宣言の service の名前は小文字である（Action の名前の側は大文字小文字を問わない）。
+reads_for(actions) := {"roots": ["env-admin-identity"], "policies": {"aws_iam_role_policy.this[\"plan\"]": [{"roots": ["env-admin-identity"], "actions": array.concat([declared(a) | some a in actions; lower(a) != "s3:putobject"], ["s3:PutObject"])}]}}
+
+declared(a) := sprintf("%s:%s", [lower(split(a, ":")[0]), split(a, ":")[1]])
 
 write_output := {"Effect": "Allow", "Action": "s3:PutObject", "Resource": [sprintf("%s/pr/*", [plan_bucket]), sprintf("%s/branch/*", [plan_bucket])]}
 
@@ -28,7 +31,7 @@ with_role(statements, others) := fixture.plan(array.concat([role, policies_exclu
 
 test_pass_reads_and_plan_output_write if {
 	statements := [fixture.allow(["s3:GetObject", "s3:ListBucket", "iam:GetRole", "ec2:DescribeVpcs", "s3:HeadObject"]), write_output]
-	count(p.deny) == 0 with input as with_role(statements, []) with data.policy_plan.deployment_identity as decl with p.plan_reads_policies as reads_for(["s3:GetObject", "s3:ListBucket", "iam:GetRole", "ec2:DescribeVpcs", "s3:HeadObject"])
+	count(p.deny) == 0 with input as with_role(statements, []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for(["s3:GetObject", "s3:ListBucket", "iam:GetRole", "ec2:DescribeVpcs", "s3:HeadObject"])
 }
 
 test_pass_reads_with_condition_and_wildcard_resource if {
@@ -176,7 +179,7 @@ test_violation_policy_name_unknown if {
 }
 
 test_pass_service_name_with_hyphen if {
-	count(p.deny) == 0 with input as with_role([fixture.allow(["resource-groups:GetGroup", "s3:GetObject", "S3:GetBucketPolicy"]), write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads_policies as reads_for(["resource-groups:GetGroup", "s3:GetObject", "s3:GetBucketPolicy"])
+	count(p.deny) == 0 with input as with_role([fixture.allow(["resource-groups:GetGroup", "s3:GetObject", "S3:GetBucketPolicy"]), write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for(["resource-groups:GetGroup", "s3:GetObject", "s3:GetBucketPolicy"])
 }
 
 test_violation_service_name_wildcard if {
@@ -266,14 +269,14 @@ test_violation_read_actions_verb_not_allowed if {
 
 test_pass_declared_view_verb if {
 	every x in ["budgets:ViewBudget", "BUDGETS:VIEWBUDGET", "budgets:viewbudget", "aws-portal:ViewBilling", "budgets:ViewUpdateHistory", "budgets:ViewDeleteMarker"] {
-		count(p.deny) == 0 with input as with_role([fixture.allow(x), write_output], []) with data.policy_plan.deployment_identity as read_decl([x]) with p.plan_reads_policies as reads_for([x])
+		count(p.deny) == 0 with input as with_role([fixture.allow(x), write_output], []) with data.policy_plan.deployment_identity as read_decl([x]) with p.plan_reads as reads_for([x])
 		lower(x) in p.declared_reads with data.policy_plan.deployment_identity as read_decl([x])
 	}
 }
 
 test_pass_declared_simulate_verb if {
 	every x in ["iam:SimulateCustomPolicy", "IAM:SIMULATECUSTOMPOLICY", "iam:simulatecustompolicy"] {
-		count(p.deny) == 0 with input as with_role([fixture.allow(x), write_output], []) with data.policy_plan.deployment_identity as read_decl([x]) with p.plan_reads_policies as reads_for([x])
+		count(p.deny) == 0 with input as with_role([fixture.allow(x), write_output], []) with data.policy_plan.deployment_identity as read_decl([x]) with p.plan_reads as reads_for([x])
 		lower(x) in p.declared_reads with data.policy_plan.deployment_identity as read_decl([x])
 	}
 }
@@ -447,7 +450,7 @@ plan_role_06(action) := sprintf("[PLAN-ROLE-06] p.json: plan の role の Allow 
 
 # 宣言の和集合の外の Action は、読み取りの動詞でも落ちる。宣言の Action は大文字小文字を問わずに当たる。
 test_violation_action_outside_plan_reads if {
-	msgs := p.deny with input as with_role([fixture.allow(["logs:GetLogEvents", "s3:GetObject"]), write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads_policies as reads_for(["S3:GETOBJECT"])
+	msgs := p.deny with input as with_role([fixture.allow(["logs:GetLogEvents", "s3:GetObject"]), write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for(["S3:GETOBJECT"])
 	fixture.has(plan_role_06("logs:getlogevents"), msgs)
 	not fixture.has(plan_role_06("s3:getobject"), msgs)
 	not fixture.has(plan_role_06("s3:putobject"), msgs)
@@ -463,8 +466,13 @@ test_violation_plan_reads_missing if {
 		{"a": [{"roots": ["r"], "actions": "s3:GetObject"}]},
 		{"a": [{"roots": ["r"], "actions": ["s3:GetObject", "s3:PutObject"], "extra": 1}]},
 		{"a": [{"roots": ["r"], "actions": ["s3:GetObject", "s3:PutObject"]}], "b": [{"roots": ["r"], "actions": [1]}]},
+		{"a": [{"roots": ["other"], "actions": ["s3:GetObject", "s3:PutObject"]}]},
+		{"a": [{"roots": ["r", "r"], "actions": ["s3:GetObject", "s3:PutObject"]}]},
+		{"a": [{"roots": ["r"], "actions": ["s3:GetObject", "s3:PutObject", "S3:GETOBJECT"]}]},
+		{"a": [{"roots": ["r"], "actions": ["s3:Get*", "s3:PutObject"]}]},
+		{"a": [{"roots": ["r"], "actions": ["s3:GetObject"]}, {"roots": ["r"], "actions": ["s3:PutObject"]}]},
 	] {
-		msgs := p.deny with input as with_role([fixture.allow("s3:GetObject"), write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads_policies as d
+		msgs := p.deny with input as with_role([fixture.allow("s3:GetObject"), write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as {"roots": ["r"], "policies": d}
 		fixture.has(plan_role_06("s3:getobject"), msgs)
 		fixture.has(plan_role_06("s3:putobject"), msgs)
 	}
@@ -472,14 +480,14 @@ test_violation_plan_reads_missing if {
 
 # 付いた managed policy の Action も、同じ和集合で見る。
 test_violation_managed_policy_action_outside_plan_reads if {
-	msgs := p.deny with input as with_managed([fixture.allow("secretsmanager:GetSecretValue")], []) with data.policy_plan.deployment_identity as managed_decl with p.plan_reads_policies as reads_for([])
+	msgs := p.deny with input as with_managed([fixture.allow("secretsmanager:GetSecretValue")], []) with data.policy_plan.deployment_identity as managed_decl with p.plan_reads as reads_for([])
 	fixture.has(plan_role_06("secretsmanager:getsecretvalue"), msgs)
 }
 
 # 立ち上げの読み取りの role の引き受けは、宣言の和集合の外でも PLAN-ROLE-06 で落とさない（形は PLAN-ASSUME-01 が見る）。別の role は落とす。
 test_plan_role_06_bootstrap_read_assume if {
 	assume := {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": "arn:aws:iam::333333333333:role/bootstrap/tabp-bootstrap-read"}
-	not fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([assume, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads_policies as reads_for([])
+	not fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([assume, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
 	other := object.union(assume, {"Resource": "arn:aws:iam::333333333333:role/OrganizationAccountAccessRole"})
-	fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([other, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads_policies as reads_for([])
+	fixture.has(plan_role_06("sts:assumerole"), p.deny) with input as with_role([other, write_output], []) with data.policy_plan.deployment_identity as decl with p.plan_reads as reads_for([])
 }
