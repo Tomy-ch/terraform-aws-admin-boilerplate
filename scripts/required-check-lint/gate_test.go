@@ -167,6 +167,7 @@ func Test_gateFindings(t *testing.T) {
 			{File: "wf/line-verify.yaml", Source: lineVerifySrc},
 			{File: "wf/a.yaml", Source: "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n"},
 			{File: "wf/b.yaml", Source: "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n"},
+			{File: "wf/deploy-gate-admin.yaml", Source: validTree()["wf/deploy-gate-admin.yaml"]},
 			{File: "wf/scheduled-verify.yaml", Source: scheduledVerifySrc},
 		}
 	}
@@ -184,7 +185,8 @@ func Test_gateFindings(t *testing.T) {
 		t.Parallel()
 		ordered := in
 		ordered.branches = adminOnly
-		ordered.branches.Deploy = append(slices.Clone(adminOnly.Deploy), orderBranches.Deploy...)
+		// develop と staging の gate の workflow は置かないので、宣言には先行を名指す production だけを足す。
+		ordered.branches.Deploy = append(slices.Clone(adminOnly.Deploy), orderBranches.Deploy[2])
 		srcs := append(valid(), Source{File: "wf/" + orderFile, Source: orderWorkflow})
 		assert.Empty(t, gateFindings(ordered, srcs))
 		srcs[len(srcs)-1].Source = strings.Replace(orderWorkflow, "make promotion-order-gate", "make other", 1)

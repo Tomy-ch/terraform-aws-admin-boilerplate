@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
+	"terraform-aws-boilerplate/scripts/lib/egressgate"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -280,7 +281,7 @@ func Test_judge(t *testing.T) {
 	cases["受付の step が別の job に在る基準の木は受付を起動する形と読まない"] = tc{
 		base: func() tree {
 			tr := s1(env)
-			tr[".github/workflows/deploy-gate-dev.yaml"] = workflowFile(wfJob(gateJobPrefix+env, sourceStep), wfJob("other", egressStep))
+			tr[".github/workflows/deploy-gate-dev.yaml"] = workflowFile(wfJob(egressgate.JobPrefix+env, sourceStep), wfJob("other", egressStep))
 			return tr
 		},
 		cand: func() tree { return s1(env) }, ev: evOf(success, failure), want: errNotWired,
