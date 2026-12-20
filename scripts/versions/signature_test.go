@@ -353,6 +353,15 @@ func Test_readKey(t *testing.T) {
 	})
 }
 
+func Test_decodeHexKey(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []byte{0x99, 0x02, 0x0d}, decodeHexKey("99020d\n"))
+	assert.Equal(t, []byte{0x99, 0x02, 0x0d}, decodeHexKey("99 02\n0d"), "空白と改行は読まない")
+	assert.Nil(t, decodeHexKey("9g"), "16進でない文字")
+	assert.Nil(t, decodeHexKey("990"), "桁が奇数")
+}
+
 func Test_fingerprintOf(t *testing.T) {
 	t.Parallel()
 
@@ -688,7 +697,7 @@ func Test_checkSignature(t *testing.T) {
 		tests := []struct {
 			name, changed, baseMise, baseLock, headLock string
 		}{
-			{"鍵だけが変わった（lock は base と同じ）", "scripts/versions/awscli-team.gpg\n", sigMise, soundSigLock(), soundSigLock()},
+			{"鍵だけが変わった（lock は base と同じ）", "scripts/versions/awscli-team.hex\n", sigMise, soundSigLock(), soundSigLock()},
 			{"照合の実装が変わった", "scripts/versions/signature.go\n", sigMise, soundSigLock(), soundSigLock()},
 			{"mise.lock と一緒に別のファイルも変わった", "mise.lock\nscripts/go.sum\n", sigMise, soundSigLock(), otherTool},
 			{"AWS CLI の Linux の照合値が変わった", "mise.lock\n", sigMise, sigLock(urlX64, sumOf([]byte("前")), urlArm64, sumOf(zipArm64)), soundSigLock()},
