@@ -33,9 +33,23 @@ const (
 `
 )
 
+// sample:begin
+
+// exportSwitchTF は、書き出し先の module を、locals の切り替え guardduty_export_on（値は on）の count で置く export.tf。
+func exportSwitchTF(on string) string {
+	return "locals {\n\tguardduty_export_on = " + on + "\n}\n\n" +
+		strings.Replace(exportTF, "source = \"./internal/finding-export\"\n", "source = \"./internal/finding-export\"\n\tcount  = local.guardduty_export_on ? 1 : 0\n", 1)
+}
+
+// sample:end
+
 func exportFiles() map[string]string {
 	files := sectoolFiles()
-	files[path.Join(testUsecase, exportFile)] = exportTF
+	// sample:replace-begin
+	files[path.Join(testUsecase, exportFile)] = exportSwitchTF("true")
+	// sample:replace-with
+	// = files[path.Join(testUsecase, exportFile)] = exportTF
+	// sample:replace-end
 	files[path.Join(testUsecase, sectoolRegionsFile)] = sectoolRegionsTF
 	files[path.Join(testUsecase, "internal/finding-export", exportModuleMain)] = exportMainTF
 	files[abRegionsPath] = abRegionsTF
@@ -101,6 +115,33 @@ func Test_readExportRegions(t *testing.T) {
 		})
 	}
 
+	// sample:begin
+	t.Run("count が切り替えの形なら、切り替えの値に関わらず使うリージョンを読み、ほかの count の形は errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		for _, on := range []string{"true", "false"} {
+			files := exportFiles()
+			files[path.Join(testUsecase, exportFile)] = exportSwitchTF(on)
+			o := exportOptions()
+			o.readFile = readFiles(files)
+
+			got, err := readExportRegions(o)
+			require.NoError(t, err, on)
+			assert.Equal(t, []string{"ap-northeast-1", "us-east-1"}, got, on)
+		}
+
+		for _, count := range []string{"1", "local.other ? 1 : 0", "local.guardduty_export_on ? 0 : 1", "var.guardduty_export_on ? 1 : 0"} {
+			files := exportFiles()
+			files[path.Join(testUsecase, exportFile)] = strings.Replace(exportSwitchTF("true"), "local.guardduty_export_on ? 1 : 0", count, 1)
+			o := exportOptions()
+			o.readFile = readFiles(files)
+
+			_, err := readExportRegions(o)
+			require.ErrorIs(t, err, errDeclShape, count)
+		}
+	})
+
+	// sample:end
 	t.Run("-region が既定のリージョンに無ければ errDeclShape", func(t *testing.T) {
 		t.Parallel()
 
@@ -184,6 +225,116 @@ func Test_readExportRegions(t *testing.T) {
 		assert.Equal(t, []string{"ap-northeast-1", "us-east-1"}, got)
 	})
 }
+
+// sample:begin
+
+func Test_exportSwitchCount(t *testing.T) {
+	t.Parallel()
+
+	for src, want := range map[string]bool{
+		"local.guardduty_export_on ? 1 : 0":     true,
+		"local.guardduty_export_on ? 0 : 1":     false,
+		"local.guardduty_export_on ? 1 : 2":     false,
+		"local.other ? 1 : 0":                   false,
+		"var.guardduty_export_on ? 1 : 0":       false,
+		"local.guardduty_export_on.x ? 1 : 0":   false,
+		"local.guardduty_export_on ? \"1\" : 0": false,
+		"1":                                     false,
+		"local.guardduty_export_on":             false,
+	} {
+		t.Run(src, func(t *testing.T) {
+			t.Parallel()
+
+			body, err := parseFile(func(string) ([]byte, error) { return []byte("x = " + src + "\n"), nil }, "x.tf")
+			require.NoError(t, err)
+			assert.Equal(t, want, exportSwitchCount(body.Attributes["x"]))
+		})
+	}
+}
+
+func Test_readExportOff(t *testing.T) {
+	t.Parallel()
+
+	optionsWith := func(src string) options {
+		files := exportFiles()
+		files[path.Join(testUsecase, exportFile)] = src
+		o := exportOptions()
+		o.readFile = readFiles(files)
+
+		return o
+	}
+
+	t.Run("false を止める形と、true を置く形と読む", func(t *testing.T) {
+		t.Parallel()
+
+		off, err := readExportOff(optionsWith(exportSwitchTF("false")))
+		require.NoError(t, err)
+		assert.True(t, off)
+
+		off, err = readExportOff(optionsWith(exportSwitchTF("true")))
+		require.NoError(t, err)
+		assert.False(t, off)
+	})
+
+	for name, src := range map[string]string{
+		"count が無い":   "locals {\n\tguardduty_export_on = false\n}\n\n" + exportTF,
+		"count がほかの形": strings.Replace(exportSwitchTF("false"), "local.guardduty_export_on ? 1 : 0", "0", 1),
+		"切り替えが無い":     strings.Replace(exportSwitchTF("false"), "locals {\n\tguardduty_export_on = false\n}\n", "", 1),
+		"切り替えが式":      exportSwitchTF("1 == 2"),
+		"切り替えが文字列":    exportSwitchTF("\"false\""),
+		"module が無い":  "locals {\n\tguardduty_export_on = false\n}\n",
+	} {
+		t.Run(name+"なら errDeclShape", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readExportOff(optionsWith(src))
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+
+	t.Run("export.tf が HCL でなければ errHCL", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := readExportOff(optionsWith("module {"))
+		require.ErrorIs(t, err, errHCL)
+	})
+}
+
+func Test_requireSecurityID(t *testing.T) {
+	t.Parallel()
+
+	ids := map[string]string{"log-archive": auditLA, "security": "333333333333"}
+	caller := func(account string) *fakeAWS {
+		return newFakeAWS(t, map[string]awsResult{
+			"sts get-caller-identity": ok(`{"Account":"` + account + `","Arn":"arn:aws:sts::` + account + `:assumed-role/ReadOnly/alice"}`),
+		})
+	}
+
+	t.Run("資格情報のアカウントが対応表の security の ID なら通す", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, requireSecurityID(testClient(caller("333333333333")), ids))
+	})
+
+	t.Run("資格情報のアカウントが対応表の security の ID でなければ、ID を出さずに errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		err := requireSecurityID(testClient(caller(auditLA)), ids)
+		require.ErrorIs(t, err, errPrecondition)
+		assert.NotContains(t, err.Error(), auditLA)
+		assert.NotContains(t, err.Error(), "333333333333")
+	})
+
+	t.Run("対応表に security が無ければ、sts を呼ばずに errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		f := caller("333333333333")
+		require.ErrorIs(t, requireSecurityID(testClient(f), map[string]string{"log-archive": auditLA}), errAWSResponse)
+		assert.Empty(t, f.joined())
+	})
+}
+
+// sample:end
 
 func Test_destinationBucketARN(t *testing.T) {
 	t.Parallel()
@@ -489,4 +640,123 @@ func Test_checkFindingExport(t *testing.T) {
 		require.ErrorIs(t, checkFindingExport(exportOptions(), testClient(f), &out), errPrecondition)
 		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
 	})
+	// sample:begin
+
+	stopped := func() options {
+		files := exportFiles()
+		files[path.Join(testUsecase, exportFile)] = exportSwitchTF("false")
+		o := exportOptions()
+		o.readFile = readFiles(files)
+
+		return o
+	}
+
+	// stoppedWorld は、exportWorld に、資格情報のアカウントが対応表の security の ID（333333333333）である応答を足す。
+	stoppedWorld := func(t *testing.T) *fakeAWS {
+		t.Helper()
+
+		f := exportWorld(t)
+		f.responses["sts get-caller-identity"] = ok(`{"Account":"333333333333","Arn":"arn:aws:sts::333333333333:assumed-role/ReadOnly/alice"}`)
+
+		return f
+	}
+
+	t.Run("止める形の宣言で、使うリージョンのすべてで書き出し先が無ければ、detector の有無に関わらず通し、書き込まない", func(t *testing.T) {
+		t.Parallel()
+
+		f := stoppedWorld(t)
+		f.seq = map[string][]awsResult{listExportDetectors: {ok(`{"DetectorIds":["d1"]}`), ok(`{"DetectorIds":[]}`)}}
+		f.responses[listDestinations] = ok(`{"Destinations":[]}`)
+
+		var out bytes.Buffer
+
+		require.NoError(t, checkFindingExport(stopped(), testClient(f), &out))
+		assert.Contains(t, out.String(), "✅ ap-northeast-1: 書き出し先が無い（止める形）\n  判定しない: GuardDuty の detector が 1 個")
+		assert.Contains(t, out.String(), "✅ us-east-1: 書き出し先が無い（止める形）\n  判定しない: GuardDuty の detector が 0 個")
+		assert.Empty(t, calledRegionsOf(f, describeDestination))
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("止める形の宣言で、書き出し先が残っていれば、状態が PUBLISHING でも errNG", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkFindingExport(stopped(), testClient(stoppedWorld(t)), &out), errNG)
+		assert.Contains(t, out.String(), "❌ ap-northeast-1: 書き出し先が 1 個（止める形では無いはず）")
+		assert.Contains(t, out.String(), "❌ us-east-1: 書き出し先が 1 個（止める形では無いはず）")
+	})
+
+	t.Run("切り替えが読めなければ、GuardDuty を読まずに errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		f := exportWorld(t)
+		files := exportFiles()
+		files[path.Join(testUsecase, exportFile)] = exportSwitchTF("!true")
+		o := exportOptions()
+		o.readFile = readFiles(files)
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkFindingExport(o, testClient(f), &out), errDeclShape)
+		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
+	})
+
+	t.Run("止める形の宣言で、資格情報のアカウントが対応表の security の ID でなければ、GuardDuty を読まずに errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		f := stoppedWorld(t)
+		f.responses["sts get-caller-identity"] = ok(`{"Account":"` + auditLA + `","Arn":"arn:aws:sts::` + auditLA + `:assumed-role/ReadOnly/alice"}`)
+		f.responses[listExportDetectors] = ok(`{"DetectorIds":[]}`)
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkFindingExport(stopped(), testClient(f), &out), errPrecondition)
+		assert.NotContains(t, out.String(), "✅")
+		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
+	})
+
+	t.Run("止める形の宣言で、sts get-caller-identity が拒まれれば、GuardDuty を読まずに errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		f := stoppedWorld(t)
+		f.responses["sts get-caller-identity"] = fail(t, "An error occurred (AccessDenied) when calling the GetCallerIdentity operation: denied")
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkFindingExport(stopped(), testClient(f), &out), errAWSFailed)
+		assert.NotContains(t, out.String(), "✅")
+		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
+	})
+
+	t.Run("止める形の宣言で、対応表に security が無ければ、GuardDuty を読まずに errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		f := stoppedWorld(t)
+		f.responses[accountIDsParam] = accountIDsOf(t, `{"log-archive":"`+auditLA+`"}`)
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkFindingExport(stopped(), testClient(f), &out), errAWSResponse)
+		assert.Empty(t, calledRegionsOf(f, listExportDetectors))
+	})
+
+	for name, broken := range map[string]awsResult{
+		"一覧の読み取りが拒まれる":     fail(t, "An error occurred (AccessDeniedException) when calling the ListPublishingDestinations operation: x"),
+		"Destinations が無い": ok(`{}`),
+	} {
+		t.Run("止める形の宣言で、片方のリージョンの書き出し先の"+name+"なら、そのリージョンを名指して errNG", func(t *testing.T) {
+			t.Parallel()
+
+			f := stoppedWorld(t)
+			f.seq = map[string][]awsResult{listDestinations: {broken, ok(`{"Destinations":[]}`)}}
+
+			var out bytes.Buffer
+
+			require.ErrorIs(t, checkFindingExport(stopped(), testClient(f), &out), errNG)
+			assert.Contains(t, out.String(), "❌ ap-northeast-1: 読めない")
+			assert.Contains(t, out.String(), "✅ us-east-1: 書き出し先が無い（止める形）")
+		})
+	}
+	// sample:end
 }
