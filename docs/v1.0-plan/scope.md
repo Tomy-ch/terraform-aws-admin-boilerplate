@@ -1,4 +1,4 @@
-# terraform-aws-boilerplate v1.0 の範囲
+# terraform-aws-admin-boilerplate v1.0 の範囲
 
 > **この文書は v1.0 までの暫定である。** v1.0 到達時に削除する。内容は `usecases/<use-case>/README.md` と ADR へ移る（ADR-0701 決定2）。 <!-- v1.0.0 で削除: #141 -->
 >
@@ -6,7 +6,7 @@
 
 ## 1. 文書の位置づけ
 
-本書は、`terraform-aws-boilerplate`（以下 tabp）が v1.0 で何を実装し何を実装しないかを決める計画文書である。対象はtabpが提供するAWS構成と、その接続契約である。`go-boilerplate`（以下 GBp）は参照となる利用者の一つであり、tabpの範囲を規定しない（第3節）。実装の詳細仕様やAccepted ADRの変更を、本書だけで成立させるものではない。
+本書は、`terraform-aws-admin-boilerplate`（以下 tabp）が v1.0 で何を実装し何を実装しないかを決める計画文書である。対象はtabpが提供するAWS構成と、その接続契約である。`go-boilerplate`（以下 GBp）は参照となる利用者の一つであり、tabpの範囲を規定しない（第3節）。実装の詳細仕様やAccepted ADRの変更を、本書だけで成立させるものではない。
 
 **確定（#1388）:** tabpを2つのリポジトリに分ける。本リポジトリは管理基盤のリポジトリとして、組織とアカウントの統制、検知、監査、stateとCIの認証、サービス基盤への払い出しを持つ。サービス資源は、サービス基盤のリポジトリが持つ。どちらが持つかは第7節の「持ち手」の列が示す。分割はフェーズ1の出口で決め、実装は第10.3節の段で行う。管理側は現行の`identity`・`workload`の2つのrootと固定のstateのkeyを引き継ぐ。正式名は管理側を`terraform-aws-admin-boilerplate`（以下 TAABP）、サービス側を`terraform-aws-service-boilerplate`（以下 TASBP）とし、管理側の改名は#1497で行う。既存資源の名前に使う`project = "tabp"`は維持する —— 4環境のECRのURLとstate Bucketの名前が変わるためである。ADRは正式名を書かず、「管理基盤のリポジトリ」「サービス基盤のリポジトリ」と役割で書く（ADR-0602 決定20-23、ADR-0604 決定14-17、ADR-0605 決定6-8）。本書は分割の時点で両側に割り当てる範囲を記す。サービス側の計画は、管理側のv1.0での本書の削除までにTASBPへ引き継ぐ。
 
@@ -110,7 +110,7 @@ envはusecaseだけを呼ぶ。usecaseはmoduleの合成だけを行い、resour
 
 ### 3.2 ADR-0102との関係
 
-[ADR-0102](https://github.com/Tomy-ch/terraform-aws-boilerplate/blob/release/v0.1.0/docs/adr/0102-use-case-centric-scope.md)の「ユースケース公開、primitiveは内部」という骨格は維持される。改訂はenv層の追加と、moduleの位置づけ（1つの機構をまとめ不変条件を強制する内部部品。一般moduleと、usecaseに固有の`internal/`の2種）の明記に留まる（決定11-18）。元文書のCapability公開＋Composition Preset案は採用しない。
+[ADR-0102](https://github.com/Tomy-ch/terraform-aws-admin-boilerplate/blob/release/v0.1.0/docs/adr/0102-use-case-centric-scope.md)の「ユースケース公開、primitiveは内部」という骨格は維持される。改訂はenv層の追加と、moduleの位置づけ（1つの機構をまとめ不変条件を強制する内部部品。一般moduleと、usecaseに固有の`internal/`の2種）の明記に留まる（決定11-18）。元文書のCapability公開＋Composition Preset案は採用しない。
 
 ## 4. Computeとプラットフォーム
 
@@ -368,7 +368,7 @@ AWS Backup、Glue Catalogは独立したusecaseにせず、関係するusecase�
 
 - Public exposure最小、IAM最小権限、暗号化、TLS、S3 Public Access Block、private subnet優先、Role分離、Security Groupの過剰許可防止を初期設計に含める。
 - Secretsを平文のTerraform variableや画像URLに載せない。Task Roleと実行時Secrets参照を使う。CloudFront署名用秘密鍵をTerraform stateへ入れない。
-- 設定値は[ADR-0207](https://github.com/Tomy-ch/terraform-aws-boilerplate/blob/release/v0.1.0/docs/adr/0207-default-value-policy.md)に従い、AWS公式推奨をProvider/AWSの暗黙defaultより優先する。保証したいsecurity/reliability設定は明示する。
+- 設定値は[ADR-0207](https://github.com/Tomy-ch/terraform-aws-admin-boilerplate/blob/release/v0.1.0/docs/adr/0207-default-value-policy.md)に従い、AWS公式推奨をProvider/AWSの暗黙defaultより優先する。保証したいsecurity/reliability設定は明示する。
 - 保持期間、可用性、容量、スケーリング、削除方針等の利用者固有の要件は焼き込まない。安全性の不変条件を維持しながら、入力を必要最小限に絞る。
 - **暗号化の例外:** ALBのアクセスログの出力先BucketはSSE-KMSに非対応のため、SSE-S3とする。S3サーバーアクセスログはS3ではなくCloudWatch Logsへ配送し、この例外に含めない（第9.3節）。
 - **検査の分担:** AWS一般のベストプラクティスとして成立するmisconfigurationはSecurityの道具が担う（Trivy / Checkov / KICS / Semgrep CE。`make trivy-config` / `make checkov` / `make kics` / `make semgrep`、ADR-0501 決定6）。Policy Testは、ADR-0402 決定1-3 により**本リポジトリのADRを読まなければ書けないinvariantに限る**。Securityの道具のいずれかが既定で持つ検査をPolicyへ重複して書かない。その道具が本リポジトリのinvariantより緩い場合は、無効化せずPolicyを追加して厳格化する（同 決定4）。
@@ -606,8 +606,8 @@ moduleのIssueは適用経路を持たないため、完了条件を別に置く
 ## 13. 参照資料
 
 - tabp要件定義書 v0.1（2026-09-20）と、その後の議論
-- [tabp ADR-0102: ユースケース単位の公開境界](https://github.com/Tomy-ch/terraform-aws-boilerplate/blob/release/v0.1.0/docs/adr/0102-use-case-centric-scope.md)
-- [tabp ADR-0207: 設定値の決定方針](https://github.com/Tomy-ch/terraform-aws-boilerplate/blob/release/v0.1.0/docs/adr/0207-default-value-policy.md)
+- [tabp ADR-0102: ユースケース単位の公開境界](https://github.com/Tomy-ch/terraform-aws-admin-boilerplate/blob/release/v0.1.0/docs/adr/0102-use-case-centric-scope.md)
+- [tabp ADR-0207: 設定値の決定方針](https://github.com/Tomy-ch/terraform-aws-admin-boilerplate/blob/release/v0.1.0/docs/adr/0207-default-value-policy.md)
 - [GBp ADR-0109: Scheduled Jobの並行実行](https://github.com/Tomy-ch/go-boilerplate/blob/release/v2.3.0/docs/adr/0109-scheduled-job-concurrency-delegated.md)
 - [GBp Issue #1648: 非公開画像](https://github.com/Tomy-ch/go-boilerplate/issues/1648)
 - [EventBridge SchedulerからECS Taskを起動](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tasks-scheduled-eventbridge-scheduler.html)
