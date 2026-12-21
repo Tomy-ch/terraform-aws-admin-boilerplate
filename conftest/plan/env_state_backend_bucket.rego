@@ -11,7 +11,7 @@ namespace := "plan.env_state_backend_bucket"
 roots := {r |
 	some r, e in object.get(data.policy_plan, "env_mock_roots", {})
 	namespace in object.get(e, "namespaces", [])
-	endswith(object.get(e, "dir", ""), "/identity")
+	regex.match(`(^|/)identity/*$`, object.get(e, "dir", ""))
 }
 
 deny contains msg if {

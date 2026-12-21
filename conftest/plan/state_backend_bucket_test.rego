@@ -187,3 +187,22 @@ test_violation_empty_or_undeclared_input if {
 	marker := {"address": "module.state_backend_extra.module.plan_output.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {"bucket": "x"}, "after_unknown": {}}}
 	said(array.concat(good, [undeclared, marker]), "[PLAN-SBB-00]")
 }
+
+# 同じ module に index key の違う Bucket と versioning の組が2つあっても、互いを余分な versioning と読まない。
+pair(i, n) := [
+	object.union(bucket(object.union(bucket_after, {"bucket": n}), {}), {"address": sprintf("%smodule.s3.aws_s3_bucket.this[%d]", [sb, i])}),
+	object.union(versioning(object.union(versioning_after, {"bucket": n}), {"versioning_configuration": [{"mfa_delete": true}]}), {"address": sprintf("%smodule.s3.aws_s3_bucket_versioning.this[%d]", [sb, i])}),
+]
+
+test_pass_indexed_pairs_in_module if {
+	count(messages(array.concat(pair(0, name), pair(1, "tabp-admin-tfstate-2")))) == 0
+}
+
+test_pass_provisioned_indexed_bucket if {
+	rcs := [
+		object.union(svc_good[0], {"address": sprintf("%smodule.s3.aws_s3_bucket.this[0]", [svc])}),
+		object.union(svc_good[1], {"address": sprintf("%smodule.s3.aws_s3_bucket_versioning.this[0]", [svc])}),
+		svc_good[2],
+	]
+	count(messages(array.concat(good, rcs))) == 0
+}

@@ -45,7 +45,7 @@ targets contains {"path": m.path, "rc": c.rc, "label": sprintf("払い出しの 
 	some m in provisioned_modules
 	some c in lib.changes
 	c.path == m.path
-	c.rc.address == concat("", [m.prefix, relative])
+	under(c.rc.address, m.prefix)
 	c.rc.type == "aws_s3_bucket"
 	is_object(c.rc.change.after)
 }
@@ -87,15 +87,21 @@ provisioned_modules contains {"path": f.path, "prefix": prefix} if {
 # 払い出しの module の instance を持つファイルに、その state Bucket が無い。
 deny contains msg if {
 	some m in provisioned_modules
-	not resource_in_file(m.path, concat("", [m.prefix, relative]))
+	not bucket_under(m.path, m.prefix)
 	msg := sprintf("[PLAN-SBB-00] %s: 払い出しの module %s の state Bucket %s%s が同じファイルに在りません", [m.path, m.prefix, m.prefix, relative])
 }
 
-resource_in_file(path, address) if {
+bucket_under(path, prefix) if {
 	some f in input
 	f.path == path
 	some rc in f.contents.resource_changes
-	rc.address == address
+	under(rc.address, prefix)
+}
+
+# 払い出しの module の instance の下の state Bucket（Bucket 自体の index key を許す）。
+under(address, prefix) if {
+	startswith(address, prefix)
+	lib.strip_index(substring(address, count(prefix), -1)) == relative
 }
 
 name(t) := t.rc.change.after.bucket
@@ -162,7 +168,11 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SBB-03] %s: %s が state Bucket %s の versioning（%s）のほかに版管理を書きます（state-backend/ADR-0102 決定3）", [t.path, c.rc.address, t.rc.address, versioning_address(t)])
 }
 
-extra_versioning(rc, t) if startswith(rc.address, module_prefix(t))
+# 同じ module の versioning でも、指す先が別の Bucket に決まっていれば（index key の違う Bucket の versioning）数えない。
+extra_versioning(rc, t) if {
+	startswith(rc.address, module_prefix(t))
+	not other_bucket(rc, name(t))
+}
 
 extra_versioning(rc, t) if {
 	named(t)
@@ -250,4 +260,9 @@ status_unknown(v) if {
 check_failed("mfa_delete", v, _) := "mfa_delete が Enabled です" if {
 	one_configuration(v)
 	object.get(configuration(v)[0], "mfa_delete", null) == "Enabled"
+}
+
+extra_versioning(rc, t) if {
+	startswith(rc.address, module_prefix(t))
+	not named(t)
 }
