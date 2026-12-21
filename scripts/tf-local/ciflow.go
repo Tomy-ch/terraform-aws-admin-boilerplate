@@ -16,7 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/bootstrapclose"
@@ -1385,17 +1385,32 @@ func ciRunApply(s ciState, d deps, limit time.Duration) (int, error) {
 	if err := cmd.Start(); err != nil {
 		return 0, xerrors.Wrapf(toolrun.ErrTool, "apply: %v", err)
 	}
-	var timedOut atomic.Bool
+	interrupted, waitErr := waitWithLimit(cmd, limit, func() error { return cmd.Process.Signal(os.Interrupt) })
+
+	return applyCode(interrupted, waitErr)
+}
+
+// waitWithLimit は、Start した cmd を待ち、limit を過ぎたら interrupt で割り込みます。割り込みを届けたか（interrupt が
+// nil を返したか）と、Wait の結果を返す。割り込みを届けることと、届けた印を立てることを mu の内で行い、Wait の後に mu を
+// 取ってから印を読む。割り込みで終わった Wait が、印が立つ前に返っても取りこぼさない。Wait が返った後に発火した timer は
+// 割り込まない。
+func waitWithLimit(cmd *exec.Cmd, limit time.Duration, interrupt func() error) (bool, error) {
+	var mu sync.Mutex
+	done, interrupted := false, false
 	timer := time.AfterFunc(limit, func() {
-		// 割り込みを届けられたときだけ打ち切りとする。終わった後に発火しても timeout に読み替えない。
-		if err := cmd.Process.Signal(os.Interrupt); err == nil {
-			timedOut.Store(true)
+		mu.Lock()
+		defer mu.Unlock()
+		if !done && interrupt() == nil {
+			interrupted = true
 		}
 	})
 	waitErr := cmd.Wait()
 	timer.Stop()
+	mu.Lock()
+	defer mu.Unlock()
+	done = true
 
-	return applyCode(timedOut.Load(), waitErr)
+	return interrupted, waitErr
 }
 
 // applyCode は、apply の Wait の結果を終了コードにします。打ち切りの割り込みを届けたうえで 0 以外で終わったとき

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2303,6 +2304,54 @@ func Test_ciRunApply(t *testing.T) {
 		code, err := ciRunApply(ciState{Dir: t.TempDir(), Out: fileWith(t, "")}, deps{tool: shTool(`exit 1`)}, time.Minute)
 		require.NoError(t, err)
 		assert.Equal(t, 1, code)
+	})
+}
+
+func Test_waitWithLimit(t *testing.T) {
+	t.Parallel()
+
+	start := func(t *testing.T, script string) *exec.Cmd {
+		t.Helper()
+		c := exec.CommandContext(context.Background(), "/bin/sh", "-c", script)
+		require.NoError(t, c.Start())
+		return c
+	}
+
+	t.Run("割り込みで終わった Wait が、届けた印を立てる前に返っても、届けたと読む", func(t *testing.T) {
+		t.Parallel()
+		c := start(t, `trap 'exit 1' INT; while :; do sleep 0.01; done`)
+		// 割り込みを届けた後、印を立てる前に待つ。割り込みで終わった Wait は、この間に返る。
+		interrupted, err := waitWithLimit(c, 20*time.Millisecond, func() error {
+			if err := c.Process.Signal(os.Interrupt); err != nil {
+				return err
+			}
+			time.Sleep(200 * time.Millisecond)
+			return nil
+		})
+		assert.True(t, interrupted)
+		var exit *exec.ExitError
+		require.ErrorAs(t, err, &exit)
+		assert.Equal(t, 1, exit.ExitCode())
+	})
+
+	t.Run("期限の内に終われば割り込まない", func(t *testing.T) {
+		t.Parallel()
+		c := start(t, `exit 3`)
+		called := atomic.Bool{}
+		interrupted, err := waitWithLimit(c, time.Minute, func() error { called.Store(true); return nil })
+		assert.False(t, interrupted)
+		assert.False(t, called.Load())
+		var exit *exec.ExitError
+		require.ErrorAs(t, err, &exit)
+		assert.Equal(t, 3, exit.ExitCode())
+	})
+
+	t.Run("割り込みを届けられなければ、届けたと読まない", func(t *testing.T) {
+		t.Parallel()
+		c := start(t, `sleep 0.2`)
+		interrupted, err := waitWithLimit(c, 10*time.Millisecond, func() error { return os.ErrProcessDone })
+		assert.False(t, interrupted)
+		require.NoError(t, err)
 	})
 }
 
