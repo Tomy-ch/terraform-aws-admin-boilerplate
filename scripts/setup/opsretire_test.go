@@ -373,27 +373,27 @@ func Test_retireOpsUsEast1All(t *testing.T) {
 		require.ErrorIs(t, err, errPrecondition)
 		assert.Empty(t, dev.writes())
 
-		// dev の組を us-east-1 の Topic を読むまで済ませてから、stg の組を起動する。
-		firstDev, firstStg, devTopic := -1, -1, -1
+		// dev の組を alias を読むまで済ませてから、stg の組を起動する。
+		lastDev, firstStg, devAlias := -1, -1, -1
 
 		for i, c := range dev.calls {
-			joined := strings.Join(c, " ")
-
 			switch {
-			case slices.Contains(c, "bg-stg") && firstStg < 0:
-				firstStg = i
-			case slices.Contains(c, "bg-dev") && firstDev < 0:
-				firstDev = i
-			}
+			case slices.Contains(c, "bg-stg"):
+				if firstStg < 0 {
+					firstStg = i
+				}
+			case slices.Contains(c, "bg-dev"):
+				lastDev = i
 
-			if slices.Contains(c, "bg-dev") && strings.Contains(joined, retireGetTopic) {
-				devTopic = i
+				if strings.Contains(strings.Join(c, " "), retireDescribe) {
+					devAlias = i
+				}
 			}
 		}
 
-		require.GreaterOrEqual(t, devTopic, 0, "dev の us-east-1 の Topic を読んでいません")
-		assert.Less(t, firstDev, firstStg)
-		assert.Less(t, devTopic, firstStg)
+		require.GreaterOrEqual(t, devAlias, 0, "dev の alias を読んでいません")
+		require.GreaterOrEqual(t, firstStg, 0, "stg の組を起動していません")
+		assert.Less(t, lastDev, firstStg)
 
 		// stg の組の、env の region に送るべき読み取り（主体・組織・アカウントの ID の一覧）は、すべて stg の region に送る。
 		envOps := map[string]bool{"sts get-caller-identity": true, "organizations describe-organization": true, "ssm get-parameter": true}

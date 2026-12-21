@@ -87,7 +87,7 @@ v1.0.0 まで、メンバーのアカウントでも、同じ手順をそのア�
 
 いまの呼び出し（`module.us_east_1_alarm_topic`）では、置いていたアカウントが置かなくなる移り（true から false）を、CI の apply は通せない。false にした plan は、鍵・Key Policy・Topic の削除で `PLAN-STATE-01` が落とす。
 
-置く条件を持つ前の呼び出し（`module.us_east_1_topic`）が置いた us-east-1 の Topic・Topic Policy・鍵・Key Policy・alias が AWS に残っていないことは、次の入口で読む。書かない。env と、そのアカウントの break-glass の role の profile の組を、空白で区切って並べる。
+置く条件を持つ前の呼び出し（`module.us_east_1_topic`）が置いた us-east-1 の Topic と alias の有無と、そこから引ける鍵の状態を、次の入口で読む。書かない。env と、そのアカウントの break-glass の role の profile の組を、空白で区切って並べる。
 
 ```sh
 make setup-ops-notification-us-east-1-retire PROFILES="admin=<profile> security=<profile> log-archive=<profile> dev=<profile> stg=<profile> prd=<profile>"

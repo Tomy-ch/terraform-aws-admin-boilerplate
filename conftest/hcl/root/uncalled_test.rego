@@ -43,7 +43,12 @@ test_RT108_deny_alarm_usecase_missing_from_declaration if {
 }
 
 test_RT108_allow_alarm_usecases_covered if {
-	count(denies_uncalled("ok_tree", ["x", "g"], ["g"])) == 0
+	count(denies_uncalled("ok_tree", ["x", "g"], ["g", "x"])) == 0
+}
+
+# 宣言の usecases の先頭のほかの要素の抜けも落とす。
+test_RT108_deny_later_alarm_usecase_missing if {
+	denies_uncalled("ok_tree", ["g"], ["g", "x"]) == {"RT108 [呼ばない usecase] 宣言 global_metric_alarms の usecases の x が、uncalled_usecases にありません"}
 }
 
 # --- RT001（uncalled_usecases） ---
