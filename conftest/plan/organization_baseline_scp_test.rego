@@ -1677,12 +1677,15 @@ detection_statements := [
 	},
 	{
 		"Sid": "SecurityHub", "Effect": "Deny", "Action": [
-			"securityhub:BatchDisableStandards", "securityhub:BatchUpdateAutomationRules",
-			"securityhub:BatchUpdateStandardsControlAssociations", "securityhub:CreateAutomationRule",
-			"securityhub:CreateFindingAggregator", "securityhub:DeleteConfigurationPolicy", "securityhub:DeleteFindingAggregator",
-			"securityhub:DeleteMembers", "securityhub:DisableImportFindingsForProduct", "securityhub:DisableSecurityHub",
+			"securityhub:BatchDisableStandards", "securityhub:BatchEnableStandards",
+			"securityhub:BatchUpdateAutomationRules", "securityhub:BatchUpdateStandardsControlAssociations",
+			"securityhub:CreateAutomationRule", "securityhub:CreateFindingAggregator",
+			"securityhub:CreateMembers", "securityhub:DeleteConfigurationPolicy",
+			"securityhub:DeleteFindingAggregator", "securityhub:DeleteMembers",
+			"securityhub:DisableImportFindingsForProduct", "securityhub:DisableSecurityHub",
 			"securityhub:DisassociateFromAdministratorAccount", "securityhub:DisassociateFromMasterAccount",
-			"securityhub:DisassociateMembers", "securityhub:EnableSecurityHub", "securityhub:StartConfigurationPolicyDisassociation",
+			"securityhub:DisassociateMembers", "securityhub:EnableImportFindingsForProduct",
+			"securityhub:EnableSecurityHub", "securityhub:StartConfigurationPolicyDisassociation",
 			"securityhub:UpdateConfigurationPolicy", "securityhub:UpdateFindingAggregator",
 			"securityhub:UpdateOrganizationConfiguration", "securityhub:UpdateSecurityControl",
 			"securityhub:UpdateSecurityHubConfiguration", "securityhub:UpdateStandardsControl",
@@ -1891,6 +1894,18 @@ test_violation_detection_macie_action_missing_first_half if {
 
 test_violation_detection_macie_action_missing_second_half if {
 	detection_macie_action_missing(macie_half, count(detection_statements[macie_index].Action))
+}
+
+# Security Hub の有効化の Action（決定6）を1つずつ欠くと、その Action を名指す 12 になる。
+test_violation_detection_securityhub_enable_action_missing if {
+	some i
+	s := detection_statements[i]
+	s.Sid == "SecurityHub"
+	every a in ["securityhub:BatchEnableStandards", "securityhub:CreateMembers", "securityhub:EnableImportFindingsForProduct"] {
+		a in s.Action
+		stmts := detection_with(i, with_key(s, "Action", [x | some x in s.Action; x != a]))
+		detection_has(stmts, sprintf("[PLAN-ORG-12] deny-detection-stop が %s を any について拒んでいません", [lower(a)]))
+	}
 }
 
 test_violation_detection_wildcard_outside_detection_services_in_macie if {

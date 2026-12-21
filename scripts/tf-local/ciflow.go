@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/bootstrapclose"
@@ -1385,17 +1384,24 @@ func ciRunApply(s ciState, d deps, limit time.Duration) (int, error) {
 	if err := cmd.Start(); err != nil {
 		return 0, xerrors.Wrapf(toolrun.ErrTool, "apply: %v", err)
 	}
-	var timedOut atomic.Bool
-	timer := time.AfterFunc(limit, func() {
-		// 割り込みを届けられたときだけ打ち切りとする。終わった後に発火しても timeout に読み替えない。
-		if err := cmd.Process.Signal(os.Interrupt); err == nil {
-			timedOut.Store(true)
-		}
-	})
-	waitErr := cmd.Wait()
-	timer.Stop()
+	interrupted, waitErr := waitWithLimit(cmd.Wait, limit, func() error { return cmd.Process.Signal(os.Interrupt) })
 
-	return applyCode(timedOut.Load(), waitErr)
+	return applyCode(interrupted, waitErr)
+}
+
+// waitWithLimit は、wait で道具の終わりを待ち、limit を過ぎたら interrupt で割り込みます。割り込みを届けたか（interrupt が
+// nil を返したか）と、wait の結果を返す。timer がまだ走っていなければ止めて、届けていないと読む。走り出していれば、その
+// interrupt の結果を受け取ってから返す。割り込みで終わった wait が、届けた結果を返す前に戻っても取りこぼさない。wait が
+// 戻った後に走り出した timer は、終わったプロセスへの送信に失敗するので、届けたと読まない。
+func waitWithLimit(wait func() error, limit time.Duration, interrupt func() error) (bool, error) {
+	fired := make(chan bool, 1)
+	timer := time.AfterFunc(limit, func() { fired <- interrupt() == nil })
+	waitErr := wait()
+	if timer.Stop() {
+		return false, waitErr
+	}
+
+	return <-fired, waitErr
 }
 
 // applyCode は、apply の Wait の結果を終了コードにします。打ち切りの割り込みを届けたうえで 0 以外で終わったとき

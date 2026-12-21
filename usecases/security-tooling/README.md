@@ -217,7 +217,7 @@ mock では検出できない故障モード:
 
 費用は、security check の数、ほかのサービスから取り込む finding の数、security check に要る AWS Config の構成項目で決まる。資源の数と、有効にするアカウントとリージョンの数で増える（AWS Security Hub CSPM の料金の頁）。無料期間は30日で、Security Hub CSPM を有効にしたアカウントとリージョンの組ごとに付く。期間の中では、使い続けたときの月の費用の見積もりが出る（同）。security のアカウントで有効な標準と、無料期間の残りは、アカウントとリージョンごとに読む。この期間と見積もりで額を確かめ、保守費として出せるかを費用の持ち主と相談してから決める。確かめ方は [手順書の 3.11](../../docs/setup/security-tooling.md#311-security-hub-cspm-の費用を確かめる) が持つ。
 
-有効にすると決めたら、組織への構成（Security Hub CSPM の declarative policy か central configuration）を Terraform で持つ変更を足し、ADR-0404 を改める。SCP `deny-detection-stop` が付いた OU のアカウントでは、security の CI の apply の role のほかの主体は、標準を止めること、control を変えること、組織の設定と configuration policy を変えることと外すことを拒まれる（[security-tooling/ADR-0201](docs/adr/0201-detection-stop-denied-by-scp.md)）。そこで要らない標準を止めるのも、security の CI の apply を経る変更である。
+有効にすると決めたら、組織への構成（Security Hub CSPM の declarative policy か central configuration）を Terraform で持つ変更を足し、ADR-0404 を改める。SCP `deny-detection-stop` が付いた OU のアカウントでは、security の CI の apply の role のほかの主体は、標準を有効にすることと止めること、メンバーを足すこと、control を変えること、組織の設定と configuration policy を変えることと外すことを拒まれる（[security-tooling/ADR-0201](docs/adr/0201-detection-stop-denied-by-scp.md)）。そこで要らない標準を止めるのも、security の CI の apply を経る変更である。
 
 ## 保証しないもの
 

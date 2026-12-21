@@ -1072,10 +1072,12 @@ run "detection_scp" {
         Effect = "Deny"
         Action = [
           "securityhub:BatchDisableStandards",
+          "securityhub:BatchEnableStandards",
           "securityhub:BatchUpdateAutomationRules",
           "securityhub:BatchUpdateStandardsControlAssociations",
           "securityhub:CreateAutomationRule",
           "securityhub:CreateFindingAggregator",
+          "securityhub:CreateMembers",
           "securityhub:DeleteConfigurationPolicy",
           "securityhub:DeleteFindingAggregator",
           "securityhub:DeleteMembers",
@@ -1084,6 +1086,7 @@ run "detection_scp" {
           "securityhub:DisassociateFromAdministratorAccount",
           "securityhub:DisassociateFromMasterAccount",
           "securityhub:DisassociateMembers",
+          "securityhub:EnableImportFindingsForProduct",
           "securityhub:EnableSecurityHub",
           "securityhub:StartConfigurationPolicyDisassociation",
           "securityhub:UpdateConfigurationPolicy",
