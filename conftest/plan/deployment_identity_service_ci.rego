@@ -313,10 +313,10 @@ backend_pair(p, "s3:listbucket", x) if regex.match(sprintf(`%s$`, [svc_bucket(p,
 
 backend_pair(p, a, x) if {
 	a in {"s3:getobject", "s3:putobject"}
-	regex.match(sprintf(`%s/[^*?]+$`, [svc_bucket(p, "tfstate")]), x)
+	regex.match(sprintf(`%s/[^*?]+\.tfstate(\.tflock)?$`, [svc_bucket(p, "tfstate")]), x)
 }
 
-backend_pair(p, "s3:deleteobject", x) if regex.match(sprintf(`%s/[^*?]+\.tflock$`, [svc_bucket(p, "tfstate")]), x)
+backend_pair(p, "s3:deleteobject", x) if regex.match(sprintf(`%s/[^*?]+\.tfstate\.tflock$`, [svc_bucket(p, "tfstate")]), x)
 
 backend_pair(p, "s3:putobject", x) if regex.match(sprintf(`%s/apply/\*$`, [svc_bucket(p, "tfapply")]), x)
 
@@ -353,6 +353,7 @@ deny contains msg if {
 # 資源の role に置かない操作。ワイルドカードの Action も、これらのどれかに当たれば落とす。
 resource_forbidden_actions := {
 	"s3:getobject", "s3:getobjectversion", "s3:putobject", "s3:deleteobject", "s3:deleteobjectversion", "s3:restoreobject",
+	"s3:replicateobject", "s3:replicatedelete", "s3:getobjectacl", "s3:putobjectacl", "s3:getobjectattributes",
 	"kms:decrypt", "kms:encrypt", "kms:generatedatakey", "kms:generatedatakeywithoutplaintext", "kms:generatedatakeypair",
 	"kms:reencryptfrom", "kms:reencryptto",
 }
@@ -430,4 +431,23 @@ deny contains msg if {
 		a in actions(s)
 	]) == 0
 	msg := sprintf("[PLAN-SCI-07] %s: %s に、%s を Resource \"*\" で拒む条件なしの Deny がありません", [b.r.document.path, b.r.document.address, a])
+}
+
+# --- SCI-10: role の inline policy が名指す払い出しの Bucket と、同じ instance の同じ役割の boundary が名指す本リポジトリの
+# Bucket が、同じ account と region に在る（2つは別の入力から組まれる。state-backend/ADR-0002 決定1） ---
+
+same_instance_boundary(p) := b if {
+	some b in boundaries
+	b.key == p.key
+	b.r.document.path == p.r.document.path
+	module_prefix(b.r.document.address) == module_prefix(p.r.document.address)
+}
+
+deny contains msg if {
+	some p in policies
+	h := home(p)
+	b := same_instance_boundary(p)
+	o := own_home(b)
+	h != o
+	msg := sprintf("[PLAN-SCI-10] %s: %s が名指す払い出しの Bucket の account と region %v が、同じ役割の boundary の本リポジトリの Bucket の %v と違います", [p.r.document.path, p.r.document.address, h, o])
 }
