@@ -237,6 +237,11 @@ func Test_matchPush(t *testing.T) {
 					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
 				addEvidence(t, f, 8, func(e *Evidence) { e.BaseRef = " " })
 			}, catEvidenceBroken},
+			"最新の success の証拠の線が .lock で終わり、古い success がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.BaseRef = "release/v1.lock" })
+			}, catEvidenceBroken},
 			"待つ間に、同じ head に別の Pull Request の run が見えて1つに絞れなくなる": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				running := runJSON(8, 1, "2026-12-21T00:00:00Z", "")
 				running["status"] = "in_progress"
@@ -556,6 +561,17 @@ func Test_attributable(t *testing.T) {
 		e := goodEvidence()
 		mod(&e)
 		assert.False(t, attributable(e, r, shaH), name)
+	}
+}
+
+func Test_validBranch(t *testing.T) {
+	t.Parallel()
+	for _, ok := range []string{"release/v0.3.0", "main", "deploy/dev", "a-b_c.d"} {
+		assert.True(t, validBranch(ok), ok)
+	}
+	for _, bad := range []string{"", " ", "/release", "release/", "release//x", "release/../x", "release/x.lock", "release/.x", "release.",
+		"rel ease", "rel~ease", "rel:ease", "rel@{ease", "rel\\ease"} {
+		assert.False(t, validBranch(bad), bad)
 	}
 }
 

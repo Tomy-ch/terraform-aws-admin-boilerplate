@@ -694,11 +694,26 @@ func pickGateRun(a ghactions.API, repo, head string, pr int, branch string, cach
 // 帰属が決まらない証拠の run を別の Pull Request の run として外すと、古い success へ戻り得るので、候補に残すために使う。
 func attributable(e Evidence, r gateRun, head string) bool {
 	return e.Version == evidenceVersion && e.RunID == r.ID && e.RunAttempt == r.RunAttempt && e.HeadSHA == head &&
-		e.PR > 0 && branchName.MatchString(e.BaseRef) && !strings.Contains(e.BaseRef, "..") && repoShape.MatchString(e.Repository)
+		e.PR > 0 && validBranch(e.BaseRef) && repoShape.MatchString(e.Repository)
+}
+
+// validBranch は、name がブランチの名前として成り立つかを返します。文字は英数字と `._-`、要素の区切りは `/` に限り、
+// そのうえで git check-ref-format の規則（`..` を持たない、要素が `.` で始まらず `.lock` で終わらない、`.` で終わらない）
+// を照らす。
+func validBranch(name string) bool {
+	if !branchName.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
 }
 
 var (
-	// branchName は、証拠の base_ref として受けるブランチの名前の形です（git の ref の名前の規則のうち、照合に要る範囲）。
+	// branchName は、証拠の base_ref として受けるブランチの名前の文字と区切りです（残りの規則は validBranch が照らす）。
 	branchName = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 	// repoShape は、証拠の repository として受ける owner/repo の形です。
 	repoShape = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
