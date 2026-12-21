@@ -613,22 +613,43 @@ func Test_accountIDs(t *testing.T) {
 		assert.Equal(t, []string{listAccountsCall}, f.ops())
 	})
 
-	for name, tc := range map[string]struct {
-		envs   []string
-		member bool
-	}{
-		"admin の入口にメンバーの environment":  {[]string{"admin-plan", "security-plan"}, false},
-		"メンバーの入口に admin の environment": {[]string{"security-plan", "admin-plan"}, true},
-	} {
-		t.Run(name+"なら、AWS を読まずに errEntryEnv", func(t *testing.T) {
-			t.Parallel()
+	t.Run("メンバーの入口は、admin の environment を資格情報のアカウントの ID に、メンバーの environment を組織のアカウントの ID にする", func(t *testing.T) {
+		t.Parallel()
 
-			f := newFakeAWS(t, nil)
-			_, err := accountIDs(secretOptions(""), testClient(f), tc.envs, tc.member)
-			require.ErrorIs(t, err, errEntryEnv)
-			assert.Empty(t, f.ops())
-		})
-	}
+		f := newFakeAWS(t, map[string]awsResult{callerIdentity: callerOf("222222222222"), listAccountsCall: ok(`{"Accounts":[` + mgmt + `,` + security + `]}`)})
+		ids, err := accountIDs(secretOptions(""), testClient(f), []string{"admin-ops-plan", "security-ops-plan"}, true)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"admin-ops-plan": "222222222222", "security-ops-plan": "111111111111"}, ids)
+		assert.Equal(t, []string{callerIdentity, listAccountsCall}, f.ops())
+	})
+
+	t.Run("メンバーの入口に admin の environment だけなら、組織のアカウントの一覧を読まない", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{callerIdentity: callerOf("222222222222")})
+		ids, err := accountIDs(secretOptions(""), testClient(f), []string{"admin-ops-plan", "admin-ops-verify"}, true)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"admin-ops-plan": "222222222222", "admin-ops-verify": "222222222222"}, ids)
+		assert.Equal(t, []string{callerIdentity}, f.ops())
+	})
+
+	t.Run("メンバーの入口で資格情報のアカウント ID を読めなければ errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{callerIdentity: ok(`{"Account":"x"}`)})
+		_, err := accountIDs(secretOptions(""), testClient(f), []string{"admin-ops-plan", "security-ops-plan"}, true)
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.Equal(t, []string{callerIdentity}, f.ops())
+	})
+
+	t.Run("admin の入口にメンバーの environment なら、AWS を読まずに errEntryEnv", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, nil)
+		_, err := accountIDs(secretOptions(""), testClient(f), []string{"admin-plan", "security-plan"}, false)
+		require.ErrorIs(t, err, errEntryEnv)
+		assert.Empty(t, f.ops())
+	})
 
 	t.Run("メンバーのアカウントが組織に無ければ errNoMember", func(t *testing.T) {
 		t.Parallel()
