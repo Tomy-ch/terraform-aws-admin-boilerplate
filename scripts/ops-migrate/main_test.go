@@ -105,7 +105,8 @@ func Test_dispatch(t *testing.T) {
 	}
 
 	// ledgerArgs は、経路（local）の正しい値が揃った subcommand の起動の引数に、-ledger-bucket の bucket を足したものです。
-	ledgerArgs := func(w *world, sub string, local bool, bucket string) []string {
+	ledgerArgs := func(t *testing.T, w *world, sub string, local bool, bucket string) []string {
+		t.Helper()
 		args := []string{sub, "-env", "stg", "-execution-id", testExecution, "-control", "control.json", "-region", testRegion, "-ledger-bucket", bucket}
 		key := testManifestKey
 		if local {
@@ -149,7 +150,7 @@ func Test_dispatch(t *testing.T) {
 				w := newWorld(t)
 				d := w.localDeps(t, "")
 				d.getenv = w.deps().getenv
-				err := dispatch(context.Background(), ledgerArgs(w, sub, c.local, c.bucket), &bytes.Buffer{}, w.dir, d)
+				err := dispatch(context.Background(), ledgerArgs(t, w, sub, c.local, c.bucket), &bytes.Buffer{}, w.dir, d)
 				require.ErrorIs(t, err, errUsage)
 				assert.Empty(t, w.sts.calls)
 				assert.Empty(t, w.sts.identities)
@@ -161,18 +162,33 @@ func Test_dispatch(t *testing.T) {
 
 	for _, sub := range []string{"plan", "apply", "verify"} {
 		for name, local := range map[string]bool{"CI の経路": false, "手元の経路": true} {
-			t.Run(sub+" の"+name+"の正規の Bucket の名前は、使い方の誤りにならない", func(t *testing.T) {
+			t.Run(sub+" の"+name+"の正規の Bucket の名前は、引数の検査を通って資格情報の主体の確かめまで進み、S3 に触れない", func(t *testing.T) {
 				t.Parallel()
 
+				// 次の段（CI は AssumeRoleWithWebIdentity、手元は GetCallerIdentity）を、この例に固有のエラーで落とす。
 				w := newWorld(t)
+				w.sts.err = apiErr{code: "IDPCommunicationError", status: 400}
+				w.sts.callerErr = apiErr{code: "ExpiredToken", status: 403}
 				d := w.localDeps(t, "")
 				d.getenv = w.deps().getenv
 				bucket := testBucket
 				if local {
 					bucket = testLocalBucket
 				}
-				err := dispatch(context.Background(), ledgerArgs(w, sub, local, bucket), &bytes.Buffer{}, w.dir, d)
-				assert.False(t, xerrors.Is(err, errUsage), "%v", err)
+				err := dispatch(context.Background(), ledgerArgs(t, w, sub, local, bucket), &bytes.Buffer{}, w.dir, d)
+				require.ErrorIs(t, err, errAssume)
+				code := "IDPCommunicationError"
+				if local {
+					code = "ExpiredToken"
+					assert.Empty(t, w.sts.calls, "手元の経路は role を引き受けない")
+					assert.Equal(t, []string{"AK-" + sub}, w.sts.identities, "資格情報のファイルの session で主体を確かめた")
+				} else {
+					assert.Len(t, w.sts.calls, 1, "CI の経路は role を引き受けに行った")
+					assert.Empty(t, w.sts.identities)
+				}
+				assert.Contains(t, publicError(err), "code="+code)
+				assert.Empty(t, w.ledger.keys())
+				assert.Zero(t, w.ledger.gets+w.ledger.lists)
 			})
 		}
 	}
