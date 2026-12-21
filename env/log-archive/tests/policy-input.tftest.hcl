@@ -54,6 +54,25 @@ override_resource {
   values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/9999abcd-12ab-34cd-56ef-1234567890ab" }
 }
 
+# 2つの記録の Bucket に別々の正規の ID を plan で与え、Object Lock の設定の bucket を実際の参照から決める（PLAN-OPL-01）。
+override_resource {
+  target          = module.ops_ledger.module.ledger.aws_s3_bucket.this
+  override_during = plan
+  values = {
+    id  = "tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an"
+    arn = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an"
+  }
+}
+
+override_resource {
+  target          = module.ops_ledger.module.local_ledger[0].aws_s3_bucket.this
+  override_during = plan
+  values = {
+    id  = "tabp-log-archive-ops-local-123456789012-ap-northeast-1-an"
+    arn = "arn:aws:s3:::tabp-log-archive-ops-local-123456789012-ap-northeast-1-an"
+  }
+}
+
 override_resource {
   target          = module.ops_ledger.module.local_ledger_key[0].aws_kms_key.this
   override_during = plan

@@ -264,7 +264,10 @@ run "local_ledger_wiring" {
 
   assert {
     condition = (
-      local.access_log_sources == ["tabp-log-archive-ops-ledger-access-log", "tabp-log-archive-ops-local-access-log"] &&
+      toset(one(jsondecode(module.access_log.resource_policy).Statement).Condition.ArnLike["aws:SourceArn"]) == toset([
+        "arn:aws:logs:ap-northeast-1:123456789012:delivery-source:tabp-log-archive-ops-ledger-access-log",
+        "arn:aws:logs:ap-northeast-1:123456789012:delivery-source:tabp-log-archive-ops-local-access-log",
+      ]) &&
       module.ledger.access_log_delivery.source_name == "tabp-log-archive-ops-ledger-access-log" &&
       module.local_ledger[0].access_log_delivery == {
         source_name     = "tabp-log-archive-ops-local-access-log"
@@ -288,7 +291,7 @@ run "no_local_writers" {
   }
 
   assert {
-    condition     = local.access_log_sources == ["tabp-log-archive-ops-ledger-access-log"]
+    condition     = toset(one(jsondecode(module.access_log.resource_policy).Statement).Condition.ArnLike["aws:SourceArn"]) == toset(["arn:aws:logs:ap-northeast-1:123456789012:delivery-source:tabp-log-archive-ops-ledger-access-log"])
     error_message = "local_writers が空のとき、Log Group の受け口が CI の記録の delivery source のほかを名指しています。"
   }
 }

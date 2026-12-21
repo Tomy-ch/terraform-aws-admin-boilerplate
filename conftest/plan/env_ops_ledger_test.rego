@@ -580,3 +580,12 @@ test_violation_local_scope_principals if {
 		fixture.has(scope_msg("local", "dev"), p.deny) with input as with_set("local", replace_sid("local", s.Sid, with_key(s, "Condition", {"ArnEquals": {"aws:PrincipalArn": arns}})), ok_key("local"))
 	}
 }
+
+# env の root の入力の形（ADR-0402 決定11）。configuration を持たず、Bucket の ID を plan で与えるので、両方の Object Lock の
+# 設定の bucket が決まっている。
+test_pass_env_input_without_configuration if {
+	known := [json.patch(object_lock(k, ok_retention), [{"op": "add", "path": "/change/after/bucket", "value": bucket_name_of[k]}, {"op": "replace", "path": "/change/after_unknown", "value": {}}]) | some k in ["ci", "local"]]
+	rcs := array.concat(known, [rc | some rc in ok_rcs; rc.type != "aws_s3_bucket_object_lock_configuration"])
+	f := file(d.root, rcs)
+	count(p.deny) == 0 with input as [with_key(f, "contents", object.remove(f.contents, ["configuration"]))]
+}
