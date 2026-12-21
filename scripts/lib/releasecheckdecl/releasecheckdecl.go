@@ -1,9 +1,9 @@
-// Package releasecheckdecl は、Release の記録が管理側の usecase ごとに求める必須の検査の宣言
+// Package releasecheckdecl は、管理側の usecase ごとの必須の検査の宣言
 // （`.github/settings/release-checks.json`）を読む。宣言を読む道具は、ここを通す。
 //
-// 宣言は、検査・Policy の package・usecase のディレクトリのそれぞれを、記録の対象か、理由を付けた対象外の
+// 宣言は、検査・Policy の package・usecase のディレクトリのそれぞれを、対象か、理由を付けた対象外の
 // どちらかに振る。どこにも振られていないものは lint が落とす。振り分けを持たない形にすると、足した検査や
-// usecase が記録から黙って外れるためである。
+// usecase が宣言から黙って外れるためである。
 package releasecheckdecl
 
 import (
@@ -46,16 +46,21 @@ type Decl struct {
 
 type rawDecl struct {
 	CommonChecks     *[]string           `json:"common_checks"`
-	OtherChecks      map[string]string   `json:"other_checks"`
-	CommonPackages   []string            `json:"common_packages"`
+	OtherChecks      *map[string]string  `json:"other_checks"`
+	CommonPackages   *[]string           `json:"common_packages"`
 	Usecases         *map[string]Usecase `json:"usecases"`
-	ExcludedUsecases map[string]string   `json:"excluded_usecases"`
-	ExcludedPackages map[string]string   `json:"excluded_packages"`
+	ExcludedUsecases *map[string]string  `json:"excluded_usecases"`
+	ExcludedPackages *map[string]string  `json:"excluded_packages"`
 }
 
-// Parse は宣言を読み、形を検める。未知のキー、欠けたキー、空の名前と理由、重複、1つの名前の2つの振り分けは、
-// どれも ErrShape とする。
+// Parse は宣言を読み、形を検める。未知のキー、欠けたキー、同じ object の中の重なるキー、空の名前と理由、重複、
+// 1つの名前の2つの振り分けは、どれも ErrShape とする。重なるキーは encoding/json が後の値で黙って上書きし、
+// 宣言の1行が消えたように読めるので、先に落とす。
 func Parse(raw []byte) (Decl, error) {
+	if err := noDuplicateKeys(raw); err != nil {
+		return Decl{}, err
+	}
+
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 
@@ -68,13 +73,14 @@ func Parse(raw []byte) (Decl, error) {
 		return Decl{}, xerrors.Wrap(ErrShape, "宣言の後に余分な値があります")
 	}
 
-	if r.CommonChecks == nil || r.Usecases == nil {
-		return Decl{}, xerrors.Wrap(ErrShape, "common_checks と usecases は必須です")
+	if r.CommonChecks == nil || r.OtherChecks == nil || r.CommonPackages == nil || r.Usecases == nil ||
+		r.ExcludedUsecases == nil || r.ExcludedPackages == nil {
+		return Decl{}, xerrors.Wrap(ErrShape, "common_checks・other_checks・common_packages・usecases・excluded_usecases・excluded_packages はすべて必須です（空なら [] か {} と書きます）")
 	}
 
 	d := Decl{
-		CommonChecks: *r.CommonChecks, OtherChecks: r.OtherChecks, CommonPackages: r.CommonPackages,
-		Usecases: *r.Usecases, ExcludedUsecases: r.ExcludedUsecases, ExcludedPackages: r.ExcludedPackages,
+		CommonChecks: *r.CommonChecks, OtherChecks: *r.OtherChecks, CommonPackages: *r.CommonPackages,
+		Usecases: *r.Usecases, ExcludedUsecases: *r.ExcludedUsecases, ExcludedPackages: *r.ExcludedPackages,
 	}
 
 	if err := d.check(); err != nil {
@@ -186,4 +192,58 @@ func (d Decl) PackageOwners() map[string][]string {
 	}
 
 	return out
+}
+
+// noDuplicateKeys は、raw のすべての object に重なるキーが無いことを確かめる。
+func noDuplicateKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+
+	var walk func() error
+	walk = func() error {
+		tok, err := dec.Token()
+		if err != nil {
+			return xerrors.Wrapf(ErrShape, "%v", err)
+		}
+
+		delim, ok := tok.(json.Delim)
+		if !ok {
+			return nil
+		}
+
+		switch delim {
+		case '{':
+			seen := map[string]bool{}
+			for dec.More() {
+				keyTok, err := dec.Token()
+				if err != nil {
+					return xerrors.Wrapf(ErrShape, "%v", err)
+				}
+
+				key, _ := keyTok.(string)
+				if seen[key] {
+					return xerrors.Wrapf(ErrShape, "キー %q が同じ object に重なっています", key)
+				}
+
+				seen[key] = true
+
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for dec.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		}
+
+		if _, err := dec.Token(); err != nil {
+			return xerrors.Wrapf(ErrShape, "%v", err)
+		}
+
+		return nil
+	}
+
+	return walk()
 }

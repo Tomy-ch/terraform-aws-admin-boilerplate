@@ -8,12 +8,12 @@
     "sample-remove-check",
     "md-lint",
     "hygiene",
-    "secret-scan"
+    "secret-scan",
+    "egress-check"
   ],
   "other_checks": {
-    "actions-lint": "GitHub Actions の workflow と action の検査で、usecase を読まない",
+    "actions-lint": "GitHub Actions の定義と、リポジトリの設定の宣言の検査で、usecase の Terraform を検査しない",
     "docker-lint": "docker/ の検査で、usecase を読まない",
-    "egress-check": "CI の egress の宣言と workflow の生成区間の検査で、usecase を読まない",
     "go-lint": "運用機構（scripts/）の Go の検査で、usecase を読まない",
     "go-test": "運用機構（scripts/）の Go のテストで、usecase の検査は terraform-gates が持つ",
     "pin-actions-check": "Action のピンの lockfile の検査で、usecase を読まない",
@@ -47,7 +47,8 @@
     },
     "audit-evidence": {
       "packages": [
-        "plan.audit_evidence"
+        "plan.audit_evidence",
+        "plan.workload_role_boundary"
       ]
     },
     "deployment-identity": {
@@ -86,7 +87,8 @@
     },
     "ops-notification": {
       "packages": [
-        "plan.ops_notification"
+        "plan.ops_notification",
+        "plan.workload_role_boundary"
       ]
     },
     "organization-baseline": {
@@ -107,7 +109,8 @@
         "plan.security_tooling_alarms",
         "plan.security_tooling_audit_reader",
         "plan.security_tooling_notification",
-        "plan.security_tooling_trail"
+        "plan.security_tooling_trail",
+        "plan.workload_role_boundary"
       ]
     },
     "state-backend": {

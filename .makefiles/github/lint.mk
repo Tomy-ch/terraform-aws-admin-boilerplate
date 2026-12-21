@@ -26,7 +26,7 @@ shell-lint:
 required-check-lint:
 	@$(call RUN_SCRIPT,required-check-lint,)
 
-.PHONY: release-checks-lint ## Release の記録が usecase ごとに求める検査の宣言を、usecase・検査・Policy の package と突き合わせる
+.PHONY: release-checks-lint ## usecase ごとの必須の検査の宣言（release-checks.json）を、usecase・検査・Policy の package・env の呼び出しと突き合わせる
 release-checks-lint:
 	@$(call RUN_SCRIPT,release-checks-lint,)
 

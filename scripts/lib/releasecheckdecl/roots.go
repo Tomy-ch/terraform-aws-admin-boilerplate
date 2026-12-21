@@ -4,23 +4,31 @@ import (
 	"io/fs"
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// ErrNoCalls は、env の下に usecase を呼ぶ module の呼び出しが1つも無いこと。走査が何も見なかったことを、
-// 呼び出しの無い usecase の違反と区別する。
-var ErrNoCalls = xerrors.New("env の下に usecase を呼ぶ module の呼び出しがありません")
+var (
+	// ErrNoCalls は、env の下に usecase を呼ぶ module の呼び出しが1つも無いこと。走査が何も見なかったことを、
+	// 呼び出しの無い usecase の違反と区別する。
+	ErrNoCalls = xerrors.New("env の下に usecase を呼ぶ module の呼び出しがありません")
+	// ErrModuleSource は、module の source を解釈できないこと。読み飛ばすと、その呼び出しが黙って数えから外れる。
+	ErrModuleSource = xerrors.New("module の source を解釈できません")
+)
 
-// sourceLine は、module の source の行。usecase の呼び出しは相対パスで書く（ADR-0102 決定14）。
-var sourceLine = regexp.MustCompile(`(?m)^\s*source\s*=\s*"([^"]+)"`)
-
-// CallingRoots は、fsys（リポジトリ直下）の env の下の `.tf` を読み、usecase の名前ごとに、それを module の source に
-// 名指す root のディレクトリ（`env/admin/identity` の形）を辞書順で返す。source は、その `.tf` のディレクトリからの
-// 相対パスとして解き、`usecases/<名前>` にちょうど当たるものだけを数える。呼び出しが1つも無ければ ErrNoCalls。
+// CallingRoots は、fsys（リポジトリ直下）の env の下の `.tf` を HCL として読み、usecase の名前ごとに、それを
+// module の source に名指す root のディレクトリ（`env/admin/identity` の形）を辞書順で返す。
+//
+// source は文字列の literal でなければならず（Terraform もそれ以外を受けない）、`./`・`../` で始まる相対パスは
+// その `.tf` のディレクトリから解いて、`usecases/<名前>` にちょうど当たるものだけを数える。相対パスでない source
+// （registry・git ほか）は usecase の呼び出しではない。tests と .terraform の下は読まない。呼び出しが1つも無ければ
+// ErrNoCalls、HCL を読めないか source が literal でなければ ErrModuleSource。
 func CallingRoots(fsys fs.FS) (map[string][]string, error) {
 	found := map[string]map[string]bool{}
 
@@ -41,24 +49,20 @@ func CallingRoots(fsys fs.FS) (map[string][]string, error) {
 			return nil
 		}
 
-		src, err := fs.ReadFile(fsys, p)
+		sources, err := moduleSources(fsys, p)
 		if err != nil {
-			return xerrors.Wrapf(err, "%s の読み取り", p)
+			return err
 		}
 
 		dir := path.Dir(p)
-		for _, m := range sourceLine.FindAllStringSubmatch(string(src), -1) {
-			target := path.Clean(path.Join(dir, m[1]))
-			name, ok := strings.CutPrefix(target, "usecases/")
-			if !ok || name == "" || strings.Contains(name, "/") {
-				continue
-			}
+		for _, src := range sources {
+			if name, ok := usecaseOf(dir, src); ok {
+				if found[name] == nil {
+					found[name] = map[string]bool{}
+				}
 
-			if found[name] == nil {
-				found[name] = map[string]bool{}
+				found[name][dir] = true
 			}
-
-			found[name][dir] = true
 		}
 
 		return nil
@@ -77,4 +81,57 @@ func CallingRoots(fsys fs.FS) (map[string][]string, error) {
 	}
 
 	return out, nil
+}
+
+// moduleSources は、p の最上位の module ブロックの source を返す。
+func moduleSources(fsys fs.FS, p string) ([]string, error) {
+	src, err := fs.ReadFile(fsys, p)
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s の読み取り", p)
+	}
+
+	parsed, diags := hclsyntax.ParseConfig(src, p, hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil, xerrors.Wrapf(ErrModuleSource, "%s: %s", p, diags.Error())
+	}
+
+	body, ok := parsed.Body.(*hclsyntax.Body)
+	if !ok {
+		return nil, xerrors.Wrapf(ErrModuleSource, "%s: 本体を読めません", p)
+	}
+
+	var out []string
+	for _, b := range body.Blocks {
+		if b.Type != "module" {
+			continue
+		}
+
+		attr, ok := b.Body.Attributes["source"]
+		if !ok {
+			return nil, xerrors.Wrapf(ErrModuleSource, "%s:%d: module %v に source がありません", p, b.DefRange().Start.Line, b.Labels)
+		}
+
+		v, vd := attr.Expr.Value(nil)
+		if vd.HasErrors() || !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+			return nil, xerrors.Wrapf(ErrModuleSource, "%s:%d: module %v の source が文字列の literal ではありません", p, attr.SrcRange.Start.Line, b.Labels)
+		}
+
+		out = append(out, v.AsString())
+	}
+
+	return out, nil
+}
+
+// usecaseOf は、dir から書いた相対パスの source が `usecases/<名前>` にちょうど当たれば、その名前を返す。
+func usecaseOf(dir, source string) (string, bool) {
+	if !strings.HasPrefix(source, "./") && !strings.HasPrefix(source, "../") {
+		return "", false
+	}
+
+	name, ok := strings.CutPrefix(path.Clean(path.Join(dir, source)), "usecases/")
+	if !ok || name == "" || strings.Contains(name, "/") {
+		return "", false
+	}
+
+	return name, true
 }

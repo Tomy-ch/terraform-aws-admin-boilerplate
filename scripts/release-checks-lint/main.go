@@ -1,17 +1,17 @@
-// release-checks-lint は、Release の記録が usecase ごとに求める必須の検査の宣言（`.github/settings/release-checks.json`）
-// を、木の実物と突き合わせます（ADR-0702 決定13-16）。
+// release-checks-lint は、usecase ごとの必須の検査の宣言（`.github/settings/release-checks.json`）を、木の実物と
+// 突き合わせます（ADR-0702 決定13-16）。
 //
 // 解いている問題:
 //
-// Release の記録は、宣言に載った usecase・検査・Policy の package だけを見ます。足した usecase や検査や package を
-// 宣言へ振り忘れると、記録はそれを見ないまま緑を返します。この lint は、次をそれぞれ宣言のどちらかの側（対象か、
+// 宣言の読み手は、宣言に載った usecase・検査・Policy の package だけを見ます。足した usecase や検査や package を
+// 宣言へ振り忘れると、読み手はそれを見ないまま緑を返します。この lint は、次をそれぞれ宣言のどちらかの側（対象か、
 // 理由を付けた対象外）にちょうど1回ずつ振っていることを確かめます。
 //
 //   - `usecases/` の下のディレクトリ
 //   - `checks.json` の、線の検証が走らせる検査（scope が tree で required、plan_env を持たない。checksdecl.TreeChecks）
 //   - `conftest/plan` の、規則（行頭の `deny contains`）を持つ package
 //
-// あわせて、対象の usecase がそれぞれ env の root から呼ばれていることを確かめます（記録の plan の行の母集団）。
+// あわせて、対象の usecase がそれぞれ env の root から呼ばれていることを確かめます。
 package main
 
 import (

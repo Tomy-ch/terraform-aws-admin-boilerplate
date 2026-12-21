@@ -1,6 +1,6 @@
 # リポジトリ設定
 
-このディレクトリには、リポジトリ単位の GitHub 設定を JSON で格納しています（分岐のパターン、ブランチルールセット、Pull Request の gate が呼ぶ検査、Release の記録が usecase ごとに求める検査、デプロイの environment、Private Vulnerability Reporting、ラベル定義）。このボイラープレートから派生したリポジトリを、Web UI をクリックして回るのではなく再現可能な形で構成するためのものです。
+このディレクトリには、リポジトリ単位の GitHub 設定を JSON で格納しています（分岐のパターン、ブランチルールセット、Pull Request の gate が呼ぶ検査、usecase ごとの必須の検査、デプロイの environment、Private Vulnerability Reporting、ラベル定義）。このボイラープレートから派生したリポジトリを、Web UI をクリックして回るのではなく再現可能な形で構成するためのものです。
 
 ## 宣言と実態の突合
 
@@ -182,18 +182,18 @@ Pull Request の gate と線の検証が呼ぶ検査と、その path の対応�
 
 ## release-checks.json
 
-Release の記録が、管理側の usecase ごとに求める必須の検査の宣言です。読み手は `scripts/lib/releasecheckdecl` で、`scripts/release-checks-lint`（木との突き合わせ）が読みます。usecase・検査・Policy の package のそれぞれを、記録の対象か、理由を付けた対象外のどちらかに振ります。
+管理側の usecase ごとの必須の検査の宣言です。読み手は `scripts/lib/releasecheckdecl` で、`scripts/release-checks-lint`（木との突き合わせ）がそれを通して読みます。usecase・検査・Policy の package のそれぞれを、対象か、理由を付けた対象外のどちらかに振ります。
 
 | キー | 意味 |
 | --- | --- |
-| `common_checks` | すべての対象の usecase に掛かる検査（`checks.json` の `name`）。線の検証が走らせる検査（`scope` が `tree` で `required`、`plan_env` を持たない）だけを置けます。空にできません |
-| `other_checks` | 線の検証が走らせる検査のうち、usecase を検査しないものと、その理由 |
-| `common_packages` | すべての対象の usecase の plan に掛かる Policy の package |
-| `usecases` | 記録の対象の usecase（`usecases/` の下のディレクトリの名前）ごとに、その usecase の plan に掛かる Policy の package（`packages`、空にできない） |
-| `excluded_usecases` | 記録の対象外の usecase と、その理由 |
-| `excluded_packages` | 記録の対象外の package と、その理由 |
+| `common_checks` | すべての対象の usecase に当たる検査（`checks.json` の `name`）。結果はリポジトリ全体の1つの単位で、usecase ごとの結果ではありません。線の検証が走らせる検査（`scope` が `tree` で `required`、`plan_env` を持たない）だけを置けます。空にできません |
+| `other_checks` | 線の検証が走らせる検査のうち、usecase の Terraform を検査しないものと、その理由 |
+| `common_packages` | usecase を問わず、入力に在る resource の全体に掛かる Policy の package。結果は入力ごとの1つの単位で、特定の usecase の plan が検査された証跡としては読みません |
+| `usecases` | 対象の usecase（`usecases/` の下のディレクトリの名前）ごとに、その usecase の構成物を宣言の address か型で見る Policy の package（`packages`、空にできない） |
+| `excluded_usecases` | 対象外の usecase と、その理由 |
+| `excluded_packages` | 対象外の package と、その理由 |
 
-- 未知のキー、欠けたキー、空の名前と理由、重複、1つの名前を2つの側に置くことは、読み手で誤りです。
+- 未知のキー、欠けたキー（空なら `[]` か `{}` と書く）、同じ object の中の重なるキー、空の名前と理由、重複、1つの名前を2つの側に置くことは、読み手で誤りです。
 - `make release-checks-lint`（`make actions-lint` が呼ぶ）は、次を落とします。
   - `usecases/` の下のディレクトリ、線の検証が走らせる検査、`conftest/plan` の規則を持つ package のうち、どちらの側にも無いもの
   - 宣言に在るのに木に無いもの
