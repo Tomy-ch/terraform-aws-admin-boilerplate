@@ -281,3 +281,12 @@ test_violation_service_role_name_unresolved if {
 		fixture.has("[PLAN-TRUST-09]", p.deny) with input as with_service([r])
 	}
 }
+
+test_pass_service_role_own_id_in_other_file if {
+	own := object.union(eq, {"token.actions.githubusercontent.com:sub": "repo:octo-org@123456/octo-repo@456789:environment:dev-service-plan"})
+	files := [
+		{"path": "a.json", "contents": {"plan_format_version": "1.2", "resource_changes": [provider, service_role("plan", {"StringEquals": own})]}},
+		{"path": "b.json", "contents": {"plan_format_version": "1.2", "resource_changes": [provider, role([statement({"StringEquals": eq})]), valid_apply_identity]}},
+	]
+	count([m | some m in p.deny; startswith(m, "[PLAN-TRUST-10]")]) == 0 with input as files
+}

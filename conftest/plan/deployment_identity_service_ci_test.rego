@@ -95,7 +95,7 @@ test_violation_name_unresolved if {
 
 # SCI-01
 test_violation_plan_role_other_write if {
-	every a in ["s3:DeleteObject", "s3:PutObjectAcl", "s3:*", "kms:Decrypt"] {
+	every a in ["s3:DeleteObject", "s3:PutObjectAcl", "s3:*", "s3:Get*", "kms:Decrypt"] {
 		bad := array.concat(plan_statements, [{"Effect": "Allow", "Action": a, "Resource": plan_bucket}])
 		fixture.has("[PLAN-SCI-01] p.json:", p.deny) with input as fixture.plan([policy("plan", bad)])
 	}
@@ -107,7 +107,7 @@ test_violation_plan_output_outside_contract if {
 		sprintf("%s/apply/*", [plan_bucket]), "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an/pr/*",
 		"arn:aws:s3:::tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an/pr/*",
 	] {
-		bad := [{"Effect": "Allow", "Action": "s3:PutObject", "Resource": res}]
+		bad := array.concat(plan_statements, [{"Effect": "Allow", "Action": "s3:PutObject", "Resource": res}])
 		fixture.has("[PLAN-SCI-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"plan\"] の s3:PutObject の Resource", p.deny) with input as fixture.plan([policy("plan", bad)])
 	}
 }
@@ -263,12 +263,13 @@ test_violation_backend_role_other_resource if {
 		"arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate",
 		"arn:aws:ssm:ap-northeast-1:111111111111:parameter/other/deployment-identity/service-contract",
 	] {
-		fixture.has("[PLAN-SCI-06] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"backend\"] の Resource", p.deny) with input as fixture.plan([policy("backend", [{"Effect": "Allow", "Action": "s3:DeleteObject", "Resource": res}])])
+		bad := array.concat(backend_statements, [{"Effect": "Allow", "Action": "s3:DeleteObject", "Resource": res}])
+		fixture.has("[PLAN-SCI-06] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"backend\"] の s3:deleteobject の Resource", p.deny) with input as fixture.plan([policy("backend", bad)])
 	}
 }
 
 test_violation_resource_role_object_or_crypto if {
-	every a in ["s3:GetObject", "s3:PutObject", "s3:*", "kms:Decrypt", "kms:GenerateDataKey", "kms:ReEncrypt*"] {
+	every a in ["s3:GetObject", "s3:PutObject", "s3:*", "s3:Get*", "kms:Decrypt", "kms:Decr?pt", "kms:GenerateDataKey", "kms:ReEncrypt*", "kms:*"] {
 		fixture.has("[PLAN-SCI-06] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"resource\"]", p.deny) with input as fixture.plan([policy("resource", [{"Effect": "Allow", "Action": a, "Resource": "*"}])])
 	}
 }
@@ -299,4 +300,92 @@ test_violation_boundary_missing_governance_deny if {
 		g := object.union(governance_deny, {"Action": [x | some x in governance_deny.Action; x != a]})
 		fixture.has("[PLAN-SCI-07]", p.deny) with input as fixture.plan([boundary("unlock", [own_deny, g])])
 	}
+}
+
+test_pass_plan_role_describe if {
+	count(p.deny) == 0 with input as fixture.plan([policy("plan", array.concat(plan_statements, [{"Effect": "Allow", "Action": "ecr:DescribeRepositories", "Resource": "*"}]))])
+}
+
+# SCI-09
+test_violation_buckets_in_two_accounts if {
+	other := "arn:aws:s3:::tabp-svc-dev-tfplan-222222222222-ap-northeast-1-an/pr/*"
+	every k in ["plan", "backend", "unlock"] {
+		bad := array.concat(object.get({"plan": plan_statements, "backend": backend_statements, "unlock": unlock_statements}, k, []), [{"Effect": "Allow", "Action": "s3:ListBucket", "Resource": other}])
+		fixture.has(sprintf("[PLAN-SCI-09] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[%q]", [k]), p.deny) with input as fixture.plan([policy(k, bad)])
+	}
+}
+
+test_violation_buckets_absent if {
+	fixture.has("[PLAN-SCI-09]", p.deny) with input as fixture.plan([policy("backend", [{"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": contract}])])
+}
+
+# SCI-06 の Action と Resource の組
+test_violation_backend_pairs if {
+	every st in [
+		{"Effect": "Allow", "Action": "s3:DeleteObject", "Resource": sprintf("%s/apply/*", [apply_bucket])},
+		{"Effect": "Allow", "Action": "s3:DeleteObject", "Resource": sprintf("%s/service/terraform.tfstate", [state])},
+		{"Effect": "Allow", "Action": "s3:GetObject", "Resource": sprintf("%s/apply/*", [apply_bucket])},
+		{"Effect": "Allow", "Action": "s3:ListBucket", "Resource": apply_bucket},
+		{"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:ap-northeast-1:222222222222:parameter/tabp/deployment-identity/service-contract"},
+		{"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:us-east-1:111111111111:parameter/tabp/deployment-identity/service-contract"},
+	] {
+		fixture.has("[PLAN-SCI-06] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"backend\"] の", p.deny) with input as fixture.plan([policy("backend", array.concat(backend_statements, [st]))])
+	}
+}
+
+test_violation_backend_no_resource if {
+	every st in [{"Effect": "Allow", "Action": "s3:GetObject"}, {"Effect": "Allow", "Action": "s3:GetObject", "Resource": []}] {
+		fixture.has("[PLAN-SCI-06] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"backend\"] の Allow が Resource を持ちません", p.deny) with input as fixture.plan([policy("backend", array.concat(backend_statements, [st]))])
+	}
+}
+
+# SCI-02 の余分な文
+test_violation_unlock_extra_statement if {
+	every extra in [
+		object.union(unlock_statements[1], {"Sid": "Extra", "Condition": {"Bool": {"aws:SecureTransport": "true"}}}),
+		object.union(unlock_statements[0], {"Sid": "Extra", "Condition": {"StringEquals": {"s3:prefix": ["service/terraform.tfstate.tflock"], "s3:delimiter": "/"}}}),
+		{"Sid": "Extra", "Effect": "Allow", "Action": "s3:PutObject", "Resource": [lock]},
+	] {
+		fixture.has("[PLAN-SCI-02] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"unlock\"] の文 Extra", p.deny) with input as fixture.plan([policy("unlock", array.concat(unlock_statements, [extra]))])
+	}
+}
+
+# SCI-03 の Action の pattern と条件の余分なキー
+test_violation_role_write_pattern_and_condition_key if {
+	q := object.union(manage_push, {"Action": ["iam:CreateRol?"]})
+	fixture.has("[PLAN-SCI-03] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"resource\"] が iam:createrole を許しています", p.deny) with input as fixture.plan([policy("resource", [q])])
+	k := object.union(manage_push, {"Condition": {"StringEquals": {"iam:PermissionsBoundary": push_boundary, "aws:RequestedRegion": "ap-northeast-1"}}})
+	fixture.has("[PLAN-SCI-03]", p.deny) with input as fixture.plan([policy("resource", [k])])
+}
+
+# SCI-07 の統制の Deny の形と鍵の account
+test_violation_governance_deny_shape if {
+	every g in [
+		object.union(governance_deny, {"Condition": {"Bool": {"aws:ViaAWSService": "false"}}}),
+		object.union(governance_deny, {"Resource": "arn:aws:organizations::111111111111:*"}),
+		object.remove(governance_deny, ["Resource"]),
+		object.union(governance_deny, {"Effect": "Allow"}),
+	] {
+		fixture.has("[PLAN-SCI-07] p.json: module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"] に、", p.deny) with input as fixture.plan([boundary("unlock", [own_deny, g])])
+	}
+}
+
+test_violation_boundary_keys_other_account if {
+	res := [replace(x, ":111111111111:key/", ":222222222222:key/") | some x in own_deny.Resource]
+	fixture.has("[PLAN-SCI-07] p.json: module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"] の条件なしの Deny（Action \"*\"）に、本リポジトリの state の鍵と出力の鍵", p.deny) with input as fixture.plan([boundary("plan", [object.union(own_deny, {"Resource": res}), governance_deny])])
+}
+
+# 照合の相手は同じ plan のファイルの中に限る
+two_files(a, b) := [
+	{"path": "a.json", "contents": {"plan_format_version": "1.2", "resource_changes": a}},
+	{"path": "b.json", "contents": {"plan_format_version": "1.2", "resource_changes": b}},
+]
+
+test_violation_unknown_boundary_in_other_file if {
+	b := created_boundary("module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]")
+	fixture.has("[PLAN-SCI-04] a.json:", p.deny) with input as two_files([role("unlock", {}, {"permissions_boundary": true})], [b])
+}
+
+test_pass_unknown_share_with_contract_in_other_file if {
+	count(p.deny) == 0 with input as two_files([ram({}, {"resource_arn": true})], [contract_parameter])
 }

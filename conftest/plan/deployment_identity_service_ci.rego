@@ -52,8 +52,33 @@ resources(s) := lib.as_array(object.get(s, "Resource", []))
 
 re_escape(x) := regex.replace(x, `[.+()\[\]{}|^$\\*?]`, `\${0}`)
 
-# 同じ instance の払い出しの Bucket の ARN の接頭辞（<project>-svc-<env>-<種別>-。state-backend/ADR-0002 決定5）。
-svc_bucket(n, kind) := sprintf(`^arn:aws[a-z-]*:s3:::%s-svc-%s-%s-[a-z0-9-]+`, [re_escape(n.project), re_escape(n.env), kind])
+# 文書が名指す払い出しの Bucket（<project>-svc-<env>-<種別>-<account>-<region>-an。state-backend/ADR-0002 決定5）の account と
+# region。1つに決まらなければ SCI-09 で落とす。
+svc_homes(p) := {[m[1], m[2]] |
+	some s in lib.statements(p.r.body)
+	some x in resources(s)
+	m := regex.find_all_string_submatch_n(sprintf(`^arn:aws[a-z-]*:s3:::%s-svc-%s-(?:tfstate|tfplan|tfapply)-([0-9]{12})-([a-z0-9-]+)-an(?:/|$)`, [re_escape(p.n.project), re_escape(p.n.env)]), x, 1)[0]
+}
+
+home(p) := {"account": h[0], "region": h[1]} if {
+	hs := svc_homes(p)
+	count(hs) == 1
+	some h in hs
+}
+
+# 同じ instance の払い出しの Bucket の ARN（完全な名前）。
+svc_bucket(p, kind) := sprintf(`^arn:aws[a-z-]*:s3:::%s-svc-%s-%s-%s-%s-an`, [re_escape(p.n.project), re_escape(p.n.env), kind, h.account, re_escape(h.region)]) if h := home(p)
+
+contract_arn(p) := sprintf(`^arn:aws[a-z-]*:ssm:%s:%s:parameter/%s/deployment-identity/service-contract$`, [re_escape(h.region), h.account, re_escape(p.n.project)]) if h := home(p)
+
+# --- SCI-09: plan・backend・lock の解除の role の文書が名指す払い出しの Bucket の account と region が1つに決まる ---
+
+deny contains msg if {
+	some p in policies
+	p.key in {"plan", "backend", "unlock"}
+	not home(p)
+	msg := sprintf("[PLAN-SCI-09] %s: %s が名指す払い出しの Bucket の account と region が1つに決まりません（%v）", [p.r.document.path, p.r.document.address, svc_homes(p)])
+}
 
 # --- SCI-08: 4つの role の Allow は Action を列挙し、NotAction・NotResource を使わない ---
 
@@ -91,23 +116,23 @@ deny contains msg if {
 	p.key == "plan"
 	some s in allows(p.r)
 	"s3:putobject" in actions(s)
-	some res in plan_output_violations(p.n, s)
+	some res in plan_output_violations(p, s)
 	msg := sprintf("[PLAN-SCI-01] %s: %s の s3:PutObject の Resource %v が、同じ instance の plan の出力の Bucket の branch/・pr/ の object ではありません", [p.r.document.path, p.r.document.address, res])
 }
 
-plan_output_violations(n, s) := {res |
+plan_output_violations(p, s) := {res |
 	some res in resources(s)
-	not regex.match(sprintf(`%s/(branch|pr)/\*$`, [svc_bucket(n, "tfplan")]), res)
+	not regex.match(sprintf(`%s/(branch|pr)/\*$`, [svc_bucket(p, "tfplan")]), res)
 } | {"(Resource が無い)" | count(resources(s)) == 0}
 
 # --- SCI-02: lock の解除の role（決定3、state-backend/ADR-0002 決定4） ---
 
-unlock_list(n, s) := prefixes if {
+unlock_list(p, s) := prefixes if {
 	s.Effect == "Allow"
 	actions(s) == {"s3:listbucket"}
 	res := resources(s)
 	count(res) == 1
-	regex.match(sprintf(`%s$`, [svc_bucket(n, "tfstate")]), res[0])
+	regex.match(sprintf(`%s$`, [svc_bucket(p, "tfstate")]), res[0])
 	object.keys(s.Condition) == {"StringEquals"}
 	object.keys(s.Condition.StringEquals) == {"s3:prefix"}
 	prefixes := {x | some x in lib.as_array(s.Condition.StringEquals["s3:prefix"])}
@@ -117,7 +142,7 @@ unlock_list(n, s) := prefixes if {
 	}
 }
 
-unlock_objects(n, s) := keys if {
+unlock_objects(p, s) := keys if {
 	s.Effect == "Allow"
 	actions(s) == {"s3:deleteobject", "s3:getobject"}
 	not s.Condition
@@ -125,7 +150,7 @@ unlock_objects(n, s) := keys if {
 	count(res) > 0
 	keys := {k |
 		some x in res
-		m := regex.find_all_string_submatch_n(sprintf(`%s/(.+)$`, [svc_bucket(n, "tfstate")]), x, 1)[0]
+		m := regex.find_all_string_submatch_n(sprintf(`%s/(.+)$`, [svc_bucket(p, "tfstate")]), x, 1)[0]
 		k := m[1]
 	}
 	count(keys) == count(res)
@@ -139,23 +164,23 @@ lock_key(x) if {
 	regex.match(`^[^*?]+\.tflock$`, x)
 }
 
-unlock_shaped(n, s) if unlock_list(n, s)
+unlock_shaped(p, s) if unlock_list(p, s)
 
-unlock_shaped(n, s) if unlock_objects(n, s)
+unlock_shaped(p, s) if unlock_objects(p, s)
 
 deny contains msg if {
 	some p in policies
 	p.key == "unlock"
 	some s in lib.statements(p.r.body)
-	not unlock_shaped(p.n, s)
+	not unlock_shaped(p, s)
 	msg := sprintf("[PLAN-SCI-02] %s: %s の文 %v が、lock の object の prefix に限った s3:ListBucket と、lock の object への s3:GetObject・s3:DeleteObject のどちらの形でもありません", [p.r.document.path, p.r.document.address, object.get(s, "Sid", "")])
 }
 
 deny contains msg if {
 	some p in policies
 	p.key == "unlock"
-	lists := [x | some s in lib.statements(p.r.body); x := unlock_list(p.n, s)]
-	objects := [x | some s in lib.statements(p.r.body); x := unlock_objects(p.n, s)]
+	lists := [x | some s in lib.statements(p.r.body); x := unlock_list(p, s)]
+	objects := [x | some s in lib.statements(p.r.body); x := unlock_objects(p, s)]
 	not unlock_pair(lists, objects)
 	msg := sprintf("[PLAN-SCI-02] %s: %s に、同じ lock の key の集合を持つ s3:ListBucket の文と object の操作の文が1つずつありません", [p.r.document.path, p.r.document.address])
 }
@@ -283,21 +308,37 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SCI-06] %s: %s の Allow に、払い出しの backend のほかの Action %s があります", [p.r.document.path, p.r.document.address, a])
 }
 
-backend_resource(n, x) if regex.match(sprintf(`%s$`, [svc_bucket(n, "tfstate")]), x)
+# Action と Resource の組（生成元: deployment-identity の service_ci.tf の backend の文）。
+backend_pair(p, "s3:listbucket", x) if regex.match(sprintf(`%s$`, [svc_bucket(p, "tfstate")]), x)
 
-backend_resource(n, x) if regex.match(sprintf(`%s/[^*?]+$`, [svc_bucket(n, "tfstate")]), x)
+backend_pair(p, a, x) if {
+	a in {"s3:getobject", "s3:putobject"}
+	regex.match(sprintf(`%s/[^*?]+$`, [svc_bucket(p, "tfstate")]), x)
+}
 
-backend_resource(n, x) if regex.match(sprintf(`%s/apply/\*$`, [svc_bucket(n, "tfapply")]), x)
+backend_pair(p, "s3:deleteobject", x) if regex.match(sprintf(`%s/[^*?]+\.tflock$`, [svc_bucket(p, "tfstate")]), x)
 
-backend_resource(n, x) if regex.match(sprintf(`^arn:aws[a-z-]*:ssm:[a-z0-9-]+:[0-9]{12}:parameter/%s/deployment-identity/service-contract$`, [re_escape(n.project)]), x)
+backend_pair(p, "s3:putobject", x) if regex.match(sprintf(`%s/apply/\*$`, [svc_bucket(p, "tfapply")]), x)
+
+backend_pair(p, "ssm:getparameter", x) if regex.match(contract_arn(p), x)
 
 deny contains msg if {
 	some p in policies
 	p.key == "backend"
 	some s in allows(p.r)
+	some a in actions(s)
+	a in backend_actions
 	some x in resources(s)
-	not backend_resource(p.n, x)
-	msg := sprintf("[PLAN-SCI-06] %s: %s の Resource %s が、同じ instance の払い出しの state・apply の出力・契約の parameter ではありません", [p.r.document.path, p.r.document.address, x])
+	not backend_pair(p, a, x)
+	msg := sprintf("[PLAN-SCI-06] %s: %s の %s の Resource %s が、同じ instance の払い出しの state・lock・apply の出力・契約の parameter のうち、その Action に当たるものではありません", [p.r.document.path, p.r.document.address, a, x])
+}
+
+deny contains msg if {
+	some p in policies
+	p.key == "backend"
+	some s in allows(p.r)
+	count(resources(s)) == 0
+	msg := sprintf("[PLAN-SCI-06] %s: %s の Allow が Resource を持ちません", [p.r.document.path, p.r.document.address])
 }
 
 deny contains msg if {
@@ -305,8 +346,22 @@ deny contains msg if {
 	p.key == "resource"
 	some s in allows(p.r)
 	some a in actions(s)
-	regex.match(`^(s3|kms):(\*|.*(object|decrypt|encrypt|generatedatakey).*)$`, a)
+	resource_forbidden(a)
 	msg := sprintf("[PLAN-SCI-06] %s: %s の Allow に、object の読み書きか暗号の操作 %s があります。資源の role は払い出しの state と出力を扱いません", [p.r.document.path, p.r.document.address, a])
+}
+
+# 資源の role に置かない操作。ワイルドカードの Action も、これらのどれかに当たれば落とす。
+resource_forbidden_actions := {
+	"s3:getobject", "s3:getobjectversion", "s3:putobject", "s3:deleteobject", "s3:deleteobjectversion", "s3:restoreobject",
+	"kms:decrypt", "kms:encrypt", "kms:generatedatakey", "kms:generatedatakeywithoutplaintext", "kms:generatedatakeypair",
+	"kms:reencryptfrom", "kms:reencryptto",
+}
+
+resource_forbidden(a) if regex.match(`^(s3|kms):.*(object|decrypt|encrypt|generatedatakey).*$`, a)
+
+resource_forbidden(a) if {
+	some t in resource_forbidden_actions
+	regex.match(sprintf("^%s$", [lib.iam_regex(a)]), t)
 }
 
 # --- SCI-07: 役割ごとの boundary が、同じ instance の本リポジトリの3つの Bucket・2本の鍵と CI の role・policy の操作、
@@ -320,25 +375,45 @@ deny_all_resources(r) := {x |
 	some x in resources(s)
 }
 
-required_deny(n) := {
-	"state Bucket": sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-tfstate-[a-z0-9-]+\*$`, [re_escape(n.project), re_escape(n.env)]),
-	"plan の出力の Bucket": sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-tfplan-[a-z0-9-]+\*$`, [re_escape(n.project), re_escape(n.env)]),
-	"apply の出力の Bucket": sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-tfapply-[a-z0-9-]+\*$`, [re_escape(n.project), re_escape(n.env)]),
-	"CI の role": sprintf(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/%s-%s-ci-\*$`, [re_escape(n.project), re_escape(n.env)]),
-	"CI の policy": sprintf(`^arn:aws[a-z-]*:iam::[0-9]{12}:policy/%s-%s-ci-\*$`, [re_escape(n.project), re_escape(n.env)]),
+# boundary の Deny が名指す本リポジトリの Bucket（<project>-<env>-<種別>-<account>-<region>-an*）の account と region。
+own_homes(b) := {[m[1], m[2]] |
+	some x in deny_all_resources(b.r)
+	m := regex.find_all_string_submatch_n(sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-(?:tfstate|tfplan|tfapply)-([0-9]{12})-([a-z0-9-]+)-an\*$`, [re_escape(b.n.project), re_escape(b.n.env)]), x, 1)[0]
+}
+
+own_home(b) := {"account": h[0], "region": h[1]} if {
+	hs := own_homes(b)
+	count(hs) == 1
+	some h in hs
+}
+
+required_deny(b) := {
+	"state Bucket": sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-tfstate-%s-%s-an\*$`, [re_escape(b.n.project), re_escape(b.n.env), h.account, re_escape(h.region)]),
+	"plan の出力の Bucket": sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-tfplan-%s-%s-an\*$`, [re_escape(b.n.project), re_escape(b.n.env), h.account, re_escape(h.region)]),
+	"apply の出力の Bucket": sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-tfapply-%s-%s-an\*$`, [re_escape(b.n.project), re_escape(b.n.env), h.account, re_escape(h.region)]),
+	"CI の role": sprintf(`^arn:aws[a-z-]*:iam::%s:role/%s-%s-ci-\*$`, [h.account, re_escape(b.n.project), re_escape(b.n.env)]),
+	"CI の policy": sprintf(`^arn:aws[a-z-]*:iam::%s:policy/%s-%s-ci-\*$`, [h.account, re_escape(b.n.project), re_escape(b.n.env)]),
+} if h := own_home(b)
+
+deny contains msg if {
+	some b in boundaries
+	not own_home(b)
+	msg := sprintf("[PLAN-SCI-07] %s: %s の条件なしの Deny（Action \"*\"）が名指す本リポジトリの Bucket の account と region が1つに決まりません（%v）", [b.r.document.path, b.r.document.address, own_homes(b)])
 }
 
 deny contains msg if {
 	some b in boundaries
-	some k, pattern in required_deny(b.n)
+	some k, pattern in required_deny(b)
 	count({x | some x in deny_all_resources(b.r); regex.match(pattern, x)}) == 0
 	msg := sprintf("[PLAN-SCI-07] %s: %s に、同じ instance の本リポジトリの %s を拒む条件なしの Deny（Action \"*\"）がありません", [b.r.document.path, b.r.document.address, k])
 }
 
-# 本リポジトリの state の鍵と出力の鍵（決定5）。鍵の ARN の値は boundary の文書だけからは区別できないので、2本以上の鍵の ARN を求める。
+# 本リポジトリの state の鍵と出力の鍵（決定5）。鍵の ARN の値は boundary の文書だけからは区別できないので、同じ account と
+# region の鍵の ARN を2本以上求める。
 deny contains msg if {
 	some b in boundaries
-	count({x | some x in deny_all_resources(b.r); regex.match(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+$`, x)}) < 2
+	h := own_home(b)
+	count({x | some x in deny_all_resources(b.r); regex.match(sprintf(`^arn:aws[a-z-]*:kms:%s:%s:key/[0-9a-f-]+$`, [re_escape(h.region), h.account]), x)}) < 2
 	msg := sprintf("[PLAN-SCI-07] %s: %s の条件なしの Deny（Action \"*\"）に、本リポジトリの state の鍵と出力の鍵の ARN がありません", [b.r.document.path, b.r.document.address])
 }
 
