@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"terraform-aws-boilerplate/scripts/lib/unitresult"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -46,6 +47,7 @@ func runResult(args []string, w io.Writer) error {
 	base := fs.String("base", "", "走査の基点（TF_BASE）")
 	manifest := fs.String("manifest", "", "結果の一覧（1行に ディレクトリ・終了コード・JSON・stderr をタブで区切る）")
 	ignorePath := fs.String("ignore", "", "抑止の宣言")
+	units := fs.String("units", "", "ディレクトリごとの結果を書く JSON のファイル（空なら書かない）")
 	if err := fs.Parse(args); err != nil {
 		// usage は flag が既に出力している。
 		if xerrors.Is(err, flag.ErrHelp) {
@@ -109,6 +111,12 @@ func runResult(args []string, w io.Writer) error {
 	for _, m := range mismatches {
 		fmt.Fprintf(out, "抑止の宣言 %s の %q（%s）: 当たった警告 %d 件、宣言 %d 件\n",
 			*ignorePath, m.entry.Summary, m.entry.Path, m.matched, m.entry.Occurrences)
+	}
+
+	if *units != "" {
+		if err := unitresult.Write(*units, validateUnits(results, remaining, mismatches, *ignorePath)); err != nil {
+			return xerrors.Wrapf(errUnreadable, "単位ごとの結果を書けません: %v", err)
+		}
 	}
 
 	var problems []string
@@ -238,4 +246,32 @@ func readManifest(path string) ([]manifestEntry, error) {
 		return nil, xerrors.Wrapf(errNoTargets, "%s", path)
 	}
 	return entries, nil
+}
+
+// validateUnits は、ディレクトリごとの validate の結果を返します。エラーがあるか、抑止されない警告が現れたディレクトリは
+// Failure です。件数の合わない抑止の宣言があれば、宣言そのものを単位とする Failure を足します（どのディレクトリの
+// 失敗かを決められないため）。
+func validateUnits(results []dirResult, remaining []warning, mismatches []ignoreMismatch, ignorePath string) []unitresult.Unit {
+	warned := map[string]bool{}
+	for _, w := range remaining {
+		for _, d := range w.dirs {
+			warned[d] = true
+		}
+	}
+
+	out := make([]unitresult.Unit, 0, len(results)+1)
+	for _, r := range results {
+		status := unitresult.Success
+		if !r.valid || warned[r.dir] {
+			status = unitresult.Failure
+		}
+
+		out = append(out, unitresult.Unit{Stage: "tf-validate", Unit: r.dir, Status: status})
+	}
+
+	if len(mismatches) > 0 {
+		out = append(out, unitresult.Unit{Stage: "tf-validate", Unit: ignorePath, Status: unitresult.Failure})
+	}
+
+	return out
 }
