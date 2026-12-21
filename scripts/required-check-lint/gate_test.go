@@ -167,6 +167,7 @@ func Test_gateFindings(t *testing.T) {
 			{File: "wf/line-verify.yaml", Source: lineVerifySrc},
 			{File: "wf/a.yaml", Source: "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n"},
 			{File: "wf/b.yaml", Source: "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n"},
+			{File: "wf/deploy-gate-admin.yaml", Source: validTree()["wf/deploy-gate-admin.yaml"]},
 			{File: "wf/scheduled-verify.yaml", Source: scheduledVerifySrc},
 		}
 	}
@@ -180,11 +181,24 @@ func Test_gateFindings(t *testing.T) {
 		assert.Empty(t, gateFindings(in, valid()))
 	})
 
+	t.Run("admin の gate の workflow から egress の受付の step を外せば違反にする", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[4].Source = strings.Replace(srcs[4].Source, "make promotion-egress-gate", "make other", 1)
+		require.NotEqual(t, valid()[4].Source, srcs[4].Source)
+		got := gateFindings(in, srcs)
+		require.NotEmpty(t, got)
+		assert.Equal(t, "wf/deploy-gate-admin.yaml", got[0].File)
+		assert.Contains(t, messages(got), "egress の許可の受付（ADR-0603 決定46）: ")
+		assert.Contains(t, messages(got), "`make promotion-egress-gate RUNNER_MODE=host` の step がちょうど1つ要ります（実際: 0）")
+	})
+
 	t.Run("先行を名指す宛先で受付の step が無ければ違反にする", func(t *testing.T) {
 		t.Parallel()
 		ordered := in
 		ordered.branches = adminOnly
-		ordered.branches.Deploy = append(slices.Clone(adminOnly.Deploy), orderBranches.Deploy...)
+		// develop と staging の gate の workflow は置かないので、宣言には先行を名指す production だけを足す。
+		ordered.branches.Deploy = append(slices.Clone(adminOnly.Deploy), orderBranches.Deploy[2])
 		srcs := append(valid(), Source{File: "wf/" + orderFile, Source: orderWorkflow})
 		assert.Empty(t, gateFindings(ordered, srcs))
 		srcs[len(srcs)-1].Source = strings.Replace(orderWorkflow, "make promotion-order-gate", "make other", 1)

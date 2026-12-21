@@ -158,5 +158,5 @@ Security の道具の抑止（[ADR-0501](../../docs/adr/0501-development-tooling
 
 ## 版
 
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` と `override_resource` の要求であり、実行して確かめるのは `mise.toml` の版だけである
+- Terraform は `>= 1.9.0, < 2.0.0`。下限は、variable の validation がほかの変数（`project_repositories` の validation が読む `project`）を読むことの要求である（1.9.0 から）。reference の宣言は、テストの `override_during`（1.11.0 から）の要求で `>= 1.11.0`
 - AWS Provider は `>= 6.68.0, < 7.0.0`。reference の lock の版は `providers/` の正本が持つ
