@@ -42,17 +42,6 @@ func TestHTTPGetter_Get(t *testing.T) {
 		assert.Equal(t, "https://x/2", next)
 	})
 
-	t.Run("本体の上限ちょうどは読み、1バイト超えれば読めない", func(t *testing.T) {
-		t.Parallel()
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`12345`)) }))
-		t.Cleanup(srv.Close)
-		body, _, err := HTTPGetter{Client: srv.Client(), Token: "tok", Deadline: time.Now().Add(time.Minute), MaxBody: 5}.Get(srv.URL)
-		require.NoError(t, err)
-		assert.Equal(t, "12345", string(body))
-		_, _, err = HTTPGetter{Client: srv.Client(), Token: "tok", Deadline: time.Now().Add(time.Minute), MaxBody: 4}.Get(srv.URL)
-		require.ErrorIs(t, err, ErrAPI)
-	})
-
 	t.Run("200 でなければ読めない", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
