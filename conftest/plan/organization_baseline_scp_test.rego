@@ -1876,6 +1876,18 @@ test_violation_detection_macie_action_missing_second_half if {
 	detection_macie_action_missing(macie_half, count(detection_statements[macie_index].Action))
 }
 
+# Security Hub の有効化の Action（決定6）を1つずつ欠くと、その Action を名指す 12 になる。
+test_violation_detection_securityhub_enable_action_missing if {
+	some i
+	s := detection_statements[i]
+	s.Sid == "SecurityHub"
+	every a in ["securityhub:BatchEnableStandards", "securityhub:CreateMembers", "securityhub:EnableImportFindingsForProduct"] {
+		a in s.Action
+		stmts := detection_with(i, with_key(s, "Action", [x | some x in s.Action; x != a]))
+		detection_has(stmts, sprintf("[PLAN-ORG-12] deny-detection-stop が %s を any について拒んでいません", [lower(a)]))
+	}
+}
+
 test_violation_detection_wildcard_outside_detection_services_in_macie if {
 	s := detection_statements[macie_index]
 	detection_has(detection_with(macie_index, with_key(s, "Action", array.concat(s.Action, ["s3:DeleteBucket"]))), "[PLAN-ORG-12] deny-detection-stop の Resource \"*\" の文が、検知のサービスの外の Action s3:deletebucket を拒みます")
