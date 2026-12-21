@@ -12,6 +12,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/cientry"
+	"terraform-aws-boilerplate/scripts/lib/driftrecord"
 	"terraform-aws-boilerplate/scripts/lib/ownedattrs"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 
@@ -1013,6 +1014,27 @@ func Test_itemsDigest(t *testing.T) {
 func Test_ciFinishDrift(t *testing.T) {
 	t.Parallel()
 
+	t.Run("判定を書けた回も段が終わらなかった回も、plan した commit と木を GITHUB_OUTPUT に書く", func(t *testing.T) {
+		t.Parallel()
+		for _, st := range []ciState{
+			{Mode: ciModeDrift, Done: driftRequired, Verdict: verdictClean, Root: "prd-identity"},
+			{Mode: ciModeDrift, Done: []string{stagePrepare}, Established: true},
+		} {
+			f := newDriftFlow(t, nil)
+			_, _ = ciFinishDrift(st, f.d)
+			out := readKnob(t, filepath.Dir(f.output), filepath.Base(f.output))
+			assert.Contains(t, out, "planned-sha="+commitSHA+"\nplanned-tree="+treeSHA+"\n")
+		}
+	})
+
+	t.Run("plan した commit を git から読めなければ errCIOutput", func(t *testing.T) {
+		t.Parallel()
+		f := newDriftFlow(t, nil)
+		f.d.git = stubGit("", "rev-parse")
+		_, err := ciFinishDrift(ciState{Mode: ciModeDrift, Done: driftRequired, Verdict: verdictClean}, f.d)
+		require.ErrorIs(t, err, errCIOutput)
+	})
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -1022,7 +1044,7 @@ func Test_ciFinishDrift(t *testing.T) {
 			s := ciState{Mode: ciModeDrift, Done: []string{stagePrepare, stageInit, stageLockBefore, stagePlan, stageLockAfter, stageUpload}, Established: true}
 			_, err := ciFinishDrift(s, f.d)
 			require.ErrorIs(t, err, errCIFailed)
-			assert.Empty(t, readKnob(t, filepath.Dir(f.output), filepath.Base(f.output)))
+			assert.NotContains(t, readKnob(t, filepath.Dir(f.output), filepath.Base(f.output)), "result=")
 		})
 
 		t.Run("判定が空なら失敗する", func(t *testing.T) {
@@ -1789,4 +1811,98 @@ func Test_subsetOf(t *testing.T) {
 	assert.True(t, subsetOf(map[string]string{}, b))
 	assert.True(t, subsetOf(map[string]string{"x": "1"}, b))
 	assert.False(t, subsetOf(map[string]string{"x": "1", "z": "2"}, b))
+}
+
+func Test_writePlanned(t *testing.T) {
+	t.Parallel()
+
+	t.Run("HEAD と木を GITHUB_OUTPUT に書く", func(t *testing.T) {
+		t.Parallel()
+		f := newDriftFlow(t, nil)
+		require.NoError(t, writePlanned(f.d))
+		assert.Equal(t, "planned-sha="+commitSHA+"\nplanned-tree="+treeSHA+"\n", readKnob(t, filepath.Dir(f.output), filepath.Base(f.output)))
+	})
+
+	t.Run("木を git から読めなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		f := newDriftFlow(t, nil)
+		f.d.git = func(args ...string) (string, error) {
+			if len(args) == 2 && args[1] == "HEAD^{tree}" {
+				return "", errExec
+			}
+
+			return commitSHA + "\n", nil
+		}
+		require.ErrorIs(t, writePlanned(f.d), errExec)
+	})
+}
+
+func withPlanned(n needsJob) needsJob {
+	out := map[string]string{"planned-sha": commitSHA, "planned-tree": treeSHA}
+	for k, v := range n.Outputs {
+		out[k] = v
+	}
+
+	return needsJob{Result: n.Result, Outputs: out}
+}
+
+func Test_ciDriftRecordsStep(t *testing.T) {
+	t.Parallel()
+
+	records := func(f *flow) error {
+		return f.step("ci-drift-records", "-out", filepath.Join(filepath.Dir(f.output), "records"))
+	}
+
+	t.Run("plan した commit と木を出した root ごとに、判定を添えて記録を書く", func(t *testing.T) {
+		t.Parallel()
+		f := reportFlow(t, okNeeds(withPlanned(cleanJob), withPlanned(driftJob("2", digestA))), "[]")
+		require.NoError(t, records(f))
+		dir := filepath.Join(filepath.Dir(f.output), "records")
+		got, err := driftrecord.Read(filepath.Join(dir, "drift-record-admin-identity.json"))
+		require.NoError(t, err)
+		assert.Equal(t, driftrecord.Record{Version: 1, State: "admin-identity", SHA: commitSHA, Tree: treeSHA, Result: driftrecord.Clean}, got)
+		got, err = driftrecord.Read(filepath.Join(dir, "drift-record-admin-workload.json"))
+		require.NoError(t, err)
+		assert.Equal(t, driftrecord.Drift, got.Result)
+	})
+
+	t.Run("result を書かずに落ちた job は failed、commit を出さなかった job は記録を書かない", func(t *testing.T) {
+		t.Parallel()
+		failed := withPlanned(needsJob{Result: "failure", Outputs: map[string]string{}})
+		f := reportFlow(t, okNeeds(failed, needsJob{Result: "skipped"}), "[]")
+		require.NoError(t, records(f))
+		dir := filepath.Join(filepath.Dir(f.output), "records")
+		got, err := driftrecord.Read(filepath.Join(dir, "drift-record-admin-identity.json"))
+		require.NoError(t, err)
+		assert.Equal(t, driftrecord.Failed, got.Result)
+		_, serr := os.Stat(filepath.Join(dir, "drift-record-admin-workload.json"))
+		require.ErrorIs(t, serr, os.ErrNotExist)
+	})
+
+	t.Run("記録が1つも書けなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		f := reportFlow(t, okNeeds(cleanJob, cleanJob), "[]")
+		require.ErrorIs(t, records(f), errDriftReport)
+	})
+
+	t.Run("planned-sha が object の名前でなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		bad := needsJob{Result: "success", Outputs: map[string]string{"result": "clean", "planned-sha": "x", "planned-tree": treeSHA}}
+		f := reportFlow(t, okNeeds(bad, withPlanned(cleanJob)), "[]")
+		require.ErrorIs(t, records(f), errDriftReport)
+	})
+
+	t.Run("needs に drift の入口の job が無ければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		needs := okNeeds(withPlanned(cleanJob), withPlanned(cleanJob))
+		delete(needs, "drift-admin-workload")
+		f := reportFlow(t, needs, "[]")
+		require.ErrorIs(t, records(f), errDriftReport)
+	})
+
+	t.Run("-out が無ければ errUsage", func(t *testing.T) {
+		t.Parallel()
+		f := reportFlow(t, okNeeds(withPlanned(cleanJob), withPlanned(cleanJob)), "[]")
+		require.ErrorIs(t, f.step("ci-drift-records"), errUsage)
+	})
 }
