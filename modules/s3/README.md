@@ -57,7 +57,7 @@ Bucket Policy は、テストが mock の下で文書の中身を確かめられ
 
 ## 版
 
-- AWS Provider の下限は、この module が使う引数と振る舞いから導いた版を `versions.tf` が宣言する（ADR-0205 決定7）。`aws_s3_bucket` の `bucket_namespace` が入った版が下限を決める。テストに使う版は `providers/` の正本が持つ
+- AWS Provider の下限は、この module が使う引数と振る舞いから導いた版を `versions.tf` が宣言する（ADR-0205 決定7）。`aws_s3_bucket` が、書かない非推奨の入れ子の属性を専用の resource に任せるようになった版（`bucket_namespace` が入った版より後）が下限を決める。テストに使う版は `providers/` の正本が持つ
 - Terraform は `>= 1.11.0, < 2.0.0`。下限はテストが使う `override_during` の要求である（1.11.0 から）
 
 ## 公式実装の参照（ADR-0206 決定7・8）
