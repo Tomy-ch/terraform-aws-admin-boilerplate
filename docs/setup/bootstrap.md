@@ -571,8 +571,8 @@ IAM Identity Center を有効にした後（[organization-baseline.md](organizat
 
 - 実行者（root）
 - 日時
-- 対象アカウント（アカウント ID は伏せる）
-- Credential report の要約（IAM user の名前の一覧、root のアクセスキーの有無と MFA の有効）
+- 対象アカウント（「管理アカウント」と書く。アカウント ID・ARN・メールアドレスは書かない）
+- Credential report の要約（break-glass の2つの user が在ること、ほかの IAM user の件数、root のアクセスキーの有無と MFA の有効）。user の名前はメールアドレスを含みうるので、宣言の2つのほかは件数だけを書く
 - `make bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` の出力
 
 ## トラブルシューティング
