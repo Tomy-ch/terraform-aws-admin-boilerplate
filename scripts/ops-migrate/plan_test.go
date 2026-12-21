@@ -46,6 +46,8 @@ func Test_commonFlags_validate(t *testing.T) {
 		"role の ARN でない":                  func(f *commonFlags) { f.RoleARN = "arn:aws:iam::" + testAccount + ":user/u" },
 		"CI の経路で break-glass の role を名指す": func(f *commonFlags) { f.RoleARN = localRole },
 		"CI の経路で -project を渡す":            func(f *commonFlags) { f.Project = testProject },
+		"手元の経路の正しい値から -role-arn だけを空にする":    func(f *commonFlags) { f.Local, f.Project, f.RoleARN = "c.json", testProject, "" },
+		"手元の経路で -role-arn も -project も空にする": func(f *commonFlags) { f.Local, f.Project, f.RoleARN = "c.json", "", "" },
 		"手元の経路で path の無い role を名指す": func(f *commonFlags) {
 			f.Local, f.Project, f.RoleARN = "c.json", testProject, "arn:aws:iam::"+testAccount+":role/proj-break-glass"
 		},

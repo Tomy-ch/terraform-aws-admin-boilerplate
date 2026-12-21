@@ -51,14 +51,14 @@ type localBasis struct {
 }
 
 // breakGlassRoleARN は、roleARN の partition とアカウントの、project の break-glass の role の ARN を返します。roleARN が
-// break-glass の role の ARN の形でなければ空です。
-func breakGlassRoleARN(roleARN, project string) string {
+// break-glass の role の ARN の形でなければ ok が偽です。
+func breakGlassRoleARN(roleARN, project string) (arn string, ok bool) {
 	m := breakGlassRoleARNPattern.FindStringSubmatch(roleARN)
 	if m == nil {
-		return ""
+		return "", false
 	}
 
-	return "arn:" + m[1] + ":iam::" + m[2] + ":role/break-glass/" + project + "-break-glass"
+	return "arn:" + m[1] + ":iam::" + m[2] + ":role/break-glass/" + project + "-break-glass", true
 }
 
 // rolePartition は、CI の用途の role か break-glass の role の ARN の partition です。どちらの形でもなければ空です。

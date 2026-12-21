@@ -66,6 +66,7 @@ type planFlags struct {
 // validate は、共通の値の形を確かめます。手元の経路では -role-arn が -project の break-glass の role（path 込み）で、
 // CI の経路では path の無い role で、-project を受けない。
 func (f commonFlags) validate() error {
+	breakGlass, isBreakGlass := breakGlassRoleARN(f.RoleARN, f.Project)
 	switch {
 	case !recordEnvPattern.MatchString(f.Env):
 		return xerrors.Wrap(errUsage, "-env の形が誤っています")
@@ -83,7 +84,7 @@ func (f commonFlags) validate() error {
 		return xerrors.Wrap(errUsage, "-role-arn の形が誤っています")
 	case f.Local != "" && !projectPattern.MatchString(f.Project):
 		return xerrors.Wrap(errUsage, "-project の形が誤っています")
-	case f.Local != "" && f.RoleARN != breakGlassRoleARN(f.RoleARN, f.Project):
+	case f.Local != "" && (!isBreakGlass || f.RoleARN != breakGlass):
 		return xerrors.Wrap(errUsage, "-role-arn が、-project の break-glass の role（role/break-glass/<project>-break-glass）ではありません")
 	}
 
