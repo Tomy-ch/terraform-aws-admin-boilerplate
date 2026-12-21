@@ -11,6 +11,12 @@ resource "aws_ssm_parameter" "this" {
   type        = "String"
   tier        = "Advanced"
   value       = jsonencode(var.account_ids)
+
+  # 実体だけが消えたときに、state を残したまま人が入口で置き直せるよう、Terraform の管理から外さない
+  # （repository-wide/ADR-0605 決定11）。
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_ram_resource_share" "this" {
