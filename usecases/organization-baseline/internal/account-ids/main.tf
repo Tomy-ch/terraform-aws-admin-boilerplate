@@ -11,6 +11,12 @@ resource "aws_ssm_parameter" "this" {
   type        = "String"
   tier        = "Advanced"
   value       = jsonencode(var.account_ids)
+
+  # 消す plan（作り直しを含む）を止め、state から外れる経路を作らない。実体だけが消えたときは、人が入口で置き直す
+  # （repository-wide/ADR-0605 決定11）。
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_ram_resource_share" "this" {
