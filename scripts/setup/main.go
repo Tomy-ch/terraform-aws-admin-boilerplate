@@ -345,6 +345,10 @@ var entries = map[string]entry{
 			return checkAccountQuota(o, c, t.out, org)
 		},
 	},
+	"account-ids-restore": {
+		writes: []string{"ssm put-parameter"}, usecase: true, ids: true,
+		run: restoreAccountIDs,
+	},
 	"member-accounts-check": {
 		usecase: true, ids: true,
 		run: func(o options, c *client, t *terminal, org organization) error {
