@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -25,10 +24,10 @@ const (
 	probePath       = "/" + probePrefix + "/"
 	probePolicyName = probePrefix + "-probe"
 	usEast1         = "us-east-1"
+	updateOperation = "UpdateStackInstances"
 	// probeTemplate は、本番の StackSet と同じ type（AWS::IAM::Role）を持つ。要求で評価される type の ARN はこの type に依る。
 	probeTemplate = `{"Resources":{"ProbeRole":{"Type":"AWS::IAM::Role","Properties":{"AssumeRolePolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Principal":{"AWS":"*"},"Action":"sts:AssumeRole"}]}}}}}`
 
-	// 待ちの回数と間隔。IAM の反映と StackSet の操作の終わりを待つ。
 	assumeTries    = 12
 	assumeInterval = 5 * time.Second
 	allowTries     = 6
@@ -36,6 +35,8 @@ const (
 	recheckWait    = 15 * time.Second
 	operationTries = 60
 	operationPoll  = 5 * time.Second
+	cleanupTries   = 6
+	cleanupPoll    = 10 * time.Second
 )
 
 var (
@@ -45,15 +46,18 @@ var (
 		"cloudformation update-stack-instances", "cloudformation delete-stack-set", "iam delete-role-policy", "iam delete-role",
 	}
 
-	errProbeCleanup = xerrors.New("作ったものを消し切れませんでした。出力の名前の role と StackSet を、同じ profile で消してください")
+	errProbeCleanup = xerrors.New("作ったものを消し切れたことを確かめられません。出力の名前の role と StackSet を、同じ profile で消してください")
 
-	errCodePattern     = regexp.MustCompile(`\(([A-Za-z]+)\) when calling`)
+	errCodePattern     = regexp.MustCompile(`\(([A-Za-z]+)\) when calling the ([A-Za-z]+) operation`)
 	resourcePattern    = regexp.MustCompile(`on resource: (\S+)`)
 	probeIDPatterns    = []*regexp.Regexp{regexp.MustCompile(`\bou-[a-z0-9]{4,32}-[a-z0-9]{8,32}\b`), regexp.MustCompile(`\br-[a-z0-9]{4,32}\b`), regexp.MustCompile(`\bo-[a-z0-9]{10,32}\b`)}
 	probeIDReplacement = []string{"<ou>", "<root>", "<org>"}
-	// passCodes は、認可を通った後の検証の失敗を示す error code（UpdateStackInstances の API Reference の Errors と共通の ValidationError）。
-	passCodes = []string{"ValidationError", "StackInstanceNotFoundException", "InvalidOperationException"}
-	busy      = []string{"RUNNING", "QUEUED", "STOPPING"}
+	// passCodes は、UpdateStackInstances の認可を通った後の検証の失敗を示す error code（API Reference の Errors と、共通の ValidationError）。
+	passCodes      = []string{"ValidationError", "StackInstanceNotFoundException", "InvalidOperationException"}
+	busy           = []string{"RUNNING", "QUEUED", "STOPPING"}
+	terminalStates = []string{"SUCCEEDED", "FAILED", "STOPPED"}
+	// goneCodes は、片付けの削除で「既に無い」を示す error code。作成の応答を受け取る前に止まった資源も消しに行くため。
+	goneCodes = []string{"NoSuchEntity", "StackSetNotFoundException"}
 )
 
 type outcome int
@@ -96,12 +100,15 @@ func regionCases(region string) []regionCase {
 	}
 }
 
-// probeRole の want は、regionCases と同じ順に並べる。
+// probeRole の want は regionCases と同じ順に並べる。control の role の結果が want と違えば、後の role を打たない。
+// typeDenial の role の拒否は、resource が type のときだけ期待どおりとする。
 type probeRole struct {
-	suffix string
-	label  string
-	policy string
-	want   []outcome
+	suffix     string
+	label      string
+	policy     string
+	want       []outcome
+	control    bool
+	typeDenial bool
 }
 
 type probe struct {
@@ -124,53 +131,56 @@ func (p *probe) roleArn(r probeRole) string {
 	return fmt.Sprintf("arn:%s:iam::%s:role%s%s", p.partition, p.account, probePath, p.roleName(r))
 }
 
-// targetPolicy は、本番の2つの文の写し。違いは StackSet の名前を probe の StackSet にすることだけ。
-func targetPolicy(partition, account, region, stackSet string) string {
-	actions := []string{"cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"}
-	doc := map[string]any{
+var stackInstanceActions = []string{"cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"}
+
+func stackSetArns(partition, account, region, stackSet string) []string {
+	return []string{
+		fmt.Sprintf("arn:%s:cloudformation:%s:%s:stackset/%s:*", partition, region, account, stackSet),
+		fmt.Sprintf("arn:%s:cloudformation::%s:stackset-target/%s:*", partition, account, stackSet),
+	}
+}
+
+// targetPolicy は、本番の2つの文の写し。違いは StackSet の名前を probe の StackSet にすることだけ。typeRegion が "*" なら、
+// type の ARN の region を問わない形にする（条件だけが region を限るかを見る対照）。
+func targetPolicy(partition, account, region, typeRegion, stackSet string) string {
+	return mustJSON(map[string]any{
 		"Version": "2012-10-17",
 		"Statement": []map[string]any{
+			{"Sid": "ManageMemberRoleStackInstances", "Effect": "Allow", "Action": stackInstanceActions, "Resource": stackSetArns(partition, account, region, stackSet)},
 			{
-				"Sid": "ManageMemberRoleStackInstances", "Effect": "Allow", "Action": actions,
-				"Resource": []string{
-					fmt.Sprintf("arn:%s:cloudformation:%s:%s:stackset/%s:*", partition, region, account, stackSet),
-					fmt.Sprintf("arn:%s:cloudformation::%s:stackset-target/%s:*", partition, account, stackSet),
-				},
-			},
-			{
-				"Sid": "LimitMemberRoleStackInstanceRegions", "Effect": "Allow", "Action": actions,
-				"Resource": []string{fmt.Sprintf("arn:%s:cloudformation:%s::type/resource/AWS-IAM-Role", partition, region)},
+				"Sid": "LimitMemberRoleStackInstanceRegions", "Effect": "Allow", "Action": stackInstanceActions,
+				"Resource": []string{fmt.Sprintf("arn:%s:cloudformation:%s::type/resource/AWS-IAM-Role", partition, typeRegion)},
 				"Condition": map[string]any{
 					"ForAllValues:StringEquals": map[string]any{"cloudformation:TargetRegion": region},
 					"Null":                      map[string]any{"cloudformation:TargetRegion": "false"},
 				},
 			},
 		},
-	}
-
-	return mustJSON(doc)
+	})
 }
 
-// allowPolicy は、認可を通る側の対照。
-func allowPolicy() string {
+// allowPolicy は、認可を通る側の対照。probe の StackSet と、region を問わない type の ARN だけに、更新だけを許す。
+func allowPolicy(partition, account, region, stackSet string) string {
 	return mustJSON(map[string]any{
 		"Version": "2012-10-17",
 		"Statement": []map[string]any{{
-			"Sid": "AllowControl", "Effect": "Allow",
-			"Action":   []string{"cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"},
-			"Resource": "*",
+			"Sid": "AllowControl", "Effect": "Allow", "Action": "cloudformation:" + updateOperation,
+			"Resource": append(stackSetArns(partition, account, region, stackSet), fmt.Sprintf("arn:%s:cloudformation:*::type/resource/AWS-IAM-Role", partition)),
 		}},
 	})
 }
 
-// trustPolicy は、呼び出し元の主体（principal）だけが引き受けられる信頼の文書。
-func trustPolicy(partition, account, principal string) string {
+// trustPolicy は、呼び出し元の role の、呼び出し元のセッション（aws:userid）だけが引き受けられる信頼の文書。
+func trustPolicy(partition, account, principal, userID string) string {
 	return mustJSON(map[string]any{
 		"Version": "2012-10-17",
 		"Statement": []map[string]any{{
 			"Effect": "Allow", "Principal": map[string]any{"AWS": fmt.Sprintf("arn:%s:iam::%s:root", partition, account)},
-			"Action":    "sts:AssumeRole",
-			"Condition": map[string]any{"ArnEquals": map[string]any{"aws:PrincipalArn": principal}},
+			"Action": "sts:AssumeRole",
+			"Condition": map[string]any{
+				"ArnEquals":    map[string]any{"aws:PrincipalArn": principal},
+				"StringEquals": map[string]any{"aws:userid": userID},
+			},
 		}},
 	})
 }
@@ -184,7 +194,6 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-// probeOU は、Root の ID から、存在しない OU の ID の形の値を組む。
 func probeOU(rootID string, now time.Time) string {
 	return fmt.Sprintf("ou-%s-559%07d", strings.TrimPrefix(rootID, "r-"), now.Unix()%10_000_000)
 }
@@ -198,7 +207,24 @@ func maskProbeIDs(s string) string {
 	return s
 }
 
-// classify は、aws の1回の結果を分類する。aws を起動できなかったときだけエラーを返す。
+// maskedError は、Error の文の組織・Root・OU の ID を伏せ、errors.Is のための連なりは保つ。
+type maskedError struct{ err error }
+
+func (m maskedError) Error() string { return maskProbeIDs(m.err.Error()) }
+
+func (m maskedError) Unwrap() error { return m.err }
+
+// errorCode は、aws の失敗の stderr の error code。operation が空でなければ、その操作のものだけを読む。
+func errorCode(stderr, operation string) string {
+	m := errCodePattern.FindStringSubmatch(stderr)
+	if m == nil || (operation != "" && m[2] != operation) {
+		return ""
+	}
+
+	return m[1]
+}
+
+// classify は、UpdateStackInstances の1回の結果を分類する。aws を起動できなかったときだけエラーを返す。
 func classify(r awsResult) (result, error) {
 	if r.err == nil {
 		// 読めない応答も、OperationId の無い応答と同じく判定不能として行に出す（エラーにすると片付けの前に判定を失う）。
@@ -215,21 +241,18 @@ func classify(r awsResult) (result, error) {
 		return result{}, xerrors.Join(errAWSStart, r.err)
 	}
 
-	m := errCodePattern.FindStringSubmatch(r.stderr)
-	if m == nil {
-		return result{outcome: undetermined, detail: "error code を読めません"}, nil
-	}
-
-	code := m[1]
+	code := errorCode(r.stderr, updateOperation)
 
 	switch {
+	case code == "":
+		return result{outcome: undetermined, detail: updateOperation + " の error code を読めません"}, nil
 	case code == "AccessDenied" || code == "AccessDeniedException":
-		res := result{outcome: denied, detail: code}
-		if rm := resourcePattern.FindStringSubmatch(r.stderr); rm != nil {
-			res.resource = maskProbeIDs(rm[1])
+		rm := resourcePattern.FindStringSubmatch(r.stderr)
+		if rm == nil {
+			return result{outcome: undetermined, detail: code + "。拒否の resource を読めません"}, nil
 		}
 
-		return res, nil
+		return result{outcome: denied, detail: code, resource: maskProbeIDs(rm[1])}, nil
 	case slices.Contains(passCodes, code):
 		return result{outcome: passed, detail: code}, nil
 	default:
@@ -264,22 +287,34 @@ func resourceKind(resource string) string {
 }
 
 func probeStackInstanceRegions(o options, c *client, t *terminal) (err error) {
+	defer func() {
+		if err != nil {
+			err = maskedError{err}
+		}
+	}()
+
 	p := &probe{o: o, c: c, w: t.out, name: fmt.Sprintf("%s%d", probePrefix, o.now().Unix())}
 
-	principal, err := p.preconditions()
+	principal, userID, err := p.preconditions()
 	if err != nil {
 		return err
 	}
 
+	all := []outcome{denied, denied, denied}
 	p.roles = []probeRole{
-		{suffix: "d0", label: "D0（権限なし）", want: []outcome{denied, denied, denied}},
-		{suffix: "a", label: "A（条件なしで許す）", policy: allowPolicy(), want: []outcome{passed, passed, passed}},
-		{suffix: "t", label: "T（本番の文の写し）", policy: targetPolicy(p.partition, p.account, o.region, p.name), want: []outcome{passed, denied, denied}},
+		{suffix: "d0", label: "D0（権限なし）", want: all, control: true},
+		{suffix: "a", label: "A（条件なしで許す）", policy: allowPolicy(p.partition, p.account, o.region, p.name), want: []outcome{passed, passed, passed}, control: true},
+		{suffix: "c", label: "C（type の region を問わず、条件だけで限る）", policy: targetPolicy(p.partition, p.account, o.region, "*", p.name), want: []outcome{passed, denied, denied}, typeDenial: true},
+		{suffix: "t", label: "T（本番の文の写し）", policy: targetPolicy(p.partition, p.account, o.region, o.region, p.name), want: []outcome{passed, denied, denied}, typeDenial: true},
 	}
 
-	fmt.Fprintf(p.w, "# 作るもの: StackSet %s（SERVICE_MANAGED・instance なし）、role %s・%s・%s（path %s）\n",
-		p.name, p.roleName(p.roles[0]), p.roleName(p.roles[1]), p.roleName(p.roles[2]), probePath)
-	fmt.Fprintf(p.w, "# 打つ要求: 3つの role で、存在しない OU を指す UpdateStackInstances を regions の3通り（provider の region %s だけ・us-east-1 だけ・両方）\n", o.region)
+	names := make([]string, len(p.roles))
+	for i, r := range p.roles {
+		names[i] = p.roleName(r)
+	}
+
+	fmt.Fprintf(p.w, "# 作るもの: StackSet %s（SERVICE_MANAGED・instance なし）、role %s（path %s）\n", p.name, strings.Join(names, "・"), probePath)
+	fmt.Fprintf(p.w, "# 打つ要求: role ごとに、存在しない OU を指す UpdateStackInstances を regions の3通り（provider の region %s だけ・us-east-1 だけ・両方）。D0 か A が期待と違えば、後の role は打たない\n", o.region)
 	fmt.Fprintln(p.w, "# 終われば、中断しても、作ったものを消して読み直します")
 
 	if err := t.confirm(o.project); err != nil {
@@ -289,45 +324,71 @@ func probeStackInstanceRegions(o options, c *client, t *terminal) (err error) {
 	p.sigs = make(chan os.Signal, 1)
 	defer t.notify.start(p.sigs)()
 
-	defer func() { err = xerrors.Join(err, p.cleanup()) }()
+	defer func() { err = xerrors.Join(err, p.cleanup(), p.interrupted()) }()
 
-	return p.run(principal)
+	return p.run(principal, userID)
 }
 
 // preconditions は、書く前の読み取り（ADR-0702 決定27）。
-func (p *probe) preconditions() (string, error) {
+func (p *probe) preconditions() (principal, userID string, err error) {
 	if p.o.region == usEast1 {
-		return "", xerrors.Wrap(errPrecondition, "provider の region が us-east-1 なので、regions の3通りを分けられません")
+		return "", "", xerrors.Wrap(errPrecondition, "provider の region が us-east-1 なので、regions の3通りを分けられません")
 	}
 
-	var caller struct {
-		Account string `json:"Account"`
-		Arn     string `json:"Arn"`
-	}
-
-	if err := p.c.read(&caller, "sts", "get-caller-identity"); err != nil {
-		return "", err
-	}
-
-	parts := strings.SplitN(caller.Arn, ":", 6)
-	if len(parts) != 6 || caller.Account == "" {
-		return "", xerrors.Wrap(errAWSResponse, "呼び出し元の ARN を読めません")
-	}
-
-	p.partition, p.account = parts[1], caller.Account
-	if p.partition != "aws" {
-		return "", xerrors.Wrap(errPrecondition, "us-east-1 の通りを組めるのは aws の partition だけです")
-	}
-
-	principal, err := p.principal(parts[5])
+	caller, err := readSSOCaller(p.c)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+
+	p.partition, p.account = caller.partition, caller.account
+	if p.partition != "aws" {
+		return "", "", xerrors.Wrap(errPrecondition, "us-east-1 の通りを組めるのは aws の partition だけです")
+	}
+
+	sets, err := permissionSetNames(p.o)
+	if err != nil {
+		return "", "", err
+	}
+
+	if want := sets[organizationAdminSet]; caller.set != want {
+		return "", "", xerrors.Wrap(errPrecondition, "PROFILE の資格情報が、"+organizationAdminSet+" の permission set（"+want+"）の role ではありません")
+	}
+
+	var ident struct {
+		UserID string `json:"UserId"`
+	}
+
+	if err := p.c.read(&ident, "sts", "get-caller-identity"); err != nil {
+		return "", "", err
+	}
+
+	var role struct {
+		Role struct {
+			Arn string `json:"Arn"`
+		} `json:"Role"`
+	}
+
+	if err := p.c.read(&role, "iam", "get-role", "--role-name", caller.role); err != nil {
+		return "", "", err
+	}
+
+	if ident.UserID == "" || role.Role.Arn == "" {
+		return "", "", xerrors.Wrap(errAWSResponse, "呼び出し元のセッションの ID か role の ARN を読めません")
 	}
 
 	if err := p.noLeftovers(); err != nil {
-		return "", err
+		return "", "", err
 	}
 
+	if err := p.absentOU(); err != nil {
+		return "", "", err
+	}
+
+	return role.Role.Arn, ident.UserID, nil
+}
+
+// absentOU は、要求に使う OU の ID を組み、その OU が無いことを確かめる（要求が何も変えない前提）。
+func (p *probe) absentOU() error {
 	var roots struct {
 		Roots []struct {
 			ID string `json:"Id"`
@@ -335,59 +396,28 @@ func (p *probe) preconditions() (string, error) {
 	}
 
 	if err := p.c.read(&roots, "organizations", "list-roots"); err != nil {
-		return "", err
+		return err
 	}
 
 	if len(roots.Roots) != 1 {
-		return "", xerrors.Wrap(errAWSResponse, "組織の Root がちょうど1つではありません")
+		return xerrors.Wrap(errAWSResponse, "組織の Root がちょうど1つではありません")
 	}
 
 	p.ou = probeOU(roots.Roots[0].ID, p.o.now())
 
-	var ou map[string]any
+	r, err := p.c.call("", "organizations", "describe-organizational-unit", "--organizational-unit-id", p.ou)
 
-	found, err := p.c.readOptional("OrganizationalUnitNotFoundException", &ou, "organizations", "describe-organizational-unit", "--organizational-unit-id", p.ou)
-	if err != nil {
-		return "", err
-	}
-
-	if found {
-		return "", xerrors.Wrap(errPrecondition, "要求に使う OU の ID が在ります（要求が何も変えない前提が崩れています）")
-	}
-
-	return principal, nil
-}
-
-// principal は、信頼の文書に名指す呼び出し元の主体の ARN。role のセッションなら、path を含む role の ARN を読む。
-func (p *probe) principal(resource string) (string, error) {
 	switch {
-	case resource == "root":
-		return "", xerrors.Wrap(errPrecondition, "root の資格情報では role を引き受けられません")
-	case strings.HasPrefix(resource, "user/"):
-		return fmt.Sprintf("arn:%s:iam::%s:%s", p.partition, p.account, resource), nil
-	case strings.HasPrefix(resource, "assumed-role/"):
-		name, _, _ := strings.Cut(strings.TrimPrefix(resource, "assumed-role/"), "/")
-
-		var role struct {
-			Role struct {
-				Arn string `json:"Arn"`
-			} `json:"Role"`
-		}
-
-		if err := p.c.read(&role, "iam", "get-role", "--role-name", name); err != nil {
-			return "", err
-		}
-
-		if role.Role.Arn == "" {
-			return "", xerrors.Wrap(errAWSResponse, "呼び出し元の role の ARN を読めません")
-		}
-
-		return role.Role.Arn, nil
+	case err == nil:
+		return xerrors.Wrap(errPrecondition, "要求に使う OU の ID が在ります（要求が何も変えない前提が崩れています）")
+	case errorCode(r.stderr, "DescribeOrganizationalUnit") == "OrganizationalUnitNotFoundException":
+		return nil
 	default:
-		return "", xerrors.Wrap(errPrecondition, "呼び出し元が role のセッションでも IAM user でもありません")
+		return err
 	}
 }
 
+// leftovers は、名前が接頭辞で始まる role（path を問わない）と ACTIVE の StackSet。
 func (p *probe) leftovers() ([]string, error) {
 	var roles struct {
 		Roles []struct {
@@ -395,7 +425,7 @@ func (p *probe) leftovers() ([]string, error) {
 		} `json:"Roles"`
 	}
 
-	if err := p.c.read(&roles, "iam", "list-roles", "--path-prefix", probePath); err != nil {
+	if err := p.c.read(&roles, "iam", "list-roles"); err != nil {
 		return nil, err
 	}
 
@@ -412,7 +442,9 @@ func (p *probe) leftovers() ([]string, error) {
 	var names []string
 
 	for _, r := range roles.Roles {
-		names = append(names, "role "+r.RoleName)
+		if strings.HasPrefix(r.RoleName, probePrefix) {
+			names = append(names, "role "+r.RoleName)
+		}
 	}
 
 	for _, s := range sets.Summaries {
@@ -456,49 +488,69 @@ func (p *probe) wait(d time.Duration) error {
 	return p.interrupted()
 }
 
-func (p *probe) run(principal string) error {
+// run は、作る資源を作成の要求の前に控える。応答を受け取る前に止まっても、片付けが消しに行く。
+func (p *probe) run(principal, userID string) error {
+	p.stackSet = true
+
 	if err := p.c.write("cloudformation", "create-stack-set", "--stack-set-name", p.name, "--template-body", probeTemplate,
 		"--permission-model", "SERVICE_MANAGED", "--auto-deployment", "Enabled=false", "--capabilities", "CAPABILITY_IAM"); err != nil {
 		return err
 	}
 
-	p.stackSet = true
-	trust := trustPolicy(p.partition, p.account, principal)
+	trust := trustPolicy(p.partition, p.account, principal, userID)
 
 	for _, r := range p.roles {
 		if err := p.interrupted(); err != nil {
 			return err
 		}
 
+		p.created = append(p.created, probeRole{suffix: r.suffix, policy: r.policy})
+
 		if err := p.c.write("iam", "create-role", "--role-name", p.roleName(r), "--path", probePath, "--assume-role-policy-document", trust); err != nil {
 			return err
 		}
-
-		p.created = append(p.created, probeRole{suffix: r.suffix})
 
 		if r.policy != "" {
 			if err := p.c.write("iam", "put-role-policy", "--role-name", p.roleName(r), "--policy-name", probePolicyName, "--policy-document", r.policy); err != nil {
 				return err
 			}
-
-			p.created[len(p.created)-1].policy = r.policy
 		}
 	}
 
-	results := make([][]result, len(p.roles))
+	var results [][]result
 
-	for i, r := range p.roles {
+	for _, r := range p.roles {
 		as, err := p.assume(r)
 		if err != nil {
 			return err
 		}
 
-		if results[i], err = p.requests(as, r); err != nil {
+		res, err := p.requests(as, r)
+		if err != nil {
 			return err
+		}
+
+		results = append(results, res)
+
+		if r.control && !slices.Equal(outcomes(res), r.want) {
+			break
 		}
 	}
 
+	if err := p.interrupted(); err != nil {
+		return err
+	}
+
 	return p.verdict(results)
+}
+
+func outcomes(res []result) []outcome {
+	out := make([]outcome, len(res))
+	for i, r := range res {
+		out[i] = r.outcome
+	}
+
+	return out
 }
 
 // assume の引き受けの拒否は、IAM の反映の遅れを見込んで打ち直す。
@@ -527,7 +579,7 @@ func (p *probe) assume(r probeRole) (*client, error) {
 			return &client{aws: p.o.awsAs(env), region: p.o.region, writes: []string{"cloudformation update-stack-instances"}}, nil
 		}
 
-		if !xerrors.Is(err, errAWSFailed) || !strings.Contains(err.Error(), "AccessDenied") || i == assumeTries-1 {
+		if errorCode(res.stderr, "AssumeRole") != "AccessDenied" || i == assumeTries-1 {
 			return nil, err
 		}
 
@@ -556,15 +608,22 @@ func (p *probe) request(as *client, rc regionCase) (result, error) {
 	}
 
 	if res.opID != "" {
-		if err := p.waitOperation(res.opID); err != nil {
+		status, err := p.waitOperation(res.opID)
+		if err != nil {
 			return result{}, err
 		}
+
+		if !slices.Contains(terminalStates, status) {
+			return result{outcome: undetermined, detail: "受理した操作の状態を読めません"}, nil
+		}
+
+		res.detail += "、操作は " + status
 	}
 
 	return res, nil
 }
 
-// requests は、A と T の拒否を、IAM の反映の遅れと分けるために打ち直す。
+// requests は、A と C・T の拒否を、IAM の反映の遅れと分けるために打ち直す。
 func (p *probe) requests(as *client, r probeRole) ([]result, error) {
 	var out []result
 
@@ -574,8 +633,8 @@ func (p *probe) requests(as *client, r probeRole) ([]result, error) {
 			return nil, err
 		}
 
-		switch r.suffix {
-		case "a":
+		switch {
+		case r.suffix == "a":
 			for i := 1; i < allowTries && res.outcome == denied; i++ {
 				if err := p.wait(allowInterval); err != nil {
 					return nil, err
@@ -585,20 +644,18 @@ func (p *probe) requests(as *client, r probeRole) ([]result, error) {
 					return nil, err
 				}
 			}
-		case "t":
-			if res.outcome == denied {
-				if err := p.wait(recheckWait); err != nil {
-					return nil, err
-				}
+		case r.typeDenial && res.outcome == denied:
+			if err := p.wait(recheckWait); err != nil {
+				return nil, err
+			}
 
-				again, err := p.request(as, rc)
-				if err != nil {
-					return nil, err
-				}
+			again, err := p.request(as, rc)
+			if err != nil {
+				return nil, err
+			}
 
-				if again.outcome != denied {
-					res = result{outcome: undetermined, detail: "打ち直しで " + again.outcome.String() + " に変わりました（IAM の反映の遅れの疑い）"}
-				}
+			if again.outcome != denied || again.resource != res.resource {
+				res = result{outcome: undetermined, detail: "打ち直しで " + again.outcome.String() + "（" + again.detail + "）" + deniedResource(again) + " に変わりました（IAM の反映の遅れの疑い）"}
 			}
 		}
 
@@ -608,7 +665,8 @@ func (p *probe) requests(as *client, r probeRole) ([]result, error) {
 	return out, nil
 }
 
-func (p *probe) waitOperation(id string) error {
+// waitOperation は、受理した操作の終わりの状態を返す。読めない状態はそのまま返し、呼び出し元が判定不能にする。
+func (p *probe) waitOperation(id string) (string, error) {
 	for range operationTries {
 		var op struct {
 			StackSetOperation struct {
@@ -617,48 +675,58 @@ func (p *probe) waitOperation(id string) error {
 		}
 
 		if err := p.c.read(&op, "cloudformation", "describe-stack-set-operation", "--stack-set-name", p.name, "--operation-id", id); err != nil {
-			return err
+			return "", err
 		}
 
 		if !slices.Contains(busy, op.StackSetOperation.Status) {
-			return nil
+			return op.StackSetOperation.Status, nil
 		}
 
 		if err := p.wait(operationPoll); err != nil {
-			return err
+			return "", err
 		}
 	}
 
-	return xerrors.Wrap(errAWSResponse, "StackSet の操作が終わりません")
+	return "", xerrors.Wrap(errAWSResponse, "StackSet の操作が終わりません")
 }
 
 func (p *probe) verdict(results [][]result) error {
-	r := newReport(p.w, "UpdateStackInstances の regions の認可（ADR-0702 決定27 の認可の実測）")
+	r := newReport(p.w, "判定: UpdateStackInstances の regions の認可（ADR-0702 決定27 の認可の実測）")
 	cases := regionCases(p.o.region)
-	controls := true
 
 	for i, role := range p.roles {
-		if role.suffix == "t" && !controls {
-			r.ng("対照（D0・A）が期待と違うので、T を判定しません")
-
-			for j, res := range results[i] {
-				fmt.Fprintf(p.w, "  情報: %s・%s: %s（%s）%s\n", role.label, cases[j].label, res.outcome, res.detail, deniedResource(res))
-			}
+		rows, ran := rowsAt(results, i)
+		if !ran {
+			r.ng("対照（D0・A）が期待と違うので、" + role.label + " は打っていません")
 
 			continue
 		}
 
-		for j, res := range results[i] {
+		for j, res := range rows {
 			ok := res.outcome == role.want[j]
-			if !ok && role.suffix != "t" {
-				controls = false
+			if ok && res.outcome == denied && role.typeDenial {
+				ok = resourceKind(res.resource) == "type"
 			}
 
-			r.check(ok, fmt.Sprintf("%s・%s: %s（%s）%s。期待は%s", role.label, cases[j].label, res.outcome, res.detail, deniedResource(res), role.want[j]))
+			want := role.want[j].String()
+			if role.want[j] == denied && role.typeDenial {
+				want += "（resource の型 type）"
+			}
+
+			r.check(ok, fmt.Sprintf("%s・%s: %s（%s）%s。期待は%s", role.label, cases[j].label, res.outcome, res.detail, deniedResource(res), want))
 		}
 	}
 
 	return r.result()
+}
+
+// rowsAt は、i 番目の role の結果と、その role を打ったか。
+func rowsAt(results [][]result, i int) ([]result, bool) {
+	if i < 0 || i >= len(results) {
+		return nil, false
+	}
+
+	return results[i], true
 }
 
 func deniedResource(res result) string {
@@ -669,44 +737,51 @@ func deniedResource(res result) string {
 	return fmt.Sprintf("、resource の型 %s（%s）", resourceKind(res.resource), res.resource)
 }
 
-// cleanup は、中断のシグナルを預かったまま行う。
+// cleanup は、中断のシグナルを預かったまま行う。作成の応答を受け取れなかった資源も消しに行き、「既に無い」は消えたとみなす。
+// 消した後の一覧は結果整合なので、残りがあれば待って読み直す。
 func (p *probe) cleanup() error {
 	var errs []error
+
+	del := func(operation string, args ...string) {
+		r, err := p.c.call("", args...)
+		if err != nil && !slices.Contains(goneCodes, errorCode(r.stderr, operation)) {
+			errs = append(errs, err)
+		}
+	}
 
 	if p.stackSet {
 		if err := p.waitIdle(); err != nil {
 			errs = append(errs, err)
 		}
 
-		if err := p.c.write("cloudformation", "delete-stack-set", "--stack-set-name", p.name); err != nil {
-			errs = append(errs, err)
-		}
+		del("DeleteStackSet", "cloudformation", "delete-stack-set", "--stack-set-name", p.name)
 	}
 
 	for _, r := range p.created {
 		if r.policy != "" {
-			if err := p.c.write("iam", "delete-role-policy", "--role-name", p.roleName(r), "--policy-name", probePolicyName); err != nil {
-				errs = append(errs, err)
-			}
+			del("DeleteRolePolicy", "iam", "delete-role-policy", "--role-name", p.roleName(r), "--policy-name", probePolicyName)
 		}
 
-		if err := p.c.write("iam", "delete-role", "--role-name", p.roleName(r)); err != nil {
-			errs = append(errs, err)
-		}
+		del("DeleteRole", "iam", "delete-role", "--role-name", p.roleName(r))
 	}
 
 	names, err := p.leftovers()
-	if err != nil {
+	for i := 1; i < cleanupTries && err == nil && len(names) > 0; i++ {
+		p.o.sleep(cleanupPoll)
+		names, err = p.leftovers()
+	}
+
+	switch {
+	case err != nil:
 		errs = append(errs, err)
-		fmt.Fprintln(p.w, "❌ 残りを読み直せません")
-	} else {
-		fmt.Fprintf(p.w, "残り %d", len(names))
 
-		if len(names) > 0 {
-			fmt.Fprintf(p.w, ": %s", strings.Join(names, "・"))
-		}
-
-		fmt.Fprintln(p.w)
+		fmt.Fprintln(p.w, "# 片付け: ❌ 残りを読み直せません")
+	case len(names) > 0:
+		fmt.Fprintf(p.w, "# 片付け: ❌ 残り %d: %s\n", len(names), strings.Join(names, "・"))
+	case len(errs) > 0:
+		fmt.Fprintln(p.w, "# 片付け: ❌ 削除に失敗した操作があります（残りは 0 と読めました）")
+	default:
+		fmt.Fprintln(p.w, "# 片付け: 残り 0")
 	}
 
 	if len(errs) > 0 || len(names) > 0 {
@@ -725,7 +800,8 @@ func (p *probe) waitIdle() error {
 			} `json:"Summaries"`
 		}
 
-		if err := p.c.read(&ops, "cloudformation", "list-stack-set-operations", "--stack-set-name", p.name); err != nil {
+		found, err := p.c.readOptional("StackSetNotFoundException", &ops, "cloudformation", "list-stack-set-operations", "--stack-set-name", p.name)
+		if err != nil || !found {
 			return err
 		}
 
@@ -741,5 +817,5 @@ func (p *probe) waitIdle() error {
 		p.o.sleep(operationPoll)
 	}
 
-	return xerrors.Wrap(errAWSResponse, "StackSet の操作が終わりません（"+strconv.Itoa(operationTries)+" 回読みました）")
+	return xerrors.Wrap(errAWSResponse, "StackSet の操作が終わりません")
 }

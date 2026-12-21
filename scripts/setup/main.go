@@ -20,8 +20,10 @@
 //	stacksets-access       3.5: StackSets の信頼アクセスを有効にする
 //	stacksets-access-check 3.5 の確認
 //	stack-instances-check  3.5 の昇格の後: break-glass の StackSet が在り、project の StackSet がメンバーアカウントのそれぞれに CURRENT の stack instance を持つ（-usecase）
-//	stack-instance-region-probe 認可の実測: 管理アカウントで、使い捨ての role に apply-identity の role の stack instance の文の写しを置き、
-//	                       存在しない OU を指す UpdateStackInstances が regions の通りごとに拒まれるかを確かめ、作ったものを消す
+//	stack-instance-region-probe 認可の実測: 管理アカウントの organization_admin の permission set の資格情報で、使い捨ての role に
+//	                       apply-identity の role の stack instance の文の写しと対照を置き、存在しない OU を指す UpdateStackInstances が
+//	                       regions の通りごとに拒まれるかを確かめ、作ったものを消す（-usecase は permission set の名前を読む
+//	                       usecases/organization-baseline）
 //	service-access         3.9: サービスの信頼アクセスを有効にする
 //	service-access-check   3.9 の確認
 //	delegated-admin-check  3.9 の昇格の後: サービスの主体のそれぞれで、委任管理者が security のアカウントだけ（-usecase）
@@ -189,8 +191,8 @@
 // -env のアカウントでない資格情報、output-read-check の permission set の role でない資格情報と足りない -deny-profiles、
 // member-email-update・ec2-report・ec2-impact・ec2-defaults-check の対応表に無い env）、2 がそれ以外（引数の誤り、ほかの入口の宣言に無い
 // env や zone の名前、Config を置かない env、入力したメールや連絡先や確認コードの形の誤り、伏せた2回の入力の
-// 不一致、確認の入力の不一致、aws の失敗、読めない応答、stack-instance-region-probe が作ったものの消し残り。消し残りは
-// 確認の NG より先に立つ）。-ids を付けない限り、12桁の数字（アカウント ID）は伏せる。
+// 不一致、確認の入力の不一致、aws の失敗、読めない応答、stack-instance-region-probe が作ったものの消し残り・削除の
+// 失敗・消した後の読み直しの失敗。これらは確認の NG より先に立つ）。-ids を付けない限り、12桁の数字（アカウント ID）は伏せる。
 package main
 
 import (
@@ -365,7 +367,7 @@ var entries = map[string]entry{
 		},
 	},
 	"stack-instance-region-probe": {
-		writes: stackInstanceProbeWrites,
+		writes: stackInstanceProbeWrites, terraform: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return probeStackInstanceRegions(o, c, t)
 		},

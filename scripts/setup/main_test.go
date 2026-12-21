@@ -225,15 +225,7 @@ func Test_entries(t *testing.T) {
 		"stack-instances-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return stackInstancesWorld(t, `{"StackSetName":"tabp-break-glass"}`, instance("222222222222", "CURRENT")+","+instance("333333333333", "CURRENT"))
 		}, "", breakGlassInstances},
-		"stack-instance-region-probe": {nil, func(t *testing.T) *fakeAWS {
-			f := probeWorld(t)
-			f.seq = map[string][]awsResult{
-				spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-				spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			}
-
-			return f
-		}, "tabp\n", spCreateStackSet},
+		"stack-instance-region-probe": {[]string{"-usecase", testUsecase}, probeWorld, "tabp\n", spCreateStackSet},
 		"service-access": {nil, func(t *testing.T) *fakeAWS {
 			f := serviceWorld(t, principals(), principals(serviceAccessPrincipals...))
 			maps.Copy(f.responses, managementWorld("111111111111", "111111111111"))
@@ -483,9 +475,10 @@ func Test_entries(t *testing.T) {
 		"account-baseline-default-vpc": dvFiles(),
 		"finops-preflight-check":       opsFiles(),
 		"ec2-report":                   ec2Files(), "ec2-report-check": ec2Files(), "ec2-impact": ec2Files(), "ec2-defaults-check": ec2Files(),
-		"output-read-check":         orFiles(),
-		"inspector-preflight-check": inspectorFiles(),
-		"inspector-status":          icFiles(), "inspector-check": icFiles(), "inspector-member-status": icFiles(),
+		"output-read-check":           orFiles(),
+		"stack-instance-region-probe": {testUsecase + "/" + accessFile: orAccessTF},
+		"inspector-preflight-check":   inspectorFiles(),
+		"inspector-status":            icFiles(), "inspector-check": icFiles(), "inspector-member-status": icFiles(),
 		"guardduty-check": gdFiles(), "guardduty-member-check": gdFiles(),
 		"sectool-notification-check": sectoolFiles(), "sectool-sample-findings": sectoolFiles(), "sectool-dlq-read": sectoolFiles(),
 		"sectool-alarm-notify":          usageFiles(usageAlarmTF),

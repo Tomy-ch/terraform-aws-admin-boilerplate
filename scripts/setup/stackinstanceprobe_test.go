@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,20 +17,24 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/fakeexec"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 const (
 	spAccount   = "111111111111"
-	spSSORole   = "AWSReservedSSO_organization_admin_0123"
+	spSSORole   = "AWSReservedSSO_tabp-organization-admin_0123"
+	spUserID    = "AROAEXAMPLE:owner"
 	spCallerArn = "arn:aws:sts::" + spAccount + ":assumed-role/" + spSSORole + "/owner"
 	spPrincipal = "arn:aws:iam::" + spAccount + ":role/aws-reserved/sso.amazonaws.com/ap-northeast-1/" + spSSORole
 	spRoot      = "r-ab12"
 	typeArnUS   = "arn:aws:cloudformation:us-east-1::type/resource/AWS-IAM-Role"
+	spOUKey     = "organizations describe-organizational-unit --organizational-unit-id "
 )
 
 var (
-	spName = "g559p" + strconv.FormatInt(testNow.Unix(), 10)
-	spOU   = probeOU(spRoot, testNow)
+	spName  = "g559p" + strconv.FormatInt(testNow.Unix(), 10)
+	spOU    = probeOU(spRoot, testNow)
+	spRoles = []string{"d0", "a", "c", "t"}
 )
 
 func spDenied(resource string) string {
@@ -58,57 +63,89 @@ func spAssume(suffix string) string {
 }
 
 func spCreateRole(suffix string) string {
-	return "iam create-role --role-name " + spName + "-" + suffix + " --path /g559p/ --assume-role-policy-document " + trustPolicy("aws", spAccount, spPrincipal)
+	return "iam create-role --role-name " + spName + "-" + suffix + " --path /g559p/ --assume-role-policy-document " + trustPolicy("aws", spAccount, spPrincipal, spUserID)
 }
 
-func spPutPolicy(suffix, doc string) string {
-	return "iam put-role-policy --role-name " + spName + "-" + suffix + " --policy-name g559p-probe --policy-document " + doc
+func spPolicy(suffix string) string {
+	switch suffix {
+	case "a":
+		return allowPolicy("aws", spAccount, testRegion, spName)
+	case "c":
+		return targetPolicy("aws", spAccount, testRegion, "*", spName)
+	case "t":
+		return targetPolicy("aws", spAccount, testRegion, testRegion, spName)
+	default:
+		return ""
+	}
+}
+
+func spPutPolicy(suffix string) string {
+	return "iam put-role-policy --role-name " + spName + "-" + suffix + " --policy-name g559p-probe --policy-document " + spPolicy(suffix)
 }
 
 var spCreateStackSet = "cloudformation create-stack-set --stack-set-name " + spName + " --template-body " + probeTemplate +
 	" --permission-model SERVICE_MANAGED --auto-deployment Enabled=false --capabilities CAPABILITY_IAM"
 
-func spCleanup() []string {
-	return []string{
-		"cloudformation delete-stack-set --stack-set-name " + spName,
-		"iam delete-role --role-name " + spName + "-d0",
-		"iam delete-role-policy --role-name " + spName + "-a --policy-name g559p-probe",
-		"iam delete-role --role-name " + spName + "-a",
-		"iam delete-role-policy --role-name " + spName + "-t --policy-name g559p-probe",
-		"iam delete-role --role-name " + spName + "-t",
+func spCreates() []string {
+	out := []string{spCreateStackSet}
+
+	for _, r := range spRoles {
+		out = append(out, spCreateRole(r))
+		if spPolicy(r) != "" {
+			out = append(out, spPutPolicy(r))
+		}
 	}
+
+	return out
 }
 
+func spCleanup() []string {
+	out := []string{"cloudformation delete-stack-set --stack-set-name " + spName}
+
+	for _, r := range spRoles {
+		if spPolicy(r) != "" {
+			out = append(out, "iam delete-role-policy --role-name "+spName+"-"+r+" --policy-name g559p-probe")
+		}
+
+		out = append(out, "iam delete-role --role-name "+spName+"-"+r)
+	}
+
+	return out
+}
+
+// probeWorld は、期待どおりの実環境。D0 は拒否、A は通過、C と T は provider の region だけ通過し、ほかは type で拒否する。
+// C と T の拒否は打ち直しでも同じに返す。
 func probeWorld(t *testing.T) *fakeAWS {
 	t.Helper()
 
 	r := map[string]awsResult{
-		"sts get-caller-identity":                                             ok(`{"Account":"` + spAccount + `","Arn":"` + spCallerArn + `"}`),
+		"sts get-caller-identity":                                             ok(`{"Account":"` + spAccount + `","Arn":"` + spCallerArn + `","UserId":"` + spUserID + `"}`),
 		"organizations describe-organization":                                 ok(`{"Organization":{"MasterAccountId":"` + spAccount + `"}}`),
 		"iam get-role --role-name " + spSSORole:                               ok(`{"Role":{"Arn":"` + spPrincipal + `"}}`),
-		"iam list-roles --path-prefix /g559p/":                                ok(`{"Roles":[]}`),
+		"iam list-roles":                                                      ok(`{"Roles":[{"RoleName":"tabp-admin-ci-plan"}]}`),
 		"cloudformation list-stack-sets --status ACTIVE":                      ok(`{"Summaries":[{"StackSetName":"tabp-break-glass"}]}`),
 		"organizations list-roots":                                            ok(`{"Roots":[{"Id":"` + spRoot + `"}]}`),
 		"cloudformation list-stack-set-operations --stack-set-name " + spName: ok(`{"Summaries":[{"Status":"SUCCEEDED"}]}`),
-		spCreateStackSet:                                                      ok("{}"),
-		spCreateRole("d0"):                                                    ok("{}"), spCreateRole("a"): ok("{}"), spCreateRole("t"): ok("{}"),
-		spPutPolicy("a", allowPolicy()):                                      ok(""),
-		spPutPolicy("t", targetPolicy("aws", spAccount, testRegion, spName)): ok(""),
-		spAssume("d0"): spCreds("d0"), spAssume("a"): spCreds("a"), spAssume("t"): spCreds("t"),
-		spRequest("t", testRegion): fail(t, spValidation),
+		spOUKey + spOU:                                                        fail(t, "An error occurred (OrganizationalUnitNotFoundException) when calling the DescribeOrganizationalUnit operation: x"),
 	}
-	r["organizations describe-organizational-unit --organizational-unit-id "+spOU] = fail(t, "An error occurred (OrganizationalUnitNotFoundException) when calling the DescribeOrganizationalUnit operation: x")
+
+	for _, w := range append(spCreates(), spCleanup()...) {
+		r[w] = ok("{}")
+	}
+
+	for _, role := range spRoles {
+		r[spAssume(role)] = spCreds(role)
+	}
 
 	for _, rs := range [][]string{{testRegion}, {"us-east-1"}, {testRegion, "us-east-1"}} {
 		r[spRequest("d0", rs...)] = fail(t, spDenied(typeArnUS))
 		r[spRequest("a", rs...)] = fail(t, spValidation)
 	}
 
-	r[spRequest("t", "us-east-1")] = fail(t, spDenied(typeArnUS))
-	r[spRequest("t", testRegion, "us-east-1")] = fail(t, spDenied(typeArnUS))
-
-	for _, w := range spCleanup() {
-		r[w] = ok("")
+	for _, role := range []string{"c", "t"} {
+		r[spRequest(role, testRegion)] = fail(t, spValidation)
+		r[spRequest(role, "us-east-1")] = fail(t, spDenied(typeArnUS))
+		r[spRequest(role, testRegion, "us-east-1")] = fail(t, spDenied(typeArnUS))
 	}
 
 	return newFakeAWS(t, r)
@@ -135,17 +172,31 @@ func spAsAWS(f *fakeAWS) func(env []string) awsFunc {
 }
 
 func spOptions(f *fakeAWS, region string) options {
-	return options{project: testProject, region: region, now: func() time.Time { return testNow }, sleep: func(time.Duration) {}, awsAs: spAsAWS(f)}
+	return options{
+		project: testProject, region: region, usecase: testUsecase, now: func() time.Time { return testNow }, sleep: func(time.Duration) {},
+		awsAs: spAsAWS(f), readFile: readFiles(map[string]string{path.Join(testUsecase, accessFile): orAccessTF}),
+	}
 }
 
 func spRun(t *testing.T, f *fakeAWS, input string, tty bool) (string, error) {
 	t.Helper()
 
+	return spRunWith(t, f, spOptions(f, testRegion), input, tty, nil)
+}
+
+func spRunWith(t *testing.T, f *fakeAWS, o options, input string, tty bool, n notifier) (string, error) {
+	t.Helper()
+
 	var out bytes.Buffer
 
 	term := newTerminal(strings.NewReader(input), &out, tty)
-	term.notify = func(chan<- os.Signal) func() { return func() {} }
-	err := probeStackInstanceRegions(spOptions(f, testRegion), testClient(f, stackInstanceProbeWrites...), term)
+	term.notify = n
+
+	if n == nil {
+		term.notify = func(chan<- os.Signal) func() { return func() {} }
+	}
+
+	err := probeStackInstanceRegions(o, testClient(f, stackInstanceProbeWrites...), term)
 
 	return out.String(), err
 }
@@ -162,30 +213,30 @@ func spUpdates(f *fakeAWS) []string {
 	return out
 }
 
+func spTail(f *fakeAWS, n int) []string {
+	w := f.writes()
+
+	return w[len(w)-n:]
+}
+
 func Test_probeStackInstanceRegions(t *testing.T) {
 	t.Parallel()
 
-	t.Run("期待どおりなら、9通りを判定し、作ったものを消して残り0で成功する", func(t *testing.T) {
+	t.Run("期待どおりなら、12通りを判定し、作ったものを消して残り0で成功する", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.seq = map[string][]awsResult{
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-		}
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.NoError(t, err)
 
-		writes := f.writes()
-		assert.Equal(t, []string{spCreateStackSet, spCreateRole("d0"), spCreateRole("a"), spPutPolicy("a", allowPolicy()), spCreateRole("t"),
-			spPutPolicy("t", targetPolicy("aws", spAccount, testRegion, spName))}, writes[:6])
-		assert.Equal(t, spCleanup(), writes[len(writes)-6:])
-		assert.Len(t, spUpdates(f), 11)
-		assert.Equal(t, 9, strings.Count(out, "✅"))
+		assert.Equal(t, spCreates(), f.writes()[:len(spCreates())])
+		assert.Equal(t, spCleanup(), spTail(f, len(spCleanup())))
+		assert.Len(t, spUpdates(f), 16)
+		assert.Equal(t, 12, strings.Count(out, "✅"))
 		assert.NotContains(t, out, "❌")
-		assert.Contains(t, out, "T（本番の文の写し）・us-east-1 だけ: 拒否（AccessDenied）、resource の型 type（"+typeArnUS+"）。期待は拒否")
-		assert.Contains(t, out, "残り 0\n")
+		assert.Contains(t, out, "✅ T（本番の文の写し）・us-east-1 だけ: 拒否（AccessDenied）、resource の型 type（"+typeArnUS+"）。期待は拒否（resource の型 type）")
+		assert.True(t, strings.HasSuffix(out, "# 片付け: 残り 0\n"), out)
 	})
 
 	t.Run("T の us-east-1 だけが通れば NG で、片付けはする", func(t *testing.T) {
@@ -193,32 +244,40 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 
 		f := probeWorld(t)
 		f.responses[spRequest("t", "us-east-1")] = fail(t, spValidation)
-		f.seq = map[string][]awsResult{
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-		}
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errNG)
 		assert.Equal(t, 1, exitCode(err))
-		assert.Contains(t, out, "❌ T（本番の文の写し）・us-east-1 だけ: 通過（ValidationError）。期待は拒否")
-		assert.Equal(t, spCleanup(), f.writes()[len(f.writes())-6:])
+		assert.Contains(t, out, "❌ T（本番の文の写し）・us-east-1 だけ: 通過（ValidationError）。期待は拒否（resource の型 type）")
+		assert.Equal(t, spCleanup(), spTail(f, len(spCleanup())))
 	})
 
-	t.Run("D0 が拒否を受けなければ、T を判定しない", func(t *testing.T) {
+	t.Run("C と T の拒否の resource が type でなければ NG", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		target := "arn:aws:cloudformation::" + spAccount + ":stackset-target/" + spName + ":abc/" + spRoot
+		f.responses[spRequest("c", "us-east-1")] = fail(t, spDenied(target))
+
+		out, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ C（type の region を問わず、条件だけで限る）・us-east-1 だけ: 拒否（AccessDenied）、resource の型 stackset-target（")
+		assert.Contains(t, out, ":abc/<root>）")
+		assert.NotContains(t, out, spRoot)
+	})
+
+	t.Run("D0 が拒否を受けなければ、A・C・T を打たない", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
 		f.responses[spRequest("d0", testRegion)] = fail(t, spValidation)
-		f.seq = map[string][]awsResult{
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-		}
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ 対照（D0・A）が期待と違うので、T を判定しません")
-		assert.NotContains(t, out, "✅ T（")
-		assert.Contains(t, out, "情報: T（本番の文の写し）・provider の region だけ: 通過")
+		assert.Len(t, spUpdates(f), 3)
+		assert.Contains(t, out, "❌ 対照（D0・A）が期待と違うので、A（条件なしで許す） は打っていません")
+		assert.Contains(t, out, "❌ 対照（D0・A）が期待と違うので、T（本番の文の写し） は打っていません")
+		assert.NotContains(t, f.joined(), spAssume("a"))
 	})
 
 	t.Run("A の拒否は、IAM の反映を待って打ち直す", func(t *testing.T) {
@@ -226,60 +285,60 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 
 		f := probeWorld(t)
 		f.seq = map[string][]awsResult{
-			spRequest("a", testRegion):              {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS)), fail(t, spValidation)},
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
+			spRequest("a", testRegion): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS)), fail(t, spValidation)},
 		}
 
 		_, err := spRun(t, f, testProject+"\n", true)
 		require.NoError(t, err)
 	})
 
-	t.Run("A が待っても拒否のままなら、対照が崩れたとして NG", func(t *testing.T) {
+	t.Run("A が待っても拒否のままなら、C と T を打たずに NG", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
 		f.responses[spRequest("a", "us-east-1")] = fail(t, spDenied(typeArnUS))
-		f.seq = map[string][]awsResult{
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-		}
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errNG)
 		assert.Equal(t, allowTries, strings.Count(strings.Join(spUpdates(f), "\n"), spRequest("a", "us-east-1")))
-		assert.Contains(t, out, "T を判定しません")
+		assert.Contains(t, out, "C（type の region を問わず、条件だけで限る） は打っていません")
+		assert.NotContains(t, f.joined(), spAssume("c"))
 	})
 
 	t.Run("T の拒否が打ち直しで通れば、判定不能として NG", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.seq = map[string][]awsResult{
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spValidation)},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-		}
+		f.seq = map[string][]awsResult{spRequest("t", "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spValidation)}}
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ T（本番の文の写し）・us-east-1 だけ: 判定不能（打ち直しで 通過 に変わりました（IAM の反映の遅れの疑い））")
+		assert.Contains(t, out, "❌ T（本番の文の写し）・us-east-1 だけ: 判定不能（打ち直しで 通過（ValidationError） に変わりました（IAM の反映の遅れの疑い））")
 	})
 
-	t.Run("受理された操作は、終わるまで待ってから次を打つ", func(t *testing.T) {
+	t.Run("T の拒否の resource が打ち直しで変われば、判定不能として NG", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		other := "arn:aws:cloudformation:" + testRegion + ":" + spAccount + ":stackset/" + spName + ":x"
+		f.seq = map[string][]awsResult{spRequest("t", "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(other))}}
+
+		out, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ T（本番の文の写し）・us-east-1 だけ: 判定不能（打ち直しで 拒否（AccessDenied）、resource の型 stackset（")
+	})
+
+	t.Run("受理された操作は、終わるまで待ってから次を打ち、終わりの状態を出す", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
 		f.responses[spRequest("a", testRegion)] = ok(`{"OperationId":"op-1"}`)
 		desc := "cloudformation describe-stack-set-operation --stack-set-name " + spName + " --operation-id op-1"
-		f.seq = map[string][]awsResult{
-			desc:                                    {ok(`{"StackSetOperation":{"Status":"RUNNING"}}`), ok(`{"StackSetOperation":{"Status":"FAILED"}}`)},
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-		}
+		f.seq = map[string][]awsResult{desc: {ok(`{"StackSetOperation":{"Status":"RUNNING"}}`), ok(`{"StackSetOperation":{"Status":"FAILED"}}`)}}
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.NoError(t, err)
-		assert.Contains(t, out, "A（条件なしで許す）・provider の region だけ: 通過（受理）")
+		assert.Contains(t, out, "A（条件なしで許す）・provider の region だけ: 通過（受理、操作は FAILED）")
 
 		j := f.joined()
 		first := slices.Index(j, spRequest("a", testRegion))
@@ -287,19 +346,16 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		assert.Equal(t, []string{desc, desc, spRequest("a", "us-east-1")}, j[first+1:first+4])
 	})
 
-	t.Run("受理の応答に OperationId が無ければ判定不能", func(t *testing.T) {
+	t.Run("受理した操作の状態が読めなければ判定不能", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.responses[spRequest("a", testRegion)] = ok(`{}`)
-		f.seq = map[string][]awsResult{
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-		}
+		f.responses[spRequest("a", testRegion)] = ok(`{"OperationId":"op-1"}`)
+		f.responses["cloudformation describe-stack-set-operation --stack-set-name "+spName+" --operation-id op-1"] = ok(`{"StackSetOperation":{}}`)
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ A（条件なしで許す）・provider の region だけ: 判定不能（受理の応答に OperationId がありません）")
+		assert.Contains(t, out, "❌ A（条件なしで許す）・provider の region だけ: 判定不能（受理した操作の状態を読めません）")
 	})
 
 	t.Run("引き受けの拒否は、IAM の反映を待って打ち直す", func(t *testing.T) {
@@ -307,9 +363,7 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 
 		f := probeWorld(t)
 		f.seq = map[string][]awsResult{
-			spAssume("d0"):                          {fail(t, "An error occurred (AccessDenied) when calling the AssumeRole operation: not authorized"), spCreds("d0")},
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
+			spAssume("d0"): {fail(t, "An error occurred (AccessDenied) when calling the AssumeRole operation: not authorized"), spCreds("d0")},
 		}
 
 		_, err := spRun(t, f, testProject+"\n", true)
@@ -325,114 +379,173 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		_, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errAWSResponse)
 		assert.Empty(t, spUpdates(f))
-		assert.Equal(t, spCleanup(), f.writes()[len(f.writes())-6:])
+		assert.Equal(t, spCleanup(), spTail(f, len(spCleanup())))
 	})
 
-	t.Run("作る途中で失敗しても、作ったものだけを消す", func(t *testing.T) {
+	t.Run("作成の応答を受け取れなくても、その資源を消しに行き、既に無いものは消えたとみなす", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.responses[spPutPolicy("a", allowPolicy())] = fail(t, "An error occurred (MalformedPolicyDocument) when calling the PutRolePolicy operation: x")
+		f.responses[spPutPolicy("a")] = fail(t, "Connection was closed before we received a valid response")
+		f.responses["iam delete-role-policy --role-name "+spName+"-a --policy-name g559p-probe"] =
+			fail(t, "An error occurred (NoSuchEntity) when calling the DeleteRolePolicy operation: x")
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errAWSFailed)
+		require.NotErrorIs(t, err, errProbeCleanup)
 		assert.Equal(t, []string{
-			spCreateStackSet, spCreateRole("d0"), spCreateRole("a"), spPutPolicy("a", allowPolicy()),
+			spCreateStackSet, spCreateRole("d0"), spCreateRole("a"), spPutPolicy("a"),
 			"cloudformation delete-stack-set --stack-set-name " + spName,
 			"iam delete-role --role-name " + spName + "-d0",
+			"iam delete-role-policy --role-name " + spName + "-a --policy-name g559p-probe",
 			"iam delete-role --role-name " + spName + "-a",
 		}, f.writes())
-		assert.Contains(t, out, "残り 0\n")
+		assert.Contains(t, out, "# 片付け: 残り 0\n")
 	})
 
-	t.Run("中断のシグナルを受けたら、打たずに片付ける", func(t *testing.T) {
+	t.Run("中断のシグナルを受けたら、打たずに片付けて errInterrupted", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-
-		var out bytes.Buffer
-
-		term := newTerminal(strings.NewReader(testProject+"\n"), &out, true)
-		term.notify = func(c chan<- os.Signal) func() {
+		n := func(c chan<- os.Signal) func() {
 			c <- syscall.SIGINT
 
 			return func() {}
 		}
 
-		err := probeStackInstanceRegions(spOptions(f, testRegion), testClient(f, stackInstanceProbeWrites...), term)
+		_, err := spRunWith(t, f, spOptions(f, testRegion), testProject+"\n", true, n)
 		require.ErrorIs(t, err, errInterrupted)
 		assert.Equal(t, []string{spCreateStackSet, "cloudformation delete-stack-set --stack-set-name " + spName}, f.writes())
+	})
+
+	t.Run("最後の要求の後に受けた中断も、終了の結果に出す", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+
+		var sigs chan<- os.Signal
+
+		n := func(c chan<- os.Signal) func() {
+			sigs = c
+
+			return func() {}
+		}
+		o := spOptions(f, testRegion)
+		last := spRequest("t", testRegion, "us-east-1")
+		o.sleep = func(d time.Duration) {
+			if d == recheckWait && slices.Contains(f.joined(), last) {
+				sigs <- syscall.SIGTERM
+			}
+		}
+
+		_, err := spRunWith(t, f, o, testProject+"\n", true, n)
+		require.ErrorIs(t, err, errInterrupted)
+		assert.Equal(t, spCleanup(), spTail(f, len(spCleanup())))
 	})
 
 	t.Run("消し残りがあれば errProbeCleanup で、終了コードは2", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.seq = map[string][]awsResult{
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			"iam list-roles --path-prefix /g559p/":  {ok(`{"Roles":[]}`), ok(`{"Roles":[{"RoleName":"` + spName + `-t"}]}`)},
-		}
+		left := ok(`{"Roles":[{"RoleName":"` + spName + `-t"}]}`)
+		f.seq = map[string][]awsResult{"iam list-roles": {ok(`{"Roles":[]}`), left, left, left, left, left, left}}
 		f.responses["iam delete-role --role-name "+spName+"-t"] = fail(t, "An error occurred (DeleteConflict) when calling the DeleteRole operation: x")
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errProbeCleanup)
 		assert.Equal(t, 2, exitCode(err))
-		assert.Contains(t, out, "残り 1: role "+spName+"-t\n")
+		assert.Contains(t, out, "# 片付け: ❌ 残り 1: role "+spName+"-t\n")
+	})
+
+	t.Run("消した後の一覧に残りが見えても、待って読み直して消えていれば成功", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.seq = map[string][]awsResult{"iam list-roles": {ok(`{"Roles":[]}`), ok(`{"Roles":[{"RoleName":"` + spName + `-t"}]}`), ok(`{"Roles":[]}`)}}
+
+		out, err := spRun(t, f, testProject+"\n", true)
+		require.NoError(t, err)
+		assert.Contains(t, out, "# 片付け: 残り 0\n")
+	})
+
+	t.Run("削除が失敗すれば、一覧が空でも errProbeCleanup", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["iam delete-role --role-name "+spName+"-c"] = fail(t, "An error occurred (DeleteConflict) when calling the DeleteRole operation: x")
+
+		out, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errProbeCleanup)
+		assert.Contains(t, out, "# 片付け: ❌ 削除に失敗した操作があります（残りは 0 と読めました）")
 	})
 
 	t.Run("片付けの後に残りを読めなければ errProbeCleanup", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.seq = map[string][]awsResult{
-			spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
-			"iam list-roles --path-prefix /g559p/":  {ok(`{"Roles":[]}`), ok(`null`)},
-		}
+		f.seq = map[string][]awsResult{"iam list-roles": {ok(`{"Roles":[]}`), ok(`null`)}}
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errProbeCleanup)
-		assert.Contains(t, out, "❌ 残りを読み直せません")
+		assert.Contains(t, out, "# 片付け: ❌ 残りを読み直せません")
+	})
+
+	t.Run("エラーの文の組織・Root・OU の ID を伏せる", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses[spOUKey+spOU] = fail(t, "An error occurred (TooManyRequestsException) when calling the DescribeOrganizationalUnit operation: "+spOU)
+
+		_, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.NotContains(t, err.Error(), spOU)
+		assert.Contains(t, err.Error(), "<ou>")
 	})
 
 	preconditions := map[string]struct {
-		change func(t *testing.T, f *fakeAWS)
-		region string
+		change func(t *testing.T, f *fakeAWS, o *options)
 		want   error
 		msg    string
 	}{
-		"前の起動の role が残っていれば、作らない": {func(_ *testing.T, f *fakeAWS) {
-			f.responses["iam list-roles --path-prefix /g559p/"] = ok(`{"Roles":[{"RoleName":"g559p1-t"}]}`)
-		}, testRegion, errPrecondition, "role g559p1-t"},
-		"前の起動の StackSet が残っていれば、作らない": {func(_ *testing.T, f *fakeAWS) {
+		"前の起動の role が残っていれば、path を問わず作らない": {func(_ *testing.T, f *fakeAWS, _ *options) {
+			f.responses["iam list-roles"] = ok(`{"Roles":[{"RoleName":"g559p1-t"}]}`)
+		}, errPrecondition, "role g559p1-t"},
+		"前の起動の StackSet が残っていれば、作らない": {func(_ *testing.T, f *fakeAWS, _ *options) {
 			f.responses["cloudformation list-stack-sets --status ACTIVE"] = ok(`{"Summaries":[{"StackSetName":"g559p1"}]}`)
-		}, testRegion, errPrecondition, "StackSet g559p1"},
-		"要求に使う OU が在れば、打たない": {func(_ *testing.T, f *fakeAWS) {
-			f.responses["organizations describe-organizational-unit --organizational-unit-id "+spOU] = ok(`{"OrganizationalUnit":{}}`)
-		}, testRegion, errPrecondition, "OU の ID が在ります"},
-		"OU の読み取りがほかの理由で失敗すれば、打たない": {func(t *testing.T, f *fakeAWS) {
-			f.responses["organizations describe-organizational-unit --organizational-unit-id "+spOU] = fail(t, "An error occurred (AccessDeniedException) when calling x")
-		}, testRegion, errAWSFailed, ""},
-		"Root がちょうど1つでなければ、作らない": {func(_ *testing.T, f *fakeAWS) {
+		}, errPrecondition, "StackSet g559p1"},
+		"要求に使う OU が在れば、打たない": {func(_ *testing.T, f *fakeAWS, _ *options) {
+			f.responses[spOUKey+spOU] = ok(`{"OrganizationalUnit":{}}`)
+		}, errPrecondition, "OU の ID が在ります"},
+		"OU の読み取りがほかの理由で失敗すれば、打たない": {func(t *testing.T, f *fakeAWS, _ *options) {
+			f.responses[spOUKey+spOU] = fail(t, "An error occurred (AccessDeniedException) when calling the DescribeOrganizationalUnit operation: x")
+		}, errAWSFailed, ""},
+		"OU の不存在の code が別の操作のものなら、打たない": {func(t *testing.T, f *fakeAWS, _ *options) {
+			f.responses[spOUKey+spOU] = fail(t, "An error occurred (OrganizationalUnitNotFoundException) when calling the ListChildren operation: x")
+		}, errAWSFailed, ""},
+		"Root がちょうど1つでなければ、作らない": {func(_ *testing.T, f *fakeAWS, _ *options) {
 			f.responses["organizations list-roots"] = ok(`{"Roots":[]}`)
-		}, testRegion, errAWSResponse, "Root"},
-		"root の資格情報なら止まる": {func(_ *testing.T, f *fakeAWS) {
-			f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `","Arn":"arn:aws:iam::` + spAccount + `:root"}`)
-		}, testRegion, errPrecondition, "root"},
-		"role のセッションでも IAM user でもなければ止まる": {func(_ *testing.T, f *fakeAWS) {
-			f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `","Arn":"arn:aws:sts::` + spAccount + `:federated-user/x"}`)
-		}, testRegion, errPrecondition, "IAM user"},
-		"呼び出し元の ARN を読めなければ止まる": {func(_ *testing.T, f *fakeAWS) {
-			f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `"}`)
-		}, testRegion, errAWSResponse, "ARN"},
-		"呼び出し元の role の ARN が空なら止まる": {func(_ *testing.T, f *fakeAWS) {
+		}, errAWSResponse, "Root"},
+		"permission set の role でなければ止まる": {func(_ *testing.T, f *fakeAWS, _ *options) {
+			f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `","Arn":"arn:aws:iam::` + spAccount + `:user/break-glass/bg","UserId":"AIDA"}`)
+		}, errPrecondition, "permission set"},
+		"organization_admin でない permission set の role なら止まる": {func(_ *testing.T, f *fakeAWS, _ *options) {
+			f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `","Arn":"arn:aws:sts::` + spAccount + `:assumed-role/AWSReservedSSO_tabp-read-only_9/owner","UserId":"AROA:owner"}`)
+		}, errPrecondition, "tabp-organization-admin"},
+		"permission set の一覧を読めなければ止まる": {func(_ *testing.T, _ *fakeAWS, o *options) {
+			o.readFile = readFiles(map[string]string{})
+		}, os.ErrNotExist, ""},
+		"セッションの ID が読めなければ止まる": {func(_ *testing.T, f *fakeAWS, _ *options) {
+			f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `","Arn":"` + spCallerArn + `"}`)
+		}, errAWSResponse, "セッションの ID"},
+		"呼び出し元の role の ARN が空なら止まる": {func(_ *testing.T, f *fakeAWS, _ *options) {
 			f.responses["iam get-role --role-name "+spSSORole] = ok(`{"Role":{}}`)
-		}, testRegion, errAWSResponse, "role の ARN"},
-		"aws の partition でなければ止まる": {func(_ *testing.T, f *fakeAWS) {
-			f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `","Arn":"arn:aws-us-gov:sts::` + spAccount + `:assumed-role/r/s"}`)
-		}, testRegion, errPrecondition, "partition"},
-		"provider の region が us-east-1 なら止まる": {nil, "us-east-1", errPrecondition, "us-east-1"},
+		}, errAWSResponse, "role の ARN"},
+		"aws の partition でなければ止まる": {func(_ *testing.T, f *fakeAWS, _ *options) {
+			f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `","Arn":"arn:aws-us-gov:sts::` + spAccount + `:assumed-role/` + spSSORole + `/s","UserId":"x"}`)
+		}, errPrecondition, "partition"},
+		"provider の region が us-east-1 なら止まる": {func(_ *testing.T, _ *fakeAWS, o *options) {
+			o.region = "us-east-1"
+		}, errPrecondition, "us-east-1"},
 	}
 
 	for name, tc := range preconditions {
@@ -440,34 +553,15 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 			t.Parallel()
 
 			f := probeWorld(t)
-			if tc.change != nil {
-				tc.change(t, f)
-			}
+			o := spOptions(f, testRegion)
+			tc.change(t, f, &o)
 
-			var out bytes.Buffer
-
-			err := probeStackInstanceRegions(spOptions(f, tc.region), testClient(f, stackInstanceProbeWrites...), newTerminal(strings.NewReader(testProject+"\n"), &out, true))
+			_, err := spRunWith(t, f, o, testProject+"\n", true, nil)
 			require.ErrorIs(t, err, tc.want)
 			assert.Contains(t, err.Error(), tc.msg)
 			assert.Empty(t, f.writes())
 		})
 	}
-
-	t.Run("IAM user の資格情報なら、その ARN を信頼に名指す", func(t *testing.T) {
-		t.Parallel()
-
-		f := probeWorld(t)
-		f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `","Arn":"arn:aws:iam::` + spAccount + `:user/break-glass/bg"}`)
-		f.responses["iam list-roles --path-prefix /g559p/"] = ok(`{"Roles":[{"RoleName":"x"}]}`)
-
-		p := &probe{o: spOptions(f, testRegion), c: testClient(f, stackInstanceProbeWrites...), name: spName}
-		_, err := p.preconditions()
-		require.ErrorIs(t, err, errPrecondition)
-
-		principal, err := p.principal("user/break-glass/bg")
-		require.NoError(t, err)
-		assert.Equal(t, "arn:aws:iam::"+spAccount+":user/break-glass/bg", principal)
-	})
 
 	t.Run("標準入力が端末でなければ、何も作らない", func(t *testing.T) {
 		t.Parallel()
@@ -498,12 +592,15 @@ func Test_classify(t *testing.T) {
 	}{
 		"AccessDenied は拒否で、resource の ID を伏せる": {fail(t, spDenied("arn:aws:cloudformation::111111111111:stackset-target/g559p1:abc/r-ab12")),
 			result{outcome: denied, detail: "AccessDenied", resource: "arn:aws:cloudformation::111111111111:stackset-target/g559p1:abc/<root>"}},
-		"AccessDeniedException も拒否": {fail(t, "An error occurred (AccessDeniedException) when calling x: no resource"), result{outcome: denied, detail: "AccessDeniedException"}},
-		"ValidationError は通過":       {fail(t, spValidation), result{outcome: passed, detail: "ValidationError"}},
-		"StackInstanceNotFoundException は通過": {fail(t, "An error occurred (StackInstanceNotFoundException) when calling x: y"),
+		"resource の無い拒否は判定不能": {fail(t, "An error occurred (AccessDeniedException) when calling the UpdateStackInstances operation: no"),
+			result{outcome: undetermined, detail: "AccessDeniedException。拒否の resource を読めません"}},
+		"ValidationError は通過": {fail(t, spValidation), result{outcome: passed, detail: "ValidationError"}},
+		"StackInstanceNotFoundException は通過": {fail(t, "An error occurred (StackInstanceNotFoundException) when calling the UpdateStackInstances operation: y"),
 			result{outcome: passed, detail: "StackInstanceNotFoundException"}},
-		"知らない error code は判定不能":   {fail(t, "An error occurred (Throttling) when calling x: y"), result{outcome: undetermined, detail: "Throttling"}},
-		"error code の無い失敗は判定不能":   {fail(t, "Could not connect to the endpoint URL"), result{outcome: undetermined, detail: "error code を読めません"}},
+		"別の操作の error code は判定不能": {fail(t, "An error occurred (ValidationError) when calling the AssumeRole operation: y"),
+			result{outcome: undetermined, detail: "UpdateStackInstances の error code を読めません"}},
+		"知らない error code は判定不能":   {fail(t, "An error occurred (Throttling) when calling the UpdateStackInstances operation: y"), result{outcome: undetermined, detail: "Throttling"}},
+		"error code の無い失敗は判定不能":   {fail(t, "Could not connect to the endpoint URL"), result{outcome: undetermined, detail: "UpdateStackInstances の error code を読めません"}},
 		"受理は通過で、OperationId を控える": {ok(`{"OperationId":"op-1"}`), result{outcome: passed, detail: "受理", opID: "op-1"}},
 		"受理の応答が JSON でなければ判定不能":   {ok(`x`), result{outcome: undetermined, detail: "受理の応答に OperationId がありません"}},
 	}
@@ -526,6 +623,30 @@ func Test_classify(t *testing.T) {
 	})
 }
 
+func Test_errorCode(t *testing.T) {
+	t.Parallel()
+
+	const s = "An error occurred (NoSuchEntity) when calling the DeleteRole operation: x"
+
+	for name, tc := range map[string]struct{ op, want string }{
+		"操作を問わなければ code を返す": {"", "NoSuchEntity"},
+		"操作が合えば code を返す":    {"DeleteRole", "NoSuchEntity"},
+		"操作が違えば空":            {"DeleteRolePolicy", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, errorCode(s, tc.op))
+		})
+	}
+
+	t.Run("形の違う文は空", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, errorCode("unexpected", ""))
+	})
+}
+
 func Test_targetPolicy(t *testing.T) {
 	t.Parallel()
 
@@ -540,32 +661,57 @@ func Test_targetPolicy(t *testing.T) {
 			`"Condition":{"ForAllValues:StringEquals":{"cloudformation:TargetRegion":"ap-northeast-1"},"Null":{"cloudformation:TargetRegion":"false"}},` +
 			`"Effect":"Allow","Resource":["arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role"],"Sid":"LimitMemberRoleStackInstanceRegions"}` +
 			`],"Version":"2012-10-17"}`
-		assert.JSONEq(t, want, targetPolicy("aws", spAccount, testRegion, "g559p1"))
+		assert.JSONEq(t, want, targetPolicy("aws", spAccount, testRegion, testRegion, "g559p1"))
+	})
+
+	t.Run("type の region を * にした対照は、type の ARN の region だけが違う", func(t *testing.T) {
+		t.Parallel()
+
+		got := targetPolicy("aws", spAccount, testRegion, "*", "g559p1")
+		want := strings.Replace(targetPolicy("aws", spAccount, testRegion, testRegion, "g559p1"),
+			"cloudformation:ap-northeast-1::type/", "cloudformation:*::type/", 1)
+		assert.JSONEq(t, want, got)
+	})
+}
+
+func Test_stackSetArns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stackset と stackset-target の ARN を組む", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, []string{
+			"arn:aws:cloudformation:ap-northeast-1:111111111111:stackset/g:*", "arn:aws:cloudformation::111111111111:stackset-target/g:*",
+		}, stackSetArns("aws", spAccount, testRegion, "g"))
 	})
 }
 
 func Test_allowPolicy(t *testing.T) {
 	t.Parallel()
 
-	t.Run("同じ Action を条件なしで許す", func(t *testing.T) {
+	t.Run("probe の StackSet と region を問わない type だけに、更新だけを許す", func(t *testing.T) {
 		t.Parallel()
 
-		assert.JSONEq(t, `{"Version":"2012-10-17","Statement":[{"Sid":"AllowControl","Effect":"Allow",`+
-			`"Action":["cloudformation:CreateStackInstances","cloudformation:UpdateStackInstances"],"Resource":"*"}]}`, allowPolicy())
+		assert.JSONEq(t, `{"Version":"2012-10-17","Statement":[{"Sid":"AllowControl","Effect":"Allow","Action":"cloudformation:UpdateStackInstances",`+
+			`"Resource":["arn:aws:cloudformation:ap-northeast-1:111111111111:stackset/g559p1:*","arn:aws:cloudformation::111111111111:stackset-target/g559p1:*",`+
+			`"arn:aws:cloudformation:*::type/resource/AWS-IAM-Role"]}]}`, allowPolicy("aws", spAccount, testRegion, "g559p1"))
 	})
 }
 
 func Test_trustPolicy(t *testing.T) {
 	t.Parallel()
 
-	t.Run("アカウントの root を principal に、呼び出し元の主体だけに限る", func(t *testing.T) {
+	t.Run("呼び出し元の role の、呼び出し元のセッションだけに限る", func(t *testing.T) {
 		t.Parallel()
 
 		var doc map[string]any
-		require.NoError(t, json.Unmarshal([]byte(trustPolicy("aws", spAccount, spPrincipal)), &doc))
+		require.NoError(t, json.Unmarshal([]byte(trustPolicy("aws", spAccount, spPrincipal, spUserID)), &doc))
 		assert.Equal(t, map[string]any{"Version": "2012-10-17", "Statement": []any{map[string]any{
 			"Effect": "Allow", "Principal": map[string]any{"AWS": "arn:aws:iam::" + spAccount + ":root"}, "Action": "sts:AssumeRole",
-			"Condition": map[string]any{"ArnEquals": map[string]any{"aws:PrincipalArn": spPrincipal}},
+			"Condition": map[string]any{
+				"ArnEquals":    map[string]any{"aws:PrincipalArn": spPrincipal},
+				"StringEquals": map[string]any{"aws:userid": spUserID},
+			},
 		}}}, doc)
 	})
 }
@@ -599,6 +745,26 @@ func Test_maskProbeIDs(t *testing.T) {
 		t.Parallel()
 
 		assert.Equal(t, "<ou> <root> <org> user-abcd", maskProbeIDs("ou-ab12-5597890123 r-ab12 o-abcdefghij user-abcd"))
+	})
+}
+
+func Test_maskedError_Error(t *testing.T) {
+	t.Parallel()
+
+	t.Run("文の ID を伏せる", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "x <root>", maskedError{xerrors.New("x r-ab12")}.Error())
+	})
+}
+
+func Test_maskedError_Unwrap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("連なりを保つ", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, maskedError{xerrors.Wrap(errPrecondition, "r-ab12")}, errPrecondition)
 	})
 }
 
@@ -642,6 +808,32 @@ func Test_outcome_String(t *testing.T) {
 	})
 }
 
+func Test_outcomes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("結果の分類の並び", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, []outcome{denied, passed}, outcomes([]result{{outcome: denied}, {outcome: passed}}))
+	})
+}
+
+func Test_operationID(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ in, want string }{
+		"OperationId を返す": {`{"OperationId":"op-1"}`, "op-1"},
+		"欠ければ空":           {`{}`, ""},
+		"JSON でなければ空":     {`x`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, operationID([]byte(tc.in)))
+		})
+	}
+}
+
 func Test_hostAWSEnv(t *testing.T) {
 	t.Parallel()
 
@@ -679,32 +871,17 @@ func Test_childEnv(t *testing.T) {
 	})
 }
 
-func Test_operationID(t *testing.T) {
-	t.Parallel()
-
-	for name, tc := range map[string]struct{ in, want string }{
-		"OperationId を返す": {`{"OperationId":"op-1"}`, "op-1"},
-		"欠ければ空":           {`{}`, ""},
-		"JSON でなければ空":     {`x`, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tc.want, operationID([]byte(tc.in)))
-		})
-	}
-}
-
-// spProbe は、前提の読み取りを済ませた状態の probe。
 func spProbe(f *fakeAWS) (*probe, *bytes.Buffer) {
 	var out bytes.Buffer
 
 	p := &probe{o: spOptions(f, testRegion), c: testClient(f, stackInstanceProbeWrites...), w: &out, name: spName,
 		partition: "aws", account: spAccount, ou: spOU, sigs: make(chan os.Signal, 1)}
+	limited := []outcome{passed, denied, denied}
 	p.roles = []probeRole{
-		{suffix: "d0", label: "D0（権限なし）", want: []outcome{denied, denied, denied}},
-		{suffix: "a", label: "A（条件なしで許す）", policy: allowPolicy(), want: []outcome{passed, passed, passed}},
-		{suffix: "t", label: "T（本番の文の写し）", policy: targetPolicy("aws", spAccount, testRegion, spName), want: []outcome{passed, denied, denied}},
+		{suffix: "d0", label: "D0（権限なし）", want: []outcome{denied, denied, denied}, control: true},
+		{suffix: "a", label: "A（条件なしで許す）", policy: spPolicy("a"), want: []outcome{passed, passed, passed}, control: true},
+		{suffix: "c", label: "C（type の region を問わず、条件だけで限る）", policy: spPolicy("c"), want: limited, typeDenial: true},
+		{suffix: "t", label: "T（本番の文の写し）", policy: spPolicy("t"), want: limited, typeDenial: true},
 	}
 
 	return p, &out
@@ -735,48 +912,39 @@ func Test_probe_roleArn(t *testing.T) {
 func Test_probe_preconditions(t *testing.T) {
 	t.Parallel()
 
-	t.Run("呼び出し元の role の ARN を返し、partition・アカウント・OU を控える", func(t *testing.T) {
+	t.Run("呼び出し元の role の ARN とセッションの ID を返し、partition・アカウント・OU を控える", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
 		p := &probe{o: spOptions(f, testRegion), c: testClient(f), name: spName}
 
-		principal, err := p.preconditions()
+		principal, userID, err := p.preconditions()
 		require.NoError(t, err)
-		assert.Equal(t, spPrincipal, principal)
-		assert.Equal(t, []string{"aws", spAccount, spOU}, []string{p.partition, p.account, p.ou})
+		assert.Equal(t, []string{spPrincipal, spUserID, "aws", spAccount, spOU}, []string{principal, userID, p.partition, p.account, p.ou})
 	})
 }
 
-func Test_probe_principal(t *testing.T) {
+func Test_probe_absentOU(t *testing.T) {
 	t.Parallel()
 
-	t.Run("role のセッションは、path を含む role の ARN を読む", func(t *testing.T) {
+	t.Run("OU が無ければ nil で、OU の ID を控える", func(t *testing.T) {
 		t.Parallel()
 
 		p, _ := spProbe(probeWorld(t))
-		got, err := p.principal("assumed-role/" + spSSORole + "/owner")
-		require.NoError(t, err)
-		assert.Equal(t, spPrincipal, got)
-	})
-
-	t.Run("root は止まる", func(t *testing.T) {
-		t.Parallel()
-
-		p, _ := spProbe(probeWorld(t))
-		_, err := p.principal("root")
-		require.ErrorIs(t, err, errPrecondition)
+		p.ou = ""
+		require.NoError(t, p.absentOU())
+		assert.Equal(t, spOU, p.ou)
 	})
 }
 
 func Test_probe_leftovers(t *testing.T) {
 	t.Parallel()
 
-	t.Run("接頭辞の role と、接頭辞の ACTIVE の StackSet だけを数える", func(t *testing.T) {
+	t.Run("名前が接頭辞で始まる role と ACTIVE の StackSet だけを数える", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.responses["iam list-roles --path-prefix /g559p/"] = ok(`{"Roles":[{"RoleName":"g559p1-a"}]}`)
+		f.responses["iam list-roles"] = ok(`{"Roles":[{"RoleName":"g559p1-a"},{"RoleName":"tabp-x"}]}`)
 		f.responses["cloudformation list-stack-sets --status ACTIVE"] = ok(`{"Summaries":[{"StackSetName":"g559p1"},{"StackSetName":"tabp-break-glass"}]}`)
 
 		p, _ := spProbe(f)
@@ -811,7 +979,7 @@ func Test_probe_noLeftovers(t *testing.T) {
 func Test_probe_interrupted(t *testing.T) {
 	t.Parallel()
 
-	t.Run("シグナルを受けていれば errInterrupted、無ければ nil", func(t *testing.T) {
+	t.Run("シグナルを受けていれば1回だけ errInterrupted、無ければ nil", func(t *testing.T) {
 		t.Parallel()
 
 		p, _ := spProbe(probeWorld(t))
@@ -819,6 +987,7 @@ func Test_probe_interrupted(t *testing.T) {
 
 		p.sigs <- syscall.SIGTERM
 		require.ErrorIs(t, p.interrupted(), errInterrupted)
+		require.NoError(t, p.interrupted())
 	})
 }
 
@@ -855,15 +1024,16 @@ func Test_probe_wait(t *testing.T) {
 func Test_probe_run(t *testing.T) {
 	t.Parallel()
 
-	t.Run("StackSet の作成が失敗すれば、role を作らない", func(t *testing.T) {
+	t.Run("StackSet の作成が失敗しても片付けの対象に控え、role は作らない", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
 		f.responses[spCreateStackSet] = fail(t, "An error occurred (AccessDenied) when calling the CreateStackSet operation: x")
 
 		p, _ := spProbe(f)
-		require.ErrorIs(t, p.run(spPrincipal), errAWSFailed)
-		assert.False(t, p.stackSet)
+		require.ErrorIs(t, p.run(spPrincipal, spUserID), errAWSFailed)
+		assert.True(t, p.stackSet)
+		assert.Empty(t, p.created)
 		assert.Equal(t, []string{spCreateStackSet}, f.writes())
 	})
 }
@@ -949,7 +1119,7 @@ func Test_probe_requests(t *testing.T) {
 
 		res, err := p.requests(as, p.roles[0])
 		require.NoError(t, err)
-		assert.Len(t, res, 3)
+		assert.Equal(t, []outcome{denied, denied, denied}, outcomes(res))
 		assert.Len(t, spUpdates(f), 3)
 	})
 }
@@ -964,33 +1134,69 @@ func Test_probe_waitOperation(t *testing.T) {
 		f.responses["cloudformation describe-stack-set-operation --stack-set-name "+spName+" --operation-id op-1"] = ok(`{"StackSetOperation":{"Status":"QUEUED"}}`)
 
 		p, _ := spProbe(f)
-		require.ErrorIs(t, p.waitOperation("op-1"), errAWSResponse)
+		_, err := p.waitOperation("op-1")
+		require.ErrorIs(t, err, errAWSResponse)
 	})
 }
 
 func Test_probe_verdict(t *testing.T) {
 	t.Parallel()
 
-	t.Run("期待どおりなら9行とも通り、拒否の行に resource の型を出す", func(t *testing.T) {
+	d := result{outcome: denied, detail: "AccessDenied", resource: typeArnUS}
+	v := result{outcome: passed, detail: "ValidationError"}
+
+	t.Run("期待どおりなら12行とも通り、拒否の行に resource の型を出す", func(t *testing.T) {
 		t.Parallel()
 
 		p, out := spProbe(probeWorld(t))
-		d := result{outcome: denied, detail: "AccessDenied", resource: typeArnUS}
-		v := result{outcome: passed, detail: "ValidationError"}
 
-		require.NoError(t, p.verdict([][]result{{d, d, d}, {v, v, v}, {v, d, d}}))
-		assert.Equal(t, 9, strings.Count(out.String(), "✅"))
-		assert.Contains(t, out.String(), "✅ T（本番の文の写し）・両方: 拒否（AccessDenied）、resource の型 type（"+typeArnUS+"）。期待は拒否")
+		require.NoError(t, p.verdict([][]result{{d, d, d}, {v, v, v}, {v, d, d}, {v, d, d}}))
+		assert.Equal(t, 12, strings.Count(out.String(), "✅"))
+		assert.Contains(t, out.String(), "✅ T（本番の文の写し）・両方: 拒否（AccessDenied）、resource の型 type（"+typeArnUS+"）。期待は拒否（resource の型 type）")
+	})
+
+	t.Run("D0 の拒否は resource の型を問わない", func(t *testing.T) {
+		t.Parallel()
+
+		p, _ := spProbe(probeWorld(t))
+		s := result{outcome: denied, detail: "AccessDenied", resource: "arn:aws:cloudformation:r:1:stackset/g:*"}
+
+		require.NoError(t, p.verdict([][]result{{s, s, s}, {v, v, v}, {v, d, d}, {v, d, d}}))
 	})
 
 	t.Run("T の判定不能は NG", func(t *testing.T) {
 		t.Parallel()
 
 		p, _ := spProbe(probeWorld(t))
-		d := result{outcome: denied, detail: "AccessDenied", resource: typeArnUS}
-		v := result{outcome: passed, detail: "ValidationError"}
 
-		require.ErrorIs(t, p.verdict([][]result{{d, d, d}, {v, v, v}, {v, {outcome: undetermined, detail: "Throttling"}, d}}), errNG)
+		require.ErrorIs(t, p.verdict([][]result{{d, d, d}, {v, v, v}, {v, d, d}, {v, {outcome: undetermined, detail: "Throttling"}, d}}), errNG)
+	})
+
+	t.Run("打たなかった role は、それぞれ NG の行に出す", func(t *testing.T) {
+		t.Parallel()
+
+		p, out := spProbe(probeWorld(t))
+
+		require.ErrorIs(t, p.verdict([][]result{{v, d, d}}), errNG)
+		assert.Equal(t, 3, strings.Count(out.String(), "は打っていません"))
+	})
+}
+
+func Test_rowsAt(t *testing.T) {
+	t.Parallel()
+
+	t.Run("範囲の内なら結果と true、外なら false", func(t *testing.T) {
+		t.Parallel()
+
+		results := [][]result{{{outcome: denied}}}
+		rows, ran := rowsAt(results, 0)
+		assert.True(t, ran)
+		assert.Equal(t, results[0], rows)
+
+		for _, i := range []int{-1, 1} {
+			_, ran := rowsAt(results, i)
+			assert.False(t, ran, i)
+		}
 	})
 }
 
@@ -1016,7 +1222,7 @@ func Test_probe_cleanup(t *testing.T) {
 
 		require.NoError(t, p.cleanup())
 		assert.Empty(t, f.writes())
-		assert.Equal(t, "残り 0\n", out.String())
+		assert.Equal(t, "# 片付け: 残り 0\n", out.String())
 	})
 
 	t.Run("StackSet の操作が終わらなくても、role は消す", func(t *testing.T) {
@@ -1024,7 +1230,7 @@ func Test_probe_cleanup(t *testing.T) {
 
 		f := probeWorld(t)
 		f.responses["cloudformation list-stack-set-operations --stack-set-name "+spName] = ok(`{"Summaries":[{"Status":"RUNNING"}]}`)
-		f.responses["cloudformation delete-stack-set --stack-set-name "+spName] = fail(t, "An error occurred (OperationInProgressException) when calling x")
+		f.responses["cloudformation delete-stack-set --stack-set-name "+spName] = fail(t, "An error occurred (OperationInProgressException) when calling the DeleteStackSet operation: x")
 
 		p, _ := spProbe(f)
 		p.stackSet = true
@@ -1034,6 +1240,19 @@ func Test_probe_cleanup(t *testing.T) {
 		require.ErrorIs(t, err, errProbeCleanup)
 		require.ErrorIs(t, err, errAWSResponse)
 		assert.Contains(t, f.writes(), "iam delete-role --role-name "+spName+"-d0")
+	})
+
+	t.Run("StackSet が無ければ、既に消えたとみなす", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["cloudformation list-stack-set-operations --stack-set-name "+spName] = fail(t, "An error occurred (StackSetNotFoundException) when calling the ListStackSetOperations operation: x")
+		f.responses["cloudformation delete-stack-set --stack-set-name "+spName] = fail(t, "An error occurred (StackSetNotFoundException) when calling the DeleteStackSet operation: x")
+
+		p, _ := spProbe(f)
+		p.stackSet = true
+
+		require.NoError(t, p.cleanup())
 	})
 }
 
