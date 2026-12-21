@@ -18,7 +18,7 @@
 
 | ID | 意味 | 直し方 |
 | --- | --- | --- |
-| `RO001` | 宣言の `rules` が空か、項目が `module` / `resource` / `after` / `adr` の4つの空でない文字列（`after` は `<型>.<名前>` か `var.<名前>`）でも、`module` / `call` / `target` / `input` / `value` / `adr` の6つの空でない文字列（`value` は `var.<名前>` かその属性か、`module.<名前>.<output>`）でもない | 宣言を直す |
+| `RO001` | 宣言の `rules` が空か、項目が `module` / `resource` / `after` / `adr` の4つの空でない文字列（`after` は `<型>.<名前>` か `var.<名前>`）でも、`module` / `call` / `target` / `input` / `value` / `adr` の6つの空でない文字列（`value` は `var.<名前>` かその属性か、`module.<名前>.<output>` か、`module.<名前>[<n>].<output>`。`n` は 0 以上の整数を先頭の 0 なしで書く）でもない | 宣言を直す |
 | `RO002` | 走査の root に `.tf` も `.tf.json` も無い。または入力（hcl-input）が読んだファイルと `hcl-tally` の一覧が違う | 一覧の差のファイルを実体のファイルにするか、走査の root から外す。symlink は hcl-input が先に落とす |
 | `RO003` | 宣言した module のディレクトリに `.tf` が無い | module を動かしたなら宣言の `module` を直す |
 | `RO004` | 宣言した resource が module の中にちょうど1つ無い。`after` が `var.<名前>` なら、その variable が module の中にちょうど1つ無い | address や入力の名前を変えたなら宣言を直す |

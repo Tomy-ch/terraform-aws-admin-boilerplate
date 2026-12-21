@@ -96,7 +96,7 @@ deny contains msg if {
 	some i, r in rules
 	not well_formed(r)
 	not call_rule(r)
-	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列（resource と after は <型>.<名前>。after は var.<名前> でもよい）か、module / call / target / input / value / adr の6つの空でない文字列（value は var.<名前> かその属性か、module.<名前>.<output> か、module.<名前>[<n>].<output>）を持ちません", [i])
+	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列（resource と after は <型>.<名前>。after は var.<名前> でもよい）か、module / call / target / input / value / adr の6つの空でない文字列（value は var.<名前> かその属性か、module.<名前>.<output> か、module.<名前>[<n>].<output>。n は 0 以上の整数を先頭の 0 なしで書く）を持ちません", [i])
 }
 
 deny contains msg if {
