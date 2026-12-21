@@ -188,7 +188,7 @@ admin・security・log-archive・stg・prd の `<env>-ops-apply` と `<env>-ops-
    gh workflow run ops-migrate-<env>.yaml --ref <デプロイブランチ> -f mode=plan -f migration=ops/<移行のファイル> -f regions=<region>[,<region>...]
    ```
 
-2. `approve_line_digests=` が空でなければ、approve の行を再確認する run を起動する。`<env>-ops-approve` の承認の前に、plan の job のログの approve の行を読む。run が success で終わったら、その run の ID を控える。`approve_line_digests` は、plan の出力の値を1つの空白で区切ったまま渡す。run の題が行の digest の集合とちょうど当たらなければ、apply が止まる
+2. `approve_line_digests=` が空でなければ、approve の行を再確認する run を起動する。`<env>-ops-approve` の承認の前に、plan に渡した移行のファイルのうち、`ops/control.json` の `approve` のルールに当たる行の操作と対象を、plan が走った commit で読む。plan の job のログはサービス名と操作名だけを出すので、どの行を再確認するかはログからは決まらない。run が success で終わったら、その run の ID を控える。`approve_line_digests` は、plan の出力の値を1つの空白で区切ったまま渡す。run の題が行の digest の集合とちょうど当たらなければ、apply が止まる
 
    ```sh
    gh workflow run ops-migrate-<env>.yaml --ref <デプロイブランチ> -f mode=approve -f execution_id=<execution_id> -f digest=<manifest_digest> -f version_id=<manifest_version_id> -f approve_line_digests="<approve_line_digests>"
