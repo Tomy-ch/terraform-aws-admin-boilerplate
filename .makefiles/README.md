@@ -151,6 +151,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `policy-rego-check` | CI の Rego のテストの job が terraform を走らせない形か（届くコードと workflow）を検査 |
 | `pr-comment-fence-lint` | PR コメント本文が Markdown を壊さないことを検査 |
 | `pr-comment-secret-lint` | PR へコメントする job に GITHUB_TOKEN 以外の secret を渡していないか検査 |
+| `release-checks-lint` | Release の記録が usecase ごとに求める検査の宣言を、usecase・検査・Policy の package と突き合わせる |
 | `required-check-lint` | 保護設定が required とした context の報告 job と起動条件を検査 |
 | `shell-lint` | ファイルとして置かれたシェルスクリプトを検査 |
 | `tf-job-lint` | credentials を持たずに terraform を走らせる job の権限・checkout・uses: を検査 |

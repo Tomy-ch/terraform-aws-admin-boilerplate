@@ -8,7 +8,7 @@
 ##   zizmor              zizmor.mk が持つ（lint に束ねない理由もそこにある）
 
 .PHONY: actions-lint ## GitHub Actions の定義を検査（actionlint + composite + シェル）
-actions-lint: actionlint actions-shellcheck shell-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint
+actions-lint: actionlint actions-shellcheck shell-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint release-checks-lint
 
 .PHONY: actionlint ## workflow の構文と run: のシェルを検査
 actionlint:
@@ -25,6 +25,10 @@ shell-lint:
 .PHONY: required-check-lint ## 保護設定が required とした context の報告 job と起動条件を検査
 required-check-lint:
 	@$(call RUN_SCRIPT,required-check-lint,)
+
+.PHONY: release-checks-lint ## Release の記録が usecase ごとに求める検査の宣言を、usecase・検査・Policy の package と突き合わせる
+release-checks-lint:
+	@$(call RUN_SCRIPT,release-checks-lint,)
 
 .PHONY: policy-rego-check ## CI の Rego のテストの job が terraform を走らせない形か（届くコードと workflow）を検査
 policy-rego-check:
