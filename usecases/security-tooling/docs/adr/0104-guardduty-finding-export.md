@@ -98,7 +98,7 @@ us-east-1 の委任管理者の finding とメンバーの finding が、90 日�
 
 保証すること: 書き出し先の module の数が `guardduty_export_on` の値と一致すること（`tests/export.tftest.hcl`）。`guardduty_export_on` が `true` なら `guardduty_on` も `true` であること（同）。security の mock の plan の書き出し先が、使うリージョンのすべてで0か、すべてでちょうど1つであること（`PLAN-GDW-01`）。止める間、使うリージョンのそれぞれに detector がちょうど1つ在り、状態が `DISABLED` であること（`make setup-organization-baseline-guardduty-member-check`）。
 
-保証しないこと: detector の ID が止める前と同じであること（入口は ID を照らさない。読み取りで確かめた事実である。変わっていれば、audit-evidence の README の手順で `writers.guardduty.detectors` を直す）。止める前の確かめで保管庫への配送を確かめられなかった finding（確かめの時点で配送を待っていたものを含む）。
+保証しないこと: detector の ID が止める前と同じであること（入口は ID を照らさない。読み取りで確かめた事実である。変わっていれば、audit-evidence の README の手順で `writers.guardduty.detectors` を直し、同じ変更で `conftest/plan/decl.json` の `guardduty_wiring.source_arns` も直して（`PLAN-GDW-02`）、log-archive の workload root を security の workload root より先に当てる）。止める前の確かめで保管庫への配送を確かめられなかった finding（確かめの時点で配送を待っていたものを含む）。
 <!-- sample:end -->
 
 ## 見直し条件
