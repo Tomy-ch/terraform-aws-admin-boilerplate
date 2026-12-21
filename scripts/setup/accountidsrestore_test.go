@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zclconf/go-cty/cty"
 )
 
 const (
@@ -125,12 +126,14 @@ func Test_accountIDsState_matches(t *testing.T) {
 
 		name, ok := body.Attributes["name"]
 		require.True(t, ok)
-		tmpl, ok := name.Expr.(*hclsyntax.TemplateExpr)
-		require.True(t, ok)
-		require.Len(t, tmpl.Parts, 3)
-		lit, diags := tmpl.Parts[2].Value(nil)
-		require.False(t, diags.HasErrors())
-		assert.Equal(t, accountIDsParameter, lit.AsString())
+
+		// project を2つの値で評価し、名前の全体が入口の組む名前と同じであることを見る（project を固定した宣言も落とす）。
+		for _, project := range []string{"tabp", "other"} {
+			ctx := &hcl.EvalContext{Variables: map[string]cty.Value{"var": cty.ObjectVal(map[string]cty.Value{"project": cty.StringVal(project)})}}
+			v, diags := name.Expr.Value(ctx)
+			require.False(t, diags.HasErrors(), diags.Error())
+			assert.Equal(t, "/"+project+accountIDsParameter, v.AsString(), project)
+		}
 
 		var lifecycles []*hclsyntax.Block
 
@@ -234,15 +237,26 @@ func Test_resolveMemberAccountIDs(t *testing.T) {
 		t.Parallel()
 
 		for name, under := range map[string]string{
-			"直下に無い（OU の外に在っても拾わない）": logArchive,
-			"ACTIVE でない":    `{"Id":"222222222222","Name":"tabp-security","State":"SUSPENDED"},` + logArchive,
-			"閉鎖済みだけ":        `{"Id":"222222222222","Name":"tabp-security","State":"CLOSED"},` + logArchive,
-			"ACTIVE の同名が2つ": securityAccount + `,{"Id":"999999999999","Name":"tabp-security","State":"ACTIVE"},` + logArchive,
-			"名前が完全には一致しない":  `{"Id":"222222222222","Name":"tabp-security-old","State":"ACTIVE"},` + logArchive,
+			"どこにも無い":           logArchive,
+			"ACTIVE でない（停止）":   `{"Id":"222222222222","Name":"tabp-security","State":"SUSPENDED"},` + logArchive,
+			"ACTIVE でない（作成途中）": `{"Id":"222222222222","Name":"tabp-security","State":"PENDING_ACTIVATION"},` + logArchive,
+			"閉鎖済みだけ":           `{"Id":"222222222222","Name":"tabp-security","State":"CLOSED"},` + logArchive,
+			"ACTIVE の同名が2つ":    securityAccount + `,{"Id":"999999999999","Name":"tabp-security","State":"ACTIVE"},` + logArchive,
+			"名前が完全には一致しない":     `{"Id":"222222222222","Name":"tabp-security-old","State":"ACTIVE"},` + logArchive,
 		} {
 			_, err := resolve(t, under)
 			require.ErrorIs(t, err, errPrecondition, name)
 		}
+	})
+
+	t.Run("宣言の OU の外にだけ ACTIVE の同名が在っても拾わず errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		f := restoreWorld(t, logArchive)
+		f.responses["organizations list-accounts-for-parent --parent-id ou-np"] = ok(`{"Accounts":[` + securityAccount + `]}`)
+		_, err := resolveMemberAccountIDs(testClient(f), testProject, testOrg(t))
+		require.ErrorIs(t, err, errPrecondition)
+		assert.NotContains(t, f.joined(), "organizations list-accounts-for-parent --parent-id ou-np")
 	})
 
 	t.Run("ID が12桁でなければ errAWSResponse", func(t *testing.T) {
@@ -274,16 +288,17 @@ func Test_restoreAccountIDs(t *testing.T) {
 		out, err := restore(t, f, "tabp\n")
 		require.NoError(t, err)
 		assert.Equal(t, []string{restorePut}, f.writes())
+
+		// 説明は空白を含むので、1つの引数として渡ったことを、繋ぐ前の引数の列で見る。
+		args := putArgs(t, f)
+		assert.Equal(t, []string{
+			"ssm", "put-parameter", "--name", restoreName, "--type", "String", "--tier", "Advanced", "--data-type", "text",
+			"--description", accountIDsDescription, "--value", `{"log-archive":"333333333333","security":"222222222222"}`,
+		}, args)
+		assert.NotContains(t, args, "--overwrite")
 		assert.Contains(t, out, "  + log-archive: 333333333333\n")
 		assert.Contains(t, out, "  + security: 222222222222\n")
 		assert.Contains(t, out, "✅ "+restoreName+" を置き")
-	})
-
-	t.Run("値は鍵の順の、空白と改行の無い JSON で、--overwrite を付けない", func(t *testing.T) {
-		t.Parallel()
-
-		assert.True(t, strings.HasSuffix(restorePut, ` --value {"log-archive":"333333333333","security":"222222222222"}`))
-		assert.NotContains(t, restorePut, "--overwrite")
 	})
 
 	t.Run("宣言どおりに在れば、確認を問わずに書かない", func(t *testing.T) {
@@ -323,11 +338,42 @@ func Test_restoreAccountIDs(t *testing.T) {
 	t.Run("env のアカウントが決まらなければ、parameter を読む前に止めて書かない", func(t *testing.T) {
 		t.Parallel()
 
-		f := restoreWorld(t, logArchive)
-		_, err := restore(t, f, "tabp\n")
-		require.ErrorIs(t, err, errPrecondition)
-		assert.Empty(t, f.writes())
-		assert.NotContains(t, f.ops(), "ssm get-parameter")
+		for name, under := range map[string]string{
+			"無い":           logArchive,
+			"ACTIVE でない":   `{"Id":"222222222222","Name":"tabp-security","State":"SUSPENDED"},` + logArchive,
+			"同じ名前が2つ":      securityAccount + `,{"Id":"999999999999","Name":"tabp-security","State":"ACTIVE"},` + logArchive,
+			"宣言の OU の外に在る": logArchive,
+		} {
+			f := restoreWorld(t, under)
+			if name == "宣言の OU の外に在る" {
+				f.responses["organizations list-accounts-for-parent --parent-id ou-np"] = ok(`{"Accounts":[` + securityAccount + `]}`)
+			}
+
+			_, err := restore(t, f, "tabp\n")
+			require.ErrorIs(t, err, errPrecondition, name)
+			assert.Empty(t, f.writes(), name)
+			assert.NotContains(t, f.ops(), "ssm get-parameter", name)
+		}
+	})
+
+	t.Run("今の parameter を読めなければ、書かずにその失敗で終える", func(t *testing.T) {
+		t.Parallel()
+
+		for name, set := range map[string]func(f *fakeAWS){
+			"get-parameter が拒まれる": func(f *fakeAWS) {
+				f.responses[restoreGet] = fail(t, "An error occurred (AccessDeniedException)")
+			},
+			"describe-parameters が拒まれる": func(f *fakeAWS) {
+				f.responses[restoreGet] = restoreGetResponse(t, restoreValue, "String", "text")
+				f.responses[restoreDescribe] = fail(t, "An error occurred (AccessDeniedException)")
+			},
+		} {
+			f := restoreWorld(t, both)
+			set(f)
+			_, err := restore(t, f, "tabp\n")
+			require.ErrorIs(t, err, errAWSFailed, name)
+			assert.Empty(t, f.writes(), name)
+		}
 	})
 
 	t.Run("確認の入力が project の名前でなければ書かない", func(t *testing.T) {
@@ -356,17 +402,56 @@ func Test_restoreAccountIDs(t *testing.T) {
 		f.responses[restorePut] = fail(t, "An error occurred (ParameterAlreadyExists)")
 		_, err := restore(t, f, "tabp\n")
 		require.ErrorIs(t, err, errAWSFailed)
+		assert.Equal(t, []string{restorePut}, f.writes())
+		ops := f.ops()
+		assert.Equal(t, "ssm put-parameter", ops[len(ops)-1])
 	})
 
-	t.Run("読み直しが宣言どおりでなければ errVerify", func(t *testing.T) {
+	t.Run("読み直しが宣言どおりでないか、読み直しで無ければ errVerify。書き込みは1回だけ", func(t *testing.T) {
+		t.Parallel()
+
+		for name, after := range map[string]map[string]awsResult{
+			"tier が違う": {
+				restoreGet:      restoreGetResponse(t, restoreValue, "String", "text"),
+				restoreDescribe: restoreDescribeResponse(t, "Standard", accountIDsDescription),
+			},
+			"無い": {restoreGet: fail(t, restoreNotFound)},
+		} {
+			f := restoreWorld(t, both)
+			f.onWrite(restorePut, after)
+			_, err := restore(t, f, "tabp\n")
+			require.ErrorIs(t, err, errVerify, name)
+			assert.Equal(t, []string{restorePut}, f.writes(), name)
+		}
+	})
+
+	t.Run("読み直しが拒まれれば、その失敗で終える。書き込みは1回だけ", func(t *testing.T) {
 		t.Parallel()
 
 		f := restoreWorld(t, both)
-		f.onWrite(restorePut, map[string]awsResult{
-			restoreGet:      restoreGetResponse(t, restoreValue, "String", "text"),
-			restoreDescribe: restoreDescribeResponse(t, "Standard", accountIDsDescription),
-		})
+		f.onWrite(restorePut, map[string]awsResult{restoreGet: fail(t, "An error occurred (AccessDeniedException)")})
 		_, err := restore(t, f, "tabp\n")
-		require.ErrorIs(t, err, errVerify)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.Equal(t, []string{restorePut}, f.writes())
 	})
+}
+
+// putArgs は、起動した put-parameter の、--output・--region を除いた引数の列。ちょうど1回でなければ落とす。
+func putArgs(t *testing.T, f *fakeAWS) []string {
+	t.Helper()
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	var found [][]string
+
+	for _, c := range f.calls {
+		if op(c) == "ssm put-parameter" {
+			found = append(found, stripCommon(c))
+		}
+	}
+
+	require.Len(t, found, 1)
+
+	return found[0]
 }
