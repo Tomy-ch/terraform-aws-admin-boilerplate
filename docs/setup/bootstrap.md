@@ -37,7 +37,7 @@
 | [段3](#段3-入力の値を用意する) | 自分のリポジトリの値を入れ、Pull Request を開く | 一時 IAM user | `sub` が immutable 形式、Pull Request の commit で `make bootstrap-check-plan` が一致 |
 | [段4](#段4-ローカルから-apply-する) | Pull Request の commit を手元から apply し、merge する | 一時 IAM user、管理者 | plan が `No changes.`、`make bootstrap-verify` の `stage4` と `permissions` が `NG 0 件`、CI の plan が変更なし、記録が Pull Request に在る |
 | [段5](#段5-ci-の-apply-に移る) | 以後の変更を CI に apply させる | 管理者、CI | [段5 の成功条件](#段5-の成功条件)をすべて満たす |
-| [削除](#一時-iam-user-の削除) | 一時 IAM user を消す | root | Credential report の IAM user が break-glass の2つだけ、root はアクセスキー無しで MFA が有効 |
+| [削除](#一時-iam-user-の削除) | 一時 IAM user を消す | root | Credential report の IAM user が break-glass の2つだけ、root はアクセスキー無しで MFA が有効。削除の記録を issue に書いた |
 
 - 上から順に行う。前の作業の完了条件を満たすまで次へ進まない
 - 2-2 の結果と 2-4 は翌日以降に揃う。待つ間に段1 へ進んでよい。2-4 は、管理アカウントの workload root に finops を置く apply より前に済ませる
@@ -566,6 +566,14 @@ aws s3api delete-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID"
 Credential report の IAM user が break-glass の2つ（`break-glass-1`・`break-glass-2`）だけで、root の行でアクセスキーが無く MFA が有効で、`~/.aws/credentials` にこのアカウントのアクセスキーが無ければ完了。この後、管理アカウントの root を日常の手元の入口に使わない。日常の入口は [organization-baseline 手順書](organization-baseline.md) の 3.12 が持つ。
 
 IAM Identity Center を有効にした後（[organization-baseline.md](organization-baseline.md) 3.12）に、同じ状態を `make bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` でも確かめる。呼び出し元が IAM user でも root でもなく、IAM user が break-glass の2つだけで、root とどの user にもアクセスキーが無く、割り当ての無い仮想 MFA が無ければ `NG 0 件` になる。削除はこの確認を待たない。
+
+削除の実行を、bootstrap を追う issue に記録する。削除は Pull Request を伴わないので、記録の置き場は issue である。削除の日時と実行者は管理アカウントの CloudTrail の Event history に残るが、Event history は90日で読めなくなる。そのため、削除の後すぐに書き、`make bootstrap-verify` の出力は確かめた後に足す。
+
+- 実行者（root）
+- 日時
+- 対象アカウント（「管理アカウント」と書く。アカウント ID・ARN・メールアドレスは書かない）
+- Credential report の要約（break-glass の2つの user が在ること、ほかの IAM user の件数、root のアクセスキーの有無と MFA の有効）。user の名前はメールアドレスを含みうるので、宣言の2つのほかは件数だけを書く
+- `make bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` の出力
 
 ## トラブルシューティング
 

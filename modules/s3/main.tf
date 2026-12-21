@@ -24,6 +24,8 @@ resource "aws_s3_bucket" "this" {
   bucket           = local.bucket_name
   bucket_namespace = "account-regional"
   force_destroy    = false
+  # 書かなければ作成の plan で決まらず、PLAN-SBB-01 が落とす（usecases/state-backend/docs/adr/0102-no-mfa-delete-or-object-lock.md）。
+  object_lock_enabled = false
 
   lifecycle {
     # variable の validation が他の object を参照できるのは Terraform 1.9 からで、下限の 1.7.0（versions.tf）では書けない。

@@ -44,7 +44,6 @@ scripts/repo-settings/                @Tomy-ch
 .github/settings/rulesets/            @Tomy-ch
 scripts/lib/checksdecl/               @Tomy-ch
 scripts/ci-gate/                      @Tomy-ch
-scripts/line-match/                   @Tomy-ch
 .github/workflows/pr-gate.yaml        @Tomy-ch
 .github/workflows/line-verify.yaml    @Tomy-ch
 .github/workflows/deploy-gate.yaml    @Tomy-ch
