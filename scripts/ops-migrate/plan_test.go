@@ -32,8 +32,8 @@ func Test_commonFlags_validate(t *testing.T) {
 
 		require.NoError(t, ok.validate())
 		local := ok
-		local.Local, local.Project, local.RoleARN = "c.json", testProject, localRole
-		require.NoError(t, local.validate(), "手元の経路は -project の break-glass の role を受ける")
+		local.Local, local.Project, local.RoleARN, local.Bucket = "c.json", testProject, localRole, testLocalBucket
+		require.NoError(t, local.validate(), "手元の経路は -project の break-glass の role と手元の経路の Bucket を受ける")
 	})
 
 	for name, mutate := range map[string]func(*commonFlags){
@@ -64,6 +64,56 @@ func Test_commonFlags_validate(t *testing.T) {
 			f := ok
 			mutate(&f)
 			require.ErrorIs(t, f.validate(), errUsage)
+		})
+	}
+}
+
+func Test_commonFlags_checkLedgerBucket(t *testing.T) {
+	t.Parallel()
+
+	ci := commonFlags{Env: "stg", Region: testRegion, RoleARN: planRole}
+	local := commonFlags{Env: "stg", Region: testRegion, RoleARN: localRole, Local: "c.json", Project: testProject}
+	with := func(f commonFlags, bucket string) commonFlags {
+		f.Bucket = bucket
+
+		return f
+	}
+
+	t.Run("CI の経路は ops-ledger、手元の経路は ops-local の正規の名前を受け、project は CI では role の名前から取る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, with(ci, testBucket).checkLedgerBucket())
+		require.NoError(t, with(local, testLocalBucket).checkLedgerBucket())
+		other := ci
+		other.Env, other.RoleARN = "prd", "arn:aws:iam::"+testAccount+":role/acme-prd-ci-ops-verify"
+		require.NoError(t, with(other, "acme-log-archive-ops-ledger-"+testLogArchive+"-"+testRegion+"-an").checkLedgerBucket())
+	})
+
+	for name, f := range map[string]commonFlags{
+		"CI の経路に手元の経路の Bucket":  with(ci, testLocalBucket),
+		"手元の経路に CI の経路の Bucket": with(local, testBucket),
+		"任意の名前":              with(ci, "my-bucket"),
+		"接尾辞の付いた名前":          with(ci, testBucket+"-x"),
+		"ops-ledgerx":        with(ci, "proj-log-archive-ops-ledgerx-"+testLogArchive+"-"+testRegion+"-an"),
+		"ops-localx":         with(local, "proj-log-archive-ops-localx-"+testLogArchive+"-"+testRegion+"-an"),
+		"別の project":         with(ci, "acme-log-archive-ops-ledger-"+testLogArchive+"-"+testRegion+"-an"),
+		"手元の経路で別の project":   with(local, "acme-log-archive-ops-local-"+testLogArchive+"-"+testRegion+"-an"),
+		"-region と違う region": with(ci, "proj-log-archive-ops-ledger-"+testLogArchive+"-us-east-1-an"),
+		"アカウントが11桁":          with(ci, "proj-log-archive-ops-ledger-11111111111-"+testRegion+"-an"),
+		"アカウントの部分が無い":        with(ci, "proj-log-archive-ops-ledger-"+testRegion+"-an"),
+		"-an の無い名前":          with(ci, "proj-log-archive-ops-ledger-"+testLogArchive+"-"+testRegion),
+		"接頭辞の付いた名前":          with(ci, "x"+testBucket),
+		"CI の role の名前が ops の role の形でない": func() commonFlags {
+			f := with(ci, testBucket)
+			f.RoleARN = "arn:aws:iam::" + testAccount + ":role/proj-stg-ci-apply"
+			return f
+		}(),
+		"CI の role の env が -env と違う": func() commonFlags { f := with(ci, testBucket); f.RoleARN = applyRole; f.Env = "prd"; return f }(),
+	} {
+		t.Run(name+"は errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, f.checkLedgerBucket(), errUsage)
 		})
 	}
 }

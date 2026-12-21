@@ -31,6 +31,7 @@ var (
 	commitPattern     = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	regionFlagPattern = regexp.MustCompile(`^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]$`)
 	bucketPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	accountPattern    = regexp.MustCompile(`^[0-9]{12}$`)
 	// versionIDPattern は、公開の出力と起動の入力へ渡す S3 の版 ID の形です。
 	versionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,1000}$`)
 )
@@ -86,6 +87,40 @@ func (f commonFlags) validate() error {
 		return xerrors.Wrap(errUsage, "-project の形が誤っています")
 	case f.Local != "" && (!isBreakGlass || f.RoleARN != breakGlass):
 		return xerrors.Wrap(errUsage, "-role-arn が、-project の break-glass の role（role/break-glass/<project>-break-glass）ではありません")
+	}
+
+	return f.checkLedgerBucket()
+}
+
+// ciOpsRolePattern は、CI の経路の ops の role の名前（`<project>-<env>-ci-ops-<用途>`）です。
+var ciOpsRolePattern = regexp.MustCompile(`^([a-z0-9]{1,32})-([a-z][a-z0-9-]{0,31})-ci-ops-(?:plan|apply|verify)$`)
+
+// checkLedgerBucket は、-ledger-bucket の名前の全体が、起動の経路の記録の Bucket の正規の名前
+// `<project>-log-archive-ops-<ledger|local>-<12桁>-<region>-an` であることを確かめます（ADR-0606 決定19。CI の経路は
+// ops-ledger、手元の経路は ops-local）。project は、手元の経路では -project、CI の経路では -role-arn の名前
+// （`<project>-<env>-ci-ops-<用途>`）から取る。region は -region です。アカウントの12桁は log-archive のアカウントで、
+// 起動の値から決まらないので形だけを照らす。違えば errUsage です。
+func (f commonFlags) checkLedgerBucket() error {
+	project, kind := f.Project, "local"
+	if f.Local == "" {
+		kind = "ledger"
+		m := roleARNPattern.FindStringSubmatch(f.RoleARN)
+		var name []string
+		if m != nil {
+			name = ciOpsRolePattern.FindStringSubmatch(m[3])
+		}
+		if name == nil || name[2] != f.Env {
+			return xerrors.Wrap(errUsage, "-role-arn の名前が、-env の CI の ops の role（<project>-<env>-ci-ops-<用途>）ではありません")
+		}
+		project = name[1]
+	}
+	rest, ok := strings.CutPrefix(f.Bucket, project+"-log-archive-ops-"+kind+"-")
+	if !ok {
+		return xerrors.Wrapf(errUsage, "-ledger-bucket が、この経路の記録の Bucket（%s-log-archive-ops-%s-…）ではありません", project, kind)
+	}
+	account, tail, ok := strings.Cut(rest, "-")
+	if !ok || !accountPattern.MatchString(account) || tail != f.Region+"-an" {
+		return xerrors.Wrap(errUsage, "-ledger-bucket の名前のアカウントか region の部分が、正規の形（<12桁>-<region>-an）ではありません")
 	}
 
 	return nil

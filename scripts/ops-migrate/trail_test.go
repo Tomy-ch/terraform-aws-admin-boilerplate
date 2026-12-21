@@ -1074,6 +1074,24 @@ func Test_readAuditManifest(t *testing.T) {
 		assert.Equal(t, "v1", version)
 	})
 
+	t.Run("manifest の local の欄と起動の経路が食い違えば、両方向とも errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
+		f := verifyFlagsOf(w)
+		f.ManifestKey = w.localManifestKey()
+		_, _, _, err := readAuditManifest(context.Background(), ledger{api: w.ledger, bucket: testBucket}, f)
+		require.ErrorIs(t, err, errMismatch, "CI の経路の照合が手元の経路の manifest を読む")
+
+		ci := newWorld(t)
+		ci.plan(t)
+		lf := verifyFlagsOf(ci)
+		lf.commonFlags = ci.localCommon("cred.json")
+		_, _, _, err = readAuditManifest(context.Background(), ledger{api: ci.ledger, bucket: testLocalBucket}, lf)
+		require.ErrorIs(t, err, errMismatch, "手元の経路の照合が CI の経路の manifest を読む")
+	})
+
 	t.Run("-manifest-key の key に manifest が無ければ、ほかの key を読まずに errRecordMissing", func(t *testing.T) {
 		t.Parallel()
 
