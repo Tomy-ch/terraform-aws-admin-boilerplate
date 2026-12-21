@@ -158,4 +158,4 @@
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。resource の `region` 引数（AWS Provider v6）を literal で使う（[dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md)）。`terraform test` は v6.73.0 で走らせた。reference の lock の版は `providers/` の正本が持つ
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。resource の `region` 引数（AWS Provider v6）を literal で使う（[dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md)）。テストに使う版と reference の lock は `providers/` の正本が持つ

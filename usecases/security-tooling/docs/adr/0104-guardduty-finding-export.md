@@ -89,16 +89,16 @@ us-east-1 の委任管理者の finding とメンバーの finding が、90 日�
 <!-- sample:begin -->
 ## このリポジトリの運用
 
-この節は、このリポジトリの開発に使う組織にだけ当たる。有効化の policy が GuardDuty を止める間（security-tooling/ADR-0402 の「このリポジトリの運用（公式推奨からの逸脱）」）、止めた後の detector が残るかは保証されない。そのため、detector が無いときに止まる決定1 の書き出しを、次のように扱う。
+この節は、このリポジトリの開発に使う組織にだけ当たる。有効化の policy が GuardDuty を止める間（security-tooling/ADR-0402 の「このリポジトリの運用（公式推奨からの逸脱）」）、detector は止める前と同じ ID で、状態が `DISABLED` のまま残る（2026-12-21 に、組織のすべてのアカウントの使うリージョンで読み取った）。止めた detector は finding を作らない。`DISABLED` の detector に書き出し先を作れるかは、GuardDuty の API Reference に書かれていない。そのため、決定1 の書き出しを次のように扱う。
 
 1. 書き出し先の module は、`export.tf` の `guardduty_export_on`（bool の literal）が `true` のときだけ置く。止める間は `false` とする。`guardduty_export_on` が `true` なのは、`organization-baseline` の `guardduty_on` が `true` のときに限る。
-2. log-archive の `writers.guardduty` の detector の ID は、止める間も止める前の値のまま残す。受けの Bucket Policy と Key Policy は、無い detector の ARN を許したままになる。
+2. log-archive の `writers.guardduty` の detector の ID は、止める間も変えない。
 3. 止めるときは、security の workload root（書き出し先を消す）を先に、organization-baseline（policy を止める）を後に当てる。security を当てる前に、書き出しを有効にしたままの revision（止める変更を取り込む前の木）で決定5 の確かめを行い、使うリージョンの書き出し先が `PUBLISHING` で、配送の失敗が無いことを確かめる。
-4. 戻すときは、organization-baseline（policy を有効にする）、log-archive の workload root（新しい detector の ID）、security の workload root（書き出し先を置く）の順に当てる。ID が変わっていなければ、log-archive の変更は要らない。ID が変わっていれば、`conftest/plan/decl.json` の `guardduty_wiring.source_arns` も同じ変更で直す（`PLAN-GDW-02`）。書き出し先を置いた後に、決定5 の確かめを行う。
+4. 戻すときは、organization-baseline（policy を有効にする）を先に、security の workload root（書き出し先を置く）を後に当てる。書き出し先を置いた後に、決定5 の確かめを行う。
 
-保証すること: 書き出し先の module の数が `guardduty_export_on` の値と一致すること（`tests/export.tftest.hcl`）。`guardduty_export_on` が `true` なら `guardduty_on` も `true` であること（同）。security の mock の plan の書き出し先が、使うリージョンのすべてで0か、すべてでちょうど1つであること（`PLAN-GDW-01`）。
+保証すること: 書き出し先の module の数が `guardduty_export_on` の値と一致すること（`tests/export.tftest.hcl`）。`guardduty_export_on` が `true` なら `guardduty_on` も `true` であること（同）。security の mock の plan の書き出し先が、使うリージョンのすべてで0か、すべてでちょうど1つであること（`PLAN-GDW-01`）。止める間、使うリージョンのそれぞれに detector がちょうど1つ在り、状態が `DISABLED` であること（`make setup-organization-baseline-guardduty-member-check`）。
 
-保証しないこと: 項2 の ID が、戻した後の detector の ID と一致すること（ID は検査できない。項4 の順と、`make setup-security-tooling-export-check` の確かめが負う）。止める前の確かめで保管庫への配送を確かめられなかった finding（確かめの時点で配送を待っていたものを含む）と、止める間に生まれた finding の書き出し（detector が消えれば、どちらも残らない）。
+保証しないこと: detector の ID が止める前と同じであること（入口は ID を照らさない。読み取りで確かめた事実である。変わっていれば、audit-evidence の README の手順で `writers.guardduty.detectors` を直し、同じ変更で `conftest/plan/decl.json` の `guardduty_wiring.source_arns` も直して（`PLAN-GDW-02`）、log-archive の workload root を security の workload root より先に当てる）。止める前の確かめで保管庫への配送を確かめられなかった finding（確かめの時点で配送を待っていたものを含む）。
 <!-- sample:end -->
 
 ## 見直し条件

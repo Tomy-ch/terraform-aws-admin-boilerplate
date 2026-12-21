@@ -230,21 +230,20 @@ func (d guardDutyDetector) observed(declared []string) (string, []string) {
 
 // sample:begin
 
-// checkStoppedDetector は、止める形の宣言で、region の detector（n はその数）が無いか、1つだけ在って DISABLED であることを
-// 判定する。在れば、保護プランを判定せずに出す。
+// checkStoppedDetector は、止める形の宣言で、region の detector（n はその数）がちょうど1つ在って DISABLED であることを判定し、
+// 保護プランを判定せずに出す。
 func checkStoppedDetector(w io.Writer, r *report, region string, det guardDutyDetector, n int, features []string) {
-	switch n {
-	case 0:
-		r.check(true, region+" の detector が無い（止める形）")
-	case 1:
-		r.check(det.status == "DISABLED", region+" の detector が DISABLED（止める形。今: "+det.status+"）")
+	if n != 1 {
+		r.ng(fmt.Sprintf("%s の detector がちょうど1つ在って DISABLED（止める形。今: %d 個）", region, n))
 
-		all, extra := det.observed(features)
-		fmt.Fprintf(w, "  判定しない: 保護プラン: %s\n", all)
-		fmt.Fprintf(w, "  判定しない: 宣言の外の保護プラン: %s\n", joinOrNone(extra))
-	default:
-		r.ng(fmt.Sprintf("%s の detector が無いか、1つだけ在って DISABLED（止める形。今: %d 個）", region, n))
+		return
 	}
+
+	r.check(det.status == "DISABLED", region+" の detector が DISABLED（止める形。今: "+det.status+"）")
+
+	all, extra := det.observed(features)
+	fmt.Fprintf(w, "  判定しない: 保護プラン: %s\n", all)
+	fmt.Fprintf(w, "  判定しない: 宣言の外の保護プラン: %s\n", joinOrNone(extra))
 }
 
 // sample:end
@@ -382,8 +381,8 @@ func checkGuardDutyMember(o options, c *client, w io.Writer, org organization) e
 		}
 
 		// sample:begin
-		// 止める形（policies.tf の guardduty_on が false）では、policy が detector を消すか止めるかを保証しないので、detector が
-		// 無いことか、1つだけ在って DISABLED であることを受ける（security-tooling/ADR-0402 の「このリポジトリの運用」）。
+		// 止める形（policies.tf の guardduty_on が false）では、detector が1つだけ在って DISABLED であることを求める
+		// （security-tooling/ADR-0104 の「このリポジトリの運用」）。
 		if d.off {
 			checkStoppedDetector(w, r, region, det, n, features)
 
