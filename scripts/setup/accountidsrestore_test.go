@@ -24,7 +24,6 @@ const (
 	restoreNotFound = "An error occurred (ParameterNotFound) when calling the GetParameter operation"
 )
 
-// restoreGetResponse・restoreDescribeResponse は、parameter の値・型・data type と、tier・説明の応答。
 func restoreGetResponse(t *testing.T, value, typ, dataType string) awsResult {
 	t.Helper()
 
@@ -43,7 +42,6 @@ func restoreDescribeResponse(t *testing.T, tier, description string) awsResult {
 	return ok(string(b))
 }
 
-// restoreWorld は、Security の直下に underSecurity が在り、parameter が無く、置けば宣言どおりに読み直せる世界。
 func restoreWorld(t *testing.T, underSecurity string) *fakeAWS {
 	t.Helper()
 
@@ -127,7 +125,7 @@ func Test_accountIDsState_matches(t *testing.T) {
 		name, ok := body.Attributes["name"]
 		require.True(t, ok)
 
-		// project を2つの値で評価し、名前の全体が入口の組む名前と同じであることを見る（project を固定した宣言も落とす）。
+		// project を固定した名前の宣言も落とすため、2つの値で評価する。
 		for _, project := range []string{"tabp", "other"} {
 			ctx := &hcl.EvalContext{Variables: map[string]cty.Value{"var": cty.ObjectVal(map[string]cty.Value{"project": cty.StringVal(project)})}}
 			v, diags := name.Expr.Value(ctx)
@@ -289,7 +287,7 @@ func Test_restoreAccountIDs(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{restorePut}, f.writes())
 
-		// 説明は空白を含むので、1つの引数として渡ったことを、繋ぐ前の引数の列で見る。
+		// 空白を含む説明の引数の境界を見るため、繋ぐ前の引数の列で照らす。
 		args := putArgs(t, f)
 		assert.Equal(t, []string{
 			"ssm", "put-parameter", "--name", restoreName, "--type", "String", "--tier", "Advanced", "--data-type", "text",
@@ -464,7 +462,6 @@ func Test_restoreAccountIDs(t *testing.T) {
 	})
 }
 
-// putArgs は、起動した put-parameter の、--output・--region を除いた引数の列。ちょうど1回でなければ落とす。
 func putArgs(t *testing.T, f *fakeAWS) []string {
 	t.Helper()
 
@@ -484,7 +481,6 @@ func putArgs(t *testing.T, f *fakeAWS) []string {
 	return found[0]
 }
 
-// restoreDescribeResponseNamed は、name の parameter の、宣言どおりの tier・説明の応答。
 func restoreDescribeResponseNamed(t *testing.T, name string) awsResult {
 	t.Helper()
 

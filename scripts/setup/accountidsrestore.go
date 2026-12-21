@@ -10,8 +10,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// accountIDsDescription・accountIDsTier・accountIDsDataType は、organization-baseline の internal/account-ids が宣言する
-// parameter の説明・tier・data type。置き直す parameter を、宣言と同じ形にする（repository-wide/ADR-0605 決定11）。
 const (
 	accountIDsDescription = "Member account IDs by env (JSON), shared read-only to the organization through AWS RAM."
 	accountIDsTier        = "Advanced"
@@ -19,10 +17,8 @@ const (
 	accountIDsDataType    = "text"
 )
 
-// errAccountIDsDiffer は、置き直す先の parameter が既に在り、宣言の形か組んだ値と違うこと。上書きしない。
 var errAccountIDsDiffer = xerrors.New("アカウントの ID の一覧の parameter が既に在り、宣言の形か組んだ値と違います。上書きしません")
 
-// accountIDsState は、置き直す先の parameter の今の値と属性。
 type accountIDsState struct {
 	value       string
 	typ         string
@@ -31,7 +27,6 @@ type accountIDsState struct {
 	description string
 }
 
-// matches は、今の parameter が value の宣言どおりの parameter か。
 func (s accountIDsState) matches(value string) bool {
 	return s == accountIDsState{
 		value: value, typ: accountIDsType, dataType: accountIDsDataType,
@@ -39,8 +34,7 @@ func (s accountIDsState) matches(value string) bool {
 	}
 }
 
-// readAccountIDsState は、管理アカウントの parameter を名前で読む。無ければ found が false。値は get-parameter で、
-// tier と説明は get-parameter が返さないので、名前を限った describe-parameters で読む。
+// readAccountIDsState: get-parameter は tier と説明を返さないので、名前を限った describe-parameters で補う。
 func readAccountIDsState(c *client, name string) (accountIDsState, bool, error) {
 	var got struct {
 		Parameter struct {
@@ -77,9 +71,7 @@ func readAccountIDsState(c *client, name string) (accountIDsState, bool, error) 
 	}, true, nil
 }
 
-// resolveMemberAccountIDs は、org の宣言のメンバーアカウントの env ごとに、宣言の OU の直下に ACTIVE で在り、名前が
-// <project>-<env> のアカウントがちょうど1つのときの ID。1つの env でも決まらなければ errPrecondition。
-// 閉鎖済みの同名を拾う accountNamed は使わない（作り直したアカウントと閉鎖済みのアカウントを取り違えない）。
+// resolveMemberAccountIDs: accountNamed は閉鎖済みの同名だけでも返すので使わず、ACTIVE の候補だけを数える。
 func resolveMemberAccountIDs(c *client, project string, org organization) (map[string]string, error) {
 	ids := map[string]string{}
 
@@ -118,9 +110,8 @@ func resolveMemberAccountIDs(c *client, project string, org organization) (map[s
 	return ids, nil
 }
 
-// restoreAccountIDs は、管理アカウントの identity root が作るアカウントの ID の一覧の parameter が消えたときに、parameter
-// だけを宣言と同じ形で置き直す（repository-wide/ADR-0605 決定11）。RAM の共有は書かない —— 置き直した後の管理アカウントの
-// identity root の apply がそろえる。在れば書かない。宣言どおりなら成功、違えば上書きせずに errAccountIDsDiffer。
+// restoreAccountIDs は、消えたアカウントの ID の一覧の parameter を宣言と同じ形で置き直す。RAM の共有は書かない ——
+// 置き直した後の管理アカウントの identity root の apply がそろえる（repository-wide/ADR-0605 決定11）。
 func restoreAccountIDs(o options, c *client, t *terminal, org organization) error {
 	name := "/" + o.project + accountIDsParameter
 
@@ -162,7 +153,7 @@ func restoreAccountIDs(o options, c *client, t *terminal, org organization) erro
 		return err
 	}
 
-	// --overwrite を付けない。読んだ後に誰かが置いていれば、AWS が拒む。
+	// 読んだ後に別の実行が置いていれば、--overwrite が無いので AWS が拒む。
 	if err := c.write("ssm", "put-parameter", "--name", name, "--type", accountIDsType, "--tier", accountIDsTier,
 		"--data-type", accountIDsDataType, "--description", accountIDsDescription, "--value", value); err != nil {
 		return err

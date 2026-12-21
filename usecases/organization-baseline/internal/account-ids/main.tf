@@ -12,7 +12,7 @@ resource "aws_ssm_parameter" "this" {
   tier        = "Advanced"
   value       = jsonencode(var.account_ids)
 
-  # 消す plan（作り直しを含む）を止め、state から外れる経路を作らない。実体だけが消えたときは、人が入口で置き直す
+  # 実体だけが消えたときに、state を残したまま人が入口で置き直せるよう、Terraform の管理から外さない
   # （repository-wide/ADR-0605 決定11）。
   lifecycle {
     prevent_destroy = true
