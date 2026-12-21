@@ -83,6 +83,28 @@ func retireGone(t *testing.T) map[string]awsResult {
 	return map[string]awsResult{retireGetTopic: fail(t, retireNotFoundSN), retireDescribe: fail(t, retireNotFoundKM)}
 }
 
+// retireGoneWith は、Topic と alias が消えた世界に over を重ねる。前提の確かめのケースで、末尾の残りの判定が同じ errPrecondition
+// を返して前提の抜けを隠さないようにする。
+func retireGoneWith(t *testing.T, over map[string]awsResult) map[string]awsResult {
+	t.Helper()
+
+	m := retireGone(t)
+	maps.Copy(m, over)
+
+	return m
+}
+
+// retireReached は、op の呼び出しが f の記録に在るか。
+func retireReached(f *fakeAWS, op string) bool {
+	for _, c := range f.calls {
+		if strings.Contains(strings.Join(c, " "), op) {
+			return true
+		}
+	}
+
+	return false
+}
+
 func retireClient(f *fakeAWS) *client {
 	return testClient(f)
 }
@@ -124,8 +146,11 @@ func Test_retireOpsUsEast1(t *testing.T) {
 		t.Parallel()
 
 		f := retireWorld(t, map[string]awsResult{retireGetTopic: retireTopicJSON("arn:aws:kms:us-east-1:111111111111:key/other")})
-		term, _ := tty("")
-		require.ErrorIs(t, retireOpsUsEast1(retireOptions(), retireClient(f), term), errPrecondition)
+		term, out := tty("")
+		err := retireOpsUsEast1(retireOptions(), retireClient(f), term)
+		require.ErrorIs(t, err, errPrecondition)
+		assert.ErrorContains(t, err, "暗号化の鍵ではありません")
+		assert.NotContains(t, out.String(), "撤去の残り")
 		assert.Empty(t, f.writes())
 	})
 
@@ -148,7 +173,7 @@ func Test_retireOpsUsEast1(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 
-				f := retireWorld(t, map[string]awsResult{accountIDsParam: accountIDsOf(t, ids)})
+				f := retireWorld(t, retireGoneWith(t, map[string]awsResult{accountIDsParam: accountIDsOf(t, ids)}))
 				term, _ := tty("")
 				require.ErrorIs(t, retireOpsUsEast1(retireOptions(), retireClient(f), term), errPrecondition)
 				assert.Empty(t, f.writes())
@@ -161,7 +186,7 @@ func Test_retireOpsUsEast1(t *testing.T) {
 
 		cfg := testChatConfig()
 		cfg.SnsTopicArns = nil
-		f := retireWorld(t, map[string]awsResult{describeChats: chatsJSON(cfg)})
+		f := retireWorld(t, retireGoneWith(t, map[string]awsResult{describeChats: chatsJSON(cfg)}))
 		term, _ := tty("")
 		require.ErrorIs(t, retireOpsUsEast1(retireOptions(), retireClient(f), term), errAWSResponse)
 		assert.Empty(t, f.writes())
@@ -174,9 +199,12 @@ func Test_retireOpsUsEast1(t *testing.T) {
 			retireGetTopic: fail(t, retireNotFoundSN),
 			retireDescribe: retireKeyJSON("PendingDeletion", "CUSTOMER"),
 		})
-		term, _ := tty("")
+		term, out := tty("")
 		require.ErrorIs(t, retireOpsUsEast1(retireOptions(), retireClient(f), term), errPrecondition)
 		assert.Empty(t, f.writes())
+		assert.Contains(t, out.String(), "  Topic tabp-dev-ops-notification-us-east-1: 無い\n")
+		assert.Contains(t, out.String(), "  alias "+retireAlias+": 在る\n")
+		assert.Contains(t, out.String(), "  鍵（Topic の暗号化の鍵）: 状態 PendingDeletion\n")
 	})
 
 	t.Run("Topic も alias も無ければ成功で、書かない", func(t *testing.T) {
@@ -209,12 +237,13 @@ func Test_retireOpsUsEast1(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 
-				f := retireWorld(t, nil)
+				f := retireWorld(t, retireGone(t))
 				f.responses["sts get-caller-identity"] = ok(`{"Account":"111111111111","Arn":"` + arn + `"}`)
 				term, _ := tty("")
 				err := retireOpsUsEast1(retireOptions(), retireClient(f), term)
 				require.Error(t, err)
 				assert.Empty(t, f.writes())
+				assert.False(t, retireReached(f, retireGetTopic), "前提で止まらずに us-east-1 の Topic を読みました")
 			})
 		}
 	})
@@ -233,10 +262,11 @@ func Test_retireOpsUsEast1(t *testing.T) {
 		t.Run(name+" errPrecondition で書かない", func(t *testing.T) {
 			t.Parallel()
 
-			f := retireWorld(t, over(t))
+			f := retireWorld(t, retireGoneWith(t, over(t)))
 			term, _ := tty("")
 			require.ErrorIs(t, retireOpsUsEast1(retireOptions(), retireClient(f), term), errPrecondition)
 			assert.Empty(t, f.writes())
+			assert.False(t, retireReached(f, retireGetTopic), "前提で止まらずに us-east-1 の Topic を読みました")
 		})
 	}
 
@@ -271,6 +301,8 @@ func Test_retireOpsUsEast1_deletedKey(t *testing.T) {
 	term, out := tty("")
 	require.ErrorIs(t, retireOpsUsEast1(retireOptions(), retireClient(f), term), errPrecondition)
 	assert.Empty(t, f.writes())
+	assert.True(t, retireReached(f, "kms describe-key --key-id "+retireKeyARN), "Topic の鍵を ARN で読んでいません")
+	assert.Contains(t, out.String(), "  Topic tabp-dev-ops-notification-us-east-1: 在る\n")
 	assert.NotContains(t, out.String(), "鍵（Topic の暗号化の鍵）")
 }
 
@@ -341,6 +373,28 @@ func Test_retireOpsUsEast1All(t *testing.T) {
 		require.ErrorIs(t, err, errPrecondition)
 		assert.Empty(t, dev.writes())
 
+		// dev の組を us-east-1 の Topic を読むまで済ませてから、stg の組を起動する。
+		firstDev, firstStg, devTopic := -1, -1, -1
+
+		for i, c := range dev.calls {
+			joined := strings.Join(c, " ")
+
+			switch {
+			case slices.Contains(c, "bg-stg") && firstStg < 0:
+				firstStg = i
+			case slices.Contains(c, "bg-dev") && firstDev < 0:
+				firstDev = i
+			}
+
+			if slices.Contains(c, "bg-dev") && strings.Contains(joined, retireGetTopic) {
+				devTopic = i
+			}
+		}
+
+		require.GreaterOrEqual(t, devTopic, 0, "dev の us-east-1 の Topic を読んでいません")
+		assert.Less(t, firstDev, firstStg)
+		assert.Less(t, devTopic, firstStg)
+
 		// stg の組の、env の region に送るべき読み取り（主体・組織・アカウントの ID の一覧）は、すべて stg の region に送る。
 		envOps := map[string]bool{"sts get-caller-identity": true, "organizations describe-organization": true, "ssm get-parameter": true}
 		stgSeen := map[string]bool{}
@@ -360,6 +414,24 @@ func Test_retireOpsUsEast1All(t *testing.T) {
 		}
 
 		assert.Equal(t, envOps, stgSeen)
+	})
+
+	t.Run("先の組に残りがあれば、次の組を起動しない", func(t *testing.T) {
+		t.Parallel()
+
+		f := retireWithProfile(retireWorld(t, nil), "bg-dev")
+		files := retireFiles()
+		files[path.Join(testUsecase, opsEnvRoots, "stg", opsEnvMainFile)] = opsEnvMainTF("false")
+		files[path.Join(testUsecase, opsEnvRoots, "stg", "providers.tf")] = "provider \"aws\" {\n  region = \"eu-west-1\"\n}\n"
+
+		o := opsOptions(files)
+		o.env, o.profiles = "", "dev=bg-dev stg=bg-stg"
+		term, _ := tty("")
+		require.ErrorIs(t, retireOpsUsEast1All(o, retireClient(f), term), errPrecondition)
+
+		for _, c := range f.calls {
+			assert.NotContains(t, c, "bg-stg")
+		}
 	})
 
 	t.Run("並びの組の形の誤りは、aws を起動する前に errUsage", func(t *testing.T) {
@@ -397,7 +469,7 @@ func Test_parseArgs_retire(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	for _, extra := range [][]string{{"-region="}, {"-env="}, {"-region", testRegion}, {"-env", "dev"}, {"-apply"}} {
+	for _, extra := range [][]string{{"-region="}, {"-env="}, {"-region", testRegion}, {"-env", "dev"}, {"-apply"}, {"-apply=false"}} {
 		t.Run(strings.Join(extra, " ")+" を渡せば errUsage", func(t *testing.T) {
 			t.Parallel()
 

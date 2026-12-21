@@ -1047,6 +1047,16 @@ deny contains msg if {
 	msg := sprintf("RT108 [呼ばない usecase] %s の module.%s が %s を呼びます（宣言 uncalled_usecases）", [c.path, c.name, u])
 }
 
+# このリポジトリの workload root は us-east-1 の通知先を置かない（true を渡さない）。宣言 global_metric_alarms の usecase が
+# uncalled_usecases から抜けると、その usecase を呼ぶ root に RT107 が true を求めて通るので、抜けを落とす。
+deny contains msg if {
+	global_alarms_ok
+	uncalled_ok
+	some u in global_alarms.usecases
+	not u in {x | some x in uncalled}
+	msg := sprintf("RT108 [呼ばない usecase] 宣言 global_metric_alarms の usecases の %s が、uncalled_usecases にありません", [u])
+}
+
 default global_alarm_root_value(_) := false
 
 global_alarm_root_value(d) if global_alarm_root(d)

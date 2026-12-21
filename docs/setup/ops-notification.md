@@ -85,11 +85,9 @@ v1.0.0 まで、メンバーのアカウントでも、同じ手順をそのア�
 
 このリポジトリの env の workload root は、us-east-1 の Topic を置かない（`notify_global_metric_alarms = false`）。us-east-1 にしか出ない metric の alarm を持つ usecase を呼ばないことは、`RT108` が見る（[`conftest/hcl/root/README.md`](../../conftest/hcl/root/README.md)）。
 
-置く条件を持つ前の呼び出し（`module.us_east_1_topic`）は、us-east-1 に Topic・Topic Policy・鍵・Key Policy・alias を置いていた。これらは、CI の apply が `removed` で消さずに state から外し、所有者が break-glass の role で消した（鍵は削除の予約）。CI の apply の role は鍵と Topic を消せない（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定18）。
-
 いまの呼び出し（`module.us_east_1_alarm_topic`）では、置いていたアカウントが置かなくなる移り（true から false）を、CI の apply は通せない。false にした plan は、鍵・Key Policy・Topic の削除で `PLAN-STATE-01` が落とす。
 
-次の入口は、撤去の残りを読んで出す。書かない。env と、そのアカウントの break-glass の role の profile の組を、空白で区切って並べる。
+置く条件を持つ前の呼び出し（`module.us_east_1_topic`）が置いた us-east-1 の Topic・Topic Policy・鍵・Key Policy・alias が AWS に残っていないことは、次の入口で読む。書かない。env と、そのアカウントの break-glass の role の profile の組を、空白で区切って並べる。
 
 ```sh
 make setup-ops-notification-us-east-1-retire PROFILES="admin=<profile> security=<profile> log-archive=<profile> dev=<profile> stg=<profile> prd=<profile>"
