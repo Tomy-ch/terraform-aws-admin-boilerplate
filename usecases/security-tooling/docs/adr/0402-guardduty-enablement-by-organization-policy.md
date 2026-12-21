@@ -92,7 +92,7 @@ repository-wide/ADR-0207 決定11 の記録。
   - security: 組織のすべてのアカウントと使うリージョンで、GuardDuty の検知が無い。finding の通知（security-tooling/ADR-0103）と書き出し（security-tooling/ADR-0104）に届く finding も無い
   - availability: 影響しない
   - cost: GuardDuty の課金が無くなる
-  - policy が止めた後の detector の状態（残るか、止まるか、無くなるか）と、それが finding の書き出し先と、その宛先の Bucket の policy に与える影響は、保証しない
+  - policy が止めた後、detector は同じ ID で `DISABLED` として残る（2026-12-21 の読み取り）。止める間の書き出し先の扱いは security-tooling/ADR-0104 の「このリポジトリの運用」が持つ
   - 止める間と戻すときの、finding の書き出しと受けの扱いと適用の順は、security-tooling/ADR-0104 の「このリポジトリの運用」が持つ
 - 代替案
   - 常時有効にする: 費用を常時出すことになる
@@ -104,7 +104,7 @@ repository-wide/ADR-0207 決定11 の記録。
 
 保証すること: policy の文書が、決定2 の表のキーと追加の構成をすべて `disabled` で持ち、使うリージョンの集合と過不足の無いリージョンのブロックだけを持ち、`default` と `enabled` と演算子の制限を持たないこと（`organization-baseline` の Unit Test と Contract Test が切り替えと照らす。`enabled` と `disabled` の混在は Policy Test `PLAN-ORG-14` が拒む）。
 
-保証しないこと: 止める形の policy が、付けた範囲のアカウントで実際に GuardDuty を止めること。止めた後の detector の状態。
+保証しないこと: 止める形の policy が、付けた範囲のアカウントで実際に GuardDuty を止めること。止めた後の detector の ID が止める前と同じであること。
 <!-- sample:end -->
 
 ## 検討した代替案
