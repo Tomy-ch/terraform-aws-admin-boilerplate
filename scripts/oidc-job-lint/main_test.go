@@ -281,6 +281,17 @@ var goodLock = []string{
 	"          name: promotion-lock",
 }
 
+// goodEgress は、受付の job の egress の許可の受付（ADR-0603 決定46）の step。
+var goodEgress = []string{
+	"      - name: Accept the egress allowance",
+	"        env:",
+	"          GH_TOKEN: x",
+	"          BASE_REF: x",
+	"          HEAD_SHA: x",
+	"          PR_NUMBER: x",
+	"        run: make promotion-egress-gate RUNNER_MODE=host",
+}
+
 // downloadSteps は、base の commit を checkout する job が inline で持つ、go-modules の action の download と同じ step
 // （job の steps の字下げ）。goModulesYAML の正本と同じ。
 var downloadSteps = []string{
@@ -441,7 +452,7 @@ func Test_run(t *testing.T) {
 		wf, env := repoWith(t, map[string]string{deployGateAdminFile: withDownload}, envDecl)
 		var out bytes.Buffer
 		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
-		assert.Contains(t, out.String(), fmt.Sprintf(":%d  job plan-admin-identity: 受付の job deploy-source-check-admin の run: は make deploy-source-check と make promotion-lock-gate だけ", downloadRun))
+		assert.Contains(t, out.String(), fmt.Sprintf(":%d  job plan-admin-identity: 受付の job deploy-source-check-admin の run: は make deploy-source-check と make promotion-lock-gate と make promotion-egress-gate だけ", downloadRun))
 	})
 
 	t.Run("検出の job は、go-modules の action が在っても、正本と同じ download の step を run: として落とす", func(t *testing.T) {
@@ -2069,11 +2080,33 @@ func Test_checkDetection(t *testing.T) {
 		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
 	})
 
+	t.Run("受付の job が egress の許可の受付（決定46）を走らせても、受付の job として待てる", func(t *testing.T) {
+		t.Parallel()
+
+		src := lockPlan(append(slices.Clone(goodLock), goodEgress...)...)
+		assert.Empty(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)))
+	})
+
+	for name, run := range map[string]string{
+		"引数を足した egress の受付の入口": "make promotion-egress-gate RUNNER_MODE=host X=1",
+		"別の受付の入口":              "make promotion-order-gate RUNNER_MODE=host",
+		"egress の受付の後に続くコマンド":  "make promotion-egress-gate RUNNER_MODE=host && true",
+	} {
+		t.Run("受付の job の run: が"+name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+
+			egress := slices.Clone(goodEgress)
+			egress[len(egress)-1] = "        run: " + run
+			src := lockPlan(append(slices.Clone(goodLock), egress...)...)
+			assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "の run: は make deploy-source-check と make promotion-lock-gate と make promotion-egress-gate だけ")
+		})
+	}
+
 	t.Run("受付の job にほかの run: が在れば違反", func(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(append(slices.Clone(goodLock), "      - run: echo x")...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "の run: は make deploy-source-check と make promotion-lock-gate だけ")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, "admin", gomodules.Download{}, formatted)), "の run: は make deploy-source-check と make promotion-lock-gate と make promotion-egress-gate だけ")
 	})
 
 	t.Run("受付の job の step の env: に入口が読まない名前が在れば違反", func(t *testing.T) {
@@ -2281,7 +2314,7 @@ func Test_checkDetection(t *testing.T) {
 
 		j, aw := applyWith(t, "  apply-admin-identity:\n    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n",
 			"  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n\n  apply-admin-identity:\n    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, other]\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs の other は、検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate） ではありません")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, "", gomodules.Download{}, formatted)), "needs の other は、検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate と make promotion-egress-gate） ではありません")
 	})
 
 	t.Run("if: が順序の検査の成功を見なければ違反", func(t *testing.T) {
@@ -2890,7 +2923,7 @@ func Test_mentionsLock(t *testing.T) {
 func Test_allowedNeeds(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate）", allowedNeeds())
+	assert.Equal(t, "検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate と make promotion-egress-gate）", allowedNeeds())
 }
 
 func Test_checkGateJob(t *testing.T) {

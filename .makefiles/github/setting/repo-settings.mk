@@ -18,6 +18,8 @@
 .PHONY: ci-changes ## [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17）
 .PHONY: ci-gate ## [CI] Pull Request の gate の判定（ADR-0603 決定17・18）
 .PHONY: ci-line-gate ## [CI] 線への push の検証の判定（ADR-0603 決定37・38）
+.PHONY: ci-gate-evidence ## [CI] gate が検査した commit と第1親の木を、照合の証拠に書く（照合の影の段。判定には使わない）
+.PHONY: ci-line-match ## [CI] 線への push の commit を、gate が検査した木と照合して記録する（照合の影の段。判定には使わない）
 .PHONY: ci-needs-judge ## [CI] needs のすべての job が success であることの判定
 .PHONY: create-deploy-branch ## DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回）
 .PHONY: delete-undeclared-ruleset ## 宣言に無い名前の ruleset（RULESET=）を、名前に当たるものがちょうど1件のときだけ消す（管理者の資格情報）
@@ -82,6 +84,13 @@ ci-gate:
 
 ci-line-gate:
 	@$(call RUN_SCRIPT_HOST,ci-gate,line --decl-rev "$${GITHUB_SHA:-}" --event "$${GITHUB_EVENT_NAME:-}" --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
+
+# 照合は scripts/line-match が持つ。GitHub の REST を読むので、ツールランナーを経由しない。
+ci-gate-evidence:
+	@$(call RUN_SCRIPT_HOST_GITHUB,line-match,evidence --pr "$${PR_NUMBER:-0}" --base-ref "$${BASE_REF:-}" --base-sha "$${BASE_SHA:-}" --head-sha "$${HEAD_SHA:-}" --out "$${EVIDENCE_OUT:-}",GH_TOKEN)
+
+ci-line-match:
+	@$(call RUN_SCRIPT_HOST_GITHUB,line-match,match --sha "$${GITHUB_SHA:-}" --ref "$${GITHUB_REF:-}" --created="$${PUSH_CREATED:-false}" --out "$${MATCH_OUT:-}" --summary "$${GITHUB_STEP_SUMMARY:-}",GH_TOKEN)
 
 # NEEDS は ci-gate が環境変数から読む。
 ci-needs-judge:
