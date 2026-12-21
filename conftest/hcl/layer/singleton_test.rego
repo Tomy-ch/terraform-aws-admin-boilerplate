@@ -49,6 +49,7 @@ macie_ly401(name) := with_id(msgs, "LY401") if {
 		with data.hcl_parsed_files as parsed_of(doc)
 		with data.hcl_block_counts as counts_of(doc)
 		with data.layer_schema as macie_schema
+		with data.terraform_pin as fixture_pin
 }
 
 test_LY401_allow_macie_owner if {
@@ -143,6 +144,7 @@ ly001_with_schema(d, sch) := with_id(msgs, "LY001") if {
 		with data.hcl_parsed_files as parsed_of(doc)
 		with data.hcl_block_counts as counts_of(doc)
 		with data.layer_schema as sch
+		with data.terraform_pin as fixture_pin
 }
 
 test_LY001_allow_singletons if {

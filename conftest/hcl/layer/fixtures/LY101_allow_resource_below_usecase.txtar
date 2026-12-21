@@ -1,5 +1,9 @@
 -- modules/m/main.tf --
 resource "aws_s3_bucket" "this" {}
+-- modules/m/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- usecases/u/internal/i/main.tf --
 resource "aws_s3_bucket" "this" {}
 -- usecases/u/main.tf --
@@ -30,3 +34,7 @@ removed {
 }
 -- usecases/u/reference/main.tf --
 resource "aws_s3_bucket" "this" {}
+-- usecases/u/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}

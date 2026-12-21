@@ -17,7 +17,7 @@
 // （state は success・not-success・running・absent、rule は A・A+B・success-required で判定に進まなかった root は -、result は
 // ok・reject・unjudged。unjudged は、ほかの root の証拠で判定を打ち切り、条件を照らさなかった root）、Pull Request が問いと合わないときの
 // `promotion-egress: pr mismatch`、最後に1行の `promotion-egress: verdict <accept|reject|error>`。GITHUB_OUTPUT には、判定まで
-// 進んだときに base_tip・apply_run_id・apply_run_attempt・base_wired・identity・workload を書く。token は認証にだけ使い、
+// 進んだときに base_tip・apply_run_id・apply_run_attempt・base_wired・identity・workload と、root ごとに課した条件の identity_rule・workload_rule を書く。token は認証にだけ使い、
 // どの出力にも書かない。
 //
 // 終了コードは、受け付けるときが 0、読み切ったうえで受け付けないときが 1、入力の誤りか読み切れないときが 2。make の入口を
@@ -250,7 +250,7 @@ func outputs(o outcome) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "base_tip=%s\napply_run_id=%d\napply_run_attempt=%d\nbase_wired=%t\n", o.tip, o.ev.run, o.ev.attempt, o.wired)
 	for _, v := range o.roots {
-		fmt.Fprintf(&sb, "%s=%s\n", v.kind, v.state)
+		fmt.Fprintf(&sb, "%s=%s\n%s_rule=%s\n", v.kind, v.state, v.kind, v.rule)
 	}
 	return sb.String()
 }
