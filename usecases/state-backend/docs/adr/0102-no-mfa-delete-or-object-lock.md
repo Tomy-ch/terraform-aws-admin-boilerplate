@@ -52,7 +52,7 @@ state の版を、書き込みの権限を持つ主体からも守ること。
 ## 検証方法
 
 - Unit Test: `modules/s3/tests/naming.tftest.hcl` の `bucket_attributes` が、版管理が `Enabled` であることを mock の plan で確かめる
-- `modules/s3` は `aws_s3_bucket_object_lock_configuration` を持たず、`aws_s3_bucket_versioning` に `mfa` を渡さない。これを見る検査は無い（Policy で固定するかは #210）
+- Policy Test: `plan.state_backend_bucket`（`PLAN-SBB-*`）が、state Bucket（払い出した state Bucket を含む）ごとに、`object_lock_enabled` が plan で `false` に決まること、同じ plan にその Bucket を指すか指す先が plan で決まらない `aws_s3_bucket_object_lock_configuration` が無いこと、その Bucket の `aws_s3_bucket_versioning` が `mfa` を持たず、`mfa_delete` が `Enabled` に決まらず、`status` が `Enabled` であることを確かめる。reference の plan、env の identity root の mock の plan、CI の plan と apply の plan に掛かる
 - Security: `make kics` が c5b31ab9 を `modules/s3/main.tf` 以外の path で報告しないこと。抑止の宣言は同ファイル先頭の `kics-scan disable` が持つ
 
 ## 影響
