@@ -104,7 +104,7 @@ func Test_run(t *testing.T) {
 		work := t.TempDir()
 		var out bytes.Buffer
 		require.Equal(t, 0, run([]string{"gate"}, getenvOf(gateVars(head, work)), w, testRoot, r.withDecl(), realGit, &out))
-		assert.Equal(t, "base_tip="+tip+"\napply_run_id=500\napply_run_attempt=1\nbase_wired=true\nidentity=success\nworkload=not-success\n", readFile(t, filepath.Join(work, "out")))
+		assert.Equal(t, "base_tip="+tip+"\napply_run_id=500\napply_run_attempt=1\nbase_wired=true\nidentity=success\nidentity_rule=A\nworkload=not-success\nworkload_rule=A+B\n", readFile(t, filepath.Join(work, "out")))
 		summary := readFile(t, filepath.Join(work, "summary"))
 		assert.Contains(t, summary, "promotion-egress: base_wired true\n")
 		assert.Contains(t, summary, "promotion-egress: env/dev/identity success A ok\n")
@@ -402,10 +402,10 @@ func Test_report(t *testing.T) {
 func Test_outputs(t *testing.T) {
 	t.Parallel()
 
-	o := outcome{tip: tipSHA, ev: evOf(stateRunning, stateRunning), wired: true, roots: []rootVerdict{
-		{kind: cientry.RootIdentity, state: stateRunning}, {kind: cientry.RootWorkload, state: stateRunning},
+	o := outcome{tip: tipSHA, ev: evOf(stateRunning, stateSuccess), wired: true, roots: []rootVerdict{
+		{kind: cientry.RootIdentity, state: stateRunning, rule: ruleAB}, {kind: cientry.RootWorkload, state: stateSuccess, rule: ruleA},
 	}}
-	assert.Equal(t, "base_tip="+tipSHA+"\napply_run_id=500\napply_run_attempt=1\nbase_wired=true\nidentity=running\nworkload=running\n", outputs(o))
+	assert.Equal(t, "base_tip="+tipSHA+"\napply_run_id=500\napply_run_attempt=1\nbase_wired=true\nidentity=running\nidentity_rule=A+B\nworkload=success\nworkload_rule=A\n", outputs(o))
 }
 
 func Test_appendFile(t *testing.T) {

@@ -23,8 +23,10 @@ jobs:
   deploy-source-check-stg:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # actions の読み取りは、egress の許可の受付（promotion-egress）が宛先の先頭の apply の run と job を読むため。
     permissions:
       contents: read
+      actions: read
 
     steps:
       - name: Harden the runner
@@ -171,6 +173,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: make deploy-source-check RUNNER_MODE=host
+
+      # egress の許可の受付（ADR-0603 決定46）。
+      - name: Accept the egress allowance of the promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: make promotion-egress-gate RUNNER_MODE=host
 
   detect-infra-code:
     runs-on: ubuntu-24.04
