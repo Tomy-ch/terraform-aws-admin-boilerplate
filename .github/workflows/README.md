@@ -557,26 +557,33 @@ terraform は取り消しの信号（SIGINT・SIGTERM）で lock を外してか
 起動から apply の走らせ直しまでの手順は `docs/setup/account-baseline.md` 3.3 が持つ。
 
 - **対象の region を入力に取らない。** `CI_REIMPORT`（`.makefiles/terraform/operation/ci.mk`）は init の後、`terraform show -json`
-  の state から taint された VPC Block Public Access の instance を求め、その region だけを扱う。taint が無ければ、AWS を読まず、
-  state も変えずに成功する（ADR-0602 決定14。起動は入力の無い手動の起動だけ）
+  の state から taint された VPC Block Public Access の instance を求め（`ci-reimport-targets`）、その region だけを扱う。taint が
+  無ければ、region ごとの VPC Block Public Access の設定を読まず、state も変えずに成功する（資格情報の確かめ・state Bucket と鍵の
+  読み取り・init・state の読み取りは走る）。起動は入力の無い手動の起動だけである（ADR-0602 決定14）
 - **state を変える前に、AWS 側が宣言どおりであることを確かめる。** region ごとに `ec2 describe-vpc-block-public-access-options`
-  を読み、mode が宣言（`block-bidirectional`）で状態が `update-complete` であることを確かめる。1つでも違えば state に触れずに
-  失敗する。反映を待ってから起動し直す
-- **state だけを直す。** region ごとに、resource を state から外し（`terraform state rm`）、`<region>@<region>` で import し直す。
+  を読み、mode が宣言（`block-bidirectional`）で状態が `update-complete` であることを確かめる（`ci-reimport-check`）。1つでも
+  違えば state に触れずに失敗する。反映を待ってから起動し直す
+- **state だけを直す。** 外す直前に、taint が確かめたときと同じ region に付いていることを確かめ直し、違えば state に触れずに
+  失敗する。そのうえで region ごとに、resource を state から外し（`terraform state rm`）、`<region>@<region>` で import し直す。
   region を付けない import は provider の既定のリージョンを state に書く。取り込んだ後の state で、id・region・mode が宣言どおりで
-  taint が外れたことを確かめるまで成功しない。判定は `scripts/tf-local` の `ci-reimport-check`・`ci-reimport-import`・
-  `ci-reimport-show` が持つ
+  taint が外れたことを確かめるまで成功しない。判定は `scripts/tf-local` の `ci-reimport-targets`・`ci-reimport-check`・
+  `ci-reimport-import`・`ci-reimport-show` が持ち、1つの段は terraform か aws の一方だけを起動する
 - **apply しない。** AWS の resource を変えず、plan も保存しない。取り込み直した後の差分は、apply の run の再実行か昇格で、
   いつもの plan と Policy を通して当てる
 - **apply の concurrency の group に入る。** workflow 全体の group を、その env の apply の job と字面で同じにし、
   `cancel-in-progress: false` で持つ。apply と並んで lock を奪い合わない。lock を残す job と同じく、apply の run が待っている
   間に起動すると、その apply の run は取り消される
-- **取り込み直しの workflow に、ほかの CI の入口を持つ job を置かない。** lock の解除の workflow にも置かない（`make oidc-job-lint`）
+- **取り込み直しの workflow に、ほかの CI の入口を持つ job を置かない。** 別の root の取り込み直しの job も置かず、job に
+  `strategy`（matrix）を置かない。1回の起動が、1つの root の state だけを1つの job で書き換える。lock の解除の workflow にも
+  置かない（`make oidc-job-lint`）
+- **terraform と aws の stderr を公開のログへ出さない。** terraform の stderr はランナーの中の全文にだけ置き、aws の失敗は
+  許可の文法に当たる欄だけを出す。照合の失敗は、違う欄の名前だけを出し、値を出さない（ADR-0602 決定13）
 - **`<env>` のデプロイブランチから起動する**（`gh workflow run terraform-reimport-<env>.yaml --ref <branch>`。`admin` は
   `terraform-reimport.yaml --ref admin`）。古い commit の拒否（`refuse-stale`）と検出への依存（`reimport-infra-code-gate`）は
   apply の job と同じである。順序・層・root の検査には依存しない —— apply しないからである
-- **途中で止まった lock は、lock の解除の job が外せる。** `state rm` と `import` の lock も、閾値を超えれば `Terraform Unlock` が
-  消す（「lock の解除の job」）。`timeout-minutes` は閾値と同じである（`scripts/tf-local` のテスト）
+- **途中で止まった lock は、lock の解除の job が外せる。** `state rm` と `import` の lock も、S3 の `LastModified` から閾値（apply の
+  job の `timeout-minutes` の30分に余裕の5分を足した35分）を超えた後に `Terraform Unlock` が消す。workload root の lock に限る
+  （「lock の解除の job」）。この job の `timeout-minutes` は apply の job と同じ30分である（`scripts/tf-local` のテスト）
 - 通知は持たない。人が起動し、結果を画面で見る
 - 許す AWS の宛先は、その root の apply の job と同じクラスである
 - job の形（role・environment・concurrency の group の apply の job との一致、起動条件、拒否の step、入口、root ごとに多くとも1つ）は

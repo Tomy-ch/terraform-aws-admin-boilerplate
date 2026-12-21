@@ -120,7 +120,7 @@ var verdicts = []error{
 	errLockFresh, errLockForeign, errLockExists,
 	errCIFailed, errCIUnfinish,
 	errDriftFound, errDriftInconclusive,
-	errBPANotReady, errBPAState,
+	errBPANotReady, errBPAState, errBPAMoved,
 	errLocalDirty, errLocalIgnored, errLocalUnreachable, errLocalCaller, errLocalStale, // v1.0.0 で削除: #141
 }
 
@@ -204,6 +204,8 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = ciHoldPlanStep(args[1:], d)
 	case "ci-hold-verify":
 		value, err = ciHoldVerifyStep(args[1:], d, out)
+	case "ci-reimport-targets":
+		value, err = ciReimportTargetsStep(args[1:], d, out)
 	case "ci-reimport-check":
 		value, err = ciReimportCheckStep(args[1:], d, out)
 	case "ci-reimport-import":
