@@ -1142,7 +1142,11 @@ deny contains msg if {
 # 限る（deployment-identity/ADR-0201 決定15・16。このリポジトリの env は us-east-1 の Topic を置かない）。文が無いときも落とす。
 ops_boundary_allows := [s | some s in lib.statements(doc(declared_boundaries["ops-notification"]).body); s.Effect == "Allow"]
 
-ops_publish_statements := [s | some s in ops_boundary_allows; "sns:publish" in actions(s)]
+ops_publish_statements := [s |
+	some s in ops_boundary_allows
+	some a in actions(s)
+	covers(a, "sns:publish")
+]
 
 ops_sns_key_statements := [s |
 	some s in ops_boundary_allows
@@ -1153,6 +1157,7 @@ ops_sns_key_statements := [s |
 ops_publish_want := [sprintf("arn:%s:sns:%s:%s:%s-ops-notification", [partition, provider_region, account, name_prefix])]
 
 ops_sns_key_want := {
+	"Action": ["kms:decrypt", "kms:generatedatakey"],
 	"Resource": [sprintf("arn:%s:kms:%s:%s:key/*", [partition, provider_region, account])],
 	"kms:ViaService": [sprintf("sns.%s.amazonaws.com", [provider_region])],
 }
@@ -1176,6 +1181,7 @@ deny contains msg if {
 	well_formed
 	some s in ops_sns_key_statements
 	got := {
+		"Action": sort(actions(s)),
 		"Resource": sort(lib.as_array(object.get(s, "Resource", []))),
 		"kms:ViaService": sort(lib.as_array(s.Condition.StringEquals["kms:ViaService"])),
 	}

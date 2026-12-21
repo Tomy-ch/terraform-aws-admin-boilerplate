@@ -2519,3 +2519,33 @@ test_violation_us_east_1_names_on_each_page if {
 	cn_msgs := messages_for(in_partition(world(cn, valid_boundary, valid_apply), "aws-cn"), decl)
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が sns:createtopic を %s に許しています", [workload_address, cn_topic]), cn_msgs)
 }
+
+test_violation_ops_boundary_sns_key_actions if {
+	every a in [["kms:Decrypt"], ["kms:GenerateDataKey"], "kms:Decrypt"] {
+		some m in awp08([ops_publish, object.union(ops_sns_key, {"Action": a})])
+		contains(m, "SNS 経由の鍵の文が")
+	}
+}
+
+# 正しい publish の文に加えて、Action の wildcard で sns:Publish に当たる別の文があれば、その文の Resource で落ちる。
+test_violation_ops_boundary_publish_by_wildcard_action if {
+	extra := {"Effect": "Allow", "Action": "sns:Pub*", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-other"}
+	some m in awp08([ops_publish, ops_sns_key, extra])
+	contains(m, "sns:Publish の Resource が")
+	contains(m, "tabp-admin-other")
+}
+
+# provider の region を cn-north-1 にそろえた aws-cn の世界。region も partition も state の鍵から導く。
+cn_world(boundary) := json.unmarshal(strings.replace_n({"arn:aws:": "arn:aws-cn:", "ap-northeast-1": "cn-north-1"}, json.marshal(world(valid_workload, array.concat(boundary, bootstrap_denies), valid_apply))))
+
+cn_awp08(boundary) := {m | some m in messages_for(cn_world(boundary), decl); startswith(m, "[PLAN-AWP-08]")}
+
+test_pass_ops_boundary_cn_provider_region if {
+	count(cn_awp08(boundary_allow)) == 0
+}
+
+test_violation_ops_boundary_cn_old_name if {
+	old := object.union(ops_publish, {"Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification-us-east-1"]})
+	some m in cn_awp08([old, ops_sns_key])
+	contains(m, "arn:aws-cn:sns:cn-north-1:123456789012:tabp-admin-ops-notification-us-east-1")
+}
