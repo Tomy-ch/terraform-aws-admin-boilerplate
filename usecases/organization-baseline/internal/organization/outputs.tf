@@ -58,6 +58,19 @@ output "inspector_mode" {
 }
 
 # sample:end
+# sample:begin
+output "guardduty_mode" {
+  description = "このリポジトリの開発に使う組織の GuardDuty の切り替え（on は有効）と、policy の文書のすべてのブロックの保護プランと agent の管理の status の集合。テストが、切り替えに合う文書かを確かめるのに使う。"
+  value = {
+    on = local.guardduty_on
+    statuses = toset(flatten([for r, b in jsondecode(aws_organizations_policy.this["guardduty-enablement"].content).guardduty.enablement : concat(
+      [for k, v in b : v.status["@@assign"]],
+      [for k, v in b.runtime_monitoring.additional_configuration : v.status["@@assign"]],
+    )]))
+  }
+}
+
+# sample:end
 output "guardduty_policy" {
   description = "GuardDuty の policy の文書がブロックを持つリージョンと、ブロックが有効にする保護プランと agent の管理。usecase の Contract Test が配線と Policy Test の写しを確かめるのに使う。"
   value = {

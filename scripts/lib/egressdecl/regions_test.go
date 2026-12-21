@@ -507,7 +507,7 @@ func Test_regionEvaluator_index(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": byPartition}, "r")
 			_, err := evalSet(t, ev, sc, "local.by[data.aws_partition.current.partition]")
-			require.ErrorIs(t, err, errRegionUnknown)
+			require.ErrorIs(t, err, ErrRegionUnknown)
 		})
 
 		t.Run("entry の値を解けなければ弾く", func(t *testing.T) {

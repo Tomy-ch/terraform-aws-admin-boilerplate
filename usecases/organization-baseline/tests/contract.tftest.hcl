@@ -473,6 +473,20 @@ run "guardduty_declaration_copy" {
   }
 }
 
+# sample:begin
+# このリポジトリの開発に使う組織の切り替え（security-tooling/ADR-0402 の「このリポジトリの運用」）: 出力の on が policies.tf の
+# guardduty_on の代入の行（行頭から始まる /* */ の外で、値の後ろは行末までのコメントだけ）の字面と一致し、usecase から見た文書の status が、その値の1つだけであること。
+run "guardduty_mode_follows_switch" {
+  command   = plan
+  state_key = "inspector"
+
+  assert {
+    condition     = module.organization.guardduty_mode.on == can(regex("(?m)^\\s*guardduty_on\\s*=\\s*true[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", replace(file("${path.module}/internal/organization/policies.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) && module.organization.guardduty_mode.statuses == toset([module.organization.guardduty_mode.on ? "enabled" : "disabled"])
+    error_message = "出力 guardduty_mode の on が policies.tf の guardduty_on の値と違うか、GuardDuty の policy の status が、その値の status（有効なら enabled、止める間は disabled）の1つだけではありません。"
+  }
+}
+
+# sample:end
 # 管理アカウントへの GuardDuty の policy の付けの順序（organization-baseline/ADR-0101 決定14）を、resource_order の宣言が持つこと。
 # 宣言から消すと、HCL の depends_on を外しても検査が赤にならない。
 run "management_attachment_order_declared" {

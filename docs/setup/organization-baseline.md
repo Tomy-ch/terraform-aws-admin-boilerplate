@@ -172,6 +172,8 @@ StackSet か stack instance の作成で昇格の apply が失敗したときは
    make setup-security-tooling-sample-findings PROFILE=<security の break-glass の role の profile>
    ```
 
+   このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は、この手順を飛ばす（[security-tooling.md](security-tooling.md) の 3.2）。 <!-- sample:line -->
+
 5. 試した日と結果を、`make setup-organization-baseline-break-glass-usage-check PROFILE=<管理アカウントの profile>` の出力と一緒に記録する
 
 ### 3.7 policy を足す、付け先か文を変える
@@ -470,6 +472,7 @@ Inspector の有効化の policy（`inspector-scans`）は、サービスの有�
    - `inspector-check` は、宣言（`policies.tf` の `inspector_scan_types`・`inspector_code_unavailable_regions`・`policy_targets` と、委任管理者の指定のリージョンの集合）を literal として読めなければ、AWS を1つも呼ばずに止まる。付け先の下に置くメンバーが無ければ、対象 0 件として止まる
    - `✅` の条件: Root で `INSPECTOR_POLICY` が ENABLED、policy の付け先が宣言と、OU の ID と型で一致、policy が覆うアカウントが宣言のメンバーと一致、範囲のメンバーのそれぞれが宣言の OU の直下に在る、範囲のアカウントの実効の policy が宣言と一致、範囲の一般のメンバーが宣言のリージョンのすべてで委任管理者に関連づく（委任管理者本人は、リージョンのすべてで委任管理者の指定が本人であることで見る）、範囲の外のアカウントと管理アカウントに実効の Inspector の policy が無い、の行と、コントロールごとの4行（Inspector.1 の EC2、Inspector.2 の ECR、Inspector.4 の Lambda standard、Inspector.3 の Lambda code）。4行は、範囲のアカウントのすべてが、宣言のリージョンのすべて（Lambda code は提供の無いリージョンを引いたもの）で ENABLED のとき `✅` になる。コントロールの名前は、Security Hub のそのコントロールが見る状態を指す。入口は Security Hub の finding を読まない
    - このリポジトリの開発に使う組織では、`inspector-check` は `policies.tf` の `inspector_on`（bool の literal）も読む。`false` の間は、範囲のアカウントの実効の policy が止める形（有効のリージョンが空で、無効のリージョンが宣言のリージョンと一致）であることと、コントロールごとの4行が宣言のリージョンのすべてで `DISABLED` であることを `✅` の条件にする（[security-tooling/ADR-0401](../../usecases/security-tooling/docs/adr/0401-inspector-scan-types-by-organizations-policy.md) の「このリポジトリの運用（公式推奨からの逸脱）」） <!-- sample:line -->
+   - このリポジトリの開発に使う組織では、Inspector を止める・戻す Pull Request は、organization-baseline と account-baseline の `inspector_on` を一緒に変え、管理アカウントの identity root の apply の後に、5つのアカウントの workload root の apply を当てる（[account-baseline/ADR-0104](../../usecases/account-baseline/docs/adr/0104-registry-scanning-in-member-used-regions.md) の「このリポジトリの運用」） <!-- sample:line -->
    - 範囲の一般のメンバーが委任管理者に関連づいていないか、範囲の委任管理者本人の指定が宣言どおりでなければ、その行が `❌` になり、scan type の状態は読まずに終える（関連づいていないメンバーの状態は、委任管理者から読めない）。付けた直後の反映の途中でも起きうるので、時間を置いて打ち直す
    - 判定せずに出すもの: Lambda code の提供の無いリージョンの状態（リージョンの例外の記録。[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) の「公式推奨からの逸脱」）、範囲の外のアカウントの状態
    - 判定できずに止まる: 範囲のアカウントの状態の欄が無い・知らない値・アカウントごとの失敗、応答が要求したアカウントを欠く、祖先が Root に着かない、読み取りが拒まれた。実効の policy の「無い」は、失敗の error code が `EffectivePolicyNotFoundException` のときと、成功の応答の内容が key を1つも持たない `{}` のとき（policy の当たらないアカウントで返る形）だけそう読み、ほかの失敗と、内容が空の文字列・`{}` でない読めない形のときは、どのアカウントで止まったかを名前で出して止まる
@@ -502,6 +505,7 @@ GuardDuty の有効化の policy（`guardduty-enablement`）は、Inspector の 
    - `guardduty-check` の `✅` の条件: Root で `GUARDDUTY_POLICY` が ENABLED、policy の付け先が宣言の OU と ID と型（ORGANIZATIONAL_UNIT）で、管理アカウントと ID と型（ACCOUNT）で一致、OU の付け先が覆うアカウントが宣言のメンバーと一致、範囲のメンバーのそれぞれが宣言の OU の直下に在る、範囲のメンバーと管理アカウントの実効の policy が、使うリージョンのブロックだけを持ち、どのブロックも宣言の保護プランと agent の管理をすべて `enabled` で持つ、範囲の外のメンバーに実効の GuardDuty の policy が無い
    - `guardduty-member-check` は、メンバーでは資格情報のアカウントの ID が、組織へ共有したアカウントの ID の parameter の `MEMBER_ENV` の ID と違うか、`MEMBER_ENV=admin` では資格情報のアカウントが組織の管理アカウントでないか、その管理アカウントに組織へ共有するアカウントの ID の parameter が無いか、その parameter に宣言のメンバーの env がすべては無いか、アカウントが ACTIVE でなければ、GuardDuty を読まずに止まる。`guardduty-check` も、アカウントを名前でなく同じ parameter の ID で env に対応づける。使うリージョンだけを読み、ほかのリージョンは読まない（メンバーの人の主体は、使うリージョンの外への要求を SCP に拒まれる。管理アカウントでは、宣言したリージョンだけを読む）
    - `guardduty-member-check` の `✅` の条件: 使うリージョンのそれぞれで detector がちょうど1つ在って ENABLED、基礎の検知（`CLOUD_TRAIL`・`DNS_LOGS`・`FLOW_LOGS`）と宣言の保護プランと Runtime Monitoring の agent の管理が ENABLED、`AWSServiceRoleForAmazonGuardDuty` が在る（role の path は見ない）。`MEMBER_ENV=admin` の確かめは、同じ project の名前と構成の parameter を持つ別の組織の管理アカウントを、メンバーの確かめと同じく区別しない。policy の保護プランの key と、detector が返す feature の名前の対応は、AWS の文書に書かれていない。入口は名前の対応表を持ち、外れていれば、その保護プランの行が `❌` になり、読んだ名前が出る。そのときは対応表を直す変更を足す
+   - このリポジトリの開発に使う組織では、`guardduty-check` と `guardduty-member-check` は `policies.tf` の `guardduty_on`（bool の literal）も読む。`false` の間は、実効の policy のすべてのブロックの保護プランと agent の管理が `disabled` であることと、対象のアカウントの使うリージョンのそれぞれで detector が無いか、在れば状態が `DISABLED` であることを `✅` の条件にする（[security-tooling/ADR-0402](../../usecases/security-tooling/docs/adr/0402-guardduty-enablement-by-organization-policy.md) の「このリポジトリの運用（公式推奨からの逸脱）」） <!-- sample:line -->
    - 判定せずに出すもの: feature ごとの `ManagedBy` と、宣言に無い feature（`AI_ANALYST` など）
 4. 待つ上限は、付ける変更の apply の終わりから **24 時間**とする（3.16 の 5 と同じ考え。GuardDuty でこの組織が測った値は無い）。新しい組織の経路では、上の経路の説明のとおりアカウントごとに数える。上限を過ぎても `✅` にならないアカウントとリージョンがあれば、それを書いて次の付け先を変える変更を保留し、そのアカウントの CloudTrail で GuardDuty と IAM の service-linked role の操作を読む。付けは外さない。外しても GuardDuty は有効のまま残る（GuardDuty User Guide）
 5. 付け先を変える Pull Request に書くもの: 1 と 3 の出力（行を落とさずに）、apply の終わりの時刻と、アカウントごとに初めて `✅` になった時刻

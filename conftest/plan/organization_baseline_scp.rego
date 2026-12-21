@@ -1595,14 +1595,53 @@ deny contains msg if {
 	msg := sprintf("[PLAN-ORG-14] %s のブロック %v が使うリージョン %v と違います（余分 %v、不足 %v）", [guardduty_key, got, declared_used_regions, got - declared_used_regions, declared_used_regions - got])
 }
 
-# 値は @@assign の enabled だけ。disabled と子の policy の演算子の制限は置かない（security-tooling/ADR-0402 決定4）。
+# sample:begin
+# このリポジトリの開発に使う組織では、prd に計算資源を置くまで、どのブロックも保護プランと agent の管理をすべて disabled で
+# 書く（security-tooling/ADR-0402 の「このリポジトリの運用（公式推奨からの逸脱）」）。ブロックごとに、すべて enabled の形か
+# すべて disabled の形のどちらかちょうどを受け、ブロックの間の混在を拒む。
+disabled_status := {"status": {"@@assign": "disabled"}}
+
+guardduty_block_off := object.union(
+	{f: disabled_status | some f in guardduty_decl.features},
+	{"runtime_monitoring": object.union(disabled_status, {"additional_configuration": {a: disabled_status | some a in guardduty_decl.runtime_agents}})},
+)
+
+guardduty_mode_of(b) := "on" if b == guardduty_block
+
+guardduty_mode_of(b) := "off" if b == guardduty_block_off
+
+guardduty_modes := {m | some _, b in guardduty_enablement; m := guardduty_mode_of(b)}
+
+# sample:end
+
+# sample:replace-begin
+# 値は @@assign の enabled だけか、disabled だけ。子の policy の演算子の制限は置かない（security-tooling/ADR-0402 決定4）。
 deny contains msg if {
 	guardduty_decl_valid
 	is_object(guardduty_enablement)
 	some region, block in guardduty_enablement
 	block != guardduty_block
-	msg := sprintf("[PLAN-ORG-14] %s の %s のブロックが、宣言の保護プランと agent の管理をすべて @@assign の enabled で持つ形と違います", [guardduty_key, region])
+	block != guardduty_block_off
+	msg := sprintf("[PLAN-ORG-14] %s の %s のブロックが、宣言の保護プランと agent の管理をすべて @@assign の enabled で持つ形とも、すべて disabled で持つ形とも違います", [guardduty_key, region])
 }
+
+deny contains msg if {
+	guardduty_decl_valid
+	is_object(guardduty_enablement)
+	count(guardduty_modes) > 1
+	msg := sprintf("[PLAN-ORG-14] %s のブロックの間で enabled と disabled が混ざっています", [guardduty_key])
+}
+
+# sample:replace-with
+# = # 値は @@assign の enabled だけ。disabled と子の policy の演算子の制限は置かない（security-tooling/ADR-0402 決定4）。
+# = deny contains msg if {
+# = 	guardduty_decl_valid
+# = 	is_object(guardduty_enablement)
+# = 	some region, block in guardduty_enablement
+# = 	block != guardduty_block
+# = 	msg := sprintf("[PLAN-ORG-14] %s の %s のブロックが、宣言の保護プランと agent の管理をすべて @@assign の enabled で持つ形と違います", [guardduty_key, region])
+# = }
+# sample:replace-end
 
 # 使うリージョンの外への要求の拒否（repository-wide/ADR-0209、organization-baseline/ADR-0101）。宣言 unused_regions の
 # not_actions は AWS の例の SCP の NotAction、used_regions は使うリージョン。
