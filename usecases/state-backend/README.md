@@ -182,4 +182,4 @@ Policy Test（`make tf-policy`）は `reference/tests/policy-input.tftest.hcl` �
 ## 版
 
 - Terraform は `>= 1.11.0, < 2.0.0`。下限は、呼ぶ `modules/s3` の宣言（テストの `override_during` の要求。1.11.0 から）である。Terraform は呼ぶ module の `required_version` も満たすことを求める。本体だけの要求は、variable の validation がほかの変数（`break_glass_role_arn` の validation が読む `ci_role_arns` ほか）を読むことの 1.9.0 である。`internal/service-backend` と reference の宣言も `>= 1.11.0`。identity root は `>= 1.15.0`（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の `aws login` の条件）
-- AWS Provider は `>= 6.68.0, < 7.0.0`。reference と identity root の lock の版は `providers/` の正本が持つ
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
