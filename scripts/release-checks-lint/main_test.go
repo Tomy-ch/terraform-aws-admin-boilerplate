@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"flag"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
+	"terraform-aws-boilerplate/scripts/lib/policyresult"
 	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
 )
 
@@ -142,29 +145,60 @@ func Test_run(t *testing.T) {
 		})
 	}
 
+	missing := []struct {
+		name string
+		over map[string]string
+		want string
+	}{
+		{"対象の usecase のディレクトリが無い", map[string]string{"usecases/state-backend/main.tf": "", "env/dev/identity/main.tf": "module \"d\" {\n  source = \"../../../usecases/dns-zone\"\n}\n"},
+			"usecase state-backend のディレクトリ usecases/state-backend がありません"},
+		{"共通の package が Policy の木に無い", map[string]string{"conftest/plan/input.rego": ""}, "package plan.input が conftest/plan の規則を持つ package にありません"},
+		{"usecase の package が Policy の木に無い", map[string]string{"conftest/plan/state_backend.rego": ""}, "package plan.state_backend が conftest/plan の規則を持つ package にありません"},
+		{"線の検証が走らせる検査が1つも無い", map[string]string{".github/settings/checks.json": `{"checks": [
+	{"name": "commitlint", "workflow": "commitlint.yaml", "paths": [], "scope": "change", "required": true}
+]}`}, "検査 terraform-gates は .github/settings/checks.json の、線の検証が走らせる検査"},
+	}
+	for _, c := range missing {
+		t.Run(c.name+"なら違反を出して落ちる", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			err := run(nil, &out, tree(t, c.over))
+			require.ErrorIs(t, err, errViolations)
+			assert.Contains(t, out.String(), c.want)
+		})
+	}
+
 	unreadable := []struct {
 		name string
 		over map[string]string
+		want error
 	}{
-		{"宣言が無い", map[string]string{".github/settings/release-checks.json": ""}},
-		{"宣言の形が違う", map[string]string{".github/settings/release-checks.json": `{"common_checks": []}`}},
-		{"checks.json が無い", map[string]string{".github/settings/checks.json": ""}},
-		{"checks.json の形が違う", map[string]string{".github/settings/checks.json": `{"checks": [{"name": "x"}]}`}},
-		{"usecases が無い", map[string]string{"usecases/state-backend/main.tf": "", "usecases/dns-zone/main.tf": ""}},
-		{"規則を持つ package が1つも無い", map[string]string{"conftest/plan/input.rego": "", "conftest/plan/state_backend.rego": "", "conftest/plan/dns_zone.rego": ""}},
+		{"宣言が無い", map[string]string{".github/settings/release-checks.json": ""}, fs.ErrNotExist},
+		{"宣言の形が違う", map[string]string{".github/settings/release-checks.json": `{"common_checks": []}`}, releasecheckdecl.ErrShape},
+		{"checks.json が無い", map[string]string{".github/settings/checks.json": ""}, fs.ErrNotExist},
+		{"checks.json の形が違う", map[string]string{".github/settings/checks.json": `{"checks": [{"name": "x"}]}`}, checksdecl.ErrDecl},
+		{"checks.json が検査を持たない", map[string]string{".github/settings/checks.json": `{"checks": []}`}, checksdecl.ErrNoChecks},
+		{"usecases が無い", map[string]string{"usecases/state-backend/main.tf": "", "usecases/dns-zone/main.tf": ""}, fs.ErrNotExist},
+		{"規則を持つ package が1つも無い", map[string]string{"conftest/plan/input.rego": "", "conftest/plan/state_backend.rego": "", "conftest/plan/dns_zone.rego": ""}, policyresult.ErrRules},
+		{"package の行を読めない rego がある", map[string]string{"conftest/plan/broken.rego": "deny contains msg if {\n\tmsg := \"x\"\n}\n"}, policyresult.ErrRules},
+		{"env の .tf を HCL として読めない", map[string]string{"env/dev/broken.tf": "module \"x\" {\n"}, releasecheckdecl.ErrModuleSource},
 	}
 	for _, c := range unreadable {
-		t.Run(c.name+"なら、成功せずに落ちる", func(t *testing.T) {
+		t.Run(c.name+"なら、成功せずにその理由で落ちる", func(t *testing.T) {
 			t.Parallel()
 			err := run(nil, &bytes.Buffer{}, tree(t, c.over))
-			require.Error(t, err)
-			require.NotErrorIs(t, err, errViolations)
+			require.ErrorIs(t, err, c.want)
 		})
 	}
 
 	t.Run("引数を受けない", func(t *testing.T) {
 		t.Parallel()
-		require.Error(t, run([]string{"extra"}, &bytes.Buffer{}, tree(t, nil)))
+		require.ErrorIs(t, run([]string{"extra"}, &bytes.Buffer{}, tree(t, nil)), errUsage)
+	})
+
+	t.Run("-help はフラグの解析の結果を返す", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, run([]string{"-help"}, &bytes.Buffer{}, tree(t, nil)), flag.ErrHelp)
 	})
 }
 
@@ -196,10 +230,10 @@ func Test_rulePackages(t *testing.T) {
 		assert.Equal(t, []string{"plan.dns_zone", "plan.input", "plan.state_backend"}, got)
 	})
 
-	t.Run("Policy の木が無ければ誤りを返す", func(t *testing.T) {
+	t.Run("Policy の木が無ければ ErrRules を返す", func(t *testing.T) {
 		t.Parallel()
 		_, err := rulePackages(filepath.Join(t.TempDir(), policyDir))
-		require.Error(t, err)
+		require.ErrorIs(t, err, policyresult.ErrRules)
 	})
 }
 

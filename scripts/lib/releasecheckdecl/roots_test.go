@@ -1,12 +1,13 @@
 package releasecheckdecl
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
-	"testing/fstest"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,16 +16,43 @@ func mod(name, source string) string {
 	return "module \"" + name + "\" {\n  source = \"" + source + "\"\n}\n"
 }
 
+// envTree は、files を t.TempDir() の下に書き、その木を fs.FS で返す。
+func envTree(t *testing.T, files map[string]string) fs.FS {
+	t.Helper()
+	root := t.TempDir()
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+	}
+
+	return os.DirFS(root)
+}
+
+// unreadable は、名指したファイルの読み取りだけを fs.ErrPermission にする fs.FS。
+type unreadable struct {
+	fs.FS
+	name string
+}
+
+func (u unreadable) Open(name string) (fs.File, error) {
+	if name == u.name {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+
+	return u.FS.Open(name)
+}
+
 func TestCallingRoots(t *testing.T) {
 	t.Parallel()
 
-	t.Run("usecase ごとに、呼ぶ root を辞書順で返す", func(t *testing.T) {
+	t.Run("usecase ごとに、呼ぶ root を辞書順で、同じ root の重なりを除いて返す", func(t *testing.T) {
 		t.Parallel()
-		fsys := fstest.MapFS{
-			"env/admin/identity/main.tf": {Data: []byte(mod("state_backend", "../../../usecases/state-backend"))},
-			"env/dev/identity/main.tf":   {Data: []byte(mod("a", "../../../usecases/state-backend"))},
-			"env/dev/main.tf":            {Data: []byte(mod("f", "../../usecases/finops") + mod("m", "../../modules/s3"))},
-		}
+		fsys := envTree(t, map[string]string{
+			"env/admin/identity/main.tf": mod("state_backend", "../../../usecases/state-backend"),
+			"env/dev/identity/main.tf":   mod("a", "../../../usecases/state-backend") + mod("b", "../../../usecases/state-backend"),
+			"env/dev/main.tf":            mod("f", "../../usecases/finops") + mod("m", "../../modules/s3"),
+		})
 		got, err := CallingRoots(fsys)
 		require.NoError(t, err)
 		assert.Equal(t, map[string][]string{
@@ -35,24 +63,24 @@ func TestCallingRoots(t *testing.T) {
 
 	t.Run("1行に書いた module ブロックも数え、コメントの中の source は数えない", func(t *testing.T) {
 		t.Parallel()
-		fsys := fstest.MapFS{
-			"env/log-archive/main.tf": {Data: []byte("module \"ops_ledger\" { source = \"../../usecases/ops-ledger\" }\n" +
-				"/*\nmodule \"x\" {\n  source = \"../../usecases/dns-zone\"\n}\n*/\n")},
-		}
+		fsys := envTree(t, map[string]string{
+			"env/log-archive/main.tf": "module \"ops_ledger\" { source = \"../../usecases/ops-ledger\" }\n" +
+				"/*\nmodule \"x\" {\n  source = \"../../usecases/dns-zone\"\n}\n*/\n",
+		})
 		got, err := CallingRoots(fsys)
 		require.NoError(t, err)
 		assert.Equal(t, map[string][]string{"ops-ledger": {"env/log-archive"}}, got)
 	})
 
-	t.Run("tests と .terraform の下、usecase の下の module、相対パスでない source は数えない", func(t *testing.T) {
+	t.Run("tests と .terraform の下、.tf でないファイル、usecase の下の module は数えない", func(t *testing.T) {
 		t.Parallel()
-		fsys := fstest.MapFS{
-			"env/dev/main.tf":                   {Data: []byte(mod("f", "../../usecases/finops"))},
-			"env/dev/tests/setup/main.tf":       {Data: []byte(mod("x", "../../../../usecases/ops-ledger"))},
-			"env/dev/.terraform/modules/x/a.tf": {Data: []byte(mod("x", "../../usecases/dns-zone"))},
-			"env/dev/internal.tf":               {Data: []byte(mod("i", "../../usecases/finops/internal/x"))},
-			"env/dev/registry.tf":               {Data: []byte(mod("r", "usecases/audit-evidence"))},
-		}
+		fsys := envTree(t, map[string]string{
+			"env/dev/main.tf":                   mod("f", "../../usecases/finops"),
+			"env/dev/tests/setup/main.tf":       mod("x", "../../../../usecases/ops-ledger"),
+			"env/dev/.terraform/modules/x/a.tf": mod("x", "../../../../../usecases/dns-zone"),
+			"env/dev/notes.txt":                 mod("t", "../../usecases/audit-evidence"),
+			"env/dev/internal.tf":               mod("i", "../../usecases/finops/internal/x"),
+		})
 		got, err := CallingRoots(fsys)
 		require.NoError(t, err)
 		assert.Equal(t, map[string][]string{"finops": {"env/dev"}}, got)
@@ -60,8 +88,7 @@ func TestCallingRoots(t *testing.T) {
 
 	t.Run("usecase の呼び出しが1つも無ければ ErrNoCalls を返す", func(t *testing.T) {
 		t.Parallel()
-		fsys := fstest.MapFS{"env/dev/main.tf": {Data: []byte(mod("m", "../../modules/s3"))}}
-		_, err := CallingRoots(fsys)
+		_, err := CallingRoots(envTree(t, map[string]string{"env/dev/main.tf": mod("m", "../../modules/s3")}))
 		require.ErrorIs(t, err, ErrNoCalls)
 	})
 
@@ -75,20 +102,23 @@ func TestCallingRoots(t *testing.T) {
 	for name, body := range broken {
 		t.Run(name+"なら ErrModuleSource を返す", func(t *testing.T) {
 			t.Parallel()
-			fsys := fstest.MapFS{
-				"env/dev/main.tf":   {Data: []byte(mod("f", "../../usecases/finops"))},
-				"env/dev/broken.tf": {Data: []byte(body)},
-			}
+			fsys := envTree(t, map[string]string{"env/dev/main.tf": mod("f", "../../usecases/finops"), "env/dev/broken.tf": body})
 			_, err := CallingRoots(fsys)
 			require.ErrorIs(t, err, ErrModuleSource)
 		})
 	}
 
-	t.Run("env が無ければ読み取りのエラーを返す", func(t *testing.T) {
+	t.Run("正しい呼び出しと並ぶ .tf を読めなければ、読み取りのエラーを返す", func(t *testing.T) {
 		t.Parallel()
-		_, err := CallingRoots(fstest.MapFS{"usecases/x/main.tf": {}})
-		require.Error(t, err)
-		require.NotErrorIs(t, err, ErrNoCalls)
+		fsys := envTree(t, map[string]string{"env/dev/main.tf": mod("f", "../../usecases/finops"), "env/dev/other.tf": mod("o", "../../usecases/ops-ledger")})
+		_, err := CallingRoots(unreadable{FS: fsys, name: "env/dev/other.tf"})
+		require.ErrorIs(t, err, fs.ErrPermission)
+	})
+
+	t.Run("env が無ければ ErrNotExist を返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := CallingRoots(envTree(t, map[string]string{"usecases/x/main.tf": ""}))
+		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 }
 
@@ -97,17 +127,16 @@ func Test_moduleSources(t *testing.T) {
 
 	t.Run("最上位の module の source だけを返す", func(t *testing.T) {
 		t.Parallel()
-		fsys := fstest.MapFS{"a.tf": {Data: []byte(mod("x", "../a") + "resource \"r\" \"n\" {\n  source = \"b\"\n}\n")}}
+		fsys := envTree(t, map[string]string{"a.tf": mod("x", "../a") + "resource \"r\" \"n\" {\n  source = \"b\"\n}\n"})
 		got, err := moduleSources(fsys, "a.tf")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"../a"}, got)
 	})
 
-	t.Run("ファイルが無ければ読み取りのエラーを返す", func(t *testing.T) {
+	t.Run("ファイルが無ければ ErrNotExist を返す", func(t *testing.T) {
 		t.Parallel()
-		_, err := moduleSources(fstest.MapFS{}, "a.tf")
-		require.Error(t, err)
-		require.NotErrorIs(t, err, ErrModuleSource)
+		_, err := moduleSources(envTree(t, nil), "a.tf")
+		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 }
 
@@ -121,8 +150,8 @@ func Test_usecaseOf(t *testing.T) {
 		{"相対パスで usecase に当たる", "env/dev", "../../usecases/finops", "finops", true},
 		{"./ で始まる相対パス", "env", "./../usecases/finops", "finops", true},
 		{"usecase の下", "env/dev", "../../usecases/finops/internal", "", false},
-		{"modules", "env/dev", "../../modules/s3", "", false},
-		{"相対パスでない", "env/dev", "usecases/finops", "", false},
+		{"modules の下", "env/dev", "../../modules/s3", "", false},
+		{"相対パスでないと、解けば当たる位置でも数えない", ".", "usecases/finops", "", false},
 		{"usecases そのもの", "env/dev", "../../usecases", "", false},
 	}
 	for _, c := range cases {

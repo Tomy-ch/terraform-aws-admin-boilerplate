@@ -44,12 +44,14 @@ func TestParse(t *testing.T) {
 		t.Parallel()
 		d, err := Parse([]byte(valid))
 		require.NoError(t, err)
-		assert.Equal(t, []string{"terraform-gates"}, d.CommonChecks)
-		assert.Equal(t, "運用機構の Go を検査する", d.OtherChecks["go-lint"])
-		assert.Equal(t, []string{"plan.input"}, d.CommonPackages)
-		assert.Equal(t, []string{"plan.state_backend_write_deny"}, d.Usecases["state-backend"].Packages)
-		assert.Equal(t, "サービス側へ移す", d.ExcludedUsecases["dns-zone"])
-		assert.Equal(t, "対象外の usecase の package", d.ExcludedPackages["plan.dns_zone"])
+		assert.Equal(t, Decl{
+			CommonChecks:     []string{"terraform-gates"},
+			OtherChecks:      map[string]string{"go-lint": "運用機構の Go を検査する"},
+			CommonPackages:   []string{"plan.input"},
+			Usecases:         map[string]Usecase{"state-backend": {Packages: []string{"plan.state_backend_write_deny"}}},
+			ExcludedUsecases: map[string]string{"dns-zone": "サービス側へ移す"},
+			ExcludedPackages: map[string]string{"plan.dns_zone": "対象外の usecase の package"},
+		}, d)
 	})
 
 	t.Run("空の振り分けを [] と {} で書いた宣言を読む", func(t *testing.T) {
@@ -58,7 +60,14 @@ func TestParse(t *testing.T) {
 			"other_checks": map[string]any{}, "common_packages": []any{}, "excluded_usecases": map[string]any{}, "excluded_packages": map[string]any{},
 		}))
 		require.NoError(t, err)
-		assert.Empty(t, d.OtherChecks)
+		assert.Equal(t, Decl{
+			CommonChecks:     []string{"terraform-gates"},
+			OtherChecks:      map[string]string{},
+			CommonPackages:   []string{},
+			Usecases:         map[string]Usecase{"state-backend": {Packages: []string{"plan.state_backend_write_deny"}}},
+			ExcludedUsecases: map[string]string{},
+			ExcludedPackages: map[string]string{},
+		}, d)
 	})
 
 	raw := []struct {
@@ -67,7 +76,7 @@ func TestParse(t *testing.T) {
 	}{
 		{"JSON でない", `{`},
 		{"後ろに余分な値を持つ", valid + `{}`},
-		{"最上位のキーが重なる", `{"common_checks": ["a"], "common_checks": ["b"]}`},
+		{"最上位のキーが重なる", strings.Replace(valid, `"common_checks": ["terraform-gates"],`, `"common_checks": ["terraform-gates"], "common_checks": ["kics"],`, 1)},
 		{"対象外の usecase のキーが重なる", strings.Replace(valid, `"dns-zone": "サービス側へ移す"`, `"dns-zone": "サービス側へ移す", "dns-zone": "別の理由"`, 1)},
 	}
 	for _, c := range raw {

@@ -40,6 +40,7 @@ const (
 var (
 	errViolations = xerrors.New("宣言と木が食い違っています")
 	errEmpty      = xerrors.New("突き合わせる対象がありません")
+	errUsage      = xerrors.New("usage: release-checks-lint（引数を受けません）")
 )
 
 func main() {
@@ -63,7 +64,7 @@ func run(args []string, out io.Writer, root string) error {
 		return err
 	}
 	if fset.NArg() > 0 {
-		return xerrors.New("usage: release-checks-lint")
+		return errUsage
 	}
 
 	raw, err := fs.ReadFile(fsys, releasecheckdecl.File)
