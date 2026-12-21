@@ -135,6 +135,40 @@ locals {
     { Sid = "DenyServiceRegistryKeyLockoutBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
   ]
 
+  # 本リポジトリから引き継ぐ既存の資源（deployment-identity/ADR-0003 決定4・7）。所有の tag を持たないので、所有の条件を置かず、
+  # 入力 transfer から組んだ完全な ARN だけに許す。名前は image-registry の公開契約の導出を本リポジトリの token で組む。
+  service_transfer           = local.service_provisioned ? try(var.service.transfer, null) : null
+  service_transfer_names     = local.service_transfer == null ? [] : sort(local.service_transfer.repositories)
+  service_transfer_repo_arns = [for k in local.service_transfer_names : "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/${k}"]
+  service_transfer_push_arns = [for k in local.service_transfer_names : "${local.iam_arn_prefix}:role/${var.name_prefix}-ecr-publish-${k}"]
+  service_transfer_key_arn   = local.service_transfer == null ? "" : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/${local.service_transfer.key_id}"
+  service_transfer_read = [for st in [
+    { Sid = "ReadTransferredRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = local.service_transfer_repo_arns },
+    { Sid = "ReadTransferredKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = local.service_transfer_key_arn },
+    { Sid = "ReadTransferredPushRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.service_transfer_push_arns },
+  ] : st if local.service_transfer != null]
+  # repository の作成・削除・tag、鍵の作成・tag・alias、push の role の作成・削除と managed policy の付け外しは与えない（同 決定4）。
+  service_transfer_manage = [for st in [
+    {
+      Sid      = "ManageTransferredRepositories"
+      Effect   = "Allow"
+      Action   = ["ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy"]
+      Resource = local.service_transfer_repo_arns
+    },
+    { Sid = "ManageTransferredKey", Effect = "Allow", Action = ["kms:EnableKeyRotation", "kms:PutKeyPolicy"], Resource = local.service_transfer_key_arn },
+    {
+      Sid       = "ManageTransferredPushRoles"
+      Effect    = "Allow"
+      Action    = ["iam:DeleteRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
+      Resource  = local.service_transfer_push_arns
+      Condition = { StringEquals = { "iam:PermissionsBoundary" = lookup(local.boundary_policy_arns, "image-registry", "") } }
+    },
+  ] : st if local.service_transfer != null]
+
+  # 引き継いだ env では共有鍵を新設しないので、資源の role から新設用の鍵と alias の文を外す。plan の role の所有の対を持つ鍵の読み取りと、
+  # alias の一覧と lockout の検査の迂回を拒む Deny は残す（deployment-identity/ADR-0003 決定4）。
+  service_registry_new_key_sids = local.service_transfer == null ? [] : ["ReadServiceRegistryKey", "CreateServiceRegistryKey", "TagServiceRegistryKey", "ManageServiceRegistryKey", "CreateServiceRegistryAlias"]
+
   service_contract_read = { Sid = "ReadServiceContractParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.service_contract_parameter_arn }
 
   # 役割ごとの inline policy（deployment-identity/ADR-0003 決定3）。サービス資源（決定4 の image-registry）の権限は、新規の名前の範囲と
@@ -146,7 +180,7 @@ locals {
       { Sid = "ReadServiceState", Effect = "Allow", Action = "s3:GetObject", Resource = local.service_state_objects },
       { Sid = "WriteServicePlanOutput", Effect = "Allow", Action = "s3:PutObject", Resource = ["${local.service_plan_bucket_arn}/branch/*", "${local.service_plan_bucket_arn}/pr/*"] },
       local.service_contract_read,
-    ], local.service_registry_read)
+    ], local.service_registry_read, local.service_transfer_read)
     backend = [
       { Sid = "ListServiceState", Effect = "Allow", Action = "s3:ListBucket", Resource = local.service_state_bucket_arn },
       { Sid = "WriteServiceState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = sort(concat(local.service_state_objects, local.service_lock_objects)) },
@@ -154,7 +188,7 @@ locals {
       { Sid = "WriteServiceApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "${local.service_apply_bucket_arn}/apply/*" },
       local.service_contract_read,
     ]
-    resource = concat(local.service_registry_read, local.service_registry_manage)
+    resource = concat([for st in concat(local.service_registry_read, local.service_registry_manage) : st if !contains(local.service_registry_new_key_sids, st.Sid)], local.service_transfer_read, local.service_transfer_manage)
     unlock = [
       {
         Sid       = "ListServiceLock"
@@ -216,6 +250,23 @@ locals {
       Condition = { StringEquals = local.service_registry_ecr_via, Bool = { "kms:GrantIsForAWSResource" = "true" } }
     },
   ] : []
+  # 引き継いだ鍵は所有の tag を持たないので、ECR 経由の上限を、その鍵の完全な ARN に所有の条件なしで置く（deployment-identity/ADR-0003 決定4）。
+  service_boundary_transfer_key = [for st in [
+    {
+      Effect    = "Allow"
+      Action    = "kms:DescribeKey"
+      Resource  = local.service_transfer_key_arn
+      Condition = { StringEquals = { "kms:ViaService" = "ecr.${data.aws_region.current.region}.amazonaws.com" } }
+    },
+    {
+      Effect    = "Allow"
+      Action    = "kms:CreateGrant"
+      Resource  = local.service_transfer_key_arn
+      Condition = { StringEquals = { "kms:ViaService" = "ecr.${data.aws_region.current.region}.amazonaws.com" }, Bool = { "kms:GrantIsForAWSResource" = "true" } }
+    },
+  ] : st if local.service_transfer != null]
+  # 資源の role の boundary の ECR 経由の鍵の上限は、引き継がない env では所有の対を持つ鍵に、引き継いだ env では引き継いだ鍵に置く（同 決定4）。
+  service_boundary_resource_key = local.service_transfer == null ? local.service_boundary_ecr_key : local.service_boundary_transfer_key
   service_boundary_crypto = { for r, cs in local.service_crypto_scope : r => [for c in cs : {
     Effect   = "Allow"
     Action   = c.actions
@@ -254,7 +305,7 @@ resource "aws_iam_policy" "service_boundary" {
   name = "${var.name_prefix}-ci-service-${each.key}-boundary"
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = concat(local.service_boundary_allow[each.key], lookup(local.service_boundary_crypto, each.key, []), each.key == "resource" ? local.service_boundary_ecr_key : [], local.service_boundary_deny)
+    Statement = concat(local.service_boundary_allow[each.key], lookup(local.service_boundary_crypto, each.key, []), each.key == "resource" ? local.service_boundary_resource_key : [], local.service_boundary_deny)
   })
 
   # 入力の長さで伸びるので、IAM の上限（6,144 文字）を超える文書を plan で止める（deployment-identity/ADR-0201 決定21）。
@@ -262,7 +313,7 @@ resource "aws_iam_policy" "service_boundary" {
     precondition {
       condition = length(jsonencode({
         Version   = "2012-10-17"
-        Statement = concat(local.service_boundary_allow[each.key], lookup(local.service_boundary_crypto, each.key, []), each.key == "resource" ? local.service_boundary_ecr_key : [], local.service_boundary_deny)
+        Statement = concat(local.service_boundary_allow[each.key], lookup(local.service_boundary_crypto, each.key, []), each.key == "resource" ? local.service_boundary_resource_key : [], local.service_boundary_deny)
       })) <= 6144
       error_message = "サービス基盤の CI の boundary ${each.key} の文書が、customer managed policy の上限の 6,144 文字を超えます。"
     }
@@ -312,8 +363,9 @@ resource "aws_ssm_parameter" "service_contract" {
       project           = var.service.registry_project
       repository_prefix = "${local.service_registry_prefix}/"
       push_role_prefix  = local.service_registry_push_prefix
-      key_alias_name    = local.service_registry_alias_name
-      owner_tag         = local.service_registry_owner_tag
+      # 新設を許す共有鍵の alias の完全名。引き継いだ env（版 "3"）では新設を許さないので null（repository-wide/ADR-0605 決定8）。
+      key_alias_name = local.service_transfer == null ? local.service_registry_alias_name : null
+      owner_tag      = local.service_registry_owner_tag
     }
   })
 

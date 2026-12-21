@@ -142,6 +142,12 @@ override_resource {
 }
 
 # 出力の鍵の ID は、出力の鍵の alias の data source から取る。state の鍵と別の値にする。
+# 引き継ぐ共有鍵の alias は、state の鍵と出力の鍵と別の鍵を指す。
+override_data {
+  target = data.aws_kms_alias.image_registry_transfer
+  values = { target_key_id = "7e7e7e7e-12ab-34cd-56ef-1234567890ab" }
+}
+
 override_data {
   target = data.aws_kms_alias.output
   values = { target_key_id = "5678abcd-12ab-34cd-56ef-1234567890ab" }
@@ -409,7 +415,7 @@ run "service_handoff_value" {
       role_arns        = { for r in ["plan", "backend", "resource", "unlock"] : r => "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${r}" }
       state_bucket     = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an"
       state_key_arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
-      contract_version = "2"
+      contract_version = "3"
     })
     error_message = "dev の引き渡しの値が期待と違います。"
   }
@@ -422,6 +428,36 @@ run "service_handoff_value" {
 
 # image-registry の論理名は workload root と同じ字面の local から渡す（deployment-identity/ADR-0201 決定13）。字面の一致（RT301）と、
 # local をそのまま module の引数に渡すこと（RT302）を見る宣言が、この root を名指していることを見る。
+# 引き継ぐ共有鍵の ID は、alias/<project>-<env>-ecr の data source の参照先から service.transfer へ渡る（deployment-identity/ADR-0003 決定7・8）。
+# root の test は module の内側の resource を参照できないので、data source の名前と値を見る。module の文に届くことは、
+# deployment-identity の service.tftest.hcl の service_transfer と、Policy Test の PLAN-SRG-06〜09 が見る。
+run "image_registry_transfer_key_from_alias" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_alias.image_registry_transfer
+    values = { target_key_id = "abcd1234-12ab-34cd-56ef-1234567890ab" }
+  }
+
+  assert {
+    condition     = data.aws_kms_alias.image_registry_transfer.name == "alias/tabp-dev-ecr" && data.aws_kms_alias.image_registry_transfer.target_key_id == "abcd1234-12ab-34cd-56ef-1234567890ab"
+    error_message = "引き継ぐ共有鍵の ID を、alias/tabp-dev-ecr の参照先から読んでいません。"
+  }
+}
+
+# alias の参照先が鍵の ID の形（小文字の UUID）でなければ、data source の postcondition が plan を止める（deployment-identity の入力の
+# 検証も同じ形を拒む。usecases/deployment-identity/tests/validation.tftest.hcl の service_transfer_key_alias）。
+run "image_registry_transfer_key_not_key_id" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_alias.image_registry_transfer
+    values = { target_key_id = "alias/tabp-dev-ecr" }
+  }
+
+  expect_failures = [data.aws_kms_alias.image_registry_transfer]
+}
+
 run "image_registry_repositories_declared" {
   command = plan
 

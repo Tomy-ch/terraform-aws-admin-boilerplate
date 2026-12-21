@@ -51,7 +51,7 @@ image-registry と `modules/kms` に tags の変数を足す形。repository-wid
 - Unit Test: `modules/kms/tests/policy.tftest.hcl` の `roles_via_ecr` が Key Policy の文を見る
 - Unit Test: `tests/naming.tftest.hcl` が、2つの token の repository が同じ鍵の ARN で暗号化され、鍵と alias が1つで、alias が `project` から導かれることを見る
 - Contract Test は、通常の provider と3つの別名を渡す呼び出し、および `project_repositories` を省いたときの既存の出力の形を固定する。provider の割当の検査は、鍵・Key Policy・alias、2種類の token の repository 本体、repository の policy と lifecycle、push の role とその権限の各定義について、子 module への受け渡しを含め、決定4の provider に解決されることを確認する。
-- Policy Test（`plan.image_registry` の PLAN-ECR-13）: grant を許す role の名前の接頭辞を、同じ instance の鍵の alias から取る
+- Policy Test（`plan.image_registry` の PLAN-ECR-13）: grant を許す role の名前の接頭辞を、同じ instance の鍵の alias から取る。引継ぎを宣言した env（deployment-identity/ADR-0003 決定7）では、主体をサービス基盤の資源の role（`<name_prefix>-ci-service-resource`）とする
 - Policy Test（`plan.kms_key_policy`）: Key Policy の委任と Principal の形（`PLAN-KMS-*`）
 - Security: Checkov CKV_AWS_136、KICS 0e32d561、Trivy AVD-AWS-0033
 
