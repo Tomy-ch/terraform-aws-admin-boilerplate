@@ -672,6 +672,67 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		}
 	})
 
+	t.Run("role と StackSet の一覧が明示の空なら、前提も片付けも通る", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["iam list-roles"] = ok(`{"Roles":[]}`)
+		f.responses["cloudformation list-stack-sets --status ACTIVE"] = ok(`{"Summaries":[]}`)
+
+		out, err := spRun(t, f, testProject+"\n", true)
+		require.NoError(t, err)
+		assert.Contains(t, out, "# 片付け: 残り 0\n")
+	})
+
+	t.Run("形の違う Root の ID なら、OU を読まずに止まる", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["organizations list-roots"] = ok(`{"Roots":[{"Id":"root-1"}]}`)
+
+		_, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.NotContains(t, f.ops(), "organizations describe-organizational-unit")
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("permission set の名前は宣言から読む", func(t *testing.T) {
+		t.Parallel()
+
+		renamed := strings.Replace(orAccessTF, `"${var.project}-${replace(each.key, "_", "-")}"`, `"${var.project}-x-${replace(each.key, "_", "-")}"`, 1)
+		require.NotEqual(t, orAccessTF, renamed)
+
+		for name, tc := range map[string]struct {
+			role string
+			want error
+		}{
+			"宣言の名前の role なら通る":    {"AWSReservedSSO_tabp-x-organization-admin_0123", nil},
+			"宣言より前の名前の role は止まる": {spSSORole, errPrecondition},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				f := probeWorld(t)
+				f.responses["sts get-caller-identity"] = ok(`{"Account":"` + spAccount + `","Arn":"arn:aws:sts::` + spAccount + `:assumed-role/` + tc.role + `/owner","UserId":"` + spUserID + `"}`)
+				f.responses["iam get-role --role-name "+tc.role] = ok(`{"Role":{"Arn":"` + spPrincipal + `"}}`)
+
+				o := spOptions(f, testRegion)
+				o.readFile = readFiles(map[string]string{path.Join(testUsecase, accessFile): renamed})
+				p := &probe{o: o, c: testClient(f), name: spName}
+
+				_, _, err := p.preconditions()
+				if tc.want == nil {
+					require.NoError(t, err)
+
+					return
+				}
+
+				require.ErrorIs(t, err, tc.want)
+				assert.Contains(t, err.Error(), "tabp-x-organization-admin")
+			})
+		}
+	})
+
 	t.Run("中断のシグナルを受けたら、打たずに片付けて errInterrupted", func(t *testing.T) {
 		t.Parallel()
 
@@ -1587,6 +1648,29 @@ func Test_probe_cleanup(t *testing.T) {
 
 func Test_probe_waitIdle(t *testing.T) {
 	t.Parallel()
+
+	t.Run("処理中の操作と知らない状態が並べば、待たずにエラー", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["cloudformation list-stack-set-operations --stack-set-name "+spName] = ok(`{"Summaries":[{"Status":"RUNNING"},{"Status":"PAUSED"}]}`)
+
+		p, _ := spProbe(f)
+		p.o.sleep = func(time.Duration) { t.Error("待ってはいけません") }
+
+		require.ErrorIs(t, p.waitIdle(), errAWSResponse)
+		assert.Equal(t, 1, strings.Count(strings.Join(f.joined(), "\n"), "list-stack-set-operations"))
+	})
+
+	t.Run("操作の一覧が明示の空なら、待たずに nil", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["cloudformation list-stack-set-operations --stack-set-name "+spName] = ok(`{"Summaries":[]}`)
+
+		p, _ := spProbe(f)
+		require.NoError(t, p.waitIdle())
+	})
 
 	t.Run("中断のシグナルを受けていても、終わるまで待つ", func(t *testing.T) {
 		t.Parallel()
