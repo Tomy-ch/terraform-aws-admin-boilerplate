@@ -23,7 +23,7 @@
 ### 採用
 
 1. 実行エンジンをTerraformとする。調査時点の最新である 1.16.2 を pin の起点とする。
-2. manifest が pin するのはCLIのversionであり、module が `required_version` で宣言するのは実際に使用する機能から導かれる検証済みの下限とする（ADR-0205 決定8）。両者を同一の値へ固定しない。CLIを更新するたびに全moduleの下限が上がる構造を作らない。
+2. manifest が pin するのはCLIのversionであり、module が `required_version` で宣言するのは実際に使用する機能から導かれる下限とする（ADR-0205 決定8）。両者を同一の値へ固定しない。CLIを更新するたびに全moduleの下限が上がる構造を作らない。
 
 ### 採らない理由
 

@@ -119,9 +119,14 @@ func newRepo(t *testing.T, mise, dockerfile, gomod string, hostTools ...string) 
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "docker", "tools", "node"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "docker", "tools", "node", "package.json"), []byte(soundPackageJSON), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "docker", "tools", "node", "pnpm-workspace.yaml"), []byte(soundWorkspace), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "conftest", "hcl", "layer"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "conftest", "hcl", "layer", "decl.json"), []byte(soundLayerDecl), 0o600))
 
 	return root
 }
+
+// soundLayerDecl は、soundMise の terraform の版を pin に持つ層の検査の宣言。
+const soundLayerDecl = "{\n  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}\n}\n"
 
 // miseWithout は soundMise から [tools] の宣言を1つだけ落とした内容を返します。
 //
@@ -249,6 +254,21 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
 			assert.Equal(t, driftedHostTools, readAt(t, root, ".makefiles", "host-tools.mk"))
 			assert.Contains(t, out.String(), "host-tools.mk")
+		})
+
+		t.Run("check は層の検査の terraform の pin のずれをファイルの名前を挙げて報告し、apply が揃える", func(t *testing.T) {
+			t.Parallel()
+			root := newRepo(t, soundMise, soundDockerfile, soundGoMod)
+			drifted := strings.Replace(soundLayerDecl, `"1.16.2"`, `"1.15.0"`, 1)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "conftest", "hcl", "layer", "decl.json"), []byte(drifted), 0o600))
+			var out bytes.Buffer
+
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
+			assert.Contains(t, out.String(), "decl.json")
+			assert.Equal(t, drifted, readAt(t, root, "conftest", "hcl", "layer", "decl.json"))
+
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
+			assert.Equal(t, soundLayerDecl, readAt(t, root, "conftest", "hcl", "layer", "decl.json"))
 		})
 
 		t.Run("apply は host-tools.mk の版も揃える", func(t *testing.T) {
@@ -469,6 +489,10 @@ func Test_run(t *testing.T) {
 			"除外の一覧の見出しが無い":                {[]string{"docker", "tools", "node", "pnpm-workspace.yaml"}, [2]string{"minimumReleaseAgeExclude:\n", ""}},
 			"package.json の依存の書式が違う":      {[]string{"docker", "tools", "node", "package.json"}, [2]string{`"markdownlint-cli2": "`, `"markdownlint-cli2" : "`}},
 			"host-tools.mk の pnpm の導入が無い": {[]string{".makefiles", "host-tools.mk"}, [2]string{"\t@mise install \"aqua:pnpm/pnpm@12.17.0\"\n", ""}},
+			"層の検査の宣言に pin が無い":            {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n", ""}},
+			"層の検査の pin が最上位でない":           {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.16.2\"\n  }"}},
+			"層の検査の pin が2つの空白の入れ子にだけ在る":   {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n  \"terraform_pin\": \"1.16.2\"\n  }"}},
+			"層の検査の pin が最上位と入れ子の2つに在る":    {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.15.0\"\n  }"}},
 			"node イメージの FROM が1件しか無い":     {[]string{"docker", "tools", "Dockerfile"}, [2]string{"FROM node:24.21.0-alpine@sha256:bbb AS node_tools_builder\n", ""}},
 		} {
 			t.Run(name+"なら errShape で落とし、何も書かない", func(t *testing.T) {
@@ -1205,21 +1229,60 @@ func Test_rules(t *testing.T) {
 				got[r.label] = target{file: r.file, version: r.version, count: r.count}
 			}
 			assert.Equal(t, map[string]target{
-				"golang イメージ":      {file: "docker/tools/Dockerfile", version: "1", count: 2},
-				"node イメージ":        {file: "docker/tools/Dockerfile", version: "2", count: 2},
-				"go ディレクティブ":       {file: "scripts/go.mod", version: "1", count: 1},
-				"terraform の導入":    {file: ".makefiles/host-tools.mk", version: "3", count: 1},
-				"AWS CLI の導入":      {file: ".makefiles/host-tools.mk", version: "4", count: 1},
-				"pnpm の導入":         {file: ".makefiles/host-tools.mk", version: "7", count: 1},
-				"go の照合値":          {file: "docker/tools/Dockerfile", version: "1", count: 1},
-				"node の照合値":        {file: "docker/tools/Dockerfile", version: "2", count: 1},
-				"markdownlint の導入": {file: "docker/tools/node/package.json", version: "5", count: 1},
-				"commitlint の導入":   {file: "docker/tools/node/package.json", version: "6", count: 1},
-				"pnpm の供給網の窓":      {file: "docker/tools/node/pnpm-workspace.yaml", version: "10080", count: 1},
-				"pnpm の窓の除外":       {file: "docker/tools/node/pnpm-workspace.yaml", count: 1},
+				"golang イメージ":           {file: "docker/tools/Dockerfile", version: "1", count: 2},
+				"node イメージ":             {file: "docker/tools/Dockerfile", version: "2", count: 2},
+				"go ディレクティブ":            {file: "scripts/go.mod", version: "1", count: 1},
+				"terraform の導入":         {file: ".makefiles/host-tools.mk", version: "3", count: 1},
+				"AWS CLI の導入":           {file: ".makefiles/host-tools.mk", version: "4", count: 1},
+				"pnpm の導入":              {file: ".makefiles/host-tools.mk", version: "7", count: 1},
+				"層の検査の terraform の pin": {file: "conftest/hcl/layer/decl.json", version: "3", count: 1},
+				"go の照合値":               {file: "docker/tools/Dockerfile", version: "1", count: 1},
+				"node の照合値":             {file: "docker/tools/Dockerfile", version: "2", count: 1},
+				"markdownlint の導入":      {file: "docker/tools/node/package.json", version: "5", count: 1},
+				"commitlint の導入":        {file: "docker/tools/node/package.json", version: "6", count: 1},
+				"pnpm の供給網の窓":           {file: "docker/tools/node/pnpm-workspace.yaml", version: "10080", count: 1},
+				"pnpm の窓の除外":            {file: "docker/tools/node/pnpm-workspace.yaml", count: 1},
 			}, got)
 		})
 	})
+}
+
+func Test_checkLayerPin(t *testing.T) {
+	t.Parallel()
+
+	write := func(t *testing.T, content string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "decl.json")
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		return p
+	}
+
+	require.NoError(t, checkLayerPin(write(t, soundLayerDecl)))
+	for name, content := range map[string]string{
+		"JSON でない":      "{",
+		"最上位に無い":        "{\n  \"layer_decl\": {\n  \"terraform_pin\": \"1.16.2\"\n  }\n}\n",
+		"最上位が文字列でない":    "{\n  \"terraform_pin\": 1\n}\n",
+		"最上位と入れ子の2つに在る": "{\n  \"terraform_pin\": \"1.16.2\",\n  \"x\": {\n    \"terraform_pin\": \"1.15.0\"\n  }\n}\n",
+	} {
+		require.ErrorIs(t, checkLayerPin(write(t, content)), errShape, name)
+	}
+	require.ErrorIs(t, checkLayerPin(filepath.Join(t.TempDir(), "none")), os.ErrNotExist)
+}
+
+func Test_topLevelJSONRe(t *testing.T) {
+	t.Parallel()
+
+	re := topLevelJSONRe("terraform_pin")
+
+	assert.Equal(t, [][]string{{"  \"terraform_pin\": \"1.17.2\"", "  \"terraform_pin\": \"", "\""}},
+		re.FindAllStringSubmatch("{\n  \"terraform_pin\": \"1.17.2\",\n  \"x\": {}\n}\n", -1))
+	for name, in := range map[string]string{
+		"入れ子の同じ key":  "{\n  \"x\": {\n    \"terraform_pin\": \"1.17.2\"\n  }\n}\n",
+		"コロンの前の空白が違う": "{\n  \"terraform_pin\" : \"1.17.2\"\n}\n",
+		"コロンの後の空白が無い": "{\n  \"terraform_pin\":\"1.17.2\"\n}\n",
+	} {
+		assert.Empty(t, re.FindAllString(in, -1), name)
+	}
 }
 
 func Test_plan(t *testing.T) {
