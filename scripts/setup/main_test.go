@@ -54,15 +54,18 @@ func Test_entries(t *testing.T) {
 		t.Parallel()
 
 		want := map[string][]string{
-			"member-emails":                              {"ssm put-parameter"},
-			"member-emails-check":                        nil,
-			"member-email-update":                        {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
-			"account-quota-check":                        nil,
-			"member-accounts-check":                      nil,
-			"stacksets-access":                           {"cloudformation activate-organizations-access"},
-			"stacksets-access-check":                     nil,
-			"stack-instances-check":                      nil,
-			"stack-instance-region-probe":                stackInstanceProbeWrites,
+			"member-emails":          {"ssm put-parameter"},
+			"member-emails-check":    nil,
+			"member-email-update":    {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
+			"account-quota-check":    nil,
+			"member-accounts-check":  nil,
+			"stacksets-access":       {"cloudformation activate-organizations-access"},
+			"stacksets-access-check": nil,
+			"stack-instances-check":  nil,
+			"stack-instance-region-probe": {
+				"cloudformation create-stack-set", "iam create-role", "iam put-role-policy", "sts assume-role",
+				"cloudformation update-stack-instances", "cloudformation delete-stack-set", "iam delete-role-policy", "iam delete-role",
+			},
 			"service-access":                             {"organizations enable-aws-service-access"},
 			"service-access-check":                       nil,
 			"ram-sharing":                                {"ram enable-sharing-with-aws-organization"},

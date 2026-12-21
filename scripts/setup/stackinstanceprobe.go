@@ -438,8 +438,8 @@ func (p *probe) absentOU() error {
 		return err
 	}
 
-	if len(roots.Roots) != 1 {
-		return xerrors.Wrap(errAWSResponse, "組織の Root がちょうど1つではありません")
+	if len(roots.Roots) != 1 || !rootIDPattern.MatchString(roots.Roots[0].ID) {
+		return xerrors.Wrap(errAWSResponse, "組織の Root の ID をちょうど1つ読めません")
 	}
 
 	p.ou = probeOU(roots.Roots[0].ID, p.o.now())
@@ -456,10 +456,11 @@ func (p *probe) absentOU() error {
 	}
 }
 
-// leftovers は、名前が接頭辞で始まる role（path を問わない）と ACTIVE の StackSet。
+// leftovers は、名前が接頭辞で始まる role（path を問わない）と ACTIVE の StackSet。一覧の欄が欠けた応答と、名前の無い
+// 項目は読めないものとする（欠けた一覧を「残りなし」と読まない）。
 func (p *probe) leftovers() ([]string, error) {
 	var roles struct {
-		Roles []struct {
+		Roles *[]struct {
 			RoleName string `json:"RoleName"`
 		} `json:"Roles"`
 	}
@@ -469,7 +470,7 @@ func (p *probe) leftovers() ([]string, error) {
 	}
 
 	var sets struct {
-		Summaries []struct {
+		Summaries *[]struct {
 			StackSetName string `json:"StackSetName"`
 		} `json:"Summaries"`
 	}
@@ -478,17 +479,29 @@ func (p *probe) leftovers() ([]string, error) {
 		return nil, err
 	}
 
+	if roles.Roles == nil || sets.Summaries == nil {
+		return nil, xerrors.Wrap(errAWSResponse, "role か StackSet の一覧の欄がありません")
+	}
+
 	var names []string
 
-	for _, r := range roles.Roles {
+	for _, r := range *roles.Roles {
+		if r.RoleName == "" {
+			return nil, xerrors.Wrap(errAWSResponse, "名前の無い role が一覧に在ります")
+		}
+
 		if strings.HasPrefix(r.RoleName, probePrefix) {
 			names = append(names, "role "+r.RoleName)
 		}
 	}
 
-	for _, s := range sets.Summaries {
-		if strings.HasPrefix(s.StackSetName, probePrefix) {
-			names = append(names, "StackSet "+s.StackSetName)
+	for _, st := range *sets.Summaries {
+		if st.StackSetName == "" {
+			return nil, xerrors.Wrap(errAWSResponse, "名前の無い StackSet が一覧に在ります")
+		}
+
+		if strings.HasPrefix(st.StackSetName, probePrefix) {
+			names = append(names, "StackSet "+st.StackSetName)
 		}
 	}
 
@@ -950,7 +963,7 @@ func (p *probe) remove(operation string, args ...string) error {
 func (p *probe) waitIdle() error {
 	for range operationTries {
 		var ops struct {
-			Summaries []struct {
+			Summaries *[]struct {
 				Status string `json:"Status"`
 			} `json:"Summaries"`
 		}
@@ -964,16 +977,22 @@ func (p *probe) waitIdle() error {
 			return err
 		}
 
-		if b := bytes.TrimSpace(r.stdout); len(b) == 0 || b[0] != '{' || json.Unmarshal(b, &ops) != nil {
+		if b := bytes.TrimSpace(r.stdout); len(b) == 0 || b[0] != '{' || json.Unmarshal(b, &ops) != nil || ops.Summaries == nil {
 			return xerrors.Wrap(errAWSResponse, "aws cloudformation list-stack-set-operations: 応答を読めません")
 		}
 
-		if !slices.ContainsFunc(ops.Summaries, func(s struct {
-			Status string `json:"Status"`
-		},
-		) bool {
-			return slices.Contains(busy, s.Status)
-		}) {
+		idle := true
+
+		for _, op := range *ops.Summaries {
+			switch {
+			case slices.Contains(busy, op.Status):
+				idle = false
+			case !slices.Contains(terminalStates, op.Status):
+				return xerrors.Wrap(errAWSResponse, "aws cloudformation list-stack-set-operations: 操作の状態を読めません")
+			}
+		}
+
+		if idle {
 			return nil
 		}
 
