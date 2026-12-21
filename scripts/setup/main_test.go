@@ -59,6 +59,7 @@ func Test_entries(t *testing.T) {
 			"member-email-update":    {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
 			"account-quota-check":    nil,
 			"member-accounts-check":  nil,
+			"account-ids-restore":    {"ssm put-parameter"},
 			"stacksets-access":       {"cloudformation activate-organizations-access"},
 			"stacksets-access-check": nil,
 			"stack-instances-check":  nil,
@@ -217,6 +218,12 @@ func Test_entries(t *testing.T) {
 		"member-accounts-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return memberAccountsWorld(t, securityAccount+","+logArchive, allAccountsJSON)
 		}, "", underSecurityKey},
+		"account-ids-restore": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
+			f := restoreWorld(t, securityAccount+","+logArchive)
+			maps.Copy(f.responses, managementWorld("111111111111", "111111111111"))
+
+			return f
+		}, "tabp\n", restorePut},
 		"stacksets-access": {nil, func(t *testing.T) *fakeAWS {
 			f := stackSetsWorld(t, "DISABLED", "ENABLED", false, true)
 			maps.Copy(f.responses, managementWorld("111111111111", "111111111111"))

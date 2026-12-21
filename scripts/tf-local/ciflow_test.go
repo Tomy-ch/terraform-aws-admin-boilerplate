@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/bootstrapclose"
@@ -2303,6 +2304,76 @@ func Test_ciRunApply(t *testing.T) {
 		code, err := ciRunApply(ciState{Dir: t.TempDir(), Out: fileWith(t, "")}, deps{tool: shTool(`exit 1`)}, time.Minute)
 		require.NoError(t, err)
 		assert.Equal(t, 1, code)
+	})
+}
+
+func Test_waitWithLimit(t *testing.T) {
+	t.Parallel()
+
+	errExit := errors.New("exit 1")
+
+	t.Run("割り込みで終わった wait が、届けた結果を返す前に戻っても、結果を待って届けたと読む", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			waitCh, entered, release := make(chan error), make(chan struct{}), make(chan struct{})
+			interrupt := func() error {
+				close(entered)
+				<-release
+				return nil
+			}
+			type result struct {
+				interrupted bool
+				err         error
+			}
+			res := make(chan result, 1)
+			go func() {
+				i, err := waitWithLimit(func() error { return <-waitCh }, time.Second, interrupt)
+				res <- result{i, err}
+			}()
+			<-entered
+			waitCh <- errExit
+			synctest.Wait()
+			select {
+			case r := <-res:
+				t.Fatalf("interrupt の結果を待たずに返った: %+v", r)
+			default:
+			}
+			close(release)
+			r := <-res
+			assert.True(t, r.interrupted)
+			require.ErrorIs(t, r.err, errExit)
+		})
+	})
+
+	t.Run("期限の内に終われば割り込まない", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			interrupted, err := waitWithLimit(func() error { return errExit }, time.Minute, func() error { calls++; return nil })
+			// 偽の時計を期限の先まで進め、止めた timer が後から割り込まないことも見る。
+			time.Sleep(2 * time.Minute)
+			synctest.Wait()
+			assert.False(t, interrupted)
+			assert.Zero(t, calls)
+			require.ErrorIs(t, err, errExit)
+		})
+	})
+
+	t.Run("割り込みを届けられなければ、届けたと読まない", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			waitCh := make(chan error)
+			calls := 0
+			interrupt := func() error {
+				calls++
+				waitCh <- nil
+				return os.ErrProcessDone
+			}
+			interrupted, err := waitWithLimit(func() error { return <-waitCh }, time.Second, interrupt)
+			assert.Equal(t, 1, calls)
+			assert.False(t, interrupted)
+			require.NoError(t, err)
+		})
 	})
 }
 
