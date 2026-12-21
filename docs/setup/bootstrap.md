@@ -116,6 +116,8 @@
 | AWS CLI | 2.32.0 以上 |
 | Terraform | 1.15.0 以上 |
 
+Terraform の 1.15.0 は、S3 backend が `aws login` の資格情報を読める版である。env の identity root と workload root の `required_version` の下限 `>= 1.15.0` は、この条件を root の実行の前提として持つ（[ADR-0205](../adr/0205-module-dependency-policy.md) 決定8）。
+
 1. `aws --version` と `terraform version` で上表を満たすことを確かめる
 2. `env | grep AWS_` で `AWS_ACCESS_KEY_ID` と `AWS_SECRET_ACCESS_KEY` が設定されていないことを確かめる（設定されていると `AWS_PROFILE` より優先される）
 3. `make aws-login` を実行し、リージョンに `ap-northeast-1` を入力する

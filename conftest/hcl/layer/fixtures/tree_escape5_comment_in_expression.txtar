@@ -2,6 +2,10 @@
 module "u" {
   source = "../../usecases/u"
 }
+-- env/dev/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- modules/a/main.tf --
 resource "aws_s3_bucket" "this" {}
 
@@ -12,7 +16,15 @@ resource "aws_s3_bucket_policy" "this" {
 run "ok" {
   command = plan
 }
+-- modules/a/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- usecases/u/main.tf --
 module "a" {
   source = "../../modules/a"
+}
+-- usecases/u/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
 }

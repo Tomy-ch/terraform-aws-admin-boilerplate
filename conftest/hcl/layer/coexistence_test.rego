@@ -34,6 +34,7 @@ cox_denies_with(doc, d, sch) := result if {
 		with data.hcl_parsed_files as parsed_of(doc)
 		with data.hcl_block_counts as counts_of(doc)
 		with data.layer_schema as sch
+		with data.terraform_pin as fixture_pin
 }
 
 cox_denies(doc) := cox_denies_with(doc, cox_decl, cox_schema)

@@ -17,10 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/egressdecl"
+	"terraform-aws-boilerplate/scripts/lib/egressgate"
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/gittree"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -35,25 +34,7 @@ const mergeConflict = 1
 // git archive が失敗する。
 var treePaths = []string{egressdecl.File, ".github/workflows", cientry.Makefile, "env", "usecases", "modules"}
 
-// 受付の配線（基準の木が、この受付を起動する形か）。step のキーと env の形は scripts/required-check-lint/order.go の prd の受付と同じ。
-const (
-	gateJobPrefix = "deploy-source-check-"
-	sourceRun     = "make deploy-source-check RUNNER_MODE=host"
-	egressRun     = "make promotion-egress-gate RUNNER_MODE=host"
-)
-
-// gateStepKeys は受付の step に置いてよいキー、gateEnv はその env に要る値。
-var (
-	gateStepKeys = []string{"name", "id", "env", "run"}
-	//nolint:gosec // G101 の誤検知。受付の step の env の名前と式の字面であって、資格情報そのものではない。
-	gateEnv = map[string]string{
-		"GH_TOKEN":  "${{ github.token }}",
-		"BASE_REF":  "${{ github.base_ref }}",
-		"HEAD_SHA":  "${{ github.event.pull_request.head.sha }}",
-		"PR_NUMBER": "${{ github.event.pull_request.number }}",
-	}
-	treeSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
-)
+var treeSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 var (
 	errTree     = xerrors.New("木を取り出せません")
@@ -319,11 +300,10 @@ func requiredHosts(d *egressdecl.Decl, dir, root string) ([]string, error) {
 	return out, nil
 }
 
-// wiredGate は、木の deploy-gate-<env>.yaml の deploy-source-check-<env> が、この受付を起動する形かを返します。job が if:・
-// continue-on-error:・needs: のどれも持たず（needs: の job が skip されると、この job も skip されて required を満たす）、出所の検査の step の後に、受付の入口だけを実行する step がちょうど1つ在り、その step が決まった
-// キーと env だけを持つときに真。workflow が無い、job が無い、形が違うは偽（両 root の成功を要る側へ倒す）。読めない YAML は失敗。
+// wiredGate は、木の deploy-gate-<env>.yaml の出所の検査の job が、この受付を起動する形（lib/egressgate の述語）かを
+// 返します。workflow が無いか形が違えば偽（両 root の成功を要る側へ倒す）、読めない YAML は失敗。
 func wiredGate(dir, env string) (bool, error) {
-	file := filepath.Join(dir, ".github", "workflows", "deploy-gate-"+env+".yaml")
+	file := filepath.Join(dir, ".github", "workflows", egressgate.File(env))
 	data, err := os.ReadFile(file) //nolint:gosec // 取り出した木の中の、宣言の env から組んだ名前
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -331,67 +311,9 @@ func wiredGate(dir, env string) (bool, error) {
 	if err != nil {
 		return false, xerrors.Wrap(errRead, err.Error())
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return false, xerrors.Wrapf(errRead, "%s: %v", filepath.Base(file), err)
+	findings, err := egressgate.Read(data, env)
+	if err != nil {
+		return false, xerrors.Join(xerrors.Wrap(errRead, filepath.Base(file)), err)
 	}
-	if len(doc.Content) != 1 {
-		return false, nil
-	}
-	job := lookup(lookup(doc.Content[0], "jobs"), gateJobPrefix+env)
-	if job == nil || job.Kind != yaml.MappingNode || lookup(job, "if") != nil || lookup(job, "continue-on-error") != nil || lookup(job, "needs") != nil {
-		return false, nil
-	}
-	steps := lookup(job, "steps")
-	if steps == nil || steps.Kind != yaml.SequenceNode {
-		return false, nil
-	}
-	source, gates, ok := false, 0, false
-	for _, st := range steps.Content {
-		r := lookup(st, "run")
-		if r == nil || r.Kind != yaml.ScalarNode {
-			continue
-		}
-		switch strings.TrimSpace(r.Value) {
-		case sourceRun:
-			source = true
-		case egressRun:
-			gates++
-			ok = source && gateStepShape(st)
-		}
-	}
-	return gates == 1 && ok, nil
-}
-
-// gateStepShape は、受付の step が決まったキーだけを持ち、env が決まった名前と値だけを持つかを返します。
-func gateStepShape(st *yaml.Node) bool {
-	for i := 0; i+1 < len(st.Content); i += 2 {
-		if !slices.Contains(gateStepKeys, st.Content[i].Value) {
-			return false
-		}
-	}
-	env := lookup(st, "env")
-	if env == nil || env.Kind != yaml.MappingNode || len(env.Content) != 2*len(gateEnv) {
-		return false
-	}
-	for i := 0; i+1 < len(env.Content); i += 2 {
-		k, v := env.Content[i], env.Content[i+1]
-		if want, ok := gateEnv[k.Value]; !ok || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != want {
-			return false
-		}
-	}
-	return true
-}
-
-// lookup は、mapping の node から key の値を返します。node が mapping でないか key が無ければ nil。
-func lookup(node *yaml.Node, key string) *yaml.Node {
-	if node == nil || node.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == key {
-			return node.Content[i+1]
-		}
-	}
-	return nil
+	return len(findings) == 0, nil
 }
