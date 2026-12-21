@@ -399,6 +399,62 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		assert.Contains(t, out, "# 片付け: 残り 0\n")
 	})
 
+	t.Run("role の作成の応答を受け取れず、読み直しの間に見えなければ errProbeCleanup で名前を出す", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses[spCreateRole("a")] = fail(t, "Read timeout on endpoint URL")
+
+		out, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errProbeCleanup)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, out, "# 片付け: ❌ 作られたかが分からない資源が、読み直しの間に見えませんでした: role "+spName+"-a（")
+		assert.Equal(t, cleanupTries+1, strings.Count(strings.Join(f.joined(), "\n"), "iam list-roles"))
+	})
+
+	t.Run("role の作成の応答を受け取れなくても、読み直しで見えて消せれば片付けは済む", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses[spCreateRole("a")] = fail(t, "Read timeout on endpoint URL")
+		f.seq = map[string][]awsResult{"iam list-roles": {ok(`{"Roles":[]}`), ok(`{"Roles":[]}`), ok(`{"Roles":[{"RoleName":"` + spName + `-a"}]}`), ok(`{"Roles":[]}`)}}
+
+		out, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errAWSFailed)
+		require.NotErrorIs(t, err, errProbeCleanup)
+		assert.Contains(t, out, "# 片付け: 残り 0\n")
+		assert.Equal(t, 2, strings.Count(strings.Join(f.writes(), "\n"), "iam delete-role --role-name "+spName+"-a"))
+	})
+
+	t.Run("AWS が role の作成を拒めば、同じ名前の role が一覧に在っても消さない", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses[spCreateRole("a")] = fail(t, "An error occurred (EntityAlreadyExists) when calling the CreateRole operation: x")
+		f.responses["iam list-roles"] = ok(`{"Roles":[{"RoleName":"` + spName + `-a"}]}`)
+		f.seq = map[string][]awsResult{"iam list-roles": {ok(`{"Roles":[]}`)}}
+
+		_, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errAWSFailed)
+		require.NotErrorIs(t, err, errProbeCleanup)
+		assert.NotContains(t, f.writes(), "iam delete-role --role-name "+spName+"-a")
+	})
+
+	t.Run("途中の aws の失敗は、判定の表を出したうえで終了コード2", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses[spRequest("a", testRegion)] = ok(`{"OperationId":"op-1"}`)
+		f.responses["cloudformation describe-stack-set-operation --stack-set-name "+spName+" --operation-id op-1"] =
+			fail(t, "An error occurred (Throttling) when calling the DescribeStackSetOperation operation: x")
+
+		out, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errAWSFailed)
+		require.NotErrorIs(t, err, errNG)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, out, "❌ A（条件なしで許す） は途中で止まりました")
+	})
+
 	t.Run("中断のシグナルを受けたら、打たずに片付けて errInterrupted", func(t *testing.T) {
 		t.Parallel()
 
@@ -1029,7 +1085,7 @@ func Test_probe_run(t *testing.T) {
 		p, _ := spProbe(f)
 		require.ErrorIs(t, p.run(spPrincipal, spUserID), errAWSFailed)
 		assert.False(t, p.stackSet)
-		assert.False(t, p.uncertain)
+		assert.Empty(t, p.uncertain)
 		assert.Empty(t, p.created)
 		assert.Equal(t, []string{spCreateStackSet}, f.writes())
 	})
@@ -1043,7 +1099,7 @@ func Test_probe_run(t *testing.T) {
 		p, _ := spProbe(f)
 		require.ErrorIs(t, p.run(spPrincipal, spUserID), errAWSFailed)
 		assert.True(t, p.stackSet)
-		assert.True(t, p.uncertain)
+		assert.Equal(t, map[string]bool{"StackSet " + spName: true}, p.uncertain)
 	})
 
 	t.Run("AWS が role の作成を拒めば、その role を片付けの対象から外す", func(t *testing.T) {
@@ -1317,7 +1373,7 @@ func Test_probe_waitIdle(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.responses["cloudformation list-stack-set-operations --stack-set-name "+spName] = ok(`x`)
+		f.responses["cloudformation list-stack-set-operations --stack-set-name "+spName] = ok(`null`)
 
 		p, _ := spProbe(f)
 		require.ErrorIs(t, p.waitIdle(), errAWSResponse)
@@ -1360,25 +1416,27 @@ func Test_probe_settle(t *testing.T) {
 		t.Parallel()
 
 		p, _ := spProbe(probeWorld(t))
-		assert.False(t, p.settle(awsResult{stderr: "An error occurred (EntityAlreadyExists) when calling the CreateRole operation: x"}, "CreateRole"))
-		assert.False(t, p.uncertain)
+		assert.False(t, p.settle(awsResult{stderr: "An error occurred (EntityAlreadyExists) when calling the CreateRole operation: x"}, "CreateRole", "role x"))
+		assert.Empty(t, p.uncertain)
 
-		assert.True(t, p.settle(awsResult{stderr: "Read timeout"}, "CreateRole"))
-		assert.True(t, p.uncertain)
+		assert.True(t, p.settle(awsResult{stderr: "Read timeout"}, "CreateRole", "role x"))
+		assert.Equal(t, map[string]bool{"role x": true}, p.uncertain)
 	})
 }
 
 func Test_probe_ownLeftovers(t *testing.T) {
 	t.Parallel()
 
-	t.Run("この起動の名前の role と StackSet だけを返す", func(t *testing.T) {
+	t.Run("この起動が作った role と StackSet だけを返し、作成を拒まれた名前は返さない", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.responses["iam list-roles"] = ok(`{"Roles":[{"RoleName":"` + spName + `-t"},{"RoleName":"g559pother-t"}]}`)
+		f.responses["iam list-roles"] = ok(`{"Roles":[{"RoleName":"` + spName + `-t"},{"RoleName":"` + spName + `-a"},{"RoleName":"g559pother-t"}]}`)
 		f.responses["cloudformation list-stack-sets --status ACTIVE"] = ok(`{"Summaries":[{"StackSetName":"` + spName + `"},{"StackSetName":"g559pother"}]}`)
 
 		p, _ := spProbe(f)
+		p.stackSet = true
+		p.created = []probeRole{{suffix: "t"}}
 		names, err := p.ownLeftovers()
 		require.NoError(t, err)
 		assert.Equal(t, []string{"role " + spName + "-t", "StackSet " + spName}, names)

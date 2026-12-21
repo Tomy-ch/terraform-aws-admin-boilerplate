@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -55,8 +56,9 @@ var (
 	resourcePattern    = regexp.MustCompile(`on resource: (\S+)`)
 	probeIDPatterns    = []*regexp.Regexp{regexp.MustCompile(`\bou-[a-z0-9]{4,32}-[a-z0-9]{8,32}\b`), regexp.MustCompile(`\br-[a-z0-9]{4,32}\b`), regexp.MustCompile(`\bo-[a-z0-9]{10,32}\b`)}
 	probeIDReplacement = []string{"<ou>", "<root>", "<org>"}
-	// passCodes は、UpdateStackInstances の認可を通った後の検証の失敗を示す error code（API Reference の Errors と、共通の ValidationError）。
-	passCodes      = []string{"ValidationError", "StackInstanceNotFoundException", "InvalidOperationException"}
+	// passCodes は、UpdateStackInstances の認可を通った後の検証の失敗を示す error code。要求の検証は主体に依らないので、同じ形の
+	// 要求で D0 が AccessDenied を受けていれば（対照）、これらの code は認可の後に返ったものである。
+	passCodes      = []string{"ValidationError", "StackInstanceNotFoundException"}
 	busy           = []string{"RUNNING", "QUEUED", "STOPPING"}
 	terminalStates = []string{"SUCCEEDED", "FAILED", "STOPPED"}
 	// goneCodes は、片付けの削除で「既に無い」を示す error code。作成の応答を受け取る前に止まった資源も消しに行くため。
@@ -124,8 +126,8 @@ type probe struct {
 	ou        string
 	sigs      chan os.Signal
 	stackSet  bool
-	// uncertain は、作成の要求の応答を受け取れず、作られたかが分からない資源があること。
-	uncertain bool
+	// uncertain は、作成の要求の応答を受け取れず、作られたかが分からない資源（"role <名前>" か "StackSet <名前>"）。
+	uncertain map[string]bool
 	roles     []probeRole
 	created   []probeRole
 }
@@ -521,7 +523,7 @@ func (p *probe) run(principal, userID string) error {
 
 	if r, err := p.c.call("", "cloudformation", "create-stack-set", "--stack-set-name", p.name, "--template-body", probeTemplate,
 		"--permission-model", "SERVICE_MANAGED", "--auto-deployment", "Enabled=false", "--capabilities", "CAPABILITY_IAM"); err != nil {
-		p.stackSet = p.settle(r, "CreateStackSet")
+		p.stackSet = p.settle(r, "CreateStackSet", "StackSet "+p.name)
 
 		return err
 	}
@@ -536,7 +538,7 @@ func (p *probe) run(principal, userID string) error {
 		p.created = append(p.created, probeRole{suffix: r.suffix, policy: r.policy})
 
 		if res, err := p.c.call("", "iam", "create-role", "--role-name", p.roleName(r), "--path", probePath, "--assume-role-policy-document", trust); err != nil {
-			if !p.settle(res, "CreateRole") {
+			if !p.settle(res, "CreateRole", "role "+p.roleName(r)) {
 				p.created = p.created[:len(p.created)-1]
 			}
 
@@ -544,9 +546,7 @@ func (p *probe) run(principal, userID string) error {
 		}
 
 		if r.policy != "" {
-			if res, err := p.c.call("", "iam", "put-role-policy", "--role-name", p.roleName(r), "--policy-name", probePolicyName, "--policy-document", r.policy); err != nil {
-				p.settle(res, "PutRolePolicy")
-
+			if err := p.c.write("iam", "put-role-policy", "--role-name", p.roleName(r), "--policy-name", probePolicyName, "--policy-document", r.policy); err != nil {
 				return err
 			}
 		}
@@ -584,17 +584,28 @@ func (p *probe) run(principal, userID string) error {
 		stop = p.interrupted()
 	}
 
-	return xerrors.Join(stop, p.verdict(results, stop))
+	if stop != nil {
+		// 判定の表は出すが、終了の結果は止まった理由にする（aws の失敗を確認の NG の終了コードに変えない）。
+		_ = p.verdict(results, stop)
+
+		return stop
+	}
+
+	return p.verdict(results, nil)
 }
 
 // settle は、作成の要求の失敗の応答から、資源が作られうるかを返す。error code の在る応答は AWS が拒んだもので、作られない。
 // 応答の無い失敗は作られたかが分からないので、片付けで待って読み直す。
-func (p *probe) settle(r awsResult, operation string) bool {
+func (p *probe) settle(r awsResult, operation, key string) bool {
 	if errorCode(r.stderr, operation) != "" {
 		return false
 	}
 
-	p.uncertain = true
+	if p.uncertain == nil {
+		p.uncertain = map[string]bool{}
+	}
+
+	p.uncertain[key] = true
 
 	return true
 }
@@ -816,8 +827,10 @@ func (p *probe) cleanup() error {
 	}
 
 	names, err := p.ownLeftovers()
-	for i := 1; i < cleanupTries && err == nil && (len(names) > 0 || p.uncertain); i++ {
+	for i := 1; i < cleanupTries && err == nil && (len(names) > 0 || len(p.uncertain) > 0); i++ {
 		for _, n := range names {
+			delete(p.uncertain, n)
+
 			if kind, name, _ := strings.Cut(n, " "); kind == "role" {
 				p.deleteRole(name, failed)
 			} else {
@@ -840,27 +853,38 @@ func (p *probe) cleanup() error {
 		fmt.Fprintf(p.w, "# 片付け: ❌ 残り %d: %s\n", len(names), strings.Join(names, "・"))
 	case len(errs) > 0:
 		fmt.Fprintln(p.w, "# 片付け: ❌ 削除に失敗した操作があります（残りは 0 と読めました）")
+	case len(p.uncertain) > 0:
+		fmt.Fprintf(p.w, "# 片付け: ❌ 作られたかが分からない資源が、読み直しの間に見えませんでした: %s（後でもう一度読み、在れば消してください）\n",
+			strings.Join(slices.Sorted(maps.Keys(p.uncertain)), "・"))
 	default:
 		fmt.Fprintln(p.w, "# 片付け: 残り 0")
 	}
 
-	if len(errs) > 0 || len(names) > 0 {
+	if len(errs) > 0 || len(names) > 0 || len(p.uncertain) > 0 {
 		return xerrors.Join(append([]error{errProbeCleanup}, errs...)...)
 	}
 
 	return nil
 }
 
-// ownLeftovers は、この起動の名前の role と StackSet の残り。
+// ownLeftovers は、この起動が作った（作ったかが分からないものを含む）role と StackSet の残り。作成を拒まれた名前は含めない。
+// 同じ名前の、ほかの起動の資源を消さないためである。
 func (p *probe) ownLeftovers() ([]string, error) {
 	names, err := p.leftovers()
 	if err != nil {
 		return nil, err
 	}
 
-	return slices.DeleteFunc(names, func(n string) bool {
-		return n != "StackSet "+p.name && !strings.HasPrefix(n, "role "+p.name+"-")
-	}), nil
+	own := map[string]bool{}
+	if p.stackSet {
+		own["StackSet "+p.name] = true
+	}
+
+	for _, r := range p.created {
+		own["role "+p.roleName(r)] = true
+	}
+
+	return slices.DeleteFunc(names, func(n string) bool { return !own[n] }), nil
 }
 
 // deleteRole は、role の inline policy と role を消す。失敗は failed に名前ごとに残し、成功か「既に無い」で消す。
@@ -925,7 +949,7 @@ func (p *probe) waitIdle() error {
 			return err
 		}
 
-		if json.Unmarshal(r.stdout, &ops) != nil {
+		if b := bytes.TrimSpace(r.stdout); len(b) == 0 || b[0] != '{' || json.Unmarshal(b, &ops) != nil {
 			return xerrors.Wrap(errAWSResponse, "aws cloudformation list-stack-set-operations: 応答を読めません")
 		}
 
