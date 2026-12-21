@@ -48,6 +48,14 @@ dev・stg・prd のアカウントには、本リポジトリの identity root �
 
 10. log-archive の鍵の ARN は parameter に載せない。受け側は、log-archive のアカウントの ID（決定2）と送り側の公開名から組んだ固定の alias の ARN を `data.aws_kms_key` に渡して読む。audit-evidence の保管庫の鍵（audit-evidence/ADR-0201 決定5、deployment-identity/ADR-0201 決定17）と、ops-migrate の記録の鍵（deployment-identity/ADR-0201 決定24）が、この経路を使う。鍵の ARN は AWS が受け側の読みで返す値であり、写すと送り側の apply の後でしか直らないからである（案D と同じ理由）。読みの権限は、送り側の Key Policy が受け側のアカウントに `kms:RequestAlias` を alias に限って許す `kms:DescribeKey` と、受け側の CI の role の同じ形の `kms:DescribeKey` である。管理アカウントの identity root は、ops-migrate の記録鍵の alias の ARN を組む log-archive のアカウントの ID を、同じ root の organization-baseline が書くアカウントの ID の一覧の parameter から、data source で読む（前回の apply の値）。組織の変更が残る plan でも鍵を読むためである。読みは段2（deployment-identity/ADR-0201 決定24）だけに置き、段1 では parameter の存在を求めない。読んだ ID は鍵を探すことにだけ使い、記録の Bucket・暗号化の文脈・返った鍵の ARN の照合には organization-baseline の output の ID を使う。二つが違えば、記録の鍵を名指す inline policy を書き込む前に止まる（両方が plan で決まれば plan で止まる）。
 
+### アカウントの ID の一覧の parameter が消えたとき
+
+11. 決定2 の parameter の実体が消え、管理アカウントの identity root の state が parameter を持ったままのときに限り（管理アカウントのデプロイブランチの先頭の最新の apply が、identity root と workload root とも成功していることで確かめる）、人が書き込みの入口（ADR-0702 (repository-operations-substrate) 決定26・27）で、parameter だけを一度置き直す。parameter を読む root の plan が落ち、parameter を作り直す管理アカウントの identity root の apply も、Pull Request と昇格の required check の plan が同じ読みで落ちて届かないためである。これを決定2（値を正本の出力から組む）と ADR-0601 (change-delivery-path) 決定13（drift の解消は Git を経る）の例外とし、次に限る。
+    - 書くのはこの parameter だけとする。RAM の共有と association、ほかの資源は書かない。parameter が在れば書かない。
+    - 値は、organization-baseline が宣言するメンバーアカウントの env ごとに、宣言の OU の直下に ACTIVE で在り名前が `<project>-<env>` のアカウントがちょうど1つのときの ID から、決定2 と同じ形に組む。1つの env でも決まらなければ書かない。名前・型・tier・説明は宣言と同じにする。
+    - 置き直した後、管理アカウントのデプロイブランチへの昇格の apply で、parameter の値と共有を宣言にそろえる。昇格の Pull Request の plan で、parameter が作り直されないことを確かめてから merge する。
+    - parameter は `prevent_destroy` を持ち、宣言が残る間に Terraform が計画する parameter の削除と作り直しを止める。apply の途中の失敗で state から parameter が外れる経路を作らないためである。
+
 ## 検討した代替案
 
 ### 案A: GitHub の environment の secret を `TF_VAR_*` で渡す
@@ -89,10 +97,12 @@ dev・stg・prd のアカウントには、本リポジトリの identity root �
 
 - 保証すること
   - 共有が組織の外の principal を許さないこと
-  - parameter の値が正本の出力から組まれること
+  - parameter の値が正本の出力から組まれること。決定11 で置き直した値は、その後の管理アカウントの identity root の apply が書き直すまで除く
 - 保証しないこと
   - RAM の組織との共有が有効であること。人の手順と、その確認の入口が見る
   - 受け側が読んだ値と、管理アカウントの state の現在の値が一致すること。parameter は管理アカウントの apply が書くので、その apply の前の値を読むことがある
+  - 決定11 で置き直した値が、管理アカウントの state のアカウントの ID と一致すること。log-archive の ID の不一致は決定10 の照合が止める。ほかの env の不一致は、その後の管理アカウントの identity root の apply が宣言の値で書き直すまで残り、その間にメンバーアカウントの root が apply すれば、置き直した値を使う
+  - 管理アカウントの identity root の state から parameter が外れたときの回復。決定11 の入口は戻さない
   - 決定6-9 の払い出し値、読み取り権限、受け側の environment の実値と送り側の出力との一致。払い出しの検査と受け側の CI の照合は未配線である。決定7の確認の入口が見るのは項目の配置と更新までとする。決定9の照合が確かめるのは、受け側の設定が決定8 の parameter の公表する役割ごとの値と一致することまでである。parameter の値が送り側の出力と一致することは、送り側の Unit Test（検証方法）が持つ。決定9の配線後も、lock の解除で照合するのはアカウント ID だけである。権限が操作対象を限定することから、誤った設定値を lock の変更前に必ず検出できるとは保証しない。
 
 ## 検証方法
@@ -100,6 +110,8 @@ dev・stg・prd のアカウントには、本リポジトリの identity root �
 - Policy Test: `plan.ram_resource_share`（`PLAN-RAM-01`）が、入力のすべての共有の `allow_external_principals` が plan で `false` に決まることを見る
 - Unit Test: `organization-baseline` の `internal/account-ids` が、parameter の名前・型・tier・値と、共有と宛先を固定する。`deployment-identity` の Unit Test が、管理アカウントの CI の role の parameter と共有の権限を固定する
 - 人の手順: RAM の組織との共有の有効化と確認（`docs/setup/organization-baseline.md` 3.11）
+- Unit Test: 決定11 の書き込みの入口（`scripts/setup`）が、parameter が在って宣言と違うとき・env のアカウントが決まらないとき（無い、宣言の OU の外に在る、ACTIVE でない、同じ名前が2つ）・確認の入力が違うときに書かないこと、在って宣言と同じなら書かずに成功すること、値の形を確かめる。同じテストが `organization-baseline` の `internal/account-ids` の宣言を読み、入口の名前・型・tier・説明が宣言と同じであることと、parameter が `prevent_destroy` を持つことを確かめる
+- 人の手順: 決定11 の前に、管理アカウントのデプロイブランチの先頭の最新の apply の成功を確かめる。決定11 の後に、昇格の Pull Request の管理アカウントの identity root の plan で、parameter が作り直されないこと（no-op か、宣言へ戻す update）と RAM の共有の action を確かめ、apply の成功と、メンバーアカウントの identity root と workload root の plan が共有の parameter を読めることを確かめる（`docs/setup/organization-baseline.md`）
 - Unit Test（`deployment-identity`。未配線）は、決定8の parameter の名前・型・tier、JSON の全項目と4つの役割別 ARN の対応、契約の版、決定7に渡す公開出力と共通する各項目の一致を確かめる。この一致が、決定9の照合が前提にする「parameter の値が送り側の出力と一致すること」を持つ。受け側の plan の role と apply の backend の role に与える `ssm:GetParameter` の Resource が当該 ARN に限られ、apply の資源の role と lock の解除の role にその許可がないことを確かめる。lock 操作の権限範囲は deployment-identity/ADR-0003 (service-ci-roles) と state-backend/ADR-0002 (service-state-backend) の Policy Test が扱う。
 - 受け側の CI の検査（サービス基盤のリポジトリが持つ。未配線）は、plan・apply のそれぞれについて、対応する値なら初期化に進み、決定9の比較項目を一つずつ違えた場合、必要な値を取得できない場合、値が一致しても契約の版を扱えない場合には backend の初期化に進まないことを確かめる。apply では、2つの資格情報が同じ role の場合、互いに逆の role の場合、どちらかの STS の主体が対応する secret の role でない場合にも、backend の初期化に進まないことを確かめる。lock の解除では、STS のアカウント ID の取得失敗または不一致で、backend の初期化にも lock の一覧・読み取り・削除にも進まないことを確かめる。
 - 人の手順（未配線）は、設定の入口が送り側の出力（またはそれから組んだ決定8 の parameter）を対応する environment と役割の secret に渡すこと（apply の environment には2つの role の ARN）、確認の入口が各項目の配置と今回の書き込みに対応する更新を確認することを扱う。実行記録には実値を出さない。
