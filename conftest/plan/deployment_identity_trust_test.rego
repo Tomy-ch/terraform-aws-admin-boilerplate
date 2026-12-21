@@ -209,3 +209,58 @@ test_violation_renamed_subject_other_ids if {
 		fixture.has("[PLAN-TRUST-08]", p.deny) with input as renamed(subs)
 	}
 }
+
+# サービス基盤のリポジトリの CI の role（deployment-identity/ADR-0003 決定1・2）。本リポジトリと別の repository_id を信頼する。
+service_eq(env) := {
+	"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+	"token.actions.githubusercontent.com:sub": sprintf("repo:octo-org@123456/svc-repo@777777:environment:dev-service-%s", [env]),
+	"token.actions.githubusercontent.com:repository_id": "777777",
+	"token.actions.githubusercontent.com:repository_owner_id": "123456",
+}
+
+service_role(k, condition) := fixture.doc("aws_iam_role", sprintf("module.deployment_identity.module.github_oidc.aws_iam_role.service[%q]", [k]), "assume_role_policy", {"Statement": [statement(condition)]})
+
+valid_service_roles := [service_role(k, {"StringEquals": service_eq(e)}) | some k, e in {"plan": "plan", "backend": "apply", "resource": "apply", "unlock": "unlock"}]
+
+with_service(roles) := fixture.plan(array.concat([provider, role([statement({"StringEquals": eq})]), valid_apply_identity], roles))
+
+test_pass_service_roles if {
+	count(p.deny) == 0 with input as with_service(valid_service_roles)
+}
+
+test_violation_service_role_shape_inspected if {
+	msgs := p.deny with input as with_service([service_role("plan", {"StringLike": service_eq("plan")})])
+	fixture.has(`[PLAN-TRUST-04] p.json: module.deployment_identity.module.github_oidc.aws_iam_role.service["plan"]`, msgs)
+}
+
+test_violation_service_role_wildcard_subject if {
+	bad := object.union(service_eq("plan"), {"token.actions.githubusercontent.com:sub": "repo:octo-org@123456/svc-repo@777777:environment:*"})
+	fixture.has("[PLAN-TRUST-06]", p.deny) with input as with_service([service_role("plan", {"StringEquals": bad})])
+}
+
+test_violation_service_role_environment_swapped if {
+	every k, wrong in {"plan": "apply", "backend": "plan", "resource": "unlock", "unlock": "apply"} {
+		msgs := p.deny with input as with_service([service_role(k, {"StringEquals": service_eq(wrong)})])
+		fixture.has(sprintf(`[PLAN-TRUST-09] p.json: module.deployment_identity.module.github_oidc.aws_iam_role.service[%q]`, [k]), msgs)
+	}
+}
+
+test_violation_service_role_other_environment_name if {
+	bad := object.union(service_eq("plan"), {"token.actions.githubusercontent.com:sub": "repo:octo-org@123456/svc-repo@777777:environment:dev-plan"})
+	fixture.has("[PLAN-TRUST-09]", p.deny) with input as with_service([service_role("plan", {"StringEquals": bad})])
+}
+
+test_violation_service_role_trusts_own_repository if {
+	own := object.union(eq, {"token.actions.githubusercontent.com:sub": "repo:octo-org@123456/octo-repo@456789:environment:dev-service-plan"})
+	msgs := p.deny with input as with_service([service_role("plan", {"StringEquals": own})])
+	fixture.has(`[PLAN-TRUST-10] p.json: module.deployment_identity.module.github_oidc.aws_iam_role.service["plan"] が、本リポジトリの role と同じ repository_id 456789`, msgs)
+}
+
+test_pass_service_roles_absent_without_provisioning if {
+	count(p.deny) == 0 with input as with_service([])
+}
+
+test_pass_service_roles_undeclared_not_inspected if {
+	msgs := p.deny with input as with_service([service_role("plan", {"StringLike": service_eq("plan")})]) with data.policy_plan.deployment_identity.module_roles as {"always": [], "with_service": []}
+	count(msgs) == 0
+}

@@ -93,3 +93,59 @@ federated_by_provider(path, s) if {
 	is_string(c.rc.change.after.arn)
 	s.Principal == {"Federated": c.rc.change.after.arn}
 }
+
+# サービス基盤のリポジトリの CI の4つの role（deployment-identity/ADR-0003 決定1・2）。払い出しを持つ instance にだけ在るので、
+# 在ることは PLAN-RINV-02 が見て、ここは在るものの形を上と同じ規則で見る。
+service_roles := {lib.strip_index(a) |
+	some a in object.get(object.get(cfg, "module_roles", {}), "with_service", [])
+	regex.match(`\.aws_iam_role\.service\["[a-z]+"\]$`, a)
+}
+
+trusts contains r if {
+	some r in lib.readable
+	r.document.type == "aws_iam_role"
+	r.document.attr == "assume_role_policy"
+	lib.strip_index(r.document.address) in service_roles
+}
+
+# 役割から固定した environment（同 決定2）。backend と resource だけが apply の environment を共有し、plan と lock の解除は
+# それぞれ別の environment を信頼する。
+service_environment := {"plan": "plan", "backend": "apply", "resource": "apply", "unlock": "unlock"}
+
+service_key(address) := regex.find_all_string_submatch_n(`\.aws_iam_role\.service\["([a-z]+)"\]$`, address, 1)[0][1]
+
+deny contains msg if {
+	some r in trusts
+	lib.strip_index(r.document.address) in service_roles
+	not service_subject_matches(r)
+	msg := sprintf("[PLAN-TRUST-09] %s: %s の sub の environment が、役割 %s の <env>-service-%s ではありません", [r.document.path, r.document.address, service_key(r.document.address), object.get(service_environment, service_key(r.document.address), "?")])
+}
+
+service_subject_matches(r) if {
+	e := service_environment[service_key(r.document.address)]
+	some s in lib.statements(r.body)
+	subs := lib.github_sub_values(lib.github_string_equals(s)[sprintf("%s:sub", [lib.github_issuer])])
+	count(subs) > 0
+	every sub in subs {
+		regex.match(sprintf(`:environment:[a-z0-9]+-service-%s$`, [e]), sub)
+	}
+}
+
+# 本リポジトリの role とサービス基盤の role が、同じリポジトリを信頼しない（取り違えの検出。同 決定2）。同じ入力の中の
+# 本リポジトリの role の repository_id と比べる。
+deny contains msg if {
+	some r in trusts
+	lib.strip_index(r.document.address) in service_roles
+	some s in lib.statements(r.body)
+	id := lib.github_string_equals(s)[sprintf("%s:repository_id", [lib.github_issuer])]
+	id in own_repository_ids(r.document.path)
+	msg := sprintf("[PLAN-TRUST-10] %s: %s が、本リポジトリの role と同じ repository_id %s を信頼しています", [r.document.path, r.document.address, id])
+}
+
+own_repository_ids(path) := {id |
+	some r in trusts
+	r.document.path == path
+	not lib.strip_index(r.document.address) in service_roles
+	some s in lib.statements(r.body)
+	id := lib.github_string_equals(s)[sprintf("%s:repository_id", [lib.github_issuer])]
+}

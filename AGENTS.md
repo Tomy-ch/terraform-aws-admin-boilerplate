@@ -20,11 +20,11 @@
   を決定20 の一覧に限る HCL の検査、発火側の role の PassRole と Service の更新の Policy Test、元にする revision の
   Contract Test は未作成である。決定20 の一覧を使う最初のユースケースを足す変更が作る
 - サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-17、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-23、
-  [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しと、
-  それを dev・stg・prd の identity root だけに置く検査と、決定8 の parameter は未作成である。払い出しを置く変更が作る。決定7 の設定と確認の
-  入口（`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、読む parameter が無いので、どの env でも実行していない。
-  受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方のリポジトリを使う dev の
-  受け入れが確かめる
+  [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しの
+  資源と role と決定8 の parameter は、dev・stg・prd の identity root に配線済みである。決定7 の設定と確認の入口
+  （`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、値を置く受け側の environment が無いので、どの env でも
+  実行していない。受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方の
+  リポジトリを使う dev の受け入れが確かめる
 - Terraform の外の AWS の書き込みの機構（[0606](docs/adr/0606-out-of-band-aws-operations.md)）の、dev 以外の env の workflow
   （`ops-migrate-<env>.yaml`）は未作成である。機構・記録の Bucket・各 env の用途の role と ops の environment、dev の workflow は
   配線済みである。ほかの env の workflow を足す変更がこの行を外す
