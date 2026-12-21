@@ -266,3 +266,52 @@ extra_versioning(rc, t) if {
 	startswith(rc.address, module_prefix(t))
 	not named(t)
 }
+
+# 宣言（state_backend.module・deployment_identity.module）が崩れて instance を組めなければ、検査の対象が無い。
+deny contains msg if {
+	relative
+	count(lib.instances) == 0
+	msg := "[PLAN-SBB-00] 宣言 state_backend.module・deployment_identity.module から state-backend の instance を組めません（検査する state Bucket がありません）"
+}
+
+# 期待した address の Bucket を作るか更新するのに、変更の後を object で持たない（属性の検査が走らない）。
+deny contains msg if {
+	some f in input
+	some rc in f.contents.resource_changes
+	rc.type == "aws_s3_bucket"
+	state_bucket_address(f.path, rc.address)
+	some a in object.get(object.get(rc, "change", {}), "actions", [])
+	a in {"create", "update"}
+	not is_object(object.get(rc.change, "after", null))
+	msg := sprintf("[PLAN-SBB-00] %s: state Bucket %s の作成か更新が、変更の後を object で持ちません", [f.path, rc.address])
+}
+
+state_bucket_address(path, address) if {
+	some e in expected
+	lib.in_root(path, e.instance)
+	lib.strip_index(address) == e.address
+}
+
+state_bucket_address(path, address) if {
+	some m in provisioned_modules
+	m.path == path
+	under(address, m.prefix)
+}
+
+# state Bucket と同じ形の address（…module.s3.aws_s3_bucket.this）なのに、instance にも払い出しの宣言にも当たらない。
+# 払い出しの宣言（kms_key_policy.provisioned）がずれると、その Bucket は検査から外れるので落とす。
+deny contains msg if {
+	relative
+	some f in input
+	some rc in f.contents.resource_changes
+	rc.type == "aws_s3_bucket"
+	is_string(rc.address)
+	stripped := lib.strip_index(rc.address)
+	state_shaped(stripped)
+	not state_bucket_address(f.path, rc.address)
+	msg := sprintf("[PLAN-SBB-00] %s: %s は state Bucket の形の address なのに、宣言の instance にも払い出しの module（kms_key_policy.provisioned）にも当たりません", [f.path, rc.address])
+}
+
+state_shaped(stripped) if stripped == relative
+
+state_shaped(stripped) if endswith(stripped, concat("", [".", relative]))

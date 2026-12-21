@@ -206,3 +206,82 @@ test_pass_provisioned_indexed_bucket if {
 	]
 	count(messages(array.concat(good, rcs))) == 0
 }
+
+said_with(rcs, id, text) if {
+	some m in messages(rcs)
+	startswith(m, id)
+	contains(m, text)
+}
+
+test_violation_instances_not_built if {
+	some m in p.deny with input as fixture.plan(good)
+		with data.policy_plan.deployment_identity.module as "not-a-module"
+	startswith(m, "[PLAN-SBB-00]")
+	contains(m, "instance を組めません")
+}
+
+test_violation_bucket_change_without_after if {
+	every actions in [["create"], ["update"], ["delete", "create"]] {
+		rc := object.union(bucket(bucket_after, {}), {"change": {"actions": actions, "after": null}})
+		said_with(replace(good, rc), "[PLAN-SBB-00]", "変更の後を object で持ちません")
+	}
+}
+
+# 払い出しの宣言から外れた state Bucket の形の address は、印（plan の出力の Bucket）が無くても落とす。
+test_violation_state_shaped_bucket_outside_declaration if {
+	stray := bucket_at("module.state_backend.module.other_backend[0].", object.union(bucket_after, {"bucket": svc_name, "object_lock_enabled": true}), {})
+	said_with(array.concat(good, [stray]), "[PLAN-SBB-00]", "当たりません")
+}
+
+test_violation_declaration_message if {
+	some m in p.deny with input as fixture.plan(good)
+		with data.policy_plan.state_backend.bucket as "module.state_backend.module.s3.aws_s3_bucket_policy.this"
+	contains(m, "宣言 state_backend.bucket が")
+}
+
+test_pass_unknown_versioning_in_other_module if {
+	other := versioning_at("module.state_backend.module.plan_output.", versioning_after, versioning_unknown)
+	count(messages(array.concat(good, [other]))) == 0
+}
+
+test_violation_no_op_bucket_with_object_lock if {
+	rc := object.union(bucket(object.union(bucket_after, {"object_lock_enabled": true}), {}), {"change": {"actions": ["no-op"]}})
+	said_with(replace(good, rc), "[PLAN-SBB-01]", "object_lock_enabled")
+}
+
+test_violation_status_unknown if {
+	every unknown in [
+		{"bucket": true, "versioning_configuration": true},
+		{"bucket": true, "versioning_configuration": [{"status": true}]},
+	] {
+		said_with(replace(good, versioning(versioning_after, unknown)), "[PLAN-SBB-03]", "status が plan で Enabled に決まりません")
+	}
+}
+
+test_violation_versioning_forgotten_or_doubled if {
+	forgotten := object.union(versioning(versioning_after, versioning_unknown), {"change": {"actions": ["forget"], "after": null}})
+	said_with(replace(good, forgotten), "[PLAN-SBB-03]", "ちょうど1つありません")
+	second := versioning(object.union(versioning_after, {"versioning_configuration": [{"status": "Enabled", "mfa_delete": "Disabled"}]}), {"bucket": true})
+	said_with(array.concat(good, [second]), "[PLAN-SBB-03]", "ちょうど1つありません")
+}
+
+test_pass_object_lock_forgotten if {
+	addr := sprintf("%smodule.s3.aws_s3_bucket_object_lock_configuration.this", [sb])
+	count(messages(array.concat(good, [lock(addr, null, {}, ["forget"])]))) == 0
+}
+
+# 宣言したメンバーの instance は、その root のファイルに Bucket を求め、属性も見る。
+member_files(member_bucket) := [
+	{"path": "inputs/state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(good, [
+		member_bucket,
+		versioning_at("module.state_backend_dev.", versioning_after, versioning_unknown),
+	])}},
+	{"path": "inputs/deployment-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": []}},
+]
+
+test_violation_member_instance if {
+	member := bucket_at("module.state_backend_dev.", object.union(bucket_after, {"bucket": "tabp-dev-tfstate", "object_lock_enabled": true}), {})
+	some m in files_messages(member_files(member))
+	startswith(m, "[PLAN-SBB-01]")
+	contains(m, "module.state_backend_dev.")
+}

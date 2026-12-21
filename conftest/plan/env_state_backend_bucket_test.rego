@@ -37,9 +37,8 @@ test_violation_state_bucket if {
 # object.union は object を入れ子で合わせるので、宣言の root を外してから置き換える。
 with_roots(roots) := object.union(object.remove(data.policy_plan, ["env_mock_roots"]), {"env_mock_roots": roots})
 
-test_violation_identity_dir_with_trailing_slash if {
-	roots := {"env-dev-identity": {"dir": "env/dev/identity/", "namespaces": ["plan.env_state_backend_bucket"]}}
-	some m in p.deny with input as [file("env-dev-identity", [])]
-		with data.policy_plan as with_roots(roots)
-	startswith(m, "[PLAN-ESBB-00]")
+test_pass_identity_dir_with_trailing_slash if {
+	roots := {"env-dev-identity": {"dir": "env/dev/identity/", "namespaces": ["plan.env_state_backend_bucket"]}, "env-dev": {"dir": "env/dev/", "namespaces": ["plan.env_state_backend_bucket"]}}
+	selected := p.roots with data.policy_plan as with_roots(roots)
+	selected == {"env-dev-identity"}
 }
