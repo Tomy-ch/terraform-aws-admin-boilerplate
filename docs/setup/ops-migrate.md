@@ -4,7 +4,7 @@
 
 Terraform の宣言の外の AWS の書き込み（[ADR-0606](../adr/0606-out-of-band-aws-operations.md)）を、CI の経路（`ops-migrate-<env>.yaml`）で起動できる状態にし、dev で最初の plan から照合までを実際の要求で通す。workflow の形と再実行の扱いは [`.github/workflows/README.md`](../../.github/workflows/README.md) の「ops-migrate の job」が持つ。
 
-在る workflow は `ops-migrate-dev.yaml` だけである。dev は、デプロイブランチ `develop` への merge を承認とし、environment の承認と `approve` の行を持たない（ADR-0606 決定12）。stg・prd ほかの env は、apply の承認と `approve` の行の再確認を受ける。ほかの5つの env の workflow は、この手順書の 3.4 の確かめが済み、ADR-0606 が Accepted になった後に足す。それまで、ほかの env の ops の environment は宣言だけが在り、それを使う workflow が無いので、role は引き受けられない。
+workflow は、dev・admin・security・log-archive・stg・prd の6つの env に1つずつ在る。dev は、デプロイブランチ `develop` への merge を承認とし、environment の承認と `approve` の行を持たない（ADR-0606 決定12）。ほかの5つの env は、apply の承認と `approve` の行の再確認を受ける（3.7）。
 
 | 実施者 | 担当 |
 | --- | --- |
@@ -23,8 +23,9 @@ Terraform の宣言の外の AWS の書き込み（[ADR-0606](../adr/0606-out-of
 ## 2. 設定完了後の状態
 
 - GitHub の environment `<env>-ops-plan`・`-ops-apply`・`-ops-verify` が6つの env に在り、`-ops-approve` が dev を除く5つの env に在る。dev を除く env の `-ops-apply` と `-ops-approve` の承認者がリポジトリの所有者1人で、`dev-ops-apply` は承認者を持たない。`make repo-settings-drift` の、ADR-0603 決定7 の例外（承認者数の要件）の外のずれが0件である
-- dev の ops の environment に、secret `AWS_ACCOUNT_ID`・`OPS_LEDGER_BUCKET`（plan・apply・照合）と `OPS_LEDGER_KEY_ARN`（照合）が在る
+- 6つの env の ops の environment に、secret `AWS_ACCOUNT_ID`・`OPS_LEDGER_BUCKET`（plan・apply・照合）と `OPS_LEDGER_KEY_ARN`（照合）が在る。`-ops-approve` には secret を置かない
 - dev で、受け入れの移行のファイルの plan・apply・verify が通り、3.4 の性質を確かめている
+- 承認者を持つ env で、その env の最初の起動の受け入れ（3.8）が通っている。stg が prd より先である
 
 ## 3. 手順
 
@@ -62,24 +63,24 @@ env を、デプロイブランチの merge を承認とする形へ移す変更
 
 ### 3.2 secret を置く
 
-1. dev の ops の environment に、dev のアカウントの ID を置く
+1. env の ops の environment に、その env のアカウントの ID を置く。env ごとに、`<env>` を dev・admin・security・log-archive・stg・prd に置き換えて打つ。admin の environment には、資格情報の組織の管理アカウントの ID が入る
 
    ```sh
-   make setup-organization-baseline-member-env-secrets PROFILE=<管理アカウントの profile> ENVIRONMENTS=dev-ops-plan,dev-ops-apply,dev-ops-verify REPO=<owner>/<リポジトリ>
+   make setup-organization-baseline-member-env-secrets PROFILE=<管理アカウントの profile> ENVIRONMENTS=<env>-ops-plan,<env>-ops-apply,<env>-ops-verify REPO=<owner>/<リポジトリ>
    ```
 
 2. 記録の Bucket の名前と鍵の ARN を置く。入口は、log-archive の資格情報で、Bucket の名前を命名の規則から、鍵の ARN を alias が指す Enabled の鍵から読み、値を出力にも引数にも出さずに `gh secret set` の標準入力で渡す。Bucket は3つの environment に、鍵の ARN は照合の environment にだけ置く
 
    ```sh
-   make setup-ops-ledger-env-secrets PROFILE=<log-archive の read-only の profile> ENVIRONMENTS=dev-ops-plan,dev-ops-apply,dev-ops-verify REPO=<owner>/<リポジトリ>
+   make setup-ops-ledger-env-secrets PROFILE=<log-archive の read-only の profile> ENVIRONMENTS=<env>-ops-plan,<env>-ops-apply,<env>-ops-verify REPO=<owner>/<リポジトリ>
    ```
 
    在る secret は書かない。置き直すときは `REPLACE=1` を足す。alias が無い、鍵が Enabled でない、鍵が資格情報のアカウントのものでないときは、何も書かずに止まる。
 
 ### 3.3 merge して昇格する
 
-1. 変更を merge し、dev のデプロイブランチ `develop` へ昇格する
-2. dev の ops の environment は、`develop` だけを許す。起動はそのブランチから行う
+1. 変更を merge し、env のデプロイブランチへ昇格する
+2. env の ops の environment は、その env のデプロイブランチだけを許す。起動はそのブランチから行う
 
 ### 3.4 dev で最初の plan から照合までを通す
 
@@ -124,14 +125,12 @@ apply か verify が落ちて Topic が残ったときは、所有者が break-g
    gh workflow run ops-migrate-dev.yaml --ref <同じブランチ> -f mode=verify -f execution_id=<execution_id> -f manifest_key=<manifest_key>
    ```
 
-4. この起動で、次の4つの性質を確かめる。どれかが成り立たなければ、ほかの env の workflow を足さない
+4. この起動で、次の4つの性質を確かめる。どれかが成り立たなければ、ほかの env で起動しない
 
    - plan が、`:` を含む manifest の key（`<env>/<plan の role の ID>:<実行 ID>/manifest.json`）に書けたこと（[`ops-ledger.md`](ops-ledger.md) の 3.5）
    - 別のアカウントの plan の role の要求で、記録の Bucket の Bucket Policy の `${aws:userid}` が、その session の値に置き換わったこと（同上）
    - 照合の結果に、記録の鍵の KMS の event が所見として残らないこと。S3 が呼んだ event の `userIdentity.invokedBy` が `s3.amazonaws.com` で、鍵の ARN と暗号化コンテキストを持つ
    - apply が、plan と同じ binary の digest で通ったこと（digest が違えば apply は照合の誤りで止まる）
-
-承認者を持つ env の経路（apply の承認、`approve` の行の再確認、`actions: read` の `GITHUB_TOKEN` での承認の読み取り）は、その env の workflow を足した後の最初の起動で、`approve` の行を持つ移行のファイルで確かめる。prd より前に stg で確かめる（ADR-0606 の検証方法）。
 
 ### 3.5 手元の経路（break-glass の role）
 
@@ -178,6 +177,36 @@ ADR-0606 の「検証方法」の採用の試験を、dev で手元の経路の 
 6. 4 の資格情報の失効を待ち（1時間）、`STOP_AFTER_ACCEPT` を付けずに 3.5 の 2 を起動する。1行目を送らずに事後の読み取りで解決し、2行目だけを送ることを、出力と記録（試行2の `line-1/resolution.json` と `line-2/result.json`、試行1の `end.json` が無いこと）で確かめる
 7. 15分以上待って 3.5 の 3 を起動する。照合は所見を伴って失敗で終わる。出力は状態ごとの件数なので、件数が「承認行の無い要求」1件と、止めた行の「要求 ID の欠け」1件だけであることを見る（止めた行は試行1で結果を持たず、試行2の解決の記録とは別に残る）。所見の event が 5 の読み取りと 4 の削除であることは、CloudTrail の event history を、試行1の access key と窓（試行1の開始の記録から資格情報の失効まで）で引いて、event ID ごとに照らす
 8. 4 で残った資格情報のファイル（`tmp/ops-local/<実行 ID>/apply.*`）を消し、2 のルールと移行のファイルを外す変更を merge する
+
+### 3.7 承認者を持つ env で起動する
+
+admin・security・log-archive・stg・prd の `<env>-ops-apply` と `<env>-ops-approve` は、所有者の承認を待つ。起動は、その env のデプロイブランチから行う。
+
+1. plan を起動する。job のログの `manifest_key=`・`manifest_digest=`・`manifest_version_id=`・`execution_id=`・`approve_line_digests=` の行を控える
+
+   ```sh
+   gh workflow run ops-migrate-<env>.yaml --ref <デプロイブランチ> -f mode=plan -f migration=ops/<移行のファイル> -f regions=<region>[,<region>...]
+   ```
+
+2. `approve_line_digests=` が空でなければ、approve の行を再確認する run を起動する。`<env>-ops-approve` の承認の前に、plan の job のログの approve の行を読む。run が success で終わったら、その run の ID を控える。`approve_line_digests` は、plan の出力の値を1つの空白で区切ったまま渡す。run の題が行の digest の集合とちょうど当たらなければ、apply が止まる
+
+   ```sh
+   gh workflow run ops-migrate-<env>.yaml --ref <デプロイブランチ> -f mode=approve -f execution_id=<execution_id> -f digest=<manifest_digest> -f version_id=<manifest_version_id> -f approve_line_digests="<approve_line_digests>"
+   ```
+
+3. apply を起動し、`<env>-ops-apply` の承認で承認する。approve の行が無ければ `approve_run_id` を渡さない
+
+   ```sh
+   gh workflow run ops-migrate-<env>.yaml --ref <デプロイブランチ> -f mode=apply -f execution_id=<execution_id> -f manifest_key=<manifest_key> -f digest=<manifest_digest> -f version_id=<manifest_version_id> -f approve_run_id=<approve の run の ID>
+   ```
+
+4. apply の終わりから15分以上たってから、照合を起動する（3.4 の 3 の `ops-migrate-dev.yaml` を `ops-migrate-<env>.yaml` に読み替える）
+
+### 3.8 承認者を持つ env の最初の起動の受け入れ
+
+承認者を持つ env の経路（apply の承認、`approve` の行の再確認、`actions: read` の `GITHUB_TOKEN` での承認の読み取り）は、その env の workflow を足した後の最初の起動で、`approve` の行を持つ移行のファイルで確かめる。prd より前に stg で確かめる（ADR-0606 の検証方法）。
+
+移行のファイルの形は 3.4 の例と同じで、dev を env に読み替え、使い捨ての SNS Topic `<project>-<env>-ops-accept` の `sns delete-topic` を1行持つ。違いは、`ops/control.json` の、その行に当たるルールの `action` を `approve`（`env` はその env、`phase` は `apply`、`expires` は受け入れの窓）にすることである。受け入れの Pull Request は、その env の identity root の `ops_topic_deletions`、移行のファイル、`approve` のルール、同じ Topic の `sns get-topic-attributes` を `phase` `apply` で許すルールを一緒に足す。起動は 3.7 の順に、approve の run を挟んで行う。受け入れの後は、3.4 と同じく、権限と2つのルールを外す Pull Request を出す。
 
 ## 4. トラブルシューティング
 
