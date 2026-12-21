@@ -523,3 +523,18 @@ GuardDuty の有効化の policy（`guardduty-enablement`）は、Inspector の 
 3. 手順2 の直後に、管理アカウントの identity root を昇格する。あいだに管理アカウントのほかの昇格を挟まない。昇格の plan で、6つの permission set に差分が出ないことを確かめる。差分が出れば、apply せずに止める
 
 手順2 の前に昇格すると、昇格の plan は（変更の前の CI の権限で読めるので）6つの permission set に所有の tag を足す差分を出し、apply はその tag 付けが拒まれて落ちる。以後の plan は、CI が tag の無い permission set を読めずに落ちる。回復は break-glass で手順2 を行うことで、CI の条件は緩めない。
+
+### 3.19 アカウントの ID の一覧の parameter が消えたとき
+
+管理アカウントの identity root が作るアカウントの ID の一覧の parameter（`/<project>/organization-baseline/account-ids`）の実体が消えると、それを読む root の plan が `ParameterNotFound` で落ちる。読むのは、管理アカウントの workload root（名前で）と identity root（ops-migrate の段2 のとき）、security・log-archive・dev・stg・prd の identity root と workload root（共有の ARN で）である。parameter を作り直す管理アカウントの identity root の apply も、Pull Request と昇格の plan が同じ読みで落ちるので届かない。そのため、parameter だけを人が入口で置き直し、その後の昇格の apply で宣言にそろえる（[repository-wide/ADR-0605](../adr/0605-cross-account-values-via-shared-parameter.md) 決定11）。parameter は `prevent_destroy` を持つので、宣言が残る間に Terraform が parameter を消すことはない。
+
+0. 管理アカウントのデプロイブランチ（`admin`）の先頭の最新の apply の run が、identity root と workload root とも成功していることを確かめる。失敗していれば止める —— state から parameter が外れている見込みがあり、この手順では戻せない
+1. `make setup-organization-baseline-account-ids-restore PROFILE=<管理アカウントの profile>` を実行する。宣言の OU の直下に ACTIVE で在る `<project>-<env>` のアカウントが env ごとにちょうど1つのときだけ値を組み、置く値を示し、project の名前の入力を受けてから置き、読み直して宣言どおりであることを確かめる。parameter が宣言どおりに在れば何もしない。在って宣言と違えば、上書きせずに止まる
+2. 管理アカウントへの昇格の Pull Request を開く（リリース線に `admin` より先の commit が無ければ、plan を選ばない文書の変更を1つリリース線に入れる）。merge の前に、昇格の Pull Request の管理アカウントの identity root の plan で次を確かめる。どれかが外れれば merge しない
+   - parameter が no-op か、宣言へ戻す update である（create・置換なら止める）
+   - RAM の共有（share・parameter の association・組織の principal）の action が、no-op か、消えた association の作り直しである
+   - ops-migrate の段2 の確かめ（記録の鍵の alias の読み、鍵の postcondition、ops の role の inline policy の precondition）が通る。plan で決まらなければ apply まで待つ（[ops-ledger の手順書](ops-ledger.md) のトラブルシューティング）
+
+   merge の後に、identity root と workload root の apply の成功を確かめる
+3. `make setup-organization-baseline-member-accounts-check PROFILE=<管理アカウントの profile>` で、env・ID・OU と共有の parameter の値が一致することを確かめる
+4. security・log-archive・dev・stg・prd の identity root と workload root の計10件の plan（次の Pull Request か昇格の）が、共有の parameter の読みで落ちないことを確かめる。選ばれずに skip された plan は数えない
