@@ -233,7 +233,7 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 	}
 
 	cache := evidenceCache{}
-	picked, err := waitGateRun(a, repo, head, pr, in, cache)
+	picked, err := waitGateRun(a, head, pr, in, cache)
 	switch {
 	case xerrors.Is(err, errNotFound):
 		return fail(catNoRun, "%v", err)
@@ -296,7 +296,7 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 		r.Checks[c.Name], r.Children[c.Name] = judgeChildren(checksdecl.CallerJob(c.Name), want, jobs, run.RunAttempt)
 	}
 
-	again, err := pickGateRun(a, repo, head, pr, in.branch, cache)
+	again, err := pickGateRun(a, head, pr, cache)
 	switch {
 	case err != nil:
 		return fail(catRunReread, "照合の最後に run を選び直せません: %v", err)
@@ -387,14 +387,14 @@ func workflowJobIDs(read func(string) ([]byte, error), name string) (map[string]
 // waitGateRun は、選んだ gate の run の最新の attempt が終わるまで、間隔を置いて選び直します。1つに絞れなくなったこと
 // （errAmbiguous）は初回と同じく誤りとして返す。上限の回数で終わらないか、ほかの理由で選び直せなければ、最後に選べた
 // run を返す（呼び手が未完了として分類する）。
-func waitGateRun(a ghactions.API, repo, head string, pr int, in matchInput, cache evidenceCache) (pickedRun, error) {
-	p, err := pickGateRun(a, repo, head, pr, in.branch, cache)
+func waitGateRun(a ghactions.API, head string, pr int, in matchInput, cache evidenceCache) (pickedRun, error) {
+	p, err := pickGateRun(a, head, pr, cache)
 	if err != nil {
 		return p, err
 	}
 	for i := 0; p.run.Status != "completed" && i < in.waitTries; i++ {
 		in.sleep(waitInterval)
-		next, ok, err := rereadRun(a, repo, head, pr, in.branch, cache)
+		next, ok, err := rereadRun(a, head, pr, cache)
 		if err != nil {
 			return pickedRun{}, err
 		}
@@ -408,8 +408,8 @@ func waitGateRun(a ghactions.API, repo, head string, pr int, in matchInput, cach
 
 // rereadRun は、待つ間の選び直しです。1つに絞れなくなったこと（errAmbiguous）だけを誤りとして返す。ほかの理由で選べ
 // なければ ok が false で、呼び手は最後に選べた run を使う。
-func rereadRun(a ghactions.API, repo, head string, pr int, branch string, cache evidenceCache) (pickedRun, bool, error) {
-	p, err := pickGateRun(a, repo, head, pr, branch, cache)
+func rereadRun(a ghactions.API, head string, pr int, cache evidenceCache) (pickedRun, bool, error) {
+	p, err := pickGateRun(a, head, pr, cache)
 	if xerrors.Is(err, errAmbiguous) {
 		return pickedRun{}, false, err
 	}
@@ -636,12 +636,13 @@ type pickedRun struct {
 
 // pickGateRun は、head の gate の run から、Pull Request pr とこの線の検査をした run を1つ選びます。
 //   - 一覧は listAll の検証を通し、作られた時刻を読めない run は誤り
-//   - success で終わった run は証拠を読み、PR と base_ref が合えば候補、違えば別の Pull Request の run として外す
+//   - success で終わった run は証拠を読み、証拠が別の Pull Request の番号を名指せば外す。線やリポジトリの食い違いは
+//     候補に残す（照合の先で evidence-mismatch になる）
 //   - 証拠の無い run（未完了・失敗・証拠の欠け）は、どの Pull Request の run か分からないので候補に残す
 //   - 候補のうち作られた時刻の最後のものを選ぶ。最後が2つ以上あるか、最後が証拠の無い run で、同じ head に別の
 //     Pull Request の run があれば、1つに絞れないので errAmbiguous（判定不能（複数））
 //   - 候補が無ければ errNotFound
-func pickGateRun(a ghactions.API, repo, head string, pr int, branch string, cache evidenceCache) (pickedRun, error) {
+func pickGateRun(a ghactions.API, head string, pr int, cache evidenceCache) (pickedRun, error) {
 	q := url.Values{"event": {"pull_request"}, "head_sha": {head}}
 	runs, err := listAll(a, "/actions/workflows/"+gateWorkflowFile+"/runs", q, "workflow_runs", func(r gateRun) int64 { return r.ID })
 	if err != nil {
@@ -665,8 +666,8 @@ func pickGateRun(a ghactions.API, repo, head string, pr int, branch string, cach
 			case err != nil:
 				return pickedRun{}, err
 			case !attributable(ev, r, head):
-				p.evErr = xerrors.Wrapf(errUnattributed, "run %d の証拠の帰属（版・run・attempt・head・PR・線・リポジトリ）が決まりません", r.ID)
-			case ev.PR != pr || ev.BaseRef != branch || ev.Repository != repo:
+				p.evErr = xerrors.Wrapf(errUnattributed, "run %d の証拠の帰属（版・run・attempt・head・PR）が決まりません", r.ID)
+			case ev.PR != pr:
 				others++
 				continue
 			default:
@@ -690,34 +691,12 @@ func pickGateRun(a ghactions.API, repo, head string, pr int, branch string, cach
 	return cands[0], nil
 }
 
-// attributable は、証拠が、読んだ run・attempt・head のものとして読め、帰属の欄（PR・線・リポジトリ）を持つかを返します。
-// 帰属が決まらない証拠の run を別の Pull Request の run として外すと、古い success へ戻り得るので、候補に残すために使う。
+// attributable は、証拠が、読んだ run・attempt・head のものとして読め、Pull Request の番号を持つかを返します。別の
+// Pull Request の run として外すのは、この形の証拠が別の番号を名指すときだけにする。線とリポジトリの食い違いは外す理由に
+// しない（候補に残し、evidenceMismatch が不整合にする）: 外すと古い success へ戻り得る。
 func attributable(e Evidence, r gateRun, head string) bool {
-	return e.Version == evidenceVersion && e.RunID == r.ID && e.RunAttempt == r.RunAttempt && e.HeadSHA == head &&
-		e.PR > 0 && validBranch(e.BaseRef) && repoShape.MatchString(e.Repository)
+	return e.Version == evidenceVersion && e.RunID == r.ID && e.RunAttempt == r.RunAttempt && e.HeadSHA == head && e.PR > 0
 }
-
-// validBranch は、name がブランチの名前として成り立つかを返します。文字は英数字と `._-`、要素の区切りは `/` に限り、
-// そのうえで git check-ref-format の規則（`..` を持たない、要素が `.` で始まらず `.lock` で終わらない、`.` で終わらない）
-// を照らす。
-func validBranch(name string) bool {
-	if !branchName.MatchString(name) || strings.Contains(name, "..") || strings.HasSuffix(name, ".") {
-		return false
-	}
-	for _, part := range strings.Split(name, "/") {
-		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
-			return false
-		}
-	}
-	return true
-}
-
-var (
-	// branchName は、証拠の base_ref として受けるブランチの名前の文字と区切りです（残りの規則は validBranch が照らす）。
-	branchName = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
-	// repoShape は、証拠の repository として受ける owner/repo の形です。
-	repoShape = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-)
 
 // evidenceCache は、1回の照合の中で読めた証拠を run と attempt ごとに持ちます。待つ間と最後の選び直しで読み直さない。
 // 「無い」と分かった結果と API の誤りは持たない（待つ間に artifact が置かれることがある）。
