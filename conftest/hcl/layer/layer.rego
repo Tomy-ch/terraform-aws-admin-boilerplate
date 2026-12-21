@@ -1379,12 +1379,6 @@ ignore_changes contains {"file": b.file, "address": concat(".", [b.labels[0], b.
 	a.path == "lifecycle.ignore_changes"
 }
 
-# 空の list のリテラルは、外す属性が0件で、決定20 に反しない。
-ignore_changes_ok(ic) if {
-	ic.expr.kind == "literal"
-	ic.expr.value == []
-}
-
 ignore_changes_ok(ic) if {
 	ic.expr.kind == "tuple"
 	every e in ic.expr.items {

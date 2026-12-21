@@ -27,6 +27,9 @@ test_LY311_deny_owned_list_broken if {
 		[{"type": "aws_ecs_service", "attr": "task_definition"}],
 		[{"type": "aws_ecs_service", "attribute": "task_definition", "x": 1}],
 		[{"type": "", "attribute": "task_definition"}],
+		[{"type": "aws_ecs_service", "attribute": ""}],
+		[{"type": "aws_ecs_service", "attribute": 1}],
+		[{"type": 1, "attribute": "task_definition"}],
 		[{"type": "aws_ecs_service", "attribute": "all"}],
 		[{"type": "aws_ecs_service", "attribute": "task_definition"}, "x"],
 	] {
@@ -46,7 +49,7 @@ test_LY311_deny_owned_list_missing if {
 	only_with(with_id(msgs, "LY311"), "LY311 [一覧の形]")
 }
 
-# 一覧の組と空の list は通し、data の lifecycle は見ない。
+# 一覧の組は通し、data の lifecycle は見ない。
 test_LY312_allow_listed if {
 	count(with_id(denies(fx("LY312_allow_listed")), "LY312")) == 0
 }
@@ -61,7 +64,7 @@ test_LY312_deny_all if {
 }
 
 test_LY312_deny_outside_list if {
-	every name in ["LY312_deny_unlisted", "LY312_deny_string", "LY312_deny_partial", "LY312_deny_mixed", "LY312_deny_other_type"] {
+	every name in ["LY312_deny_unlisted", "LY312_deny_string", "LY312_deny_partial", "LY312_deny_mixed", "LY312_deny_other_type", "LY312_deny_cross_pair", "LY312_deny_empty_literal", "LY312_deny_folded_expression"] {
 		only_with(with_id(denies(fx(name)), "LY312"), "lifecycle.ignore_changes に、ADR-0601 決定20 の一覧の外のもの")
 	}
 }

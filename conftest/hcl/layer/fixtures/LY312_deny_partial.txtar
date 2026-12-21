@@ -1,7 +1,7 @@
 -- modules/m/main.tf --
 resource "aws_ecs_service" "this" {
   lifecycle {
-    ignore_changes = [tags["x"]]
+    ignore_changes = [task_definition[0]]
   }
 }
 -- modules/m/versions.tf --
