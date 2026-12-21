@@ -150,6 +150,7 @@ func Test_applyEnvs(t *testing.T) {
 		"steps の後に書いた job の environment も読む":               {"jobs:\n  a:\n    steps:\n      - uses: a/b@v1\n        with:\n          environment: prod\n\n    environment: x-apply\n", []string{"x"}},
 		"lock を残す job の environment は返さない":                 {"jobs:\n  hold:\n    environment: x-apply-identity\n    steps:\n      - run: make ci-hold-x-identity RUNNER_MODE=host\n", nil},
 		"lock を残す job と同じ workflow の apply の job は返す":      {"jobs:\n  hold:\n    environment: x-apply-identity\n    steps:\n      - run: make ci-hold-x-identity RUNNER_MODE=host\n  apply:\n    environment: y-apply\n", []string{"y"}},
+		"取り込み直しの job と同じ workflow の apply の job だけを返す":     {"jobs:\n  reimport:\n    environment: dev-apply\n    steps:\n      - run: make ci-reimport-dev-workload RUNNER_MODE=host\n  apply:\n    environment: y-apply\n", []string{"y"}},
 		"コメントと name: の make ci-hold- は lock を残す job と数えない": {"jobs:\n  a:\n    environment: x-apply\n    steps:\n      # make ci-hold-x-identity\n      - name: make ci-hold-x-identity\n        run: make ci-apply-x-workload\n", []string{"x"}},
 	}
 	for name, tc := range cases {

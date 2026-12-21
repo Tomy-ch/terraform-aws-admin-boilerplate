@@ -85,8 +85,16 @@ func bpaReady(raw []byte, account, region string) error {
 	if o.AwsAccountID != account || o.AwsRegion != region {
 		return xerrors.Wrapf(errBPAAWS, "%s の応答が、別のアカウントか region の設定です", region)
 	}
-	if o.Mode != bpaMode || o.State != bpaComplete {
-		return xerrors.Wrapf(errBPANotReady, "%s: mode %s、状態 %s", region, o.Mode, o.State)
+	// 応答の値は公開の面へ出さない。宣言と違う欄の名前だけを出す。
+	var wrong []string
+	if o.Mode != bpaMode {
+		wrong = append(wrong, "mode")
+	}
+	if o.State != bpaComplete {
+		wrong = append(wrong, "状態")
+	}
+	if len(wrong) > 0 {
+		return xerrors.Wrapf(errBPANotReady, "%s: %s が宣言と違います", region, strings.Join(wrong, "・"))
 	}
 
 	return nil
