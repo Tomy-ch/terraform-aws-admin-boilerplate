@@ -51,10 +51,11 @@ type world struct {
 	onRuns   func(w *world, n int)
 	jobReads int
 	onJobs   func(w *world, n int)
-	pull     map[string]any
-	// pullAfter が nil でなければ、Pull Request の2回目以降の読み取りでこちらを返す。
-	pullAfter map[string]any
-	pullReads int
+	// pulls は、宛先の open な Pull Request の一覧の応答。nil なら testPR（head は prHead）の1件。pullsNext が空でなければ
+	// 一覧の応答に次頁を付ける。
+	pulls     []map[string]any
+	prHead    string
+	pullsNext string
 	broken    map[string]bool // path の頭 → 読めない
 	calls     []string
 }
@@ -66,11 +67,20 @@ func okWorld(env, branch, tip string) *world {
 		branch: branch, workflow: n.applyWF, tips: []string{tip},
 		runs: []runRow{{id: 500, attempt: 1, status: "completed", sha: tip}},
 		jobs: map[string]string{"apply-" + env + "-identity": "success", "apply-" + env + "-workload": "success", "notify": "failure"},
-		pull: map[string]any{"state": "open", "head": map[string]any{"sha": tip}, "base": map[string]any{"ref": branch}},
 	}
 }
 
 func (w *world) api() ghactions.API { return ghactions.API{G: w, Base: testBase} }
+
+// withHead は、既定の open な Pull Request の一覧で、testPR の head を head にします。
+func (w *world) withHead(head string) *world {
+	w.prHead = head
+	return w
+}
+
+func openPull(n int, head, branch string, draft bool) map[string]any {
+	return map[string]any{"number": n, "state": "open", "draft": draft, "head": map[string]any{"sha": head}, "base": map[string]any{"ref": branch}}
+}
 
 func (w *world) Get(u string) ([]byte, string, error) {
 	w.calls = append(w.calls, u)
@@ -90,11 +100,15 @@ func (w *world) Get(u string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	next := ""
+	if p.Path == "/pulls" {
+		next = w.pullsNext
+	}
 	if raw != "" {
-		return []byte(raw), "", nil
+		return []byte(raw), next, nil
 	}
 	data, err := json.Marshal(body)
-	return data, "", err
+	return data, next, err
 }
 
 func (w *world) route(path string, q url.Values) (any, string, error) {
@@ -153,12 +167,14 @@ func (w *world) route(path string, q url.Values) (any, string, error) {
 			js = append(js, j)
 		}
 		return map[string]any{"total_count": len(js), "jobs": js}, "", nil
-	case path == "/pulls/"+strconv.Itoa(testPR):
-		w.pullReads++
-		if w.pullAfter != nil && w.pullReads > 1 {
-			return w.pullAfter, "", nil
+	case path == "/pulls":
+		if q.Get("state") != "open" || q.Get("base") != w.branch || q.Get("per_page") != "100" || len(q) != 3 {
+			return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の問い %s", q.Encode())
 		}
-		return w.pull, "", nil
+		if w.pulls != nil {
+			return w.pulls, "", nil
+		}
+		return []map[string]any{openPull(testPR, w.prHead, w.branch, false)}, "", nil
 	}
 	return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の path %s", path)
 }
