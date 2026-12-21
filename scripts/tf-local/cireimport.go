@@ -206,16 +206,27 @@ func bpaShowValues(raw []byte) (map[string]bpaShown, error) {
 }
 
 // bpaTaintedRegions は、state の中で taint された VPC Block Public Access の instance の region を、並べて返します。
-func bpaTaintedRegions(values map[string]bpaShown) []string {
+// region の key が公開の文法（publicdiag.IsRegion）に当たらない instance があれば、値を出さずに件数で失敗します。
+func bpaTaintedRegions(values map[string]bpaShown) ([]string, error) {
 	var regions []string
+	odd := 0
 	for addr, v := range values {
-		if m := bpaAddressPattern.FindStringSubmatch(addr); m != nil && v.Tainted {
-			regions = append(regions, m[1])
+		m := bpaAddressPattern.FindStringSubmatch(addr)
+		if m == nil || !v.Tainted {
+			continue
 		}
+		if !publicdiag.IsRegion(m[1]) {
+			odd++
+			continue
+		}
+		regions = append(regions, m[1])
+	}
+	if odd > 0 {
+		return nil, xerrors.Wrapf(errBPAState, "taint された instance のうち %d 件の key を region として読めません", odd)
 	}
 	slices.Sort(regions)
 
-	return regions
+	return regions, nil
 }
 
 // bpaCheckRegions は、regions のそれぞれで AWS 側の設定が bpaMode で update-complete であることを読み取りで確かめます。
@@ -256,7 +267,11 @@ func bpaImportRegions(d deps, s ciState, regions []string, stdout io.Writer) err
 		if err != nil {
 			return err
 		}
-		if tainted := bpaTaintedRegions(values); !slices.Equal(tainted, regions) {
+		tainted, err := bpaTaintedRegions(values)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(tainted, regions) {
 			return xerrors.Wrapf(errBPAMoved, "確かめた region %s、いまの taint %s", strings.Join(regions, ","), strings.Join(tainted, ","))
 		}
 	}
@@ -370,7 +385,10 @@ func ciReimportTargetsStep(args []string, d deps, stdout io.Writer) (string, err
 	if err != nil {
 		return "", err
 	}
-	regions := bpaTaintedRegions(values)
+	regions, err := bpaTaintedRegions(values)
+	if err != nil {
+		return "", err
+	}
 	for _, r := range regions {
 		if _, err := fmt.Fprintf(stdout, "%s: taint されています\n", r); err != nil {
 			return "", err

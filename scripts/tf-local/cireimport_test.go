@@ -362,17 +362,34 @@ func Test_bpaTaintedRegions(t *testing.T) {
 			`module.other.aws_vpc_block_public_access_options.this["ap-northeast-1"]`:                        {Tainted: true},
 			`module.account_baseline.module.regional_controls.aws_vpc_block_public_access_options.this["x"]`: {Tainted: true},
 		}
-		assert.Equal(t, []string{"us-east-1", "us-west-2"}, bpaTaintedRegions(values))
+		got, err := bpaTaintedRegions(values)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"us-east-1", "us-west-2"}, got)
 	})
 
 	t.Run("taint が無ければ空", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, bpaTaintedRegions(map[string]bpaShown{bpaAddress("us-east-1"): {}}))
-		assert.Empty(t, bpaTaintedRegions(nil))
+		got, err := bpaTaintedRegions(map[string]bpaShown{bpaAddress("us-east-1"): {}})
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		got, err = bpaTaintedRegions(nil)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("公開の文法に当たらない region の key があれば、値を出さずに件数で失敗する", func(t *testing.T) {
+		t.Parallel()
+		odd := "us-mark-secret-east-1"
+		require.Regexp(t, bpaAddressPattern, bpaAddress(odd), "address の形には当たるが region の文法に当たらない key を作る")
+		require.False(t, publicdiag.IsRegion(odd))
+		got, err := bpaTaintedRegions(map[string]bpaShown{bpaAddress(odd): {Tainted: true}, bpaAddress("us-east-1"): {Tainted: true}})
+		require.ErrorIs(t, err, errBPAState)
+		assert.Nil(t, got)
+		assert.Contains(t, err.Error(), "1 件の key を region として読めません")
+		assert.NotContains(t, err.Error(), "mark")
 	})
 }
 
-// newReimportFlowTainted は、us-east-1 と us-west-2 の VPC BPA が taint され、eu-west-1 は taint されていない state。
 func newReimportFlowTainted(t *testing.T) string {
 	t.Helper()
 	return bpaShow(t, map[string]map[string]any{
