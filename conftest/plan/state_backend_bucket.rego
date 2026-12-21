@@ -30,29 +30,29 @@ expected contains {"address": lib.rebase(cfg.bucket, i), "instance": i, "label":
 	some i in lib.instances
 }
 
-expected contains {"address": concat("", [p, relative]), "instance": null, "label": sprintf("払い出しの module %s の ", [p])} if {
-	relative
-	some p in lib.provisioned_module_prefixes
-}
-
 # 書く変更の Bucket。削除だけの変更と、管理からの除外（after が object でない）は見ない。
 targets contains {"path": c.path, "rc": c.rc, "label": e.label} if {
 	some e in expected
 	some c in lib.changes
 	c.rc.type == "aws_s3_bucket"
 	lib.strip_index(c.rc.address) == e.address
-	in_scope(c.path, e)
+	lib.in_root(c.path, e.instance)
 	is_object(c.rc.change.after)
 }
 
-in_scope(path, e) if lib.in_root(path, e.instance)
+# 払い出しの module の Bucket。module の instance（index key を含む接頭辞）ごとに引く。
+targets contains {"path": m.path, "rc": c.rc, "label": sprintf("払い出しの module %s の ", [m.prefix])} if {
+	some m in provisioned_modules
+	some c in lib.changes
+	c.path == m.path
+	c.rc.address == concat("", [m.prefix, relative])
+	c.rc.type == "aws_s3_bucket"
+	is_object(c.rc.change.after)
+}
 
-in_scope(_, e) if e.instance == null
-
-# instance の Bucket が、その instance の root のファイルに無い。
+# instance の Bucket が、その instance の root のファイルに無い（正規の instance は結合した入力のどこにも無い）。削除と管理からの除外も在ると読む。
 deny contains msg if {
 	some e in expected
-	e.instance != null
 	not present_indexed(e)
 	msg := sprintf("[PLAN-SBB-00] %sstate Bucket %s が入力に在りません", [e.label, e.address])
 }
@@ -64,20 +64,38 @@ present_indexed(e) if {
 	lib.strip_index(rc.address) == e.address
 }
 
-# 払い出しの module を持つファイルに、その state Bucket が無い。
 deny contains msg if {
-	some e in expected
-	e.instance == null
-	some c in lib.changes
-	startswith(lib.strip_index(c.rc.address), trim_suffix(e.address, relative))
-	not bucket_in_file(c.path, e.address)
-	msg := sprintf("[PLAN-SBB-00] %s: %sstate Bucket %s が同じファイルに在りません", [c.path, e.label, e.address])
+	some u in lib.undeclared_instances
+	u.kind == "state_backend"
+	msg := sprintf("[PLAN-SBB-00] %s: state-backend の instance（prefix %q）が宣言にありません。data.policy_plan.state_backend.instances に足してください", [u.path, u.prefix])
 }
 
-bucket_in_file(path, address) if {
-	some c in lib.changes
-	c.path == path
-	lib.strip_index(c.rc.address) == address
+# 払い出しの module の宣言の接頭辞（index key を除いた形）を、各 module の名前の後に index key を許す正規表現にする。
+provisioned_pattern(p) := concat("", ["^", regex.replace(regex.replace(p, `\.`, `\.`), `(module\\\.[a-z0-9_]+)`, `$1(\[[^\]]*\])?`)])
+
+# 入力に在る払い出しの module の instance（ファイルと、index key を含む接頭辞）。削除と管理からの除外を含めて数える。
+provisioned_modules contains {"path": f.path, "prefix": prefix} if {
+	relative
+	some p in lib.provisioned_module_prefixes
+	some f in input
+	some rc in f.contents.resource_changes
+	is_string(rc.address)
+	startswith(lib.strip_index(rc.address), p)
+	prefix := regex.find_n(provisioned_pattern(p), rc.address, 1)[0]
+}
+
+# 払い出しの module の instance を持つファイルに、その state Bucket が無い。
+deny contains msg if {
+	some m in provisioned_modules
+	not resource_in_file(m.path, concat("", [m.prefix, relative]))
+	msg := sprintf("[PLAN-SBB-00] %s: 払い出しの module %s の state Bucket %s%s が同じファイルに在りません", [m.path, m.prefix, m.prefix, relative])
+}
+
+resource_in_file(path, address) if {
+	some f in input
+	f.path == path
+	some rc in f.contents.resource_changes
+	rc.address == address
 }
 
 name(t) := t.rc.change.after.bucket
@@ -126,7 +144,30 @@ other_bucket(rc, state) if {
 	not lib.unknown_value(object.get(after_unknown(rc), "bucket", false))
 }
 
-versioning_address(t) := concat("", [trim_suffix(t.rc.address, bucket_suffix), versioning_suffix])
+# Bucket の address の末尾（index key を含む）を、同じ module の versioning に替える。
+versioning_address(t) := regex.replace(t.rc.address, `aws_s3_bucket\.this(\[[^\]]*\])?$`, "aws_s3_bucket_versioning.this$1")
+
+module_prefix(t) := regex.replace(t.rc.address, `aws_s3_bucket\.this(\[[^\]]*\])?$`, "")
+
+# 同じ module の versioning の .this のほかのものと、同じファイルで state Bucket を名指す versioning のほかのもの。
+# 2つ目の versioning は、.this が Enabled のままでも Bucket の版管理を書き換える。
+deny contains msg if {
+	some t in targets
+	some c in lib.changes
+	c.path == t.path
+	c.rc.type == "aws_s3_bucket_versioning"
+	is_object(c.rc.change.after)
+	c.rc.address != versioning_address(t)
+	extra_versioning(c.rc, t)
+	msg := sprintf("[PLAN-SBB-03] %s: %s が state Bucket %s の versioning（%s）のほかに版管理を書きます（state-backend/ADR-0102 決定3）", [t.path, c.rc.address, t.rc.address, versioning_address(t)])
+}
+
+extra_versioning(rc, t) if startswith(rc.address, module_prefix(t))
+
+extra_versioning(rc, t) if {
+	named(t)
+	object.get(rc.change.after, "bucket", null) == name(t)
+}
 
 versionings(t) := [c.rc |
 	some c in lib.changes

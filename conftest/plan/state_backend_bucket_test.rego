@@ -152,3 +152,38 @@ test_violation_declaration if {
 		startswith(m, "[PLAN-SBB-00]")
 	}
 }
+
+test_pass_provisioned_bucket_deleted_or_forgotten if {
+	every actions in [["delete"], ["forget"]] {
+		rc := object.union(svc_good[0], {"change": {"actions": actions, "after": null}})
+		count(messages(array.concat(good, [rc, svc_good[2]]))) == 0
+	}
+}
+
+test_pass_indexed_state_bucket if {
+	count(messages([
+		object.union(bucket(bucket_after, {}), {"address": sprintf("%smodule.s3.aws_s3_bucket.this[0]", [sb])}),
+		object.union(versioning(versioning_after, versioning_unknown), {"address": sprintf("%smodule.s3.aws_s3_bucket_versioning.this[0]", [sb])}),
+	])) == 0
+}
+
+test_violation_extra_versioning if {
+	every rc in [
+		object.union(versioning_at(sb, object.union(versioning_after, {"versioning_configuration": [{"status": "Suspended"}]}), {"bucket": true}), {"address": "module.state_backend.module.s3.aws_s3_bucket_versioning.other"}),
+		object.union(versioning_at("module.extra.", object.union(versioning_after, {"bucket": name, "versioning_configuration": [{"status": "Suspended"}]}), {}), {}),
+	] {
+		said(array.concat(good, [rc]), "[PLAN-SBB-03]")
+	}
+}
+
+test_violation_provisioned_instance_without_bucket if {
+	other_key := {"address": "module.state_backend.module.service_backend[1].aws_kms_key.state", "type": "aws_kms_key", "change": {"actions": ["create"], "after": {}, "after_unknown": {}}}
+	said(array.concat(array.concat(good, svc_good), [other_key]), "[PLAN-SBB-00]")
+}
+
+test_violation_empty_or_undeclared_input if {
+	said([], "[PLAN-SBB-00]")
+	undeclared := object.union(bucket_at("module.state_backend_extra.", bucket_after, {}), {})
+	marker := {"address": "module.state_backend_extra.module.plan_output.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {"bucket": "x"}, "after_unknown": {}}}
+	said(array.concat(good, [undeclared, marker]), "[PLAN-SBB-00]")
+}

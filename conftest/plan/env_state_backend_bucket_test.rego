@@ -5,7 +5,7 @@ import data.plan.state_backend_bucket_test as base
 
 file(root, rcs) := {"path": sprintf("tmp/policy/env/inputs/%s.json", [root]), "contents": {"plan_format_version": "1.2", "resource_changes": rcs}}
 
-decl_roots := {"env-dev-identity": {"dir": "env/dev/identity", "namespaces": ["plan.env_state_backend_bucket"]}, "env-dev": {"dir": "env/dev", "namespaces": []}}
+decl_roots := {"env-dev-identity": {"dir": "env/dev/identity", "namespaces": ["plan.env_state_backend_bucket"]}, "env-dev": {"dir": "env/dev", "namespaces": ["plan.env_state_backend_bucket"]}}
 
 messages(files) := found if {
 	found := p.deny with input as files

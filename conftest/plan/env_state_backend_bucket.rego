@@ -7,14 +7,16 @@ import data.plan.state_backend_bucket as sbb
 
 namespace := "plan.env_state_backend_bucket"
 
+# env_mock_roots はすべての root に同じ package を並べる（入力を結合して掛けるため）。state Bucket を求めるのは identity root だけである。
 roots := {r |
 	some r, e in object.get(data.policy_plan, "env_mock_roots", {})
 	namespace in object.get(e, "namespaces", [])
+	endswith(object.get(e, "dir", ""), "/identity")
 }
 
 deny contains msg if {
 	count(roots) == 0
-	msg := sprintf("[PLAN-ESBB-00] 宣言 env_mock_roots に %s を掛ける root がありません", [namespace])
+	msg := sprintf("[PLAN-ESBB-00] 宣言 env_mock_roots に %s を掛ける identity root（dir が /identity で終わる）がありません", [namespace])
 }
 
 deny contains msg if {
