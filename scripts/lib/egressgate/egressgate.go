@@ -44,6 +44,12 @@ var stepEnv = [][2]string{
 	{"PR_NUMBER", "${{ github.event.pull_request.number }}"},
 }
 
+// permissions は、受付の job に `read` で要る permissions の鍵と、受付がそれで読むもの。
+var permissions = [][2]string{
+	{"actions", "受付が宛先の先頭の apply の run と job を読みます"},
+	{"pull-requests", "受付が宛先の open な Pull Request を読みます"},
+}
+
 // jobKeys は、job に置くと job ごと skip されるか失敗を無視するキー。needs: は、依存が skip されるとこの job も skip され、
 // GitHub は skip された required の check を成功と数える。
 var jobKeys = []string{"if", "continue-on-error", "needs"}
@@ -85,7 +91,7 @@ func Check(root *yaml.Node, env string) []Finding {
 // 満たすときに空を返す。
 //
 //   - job が if:・continue-on-error:・needs: と、マージキー・別名と、同じ mapping の中の同じキーを持たない
-//   - job の permissions に `actions: read` が在る（受付が apply の run と job を読む）
+//   - job の permissions に `actions: read` と `pull-requests: read` が在る
 //   - 受付の入口だけを実行する step がちょうど1つ在り、出所の検査の step と、同じ job に在る admin・prd の受付の step の後の、
 //     job の最後の step である
 //   - その step が name・id・env・run だけを持ち、env が決まった4つの名前と値だけを持つ
@@ -111,8 +117,10 @@ func CheckJob(job *yaml.Node, line int, id string) []Finding {
 			add(k.Line, "job `%s` に %s: を置けません。job ごと skip されるか失敗が無視され、受付を走らせないまま required を満たします", id, key)
 		}
 	}
-	if _, v := lookup(value(job, "permissions"), "actions"); v == nil || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != "read" {
-		add(line, "job `%s` の permissions に `actions: read` を置いてください。受付が宛先の先頭の apply の run と job を読みます", id)
+	for _, p := range permissions {
+		if _, v := lookup(value(job, "permissions"), p[0]); v == nil || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != "read" {
+			add(line, "job `%s` の permissions に `%s: read` を置いてください。%s", id, p[0], p[1])
+		}
 	}
 	steps := value(job, "steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode {
