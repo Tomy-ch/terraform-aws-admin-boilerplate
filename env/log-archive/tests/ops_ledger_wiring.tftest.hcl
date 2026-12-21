@@ -56,6 +56,18 @@ run "ops_roles_follow_the_naming_rule" {
   }
 
   assert {
+    condition = local.ops_break_glass_arns == {
+      admin         = "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"
+      security      = "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass"
+      "log-archive" = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"
+      dev           = "arn:aws:iam::444444444444:role/break-glass/tabp-break-glass"
+      stg           = "arn:aws:iam::555555555555:role/break-glass/tabp-break-glass"
+      prd           = "arn:aws:iam::666666666666:role/break-glass/tabp-break-glass"
+    }
+    error_message = "手元の経路の主体が、6つの env のアカウントの break-glass の role（path /break-glass/、名前 tabp-break-glass）になっていません（repository-wide/ADR-0606 決定19）。"
+  }
+
+  assert {
     condition     = output.ops_ledger.bucket_name == "tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an" && output.ops_ledger.bucket_arn == "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an"
     error_message = "記録の Bucket が、このアカウントの tabp-log-archive-ops-ledger の名前になっていません。"
   }

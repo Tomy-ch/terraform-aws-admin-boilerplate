@@ -25,13 +25,13 @@ well_formed_decl if {
 	every e, r in decl.roles {
 		regex.match(`^[a-z][a-z0-9-]*$`, e)
 		is_object(r)
-		object.keys(r) == {"plan", "apply", "verify"}
+		object.keys(r) == {"plan", "apply", "verify", "break_glass"}
 		every _, a in r {
 			is_string(a)
 			regex.match(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$`, a)
 		}
 	}
-	count({a | some r in decl.roles; some a in r}) == 3 * count(decl.roles)
+	count({a | some r in decl.roles; some a in r}) == 4 * count(decl.roles)
 	is_object(env_roots)
 	"plan.env_ops_ledger" in object.get(object.get(env_roots, decl.root, {}), "namespaces", [])
 	is_string(want_version)
@@ -39,7 +39,7 @@ well_formed_decl if {
 
 deny contains msg if {
 	not well_formed_decl
-	msg := "[PLAN-OPL-00] 宣言 ops_ledger・env_mock_roots・plan_format_version の形が違います（ops_ledger は root・bucket_policy・object_lock・key_policy・retention_days（1以上の数）・roles（env から plan・apply・verify の role の重ならない完全な ARN への object）だけを持ち、root が env_mock_roots に在り plan.env_ops_ledger を掛け、plan_format_version が文字列）"
+	msg := "[PLAN-OPL-00] 宣言 ops_ledger・env_mock_roots・plan_format_version の形が違います（ops_ledger は root・bucket_policy・object_lock・key_policy・retention_days（1以上の数）・roles（env から plan・apply・verify と手元の経路の break_glass の role の重ならない完全な ARN への object）だけを持ち、root が env_mock_roots に在り plan.env_ops_ledger を掛け、plan_format_version が文字列）"
 }
 
 files := [f | some f in input; lib.root_name(f.path) == decl.root]
@@ -221,14 +221,14 @@ allow_shape(s, "plan-write", e) if {
 
 allow_shape(s, "apply-write", e) if {
 	shape_keys(s, {"Effect", "Principal", "Action", "Resource"})
-	principals(s) == {decl.roles[e].apply}
+	principals(s) == {decl.roles[e].apply, decl.roles[e].break_glass}
 	lib.as_array(s.Action) == ["s3:PutObject"]
 	s.Resource == sprintf("%s/%s/*", [bucket, e])
 }
 
 allow_shape(s, "list", e) if {
 	shape_keys(s, {"Effect", "Principal", "Action", "Resource", "Condition"})
-	principals(s) == {decl.roles[e].apply, decl.roles[e].verify}
+	principals(s) == {decl.roles[e].apply, decl.roles[e].break_glass, decl.roles[e].verify}
 	lib.as_array(s.Action) == ["s3:ListBucketVersions"]
 	s.Resource == bucket
 	s.Condition == {"StringLike": {"s3:prefix": [sprintf("%s/*", [e])]}}
@@ -236,7 +236,7 @@ allow_shape(s, "list", e) if {
 
 allow_shape(s, "read", e) if {
 	shape_keys(s, {"Effect", "Principal", "Action", "Resource"})
-	principals(s) == {decl.roles[e].apply, decl.roles[e].verify}
+	principals(s) == {decl.roles[e].apply, decl.roles[e].break_glass, decl.roles[e].verify}
 	lib.as_array(s.Action) == ["s3:GetObjectVersion"]
 	s.Resource == sprintf("%s/%s/*", [bucket, e])
 }
@@ -248,7 +248,7 @@ deny contains msg if {
 	bucket
 	some s in allows
 	not any_shape(s)
-	msg := sprintf("[PLAN-OPL-04] %s: Deny でない文 %v が、宣言の env の role の、plan の manifest の書き込み・apply の書き込み・apply と verify の版の一覧と版 ID の読み取りのどの形でもありません", [file.path, object.get(s, "Sid", "(Sid なし)")])
+	msg := sprintf("[PLAN-OPL-04] %s: Deny でない文 %v が、宣言の env の role の、plan の manifest の書き込み・apply と break-glass の書き込み・apply と break-glass と verify の版の一覧と版 ID の読み取りのどの形でもありません", [file.path, object.get(s, "Sid", "(Sid なし)")])
 }
 
 any_shape(s) if {
@@ -291,7 +291,8 @@ role_of(a) := [e, kind] if {
 	x == a
 }
 
-role_actions := {"plan": {"kms:generatedatakey"}, "apply": {"kms:decrypt", "kms:generatedatakey"}, "verify": {"kms:decrypt"}}
+# 手元の経路の break-glass の role は、CI の apply の role と同じ書き手である（repository-wide/ADR-0606 決定19）。
+role_actions := {"plan": {"kms:generatedatakey"}, "apply": {"kms:decrypt", "kms:generatedatakey"}, "break_glass": {"kms:decrypt", "kms:generatedatakey"}, "verify": {"kms:decrypt"}}
 
 # `StringNotLike` は対象の接頭辞の外を許す。追加条件は接頭辞の内側でも許可を狭める。
 env_conditioned(s, e) if {

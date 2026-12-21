@@ -35,11 +35,11 @@ role(e, kind) := d.roles[e][kind]
 
 plan_allow(e) := {"Sid": sprintf("AllowPlanWrite%s", [e]), "Effect": "Allow", "Principal": {"AWS": [role(e, "plan")]}, "Action": "s3:PutObject", "Resource": sprintf("%s/%s/${aws:userid}/manifest.json", [bucket, e])}
 
-apply_allow(e) := {"Sid": sprintf("AllowApplyWrite%s", [e]), "Effect": "Allow", "Principal": {"AWS": [role(e, "apply")]}, "Action": "s3:PutObject", "Resource": sprintf("%s/%s/*", [bucket, e])}
+apply_allow(e) := {"Sid": sprintf("AllowApplyWrite%s", [e]), "Effect": "Allow", "Principal": {"AWS": sort([role(e, "apply"), role(e, "break_glass")])}, "Action": "s3:PutObject", "Resource": sprintf("%s/%s/*", [bucket, e])}
 
-list_allow(e) := {"Sid": sprintf("AllowList%s", [e]), "Effect": "Allow", "Principal": {"AWS": sort([role(e, "apply"), role(e, "verify")])}, "Action": "s3:ListBucketVersions", "Resource": bucket, "Condition": {"StringLike": {"s3:prefix": [sprintf("%s/*", [e])]}}}
+list_allow(e) := {"Sid": sprintf("AllowList%s", [e]), "Effect": "Allow", "Principal": {"AWS": sort([role(e, "apply"), role(e, "break_glass"), role(e, "verify")])}, "Action": "s3:ListBucketVersions", "Resource": bucket, "Condition": {"StringLike": {"s3:prefix": [sprintf("%s/*", [e])]}}}
 
-read_allow(e) := {"Sid": sprintf("AllowRead%s", [e]), "Effect": "Allow", "Principal": {"AWS": sort([role(e, "apply"), role(e, "verify")])}, "Action": "s3:GetObjectVersion", "Resource": sprintf("%s/%s/*", [bucket, e])}
+read_allow(e) := {"Sid": sprintf("AllowRead%s", [e]), "Effect": "Allow", "Principal": {"AWS": sort([role(e, "apply"), role(e, "break_glass"), role(e, "verify")])}, "Action": "s3:GetObjectVersion", "Resource": sprintf("%s/%s/*", [bucket, e])}
 
 ok_statements := array.concat([if_none_match, deletion], [s | some e, _ in d.roles; some s in [plan_allow(e), apply_allow(e), list_allow(e), read_allow(e)]])
 
@@ -55,6 +55,7 @@ key_statement(e, kind, actions) := {
 ok_key := [s | some e, _ in d.roles; some s in [
 	key_statement(e, "plan", ["kms:GenerateDataKey"]),
 	key_statement(e, "apply", ["kms:Decrypt", "kms:GenerateDataKey"]),
+	key_statement(e, "break_glass", ["kms:Decrypt", "kms:GenerateDataKey"]),
 	key_statement(e, "verify", "kms:Decrypt"),
 ]]
 
@@ -96,6 +97,8 @@ test_violation_decl_shape if {
 		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "apply")}}),
 		with_key(d, "roles", {"dev": {"plan": "x", "apply": role("dev", "apply"), "verify": role("dev", "verify")}}),
 		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "plan"), "verify": role("dev", "verify")}}),
+		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "apply"), "verify": role("dev", "verify")}}),
+		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "apply"), "verify": role("dev", "verify"), "break_glass": role("dev", "apply")}}),
 		object.union(d, {"retention_days": "365"}),
 		object.union(d, {"root": "env-security-identity-x"}),
 		object.union(d, {"extra": 1}),
@@ -273,4 +276,25 @@ test_violation_key_apply_decrypt_statement_extra_condition if {
 	extra := with_key(read, "Condition", object.union(read.Condition, {"Bool": {"aws:SecureTransport": "true"}}))
 	msgs := p.deny with input as inputs(ok_statements, array.concat([s | some s in ok_key; s.Sid != "Kdevapply"], [split_apply[0], extra]))
 	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の apply の role に、形の正しい文で許す暗号操作 [\"kms:generatedatakey\"]", msgs)
+}
+
+test_violation_apply_write_without_break_glass if {
+	only_apply := object.union(apply_allow("dev"), {"Principal": {"AWS": [role("dev", "apply")]}})
+	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の apply-write の Allow が 0 件", p.deny) with input as inputs(replace_sid("AllowApplyWritedev", only_apply), ok_key)
+}
+
+test_violation_read_without_break_glass if {
+	no_bg := object.union(read_allow("dev"), {"Principal": {"AWS": sort([role("dev", "apply"), role("dev", "verify")])}})
+	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の read の Allow が 0 件", p.deny) with input as inputs(replace_sid("AllowReaddev", no_bg), ok_key)
+}
+
+test_violation_break_glass_key_decrypt_only if {
+	msgs := p.deny with input as inputs(ok_statements, replace_key("Kdevbreak_glass", key_statement("dev", "break_glass", ["kms:Decrypt"])))
+	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の break_glass の role に", msgs)
+}
+
+test_violation_break_glass_key_other_env_prefix if {
+	other := object.union(key_statement("dev", "break_glass", ["kms:Decrypt", "kms:GenerateDataKey"]), {"Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("%s/prd/*", [bucket])]}}})
+	msgs := p.deny with input as inputs(ok_statements, replace_key("Kdevbreak_glass", other))
+	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy の文 Kdevbreak_glass", msgs)
 }

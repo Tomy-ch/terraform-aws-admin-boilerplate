@@ -13,12 +13,12 @@
       "key_policy": "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this",
       "retention_days": 365,
       "roles": {
-        "admin": {"plan": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-plan", "apply": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-apply", "verify": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-verify"},
-        "security": {"plan": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-plan", "apply": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-apply", "verify": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-verify"},
-        "log-archive": {"plan": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-plan", "apply": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-apply", "verify": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"},
-        "dev": {"plan": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-plan", "apply": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-apply", "verify": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-verify"},
-        "stg": {"plan": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-plan", "apply": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-apply", "verify": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-verify"},
-        "prd": {"plan": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-plan", "apply": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-apply", "verify": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-verify"}
+        "admin": {"plan": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-plan", "apply": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-apply", "verify": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-verify", "break_glass": "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"},
+        "security": {"plan": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-plan", "apply": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-apply", "verify": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-verify", "break_glass": "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass"},
+        "log-archive": {"plan": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-plan", "apply": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-apply", "verify": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify", "break_glass": "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"},
+        "dev": {"plan": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-plan", "apply": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-apply", "verify": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-verify", "break_glass": "arn:aws:iam::444444444444:role/break-glass/tabp-break-glass"},
+        "stg": {"plan": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-plan", "apply": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-apply", "verify": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-verify", "break_glass": "arn:aws:iam::555555555555:role/break-glass/tabp-break-glass"},
+        "prd": {"plan": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-plan", "apply": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-apply", "verify": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-verify", "break_glass": "arn:aws:iam::666666666666:role/break-glass/tabp-break-glass"}
       }
     },
     "ops_ledger_key_users": [

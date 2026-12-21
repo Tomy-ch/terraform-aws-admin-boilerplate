@@ -164,6 +164,7 @@ run "key_users" {
   }
 }
 
+# 6つの env の apply は、CI の apply の role と手元の経路の break-glass の role（repository-wide/ADR-0606 決定19）の2つ。
 # Bucket Policy の上限は 20 KB（Amazon S3 User Guide「Bucket policies for Amazon S3」）、Key Policy の上限は 32 KB（AWS KMS Developer Guide「Quotas」）。
 run "policy_lengths_with_six_envs" {
   command = apply
@@ -172,7 +173,7 @@ run "policy_lengths_with_six_envs" {
     project = "abcdefghi"
     writers = { for i, e in ["admin", "security", "log-archive", "dev", "stg", "prd"] : e => {
       plan  = ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-plan"]
-      apply = ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-apply"]
+      apply = ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-apply", "arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/break-glass/abcdefghi-break-glass"]
     } }
     readers = { for i, e in ["admin", "security", "log-archive", "dev", "stg", "prd"] : e => ["arn:aws:iam::${e == "log-archive" ? "123456789012" : format("2%011d", i)}:role/abcdefghi-${e}-ci-ops-verify"] }
   }
