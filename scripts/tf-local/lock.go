@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -32,7 +33,15 @@ const (
 	// operationtype_string.go から写す。
 	planOperation  = "OperationTypePlan"
 	applyOperation = "OperationTypeApply"
+	// state の取り込み直しの job（ADR-0602 決定13）が取る lock の Operation。`terraform import` は種別の無い operation
+	// （backendrun.OperationTypeInvalid）で lock を取り、`terraform state rm` は理由の文字列 "state-rm" を Operation に
+	// 書く（command/state_rm.go の stateLocker.Lock）。
+	importOperation  = "OperationTypeInvalid"
+	stateRmOperation = "state-rm"
 )
+
+// ciOperations は、lock の解除が消してよい lock の Operation（ADR-0604 決定8）。
+var ciOperations = []string{planOperation, applyOperation, importOperation, stateRmOperation}
 
 var (
 	keyLine    = regexp.MustCompile(`^\s*key\s*=\s*"([^"]*)"`)
@@ -46,7 +55,7 @@ var (
 	errLockChanged = xerrors.New("❌ 一覧を読んだ後に lock file が置き換わりました")
 	errLockInfo    = xerrors.New("❌ lock file の中身を Terraform の lock として読めません")
 	errLockFresh   = xerrors.New("❌ lock が新しいので消しません（apply が走っているか、止まって間もない）")
-	errLockForeign = xerrors.New("❌ CI のランナーが apply の job か lock を残す job で取った lock ではないので消しません（人の手元の lock は、取った人が terraform force-unlock で外す）")
+	errLockForeign = xerrors.New("❌ CI のランナーが apply の job か lock を残す job か state の取り込み直しの job で取った lock ではないので消しません（人の手元の lock は、取った人が terraform force-unlock で外す）")
 	errLockExists  = xerrors.New("❌ lock が既にあります。どの lock を残したのか区別できないので、lock を取りません")
 	errLockMissing = xerrors.New("❌ lock が残りませんでした（terraform が lock を外してから止まったか、lock を取る前に終わった）。起動し直してください")
 	errLockWait    = xerrors.New("❌ plan が lock を取った後の行を、待つ時間の内に出しませんでした")
@@ -197,7 +206,8 @@ func lockWait(path string, pid int, interval, limit time.Duration, d deps) (stri
 	}
 }
 
-// lockStale は、消してよい lock の説明の行を返します。CI のランナーが apply の job か lock を残す job で取った lock でなければ
+// lockStale は、消してよい lock の説明の行を返します。CI のランナーが apply の job か lock を残す job か state の取り込み直しの
+// job で取った lock でなければ
 // errLockForeign で、apply の job の timeout と余裕を超えて古くなければ errLockFresh で、説明の行を添えて失敗する。古さは S3 が書いた LastModified で測り、
 // lock の Created（書き手のランナーの時計）は説明に出すだけにする。
 func lockStale(etag string, metaJSON, body []byte, now time.Time) (string, error) {
@@ -213,7 +223,7 @@ func lockStale(etag string, metaJSON, body []byte, now time.Time) (string, error
 	return line, nil
 }
 
-// ciLock は、CI のランナーが取った Plan か Apply の lock の説明の行と LastModified を返します。それ以外の lock は
+// ciLock は、CI のランナーが ciOperations の Operation で取った lock の説明の行と LastModified を返します。それ以外の lock は
 // errLockForeign で、説明の行を添えて失敗する。
 func ciLock(etag string, metaJSON, body []byte, now time.Time) (string, time.Time, error) {
 	meta, modified, err := readLockMeta(etag, metaJSON)
@@ -228,7 +238,7 @@ func ciLock(etag string, metaJSON, body []byte, now time.Time) (string, time.Tim
 
 	line := describeLock(info, meta, modified, now.Sub(modified))
 
-	if !strings.HasPrefix(info.Who, ciLockWho) || (info.Operation != planOperation && info.Operation != applyOperation) {
+	if !strings.HasPrefix(info.Who, ciLockWho) || !slices.Contains(ciOperations, info.Operation) {
 		return "", time.Time{}, xerrors.Wrap(errLockForeign, line)
 	}
 

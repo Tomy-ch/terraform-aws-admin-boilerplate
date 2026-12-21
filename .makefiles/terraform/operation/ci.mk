@@ -1,7 +1,8 @@
 ## CI が Terraform を動かす入口（.github/workflows/deploy-gate.yaml と terraform-plan.yaml・terraform-plan-<env>.yaml の plan と、
 ## terraform-apply.yaml・terraform-apply-<env>.yaml の apply と、terraform-drift.yaml の drift の検出）と、state に残った lock を
 ## 外す入口（terraform-unlock.yaml・terraform-unlock-<env>.yaml）と、lock を外さずに残す入口（terraform-lock-hold.yaml・
-## terraform-lock-hold-<env>.yaml）。<env> はメンバーアカウントの identity root と workload root の env。
+## terraform-lock-hold-<env>.yaml）と、taint された VPC Block Public Access を state に取り込み直す入口（terraform-reimport.yaml・
+## terraform-reimport-<env>.yaml）。<env> はメンバーアカウントの identity root と workload root の env。
 ##
 ## ここは scripts/tf-local の段を起動する順序だけを持つ。段は1回の起動で1つの目的の道具だけを固定の引数で起動し、
 ## 値の算出と判定を持ち、段の間の値は CI_STATE のファイルで運ぶ（ADR-0702 決定3・24）。資格情報は ci-credentials が
@@ -149,6 +150,18 @@ define CI_HOLD
 @$(call TF_LOCAL,ci-hold-verify -state "$(call CI_STATE,$(1),$(2))")
 endef
 
+# $(1)=env $(2)=root。apply が AWS 側では宣言どおりに終えたのに provider が taint した VPC Block Public Access を、apply の role で
+# state にだけ取り込み直す（ADR-0602 決定13）。AWS の resource を変えず、apply しない。taint が無ければ何も変えない。
+define CI_REIMPORT
+@mkdir -p "$(CI_PLAN_DIR)"
+-@$(call TF_LOCAL,plan-header) > "$(CI_PLAN_DIR)/$(1)-$(2).header"
+@$(call TF_LOCAL,ci-prepare -mode reimport -project $(TF_LOCAL_PROJECT) -env $(1) -root $(2) -profile $(TF_LOCAL_PROFILE) -base $(TF_BASE) -header "$(CI_PLAN_DIR)/$(1)-$(2).header" -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-init -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-check -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-import -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-show -state "$(call CI_STATE,$(1),$(2))")
+endef
+
 # ops-migrate の plan・apply・照合の入口（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定24）。terraform を呼ばず、
 # ci-aws-credentials も使わない。ops-migrate が OIDC の token で入口の role を1回だけ引き受け、RoleSessionName を実行 ID に
 # する。入口が決めるのは env と role だけで、ほかの値は workflow が環境変数で渡し、レシピに展開せず字面のまま渡す。
@@ -249,6 +262,11 @@ ci-hold-admin-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,apply)
 ci-hold-admin-workload:
 	@$(call CI_HOLD,admin,workload)
 
+.PHONY: ci-reimport-admin-workload ## [CI] 管理アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-admin-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,apply)
+ci-reimport-admin-workload:
+	@$(call CI_REIMPORT,admin,workload)
+
 .PHONY: ci-drift-admin-identity ## [CI] 管理アカウントの identity root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-admin-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,plan)
 ci-drift-admin-identity:
@@ -310,6 +328,11 @@ ci-hold-security-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,apply)
 ci-hold-security-workload:
 	@$(call CI_HOLD,security,workload)
 
+.PHONY: ci-reimport-security-workload ## [CI] security アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-security-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,apply)
+ci-reimport-security-workload:
+	@$(call CI_REIMPORT,security,workload)
+
 .PHONY: ci-drift-security-workload ## [CI] security アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-security-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,plan)
 ci-drift-security-workload:
@@ -365,6 +388,11 @@ ci-unlock-log-archive-workload:
 ci-hold-log-archive-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,apply)
 ci-hold-log-archive-workload:
 	@$(call CI_HOLD,log-archive,workload)
+
+.PHONY: ci-reimport-log-archive-workload ## [CI] log-archive アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-log-archive-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,apply)
+ci-reimport-log-archive-workload:
+	@$(call CI_REIMPORT,log-archive,workload)
 
 .PHONY: ci-drift-log-archive-workload ## [CI] log-archive アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-log-archive-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,plan)
@@ -422,6 +450,11 @@ ci-hold-dev-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,apply)
 ci-hold-dev-workload:
 	@$(call CI_HOLD,dev,workload)
 
+.PHONY: ci-reimport-dev-workload ## [CI] dev アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-dev-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,apply)
+ci-reimport-dev-workload:
+	@$(call CI_REIMPORT,dev,workload)
+
 .PHONY: ci-drift-dev-workload ## [CI] dev アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-dev-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,plan)
 ci-drift-dev-workload:
@@ -478,6 +511,11 @@ ci-hold-stg-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,apply)
 ci-hold-stg-workload:
 	@$(call CI_HOLD,stg,workload)
 
+.PHONY: ci-reimport-stg-workload ## [CI] stg アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-stg-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,apply)
+ci-reimport-stg-workload:
+	@$(call CI_REIMPORT,stg,workload)
+
 .PHONY: ci-drift-stg-workload ## [CI] stg アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-stg-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,plan)
 ci-drift-stg-workload:
@@ -533,6 +571,11 @@ ci-unlock-prd-workload:
 ci-hold-prd-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,apply)
 ci-hold-prd-workload:
 	@$(call CI_HOLD,prd,workload)
+
+.PHONY: ci-reimport-prd-workload ## [CI] prd アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-prd-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,apply)
+ci-reimport-prd-workload:
+	@$(call CI_REIMPORT,prd,workload)
 
 .PHONY: ci-drift-prd-workload ## [CI] prd アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-prd-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,plan)

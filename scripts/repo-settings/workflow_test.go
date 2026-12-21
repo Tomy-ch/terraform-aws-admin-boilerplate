@@ -356,11 +356,11 @@ func Test_splitEnvKinds(t *testing.T) {
 			assert.ElementsMatch(t, names(cientry.Kinds()), append(names(shared), names(other)...))
 		})
 
-		t.Run("apply と environment を共有するのは hold だけ", func(t *testing.T) {
+		t.Run("apply と environment を共有するのは hold と reimport だけ", func(t *testing.T) {
 			t.Parallel()
 			shared, _, err := splitEnvKinds(cientry.Kinds())
 			require.NoError(t, err)
-			assert.Equal(t, []string{cientry.Hold}, names(shared))
+			assert.Equal(t, []string{cientry.Hold, cientry.Reimport}, names(shared))
 		})
 
 		t.Run("初期化された変数は登録簿を分けたものと同じ", func(t *testing.T) {
@@ -379,8 +379,8 @@ func Test_splitEnvKinds(t *testing.T) {
 			keep func(cientry.Kind) bool
 			want string
 		}{
-			"apply と environment を共有する種別が無い": {func(k cientry.Kind) bool { return k.Name != cientry.Hold }, "role を共有する種別がありません"},
-			"そのほかの種別が無い":                     {func(k cientry.Kind) bool { return k.Name == cientry.Hold }, "role を共有しない種別がありません"},
+			"apply と environment を共有する種別が無い": {func(k cientry.Kind) bool { return k.Name != cientry.Hold && k.Name != cientry.Reimport }, "role を共有する種別がありません"},
+			"そのほかの種別が無い":                     {func(k cientry.Kind) bool { return k.Name == cientry.Hold || k.Name == cientry.Reimport }, "role を共有しない種別がありません"},
 			"種別が1つも無い":                       {func(cientry.Kind) bool { return false }, "role を共有する種別がありません"},
 		} {
 			t.Run(name+"なら失敗する", func(t *testing.T) {

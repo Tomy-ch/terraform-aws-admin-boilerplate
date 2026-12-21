@@ -164,6 +164,7 @@ scripts/lib/tfregion/                      @Tomy-ch
 .github/workflows/terraform-apply.yaml     @Tomy-ch
 .github/workflows/terraform-unlock.yaml    @Tomy-ch
 .github/workflows/terraform-lock-hold.yaml @Tomy-ch
+.github/workflows/terraform-reimport.yaml  @Tomy-ch
 .github/workflows/terraform-drift.yaml     @Tomy-ch
 .github/workflows/terraform-plan-security.yaml         @Tomy-ch
 .github/workflows/terraform-plan-log-archive.yaml      @Tomy-ch
@@ -173,6 +174,8 @@ scripts/lib/tfregion/                      @Tomy-ch
 .github/workflows/terraform-unlock-log-archive.yaml    @Tomy-ch
 .github/workflows/terraform-lock-hold-security.yaml    @Tomy-ch
 .github/workflows/terraform-lock-hold-log-archive.yaml @Tomy-ch
+.github/workflows/terraform-reimport-security.yaml     @Tomy-ch
+.github/workflows/terraform-reimport-log-archive.yaml  @Tomy-ch
 .github/workflows/terraform-plan-dev.yaml              @Tomy-ch
 .github/workflows/terraform-plan-stg.yaml              @Tomy-ch
 .github/workflows/terraform-plan-prd.yaml              @Tomy-ch
@@ -185,6 +188,9 @@ scripts/lib/tfregion/                      @Tomy-ch
 .github/workflows/terraform-lock-hold-dev.yaml         @Tomy-ch
 .github/workflows/terraform-lock-hold-stg.yaml         @Tomy-ch
 .github/workflows/terraform-lock-hold-prd.yaml         @Tomy-ch
+.github/workflows/terraform-reimport-dev.yaml          @Tomy-ch
+.github/workflows/terraform-reimport-stg.yaml          @Tomy-ch
+.github/workflows/terraform-reimport-prd.yaml          @Tomy-ch
 # Terraform の外の AWS の書き込みの CI の経路（ADR-0606）。ops の role の資格情報がどの job に届くかを、この定義が決める。
 .github/workflows/ops-migrate-dev.yaml                 @Tomy-ch
 .github/CODEOWNERS                         @Tomy-ch

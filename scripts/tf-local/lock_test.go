@@ -248,10 +248,10 @@ func Test_lockStale(t *testing.T) {
 		}
 	})
 
-	t.Run("CI のランナーが apply の job で取った plan と apply の lock は消す", func(t *testing.T) {
+	t.Run("CI のランナーが apply の job で取った plan と apply の lock と、取り込み直しの job で取った import と state rm の lock は消す", func(t *testing.T) {
 		t.Parallel()
 
-		for _, op := range []string{"OperationTypePlan", "OperationTypeApply"} {
+		for _, op := range []string{"OperationTypePlan", "OperationTypeApply", "OperationTypeInvalid", "state-rm"} {
 			t.Run(op, func(t *testing.T) {
 				t.Parallel()
 
@@ -274,13 +274,14 @@ func Test_lockStale(t *testing.T) {
 		for name, c := range map[string]struct {
 			body, never string
 		}{
-			"人の手元の apply の lock":       {lockBody(lockID, "alice@laptop.local"), "alice"},
-			"runner を含むだけの利用者の lock":   {lockBody(lockID, "xrunner@host"), "xrunner"},
-			"Who の無い lock":             {lockBody(lockID, ""), ""},
-			"CI のランナーの refresh の lock": {withOp("OperationTypeRefresh"), ""},
-			"CI のランナーの invalid の lock": {withOp("OperationTypeInvalid"), ""},
-			"小文字の Operation の lock":    {withOp("operationtypeapply"), ""},
-			"Operation の無い lock":       {`{"ID":` + strconv.Quote(lockID) + `,"Who":"runner@fv-az1-2"}`, ""},
+			"人の手元の apply の lock":          {lockBody(lockID, "alice@laptop.local"), "alice"},
+			"runner を含むだけの利用者の lock":      {lockBody(lockID, "xrunner@host"), "xrunner"},
+			"Who の無い lock":                {lockBody(lockID, ""), ""},
+			"CI のランナーの refresh の lock":    {withOp("OperationTypeRefresh"), ""},
+			"CI のランナーの state mv の lock":   {withOp("state-mv"), ""},
+			"CI のランナーの state push の lock": {withOp("state-push"), ""},
+			"小文字の Operation の lock":       {withOp("operationtypeapply"), ""},
+			"Operation の無い lock":          {`{"ID":` + strconv.Quote(lockID) + `,"Who":"runner@fv-az1-2"}`, ""},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
