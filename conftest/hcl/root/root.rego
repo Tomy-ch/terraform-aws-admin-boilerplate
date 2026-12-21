@@ -80,6 +80,8 @@ provisioning := object.get(decl, "service_provisioning", null)
 
 global_alarms := object.get(decl, "global_metric_alarms", null)
 
+uncalled := object.get(decl, "uncalled_usecases", null)
+
 provisioning_envs := {e | some e in provisioning.envs} if {
 	is_object(provisioning)
 	is_array(provisioning.envs)
@@ -108,8 +110,8 @@ deny contains msg if {
 deny contains msg if {
 	is_object(raw_decl)
 	some k, _ in decl
-	not k in {"management_env", "usecases", "workload_bound", "required_callers", "shared_locals", "local_arguments", "retired_envs", "service_provisioning", "global_metric_alarms"}
-	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と required_callers と shared_locals と local_arguments と retired_envs と service_provisioning と global_metric_alarms だけ）", [k])
+	not k in {"management_env", "usecases", "workload_bound", "required_callers", "shared_locals", "local_arguments", "retired_envs", "service_provisioning", "global_metric_alarms", "uncalled_usecases"}
+	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と required_callers と shared_locals と local_arguments と retired_envs と service_provisioning と global_metric_alarms と uncalled_usecases だけ）", [k])
 }
 
 deny contains msg if {
@@ -392,6 +394,22 @@ global_alarms_ok if {
 		is_string(u)
 		regex.match(`^[a-z0-9-]+$`, u)
 		u != global_alarms.notifier
+	}
+}
+
+# workload root が呼ばない usecase（空の配列でよい）。消すと RT108 が何も見ないまま通るので、無いときも落とす。
+deny contains msg if {
+	is_object(raw_decl)
+	not uncalled_ok
+	msg := "RT001 [宣言の形] data.root_decl.uncalled_usecases が、重複の無い usecase の名前（英小文字・数字・ハイフン）の配列ではありません"
+}
+
+uncalled_ok if {
+	is_array(uncalled)
+	count(uncalled) == count({u | some u in uncalled})
+	every u in uncalled {
+		is_string(u)
+		regex.match(`^[a-z0-9-]+$`, u)
 	}
 }
 
@@ -1012,6 +1030,21 @@ deny contains msg if {
 	want := global_alarm_root_value(c.dir)
 	not global_alarm_literal(c, want)
 	msg := sprintf("RT107 [global の metric の alarm の通知先] %s の module.%s の %s が、参照や関数の呼び出しを含まない %v ではありません（%s が %v のどれかを呼ぶかで決まる。宣言 global_metric_alarms）", [c.path, c.name, global_alarms.input, want, c.dir, sort(global_alarms.usecases)])
+}
+
+# --- workload root が呼ばない usecase ---
+#
+# 宣言 uncalled_usecases の usecase を、workload root が呼ばない。Terraform が構成として読まないファイルの呼び出しは数えない。
+
+deny contains msg if {
+	hcl.input_ok
+	uncalled_ok
+	some c in root_calls
+	root_kind(c.dir) == "workload"
+	not terraform_ignored(base_name(c.path))
+	u := usecase_of(hcl.module_target(c.dir, c.source))
+	u in {x | some x in uncalled}
+	msg := sprintf("RT108 [呼ばない usecase] %s の module.%s が %s を呼びます（宣言 uncalled_usecases）", [c.path, c.name, u])
 }
 
 default global_alarm_root_value(_) := false
