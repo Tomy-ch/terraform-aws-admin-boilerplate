@@ -11,11 +11,10 @@
 
 ## Decision
 
-1. 記録の鍵を、このユースケースが `modules/kms` で持つ。アクセスログの Log Group の鍵は別に持つ。
-2. 鍵の利用者を、入力 `writers` と `readers` から次のように組む。
+1. 記録の鍵を、このユースケースが `modules/kms` で持つ。アクセスログの Log Group の鍵は別に持つ。手元の経路の記録の Bucket（ops-ledger/ADR-0001 決定1）には、別の鍵（alias `<project>-<env>-ops-local`）を持ち、その Bucket の既定の暗号化はその鍵の SSE-KMS とし、Bucket Key を使わない（決定3 と同じ）。
+2. 鍵の利用者を、その鍵の Bucket の書き手と読み手から、次のように組む。CI の記録の鍵は入力 `writers` と `readers` から、手元の経路の記録の鍵は入力 `local_writers` から組み、`local_writers` の role は apply の書き手と同じ形（S3 を経たデータ鍵の生成と復号を、その env の key の接頭辞の下に。同じアカウントか別のアカウントかで、下の項の形を使う）にする。CI の記録の鍵は break-glass の role を名指さず、手元の経路の記録の鍵は CI の role を名指さない。手元の経路の記録の鍵には、別のアカウントの root への `kms:DescribeKey` を許さない（手元の経路は鍵の ARN を出力から受ける）。
    - log-archive と同じアカウントの書き手: S3 を経たデータ鍵の生成（`users.roles` の `via = "s3"`・`access = "write"`）を、その env の key の接頭辞の下に。apply の書き手には、同じ接頭辞の下の S3 を経た復号も許す（`access = "read-write"`。ops-ledger/ADR-0102 (ledger-bucket-policy) 決定3）。plan の書き手には復号を許さない
    - 別のアカウントの書き手: S3 を経たデータ鍵の生成（`cross_account_s3_writers`）を、その env の key の接頭辞の下に。apply の書き手には、同じ接頭辞の下の S3 を経た復号（`cross_account_s3_readers`）も許す。plan の書き手には復号を許さない
-   - local の書き手（同じアカウントか別のアカウントか）: S3 を経たデータ鍵の生成と復号を、その env の `<env>/local/` の接頭辞の下に。plan と apply の書き手の接頭辞（`<env>/`）とは別の文にする
    - log-archive と同じアカウントの読み手: S3 を経た復号だけ（`users.roles` の `via = "s3"`・`access = "read"`・`object_prefixes`）を、その env の key の接頭辞の下に
    - 別のアカウントの読み手: S3 を経た復号だけ（`cross_account_s3_readers`）を、その env の key の接頭辞の下に
    - 書き手と読み手の、log-archive と別のアカウントの root に、記録の鍵の alias を指した `kms:DescribeKey` だけを許す（`describe_key_accounts`。条件 `kms:RequestAlias`）。暗号操作を許さない
@@ -51,12 +50,12 @@ plan は manifest を書くだけで、記録を読まない。復号を足す�
 
 ## 保証範囲
 
-- 保証すること: 鍵の利用者が決定2 の分け方であること。Bucket の既定の暗号化が、この鍵の SSE-KMS で Bucket Key を使わないこと
+- 保証すること: 鍵の利用者が決定2 の分け方であること。手元の経路の記録の鍵の利用者が `local_writers` の role だけであること。Bucket の既定の暗号化が、この鍵の SSE-KMS で Bucket Key を使わないこと
 - 保証しないこと: 書き手と読み手の IAM policy が、Key Policy と同じ許可を持つこと（書き手の role を持つ `deployment-identity` が見る）。実際の要求で、単一の PutObject がデータ鍵の生成だけの許可で通ること（公式の記述に依り、最初の dev の ops-plan の起動で確かめる）
 
 ## 検証方法
 
-- Unit Test（`tests/ledger.tftest.hcl` の `key_users`）: 鍵の利用者の文の分け方
+- Unit Test（`tests/ledger.tftest.hcl` の `key_users`）: 鍵の利用者の文の分け方。手元の経路の記録の鍵の利用者の文（同じ試験と `PLAN-OPL-05`）
 - Policy Test（`PLAN-KMS-03`・`12`・`13`）: 別のアカウントの書き手と読み手の文が、宣言の Key Policy の決まった形に限られること。同じアカウントの読み手の接頭辞の文が、宣言の Key Policy（`kms_key_policy.prefix_readers`）の決まった形に限られること。alias 越しの DescribeKey の文が、宣言の Key Policy（`kms_key_policy.cross_account_describers`）の決まった形に限られること
 - `modules/kms` の Unit Test: `cross_account_s3_writers` の文の形と、同じアカウントの role を拒むこと。`access = "read"` の接頭辞の文の形
 - Unit Test（`internal/ledger-bucket/tests/policy.tftest.hcl`）: 同じアカウントの読み手を受けることと、書き手と兼ねる読み手を拒むこと
