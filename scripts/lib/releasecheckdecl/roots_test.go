@@ -4,6 +4,9 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -66,6 +69,8 @@ func TestCallingRoots(t *testing.T) {
 		"HCL として読めない":          "module \"x\" {\n",
 		"module に source が無い":  "module \"x\" {\n  version = \"1\"\n}\n",
 		"source が literal でない": "module \"x\" {\n  source = local.path\n}\n",
+		"source が文字列になる式":      "module \"x\" {\n  source = true ? \"../../usecases/finops\" : \"../../usecases/dns-zone\"\n}\n",
+		"source が補間を持つ":        "module \"x\" {\n  source = \"../../usecases/${var.name}\"\n}\n",
 	}
 	for name, body := range broken {
 		t.Run(name+"なら ErrModuleSource を返す", func(t *testing.T) {
@@ -126,6 +131,39 @@ func Test_usecaseOf(t *testing.T) {
 			got, ok := usecaseOf(c.dir, c.source)
 			assert.Equal(t, c.ok, ok)
 			assert.Equal(t, c.want, got)
+		})
+	}
+}
+
+func Test_stringLiteral(t *testing.T) {
+	t.Parallel()
+
+	parse := func(t *testing.T, src string) hclsyntax.Expression {
+		t.Helper()
+		expr, diags := hclsyntax.ParseExpression([]byte(src), "x.tf", hcl.InitialPos)
+		require.False(t, diags.HasErrors())
+
+		return expr
+	}
+
+	t.Run("引用の文字列そのものなら値を返す", func(t *testing.T) {
+		t.Parallel()
+		got, ok := stringLiteral(parse(t, `"../a"`))
+		require.True(t, ok)
+		assert.Equal(t, "../a", got)
+	})
+
+	for name, src := range map[string]string{
+		"条件式": `true ? "../a" : "../b"`,
+		"補間":  `"../${x}"`,
+		"参照":  `local.p`,
+		"数":   `1`,
+		"関数":  `lower("../A")`,
+	} {
+		t.Run(name+"なら literal と読まない", func(t *testing.T) {
+			t.Parallel()
+			_, ok := stringLiteral(parse(t, src))
+			assert.False(t, ok)
 		})
 	}
 }

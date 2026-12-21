@@ -188,7 +188,7 @@ Pull Request の gate と線の検証が呼ぶ検査と、その path の対応�
 | --- | --- |
 | `common_checks` | すべての対象の usecase に当たる検査（`checks.json` の `name`）。結果はリポジトリ全体の1つの単位で、usecase ごとの結果ではありません。線の検証が走らせる検査（`scope` が `tree` で `required`、`plan_env` を持たない）だけを置けます。空にできません |
 | `other_checks` | 線の検証が走らせる検査のうち、usecase の Terraform を検査しないものと、その理由 |
-| `common_packages` | usecase を問わず、入力に在る resource の全体に掛かる Policy の package。結果は入力ごとの1つの単位で、特定の usecase の plan が検査された証跡としては読みません |
+| `common_packages` | usecase を問わず、入力に在る resource の全体に掛かる Policy の package。結果は入力ごとの1つの単位で、特定の usecase の plan が検査された証跡としては読みません。どの入力（reference・env の mock・CI の plan）に掛かるかは、package ごとに [`conftest/plan/README.md`](../../conftest/plan/README.md) が持ちます |
 | `usecases` | 対象の usecase（`usecases/` の下のディレクトリの名前）ごとに、その usecase の構成物を宣言の address か型で見る Policy の package（`packages`、空にできない） |
 | `excluded_usecases` | 対象外の usecase と、その理由 |
 | `excluded_packages` | 対象外の package と、その理由 |

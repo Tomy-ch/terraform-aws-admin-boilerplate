@@ -111,12 +111,12 @@ func moduleSources(fsys fs.FS, p string) ([]string, error) {
 			return nil, xerrors.Wrapf(ErrModuleSource, "%s:%d: module %v に source がありません", p, b.DefRange().Start.Line, b.Labels)
 		}
 
-		v, vd := attr.Expr.Value(nil)
-		if vd.HasErrors() || !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+		s, ok := stringLiteral(attr.Expr)
+		if !ok {
 			return nil, xerrors.Wrapf(ErrModuleSource, "%s:%d: module %v の source が文字列の literal ではありません", p, attr.SrcRange.Start.Line, b.Labels)
 		}
 
-		out = append(out, v.AsString())
+		out = append(out, s)
 	}
 
 	return out, nil
@@ -134,4 +134,20 @@ func usecaseOf(dir, source string) (string, bool) {
 	}
 
 	return name, true
+}
+
+// stringLiteral は、expr が補間も式も持たない引用の文字列そのものなら、その値を返す。評価して文字列になる式
+// （条件式や関数）は literal と読まない。
+func stringLiteral(expr hclsyntax.Expression) (string, bool) {
+	tpl, ok := expr.(*hclsyntax.TemplateExpr)
+	if !ok || len(tpl.Parts) != 1 {
+		return "", false
+	}
+
+	lit, ok := tpl.Parts[0].(*hclsyntax.LiteralValueExpr)
+	if !ok || lit.Val.Type() != cty.String || lit.Val.IsNull() {
+		return "", false
+	}
+
+	return lit.Val.AsString(), true
 }

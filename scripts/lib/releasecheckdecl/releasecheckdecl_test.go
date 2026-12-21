@@ -172,13 +172,14 @@ func Test_noDuplicateKeys(t *testing.T) {
 
 	t.Run("入れ子の object と配列の中まで、重ならないキーを通す", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, noDuplicateKeys([]byte(`{"a": [{"x": 1}, {"x": 2}], "b": {"x": {"y": 1}}}`)))
+		require.NoError(t, noDuplicateKeys([]byte(`{"a": [{"x": 1}, {"x": 2}], "b": {"x": {"y": 1e400}}}`)))
 	})
 
 	for name, raw := range map[string]string{
 		"配列の中の object のキーが重なる": `{"a": [{"x": 1, "x": 2}]}`,
 		"入れ子の object のキーが重なる":  `{"b": {"x": {"y": 1, "y": 2}}}`,
 		"閉じていない":               `{"a": [1, 2}`,
+		"大文字小文字だけが違うキーが重なる":    `{"packages": [], "PACKAGES": []}`,
 	} {
 		t.Run(name+"なら ErrShape を返す", func(t *testing.T) {
 			t.Parallel()

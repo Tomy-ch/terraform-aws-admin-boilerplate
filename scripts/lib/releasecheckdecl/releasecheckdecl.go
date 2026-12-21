@@ -23,7 +23,7 @@ const File = ".github/settings/release-checks.json"
 // ErrShape は、宣言の形が違うこと。
 var ErrShape = xerrors.New("Release の検査の宣言の形が違います")
 
-// Usecase は、記録の対象の usecase 1つの宣言。Packages は、その usecase の plan に掛かる Policy の package。
+// Usecase は、対象の usecase 1つの宣言。Packages は、その usecase の plan に掛かる Policy の package。
 type Usecase struct {
 	Packages []string `json:"packages"`
 }
@@ -33,7 +33,7 @@ type Usecase struct {
 //   - CommonChecks: すべての対象の usecase に掛かる検査（`checks.json` の名前）
 //   - OtherChecks: usecase を検査しない tree の required の検査と、その理由
 //   - CommonPackages: すべての対象の usecase の plan に掛かる Policy の package
-//   - Usecases: 記録の対象の usecase
+//   - Usecases: 対象の usecase
 //   - ExcludedUsecases・ExcludedPackages: 対象外の usecase と package と、その理由
 type Decl struct {
 	CommonChecks     []string           `json:"common_checks"`
@@ -177,7 +177,7 @@ func uniqueNames(key string, names []string) error {
 	return nil
 }
 
-// TargetNames は、記録の対象の usecase の名前を辞書順で返す。
+// TargetNames は、対象の usecase の名前を辞書順で返す。
 func (d Decl) TargetNames() []string {
 	return slices.Sorted(maps.Keys(d.Usecases))
 }
@@ -194,9 +194,10 @@ func (d Decl) PackageOwners() map[string][]string {
 	return out
 }
 
-// noDuplicateKeys は、raw のすべての object に重なるキーが無いことを確かめる。
+// noDuplicateKeys は、raw のすべての object に、大文字小文字を問わず重なるキーが無いことを確かめる。
 func noDuplicateKeys(raw []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 
 	var walk func() error
 	walk = func() error {
@@ -219,7 +220,9 @@ func noDuplicateKeys(raw []byte) error {
 					return xerrors.Wrapf(ErrShape, "%v", err)
 				}
 
+				// encoding/json はキーを構造体の欄へ大文字小文字を問わず当てるので、重なりも大文字小文字を問わず見る。
 				key, _ := keyTok.(string)
+				key = strings.ToLower(key)
 				if seen[key] {
 					return xerrors.Wrapf(ErrShape, "キー %q が同じ object に重なっています", key)
 				}
