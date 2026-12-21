@@ -120,6 +120,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       pr: ${{ steps.promotion-lock.outputs.pr }}
       head-sha: ${{ steps.promotion-lock.outputs.head_sha }}

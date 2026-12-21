@@ -26,17 +26,16 @@ const (
 )
 
 var (
-	errAllowA     = xerrors.New("head の木の job の許可が、基準の木がその root に要る宛先を通しません")
-	errAllowB     = xerrors.New("apply の成功を確かめられない root で、head の木が基準の木の job の許可を減らしています")
-	errAuditB     = xerrors.New("apply の成功を確かめられない root で、基準の木の audit の job を head の木が block にしています")
-	errNotWired   = xerrors.New("基準の木が受付を起動する形でなく、両 root の apply の成功を確かめられません")
-	errMergeTree  = xerrors.New("基準の先頭と head の merge の結果の木が、head の木と一致しません")
-	errPRMismatch = xerrors.New("Pull Request が問いと合いません")
-	errJobAbsent  = xerrors.New("完了した apply の attempt に、root の apply の job がありません")
+	errAllowA    = xerrors.New("head の木の job の許可が、基準の木がその root に要る宛先を通しません")
+	errAllowB    = xerrors.New("apply の成功を確かめられない root で、head の木が基準の木の job の許可を減らしています")
+	errAuditB    = xerrors.New("apply の成功を確かめられない root で、基準の木の audit の job を head の木が block にしています")
+	errNotWired  = xerrors.New("基準の木が受付を起動する形でなく、両 root の apply の成功を確かめられません")
+	errMergeTree = xerrors.New("基準の先頭と head の merge の結果の木が、head の木と一致しません")
+	errJobAbsent = xerrors.New("完了した apply の attempt に、root の apply の job がありません")
 )
 
 // rejects は、読み切ったうえで受け付けないことを表す誤り（終了コード 1）。
-var rejects = []error{errAllowA, errAllowB, errAuditB, errNotWired, errMergeTree, errPRMismatch}
+var rejects = []error{errAllowA, errAllowB, errAuditB, errNotWired, errMergeTree, errNotSole}
 
 // isReject は、err が受け付けない理由だけから成るかを返します。結合した誤りは、そのすべてが受け付けない理由のときだけ真。
 func isReject(err error) bool {

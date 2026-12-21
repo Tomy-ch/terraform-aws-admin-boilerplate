@@ -55,7 +55,7 @@ func gateFile(env string, steps ...string) string {
 	if len(steps) == 0 {
 		steps = []string{sourceStep, egressStep}
 	}
-	return workflowFile(strings.Replace(wfJob(egressgate.JobPrefix+env, steps...), "    steps:\n", "    permissions:\n      contents: read\n      actions: read\n    steps:\n", 1))
+	return workflowFile(strings.Replace(wfJob(egressgate.JobPrefix+env, steps...), "    steps:\n", "    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n    steps:\n", 1))
 }
 
 // ciMake は、cientry.Parse が読める ci.mk の本文を組む。entries は {種別, env, root}。

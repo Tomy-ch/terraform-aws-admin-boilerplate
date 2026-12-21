@@ -1121,9 +1121,12 @@ head の木でその root の Terraform を実行する job が、その宛先�
 成功の証拠は宛先の env 自身の root の apply の job だけで、prd の先行の成功（決定43）と admin の回復の承認（決定41）は
 これに代わらない。apply の run が無い・2つ以上ある・応答や木を読み切れない・対象が0件のときは、受付は成功しない。
 
-受付が見るのは、受付の時点の先頭と head の木と、apply の job の結論である。受付の後に先頭が動いたこと、実の AWS で削除が
-終わったことは見ない（ADR-0603 の保証範囲）。受付は、先頭・apply の run と attempt・root ごとの証拠の状態と課した条件を、
-step の output と job summary に残す。読むのは base の commit のコードで、head の木は data として開くので、
+受付は、判定の後に宛先を base にする open な Pull Request を読み（draft を含む）、対象の1件だけで、その head が判定した
+head のときだけ通す。そのうえで apply の証拠と先頭を読み直す。同じ宛先に Pull Request が2件以上 open な間は、どれも通らない
+（ADR-0603 決定46）。残す1件を決め、ほかを閉じた後に、その1件を閉じて開き直し、受付と plan を取り直す。merge の直前の
+やり直しは無い。受付が見るのは受付の時点の先頭と head の木と、apply の job の結論で、受付の後の apply の再実行と、実の AWS で
+削除が終わったことは見ない（ADR-0603 の保証範囲）。受付は、先頭・apply の run と attempt・root ごとの証拠の状態と課した条件・
+open な Pull Request の数を、step の output と job summary に残す。読むのは base の commit のコードで、head の木は data として開くので、
 `.github/egress.toml` の書き方と意味、workflow の job の形、`ci.mk` の入口の形を変える変更は、読み手を先に
 各デプロイブランチへ昇格してから使う。
 
