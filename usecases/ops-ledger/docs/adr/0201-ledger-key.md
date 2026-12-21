@@ -15,6 +15,7 @@
 2. 鍵の利用者を、入力 `writers` と `readers` から次のように組む。
    - log-archive と同じアカウントの書き手: S3 を経たデータ鍵の生成（`users.roles` の `via = "s3"`・`access = "write"`）を、その env の key の接頭辞の下に。apply の書き手には、同じ接頭辞の下の S3 を経た復号も許す（`access = "read-write"`。ops-ledger/ADR-0102 (ledger-bucket-policy) 決定3）。plan の書き手には復号を許さない
    - 別のアカウントの書き手: S3 を経たデータ鍵の生成（`cross_account_s3_writers`）を、その env の key の接頭辞の下に。apply の書き手には、同じ接頭辞の下の S3 を経た復号（`cross_account_s3_readers`）も許す。plan の書き手には復号を許さない
+   - local の書き手（同じアカウントか別のアカウントか）: S3 を経たデータ鍵の生成と復号を、その env の `<env>/local/` の接頭辞の下に。plan と apply の書き手の接頭辞（`<env>/`）とは別の文にする
    - log-archive と同じアカウントの読み手: S3 を経た復号だけ（`users.roles` の `via = "s3"`・`access = "read"`・`object_prefixes`）を、その env の key の接頭辞の下に
    - 別のアカウントの読み手: S3 を経た復号だけ（`cross_account_s3_readers`）を、その env の key の接頭辞の下に
    - 書き手と読み手の、log-archive と別のアカウントの root に、記録の鍵の alias を指した `kms:DescribeKey` だけを許す（`describe_key_accounts`。条件 `kms:RequestAlias`）。暗号操作を許さない

@@ -196,7 +196,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
     - 資格情報は2つの段に分ける。1つ目の起動が人の profile から短命の資格情報を得る。2つ目の起動が、人の設定を読まずに、承認した manifest を実行する。
     - 標準入力が端末でなければ書かない（ADR-0702 (repository-operations-substrate) 決定27 と同じ）。
     - `approve` の行の直前に、その行の digest の先頭と project の名前の打ち込みを求める。
-    - 記録と照合は CI の経路と同じとする。break-glass の role を証跡の Bucket の書き手（ops-ledger の入力 `writers` の `apply`）に足すのは、この経路を作る変更である。
+    - 記録と照合の形は CI の経路と同じとし、記録の key を CI の経路と分ける。手元の経路の manifest と試行の記録は `<env>/local/` の下に置く。break-glass の role は、証跡の Bucket の `<env>/local/` の下だけに書き、その下だけを読み、記録の鍵の暗号操作もその下の object に限る（ops-ledger の入力 `writers` の `local`）。CI の plan と apply の role は `<env>/local/` の下に書かない。CI の apply と照合は `<env>/local/` の下の key を受けず、CI の実行 ID に `local` を使わない。break-glass の role を書き手に足すのは、この経路を作る変更である。
 20. エージェントは、この機構の plan と apply を起動しない（AGENTS.md のトリップワイヤ8 と同じ理由。plan も実環境を読む）。
 
 ## 検討した代替案
