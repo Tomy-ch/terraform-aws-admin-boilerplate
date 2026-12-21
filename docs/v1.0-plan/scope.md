@@ -10,7 +10,7 @@
 
 **確定（#1388）:** tabpを2つのリポジトリに分ける。本リポジトリは管理基盤のリポジトリとして、組織とアカウントの統制、検知、監査、stateとCIの認証、サービス基盤への払い出しを持つ。サービス資源は、サービス基盤のリポジトリが持つ。どちらが持つかは第7節の「持ち手」の列が示す。分割はフェーズ1の出口で決め、実装は第10.3節の段で行う。管理側は現行の`identity`・`workload`の2つのrootと固定のstateのkeyを引き継ぐ。正式名は管理側を`terraform-aws-admin-boilerplate`（以下 TAABP）、サービス側を`terraform-aws-service-boilerplate`（以下 TASBP）とし、管理側の改名は#1497で行う。既存資源の名前に使う`project = "tabp"`は維持する —— 4環境のECRのURLとstate Bucketの名前が変わるためである。ADRは正式名を書かず、「管理基盤のリポジトリ」「サービス基盤のリポジトリ」と役割で書く（ADR-0602 決定20-23、ADR-0604 決定14-17、ADR-0605 決定6-8）。本書は分割の時点で両側に割り当てる範囲を記す。サービス側の計画は、管理側のv1.0での本書の削除までにTASBPへ引き継ぐ。
 
-**確定（#1498・#1496）:** TASBPへは、管理側のv1.0.0の木をまとめて写す。それより前に、本リポジトリでTASBP向けの実装はしない。TASBP向けの直しはTASBPで行う。管理側が持つ払い出し（#1493）は、この方針の対象ではない。ネットワーク系の3つのusecaseと`modules/vpc`は、v1.0.0まで管理側に残して写しに含め、写した後にTASBPで依存のmoduleとPolicy Testが動くことを確かめてから、管理側から外す（#1498）。写しに含めるexperimentalのusecaseの昇格の判定は、そのuse-case ADRが定める時点で行う（`private-aws-access`は、v1.0.0の版を切る時点を含む）。既存のECRの環境別の移管（#1496）は管理側のv1.0の条件に含めず、写しの後に、TASBPのimportに合わせて行う。
+**確定（#1498・#1496）:** TASBPへは、管理側のv1.0.0の木をまとめて写す。それより前に、本リポジトリでTASBP向けの実装はしない。TASBP向けの直しはTASBPで行う。管理側が持つ払い出し（#1493）は、この方針の対象ではない。ネットワーク系の3つのusecaseと`modules/vpc`は、v1.0.0まで管理側に残して写しに含め、写した後にTASBPで依存のmoduleとPolicy Testが動くことを確かめてから、管理側から外す（#1498）。写しに含めるexperimentalのusecaseの昇格の判定は、そのuse-case ADRが定める時点で行い、その結果で写しの対象を確かめる（`private-aws-access`は、v1.0.0の版を切る時点を含む）。TASBPの立ち上げ（[Tomy-ch/terraform-aws-service-boilerplate#10](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/10)）と、TASBPのCIが専用のroleとstateでdevに資源を作り、確かめ、破棄した記録は、管理側のv1.0の条件に含めず、写しの後のTASBP側の完了の条件とする。既存のECRの環境別の移管（#1496）は管理側のv1.0の条件に含めず、写しの後に、TASBPのimportに合わせて行う。
 
 | 状態 | 意味 |
 |---|---|
@@ -24,7 +24,7 @@ tabpは汎用的なAWS resource wrapper集ではない。業務系システム�
 
 ### 1.2 v1.0の意味
 
-**確定:** 代表構成だけを先に出してv1.0とはしない。v1.0はリポジトリごとに判定する（#1388）。管理側は、第11節の管理側の条件と、#1493・#1497とTASBPの[Tomy-ch/terraform-aws-service-boilerplate#10](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/10)の受入条件を満たすこと。サービス側は、第7節のサービス側のusecase、9つの接続シナリオ、第8節でそれらに割り当てた候補を実装・検証すること。要件と矛盾する構成は対象に含めない。
+**確定:** 代表構成だけを先に出してv1.0とはしない。v1.0はリポジトリごとに判定する（#1388）。管理側は、第11節の管理側の条件と、#1493（管理側だけで済む払い出し）・#1497の受入条件を満たすこと。TASBPの立ち上げ（[Tomy-ch/terraform-aws-service-boilerplate#10](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/10)）は、写しの後のTASBP側の完了の条件とする（第1節）。サービス側は、第7節のサービス側のusecase、9つの接続シナリオ、第8節でそれらに割り当てた候補を実装・検証すること。要件と矛盾する構成は対象に含めない。
 
 非公開画像の利用側実装（[GBp Issue #1648](https://github.com/Tomy-ch/go-boilerplate/issues/1648)）は、GBpがユースケースとして取り込むかを検討するためのものであり、その完了はtabpのv1.0条件に含めない。
 
@@ -239,7 +239,7 @@ CSVエクスポート等の非公開ファイルも、画像と同じ機構で�
 
 ## 7. v1.0採用ユースケースと接続シナリオ
 
-v1.0は、管理8・サービス38の計46のユースケースと、サービス側の9の接続シナリオを対象とする（採用案）。各行は、解決する問題、実行形態、ネットワーク境界、公開契約、supported/unsupported、検証方法を実装前に定義する。複数行を1つの巨大な選択式usecaseへ統合しない。
+v1.0は、管理9・サービス38の計47のユースケースと、サービス側の9の接続シナリオを対象とする（採用案）。各行は、解決する問題、実行形態、ネットワーク境界、公開契約、supported/unsupported、検証方法を実装前に定義する。複数行を1つの巨大な選択式usecaseへ統合しない。
 
 「持ち手」の列は、分割の後の所有先を示す（#1388）。管理は本リポジトリ、サービスはTASBPである。4環境の`image-registry`は、管理側のv1.0.0の写しの後に、#1496で環境別に移管する（第1節）。registry単位のスキャンは管理側の`account-baseline`が持つ。ネットワーク系の3つのusecaseと`modules/vpc`は、管理側のv1.0.0の木に含めてTASBPへ写し、TASBPで動くことを確かめてから管理側から外す（#1498）。
 
@@ -291,6 +291,7 @@ v1.0は、管理8・サービス38の計46のユースケースと、サービ�
 | Governance | `finops` | 管理 | AWS Budgets、Cost Anomaly Detection、通知先との接続。常駐層 |
 | Governance | `deployment-identity` | 管理 | CI/CD用OIDC、IAM Role/Policy、Trust Policy。アカウントごとに CI の role（一覧は `usecases/deployment-identity/README.md` の role の表）を持ち、信頼は environment claim で限定する（ADR-0602 決定13-14）。長期アクセスキーを使わない |
 | Governance | `state-backend` | 管理 | Terraformのstate backend。Bucketの版管理・暗号化・Public Access Block、ロック、apply 系 role 以外の書き込み拒否。アクセス記録は CloudTrail が持ち（data events は組織の trail（`security-tooling`）が記録し、`audit-evidence` が保管する）、S3サーバーアクセスログは持たない（state-backend/ADR-0105）。改変の検知は GuardDuty（フェーズ1）に委ね、どの改変を検知するかは確かめていない（state-backend/ADR-0105）。フェーズ0でCLI作成→importで突合する（ADR-0602 決定1-2・4-8）。常駐層 |
+| Governance | `ops-ledger` | 管理 | Terraformの外のAWSの書き込み（ADR-0606）の行ごとの記録を、書き換えと削除のできない形で保管する。log-archiveのアカウントに、Object Lockを掛けたS3 Bucket、記録の鍵、サーバーアクセスログの受け口を1組だけ持つ |
 
 AWSサービスへの到達はVPC Endpointを使い、NATを要しない（第9.2節）。SES、End User Messaging、SNSにinterface endpointが在るかは実装前に確認し、無いサービスは`controlled-external-egress`の有効化を前提とする。
 
@@ -491,11 +492,11 @@ Workerのack・再試行・DLQ・drainの検証には、意図的に失敗する
 
 管理（admin）、セキュリティ（security）、ログ保管（log-archive）、各環境（dev / stg / prd）の6アカウントに分ける（#21）。セキュリティのアカウントは検知（GuardDuty等）の委任管理者で、メンバーアカウントを乗っ取った者がそのアカウントの検知を止められないように、検知の設定をメンバーの外から握る。検知を調べる日常の作業はここで行い、管理アカウントには入れない。ログ保管のアカウントは組織の監査ログを改ざんできない形で保管し（`audit-evidence`）、書き込みと、security の調査用の role からの読み取り（読み取りだけで、記録される）のほかには出入りを持たない。記録される側（管理アカウントを含む）が、鍵を止めるなどして自分の記録を読めなくできないようにするためである。クロスアカウント処理（スナップショット共有、KMSのkey grant）をどのアカウントの間で検証するかは、第12節の論点とする。otelモードの送り先はAWS外（自宅のobp）を想定し、監視用（Observability）のAWSアカウントは設けない。obpをAWSに載せるときは、セキュリティのアカウントではなく監視用のアカウントを別に立てる。
 
-SCPによる方向の強制は、ライブで逆流を試して確かめない。**宣言の形と付き先をPolicy Testで見る** —— SCPという機構が効くことはAWSの仕様であり、検証すべきは自分たちのSCPが正しい形で正しいOUに付いていることである。ライブで試すと、拒否が効かなかったときに書き込みがdevへ残る。同一アカウント構成はサポートしない（#99）。1つのアカウントに複数の環境の役割（dev・stg・prd・管理など）を持たせる構成も、Organizationsを作らず単独のアカウント1つに環境を1つだけ置く構成も、対象外とする。前者は環境の境界を名前とタグの規約に頼ることになり、SCP・IAM Access Analyzer・GuardDuty・S3のPublic Access Blockなどアカウント単位の統制が環境の間で共有されるか効かない（AWS Well-Architected の2026-11-16の版のFND01-BP01は環境をアカウントで分けることを求める）。後者は組織・OU・SCP・Identity Center・break-glassを前提とする統制（organization-baseline）と、アカウントをまたぐ処理（data-refresh）が成り立たない。アカウント構成と人間のSSOログインはorganization-baselineで構築する。管理アカウントは専用のstateと専用のCI Roleで扱う。各アカウントは自分のstate Bucket・CMK・OIDC Provider・CI Roleを持ち、管理アカウントのstate Bucketには管理アカウント自身のstateだけを置く（#96）。例外は、メンバーアカウントを立ち上げる間のそのアカウントのbootstrapの構成物で、立ち上げの後にメンバー側へ移す（#142、ADR-0604 決定6）。#1493で、dev・stg・prd の各identity rootに、TASBP専用の3つのBucket（state・planの出力・applyの出力）、2本の鍵（state・出力）、3つのrole（plan・apply・lockの解除）を置く（ADR-0604 決定14-16、ADR-0602 決定20-22）。管理側のBucketと鍵への操作と統制の資源の変更に対する明示的な拒否は、3つのroleへのboundaryの付与と併せてPolicy Testで確かめる。払い出しとその検査は未配線である。planの検査による固定は第11節の条件Dに置き、実環境で拒否を試すことは保証しない。
+SCPによる方向の強制は、ライブで逆流を試して確かめない。**宣言の形と付き先をPolicy Testで見る** —— SCPという機構が効くことはAWSの仕様であり、検証すべきは自分たちのSCPが正しい形で正しいOUに付いていることである。ライブで試すと、拒否が効かなかったときに書き込みがdevへ残る。同一アカウント構成はサポートしない（#99）。1つのアカウントに複数の環境の役割（dev・stg・prd・管理など）を持たせる構成も、Organizationsを作らず単独のアカウント1つに環境を1つだけ置く構成も、対象外とする。前者は環境の境界を名前とタグの規約に頼ることになり、SCP・IAM Access Analyzer・GuardDuty・S3のPublic Access Blockなどアカウント単位の統制が環境の間で共有されるか効かない（AWS Well-Architected の2026-11-16の版のFND01-BP01は環境をアカウントで分けることを求める）。後者は組織・OU・SCP・Identity Center・break-glassを前提とする統制（organization-baseline）と、アカウントをまたぐ処理（data-refresh）が成り立たない。アカウント構成と人間のSSOログインはorganization-baselineで構築する。管理アカウントは専用のstateと専用のCI Roleで扱う。各アカウントは自分のstate Bucket・CMK・OIDC Provider・CI Roleを持ち、管理アカウントのstate Bucketには管理アカウント自身のstateだけを置く（#96）。例外は、メンバーアカウントを立ち上げる間のそのアカウントのbootstrapの構成物で、立ち上げの後にメンバー側へ移す（#142、ADR-0604 決定6）。#1493で、dev・stg・prd の各identity rootに、TASBP専用の3つのBucket（state・planの出力・applyの出力）、2本の鍵（state・出力）、3つのrole（plan・apply・lockの解除）を置く（ADR-0604 決定14-16、ADR-0602 決定20-22）。管理側のBucketと鍵への操作と統制の資源の変更に対する明示的な拒否は、3つのroleへのboundaryの付与と併せてPolicy Testで確かめる。払い出しとその検査は未配線である。planの検査による固定は第11節の管理側の条件Cに置き、実環境で拒否を試すことは保証しない。
 
 ### 10.2 常駐層と運用
 
-- **常駐層:** `state-backend`、`deployment-identity`、`dns-zone`、`image-registry`、`organization-baseline`（管理アカウント側）、`finops`、`ops-notification`、GuardDuty（Organizationsのpolicyがメンバーアカウントで有効にする）、Inspector（Organizationsのpolicyがメンバーアカウントで有効にする）。このうち`image-registry`は#1496の後にTASBPが持つ常駐層で、`dns-zone`は#1498の移管の後にサービス側が持つ常駐層の計画である（現行のenvからの呼び出しは無い）。ほかは管理側の常駐層である。
+- **常駐層:** `state-backend`、`deployment-identity`、`dns-zone`、`image-registry`、`organization-baseline`（管理アカウント側）、`finops`、`ops-notification`、GuardDuty（Organizationsのpolicyがメンバーアカウントで有効にする）、Inspector（Organizationsのpolicyがメンバーアカウントで有効にする）。このうち`image-registry`は、管理側のv1.0.0の写しの後の#1496の移管を経てTASBPが持つ常駐層で、`dns-zone`は写しの後にサービス側が持つ常駐層の計画である（現行のenvからの呼び出しは無い）。ほかは管理側の常駐層である。
 - **定期plan:** 常駐層を含む各 root の drift 検知として、デプロイブランチの先頭の木を `terraform plan -detailed-exitcode` で毎日 plan する。終了コード2（宣言との差）か、plan の JSON の `resource_drift`（前回の state との差。ADR-0601 決定20 の一覧の属性を除く）があれば drift とする（ADR-0601 決定12）。
 - **Budgetsの位置づけ:** 課金データの反映に数時間〜最大1日程度の遅延があるため、消し残しの検知用であり、停止機構としては扱わない。
 - dev / stg / prdと管理・セキュリティ・ログ保管のアカウントではConfigを有効にする。
@@ -508,8 +509,8 @@ usecaseは下表のフェーズ順に実装する。各フェーズは前のフ�
 |---|---|---|
 | 0. bootstrap | `state-backend` と `deployment-identity` の2usecaseを管理アカウントに立ち上げる（ADR-0602 決定4-11）。人が手で作るのは管理アカウント1つだけである。rootで行うのは、rootでしかできない作業（rootのMFAの2台以上の登録、Paid Planへの移行、BillingへのIAMアクセスの有効化）と、最初のIAM主体である一時IAM userの作成に限る。以後の実行者は一時IAM user（コンソールパスワード、MFA、`aws login`。アクセスキーを作らない）とし、連絡先の登録とCost Explorerの有効化もこのuserで行う（#130）。アカウントの準備、段1-5、一時IAM userの削除の手順は[`docs/setup/bootstrap.md`](../setup/bootstrap.md)が持つ。各段の手順は、その段のusecaseを実装する変更が書き足す。段1: AWS CLIでstate Bucketを作る（版管理、Public Access Block、Object Ownershipだけ。既定の暗号化は段4でstate の鍵によるSSE-KMSを置く）。段2: 同じ構成をTerraformで書いて`import` blockで取り込み、`terraform plan`が取り込んだresourceに変更を示さなくなるまで突合する。段3-4: OIDC Providerと plan / apply / apply-identity / unlock-identity のrole、objectの書き込みをCIのroleと段4の実行者に限るbucket policy、state Bucketのlifecycle、plan の出力の Bucket、state の鍵（CMK・Key Policy・alias）を、一時IAM userのローカル権限でapplyする（ADR-0602 決定9・10 の例外）。段5: stateのSSE-KMSでの書き直しと、段4の実行者の書き込みの例外の除去を、CI（apply-identity）でapplyする。state Bucketと2つの出力のBucketはS3サーバーアクセスログを持たない（state-backend/ADR-0105）。段5 の完了後に、rootで一時IAM userを削除する。実行の記録はADR-0602 決定10に従う。Organizations、メンバーアカウント5つ（security / log-archive / dev / stg / prd）、Identity Centerの権限は`organization-baseline`がフェーズ1で作る | 管理アカウントが存在し、Paid Planであること（手順は`docs/setup/bootstrap.md`が持つ） |
 | 1. 基盤 | `organization-baseline`、その直後に`account-baseline`と`ops-notification`、続いて`audit-evidence`、`security-tooling`、`finops`、`image-registry`。メンバーアカウントの`state-backend`と`deployment-identity`は、管理アカウントのapply-identity roleがメンバー作成時の既定Roleを経由してTerraformで作り、その後所有を各アカウントへ移す（#142）。横断CI（第2.2節のゲート、第3.1節の層検査、policy test、定期plan）。`deployment-identity`はフェーズ0で初回のapplyが済んでおり、以後はCIが更新する。出口で、管理側とサービス側の分割を決める（#1388） | フェーズ0 |
-| 1.5. 分割 | TASBPの作成とIDの確定 → #1493 払い出し → [Tomy-ch/terraform-aws-service-boilerplate#10](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/10) 立ち上げ。立ち上げでは、人が払い出しの出力と保護されたenvironmentの値を照合し、CIは認証の後・backendの初期化の前にSTSのアカウントIDが異なれば止まる。認証の後の識別子は版付きのSSM Parameterから読む（ADR-0605 決定6-8）。立ち上げの後は、#1497で6アカウントのOIDCの信頼と通常の昇格を確かめる。TASBPへは管理側のv1.0.0の木をまとめて写す（第1節）。ネットワーク系（#1498、フェーズ2の作業）は写しに含め、写した後にTASBPで依存のmodule・Policy Testが動いてから、管理側のコードを外す。ECRの非破壊の環境別の移管（#1496）は、写しの後に、TASBPのimportに合わせて行う | フェーズ1 |
-| 2. ネットワーク | `vpc`（module）、`network-foundation`、`dns-zone`、`private-aws-access`、`controlled-external-egress`、`operator-access` | TASBPの立ち上げ（[Tomy-ch/terraform-aws-service-boilerplate#10](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/10)）の完了と、管理側のv1.0.0の木の写し |
+| 1.5. 分割 | TASBPの作成とIDの確定 → #1493 払い出し → #1497で6アカウントのOIDCの信頼と通常の昇格を確かめる。TASBPへは管理側のv1.0.0の木をまとめて写す（第1節）。写しの後に、[Tomy-ch/terraform-aws-service-boilerplate#10](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/10) 立ち上げ。立ち上げでは、人が払い出しの出力と保護されたenvironmentの値を照合し、CIは認証の後・backendの初期化の前にSTSのアカウントIDが異なれば止まる。認証の後の識別子は版付きのSSM Parameterから読む（ADR-0605 決定6-8）。ネットワーク系（#1498、フェーズ2の作業）は写しに含め、写しの後にTASBPで依存のmodule・Policy Testが動いてから、管理側のコードを外す。ECRの非破壊の環境別の移管（#1496）は、写しの後に、TASBPのimportに合わせて行う | フェーズ1 |
+| 2. ネットワーク | `vpc`（module）、`network-foundation`、`dns-zone`、`private-aws-access`、`controlled-external-egress`、`operator-access` | 管理側のv1.0.0の木の写しと、その後のTASBPの立ち上げ（[Tomy-ch/terraform-aws-service-boilerplate#10](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/10)）の完了 |
 | 3. Compute・データ | `ecs`（module）、`container-platform`、観測の三モードとCollector、`private-api`、`public-api-alb`、`private-rds`、`private-aurora`、`cache`、`search` | フェーズ2 |
 | 4. 非同期・配信 | `queue-worker`、`on-demand-job`、`scheduled-job`、`event-job`、`event-queue-worker`、`outbox-delivery`、`realtime-delivery`、`email-delivery`、`email-inbound`、`sms-push-delivery` | フェーズ3 |
 | 5. エッジ・メディア・アプリ横断 | `static-web`、`public-api-gateway`、`identity-integration`、`public-media`、`private-media`、`media-ingest`、`runtime-config`、`service-to-service` | フェーズ3 |
@@ -545,9 +546,8 @@ usecaseは下表のフェーズ順に実装する。各フェーズは前のフ�
 管理側に足す条件:
 
 - **A.** v1.0.0まで所有者の手元のapplyに使うbreak-glassのroleの暫定の例外（`state-backend`の`break_glass_role_arn`によるstateとlockへの書き込みとstateの鍵の利用）と、手元のapplyの入口を撤去した後に、管理側の通常の昇格のPull Requestと、mergeの後のCIのapplyが成功した記録がある。恒久の緊急復旧用のroleは残る。
-- **B.** Releaseを契機に、対象のcommitで管理側の各usecaseの必須の検査と結果を対応付けた記録があり、未実行・スキップ・失敗を未達とする。
-- **C.** TASBPのCIが専用のroleとstateでdevに資源を作り、確かめ、破棄した記録（TASBPの通常の開発の最初のapplyのCIのrun）がある。
-- **D.** 払い出すroleとboundaryが、本リポジトリのstateの読み取りと統制の構成物の変更を許さないことを、`deployment-identity`の`github_oidc`のUnit Test（`usecases/deployment-identity/internal/github-oidc/tests/service.tftest.hcl`）がplanで固定している。実環境で拒否を試すことは保証しない（ADR-0401 決定5・12）。
+- **B.** Releaseを契機に、対象のcommitで管理側の各usecaseの必須の検査と結果を対応付けた記録があり、未実行・スキップ・失敗を未達とする（#2158）。
+- **C.** 払い出すroleとboundaryが、本リポジトリのstateの読み取りと統制の構成物の変更を許さないことを、`deployment-identity`の`github_oidc`のUnit Test（`usecases/deployment-identity/internal/github-oidc/tests/service.tftest.hcl`）がplanで固定している。実環境で拒否を試すことは保証しない（ADR-0401 決定5・12）。
 
 ### 11.1 usecase Issueの必須項目と完了条件
 
@@ -591,13 +591,13 @@ moduleのIssueは適用経路を持たないため、完了条件を別に置く
 | 条件付き候補 | 具体的な連携要件の発生時 | `aws-bridge-lambda`のみ。ネイティブ統合で解けない具体的な連携が現れた場合に、第2.2節のゲートを通して採用する |
 | outbox dead行の検知経路 | `outbox-delivery`の実装前 | GBpでのdeadの表現はDB行・OTel counter・Warnログの3つで、AWSネイティブのシグナルは無い。counter経由は`otel`モードでCloudWatchに届かず、3モード共通で成立するのはstdoutログのmetric filterだけ（ログ文言への依存）。どちらを採るか、または`otel`モードでのアプリ系アラートをGrafana Alertingへ寄せるか |
 | GBpへ渡す環境変数の契約 | Compute usecaseの実装前 | `OBS_*_EXPORTER` / `ENDPOINT_OTLP` / `SERVER_HOST` / `REALTIME_*` / `OUTBOX_*` / `CONSUMER_QUEUE_*` / `AUTH_*` / DB系のうち、どれをmoduleの入力契約として型付きで持ち、どれをenvの値とするか。焼き込み値（`SERVER_HOST`、`OBJECT_STORAGE_BUCKET`、`REALTIME_QUEUE_PREFIX`等）との優先関係を含む |
-| 逆流拒否のPolicy invariant | `data-refresh`の実装前 | 第9.6節と受入条件11が「SCPとIAMの宣言をPolicy Testで見る」としたが、何を判定するかが無い。下位環境のOUに付くSCPがprdのどのActionをDenyするか、`data-refresh`のIAMが本番側にread系しか持たないこと。SCPは`organization-baseline`のplanに、IAMは`data-refresh`のplanに現れるため、1つのinvariantが2つのusecaseのplanをまたぐ（ADR-0402 決定11）。管理側はSCPと付け先のPolicy Testの結果を、サービス側は`data-refresh`のIAMのPolicy Testの結果を出し、条件11は両側の同じ時点のrevisionの組で判定する |
-| Security Hub CSPMを置くか | フェーズ2でSecurity Hub CSPMの費用を評価するとき | 費用を踏まえてSecurity Hub CSPMの採否を決める。置く場合は、有効にする標準とその版、従わないと記録したcontrolの扱いを決める。置かない場合は、同じ変更で`security-tooling/ADR-0301`を見直す（#360）。 |
 | 越境の検証の構成 | `data-refresh`の実装前 | スナップショット共有とKMSのkey grantを、本番側と下位環境側をどのアカウントに模して確かめるか（第9.6節・第10.1節、受入条件11） |
 
 各論点は、決める時点に合わせて判断Issueとして起票し、該当usecaseのIssueと依存関係を張る。
 
 起票の規約とIssueの構成は、統括Issueに置く。
+
+**フェーズ2で解決した論点:** Security Hub CSPMの置き場・方式・費用の扱い（#360、security-tooling/ADR-0404。組織への構成を持たず、委任管理者の指定だけを持つ）。逆流拒否のPolicy invariantの管理側の分（#128。組織の側で逆流を拒むSCP・RCPの形と付け先をPolicy Testで確かめる。`data-refresh`のIAMの側はTASBPが持つ）。
 
 **フェーズ1で解決した論点:** 通知Topicのアカウント配置（#97、第9.3節）。同一アカウント構成の扱い（#99、第10.1節。サポートしない）。共有基盤の所有者（#94、第3節・第7節。資源ごとの専用usecaseを各環境のアカウントに置き、共有基盤用のアカウントは設けない）。コード実行許可リストの人間レビューの成立条件（#100。ADR-0103 の機械のゲートを保証とし、人のレビューは2人目のメンテナが加わるまで運用にとどめる）。コンテナイメージdigestの供給経路（#95、第9.4節・ADR-0601 決定20-23。発火側がTask定義のrevisionを登録してServiceを更新し、Terraformは`aws_ecs_service.task_definition`だけを無視する）。管理基盤とサービス基盤の責務の境界と移行の順序（#1388、第1節・第7節・第10節・第11節。担当・依存・合格の条件は後続のissue #1493・#1496〜#1498と、TASBPの[Tomy-ch/terraform-aws-service-boilerplate#10](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/10)に記録する）。
 
