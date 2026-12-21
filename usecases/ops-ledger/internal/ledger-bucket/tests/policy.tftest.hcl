@@ -139,3 +139,31 @@ run "rejects_writer_who_is_also_reader" {
   }
   expect_failures = [terraform_data.inputs]
 }
+
+run "accepts_excluded_principals_outside_writers_and_readers" {
+  command = plan
+  variables {
+    excluded_principals = ["arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"]
+  }
+
+  assert {
+    condition     = output.excluded_principals == toset(["arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"]) && !strcontains(aws_s3_bucket_policy.this.policy, "222222222222:role/break-glass")
+    error_message = "書き手と読み手に置かない role が、そのまま出力に出ないか、Bucket Policy に名指されています。"
+  }
+}
+
+run "rejects_writer_in_excluded_principals" {
+  command = plan
+  variables {
+    excluded_principals = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"]
+  }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "rejects_reader_in_excluded_principals" {
+  command = plan
+  variables {
+    excluded_principals = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"]
+  }
+  expect_failures = [terraform_data.inputs]
+}

@@ -15,6 +15,11 @@ output "principals" {
   value       = { writers = local.writer_pairs, readers = local.reader_pairs }
 }
 
+output "excluded_principals" {
+  description = "書き手と読み手に置かない role の ARN。usecase が渡した経路の間の拒否の配線を Unit Test が見る。"
+  value       = var.excluded_principals
+}
+
 output "inputs_id" {
   description = "入力の precondition を持つ resource の ID。鍵の create_after に渡すと、鍵と Key Policy が precondition の後に作られる。"
   value       = terraform_data.inputs.id
