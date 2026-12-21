@@ -645,6 +645,12 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, envs, 4)
 		assert.Equal(t, []string{"AWS_ACCESS_KEY_ID=AK-d0", "AWS_SECRET_ACCESS_KEY=SK-d0", "AWS_SESSION_TOKEN=TK-d0"}, envs[0])
+
+		for _, c := range f.calls {
+			if op(c) == "cloudformation update-stack-instances" {
+				assert.Equal(t, []string{"--output", "json", "--region", testRegion}, c[len(c)-4:])
+			}
+		}
 	})
 
 	t.Run("probe の StackSet の template は AWS::IAM::Role だけを持つ", func(t *testing.T) {
