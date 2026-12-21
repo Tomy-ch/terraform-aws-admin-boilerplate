@@ -125,10 +125,7 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 		return err
 	}
 
-	// 候補のディレクトリの mise.toml は新しい path なので、mise は信頼の設定が無いと読まない。設定の探索は候補の
-	// ディレクトリで止め、root の mise.toml と mise.lock を読み書きさせない。
-	env := append(os.Environ(), "MISE_TRUSTED_CONFIG_PATHS="+dir, "MISE_CEILING_PATHS="+parent)
-	cmd := tool(context.Background(), dir, env, stepMiseLock, keys...)
+	cmd := tool(context.Background(), dir, lockEnv(os.Environ(), dir, parent), stepMiseLock, keys...)
 	cmd.Stdout, cmd.Stderr = out, out
 	code, err := toolrun.Exec(cmd)
 	if err != nil {
@@ -151,6 +148,17 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	}
 
 	return xerrors.Wrap(os.Rename(filepath.Join(dir, misetoml.LockFile), filepath.Join(root, misetoml.LockFile)), misetoml.LockFile)
+}
+
+// lockEnv は `mise lock` に渡す環境です。base の後ろに足すので、base が同じ名前を持っていても足した値が効きます。
+//
+// 候補のディレクトリの mise.toml は新しい path なので、mise は信頼の設定が無いと読まない。設定の探索は候補の
+// ディレクトリで止め、root の mise.toml と mise.lock を読み書きさせない。
+//
+// MISE_USE_VERSIONS_HOST=0 は、照合値を mise の版の配信（mise-versions）から取らせず、配布元の照合値から取らせる。
+// 配信から取った照合値には checksum_source が付き、checkLock が知らない key として落とす。
+func lockEnv(base []string, dir, parent string) []string {
+	return append(slices.Clone(base), "MISE_TRUSTED_CONFIG_PATHS="+dir, "MISE_CEILING_PATHS="+parent, "MISE_USE_VERSIONS_HOST=0")
 }
 
 // copyFile は src を dst へ写し、写した中身を返します。required でなければ、src が無いときは何もせず nil を返します。
