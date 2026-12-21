@@ -1340,6 +1340,87 @@ deny contains msg if {
 	msg := sprintf("LY503 [pin と同じ下限] %s の required_version の下限 %s が、mise.toml の Terraform の pin と同じです。CLI を上げるたびに下限が上がる構造になります（ADR-0502 決定2）→ 下限は使う機能から導く", [d, terraform_pin])
 }
 
+# --- 発火側が所有する属性（ADR-0601 決定20 と、その検証方法の Static Analysis） ---
+# 一覧は ADR の表を tf-local owned-attrs が読んで data.owned_attributes に渡す。ここは一覧を持たない。
+
+well_formed_fired(x) if {
+	is_array(x)
+	count(x) > 0
+	every p in x {
+		is_object(p)
+		{k | some k, _ in p} == {"type", "attribute"}
+		is_string(p.type)
+		p.type != ""
+		is_string(p.attribute)
+		p.attribute != ""
+		p.attribute != "all"
+	}
+}
+
+default fired_list_ok := false
+
+fired_list_ok if well_formed_fired(data.owned_attributes)
+
+fired_pairs := {[p.type, p.attribute] | some p in data.owned_attributes} if fired_list_ok
+
+deny contains msg if {
+	not fired_list_ok
+	msg := "LY311 [一覧の形] data.owned_attributes が、type と attribute（空でない文字列。attribute は all でない）だけを持つ項目の空でない配列ではありません → make layer-check から起動し、tf-local owned-attrs が ADR-0601 決定20 の表を読めることを確かめる"
+}
+
+# ignore_changes は、最上位の resource の直下の lifecycle の ignore_changes 属性を返す。
+ignore_changes contains {"file": b.file, "address": concat(".", [b.labels[0], b.labels[1]]), "type": b.labels[0], "expr": a.expr} if {
+	some b in hcl.tf_blocks(hcl.doc, "resource")
+	some j, n in b.blocks
+	n.parent == -1
+	n.type == "lifecycle"
+	some a in b.attributes
+	a.parent == j
+	a.path == "lifecycle.ignore_changes"
+}
+
+# 空の list のリテラルは、外す属性が0件で、決定20 に反しない。
+ignore_changes_ok(ic) if {
+	ic.expr.kind == "literal"
+	ic.expr.value == []
+}
+
+ignore_changes_ok(ic) if {
+	ic.expr.kind == "tuple"
+	every e in ic.expr.items {
+		fired_item(ic.type, e)
+	}
+}
+
+fired_item(t, e) if {
+	e.kind == "traversal"
+	count(e.steps) == 0
+	[t, e.root] in fired_pairs
+}
+
+deny contains msg if {
+	fired_list_ok
+	some ic in ignore_changes
+	ic.expr.kind == "traversal"
+	ic.expr.root == "all"
+	count(ic.expr.steps) == 0
+	msg := sprintf("LY312 [ignore_changes の外れ] %s の resource %s の lifecycle.ignore_changes が all です（ADR-0601 決定20 は all を用いない）→ 一覧の属性だけを並べる", [ic.file, ic.address])
+}
+
+deny contains msg if {
+	fired_list_ok
+	some ic in ignore_changes
+	not ignore_changes_ok(ic)
+	not all_keyword(ic.expr)
+	msg := sprintf("LY312 [ignore_changes の外れ] %s の resource %s の lifecycle.ignore_changes に、ADR-0601 決定20 の一覧の外のもの（一覧に無い属性、引用符の文字列、属性の一部の指定、式）があります。許すのは %s の一覧の属性名だけです → 一覧に足すなら ADR-0601 を改める", [ic.file, ic.address, ic.type])
+}
+
+all_keyword(e) if {
+	e.kind == "traversal"
+	e.root == "all"
+	count(e.steps) == 0
+}
+
 # --- HCL の入力（hcl-input の出力。ADR-0501 決定5） ---
 
 deny contains msg if {

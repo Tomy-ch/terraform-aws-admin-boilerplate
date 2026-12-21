@@ -1,0 +1,33 @@
+-- modules/m/main.tf --
+resource "aws_organizations_organization" "this" {
+  lifecycle {
+    ignore_changes = [aws_service_access_principals]
+  }
+}
+
+resource "aws_ecs_service" "this" {
+  lifecycle {
+    ignore_changes = [task_definition]
+  }
+}
+
+resource "aws_s3_bucket" "this" {
+  lifecycle {
+    ignore_changes  = []
+    prevent_destroy = true
+  }
+}
+
+data "aws_s3_bucket" "this" {
+  bucket = "x"
+  lifecycle {
+    postcondition {
+      condition     = true
+      error_message = "x"
+    }
+  }
+}
+-- modules/m/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}

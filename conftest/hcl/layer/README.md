@@ -2,7 +2,8 @@
 
 [ADR-0102](../../../docs/adr/0102-use-case-centric-scope.md) 決定14・16・17・18 の層の規則と、
 [ADR-0301](../../../docs/adr/0301-least-privilege-policy.md) 決定21 の attachment の参照と、[ADR-0205](../../../docs/adr/0205-module-dependency-policy.md) 決定8・
-[ADR-0502](../../../docs/adr/0502-execution-engine-selection.md) 決定2 の Terraform 本体の下限を、HCL のソースで検査する
+[ADR-0502](../../../docs/adr/0502-execution-engine-selection.md) 決定2 の Terraform 本体の下限と、
+[ADR-0601](../../../docs/adr/0601-change-delivery-path.md) 決定20 の `lifecycle.ignore_changes` に置ける組を、HCL のソースで検査する
 （各 ADR の検証方法。[ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) 決定5 がソースの構造の規約として
 Conftest に割り当てる）。何を禁じるかは ADR が持ち、ここには再掲しない。検査(3)でどの参照を辿り、何を違反とするかは
 ここが持つ（同 検証方法）。
@@ -16,6 +17,7 @@ Rego のテスト（`layer-verify`）と、`scripts/hcl-input`・`scripts/hcl-ta
 | --- | --- | --- |
 | Rego のテスト | `layer-verify` | 各 deny の ID が違反と非違反の両方のテストを持ち、テストがすべて走って通ったこと（`infra-code-gate rego-tests`） |
 | 独立の数え | `layer-inputs` | [`scripts/hcl-tally`](../../../scripts/README.md) が、走査の root の下の通常のファイルの一覧、構成ファイル（`.tf`・`.tf.json`）の一覧、構文として読むファイルごとのトップレベルの block の行頭の数を、hcl-input とは別の経路で書く（ADR-0702 決定15）。root が1つでも無いか `.tf` が0件なら落ちる |
+| ADR-0601 決定20 の一覧 | `layer-owned` | `scripts/tf-local` の `owned-attrs` が、ADR-0601 の表を `scripts/lib/ownedattrs` で読み、`data.owned_attributes`（`type` と `attribute` の組の配列）の JSON に書く。表が読めない・ちょうど1つでない・行が0件・形が違えば、JSON を書かずに止まる。この検査は一覧の写しを持たない（ADR-0702 決定12）。ADR-0601 だけを変える Pull Request でも走るよう、`terraform-gates` の起動の path（`.github/settings/checks.json`）に ADR-0601 を置く |
 | Provider の schema | `layer-schema` | [`scripts/provider-schema`](../../../scripts/README.md) が、git が追跡している `.terraform.lock.hcl` を `hcl-tally` の一覧の lock と突き合わせ、`hashicorp/aws` の版ごとに、その版だけを持つ一時の構成を作る。`provider-schema fetch` がそれぞれを `init -lockfile=readonly` して `terraform providers schema -json` を取り、`provider-schema merge` が型ごとの書ける引数（`arguments`）・非推奨の書ける引数（`deprecated`。`make tf-policy` と同じ関数で取り出す）・block の名前（`blocks`）の和を JSON（`data.layer_schema`）に書く。lock が0件、Provider の block があるのに版が読めない、版の形が違う、init か schema の取得が失敗した、ある版の schema が読めないか型が0件のときは JSON を書かずに落ち、Conftest を起動しない。版ごとの schema は lock の内容が変わるまで `tmp/layer-check/schema/` に残し、取り直さない |
 | HCL の入力 | `layer-detect` | [`scripts/hcl-input`](../../../scripts/README.md) が走査の root（`usecases` `modules` `env`）の下のファイルを読み、block・入れ子の block・属性を、式の構文の木と参照の列とともに JSON に書く（ADR-0501 決定5）。読んだファイルの集合を `hcl-tally` の一覧と突き合わせる。構文の誤り・知らない式・symlink・`.tf` が0件のときは JSON を書かずに落ち、Conftest を起動しない |
 | 検査 | `layer-detect` | その JSON を1つの入力として掛ける。入力の形と、構文として読んだファイルの集合・トップレベルの block の数を独立の数え（`hcl-tally` のファイルの一覧・行頭の数え）と突き合わせ（`lib.hcl_input.input_errors`。ADR-0702 決定15）、入力の `.tf` と `.tf.json` の集合を構成ファイルの `hcl-tally` の一覧と突き合わせ、評価した規則の数を `layer.rego` の `deny contains` の数と突き合わせる（`tf-local policy-result`） |
@@ -55,6 +57,8 @@ symlink は実体のファイルで書く）。
 | `LY308` | 文書全体を置き換える型の、同じ型の別々の resource が同じ親の葉を指し、同じ instance かを参照から判定できない。どちらかが `count` か `for_each` を持つか、親の選び方が判定できない | 1つの resource にまとめるか、別々の instance をリテラルの添字で指す |
 | `LY309` | `aws_iam_role_policy_attachment` の `policy_arn` の値になりうるものに、同じ module の `aws_iam_policy` の参照でも AWS managed policy の ARN でもないもの（参照・リテラル・中を読めない式）が在るか、値になりうるものが無いか、`policy_arn` を書いていない（ADR-0301 決定21。下の「policy の参照」） | 同じ module に `aws_iam_policy` を置いて参照する。AWS managed policy は、ARN をリテラルか、partition だけ `data.aws_partition` から組むテンプレートで書く |
 | `LY310` | `inline_owned_modules` が名指す module のディレクトリに、宣言した引数を書く宣言した型の resource が無いか、`addresses` の resource（型と名前）がその module の中で引数を書く親でない | 宣言を消すか、ディレクトリか address を直す |
+| `LY311` | 一覧（`data.owned_attributes`）が、`type` と `attribute`（空でない文字列。`attribute` は `all` でない）だけを持つ項目の空でない配列でない。`ignore_changes` が木に無くても落とす | `make layer-check` から起動し、`tf-local owned-attrs` が ADR-0601 の表を読めることを確かめる |
+| `LY312` | 最上位の `resource` の直下の `lifecycle` の `ignore_changes` が、`all`、一覧に無い属性、引用符の文字列、属性の一部の指定（添字や `.` の続き）、式のどれかを持つ。許すのは、その resource の型と組で一覧に在る属性名と、空の list だけ。`data` と `module` は見ない。一覧の形が崩れていれば評価しない（LY311 だけで落とす） | 一覧に足すなら ADR-0601 決定20 を改める |
 | `LY303` | 使われている resource の型が、宣言の `attachments` にも `not_attachments` にも無い。親の型に現れるだけでは分類に数えない | 下の基準で分類し、宣言に足す |
 | `LY401` | アカウントかリージョンに1つしか置けないと宣言した型（`singletons`）の resource が、宣言した持ち主の usecase の下（`usecases/<持ち主>/`）の外に在る。env の root、一般 module、ほかの usecase の宣言を落とす（決定16）。data source は見ない | 持ち主の usecase に置き、ほかの usecase は識別子を受け取る |
 | `LY501` | `.tf` の module の呼び出しで、呼び手の `required_version` の下限が、呼ぶ module の下限を下回る。Terraform は呼ぶ module の `required_version` も満たすことを求めるので、呼び手は宣言した下限で初期化できない（ADR-0205 決定8）。テストの `run` の `module` は見ない（テストに固有の要求は呼び手に伝わらない） | 呼び手の下限を、呼ぶ module の下限以上にする |
