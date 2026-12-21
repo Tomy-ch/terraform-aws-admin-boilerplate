@@ -232,6 +232,11 @@ func Test_matchPush(t *testing.T) {
 				addEvidence(t, f, 8, func(e *Evidence) { e.PR = 0 })
 				addEvidence(t, f, 9, func(e *Evidence) { e.PR = 6 })
 			}, catRunAmbiguous},
+			"最新の success の証拠の線が不正な値で、古い success がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.BaseRef = " " })
+			}, catEvidenceBroken},
 			"待つ間に、同じ head に別の Pull Request の run が見えて1つに絞れなくなる": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				running := runJSON(8, 1, "2026-12-21T00:00:00Z", "")
 				running["status"] = "in_progress"
@@ -536,13 +541,17 @@ func Test_attributable(t *testing.T) {
 	r := gateRun{ID: 7, RunAttempt: 1}
 	assert.True(t, attributable(goodEvidence(), r, shaH))
 	for name, mod := range map[string]func(e *Evidence){
-		"版":       func(e *Evidence) { e.Version = 2 },
-		"run":     func(e *Evidence) { e.RunID = 8 },
-		"attempt": func(e *Evidence) { e.RunAttempt = 2 },
-		"head":    func(e *Evidence) { e.HeadSHA = shaM },
-		"PR":      func(e *Evidence) { e.PR = 0 },
-		"線":       func(e *Evidence) { e.BaseRef = "" },
-		"リポジトリ":   func(e *Evidence) { e.Repository = "" },
+		"版":         func(e *Evidence) { e.Version = 2 },
+		"run":       func(e *Evidence) { e.RunID = 8 },
+		"attempt":   func(e *Evidence) { e.RunAttempt = 2 },
+		"head":      func(e *Evidence) { e.HeadSHA = shaM },
+		"PR":        func(e *Evidence) { e.PR = 0 },
+		"線":         func(e *Evidence) { e.BaseRef = "" },
+		"リポジトリ":     func(e *Evidence) { e.Repository = "" },
+		"線が空白":      func(e *Evidence) { e.BaseRef = " " },
+		"線が .. を含む": func(e *Evidence) { e.BaseRef = "release/../x" },
+		"線が / で始まる": func(e *Evidence) { e.BaseRef = "/release" },
+		"リポジトリが owner/repo でない": func(e *Evidence) { e.Repository = "r" },
 	} {
 		e := goodEvidence()
 		mod(&e)
@@ -567,7 +576,11 @@ func Test_evidenceCache_read(t *testing.T) {
 		_, err := c.read(api(f), gateRun{ID: 8, RunAttempt: 1})
 		require.ErrorIs(t, err, errNotFound)
 	}
-	assert.Equal(t, 1, f.reads[artifactsURLFor(8, "1")], "無いと分かった証拠も読み直さない")
+	assert.Equal(t, 2, f.reads[artifactsURLFor(8, "1")], "無かった証拠は読み直す（待つ間に置かれることがある）")
+
+	f.bodies[artifactsURL("2")] = mustJSON(t, map[string]any{"total_count": 0, "artifacts": []any{}})
+	_, err := c.read(api(f), gateRun{ID: 7, RunAttempt: 2})
+	require.ErrorIs(t, err, errNotFound, "同じ run の別の attempt は、持っている証拠を使わない")
 
 	for range 2 {
 		_, err := c.read(api(f), gateRun{ID: 9, RunAttempt: 1})

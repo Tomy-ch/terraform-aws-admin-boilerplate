@@ -694,11 +694,18 @@ func pickGateRun(a ghactions.API, repo, head string, pr int, branch string, cach
 // 帰属が決まらない証拠の run を別の Pull Request の run として外すと、古い success へ戻り得るので、候補に残すために使う。
 func attributable(e Evidence, r gateRun, head string) bool {
 	return e.Version == evidenceVersion && e.RunID == r.ID && e.RunAttempt == r.RunAttempt && e.HeadSHA == head &&
-		e.PR > 0 && e.BaseRef != "" && e.Repository != ""
+		e.PR > 0 && branchName.MatchString(e.BaseRef) && !strings.Contains(e.BaseRef, "..") && repoShape.MatchString(e.Repository)
 }
 
-// evidenceCache は、1回の照合の中で読んだ証拠を run と attempt ごとに持ちます。待つ間と最後の選び直しで、読めた証拠と
-// 「無い」と分かった証拠を読み直さない。API の誤りは持たない。
+var (
+	// branchName は、証拠の base_ref として受けるブランチの名前の形です（git の ref の名前の規則のうち、照合に要る範囲）。
+	branchName = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
+	// repoShape は、証拠の repository として受ける owner/repo の形です。
+	repoShape = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+)
+
+// evidenceCache は、1回の照合の中で読めた証拠を run と attempt ごとに持ちます。待つ間と最後の選び直しで読み直さない。
+// 「無い」と分かった結果と API の誤りは持たない（待つ間に artifact が置かれることがある）。
 type evidenceCache map[string]evidenceRead
 
 type evidenceRead struct {
@@ -713,8 +720,8 @@ func (c evidenceCache) read(a ghactions.API, r gateRun) (Evidence, error) {
 		return got.ev, got.err
 	}
 	ev, err := evidenceOf(a, r)
-	if err == nil || xerrors.Is(err, errNotFound) {
-		c[k] = evidenceRead{ev: ev, err: err}
+	if err == nil {
+		c[k] = evidenceRead{ev: ev}
 	}
 	return ev, err
 }
