@@ -1034,20 +1034,20 @@ run "policy_length_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification-us-east-1"]
-    error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification"]
+    error_message = "aws の partition の境界の入力で、心拍の role の publish 先が provider の region の Topic の1つになっていません。"
   }
 
   assert {
     condition = (
-      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
-      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
+      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 1 &&
+      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 2 &&
       one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
-        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
-        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+        ["arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com"],
       ]
     )
-    error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
+    error_message = "aws の partition の境界の入力で、ops-notification の Topic・schedule と boundary の鍵が provider の region だけの形になっていません。"
   }
 
   assert {
@@ -1258,20 +1258,20 @@ run "policy_length_outside_admin_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification-us-east-1"]
-    error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification"]
+    error_message = "aws の partition の境界の入力で、心拍の role の publish 先が provider の region の Topic の1つになっていません。"
   }
 
   assert {
     condition = (
-      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
-      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
+      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 1 &&
+      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 2 &&
       one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
-        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
-        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+        ["arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com"],
       ]
     )
-    error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
+    error_message = "aws の partition の境界の入力で、ops-notification の Topic・schedule と boundary の鍵が provider の region だけの形になっていません。"
   }
 
   # 公開入力の上限（各16件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
@@ -1781,20 +1781,20 @@ run "policy_length_security_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-notification-us-east-1"]
-    error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-notification"]
+    error_message = "aws の partition の境界の入力で、心拍の role の publish 先が provider の region の Topic の1つになっていません。"
   }
 
   assert {
     condition = (
-      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
-      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
+      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 1 &&
+      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 2 &&
       one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
-        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
-        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+        ["arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com"],
       ]
     )
-    error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
+    error_message = "aws の partition の境界の入力で、ops-notification の Topic・schedule と boundary の鍵が provider の region だけの形になっていません。"
   }
 
   assert {
@@ -2348,20 +2348,20 @@ run "policy_length_image_registry_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789ab-dev-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456789ab-dev-ops-notification-us-east-1"]
-    error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789ab-dev-ops-notification"]
+    error_message = "aws の partition の境界の入力で、心拍の role の publish 先が provider の region の Topic の1つになっていません。"
   }
 
   assert {
     condition = (
-      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
-      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
+      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 1 &&
+      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 2 &&
       one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
-        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
-        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+        ["arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com"],
       ]
     )
-    error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
+    error_message = "aws の partition の境界の入力で、ops-notification の Topic・schedule と boundary の鍵が provider の region だけの形になっていません。"
   }
 
   assert {

@@ -1028,27 +1028,14 @@ pair_families := {
 	},
 }
 
-named_arn("sns", r) if {
-	parts := regex.find_all_string_submatch_n(sprintf(`^arn:%s:sns:([a-z0-9-]+):%s:%s-ops-notification(-us-east-1)?$`, [partition, account, name_prefix]), r, 1)
-	count(parts) == 1
-	us_east_1_named(parts[0][1], parts[0][2] != "")
-}
+# ops-notification の Topic と心拍の schedule は、通常の公開名だけ（us-east-1 用の Topic と schedule は置かない。決定13）。
+named_arn("sns", r) if regex.match(sprintf(`^arn:%s:sns:[a-z0-9-]+:%s:%s-ops-notification$`, [partition, account, name_prefix]), r)
 
-named_arn("scheduler", r) if {
-	parts := regex.find_all_string_submatch_n(sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(-group/%s-ops-(heartbeat|us-east-1)|/%s-ops-(heartbeat|us-east-1)/%s-ops-(heartbeat|us-east-1))$`, [partition, account, name_prefix, name_prefix, name_prefix]), r, 1)
-	count(parts) == 1
-	names := {n | some i in [3, 4, 5]; n := parts[0][i]; n != ""}
-	count(names) == 1
-	us_east_1_named(parts[0][1], names == {"us-east-1"})
-}
+named_arn("scheduler", r) if regex.match(sprintf(`^arn:%s:scheduler:[a-z0-9-]+:%s:schedule(-group/%s-ops-heartbeat|/%s-ops-heartbeat/%s-ops-heartbeat)$`, [partition, account, name_prefix, name_prefix, name_prefix]), r)
 
 # schedule group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可される（決定13 の表の schedule group の行）。
 # group の中のすべての schedule（schedule/<group>/*）は、この Action だけに受ける。
-group_schedules_arn(r) if {
-	parts := regex.find_all_string_submatch_n(sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule/%s-ops-(heartbeat|us-east-1)/\*$`, [partition, account, name_prefix]), r, 1)
-	count(parts) == 1
-	us_east_1_named(parts[0][1], parts[0][2] == "us-east-1")
-}
+group_schedules_arn(r) if regex.match(sprintf(`^arn:%s:scheduler:[a-z0-9-]+:%s:schedule/%s-ops-heartbeat/\*$`, [partition, account, name_prefix]), r)
 
 named_arn("chatbot", r) if r == sprintf("arn:%s:chatbot::%s:chat-configuration/slack-channel/%s-ops-chat", [partition, account, name_prefix])
 
@@ -1063,14 +1050,6 @@ named_arn("object_lock", r) if audit_bucket(r, "")
 named_arn("object_lock", r) if ops_ledger_bucket(r)
 
 named_arn("replication", r) if audit_bucket(r, `(cfg-|gd-)`)
-
-# us-east-1 の名前は us-east-1 にだけ置く。
-us_east_1_named(region, true) if {
-	region == "us-east-1"
-	partition == "aws"
-}
-
-us_east_1_named(_, false)
 
 # audit-evidence の Bucket は log-archive の instance にだけ在る。
 audit_bucket(r, kind) if {

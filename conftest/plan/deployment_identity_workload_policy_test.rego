@@ -81,7 +81,7 @@ valid_policy_3 := [
 
 valid_read_2 := [{"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/account-baseline/security-contact"}]
 
-valid_read := [{"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"]}]
+valid_read := [{"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"]}]
 
 bootstrap_denies := [
 	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("%s:role/tabp-admin-ci-*", [iam]), sprintf("%s:role/break-glass/b", [iam])]},
@@ -1664,6 +1664,7 @@ test_violation_named_arn_bypass_in_other_page if {
 test_violation_named_arn_region_and_env if {
 	every r in [
 		"arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification-us-east-1",
+		"arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1",
 		"arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification",
 		"arn:aws:sns:ap-northeast-1:210987654321:tabp-admin-ops-notification",
 	] {
@@ -1672,6 +1673,8 @@ test_violation_named_arn_region_and_env if {
 	}
 	every r in [
 		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-us-east-1",
 		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-heartbeat",
 		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*",
 	] {
@@ -1685,8 +1688,6 @@ test_pass_named_arns if {
 		{"Effect": "Allow", "Action": ["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup"], "Resource": [
 			"arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-admin-ops-heartbeat",
 			"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat",
-			"arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
-			"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-us-east-1",
 		]},
 		{"Effect": "Allow", "Action": "chatbot:UpdateSlackChannelConfiguration", "Resource": "arn:aws:chatbot::123456789012:chat-configuration/slack-channel/tabp-admin-ops-chat"},
 		{"Effect": "Allow", "Action": "budgets:ModifyBudget", "Resource": "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost"},
@@ -1698,7 +1699,6 @@ test_pass_named_arns if {
 test_pass_group_schedules_deletion if {
 	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [
 		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*",
-		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*",
 	]}])
 	count(messages(workload)) == 0
 }
@@ -1724,14 +1724,18 @@ test_violation_group_schedules_mixed if {
 	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, r]), messages(arns))
 }
 
-# aws の外の partition では、us-east-1 の group の名前を受けない。provider のリージョンの心拍の group は受ける。
-test_group_schedules_outside_aws_partition if {
+# us-east-1 の group の名前は、aws の partition でも外の partition でも受けない。provider のリージョンの心拍の group は受ける。
+test_group_schedules_us_east_1_name_in_any_partition if {
 	heartbeat := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
 	east := "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*"
 	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [heartbeat, east]}])
 	msgs := messages_for(in_partition(world(workload, valid_boundary, valid_apply), "aws-cn"), decl)
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, strings.replace_n({"arn:aws:": "arn:aws-cn:"}, east)]), msgs)
 	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, strings.replace_n({"arn:aws:": "arn:aws-cn:"}, heartbeat)]), msgs)
+
+	aws_msgs := messages(workload)
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, east]), aws_msgs)
+	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, heartbeat]), aws_msgs)
 }
 
 test_violation_group_schedules_outside_resident_groups if {
