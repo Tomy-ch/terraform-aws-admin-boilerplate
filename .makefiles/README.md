@@ -200,9 +200,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `apply-vulnerability-reporting` | private-vulnerability-reporting.json を対象リポジトリの Private Vulnerability Reporting へ適用 |
 | `ci-changes` | [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17） |
 | `ci-gate` | [CI] Pull Request の gate の判定（ADR-0603 決定17・18） |
-| `ci-gate-evidence` | [CI] gate が検査した commit と第1親の木を、照合の証拠に書く（照合の影の段。判定には使わない） |
 | `ci-line-gate` | [CI] 線への push の検証の判定（ADR-0603 決定37・38） |
-| `ci-line-match` | [CI] 線への push の commit を、gate が検査した木と照合して記録する（照合の影の段。判定には使わない） |
 | `ci-needs-judge` | [CI] needs のすべての job が success であることの判定 |
 | `create-default-labels` | .github/settings/labels.json に基づいてラベルを作成 |
 | `create-deploy-branch` | DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回） |
