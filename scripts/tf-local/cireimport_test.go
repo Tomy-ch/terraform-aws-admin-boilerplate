@@ -108,6 +108,14 @@ func Test_bpaReady(t *testing.T) {
 				assert.Equal(t, c.code, exitCode(err))
 			})
 		}
+
+		t.Run("応答の値は文に出さず、宣言と違う欄の名前だけを出す", func(t *testing.T) {
+			t.Parallel()
+			err := bpaReady([]byte(bpaDescribe(account, "us-east-1", "MARK-MODE", "MARK-STATE")), account, "us-east-1")
+			require.ErrorIs(t, err, errBPANotReady)
+			assert.Contains(t, err.Error(), "us-east-1: mode・状態 が宣言と違います")
+			assert.NotContains(t, err.Error(), "MARK-")
+		})
 	})
 }
 
@@ -312,13 +320,32 @@ func Test_reimportEnvs(t *testing.T) {
 		assert.ElementsMatch(t, envs, reimportEnvs)
 	})
 
-	t.Run("env ごとに、名指す workflow が在り、その env の入口を走らせる", func(t *testing.T) {
+	t.Run("env ごとに、名指す workflow が在り、run: の行でその env の入口だけをちょうど1回走らせる", func(t *testing.T) {
 		t.Parallel()
+		run := regexp.MustCompile(`(?m)^\s+(?:-\s+)?run:\s*make (ci-reimport-[a-z-]+) RUNNER_MODE=host\s*$`)
 		for _, env := range reimportEnvs {
 			raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", reimportWorkflow(env)))
 			require.NoError(t, err, env)
-			assert.Contains(t, string(raw), "run: make ci-reimport-"+env+"-workload RUNNER_MODE=host", env)
+			var got []string
+			for _, m := range run.FindAllStringSubmatch(string(raw), -1) {
+				got = append(got, m[1])
+			}
+			assert.Equal(t, []string{"ci-reimport-" + env + "-workload"}, got, env)
 		}
+	})
+
+	t.Run("CI_REIMPORT は prepare と init の後に、取り込み直しの4段を順に、同じ state で起動する", func(t *testing.T) {
+		t.Parallel()
+		mk, err := os.ReadFile(filepath.Join("..", "..", ".makefiles", "terraform", "operation", "ci.mk"))
+		require.NoError(t, err)
+		body := regexp.MustCompile(`(?s)\ndefine CI_REIMPORT\n(.*?)\nendef\n`).FindStringSubmatch(string(mk))
+		require.NotNil(t, body, "ci.mk に CI_REIMPORT がありません")
+		var steps []string
+		for _, m := range regexp.MustCompile(`(?m)^@\$\(call TF_LOCAL,([a-z-]+) .*-state "\$\(call CI_STATE,\$\(1\),\$\(2\)\)"`).FindAllStringSubmatch(body[1], -1) {
+			steps = append(steps, m[1])
+		}
+		assert.Equal(t, []string{"ci-prepare", "ci-init", "ci-reimport-targets", "ci-reimport-check", "ci-reimport-import", "ci-reimport-show"}, steps)
+		assert.Contains(t, body[1], "ci-prepare -mode reimport ")
 	})
 }
 
@@ -345,16 +372,22 @@ func Test_bpaTaintedRegions(t *testing.T) {
 	})
 }
 
+// newReimportFlowTainted は、us-east-1 と us-west-2 の VPC BPA が taint され、eu-west-1 は taint されていない state。
+func newReimportFlowTainted(t *testing.T) string {
+	t.Helper()
+	return bpaShow(t, map[string]map[string]any{
+		bpaAddress("us-east-1"): bpaValues("us-east-1", "ap-northeast-1", bpaMode),
+		bpaAddress("us-west-2"): bpaValues("us-west-2", "ap-northeast-1", bpaMode),
+		bpaAddress("eu-west-1"): bpaValues("eu-west-1", "eu-west-1", bpaMode),
+	}, bpaAddress("us-east-1"), bpaAddress("us-west-2"))
+}
+
 // newReimportFlow は、admin の workload root の取り込み直しの入口の偽の道具。既定の応答は、取り込む前の state で
 // us-east-1 と us-west-2 が taint され（show の1回目と、取り込みの前の確かめ直しの2回目）、AWS 側は2つとも宣言の mode で
 // update-complete、取り込んだ後の state（3回目）は2つとも region と mode を持つ。
 func newReimportFlow(t *testing.T, knobs map[string]string) *flow {
 	t.Helper()
-	tainted := bpaShow(t, map[string]map[string]any{
-		bpaAddress("us-east-1"): bpaValues("us-east-1", "ap-northeast-1", bpaMode),
-		bpaAddress("us-west-2"): bpaValues("us-west-2", "ap-northeast-1", bpaMode),
-		bpaAddress("eu-west-1"): bpaValues("eu-west-1", "eu-west-1", bpaMode),
-	}, bpaAddress("us-east-1"), bpaAddress("us-west-2"))
+	tainted := newReimportFlowTainted(t)
 	k := map[string]string{
 		stepBPADescribe + ".1.out": bpaDescribe(account, "us-east-1", bpaMode, bpaComplete),
 		stepBPADescribe + ".2.out": bpaDescribe(account, "us-west-2", bpaMode, bpaComplete),
@@ -466,16 +499,26 @@ func Test_ciReimportTargetsStep(t *testing.T) {
 			assert.NotContains(t, f.ciState().Done, stageReimportTargets)
 		})
 
-		t.Run("show が落ちれば止まり、terraform の stderr を公開のログへ出さずにランナーの全文へ置く", func(t *testing.T) {
-			t.Parallel()
-			f := newReimportFlow(t, map[string]string{stepBPAShow + ".1.rc": "1", stepBPAShow + ".stderr": "arn:aws:iam::" + account + ":role/x secret\n"})
-			require.NoError(t, f.reimportPrepare())
-			require.ErrorIs(t, f.step("ci-reimport-targets", "-state", f.state), errBPATerraform)
-			assert.NotContains(t, f.d.stderr.(*bytes.Buffer).String(), account)
-			raw, err := os.ReadFile(f.ciState().Out)
-			require.NoError(t, err)
-			assert.Contains(t, string(raw), "role/x secret")
-		})
+		for name, rc := range map[string]string{"show が落ちれば止まり": "1", "show が通っても": "0"} {
+			t.Run(name+"、terraform の stderr を公開の面へ出さずにランナーの全文へ置く", func(t *testing.T) {
+				t.Parallel()
+				const mark = "MARK-TF-STDERR"
+				f := newReimportFlow(t, map[string]string{stepBPAShow + ".1.rc": rc, stepBPAShow + ".stderr": "arn:aws:iam::" + account + ":role/" + mark + "\n"})
+				require.NoError(t, f.reimportPrepare())
+				err := f.step("ci-reimport-targets", "-state", f.state)
+				if rc == "1" {
+					require.ErrorIs(t, err, errBPATerraform)
+					assert.NotContains(t, err.Error(), mark)
+				} else {
+					require.NoError(t, err)
+				}
+				assert.NotContains(t, f.d.stderr.(*bytes.Buffer).String(), mark)
+				assert.NotContains(t, f.stdout.String(), mark)
+				raw, rerr := os.ReadFile(f.ciState().Out)
+				require.NoError(t, rerr)
+				assert.Contains(t, string(raw), "role/"+mark+"\n")
+			})
+		}
 
 		t.Run("init の前には動かない", func(t *testing.T) {
 			t.Parallel()
@@ -578,8 +621,15 @@ func Test_ciReimportCheckStep(t *testing.T) {
 				stepBPADescribe + ".stderr": "An error occurred (AccessDenied) when calling the DescribeVpcBlockPublicAccessOptions operation: User: arn:aws:sts::" + account + ":assumed-role/x/y is not authorized\n"})
 			require.NoError(t, f.reimportPrepare())
 			require.NoError(t, f.step("ci-reimport-targets", "-state", f.state))
-			require.ErrorIs(t, f.step("ci-reimport-check", "-state", f.state), errBPAAWS)
-			assert.NotContains(t, f.d.stderr.(*bytes.Buffer).String(), account)
+			stderr := f.d.stderr.(*bytes.Buffer)
+			stderr.Reset()
+			err := f.step("ci-reimport-check", "-state", f.state)
+			require.ErrorIs(t, err, errBPAAWS)
+			assert.NotContains(t, err.Error(), account)
+			assert.NotContains(t, f.stdout.String(), account)
+			lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+			require.Len(t, lines, 1, "公開の stderr は診断の1行だけ")
+			assert.True(t, publicdiag.Valid(lines[0]), lines[0])
 		})
 
 		t.Run("対象を求める段の前には動かない", func(t *testing.T) {
@@ -631,6 +681,30 @@ func Test_ciReimportImportStep(t *testing.T) {
 			assert.Len(t, f.callsOf(stepBPAImport), 2)
 		})
 
+		t.Run("確かめ直しの show の後に、region ごとに list → rm → import を順に1回ずつ走らせる", func(t *testing.T) {
+			t.Parallel()
+			f := ready(t, nil)
+			before := len(strings.Split(strings.TrimSpace(f.calls()), "\n"))
+			require.NoError(t, f.step("ci-reimport-import", "-state", f.state))
+			lines := strings.Split(strings.TrimSpace(f.calls()), "\n")[before:]
+			var got []string
+			for _, l := range lines {
+				step, _, _ := strings.Cut(l, " ")
+				switch step {
+				case stepBPAStateRm:
+					step += " " + l[strings.Index(l, " rm=")+4:strings.Index(l, " import=")]
+				case stepBPAImport:
+					step += " " + l[strings.Index(l, " import=")+8:]
+				}
+				got = append(got, step)
+			}
+			assert.Equal(t, []string{
+				stepBPAShow,
+				stepBPAStateList, stepBPAStateRm + " " + bpaCLIArgs(bpaAddress("us-east-1")), stepBPAImport + " -input=false -no-color " + bpaCLIArgs(bpaAddress("us-east-1"), "us-east-1@us-east-1"),
+				stepBPAStateList, stepBPAStateRm + " " + bpaCLIArgs(bpaAddress("us-west-2")), stepBPAImport + " -input=false -no-color " + bpaCLIArgs(bpaAddress("us-west-2"), "us-west-2@us-west-2"),
+			}, got)
+		})
+
 		t.Run("対象が無ければ terraform を起動せずに終わる", func(t *testing.T) {
 			t.Parallel()
 			f := newReimportFlow(t, map[string]string{stepBPAShow + ".1.out": emptyShow(t)})
@@ -649,9 +723,48 @@ func Test_ciReimportImportStep(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("取り込んだ後のやり直しで、確かめの段が落ちれば、前の試みの印で次の段へ進まない", func(t *testing.T) {
+			t.Parallel()
+			f := newReimportFlow(t, map[string]string{
+				stepBPAShow + ".4.out":     newReimportFlowTainted(t),
+				stepBPADescribe + ".3.out": bpaDescribe(account, "us-east-1", "off", bpaComplete),
+			})
+			require.NoError(t, f.reimportPrepare())
+			require.NoError(t, f.reimport())
+			require.NoError(t, f.step("ci-reimport-targets", "-state", f.state))
+			require.ErrorIs(t, f.step("ci-reimport-check", "-state", f.state), errBPANotReady)
+			s := f.ciState()
+			assert.NotContains(t, s.Done, stageReimportCheck)
+			assert.NotContains(t, s.Done, stageReimportImport)
+			before := len(f.callsOf(stepBPAStateRm))
+			require.ErrorIs(t, f.step("ci-reimport-import", "-state", f.state), errReimportNotReady)
+			require.ErrorIs(t, f.step("ci-reimport-show", "-state", f.state), errReimportNotReady)
+			assert.Len(t, f.callsOf(stepBPAStateRm), before, "前の試みの確かめで state を変えない")
+		})
+
+		t.Run("取り込んだ後のやり直しで、対象を求める段が落ちれば、前の試みの印を残さない", func(t *testing.T) {
+			t.Parallel()
+			f := newReimportFlow(t, map[string]string{stepBPAShow + ".4.rc": "1"})
+			require.NoError(t, f.reimportPrepare())
+			require.NoError(t, f.reimport())
+			require.ErrorIs(t, f.step("ci-reimport-targets", "-state", f.state), errBPATerraform)
+			s := f.ciState()
+			assert.NotContains(t, s.Done, stageReimportTargets)
+			assert.NotContains(t, s.Done, stageReimportCheck)
+			assert.NotContains(t, s.Done, stageReimportImport)
+			assert.Empty(t, s.BPARegions)
+			require.ErrorIs(t, f.step("ci-reimport-check", "-state", f.state), errReimportNotReady)
+		})
+
 		for name, again := range map[string]func(t *testing.T) string{
 			"確かめた後に taint が外れた": emptyShow,
 			"確かめた後に taint が増えた": func(t *testing.T) string {
+				return bpaShow(t, map[string]map[string]any{
+					bpaAddress("us-east-1"): bpaValues("us-east-1", "x", bpaMode),
+					bpaAddress("eu-west-1"): bpaValues("eu-west-1", "x", bpaMode),
+				}, bpaAddress("us-east-1"), bpaAddress("eu-west-1"))
+			},
+			"確かめた後に taint の region が入れ替わった（件数は同じ）": func(t *testing.T) string {
 				return bpaShow(t, map[string]map[string]any{
 					bpaAddress("us-east-1"): bpaValues("us-east-1", "x", bpaMode),
 					bpaAddress("us-west-2"): bpaValues("us-west-2", "x", bpaMode),
