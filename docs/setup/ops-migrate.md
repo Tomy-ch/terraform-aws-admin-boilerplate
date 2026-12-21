@@ -135,13 +135,14 @@ apply か verify が落ちて Topic が残ったときは、所有者が break-g
 
 ### 3.5 手元の経路（break-glass の role）
 
-ADR-0606 決定19 の契機に当たる作業だけを、所有者が手元から行う。契機は、CI の用途の role の要求が SCP で拒まれる作業（`scp-denied`）、そのアカウントのどの CI の role も引き受けられない間の作業（`ci-unreachable`）、dev の採用の試験（`adoption-test`、dev だけ）の3つである。エージェントはこの入口を起動しない（決定20）。
+ADR-0606 決定19 の契機に当たる作業だけを、所有者が手元から行う。記録は、CI の経路と別の、手元の経路の記録の Bucket と鍵に置く（ADR-0606 決定16）。契機は、CI の用途の role の要求が SCP で拒まれる作業（`scp-denied`）、そのアカウントのどの CI の role も引き受けられない間の作業（`ci-unreachable`）、dev の採用の試験（`adoption-test`、dev だけ）の3つである。エージェントはこの入口を起動しない（決定20）。
 
 - 入口は `make ops-migrate-local-plan`・`ops-migrate-local-apply`・`ops-migrate-local-verify` で、ホストで起動する。どれも、break-glass の IAM user の profile（`PROFILE`）で、その env のアカウントの `role/break-glass/tabp-break-glass` を `sts assume-role` で引き受け（session の名前は実行 ID）、資格情報を `tmp/ops-local/<実行 ID>/` の 0600 のファイルへ書いてから、`scripts/ops-migrate` を `-local` で起動する。資格情報は段と試行ごとに取り直す
 - ops-migrate は、各段の最初に、その資格情報で `sts get-caller-identity` を1回送り、主体がその env の break-glass の role の、実行 ID の session であることを確かめる。照合は、この要求を session ごとに1件だけ除く
 - 標準入力が端末でなければ、plan も apply も書かない。確認の詳細と打ち込みの促しは標準エラーに出る。apply は、契機と根拠と各行の argv を表示し、manifest の digest の先頭12桁と project の名前の打ち込みを求める。`approve` の行の直前にも、その行の argv と digest を表示して打ち込みを求める
+- 使い始める前に、手元の経路の記録の Bucket と鍵が、log-archive の identity root（apply の role の権限）、log-archive の workload root（Bucket と鍵の作成）、管理アカウントの identity root（SCP `protect-log-vault` への `<project>-log-archive-ops-local` の追加）の順に当たっていることと、SCP・鍵の alias・Bucket Policy・Key Policy を読み取りで確かめる（ops-ledger/ADR-0105 の、SCP の前の未保護の期間を閉じる）
 - break-glass の role の引き受けは通知される（ADR-0301 決定19）。起動の前に、通知が届く時刻を決めておく
-- 値: `ENV`・`ACCOUNT`（その env のアカウントの ID）・`EXECUTION_ID`（英小文字・数字・ハイフン）・`LEDGER_BUCKET` と `LEDGER_KEY_ARN`（3.2 の secret と同じ値）・`REGION`・`REGIONS`（照合で CloudTrail を引くリージョン）・`REPO`・`MIGRATION`・`TRIGGER`・`TRIGGER_BASIS`（契機の根拠: SCP の拒否の CloudTrail の event ID か、CI の role を引き受けられないことの記録か、採用の試験の使い捨ての資源を作った記録）
+- 値: `ENV`・`ACCOUNT`（その env のアカウントの ID）・`EXECUTION_ID`（英小文字・数字・ハイフン）・`LEDGER_BUCKET` と `LEDGER_KEY_ARN`（手元の経路の記録の Bucket `<project>-log-archive-ops-local-<アカウント ID>-<region>-an` と、その鍵の ARN。CI の記録の Bucket と鍵ではない。log-archive の workload root の出力 `ops_ledger` の `local_bucket_name` と `local_kms_key_arn` から一組で取る）・`REGION`・`REGIONS`（照合で CloudTrail を引くリージョン）・`REPO`・`MIGRATION`・`TRIGGER`・`TRIGGER_BASIS`（契機の根拠: SCP の拒否の CloudTrail の event ID か、CI の role を引き受けられないことの記録か、採用の試験の使い捨ての資源を作った記録）
 
 1. plan する。出力の `manifest_key`・`digest`・`version_id` を控える
 

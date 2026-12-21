@@ -10,6 +10,7 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 | --- | --- | --- |
 | identity の段1 | 6つの env の identity root（`ops_ledger_key_lookup = false`） | ops-migrate の3つの role。鍵の文は無い |
 | 記録の Bucket | log-archive の workload root（CI の昇格の apply） | 記録の Bucket・鍵・alias・アクセスログ。Key Policy が各 env の role を名指す |
+| 手元の経路の記録の Bucket | log-archive の workload root（CI の昇格の apply） | 手元の経路（ADR-0606 決定19）の記録の Bucket（`<project>-log-archive-ops-local`）・鍵・alias・アクセスログの配送元。Key Policy と Bucket Policy は各 env の break-glass の role だけを名指す |
 | identity の段2 | admin・security・dev・stg・prd の identity root（`ops_ledger_key_lookup = true`） | 各 role の IAM policy が、alias から引いた鍵の完全な ARN を名指す。CI の入口の登録簿は、ops の3つの種別の assume の拒否を確かめ始める |
 | 最初の plan | dev の ops-plan の起動 | plan の書き込みが、実際の要求で通る（3.5） |
 
@@ -35,6 +36,7 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 - 記録の鍵の alias（`alias/<project>-log-archive-ops-ledger`）が Enabled の鍵を指し、その Key Policy が、記録の書き手と読み手の env（`env/log-archive/main.tf` の local `ops_envs`）のうち log-archive のほかの env のアカウントの root に、その alias を指した `kms:DescribeKey` だけを許す
 - admin・security・dev・stg・prd の identity root が `ops_ledger_key_lookup = true` で apply され、ops-migrate の role の IAM policy が記録の鍵の完全な ARN を名指す
 - `protect-log-vault` が、記録の Bucket・鍵・alias・配送の変更を、log-archive のアカウントの CI の apply の role の外に拒む（管理アカウントの identity root が当てる。段によらない）
+- log-archive のアカウントに、手元の経路の記録の Bucket（`<project>-log-archive-ops-local-<アカウント ID>-<region>-an`）と鍵（alias `alias/<project>-log-archive-ops-local`）が在り、`protect-log-vault` がその Bucket・鍵・alias・配送元の変更も拒む
 
 ## 3. 手順
 
