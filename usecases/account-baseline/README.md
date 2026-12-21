@@ -188,5 +188,5 @@ KICS の e592a0c5（IAM Access Analyzer）は、analyzer を宣言しない `int
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。reference の lock の版は `providers/` の正本が持つ。引数名は 6.70.0 の schema で確かめた
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
 - Terraform は `>= 1.7.0, < 2.0.0`

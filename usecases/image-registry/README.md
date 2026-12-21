@@ -159,4 +159,4 @@ Security の道具の抑止（[ADR-0501](../../docs/adr/0501-development-tooling
 ## 版
 
 - Terraform は `>= 1.9.0, < 2.0.0`。下限は、variable の validation がほかの変数（`project_repositories` の validation が読む `project`）を読むことの要求である（1.9.0 から）。reference の宣言は、テストの `override_during`（1.11.0 から）の要求で `>= 1.11.0`
-- AWS Provider は `>= 6.68.0, < 7.0.0`。reference の lock の版は `providers/` の正本が持つ
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ

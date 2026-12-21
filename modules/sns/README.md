@@ -80,7 +80,7 @@ IAM の role の `sns:Publish` は Topic Policy に書かない。同じアカ�
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。引数は v6.70.0 の Provider の文書と schema で確かめた。テストを実行して確かめたのは v6.73.0（`.terraform.lock.hcl`）だけである
+- AWS Provider の下限は、この module が使う引数と振る舞いから導いた版を `versions.tf` が宣言する（ADR-0205 決定7）。使う引数と振る舞いは、どれも 6.x の最初の版から在る。テストに使う版は `providers/` の正本が持つ
 - Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求である
 
 ## 公式実装の参照（ADR-0206 決定7・8）

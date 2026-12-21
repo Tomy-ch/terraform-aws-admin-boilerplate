@@ -135,5 +135,5 @@ subnet の CIDR は、VPC を 16 に分けた4つずつの slot から、tier �
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。`terraform test` は v6.73.0 で走らせた。reference の lock の版は `providers/` の正本が持つ
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
 - Terraform は `>= 1.7.0, < 2.0.0`

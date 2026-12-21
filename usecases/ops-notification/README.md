@@ -214,5 +214,5 @@ role を CLI やコンソールで作らない。identity root の apply が名�
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。引数は v6.70.0 の Provider の文書で確かめた。テストは v6.73.0 で実行した。`reference/.terraform.lock.hcl` の版は `providers/` の正本が持つ
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
 - Terraform は `>= 1.11.0, < 2.0.0`。下限は、呼ぶ `internal/heartbeat` の宣言（テストの `override_during` の要求。1.11.0 から）である。Terraform は呼ぶ module の `required_version` も満たすことを求める。reference の宣言も、テストの `override_during` の要求で `>= 1.11.0`
