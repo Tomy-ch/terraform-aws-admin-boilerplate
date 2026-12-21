@@ -493,7 +493,12 @@ run "workload_regions_in_us_east_1" {
       [["arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification"], null],
       [["arn:aws:kms:us-east-1:123456789012:key/*"], { StringEquals = { "kms:ViaService" = ["sns.us-east-1.amazonaws.com"] } }],
     ]
-    error_message = "provider の region が us-east-1 のとき、boundary の Resource と kms:ViaService が us-east-1 の1つになっていません。"
+    error_message = "provider の region が us-east-1 のとき、boundary の publish 先が通常の名前の Topic の1つと、鍵と kms:ViaService が us-east-1 の1つになっていません（us-east-1 用の Topic の名前を足さない）。"
+  }
+
+  assert {
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadAlarms"]) == ["arn:aws:cloudwatch:us-east-1:123456789012:alarm:*"]
+    error_message = "provider の region が us-east-1 のとき、boundary の ReadAlarms の Resource が us-east-1 の alarm の1つになっていません。"
   }
 
   # 委任管理者の指定のリージョンの Deny は、使うリージョン（us-east-1 の1つ）に限る（repository-wide/ADR-0209 決定4・8）。

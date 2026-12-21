@@ -1138,6 +1138,51 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が、provider の region（%s）の外の %s を許しています（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, provider_region, r])
 }
 
+# ops-notification の boundary の、心拍の role の publish と、SNS 経由の鍵の暗号操作は、provider の region の通常の Topic と鍵だけに
+# 限る（deployment-identity/ADR-0201 決定15・16。このリポジトリの env は us-east-1 の Topic を置かない）。文が無いときも落とす。
+ops_boundary_allows := [s | some s in lib.statements(doc(declared_boundaries["ops-notification"]).body); s.Effect == "Allow"]
+
+ops_publish_statements := [s | some s in ops_boundary_allows; "sns:publish" in actions(s)]
+
+ops_sns_key_statements := [s |
+	some s in ops_boundary_allows
+	some v in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), "StringEquals", {}), "kms:ViaService", []))
+	startswith(v, "sns.")
+]
+
+ops_publish_want := [sprintf("arn:%s:sns:%s:%s:%s-ops-notification", [partition, provider_region, account, name_prefix])]
+
+ops_sns_key_want := {
+	"Resource": [sprintf("arn:%s:kms:%s:%s:key/*", [partition, provider_region, account])],
+	"kms:ViaService": [sprintf("sns.%s.amazonaws.com", [provider_region])],
+}
+
+deny contains msg if {
+	well_formed
+	doc(declared_boundaries["ops-notification"])
+	some [kind, statements] in [["sns:Publish", ops_publish_statements], ["SNS 経由の kms:Decrypt・kms:GenerateDataKey", ops_sns_key_statements]]
+	count(statements) == 0
+	msg := sprintf("[PLAN-AWP-08] %s: ops-notification の boundary に、%s の Allow の文がありません（deployment-identity/ADR-0201 決定15・16）", [declared_boundaries["ops-notification"], kind])
+}
+
+deny contains msg if {
+	well_formed
+	some s in ops_publish_statements
+	sort(lib.as_array(s.Resource)) != ops_publish_want
+	msg := sprintf("[PLAN-AWP-08] %s: ops-notification の boundary の sns:Publish の Resource が %v ではありません（%v。deployment-identity/ADR-0201 決定15）", [declared_boundaries["ops-notification"], ops_publish_want, lib.as_array(s.Resource)])
+}
+
+deny contains msg if {
+	well_formed
+	some s in ops_sns_key_statements
+	got := {
+		"Resource": sort(lib.as_array(object.get(s, "Resource", []))),
+		"kms:ViaService": sort(lib.as_array(s.Condition.StringEquals["kms:ViaService"])),
+	}
+	got != ops_sns_key_want
+	msg := sprintf("[PLAN-AWP-08] %s: ops-notification の boundary の SNS 経由の鍵の文が %v ではありません（%v。deployment-identity/ADR-0201 決定16）", [declared_boundaries["ops-notification"], ops_sns_key_want, got])
+}
+
 management := endswith(name_prefix, "-admin")
 
 project := trim_suffix(name_prefix, "-admin") if management
