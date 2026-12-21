@@ -2350,6 +2350,8 @@ func Test_waitWithLimit(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			calls := 0
 			interrupted, err := waitWithLimit(func() error { return errExit }, time.Minute, func() error { calls++; return nil })
+			// 偽の時計を期限の先まで進め、止めた timer が後から割り込まないことも見る。
+			time.Sleep(2 * time.Minute)
 			synctest.Wait()
 			assert.False(t, interrupted)
 			assert.Zero(t, calls)
