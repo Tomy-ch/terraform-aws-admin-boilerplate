@@ -196,7 +196,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
     - 資格情報は2つの段に分ける。1つ目の起動が人の profile から短命の資格情報を得る。2つ目の起動が、人の設定を読まずに、承認した manifest を実行する。
     - 標準入力が端末でなければ書かない（ADR-0702 (repository-operations-substrate) 決定27 と同じ）。
     - `approve` の行の直前に、その行の digest の先頭と project の名前の打ち込みを求める。
-    - 記録と照合の形は CI の経路と同じとし、記録は CI の経路と別の証跡の Bucket と鍵に置く（決定16、ops-ledger の入力 `local_writers`）。break-glass の role は、手元の経路の記録の Bucket の、自分の env の `<env>/` の下だけに書き、その鍵のデータ鍵の生成と復号もその下の object に限る。CI の ops-migrate の3つの用途の role は、手元の経路の記録の Bucket に書けず、その鍵を使えない。break-glass の role は、CI の記録の Bucket に書けず、その鍵を使えない。log-archive のアカウントの break-glass の role による、両方の Bucket の一覧と暗号化された object の読み取りは拒まない（同じアカウントの管理者の権限）。CI の apply と照合は手元の経路の記録の Bucket を受けず、手元の経路は CI の記録の Bucket を受けない。break-glass の role を書き手に足すのは、この経路を作る変更である。
+    - 記録と照合の形は CI の経路と同じとし、記録は CI の経路と別の証跡の Bucket と鍵に置く（決定16、ops-ledger の入力 `local_writers`）。break-glass の role は、手元の経路の記録の Bucket の、自分の env の `<env>/` の下だけに書き、その鍵のデータ鍵の生成と復号もその下の object に限る。CI の ops-migrate の3つの用途の role は、手元の経路の記録の Bucket に書けず、その鍵を使えない。break-glass の role は、CI の記録の Bucket に書けず、その鍵を使えない。log-archive のアカウントの break-glass の role による、両方の Bucket の一覧と版の読み取りは、Bucket Policy では拒まない（同じアカウントの管理者の権限）。object の本体を取り出すには各鍵の復号の許可が要り、CI の記録の鍵は break-glass の role に復号を許さない。CI の apply と照合は手元の経路の記録の Bucket を受けず、手元の経路は CI の記録の Bucket を受けない。break-glass の role を書き手に足すのは、この経路を作る変更である。
 20. エージェントは、この機構の plan と apply を起動しない（AGENTS.md のトリップワイヤ8 と同じ理由。plan も実環境を読む）。
 
 ## 検討した代替案
