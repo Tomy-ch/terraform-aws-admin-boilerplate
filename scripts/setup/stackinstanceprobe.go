@@ -857,7 +857,7 @@ func (p *probe) cleanup() error {
 	unknown := ""
 
 	if len(p.uncertain) > 0 {
-		unknown = "。作られたかが分からず、読み直しの間に見えなかった資源: " + strings.Join(slices.Sorted(maps.Keys(p.uncertain)), "・") + "（後でもう一度読み、在れば消してください）"
+		unknown = "。作られたかを確かめられていない資源: " + strings.Join(slices.Sorted(maps.Keys(p.uncertain)), "・") + "（後でもう一度読み、在れば消してください）"
 	}
 
 	switch {

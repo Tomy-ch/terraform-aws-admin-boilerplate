@@ -410,7 +410,7 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errProbeCleanup)
 		assert.Equal(t, 2, exitCode(err))
-		assert.Contains(t, out, "# 片付け: ❌ 残り 0。作られたかが分からず、読み直しの間に見えなかった資源: role "+spName+"-a（")
+		assert.Contains(t, out, "# 片付け: ❌ 残り 0。作られたかを確かめられていない資源: role "+spName+"-a（")
 		assert.Equal(t, cleanupTries+1, strings.Count(strings.Join(f.joined(), "\n"), "iam list-roles"))
 	})
 
@@ -438,7 +438,7 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errProbeCleanup)
-		assert.Contains(t, out, "# 片付け: ❌ 削除に失敗した操作があります（残りは 0 と読めました）。作られたかが分からず、読み直しの間に見えなかった資源: role "+spName+"-a（")
+		assert.Contains(t, out, "# 片付け: ❌ 削除に失敗した操作があります（残りは 0 と読めました）。作られたかを確かめられていない資源: role "+spName+"-a（")
 	})
 
 	t.Run("AWS が role の作成を拒めば、同じ名前の role が一覧に在っても消さない", func(t *testing.T) {
