@@ -419,7 +419,7 @@ test_RO001_deny_module_output_shapes if {
 index_rule := {"module": "m", "call": "key", "target": "kms", "input": "create_after", "value": "module.ledger[0].inputs_id", "adr": "docs/adr/x.md"}
 
 test_RO008_allow_module_index_value if {
-	rules := [index_rule, object.union(index_rule, {"call": "key_three", "value": "module.ledger[3].inputs_id"})]
+	rules := [index_rule, object.union(index_rule, {"call": "key_three", "value": "module.台帳[3].入力"})]
 	count(denies(fx("RO008_allow_module_index_value"), ["m/main.tf"], rules)) == 0
 }
 
@@ -428,7 +428,7 @@ test_RO008_allow_module_index_value if {
 index_other_calls := [
 	"key_one", "key_plain", "key_splat", "key_attr_splat", "key_var", "key_count", "key_string", "key_fraction",
 	"key_negative", "key_long", "key_short", "key_double", "key_local", "key_local_same_name", "key_try",
-	"key_conditional",
+	"key_conditional", "key_other_module", "key_other_output", "key_index_last",
 ]
 
 test_RO008_deny_module_index_other if {
@@ -463,6 +463,8 @@ test_RO001_deny_call_rule_index_shapes if {
 		"module[0].inputs_id",
 		"local.ledgers[0].inputs_id",
 		"var.ledger[0]",
+		"module.0ledger[0].inputs_id",
+		"module.ledger[0].0inputs_id",
 	] {
 		count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [object.union(call_rule_decl, {"value": v})]), "RO001")) == 1
 	}

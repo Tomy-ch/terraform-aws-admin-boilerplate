@@ -9,7 +9,12 @@ module "key" {
   create_after = module.ledger[0].inputs_id
 }
 
+module "台帳" {
+  source = "../ledger"
+  count  = 4
+}
+
 module "key_three" {
   source       = "../kms"
-  create_after = module.ledger[3].inputs_id
+  create_after = module.台帳[3].入力
 }

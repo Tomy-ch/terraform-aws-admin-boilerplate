@@ -94,3 +94,18 @@ module "key_local_same_name" {
   source       = "../kms"
   create_after = local.ledger[0].inputs_id
 }
+
+module "key_other_module" {
+  source       = "../kms"
+  create_after = module.other[0].inputs_id
+}
+
+module "key_other_output" {
+  source       = "../kms"
+  create_after = module.ledger[0].bucket_arn
+}
+
+module "key_index_last" {
+  source       = "../kms"
+  create_after = module.ledger.inputs_id[0]
+}
