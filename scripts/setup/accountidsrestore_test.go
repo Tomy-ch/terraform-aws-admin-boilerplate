@@ -295,10 +295,38 @@ func Test_restoreAccountIDs(t *testing.T) {
 			"ssm", "put-parameter", "--name", restoreName, "--type", "String", "--tier", "Advanced", "--data-type", "text",
 			"--description", accountIDsDescription, "--value", `{"log-archive":"333333333333","security":"222222222222"}`,
 		}, args)
-		assert.NotContains(t, args, "--overwrite")
 		assert.Contains(t, out, "  + log-archive: 333333333333\n")
 		assert.Contains(t, out, "  + security: 222222222222\n")
 		assert.Contains(t, out, "✅ "+restoreName+" を置き")
+	})
+
+	t.Run("読む名前と置く名前は、渡した project から組む", func(t *testing.T) {
+		t.Parallel()
+
+		const name = "/other/organization-baseline/account-ids"
+
+		value := `{"log-archive":"333333333333","security":"222222222222"}`
+		put := "ssm put-parameter --name " + name + " --type String --tier Advanced --data-type text --description " +
+			accountIDsDescription + " --value " + value
+
+		tree := orgTree()
+		tree[underSecurityKey] = ok(`{"Accounts":[{"Id":"222222222222","Name":"other-security","State":"ACTIVE"},{"Id":"333333333333","Name":"other-log-archive","State":"ACTIVE"}]}`)
+		tree["ssm get-parameter --name "+name] = fail(t, restoreNotFound)
+		tree[put] = ok(`{"Version":1}`)
+		f := newFakeAWS(t, tree)
+		f.onWrite(put, map[string]awsResult{
+			"ssm get-parameter --name " + name:                                                  ok(`{"Parameter":{"Name":"` + name + `","Value":"` + strings.ReplaceAll(value, `"`, `\"`) + `","Type":"String","DataType":"text"}}`),
+			"ssm describe-parameters --parameter-filters Key=Name,Option=Equals,Values=" + name: restoreDescribeResponseNamed(t, name),
+		})
+
+		org, err := readOrganization(readFiles(fixtureFiles(usecaseMainTF, ouMainTF, accountsTF)), testUsecase, "other")
+		require.NoError(t, err)
+
+		term, _ := tty("other\n")
+		o := testOptions()
+		o.project = "other"
+		require.NoError(t, restoreAccountIDs(o, testClient(f, "ssm put-parameter"), term, org))
+		assert.Equal(t, []string{put}, f.writes())
 	})
 
 	t.Run("宣言どおりに在れば、確認を問わずに書かない", func(t *testing.T) {
@@ -454,4 +482,14 @@ func putArgs(t *testing.T, f *fakeAWS) []string {
 	require.Len(t, found, 1)
 
 	return found[0]
+}
+
+// restoreDescribeResponseNamed は、name の parameter の、宣言どおりの tier・説明の応答。
+func restoreDescribeResponseNamed(t *testing.T, name string) awsResult {
+	t.Helper()
+
+	b, err := json.Marshal(map[string]any{"Parameters": []map[string]string{{"Name": name, "Tier": "Advanced", "Description": accountIDsDescription}}})
+	require.NoError(t, err)
+
+	return ok(string(b))
 }
