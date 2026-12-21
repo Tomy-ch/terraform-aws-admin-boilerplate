@@ -1404,9 +1404,22 @@ deny contains msg if {
 deny contains msg if {
 	fired_list_ok
 	some ic in ignore_changes
+	empty_literal(ic.expr)
+	msg := sprintf("LY312 [ignore_changes の外れ] %s の resource %s の lifecycle.ignore_changes が空の list か、空の list に畳まれる式です。入力の JSON では2つを区別できません → 外す属性が無ければ ignore_changes を書かない", [ic.file, ic.address])
+}
+
+deny contains msg if {
+	fired_list_ok
+	some ic in ignore_changes
 	not ignore_changes_ok(ic)
 	not all_keyword(ic.expr)
+	not empty_literal(ic.expr)
 	msg := sprintf("LY312 [ignore_changes の外れ] %s の resource %s の lifecycle.ignore_changes に、ADR-0601 決定20 の一覧の外のもの（一覧に無い属性、引用符の文字列、属性の一部の指定、式）があります。許すのは %s の一覧の属性名だけです → 一覧に足すなら ADR-0601 を改める", [ic.file, ic.address, ic.type])
+}
+
+empty_literal(e) if {
+	e.kind == "literal"
+	e.value == []
 }
 
 all_keyword(e) if {

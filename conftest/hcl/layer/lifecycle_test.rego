@@ -64,7 +64,7 @@ test_LY312_deny_all if {
 }
 
 test_LY312_deny_outside_list if {
-	every name in ["LY312_deny_unlisted", "LY312_deny_string", "LY312_deny_partial", "LY312_deny_mixed", "LY312_deny_other_type", "LY312_deny_cross_pair", "LY312_deny_empty_literal", "LY312_deny_folded_expression"] {
+	every name in ["LY312_deny_unlisted", "LY312_deny_string", "LY312_deny_partial", "LY312_deny_mixed", "LY312_deny_other_type", "LY312_deny_cross_pair"] {
 		only_with(with_id(denies(fx(name)), "LY312"), "lifecycle.ignore_changes に、ADR-0601 決定20 の一覧の外のもの")
 	}
 }
@@ -74,4 +74,11 @@ test_LY312_deny_when_pair_removed_from_list if {
 	owned := [{"type": "aws_ecs_service", "attribute": "task_definition"}]
 	msgs := with_id(owned_denies(fx("LY312_allow_listed"), owned), "LY312")
 	only_with(msgs, "resource aws_organizations_organization.this")
+}
+
+# 空の list と、空の list に畳まれる式は、一覧の外とは別の文で落とす（決定20 は空の list を禁じないが、区別できない）。
+test_LY312_deny_empty_list if {
+	every name in ["LY312_deny_empty_literal", "LY312_deny_folded_expression"] {
+		only_with(with_id(denies(fx(name)), "LY312"), "lifecycle.ignore_changes が空の list か、空の list に畳まれる式です")
+	}
 }
