@@ -23,10 +23,12 @@ jobs:
   deploy-source-check-security:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # actions の読み取りは、egress の許可の受付（promotion-egress）が宛先の先頭の apply の run と job を読むため。
+    # actions と pull-requests の読み取りは、egress の許可の受付（promotion-egress）が宛先の先頭の apply の run と job と、
+    # 宛先の open な Pull Request を読むため。
     permissions:
       contents: read
       actions: read
+      pull-requests: read
 
     steps:
       - name: Harden the runner
@@ -486,7 +488,7 @@ jobs:
           CI_PR: ${{ github.event.pull_request.number }}
         run: make ci-plan-security-identity RUNNER_MODE=host
 
-  # required の context。本体の failure・cancelled・skipped を成功として数えない（README.md の「plan の job」）。
+  # required の context（README.md の「plan の job」）。
   plan-security-identity:
     needs: [run-plan-security-identity]
     if: ${{ always() }}
@@ -997,7 +999,7 @@ jobs:
           CI_PR: ${{ github.event.pull_request.number }}
         run: make ci-plan-security-workload RUNNER_MODE=host
 
-  # required の context。本体の failure・cancelled・skipped を成功として数えない（README.md の「plan の job」）。
+  # required の context（README.md の「plan の job」）。
   plan-security-workload:
     needs: [run-plan-security-workload]
     if: ${{ always() }}

@@ -23,6 +23,14 @@ func promotion(t *testing.T, base, cand tree) (r *repo, tip, head string) {
 	return r, tip, head
 }
 
+// gateOf は、既定の open な Pull Request の一覧の head を head にして（未設定のときだけ）、testPR の gate を呼びます。
+func gateOf(w *world, dir, tmp, branch, env, head string) (outcome, error) {
+	if w.prHead == "" {
+		w.prHead = head
+	}
+	return gate(w.api(), realGit, dir, tmp, branch, env, testPR, head)
+}
+
 func Test_gate(t *testing.T) {
 	t.Parallel()
 
@@ -31,7 +39,7 @@ func Test_gate(t *testing.T) {
 		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
 		w := okWorld(env, "develop", tip)
 		tmp := t.TempDir()
-		o, err := gate(w.api(), realGit, r.dir, tmp, "develop", env, head)
+		o, err := gateOf(w, r.dir, tmp, "develop", env, head)
 		require.NoError(t, err)
 		assert.Equal(t, tip, o.tip)
 		assert.True(t, o.wired)
@@ -49,10 +57,62 @@ func Test_gate(t *testing.T) {
 		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
 		w := okWorld(env, "develop", tip)
 		w.jobs["apply-dev-workload"] = "failure"
-		o, err := gate(w.api(), realGit, r.dir, t.TempDir(), "develop", env, head)
+		o, err := gateOf(w, r.dir, t.TempDir(), "develop", env, head)
 		require.ErrorIs(t, err, errAllowB)
 		assert.Equal(t, 1, w.tipReads)
 		assert.Equal(t, stateNotSuccess, o.roots[1].state)
+		assert.False(t, o.pullsRead, "判定で拒めば open な Pull Request を読まない")
+	})
+
+	t.Run("同じ宛先にほかの open な Pull Request が在れば、判定が通っても拒み、読み直さない", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
+		w := okWorld(env, "develop", tip)
+		w.pulls = []map[string]any{openPull(testPR, head, "develop", false), openPull(34, tip, "develop", true)}
+		o, err := gateOf(w, r.dir, t.TempDir(), "develop", env, head)
+		require.ErrorIs(t, err, errNotSole)
+		assert.True(t, isReject(err))
+		assert.True(t, o.pullsRead)
+		assert.Equal(t, 2, o.openPulls)
+		require.Len(t, o.roots, 2, "判定の記録は残す")
+		assert.Equal(t, 1, w.tipReads)
+	})
+
+	t.Run("open な Pull Request は判定の後、証拠と先頭の読み直しの前に読む", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
+		w := okWorld(env, "develop", tip)
+		_, err := gateOf(w, r.dir, t.TempDir(), "develop", env, head)
+		require.NoError(t, err)
+		idx := func(match func(string) bool) []int {
+			var out []int
+			for i, c := range w.calls {
+				if match(c) {
+					out = append(out, i)
+				}
+			}
+			return out
+		}
+		pulls := idx(func(c string) bool { return strings.HasPrefix(c, testBase+"/pulls?") })
+		jobs := idx(func(c string) bool { return strings.Contains(c, "/jobs") })
+		tips := idx(func(c string) bool { return strings.HasPrefix(c, testBase+"/git/ref/heads/develop") })
+		require.Len(t, pulls, 1)
+		require.Len(t, jobs, 2)
+		require.Len(t, tips, 2)
+		assert.Greater(t, pulls[0], jobs[0], "判定の証拠の後")
+		assert.Less(t, pulls[0], jobs[1], "証拠の読み直しの前")
+		assert.Less(t, pulls[0], tips[1], "先頭の読み直しの前")
+	})
+
+	t.Run("open な Pull Request を読めなければ読めない誤りで、数を記録しない", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
+		w := okWorld(env, "develop", tip)
+		w.pullsNext = testBase + "/pulls?page=2"
+		o, err := gateOf(w, r.dir, t.TempDir(), "develop", env, head)
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+		assert.False(t, isReject(err))
+		assert.False(t, o.pullsRead)
 	})
 
 	t.Run("受け付ける直前の読み直しで先頭が進んでいれば拒む", func(t *testing.T) {
@@ -60,7 +120,7 @@ func Test_gate(t *testing.T) {
 		r, tip, head := promotion(t, s1(env), s1(env))
 		w := okWorld(env, "develop", tip)
 		w.tips = []string{tip, otherTip}
-		_, err := gate(w.api(), realGit, r.dir, t.TempDir(), "develop", env, head)
+		_, err := gateOf(w, r.dir, t.TempDir(), "develop", env, head)
 		require.ErrorIs(t, err, errMoved)
 	})
 
@@ -74,17 +134,18 @@ func Test_gate(t *testing.T) {
 		stale := r.commit(e, s1(env))
 		fresh := r.commit(tip, withX)
 		w := okWorld(env, "develop", tip)
-		_, err := gate(w.api(), realGit, r.dir, t.TempDir(), "develop", env, stale)
+		_, err := gateOf(w, r.dir, t.TempDir(), "develop", env, stale)
 		require.ErrorIs(t, err, errMergeTree)
 		assert.Zero(t, w.runReads, "merge の木が一致しなければ証拠を読まない")
-		_, err = gate(w.api(), realGit, r.dir, t.TempDir(), "develop", env, fresh)
+		w.prHead = fresh
+		_, err = gateOf(w, r.dir, t.TempDir(), "develop", env, fresh)
 		require.NoError(t, err)
 	})
 
 	t.Run("先頭の object が手元に無ければ落とす", func(t *testing.T) {
 		t.Parallel()
 		r, _, head := promotion(t, s1(env), s1(env))
-		_, err := gate(okWorld(env, "develop", missing).api(), realGit, r.dir, t.TempDir(), "develop", env, head)
+		_, err := gateOf(okWorld(env, "develop", missing), r.dir, t.TempDir(), "develop", env, head)
 		require.ErrorIs(t, err, errTree)
 	})
 
@@ -95,7 +156,7 @@ func Test_gate(t *testing.T) {
 		gitT(t, r.dir, "add", "-A")
 		gitT(t, r.dir, "commit", "-q", "-m", "link")
 		head := gitT(t, r.dir, "rev-parse", "HEAD")
-		_, err := gate(okWorld(env, "develop", tip).api(), realGit, r.dir, t.TempDir(), "develop", env, head)
+		_, err := gateOf(okWorld(env, "develop", tip), r.dir, t.TempDir(), "develop", env, head)
 		require.ErrorIs(t, err, gittree.ErrTree)
 	})
 
@@ -104,7 +165,7 @@ func Test_gate(t *testing.T) {
 		bad := s1(env)
 		bad[egressdecl.File] += "\nnot toml\n"
 		r, tip, head := promotion(t, s1(env), bad)
-		o, err := gate(okWorld(env, "develop", tip).api(), realGit, r.dir, t.TempDir(), "develop", env, head)
+		o, err := gateOf(okWorld(env, "develop", tip), r.dir, t.TempDir(), "develop", env, head)
 		require.ErrorIs(t, err, errRead)
 		assert.False(t, o.treesRead)
 	})
@@ -114,7 +175,7 @@ func Test_gate(t *testing.T) {
 		bad := s1(env)
 		bad["env/dev/main.tf"] = "resource \"aws_unknown_x\" \"x\" {}\n"
 		r, tip, head := promotion(t, bad, s1(env))
-		_, err := gate(okWorld(env, "develop", tip).api(), realGit, r.dir, t.TempDir(), "develop", env, head)
+		_, err := gateOf(okWorld(env, "develop", tip), r.dir, t.TempDir(), "develop", env, head)
 		require.ErrorIs(t, err, egressdecl.ErrTypeUnmapped)
 	})
 
@@ -122,7 +183,7 @@ func Test_gate(t *testing.T) {
 		t.Parallel()
 		w := okWorld(env, "develop", tipSHA)
 		w.broken = map[string]bool{"/git/ref/": true}
-		_, err := gate(w.api(), realGit, t.TempDir(), t.TempDir(), "develop", env, otherTip)
+		_, err := gateOf(w, t.TempDir(), t.TempDir(), "develop", env, otherTip)
 		require.ErrorIs(t, err, ghactions.ErrAPI)
 	})
 
@@ -131,7 +192,7 @@ func Test_gate(t *testing.T) {
 		r, tip, head := promotion(t, s1(env), s1(env))
 		w := okWorld(env, "develop", tip)
 		w.runs = nil
-		o, err := gate(w.api(), realGit, r.dir, t.TempDir(), "develop", env, head)
+		o, err := gateOf(w, r.dir, t.TempDir(), "develop", env, head)
 		require.ErrorIs(t, err, ghactions.ErrNoApply)
 		assert.True(t, o.treesRead)
 		assert.Empty(t, o.roots)
@@ -140,7 +201,7 @@ func Test_gate(t *testing.T) {
 	t.Run("取り出し先を作れなければ落とす", func(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), s1(env))
-		_, err := gate(okWorld(env, "develop", tip).api(), realGit, r.dir, filepath.Join(t.TempDir(), "missing"), "develop", env, head)
+		_, err := gateOf(okWorld(env, "develop", tip), r.dir, filepath.Join(t.TempDir(), "missing"), "develop", env, head)
 		require.ErrorIs(t, err, errTree)
 	})
 
@@ -154,7 +215,7 @@ func Test_gate(t *testing.T) {
 			w.runs = append(w.runs, runRow{workflow: namesOf(p.env).applyWF, branch: p.branch, id: int64(600 + i), attempt: 1, status: "completed", sha: p.sha,
 				jobs: map[string]string{"apply-" + p.env + "-identity": "success", "apply-" + p.env + "-workload": "success"}})
 		}
-		o, err := gate(w.api(), realGit, r.dir, t.TempDir(), "production", "prd", head)
+		o, err := gateOf(w, r.dir, t.TempDir(), "production", "prd", head)
 		require.ErrorIs(t, err, errAllowB)
 		assert.Contains(t, strings.Join(o.roots[1].reasons, "\n"), "m.example.com を通しません（条件B")
 		for _, c := range w.calls {
@@ -178,7 +239,7 @@ func Test_gate(t *testing.T) {
 			w.jobs["apply-admin-workload"] = "failure"
 			w.runs = append(w.runs, runRow{workflow: "admin-recovery-approve.yaml", id: 700, attempt: 1, status: "completed", sha: tip,
 				jobs: map[string]string{"approve": "success"}})
-			o, err := gate(w.api(), realGit, r.dir, t.TempDir(), "admin", "admin", head)
+			o, err := gateOf(w, r.dir, t.TempDir(), "admin", "admin", head)
 			if c.want == nil {
 				require.NoError(t, err, "許可を残す候補")
 			} else {

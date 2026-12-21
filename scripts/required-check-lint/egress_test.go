@@ -25,7 +25,7 @@ func egressWorkflow(env, perms string, steps ...string) string {
 	return "on:\n  pull_request:\njobs:\n  deploy-source-check-" + env + ":\n    runs-on: x\n" + perms + "    steps:\n" + strings.Join(steps, "")
 }
 
-const egressPerms = "    permissions:\n      contents: read\n      actions: read\n"
+const egressPerms = "    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n"
 
 var egressBranches = branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
 	{Branch: "main"},
@@ -87,15 +87,16 @@ func Test_egressFindings(t *testing.T) {
 	})
 
 	for name, c := range map[string]struct{ src, want string }{
-		"受付の step が無い":                {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressOrderStep), want: "の step がちょうど1つ要ります（実際: 0）"},
-		"受付の step が if: の下にある":        {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressOrderStep, strings.Replace(egressGateStep, "        run:", "        if: ${{ always() }}\n        run:", 1)), want: "step に if: を置けません"},
-		"受付の step が出所の検査より前":          {src: egressWorkflow("prd", egressPerms, egressGateStep, egressSourceStep, egressOrderStep), want: "`make deploy-source-check RUNNER_MODE=host` の step の後に置いてください"},
-		"受付の step が prd の受付より前":       {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressGateStep, egressOrderStep), want: "admin・prd の受付の step の後に置いてください"},
-		"受付の step が admin の受付より前":     {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressGateStep, egressLockStep), want: "admin・prd の受付の step の後に置いてください"},
-		"job に actions: read が無い":     {src: egressWorkflow("prd", "    permissions:\n      contents: read\n", egressSourceStep, egressOrderStep, egressGateStep), want: "`actions: read` を置いてください"},
-		"job が needs: を持つ":            {src: egressWorkflow("prd", egressPerms+"    needs: [x]\n", egressSourceStep, egressOrderStep, egressGateStep), want: "に needs: を置けません"},
-		"受付の step の env の値が違う":        {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressOrderStep, strings.Replace(egressGateStep, "${{ github.token }}", "${{ secrets.X }}", 1)), want: "env の `GH_TOKEN` を"},
-		"job の id の env が宛先の env と違う": {src: egressWorkflow("stg", egressPerms, egressSourceStep, egressGateStep), want: "job `deploy-source-check-prd` がありません"},
+		"受付の step が無い":                  {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressOrderStep), want: "の step がちょうど1つ要ります（実際: 0）"},
+		"受付の step が if: の下にある":          {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressOrderStep, strings.Replace(egressGateStep, "        run:", "        if: ${{ always() }}\n        run:", 1)), want: "step に if: を置けません"},
+		"受付の step が出所の検査より前":            {src: egressWorkflow("prd", egressPerms, egressGateStep, egressSourceStep, egressOrderStep), want: "`make deploy-source-check RUNNER_MODE=host` の step の後に置いてください"},
+		"受付の step が prd の受付より前":         {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressGateStep, egressOrderStep), want: "admin・prd の受付の step の後に置いてください"},
+		"受付の step が admin の受付より前":       {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressGateStep, egressLockStep), want: "admin・prd の受付の step の後に置いてください"},
+		"job に actions: read が無い":       {src: egressWorkflow("prd", "    permissions:\n      contents: read\n      pull-requests: read\n", egressSourceStep, egressOrderStep, egressGateStep), want: "`actions: read` を置いてください"},
+		"job に pull-requests: read が無い": {src: egressWorkflow("prd", "    permissions:\n      contents: read\n      actions: read\n", egressSourceStep, egressOrderStep, egressGateStep), want: "`pull-requests: read` を置いてください"},
+		"job が needs: を持つ":              {src: egressWorkflow("prd", egressPerms+"    needs: [x]\n", egressSourceStep, egressOrderStep, egressGateStep), want: "に needs: を置けません"},
+		"受付の step の env の値が違う":          {src: egressWorkflow("prd", egressPerms, egressSourceStep, egressOrderStep, strings.Replace(egressGateStep, "${{ github.token }}", "${{ secrets.X }}", 1)), want: "env の `GH_TOKEN` を"},
+		"job の id の env が宛先の env と違う":   {src: egressWorkflow("stg", egressPerms, egressSourceStep, egressGateStep), want: "job `deploy-source-check-prd` がありません"},
 	} {
 		t.Run(name+"なら、宛先の workflow を名指して違反", func(t *testing.T) {
 			t.Parallel()

@@ -19,7 +19,7 @@ const gateStep = "      - name: Egress\n        env:\n          GH_TOKEN: ${{ gi
 	"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          PR_NUMBER: ${{ github.event.pull_request.number }}\n" +
 	"        run: make promotion-egress-gate RUNNER_MODE=host\n"
 
-const perms = "    permissions:\n      contents: read\n      actions: read\n"
+const perms = "    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n"
 
 // workflowOf は、env の出所の検査の job（job の直下のキーの行 head と steps）を持つ workflow の本文。
 func workflowOf(env, head string, steps ...string) string {
@@ -92,7 +92,7 @@ func TestCheckJob(t *testing.T) {
 		"admin の受付の後に受付":                       workflowOf("dev", perms, sourceStep, lockStep, gateStep),
 		"prd の受付の後に受付":                         workflowOf("dev", perms, sourceStep, orderStep, gateStep),
 		"受付の step の env の値の前後の空白は問わない":         workflowOf("dev", perms, sourceStep, strings.Replace(gateStep, "${{ github.token }}", "'  ${{ github.token }}  '", 1)),
-		"flow 記法の permissions の actions: read": workflowOf("dev", "    permissions: {contents: read, actions: read}\n", sourceStep, gateStep),
+		"flow 記法の permissions の actions: read": workflowOf("dev", "    permissions: {contents: read, actions: read, pull-requests: read}\n", sourceStep, gateStep),
 	}
 	for name, src := range ok {
 		t.Run(name+"なら空", func(t *testing.T) {
@@ -115,8 +115,10 @@ func TestCheckJob(t *testing.T) {
 		"job が if: を持つ":                             {src: workflowOf("dev", perms+"    if: false\n", sourceStep, gateStep), want: "に if: を置けません"},
 		"job が continue-on-error を持つ":               {src: workflowOf("dev", perms+"    continue-on-error: true\n", sourceStep, gateStep), want: "に continue-on-error: を置けません"},
 		"job が needs: を持つ":                          {src: workflowOf("dev", perms+"    needs: [x]\n", sourceStep, gateStep), want: "に needs: を置けません"},
-		"actions: read が無い":                         {src: workflowOf("dev", "    permissions:\n      contents: read\n", sourceStep, gateStep), want: "`actions: read` を置いてください"},
-		"actions が read でない":                        {src: workflowOf("dev", "    permissions:\n      contents: read\n      actions: write\n", sourceStep, gateStep), want: "`actions: read` を置いてください"},
+		"actions: read が無い":                         {src: workflowOf("dev", "    permissions:\n      contents: read\n      pull-requests: read\n", sourceStep, gateStep), want: "`actions: read` を置いてください"},
+		"pull-requests: read が無い":                   {src: workflowOf("dev", "    permissions:\n      contents: read\n      actions: read\n", sourceStep, gateStep), want: "`pull-requests: read` を置いてください"},
+		"pull-requests が read でない":                  {src: workflowOf("dev", "    permissions:\n      contents: read\n      actions: read\n      pull-requests: write\n", sourceStep, gateStep), want: "`pull-requests: read` を置いてください"},
+		"actions が read でない":                        {src: workflowOf("dev", "    permissions:\n      contents: read\n      actions: write\n      pull-requests: read\n", sourceStep, gateStep), want: "`actions: read` を置いてください"},
 		"permissions が無い":                           {src: workflowOf("dev", "", sourceStep, gateStep), want: "`actions: read` を置いてください"},
 		"env の値が違う":                                 {src: workflowOf("dev", perms, sourceStep, strings.Replace(gateStep, "${{ github.base_ref }}", "develop", 1)), want: "env の `BASE_REF` を"},
 		"env の名前が欠ける":                               {src: workflowOf("dev", perms, sourceStep, strings.Replace(gateStep, "          PR_NUMBER: ${{ github.event.pull_request.number }}\n", "", 1)), want: "env の `PR_NUMBER` を"},
@@ -128,7 +130,7 @@ func TestCheckJob(t *testing.T) {
 		"受付の step の env に同じ名前が2つ":                   {src: workflowOf("dev", perms, sourceStep, strings.Replace(gateStep, "        env:\n", "        env:\n          BASE_REF: develop\n", 1)), want: "同じキーが2つあります"},
 		"job に同じキーが2つ":                              {src: workflowOf("dev", perms+"    permissions:\n      actions: write\n", sourceStep, gateStep), want: "同じキーが2つあります"},
 		"job に別名のないマージキー":                           {src: workflowOf("dev", perms+"    <<: {if: false}\n", sourceStep, gateStep), want: "マージキーか別名"},
-		"flow 記法の permissions の actions が read でない": {src: workflowOf("dev", "    permissions: {contents: read, actions: write}\n", sourceStep, gateStep), want: "`actions: read` を置いてください"},
+		"flow 記法の permissions の actions が read でない": {src: workflowOf("dev", "    permissions: {contents: read, actions: write, pull-requests: read}\n", sourceStep, gateStep), want: "`actions: read` を置いてください"},
 		"job が mapping でない":                         {src: "jobs:\n  " + JobPrefix + "dev: x\n", want: "mapping ではありません"},
 	}
 	for name, c := range bad {
