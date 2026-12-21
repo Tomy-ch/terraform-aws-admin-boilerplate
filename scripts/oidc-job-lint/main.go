@@ -187,7 +187,9 @@ var (
 	rootCheck   = makeRun(`root-check`)
 	sourceCheck = makeRun(`deploy-source-check`)
 	lockRun     = makeRun(`promotion-lock-gate`)
-	lockCheck   = regexp.MustCompile(sourceCheck.String() + `|` + lockRun.String())
+	// egressRun は、egress の許可の受付（ADR-0603 決定46）。
+	egressRun = makeRun(`promotion-egress-gate`)
+	lockCheck = regexp.MustCompile(sourceCheck.String() + `|` + lockRun.String() + `|` + egressRun.String())
 	// 論理和と否定は、status の関数（workflow.StatusFunc）と同じく、検出の失敗を越えて job を走らせうる。!= は比較なので除く。
 	orNot     = regexp.MustCompile(`\|\||!(?:[^=]|$)`)
 	pushPaths = regexp.MustCompile(`^\s+["']?paths(?:-ignore)?["']?[ \t]*:`)
@@ -2023,7 +2025,7 @@ var (
 	// lockGate は base の commit のコードと宣言で走らせる。Pull Request 自身に受付の判定を変えさせないため。
 	// lockJobPrefix は、受付の job の id の頭。後ろに deploy-gate-<env>.yaml の env が付く（required の context の名前）。
 	lockJobPrefix = "deploy-source-check-"
-	lockGate      = gate{noun: "出所の検査と昇格の受付", label: "受付の job", check: "make deploy-source-check と make promotion-lock-gate", marks: lockCheck, env: lockEnvKeys}
+	lockGate      = gate{noun: "出所の検査と昇格の受付", label: "受付の job", check: "make deploy-source-check と make promotion-lock-gate と make promotion-egress-gate", marks: lockCheck, env: lockEnvKeys}
 )
 
 // checkDetection は、job が同じ workflow の検出の job の成功を待つことを検査します（ADR-0601 決定9）。

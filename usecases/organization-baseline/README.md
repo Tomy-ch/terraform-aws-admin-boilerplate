@@ -233,5 +233,5 @@ unsupported:
 
 ## 版
 
-- Terraform: `>= 1.7.0, < 2.0.0`
+- Terraform: `>= 1.15.0, < 2.0.0`。下限は、テスト（`tests/contract.tftest.hcl`）が `override_module` の `outputs` の中で関数（`toset()`）を呼ぶことの要求である（mock の値の中の関数は 1.15.0 から）。`internal/access` の宣言も、テストが `override_data` の値の中で関数（`join()`・`range()`）を呼ぶので `>= 1.15.0`。reference の宣言は、呼ぶこの usecase の宣言に合わせて `>= 1.15.0`
 - AWS Provider: `>= 6.68.0, < 7.0.0`（reference の lock の版は `providers/` の正本が持つ）

@@ -2,18 +2,38 @@
 module "u" {
   source = "../../../usecases/u"
 }
+-- env/dev/identity/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- env/dev/main.tf --
 module "u" {
   source = "../../usecases/u"
+}
+-- env/dev/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
 }
 -- modules/a/main.tf --
 module "b" {
   source = "../b"
 }
+-- modules/a/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- modules/b/main.tf --
+-- modules/b/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- usecases/u/internal/i/main.tf --
 module "k" {
   source = "../../../v/internal/k"
+}
+-- usecases/u/internal/i/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
 }
 -- usecases/u/internal/j/main.tf --
 -- usecases/u/main.tf --
@@ -27,5 +47,17 @@ module "i" {
 module "u" {
   source = "../"
 }
+-- usecases/u/reference/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
+-- usecases/u/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- usecases/v/internal/k/main.tf --
+-- usecases/v/internal/k/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- usecases/v/main.tf --
