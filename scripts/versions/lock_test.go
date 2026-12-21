@@ -184,7 +184,7 @@ func Test_writeLock(t *testing.T) {
 	t.Run("候補は root の tmp の下の一時ディレクトリで作り、信頼の設定を渡し、通ったら root の lock を置き換えて一時ディレクトリを消す", func(t *testing.T) {
 		t.Parallel()
 		root := lockRepo(t, lockMise, "old\n")
-		f := tooltest.New(t, tooltest.WithPrelude(`pwd -P > "$ctl/dir"; printf '%s' "$MISE_TRUSTED_CONFIG_PATHS" > "$ctl/trusted"; printf '%s' "$MISE_CEILING_PATHS" > "$ctl/ceiling"; (cd "$MISE_TRUSTED_CONFIG_PATHS" && pwd -P) > "$ctl/trusted-real"; (cd "$MISE_CEILING_PATHS" && pwd -P) > "$ctl/ceiling-real"; cat ./mise.lock > "$ctl/seen"; cp "$ctl/lock.src" ./mise.lock`))
+		f := tooltest.New(t, tooltest.WithPrelude(`pwd -P > "$ctl/dir"; printf '%s' "$MISE_TRUSTED_CONFIG_PATHS" > "$ctl/trusted"; printf '%s' "$MISE_CEILING_PATHS" > "$ctl/ceiling"; (cd "$MISE_TRUSTED_CONFIG_PATHS" && pwd -P) > "$ctl/trusted-real"; (cd "$MISE_CEILING_PATHS" && pwd -P) > "$ctl/ceiling-real"; printf '%s' "${MISE_USE_VERSIONS_HOST-unset}" > "$ctl/versions-host"; cat ./mise.lock > "$ctl/seen"; cp "$ctl/lock.src" ./mise.lock`))
 		f.Set("lock", "src", lockSound)
 		var verified string
 		verify := func(dir string, _ io.Writer) error {
@@ -204,6 +204,7 @@ func Test_writeLock(t *testing.T) {
 		assert.Equal(t, dir, strings.TrimSpace(f.Read("trusted-real")), "信頼の設定は候補そのもの")
 		assert.True(t, filepath.IsAbs(f.Read("ceiling")))
 		assert.Equal(t, parent, strings.TrimSpace(f.Read("ceiling-real")), "設定の探索を候補の親で止め、root の mise.toml を読ませない")
+		assert.Equal(t, "0", f.Read("versions-host"), "照合値を mise の版の配信から取らせない")
 		assert.Equal(t, "old\n", f.Read("seen"), "既存の lock を写してから mise lock を起動する")
 		assert.Equal(t, lockSound, verified, "照らすのは mise lock が書いた候補")
 		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
@@ -370,6 +371,41 @@ func Test_writeLock(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func Test_lockEnv(t *testing.T) {
+	t.Parallel()
+
+	t.Run("base に同じ名前があっても、足した値が最後に来て効く", func(t *testing.T) {
+		t.Parallel()
+		base := []string{"PATH=/bin", "MISE_USE_VERSIONS_HOST=1", "MISE_TRUSTED_CONFIG_PATHS=/elsewhere", "MISE_CEILING_PATHS=/"}
+
+		got := lockEnv(base, "/work/tmp/mise-lock-1", "/work/tmp")
+
+		last := map[string]string{}
+		for _, kv := range got {
+			k, v, ok := strings.Cut(kv, "=")
+			require.True(t, ok, kv)
+			last[k] = v
+		}
+		assert.Equal(t, map[string]string{
+			"PATH":                      "/bin",
+			"MISE_USE_VERSIONS_HOST":    "0",
+			"MISE_TRUSTED_CONFIG_PATHS": "/work/tmp/mise-lock-1",
+			"MISE_CEILING_PATHS":        "/work/tmp",
+		}, last)
+	})
+
+	t.Run("base を書き換えない", func(t *testing.T) {
+		t.Parallel()
+		base := make([]string, 1, 8)
+		base[0] = "PATH=/bin"
+
+		_ = lockEnv(base, "/d", "/p")
+
+		assert.Equal(t, []string{"PATH=/bin"}, base)
+		assert.Equal(t, []string{"PATH=/bin", "", ""}, base[:3], "base の後ろの容量にも書かない")
+	})
+}
 
 func Test_unchanged(t *testing.T) {
 	t.Parallel()
