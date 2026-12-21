@@ -28,11 +28,10 @@ module "deployment_identity" {
   project = "tabp"
   env     = "admin"
   github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
+    owner         = "Tomy-ch"
+    owner_id      = "182787471"
+    repository    = "terraform-aws-admin-boilerplate"
+    repository_id = "1370808564"
   }
   state_bucket_arn        = module.state_backend.bucket_arn
   state_key_arn           = module.state_backend.state_key_arn

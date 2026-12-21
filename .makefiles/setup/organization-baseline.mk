@@ -54,6 +54,10 @@ setup-organization-baseline-stacksets-access-check:
 setup-organization-baseline-stack-instances-check:
 	$(call SETUP_RUN,stack-instances-check,-usecase "$(SETUP_USECASE)")
 
+.PHONY: setup-organization-baseline-stack-instance-region-probe ## [所有者] 認可の実測: 使い捨ての role に apply-identity の role の stack instance の文の写しと対照を置き、存在しない OU を指す UpdateStackInstances が regions の通りごとに拒まれるかを確かめ、作ったものを消す（PROFILE=<organization_admin の一時の profile>）
+setup-organization-baseline-stack-instance-region-probe:
+	$(call SETUP_RUN,stack-instance-region-probe,-usecase "$(SETUP_USECASE)")
+
 .PHONY: setup-organization-baseline-service-access ## 3.9: サービスの信頼アクセス（CloudTrail・Config・Access Analyzer・EC2）を有効にする（PROFILE=<profile>）
 setup-organization-baseline-service-access:
 	$(call SETUP_RUN,service-access,)
