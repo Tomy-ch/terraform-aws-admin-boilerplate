@@ -1,0 +1,96 @@
+-- m/main.tf --
+locals {
+  ledgers = [module.ledger[0]]
+  ledger  = [module.ledger[0]]
+}
+
+module "ledger" {
+  source = "../ledger"
+  count  = 2
+}
+
+module "key_one" {
+  source       = "../kms"
+  create_after = module.ledger[1].inputs_id
+}
+
+module "key_plain" {
+  source       = "../kms"
+  create_after = module.ledger.inputs_id
+}
+
+module "key_splat" {
+  source       = "../kms"
+  create_after = module.ledger[*].inputs_id
+}
+
+module "key_attr_splat" {
+  source       = "../kms"
+  create_after = module.ledger.*.inputs_id
+}
+
+module "key_var" {
+  source       = "../kms"
+  create_after = module.ledger[var.i].inputs_id
+}
+
+module "key_count" {
+  source       = "../kms"
+  count        = 1
+  create_after = module.ledger[count.index].inputs_id
+}
+
+module "key_string" {
+  source       = "../kms"
+  create_after = module.ledger["0"].inputs_id
+}
+
+module "key_fraction" {
+  source       = "../kms"
+  create_after = module.ledger[0.5].inputs_id
+}
+
+module "key_negative" {
+  source       = "../kms"
+  create_after = module.ledger[-1].inputs_id
+}
+
+module "key_long" {
+  source       = "../kms"
+  create_after = module.ledger[0].inputs_id.value
+}
+
+module "key_short" {
+  source       = "../kms"
+  create_after = module.ledger[0]
+}
+
+module "key_double" {
+  source       = "../kms"
+  create_after = module.ledger[0][0].inputs_id
+}
+
+module "key_local" {
+  source       = "../kms"
+  create_after = local.ledgers[0].inputs_id
+}
+
+module "key_try" {
+  source       = "../kms"
+  create_after = try(module.ledger[0].inputs_id, null)
+}
+
+module "key_conditional" {
+  source       = "../kms"
+  create_after = true ? module.ledger[0].inputs_id : null
+}
+
+module "key_reverse" {
+  source       = "../kms"
+  create_after = module.ledger[0].inputs_id
+}
+
+module "key_local_same_name" {
+  source       = "../kms"
+  create_after = local.ledger[0].inputs_id
+}
