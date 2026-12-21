@@ -114,4 +114,4 @@ Security Hub の FSBP と CIS AWS Foundations Benchmark に、Budgets・Cost Exp
 ## 版
 
 - Terraform は `>= 1.11.0, < 2.0.0`。下限は、呼ぶ `internal/cost-anomaly` の宣言（テストの `override_during` の要求。1.11.0 から）である。Terraform は呼ぶ module の `required_version` も満たすことを求める。reference の宣言も、テストの `override_during` の要求で `>= 1.11.0`
-- AWS Provider は `>= 6.68.0, < 7.0.0`。6.68.0 に固定した複製で `terraform validate` と `terraform test` が通ることを確かめた。reference の lock の版は `providers/` の正本が持つ
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ

@@ -134,7 +134,7 @@ mock では検出できない故障モードと、それを見るもの:
 - サーバーアクセスログが Log Group に届くこと —— どこも見ない
 - request metrics が出て、alarm が OK になること —— log-archive で人が同じ入口で
 - detector が作り直されて ID が変わったとき、そのリージョンの GuardDuty の書き出しが止まること（`aws:SourceArn` を detector の ARN の完全一致で限る代償）—— どこも見ない。security の側の書き出しの設定の状態を人が読んで知り、`writers.guardduty.detectors` を直して log-archive へ当てる
-- このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間も、`writers.guardduty.detectors` は止める前の ID のまま残す。戻した後に ID が変わっていれば、上の手順で直す（[security-tooling/ADR-0104](../security-tooling/docs/adr/0104-guardduty-finding-export.md) の「このリポジトリの運用」） <!-- sample:line -->
+- このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間も、detector は同じ ID で残るので、`writers.guardduty.detectors` を変えない。戻した後に ID が変わっていれば、上の手順で直す（[security-tooling/ADR-0104](../security-tooling/docs/adr/0104-guardduty-finding-export.md) の「このリポジトリの運用」） <!-- sample:line -->
 - GuardDuty が、folder の在る GuardDuty の受けの Bucket へ書けること、folder が失効の filter の外で残ること —— どこも見ない。mock の plan は設定しない失効の filter の大きさにも 0 を入れるので、Unit Test は filter を区別できない（`PLAN-AUDIT-07` は実際の provider の plan で見る）。書けたかは、security の側の書き出しの設定の状態と、受けの Bucket のアクセスログと、保管庫の replica を人が読んで知る
 
 ## 保証しないもの

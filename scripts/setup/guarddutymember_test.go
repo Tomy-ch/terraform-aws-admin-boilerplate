@@ -509,34 +509,33 @@ func Test_checkGuardDutyMember(t *testing.T) {
 	})
 	// sample:begin
 
-	t.Run("止める形の宣言で、どのリージョンにも detector が無ければ通し、get-detector を呼ばない", func(t *testing.T) {
+	t.Run("止める形の宣言で、どのリージョンにも DISABLED の detector が1つずつ在れば通し、保護プランを判定せずに出し、書き込まない", func(t *testing.T) {
 		t.Parallel()
 
 		f := gdmWorld(t)
-		f.responses[gdmListDetectors] = ok(`{"DetectorIds":[]}`)
+		f.responses[gdmGetDetector] = ok(gdmDetector("DISABLED", nil, nil))
 		out, err := runGuardDutyMember(t, f, gdStoppedFiles("\tguardduty_on = false\n"))
 		require.NoError(t, err)
 		assert.NotContains(t, out, "❌")
-		assert.Contains(t, out, "✅ ap-northeast-1 の detector が無い（止める形）")
-		assert.Contains(t, out, "✅ us-east-1 の detector が無い（止める形）")
+		assert.Contains(t, out, "✅ ap-northeast-1 の detector が DISABLED（止める形。今: DISABLED）")
+		assert.Contains(t, out, "✅ us-east-1 の detector が DISABLED（止める形。今: DISABLED）")
+		assert.Contains(t, out, "  判定しない: 保護プラン: CLOUD_TRAIL ENABLED ManagedBy=ORGANIZATION_POLICY・")
+		assert.NotContains(t, out, "が ENABLED（今:")
 		assert.Contains(t, out, "✅ AWSServiceRoleForAmazonGuardDuty が在る")
-		assert.Empty(t, calledRegions(f, "guardduty get-detector"))
 		assert.Empty(t, f.writes())
 	})
 
-	t.Run("止める形の宣言で、片方のリージョンに DISABLED の detector が残っていれば通し、保護プランを判定せずに出す", func(t *testing.T) {
+	t.Run("止める形の宣言で、片方のリージョンに detector が無ければ errNG", func(t *testing.T) {
 		t.Parallel()
 
 		f := gdmWorld(t)
 		f.seq = map[string][]awsResult{gdmListDetectors: {ok(`{"DetectorIds":["d-1"]}`), ok(`{"DetectorIds":[]}`)}}
 		f.responses[gdmGetDetector] = ok(gdmDetector("DISABLED", nil, nil))
 		out, err := runGuardDutyMember(t, f, gdStoppedFiles("\tguardduty_on = false\n"))
-		require.NoError(t, err)
-		assert.NotContains(t, out, "❌")
+		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out, "✅ ap-northeast-1 の detector が DISABLED（止める形。今: DISABLED）")
-		assert.Contains(t, out, "  判定しない: 保護プラン: CLOUD_TRAIL ENABLED ManagedBy=ORGANIZATION_POLICY・")
-		assert.Contains(t, out, "✅ us-east-1 の detector が無い（止める形）")
-		assert.NotContains(t, out, "が ENABLED（今:")
+		assert.Contains(t, out, "❌ us-east-1 の detector がちょうど1つ在って DISABLED（止める形。今: 0 個）")
+		assert.Empty(t, f.writes())
 	})
 
 	t.Run("止める形の宣言で、ENABLED の detector が残っていれば errNG", func(t *testing.T) {
@@ -561,10 +560,10 @@ func Test_checkStoppedDetector(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		"detector が無い":            {guardDutyDetector{}, 0, "✅ r の detector が無い（止める形）\n", true},
+		"detector が無い":            {guardDutyDetector{}, 0, "❌ r の detector がちょうど1つ在って DISABLED（止める形。今: 0 個）\n", false},
 		"DISABLED の detector が1つ": {guardDutyDetector{status: "DISABLED"}, 1, "✅ r の detector が DISABLED（止める形。今: DISABLED）\n", true},
 		"ENABLED の detector が1つ":  {guardDutyDetector{status: "ENABLED"}, 1, "❌ r の detector が DISABLED（止める形。今: ENABLED）\n", false},
-		"detector が2つ":            {guardDutyDetector{}, 2, "❌ r の detector が無いか、1つだけ在って DISABLED（止める形。今: 2 個）\n", false},
+		"detector が2つ":            {guardDutyDetector{}, 2, "❌ r の detector がちょうど1つ在って DISABLED（止める形。今: 2 個）\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
