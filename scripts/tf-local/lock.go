@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -40,8 +41,19 @@ const (
 	stateRmOperation = "state-rm"
 )
 
-// ciOperations は、lock の解除が消してよい lock の Operation（ADR-0604 決定8）。
-var ciOperations = []string{planOperation, applyOperation, importOperation, stateRmOperation}
+// ciOperations は、lock の解除が消してよい lock の Operation（ADR-0604 決定8）。import と state rm は、state の取り込み直しの
+// 入口を置く workload root の lock だけに許す（ciOperationsFor）。
+var ciOperations = []string{planOperation, applyOperation}
+
+// ciOperationsFor は、root（`<env>-<identity|workload>`）の lock で、lock の解除が消してよい Operation を返します。
+// state の取り込み直しの入口は workload root にだけ置くので、import と state rm の lock は workload root でだけ消す。
+func ciOperationsFor(root string) []string {
+	if strings.HasSuffix(root, "-"+string(cientry.RootWorkload)) {
+		return append(slices.Clone(ciOperations), importOperation, stateRmOperation)
+	}
+
+	return ciOperations
+}
 
 var (
 	keyLine    = regexp.MustCompile(`^\s*key\s*=\s*"([^"]*)"`)
@@ -168,8 +180,8 @@ func lockETag(key string, data []byte) (string, error) {
 
 // lockHeld は、lock を残す job が残した lock の説明と、lock の解除がそれを消せるようになる時刻を返します。
 // lock の解除が消す形（lockStale）でなければ、待っても消せないので失敗する。古さでは失敗しない。
-func lockHeld(etag string, metaJSON, body []byte, now time.Time) (string, error) {
-	line, modified, err := ciLock(etag, metaJSON, body, now)
+func lockHeld(root, etag string, metaJSON, body []byte, now time.Time) (string, error) {
+	line, modified, err := ciLock(root, etag, metaJSON, body, now)
 	if err != nil {
 		return "", err
 	}
@@ -210,8 +222,8 @@ func lockWait(path string, pid int, interval, limit time.Duration, d deps) (stri
 // job で取った lock でなければ
 // errLockForeign で、apply の job の timeout と余裕を超えて古くなければ errLockFresh で、説明の行を添えて失敗する。古さは S3 が書いた LastModified で測り、
 // lock の Created（書き手のランナーの時計）は説明に出すだけにする。
-func lockStale(etag string, metaJSON, body []byte, now time.Time) (string, error) {
-	line, modified, err := ciLock(etag, metaJSON, body, now)
+func lockStale(root, etag string, metaJSON, body []byte, now time.Time) (string, error) {
+	line, modified, err := ciLock(root, etag, metaJSON, body, now)
 	if err != nil {
 		return "", err
 	}
@@ -223,9 +235,9 @@ func lockStale(etag string, metaJSON, body []byte, now time.Time) (string, error
 	return line, nil
 }
 
-// ciLock は、CI のランナーが ciOperations の Operation で取った lock の説明の行と LastModified を返します。それ以外の lock は
+// ciLock は、CI のランナーが root の lock を ciOperationsFor の Operation で取った lock の説明の行と LastModified を返します。それ以外の lock は
 // errLockForeign で、説明の行を添えて失敗する。
-func ciLock(etag string, metaJSON, body []byte, now time.Time) (string, time.Time, error) {
+func ciLock(root, etag string, metaJSON, body []byte, now time.Time) (string, time.Time, error) {
 	meta, modified, err := readLockMeta(etag, metaJSON)
 	if err != nil {
 		return "", time.Time{}, err
@@ -238,7 +250,7 @@ func ciLock(etag string, metaJSON, body []byte, now time.Time) (string, time.Tim
 
 	line := describeLock(info, meta, modified, now.Sub(modified))
 
-	if !strings.HasPrefix(info.Who, ciLockWho) || !slices.Contains(ciOperations, info.Operation) {
+	if !strings.HasPrefix(info.Who, ciLockWho) || !slices.Contains(ciOperationsFor(root), info.Operation) {
 		return "", time.Time{}, xerrors.Wrap(errLockForeign, line)
 	}
 

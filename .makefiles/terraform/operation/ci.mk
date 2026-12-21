@@ -166,6 +166,7 @@ define CI_REIMPORT
 -@$(call TF_LOCAL,plan-header) > "$(CI_PLAN_DIR)/$(1)-$(2).header"
 @$(call TF_LOCAL,ci-prepare -mode reimport -project $(TF_LOCAL_PROJECT) -env $(1) -root $(2) -profile $(TF_LOCAL_PROFILE) -base $(TF_BASE) -header "$(CI_PLAN_DIR)/$(1)-$(2).header" -state "$(call CI_STATE,$(1),$(2))")
 @$(call TF_LOCAL,ci-init -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-targets -state "$(call CI_STATE,$(1),$(2))")
 @$(call TF_LOCAL,ci-reimport-check -state "$(call CI_STATE,$(1),$(2))")
 @$(call TF_LOCAL,ci-reimport-import -state "$(call CI_STATE,$(1),$(2))")
 @$(call TF_LOCAL,ci-reimport-show -state "$(call CI_STATE,$(1),$(2))")

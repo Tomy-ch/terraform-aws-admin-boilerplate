@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -20,16 +21,19 @@ import (
 // 宣言どおりに入ったのに provider の waiter に失敗にされて taint されたときに、AWS の resource を変えずに state だけを直す。
 // 原因と撤回の条件は usecases/account-baseline/README.md の故障モードの表、手順は docs/setup/account-baseline.md 3.3 が持つ。
 //
-//	ci-prepare（-mode reimport）・ci-init の後に、ci-reimport-check（terraform と aws）が state の中の taint された対象の
-//	instance から region を求め、それぞれで AWS 側が宣言の mode で update-complete であることを読み取りで確かめる。
-//	ci-reimport-import（terraform）が region ごとに state から外して `<region>@<region>` で import し、ci-reimport-show
-//	（terraform）が取り込んだ state の id・region・mode を確かめる。対象が無ければ、どの段も state に触れずに終わる。
+//	ci-prepare（-mode reimport）・ci-init の後に、ci-reimport-targets（terraform）が state の中の taint された対象の
+//	instance から region を求め、ci-reimport-check（aws）がそれぞれで AWS 側が宣言の mode で update-complete であることを
+//	読み取りで確かめる。ci-reimport-import（terraform）が、taint がまだ付いていることを確かめ直してから、region ごとに
+//	state から外して `<region>@<region>` で import し、ci-reimport-show（terraform）が取り込んだ state の id・region・mode
+//	を確かめる。対象が無ければ、AWS の設定を読まず、state も変えずに終わる。CI の段は terraform と aws の stderr を公開の
+//	ログへ流さない（ADR-0602 決定13）。
 
 const (
 	ciModeReimport = "reimport"
 
-	stageReimportCheck  = "reimport-check"
-	stageReimportImport = "reimport-import"
+	stageReimportTargets = "reimport-targets"
+	stageReimportCheck   = "reimport-check"
+	stageReimportImport  = "reimport-import"
 
 	stepBPADescribe  = "ec2-describe-vpc-block-public-access-options"
 	stepBPAStateList = "terraform-state-list"
@@ -56,6 +60,7 @@ var (
 	errBPAShow      = xerrors.New("❌ terraform show -json の state を読めません")
 
 	errReimportNotReady = xerrors.New("❌ state の取り込み直しの前の段が終わっていません")
+	errBPAMoved         = xerrors.New("❌ 確かめた後に、state の taint が変わりました。起動し直してください")
 )
 
 func bpaAddress(region string) string {
@@ -98,13 +103,20 @@ func bpaCLIArgs(values ...string) string {
 	return strings.Join(quoted, " ")
 }
 
-// bpaTerraform は、root で terraform の段を起動して stdout を返します。stderr は d.stderr へ出します。extra は環境に
-// 足す値（TF_CLI_ARGS_<サブコマンド>）。
+// bpaTerraform は、root で terraform の段を起動して stdout を返します。extra は環境に足す値（TF_CLI_ARGS_<サブコマンド>）。
+// 手元の入口は stderr を人の端末へ出す。CI の取り込み直しの入口は、stderr を公開のログへ出さず、ランナーの中の全文
+// （s.Out）にだけ足す（ADR-0602 決定13）。
 func bpaTerraform(d deps, s ciState, step string, extra ...string) ([]byte, error) {
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd := d.tool(context.Background(), s.Dir, localEnv(d.environ, s.Profile, append([]string{"AWS_REGION=" + s.Region}, extra...)...), step)
 	cmd.Stdout, cmd.Stderr = &out, d.stderr
+	if s.Mode == ciModeReimport {
+		cmd.Stderr = &errOut
+	}
 	code, err := toolrun.Exec(cmd)
+	if werr := appendPrivate(s, errOut.Bytes()); werr != nil {
+		return nil, errors.Join(err, werr)
+	}
 	if err != nil {
 		return nil, xerrors.Wrap(err, step)
 	}
@@ -113,6 +125,33 @@ func bpaTerraform(d deps, s ciState, step string, extra ...string) ([]byte, erro
 	}
 
 	return out.Bytes(), nil
+}
+
+// appendPrivate は、CI の段の stderr を、ランナーの中の全文（s.Out）に足します。空なら何もしない。全文は公開の面へ
+// 出さない。
+func appendPrivate(s ciState, raw []byte) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	f, err := appendOut(s)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	_, err = f.Write(raw)
+
+	return xerrors.Wrap(err, "全文")
+}
+
+// bpaRunAWS は、region で aws の段を起動します。手元の入口は stderr を人の端末へ出し、CI の取り込み直しの入口は、
+// 失敗したときに許可の文法に当たる欄だけを出す（ciRunTool）。
+func bpaRunAWS(d deps, s ciState, work, region, step string) ([]byte, error) {
+	env := localEnv(d.environ, s.Profile, "AWS_REGION="+region)
+	if s.Mode == ciModeReimport {
+		return ciRunTool(d.tool, work, env, step, d.stderr)
+	}
+
+	return runTool(d.tool, work, env, step, d.stderr)
 }
 
 // bpaShown は、`terraform show -json` の state の resource のうち読む欄です。
@@ -180,7 +219,7 @@ func bpaCheckRegions(d deps, s ciState, regions []string, stdout io.Writer) erro
 	}
 	defer cleanup()
 	for _, r := range regions {
-		out, err := runTool(d.tool, work, localEnv(d.environ, s.Profile, "AWS_REGION="+r), stepBPADescribe, d.stderr)
+		out, err := bpaRunAWS(d, s, work, r, stepBPADescribe)
 		if err != nil {
 			return xerrors.Join(errBPAAWS, err)
 		}
@@ -199,6 +238,20 @@ func bpaCheckRegions(d deps, s ciState, regions []string, stdout io.Writer) erro
 // region の無い import は provider の既定のリージョンを state に書く。途中で落ちても、やり直せば state に無い region は
 // import だけをする。
 func bpaImportRegions(d deps, s ciState, regions []string, stdout io.Writer) error {
+	if s.Mode == ciModeReimport {
+		// 確かめの段の後に state が直っていれば、taint の無い instance を外すことになる。外す前に確かめ直す。
+		raw, err := bpaTerraform(d, s, stepBPAShow)
+		if err != nil {
+			return err
+		}
+		values, err := bpaShowValues(raw)
+		if err != nil {
+			return err
+		}
+		if tainted := bpaTaintedRegions(values); !slices.Equal(tainted, regions) {
+			return xerrors.Wrapf(errBPAMoved, "確かめた region %s、いまの taint %s", strings.Join(regions, ","), strings.Join(tainted, ","))
+		}
+	}
 	for _, r := range regions {
 		addr := bpaAddress(r)
 		// address で絞った state list は、無い address で失敗するので、すべてを引いて探す。
@@ -242,8 +295,18 @@ func bpaVerifyRegions(d deps, s ciState, regions []string, stdout io.Writer) err
 			return xerrors.Wrapf(errBPAState, "%s が taint されたままです", r)
 		}
 		v := shown.Values
-		if v["id"] != r || v["region"] != r || v["aws_region"] != r || v["internet_gateway_block_mode"] != bpaMode {
-			return xerrors.Wrapf(errBPAState, "%s: id %v、region %v、aws_region %v、mode %v", r, v["id"], v["region"], v["aws_region"], v["internet_gateway_block_mode"])
+		var wrong []string
+		for _, f := range []struct {
+			name string
+			want any
+		}{{"id", r}, {"region", r}, {"aws_region", r}, {"internet_gateway_block_mode", bpaMode}} {
+			if v[f.name] != f.want {
+				wrong = append(wrong, f.name)
+			}
+		}
+		if len(wrong) > 0 {
+			// 値は公開の面へ出さない。欄の名前だけを出す。
+			return xerrors.Wrapf(errBPAState, "%s: %s が宣言と違います", r, strings.Join(wrong, "・"))
 		}
 		if _, err := fmt.Fprintf(stdout, "%s: id・region %s、mode %s\n", r, r, bpaMode); err != nil {
 			return err
@@ -270,11 +333,10 @@ func reimportReady(s ciState, stages ...string) error {
 	return nil
 }
 
-// ciReimportCheckStep は ci-reimport-check です。前の試みの印を外してから、state の中の taint された対象の instance の
-// region を求め、それぞれで AWS 側の設定が宣言どおりであることを確かめて、region を state に残します。対象が無ければ
-// 空のまま終わります。1つでも宣言どおりでなければ、state に触る前に止めます。
-func ciReimportCheckStep(args []string, d deps, stdout io.Writer) (string, error) {
-	statePath, err := ciStepArgs("ci-reimport-check", args, d, nil)
+// ciReimportTargetsStep は ci-reimport-targets です。前の試みの印を外してから、state の中の taint された対象の instance の
+// region を求めて、state に残します。対象が無ければ空のまま終わります。terraform だけを起動する。
+func ciReimportTargetsStep(args []string, d deps, stdout io.Writer) (string, error) {
+	statePath, err := ciStepArgs("ci-reimport-targets", args, d, nil)
 	if err != nil {
 		return "", err
 	}
@@ -285,7 +347,9 @@ func ciReimportCheckStep(args []string, d deps, stdout io.Writer) (string, error
 	if err := reimportReady(s, stagePrepare, stageInit); err != nil {
 		return "", err
 	}
-	s.Done = slices.DeleteFunc(s.Done, func(stage string) bool { return stage == stageReimportCheck || stage == stageReimportImport })
+	s.Done = slices.DeleteFunc(s.Done, func(stage string) bool {
+		return stage == stageReimportTargets || stage == stageReimportCheck || stage == stageReimportImport
+	})
 	s.BPARegions = nil
 	if err := s.save(statePath); err != nil {
 		return "", err
@@ -300,20 +364,47 @@ func ciReimportCheckStep(args []string, d deps, stdout io.Writer) (string, error
 	}
 	regions := bpaTaintedRegions(values)
 	for _, r := range regions {
-		if !publicdiag.IsRegion(r) {
-			return "", xerrors.Wrapf(errBPAState, "region %q を読めません", r)
+		if _, err := fmt.Fprintf(stdout, "%s: taint されています\n", r); err != nil {
+			return "", err
 		}
 	}
-	if err := bpaCheckRegions(d, s, regions, stdout); err != nil {
-		return "", err
-	}
 	s.BPARegions = regions
-	s.done(stageReimportCheck)
+	s.done(stageReimportTargets)
 	if len(regions) == 0 {
 		return "✅ taint された VPC Block Public Access は state にありません。何も変えません", s.save(statePath)
 	}
 
-	return fmt.Sprintf("✅ taint された VPC Block Public Access の %d region は、AWS 側で宣言のとおりです。state だけを取り込み直します", len(regions)), s.save(statePath)
+	return fmt.Sprintf("✅ taint された VPC Block Public Access は %d region です", len(regions)), s.save(statePath)
+}
+
+// ciReimportCheckStep は ci-reimport-check です。ci-reimport-targets が残した region のそれぞれで、AWS 側の設定が
+// 宣言どおりであることを確かめます。1つでも宣言どおりでなければ、state に触る前に止めます。対象が無ければ AWS を
+// 読まずに終わります。aws だけを起動する。
+func ciReimportCheckStep(args []string, d deps, stdout io.Writer) (string, error) {
+	statePath, err := ciStepArgs("ci-reimport-check", args, d, nil)
+	if err != nil {
+		return "", err
+	}
+	s, err := loadCIState(statePath)
+	if err != nil {
+		return "", err
+	}
+	if err := reimportReady(s, stageReimportTargets); err != nil {
+		return "", err
+	}
+	s.Done = slices.DeleteFunc(s.Done, func(stage string) bool { return stage == stageReimportCheck || stage == stageReimportImport })
+	if err := s.save(statePath); err != nil {
+		return "", err
+	}
+	if err := bpaCheckRegions(d, s, s.BPARegions, stdout); err != nil {
+		return "", err
+	}
+	s.done(stageReimportCheck)
+	if len(s.BPARegions) == 0 {
+		return "✅ 確かめる対象はありません", s.save(statePath)
+	}
+
+	return fmt.Sprintf("✅ taint された VPC Block Public Access の %d region は、AWS 側で宣言のとおりです。state だけを取り込み直します", len(s.BPARegions)), s.save(statePath)
 }
 
 // ciReimportImportStep は ci-reimport-import です。ci-reimport-check が残した region を取り込み直します。
@@ -326,7 +417,7 @@ func ciReimportImportStep(args []string, d deps, stdout io.Writer) (string, erro
 	if err != nil {
 		return "", err
 	}
-	if err := reimportReady(s, stageInit, stageReimportCheck); err != nil {
+	if err := reimportReady(s, stageReimportTargets, stageReimportCheck); err != nil {
 		return "", err
 	}
 	s.Done = slices.DeleteFunc(s.Done, func(stage string) bool { return stage == stageReimportImport })
@@ -356,7 +447,7 @@ func ciReimportShowStep(args []string, d deps, stdout io.Writer) (string, error)
 	if err != nil {
 		return "", err
 	}
-	if err := reimportReady(s, stageReimportCheck, stageReimportImport); err != nil {
+	if err := reimportReady(s, stageReimportTargets, stageReimportCheck, stageReimportImport); err != nil {
 		return "", err
 	}
 	if len(s.BPARegions) == 0 {

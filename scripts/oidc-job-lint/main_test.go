@@ -8413,15 +8413,17 @@ func Test_checkReimport(t *testing.T) {
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
-		"push の起動は違反":                     {"  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n    branches: [admin]\n", "workflow_dispatch だけ"},
-		"workflow_dispatch が無ければ違反":       {"  workflow_dispatch:\n", "  push:\n", "workflow_dispatch だけ"},
-		"inputs は違反（region を入力に取らない）":     {"  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      regions:\n        type: string\n", "inputs を置かないで"},
-		"concurrency が無ければ違反":             {"concurrency:\n  group: terraform-apply-admin\n  cancel-in-progress: false\n", "", "cancel-in-progress: false の concurrency"},
-		"実行中を取り消す concurrency は違反":        {"  cancel-in-progress: false\n", "  cancel-in-progress: true\n", "cancel-in-progress: false の concurrency"},
-		"refuse-stale が無ければ違反":            {"        id: refuse-stale\n", "", "refuse-stale の step"},
-		"同じ workflow の apply の job は違反":   {"jobs:\n", "jobs:\n  apply:\n    steps:\n      - run: make ci-apply-admin-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（apply）を置かないで"},
-		"同じ workflow の lock を残す job は違反":  {"jobs:\n", "jobs:\n  hold:\n    steps:\n      - run: make ci-hold-admin-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（hold）を置かないで"},
-		"同じ workflow の lock の解除の job は違反": {"jobs:\n", "jobs:\n  unlock:\n    steps:\n      - run: make ci-unlock-admin-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（unlock）を置かないで"},
+		"push の起動は違反":                          {"  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n    branches: [admin]\n", "workflow_dispatch だけ"},
+		"workflow_dispatch が無ければ違反":            {"  workflow_dispatch:\n", "  push:\n", "workflow_dispatch だけ"},
+		"inputs は違反（region を入力に取らない）":          {"  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      regions:\n        type: string\n", "inputs を置かないで"},
+		"concurrency が無ければ違反":                  {"concurrency:\n  group: terraform-apply-admin\n  cancel-in-progress: false\n", "", "cancel-in-progress: false の concurrency"},
+		"実行中を取り消す concurrency は違反":             {"  cancel-in-progress: false\n", "  cancel-in-progress: true\n", "cancel-in-progress: false の concurrency"},
+		"refuse-stale が無ければ違反":                 {"        id: refuse-stale\n", "", "refuse-stale の step"},
+		"同じ workflow の apply の job は違反":        {"jobs:\n", "jobs:\n  apply:\n    steps:\n      - run: make ci-apply-admin-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（apply）を置かないで"},
+		"同じ workflow の lock を残す job は違反":       {"jobs:\n", "jobs:\n  hold:\n    steps:\n      - run: make ci-hold-admin-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（hold）を置かないで"},
+		"同じ workflow の lock の解除の job は違反":      {"jobs:\n", "jobs:\n  unlock:\n    steps:\n      - run: make ci-unlock-admin-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（unlock）を置かないで"},
+		"同じ workflow の別 root の取り込み直しの job は違反": {"jobs:\n", "jobs:\n  other:\n    steps:\n      - run: make ci-reimport-dev-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（other）を置かないで"},
+		"matrix の strategy は違反":                {"    environment: admin-apply\n", "    environment: admin-apply\n    strategy:\n      matrix:\n        n: [1, 2]\n", "strategy を置かないで"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

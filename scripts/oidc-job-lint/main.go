@@ -170,26 +170,26 @@ var (
 	ciApply    = entryRuns[cientry.Apply]
 	ciEntry    = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, cientry.Kinds()...)
 	// entryToken は make の有無も名前の形も問わない。行継続・$(MAKE)・式で組んだ名前の入口も数える。
-	entryToken  = cientry.MustPattern(`\bci-`, `-`, cientry.Kinds()...)
-	unlockEntry = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Unlock])
-	holdEntry   = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Hold])
-	otherEntry  = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, slices.DeleteFunc(cientry.Kinds(), func(k cientry.Kind) bool { return k.Name == cientry.Hold })...)
-	// reimportEntry と notReimportEntry は、state の取り込み直しの入口と、それ以外の入口。
-	reimportEntry    = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Reimport])
-	notReimportEntry = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, slices.DeleteFunc(cientry.Kinds(), func(k cientry.Kind) bool { return k.Name == cientry.Reimport })...)
-	applyEntry       = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Apply])
-	planEntry        = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, kindOf[cientry.Plan])
-	runEntry         = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, kindOf[cientry.Plan], kindOf[cientry.Apply], kindOf[cientry.Drift])
-	driftEntry       = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Drift])
-	ciDrift          = entryRuns[cientry.Drift]
-	targetRun        = makeRun(`ci-target-drift\s+CI_ENV=(` + envWord + `)`)
-	reportRun        = makeRun(`ci-report-drift`)
-	detection        = makeRun(`infra-code-gate`)
-	orderCheck       = makeRun(`resource-order-check`)
-	layerCheck       = makeRun(`layer-check`)
-	rootCheck        = makeRun(`root-check`)
-	sourceCheck      = makeRun(`deploy-source-check`)
-	lockRun          = makeRun(`promotion-lock-gate`)
+	entryToken    = cientry.MustPattern(`\bci-`, `-`, cientry.Kinds()...)
+	unlockEntry   = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Unlock])
+	holdEntry     = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Hold])
+	otherEntry    = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, slices.DeleteFunc(cientry.Kinds(), func(k cientry.Kind) bool { return k.Name == cientry.Hold })...)
+	reimportEntry = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Reimport])
+	// jobStrategy は、job の直下の strategy（matrix の展開）の行。
+	jobStrategy = regexp.MustCompile(`^ {4}["']?strategy["']?\s*:`)
+	applyEntry  = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Apply])
+	planEntry   = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, kindOf[cientry.Plan])
+	runEntry    = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, kindOf[cientry.Plan], kindOf[cientry.Apply], kindOf[cientry.Drift])
+	driftEntry  = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Drift])
+	ciDrift     = entryRuns[cientry.Drift]
+	targetRun   = makeRun(`ci-target-drift\s+CI_ENV=(` + envWord + `)`)
+	reportRun   = makeRun(`ci-report-drift`)
+	detection   = makeRun(`infra-code-gate`)
+	orderCheck  = makeRun(`resource-order-check`)
+	layerCheck  = makeRun(`layer-check`)
+	rootCheck   = makeRun(`root-check`)
+	sourceCheck = makeRun(`deploy-source-check`)
+	lockRun     = makeRun(`promotion-lock-gate`)
 	// egressRun は、egress の許可の受付（ADR-0603 決定46）。
 	egressRun = makeRun(`promotion-egress-gate`)
 	lockCheck = regexp.MustCompile(sourceCheck.String() + `|` + lockRun.String() + `|` + egressRun.String())
@@ -1753,9 +1753,15 @@ func checkReimport(job workflow.Job, cred workflow.Line, w workflowInfo, finding
 	}
 	findings = append(findings, checkTriggerForm(w, "state の取り込み直しの", finding)...)
 	findings = append(findings, checkNoCancel(job, w, "state の取り込み直しの", finding)...)
+	// 別の root の取り込み直しの job も数える。1回の起動が2つの root の state を書き換えないようにする。
 	for _, j := range w.jobs {
-		if j.ID != job.ID && hasLine(j, notReimportEntry) {
+		if j.ID != job.ID && hasLine(j, ciEntry) {
 			findings = append(findings, finding(j.Number, "state の取り込み直しの job と同じ workflow に、ほかの CI の入口を持つ job（%s）を置かないでください。同じ run の中で state の書き換えと並んで走ります", j.ID))
+		}
+	}
+	for _, l := range job.Lines {
+		if jobStrategy.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "state の取り込み直しの job に strategy を置かないでください。matrix で展開した job が、同じ root の state を並んで書き換えます"))
 		}
 	}
 	findings = append(findings, checkRefusal(job, cred, refuseStale, finding)...)

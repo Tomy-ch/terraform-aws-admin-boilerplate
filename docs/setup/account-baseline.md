@@ -74,12 +74,12 @@
    - region のそれぞれで、resource を state から外し、`<region>@<region>` で import する
    - 取り込んだ state の id と region がその region で、mode が宣言のとおりで、taint が外れたことを確かめる
    - taint が無ければ、何も変えずに成功する
-3. CI の apply を走らせ直す前に、workload root の plan で、取り込み直した resource の replace が消え、残りの変更が、止まった apply が作るはずだった resource の作成だけであることを確かめる。drift の run（`gh workflow run terraform-drift.yaml`）の `drift-<env>-workload` の job summary で見る
+3. CI の apply を走らせ直す前に、workload root の plan で、取り込み直した resource の replace が消え、残りの変更が、止まった apply が作るはずだった resource の作成だけであることを確かめる。drift の run（`gh workflow run terraform-drift.yaml`）の `drift-<env>-workload` の job summary で見る。手順2 の run のログが名指した region（`<region>: taint されています` の行）の VPC Block Public Access の行が、作成（`create`）か置換で現れたら、apply を走らせ直さずに止める。state から外したが import できていない region である（下の「途中で落ちたとき」）
    - drift の run では、job の成否ではなく job summary の中身で読む。変わる resource の一覧は、plan の変更の行と、state と読み直した実態の差の行を、分けずに並べる。plan の側の件数は plan の要約の行が持つ。一覧に VPC Block Public Access の replace の行が無く、plan の要約が `No changes.` か作成だけであればよい
    - 初めての apply の直後は、作成したときの state と読み直した実態の差（属性の名前が付いた `update` の行。`tags` や `recording_group` など）で判定が drift になり、job が赤になることがある。同じ resource に plan の変更の行が無ければ、この差は宣言との差ではなく、手順4 の apply が state を書き直すと消える
 4. CI の apply を、手順3で確かめた木と同じ commit で走らせ直す。失敗した apply の run を走らせ直すか、その commit を昇格する。別の commit を昇格するなら、その昇格の Pull Request の plan で手順3を確かめ直す。成功した後に drift の run を起こし、その env の `drift-<env>-workload` の job が成功で、判定が clean（0 件）であることを確かめる
 
-途中で落ちても、手順2 を起動し直せばよい。state から外したが import できていない region は、taint の印が state に残らないので、次の起動の対象にならない。その region は手順3 の plan に作成として現れるので、apply を走らせ直す前に止めて、Pull Request か issue に記録して相談する。止まった lock は `Terraform Unlock` が外せる。
+途中で落ちたとき: 外す前に落ちたなら、手順2 を起動し直せばよい。state から外したが import できていない region は、taint の印が state に残らないので、次の起動の対象にならない。その region は手順3 の plan に作成として現れるので、apply を走らせ直さずに止めて、Pull Request か issue に記録して相談する。止まった lock は、35分を過ぎてから `Terraform Unlock` が外せる。
 
 v1.0.0 まで、所有者は手元の入口（`make local-bpa-reimport-<env> REGIONS=<region>,<region>`）を、break-glass の role の profile（[`organization-baseline.md`](organization-baseline.md) の 3.14）で使ってもよい。入口は region を入力に取り、手順2 と同じ確かめと取り込みを行う。手元の plan の入口（`make local-plan-<env>-workload`）を持つ admin・security・log-archive は、手順3 をそれで見てもよい。 <!-- v1.0.0 で削除: #141 -->
 
