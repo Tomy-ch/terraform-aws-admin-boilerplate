@@ -1,0 +1,189 @@
+// Package releasecheckdecl は、Release の記録が管理側の usecase ごとに求める必須の検査の宣言
+// （`.github/settings/release-checks.json`）を読む。宣言を読む道具は、ここを通す。
+//
+// 宣言は、検査・Policy の package・usecase のディレクトリのそれぞれを、記録の対象か、理由を付けた対象外の
+// どちらかに振る。どこにも振られていないものは lint が落とす。振り分けを持たない形にすると、足した検査や
+// usecase が記録から黙って外れるためである。
+package releasecheckdecl
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// File は、宣言のリポジトリ直下からの位置。
+const File = ".github/settings/release-checks.json"
+
+// ErrShape は、宣言の形が違うこと。
+var ErrShape = xerrors.New("Release の検査の宣言の形が違います")
+
+// Usecase は、記録の対象の usecase 1つの宣言。Packages は、その usecase の plan に掛かる Policy の package。
+type Usecase struct {
+	Packages []string `json:"packages"`
+}
+
+// Decl は宣言の全体。
+//
+//   - CommonChecks: すべての対象の usecase に掛かる検査（`checks.json` の名前）
+//   - OtherChecks: usecase を検査しない tree の required の検査と、その理由
+//   - CommonPackages: すべての対象の usecase の plan に掛かる Policy の package
+//   - Usecases: 記録の対象の usecase
+//   - ExcludedUsecases・ExcludedPackages: 対象外の usecase と package と、その理由
+type Decl struct {
+	CommonChecks     []string           `json:"common_checks"`
+	OtherChecks      map[string]string  `json:"other_checks"`
+	CommonPackages   []string           `json:"common_packages"`
+	Usecases         map[string]Usecase `json:"usecases"`
+	ExcludedUsecases map[string]string  `json:"excluded_usecases"`
+	ExcludedPackages map[string]string  `json:"excluded_packages"`
+}
+
+type rawDecl struct {
+	CommonChecks     *[]string           `json:"common_checks"`
+	OtherChecks      map[string]string   `json:"other_checks"`
+	CommonPackages   []string            `json:"common_packages"`
+	Usecases         *map[string]Usecase `json:"usecases"`
+	ExcludedUsecases map[string]string   `json:"excluded_usecases"`
+	ExcludedPackages map[string]string   `json:"excluded_packages"`
+}
+
+// Parse は宣言を読み、形を検める。未知のキー、欠けたキー、空の名前と理由、重複、1つの名前の2つの振り分けは、
+// どれも ErrShape とする。
+func Parse(raw []byte) (Decl, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+
+	var r rawDecl
+	if err := dec.Decode(&r); err != nil {
+		return Decl{}, xerrors.Wrapf(ErrShape, "%v", err)
+	}
+
+	if _, err := dec.Token(); !xerrors.Is(err, io.EOF) {
+		return Decl{}, xerrors.Wrap(ErrShape, "宣言の後に余分な値があります")
+	}
+
+	if r.CommonChecks == nil || r.Usecases == nil {
+		return Decl{}, xerrors.Wrap(ErrShape, "common_checks と usecases は必須です")
+	}
+
+	d := Decl{
+		CommonChecks: *r.CommonChecks, OtherChecks: r.OtherChecks, CommonPackages: r.CommonPackages,
+		Usecases: *r.Usecases, ExcludedUsecases: r.ExcludedUsecases, ExcludedPackages: r.ExcludedPackages,
+	}
+
+	if err := d.check(); err != nil {
+		return Decl{}, err
+	}
+
+	return d, nil
+}
+
+func (d Decl) check() error {
+	if len(d.CommonChecks) == 0 || len(d.Usecases) == 0 {
+		return xerrors.Wrap(ErrShape, "common_checks と usecases は空にできません")
+	}
+
+	if err := uniqueNames("common_checks", d.CommonChecks); err != nil {
+		return err
+	}
+
+	if err := uniqueNames("common_packages", d.CommonPackages); err != nil {
+		return err
+	}
+
+	for _, name := range d.TargetNames() {
+		if strings.TrimSpace(name) == "" {
+			return xerrors.Wrap(ErrShape, "usecases に空の名前があります")
+		}
+
+		pkgs := d.Usecases[name].Packages
+		if len(pkgs) == 0 {
+			return xerrors.Wrapf(ErrShape, "usecases.%s.packages が空です", name)
+		}
+
+		if err := uniqueNames("usecases."+name+".packages", pkgs); err != nil {
+			return err
+		}
+	}
+
+	for key, m := range map[string]map[string]string{
+		"other_checks": d.OtherChecks, "excluded_usecases": d.ExcludedUsecases, "excluded_packages": d.ExcludedPackages,
+	} {
+		for _, name := range slices.Sorted(maps.Keys(m)) {
+			if strings.TrimSpace(name) == "" || strings.TrimSpace(m[name]) == "" {
+				return xerrors.Wrapf(ErrShape, "%s に空の名前か理由があります（%q）", key, name)
+			}
+		}
+	}
+
+	for _, c := range d.CommonChecks {
+		if _, ok := d.OtherChecks[c]; ok {
+			return xerrors.Wrapf(ErrShape, "検査 %s が common_checks と other_checks の両方にあります", c)
+		}
+	}
+
+	for name := range d.Usecases {
+		if _, ok := d.ExcludedUsecases[name]; ok {
+			return xerrors.Wrapf(ErrShape, "usecase %s が usecases と excluded_usecases の両方にあります", name)
+		}
+	}
+
+	owners := d.PackageOwners()
+	for _, p := range d.CommonPackages {
+		if _, ok := owners[p]; ok {
+			return xerrors.Wrapf(ErrShape, "package %s が common_packages と usecases の両方にあります", p)
+		}
+	}
+
+	for p := range d.ExcludedPackages {
+		if slices.Contains(d.CommonPackages, p) {
+			return xerrors.Wrapf(ErrShape, "package %s が common_packages と excluded_packages の両方にあります", p)
+		}
+
+		if _, ok := owners[p]; ok {
+			return xerrors.Wrapf(ErrShape, "package %s が usecases と excluded_packages の両方にあります", p)
+		}
+	}
+
+	return nil
+}
+
+func uniqueNames(key string, names []string) error {
+	seen := map[string]bool{}
+	for _, n := range names {
+		if strings.TrimSpace(n) == "" {
+			return xerrors.Wrapf(ErrShape, "%s に空の名前があります", key)
+		}
+
+		if seen[n] {
+			return xerrors.Wrapf(ErrShape, "%s に %s が重なっています", key, n)
+		}
+
+		seen[n] = true
+	}
+
+	return nil
+}
+
+// TargetNames は、記録の対象の usecase の名前を辞書順で返す。
+func (d Decl) TargetNames() []string {
+	return slices.Sorted(maps.Keys(d.Usecases))
+}
+
+// PackageOwners は、usecase に振った package ごとに、それを持つ usecase の名前を辞書順で返す。
+func (d Decl) PackageOwners() map[string][]string {
+	out := map[string][]string{}
+	for _, name := range d.TargetNames() {
+		for _, p := range d.Usecases[name].Packages {
+			out[p] = append(out[p], name)
+		}
+	}
+
+	return out
+}
