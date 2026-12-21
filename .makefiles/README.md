@@ -630,6 +630,7 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 | `setup-organization-baseline-ram-sharing-check` | 3.11 の確認: RAM の組織との共有が有効で、その service-linked role が在る（PROFILE=&lt;profile&gt;） |
 | `setup-organization-baseline-service-access` | 3.9: サービスの信頼アクセス（CloudTrail・Config・Access Analyzer・EC2）を有効にする（PROFILE=&lt;profile&gt;） |
 | `setup-organization-baseline-service-access-check` | 3.9 の確認: サービスの信頼アクセス（CloudTrail・Config・Access Analyzer・EC2）がすべて有効である（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-stack-instance-region-probe` | [所有者] 認可の実測: 使い捨ての role に apply-identity の role の stack instance の文の写しと対照を置き、存在しない OU を指す UpdateStackInstances が regions の通りごとに拒まれるかを確かめ、作ったものを消す（PROFILE=&lt;organization_admin の一時の profile&gt;） |
 | `setup-organization-baseline-stack-instances-check` | 3.5 の昇格の後: break-glass の StackSet が在り、メンバーアカウントのそれぞれに CURRENT の stack instance が在る（PROFILE=&lt;profile&gt;） |
 | `setup-organization-baseline-stacksets-access` | 3.5: StackSets の信頼アクセスを有効にする（PROFILE=&lt;profile&gt;） |
 | `setup-organization-baseline-stacksets-access-check` | 3.5 の確認: StackSets の信頼アクセスと、その service-linked role が在る（PROFILE=&lt;profile&gt;） |
