@@ -106,6 +106,13 @@ under(address, prefix) if {
 
 name(t) := t.rc.change.after.bucket
 
+# 別の resource が Bucket を指す値。名前のほか、plan で決まった id（mock の plan では名前と違う値が入る）も同じ Bucket と読む。
+idents(t) := {name(t)} | {i |
+	i := object.get(t.rc.change.after, "id", null)
+	is_string(i)
+	not lib.unknown_value(object.get(after_unknown(t.rc), "id", false))
+}
+
 # 呼び出しは not の外へ持ち上がるので、名前の有無は規則で引く。
 named(t) if {
 	is_string(name(t))
@@ -139,14 +146,14 @@ deny contains msg if {
 	c.path == t.path
 	c.rc.type == "aws_s3_bucket_object_lock_configuration"
 	is_object(c.rc.change.after)
-	not other_bucket(c.rc, name(t))
+	not other_bucket(c.rc, idents(t))
 	msg := sprintf("[PLAN-SBB-02] %s: %s が state Bucket %s を指すか、指す先が plan で決まりません（state-backend/ADR-0102 決定2）", [t.path, c.rc.address, name(t)])
 }
 
-other_bucket(rc, state) if {
+other_bucket(rc, ids) if {
 	b := object.get(rc.change.after, "bucket", null)
 	is_string(b)
-	b != state
+	not b in ids
 	not lib.unknown_value(object.get(after_unknown(rc), "bucket", false))
 }
 
@@ -171,12 +178,12 @@ deny contains msg if {
 # 同じ module の versioning でも、指す先が別の Bucket に決まっていれば（index key の違う Bucket の versioning）数えない。
 extra_versioning(rc, t) if {
 	startswith(rc.address, module_prefix(t))
-	not other_bucket(rc, name(t))
+	not other_bucket(rc, idents(t))
 }
 
 extra_versioning(rc, t) if {
 	named(t)
-	object.get(rc.change.after, "bucket", null) == name(t)
+	object.get(rc.change.after, "bucket", null) in idents(t)
 }
 
 versionings(t) := [c.rc |
@@ -197,7 +204,7 @@ deny contains msg if {
 	some t in targets
 	named(t)
 	some v in versionings(t)
-	some problem in versioning_problems(v, name(t))
+	some problem in versioning_problems(v, idents(t))
 	msg := sprintf("[PLAN-SBB-03] %s: %s の%s（state-backend/ADR-0102 決定1・3）", [t.path, v.address, problem])
 }
 
@@ -222,9 +229,9 @@ mfa_absent(v) if {
 	not lib.unknown_value(object.get(after_unknown(v), "mfa", false))
 }
 
-check_failed("bucket", v, state) := sprintf("bucket が state Bucket %s ではありません", [state]) if {
+check_failed("bucket", v, ids) := sprintf("bucket が state Bucket（%v）ではありません", [sort(ids)]) if {
 	not lib.unknown_value(object.get(after_unknown(v), "bucket", false))
-	object.get(v.change.after, "bucket", null) != state
+	not object.get(v.change.after, "bucket", null) in ids
 }
 
 check_failed("configuration", v, _) := "versioning_configuration がちょうど1つではありません" if {

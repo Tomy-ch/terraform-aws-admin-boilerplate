@@ -285,3 +285,13 @@ test_violation_member_instance if {
 	startswith(m, "[PLAN-SBB-01]")
 	contains(m, "module.state_backend_dev.")
 }
+
+# mock の plan では Bucket の id に名前と違う値が入り、versioning の bucket はその id を指す。
+test_pass_versioning_points_to_bucket_id if {
+	rcs := [
+		bucket(object.union(bucket_after, {"id": "mock-id"}), {"id": false}),
+		versioning(object.union(versioning_after, {"bucket": "mock-id"}), {"versioning_configuration": [{"mfa_delete": true}]}),
+	]
+	count(messages(rcs)) == 0
+	said(array.concat(rcs, [lock("module.x.aws_s3_bucket_object_lock_configuration.this", {"bucket": "mock-id"}, {}, ["create"])]), "[PLAN-SBB-02]")
+}
