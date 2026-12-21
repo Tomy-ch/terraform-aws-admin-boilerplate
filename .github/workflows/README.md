@@ -448,8 +448,9 @@ environment `admin-unlock` の下で unlock の role を assume して、workloa
 - **CI のランナーが apply の job か lock を残す job か state の取り込み直しの job で取った lock だけを消す。** apply の job は plan で
   lock を取ってから apply し、lock を残す job は plan で lock を取って止まるので、`Operation` が `OperationTypePlan` と `OperationTypeApply`
   の lock を消す。state の取り込み直しの job は `terraform state rm`（`Operation` は `state-rm`）と `terraform import`（種別の無い
-  operation の `OperationTypeInvalid`）で lock を取るので、その2つも消す。`Who` が `runner@` で始まらない lock と、`Operation` が
-  この4つのどれでもない lock は、古くても ID などを出して失敗する（ADR-0604 決定8）。人の手元の apply の
+  operation の `OperationTypeInvalid`）で lock を取るので、workload root（取り込み直しの入口を置く root）ではその2つも消す。
+  identity root で消すのは `OperationTypePlan` と `OperationTypeApply` だけである。`Who` が `runner@` で始まらない lock と、`Operation`
+  が root ごとのこの集合に無い lock は、古くても ID などを出して失敗する（ADR-0604 決定8）。人の手元の apply の
   lock は、その apply を実行した人が `terraform force-unlock` で外す
 - **版を指定せずに消す。** 版管理の下で delete marker になり、消した lock の版は lifecycle の日数
   （state-backend/ADR-0103）まで残る。ログに消した lock の版 ID と delete marker の版 ID を出すので、
