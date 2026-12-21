@@ -42,6 +42,7 @@ func testDeps(f *fakeAWS, input string, read *[]string) deps {
 		hidden:    hiddenLines(testPassword, testPassword, testPassword, testPassword),
 		now:       func() time.Time { return testNow },
 		sleep:     func(time.Duration) {},
+		awsAs:     spAsAWS(f),
 	}
 }
 
@@ -60,6 +61,7 @@ func Test_entries(t *testing.T) {
 			"stacksets-access":                           {"cloudformation activate-organizations-access"},
 			"stacksets-access-check":                     nil,
 			"stack-instances-check":                      nil,
+			"stack-instance-region-probe":                stackInstanceProbeWrites,
 			"service-access":                             {"organizations enable-aws-service-access"},
 			"service-access-check":                       nil,
 			"ram-sharing":                                {"ram enable-sharing-with-aws-organization"},
@@ -223,6 +225,15 @@ func Test_entries(t *testing.T) {
 		"stack-instances-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return stackInstancesWorld(t, `{"StackSetName":"tabp-break-glass"}`, instance("222222222222", "CURRENT")+","+instance("333333333333", "CURRENT"))
 		}, "", breakGlassInstances},
+		"stack-instance-region-probe": {nil, func(t *testing.T) *fakeAWS {
+			f := probeWorld(t)
+			f.seq = map[string][]awsResult{
+				spRequest("t", "us-east-1"):             {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
+				spRequest("t", testRegion, "us-east-1"): {fail(t, spDenied(typeArnUS)), fail(t, spDenied(typeArnUS))},
+			}
+
+			return f
+		}, "tabp\n", spCreateStackSet},
 		"service-access": {nil, func(t *testing.T) *fakeAWS {
 			f := serviceWorld(t, principals(), principals(serviceAccessPrincipals...))
 			maps.Copy(f.responses, managementWorld("111111111111", "111111111111"))

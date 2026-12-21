@@ -159,6 +159,8 @@ StackSet か stack instance の作成で昇格の apply が失敗したときは
    4. すべてのメンバーアカウントの stack instance が `CURRENT` であることを、`make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で確かめる。残っていれば、原因を見て手順3.3 を繰り返す。role の用意に失敗したアカウントの instance は、失敗ではなく飛ばされた（skipped）として残る
 4. どちらも、昇格の前に CI の plan が作り直しを示さないことを確かめる
 
+管理アカウントの apply-identity の role の、stack instance の操作の文（`ManageMemberRoleStackInstances`・`LimitMemberRoleStackInstanceRegions`）が実際の要求でどの region を通すかは、所有者が `organization_admin` の一時の profile で `make setup-organization-baseline-stack-instance-region-probe PROFILE=<その profile>` を打って確かめる（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定4、ADR-0702 決定27 の認可の実測）。入口は、前提を読んでから作るものと打つ要求を示し、project の名前の入力を受けてから、`g559p` で始まる名前の role 3つと StackSet 1つを作り、存在しない OU を指す `UpdateStackInstances` を regions の3通りで打ち、作ったものを消して読み直す。出力の最後の行が `残り 0` でなければ、出た名前の role と StackSet を同じ profile で消す
+
 ### 3.6 break-glass を試す（毎月）
 
 45日より短い間隔で行い、Identity Center の `organization_admin` の割当を作った後にも1回行う。CIS AWS Foundations Benchmark は、45日使われていない資格情報を無効にするよう求める。試験を忘れていないかは、`make setup-organization-baseline-break-glass-usage-check PROFILE=<管理アカウントの profile>` で確かめる。break-glass の user の最後のサインインか、管理アカウントの break-glass の role の最後の引き受けが45日以上前か、記録が無ければ `❌` を出す（Security Hub の IAM.22 と同じ境界）。メンバーアカウントの role は見ない。

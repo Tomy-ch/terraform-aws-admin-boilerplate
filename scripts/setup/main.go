@@ -20,6 +20,8 @@
 //	stacksets-access       3.5: StackSets の信頼アクセスを有効にする
 //	stacksets-access-check 3.5 の確認
 //	stack-instances-check  3.5 の昇格の後: break-glass の StackSet が在り、project の StackSet がメンバーアカウントのそれぞれに CURRENT の stack instance を持つ（-usecase）
+//	stack-instance-region-probe 認可の実測: 管理アカウントで、使い捨ての role に apply-identity の role の stack instance の文の写しを置き、
+//	                       存在しない OU を指す UpdateStackInstances が regions の通りごとに拒まれるかを確かめ、作ったものを消す
 //	service-access         3.9: サービスの信頼アクセスを有効にする
 //	service-access-check   3.9 の確認
 //	delegated-admin-check  3.9 の昇格の後: サービスの主体のそれぞれで、委任管理者が security のアカウントだけ（-usecase）
@@ -187,7 +189,8 @@
 // -env のアカウントでない資格情報、output-read-check の permission set の role でない資格情報と足りない -deny-profiles、
 // member-email-update・ec2-report・ec2-impact・ec2-defaults-check の対応表に無い env）、2 がそれ以外（引数の誤り、ほかの入口の宣言に無い
 // env や zone の名前、Config を置かない env、入力したメールや連絡先や確認コードの形の誤り、伏せた2回の入力の
-// 不一致、確認の入力の不一致、aws の失敗、読めない応答）。-ids を付けない限り、12桁の数字（アカウント ID）は伏せる。
+// 不一致、確認の入力の不一致、aws の失敗、読めない応答、stack-instance-region-probe が作ったものの消し残り。消し残りは
+// 確認の NG より先に立つ）。-ids を付けない限り、12桁の数字（アカウント ID）は伏せる。
 package main
 
 import (
@@ -224,6 +227,8 @@ type deps struct {
 	gh        ghFunc
 	now       func() time.Time
 	sleep     func(time.Duration)
+	// awsAs は、env の資格情報（引き受けた role の一時の資格情報）で aws を起動する awsFunc を返す。
+	awsAs func(env []string) awsFunc
 }
 
 type options struct {
@@ -265,6 +270,7 @@ type options struct {
 	gh        ghFunc
 	now       func() time.Time
 	sleep     func(time.Duration)
+	awsAs     func(env []string) awsFunc
 }
 
 // entry は、1つの入口。writes はその入口が起動してよい書き込みの操作（"<service> <operation>"）で、確認は空。
@@ -357,6 +363,12 @@ var entries = map[string]entry{
 		usecase: true,
 		run: func(o options, c *client, t *terminal, org organization) error {
 			return checkStackInstances(o, c, t.out, org)
+		},
+	},
+	"stack-instance-region-probe": {
+		writes: stackInstanceProbeWrites,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return probeStackInstanceRegions(o, c, t)
 		},
 	},
 	"service-access": {
@@ -768,7 +780,7 @@ func main() {
 
 	os.Exit(execute(os.Args[1:], os.Stdout, deps{
 		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, writeFile: writeSetupRecord, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
-		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"),
+		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"), awsAs: func(env []string) awsFunc { return hostAWSEnv("aws", env) },
 	}))
 }
 
@@ -866,6 +878,8 @@ func exitCode(err error) int {
 	switch {
 	case err == nil:
 		return 0
+	case xerrors.Is(err, errProbeCleanup):
+		return 2
 	case xerrors.Is(err, errNG), xerrors.Is(err, errPrecondition), xerrors.Is(err, errEmailInUse), xerrors.Is(err, errEmailChangeNeedsUpdate),
 		xerrors.Is(err, errAccountName), xerrors.Is(err, errOUNotFound), xerrors.Is(err, errNoRoot):
 		return 1
@@ -1030,7 +1044,7 @@ func run(args []string, out io.Writer, d deps) error {
 func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	var err error
 
-	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep
+	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep, o.awsAs = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep, d.awsAs
 
 	var org organization
 
