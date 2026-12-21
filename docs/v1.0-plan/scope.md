@@ -286,7 +286,7 @@ v1.0は、管理9・サービス38の計47のユースケースと、サービ�
 | Compute | `lightsail-service` | サービス | PoC・小規模向けの自己完結構成。ECS移行経路を伴う（第4.2節） |
 | Compute | `container-platform` | サービス | 環境ごとのECS Cluster。ECS Execの監査（ログと暗号化）、Container Insights、capacity providerを不変条件として持つ。Compute系のusecaseはCluster ARNを入力で受ける（#94） |
 | Compute | `image-registry` | サービス | 環境ごとのECR。repositoryの設定（不変タグ、push時スキャン、lifecycle、repository policy）を1つの書き手で持つ。registry単位のスキャンの設定は持たない。常駐層（#94、#72） |
-| Observability | `analytics` | サービス | AWSネイティブログの集計。Athena WorkGroup、Glueスキーマ、結果用S3。Log Groupの購読とS3ログの受け口（第9.3節） |
+| Observability | `analytics` | サービス | AWSネイティブログの集計。Athena WorkGroup、Glueスキーマ、結果用S3。Log Groupの購読の宛先とS3ログの受け口（購読そのものはLog Groupを定義するmoduleが置く。第9.3節） |
 | Observability | `ops-notification` | 管理 | 基盤系アラームの届け先。SNS Topic（providerのregionとus-east-1）と、Amazon Q Developer in chat applications（旧AWS Chatbot）のSlackの宛先、通知経路自体の死活。メトリクス途絶の検知はalarmを持つ各moduleが持つ（第9.3節）。`ops-notification`以外のusecaseがTopic ARNを入力で受ける。常駐層（第10.2節） |
 | Governance | `finops` | 管理 | AWS Budgets、Cost Anomaly Detection、通知先との接続。常駐層 |
 | Governance | `deployment-identity` | 管理 | CI/CD用OIDC、IAM Role/Policy、Trust Policy。アカウントごとに CI の role（一覧は `usecases/deployment-identity/README.md` の role の表）を持ち、信頼は environment claim で限定する（ADR-0602 決定13-14）。長期アクセスキーを使わない |
@@ -324,7 +324,7 @@ AWSサービスへの到達はVPC Endpointを使い、NATを要しない（第9.
 - `serverless-api`は業務APIをLambdaに置くため採用しない。
 - `lambda-kicker`は一般提供しない。直接統合できない具体的な連携が現れた場合だけ`aws-bridge-lambda`として第2.2節のゲートを通す。
 - `s3-event-kicker`と`webhook-kicker`の標準経路からLambdaを外す。
-- v0.2の議論で検討した`log-archive`のusecaseは採用しない（アカウントのenvの`log-archive`とは別である）。ログの集約専用のusecaseは置かず、第9.3節のpull / pushの2経路で足りる。
+- v0.2の議論で検討した`log-archive`のusecaseは採用しない（アカウントのenvの`log-archive`とは別である）。ログの集約専用のusecaseは置かず、第9.3節の2経路（Log Groupの購読と、S3の出力先の差し替え）で足りる。
 - SQS FIFOによる順序保証の変種は採用しない。
 - DR（クロスリージョンのバックアップ複製、マルチリージョン構成）はv1.0の対象外とする。`backup-restore`は同一リージョン内の保持・復元を対象とする。
 - 業務フローを持つStep Functions、API GatewayのVTLによる業務変換は、業務ロジックをインフラが所有する形になるため採用しない（第2節）。
@@ -408,10 +408,9 @@ AWS Backup、Glue Catalogは独立したusecaseにせず、関係するusecase�
 
 **ログの所有:** 各usecaseが自分のLog Group（S3にしか出せないログ種別はBucket）を所有し、所在を出力契約に含める。
 
-- CloudWatchに出せるログ（ECS、RDS、API Gateway、VPC Flow Logs、WAF、CloudFront標準ログv2）は、消費者側がSubscription Filterで購読する（pull）。usecaseは消費者の存在を知らない。
-- S3にしか出せないログ（ALB）は、出力先Bucketを入力で差し替え可能にする（push）。既定は自己所有。S3サーバーアクセスログはS3ではなくCloudWatch Logsへ配送する（pull）。
+- CloudWatchに出せるログ（ECS、RDS、API Gateway、VPC Flow Logs、WAF、CloudFront標準ログv2）のLog GroupにSubscription Filterを設ける場合は、そのLog Groupを定義するmoduleにFilterを置き、同じmoduleのLog Groupを参照する（ADR-0102 決定18、layerの検査の`LY301`）。ログを受け取る側（宛先）とFilterを定義する側は分かれる。cloudwatch/dualモードでの購読の枠の配分と、用途ごとの入力の契約は第12節の残る判断とする。
+- S3にしか出せないログ（ALB）は、出力先Bucketを入力で差し替え可能にする（push）。既定は自己所有。S3サーバーアクセスログはS3ではなくCloudWatch Logsへ配送し、上のLog Groupの経路に載せる。
 - 出力先の変更は置き換えではなく追加とし、CloudWatchの障害通知経路を壊さない。
-- Subscription Filterは1 Log Groupあたり2つまで。cloudwatch/dualモードでの配分方針を定める。
 
 **analytics:** AWSネイティブのログ（ALB、CloudFront、S3アクセスログ、VPC Flow Logs）の集計に限定する。アプリログの分析は送り先backend（obp）の責務とする。CloudWatch LogsをAthenaから直接引くconnectorは、実体がLambdaのため採用しない。LokiはS3に独自形式で保存するため、analyticsとobpで保存先は共有しない。
 
@@ -586,7 +585,7 @@ moduleのIssueは適用経路を持たないため、完了条件を別に置く
 | 非公開配信の接続契約 | `private-media`の実装前 | 秘密鍵の保管先と取得権限、Key Groupのローテーション手順、即時失効機構（KeyValueStoreの拒否リスト）を提供するか |
 | Deployment Strategy | 対応Computeの実装前 | Rolling/Blue-Greenの対象、トラフィック切替、rollbackトリガー |
 | Collectorの配置 | 観測の実装時 | devでの実測コストで決定 |
-| Subscription Filterの配分 | cloudwatch/dualモードの実装時 | 1 Log Groupあたり2枠の用途割り当て |
+| Subscription Filterの配分 | cloudwatch/dualモードの実装時 | 1 Log Groupあたりの購読の上限（CloudWatch Logsの公式のquota）の確かめ、用途の割り当て、用途ごとの入力の契約（許すログ・宛先・権限と、その検査） |
 | Glue Catalogの所有者 | `analytics`/`business-analytics`の実装前 | 共有時の所有者 |
 | 条件付き候補 | 具体的な連携要件の発生時 | `aws-bridge-lambda`のみ。ネイティブ統合で解けない具体的な連携が現れた場合に、第2.2節のゲートを通して採用する |
 | outbox dead行の検知経路 | `outbox-delivery`の実装前 | GBpでのdeadの表現はDB行・OTel counter・Warnログの3つで、AWSネイティブのシグナルは無い。counter経由は`otel`モードでCloudWatchに届かず、3モード共通で成立するのはstdoutログのmetric filterだけ（ログ文言への依存）。どちらを採るか、または`otel`モードでのアプリ系アラートをGrafana Alertingへ寄せるか |
