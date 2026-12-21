@@ -372,7 +372,7 @@ resource_forbidden(a) if regex.match(`^([^:]*[*?][^:]*:|\*$)`, a)
 # --- SCI-07: 役割ごとの boundary が、同じ instance の本リポジトリの3つの Bucket・2本の鍵と CI の role・policy の操作、
 # boundary の解除と統制の変更を拒む（決定5） ---
 
-deny_all_resources(r) := {x |
+refused_all_resources(r) := {x |
 	some s in lib.statements(r.body)
 	s.Effect == "Deny"
 	actions(s) == {"*"}
@@ -382,7 +382,7 @@ deny_all_resources(r) := {x |
 
 # boundary の Deny が名指す本リポジトリの Bucket（<project>-<env>-<種別>-<account>-<region>-an*）の account と region。
 own_homes(b) := {[m[1], m[2]] |
-	some x in deny_all_resources(b.r)
+	some x in refused_all_resources(b.r)
 	m := regex.find_all_string_submatch_n(sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-(?:tfstate|tfplan|tfapply)-([0-9]{12})-([a-z0-9-]+)-an\*$`, [re_escape(b.n.project), re_escape(b.n.env)]), x, 1)[0]
 }
 
@@ -392,7 +392,7 @@ own_home(b) := {"account": h[0], "region": h[1]} if {
 	some h in hs
 }
 
-required_deny(b) := {
+required_refusals(b) := {
 	"state Bucket": sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-tfstate-%s-%s-an\*$`, [re_escape(b.n.project), re_escape(b.n.env), h.account, re_escape(h.region)]),
 	"plan の出力の Bucket": sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-tfplan-%s-%s-an\*$`, [re_escape(b.n.project), re_escape(b.n.env), h.account, re_escape(h.region)]),
 	"apply の出力の Bucket": sprintf(`^arn:aws[a-z-]*:s3:::%s-%s-tfapply-%s-%s-an\*$`, [re_escape(b.n.project), re_escape(b.n.env), h.account, re_escape(h.region)]),
@@ -408,8 +408,8 @@ deny contains msg if {
 
 deny contains msg if {
 	some b in boundaries
-	some k, pattern in required_deny(b)
-	count({x | some x in deny_all_resources(b.r); regex.match(pattern, x)}) == 0
+	some k, pattern in required_refusals(b)
+	count({x | some x in refused_all_resources(b.r); regex.match(pattern, x)}) == 0
 	msg := sprintf("[PLAN-SCI-07] %s: %s に、同じ instance の本リポジトリの %s を拒む条件なしの Deny（Action \"*\"）がありません", [b.r.document.path, b.r.document.address, k])
 }
 
@@ -418,15 +418,15 @@ deny contains msg if {
 deny contains msg if {
 	some b in boundaries
 	h := own_home(b)
-	count({x | some x in deny_all_resources(b.r); regex.match(sprintf(`^arn:aws[a-z-]*:kms:%s:%s:key/[0-9a-f-]+$`, [re_escape(h.region), h.account]), x)}) < 2
+	count({x | some x in refused_all_resources(b.r); regex.match(sprintf(`^arn:aws[a-z-]*:kms:%s:%s:key/[0-9a-f-]+$`, [re_escape(h.region), h.account]), x)}) < 2
 	msg := sprintf("[PLAN-SCI-07] %s: %s の条件なしの Deny（Action \"*\"）に、本リポジトリの state の鍵と出力の鍵の ARN がありません", [b.r.document.path, b.r.document.address])
 }
 
-required_deny_actions := {"iam:deleterolepermissionsboundary", "organizations:*", "sts:assumeroot"}
+required_refused_actions := {"iam:deleterolepermissionsboundary", "organizations:*", "sts:assumeroot"}
 
 deny contains msg if {
 	some b in boundaries
-	some a in required_deny_actions
+	some a in required_refused_actions
 	count([s |
 		some s in lib.statements(b.r.body)
 		s.Effect == "Deny"
