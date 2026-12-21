@@ -1,0 +1,5 @@
+-- modules/a/main.tf --
+-- modules/a/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 02.0.0"
+}

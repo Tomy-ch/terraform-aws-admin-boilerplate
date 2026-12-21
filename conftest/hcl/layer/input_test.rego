@@ -51,7 +51,11 @@ denies_raw(doc, listed, d, parsed, counts) := result if {
 		with data.hcl_parsed_files as parsed
 		with data.hcl_block_counts as counts
 		with data.layer_schema as fixture_schema
+		with data.terraform_pin as fixture_pin
 }
+
+# fixture_pin は、fixture のどの下限とも違う Terraform の pin。
+fixture_pin := "9.9.9"
 
 denies_with(doc, listed, d) := denies_raw(doc, listed, d, parsed_of(doc), counts_of(doc))
 
@@ -171,7 +175,7 @@ test_LY001_deny_parent_types_as_string if {
 
 test_LY002_deny_files_list_missing if {
 	doc := fx("ok_module")
-	msgs := deny with input as doc with data.layer_decl as fixture_decl with data.layer_schema as fixture_schema
+	msgs := deny with input as doc with data.layer_decl as fixture_decl with data.layer_schema as fixture_schema with data.terraform_pin as fixture_pin
 		with data.hcl_parsed_files as parsed_of(doc) with data.hcl_block_counts as counts_of(doc)
 	some m in with_id(msgs, "LY002")
 	contains(m, "modules/m/main.tf は独立の走査の一覧にありません")
@@ -238,7 +242,7 @@ test_LY004_deny_not_object if {
 
 test_LY004_deny_missing_independent_counts if {
 	doc := fx("ok_module")
-	all := deny with input as doc with data.layer_decl as fixture_decl with data.layer_files as ["modules/m/main.tf"] with data.layer_schema as fixture_schema
+	all := deny with input as doc with data.layer_decl as fixture_decl with data.layer_files as ["modules/m/main.tf"] with data.layer_schema as fixture_schema with data.terraform_pin as fixture_pin
 	msgs := with_id(all, "LY004")
 	count(msgs) == 2
 	some m1 in msgs
@@ -524,6 +528,26 @@ fixture_cases := {
 	"LY401_deny_macie_other_usecase",
 	"LY401_deny_other_usecase",
 	"LY401_deny_usecase_name_prefix",
+	"LY501_allow_equal",
+	"LY501_allow_test_run_module",
+	"LY501_deny_lower_without_upper",
+	"LY502_allow_callee_dir_absent",
+	"LY502_deny_attribute_outside_terraform_block",
+	"LY502_deny_both_missing",
+	"LY502_deny_duplicate_in_caller",
+	"LY502_deny_not_string",
+	"LY502_deny_upper_leading_zero",
+	"LY501_allow_higher",
+	"LY501_deny_lower",
+	"LY502_deny_duplicate",
+	"LY502_deny_duplicate_same_value",
+	"LY502_deny_caller_with_unresolved_target",
+	"LY502_deny_leading_zero",
+	"LY502_deny_missing",
+	"LY502_deny_two_lower_bounds",
+	"LY502_deny_unreadable",
+	"LY503_allow_not_pin",
+	"LY503_deny_pin",
 	"ok_module",
 	"refs_shapes",
 	"tree_attachment_module_ref",
