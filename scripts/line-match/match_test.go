@@ -237,6 +237,13 @@ func Test_matchPush(t *testing.T) {
 					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
 				addEvidence(t, f, 8, func(e *Evidence) { e.BaseRef = " " })
 			}, catEvidenceBroken},
+			"照合の最後に選び直すと、同じ時刻の run が加わって1つに絞れない": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				first := f.bodies[runsURL()]
+				second := mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-20T00:00:00Z", "success")}})
+				f.after = map[string][]string{runsURL(): {first, second}}
+				addEvidence(t, f, 8, nil)
+			}, catRunAmbiguous},
 			"最新の success の証拠の線が - で始まり、古い success がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
 					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
@@ -399,6 +406,28 @@ func Test_matchPush(t *testing.T) {
 			}, catRunReread},
 			"push の commit を読めない": {func(_ *testing.T, f *fakeGetter, _ *matchInput) { delete(f.bodies, base+"/git/commits/"+shaM) }, catAPIError},
 			"差分を読めない":             {func(_ *testing.T, f *fakeGetter, _ *matchInput) { delete(f.bodies, compareURL()) }, catAPIError},
+		}
+		// 古い正常な run 7 と、最新の success の run 8 を並べ、run 8 の証拠の1欄だけを壊す。どの欄でも run 8 を外して
+		// run 7 へ戻らず、不整合として止まる。
+		staleMods := map[string]func(e *Evidence){
+			"PR が負":                  func(e *Evidence) { e.PR = -1 },
+			"PR が 0":                 func(e *Evidence) { e.PR = 0 },
+			"リポジトリだけが違う":             func(e *Evidence) { e.Repository = "x/y" },
+			"線だけが違う":                 func(e *Evidence) { e.BaseRef = "release/v0" },
+			"別の PR を名指し、版が違う":        func(e *Evidence) { e.PR, e.Version = 6, 2 },
+			"別の PR を名指し、attempt が違う": func(e *Evidence) { e.PR, e.RunAttempt = 6, 2 },
+			"別の PR を名指し、head が違う":    func(e *Evidence) { e.PR, e.HeadSHA = 6, shaM },
+			"別の PR を名指し、run が違う":     func(e *Evidence) { e.PR, e.RunID = 6, 7 },
+		}
+		for name, mod := range staleMods {
+			cases["最新の success の証拠が壊れ、古い success がある: "+name] = struct {
+				mod  func(t *testing.T, f *fakeGetter, i *matchInput)
+				want string
+			}{func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, mod)
+			}, catEvidenceBroken}
 		}
 		evidenceMods := map[string]func(e *Evidence){
 			"版":         func(e *Evidence) { e.Version = 2 },
@@ -564,6 +593,7 @@ func Test_attributable(t *testing.T) {
 		"attempt": func(e *Evidence) { e.RunAttempt = 2 },
 		"head":    func(e *Evidence) { e.HeadSHA = shaM },
 		"PR":      func(e *Evidence) { e.PR = 0 },
+		"PR が負":   func(e *Evidence) { e.PR = -1 },
 	} {
 		e := goodEvidence()
 		mod(&e)

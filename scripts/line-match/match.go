@@ -298,6 +298,8 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 
 	again, err := pickGateRun(a, head, pr, cache)
 	switch {
+	case xerrors.Is(err, errAmbiguous):
+		return fail(catRunAmbiguous, "照合の最後に選び直すと1つに絞れません: %v", err)
 	case err != nil:
 		return fail(catRunReread, "照合の最後に run を選び直せません: %v", err)
 	case again.run.ID != run.ID || again.run.RunAttempt != run.RunAttempt:
