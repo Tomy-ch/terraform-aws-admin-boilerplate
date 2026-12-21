@@ -7,7 +7,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -32,7 +31,7 @@ const (
 )
 
 var (
-	spName  = "g559p" + strconv.FormatInt(testNow.Unix(), 10)
+	spName  = probeName(testNow)
 	spOU    = probeOU(spRoot, testNow)
 	spRoles = []string{"d0", "a", "c", "t"}
 )
@@ -103,11 +102,7 @@ func spCleanup() []string {
 	out := []string{"cloudformation delete-stack-set --stack-set-name " + spName}
 
 	for _, r := range spRoles {
-		if spPolicy(r) != "" {
-			out = append(out, "iam delete-role-policy --role-name "+spName+"-"+r+" --policy-name g559p-probe")
-		}
-
-		out = append(out, "iam delete-role --role-name "+spName+"-"+r)
+		out = append(out, "iam delete-role-policy --role-name "+spName+"-"+r+" --policy-name g559p-probe", "iam delete-role --role-name "+spName+"-"+r)
 	}
 
 	return out
@@ -248,7 +243,7 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errNG)
 		assert.Equal(t, 1, exitCode(err))
-		assert.Contains(t, out, "❌ T（本番の文の写し）・us-east-1 だけ: 通過（ValidationError）。期待は拒否（resource の型 type）")
+		assert.Contains(t, out, "❌ T（本番の文の写し）・us-east-1 だけ: 通過（ValidationError: OU does not exist）。期待は拒否（resource の型 type）")
 		assert.Equal(t, spCleanup(), spTail(f, len(spCleanup())))
 	})
 
@@ -313,7 +308,7 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ T（本番の文の写し）・us-east-1 だけ: 判定不能（打ち直しで 通過（ValidationError） に変わりました（IAM の反映の遅れの疑い））")
+		assert.Contains(t, out, "❌ T（本番の文の写し）・us-east-1 だけ: 判定不能（打ち直しで 通過（ValidationError: OU does not exist） に変わりました（IAM の反映の遅れの疑い））")
 	})
 
 	t.Run("T の拒否の resource が打ち直しで変われば、判定不能として NG", func(t *testing.T) {
@@ -396,6 +391,7 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		assert.Equal(t, []string{
 			spCreateStackSet, spCreateRole("d0"), spCreateRole("a"), spPutPolicy("a"),
 			"cloudformation delete-stack-set --stack-set-name " + spName,
+			"iam delete-role-policy --role-name " + spName + "-d0 --policy-name g559p-probe",
 			"iam delete-role --role-name " + spName + "-d0",
 			"iam delete-role-policy --role-name " + spName + "-a --policy-name g559p-probe",
 			"iam delete-role --role-name " + spName + "-a",
@@ -594,12 +590,12 @@ func Test_classify(t *testing.T) {
 			result{outcome: denied, detail: "AccessDenied", resource: "arn:aws:cloudformation::111111111111:stackset-target/g559p1:abc/<root>"}},
 		"resource の無い拒否は判定不能": {fail(t, "An error occurred (AccessDeniedException) when calling the UpdateStackInstances operation: no"),
 			result{outcome: undetermined, detail: "AccessDeniedException。拒否の resource を読めません"}},
-		"ValidationError は通過": {fail(t, spValidation), result{outcome: passed, detail: "ValidationError"}},
+		"ValidationError は通過で、理由の文を添える": {fail(t, spValidation), result{outcome: passed, detail: "ValidationError: OU does not exist"}},
 		"StackInstanceNotFoundException は通過": {fail(t, "An error occurred (StackInstanceNotFoundException) when calling the UpdateStackInstances operation: y"),
-			result{outcome: passed, detail: "StackInstanceNotFoundException"}},
+			result{outcome: passed, detail: "StackInstanceNotFoundException: y"}},
 		"別の操作の error code は判定不能": {fail(t, "An error occurred (ValidationError) when calling the AssumeRole operation: y"),
 			result{outcome: undetermined, detail: "UpdateStackInstances の error code を読めません"}},
-		"知らない error code は判定不能":   {fail(t, "An error occurred (Throttling) when calling the UpdateStackInstances operation: y"), result{outcome: undetermined, detail: "Throttling"}},
+		"知らない error code は判定不能":   {fail(t, "An error occurred (Throttling) when calling the UpdateStackInstances operation: y"), result{outcome: undetermined, detail: "Throttling: y"}},
 		"error code の無い失敗は判定不能":   {fail(t, "Could not connect to the endpoint URL"), result{outcome: undetermined, detail: "UpdateStackInstances の error code を読めません"}},
 		"受理は通過で、OperationId を控える": {ok(`{"OperationId":"op-1"}`), result{outcome: passed, detail: "受理", opID: "op-1"}},
 		"受理の応答が JSON でなければ判定不能":   {ok(`x`), result{outcome: undetermined, detail: "受理の応答に OperationId がありません"}},
@@ -1024,17 +1020,41 @@ func Test_probe_wait(t *testing.T) {
 func Test_probe_run(t *testing.T) {
 	t.Parallel()
 
-	t.Run("StackSet の作成が失敗しても片付けの対象に控え、role は作らない", func(t *testing.T) {
+	t.Run("AWS が StackSet の作成を拒めば、片付けの対象から外し、role は作らない", func(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.responses[spCreateStackSet] = fail(t, "An error occurred (AccessDenied) when calling the CreateStackSet operation: x")
+		f.responses[spCreateStackSet] = fail(t, "An error occurred (NameAlreadyExistsException) when calling the CreateStackSet operation: x")
+
+		p, _ := spProbe(f)
+		require.ErrorIs(t, p.run(spPrincipal, spUserID), errAWSFailed)
+		assert.False(t, p.stackSet)
+		assert.False(t, p.uncertain)
+		assert.Empty(t, p.created)
+		assert.Equal(t, []string{spCreateStackSet}, f.writes())
+	})
+
+	t.Run("StackSet の作成の応答を受け取れなければ、片付けの対象に残し、作られたかが分からないとする", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses[spCreateStackSet] = fail(t, "Read timeout on endpoint URL")
 
 		p, _ := spProbe(f)
 		require.ErrorIs(t, p.run(spPrincipal, spUserID), errAWSFailed)
 		assert.True(t, p.stackSet)
-		assert.Empty(t, p.created)
-		assert.Equal(t, []string{spCreateStackSet}, f.writes())
+		assert.True(t, p.uncertain)
+	})
+
+	t.Run("AWS が role の作成を拒めば、その role を片付けの対象から外す", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses[spCreateRole("a")] = fail(t, "An error occurred (EntityAlreadyExists) when calling the CreateRole operation: x")
+
+		p, _ := spProbe(f)
+		require.ErrorIs(t, p.run(spPrincipal, spUserID), errAWSFailed)
+		assert.Equal(t, []probeRole{{suffix: "d0"}}, p.created)
 	})
 }
 
@@ -1150,7 +1170,7 @@ func Test_probe_verdict(t *testing.T) {
 
 		p, out := spProbe(probeWorld(t))
 
-		require.NoError(t, p.verdict([][]result{{d, d, d}, {v, v, v}, {v, d, d}, {v, d, d}}))
+		require.NoError(t, p.verdict([][]result{{d, d, d}, {v, v, v}, {v, d, d}, {v, d, d}}, nil))
 		assert.Equal(t, 12, strings.Count(out.String(), "✅"))
 		assert.Contains(t, out.String(), "✅ T（本番の文の写し）・両方: 拒否（AccessDenied）、resource の型 type（"+typeArnUS+"）。期待は拒否（resource の型 type）")
 	})
@@ -1161,7 +1181,7 @@ func Test_probe_verdict(t *testing.T) {
 		p, _ := spProbe(probeWorld(t))
 		s := result{outcome: denied, detail: "AccessDenied", resource: "arn:aws:cloudformation:r:1:stackset/g:*"}
 
-		require.NoError(t, p.verdict([][]result{{s, s, s}, {v, v, v}, {v, d, d}, {v, d, d}}))
+		require.NoError(t, p.verdict([][]result{{s, s, s}, {v, v, v}, {v, d, d}, {v, d, d}}, nil))
 	})
 
 	t.Run("T の判定不能は NG", func(t *testing.T) {
@@ -1169,7 +1189,7 @@ func Test_probe_verdict(t *testing.T) {
 
 		p, _ := spProbe(probeWorld(t))
 
-		require.ErrorIs(t, p.verdict([][]result{{d, d, d}, {v, v, v}, {v, d, d}, {v, {outcome: undetermined, detail: "Throttling"}, d}}), errNG)
+		require.ErrorIs(t, p.verdict([][]result{{d, d, d}, {v, v, v}, {v, d, d}, {v, {outcome: undetermined, detail: "Throttling"}, d}}, nil), errNG)
 	})
 
 	t.Run("打たなかった role は、それぞれ NG の行に出す", func(t *testing.T) {
@@ -1177,8 +1197,29 @@ func Test_probe_verdict(t *testing.T) {
 
 		p, out := spProbe(probeWorld(t))
 
-		require.ErrorIs(t, p.verdict([][]result{{v, d, d}}), errNG)
-		assert.Equal(t, 3, strings.Count(out.String(), "は打っていません"))
+		require.ErrorIs(t, p.verdict([][]result{{v, d, d}}, nil), errNG)
+		assert.Equal(t, 3, strings.Count(out.String(), "対照（D0・A）が期待と違うので、"))
+	})
+
+	t.Run("途中で止まれば、止まった role と、後の打たなかった role を NG の行に出す", func(t *testing.T) {
+		t.Parallel()
+
+		p, out := spProbe(probeWorld(t))
+
+		require.ErrorIs(t, p.verdict([][]result{{d, d, d}, {v}}, errAWSResponse), errNG)
+		assert.Equal(t, 4, strings.Count(out.String(), "✅"))
+		assert.Contains(t, out.String(), "❌ A（条件なしで許す） は途中で止まりました")
+		assert.Equal(t, 2, strings.Count(out.String(), "途中で止まったので、"))
+	})
+
+	t.Run("最初の role で止まれば、その role は途中で止まった行だけを出す", func(t *testing.T) {
+		t.Parallel()
+
+		p, out := spProbe(probeWorld(t))
+
+		require.ErrorIs(t, p.verdict([][]result{nil}, errAWSResponse), errNG)
+		assert.Contains(t, out.String(), "❌ D0（権限なし） は途中で止まりました")
+		assert.Equal(t, 3, strings.Count(out.String(), "途中で止まったので、"))
 	})
 }
 
@@ -1276,9 +1317,137 @@ func Test_probe_waitIdle(t *testing.T) {
 		t.Parallel()
 
 		f := probeWorld(t)
-		f.responses["cloudformation list-stack-set-operations --stack-set-name "+spName] = ok(`null`)
+		f.responses["cloudformation list-stack-set-operations --stack-set-name "+spName] = ok(`x`)
 
 		p, _ := spProbe(f)
 		require.ErrorIs(t, p.waitIdle(), errAWSResponse)
+	})
+}
+
+func Test_probeName(t *testing.T) {
+	t.Parallel()
+
+	t.Run("同じ秒でもナノ秒が違えば別の名前にする", func(t *testing.T) {
+		t.Parallel()
+
+		a := probeName(time.Unix(1, 0))
+		b := probeName(time.Unix(1, 1))
+		assert.NotEqual(t, a, b)
+		assert.Regexp(t, `^g559p[a-z0-9]+$`, a)
+	})
+}
+
+func Test_errorMessage(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ in, want string }{
+		"操作の名前の後の文を、ID を伏せて返す": {"An error occurred (ValidationError) when calling the X operation: OU ou-ab12-12345678 r-ab12\nmore", "OU <ou> <root>"},
+		"形の違う文は空":              {"unexpected", ""},
+		"長ければ切る":               {"An error occurred (E) when calling the X operation: " + strings.Repeat("あ", maxMessage+1), strings.Repeat("あ", maxMessage) + "…"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, errorMessage(tc.in))
+		})
+	}
+}
+
+func Test_probe_settle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("error code の在る応答は作られないとし、無ければ作られたかが分からないとする", func(t *testing.T) {
+		t.Parallel()
+
+		p, _ := spProbe(probeWorld(t))
+		assert.False(t, p.settle(awsResult{stderr: "An error occurred (EntityAlreadyExists) when calling the CreateRole operation: x"}, "CreateRole"))
+		assert.False(t, p.uncertain)
+
+		assert.True(t, p.settle(awsResult{stderr: "Read timeout"}, "CreateRole"))
+		assert.True(t, p.uncertain)
+	})
+}
+
+func Test_probe_ownLeftovers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("この起動の名前の role と StackSet だけを返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["iam list-roles"] = ok(`{"Roles":[{"RoleName":"` + spName + `-t"},{"RoleName":"g559pother-t"}]}`)
+		f.responses["cloudformation list-stack-sets --status ACTIVE"] = ok(`{"Summaries":[{"StackSetName":"` + spName + `"},{"StackSetName":"g559pother"}]}`)
+
+		p, _ := spProbe(f)
+		names, err := p.ownLeftovers()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"role " + spName + "-t", "StackSet " + spName}, names)
+	})
+}
+
+func Test_probe_deleteRole(t *testing.T) {
+	t.Parallel()
+
+	t.Run("inline policy が無くても role を消し、前の失敗の記録を消す", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["iam delete-role-policy --role-name "+spName+"-d0 --policy-name g559p-probe"] =
+			fail(t, "An error occurred (NoSuchEntity) when calling the DeleteRolePolicy operation: x")
+
+		p, _ := spProbe(f)
+		failed := map[string]error{"role " + spName + "-d0": errAWSFailed}
+		p.deleteRole(spName+"-d0", failed)
+		assert.Empty(t, failed)
+		assert.Contains(t, f.writes(), "iam delete-role --role-name "+spName+"-d0")
+	})
+
+	t.Run("inline policy を消せなければ、role を消さずに失敗を残す", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["iam delete-role-policy --role-name "+spName+"-a --policy-name g559p-probe"] =
+			fail(t, "An error occurred (AccessDenied) when calling the DeleteRolePolicy operation: x")
+
+		p, _ := spProbe(f)
+		failed := map[string]error{}
+		p.deleteRole(spName+"-a", failed)
+		require.ErrorIs(t, failed["role "+spName+"-a"], errAWSFailed)
+		assert.NotContains(t, f.writes(), "iam delete-role --role-name "+spName+"-a")
+	})
+}
+
+func Test_probe_deleteStackSet(t *testing.T) {
+	t.Parallel()
+
+	t.Run("削除が失敗すれば失敗を残す", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses["cloudformation delete-stack-set --stack-set-name "+spName] = fail(t, "An error occurred (OperationInProgressException) when calling the DeleteStackSet operation: x")
+
+		p, _ := spProbe(f)
+		failed := map[string]error{}
+		p.deleteStackSet(failed)
+		require.ErrorIs(t, failed["StackSet "+spName], errAWSFailed)
+	})
+}
+
+func Test_probe_remove(t *testing.T) {
+	t.Parallel()
+
+	t.Run("既に無いの code は、その操作のものだけを成功とみなす", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		key := "iam delete-role --role-name " + spName + "-d0"
+		f.seq = map[string][]awsResult{key: {
+			fail(t, "An error occurred (NoSuchEntity) when calling the DeleteRole operation: x"),
+			fail(t, "An error occurred (NoSuchEntity) when calling the GetRole operation: x"),
+		}}
+
+		p, _ := spProbe(f)
+		require.NoError(t, p.remove("DeleteRole", "iam", "delete-role", "--role-name", spName+"-d0"))
+		require.ErrorIs(t, p.remove("DeleteRole", "iam", "delete-role", "--role-name", spName+"-d0"), errAWSFailed)
 	})
 }

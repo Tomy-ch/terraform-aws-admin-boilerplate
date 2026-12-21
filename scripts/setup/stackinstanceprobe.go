@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +39,7 @@ const (
 	operationPoll  = 5 * time.Second
 	cleanupTries   = 6
 	cleanupPoll    = 10 * time.Second
+	maxMessage     = 160
 )
 
 var (
@@ -121,6 +124,8 @@ type probe struct {
 	ou        string
 	sigs      chan os.Signal
 	stackSet  bool
+	// uncertain は、作成の要求の応答を受け取れず、作られたかが分からない資源があること。
+	uncertain bool
 	roles     []probeRole
 	created   []probeRole
 }
@@ -194,6 +199,11 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
+// probeName は、起動ごとの名前。同じ秒に起動した別の起動とも重ならないよう、ナノ秒まで使う。
+func probeName(now time.Time) string {
+	return probePrefix + strconv.FormatInt(now.UnixNano(), 36)
+}
+
 func probeOU(rootID string, now time.Time) string {
 	return fmt.Sprintf("ou-%s-559%07d", strings.TrimPrefix(rootID, "r-"), now.Unix()%10_000_000)
 }
@@ -254,10 +264,26 @@ func classify(r awsResult) (result, error) {
 
 		return result{outcome: denied, detail: code, resource: maskProbeIDs(rm[1])}, nil
 	case slices.Contains(passCodes, code):
-		return result{outcome: passed, detail: code}, nil
+		return result{outcome: passed, detail: code + ": " + errorMessage(r.stderr)}, nil
 	default:
-		return result{outcome: undetermined, detail: code}, nil
+		return result{outcome: undetermined, detail: code + ": " + errorMessage(r.stderr)}, nil
 	}
+}
+
+// errorMessage は、aws の失敗の1行目の、操作の名前の後の文（ID を伏せ、長ければ切る）。人が通過の理由を読むために出す。
+func errorMessage(stderr string) string {
+	line, _, _ := strings.Cut(stderr, "\n")
+	_, msg, found := strings.Cut(line, " operation: ")
+	if !found {
+		return ""
+	}
+
+	r := []rune(maskProbeIDs(msg))
+	if len(r) > maxMessage {
+		return string(r[:maxMessage]) + "…"
+	}
+
+	return string(r)
 }
 
 func operationID(stdout []byte) string {
@@ -293,7 +319,7 @@ func probeStackInstanceRegions(o options, c *client, t *terminal) (err error) {
 		}
 	}()
 
-	p := &probe{o: o, c: c, w: t.out, name: fmt.Sprintf("%s%d", probePrefix, o.now().Unix())}
+	p := &probe{o: o, c: c, w: t.out, name: probeName(o.now())}
 
 	principal, userID, err := p.preconditions()
 	if err != nil {
@@ -488,12 +514,15 @@ func (p *probe) wait(d time.Duration) error {
 	return p.interrupted()
 }
 
-// run は、作る資源を作成の要求の前に控える。応答を受け取る前に止まっても、片付けが消しに行く。
+// run は、作る資源を作成の要求の前に控える。応答を受け取る前に止まっても、片付けが消しに行く。AWS が作成を拒んだ
+// （error code の在る応答の）資源は控えから外す。同じ名前の別の資源を消さないためである。
 func (p *probe) run(principal, userID string) error {
 	p.stackSet = true
 
-	if err := p.c.write("cloudformation", "create-stack-set", "--stack-set-name", p.name, "--template-body", probeTemplate,
+	if r, err := p.c.call("", "cloudformation", "create-stack-set", "--stack-set-name", p.name, "--template-body", probeTemplate,
 		"--permission-model", "SERVICE_MANAGED", "--auto-deployment", "Enabled=false", "--capabilities", "CAPABILITY_IAM"); err != nil {
+		p.stackSet = p.settle(r, "CreateStackSet")
+
 		return err
 	}
 
@@ -506,42 +535,68 @@ func (p *probe) run(principal, userID string) error {
 
 		p.created = append(p.created, probeRole{suffix: r.suffix, policy: r.policy})
 
-		if err := p.c.write("iam", "create-role", "--role-name", p.roleName(r), "--path", probePath, "--assume-role-policy-document", trust); err != nil {
+		if res, err := p.c.call("", "iam", "create-role", "--role-name", p.roleName(r), "--path", probePath, "--assume-role-policy-document", trust); err != nil {
+			if !p.settle(res, "CreateRole") {
+				p.created = p.created[:len(p.created)-1]
+			}
+
 			return err
 		}
 
 		if r.policy != "" {
-			if err := p.c.write("iam", "put-role-policy", "--role-name", p.roleName(r), "--policy-name", probePolicyName, "--policy-document", r.policy); err != nil {
+			if res, err := p.c.call("", "iam", "put-role-policy", "--role-name", p.roleName(r), "--policy-name", probePolicyName, "--policy-document", r.policy); err != nil {
+				p.settle(res, "PutRolePolicy")
+
 				return err
 			}
 		}
 	}
 
-	var results [][]result
+	var (
+		results [][]result
+		stop    error
+	)
 
 	for _, r := range p.roles {
 		as, err := p.assume(r)
 		if err != nil {
-			return err
+			results = append(results, nil)
+			stop = err
+
+			break
 		}
 
 		res, err := p.requests(as, r)
-		if err != nil {
-			return err
-		}
-
 		results = append(results, res)
+
+		if err != nil {
+			stop = err
+
+			break
+		}
 
 		if r.control && !slices.Equal(outcomes(res), r.want) {
 			break
 		}
 	}
 
-	if err := p.interrupted(); err != nil {
-		return err
+	if stop == nil {
+		stop = p.interrupted()
 	}
 
-	return p.verdict(results)
+	return xerrors.Join(stop, p.verdict(results, stop))
+}
+
+// settle は、作成の要求の失敗の応答から、資源が作られうるかを返す。error code の在る応答は AWS が拒んだもので、作られない。
+// 応答の無い失敗は作られたかが分からないので、片付けで待って読み直す。
+func (p *probe) settle(r awsResult, operation string) bool {
+	if errorCode(r.stderr, operation) != "" {
+		return false
+	}
+
+	p.uncertain = true
+
+	return true
 }
 
 func outcomes(res []result) []outcome {
@@ -623,35 +678,35 @@ func (p *probe) request(as *client, rc regionCase) (result, error) {
 	return res, nil
 }
 
-// requests は、A と C・T の拒否を、IAM の反映の遅れと分けるために打ち直す。
+// requests は、A と C・T の拒否を、IAM の反映の遅れと分けるために打ち直す。途中で止まれば、それまでの結果も返す。
 func (p *probe) requests(as *client, r probeRole) ([]result, error) {
 	var out []result
 
 	for _, rc := range regionCases(p.o.region) {
 		res, err := p.request(as, rc)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 
 		switch {
 		case r.suffix == "a":
 			for i := 1; i < allowTries && res.outcome == denied; i++ {
 				if err := p.wait(allowInterval); err != nil {
-					return nil, err
+					return out, err
 				}
 
 				if res, err = p.request(as, rc); err != nil {
-					return nil, err
+					return out, err
 				}
 			}
 		case r.typeDenial && res.outcome == denied:
 			if err := p.wait(recheckWait); err != nil {
-				return nil, err
+				return out, err
 			}
 
 			again, err := p.request(as, rc)
 			if err != nil {
-				return nil, err
+				return out, err
 			}
 
 			if again.outcome != denied || again.resource != res.resource {
@@ -690,14 +745,20 @@ func (p *probe) waitOperation(id string) (string, error) {
 	return "", xerrors.Wrap(errAWSResponse, "StackSet の操作が終わりません")
 }
 
-func (p *probe) verdict(results [][]result) error {
+// verdict は、stop が nil でなければ、途中で止まった role と、その後の打たなかった role も NG の行に出す。
+func (p *probe) verdict(results [][]result, stop error) error {
 	r := newReport(p.w, "判定: UpdateStackInstances の regions の認可（ADR-0702 決定27 の認可の実測）")
 	cases := regionCases(p.o.region)
+	reason := "対照（D0・A）が期待と違うので、"
+
+	if stop != nil {
+		reason = "途中で止まったので、"
+	}
 
 	for i, role := range p.roles {
 		rows, ran := rowsAt(results, i)
 		if !ran {
-			r.ng("対照（D0・A）が期待と違うので、" + role.label + " は打っていません")
+			r.ng(reason + role.label + " は打っていません")
 
 			continue
 		}
@@ -714,6 +775,10 @@ func (p *probe) verdict(results [][]result) error {
 			}
 
 			r.check(ok, fmt.Sprintf("%s・%s: %s（%s）%s。期待は%s", role.label, cases[j].label, res.outcome, res.detail, deniedResource(res), want))
+		}
+
+		if len(rows) < len(cases) {
+			r.ng(role.label + " は途中で止まりました")
 		}
 	}
 
@@ -737,45 +802,40 @@ func deniedResource(res result) string {
 	return fmt.Sprintf("、resource の型 %s（%s）", resourceKind(res.resource), res.resource)
 }
 
-// cleanup は、中断のシグナルを預かったまま行う。作成の応答を受け取れなかった資源も消しに行き、「既に無い」は消えたとみなす。
-// 消した後の一覧は結果整合なので、残りがあれば待って読み直す。
+// cleanup は、中断のシグナルを預かったまま行う。「既に無い」は消えたとみなす。消した後の一覧は結果整合なので、この起動の
+// 資源が見えれば消し直して読み直し、作られたかが分からない資源があれば、一覧が空でも待って読み直す。ほかの起動の資源は消さない。
 func (p *probe) cleanup() error {
-	var errs []error
-
-	del := func(operation string, args ...string) {
-		r, err := p.c.call("", args...)
-		if err != nil && !slices.Contains(goneCodes, errorCode(r.stderr, operation)) {
-			errs = append(errs, err)
-		}
-	}
+	failed := map[string]error{}
 
 	if p.stackSet {
-		if err := p.waitIdle(); err != nil {
-			errs = append(errs, err)
-		}
-
-		del("DeleteStackSet", "cloudformation", "delete-stack-set", "--stack-set-name", p.name)
+		p.deleteStackSet(failed)
 	}
 
 	for _, r := range p.created {
-		if r.policy != "" {
-			del("DeleteRolePolicy", "iam", "delete-role-policy", "--role-name", p.roleName(r), "--policy-name", probePolicyName)
+		p.deleteRole(p.roleName(r), failed)
+	}
+
+	names, err := p.ownLeftovers()
+	for i := 1; i < cleanupTries && err == nil && (len(names) > 0 || p.uncertain); i++ {
+		for _, n := range names {
+			if kind, name, _ := strings.Cut(n, " "); kind == "role" {
+				p.deleteRole(name, failed)
+			} else {
+				p.deleteStackSet(failed)
+			}
 		}
 
-		del("DeleteRole", "iam", "delete-role", "--role-name", p.roleName(r))
+		p.o.sleep(cleanupPoll)
+		names, err = p.ownLeftovers()
 	}
 
-	names, err := p.leftovers()
-	for i := 1; i < cleanupTries && err == nil && len(names) > 0; i++ {
-		p.o.sleep(cleanupPoll)
-		names, err = p.leftovers()
-	}
+	errs := slices.Collect(maps.Values(failed))
 
 	switch {
 	case err != nil:
 		errs = append(errs, err)
 
-		fmt.Fprintln(p.w, "# 片付け: ❌ 残りを読み直せません")
+		fmt.Fprintf(p.w, "# 片付け: ❌ 残りを読み直せません（%s で始まる role と StackSet を読んでから消してください）\n", p.name)
 	case len(names) > 0:
 		fmt.Fprintf(p.w, "# 片付け: ❌ 残り %d: %s\n", len(names), strings.Join(names, "・"))
 	case len(errs) > 0:
@@ -791,7 +851,63 @@ func (p *probe) cleanup() error {
 	return nil
 }
 
-// waitIdle は片付けの中で使うので、中断のシグナルで待ちを打ち切らない。
+// ownLeftovers は、この起動の名前の role と StackSet の残り。
+func (p *probe) ownLeftovers() ([]string, error) {
+	names, err := p.leftovers()
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(names, func(n string) bool {
+		return n != "StackSet "+p.name && !strings.HasPrefix(n, "role "+p.name+"-")
+	}), nil
+}
+
+// deleteRole は、role の inline policy と role を消す。失敗は failed に名前ごとに残し、成功か「既に無い」で消す。
+func (p *probe) deleteRole(name string, failed map[string]error) {
+	if err := p.remove("DeleteRolePolicy", "iam", "delete-role-policy", "--role-name", name, "--policy-name", probePolicyName); err != nil {
+		failed["role "+name] = err
+
+		return
+	}
+
+	if err := p.remove("DeleteRole", "iam", "delete-role", "--role-name", name); err != nil {
+		failed["role "+name] = err
+
+		return
+	}
+
+	delete(failed, "role "+name)
+}
+
+func (p *probe) deleteStackSet(failed map[string]error) {
+	key := "StackSet " + p.name
+
+	err := p.waitIdle()
+	if err == nil {
+		err = p.remove("DeleteStackSet", "cloudformation", "delete-stack-set", "--stack-set-name", p.name)
+	}
+
+	if err != nil {
+		failed[key] = err
+
+		return
+	}
+
+	delete(failed, key)
+}
+
+// remove は、削除の要求を打つ。「既に無い」の error code は成功とみなす。
+func (p *probe) remove(operation string, args ...string) error {
+	r, err := p.c.call("", args...)
+	if err != nil && slices.Contains(goneCodes, errorCode(r.stderr, operation)) {
+		return nil
+	}
+
+	return err
+}
+
+// waitIdle は片付けの中で使うので、中断のシグナルで待ちを打ち切らない。StackSet が無ければ待たない。
 func (p *probe) waitIdle() error {
 	for range operationTries {
 		var ops struct {
@@ -800,9 +916,17 @@ func (p *probe) waitIdle() error {
 			} `json:"Summaries"`
 		}
 
-		found, err := p.c.readOptional("StackSetNotFoundException", &ops, "cloudformation", "list-stack-set-operations", "--stack-set-name", p.name)
-		if err != nil || !found {
+		r, err := p.c.call("", "cloudformation", "list-stack-set-operations", "--stack-set-name", p.name)
+		if err != nil {
+			if errorCode(r.stderr, "ListStackSetOperations") == "StackSetNotFoundException" {
+				return nil
+			}
+
 			return err
+		}
+
+		if json.Unmarshal(r.stdout, &ops) != nil {
+			return xerrors.Wrap(errAWSResponse, "aws cloudformation list-stack-set-operations: 応答を読めません")
 		}
 
 		if !slices.ContainsFunc(ops.Summaries, func(s struct {
