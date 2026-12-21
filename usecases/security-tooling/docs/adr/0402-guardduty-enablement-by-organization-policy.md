@@ -35,8 +35,11 @@ policy の文書は、保護プランごとに `enabled`・`disabled` を、リ�
    | `ai_protection` | — |
    | `runtime_monitoring` | `eks_addon_management`・`ec2_agent_management`・`ecs_fargate_agent_management` |
 
+   このリポジトリの開発に使う組織では、表のキーのすべてを止める（「このリポジトリの運用（公式推奨からの逸脱）」）。 <!-- sample:line -->
+
 3. リージョンは、使うリージョン（repository-wide/ADR-0209 決定8 の集合）の、リージョンごとのブロックで書く。リージョンごとのブロックは `default` を継がないので、どのブロックにも決定2 の表のすべてを書く。`default` のブロックを置かない。`default` は、集合の外のリージョンと将来のリージョンに当たる。
 4. 値は `@@assign` の `enabled` だけを書く。`disabled` を1つも書かない（`disabled` は、覆うアカウントで有効なものを止める）。子の policy の演算子を制限する指定（`@@operators_allowed_for_child_policies`）を置かない。子の policy を作って付けられる主体は親の policy も変えられ、付けは Policy Test が宣言と一致させる。
+   このリポジトリの開発に使う組織では、値は `@@assign` の `disabled` だけを書き、`enabled` を1つも書かない（「このリポジトリの運用（公式推奨からの逸脱）」）。演算子を制限する指定を置かないことは変えない。 <!-- sample:line -->
 5. 有効にするアカウントは、OU（Security・Workloads）の下のすべてのアカウントと、管理アカウントとする。管理アカウントには、policy を直に付ける。管理アカウントに要る service-linked role と、付けの順は、organization-baseline/ADR-0101 決定14 が持つ。
 6. detector を Terraform の resource として持たない。detector は、policy が有効にした結果として在る。`finding_publishing_frequency` と tag を決めない。
 7. 無効化された・消えた detector を、人が直に直す常設の経路を持たない。SCP `deny-detection-stop` は、detector と組織の設定を変える Action を、security の CI の apply のほかに拒む（security-tooling/ADR-0201 (detection-stop-denied-by-scp)）。復旧のための例外を、その SCP に足さない。直すには、有効化の policy か、CI の role の権限と処理を変える変更を昇格する。
@@ -71,6 +74,39 @@ repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。
 - 代替案: 「検討した代替案」の案B
 - 見直し条件: 末尾の「見直し条件」の節
 
+<!-- sample:begin -->
+## このリポジトリの運用（公式推奨からの逸脱）
+
+この節は、このリポジトリの開発に使う組織にだけ当たる。決定2・4・5 の有効にする向きについて、この節が優先する。
+
+1. policy の文書は、決定3 のリージョンのブロックのそれぞれに、決定2 の表のキーと追加の構成のすべてを、`@@assign` の `disabled` で書く。`default` のブロックと、演算子の制限は置かない（決定3・4）。
+2. 付け先と policy の数は変えない（決定5、organization-baseline/ADR-0101 決定14）。
+3. この形は、prd に計算資源（ECS か Lambda）を置くまで続ける。prd を有効にする形は、prd に計算資源を足す変更が決め、この節を改める。
+
+repository-wide/ADR-0207 決定11 の記録。
+
+- 外れる公式推奨: AWS Security Reference Architecture の checklist の "GuardDuty detector MUST be enabled for all member accounts and the management account." と "GuardDuty detector MUST be automatically enabled for all new member accounts using organization auto-enable feature"（後者は、上の逸脱の記録で OU に付けた policy で満たすとしたもの）
+- 外れる理由: この組織は開発と検証のための組織で、守る計算資源を置いていない。GuardDuty を常時有効にする費用を出さない
+- ユースケース上の制約: policy が持つ設定は、委任管理者もメンバーも GuardDuty の API で変えられない（GuardDuty User Guide の GuardDuty policies の considerations）。検知を止める操作を拒む SCP（security-tooling/ADR-0201）は、この組織では付け先を持たない（organization-baseline/ADR-0101 決定4）。止める経路は policy の中身だけである
+- 影響
+  - security: 組織のすべてのアカウントと使うリージョンで、GuardDuty の検知が無い。finding の通知（security-tooling/ADR-0103）と書き出し（security-tooling/ADR-0104）に届く finding も無い
+  - availability: 影響しない
+  - cost: GuardDuty の課金が無くなる
+  - policy が止めた後の detector の状態（残るか、止まるか、無くなるか）と、それが finding の書き出し先と、その宛先の Bucket の policy に与える影響は、保証しない
+  - 止める間と戻すときの、finding の書き出しと受けの扱いと適用の順は、security-tooling/ADR-0104 の「このリポジトリの運用」が持つ
+- 代替案
+  - 常時有効にする: 費用を常時出すことになる
+  - policy を外す: 外しても GuardDuty は止まらない（Context）
+  - 演算子の制限で子の policy に止めさせる: 決定4 の理由で採らない
+- 見直し条件
+  - prd に計算資源を置くとき
+  - GuardDuty を常時有効にする費用を出すと決めたとき
+
+保証すること: policy の文書が、決定2 の表のキーと追加の構成をすべて `disabled` で持ち、使うリージョンの集合と過不足の無いリージョンのブロックだけを持ち、`default` と `enabled` と演算子の制限を持たないこと（`organization-baseline` の Unit Test と Contract Test が切り替えと照らす。`enabled` と `disabled` の混在は Policy Test `PLAN-ORG-14` が拒む）。
+
+保証しないこと: 止める形の policy が、付けた範囲のアカウントで実際に GuardDuty を止めること。止めた後の detector の状態。
+<!-- sample:end -->
+
 ## 検討した代替案
 
 ### 案A: 委任管理者の auto-enable の設定で有効にする
@@ -93,6 +129,7 @@ policy を OU にだけ付ける。管理アカウントは OU に無いので�
 
 - 保証すること
   - policy の文書が、決定2 の表のキーをすべて `enabled` で持ち、使うリージョンの集合と過不足の無いリージョンのブロックだけを持ち、`default` と `disabled` と演算子の制限を持たないこと（`organization-baseline` の Unit Test と Policy Test。reference の plan に掛かる）
+    - このリポジトリの開発に使う組織では、`enabled` の代わりに `disabled` で持つこと（「このリポジトリの運用（公式推奨からの逸脱）」） <!-- sample:line -->
 - 保証しないこと
   - **policy を、管理アカウントの主体が作れること。** GuardDuty User Guide「How organization policies work」は "Only the delegated administrator account can create and manage GuardDuty policies." と書き、Organizations User Guide は "The management account or delegated administrator can perform these steps" と "Assign a delegated administrator (optional) for GuardDuty." と書く。2つの文は食い違う。最初の apply で分かる
   - policy が、付けた範囲のアカウントで実際に GuardDuty と保護プランを有効にすること。反映の時間。委任管理者自身（security）に当たること

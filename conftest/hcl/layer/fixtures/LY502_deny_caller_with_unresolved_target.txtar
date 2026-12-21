@@ -1,0 +1,4 @@
+-- modules/a/main.tf --
+module "x" {
+  source = "git::https://example.com/x.git"
+}

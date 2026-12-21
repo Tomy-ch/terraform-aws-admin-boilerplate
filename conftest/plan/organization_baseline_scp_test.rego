@@ -2741,6 +2741,92 @@ test_violation_guardduty_block_contents if {
 	}
 }
 
+# sample:begin
+# このリポジトリの開発に使う組織の止める形（security-tooling/ADR-0402 の「このリポジトリの運用」）: どのブロックも、宣言の
+# 保護プランと agent の管理をすべて disabled で持つ。
+gd_off := {"status": {"@@assign": "disabled"}}
+
+guardduty_block_stopped := object.union(
+	{f: gd_off | some f in guardduty_features},
+	{"runtime_monitoring": object.union(gd_off, {"additional_configuration": {a: gd_off | some a in guardduty_agents}})},
+)
+
+stopped_guardduty_doc := {"guardduty": {"enablement": {r: guardduty_block_stopped | some r in used_regions}}}
+
+with_stopped_region(r, block) := {"guardduty": {"enablement": with_key(stopped_guardduty_doc.guardduty.enablement, r, block)}}
+
+gd_mixed := "[PLAN-ORG-14] guardduty-enablement のブロックの間で enabled と disabled が混ざっています"
+
+test_pass_sample_guardduty_all_disabled if {
+	count(inspector_msgs(guardduty_input(stopped_guardduty_doc), decl)) == 0
+}
+
+# 止める形でも、ブロックのリージョンと期待のブロックは宣言（used_regions・保護プラン）を読む。
+test_pass_sample_guardduty_stopped_follows_declaration if {
+	doc := {"guardduty": {"enablement": {r: guardduty_block_stopped | some r in ["us-east-1", "us-west-1"]}}}
+	count(org14(inspector_msgs(guardduty_input(doc), west_decl))) == 0
+	fewer := [f | some f in guardduty_features; f != "ai_protection"]
+	d := with_key(decl, "guardduty", {"features": fewer, "runtime_agents": guardduty_agents})
+	fixture.has("[PLAN-ORG-14] guardduty-enablement の us-east-1 のブロックが", inspector_msgs(guardduty_input(stopped_guardduty_doc), d))
+	smaller := object.remove(guardduty_block_stopped, ["ai_protection"])
+	count(org14(inspector_msgs(guardduty_input({"guardduty": {"enablement": {r: smaller | some r in used_regions}}}), d))) == 0
+}
+
+# リージョンの間の混在は、どのブロックもそれだけなら受ける形なので、ブロックの規則では落ちない。混在の規則だけが落とす。
+test_violation_sample_guardduty_mixed_regions if {
+	every doc in [
+		with_region("ap-northeast-1", guardduty_block_stopped),
+		with_stopped_region("ap-northeast-1", guardduty_block),
+	] {
+		msgs := org14(inspector_msgs(guardduty_input(doc), decl))
+		msgs == {gd_mixed}
+	}
+}
+
+# ブロックの中の混在（1つの保護プランか agent だけが反対の値）は、ブロックの規則が落とす。
+test_violation_sample_guardduty_mixed_in_block if {
+	runtime := guardduty_block_stopped.runtime_monitoring
+	every block in [
+		with_key(guardduty_block_stopped, "s3_data_events", on),
+		with_key(guardduty_block_stopped, "runtime_monitoring", with_key(runtime, "status", {"@@assign": "enabled"})),
+		with_key(guardduty_block_stopped, "runtime_monitoring", with_key(runtime, "additional_configuration", with_key(runtime.additional_configuration, "ec2_agent_management", on))),
+	] {
+		only(org14(inspector_msgs(guardduty_input(with_stopped_region("us-east-1", block)), decl)), "[PLAN-ORG-14] guardduty-enablement の us-east-1 のブロックが")
+	}
+}
+
+# 止める形でも、保護プランと agent の欠けと余分、演算子の制限、@@assign でない値を落とす。
+test_violation_sample_guardduty_stopped_block_contents if {
+	runtime := guardduty_block_stopped.runtime_monitoring
+	every block in [
+		object.remove(guardduty_block_stopped, ["ai_protection"]),
+		object.remove(guardduty_block_stopped, ["runtime_monitoring"]),
+		with_key(guardduty_block_stopped, "foundational", {"status": "disabled"}),
+		with_key(guardduty_block_stopped, "foundational", {"status": {"@@assign": "disabled", "@@operators_allowed_for_child_policies": ["@@none"]}}),
+		with_key(guardduty_block_stopped, "rds_data_risk", gd_off),
+		with_key(guardduty_block_stopped, "runtime_monitoring", with_key(runtime, "additional_configuration", object.remove(runtime.additional_configuration, ["ecs_fargate_agent_management"]))),
+	] {
+		only(org14(inspector_msgs(guardduty_input(with_stopped_region("us-east-1", block)), decl)), "[PLAN-ORG-14] guardduty-enablement の us-east-1 のブロックが")
+	}
+}
+
+# 止める形でも、default のブロックと使うリージョンの過不足を落とす。
+test_violation_sample_guardduty_stopped_region_blocks if {
+	enablement := stopped_guardduty_doc.guardduty.enablement
+	every doc in [
+		{"guardduty": {"enablement": object.union(enablement, {"default": guardduty_block_stopped})}},
+		{"guardduty": {"enablement": object.remove(enablement, ["us-east-1"])}},
+		{"guardduty": {"enablement": object.union(enablement, {"us-west-1": guardduty_block_stopped})}},
+	] {
+		msgs := org14(inspector_msgs(guardduty_input(doc), decl))
+		count(msgs) == 1
+		every m in msgs {
+			contains(m, "が使うリージョン")
+		}
+	}
+}
+
+# sample:end
 test_violation_guardduty_attached_to_undeclared_target if {
 	inp := fixture.plan(array.concat(guardduty_rcs(valid_guardduty_doc), [attachment("guardduty-enablement", target_ids.Prod)]))
 	only(inspector_msgs(inp, decl), "[PLAN-ORG-01] policy guardduty-enablement の付け先")
