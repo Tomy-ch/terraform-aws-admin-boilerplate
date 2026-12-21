@@ -99,7 +99,7 @@ type Result struct {
 	PR               int                 `json:"pr,omitempty"`
 	RunID            int64               `json:"run_id,omitempty"`
 	RunAttempt       int                 `json:"run_attempt,omitempty"`
-	RunBaseSHA       string              `json:"run_base_sha,omitempty"`
+	PRBaseSHA        string              `json:"pr_base_sha,omitempty"`
 	TreeMatch        *bool               `json:"tree_match,omitempty"`
 	ParentMatch      *bool               `json:"parent_match,omitempty"`
 	Definition       []string            `json:"definition_paths,omitempty"`
@@ -220,7 +220,7 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 		return fail(catDefinition, "gate と照合の定義を変える変更です")
 	}
 
-	pr, head, err := mergedPR(a, in.sha, in.branch)
+	pr, head, prBase, err := mergedPR(a, in.sha, in.branch)
 	if err != nil {
 		if xerrors.Is(err, errNotFound) {
 			return fail(catNoPR, "%v", err)
@@ -232,7 +232,8 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 		return fail(catHeadMismatch, "push の commit の第2親 %s が、Pull Request #%d の head %s と違います", m.Parents[1], pr, head)
 	}
 
-	run, err := waitGateRun(a, head, pr, in)
+	cache := evidenceCache{}
+	picked, err := waitGateRun(a, head, pr, in, cache)
 	switch {
 	case xerrors.Is(err, errNotFound):
 		return fail(catNoRun, "%v", err)
@@ -241,26 +242,24 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 	case err != nil:
 		return fail(catAPIError, "%v", err)
 	}
-	r.RunID, r.RunAttempt, r.RunBaseSHA = run.ID, run.RunAttempt, run.baseSHA(pr)
+	run := picked.run
+	r.RunID, r.RunAttempt, r.PRBaseSHA = run.ID, run.RunAttempt, prBase
 	switch {
 	case run.Status != "completed":
 		return fail(catRunInProgress, "run %d の attempt %d が、待つ上限まで終わりませんでした（%s）", run.ID, run.RunAttempt, run.Status)
 	case run.Conclusion != "success":
 		return fail(catRunNotSuccess, "run %d の attempt %d は %s/%s です", run.ID, run.RunAttempt, run.Status, run.Conclusion)
+	case picked.ev == nil && xerrors.Is(picked.evErr, errUnattributed):
+		return fail(catEvidenceBroken, "%v", picked.evErr)
+	case picked.ev == nil:
+		return fail(catNoEvidence, "%v", picked.evErr)
 	}
-
-	ev, err := evidenceOf(a, run)
-	switch {
-	case xerrors.Is(err, errNotFound):
-		return fail(catNoEvidence, "%v", err)
-	case err != nil:
-		return fail(catAPIError, "%v", err)
-	}
+	ev := *picked.ev
 	if why := evidenceMismatch(ev, repo, run, pr, head, in.branch); why != "" {
 		return fail(catEvidenceBroken, "%s", why)
 	}
-	if r.RunBaseSHA != ev.BaseSHA {
-		return fail(catBaseMismatch, "run が報告する Pull Request #%d の base %q と、証拠の base %s が違います", pr, r.RunBaseSHA, ev.BaseSHA)
+	if prBase != ev.BaseSHA {
+		return fail(catBaseMismatch, "Pull Request #%d の base %q と、証拠の base %s が違います", pr, prBase, ev.BaseSHA)
 	}
 	checked, err := ghactions.CommitOf(a, ev.CheckedSHA)
 	if err != nil {
@@ -297,12 +296,16 @@ func matchPush(a ghactions.API, repo string, in matchInput) Result {
 		r.Checks[c.Name], r.Children[c.Name] = judgeChildren(checksdecl.CallerJob(c.Name), want, jobs, run.RunAttempt)
 	}
 
-	again, err := latestGateRun(a, head, pr, in.branch)
+	again, err := pickGateRun(a, head, pr, cache)
 	switch {
+	case xerrors.Is(err, errAmbiguous):
+		return fail(catRunAmbiguous, "照合の最後に選び直すと1つに絞れません: %v", err)
 	case err != nil:
-		return fail(catRunReread, "照合の最後に run の一覧を読み直せません: %v", err)
-	case again.ID != run.ID || again.RunAttempt != run.RunAttempt:
-		return fail(catRunChanged, "照合の間に、最新の run か attempt が %d・%d から %d・%d に変わりました", run.ID, run.RunAttempt, again.ID, again.RunAttempt)
+		return fail(catRunReread, "照合の最後に run を選び直せません: %v", err)
+	case again.run.ID != run.ID || again.run.RunAttempt != run.RunAttempt:
+		return fail(catRunChanged, "照合の間に、最新の run か attempt が %d・%d から %d・%d に変わりました", run.ID, run.RunAttempt, again.run.ID, again.run.RunAttempt)
+	case again.ev == nil:
+		return fail(catRunReread, "照合の最後に選び直した run %d の証拠を読めません: %v", again.run.ID, again.evErr)
 	}
 
 	switch {
@@ -383,28 +386,36 @@ func workflowJobIDs(read func(string) ([]byte, error), name string) (map[string]
 	return ids, nil
 }
 
-// waitGateRun は、gate の run の最新の attempt が終わるまで、間隔を置いて読み直します。上限の回数で終わらないか、待つ間の
-// 読み直しに失敗すれば、最後に読めた run を返す（呼び手が未完了として分類する）。
-func waitGateRun(a ghactions.API, head string, pr int, in matchInput) (gateRun, error) {
-	run, err := latestGateRun(a, head, pr, in.branch)
+// waitGateRun は、選んだ gate の run の最新の attempt が終わるまで、間隔を置いて選び直します。1つに絞れなくなったこと
+// （errAmbiguous）は初回と同じく誤りとして返す。上限の回数で終わらないか、ほかの理由で選び直せなければ、最後に選べた
+// run を返す（呼び手が未完了として分類する）。
+func waitGateRun(a ghactions.API, head string, pr int, in matchInput, cache evidenceCache) (pickedRun, error) {
+	p, err := pickGateRun(a, head, pr, cache)
 	if err != nil {
-		return run, err
+		return p, err
 	}
-	for i := 0; run.Status != "completed" && i < in.waitTries; i++ {
+	for i := 0; p.run.Status != "completed" && i < in.waitTries; i++ {
 		in.sleep(waitInterval)
-		next, ok := rereadRun(a, head, pr, in.branch)
+		next, ok, err := rereadRun(a, head, pr, cache)
+		if err != nil {
+			return pickedRun{}, err
+		}
 		if !ok {
 			break
 		}
-		run = next
+		p = next
 	}
-	return run, nil
+	return p, nil
 }
 
-// rereadRun は、待つ間の読み直しです。読めなければ ok が false で、呼び手は最後に読めた run を使う。
-func rereadRun(a ghactions.API, head string, pr int, branch string) (gateRun, bool) {
-	r, err := latestGateRun(a, head, pr, branch)
-	return r, err == nil
+// rereadRun は、待つ間の選び直しです。1つに絞れなくなったこと（errAmbiguous）だけを誤りとして返す。ほかの理由で選べ
+// なければ ok が false で、呼び手は最後に選べた run を使う。
+func rereadRun(a ghactions.API, head string, pr int, cache evidenceCache) (pickedRun, bool, error) {
+	p, err := pickGateRun(a, head, pr, cache)
+	if xerrors.Is(err, errAmbiguous) {
+		return pickedRun{}, false, err
+	}
+	return p, err == nil, nil
 }
 
 // definitionHits は、files のうち definitionPaths に当たるものを返します。
@@ -426,6 +437,8 @@ var (
 	errNotFound  = xerrors.New("照合の相手が見つかりません")
 	errAmbiguous = xerrors.New("照合の相手が1つに決まりません")
 	errTooLarge  = xerrors.New("差分が大きく、変更の path を読み切れません")
+	// errUnattributed は、run の証拠を読めたが、どの run・Pull Request・線のものかが決まらないことです。
+	errUnattributed = xerrors.New("証拠の帰属が決まりません")
 )
 
 // compareFileLimit は、compare の REST が返す files の上限です。これに届いた差分は、読み切れたと数えない。
@@ -564,14 +577,16 @@ func sameList(u, prefix, first string, page int) bool {
 	return q.Encode() == first
 }
 
-// mergedPR は、M を merge した、この線を base とする Pull Request の番号と、merge の時の head を返します。全頁を読む。
-func mergedPR(a ghactions.API, sha, branch string) (int, string, error) {
+// mergedPR は、M を merge した、この線を base とする Pull Request の番号と、merge の後に取得した Pull Request の head と
+// base の sha を返します。全頁を読む。
+func mergedPR(a ghactions.API, sha, branch string) (int, string, string, error) {
 	type pull struct {
 		Number         int     `json:"number"`
 		MergedAt       *string `json:"merged_at"`
 		MergeCommitSHA string  `json:"merge_commit_sha"`
 		Base           struct {
 			Ref string `json:"ref"`
+			SHA string `json:"sha"`
 		} `json:"base"`
 		Head struct {
 			SHA string `json:"sha"`
@@ -579,90 +594,135 @@ func mergedPR(a ghactions.API, sha, branch string) (int, string, error) {
 	}
 	all, err := listAll(a, "/commits/"+url.PathEscape(sha)+"/pulls", url.Values{}, "", func(p pull) int64 { return int64(p.Number) })
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
 	var hits []int
-	var head string
+	var head, base string
 	for _, p := range all {
 		if p.MergedAt != nil && p.MergeCommitSHA == sha && p.Base.Ref == branch {
 			hits = append(hits, p.Number)
-			head = p.Head.SHA
+			head, base = p.Head.SHA, p.Base.SHA
 		}
 	}
 	switch {
 	case len(hits) == 0:
-		return 0, "", xerrors.Wrapf(errNotFound, "%s を %s へ merge した Pull Request がありません", sha, branch)
+		return 0, "", "", xerrors.Wrapf(errNotFound, "%s を %s へ merge した Pull Request がありません", sha, branch)
 	case len(hits) > 1:
-		return 0, "", xerrors.Wrapf(ghactions.ErrAPI, "%s を merge した Pull Request が %d 件あります", sha, len(hits))
-	case !ghactions.FullSHA.MatchString(head):
-		return 0, "", xerrors.Wrapf(ghactions.ErrAPI, "Pull Request #%d の head を読めません", hits[0])
+		return 0, "", "", xerrors.Wrapf(ghactions.ErrAPI, "%s を merge した Pull Request が %d 件あります", sha, len(hits))
+	case !ghactions.FullSHA.MatchString(head) || !ghactions.FullSHA.MatchString(base):
+		return 0, "", "", xerrors.Wrapf(ghactions.ErrAPI, "Pull Request #%d の head か base を読めません", hits[0])
 	}
-	return hits[0], head, nil
+	return hits[0], head, base, nil
 }
 
-// gateRun は、gate の workflow の run の、照合に使う欄です。
+// gateRun は、gate の workflow の run の、照合に使う欄です。run の pull_requests は読まない: Pull Request の head の
+// ブランチが merge で消えると、GitHub はその run の pull_requests を空にする。Pull Request と線との結び付きは、run が置いた
+// 証拠（PR・base_ref）で照らす。
 type gateRun struct {
-	ID           int64  `json:"id"`
-	RunAttempt   int    `json:"run_attempt"`
-	HeadSHA      string `json:"head_sha"`
-	Event        string `json:"event"`
-	Path         string `json:"path"`
-	Status       string `json:"status"`
-	Conclusion   string `json:"conclusion"`
-	CreatedAt    string `json:"created_at"`
-	PullRequests []struct {
-		Number int `json:"number"`
-		Base   struct {
-			Ref string `json:"ref"`
-			SHA string `json:"sha"`
-		} `json:"base"`
-	} `json:"pull_requests"`
+	ID         int64  `json:"id"`
+	RunAttempt int    `json:"run_attempt"`
+	HeadSHA    string `json:"head_sha"`
+	Event      string `json:"event"`
+	Path       string `json:"path"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	CreatedAt  string `json:"created_at"`
 }
 
-// baseSHA は、run の Pull Request pr の base の sha です。無ければ空。
-func (r gateRun) baseSHA(pr int) string {
-	for _, p := range r.PullRequests {
-		if p.Number == pr {
-			return p.Base.SHA
-		}
-	}
-	return ""
+// pickedRun は、選んだ gate の run と、その最新の attempt の証拠です。証拠を読めなかったときは ev が nil で、evErr が理由。
+type pickedRun struct {
+	run   gateRun
+	ev    *Evidence
+	evErr error
 }
 
-// latestGateRun は、head の、Pull Request pr の、この線を base とする gate の run のうち、作られた時刻の最後のものを返します。
-// 一覧は listAll の検証を通し、候補の作られた時刻を読めなければ誤り。最後が2つ以上あれば errAmbiguous、無ければ errNotFound。
-func latestGateRun(a ghactions.API, head string, pr int, branch string) (gateRun, error) {
+// pickGateRun は、head の gate の run から、Pull Request pr とこの線の検査をした run を1つ選びます。
+//   - 一覧は listAll の検証を通し、作られた時刻を読めない run は誤り
+//   - success で終わった run は証拠を読み、証拠が別の Pull Request の番号を名指せば外す。線やリポジトリの食い違いは
+//     候補に残す（照合の先で evidence-mismatch になる）
+//   - 証拠の無い run（未完了・失敗・証拠の欠け）は、どの Pull Request の run か分からないので候補に残す
+//   - 候補のうち作られた時刻の最後のものを選ぶ。最後が2つ以上あるか、最後が証拠の無い run で、同じ head に別の
+//     Pull Request の run があれば、1つに絞れないので errAmbiguous（判定不能（複数））
+//   - 候補が無ければ errNotFound
+func pickGateRun(a ghactions.API, head string, pr int, cache evidenceCache) (pickedRun, error) {
 	q := url.Values{"event": {"pull_request"}, "head_sha": {head}}
 	runs, err := listAll(a, "/actions/workflows/"+gateWorkflowFile+"/runs", q, "workflow_runs", func(r gateRun) int64 { return r.ID })
 	if err != nil {
-		return gateRun{}, err
+		return pickedRun{}, err
 	}
-	var cands []gateRun
+	var cands []pickedRun
+	others := 0
 	for _, r := range runs {
 		if r.Path != gateWorkflow || r.Event != "pull_request" || r.HeadSHA != head || r.RunAttempt < 1 {
 			continue
 		}
-		for _, p := range r.PullRequests {
-			if p.Number == pr && p.Base.Ref == branch {
-				if _, err := time.Parse(time.RFC3339, r.CreatedAt); err != nil {
-					return gateRun{}, xerrors.Wrapf(ghactions.ErrAPI, "run %d の作られた時刻 %q を読めません", r.ID, r.CreatedAt)
-				}
-				cands = append(cands, r)
-				break
-			}
+		if _, err := time.Parse(time.RFC3339, r.CreatedAt); err != nil {
+			return pickedRun{}, xerrors.Wrapf(ghactions.ErrAPI, "run %d の作られた時刻 %q を読めません", r.ID, r.CreatedAt)
 		}
+		p := pickedRun{run: r}
+		if r.Status == "completed" && r.Conclusion == "success" {
+			ev, err := cache.read(a, r)
+			switch {
+			case xerrors.Is(err, errNotFound):
+				p.evErr = err
+			case err != nil:
+				return pickedRun{}, err
+			case !attributable(ev, r, head):
+				p.evErr = xerrors.Wrapf(errUnattributed, "run %d の証拠の帰属（版・run・attempt・head・PR）が決まりません", r.ID)
+			case ev.PR != pr:
+				others++
+				continue
+			default:
+				p.ev = &ev
+			}
+		} else {
+			p.evErr = xerrors.Wrapf(errNotFound, "run %d の attempt %d は %s/%s で、証拠を読まない", r.ID, r.RunAttempt, r.Status, r.Conclusion)
+		}
+		cands = append(cands, p)
 	}
 	if len(cands) == 0 {
-		return gateRun{}, xerrors.Wrapf(errNotFound, "head %s の Pull Request #%d の gate の run がありません", head, pr)
+		return pickedRun{}, xerrors.Wrapf(errNotFound, "head %s の Pull Request #%d の gate の run がありません（別の Pull Request の run %d 件）", head, pr, others)
 	}
-	sort.SliceStable(cands, func(i, j int) bool { return created(cands[i]).After(created(cands[j])) })
-	if len(cands) > 1 && created(cands[0]).Equal(created(cands[1])) {
-		return gateRun{}, xerrors.Wrapf(errAmbiguous, "最後に作られた gate の run が %d と %d の2つあります", cands[0].ID, cands[1].ID)
+	sort.SliceStable(cands, func(i, j int) bool { return created(cands[i].run).After(created(cands[j].run)) })
+	switch {
+	case len(cands) > 1 && created(cands[0].run).Equal(created(cands[1].run)):
+		return pickedRun{}, xerrors.Wrapf(errAmbiguous, "最後に作られた gate の run が %d と %d の2つあります", cands[0].run.ID, cands[1].run.ID)
+	case cands[0].ev == nil && others > 0:
+		return pickedRun{}, xerrors.Wrapf(errAmbiguous, "最後の gate の run %d は証拠が無く、同じ head に別の Pull Request の run が %d 件あるので、どの Pull Request の run か決まりません", cands[0].run.ID, others)
 	}
 	return cands[0], nil
 }
 
-// created は、run の作られた時刻です（latestGateRun が読める形を確かめた後に使う）。
+// attributable は、証拠が、読んだ run・attempt・head のものとして読め、Pull Request の番号を持つかを返します。別の
+// Pull Request の run として外すのは、この形の証拠が別の番号を名指すときだけにする。線とリポジトリの食い違いは外す理由に
+// しない（候補に残し、evidenceMismatch が不整合にする）: 外すと古い success へ戻り得る。
+func attributable(e Evidence, r gateRun, head string) bool {
+	return e.Version == evidenceVersion && e.RunID == r.ID && e.RunAttempt == r.RunAttempt && e.HeadSHA == head && e.PR > 0
+}
+
+// evidenceCache は、1回の照合の中で読めた証拠を run と attempt ごとに持ちます。待つ間と最後の選び直しで読み直さない。
+// 「無い」と分かった結果と API の誤りは持たない（待つ間に artifact が置かれることがある）。
+type evidenceCache map[string]evidenceRead
+
+type evidenceRead struct {
+	ev  Evidence
+	err error
+}
+
+// read は、run の最新の attempt の証拠を、持っていなければ読み、持っていればそれを返します。
+func (c evidenceCache) read(a ghactions.API, r gateRun) (Evidence, error) {
+	k := fmt.Sprintf("%d/%d", r.ID, r.RunAttempt)
+	if got, ok := c[k]; ok {
+		return got.ev, got.err
+	}
+	ev, err := evidenceOf(a, r)
+	if err == nil {
+		c[k] = evidenceRead{ev: ev}
+	}
+	return ev, err
+}
+
+// created は、run の作られた時刻です（pickGateRun が読める形を確かめた後に使う）。
 func created(r gateRun) time.Time {
 	t, _ := time.Parse(time.RFC3339, r.CreatedAt)
 	return t

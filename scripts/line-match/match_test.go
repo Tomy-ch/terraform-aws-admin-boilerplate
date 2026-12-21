@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -30,8 +29,22 @@ func pullsURL() string { return base + "/commits/" + shaM + "/pulls?per_page=100
 func runsURL() string {
 	return base + "/actions/workflows/pr-gate.yaml/runs?event=pull_request&head_sha=" + shaH + "&per_page=100"
 }
-func artifactsURL(attempt string) string {
-	return base + "/actions/runs/7/artifacts?name=gate-evidence-" + attempt + "&per_page=100"
+func artifactsURL(attempt string) string { return artifactsURLFor(7, attempt) }
+func artifactsURLFor(run int, attempt string) string {
+	return fmt.Sprintf("%s/actions/runs/%d/artifacts?name=gate-evidence-%s&per_page=100", base, run, attempt)
+}
+
+// addEvidence は、run の attempt 1 の証拠の artifact（id は run の値に 100 を足したもの）を、mod で変えた形で置きます。
+func addEvidence(t *testing.T, f *fakeGetter, run int, mod func(e *Evidence)) {
+	t.Helper()
+	e := goodEvidence()
+	e.RunID = int64(run)
+	if mod != nil {
+		mod(&e)
+	}
+	id := run + 100
+	f.bodies[artifactsURLFor(run, "1")] = mustJSON(t, map[string]any{"total_count": 1, "artifacts": []any{map[string]any{"id": id, "name": "gate-evidence-1", "expired": false, "size_in_bytes": 512}}})
+	f.bodies[fmt.Sprintf("%s/actions/artifacts/%d/zip", base, id)] = zipOf(t, map[string]string{evidenceFile: mustJSON(t, e)})
 }
 func jobsURL() string    { return base + "/actions/runs/7/attempts/1/jobs?per_page=100" }
 func compareURL() string { return base + "/compare/" + shaP + "..." + shaM }
@@ -50,10 +63,11 @@ func goodEvidence() Evidence {
 		HeadSHA: shaH, CheckedSHA: shaC, CheckedTree: treeM, Parent: shaCP, ParentTree: treeP}
 }
 
+// runJSON は、gate の run の一覧の1行です。pull_requests は空にする: Pull Request の head のブランチが merge で消えると、
+// GitHub はその run の pull_requests を空にする（#2088・#2098 の merge の後の run で確かめた）。照合が読むのは merge の後。
 func runJSON(id int, attempt int, created, conclusion string) map[string]any {
 	return map[string]any{"id": id, "run_attempt": attempt, "head_sha": shaH, "event": "pull_request", "path": gateWorkflow,
-		"status": "completed", "conclusion": conclusion, "created_at": created,
-		"pull_requests": []any{map[string]any{"number": 5, "base": map[string]any{"ref": lineBranch, "sha": shaCP}}}}
+		"status": "completed", "conclusion": conclusion, "created_at": created, "pull_requests": []any{}}
 }
 
 // jobSeq は、job の行の id を重ならないように振ります。
@@ -68,7 +82,7 @@ func scenario(t *testing.T) *fakeGetter {
 	t.Helper()
 	f := &fakeGetter{bodies: map[string]string{
 		pullsURL(): mustJSON(t, []any{map[string]any{"number": 5, "merged_at": "2026-12-20T00:10:00Z", "merge_commit_sha": shaM,
-			"base": map[string]any{"ref": lineBranch}, "head": map[string]any{"sha": shaH}}}),
+			"base": map[string]any{"ref": lineBranch, "sha": shaCP}, "head": map[string]any{"sha": shaH}}}),
 		runsURL():                         mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{runJSON(7, 1, "2026-12-20T00:00:00Z", "success")}}),
 		artifactsURL("1"):                 mustJSON(t, map[string]any{"total_count": 1, "artifacts": []any{map[string]any{"id": 9, "name": "gate-evidence-1", "expired": false, "size_in_bytes": 512}}}),
 		base + "/actions/artifacts/9/zip": zipOf(t, map[string]string{evidenceFile: mustJSON(t, goodEvidence())}),
@@ -127,7 +141,7 @@ func Test_matchPush(t *testing.T) {
 		assert.True(t, *r.ParentMatch)
 		assert.Equal(t, map[string]string{"a": "success", "b": "success"}, r.Checks)
 		assert.Equal(t, []string{"call-a / x=success", "call-a / y=success"}, r.Children["a"], "子 job の結果を記録する")
-		assert.Equal(t, shaCP, r.RunBaseSHA)
+		assert.Equal(t, shaCP, r.PRBaseSHA)
 		assert.Equal(t, 2, f.reads[runsURL()], "照合の最後に run の一覧を読み直す")
 	})
 
@@ -166,23 +180,99 @@ func Test_matchPush(t *testing.T) {
 				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 0, "workflow_runs": []any{}})
 			}, catNoRun},
 			"別の Pull Request の同じ head の run だけ": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				r := runJSON(7, 1, "2026-12-20T00:00:00Z", "success")
-				r["pull_requests"] = []any{map[string]any{"number": 6, "base": map[string]any{"ref": lineBranch, "sha": shaP}}}
-				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{r}})
+				addEvidence(t, f, 7, func(e *Evidence) { e.PR = 6 })
 			}, catNoRun},
 			"base を付け替えた run だけ": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				r := runJSON(7, 1, "2026-12-20T00:00:00Z", "success")
-				r["pull_requests"] = []any{map[string]any{"number": 5, "base": map[string]any{"ref": "release/v0", "sha": shaP}}}
-				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{r}})
-			}, catNoRun},
+				addEvidence(t, f, 7, func(e *Evidence) { e.BaseRef = "release/v0" })
+			}, catEvidenceBroken},
+			"別のリポジトリの証拠の run だけ": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				addEvidence(t, f, 7, func(e *Evidence) { e.Repository = "x/y" })
+			}, catEvidenceBroken},
 			"最後の run が同じ時刻に2つ": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
 					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-20T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, nil)
 			}, catRunAmbiguous},
 			"最後の run の attempt が失敗": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
 					runJSON(6, 1, "2026-12-19T00:00:00Z", "success"), runJSON(7, 1, "2026-12-20T00:00:00Z", "failure")}})
+				addEvidence(t, f, 6, nil)
 			}, catRunNotSuccess},
+			"同じ head に別の Pull Request のより新しい run があっても、証拠で自分の run を選ぶ": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.PR = 6 })
+			}, catMatch},
+			"最後の run が証拠を持たず、同じ head に別の Pull Request の run がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 3, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "failure"),
+					runJSON(9, 1, "2026-12-19T00:00:00Z", "success")}})
+				addEvidence(t, f, 9, func(e *Evidence) { e.PR = 6 })
+			}, catRunAmbiguous},
+			"最後の success の run の証拠が無く、同じ head に別の Pull Request の run がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(9, 1, "2026-12-19T00:00:00Z", "success")}})
+				f.bodies[artifactsURL("1")] = mustJSON(t, map[string]any{"total_count": 0, "artifacts": []any{}})
+				addEvidence(t, f, 9, func(e *Evidence) { e.PR = 6 })
+			}, catRunAmbiguous},
+			"最新の success の証拠の帰属が決まらず、古い success がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.PR = 0 })
+			}, catEvidenceBroken},
+			"最新の success の証拠が別の run を名指し、古い success がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.RunID, e.PR = 7, 6 })
+			}, catEvidenceBroken},
+			"最新の success の証拠の帰属が決まらず、同じ head に別の Pull Request の run がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 3, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success"),
+					runJSON(9, 1, "2026-12-19T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.PR = 0 })
+				addEvidence(t, f, 9, func(e *Evidence) { e.PR = 6 })
+			}, catRunAmbiguous},
+			"最新の success の証拠の線が不正な値で、古い success がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.BaseRef = " " })
+			}, catEvidenceBroken},
+			"照合の最後に選び直すと、同じ時刻の run が加わって1つに絞れない": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				first := f.bodies[runsURL()]
+				second := mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-20T00:00:00Z", "success")}})
+				f.after = map[string][]string{runsURL(): {first, second}}
+				addEvidence(t, f, 8, nil)
+			}, catRunAmbiguous},
+			"最新の success の証拠の線が - で始まり、古い success がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.BaseRef = "-release" })
+			}, catEvidenceBroken},
+			"最新の success の証拠が別の線を名指し、古い success がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.BaseRef = "release/v0" })
+			}, catEvidenceBroken},
+			"最新の success の証拠の線が .lock で終わり、古い success がある": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, func(e *Evidence) { e.BaseRef = "release/v1.lock" })
+			}, catEvidenceBroken},
+			"待つ間に、同じ head に別の Pull Request の run が見えて1つに絞れなくなる": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				running := runJSON(8, 1, "2026-12-21T00:00:00Z", "")
+				running["status"] = "in_progress"
+				f.after = map[string][]string{runsURL(): {
+					mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{running}}),
+					mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{running, runJSON(9, 1, "2026-12-19T00:00:00Z", "success")}}),
+				}}
+				addEvidence(t, f, 9, func(e *Evidence) { e.PR = 6 })
+			}, catRunAmbiguous},
+			"開いている間の run（pull_requests を持つ）も同じに照らす": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				r := runJSON(7, 1, "2026-12-20T00:00:00Z", "success")
+				r["pull_requests"] = []any{map[string]any{"number": 5, "base": map[string]any{"ref": lineBranch, "sha": shaCP}}}
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{r}})
+			}, catMatch},
 			"最後の run が取り消された": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{runJSON(7, 1, "2026-12-20T00:00:00Z", "cancelled")}})
 			}, catRunNotSuccess},
@@ -235,6 +325,7 @@ func Test_matchPush(t *testing.T) {
 				second := mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
 					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-20T00:05:00Z", "success")}})
 				f.after = map[string][]string{runsURL(): {first, second}}
+				addEvidence(t, f, 8, nil)
 			}, catRunChanged},
 			"子 job の1つだけが欠ける（兄弟は成功）": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 3, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "success")}})
@@ -243,16 +334,14 @@ func Test_matchPush(t *testing.T) {
 				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 5, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success"),
 					jobJSON("call-a / extra", "success"), jobJSON("call-b / z (1/2)", "success"), jobJSON("call-b / z (2/2)", "success")}})
 			}, catChecksMissing},
-			"run の base の sha だけが違う": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				r := runJSON(7, 1, "2026-12-20T00:00:00Z", "success")
-				r["pull_requests"] = []any{map[string]any{"number": 5, "base": map[string]any{"ref": lineBranch, "sha": sha("9")}}}
-				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{r}})
+			"Pull Request の base の sha だけが証拠と違う": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[pullsURL()] = mustJSON(t, []any{map[string]any{"number": 5, "merged_at": "x", "merge_commit_sha": shaM,
+					"base": map[string]any{"ref": lineBranch, "sha": sha("9")}, "head": map[string]any{"sha": shaH}}})
 			}, catBaseMismatch},
-			"run が Pull Request の base の sha を持たない": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
-				r := runJSON(7, 1, "2026-12-20T00:00:00Z", "success")
-				r["pull_requests"] = []any{map[string]any{"number": 5, "base": map[string]any{"ref": lineBranch}}}
-				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{r}})
-			}, catBaseMismatch},
+			"Pull Request の base の sha を読めない": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[pullsURL()] = mustJSON(t, []any{map[string]any{"number": 5, "merged_at": "x", "merge_commit_sha": shaM,
+					"base": map[string]any{"ref": lineBranch}, "head": map[string]any{"sha": shaH}}})
+			}, catAPIError},
 			"matrix の shard の1つだけが欠ける": {func(t *testing.T, f *fakeGetter, _ *matchInput) {
 				f.bodies[jobsURL()] = mustJSON(t, map[string]any{"total_count": 3, "jobs": []any{jobJSON("call-a / x", "success"), jobJSON("call-a / y", "success"),
 					jobJSON("call-b / z (1/2)", "success")}})
@@ -309,6 +398,7 @@ func Test_matchPush(t *testing.T) {
 				first := f.bodies[runsURL()]
 				second := mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{runJSON(7, 2, "2026-12-20T00:00:00Z", "success")}})
 				f.after = map[string][]string{runsURL(): {first, second}}
+				f.bodies[artifactsURL("2")] = mustJSON(t, map[string]any{"total_count": 0, "artifacts": []any{}})
 			}, catRunChanged},
 			"照合の最後の読み直しが失敗": {func(_ *testing.T, f *fakeGetter, _ *matchInput) {
 				first := f.bodies[runsURL()]
@@ -317,13 +407,32 @@ func Test_matchPush(t *testing.T) {
 			"push の commit を読めない": {func(_ *testing.T, f *fakeGetter, _ *matchInput) { delete(f.bodies, base+"/git/commits/"+shaM) }, catAPIError},
 			"差分を読めない":             {func(_ *testing.T, f *fakeGetter, _ *matchInput) { delete(f.bodies, compareURL()) }, catAPIError},
 		}
+		// 古い正常な run 7 と、最新の success の run 8 を並べ、run 8 の証拠の1欄だけを壊す。どの欄でも run 8 を外して
+		// run 7 へ戻らず、不整合として止まる。
+		staleMods := map[string]func(e *Evidence){
+			"PR が負":                  func(e *Evidence) { e.PR = -1 },
+			"PR が 0":                 func(e *Evidence) { e.PR = 0 },
+			"リポジトリだけが違う":             func(e *Evidence) { e.Repository = "x/y" },
+			"線だけが違う":                 func(e *Evidence) { e.BaseRef = "release/v0" },
+			"別の PR を名指し、版が違う":        func(e *Evidence) { e.PR, e.Version = 6, 2 },
+			"別の PR を名指し、attempt が違う": func(e *Evidence) { e.PR, e.RunAttempt = 6, 2 },
+			"別の PR を名指し、head が違う":    func(e *Evidence) { e.PR, e.HeadSHA = 6, shaM },
+			"別の PR を名指し、run が違う":     func(e *Evidence) { e.PR, e.RunID = 6, 7 },
+		}
+		for name, mod := range staleMods {
+			cases["最新の success の証拠が壊れ、古い success がある: "+name] = struct {
+				mod  func(t *testing.T, f *fakeGetter, i *matchInput)
+				want string
+			}{func(t *testing.T, f *fakeGetter, _ *matchInput) {
+				f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+					runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-21T00:00:00Z", "success")}})
+				addEvidence(t, f, 8, mod)
+			}, catEvidenceBroken}
+		}
 		evidenceMods := map[string]func(e *Evidence){
 			"版":         func(e *Evidence) { e.Version = 2 },
-			"リポジトリ":     func(e *Evidence) { e.Repository = "x/y" },
 			"run":       func(e *Evidence) { e.RunID = 8 },
-			"PR":        func(e *Evidence) { e.PR = 6 },
 			"head":      func(e *Evidence) { e.HeadSHA = shaM },
-			"線":         func(e *Evidence) { e.BaseRef = "release/v0" },
 			"木の OID の形": func(e *Evidence) { e.CheckedTree = "short" },
 			"第1親の木":     func(e *Evidence) { e.ParentTree = sha("9") },
 			"base と第1親": func(e *Evidence) { e.Parent = sha("9") },
@@ -357,12 +466,22 @@ func Test_matchPush(t *testing.T) {
 func Test_rereadRun(t *testing.T) {
 	t.Parallel()
 	f := scenario(t)
-	r, ok := rereadRun(api(f), shaH, 5, lineBranch)
+	r, ok, err := rereadRun(api(f), shaH, 5, evidenceCache{})
+	require.NoError(t, err)
 	assert.True(t, ok)
-	assert.Equal(t, int64(7), r.ID)
+	assert.Equal(t, int64(7), r.run.ID)
+
 	delete(f.bodies, runsURL())
-	_, ok = rereadRun(api(f), shaH, 5, lineBranch)
+	_, ok, err = rereadRun(api(f), shaH, 5, evidenceCache{})
+	require.NoError(t, err)
 	assert.False(t, ok, "読めなければ ok が false")
+
+	f = scenario(t)
+	f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+		runJSON(7, 1, "2026-12-20T00:00:00Z", "success"), runJSON(8, 1, "2026-12-20T00:00:00Z", "success")}})
+	addEvidence(t, f, 8, nil)
+	_, _, err = rereadRun(api(f), shaH, 5, evidenceCache{})
+	require.ErrorIs(t, err, errAmbiguous, "1つに絞れなくなったことは誤りとして返す")
 }
 
 func Test_definitionHits(t *testing.T) {
@@ -375,42 +494,141 @@ func Test_definitionHits(t *testing.T) {
 func Test_mergedPR(t *testing.T) {
 	t.Parallel()
 	f := scenario(t)
-	n, head, err := mergedPR(api(f), shaM, lineBranch)
+	n, head, baseSHA, err := mergedPR(api(f), shaM, lineBranch)
 	require.NoError(t, err)
 	assert.Equal(t, 5, n)
 	assert.Equal(t, shaH, head)
+	assert.Equal(t, shaCP, baseSHA)
 
 	f.bodies[pullsURL()] = mustJSON(t, []any{
-		map[string]any{"number": 5, "merged_at": "x", "merge_commit_sha": shaM, "base": map[string]any{"ref": lineBranch}, "head": map[string]any{"sha": shaH}},
+		map[string]any{"number": 5, "merged_at": "x", "merge_commit_sha": shaM, "base": map[string]any{"ref": lineBranch, "sha": shaCP}, "head": map[string]any{"sha": shaH}},
 		map[string]any{"number": 6, "merged_at": "x", "merge_commit_sha": shaM, "base": map[string]any{"ref": lineBranch}, "head": map[string]any{"sha": shaH}}})
-	_, _, err = mergedPR(api(f), shaM, lineBranch)
+	_, _, _, err = mergedPR(api(f), shaM, lineBranch)
 	require.ErrorIs(t, err, ghactions.ErrAPI, "2件は API の応答の誤り")
 
-	f.bodies[pullsURL()] = mustJSON(t, []any{map[string]any{"number": 5, "merged_at": "x", "merge_commit_sha": shaM, "base": map[string]any{"ref": lineBranch}, "head": map[string]any{"sha": "short"}}})
-	_, _, err = mergedPR(api(f), shaM, lineBranch)
+	f.bodies[pullsURL()] = mustJSON(t, []any{map[string]any{"number": 5, "merged_at": "x", "merge_commit_sha": shaM, "base": map[string]any{"ref": lineBranch, "sha": shaCP}, "head": map[string]any{"sha": "short"}}})
+	_, _, _, err = mergedPR(api(f), shaM, lineBranch)
 	require.ErrorIs(t, err, ghactions.ErrAPI, "head を読めない")
 }
 
-func Test_latestGateRun(t *testing.T) {
+func Test_pickGateRun(t *testing.T) {
+	t.Parallel()
+
+	t.Run("全頁を読み、ほかの workflow を除いて、証拠の合う run のうち作られた時刻の最後を選ぶ", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 3, "workflow_runs": []any{
+			runJSON(6, 1, "2026-12-19T00:00:00Z", "success"),
+			runJSON(8, 1, "2026-12-20T01:00:00Z", "success"),
+		}})
+		addEvidence(t, f, 6, nil)
+		addEvidence(t, f, 8, nil)
+		other := runJSON(9, 1, "2026-12-21T00:00:00Z", "success")
+		other["path"] = ".github/workflows/other.yaml"
+		f.next = map[string]string{runsURL(): runsURL() + "&page=2"}
+		f.bodies[runsURL()+"&page=2"] = mustJSON(t, map[string]any{"total_count": 3, "workflow_runs": []any{other}})
+		p, err := pickGateRun(api(f), shaH, 5, evidenceCache{})
+		require.NoError(t, err)
+		assert.Equal(t, int64(8), p.run.ID)
+		require.NotNil(t, p.ev)
+		assert.Equal(t, int64(8), p.ev.RunID)
+	})
+
+	t.Run("証拠を読む途中の API の誤りは、そのまま返す", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		delete(f.bodies, base+"/actions/artifacts/9/zip")
+		_, err := pickGateRun(api(f), shaH, 5, evidenceCache{})
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+	})
+
+	t.Run("total_count の無い一覧", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		f.bodies[runsURL()] = `{"workflow_runs": []}`
+		_, err := pickGateRun(api(f), shaH, 5, evidenceCache{})
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+	})
+
+	t.Run("別の Pull Request の run だけなら errNotFound", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		addEvidence(t, f, 7, func(e *Evidence) { e.PR = 6 })
+		_, err := pickGateRun(api(f), shaH, 5, evidenceCache{})
+		require.ErrorIs(t, err, errNotFound)
+	})
+
+	t.Run("証拠の無い最後の run を、別の Pull Request の run と区別できなければ errAmbiguous", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{
+			runJSON(8, 1, "2026-12-21T00:00:00Z", "failure"), runJSON(9, 1, "2026-12-19T00:00:00Z", "success")}})
+		addEvidence(t, f, 9, func(e *Evidence) { e.PR = 6 })
+		_, err := pickGateRun(api(f), shaH, 5, evidenceCache{})
+		require.ErrorIs(t, err, errAmbiguous)
+	})
+
+	t.Run("証拠の無い最後の run は、同じ head に別の Pull Request が無ければ選ぶ", func(t *testing.T) {
+		t.Parallel()
+		f := scenario(t)
+		f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{runJSON(8, 1, "2026-12-21T00:00:00Z", "failure")}})
+		p, err := pickGateRun(api(f), shaH, 5, evidenceCache{})
+		require.NoError(t, err)
+		assert.Equal(t, int64(8), p.run.ID)
+		assert.Nil(t, p.ev)
+		require.ErrorIs(t, p.evErr, errNotFound)
+	})
+}
+
+func Test_attributable(t *testing.T) {
+	t.Parallel()
+	r := gateRun{ID: 7, RunAttempt: 1}
+	assert.True(t, attributable(goodEvidence(), r, shaH))
+	e := goodEvidence()
+	e.BaseRef, e.Repository = "-release", "x"
+	assert.True(t, attributable(e, r, shaH), "線とリポジトリは帰属に使わない（候補に残して照合で不整合にする）")
+	for name, mod := range map[string]func(e *Evidence){
+		"版":       func(e *Evidence) { e.Version = 2 },
+		"run":     func(e *Evidence) { e.RunID = 8 },
+		"attempt": func(e *Evidence) { e.RunAttempt = 2 },
+		"head":    func(e *Evidence) { e.HeadSHA = shaM },
+		"PR":      func(e *Evidence) { e.PR = 0 },
+		"PR が負":   func(e *Evidence) { e.PR = -1 },
+	} {
+		e := goodEvidence()
+		mod(&e)
+		assert.False(t, attributable(e, r, shaH), name)
+	}
+}
+
+func Test_evidenceCache_read(t *testing.T) {
 	t.Parallel()
 	f := scenario(t)
-	f.bodies[runsURL()] = mustJSON(t, map[string]any{"total_count": 3, "workflow_runs": []any{
-		runJSON(6, 1, "2026-12-19T00:00:00Z", "success"),
-		runJSON(8, 2, "2026-12-20T01:00:00Z", "success"),
-	}})
-	other := runJSON(9, 1, "2026-12-21T00:00:00Z", "success")
-	other["path"] = ".github/workflows/other.yaml"
-	f.next = map[string]string{runsURL(): runsURL() + "&page=2"}
-	f.bodies[runsURL()+"&page=2"] = mustJSON(t, map[string]any{"total_count": 3, "workflow_runs": []any{other}})
-	r, err := latestGateRun(api(f), shaH, 5, lineBranch)
-	require.NoError(t, err)
-	assert.Equal(t, int64(8), r.ID, "全頁を読み、ほかの workflow を除いて、作られた時刻の最後")
-	assert.Equal(t, 2, r.RunAttempt)
+	c := evidenceCache{}
+	r := gateRun{ID: 7, RunAttempt: 1}
+	for range 3 {
+		e, err := c.read(api(f), r)
+		require.NoError(t, err)
+		assert.Equal(t, int64(7), e.RunID)
+	}
+	assert.Equal(t, 1, f.reads[base+"/actions/artifacts/9/zip"], "読めた証拠は読み直さない")
 
-	f.bodies[runsURL()] = `{"workflow_runs": []}`
-	delete(f.next, runsURL())
-	_, err = latestGateRun(api(f), shaH, 5, lineBranch)
-	require.ErrorIs(t, err, ghactions.ErrAPI, "total_count の無い応答")
+	f.bodies[artifactsURLFor(8, "1")] = mustJSON(t, map[string]any{"total_count": 0, "artifacts": []any{}})
+	for range 2 {
+		_, err := c.read(api(f), gateRun{ID: 8, RunAttempt: 1})
+		require.ErrorIs(t, err, errNotFound)
+	}
+	assert.Equal(t, 2, f.reads[artifactsURLFor(8, "1")], "無かった証拠は読み直す（待つ間に置かれることがある）")
+
+	f.bodies[artifactsURL("2")] = mustJSON(t, map[string]any{"total_count": 0, "artifacts": []any{}})
+	_, err := c.read(api(f), gateRun{ID: 7, RunAttempt: 2})
+	require.ErrorIs(t, err, errNotFound, "同じ run の別の attempt は、持っている証拠を使わない")
+
+	for range 2 {
+		_, err := c.read(api(f), gateRun{ID: 9, RunAttempt: 1})
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+	}
+	assert.Equal(t, 2, f.reads[artifactsURLFor(9, "1")], "API の誤りは持たない")
 }
 
 func Test_created(t *testing.T) {
@@ -794,14 +1012,6 @@ func Test_compareLine(t *testing.T) {
 	})
 }
 
-func Test_gateRun_baseSHA(t *testing.T) {
-	t.Parallel()
-	var r gateRun
-	require.NoError(t, json.Unmarshal([]byte(mustJSON(t, runJSON(7, 1, "2026-12-20T00:00:00Z", "success"))), &r))
-	assert.Equal(t, shaCP, r.baseSHA(5))
-	assert.Empty(t, r.baseSHA(6))
-}
-
 func Test_waitGateRun(t *testing.T) {
 	t.Parallel()
 	f := scenario(t)
@@ -814,16 +1024,25 @@ func Test_waitGateRun(t *testing.T) {
 	slept := 0
 	i := in()
 	i.sleep = func(time.Duration) { slept++ }
-	r, err := waitGateRun(api(f), shaH, 5, i)
+	r, err := waitGateRun(api(f), shaH, 5, i, evidenceCache{})
 	require.NoError(t, err)
-	assert.Equal(t, "completed", r.Status)
+	assert.Equal(t, "completed", r.run.Status)
 	assert.Equal(t, 1, slept, "終わるまで読み直す")
 
 	f = scenario(t)
 	f.after = map[string][]string{runsURL(): {mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{running}}), "not json"}}
-	r, err = waitGateRun(api(f), shaH, 5, i)
+	r, err = waitGateRun(api(f), shaH, 5, i, evidenceCache{})
 	require.NoError(t, err, "待つ間の読み直しに失敗しても、最後に読めた run を返す")
-	assert.Equal(t, "in_progress", r.Status)
+	assert.Equal(t, "in_progress", r.run.Status)
+
+	f = scenario(t)
+	f.after = map[string][]string{runsURL(): {
+		mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{running}}),
+		mustJSON(t, map[string]any{"total_count": 2, "workflow_runs": []any{running, runJSON(9, 1, "2026-12-19T00:00:00Z", "success")}}),
+	}}
+	addEvidence(t, f, 9, func(e *Evidence) { e.PR = 6 })
+	_, err = waitGateRun(api(f), shaH, 5, i, evidenceCache{})
+	require.ErrorIs(t, err, errAmbiguous, "待つ間に1つに絞れなくなれば、初回と同じく誤りとして返す")
 }
 
 func Test_summaryOf(t *testing.T) {
