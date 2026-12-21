@@ -15,7 +15,7 @@ Security Hub CSPM は、security check の数、finding の取り込みの数、
 
 security-tooling/ADR-0301 (no-organization-config-rules) は、標準に在る規則（種類 A）を Config の組織のルールとして配らない。その評価は、Security Hub CSPM の標準が有効なところに限る（同 決定2）。
 
-SCP `deny-detection-stop` の文 `DenySecurityHubChange`（security-tooling/ADR-0201 (detection-stop-denied-by-scp)）は、それが付いた OU のアカウントで、Security Hub CSPM の有効化（`EnableSecurityHub`）、標準を止めること（`BatchDisableStandards`）、control の変更、組織の設定と configuration policy の変更と解除を、security の CI の apply の role のほかに拒む。標準を有効にすること（`BatchEnableStandards`）と、configuration policy を作って関連づけることは拒まない。SCP は管理アカウントに効かない（同 決定4）。
+SCP `deny-detection-stop` の文 `DenySecurityHubChange`（security-tooling/ADR-0201 (detection-stop-denied-by-scp)）は、それが付いた OU のアカウントで、Security Hub CSPM の有効化（`EnableSecurityHub`）、標準を止めること（`BatchDisableStandards`）、control の変更、組織の設定と configuration policy の変更と解除を、security の CI の apply の role のほかに拒む。標準を有効にすること（`BatchEnableStandards`）、メンバーを足すこと（`CreateMembers`。Security Hub CSPM が無効な組織のアカウントでは、Security Hub CSPM と既定の標準を有効にする）、product の finding の取り込みを有効にすること（`EnableImportFindingsForProduct`）も拒む。configuration policy を作って関連づけることは拒まない。SCP は管理アカウントに効かない（同 決定4）。
 
 ## Decision
 
