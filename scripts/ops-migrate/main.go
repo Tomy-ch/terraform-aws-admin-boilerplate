@@ -34,6 +34,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -114,6 +115,8 @@ type deps struct {
 	// stdin と isTerminal は、手元の経路の確認の打ち込みと、標準入力が端末かの判定です（ADR-0606 決定19）。
 	stdin      io.Reader
 	isTerminal func() bool
+	// stderr は、手元の経路の確認の詳細（契機の根拠・argv・digest）と打ち込みの促しを出す口です。
+	stderr io.Writer
 }
 
 func main() {
@@ -133,6 +136,7 @@ func main() {
 		services:   func(region string, s session) services { return newServices(region, s, client) },
 		selfDigest: selfDigest,
 		stdin:      os.Stdin,
+		stderr:     os.Stderr,
 		isTerminal: func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
 		sleep: func(ctx context.Context, wait time.Duration) error {
 			t := time.NewTimer(wait)
@@ -266,7 +270,12 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 		fs.StringVar(&f.Repository, "repository", "", "owner/repo")
 		fs.StringVar(&f.RunID, "run-id", "", "apply を起動した run の ID")
 		fs.StringVar(&f.ApproveRunID, "approve-run-id", "", "approve の行の再確認を受けた run の ID")
-		fs.IntVar(&f.StopAfter, "stop-after-accept", 0, "採用の試験で、受理の直後に止める行の番号")
+		fs.Func("stop-after-accept", "採用の試験で、受理の直後に止める行の番号", func(v string) error {
+			n, err := strconv.Atoi(v)
+			f.StopAfter, f.StopGiven = n, true
+
+			return err
+		})
 		if err := parse(true); err != nil {
 			return err
 		}

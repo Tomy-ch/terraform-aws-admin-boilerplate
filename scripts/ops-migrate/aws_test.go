@@ -291,6 +291,10 @@ func (emptySTS) AssumeRoleWithWebIdentity(context.Context, *sts.AssumeRoleWithWe
 	return &sts.AssumeRoleWithWebIdentityOutput{}, nil
 }
 
+func (emptySTS) GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+	return &sts.GetCallerIdentityOutput{}, nil
+}
+
 func Test_classify(t *testing.T) {
 	t.Parallel()
 

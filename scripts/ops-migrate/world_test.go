@@ -332,7 +332,44 @@ type fakeSTS struct {
 	assumedID *string
 	keys      []string
 	calls     []sts.AssumeRoleWithWebIdentityInput
-	mu        sync.Mutex
+	// caller と callerErr は GetCallerIdentity の応答を差し替える（nil なら呼んだ session の主体を答える）。identities は
+	// GetCallerIdentity を呼んだ session の access key を、呼んだ順に持つ。
+	caller     *sts.GetCallerIdentityOutput
+	callerErr  error
+	identities []string
+	mu         sync.Mutex
+}
+
+// GetCallerIdentity は、session を知らない口の偽物で、差し替えた応答だけを返す。
+func (f *fakeSTS) GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.callerErr != nil {
+		return nil, f.callerErr
+	}
+	if f.caller == nil {
+		return &sts.GetCallerIdentityOutput{}, nil
+	}
+
+	return f.caller, nil
+}
+
+// sessionSTS は、session s の資格情報で組んだ STS の偽物です。GetCallerIdentity は、差し替えが無ければ s の主体を答える。
+type sessionSTS struct {
+	*fakeSTS
+	s session
+}
+
+func (f sessionSTS) GetCallerIdentity(ctx context.Context, in *sts.GetCallerIdentityInput, opts ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+	f.mu.Lock()
+	f.identities = append(f.identities, f.s.AccessKeyID)
+	override := f.caller != nil || f.callerErr != nil
+	f.mu.Unlock()
+	if override {
+		return f.fakeSTS.GetCallerIdentity(ctx, in, opts...)
+	}
+
+	return &sts.GetCallerIdentityOutput{Arn: aws.String(f.s.ARN), Account: aws.String(f.s.Account), UserId: aws.String(f.s.AssumedRoleID)}, nil
 }
 
 func (f *fakeSTS) AssumeRoleWithWebIdentity(_ context.Context, in *sts.AssumeRoleWithWebIdentityInput, _ ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error) {
@@ -391,6 +428,8 @@ type world struct {
 	env     map[string]string
 	claims  map[string]any
 	regions string
+	// tty は、手元の経路の確認の詳細と促しを受ける標準エラーです。
+	tty syncBuffer
 	// paths は、GitHub の REST へ送った要求の path を、送った順に持つ。
 	paths []string
 	mu    sync.Mutex
@@ -537,7 +576,7 @@ func (w *world) deps() deps {
 		getenv: func(k string) string { return w.env[k] },
 		http:   client,
 		sts:    func(string) stsAPI { return w.sts },
-		services: func(region string, _ session) services {
+		services: func(region string, s session) services {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			trail := w.trail
@@ -545,7 +584,7 @@ func (w *world) deps() deps {
 				trail = t
 			}
 
-			return services{kms: w.kms, sns: w.sns, ledger: w.ledger, trail: trail}
+			return services{kms: w.kms, sns: w.sns, ledger: w.ledger, trail: trail, sts: sessionSTS{fakeSTS: w.sts, s: s}}
 		},
 		selfDigest: func() (string, error) { return "md", nil },
 		sleep:      func(context.Context, time.Duration) error { return nil },
@@ -798,6 +837,7 @@ func (w *world) localDeps(t *testing.T, input string) deps {
 	d := w.deps()
 	d.stdin = strings.NewReader(input)
 	d.isTerminal = func() bool { return true }
+	d.stderr = &w.tty
 	d.getenv = func(k string) string {
 		t.Errorf("手元の経路が環境変数 %s を読みました", k)
 
@@ -854,4 +894,24 @@ func (w *world) manifest2(t *testing.T, key string) manifest {
 	require.NoError(t, err)
 
 	return m
+}
+
+// syncBuffer は、並行に書かれてもよい bytes.Buffer です。
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
 }

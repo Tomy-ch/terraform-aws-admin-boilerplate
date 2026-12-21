@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -563,7 +564,7 @@ func Test_runApply(t *testing.T) {
 		return typed(ld)
 	}
 
-	t.Run("手元の経路は、確認の打ち込みの後に手元の承認と試行を記録し、approve の行の前に再確認を置いて送り、GitHub・STS・環境変数を読まない", func(t *testing.T) {
+	t.Run("手元の経路は、確認の打ち込みの後に手元の承認と試行を記録し、approve の行の前に再確認を置いて送り、GitHub・STS の引き受け・環境変数を使わない", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
@@ -571,7 +572,10 @@ func Test_runApply(t *testing.T) {
 		f := w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version)
 		out, err := localApply(t, w, f, typed(digest)+approveTyped(t, w), true)
 		require.NoError(t, err)
-		assert.Contains(t, out, "契機: scp-denied\n")
+		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n", out, "標準出力は公開の要約だけ")
+		assert.Contains(t, w.tty.String(), "契機: scp-denied\n", "確認の詳細は標準エラーに出す")
+		assert.Contains(t, w.tty.String(), testTopic, "approve の行の argv を出す")
+		assert.Equal(t, []string{"AK-PLAN", "AK-A1"}, w.sts.identities, "plan と試行の session で GetCallerIdentity を1回ずつ呼ぶ")
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
 		assert.Empty(t, w.githubPaths())
@@ -658,6 +662,21 @@ func Test_runApply(t *testing.T) {
 			assert.Equal(t, []string{w.localManifestKey()}, w.ledger.keys())
 		})
 	}
+
+	t.Run("手元の経路で STS が答えた主体がファイルの主体と違えば、manifest も読まず何も書かない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
+		w.sts.mu.Lock()
+		w.sts.caller = &sts.GetCallerIdentityOutput{Arn: aws.String(localARN), Account: aws.String("111111111111"), UserId: aws.String(localAssumedID)}
+		w.sts.mu.Unlock()
+		gets := w.ledger.gets
+		_, err := localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), typed(digest), true)
+		require.ErrorIs(t, err, errPrincipal)
+		assert.Equal(t, gets, w.ledger.gets)
+		assert.Equal(t, []string{w.localManifestKey()}, w.ledger.keys())
+	})
 
 	t.Run("手元の経路で plan と同じ資格情報を使い回せば、打ち込みを求めず何も書かない", func(t *testing.T) {
 		t.Parallel()
@@ -777,6 +796,13 @@ func Test_runApply(t *testing.T) {
 		require.ErrorIs(t, err, errAttemptActive, "止めた試行の資格情報が失効するまで再開しない")
 
 		w.advance(time.Hour + time.Second)
+		keys := w.ledger.keys()
+		again := w.localApplyFlags(w.writeCredentials(t, "apply-again.json", "AK-AX"), digest, version)
+		again.StopAfter, again.StopGiven = 1, true
+		_, err = localApply(t, w, again, typed(digest), true)
+		require.ErrorIs(t, err, errUsage, "意図だけの行（事後の状態で解決する行）には止まれない")
+		assert.Equal(t, keys, w.ledger.keys(), "試行を取らない")
+
 		_, err = localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply3.json", "AK-A3"), digest, version), typed(digest), true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends, "副作用を重ねない")
@@ -1779,6 +1805,7 @@ func Test_applyFlags_validate(t *testing.T) {
 		"手元の経路で run の ID を渡す":     func(f *applyFlags) { f.RunID = applyRun },
 		"手元の経路で再確認の run の ID を渡す": func(f *applyFlags) { f.ApproveRunID = approveRun },
 		"試験の停止の行の番号が負":            func(f *applyFlags) { f.StopAfter = -1 },
+		"試験の停止に明示した 0":            func(f *applyFlags) { f.StopAfter, f.StopGiven = 0, true },
 		"CI の経路で試験の停止を指定する": func(f *applyFlags) {
 			f.Local, f.Project, f.RoleARN, f.RunID, f.StopAfter = "", "", applyRole, applyRun, 1
 		},
@@ -1939,7 +1966,7 @@ func Test_claimAttempt(t *testing.T) {
 		d := w.localDeps(t, typed(digest))
 		a, err := openApply(context.Background(), f, w.dir, d)
 		require.NoError(t, err)
-		k, _, err := claimAttempt(context.Background(), f, d, a, newConsole(d, &bytes.Buffer{}))
+		k, _, err := claimAttempt(context.Background(), f, d, a, newConsole(d))
 		require.NoError(t, err)
 		assert.Equal(t, 1, k)
 		var rec approvalRecord
@@ -2027,6 +2054,47 @@ func Test_claimAttempt(t *testing.T) {
 	})
 }
 
+func Test_checkStopLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("指定が無いか、記録の無い行なら通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkStopLine(nil, 0))
+		require.NoError(t, checkStopLine(nil, 2))
+		require.NoError(t, checkStopLine(pendingAt(1), 2))
+	})
+
+	for name, h := range map[string][]attemptLog{
+		"意図だけの行（解決か再計画になる）": pendingAt(1),
+		"結果の在る行": func() []attemptLog {
+			h := pendingAt(1)
+			h[0].Results[1] = resultRecord{Requests: 1}
+
+			return h
+		}(),
+		"AWS のエラーで終わった行": func() []attemptLog {
+			h := pendingAt(1)
+			h[0].Results[1] = resultRecord{ErrorCode: "X"}
+
+			return h
+		}(),
+		"解決した行": func() []attemptLog {
+			h := newAttemptLog()
+			h.Start.Attempt = 1
+			h.Resolutions[1] = resolutionRecord{}
+
+			return []attemptLog{*h}
+		}(),
+	} {
+		t.Run(name+"を指定すれば errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkStopLine(h, 1), errUsage)
+		})
+	}
+}
+
 func Test_localApprovalOf(t *testing.T) {
 	t.Parallel()
 
@@ -2046,7 +2114,7 @@ func Test_localApprovalOf(t *testing.T) {
 		t.Parallel()
 
 		d, f, a := setup(t, typed)
-		rec, err := localApprovalOf(d, newConsole(d, &bytes.Buffer{}), f, a, nil)
+		rec, err := localApprovalOf(d, newConsole(d), f, a, nil)
 		require.NoError(t, err)
 		assert.Equal(t, approvalRecord{
 			ManifestDigest: f.Digest, VersionID: f.VersionID, Environment: "stg", Basis: basisLocal, Trigger: triggerSCPDenied,
@@ -2058,7 +2126,7 @@ func Test_localApprovalOf(t *testing.T) {
 		t.Parallel()
 
 		d, f, a := setup(t, func(string) string { return "x\nproj\n" })
-		_, err := localApprovalOf(d, newConsole(d, &bytes.Buffer{}), f, a, nil)
+		_, err := localApprovalOf(d, newConsole(d), f, a, nil)
 		require.ErrorIs(t, err, errConfirm)
 	})
 
@@ -2067,7 +2135,8 @@ func Test_localApprovalOf(t *testing.T) {
 
 		d, f, a := setup(t, func(string) string { return "" })
 		var out bytes.Buffer
-		_, err := localApprovalOf(d, newConsole(d, &out), f, a, []attemptLog{{Start: attemptStartRecord{Attempt: 1, AccessKeyID: "AK-A1"}}})
+		d.stderr = &out
+		_, err := localApprovalOf(d, newConsole(d), f, a, []attemptLog{{Start: attemptStartRecord{Attempt: 1, AccessKeyID: "AK-A1"}}})
 		require.ErrorIs(t, err, errLocalCredential)
 		assert.Empty(t, out.String())
 	})

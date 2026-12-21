@@ -6,9 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -108,7 +111,7 @@ func Test_localSession(t *testing.T) {
 
 		w := newWorldIn(t, "dev")
 		cred := w.writeCredentials(t, "cred.json", "AK-L")
-		s, err := localSession(w.localDeps(t, ""), w.dir, w.localCommon(cred))
+		s, err := localSession(context.Background(), w.localDeps(t, ""), w.dir, w.localCommon(cred))
 		require.NoError(t, err)
 		assert.Equal(t, localARN, s.ARN)
 		assert.Equal(t, localRole, s.RoleARN)
@@ -137,10 +140,21 @@ func Test_localSession(t *testing.T) {
 
 			w := newWorldIn(t, "dev")
 			w.write(t, "cred.json", credentialJSON("AK-L", c.arn, c.assumedID, testNow.Add(time.Hour)))
-			_, err := localSession(w.localDeps(t, ""), w.dir, w.localCommon("cred.json"))
+			_, err := localSession(context.Background(), w.localDeps(t, ""), w.dir, w.localCommon("cred.json"))
 			require.ErrorIs(t, err, errPrincipal)
 		})
 	}
+
+	t.Run("STS が答えた主体がファイルの主体と違えば errPrincipal", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorldIn(t, "dev")
+		w.sts.caller = &sts.GetCallerIdentityOutput{Arn: aws.String("arn:aws:sts::" + testAccount + ":assumed-role/other/" + testExecution), Account: aws.String(testAccount), UserId: aws.String(localAssumedID)}
+		cred := w.writeCredentials(t, "cred.json", "AK-L")
+		_, err := localSession(context.Background(), w.localDeps(t, ""), w.dir, w.localCommon(cred))
+		require.ErrorIs(t, err, errPrincipal)
+		assert.Equal(t, []string{"AK-L"}, w.sts.identities)
+	})
 
 	for name, body := range map[string]string{
 		"失効した資格情報":         credentialJSON("AK-L", localARN, localAssumedID, testNow),
@@ -155,21 +169,56 @@ func Test_localSession(t *testing.T) {
 
 			w := newWorldIn(t, "dev")
 			w.write(t, "cred.json", body)
-			_, err := localSession(w.localDeps(t, ""), w.dir, w.localCommon("cred.json"))
+			_, err := localSession(context.Background(), w.localDeps(t, ""), w.dir, w.localCommon("cred.json"))
 			require.ErrorIs(t, err, errLocalCredential)
 		})
 	}
 }
 
+func Test_checkCallerIdentity(t *testing.T) {
+	t.Parallel()
+
+	s := session{ARN: localARN, Account: testAccount, AssumedRoleID: localAssumedID}
+	answer := func(arn, account, userID string) *fakeSTS {
+		return &fakeSTS{caller: &sts.GetCallerIdentityOutput{Arn: aws.String(arn), Account: aws.String(account), UserId: aws.String(userID)}}
+	}
+
+	t.Run("STS が答えた主体がファイルの主体と同じなら通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkCallerIdentity(context.Background(), answer(localARN, testAccount, localAssumedID), s))
+	})
+
+	for name, f := range map[string]*fakeSTS{
+		"Arn が違う":     answer("arn:aws:sts::"+testAccount+":assumed-role/proj-stg-ci-ops-apply/"+testExecution, testAccount, localAssumedID),
+		"Account が違う": answer(localARN, "111111111111", localAssumedID),
+		"UserId が違う":  answer(localARN, testAccount, "AROAOTHER:"+testExecution),
+		"欄が無い":        {caller: &sts.GetCallerIdentityOutput{}},
+	} {
+		t.Run(name+"なら errPrincipal", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkCallerIdentity(context.Background(), f, s), errPrincipal)
+		})
+	}
+
+	t.Run("呼べないか口が無ければ errAssume", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, checkCallerIdentity(context.Background(), &fakeSTS{callerErr: apiErr{code: "ExpiredToken", status: 403}}, s), errAssume)
+		require.ErrorIs(t, checkCallerIdentity(context.Background(), nil, s), errAssume)
+	})
+}
+
 func Test_readCredentialFile(t *testing.T) {
 	t.Parallel()
 
-	t.Run("0600 の通常のファイルを読む", func(t *testing.T) {
+	t.Run("自分の 0600 の通常のファイルを読む", func(t *testing.T) {
 		t.Parallel()
 
 		path := filepath.Join(t.TempDir(), "cred.json")
 		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
-		b, err := readCredentialFile(path)
+		b, err := readCredentialFile(path, os.Getuid())
 		require.NoError(t, err)
 		assert.Equal(t, []byte("{}"), b)
 	})
@@ -181,12 +230,39 @@ func Test_readCredentialFile(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "cred.json")
 			require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
 			require.NoError(t, os.Chmod(path, mode))
-			_, err := readCredentialFile(path)
+			_, err := readCredentialFile(path, os.Getuid())
 			require.ErrorIs(t, err, errLocalCredential)
 		})
 	}
 
-	t.Run("symlink・directory・無いファイル・大きすぎるファイルは errLocalCredential", func(t *testing.T) {
+	t.Run("所有者が自分でないファイルは errLocalCredential", func(t *testing.T) {
+		t.Parallel()
+
+		path := filepath.Join(t.TempDir(), "cred.json")
+		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
+		_, err := readCredentialFile(path, os.Getuid()+1)
+		require.ErrorIs(t, err, errLocalCredential)
+	})
+
+	t.Run("FIFO は待たずに errLocalCredential", func(t *testing.T) {
+		t.Parallel()
+
+		path := filepath.Join(t.TempDir(), "cred.fifo")
+		require.NoError(t, syscall.Mkfifo(path, 0o600))
+		done := make(chan error, 1)
+		go func() {
+			_, err := readCredentialFile(path, os.Getuid())
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, errLocalCredential)
+		case <-time.After(5 * time.Second):
+			t.Fatal("FIFO を開いて止まりました")
+		}
+	})
+
+	t.Run("最終の要素の symlink・directory・無いファイル・大きすぎるファイルは errLocalCredential", func(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
@@ -197,7 +273,7 @@ func Test_readCredentialFile(t *testing.T) {
 		big := filepath.Join(dir, "big.json")
 		require.NoError(t, os.WriteFile(big, bytes.Repeat([]byte(" "), maxCredentialFile+1), 0o600))
 		for _, p := range []string{link, dir, filepath.Join(dir, "missing.json"), big} {
-			_, err := readCredentialFile(p)
+			_, err := readCredentialFile(p, os.Getuid())
 			require.ErrorIs(t, err, errLocalCredential, p)
 		}
 	})
@@ -276,8 +352,17 @@ func Test_newConsole(t *testing.T) {
 	t.Run("標準入力の口が無ければ、空の入力として読む", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := newConsole(deps{}, &bytes.Buffer{}).ask("? ")
+		_, err := newConsole(deps{}).ask("? ")
 		require.ErrorIs(t, err, errConfirm)
+	})
+
+	t.Run("促しを標準エラーの口に出す", func(t *testing.T) {
+		t.Parallel()
+
+		var errOut bytes.Buffer
+		_, err := newConsole(deps{stdin: strings.NewReader("a\n"), stderr: &errOut}).ask("? ")
+		require.NoError(t, err)
+		assert.Equal(t, "? ", errOut.String())
 	})
 }
 
@@ -288,7 +373,7 @@ func Test_console_ask(t *testing.T) {
 		t.Parallel()
 
 		var out bytes.Buffer
-		c := newConsole(deps{stdin: strings.NewReader("  a \nb")}, &out)
+		c := newConsole(deps{stdin: strings.NewReader("  a \nb"), stderr: &out})
 		got, err := c.ask("1? ")
 		require.NoError(t, err)
 		assert.Equal(t, "a", got)
@@ -309,7 +394,7 @@ func Test_console_confirm(t *testing.T) {
 	t.Run("digest の先頭と project の名前が合えば通す", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, newConsole(deps{stdin: strings.NewReader(typed(digest))}, &bytes.Buffer{}).confirm(digest, testProject))
+		require.NoError(t, newConsole(deps{stdin: strings.NewReader(typed(digest))}).confirm(digest, testProject))
 	})
 
 	for name, input := range map[string]string{
@@ -322,7 +407,7 @@ func Test_console_confirm(t *testing.T) {
 		t.Run(name+"なら errConfirm", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, newConsole(deps{stdin: strings.NewReader(input)}, &bytes.Buffer{}).confirm(digest, testProject), errConfirm)
+			require.ErrorIs(t, newConsole(deps{stdin: strings.NewReader(input)}).confirm(digest, testProject), errConfirm)
 		})
 	}
 }
@@ -340,7 +425,7 @@ func Test_console_confirmApply(t *testing.T) {
 		t.Parallel()
 
 		var out bytes.Buffer
-		require.NoError(t, newConsole(deps{stdin: strings.NewReader(typed(digest))}, &out).confirmApply(m, digest, "v1", testProject))
+		require.NoError(t, newConsole(deps{stdin: strings.NewReader(typed(digest)), stderr: &out}).confirmApply(m, digest, "v1", testProject))
 		assert.Equal(t, "手元の経路の apply（ADR-0606 決定19）\n契機: adoption-test\n根拠: 使い捨ての Topic\nenv=dev region="+testRegion+
 			" execution_id="+testExecution+"\nmanifest_digest="+digest+"\nmanifest_version_id=v1\n行: 1 件\n"+
 			"診断: service=sns; operation=DeleteTopic\n"+
@@ -354,7 +439,7 @@ func Test_console_confirmApply(t *testing.T) {
 		ci := m
 		ci.Local = nil
 		var out bytes.Buffer
-		require.ErrorIs(t, newConsole(deps{stdin: strings.NewReader(typed(digest))}, &out).confirmApply(ci, digest, "v1", testProject), errMismatch)
+		require.ErrorIs(t, newConsole(deps{stdin: strings.NewReader(typed(digest)), stderr: &out}).confirmApply(ci, digest, "v1", testProject), errMismatch)
 		assert.Empty(t, out.String())
 	})
 }
@@ -370,7 +455,7 @@ func Test_console_confirmLine(t *testing.T) {
 		t.Parallel()
 
 		var out bytes.Buffer
-		got, err := newConsole(deps{stdin: strings.NewReader(typed(ld))}, &out).confirmLine(l, testProject)
+		got, err := newConsole(deps{stdin: strings.NewReader(typed(ld)), stderr: &out}).confirmLine(l, testProject)
 		require.NoError(t, err)
 		assert.Equal(t, ld, got)
 		assert.True(t, strings.HasPrefix(out.String(), "行 2 は approve の行です: 診断: service=sns; operation=DeleteTopic\n"+
@@ -380,7 +465,7 @@ func Test_console_confirmLine(t *testing.T) {
 	t.Run("manifest の digest を打っても errConfirm", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := newConsole(deps{stdin: strings.NewReader(typed(strings.Repeat("0", 64)))}, &bytes.Buffer{}).confirmLine(l, testProject)
+		_, err := newConsole(deps{stdin: strings.NewReader(typed(strings.Repeat("0", 64)))}).confirmLine(l, testProject)
 		require.ErrorIs(t, err, errConfirm)
 	})
 
@@ -392,7 +477,7 @@ func Test_console_confirmLine(t *testing.T) {
 		bd, err := lineDigest(bad)
 		require.NoError(t, err)
 		var out bytes.Buffer
-		_, err = newConsole(deps{stdin: strings.NewReader(typed(bd))}, &out).confirmLine(bad, testProject)
+		_, err = newConsole(deps{stdin: strings.NewReader(typed(bd)), stderr: &out}).confirmLine(bad, testProject)
 		require.NoError(t, err)
 		assert.Contains(t, out.String(), "（伏せた要約）")
 		assert.NotContains(t, out.String(), "approve の行です: arn:", "伏せた要約の字面を出さない")
@@ -412,7 +497,7 @@ func Test_localHooks(t *testing.T) {
 
 		w := newWorld(t)
 		lg := ledger{api: w.ledger, bucket: testBucket}
-		h := localHooks(w.deps(), newConsole(deps{stdin: strings.NewReader(typed(ld))}, &bytes.Buffer{}), lg, m, "d1", "v1", testProject, localARN, 2)
+		h := localHooks(w.deps(), newConsole(deps{stdin: strings.NewReader(typed(ld))}), lg, m, "d1", "v1", testProject, localARN, 2)
 		assert.Equal(t, 2, h.stopAfter)
 		require.NoError(t, h.confirm(context.Background(), l, 3))
 		var got lineConfirmRecord
@@ -425,7 +510,7 @@ func Test_localHooks(t *testing.T) {
 
 		w := newWorld(t)
 		lg := ledger{api: w.ledger, bucket: testBucket}
-		h := localHooks(w.deps(), newConsole(deps{stdin: strings.NewReader("000000000000\nproj\n")}, &bytes.Buffer{}), lg, m, "d1", "v1", testProject, localARN, 0)
+		h := localHooks(w.deps(), newConsole(deps{stdin: strings.NewReader("000000000000\nproj\n")}), lg, m, "d1", "v1", testProject, localARN, 0)
 		require.ErrorIs(t, h.confirm(context.Background(), l, 1), errConfirm)
 		assert.Empty(t, w.ledger.keys())
 	})
@@ -439,7 +524,7 @@ func Test_console_printArgv(t *testing.T) {
 
 		var out bytes.Buffer
 		l := manifestLine{N: 3, Action: actionAllow, Argv: []string{"kms", "delete-alias", "--alias-name", "alias/a b"}}
-		require.NoError(t, newConsole(deps{}, &out).printArgv(l))
+		require.NoError(t, newConsole(deps{stderr: &out}).printArgv(l))
 		assert.Equal(t, `行 3（allow）: ["kms","delete-alias","--alias-name","alias/a b"]`+"\n", out.String())
 	})
 }

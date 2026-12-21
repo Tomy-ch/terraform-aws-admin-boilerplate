@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -99,7 +101,7 @@ func openSession(ctx context.Context, d deps, workdir string, f commonFlags) (se
 		return assumeRole(ctx, d, f.Region, f.RoleARN, f.ExecutionID)
 	}
 
-	return localSession(d, workdir, f)
+	return localSession(ctx, d, workdir, f)
 }
 
 // credentialFile は、AWS CLI の `sts assume-role --output json` の出力のうち、手元の経路が読む部分です。ほかの鍵は読まない。
@@ -120,12 +122,12 @@ type credentialFile struct {
 // break-glass の role の、実行 ID を session の名前とする session であることを確かめて、session にします。人の設定・
 // 環境の資格情報・STS を読まない（ADR-0606 決定7・19）。開始の時刻は読んだ時刻です。ファイルの形・権限・失効が違えば
 // errLocalCredential、主体が違えば errPrincipal です。
-func localSession(d deps, workdir string, f commonFlags) (session, error) {
+func localSession(ctx context.Context, d deps, workdir string, f commonFlags) (session, error) {
 	path := f.Local
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(workdir, path)
 	}
-	body, err := readCredentialFile(path)
+	body, err := readCredentialFile(path, os.Getuid())
 	if err != nil {
 		return session{}, err
 	}
@@ -150,33 +152,51 @@ func localSession(d deps, workdir string, f commonFlags) (session, error) {
 		return session{}, err
 	}
 
-	return session{
+	s := session{
 		ARN: got[0], RoleARN: f.RoleARN, Account: got[2], Partition: got[1], Name: got[4], AssumedRoleID: u.AssumedRoleID,
 		AccessKeyID: c.AccessKeyID, Started: now, Expires: expires,
 		creds: aws.Credentials{
 			AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey, SessionToken: c.SessionToken, CanExpire: true, Expires: expires,
 		},
-	}, nil
+	}
+
+	return s, checkCallerIdentity(ctx, d.services(f.Region, s).sts, s)
 }
 
-// readCredentialFile は、path が symlink でない通常のファイルで、group と other の権限の bit を持たないことを、開く前と
-// 開いた後の両方で確かめて読みます。違えば errLocalCredential です。
-func readCredentialFile(path string) ([]byte, error) {
-	before, err := os.Lstat(path)
-	if err != nil {
-		return nil, xerrors.Wrap(errLocalCredential, "ファイルを読めません")
+// checkCallerIdentity は、session s の資格情報で GetCallerIdentity を1回呼び、STS が返す主体（Arn・Account・UserId）が、
+// 資格情報のファイルの自己申告（s の ARN・アカウント・AssumedRoleId）と一致することを確かめます。ファイルの主体の欄は
+// 資格情報と別に書き換えられるので、STS に資格情報の持ち主を答えさせる。この要求は session の窓に入り、照合は手元の
+// 経路の session ごとに1件を機構自身の要求として除く（identityOwn）。呼べなければ errAssume、違えば errPrincipal です。
+func checkCallerIdentity(ctx context.Context, api stsAPI, s session) error {
+	if api == nil {
+		return xerrors.Wrap(errAssume, "STS の口がありません")
 	}
-	if !before.Mode().IsRegular() || before.Mode().Perm()&0o077 != 0 {
-		return nil, xerrors.Wrap(errLocalCredential, "通常のファイルでないか、権限が 0600 より広いです")
-	}
-	file, err := os.Open(filepath.Clean(path))
+	out, err := api.GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {
-		return nil, xerrors.Wrap(errLocalCredential, "ファイルを開けません")
+		return awsError(errAssume, "STS", "GetCallerIdentity", err)
+	}
+	if aws.ToString(out.Arn) != s.ARN || aws.ToString(out.Account) != s.Account || aws.ToString(out.UserId) != s.AssumedRoleID {
+		return xerrors.Wrap(errPrincipal, "STS が答えた資格情報の主体が、ファイルの主体と違います")
+	}
+
+	return nil
+}
+
+// readCredentialFile は、path の最終の要素を辿らずに（O_NOFOLLOW）、FIFO で待たずに（O_NONBLOCK）開き、同じ記述子の
+// Fstat で、通常のファイルで、所有者が uid で、group と other の権限の bit を持たないことを確かめて読みます。違えば
+// errLocalCredential です。
+func readCredentialFile(path string, uid int) ([]byte, error) {
+	file, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, xerrors.Wrap(errLocalCredential, "ファイルを開けないか、symlink です")
 	}
 	defer func() { _ = file.Close() }()
-	after, err := file.Stat()
-	if err != nil || !os.SameFile(before, after) || after.Mode().Perm()&0o077 != 0 {
-		return nil, xerrors.Wrap(errLocalCredential, "開いたファイルが確かめたファイルと違います")
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return nil, xerrors.Wrap(errLocalCredential, "通常のファイルでないか、権限が 0600 より広いです")
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int64(st.Uid) != int64(uid) {
+		return nil, xerrors.Wrap(errLocalCredential, "ファイルの所有者が自分ではありません")
 	}
 	body, err := io.ReadAll(io.LimitReader(file, maxCredentialFile+1))
 	if err != nil || len(body) > maxCredentialFile {
@@ -245,10 +265,15 @@ type console struct {
 	out io.Writer
 }
 
-func newConsole(d deps, out io.Writer) console {
-	in := d.stdin
+// newConsole は、d の標準入力から読み、確認の詳細と促しを d の標準エラー（stderr）に出す端末です。標準出力には、公開して
+// よい要約だけを残す。口が無ければ、空の入力と捨てる出力にする。
+func newConsole(d deps) console {
+	in, out := d.stdin, d.stderr
 	if in == nil {
 		in = strings.NewReader("")
+	}
+	if out == nil {
+		out = io.Discard
 	}
 
 	return console{in: bufio.NewReader(in), out: out}

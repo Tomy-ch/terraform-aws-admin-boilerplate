@@ -43,11 +43,13 @@ var kmsKeyARNPattern = regexp.MustCompile(`^arn:(aws|aws-cn|aws-us-gov):kms:[a-z
 
 // ledgerScope は、照合から除く、機構の記録の書き込みと読み取りに伴う KMS の event の範囲です。Prefix は、照らしている
 // 実行の記録の object の ARN の接頭辞（arn:<partition>:s3:::<bucket>/<env>/<実行 ID>/）、Manifest は、その実行の manifest の
-// object の ARN（接頭辞の外の、plan の session の AssumedRoleId の下）です。
+// object の ARN（接頭辞の外の、plan の session の AssumedRoleId の下）です。IdentityRegion は、手元の経路の manifest の
+// region で、機構が各 session の最初に呼ぶ GetCallerIdentity（checkCallerIdentity）を除くリージョンです（CI の経路では空）。
 type ledgerScope struct {
-	Prefix   string
-	Manifest string
-	KeyARN   string
+	Prefix         string
+	Manifest       string
+	KeyARN         string
+	IdentityRegion string
 }
 
 // runVerify は、記録した試行と plan の session の窓の CloudTrail の管理 event を、名指したリージョンのすべてから引き、
@@ -143,6 +145,9 @@ func openAudit(ctx context.Context, f verifyFlags, workdir string, d deps) (audi
 	}
 	objects := "arn:" + m.Partition + ":s3:::" + f.Bucket + "/"
 	a.scope = ledgerScope{Prefix: objects + f.Env + "/" + f.ExecutionID + "/", Manifest: objects + f.ManifestKey, KeyARN: f.LedgerKeyARN}
+	if m.Local != nil {
+		a.scope.IdentityRegion = m.Region
+	}
 	if m.ControlDigest != a.ctl.digest {
 		return audit{}, xerrors.Wrap(errMismatch, "制御ファイルが manifest の制御ファイルの digest と違います")
 	}
@@ -453,7 +458,7 @@ type ctResource struct {
 // trailEventOf は、リージョン region の LookupEvents の event を照合の形にします。eventSource・eventName と
 // requestParameters から、型付きの操作を経て argv を組む（組めなければ空）。keep を偽にして除くのは、S3 が照らしている
 // 実行の記録の Put と Get に伴って呼んだ、証跡の鍵の GenerateDataKey と Decrypt（ledgerOwn）のうち、budget の上限の
-// 内のものだけで、ほかの KMS の event は照らす。EventID か時刻の無い event、CloudTrailEvent を読めないか、その eventID
+// 内のものだけで、ほかの KMS の event は照らす。手元の経路では、session ごとに1件の GetCallerIdentity（identityOwn）も除く。EventID か時刻の無い event、CloudTrailEvent を読めないか、その eventID
 // が EventID と、access key の ID が外側の値と、awsRegion が引いたリージョンと違う event は errTrail です。
 func trailEventOf(e cttypes.Event, region string, scope ledgerScope, budget ledgerBudget) (trailEvent, bool, error) {
 	if aws.ToString(e.EventId) == "" || e.EventTime == nil {
@@ -481,6 +486,9 @@ func trailEventOf(e cttypes.Event, region string, scope ledgerScope, budget ledg
 	if object, own := ledgerOwn(rec, scope); own && budget.take(ledgerUse{AccessKeyID: ev.AccessKeyID, EventName: rec.EventName, Object: object}, ev.EventID) {
 		return trailEvent{}, false, nil
 	}
+	if identityOwn(rec, region, scope) && budget.take(ledgerUse{AccessKeyID: ev.AccessKeyID, EventName: rec.EventName}, ev.EventID) {
+		return trailEvent{}, false, nil
+	}
 	ev.Argv = argvOfEvent(rec.EventSource, rec.EventName, rec.RequestParameters)
 
 	return ev, true, nil
@@ -500,6 +508,14 @@ func ledgerOwn(rec cloudTrailRecord, scope ledgerScope) (string, bool) {
 
 	return arn, (keyID == scope.KeyARN || slices.Contains(rec.Resources, ctResource{ARN: scope.KeyARN})) &&
 		(strings.HasPrefix(arn, scope.Prefix) || (scope.Manifest != "" && arn == scope.Manifest))
+}
+
+// identityOwn は、event が、手元の経路の機構が session の主体を確かめた GetCallerIdentity（STS の、manifest の region の
+// event）かを返します。機構は1つの session で1回だけ呼ぶので、除くのは access key ごとに1件（ledgerBudget）で、2件目からは
+// 照らす（argv を組めないので承認行の無い要求になる）。CI の経路（IdentityRegion が空）では何も除かない。
+func identityOwn(rec cloudTrailRecord, region string, scope ledgerScope) bool {
+	return scope.IdentityRegion != "" && region == scope.IdentityRegion &&
+		rec.EventSource == "sts.amazonaws.com" && rec.EventName == "GetCallerIdentity"
 }
 
 type ledgerUse struct {

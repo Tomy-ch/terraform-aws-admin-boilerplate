@@ -26,7 +26,8 @@ var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // applyFlags は、apply の起動の値です。Digest と VersionID は plan が出した manifest の digest と版 ID、RunID は apply を
 // 起動した run、ApproveRunID は approve の行の再確認を受けた run です（どちらも手元の経路では空）。StopAfter は、採用の
-// 試験の契機の手元の経路の apply だけが受ける、受理の直後に止める行の番号で、0 なら止めない（ADR-0606 決定19）。
+// 試験の契機の手元の経路の apply だけが受ける、受理の直後に止める行の番号で、0 なら止めない（ADR-0606 決定19）。StopGiven は
+// 指定が在ったかで、明示した 0 を「止めない」と読み違えないために持つ。
 type applyFlags struct {
 	commonFlags
 	ManifestKey  string
@@ -36,6 +37,7 @@ type applyFlags struct {
 	RunID        string
 	ApproveRunID string
 	StopAfter    int
+	StopGiven    bool
 }
 
 // runApply は、承認した digest の manifest だけを実行します（ADR-0606 決定6・12・14・19）。書き込みの前に、manifest の
@@ -55,7 +57,7 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 	if err != nil {
 		return err
 	}
-	con := newConsole(d, out)
+	con := newConsole(d)
 	k, hist, err := claimAttempt(ctx, f, d, a, con)
 	if err != nil {
 		return err
@@ -86,7 +88,7 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 // validate は、apply の起動の値の形を確かめます。手元の経路は run を受けず、試験の停止の指定は手元の経路だけが受ける。
 func (f applyFlags) validate() error {
 	switch {
-	case f.StopAfter < 0 || (f.StopAfter != 0 && f.Local == ""):
+	case f.StopAfter < 0 || (f.StopGiven && f.StopAfter < 1) || ((f.StopGiven || f.StopAfter != 0) && f.Local == ""):
 		return xerrors.Wrap(errUsage, "-stop-after-accept は、手元の経路の採用の試験の apply だけが、正の行の番号で受けます")
 	case f.Local != "" && (f.RunID != "" || f.ApproveRunID != ""):
 		return xerrors.Wrap(errUsage, "手元の経路は -run-id と -approve-run-id を受けません")
@@ -203,6 +205,9 @@ func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext, con
 	if err != nil {
 		return 0, nil, err
 	}
+	if err := checkStopLine(hist, f.StopAfter); err != nil {
+		return 0, nil, err
+	}
 	if f.Local != "" {
 		if rec, err = localApprovalOf(d, con, f, a, hist); err != nil {
 			return 0, nil, err
@@ -233,6 +238,24 @@ func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext, con
 	}
 
 	return k, hist, storeApproval(ctx, a.lg, approvalKey, approvalBody)
+}
+
+// checkStopLine は、試験の停止の指定 n（0 なら指定なし）の行が、この試行で実際に送る行（前の試行で済んでも、送らずに
+// 終えても、意図だけを残してもいない行）であることを確かめます。済んだ行は送らず、意図だけの行は事後の状態で解決するか
+// 再計画になり、どちらも受理の直後に止まらないので、指定が黙って効かない。違えば errUsage です。
+func checkStopLine(hist []attemptLog, n int) error {
+	if n == 0 {
+		return nil
+	}
+	p, err := lineHistory(hist, n)
+	if err != nil {
+		return err
+	}
+	if p.done || p.failed || p.pending != nil {
+		return xerrors.Wrapf(errUsage, "-stop-after-accept の行 %d は、この試行で送る行ではありません", n)
+	}
+
+	return nil
 }
 
 // localApprovalOf は、手元の経路の apply の承認の記録を、資格情報が段と試行ごとに取り直されたこと（freshCredential）と、

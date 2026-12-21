@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,10 +94,13 @@ func Test_dispatch(t *testing.T) {
 		"verify の猶予が時間でない":     {"verify", "-lag", "x"},
 		"CI の経路の apply の試験の停止": {"apply", "-env", "dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", applyRole, "-stop-after-accept", "1"},
 		"試験の停止の行が数でない":         {"apply", "-stop-after-accept", "x"},
-		"知らない flag":            {"check", "-no-such-flag"},
-		"-control が無い":         {"check"},
-		"-control が空":          {"check", "-control", ""},
-		"余分な位置の引数が在る":          {"check", "-control", "a.json", "b.json"},
+		"手元の経路の apply の試験の停止に明示した 0": {"apply", "-env", "dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion,
+			"-role-arn", localRole, "-local", "c.json", "-project", testProject, "-manifest-key", "dev/" + localAssumedID + "/manifest.json",
+			"-digest", strings.Repeat("0", 64), "-version-id", "v1", "-repository", testRepo, "-stop-after-accept", "0"},
+		"知らない flag":    {"check", "-no-such-flag"},
+		"-control が無い": {"check"},
+		"-control が空":  {"check", "-control", ""},
+		"余分な位置の引数が在る":  {"check", "-control", "a.json", "b.json"},
 	} {
 		t.Run(name+"なら errUsage", func(t *testing.T) {
 			t.Parallel()
