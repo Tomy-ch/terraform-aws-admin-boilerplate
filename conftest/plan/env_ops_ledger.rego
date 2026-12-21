@@ -139,6 +139,57 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPL-01] %s: %s の既定の保持が、COMPLIANCE の %d 日（years を持たない）ではありません（plan で決まらない値も含みます）", [file.path, s.object_lock, decl.retention_days])
 }
 
+# 01: 各組の Object Lock の設定は、その組の記録の Bucket に付く。作成の plan で bucket が決まらなければ、構成の bucket の
+# 参照が同じ module の Bucket 1つだけを指すときに限り、その Bucket の名前で照らす。
+lock_change(k) := rcs[0] if {
+	rcs := changes_of(decl.sets[k].object_lock)
+	count(rcs) == 1
+}
+
+bucket_name(k) := regex.replace(bucket(k), `^arn:aws[a-z-]*:s3:::`, "")
+
+lock_bucket(k) := b if {
+	b := object.get(after(lock_change(k)), "bucket", null)
+	is_string(b)
+}
+
+lock_bucket(k) := referenced_bucket(lock_change(k)) if not is_string(object.get(after(lock_change(k)), "bucket", null))
+
+# Bucket が決まらなければ照らせないので、拒む側に倒す。
+lock_on_own_bucket(k) if lock_bucket(k) == bucket_name(k)
+
+module_address(rc) := object.get(rc, "module_address", "")
+
+config_module(maddr) := object.get(file.contents, array.concat(["configuration", "root_module"], [x | some i, n in split(lib.strip_index(maddr), "."); i % 2 == 1; some x in ["module_calls", n, "module"]]), null)
+
+referenced_bucket(rc) := b if {
+	maddr := module_address(rc)
+	maddr != ""
+	local := trim_prefix(lib.strip_index(rc.address), concat("", [lib.strip_index(maddr), "."]))
+	rs := [r | some r in object.get(config_module(maddr), "resources", []); r.address == local]
+	count(rs) == 1
+	refs := object.get(rs[0], ["expressions", "bucket", "references"], null)
+	is_array(refs)
+	names := {m[1] | some x in refs; some m in regex.find_all_string_submatch_n(`^aws_s3_bucket\.([A-Za-z0-9_-]+)(\.(id|bucket))?$`, x, 1)}
+	count(names) == 1
+	some g in names
+	every x in refs { x in {concat("", ["aws_s3_bucket.", g]), concat("", ["aws_s3_bucket.", g, ".id"]), concat("", ["aws_s3_bucket.", g, ".bucket"])} }
+	target := concat("", [maddr, ".aws_s3_bucket.", g])
+	bs := [x | some x in file.contents.resource_changes; is_object(x); object.get(x, "address", "") == target]
+	count(bs) == 1
+	b := object.get(after(bs[0]), "bucket", null)
+	is_string(b)
+}
+
+deny contains msg if {
+	well_formed_decl
+	some k, s in decl.sets
+	bucket(k)
+	lock_change(k)
+	not lock_on_own_bucket(k)
+	msg := sprintf("[PLAN-OPL-01] %s: %s が、その組の記録の Bucket %s に付いていません（plan の bucket か、構成の bucket の参照が同じ module の Bucket 1つを指す形で照らします）", [file.path, s.object_lock, bucket_name(k)])
+}
+
 compliant(r) if {
 	r.mode == "COMPLIANCE"
 	r.days == decl.retention_days
@@ -250,6 +301,33 @@ deny contains msg if {
 	bucket(k)
 	not non_writer_denied(k)
 	msg := sprintf("[PLAN-OPL-02] %s: %s に、%s への s3:PutObject を、その組の書き手の role（%v）の外のすべての主体に拒む Deny がありません", [file.path, s.bucket_policy, objects(k), sort(writers_of(k))])
+}
+
+# 02: 各 env の書き手を、その env の接頭辞の下に閉じ込める（ops-ledger/ADR-0102 決定2・7）。同じアカウントの break-glass の
+# role は AdministratorAccess を持つので、この Deny が書ける範囲を強制する。
+env_writers(k, e) := {a | some kind, a in decl.sets[k].roles[e]; kind != "verify"}
+
+scope_denied(k, e) if {
+	some s in statements(k)
+	s.Effect == "Deny"
+	everyone(s)
+	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "NotResource", "Condition"}
+	actions(s) == {"s3:putobject"}
+	lib.as_array(s.NotResource) == [sprintf("%s/%s/*", [bucket(k), e])]
+	object.keys(s.Condition) == {"ArnEquals"}
+	object.keys(s.Condition.ArnEquals) == {"aws:PrincipalArn"}
+	named := lib.as_array(s.Condition.ArnEquals["aws:PrincipalArn"])
+	count(named) == count({a | some a in named})
+	{a | some a in named} == env_writers(k, e)
+}
+
+deny contains msg if {
+	well_formed_decl
+	some k, s in decl.sets
+	bucket(k)
+	some e, _ in s.roles
+	not scope_denied(k, e)
+	msg := sprintf("[PLAN-OPL-02] %s: %s に、env %s の書き手の role（%v）の %s/%s/* の外への s3:PutObject を拒む Deny がありません", [file.path, s.bucket_policy, e, sort(env_writers(k, e)), bucket(k), e])
 }
 
 deletion_denied(k) if {

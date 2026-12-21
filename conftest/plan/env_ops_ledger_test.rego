@@ -19,12 +19,29 @@ objects(k) := sprintf("%s/*", [bucket_of[k]])
 # plan の address は count の index を持ち、宣言の address は持たない。
 indexed(address) := replace(replace(address, "module.local_ledger.", "module.local_ledger[0]."), "module.local_ledger_key.", "module.local_ledger_key[0].")
 
-file(root, rcs) := {"path": sprintf("tmp/tf-policy/run/env/inputs/%s.json", [root]), "contents": {"plan_format_version": version, "resource_changes": rcs}}
+# 作成の plan では Object Lock の設定の bucket が決まらず、構成の参照で Bucket を指す（internal/ledger-bucket の形）。
+lock_config := {"resources": [{"address": "aws_s3_bucket_object_lock_configuration.this", "expressions": {"bucket": {"references": ["aws_s3_bucket.this.id", "aws_s3_bucket.this"]}}}]}
+
+configuration := {"root_module": {"module_calls": {"ops_ledger": {"module": {"module_calls": {"ledger": {"module": lock_config}, "local_ledger": {"module": lock_config}}}}}}}
+
+file(root, rcs) := {"path": sprintf("tmp/tf-policy/run/env/inputs/%s.json", [root]), "contents": {"plan_format_version": version, "resource_changes": rcs, "configuration": configuration}}
+
+module_of := {"ci": "module.ops_ledger.module.ledger", "local": "module.ops_ledger.module.local_ledger[0]"}
+
+bucket_name_of := {k: substring(b, count("arn:aws:s3:::"), -1) | some k, b in bucket_of}
 
 object_lock(k, retention) := {
 	"address": indexed(d.sets[k].object_lock),
+	"module_address": module_of[k],
 	"type": "aws_s3_bucket_object_lock_configuration",
-	"change": {"actions": ["create"], "after": {"rule": [{"default_retention": [retention]}]}, "after_unknown": {}},
+	"change": {"actions": ["create"], "after": {"rule": [{"default_retention": [retention]}]}, "after_unknown": {"bucket": true}},
+}
+
+bucket_rc(k, name) := {
+	"address": sprintf("%s.aws_s3_bucket.this", [module_of[k]]),
+	"module_address": module_of[k],
+	"type": "aws_s3_bucket",
+	"change": {"actions": ["create"], "after": {"bucket": name}, "after_unknown": {"id": true, "arn": true}},
 }
 
 ok_retention := {"mode": "COMPLIANCE", "days": d.retention_days, "years": null}
@@ -61,7 +78,14 @@ allows_of("ci", e) := [plan_allow(e), apply_allow("ci", e), list_allow("ci", e),
 
 allows_of("local", e) := [apply_allow("local", e), list_allow("local", e), read_allow("local", e)]
 
-ok_statements(k) := array.concat([if_none_match(k), non_writer(k), deletion(k)], [s | some e, _ in d.sets[k].roles; some s in allows_of(k, e)])
+env_writers(k, e) := sort([a | some kind, a in d.sets[k].roles[e]; kind != "verify"])
+
+scope_deny(k, e) := {"Sid": sprintf("DenyWriteOutsideEnv%s", [e]), "Effect": "Deny", "Principal": "*", "Action": "s3:PutObject", "NotResource": sprintf("%s/%s/*", [bucket_of[k], e]), "Condition": {"ArnEquals": {"aws:PrincipalArn": env_writers(k, e)}}}
+
+ok_statements(k) := array.concat(
+	array.concat([if_none_match(k), non_writer(k), deletion(k)], [scope_deny(k, e) | some e, _ in d.sets[k].roles]),
+	[s | some e, _ in d.sets[k].roles; some s in allows_of(k, e)],
+)
 
 kind_actions := {"plan": ["kms:GenerateDataKey"], "apply": ["kms:Decrypt", "kms:GenerateDataKey"], "break_glass": ["kms:Decrypt", "kms:GenerateDataKey"], "verify": "kms:Decrypt"}
 
@@ -87,6 +111,8 @@ ok_key("local") := array.concat([administration], [key_statement("local", e, kin
 rcs(cs, ck, ls, lk) := [
 	object_lock("ci", ok_retention),
 	object_lock("local", ok_retention),
+	bucket_rc("ci", bucket_name_of.ci),
+	bucket_rc("local", bucket_name_of.local),
 	policy_doc(d.sets.ci.bucket_policy, "aws_s3_bucket_policy", cs),
 	policy_doc(d.sets.ci.key_policy, "aws_kms_key_policy", ck),
 	policy_doc(d.sets.local.bucket_policy, "aws_s3_bucket_policy", ls),
@@ -472,5 +498,85 @@ test_violation_key_extra_crypto_allow if {
 		{"Sid": "X", "Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::123456789012:root"}, "NotAction": "kms:PutKeyPolicy", "Resource": "*"},
 	] {
 		fixture.has(key_bad("ci", "X"), p.deny) with input as with_set("ci", ok_statements("ci"), array.concat(ok_key("ci"), [extra]))
+	}
+}
+
+# 2つの組の Object Lock の設定の address を入れ替えると、保持の値が同じでも、それぞれが相手の組の Bucket に付く。
+test_violation_object_lock_swapped if {
+	swapped := with_key(d, "sets", {
+		"ci": object.union(d.sets.ci, {"object_lock": d.sets.local.object_lock}),
+		"local": object.union(d.sets.local, {"object_lock": d.sets.ci.object_lock}),
+	})
+	msgs := p.deny with input as ok with data.policy_plan.ops_ledger as swapped
+	fixture.has(sprintf("[PLAN-OPL-01] %s: %s が、その組の記録の Bucket %s に付いていません", [path, d.sets.local.object_lock, bucket_name_of.ci]), msgs)
+	fixture.has(sprintf("[PLAN-OPL-01] %s: %s が、その組の記録の Bucket %s に付いていません", [path, d.sets.ci.object_lock, bucket_name_of.local]), msgs)
+}
+
+lock_msg(k) := sprintf("[PLAN-OPL-01] %s: %s が、その組の記録の Bucket %s に付いていません", [path, d.sets[k].object_lock, bucket_name_of[k]])
+
+replace_rc(address, x) := [y | some rc in ok_rcs; y := object.get({address: x}, rc.address, rc)]
+
+test_pass_object_lock_with_known_bucket if {
+	every k in ["ci", "local"] {
+		known := json.patch(object_lock(k, ok_retention), [{"op": "add", "path": "/change/after/bucket", "value": bucket_name_of[k]}, {"op": "replace", "path": "/change/after_unknown", "value": {}}])
+		count(p.deny) == 0 with input as [file(d.root, replace_rc(known.address, known))]
+	}
+}
+
+test_violation_object_lock_on_other_bucket if {
+	every k in ["ci", "local"] {
+		other := {"ci": "local", "local": "ci"}[k]
+		known := json.patch(object_lock(k, ok_retention), [{"op": "add", "path": "/change/after/bucket", "value": bucket_name_of[other]}, {"op": "replace", "path": "/change/after_unknown", "value": {}}])
+		fixture.has(lock_msg(k), p.deny) with input as [file(d.root, replace_rc(known.address, known))]
+
+		# 同じ module の Bucket の名前が相手の組のもの。
+		b := bucket_rc(k, bucket_name_of[other])
+		fixture.has(lock_msg(k), p.deny) with input as [file(d.root, replace_rc(b.address, b))]
+	}
+}
+
+test_violation_object_lock_reference_unresolved if {
+	every conf in [
+		{"root_module": {}},
+		{"root_module": {"module_calls": {"ops_ledger": {"module": {"module_calls": {"ledger": {"module": {"resources": [{"address": "aws_s3_bucket_object_lock_configuration.this", "expressions": {"bucket": {"references": ["aws_s3_bucket.other.id", "aws_s3_bucket.other"]}}}]}}}}}}}},
+		{"root_module": {"module_calls": {"ops_ledger": {"module": {"module_calls": {"ledger": {"module": {"resources": [{"address": "aws_s3_bucket_object_lock_configuration.this", "expressions": {"bucket": {"references": ["aws_s3_bucket.this.id", "var.bucket"]}}}]}}}}}}}},
+		{"root_module": {"module_calls": {"ops_ledger": {"module": {"module_calls": {"ledger": {"module": {"resources": [{"address": "aws_s3_bucket_object_lock_configuration.this", "expressions": {}}]}}}}}}}},
+	] {
+		f := file(d.root, ok_rcs)
+		fixture.has(lock_msg("ci"), p.deny) with input as [with_key(f, "contents", with_key(f.contents, "configuration", conf))]
+	}
+	without_bucket := [rc | some rc in ok_rcs; rc.address != bucket_rc("ci", "").address]
+	fixture.has(lock_msg("ci"), p.deny) with input as [file(d.root, without_bucket)]
+}
+
+scope_msg(k, e) := sprintf("[PLAN-OPL-02] %s: %s に、env %s の書き手の role", [path, d.sets[k].bucket_policy, e])
+
+test_violation_scope_not_denied if {
+	every k in ["ci", "local"] {
+		s := scope_deny(k, "dev")
+		every statements in [
+			without_sid(k, "DenyWriteOutsideEnvdev"),
+			replace_sid(k, s.Sid, object.union(s, {"NotResource": sprintf("%s/prd/*", [bucket_of[k]])})),
+			replace_sid(k, s.Sid, object.union(s, {"NotResource": sprintf("%s/*", [bucket_of[k]])})),
+			replace_sid(k, s.Sid, with_key(s, "Condition", {"ArnEquals": {"aws:PrincipalArn": array.slice(env_writers(k, "dev"), 1, count(env_writers(k, "dev")))}})),
+			replace_sid(k, s.Sid, with_key(s, "Condition", {"ArnEquals": {"aws:PrincipalArn": array.concat(env_writers(k, "dev"), [env_writers(k, "prd")[0]])}})),
+			replace_sid(k, s.Sid, with_key(s, "Condition", {"ArnLike": {"aws:PrincipalArn": env_writers(k, "dev")}})),
+			replace_sid(k, s.Sid, object.union(s, {"Principal": {"AWS": env_writers(k, "dev")}})),
+			replace_sid(k, s.Sid, object.union(s, {"Action": ["s3:PutObject", "s3:GetObject"]})),
+			replace_sid(k, s.Sid, object.union(object.remove(s, ["NotResource"]), {"Resource": sprintf("%s/*", [bucket_of[k]])})),
+		] {
+			fixture.has(scope_msg(k, "dev"), p.deny) with input as with_set(k, statements, ok_key(k))
+		}
+	}
+}
+
+# 手元の経路の組では、CI の role を範囲の Deny の主体に混ぜても、break-glass の role を外しても落とす。
+test_violation_local_scope_principals if {
+	s := scope_deny("local", "dev")
+	every arns in [
+		[role("ci", "dev", "apply")],
+		sort([role("local", "dev", "break_glass"), role("ci", "dev", "apply")]),
+	] {
+		fixture.has(scope_msg("local", "dev"), p.deny) with input as with_set("local", replace_sid("local", s.Sid, with_key(s, "Condition", {"ArnEquals": {"aws:PrincipalArn": arns}})), ok_key("local"))
 	}
 }
