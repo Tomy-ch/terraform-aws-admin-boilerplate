@@ -17,6 +17,7 @@
 //	member-email-update    3.8 末尾: アカウントのメールを AWS の側で変え、parameter を合わせる（-usecase・-env）
 //	account-quota-check    3.8 手順2: アカウント数の上限の確認（-usecase）
 //	member-accounts-check  3.8 手順4.1: メンバーアカウントが期待する OU に ACTIVE で在り、共有のアカウントの ID の parameter の env ごとの ID がそのアカウントを指す（-usecase。-ids でアカウントの ID も出す）
+//	account-ids-restore    3.19 手順1: 消えたアカウントの ID の一覧の parameter を、宣言と同じ形で置き直す（-usecase。-ids でアカウントの ID も出す）
 //	stacksets-access       3.5: StackSets の信頼アクセスを有効にする
 //	stacksets-access-check 3.5 の確認
 //	stack-instances-check  3.5 の昇格の後: break-glass の StackSet が在り、project の StackSet がメンバーアカウントのそれぞれに CURRENT の stack instance を持つ（-usecase）
@@ -999,7 +1000,7 @@ func parseArgs(args []string) (options, entry, error) {
 	case o.apply && !e.apply:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc と ops-us-east-1-retire にだけ渡します")
 	case o.showIDs && !e.ids:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と account-ids-restore と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
 	}
 
 	return o, e, nil
