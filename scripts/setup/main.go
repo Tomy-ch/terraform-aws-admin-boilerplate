@@ -230,6 +230,7 @@ type deps struct {
 	now       func() time.Time
 	sleep     func(time.Duration)
 	awsAs     func(env []string) awsFunc
+	nonce     func() string
 }
 
 type options struct {
@@ -272,6 +273,7 @@ type options struct {
 	now       func() time.Time
 	sleep     func(time.Duration)
 	awsAs     func(env []string) awsFunc
+	nonce     func() string
 }
 
 // entry は、1つの入口。writes はその入口が起動してよい書き込みの操作（"<service> <operation>"）で、確認は空。
@@ -781,7 +783,7 @@ func main() {
 
 	os.Exit(execute(os.Args[1:], os.Stdout, deps{
 		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, writeFile: writeSetupRecord, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
-		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"), awsAs: func(env []string) awsFunc { return hostAWSEnv("aws", env) },
+		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"), awsAs: func(env []string) awsFunc { return hostAWSEnv("aws", env) }, nonce: probeNonce,
 	}))
 }
 
@@ -1045,7 +1047,7 @@ func run(args []string, out io.Writer, d deps) error {
 func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	var err error
 
-	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep, o.awsAs = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep, d.awsAs
+	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep, o.awsAs, o.nonce = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep, d.awsAs, d.nonce
 
 	var org organization
 

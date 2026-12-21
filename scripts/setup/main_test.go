@@ -43,6 +43,7 @@ func testDeps(f *fakeAWS, input string, read *[]string) deps {
 		now:       func() time.Time { return testNow },
 		sleep:     func(time.Duration) {},
 		awsAs:     spAsAWS(f),
+		nonce:     func() string { return spNonce },
 	}
 }
 

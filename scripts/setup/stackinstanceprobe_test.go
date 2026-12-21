@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -28,10 +29,11 @@ const (
 	spRoot      = "r-ab12"
 	typeArnUS   = "arn:aws:cloudformation:us-east-1::type/resource/AWS-IAM-Role"
 	spOUKey     = "organizations describe-organizational-unit --organizational-unit-id "
+	spNonce     = "a1b2c3"
 )
 
 var (
-	spName  = probeName(testNow)
+	spName  = probeName(testNow, spNonce)
 	spOU    = probeOU(spRoot, testNow)
 	spRoles = []string{"d0", "a", "c", "t"}
 )
@@ -169,7 +171,7 @@ func spAsAWS(f *fakeAWS) func(env []string) awsFunc {
 func spOptions(f *fakeAWS, region string) options {
 	return options{
 		project: testProject, region: region, usecase: testUsecase, now: func() time.Time { return testNow }, sleep: func(time.Duration) {},
-		awsAs: spAsAWS(f), readFile: readFiles(map[string]string{path.Join(testUsecase, accessFile): orAccessTF}),
+		awsAs: spAsAWS(f), nonce: func() string { return spNonce }, readFile: readFiles(map[string]string{path.Join(testUsecase, accessFile): orAccessTF}),
 	}
 }
 
@@ -408,7 +410,7 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		out, err := spRun(t, f, testProject+"\n", true)
 		require.ErrorIs(t, err, errProbeCleanup)
 		assert.Equal(t, 2, exitCode(err))
-		assert.Contains(t, out, "# 片付け: ❌ 作られたかが分からない資源が、読み直しの間に見えませんでした: role "+spName+"-a（")
+		assert.Contains(t, out, "# 片付け: ❌ 残り 0。作られたかが分からず、読み直しの間に見えなかった資源: role "+spName+"-a（")
 		assert.Equal(t, cleanupTries+1, strings.Count(strings.Join(f.joined(), "\n"), "iam list-roles"))
 	})
 
@@ -424,6 +426,19 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		require.NotErrorIs(t, err, errProbeCleanup)
 		assert.Contains(t, out, "# 片付け: 残り 0\n")
 		assert.Equal(t, 2, strings.Count(strings.Join(f.writes(), "\n"), "iam delete-role --role-name "+spName+"-a"))
+	})
+
+	t.Run("ほかの片付けの失敗と重なっても、作られたかが分からない資源の名前を出す", func(t *testing.T) {
+		t.Parallel()
+
+		f := probeWorld(t)
+		f.responses[spCreateRole("a")] = fail(t, "Read timeout on endpoint URL")
+		f.responses["cloudformation delete-stack-set --stack-set-name "+spName] =
+			fail(t, "An error occurred (OperationInProgressException) when calling the DeleteStackSet operation: x")
+
+		out, err := spRun(t, f, testProject+"\n", true)
+		require.ErrorIs(t, err, errProbeCleanup)
+		assert.Contains(t, out, "# 片付け: ❌ 削除に失敗した操作があります（残りは 0 と読めました）。作られたかが分からず、読み直しの間に見えなかった資源: role "+spName+"-a（")
 	})
 
 	t.Run("AWS が role の作成を拒めば、同じ名前の role が一覧に在っても消さない", func(t *testing.T) {
@@ -1383,13 +1398,25 @@ func Test_probe_waitIdle(t *testing.T) {
 func Test_probeName(t *testing.T) {
 	t.Parallel()
 
-	t.Run("同じ秒でもナノ秒が違えば別の名前にする", func(t *testing.T) {
+	t.Run("ナノ秒の時刻か乱数が違えば別の名前にする", func(t *testing.T) {
 		t.Parallel()
 
-		a := probeName(time.Unix(1, 0))
-		b := probeName(time.Unix(1, 1))
+		a := probeName(time.Unix(1, 0), "aaaaaa")
+		assert.NotEqual(t, a, probeName(time.Unix(1, 1), "aaaaaa"))
+		assert.NotEqual(t, a, probeName(time.Unix(1, 0), "bbbbbb"))
+		assert.Equal(t, "g559p"+strconv.FormatInt(time.Unix(1, 0).UnixNano(), 36)+"aaaaaa", a)
+	})
+}
+
+func Test_probeNonce(t *testing.T) {
+	t.Parallel()
+
+	t.Run("小文字の16進の6文字で、起動ごとに変わる", func(t *testing.T) {
+		t.Parallel()
+
+		a, b := probeNonce(), probeNonce()
+		assert.Regexp(t, `^[0-9a-f]{6}$`, a)
 		assert.NotEqual(t, a, b)
-		assert.Regexp(t, `^g559p[a-z0-9]+$`, a)
 	})
 }
 

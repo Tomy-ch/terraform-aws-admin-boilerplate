@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -201,9 +203,18 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-// probeName は、起動ごとの名前。同じ秒に起動した別の起動とも重ならないよう、ナノ秒まで使う。
-func probeName(now time.Time) string {
-	return probePrefix + strconv.FormatInt(now.UnixNano(), 36)
+// probeName は、起動ごとの名前。片付けは名前で資源を名指すので、同時に起動した別の起動と重ならないよう、ナノ秒の時刻に
+// 起動ごとの乱数を足す。
+func probeName(now time.Time, nonce string) string {
+	return probePrefix + strconv.FormatInt(now.UnixNano(), 36) + nonce
+}
+
+// probeNonce は、起動ごとの乱数（小文字の16進の6文字）。
+func probeNonce() string {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)
+
+	return hex.EncodeToString(b)
 }
 
 func probeOU(rootID string, now time.Time) string {
@@ -321,7 +332,7 @@ func probeStackInstanceRegions(o options, c *client, t *terminal) (err error) {
 		}
 	}()
 
-	p := &probe{o: o, c: c, w: t.out, name: probeName(o.now())}
+	p := &probe{o: o, c: c, w: t.out, name: probeName(o.now(), o.nonce())}
 
 	principal, userID, err := p.preconditions()
 	if err != nil {
@@ -843,19 +854,23 @@ func (p *probe) cleanup() error {
 	}
 
 	errs := slices.Collect(maps.Values(failed))
+	unknown := ""
+
+	if len(p.uncertain) > 0 {
+		unknown = "。作られたかが分からず、読み直しの間に見えなかった資源: " + strings.Join(slices.Sorted(maps.Keys(p.uncertain)), "・") + "（後でもう一度読み、在れば消してください）"
+	}
 
 	switch {
 	case err != nil:
 		errs = append(errs, err)
 
-		fmt.Fprintf(p.w, "# 片付け: ❌ 残りを読み直せません（%s で始まる role と StackSet を読んでから消してください）\n", p.name)
+		fmt.Fprintf(p.w, "# 片付け: ❌ 残りを読み直せません（%s で始まる role と StackSet を読んでから消してください）%s\n", p.name, unknown)
 	case len(names) > 0:
-		fmt.Fprintf(p.w, "# 片付け: ❌ 残り %d: %s\n", len(names), strings.Join(names, "・"))
+		fmt.Fprintf(p.w, "# 片付け: ❌ 残り %d: %s%s\n", len(names), strings.Join(names, "・"), unknown)
 	case len(errs) > 0:
-		fmt.Fprintln(p.w, "# 片付け: ❌ 削除に失敗した操作があります（残りは 0 と読めました）")
-	case len(p.uncertain) > 0:
-		fmt.Fprintf(p.w, "# 片付け: ❌ 作られたかが分からない資源が、読み直しの間に見えませんでした: %s（後でもう一度読み、在れば消してください）\n",
-			strings.Join(slices.Sorted(maps.Keys(p.uncertain)), "・"))
+		fmt.Fprintf(p.w, "# 片付け: ❌ 削除に失敗した操作があります（残りは 0 と読めました）%s\n", unknown)
+	case unknown != "":
+		fmt.Fprintf(p.w, "# 片付け: ❌ 残り 0%s\n", unknown)
 	default:
 		fmt.Fprintln(p.w, "# 片付け: 残り 0")
 	}
