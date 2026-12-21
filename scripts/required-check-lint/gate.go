@@ -191,6 +191,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	findings = append(findings, sourceJobFindings(in.contexts, docs)...)
 	findings = append(findings, lockFindings(docs)...)
 	findings = append(findings, orderFindings(in.branches, in.workflowsDir, byName, failed)...)
+	findings = append(findings, egressFindings(in.branches, in.workflowsDir, byName, failed)...)
 
 	contexts := map[string]bool{}
 	for _, c := range in.contexts {

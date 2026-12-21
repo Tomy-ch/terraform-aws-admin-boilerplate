@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/egressdecl"
@@ -461,18 +460,19 @@ func Test_wiredGate(t *testing.T) {
 		file string // 空なら workflow を置かない
 		want bool
 	}{
-		"出所の検査の後に受付の step が1つ": {file: gateFile(env), want: true},
-		"workflow が無い":         {file: "", want: false},
-		"受付の step が無い":         {file: gateFile(env, sourceStep), want: false},
-		"受付の step が出所の検査より前":   {file: gateFile(env, egressStep, sourceStep), want: false},
-		"受付の step が2つ":         {file: gateFile(env, sourceStep, egressStep, egressStep), want: false},
-		"受付の step が別の job":     {file: workflowFile(wfJob(gateJobPrefix+env, sourceStep), wfJob("other", egressStep)), want: false},
-		"job が if: を持つ":        {file: strings.Replace(gateFile(env), "    runs-on:", "    if: false\n    runs-on:", 1), want: false},
+		"出所の検査の後に受付の step が1つ":      {file: gateFile(env), want: true},
+		"workflow が無い":              {file: "", want: false},
+		"受付の step が無い":              {file: gateFile(env, sourceStep), want: false},
+		"受付の step が出所の検査より前":        {file: gateFile(env, egressStep, sourceStep), want: false},
+		"受付の step が2つ":              {file: gateFile(env, sourceStep, egressStep, egressStep), want: false},
+		"受付の step が別の job":          {file: gateFile(env, sourceStep) + wfJob("other", egressStep), want: false},
+		"job が if: を持つ":             {file: strings.Replace(gateFile(env), "    runs-on:", "    if: false\n    runs-on:", 1), want: false},
+		"job が actions: read を持たない": {file: strings.Replace(gateFile(env), "      actions: read\n", "", 1), want: false},
 		"job が needs: を持つ（依存の skip で job ごと skip される）": {file: strings.Replace(gateFile(env), "    runs-on:", "    needs: [other]\n    runs-on:", 1), want: false},
 		"job が continue-on-error": {file: strings.Replace(gateFile(env), "    runs-on:", "    continue-on-error: true\n    runs-on:", 1), want: false},
 		"受付の step が if: を持つ":      {file: gateFile(env, sourceStep, strings.Replace(egressStep, "        run:", "        if: false\n        run:", 1)), want: false},
 		"受付の step の env の値が違う":    {file: gateFile(env, sourceStep, strings.Replace(egressStep, "${{ github.base_ref }}", "develop", 1)), want: false},
-		"別の env の job 名":          {file: workflowFile(wfJob(gateJobPrefix+"stg", sourceStep, egressStep)), want: false},
+		"別の env の job 名":          {file: gateFile("stg"), want: false},
 		"受付の入口に引数を足した run":        {file: gateFile(env, sourceStep, strings.Replace(egressStep, "RUNNER_MODE=host", "RUNNER_MODE=host X=1", 1)), want: false},
 	}
 	for name, c := range cases {
@@ -495,33 +495,4 @@ func Test_wiredGate(t *testing.T) {
 		_, err := wiredGate(dir, env)
 		require.ErrorIs(t, err, errRead)
 	})
-}
-
-func Test_gateStepShape(t *testing.T) {
-	t.Parallel()
-
-	step := func(t *testing.T, text string) *yaml.Node {
-		t.Helper()
-		var doc yaml.Node
-		require.NoError(t, yaml.Unmarshal([]byte(text), &doc))
-		return doc.Content[0].Content[0]
-	}
-	base := strings.ReplaceAll(egressStep, "      ", "")
-	assert.True(t, gateStepShape(step(t, base)))
-	assert.False(t, gateStepShape(step(t, strings.Replace(base, "  run:", "  shell: bash\n  run:", 1))), "決まっていないキー")
-	assert.False(t, gateStepShape(step(t, strings.Replace(base, "  env:\n", "  env:\n    MAKEFLAGS: x\n", 1))), "余分な env")
-	assert.False(t, gateStepShape(step(t, strings.Replace(base, "    PR_NUMBER: ${{ github.event.pull_request.number }}\n", "", 1))), "欠けた env")
-	assert.False(t, gateStepShape(step(t, "- name: x\n  run: make promotion-egress-gate RUNNER_MODE=host\n")), "env が無い")
-}
-
-func Test_lookup(t *testing.T) {
-	t.Parallel()
-
-	var doc yaml.Node
-	require.NoError(t, yaml.Unmarshal([]byte("a:\n  b: c\nl: [1]\n"), &doc))
-	m := doc.Content[0]
-	assert.Equal(t, "c", lookup(lookup(m, "a"), "b").Value)
-	assert.Nil(t, lookup(m, "x"))
-	assert.Nil(t, lookup(lookup(m, "l"), "b"), "mapping でなければ nil")
-	assert.Nil(t, lookup(nil, "a"))
 }
