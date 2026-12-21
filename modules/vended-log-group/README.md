@@ -65,7 +65,7 @@ Log Group に resource policy が無いと、配送を作る主体が権限を�
 
 ## 版
 
-`modules/log-group` と同じ。delivery destination と resource policy の引数も、v6.68.0 の Provider の文書に在ることと、v6.70.0 の文書のとおりであることを確かめた。
+`modules/log-group` と同じ。この module では、`aws_cloudwatch_log_resource_policy` の `resource_arn` が入った版が下限を決める。
 
 ## 公式実装の参照（ADR-0206 決定7・8）
 

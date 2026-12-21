@@ -76,6 +76,35 @@ func hostAWS(bin string) awsFunc {
 	}
 }
 
+var profileEnvKeys = []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
+
+// hostAWSEnv は、引き受けた role の一時の資格情報を、引数に載せず子の環境で渡す。
+func hostAWSEnv(bin string, env []string) awsFunc {
+	return func(args ...string) awsResult {
+		path, err := exec.LookPath(bin)
+		if err != nil {
+			return awsResult{err: err}
+		}
+
+		var stdout, stderr bytes.Buffer
+
+		cmd := &exec.Cmd{Path: path, Args: append([]string{bin}, args...), Env: childEnv(os.Environ(), env), Stdout: &stdout, Stderr: &stderr}
+		err = cmd.Run()
+
+		return awsResult{stdout: stdout.Bytes(), stderr: stderr.String(), err: err}
+	}
+}
+
+func childEnv(base, env []string) []string {
+	out := slices.DeleteFunc(slices.Clone(base), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+
+		return slices.Contains(profileEnvKeys, k)
+	})
+
+	return append(out, env...)
+}
+
 // client は、aws に --output json と --region を付けて起動する。読み取りの操作（isRead）はどれも起動してよく、
 // 書き込みの操作は writes に在るものだけを起動する（ADR-0702 決定26・27）。
 type client struct {
