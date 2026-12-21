@@ -14,8 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/bootstrapclose"
@@ -2310,48 +2310,68 @@ func Test_ciRunApply(t *testing.T) {
 func Test_waitWithLimit(t *testing.T) {
 	t.Parallel()
 
-	start := func(t *testing.T, script string) *exec.Cmd {
-		t.Helper()
-		c := exec.CommandContext(context.Background(), "/bin/sh", "-c", script)
-		require.NoError(t, c.Start())
-		return c
-	}
+	errExit := errors.New("exit 1")
 
-	t.Run("割り込みで終わった Wait が、届けた印を立てる前に返っても、届けたと読む", func(t *testing.T) {
+	t.Run("割り込みで終わった wait が、届けた結果を返す前に戻っても、結果を待って届けたと読む", func(t *testing.T) {
 		t.Parallel()
-		c := start(t, `trap 'exit 1' INT; while :; do sleep 0.01; done`)
-		// 割り込みを届けた後、印を立てる前に待つ。割り込みで終わった Wait は、この間に返る。
-		interrupted, err := waitWithLimit(c, 20*time.Millisecond, func() error {
-			if err := c.Process.Signal(os.Interrupt); err != nil {
-				return err
+		synctest.Test(t, func(t *testing.T) {
+			waitCh, entered, release := make(chan error), make(chan struct{}), make(chan struct{})
+			interrupt := func() error {
+				close(entered)
+				<-release
+				return nil
 			}
-			time.Sleep(200 * time.Millisecond)
-			return nil
+			type result struct {
+				interrupted bool
+				err         error
+			}
+			res := make(chan result, 1)
+			go func() {
+				i, err := waitWithLimit(func() error { return <-waitCh }, time.Second, interrupt)
+				res <- result{i, err}
+			}()
+			<-entered
+			waitCh <- errExit
+			synctest.Wait()
+			select {
+			case r := <-res:
+				t.Fatalf("interrupt の結果を待たずに返った: %+v", r)
+			default:
+			}
+			close(release)
+			r := <-res
+			assert.True(t, r.interrupted)
+			require.ErrorIs(t, r.err, errExit)
 		})
-		assert.True(t, interrupted)
-		var exit *exec.ExitError
-		require.ErrorAs(t, err, &exit)
-		assert.Equal(t, 1, exit.ExitCode())
 	})
 
 	t.Run("期限の内に終われば割り込まない", func(t *testing.T) {
 		t.Parallel()
-		c := start(t, `exit 3`)
-		called := atomic.Bool{}
-		interrupted, err := waitWithLimit(c, time.Minute, func() error { called.Store(true); return nil })
-		assert.False(t, interrupted)
-		assert.False(t, called.Load())
-		var exit *exec.ExitError
-		require.ErrorAs(t, err, &exit)
-		assert.Equal(t, 3, exit.ExitCode())
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			interrupted, err := waitWithLimit(func() error { return errExit }, time.Minute, func() error { calls++; return nil })
+			synctest.Wait()
+			assert.False(t, interrupted)
+			assert.Zero(t, calls)
+			require.ErrorIs(t, err, errExit)
+		})
 	})
 
 	t.Run("割り込みを届けられなければ、届けたと読まない", func(t *testing.T) {
 		t.Parallel()
-		c := start(t, `sleep 0.2`)
-		interrupted, err := waitWithLimit(c, 10*time.Millisecond, func() error { return os.ErrProcessDone })
-		assert.False(t, interrupted)
-		require.NoError(t, err)
+		synctest.Test(t, func(t *testing.T) {
+			waitCh := make(chan error)
+			calls := 0
+			interrupt := func() error {
+				calls++
+				waitCh <- nil
+				return os.ErrProcessDone
+			}
+			interrupted, err := waitWithLimit(func() error { return <-waitCh }, time.Second, interrupt)
+			assert.Equal(t, 1, calls)
+			assert.False(t, interrupted)
+			require.NoError(t, err)
+		})
 	})
 }
 
