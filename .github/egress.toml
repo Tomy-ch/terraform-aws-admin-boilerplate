@@ -1088,6 +1088,81 @@ classes = ["go", "aws-ops"]
 [job."ops-migrate-dev.yaml:verify"]
 classes = ["go", "aws-ops-trail"]
 
+[job."ops-migrate-admin.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-admin.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-admin.yaml:approve"]
+classes = []
+
+[job."ops-migrate-admin.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-admin.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
+[job."ops-migrate-security.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-security.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-security.yaml:approve"]
+classes = []
+
+[job."ops-migrate-security.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-security.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
+[job."ops-migrate-log-archive.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-log-archive.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-log-archive.yaml:approve"]
+classes = []
+
+[job."ops-migrate-log-archive.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-log-archive.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
+[job."ops-migrate-stg.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-stg.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-stg.yaml:approve"]
+classes = []
+
+[job."ops-migrate-stg.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-stg.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
+[job."ops-migrate-prd.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-prd.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-prd.yaml:approve"]
+classes = []
+
+[job."ops-migrate-prd.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-prd.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
 [job."terraform-unlock-stg.yaml:unlock-stg-identity"]
 classes = ["mise", "aws-state"]
 
