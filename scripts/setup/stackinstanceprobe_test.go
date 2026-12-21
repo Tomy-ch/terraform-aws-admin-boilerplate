@@ -40,7 +40,6 @@ func spDenied(resource string) string {
 
 const spValidation = "An error occurred (ValidationError) when calling the UpdateStackInstances operation: OU does not exist"
 
-// spRequest は、role（suffix）の資格情報で打つ UpdateStackInstances の引数の列（--output・--region を除く）。
 func spRequest(suffix string, regions ...string) string {
 	return strings.Join(append([]string{"cloudformation", "update-stack-instances", "--stack-set-name", spName,
 		"--deployment-targets", `{"OrganizationalUnitIds":["` + spOU + `"]}`, "--regions"}, regions...), " ") + " --as AK-" + suffix
@@ -69,7 +68,6 @@ func spPutPolicy(suffix, doc string) string {
 var spCreateStackSet = "cloudformation create-stack-set --stack-set-name " + spName + " --template-body " + probeTemplate +
 	" --permission-model SERVICE_MANAGED --auto-deployment Enabled=false --capabilities CAPABILITY_IAM"
 
-// spCleanup は、片付けの書き込みの並び。
 func spCleanup() []string {
 	return []string{
 		"cloudformation delete-stack-set --stack-set-name " + spName,
@@ -81,7 +79,6 @@ func spCleanup() []string {
 	}
 }
 
-// probeWorld は、期待どおりの実環境（D0 は拒否、A は通過、T は provider の region だけ通過）。
 func probeWorld(t *testing.T) *fakeAWS {
 	t.Helper()
 
@@ -117,7 +114,7 @@ func probeWorld(t *testing.T) *fakeAWS {
 	return newFakeAWS(t, r)
 }
 
-// spAsAWS は、引き受けた資格情報の AccessKeyId を「--as <id>」として引数に足し、f に渡す（--output・--region の前に置く）。
+// spAsAWS は、client.call が末尾に付ける --output・--region の前に、引き受けた資格情報を表す「--as <AccessKeyId>」を差し込む。
 func spAsAWS(f *fakeAWS) func(env []string) awsFunc {
 	return func(env []string) awsFunc {
 		var key string
@@ -153,7 +150,6 @@ func spRun(t *testing.T, f *fakeAWS, input string, tty bool) (string, error) {
 	return out.String(), err
 }
 
-// spUpdates は、起動した UpdateStackInstances の引数の列。
 func spUpdates(f *fakeAWS) []string {
 	var out []string
 

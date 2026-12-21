@@ -76,11 +76,9 @@ func hostAWS(bin string) awsFunc {
 	}
 }
 
-// profileEnvKeys は、hostAWSEnv が子の環境から外す、資格情報を選ぶ変数。
 var profileEnvKeys = []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
 
-// hostAWSEnv は、hostAWS と同じだが、子の環境から profileEnvKeys を外して env を足す（引き受けた role の一時の資格情報を、
-// 引数に載せずに渡す）。
+// hostAWSEnv は、引き受けた role の一時の資格情報を、引数に載せず子の環境で渡す。
 func hostAWSEnv(bin string, env []string) awsFunc {
 	return func(args ...string) awsResult {
 		path, err := exec.LookPath(bin)
@@ -97,7 +95,6 @@ func hostAWSEnv(bin string, env []string) awsFunc {
 	}
 }
 
-// childEnv は、base から profileEnvKeys を外し、env を足す。
 func childEnv(base, env []string) []string {
 	out := slices.DeleteFunc(slices.Clone(base), func(kv string) bool {
 		k, _, _ := strings.Cut(kv, "=")

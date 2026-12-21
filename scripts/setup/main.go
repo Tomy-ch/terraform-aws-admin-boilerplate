@@ -227,8 +227,7 @@ type deps struct {
 	gh        ghFunc
 	now       func() time.Time
 	sleep     func(time.Duration)
-	// awsAs は、env の資格情報（引き受けた role の一時の資格情報）で aws を起動する awsFunc を返す。
-	awsAs func(env []string) awsFunc
+	awsAs     func(env []string) awsFunc
 }
 
 type options struct {

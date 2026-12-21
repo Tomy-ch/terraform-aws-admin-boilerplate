@@ -21,12 +21,11 @@ import (
 // （ADR-0702 決定27 の認可の実測、deployment-identity/ADR-0201 決定4）。
 
 const (
-	// probePrefix は、この入口が作る role・StackSet・inline policy の名前の接頭辞。probePath は role の path。
 	probePrefix     = "g559p"
 	probePath       = "/" + probePrefix + "/"
 	probePolicyName = probePrefix + "-probe"
 	usEast1         = "us-east-1"
-	// probeTemplate は、probe の StackSet の template。本番の StackSet と同じ AWS::IAM::Role の type を持つ。instance は作らない。
+	// probeTemplate は、本番の StackSet と同じ type（AWS::IAM::Role）を持つ。要求で評価される type の ARN はこの type に依る。
 	probeTemplate = `{"Resources":{"ProbeRole":{"Type":"AWS::IAM::Role","Properties":{"AssumeRolePolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Principal":{"AWS":"*"},"Action":"sts:AssumeRole"}]}}}}}`
 
 	// 待ちの回数と間隔。IAM の反映と StackSet の操作の終わりを待つ。
@@ -40,7 +39,7 @@ const (
 )
 
 var (
-	// stackInstanceProbeWrites は、この入口が起動する書き込みの閉じた一覧（ADR-0702 決定27）。
+	// stackInstanceProbeWrites に足せるのは、ADR-0702 決定27 の認可の実測の閉じた一覧の操作だけである。
 	stackInstanceProbeWrites = []string{
 		"cloudformation create-stack-set", "iam create-role", "iam put-role-policy", "sts assume-role",
 		"cloudformation update-stack-instances", "cloudformation delete-stack-set", "iam delete-role-policy", "iam delete-role",
@@ -57,7 +56,6 @@ var (
 	busy      = []string{"RUNNING", "QUEUED", "STOPPING"}
 )
 
-// outcome は、1つの要求の結果の分類。
 type outcome int
 
 const (
@@ -77,7 +75,7 @@ func (o outcome) String() string {
 	}
 }
 
-// result は、1つの要求の結果。resource は拒否の errorMessage の resource（伏せた形）、detail は error code か operation。
+// result の resource は、拒否の errorMessage の resource を伏せた形。
 type result struct {
 	outcome  outcome
 	resource string
@@ -85,7 +83,6 @@ type result struct {
 	opID     string
 }
 
-// regionCase は、要求の regions の1通り。
 type regionCase struct {
 	label   string
 	regions []string
@@ -99,7 +96,7 @@ func regionCases(region string) []regionCase {
 	}
 }
 
-// probeRole は、使い捨ての role の1つ。policy が空なら inline policy を付けない。want は regions の通りごとの期待。
+// probeRole の want は、regionCases と同じ順に並べる。
 type probeRole struct {
 	suffix string
 	label  string
@@ -107,7 +104,6 @@ type probeRole struct {
 	want   []outcome
 }
 
-// probe は、1回の起動の状態。
 type probe struct {
 	o         options
 	c         *client
@@ -155,7 +151,7 @@ func targetPolicy(partition, account, region, stackSet string) string {
 	return mustJSON(doc)
 }
 
-// allowPolicy は、許す側の対照。同じ Action を条件なしで許す。
+// allowPolicy は、認可を通る側の対照。
 func allowPolicy() string {
 	return mustJSON(map[string]any{
 		"Version": "2012-10-17",
@@ -241,7 +237,6 @@ func classify(r awsResult) (result, error) {
 	}
 }
 
-// operationID は、受理の応答の OperationId。読めなければ空。
 func operationID(stdout []byte) string {
 	var resp struct {
 		OperationID string `json:"OperationId"`
@@ -254,7 +249,6 @@ func operationID(stdout []byte) string {
 	return resp.OperationID
 }
 
-// resourceKind は、拒否の resource の型の欄。
 func resourceKind(resource string) string {
 	for _, k := range []string{"stackset-target", "stackset", "type"} {
 		if strings.Contains(resource, ":"+k+"/") {
@@ -300,7 +294,7 @@ func probeStackInstanceRegions(o options, c *client, t *terminal) (err error) {
 	return p.run(principal)
 }
 
-// preconditions は、書く前の読み取り（ADR-0702 決定27）。呼び出し元の主体の ARN を返す。
+// preconditions は、書く前の読み取り（ADR-0702 決定27）。
 func (p *probe) preconditions() (string, error) {
 	if p.o.region == usEast1 {
 		return "", xerrors.Wrap(errPrecondition, "provider の region が us-east-1 なので、regions の3通りを分けられません")
@@ -394,7 +388,6 @@ func (p *probe) principal(resource string) (string, error) {
 	}
 }
 
-// leftovers は、接頭辞の role と ACTIVE の StackSet の名前。
 func (p *probe) leftovers() ([]string, error) {
 	var roles struct {
 		Roles []struct {
@@ -508,7 +501,7 @@ func (p *probe) run(principal string) error {
 	return p.verdict(results)
 }
 
-// assume は、role を引き受け、その資格情報の client を返す。引き受けの拒否は IAM の反映を待って打ち直す。
+// assume の引き受けの拒否は、IAM の反映の遅れを見込んで打ち直す。
 func (p *probe) assume(r probeRole) (*client, error) {
 	var creds struct {
 		Credentials struct {
@@ -571,7 +564,7 @@ func (p *probe) request(as *client, rc regionCase) (result, error) {
 	return res, nil
 }
 
-// requests は、role の3通りの要求を打つ。A の拒否は反映を待って打ち直し、T の拒否は待ってから1回打ち直して、違えば判定不能にする。
+// requests は、A と T の拒否を、IAM の反映の遅れと分けるために打ち直す。
 func (p *probe) requests(as *client, r probeRole) ([]result, error) {
 	var out []result
 
@@ -676,7 +669,7 @@ func deniedResource(res result) string {
 	return fmt.Sprintf("、resource の型 %s（%s）", resourceKind(res.resource), res.resource)
 }
 
-// cleanup は、作ったものを消し、接頭辞の名前が残っていないことを読み直す。中断のシグナルは預かったまま行う。
+// cleanup は、中断のシグナルを預かったまま行う。
 func (p *probe) cleanup() error {
 	var errs []error
 
@@ -723,7 +716,7 @@ func (p *probe) cleanup() error {
 	return nil
 }
 
-// waitIdle は、probe の StackSet の操作が終わるのを待つ（中断のシグナルでは止めない）。
+// waitIdle は片付けの中で使うので、中断のシグナルで待ちを打ち切らない。
 func (p *probe) waitIdle() error {
 	for range operationTries {
 		var ops struct {
