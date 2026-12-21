@@ -134,17 +134,28 @@ func readInspectorDecl(o options) (inspectorDecl, error) {
 // sample:begin
 
 // readInspectorOff は、policies.tf の locals の inspector_on（このリポジトリの開発に使う組織の、月に1回の点検の間だけ
-// true にする切り替え。security-tooling/ADR-0401 の「このリポジトリの運用」）を bool の literal として読み、false なら
+// true にする切り替え。security-tooling/ADR-0401 の「このリポジトリの運用」）を readSampleSwitch で読み、false なら
 // 止める形の宣言と読む。
 func readInspectorOff(body *hclsyntax.Body) (bool, error) {
-	attr, err := singleLocal(body, "inspector_on")
+	on, err := readSampleSwitch(body, "inspector_on")
+	if err != nil {
+		return false, err
+	}
+
+	return !on, nil
+}
+
+// readSampleSwitch は、body の locals の name（このリポジトリの開発に使う組織の、公式推奨から外れる構成の切り替え）を
+// bool の literal として読む。無い・2つ在る・literal でない（式・変数）・bool でない（文字列・数）なら errDeclShape。
+func readSampleSwitch(body *hclsyntax.Body, name string) (bool, error) {
+	attr, err := singleLocal(body, name)
 	if err != nil {
 		return false, err
 	}
 
 	// 式（1 == 2 など）も bool に評価できるので、字面が literal であることを先に求める。
 	if _, ok := attr.Expr.(*hclsyntax.LiteralValueExpr); !ok {
-		return false, xerrors.Wrap(errDeclShape, "locals の inspector_on が bool の literal ではありません")
+		return false, xerrors.Wrap(errDeclShape, "locals の "+name+" が bool の literal ではありません")
 	}
 
 	v, err := literal(attr)
@@ -153,10 +164,10 @@ func readInspectorOff(body *hclsyntax.Body) (bool, error) {
 	}
 
 	if v.Type() != cty.Bool {
-		return false, xerrors.Wrap(errDeclShape, "locals の inspector_on が bool の literal ではありません")
+		return false, xerrors.Wrap(errDeclShape, "locals の "+name+" が bool の literal ではありません")
 	}
 
-	return v.False(), nil
+	return v.True(), nil
 }
 
 // sample:end
