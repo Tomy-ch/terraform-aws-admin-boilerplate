@@ -660,14 +660,31 @@ locals {
   # 集合のうち、Inspector が Lambda code scanning を提供しないリージョン。集合にリージョンが足されて Contract Test が赤になったら、
   # Inspector User Guide の Regions and endpoints でそのリージョンの提供を確かめてから、この一覧か期待値を直す。
   inspector_code_unavailable_regions = ["ap-northeast-2", "ap-northeast-3", "ap-south-1", "ca-central-1", "eu-west-3", "sa-east-1", "us-west-1"]
+  # sample:begin
+  # このリポジトリの開発に使う組織では、月に1回の点検の間だけ true にする（security-tooling/ADR-0401 の
+  # 「このリポジトリの運用（公式推奨からの逸脱）」）。false の間は、有効にするリージョンを無効にするリージョンへ移す。
+  # 点検の PR はこの値だけを変える。make setup-organization-baseline-inspector-check もこの値を literal として読む。
+  inspector_on = false
+  # sample:end
+  # sample:replace-begin
   inspector_scan = {
-    enable_in_regions  = { "@@assign" = sort(var.delegated_admin_regions) }
-    disable_in_regions = { "@@assign" = [] }
+    enable_in_regions  = { "@@assign" = local.inspector_on ? sort(var.delegated_admin_regions) : [] }
+    disable_in_regions = { "@@assign" = local.inspector_on ? [] : sort(var.delegated_admin_regions) }
   }
   inspector_code_scan = {
-    enable_in_regions  = { "@@assign" = sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) }
-    disable_in_regions = { "@@assign" = [] }
+    enable_in_regions  = { "@@assign" = local.inspector_on ? sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) : [] }
+    disable_in_regions = { "@@assign" = local.inspector_on ? [] : sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) }
   }
+  # sample:replace-with
+  # = inspector_scan = {
+  # =   enable_in_regions  = { "@@assign" = sort(var.delegated_admin_regions) }
+  # =   disable_in_regions = { "@@assign" = [] }
+  # = }
+  # = inspector_code_scan = {
+  # =   enable_in_regions  = { "@@assign" = sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) }
+  # =   disable_in_regions = { "@@assign" = [] }
+  # = }
+  # sample:replace-end
   inspector_policy = {
     inspector = {
       enablement = { for k in local.inspector_scan_types : k => merge(local.inspector_scan,
@@ -679,13 +696,30 @@ locals {
   # どのブロックも全部の保護プランを書く。
   guardduty_features       = ["foundational", "s3_data_events", "eks_audit_logs", "ebs_malware_protection", "rds_login_events", "lambda_network_logs", "ai_protection"]
   guardduty_runtime_agents = ["eks_addon_management", "ec2_agent_management", "ecs_fargate_agent_management"]
+  # sample:begin
+  # このリポジトリの開発に使う組織では、prd に計算資源を置くまで false にする（security-tooling/ADR-0402 の
+  # 「このリポジトリの運用（公式推奨からの逸脱）」）。false の間は、どのブロックも保護プランと agent の管理を disabled で書く。
+  # 戻す PR はこの値だけを変える。make setup-organization-baseline-guardduty-check と -member-check もこの値を literal として読む。
+  guardduty_on     = false
+  guardduty_status = local.guardduty_on ? "enabled" : "disabled"
+  # sample:end
+  # sample:replace-begin
   guardduty_block = merge(
-    { for k in local.guardduty_features : k => { status = { "@@assign" = "enabled" } } },
+    { for k in local.guardduty_features : k => { status = { "@@assign" = local.guardduty_status } } },
     { runtime_monitoring = {
-      status                   = { "@@assign" = "enabled" }
-      additional_configuration = { for k in local.guardduty_runtime_agents : k => { status = { "@@assign" = "enabled" } } }
+      status                   = { "@@assign" = local.guardduty_status }
+      additional_configuration = { for k in local.guardduty_runtime_agents : k => { status = { "@@assign" = local.guardduty_status } } }
     } },
   )
+  # sample:replace-with
+  # = guardduty_block = merge(
+  # =   { for k in local.guardduty_features : k => { status = { "@@assign" = "enabled" } } },
+  # =   { runtime_monitoring = {
+  # =     status                   = { "@@assign" = "enabled" }
+  # =     additional_configuration = { for k in local.guardduty_runtime_agents : k => { status = { "@@assign" = "enabled" } } }
+  # =   } },
+  # = )
+  # sample:replace-end
   guardduty_policy = {
     guardduty = {
       enablement = { for r in sort(var.delegated_admin_regions) : r => local.guardduty_block }

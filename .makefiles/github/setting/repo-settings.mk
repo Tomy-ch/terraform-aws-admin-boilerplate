@@ -13,9 +13,13 @@
 .PHONY: promotion-lock-merge-check ## admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=）
 .PHONY: promotion-order-gate ## [CI] prd への昇格を、先行（develop か staging）の apply の成功で受け付ける判定
 .PHONY: promotion-order-check ## prd への merge の前に、先行の apply の成功を今の応答で照らす（PR=・HEAD=）
+.PHONY: promotion-egress-gate ## [CI] 昇格を、宛先の env の root が要る egress の宛先を head の job の許可が通すときだけ受け付ける判定
+.PHONY: promotion-egress-check ## 昇格の merge の直前に、egress の許可の受付を今の先頭と応答でやり直す（PR=・HEAD=）
 .PHONY: ci-changes ## [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17）
 .PHONY: ci-gate ## [CI] Pull Request の gate の判定（ADR-0603 決定17・18）
 .PHONY: ci-line-gate ## [CI] 線への push の検証の判定（ADR-0603 決定37・38）
+.PHONY: ci-gate-evidence ## [CI] gate が検査した commit と第1親の木を、照合の証拠に書く（照合の影の段。判定には使わない）
+.PHONY: ci-line-match ## [CI] 線への push の commit を、gate が検査した木と照合して記録する（照合の影の段。判定には使わない）
 .PHONY: ci-needs-judge ## [CI] needs のすべての job が success であることの判定
 .PHONY: create-deploy-branch ## DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回）
 .PHONY: delete-undeclared-ruleset ## 宣言に無い名前の ruleset（RULESET=）を、名前に当たるものがちょうど1件のときだけ消す（管理者の資格情報）
@@ -64,6 +68,13 @@ promotion-order-gate:
 promotion-order-check:
 	@GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST_GITHUB,promotion-order,check --pr "$${PR:-}" --head "$${HEAD:-}",GH_TOKEN)
 
+# 入力と出力、終了コードの意味は scripts/promotion-egress/main.go の説明が持つ。作業ディレクトリの git の object も読む。
+promotion-egress-gate:
+	@$(call RUN_SCRIPT_HOST_GITHUB,promotion-egress,gate,GH_TOKEN)
+
+promotion-egress-check:
+	@GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST_GITHUB,promotion-egress,check --pr "$${PR:-}" --head "$${HEAD:-}",GH_TOKEN)
+
 # 判定は scripts/ci-gate が持つ。git の履歴を読むので、ツールランナーを経由しない。
 ci-changes:
 	@$(call RUN_SCRIPT_HOST,ci-gate,changes --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --output "$${GITHUB_OUTPUT:-}")
@@ -73,6 +84,13 @@ ci-gate:
 
 ci-line-gate:
 	@$(call RUN_SCRIPT_HOST,ci-gate,line --decl-rev "$${GITHUB_SHA:-}" --event "$${GITHUB_EVENT_NAME:-}" --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
+
+# 照合は scripts/line-match が持つ。GitHub の REST を読むので、ツールランナーを経由しない。
+ci-gate-evidence:
+	@$(call RUN_SCRIPT_HOST_GITHUB,line-match,evidence --pr "$${PR_NUMBER:-0}" --base-ref "$${BASE_REF:-}" --base-sha "$${BASE_SHA:-}" --head-sha "$${HEAD_SHA:-}" --out "$${EVIDENCE_OUT:-}",GH_TOKEN)
+
+ci-line-match:
+	@$(call RUN_SCRIPT_HOST_GITHUB,line-match,match --sha "$${GITHUB_SHA:-}" --ref "$${GITHUB_REF:-}" --created="$${PUSH_CREATED:-false}" --out "$${MATCH_OUT:-}" --summary "$${GITHUB_STEP_SUMMARY:-}",GH_TOKEN)
 
 # NEEDS は ci-gate が環境変数から読む。
 ci-needs-judge:

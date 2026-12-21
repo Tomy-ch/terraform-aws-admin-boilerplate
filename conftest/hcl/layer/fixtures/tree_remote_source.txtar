@@ -2,6 +2,10 @@
 module "u" {
   source = "../../usecases/u"
 }
+-- env/dev/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- modules/a/main.tf --
 resource "aws_s3_bucket" "this" {}
 
@@ -15,4 +19,8 @@ run "ok" {
 -- usecases/u/main.tf --
 module "a" {
   source = "git::https://example.com/m.git"
+}
+-- usecases/u/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
 }

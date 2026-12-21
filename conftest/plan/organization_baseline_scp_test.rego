@@ -2427,12 +2427,92 @@ test_violation_inspector_code_regions if {
 }
 
 # enable_in_regions が正しいときに、disable_in_regions が空でないことだけで落ちる。
+# sample:replace-begin
 test_violation_inspector_disable_regions_alone if {
 	v := {"enable_in_regions": {"@@assign": used_regions}, "disable_in_regions": {"@@assign": ["us-west-1"]}}
 	msgs := inspector_msgs(inspector_input(with_enablement("ec2_scanning", v)), decl)
-	only(msgs, "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions が空ではありません")
+	only(msgs, "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions が [] と違います")
 }
 
+# sample:replace-with
+# = test_violation_inspector_disable_regions_alone if {
+# = 	v := {"enable_in_regions": {"@@assign": used_regions}, "disable_in_regions": {"@@assign": ["us-west-1"]}}
+# = 	msgs := inspector_msgs(inspector_input(with_enablement("ec2_scanning", v)), decl)
+# = 	only(msgs, "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions が空ではありません")
+# = }
+# sample:replace-end
+
+# sample:begin
+# このリポジトリの開発に使う組織の止める形（security-tooling/ADR-0401 の「このリポジトリの運用」）: 有効にするリージョンを
+# すべて空にし、点検の間に有効にするリージョンを無効にするリージョンへ移す。
+inspector_stop(regions) := {"enable_in_regions": {"@@assign": []}, "disable_in_regions": {"@@assign": regions}}
+
+stopped_inspector_doc := {"inspector": {"enablement": {
+	"ec2_scanning": inspector_stop(used_regions),
+	"ecr_scanning": inspector_stop(used_regions),
+	"lambda_standard_scanning": object.union(inspector_stop(used_regions), {"lambda_code_scanning": inspector_stop(used_regions)}),
+}}}
+
+stopped_enablement := stopped_inspector_doc.inspector.enablement
+
+with_stopped(k, v) := {"inspector": {"enablement": with_key(stopped_enablement, k, v)}}
+
+test_pass_sample_inspector_stopped if {
+	count(inspector_msgs(inspector_input(stopped_inspector_doc), decl)) == 0
+}
+
+# 止める形でも、無効にするリージョンは宣言の used_regions を読み、Lambda code は提供の無いリージョンを引く。
+test_pass_sample_inspector_stopped_follows_declared_used_regions if {
+	doc := {"inspector": {"enablement": {
+		"ec2_scanning": inspector_stop(["us-east-1", "us-west-1"]),
+		"ecr_scanning": inspector_stop(["us-east-1", "us-west-1"]),
+		"lambda_standard_scanning": object.union(inspector_stop(["us-east-1", "us-west-1"]), {"lambda_code_scanning": inspector_stop(["us-east-1"])}),
+	}}}
+	count(org13(inspector_msgs(inspector_input(doc), west_decl))) == 0
+}
+
+# 1つの scan type だけを止める形（または点検の間の形）にした混在は、その scan type か、止めていない側の不一致で落ちる。
+test_violation_sample_inspector_mixed if {
+	every name in ["ec2_scanning", "ecr_scanning"] {
+		msgs := org13(inspector_msgs(inspector_input(with_enablement(name, inspector_stop(used_regions))), decl))
+		count(msgs) == 2
+		every m in msgs {
+			startswith(m, sprintf("[PLAN-ORG-13] inspector-scans の %s の ", [name]))
+		}
+	}
+	msgs := org13(inspector_msgs(inspector_input(with_stopped("ec2_scanning", inspector_scan(used_regions))), decl))
+	count(msgs) > 0
+	every m in msgs {
+		not startswith(m, "[PLAN-ORG-13] inspector-scans の ec2_scanning ")
+	}
+}
+
+# 止める形で、無効にするリージョンの不足・余分・提供の無いリージョンの混入と、有効と無効がどちらも空の形を拒む。
+test_violation_sample_inspector_stopped_regions if {
+	every v in [
+		inspector_stop(["ap-northeast-1"]),
+		inspector_stop(default_regions.aws),
+		inspector_stop([]),
+	] {
+		only(org13(inspector_msgs(inspector_input(with_stopped("ec2_scanning", v)), decl)), "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions が")
+	}
+	code_doc := with_stopped("lambda_standard_scanning", object.union(inspector_stop(used_regions), {"lambda_code_scanning": inspector_stop(default_regions.aws)}))
+	only(org13(inspector_msgs(inspector_input(code_doc), decl)), "[PLAN-ORG-13] inspector-scans の lambda_standard_scanning.lambda_code_scanning の disable_in_regions が")
+	empty := {"inspector": {"enablement": {
+		"ec2_scanning": inspector_stop([]),
+		"ecr_scanning": inspector_stop([]),
+		"lambda_standard_scanning": object.union(inspector_stop([]), {"lambda_code_scanning": inspector_stop([])}),
+	}}}
+	count(org13(inspector_msgs(inspector_input(empty), decl))) == 4
+}
+
+# 止める形の無効の一覧の重複は、集合の比較では見えないので、件数の照合が拒む。
+test_violation_sample_inspector_stopped_duplicate if {
+	v := inspector_stop(array.concat(used_regions, [used_regions[0]]))
+	only(org13(inspector_msgs(inspector_input(with_stopped("ec2_scanning", v)), decl)), "[PLAN-ORG-13] inspector-scans の ec2_scanning の disable_in_regions に重複があります")
+}
+
+# sample:end
 # 期待は宣言の used_regions を読む。東京の写しを直書きした実装を、別の使うリージョンの宣言で落とす。us-west-1 は
 # テストの宣言で Lambda code の提供の無いリージョンなので、code は us-east-1 だけになる。
 west_decl := json.patch(decl, [{"op": "replace", "path": "/unused_regions/used_regions", "value": ["us-east-1", "us-west-1"]}])
@@ -2661,6 +2741,92 @@ test_violation_guardduty_block_contents if {
 	}
 }
 
+# sample:begin
+# このリポジトリの開発に使う組織の止める形（security-tooling/ADR-0402 の「このリポジトリの運用」）: どのブロックも、宣言の
+# 保護プランと agent の管理をすべて disabled で持つ。
+gd_off := {"status": {"@@assign": "disabled"}}
+
+guardduty_block_stopped := object.union(
+	{f: gd_off | some f in guardduty_features},
+	{"runtime_monitoring": object.union(gd_off, {"additional_configuration": {a: gd_off | some a in guardduty_agents}})},
+)
+
+stopped_guardduty_doc := {"guardduty": {"enablement": {r: guardduty_block_stopped | some r in used_regions}}}
+
+with_stopped_region(r, block) := {"guardduty": {"enablement": with_key(stopped_guardduty_doc.guardduty.enablement, r, block)}}
+
+gd_mixed := "[PLAN-ORG-14] guardduty-enablement のブロックの間で enabled と disabled が混ざっています"
+
+test_pass_sample_guardduty_all_disabled if {
+	count(inspector_msgs(guardduty_input(stopped_guardduty_doc), decl)) == 0
+}
+
+# 止める形でも、ブロックのリージョンと期待のブロックは宣言（used_regions・保護プラン）を読む。
+test_pass_sample_guardduty_stopped_follows_declaration if {
+	doc := {"guardduty": {"enablement": {r: guardduty_block_stopped | some r in ["us-east-1", "us-west-1"]}}}
+	count(org14(inspector_msgs(guardduty_input(doc), west_decl))) == 0
+	fewer := [f | some f in guardduty_features; f != "ai_protection"]
+	d := with_key(decl, "guardduty", {"features": fewer, "runtime_agents": guardduty_agents})
+	fixture.has("[PLAN-ORG-14] guardduty-enablement の us-east-1 のブロックが", inspector_msgs(guardduty_input(stopped_guardduty_doc), d))
+	smaller := object.remove(guardduty_block_stopped, ["ai_protection"])
+	count(org14(inspector_msgs(guardduty_input({"guardduty": {"enablement": {r: smaller | some r in used_regions}}}), d))) == 0
+}
+
+# リージョンの間の混在は、どのブロックもそれだけなら受ける形なので、ブロックの規則では落ちない。混在の規則だけが落とす。
+test_violation_sample_guardduty_mixed_regions if {
+	every doc in [
+		with_region("ap-northeast-1", guardduty_block_stopped),
+		with_stopped_region("ap-northeast-1", guardduty_block),
+	] {
+		msgs := org14(inspector_msgs(guardduty_input(doc), decl))
+		msgs == {gd_mixed}
+	}
+}
+
+# ブロックの中の混在（1つの保護プランか agent だけが反対の値）は、ブロックの規則が落とす。
+test_violation_sample_guardduty_mixed_in_block if {
+	runtime := guardduty_block_stopped.runtime_monitoring
+	every block in [
+		with_key(guardduty_block_stopped, "s3_data_events", on),
+		with_key(guardduty_block_stopped, "runtime_monitoring", with_key(runtime, "status", {"@@assign": "enabled"})),
+		with_key(guardduty_block_stopped, "runtime_monitoring", with_key(runtime, "additional_configuration", with_key(runtime.additional_configuration, "ec2_agent_management", on))),
+	] {
+		only(org14(inspector_msgs(guardduty_input(with_stopped_region("us-east-1", block)), decl)), "[PLAN-ORG-14] guardduty-enablement の us-east-1 のブロックが")
+	}
+}
+
+# 止める形でも、保護プランと agent の欠けと余分、演算子の制限、@@assign でない値を落とす。
+test_violation_sample_guardduty_stopped_block_contents if {
+	runtime := guardduty_block_stopped.runtime_monitoring
+	every block in [
+		object.remove(guardduty_block_stopped, ["ai_protection"]),
+		object.remove(guardduty_block_stopped, ["runtime_monitoring"]),
+		with_key(guardduty_block_stopped, "foundational", {"status": "disabled"}),
+		with_key(guardduty_block_stopped, "foundational", {"status": {"@@assign": "disabled", "@@operators_allowed_for_child_policies": ["@@none"]}}),
+		with_key(guardduty_block_stopped, "rds_data_risk", gd_off),
+		with_key(guardduty_block_stopped, "runtime_monitoring", with_key(runtime, "additional_configuration", object.remove(runtime.additional_configuration, ["ecs_fargate_agent_management"]))),
+	] {
+		only(org14(inspector_msgs(guardduty_input(with_stopped_region("us-east-1", block)), decl)), "[PLAN-ORG-14] guardduty-enablement の us-east-1 のブロックが")
+	}
+}
+
+# 止める形でも、default のブロックと使うリージョンの過不足を落とす。
+test_violation_sample_guardduty_stopped_region_blocks if {
+	enablement := stopped_guardduty_doc.guardduty.enablement
+	every doc in [
+		{"guardduty": {"enablement": object.union(enablement, {"default": guardduty_block_stopped})}},
+		{"guardduty": {"enablement": object.remove(enablement, ["us-east-1"])}},
+		{"guardduty": {"enablement": object.union(enablement, {"us-west-1": guardduty_block_stopped})}},
+	] {
+		msgs := org14(inspector_msgs(guardduty_input(doc), decl))
+		count(msgs) == 1
+		every m in msgs {
+			contains(m, "が使うリージョン")
+		}
+	}
+}
+
+# sample:end
 test_violation_guardduty_attached_to_undeclared_target if {
 	inp := fixture.plan(array.concat(guardduty_rcs(valid_guardduty_doc), [attachment("guardduty-enablement", target_ids.Prod)]))
 	only(inspector_msgs(inp, decl), "[PLAN-ORG-01] policy guardduty-enablement の付け先")

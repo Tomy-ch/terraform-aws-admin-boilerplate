@@ -1,4 +1,4 @@
-package main
+package egressdecl
 
 import (
 	"testing"
@@ -141,7 +141,7 @@ func Test_regionEvaluator_eval_scalarThroughModules(t *testing.T) {
 		t.Parallel()
 		ev, sc := evalSetup(t, files("local.one"), "r")
 		_, err := evalSet(t, ev, sc, `module.d.used["aws"]`)
-		require.ErrorIs(t, err, errRegionSet)
+		require.ErrorIs(t, err, ErrRegionSet)
 		assert.Contains(t, err.Error(), "region 1 つの文字列に解ける参照ではありません")
 	})
 }
@@ -193,7 +193,7 @@ func Test_regionEvaluator_forEachRegions(t *testing.T) {
 				t.Parallel()
 				ev, sc := evalSetup(t, map[string]string{"r/main.tf": providerTF}, "r")
 				_, err := ev.forEachRegions(block(t, tc.src), sc)
-				require.ErrorIs(t, err, errRegionSet)
+				require.ErrorIs(t, err, ErrRegionSet)
 				assert.Contains(t, err.Error(), tc.msg)
 			})
 		}
@@ -266,7 +266,7 @@ func Test_regionEvaluator_eval(t *testing.T) {
 						"data \"aws_region\" \"aliased\" {\n  provider = aws.other\n}\ndata \"aws_region\" \"pinned\" {\n  region = \"eu-west-1\"\n}\n",
 				}, "r")
 				_, err := ev.eval(parseExpr(t, tc.src), sc)
-				require.ErrorIs(t, err, errRegionSet)
+				require.ErrorIs(t, err, ErrRegionSet)
 				assert.Contains(t, err.Error(), tc.msg)
 			})
 		}
@@ -306,7 +306,7 @@ func Test_regionEvaluator_traversal(t *testing.T) {
 				t.Parallel()
 				ev, sc := evalSetup(t, map[string]string{"r/main.tf": "locals {\n  m = { a = [\"us-east-1\"] }\n  s = [\"us-east-1\"]\n}\n"}, "r")
 				_, err := ev.eval(parseExpr(t, tc.src), sc)
-				require.ErrorIs(t, err, errRegionSet)
+				require.ErrorIs(t, err, ErrRegionSet)
 				assert.Contains(t, err.Error(), tc.msg)
 			})
 		}
@@ -336,14 +336,14 @@ func Test_regionEvaluator_local(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": "locals {\n  a = 1\n}\n"}, "r")
 			_, err := ev.local(sc, "nope", "at")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 		})
 
 		t.Run("循環を弾く", func(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": "locals {\n  a = local.b\n  b = local.a\n}\n"}, "r")
 			_, err := ev.local(sc, "a", "at")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 			assert.Contains(t, err.Error(), "循環")
 		})
 	})
@@ -380,14 +380,14 @@ func Test_regionEvaluator_variable(t *testing.T) {
 			child, err := ev.load("r/m")
 			require.NoError(t, err)
 			_, err = ev.variable(&scope{mod: child, args: root.mod.calls["m"].args, caller: root}, "other", "at")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 		})
 
 		t.Run("root の var を弾く", func(t *testing.T) {
 			t.Parallel()
 			ev, root := evalSetup(t, files, "r")
 			_, err := ev.variable(root, "regions", "at")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 		})
 	})
 }
@@ -428,14 +428,14 @@ func Test_regionEvaluator_output(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, files, "r")
 			_, err := ev.output(sc, "nope", "o", "at")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 		})
 
 		t.Run("無い出力を弾く", func(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, files, "r")
 			_, err := ev.output(sc, "d", "nope", "at")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 		})
 
 		t.Run("module の出力が循環すれば、再帰を打ち切って弾く", func(t *testing.T) {
@@ -445,7 +445,7 @@ func Test_regionEvaluator_output(t *testing.T) {
 				"r/c/main.tf": "module \"s\" {\n  source = \"../c\"\n}\noutput \"o\" {\n  value = module.s.o\n}\n",
 			}, "r")
 			_, err := ev.output(sc, "m", "o", "at")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 			assert.Contains(t, err.Error(), "循環")
 			assert.Empty(t, ev.active)
 		})
@@ -454,7 +454,7 @@ func Test_regionEvaluator_output(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": "module \"x\" {\n  source = \"./x\"\n}\n"}, "r")
 			_, err := ev.output(sc, "x", "o", "at")
-			require.ErrorIs(t, err, errNoTerraform)
+			require.ErrorIs(t, err, ErrNoTerraform)
 		})
 	})
 }
@@ -484,7 +484,7 @@ func Test_regionEvaluator_index(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": "provider \"aws\" {\n  region = \"eu-central-1\"\n}\n" + byPartition}, "r")
 			_, err := evalSet(t, ev, sc, "local.by[data.aws_partition.current.partition]")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 			assert.Contains(t, err.Error(), "0 個")
 		})
 
@@ -492,7 +492,7 @@ func Test_regionEvaluator_index(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": "provider \"aws\" {\n  region = \"us-east-1\"\n}\n" + byPartition}, "r")
 			_, err := evalSet(t, ev, sc, "local.dup[data.aws_partition.current.partition]")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 			assert.Contains(t, err.Error(), "2 個")
 		})
 
@@ -500,21 +500,21 @@ func Test_regionEvaluator_index(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": providerTF + byPartition}, "r")
 			_, err := evalSet(t, ev, sc, "local.nested[data.aws_partition.current.partition]")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 		})
 
 		t.Run("root の provider を読めなければ弾く", func(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": byPartition}, "r")
 			_, err := evalSet(t, ev, sc, "local.by[data.aws_partition.current.partition]")
-			require.ErrorIs(t, err, errRegionUnknown)
+			require.ErrorIs(t, err, ErrRegionUnknown)
 		})
 
 		t.Run("entry の値を解けなければ弾く", func(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": providerTF + "locals {\n  bad = { aws = data.x.y }\n}\n"}, "r")
 			_, err := evalSet(t, ev, sc, "local.bad[data.aws_partition.current.partition]")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 		})
 	})
 }
@@ -542,14 +542,14 @@ func Test_regionEvaluator_entry(t *testing.T) {
 			t.Parallel()
 			ev, _ := evalSetup(t, map[string]string{"r/main.tf": "locals {}\n"}, "r")
 			_, err := ev.entry(regionValue{set: map[string]bool{"k": true}}, "k", "at")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 		})
 
 		t.Run("無い key を弾く", func(t *testing.T) {
 			t.Parallel()
 			ev, sc := evalSetup(t, map[string]string{"r/main.tf": "locals {}\n"}, "r")
 			_, err := ev.entry(regionValue{entries: map[string]hclsyntax.Expression{}, scope: sc}, "k", "at")
-			require.ErrorIs(t, err, errRegionSet)
+			require.ErrorIs(t, err, ErrRegionSet)
 		})
 	})
 }

@@ -64,11 +64,22 @@ run "provider_region_us_east_1" {
   }
 }
 
+# sample:replace-begin
 run "finding_export_us_east_1" {
   command = plan
 
   assert {
-    condition     = module.finding_export.regions == toset(["us-east-1"])
-    error_message = "provider の region が us-east-1 のとき、書き出し先のリージョンが us-east-1 だけになっていません。"
+    condition     = length(module.finding_export) == (can(regex("(?m)^\\s*guardduty_export_on\\s*=\\s*true[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", replace(file("export.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) ? 1 : 0) && alltrue([for m in module.finding_export : m.regions == toset(["us-east-1"])])
+    error_message = "provider の region が us-east-1 のとき、書き出し先の module の数が guardduty_export_on の値と違うか、置く値で、書き出し先のリージョンが us-east-1 だけになっていません。"
   }
 }
+# sample:replace-with
+# = run "finding_export_us_east_1" {
+# =   command = plan
+# =
+# =   assert {
+# =     condition     = module.finding_export.regions == toset(["us-east-1"])
+# =     error_message = "provider の region が us-east-1 のとき、書き出し先のリージョンが us-east-1 だけになっていません。"
+# =   }
+# = }
+# sample:replace-end

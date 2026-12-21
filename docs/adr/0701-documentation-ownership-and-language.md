@@ -33,6 +33,7 @@
    | ユースケースの責務境界・supported / unsupported | `usecases/<use-case>/README.md`（ADR-0102 決定2） |
    | 公式実装の参照記録 | ADR-0206 決定8 が定める位置 |
    | module の input / output の一覧 | terraform-docs の生成区間 |
+   | 一覧に掲載する make ターゲットと説明 | `Makefile` と、そこから `include` で辿るファイルの `.PHONY: <名前> ## <説明>` の宣言。`.makefiles/README.md` の生成区間と `make help` は、この宣言から生成する |
    | 開発の経緯・変更履歴 | git |
 
 3. 文書本文に変更履歴と経緯を書かない。決定はその時点の形で書き、履歴は git が持つ。

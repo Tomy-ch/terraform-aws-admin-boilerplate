@@ -9,8 +9,11 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 （[0702](../docs/adr/0702-repository-operations-substrate.md) 決定24・25）。
 各ツールが何を検査するかは [`scripts/README.md`](../scripts/README.md) が持つ。ここはその起動だけを持つ。
 
-**ターゲットの一覧はここが持たない。** 一覧は `make help` が出す —— この文書が一覧を写せば、
-次にターゲットが増えた日に片方だけが古くなる。ここが持つのは、一覧から読めないことだけである。
+**ターゲットの一覧は手で書かない。** 一覧の正本は、`Makefile` と、そこから `include` で辿るファイルの
+`.PHONY: <名前> ## <説明>` の宣言である。領域ごとの節の表は、`make makefiles-readme-apply` がその宣言から書く
+生成区間で、`make help` も同じ宣言から一覧を出す（[0701](../docs/adr/0701-documentation-ownership-and-language.md) 決定2・4）。
+区間の中を手で直さず、宣言を直して生成し直す。区間と宣言のずれは `make makefiles-readme-check` が落とす。
+表の外の散文が持つのは、宣言から読めないことだけである。
 
 ## 命名規約
 
@@ -22,21 +25,30 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
   確かめる（0702 決定25）。
 - **`.mk` を足したら、同じ変更で `Makefile` か、それを使う `.mk` に `include` を足す。** どこからも
   `include` されない `.mk` は何も定義しない。
-- 一覧に出すターゲットは `.PHONY: <名前> ## <説明>` の1行で宣言する。この形でない行は `make help` に
-  出ない（下の「補足」）。
+- 一覧に出すターゲットは `.PHONY: <名前> ## <説明>` の1行で宣言する。この形でない行は `make help` にも
+  領域ごとの節の表にも出ない（下の「補足」）。
+- **ターゲットを足したら、同じ変更で `make makefiles-readme-apply` と `make codex-rules-apply` を走らせる。**
+  `.makefiles/` に新しいディレクトリを足したら、領域ごとの節に `###` の節と生成区間の印を置く。apply は
+  区間の中だけを書き、節と印を足さない。
 - 宣言を各所へ書き込むターゲットと、そのずれを落とすターゲットは `-apply` と `-check` の対にする
   （0702 決定10・11）。
 
 ## 補足
 
-### `make help` に出る条件
+### 一覧に出る条件
 
-`help` は `.PHONY: <名前> ## <説明>` という形の行だけを集める。
+`make help` と領域ごとの節の表は、`Makefile` から `include` を辿ったファイルの、`.PHONY: <名前> ## <説明>`
+という形の行だけを集める。読み方は `scripts/lib/makedecl` が持ち、`scripts/makefiles-readme`（表と `help`）と
+`scripts/codex-rules` が同じ読み方を使う。
 
 - `## <説明>` を持たない `.PHONY` はターゲットとして機能するが、一覧には出ない（`help` 自身がそう）
-- `.PHONY` の**直下に続く** `##` のブロックは `help` が読まない。あれは読み手のための散文である
+- `.PHONY` の**直下に続く** `##` のブロックは読まない。あれは読み手のための散文である
+- `##` を持つのに形の違う `.PHONY` の行、同じ名前の2度目の宣言、`include` されていない `.mk` は、
+  一覧から黙って外さず、`make help` と apply・check を誤りで止める
 
-だから「このターゲットは在るか」の答えは `.mk` を読むことではなく、`make help` を叩くことである。
+だから「このターゲットは在るか」の答えは `.mk` を探すことではなく、`make help` を叩くか、領域ごとの節の表を
+読むことである。表は節ごとに、宣言したファイルの `.makefiles/` からのディレクトリで分ける（リポジトリ直下の
+`Makefile` と `.makefiles/` 直下のファイルは「直下」の節）。
 
 ### 検査の起動
 
@@ -48,12 +60,12 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 | `$(GO_TOOL)` | Go 側のツールランナー | `mise.toml` が pin した Go 製の既製品（golangci-lint、trivy、hadolint ほか） |
 | `$(NODE_TOOL)` | npm 側のツールランナー。host では `docker/tools/node` の lockfile を frozen で入れてから、入れた先の道具を起動する（`scripts/node-tools` の `exec`） | markdownlint-cli2、commitlint |
 | `$(call RUN_SCRIPT,<名前>,<引数>)` | `scripts/<名前>` をビルドして起動 | このリポジトリが書いた検査 |
-| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | **提供段のコンテナに無い前提を要するもの** —— version manager 自身を入力にする、イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、`git` / `gh` / GitHub の API がホストの資格情報を使う（token はコンテナの環境に通さない。GitHub の API を引く道具は `RUN_SCRIPT_HOST_GITHUB` で、build に渡さず起動した道具にだけ渡す） |
+| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | **提供段のコンテナに無い前提を要するもの** —— version manager 自身を入力にする、イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、`git` / `gh` / GitHub の API がホストの資格情報を使う（token はコンテナの環境に通さない。GitHub の API を引く道具は `RUN_SCRIPT_HOST_GITHUB` で、build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口を docker に依らせない（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
 | 前置きなし（`terraform` を直接） | ホストの terraform | Terraform 側の検査（ADR-0503 決定4・5）。TFLint だけは `$(GO_TOOL)` を経由する |
 
 最後の1つが要る理由は呼び出し側ごとに違い、いずれも「ツールランナーが提供できない前提」に帰着する
 —— 提供段に version manager を残さない形でイメージを組んでいる（[0503](../docs/adr/0503-tool-execution-form.md) 決定11）、
-イメージの mise 本体が下限に満たないとツールランナーを組めない、ツールランナーに `docker` が入っていない、子の make がホストの道具を起動する、`git` / `gh` / GitHub の API がホストの資格情報を使う。**どれに当たるかは
+イメージの mise 本体が下限に満たないとツールランナーを組めない、ツールランナーに `docker` が入っていない、子の make がホストの道具を起動する、`git` / `gh` / GitHub の API がホストの資格情報を使う、一覧を読むだけの入口に docker を要らせない。**どれに当たるかは
 呼び出し元の `.mk` のコメントが持つ。**
 
 **この表は検査の起動を尽くす。操作系はここに入らない** —— 領域ごとの節の `github/operation/` と
@@ -70,13 +82,80 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 
 ## 領域ごとの節
 
+### `agents/`
+
+Codex CLI の設定を支える入口 —— sync-ai の移植の契約を Codex へ渡す入口と、Codex に走らせない make target の
+rules の生成と照合。何をどこに置くかは `.codex/README.md` が、rules の分類は `scripts/codex-rules` が持つ。
+
+<!-- BEGIN_MAKE_TARGETS agents/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `codex-rules-apply` | Codex に走らせない make target の rules（.codex/rules/make-targets.rules）を宣言から生成 |
+| `codex-rules-check` | .codex/rules/make-targets.rules が make target の宣言どおりか検証（書き換えなし） |
+| `sync-ai-handoff` | sync-ai の移植の契約を Codex へ非対話で渡し、対象の変更を報告する（CONTRACT=&lt;tmp/skills/sync-ai/ の下の契約&gt; TARGETS="&lt;.codex/skills/&lt;name&gt; か .codex/agents/&lt;file&gt;&gt; ..."、モデルは MODEL=、上限は TIMEOUT=&lt;Go の期間&gt;） |
+
+<!-- END_MAKE_TARGETS agents/ -->
+
 ### `docker/`
 
 Dockerfile と compose の検査、image digest の固定。
 
+<!-- BEGIN_MAKE_TARGETS docker/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `docker-lint` | Dockerfile を hadolint で検査 |
+| `mise-npm-disabled-check` | mise が mise.toml の npm: の道具を入れる対象にしていないか検証 |
+| `node-tools-image-check` | node_tools のイメージを組み、pnpm の照合と lockfile の frozen install を実際に通す |
+| `node-tools-lock` | docker/tools/node の lockfile を package.json から作り直す |
+| `node-tools-lock-check` | docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI/hook用） |
+| `pin-images-apply` | lockfile を元に FROM / compose image を digest へ正規化 |
+| `pin-images-check` | FROM / compose image が lockfile 通り固定済みか検証（書き換えなし・CI/hook用） |
+| `pin-images-resolve` | FROM / compose image の tag を digest へ解決し lockfile を更新 |
+| `pin-pnpm-check` | Dockerfile の pnpm の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用） |
+| `pin-pnpm-resolve` | mise.toml の pnpm の版と配布物の sha256 を Dockerfile へ書く |
+
+<!-- END_MAKE_TARGETS docker/ -->
+
 ### `github/`
 
 workflow と action の検査、commit message、egress の SSOT、action と runner の固定、ベースブランチの解決。commit message の範囲の判定は `scripts/commit-range` が持つ。
+
+<!-- BEGIN_MAKE_TARGETS github/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `actionlint` | workflow の構文と run: のシェルを検査 |
+| `actions-cutoff-lint` | 打ち切られた job でも PR に結果が残ることを検査 |
+| `actions-lint` | GitHub Actions の定義を検査（actionlint + composite + シェル） |
+| `actions-mise-pin-lint` | mise 導入 action の版・digest・キャッシュキーの三点一致を検査 |
+| `actions-shellcheck` | composite action の run: を検査 |
+| `base-branch` | 最新のリリースラインのブランチ名を1行で出力する（線の形は branches.json） |
+| `commitlint` | 直近の commit message を検査 |
+| `commitlint-msg` | 標準入力の commit message を検査（lefthook の commit-msg が呼ぶ） |
+| `commitlint-range` | Pull Request がベースの上へ積んだ範囲を検査 |
+| `contents-write-lint` | リポジトリへ書き込める token（contents: write）を持つ job の形を検査 |
+| `egress-apply` | .github/egress.toml を各 job の先頭の bullfrog の step の三つ組へ反映 |
+| `egress-check` | bullfrog の step の三つ組が SSOT と生成の形どおりで、status の関数を持つ step の if: が bullfrog の成功で始まるか検証（書き換えなし・CI/hook用） |
+| `enable-workflows` | disabled_fork 状態のワークフローを一括で有効化します |
+| `go-modules-lint` | Go のモジュールの取得が go-modules の action を通り、復元した cache を go.sum と突き合わせることを検査 |
+| `job-tools-lint` | job の make の入口が起動する道具を、その job の前の step が供給しているかを検査（.github/job-tools.json） |
+| `notify-channel-lint` | notify.yaml を呼ぶ job が、宣言した系統の secret を渡しているか検査 |
+| `oidc-job-lint` | OIDC で role を assume する job の environment・役割・起動条件を検査 |
+| `pin-actions-apply` | lockfile を元に uses: を SHA へ固定 |
+| `pin-actions-check` | uses: が lockfile 通り固定済みか検証（書き換えなし・CI/hook用） |
+| `pin-actions-resolve` | uses: の tag を SHA へ解決し lockfile を更新 |
+| `pin-runners-apply` | .github/runners-pin.toml を各 workflow の runs-on へ反映 |
+| `pin-runners-check` | runs-on が宣言通り固定済みか検証（書き換えなし・CI/hook用） |
+| `policy-rego-check` | CI の Rego のテストの job が terraform を走らせない形か（届くコードと workflow）を検査 |
+| `pr-comment-fence-lint` | PR コメント本文が Markdown を壊さないことを検査 |
+| `pr-comment-secret-lint` | PR へコメントする job に GITHUB_TOKEN 以外の secret を渡していないか検査 |
+| `required-check-lint` | 保護設定が required とした context の報告 job と起動条件を検査 |
+| `shell-lint` | ファイルとして置かれたシェルスクリプトを検査 |
+| `tf-job-lint` | credentials を持たずに terraform を走らせる job の権限・checkout・uses: を検査 |
+
+<!-- END_MAKE_TARGETS github/ -->
 
 ### `github/operation/`
 
@@ -84,33 +163,206 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 取り消しの効かない操作をホストの資格情報で行うので、`RELEASE_TOOL` / `REPO_SETUP` は `RUN_SCRIPT_HOST` で
 起動し、`RUNNER_MODE` を経由しない。理由は各 `.mk` のコメントが持つ。
 
+<!-- BEGIN_MAKE_TARGETS github/operation/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `apply-revert` | CI が push できなかった revert のブランチを、手元の資格情報で push する（通知のコマンドをそのまま実行する） |
+| `branch-major` | releaseブランチ(vX+1.0.0)を作成して、デフォルトブランチに設定(現在のタグ基準) |
+| `branch-minor` | releaseブランチ(vX.Y+1.0)を作成して、デフォルトブランチに設定(現在のタグ基準) |
+| `branch-patch` | releaseブランチ(vX.Y.Z+1)を作成して、デフォルトブランチに設定(現在のタグ基準) |
+| `ci-revert-plan` | [CI] apply の失敗を戻す revert のブランチを用意するかと、その範囲を決める |
+| `ci-revert-push` | [CI] ci-revert-plan が決めた範囲を revert し、GH_TOKEN で push する |
+| `hotfix-patch` | hotfixブランチ(vX.Y.Z+1)を作成して、デフォルトブランチに設定(現在のタグ基準) |
+| `pr-plan` | Pull Request（PR=）の plan の検査（CHECK=）の job のログから、変わる resource と件数の行を出す（読み取りのみ） |
+| `sample-remove-check` | サンプルの印と manifest を検査（書き換えなし・CI 用） |
+| `setup-remove-samples` | サンプル（SonarCloud・dependency-review を含む）を取り除き、egress・.makefiles/README.md の表・Codex の rules の生成物を作り直す。DRY_RUN=1 で計画だけを表示 |
+| `setup-repo` | リポジトリの初期化 |
+| `tag-major` | リリースタグ(vX+1.0.0)を作成 |
+| `tag-minor` | リリースタグ(vX.Y+1.0)を作成 |
+| `tag-patch` | リリースタグ(vX.Y.Z+1)を作成 |
+| `tag-version` | 指定の版でリリースタグを作成 (VERSION=vX.Y.Z。タグが無い初回はこちら) |
+
+<!-- END_MAKE_TARGETS github/operation/ -->
+
 ### `github/setting/`
 
 ブランチ保護・ラベル・リポジトリ設定の適用と、Pull Request の gate と線の検証の判定の入口（`ci-changes`・`ci-gate`・
 `ci-line-gate`）と、needs のすべての成功の判定の入口（`ci-needs-judge`）。
 保護設定の判定と GitHub への書き込みは `scripts/repo-settings` が、gate と線の検証と needs の判定は `scripts/ci-gate` が持つ。
 
+<!-- BEGIN_MAKE_TARGETS github/setting/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `apply-branch-protection` | ruleset の宣言（rulesets/）を対象リポジトリの ruleset へ適用（宣言に無い ruleset は消さない） |
+| `apply-environments` | environments.json を対象リポジトリの environment へ適用 |
+| `apply-vulnerability-reporting` | private-vulnerability-reporting.json を対象リポジトリの Private Vulnerability Reporting へ適用 |
+| `ci-changes` | [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17） |
+| `ci-gate` | [CI] Pull Request の gate の判定（ADR-0603 決定17・18） |
+| `ci-gate-evidence` | [CI] gate が検査した commit と第1親の木を、照合の証拠に書く（照合の影の段。判定には使わない） |
+| `ci-line-gate` | [CI] 線への push の検証の判定（ADR-0603 決定37・38） |
+| `ci-line-match` | [CI] 線への push の commit を、gate が検査した木と照合して記録する（照合の影の段。判定には使わない） |
+| `ci-needs-judge` | [CI] needs のすべての job が success であることの判定 |
+| `create-default-labels` | .github/settings/labels.json に基づいてラベルを作成 |
+| `create-deploy-branch` | DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回） |
+| `delete-all-labels` | すべてのラベルを削除（既存ラベル含む） |
+| `delete-undeclared-ruleset` | 宣言に無い名前の ruleset（RULESET=）を、名前に当たるものがちょうど1件のときだけ消す（管理者の資格情報） |
+| `deploy-branch-exists` | DEPLOY_ENV のデプロイブランチが在ることを確かめる（読み取りのみ。bootstrap の段4 の apply の前） |
+| `deploy-source-check` | [CI] デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31） |
+| `gh-login` | ghコマンドでログインを行います |
+| `promotion-egress-check` | 昇格の merge の直前に、egress の許可の受付を今の先頭と応答でやり直す（PR=・HEAD=） |
+| `promotion-egress-gate` | [CI] 昇格を、宛先の env の root が要る egress の宛先を head の job の許可が通すときだけ受け付ける判定 |
+| `promotion-lock-gate` | [CI] admin への昇格を1件ずつ受け付ける判定（ADR-0603 決定40〜42） |
+| `promotion-lock-merge-check` | admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=） |
+| `promotion-order-check` | prd への merge の前に、先行の apply の成功を今の応答で照らす（PR=・HEAD=） |
+| `promotion-order-gate` | [CI] prd への昇格を、先行（develop か staging）の apply の成功で受け付ける判定 |
+| `repo-settings-apply` | branches.json と checks.json から ruleset の宣言（rulesets/）の生成する区間と workflow の起動条件（apply の workflow と印 branch-set の行）を生成 |
+| `repo-settings-check` | 保護設定の宣言が整合しているか検証（書き換えなし・CI/hook用） |
+| `repo-settings-drift` | 保護設定の宣言と GitHub の実態を突き合わせる（読み取りのみ） |
+
+<!-- END_MAKE_TARGETS github/setting/ -->
+
 ### `go/`
 
 運用機構（`scripts/`）の Go の整形・Lint・テスト。整形の検査の判定と canary は `scripts/gofmt-gate` が持つ。
+
+<!-- BEGIN_MAKE_TARGETS go/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `cover-gate` | 総カバレッジが下限以上かを検査 |
+| `go-fmt` | Go を整形 |
+| `go-fmt-check` | 整形済みであることを検査 |
+| `go-lint` | Go を golangci-lint で検査 |
+| `go-test` | 運用機構のテストを実行 |
+| `go-test-cover` | カバレッジ付きでテストを実行 |
+| `go-test-fails` | go test のログから失敗だけを抜き出す（LOG= でログ指定、LOG=- で標準入力） |
+| `go-tidy-check` | go.mod / go.sum が整っていることを検査 |
+| `test-mapping` | 関数・メソッドとテストが 1:1 で対応していることを検査 |
+
+<!-- END_MAKE_TARGETS go/ -->
 
 ### `hygiene/`
 
 綴りと `.editorconfig` の一致、editorconfig-checker の無効化の印の形。判定と canary は `scripts/typos-gate`・`scripts/editorconfig-gate`・`scripts/editorconfig-directive-lint` が持つ。
 
+<!-- BEGIN_MAKE_TARGETS hygiene/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `editorconfig-check` | ファイルが .editorconfig の宣言に一致することを検査 |
+| `editorconfig-directive-lint` | editorconfig-checker の無効化の印が、理由つきの閉じた範囲だけであることを検査 |
+| `typos` | 綴りの誤りが無いことを検査 |
+
+<!-- END_MAKE_TARGETS hygiene/ -->
+
 ### `markdown/`
 
-Markdown の体裁、ADR の構造、スキルの参照の実在。
+Markdown の体裁、ADR の構造、スキルの参照の実在、この文書の生成区間（判定は `scripts/makefiles-readme` が持つ）。
+
+<!-- BEGIN_MAKE_TARGETS markdown/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `adr-lint` | ADR の構造と、外から ADR を指すリンクを検査 |
+| `makefiles-readme-apply` | .makefiles/README.md のターゲットの表を make target の宣言から生成 |
+| `makefiles-readme-check` | .makefiles/README.md のターゲットの表が make target の宣言どおりか検証（書き換えなし） |
+| `md-fix` | Markdown の体裁を自動修正 |
+| `md-lint` | Markdown の体裁を検査 |
+| `ref-record-lint` | ユースケースと一般 module の README が公式実装の参照記録を持つかを検査 |
+| `skill-lint` | スキルが名指しした make target / スキル / パスの実在を検査 |
+
+<!-- END_MAKE_TARGETS markdown/ -->
 
 ### `security/`
 
 secret scan、脆弱性・設定の走査、供給網のクールダウン。
+
+<!-- BEGIN_MAKE_TARGETS security/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `checkov` | Terraform の誤設定を Checkov で検査（所見があれば落ちる） |
+| `go-cooldown-audit` | go.mod 全件の cooldown 状況を棚卸し(警告のみ・ゲートしない) |
+| `go-cooldown-gate` | go.mod の差分で追加/更新した direct モジュールが cooldown を満たすか検査(違反でfail) |
+| `govulncheck` | 運用機構（scripts/）の Go の依存のうち、呼び出し経路が届く既知脆弱性を検査（報告のみ） |
+| `kics` | Terraform の誤設定を KICS で検査（所見があれば落ちる） |
+| `secret-scan` | push 予定の commit 範囲に秘密が無いことを検査 |
+| `secret-scan-history` | 全履歴を走査（検出ルールの更新で過去が対象になるため定期実行する） |
+| `secret-scan-line` | HEAD から届く履歴を走査（線への push。ADR-0302 決定6） |
+| `secret-suppression-lint` | 秘密の走査の抑止が、理由つきの fingerprint・path 単位であることを検査 |
+| `secret-suppression-lint-line` | secret-suppression-lint を、fingerprint の commit を HEAD から届く履歴と照らして検査 |
+| `semgrep` | Terraform の誤設定を Semgrep CE で検査（所見があれば落ちる） |
+| `tool-cooldown-audit` | 宣言全件の cooldown 状況を棚卸し（警告のみ・ゲートしない） |
+| `tool-cooldown-candidate` | 宣言を書き換える前に、TOOL（mise.toml の鍵）の候補の版 VERSION が cooldown を満たすか検査（違反で fail） |
+| `tool-cooldown-check` | 宣言を読めるかだけを検査（上流に問い合わせない） |
+| `tool-cooldown-gate` | 宣言の差分で追加/更新したツールと provider が cooldown を満たすか検査（違反で fail。バイパスの違反は、この差分が足したか変えたものだけ） |
+| `tool-cooldown-outdated` | 上流の新版を調べ、窓を満たす更新先を報告（窓ではゲートしない。上流を確認できなければ失敗） |
+| `trivy-config` | Terraform と Dockerfile の誤設定を検査（閾値は TRIVY_CONFIG_SEVERITY） |
+| `trivy-fs` | 依存の既知脆弱性を検査（報告のみ。ブロック判定は trivy-fs-release が持つ） |
+| `trivy-fs-release` | 修正版のない脆弱性も含めて依存を検査（リリース昇格ゲート） |
+| `trivy-license` | 依存のライセンスを列挙（報告のみ） |
+| `trivy-secret` | 作業ツリーの秘密を検査（gitleaks との重複は意図的） |
+| `trufflehog-history` | 全履歴を trufflehog で走査 |
+| `trufflehog-line` | HEAD から届く履歴を trufflehog で走査（線への push。ADR-0302 決定6） |
+| `trufflehog-scan` | push 予定の commit 範囲を trufflehog で走査 |
+| `trufflehog-worktree` | commit 前の作業ツリーを trufflehog で走査 |
+| `zizmor` | workflow の template injection を high でゲート |
+| `zizmor-audit` | 助言まで含めた全所見を表示（ゲートしない） |
+| `zizmor-sarif` | 全所見を SARIF で標準出力へ書き出す（code scanning 連携用） |
+
+<!-- END_MAKE_TARGETS security/ -->
 
 ### `terraform/`
 
 Terraform 側の検査（fmt / validate / TFLint / `terraform test` / Policy Test、インフラ内コードの検出、
 bootstrap の plan の期待値と identity root の一致）と、その検査自体の検査。Policy Test の opa と conftest は
 `$(GO_TOOL)` を経由する。
+
+<!-- BEGIN_MAKE_TARGETS terraform/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `check-plan-expected` | bootstrap の plan の期待値が identity root の mock の plan と一致するかを検査 |
+| `iac-scan` | Security の4つの道具（Checkov・KICS・Semgrep・Trivy の config）をまとめて走らせる |
+| `identity-wildcard-allows-apply` | 宣言 deployment_identity_wildcard_allows から ADR-0201 の組の表の区間を書く |
+| `identity-wildcard-allows-check` | ADR-0201 の根拠の表と宣言の組の対応と、組の表の区間が宣言からの生成と一致するかを検証（書き換えなし） |
+| `identity-wildcard-allows-propose` | 直前の tf-policy の identity root の plan と宣言の差と、直す途中の行の組の案を出す（書き換えなし） |
+| `infra-code-decl-check` | 許可リストの宣言を ADR・ソースの所在・code owner の宣言・検査の宣言（checks.json）と突き合わせる |
+| `infra-code-detect` | Terraform の構成からインフラ内コードを検出し、読んだファイルと block を独立の経路と突き合わせる |
+| `infra-code-gate` | インフラ内コードを検出し、許可リストに無いものを落とす（ADR-0103） |
+| `infra-code-verify` | 検出の Rego のテストを走らせ、各 deny に違反と非違反のテストがあることを検査 |
+| `layer-check` | 層の規則（usecase 直下の block、module の source の向き、attachment 型の親の同居と共存）を HCL のソースで検査する |
+| `layer-detect` | Terraform の構成を層の規則で検査し、読んだファイルを独立の走査と突き合わせる |
+| `layer-inputs` | 層の検査の入力を、HCL の構文の木とは別の経路で数える |
+| `layer-schema` | 層の検査に渡す AWS Provider の schema の一覧（lock した版ごとの和）を作る |
+| `layer-verify` | 層の検査の Rego のテストを走らせ、各 deny に違反と非違反のテストがあることを検査 |
+| `moved-check` | 内部の resource address の変更が、同じ変更で moved か removed を持つことを、最初の親の木と比べて検査する |
+| `moved-detect` | 最初の親の木と HEAD の木の resource と module の宣言を比べ、消えた宣言の moved・removed を検査する |
+| `moved-verify` | moved の検査の Rego のテストを走らせ、各 deny に違反と非違反のテストがあることを検査 |
+| `ops-migrate-check` | Terraform の外の AWS の操作の制御ファイル（ops/control.json）の静的な検査 |
+| `partitions-drift` | aws_partitions の写しが provider の endpoints の一覧と一致するかを報告（ずれと確認不能で失敗） |
+| `resource-order-check` | resource の作成の順序の宣言を、HCL のソースの depends_on で検査する |
+| `resource-order-detect` | Terraform の構成の depends_on を順序の宣言と照合し、読んだファイルを独立の走査と突き合わせる |
+| `resource-order-verify` | 順序の検査の Rego のテストを走らせ、各 deny に違反と非違反のテストがあることを検査 |
+| `root-check` | root が呼ぶ usecase の構成と、backend 設定の不変条件を HCL のソースで検査する |
+| `root-detect` | Terraform の構成を root の規則で検査し、読んだファイルと module block を独立の走査と突き合わせる |
+| `root-verify` | root の検査の Rego のテストを走らせ、各 deny に違反と非違反のテストがあることを検査 |
+| `tf-fmt` | Terraform の書式を整える |
+| `tf-fmt-check` | Terraform の書式を検査 |
+| `tf-lint` | TFLint で Terraform を検査 |
+| `tf-lock-apply` | provider の版の正本（providers/）を root の lock へ写す |
+| `tf-lock-check` | root の lock が provider の版の正本（providers/）と同じかを検査 |
+| `tf-policy` | Policy Test を実行（Rego のテストと、reference と env の root の plan への適用） |
+| `tf-policy-eval` | reference と env の root の plan に Policy を適用する（Rego のテストを除く。CI 用） |
+| `tf-providers-lock` | providers/providers.toml から正本の lock を作り直し、root の lock へ写す（Terraform Registry から取得する） |
+| `tf-static-check` | TFLint と HCL の Conftest の検査と ops-migrate の制御ファイルの検査をまとめて走らせる（moved-detect を除く） |
+| `tf-test` | terraform test を実行（*.tftest.hcl を持つディレクトリ） |
+| `tf-validate` | Terraform の構成を検査し、エラーと抑止されない警告で落とす（provider の取得を伴う） |
+| `tf-validate-test` | terraform validate と terraform test と bootstrap の plan の期待値の検査をまとめて走らせる |
+
+<!-- END_MAKE_TARGETS terraform/ -->
 
 ### `terraform/operation/`
 
@@ -164,6 +416,133 @@ identity root の region で `scripts/bootstrap-check account` を起動し、�
 aws の起動は bootstrap-check が持つ。
 `check-plan-expected` は、`env/admin/identity` の run `check_plan` の mock の plan を、`check-plan.expected` に在るだけの `check-plan-*.expected`（条件つきの期待値）を足したものと `scripts/bootstrap-check plan -mock` で突き合わせる。
 
+<!-- BEGIN_MAKE_TARGETS terraform/operation/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `aws-login` | bootstrap のプロファイル（tabp-bootstrap）で aws login する |
+| `bootstrap-check-account` | アカウントの準備（1-0 から 2-4）を一時 IAM user の資格情報で読んで確かめる（要 make aws-login） |
+| `bootstrap-check-plan` | 保存した plan を段2-4 の期待値と突き合わせる（PLAN=&lt;plan のファイル&gt;、段4 のやり直しは PARTIAL=-partial） |
+| `bootstrap-verify` | bootstrap の段の確認を実環境を読んで行う（PROFILE=&lt;profile&gt; STAGE=&lt;stage1\|before-apply\|stage4\|permissions\|stage5\|output-policy\|iam-users&gt;、段4 は BOOTSTRAP_EXECUTOR=、output-policy は POLICY_SOURCE=） |
+| `ci-apply-admin-identity` | [CI] 管理アカウントの identity root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-admin-workload` | [CI] 管理アカウントの workload root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-dev-identity` | [CI] dev アカウントの identity root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-dev-workload` | [CI] dev アカウントの workload root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-log-archive-identity` | [CI] log-archive アカウントの identity root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-log-archive-workload` | [CI] log-archive アカウントの workload root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-prd-identity` | [CI] prd アカウントの identity root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-prd-workload` | [CI] prd アカウントの workload root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-security-identity` | [CI] security アカウントの identity root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-security-workload` | [CI] security アカウントの workload root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-stg-identity` | [CI] stg アカウントの identity root を plan し直し、Policy を通った plan を apply する |
+| `ci-apply-stg-workload` | [CI] stg アカウントの workload root を plan し直し、Policy を通った plan を apply する |
+| `ci-assume-denied` | [CI] CI_ENV の plan の job の OIDC token で、pull_request で起動しない種別の role の assume がすべて拒否されることを確かめる |
+| `ci-aws-credentials` | [CI] OIDC で CI_ENV の CI_ROLE の role を assume し、profile に資格情報を置く |
+| `ci-drift-admin-identity` | [CI] 管理アカウントの identity root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-admin-workload` | [CI] 管理アカウントの workload root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-dev-identity` | [CI] dev アカウントの identity root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-dev-workload` | [CI] dev アカウントの workload root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-log-archive-identity` | [CI] log-archive アカウントの identity root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-log-archive-workload` | [CI] log-archive アカウントの workload root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-prd-identity` | [CI] prd アカウントの identity root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-prd-workload` | [CI] prd アカウントの workload root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-security-identity` | [CI] security アカウントの identity root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-security-workload` | [CI] security アカウントの workload root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-stg-identity` | [CI] stg アカウントの identity root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-drift-stg-workload` | [CI] stg アカウントの workload root をデプロイブランチの木で plan し、drift を判定する |
+| `ci-hold-admin-identity` | [CI] 管理アカウントの identity root の state に lock を取り、外さずに残す（bootstrap 段5 の lock の解除の試行） |
+| `ci-hold-admin-workload` | [CI] 管理アカウントの workload root の state に lock を取り、外さずに残す（bootstrap 段5 の lock の解除の試行） |
+| `ci-hold-dev-identity` | [CI] dev アカウントの identity root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-hold-dev-workload` | [CI] dev アカウントの workload root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-hold-log-archive-identity` | [CI] log-archive アカウントの identity root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-hold-log-archive-workload` | [CI] log-archive アカウントの workload root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-hold-prd-identity` | [CI] prd アカウントの identity root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-hold-prd-workload` | [CI] prd アカウントの workload root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-hold-security-identity` | [CI] security アカウントの identity root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-hold-security-workload` | [CI] security アカウントの workload root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-hold-stg-identity` | [CI] stg アカウントの identity root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-hold-stg-workload` | [CI] stg アカウントの workload root の state に lock を取り、外さずに残す（lock の解除の試行） |
+| `ci-opsapply-admin` | [CI] 管理アカウントで、承認した manifest の行を実行し、意図と結果を記録する |
+| `ci-opsapply-dev` | [CI] dev アカウントで、承認した manifest の行を実行し、意図と結果を記録する |
+| `ci-opsapply-log-archive` | [CI] log-archive アカウントで、承認した manifest の行を実行し、意図と結果を記録する |
+| `ci-opsapply-prd` | [CI] prd アカウントで、承認した manifest の行を実行し、意図と結果を記録する |
+| `ci-opsapply-security` | [CI] security アカウントで、承認した manifest の行を実行し、意図と結果を記録する |
+| `ci-opsapply-stg` | [CI] stg アカウントで、承認した manifest の行を実行し、意図と結果を記録する |
+| `ci-opsplan-admin` | [CI] 管理アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く |
+| `ci-opsplan-dev` | [CI] dev アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く |
+| `ci-opsplan-log-archive` | [CI] log-archive アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く |
+| `ci-opsplan-prd` | [CI] prd アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く |
+| `ci-opsplan-security` | [CI] security アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く |
+| `ci-opsplan-stg` | [CI] stg アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く |
+| `ci-opsverify-admin` | [CI] 管理アカウントで、記録を CloudTrail の管理 event と照らす |
+| `ci-opsverify-dev` | [CI] dev アカウントで、記録を CloudTrail の管理 event と照らす |
+| `ci-opsverify-log-archive` | [CI] log-archive アカウントで、記録を CloudTrail の管理 event と照らす |
+| `ci-opsverify-prd` | [CI] prd アカウントで、記録を CloudTrail の管理 event と照らす |
+| `ci-opsverify-security` | [CI] security アカウントで、記録を CloudTrail の管理 event と照らす |
+| `ci-opsverify-stg` | [CI] stg アカウントで、記録を CloudTrail の管理 event と照らす |
+| `ci-plan-admin-identity` | [CI] 管理アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-admin-workload` | [CI] 管理アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-dev-identity` | [CI] dev アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-dev-workload` | [CI] dev アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-log-archive-identity` | [CI] log-archive アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-log-archive-workload` | [CI] log-archive アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-prd-identity` | [CI] prd アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-prd-workload` | [CI] prd アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-security-identity` | [CI] security アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-security-workload` | [CI] security アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-stg-identity` | [CI] stg アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-plan-stg-workload` | [CI] stg アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-report-drift` | [CI] drift の job の結果（CI_NEEDS）と開いている issue から、issue の本文・開閉・通知を決める |
+| `ci-target-drift` | [CI] CI_ENV のデプロイブランチの先頭の commit と、その木が drift の入口を持つか（昇格の済み）を GITHUB_OUTPUT に書く |
+| `ci-trail` | CI の run が AWS で拒まれた・失敗した呼び出しを CloudTrail から引く（PROFILE=&lt;読み取り専用の主体の profile&gt; RUN=&lt;run ID&gt; ATTEMPT=&lt;n&gt;、24時間より前の run は SINCE=&lt;Go の期間。例 72h&gt;、メンバーは MEMBER_PROFILE=） |
+| `ci-unlock-admin-identity` | [CI] 管理アカウントの identity root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-admin-workload` | [CI] 管理アカウントの workload root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-dev-identity` | [CI] dev アカウントの identity root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-dev-workload` | [CI] dev アカウントの workload root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-log-archive-identity` | [CI] log-archive アカウントの identity root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-log-archive-workload` | [CI] log-archive アカウントの workload root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-prd-identity` | [CI] prd アカウントの identity root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-prd-workload` | [CI] prd アカウントの workload root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-security-identity` | [CI] security アカウントの identity root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-security-workload` | [CI] security アカウントの workload root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-stg-identity` | [CI] stg アカウントの identity root の state に、apply の job の timeout を超えて残った lock を外す |
+| `ci-unlock-stg-workload` | [CI] stg アカウントの workload root の state に、apply の job の timeout を超えて残った lock を外す |
+| `init-admin-identity` | 段2-4: 管理アカウントの identity root を state Bucket の backend で init する（要 make aws-login） |
+| `local-apply-admin-identity` | [所有者] local-plan-admin-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
+| `local-apply-admin-workload` | [所有者] local-plan-admin-workload が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
+| `local-apply-dev-identity` | [所有者] local-plan-dev-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
+| `local-apply-log-archive-identity` | [所有者] local-plan-log-archive-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
+| `local-apply-log-archive-workload` | [所有者] local-plan-log-archive-workload が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
+| `local-apply-prd-identity` | [所有者] local-plan-prd-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
+| `local-apply-security-identity` | [所有者] local-plan-security-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
+| `local-apply-security-workload` | [所有者] local-plan-security-workload が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
+| `local-apply-stg-identity` | [所有者] local-plan-stg-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
+| `local-bpa-reimport-admin` | [所有者] admin の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
+| `local-bpa-reimport-dev` | [所有者] dev の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
+| `local-bpa-reimport-log-archive` | [所有者] log-archive の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
+| `local-bpa-reimport-prd` | [所有者] prd の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
+| `local-bpa-reimport-security` | [所有者] security の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
+| `local-bpa-reimport-stg` | [所有者] stg の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
+| `local-check-admin` | [所有者] profile &lt;project&gt;-admin-breakglass が admin の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
+| `local-check-dev` | [所有者] profile &lt;project&gt;-dev-breakglass が dev の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
+| `local-check-log-archive` | [所有者] profile &lt;project&gt;-log-archive-breakglass が log-archive の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
+| `local-check-prd` | [所有者] profile &lt;project&gt;-prd-breakglass が prd の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
+| `local-check-security` | [所有者] profile &lt;project&gt;-security-breakglass が security の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
+| `local-check-stg` | [所有者] profile &lt;project&gt;-stg-breakglass が stg の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
+| `local-plan-admin-identity` | [所有者] admin の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `local-plan-admin-workload` | [所有者] admin の workload root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `local-plan-dev-identity` | [所有者] dev の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `local-plan-log-archive-identity` | [所有者] log-archive の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `local-plan-log-archive-workload` | [所有者] log-archive の workload root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `local-plan-prd-identity` | [所有者] prd の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `local-plan-security-identity` | [所有者] security の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `local-plan-security-workload` | [所有者] security の workload root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `local-plan-stg-identity` | [所有者] stg の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `plan-admin-identity` | 段2-4: 管理アカウントの identity root を lock を取らずに plan し、出力を tmp/plan/ に残す（要 make aws-login） |
+| `sso-login` | IAM Identity Center の profile で aws sso login する（PROFILE=&lt;profile&gt;） |
+
+<!-- END_MAKE_TARGETS terraform/operation/ -->
+
 ### `setup/`
 
 手順書の、人が実行する確認と手順の実行の入口。手順書ごとに `.mk` を1つ置き、入口の名前は
@@ -186,6 +565,105 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 `IDS` と `REPLACE` は `1` のときだけ効く。書き込みの前の確かめ・差分・確認の入力と aws・gh の起動は `scripts/setup` が持つ
 （0702 決定26・27）。端末からの入力を読むので、ホストで起動する。
 
+<!-- BEGIN_MAKE_TARGETS setup/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `setup-account-baseline-default-vpc-check` | 既定の VPC の削除の前後: 既定で有効な全リージョンの既定の VPC と依存を読み、消すリージョン・書かないリージョン・読めないリージョンを出す。書かない（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
+| `setup-account-baseline-default-vpc-delete` | 既定の VPC の一度だけの削除: 依存の無いリージョンの既定の subnet・IGW・既定の VPC を、打ち込みの後に消して読み直す（PROFILE=&lt;EC2 に書ける profile。メンバーは break-glass&gt; ENV=&lt;env&gt;） |
+| `setup-account-baseline-preflight-check` | 配線の前: Config の service-linked role が無く、Config を置く使うリージョン（provider のリージョンと us-east-1）のそれぞれに recorder と delivery channel が無い（PROFILE=&lt;そのアカウントの profile&gt; ENV=&lt;env&gt;） |
+| `setup-account-baseline-security-contact` | 配線の前: 代替の連絡先の parameter を、伏せて打ち込んだ値で置く（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
+| `setup-audit-evidence-config-replication-retry` | 複製の失敗の後: 受けの Bucket の複製の状態が FAILED の版を保管庫へ運ぶ S3 Batch Replication の job を作る（PROFILE=&lt;log-archive の break-glass の role の profile&gt;） |
+| `setup-audit-evidence-config-replication-retry-check` | 複製の失敗の後: config-replication-retry が作った最新の job が Complete で、失敗した task が無く、運んだ版が在る（PROFILE=&lt;log-archive の read-only の profile&gt;） |
+| `setup-audit-evidence-describe-key-check` | 書き手の前の確認: 管理アカウントから証跡の鍵の DescribeKey が alias の ARN では通り、key の ARN では拒まれる（PROFILE=&lt;管理アカウントの read-only の profile&gt;） |
+| `setup-audit-evidence-guardduty-replication-backfill` | GuardDuty の複製のルールが無い間に届いた版の後: 受けの Bucket の、複製の状態を持たない版を版ごとに出してから、保管庫へ運ぶ S3 Batch Replication の job を作る（PROFILE=&lt;log-archive の break-glass の role の profile&gt;） |
+| `setup-audit-evidence-guardduty-replication-backfill-check` | GuardDuty の複製のルールが無い間に届いた版の後: guardduty-replication-backfill が作った最新の job が Complete で、受けの Bucket の版ごとに複製の状態が COMPLETED で、保管庫の replica が Object Lock の保持を持つ（PROFILE=&lt;log-archive の read-only の profile&gt;） |
+| `setup-audit-evidence-guardduty-replication-retry` | GuardDuty の受けの Bucket の複製の失敗の後: 複製の状態が FAILED の版を保管庫へ運ぶ S3 Batch Replication の job を作る（PROFILE=&lt;log-archive の break-glass の role の profile&gt;） |
+| `setup-audit-evidence-guardduty-replication-retry-check` | GuardDuty の受けの Bucket の複製の失敗の後: guardduty-replication-retry が作った最新の job が Complete で、失敗した task が無く、運んだ版が在る（PROFILE=&lt;log-archive の read-only の profile&gt;） |
+| `setup-audit-evidence-guardduty-retire-drain-check` | finding のアカウントを外す前: GuardDuty の受けの Bucket の、その env のアカウントの prefix の下の現行・非現行の版（0 byte の版を含む）を終わりまで読み、どれも複製の状態が COMPLETED で、保管庫に同じ key と version ID の replica が COMPLIANCE の期限内の保持付きで在る（PROFILE=&lt;log-archive の read-only の profile&gt; ENV=&lt;外す env&gt;） |
+| `setup-audit-evidence-guardduty-retire-removal-check` | workload root が finding のアカウントを外した昇格の後: その env の複製の失敗と滞りの alarm が無く、残すアカウントの複製のルールと、名前の接頭辞で metric・composite・log の種類とも読んだ複製の alarm（ほかの alarm が無く、どれもそのルールの metric を見る）が宣言と一致し、外した env のほかの prefix がどれも複製のルールに運ばれる（PROFILE=&lt;log-archive の read-only の profile&gt; ENV=&lt;外した env&gt;） |
+| `setup-audit-evidence-vault-check` | 書き手の前の確認: 保管庫の Object Lock の既定の保持・Bucket Policy の文・配信の途絶の alarm・アクセスログの delivery と、Config と GuardDuty の受けの Bucket の Object Lock・Bucket Policy の文・複製のルール・複製の alarm、GuardDuty の folder（PROFILE=&lt;log-archive の read-only の profile&gt;） |
+| `setup-audit-evidence-writer-check` | 書き手の後の確認: 組織の trail が配信した object の保持と、Config の配信元の env ごとの、受けの Bucket に配信した object と保管庫の replica の保持（COMPLIANCE で期限が作成から retention_days の日数以上）、宣言と Bucket Policy の配信元の一致、複製の失敗と滞りの alarm が ALARM でなく、配信の途絶の alarm が OK（PROFILE=&lt;log-archive の read-only の profile&gt;、Config の配信を時刻以後に限るなら SINCE=&lt;UTC の時刻&gt;） |
+| `setup-bootstrap-anomaly-tag` | 2-4: AWS services monitor とその通知に tag &lt;project&gt;:bootstrap を付ける |
+| `setup-bootstrap-contacts` | 2-1: 主の連絡先と、BILLING・OPERATIONS・SECURITY の代替連絡先を入力して置く |
+| `setup-bootstrap-env-secrets` | 段4・段5: admin の environment に secret AWS_ACCOUNT_ID（資格情報のアカウントの ID）を置く。在れば書かない（ENVIRONMENTS=&lt;env&gt;[,&lt;env&gt;...] REPO=&lt;owner&gt;/&lt;repo&gt;、置き直すなら REPLACE=1） |
+| `setup-dns-zone-delegation-values` | 3.2: 子の zone の NS と DS を、prd の delegations に書く形で出す（PROFILE=&lt;そのアカウントの profile&gt; ENV=&lt;dev か stg&gt; ZONE=&lt;zone の名前&gt;、DS に12桁続く数字が在れば IDS=1） |
+| `setup-dns-zone-ksk-activate` | 4 手順3: ACTION_NEEDED の KSK を、KMS の鍵が要件に合うときだけ有効に戻す（PROFILE=&lt;profile&gt; ENV=&lt;env&gt; ZONE=&lt;zone&gt;） |
+| `setup-dns-zone-registrar-ds` | 3.4: registrar の NS の切り替えが行き渡った後に、Route 53 Domains の registrar に KSK の DS を足す（PROFILE=&lt;prd の profile&gt; ENV=prd ZONE=&lt;apex_domain&gt;） |
+| `setup-dns-zone-registrar-ns` | 3.4: Route 53 Domains の registrar の NS を zone の NS に替える（PROFILE=&lt;prd の profile&gt; ENV=prd ZONE=&lt;apex_domain&gt;） |
+| `setup-dns-zone-signing-check` | 3.5・4 の確認: 署名が SIGNING で、KSK がただ1つ ACTIVE で、その KMS の鍵が要件に合う（PROFILE=&lt;profile&gt; ENV=&lt;env&gt; ZONE=&lt;zone&gt;） |
+| `setup-finops-preflight-check` | 配線の前: そのアカウントに env の ops-notification の Topic が在り、anomaly monitor と subscription と予算が無い（PROFILE=&lt;そのアカウントの read-only の profile&gt; ENV=&lt;メンバーの env&gt;） |
+| `setup-ops-ledger-env-secrets` | ops-migrate の CI の経路: ops の environment に secret OPS_LEDGER_BUCKET（照合の environment には OPS_LEDGER_KEY_ARN も）を、log-archive の記録の Bucket の名前と、鍵の alias が指す鍵から置く。在れば書かない（PROFILE=&lt;log-archive の read-only の profile&gt; ENVIRONMENTS=&lt;env&gt;-ops-&lt;plan\|apply\|verify&gt;[,...] REPO=&lt;owner&gt;/&lt;repo&gt;、置き直すなら REPLACE=1） |
+| `setup-ops-ledger-stage2-check` | identity root の段2 の前: 記録の鍵の alias が Enabled の鍵を指し、Key Policy が local ops_envs の log-archive のほかの env のアカウントの root に alias を指した DescribeKey だけを許し、記録の Bucket の既定の保持が COMPLIANCE・retention_days の日数（PROFILE=&lt;log-archive の read-only の profile&gt;） |
+| `setup-ops-notification-chatbot-role-check` | 1 の前提: Chatbot の service-linked role が在る（PROFILE=&lt;そのアカウントの profile&gt; ENV=&lt;env&gt;） |
+| `setup-ops-notification-resubscribe` | 3.4 手順2: 購読の無い Topic を Chatbot の構成から外して保存し、足し直して保存する（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
+| `setup-ops-notification-subscriptions-check` | 3.4 手順1: provider の region の Topic と、env の root が置くなら us-east-1 の Topic のそれぞれに Chatbot の購読がちょうど1つ在る（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
+| `setup-ops-notification-us-east-1-retire` | 4 の撤去: CI の apply が state から外した us-east-1 の Topic・鍵・alias を break-glass で消す。APPLY が無ければ対象を読むだけ（PROFILES="&lt;env&gt;=&lt;break-glass の profile&gt; ..." [APPLY=1]） |
+| `setup-ops-notification-workspace-check` | 3.2 手順4・3.3 手順1: ENABLED の Slack の workspace が在り、その team ID を出す（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
+| `setup-organization-baseline-account-quota-check` | 3.8 手順2: アカウント数の上限が、在るアカウントと作るアカウントの計以上である（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-break-glass-check` | 3.4 の確認: パスワードと FIDO の MFA だけが在り、TOTP とアクセスキーが無く、password policy が宣言どおりである（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-break-glass-login` | 3.4 手順1: パスワードの無い break-glass の user に、伏せて打ち込んだパスワードを置く（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-break-glass-usage-check` | 3.6 の忘れ: break-glass の user のサインインと role の引き受けが45日以内である（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-delegated-admin-check` | 3.9 の昇格の後: サービスの主体のそれぞれで、委任管理者が security のアカウントだけである（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-ec2-defaults-check` | 3.15 手順5: ec2-defaults を付けた後に、課した値と管理主体を、メンバーアカウントの使えるリージョンのうち使うリージョンで確かめる（PROFILE=&lt;そのアカウントの read-only の profile&gt;、ORG_PROFILE=&lt;管理アカウントの read-only の profile&gt;、MEMBER_ENV=&lt;env&gt;） |
+| `setup-organization-baseline-ec2-impact` | 3.15 手順3: ec2-defaults を付けると変わって困る resource を、メンバーアカウントの使えるリージョンのうち使うリージョンで読む（PROFILE=&lt;そのアカウントの read-only の profile&gt;、ORG_PROFILE=&lt;管理アカウントの read-only の profile&gt;、MEMBER_ENV=&lt;env&gt;、ID を伏せずに出すなら IDS=1） |
+| `setup-organization-baseline-ec2-report` | 3.15 手順1: EC2 の account status report を始め、ReportId を出す（PROFILE=&lt;report の role の profile&gt;、MEMBER_ENV=&lt;env&gt; か OU=&lt;Root の直下の OU 名&gt; のちょうど1つ、ReportId を伏せずに出すなら IDS=1） |
+| `setup-organization-baseline-ec2-report-cancel` | 3.15: 走っている account status report を止める（PROFILE=&lt;report の role の profile&gt;、ReportId を伏せずに出すなら IDS=1） |
+| `setup-organization-baseline-ec2-report-check` | 3.15 手順2: report の終わりを待ち、要約を ec2-defaults と突き合わせる（PROFILE=&lt;report の role の profile&gt;、ec2-report と同じ MEMBER_ENV か OU、REPORT_ID=&lt;ec2-report が出した ReportId&gt;） |
+| `setup-organization-baseline-guardduty-check` | GuardDuty の有効化の policy を付けた後: Root の型、付け先（宣言の OU と、直に付く管理アカウント）と覆うアカウント、範囲のアカウントと管理アカウントの実効の policy のリージョンと保護プランが宣言どおりで、範囲の外に実効の policy が無い（PROFILE=&lt;管理アカウントの profile&gt;） |
+| `setup-organization-baseline-guardduty-member-check` | GuardDuty のアカウントの側（メンバーと管理アカウント）: 宣言のリージョンのそれぞれに detector がちょうど1つ ENABLED で在り、宣言の保護プランと Runtime Monitoring の agent の管理が ENABLED で、service-linked role が在る（PROFILE=&lt;そのアカウントの read-only の profile&gt;、MEMBER_ENV=&lt;env。管理アカウントは admin&gt;） |
+| `setup-organization-baseline-identity-center-check` | 3.3 手順1 の確認: 組織の管理アカウントの Identity Center のインスタンスが ACTIVE でただ1つ在る（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-identity-center-principals` | 3.3 手順6: 割当の主体の parameter を、label と user 名・group 名から ID を引いて置き直す（PROFILE=&lt;profile&gt; IDC_USERS=&lt;label&gt;=&lt;user 名&gt;[,...] IDC_GROUPS=&lt;label&gt;=&lt;group 名&gt;[,...]） |
+| `setup-organization-baseline-identity-center-user-check` | 3.3 手順4 の確認: user が在り、その ID を出す。user の名前に環境の接尾辞が無い（PROFILE=&lt;profile&gt; IDC_USER=&lt;user 名&gt;） |
+| `setup-organization-baseline-inspector-check` | Inspector の有効化の policy を付けた後: 付け先と覆うアカウント、実効の policy、関連づけ、scan type ごとの状態が宣言どおりである（PROFILE=&lt;security の read-only の profile&gt;、ORG_PROFILE=&lt;管理アカウントの profile&gt;） |
+| `setup-organization-baseline-inspector-member-status` | Inspector のメンバーの側の観測。service-linked role の有無と、リージョンごとの registry のスキャンの設定を、判定せずに出す（PROFILE=&lt;そのアカウントの read-only の profile&gt;、MEMBER_ENV=&lt;env&gt;） |
+| `setup-organization-baseline-inspector-preflight-check` | 3.9: Inspector を Organizations の policy で配る前提。信頼アクセスが有効で、委任管理者が宣言の委任先のアカウントだけで、管理アカウントに service-linked role が在る（PROFILE=&lt;管理アカウントの profile&gt;） |
+| `setup-organization-baseline-inspector-status` | Inspector の有効化の policy を付ける前と後の観測。関連づけ・scan type ごとの状態・自動の有効化・実効の policy の有無を、判定せずに出す（PROFILE=&lt;security の read-only の profile&gt;、ORG_PROFILE=&lt;管理アカウントの profile&gt;） |
+| `setup-organization-baseline-member-accounts-check` | 3.8 手順4.1: メンバーアカウントが期待する OU に ACTIVE で在り、共有のアカウントの ID の parameter の env ごとの ID がそのアカウントを指す（PROFILE=&lt;profile&gt;、取り込みの ID は IDS=1） |
+| `setup-organization-baseline-member-email-update` | 3.8 末尾: アカウントのメールを AWS の側で変え、parameter を合わせる（PROFILE=&lt;profile&gt; MEMBER_ENV=&lt;env&gt;） |
+| `setup-organization-baseline-member-emails` | 3.8 手順3: メンバーアカウントのメールを env ごとに入力して parameter に置く（PROFILE=&lt;管理アカウントの profile&gt;） |
+| `setup-organization-baseline-member-emails-check` | 3.8 手順3 の確認: メールの parameter が env の一覧と在るアカウントに合う（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-member-env-secrets` | メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の &lt;project&gt;-&lt;env&gt; のアカウントの ID）を置く。在れば書かない（PROFILE=&lt;管理アカウントの profile&gt; ENVIRONMENTS=&lt;env&gt;[,&lt;env&gt;...] REPO=&lt;owner&gt;/&lt;repo&gt;、置き直すなら REPLACE=1） |
+| `setup-organization-baseline-organization-check` | 3.2: 組織の機能、Root の policy の種類、Root の直下の OU、IAM の組織の機能が宣言どおりである（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-output-read-check` | 3.12 手順9: MEMBER_ENV のアカウントで、plan と apply の出力の全文を terraform-plan の role が取り出せ、DENY_PROFILES の role が AccessDenied で読めず、terraform-plan の role が identity root の state を読めない（PROFILE=&lt;terraform-plan の一時の profile&gt;、DENY_PROFILES=&lt;そのアカウントの read-only の profile&gt;[,&lt;管理アカウントでは organization_admin の一時の profile&gt;]、MEMBER_ENV=&lt;env&gt;） |
+| `setup-organization-baseline-ram-sharing` | 3.11: RAM の組織との共有を有効にする（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-ram-sharing-check` | 3.11 の確認: RAM の組織との共有が有効で、その service-linked role が在る（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-service-access` | 3.9: サービスの信頼アクセス（CloudTrail・Config・Access Analyzer・EC2）を有効にする（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-service-access-check` | 3.9 の確認: サービスの信頼アクセス（CloudTrail・Config・Access Analyzer・EC2）がすべて有効である（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-stack-instances-check` | 3.5 の昇格の後: break-glass の StackSet が在り、メンバーアカウントのそれぞれに CURRENT の stack instance が在る（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-stacksets-access` | 3.5: StackSets の信頼アクセスを有効にする（PROFILE=&lt;profile&gt;） |
+| `setup-organization-baseline-stacksets-access-check` | 3.5 の確認: StackSets の信頼アクセスと、その service-linked role が在る（PROFILE=&lt;profile&gt;） |
+| `setup-security-tooling-access-analyzer-check` | 3.10: 使うリージョンのそれぞれで、組織の外部アクセスの analyzer が宣言の名前の1つだけで ACTIVE であることを、読み取りで確かめる（PROFILE=&lt;security の profile&gt;） |
+| `setup-security-tooling-aggregator-check` | 3.4: Config の組織の aggregator の構成・source の状態・集まったデータの範囲を、読み取りで確かめる（PROFILE=&lt;security の profile&gt;） |
+| `setup-security-tooling-alarm-notify` | 3.9: 使用の alarm を1つ ALARM にし、Slack に届くことを人が見て、OK に戻ったことを確かめる（PROFILE=&lt;security の break-glass の role の profile&gt;、種類を選ぶなら KIND=&lt;種類&gt;） |
+| `setup-security-tooling-dlq-read` | 3.3: dead-letter queue の message を受け取り、失敗の理由と finding の ID を出す。消さない（PROFILE=&lt;読み手の permission set の profile&gt;） |
+| `setup-security-tooling-export-check` | 3.6: 使うリージョンの GuardDuty の finding の書き出し先が、宛先の GuardDuty の受けの Bucket へ PUBLISHING であることを、読み取りで確かめる（PROFILE=&lt;security の profile&gt;） |
+| `setup-security-tooling-macie-check` | 3.8: 使うリージョンのそれぞれで、Macie の session・組織の設定・メンバーの状態と、自動の機微データ検出が ENABLED かつ ALL であることを、読み取りで確かめる（PROFILE=&lt;security の profile&gt;） |
+| `setup-security-tooling-macie-members` | 3.7: 使うリージョンで Macie のメンバーでない、共有の ID の一覧の security のほかのアカウントを、メンバーに足す（PROFILE=&lt;security の break-glass の role の profile&gt;、ORG_PROFILE=&lt;管理アカウントの profile&gt;） |
+| `setup-security-tooling-notification-check` | 3.1: GuardDuty の finding の通知の rule・target・dead-letter queue・鍵・alarm の構成を、読み取りで確かめる（PROFILE=&lt;security の profile&gt;） |
+| `setup-security-tooling-retired-regions-check` | 3.5: 使うリージョンの外に GuardDuty の detector と Security Hub が無いことを、読み取りで確かめる（PROFILE=&lt;security の profile&gt;） |
+| `setup-security-tooling-retired-regions-disable` | 3.5: 使うリージョンの外の finding の無い GuardDuty の detector を消し、Security Hub を無効にする（PROFILE=&lt;security の break-glass の role の profile&gt;） |
+| `setup-security-tooling-sample-findings` | 3.2: sample finding を1つ作り、Slack に届くことを人が見る（PROFILE=&lt;security の break-glass の role の profile&gt;） |
+| `setup-service-handoff-check` | 受け側の3つの environment に、管理する secret（apply は6つ、ほかは5つ）がそろい、set の基準の時刻以後に更新されたことを確かめる（PROFILE=&lt;profile&gt; ENV=&lt;env&gt; REPO=&lt;owner&gt;/&lt;受け側のリポジトリ&gt; SINCE=&lt;set が出した基準の時刻&gt;） |
+| `setup-service-handoff-set` | 払い出しの契約の parameter から、受け側の3つの environment に secret を置く（PROFILE=&lt;その env のアカウントの profile&gt; ENV=&lt;env&gt; REPO=&lt;owner&gt;/&lt;受け側のリポジトリ&gt;） |
+
+<!-- END_MAKE_TARGETS setup/ -->
+
 ### 直下
 
-`runner.mk`（起動の前置き）、`versions.mk`（版の写しの反映と照合）、`host-tools.mk`（ホストへの道具の導入）。
+リポジトリ直下の `Makefile`（`include` の並びと、一覧を出す `help`）と、`.makefiles/` 直下の `runner.mk`（起動の前置き）、
+`versions.mk`（版の写しの反映と照合）、`host-tools.mk`（ホストへの道具の導入）。
+
+<!-- BEGIN_MAKE_TARGETS . -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `aws-cli-signature-check` | mise.lock の AWS CLI の Linux の照合値を配布元の署名で照らす（BASE を渡すと、照合の入力が BASE と同じ変更では照らさない） |
+| `host-tools-install` | ホストで実行する道具を mise.toml の版で導入 |
+| `mise-lock` | mise.toml の版から mise.lock を書き直す（上流の API を引くので手元で走らせる。AWS CLI の署名を照らせた lock だけを置く） |
+| `pin-mise-check` | Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用） |
+| `pin-mise-resolve` | mise.toml の min_version の mise 本体の版と配布物の sha256 を Dockerfile と setup-mise へ書く |
+| `versions-apply` | mise.toml の版を Dockerfile / go.mod の写しへ反映 |
+| `versions-check` | 写しと mise.lock が mise.toml 通りか検証（書き換えなし・CI/hook用） |
+
+<!-- END_MAKE_TARGETS . -->

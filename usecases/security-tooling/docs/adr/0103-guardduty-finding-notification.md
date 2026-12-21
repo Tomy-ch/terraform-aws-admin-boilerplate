@@ -34,6 +34,7 @@ SCP `deny-detection-stop` は、通知の rule・alarm・dead-letter queue と�
    - `-success-rate`: 配送の試行のうち成功した割合（`100 * SuccessfulInvocationAttempts / InvocationAttempts`。どちらも合計）が 100 未満。再試行で後から成功した失敗も、その周期の点が比べられれば拾う
 6. dead-letter queue の message を人が読む入口を置く（`make setup-security-tooling-dlq-read`）。入口は `sqs:ReceiveMessage` だけを打ち、消さない。**送り直しの経路は持たない。** 公式の頁が挙げる送り直しの手は、どちらも message を消す。SCP `deny-detection-stop` は message の削除・消去・移動の Action を拒む文を持ち、CI の role にもその Action を与えない（deployment-identity/ADR-0201 (enumerated-permissions) 決定13）。経路を直した後は、message の時刻から取りこぼした期間を読み、その期間の finding を GuardDuty で見る。
 7. 経路が Slack まで届くことは、人が、security の break-glass の role から sample finding を打って確かめる（`make setup-security-tooling-sample-findings`）。この手順が使う主体は、security の break-glass の role である。Identity Center の permission set のうち security に割り当てるものの managed policy は `ReadOnlyAccess`・`Billing`・`AWSSupportAccess` で（organization-baseline/ADR-0204 (identity-center-permission-sets) 決定1）、break-glass の role は `AdministratorAccess` を持つ（organization-baseline/ADR-0202 (member-break-glass-via-stacksets) 決定4）。この確かめを、毎月の break-glass の試験（`docs/setup/organization-baseline.md` 3.6）に重ねる。試験で切り替えるメンバーを security にし、その role の profile で入口を打つ。GuardDuty の detector が無い間は、確かめは行えない。CI の role に `guardduty:CreateSampleFindings` を与えない。
+   このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間（security-tooling/ADR-0402 の「このリポジトリの運用（公式推奨からの逸脱）」）、この確かめを行わない。有効に戻した後の最初の毎月の試験で、到達を確かめ直す。 <!-- sample:line -->
 8. 名前は security-tooling/ADR-0201 (detection-stop-denied-by-scp) 決定1 の表の名前と接頭辞に置く。
 
 ## 公式推奨からの逸脱

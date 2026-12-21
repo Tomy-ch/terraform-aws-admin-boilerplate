@@ -47,6 +47,30 @@ output "inspector_regions" {
   }
 }
 
+# sample:begin
+output "inspector_mode" {
+  description = "このリポジトリの開発に使う組織の Inspector の切り替え（on は点検の間）と、policy の文書が scan を無効にするリージョン（scan は EC2・ECR・Lambda standard、code は Lambda code）。テストが、切り替えに合う文書かを確かめるのに使う。"
+  value = {
+    on   = local.inspector_on
+    scan = { for k in local.inspector_scan_types : k => toset(jsondecode(aws_organizations_policy.this["inspector-scans"].content).inspector.enablement[k].disable_in_regions["@@assign"]) }
+    code = toset(jsondecode(aws_organizations_policy.this["inspector-scans"].content).inspector.enablement.lambda_standard_scanning.lambda_code_scanning.disable_in_regions["@@assign"])
+  }
+}
+
+# sample:end
+# sample:begin
+output "guardduty_mode" {
+  description = "このリポジトリの開発に使う組織の GuardDuty の切り替え（on は有効）と、policy の文書のすべてのブロックの保護プランと agent の管理の status の集合。テストが、切り替えに合う文書かを確かめるのに使う。"
+  value = {
+    on = local.guardduty_on
+    statuses = toset(flatten([for r, b in jsondecode(aws_organizations_policy.this["guardduty-enablement"].content).guardduty.enablement : concat(
+      [for k, v in b : v.status["@@assign"]],
+      [for k, v in b.runtime_monitoring.additional_configuration : v.status["@@assign"]],
+    )]))
+  }
+}
+
+# sample:end
 output "guardduty_policy" {
   description = "GuardDuty の policy の文書がブロックを持つリージョンと、ブロックが有効にする保護プランと agent の管理。usecase の Contract Test が配線と Policy Test の写しを確かめるのに使う。"
   value = {
