@@ -35,7 +35,8 @@ var (
 	versionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,1000}$`)
 )
 
-// commonFlags は、plan・apply・verify が共に受ける値です。
+// commonFlags は、plan・apply・verify が共に受ける値です。Local は手元の経路の資格情報のファイルの path で、空なら CI の
+// 経路です。Project は、手元の経路の break-glass の role の名前と、確認の打ち込みに使う project の名前です。
 type commonFlags struct {
 	Env         string
 	ExecutionID string
@@ -43,6 +44,8 @@ type commonFlags struct {
 	Bucket      string
 	Region      string
 	RoleARN     string
+	Local       string
+	Project     string
 }
 
 // planFlags は、plan の起動の値です。ApplyRoleARN は、apply を実行する role（manifest の期待する role）です。
@@ -56,8 +59,12 @@ type planFlags struct {
 	ApplyRoleARN       string
 	Repository         string
 	Commit             string
+	Trigger            string
+	TriggerBasis       string
 }
 
+// validate は、共通の値の形を確かめます。手元の経路では -role-arn が -project の break-glass の role（path 込み）で、
+// CI の経路では path の無い role で、-project を受けない。
 func (f commonFlags) validate() error {
 	switch {
 	case !recordEnvPattern.MatchString(f.Env):
@@ -70,8 +77,14 @@ func (f commonFlags) validate() error {
 		return xerrors.Wrap(errUsage, "-ledger-bucket の形が誤っています")
 	case !regionFlagPattern.MatchString(f.Region):
 		return xerrors.Wrap(errUsage, "-region の形が誤っています")
-	case !roleARNPattern.MatchString(f.RoleARN):
+	case f.Local == "" && f.Project != "":
+		return xerrors.Wrap(errUsage, "-project は手元の経路（-local）だけが受けます")
+	case f.Local == "" && !roleARNPattern.MatchString(f.RoleARN):
 		return xerrors.Wrap(errUsage, "-role-arn の形が誤っています")
+	case f.Local != "" && !projectPattern.MatchString(f.Project):
+		return xerrors.Wrap(errUsage, "-project の形が誤っています")
+	case f.Local != "" && f.RoleARN != breakGlassRoleARN(f.RoleARN, f.Project):
+		return xerrors.Wrap(errUsage, "-role-arn が、-project の break-glass の role（role/break-glass/<project>-break-glass）ではありません")
 	}
 
 	return nil
@@ -217,12 +230,23 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	switch {
 	case !validMigrationPath(f.Migration, f.Control):
 		return xerrors.Wrap(errUsage, "-migration が、ops/ の下の正規化した相対 path の、制御ファイルでないファイルではありません")
-	case !roleARNPattern.MatchString(f.ApplyRoleARN):
+	case f.Local == "" && !roleARNPattern.MatchString(f.ApplyRoleARN):
 		return xerrors.Wrap(errUsage, "-apply-role-arn の形が誤っています")
+	case f.Local != "" && f.ApplyRoleARN != f.RoleARN:
+		// 手元の経路の apply も同じ break-glass の role で実行する（ADR-0606 決定19）。
+		return xerrors.Wrap(errUsage, "手元の経路の -apply-role-arn は -role-arn と同じ break-glass の role です")
 	case !repositoryPattern.MatchString(f.Repository):
 		return xerrors.Wrap(errUsage, "-repository の形が誤っています")
 	case !commitPattern.MatchString(f.Commit):
 		return xerrors.Wrap(errUsage, "-commit は40桁の16進ではありません")
+	}
+	if err := checkPlanTrigger(f); err != nil {
+		return err
+	}
+	if f.Local != "" {
+		if err := requireTerminal(d); err != nil {
+			return err
+		}
 	}
 	regions, err := parseRegions(f.Regions, f.Region)
 	if err != nil {
@@ -250,7 +274,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 		return xerrors.Wrapf(errRead, "機構の binary の digest を取れません: %v", err)
 	}
 
-	s, err := assumeRole(ctx, d, f.Region, f.RoleARN, f.ExecutionID)
+	s, err := openSession(ctx, d, workdir, f.commonFlags)
 	if err != nil {
 		return err
 	}
@@ -271,6 +295,9 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 			Started: s.Started.UTC().Format(time.RFC3339Nano), CredentialExpiry: s.Expires.UTC().Format(time.RFC3339Nano),
 		},
 		Lines: lines,
+	}
+	if f.Local != "" {
+		m.Local = &localBasis{Trigger: f.Trigger, Basis: f.TriggerBasis}
 	}
 	body, err := encodeManifest(m)
 	if err != nil {
@@ -355,6 +382,20 @@ func printSummaries(out io.Writer, lines []manifestLine) error {
 	return nil
 }
 
+// checkPlanTrigger は、手元の経路の plan が契機と根拠を持ち（checkTrigger）、CI の経路の plan がどちらも持たないことを
+// 確かめます。
+func checkPlanTrigger(f planFlags) error {
+	if f.Local == "" {
+		if f.Trigger != "" || f.TriggerBasis != "" {
+			return xerrors.Wrap(errUsage, "-trigger と -trigger-basis は手元の経路（-local）だけが受けます")
+		}
+
+		return nil
+	}
+
+	return checkTrigger(f.Trigger, f.TriggerBasis, f.Env)
+}
+
 // checkRegions は照合時の `LookupEvents` が ops role のリージョン Deny に当たらないよう、manifest
 // のリージョンを制限する（deployment-identity/ADR-0201 決定24）。
 func checkRegions(workdir string, f planFlags, regions []string) error {
@@ -369,7 +410,7 @@ func checkRegions(workdir string, f planFlags, regions []string) error {
 	if err != nil {
 		return xerrors.Wrapf(err, "%s", f.AllowedRegionsFile)
 	}
-	allowed, err := allowedRegions(src, roleARNPattern.FindStringSubmatch(f.RoleARN)[1], f.Region)
+	allowed, err := allowedRegions(src, rolePartition(f.RoleARN), f.Region)
 	if err != nil {
 		return err
 	}

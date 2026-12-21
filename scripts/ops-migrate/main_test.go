@@ -85,16 +85,18 @@ func Test_dispatch(t *testing.T) {
 	t.Parallel()
 
 	for name, args := range map[string][]string{
-		"サブコマンドが無い":         nil,
-		"知らないサブコマンド":        {"delete"},
-		"plan の共通の値が無い":     {"plan", "-migration", "m.json"},
-		"apply の env の形が違う": {"apply", "-env", "Dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", applyRole},
-		"verify の余分な位置の引数":  {"verify", "-env", "stg", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", verifyRole, "x"},
-		"verify の猶予が時間でない":  {"verify", "-lag", "x"},
-		"知らない flag":         {"check", "-no-such-flag"},
-		"-control が無い":      {"check"},
-		"-control が空":       {"check", "-control", ""},
-		"余分な位置の引数が在る":       {"check", "-control", "a.json", "b.json"},
+		"サブコマンドが無い":            nil,
+		"知らないサブコマンド":           {"delete"},
+		"plan の共通の値が無い":        {"plan", "-migration", "m.json"},
+		"apply の env の形が違う":    {"apply", "-env", "Dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", applyRole},
+		"verify の余分な位置の引数":     {"verify", "-env", "stg", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", verifyRole, "x"},
+		"verify の猶予が時間でない":     {"verify", "-lag", "x"},
+		"CI の経路の apply の試験の停止": {"apply", "-env", "dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", applyRole, "-stop-after-accept", "1"},
+		"試験の停止の行が数でない":         {"apply", "-stop-after-accept", "x"},
+		"知らない flag":            {"check", "-no-such-flag"},
+		"-control が無い":         {"check"},
+		"-control が空":          {"check", "-control", ""},
+		"余分な位置の引数が在る":          {"check", "-control", "a.json", "b.json"},
 	} {
 		t.Run(name+"なら errUsage", func(t *testing.T) {
 			t.Parallel()
@@ -146,6 +148,8 @@ func Test_exitCode(t *testing.T) {
 		"ルール0件は 2":        {xerrors.Wrap(errNoRules, "x"), 2},
 		"照合の所見は 1":        {xerrors.Wrap(errVerifyFindings, "x"), 1},
 		"結果不明の停止は 3":      {xerrors.Wrap(errResultUnknown, "x"), 3},
+		"試験の停止は 3":        {xerrors.Wrap(errTestStop, "x"), 3},
+		"確認の打ち込みの不一致は 2":  {xerrors.Wrap(errConfirm, "x"), 2},
 		"照合待ちは 4":         {xerrors.Wrap(errVerifyPending, "x"), 4},
 		"AWS のエラーは 2":     {xerrors.Wrap(errAWS, "x"), 2},
 		"承認の欠けは 2":        {xerrors.Wrap(errNotApproved, "x"), 2},
@@ -188,6 +192,8 @@ func Test_publicError(t *testing.T) {
 		"知らない誤りは定型の文":                           {xerrors.New("AKIASECRETVALUE"), "失敗しました"},
 		"dev の approve の行の拒否は理由を出し、ルールの名前を出さない": {atLine(2, xerrors.Wrapf(errMergeApprove, "approve のルール %q に当たります", "AKIASECRETVALUE")), errMergeApprove.Error() + "（行 2）"},
 		"approve の行の拒否を、承認の欠けより先に選ぶ":            {xerrors.Join(errNotApproved, errMergeApprove), errMergeApprove.Error()},
+		"試験の停止は行の番号を添え、資格情報のファイルの path を出さない":   {atLine(1, xerrors.Wrapf(errTestStop, "%s", "AKIASECRETVALUE")), errTestStop.Error() + "（行 1）"},
+		"手元の資格情報の誤りは sentinel の文だけを出す":          {xerrors.Wrapf(errLocalCredential, "%s", "AKIASECRETVALUE"), errLocalCredential.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -249,8 +255,8 @@ func Test_commonFlagsOn(t *testing.T) {
 		fs := flag.NewFlagSet("x", flag.ContinueOnError)
 		var c commonFlags
 		commonFlagsOn(fs, &c)
-		require.NoError(t, fs.Parse([]string{"-env", "stg", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", "b", "-region", "r", "-role-arn", "a"}))
-		assert.Equal(t, commonFlags{Env: "stg", ExecutionID: "e-1", Control: "c", Bucket: "b", Region: "r", RoleARN: "a"}, c)
+		require.NoError(t, fs.Parse([]string{"-env", "stg", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", "b", "-region", "r", "-role-arn", "a", "-local", "l", "-project", "p"}))
+		assert.Equal(t, commonFlags{Env: "stg", ExecutionID: "e-1", Control: "c", Bucket: "b", Region: "r", RoleARN: "a", Local: "l", Project: "p"}, c)
 	})
 }
 

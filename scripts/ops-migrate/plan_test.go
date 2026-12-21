@@ -31,16 +31,30 @@ func Test_commonFlags_validate(t *testing.T) {
 		t.Parallel()
 
 		require.NoError(t, ok.validate())
+		local := ok
+		local.Local, local.Project, local.RoleARN = "c.json", testProject, localRole
+		require.NoError(t, local.validate(), "手元の経路は -project の break-glass の role を受ける")
 	})
 
 	for name, mutate := range map[string]func(*commonFlags){
 		"env が空": func(f *commonFlags) { f.Env = "" },
 		"実行 ID が1文字（STS の下限の2文字に満たない）": func(f *commonFlags) { f.ExecutionID = "e" },
-		"実行 ID が大文字":     func(f *commonFlags) { f.ExecutionID = "E-1" },
-		"control が空":     func(f *commonFlags) { f.Control = "" },
-		"Bucket の名前が大文字": func(f *commonFlags) { f.Bucket = "Ledger" },
-		"region の形でない":   func(f *commonFlags) { f.Region = "tokyo" },
-		"role の ARN でない": func(f *commonFlags) { f.RoleARN = "arn:aws:iam::" + testAccount + ":user/u" },
+		"実行 ID が大文字":                      func(f *commonFlags) { f.ExecutionID = "E-1" },
+		"control が空":                      func(f *commonFlags) { f.Control = "" },
+		"Bucket の名前が大文字":                  func(f *commonFlags) { f.Bucket = "Ledger" },
+		"region の形でない":                    func(f *commonFlags) { f.Region = "tokyo" },
+		"role の ARN でない":                  func(f *commonFlags) { f.RoleARN = "arn:aws:iam::" + testAccount + ":user/u" },
+		"CI の経路で break-glass の role を名指す": func(f *commonFlags) { f.RoleARN = localRole },
+		"CI の経路で -project を渡す":            func(f *commonFlags) { f.Project = testProject },
+		"手元の経路で path の無い role を名指す": func(f *commonFlags) {
+			f.Local, f.Project, f.RoleARN = "c.json", testProject, "arn:aws:iam::"+testAccount+":role/proj-break-glass"
+		},
+		"手元の経路で別の project の role を名指す": func(f *commonFlags) { f.Local, f.Project, f.RoleARN = "c.json", "other", localRole },
+		"手元の経路で -project が無い":          func(f *commonFlags) { f.Local, f.RoleARN = "c.json", localRole },
+		"手元の経路で -project にハイフンがある":     func(f *commonFlags) { f.Local, f.Project, f.RoleARN = "c.json", "pr-oj", localRole },
+		"手元の経路で実行 ID が session の名前の制約に合わない": func(f *commonFlags) {
+			f.Local, f.Project, f.RoleARN, f.ExecutionID = "c.json", testProject, localRole, "e"
+		},
 	} {
 		t.Run(name+"なら errUsage", func(t *testing.T) {
 			t.Parallel()
@@ -586,6 +600,105 @@ func Test_runPlan(t *testing.T) {
 		require.Len(t, m.Lines, 2)
 		assert.Equal(t, []string{actionAllow, actionAllow}, []string{m.Lines[0].Action, m.Lines[1].Action})
 		assert.Equal(t, "del-topic-dev", m.Lines[1].Rule)
+	})
+
+	t.Run("手元の経路は、資格情報のファイルの session で読み、契機と根拠と plan の session を manifest に置き、STS・環境変数を読まない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorldIn(t, "dev")
+		var out bytes.Buffer
+		cred := w.writeCredentials(t, "plan.json", "AK-PLAN")
+		require.NoError(t, runPlan(context.Background(), w.localPlanFlags(cred, triggerAdoptionTest), w.dir, &out, w.localDeps(t, "")))
+		body := w.ledger.body(t, w.localManifestKey())
+		assert.Contains(t, out.String(), "manifest_key="+w.localManifestKey()+"\nmanifest_digest="+digestOf(body)+"\n")
+		m := w.manifest2(t, w.localManifestKey())
+		assert.Equal(t, &localBasis{Trigger: triggerAdoptionTest, Basis: "CloudTrail の event e-123 で SCP に拒まれた"}, m.Local)
+		assert.Equal(t, localRole, m.ExpectedRole)
+		assert.Equal(t, planSessionRecord{
+			SessionARN: localARN, AssumedRoleID: localAssumedID, AccessKeyID: "AK-PLAN",
+			Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z",
+		}, m.PlanSession)
+		assert.NotContains(t, string(body), "secret-AK-PLAN", "資格情報を含めない")
+		assert.Empty(t, w.sts.calls)
+		assert.Empty(t, w.githubPaths())
+	})
+
+	t.Run("CI の経路の manifest は local の鍵を書かない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		assert.NotContains(t, string(w.ledger.body(t, testManifestKey)), `"local"`)
+	})
+
+	for name, c := range map[string]struct {
+		mutate func(*planFlags)
+		want   error
+	}{
+		"採用の試験の契機を dev でない env で": {func(f *planFlags) { f.Env, f.Trigger = "stg", triggerAdoptionTest }, errTrigger},
+		"契機が無い":                       {func(f *planFlags) { f.Trigger = "" }, errTrigger},
+		"契機の根拠が空白だけ":                  {func(f *planFlags) { f.TriggerBasis = "  " }, errTrigger},
+		"-apply-role-arn が CI の role": {func(f *planFlags) { f.ApplyRoleARN = applyRole }, errUsage},
+	} {
+		t.Run("手元の経路で"+name+"なら、何も読まず manifest を置かない", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorldIn(t, "dev")
+			f := w.localPlanFlags(w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerAdoptionTest)
+			c.mutate(&f)
+			require.ErrorIs(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.localDeps(t, "")), c.want)
+			assert.Empty(t, w.ledger.keys())
+			assert.Zero(t, w.kms.reads)
+		})
+	}
+
+	t.Run("手元の経路で標準入力が端末でなければ、何も読まず manifest を置かない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorldIn(t, "dev")
+		d := w.localDeps(t, "")
+		d.isTerminal = func() bool { return false }
+		err := runPlan(context.Background(), w.localPlanFlags(w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerAdoptionTest), w.dir, &bytes.Buffer{}, d)
+		require.ErrorIs(t, err, errNotTerminal)
+		assert.Empty(t, w.ledger.keys())
+		assert.Zero(t, w.kms.reads)
+	})
+
+	t.Run("手元の経路で資格情報の主体が break-glass の role の session でなければ、何も読まず manifest を置かない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorldIn(t, "dev")
+		w.write(t, "plan.json", credentialJSON("AK-PLAN", "arn:aws:sts::111111111111:assumed-role/proj-break-glass/"+testExecution, localAssumedID, testNow.Add(time.Hour)))
+		err := runPlan(context.Background(), w.localPlanFlags("plan.json", triggerAdoptionTest), w.dir, &bytes.Buffer{}, w.localDeps(t, ""))
+		require.ErrorIs(t, err, errPrincipal)
+		assert.Empty(t, w.ledger.keys())
+		assert.Zero(t, w.kms.reads)
+	})
+
+	t.Run("CI の経路で契機を渡せば errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		f := w.planFlags()
+		f.Trigger = triggerSCPDenied
+		require.ErrorIs(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.deps()), errUsage)
+		assert.Empty(t, w.sts.calls)
+	})
+}
+
+func Test_checkPlanTrigger(t *testing.T) {
+	t.Parallel()
+
+	t.Run("CI の経路は契機と根拠を持たず、手元の経路は checkTrigger の契機と根拠を持つ", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkPlanTrigger(planFlags{}))
+		require.ErrorIs(t, checkPlanTrigger(planFlags{TriggerBasis: "x"}), errUsage)
+		require.ErrorIs(t, checkPlanTrigger(planFlags{Trigger: triggerSCPDenied}), errUsage)
+		local := planFlags{commonFlags: commonFlags{Env: "prd", Local: "c.json"}, Trigger: triggerSCPDenied, TriggerBasis: "x"}
+		require.NoError(t, checkPlanTrigger(local))
+		local.Trigger = triggerAdoptionTest
+		require.ErrorIs(t, checkPlanTrigger(local), errTrigger)
 	})
 }
 

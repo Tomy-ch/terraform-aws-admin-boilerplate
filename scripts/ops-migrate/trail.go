@@ -115,7 +115,8 @@ type audit struct {
 
 // openAudit は、当時の制御ファイルと manifest と試行の記録（承認の記録を含む）を読んで照らし、引くリージョンと、除く
 // 機構の記録の範囲を決めます。承認の記録の無い試行（開始の記録の後、承認の記録の前に止まった試行）は、承認を照らせない
-// ので errNotApproved です。
+// ので errNotApproved です。手元の経路の照合は資格情報のファイルの session で読み、その資格情報は plan と試行のどれとも
+// 違う（照合自身の要求を、照らす窓に入れない）。
 func openAudit(ctx context.Context, f verifyFlags, workdir string, d deps) (audit, error) {
 	var a audit
 	var err error
@@ -128,7 +129,7 @@ func openAudit(ctx context.Context, f verifyFlags, workdir string, d deps) (audi
 			return audit{}, err
 		}
 	}
-	if a.s, err = assumeRole(ctx, d, f.Region, f.RoleARN, f.ExecutionID); err != nil {
+	if a.s, err = openSession(ctx, d, workdir, f.commonFlags); err != nil {
 		return audit{}, err
 	}
 	lg := ledger{api: d.services(f.Region, a.s).ledger, bucket: f.Bucket}
@@ -153,6 +154,11 @@ func openAudit(ctx context.Context, f verifyFlags, workdir string, d deps) (audi
 	}
 	if slices.ContainsFunc(a.hist, func(h attemptLog) bool { return h.Approval == nil }) {
 		return audit{}, xerrors.Wrap(errNotApproved, "承認の記録の無い試行があります")
+	}
+	if f.Local != "" {
+		if err := freshCredential(a.s, m, a.hist); err != nil {
+			return audit{}, err
+		}
 	}
 
 	return a, nil

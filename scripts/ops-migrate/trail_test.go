@@ -966,6 +966,30 @@ func Test_openAudit(t *testing.T) {
 		assert.Equal(t, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/stg/e-1/", Manifest: "arn:aws:s3:::" + testBucket + "/" + testManifestKey, KeyARN: ledgerKey}, a.scope)
 	})
 
+	t.Run("手元の経路は、plan とどの試行とも違う資格情報のファイルの session で読み、使い回した資格情報は errLocalCredential", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
+		ld, err := lineDigest(w.manifest2(t, w.localManifestKey()).Lines[1])
+		require.NoError(t, err)
+		apply := w.writeCredentials(t, "apply.json", "AK-A1")
+		require.NoError(t, runApply(context.Background(), w.localApplyFlags(apply, digest, version), w.dir, &bytes.Buffer{}, w.localDeps(t, typed(digest)+typed(ld))))
+
+		f := verifyFlagsOf(w)
+		f.commonFlags, f.ManifestKey = w.localCommon(w.writeCredentials(t, "verify.json", "AK-V")), w.localManifestKey()
+		a, err := openAudit(context.Background(), f, w.dir, w.localDeps(t, ""))
+		require.NoError(t, err)
+		assert.Equal(t, "AK-V", a.s.AccessKeyID)
+		require.Len(t, a.hist, 1)
+		assert.Equal(t, basisLocal, a.hist[0].Approval.Basis)
+		assert.Empty(t, w.sts.calls)
+
+		f.Local = apply
+		_, err = openAudit(context.Background(), f, w.dir, w.localDeps(t, ""))
+		require.ErrorIs(t, err, errLocalCredential)
+	})
+
 	t.Run("制御ファイルが manifest と違えば errMismatch", func(t *testing.T) {
 		t.Parallel()
 
