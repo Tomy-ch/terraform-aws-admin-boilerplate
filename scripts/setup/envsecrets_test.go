@@ -314,6 +314,28 @@ func Test_setEnvSecrets(t *testing.T) {
 		assert.Contains(t, out.String(), "置くもの: リポジトリ acme/infra の security-plan に AWS_ACCOUNT_ID（アカウント ID の末尾 1111）")
 	})
 
+	t.Run("メンバーの入口は、admin の environment に資格情報のアカウントの ID を、メンバーの environment に組織のアカウントの ID を置く", func(t *testing.T) {
+		t.Parallel()
+
+		g := &fakeGH{t: t,
+			responses: map[string]awsResult{listSecurity: ok(`[]`), listPlan: ok(`[]`), setSecurity: ok(""), setPlan: ok("")},
+			after:     map[string]map[string]awsResult{setSecurity: {listSecurity: ok(newUpdated)}, setPlan: {listPlan: ok(newUpdated)}},
+		}
+		f := newFakeAWS(t, map[string]awsResult{
+			callerIdentity:   callerOf("222222222222"),
+			listAccountsCall: ok(`{"Accounts":[{"Id":"222222222222","Name":"management","State":"ACTIVE"},{"Id":"111111111111","Name":"tabp-security","State":"ACTIVE"}]}`),
+		})
+		term, _ := tty("tabp\n")
+		require.NoError(t, setEnvSecrets(secretOptions("security-plan,admin-plan"), testClient(f), term, g.fn(), true))
+		sets := map[string]string{}
+		for i, c := range g.calls {
+			if c == setSecurity || c == setPlan {
+				sets[c] = g.stdins[i]
+			}
+		}
+		assert.Equal(t, map[string]string{setSecurity: "111111111111", setPlan: "222222222222"}, sets)
+	})
+
 	t.Run("メンバーのアカウントが無ければ、gh を起動せずに errNoMember", func(t *testing.T) {
 		t.Parallel()
 
