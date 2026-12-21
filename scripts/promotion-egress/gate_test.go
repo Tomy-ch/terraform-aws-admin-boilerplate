@@ -62,6 +62,9 @@ func Test_gate(t *testing.T) {
 		assert.Equal(t, 1, w.tipReads)
 		assert.Equal(t, stateNotSuccess, o.roots[1].state)
 		assert.False(t, o.pullsRead, "判定で拒めば open な Pull Request を読まない")
+		for _, c := range w.calls {
+			assert.NotContains(t, c, testBase+"/pulls", "判定で拒めば一覧を問い合わせもしない")
+		}
 	})
 
 	t.Run("同じ宛先にほかの open な Pull Request が在れば、判定が通っても拒み、読み直さない", func(t *testing.T) {
@@ -76,6 +79,8 @@ func Test_gate(t *testing.T) {
 		assert.Equal(t, 2, o.openPulls)
 		require.Len(t, o.roots, 2, "判定の記録は残す")
 		assert.Equal(t, 1, w.tipReads)
+		assert.Equal(t, 1, w.runReads, "証拠も読み直さない")
+		assert.Equal(t, 1, w.jobReads)
 	})
 
 	t.Run("open な Pull Request は判定の後、証拠と先頭の読み直しの前に読む", func(t *testing.T) {
@@ -96,10 +101,13 @@ func Test_gate(t *testing.T) {
 		pulls := idx(func(c string) bool { return strings.HasPrefix(c, testBase+"/pulls?") })
 		jobs := idx(func(c string) bool { return strings.Contains(c, "/jobs") })
 		tips := idx(func(c string) bool { return strings.HasPrefix(c, testBase+"/git/ref/heads/develop") })
+		runs := idx(func(c string) bool { return strings.Contains(c, "/runs?") })
 		require.Len(t, pulls, 1)
 		require.Len(t, jobs, 2)
 		require.Len(t, tips, 2)
 		assert.Greater(t, pulls[0], jobs[0], "判定の証拠の後")
+		require.Len(t, runs, 2)
+		assert.Less(t, pulls[0], runs[1], "証拠の読み直し（run の一覧）の前")
 		assert.Less(t, pulls[0], jobs[1], "証拠の読み直しの前")
 		assert.Less(t, pulls[0], tips[1], "先頭の読み直しの前")
 	})

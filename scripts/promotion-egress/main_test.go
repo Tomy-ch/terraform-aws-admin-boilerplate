@@ -96,6 +96,31 @@ func Test_run(t *testing.T) {
 		})
 	}
 
+	t.Run("同じ宛先の open な Pull Request が0件なら、対象が無いので 1 で、数 0 を記録する", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1(env), s1(env))
+		w := okWorld(env, "develop", tip)
+		w.pulls = []map[string]any{}
+		work := t.TempDir()
+		var out bytes.Buffer
+		require.Equal(t, 1, run([]string{"gate"}, getenvOf(gateVars(head, work)), w, testRoot, r.withDecl(), realGit, &out), out.String())
+		assert.Contains(t, readFile(t, filepath.Join(work, "summary")), "promotion-egress: open_pulls 0\n")
+		assert.Contains(t, readFile(t, filepath.Join(work, "out")), "open_pulls=0\n")
+	})
+
+	t.Run("PR_NUMBER の番号で一覧の対象を探す", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1(env), s1(env))
+		for pr, want := range map[int]int{34: 0, testPR: 1} {
+			w := okWorld(env, "develop", tip)
+			w.pulls = []map[string]any{openPull(34, head, "develop", false)}
+			m := gateVars(head, t.TempDir())
+			m["PR_NUMBER"] = strconv.Itoa(pr)
+			var out bytes.Buffer
+			assert.Equal(t, want, run([]string{"gate"}, getenvOf(m), w, testRoot, r.withDecl(), realGit, &out), "PR_NUMBER=%d: %s", pr, out.String())
+		}
+	})
+
 	t.Run("記録: output の鍵と summary の機械の行。token を書かない", func(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), s1(env))
@@ -136,9 +161,11 @@ func Test_dispatch(t *testing.T) {
 	t.Run("subcommand が無い・知らないなら入力の誤り", func(t *testing.T) {
 		t.Parallel()
 		m, dir := base(t)
-		for _, args := range [][]string{nil, {"merge"}} {
-			err := dispatch(args, getenvOf(m), okWorld(env, "develop", tipSHA), testRoot, dir, realGit, &bytes.Buffer{})
-			require.ErrorIs(t, err, errUsage)
+		for _, args := range [][]string{nil, {"merge"}, {"check", "--pr", "21", "--head", tipSHA}} {
+			w := okWorld(env, "develop", tipSHA)
+			err := dispatch(args, getenvOf(m), w, testRoot, dir, realGit, &bytes.Buffer{})
+			require.ErrorIs(t, err, errUsage, "%v", args)
+			assert.Empty(t, w.calls, "%v", args)
 		}
 	})
 
