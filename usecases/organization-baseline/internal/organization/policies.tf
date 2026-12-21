@@ -187,10 +187,12 @@ locals {
           Effect = "Deny"
           Action = [
             "securityhub:BatchDisableStandards",
+            "securityhub:BatchEnableStandards",
             "securityhub:BatchUpdateAutomationRules",
             "securityhub:BatchUpdateStandardsControlAssociations",
             "securityhub:CreateAutomationRule",
             "securityhub:CreateFindingAggregator",
+            "securityhub:CreateMembers",
             "securityhub:DeleteConfigurationPolicy",
             "securityhub:DeleteFindingAggregator",
             "securityhub:DeleteMembers",
@@ -199,6 +201,7 @@ locals {
             "securityhub:DisassociateFromAdministratorAccount",
             "securityhub:DisassociateFromMasterAccount",
             "securityhub:DisassociateMembers",
+            "securityhub:EnableImportFindingsForProduct",
             "securityhub:EnableSecurityHub",
             "securityhub:StartConfigurationPolicyDisassociation",
             "securityhub:UpdateConfigurationPolicy",
