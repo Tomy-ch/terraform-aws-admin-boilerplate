@@ -781,23 +781,25 @@ vault_resources := {
 	"ledger-log-group": sprintf(`^arn:aws:logs:\*:\*:log-group:%s-log-archive-ops-ledger\*$`, [vault_project]),
 	"ledger-delivery-source": sprintf(`^arn:aws:logs:\*:\*:delivery-source:%s-log-archive-ops-ledger\*$`, [vault_project]),
 	"ledger-delivery-destination": sprintf(`^arn:aws:logs:\*:\*:delivery-destination:%s-log-archive-ops-ledger\*$`, [vault_project]),
+	# 手元の経路の記録（ops-ledger/ADR-0105 決定1）。delivery destination と Log Group は CI の経路の記録と共有する。
+	"local-bucket": sprintf(`^arn:aws:s3:::%s-log-archive-ops-local-\*$`, [vault_project]),
+	"local-alias": sprintf(`^arn:aws:kms:\*:\*:alias/%s-log-archive-ops-local\*$`, [vault_project]),
+	"local-delivery-source": sprintf(`^arn:aws:logs:\*:\*:delivery-source:%s-log-archive-ops-local\*$`, [vault_project]),
 }
 
-# 記録の種類は、保管庫の同じ種類と同じ Action と条件で拒む。
-vault_ledger_kinds := {
-	"bucket": "ledger-bucket", "alias": "ledger-alias", "log-group": "ledger-log-group",
-	"delivery-source": "ledger-delivery-source", "delivery-destination": "ledger-delivery-destination",
+# 記録の種類は、保管庫の同じ種類（値）と同じ Action と条件で拒む。
+vault_record_kinds := {
+	"ledger-bucket": "bucket", "ledger-alias": "alias", "ledger-log-group": "log-group",
+	"ledger-delivery-source": "delivery-source", "ledger-delivery-destination": "delivery-destination",
+	"local-bucket": "bucket", "local-alias": "alias", "local-delivery-source": "delivery-source",
 }
 
-vault_base_kind(kind) := base if {
-	some base, k in vault_ledger_kinds
-	k == kind
-}
+vault_base_kind(kind) := vault_record_kinds[kind]
 
-vault_base_kind(kind) := kind if not kind in {k | some k in vault_ledger_kinds}
+vault_base_kind(kind) := kind if not vault_record_kinds[kind]
 
 # 鍵は alias の条件で名指す（audit-evidence/ADR-0105 決定4）。
-vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger"}}
+vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger", "ops-local"}}
 
 vault_ci_apply := sprintf("arn:aws:iam::%s:role/%s-log-archive-ci-apply", [log_archive_account_id, vault_project])
 
@@ -903,7 +905,7 @@ vault_denied contains [a, kind] if {
 	some a in lib.lower_all(object.get(s, "Action", []))
 }
 
-vault_required := vault_audit_required | {[pair[0], vault_ledger_kinds[pair[1]]] | some pair in vault_audit_required; vault_ledger_kinds[pair[1]]}
+vault_required := vault_audit_required | {[pair[0], kind] | some pair in vault_audit_required; some kind, base in vault_record_kinds; base == pair[1]}
 
 deny contains msg if {
 	content("protect-log-vault")
