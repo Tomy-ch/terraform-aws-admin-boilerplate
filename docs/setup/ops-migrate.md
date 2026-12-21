@@ -4,7 +4,7 @@
 
 Terraform の宣言の外の AWS の書き込み（[ADR-0606](../adr/0606-out-of-band-aws-operations.md)）を、CI の経路（`ops-migrate-<env>.yaml`）で起動できる状態にし、dev で最初の plan から照合までを実際の要求で通す。workflow の形と再実行の扱いは [`.github/workflows/README.md`](../../.github/workflows/README.md) の「ops-migrate の job」が持つ。
 
-在る workflow は `ops-migrate-dev.yaml` だけである。dev は、デプロイブランチ `develop` への merge を承認とし、environment の承認と `approve` の行を持たない（ADR-0606 決定12）。stg・prd ほかの env は、apply の承認と `approve` の行の再確認を受ける。ほかの6つの env の workflow は、この手順書の 3.4 の確かめが済み、ADR-0606 が Accepted になった後に足す。それまで、ほかの env の ops の environment は宣言だけが在り、それを使う workflow が無いので、role は引き受けられない。
+在る workflow は `ops-migrate-dev.yaml` だけである。dev は、デプロイブランチ `develop` への merge を承認とし、environment の承認と `approve` の行を持たない（ADR-0606 決定12）。stg・prd ほかの env は、apply の承認と `approve` の行の再確認を受ける。ほかの5つの env の workflow は、この手順書の 3.4 の確かめが済み、ADR-0606 が Accepted になった後に足す。それまで、ほかの env の ops の environment は宣言だけが在り、それを使う workflow が無いので、role は引き受けられない。
 
 | 実施者 | 担当 |
 | --- | --- |
@@ -133,6 +133,51 @@ apply か verify が落ちて Topic が残ったときは、所有者が break-g
 
 承認者を持つ env の経路（apply の承認、`approve` の行の再確認、`actions: read` の `GITHUB_TOKEN` での承認の読み取り）は、その env の workflow を足した後の最初の起動で、`approve` の行を持つ移行のファイルで確かめる。prd より前に stg で確かめる（ADR-0606 の検証方法）。
 
+### 3.5 手元の経路（break-glass の role）
+
+ADR-0606 決定19 の契機に当たる作業だけを、所有者が手元から行う。契機は、CI の用途の role の要求が SCP で拒まれる作業（`scp-denied`）、そのアカウントのどの CI の role も引き受けられない間の作業（`ci-unreachable`）、dev の採用の試験（`adoption-test`、dev だけ）の3つである。エージェントはこの入口を起動しない（決定20）。
+
+- 入口は `make ops-migrate-local-plan`・`ops-migrate-local-apply`・`ops-migrate-local-verify` で、ホストで起動する。どれも、break-glass の IAM user の profile（`PROFILE`）で、その env のアカウントの `role/break-glass/tabp-break-glass` を `sts assume-role` で引き受け（session の名前は実行 ID）、資格情報を `tmp/ops-local/<実行 ID>/` の 0600 のファイルへ書いてから、`scripts/ops-migrate` を `-local` で起動する。資格情報は段と試行ごとに取り直す
+- 標準入力が端末でなければ、plan も apply も書かない。apply は、契機と根拠と各行の argv を表示し、manifest の digest の先頭12桁と project の名前の打ち込みを求める。`approve` の行の直前にも、その行の argv と digest を表示して打ち込みを求める
+- break-glass の role の引き受けは通知される（ADR-0301 決定19）。起動の前に、通知が届く時刻を決めておく
+- 値: `ENV`・`ACCOUNT`（その env のアカウントの ID）・`EXECUTION_ID`（英小文字・数字・ハイフン）・`LEDGER_BUCKET` と `LEDGER_KEY_ARN`（3.2 の secret と同じ値）・`REGION`・`REGIONS`（照合で CloudTrail を引くリージョン）・`REPO`・`MIGRATION`・`TRIGGER`・`TRIGGER_BASIS`（契機の根拠: SCP の拒否の CloudTrail の event ID か、CI の role を引き受けられないことの記録か、採用の試験の使い捨ての資源を作った記録）
+
+1. plan する。出力の `manifest_key`・`digest`・`version_id` を控える
+
+   ```sh
+   make ops-migrate-local-plan PROFILE=<break-glass の user の profile> ENV=<env> ACCOUNT=<ID> EXECUTION_ID=<実行 ID> LEDGER_BUCKET=<Bucket> REGION=<region> REGIONS=<region,...> REPO=<owner>/<repo> MIGRATION=ops/<移行のファイル> TRIGGER=<契機> TRIGGER_BASIS='<根拠>'
+   ```
+
+2. apply する。打ち込みの前に、表示された契機の根拠を確かめる
+
+   ```sh
+   make ops-migrate-local-apply PROFILE=<…> ENV=<env> ACCOUNT=<ID> EXECUTION_ID=<実行 ID> LEDGER_BUCKET=<Bucket> REGION=<region> REPO=<owner>/<repo> MANIFEST_KEY=<…> DIGEST=<…> VERSION_ID=<…>
+   ```
+
+3. apply の終わりから15分以上たってから、照合する
+
+   ```sh
+   make ops-migrate-local-verify PROFILE=<…> ENV=<env> ACCOUNT=<ID> EXECUTION_ID=<実行 ID> LEDGER_BUCKET=<Bucket> REGION=<region> MANIFEST_KEY=<…> LEDGER_KEY_ARN=<鍵の ARN>
+   ```
+
+### 3.6 採用の試験（dev、手元の経路）
+
+ADR-0606 の「検証方法」の採用の試験を、dev で手元の経路の `adoption-test` の契機で行う。確かめるのは、受理の直後に止めた実行の再開が二重に送らないこと、未確定の行を特定できること、照合が機構を通らない要求を挙げることの3つである。
+
+1. 所有者が、break-glass の role で、Terraform の名前と重ならない使い捨ての SNS の Topic を2つ dev に作る
+2. 移行のファイル（その2つの Topic の `sns delete-topic` の2行。ARN の書き方は 3.4 の例と同じく `${account_id}` を使う）と、`ops/control.json` のルール（2つの Topic の `sns delete-topic` を `phase` `apply`・`env` `dev`・`expires` に試験の窓で許す `allow` と、同じ Topic の `sns get-topic-attributes` を `phase` `apply` で許すルール）を足す変更を merge する。手元の経路の主体は break-glass の role なので、dev の ops-apply の role の権限（`ops_topic_deletions`）は足さない
+3. 3.5 の 1 を `TRIGGER=adoption-test` で起動する。`TRIGGER_BASIS` に、Topic を作った時刻と ARN を書く
+4. 3.5 の 2 に `STOP_AFTER_ACCEPT=1` を足して起動する。1行目の削除が受理された直後に、結果を記録せずに止まり、終了コード 3 で終わる。資格情報のファイルの path が出る
+5. その資格情報の窓（失効まで1時間）の中で、機構を通らない読み取りを1つ送る
+
+   ```sh
+   make ops-migrate-local-outside-request CREDENTIALS=<4 で出た path> REGION=<region>
+   ```
+
+6. 4 の資格情報の失効を待ち（1時間）、`STOP_AFTER_ACCEPT` を付けずに 3.5 の 2 を起動する。1行目を送らずに事後の読み取りで解決し、2行目だけを送ることを、出力と記録（試行2の `line-1/resolution.json` と `line-2/result.json`、試行1の `end.json` が無いこと）で確かめる
+7. 15分以上待って 3.5 の 3 を起動する。照合は所見を伴って失敗で終わる。所見が、5 の読み取りの event の「承認行の無い要求」と、止めた行の扱い（要求 ID の欠けか、解決）だけであることを event ID ごとに照らす
+8. 4 の資格情報のファイルを消し、2 のルールと移行のファイルを外す変更を merge する
+
 ## 4. トラブルシューティング
 
 | 症状 | 対処 |
@@ -144,3 +189,6 @@ apply か verify が落ちて Topic が残ったときは、所有者が break-g
 | apply が「apply の run の再実行は受けません」で止まる | re-run した。同じ入力で新しく dispatch する |
 | verify が照合待ちで落ちる | CloudTrail の配信を待っている。時間をおいて、同じ入力で起動し直す |
 | apply か verify が `OPS_LEDGER_*` か `AWS_ACCOUNT_ID` の空で落ちる | 3.2 をやり直す |
+| 手元の apply か verify が、前の段と同じ access key で止まる | 資格情報を使い回した。入口を起動し直して、新しい資格情報で行う |
+| 手元の plan か apply が、標準入力が端末でないことで止まる | パイプやリダイレクトを外し、端末から起動する |
+| 手元の apply が `-stop-after-accept` を受けない | 採用の試験の契機（dev の `adoption-test`）の manifest でない。ほかの契機では使えない |
