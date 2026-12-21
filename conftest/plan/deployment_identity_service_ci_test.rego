@@ -7,21 +7,39 @@ state := "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an"
 
 plan_bucket := "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an"
 
+apply_bucket := "arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an"
+
+contract := "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract"
+
 push_boundary := "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry"
 
-policy(k, statements) := fixture.doc("aws_iam_role_policy", sprintf("module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[%q]", [k]), "policy", {"Statement": statements})
+lock := sprintf("%s/service/terraform.tfstate.tflock", [state])
+
+named(d, name) := json.patch(d, [{"op": "add", "path": "/change/after/name", "value": name}])
+
+policy_named(k, name, statements) := named(fixture.doc("aws_iam_role_policy", sprintf("module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[%q]", [k]), "policy", {"Statement": statements}), name)
+
+policy(k, statements) := policy_named(k, sprintf("tabp-dev-ci-service-%s", [k]), statements)
 
 plan_statements := [
 	{"Sid": "ListServiceState", "Effect": "Allow", "Action": "s3:ListBucket", "Resource": state},
 	{"Sid": "ReadServiceState", "Effect": "Allow", "Action": "s3:GetObject", "Resource": [sprintf("%s/service/terraform.tfstate", [state])]},
 	{"Sid": "WriteServicePlanOutput", "Effect": "Allow", "Action": "s3:PutObject", "Resource": [sprintf("%s/branch/*", [plan_bucket]), sprintf("%s/pr/*", [plan_bucket])]},
-	{"Sid": "ReadServiceContractParameter", "Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract"},
+	{"Sid": "ReadServiceContractParameter", "Effect": "Allow", "Action": "ssm:GetParameter", "Resource": contract},
 	{"Sid": "GetServicePushRoles", "Effect": "Allow", "Action": "iam:GetRole", "Resource": "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*"},
+]
+
+backend_statements := [
+	{"Sid": "ListServiceState", "Effect": "Allow", "Action": "s3:ListBucket", "Resource": state},
+	{"Sid": "WriteServiceState", "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": [sprintf("%s/service/terraform.tfstate", [state]), lock]},
+	{"Sid": "DeleteServiceLock", "Effect": "Allow", "Action": "s3:DeleteObject", "Resource": [lock]},
+	{"Sid": "WriteServiceApplyOutput", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/apply/*", [apply_bucket])},
+	{"Sid": "ReadServiceContractParameter", "Effect": "Allow", "Action": "ssm:GetParameter", "Resource": contract},
 ]
 
 unlock_statements := [
 	{"Sid": "ListServiceLock", "Effect": "Allow", "Action": "s3:ListBucket", "Resource": state, "Condition": {"StringEquals": {"s3:prefix": ["service/terraform.tfstate.tflock"]}}},
-	{"Sid": "UnlockServiceState", "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:GetObject"], "Resource": [sprintf("%s/service/terraform.tfstate.tflock", [state])]},
+	{"Sid": "UnlockServiceState", "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:GetObject"], "Resource": [lock]},
 ]
 
 manage_push := {"Sid": "ManageServicePushRoles", "Effect": "Allow", "Action": ["iam:CreateRole", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy"], "Resource": "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*", "Condition": {"StringEquals": {"iam:PermissionsBoundary": push_boundary}}}
@@ -29,39 +47,86 @@ manage_push := {"Sid": "ManageServicePushRoles", "Effect": "Allow", "Action": ["
 role(k, after, unknown) := {
 	"address": sprintf("module.deployment_identity.module.github_oidc.aws_iam_role.service[%q]", [k]),
 	"type": "aws_iam_role",
-	"change": {"actions": ["create"], "after": after, "after_unknown": unknown},
+	"change": {"actions": ["create"], "after": object.union({"name": sprintf("tabp-dev-ci-service-%s", [k])}, after), "after_unknown": unknown},
 }
 
 known_role(k) := role(k, {"permissions_boundary": sprintf("arn:aws:iam::111111111111:policy/tabp-dev-ci-service-%s-boundary", [k])}, {})
 
-valid := [policy("plan", plan_statements), policy("unlock", unlock_statements), policy("resource", [manage_push])]
+own_deny := {"Effect": "Deny", "Action": "*", "Resource": [
+	"arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an*",
+	"arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an*",
+	"arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an*",
+	"arn:aws:kms:ap-northeast-1:111111111111:key/1111aaaa-12ab-34cd-56ef-1234567890ab",
+	"arn:aws:kms:ap-northeast-1:111111111111:key/2222bbbb-12ab-34cd-56ef-1234567890ab",
+	"arn:aws:iam::111111111111:role/tabp-dev-ci-*",
+	"arn:aws:iam::111111111111:policy/tabp-dev-ci-*",
+]}
+
+governance_deny := {"Effect": "Deny", "Action": ["organizations:*", "sts:AssumeRoot", "iam:DeleteRolePermissionsBoundary"], "Resource": "*"}
+
+boundary_named(k, name, statements) := named(fixture.doc("aws_iam_policy", sprintf("module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[%q]", [k]), "policy", {"Statement": statements}), name)
+
+boundary(k, statements) := boundary_named(k, sprintf("tabp-dev-ci-service-%s-boundary", [k]), statements)
+
+valid := array.concat(
+	[
+		policy("plan", plan_statements), policy("backend", backend_statements), policy("unlock", unlock_statements), policy("resource", [manage_push]),
+		boundary("plan", [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": state}, own_deny, governance_deny]),
+	],
+	[known_role(k) | some k in ["plan", "backend", "resource", "unlock"]],
+)
 
 test_pass_valid if {
-	count(p.deny) == 0 with input as fixture.plan(array.concat(valid, [known_role(k) | some k in ["plan", "backend", "resource", "unlock"]]))
+	count(p.deny) == 0 with input as fixture.plan(valid)
 }
 
 test_pass_nothing_without_provisioning if {
 	count(p.deny) == 0 with input as fixture.plan([])
 }
 
+# SCI-00
+test_violation_name_unresolved if {
+	every name in ["x", "tabp-dev-ci-plan", "tabp-dev-ci-service-plan-extra"] {
+		fixture.has("[PLAN-SCI-00]", p.deny) with input as fixture.plan([policy_named("plan", name, plan_statements)])
+	}
+	fixture.has("[PLAN-SCI-00]", p.deny) with input as fixture.plan([boundary_named("plan", "x", [own_deny, governance_deny])])
+	fixture.has("[PLAN-SCI-00]", p.deny) with input as fixture.plan([role("plan", {"name": "x", "permissions_boundary": "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-plan-boundary"}, {})])
+}
+
 # SCI-01
 test_violation_plan_role_other_write if {
-	every a in ["s3:DeleteObject", "s3:PutObjectAcl", "iam:CreateRole", "s3:*", "kms:Decrypt"] {
+	every a in ["s3:DeleteObject", "s3:PutObjectAcl", "s3:*", "kms:Decrypt"] {
 		bad := array.concat(plan_statements, [{"Effect": "Allow", "Action": a, "Resource": plan_bucket}])
 		fixture.has("[PLAN-SCI-01] p.json:", p.deny) with input as fixture.plan([policy("plan", bad)])
 	}
 }
 
-test_violation_plan_output_outside_bucket if {
-	every res in [sprintf("%s/*", [state]), sprintf("%s/branch/*", [state]), "*", plan_bucket, sprintf("%s/*", [plan_bucket]), "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"] {
+test_violation_plan_output_outside_contract if {
+	every res in [
+		sprintf("%s/*", [state]), sprintf("%s/branch/*", [state]), "*", plan_bucket, sprintf("%s/*", [plan_bucket]),
+		sprintf("%s/apply/*", [plan_bucket]), "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an/pr/*",
+		"arn:aws:s3:::tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an/pr/*",
+	] {
 		bad := [{"Effect": "Allow", "Action": "s3:PutObject", "Resource": res}]
 		fixture.has("[PLAN-SCI-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"plan\"] の s3:PutObject の Resource", p.deny) with input as fixture.plan([policy("plan", bad)])
 	}
 }
 
-test_violation_plan_output_not_resource if {
-	bad := [{"Effect": "Allow", "Action": "s3:PutObject", "NotResource": sprintf("%s/x", [state])}]
-	fixture.has("[PLAN-SCI-01]", p.deny) with input as fixture.plan([policy("plan", bad)])
+test_violation_plan_output_no_resource if {
+	fixture.has("[PLAN-SCI-01]", p.deny) with input as fixture.plan([policy("plan", [{"Effect": "Allow", "Action": "s3:PutObject"}])])
+}
+
+# SCI-08
+test_violation_not_action_or_not_resource if {
+	every s in [
+		{"Effect": "Allow", "NotAction": "s3:GetObject", "Resource": state},
+		{"Effect": "Allow", "Action": "s3:PutObject", "NotResource": sprintf("%s/x", [state])},
+		{"Effect": "Allow", "Resource": state},
+	] {
+		every k in ["plan", "backend", "resource", "unlock"] {
+			fixture.has("[PLAN-SCI-08]", p.deny) with input as fixture.plan([policy(k, [s])])
+		}
+	}
 }
 
 # SCI-02
@@ -73,10 +138,17 @@ test_violation_unlock_shapes if {
 		[object.remove(unlock_statements[0], ["Condition"]), unlock_statements[1]],
 		[object.union(unlock_statements[0], {"Condition": {"StringLike": {"s3:prefix": ["*"]}}}), unlock_statements[1]],
 		[object.union(unlock_statements[0], {"Resource": plan_bucket}), unlock_statements[1]],
+		[object.union(unlock_statements[0], {"Resource": "arn:aws:s3:::tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an"}), unlock_statements[1]],
 		[object.union(unlock_statements[0], {"Condition": {"StringEquals": {"s3:prefix": []}}}), unlock_statements[1]],
+		[unlock_statements[0], object.union(unlock_statements[1], {"Effect": "Deny"})],
 	] {
 		fixture.has("[PLAN-SCI-02]", p.deny) with input as fixture.plan([policy("unlock", bad)])
 	}
+}
+
+test_violation_unlock_keys_disagree if {
+	other := object.union(unlock_statements[1], {"Resource": [sprintf("%s/other/terraform.tfstate.tflock", [state])]})
+	fixture.has("[PLAN-SCI-02] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"unlock\"] に、同じ lock の key", p.deny) with input as fixture.plan([policy("unlock", [unlock_statements[0], other])])
 }
 
 test_violation_unlock_missing_or_doubled_shape if {
@@ -91,14 +163,20 @@ test_violation_role_write_without_boundary_condition if {
 }
 
 test_violation_role_write_other_boundary if {
-	every b in ["arn:aws:iam::111111111111:policy/tabp-dev-ci-service-resource-boundary", "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry-api", "arn:aws:iam::111111111111:policy/*", [push_boundary]] {
+	every b in [
+		"arn:aws:iam::111111111111:policy/tabp-dev-ci-service-resource-boundary",
+		"arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry-api",
+		"arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-image-registry",
+		"arn:aws:iam::111111111111:policy/*",
+		[push_boundary],
+	] {
 		bad := object.union(manage_push, {"Condition": {"StringEquals": {"iam:PermissionsBoundary": b}}})
 		fixture.has("[PLAN-SCI-03]", p.deny) with input as fixture.plan([policy("resource", [bad])])
 	}
 }
 
 test_violation_boundary_removal_or_policy_change if {
-	every a in ["iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:AttachRolePolicy", "iam:PassRole", "iam:*"] {
+	every a in ["iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:AttachRolePolicy", "iam:PassRole", "iam:TagRole", "iam:UntagRole", "iam:*"] {
 		bad := object.union(manage_push, {"Action": [a]})
 		fixture.has("[PLAN-SCI-03] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"resource\"] が", p.deny) with input as fixture.plan([policy("resource", [bad])])
 	}
@@ -115,26 +193,37 @@ test_violation_role_write_extra_condition if {
 	fixture.has("[PLAN-SCI-03]", p.deny) with input as fixture.plan([policy("resource", [bad])])
 }
 
+test_violation_role_write_wildcard_action if {
+	bad := object.union(manage_push, {"Action": ["iam:Update*"]})
+	fixture.has("[PLAN-SCI-03]", p.deny) with input as fixture.plan([policy("resource", [bad])])
+}
+
 # SCI-04
 test_violation_boundary_not_attached if {
-	every after in [{}, {"permissions_boundary": null}, {"permissions_boundary": "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-plan-boundary"}, {"permissions_boundary": push_boundary}] {
+	every after in [
+		{}, {"permissions_boundary": null},
+		{"permissions_boundary": "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-plan-boundary"},
+		{"permissions_boundary": "arn:aws:iam::111111111111:policy/tabp-prd-ci-service-unlock-boundary"},
+		{"permissions_boundary": push_boundary},
+	] {
 		fixture.has("[PLAN-SCI-04] p.json: module.deployment_identity.module.github_oidc.aws_iam_role.service[\"unlock\"]", p.deny) with input as fixture.plan([role("unlock", after, {})])
 	}
 }
 
+created_boundary(address) := {"address": address, "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {}, "after_unknown": {"arn": true}}}
+
 test_pass_unknown_boundary_created_together if {
-	b := {"address": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]", "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {}, "after_unknown": {"arn": true}}}
+	b := created_boundary("module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]")
 	count(p.deny) == 0 with input as fixture.plan([role("unlock", {}, {"permissions_boundary": true}), b])
 }
 
-test_violation_unknown_boundary_of_other_role if {
-	b := {"address": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]", "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {}, "after_unknown": {"arn": true}}}
-	fixture.has("[PLAN-SCI-04]", p.deny) with input as fixture.plan([role("unlock", {}, {"permissions_boundary": true}), b])
-}
-
-test_violation_role_write_wildcard_action if {
-	bad := object.union(manage_push, {"Action": ["iam:Update*"]})
-	fixture.has("[PLAN-SCI-03]", p.deny) with input as fixture.plan([policy("resource", [bad])])
+test_violation_unknown_boundary_of_other_role_or_instance if {
+	every a in [
+		"module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]",
+		"module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]",
+	] {
+		fixture.has("[PLAN-SCI-04]", p.deny) with input as fixture.plan([role("unlock", {}, {"permissions_boundary": true}), created_boundary(a)])
+	}
 }
 
 test_violation_unknown_boundary_not_created if {
@@ -143,26 +232,39 @@ test_violation_unknown_boundary_not_created if {
 }
 
 # SCI-05
-ram(arn) := {"address": "module.deployment_identity.aws_ram_resource_association.x", "type": "aws_ram_resource_association", "change": {"actions": ["create"], "after": {"resource_arn": arn}, "after_unknown": {}}}
+ram(after, unknown) := {"address": "module.deployment_identity.aws_ram_resource_association.x", "type": "aws_ram_resource_association", "change": {"actions": ["create"], "after": after, "after_unknown": unknown}}
+
+contract_parameter := {"address": "module.deployment_identity.module.github_oidc.aws_ssm_parameter.service_contract[0]", "type": "aws_ssm_parameter", "change": {"actions": ["create"], "after": {}, "after_unknown": {}}}
 
 test_violation_contract_parameter_shared if {
-	fixture.has("[PLAN-SCI-05]", p.deny) with input as fixture.plan([ram("arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract")])
+	fixture.has("[PLAN-SCI-05]", p.deny) with input as fixture.plan([ram({"resource_arn": contract}, {})])
 }
 
-test_pass_account_ids_shared if {
-	count(p.deny) == 0 with input as fixture.plan([ram("arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/organization-baseline/account-ids")])
+test_violation_unknown_share_beside_contract if {
+	fixture.has("[PLAN-SCI-05]", p.deny) with input as fixture.plan([ram({}, {"resource_arn": true}), contract_parameter])
+}
+
+test_pass_other_shares if {
+	count(p.deny) == 0 with input as fixture.plan([ram({"resource_arn": "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/organization-baseline/account-ids"}, {})])
+	count(p.deny) == 0 with input as fixture.plan([ram({}, {"resource_arn": true})])
 }
 
 # SCI-06
 test_violation_backend_role_other_action if {
 	every a in ["ecr:CreateRepository", "iam:GetRole", "s3:PutBucketPolicy", "kms:Decrypt"] {
-		fixture.has("[PLAN-SCI-06] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"backend\"]", p.deny) with input as fixture.plan([policy("backend", [{"Effect": "Allow", "Action": a, "Resource": "*"}])])
+		fixture.has("[PLAN-SCI-06] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"backend\"] の Allow", p.deny) with input as fixture.plan([policy("backend", [{"Effect": "Allow", "Action": a, "Resource": state}])])
 	}
 }
 
-test_pass_backend_role_actions if {
-	ok := [{"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "ssm:GetParameter"], "Resource": state}]
-	count(p.deny) == 0 with input as fixture.plan([policy("backend", ok)])
+test_violation_backend_role_other_resource if {
+	every res in [
+		"*", plan_bucket, sprintf("%s/branch/*", [plan_bucket]), sprintf("%s/*", [state]), sprintf("%s/*", [apply_bucket]),
+		"arn:aws:s3:::tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate",
+		"arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate",
+		"arn:aws:ssm:ap-northeast-1:111111111111:parameter/other/deployment-identity/service-contract",
+	] {
+		fixture.has("[PLAN-SCI-06] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"backend\"] の Resource", p.deny) with input as fixture.plan([policy("backend", [{"Effect": "Allow", "Action": "s3:DeleteObject", "Resource": res}])])
+	}
 }
 
 test_violation_resource_role_object_or_crypto if {
@@ -172,36 +274,22 @@ test_violation_resource_role_object_or_crypto if {
 }
 
 # SCI-07
-own_deny := {"Effect": "Deny", "Action": "*", "Resource": [
-	"arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an*",
-	"arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an*",
-	"arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an*",
-	"arn:aws:iam::111111111111:role/tabp-dev-ci-*",
-	"arn:aws:iam::111111111111:policy/tabp-dev-ci-*",
-]}
-
-governance_deny := {"Effect": "Deny", "Action": ["organizations:*", "sts:AssumeRoot", "iam:DeleteRolePermissionsBoundary"], "Resource": "*"}
-
-boundary(k, statements) := fixture.doc("aws_iam_policy", sprintf("module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[%q]", [k]), "policy", {"Statement": statements})
-
-test_pass_boundary_denies if {
-	count(p.deny) == 0 with input as fixture.plan([boundary("plan", [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": state}, own_deny, governance_deny])])
-}
-
-test_violation_boundary_missing_own_bucket_deny if {
-	every i in numbers.range(0, 4) {
+test_violation_boundary_missing_own_deny if {
+	every i in numbers.range(0, 6) {
 		res := [x | some j, x in own_deny.Resource; j != i]
 		fixture.has("[PLAN-SCI-07] p.json:", p.deny) with input as fixture.plan([boundary("plan", [object.union(own_deny, {"Resource": res}), governance_deny])])
 	}
 }
 
-test_violation_boundary_deny_points_at_service_buckets if {
-	svc := [replace(x, "tabp-dev-", "tabp-svc-dev-") | some x in own_deny.Resource]
-	fixture.has("[PLAN-SCI-07]", p.deny) with input as fixture.plan([boundary("plan", [object.union(own_deny, {"Resource": svc}), governance_deny])])
+test_violation_boundary_deny_points_elsewhere if {
+	every from_to in [["tabp-dev-", "tabp-svc-dev-"], ["tabp-dev-", "tabp-prd-"]] {
+		res := [replace(x, from_to[0], from_to[1]) | some x in own_deny.Resource]
+		fixture.has("[PLAN-SCI-07]", p.deny) with input as fixture.plan([boundary("plan", [object.union(own_deny, {"Resource": res}), governance_deny])])
+	}
 }
 
 test_violation_boundary_deny_conditioned_or_narrowed if {
-	every d in [object.union(own_deny, {"Condition": {"Bool": {"aws:ViaAWSService": "false"}}}), object.union(own_deny, {"Action": "s3:*"})] {
+	every d in [object.union(own_deny, {"Condition": {"Bool": {"aws:ViaAWSService": "false"}}}), object.union(own_deny, {"Action": "s3:*"}), object.union(own_deny, {"Effect": "Allow"})] {
 		fixture.has("[PLAN-SCI-07]", p.deny) with input as fixture.plan([boundary("plan", [d, governance_deny])])
 	}
 }

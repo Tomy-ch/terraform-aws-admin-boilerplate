@@ -218,7 +218,12 @@ service_eq(env) := {
 	"token.actions.githubusercontent.com:repository_owner_id": "123456",
 }
 
-service_role(k, condition) := fixture.doc("aws_iam_role", sprintf("module.deployment_identity.module.github_oidc.aws_iam_role.service[%q]", [k]), "assume_role_policy", {"Statement": [statement(condition)]})
+service_role(k, condition) := named_service_role(k, sprintf("tabp-dev-ci-service-%s", [k]), condition)
+
+named_service_role(k, name, condition) := json.patch(
+	fixture.doc("aws_iam_role", sprintf("module.deployment_identity.module.github_oidc.aws_iam_role.service[%q]", [k]), "assume_role_policy", {"Statement": [statement(condition)]}),
+	[{"op": "add", "path": "/change/after/name", "value": name}],
+)
 
 valid_service_roles := [service_role(k, {"StringEquals": service_eq(e)}) | some k, e in {"plan": "plan", "backend": "apply", "resource": "apply", "unlock": "unlock"}]
 
@@ -263,4 +268,16 @@ test_pass_service_roles_absent_without_provisioning if {
 test_pass_service_roles_undeclared_not_inspected if {
 	msgs := p.deny with input as with_service([service_role("plan", {"StringLike": service_eq("plan")})]) with data.policy_plan.deployment_identity.module_roles as {"always": [], "with_service": []}
 	count(msgs) == 0
+}
+
+test_violation_service_role_other_env if {
+	prd := named_service_role("backend", "tabp-prd-ci-service-backend", {"StringEquals": service_eq("apply")})
+	fixture.has(`[PLAN-TRUST-09] p.json: module.deployment_identity.module.github_oidc.aws_iam_role.service["backend"]`, p.deny) with input as with_service([prd])
+}
+
+test_violation_service_role_name_unresolved if {
+	every name in [null, "x", "tabp-dev-ci-plan"] {
+		r := named_service_role("plan", name, {"StringEquals": service_eq("plan")})
+		fixture.has("[PLAN-TRUST-09]", p.deny) with input as with_service([r])
+	}
 }

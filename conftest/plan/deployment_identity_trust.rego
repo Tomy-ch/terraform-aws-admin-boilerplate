@@ -118,17 +118,25 @@ deny contains msg if {
 	some r in trusts
 	lib.strip_index(r.document.address) in service_roles
 	not service_subject_matches(r)
-	msg := sprintf("[PLAN-TRUST-09] %s: %s の sub の environment が、役割 %s の <env>-service-%s ではありません", [r.document.path, r.document.address, service_key(r.document.address), object.get(service_environment, service_key(r.document.address), "?")])
+	msg := sprintf("[PLAN-TRUST-09] %s: %s の sub の environment が、role の name の env と役割 %s の <env>-service-%s ではありません", [r.document.path, r.document.address, service_key(r.document.address), object.get(service_environment, service_key(r.document.address), "?")])
 }
 
 service_subject_matches(r) if {
 	e := service_environment[service_key(r.document.address)]
+	env := service_env(r.document)
 	some s in lib.statements(r.body)
 	subs := lib.github_sub_values(lib.github_string_equals(s)[sprintf("%s:sub", [lib.github_issuer])])
 	count(subs) > 0
 	every sub in subs {
-		regex.match(sprintf(`:environment:[a-z0-9]+-service-%s$`, [e]), sub)
+		endswith(sub, sprintf(":environment:%s-service-%s", [env, e]))
 	}
+}
+
+# role の name（<project>-<env>-ci-service-<役割>）の env。決まらなければ09で落とす。
+service_env(d) := m[1] if {
+	name := object.get(object.get(d.change, "after", {}), "name", null)
+	is_string(name)
+	m := regex.find_all_string_submatch_n(`^[a-z0-9]+-([a-z0-9]+)-ci-service-[a-z]+$`, name, 1)[0]
 }
 
 # 本リポジトリの role とサービス基盤の role が、同じリポジトリを信頼しない（取り違えの検出。同 決定2）。同じ入力の中の
