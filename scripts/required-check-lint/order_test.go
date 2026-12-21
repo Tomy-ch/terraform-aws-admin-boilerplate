@@ -20,6 +20,7 @@ var orderWorkflow = strings.Join([]string{
 	"    permissions:",
 	"      contents: read",
 	"      actions: read",
+	"      pull-requests: read",
 	"    steps:",
 	"      - uses: actions/checkout@x",
 	"      - name: Source",

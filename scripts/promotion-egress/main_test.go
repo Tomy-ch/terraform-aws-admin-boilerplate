@@ -51,7 +51,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
 		var out bytes.Buffer
-		code := run([]string{"gate"}, getenvOf(gateVars(head, t.TempDir())), okWorld(env, "develop", tip), testRoot, r.withDecl(), realGit, &out)
+		code := run([]string{"gate"}, getenvOf(gateVars(head, t.TempDir())), okWorld(env, "develop", tip).withHead(head), testRoot, r.withDecl(), realGit, &out)
 		assert.Equal(t, 0, code, out.String())
 		assert.Equal(t, "promotion-egress: verdict accept", lastLine(out.String()))
 	})
@@ -62,7 +62,7 @@ func Test_run(t *testing.T) {
 		w := okWorld(env, "develop", tip)
 		w.jobs["apply-dev-workload"] = "failure"
 		var out bytes.Buffer
-		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateVars(head, t.TempDir())), w, testRoot, r.withDecl(), realGit, &out))
+		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateVars(head, t.TempDir())), w.withHead(head), testRoot, r.withDecl(), realGit, &out))
 		assert.Equal(t, "promotion-egress: verdict reject", lastLine(out.String()))
 	})
 
@@ -72,7 +72,7 @@ func Test_run(t *testing.T) {
 		w := okWorld(env, "develop", tip)
 		w.runs = append(w.runs, runRow{id: 501, attempt: 1, status: "completed", sha: tip})
 		var out bytes.Buffer
-		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateVars(head, t.TempDir())), w, testRoot, r.withDecl(), realGit, &out))
+		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateVars(head, t.TempDir())), w.withHead(head), testRoot, r.withDecl(), realGit, &out))
 		assert.Equal(t, "promotion-egress: verdict error", lastLine(out.String()))
 	})
 
@@ -96,6 +96,31 @@ func Test_run(t *testing.T) {
 		})
 	}
 
+	t.Run("同じ宛先の open な Pull Request が0件なら、対象が無いので 1 で、数 0 を記録する", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1(env), s1(env))
+		w := okWorld(env, "develop", tip)
+		w.pulls = []map[string]any{}
+		work := t.TempDir()
+		var out bytes.Buffer
+		require.Equal(t, 1, run([]string{"gate"}, getenvOf(gateVars(head, work)), w, testRoot, r.withDecl(), realGit, &out), out.String())
+		assert.Contains(t, readFile(t, filepath.Join(work, "summary")), "promotion-egress: open_pulls 0\n")
+		assert.Contains(t, readFile(t, filepath.Join(work, "out")), "open_pulls=0\n")
+	})
+
+	t.Run("PR_NUMBER の番号で一覧の対象を探す", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1(env), s1(env))
+		for pr, want := range map[int]int{34: 0, testPR: 1} {
+			w := okWorld(env, "develop", tip)
+			w.pulls = []map[string]any{openPull(34, head, "develop", false)}
+			m := gateVars(head, t.TempDir())
+			m["PR_NUMBER"] = strconv.Itoa(pr)
+			var out bytes.Buffer
+			assert.Equal(t, want, run([]string{"gate"}, getenvOf(m), w, testRoot, r.withDecl(), realGit, &out), "PR_NUMBER=%d: %s", pr, out.String())
+		}
+	})
+
 	t.Run("記録: output の鍵と summary の機械の行。token を書かない", func(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), s1(env))
@@ -103,10 +128,11 @@ func Test_run(t *testing.T) {
 		w.jobs["apply-dev-workload"] = "failure"
 		work := t.TempDir()
 		var out bytes.Buffer
-		require.Equal(t, 0, run([]string{"gate"}, getenvOf(gateVars(head, work)), w, testRoot, r.withDecl(), realGit, &out))
-		assert.Equal(t, "base_tip="+tip+"\napply_run_id=500\napply_run_attempt=1\nbase_wired=true\nidentity=success\nidentity_rule=A\nworkload=not-success\nworkload_rule=A+B\n", readFile(t, filepath.Join(work, "out")))
+		require.Equal(t, 0, run([]string{"gate"}, getenvOf(gateVars(head, work)), w.withHead(head), testRoot, r.withDecl(), realGit, &out))
+		assert.Equal(t, "base_tip="+tip+"\napply_run_id=500\napply_run_attempt=1\nbase_wired=true\nidentity=success\nidentity_rule=A\nworkload=not-success\nworkload_rule=A+B\nopen_pulls=1\n", readFile(t, filepath.Join(work, "out")))
 		summary := readFile(t, filepath.Join(work, "summary"))
 		assert.Contains(t, summary, "promotion-egress: base_wired true\n")
+		assert.Contains(t, summary, "promotion-egress: open_pulls 1\n")
 		assert.Contains(t, summary, "promotion-egress: env/dev/identity success A ok\n")
 		assert.Contains(t, summary, "promotion-egress: env/dev not-success A+B ok\n")
 		for _, s := range []string{out.String(), summary, readFile(t, filepath.Join(work, "out"))} {
@@ -120,7 +146,7 @@ func Test_verdict(t *testing.T) {
 
 	assert.Equal(t, "accept", verdict(nil))
 	assert.Equal(t, "reject", verdict(xerrors.Wrap(errAllowA, "x")))
-	assert.Equal(t, "reject", verdict(xerrors.Wrap(errPRMismatch, "x")))
+	assert.Equal(t, "reject", verdict(xerrors.Wrap(errNotSole, "x")))
 	assert.Equal(t, "error", verdict(xerrors.Wrap(errUsage, "x")))
 	assert.Equal(t, "error", verdict(xerrors.Join(errAllowA, ghactions.ErrAPI)))
 }
@@ -135,9 +161,11 @@ func Test_dispatch(t *testing.T) {
 	t.Run("subcommand が無い・知らないなら入力の誤り", func(t *testing.T) {
 		t.Parallel()
 		m, dir := base(t)
-		for _, args := range [][]string{nil, {"merge"}} {
-			err := dispatch(args, getenvOf(m), okWorld(env, "develop", tipSHA), testRoot, dir, realGit, &bytes.Buffer{})
-			require.ErrorIs(t, err, errUsage)
+		for _, args := range [][]string{nil, {"merge"}, {"check", "--pr", "21", "--head", tipSHA}} {
+			w := okWorld(env, "develop", tipSHA)
+			err := dispatch(args, getenvOf(m), w, testRoot, dir, realGit, &bytes.Buffer{})
+			require.ErrorIs(t, err, errUsage, "%v", args)
+			assert.Empty(t, w.calls, "%v", args)
 		}
 	})
 
@@ -153,7 +181,7 @@ func Test_dispatch(t *testing.T) {
 		r, tip, head := promotion(t, s1(env), s1(env))
 		m := gateVars(head, t.TempDir())
 		delete(m, "RUNNER_TEMP")
-		err := dispatch([]string{"gate"}, getenvOf(m), okWorld(env, "develop", tip), testRoot, r.withDecl(), realGit, &bytes.Buffer{})
+		err := dispatch([]string{"gate"}, getenvOf(m), okWorld(env, "develop", tip).withHead(head), testRoot, r.withDecl(), realGit, &bytes.Buffer{})
 		require.NoError(t, err)
 	})
 }
@@ -236,129 +264,9 @@ func Test_runGate(t *testing.T) {
 		m := gateVars(head, t.TempDir())
 		m["GITHUB_STEP_SUMMARY"] = filepath.Join(t.TempDir(), "missing", "summary")
 		var out bytes.Buffer
-		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(m), okWorld(env, "develop", tip), testRoot, r.withDecl(), realGit, &out))
+		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(m), okWorld(env, "develop", tip).withHead(head), testRoot, r.withDecl(), realGit, &out))
 		assert.Contains(t, out.String(), "出力先に書けません")
 	})
-}
-
-func Test_runCheck(t *testing.T) {
-	t.Parallel()
-
-	checkEnv := map[string]string{"GH_TOKEN": "t", "GITHUB_REPOSITORY": testRepo, "RUNNER_TEMP": os.TempDir()}
-
-	t.Run("open な Pull Request の head で、受付と同じ判定をやり直す", func(t *testing.T) {
-		t.Parallel()
-		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
-		w := okWorld(env, "develop", tip)
-		w.pull["head"] = map[string]any{"sha": head}
-		var out bytes.Buffer
-		code := run([]string{"check", "--pr", strconv.Itoa(testPR), "--head", head}, getenvOf(checkEnv), w, testRoot, r.withDecl(), realGit, &out)
-		assert.Equal(t, 0, code, out.String())
-		assert.Contains(t, out.String(), "promotion-egress: env/dev success A ok\n")
-	})
-
-	t.Run("Pull Request を判定の前と受け付ける前の2回読む", func(t *testing.T) {
-		t.Parallel()
-		r, tip, head := promotion(t, s1(env), s1(env))
-		w := okWorld(env, "develop", tip)
-		w.pull["head"] = map[string]any{"sha": head}
-		var out bytes.Buffer
-		require.Equal(t, 0, run([]string{"check", "--pr", strconv.Itoa(testPR), "--head", head}, getenvOf(checkEnv), w, testRoot, r.withDecl(), realGit, &out))
-		assert.Equal(t, 2, w.pullReads)
-		lastTip, lastPull := -1, -1
-		for i, c := range w.calls {
-			switch {
-			case strings.HasSuffix(c, "/git/ref/heads/develop"):
-				lastTip = i
-			case strings.HasSuffix(c, "/pulls/"+strconv.Itoa(testPR)):
-				lastPull = i
-			}
-		}
-		assert.Equal(t, len(w.calls)-1, lastPull, "Pull Request の読み直しが最後の読み取り")
-		assert.Less(t, lastTip, lastPull, "先頭の読み直しの後に Pull Request を読み直す")
-	})
-
-	for name, after := range map[string]func(head string) map[string]any{
-		"state が closed になった": func(head string) map[string]any {
-			return map[string]any{"state": "closed", "head": map[string]any{"sha": head}, "base": map[string]any{"ref": "develop"}}
-		},
-		"head が進んだ": func(string) map[string]any {
-			return map[string]any{"state": "open", "head": map[string]any{"sha": otherTip}, "base": map[string]any{"ref": "develop"}}
-		},
-		"base が変わった": func(head string) map[string]any {
-			return map[string]any{"state": "open", "head": map[string]any{"sha": head}, "base": map[string]any{"ref": "production"}}
-		},
-	} {
-		t.Run("判定の間に Pull Request の"+name+"なら、受け付ける判定でも pr mismatch で拒む", func(t *testing.T) {
-			t.Parallel()
-			r, tip, head := promotion(t, s1(env), s1(env))
-			w := okWorld(env, "develop", tip)
-			w.pull["head"] = map[string]any{"sha": head}
-			w.pullAfter = after(head)
-			var out bytes.Buffer
-			assert.Equal(t, 1, run([]string{"check", "--pr", strconv.Itoa(testPR), "--head", head}, getenvOf(checkEnv), w, testRoot, r.withDecl(), realGit, &out))
-			assert.Contains(t, out.String(), "promotion-egress: pr mismatch\n")
-		})
-	}
-
-	t.Run("受け付ける前の読み直しで Pull Request を読めなければ読めない誤り", func(t *testing.T) {
-		t.Parallel()
-		r, tip, head := promotion(t, s1(env), s1(env))
-		w := okWorld(env, "develop", tip)
-		w.pull["head"] = map[string]any{"sha": head}
-		w.pullAfter = map[string]any{"state": "open"}
-		var out bytes.Buffer
-		assert.Equal(t, 2, run([]string{"check", "--pr", strconv.Itoa(testPR), "--head", head}, getenvOf(checkEnv), w, testRoot, r.withDecl(), realGit, &out))
-	})
-
-	t.Run("今の先頭の不成功では、受付で通った候補も拒む", func(t *testing.T) {
-		t.Parallel()
-		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
-		w := okWorld(env, "develop", tip)
-		w.pull["head"] = map[string]any{"sha": head}
-		w.jobs["apply-dev-workload"] = "failure"
-		var out bytes.Buffer
-		assert.Equal(t, 1, run([]string{"check", "--pr", strconv.Itoa(testPR), "--head", head}, getenvOf(checkEnv), w, testRoot, r.withDecl(), realGit, &out))
-	})
-
-	for name, pull := range map[string]map[string]any{
-		"閉じた Pull Request": {"state": "closed", "head": map[string]any{"sha": tipSHA}, "base": map[string]any{"ref": "develop"}},
-		"head が違う":         {"state": "open", "head": map[string]any{"sha": otherTip}, "base": map[string]any{"ref": "develop"}},
-		"宛先が env を持つデプロイブランチでない": {"state": "open", "head": map[string]any{"sha": tipSHA}, "base": map[string]any{"ref": "release/v1.0.0"}},
-	} {
-		t.Run(name+"なら pr mismatch で拒み、先頭を読まない", func(t *testing.T) {
-			t.Parallel()
-			w := okWorld(env, "develop", tipSHA)
-			w.pull = pull
-			var out bytes.Buffer
-			assert.Equal(t, 1, run([]string{"check", "--pr", strconv.Itoa(testPR), "--head", tipSHA}, getenvOf(checkEnv), w, testRoot, newRepo(t).withDecl(), realGit, &out))
-			assert.Contains(t, out.String(), "promotion-egress: pr mismatch\n")
-			assert.Zero(t, w.tipReads)
-		})
-	}
-
-	t.Run("Pull Request の欄を読めなければ読めない誤り", func(t *testing.T) {
-		t.Parallel()
-		w := okWorld(env, "develop", tipSHA)
-		w.pull = map[string]any{"state": "open"}
-		var out bytes.Buffer
-		assert.Equal(t, 2, run([]string{"check", "--pr", strconv.Itoa(testPR), "--head", tipSHA}, getenvOf(checkEnv), w, testRoot, newRepo(t).withDecl(), realGit, &out))
-	})
-
-	for name, args := range map[string][]string{
-		"--pr が無い":   {"check", "--head", tipSHA},
-		"--head が短い": {"check", "--pr", "1", "--head", "abc"},
-		"余分な引数":      {"check", "--pr", "1", "--head", tipSHA, "x"},
-		"知らない flag":  {"check", "--pr", "1", "--head", tipSHA, "--force"},
-	} {
-		t.Run(name+"なら入力の誤り", func(t *testing.T) {
-			t.Parallel()
-			w := okWorld(env, "develop", tipSHA)
-			var out bytes.Buffer
-			assert.Equal(t, 2, run(args, getenvOf(checkEnv), w, testRoot, newRepo(t).withDecl(), realGit, &out))
-			assert.Empty(t, w.calls)
-		})
-	}
 }
 
 func Test_report(t *testing.T) {
@@ -380,6 +288,13 @@ func Test_report(t *testing.T) {
 			"promotion-egress: env/dev not-success success-required reject\n"+
 			"ℹ️ env/dev: 証拠 not-success・条件 success-required・照らした job 2・要る宛先 3\n"+
 			"❌ env/dev: r1\n", got)
+	})
+
+	t.Run("open な Pull Request を読み切れば、その数の行を出す", func(t *testing.T) {
+		t.Parallel()
+		got := report(testPR, otherTip, outcome{tip: tipSHA, treesRead: true, wired: true, openPulls: 2, pullsRead: true})
+		assert.Contains(t, got, "promotion-egress: base_wired true\npromotion-egress: open_pulls 2\n")
+		assert.NotContains(t, report(testPR, otherTip, outcome{tip: tipSHA, treesRead: true}), "open_pulls", "読んでいなければ出さない")
 	})
 
 	t.Run("判定を打ち切って照らさなかった root は unjudged", func(t *testing.T) {
@@ -405,7 +320,9 @@ func Test_outputs(t *testing.T) {
 	o := outcome{tip: tipSHA, ev: evOf(stateRunning, stateSuccess), wired: true, roots: []rootVerdict{
 		{kind: cientry.RootIdentity, state: stateRunning, rule: ruleAB}, {kind: cientry.RootWorkload, state: stateSuccess, rule: ruleA},
 	}}
-	assert.Equal(t, "base_tip="+tipSHA+"\napply_run_id=500\napply_run_attempt=1\nbase_wired=true\nidentity=running\nidentity_rule=A+B\nworkload=success\nworkload_rule=A\n", outputs(o))
+	assert.Equal(t, "base_tip="+tipSHA+"\napply_run_id=500\napply_run_attempt=1\nbase_wired=true\nidentity=running\nidentity_rule=A+B\nworkload=success\nworkload_rule=A\n", outputs(o), "open な Pull Request を読まなければ open_pulls を書かない")
+	o.openPulls, o.pullsRead = 2, true
+	assert.Contains(t, outputs(o), "workload_rule=A\nopen_pulls=2\n")
 }
 
 func Test_appendFile(t *testing.T) {
@@ -427,25 +344,5 @@ func Test_appendFile(t *testing.T) {
 	t.Run("開けなければ errWrite", func(t *testing.T) {
 		t.Parallel()
 		require.ErrorIs(t, appendFile(filepath.Join(t.TempDir(), "missing", "f"), "x"), errWrite)
-	})
-}
-
-func Test_readPull(t *testing.T) {
-	t.Parallel()
-
-	t.Run("state・head・base を返す", func(t *testing.T) {
-		t.Parallel()
-		w := okWorld(env, "develop", tipSHA)
-		got, err := readPull(w.api(), testPR)
-		require.NoError(t, err)
-		assert.Equal(t, pull{state: "open", head: tipSHA, base: "develop"}, got)
-	})
-
-	t.Run("head が完全な SHA でなければ読めない誤り", func(t *testing.T) {
-		t.Parallel()
-		w := okWorld(env, "develop", tipSHA)
-		w.pull["head"] = map[string]any{"sha": "abc"}
-		_, err := readPull(w.api(), testPR)
-		require.ErrorIs(t, err, ghactions.ErrAPI)
 	})
 }
