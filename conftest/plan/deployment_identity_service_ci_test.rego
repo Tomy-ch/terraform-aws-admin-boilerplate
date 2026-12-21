@@ -264,6 +264,9 @@ test_violation_backend_role_other_resource if {
 		["s3:GetObject", "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate"],
 		["s3:PutObject", sprintf("%s/service/notes", [state])],
 		["s3:DeleteObject", sprintf("%s/service/notes.tflock", [state])],
+		["s3:DeleteObject", sprintf("%s/service/terraform.tfstate", [state])],
+		["s3:GetObject", sprintf("%s/service//terraform.tfstate", [state])],
+		["s3:DeleteObject", sprintf("%s/service//terraform.tfstate.tflock", [state])],
 		["ssm:GetParameter", "arn:aws:ssm:ap-northeast-1:111111111111:parameter/other/deployment-identity/service-contract"],
 	] {
 		bad := array.concat(backend_statements, [{"Effect": "Allow", "Action": ar[0], "Resource": ar[1]}])
@@ -272,7 +275,7 @@ test_violation_backend_role_other_resource if {
 }
 
 test_violation_resource_role_object_or_crypto if {
-	every a in ["s3:GetObject", "s3:PutObject", "s3:*", "s3:Get*", "kms:Decrypt", "kms:Decr?pt", "kms:GenerateDataKey", "kms:ReEncrypt*", "kms:*", "s3:ReplicateObject", "s3:ReplicateObj?ct", "s3:Replicate*"] {
+	every a in ["s3:GetObject", "s3:PutObject", "s3:*", "s3:Get*", "kms:Decrypt", "kms:Decr?pt", "kms:GenerateDataKey", "kms:ReEncrypt*", "kms:*", "s3:ReplicateObject", "s3:ReplicateObj?ct", "s3:Replicate*", "s3:GetObj?ctVersionAcl", "s3:ListBucket", "kms:Sign", "kms:CreateGrant", "kms:Describe*", "*", "s?:GetObject", "*:Decrypt"] {
 		fixture.has("[PLAN-SCI-06] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"resource\"]", p.deny) with input as fixture.plan([policy("resource", [{"Effect": "Allow", "Action": a, "Resource": "*"}])])
 	}
 }
@@ -418,4 +421,21 @@ test_pass_policy_and_boundary_of_other_role_or_file if {
 	bad_boundary := boundary("plan", [object.union(own_deny, {"Resource": moved}), governance_deny])
 	count([m | some m in p.deny; startswith(m, "[PLAN-SCI-10]")]) == 0 with input as fixture.plan([policy("unlock", unlock_statements), bad_boundary])
 	count([m | some m in p.deny; startswith(m, "[PLAN-SCI-10]")]) == 0 with input as two_files([policy("unlock", unlock_statements)], [boundary("unlock", [object.union(own_deny, {"Resource": moved}), governance_deny])])
+}
+
+test_pass_resource_role_kms_actions if {
+	ok := {"Effect": "Allow", "Action": ["kms:CreateKey", "kms:TagResource", "kms:CreateAlias", "kms:EnableKeyRotation", "kms:PutKeyPolicy", "kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:ListAliases"], "Resource": "*"}
+	count(p.deny) == 0 with input as fixture.plan([policy("resource", [ok])])
+}
+
+test_violation_policy_and_boundary_regions_differ if {
+	moved := [replace(x, "ap-northeast-1", "us-east-1") | some x in own_deny.Resource]
+	msgs := p.deny with input as fixture.plan([policy("unlock", unlock_statements), boundary("unlock", [object.union(own_deny, {"Resource": moved}), governance_deny])])
+	fixture.has(`[PLAN-SCI-10] p.json: module.deployment_identity.module.github_oidc.aws_iam_role_policy.service["unlock"]`, msgs)
+}
+
+test_pass_policy_and_boundary_of_other_module if {
+	moved := [replace(x, "111111111111", "222222222222") | some x in own_deny.Resource]
+	other := json.patch(boundary("unlock", [object.union(own_deny, {"Resource": moved}), governance_deny]), [{"op": "replace", "path": "/address", "value": "module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]"}])
+	count([m | some m in p.deny; startswith(m, "[PLAN-SCI-10]")]) == 0 with input as fixture.plan([policy("unlock", unlock_statements), other])
 }

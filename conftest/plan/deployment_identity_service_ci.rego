@@ -313,10 +313,13 @@ backend_pair(p, "s3:listbucket", x) if regex.match(sprintf(`%s$`, [svc_bucket(p,
 
 backend_pair(p, a, x) if {
 	a in {"s3:getobject", "s3:putobject"}
-	regex.match(sprintf(`%s/[^*?]+\.tfstate(\.tflock)?$`, [svc_bucket(p, "tfstate")]), x)
+	regex.match(sprintf(`%s/%s(\.tflock)?$`, [svc_bucket(p, "tfstate"), state_key_pattern]), x)
 }
 
-backend_pair(p, "s3:deleteobject", x) if regex.match(sprintf(`%s/[^*?]+\.tfstate\.tflock$`, [svc_bucket(p, "tfstate")]), x)
+backend_pair(p, "s3:deleteobject", x) if regex.match(sprintf(`%s/%s\.tflock$`, [svc_bucket(p, "tfstate"), state_key_pattern]), x)
+
+# 払い出しの契約の state の key の形（deployment-identity の variables.tf の service.state_keys の validation と同じ）。
+state_key_pattern := `([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.tfstate`
 
 backend_pair(p, "s3:putobject", x) if regex.match(sprintf(`%s/apply/\*$`, [svc_bucket(p, "tfapply")]), x)
 
@@ -347,23 +350,24 @@ deny contains msg if {
 	some s in allows(p.r)
 	some a in actions(s)
 	resource_forbidden(a)
-	msg := sprintf("[PLAN-SCI-06] %s: %s の Allow に、object の読み書きか暗号の操作 %s があります。資源の role は払い出しの state と出力を扱いません", [p.r.document.path, p.r.document.address, a])
+	msg := sprintf("[PLAN-SCI-06] %s: %s の Allow に、決めた kms の操作のほかの s3・kms の操作 %s があります。資源の role は払い出しの state と出力を扱いません", [p.r.document.path, p.r.document.address, a])
 }
 
-# 資源の role に置かない操作。ワイルドカードの Action も、これらのどれかに当たれば落とす。
-resource_forbidden_actions := {
-	"s3:getobject", "s3:getobjectversion", "s3:putobject", "s3:deleteobject", "s3:deleteobjectversion", "s3:restoreobject",
-	"s3:replicateobject", "s3:replicatedelete", "s3:getobjectacl", "s3:putobjectacl", "s3:getobjectattributes",
-	"kms:decrypt", "kms:encrypt", "kms:generatedatakey", "kms:generatedatakeywithoutplaintext", "kms:generatedatakeypair",
-	"kms:reencryptfrom", "kms:reencryptto",
+# 資源の role の s3 と kms の操作は、この集合の具体名だけ（deployment-identity/ADR-0003 決定4 の鍵の作成・管理と読み取り）。
+# s3 は1つも持たない。ワイルドカードや集合の外の kms の操作は落とす。
+resource_kms_actions := {
+	"kms:createkey", "kms:tagresource", "kms:createalias", "kms:enablekeyrotation", "kms:putkeypolicy",
+	"kms:describekey", "kms:getkeypolicy", "kms:getkeyrotationstatus", "kms:listresourcetags", "kms:listaliases",
 }
 
-resource_forbidden(a) if regex.match(`^(s3|kms):.*(object|decrypt|encrypt|generatedatakey).*$`, a)
+resource_forbidden(a) if startswith(a, "s3:")
 
 resource_forbidden(a) if {
-	some t in resource_forbidden_actions
-	regex.match(sprintf("^%s$", [lib.iam_regex(a)]), t)
+	startswith(a, "kms:")
+	not a in resource_kms_actions
 }
+
+resource_forbidden(a) if regex.match(`^([^:]*[*?][^:]*:|\*$)`, a)
 
 # --- SCI-07: 役割ごとの boundary が、同じ instance の本リポジトリの3つの Bucket・2本の鍵と CI の role・policy の操作、
 # boundary の解除と統制の変更を拒む（決定5） ---
