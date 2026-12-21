@@ -521,6 +521,7 @@ func Test_checkGuardDutyMember(t *testing.T) {
 		assert.Contains(t, out, "✅ us-east-1 の detector が DISABLED（止める形。今: DISABLED）")
 		assert.Contains(t, out, "  判定しない: 保護プラン: CLOUD_TRAIL ENABLED ManagedBy=ORGANIZATION_POLICY・")
 		assert.NotContains(t, out, "が ENABLED（今:")
+		assert.Contains(t, out, "✅ AWSServiceRoleForAmazonGuardDuty が在る")
 		assert.Empty(t, f.writes())
 	})
 
@@ -534,6 +535,7 @@ func Test_checkGuardDutyMember(t *testing.T) {
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out, "✅ ap-northeast-1 の detector が DISABLED（止める形。今: DISABLED）")
 		assert.Contains(t, out, "❌ us-east-1 の detector がちょうど1つ在って DISABLED（止める形。今: 0 個）")
+		assert.Empty(t, f.writes())
 	})
 
 	t.Run("止める形の宣言で、ENABLED の detector が残っていれば errNG", func(t *testing.T) {
