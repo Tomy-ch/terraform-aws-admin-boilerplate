@@ -184,12 +184,14 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 
 ### 手元の経路
 
-19. 手元の経路の対象は、決定1 の範囲（宣言の外の資源）のうち、次のどちらかに当たる作業に限る。主体は、そのアカウントの break-glass の role（ADR-0301 (least-privilege-policy) 決定19）に限る。
+19. 手元の経路の対象は、決定1 の範囲（宣言の外の資源）のうち、次のいずれかに当たる作業に限る。主体は、そのアカウントの break-glass の role（ADR-0301 (least-privilege-policy) 決定19）に限る。
     - CI の用途の role では SCP に拒まれ、break-glass の role が ADR-0301 (least-privilege-policy) 決定19 の SCP の例外の中で行える作業
     - そのアカウントのどの CI の role も引き受けられない間に行う作業
+    - dev のアカウントで行う、「検証方法」の採用の試験（その再実施を含む）。対象は、所有者がその試験のために作り、どの root も宣言しない使い捨ての資源に限る。ほかの env では、この契機を受けない
     ADR-0602 (bootstrap-and-ci-authentication) 決定9 の回復の対象（bootstrap の構成物。宣言の中に在る）は、この経路の対象にしない。その回復は、同 決定9 の手元の apply で行う。
-    - 機械で判定する条件：apply は、資格情報の主体が、そのアカウントの break-glass の role であることを確かめてから実行する。主体が違えば何も実行しない。
-    - 人が根拠を確かめて記録する条件：plan は、契機（上のどちらか）と、その根拠（CI の用途の role の要求が SCP で拒まれた CloudTrail の event か、どの CI の role も引き受けられないことの記録）を manifest に書く。所有者は、apply の確認の打ち込みで、その根拠を確かめたことを記録する。根拠の正しさは、機械では判定しない。
+    - 機械で判定する条件：apply は、資格情報の主体が、そのアカウントの break-glass の role であることを確かめてから実行する。主体が違えば何も実行しない。採用の試験の契機は、env が dev の manifest だけが持てる。
+    - 採用の試験の契機の apply だけが、行を1つ名指す試験の停止の指定を受ける。その apply は、名指した行の要求を AWS が受理した直後、結果を記録する前に止まり、試行の終了を記録しない。止めた行は決定14 の「結果不明」の行であり、再開と照合は、ほかの試行と同じ記録だけで行う。ほかの契機の apply と CI の経路は、その指定を受けると何も送らずに終える。
+    - 人が根拠を確かめて記録する条件：plan は、契機（上のいずれか）と、その根拠（CI の用途の role の要求が SCP で拒まれた CloudTrail の event か、どの CI の role も引き受けられないことの記録か、採用の試験のために使い捨ての資源を作った記録）を manifest に書く。所有者は、apply の確認の打ち込みで、その根拠を確かめたことを記録する。根拠の正しさは、機械では判定しない。
     - break-glass の role の引き受けは、ADR-0301 (least-privilege-policy) 決定19 のとおり通知される。引き受けた session の中の各要求は通知されない。それは決定17 の照合が挙げる。
     - 資格情報は2つの段に分ける。1つ目の起動が人の profile から短命の資格情報を得る。2つ目の起動が、人の設定を読まずに、承認した manifest を実行する。
     - 標準入力が端末でなければ書かない（ADR-0702 (repository-operations-substrate) 決定27 と同じ）。
@@ -288,7 +290,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 | 13 | 決定12・14・17・19 の検査の組で見る（CI の経路の保証は決定12 の検査、手元の経路の検出は決定17 の照合）。保証の書き分けそのものは、検査を持たない |
 | 12・14 | Unit Test：apply の書き込みの前の照合（manifest の digest、主体・account・partition・region、binary と制御ファイルの digest）のどれかが違えば、書き込みを送らない。`attempt-<k>` を同時に取る2つの起動の片方だけが進む。前の試行が終了も失効もしていないとき、次の k の起動が何も送らずに終える。承認の記録が無い manifest、違う digest か版 ID の組の承認の記録、`approve` の行の再確認が欠けた記録で、apply が書き込みを送らない |
 | 14 | Unit Test：再開の各型（`token` は同じトークンで送り直す、`postcondition` は送らずに読み取りで確かめる、`replan` は送らずに止まる）と、結果不明の停止 |
-| 15・19 | Unit Test：手元の経路で、標準入力が端末でなければ書かない。`approve` の行の打ち込みが合わなければ送らない。主体が break-glass の role でなければ送らない |
+| 15・19 | Unit Test：手元の経路で、標準入力が端末でなければ書かない。`approve` の行の打ち込みが合わなければ送らない。主体が break-glass の role でなければ送らない。採用の試験の契機を、dev でない manifest で受けない。試験の停止の指定を、採用の試験の契機の手元の apply のほか（ほかの契機と CI の経路）で受けると、何も送らない。指定した行の受理の直後、結果の記録の前に止まり、試行の終了を記録しない |
 | 16 | `ops-ledger` のテストと Policy Test（log-archive の workload root の mock の plan に `plan.env_ops_ledger` の `PLAN-OPL-*`）：Object Lock の COMPLIANCE と日数、`s3:if-none-match` の強制、削除の拒否、plan の role の書き込みの Allow が自分の session の manifest（`${aws:userid}`）に限られること |
 | 17 | Unit Test：照合の状態の分け方（一致・要求 ID の欠け・照合待ち・候補が複数・承認行の無い要求）を、偽の CloudTrail の event で。初回と再開の両方の試行の session を引くこと、窓の境界の event、記録の無い session の event を除くこと。plan の session の、`phase: plan` のルールに当たらない要求を挙げること。要求 ID の無い意図だけの読み取りを、どの event にも当てず、照合待ちか要求 ID の欠けにすること。S3 が呼んだ記録の鍵の KMS の event を、session の access key・event の名前・暗号化コンテキストの object の組ごとに1件だけ除き、2件目を承認行の無い要求にすること |
 | 18 | Unit Test：公開の出力が、公開してよい要約と照合の状態の数のほかを含めば落ちる（`scripts/lib/publicdiag` の文法）。plan の出力が、manifest の key・digest・版 ID・実行 ID・`approve` の行の digest の行を持つこと |
@@ -303,11 +305,11 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 
 承認者を持つ env の経路（apply の承認、`approve` の行の再確認、`actions: read` の `GITHUB_TOKEN` での承認の読み取り）は、その env の workflow を足した後の最初の起動で、`approve` の行を持つ移行のファイルで確かめる。prd より前に stg で確かめる。
 
-採用の試験（dev、手動の起動）：AWS が受理した直後にプロセスを止め、同じ承認で再開して、次を確かめる。
+採用の試験（dev、手元の経路の採用の試験の契機、決定19）：試験の停止の指定で、AWS が受理した直後にプロセスを止め、同じ承認で再開して、次を確かめる。
 
 - 副作用を重ねないこと（`token` の型は同じトークンで送り直してよく、`postcondition` と `replan` の型は送り直さない）
 - 未確定の行を特定できること
-- verify が、機構を通らない要求を「承認行の無い要求」として挙げること
+- verify が、機構を通らない要求を「承認行の無い要求」として挙げること。止めた試行の照合の窓の中で、所有者がその試行と同じ資格情報で、機構を通らない要求を1つ送り、その event が挙がることを見る
 
 ## 影響
 
