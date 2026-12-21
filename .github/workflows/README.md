@@ -377,16 +377,17 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
     workload root の apply がそれを使うので、同じ run の中で順に当てる
 - **root ごとに、plan・apply・lock の解除・lock を残す job を1つずつ置く。** root は `env/<env>/identity/`（identity root）と
   `env/<env>/`（workload root）に限り（ADR-0604 決定5）、それぞれに Pull Request で起動する plan の job が1つ以上、
-  apply の job と lock の解除の job と lock を残す job がちょうど1つずつ要る。make の入口は `ci-<種別>-<env>-<root>`
+  apply の job と lock の解除の job と lock を残す job がちょうど1つずつ要る。state の取り込み直しの job（ADR-0602 決定13）は、
+  取り込み直す型を持つ root にだけ、多くとも1つ置く。make の入口は `ci-<種別>-<env>-<root>`
   （種別は `scripts/lib/cientry` の登録簿の種別、`<root>` は `identity` か `workload`）。root を足す変更は、同じ変更でその job を足す。
   配置と job の過不足は `make oidc-job-lint` が、root が呼ぶ usecase と backend の設定（key が ADR-0604 決定7 の値で、
   lock file を使う）は `make root-check` が落とす
 - **env ごとに、apply の workflow と lock の解除の workflow と lock を残す workflow を1つずつ置く。** 1つの workflow が複数の env の apply を
   持つと、`on.push.branches` を1つのデプロイブランチに決められない（`make repo-settings-check`）。同じ env の
-  identity root と workload root の apply の job は同じ workflow に置く。lock の解除の job と lock を残す job も、それぞれ env ごとの
-  workflow にまとめる。workflow のファイル名は変えない —— `apply-revert` は最後に成功した run を workflow の
+  identity root と workload root の apply の job は同じ workflow に置く。lock の解除の job と lock を残す job と state の取り込み直しの
+  job も、それぞれ env ごとの workflow にまとめる。workflow のファイル名は変えない —— `apply-revert` は最後に成功した run を workflow の
   ファイル名で引くので、改名はその履歴を断つ。env `admin` の workflow は env の無い名前（`terraform-apply.yaml` など）の
-  まま置き、ほかの env の workflow は `terraform-{plan,apply,unlock,lock-hold}-<env>.yaml` と名付ける
+  まま置き、ほかの env の workflow は `terraform-{plan,apply,unlock,lock-hold,reimport}-<env>.yaml` と名付ける
 - **workload root の apply の全文は、apply の出力の Bucket に置く。** identity root の全文は plan の出力の
   Bucket の `apply/` に置く。apply の role は plan の出力の Bucket に書けない（`scripts/tf-local` の `ci-prepare` が選ぶ）
 - job の形（environment、取る role、起動条件、検出・順序の検査・層の検査への依存、拒否の step、terraform の経路、concurrency、
@@ -446,9 +447,11 @@ environment `admin-unlock` の下で unlock の role を assume して、workloa
 
   group が同じ root の apply の job の group と違うことは、`make oidc-job-lint` が workflow をまたいで照合する
 - **新しい lock は消さない。** ID などを出して失敗する。lock が無ければ何も消さずに成功する
-- **CI のランナーが apply の job か lock を残す job で取った lock だけを消す。** apply の job は plan で lock を取ってから apply
-  し、lock を残す job は plan で lock を取って止まるので、`Operation` が `OperationTypePlan` と `OperationTypeApply` の lock を消す。`Who` が `runner@` で
-  始まらない lock と、`Operation` がそのどちらでもない lock は、古くても ID などを出して失敗する（ADR-0604 決定8）。人の手元の apply の
+- **CI のランナーが apply の job か lock を残す job か state の取り込み直しの job で取った lock だけを消す。** apply の job は plan で
+  lock を取ってから apply し、lock を残す job は plan で lock を取って止まるので、`Operation` が `OperationTypePlan` と `OperationTypeApply`
+  の lock を消す。state の取り込み直しの job は `terraform state rm`（`Operation` は `state-rm`）と `terraform import`（種別の無い
+  operation の `OperationTypeInvalid`）で lock を取るので、その2つも消す。`Who` が `runner@` で始まらない lock と、`Operation` が
+  この4つのどれでもない lock は、古くても ID などを出して失敗する（ADR-0604 決定8）。人の手元の apply の
   lock は、その apply を実行した人が `terraform force-unlock` で外す
 - **版を指定せずに消す。** 版管理の下で delete marker になり、消した lock の版は lifecycle の日数
   （state-backend/ADR-0103）まで残る。ログに消した lock の版 ID と delete marker の版 ID を出すので、
@@ -479,8 +482,8 @@ environment `admin-unlock` の下で unlock の role を assume して、workloa
 
 保証しないこと:
 
-- **CI のランナーの plan と apply の lock が、apply の job か lock を残す job のものであること。** `Who` と `Operation` は lock の
-  書き手が書く値で、`runner@` で始まる利用者がそれらの job の外で取った plan と apply の lock も、閾値を超えれば消す
+- **CI のランナーの lock が、apply の job か lock を残す job か state の取り込み直しの job のものであること。** `Who` と `Operation` は
+  lock の書き手が書く値で、`runner@` で始まる利用者がそれらの job の外で取った同じ `Operation` の lock も、閾値を超えれば消す
 - **読めない lock file を外すこと。** 中身を Terraform の lock として読めない lock file と、版 ID の無い
   lock file は、消さずに失敗する。一時 IAM user の書き込みが拒否された後は、
   それを外す手順がこのリポジトリに無い（ADR-0602 決定9）
@@ -546,6 +549,47 @@ terraform は取り消しの信号（SIGINT・SIGTERM）で lock を外してか
   root の plan が速すぎる
 - **SIGKILL で止めた terraform の provider のプロセスが、すぐに止まること。** 片付けはランナーの job の終わりに
   任せる
+
+### state の取り込み直しの job
+
+`terraform-reimport.yaml`（`admin`）と `terraform-reimport-<env>.yaml` の `reimport-<env>-workload` は、人が `workflow_dispatch` で
+起動し、その env の workload root の apply の job と同じ environment（`<env>-apply`）と role（apply）を取って、apply が AWS 側では
+宣言どおりに終えたのに provider が taint した resource を、AWS の resource を変えずに state へ取り込み直す（ADR-0602 決定13）。
+対象の型は VPC Block Public Access である。原因と撤回の条件は `usecases/account-baseline/README.md` の故障モードの表が、
+起動から apply の走らせ直しまでの手順は `docs/setup/account-baseline.md` 3.3 が持つ。
+
+- **対象の region を入力に取らない。** `CI_REIMPORT`（`.makefiles/terraform/operation/ci.mk`）は init の後、`terraform show -json`
+  の state から taint された VPC Block Public Access の instance を求め、その region だけを扱う。taint が無ければ、AWS を読まず、
+  state も変えずに成功する（ADR-0602 決定14。起動は入力の無い手動の起動だけ）
+- **state を変える前に、AWS 側が宣言どおりであることを確かめる。** region ごとに `ec2 describe-vpc-block-public-access-options`
+  を読み、mode が宣言（`block-bidirectional`）で状態が `update-complete` であることを確かめる。1つでも違えば state に触れずに
+  失敗する。反映を待ってから起動し直す
+- **state だけを直す。** region ごとに、resource を state から外し（`terraform state rm`）、`<region>@<region>` で import し直す。
+  region を付けない import は provider の既定のリージョンを state に書く。取り込んだ後の state で、id・region・mode が宣言どおりで
+  taint が外れたことを確かめるまで成功しない。判定は `scripts/tf-local` の `ci-reimport-check`・`ci-reimport-import`・
+  `ci-reimport-show` が持つ
+- **apply しない。** AWS の resource を変えず、plan も保存しない。取り込み直した後の差分は、apply の run の再実行か昇格で、
+  いつもの plan と Policy を通して当てる
+- **apply の concurrency の group に入る。** workflow 全体の group を、その env の apply の job と字面で同じにし、
+  `cancel-in-progress: false` で持つ。apply と並んで lock を奪い合わない。lock を残す job と同じく、apply の run が待っている
+  間に起動すると、その apply の run は取り消される
+- **取り込み直しの workflow に、ほかの CI の入口を持つ job を置かない。** lock の解除の workflow にも置かない（`make oidc-job-lint`）
+- **`<env>` のデプロイブランチから起動する**（`gh workflow run terraform-reimport-<env>.yaml --ref <branch>`。`admin` は
+  `terraform-reimport.yaml --ref admin`）。古い commit の拒否（`refuse-stale`）と検出への依存（`reimport-infra-code-gate`）は
+  apply の job と同じである。順序・層・root の検査には依存しない —— apply しないからである
+- **途中で止まった lock は、lock の解除の job が外せる。** `state rm` と `import` の lock も、閾値を超えれば `Terraform Unlock` が
+  消す（「lock の解除の job」）。`timeout-minutes` は閾値と同じである（`scripts/tf-local` のテスト）
+- 通知は持たない。人が起動し、結果を画面で見る
+- 許す AWS の宛先は、その root の apply の job と同じクラスである
+- job の形（role・environment・concurrency の group の apply の job との一致、起動条件、拒否の step、入口、root ごとに多くとも1つ）は
+  `make oidc-job-lint` が、入口の段が AWS 側が宣言どおりでなければ state を変えず、apply しないことは `scripts/tf-local` の段のテストが
+  偽物の terraform と aws で見る
+
+保証しないこと:
+
+- **taint の原因が、provider の待ちの失敗であること。** 段が見るのは、AWS 側の設定が宣言どおりであることと、state で taint
+  されていることだけである。どちらも満たせば、ほかの原因の taint も取り込み直す。起動の前に、apply の診断の `kind=bpa-default-state`
+  を確かめる
 
 ### drift の job
 
