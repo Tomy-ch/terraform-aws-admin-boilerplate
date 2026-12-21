@@ -33,7 +33,7 @@
 
 Security Hub CSPM の標準・control・組織の設定・リージョンの集約は、どのユースケースにも無い（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md)）。`organization-baseline` が使うリージョンごとに security を委任管理者に指定し、その指定が、security のアカウントの、そのリージョンの Security Hub CSPM を有効にする（Security Hub User Guide）。標準と control の状態は Terraform の外にあり、plan には現れない。Inspector の scan の設定（scan mode、deep inspection の path、ECR の再スキャンの期間、抑止の filter）は既定のままで、このユースケースは resource を置かない（[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md) 決定3）。finding は security のアカウントの Inspector に集まり、finding の通知は置いていない。GuardDuty の有効化は `organization-baseline` の有効化の policy が配り（[security-tooling/ADR-0402](docs/adr/0402-guardduty-enablement-by-organization-policy.md)）、finding の通知の rule はその detector の finding を受ける。finding の書き出しは、使うリージョンに detector が在ることを前提にし、無ければ plan で止まる。組織の analyzer の finding は security のアカウントの IAM Access Analyzer に集まり、finding の通知は置いていない。これらを止める操作と隠す操作の拒否は、[security-tooling/ADR-0201](docs/adr/0201-detection-stop-denied-by-scp.md) が決めている。
 
-このリポジトリの開発に使う組織では、security のアカウントの標準の購読を、月に1回の点検の間だけ、このユースケースが持つ（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」）。Inspector も、この組織では有効化の policy の中身で止めている（[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md) の同じ名前の節）。 <!-- sample:line -->
+このリポジトリの開発に使う組織では、security のアカウントの標準の購読を、月に1回の点検の間だけ、このユースケースが持つ（[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」）。Inspector と GuardDuty も、この組織では有効化の policy の中身で止めている（[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md)・[security-tooling/ADR-0402](docs/adr/0402-guardduty-enablement-by-organization-policy.md) の同じ名前の節）。 <!-- sample:line -->
 
 ## 実行形態とネットワーク境界
 
@@ -150,6 +150,7 @@ unsupported:
 - IAM Access Analyzer: 次の順に行う。(1) 信頼アクセスを人の手順で有効にし、確かめる（`docs/setup/organization-baseline.md` の 3.9。委任管理者の登録は、信頼アクセスが有効でないと `SERVICE_ACCESS_NOT_ENABLED` で拒まれる）。(2) 管理アカウントの identity root で、Access Analyzer の委任管理者を security に指定する（`organization-baseline`）。(3) security の identity root で、security の CI の plan と apply の role に、使うリージョンの組織の analyzer の読み取りと作成の権限を足す。(4) security の workload root を apply する。security の workload root の中で、`account-baseline` のアカウントの analyzer と組織の analyzer の作成の順は決まっていない（依存を宣言していない）。security の CI の apply の role は、`account-baseline` の分として Access Analyzer の service-linked role の作成の権限を持つ
 - Macie: 先に、管理アカウントの identity root で、使うリージョンごとに Macie の委任管理者を security に指定する（`organization-baseline`。指定が security の Macie を有効にする）。security の identity root で、security の CI の plan と apply の role に Macie の権限（組織の設定の読み書きと、session の読み取り）を足す。メンバーの作成は CI に与えない
 - Security Hub CSPM の標準の購読（このリポジトリの開発に使う組織だけ）: 先に、security の identity root で、security の CI の plan と apply の role に、標準の購読の権限を足して適用する。その後に、購読を置く security の workload root の変更を出す <!-- sample:line -->
+- GuardDuty の finding の書き出し（このリポジトリの開発に使う組織だけ）: 有効化の policy が GuardDuty を止める間は書き出し先を置かない。止めるときは security の workload root を `organization-baseline` より先に、戻すときは `organization-baseline`・log-archive の workload root（新しい detector の ID）・security の workload root の順に当てる（[security-tooling/ADR-0104](docs/adr/0104-guardduty-finding-export.md) の「このリポジトリの運用」） <!-- sample:line -->
 - 判断 Issue: #473（このユースケース）、#610（break-glass と root の通知）
 
 ## 検証方法
@@ -314,4 +315,4 @@ AWS Config の組織のルールと conformance pack を配らないこと（SRA
 
 Security Hub CSPM を、declarative policy（Security Hub User Guide）でも central configuration（AWS SRA）でも組織に構成しないことの記録は、[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md) の「公式推奨からの逸脱」が持つ。
 
-このリポジトリの開発に使う組織で、Security Hub CSPM の標準と Inspector を月に1回の点検の間のほかは止めることの記録は、[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md)・[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md) の「このリポジトリの運用（公式推奨からの逸脱）」が持つ。 <!-- sample:line -->
+このリポジトリの開発に使う組織で、Security Hub CSPM の標準と Inspector を月に1回の点検の間のほかは止め、GuardDuty を止めることの記録は、[security-tooling/ADR-0404](docs/adr/0404-security-hub-cspm-not-managed.md)・[security-tooling/ADR-0401](docs/adr/0401-inspector-scan-types-by-organizations-policy.md)・[security-tooling/ADR-0402](docs/adr/0402-guardduty-enablement-by-organization-policy.md) の「このリポジトリの運用（公式推奨からの逸脱）」が持つ。 <!-- sample:line -->

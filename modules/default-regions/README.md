@@ -34,7 +34,7 @@ Terraform を読まない道具のための写しは次の3つに限る（ADR-02
 
 ## 版
 
-- Terraform は `>= 1.7.0, < 2.0.0`。provider を持たない
+- Terraform は `>= 1.6.0, < 2.0.0`。provider を持たない。下限はテストが使う `expect_failures` の要求である（`terraform test` の 1.6.0 から）
 
 ## 公式実装の参照（ADR-0206 決定7・8）
 

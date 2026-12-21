@@ -65,7 +65,7 @@
 | `name` | environment の名前。`<env>-<role>`（role は `scripts/lib/cientry` の登録簿の role）は `usecases/deployment-identity` の role の信頼条件が名指す名前の写し。`env/` の root が `deployment-identity` へ渡す `env` ごとに、その `env` を対象とする種別の role（種別が対象の env を限るなら、その env だけ）の名前が揃い、どの `env` にも当たらないか、その `env` に作らない role の `<env>-<role>` の名前が無いことを `repo-settings-check` が見る（ADR-0501 決定5 の但し書き、deployment-identity/ADR-0001 決定1）。登録簿の role と `deployment-identity` が作る role の過不足の無い一致は `lib/cientry` のテストが見る |
 | `deploy_from` | `protected`（保護対象のブランチだけ）、`protected-and-pull-requests`（同 + Pull Request の ref `refs/pull/*/merge`）、`deploy-branch`（名前の env のデプロイブランチ1つだけ。`deployment-identity` の `<env>-<role>` の名前にだけ使えます）、`any`（deployment branch policy を持たない） |
 | `can_admins_bypass` | 管理者による保護の迂回。`false` だけを受けます（ADR-0602 決定14） |
-| `reviewers` | 承認者（ADR-0603 決定46）。記号 `"repository-owner"` の1要素の一覧 `["repository-owner"]` だけを受けます。承認者を持つ env の ops-migrate の apply の environment `<env>-ops-apply` と承認の environment `<env>-ops-approve` には必須で、ほかの environment は空の一覧も含めて持てません。デプロイブランチの merge を承認とする env（`scripts/lib/cientry` の `OpsMergeApproved`。いまは dev）の `<env>-ops-apply` は持てず、その env の `<env>-ops-approve` は宣言できません（ADR-0606 決定12） |
+| `reviewers` | 承認者（ADR-0603 決定49）。記号 `"repository-owner"` の1要素の一覧 `["repository-owner"]` だけを受けます。承認者を持つ env の ops-migrate の apply の environment `<env>-ops-apply` と承認の environment `<env>-ops-approve` には必須で、ほかの environment は空の一覧も含めて持てません。デプロイブランチの merge を承認とする env（`scripts/lib/cientry` の `OpsMergeApproved`。いまは dev）の `<env>-ops-apply` は持てず、その env の `<env>-ops-approve` は宣言できません（ADR-0606 決定12） |
 
 - パターンはこのファイルに書きません。`deploy_from` の種類から、`branches.json` を都度展開します。environment のパターンの `*` は `/` に当たらないので、`lines` は1階層（`release/*`）だけを許します。ruleset が保護する集合より狭く、許可の側は狭い方へ倒れます。
 - 名前の接尾辞の role が `deploy_from` を決めます。登録簿で `pull_request` で起動する種別の role の名前は `protected-and-pull-requests` だけ、ほかの role の名前は `deploy-branch` だけを受け、`repo-settings-check` が見ます（ADR-0602 決定14）。`pull_request` で起動しない種別の environment は、保護パターンに当たる新しいブランチからは使えません。
@@ -145,7 +145,7 @@ gate が呼ぶ検査の一覧は `checks.json` が持ちます。群に分ける
 | 群 | 検査（`checks.json` の `name`） |
 | --- | --- |
 | 検査の設定と定義 | `actions-lint`、`commitlint`、`docker-lint`、`egress-check`、`md-lint`、`zizmor` |
-| 宣言と実体のずれ | `pin-actions-check`、`pin-images-check`、`pin-runners-check`、`repo-settings-check`、`tool-cooldown`、`go-cooldown`、`versions-check`、`tidy-check` |
+| 宣言と実体のずれ | `pin-actions-check`、`pin-images-check`、`pin-runners-check`、`repo-settings-check`、`tool-cooldown`、`go-cooldown`、`aws-cli-signature`、`versions-check`、`tidy-check` |
 | サンプルの除去 | `sample-remove-check` <!-- sample:line --> |
 | コードと構成 | `hygiene`、`secret-scan`、`go-lint`、`go-test`、`terraform-gates`、`checkov`、`kics`、`semgrep`、`trivy-config` |
 | plan（ADR-0603 決定12-14 の例外） | `terraform-plan-admin` |

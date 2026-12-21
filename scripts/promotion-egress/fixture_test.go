@@ -13,6 +13,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/egressdecl"
+	"terraform-aws-boilerplate/scripts/lib/egressgate"
 )
 
 // tree は、取り出した木の fixture（リポジトリ直下からのパス → 本文）。宣言は egressdecl.File に、`[<header>]` ごとに
@@ -54,7 +55,7 @@ func gateFile(env string, steps ...string) string {
 	if len(steps) == 0 {
 		steps = []string{sourceStep, egressStep}
 	}
-	return workflowFile(wfJob(gateJobPrefix+env, steps...))
+	return workflowFile(strings.Replace(wfJob(egressgate.JobPrefix+env, steps...), "    steps:\n", "    permissions:\n      contents: read\n      actions: read\n    steps:\n", 1))
 }
 
 // ciMake は、cientry.Parse が読める ci.mk の本文を組む。entries は {種別, env, root}。

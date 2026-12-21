@@ -54,7 +54,7 @@
 - [ ] MFA デバイス2台（例: セキュリティキー2本、またはセキュリティキー1本＋認証アプリ）。root と一時 IAM user で別の MFA を使うなら、その分も
 - [ ] root のメールアドレスとパスワード（パスワードマネージャー）
 - [ ] 一時 IAM user 用に生成した強いパスワード
-- [ ] AWS CLI 2.32.0 以上（`aws --version`）
+- [ ] AWS CLI 2.32.0 以上（`aws --version`）。リポジトリの `make host-tools-install` で、AWS CLI と Terraform が入っていない状態から入れる —— そのとき `mise.lock` の照合値で確かめる（既に入っている版は確かめ直さない。Intel の Mac は `mise.lock` に entry が無いので入らない。[README](../../README.md)「使い方」）
 - [ ] 今後も受信できる電話番号（primary contact に登録する）
 
 ### アカウントの準備
@@ -115,6 +115,8 @@
 | --- | --- |
 | AWS CLI | 2.32.0 以上 |
 | Terraform | 1.15.0 以上 |
+
+Terraform の 1.15.0 は、S3 backend が `aws login` の資格情報を読める版である。env の identity root と workload root の `required_version` の下限 `>= 1.15.0` は、この条件を root の実行の前提として持つ（[ADR-0205](../adr/0205-module-dependency-policy.md) 決定8）。
 
 1. `aws --version` と `terraform version` で上表を満たすことを確かめる
 2. `env | grep AWS_` で `AWS_ACCESS_KEY_ID` と `AWS_SECRET_ACCESS_KEY` が設定されていないことを確かめる（設定されていると `AWS_PROFILE` より優先される）
