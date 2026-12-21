@@ -600,6 +600,7 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 | `setup-ops-notification-subscriptions-check` | 3.4 手順1: provider の region の Topic と、env の root が置くなら us-east-1 の Topic のそれぞれに Chatbot の購読がちょうど1つ在る（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
 | `setup-ops-notification-us-east-1-retire` | 4 の撤去: CI の apply が state から外した us-east-1 の Topic・鍵・alias を break-glass で消す。APPLY が無ければ対象を読むだけ（PROFILES="&lt;env&gt;=&lt;break-glass の profile&gt; ..." [APPLY=1]） |
 | `setup-ops-notification-workspace-check` | 3.2 手順4・3.3 手順1: ENABLED の Slack の workspace が在り、その team ID を出す（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
+| `setup-organization-baseline-account-ids-restore` | 3.19 手順1: 消えたアカウントの ID の一覧の parameter を、宣言と同じ形で置き直す（PROFILE=&lt;管理アカウントの profile&gt;、ID を伏せずに出すなら IDS=1） |
 | `setup-organization-baseline-account-quota-check` | 3.8 手順2: アカウント数の上限が、在るアカウントと作るアカウントの計以上である（PROFILE=&lt;profile&gt;） |
 | `setup-organization-baseline-break-glass-check` | 3.4 の確認: パスワードと FIDO の MFA だけが在り、TOTP とアクセスキーが無く、password policy が宣言どおりである（PROFILE=&lt;profile&gt;） |
 | `setup-organization-baseline-break-glass-login` | 3.4 手順1: パスワードの無い break-glass の user に、伏せて打ち込んだパスワードを置く（PROFILE=&lt;profile&gt;） |
