@@ -95,8 +95,9 @@ test_violation_decl_shape if {
 		object.remove(d, ["roles"]),
 		with_key(d, "roles", {}),
 		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "apply")}}),
-		with_key(d, "roles", {"dev": {"plan": "x", "apply": role("dev", "apply"), "verify": role("dev", "verify")}}),
-		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "plan"), "verify": role("dev", "verify")}}),
+		with_key(d, "roles", {"dev": {"plan": "x", "apply": role("dev", "apply"), "verify": role("dev", "verify"), "break_glass": role("dev", "break_glass")}}),
+		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "plan"), "verify": role("dev", "verify"), "break_glass": role("dev", "break_glass")}}),
+		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "apply"), "verify": role("dev", "verify"), "break_glass": "arn:aws:iam::444444444444:user/break-glass"}}),
 		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "apply"), "verify": role("dev", "verify")}}),
 		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "apply"), "verify": role("dev", "verify"), "break_glass": role("dev", "apply")}}),
 		object.union(d, {"retention_days": "365"}),
@@ -280,17 +281,28 @@ test_violation_key_apply_decrypt_statement_extra_condition if {
 
 test_violation_apply_write_without_break_glass if {
 	only_apply := object.union(apply_allow("dev"), {"Principal": {"AWS": [role("dev", "apply")]}})
-	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の apply-write の Allow が 0 件", p.deny) with input as inputs(replace_sid("AllowApplyWritedev", only_apply), ok_key)
+	msgs := p.deny with input as inputs(replace_sid("AllowApplyWritedev", only_apply), ok_key)
+	fixture.has(bad_statement("AllowApplyWritedev"), msgs)
+	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の apply-write の Allow が 0 件", msgs)
+}
+
+test_violation_list_without_break_glass if {
+	no_bg := object.union(list_allow("dev"), {"Principal": {"AWS": sort([role("dev", "apply"), role("dev", "verify")])}})
+	msgs := p.deny with input as inputs(replace_sid("AllowListdev", no_bg), ok_key)
+	fixture.has(bad_statement("AllowListdev"), msgs)
+	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の list の Allow が 0 件", msgs)
 }
 
 test_violation_read_without_break_glass if {
 	no_bg := object.union(read_allow("dev"), {"Principal": {"AWS": sort([role("dev", "apply"), role("dev", "verify")])}})
-	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の read の Allow が 0 件", p.deny) with input as inputs(replace_sid("AllowReaddev", no_bg), ok_key)
+	msgs := p.deny with input as inputs(replace_sid("AllowReaddev", no_bg), ok_key)
+	fixture.has(bad_statement("AllowReaddev"), msgs)
+	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の read の Allow が 0 件", msgs)
 }
 
 test_violation_break_glass_key_decrypt_only if {
 	msgs := p.deny with input as inputs(ok_statements, replace_key("Kdevbreak_glass", key_statement("dev", "break_glass", ["kms:Decrypt"])))
-	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の break_glass の role に", msgs)
+	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の break_glass の role に、形の正しい文で許す暗号操作 [\"kms:decrypt\"]", msgs)
 }
 
 test_violation_break_glass_key_other_env_prefix if {

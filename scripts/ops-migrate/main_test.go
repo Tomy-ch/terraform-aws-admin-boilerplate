@@ -86,26 +86,51 @@ func Test_dispatch(t *testing.T) {
 	t.Parallel()
 
 	for name, args := range map[string][]string{
-		"サブコマンドが無い":            nil,
-		"知らないサブコマンド":           {"delete"},
-		"plan の共通の値が無い":        {"plan", "-migration", "m.json"},
-		"apply の env の形が違う":    {"apply", "-env", "Dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", applyRole},
-		"verify の余分な位置の引数":     {"verify", "-env", "stg", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", verifyRole, "x"},
-		"verify の猶予が時間でない":     {"verify", "-lag", "x"},
-		"CI の経路の apply の試験の停止": {"apply", "-env", "dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", applyRole, "-stop-after-accept", "1"},
-		"試験の停止の行が数でない":         {"apply", "-stop-after-accept", "x"},
-		"手元の経路の apply の試験の停止に明示した 0": {"apply", "-env", "dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion,
-			"-role-arn", localRole, "-local", "c.json", "-project", testProject, "-manifest-key", "dev/" + localAssumedID + "/manifest.json",
-			"-digest", strings.Repeat("0", 64), "-version-id", "v1", "-repository", testRepo, "-stop-after-accept", "0"},
-		"知らない flag":    {"check", "-no-such-flag"},
-		"-control が無い": {"check"},
-		"-control が空":  {"check", "-control", ""},
-		"余分な位置の引数が在る":  {"check", "-control", "a.json", "b.json"},
+		"サブコマンドが無い":         nil,
+		"知らないサブコマンド":        {"delete"},
+		"plan の共通の値が無い":     {"plan", "-migration", "m.json"},
+		"apply の env の形が違う": {"apply", "-env", "Dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", applyRole},
+		"verify の余分な位置の引数":  {"verify", "-env", "stg", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", verifyRole, "x"},
+		"verify の猶予が時間でない":  {"verify", "-lag", "x"},
+		"知らない flag":         {"check", "-no-such-flag"},
+		"-control が無い":      {"check"},
+		"-control が空":       {"check", "-control", ""},
+		"余分な位置の引数が在る":       {"check", "-control", "a.json", "b.json"},
 	} {
 		t.Run(name+"なら errUsage", func(t *testing.T) {
 			t.Parallel()
 
 			require.ErrorIs(t, dispatch(context.Background(), args, &bytes.Buffer{}, t.TempDir(), fixedDeps()), errUsage)
+		})
+	}
+
+	// stopArgs は、ほかの引数が揃った apply の起動に、試験の停止の指定 stop（nil なら省略）を足した引数です。local が偽なら
+	// CI の経路の引数にする。
+	stopArgs := func(local bool, stop []string) []string {
+		args := []string{"apply", "-env", "dev", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion,
+			"-digest", strings.Repeat("0", 64), "-version-id", "v1", "-repository", testRepo}
+		if local {
+			args = append(args, "-role-arn", localRole, "-local", "c.json", "-project", testProject, "-manifest-key", "dev/"+localAssumedID+"/manifest.json")
+		} else {
+			args = append(args, "-role-arn", applyRole, "-run-id", applyRun, "-manifest-key", "dev/AROAPROJDEVCIOPSPLAN:e-1/manifest.json")
+		}
+
+		return append(args, stop...)
+	}
+	for name, c := range map[string]struct {
+		args []string
+		want error
+	}{
+		"CI の経路での指定は errUsage":        {stopArgs(false, []string{"-stop-after-accept", "1"}), errUsage},
+		"数でない値は errUsage":             {stopArgs(true, []string{"-stop-after-accept", "x"}), errUsage},
+		"明示した 0 は errUsage":           {stopArgs(true, []string{"-stop-after-accept", "0"}), errUsage},
+		"省略は使い方の誤りにならず、端末の確認まで進む":     {stopArgs(true, nil), errNotTerminal},
+		"正の行の番号は使い方の誤りにならず、端末の確認まで進む": {stopArgs(true, []string{"-stop-after-accept", "1"}), errNotTerminal},
+	} {
+		t.Run("試験の停止の指定の"+name, func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, dispatch(context.Background(), c.args, &bytes.Buffer{}, t.TempDir(), fixedDeps()), c.want)
 		})
 	}
 

@@ -93,6 +93,20 @@ func Test_newServices(t *testing.T) {
 		assert.Contains(t, client.requests[0].Header.Get("Authorization"), "Credential=AKSESSION/")
 		assert.Equal(t, "tok", client.requests[0].Header.Get("X-Amz-Security-Token"))
 	})
+
+	t.Run("STS の client は session の資格情報で GetCallerIdentity を1要求だけ送る", func(t *testing.T) {
+		t.Parallel()
+
+		client := &recordingClient{status: http.StatusInternalServerError}
+		s := session{creds: aws.Credentials{AccessKeyID: "AKSESSION", SecretAccessKey: "s", SessionToken: "tok"}}
+		_, err := newServices(testRegion, s, client).sts.GetCallerIdentity(context.Background(), &sts.GetCallerIdentityInput{})
+		require.Error(t, err)
+		require.Len(t, client.requests, 1, "SDK は再試行しない")
+		r := client.requests[0]
+		assert.Equal(t, "sts."+testRegion+".amazonaws.com", r.URL.Host, "region の STS に送る")
+		assert.Contains(t, r.Header.Get("Authorization"), "Credential=AKSESSION/")
+		assert.Equal(t, "tok", r.Header.Get("X-Amz-Security-Token"))
+	})
 }
 
 func Test_oidcToken(t *testing.T) {

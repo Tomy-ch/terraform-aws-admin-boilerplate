@@ -22,18 +22,23 @@ func Test_breakGlassRoleARN(t *testing.T) {
 	t.Run("break-glass の role の partition とアカウントで、project の role の ARN を組む", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Equal(t, localRole, breakGlassRoleARN("arn:aws:iam::"+testAccount+":role/break-glass/other-break-glass", testProject))
+		got, ok := breakGlassRoleARN("arn:aws:iam::"+testAccount+":role/break-glass/other-break-glass", testProject)
+		assert.True(t, ok)
+		assert.Equal(t, localRole, got)
 	})
 
 	for name, arn := range map[string]string{
 		"path の無い role":           "arn:aws:iam::" + testAccount + ":role/proj-break-glass",
 		"別の path の role":          "arn:aws:iam::" + testAccount + ":role/ops/proj-break-glass",
 		"break-glass でない名前の role": "arn:aws:iam::" + testAccount + ":role/break-glass/proj-admin",
+		"空の ARN":                  "",
 	} {
-		t.Run(name+"なら空", func(t *testing.T) {
+		t.Run(name+"なら ok が偽", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, breakGlassRoleARN(arn, testProject))
+			got, ok := breakGlassRoleARN(arn, testProject)
+			assert.False(t, ok)
+			assert.Empty(t, got)
 		})
 	}
 }
@@ -59,6 +64,7 @@ func Test_checkTrigger(t *testing.T) {
 		require.NoError(t, checkTrigger(triggerSCPDenied, "event e-1", "prd"))
 		require.NoError(t, checkTrigger(triggerCIUnreachable, "OIDC の provider を消した", "stg"))
 		require.NoError(t, checkTrigger(triggerAdoptionTest, "使い捨ての Topic を作った", "dev"))
+		require.NoError(t, checkTrigger(triggerSCPDenied, strings.Repeat("a", maxBasisBytes), "stg"), "上限ちょうどの長さの根拠")
 	})
 
 	for name, c := range map[string][3]string{
@@ -223,6 +229,16 @@ func Test_readCredentialFile(t *testing.T) {
 		assert.Equal(t, []byte("{}"), b)
 	})
 
+	t.Run("上限ちょうどの大きさのファイルを読む", func(t *testing.T) {
+		t.Parallel()
+
+		path := filepath.Join(t.TempDir(), "cred.json")
+		require.NoError(t, os.WriteFile(path, bytes.Repeat([]byte(" "), maxCredentialFile), 0o600))
+		b, err := readCredentialFile(path, os.Getuid())
+		require.NoError(t, err)
+		assert.Len(t, b, maxCredentialFile)
+	})
+
 	for name, mode := range map[string]os.FileMode{"group が読める": 0o640, "other が読める": 0o604, "group が書ける": 0o620} {
 		t.Run(name+"ファイルは errLocalCredential", func(t *testing.T) {
 			t.Parallel()
@@ -317,15 +333,15 @@ func Test_freshCredential(t *testing.T) {
 	t.Parallel()
 
 	m := manifest{PlanSession: planSessionRecord{AccessKeyID: "AK-PLAN"}}
-	hist := []attemptLog{{Start: attemptStartRecord{Attempt: 1, AccessKeyID: "AK-A1"}}}
+	hist := []attemptLog{{Start: attemptStartRecord{Attempt: 1, AccessKeyID: "AK-A1"}}, {Start: attemptStartRecord{Attempt: 2, AccessKeyID: "AK-A2"}}}
 
-	t.Run("plan と前の試行と違う access key を受ける", func(t *testing.T) {
+	t.Run("plan と前のどの試行とも違う access key を受ける", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, freshCredential(session{AccessKeyID: "AK-A2"}, m, hist))
+		require.NoError(t, freshCredential(session{AccessKeyID: "AK-A3"}, m, hist))
 	})
 
-	for _, key := range []string{"AK-PLAN", "AK-A1"} {
+	for _, key := range []string{"AK-PLAN", "AK-A1", "AK-A2"} {
 		t.Run(key+" と同じ access key は errLocalCredential", func(t *testing.T) {
 			t.Parallel()
 
@@ -503,6 +519,31 @@ func Test_localHooks(t *testing.T) {
 		var got lineConfirmRecord
 		require.NoError(t, strictJSON(w.ledger.body(t, "stg/e-1/attempt-3/line-2/confirm.json"), &got))
 		assert.Equal(t, lineConfirmRecord{Attempt: 3, Line: 2, LineDigest: ld, ManifestDigest: "d1", VersionID: "v1", SessionARN: localARN, Confirmed: "2026-12-15T00:00:00Z"}, got)
+	})
+
+	t.Run("runApply で行 2 の再確認を置けなければ、行 2 の意図も結果も置かず送らずに errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
+		ld2, err := lineDigest(w.manifest2(t, w.localManifestKey()).Lines[1])
+		require.NoError(t, err)
+		w.ledger.failPut = func(key string) error {
+			if strings.HasSuffix(key, "line-2/confirm.json") {
+				return apiErr{code: "InternalError", status: 500}
+			}
+
+			return nil
+		}
+		f := w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version)
+		err = runApply(context.Background(), f, w.dir, &bytes.Buffer{}, w.localDeps(t, typed(digest)+typed(ld2)))
+		require.ErrorIs(t, err, errRecord)
+		assert.Len(t, w.kms.sends, 1, "行 1 は送る")
+		assert.Empty(t, w.sns.sends, "行 2 は送らない")
+		keys := w.ledger.keys()
+		assert.Contains(t, keys, "stg/e-1/attempt-1/line-1/result.json")
+		assert.NotContains(t, keys, "stg/e-1/attempt-1/line-2/intent.json")
+		assert.NotContains(t, keys, "stg/e-1/attempt-1/line-2/result.json")
 	})
 
 	t.Run("打ち込みが合わなければ、何も置かずに errConfirm", func(t *testing.T) {
