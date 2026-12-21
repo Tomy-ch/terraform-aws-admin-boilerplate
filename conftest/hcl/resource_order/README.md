@@ -18,14 +18,14 @@
 
 | ID | 意味 | 直し方 |
 | --- | --- | --- |
-| `RO001` | 宣言の `rules` が空か、項目が `module` / `resource` / `after` / `adr` の4つの空でない文字列（`after` は `<型>.<名前>` か `var.<名前>`）でも、`module` / `call` / `target` / `input` / `value` / `adr` の6つの空でない文字列（`value` は `var.<名前>` かその属性か、`module.<名前>.<output>`）でもない | 宣言を直す |
+| `RO001` | 宣言の `rules` が空か、項目が `module` / `resource` / `after` / `adr` の4つの空でない文字列（`after` は `<型>.<名前>` か `var.<名前>`）でも、`module` / `call` / `target` / `input` / `value` / `adr` の6つの空でない文字列（`value` は `var.<名前>` かその属性か、`module.<名前>.<output>` か、`module.<名前>[<n>].<output>`。`n` は 0 以上の整数を先頭の 0 なしで書く）でもない | 宣言を直す |
 | `RO002` | 走査の root に `.tf` も `.tf.json` も無い。または入力（hcl-input）が読んだファイルと `hcl-tally` の一覧が違う | 一覧の差のファイルを実体のファイルにするか、走査の root から外す。symlink は hcl-input が先に落とす |
 | `RO003` | 宣言した module のディレクトリに `.tf` が無い | module を動かしたなら宣言の `module` を直す |
 | `RO004` | 宣言した resource が module の中にちょうど1つ無い。`after` が `var.<名前>` なら、その variable が module の中にちょうど1つ無い | address や入力の名前を変えたなら宣言を直す |
 | `RO005` | resource の `depends_on` に宣言した resource が無い | `depends_on` を戻す。順序を変えるなら `adr` の決定を先に変える |
 | `RO006` | 走査の root に JSON の構成（`.tf.json`）が在る。検査はそれを解釈しない（ADR-0501 決定5、ADR-0103 決定11） | HCL（`.tf`）で書く |
 | `RO007` | 入力（hcl-input の JSON）の形が違う。または構文として読んだファイルの集合とトップレベルの block の数が独立の数と違う。崩れた入力の上では、それを読む規則を評価しない | `make resource-order-check` から起動する。block の数の差は、ヒアドキュメントやブロックコメントの行頭に block の頭の形が在る |
-| `RO008` | 呼び出しの規則で、module の中に `module.<call>` がちょうど1つ無いか、その `source` が `target` を指さないか、その `input` に `value`（`var.<名前>` かその属性か、`module.<名前>.<output>`）をそのまま渡していない。順序の識別子が呼び出し先の `depends_on` へ届かない | 入力をそのまま渡す。順序を変えるなら `adr` の決定を先に変える |
+| `RO008` | 呼び出しの規則で、module の中に `module.<call>` がちょうど1つ無いか、その `source` が `target` を指さないか、その `input` に `value`（`var.<名前>` かその属性か、`module.<名前>.<output>` か、`count` を持つ呼び出しの固定の instance の `module.<名前>[<n>].<output>`。`n` は 0 以上の整数を先頭の 0 なしで書く）をそのまま渡していない。`[<n>]` は、式の添字が数のリテラルで値が `n` のときだけ一致し、文字列の添字・splat・変数や式の添字は一致しない。順序の識別子が呼び出し先の `depends_on` へ届かない | 入力をそのまま渡す。順序を変えるなら `adr` の決定を先に変える |
 
 ## 宣言
 
