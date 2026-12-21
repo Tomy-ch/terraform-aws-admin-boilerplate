@@ -459,7 +459,7 @@ test_pass_same_address_in_two_files_counted_per_file if {
 	not fixture.has("[PLAN-WLKEYALIAS-04]", msgs)
 }
 
-ops_ledger_aliases := {"Sid": "ManageOpsLedgerKeyAliases", "Effect": "Allow", "Action": alias_actions, "Resource": [alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger"), alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger-access-log")]}
+ops_ledger_aliases := {"Sid": "ManageOpsLedgerKeyAliases", "Effect": "Allow", "Action": alias_actions, "Resource": [alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger"), alias_arn("ap-northeast-1", "tabp-log-archive-ops-local"), alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger-access-log")]}
 
 test_pass_ops_ledger_aliases_in_log_archive_workload_3 if {
 	la := aliases("tabp-log-archive", ["audit", "audit-access-log"])
@@ -471,6 +471,8 @@ test_violation_ops_ledger_aliases_outside_their_place if {
 	every c in [
 		["tabp-dev", dev, ops_ledger_aliases],
 		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Resource", [alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger")])],
+		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Resource", [alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger"), alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger-access-log")])],
+		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Resource", array.concat(ops_ledger_aliases.Resource, [alias_arn("ap-northeast-1", "tabp-log-archive-ops-local-x")]))],
 		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Resource", array.concat(ops_ledger_aliases.Resource, [alias_arn("ap-northeast-1", "tabp-log-archive-audit")]))],
 		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Condition", key_conditions)],
 		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Action", ["kms:CreateAlias"])],

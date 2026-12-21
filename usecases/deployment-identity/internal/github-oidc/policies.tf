@@ -475,10 +475,10 @@ locals {
   ) : []
   # audit-evidence（log-archive）: アクセスログの Log Group と配送先、保管庫と2つの受けの Bucket の配送元、保管庫の途絶の alarm、
   # 受けの Bucket の複製の alarm（GuardDuty は finding の所属アカウントごと）。ops-ledger（log-archive）: 記録の Bucket のアクセスログの
-  # Log Group と配送先と、記録の Bucket の配送元（決定24）。
+  # Log Group と配送先と、2つの記録の Bucket の配送元（決定24）。
   audit_access_log            = "${local.usecase_iam_all["audit-evidence"].prefix}access-log"
   audit_log_group_names       = local.object_lock_configurable ? [local.audit_access_log, local.ops_ledger_access_log] : []
-  audit_delivery_sources      = local.object_lock_configurable ? concat([for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"], [local.ops_ledger_access_log]) : []
+  audit_delivery_sources      = local.object_lock_configurable ? concat([for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"], [local.ops_ledger_access_log, local.ops_local_access_log]) : []
   audit_delivery_destinations = local.object_lock_configurable ? [local.audit_access_log, local.ops_ledger_access_log] : []
   audit_alarm_names = local.object_lock_configurable ? concat(
     ["${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled"],

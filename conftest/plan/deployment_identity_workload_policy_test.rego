@@ -2425,12 +2425,16 @@ test_violation_action_and_not_action_allow_on_apply_role if {
 
 ops_ledger_bucket := "arn:aws:s3:::tabp-admin-ops-ledger-123456789012-ap-northeast-1-an"
 
+ops_local_bucket := "arn:aws:s3:::tabp-admin-ops-local-123456789012-ap-northeast-1-an"
+
+ops_ledger_buckets := [ops_ledger_bucket, ops_local_bucket]
+
 ops_ledger_statements := [
-	{"Effect": "Allow", "Action": "s3:CreateBucket", "Resource": ops_ledger_bucket, "Condition": {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}},
-	{"Effect": "Allow", "Action": ["s3:AllowVendedLogDeliveryForResource", "s3:PutBucketObjectLockConfiguration", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration"], "Resource": ops_ledger_bucket},
+	{"Effect": "Allow", "Action": "s3:CreateBucket", "Resource": ops_ledger_buckets, "Condition": {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}},
+	{"Effect": "Allow", "Action": ["s3:AllowVendedLogDeliveryForResource", "s3:PutBucketObjectLockConfiguration", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration"], "Resource": ops_ledger_buckets},
 ]
 
-ops_ledger_read := {"Effect": "Allow", "Action": ["s3:GetBucketObjectLockConfiguration", "s3:GetBucketPolicy", "s3:ListBucket"], "Resource": ops_ledger_bucket}
+ops_ledger_read := {"Effect": "Allow", "Action": ["s3:GetBucketObjectLockConfiguration", "s3:GetBucketPolicy", "s3:ListBucket"], "Resource": ops_ledger_buckets}
 
 test_pass_ops_ledger_bucket_in_log_archive if {
 	rcs := array.concat(without(without(valid_world, policy_3_address), read_2_address), [policy_3_rc(array.concat(valid_policy_3, ops_ledger_statements)), read_2_rc(array.concat(valid_read_2, [ops_ledger_read]))])
@@ -2441,12 +2445,19 @@ test_pass_ops_ledger_bucket_in_log_archive if {
 test_violation_ops_ledger_bucket_outside_log_archive if {
 	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, ops_ledger_statements))])
 	every env in [null, "security", "dev", "stg"] {
-		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を %s に許しています", [policy_3_address, ops_ledger_bucket]), messages_for(rcs, decl)) with data.plan.lib.instance_env as env
+		every b in ops_ledger_buckets {
+			fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を %s に許しています", [policy_3_address, b]), messages_for(rcs, decl)) with data.plan.lib.instance_env as env
+		}
 	}
 }
 
 test_violation_ops_ledger_bucket_with_other_name if {
-	other := "arn:aws:s3:::tabp-admin-ops-ledger-123456789012-ap-northeast-1-an-x"
-	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, [{"Effect": "Allow", "Action": "s3:PutBucketPolicy", "Resource": other}]))])
-	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketpolicy を %s に許しています", [policy_3_address, other]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "log-archive"
+	every other in [
+		"arn:aws:s3:::tabp-admin-ops-ledger-123456789012-ap-northeast-1-an-x",
+		"arn:aws:s3:::tabp-admin-ops-local-123456789012-ap-northeast-1-an-x",
+		"arn:aws:s3:::tabp-admin-ops-other-123456789012-ap-northeast-1-an",
+	] {
+		rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, [{"Effect": "Allow", "Action": "s3:PutBucketPolicy", "Resource": other}]))])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketpolicy を %s に許しています", [policy_3_address, other]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "log-archive"
+	}
 }
