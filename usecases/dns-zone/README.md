@@ -1,6 +1,6 @@
 # dns-zone
 
-各環境のアカウント（dev・stg・prd）に、その環境の公開の Route 53 Hosted Zone を1つ持つユースケース。prd の zone は登録したドメインの apex で、dev と stg の zone へ委任する。record は、それが指す先を持つユースケースが書く。常駐層である（[dns-zone/ADR-0001](docs/adr/0001-one-zone-per-environment-account.md)、[scope.md 第7節・第10.2節](../../docs/v1.0-plan/scope.md)）。
+各環境のアカウント（dev・stg・prd）に、その環境の公開の Route 53 Hosted Zone を1つ持つユースケース。prd の zone は登録したドメインの apex で、dev と stg の zone へ委任する。record は、それが指す先を持つユースケースが書く。アプリケーションの有無に関わらずアカウントに置く層である（[dns-zone/ADR-0001](docs/adr/0001-one-zone-per-environment-account.md)）。
 
 ## 解決する問題
 
@@ -29,7 +29,7 @@
 
 | 出力 | 使う側 |
 | --- | --- |
-| `zone_id` | record を書くユースケース（`dns = { zone_id, name }`。[scope.md 第3.1節](../../docs/v1.0-plan/scope.md)） |
+| `zone_id` | record を書くユースケース（[dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md) 決定2） |
 | `zone_arn` | record を書く role の権限の Resource（`deployment-identity`） |
 | `zone_name` | record を書くユースケースと、record を書く権限の名前の絞り込み。末尾のドットを持たない |
 | `name_servers` | dev・stg では prd の `delegations`、prd ではドメインの registrar（人が写す） |

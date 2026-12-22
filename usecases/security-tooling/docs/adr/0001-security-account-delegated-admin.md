@@ -7,7 +7,7 @@
 
 ## Context
 
-AWS SRA は、組織の CloudTrail を CloudTrail の委任管理者のアカウントから管理することを求める（「SHOULD be managed from a CloudTrail delegated administrator account」）。`docs/v1.0-plan/scope.md` 第7節は、このユースケースを「委任管理者（securityのアカウント）で持つ組織の検知」とし、第10.1節は、検知を調べる日常の作業を security のアカウントに置き、管理アカウントに入れない。
+AWS SRA は、組織の CloudTrail を CloudTrail の委任管理者のアカウントから管理することを求める（「SHOULD be managed from a CloudTrail delegated administrator account」）。本リポジトリは、組織の検知を security のアカウントの委任管理者で持ち、検知を調べる日常の作業を security のアカウントで行い、管理アカウントに入れない（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。
 
 組織の trail の所有者は、委任管理者が作っても管理アカウントである（AWS CloudTrail User Guide「Organization trails and event data stores only exist in the management account」）。trail を作るときの CloudWatch Logs の Log Group と、CloudTrail が引き受ける role は、作る呼び出しをしたアカウントに在るものに限られる（同 Guide「Both the CloudWatch Logs log group and log role must exist in the calling account」）。
 
