@@ -10,6 +10,13 @@
 //	promotion-lock merge-check --pr <番号> --head <SHA>
 //	    admin への merge の直前に、受付の組が今も成り立つかを照らす。入力: GH_TOKEN・GITHUB_REPOSITORY
 //
+//	promotion-lock contract
+//	    リリース線への Pull Request の互換の検査が、デプロイブランチの先頭のコードで走らせる。受付が GitHub で探す workflow・
+//	    job・artifact・run-name の形と、gate が GITHUB_OUTPUT へ書く鍵を、`promotion-lock: contract <種類> <workflow> <値>` の
+//	    行で出す。種類は job（job の名前）・artifact-file（artifact の中のファイル）・artifact-name（upload の name の式）・
+//	    run-name（承認の workflow の run-name の式）・output（鍵）。値は行の残り全体で、空白を含みうる。GitHub にも宣言にも
+//	    触れない。入力: 無し
+//
 // 宣言（branches.json と .github/CODEOWNERS）は作業ディレクトリから読む。終了コードは、受け付けるときが 0、受け付けない
 // ときが 1、入力が誤っているか読み切れないときが 2。
 package main
@@ -80,7 +87,10 @@ func run(args []string, getenv func(string) string, g getter, root, dir string, 
 
 func dispatch(args []string, getenv func(string) string, g getter, root, dir string, now func() time.Time, out io.Writer) error {
 	if len(args) == 0 {
-		return xerrors.Wrap(errUsage, "subcommand（gate か merge-check）がありません")
+		return xerrors.Wrap(errUsage, "subcommand（gate・merge-check・contract）がありません")
+	}
+	if args[0] == "contract" {
+		return runContract(args[1:], out)
 	}
 	if getenv("GH_TOKEN") == "" {
 		return xerrors.Wrap(errUsage, "GH_TOKEN がありません")
@@ -216,6 +226,35 @@ func runMergeCheck(a api, args []string, branch, owner string, now func() time.T
 	}
 	fmt.Fprintf(out, "✅ promotion-lock: #%d を merge してよい（%s）\n", v.PR, strings.Join(outputLines(v), " "))
 	return nil
+}
+
+// runContract は、受付が GitHub で探す workflow・job・artifact・run-name の形と、gate が GITHUB_OUTPUT へ書く鍵を、
+// `promotion-lock: contract <種類> ...` の行で出します。GitHub にも木にも触れない。
+func runContract(args []string, out io.Writer) error {
+	if len(args) != 0 {
+		return xerrors.Wrapf(errUsage, "contract は引数を取りません: %v", args)
+	}
+	for _, line := range contractLines() {
+		fmt.Fprintf(out, "promotion-lock: contract %s\n", line)
+	}
+	return nil
+}
+
+// contractLines は、runContract が出す行の本体。output の鍵は outputLines から取り、gate が書く鍵と別に持たない。
+func contractLines() []string {
+	lines := make([]string, 0, len(applyJobs)+4)
+	for _, j := range applyJobs {
+		lines = append(lines, "job "+applyWorkflow+" "+j)
+	}
+	lines = append(lines, "job "+gateWorkflow+" "+gateJob,
+		"artifact-file "+gateWorkflow+" "+lockFile,
+		"artifact-name "+gateWorkflow+" "+artifactNameExpr,
+		"run-name "+recoveryWorkflow+" "+recoveryRunName)
+	for _, kv := range outputLines(verdict{}) {
+		k, _, _ := strings.Cut(kv, "=")
+		lines = append(lines, "output "+gateWorkflow+" "+k)
+	}
+	return lines
 }
 
 func outputLines(v verdict) []string {
