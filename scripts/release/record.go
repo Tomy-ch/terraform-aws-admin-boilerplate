@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,13 +60,20 @@ var (
 	errRunTimeout  = xerrors.New("❌ run が時間内に完了しませんでした")
 	errArtifact    = xerrors.New("❌ artifact を読めません")
 	errUnmet       = xerrors.New("❌ 必須の検査の記録が未達です。タグを打たずに止めました")
+	errLocked      = xerrors.New("❌ 同じ版の記録を作る別の実行があります。前の実行が異常終了したなら、ロックのファイルを消してから打ち直してください")
+	errRepo        = xerrors.New("❌ git の origin と gh の対象のリポジトリが違います")
+	errTree        = xerrors.New("❌ 固定した commit の木を取り出せません")
 )
 
 // recordOut は、記録の作成の結果。タグと Release の段が読む。Notes は、ノートの後に記録の表を連ねた Release の本文。
+// Body は判定した記録の JSON で、Release に添えた asset の読み戻しはこれと比べる（手元のファイルを開き直さない）。
+// Repo は、git の origin と gh の対象として照らした `<owner>/<repo>`。
 type recordOut struct {
 	SHA    string
 	Record string
 	Notes  string
+	Body   []byte
+	Repo   string
 }
 
 // tableFile は、記録の表を書くファイルの名前（記録の隣）。
@@ -77,8 +86,11 @@ type recorder struct {
 	out   func(name string, args ...string) (string, error)
 	now   func() time.Time
 	sleep func(time.Duration)
-	// fsys は、固定した commit の木（基点へ合わせた作業ツリー）のリポジトリ直下。
-	fsys fs.FS
+	// tree は、commit の追跡された木を dir に取り出し、そのリポジトリ直下を返す。作業ツリーは読まない（sparse checkout や
+	// 追跡されないファイルで対象が変わる）。
+	tree func(sha, dir string) (fs.FS, error)
+	// repo は、gh の操作の対象（`<owner>/<repo>`）。
+	repo string
 	// dir は、記録と取り出した結果を書くディレクトリ。
 	dir string
 	// poll・find・wait は、run の照会の間隔と、run が現れるまでと完了するまでの上限。
@@ -88,8 +100,14 @@ type recorder struct {
 }
 
 // record は、基点の先頭の commit を固定し、検査と drift を起動して待ち、結果を宣言と突き合わせる。未達なら記録を
-// 書いたうえで errUnmet を返す。
+// 書いたうえで errUnmet を返す。同じ版の記録を作る実行は、同時に1つに限る。
 func (c recorder) record(decl branchdecl.Branches, base, next string) (recordOut, error) {
+	unlock, err := lock(c.dir)
+	if err != nil {
+		return recordOut{}, err
+	}
+	defer unlock()
+
 	if err := c.checkPermission(); err != nil {
 		return recordOut{}, err
 	}
@@ -104,7 +122,15 @@ func (c recorder) record(decl branchdecl.Branches, base, next string) (recordOut
 		return recordOut{}, err
 	}
 
-	raw, err := fs.ReadFile(c.fsys, releasecheckdecl.File)
+	work, err := os.MkdirTemp(c.dir, "run-")
+	if err != nil {
+		return recordOut{}, xerrors.Wrapf(err, "%s の下の作業ディレクトリの作成", c.dir)
+	}
+	fsys, err := c.tree(sha, filepath.Join(work, "tree"))
+	if err != nil {
+		return recordOut{}, err
+	}
+	raw, err := fs.ReadFile(fsys, releasecheckdecl.File)
 	if err != nil {
 		return recordOut{}, xerrors.Wrapf(err, "%s の読み取り", releasecheckdecl.File)
 	}
@@ -112,9 +138,13 @@ func (c recorder) record(decl branchdecl.Branches, base, next string) (recordOut
 	if err != nil {
 		return recordOut{}, err
 	}
-	targets, err := releaserecord.ReadTargets(c.fsys, checks)
+	targets, err := releaserecord.ReadTargets(fsys, checks)
 	if err != nil {
 		return recordOut{}, err
+	}
+	note, err := fs.ReadFile(fsys, notePath(next))
+	if err != nil {
+		return recordOut{}, xerrors.Wrapf(err, "固定した commit の %s の読み取り", notePath(next))
 	}
 
 	defaultBranch, err := c.defaultBranch()
@@ -122,20 +152,29 @@ func (c recorder) record(decl branchdecl.Branches, base, next string) (recordOut
 		return recordOut{}, err
 	}
 
+	// 起動の前に在った run を控え、起動の後に現れた run だけを数える。
 	since := c.now().Add(-clockSkew)
-	if err := c.run(step{name: "gh", args: []string{"workflow", "run", verifyWorkflow, "--ref", base}}); err != nil {
+	verifySeen, err := c.runIDs(verifyWorkflow, base, since)
+	if err != nil {
 		return recordOut{}, err
 	}
-	if err := c.run(step{name: "gh", args: []string{"workflow", "run", driftWorkflow, "--ref", defaultBranch}}); err != nil {
+	driftSeen, err := c.runIDs(driftWorkflow, defaultBranch, since)
+	if err != nil {
+		return recordOut{}, err
+	}
+	if err := c.run(step{name: "gh", args: []string{"workflow", "run", verifyWorkflow, "--repo", c.repo, "--ref", base}}); err != nil {
+		return recordOut{}, err
+	}
+	if err := c.run(step{name: "gh", args: []string{"workflow", "run", driftWorkflow, "--repo", c.repo, "--ref", defaultBranch}}); err != nil {
 		return recordOut{}, err
 	}
 	log.Printf("🚀 %s（%s）と %s（%s）を起動しました。完了を待ちます", verifyWorkflow, base, driftWorkflow, defaultBranch)
 
-	verify, err := c.findRun(verifyWorkflow, base, sha, since)
+	verify, err := c.findRun(verifyWorkflow, base, sha, since, verifySeen)
 	if err != nil {
 		return recordOut{}, err
 	}
-	drift, err := c.findRun(driftWorkflow, defaultBranch, "", since)
+	drift, err := c.findRun(driftWorkflow, defaultBranch, "", since, driftSeen)
 	if err != nil {
 		return recordOut{}, err
 	}
@@ -154,17 +193,44 @@ func (c recorder) record(decl branchdecl.Branches, base, next string) (recordOut
 		return recordOut{}, err
 	}
 	for _, name := range unitArtifacts {
-		files, err := c.unitFiles(verify, name)
+		files, err := c.unitFiles(verify, name, work)
 		if err != nil {
 			return recordOut{}, err
 		}
 		in.Units = append(in.Units, files...)
 	}
-	if in.DriftFiles, err = c.driftFiles(drift); err != nil {
+	if in.DriftFiles, err = c.driftFiles(drift, work); err != nil {
 		return recordOut{}, err
 	}
 
-	return c.write(releaserecord.Judge(in))
+	out, err := c.write(releaserecord.Judge(in), string(note))
+	out.Repo = c.repo
+
+	return out, err
+}
+
+// lock は、dir の版の記録を作る実行を1つに限る。dir の隣にロックのファイルを排他で作り、解く関数を返す。
+func lock(dir string) (func(), error) {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, xerrors.Wrapf(err, "%s の作成", dir)
+	}
+	root, err := os.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s を開けません", filepath.Dir(dir))
+	}
+	name := filepath.Base(dir) + ".lock"
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		_ = root.Close()
+
+		return nil, xerrors.Wrapf(errLocked, "%s: %v", dir+".lock", err)
+	}
+	_ = f.Close()
+
+	return func() {
+		_ = root.Remove(name)
+		_ = root.Close()
+	}, nil
 }
 
 // checkPermission は、token の持ち主がリポジトリへ書き込めることを確かめる。起動と Release の作成の前に止めるための
@@ -257,13 +323,35 @@ func (c recorder) defaultBranch() (string, error) {
 	return repo.DefaultBranch, nil
 }
 
-// findRun は、since の後に workflow_dispatch で branch に起動した run を、ちょうど1つ見つかるまで待つ。sha が空で
-// なければ head_sha も照らす。2つ以上あれば、ほかの起動と区別できないので止める。
-func (c recorder) findRun(workflow, branch, sha string, since time.Time) (ghactions.Run, error) {
+func dispatchQuery(branch string, since time.Time) url.Values {
 	q := url.Values{}
 	q.Set("event", releaserecord.Event)
 	q.Set("branch", branch)
 	q.Set("created", ">="+since.UTC().Format(time.RFC3339))
+
+	return q
+}
+
+// runIDs は、since の後に workflow_dispatch で branch に起動した run の id を返す。起動の前に控え、ほかの起動の run を
+// 除くのに使う。
+func (c recorder) runIDs(workflow, branch string, since time.Time) (map[int64]bool, error) {
+	runs, err := ghactions.Runs(c.api, workflow, dispatchQuery(branch, since))
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]bool{}
+	for _, r := range runs {
+		out[r.ID] = true
+	}
+
+	return out, nil
+}
+
+// findRun は、since の後に workflow_dispatch で branch に起動し、seen（起動の前に在った run）に無い run を、ちょうど
+// 1つ見つかるまで待つ。sha が空でなければ head_sha も照らす。2つ以上あれば、同じ時に別の起動があり、どれが自分の
+// 起動かを決められないので止める。
+func (c recorder) findRun(workflow, branch, sha string, since time.Time, seen map[int64]bool) (ghactions.Run, error) {
+	q := dispatchQuery(branch, since)
 	deadline := c.now().Add(c.find)
 	for {
 		runs, err := ghactions.Runs(c.api, workflow, q)
@@ -272,7 +360,7 @@ func (c recorder) findRun(workflow, branch, sha string, since time.Time) (ghacti
 		}
 		var hit []ghactions.Run
 		for _, r := range runs {
-			if r.Event == releaserecord.Event && r.HeadBranch == branch && (sha == "" || r.HeadSHA == sha) {
+			if !seen[r.ID] && r.Event == releaserecord.Event && r.HeadBranch == branch && (sha == "" || r.HeadSHA == sha) {
 				hit = append(hit, r)
 			}
 		}
@@ -327,9 +415,11 @@ func (c recorder) jobs(r ghactions.Run) ([]releaserecord.Job, error) {
 			Status     string `json:"status"`
 			Conclusion string `json:"conclusion"`
 			RunAttempt int    `json:"run_attempt"`
+			RunID      int64  `json:"run_id"`
 		} `json:"jobs"`
 	}
 	path := fmt.Sprintf("/actions/runs/%d/attempts/%d/jobs?per_page=100", r.ID, r.RunAttempt)
+	idBase := ""
 	var out []releaserecord.Job
 	total := -1
 	seen := map[string]bool{}
@@ -348,8 +438,8 @@ func (c recorder) jobs(r ghactions.Run) ([]releaserecord.Job, error) {
 		}
 		total = *p.TotalCount
 		for _, j := range *p.Jobs {
-			if j.Name == "" || j.Status == "" || j.RunAttempt != r.RunAttempt {
-				return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の job の記録が欠けているか attempt が違います", path)
+			if j.Name == "" || j.Status == "" || j.RunAttempt != r.RunAttempt || j.RunID != r.ID {
+				return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の job の記録が欠けているか、run か attempt が違います", path)
 			}
 			conclusion := ""
 			if j.Status == "completed" {
@@ -357,7 +447,12 @@ func (c recorder) jobs(r ghactions.Run) ([]releaserecord.Job, error) {
 			}
 			out = append(out, releaserecord.Job{Name: j.Name, Conclusion: conclusion})
 		}
-		if next != "" && !strings.HasPrefix(next, c.api.Base+"/actions/runs/") && (c.api.Root == "" || !strings.HasPrefix(next, c.api.Root+"/repositories/")) {
+		if next != "" && c.api.Root != "" && idBase == "" && strings.HasPrefix(next, c.api.Root+"/repositories/") {
+			if idBase, err = c.api.IDBase(); err != nil {
+				return nil, err
+			}
+		}
+		if next != "" && !samePage(next, c.api.Base+path) && (idBase == "" || !samePage(next, idBase+path)) {
 			return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の次の頁の URL を使えません: %s", path, next)
 		}
 		u = next
@@ -369,10 +464,21 @@ func (c recorder) jobs(r ghactions.Run) ([]releaserecord.Job, error) {
 	return out, nil
 }
 
-// artifact は、run の、名前が `<prefix>-<attempt>` の artifact をちょうど1つ見つけて取り出し、中のファイルの
-// パスを返す。見つからない・2つ以上・期限切れは、found を偽にして理由を返す（記録の未達に数える）。REST を読めない、
+// samePage は、u が first と同じ問いの、頁の番号だけを足した URL（`<first>&page=<数>`）かを返す。
+func samePage(u, first string) bool {
+	n, ok := strings.CutPrefix(u, first+"&page=")
+	if !ok || n == "" {
+		return false
+	}
+	_, err := strconv.Atoi(n)
+
+	return err == nil
+}
+
+// artifact は、run の、名前が `<prefix>-<attempt>` の artifact をちょうど1つ見つけて work の下へ取り出し、中のファイルの
+// パスを返す。見つからない・2つ以上・期限切れは、理由を返す（記録の未達に数える）。REST を読めない、
 // zip が上限を超える・壊れている、は誤り。
-func (c recorder) artifact(r ghactions.Run, prefix string) (paths []string, reason string, err error) {
+func (c recorder) artifact(r ghactions.Run, prefix, work string) (paths []string, reason string, err error) {
 	name := prefix + "-" + strconv.Itoa(r.RunAttempt)
 	var list struct {
 		TotalCount *int `json:"total_count"`
@@ -412,13 +518,13 @@ func (c recorder) artifact(r ghactions.Run, prefix string) (paths []string, reas
 	if err != nil {
 		return nil, "", err
 	}
-	paths, err = extract(body, filepath.Join(c.dir, "artifacts", name))
+	paths, err = extract(body, filepath.Join(work, name))
 
 	return paths, "", err
 }
 
-// extract は、zip の直下のファイルを dir へ書き、そのパスを辞書順で返す。ディレクトリを含む名前・上限を超える
-// 大きさや件数・壊れた zip は errArtifact。
+// extract は、zip の直下のファイルを、新しく作る dir へ書き、そのパスを辞書順で返す。ディレクトリを含む名前・同じ
+// 名前の2つのファイル・上限を超える大きさや件数・壊れた zip・既に在る dir は errArtifact。
 func extract(body []byte, dir string) ([]string, error) {
 	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
@@ -427,10 +533,17 @@ func extract(body []byte, dir string) ([]string, error) {
 	if len(zr.File) > entryCount {
 		return nil, xerrors.Wrapf(errArtifact, "%s: ファイルが %d 件あります（上限 %d）", dir, len(zr.File), entryCount)
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, xerrors.Wrapf(err, "%s の作成", dir)
+	// 既に在るディレクトリへは書かない。書き込みは os.Root を通し、リンクを辿って dir の外へ出ない。
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		return nil, xerrors.Wrapf(errArtifact, "%s の作成: %v", dir, err)
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, xerrors.Wrapf(errArtifact, "%s を開けません: %v", dir, err)
+	}
+	defer func() { _ = root.Close() }()
 	var out []string
+	seen := map[string]bool{}
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -439,6 +552,10 @@ func extract(body []byte, dir string) ([]string, error) {
 		if f.Name != name || name == "." || name == ".." || strings.Contains(name, `\`) {
 			return nil, xerrors.Wrapf(errArtifact, "%s: 直下でないファイル %q があります", dir, f.Name)
 		}
+		if seen[name] {
+			return nil, xerrors.Wrapf(errArtifact, "%s: 同じ名前のファイル %q が2つあります", dir, name)
+		}
+		seen[name] = true
 		if f.UncompressedSize64 > entryLimit {
 			return nil, xerrors.Wrapf(errArtifact, "%s: %s が上限 %d を超えます", dir, f.Name, entryLimit)
 		}
@@ -451,11 +568,10 @@ func extract(body []byte, dir string) ([]string, error) {
 		if err != nil || len(data) > entryLimit {
 			return nil, xerrors.Wrapf(errArtifact, "%s: %s を読めません", dir, f.Name)
 		}
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, data, 0o600); err != nil {
-			return nil, xerrors.Wrapf(err, "%s の書き込み", p)
+		if err := writeNew(root, name, data); err != nil {
+			return nil, err
 		}
-		out = append(out, p)
+		out = append(out, filepath.Join(dir, name))
 	}
 	slices.Sort(out)
 
@@ -464,8 +580,8 @@ func extract(body []byte, dir string) ([]string, error) {
 
 // unitFiles は、単位の結果の artifact の中の JSON を読む。artifact が無い・中身が0件・読めないファイルは、理由を
 // 持つ UnitFile にして記録の未達に数える。
-func (c recorder) unitFiles(r ghactions.Run, prefix string) ([]releaserecord.UnitFile, error) {
-	paths, reason, err := c.artifact(r, prefix)
+func (c recorder) unitFiles(r ghactions.Run, prefix, work string) ([]releaserecord.UnitFile, error) {
+	paths, reason, err := c.artifact(r, prefix, work)
 	if err != nil {
 		return nil, err
 	}
@@ -491,8 +607,8 @@ func (c recorder) unitFiles(r ghactions.Run, prefix string) ([]releaserecord.Uni
 
 // driftFiles は、drift の記録の artifact の中の記録を読む。artifact が無い・読めない記録は、理由を持つ DriftFile に
 // して記録の未達に数える。
-func (c recorder) driftFiles(r ghactions.Run) ([]releaserecord.DriftFile, error) {
-	paths, reason, err := c.artifact(r, driftArtifact)
+func (c recorder) driftFiles(r ghactions.Run, work string) ([]releaserecord.DriftFile, error) {
+	paths, reason, err := c.artifact(r, driftArtifact, work)
 	if err != nil {
 		return nil, err
 	}
@@ -513,8 +629,9 @@ func (c recorder) driftFiles(r ghactions.Run) ([]releaserecord.DriftFile, error)
 	return out, nil
 }
 
-// write は、記録の JSON と表を dir へ書く。未達なら書いたうえで errUnmet を返す。
-func (c recorder) write(rec releaserecord.Record) (recordOut, error) {
+// write は、記録の JSON と表を dir へ書く。未達なら書いたうえで errUnmet を返す。達成なら、ノート note の後に表を
+// 連ねた Release の本文も書く。
+func (c recorder) write(rec releaserecord.Record, note string) (recordOut, error) {
 	body, err := rec.Marshal()
 	if err != nil {
 		return recordOut{}, xerrors.Wrap(err, "記録の組み立て")
@@ -522,7 +639,7 @@ func (c recorder) write(rec releaserecord.Record) (recordOut, error) {
 	if err := os.MkdirAll(c.dir, 0o750); err != nil {
 		return recordOut{}, xerrors.Wrapf(err, "%s の作成", c.dir)
 	}
-	out := recordOut{SHA: rec.SHA, Record: filepath.Join(c.dir, recordAsset)}
+	out := recordOut{SHA: rec.SHA, Record: filepath.Join(c.dir, recordAsset), Body: body}
 	table := rec.Table()
 	tablePath := filepath.Join(c.dir, tableFile)
 	if err := os.WriteFile(out.Record, body, 0o600); err != nil {
@@ -536,27 +653,41 @@ func (c recorder) write(rec releaserecord.Record) (recordOut, error) {
 	}
 	log.Printf("✅ 必須の検査の記録は達成です（%s）", out.Record)
 
-	notes, err := c.writeNotes(rec.Release, table)
-	if err != nil {
+	if out.Notes, err = writeNotes(c.dir, note, table); err != nil {
 		return recordOut{}, err
 	}
-	out.Notes = notes
 
 	return out, nil
 }
 
-// writeNotes は、版 next のリリースノートの後に空行を1つ置いて記録の表を連ねた Release の本文を、記録の隣に書く。
-func (c recorder) writeNotes(next, table string) (string, error) {
-	body, err := fs.ReadFile(c.fsys, notePath(next))
+// writeNotes は、ノート note の後に空行を1つ置いて記録の表を連ねた Release の本文を、dir の notes.md に書き、その
+// パスを返す。
+func writeNotes(dir, note, table string) (string, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", xerrors.Wrapf(err, "%s の読み取り", notePath(next))
+		return "", xerrors.Wrapf(err, "%s を開けません", dir)
 	}
-	p := filepath.Join(c.dir, "notes.md")
-	if err := os.WriteFile(p, []byte(strings.TrimRight(string(body), "\n")+"\n\n"+table), 0o600); err != nil {
-		return "", xerrors.Wrapf(err, "%s の書き込み", p)
+	defer func() { _ = root.Close() }()
+	if err := root.WriteFile("notes.md", []byte(strings.TrimRight(note, "\n")+"\n\n"+table), 0o600); err != nil {
+		return "", xerrors.Wrapf(err, "%s の notes.md の書き込み", dir)
 	}
 
-	return p, nil
+	return filepath.Join(dir, "notes.md"), nil
+}
+
+// writeNew は、root の直下に name を新しく作って data を書く。既に在るもの（リンクを含む）には書かない。
+func writeNew(root *os.Root, name string, data []byte) error {
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return xerrors.Wrapf(errArtifact, "%s の作成: %v", name, err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+
+		return xerrors.Wrapf(errArtifact, "%s の書き込み: %v", name, err)
+	}
+
+	return f.Close()
 }
 
 const (
@@ -566,24 +697,124 @@ const (
 	apiTimeout   = 60 * time.Second
 )
 
-// hostRecord は、ホストの gh の認証で recorder を組み立てて記録を作る。
+// hostRecord は、ホストの gh の認証で recorder を組み立てて記録を作る。git の origin と gh の対象が同じリポジトリで
+// あることを確かめてから、REST と gh の操作をそのリポジトリへ向ける。
 func hostRecord(decl branchdecl.Branches, base, next string) (recordOut, error) {
+	repo, err := resolveRepo(output)
+	if err != nil {
+		return recordOut{}, err
+	}
 	token, err := output("gh", "auth", "token")
 	if err != nil {
 		return recordOut{}, err
 	}
-	repo, err := output("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
-	if err != nil {
-		return recordOut{}, err
+	g := ghactions.HTTPGetter{
+		Client: &http.Client{Timeout: apiTimeout}, Token: strings.TrimSpace(token), Deadline: time.Now().Add(recordBudget), MaxBody: artifactLimit,
 	}
-	g := ghactions.HTTPGetter{Client: &http.Client{Timeout: apiTimeout}, Token: strings.TrimSpace(token), Deadline: time.Now().Add(recordBudget)}
 	c := recorder{
-		api: ghactions.NewAPI(g, apiRoot, strings.TrimSpace(repo)), run: run, out: output, now: time.Now, sleep: time.Sleep,
-		fsys: os.DirFS("."), dir: filepath.Join(recordDir, next),
+		api: ghactions.NewAPI(g, apiRoot, repo), run: run, out: output, now: time.Now, sleep: time.Sleep,
+		tree: hostTree, repo: repo, dir: filepath.Join(recordDir, next),
 		poll: 30 * time.Second, find: 10 * time.Minute, wait: 90 * time.Minute,
 	}
 
 	return c.record(decl, base, next)
+}
+
+// githubRemote は、origin の URL から GitHub の `<owner>/<repo>` を読む。
+var githubRemote = regexp.MustCompile(`^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+
+// resolveRepo は、git の origin と gh の対象（GH_REPO の上書きを含む）が同じ GitHub のリポジトリであることを確かめ、
+// その `<owner>/<repo>` を返す。違えば、タグを push する先と証跡を集める先が分かれるので errRepo。
+func resolveRepo(out func(name string, args ...string) (string, error)) (string, error) {
+	remote, err := out("git", "remote", "get-url", "origin")
+	if err != nil {
+		return "", err
+	}
+	m := githubRemote.FindStringSubmatch(strings.TrimSpace(remote))
+	if m == nil {
+		return "", xerrors.Wrapf(errRepo, "origin %q は GitHub のリポジトリの URL ではありません", strings.TrimSpace(remote))
+	}
+	gh, err := out("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(m[1], strings.TrimSpace(gh)) {
+		return "", xerrors.Wrapf(errRepo, "origin %s・gh %s", m[1], strings.TrimSpace(gh))
+	}
+
+	return strings.TrimSpace(gh), nil
+}
+
+// hostTree は、commit sha の追跡された木を `git archive` で dir へ取り出す。
+func hostTree(sha, dir string) (fs.FS, error) {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, xerrors.Wrapf(errTree, "%s: %v", dir, err)
+	}
+	tarPath := dir + ".tar"
+	if err := run(step{name: "git", args: []string{"archive", "--format=tar", "-o", tarPath, sha}}); err != nil {
+		return nil, xerrors.Wrapf(errTree, "%v", err)
+	}
+	f, err := os.Open(filepath.Clean(tarPath))
+	if err != nil {
+		return nil, xerrors.Wrapf(errTree, "%v", err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := untar(f, dir); err != nil {
+		return nil, err
+	}
+
+	return os.DirFS(dir), nil
+}
+
+// untar は、tar の通常のファイルとディレクトリを dir へ書く。リンクは書かない（記録が読む宣言と Terraform の
+// ファイルはリンクでない）。dir の外を指す名前は errTree。
+func untar(r io.Reader, dir string) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return xerrors.Wrapf(errTree, "%v", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return xerrors.Wrapf(errTree, "%v", err)
+	}
+	defer func() { _ = root.Close() }()
+	tr := tar.NewReader(r)
+	for {
+		h, err := tr.Next()
+		if xerrors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return xerrors.Wrapf(errTree, "%v", err)
+		}
+		name := path.Clean(h.Name)
+		if !fs.ValidPath(name) || name == "." {
+			if name == "." {
+				continue
+			}
+
+			return xerrors.Wrapf(errTree, "木の外を指す名前 %q があります", h.Name)
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := root.MkdirAll(name, 0o750); err != nil {
+				return xerrors.Wrapf(errTree, "%v", err)
+			}
+		case tar.TypeReg:
+			if h.Size > artifactLimit {
+				return xerrors.Wrapf(errTree, "%s が上限 %d を超えます", name, artifactLimit)
+			}
+			if err := root.MkdirAll(path.Dir(name), 0o750); err != nil {
+				return xerrors.Wrapf(errTree, "%v", err)
+			}
+			data, err := io.ReadAll(io.LimitReader(tr, artifactLimit))
+			if err != nil {
+				return xerrors.Wrapf(errTree, "%s: %v", name, err)
+			}
+			if err := root.WriteFile(name, data, 0o600); err != nil {
+				return xerrors.Wrapf(errTree, "%s: %v", name, err)
+			}
+		}
+	}
 }
 
 // readRecord は、手元に書いた記録を読む。未知のキーと余分な値は読めない記録とする。

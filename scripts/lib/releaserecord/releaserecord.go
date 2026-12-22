@@ -98,11 +98,13 @@ type DriftFile struct {
 //   - TestDirs: そのうち terraform test を持つもの（tf-test の単位）
 //   - Roots: usecase を呼ぶ env の root（drift の単位。tf-validate・tf-lint・tf-test の単位にも足す）
 //   - RootTests: Roots のうち terraform test を持つもの
+//   - CheckJobs: 宣言の検査ごとに、scheduled-verify が呼ぶ workflow の job の表示名（matrix の job は `${{` の前まで）
 type Targets struct {
 	Dirs      map[string][]string
 	TestDirs  map[string][]string
 	Roots     map[string][]string
 	RootTests map[string]bool
+	CheckJobs map[string][]string
 }
 
 // Input は、記録の材料。
@@ -193,11 +195,15 @@ func Judge(in Input) Record {
 }
 
 // checkRun は、run が固定した commit のために起動した、完了した run であることを確かめる。sha が空なら commit を
-// 照らさない（drift の run は既定のブランチから起動し、各 root の plan する commit は記録が持つ）。
+// 照らさない（drift の run は既定のブランチから起動し、各 root の plan する commit は記録が持つ）。attempt は1に限る。
+// 再実行の attempt は、前の attempt の成功した job の結果を引き継ぐので、同じ attempt で走ったことを示さない。
 func checkRun(label string, r Run, branch, sha string) []string {
 	var out []string
-	if r.ID < 1 || r.Attempt < 1 {
-		out = append(out, fmt.Sprintf("%s の run の識別子が欠けています（id %d・attempt %d）", label, r.ID, r.Attempt))
+	if r.ID < 1 {
+		out = append(out, fmt.Sprintf("%s の run の識別子が欠けています（id %d）", label, r.ID))
+	}
+	if r.Attempt != 1 {
+		out = append(out, fmt.Sprintf("%s の run の attempt が %d です（起動した最初の attempt でなければなりません）", label, r.Attempt))
 	}
 	if r.Event != Event {
 		out = append(out, fmt.Sprintf("%s の run の event が %q です（%s でなければなりません）", label, r.Event, Event))
@@ -284,7 +290,7 @@ func judgeUsecase(in Input, name string, stages map[string]map[string]unitresult
 	u := Usecase{Name: name, Rows: []Row{}}
 
 	for _, c := range in.Decl.CommonChecks {
-		u.Rows = append(u.Rows, jobRow(c, in.VerifyJobs))
+		u.Rows = append(u.Rows, jobRow(c, in.Targets.CheckJobs[c], in.VerifyJobs))
 		if c == unitsCheck {
 			u.Rows = append(u.Rows, unitRows(in.Targets, name, stages)...)
 			u.Rows = append(u.Rows, policyRows(in.Decl, name, stages)...)
@@ -301,32 +307,61 @@ func judgeUsecase(in Input, name string, stages map[string]map[string]unitresult
 	return u
 }
 
-// jobRow は、宣言の検査 check の job（scheduled-verify の `call-<check> / <job>`）がすべて success であるかの行。
-func jobRow(check string, jobs []Job) Row {
+// jobRow は、宣言の検査 check の job（scheduled-verify の `call-<check> / <job>`）の行。want は、呼ばれる workflow の
+// job の表示名で、それぞれに当たる job が在り（matrix でない job はちょうど1つ）、当たった job と接頭辞に合うすべての
+// job が success のときに限り満たす。
+func jobRow(check string, want []string, jobs []Job) Row {
 	prefix := "call-" + check + " / "
-	var names, bad []string
+	row := Row{Check: check, Unit: wholeUnit, Status: Unmet}
+	if len(want) == 0 {
+		row.Reason = "期待する job を数えられません"
+
+		return row
+	}
+
+	var reasons []string
+	for _, w := range want {
+		// 名前に式を持つ job（matrix）は、式の前までの字面で当てる。名前を持たない matrix の job は `<id> (...)` に展開される。
+		literal, matrix := w, false
+		if before, _, ok := strings.Cut(w, "${{"); ok {
+			literal, matrix = before, true
+		}
+		exact, expanded := 0, 0
+		for _, j := range jobs {
+			switch {
+			case matrix && strings.HasPrefix(j.Name, prefix+literal):
+				expanded++
+			case !matrix && j.Name == prefix+w:
+				exact++
+			case !matrix && strings.HasPrefix(j.Name, prefix+w+" ("):
+				expanded++
+			}
+		}
+		switch {
+		case exact == 0 && expanded == 0:
+			reasons = append(reasons, "job "+prefix+w+" がありません")
+		case exact > 1:
+			reasons = append(reasons, fmt.Sprintf("job %s%s が %d 件あります", prefix, w, exact))
+		}
+	}
 
 	for _, j := range jobs {
-		if !strings.HasPrefix(j.Name, prefix) {
+		if !strings.HasPrefix(j.Name, prefix) || j.Conclusion == "success" {
 			continue
 		}
-		names = append(names, j.Name)
-		if j.Conclusion != "success" {
-			c := j.Conclusion
-			if c == "" {
-				c = "未完了"
-			}
-			bad = append(bad, fmt.Sprintf("%s: %s", j.Name, c))
+		c := j.Conclusion
+		if c == "" {
+			c = "未完了"
 		}
+		reasons = append(reasons, fmt.Sprintf("%s: %s", j.Name, c))
 	}
 
-	row := Row{Check: check, Unit: wholeUnit, Status: Met}
-	switch {
-	case len(names) == 0:
-		row.Status, row.Reason = Unmet, "job "+prefix+"* がありません"
-	case len(bad) > 0:
-		row.Status, row.Reason = Unmet, strings.Join(bad, "、")
+	if len(reasons) > 0 {
+		row.Reason = strings.Join(reasons, "、")
+
+		return row
 	}
+	row.Status = Met
 
 	return row
 }

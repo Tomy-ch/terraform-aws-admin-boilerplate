@@ -12,7 +12,8 @@ Release のタグを打つ。タグの前に、基点のブランチ（`producti
 
 前提:
 
-- 手元の `gh` が、対象のリポジトリへ書き込める利用者として認証されていること。`make tag-*` は workflow を起動し（`gh workflow run`）、Release を作って asset を添える。書き込めなければ、起動の前に止まる
+- 手元の `gh` が、対象のリポジトリへ書き込める利用者として認証されていること。`make tag-*` は workflow を起動し（`gh workflow run`）、Release を作って asset を添える。起動の前に照らすのは、利用者がリポジトリへ書き込めること（`permissions.push`）だけで、token の scope は照らさない。token の権限で起動が拒まれればタグの前に止まり、Release の作成か添付が拒まれれば 5 の手順で足す
+- git の `origin` と `gh` の対象（`GH_REPO` の上書きを含む）が、同じ GitHub のリポジトリであること。違えば、起動の前に止まる
 - 版のリリースノート `.github/release/<版>.md` が、`production` の先頭に在ること（`release-notes` のスキルで作る）
 
 ## 2. 6つのデプロイブランチを揃える
@@ -28,15 +29,17 @@ drift の検査は、各 env のデプロイブランチの先頭を plan する
 | パッチ・マイナー・メジャーを上げる | `make tag-patch` / `make tag-minor` / `make tag-major` |
 | 版を名指す（タグが無い初回） | `make tag-version VERSION=vX.Y.Z` |
 
-`make tag-*` は次の順に進み、どこかで止まればタグを打たない。
+`make tag-*` は次の順に進む。1〜6 のどこかで止まれば、タグを打たない。
 
 1. `production` を origin の先頭へ合わせ、リリースノートを確かめる
-2. token の持ち主がリポジトリへ書き込めることを確かめる
-3. `production` の先頭の commit と木を固定し、6つのデプロイブランチの先頭の木を照らす
-4. scheduled-verify を `production` で、drift を既定のブランチ（リリース線）で起動し、完了を待つ。所要は約20〜30分（scheduled-verify が最も長い）
+2. 同じ版の記録を作る別の実行が無いことを確かめる（`tmp/release/<版>.lock` を作る）。git の `origin` と `gh` の対象が同じリポジトリであることと、利用者がそこへ書き込めることを確かめる
+3. `production` の先頭の commit と木を固定し、6つのデプロイブランチの先頭の木を照らす。宣言と対象とノートは、作業ツリーでなく、固定した commit の木（`git archive`）から読む
+4. 起動の前に在った手動の run を控えてから、scheduled-verify を `production` で、drift を既定のブランチ（リリース線）で起動し、控えに無い run がちょうど1つずつ現れるのを待ち、完了を待つ。所要は約20〜30分（scheduled-verify が最も長い）
 5. scheduled-verify の job と、対象の単位ごとの結果の artifact と、drift の記録の artifact を集め、宣言と突き合わせる。記録と表を `tmp/release/<版>/` に書く
 6. 未達なら止まる。達成なら `production` の先頭が固定した commit から動いていないことを確かめ、その commit にタグを打って push する
-7. ノートの後に達否の表を連ねた本文で Release を作り、記録（`release-record.json`）を添え、読み戻して手元と同じことを確かめる
+7. ノートの後に達否の表を連ねた本文で Release を作り、記録（`release-record.json`）を添え、読み戻して判定した記録と同じことを確かめる。ここで止まったときは、タグが残る（5 の手順で足す）
+
+前の実行が異常終了して `tmp/release/<版>.lock` が残ったときは、ほかの実行が無いことを確かめてから消す。
 
 ## 4. 未達のとき
 
@@ -49,12 +52,13 @@ drift の検査は、各 env のデプロイブランチの先頭を plan する
 | drift の木が違う | 2 の手順でデプロイブランチを揃えてから打ち直す |
 | drift の判定が `drift`・`inconclusive`・`failed` | drift の run のログを読む。`inconclusive`（apply と重なった）なら、apply が終わってから打ち直す |
 | run が見つからない・2つ以上ある | 同じ時刻に別の手動の起動が無かったかを確かめ、打ち直す |
+| run の attempt が1でない | 待つ間に run が再実行された。再実行の attempt は前の attempt の成功した job の結果を引き継ぐので、記録に使わない。打ち直す |
 
 打ち直しは同じ `make tag-*` で行う。記録はそのたびに作り直す。
 
 ## 5. タグの後に止まったとき
 
-タグを push した後に Release の作成か asset の添付が失敗したら、`make tag-resume VERSION=vX.Y.Z` で欠けを足す。手元の `tmp/release/<版>/release-record.json` が、その版の、タグの commit に結びつく達成の記録でなければ、何もせずに止まる。タグは打ち直さない。
+タグを push した後に Release の作成か asset の添付が失敗したら、`make tag-resume VERSION=vX.Y.Z` で欠けを足す。手元の `tmp/release/<版>/release-record.json` が、その版の、タグの commit に結びつく、すべての行が達成の記録でなければ、何もせずに止まる。Release が無ければ、タグの commit のノートと、その記録から作り直した表で作る。asset が無ければ添え、在れば置き換えずに読み戻して記録と照らす。タグは打ち直さない。
 
 ## 6. 記録が示さないこと
 

@@ -27,10 +27,15 @@ func treeFS() fstest.MapFS {
 		"env/admin/tests/imports.tftest.hcl":           file(""),
 		"env/prd/identity/main.tf":                     file(`module "finops" { source = "../../../usecases/finops" }`),
 		"usecases/other/main.tf":                       file(""),
+		".github/workflows/scheduled-verify.yaml":      file("jobs:\n  call-checkov:\n    uses: ./.github/workflows/checkov.yaml\n"),
+		".github/workflows/checkov.yaml":               file("jobs:\n  checkov:\n    runs-on: x\n  extra:\n    name: named\n"),
 	}
 }
 
-var finopsDecl = releasecheckdecl.Decl{Usecases: map[string]releasecheckdecl.Usecase{"finops": {Packages: []string{"plan.finops"}}}}
+var finopsDecl = releasecheckdecl.Decl{
+	CommonChecks: []string{"checkov"},
+	Usecases:     map[string]releasecheckdecl.Usecase{"finops": {Packages: []string{"plan.finops"}}},
+}
 
 func TestReadTargets(t *testing.T) {
 	t.Parallel()
@@ -44,12 +49,13 @@ func TestReadTargets(t *testing.T) {
 			TestDirs:  map[string][]string{"finops": {"usecases/finops", "usecases/finops/reference"}},
 			Roots:     map[string][]string{"finops": {"env/admin", "env/prd/identity"}},
 			RootTests: map[string]bool{"env/admin": true, "env/prd/identity": false},
+			CheckJobs: map[string][]string{"checkov": {"checkov", "named"}},
 		}, got)
 	})
 
 	t.Run("宣言の usecase のディレクトリが無ければ ErrTargets", func(t *testing.T) {
 		t.Parallel()
-		d := releasecheckdecl.Decl{Usecases: map[string]releasecheckdecl.Usecase{"gone": {Packages: []string{"plan.x"}}}}
+		d := releasecheckdecl.Decl{CommonChecks: []string{"checkov"}, Usecases: map[string]releasecheckdecl.Usecase{"gone": {Packages: []string{"plan.x"}}}}
 		_, err := ReadTargets(treeFS(), d)
 		require.ErrorIs(t, err, ErrTargets)
 	})
@@ -58,7 +64,7 @@ func TestReadTargets(t *testing.T) {
 		t.Parallel()
 		fsys := treeFS()
 		fsys["usecases/empty/README.md"] = file("")
-		d := releasecheckdecl.Decl{Usecases: map[string]releasecheckdecl.Usecase{"empty": {Packages: []string{"plan.x"}}}}
+		d := releasecheckdecl.Decl{CommonChecks: []string{"checkov"}, Usecases: map[string]releasecheckdecl.Usecase{"empty": {Packages: []string{"plan.x"}}}}
 		_, err := ReadTargets(fsys, d)
 		require.ErrorIs(t, err, ErrTargets)
 	})
@@ -111,6 +117,62 @@ func Test_hasTests(t *testing.T) {
 		t.Parallel()
 		fsys := fstest.MapFS{"d/tests": file("")}
 		_, err := hasTests(fsys, "d")
+		require.ErrorIs(t, err, ErrTargets)
+	})
+}
+
+func Test_readJobs(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]string{
+		"job が無い":     "on: push\n",
+		"YAML でない":    "jobs: [\n",
+		"job が重なっている": "jobs:\n  a:\n    name: x\n  a:\n    name: y\n",
+	}
+	for name, body := range cases {
+		t.Run(name+"なら ErrTargets", func(t *testing.T) {
+			t.Parallel()
+			_, err := readJobs(fstest.MapFS{"w.yaml": file(body)}, "w.yaml")
+			require.ErrorIs(t, err, ErrTargets)
+		})
+	}
+
+	t.Run("無ければ ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		_, err := readJobs(fstest.MapFS{}, "w.yaml")
+		require.ErrorIs(t, err, ErrTargets)
+	})
+}
+
+func Test_checkJobs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("呼ばれる workflow の job の名前か id を辞書順に返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := checkJobs(treeFS(), []string{"checkov"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"checkov": {"checkov", "named"}}, got)
+	})
+
+	t.Run("検査を呼ぶ job が無ければ ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		_, err := checkJobs(treeFS(), []string{"kics"})
+		require.ErrorIs(t, err, ErrTargets)
+	})
+
+	t.Run("リポジトリの外の workflow を呼べば ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		fsys := treeFS()
+		fsys[VerifyWorkflow] = file("jobs:\n  call-checkov:\n    uses: o/r/.github/workflows/checkov.yaml@main\n")
+		_, err := checkJobs(fsys, []string{"checkov"})
+		require.ErrorIs(t, err, ErrTargets)
+	})
+
+	t.Run("scheduled-verify が無ければ ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		fsys := treeFS()
+		delete(fsys, VerifyWorkflow)
+		_, err := checkJobs(fsys, []string{"checkov"})
 		require.ErrorIs(t, err, ErrTargets)
 	})
 }

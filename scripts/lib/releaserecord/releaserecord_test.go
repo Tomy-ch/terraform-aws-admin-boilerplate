@@ -2,6 +2,7 @@ package releaserecord
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +35,10 @@ func goodInput() Input {
 			TestDirs:  map[string][]string{"finops": {"usecases/finops"}},
 			Roots:     map[string][]string{"finops": {"env/admin", "env/prd/identity"}},
 			RootTests: map[string]bool{"env/admin": true},
+			CheckJobs: map[string][]string{
+				"terraform-gates": {"tf-lint", "tf-validate-test"},
+				"checkov":         {"checkov"},
+			},
 		},
 		Verify: Run{Workflow: "scheduled-verify.yaml", ID: 1, Attempt: 1, Event: Event, Branch: "production", SHA: sha, Status: "completed"},
 		VerifyJobs: []Job{
@@ -127,6 +132,14 @@ func TestJudge(t *testing.T) {
 			mutate:  func(in *Input) { in.Verify.Branch = "develop" },
 			problem: `scheduled-verify の run の ref が "develop" です`,
 		},
+		"検査の run が再実行の attempt": {
+			mutate:  func(in *Input) { in.Verify.Attempt = 2 },
+			problem: "scheduled-verify の run の attempt が 2 です",
+		},
+		"drift の run が再実行の attempt": {
+			mutate:  func(in *Input) { in.Drift.Attempt = 2 },
+			problem: "drift の run の attempt が 2 です",
+		},
 		"検査の run が完了していない": {
 			mutate:  func(in *Input) { in.Verify.Status = "in_progress" },
 			problem: "scheduled-verify の run が完了していません",
@@ -173,7 +186,19 @@ func TestJudge(t *testing.T) {
 		},
 		"宣言の検査の job が無い": {
 			mutate: func(in *Input) { in.VerifyJobs = in.VerifyJobs[:2] },
-			row:    "checkov 全体: job call-checkov / * がありません",
+			row:    "checkov 全体: job call-checkov / checkov がありません",
+		},
+		"宣言の検査を構成する job の一部が無い": {
+			mutate: func(in *Input) { in.VerifyJobs = slices.Delete(in.VerifyJobs, 1, 2) },
+			row:    "terraform-gates 全体: job call-terraform-gates / tf-lint がありません",
+		},
+		"宣言の検査の job が2つある": {
+			mutate: func(in *Input) { in.VerifyJobs = append(in.VerifyJobs, in.VerifyJobs[2]) },
+			row:    "checkov 全体: job call-checkov / checkov が 2 件あります",
+		},
+		"宣言の検査の期待する job を数えられていない": {
+			mutate: func(in *Input) { in.Targets.CheckJobs = nil },
+			row:    "checkov 全体: 期待する job を数えられません",
 		},
 		"単位が not-run": {
 			mutate: func(in *Input) { in.Units[1].Units[1].Status = unitresult.NotRun },
@@ -273,7 +298,14 @@ func Test_checkRun(t *testing.T) {
 	t.Run("識別子が欠けていれば問題にする", func(t *testing.T) {
 		t.Parallel()
 		r := good
-		r.ID, r.Attempt = 0, 0
+		r.ID = 0
+		assert.Equal(t, []string{"v の run の識別子が欠けています（id 0）"}, checkRun("v", r, "production", sha))
+	})
+
+	t.Run("attempt が1でなければ問題にする", func(t *testing.T) {
+		t.Parallel()
+		r := good
+		r.Attempt = 0
 		assert.Len(t, checkRun("v", r, "production", sha), 1)
 	})
 
@@ -363,16 +395,45 @@ func Test_judgeUsecase(t *testing.T) {
 func Test_jobRow(t *testing.T) {
 	t.Parallel()
 
+	ok := func(name string) Job { return Job{Name: name, Conclusion: "success"} }
+
+	t.Run("期待する job がそれぞれ1つ在り、すべて success なら満たす", func(t *testing.T) {
+		t.Parallel()
+		row := jobRow("s", []string{"a", "b"}, []Job{ok("call-s / a"), ok("call-s / b"), ok("call-x / a")})
+		assert.Equal(t, Row{Check: "s", Unit: "全体", Status: Met}, row)
+	})
+
 	t.Run("接頭辞の違う検査の job を数えない", func(t *testing.T) {
 		t.Parallel()
-		row := jobRow("kics", []Job{{Name: "call-kics-extra / x", Conclusion: "success"}})
-		assert.Equal(t, Unmet, row.Status)
+		row := jobRow("kics", []string{"kics"}, []Job{ok("call-kics-extra / kics")})
+		assert.Equal(t, "job call-kics / kics がありません", row.Reason)
 	})
 
 	t.Run("同じ検査の job のどれか1つが落ちれば未達", func(t *testing.T) {
 		t.Parallel()
-		row := jobRow("go", []Job{{Name: "call-go / a", Conclusion: "success"}, {Name: "call-go / b", Conclusion: "cancelled"}})
+		row := jobRow("go", []string{"a", "b"}, []Job{ok("call-go / a"), {Name: "call-go / b", Conclusion: "cancelled"}})
 		assert.Equal(t, Row{Check: "go", Unit: "全体", Status: Unmet, Reason: "call-go / b: cancelled"}, row)
+	})
+
+	t.Run("期待の外の job も落ちていれば未達", func(t *testing.T) {
+		t.Parallel()
+		row := jobRow("go", []string{"a"}, []Job{ok("call-go / a"), {Name: "call-go / z", Conclusion: "failure"}})
+		assert.Equal(t, "call-go / z: failure", row.Reason)
+	})
+
+	t.Run("名前に式を持つ matrix の job は、式の前の字面で当て、展開した数を問わない", func(t *testing.T) {
+		t.Parallel()
+		want := []string{"rego (${{ matrix.shard }}/${{ strategy.job-total }})"}
+		row := jobRow("g", want, []Job{ok("call-g / rego (1/2)"), ok("call-g / rego (2/2)")})
+		assert.Equal(t, Met, row.Status)
+		row = jobRow("g", want, nil)
+		assert.Equal(t, "job call-g / rego (${{ matrix.shard }}/${{ strategy.job-total }}) がありません", row.Reason)
+	})
+
+	t.Run("名前を持たない matrix の job は `<id> (` で当てる", func(t *testing.T) {
+		t.Parallel()
+		row := jobRow("g", []string{"m"}, []Job{ok("call-g / m (a)"), ok("call-g / m (b)")})
+		assert.Equal(t, Met, row.Status)
 	})
 }
 

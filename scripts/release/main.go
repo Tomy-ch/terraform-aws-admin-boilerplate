@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/releaserecord"
 	"terraform-aws-boilerplate/scripts/lib/reporoot"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -193,15 +194,24 @@ func syncReleaseBaseSteps(base string) []step {
 }
 
 // tagSteps は、固定した commit sha にタグを打って push し、ノートと記録の表を本文にした Release を作り、記録を asset
-// として添える手順を返す。タグ本文は既定の cleanup だと `#` で始まる行を落とすので、ノートの見出しを残すよう verbatim
-// で打つ。
-func tagSteps(next, sha, notePath, notesPath, recordPath string) []step {
+// として添える手順を返す。gh の操作は、origin と照らしたリポジトリ repo へ向ける。タグ本文は既定の cleanup だと `#`
+// で始まる行を落とすので、ノートの見出しを残すよう verbatim で打つ。
+func tagSteps(repo, next, sha, notePath, notesPath, recordPath string) []step {
 	return []step{
 		{name: "git", args: []string{"tag", "-a", next, sha, "--cleanup=verbatim", "-F", notePath}},
 		{name: "git", args: []string{"push", "origin", next}},
-		{name: "gh", args: []string{"release", "create", next, "--verify-tag", "--title", next, "--notes-file", notesPath}},
-		{name: "gh", args: []string{"release", "upload", next, recordPath, "--clobber"}},
+		createStep(repo, next, notesPath),
+		uploadStep(repo, next, recordPath),
 	}
+}
+
+func createStep(repo, tag, notesPath string) step {
+	return step{name: "gh", args: []string{"release", "create", tag, "--repo", repo, "--verify-tag", "--title", tag, "--notes-file", notesPath}}
+}
+
+// uploadStep は、記録を asset として添える。既に在る asset を置き換えない。
+func uploadStep(repo, tag, recordPath string) step {
+	return step{name: "gh", args: []string{"release", "upload", tag, recordPath, "--repo", repo}}
 }
 
 func branchSteps(base, branch string) []step {
@@ -314,7 +324,7 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 			return errResumeFlags
 		}
 
-		return resumeTag(r, base.Branch, *resume)
+		return resumeTag(r, *resume)
 	}
 
 	next, err := resolveTagVersion(r, set, *bumpKind, *explicit)
@@ -357,11 +367,11 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 		return xerrors.Wrapf(errBaseMoved, "記録 %s・先頭 %s", out.SHA, strings.TrimSpace(tip))
 	}
 
-	if err := r.runAll(tagSteps(next.String(), out.SHA, note, out.Notes, out.Record)); err != nil {
+	if err := r.runAll(tagSteps(out.Repo, next.String(), out.SHA, note, out.Notes, out.Record)); err != nil {
 		return err
 	}
 
-	if err := verifyAsset(r, next.String(), out.Record); err != nil {
+	if err := verifyAsset(r, out.Repo, next.String(), out.Body); err != nil {
 		return err
 	}
 
@@ -370,14 +380,9 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 	return nil
 }
 
-// verifyAsset は、Release に添えた記録を読み戻し、手元の記録と同じであることを確かめる。
-func verifyAsset(r runner, tag, recordPath string) error {
-	want, err := os.ReadFile(recordPath) //nolint:gosec // recordPath は記録を書いた tmp/release 配下のパス
-	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", recordPath)
-	}
-
-	got, err := r.output("gh", "release", "download", tag, "--pattern", recordAsset, "--output", "-")
+// verifyAsset は、Release に添えた記録を読み戻し、判定した記録 want と同じであることを確かめる。
+func verifyAsset(r runner, repo, tag string, want []byte) error {
+	got, err := r.output("gh", "release", "download", tag, "--repo", repo, "--pattern", recordAsset, "--output", "-")
 	if err != nil {
 		return err
 	}
@@ -389,9 +394,35 @@ func verifyAsset(r runner, tag, recordPath string) error {
 	return nil
 }
 
+// checkResumeRecord は、手元の記録 rec が、版 tag の、commit sha に結びつく達成の記録として欠けなく揃っているかを
+// 確かめる。
+func checkResumeRecord(rec releaserecord.Record, tag, sha string) error {
+	switch {
+	case !rec.Met || rec.Release != tag || rec.SHA != sha:
+		return xerrors.Wrapf(errResumeRecord, "%s（記録の版 %s・commit %s・達成 %t、タグの commit %s）", tag, rec.Release, rec.SHA, rec.Met, sha)
+	case rec.Version != 1 || rec.Verify.ID < 1 || rec.Drift.ID < 1 || len(rec.Problems) > 0 || len(rec.Usecases) == 0:
+		return xerrors.Wrapf(errResumeRecord, "%s: 記録の版・run・usecase が欠けているか、問題が残っています", tag)
+	}
+
+	for _, u := range rec.Usecases {
+		if !u.Met || len(u.Rows) == 0 {
+			return xerrors.Wrapf(errResumeRecord, "%s: usecase %s が達成でありません", tag, u.Name)
+		}
+
+		for _, row := range u.Rows {
+			if row.Status != releaserecord.Met {
+				return xerrors.Wrapf(errResumeRecord, "%s: %s の %s・%s が達成でありません", tag, u.Name, row.Check, row.Unit)
+			}
+		}
+	}
+
+	return nil
+}
+
 // resumeTag は、打ったタグ tag の Release と記録の asset の欠けを足す。手元の記録が、そのタグの commit と版に結びつく
-// 達成の記録でなければ止まる。タグを打ち直さない。
-func resumeTag(r runner, base, tag string) error {
+// 達成の記録でなければ止まる。Release が無ければ、タグの commit のノートと記録から作った表を本文にして作る。asset が
+// 無ければ添え、在れば置き換えずに読み戻して確かめる。タグを打ち直さない。
+func resumeTag(r runner, tag string) error {
 	if v, ok := branchdecl.ParseVersion(tag); !ok || v.String() != tag {
 		return xerrors.Wrap(errVersionFormat, strconv.Quote(tag))
 	}
@@ -405,58 +436,67 @@ func resumeTag(r runner, base, tag string) error {
 		return xerrors.Wrap(errResumeNoTag, tag)
 	}
 
-	sha, err := r.output("git", "rev-parse", "--verify", tag+"^{commit}")
+	shaOut, err := r.output("git", "rev-parse", "--verify", tag+"^{commit}")
 	if err != nil {
 		return err
 	}
 
-	rec, err := readRecord(filepath.Join(recordDir, tag, recordAsset))
+	sha := strings.TrimSpace(shaOut)
+	dir := filepath.Join(recordDir, tag)
+	recordPath := filepath.Join(dir, recordAsset)
+
+	body, err := os.ReadFile(filepath.Clean(recordPath))
+	if err != nil {
+		return xerrors.Wrapf(errResumeRecord, "%s: %v", recordPath, err)
+	}
+
+	rec, err := readRecord(recordPath)
 	if err != nil {
 		return err
 	}
 
-	if !rec.Met || rec.Release != tag || rec.SHA != strings.TrimSpace(sha) {
-		return xerrors.Wrapf(errResumeRecord, "%s（記録の版 %s・commit %s・達成 %t、タグの commit %s）", tag, rec.Release, rec.SHA, rec.Met, strings.TrimSpace(sha))
-	}
-
-	if err := r.runAll(syncReleaseBaseSteps(base)); err != nil {
+	if err := checkResumeRecord(rec, tag, sha); err != nil {
 		return err
 	}
 
-	note := notePath(tag)
-	if err := checkReleaseNote(note); err != nil {
+	repo, err := resolveRepo(r.output)
+	if err != nil {
 		return err
 	}
 
-	c := recorder{fsys: os.DirFS("."), dir: filepath.Join(recordDir, tag)}
-	rout := recordOut{SHA: rec.SHA, Record: filepath.Join(c.dir, recordAsset)}
-
-	releases, err := r.output("gh", "release", "list", "--limit", "1000", "--json", "tagName", "--jq", ".[].tagName")
+	releases, err := r.output("gh", "release", "list", "--repo", repo, "--limit", "1000", "--json", "tagName", "--jq", ".[].tagName")
 	if err != nil {
 		return err
 	}
 
 	if !slices.Contains(strings.Fields(releases), tag) {
-		table, err := fs.ReadFile(c.fsys, filepath.ToSlash(filepath.Join(c.dir, tableFile)))
-		if err != nil {
-			return xerrors.Wrapf(errResumeRecord, "%s の表: %v", tag, err)
-		}
-
-		notes, err := c.writeNotes(tag, string(table))
+		note, err := r.output("git", "show", sha+":"+notePath(tag))
 		if err != nil {
 			return err
 		}
 
-		if err := r.run(tagSteps(tag, rec.SHA, note, notes, rout.Record)[2]); err != nil {
+		notes, err := writeNotes(dir, note, rec.Table())
+		if err != nil {
+			return err
+		}
+
+		if err := r.run(createStep(repo, tag, notes)); err != nil {
 			return err
 		}
 	}
 
-	if err := r.run(tagSteps(tag, rec.SHA, note, "", rout.Record)[3]); err != nil {
+	assets, err := r.output("gh", "release", "view", tag, "--repo", repo, "--json", "assets", "--jq", ".assets[].name")
+	if err != nil {
 		return err
 	}
 
-	if err := verifyAsset(r, tag, rout.Record); err != nil {
+	if !slices.Contains(strings.Fields(assets), recordAsset) {
+		if err := r.run(uploadStep(repo, tag, recordPath)); err != nil {
+			return err
+		}
+	}
+
+	if err := verifyAsset(r, repo, tag, body); err != nil {
 		return err
 	}
 

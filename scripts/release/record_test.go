@@ -1,11 +1,14 @@
 package main
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"io/fs"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -139,6 +142,7 @@ type fixture struct {
 	git   *fakeRunner
 	now   time.Time
 	c     recorder
+	fsys  fstest.MapFS
 	slept int
 }
 
@@ -155,12 +159,13 @@ func newFixture(t *testing.T) *fixture {
 	since := fx.now.Add(-clockSkew)
 	a := fx.api
 	a.set("", `{"permissions":{"push":true},"default_branch":"`+defBranch+`"}`)
-	a.set(runsPath(verifyWorkflow, "production", since), runsJSON(runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued")))
-	a.set(runsPath(driftWorkflow, defBranch, since), runsJSON(runJSON(driftID, driftWorkflow, defBranch, strings.Repeat("5", 40), "queued")))
+	// 1回目は起動の前の控えで、まだ run は無い。
+	a.set(runsPath(verifyWorkflow, "production", since), runsJSON(), runsJSON(runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued")))
+	a.set(runsPath(driftWorkflow, defBranch, since), runsJSON(), runsJSON(runJSON(driftID, driftWorkflow, defBranch, strings.Repeat("5", 40), "queued")))
 	a.set("/actions/runs/11", runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "completed"))
 	a.set("/actions/runs/22", runJSON(driftID, driftWorkflow, defBranch, strings.Repeat("5", 40), "completed"))
 	a.set("/actions/runs/11/attempts/1/jobs?per_page=100",
-		`{"total_count":1,"jobs":[{"name":"call-terraform-gates / tf-lint","status":"completed","conclusion":"success","run_attempt":1}]}`)
+		`{"total_count":1,"jobs":[{"name":"call-terraform-gates / tf-lint","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
 	setArtifact(t, a, verifyID, 1, "units-tf-fmt-check-1", map[string]string{"tf-fmt-check.json": unitsJSON("tf-fmt-check", map[string]string{"usecases": "success", "env": "success"})})
 	setArtifact(t, a, verifyID, 2, "units-tf-lint-1", map[string]string{"tf-lint.json": unitsJSON("tf-lint", map[string]string{"usecases/finops": "success", "env/admin": "success"})})
 	setArtifact(t, a, verifyID, 3, "units-tf-validate-test-1", map[string]string{
@@ -173,17 +178,25 @@ func newFixture(t *testing.T) *fixture {
 	})
 	setArtifact(t, a, driftID, 5, "drift-records-1", map[string]string{"drift-record-admin-workload.json": driftJSON("admin-workload", treeSHA, "clean")})
 
-	fsys := fstest.MapFS{
-		".github/settings/release-checks.json":  {Data: []byte(checksJSON)},
-		".github/release/v1.0.0.md":             {Data: []byte("# v1.0.0\n\n")},
-		"usecases/finops/main.tf":               {Data: []byte("")},
-		"usecases/finops/tests/unit.tftest.hcl": {Data: []byte("")},
-		"env/admin/main.tf":                     {Data: []byte(`module "finops" { source = "../../usecases/finops" }`)},
+	fx.fsys = fstest.MapFS{
+		".github/settings/release-checks.json":    {Data: []byte(checksJSON)},
+		".github/workflows/scheduled-verify.yaml": {Data: []byte("jobs:\n  call-terraform-gates:\n    uses: ./.github/workflows/terraform-gates.yaml\n")},
+		".github/workflows/terraform-gates.yaml":  {Data: []byte("jobs:\n  tf-lint:\n    runs-on: x\n")},
+		".github/release/v1.0.0.md":               {Data: []byte("# v1.0.0\n\n")},
+		"usecases/finops/main.tf":                 {Data: []byte("")},
+		"usecases/finops/tests/unit.tftest.hcl":   {Data: []byte("")},
+		"env/admin/main.tf":                       {Data: []byte(`module "finops" { source = "../../usecases/finops" }`)},
 	}
 	fx.c = recorder{
 		api: ghactions.NewAPI(a, "https://api.test", "o/r"), run: fx.git.run, out: fx.git.output,
 		now: func() time.Time { return fx.now }, sleep: func(d time.Duration) { fx.slept++; fx.now = fx.now.Add(d) },
-		fsys: fsys, dir: filepath.Join(t.TempDir(), "v1.0.0"), poll: time.Minute, find: 5 * time.Minute, wait: 30 * time.Minute,
+		tree: func(sha, _ string) (fs.FS, error) {
+			if sha != fakeSHA {
+				return nil, errTree
+			}
+			return fx.fsys, nil
+		},
+		repo: "o/r", dir: filepath.Join(t.TempDir(), "v1.0.0"), poll: time.Minute, find: 5 * time.Minute, wait: 30 * time.Minute,
 	}
 
 	return fx
@@ -206,8 +219,16 @@ func Test_recorder_record(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, rec.Met, "problems=%v", rec.Problems)
 		assert.Equal(t, int64(verifyID), rec.Verify.ID)
-		assert.Contains(t, fx.git.calls, "gh workflow run scheduled-verify.yaml --ref production")
-		assert.Contains(t, fx.git.calls, "gh workflow run terraform-drift.yaml --ref "+defBranch)
+		assert.Contains(t, fx.git.calls, "gh workflow run scheduled-verify.yaml --repo o/r --ref production")
+		assert.Contains(t, fx.git.calls, "gh workflow run terraform-drift.yaml --repo o/r --ref "+defBranch)
+		assert.Equal(t, "o/r", out.Repo)
+		body, err := os.ReadFile(out.Record)
+		require.NoError(t, err)
+		assert.Equal(t, string(body), string(out.Body))
+		notes, err := os.ReadFile(out.Notes)
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(string(notes), "# v1.0.0\n\n## Release の記録（達成）"))
+		assert.NoFileExists(t, fx.c.dir+".lock")
 	})
 
 	t.Run("drift の判定が clean でなければ、記録を書いて errUnmet", func(t *testing.T) {
@@ -241,16 +262,57 @@ func Test_recorder_record(t *testing.T) {
 	t.Run("宣言を読めなければ、起動する前に止まる", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		delete(fx.c.fsys.(fstest.MapFS), ".github/settings/release-checks.json")
+		delete(fx.fsys, ".github/settings/release-checks.json")
 		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
 		require.Error(t, err)
+		assert.NotContains(t, strings.Join(fx.git.calls, "\n"), "gh workflow run")
+	})
+
+	t.Run("起動の前に在った手動の run を、自分の起動の run に数えない", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		old := runJSON(99, verifyWorkflow, "production", fakeSHA, "completed")
+		fx.api.set(runsPath(verifyWorkflow, "production", fx.now.Add(-clockSkew)), runsJSON(old), runsJSON(old, runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued")))
+		out, err := fx.c.record(recordDecl, "production", "v1.0.0")
+		require.NoError(t, err)
+		rec, err := readRecord(out.Record)
+		require.NoError(t, err)
+		assert.Equal(t, int64(verifyID), rec.Verify.ID)
+	})
+
+	t.Run("同じ版の別の実行が記録を作っていれば、何もせずに止まる", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		require.NoError(t, os.MkdirAll(fx.c.dir, 0o750))
+		require.NoError(t, os.WriteFile(fx.c.dir+".lock", nil, 0o600))
+		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
+		require.ErrorIs(t, err, errLocked)
+		assert.Empty(t, fx.git.calls)
+	})
+
+	t.Run("固定した commit の木を取り出せなければ、起動する前に止まる", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.git.outputs["git rev-parse --verify HEAD"] = strings.Repeat("6", 40) + "\n"
+		fx.git.outputs["git rev-parse --verify origin/production"] = strings.Repeat("6", 40) + "\n"
+		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
+		require.ErrorIs(t, err, errTree)
+		assert.NotContains(t, strings.Join(fx.git.calls, "\n"), "gh workflow run")
+	})
+
+	t.Run("固定した commit にノートが無ければ、起動する前に止まる", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		delete(fx.fsys, ".github/release/v1.0.0.md")
+		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
+		require.ErrorIs(t, err, fs.ErrNotExist)
 		assert.NotContains(t, strings.Join(fx.git.calls, "\n"), "gh workflow run")
 	})
 
 	t.Run("起動に失敗すれば止まる", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		fx.git.failOn = "gh workflow run terraform-drift.yaml --ref " + defBranch
+		fx.git.failOn = "gh workflow run terraform-drift.yaml --repo o/r --ref " + defBranch
 		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
 		require.ErrorIs(t, err, errFakeCommand)
 	})
@@ -368,7 +430,7 @@ func Test_recorder_findRun(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		fx.api.set(runsPath(verifyWorkflow, "production", since(fx)), runsJSON(), runsJSON(runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued")))
-		r, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx))
+		r, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx), nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(verifyID), r.ID)
 		assert.Equal(t, 1, fx.slept)
@@ -378,7 +440,15 @@ func Test_recorder_findRun(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		fx.api.set(runsPath(verifyWorkflow, "production", since(fx)), runsJSON(runJSON(verifyID, verifyWorkflow, "production", otherTree, "queued")))
-		_, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx))
+		_, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx), nil)
+		require.ErrorIs(t, err, errRunNotFound)
+	})
+
+	t.Run("控えた run を数えない", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.api.set(runsPath(verifyWorkflow, "production", since(fx)), runsJSON(runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued")))
+		_, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx), map[int64]bool{verifyID: true})
 		require.ErrorIs(t, err, errRunNotFound)
 	})
 
@@ -386,7 +456,7 @@ func Test_recorder_findRun(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		fx.api.set(runsPath(verifyWorkflow, "production", since(fx)), runsJSON())
-		_, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx))
+		_, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx), nil)
 		require.ErrorIs(t, err, errRunNotFound)
 		assert.Equal(t, 5, fx.slept)
 	})
@@ -396,7 +466,7 @@ func Test_recorder_findRun(t *testing.T) {
 		fx := newFixture(t)
 		fx.api.set(runsPath(driftWorkflow, defBranch, since(fx)), runsJSON(
 			runJSON(driftID, driftWorkflow, defBranch, fakeSHA, "queued"), runJSON(driftID+1, driftWorkflow, defBranch, fakeSHA, "queued")))
-		_, err := fx.c.findRun(driftWorkflow, defBranch, "", since(fx))
+		_, err := fx.c.findRun(driftWorkflow, defBranch, "", since(fx), nil)
 		require.ErrorIs(t, err, errRunAmbig)
 	})
 }
@@ -449,18 +519,19 @@ func Test_recorder_jobs(t *testing.T) {
 	t.Run("すべての頁を読み、完了していない job の結論を空にする", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		fx.api.set(path, `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1}]}`)
+		fx.api.set(path, `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
 		fx.api.next[apiBase+path] = apiBase + "/actions/runs/11/attempts/1/jobs?per_page=100&page=2"
-		fx.api.set(path+"&page=2", `{"total_count":2,"jobs":[{"name":"b","status":"in_progress","conclusion":"","run_attempt":1}]}`)
+		fx.api.set(path+"&page=2", `{"total_count":2,"jobs":[{"name":"b","status":"in_progress","conclusion":"","run_attempt":1,"run_id":11}]}`)
 		got, err := fx.c.jobs(run)
 		require.NoError(t, err)
 		assert.Equal(t, []releaserecord.Job{{Name: "a", Conclusion: "success"}, {Name: "b"}}, got)
 	})
 
 	for name, body := range map[string]string{
-		"件数が total_count と合わない": `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1}]}`,
-		"attempt が違う":           `{"total_count":1,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":2}]}`,
-		"名前が欠けている":              `{"total_count":1,"jobs":[{"name":"","status":"completed","conclusion":"success","run_attempt":1}]}`,
+		"件数が total_count と合わない": `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`,
+		"run が違う":               `{"total_count":1,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":12}]}`,
+		"attempt が違う":           `{"total_count":1,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":2,"run_id":11}]}`,
+		"名前が欠けている":              `{"total_count":1,"jobs":[{"name":"","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`,
 		"jobs が無い":              `{"total_count":0}`,
 	} {
 		t.Run(name+"なら ErrAPI", func(t *testing.T) {
@@ -475,8 +546,17 @@ func Test_recorder_jobs(t *testing.T) {
 	t.Run("次の頁が別の資源を指せば ErrAPI", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		fx.api.set(path, `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1}]}`)
+		fx.api.set(path, `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
 		fx.api.next[apiBase+path] = "https://evil.test/jobs"
+		_, err := fx.c.jobs(run)
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+	})
+
+	t.Run("次の頁が同じリポジトリの別の run を指せば ErrAPI", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.api.set(path, `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
+		fx.api.next[apiBase+path] = apiBase + "/actions/runs/12/attempts/1/jobs?per_page=100&page=2"
 		_, err := fx.c.jobs(run)
 		require.ErrorIs(t, err, ghactions.ErrAPI)
 	})
@@ -499,7 +579,7 @@ func Test_recorder_artifact(t *testing.T) {
 			t.Parallel()
 			fx := newFixture(t)
 			fx.api.set(list, body)
-			paths, reason, err := fx.c.artifact(run, "units-tf-lint")
+			paths, reason, err := fx.c.artifact(run, "units-tf-lint", t.TempDir())
 			require.NoError(t, err)
 			assert.Empty(t, paths)
 			assert.NotEmpty(t, reason)
@@ -515,7 +595,7 @@ func Test_recorder_artifact(t *testing.T) {
 			t.Parallel()
 			fx := newFixture(t)
 			fx.api.set(list, body)
-			_, _, err := fx.c.artifact(run, "units-tf-lint")
+			_, _, err := fx.c.artifact(run, "units-tf-lint", t.TempDir())
 			require.ErrorIs(t, err, errArtifact)
 		})
 	}
@@ -523,10 +603,11 @@ func Test_recorder_artifact(t *testing.T) {
 	t.Run("取り出したファイルのパスを返す", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		paths, reason, err := fx.c.artifact(run, "units-tf-lint")
+		work := t.TempDir()
+		paths, reason, err := fx.c.artifact(run, "units-tf-lint", work)
 		require.NoError(t, err)
 		assert.Empty(t, reason)
-		assert.Equal(t, []string{filepath.Join(fx.c.dir, "artifacts", "units-tf-lint-1", "tf-lint.json")}, paths)
+		assert.Equal(t, []string{filepath.Join(work, "units-tf-lint-1", "tf-lint.json")}, paths)
 	})
 }
 
@@ -535,7 +616,7 @@ func Test_extract(t *testing.T) {
 
 	t.Run("直下のファイルを書き、辞書順のパスを返す", func(t *testing.T) {
 		t.Parallel()
-		dir := t.TempDir()
+		dir := filepath.Join(t.TempDir(), "out")
 		got, err := extract([]byte(zipOf(t, map[string]string{"b.json": "b", "a.json": "a"})), dir)
 		require.NoError(t, err)
 		assert.Equal(t, []string{filepath.Join(dir, "a.json"), filepath.Join(dir, "b.json")}, got)
@@ -558,9 +639,30 @@ func Test_extract(t *testing.T) {
 		})
 	}
 
+	t.Run("同じ名前のファイルが2つあれば errArtifact", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, body := range []string{"failure", "success"} {
+			w, err := zw.Create("a.json")
+			require.NoError(t, err)
+			_, err = w.Write([]byte(body))
+			require.NoError(t, err)
+		}
+		require.NoError(t, zw.Close())
+		_, err := extract(buf.Bytes(), filepath.Join(t.TempDir(), "out"))
+		require.ErrorIs(t, err, errArtifact)
+	})
+
+	t.Run("書く先のディレクトリが既に在れば errArtifact", func(t *testing.T) {
+		t.Parallel()
+		_, err := extract([]byte(zipOf(t, map[string]string{"a.json": "a"})), t.TempDir())
+		require.ErrorIs(t, err, errArtifact)
+	})
+
 	t.Run("zip でなければ errArtifact", func(t *testing.T) {
 		t.Parallel()
-		_, err := extract([]byte("not a zip"), t.TempDir())
+		_, err := extract([]byte("not a zip"), filepath.Join(t.TempDir(), "out"))
 		require.ErrorIs(t, err, errArtifact)
 	})
 
@@ -570,7 +672,7 @@ func Test_extract(t *testing.T) {
 		for i := range entryCount + 1 {
 			files[itoa(i)+".json"] = ""
 		}
-		_, err := extract([]byte(zipOf(t, files)), t.TempDir())
+		_, err := extract([]byte(zipOf(t, files)), filepath.Join(t.TempDir(), "out"))
 		require.ErrorIs(t, err, errArtifact)
 	})
 }
@@ -584,7 +686,7 @@ func Test_recorder_unitFiles(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		setArtifact(t, fx.api, verifyID, 2, "units-tf-lint-1", map[string]string{})
-		got, err := fx.c.unitFiles(run, "units-tf-lint")
+		got, err := fx.c.unitFiles(run, "units-tf-lint", t.TempDir())
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Err, "ファイルがありません")
@@ -594,7 +696,7 @@ func Test_recorder_unitFiles(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		setArtifact(t, fx.api, verifyID, 2, "units-tf-lint-1", map[string]string{"tf-lint.json": `{"version":2,"units":[]}`})
-		got, err := fx.c.unitFiles(run, "units-tf-lint")
+		got, err := fx.c.unitFiles(run, "units-tf-lint", t.TempDir())
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "units-tf-lint/tf-lint.json", got[0].Source)
@@ -611,7 +713,7 @@ func Test_recorder_driftFiles(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		fx.api.set("/actions/runs/22/artifacts?per_page=100&name=drift-records-1", `{"total_count":0,"artifacts":[]}`)
-		got, err := fx.c.driftFiles(run)
+		got, err := fx.c.driftFiles(run, t.TempDir())
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Err, "drift-records-1 がありません")
@@ -621,7 +723,7 @@ func Test_recorder_driftFiles(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		setArtifact(t, fx.api, driftID, 5, "drift-records-1", map[string]string{"d.json": `{"version":1}`})
-		got, err := fx.c.driftFiles(run)
+		got, err := fx.c.driftFiles(run, t.TempDir())
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.NotEmpty(t, got[0].Err)
@@ -631,30 +733,25 @@ func Test_recorder_driftFiles(t *testing.T) {
 func Test_recorder_write(t *testing.T) {
 	t.Parallel()
 
-	notes := fstest.MapFS{".github/release/v1.0.0.md": {Data: []byte("note\n")}}
-
-	t.Run("達成なら記録と表と Release の本文を書いてパスを返す", func(t *testing.T) {
+	t.Run("達成なら記録と表と Release の本文を書き、記録の JSON を返す", func(t *testing.T) {
 		t.Parallel()
-		c := recorder{dir: t.TempDir(), fsys: notes}
-		out, err := c.write(releaserecord.Record{Met: true, SHA: fakeSHA, Release: "v1.0.0"})
+		c := recorder{dir: t.TempDir()}
+		rec := releaserecord.Record{Met: true, SHA: fakeSHA, Release: "v1.0.0"}
+		out, err := c.write(rec, "note\n")
 		require.NoError(t, err)
 		assert.Equal(t, fakeSHA, out.SHA)
+		want, err := rec.Marshal()
+		require.NoError(t, err)
+		assert.Equal(t, want, out.Body)
 		assert.FileExists(t, out.Record)
 		assert.FileExists(t, filepath.Join(c.dir, tableFile))
 		assert.Equal(t, filepath.Join(c.dir, "notes.md"), out.Notes)
 	})
 
-	t.Run("達成でもノートを読めなければ止まる", func(t *testing.T) {
-		t.Parallel()
-		c := recorder{dir: t.TempDir(), fsys: fstest.MapFS{}}
-		_, err := c.write(releaserecord.Record{Met: true, Release: "v1.0.0"})
-		require.ErrorIs(t, err, os.ErrNotExist)
-	})
-
-	t.Run("未達なら記録と表を書いたうえで errUnmet", func(t *testing.T) {
+	t.Run("未達なら記録と表を書いたうえで errUnmet で、本文を書かない", func(t *testing.T) {
 		t.Parallel()
 		c := recorder{dir: t.TempDir()}
-		_, err := c.write(releaserecord.Record{Met: false})
+		_, err := c.write(releaserecord.Record{Met: false}, "note\n")
 		require.ErrorIs(t, err, errUnmet)
 		assert.FileExists(t, filepath.Join(c.dir, recordAsset))
 		assert.FileExists(t, filepath.Join(c.dir, tableFile))
@@ -662,37 +759,261 @@ func Test_recorder_write(t *testing.T) {
 	})
 }
 
-func Test_recorder_writeNotes(t *testing.T) {
+func Test_writeNotes(t *testing.T) {
 	t.Parallel()
 
 	t.Run("ノートの末尾の改行を1つに揃え、空行を1つ置いて表を連ねる", func(t *testing.T) {
 		t.Parallel()
-		c := recorder{dir: t.TempDir(), fsys: fstest.MapFS{".github/release/v1.0.0.md": {Data: []byte("note\n\n\n")}}}
-		p, err := c.writeNotes("v1.0.0", fakeTable)
+		p, err := writeNotes(t.TempDir(), "note\n\n\n", fakeTable)
 		require.NoError(t, err)
 		body, err := os.ReadFile(p)
 		require.NoError(t, err)
 		assert.Equal(t, "note\n\n"+fakeTable, string(body))
 	})
 
-	t.Run("ノートが無ければ書かずに止まる", func(t *testing.T) {
+	t.Run("書けなければその誤り", func(t *testing.T) {
 		t.Parallel()
-		c := recorder{dir: t.TempDir(), fsys: fstest.MapFS{}}
-		_, err := c.writeNotes("v1.0.0", fakeTable)
+		_, err := writeNotes(filepath.Join(t.TempDir(), "none"), "note", fakeTable)
 		require.ErrorIs(t, err, os.ErrNotExist)
-		assert.NoFileExists(t, filepath.Join(c.dir, "notes.md"))
 	})
+}
+
+func Test_writeNew(t *testing.T) {
+	t.Parallel()
+
+	open := func(t *testing.T, dir string) *os.Root {
+		t.Helper()
+		root, err := os.OpenRoot(dir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = root.Close() })
+		return root
+	}
+
+	t.Run("新しいファイルに書く", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, writeNew(open(t, dir), "a", []byte("x")))
+		body, err := os.ReadFile(filepath.Join(dir, "a"))
+		require.NoError(t, err)
+		assert.Equal(t, "x", string(body))
+	})
+
+	t.Run("既に在るリンクを辿って書かない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		target := filepath.Join(dir, "target")
+		require.NoError(t, os.WriteFile(target, []byte("keep"), 0o600))
+		require.NoError(t, os.Symlink(target, filepath.Join(dir, "link")))
+		require.ErrorIs(t, writeNew(open(t, dir), "link", []byte("x")), errArtifact)
+		body, err := os.ReadFile(target)
+		require.NoError(t, err)
+		assert.Equal(t, "keep", string(body))
+	})
+}
+
+func Test_lock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("同じ版の2つ目は errLocked で、解けば取り直せる", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(t.TempDir(), "v1.0.0")
+		unlock, err := lock(dir)
+		require.NoError(t, err)
+		_, err = lock(dir)
+		require.ErrorIs(t, err, errLocked)
+		unlock()
+		unlock2, err := lock(dir)
+		require.NoError(t, err)
+		unlock2()
+	})
+}
+
+func Test_dispatchQuery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("手動の起動・ブランチ・作成の時刻の下限で絞る", func(t *testing.T) {
+		t.Parallel()
+		q := dispatchQuery("production", time.Date(2027, 1, 1, 9, 0, 0, 0, time.FixedZone("JST", 9*3600)))
+		assert.Equal(t, "branch=production&created=%3E%3D2027-01-01T00%3A00%3A00Z&event=workflow_dispatch", q.Encode())
+	})
+}
+
+func Test_recorder_runIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("問いに合う run の id を返す", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		since := fx.now.Add(-clockSkew)
+		fx.api.set(runsPath(verifyWorkflow, "production", since), runsJSON(runJSON(5, verifyWorkflow, "production", fakeSHA, "completed")))
+		got, err := fx.c.runIDs(verifyWorkflow, "production", since)
+		require.NoError(t, err)
+		assert.Equal(t, map[int64]bool{5: true}, got)
+	})
+
+	t.Run("一覧を読めなければ ErrAPI", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		_, err := fx.c.runIDs(verifyWorkflow, "other", fx.now)
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+	})
+}
+
+func Test_samePage(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]bool{
+		"https://x/a?b=1&page=2":   true,
+		"https://x/a?b=1&page=":    false,
+		"https://x/a?b=1&page=2&z": false,
+		"https://x/a?b=2&page=2":   false,
+		"https://y/a?b=1&page=2":   false,
+	}
+	for u, want := range cases {
+		t.Run(u+" を見る", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, samePage(u, "https://x/a?b=1"))
+		})
+	}
+}
+
+func Test_resolveRepo(t *testing.T) {
+	t.Parallel()
+
+	out := func(remote, gh string) func(string, ...string) (string, error) {
+		return func(name string, _ ...string) (string, error) {
+			if name == "git" {
+				return remote, nil
+			}
+			return gh, nil
+		}
+	}
+
+	for _, remote := range []string{"git@github.com:o/r.git\n", "https://github.com/o/r\n", "ssh://git@github.com/O/R.git"} {
+		t.Run(strings.TrimSpace(remote)+" と gh の o/r は同じ", func(t *testing.T) {
+			t.Parallel()
+			got, err := resolveRepo(out(remote, "o/r\n"))
+			require.NoError(t, err)
+			assert.Equal(t, "o/r", got)
+		})
+	}
+
+	t.Run("gh の対象が違えば errRepo", func(t *testing.T) {
+		t.Parallel()
+		_, err := resolveRepo(out("git@github.com:o/r.git", "fork/r"))
+		require.ErrorIs(t, err, errRepo)
+	})
+
+	t.Run("origin が GitHub でなければ errRepo", func(t *testing.T) {
+		t.Parallel()
+		_, err := resolveRepo(out("/tmp/repo", "o/r"))
+		require.ErrorIs(t, err, errRepo)
+	})
+
+	t.Run("origin を読めなければその誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := resolveRepo(func(string, ...string) (string, error) { return "", errFakeCommand })
+		require.ErrorIs(t, err, errFakeCommand)
+	})
+}
+
+func tarOf(t *testing.T, entries []*tar.Header, bodies map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, h := range entries {
+		body := bodies[h.Name]
+		h.Size = int64(len(body))
+		require.NoError(t, tw.WriteHeader(h))
+		_, err := tw.Write([]byte(body))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tw.Close())
+	return buf.Bytes()
+}
+
+func Test_untar(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ファイルとディレクトリを書き、リンクを書かない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		raw := tarOf(t, []*tar.Header{
+			{Name: "a/", Typeflag: tar.TypeDir, Mode: 0o755},
+			{Name: "a/b.tf", Typeflag: tar.TypeReg, Mode: 0o644},
+			{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
+		}, map[string]string{"a/b.tf": "x"})
+		require.NoError(t, untar(bytes.NewReader(raw), dir))
+		body, err := os.ReadFile(filepath.Join(dir, "a", "b.tf"))
+		require.NoError(t, err)
+		assert.Equal(t, "x", string(body))
+		_, err = os.Lstat(filepath.Join(dir, "l"))
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	t.Run("木の外を指す名前は errTree", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(t.TempDir(), "tree")
+		raw := tarOf(t, []*tar.Header{{Name: "../x", Typeflag: tar.TypeReg, Mode: 0o644}}, map[string]string{"../x": "x"})
+		require.ErrorIs(t, untar(bytes.NewReader(raw), dir), errTree)
+		assert.NoFileExists(t, filepath.Join(filepath.Dir(dir), "x"))
+	})
+
+	t.Run("tar でなければ errTree", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, untar(strings.NewReader("not a tar, padded to look like a header block"+strings.Repeat("x", 600)), t.TempDir()), errTree)
+	})
+}
+
+//nolint:paralleltest // 子が t.Chdir を使うため並列化不可
+func Test_hostTree(t *testing.T) {
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("commit の追跡された木だけを取り出し、作業ツリーの変更を読まない", func(t *testing.T) {
+		repo := newRepo(t)
+		//nolint:gosec // 引数は本ファイル内のリテラルと t.TempDir のパス
+		raw, err := exec.CommandContext(t.Context(), "git", "-C", repo, "rev-parse", "HEAD").Output()
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "untracked.txt"), []byte("x"), 0o600))
+		t.Chdir(repo)
+		fsys, err := hostTree(strings.TrimSpace(string(raw)), filepath.Join(t.TempDir(), "tree"))
+		require.NoError(t, err)
+		_, err = fs.Stat(fsys, "untracked.txt")
+		assert.ErrorIs(t, err, fs.ErrNotExist)
+	})
+
+	//nolint:paralleltest // 兄弟が t.Chdir を使うため並列化不可
+	t.Run("commit が無ければ errTree", func(t *testing.T) {
+		t.Chdir(newRepo(t))
+		_, err := hostTree(strings.Repeat("0", 40), filepath.Join(t.TempDir(), "tree"))
+		require.ErrorIs(t, err, errTree)
+	})
+}
+
+// fakeGitGh は、origin に remote を答える git と、`repo view` に repo を答え、`auth token` で落ちる gh を PATH に置く。
+func fakeGitGh(t *testing.T, remote, repo string) {
+	t.Helper()
+	bin := t.TempDir()
+	fakeexec.Write(t, filepath.Join(bin, "git"), "#!/bin/sh\necho "+remote+"\n", 0o700)
+	fakeexec.Write(t, filepath.Join(bin, "gh"), "#!/bin/sh\nif [ \"$1\" = repo ]; then echo "+repo+"; exit 0; fi\nexit 1\n", 0o700)
+	t.Setenv("PATH", bin)
 }
 
 //nolint:paralleltest // PATH を差し替えるため並列化不可
 func Test_hostRecord(t *testing.T) {
+	//nolint:paralleltest // PATH を差し替えるため並列化不可
 	t.Run("gh の token を得られなければ REST に触れずに止まる", func(t *testing.T) {
-		bin := t.TempDir()
-		fakeexec.Write(t, filepath.Join(bin, "gh"), "#!/bin/sh\nexit 1\n", 0o700)
-		t.Setenv("PATH", bin)
+		fakeGitGh(t, "git@github.com:o/r.git", "o/r")
 		_, err := hostRecord(recordDecl, "production", "v1.0.0")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "gh auth token")
+	})
+
+	//nolint:paralleltest // PATH を差し替えるため並列化不可
+	t.Run("origin と gh の対象が違えば token を読む前に errRepo", func(t *testing.T) {
+		fakeGitGh(t, "git@github.com:o/r.git", "fork/r")
+		_, err := hostRecord(recordDecl, "production", "v1.0.0")
+		require.ErrorIs(t, err, errRepo)
 	})
 }
 

@@ -2,8 +2,8 @@
 # 手順の実体は scripts/release。取り消しの効かない操作を含み、分岐を実地で確かめるには
 # 本当にリリースするしかないため、手順と中止条件をシェルに置かない。
 # git / gh はホストの認証情報を使うのでツールランナーは経由しない。
-# タグの前に、固定した commit で scheduled-verify と drift を起動して待ち（約20〜30分）、管理側の usecase ごとの必須の検査の
-# 記録が達成でなければタグを打たない（ADR-0601 決定25。手順は docs/setup/release.md）。
+# タグの前に、基点の先頭の commit を固定し、scheduled-verify を基点で、drift を既定のブランチで起動して待ち（約20〜30分）、
+# 管理側の usecase ごとの必須の検査の記録が達成でなければタグを打たない（ADR-0601 決定25。手順は docs/setup/release.md）。
 
 .PHONY: tag-patch ## 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成
 .PHONY: tag-minor ## 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成
