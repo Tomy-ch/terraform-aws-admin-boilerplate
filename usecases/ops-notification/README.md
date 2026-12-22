@@ -32,7 +32,7 @@
 | `us_east_1_topic_arn` | us-east-1 にしか出ない metric の CloudWatch の alarm を持つユースケース（Route 53 の DNSSEC の alarm など）。送り手は CloudWatch だけ。`notify_global_metric_alarms` が false のアカウントでは null。env の root が渡す |
 
 - ログの所在: このユースケースはログを持たない。Chatbot の `logging_level` は `NONE`、SNS の配送状況のログ（delivery status logging）も持たない。API の呼び出しの記録は CloudTrail が持つ
-- 基盤系アラームの通知先 Topic ARN: 受けない。このユースケース自身がその Topic を持つ（[scope.md 第7節](../../docs/v1.0-plan/scope.md)）
+- 基盤系アラームの通知先 Topic ARN: 受けない。このユースケース自身がその Topic を持つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）
 
 ## 持つもの
 
@@ -70,7 +70,7 @@ unsupported:
 - provider の region と us-east-1 の外の alarm を Chatbot が読むこと（`PLAN-NOTIFY-07`、`internal/chat-slack/tests/`）
 - aws の外の partition。us-east-1 は aws の partition の region で、Chatbot の構成も us-west-2 に置く（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md) 決定1）。`internal/chat-slack` の構成の precondition（と、us-east-1 の Topic を置くときは `internal/us-east-1-topic` の precondition）が plan で止める
 - us-east-1 の Topic への CloudWatch のほかの送り手（[ops-notification/ADR-0101](docs/adr/0101-fixed-publishers.md)）
-- metric alarm と composite alarm。alarm は metric を出す resource を持つ module が持つ（[scope.md 第9.3節](../../docs/v1.0-plan/scope.md)「アラームの置き場」）
+- metric alarm と composite alarm。alarm は metric を出す resource を持つ module が持つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定23）
 
 まだ持たないもの（契約への一般化の候補）:
 

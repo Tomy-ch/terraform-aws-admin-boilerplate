@@ -29,7 +29,7 @@ Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS F
 出力は無い。
 
 - ログの所在: 無い。Config の配信物は `audit-evidence` の Config の受けの Bucket が受け、保管庫へ複製する（audit-evidence/ADR-0106）。設定の変更の記録は組織の trail が持つ
-- 基盤系アラームの通知先 Topic ARN: 受けない。通知に値する metric を出す resource を持たない（`docs/v1.0-plan/scope.md` 第7節）
+- 基盤系アラームの通知先 Topic ARN: 受けない。通知に値する metric を出す resource を持たない（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）
 
 ## 持つもの
 

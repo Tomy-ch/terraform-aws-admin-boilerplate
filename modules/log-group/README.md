@@ -70,7 +70,7 @@ CloudWatch Logs の Log Group を、保持日数と鍵による暗号化を必�
 
 採用しなかった知見と理由:
 
-- `aws-ia/cloudwatch-log-group` の保持日数の既定 `0`（無期限）: 保持日数を明示する方針（`docs/v1.0-plan/scope.md` 第9.3節）に反する
+- `aws-ia/cloudwatch-log-group` の保持日数の既定 `0`（無期限）: 保持日数を明示し無期限を選ばない規則（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定18）に反する
 - 同じ module の `name_prefix`: Provider が乱数を付け、Key Policy に渡す名前と一致させられない
 - 同じ module の IAM role と、`logs:CreateLogGroup` を含む Resource `"*"` の policy: 最小権限に反し、Log Group の暗黙の作成を許す（ADR-0301 決定8・9）
 - 同じ module の Service principal の文字列入力と `tags` の map 入力: AWS の表現をそのまま受ける入力になる（ADR-0204 決定2・5）

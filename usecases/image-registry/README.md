@@ -42,7 +42,7 @@ AWS のマネージドサービス（ECR）だけで、コードを実行しな�
 | `project_repositories` | `project_repositories` の token ごと、論理名ごとの `arn` と `url`。使い方は `repositories` と同じ |
 | `project_publisher_role_arns` | `project_repositories` の token ごと、論理名ごとの push の role の ARN |
 
-ログの所在は持たない。ECR は Log Group を持たず、API の記録は CloudTrail（`security-tooling`、`audit-evidence`）が持つ。基盤系アラームの通知先も受けない。基盤系アラームの対象となる metric を持たないためである（`docs/v1.0-plan/scope.md` 第7節）。
+ログの所在は持たない。ECR は Log Group を持たず、API の記録は CloudTrail（`security-tooling`、`audit-evidence`）が持つ。基盤系アラームの通知先も受けない。基盤系アラームの対象となる metric を持たないためである（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）。
 
 ### 供給契約（発火側の責務）
 

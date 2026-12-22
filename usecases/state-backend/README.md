@@ -52,7 +52,7 @@ state Bucket の完全な名前は `<project>-<env>-tfstate-<account_id>-<region
 | `service_output_key_arn` | 人が確かめるときの参照。`provision_service` が `false` なら `null` |
 
 - ログの所在: 3つの Bucket は S3 サーバーアクセスログを持たない（[state-backend/ADR-0105](docs/adr/0105-no-server-access-logs.md)）。API の呼び出し（管理イベント）は組織の trail（`security-tooling`）が記録し、`audit-evidence` が保管する。object の読み書き（data events）は、trail に selector を足す変更が入るまで記録しない（security-tooling/ADR-0101 決定2）
-- 基盤系アラームの通知先 Topic ARN: 受けない。フェーズ0 の `state-backend` は対象外である（[scope.md 第7節](../../docs/v1.0-plan/scope.md)）
+- 基盤系アラームの通知先 Topic ARN: 受けない。フェーズ0 の `state-backend` は Topic より先に立つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）
 
 ## 段ごとに持つもの
 
