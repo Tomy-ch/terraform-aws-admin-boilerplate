@@ -16,10 +16,9 @@
 （`.github/` / `.makefiles/` / `scripts/` / `docker/`）は配線済みである。次はいずれも未配線とする。
 
 - `usecases/` / `env/` —— `state-backend`・`deployment-identity`・`organization-baseline`・`finops`・`network-foundation`・`private-aws-access`・`dns-zone`・`audit-evidence`・`ops-notification`・`image-registry`・`account-baseline`・`security-tooling`・`ops-ledger` と管理アカウントと security と log-archive の identity root と workload root と、dev と stg と prd の identity root と workload root のほかに、ユースケースと環境が無い。`account-baseline` と `finops` を呼ぶ env は管理・security・log-archive・dev・stg・prd の workload root だけで、`image-registry` を呼ぶ env は dev・stg・prd の workload root だけで、`ops-ledger` を呼ぶ env は log-archive の workload root だけで、`network-foundation`・`private-aws-access`・`dns-zone` を呼ぶ env は無い
-- 発火側が所有する状態の検査（[0601](docs/adr/0601-change-delivery-path.md) 決定20-23 の検証方法）—— `lifecycle.ignore_changes`
-  を決定20 の一覧に限る HCL の検査は未作成である（#2174）。一覧の `aws_organizations_organization` の行は `organization-baseline`
-  が使っている。発火側の role の PassRole と Service の更新の Policy Test、元にする revision の Contract Test は未作成で、
-  一覧の `aws_ecs_service` の行を使う最初のユースケースを足す変更が作る
+- 発火側が所有する状態の検査（[0601](docs/adr/0601-change-delivery-path.md) 決定20-23 の検証方法）—— 発火側の role の PassRole と
+  Service の更新の Policy Test、元にする revision の Contract Test は未作成で、決定20 の一覧の `aws_ecs_service` の行を使う
+  最初のユースケースを足す変更が作る
 - サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-17、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-23、
   [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しの
   資源と role と決定8 の parameter は、dev・stg・prd の identity root に配線済みである。決定7 の設定と確認の入口
