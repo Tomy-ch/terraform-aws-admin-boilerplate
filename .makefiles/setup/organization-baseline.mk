@@ -134,7 +134,7 @@ setup-organization-baseline-break-glass-check:
 setup-organization-baseline-break-glass-usage-check:
 	$(call SETUP_RUN,break-glass-usage-check,-usecase "$(SETUP_USECASE)")
 
-.PHONY: setup-organization-baseline-member-env-secrets ## メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID）を置く。在れば書かない（PROFILE=<管理アカウントの profile> ENVIRONMENTS=<env>[,<env>...] REPO=<owner>/<repo>、置き直すなら REPLACE=1）
+.PHONY: setup-organization-baseline-member-env-secrets ## メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID。admin の environment は組織の管理アカウントの ID）を置く。在れば書かない（PROFILE=<管理アカウントの profile> ENVIRONMENTS=<env>[,<env>...] REPO=<owner>/<repo>、置き直すなら REPLACE=1）
 setup-organization-baseline-member-env-secrets:
 	$(call SETUP_RUN,member-env-secrets,-environments "$$SETUP_ENVIRONMENTS" -repo "$$SETUP_REPO"$(if $(REPLACE),$(if $(filter 1,$(REPLACE)), -replace,$(error REPLACE は 1 のときだけ効きます))))
 

@@ -775,8 +775,7 @@ apply）で戻す。CI は Pull Request を
 ## ops-migrate の job
 
 `ops-migrate-<env>.yaml` は、Terraform の宣言の外の AWS の書き込み（[ADR-0606](../../docs/adr/0606-out-of-band-aws-operations.md)）を、
-所有者が `workflow_dispatch` で mode を選んで1回ずつ起動する。在るのは `ops-migrate-dev.yaml` だけで、ほかの env の
-workflow は、dev の実際の要求での確かめ（ADR-0606 の「影響」の apply の順）の後に足す。手順は
+所有者が `workflow_dispatch` で mode を選んで1回ずつ起動する。workflow は、dev・admin・security・log-archive・stg・prd の6つの env に1つずつ在る。手順は
 [`docs/setup/ops-migrate.md`](../../docs/setup/ops-migrate.md) が持つ。
 
 | mode | job | environment | permissions | すること |
@@ -918,7 +917,7 @@ truthy 側へ置く。
 | `hygiene.yaml` の2 job、`scorecard.yaml:scorecard` | 15 | 実測できる完了 run が無い（新設） |
 | `repo-settings.yaml:repo-settings-check`、`deploy-gate-<env>.yaml:deploy-source-check-<env>` | 15 | 同上（新設） |
 | `api-budget.yaml:api-budget` | 15 | 同上（新設） |
-| `ops-migrate-dev.yaml:apply`、`ops-migrate-dev.yaml:verify` | 30 | 実測できる完了 run が無い（新設）。apply は行ごとに読み取り・記録・送信を順に行い、verify は manifest のリージョンの集合の各リージョンを 500ms 以上空けて引く。ops の role の session（3600 秒）より短く置く |
+| `ops-migrate-<env>.yaml:apply`、`ops-migrate-<env>.yaml:verify`（6つの env） | 30 | 実測できる完了 run が無い（新設）。apply は行ごとに読み取り・記録・送信を順に行い、verify は manifest のリージョンの集合の各リージョンを 500ms 以上空けて引く。ops の role の session（3600 秒）より短く置く |
 
 限界に触れ始めた job は実測を追い越している。数字を小突かず、測り直して式を当て直す。
 再利用可能 workflow を呼ぶ job は `timeout-minutes` を持てない（キーが無効）ので、検査は除外し、
