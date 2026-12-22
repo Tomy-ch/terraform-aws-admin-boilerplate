@@ -1952,9 +1952,18 @@ func Test_ciDriftRecordsStep(t *testing.T) {
 			t.Parallel()
 			f := newFlow(t, nil, "CI_NEEDS="+needs)
 			writeRepo(t, f.d.root, map[string]string{cientry.Makefile: driftMakefile("admin-identity", "admin-workload")})
-			require.ErrorIs(t, records(f), errDriftReport)
+			err := records(f)
+			require.ErrorIs(t, err, errDriftReport)
+			assert.Contains(t, err.Error(), "CI_NEEDS が needs の JSON ではありません")
 		})
 	}
+
+	t.Run("入口の宣言のファイルが無ければ errDriftReport", func(t *testing.T) {
+		t.Parallel()
+		f := reportFlow(t, okNeeds(withPlanned(cleanJob), withPlanned(cleanJob)), "[]")
+		require.NoError(t, os.Remove(filepath.Join(f.d.root, cientry.Makefile)))
+		require.ErrorIs(t, records(f), errDriftReport)
+	})
 
 	t.Run("入口の宣言を読めなければ errDriftReport", func(t *testing.T) {
 		t.Parallel()

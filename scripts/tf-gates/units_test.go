@@ -66,7 +66,8 @@ func Test_runEachStatus(t *testing.T) {
 		t.Parallel()
 		d := t.TempDir()
 		targets, cmdOf := shCmds(t, map[string]string{
-			"a": "until [ -f " + d + "/b ] && [ -f " + d + "/c ]; do sleep 0.01; done; exit 9",
+			// b と c が印を置いて終わるまで待つ。待ちは 10 秒で切る。
+			"a": "i=0; until [ -f " + d + "/b ] && [ -f " + d + "/c ] || [ $i -ge 1000 ]; do sleep 0.01; i=$((i+1)); done; sleep 0.2; exit 9",
 			"b": "touch " + d + "/b", "c": "touch " + d + "/c",
 		}, "a", "b", "c")
 		got, err := runEachStatus("tf-x", targets, &bytes.Buffer{}, []int{2}, 3, cmdOf)
