@@ -319,12 +319,14 @@ func Test_run(t *testing.T) {
 			".github/release/v0.1.0.md":  ref + "\n",
 			".github/release/README.md":  ref + "\n",
 			".github/release/x/v1.md":    ref + "\n",
+			".github/release/v1.txt":     ref + "\n",
 		})
 		var out bytes.Buffer
 		require.ErrorIs(t, run([]string{"-root", root}, &out, realSources(root)), errViolations)
 		got := out.String()
-		assert.True(t, strings.HasPrefix(got, "❌ plan-ref-lint: 4 件の違反\n"), got)
+		assert.True(t, strings.HasPrefix(got, "❌ plan-ref-lint: 5 件の違反\n"), got)
 		assert.Contains(t, got, "  .github/release/README.md\n")
+		assert.Contains(t, got, "  .github/release/v1.txt\n")
 		assert.Contains(t, got, "  .github/release/x/v1.md\n")
 		assert.NotContains(t, got, "v0.1.0.md")
 	})
@@ -333,6 +335,15 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		root := gitRepo(t, map[string]string{"a.md": ref + "\n", "sub/b.md": "b\n"})
 		err := run([]string{"-root", filepath.Join(root, "sub")}, &bytes.Buffer{}, realSources(root))
+		require.ErrorIs(t, err, errNotTopLevel)
+	})
+
+	t.Run("-root が symlink の後ろの .. でサブディレクトリを指せば、字面が最上位でも errNotTopLevel", func(t *testing.T) {
+		t.Parallel()
+		root := gitRepo(t, map[string]string{"a.md": ref + "\n", "sub/deep/b.md": "b\n"})
+		require.NoError(t, os.Symlink(filepath.Join(root, "sub", "deep"), filepath.Join(root, "link")))
+		arg := root + string(filepath.Separator) + "link" + string(filepath.Separator) + ".."
+		err := run([]string{"-root", arg}, &bytes.Buffer{}, realSources(root))
 		require.ErrorIs(t, err, errNotTopLevel)
 	})
 
@@ -524,13 +535,14 @@ func Test_gitGrep(t *testing.T) {
 			".github/release/v0.1.0.md":    ref + "\n",
 			".github/release/README.md":    ref + "\n",
 			".github/release/x/v1.md":      ref + "\n",
+			".github/release/v1.txt":       ref + "\n",
 			"docs/adr/" + wantPlan + ".md": ref + "\n",
 		})
 		require.NoError(t, os.WriteFile(filepath.Join(root, "untracked.md"), []byte(ref+"\n"), 0o600))
 		got, err := gitGrep(root, isolatedOutside(root))
 		require.NoError(t, err)
 		sort.Strings(got)
-		assert.Equal(t, []string{".github/release/README.md:1", ".github/release/x/v1.md:1", "docs/adr/" + wantPlan + ".md:1", "日本語.md:2"}, got)
+		assert.Equal(t, []string{".github/release/README.md:1", ".github/release/v1.txt:1", ".github/release/x/v1.md:1", "docs/adr/" + wantPlan + ".md:1", "日本語.md:2"}, got)
 	})
 
 	t.Run("一致が無ければ空を返し、エラーにしない", func(t *testing.T) {
@@ -551,20 +563,25 @@ func Test_gitGrep(t *testing.T) {
 	})
 }
 
-func Test_checkTopLevel(t *testing.T) {
+func Test_resolveTopLevel(t *testing.T) {
 	t.Parallel()
 
-	t.Run("最上位と一致すれば nil", func(t *testing.T) {
+	t.Run("最上位と同じなら、最上位のパスを返す", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, checkTopLevel(t.TempDir(), sameDir))
+		dir := t.TempDir()
+		got, err := resolveTopLevel(dir, sameDir)
+		require.NoError(t, err)
+		assert.Equal(t, dir, got)
 	})
 
-	t.Run("シンボリックリンクを解いて一致すれば nil", func(t *testing.T) {
+	t.Run("symlink の -root でも同じディレクトリなら、git の返した最上位を返す", func(t *testing.T) {
 		t.Parallel()
 		target := t.TempDir()
 		link := filepath.Join(t.TempDir(), "link")
 		require.NoError(t, os.Symlink(target, link))
-		require.NoError(t, checkTopLevel(link, func(string) (string, error) { return target, nil }))
+		got, err := resolveTopLevel(link, func(string) (string, error) { return target, nil })
+		require.NoError(t, err)
+		assert.Equal(t, target, got)
 	})
 
 	t.Run("最上位と食い違えば errNotTopLevel", func(t *testing.T) {
@@ -572,20 +589,38 @@ func Test_checkTopLevel(t *testing.T) {
 		top := t.TempDir()
 		sub := filepath.Join(top, "sub")
 		require.NoError(t, os.Mkdir(sub, 0o750))
-		err := checkTopLevel(sub, func(string) (string, error) { return top, nil })
+		_, err := resolveTopLevel(sub, func(string) (string, error) { return top, nil })
+		require.ErrorIs(t, err, errNotTopLevel)
+	})
+
+	t.Run("symlink の後ろの .. を字面で消さず、指す先の親で照合する", func(t *testing.T) {
+		t.Parallel()
+		top := t.TempDir()
+		deep := filepath.Join(top, "sub", "deep")
+		require.NoError(t, os.MkdirAll(deep, 0o750))
+		require.NoError(t, os.Symlink(deep, filepath.Join(top, "link")))
+		arg := top + string(filepath.Separator) + "link" + string(filepath.Separator) + ".."
+		_, err := resolveTopLevel(arg, func(string) (string, error) { return top, nil })
 		require.ErrorIs(t, err, errNotTopLevel)
 	})
 
 	t.Run("最上位を得られなければ errUnreadable", func(t *testing.T) {
 		t.Parallel()
-		err := checkTopLevel(t.TempDir(), func(string) (string, error) { return "", errors.New("boom") })
+		_, err := resolveTopLevel(t.TempDir(), func(string) (string, error) { return "", errors.New("boom") })
+		require.ErrorIs(t, err, errUnreadable)
+	})
+
+	t.Run("git の返した最上位が無ければ errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		gone := filepath.Join(t.TempDir(), "gone")
+		_, err := resolveTopLevel(t.TempDir(), func(string) (string, error) { return gone, nil })
 		require.ErrorIs(t, err, errUnreadable)
 	})
 
 	t.Run("-root が無ければ errUnreadable", func(t *testing.T) {
 		t.Parallel()
 		top := t.TempDir()
-		err := checkTopLevel(filepath.Join(top, "gone"), func(string) (string, error) { return top, nil })
+		_, err := resolveTopLevel(filepath.Join(top, "gone"), func(string) (string, error) { return top, nil })
 		require.ErrorIs(t, err, errUnreadable)
 	})
 }

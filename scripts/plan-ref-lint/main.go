@@ -112,10 +112,11 @@ func run(args []string, out io.Writer, src sources) error {
 		return xerrors.Wrapf(errUsage, "余分な引数 %q", fset.Args())
 	}
 
-	if err := checkTopLevel(*root, src.toplevel); err != nil {
+	top, err := resolveTopLevel(*root, src.toplevel)
+	if err != nil {
 		return err
 	}
-	tracked, err := src.tracked(*root)
+	tracked, err := src.tracked(top)
 	if err != nil {
 		return xerrors.Wrapf(errUnreadable, "追跡ファイルの一覧: %v", err)
 	}
@@ -125,7 +126,7 @@ func run(args []string, out io.Writer, src sources) error {
 		if isExcluded(p) {
 			continue
 		}
-		raw, err := readTracked(filepath.Join(*root, filepath.FromSlash(p)))
+		raw, err := readTracked(filepath.Join(top, filepath.FromSlash(p)))
 		if xerrors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -139,7 +140,7 @@ func run(args []string, out io.Writer, src sources) error {
 		return xerrors.Wrapf(errNoTargets, "追跡ファイル %d 件のうち、対象で作業ツリーに在るもの", len(tracked))
 	}
 
-	grepped, err := src.grep(*root)
+	grepped, err := src.grep(top)
 	if err != nil {
 		return xerrors.Wrapf(errUnreadable, "git grep: %v", err)
 	}
@@ -159,29 +160,26 @@ func run(args []string, out io.Writer, src sources) error {
 	return nil
 }
 
-// checkTopLevel は、root が toplevel の返す作業ツリーの最上位と、シンボリックリンクを解いて一致しなければ
-// errNotTopLevel を返します。
-func checkTopLevel(root string, toplevel func(dir string) (string, error)) error {
+// resolveTopLevel は、toplevel が返す作業ツリーの最上位を返します。root と最上位を、パスの字面ではなく
+// os.Stat が指すファイルで照合し、同じでなければ errNotTopLevel を返します。字面を整えてから比べると、
+// symlink の後ろの `..` を解く前に消してしまい、最上位でない場所を最上位として通します。
+func resolveTopLevel(root string, toplevel func(dir string) (string, error)) (string, error) {
 	top, err := toplevel(root)
 	if err != nil {
-		return xerrors.Wrapf(errUnreadable, "作業ツリーの最上位: %v", err)
+		return "", xerrors.Wrapf(errUnreadable, "作業ツリーの最上位: %v", err)
 	}
-	want, err := filepath.EvalSymlinks(top)
+	topInfo, err := os.Stat(top)
 	if err != nil {
-		return xerrors.Wrapf(errUnreadable, "作業ツリーの最上位 %s: %v", top, err)
+		return "", xerrors.Wrapf(errUnreadable, "作業ツリーの最上位 %s: %v", top, err)
 	}
-	abs, err := filepath.Abs(root)
+	rootInfo, err := os.Stat(root)
 	if err != nil {
-		return xerrors.Wrapf(errUnreadable, "-root %s: %v", root, err)
+		return "", xerrors.Wrapf(errUnreadable, "-root %s: %v", root, err)
 	}
-	got, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return xerrors.Wrapf(errUnreadable, "-root %s: %v", root, err)
+	if !os.SameFile(rootInfo, topInfo) {
+		return "", xerrors.Wrapf(errNotTopLevel, "-root %s、最上位 %s", root, top)
 	}
-	if got != want {
-		return xerrors.Wrapf(errNotTopLevel, "-root %s、最上位 %s", got, want)
-	}
-	return nil
+	return top, nil
 }
 
 func isExcluded(path string) bool {
