@@ -1434,7 +1434,7 @@ run "bootstrap_closed" {
     error_message = "立ち上げを終えた5つのメンバーへの直の付けが、それぞれのアカウントへ deny-bootstrap-role の policy を付けていないか、deny-detection-stop の policy を付ける付けがあります。"
   }
 
-  # 立ち上げの中のアカウントが無ければ、使うリージョンの外への要求の拒否の例外に break-glass の role を入れない（organization-baseline/ADR-0101 決定9・12）。
+  # 立ち上げの中のアカウントが無いときの、使うリージョンの外への要求の拒否の例外を ARN の一覧で確かめる（organization-baseline/ADR-0101 決定9・12）。
   assert {
     condition = jsondecode(aws_organizations_policy.this["deny-enable-region"].content).Statement[1].Condition.ArnNotLike["aws:PrincipalArn"] == [
       "arn:aws:iam::222222222222:role/tabp-security-ci-plan", "arn:aws:iam::222222222222:role/tabp-security-ci-apply",
