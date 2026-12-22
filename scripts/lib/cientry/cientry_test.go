@@ -87,6 +87,7 @@ func TestKinds(t *testing.T) {
 				{Name: Apply, Terraform: true, Lock: LockRelease, Events: []string{EventPush, EventWorkflowDispatch}, IdentityRole: "apply-identity", WorkloadRole: "apply"},
 				{Name: Unlock, Terraform: false, Lock: LockRemove, Events: []string{EventWorkflowDispatch}, IdentityRole: "unlock-identity", WorkloadRole: "unlock"},
 				{Name: Hold, Terraform: true, Lock: LockKeep, Events: []string{EventWorkflowDispatch}, IdentityRole: "apply-identity", WorkloadRole: "apply"},
+				{Name: Reimport, Terraform: true, Lock: LockRelease, Events: []string{EventWorkflowDispatch}, IdentityRole: "apply-identity", WorkloadRole: "apply"},
 				{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true, IdentityRole: "plan", WorkloadRole: "plan"},
 				{Name: OpsPlan, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-plan", AssumeDeniedFrom: stage},
 				{Name: OpsApply, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-apply", AssumeDeniedFrom: stage},
@@ -126,7 +127,7 @@ func TestLookup(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, name := range []string{Plan, Apply, Unlock, Hold, Drift, OpsPlan, OpsApply, OpsVerify} {
+		for _, name := range []string{Plan, Apply, Unlock, Hold, Reimport, Drift, OpsPlan, OpsApply, OpsVerify} {
 			t.Run(name+" を引ける", func(t *testing.T) {
 				t.Parallel()
 				k, ok := Lookup(name)
@@ -883,10 +884,23 @@ func TestCheckDeclared(t *testing.T) {
 		})
 
 		// 写しと正本のずれを検出する検査は、正本の実物を読んでよい（ADR-0702 決定17）。
+		// pendingKinds は、登録簿に先に入れ、ci.mk の入口を後の変更で足す種別。デプロイブランチの古いコードの昇格の受付は
+		// 登録簿に無い種別の入口を落とすので、登録簿を全 env へ昇格させてから入口を足す（所有者の決定 2026-12-22）。
+		// reimport は、state の取り込み直しの入口を入れ直す Pull Request で、ここから消す。入口が ci.mk に入ったのに
+		// ここに残っていれば、下の検査が落とす。
+		pendingKinds := []string{Reimport}
+
 		t.Run("写しと正本のずれ: 実物の ci.mk が登録簿のすべての種別の入口を持つ", func(t *testing.T) {
 			t.Parallel()
 			entries, err := ParseRepo(repoRoot)
 			require.NoError(t, err)
+			for _, name := range pendingKinds {
+				require.False(t, slices.ContainsFunc(entries, func(e Entry) bool { return e.Kind.Name == name }),
+					"%s の入口が ci.mk に在ります。pendingKinds から外してください", name)
+				k, ok := Lookup(name)
+				require.True(t, ok, name)
+				entries = append(entries, Entry{Target: "ci-" + name + "-pending", Kind: k})
+			}
 			assert.NoError(t, CheckDeclared(entries))
 		})
 	})
