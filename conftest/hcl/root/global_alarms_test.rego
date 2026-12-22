@@ -10,8 +10,9 @@ test_RT107_allow_false_without_alarm_usecase if {
 	count(with_id(denies(ok_tree), "RT107")) == 0
 }
 
+# 宣言 g を呼ぶ root は RT108 で落ちる（uncalled_usecases）。ここでは RT107 だけを見る。
 test_RT107_allow_true_with_alarm_usecase if {
-	count(denies(fx("RT107_allow_true_with_alarm_usecase"))) == 0
+	count(rt107("RT107_allow_true_with_alarm_usecase")) == 0
 }
 
 # Terraform が構成として読まないファイルの呼び出しは、呼ばないものとして数える。

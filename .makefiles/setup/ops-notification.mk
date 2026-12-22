@@ -29,11 +29,10 @@ setup-ops-notification-subscriptions-check:
 setup-ops-notification-resubscribe:
 	$(call SETUP_OPS_RUN,ops-resubscribe,-usecase "$(SETUP_OPS_USECASE)")
 
-# us-east-1 の撤去は、アカウントごとの break-glass の profile で、6つのアカウントを1回で回す（ops-notification/ADR-0001 決定1、
-# deployment-identity/ADR-0201 決定18）。PROFILES は「<env>=<profile>」を空白で区切った並びで、組の確かめと、env ごとの region と
-# profile での繰り返しは setup の入口が持つ。APPLY=1 のときだけ書き、ほかの値は打つ前に落とす。
+# 旧い us-east-1 の撤去の残りの確かめは、アカウントごとの break-glass の profile で、6つのアカウントを1回で回す。PROFILES は
+# 「<env>=<profile>」を空白で区切った並びで、組の確かめと、env ごとの region と profile での繰り返しは setup の入口が持つ。
 setup-ops-notification-us-east-1-retire: export SETUP_PROFILES = $(call literal_value,PROFILES)
 
-.PHONY: setup-ops-notification-us-east-1-retire ## 4 の撤去: CI の apply が state から外した us-east-1 の Topic・鍵・alias を break-glass で消す。APPLY が無ければ対象を読むだけ（PROFILES="<env>=<break-glass の profile> ..." [APPLY=1]）
+.PHONY: setup-ops-notification-us-east-1-retire ## 4 の確かめ: 旧い us-east-1 の Topic・鍵・alias の撤去の残りを break-glass で読む。書かない（PROFILES="<env>=<break-glass の profile> ..."）
 setup-ops-notification-us-east-1-retire:
-	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) ops-us-east-1-retire -project $(TF_LOCAL_PROJECT) -usecase "$(SETUP_OPS_USECASE)" -profiles "$$SETUP_PROFILES"$(if $(and $(call literal_value,APPLY),$(filter-out _1_,_$(strip $(call literal_value,APPLY))_)),$(error APPLY は 1 か無しです))$(if $(call literal_value,APPLY), -apply)
+	@$(if $(filter-out undefined,$(origin APPLY)),$(error APPLY は受けません。この入口は書きません))set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) ops-us-east-1-retire -project $(TF_LOCAL_PROJECT) -usecase "$(SETUP_OPS_USECASE)" -profiles "$$SETUP_PROFILES"

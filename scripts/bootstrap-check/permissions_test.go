@@ -293,7 +293,7 @@ var (
 		"plan $policy/apply-workload-read: 2 件が allowed",
 		"plan $policy/apply-workload-read-2: 2 件が allowed",
 		"plan $policy/apply-workload-3: 2 件が allowed",
-		"plan arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1: 2 件が allowed",
+		"plan arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1: 2 件が implicitDeny",
 		"plan arn:aws:sns:us-west-2:123456789012:tabp-admin-ops-notification: 1 件が implicitDeny",
 		"plan $topic: 2 件が allowed",
 		"plan $topic: 1 件が implicitDeny",

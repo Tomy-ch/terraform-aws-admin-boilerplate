@@ -8,15 +8,12 @@ import (
 )
 
 const (
-	// keyPendingWindowDays は、us-east-1 の鍵の削除の待ちの日数。Terraform の宣言（deletion_window_in_days）と同じ。
-	keyPendingWindowDays = "30"
-	kmsNotFound          = "(NotFoundException)"
-	schedulerNotFound    = "(ResourceNotFoundException)"
+	kmsNotFound       = "(NotFoundException)"
+	schedulerNotFound = "(ResourceNotFoundException)"
 )
 
 // retireKey は、alias から引いた us-east-1 の鍵。
 type retireKey struct {
-	id    string
 	arn   string
 	state string
 }
@@ -57,7 +54,7 @@ func parseRetirePairs(s string) ([]retirePair, error) {
 }
 
 // retireOpsUsEast1All は、-profiles の組ごとに、env の root の provider の region と、その profile の client で
-// retireOpsUsEast1 を走らせる。組の並びと region をすべて読んでから打ち、最初の失敗で止まる。
+// retireOpsUsEast1 を走らせる。組の並びと region をすべて読んでから読み始め、最初の失敗で止まる。
 func retireOpsUsEast1All(o options, c *client, t *terminal) error {
 	pairs, err := parseRetirePairs(o.profiles)
 	if err != nil {
@@ -89,9 +86,8 @@ func retireOpsUsEast1All(o options, c *client, t *terminal) error {
 	return nil
 }
 
-// retireOpsUsEast1 は、us-east-1 の Topic を置かなくなった env のアカウントで、CI の apply が state から外した us-east-1 の
-// Topic・鍵・alias を、break-glass の role で消す（ops-notification/ADR-0001 決定1。apply の role は鍵と Topic を消せない:
-// deployment-identity/ADR-0201 決定18）。-apply が無ければ、前提と対象を読んで出すだけで書かない。
+// retireOpsUsEast1 は、旧い address（module.us_east_1_topic）の撤去で CI の apply が state から外した us-east-1 の Topic・鍵・alias
+// の残りを読んで出す。書かない。Topic か alias が残っていれば errPrecondition で、所有者が扱う。
 //
 // 前提: env の root が us-east-1 の Topic を置かない。資格情報がそのアカウントの break-glass の role のセッションで、provider の
 // region の Topic が在る（別のアカウントを見ていない）。CI の apply が済んでいる（同じ apply が消す心拍の us-east-1 の schedule
@@ -160,7 +156,7 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		}
 	}
 
-	fmt.Fprintf(t.out, "# env %s の us-east-1 の撤去の対象\n", o.env)
+	fmt.Fprintf(t.out, "# env %s の us-east-1 の撤去の残り\n", o.env)
 	fmt.Fprintf(t.out, "  Topic %s: %s\n", shape.usEast1Topic, presence(topic))
 	fmt.Fprintf(t.out, "  alias %s: %s\n", alias, presence(aliasFound))
 
@@ -168,48 +164,13 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		fmt.Fprintf(t.out, "  鍵（Topic の暗号化の鍵）: 状態 %s\n", key.state)
 	}
 
-	schedule := keyFound && key.state != "PendingDeletion"
-
 	if !topic && !aliasFound {
-		fmt.Fprintln(t.out, "✅ Topic と alias はありません。書きません（鍵の削除の予約は済んでいるか、別の経路で消えています）")
+		fmt.Fprintln(t.out, "✅ Topic と alias はありません（鍵の削除の予約は済んでいるか、別の経路で消えています）")
 
 		return nil
 	}
 
-	if !o.apply {
-		fmt.Fprintln(t.out, "書きません。消すには -apply を付けます（setup-ops-notification-us-east-1-retire に APPLY=1）")
-
-		return nil
-	}
-
-	fmt.Fprintf(t.out, "在るものについて、鍵の削除を %s 日の待ちで予約し、Topic を消し、alias を消します\n", keyPendingWindowDays)
-
-	if err := t.confirm(o.project); err != nil {
-		return err
-	}
-
-	// 鍵の予約を先に、alias を最後にする。途中で止まっても、やり直しが残った Topic か alias から鍵を引ける。
-	if schedule {
-		if err := c.writeIn(usEast1Region, "kms", "schedule-key-deletion", "--key-id", key.id, "--pending-window-in-days", keyPendingWindowDays); err != nil {
-			return err
-		}
-	}
-
-	if topic {
-		if err := c.writeIn(usEast1Region, "sns", "delete-topic", "--topic-arn", topicARN); err != nil {
-			return err
-		}
-	}
-
-	if aliasFound {
-		if err := c.writeIn(usEast1Region, "kms", "delete-alias", "--alias-name", alias); err != nil {
-			return err
-		}
-	}
-
-	fmt.Fprintf(t.out, "✅ env %s の us-east-1 の Topic・alias・鍵の削除の予約を済ませました\n", o.env)
-
-	return nil
+	return xerrors.Wrapf(errPrecondition, "env %s の us-east-1 に Topic か alias が残っています。この入口は書きません", o.env)
 }
 
 func presence(found bool) string {
@@ -346,5 +307,5 @@ func describeRetireKey(c *client, id string) (retireKey, bool, error) {
 		return retireKey{}, false, xerrors.Wrap(errAWSResponse, "kms describe-key: "+id+" が、customer managed の鍵として読めません")
 	}
 
-	return retireKey{id: m.KeyID, arn: m.Arn, state: m.KeyState}, true, nil
+	return retireKey{arn: m.Arn, state: m.KeyState}, true, nil
 }
