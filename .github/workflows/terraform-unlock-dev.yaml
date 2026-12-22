@@ -273,7 +273,7 @@ jobs:
           head=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote "https://github.com/$REPO.git" "refs/heads/$REF" \
             | awk -v ref="refs/heads/$REF" '$2 == ref { n++; sha = $1 } END { if (n != 1) exit 1; print sha }') \
             || { echo "❌ git ls-remote で $REF の先頭を1つに決められません"; exit 1; }
-          test "$SHA" = "$head" || { echo "❌ $SHA は $REF の先頭（$head）ではないので lock を外しません"; exit 1; }
+          test "$SHA" = "$head" || { echo "❌ $SHA は $REF の先頭（${head}）ではないので lock を外しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment dev-unlock-identity の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout
@@ -430,7 +430,7 @@ jobs:
           head=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote "https://github.com/$REPO.git" "refs/heads/$REF" \
             | awk -v ref="refs/heads/$REF" '$2 == ref { n++; sha = $1 } END { if (n != 1) exit 1; print sha }') \
             || { echo "❌ git ls-remote で $REF の先頭を1つに決められません"; exit 1; }
-          test "$SHA" = "$head" || { echo "❌ $SHA は $REF の先頭（$head）ではないので lock を外しません"; exit 1; }
+          test "$SHA" = "$head" || { echo "❌ $SHA は $REF の先頭（${head}）ではないので lock を外しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment dev-unlock の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout
