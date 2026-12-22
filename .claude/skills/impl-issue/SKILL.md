@@ -686,8 +686,8 @@ Read the issue's state after the merge rather than assuming it. 閉じるキー�
 gh issue view <n> --json state -q .state
 ```
 
-- `CLOSED` —— merge が閉じた。引き継ぎのコメントだけを書く。
-- `OPEN` で判定が完了 —— base が既定のブランチ以外だった回である。手で閉じる。
+- `CLOSED` —— 引き継ぎのコメントだけを書く。
+- `OPEN` で判定が完了 —— 引き継ぎのコメントを書き、手で閉じる。
 
   ```bash
   gh issue comment <n> --body-file <handover> && gh issue close <n>
@@ -719,7 +719,7 @@ answers as a payload so the sub-skill skips its own gate.
 | Sub-skill | Pass through | Suppresses |
 | --- | --- | --- |
 | `commit` | The grouping you already presented | Its grouping-approval question |
-| `submit-pr` | That a review already ran; the push decision; 起点の issue の番号と、完成の定義に照らした判定 | Its Phase 0 review prompt and push confirmation |
+| `submit-pr` | That a review already ran; the push decision; 起点の issue の番号と、完成の定義に照らした判定とその根拠 | Its Phase 0 review prompt and push confirmation |
 | `impl-review` | Scope, reviewer model, `--codex-model` | Its Step 0 |
 | `test-review` | Scope, reviewer model, `--codex-model` | Its scope and Codex questions |
 | `settle-comments` (Step 4) | Scope **and apply mode** | Its scope and apply-mode questions |
