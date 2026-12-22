@@ -546,7 +546,7 @@ var entries = map[string]entry{
 		},
 	},
 	"ops-us-east-1-retire": {
-		writes: []string{"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"}, terraform: true, apply: true, perProfile: true,
+		terraform: true, perProfile: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return retireOpsUsEast1All(o, c, t)
 		},
@@ -997,8 +997,8 @@ func parseArgs(args []string) (options, entry, error) {
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets・member-env-secrets・ops-ledger-env-secrets にだけ渡します")
 	case o.since != "" && !e.since:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
-	case o.apply && !e.apply:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc と ops-us-east-1-retire にだけ渡します")
+	case given["apply"] && !e.apply:
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc にだけ渡します")
 	case o.showIDs && !e.ids:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と account-ids-restore と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
 	}

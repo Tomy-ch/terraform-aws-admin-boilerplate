@@ -19,6 +19,7 @@
       "input": "notify_global_metric_alarms",
       "usecases": ["dns-zone"]
     },
+    "uncalled_usecases": ["dns-zone"],
     "shared_locals": [
       {
         "dirs": [
