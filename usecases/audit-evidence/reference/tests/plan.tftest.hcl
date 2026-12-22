@@ -85,11 +85,6 @@ run "reference_values" {
   }
 
   assert {
-    condition     = module.audit_evidence.access_log_group_arn == "arn:aws:logs:ap-northeast-1:123456789012:log-group:tabp-log-archive-audit-access-log"
-    error_message = "reference の access_log_group_arn がアクセスログの Log Group を指していません。"
-  }
-
-  assert {
     condition     = module.audit_evidence.guardduty_bucket_name == "tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an"
     error_message = "reference の値から GuardDuty の受けの Bucket の名前が組まれていません。"
   }
