@@ -197,6 +197,11 @@ scripts/lib/tfregion/                      @Tomy-ch
 .github/workflows/terraform-reimport-prd.yaml          @Tomy-ch
 # Terraform の外の AWS の書き込みの CI の経路（ADR-0606）。ops の role の資格情報がどの job に届くかを、この定義が決める。
 .github/workflows/ops-migrate-dev.yaml                 @Tomy-ch
+.github/workflows/ops-migrate-admin.yaml               @Tomy-ch
+.github/workflows/ops-migrate-security.yaml            @Tomy-ch
+.github/workflows/ops-migrate-log-archive.yaml         @Tomy-ch
+.github/workflows/ops-migrate-stg.yaml                 @Tomy-ch
+.github/workflows/ops-migrate-prd.yaml                 @Tomy-ch
 .github/CODEOWNERS                         @Tomy-ch
 usecases/organization-baseline/internal/break-glass/templates/member-break-glass-role.json.tftpl @Tomy-ch
 usecases/organization-baseline/internal/bootstrap-access/templates/member-bootstrap-read-role.json.tftpl @Tomy-ch
