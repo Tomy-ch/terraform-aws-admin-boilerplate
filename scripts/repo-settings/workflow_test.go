@@ -150,6 +150,7 @@ func Test_applyEnvs(t *testing.T) {
 		"steps の後に書いた job の environment も読む":               {"jobs:\n  a:\n    steps:\n      - uses: a/b@v1\n        with:\n          environment: prod\n\n    environment: x-apply\n", []string{"x"}},
 		"lock を残す job の environment は返さない":                 {"jobs:\n  hold:\n    environment: x-apply-identity\n    steps:\n      - run: make ci-hold-x-identity RUNNER_MODE=host\n", nil},
 		"lock を残す job と同じ workflow の apply の job は返す":      {"jobs:\n  hold:\n    environment: x-apply-identity\n    steps:\n      - run: make ci-hold-x-identity RUNNER_MODE=host\n  apply:\n    environment: y-apply\n", []string{"y"}},
+		"取り込み直しの job と同じ workflow の apply の job だけを返す":     {"jobs:\n  reimport:\n    environment: dev-apply\n    steps:\n      - run: make ci-reimport-dev-workload RUNNER_MODE=host\n  apply:\n    environment: y-apply\n", []string{"y"}},
 		"コメントと name: の make ci-hold- は lock を残す job と数えない": {"jobs:\n  a:\n    environment: x-apply\n    steps:\n      # make ci-hold-x-identity\n      - name: make ci-hold-x-identity\n        run: make ci-apply-x-workload\n", []string{"x"}},
 	}
 	for name, tc := range cases {
@@ -184,6 +185,19 @@ func Test_applyEnvs(t *testing.T) {
 			require.ErrorIs(t, err, errTrigger)
 		})
 	}
+
+	t.Run("取り込み直しの入口と apply の入口を併せ持つ job は、共有する入口を名指して失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, err := applyEnvs("jobs:\n  a:\n    environment: x-apply\n    steps:\n      - run: make ci-apply-x-workload\n      - run: make ci-reimport-x-workload\n")
+		require.ErrorIs(t, err, errTrigger)
+		assert.Contains(t, err.Error(), "apply と environment を共有する入口（ci-hold-*・ci-reimport-*）")
+	})
+}
+
+func Test_sharedEnvNames(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "ci-hold-*・ci-reimport-*", sharedEnvNames(), "apply と environment を共有する種別の入口を、登録簿の順に名指す")
 }
 
 func Test_renderPushBranches(t *testing.T) {
