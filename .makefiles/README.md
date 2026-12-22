@@ -389,7 +389,9 @@ promotion-lock の値を要り、その版が Pull Request の base（`CI_PR_BAS
 免除し、延期を許さない。identity root の plan の入口
 （`ci-plan-<env>-identity`）と apply の入口（`ci-apply-<env>-identity`）は、
 その後に段 `ci-bootstrap-close` を起動して、立ち上げを閉じる順序を判定する。段が要るかは同じく `tf-local ci-prepare` が
-入口の値（plan か apply・env・identity）から決め、apply の入口はその段を通った plan だけを当てる。Policy の後に足す段は、入口の target が
+入口の値（plan か apply・env・identity）から決め、apply の入口はその段を通った plan だけを当てる。メンバーの identity root の plan の入口は、
+その後に段 `ci-bootstrap-close-vpc` を起動し、その env を手放す `removed` block が在るときだけ、集合（`modules/default-regions`）の
+各リージョンの既定の VPC を読む。段が要るかは `ci-bootstrap-close` が数えた `removed` block の数で決まり、段が走らなければ `ci-finish` が落とす。Policy の後に足す段は、入口の target が
 `CI_AFTER_POLICY` に macro の名前の並びで与える。`ci-apply-admin-identity` は、apply の後に段 `ci-applied-permissions` を起動し、統制の policy の実際の本文と付与を、
 apply した構造と `bootstrap-check applied-permissions` で照らす。段が要るかは `tf-local ci-prepare` が入口の値（apply・admin・
 identity）から決め、段が走らなければ `ci-finish` が落とす。apply は済んでいるので、失敗の種類は `applied` と書く（revert しない）。
@@ -556,7 +558,7 @@ aws の起動は bootstrap-check が持つ。
 `setup-<手順書>-<手順>` と、読み取りだけの `-check` とする。`local.mk` の `bootstrap-check-account` と同じく
 `tf-local env-unset` の変数を外し、`PROFILE`（`bootstrap.mk` は bootstrap の profile）と identity root の region で
 `scripts/setup` を起動する。`ops-notification.mk`・`dns-zone.mk`・`account-baseline.mk`・`finops.mk` は各アカウントで行う手順で、region は `ENV` の
-workload root（`env/<ENV>`）の provider の region とし、`ENV` を `-env` にも渡す。`finops.mk` は `-usecase` に、アカウントの確かめに使う Topic の名前を持つ `usecases/ops-notification` を渡す。`audit-evidence.mk` は log-archive の保管庫と Config の受けの Bucket の読み取りだけの確認と、複製に失敗した版を運ぶ job の作成で、
+workload root（`env/<ENV>`）の provider の region とし（`account-baseline.mk` の既定の VPC の2つの入口だけは、立ち上げの間に在る identity root（`env/<ENV>/identity`））、`ENV` を `-env` にも渡す。`finops.mk` は `-usecase` に、アカウントの確かめに使う Topic の名前を持つ `usecases/ops-notification` を渡す。`audit-evidence.mk` は log-archive の保管庫と Config の受けの Bucket の読み取りだけの確認と、複製に失敗した版を運ぶ job の作成で、
 region と確認の `-usecase` を log-archive の workload root（`env/log-archive`）とし、`PROFILE` を入口ごとに log-archive か管理アカウントの profile にする。
 `ops-ledger.mk` は log-archive の記録の鍵と Bucket の読み取りだけの確認と、その値を ops の environment の secret に置く手順（`env-secrets`）で、region と `-usecase` を `audit-evidence.mk` と同じ `env/log-archive` とし、log-archive の profile を `PROFILE` で、`env-secrets` は加えて `ENVIRONMENTS`・`REPO` と省ける `REPLACE` を受ける。
 人が渡す値（organization-baseline の `PROFILE`・`ORG_PROFILE`・`DENY_PROFILES`・`MEMBER_ENV`・`OU`・`REPORT_ID`・`IDC_USER`・`ENVIRONMENTS`・`REPO`、bootstrap の `ENVIRONMENTS`・`REPO`、

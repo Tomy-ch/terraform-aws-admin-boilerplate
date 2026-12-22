@@ -102,6 +102,7 @@ func Test_command(t *testing.T) {
 		stepCIStateJSON:    {"terraform", "show", "-json", "-no-color"},
 		stepGitArchive:     {"git", "-c", "core.hooksPath=/dev/null", "archive", "--format=tar", "FETCH_HEAD"},
 		stepCIApply:        {"terraform", "apply"},
+		stepCICloseVPC:     {"aws", "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true", "--query", "length(Vpcs)", "--output", "text"},
 		// 手元の apply の入口の git の段。 v1.0.0 で削除: #141
 		stepLocalFetch:    {"git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--no-recurse-submodules", "--prune", "--quiet", "--stdin", "origin"},
 		stepLocalStatus:   {"git", "-c", "core.hooksPath=/dev/null", "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"},

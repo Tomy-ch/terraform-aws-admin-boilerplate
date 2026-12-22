@@ -123,6 +123,8 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "for-each-ref", "--contains=HEAD", "--format=%(refname)", originRefPrefix)
 	// VPC BPA を取り込み直す入口の段。region は AWS_REGION で、address と import の ID は TF_CLI_ARGS_state_rm と
 	// TF_CLI_ARGS_import で渡す（bpaCLIArgs）。 v1.0.0 で削除: #141
+	case stepCICloseVPC:
+		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true", "--query", "length(Vpcs)", "--output", "text")
 	case stepBPADescribe:
 		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpc-block-public-access-options", "--output", "json")
 	case stepBPAStateList:
