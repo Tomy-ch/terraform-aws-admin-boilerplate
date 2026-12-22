@@ -182,7 +182,7 @@ func Test_planLines(t *testing.T) {
 		assert.Empty(t, acceptanceDrift(t, filepath.Join("..", "..")))
 	})
 
-	t.Run("写しと正本のずれ: 実物の stg の受け入れの移行は、実物の制御ファイルで stg の approve の1行になり、dev と prd では拒まれる", func(t *testing.T) {
+	t.Run("写しと正本のずれ: 実物の stg の受け入れの移行は、受け入れの2つのルールが在る間は stg の approve の1行になり、無ければ stg でも拒まれ、dev と prd ではいつも拒まれる", func(t *testing.T) {
 		t.Parallel()
 
 		// 移行のファイルと、それを許す制御ファイルのルールの組を確かめるので、実物を読む（ADR-0702 決定17 の但し書き）。
@@ -196,18 +196,32 @@ func Test_planLines(t *testing.T) {
 		m, err := decodeMigration(src)
 		require.NoError(t, err)
 		topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-stg-ops-accept"
+		del := []string{"sns", "delete-topic", "--topic-arn", topic}
+		read := []string{"sns", "get-topic-attributes", "--topic-arn", topic}
+		var ids []string
+		for _, r := range ctl.rules {
+			ids = append(ids, r.ID)
+		}
+		deleteRule := slices.Contains(ids, "sns-delete-stg-ops-accept-topic")
+		readRule := slices.Contains(ids, "sns-get-stg-ops-accept-topic-apply")
+		require.Equal(t, deleteRule, readRule, "受け入れの削除と読み直しのルールは、揃って在るか揃って無い")
 		fake := &fakeSNS{topics: map[string]bool{topic: true}}
 
 		got, err := planLines(context.Background(), services{sns: fake}, ctl.rules, m, "stg", testAccount, clock)
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		assert.Equal(t, actionApprove, got[0].Action)
-		assert.Equal(t, "sns-delete-stg-ops-accept-topic", got[0].Rule)
-		assert.Equal(t, []string{"sns", "delete-topic", "--topic-arn", topic}, got[0].Argv)
-		require.Len(t, got[0].Preconditions, 1)
-		assert.Equal(t, []string{"sns", "get-topic-attributes", "--topic-arn", topic}, got[0].Preconditions[0].Argv)
-		for _, phase := range []string{phasePlan, phaseApply} {
-			assert.Equal(t, actionAllow, decide(ctl.rules, got[0].Preconditions[0].Argv, phase, "stg", at).Action, phase)
+		if deleteRule {
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, actionApprove, got[0].Action)
+			assert.Equal(t, "sns-delete-stg-ops-accept-topic", got[0].Rule)
+			assert.Equal(t, del, got[0].Argv)
+			require.Len(t, got[0].Preconditions, 1)
+			assert.Equal(t, read, got[0].Preconditions[0].Argv)
+			for _, phase := range []string{phasePlan, phaseApply} {
+				assert.Equal(t, actionAllow, decide(ctl.rules, read, phase, "stg", at).Action, phase)
+			}
+		} else {
+			require.ErrorIs(t, err, errDenied, "受け入れのルールを外した後は、stg でも拒む")
+			assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, "stg", at).Action)
 		}
 		assert.Empty(t, fake.sends, "plan は書き込みを送らない")
 
@@ -215,7 +229,7 @@ func Test_planLines(t *testing.T) {
 			_, err = planLines(context.Background(), services{sns: fake}, ctl.rules, m, env, testAccount, clock)
 			require.ErrorIs(t, err, errDenied, env)
 			// 前提の読み取りの拒否と区別するため、削除の行そのものが apply で拒まれることも見る。
-			assert.Equal(t, actionDeny, decide(ctl.rules, got[0].Argv, phaseApply, env, at).Action, env)
+			assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, env, at).Action, env)
 		}
 	})
 
