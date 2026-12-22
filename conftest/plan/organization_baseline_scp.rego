@@ -1649,7 +1649,7 @@ deny contains msg if {
 # sample:replace-end
 
 # 使うリージョンの外への要求の拒否（repository-wide/ADR-0209、organization-baseline/ADR-0101）。宣言 unused_regions の
-# not_actions は AWS の例の SCP の NotAction、used_regions は使うリージョン。
+# not_actions は organization-baseline/ADR-0101 決定12 の NotAction（AWS の例の SCP の一覧と chatbot:*）、used_regions は使うリージョン。
 unused_regions := object.get(ob, "unused_regions", {})
 
 declared_used_regions := {r | some r in lib.as_array(object.get(unused_regions, "used_regions", []))}
