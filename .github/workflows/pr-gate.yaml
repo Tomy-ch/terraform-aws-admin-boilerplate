@@ -191,6 +191,13 @@ jobs:
       contents: read
       pull-requests: write
 
+  call-promotion-compat:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'promotion-compat')) }}
+    uses: ./.github/workflows/promotion-compat.yaml
+    permissions:
+      contents: read
+
   call-hygiene:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'hygiene')) }}
@@ -488,6 +495,7 @@ jobs:
       - call-commitlint
       - call-docker-lint
       - call-egress-check
+      - call-promotion-compat
       - call-hygiene
       - call-md-lint
       - call-pin-actions-check

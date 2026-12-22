@@ -15,10 +15,12 @@ import (
 // File は、宣言のリポジトリ直下からの位置。
 const File = ".github/settings/checks.json"
 
-// 検査の scope（tree: 木だけで決まる検査、change: 変更の範囲で決まる検査）と、走る base の役割。
+// 検査の scope（tree: 木だけで決まる検査、change: 変更の範囲で決まる検査、pr: 変更の外の状態で結果が変わり、Pull Request
+// でだけ走らせる検査）と、走る base の役割。線の検証は pr の検査を呼ばない（ADR-0603 決定51）。
 const (
 	ScopeTree   = "tree"
 	ScopeChange = "change"
+	ScopePR     = "pr"
 
 	BaseLine   = "line"
 	BaseDeploy = "deploy"
@@ -86,8 +88,8 @@ func Parse(raw []byte) (Decl, error) {
 			return Decl{}, at("workflow は .github/workflows の下のファイル名（.yaml）にします")
 		case c.Paths == nil:
 			return Decl{}, at("paths がありません（常に走る検査は空の配列にします）")
-		case c.Scope != ScopeTree && c.Scope != ScopeChange:
-			return Decl{}, at("scope は %q か %q にします", ScopeTree, ScopeChange)
+		case c.Scope != ScopeTree && c.Scope != ScopeChange && c.Scope != ScopePR:
+			return Decl{}, at("scope は %q・%q・%q のどれかにします", ScopeTree, ScopeChange, ScopePR)
 		case c.Required == nil:
 			return Decl{}, at("required がありません")
 		case c.PlanEnv != "" && !envRe.MatchString(c.PlanEnv):
