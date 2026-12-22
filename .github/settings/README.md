@@ -171,7 +171,7 @@ Pull Request の gate と線の検証が呼ぶ検査と、その path の対応�
 | `name` | 検査の名前。小文字・数字・ハイフンで、重複できません。gate と線の検証の workflow は、それを job `call-<name>` で呼びます |
 | `workflow` | 呼ぶ workflow の `.github/workflows/` の下のファイル名（`.yaml`）。`workflow_call` で起動できなければなりません |
 | `paths` | 変更したファイル（base と head の merge-base から head まで。rename は削除と追加に分ける）のどれかが当たれば走る path の一覧。空の配列は常に走ります。`/` で区切った segment の列で、segment は `path.Match` の形か segment 全体の `**`（0個以上の segment）だけを受けます。否定・波括弧・先頭と末尾の `/` は受けません |
-| `scope` | `tree`（木だけで決まる検査）か `change`（変更の範囲で決まる検査）。線の検証は `tree` で `required` が `true` の検査だけを呼びます |
+| `scope` | `tree`（木だけで決まる検査）、`change`（変更の範囲で決まる検査）、`pr`（デプロイブランチの先頭のような変更の外の状態で結果が変わり、Pull Request でだけ走らせる検査。ADR-0603 決定50・51）のどれか。線の検証は `tree` で `required` が `true` の検査だけを呼びます |
 | `required` | `true` なら gate の合否に数えます。`false` の検査も走らせて判定の表に載せますが、合否に数えません。省略できません |
 | `plan_env` | plan の検査が plan する env。持つ検査は、base がその env のデプロイブランチの `from` の線である Pull Request でだけ走り、線の検証では走りません |
 | `contexts` | `plan_env` を持つ検査だけが1つ以上持ちます。その env のデプロイブランチの ruleset（`deploy-<branch>.json`）が直接 required とする context で、`deploy-gate-<env>.yaml` の同名の判定の job が報告します |
