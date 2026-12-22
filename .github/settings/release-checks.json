@@ -65,6 +65,7 @@
         "plan.deployment_identity_policy_inventory",
         "plan.deployment_identity_region_deny",
         "plan.deployment_identity_role_inventory",
+        "plan.deployment_identity_service_ci",
         "plan.deployment_identity_service_registry",
         "plan.deployment_identity_trust",
         "plan.deployment_identity_unlock_role",
@@ -115,7 +116,9 @@
     },
     "state-backend": {
       "packages": [
+        "plan.env_state_backend_bucket",
         "plan.service_backend",
+        "plan.state_backend_bucket",
         "plan.state_backend_write_deny"
       ]
     }
