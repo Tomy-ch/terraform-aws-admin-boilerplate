@@ -17,12 +17,9 @@ address(kind) := sprintf("%saws_iam_policy.%s", [module, kind])
 
 alias_arn(region, name) := sprintf("arn:aws:kms:%s:111111111111:alias/%s", [region, name])
 
-aliases(np, extra) := array.concat(
-	array.concat([alias_arn("ap-northeast-1", sprintf("%s-ops-notification", [np]))], [alias_arn("ap-northeast-1", sprintf("%s-%s", [np, n])) | some n in extra]),
-	[alias_arn("us-east-1", sprintf("%s-ops-notification-us-east-1", [np]))],
-)
+aliases(np, extra) := array.concat([alias_arn("ap-northeast-1", sprintf("%s-ops-notification", [np]))], [alias_arn("ap-northeast-1", sprintf("%s-%s", [np, n])) | some n in extra])
 
-keys := ["arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:us-east-1:111111111111:key/*"]
+keys := ["arn:aws:kms:ap-northeast-1:111111111111:key/*"]
 
 alias_side(resources) := {"Sid": "ManageWorkloadKeyAliases", "Effect": "Allow", "Action": alias_actions, "Resource": resources}
 
@@ -96,9 +93,9 @@ test_pass_without_log_archive_input if {
 	count(messages_for([alias_side(dev), key_side], [])) == 0
 }
 
-# provider の region が us-east-1 なら、ops の2つの alias は同じ region に在り、鍵の ARN は1つになる。
+# provider の region が us-east-1 でも、alias と鍵は provider の region の通常の名前だけになる。
 test_pass_provider_in_us_east_1 if {
-	east_aliases := [alias_arn("us-east-1", n) | some n in ["tabp-dev-ops-notification", "tabp-dev-ecr", "tabp-dev-ops-notification-us-east-1"]]
+	east_aliases := [alias_arn("us-east-1", n) | some n in ["tabp-dev-ops-notification", "tabp-dev-ecr"]]
 	east_key := with_field(key_side, "Resource", ["arn:aws:kms:us-east-1:111111111111:key/*"])
 	east_contact := with_field(contact("tabp"), "Resource", "arn:aws:ssm:us-east-1:111111111111:parameter/tabp/account-baseline/security-contact")
 	east_describe := with_field(describe, "Resource", "arn:aws:kms:us-east-1:222222222222:key/*")
@@ -163,6 +160,12 @@ test_violation_key_side if {
 	] {
 		fixture.has(alias_message("workload", "ManageWorkloadKeyAliasTargets"), messages_for([alias_side(dev), c], []))
 	}
+}
+
+# aws の partition でも、us-east-1 の ops-notification の alias と us-east-1 の鍵は組から外れる。
+test_violation_east_ops_alias_in_aws if {
+	fixture.has(alias_message("workload", "ManageWorkloadKeyAliases"), messages_for([alias_side(array.concat(dev, [alias_arn("us-east-1", "tabp-dev-ops-notification-us-east-1")])), key_side], []))
+	fixture.has(alias_message("workload", "ManageWorkloadKeyAliasTargets"), messages_for([alias_side(dev), with_field(key_side, "Resource", array.concat(keys, ["arn:aws:kms:us-east-1:111111111111:key/*"]))], []))
 }
 
 # alias 側と鍵側を1つの文に戻した形。

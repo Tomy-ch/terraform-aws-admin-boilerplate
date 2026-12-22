@@ -205,9 +205,9 @@ member_policy(kind, statements) := {
 }
 
 test_violation_member_workload_key_aliases if {
-	aliases := [sprintf("arn:aws:kms:%s:111111111111:alias/tabp-log-archive-%s", x) | some x in [["ap-northeast-1", "ops-notification"], ["ap-northeast-1", "audit"], ["ap-northeast-1", "audit-access-log"], ["us-east-1", "ops-notification-us-east-1"]]]
+	aliases := [sprintf("arn:aws:kms:%s:111111111111:alias/tabp-log-archive-%s", x) | some x in [["ap-northeast-1", "ops-notification"], ["ap-northeast-1", "audit"], ["ap-northeast-1", "audit-access-log"]]]
 	actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-	keys := ["arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:us-east-1:111111111111:key/*"]
+	keys := ["arn:aws:kms:ap-northeast-1:111111111111:key/*"]
 	conditions := {"Bool": {"kms:MultiRegion": "false"}, "StringEquals": {"kms:KeyOrigin": "AWS_KMS", "kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT"}}
 	contact := {"Sid": "ReadSecurityContactParameter", "Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/account-baseline/security-contact"}
 	valid := [{"Sid": "ManageWorkloadKeyAliases", "Effect": "Allow", "Action": actions, "Resource": aliases}, {"Sid": "ManageWorkloadKeyAliasTargets", "Effect": "Allow", "Action": actions, "Resource": keys, "Condition": conditions}]

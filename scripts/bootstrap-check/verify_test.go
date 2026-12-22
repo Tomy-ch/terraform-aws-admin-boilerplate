@@ -803,7 +803,7 @@ func Test_checkVerify(t *testing.T) {
 		12 + 2 + // 委任管理者の指定（条件つきは走らない）。permissiveHandler の応答では組織の ARN を読めず、組織のアカウントと OU の読み取りの2行は評価しない
 		5 + // IAM Identity Center（条件つきは走らない）
 		3 + // Chatbot の service-linked role
-		15 + 15 + // workload（条件つきを含む）
+		16 + 15 + // workload（条件つきを含む）
 		7 + 1 + // budgets（条件つきを含む）
 		4 + // unlock-identity
 		5 // unlock

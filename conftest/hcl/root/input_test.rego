@@ -11,6 +11,7 @@ fixture_decl := {
 	"shared_locals": [{"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}}],
 	"service_provisioning": {"envs": ["mem"], "backend": "b", "identity": "b2"},
 	"global_metric_alarms": {"notifier": "w", "input": "notify", "usecases": ["g"]},
+	"uncalled_usecases": ["g"],
 }
 
 ok_tree := fx("ok_tree")
