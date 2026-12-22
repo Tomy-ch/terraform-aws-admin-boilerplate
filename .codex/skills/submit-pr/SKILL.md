@@ -219,7 +219,11 @@ The pre-push impl-review decision was already made at **Step 1** (Phase 0) — d
 Display the resolved title, base branch, push command, and full body.
 
 起点の issue があれば、次の4行も示し、これらを含めて承認を得る。
-更新時に本文の編集を依頼されていない場合は、既存の本文にあるキーワードを確認して示す。
+単独で実行する場合は、Step 8 で照合結果を PR コメントに残すことも示し、この承認に含める。
+更新時に本文の編集を依頼されていない場合は、既存の本文にあるキーワードを確認して示す。Step 4 の判定と
+食い違っていれば、足す行または外す行を具体的に示し、本文の編集の承認を push の承認とは別に得る。
+承認されたら Step 7 で本文を直してから照らす。承認されなければ未解決として報告し、解消するまで
+merge へ進めないことを添える。
 
 ```text
 起点の issue: <issue の URL>（判定: 完了 / 一部 / 保留。根拠: <満たした項目・残る項目>）
@@ -295,7 +299,8 @@ gh pr create \
 
 Step 6's push already updated the PR's diff. Do NOT touch the PR's title or body by default.
 
-Only if the user explicitly asked to update them, run:
+ユーザーが明示的に依頼した編集、または Step 5 で個別に承認された本文のキーワード修正を、照合の前に適用する。
+キーワード修正の承認だけを得た場合は、既存の本文に承認された行の追加・削除だけを適用する。
 
 ```sh
 gh pr edit <number> [--title "<new-title>"] [--body-file "<body-file>"]
@@ -303,8 +308,9 @@ gh pr edit <number> [--title "<new-title>"] [--body-file "<body-file>"]
 
 ### 起点の issue の紐付けを照らす
 
-起点の issue があれば、PR の作成・更新後に GitHub が持つ紐付けを読み、Step 4 で読んだ issue の URL と
-文字列として一致するかを確かめる。
+Step 4 で起点の issue がすでに `CLOSED` だった場合は、照合を省き、その状態を報告に書く。手で閉じる作業は不要である。
+以下は issue が `OPEN` の場合に行う。PR の作成・更新後に GitHub が持つ紐付けを読み、Step 4 で読んだ
+issue の URL と文字列として一致するかを確かめる。
 
 ```sh
 gh pr view <number> --json closingIssuesReferences --jq '.closingIssuesReferences[].url'
@@ -312,9 +318,10 @@ gh pr view <number> --json closingIssuesReferences --jq '.closingIssuesReference
 
 | 判定 × base | 期待 | 照合後の扱い |
 | --- | --- | --- |
-| 完了・既定のブランチ | URL が出る（Step 4 で issue が `OPEN` だったとき） | 期待した URL が出なければ、PR と issue の URL を添えて未完了と報告し、キーワードの綴りと base を見直す |
-| 完了・それ以外 | 自動では URL が出ない | URL が出なければ設定は未完了である。PR と issue の URL を添え、書き込み権限を持つ人に GitHub の Development 欄で紐付けるよう頼む。手で紐付けてもこの base への merge では閉じないので、merge の後に手で閉じる作業も報告する（issue が `OPEN` のとき） |
-| 一部・保留 | URL が出ない | URL が出たら誤って閉じるおそれがある。PR 本文と Development 欄を見直し、紐付けを外すまで未完了として扱う |
+| 完了・既定のブランチ | URL が出る | 期待した URL が出なければ、PR と issue の URL を添えて未完了と報告し、キーワードの綴りと base を見直す |
+| 完了・それ以外 | キーワードからは URL が出ない | URL が出ていれば一致として記録する。出ていなければ、PR と issue の URL を添え、書き込み権限を持つ人に GitHub の画面の Development 欄で紐付けるよう頼む。紐付けの連絡を受けたら読み直し、それでも出なければ「画面で紐付けを確かめた / CLI では一致を確かめられず」と分けて記録する。いずれの場合も、merge の後に手で閉じる作業を報告する |
+| 一部・保留・既定のブランチ | URL が出ない | URL が出たら、merge で起点の issue が閉じるおそれがある。本文のキーワードと Development 欄を見直し、紐付けを外すまで未完了として扱う |
+| 一部・保留・それ以外 | URL が出ない | URL が出たら、完了を示す紐付けとして読まれる。紐付けの由来を調べ、外すまで未完了として扱う |
 
 設定や照合が接続・権限の都合でできなかった場合は、その事実と PR・issue の URL を添えて**未完了**と報告する。
 
@@ -333,20 +340,25 @@ PR を作成しました: <url>
 ベース: <base-branch>
 タイトル: <title>
 コミット数: N
-起点の issue: <URL>（判定。closingIssuesReferences の照合: 一致 / 不一致 / 未確認。残る手の作業）
+起点の issue: <URL>（判定。closingIssuesReferences の照合: 一致 / 不一致 / 未確認 / 省略（CLOSED）。残る手の作業）
 CI: <gh pr checks の最終結果。落ちたものがあればその名前>
 ```
-
-起点の issue が無ければ、`起点の issue:` の行に「なし」と書く。
 
 For the update path:
 
 ```text
 PR を更新しました: <url>
 追加コミット数: N
-起点の issue: <URL>（判定。closingIssuesReferences の照合: 一致 / 不一致 / 未確認。残る手の作業）
+起点の issue: <URL>（判定。closingIssuesReferences の照合: 一致 / 不一致 / 未確認 / 省略（CLOSED）。残る手の作業）
 CI: <gh pr checks の最終結果。落ちたものがあればその名前>
 ```
+
+起点の issue が無ければ、この行に「なし」と書く。Step 5 でキーワードの修正が承認されなかった場合は、
+未解決の行と、解消するまで merge へ進めないことも `起点の issue:` の行に記す。
+
+**照合の結果を残す。** 起点の issue があれば、呼び手（`$impl-issue`）にこの行を渡し、run record に記録してもらう。
+単独で実行した場合は、Step 5 の承認に基づき、この行を PR のコメントとして1つ投稿する。手の紐付けの後に
+読み直したら、最終結果を同じ run record または同じ PR コメントに追記する。
 
 ## Step 9. Post-PR Review (confirm)
 
@@ -376,7 +388,7 @@ Ask the user:
 
 - ❌ Push to a protected branch（`.github/settings/rulesets/common.json` の include が持つ一覧）
 - ❌ `git push --force` / `--force-with-lease`
-- ❌ Auto-update an existing PR's title or body (only on explicit user request)
+- ❌ ユーザーの明示的な依頼または Step 5 の個別承認なしに、既存 PR の title や本文を編集する
 - ❌ Push while the working tree has uncommitted changes
 - ❌ Create a PR without user confirmation
 - ❌ Push to an existing PR branch without re-confirming with the exact wording required by `AGENTS.md`
@@ -385,7 +397,7 @@ Ask the user:
 - ✅ HEREDOC for the body when calling `gh pr create` / `gh pr edit`
 - ✅ Detect issue number from branch name and surface it in title / body
 - ❌ ブランチ名の番号だけを根拠に `Closes #N` を書く。キーワードは、完成の定義と突き合わせて完了と判定し、base が既定のブランチのときだけ書く
-- ✅ 作成・更新後に `closingIssuesReferences` の URL を起点の issue の URL と照らし、照合できなければ未完了と報告する
+- ✅ 起点の issue が `OPEN` なら、作成・更新後に `closingIssuesReferences` の URL を照らし、結果を Step 7 の表に従って扱う
 
 ## Checklist
 
@@ -400,7 +412,7 @@ Before reporting completion, confirm:
 - [ ] Title ≤ 70 characters
 - [ ] User confirmation was obtained before the push (mandatory for update path per `AGENTS.md`)
 - [ ] 起点の issue があれば、判定（完了 / 一部 / 保留）、キーワードの有無、merge で閉じるかを承認の内容に含めた
-- [ ] 起点の issue があれば、`closingIssuesReferences` を照らし、結果と残る手の作業を報告した
+- [ ] 起点の issue があれば、照合結果または `CLOSED` の状態と、残る手の作業を報告し、Step 8 の記録先に残した
 - [ ] PR URL was reported to the user
 - [ ] (必須) PR 作成/更新後に PR ベースのレビュー実行可否を確認した（深さは変更種別でスケール）
 - [ ] No `--force` was used

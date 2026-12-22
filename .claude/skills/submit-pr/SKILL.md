@@ -295,7 +295,7 @@ EOF
 
 Step 6's push already updated the PR's diff. Do NOT touch the PR's title or body by default.
 
-Only if the user explicitly asked to update them, run:
+Only if the user explicitly asked to update them, or Step 5 separately approved a keyword fix in the body, run it before the check below. キーワードの修正だけが承認されたときは、既存の本文に承認された行の追加・削除だけを当てる:
 
 ```sh
 gh pr edit <number> [--title "<new-title>"] [--body "$(cat <<'EOF'
@@ -341,11 +341,12 @@ PR を作成しました: <url>
 ベース: <base-branch>
 タイトル: <title>
 コミット数: N
-起点の issue: <URL>（判定。closingIssuesReferences の照合: 一致 / 不一致 / 未確認。残る手の作業）
+起点の issue: <URL>（判定。closingIssuesReferences の照合: 一致 / 不一致 / 未確認 / 省略（CLOSED）。残る手の作業）
 CI: <gh pr checks の最終結果。落ちたものがあればその名前>
 ```
 
-起点の issue が無ければ、`起点の issue:` の行を「なし」と書く。
+起点の issue が無ければ、`起点の issue:` の行を「なし」と書く。Step 5 でキーワードの修正が承認されなかったときは、
+未解決の行と、解くまで merge へ進めないことをこの行に書く。
 
 **照合の結果を残す。** 呼び手（`impl-issue`）が居れば、この行を呼び手の作業記録（run record）へ渡す。単独で
 走らせたときは、この行を PR のコメントとして1つ投稿する —— Step 5 の承認はこの投稿を含む。手の紐付けの後に
@@ -356,7 +357,7 @@ For the update path:
 ```text
 PR を更新しました: <url>
 追加コミット数: N
-起点の issue: <URL>（判定。closingIssuesReferences の照合: 一致 / 不一致 / 未確認。残る手の作業）
+起点の issue: <URL>（判定。closingIssuesReferences の照合: 一致 / 不一致 / 未確認 / 省略（CLOSED）。残る手の作業）
 CI: <gh pr checks の最終結果。落ちたものがあればその名前>
 ```
 
@@ -388,7 +389,7 @@ Use `AskUserQuestion`:
 
 - ❌ Push to a protected branch（`.github/settings/rulesets/common.json` の include が持つ一覧）
 - ❌ `git push --force` / `--force-with-lease` (only with explicit user instruction)
-- ❌ Auto-update an existing PR's title or body (only on explicit user request)
+- ❌ Auto-update an existing PR's title or body (only on explicit user request, or a keyword fix approved separately at Step 5)
 - ❌ Push while the working tree has uncommitted changes
 - ❌ Create a PR without user confirmation
 - ❌ Push to an existing PR branch without re-confirming with the exact wording required by `CLAUDE.md`
@@ -397,7 +398,7 @@ Use `AskUserQuestion`:
 - ✅ HEREDOC for the body when calling `gh pr create` / `gh pr edit`
 - ✅ Detect issue number from branch name and surface it in title / body
 - ❌ ブランチ名の番号だけを根拠に `Closes #N` を書く。キーワードは、完成の定義と突き合わせて完了と判定し、base が既定のブランチのときだけ書く
-- ✅ 作成・更新の後、`closingIssuesReferences` の URL を起点の issue の URL と照らす。照らせなかったものは未完了と報告する
+- ✅ 起点の issue が `OPEN` なら、作成・更新の後に `closingIssuesReferences` の URL を起点の issue の URL と照らし、Step 7 の表に従って扱う。照らせなかったものは未完了と報告する
 
 ## Checklist
 
@@ -412,7 +413,7 @@ Before reporting completion, confirm:
 - [ ] Title ≤ 70 characters
 - [ ] User confirmation was obtained before the push (mandatory for update path per `CLAUDE.md`)
 - [ ] 起点の issue があれば、判定（完了 / 一部 / 保留）とキーワードの有無と merge で閉じるかを、承認の内容に含めた
-- [ ] 起点の issue があれば、`closingIssuesReferences` を照らし、結果と残る手の作業を報告した
+- [ ] 起点の issue があれば、照合の結果（または `CLOSED` の状態）と残る手の作業を報告し、Step 8 の記録先に残した
 - [ ] PR URL was reported to the user
 - [ ] (必須) PR 作成/更新後に PR ベースのレビュー実行可否を確認した（深さは変更種別でスケール）
 - [ ] No `--force` was used
