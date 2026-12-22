@@ -153,7 +153,7 @@ func TestLocationOf(t *testing.T) {
 	t.Run("全文を置かない種別には false", func(t *testing.T) {
 		t.Parallel()
 
-		for _, kind := range []string{cientry.Unlock, cientry.Hold, cientry.OpsPlan, "", "nope"} {
+		for _, kind := range []string{cientry.Unlock, cientry.Hold, cientry.Reimport, cientry.OpsPlan, "", "nope"} {
 			got, ok := LocationOf(kind, cientry.RootIdentity)
 			assert.False(t, ok, kind)
 			assert.Equal(t, Location{}, got, kind)

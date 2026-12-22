@@ -42,6 +42,10 @@ var allowedUses = []string{
 	"bullfrogsec/bullfrog@",
 	"actions/checkout@",
 	"./.github/actions/setup-mise",
+	// 対象の単位ごとの結果を上げる。job は PR のコードを既に走らせており、上げることで届く範囲は広がらず、権限も
+	// 読み取りのままである。artifact を読むのは、Release の記録が production の SHA で起動した scheduled-verify の
+	// run の分だけで、PR の run の artifact は読まない。
+	"actions/upload-artifact@",
 }
 
 var (

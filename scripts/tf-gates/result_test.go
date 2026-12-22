@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/unitresult"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -38,6 +40,28 @@ func setup(t *testing.T, ignore string, results ...result) (string, []string) {
 func Test_runResult(t *testing.T) {
 	t.Parallel()
 	const empty = "warnings: []\n"
+
+	t.Run("-units を渡すと、ディレクトリごとの結果を書く", func(t *testing.T) {
+		t.Parallel()
+		base, args := setup(t, empty, result{dir: "modules/a", json: cleanJSON}, result{dir: "usecases/b", json: awsWarningJSON})
+		units := filepath.Join(t.TempDir(), "tf-validate.json")
+		err := runResult(append(args, "-units", units), &bytes.Buffer{})
+		require.ErrorIs(t, err, errFailed)
+		got, rerr := unitresult.Read(units)
+		require.NoError(t, rerr)
+		assert.Equal(t, []unitresult.Unit{
+			{Stage: "tf-validate", Unit: filepath.Join(base, "modules/a"), Status: unitresult.Success},
+			{Stage: "tf-validate", Unit: filepath.Join(base, "usecases/b"), Status: unitresult.Failure},
+		}, got)
+	})
+
+	t.Run("-units に書けなければ errUnreadable を返す", func(t *testing.T) {
+		t.Parallel()
+		_, args := setup(t, empty, result{dir: "modules/a", json: cleanJSON})
+		blocker := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+		require.ErrorIs(t, runResult(append(args, "-units", filepath.Join(blocker, "u.json")), &bytes.Buffer{}), errUnreadable)
+	})
 
 	t.Run("警告もエラーも無ければ成功し、ディレクトリ数を報告する", func(t *testing.T) {
 		t.Parallel()
