@@ -379,8 +379,8 @@ func Test_splitEnvKinds(t *testing.T) {
 			keep func(cientry.Kind) bool
 			want string
 		}{
-			"apply と environment を共有する種別が無い": {func(k cientry.Kind) bool { return k.Name != cientry.Hold && k.Name != cientry.Reimport }, "role を共有する種別がありません"},
-			"そのほかの種別が無い":                     {func(k cientry.Kind) bool { return k.Name == cientry.Hold || k.Name == cientry.Reimport }, "role を共有しない種別がありません"},
+			"apply と environment を共有する種別が無い": {func(k cientry.Kind) bool { return !sharesApplyEnv(k) }, "role を共有する種別がありません"},
+			"そのほかの種別が無い":                     {sharesApplyEnv, "role を共有しない種別がありません"},
 			"種別が1つも無い":                       {func(cientry.Kind) bool { return false }, "role を共有する種別がありません"},
 		} {
 			t.Run(name+"なら失敗する", func(t *testing.T) {
@@ -439,4 +439,9 @@ func Test_hasEntry(t *testing.T) {
 			assert.Equal(t, c.want, hasEntry(jobs[0], otherEntry))
 		})
 	}
+}
+
+// sharesApplyEnv は、apply と environment を共有する種別（hold と reimport）かを返します。
+func sharesApplyEnv(k cientry.Kind) bool {
+	return k.Name == cientry.Hold || k.Name == cientry.Reimport
 }

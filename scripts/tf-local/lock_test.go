@@ -325,25 +325,7 @@ func Test_lockStale(t *testing.T) {
 				}
 				t.Run("種別 "+k.Name, func(t *testing.T) {
 					t.Parallel()
-
-					require.Positive(t, want[k.Name], "ci.mk に種別 %s の入口がありません。検査の対象が0件です", k.Name)
-					switch k.Lock {
-					case cientry.LockRelease:
-						// 入口を走らせる job を読みそこねると、その job の timeout は検査から黙って外れる。
-						got, n := entryTimeout(t, workflows, "make ci-"+k.Name+"-")
-						assert.Equal(t, want[k.Name], n, "入口を走らせる job の数が ci.mk の入口の数と違います")
-						assert.Equal(t, applyJobTimeout, got, "閾値の timeout は lock を外す job の timeout-minutes と一致する")
-					case cientry.LockKeep:
-						got, n := entryTimeout(t, workflows, "make ci-"+k.Name+"-")
-						assert.Equal(t, want[k.Name], n, "入口を走らせる job の数が ci.mk の入口の数と違います")
-						assert.LessOrEqual(t, got, applyJobTimeout, "lock を残す job が閾値より長く生きると、生きている lock を lock の解除が消す")
-					case cientry.LockSkip:
-						// lock を取らないので、閾値と比べる timeout は無い。
-					case cientry.LockRemove:
-						// 残った lock を外す側であり、閾値と比べる timeout は無い。
-					default:
-						t.Fatalf("種別 %s の lock の扱い %d を知りません", k.Name, k.Lock)
-					}
+					assertKindTimeout(t, k, want[k.Name], workflows)
 				})
 			}
 		})
@@ -897,4 +879,29 @@ func Test_lockWait(t *testing.T) {
 		_, err := lockWait(filepath.Join(t.TempDir(), "none"), 1, time.Second, time.Minute, waitDeps([]bool{true}, &sleeps))
 		require.ErrorIs(t, err, errLockWait)
 	})
+}
+
+// assertKindTimeout は、種別 k の入口を走らせる job の timeout-minutes が、k の lock の扱いが求める上限に従うことを見ます。
+// entries は ci.mk の k の入口の数。
+func assertKindTimeout(t *testing.T, k cientry.Kind, entries int, workflows string) {
+	t.Helper()
+
+	require.Positive(t, entries, "ci.mk に種別 %s の入口がありません。検査の対象が0件です", k.Name)
+	switch k.Lock {
+	case cientry.LockRelease:
+		// 入口を走らせる job を読みそこねると、その job の timeout は検査から黙って外れる。
+		got, n := entryTimeout(t, workflows, "make ci-"+k.Name+"-")
+		assert.Equal(t, entries, n, "入口を走らせる job の数が ci.mk の入口の数と違います")
+		assert.Equal(t, applyJobTimeout, got, "閾値の timeout は lock を外す job の timeout-minutes と一致する")
+	case cientry.LockKeep:
+		got, n := entryTimeout(t, workflows, "make ci-"+k.Name+"-")
+		assert.Equal(t, entries, n, "入口を走らせる job の数が ci.mk の入口の数と違います")
+		assert.LessOrEqual(t, got, applyJobTimeout, "lock を残す job が閾値より長く生きると、生きている lock を lock の解除が消す")
+	case cientry.LockSkip:
+		// lock を取らないので、閾値と比べる timeout は無い。
+	case cientry.LockRemove:
+		// 残った lock を外す側であり、閾値と比べる timeout は無い。
+	default:
+		t.Fatalf("種別 %s の lock の扱い %d を知りません", k.Name, k.Lock)
+	}
 }
