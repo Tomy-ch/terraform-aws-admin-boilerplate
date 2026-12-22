@@ -8,7 +8,7 @@
 ##   zizmor              zizmor.mk が持つ（lint に束ねない理由もそこにある）
 
 .PHONY: actions-lint ## GitHub Actions の定義を検査（actionlint + composite + シェル）
-actions-lint: actionlint actions-shellcheck shell-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint release-checks-lint
+actions-lint: actionlint actions-shellcheck shell-lint shell-brace-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint release-checks-lint
 
 .PHONY: actionlint ## workflow の構文と run: のシェルを検査
 actionlint:
@@ -21,6 +21,10 @@ actions-shellcheck:
 .PHONY: shell-lint ## ファイルとして置かれたシェルスクリプトを検査
 shell-lint:
 	@$(call RUN_SCRIPT,shell-lint,)
+
+.PHONY: shell-brace-lint ## make のレシピ・*.sh・workflow の run で、波括弧の無い変数の直後に全角の文字が来る形を検査
+shell-brace-lint:
+	@$(call RUN_SCRIPT,shell-brace-lint,)
 
 .PHONY: required-check-lint ## 保護設定が required とした context の報告 job と起動条件を検査
 required-check-lint:
