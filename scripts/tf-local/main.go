@@ -70,7 +70,7 @@ var (
 	commitPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-	errUsage            = xerrors.New("❌ usage: tf-local env-unset | plan-header | policy-result ... | owned-attrs | sso-login -profile <profile> | local-prepare|local-init|local-plan ... | ci-credentials|ci-assume-denied ... | ci-prepare|ci-init|ci-plan|ci-policy|ci-permissions|ci-bootstrap-close|ci-apply|ci-retry-arm|ci-retry-head|ci-applied-permissions|ci-live-permissions|ci-upload|ci-finish ... | ci-unlock ... | ci-hold-absent|ci-hold-plan|ci-hold-verify ... | ci-drift-target|ci-drift-lock|ci-drift|ci-drift-report ...")
+	errUsage            = xerrors.New("❌ usage: tf-local env-unset | plan-header | policy-result ... | owned-attrs | sso-login -profile <profile> | local-prepare|local-init|local-plan ... | ci-credentials|ci-assume-denied ... | ci-prepare|ci-init|ci-plan|ci-policy|ci-permissions|ci-bootstrap-close|ci-bootstrap-close-vpc|ci-apply|ci-retry-arm|ci-retry-head|ci-applied-permissions|ci-live-permissions|ci-upload|ci-finish ... | ci-unlock ... | ci-hold-absent|ci-hold-plan|ci-hold-verify ... | ci-drift-target|ci-drift-lock|ci-drift|ci-drift-report ...")
 	errBackendMissing   = xerrors.New("❌ backend.tf がありません")
 	errProvidersMissing = xerrors.New("❌ providers.tf がありません")
 	errRegionMismatch   = xerrors.New("❌ provider と backend の region が違います")
@@ -117,7 +117,7 @@ var verdicts = []error{
 	errRootCredentials, errStateKeyMissing, errStateKeyMismatch,
 	errPlanFailed, errPlanErrored, errLocalPlan,
 	errCIPolicy, policyresult.ErrViolation, errCIPermissions, errCIApplied, errCILive, bootstrapclose.ErrOrder, bootstrapclose.ErrUncounted,
-	bootstrapclose.ErrImports, bootstrapclose.ErrFirstImport, bootstrapclose.ErrMemberDelete,
+	bootstrapclose.ErrImports, bootstrapclose.ErrFirstImport, bootstrapclose.ErrMemberDelete, errCloseVPCFound,
 	errApplyFailed, errApplyTimeout, errAssumeSucceeded,
 	errLockFresh, errLockForeign, errLockExists,
 	errCIFailed, errCIUnfinish,
@@ -191,6 +191,8 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = ciAppliedPermissionsStep(args[1:], d, out)
 	case "ci-bootstrap-close":
 		value, err = ciBootstrapCloseStep(args[1:], d, out)
+	case "ci-bootstrap-close-vpc":
+		value, err = ciBootstrapCloseVPCStep(args[1:], d, out)
 	case "ci-apply":
 		value, err = ciApplyStep(args[1:], d, out)
 	case "ci-retry-arm":

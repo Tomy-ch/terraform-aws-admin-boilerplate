@@ -82,6 +82,14 @@ define CI_BOOTSTRAP_CLOSE
 -@$(call TF_LOCAL,ci-bootstrap-close -state "$(call CI_STATE,$(1),$(2))" $(3))
 endef
 
+# $(1)=env $(2)=root。立ち上げを閉じる段の既定の VPC の読み取り（tf-local の ci-bootstrap-close-vpc。ADR-0604 決定6）。
+# メンバーの identity root の plan の入口だけが持つ。その env を手放す removed block が在るとき、集合のすべての
+# リージョンで既定の VPC を読み、在るか読めなければ finish が落とす。
+define CI_BOOTSTRAP_CLOSE_VPC
+
+-@$(call TF_LOCAL,ci-bootstrap-close-vpc -state "$(call CI_STATE,$(1),$(2))" -regions-file "$(TF_BASE)/modules/default-regions/outputs.tf")
+endef
+
 # $(1)=env $(2)=root。apply の後に、統制の policy の実際の本文と付与を、apply した構造と照らす段（tf-local の
 # ci-applied-permissions。.makefiles/README.md）。
 define CI_APPLIED_PERMISSIONS
@@ -262,7 +270,7 @@ ci-drift-admin-workload:
 .PHONY: ci-plan-security-identity ## [CI] security アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-security-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SECURITY_IDENTITY)
 ci-plan-security-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,plan)
-ci-plan-security-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-security-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-security-identity:
 	@$(call CI_PLAN,security,identity)
 
@@ -318,7 +326,7 @@ ci-drift-security-workload:
 .PHONY: ci-plan-log-archive-identity ## [CI] log-archive アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-log-archive-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_LOG_ARCHIVE_IDENTITY)
 ci-plan-log-archive-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,plan)
-ci-plan-log-archive-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-log-archive-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-log-archive-identity:
 	@$(call CI_PLAN,log-archive,identity)
 
@@ -374,7 +382,7 @@ ci-drift-log-archive-workload:
 .PHONY: ci-plan-dev-identity ## [CI] dev アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-dev-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_DEV_IDENTITY)
 ci-plan-dev-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,plan)
-ci-plan-dev-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-dev-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-dev-identity:
 	@$(call CI_PLAN,dev,identity)
 
@@ -430,7 +438,7 @@ ci-drift-dev-workload:
 .PHONY: ci-plan-stg-identity ## [CI] stg アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-stg-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_STG_IDENTITY)
 ci-plan-stg-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,plan)
-ci-plan-stg-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-stg-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-stg-identity:
 	@$(call CI_PLAN,stg,identity)
 
@@ -486,7 +494,7 @@ ci-drift-stg-workload:
 .PHONY: ci-plan-prd-identity ## [CI] prd アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-prd-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_PRD_IDENTITY)
 ci-plan-prd-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,plan)
-ci-plan-prd-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-prd-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-prd-identity:
 	@$(call CI_PLAN,prd,identity)
 

@@ -388,7 +388,9 @@ promotion-lock の値を要り、その版が Pull Request の base（`CI_PR_BAS
 免除し、延期を許さない。identity root の plan の入口
 （`ci-plan-<env>-identity`）と apply の入口（`ci-apply-<env>-identity`）は、
 その後に段 `ci-bootstrap-close` を起動して、立ち上げを閉じる順序を判定する。段が要るかは同じく `tf-local ci-prepare` が
-入口の値（plan か apply・env・identity）から決め、apply の入口はその段を通った plan だけを当てる。Policy の後に足す段は、入口の target が
+入口の値（plan か apply・env・identity）から決め、apply の入口はその段を通った plan だけを当てる。メンバーの identity root の plan の入口は、
+その後に段 `ci-bootstrap-close-vpc` を起動し、その env を手放す `removed` block が在るときだけ、集合（`modules/default-regions`）の
+各リージョンの既定の VPC を読む。段が要るかは `ci-bootstrap-close` が数えた `removed` block の数で決まり、段が走らなければ `ci-finish` が落とす。Policy の後に足す段は、入口の target が
 `CI_AFTER_POLICY` に macro の名前の並びで与える。`ci-apply-admin-identity` は、apply の後に段 `ci-applied-permissions` を起動し、統制の policy の実際の本文と付与を、
 apply した構造と `bootstrap-check applied-permissions` で照らす。段が要るかは `tf-local ci-prepare` が入口の値（apply・admin・
 identity）から決め、段が走らなければ `ci-finish` が落とす。apply は済んでいるので、失敗の種類は `applied` と書く（revert しない）。
