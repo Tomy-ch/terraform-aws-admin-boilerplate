@@ -143,9 +143,9 @@ RUN apk add --no-cache ca-certificates curl
 # 版と照合値は make pin-pnpm-resolve が mise.toml の宣言から書く写しで、make pin-pnpm-check が守る。
 ARG TARGETARCH
 RUN set -eu; \
-    pnpm_version="12.27.0"; \
-    pnpm_sha256_amd64="6e4c6b73b212e31e934eca04574bf59d693f8bd3482c3b74307a46f6f1e53a79"; \
-    pnpm_sha256_arm64="8182e2397e5bfc81b6db60713330774332f35e680f1dcf838a28a479f6302a29"; \
+    pnpm_version="12.28.0"; \
+    pnpm_sha256_amd64="bff945d051b1e7ef84fc075344777cbbad1c0566f9174b8eceb59dd2a63b4630"; \
+    pnpm_sha256_arm64="9b48aadd3f24540599665ad1c5a9656fee7b4efc61e81ff72d5407ea6565e613"; \
     case "${TARGETARCH:-}" in \
       amd64) asset=x64; sum="$pnpm_sha256_amd64" ;; \
       arm64) asset=arm64; sum="$pnpm_sha256_arm64" ;; \
