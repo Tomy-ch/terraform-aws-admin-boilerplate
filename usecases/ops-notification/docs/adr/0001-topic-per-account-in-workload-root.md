@@ -7,7 +7,7 @@
 
 ## Context
 
-基盤系のアラームと検知の通知は、送り手（CloudWatch の alarm、EventBridge の rule、Budgets、Cost Anomaly Detection）と同じアカウントで生まれる。通知の Topic を1つのアカウントに集めると、他のアカウントからの publish を Topic Policy と Key Policy で許すことになり、送り手のアカウントが乗っ取られたときに集約先へ偽の通知を送れる。`docs/v1.0-plan/scope.md` 第9.3節は、通知先の Topic を各アカウントの `ops-notification` が1つずつ持ち、送れるのは同じアカウントの送り手だけとする（#97）。
+基盤系のアラームと検知の通知は、送り手（CloudWatch の alarm、EventBridge の rule、Budgets、Cost Anomaly Detection）と同じアカウントで生まれる。通知の Topic を1つのアカウントに集めると、他のアカウントからの publish を Topic Policy と Key Policy で許すことになり、送り手のアカウントが乗っ取られたときに集約先へ偽の通知を送れる。
 
 state は apply する role ごとに root を分ける（repository-wide/ADR-0604 (state-split-by-apply-role) 決定2-5）。このユースケースは bootstrap の構成物ではないので、identity root ではなく workload root に置く。
 
