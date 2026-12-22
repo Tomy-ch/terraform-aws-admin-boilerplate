@@ -216,12 +216,16 @@ func Test_planLines(t *testing.T) {
 			assert.Equal(t, del, got[0].Argv)
 			require.Len(t, got[0].Preconditions, 1)
 			assert.Equal(t, read, got[0].Preconditions[0].Argv)
-			for _, phase := range []string{phasePlan, phaseApply} {
-				assert.Equal(t, actionAllow, decide(ctl.rules, read, phase, "stg", at).Action, phase)
+			// plan の段は共通の読み取りのルールが、apply の段は受け入れの読み直しのルールが許す。
+			for phase, id := range map[string]string{phasePlan: "sns-get-topic-attributes", phaseApply: "sns-get-stg-ops-accept-topic-apply"} {
+				d := decide(ctl.rules, read, phase, "stg", at)
+				assert.Equal(t, actionAllow, d.Action, phase)
+				assert.Equal(t, id, d.Rule, phase)
 			}
 		} else {
 			require.ErrorIs(t, err, errDenied, "受け入れのルールを外した後は、stg でも拒む")
 			assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, "stg", at).Action)
+			assert.Equal(t, actionDeny, decide(ctl.rules, read, phaseApply, "stg", at).Action, "読み直しの許可も残さない")
 		}
 		assert.Empty(t, fake.sends, "plan は書き込みを送らない")
 
@@ -230,6 +234,7 @@ func Test_planLines(t *testing.T) {
 			require.ErrorIs(t, err, errDenied, env)
 			// 前提の読み取りの拒否と区別するため、削除の行そのものが apply で拒まれることも見る。
 			assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, env, at).Action, env)
+			assert.Equal(t, actionDeny, decide(ctl.rules, read, phaseApply, env, at).Action, env)
 		}
 	})
 
