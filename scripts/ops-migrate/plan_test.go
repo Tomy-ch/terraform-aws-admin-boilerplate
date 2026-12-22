@@ -182,6 +182,62 @@ func Test_planLines(t *testing.T) {
 		assert.Empty(t, acceptanceDrift(t, filepath.Join("..", "..")))
 	})
 
+	t.Run("写しと正本のずれ: 実物の stg の受け入れの移行は、受け入れの2つのルールが在る間は stg の approve の1行になり、無ければ stg でも拒まれ、dev と prd ではいつも拒まれる", func(t *testing.T) {
+		t.Parallel()
+
+		// 移行のファイルと、それを許す制御ファイルのルールの組を確かめるので、実物を読む（ADR-0702 決定17 の但し書き）。
+		repo := filepath.Join("..", "..")
+		at := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return at }
+		ctl, err := loadControl(repo, "ops/control.json", at)
+		require.NoError(t, err)
+		src, err := readMigration(repo, "ops/0003-ops-accept-stg-delete-topic.json")
+		require.NoError(t, err)
+		m, err := decodeMigration(src)
+		require.NoError(t, err)
+		topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-stg-ops-accept"
+		del := []string{"sns", "delete-topic", "--topic-arn", topic}
+		read := []string{"sns", "get-topic-attributes", "--topic-arn", topic}
+		var ids []string
+		for _, r := range ctl.rules {
+			ids = append(ids, r.ID)
+		}
+		deleteRule := slices.Contains(ids, "sns-delete-stg-ops-accept-topic")
+		readRule := slices.Contains(ids, "sns-get-stg-ops-accept-topic-apply")
+		require.Equal(t, deleteRule, readRule, "受け入れの削除と読み直しのルールは、揃って在るか揃って無い")
+		fake := &fakeSNS{topics: map[string]bool{topic: true}}
+
+		got, err := planLines(context.Background(), services{sns: fake}, ctl.rules, m, "stg", testAccount, clock)
+		if deleteRule {
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, actionApprove, got[0].Action)
+			assert.Equal(t, "sns-delete-stg-ops-accept-topic", got[0].Rule)
+			assert.Equal(t, del, got[0].Argv)
+			require.Len(t, got[0].Preconditions, 1)
+			assert.Equal(t, read, got[0].Preconditions[0].Argv)
+			// plan の段は共通の読み取りのルールが、apply の段は受け入れの読み直しのルールが許す。
+			for phase, id := range map[string]string{phasePlan: "sns-get-topic-attributes", phaseApply: "sns-get-stg-ops-accept-topic-apply"} {
+				d := decide(ctl.rules, read, phase, "stg", at)
+				assert.Equal(t, actionAllow, d.Action, phase)
+				assert.Equal(t, id, d.Rule, phase)
+			}
+		} else {
+			require.ErrorIs(t, err, errDenied, "受け入れのルールを外した後は、stg でも拒む")
+			assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, "stg", at).Action)
+			assert.Equal(t, actionDeny, decide(ctl.rules, read, phaseApply, "stg", at).Action, "読み直しの許可も残さない")
+		}
+		assert.Empty(t, fake.sends, "plan は書き込みを送らない")
+
+		for _, env := range []string{"dev", "prd"} {
+			_, err = planLines(context.Background(), services{sns: fake}, ctl.rules, m, env, testAccount, clock)
+			require.ErrorIs(t, err, errDenied, env)
+			// 前提の読み取りの拒否と区別するため、削除の行そのものが apply で拒まれることも見る。
+			assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, env, at).Action, env)
+			assert.Equal(t, actionDeny, decide(ctl.rules, read, phaseApply, env, at).Action, env)
+		}
+	})
+
 	for name, c := range map[string]struct {
 		control   string
 		migration bool

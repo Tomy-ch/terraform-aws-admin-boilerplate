@@ -47,6 +47,7 @@ func Test_parseCalls(t *testing.T) {
 			"case の枝":              {"case \"$E\" in\n  x) make p ;;\n  *) make q ;;\nesac 2>&1 | tee l", []string{"make", "make", "tee"}},
 			"関数の本文":                {"f() { make inner; }\nf", []string{"make", "f"}},
 			"コマンド置換の中":             {"x=$(git rev-parse HEAD)", []string{"git"}},
+			"プロセス置換の中":             {"cat <(make inner)", []string{"cat", "make"}},
 			"echo の引数の make は数えない": {"echo \"run make foo\"", []string{"echo"}},
 			"コメントは数えない":            {"# make x\ntrue", []string{"true"}},
 		}
