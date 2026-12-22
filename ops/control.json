@@ -24,24 +24,6 @@
       "match": ["s3api", "list-object-versions", "--bucket", "*"],
       "action": "allow",
       "reason": "Bucket の後始末の前に、残る版を読む"
-    },
-    {
-      "id": "sns-delete-ops-local-accept-topics",
-      "match": ["sns", "delete-topic", "--topic-arn", "re:arn:aws:sns:ap-northeast-1:[0-9]{12}:tabp-dev-ops-local-accept-[12]"],
-      "action": "allow",
-      "phase": "apply",
-      "env": ["dev"],
-      "expires": "2027-01-31T00:00:00Z",
-      "reason": "手元の経路の採用の試験で、所有者が作った使い捨ての2つの Topic を消す"
-    },
-    {
-      "id": "sns-get-ops-local-accept-topics-apply",
-      "match": ["sns", "get-topic-attributes", "--topic-arn", "re:arn:aws:sns:ap-northeast-1:[0-9]{12}:tabp-dev-ops-local-accept-[12]"],
-      "action": "allow",
-      "phase": "apply",
-      "env": ["dev"],
-      "expires": "2027-01-31T00:00:00Z",
-      "reason": "採用の試験の Topic の削除の直前に、在ることと属性を読み直す"
     }
   ]
 }
