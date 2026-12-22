@@ -194,6 +194,12 @@ func Test_applyEnvs(t *testing.T) {
 	})
 }
 
+func Test_sharedEnvNames(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "ci-hold-*・ci-reimport-*", sharedEnvNames(), "apply と environment を共有する種別の入口を、登録簿の順に名指す")
+}
+
 func Test_renderPushBranches(t *testing.T) {
 	t.Parallel()
 
