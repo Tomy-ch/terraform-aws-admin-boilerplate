@@ -395,8 +395,8 @@ func bareRefs(text string, k kind) []ref {
 				}
 				continue
 			}
-			// ヒアドキュメントの本文は、引用と `$(` の外の改行の後から始まる。
-			if len(pending) > 0 && len(stack) == 1 && !stack[0].single && !stack[0].double {
+			// ヒアドキュメントの本文は、引用の外の改行の後から始まる（`$(` の中でも同じ）。
+			if top := stack[len(stack)-1]; len(pending) > 0 && !top.single && !top.double {
 				var body []ref
 				i, line, body = heredocBodies(text, i+1, line, pending)
 				refs = append(refs, body...)
@@ -440,9 +440,13 @@ func bareRefs(text string, k kind) []ref {
 			wordStart = true
 			continue
 		case c == ')' && !fr.double:
-			if fr.depth > 0 {
+			switch {
+			case fr.depth > 0:
 				fr.depth--
-			} else if len(stack) > 1 {
+			case len(stack) > 1:
+				if fr.arith && i+1 < len(text) && text[i+1] == ')' {
+					i++ // 算術を閉じる `))` は一組である。
+				}
 				stack = stack[:len(stack)-1]
 			}
 		case c == '<' && strings.HasPrefix(text[i:], "<<<"):
