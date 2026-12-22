@@ -185,6 +185,8 @@ fixture_cases := {
 	"RO008_deny_other_attribute_value",
 	"RO008_allow_module_output_value",
 	"RO008_deny_module_output_other",
+	"RO008_allow_module_index_value",
+	"RO008_deny_module_index_other",
 	"RO002_allow_tftest_not_listed",
 	"RO002_deny_read_but_not_listed",
 	"RO003_allow_module_in_nested_dir",
@@ -408,7 +410,79 @@ test_RO008_deny_module_output_other if {
 
 # module の output は module.<名前>.<output> の3段だけを受け、属性・添字・ほかの接頭辞の参照を受けない。
 test_RO001_deny_module_output_shapes if {
-	every v in ["module.ledger", "module.ledger.inputs_id.x", "module.ledger[0].inputs_id", "module..inputs_id", "data.ledger.inputs_id", "resource.ledger.inputs_id"] {
+	every v in ["module.ledger", "module.ledger.inputs_id.x", "module..inputs_id", "data.ledger.inputs_id", "resource.ledger.inputs_id"] {
 		count(with_id(denies(fx("RO008_allow_module_output_value"), ["m/main.tf"], [object.union(module_output_rule, {"value": v})]), "RO001")) == 1
 	}
+}
+
+# count を持つ呼び出しの固定の instance の output（module.<名前>[<n>].<output>）を、そのまま渡す。
+index_rule := {"module": "m", "call": "key", "target": "kms", "input": "create_after", "value": "module.ledger[0].inputs_id", "adr": "docs/adr/x.md"}
+
+test_RO008_allow_module_index_value if {
+	rules := [index_rule, object.union(index_rule, {"call": "key_three", "value": "module.台帳[3].入力"})]
+	count(denies(fx("RO008_allow_module_index_value"), ["m/main.tf"], rules)) == 0
+}
+
+# 受けない形（添字の値の違い・添字の有無・splat・変数や式の添字・文字列の添字・整数でない数・段の数と並び・根・
+# 関数と条件式）は、どれも宣言の [0] と一致しない。逆向き（宣言は添字なし、式は [0]）も一致しない。
+index_other_calls := [
+	"key_one", "key_plain", "key_splat", "key_attr_splat", "key_var", "key_count", "key_string", "key_fraction",
+	"key_negative", "key_long", "key_short", "key_double", "key_local", "key_local_same_name", "key_try",
+	"key_conditional", "key_other_module", "key_other_output", "key_index_last",
+]
+
+test_RO008_deny_module_index_other if {
+	rules := array.concat(
+		[object.union(index_rule, {"call": c}) | some c in index_other_calls],
+		[object.union(index_rule, {"call": "key_reverse", "value": "module.ledger.inputs_id"})],
+	)
+	msgs := with_id(denies(fx("RO008_deny_module_index_other"), ["m/main.tf"], rules), "RO008")
+	want := {sprintf("RO008 [呼び出しの入力] m/main.tf の module.%s が create_after に module.ledger[0].inputs_id をそのまま渡していません（docs/adr/x.md）", [c]) | some c in index_other_calls} | {"RO008 [呼び出しの入力] m/main.tf の module.key_reverse が create_after に module.ledger.inputs_id をそのまま渡していません（docs/adr/x.md）"}
+	msgs == want
+}
+
+test_RO001_allow_call_rule_index_value if {
+	every v in ["module.ledger[0].inputs_id", "module.ledger[10].inputs_id", "module.台帳[2].入力"] {
+		count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [object.union(call_rule_decl, {"value": v})]), "RO001")) == 0
+	}
+}
+
+test_RO001_deny_call_rule_index_shapes if {
+	every v in [
+		"module.ledger[00].inputs_id",
+		"module.ledger[01].inputs_id",
+		"module.ledger[ 0 ].inputs_id",
+		"module.ledger[0]inputs_id",
+		"module.ledger[-1].inputs_id",
+		"module.ledger[a].inputs_id",
+		"module.ledger[*].inputs_id",
+		"module.ledger[\"0\"].inputs_id",
+		"module.ledger[0].inputs_id.value",
+		"module.ledger[0]",
+		"module.ledger[0][0].inputs_id",
+		"module[0].inputs_id",
+		"local.ledgers[0].inputs_id",
+		"var.ledger[0]",
+		"module.0ledger[0].inputs_id",
+		"module.ledger[0].0inputs_id",
+	] {
+		count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [object.union(call_rule_decl, {"value": v})]), "RO001")) == 1
+	}
+}
+
+# call_address の条件を1つずつ外した式。どれも address を返さない（返すと、名前と添字が宣言と同じ字面になりうる）。
+index_expr(root, index) := {"kind": "traversal", "root": root, "steps": [{"kind": "attr", "name": "ledger"}, {"kind": "index", "index": index}, {"kind": "attr", "name": "inputs_id"}]}
+
+test_call_address if {
+	call_address(index_expr("module", {"form": "literal", "value": 0})) == "module.ledger[0].inputs_id"
+	call_address(index_expr("module", {"form": "literal", "value": 12})) == "module.ledger[12].inputs_id"
+	not call_address(index_expr("local", {"form": "literal", "value": 0}))
+	not call_address(index_expr("module", {"form": "literal", "value": "0"}))
+	not call_address(index_expr("module", {"form": "literal", "value": 0.5}))
+	not call_address(index_expr("module", {"form": "literal", "value": -1}))
+	not call_address(index_expr("module", {"form": "other", "value": 0}))
+	not call_address(index_expr("module", {"form": "count_index"}))
+	not call_address(object.union(index_expr("module", {"form": "literal", "value": 0}), {"kind": "other"}))
+	not call_address({"kind": "traversal", "root": "module", "steps": [{"kind": "attr", "name": "ledger"}, {"kind": "splat"}, {"kind": "attr", "name": "inputs_id"}]})
+	not call_address({"kind": "traversal", "root": "module", "steps": [{"kind": "attr", "name": "ledger"}, {"kind": "attr", "name": "x"}, {"kind": "attr", "name": "inputs_id"}]})
 }

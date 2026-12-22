@@ -339,8 +339,8 @@ run "object_lock_wiring" {
   }
 
   assert {
-    condition     = one([for s in jsondecode(module.github_oidc.audit_evidence_policy).Statement : s.Resource if s.Sid == "PutWorkloadObjectLock"]) == "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an" && [for s in jsondecode(module.github_oidc.workload_3_policy).Statement : s.Resource if contains(flatten([s.Action]), "s3:PutBucketObjectLockConfiguration")] == ["arn:aws:s3:::tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an"]
-    error_message = "env が log-archive の apply の role に、Object Lock の既定の保持の書き込みが、audit-evidence の保管庫（audit-evidence の policy）と ops-ledger の記録の Bucket（workload-3）に渡っていません。"
+    condition     = one([for s in jsondecode(module.github_oidc.audit_evidence_policy).Statement : s.Resource if s.Sid == "PutWorkloadObjectLock"]) == "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an" && [for s in jsondecode(module.github_oidc.workload_3_policy).Statement : s.Resource if contains(flatten([s.Action]), "s3:PutBucketObjectLockConfiguration")] == [["arn:aws:s3:::tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an", "arn:aws:s3:::tabp-log-archive-ops-local-111111111111-ap-northeast-1-an"]]
+    error_message = "env が log-archive の apply の role に、Object Lock の既定の保持の書き込みが、audit-evidence の保管庫（audit-evidence の policy）と ops-ledger の2つの記録の Bucket（workload-3）に渡っていません。"
   }
 }
 
