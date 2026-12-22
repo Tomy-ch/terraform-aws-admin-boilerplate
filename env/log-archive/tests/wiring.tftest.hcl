@@ -32,6 +32,13 @@ override_module {
   target = module.account_baseline
 }
 
+
+# 記録の Bucket の配線は ops_ledger_wiring.tftest.hcl が見る。この file の mock は env の間でアカウントの ID が重なり、
+# 各 env の break-glass の role が2つの env の書き手に重なるので、ops-ledger の入力の検査が落ちる。
+override_module {
+  target = module.ops_ledger
+}
+
 run "boundary_arn_follows_the_naming_rule" {
   command = plan
 

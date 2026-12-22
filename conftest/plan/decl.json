@@ -8,17 +8,34 @@
     ],
     "ops_ledger": {
       "root": "env-log-archive",
-      "bucket_policy": "module.ops_ledger.module.ledger.aws_s3_bucket_policy.this",
-      "object_lock": "module.ops_ledger.module.ledger.aws_s3_bucket_object_lock_configuration.this",
-      "key_policy": "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this",
       "retention_days": 365,
-      "roles": {
-        "admin": {"plan": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-plan", "apply": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-apply", "verify": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-verify"},
-        "security": {"plan": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-plan", "apply": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-apply", "verify": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-verify"},
-        "log-archive": {"plan": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-plan", "apply": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-apply", "verify": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"},
-        "dev": {"plan": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-plan", "apply": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-apply", "verify": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-verify"},
-        "stg": {"plan": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-plan", "apply": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-apply", "verify": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-verify"},
-        "prd": {"plan": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-plan", "apply": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-apply", "verify": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-verify"}
+      "sets": {
+        "ci": {
+          "bucket_policy": "module.ops_ledger.module.ledger.aws_s3_bucket_policy.this",
+          "object_lock": "module.ops_ledger.module.ledger.aws_s3_bucket_object_lock_configuration.this",
+          "key_policy": "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this",
+          "roles": {
+          "admin": {"plan": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-plan", "apply": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-apply", "verify": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-verify"},
+          "security": {"plan": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-plan", "apply": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-apply", "verify": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-verify"},
+          "log-archive": {"plan": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-plan", "apply": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-apply", "verify": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"},
+          "dev": {"plan": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-plan", "apply": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-apply", "verify": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-verify"},
+          "stg": {"plan": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-plan", "apply": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-apply", "verify": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-verify"},
+          "prd": {"plan": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-plan", "apply": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-apply", "verify": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-verify"}
+          }
+        },
+        "local": {
+          "bucket_policy": "module.ops_ledger.module.local_ledger.aws_s3_bucket_policy.this",
+          "object_lock": "module.ops_ledger.module.local_ledger.aws_s3_bucket_object_lock_configuration.this",
+          "key_policy": "module.ops_ledger.module.local_ledger_key.aws_kms_key_policy.this",
+          "roles": {
+          "admin": {"break_glass": "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"},
+          "security": {"break_glass": "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass"},
+          "log-archive": {"break_glass": "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"},
+          "dev": {"break_glass": "arn:aws:iam::444444444444:role/break-glass/tabp-break-glass"},
+          "stg": {"break_glass": "arn:aws:iam::555555555555:role/break-glass/tabp-break-glass"},
+          "prd": {"break_glass": "arn:aws:iam::666666666666:role/break-glass/tabp-break-glass"}
+          }
+        }
       }
     },
     "ops_ledger_key_users": [
@@ -1685,8 +1702,8 @@
         ]
       },
       "cross_account_describers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this", "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"],
-      "cross_account_writers": ["module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"],
-      "cross_account_readers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this", "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"],
+      "cross_account_writers": ["module.ops_ledger.module.ledger_key.aws_kms_key_policy.this", "module.ops_ledger.module.local_ledger_key[0].aws_kms_key_policy.this"],
+      "cross_account_readers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this", "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this", "module.ops_ledger.module.local_ledger_key[0].aws_kms_key_policy.this"],
       "prefix_readers": ["module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"],
       "named_administrators": ["module.organization_baseline.module.ec2_report.aws_kms_key_policy.this"],
       "named_user_statement_sids": ["BootstrapExecutorKeyAdministration"],
@@ -1708,7 +1725,9 @@
           {"target": "module.audit_evidence.module.access_log_key.aws_kms_key.this", "policy": "module.audit_evidence.module.access_log_key.aws_kms_key_policy.this"},
           {"target": "module.ops_ledger.module.ledger.aws_s3_bucket.this", "policy": "module.ops_ledger.module.ledger.aws_s3_bucket_policy.this"},
           {"target": "module.ops_ledger.module.ledger_key.aws_kms_key.this", "policy": "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"},
-          {"target": "module.ops_ledger.module.access_log_key.aws_kms_key.this", "policy": "module.ops_ledger.module.access_log_key.aws_kms_key_policy.this"}
+          {"target": "module.ops_ledger.module.access_log_key.aws_kms_key.this", "policy": "module.ops_ledger.module.access_log_key.aws_kms_key_policy.this"},
+          {"target": "module.ops_ledger.module.local_ledger[0].aws_s3_bucket.this", "policy": "module.ops_ledger.module.local_ledger[0].aws_s3_bucket_policy.this"},
+          {"target": "module.ops_ledger.module.local_ledger_key[0].aws_kms_key.this", "policy": "module.ops_ledger.module.local_ledger_key[0].aws_kms_key_policy.this"}
         ]
       },
       "dev-workload": {

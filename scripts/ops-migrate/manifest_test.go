@@ -199,15 +199,29 @@ func Test_decodeManifest(t *testing.T) {
 		assert.Equal(t, b, again)
 	})
 
+	t.Run("手元の経路の契機と根拠を lines の前に書き、読み戻せる", func(t *testing.T) {
+		t.Parallel()
+
+		m := sampleManifest()
+		m.Local = &localBasis{Trigger: triggerSCPDenied, Basis: "event e-1"}
+		b, err := encodeManifest(m)
+		require.NoError(t, err)
+		assert.Contains(t, string(b), `,"local":{"trigger":"scp-denied","basis":"event e-1"},"lines":`)
+		got, err := decodeManifest(b)
+		require.NoError(t, err)
+		assert.Equal(t, m.Local, got.Local)
+	})
+
 	b, err := encodeManifest(sampleManifest())
 	require.NoError(t, err)
 	for name, src := range map[string]string{
-		"未知の鍵":      strings.Replace(string(b), `{"format":1,`, `{"format":1,"x":1,`, 1),
-		"空白を足した字面":  strings.Replace(string(b), `{"format":1,`, `{"format": 1,`, 1),
-		"鍵の順の違う字面":  strings.Replace(string(b), `{"format":1,"execution_id":"e1",`, `{"execution_id":"e1","format":1,`, 1),
-		"エスケープした文字": strings.Replace(string(b), `"repository":"o/r"`, `"repository":"o`+"\\"+`/r"`, 1),
-		"末尾の改行":     string(b) + "\n",
-		"JSON でない":  "x",
+		"未知の鍵":         strings.Replace(string(b), `{"format":1,`, `{"format":1,"x":1,`, 1),
+		"空白を足した字面":     strings.Replace(string(b), `{"format":1,`, `{"format": 1,`, 1),
+		"鍵の順の違う字面":     strings.Replace(string(b), `{"format":1,"execution_id":"e1",`, `{"execution_id":"e1","format":1,`, 1),
+		"エスケープした文字":    strings.Replace(string(b), `"repository":"o/r"`, `"repository":"o`+"\\"+`/r"`, 1),
+		"末尾の改行":        string(b) + "\n",
+		"null の local": strings.Replace(string(b), `,"lines":`, `,"local":null,"lines":`, 1),
+		"JSON でない":     "x",
 	} {
 		t.Run(name+"は errManifest", func(t *testing.T) {
 			t.Parallel()
