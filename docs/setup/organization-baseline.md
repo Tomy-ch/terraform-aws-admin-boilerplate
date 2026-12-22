@@ -224,16 +224,16 @@ CloudTrail・AWS Config・IAM Access Analyzer の分はセキュリティのサ�
 
 Amazon Inspector を Organizations の policy で配る変更の前に、`make setup-organization-baseline-inspector-preflight-check PROFILE=<管理アカウントの profile>` の出力を Pull Request に書く。`inspector2.amazonaws.com` の信頼アクセスが有効で、委任管理者が Organizations でも、宣言のリージョンのそれぞれの Inspector でも security のアカウントだけで、管理アカウントに `AWSServiceRoleForAmazonInspector2` が在ることを確かめる。組織の resource-based policy の有無と、Root での `INSPECTOR_POLICY` の状態は、判定せずに出す。
 
-### 3.10 break-glass の CLI の経路を試す <!-- v1.0.0 で削除: #141 -->
+### 3.10 break-glass の CLI の経路を試す
 
-break-glass の user の `aws login` のセッションから、break-glass の role を AWS CLI で引き受けられるかを確かめる（[ADR-0301](../adr/0301-least-privilege-policy.md) 決定19 の `aws login` の期間）。group の `aws login` の権限を足す変更が昇格した後に1回行い、結果を Pull Request か issue に記録する。この試験は break-glass の使用であり、3.6 の毎月の試験を兼ねてよい。 <!-- v1.0.0 で削除: #141 -->
+break-glass の user の `aws login` のセッションから、break-glass の role を AWS CLI で引き受けられるかを確かめる（[ADR-0301](../adr/0301-least-privilege-policy.md) 決定19 の `aws login`）。group の `aws login` の権限を足す変更が昇格した後に1回行い、結果を Pull Request か issue に記録する。この試験は break-glass の使用であり、3.6 の毎月の試験を兼ねてよい。
 
-1. コンソールに break-glass の user で FIDO を使ってサインインしておく <!-- v1.0.0 で削除: #141 -->
-2. `aws login --profile <break-glass の user の profile> --region <管理アカウントの provider の region>` を実行し、ブラウザで break-glass の user のセッションを選ぶ。AccessDenied なら、CloudTrail の errorMessage を記録して止まる <!-- v1.0.0 で削除: #141 -->
-3. `aws sts assume-role --profile <break-glass の user の profile> --role-arn <管理アカウントの break-glass の role の ARN> --role-session-name <project>-breakglass-mfa-check --duration-seconds 900 --query AssumedRoleUser.Arn` が assumed-role の ARN を返すことを確かめる。role の信頼条件が MFA を要るので、成功すればセッションが MFA の印を持つ。資格情報を画面に出さないよう、`--query` で ARN だけを出す <!-- v1.0.0 で削除: #141 -->
-4. `role_arn` と `source_profile`（break-glass の user の profile）を持つ profile を置き、`aws sts get-caller-identity --profile <その profile>` が assumed-role の ARN を返すかを確かめる。落ちたら、`source_profile` の代わりに `credential_process = aws configure export-credentials --profile <break-glass の user の profile> --format process` を持つ profile を試す。terraform から使う profile（3.14）は、最初からこの形を挟む <!-- v1.0.0 で削除: #141 -->
-5. `aws logout --profile <break-glass の user の profile>` を実行する <!-- v1.0.0 で削除: #141 -->
-6. CloudTrail の Event history で、3 と 4 の AssumeRole の `userIdentity.sessionContext.attributes.mfaAuthenticated` を読み、記録に添える <!-- v1.0.0 で削除: #141 -->
+1. コンソールに break-glass の user で FIDO を使ってサインインしておく
+2. `aws login --profile <break-glass の user の profile> --region <管理アカウントの provider の region>` を実行し、ブラウザで break-glass の user のセッションを選ぶ。AccessDenied なら、CloudTrail の errorMessage を記録して止まる
+3. `aws sts assume-role --profile <break-glass の user の profile> --role-arn <管理アカウントの break-glass の role の ARN> --role-session-name <project>-breakglass-mfa-check --duration-seconds 900 --query AssumedRoleUser.Arn` が assumed-role の ARN を返すことを確かめる。role の信頼条件が MFA を要るので、成功すればセッションが MFA の印を持つ。資格情報を画面に出さないよう、`--query` で ARN だけを出す
+4. `role_arn` と `source_profile`（break-glass の user の profile）を持つ profile を置き、`aws sts get-caller-identity --profile <その profile>` が assumed-role の ARN を返すかを確かめる。落ちたら、`source_profile` の代わりに `credential_process = aws configure export-credentials --profile <break-glass の user の profile> --format process` を持つ profile を試す。terraform から使う profile（3.14）は、最初からこの形を挟む
+5. `aws logout --profile <break-glass の user の profile>` を実行する
+6. CloudTrail の Event history で、3 と 4 の AssumeRole の `userIdentity.sessionContext.attributes.mfaAuthenticated` を読み、記録に添える
 
 ### 3.11 RAM の組織との共有を有効にする
 

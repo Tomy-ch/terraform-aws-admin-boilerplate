@@ -60,7 +60,7 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 - OU の木: Root の直下に Security・Workloads、Workloads の下に Prod・NonProd（[organization-baseline/ADR-0101](docs/adr/0101-organizational-units-and-policies.md)）
 - SCP 11個・RCP 2つ・EC2 の declarative policy 1つ・有効化の policy 2つ（Inspector・GuardDuty）と、その付け先。Root には組織からの離脱とアカウントの閉鎖の拒否だけを付け、立ち上げを終えたメンバーアカウントには `deny-bootstrap-role` を直接付け、管理アカウントには GuardDuty の有効化の policy だけを直接付け（下の行）、ほかの policy は、本体だけを置く `deny-detection-stop` を除いて、付け先へ直に付ける。付ける前に実環境で試さない（[organization-baseline/ADR-0101](docs/adr/0101-organizational-units-and-policies.md) 決定4・11）。policy とその OU の付け先は `internal/organization/policies.tf` の `local.policy_targets` が、管理アカウントへの直の付けは同じファイルの `aws_organizations_policy_attachment.management` が持つ。付け先は [organization-baseline/ADR-0101](docs/adr/0101-organizational-units-and-policies.md) 決定5-7 が持つ。付け先ごとに直接付く SCP は、外さない既定の `FullAWSAccess` を含めて10まで、RCP は `RCPFullAWSAccess` を含めて5までである（[AWS Organizations の quota](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_reference_limits.html)。`internal/organization/tests/organization.tftest.hcl` の `attachments` が見る）
 - 管理アカウントの break-glass の IAM user 2つ、group とその policy、break-glass の role（`AdministratorAccess`）、IAM の password policy（[organization-baseline/ADR-0201](docs/adr/0201-break-glass.md)）
-- group の policy の `aws login` の2文（同じ端末の流れの `oauth2/public-client/localhost` に限る。[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定19 の期間だけ） <!-- v1.0.0 で削除: #141 -->
+- group の policy の `aws login` の2文（同じ端末の流れの `oauth2/public-client/localhost` に限る。[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定19）
 - メンバーアカウント security と log-archive（Security OU）、dev と stg（NonProd OU）、prd（Prod OU）。env と OU の対応表は `internal/organization/accounts.tf` の1つの local が持つ。`OrganizationAccountAccessRole`・請求情報への IAM の到達・閉じない削除は書かず、AWS と Provider の既定に任せる（Provider の Read はこの3つを state に書かないので、書くと import の後に作り直しの差分が出る）。名前は `<project>-<env>` で変えない
 - 立ち上げを終えたメンバーアカウントに付ける `deny-bootstrap-role`（アカウントごと）
 - アカウントの ID の一覧の parameter（`/<project>/organization-baseline/account-ids`、advanced tier の String。env から ID への JSON）と、それを組織へ読み取りだけで共有する AWS RAM の共有（`<project>-account-ids`、組織の外の principal を許さない）。RAM の組織との共有の有効化は持たず、人が行う（[`docs/setup/organization-baseline.md`](../../docs/setup/organization-baseline.md) 3.11、[ADR-0605](../../docs/adr/0605-cross-account-values-via-shared-parameter.md)）。parameter の実体が消えたときは、人が入口で parameter だけを置き直し、その後の昇格の apply が共有を宣言にそろえる（同 3.19、ADR-0605 決定11）
@@ -169,7 +169,7 @@ unsupported:
 - メンバーの root と IAM user を SCP で縛る、データ境界の SCP と RCP、検知の停止の拒否（Well-Architected Framework）
 - break-glass の role に `AdministratorAccess` を `aws_iam_role_policy_attachment` で付け、排他の resource を併用して同じ ARN を載せる（AWS Provider v6.73.0、[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定21）
 - IAM.2（group で権限を与える）、IAM.7・IAM.15・IAM.16（password policy）（Security Hub の標準）
-- `aws login` の権限を `signin:AuthorizeOAuth2Access` と `signin:CreateOAuth2Token` の2つにし、Resource を resource type `oauth2-public-client-localhost`（`arn:${Partition}:signin:${Region}:${Account}:oauth2/public-client/localhost`）に限る。`signin:OAuthGrantType` は `CreateOAuth2Token` にだけ在る条件キーなので、文を分ける（AWS CLI User Guide の `aws login`、Service Authorization Reference の AWS Sign-In、AWS Sign-In condition keys reference） <!-- v1.0.0 で削除: #141 -->
+- `aws login` の権限を `signin:AuthorizeOAuth2Access` と `signin:CreateOAuth2Token` の2つにし、Resource を resource type `oauth2-public-client-localhost`（`arn:${Partition}:signin:${Region}:${Account}:oauth2/public-client/localhost`）に限る。`signin:OAuthGrantType` は `CreateOAuth2Token` にだけ在る条件キーなので、文を分ける（AWS CLI User Guide の `aws login`、Service Authorization Reference の AWS Sign-In、AWS Sign-In condition keys reference）
 - `aws-ia/iam-identity-center` を permission set と割当の形の参照先とする（Registry module）。インスタンスを `data.aws_ssoadmin_instances` で読む形を採る
 - 共有する parameter を advanced tier にし、AWS RAM で組織を宛先に共有する。共有の宛先は読み取りだけの既定の permission を受ける（Systems Manager User Guide「Working with shared parameters」、2026-11-27 参照）
 - 管理アカウントへは USER だけを割り当てる、少なくとも1つの割当を残す（IAM Identity Center User Guide。[organization-baseline/ADR-0204](docs/adr/0204-identity-center-permission-sets.md) 決定4・6）
@@ -212,9 +212,9 @@ unsupported:
 - 管理アカウント専用の permission set（IAM Identity Center User Guide）: 下の逸脱
 - 管理アカウントへの一時的な昇格の仕組み（IAM Identity Center User Guide の「consider temporary elevated access」）: 管理アカウントへ入るのは1人で、`organization_admin` のセッションを1時間に限る。要求する利用者が無い（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定6）
 - Identity Center の構成の管理と permission set の管理を別の permission set に分けること（同 User Guide）: permission set の管理は CI だけが行い、構成は人の `organization_admin` が行う。1人の運用なので permission set は分けない
-- `signin:MaxSigninSessionDuration` で sign-in のセッションの長さを限る Deny: 要求を拒むのか長さを縮めるのかが文書から一意に読めない。role の `MaxSessionDuration`（1時間）と `aws logout` に頼る <!-- v1.0.0 で削除: #141 -->
-- `signin:OAuthRedirectUri` の限定: CLI が使う redirect URI の形を文書で確かめていない <!-- v1.0.0 で削除: #141 -->
-- managed policy `SignInLocalDevelopmentAccess`: Resource を `localhost` の client に限れない <!-- v1.0.0 で削除: #141 -->
+- `signin:MaxSigninSessionDuration` で sign-in のセッションの長さを限る Deny: 要求を拒むのか長さを縮めるのかが文書から一意に読めない。role の `MaxSessionDuration`（1時間）と `aws logout` に頼る
+- `signin:OAuthRedirectUri` の限定: CLI が使う redirect URI の形を文書で確かめていない
+- managed policy `SignInLocalDevelopmentAccess`: Resource を `localhost` の client に限れない
 
 ## 公式推奨からの逸脱（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定11）
 
