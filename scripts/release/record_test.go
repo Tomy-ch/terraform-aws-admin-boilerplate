@@ -249,7 +249,7 @@ func Test_recorder_record(t *testing.T) {
 		fx := newFixture(t)
 		delete(fx.fsys, ".github/settings/release-checks.json")
 		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
-		require.Error(t, err)
+		require.ErrorIs(t, err, fs.ErrNotExist)
 		assert.NotContains(t, strings.Join(fx.git.calls, "\n"), "gh workflow run")
 	})
 
@@ -547,7 +547,7 @@ func Test_recorder_jobs(t *testing.T) {
 		fx := newFixture(t)
 		fx.api.set(path, `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
 		fx.api.next[apiBase+path] = apiBase + "/actions/runs/11/attempts/1/jobs?per_page=100&page=2"
-		fx.api.set(path+"&page=2", `{"total_count":2,"jobs":[{"name":"b","status":"in_progress","conclusion":"","run_attempt":1,"run_id":11}]}`)
+		fx.api.set(path+"&page=2", `{"total_count":2,"jobs":[{"name":"b","status":"in_progress","conclusion":"success","run_attempt":1,"run_id":11}]}`)
 		got, err := fx.c.jobs(run)
 		require.NoError(t, err)
 		assert.Equal(t, []releaserecord.Job{{Name: "a", Conclusion: "success"}, {Name: "b"}}, got)
@@ -574,17 +574,22 @@ func Test_recorder_jobs(t *testing.T) {
 		fx := newFixture(t)
 		fx.api.set(path, `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
 		fx.api.next[apiBase+path] = "https://evil.test/jobs"
+		fx.api.bodies["https://evil.test/jobs"] = []string{`{"total_count":2,"jobs":[{"name":"b","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`}
 		_, err := fx.c.jobs(run)
 		require.ErrorIs(t, err, ghactions.ErrAPI)
+		assert.Zero(t, fx.api.hits["https://evil.test/jobs"], "使えない次の頁を読まない")
 	})
 
 	t.Run("次の頁が同じリポジトリの別の run を指せば ErrAPI", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		fx.api.set(path, `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
-		fx.api.next[apiBase+path] = apiBase + "/actions/runs/12/attempts/1/jobs?per_page=100&page=2"
+		other := apiBase + "/actions/runs/12/attempts/1/jobs?per_page=100&page=2"
+		fx.api.next[apiBase+path] = other
+		fx.api.bodies[other] = []string{`{"total_count":2,"jobs":[{"name":"b","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`}
 		_, err := fx.c.jobs(run)
 		require.ErrorIs(t, err, ghactions.ErrAPI)
+		assert.Zero(t, fx.api.hits[other], "使えない次の頁を読まない")
 	})
 }
 
@@ -594,21 +599,21 @@ func Test_recorder_artifact(t *testing.T) {
 	run := ghactions.Run{ID: verifyID, RunAttempt: 1}
 	list := "/actions/runs/11/artifacts?per_page=100&name=units-tf-lint-1"
 
-	reasons := map[string]string{
-		"無い":    `{"total_count":0,"artifacts":[]}`,
-		"2件ある":  `{"total_count":2,"artifacts":[{"id":1,"name":"units-tf-lint-1","size_in_bytes":1},{"id":2,"name":"units-tf-lint-1","size_in_bytes":1}]}`,
-		"期限切れ":  `{"total_count":1,"artifacts":[{"id":1,"name":"units-tf-lint-1","size_in_bytes":1,"expired":true}]}`,
-		"名前が違う": `{"total_count":1,"artifacts":[{"id":1,"name":"units-tf-lint-2","size_in_bytes":1}]}`,
+	reasons := map[string]struct{ body, reason string }{
+		"無い":    {`{"total_count":0,"artifacts":[]}`, "artifact units-tf-lint-1 がありません"},
+		"2件ある":  {`{"total_count":2,"artifacts":[{"id":1,"name":"units-tf-lint-1","size_in_bytes":1},{"id":2,"name":"units-tf-lint-1","size_in_bytes":1}]}`, "artifact units-tf-lint-1 が 2 件あります"},
+		"期限切れ":  {`{"total_count":1,"artifacts":[{"id":1,"name":"units-tf-lint-1","size_in_bytes":1,"expired":true}]}`, "artifact units-tf-lint-1 は期限切れです"},
+		"名前が違う": {`{"total_count":1,"artifacts":[{"id":1,"name":"units-tf-lint-2","size_in_bytes":1}]}`, "artifact units-tf-lint-1 がありません"},
 	}
-	for name, body := range reasons {
+	for name, c := range reasons {
 		t.Run(name+"なら、誤りでなく未達の理由を返す", func(t *testing.T) {
 			t.Parallel()
 			fx := newFixture(t)
-			fx.api.set(list, body)
+			fx.api.set(list, c.body)
 			paths, reason, err := fx.c.artifact(run, "units-tf-lint", t.TempDir())
 			require.NoError(t, err)
 			assert.Empty(t, paths)
-			assert.NotEmpty(t, reason)
+			assert.Equal(t, c.reason, reason)
 		})
 	}
 
@@ -643,7 +648,16 @@ func Test_extract(t *testing.T) {
 	t.Run("直下のファイルを書き、辞書順のパスを返す", func(t *testing.T) {
 		t.Parallel()
 		dir := filepath.Join(t.TempDir(), "out")
-		got, err := extract([]byte(zipOf(t, map[string]string{"b.json": "b", "a.json": "a"})), dir)
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, name := range []string{"b.json", "a.json"} {
+			w, err := zw.Create(name)
+			require.NoError(t, err)
+			_, err = w.Write([]byte(strings.TrimSuffix(name, ".json")))
+			require.NoError(t, err)
+		}
+		require.NoError(t, zw.Close())
+		got, err := extract(buf.Bytes(), dir)
 		require.NoError(t, err)
 		assert.Equal(t, []string{filepath.Join(dir, "a.json"), filepath.Join(dir, "b.json")}, got)
 		body, err := os.ReadFile(filepath.Join(dir, "a.json"))
@@ -726,7 +740,7 @@ func Test_recorder_unitFiles(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "units-tf-lint/tf-lint.json", got[0].Source)
-		assert.NotEmpty(t, got[0].Err)
+		assert.Contains(t, got[0].Err, "版 2 を読めません")
 	})
 }
 
@@ -752,7 +766,8 @@ func Test_recorder_driftFiles(t *testing.T) {
 		got, err := fx.c.driftFiles(run, t.TempDir())
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		assert.NotEmpty(t, got[0].Err)
+		assert.Equal(t, "drift-records/d.json", got[0].Source)
+		assert.Contains(t, got[0].Err, "state")
 	})
 }
 
@@ -770,8 +785,12 @@ func Test_recorder_write(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, out.Body)
 		assert.FileExists(t, out.Record)
-		assert.FileExists(t, filepath.Join(c.dir, tableFile))
-		assert.Equal(t, filepath.Join(c.dir, "notes.md"), out.Notes)
+		table, err := os.ReadFile(filepath.Join(c.dir, tableFile))
+		require.NoError(t, err)
+		assert.Equal(t, rec.Table(), string(table))
+		notes, err := os.ReadFile(out.Notes)
+		require.NoError(t, err)
+		assert.Equal(t, "note\n\n"+rec.Table(), string(notes))
 	})
 
 	t.Run("未達なら記録と表を書いたうえで errUnmet で、本文を書かない", func(t *testing.T) {
@@ -1143,8 +1162,7 @@ func Test_hostRecord(t *testing.T) {
 	t.Run("gh の token を得られなければ REST に触れずに止まる", func(t *testing.T) {
 		fakeGitGh(t, "git@github.com:o/r.git", "o/r")
 		_, err := hostRecord(recordDecl, "production", "v1.0.0")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "gh auth token")
+		require.ErrorIs(t, err, errToken)
 	})
 
 	//nolint:paralleltest // PATH を差し替えるため並列化不可

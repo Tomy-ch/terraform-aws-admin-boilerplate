@@ -1158,7 +1158,11 @@ func Test_runTag(t *testing.T) {
 			f.recordErr = errUnmet
 
 			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errUnmet)
-			assert.Equal(t, recordCall, f.calls[len(f.calls)-1])
+			assert.Equal(t, []string{
+				fetchTagsCall, tagListCall,
+				"git fetch origin production", "git switch production", "git reset --hard origin/production", fetchTagsCall,
+				recordCall,
+			}, f.calls)
 		})
 
 		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
@@ -1177,7 +1181,11 @@ func Test_runTag(t *testing.T) {
 			f.outputs[tipCall] = strings.Repeat("2", 40) + "\n"
 
 			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errBaseMoved)
-			assert.NotContains(t, f.calls, annotateTagCall)
+			assert.Equal(t, []string{
+				fetchTagsCall, tagListCall,
+				"git fetch origin production", "git switch production", "git reset --hard origin/production", fetchTagsCall,
+				recordCall, "git fetch origin production", tipCall,
+			}, f.calls)
 		})
 
 		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
@@ -1795,18 +1803,30 @@ func Test_uploadStep(t *testing.T) {
 	})
 }
 
+// resumeTree は、再開のフィクスチャのタグの木。commit（fakeSHA）と違う値にして、取り違えを見分ける。
+const resumeTree = "3333333333333333333333333333333333333333"
+
 // metRecord は、版 v1.2.4 の、commit sha に結びつく記録の JSON を返す。met が偽なら行も未達にする。
 func metRecord(t *testing.T, met bool, release, sha string) []byte {
 	t.Helper()
-	status := releaserecord.Met
-	if !met {
-		status = releaserecord.Unmet
-	}
+	return recordWith(t, func(r *releaserecord.Record) {
+		r.Release, r.SHA, r.Met = release, sha, met
+		r.Usecases[0].Met = met
+		if !met {
+			r.Usecases[0].Rows[0].Status = releaserecord.Unmet
+		}
+	})
+}
+
+// recordWith は、達成の記録に mutate を当てた JSON を返す。
+func recordWith(t *testing.T, mutate func(r *releaserecord.Record)) []byte {
+	t.Helper()
 	rec := releaserecord.Record{
-		Version: 1, Release: release, SHA: sha, Tree: fakeSHA, Met: met, Problems: []string{},
+		Version: 1, Release: "v1.2.4", SHA: fakeSHA, Tree: resumeTree, Met: true, Problems: []string{},
 		Verify: releaserecord.Run{ID: 1, Attempt: 1}, Drift: releaserecord.Run{ID: 2, Attempt: 1},
-		Usecases: []releaserecord.Usecase{{Name: "finops", Met: met, Rows: []releaserecord.Row{{Check: "drift", Unit: "env/prd", Status: status}}}},
+		Usecases: []releaserecord.Usecase{{Name: "finops", Met: true, Rows: []releaserecord.Row{{Check: "drift", Unit: "env/prd", Status: releaserecord.Met}}}},
 	}
+	mutate(&rec)
 	body, err := rec.Marshal()
 	require.NoError(t, err)
 	return body
@@ -1833,7 +1853,7 @@ func resumeFixture(t *testing.T, body []byte) *fakeRunner {
 	f.outputs["git show "+fakeSHA+":.github/release/v1.2.4.md"] = "note\n"
 	f.outputs[remoteCall] = "git@github.com:o/r.git\n"
 	f.outputs[pushURLCall] = "git@github.com:o/r.git\n"
-	f.outputs["git rev-parse --verify v1.2.4^{tree}"] = fakeSHA + "\n"
+	f.outputs["git rev-parse --verify v1.2.4^{tree}"] = resumeTree + "\n"
 	f.outputs[ghRepoCall] = "o/r\n"
 	f.outputs[assetGetCall] = string(body)
 	return f
@@ -1875,30 +1895,52 @@ func Test_resumeTag(t *testing.T) {
 		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errAssetMismatch)
 	})
 
-	cases := map[string][]byte{
-		"記録が未達":          nil,
-		"記録の版が違う":        nil,
-		"記録の commit が違う": nil,
-		"記録の行が欠けている":     []byte(`{"version":1,"release":"v1.2.4","sha":"` + fakeSHA + `","met":true}`),
+	mismatch := map[string]func(r *releaserecord.Record){
+		"記録の全体だけが未達":     func(r *releaserecord.Record) { r.Met = false },
+		"記録の版が違う":        func(r *releaserecord.Record) { r.Release = "v1.2.3" },
+		"記録の commit が違う": func(r *releaserecord.Record) { r.SHA = strings.Repeat("2", 40) },
+		"記録の木がタグと違う":     func(r *releaserecord.Record) { r.Tree = fakeSHA },
+		"記録の行が無い":        func(r *releaserecord.Record) { r.Usecases = nil },
 	}
-	for name, body := range cases {
+	for name, mutate := range mismatch {
 		//nolint:paralleltest // t.Chdir を使うため並列化不可
-		t.Run(name+"なら Release にも asset にも触れない", func(t *testing.T) {
-			switch name {
-			case "記録が未達":
-				body = metRecord(t, false, "v1.2.4", fakeSHA)
-			case "記録の版が違う":
-				body = metRecord(t, true, "v1.2.3", fakeSHA)
-			case "記録の commit が違う":
-				body = metRecord(t, true, "v1.2.4", strings.Repeat("2", 40))
-			}
-			f := resumeFixture(t, body)
+		t.Run(name+"ならタグにも Release にも asset にも触れない", func(t *testing.T) {
+			f := resumeFixture(t, recordWith(t, mutate))
 			require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errResumeRecord)
-			for _, c := range f.calls {
-				assert.False(t, strings.HasPrefix(c, "gh "), c)
-			}
+			assert.Equal(t, []string{fetchTagsCall, tagListCall, "git rev-parse --verify v1.2.4^{commit}", "git rev-parse --verify v1.2.4^{tree}"}, f.calls)
 		})
 	}
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("手元の記録が JSON でなければ errResumeRecord", func(t *testing.T) {
+		f := resumeFixture(t, []byte("not json"))
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errResumeRecord)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("Release が在り asset が無ければ、作らずに添えてから読み戻す", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.outputs[releaseListCall] = "v1.2.4\n"
+		require.NoError(t, resumeTag(f.runner(), "v1.2.4"))
+		assert.NotContains(t, f.calls, releaseCreateCall)
+		assert.Equal(t, []string{releaseListCall, assetListCall, assetUploadCall, assetGetCall}, f.calls[len(f.calls)-4:])
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("Release を作れなければ添えない", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.failOn = releaseCreateCall
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errFakeCommand)
+		assert.NotContains(t, f.calls, assetUploadCall)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("添えられなければ読み戻さない", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.failOn = assetUploadCall
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errFakeCommand)
+		assert.NotContains(t, f.calls, assetGetCall)
+	})
 
 	//nolint:paralleltest // t.Chdir を使うため並列化不可
 	t.Run("origin と gh の対象が違えば Release に触れない", func(t *testing.T) {
@@ -1951,7 +1993,7 @@ func Test_checkResumeRecord(t *testing.T) {
 
 	t.Run("達成で欠けの無い記録なら通す", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, checkResumeRecord(good(), "v1.2.4", fakeSHA, fakeSHA))
+		require.NoError(t, checkResumeRecord(good(), "v1.2.4", fakeSHA, resumeTree))
 	})
 
 	cases := map[string]func(r *releaserecord.Record){
@@ -1975,7 +2017,7 @@ func Test_checkResumeRecord(t *testing.T) {
 			t.Parallel()
 			rec := good()
 			mutate(&rec)
-			require.ErrorIs(t, checkResumeRecord(rec, "v1.2.4", fakeSHA, fakeSHA), errResumeRecord)
+			require.ErrorIs(t, checkResumeRecord(rec, "v1.2.4", fakeSHA, resumeTree), errResumeRecord)
 		})
 	}
 }

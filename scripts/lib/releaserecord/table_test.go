@@ -1,6 +1,7 @@
 package releaserecord
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,6 +17,8 @@ func TestRecord_Table(t *testing.T) {
 		table := Judge(goodInput()).Table()
 		assert.Contains(t, table, "## Release の記録（達成）")
 		assert.Contains(t, table, "| finops | tf-validate | 4/4 | 達成 |")
+		assert.Equal(t, 1, strings.Count(table, "| finops | tf-validate |"))
+		assert.Equal(t, len(groups(Judge(goodInput()).Usecases[0].Rows)), strings.Count(table, "| finops |"))
 		assert.Contains(t, table, "| finops | drift | 2/2 | 達成 |")
 		assert.Contains(t, table, "drift の plan は Policy を掛けない")
 		assert.NotContains(t, table, "未達の理由")

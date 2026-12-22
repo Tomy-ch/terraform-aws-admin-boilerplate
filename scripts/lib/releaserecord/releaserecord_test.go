@@ -100,11 +100,35 @@ func TestJudge(t *testing.T) {
 
 	t.Run("すべての単位が成功し、drift が固定した commit の木で clean なら達成", func(t *testing.T) {
 		t.Parallel()
-		r := Judge(goodInput())
+		in := goodInput()
+		r := Judge(in)
 		assert.True(t, r.Met, "problems=%v unmet=%v", r.Problems, unmet(r))
 		assert.Empty(t, r.Problems)
+		assert.Equal(t, "v1.0.0", r.Release)
+		assert.Equal(t, sha, r.SHA)
+		assert.Equal(t, tree, r.Tree)
+		assert.Equal(t, in.Verify, r.Verify)
+		assert.Equal(t, in.Drift, r.Drift)
 		require.Len(t, r.Usecases, 1)
 		assert.True(t, r.Usecases[0].Met)
+	})
+
+	t.Run("2つ目の usecase だけが未達なら、全体も未達", func(t *testing.T) {
+		t.Parallel()
+		in := goodInput()
+		in.Decl.Usecases["zeta"] = releasecheckdecl.Usecase{Packages: []string{"plan.finops"}}
+		in.Targets.Dirs["zeta"] = []string{"usecases/zeta"}
+		in.Targets.TestDirs["zeta"] = []string{"usecases/zeta"}
+		in.Targets.Roots["zeta"] = []string{"env/admin"}
+		in.Units[1].Units = append(in.Units[1].Units, unitresult.Unit{Stage: StageValidate, Unit: "usecases/zeta", Status: unitresult.Success})
+		in.Units[2].Units = append(in.Units[2].Units, unitresult.Unit{Stage: StageTest, Unit: "usecases/zeta", Status: unitresult.Success})
+		// zeta の lint だけが欠ける。
+		r := Judge(in)
+		require.Len(t, r.Usecases, 2)
+		assert.True(t, r.Usecases[0].Met, "finops: %v", unmet(r))
+		assert.False(t, r.Usecases[1].Met)
+		assert.False(t, r.Met)
+		assert.Contains(t, unmet(r), "tf-lint usecases/zeta: 結果にありません")
 	})
 
 	cases := map[string]struct {
@@ -418,7 +442,7 @@ func Test_jobRow(t *testing.T) {
 	t.Run("期待の外の job も落ちていれば未達", func(t *testing.T) {
 		t.Parallel()
 		row := jobRow("go", []string{"a"}, []Job{ok("call-go / a"), {Name: "call-go / z", Conclusion: "failure"}})
-		assert.Equal(t, "call-go / z: failure", row.Reason)
+		assert.Equal(t, Row{Check: "go", Unit: "全体", Status: Unmet, Reason: "call-go / z: failure"}, row)
 	})
 
 	t.Run("同じ名前の job が2つあれば未達", func(t *testing.T) {

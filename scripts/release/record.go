@@ -63,6 +63,7 @@ var (
 	errLocked      = xerrors.New("❌ 同じ版の記録を作る別の実行があります。前の実行が異常終了したなら、ロックのファイルを消してから打ち直してください")
 	errRepo        = xerrors.New("❌ git の origin と gh の対象のリポジトリが違います")
 	errTree        = xerrors.New("❌ 固定した commit の木を取り出せません")
+	errToken       = xerrors.New("❌ gh の token を得られません（gh auth login を実行してください）")
 )
 
 // recordOut は、記録の作成の結果。タグと Release の段が読む。Notes は、ノートの後に記録の表を連ねた Release の本文。
@@ -731,7 +732,7 @@ func hostRecord(decl branchdecl.Branches, base, next string) (recordOut, error) 
 	}
 	token, err := output("gh", "auth", "token")
 	if err != nil {
-		return recordOut{}, err
+		return recordOut{}, xerrors.Wrapf(errToken, "%v", err)
 	}
 	g := ghactions.HTTPGetter{
 		Client: &http.Client{Timeout: apiTimeout}, Token: strings.TrimSpace(token), Deadline: time.Now().Add(recordBudget), MaxBody: artifactLimit,
