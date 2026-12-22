@@ -459,6 +459,7 @@ func Test_bareRefs(t *testing.T) {
 		"シェル: <<< の引数はふつうに読み、後の行をヒアドキュメントにしない": {"cat <<< \"$a（\"\necho '$b（'", kindShell, []ref{{0, "a"}}},
 		"シェル: 算術の << はヒアドキュメントにしない":            {"echo $((1 << 2))\necho '$a（' \"$b（\"", kindShell, []ref{{1, "b"}}},
 		"シェル: $( の中の算術を閉じる )) で $( を閉じない":      {`echo "$(echo $((1 << 2)); echo '$x（')" "$y（"`, kindShell, []ref{{0, "y"}}},
+		"シェル: 外のヒアドキュメントは $( の中の改行で読み始めない":     {"cat <<'EOF' \"$(\n  printf '%s' \"$x（\"\n)\"\n$y（\nEOF\n", kindShell, []ref{{1, "x"}}},
 		"シェル: $( の中のヒアドキュメントはその改行から読む":         {"v=$(cat <<'EOF'\n$x（\nEOF\n)\necho \"$y（\"", kindShell, []ref{{4, "y"}}},
 		"シェル: 区切り語の後の複数行の引用は引数として読む":           {"cat <<'EOF' \"a\n$x（\"\n$y（\nEOF\necho $z（", kindShell, []ref{{1, "x"}, {4, "z"}}},
 		"シェル: $( の中のサブシェルの ) で $( を閉じない":       {`echo "$( (true); echo '$x（' )" "$y（"`, kindShell, []ref{{0, "y"}}},

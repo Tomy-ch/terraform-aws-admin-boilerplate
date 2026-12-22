@@ -368,10 +368,12 @@ type heredoc struct {
 
 // frame は、引用の状態である。`$(` の中は外の引用と独立に読むので、入れ子ごとに1つ持つ。depth は、
 // その中で開いたままの `(`（サブシェル）の数で、`$(` を閉じる `)` と区別する。arith は `$((` の中である。
+// pending は、このフレームで宣言し、本文をまだ読んでいないヒアドキュメントである。
 type frame struct {
 	single, double bool
 	depth          int
 	arith          bool
+	pending        []heredoc
 }
 
 // bareRefs は、本文 text の中の波括弧の無い変数の参照のうち、直後が ASCII の外の文字であるものを返します。
@@ -380,7 +382,6 @@ type frame struct {
 func bareRefs(text string, k kind) []ref {
 	var refs []ref
 	stack := []frame{{}}
-	var pending []heredoc
 	line := 0
 	wordStart := true
 	for i := 0; i < len(text); i++ {
@@ -395,12 +396,12 @@ func bareRefs(text string, k kind) []ref {
 				}
 				continue
 			}
-			// ヒアドキュメントの本文は、引用の外の改行の後から始まる（`$(` の中でも同じ）。
-			if top := stack[len(stack)-1]; len(pending) > 0 && !top.single && !top.double {
+			// ヒアドキュメントの本文は、宣言したフレームの、引用の外の改行の後から始まる。
+			if top := &stack[len(stack)-1]; len(top.pending) > 0 && !top.single && !top.double {
 				var body []ref
-				i, line, body = heredocBodies(text, i+1, line, pending)
+				i, line, body = heredocBodies(text, i+1, line, top.pending)
 				refs = append(refs, body...)
-				pending = nil
+				top.pending = nil
 				i--
 			}
 			continue
@@ -455,7 +456,7 @@ func bareRefs(text string, k kind) []ref {
 			var h heredoc
 			var ok bool
 			if h, i, ok = heredocAt(text, i+2); ok {
-				pending = append(pending, h)
+				fr.pending = append(fr.pending, h)
 			}
 		case c == '$':
 			start := i + 1
