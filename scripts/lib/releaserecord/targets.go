@@ -3,7 +3,9 @@ package releaserecord
 import (
 	"io/fs"
 	"path"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -130,27 +132,90 @@ type workflowJobs struct {
 	} `yaml:"jobs"`
 }
 
-// matrixSize は、matrix の展開の数を返す。matrix は、キーごとに字面の列を持つ map に限る。include・exclude・式の
-// matrix は、展開の数を木から決められないので ErrTargets（数えずに通すと、展開の欠けを見落とす）。
-func matrixSize(p, id string, m yaml.Node) (int, error) {
-	if m.Kind != yaml.MappingNode || len(m.Content) == 0 {
-		return 0, xerrors.Wrapf(ErrTargets, "%s の %s の matrix は、キーごとの列を持つ map ではありません", p, id)
+// matrixExpr は、job の名前の中の、matrix の値か job の数を指す式。
+var matrixExpr = regexp.MustCompile(`\$\{\{\s*(?:matrix\.([A-Za-z0-9_-]+)|(strategy\.job-total))\s*\}\}`)
+
+// jobNames は、job id の、GitHub が付ける名前を返す。matrix を持たなければ1つで、名前（無ければ id）。matrix を
+// 持てば、展開ごとに1つで、名前の中の `${{ matrix.<キー> }}` と `${{ strategy.job-total }}` を値で置き換えたもの
+// （名前が無ければ `<id> (<値>, ...)`）。matrix は、キーごとに字面の列を持つ map に限る。include・exclude・式の
+// matrix、置き換えられない式を持つ名前、展開して重なる名前は ErrTargets（決めずに通すと、展開の欠けを見落とす）。
+func jobNames(p, id, name string, m *yaml.Node) ([]string, error) {
+	if m == nil || m.IsZero() {
+		if strings.Contains(name, "${{") {
+			return nil, xerrors.Wrapf(ErrTargets, "%s の %s の名前 %q の式を決められません", p, id, name)
+		}
+		if name == "" {
+			name = id
+		}
+
+		return []string{name}, nil
 	}
-	size := 1
+	if m.Kind != yaml.MappingNode || len(m.Content) == 0 {
+		return nil, xerrors.Wrapf(ErrTargets, "%s の %s の matrix は、キーごとの列を持つ map ではありません", p, id)
+	}
+	var keys []string
+	values := map[string][]string{}
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		key, val := m.Content[i].Value, m.Content[i+1]
 		if key == "include" || key == "exclude" || val.Kind != yaml.SequenceNode || len(val.Content) == 0 {
-			return 0, xerrors.Wrapf(ErrTargets, "%s の %s の matrix の %s から展開の数を決められません", p, id, key)
+			return nil, xerrors.Wrapf(ErrTargets, "%s の %s の matrix の %s から展開を決められません", p, id, key)
 		}
 		for _, v := range val.Content {
 			if v.Kind != yaml.ScalarNode || strings.Contains(v.Value, "${{") {
-				return 0, xerrors.Wrapf(ErrTargets, "%s の %s の matrix の %s に字面でない値があります", p, id, key)
+				return nil, xerrors.Wrapf(ErrTargets, "%s の %s の matrix の %s に字面でない値があります", p, id, key)
 			}
+			values[key] = append(values[key], v.Value)
 		}
-		size *= len(val.Content)
+		keys = append(keys, key)
 	}
 
-	return size, nil
+	combos := [][]string{{}}
+	for _, k := range keys {
+		var next [][]string
+		for _, c := range combos {
+			for _, v := range values[k] {
+				next = append(next, append(slices.Clone(c), v))
+			}
+		}
+		combos = next
+	}
+
+	total := strconv.Itoa(len(combos))
+	out := make([]string, 0, len(combos))
+	seen := map[string]bool{}
+	for _, c := range combos {
+		got := id + " (" + strings.Join(c, ", ") + ")"
+		if name != "" {
+			var bad error
+			got = matrixExpr.ReplaceAllStringFunc(name, func(e string) string {
+				sub := matrixExpr.FindStringSubmatch(e)
+				if sub[2] != "" {
+					return total
+				}
+				i := slices.Index(keys, sub[1])
+				if i < 0 {
+					bad = xerrors.Wrapf(ErrTargets, "%s の %s の名前が matrix に無いキー %s を指します", p, id, sub[1])
+
+					return e
+				}
+
+				return c[i]
+			})
+			if bad != nil {
+				return nil, bad
+			}
+			if strings.Contains(got, "${{") {
+				return nil, xerrors.Wrapf(ErrTargets, "%s の %s の名前 %q の式を決められません", p, id, name)
+			}
+		}
+		if seen[got] {
+			return nil, xerrors.Wrapf(ErrTargets, "%s の %s の展開した名前 %q が重なります", p, id, got)
+		}
+		seen[got] = true
+		out = append(out, got)
+	}
+
+	return out, nil
 }
 
 func readJobs(fsys fs.FS, p string) (workflowJobs, error) {
@@ -169,16 +234,16 @@ func readJobs(fsys fs.FS, p string) (workflowJobs, error) {
 	return w, nil
 }
 
-// checkJobs は、検査ごとに、scheduled-verify の `call-<検査>` が呼ぶ workflow の job を、表示名（`name` があればそれ、
-// 無ければ job の id）の辞書順で返す。呼び出しの job が無い、リポジトリの中の workflow を呼ばない、呼ばれる
-// workflow に job が無い、matrix の展開の数を決められない、は ErrTargets。
-func checkJobs(fsys fs.FS, checks []string) (map[string][]WantJob, error) {
+// checkJobs は、検査ごとに、scheduled-verify の `call-<検査>` が呼ぶ workflow の job の名前（jobNames）を辞書順で返す。
+// 呼び出しの job が無い、リポジトリの中の workflow を呼ばない、呼ばれる workflow に job が無い、名前を決められない、
+// は ErrTargets。
+func checkJobs(fsys fs.FS, checks []string) (map[string][]string, error) {
 	verify, err := readJobs(fsys, VerifyWorkflow)
 	if err != nil {
 		return nil, err
 	}
 
-	out := map[string][]WantJob{}
+	out := map[string][]string{}
 	for _, c := range checks {
 		caller, ok := verify.Jobs["call-"+c]
 		if !ok {
@@ -192,20 +257,19 @@ func checkJobs(fsys fs.FS, checks []string) (map[string][]WantJob, error) {
 		if err != nil {
 			return nil, err
 		}
-		want := make([]WantJob, 0, len(w.Jobs))
+		var want []string
 		for id, j := range w.Jobs {
-			job := WantJob{Name: id}
-			if j.Name != "" {
-				job.Name = j.Name
-			}
+			var m *yaml.Node
 			if j.Strategy != nil && !j.Strategy.Matrix.IsZero() {
-				if job.Matrix, err = matrixSize(called, id, j.Strategy.Matrix); err != nil {
-					return nil, err
-				}
+				m = &j.Strategy.Matrix
 			}
-			want = append(want, job)
+			names, err := jobNames(called, id, j.Name, m)
+			if err != nil {
+				return nil, err
+			}
+			want = append(want, names...)
 		}
-		slices.SortFunc(want, func(a, b WantJob) int { return strings.Compare(a.Name, b.Name) })
+		slices.Sort(want)
 		out[c] = want
 	}
 

@@ -37,7 +37,7 @@ drift の検査は、各 env のデプロイブランチの先頭を plan する
 3. `production` の先頭の commit と木を固定し、6つのデプロイブランチの先頭の木を照らす。宣言と対象とノートは、作業ツリーでなく、固定した commit の木から読む（`git archive` で取り出し、`git ls-tree` の通常のファイルと path と中身を照らす）
 4. scheduled-verify を `production` で、drift を既定のブランチ（リリース線）で起動し、`gh` が返した run を、workflow・event・ref（scheduled-verify は commit も）を照らしてから完了まで待つ。所要は約20〜30分（scheduled-verify が最も長い）
 5. scheduled-verify の job と、対象の単位ごとの結果の artifact と、drift の記録の artifact を集め、宣言と突き合わせる。記録と表を `tmp/release/<版>/` に書く。未達なら止まる
-6. `production` の先頭が固定した commit から動いていないことを確かめ、その commit に手元でタグを作って push する。push で止まったときは、手元にタグが残る。`git tag -d <版>` で消してから打ち直す
+6. `production` の先頭が固定した commit から動いていないことを確かめ、その commit に手元でタグを作って push する。push で止まったときは、`git ls-remote --tags origin <版>` で origin にタグが在るかを確かめる。在れば（通信が切れても push は届いていることがある）5 の手順で Release を足す。無ければ、手元のタグを `git tag -d <版>` で消して、同じ版を `make tag-version VERSION=<版>` で打ち直す（`make tag-patch` などは次の版へ進む）
 7. ノートの後に達否の表を連ねた本文で Release を作り、記録（`release-record.json`）を添え、読み戻して判定した記録と同じことを確かめる。ここで止まったときは、push したタグが残る（5 の手順で足す）
 
 前の実行が異常終了して `tmp/release/<版>.lock` が残ったときは、ほかの実行が無いことを確かめてから消す。

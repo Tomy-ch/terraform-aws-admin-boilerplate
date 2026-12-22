@@ -204,6 +204,10 @@ func (c recorder) record(decl branchdecl.Branches, base, next string) (recordOut
 // lock は、dir の版の記録を作り公開する実行を1つに限る。dir の隣にロックのファイルを排他で作り、解く関数を返す。
 // 解けなければ、次の実行が止まるので、そのことを出す。
 func lock(dir string) (func(), error) {
+	// 親がリンクなら、版のディレクトリをリンクの先に作る前に止める。
+	if info, err := os.Lstat(filepath.Dir(dir)); err == nil && (!info.IsDir() || info.Mode()&fs.ModeSymlink != 0) {
+		return nil, xerrors.Wrapf(errArtifact, "%s がリンクでないディレクトリではありません", filepath.Dir(dir))
+	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, xerrors.Wrapf(err, "%s の作成", dir)
 	}
@@ -337,8 +341,8 @@ func (c recorder) defaultBranch() (string, error) {
 	return repo.DefaultBranch, nil
 }
 
-// runURL は、`gh workflow run` が出す run の URL。
-var runURL = regexp.MustCompile(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([0-9]+)`)
+// runURL は、`gh workflow run` が出す run の URL（空白で区切った語の全体）。
+var runURL = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([0-9]+)$`)
 
 // dispatch は、workflow を ref で起動し、gh が返した run の id を返す。起動の後に一覧から探すと、同じ時に別の手動の
 // 起動があったときに、どれが自分の起動かを決められない。gh が run の URL を1つだけ、対象のリポジトリのものとして
@@ -348,7 +352,12 @@ func (c recorder) dispatch(workflow, ref string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	m := runURL.FindAllStringSubmatch(out, -1)
+	var m [][]string
+	for _, w := range strings.Fields(out) {
+		if sub := runURL.FindStringSubmatch(w); sub != nil {
+			m = append(m, sub)
+		}
+	}
 	if len(m) != 1 || !strings.EqualFold(m[0][1], c.repo) {
 		return 0, xerrors.Wrapf(errRunNotFound, "%s の起動の出力から run を1つに決められません（%q）", workflow, strings.TrimSpace(out))
 	}
@@ -474,14 +483,21 @@ func samePage(u, first string) bool {
 	if err1 != nil || err2 != nil || a.Scheme != b.Scheme || a.Host != b.Host || a.Path != b.Path || a.Fragment != "" {
 		return false
 	}
-	q := a.Query()
+	q, err := url.ParseQuery(a.RawQuery)
+	if err != nil {
+		return false
+	}
+	want, err := url.ParseQuery(b.RawQuery)
+	if err != nil {
+		return false
+	}
 	n, err := strconv.Atoi(q.Get("page"))
 	if err != nil || n < 2 || len(q["page"]) != 1 {
 		return false
 	}
 	q.Del("page")
 
-	return q.Encode() == b.Query().Encode()
+	return q.Encode() == want.Encode()
 }
 
 // artifact は、run の、名前が `<prefix>-<attempt>` の artifact をちょうど1つ見つけて work の下へ取り出し、中のファイルの

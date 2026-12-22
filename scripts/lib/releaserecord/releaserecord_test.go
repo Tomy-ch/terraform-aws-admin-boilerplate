@@ -35,9 +35,9 @@ func goodInput() Input {
 			TestDirs:  map[string][]string{"finops": {"usecases/finops"}},
 			Roots:     map[string][]string{"finops": {"env/admin", "env/prd/identity"}},
 			RootTests: map[string]bool{"env/admin": true},
-			CheckJobs: map[string][]WantJob{
-				"terraform-gates": {{Name: "tf-lint"}, {Name: "tf-validate-test"}},
-				"checkov":         {{Name: "checkov"}},
+			CheckJobs: map[string][]string{
+				"terraform-gates": {"tf-lint", "tf-validate-test"},
+				"checkov":         {"checkov"},
 			},
 		},
 		Verify: Run{Workflow: "scheduled-verify.yaml", ID: 1, Attempt: 1, Event: Event, Branch: "production", SHA: sha, Status: "completed"},
@@ -194,7 +194,7 @@ func TestJudge(t *testing.T) {
 		},
 		"宣言の検査の job が2つある": {
 			mutate: func(in *Input) { in.VerifyJobs = append(in.VerifyJobs, in.VerifyJobs[2]) },
-			row:    "checkov 全体: job call-checkov / checkov が 2 件（名前の違うもの 1 件）あります。1 件でなければなりません",
+			row:    "checkov 全体: job call-checkov / checkov が 2 件あります",
 		},
 		"宣言の検査の期待する job を数えられていない": {
 			mutate: func(in *Input) { in.Targets.CheckJobs = nil },
@@ -396,69 +396,41 @@ func Test_jobRow(t *testing.T) {
 	t.Parallel()
 
 	ok := func(name string) Job { return Job{Name: name, Conclusion: "success"} }
-	plain := func(names ...string) []WantJob {
-		out := make([]WantJob, 0, len(names))
-		for _, n := range names {
-			out = append(out, WantJob{Name: n})
-		}
-		return out
-	}
 
 	t.Run("期待する job がそれぞれ1つ在り、すべて success なら満たす", func(t *testing.T) {
 		t.Parallel()
-		row := jobRow("s", plain("a", "b"), []Job{ok("call-s / a"), ok("call-s / b"), ok("call-x / a")})
+		row := jobRow("s", []string{"a", "b (1/2)"}, []Job{ok("call-s / a"), ok("call-s / b (1/2)"), ok("call-x / a")})
 		assert.Equal(t, Row{Check: "s", Unit: "全体", Status: Met}, row)
 	})
 
 	t.Run("接頭辞の違う検査の job を数えない", func(t *testing.T) {
 		t.Parallel()
-		row := jobRow("kics", plain("kics"), []Job{ok("call-kics-extra / kics")})
+		row := jobRow("kics", []string{"kics"}, []Job{ok("call-kics-extra / kics")})
 		assert.Equal(t, "job call-kics / kics がありません", row.Reason)
 	})
 
 	t.Run("同じ検査の job のどれか1つが落ちれば未達", func(t *testing.T) {
 		t.Parallel()
-		row := jobRow("go", plain("a", "b"), []Job{ok("call-go / a"), {Name: "call-go / b", Conclusion: "cancelled"}})
+		row := jobRow("go", []string{"a", "b"}, []Job{ok("call-go / a"), {Name: "call-go / b", Conclusion: "cancelled"}})
 		assert.Equal(t, Row{Check: "go", Unit: "全体", Status: Unmet, Reason: "call-go / b: cancelled"}, row)
 	})
 
 	t.Run("期待の外の job も落ちていれば未達", func(t *testing.T) {
 		t.Parallel()
-		row := jobRow("go", plain("a"), []Job{ok("call-go / a"), {Name: "call-go / z", Conclusion: "failure"}})
+		row := jobRow("go", []string{"a"}, []Job{ok("call-go / a"), {Name: "call-go / z", Conclusion: "failure"}})
 		assert.Equal(t, "call-go / z: failure", row.Reason)
 	})
 
-	t.Run("matrix でない job が2つあれば未達", func(t *testing.T) {
+	t.Run("同じ名前の job が2つあれば未達", func(t *testing.T) {
 		t.Parallel()
-		row := jobRow("go", plain("a"), []Job{ok("call-go / a"), ok("call-go / a")})
-		assert.Equal(t, Unmet, row.Status)
+		row := jobRow("go", []string{"a"}, []Job{ok("call-go / a"), ok("call-go / a")})
+		assert.Equal(t, "job call-go / a が 2 件あります", row.Reason)
 	})
 
-	rego := []WantJob{{Name: "rego (${{ matrix.shard }}/${{ strategy.job-total }})", Matrix: 2}}
-
-	t.Run("名前に式を持つ matrix の job は、式の前の字面で当て、展開の数ちょうどで満たす", func(t *testing.T) {
+	t.Run("matrix の展開の1つが別の名前に替わっていれば未達", func(t *testing.T) {
 		t.Parallel()
-		row := jobRow("g", rego, []Job{ok("call-g / rego (1/2)"), ok("call-g / rego (2/2)")})
-		assert.Equal(t, Met, row.Status)
-	})
-
-	matrixBad := map[string][]Job{
-		"展開の一部が欠けている":      {ok("call-g / rego (1/2)")},
-		"同じ展開が2つで、別の展開が無い": {ok("call-g / rego (1/2)"), ok("call-g / rego (1/2)")},
-		"展開が多い":            {ok("call-g / rego (1/2)"), ok("call-g / rego (2/2)"), ok("call-g / rego (3/2)")},
-		"展開が無い":            nil,
-	}
-	for name, jobs := range matrixBad {
-		t.Run("matrix の"+name+"なら未達", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, Unmet, jobRow("g", rego, jobs).Status)
-		})
-	}
-
-	t.Run("名前を持たない matrix の job は `<id> (` で当てる", func(t *testing.T) {
-		t.Parallel()
-		row := jobRow("g", []WantJob{{Name: "m", Matrix: 2}}, []Job{ok("call-g / m (a)"), ok("call-g / m (b)")})
-		assert.Equal(t, Met, row.Status)
+		row := jobRow("g", []string{"rego (1/2)", "rego (2/2)"}, []Job{ok("call-g / rego (1/2)"), ok("call-g / rego (3/2)")})
+		assert.Equal(t, "job call-g / rego (2/2) がありません", row.Reason)
 	})
 }
 

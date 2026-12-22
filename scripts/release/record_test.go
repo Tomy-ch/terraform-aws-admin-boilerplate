@@ -417,6 +417,8 @@ func Test_recorder_dispatch(t *testing.T) {
 		"run の URL が無い":      "✓ Created workflow_dispatch event\n",
 		"run の URL が2つある":    "https://github.com/o/r/actions/runs/1 https://github.com/o/r/actions/runs/2",
 		"別のリポジトリの run の URL": "https://github.com/fork/r/actions/runs/11",
+		"run の URL の後ろに字がある": "https://github.com/o/r/actions/runs/11x",
+		"run の URL の前に字がある":  "xhttps://github.com/o/r/actions/runs/11",
 	} {
 		t.Run(name+"なら errRunNotFound", func(t *testing.T) {
 			t.Parallel()
@@ -851,6 +853,16 @@ func Test_lock(t *testing.T) {
 		unlock2()
 	})
 
+	t.Run("親がリンクなら、リンクの先に版のディレクトリを作らずに errArtifact", func(t *testing.T) {
+		t.Parallel()
+		target := t.TempDir()
+		parent := filepath.Join(t.TempDir(), "release")
+		require.NoError(t, os.Symlink(target, parent))
+		_, err := lock(filepath.Join(parent, "v1.0.0"))
+		require.ErrorIs(t, err, errArtifact)
+		assert.NoDirExists(t, filepath.Join(target, "v1.0.0"))
+	})
+
 	t.Run("版のディレクトリがリンクなら errArtifact で、ロックを作らない", func(t *testing.T) {
 		t.Parallel()
 		dir := filepath.Join(t.TempDir(), "v1.0.0")
@@ -874,6 +886,7 @@ func Test_samePage(t *testing.T) {
 		"https://x/a?b=2&page=2":        false,
 		"https://y/a?b=1&page=2":        false,
 		"https://x/other?b=1&page=2":    false,
+		"https://x/a?b=1&page=2&z=%ZZ":  false,
 	}
 	for u, want := range cases {
 		t.Run(u+" を見る", func(t *testing.T) {

@@ -50,7 +50,7 @@ func TestReadTargets(t *testing.T) {
 			TestDirs:  map[string][]string{"finops": {"usecases/finops", "usecases/finops/reference"}},
 			Roots:     map[string][]string{"finops": {"env/admin", "env/prd/identity"}},
 			RootTests: map[string]bool{"env/admin": true, "env/prd/identity": false},
-			CheckJobs: map[string][]WantJob{"checkov": {{Name: "checkov"}, {Name: "named"}}},
+			CheckJobs: map[string][]string{"checkov": {"checkov", "named"}},
 		}, got)
 	})
 
@@ -152,16 +152,16 @@ func Test_checkJobs(t *testing.T) {
 		t.Parallel()
 		got, err := checkJobs(treeFS(), []string{"checkov"})
 		require.NoError(t, err)
-		assert.Equal(t, map[string][]WantJob{"checkov": {{Name: "checkov"}, {Name: "named"}}}, got)
+		assert.Equal(t, map[string][]string{"checkov": {"checkov", "named"}}, got)
 	})
 
-	t.Run("matrix の job は展開の数を持つ", func(t *testing.T) {
+	t.Run("matrix の job は展開した名前を返す", func(t *testing.T) {
 		t.Parallel()
 		fsys := treeFS()
-		fsys[".github/workflows/checkov.yaml"] = file("jobs:\n  r:\n    name: r (${{ matrix.a }})\n    strategy:\n      matrix:\n        a: [1, 2]\n        b: [x, y, z]\n")
+		fsys[".github/workflows/checkov.yaml"] = file("jobs:\n  r:\n    name: r (${{ matrix.shard }}/${{ strategy.job-total }})\n    strategy:\n      fail-fast: false\n      matrix:\n        shard: [1, 2]\n")
 		got, err := checkJobs(fsys, []string{"checkov"})
 		require.NoError(t, err)
-		assert.Equal(t, map[string][]WantJob{"checkov": {{Name: "r (${{ matrix.a }})", Matrix: 6}}}, got)
+		assert.Equal(t, map[string][]string{"checkov": {"r (1/2)", "r (2/2)"}}, got)
 	})
 
 	t.Run("検査を呼ぶ job が無ければ ErrTargets", func(t *testing.T) {
@@ -187,37 +187,62 @@ func Test_checkJobs(t *testing.T) {
 	})
 }
 
-func Test_matrixSize(t *testing.T) {
+func Test_jobNames(t *testing.T) {
 	t.Parallel()
 
-	node := func(t *testing.T, src string) yaml.Node {
+	node := func(t *testing.T, src string) *yaml.Node {
 		t.Helper()
 		var doc yaml.Node
 		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
-		return *doc.Content[0]
+		return doc.Content[0]
 	}
 
-	t.Run("キーごとの列の長さの積を返す", func(t *testing.T) {
+	t.Run("matrix が無ければ名前か id を1つ返す", func(t *testing.T) {
 		t.Parallel()
-		got, err := matrixSize("w", "j", node(t, "a: [1, 2]\nb: [x, y, z]\n"))
+		got, err := jobNames("w", "j", "", nil)
 		require.NoError(t, err)
-		assert.Equal(t, 6, got)
+		assert.Equal(t, []string{"j"}, got)
+		got, err = jobNames("w", "j", "named", nil)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"named"}, got)
 	})
 
-	bad := map[string]string{
-		"include を持つ": "a: [1]\ninclude:\n  - a: 2\n",
-		"exclude を持つ": "a: [1, 2]\nexclude:\n  - a: 2\n",
-		"式の matrix":   "${{ fromJSON(x) }}\n",
-		"列が式":         "a: ${{ fromJSON(x) }}\n",
-		"列の値が式":       "a: [1, '${{ x }}']\n",
-		"空の列":         "a: []\n",
-		"列の値が map":    "a: [{k: v}]\n",
+	t.Run("名前の式を展開ごとの値と job の数で置き換える", func(t *testing.T) {
+		t.Parallel()
+		got, err := jobNames("w", "j", "r (${{ matrix.shard }}/${{strategy.job-total}})", node(t, "shard: [1, 2]\n"))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"r (1/2)", "r (2/2)"}, got)
+	})
+
+	t.Run("名前が無ければ、キーの順の値を括弧に並べる", func(t *testing.T) {
+		t.Parallel()
+		got, err := jobNames("w", "j", "", node(t, "a: [1, 2]\nb: [x]\n"))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"j (1, x)", "j (2, x)"}, got)
+	})
+
+	bad := map[string]struct{ name, matrix string }{
+		"include を持つ": {"", "a: [1]\ninclude:\n  - a: 2\n"},
+		"exclude を持つ": {"", "a: [1, 2]\nexclude:\n  - a: 2\n"},
+		"式の matrix":   {"", "${{ fromJSON(x) }}\n"},
+		"列が式":         {"", "a: ${{ fromJSON(x) }}\n"},
+		"列の値が式":       {"", "a: [1, '${{ x }}']\n"},
+		"空の列":         {"", "a: []\n"},
+		"名前が matrix に無いキーを指す": {"r (${{ matrix.b }})", "a: [1]\n"},
+		"名前に置き換えられない式がある":     {"r (${{ github.ref }})", "a: [1]\n"},
+		"展開すると名前が重なる":         {"r", "a: [1, 2]\n"},
 	}
-	for name, src := range bad {
+	for name, c := range bad {
 		t.Run(name+"なら ErrTargets", func(t *testing.T) {
 			t.Parallel()
-			_, err := matrixSize("w", "j", node(t, src))
+			_, err := jobNames("w", "j", c.name, node(t, c.matrix))
 			require.ErrorIs(t, err, ErrTargets)
 		})
 	}
+
+	t.Run("matrix が無いのに名前に式があれば ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		_, err := jobNames("w", "j", "r (${{ matrix.a }})", nil)
+		require.ErrorIs(t, err, ErrTargets)
+	})
 }
