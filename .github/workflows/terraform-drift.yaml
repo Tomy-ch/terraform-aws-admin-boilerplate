@@ -455,7 +455,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment admin-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -806,7 +806,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment admin-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -1252,7 +1252,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment security-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -1625,7 +1625,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment security-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -2071,7 +2071,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment log-archive-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -2426,7 +2426,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment log-archive-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -2872,7 +2872,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment dev-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -3223,7 +3223,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment dev-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -3669,7 +3669,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment stg-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -4020,7 +4020,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment stg-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -4466,7 +4466,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment prd-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
@@ -4817,7 +4817,7 @@ jobs:
           default=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote --symref "https://github.com/$REPO.git" HEAD \
             | awk '$1 == "ref:" && $3 == "HEAD" { n++; ref = $2 } END { if (n != 1) exit 1; print ref }') \
             || { echo "❌ git ls-remote でデフォルトブランチを1つに決められません"; exit 1; }
-          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（$default）ではないので drift を検出しません"; exit 1; }
+          test "$REF" = "$default" || { echo "❌ $REF はデフォルトブランチ（${default}）ではないので drift を検出しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment prd-plan の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout the deploy branch head
