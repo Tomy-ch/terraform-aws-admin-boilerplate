@@ -80,8 +80,8 @@ override define TF_POLICY_EVAL
 	@$(call RUN_SCRIPT,tf-policy,conftest -run "$(TF_POLICY_INPUT)/run" -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) \
 		-layer $(POLICY_LAYER_DECL) -schema "$(TF_POLICY_INPUT)/provider-schema.json" -work "$(TF_POLICY_INPUT)/apply" \
 		-result "$(TF_POLICY_INPUT)/result.json" -env-result "$(TF_POLICY_INPUT)/result-env.json")
-	@$(call RUN_SCRIPT,tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target reference $(TF_POLICY_INPUT)/result.json)
-	@$(call RUN_SCRIPT,tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target env $(TF_POLICY_INPUT)/result-env.json)
+	@$(call RUN_SCRIPT,tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target reference $(call TF_UNITS_FLAG,tf-policy-reference) $(TF_POLICY_INPUT)/result.json)
+	@$(call RUN_SCRIPT,tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target env $(call TF_UNITS_FLAG,tf-policy-env) $(TF_POLICY_INPUT)/result-env.json)
 endef
 
 .PHONY: tf-policy-plan

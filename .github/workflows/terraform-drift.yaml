@@ -287,6 +287,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -497,6 +499,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -1101,6 +1105,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -1290,6 +1296,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -1916,6 +1924,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -2105,6 +2115,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -2713,6 +2725,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -2902,6 +2916,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -3506,6 +3522,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -3695,6 +3713,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -4299,6 +4319,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -4488,6 +4510,8 @@ jobs:
       result: ${{ steps.drift.outputs.result }}
       count: ${{ steps.drift.outputs.count }}
       digest: ${{ steps.drift.outputs.digest }}
+      planned-sha: ${{ steps.drift.outputs.planned-sha }}
+      planned-tree: ${{ steps.drift.outputs.planned-tree }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -4979,6 +5003,22 @@ jobs:
           state: ${{ steps.report.outputs.state }}
           body-file: ${{ steps.report.outputs.body }}
           close-comment: デプロイブランチの木の plan に drift が無くなったので閉じます。
+
+      # drift の job が plan した commit と木と判定の記録（scripts/lib/driftrecord）。drift の job は資格情報を取った後に
+      # action を呼べないので、資格情報を持たないこの job が needs の outputs から組んで上げる。
+      - name: Write the drift records
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
+        run: make ci-report-drift-records RUNNER_MODE=host
+
+      - name: Upload the drift records
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: drift-records-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/drift-records/
+          if-no-files-found: warn
 
   # 理由は README.md の「通知の起動条件」。
   notify-drift:
