@@ -255,6 +255,38 @@ run "state_bucket_writers" {
   }
 }
 
+# 払い出しの3つの Bucket の暗号化と保持日数（state-backend/ADR-0002 決定3・6）。2本の鍵を別の ARN にして、取り違えを落とす。
+# 版の保持は modules/s3 と internal/plan-output が固定の値で持ち、それぞれのテストが見る。
+run "bucket_settings" {
+  command = plan
+
+  override_resource {
+    target          = aws_kms_key.state
+    override_during = plan
+    values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1111aaaa-12ab-34cd-56ef-1234567890ab" }
+  }
+
+  override_resource {
+    target          = aws_kms_key.output
+    override_during = plan
+    values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/2222bbbb-12ab-34cd-56ef-1234567890ab" }
+  }
+
+  assert {
+    condition = (
+      module.s3.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/1111aaaa-12ab-34cd-56ef-1234567890ab" &&
+      module.plan_output.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/2222bbbb-12ab-34cd-56ef-1234567890ab" &&
+      module.apply_output.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/2222bbbb-12ab-34cd-56ef-1234567890ab"
+    )
+    error_message = "state Bucket が state の鍵で、出力の2つの Bucket が出力の鍵で暗号化されていません。"
+  }
+
+  assert {
+    condition     = module.s3.noncurrent_version_retention_days == 90 && module.plan_output.retention_days == { current = 30, noncurrent = 30 } && module.apply_output.retention_days == { current = 30, noncurrent = 30 }
+    error_message = "state の古い版の保持日数か、出力の保持日数が、入力の値になっていません。"
+  }
+}
+
 # 63文字ちょうどは、Bucket を作る module の名前の定義を通っても plan が通る。64文字で落とすのは modules/s3 と internal/plan-output の
 # precondition で、expect_failures は子 module の resource を指せないので、それぞれの module の name_too_long が持つ。
 run "name_at_limit_dev" {

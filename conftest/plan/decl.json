@@ -861,14 +861,14 @@
       "anomaly_subscription": "aws_ce_anomaly_subscription"
     },
     "env_mock_roots": {
-      "env-security": { "dir": "env/security", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads"] },
-      "env-log-archive": { "dir": "env/log-archive", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads"] },
-      "env-admin-identity": { "dir": "env/admin/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads"] },
-      "env-security-identity": { "dir": "env/security/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads"] },
-      "env-log-archive-identity": { "dir": "env/log-archive/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads"] },
-      "env-dev-identity": { "dir": "env/dev/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads"] },
-      "env-stg-identity": { "dir": "env/stg/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads"] },
-      "env-prd-identity": { "dir": "env/prd/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads"] }
+      "env-security": { "dir": "env/security", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads", "plan.env_state_backend_bucket"] },
+      "env-log-archive": { "dir": "env/log-archive", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads", "plan.env_state_backend_bucket"] },
+      "env-admin-identity": { "dir": "env/admin/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads", "plan.env_state_backend_bucket"] },
+      "env-security-identity": { "dir": "env/security/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads", "plan.env_state_backend_bucket"] },
+      "env-log-archive-identity": { "dir": "env/log-archive/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads", "plan.env_state_backend_bucket"] },
+      "env-dev-identity": { "dir": "env/dev/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads", "plan.env_state_backend_bucket"] },
+      "env-stg-identity": { "dir": "env/stg/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads", "plan.env_state_backend_bucket"] },
+      "env-prd-identity": { "dir": "env/prd/identity", "namespaces": ["plan.env_guardduty_wiring", "plan.env_deployment_identity_wildcard_allows", "plan.env_ops_ledger", "plan.env_deployment_identity_plan_reads", "plan.env_state_backend_bucket"] }
     },
     "deployment_identity_plan_reads": {
       "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"],
@@ -945,7 +945,7 @@
           {"address": "aws_iam_policy.boundary[\"security-tooling\"]", "sid": "WriteTrailLogs", "actions": ["logs:CreateLogStream", "logs:PutLogEvents"], "resources": ["arn:{partition}:logs:{region}:{account_id}:log-group:{project}-{env}-sec-cloudtrail-logs:log-stream:{account_id}_CloudTrail_*", "arn:{partition}:logs:{region}:{account_id}:log-group:{project}-{env}-sec-cloudtrail-logs:log-stream:{org_id}_*_CloudTrail_*"], "condition": null}
         ],
         "R5": [
-          {"address": "aws_iam_policy.boundary[\"ops-notification\"]", "sid": "ReadAlarms", "actions": ["cloudwatch:DescribeAlarmHistory", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "resources": ["arn:{partition}:cloudwatch:us-east-1:{account_id}:alarm:*", "arn:{partition}:cloudwatch:{region}:{account_id}:alarm:*"], "condition": null}
+          {"address": "aws_iam_policy.boundary[\"ops-notification\"]", "sid": "ReadAlarms", "actions": ["cloudwatch:DescribeAlarmHistory", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "resources": ["arn:{partition}:cloudwatch:{region}:{account_id}:alarm:*"], "condition": null}
         ],
         "G1": [
           {"address": "aws_iam_policy.governance_5[0]", "sid": "ReadCreatedOrganizationalUnits", "actions": ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"], "resources": ["arn:{partition}:organizations::{account_id}:ou/{org_id}/ou-{org_root_suffix}-*"], "condition": null}
@@ -975,7 +975,7 @@
           {"address": "aws_iam_policy.workload_read_2", "sid": "ReadWorkloadLogDeliveryIds", "actions": ["logs:GetDelivery", "logs:ListTagsForResource"], "resources": ["arn:{partition}:logs:{region}:{account_id}:delivery:*"], "condition": null}
         ],
         "SC1": [
-          {"address": "aws_iam_policy.workload_3", "sid": "DeleteWorkloadGroupSchedules", "actions": ["scheduler:DeleteSchedule"], "resources": ["arn:{partition}:scheduler:{region}:{account_id}:schedule/{project}-{env}-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:{account_id}:schedule/{project}-{env}-ops-us-east-1/*"], "condition": null}
+          {"address": "aws_iam_policy.workload_3", "sid": "DeleteWorkloadGroupSchedules", "actions": ["scheduler:DeleteSchedule"], "resources": ["arn:{partition}:scheduler:{region}:{account_id}:schedule/{project}-{env}-ops-heartbeat/*"], "condition": null}
         ],
         "S1": [
           {"address": "aws_iam_policy.governance_read[0]", "sid": "ReadMemberRoleStackSets", "actions": ["cloudformation:DescribeStackInstance", "cloudformation:DescribeStackSet", "cloudformation:DescribeStackSetOperation", "cloudformation:ListStackInstances", "cloudformation:ListStackSetOperationResults"], "resources": ["arn:{partition}:cloudformation:{region}:{account_id}:stackset/{project}-bootstrap-read:*", "arn:{partition}:cloudformation:{region}:{account_id}:stackset/{project}-break-glass:*"], "condition": null},

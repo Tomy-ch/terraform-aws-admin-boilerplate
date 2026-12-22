@@ -57,29 +57,31 @@
 
 型は String とする。CI の plan と apply の role は、この parameter を `ssm:GetParameter` で読む（`deployment-identity`）。env の root は値を account-baseline の `security_contact` へ渡し、variable は `sensitive` なので plan の表示には出ないが、Terraform の state には平文で残る。state の保護は state の Bucket と鍵が持つ（[`usecases/state-backend/README.md`](../../usecases/state-backend/README.md)）。
 
-### 3.3 VPC Block Public Access の作成が taint されたときに、state を取り込み直す <!-- v1.0.0 で削除: #141 -->
+### 3.3 VPC Block Public Access の作成が taint されたときに、state を取り込み直す
 
-初めて VPC Block Public Access を設定するアカウントとリージョンでは、AWS 側の設定は進むのに、provider の待ちが作成を失敗にして taint することがある。apply の診断の行は `kind=bpa-default-state` で、その後の `回復:` の行が、この節の入口と region を名指す。原因と回復の要否の判断は [`usecases/account-baseline/README.md`](../../usecases/account-baseline/README.md) の故障モードの表が持つ。 <!-- v1.0.0 で削除: #141 -->
+初めて VPC Block Public Access を設定するアカウントとリージョンでは、AWS 側の設定は進むのに、provider の待ちが作成を失敗にして taint することがある。apply の診断の行は `kind=bpa-default-state` で、その後の `回復:` の行が、この節の workflow と region を名指す。原因と回復の要否の判断は [`usecases/account-baseline/README.md`](../../usecases/account-baseline/README.md) の故障モードの表が持つ。
 
-メンバーのアカウントでは、使うリージョンの外への要求を SCP（`deny-enable-region`）が拒む。break-glass の role はその例外なので（organization-baseline/ADR-0101 決定9 の但し書き）、使うリージョンの外のリージョンもこの入口で取り込み直せる。 <!-- v1.0.0 で削除: #141 -->
+取り込み直しは、その env の state の取り込み直しの workflow（`terraform-reimport.yaml`・`terraform-reimport-<env>.yaml`）が、apply の role で行う（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13）。CI の apply の role は、使うリージョンの外への要求の拒否（`deny-enable-region`）の例外なので、使うリージョンの外のリージョンも取り込み直せる。job の形は [`.github/workflows/README.md`](../../.github/workflows/README.md) の「state の取り込み直しの job」が持つ。
 
-1. CI の apply を走らせ直さない。taint された resource の replace は、削除の側で provider の既定のリージョンの設定を外す。replace は `PLAN-STATE-*` が止める <!-- v1.0.0 で削除: #141 -->
-2. その env の CI の apply が走っていないことを確かめ、デプロイブランチか線に含まれる commit を checkout してから、`回復:` の行が名指す入口を、そのアカウントの break-glass の role の profile（[`organization-baseline.md`](organization-baseline.md) の 3.14）で実行する <!-- v1.0.0 で削除: #141 -->
+1. CI の apply を走らせ直さない。taint された resource の replace は、削除の側で provider の既定のリージョンの設定を外す。replace は `PLAN-STATE-*` が止める
+2. その env の CI の apply の run が走っていないことと、待っていないことを確かめ、取り込み直しの workflow を、その env のデプロイブランチから起動する。対象の region は入力に取らず、state の taint から求める
 
    ```sh
-   make local-bpa-reimport-<env> REGIONS=<region>,<region>
+   gh workflow run terraform-reimport-<env>.yaml --ref <デプロイブランチ>   # admin は terraform-reimport.yaml --ref admin
    ```
 
-   - 呼び出し元と作業ツリーと HEAD を、手元の apply の入口（`make local-plan-<env>-*`）と同じく確かめてから init する
-   - 名指した region のそれぞれで、AWS 側の設定が宣言の mode（`block-bidirectional`）で `update-complete` であることを読み取りで確かめる。1つでも違えば state に触らずに止まる。反映を待ってからやり直す
-   - region のそれぞれで、resource が state に在れば外し、`<region>@<region>` で import する。region を付けない import は provider の既定のリージョンを state に書く
-   - 取り込んだ state の id と region がその region で、mode が宣言のとおりであることを確かめる
-3. CI の apply を走らせ直す前に、workload root の plan で、取り込み直した resource の replace が消え、残りの変更が、止まった apply が作るはずだった resource の作成だけであることを確かめる。admin・security・log-archive は `make local-plan-<env>-workload` で、手元の plan の入口を持たない dev・stg・prd は drift の run（`gh workflow run terraform-drift.yaml`）の `drift-<env>-workload` の job summary で見る <!-- v1.0.0 で削除: #141 -->
-   - drift の run では、job の成否ではなく job summary の中身で読む。変わる resource の一覧は、plan の変更の行と、state と読み直した実態の差の行を、分けずに並べる。plan の側の件数は plan の要約の行が持つ。一覧に VPC Block Public Access の replace の行が無く、plan の要約が `No changes.` か作成だけであればよい <!-- v1.0.0 で削除: #141 -->
-   - 初めての apply の直後は、作成したときの state と読み直した実態の差（属性の名前が付いた `update` の行。`tags` や `recording_group` など）で判定が drift になり、job が赤になることがある。同じ resource に plan の変更の行が無ければ、この差は宣言との差ではなく、手順4 の apply が state を書き直すと消える <!-- v1.0.0 で削除: #141 -->
-4. CI の apply を、手順3で確かめた木と同じ commit で走らせ直す。失敗した apply の run を走らせ直すか、その commit を昇格する。別の commit を昇格するなら、その昇格の Pull Request の plan で手順3を確かめ直す。成功した後に drift の run を起こし、その env の `drift-<env>-workload` の job が成功で、判定が clean（0 件）であることを確かめる <!-- v1.0.0 で削除: #141 -->
+   - taint された region のそれぞれで、AWS 側の設定が宣言の mode（`block-bidirectional`）で `update-complete` であることを読み取りで確かめる。1つでも違えば state に触らずに落ちる。反映を待ってから起動し直す
+   - region のそれぞれで、resource を state から外し、`<region>@<region>` で import する
+   - 取り込んだ state の id と region がその region で、mode が宣言のとおりで、taint が外れたことを確かめる
+   - taint が無ければ、何も変えずに成功する
+3. CI の apply を走らせ直す前に、workload root の plan で、取り込み直した resource の replace が消え、残りの変更が、止まった apply が作るはずだった resource の作成だけであることを確かめる。drift の run（`gh workflow run terraform-drift.yaml`）の `drift-<env>-workload` の job summary で見る。続けてよいのは、手順2 のすべての run（途中で落ちた run を含む）のログが `<region>: taint されています` と名指した region の、どの VPC Block Public Access にも作成（`create`）と置換の行が無く、ほかの変更が、止まった apply が作るはずだった resource の作成だけのときに限る。名指した region の作成か置換が残っていれば、apply を走らせ直さずに止める（下の「途中で落ちたとき」）
+   - drift の run では、job の成否ではなく job summary の中身で読む。変わる resource の一覧は、plan の変更の行と、state と読み直した実態の差の行を、分けずに並べる。plan の側の件数は plan の要約の行が持つ
+   - 初めての apply の直後は、作成したときの state と読み直した実態の差（属性の名前が付いた `update` の行。`tags` や `recording_group` など）で判定が drift になり、job が赤になることがある。同じ resource に plan の変更の行が無ければ、この差は宣言との差ではなく、手順4 の apply が state を書き直すと消える
+4. CI の apply を、手順3で確かめた木と同じ commit で走らせ直す。失敗した apply の run を走らせ直すか、その commit を昇格する。別の commit を昇格するなら、その昇格の Pull Request の plan で手順3を確かめ直す。成功した後に drift の run を起こし、その env の `drift-<env>-workload` の job が成功で、判定が clean（0 件）であることを確かめる
 
-途中で落ちても、2 をやり直せばよい。state から外したが import できていない region は、import だけをする。 <!-- v1.0.0 で削除: #141 -->
+途中で落ちたとき: 外す前に落ちたなら、手順2 を起動し直せばよい。state から外したが import できていない region は、taint の印が state に残らないので、次の起動の対象にならず、手順3 の plan に作成として現れる。taint が残った region は置換として現れる。どちらも apply を走らせ直さずに止めて、Pull Request か issue に記録して相談する。止まった lock は、35分を過ぎてから `Terraform Unlock` が外せる。取り込み直しの workflow と下の手元の入口を、同じ env で同時に使わない —— 互いの state の書き換えを排他しない。
+
+v1.0.0 まで、所有者は手元の入口（`make local-bpa-reimport-<env> REGIONS=<region>,<region>`）を、break-glass の role の profile（[`organization-baseline.md`](organization-baseline.md) の 3.14）で使ってもよい。入口は region を入力に取り、手順2 と同じ確かめと取り込みを行う。手元の plan の入口（`make local-plan-<env>-workload`）を持つ admin・security・log-archive は、手順3 をそれで見てもよい。 <!-- v1.0.0 で削除: #141 -->
 
 ### 3.6 既定の VPC を一度だけ消す
 

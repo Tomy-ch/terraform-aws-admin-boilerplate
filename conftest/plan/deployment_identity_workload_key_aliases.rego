@@ -96,17 +96,14 @@ usecase_aliases(env) := ["ecr"] if env in {"dev", "stg", "prd"}
 
 usecase_aliases(env) := [] if not env in {"log-archive", "security", "dev", "stg", "prd"}
 
-expected_alias_arns(w) := regional | east if {
+expected_alias_arns(w) := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s", [partition, region, account, np, n]) | some n in array.concat(["ops-notification"], usecase_aliases(env))} if {
 	[project, env] := name_parts(w)
 	[partition, region, account] := place(w)
 	np := sprintf("%s-%s", [project, env])
-	regional := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s", [partition, region, account, np, n]) | some n in array.concat(["ops-notification"], usecase_aliases(env))}
-	east := {sprintf("arn:aws:kms:us-east-1:%s:alias/%s-ops-notification-us-east-1", [account, np]) | partition == "aws"}
 }
 
-expected_key_arns(w) := {sprintf("arn:%s:kms:%s:%s:key/*", [partition, r, account]) | some r in regions} if {
+expected_key_arns(w) := {sprintf("arn:%s:kms:%s:%s:key/*", [partition, region, account])} if {
 	[partition, region, account] := place(w)
-	regions := {region} | {"us-east-1" | partition == "aws"}
 }
 
 actions(s) := {lower(a) | some a in lib.as_array(object.get(s, "Action", []))}

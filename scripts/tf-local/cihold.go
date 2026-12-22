@@ -159,7 +159,7 @@ func ciUnlockStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	line, err := lockStale(etag, meta, body, d.now())
+	line, err := lockStale(l.root, etag, meta, body, d.now())
 	if err != nil {
 		return "", err
 	}
@@ -375,5 +375,5 @@ func ciHoldVerify(d deps, s ciState) (string, error) {
 		return "", err
 	}
 
-	return lockHeld(etag, meta, body, d.now())
+	return lockHeld(l.root, etag, meta, body, d.now())
 }
