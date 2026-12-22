@@ -18,11 +18,6 @@ output "kms_alias_name" {
   value       = module.archive_key.alias_name
 }
 
-output "access_log_group_arn" {
-  description = "Bucket の S3 サーバーアクセスログを受ける Log Group の ARN。"
-  value       = module.access_log.log_group_arn
-}
-
 output "config_bucket_name" {
   description = "Config の配信を受ける Bucket の名前（<project>-<env>-audit-cfg-<account_id>-<region>-an）。Config の delivery channel の s3_bucket_name に渡す。writers.config_source_accounts が空のときは null。Bucket Policy と複製のルールの後に決まる。"
   value       = one(module.config_landing[*].bucket_name)
