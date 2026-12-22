@@ -521,17 +521,17 @@ Open the PR first via `$submit-pr`, so CI starts while you verify locally.
 
 ### PR の Development へ issue を紐付ける
 
-**PR を作ったら、その場で対応する issue が PR の Development 欄に載っていることを確かめる。** 本文の
-`closes #<n>` は `$submit-pr` がブランチ名 `feature/<n>-<slug>` から足すが、GitHub がそれを紐付けとして
-扱うのは base がデフォルトブランチのときだけである。Step 2 のとおりデフォルトブランチは1つ前の
-リリース線に留まりうるので、キーワードが在っても欄は空のことがある。
+**判定・キーワード・照合の手順は `$submit-pr` が持つ**（その Step 4 *起点の issue と閉じるキーワード* と
+Step 7 *起点の issue の紐付けを照らす*）。`$submit-pr` には次の情報を渡す。
 
-```bash
-gh pr view <pr> --json closingIssuesReferences -q '[.closingIssuesReferences[].number]'
-```
+- 起点の issue の番号
+- Step 5 で計画の完成の定義と diff を照らした判定（完了 / 一部 / 保留）と、その根拠
 
-結果に `<n>` が無ければ、PR の Development 欄から issue を手で紐付ける必要がある。それを run record へ
-書き、merge の確認（下の *Merge*）でユーザーへ依頼する。紐付けを確かめないまま merge へ進まない。
+`$submit-pr` の報告の `起点の issue:` の行を、そのまま run record へ書く。判定が保留、照合が不一致・未確認、
+または手の作業（Development の欄での紐付け、merge 後の手動 close）が残る場合は、
+**merge の確認（下の *Merge*）の前に取り直す**。
+保留の理由が解消したかを確かめ、人が紐付けたかを `closingIssuesReferences` で読み直す。残った項目は
+merge の確認時にユーザーへ示す。紐付けの状態を確かめてから merge へ進む。
 
 ### merge のゲート —— 何が「動いた」の証拠か
 
@@ -574,12 +574,21 @@ what runtime verification found, and ask the user to merge. Verify the PR is mer
 
 ## Step 9 — Close out
 
-Close the issue **manually** — auto-closing keywords do not fire when the PR targets a release branch
-rather than the default branch:
+merge の後に issue の状態を読む。閉じるキーワードが効くのは、判定が完了で、PR の base が既定のブランチ
+だったときだけである（`$submit-pr` Step 4）。
 
 ```bash
-gh issue comment <n> --body-file <handover> && gh issue close <n>
+gh issue view <n> --json state -q .state
 ```
+
+- `CLOSED` —— 引き継ぎのコメントだけを書く。
+- `OPEN` で判定が完了 —— 引き継ぎのコメントを書き、手で閉じる。
+
+  ```bash
+  gh issue comment <n> --body-file <handover> && gh issue close <n>
+  ```
+
+- `OPEN` で判定が一部・保留 —— issue は開いたままにし、残る項目と、何がそろえば閉じるかを引き継ぎのコメントに書く。
 
 The handover comment covers what was decided, what surprised you relative to the plan, and what was
 deliberately left undone.
@@ -602,7 +611,7 @@ answers as a payload so the sub-skill skips its own gate.
 | Sub-skill | Pass through | Suppresses |
 | --- | --- | --- |
 | `$commit` | The grouping you already presented | Its grouping-approval question |
-| `$submit-pr` | That a review already ran; the push decision | Its Phase 0 review prompt and push confirmation |
+| `$submit-pr` | レビュー実施済みであること、push の判断、起点の issue の番号、完成の定義に照らした判定とその根拠 | Its Phase 0 review prompt and push confirmation |
 | `$impl-review` | Scope and cross-family reviewer model | Its Step 0 |
 | `$test-review` | Scope and cross-family reviewer model | Its scope and model questions |
 | `$settle-comments` (Step 4) | Scope **and apply mode** | Its scope and apply-mode questions |
@@ -628,7 +637,7 @@ decision points this skill exists to create.
 - At a seam, write the record and recommend compacting — asking at the PR seam, announcing at the
   Step 5 one, and announcing at both when the user has delegated and left.
 - Pass every sub-skill its settled answers, apply mode included.
-- PR を作ったら、issue が PR の Development 欄に載っていることを `closingIssuesReferences` で確かめる。
+- PR を作ったら、`$submit-pr` の `closingIssuesReferences` の照合結果を run record へ書き、残りを merge の前に取り直す。
 - Say explicitly which gates ran and which did not.
 - Read gate output and check its coverage.
 - Verify a finding at runtime before filing an issue for it.
@@ -669,5 +678,6 @@ decision points this skill exists to create.
       answers passed through. Auto-application confined to machine-checkable fixes.
 - [ ] Decision points presented together.
 - [ ] PR opened, then applicable gate results, coverage and omissions reported — before merging.
-- [ ] Issue closed manually with a handover comment; unrelated findings routed per issue mode, each
-      verified before filing; remaining judgment calls recorded in a PR comment.
+- [ ] 起点の issue の判定と `closingIssuesReferences` の照合を run record に書き、保留と手の作業を merge の前に取り直した。
+- [ ] merge の後に issue の状態を読み、引き継ぎのコメントを書いた。完了と判定した issue が開いていたときだけ手で閉じた。
+      スコープ外の所見は検証してから issue mode のとおりに扱い、残る判断を PR のコメントに書いた。

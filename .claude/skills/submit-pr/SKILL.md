@@ -217,6 +217,8 @@ The pre-push impl-review decision was already made at **Step 1** (Phase 0) — d
 Display the resolved title, base branch, push command, and full body.
 
 起点の issue があれば、次も並べる（Step 4 の *起点の issue と閉じるキーワード*）。承認はこれを含めたものとして得る。
+update path で本文を変えないときは、既存の本文にあるキーワードを読んで示す —— 本文は作り直さないが、
+判定と食い違うキーワードが残っていれば、それも merge で効く。
 
 ```text
 起点の issue: <issue の URL>（判定: 完了 / 一部 / 保留。根拠: <満たした項目・残る項目>）
@@ -346,7 +348,7 @@ For the update path:
 ```text
 PR を更新しました: <url>
 追加コミット数: N
-起点の issue: <URL>（照合: 一致 / 不一致 / 未確認。残る手の作業）
+起点の issue: <URL>（判定。closingIssuesReferences の照合: 一致 / 不一致 / 未確認。残る手の作業）
 CI: <gh pr checks の最終結果。落ちたものがあればその名前>
 ```
 
