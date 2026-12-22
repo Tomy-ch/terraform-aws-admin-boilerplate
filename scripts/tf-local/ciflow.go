@@ -42,6 +42,8 @@ import (
 //	ci-bootstrap-close は道具を起動せず、identity root の plan を、管理アカウントの identity root の removed block と
 //	メンバーの identity root の import block に照らす（lib/bootstrapclose。ADR-0604 決定6）。identity root の plan の入口と
 //	apply の入口で要る段で、要るかは ci-prepare が state に残す（closeRequired）。
+//	ci-bootstrap-close-vpc は aws だけを起動し、メンバーの identity root の plan の入口で、その env を手放す removed block が
+//	在るとき、集合のすべてのリージョンの既定の VPC を読む（closevpc.go。ADR-0604 決定6）。
 //	ci-upload は aws だけを起動し、全文を出力の Bucket に置く。
 //	ci-finish は道具を起動せず、job summary と GITHUB_OUTPUT を書いて、state の判定で終わる。
 //
@@ -80,6 +82,7 @@ const (
 	stageUpload      = "upload"
 	stagePermissions = "permissions"
 	stageClose       = "bootstrap-close"
+	stageCloseVPC    = "bootstrap-close-vpc"
 
 	// applyTimeout は、apply を SIGINT で打ち切るまでの時間。apply の job の timeout-minutes（applyJobTimeout）より、
 	// init・plan と、打ち切りの後に terraform が state を書いて lock を外し、全文を置くまでの分だけ短くする。job の
@@ -120,6 +123,8 @@ type ciState struct {
 	Done        []string `json:"done"`
 	Permissions bool     `json:"permissions"`
 	Close       bool     `json:"close"`
+	// CloseTargets は、メンバーの plan の入口で ci-bootstrap-close が数えた、その env を手放す removed block の数です。
+	CloseTargets *int `json:"close_targets"`
 	// AppliedCheck は、入口が apply の後の権限の段（applied.go）を要ること。
 	AppliedCheck bool `json:"applied_check"`
 	// Promotion は、入口が管理アカウントへの昇格の plan で、先行する apply の版の評価の段（live.go）を要ること。Lock は
@@ -1119,7 +1124,7 @@ func ciBootstrapCloseStep(args []string, d deps, stdout io.Writer) (string, erro
 			return "", s.refuseRetry(statePath, reason, nil)
 		}
 	}
-	msg, err := ciRunBootstrapClose(s, d, stdout)
+	msg, targets, err := ciRunBootstrapClose(s, d, stdout)
 	if err != nil && retry {
 		return "", s.refuseRetry(statePath, "2回目の plan が立ち上げを閉じる順序を通りません", err)
 	}
@@ -1132,54 +1137,61 @@ func ciBootstrapCloseStep(args []string, d deps, stdout io.Writer) (string, erro
 
 		return "", err
 	}
+	// 既定の VPC の段（ci-bootstrap-close-vpc）は plan の入口だけが持つので、apply の入口では数を残さない。
+	if s.Mode == ciModePlan {
+		s.CloseTargets = &targets
+	}
 	s.done(stageClose)
 
 	return msg, s.save(statePath)
 }
 
-func ciRunBootstrapClose(s ciState, d deps, stdout io.Writer) (string, error) {
+// ciRunBootstrapClose は、立ち上げを閉じる順序を判定し、メンバーの plan の入口ではその env を手放す removed block の数も
+// 返します（管理アカウントの入口では 0）。
+func ciRunBootstrapClose(s ciState, d deps, stdout io.Writer) (string, int, error) {
 	env, _, ok := cientry.SplitEnvRoot(s.Root)
 	if !ok {
-		return "", xerrors.Wrapf(errCIState, "root の名前 %q", s.Root)
+		return "", 0, xerrors.Wrapf(errCIState, "root の名前 %q", s.Root)
 	}
 	// 木は、ほかの読み取りと同じく root の外へ出ない形で読む。
 	r, err := os.OpenRoot(d.root)
 	if err != nil {
-		return "", xerrors.Wrapf(bootstrapclose.ErrInput, "リポジトリ直下: %v", err)
+		return "", 0, xerrors.Wrapf(bootstrapclose.ErrInput, "リポジトリ直下: %v", err)
 	}
 	defer func() { _ = r.Close() }()
 	fsys := r.FS()
 	raw, err := fs.ReadFile(fsys, bootstrapclose.DeclFile)
 	if err != nil {
-		return "", xerrors.Wrapf(bootstrapclose.ErrInput, "%s: %v", bootstrapclose.DeclFile, err)
+		return "", 0, xerrors.Wrapf(bootstrapclose.ErrInput, "%s: %v", bootstrapclose.DeclFile, err)
 	}
 	decl, err := bootstrapclose.ParseDecl(raw)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	plan, err := readInRoot(s.JSON)
 	if err != nil {
-		return "", xerrors.Wrap(bootstrapclose.ErrInput, "plan の JSON を読めません")
+		return "", 0, xerrors.Wrap(bootstrapclose.ErrInput, "plan の JSON を読めません")
 	}
 	if env == decl.ManagementEnv && s.Mode == ciModeApply {
 		// 当てる直前の plan では、削除と移動だけを見る。取り込みと順序は、同じ木の Pull Request の plan の入口が見たので、
 		// removed block も読まない。
 		lines, err := bootstrapclose.CheckMemberDelete(plan, decl)
 		if werr := writeLines(stdout, lines); werr != nil {
-			return "", errors.Join(err, werr)
+			return "", 0, errors.Join(err, werr)
 		}
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 
-		return "✅ 当てる直前の plan に、メンバーの bootstrap の構成物の削除と移動はありません", nil
+		return "✅ 当てる直前の plan に、メンバーの bootstrap の構成物の削除と移動はありません", 0, nil
 	}
 	targets, files, err := bootstrapclose.Read(fsys, decl)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	var lines []string
 	all := len(targets)
+	member := 0
 	switch env {
 	case decl.ManagementEnv:
 		// 取り込みの書き漏れは、手放す前から見る。手放した後、書き漏れた resource はどちらの state にも無くなる。
@@ -1198,22 +1210,23 @@ func ciRunBootstrapClose(s ciState, d deps, stdout io.Writer) (string, error) {
 		lines, err = bootstrapclose.CheckFirstImport(plan, decl)
 		if err == nil {
 			targets = bootstrapclose.ForEnv(targets, env)
+			member = len(targets)
 			var more []string
 			more, err = bootstrapclose.CheckMember(plan, s.PlanChanged, env, targets)
 			lines = append(lines, more...)
 		}
 	}
 	if werr := writeLines(stdout, lines); werr != nil {
-		return "", errors.Join(err, werr)
+		return "", 0, errors.Join(err, werr)
 	}
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if len(targets) == 0 {
-		return fmt.Sprintf("✅ %s を手放す removed block はありません（%s の identity root の .tf %d 件、removed block %d 件を読みました）", env, decl.ManagementEnv, files, all), nil
+		return fmt.Sprintf("✅ %s を手放す removed block はありません（%s の identity root の .tf %d 件、removed block %d 件を読みました）", env, decl.ManagementEnv, files, all), member, nil
 	}
 
-	return fmt.Sprintf("✅ 立ち上げを閉じる順序を満たします（removed block %d 件）", len(targets)), nil
+	return fmt.Sprintf("✅ 立ち上げを閉じる順序を満たします（removed block %d 件）", len(targets)), member, nil
 }
 
 func ciCloseManagement(fsys fs.FS, root string, targets []bootstrapclose.Target) ([]string, error) {
@@ -1498,6 +1511,10 @@ func ciRequired(s ciState) []string {
 	}
 	if s.Close {
 		steps = append(steps, stageClose)
+	}
+	// 明示的な0のほかは、段が要るものとして扱う（ci-bootstrap-close-vpc は数の無い state と負の数を拒む）。
+	if s.Mode == ciModePlan && s.Close && (s.CloseTargets == nil || *s.CloseTargets != 0) {
+		steps = append(steps, stageCloseVPC)
 	}
 	if s.Mode == ciModeApply {
 		steps = append(steps, stageApply)
