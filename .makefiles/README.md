@@ -334,6 +334,7 @@ bootstrap の plan の期待値と identity root の一致）と、その検査�
 | `layer-check` | 層の規則（usecase 直下の block、module の source の向き、attachment 型の親の同居と共存）を HCL のソースで検査する |
 | `layer-detect` | Terraform の構成を層の規則で検査し、読んだファイルを独立の走査と突き合わせる |
 | `layer-inputs` | 層の検査の入力を、HCL の構文の木とは別の経路で数える |
+| `layer-owned` | 層の検査に渡す ADR-0601 決定20 の一覧（ignore_changes に置ける組）を、ADR の表から作る |
 | `layer-schema` | 層の検査に渡す AWS Provider の schema の一覧（lock した版ごとの和）を作る |
 | `layer-verify` | 層の検査の Rego のテストを走らせ、各 deny に違反と非違反のテストがあることを検査 |
 | `moved-check` | 内部の resource address の変更が、同じ変更で moved か removed を持つことを、最初の親の木と比べて検査する |
