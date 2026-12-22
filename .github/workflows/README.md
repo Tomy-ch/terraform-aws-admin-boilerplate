@@ -1055,6 +1055,7 @@ job の先頭に並んでいないこと、本体と再試行の間が生成し�
 | `aws-audit` | `aws` に加えて CloudWatch Logs・monitoring の endpoint | 証跡の保管庫を持つ workload root を Terraform で扱う job |
 | `aws-trail` | `aws` に加えて CloudWatch Logs・monitoring・CloudTrail・EventBridge・SQS の endpoint と、GuardDuty と Macie（`used-regions` の各 region）の endpoint | 組織の trail と、それを受ける Log Group と、GuardDuty の finding の通知の rule と dead-letter queue と、GuardDuty の finding の書き出し先と、Macie の組織の設定と security の session を持つ workload root（security）を Terraform で扱う job |
 | `aws-baseline` | `aws` に加えて IAM Access Analyzer・EC2・EMR・SSM（`default-regions` の集合の各 region）と Config・ECR の API（`used-regions` の各 region）と Account の endpoint | アカウントとリージョンの安全側の設定（account-baseline）を持つ workload root を Terraform で扱う job |
+| `aws-bootstrap-close` | `aws` に加えて EC2（`default-regions` の集合の各 region）の endpoint | メンバーの identity root の plan の job（立ち上げを閉じる段が集合の各リージョンの既定の VPC を読む。[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定6） |
 | `aws-ops` | `aws-state` に加えて KMS・SNS の provider の region の endpoint | ops-migrate の plan と apply の job（型付きの操作のサービスを SDK で呼ぶ） |
 | `aws-ops-trail` | `aws-state` に加えて CloudTrail（`default-regions` の集合の各 region）の endpoint | ops-migrate の照合（verify）の job |
 

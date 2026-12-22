@@ -28,17 +28,18 @@ locals {
   organization_trail_name = "${var.project}-organization"
   detection_prefix        = "${var.project}-security-sec-cloudtrail-logs"
   guardduty_notification  = "${var.project}-security-sec-guardduty"
-  # 既定で有効な全リージョンの統制を読み書きする、メンバーの workload の CI の role（repository-wide/ADR-0209）。
-  # 名前だけでなく、その env のアカウントの ID で限る。
-  unused_region_exception_patterns = concat(
+  # 既定で有効な全リージョンの統制を読み書きする、メンバーの workload の CI の role（repository-wide/ADR-0209）と、
+  # 立ち上げの中のアカウントの break-glass の role（organization-baseline/ADR-0101 決定9）。名前だけでなく、そのアカウントの ID で限る。
+  unused_region_exception_patterns = distinct(concat(
     flatten([
       for env in ["security", "log-archive", "dev", "stg", "prd"] : [
         for suffix in ["plan", "apply"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role/${var.project}-${env}-ci-${suffix}"
       ]
     ]),
+    [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role${var.break_glass_role_path}${var.break_glass_role_name}" if contains(var.bootstrapping, env)],
     # メンバーの break-glass の role。所有者の手元の plan・apply と VPC BPA の取り込み直しのため（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
     [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role${var.break_glass_role_path}${var.break_glass_role_name}"], # v1.0.0 で削除: #141
-  )
+  ))
 
   # 例外は名前だけでなく security のアカウントの ID で限る（security-tooling/ADR-0201 決定2）。
   detection_exception = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["security"].id}:role/${var.project}-security-ci-apply" } }
