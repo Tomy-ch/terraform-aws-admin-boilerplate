@@ -7,7 +7,7 @@
 
 ## Context
 
-各アカウントは自分の state と apply の経路を持ち、ユースケースは環境ごとにそのアカウントの root から呼ばれる（repository-wide/ADR-0604 (state-split-by-apply-role)）。Route 53 の Hosted Zone は公開面を持つユースケースが共有し、常駐層に置く（docs/v1.0-plan/scope.md 第10.2節）。zone の名前を環境ごとに入力で受けると、子の zone の名前と、親が書く委任の NS の名前が食い違いうる。
+各アカウントは自分の state と apply の経路を持ち、ユースケースは環境ごとにそのアカウントの root から呼ばれる（repository-wide/ADR-0604 (state-split-by-apply-role)）。Route 53 の Hosted Zone は公開面を持つユースケースが共有するので、それらより先に、アプリケーションの有無に関わらず置く。zone の名前を環境ごとに入力で受けると、子の zone の名前と、親が書く委任の NS の名前が食い違いうる。
 
 ## Decision
 

@@ -1,4 +1,4 @@
-# CloudWatch Logs の Log Group の保持の明示（docs/v1.0-plan/scope.md 第9.3節）と、Log Group に付ける resource policy を
+# CloudWatch Logs の Log Group の保持の明示（docs/adr/0207-default-value-policy.md 決定18）と、Log Group に付ける resource policy を
 # 配送するサービスと同じアカウントの送り手に限ること（ADR-0301 決定1・18・20）を、型で全件を見る。
 # 保持の 0 を見る Security の道具が無いので Policy が持つ（ADR-0402 決定4。道具ごとの内訳は conftest/plan/README.md）。
 package plan.log_group

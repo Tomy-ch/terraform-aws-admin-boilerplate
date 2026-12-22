@@ -21,7 +21,7 @@ CI の plan と apply の全文は公開されるログに出さず、state Buck
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
 | `project` | `string`（英小文字と数字） | 名前の先頭に置くプロジェクトの token |
-| `env` | `dev` / `stg` / `prd` / `admin` / `security` / `log-archive` | Bucket を置くアカウントの env の token（[scope.md 第3節](../../docs/v1.0-plan/scope.md)） |
+| `env` | `dev` / `stg` / `prd` / `admin` / `security` / `log-archive` | Bucket を置くアカウントの env の token（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1） |
 | `state_noncurrent_version_retention_days` | `number`（1以上の整数、既定値なし） | 上書きされた state の版を残す日数。この日数を過ぎた版は消え、その版へは戻せない。現行版は失効させない（[state-backend/ADR-0103](docs/adr/0103-expire-noncurrent-state-versions.md)） |
 | `plan_output_retention_days` | `number`（1以上の整数、既定7） | plan の出力を残す日数。現行版はこの日数で失効し、上書きされた版と失効した版はさらにこの日数で消える |
 | `ci_role_arns` | `object({ plan, apply, apply_identity, unlock_identity, unlock })`（IAM role の ARN、5つは互いに別の role、既定値なし） | CI の role。state の鍵の Key Policy は、`plan`（CI の plan）に2つの root の state の復号を、`apply_identity`（identity root の apply）に identity root の state と lock file の復号と鍵の生成を、`apply`（workload root の apply）に workload root の state と lock file の復号と鍵の生成を（書き込むだけの object にも復号を許すのは、multipart の書き込みが鍵の生成と復号の両方を要るため。Amazon S3 User Guide「Using server-side encryption with AWS KMS keys」）、`unlock_identity`（identity root の lock を外す role）に identity root の lock file（`<state Bucket の ARN>/identity/terraform.tfstate.tflock`）の復号だけを、`unlock`（workload root の lock を外す role）に workload root の lock file（`<state Bucket の ARN>/workload/terraform.tfstate.tflock`）の復号だけを、暗号化コンテキスト `aws:s3:arn` で限って許す（[state-backend/ADR-0201](docs/adr/0201-plan-output-bucket.md) 決定9）。出力の2つの Bucket の object は、出力の鍵と state の鍵の Key Policy が `plan` に plan の出力の Bucket の `pr/`・`branch/` の下を、`apply_identity` に `apply/` の下を、`apply` に apply の出力の Bucket の `apply/` の下を、復号と鍵の生成で許す（同 決定10）。state Bucket の Bucket Policy は、`apply` に workload root の state と lock file の書き込みを、`apply_identity` に identity root の state と lock file の書き込みを、`unlock_identity` と `unlock` にそれぞれの root の lock file の削除だけを許し、ほかの主体の object の書き込みを拒否する。plan の出力の Bucket の Bucket Policy は `plan` に `pr/`・`branch/` の、`apply_identity` に `apply/` の書き込みを、apply の出力の Bucket の Bucket Policy は `apply` に `apply/` の書き込みを許し、ほかの書き込みとすべての主体の削除を拒否する（同 決定8）。鍵と同じアカウントの role でなければ、`modules/kms` の precondition が落とす。ARN が plan で決まるときは plan で、同じ apply で作る role を渡すときは apply で落ちる |
@@ -52,7 +52,7 @@ state Bucket の完全な名前は `<project>-<env>-tfstate-<account_id>-<region
 | `service_output_key_arn` | 人が確かめるときの参照。`provision_service` が `false` なら `null` |
 
 - ログの所在: 3つの Bucket は S3 サーバーアクセスログを持たない（[state-backend/ADR-0105](docs/adr/0105-no-server-access-logs.md)）。API の呼び出し（管理イベント）は組織の trail（`security-tooling`）が記録し、`audit-evidence` が保管する。object の読み書き（data events）は、trail に selector を足す変更が入るまで記録しない（security-tooling/ADR-0101 決定2）
-- 基盤系アラームの通知先 Topic ARN: 受けない。フェーズ0 の `state-backend` は対象外である（[scope.md 第7節](../../docs/v1.0-plan/scope.md)）
+- 基盤系アラームの通知先 Topic ARN: 受けない。フェーズ0 の `state-backend` は Topic より先に立つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）
 
 ## 段ごとに持つもの
 
@@ -84,7 +84,7 @@ supported:
 
 unsupported:
 
-- 1つのアカウントに複数の env を置く構成と、Organizations に属さない単独のアカウントで使うこと（`docs/v1.0-plan/scope.md` 第10.1節、[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）
+- 1つのアカウントに複数の env を置く構成と、Organizations に属さない単独のアカウントで使うこと（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）
 - 管理アカウントの root による bucket policy の削除を防ぐこと。root の封印は組織の運用とする（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定11）
 - bucket policy で締め出したときに回復する手順。回復を行う人の経路は `organization-baseline` の break-glass（[organization-baseline/ADR-0201](../organization-baseline/docs/adr/0201-break-glass.md)）である（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定9、[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定19）
 - 段5 の後のアカウントで、段4 の手順をそのまま回復に使うこと。state と lock file は state の鍵で暗号化され、Key Policy に名指されない主体（一時 IAM user を含む）は state を読めない。回復には Key Policy を書き換える必要があり、その手順は提供しない（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定9、[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定19、[state-backend/ADR-0101](docs/adr/0101-sse-kms-with-state-key.md)）

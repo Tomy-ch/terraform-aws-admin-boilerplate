@@ -156,7 +156,7 @@ type ciState struct {
 	// ファイルの SHA-256。 v1.0.0 で削除: #141
 	Commit  string `json:"commit"`
 	PlanSHA string `json:"plan_sha"`
-	// BPARegions は、VPC BPA を取り込み直す入口で、local-bpa-check が確かめた region。 v1.0.0 で削除: #141
+	// BPARegions は、VPC BPA を取り込み直す入口で、確かめの段（ci-reimport-check か local-bpa-check）が残した region。
 	BPARegions []string `json:"bpa_regions"`
 	// 以下は apply の入口のやり直し（ciretry.go）が使う。Started は prepare の時刻、ApplyFrom は直前の apply の stream が
 	// 全文の中で始まる位置、ApplyEnded は直前の apply が終わった時刻。Retry はやり直しの状態（retrySkipped・retryWaited・
@@ -177,7 +177,7 @@ func (s ciState) firstJSON() string {
 	return s.JSON + ".first"
 }
 
-var ciModes = []string{ciModePlan, ciModeApply, ciModeHold, ciModeDrift,
+var ciModes = []string{ciModePlan, ciModeApply, ciModeHold, ciModeReimport, ciModeDrift,
 	ciModeLocal, // v1.0.0 で削除: #141
 }
 
@@ -454,7 +454,7 @@ func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile,
 	if err != nil {
 		return s, err
 	}
-	if mode != ciModeHold && mode != ciModeLocal { // ciModeLocal は v1.0.0 で削除: #141
+	if mode != ciModeHold && mode != ciModeReimport && mode != ciModeLocal { // ciModeLocal は v1.0.0 で削除: #141
 		if s.OutBucket, err = bucketName(project, env, ciOutputBucketKind(mode, root), s.Account, s.Region); err != nil {
 			return s, err
 		}
@@ -1328,7 +1328,7 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	}
 	stream := readStream(out[len(before):])
 	diag := diagReport(stream, code)
-	if env, _, ok := cientry.SplitEnvRoot(s.Root); ok { // v1.0.0 で削除: #141
+	if env, _, ok := cientry.SplitEnvRoot(s.Root); ok {
 		diag = append(diag, bpaRecovery(stream, env)...)
 	}
 	// やり直しの apply は、初回と2回目の plan の記録の後に足す（job summary に両方を残す）。
