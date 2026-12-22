@@ -65,7 +65,7 @@ opt-in のリージョンを含む。SCP の効かない管理アカウントで
 
 ## 意図的に捨てるもの
 
-- 使うリージョンの外の、費用の掛かる検知と記録。SCP の例外の主体（CI の plan・apply の role）、`sts:AssumeRoot` の特権のセッション、service-linked role、管理アカウントの主体が使うリージョンの外で動いても、AWS の例の SCP の `NotAction` の Action（`config:*`・`kms:*` ほか）が使うリージョンの外で打たれても、検知しない
+- 使うリージョンの外の、費用の掛かる検知と記録。SCP の例外の主体（CI の plan・apply の role）、`sts:AssumeRoot` の特権のセッション、service-linked role、管理アカウントの主体が使うリージョンの外で動いても、SCP の `NotAction` の Action（`config:*`・`kms:*`・`chatbot:*` ほか。一覧は organization-baseline/ADR-0101 決定12）が使うリージョンの外で打たれても、検知しない
 - opt-in のリージョンを使うこと
 - 集合を持たない partition で、リージョンごとの安全側の設定を置くこと
 - CI の role の Allow を、リージョンを含む完全な ARN の列挙だけで読めること（範囲は Deny と合わせて読む）
