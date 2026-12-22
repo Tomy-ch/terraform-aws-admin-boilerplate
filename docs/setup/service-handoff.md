@@ -59,8 +59,17 @@ dev・stg・prd の identity root が払い出した値を、サービス基盤�
 
 ### 3.3 払い出しの apply が鍵の作成で落ちたとき
 
-払い出しを足す昇格では、apply-identity の role に払い出しの管理の policy（`<project>-<env>-ci-apply-identity-service`）を付ける付与と、払い出す鍵の作成が、同じ identity root の同じ apply に入る。鍵の作成は付与の後に置かれる（state-backend/ADR-0002 決定6）。付けた policy が IAM の評価へ反映される前に鍵の作成へ進むと、その apply は鍵の作成の `AccessDenied` で落ちる。
+払い出しを足す昇格では、apply-identity の role に払い出しの管理の policy（`<project>-<env>-ci-apply-identity-service`）を付ける付与と、払い出す鍵の作成が、同じ identity root の同じ apply に入る。鍵の作成は付与の後に置かれる（state-backend/ADR-0002 決定6）が、付けた policy が IAM の評価へ反映される前に鍵の作成へ進むと、その apply は鍵の作成の `AccessDenied` で落ちうる。
 
-1. `make ci-trail PROFILE=<その env のアカウントの読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` で拒否を引く（[bootstrap 手順書](bootstrap.md#cloudtrail-で拒否を引く)）。拒否の時刻が、同じ apply の付与（`AttachRolePolicy`）の成功の直後かを確かめる
-2. 直後なら、IAM の反映の遅れである。失敗した run を「Re-run failed jobs」で走らせ直す。緑になったら、用意された revert のブランチを消す
-3. 走らせ直しも同じ `AccessDenied` で落ちるなら、権限の不足である。直す変更を昇格する
+1. 失敗した step の診断の行で、拒否された Action が `kms:CreateKey` で、主体がその env の apply-identity の role であることを確かめる。診断の行で足りなければ `make ci-trail PROFILE=<その env のアカウントの読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` で引く（[bootstrap 手順書](bootstrap.md#cloudtrail-で拒否を引く)）
+2. 付与の成功の時刻を読む。`ci-trail` は失敗した呼び出しだけを出すので、成功した付与は event history から引く
+
+   ```sh
+   aws cloudtrail lookup-events --profile <その env のアカウントの読み取り専用の主体の profile> --region us-east-1 --lookup-attributes AttributeKey=EventName,AttributeValue=AttachRolePolicy --max-results 20
+   ```
+
+   同じ run の session の、apply-identity の role への `<project>-<env>-ci-apply-identity-service` の付与を探す
+3. 拒否がその付与の直後なら、反映の遅れの見込みが高い。失敗した run を「Re-run failed jobs」で一度だけ走らせ直す。緑になったら、用意された revert のブランチを消す（[bootstrap 手順書](bootstrap.md#段5-の-ci-の-apply-が失敗した) の `AccessDenied` の行と同じ扱い）
+4. 付与の直後でないか、走らせ直しも同じ拒否で落ちたなら、拒否された Action・主体・理由を読み、権限を直す変更を昇格するか、通知の revert を使うかを決める
+
+鍵が作られた後に落ち、次の plan が払い出しの鍵の置換を示すときは、この節の対象ではない。
