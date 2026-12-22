@@ -1,0 +1,665 @@
+name: Ops Migrate security
+
+# security アカウントの、Terraform の宣言の外の AWS の書き込み（ADR-0606）。所有者が mode を選んで1つずつ起動し、前の run の
+# 出力を次の run の入力に渡す（README.md の「ops-migrate の job」）。順は plan、manifest が approve の行を持てば approve、
+# apply、verify である。apply は `security-ops-apply` の承認を受け、approve の行は別の run の `security-ops-approve` の承認で
+# 再確認する（ADR-0606 決定12）。手順の定義は .makefiles/terraform/operation/ci.mk だけが持つ。run-name の形は
+# scripts/ops-migrate の承認の照合（apply と approve の題）が持つ。
+run-name: ${{ inputs.mode == 'apply' && format('ops-apply security {0} {1} {2}', inputs.execution_id, inputs.digest, inputs.version_id) || inputs.mode == 'approve' && format('ops-approve security {0} {1} {2} {3}', inputs.execution_id, inputs.digest, inputs.version_id, inputs.approve_line_digests) || format('ops-{0} security', inputs.mode) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: plan・approve・apply・verify のどれか
+        type: choice
+        required: true
+        options:
+          - plan
+          - approve
+          - apply
+          - verify
+      migration:
+        description: plan の移行のファイル（ops/ の下の path）
+        type: string
+        default: ""
+      regions:
+        description: plan の照合のリージョンの , 区切りの並び
+        type: string
+        default: ""
+      execution_id:
+        description: approve・apply・verify の実行 ID（plan の出力の execution_id）
+        type: string
+        default: ""
+      manifest_key:
+        description: apply・verify の manifest の key（plan の出力の manifest_key）
+        type: string
+        default: ""
+      digest:
+        description: approve・apply の manifest の digest（plan の出力の manifest_digest）
+        type: string
+        default: ""
+      version_id:
+        description: approve・apply の manifest の版 ID（plan の出力の manifest_version_id）
+        type: string
+        default: ""
+      approve_line_digests:
+        description: approve の行の digest の空白区切りの並び（plan の出力の approve_line_digests）
+        type: string
+        default: ""
+      approve_run_id:
+        description: apply の、approve の行を再確認した run の ID（approve の行が無ければ空）
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# concurrency を置かない（README.md の「ops-migrate の job」）。試行の排他は ops-migrate の記録（attempt-<k> の
+# If-None-Match）が持つ。
+jobs:
+  # 資格情報の下でリポジトリのコードを走らせる前に置く検出。
+  ops-infra-code-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            nodejs.org
+            registry.npmjs.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            awscli.amazonaws.com
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+              exit 0
+            fi
+          done
+          echo "::warning::the agent download source did not respond; retrying anyway"
+          exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            nodejs.org
+            registry.npmjs.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            awscli.amazonaws.com
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # go: infra-code-gate, hcl-input and hcl-tally are built from scripts/.
+      - name: Setup mise and required tools
+        uses: ./.github/actions/setup-mise
+        with:
+          tools: aqua:open-policy-agent/conftest aqua:open-policy-agent/opa go
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Detect infrastructure code
+        run: make -k infra-code-gate RUNNER_MODE=host
+
+  plan:
+    needs: ops-infra-code-gate
+    # ref では絞らない。どのブランチから起動できるかは environment が限る（デプロイブランチだけ）。
+    if: ${{ needs.ops-infra-code-gate.result == 'success' && inputs.mode == 'plan' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: security-ops-plan
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise-versions.jdx.dev
+            dl.google.com
+            proxy.golang.org
+            sts.ap-northeast-1.amazonaws.com
+            s3.ap-northeast-1.amazonaws.com
+            *.s3.ap-northeast-1.amazonaws.com
+            kms.ap-northeast-1.amazonaws.com
+            sns.ap-northeast-1.amazonaws.com
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+              exit 0
+            fi
+          done
+          echo "::warning::the agent download source did not respond; retrying anyway"
+          exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise-versions.jdx.dev
+            dl.google.com
+            proxy.golang.org
+            sts.ap-northeast-1.amazonaws.com
+            s3.ap-northeast-1.amazonaws.com
+            *.s3.ap-northeast-1.amazonaws.com
+            kms.ap-northeast-1.amazonaws.com
+            sns.ap-northeast-1.amazonaws.com
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # go: ops-migrate is built from scripts/.
+      - name: Setup mise and required tools
+        uses: ./.github/actions/setup-mise
+        with:
+          tools: go
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # 実行 ID は run と attempt で決まり、plan の re-run は別の manifest を作る。
+      - name: Plan the operations
+        env:
+          CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          CI_OPS_PARTITION: aws
+          CI_OPS_REGION: ap-northeast-1
+          CI_OPS_EXECUTION_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}
+          CI_OPS_LEDGER_BUCKET: ${{ secrets.OPS_LEDGER_BUCKET }}
+          CI_OPS_REGIONS: ${{ inputs.regions }}
+          CI_OPS_MIGRATION: ${{ inputs.migration }}
+        run: make ci-opsplan-security RUNNER_MODE=host
+
+  # approve の行の再確認。資格情報とリポジトリのコードを持たず、承認を受けて入力の形を確かめる。apply がこの run の題と
+  # 承認を照らす。
+  approve:
+    if: ${{ inputs.mode == 'approve' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: security-ops-approve
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+              exit 0
+            fi
+          done
+          echo "::warning::the agent download source did not respond; retrying anyway"
+          exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+
+      - name: Check the shape of the reconfirmation
+        env:
+          EXECUTION_ID: ${{ inputs.execution_id }}
+          DIGEST: ${{ inputs.digest }}
+          VERSION_ID: ${{ inputs.version_id }}
+          LINE_DIGESTS: ${{ inputs.approve_line_digests }}
+        run: |
+          hex='^[0-9a-f]{64}$'
+          [[ $EXECUTION_ID =~ ^gh-[1-9][0-9]*-[1-9][0-9]*$ && $DIGEST =~ $hex && $VERSION_ID =~ ^[A-Za-z0-9._-]+$ && ${#VERSION_ID} -le 1000 && $VERSION_ID != null && $LINE_DIGESTS =~ ^[0-9a-f]{64}( [0-9a-f]{64})*$ ]] || {
+            echo "::error::execution_id は gh-<run>-<attempt>、digest は64桁の16進、version_id は英数字と . _ - の1000文字以下（null を除く）、approve_line_digests は64桁の16進を1つの空白で区切って渡してください"
+            exit 1
+          }
+          echo "ops-approve security $EXECUTION_ID $DIGEST $VERSION_ID $LINE_DIGESTS" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # re-run は ops-migrate が拒む。再開は新しい dispatch で行う（README.md の「ops-migrate の job」）。
+  apply:
+    needs: ops-infra-code-gate
+    if: ${{ needs.ops-infra-code-gate.result == 'success' && inputs.mode == 'apply' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: security-ops-apply
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise-versions.jdx.dev
+            dl.google.com
+            proxy.golang.org
+            sts.ap-northeast-1.amazonaws.com
+            s3.ap-northeast-1.amazonaws.com
+            *.s3.ap-northeast-1.amazonaws.com
+            kms.ap-northeast-1.amazonaws.com
+            sns.ap-northeast-1.amazonaws.com
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+              exit 0
+            fi
+          done
+          echo "::warning::the agent download source did not respond; retrying anyway"
+          exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise-versions.jdx.dev
+            dl.google.com
+            proxy.golang.org
+            sts.ap-northeast-1.amazonaws.com
+            s3.ap-northeast-1.amazonaws.com
+            *.s3.ap-northeast-1.amazonaws.com
+            kms.ap-northeast-1.amazonaws.com
+            sns.ap-northeast-1.amazonaws.com
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # go: ops-migrate is built from scripts/.
+      - name: Setup mise and required tools
+        uses: ./.github/actions/setup-mise
+        with:
+          tools: go
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # GITHUB_TOKEN は、この run と approve の run の題・状態・承認を読む（actions: read）。
+      - name: Apply the approved manifest
+        env:
+          CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          CI_OPS_PARTITION: aws
+          CI_OPS_REGION: ap-northeast-1
+          CI_OPS_EXECUTION_ID: ${{ inputs.execution_id }}
+          CI_OPS_LEDGER_BUCKET: ${{ secrets.OPS_LEDGER_BUCKET }}
+          CI_OPS_MANIFEST_KEY: ${{ inputs.manifest_key }}
+          CI_OPS_DIGEST: ${{ inputs.digest }}
+          CI_OPS_VERSION_ID: ${{ inputs.version_id }}
+          CI_OPS_APPROVE_RUN_ID: ${{ inputs.approve_run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make ci-opsapply-security RUNNER_MODE=host
+
+  # apply の終わりから15分以上たってから起動する。照合待ち（CloudTrail の遅れ）で落ちたら、同じ入力で起動し直す。
+  verify:
+    needs: ops-infra-code-gate
+    if: ${{ needs.ops-infra-code-gate.result == 'success' && inputs.mode == 'verify' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: security-ops-verify
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise-versions.jdx.dev
+            dl.google.com
+            proxy.golang.org
+            sts.ap-northeast-1.amazonaws.com
+            s3.ap-northeast-1.amazonaws.com
+            *.s3.ap-northeast-1.amazonaws.com
+            cloudtrail.ap-northeast-1.amazonaws.com
+            cloudtrail.ap-northeast-2.amazonaws.com
+            cloudtrail.ap-northeast-3.amazonaws.com
+            cloudtrail.ap-south-1.amazonaws.com
+            cloudtrail.ap-southeast-1.amazonaws.com
+            cloudtrail.ap-southeast-2.amazonaws.com
+            cloudtrail.ca-central-1.amazonaws.com
+            cloudtrail.eu-central-1.amazonaws.com
+            cloudtrail.eu-north-1.amazonaws.com
+            cloudtrail.eu-west-1.amazonaws.com
+            cloudtrail.eu-west-2.amazonaws.com
+            cloudtrail.eu-west-3.amazonaws.com
+            cloudtrail.sa-east-1.amazonaws.com
+            cloudtrail.us-east-1.amazonaws.com
+            cloudtrail.us-east-2.amazonaws.com
+            cloudtrail.us-west-1.amazonaws.com
+            cloudtrail.us-west-2.amazonaws.com
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+              exit 0
+            fi
+          done
+          echo "::warning::the agent download source did not respond; retrying anyway"
+          exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise-versions.jdx.dev
+            dl.google.com
+            proxy.golang.org
+            sts.ap-northeast-1.amazonaws.com
+            s3.ap-northeast-1.amazonaws.com
+            *.s3.ap-northeast-1.amazonaws.com
+            cloudtrail.ap-northeast-1.amazonaws.com
+            cloudtrail.ap-northeast-2.amazonaws.com
+            cloudtrail.ap-northeast-3.amazonaws.com
+            cloudtrail.ap-south-1.amazonaws.com
+            cloudtrail.ap-southeast-1.amazonaws.com
+            cloudtrail.ap-southeast-2.amazonaws.com
+            cloudtrail.ca-central-1.amazonaws.com
+            cloudtrail.eu-central-1.amazonaws.com
+            cloudtrail.eu-north-1.amazonaws.com
+            cloudtrail.eu-west-1.amazonaws.com
+            cloudtrail.eu-west-2.amazonaws.com
+            cloudtrail.eu-west-3.amazonaws.com
+            cloudtrail.sa-east-1.amazonaws.com
+            cloudtrail.us-east-1.amazonaws.com
+            cloudtrail.us-east-2.amazonaws.com
+            cloudtrail.us-west-1.amazonaws.com
+            cloudtrail.us-west-2.amazonaws.com
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # go: ops-migrate is built from scripts/.
+      - name: Setup mise and required tools
+        uses: ./.github/actions/setup-mise
+        with:
+          tools: go
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the ledger against CloudTrail
+        env:
+          CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          CI_OPS_PARTITION: aws
+          CI_OPS_REGION: ap-northeast-1
+          CI_OPS_EXECUTION_ID: ${{ inputs.execution_id }}
+          CI_OPS_LEDGER_BUCKET: ${{ secrets.OPS_LEDGER_BUCKET }}
+          CI_OPS_MANIFEST_KEY: ${{ inputs.manifest_key }}
+          CI_OPS_LEDGER_KEY_ARN: ${{ secrets.OPS_LEDGER_KEY_ARN }}
+        run: make ci-opsverify-security RUNNER_MODE=host

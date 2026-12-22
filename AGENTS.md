@@ -25,9 +25,6 @@
   （`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、値を置く受け側の environment が無いので、どの env でも
   実行していない。受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方の
   リポジトリを使う dev の受け入れが確かめる
-- Terraform の外の AWS の書き込みの機構（[0606](docs/adr/0606-out-of-band-aws-operations.md)）の、dev 以外の env の workflow
-  （`ops-migrate-<env>.yaml`）は未作成である。機構・記録の Bucket・各 env の用途の role と ops の environment、dev の workflow は
-  配線済みである。ほかの env の workflow を足す変更がこの行を外す
 
 **未配線の道具について「実行した」と報告しない。** 配線され次第この節から外し、この節が空になったとき節ごと削除する。
 
