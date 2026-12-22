@@ -76,7 +76,7 @@
 //	                       在ることでだけ確かめる（-usecase・-env・-deny-profiles。-region はその identity root の region）
 //	service-handoff-set    サービス基盤への引き渡し: 払い出しの契約の parameter から、受け側の3つの environment に secret を gh で置く（-env・-repo）
 //	service-handoff-check  サービス基盤への引き渡しの確認: 受け側の3つの environment に、管理する secret（apply は6つ、ほかは5つ）がそろう（-env・-repo、-since は必須で set が出した基準の時刻）
-//	member-env-secrets     メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID）を gh で置く（-environments・-repo。在れば -replace のときだけ置き直す）
+//	member-env-secrets     メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID。admin の environment は組織の管理アカウントの ID）を gh で置く（-environments・-repo。在れば -replace のときだけ置き直す）
 //
 // 入口（bootstrap の手順書。資格情報は bootstrap の一時 IAM user）:
 //
