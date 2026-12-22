@@ -158,7 +158,7 @@ func outputTargets(o options) ([]outputTarget, error) {
 	var out []outputTarget
 
 	for _, e := range entries {
-		if e.Env != o.env || e.Kind.Usecase() {
+		if e.Env != o.env {
 			continue
 		}
 

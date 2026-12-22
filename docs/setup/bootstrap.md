@@ -37,7 +37,7 @@
 | [段3](#段3-入力の値を用意する) | 自分のリポジトリの値を入れ、Pull Request を開く | 一時 IAM user | `sub` が immutable 形式、Pull Request の commit で `make bootstrap-check-plan` が一致 |
 | [段4](#段4-ローカルから-apply-する) | Pull Request の commit を手元から apply し、merge する | 一時 IAM user、管理者 | plan が `No changes.`、`make bootstrap-verify` の `stage4` と `permissions` が `NG 0 件`、CI の plan が変更なし、記録が Pull Request に在る |
 | [段5](#段5-ci-の-apply-に移る) | 以後の変更を CI に apply させる | 管理者、CI | [段5 の成功条件](#段5-の成功条件)をすべて満たす |
-| [削除](#一時-iam-user-の削除) | 一時 IAM user を消す | root | Credential report の IAM user が break-glass の2つだけ、root はアクセスキー無しで MFA が有効 |
+| [削除](#一時-iam-user-の削除) | 一時 IAM user を消す | root | Credential report の IAM user が break-glass の2つだけ、root はアクセスキー無しで MFA が有効。削除の記録を issue に書いた |
 
 - 上から順に行う。前の作業の完了条件を満たすまで次へ進まない
 - 2-2 の結果と 2-4 は翌日以降に揃う。待つ間に段1 へ進んでよい。2-4 は、管理アカウントの workload root に finops を置く apply より前に済ませる
@@ -54,7 +54,7 @@
 - [ ] MFA デバイス2台（例: セキュリティキー2本、またはセキュリティキー1本＋認証アプリ）。root と一時 IAM user で別の MFA を使うなら、その分も
 - [ ] root のメールアドレスとパスワード（パスワードマネージャー）
 - [ ] 一時 IAM user 用に生成した強いパスワード
-- [ ] AWS CLI 2.32.0 以上（`aws --version`）
+- [ ] AWS CLI 2.32.0 以上（`aws --version`）。リポジトリの `make host-tools-install` で、AWS CLI と Terraform が入っていない状態から入れる —— そのとき `mise.lock` の照合値で確かめる（既に入っている版は確かめ直さない。Intel の Mac は `mise.lock` に entry が無いので入らない。[README](../../README.md)「使い方」）
 - [ ] 今後も受信できる電話番号（primary contact に登録する）
 
 ### アカウントの準備
@@ -115,6 +115,8 @@
 | --- | --- |
 | AWS CLI | 2.32.0 以上 |
 | Terraform | 1.15.0 以上 |
+
+Terraform の 1.15.0 は、S3 backend が `aws login` の資格情報を読める版である。env の identity root と workload root の `required_version` の下限 `>= 1.15.0` は、この条件を root の実行の前提として持つ（[ADR-0205](../adr/0205-module-dependency-policy.md) 決定8）。
 
 1. `aws --version` と `terraform version` で上表を満たすことを確かめる
 2. `env | grep AWS_` で `AWS_ACCESS_KEY_ID` と `AWS_SECRET_ACCESS_KEY` が設定されていないことを確かめる（設定されていると `AWS_PROFILE` より優先される）
@@ -179,7 +181,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
 #### 2-5. メンバーアカウントのメールを置く
 
-段4 の apply は、メンバーアカウント（security・log-archive・dev・stg・prd・sandbox）も作る。`env/admin/identity` が立ち上げの中のメンバーアカウントの module を呼んでいる間（[メンバーアカウントの立ち上げ 手順書](member-bootstrap.md)）は、新しいアカウントの段2-4 を行えない。その provider がまだ無いアカウントの ID を読むためである（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定8）。`make bootstrap-check-account` の最後の確認の行（`段2-4 の前提 …`）が、木がその間でないことを確かめる。段2 の plan はそのメールを管理アカウントの parameter から読むので、parameter が無いと落ちる。[organization-baseline 手順書](organization-baseline.md#38-メンバーアカウントを作る) の手順1-3 を行う。
+段4 の apply は、メンバーアカウント（security・log-archive・dev・stg・prd）も作る。`env/admin/identity` が立ち上げの中のメンバーアカウントの module を呼んでいる間（[メンバーアカウントの立ち上げ 手順書](member-bootstrap.md)）は、新しいアカウントの段2-4 を行えない。その provider がまだ無いアカウントの ID を読むためである（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定8）。`make bootstrap-check-account` の最後の確認の行（`段2-4 の前提 …`）が、木がその間でないことを確かめる。段2 の plan はそのメールを管理アカウントの parameter から読むので、parameter が無いと落ちる。[organization-baseline 手順書](organization-baseline.md#38-メンバーアカウントを作る) の手順1-3 を行う。
 
 ### 段1. state Bucket を作る
 
@@ -224,7 +226,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
 > **重要**: 段2 では apply しない。
 
-最初の plan の前に、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `false` にして（`module "organization_baseline"` の `identity_center` が `null` になる）commit する。ほかの行は変えない。`identity_center` が null の間は、渡す値も null になる。この commit は段3 の Pull Request に含める。IAM Identity Center は組織の後でしか有効にできず、`identity_center` があると段2-4 の plan が Identity Center のインスタンスを読めずに落ちる。Identity Center は段5 の後に [organization-baseline 手順書](organization-baseline.md#33-identity-center-を有効にする) の 3.3 で有効にし、その手順7 で戻す。
+最初の plan の前に、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `false` にして（`module "organization_baseline"` の `identity_center` が `null` になる）commit する。あわせて、ops-migrate の role を段1 の宣言に戻す（log-archive のほかの identity root の `ops_ledger_key_lookup` を `false`、CI の入口の登録簿の ops の3つの種別を `DeniedAfterStage2`。log-archive の記録の鍵がまだ無いので、段2 の宣言のままでは記録の鍵の読みで落ちる。段2 へは [ops-ledger 手順書](ops-ledger.md) の 3.3 で戻す）。ほかの行は変えない。`identity_center` が null の間は、渡す値も null になる。この commit は段3 の Pull Request に含める。IAM Identity Center は組織の後でしか有効にできず、`identity_center` があると段2-4 の plan が Identity Center のインスタンスを読めずに落ちる。Identity Center は段5 の後に [organization-baseline 手順書](organization-baseline.md#33-identity-center-を有効にする) の 3.3 で有効にし、その手順7 で戻す。
 
 1. init する。段2 から段4 の `make` には `TF_LOCAL_MISSING_STATE_KEY=sse-s3` を付ける
 
@@ -564,6 +566,14 @@ aws s3api delete-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID"
 Credential report の IAM user が break-glass の2つ（`break-glass-1`・`break-glass-2`）だけで、root の行でアクセスキーが無く MFA が有効で、`~/.aws/credentials` にこのアカウントのアクセスキーが無ければ完了。この後、管理アカウントの root を日常の手元の入口に使わない。日常の入口は [organization-baseline 手順書](organization-baseline.md) の 3.12 が持つ。
 
 IAM Identity Center を有効にした後（[organization-baseline.md](organization-baseline.md) 3.12）に、同じ状態を `make bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` でも確かめる。呼び出し元が IAM user でも root でもなく、IAM user が break-glass の2つだけで、root とどの user にもアクセスキーが無く、割り当ての無い仮想 MFA が無ければ `NG 0 件` になる。削除はこの確認を待たない。
+
+削除の実行を、bootstrap を追う issue に記録する。削除は Pull Request を伴わないので、記録の置き場は issue である。削除の日時と実行者は管理アカウントの CloudTrail の Event history に残るが、Event history は90日で読めなくなる。そのため、削除の後すぐに書き、`make bootstrap-verify` の出力は確かめた後に足す。
+
+- 実行者（root）
+- 日時
+- 対象アカウント（「管理アカウント」と書く。アカウント ID・ARN・メールアドレスは書かない）
+- Credential report の要約（break-glass の2つの user が在ること、ほかの IAM user の件数、root のアクセスキーの有無と MFA の有効）。user の名前はメールアドレスを含みうるので、宣言の2つのほかは件数だけを書く
+- `make bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` の出力
 
 ## トラブルシューティング
 

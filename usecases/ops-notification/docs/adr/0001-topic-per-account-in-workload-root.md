@@ -7,7 +7,7 @@
 
 ## Context
 
-基盤系のアラームと検知の通知は、送り手（CloudWatch の alarm、EventBridge の rule、Budgets、Cost Anomaly Detection）と同じアカウントで生まれる。通知の Topic を1つのアカウントに集めると、他のアカウントからの publish を Topic Policy と Key Policy で許すことになり、送り手のアカウントが乗っ取られたときに集約先へ偽の通知を送れる。`docs/v1.0-plan/scope.md` 第9.3節は、通知先の Topic を各アカウントの `ops-notification` が1つずつ持ち、送れるのは同じアカウントの送り手だけとする（#97）。
+基盤系のアラームと検知の通知は、送り手（CloudWatch の alarm、EventBridge の rule、Budgets、Cost Anomaly Detection）と同じアカウントで生まれる。通知の Topic を1つのアカウントに集めると、他のアカウントからの publish を Topic Policy と Key Policy で許すことになり、送り手のアカウントが乗っ取られたときに集約先へ偽の通知を送れる。
 
 state は apply する role ごとに root を分ける（repository-wide/ADR-0604 (state-split-by-apply-role) 決定2-5）。このユースケースは bootstrap の構成物ではないので、identity root ではなく workload root に置く。
 
@@ -17,7 +17,7 @@ state は apply する role ごとに root を分ける（repository-wide/ADR-06
 
 1. 1つのアカウントに、provider の region の Topic を1つ置き、そのアカウントの workload root から呼ぶ。us-east-1 の Topic は、us-east-1 にしか出ない metric の alarm の通知先であり、その alarm を置くアカウントにだけ1つ置く。置くかどうかは入力 `notify_global_metric_alarms`（必須の bool）で受ける。入力の値は、root が呼ぶ usecase から決まる。us-east-1 にしか出ない metric の alarm を持つ usecase の一覧を root-check の宣言に置き、その usecase を呼ぶ workload root だけが `true` を literal で渡すことを `RT107` が照らす。置かないとき、出力 `us_east_1_topic_arn` は `null` で、それを通知先に受ける usecase の入力（`nullable = false`）が plan で落ちる。us-east-1 の Topic と鍵は resource の `region = "us-east-1"` で置き、`modules/sns`・`modules/kms` と同じ値を `internal/` に写す（repository-wide/ADR-0208 決定1・2）。us-east-1 は aws の partition の region なので、このユースケースは aws の partition の外では動かない（Chatbot の構成の region も同じ。ops-notification/ADR-0201 (chat-destination-read-only) 決定6）。
 2. Topic へ publish できるのは、同じアカウントの AWS のサービス（ops-notification/ADR-0101 (fixed-publishers)）と、IAM で `sns:Publish` を与えた同じアカウントの role（心拍の role）だけとする。他のアカウントからの publish の口を持たない。
-3. 宛先（Chatbot の Slack の channel）は、アカウントごとに構成する。7つのアカウントそれぞれで Slack の workspace の認可が要る。
+3. 宛先（Chatbot の Slack の channel）は、アカウントごとに構成する。6つのアカウントそれぞれで Slack の workspace の認可が要る。
 4. 管理アカウント（`env = "admin"`）にも、ほかのアカウントと同じく、provider の region の Topic・鍵・心拍・Chatbot の構成と、決定1 の条件の下の us-east-1 の Topic と鍵を置く。AWS Organizations User Guide「Best practices for the management account」は、管理アカウントに置くものを管理アカウントでしかできないものに限ることを勧める。この推奨から外れる。Topic は同じアカウントの送り手の宛先で（決定1・2）、その送り手と同じアカウントで生まれて消える。管理アカウントの送り手（心拍と、管理アカウントにしか置けない構成物の通知）の宛先を別のアカウントに置くと、決定2 が拒む越境の publish を要る。管理アカウントには SCP が効かないので、Topic・鍵・role の守りは Topic Policy・Key Policy・permissions boundary と、apply の role の権限の列挙が持つ。
 
 ## 検討した代替案

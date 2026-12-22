@@ -38,7 +38,7 @@ func Test_readEnvironments(t *testing.T) {
 	t.Run("宣言を読む", func(t *testing.T) {
 		t.Parallel()
 		p := writeFile(t, t.TempDir(), "e.json", `[{"name": "x-plan", "deploy_from": "protected-and-pull-requests", "can_admins_bypass": false}]`)
-		envs, err := readEnvironments(p, "")
+		envs, err := readEnvironments(p)
 		require.NoError(t, err)
 		require.Len(t, envs, 1)
 		assert.Equal(t, "x-plan", envs[0].Name)
@@ -47,7 +47,7 @@ func Test_readEnvironments(t *testing.T) {
 	t.Run("解釈できなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		p := writeFile(t, t.TempDir(), "e.json", `[{"name": "x", "deploy_from": "any", "can_admins_bypass": false, "wait_timer": 0}]`)
-		_, err := readEnvironments(p, "")
+		_, err := readEnvironments(p)
 		require.ErrorIs(t, err, errDeclaration)
 	})
 
@@ -56,33 +56,43 @@ func Test_readEnvironments(t *testing.T) {
 		p := writeFile(t, t.TempDir(), "e.json", `[
 			{"name": "x-ops-apply", "deploy_from": "deploy-branch", "can_admins_bypass": false, "reviewers": ["repository-owner"]},
 			{"name": "x-ops-approve", "deploy_from": "deploy-branch", "can_admins_bypass": false, "reviewers": ["repository-owner"]}]`)
-		envs, err := readEnvironments(p, "")
+		envs, err := readEnvironments(p)
 		require.NoError(t, err)
 		require.Len(t, envs, 2)
 		require.NotNil(t, envs[1].Reviewers)
 		assert.Equal(t, []string{reviewerRepositoryOwner}, *envs[1].Reviewers)
 	})
 
-	t.Run("承認者を持てない environment の空の一覧も拒む", func(t *testing.T) {
+	t.Run("dev の apply は reviewers の省略を許し、明示した null を拒む", func(t *testing.T) {
 		t.Parallel()
-		p := writeFile(t, t.TempDir(), "e.json", `[{"name": "x", "deploy_from": "any", "can_admins_bypass": false, "reviewers": []}]`)
-		_, err := readEnvironments(p, "")
+		omitted := writeFile(t, t.TempDir(), "e.json", `[{"name": "dev-ops-apply", "deploy_from": "deploy-branch", "can_admins_bypass": false}]`)
+		envs, err := readEnvironments(omitted)
+		require.NoError(t, err)
+		require.Len(t, envs, 1)
+		assert.Nil(t, envs[0].Reviewers)
+		explicit := writeFile(t, t.TempDir(), "e.json", `[{"name": "dev-ops-apply", "deploy_from": "deploy-branch", "can_admins_bypass": false, "reviewers": null}]`)
+		_, err = readEnvironments(explicit)
 		require.ErrorIs(t, err, errDeclaration)
 	})
 
-	t.Run("検証の器の env を受け取り、その apply の pull-requests を通す", func(t *testing.T) {
+	t.Run("承認者を持てないほかの environment の明示した null も拒む", func(t *testing.T) {
 		t.Parallel()
-		p := writeFile(t, t.TempDir(), "e.json", `[{"name": "sandbox-apply", "deploy_from": "pull-requests", "can_admins_bypass": false}]`)
-		envs, err := readEnvironments(p, "sandbox")
-		require.NoError(t, err)
-		require.Len(t, envs, 1)
-		assert.Equal(t, deployFromPullRequests, envs[0].DeployFrom)
+		p := writeFile(t, t.TempDir(), "e.json", `[{"name": "x", "deploy_from": "any", "can_admins_bypass": false, "reviewers": null}]`)
+		_, err := readEnvironments(p)
+		require.ErrorIs(t, err, errDeclaration)
+	})
+
+	t.Run("承認者を持てない environment の空の一覧も拒む", func(t *testing.T) {
+		t.Parallel()
+		p := writeFile(t, t.TempDir(), "e.json", `[{"name": "x", "deploy_from": "any", "can_admins_bypass": false, "reviewers": []}]`)
+		_, err := readEnvironments(p)
+		require.ErrorIs(t, err, errDeclaration)
 	})
 
 	t.Run("規則に反すれば失敗する", func(t *testing.T) {
 		t.Parallel()
 		p := writeFile(t, t.TempDir(), "e.json", `[]`)
-		_, err := readEnvironments(p, "")
+		_, err := readEnvironments(p)
 		require.ErrorIs(t, err, errEmptyDeclaration)
 	})
 
@@ -99,7 +109,7 @@ func Test_readEnvironments(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := writeFile(t, t.TempDir(), "e.json", tc.body)
-			_, err := readEnvironments(p, "")
+			_, err := readEnvironments(p)
 			require.ErrorIs(t, err, errDeclaration)
 		})
 	}
@@ -169,10 +179,9 @@ func Test_validateEnvironments(t *testing.T) {
 		return environment{Name: name, DeployFrom: from, CanAdminsBypass: off, Reviewers: owner}
 	}
 	cases := []struct {
-		name       string
-		in         []environment
-		validation string
-		wantErr    error
+		name    string
+		in      []environment
+		wantErr error
 	}{
 		{"plan / apply / apply-identity / unlock-identity / unlock / 任意の名前は通る", []environment{
 			env("a-plan", deployFromProtectedPR, off),
@@ -181,79 +190,50 @@ func Test_validateEnvironments(t *testing.T) {
 			env("a-unlock-identity", deployFromDeployBranch, off),
 			env("a-unlock", deployFromDeployBranch, off),
 			env("copilot", deployFromAny, off),
-		}, "", nil},
-		{"0件は拒む", nil, "", errEmptyDeclaration},
-		{"名前が空なら拒む", []environment{env("", deployFromAny, off)}, "", errDeclaration},
-		{"名前の重複は拒む", []environment{env("x", deployFromAny, off), env("x", deployFromAny, off)}, "", errDeclaration},
-		{"未知の deploy_from は拒む", []environment{env("x", "all", off)}, "", errDeclaration},
-		{"can_admins_bypass の省略は拒む", []environment{env("x", deployFromAny, nil)}, "", errDeclaration},
-		{"管理者の迂回を許す宣言は拒む", []environment{env("x", deployFromAny, boolPtr(true))}, "", errDeclaration},
-		{"apply が Pull Request を許す宣言は拒む", []environment{env("a-apply", deployFromProtectedPR, off)}, "", errDeclaration},
-		{"apply-identity が任意のブランチを許す宣言は拒む", []environment{env("a-apply-identity", deployFromAny, off)}, "", errDeclaration},
-		{"unlock-identity が Pull Request を許す宣言は拒む", []environment{env("a-unlock-identity", deployFromProtectedPR, off)}, "", errDeclaration},
-		{"plan が Pull Request を許さない宣言は拒む", []environment{env("a-plan", deployFromProtected, off)}, "", errDeclaration},
-		{"apply が保護ブランチ全体を許す宣言は拒む", []environment{env("a-apply", deployFromProtected, off)}, "", errDeclaration},
-		{"unlock-identity が保護ブランチ全体を許す宣言は拒む", []environment{env("a-unlock-identity", deployFromProtected, off)}, "", errDeclaration},
-		{"unlock が Pull Request を許す宣言は拒む", []environment{env("a-unlock", deployFromProtectedPR, off)}, "", errDeclaration},
-		{"unlock が保護ブランチ全体を許す宣言は拒む", []environment{env("a-unlock", deployFromProtected, off)}, "", errDeclaration},
-		{"plan がデプロイブランチだけを許す宣言は拒む", []environment{env("a-plan", deployFromDeployBranch, off)}, "", errDeclaration},
-		{"deployment-identity の名前でない environment は deploy-branch を使えない", []environment{env("copilot", deployFromDeployBranch, off)}, "", errDeclaration},
-		{"検証の器の env の apply と apply-identity は pull-requests で通る", []environment{
-			env("sandbox-plan", deployFromProtectedPR, off),
-			env("sandbox-apply", deployFromPullRequests, off),
-			env("sandbox-apply-identity", deployFromPullRequests, off),
-			env("sandbox-unlock-identity", deployFromDeployEnvBranches, off),
-			env("sandbox-unlock", deployFromDeployEnvBranches, off),
-		}, "sandbox", nil},
-		{"検証の器の env の lock の解除がその env のデプロイブランチを許す宣言は拒む", []environment{env("sandbox-unlock", deployFromDeployBranch, off)}, "sandbox", errDeclaration},
-		{"validation が名指さない env の lock の解除は deploy-env-branches を使えない", []environment{env("admin-unlock", deployFromDeployEnvBranches, off)}, "sandbox", errDeclaration},
-		{"検証の器の env の apply は deploy-env-branches を使えない", []environment{env("sandbox-apply", deployFromDeployEnvBranches, off)}, "sandbox", errDeclaration},
-		{"deployment-identity の名前でない environment は deploy-env-branches を使えない", []environment{env("copilot", deployFromDeployEnvBranches, off)}, "sandbox", errDeclaration},
-		{"検証の器の env の apply がデプロイブランチを許す宣言は拒む", []environment{env("sandbox-apply", deployFromDeployBranch, off)}, "sandbox", errDeclaration},
-		{"検証の器の env の lock の解除は pull-requests を使えない", []environment{env("sandbox-unlock", deployFromPullRequests, off)}, "sandbox", errDeclaration},
-		{"検証の器の env の plan は pull-requests を使えない", []environment{env("sandbox-plan", deployFromPullRequests, off)}, "sandbox", errDeclaration},
-		{"validation が名指さない env の apply は pull-requests を使えない", []environment{env("dev-apply", deployFromPullRequests, off)}, "sandbox", errDeclaration},
-		{"validation が無ければ apply は pull-requests を使えない", []environment{env("sandbox-apply", deployFromPullRequests, off)}, "", errDeclaration},
-		{"deployment-identity の名前でない environment は pull-requests を使えない", []environment{env("copilot", deployFromPullRequests, off)}, "sandbox", errDeclaration},
-		{"検証の role は保護ブランチ全体を許して通る", []environment{env("sandbox-integration", deployFromProtected, off)}, "sandbox", nil},
-		{"検証の role がデプロイブランチを許す宣言は拒む", []environment{env("sandbox-integration", deployFromDeployBranch, off)}, "sandbox", errDeclaration},
-		{"検証の role が Pull Request を許す宣言は拒む", []environment{env("sandbox-integration", deployFromProtectedPR, off)}, "sandbox", errDeclaration},
-		{"検証の role が Pull Request だけを許す宣言は拒む", []environment{env("sandbox-integration", deployFromPullRequests, off)}, "sandbox", errDeclaration},
-		{"検証の role が任意のブランチを許す宣言は拒む", []environment{env("sandbox-integration", deployFromAny, off)}, "sandbox", errDeclaration},
-		{"掃除の role は保護ブランチ全体を許して通る", []environment{env("sandbox-cleanup", deployFromProtected, off)}, "sandbox", nil},
-		{"掃除の role が Pull Request を許す宣言は拒む", []environment{env("sandbox-cleanup", deployFromProtectedPR, off)}, "sandbox", errDeclaration},
-		{"掃除の role が Pull Request だけを許す宣言は拒む", []environment{env("sandbox-cleanup", deployFromPullRequests, off)}, "sandbox", errDeclaration},
-		{"掃除の role が任意のブランチを許す宣言は拒む", []environment{env("sandbox-cleanup", deployFromAny, off)}, "sandbox", errDeclaration},
-		{"掃除の role がデプロイブランチを許す宣言は拒む", []environment{env("sandbox-cleanup", deployFromDeployBranch, off)}, "sandbox", errDeclaration},
-		{"掃除の role が env を持つデプロイブランチを許す宣言は拒む", []environment{env("sandbox-cleanup", deployFromDeployEnvBranches, off)}, "sandbox", errDeclaration},
+		}, nil},
+		{"0件は拒む", nil, errEmptyDeclaration},
+		{"名前が空なら拒む", []environment{env("", deployFromAny, off)}, errDeclaration},
+		{"名前の重複は拒む", []environment{env("x", deployFromAny, off), env("x", deployFromAny, off)}, errDeclaration},
+		{"未知の deploy_from は拒む", []environment{env("x", "all", off)}, errDeclaration},
+		{"can_admins_bypass の省略は拒む", []environment{env("x", deployFromAny, nil)}, errDeclaration},
+		{"管理者の迂回を許す宣言は拒む", []environment{env("x", deployFromAny, boolPtr(true))}, errDeclaration},
+		{"apply が Pull Request を許す宣言は拒む", []environment{env("a-apply", deployFromProtectedPR, off)}, errDeclaration},
+		{"apply-identity が任意のブランチを許す宣言は拒む", []environment{env("a-apply-identity", deployFromAny, off)}, errDeclaration},
+		{"unlock-identity が Pull Request を許す宣言は拒む", []environment{env("a-unlock-identity", deployFromProtectedPR, off)}, errDeclaration},
+		{"plan が Pull Request を許さない宣言は拒む", []environment{env("a-plan", deployFromProtected, off)}, errDeclaration},
+		{"apply が保護ブランチ全体を許す宣言は拒む", []environment{env("a-apply", deployFromProtected, off)}, errDeclaration},
+		{"unlock-identity が保護ブランチ全体を許す宣言は拒む", []environment{env("a-unlock-identity", deployFromProtected, off)}, errDeclaration},
+		{"unlock が Pull Request を許す宣言は拒む", []environment{env("a-unlock", deployFromProtectedPR, off)}, errDeclaration},
+		{"unlock が保護ブランチ全体を許す宣言は拒む", []environment{env("a-unlock", deployFromProtected, off)}, errDeclaration},
+		{"plan がデプロイブランチだけを許す宣言は拒む", []environment{env("a-plan", deployFromDeployBranch, off)}, errDeclaration},
+		{"deployment-identity の名前でない environment は deploy-branch を使えない", []environment{env("copilot", deployFromDeployBranch, off)}, errDeclaration},
 		{"ops-migrate の role と承認の environment はデプロイブランチを許して通る", []environment{
 			env("a-ops-plan", deployFromDeployBranch, off),
 			gated("a-ops-apply", deployFromDeployBranch),
 			gated("a-ops-approve", deployFromDeployBranch),
 			env("a-ops-verify", deployFromDeployBranch, off),
-		}, "sandbox", nil},
-		{"検証の器の env の ops-migrate の role と承認の environment は deploy-env-branches で通る", []environment{
-			env("sandbox-ops-plan", deployFromDeployEnvBranches, off),
-			gated("sandbox-ops-apply", deployFromDeployEnvBranches),
-			gated("sandbox-ops-approve", deployFromDeployEnvBranches),
-			env("sandbox-ops-verify", deployFromDeployEnvBranches, off),
-		}, "sandbox", nil},
-		{"ops-migrate の plan が Pull Request を許す宣言は拒む", []environment{env("a-ops-plan", deployFromProtectedPR, off)}, "sandbox", errDeclaration},
-		{"検証の器の env の ops-migrate の apply が Pull Request だけを許す宣言は拒む", []environment{gated("sandbox-ops-apply", deployFromPullRequests), gated("sandbox-ops-approve", deployFromPullRequests)}, "sandbox", errDeclaration},
-		{"承認の environment が対の apply と違うブランチを許す宣言は拒む", []environment{gated("sandbox-ops-apply", deployFromDeployEnvBranches), gated("sandbox-ops-approve", deployFromDeployBranch)}, "sandbox", errDeclaration},
-		{"承認の environment が保護ブランチ全体を許す宣言は拒む", []environment{gated("a-ops-apply", deployFromDeployBranch), gated("a-ops-approve", deployFromProtected)}, "sandbox", errDeclaration},
-		{"ops-migrate の apply が承認者を持たない宣言は拒む", []environment{env("a-ops-apply", deployFromDeployBranch, off), gated("a-ops-approve", deployFromDeployBranch)}, "", errDeclaration},
-		{"承認の environment が承認者を持たない宣言は拒む", []environment{gated("a-ops-apply", deployFromDeployBranch), env("a-ops-approve", deployFromDeployBranch, off)}, "", errDeclaration},
-		{"ops-migrate の apply に対の承認の environment が無ければ拒む", []environment{gated("a-ops-apply", deployFromDeployBranch)}, "", errDeclaration},
-		{"承認の environment に対の apply が無ければ拒む", []environment{gated("a-ops-approve", deployFromDeployBranch)}, "", errDeclaration},
-		{"ほかの environment が承認者を持つ宣言は拒む", []environment{gated("a-ops-plan", deployFromDeployBranch)}, "", errDeclaration},
-		{"deployment-identity の名前でない environment が承認者を持つ宣言は拒む", []environment{gated("copilot", deployFromAny)}, "", errDeclaration},
-		{"validation が名指さない env の ops-migrate の role は deploy-env-branches を使えない", []environment{env("a-ops-verify", deployFromDeployEnvBranches, off)}, "sandbox", errDeclaration},
+		}, nil},
+		{"ops-migrate の plan が Pull Request を許す宣言は拒む", []environment{env("a-ops-plan", deployFromProtectedPR, off)}, errDeclaration},
+		{"承認の environment が保護ブランチ全体を許す宣言は拒む", []environment{gated("a-ops-apply", deployFromDeployBranch), gated("a-ops-approve", deployFromProtected)}, errDeclaration},
+		{"ops-migrate の apply が承認者を持たない宣言は拒む", []environment{env("a-ops-apply", deployFromDeployBranch, off), gated("a-ops-approve", deployFromDeployBranch)}, errDeclaration},
+		{"承認の environment が承認者を持たない宣言は拒む", []environment{gated("a-ops-apply", deployFromDeployBranch), env("a-ops-approve", deployFromDeployBranch, off)}, errDeclaration},
+		{"ops-migrate の apply に対の承認の environment が無ければ拒む", []environment{gated("a-ops-apply", deployFromDeployBranch)}, errDeclaration},
+		{"承認の environment に対の apply が無ければ拒む", []environment{gated("a-ops-approve", deployFromDeployBranch)}, errDeclaration},
+		{"ほかの environment が承認者を持つ宣言は拒む", []environment{gated("a-ops-plan", deployFromDeployBranch)}, errDeclaration},
+		{"deployment-identity の名前でない environment が承認者を持つ宣言は拒む", []environment{gated("copilot", deployFromAny)}, errDeclaration},
+		{"merge を承認とする env は、承認者の無い apply と承認の environment の無い組で通る", []environment{
+			env("dev-ops-plan", deployFromDeployBranch, off),
+			env("dev-ops-apply", deployFromDeployBranch, off),
+			env("dev-ops-verify", deployFromDeployBranch, off),
+		}, nil},
+		{"merge を承認とする env の apply が承認者を持つ宣言は拒む", []environment{gated("dev-ops-apply", deployFromDeployBranch)}, errDeclaration},
+		{"merge を承認とする env の承認の environment は拒む", []environment{env("dev-ops-apply", deployFromDeployBranch, off), gated("dev-ops-approve", deployFromDeployBranch)}, errDeclaration},
+		{"承認者を持つ env は、dev の形（承認者の無い apply だけ）を拒む", []environment{env("stg-ops-apply", deployFromDeployBranch, off)}, errDeclaration},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := validateEnvironments(tc.in, tc.validation)
+			err := validateEnvironments(tc.in)
 			if tc.wantErr == nil {
 				require.NoError(t, err)
 				return
@@ -279,46 +259,22 @@ func Test_requiredDeployFrom(t *testing.T) {
 		{"admin-unlocker", "", false},
 		{"copilot", "", false},
 		{"admin-planner", "", false},
-		{"sandbox-apply", deployFromPullRequests, true},
-		{"sandbox-apply-identity", deployFromPullRequests, true},
-		{"sandbox-plan", deployFromProtectedPR, true},
-		{"sandbox-unlock", deployFromDeployEnvBranches, true},
-		{"sandbox-unlock-identity", deployFromDeployEnvBranches, true},
-		{"sandbox-integration", deployFromProtected, true},
-		{"admin-integration", deployFromProtected, true},
-		{"sandbox-cleanup", deployFromProtected, true},
 		{"admin-ops-plan", deployFromDeployBranch, true},
 		{"admin-ops-apply", deployFromDeployBranch, true},
 		{"admin-ops-verify", deployFromDeployBranch, true},
-		{"sandbox-ops-plan", deployFromDeployEnvBranches, true},
-		{"sandbox-ops-apply", deployFromDeployEnvBranches, true},
-		{"sandbox-ops-verify", deployFromDeployEnvBranches, true},
 		{"admin-ops-unlock", "", false},
 		{"admin-ops-approve", deployFromDeployBranch, true},
-		{"sandbox-ops-approve", deployFromDeployEnvBranches, true},
 		{"ops-approve", "", false},
 		{"admin-approve", "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, ok := requiredDeployFrom(tc.name, "sandbox")
+			got, ok := requiredDeployFrom(tc.name)
 			assert.Equal(t, tc.wantOK, ok)
 			assert.Equal(t, tc.want, got)
 		})
 	}
-	t.Run("validation が無ければ同じ名前の apply もデプロイブランチを要る", func(t *testing.T) {
-		t.Parallel()
-		got, ok := requiredDeployFrom("sandbox-apply", "")
-		assert.True(t, ok)
-		assert.Equal(t, deployFromDeployBranch, got)
-	})
-	t.Run("validation が名指さない env の apply はデプロイブランチを要る", func(t *testing.T) {
-		t.Parallel()
-		got, ok := requiredDeployFrom("dev-apply", "sandbox")
-		assert.True(t, ok)
-		assert.Equal(t, deployFromDeployBranch, got)
-	})
 }
 
 func Test_deployNamesByEnv(t *testing.T) {
@@ -404,30 +360,9 @@ func Test_environmentPatterns(t *testing.T) {
 		}
 	})
 
-	t.Run("pull-requests は Pull Request の ref だけに展開する", func(t *testing.T) {
-		t.Parallel()
-		for _, name := range []string{"sandbox-apply", "sandbox-apply-identity"} {
-			assert.Equal(t, []string{pullRequestRef}, environmentPatterns(b, env(name, deployFromPullRequests)), name)
-		}
-	})
-
 	t.Run("承認の environment の deploy-branch は対の env のデプロイブランチだけに展開する", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{"admin"}, environmentPatterns(b, env("admin-ops-approve", deployFromDeployBranch)))
-	})
-
-	t.Run("deploy-env-branches は env を持つデプロイブランチだけに展開する", func(t *testing.T) {
-		t.Parallel()
-		for _, name := range []string{"sandbox-unlock", "sandbox-unlock-identity"} {
-			assert.Equal(t, []string{"admin"}, environmentPatterns(b, env(name, deployFromDeployEnvBranches)), name)
-		}
-	})
-
-	t.Run("deploy-env-branches は env を持つデプロイブランチが無ければ何も許さない", func(t *testing.T) {
-		t.Parallel()
-		got := environmentPatterns(branches{Deploy: []branchdecl.DeployBranch{{Branch: "production"}}}, env("sandbox-unlock", deployFromDeployEnvBranches))
-		assert.NotNil(t, got)
-		assert.Empty(t, got)
 	})
 
 	t.Run("deploy-branch は env のデプロイブランチが無ければ何も許さない", func(t *testing.T) {
@@ -536,7 +471,7 @@ func Test_approvePair(t *testing.T) {
 	}{
 		{"admin-ops-approve", "admin-ops-apply", true},
 		{"log-archive-ops-approve", "log-archive-ops-apply", true},
-		{"sandbox-ops-approve", "sandbox-ops-apply", true},
+		{"dev-ops-approve", "dev-ops-apply", true},
 		{"ops-approve", "", false},
 		{"-ops-approve", "", false},
 		{"admin-ops-ops-approve", "", false},
@@ -558,12 +493,37 @@ func Test_requiresReviewers(t *testing.T) {
 	t.Parallel()
 
 	want := map[string]bool{
-		"admin-ops-apply": true, "admin-ops-approve": true, "sandbox-ops-apply": true, "sandbox-ops-approve": true,
+		"admin-ops-apply": true, "admin-ops-approve": true, "dev-ops-apply": false, "dev-ops-approve": true, "stg-ops-apply": true,
 		"admin-ops-plan": false, "admin-ops-verify": false, "admin-apply": false, "admin-apply-identity": false,
 		"ops-approve": false, "ops-apply": false, "copilot": false,
 	}
 	for name, w := range want {
 		assert.Equal(t, w, requiresReviewers(name), name)
+	}
+}
+
+func Test_mergeApprovedEnv(t *testing.T) {
+	t.Parallel()
+
+	for desc, tc := range map[string]struct {
+		name   string
+		want   string
+		wantOK bool
+	}{
+		"dev の apply は dev":        {"dev-ops-apply", "dev", true},
+		"dev の承認は dev":             {"dev-ops-approve", "dev", true},
+		"dev の plan は対象外":          {"dev-ops-plan", "", false},
+		"dev の ops でない apply は対象外": {"dev-apply", "", false},
+		"stg の apply は対象外":         {"stg-ops-apply", "", false},
+		"stg の承認は対象外":              {"stg-ops-approve", "", false},
+		"env の無い名前は対象外":            {"ops-apply", "", false},
+	} {
+		t.Run(desc, func(t *testing.T) {
+			t.Parallel()
+			got, ok := mergeApprovedEnv(tc.name)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.want, got)
+		})
 	}
 }
 
@@ -612,6 +572,11 @@ func Test_validateReviewers(t *testing.T) {
 		{"記号とほかの値の組は拒む", "a-ops-apply", list(reviewerRepositoryOwner, "team"), true},
 		{"ほかの environment の記号は拒む", "a-apply", list(reviewerRepositoryOwner), true},
 		{"ほかの environment の空の一覧は拒む", "copilot", list(), true},
+		{"merge を承認とする env の apply は省略で通る", "dev-ops-apply", nil, false},
+		{"merge を承認とする env の apply の記号は拒む", "dev-ops-apply", list(reviewerRepositoryOwner), true},
+		{"merge を承認とする env の apply の空の一覧は拒む", "dev-ops-apply", list(), true},
+		{"merge を承認とする env の承認の environment は承認者があっても拒む", "dev-ops-approve", list(reviewerRepositoryOwner), true},
+		{"merge を承認とする env の承認の environment は承認者が無くても拒む", "dev-ops-approve", nil, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -650,10 +615,52 @@ func Test_checkApprovePairs(t *testing.T) {
 		require.ErrorIs(t, err, errDeclaration)
 		assert.ErrorContains(t, err, "a-ops-approve")
 	})
+	t.Run("merge を承認とする env の apply には、承認の environment を求めない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkApprovePairs(names("dev-ops-apply", "stg-ops-apply", "stg-ops-approve")))
+	})
+	t.Run("dev の apply と並ぶ、承認者を持つ stg の apply に承認の environment が無ければ、stg-ops-approve だけを名指して拒む", func(t *testing.T) {
+		t.Parallel()
+		owner := []string{reviewerRepositoryOwner}
+		envs := []environment{{Name: "dev-ops-apply"}, {Name: "stg-ops-apply", Reviewers: &owner}}
+		err := checkApprovePairs(envs)
+		require.ErrorIs(t, err, errDeclaration)
+		assert.ErrorContains(t, err, "stg-ops-approve")
+		assert.NotContains(t, err.Error(), "dev-ops-approve")
+	})
 	t.Run("承認の environment だけなら拒み、欠けた名前を出す", func(t *testing.T) {
 		t.Parallel()
 		err := checkApprovePairs(names("a-ops-approve"))
 		require.ErrorIs(t, err, errDeclaration)
 		assert.ErrorContains(t, err, "a-ops-apply")
+	})
+}
+
+func Test_rejectNullReviewers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reviewers の省略と一覧は通る", func(t *testing.T) {
+		t.Parallel()
+		p := writeFile(t, t.TempDir(), "e.json", `[{"name": "a"}, {"name": "b", "reviewers": ["repository-owner"]}, {"name": "c", "reviewers": []}]`)
+		require.NoError(t, rejectNullReviewers(p))
+	})
+
+	t.Run("どれかの environment の reviewers が null なら、何件目かを出して errDeclaration", func(t *testing.T) {
+		t.Parallel()
+		p := writeFile(t, t.TempDir(), "e.json", `[{"name": "a"}, {"name": "b", "reviewers": null}]`)
+		err := rejectNullReviewers(p)
+		require.ErrorIs(t, err, errDeclaration)
+		assert.ErrorContains(t, err, "2 件目")
+	})
+
+	t.Run("配列でなければ errDeclaration", func(t *testing.T) {
+		t.Parallel()
+		p := writeFile(t, t.TempDir(), "e.json", `{}`)
+		require.ErrorIs(t, rejectNullReviewers(p), errDeclaration)
+	})
+
+	t.Run("読めなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, rejectNullReviewers(filepath.Join(t.TempDir(), "none.json")), os.ErrNotExist)
 	})
 }

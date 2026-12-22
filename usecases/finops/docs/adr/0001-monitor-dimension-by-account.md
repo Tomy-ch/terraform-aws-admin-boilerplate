@@ -7,7 +7,7 @@
 
 ## Context
 
-アカウントは管理・security・log-archive・sandbox・dev・stg・prd の7つである。通知の Topic は各アカウントの `ops-notification` が持ち、アカウントを越えて送らない。AWS Budgets は別のアカウントの Topic へ通知できない。
+アカウントは管理・security・log-archive・dev・stg・prd の6つである。通知の Topic は各アカウントの `ops-notification` が持ち、アカウントを越えて送らない。AWS Budgets は別のアカウントの Topic へ通知できない。
 
 AWS Well-Architected の COST02-BP05 は、アカウントごとにアカウント全体の支出を見る予算を置くことを、COST01-BP05 は、ワークロードのすべてのアカウントに AWS Budgets を置くことを勧める。Cost Anomaly Detection の User Guide は、組織の主たる次元を AWS managed monitor で覆い、AWS services monitor を並べて持つことを勧める。メンバーアカウントごとに見る monitor（`LINKED_ACCOUNT`）は管理アカウントでしか作れない。AWS managed monitor は、管理アカウントに2つ（うち AWS services monitor は1つ）、メンバーアカウントに1つまでである。
 
@@ -15,7 +15,7 @@ AWS Well-Architected の COST02-BP05 は、アカウントごとにアカウン�
 
 ## Decision
 
-1. 7つのアカウントのすべてに `finops` を置く。予算と異常の通知は、そのアカウントの Topic へ送る。
+1. 6つのアカウントのすべてに `finops` を置く。予算と異常の通知は、そのアカウントの Topic へ送る。
 2. 予算はそのアカウントの費用の全体を見る。管理アカウントの予算は組織の費用の全体を見る。予算を費用の filter で絞らない。
 3. monitor は AWS managed monitor を1つ置く。次元は、管理アカウント（`env = "admin"`）ではメンバーアカウントごと（`LINKED_ACCOUNT`）、ほかのアカウントでは AWS のサービスごと（`SERVICE`）とする。次元は `env` から導き、入力にしない。
 4. 管理アカウントに bootstrap の前提として在る AWS services monitor と、その email の subscription を、`finops` は扱わない。取り込まず、作り直さない。
@@ -61,7 +61,7 @@ AWS Well-Architected の COST02-BP05 は、アカウントごとにアカウン�
 
 - Unit Test: `tests/contract.tftest.hcl` が `env` ごとの monitor の次元と名前を、`internal/cost-anomaly/tests/anomaly.tftest.hcl` が `scope` ごとの次元と、AWS managed monitor であることを mock の plan で確かめる
 - Policy Test（`make tf-policy`）: `PLAN-FINOPS-04` が、予算の `cost_filter`・`filter_expression` が空でないか plan で決まらない入力を落とす
-- Static Analysis（`make root-check`）: `conftest/hcl/root` の `RT106` が、すべての workload root が `finops` をちょうど1回、`count`・`for_each` なしで呼ぶことを確かめる（決定1）。sandbox の destroy と作り直しの間だけ、宣言 `required_callers.finops.except` に `sandbox` を置く。戻し忘れは検査しない
+- Static Analysis（`make root-check`）: `conftest/hcl/root` の `RT106` が、すべての workload root が `finops` をちょうど1回、`count`・`for_each` なしで呼ぶことを確かめる（決定1）
 
 ## 影響
 
@@ -71,7 +71,7 @@ AWS Well-Architected の COST02-BP05 は、アカウントごとにアカウン�
 
 - 外れる推奨: AWS Well-Architected COST01-BP05 の「Set a budget for the overall account spend, and a budget for the workload by using tags」の後半（ワークロードの単位の予算）
 - 外れる理由: ワークロードの単位で予算を切るには、予算の filter（`cost_filter`・`filter_expression`）に、タグの名前と値を Provider と API の表現のまま渡すことになる（repository-wide/ADR-0204 (no-generic-escape-hatch)）。タグを cost allocation tag として有効にする操作も、このユースケースの外にある
-- ユースケース上の制約: 1つのアカウントに1つの env だけを置く（`docs/v1.0-plan/scope.md` 第10.1節）。アカウントの費用の全体の予算が、その env の予算になる
+- ユースケース上の制約: 1つのアカウントに1つの env だけを置く（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。アカウントの費用の全体の予算が、その env の予算になる
 - 影響: cost では、1つのアカウントの中の部分ごとの超過を予算では検知しない。サービスごとの異常は `SERVICE` の monitor が見る。security と availability への影響は無い
 - 代替案: タグの名前と値を型付きの入力で受けて filter を組む案。cost allocation tag の有効化を前提に置くことになり、採らない
 - 見直し条件: 1つのアカウントに複数のワークロードを置く構成を supported にしたとき。タグの規約が型付きの入力として決まったとき

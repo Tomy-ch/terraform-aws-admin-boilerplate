@@ -35,7 +35,6 @@ fixture_decl := {
 	"singletons": {"aws_s3_account_public_access_block": ["account-baseline"]},
 	"unrelated_deprecated_arguments": {"aws_s3_bucket": {"acceleration_status": {"reason": "fixture", "unwritten": null}}},
 	"inline_owned": {},
-	"fixture_internals": {},
 }
 
 fixture_schema := object.union(
@@ -52,7 +51,18 @@ denies_raw(doc, listed, d, parsed, counts) := result if {
 		with data.hcl_parsed_files as parsed
 		with data.hcl_block_counts as counts
 		with data.layer_schema as fixture_schema
+		with data.terraform_pin as fixture_pin
+		with data.owned_attributes as fixture_owned
 }
+
+# fixture_owned は、ADR-0601 決定20 の一覧の写し（tf-local owned-attrs の出力の形）。
+fixture_owned := [
+	{"type": "aws_ecs_service", "attribute": "task_definition"},
+	{"type": "aws_organizations_organization", "attribute": "aws_service_access_principals"},
+]
+
+# fixture_pin は、fixture のどの下限とも違う Terraform の pin。
+fixture_pin := "9.9.9"
 
 denies_with(doc, listed, d) := denies_raw(doc, listed, d, parsed_of(doc), counts_of(doc))
 
@@ -147,7 +157,6 @@ test_LY001_deny_decl_not_object if {
 		"LY001 [宣言の形] data.layer_decl.singletons がオブジェクトではありません",
 		"LY001 [宣言の形] data.layer_decl.unrelated_deprecated_arguments が、親の型から、引数と reason（空でない理由）・unwritten（null か []）へのオブジェクトではありません",
 		"LY001 [宣言の形] data.layer_decl.inline_owned が、親の型から、引数と空でない理由へのオブジェクトではありません",
-		"LY001 [宣言の形] data.layer_decl.fixture_internals がオブジェクトではありません",
 	}
 }
 
@@ -173,7 +182,7 @@ test_LY001_deny_parent_types_as_string if {
 
 test_LY002_deny_files_list_missing if {
 	doc := fx("ok_module")
-	msgs := deny with input as doc with data.layer_decl as fixture_decl with data.layer_schema as fixture_schema
+	msgs := deny with input as doc with data.layer_decl as fixture_decl with data.layer_schema as fixture_schema with data.terraform_pin as fixture_pin
 		with data.hcl_parsed_files as parsed_of(doc) with data.hcl_block_counts as counts_of(doc)
 	some m in with_id(msgs, "LY002")
 	contains(m, "modules/m/main.tf は独立の走査の一覧にありません")
@@ -240,7 +249,7 @@ test_LY004_deny_not_object if {
 
 test_LY004_deny_missing_independent_counts if {
 	doc := fx("ok_module")
-	all := deny with input as doc with data.layer_decl as fixture_decl with data.layer_files as ["modules/m/main.tf"] with data.layer_schema as fixture_schema
+	all := deny with input as doc with data.layer_decl as fixture_decl with data.layer_files as ["modules/m/main.tf"] with data.layer_schema as fixture_schema with data.terraform_pin as fixture_pin
 	msgs := with_id(all, "LY004")
 	count(msgs) == 2
 	some m1 in msgs
@@ -318,8 +327,6 @@ fixture_cases := {
 	"LY201_deny_url_source",
 	"LY201_deny_variable_source",
 	"LY202_deny_outside_root",
-	"LY203_allow_fixture_to_own_usecase",
-	"LY203_allow_security_tooling_fixture_to_finding_notification",
 	"LY203_deny_env_to_env",
 	"LY203_deny_env_to_fixture",
 	"LY203_deny_env_to_identity_root",
@@ -328,15 +335,6 @@ fixture_cases := {
 	"LY203_deny_env_to_module",
 	"LY203_deny_env_to_reference",
 	"LY203_deny_env_to_repository_root",
-	"LY203_deny_fixture_extra_call",
-	"LY203_deny_fixture_to_internal_declared_for_other_usecase",
-	"LY203_deny_fixture_to_module",
-	"LY203_deny_fixture_to_other_fixture",
-	"LY203_deny_fixture_to_other_usecase",
-	"LY203_deny_fixture_to_other_usecase_internal",
-	"LY203_deny_fixture_to_other_usecase_same_name_internal",
-	"LY203_deny_fixture_to_own_internal",
-	"LY203_deny_fixture_to_own_reference",
 	"LY203_deny_internal_to_fixture",
 	"LY203_deny_internal_to_other_usecase_internal",
 	"LY203_deny_internal_to_usecase",
@@ -348,7 +346,6 @@ fixture_cases := {
 	"LY203_deny_reference_to_module",
 	"LY203_deny_reference_to_other_usecase",
 	"LY203_deny_reference_to_own_internal",
-	"LY203_deny_security_tooling_fixture_to_undeclared_internal",
 	"LY203_deny_usecase_to_env",
 	"LY203_deny_usecase_to_fixture",
 	"LY203_deny_usecase_to_other_internal",
@@ -361,6 +358,7 @@ fixture_cases := {
 	"LY205_deny_call_from_deep_fixture",
 	"LY205_deny_call_from_deep_internal",
 	"LY205_deny_call_from_env_dir_itself",
+	"LY205_deny_call_from_integration_dir",
 	"LY205_deny_call_from_nested_module_dir",
 	"LY205_deny_call_from_non_integration_test_dir",
 	"LY205_deny_call_from_shallow_fixture_1",
@@ -370,14 +368,6 @@ fixture_cases := {
 	"LY206_deny_module_cycle",
 	"LY206_deny_self_call",
 	"LY206_deny_three_node_cycle",
-	"LY207_allow_fixture_without_module_call",
-	"LY207_allow_two_fixtures_one_call_each",
-	"LY207_deny_fixture_calls_split_across_files",
-	"LY207_deny_fixture_root_and_own_internal",
-	"LY207_deny_fixture_two_declared_internals",
-	"LY207_deny_fixture_two_root_calls",
-	"LY208_allow_reach_into_other_usecase",
-	"LY208_deny_transitive_reach",
 	"LY301_allow_any_parent_type_in_same_module",
 	"LY301_allow_count_index_outside_subscript",
 	"LY301_allow_direct_parent",
@@ -534,6 +524,16 @@ fixture_cases := {
 	"LY309_deny_wrong_resource_type",
 	"LY310_deny_module_without_owned_argument",
 	"LY310_deny_owned_name_only_in_other_module",
+	"LY312_allow_listed",
+	"LY312_deny_all",
+	"LY312_deny_cross_pair",
+	"LY312_deny_empty_literal",
+	"LY312_deny_folded_expression",
+	"LY312_deny_mixed",
+	"LY312_deny_other_type",
+	"LY312_deny_partial",
+	"LY312_deny_string",
+	"LY312_deny_unlisted",
 	"LY401_allow_data_source_outside_owner",
 	"LY401_allow_macie_owner",
 	"LY401_allow_owner_internal",
@@ -545,6 +545,26 @@ fixture_cases := {
 	"LY401_deny_macie_other_usecase",
 	"LY401_deny_other_usecase",
 	"LY401_deny_usecase_name_prefix",
+	"LY501_allow_equal",
+	"LY501_allow_test_run_module",
+	"LY501_deny_lower_without_upper",
+	"LY502_allow_callee_dir_absent",
+	"LY502_deny_attribute_outside_terraform_block",
+	"LY502_deny_both_missing",
+	"LY502_deny_duplicate_in_caller",
+	"LY502_deny_not_string",
+	"LY502_deny_upper_leading_zero",
+	"LY501_allow_higher",
+	"LY501_deny_lower",
+	"LY502_deny_duplicate",
+	"LY502_deny_duplicate_same_value",
+	"LY502_deny_caller_with_unresolved_target",
+	"LY502_deny_leading_zero",
+	"LY502_deny_missing",
+	"LY502_deny_two_lower_bounds",
+	"LY502_deny_unreadable",
+	"LY503_allow_not_pin",
+	"LY503_deny_pin",
 	"ok_module",
 	"refs_shapes",
 	"tree_attachment_module_ref",

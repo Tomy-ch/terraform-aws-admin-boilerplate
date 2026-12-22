@@ -93,6 +93,20 @@ func Test_newServices(t *testing.T) {
 		assert.Contains(t, client.requests[0].Header.Get("Authorization"), "Credential=AKSESSION/")
 		assert.Equal(t, "tok", client.requests[0].Header.Get("X-Amz-Security-Token"))
 	})
+
+	t.Run("STS の client は session の資格情報で GetCallerIdentity を1要求だけ送る", func(t *testing.T) {
+		t.Parallel()
+
+		client := &recordingClient{status: http.StatusInternalServerError}
+		s := session{creds: aws.Credentials{AccessKeyID: "AKSESSION", SecretAccessKey: "s", SessionToken: "tok"}}
+		_, err := newServices(testRegion, s, client).sts.GetCallerIdentity(context.Background(), &sts.GetCallerIdentityInput{})
+		require.Error(t, err)
+		require.Len(t, client.requests, 1, "SDK は再試行しない")
+		r := client.requests[0]
+		assert.Equal(t, "sts."+testRegion+".amazonaws.com", r.URL.Host, "region の STS に送る")
+		assert.Contains(t, r.Header.Get("Authorization"), "Credential=AKSESSION/")
+		assert.Equal(t, "tok", r.Header.Get("X-Amz-Security-Token"))
+	})
 }
 
 func Test_oidcToken(t *testing.T) {
@@ -179,19 +193,19 @@ func Test_assumeRole(t *testing.T) {
 		w := newWorld(t)
 		got, err := assumeRole(context.Background(), w.deps(), testRegion, applyRole, "e-1")
 		require.NoError(t, err)
-		assert.Equal(t, "arn:aws:sts::"+testAccount+":assumed-role/proj-sandbox-ci-ops-apply/e-1", got.ARN)
+		assert.Equal(t, "arn:aws:sts::"+testAccount+":assumed-role/proj-stg-ci-ops-apply/e-1", got.ARN)
 		assert.Equal(t, testAccount, got.Account)
 		assert.Equal(t, "aws", got.Partition)
 		assert.Equal(t, "e-1", got.Name)
-		assert.Equal(t, "AROAPROJSANDBOXCIOPSAPPLY:e-1", got.AssumedRoleID)
-		assert.Equal(t, "AK-proj-sandbox-ci-ops-apply", got.AccessKeyID)
+		assert.Equal(t, "AROAPROJSTGCIOPSAPPLY:e-1", got.AssumedRoleID)
+		assert.Equal(t, "AK-proj-stg-ci-ops-apply", got.AccessKeyID)
 		assert.Equal(t, testNow, got.Started)
 		assert.Equal(t, testNow.Add(time.Hour), got.Expires)
 		require.Len(t, w.sts.calls, 1)
 		c := w.sts.calls[0]
 		assert.Equal(t, "e-1", aws.ToString(c.RoleSessionName))
 		assert.Equal(t, w.token(), aws.ToString(c.WebIdentityToken))
-		assert.Equal(t, oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: "sandbox-ops-apply"}, got.Claims, "STS に渡した token の claim")
+		assert.Equal(t, oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: "stg-ops-apply"}, got.Claims, "STS に渡した token の claim")
 		assert.Equal(t, int32(sessionSeconds), aws.ToInt32(c.DurationSeconds))
 	})
 
@@ -223,9 +237,9 @@ func Test_assumeRole(t *testing.T) {
 
 	for name, arn := range map[string]string{
 		"別の role":    "arn:aws:sts::" + testAccount + ":assumed-role/other/e-1",
-		"別の session": "arn:aws:sts::" + testAccount + ":assumed-role/proj-sandbox-ci-ops-apply/e-2",
-		"別の account": "arn:aws:sts::111111111111:assumed-role/proj-sandbox-ci-ops-apply/e-1",
-		"形の違う ARN":   "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-apply",
+		"別の session": "arn:aws:sts::" + testAccount + ":assumed-role/proj-stg-ci-ops-apply/e-2",
+		"別の account": "arn:aws:sts::111111111111:assumed-role/proj-stg-ci-ops-apply/e-1",
+		"形の違う ARN":   "arn:aws:iam::" + testAccount + ":role/proj-stg-ci-ops-apply",
 	} {
 		t.Run("返った session が"+name+"なら errAssume", func(t *testing.T) {
 			t.Parallel()
@@ -289,6 +303,10 @@ type emptySTS struct{}
 
 func (emptySTS) AssumeRoleWithWebIdentity(context.Context, *sts.AssumeRoleWithWebIdentityInput, ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error) {
 	return &sts.AssumeRoleWithWebIdentityOutput{}, nil
+}
+
+func (emptySTS) GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+	return &sts.GetCallerIdentityOutput{}, nil
 }
 
 func Test_classify(t *testing.T) {
@@ -399,7 +417,7 @@ func Test_tokenClaims(t *testing.T) {
 
 		got, err := tokenClaims(newWorld(t).token())
 		require.NoError(t, err)
-		assert.Equal(t, oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: "sandbox-ops-apply"}, got)
+		assert.Equal(t, oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: "stg-ops-apply"}, got)
 	})
 
 	for name, token := range map[string]string{

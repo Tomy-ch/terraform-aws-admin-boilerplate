@@ -1,6 +1,6 @@
 # network-foundation
 
-各環境のアカウント（dev・stg・prd・sandbox）に、VPC と subnet と Route Table と VPC Flow Logs を1組ずつ持つユースケース。VPC の中に資源を置く他のユースケースは、このユースケースの出力を入力で受ける（[network-foundation/ADR-0001](docs/adr/0001-one-vpc-per-environment-account.md)）。
+各環境のアカウント（dev・stg・prd）に、VPC と subnet と Route Table と VPC Flow Logs を1組ずつ持つユースケース。VPC の中に資源を置く他のユースケースは、このユースケースの出力を入力で受ける（[network-foundation/ADR-0001](docs/adr/0001-one-vpc-per-environment-account.md)）。
 
 ## 解決する問題
 
@@ -18,7 +18,7 @@ VPC の中に資源を置くユースケース（VPC Endpoint、ECS、RDS など
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
 | `project` | `string` | 資源の名前の先頭。英小文字と数字で 42 文字以下 |
-| `env` | `string` | `dev` / `stg` / `prd` / `sandbox` |
+| `env` | `string` | `dev` / `stg` / `prd` |
 | `cidr` | `string` | VPC の IPv4 の CIDR。RFC 1918 の範囲の `/16` から `/24` で、ホスト部が 0、172.17.0.0/16 と重ならない |
 | `availability_zone_ids` | `list(string)` | subnet を置く AZ の ID（例: `apne1-az1`）。2 個から 4 個、重ねない。位置が subnet の CIDR を決めるので、足すときは末尾に足し、途中を消さない |
 | `flow_logs_retention_days` | `number` | Flow Logs を残す日数。365 以上の、CloudWatch Logs が受ける値。下限は `modules/log-group` と同じ（AWS Security Hub の CloudWatch.16 の既定の parameter） |
@@ -82,7 +82,7 @@ subnet の CIDR は、VPC を 16 に分けた4つずつの slot から、tier �
 ## 依存するユースケースと判断 Issue
 
 - 依存するユースケース: 無い（各環境のアカウントと、そのアカウントの state backend と apply の経路だけ）
-- 判断: #94（共有基盤の持ち主）、#86（sandbox の常駐）、#111（`modules/vpc`）
+- 判断: #94（共有基盤の持ち主）、#111（`modules/vpc`）
 
 ## 検証方法
 
@@ -91,13 +91,11 @@ subnet の CIDR は、VPC を 16 に分けた4つずつの slot から、tier �
 | Unit | `internal/subnet-tiers/tests/`、`tests/composition.tftest.hcl` | CIDR の割り付け、AZ を末尾に足しても既存の CIDR が動かないこと、subnet の属性、Route Table の経路の空、関連付け、名前 |
 | Contract | `tests/contract.tftest.hcl`、`tests/validation.tftest.hcl` | 出力の配線と型、入力の許容値 |
 | Policy | `conftest/plan/network_foundation.rego`（入力は `reference/tests/policy-input.tftest.hcl` の plan） | 既定の Security Group の規則の空、Flow Logs の `ALL`、配送 role の trust、Route Table の経路と経路の伝播の空、ユースケースの下に宣言の外の型が無いこと、Flow Logs の Log Group がこのユースケースの鍵で暗号化されること |
-| Integration / E2E | sandbox の workload root（`env/sandbox/`）の apply の経路で行う | 下の「保証しないもの」の各項 |
-
-sandbox の destroy の後の期待残存: Flow Logs の鍵（alias `<project>-sandbox-network-flow-logs`、状態は削除待ち、期限は 30 日）。
+| Integration / E2E | 持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)） | 下の「保証しないもの」の各項 |
 
 ## 保証しないもの
 
-- 実際の AWS での作成と破棄。この変更の時点で、このユースケースを呼ぶ env の root が無い（dev・stg・prd・sandbox の workload root は在るが呼ばない。dev・stg・prd の配線は #813）
+- 実際の AWS での作成と破棄。この変更の時点で、このユースケースを呼ぶ env の root が無い（dev・stg・prd の workload root は在るが呼ばない。配線は #813）
 - `logs:CreateLogGroup` を持たない配送 role で Flow Logs が Log Group に届くこと（`modules/vpc` の逸脱）
 - 帯域外で足した経路と既定の Security Group の規則が、次の plan の差分に出ること
 - AZ の ID が実際の API で受け付けられること（Provider の `aws_subnet` の文書は、`availability_zone_id` が一部のリージョンで使えないとする）
@@ -137,5 +135,5 @@ sandbox の destroy の後の期待残存: Flow Logs の鍵（alias `<project>-s
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。`terraform test` は v6.73.0 で走らせた。reference の lock の版は `providers/` の正本が持つ
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
 - Terraform は `>= 1.7.0, < 2.0.0`

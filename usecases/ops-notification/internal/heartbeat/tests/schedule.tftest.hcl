@@ -12,28 +12,28 @@ mock_provider "aws" {
 
 override_resource {
   target = aws_iam_role.this
-  values = { arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat" }
+  values = { arn = "arn:aws:iam::123456789012:role/tabp-dev-ops-heartbeat" }
 }
 
 variables {
-  name                     = "tabp-sandbox-ops-heartbeat"
-  us_east_1_name           = "tabp-sandbox-ops-us-east-1"
-  env                      = "sandbox"
-  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
-  us_east_1_topic_arn      = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  name                     = "tabp-dev-ops-heartbeat"
+  us_east_1_name           = "tabp-dev-ops-us-east-1"
+  env                      = "dev"
+  topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
+  us_east_1_topic_arn      = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"
+  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-dev-workload-boundary"
 }
 
 run "schedule" {
   command = plan
 
   assert {
-    condition     = aws_scheduler_schedule_group.this.name == "tabp-sandbox-ops-heartbeat"
+    condition     = aws_scheduler_schedule_group.this.name == "tabp-dev-ops-heartbeat"
     error_message = "schedule group の名前が name になっていません。"
   }
 
   assert {
-    condition     = aws_scheduler_schedule.this.name == "tabp-sandbox-ops-heartbeat" && aws_scheduler_schedule.this.group_name == "tabp-sandbox-ops-heartbeat"
+    condition     = aws_scheduler_schedule.this.name == "tabp-dev-ops-heartbeat" && aws_scheduler_schedule.this.group_name == "tabp-dev-ops-heartbeat"
     error_message = "schedule が専用の schedule group に、name の名前で置かれていません。"
   }
 
@@ -87,7 +87,7 @@ run "schedule" {
       content = {
         textType    = "client-markdown"
         title       = "ops-notification の心拍（ap-northeast-1。警報ではありません）"
-        description = "通知経路が働いていることを示す毎日の心拍です。対応は要りません。\nenv: sandbox / region: ap-northeast-1 / 予定時刻: <aws.scheduler.scheduled-time>"
+        description = "通知経路が働いていることを示す毎日の心拍です。対応は要りません。\nenv: dev / region: ap-northeast-1 / 予定時刻: <aws.scheduler.scheduled-time>"
       }
     }
     error_message = "心拍の本文が、Chatbot の custom notification の形（env・region・予定時刻）になっていません。"
@@ -99,15 +99,15 @@ run "us_east_1_schedule" {
   command = plan
 
   assert {
-    condition     = aws_scheduler_schedule_group.us_east_1[0].region == "us-east-1" && aws_scheduler_schedule_group.us_east_1[0].name == "tabp-sandbox-ops-us-east-1"
+    condition     = aws_scheduler_schedule_group.us_east_1[0].region == "us-east-1" && aws_scheduler_schedule_group.us_east_1[0].name == "tabp-dev-ops-us-east-1"
     error_message = "us-east-1 の schedule group が、us-east-1 に us_east_1_name の名前で置かれていません。"
   }
 
   assert {
     condition = (
       aws_scheduler_schedule.us_east_1[0].region == "us-east-1"
-      && aws_scheduler_schedule.us_east_1[0].name == "tabp-sandbox-ops-us-east-1"
-      && aws_scheduler_schedule.us_east_1[0].group_name == "tabp-sandbox-ops-us-east-1"
+      && aws_scheduler_schedule.us_east_1[0].name == "tabp-dev-ops-us-east-1"
+      && aws_scheduler_schedule.us_east_1[0].group_name == "tabp-dev-ops-us-east-1"
     )
     error_message = "us-east-1 の schedule が、us-east-1 の schedule group に us_east_1_name の名前で置かれていません。"
   }
@@ -152,7 +152,7 @@ run "us_east_1_schedule" {
       content = {
         textType    = "client-markdown"
         title       = "ops-notification の心拍（us-east-1。警報ではありません）"
-        description = "通知経路が働いていることを示す毎日の心拍です。対応は要りません。\nenv: sandbox / region: us-east-1 / 予定時刻: <aws.scheduler.scheduled-time>"
+        description = "通知経路が働いていることを示す毎日の心拍です。対応は要りません。\nenv: dev / region: us-east-1 / 予定時刻: <aws.scheduler.scheduled-time>"
       }
     }
     error_message = "us-east-1 の心拍の本文が、region に us-east-1 を載せた custom notification の形になっていません。"
@@ -203,7 +203,7 @@ run "role_wiring" {
   }
 
   assert {
-    condition     = output.role_arn == "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat"
+    condition     = output.role_arn == "arn:aws:iam::123456789012:role/tabp-dev-ops-heartbeat"
     error_message = "role_arn の出力が、名前から組んだ role の ARN になっていません。"
   }
 }

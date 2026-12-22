@@ -1,5 +1,5 @@
 # kics-scan disable=e592a0c5-5bdb-414c-9066-5dba7cdea370
-# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
+# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（usecases/account-baseline/README.md）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 
 # 1つのアカウントに2つ宣言すると、互いに上書きして差分が出続ける（account-baseline/ADR-0001）。
 resource "aws_s3_account_public_access_block" "this" {
@@ -32,15 +32,11 @@ resource "aws_iam_account_password_policy" "this" {
   hard_expiry                    = false
 }
 
-resource "aws_iam_account_alias" "this" {
-  count = var.account_alias == null ? 0 : 1
-
-  account_alias = var.account_alias
+# sandbox のアカウントだけが置いた account alias。どの env にも置かず、state に残っていても AWS からは消さずに追跡だけを外す。
+removed {
+  from = aws_iam_account_alias.this
 
   lifecycle {
-    precondition {
-      condition     = can(regex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", var.account_alias)) && !strcontains(var.account_alias, "--")
-      error_message = "account alias は3文字以上63文字以内の英小文字・数字・ハイフンにしてください（project が長すぎる可能性があります）。"
-    }
+    destroy = false
   }
 }

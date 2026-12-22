@@ -1,5 +1,9 @@
 -- modules/m/main.tf --
 resource "aws_s3_bucket" "this" {}
+-- modules/m/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- usecases/u/main.tf --
 terraform {
   required_providers {
@@ -32,3 +36,7 @@ provider "aws" {}
 provider "aws" {}
 -- usecases/u/tests/a.tftest.hcl --
 provider "aws" {}
+-- usecases/u/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}

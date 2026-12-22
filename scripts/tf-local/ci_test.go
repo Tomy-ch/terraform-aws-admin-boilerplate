@@ -15,6 +15,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/policyresult"
 	"terraform-aws-boilerplate/scripts/lib/tfoutput"
+	"terraform-aws-boilerplate/scripts/lib/unitresult"
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 )
@@ -60,16 +61,12 @@ func Test_roleARN(t *testing.T) {
 		})
 	}
 
-	t.Run("env を限る種別の役割は、その env の ARN を組む", func(t *testing.T) {
+	t.Run("env を対象とする種別の役割は、その env の ARN を組む", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := roleARN("tabp", "sandbox", "integration", account)
+		got, err := roleARN("tabp", "dev", "ops-plan", account)
 		require.NoError(t, err)
-		assert.Equal(t, "arn:aws:iam::123456789012:role/tabp-sandbox-ci-integration", got)
-
-		got, err = roleARN("tabp", "sandbox", "cleanup", account)
-		require.NoError(t, err)
-		assert.Equal(t, "arn:aws:iam::123456789012:role/tabp-sandbox-ci-cleanup", got)
+		assert.Equal(t, "arn:aws:iam::123456789012:role/tabp-dev-ci-ops-plan", got)
 	})
 
 	t.Run("ハイフンでつないだ env の ARN を組む", func(t *testing.T) {
@@ -657,9 +654,9 @@ func Test_planKey(t *testing.T) {
 			assert.False(t, tfoutput.IsObjectOf(key, "log-archive", cientry.RootIdentity), key)
 		}
 
-		key, err := applyKey("12", "3", "sandbox-identity")
+		key, err := applyKey("12", "3", "dev-identity")
 		require.NoError(t, err)
-		assert.True(t, tfoutput.IsObjectOf(key, "sandbox", cientry.RootIdentity), key)
+		assert.True(t, tfoutput.IsObjectOf(key, "dev", cientry.RootIdentity), key)
 	})
 
 	t.Run("Pull Request の plan は pr/ の下に置く", func(t *testing.T) {
@@ -820,6 +817,33 @@ func Test_runPolicyResult(t *testing.T) {
 		})
 	}
 	envDecl := `{"policy_plan":{"env_mock_roots":{"env-a":{"namespaces":["plan.env_q"]}}}}`
+
+	t.Run("-units を渡すと、評価が0件で落ちても、名前空間ごとに not-run を書く", func(t *testing.T) {
+		t.Parallel()
+
+		units := filepath.Join(t.TempDir(), "tf-policy-env.json")
+		_, err := runPolicyResult([]string{"-policy", envTree(t), "-decl", fileWith(t, envDecl), "-target", "env", "-units", units, fileWith(t, `[]`)}, os.ReadFile)
+		require.ErrorIs(t, err, errPolicyEmpty)
+		got, rerr := unitresult.Read(units)
+		require.NoError(t, rerr)
+		assert.Equal(t, []unitresult.Unit{{Stage: "tf-policy-env", Unit: "plan.env_q", Status: unitresult.NotRun}}, got)
+	})
+
+	t.Run("-units は -target と一緒でなければ errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runPolicyResult([]string{"-namespace", "plan.p", "-rego", regoWith(t, 3), "-units", filepath.Join(t.TempDir(), "u.json"), fileWith(t, `[{"namespace":"plan.p","successes":3}]`)}, os.ReadFile)
+		require.ErrorIs(t, err, errUsage)
+	})
+
+	t.Run("-units に書けなければ errPolicyJSON", func(t *testing.T) {
+		t.Parallel()
+
+		blocker := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+		_, err := runPolicyResult([]string{"-policy", envTree(t), "-decl", fileWith(t, envDecl), "-target", "reference", "-units", filepath.Join(blocker, "u.json"), fileWith(t, `[{"namespace":"plan.p","successes":1}]`)}, os.ReadFile)
+		require.ErrorIs(t, err, errPolicyJSON)
+	})
 
 	t.Run("-target reference は env の package を除いた package を、件数と突き合わせる", func(t *testing.T) {
 		t.Parallel()

@@ -29,6 +29,16 @@
       "required": true
     },
     {
+      "name": "promotion-compat",
+      "workflow": "promotion-compat.yaml",
+      "paths": [],
+      "scope": "pr",
+      "required": true,
+      "bases": [
+        "line"
+      ]
+    },
+    {
       "name": "hygiene",
       "workflow": "hygiene.yaml",
       "paths": [],
@@ -99,6 +109,30 @@
       "required": true
     },
     {
+      "name": "aws-cli-signature",
+      "workflow": "aws-cli-signature.yaml",
+      "paths": [
+        ".github/actions/go-modules/**",
+        ".github/workflows/aws-cli-signature.yaml",
+        ".github/workflows/pr-gate.yaml",
+        ".github/settings/checks.json",
+        ".makefiles/versions.mk",
+        ".makefiles/runner.mk",
+        "Makefile",
+        "mise.toml",
+        "mise.lock",
+        "scripts/versions/**",
+        "scripts/lib/misetoml/**",
+        "scripts/lib/toolrun/**",
+        "scripts/lib/workdir/**",
+        "scripts/lib/xerrors/**",
+        "scripts/go.mod",
+        "scripts/go.sum"
+      ],
+      "scope": "change",
+      "required": true
+    },
+    {
       "name": "versions-check",
       "workflow": "versions-check.yaml",
       "paths": [],
@@ -154,9 +188,7 @@
         "modules/s3/**",
         "docs/setup/bootstrap.md",
         "conftest/plan/decl.json",
-        "scripts/replica-test/expected/**",
-        "scripts/replica-test/pending-usecases.json",
-        "usecases/*/tests/integration/replica/**",
+        "ops/**",
         "mise.toml",
         "mise.lock"
       ],
@@ -191,7 +223,6 @@
         "usecases/**",
         "modules/**",
         "env/**",
-        "scripts/replica-test/expected/**",
         "**/.terraform.lock.hcl",
         "providers/**",
         ".tflint.hcl",
@@ -214,11 +245,13 @@
         "scripts/policy-rego/**",
         "scripts/policy-rego-check/**",
         "scripts/tf-gates/**",
+        "scripts/check-set/**",
         "scripts/lib/**",
         "scripts/go.mod",
         "scripts/go.sum",
         "conftest/plan/**",
         "conftest/hcl/**",
+        "docs/adr/0601-change-delivery-path.md",
         "docs/setup/scripts/check-plan.*"
       ],
       "scope": "tree",
@@ -498,52 +531,6 @@
       "contexts": [
         "plan-prd-identity",
         "plan-prd-workload"
-      ]
-    },
-    {
-      "name": "terraform-plan-sandbox",
-      "workflow": "terraform-plan-sandbox.yaml",
-      "paths": [
-        ".github/workflows/terraform-plan-sandbox.yaml",
-        ".github/workflows/pr-gate.yaml",
-        ".github/settings/checks.json",
-        ".github/actions/setup-mise/**",
-        ".github/actions/go-modules/**",
-        "usecases/**",
-        "modules/**",
-        "env/**",
-        "**/.terraform.lock.hcl",
-        "providers/**",
-        ".tflint.hcl",
-        ".tf-validate-ignore.yaml",
-        "mise.toml",
-        "mise.lock",
-        ".makefiles/**",
-        "Makefile",
-        "scripts/tool-cooldown/**",
-        "scripts/infra-code-gate/**",
-        "scripts/tf-local/**",
-        "scripts/bootstrap-check/**",
-        "scripts/hcl-input/**",
-        "scripts/hcl-tally/**",
-        "scripts/provider-schema/**",
-        "scripts/tf-policy/**",
-        "scripts/policy-rego/**",
-        "scripts/policy-rego-check/**",
-        "scripts/tf-gates/**",
-        "scripts/lib/**",
-        "scripts/go.mod",
-        "scripts/go.sum",
-        "conftest/plan/**",
-        "conftest/hcl/**",
-        "docs/setup/scripts/check-plan.*"
-      ],
-      "scope": "tree",
-      "required": true,
-      "plan_env": "sandbox",
-      "contexts": [
-        "plan-sandbox-identity",
-        "plan-sandbox-workload"
       ]
     },
     {

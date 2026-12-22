@@ -25,6 +25,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # actions と pull-requests の読み取りは、昇格の受付（promotion-lock）が apply の run と open な Pull Request を読むため。
+    # 同じ2つの読み取りは、egress の許可の受付（promotion-egress）が宛先の先頭の apply の run と job と、open な Pull Request を
+    # 読むためでもある。
     permissions:
       contents: read
       actions: read
@@ -201,6 +203,15 @@ jobs:
           name: promotion-lock-${{ github.run_attempt }}
           path: ${{ runner.temp }}/promotion-lock/promotion-lock.json
           if-no-files-found: error
+
+      # egress の許可の受付（ADR-0603 決定46）。
+      - name: Accept the egress allowance of the promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: make promotion-egress-gate RUNNER_MODE=host
 
   detect-infra-code:
     runs-on: ubuntu-24.04
@@ -530,7 +541,7 @@ jobs:
           CI_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: make ci-plan-admin-identity RUNNER_MODE=host
 
-  # required の context。本体の failure・cancelled・skipped を成功として数えない（README.md の「plan の job」）。
+  # required の context（README.md の「plan の job」）。
   plan-admin-identity:
     needs: [run-plan-admin-identity]
     if: ${{ always() }}
@@ -1019,7 +1030,7 @@ jobs:
           CI_PR: ${{ github.event.pull_request.number }}
         run: make ci-plan-admin-workload RUNNER_MODE=host
 
-  # required の context。本体の failure・cancelled・skipped を成功として数えない（README.md の「plan の job」）。
+  # required の context（README.md の「plan の job」）。
   plan-admin-workload:
     needs: [run-plan-admin-workload]
     if: ${{ always() }}

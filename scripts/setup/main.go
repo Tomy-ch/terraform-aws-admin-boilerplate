@@ -17,9 +17,14 @@
 //	member-email-update    3.8 末尾: アカウントのメールを AWS の側で変え、parameter を合わせる（-usecase・-env）
 //	account-quota-check    3.8 手順2: アカウント数の上限の確認（-usecase）
 //	member-accounts-check  3.8 手順4.1: メンバーアカウントが期待する OU に ACTIVE で在り、共有のアカウントの ID の parameter の env ごとの ID がそのアカウントを指す（-usecase。-ids でアカウントの ID も出す）
+//	account-ids-restore    3.19 手順1: 消えたアカウントの ID の一覧の parameter を、宣言と同じ形で置き直す（-usecase。-ids でアカウントの ID も出す）
 //	stacksets-access       3.5: StackSets の信頼アクセスを有効にする
 //	stacksets-access-check 3.5 の確認
 //	stack-instances-check  3.5 の昇格の後: break-glass の StackSet が在り、project の StackSet がメンバーアカウントのそれぞれに CURRENT の stack instance を持つ（-usecase）
+//	stack-instance-region-probe 認可の実測: 管理アカウントの organization_admin の permission set の資格情報で、使い捨ての role に
+//	                       apply-identity の role の stack instance の文の写しと対照を置き、存在しない OU を指す UpdateStackInstances が
+//	                       regions の通りごとに拒まれるかを確かめ、作ったものを消す（-usecase は permission set の名前を読む
+//	                       usecases/organization-baseline）
 //	service-access         3.9: サービスの信頼アクセスを有効にする
 //	service-access-check   3.9 の確認
 //	delegated-admin-check  3.9 の昇格の後: サービスの主体のそれぞれで、委任管理者が security のアカウントだけ（-usecase）
@@ -52,12 +57,6 @@
 //	break-glass-login      3.4 手順1: パスワードの無い break-glass の user に、伏せて打ち込んだパスワードを置く（-usecase）
 //	break-glass-check      3.4 の確認: パスワードと FIDO の MFA だけが在り、アクセスキーが無く、password policy が宣言どおり（-usecase）
 //	break-glass-usage-check 3.6 の忘れ: break-glass の user のサインインと role の引き受けが45日以内（-usecase）
-//	staging-placement-check 3.7 手順1 の後: 組織の管理アカウントの資格情報で、sandbox のアカウントの親が PolicyStaging で、
-//	                       PolicyStaging に直接付く policy が宣言の一覧と一致する（-usecase）
-//	staging-probe          3.7 手順2: PolicyStaging の SCP の拒否を確かめる。配置の確かめに -org-profile を使う。試す要求が
-//	                       無ければ前提と試さない一覧を出して 2 で終わる（-usecase・-org-profile）
-//	organization-baseline-deny-probe 3.18: 通常の配置の sandbox で、break-glass の role への SCP の明示の拒否を行ごとに確かめる。
-//	                       配置の確かめに -org-profile を使う（-usecase・-org-profile）
 //	ec2-report             3.15 手順1: report の role の資格情報で、EC2 の account status report を始め、ReportId を出す
 //	                       （-usecase。-env か -ou のちょうど1つ）
 //	ec2-report-check       3.15 手順2: ec2-report が出した ReportId の report を、終わるまで待ち、要約を ec2-defaults と突き合わせる
@@ -77,7 +76,7 @@
 //	                       在ることでだけ確かめる（-usecase・-env・-deny-profiles。-region はその identity root の region）
 //	service-handoff-set    サービス基盤への引き渡し: 払い出しの契約の parameter から、受け側の3つの environment に secret を gh で置く（-env・-repo）
 //	service-handoff-check  サービス基盤への引き渡しの確認: 受け側の3つの environment に、管理する secret（apply は6つ、ほかは5つ）がそろう（-env・-repo、-since は必須で set が出した基準の時刻）
-//	member-env-secrets     メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID）を gh で置く（-environments・-repo。在れば -replace のときだけ置き直す）
+//	member-env-secrets     メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID。admin の environment は組織の管理アカウントの ID）を gh で置く（-environments・-repo。在れば -replace のときだけ置き直す）
 //
 // 入口（bootstrap の手順書。資格情報は bootstrap の一時 IAM user）:
 //
@@ -178,7 +177,7 @@
 // 入口（ops-ledger の手順書。-usecase は記録の Bucket を呼ぶ workload root の env/log-archive）:
 //
 //	ops-ledger-stage2-check  identity root の段2 の前: log-archive の資格情報で、記録の鍵の alias が Enabled の鍵を指し、Key Policy
-//	                         の CrossAccountDescribeKey の文が log-archive のほかの env のアカウントの root に alias を指した
+//	                         の CrossAccountDescribeKey の文が local ops_envs の log-archive のほかの env のアカウントの root に alias を指した
 //	                         DescribeKey だけを許し、記録の Bucket の既定の保持が COMPLIANCE・retention_days の日数（その module の字面）
 //
 // env の一覧、OU の階層、メールの形、break-glass の user と role と password policy、委任管理者のサービスの主体、
@@ -189,11 +188,12 @@
 // 終了コードは、0 が完了か確認の一致、1 が確認の NG か、実環境の状態が前提に合わず書かなかったこと（OU や
 // Root が決まらない、同じ名前のアカウント、使われているメール、在るアカウントのメールの変更、Chatbot の構成や
 // zone や KSK や registrar の状態、String でない代替の連絡先の parameter、Config の受けの Bucket と複製のルールと
-// Batch Replication の role の状態、sandbox の break-glass の role のセッションでない資格情報、ec2-impact・ec2-defaults-check の
+// Batch Replication の role の状態、ec2-impact・ec2-defaults-check の
 // -env のアカウントでない資格情報、output-read-check の permission set の role でない資格情報と足りない -deny-profiles、
 // member-email-update・ec2-report・ec2-impact・ec2-defaults-check の対応表に無い env）、2 がそれ以外（引数の誤り、ほかの入口の宣言に無い
-// env や zone の名前、Config を置かない env、PolicyStaging で試す SCP の文が無いこと、入力したメールや連絡先や確認コードの形の誤り、伏せた2回の入力の
-// 不一致、確認の入力の不一致、aws の失敗、読めない応答）。-ids を付けない限り、12桁の数字（アカウント ID）は伏せる。
+// env や zone の名前、Config を置かない env、入力したメールや連絡先や確認コードの形の誤り、伏せた2回の入力の
+// 不一致、確認の入力の不一致、aws の失敗、読めない応答、stack-instance-region-probe が作ったものの消し残り・削除の
+// 失敗・消した後の読み直しの失敗。これらは確認の NG より先に立つ）。-ids を付けない限り、12桁の数字（アカウント ID）は伏せる。
 package main
 
 import (
@@ -230,8 +230,8 @@ type deps struct {
 	gh        ghFunc
 	now       func() time.Time
 	sleep     func(time.Duration)
-	// plan は、SCP の試しの一覧を差し替える。nil なら scpProbePlan を使う。
-	plan *scpPlan
+	awsAs     func(env []string) awsFunc
+	nonce     func() string
 }
 
 type options struct {
@@ -248,7 +248,6 @@ type options struct {
 	// ou は、Root の直下の OU の名前。reportID は、ec2-report が出した ReportId。
 	ou       string
 	reportID string
-	plan     scpPlan
 	// orgProfile は、組織の管理アカウントの profile。orgAWS は、その profile で aws を起動する client。
 	orgProfile string
 	orgAWS     *client
@@ -274,6 +273,8 @@ type options struct {
 	gh        ghFunc
 	now       func() time.Time
 	sleep     func(time.Duration)
+	awsAs     func(env []string) awsFunc
+	nonce     func() string
 }
 
 // entry は、1つの入口。writes はその入口が起動してよい書き込みの操作（"<service> <operation>"）で、確認は空。
@@ -317,16 +318,10 @@ type entry struct {
 	// account は、各アカウントで行う手順で、資格情報の主体とアカウントを出すことだけを書き込みの前提にするか
 	// （組織の管理アカウントであることを求めない）。
 	account bool
-	// sandbox は、資格情報が sandbox のアカウントの break-glass の role のセッションであることを、書き込まない入口でも
-	// 前提にするか。
-	sandbox bool
 	// ec2Report は、資格情報が組織の管理アカウントの report の role のセッションであることを、書き込まない入口でも
 	// 前提にするか。
 	ec2Report bool
-	// orgDeny は、資格情報が ACTIVE の sandbox の break-glass の role のセッションで、sandbox が通常の配置に在ることを前提に
-	// するか（organization-baseline-deny-probe）。
-	orgDeny bool
-	run     func(o options, c *client, t *terminal, org organization) error
+	run       func(o options, c *client, t *terminal, org organization) error
 }
 
 var entries = map[string]entry{
@@ -351,6 +346,10 @@ var entries = map[string]entry{
 			return checkAccountQuota(o, c, t.out, org)
 		},
 	},
+	"account-ids-restore": {
+		writes: []string{"ssm put-parameter"}, usecase: true, ids: true,
+		run: restoreAccountIDs,
+	},
 	"member-accounts-check": {
 		usecase: true, ids: true,
 		run: func(o options, c *client, t *terminal, org organization) error {
@@ -372,6 +371,12 @@ var entries = map[string]entry{
 		usecase: true,
 		run: func(o options, c *client, t *terminal, org organization) error {
 			return checkStackInstances(o, c, t.out, org)
+		},
+	},
+	"stack-instance-region-probe": {
+		writes: stackInstanceProbeWrites, terraform: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return probeStackInstanceRegions(o, c, t)
 		},
 	},
 	"service-access": {
@@ -541,7 +546,7 @@ var entries = map[string]entry{
 		},
 	},
 	"ops-us-east-1-retire": {
-		writes: []string{"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"}, terraform: true, apply: true, perProfile: true,
+		terraform: true, perProfile: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return retireOpsUsEast1All(o, c, t)
 		},
@@ -687,24 +692,6 @@ var entries = map[string]entry{
 			return checkOpsLedgerStage2(o, c, t.out)
 		},
 	},
-	"staging-placement-check": {
-		terraform: true,
-		run: func(o options, c *client, t *terminal, _ organization) error {
-			return checkStagingPlacement(o, c, t.out)
-		},
-	},
-	"staging-probe": {
-		writes: scpProbeWrites, terraform: true, sandbox: true, needsOrgProfile: true,
-		run: func(o options, c *client, t *terminal, _ organization) error {
-			return probeStagingPolicies(o, o.plan, c, t)
-		},
-	},
-	"organization-baseline-deny-probe": {
-		writes: scpProbeWrites, terraform: true, orgDeny: true, needsOrgProfile: true,
-		run: func(o options, c *client, t *terminal, _ organization) error {
-			return probeOrganizationDeny(o, o.plan, c, t)
-		},
-	},
 	"ec2-report": {
 		writes: []string{"ec2 start-declarative-policies-report"}, usecase: true, needsTarget: true, ids: true, ec2Report: true,
 		run: startEc2Report,
@@ -801,7 +788,7 @@ func main() {
 
 	os.Exit(execute(os.Args[1:], os.Stdout, deps{
 		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, writeFile: writeSetupRecord, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
-		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"),
+		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"), awsAs: func(env []string) awsFunc { return hostAWSEnv("aws", env) }, nonce: probeNonce,
 	}))
 }
 
@@ -899,6 +886,8 @@ func exitCode(err error) int {
 	switch {
 	case err == nil:
 		return 0
+	case xerrors.Is(err, errProbeCleanup):
+		return 2
 	case xerrors.Is(err, errNG), xerrors.Is(err, errPrecondition), xerrors.Is(err, errEmailInUse), xerrors.Is(err, errEmailChangeNeedsUpdate),
 		xerrors.Is(err, errAccountName), xerrors.Is(err, errOUNotFound), xerrors.Is(err, errNoRoot):
 		return 1
@@ -993,7 +982,7 @@ func parseArgs(args []string) (options, entry, error) {
 	case e.needsReportID != (o.reportID != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-report-id は ec2-report-check にだけ必ず渡します")
 	case e.needsOrgProfile != (o.orgProfile != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-org-profile は ec2-impact・ec2-defaults-check・inspector-status・inspector-check・sectool-macie-members・staging-probe・organization-baseline-deny-probe にだけ必ず渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-org-profile は ec2-impact・ec2-defaults-check・inspector-status・inspector-check・sectool-macie-members にだけ必ず渡します")
 	case e.needsDenyProfiles != (o.denyProfiles != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-deny-profiles は output-read-check にだけ必ず渡します")
 	case e.needsUser != (o.user != ""):
@@ -1008,10 +997,10 @@ func parseArgs(args []string) (options, entry, error) {
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets・member-env-secrets・ops-ledger-env-secrets にだけ渡します")
 	case o.since != "" && !e.since:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
-	case o.apply && !e.apply:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc と ops-us-east-1-retire にだけ渡します")
+	case given["apply"] && !e.apply:
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc にだけ渡します")
 	case o.showIDs && !e.ids:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と account-ids-restore と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
 	}
 
 	return o, e, nil
@@ -1063,12 +1052,7 @@ func run(args []string, out io.Writer, d deps) error {
 func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	var err error
 
-	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep
-
-	o.plan = scpProbePlan
-	if d.plan != nil {
-		o.plan = *d.plan
-	}
+	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep, o.awsAs, o.nonce = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep, d.awsAs, d.nonce
 
 	var org organization
 
@@ -1086,7 +1070,7 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	t := newTerminal(d.stdin, out, d.isTTY)
 	t.hidden, t.begin = d.hidden, d.begin
 
-	if !e.perProfile && (len(e.writes) > 0 || e.ec2Report || e.sandbox || e.orgDeny) {
+	if !e.perProfile && (len(e.writes) > 0 || e.ec2Report) {
 		check := requireManagementAccount
 
 		switch {
@@ -1096,12 +1080,6 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 			check = requireBootstrapUser
 		case e.account:
 			check = requireAccountCaller
-		case e.orgDeny:
-			check = func(c *client, profile string, w io.Writer) error { return requireOrgDenyCaller(o, c, profile, w) }
-		case e.sandbox:
-			check = func(c *client, profile string, w io.Writer) error {
-				return requireSandboxBreakGlass(o, o.plan, c, profile, w)
-			}
 		}
 
 		if err := check(c, profile, out); err != nil {

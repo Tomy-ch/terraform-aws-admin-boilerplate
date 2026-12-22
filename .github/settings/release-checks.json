@@ -1,0 +1,141 @@
+{
+  "common_checks": [
+    "terraform-gates",
+    "checkov",
+    "kics",
+    "semgrep",
+    "trivy-config",
+    "sample-remove-check",
+    "md-lint",
+    "hygiene",
+    "secret-scan",
+    "egress-check"
+  ],
+  "other_checks": {
+    "actions-lint": "GitHub Actions の定義と、設定の宣言（usecase ごとの必須の検査の宣言の突き合わせを含む）の検査で、usecase の Terraform の構成を検査しない",
+    "docker-lint": "docker/ の検査で、usecase を読まない",
+    "go-lint": "運用機構（scripts/）の Go の検査で、usecase を読まない",
+    "go-test": "運用機構（scripts/）の Go のテストで、usecase の検査は terraform-gates が持つ",
+    "pin-actions-check": "Action のピンの lockfile の検査で、usecase を読まない",
+    "pin-images-check": "イメージのピンの lockfile の検査で、usecase を読まない",
+    "pin-runners-check": "runner のピンの検査で、usecase を読まない",
+    "repo-settings-check": "リポジトリの設定の宣言の検査で、usecase を読まない",
+    "tidy-check": "運用機構（scripts/）の go.mod の検査で、usecase を読まない",
+    "versions-check": "道具の版の写しの検査で、usecase を読まない",
+    "zizmor": "GitHub Actions の workflow の検査で、usecase を読まない"
+  },
+  "common_packages": [
+    "plan.input",
+    "plan.iam_action_wildcard",
+    "plan.iam_role_attachment_pairing",
+    "plan.stateful_protection",
+    "plan.s3_bucket_namespace",
+    "plan.kms_key_policy",
+    "plan.log_group",
+    "plan.metric_alarm_actions",
+    "plan.sns_topic_policy",
+    "plan.sns_sender_names",
+    "plan.resource_policy_exclusive",
+    "plan.ram_resource_share"
+  ],
+  "usecases": {
+    "account-baseline": {
+      "packages": [
+        "plan.account_baseline",
+        "plan.registry_scanning"
+      ]
+    },
+    "audit-evidence": {
+      "packages": [
+        "plan.audit_evidence",
+        "plan.workload_role_boundary"
+      ]
+    },
+    "deployment-identity": {
+      "packages": [
+        "plan.deployment_identity_account_ids_share",
+        "plan.deployment_identity_apply_identity_output",
+        "plan.deployment_identity_apply_role",
+        "plan.deployment_identity_bootstrap_assume",
+        "plan.deployment_identity_instances",
+        "plan.deployment_identity_ops_roles",
+        "plan.deployment_identity_organization",
+        "plan.deployment_identity_organization_trail",
+        "plan.deployment_identity_plan_role",
+        "plan.deployment_identity_policy_inventory",
+        "plan.deployment_identity_region_deny",
+        "plan.deployment_identity_role_inventory",
+        "plan.deployment_identity_service_ci",
+        "plan.deployment_identity_service_registry",
+        "plan.deployment_identity_trust",
+        "plan.deployment_identity_unlock_role",
+        "plan.deployment_identity_workload_key_aliases",
+        "plan.deployment_identity_workload_policy",
+        "plan.env_deployment_identity_plan_reads",
+        "plan.env_deployment_identity_wildcard_allows",
+        "plan.workload_role_boundary"
+      ]
+    },
+    "finops": {
+      "packages": [
+        "plan.finops"
+      ]
+    },
+    "ops-ledger": {
+      "packages": [
+        "plan.env_ops_ledger"
+      ]
+    },
+    "ops-notification": {
+      "packages": [
+        "plan.ops_notification",
+        "plan.workload_role_boundary"
+      ]
+    },
+    "organization-baseline": {
+      "packages": [
+        "plan.organization_baseline_access",
+        "plan.organization_baseline_bootstrap_read",
+        "plan.organization_baseline_break_glass",
+        "plan.organization_baseline_ec2_report",
+        "plan.organization_baseline_parent",
+        "plan.organization_baseline_scp"
+      ]
+    },
+    "security-tooling": {
+      "packages": [
+        "plan.env_guardduty_wiring",
+        "plan.security_tooling",
+        "plan.security_tooling_aggregator",
+        "plan.security_tooling_alarms",
+        "plan.security_tooling_audit_reader",
+        "plan.security_tooling_notification",
+        "plan.security_tooling_trail",
+        "plan.workload_role_boundary"
+      ]
+    },
+    "state-backend": {
+      "packages": [
+        "plan.env_state_backend_bucket",
+        "plan.service_backend",
+        "plan.state_backend_bucket",
+        "plan.state_backend_write_deny"
+      ]
+    }
+  },
+  "excluded_usecases": {
+    "dns-zone": "サービス基盤のリポジトリへ移す usecase。v1.0.0 の木を写した後に、このリポジトリから外す（#1498）",
+    "network-foundation": "サービス基盤のリポジトリへ移す usecase。v1.0.0 の木を写した後に、このリポジトリから外す（#1498）",
+    "private-aws-access": "サービス基盤のリポジトリへ移す usecase。v1.0.0 の木を写した後に、このリポジトリから外す（#1498）",
+    "image-registry": "サービス基盤のリポジトリへ移す usecase。v1.0.0 の後に環境ごとに移す（#1496）"
+  },
+  "excluded_packages": {
+    "plan.dns_zone": "対象外の usecase（dns-zone）の package",
+    "plan.network_foundation": "対象外の usecase（network-foundation）の package",
+    "plan.private_aws_access": "対象外の usecase（private-aws-access）の package",
+    "plan.security_group_ingress": "対象外の usecase（network-foundation ほか、Security Group を持つサービス側の usecase）の package",
+    "plan.image_registry": "対象外の usecase（image-registry）の package",
+    "plan.image_registry_publisher": "対象外の usecase（image-registry）の package",
+    "plan.publisher_trust": "対象外の usecase（image-registry の発火側を信頼する role）の package"
+  }
+}

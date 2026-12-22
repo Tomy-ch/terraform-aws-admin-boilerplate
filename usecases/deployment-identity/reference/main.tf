@@ -10,11 +10,10 @@ module "deployment_identity" {
   project = "tabp"
   env     = "admin"
   github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
+    owner         = "Tomy-ch"
+    owner_id      = "182787471"
+    repository    = "terraform-aws-admin-boilerplate"
+    repository_id = "1370808564"
   }
   state_bucket_arn        = "arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an"
   state_key_arn           = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -63,11 +62,10 @@ module "deployment_identity_security" {
   env             = "security"
   organization_id = "o-abcdefghij"
   github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
+    owner         = "Tomy-ch"
+    owner_id      = "182787471"
+    repository    = "terraform-aws-admin-boilerplate"
+    repository_id = "1370808564"
   }
   state_bucket_arn        = "arn:aws:s3:::tabp-security-tfstate-111111111111-ap-northeast-1-an"
   state_key_arn           = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -95,11 +93,10 @@ module "deployment_identity_log_archive" {
   env                    = "log-archive"
   audit_evidence_sources = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
   github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
+    owner         = "Tomy-ch"
+    owner_id      = "182787471"
+    repository    = "terraform-aws-admin-boilerplate"
+    repository_id = "1370808564"
   }
   state_bucket_arn        = "arn:aws:s3:::tabp-log-archive-tfstate-222222222222-ap-northeast-1-an"
   state_key_arn           = "arn:aws:kms:ap-northeast-1:222222222222:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -107,42 +104,6 @@ module "deployment_identity_log_archive" {
   plan_output_bucket_arn  = "arn:aws:s3:::tabp-log-archive-tfplan-222222222222-ap-northeast-1-an"
   apply_output_bucket_arn = "arn:aws:s3:::tabp-log-archive-tfapply-222222222222-ap-northeast-1-an"
   break_glass_arns        = ["arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"]
-  management_account_id   = "123456789012"
-}
-
-# 検証の role と掃除の role は sandbox にだけ在る（deployment-identity/ADR-0201 決定23・24）。Policy Test の
-# plan.deployment_identity_integration_role と plan.deployment_identity_cleanup_role が見る。
-provider "aws" {
-  alias  = "sandbox"
-  region = "ap-northeast-1"
-}
-
-module "deployment_identity_sandbox" {
-  source = "../"
-
-  provision_service     = true
-  service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-333333333333-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-333333333333-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-333333333333-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "2", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
-  service_state_key_arn = "arn:aws:kms:ap-northeast-1:333333333333:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
-  providers = {
-    aws = aws.sandbox
-  }
-
-  project                     = "tabp"
-  env                         = "sandbox"
-  image_registry_repositories = ["app"]
-  github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
-  }
-  state_bucket_arn        = "arn:aws:s3:::tabp-sandbox-tfstate-333333333333-ap-northeast-1-an"
-  state_key_arn           = "arn:aws:kms:ap-northeast-1:333333333333:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-  output_key_arn          = "arn:aws:kms:ap-northeast-1:333333333333:key/5678abcd-12ab-34cd-56ef-1234567890ab"
-  plan_output_bucket_arn  = "arn:aws:s3:::tabp-sandbox-tfplan-333333333333-ap-northeast-1-an"
-  apply_output_bucket_arn = "arn:aws:s3:::tabp-sandbox-tfapply-333333333333-ap-northeast-1-an"
-  break_glass_arns        = ["arn:aws:iam::333333333333:role/break-glass/tabp-break-glass"]
   management_account_id   = "123456789012"
 }
 
@@ -164,12 +125,13 @@ module "deployment_identity_dev" {
   project                     = "tabp"
   env                         = "dev"
   image_registry_repositories = ["app"]
+  # Policy Test の PLAN-OPS-08 が、移行の Topic の削除の文を plan で検査する（deployment-identity/ADR-0201 決定24）。
+  ops_topic_deletions = ["tabp-dev-ops-accept"]
   github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
+    owner         = "Tomy-ch"
+    owner_id      = "182787471"
+    repository    = "terraform-aws-admin-boilerplate"
+    repository_id = "1370808564"
   }
   state_bucket_arn        = "arn:aws:s3:::tabp-dev-tfstate-444444444444-ap-northeast-1-an"
   state_key_arn           = "arn:aws:kms:ap-northeast-1:444444444444:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -200,11 +162,10 @@ module "deployment_identity_stg" {
   env                         = "stg"
   image_registry_repositories = ["app"]
   github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
+    owner         = "Tomy-ch"
+    owner_id      = "182787471"
+    repository    = "terraform-aws-admin-boilerplate"
+    repository_id = "1370808564"
   }
   state_bucket_arn        = "arn:aws:s3:::tabp-stg-tfstate-555555555555-ap-northeast-1-an"
   state_key_arn           = "arn:aws:kms:ap-northeast-1:555555555555:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -234,11 +195,10 @@ module "deployment_identity_prd" {
   env                         = "prd"
   image_registry_repositories = ["app"]
   github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
+    owner         = "Tomy-ch"
+    owner_id      = "182787471"
+    repository    = "terraform-aws-admin-boilerplate"
+    repository_id = "1370808564"
   }
   state_bucket_arn        = "arn:aws:s3:::tabp-prd-tfstate-666666666666-ap-northeast-1-an"
   state_key_arn           = "arn:aws:kms:ap-northeast-1:666666666666:key/1234abcd-12ab-34cd-56ef-1234567890ab"

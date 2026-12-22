@@ -18,6 +18,10 @@ mock_provider "aws" {
   mock_data "aws_kms_alias" {
     defaults = { target_key_id = "1234abcd-12ab-34cd-56ef-1234567890ab" }
   }
+  # 段2 の記録の鍵の読み（deployment-identity の postcondition）を通すため、log-archive のアカウントの有効な鍵にする。
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:ap-northeast-1:333333333333:key/abcdef01-2345-6789-abcd-ef0123456789", aws_account_id = "333333333333", enabled = true, key_state = "Enabled" }
+  }
   # attachment の policy_arn は ARN の形を検証するので、mock の policy の ARN を ARN の形にする。
   mock_resource "aws_iam_policy" {
     defaults = { arn = "arn:aws:iam::111111111111:policy/mock" }
@@ -371,7 +375,7 @@ run "account_ids_parameter_arn" {
   }
 }
 
-# 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
+# 払い出しは dev・stg・prd の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
 # 決定10）。払い出しの boundary と契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
 run "no_service_provisioning" {
   command = plan
@@ -387,7 +391,7 @@ run "no_service_provisioning" {
   }
 }
 
-# ops-migrate の3つの role（deployment-identity/ADR-0201 決定27）。段の local と登録簿の一致は scripts/lib/cientry の
+# ops-migrate の3つの role（deployment-identity/ADR-0201 決定24）。段の local と登録簿の一致は scripts/lib/cientry の
 # TestCheckOpsStage が、記録の鍵の読みと検査は deployment-identity のテストが、段の両方の値で見る。
 run "ops_roles" {
   command = plan

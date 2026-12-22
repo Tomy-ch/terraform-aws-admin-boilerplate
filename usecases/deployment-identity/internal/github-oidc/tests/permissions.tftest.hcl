@@ -15,7 +15,6 @@ mock_provider "aws" {
 }
 
 variables {
-  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   name_prefix                  = "tabp-admin"
   env                          = "admin"
   github                       = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789" }
@@ -38,15 +37,12 @@ variables {
       "dev"         = "arn:aws:organizations::123456789012:account/o-exampleorg/333333333333"
       "stg"         = "arn:aws:organizations::123456789012:account/o-exampleorg/444444444444"
       "prd"         = "arn:aws:organizations::123456789012:account/o-exampleorg/555555555555"
-      "sandbox"     = "arn:aws:organizations::123456789012:account/o-exampleorg/666666666666"
     }
     organizational_unit_arns = {
-      "Security"      = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001"
-      "Workloads"     = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001"
-      "Sandbox"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sbx00001"
-      "PolicyStaging" = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-stg00001"
-      "Prod"          = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001"
-      "NonProd"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001"
+      "Security"  = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001"
+      "Workloads" = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001"
+      "Prod"      = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001"
+      "NonProd"   = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001"
     }
     policy_arns = {
       "data-perimeter-org-principals"  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000001"
@@ -56,7 +52,6 @@ variables {
       "deny-bootstrap-role"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005"
       "deny-detection-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006"
       "deny-enable-region"             = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007"
-      "deny-guardduty-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008"
       "deny-iam-user"                  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009"
       "deny-leave-and-close"           = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010"
       "deny-root-user"                 = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011"
@@ -201,8 +196,8 @@ run "policies" {
         [for p in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_3, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2] : p.policy],
         aws_iam_policy.governance[*].policy, aws_iam_policy.governance_2[*].policy, aws_iam_policy.governance_3[*].policy, aws_iam_policy.governance_4[*].policy,
         aws_iam_policy.governance_read[*].policy, aws_iam_policy.governance_read_2[*].policy, aws_iam_policy.governance_read_3[*].policy, aws_iam_policy.members[*].policy,
-        aws_iam_policy.audit_evidence[*].policy, aws_iam_policy.audit_evidence_read[*].policy, aws_iam_policy.audit_evidence_2[*].policy, aws_iam_policy.audit_evidence_read_2[*].policy, aws_iam_policy.image_registry[*].policy, aws_iam_policy.image_registry_read[*].policy, [for p in values(aws_iam_policy.image_registry_roles) : p.policy], aws_iam_policy.manage_2[*].policy, aws_iam_policy.boundary_read[*].policy, aws_iam_policy.integration_boundary[*].policy,
-        [for p in values(aws_iam_policy.replica) : p.policy], [for p in values(aws_iam_policy.boundary) : p.policy],
+        aws_iam_policy.audit_evidence[*].policy, aws_iam_policy.audit_evidence_read[*].policy, aws_iam_policy.audit_evidence_2[*].policy, aws_iam_policy.audit_evidence_read_2[*].policy, aws_iam_policy.image_registry[*].policy, aws_iam_policy.image_registry_read[*].policy, [for p in values(aws_iam_policy.image_registry_roles) : p.policy], aws_iam_policy.manage_2[*].policy, aws_iam_policy.boundary_read[*].policy,
+        [for p in values(aws_iam_policy.boundary) : p.policy],
         [for r in values(aws_iam_role_policy.this) : r.policy], [aws_iam_role_policy.apply_identity.policy],
       ) : alltrue([for st in jsondecode(d).Statement : alltrue([for a in flatten([try(st.Action, []), try(st.NotAction, [])]) : !startswith(lower(a), "events:") && !startswith(lower(a), "sqs:")]) && alltrue([for a in flatten([try(st.Action, []), try(st.NotAction, [])]) : !strcontains(lower(a), "aggregat")]) && alltrue([for r in flatten([try(st.Resource, []), try(st.NotResource, [])]) : !strcontains(lower(r), ":config-aggregator/") && !strcontains(lower(r), "-sec-config-org")])])
     ]) && length(aws_iam_policy.security_tooling) + length(aws_iam_policy.security_tooling_read) == 0
@@ -216,8 +211,8 @@ run "policies" {
         [for p in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_3, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2] : p.policy],
         aws_iam_policy.governance[*].policy, aws_iam_policy.governance_2[*].policy, aws_iam_policy.governance_3[*].policy, aws_iam_policy.governance_4[*].policy,
         aws_iam_policy.governance_read[*].policy, aws_iam_policy.governance_read_2[*].policy, aws_iam_policy.governance_read_3[*].policy, aws_iam_policy.members[*].policy,
-        aws_iam_policy.audit_evidence[*].policy, aws_iam_policy.audit_evidence_read[*].policy, aws_iam_policy.audit_evidence_2[*].policy, aws_iam_policy.audit_evidence_read_2[*].policy, aws_iam_policy.image_registry[*].policy, aws_iam_policy.image_registry_read[*].policy, [for p in values(aws_iam_policy.image_registry_roles) : p.policy], aws_iam_policy.manage_2[*].policy, aws_iam_policy.boundary_read[*].policy, aws_iam_policy.integration_boundary[*].policy,
-        [for p in values(aws_iam_policy.replica) : p.policy], [for p in values(aws_iam_policy.boundary) : p.policy],
+        aws_iam_policy.audit_evidence[*].policy, aws_iam_policy.audit_evidence_read[*].policy, aws_iam_policy.audit_evidence_2[*].policy, aws_iam_policy.audit_evidence_read_2[*].policy, aws_iam_policy.image_registry[*].policy, aws_iam_policy.image_registry_read[*].policy, [for p in values(aws_iam_policy.image_registry_roles) : p.policy], aws_iam_policy.manage_2[*].policy, aws_iam_policy.boundary_read[*].policy,
+        [for p in values(aws_iam_policy.boundary) : p.policy],
         [for r in values(aws_iam_role_policy.this) : r.policy], [aws_iam_role_policy.apply_identity.policy],
       ) : !strcontains(d, "organization-external")
     ])
@@ -936,7 +931,7 @@ run "policies" {
         Sid      = "ReadWorkloadTopics"
         Effect   = "Allow"
         Action   = ["sns:GetTopicAttributes", "sns:ListTagsForResource"]
-        Resource = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"]
+        Resource = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"]
       },
       {
         Sid      = "ReadWorkloadKeys"
@@ -955,8 +950,6 @@ run "policies" {
         Resource = [
           "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-admin-ops-heartbeat",
           "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat",
-          "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
-          "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-us-east-1",
         ]
       },
       { Sid = "DescribeChatConfigurations", Effect = "Allow", Action = "chatbot:DescribeSlackChannelConfigurations", Resource = "*" },
@@ -1133,13 +1126,13 @@ run "policies" {
           Sid      = "ManageWorkloadKeyAliases"
           Effect   = "Allow"
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-          Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-admin-ops-notification", "arn:aws:kms:us-east-1:123456789012:alias/tabp-admin-ops-notification-us-east-1"]
+          Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-admin-ops-notification"]
         },
         {
           Sid      = "ManageWorkloadKeyAliasTargets"
           Effect   = "Allow"
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-          Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
+          Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*"]
           Condition = {
             Bool         = { "kms:MultiRegion" = "false" }
             StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" }
@@ -1149,7 +1142,7 @@ run "policies" {
           Sid      = "ManageWorkloadTopics"
           Effect   = "Allow"
           Action   = ["sns:CreateTopic", "sns:SetTopicAttributes"]
-          Resource = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"]
+          Resource = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"]
         },
         {
           Sid    = "ManageWorkloadSchedules"
@@ -1158,8 +1151,6 @@ run "policies" {
           Resource = [
             "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-admin-ops-heartbeat",
             "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat",
-            "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
-            "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-us-east-1",
           ]
         },
         { Sid = "CreateChatConfigurations", Effect = "Allow", Action = "chatbot:CreateSlackChannelConfiguration", Resource = "*" },
@@ -1243,7 +1234,7 @@ run "policies" {
   # 常駐の schedule group の中の schedule の削除は、-ci-apply-workload の長さのため -ci-apply-workload-3 に置く（決定17）。
   assert {
     condition = [for s in jsondecode(aws_iam_policy.workload_3.policy).Statement : s if try(s.Sid, "") == "DeleteWorkloadGroupSchedules"] == [
-      { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*"] },
+      { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"] },
     ] && length([for p in [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy] : p if strcontains(p, "DeleteWorkloadGroupSchedules")]) == 0
     error_message = "常駐の schedule group の中の schedule の削除の文が、-ci-apply-workload-3 の1文になっていません。"
   }
@@ -1257,19 +1248,19 @@ run "policies" {
   assert {
     condition = jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement == concat(
       [
-        { Sid = "PublishTopics", Effect = "Allow", Action = "sns:Publish", Resource = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"] },
+        { Sid = "PublishTopics", Effect = "Allow", Action = "sns:Publish", Resource = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"] },
         {
           Sid       = "UseKeysViaSns"
           Effect    = "Allow"
           Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
-          Resource  = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
-          Condition = { StringEquals = { "kms:ViaService" = ["sns.ap-northeast-1.amazonaws.com", "sns.us-east-1.amazonaws.com"] } }
+          Resource  = ["arn:aws:kms:ap-northeast-1:123456789012:key/*"]
+          Condition = { StringEquals = { "kms:ViaService" = ["sns.ap-northeast-1.amazonaws.com"] } }
         },
         {
           Sid      = "ReadAlarms"
           Effect   = "Allow"
           Action   = ["cloudwatch:DescribeAlarmHistory", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]
-          Resource = ["arn:aws:cloudwatch:ap-northeast-1:123456789012:alarm:*", "arn:aws:cloudwatch:us-east-1:123456789012:alarm:*"]
+          Resource = ["arn:aws:cloudwatch:ap-northeast-1:123456789012:alarm:*"]
         },
         { Sid = "DescribeAlarmsForMetric", Effect = "Allow", Action = "cloudwatch:DescribeAlarmsForMetric", Resource = "*" },
         { Sid = "GetMetricData", Effect = "Allow", Action = "cloudwatch:GetMetricData", Resource = "*" },
@@ -1411,9 +1402,7 @@ run "policies" {
         Action = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
         Resource = [
           "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001",
-          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-stg00001",
           "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001",
-          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sbx00001",
           "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001",
           "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001",
         ]
@@ -1430,7 +1419,6 @@ run "policies" {
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010",
           "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011",
@@ -1451,7 +1439,6 @@ run "policies" {
           "arn:aws:organizations::123456789012:account/o-exampleorg/333333333333",
           "arn:aws:organizations::123456789012:account/o-exampleorg/222222222222",
           "arn:aws:organizations::123456789012:account/o-exampleorg/555555555555",
-          "arn:aws:organizations::123456789012:account/o-exampleorg/666666666666",
           "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111",
           "arn:aws:organizations::123456789012:account/o-exampleorg/444444444444",
         ]
@@ -1581,8 +1568,8 @@ run "policies" {
         aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3,
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
-        aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
+        aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary),
+        aws_iam_policy.service_read, aws_iam_policy.service_manage,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "admin: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -1596,8 +1583,8 @@ run "policies" {
           aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3,
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
-          aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+          aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary),
+          aws_iam_policy.service_read, aws_iam_policy.service_manage,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -1948,7 +1935,7 @@ run "policies" {
       !anytrue([for r in ["apply", "plan"] : anytrue([for a in aws_iam_role_policy_attachments_exclusive.this[r].policy_arns : strcontains(a, "image-registry")])]) &&
       !strcontains(aws_iam_role_policy.apply_identity.policy, "image-registry")
     )
-    error_message = "admin に、image-registry の policy か boundary か付与が在るか、apply-identity が付けてよい policy に image-registry の policy が載っています（dev・stg・prd・sandbox にだけ置く）。"
+    error_message = "admin に、image-registry の policy か boundary か付与が在るか、apply-identity が付けてよい policy に image-registry の policy が載っています（dev・stg・prd にだけ置く）。"
   }
 
   # Logs・alarm の構成物を作らない env には、Resource "*" の Logs の共通の文のほかに Logs・alarm の Allow を置かない（決定13）。

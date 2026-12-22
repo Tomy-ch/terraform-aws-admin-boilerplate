@@ -118,17 +118,13 @@ Key Policy の文書が 32768 文字（KMS の `PutKeyPolicy`）を超えると�
 - 鍵は作成の時点では既定の Key Policy（アカウントへの `kms:*`）を持ち、alias の作成の後に `aws_kms_key_policy` が置き換える。alias は鍵の ARN を持たない消費者が鍵を名指す識別子（`alias_name`）なので、置き換えが落ちても alias の無い鍵を残さない順にしている。置き換えが落ちたときは、alias の付いた鍵が既定の Key Policy のまま次の apply まで残る。alias の作成が落ちたときは、alias の無い鍵が残る。この順序を見るテストは無い。`key_arn` の `depends_on` が消費者の resource を Key Policy の置き換えの後に作らせることも、mock の plan と apply には順序が現れないので、どのテストも見ていない。`aws_kms_key_policy` を destroy すると、Provider は既定の Key Policy を書き戻す（Provider の `aws_kms_key_policy` の NOTE）。destroy と、`moved` を伴わない address の変更（置換）は、`conftest/plan` の `plan.stateful_protection` が CI の plan と apply で拒む。CI の plan と apply が掛かるのは、CI の入口を持つ root だけである。`removed`（`destroy = false`）は state から外すだけで、鍵の側は変わらない
 - `key_arn_for_iam` を鍵を使う resource に渡すことを拒む検査は無い。渡せば、その resource は既定の Key Policy の間に作られうる
 - `plan.kms_key_policy` の Rego のテストが使う委任の文は、`policy.tf` の列挙を手で写したもので、一致は検査しない。この module の出力が `PLAN-KMS-*` を通ることは、`state-backend`・`audit-evidence`・`network-foundation`・`image-registry` の reference の root の plan が確かめる。CloudWatch Logs の文は `audit-evidence` と `network-foundation` が、CloudTrail・Config の文は `audit-evidence` が、ECR の文は `image-registry` が持つ
-- CloudWatch Logs の文は、CloudWatch Logs の文書の例のとおり `kms:Describe*` を暗号化コンテキストの条件と同じ文に置く。KMS の文書は、`kms:EncryptionContext:*` の条件を受ける操作に `DescribeKey` を挙げておらず、それ以外の操作にこの条件を使うと拒否されるとする。この食い違いの下で CloudWatch Logs への配送と読み出しが通ることは、どのテストも見ていない。確かめるのは、Log Group を鍵で暗号化する消費者（`network-foundation`・`audit-evidence`）の sandbox での検証である
+- CloudWatch Logs の文は、CloudWatch Logs の文書の例のとおり `kms:Describe*` を暗号化コンテキストの条件と同じ文に置く。KMS の文書は、`kms:EncryptionContext:*` の条件を受ける操作に `DescribeKey` を挙げておらず、それ以外の操作にこの条件を使うと拒否されるとする。この食い違いの下で CloudWatch Logs への配送と読み出しが通ることは、どのテストも見ていない
 - 実際の AWS では、env の root の定期の drift の検出（`.github/workflows/terraform-drift.yaml`。対象の root は同 workflow の job が決める）が、Key Policy の読み戻しと宣言の差分を issue と通知に残す。差分が出ないことを保証する検査ではない。`via = "s3"` の文で S3 backend が state と lock file を、CI の role が plan と apply の全文を読み書きできることは、それを使う identity root の CI の plan と apply が、拒まれれば落ちることで見る。名指さない object が拒まれることは、どれも見ない
-- 実際の AWS に対する確かめは、この module のテストには無く、消費者の検証が持つ。`via = "s3"` の鍵は、`state-backend` の複製の検証が sandbox で作って壊し、残存の検出と期待残存（削除の猶予中の鍵）の照合は、その検証と sandbox の掃除の CI が行う。複製の検証が見るのは次で、何をどう見るかは [`usecases/state-backend/README.md`](../../usecases/state-backend/README.md) の検証方法が持つ
-  - 作成直後の role を Principal に置く `PutKeyPolicy` が、IAM の結果整合で落ちないこと（複製の apply）
-  - lockout の安全チェックが、委任の文と、検証の role の IAM で通ること（複製の apply）
-  - apply の直後の plan に差分が出ないこと（複製の apply の後の `terraform plan -detailed-exitcode`。単一の ARN を配列で宣言した Key Policy の Principal を含む。AWS の応答と宣言を直接は比べない）
-  - `via = "s3"` の暗号化コンテキストの固定値の限定の下で、名指した state と lock file を書け、その object が指定の鍵の SSE-KMS で暗号化されること（複製の backend への書き込みと、書いた object の暗号化の読み取り。復号しての読み出しは直接確かめない）
-- `via = "ecr"` の鍵は、`image-registry` の複製の検証が sandbox で作って壊す。見るのは次で、何をどう見るかは [`usecases/image-registry/README.md`](../../usecases/image-registry/README.md) の検証方法が持つ
-  - 作り手の IAM の側に `kms:CreateGrant` が無い構成で、repository の作成の後に、repository ごとの grant が在ること（`grants`）。`RolesViaEcr` の `kms:DescribeKey` が使われたかは見ない
-  - Key Policy に `kms:RetireGrant` が無く、repository を消す主体の IAM の側に ECR 経由の `kms:RetireGrant` が在る構成で、repository の削除の後に鍵の grant が残っていないこと（`grants-retired`）。どの主体のどの許可で廃止されたかは見ない
 - 実際の AWS に対して、次はどのテストも確かめていない
+  - 作成直後の role を Principal に置く `PutKeyPolicy` が、IAM の結果整合で落ちないこと
+  - apply の直後の plan に差分が出ないこと（単一の ARN を配列で宣言した Key Policy の Principal を含む）
+  - `via = "ecr"` の鍵で、作り手の IAM の側に `kms:CreateGrant` が無い構成で、repository の作成の後に、repository ごとの grant が在ること
+  - `via = "ecr"` の鍵で、Key Policy に `kms:RetireGrant` が無く、repository を消す主体の IAM の側に ECR 経由の `kms:RetireGrant` が在る構成で、repository の削除の後に鍵の grant が残っていないこと
   - lockout の安全チェックが、鍵を管理する CI の role の IAM で通ること。常駐の Key Policy を更新する identity root の CI の apply は、安全チェックに拒まれれば失敗する。更新の無い apply では、このチェックは走らない
   - role の作り直しで Key Policy の principal が一意 ID に置き換わったときの、読み戻しと drift の差分
   - `via = "s3"` の2つの Action と暗号化コンテキストの object の限定で、名指した object の外の読み書きが拒まれること。接頭辞の pattern の `StringLike` が S3 の暗号化コンテキストに期待どおり当たることと、`*` と `?` を含まない値が完全一致になること
@@ -138,7 +134,7 @@ Key Policy の文書が 32768 文字（KMS の `PutKeyPolicy`）を超えると�
   - `PermissionSetsViaSqsRead<n>` の条件で、permission set の role からの `sqs:ReceiveMessage` の復号が通ること
 - SQS の文が `PLAN-KMS-*` を通ることは、Rego のテストの、`policy.tf` を手で写した文で見ている。module が出す文書を plan で見る reference の root は、SQS の入力を渡す最初の消費者が持つ（まだ無い）。`PermissionSetsViaSqsRead<n>` は Principal が `"*"` なので、`PLAN-KMS-01` が、宣言（`security_tooling.dlq_key_policy`・`dlq_key_root`・`dlq_reader_permission_set`）した root の鍵の、形がちょうどこの文に限って受ける。宣言の無い鍵でこの文を使うと `PLAN-KMS-01` が落とす
 - SNS の文（`RolesViaSns<n>`・`SnsPublisher*`）が `PLAN-KMS-*` を通ることは、`ops-notification` の reference の root の plan が確かめる。Rego のテストの SNS の文は `policy.tf` を手で写したもので、一致は検査しない
-- 次は実際の AWS で確かめていない。確かめるのは、最初の消費者（ops-notification）の sandbox での検証である
+- 次は実際の AWS で確かめていない
   - `SnsPublisherEvents` の暗号化コンテキストの条件で、EventBridge から暗号化した Topic への送信が通ること。一次資料の Key Policy の例は `sns.amazonaws.com` の文にこの条件を使うもので、EventBridge の送信に同じ暗号化コンテキストが載ることを述べる文書は見つかっていない
   - `RolesViaSns<n>` の `kms:ViaService` と暗号化コンテキストの条件で、role（EventBridge Scheduler の心拍など）からの publish が通ること
   - `SnsPublisherBudgets` の形で Budgets から暗号化した Topic への通知が通ること（AWS Cost Management の Key Policy の例は、文書の表示が欠けていて読めていない）
@@ -149,8 +145,8 @@ Key Policy の文書が 32768 文字（KMS の `PutKeyPolicy`）を超えると�
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。引数と既定値は v6.68.0 の Provider の文書で確かめた。`terraform test` を走らせたのは 6.72.0 だけである
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求であり、実行して確かめたのは 1.17.2（`mise.toml`）だけである
+- AWS Provider の下限は、この module が使う引数と振る舞いから導いた版を `versions.tf` が宣言する（ADR-0205 決定7）。使う引数と振る舞いは、どれも 6.x の最初の版から在る。テストに使う版は `providers/` の正本が持つ
+- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求である
 
 ## 公式実装の参照（ADR-0206 決定7・8）
 
@@ -197,5 +193,5 @@ Key Policy の文書が 32768 文字（KMS の `PutKeyPolicy`）を超えると�
 | --- | --- | --- | --- | --- | --- |
 | アカウントへの委任を、既定の Key Policy の `kms:*` ではなく、鍵の管理の21 Action（暗号操作と `kms:CreateGrant` を含まない）にする | 暗号操作を Key Policy に限る理由は ADR-0301 案D。この module の分は、管理の Action を部分 wildcard ではなく列挙すること（ADR-0301 決定8 の Action wildcard の禁止にも当たらない） | ユースケースの制約ではなく、repository-wide/ADR-0301 決定12（記録は同 ADR の案D） | 原則の分は ADR-0301 案D。この module の分: security は、鍵を使う主体はすべて `users` で名指し、委任の文が暗号操作を含まないことは `PLAN-KMS-08` が見る。availability は、AWS が鍵の管理の API を足したとき、列挙を直すまでその操作を使えない | 原則の分は ADR-0301 案D。この module の分: console の key administrators の集合（部分 wildcard）の委任。採らない理由は「採用しなかった知見と理由」 | 原則の分は ADR-0301 の見直し条件。この module の分: AWS が鍵の管理の API を足したとき。AWS Provider の major 更新時（ADR-0206 決定12） |
 | CloudWatch・Budgets の文の `aws:SourceArn` のワイルドカード（`ArnLike ...:alarm:*`・`arn:aws:budgets::<account>:*`）を置かず、`aws:SourceAccount` の固定値だけで限る | ワイルドカードの ARN は `aws:SourceAccount` と同じ範囲（アカウントのすべての alarm・budget）しか限らない。Topic Policy の側（`modules/sns`）と条件を揃える | ユースケースの制約ではなく、`modules/sns` の Topic Policy と同じ判断（`modules/sns/README.md`「公式推奨からの逸脱」） | security は、例と同じ範囲で変わらない。availability は、`aws:SourceAccount` を受けない経路があれば送信が拒まれる（未確認。上の「保証しないもの」） | 例のとおり `ArnLike aws:SourceArn` を足す | 送り手の alarm・budget を ARN で名指せる配線ができたとき。AWS が例を改めたとき |
-| EventBridge の文に、手順に無い暗号化コンテキスト `kms:EncryptionContext:aws:sns:topicArn` の条件を置き、Topic を名指す | 条件の無い許可は、サービス principal の要求元を限らず、`PLAN-KMS-05` が落とす。EventBridge は `aws:SourceAccount`・`aws:SourceArn` を受けないので、SNS が渡す暗号化コンテキストで限る | ユースケースの制約ではなく、repository-wide/ADR-0301 決定12 と、この module の判断 | security は、名指した Topic の暗号操作だけに限る側へ強まる。availability は、EventBridge の送信にこの暗号化コンテキストが載らないなら拒まれる（未確認。上の「保証しないもの」）。cost は変わらない | 手順のとおり条件なしにする（ADR-0301 の例外を要する） | ops-notification の sandbox で EventBridge の送信が拒まれたとき。AWS が手順を改めたとき。AWS Provider の major 更新時（ADR-0206 決定12） |
+| EventBridge の文に、手順に無い暗号化コンテキスト `kms:EncryptionContext:aws:sns:topicArn` の条件を置き、Topic を名指す | 条件の無い許可は、サービス principal の要求元を限らず、`PLAN-KMS-05` が落とす。EventBridge は `aws:SourceAccount`・`aws:SourceArn` を受けないので、SNS が渡す暗号化コンテキストで限る | ユースケースの制約ではなく、repository-wide/ADR-0301 決定12 と、この module の判断 | security は、名指した Topic の暗号操作だけに限る側へ強まる。availability は、EventBridge の送信にこの暗号化コンテキストが載らないなら拒まれる（未確認。上の「保証しないもの」）。cost は変わらない | 手順のとおり条件なしにする（ADR-0301 の例外を要する） | 実環境で EventBridge の送信が拒まれたと分かったとき。AWS が手順を改めたとき。AWS Provider の major 更新時（ADR-0206 決定12） |
 | 暗号化した SQS の queue へ書く EventBridge の文に、Key Policy の例に無い条件（`aws:SourceAccount` の文と、`aws:SourceArn` の文）を置く | 条件の無い許可は、サービス principal の要求元を限らず、`PLAN-KMS-05` が落とす。Amazon SQS Developer Guide は、サービス principal の文を `aws:SourceArn` か `aws:SourceAccount` で限れると述べる | ユースケースの制約ではなく、repository-wide/ADR-0301 決定12 と、この module の判断 | security は、鍵のアカウントの EventBridge の要求に限る側へ強まる。availability は、EventBridge が dead-letter queue への書き込みにどちらのキーも載せないなら拒まれ、配送に失敗した event は queue に残らない（未確認。上の「保証しないもの」）。cost は変わらない | EventBridge User Guide の例のとおり条件なしにする（ADR-0301 の例外と、`PLAN-KMS-05` の例外を要する） | EventBridge から dead-letter queue への書き込みが、実環境で拒まれたと分かったとき。AWS が、EventBridge の載せる要求元のキーを文書にしたとき。AWS Provider の major 更新時（ADR-0206 決定12） |

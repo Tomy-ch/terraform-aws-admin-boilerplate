@@ -1,7 +1,7 @@
 # 公開 output の名前と、それが返す値の配線を固定する（repository-wide/ADR-0202 決定4）。
 mock_provider "aws" {
   mock_data "aws_ssm_parameter" {
-    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\"}" }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "111111111111" }
@@ -47,7 +47,7 @@ mock_provider "aws" {
   alias = "permission_set_owner"
 
   mock_data "aws_ssm_parameter" {
-    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\"}" }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "111111111111" }
@@ -158,7 +158,7 @@ run "outputs" {
   }
 
   assert {
-    condition     = output.account_ids == module.organization.account_ids && keys(output.account_ids) == ["dev", "log-archive", "prd", "sandbox", "security", "stg"]
+    condition     = output.account_ids == module.organization.account_ids && keys(output.account_ids) == ["dev", "log-archive", "prd", "security", "stg"]
     error_message = "account_ids が、メンバーアカウントの env から ID への map を返していません。"
   }
 
@@ -258,7 +258,7 @@ run "organization_output" {
   }
 
   assert {
-    condition     = keys(output.organization.organizational_unit_arns) == ["NonProd", "PolicyStaging", "Prod", "Sandbox", "Security", "Workloads"]
+    condition     = keys(output.organization.organizational_unit_arns) == ["NonProd", "Prod", "Security", "Workloads"]
     error_message = "organization の organizational_unit_arns が、OU の6つの名前を key に持っていません。"
   }
 
@@ -401,15 +401,31 @@ run "inspector_regions_follow_used_regions" {
     outputs = { by_partition = { aws = toset(["ap-northeast-1", "us-east-1", "us-west-1"]) }, used_by_partition = { aws = toset(["us-east-1", "us-west-1"]) } }
   }
 
+  # sample:replace-begin
+  # 切り替えの値の側（点検の間は有効、止める間は無効）が使うリージョンを持ち、反対の側は空（security-tooling/ADR-0401 の
+  # 「このリポジトリの運用」）。
   assert {
-    condition     = alltrue([for k, r in module.organization.inspector_regions.scan : r == toset(["us-east-1", "us-west-1"])]) && length(module.organization.inspector_regions.scan) == 3
-    error_message = "Inspector の policy の EC2・ECR・Lambda standard のリージョンが、default-regions の使うリージョンと違います。"
+    condition     = keys(module.organization.inspector_mode.scan) == keys(module.organization.inspector_regions.scan) && length(module.organization.inspector_regions.scan) == 3 && alltrue([for k in keys(module.organization.inspector_regions.scan) : (module.organization.inspector_mode.on ? module.organization.inspector_regions.scan[k] : module.organization.inspector_mode.scan[k]) == toset(["us-east-1", "us-west-1"]) && length(module.organization.inspector_mode.on ? module.organization.inspector_mode.scan[k] : module.organization.inspector_regions.scan[k]) == 0])
+    error_message = "Inspector の policy の EC2・ECR・Lambda standard の、切り替えの値の側のリージョンが default-regions の使うリージョンと違うか、反対の側が空ではありません。"
   }
+  # sample:replace-with
+  # = assert {
+  # =   condition     = alltrue([for k, r in module.organization.inspector_regions.scan : r == toset(["us-east-1", "us-west-1"])]) && length(module.organization.inspector_regions.scan) == 3
+  # =   error_message = "Inspector の policy の EC2・ECR・Lambda standard のリージョンが、default-regions の使うリージョンと違います。"
+  # = }
+  # sample:replace-end
 
+  # sample:replace-begin
   assert {
-    condition     = module.organization.inspector_regions.code == toset(["us-east-1"])
-    error_message = "Inspector の policy の Lambda code のリージョンが、使うリージョンから提供の無いリージョンを引いた集合と違います。"
+    condition     = (module.organization.inspector_mode.on ? module.organization.inspector_regions.code : module.organization.inspector_mode.code) == toset(["us-east-1"]) && length(module.organization.inspector_mode.on ? module.organization.inspector_mode.code : module.organization.inspector_regions.code) == 0
+    error_message = "Inspector の policy の Lambda code の、切り替えの値の側のリージョンが、使うリージョンから提供の無いリージョンを引いた集合と違うか、反対の側が空ではありません。"
   }
+  # sample:replace-with
+  # = assert {
+  # =   condition     = module.organization.inspector_regions.code == toset(["us-east-1"])
+  # =   error_message = "Inspector の policy の Lambda code のリージョンが、使うリージョンから提供の無いリージョンを引いた集合と違います。"
+  # = }
+  # sample:replace-end
 }
 
 # provider のリージョンが us-east-1 なら、使うリージョンは us-east-1 の1つで、リージョンごとの指定もそこに1つずつ
@@ -457,6 +473,20 @@ run "guardduty_declaration_copy" {
   }
 }
 
+# sample:begin
+# このリポジトリの開発に使う組織の切り替え（security-tooling/ADR-0402 の「このリポジトリの運用」）: 出力の on が policies.tf の
+# guardduty_on の代入の行（行頭から始まる /* */ の外で、値の後ろは行末までのコメントだけ）の字面と一致し、usecase から見た文書の status が、その値の1つだけであること。
+run "guardduty_mode_follows_switch" {
+  command   = plan
+  state_key = "inspector"
+
+  assert {
+    condition     = module.organization.guardduty_mode.on == can(regex("(?m)^\\s*guardduty_on\\s*=\\s*true[ \\t]*(#.*|//.*|/\\*.*\\*/[ \\t]*)?$", replace(file("${path.module}/internal/organization/policies.tf"), "/(?ms)^\\s*/\\*.*?\\*//", ""))) && module.organization.guardduty_mode.statuses == toset([module.organization.guardduty_mode.on ? "enabled" : "disabled"])
+    error_message = "出力 guardduty_mode の on が policies.tf の guardduty_on の値と違うか、GuardDuty の policy の status が、その値の status（有効なら enabled、止める間は disabled）の1つだけではありません。"
+  }
+}
+
+# sample:end
 # 管理アカウントへの GuardDuty の policy の付けの順序（organization-baseline/ADR-0101 決定14）を、resource_order の宣言が持つこと。
 # 宣言から消すと、HCL の depends_on を外しても検査が赤にならない。
 run "management_attachment_order_declared" {
@@ -478,10 +508,17 @@ run "inspector_code_regions" {
   command   = plan
   state_key = "inspector"
 
+  # sample:replace-begin
   assert {
-    condition     = module.organization.inspector_regions.code == toset(["ap-northeast-1", "us-east-1"])
-    error_message = "Inspector の policy の Lambda code のリージョンが、使うリージョン（provider のリージョンと us-east-1）と違います。"
+    condition     = (module.organization.inspector_mode.on ? module.organization.inspector_regions.code : module.organization.inspector_mode.code) == toset(["ap-northeast-1", "us-east-1"]) && length(module.organization.inspector_mode.on ? module.organization.inspector_mode.code : module.organization.inspector_regions.code) == 0
+    error_message = "Inspector の policy の Lambda code の、切り替えの値の側のリージョンが、使うリージョン（provider のリージョンと us-east-1）と違うか、反対の側が空ではありません。"
   }
+  # sample:replace-with
+  # = assert {
+  # =   condition     = module.organization.inspector_regions.code == toset(["ap-northeast-1", "us-east-1"])
+  # =   error_message = "Inspector の policy の Lambda code のリージョンが、使うリージョン（provider のリージョンと us-east-1）と違います。"
+  # = }
+  # sample:replace-end
 
   # 使うリージョンは provider のリージョンで変わるので、提供の無いリージョンの一覧そのものは既定で有効な集合と照らす。
   assert {

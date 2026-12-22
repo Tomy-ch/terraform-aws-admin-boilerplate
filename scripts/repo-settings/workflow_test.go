@@ -52,7 +52,7 @@ func Test_renderApplyTriggers(t *testing.T) {
 	t.Run("apply の environment を使う workflow だけを、その env のデプロイブランチへ生成する", func(t *testing.T) {
 		t.Parallel()
 		root := repo(t, map[string]string{"apply.yaml": drifted, "unlock.yml": unlockWorkflowFixture, "notes.txt": "x"})
-		edits, err := renderApplyTriggers(root, deployX, nil)
+		edits, err := renderApplyTriggers(root, deployX)
 		require.NoError(t, err)
 		require.Len(t, edits, 1)
 		assert.Equal(t, filepath.Join(workflowsDir, "apply.yaml"), edits[0].path)
@@ -61,7 +61,7 @@ func Test_renderApplyTriggers(t *testing.T) {
 	})
 	t.Run("生成したものはもう一度生成しても変わらない", func(t *testing.T) {
 		t.Parallel()
-		edits, err := renderApplyTriggers(repo(t, map[string]string{"apply.yaml": applyWorkflowFixture}), deployX, nil)
+		edits, err := renderApplyTriggers(repo(t, map[string]string{"apply.yaml": applyWorkflowFixture}), deployX)
 		require.NoError(t, err)
 		require.Len(t, edits, 1)
 		assert.Equal(t, edits[0].current, edits[0].rendered)
@@ -69,7 +69,7 @@ func Test_renderApplyTriggers(t *testing.T) {
 	t.Run("引用符で囲んだ environment も読む", func(t *testing.T) {
 		t.Parallel()
 		quoted := strings.Replace(drifted, "environment: x-apply-identity", `environment: "x-apply" # comment`, 1)
-		edits, err := renderApplyTriggers(repo(t, map[string]string{"apply.yaml": quoted}), deployX, nil)
+		edits, err := renderApplyTriggers(repo(t, map[string]string{"apply.yaml": quoted}), deployX)
 		require.NoError(t, err)
 		require.Len(t, edits, 1)
 		assert.Contains(t, edits[0].rendered, "    branches:\n      - main\n\n")
@@ -77,7 +77,7 @@ func Test_renderApplyTriggers(t *testing.T) {
 
 	t.Run(".yml の apply の workflow も生成する", func(t *testing.T) {
 		t.Parallel()
-		edits, err := renderApplyTriggers(repo(t, map[string]string{"apply.yml": drifted}), deployX, nil)
+		edits, err := renderApplyTriggers(repo(t, map[string]string{"apply.yml": drifted}), deployX)
 		require.NoError(t, err)
 		require.Len(t, edits, 1)
 		assert.Equal(t, filepath.Join(workflowsDir, "apply.yml"), edits[0].path)
@@ -85,7 +85,7 @@ func Test_renderApplyTriggers(t *testing.T) {
 	})
 	t.Run("サブディレクトリは workflow として読まない", func(t *testing.T) {
 		t.Parallel()
-		edits, err := renderApplyTriggers(repo(t, map[string]string{"apply.yaml": drifted, "sub.yaml/apply.yaml": drifted}), deployX, nil)
+		edits, err := renderApplyTriggers(repo(t, map[string]string{"apply.yaml": drifted, "sub.yaml/apply.yaml": drifted}), deployX)
 		require.NoError(t, err)
 		require.Len(t, edits, 1)
 		assert.Equal(t, filepath.Join(workflowsDir, "apply.yaml"), edits[0].path)
@@ -95,7 +95,7 @@ func Test_renderApplyTriggers(t *testing.T) {
 		t.Parallel()
 		root := repo(t, map[string]string{"apply.yaml": applyWorkflowFixture})
 		require.NoError(t, os.Symlink(filepath.Join(root, "none"), filepath.Join(root, workflowsDir, "x.yaml")))
-		edits, err := renderApplyTriggers(root, deployX, nil)
+		edits, err := renderApplyTriggers(root, deployX)
 		require.ErrorIs(t, err, os.ErrNotExist)
 		assert.Contains(t, err.Error(), "x.yaml")
 		assert.Nil(t, edits)
@@ -116,35 +116,16 @@ func Test_renderApplyTriggers(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := renderApplyTriggers(repo(t, tc.files), tc.b, nil)
+			_, err := renderApplyTriggers(repo(t, tc.files), tc.b)
 			require.ErrorIs(t, err, errTrigger)
 			assert.Contains(t, err.Error(), tc.file)
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
 
-	t.Run("検証の器の env の apply の workflow は push の起動条件を生成しない", func(t *testing.T) {
-		t.Parallel()
-		sandbox := deployX
-		sandbox.Validation = &branchdecl.Validation{Env: "sandbox"}
-		pr := "on:\n  pull_request:\njobs:\n  a:\n    environment: sandbox-apply\n"
-		edits, err := renderApplyTriggers(repo(t, map[string]string{"apply.yaml": applyWorkflowFixture, "sandbox.yaml": pr}), sandbox, []environment{{Name: "sandbox-apply", DeployFrom: deployFromPullRequests}})
-		require.NoError(t, err)
-		require.Len(t, edits, 1)
-		assert.Equal(t, filepath.Join(workflowsDir, "apply.yaml"), edits[0].path)
-	})
-	t.Run("検証の器の env の apply の workflow だけなら、apply の workflow が無いとして失敗する", func(t *testing.T) {
-		t.Parallel()
-		sandbox := deployX
-		sandbox.Validation = &branchdecl.Validation{Env: "sandbox"}
-		pr := "on:\n  pull_request:\njobs:\n  a:\n    environment: sandbox-apply\n"
-		_, err := renderApplyTriggers(repo(t, map[string]string{"sandbox.yaml": pr}), sandbox, []environment{{Name: "sandbox-apply", DeployFrom: deployFromPullRequests}})
-		require.ErrorIs(t, err, errTrigger)
-	})
-
 	t.Run("workflow のディレクトリが無ければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		_, err := renderApplyTriggers(t.TempDir(), deployX, nil)
+		_, err := renderApplyTriggers(t.TempDir(), deployX)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
@@ -169,44 +150,17 @@ func Test_applyEnvs(t *testing.T) {
 		"steps の後に書いた job の environment も読む":               {"jobs:\n  a:\n    steps:\n      - uses: a/b@v1\n        with:\n          environment: prod\n\n    environment: x-apply\n", []string{"x"}},
 		"lock を残す job の environment は返さない":                 {"jobs:\n  hold:\n    environment: x-apply-identity\n    steps:\n      - run: make ci-hold-x-identity RUNNER_MODE=host\n", nil},
 		"lock を残す job と同じ workflow の apply の job は返す":      {"jobs:\n  hold:\n    environment: x-apply-identity\n    steps:\n      - run: make ci-hold-x-identity RUNNER_MODE=host\n  apply:\n    environment: y-apply\n", []string{"y"}},
+		"取り込み直しの job と同じ workflow の apply の job だけを返す":     {"jobs:\n  reimport:\n    environment: dev-apply\n    steps:\n      - run: make ci-reimport-dev-workload RUNNER_MODE=host\n  apply:\n    environment: y-apply\n", []string{"y"}},
 		"コメントと name: の make ci-hold- は lock を残す job と数えない": {"jobs:\n  a:\n    environment: x-apply\n    steps:\n      # make ci-hold-x-identity\n      - name: make ci-hold-x-identity\n        run: make ci-apply-x-workload\n", []string{"x"}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := applyEnvs(tc.src, deployX, nil)
+			got, err := applyEnvs(tc.src)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
 	}
-
-	sandbox := deployX
-	sandbox.Validation = &branchdecl.Validation{Env: "sandbox"}
-	pullRequests := []environment{{Name: "sandbox-apply", DeployFrom: deployFromPullRequests}, {Name: "sandbox-apply-identity", DeployFrom: deployFromPullRequests}}
-	t.Run("検証の器の env の apply の job は数えない", func(t *testing.T) {
-		t.Parallel()
-		got, err := applyEnvs("jobs:\n  a:\n    environment: sandbox-apply-identity\n  b:\n    environment: sandbox-apply\n  c:\n    environment: x-apply\n", sandbox, pullRequests)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"x"}, got)
-	})
-	// 名前だけで外すと、push で起動する apply が起動条件の生成から外れる。
-	t.Run("検証の器の env の environment が pull-requests でなければ失敗する", func(t *testing.T) {
-		t.Parallel()
-		_, err := applyEnvs("jobs:\n  a:\n    environment: sandbox-apply\n", sandbox, []environment{{Name: "sandbox-apply", DeployFrom: deployFromDeployBranch}})
-		require.ErrorIs(t, err, errTrigger)
-		assert.Contains(t, err.Error(), "sandbox-apply")
-	})
-	t.Run("検証の器の env の environment が宣言に無ければ失敗する", func(t *testing.T) {
-		t.Parallel()
-		_, err := applyEnvs("jobs:\n  a:\n    environment: sandbox-apply\n", sandbox, nil)
-		require.ErrorIs(t, err, errTrigger)
-	})
-	t.Run("validation が無ければ同じ名前の apply の job も数える", func(t *testing.T) {
-		t.Parallel()
-		got, err := applyEnvs("jobs:\n  a:\n    environment: sandbox-apply\n", deployX, pullRequests)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"sandbox"}, got)
-	})
 
 	// 読めない形を対象外と読むと、その workflow の起動条件が宣言から外れる。
 	unreadable := map[string]string{
@@ -227,10 +181,23 @@ func Test_applyEnvs(t *testing.T) {
 	for name, src := range unreadable {
 		t.Run("読めない environment: は失敗する（"+name+"）", func(t *testing.T) {
 			t.Parallel()
-			_, err := applyEnvs(src, deployX, nil)
+			_, err := applyEnvs(src)
 			require.ErrorIs(t, err, errTrigger)
 		})
 	}
+
+	t.Run("取り込み直しの入口と apply の入口を併せ持つ job は、共有する入口を名指して失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, err := applyEnvs("jobs:\n  a:\n    environment: x-apply\n    steps:\n      - run: make ci-apply-x-workload\n      - run: make ci-reimport-x-workload\n")
+		require.ErrorIs(t, err, errTrigger)
+		assert.Contains(t, err.Error(), "apply と environment を共有する入口（ci-hold-*・ci-reimport-*）")
+	})
+}
+
+func Test_sharedEnvNames(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "ci-hold-*・ci-reimport-*", sharedEnvNames(), "apply と environment を共有する種別の入口を、登録簿の順に名指す")
 }
 
 func Test_renderPushBranches(t *testing.T) {
@@ -309,7 +276,7 @@ func Test_nextMatch(t *testing.T) {
 func Test_isApplySuffix(t *testing.T) {
 	t.Parallel()
 
-	want := map[string]bool{"-apply": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-apply-identity": true, "-plan": false, "-unlock-identity": false, "-unlock": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false, "": false}
+	want := map[string]bool{"-apply": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-apply-identity": true, "-plan": false, "-unlock-identity": false, "-unlock": false, "-other": false, "": false}
 	for suffix, w := range want {
 		t.Run(suffix, func(t *testing.T) {
 			t.Parallel()
@@ -325,29 +292,10 @@ func Test_isApplySuffix(t *testing.T) {
 	})
 }
 
-func Test_isUnlockSuffix(t *testing.T) {
-	t.Parallel()
-
-	want := map[string]bool{"-unlock-identity": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-unlock": true, "-plan": false, "-apply": false, "-apply-identity": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false, "": false}
-	for suffix, w := range want {
-		t.Run(suffix, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, w, isUnlockSuffix(suffix))
-		})
-	}
-	t.Run("登録簿の role の接尾辞はどれも期待値を持つ", func(t *testing.T) {
-		t.Parallel()
-		require.NotEmpty(t, identitySuffixes)
-		for _, suffix := range identitySuffixes {
-			assert.Contains(t, want, suffix)
-		}
-	})
-}
-
 func Test_isPullRequestSuffix(t *testing.T) {
 	t.Parallel()
 
-	want := map[string]bool{"-plan": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-apply": false, "-apply-identity": false, "-unlock-identity": false, "-unlock": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false}
+	want := map[string]bool{"-plan": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-apply": false, "-apply-identity": false, "-unlock-identity": false, "-unlock": false, "-other": false}
 	for suffix, w := range want {
 		t.Run(suffix, func(t *testing.T) {
 			t.Parallel()
@@ -363,49 +311,11 @@ func Test_isPullRequestSuffix(t *testing.T) {
 	})
 }
 
-func Test_isUsecaseSuffix(t *testing.T) {
-	t.Parallel()
-
-	want := map[string]bool{"-integration": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-integration-config": true, "-cleanup": true, "-config": false, "integration-config": false, "-plan": false, "-apply": false, "-apply-identity": false, "-unlock-identity": false, "-unlock": false, "-other": false, "-": false, "": false}
-	for suffix, w := range want {
-		t.Run(suffix, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, w, isUsecaseSuffix(suffix))
-		})
-	}
-	t.Run("登録簿の role の接尾辞はどれも期待値を持つ", func(t *testing.T) {
-		t.Parallel()
-		require.NotEmpty(t, identitySuffixes)
-		for _, suffix := range identitySuffixes {
-			assert.Contains(t, want, suffix)
-		}
-	})
-}
-
-func Test_isEnvRoleSuffix(t *testing.T) {
-	t.Parallel()
-
-	want := map[string]bool{"-ops-plan": true, "-ops-apply": true, "-ops-verify": true, "-ops": false, "ops-plan": false, "-plan": false, "-apply": false, "-apply-identity": false, "-unlock-identity": false, "-unlock": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false, "-": false, "": false}
-	for suffix, w := range want {
-		t.Run(suffix, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, w, isEnvRoleSuffix(suffix))
-		})
-	}
-	t.Run("登録簿の role の接尾辞はどれも期待値を持つ", func(t *testing.T) {
-		t.Parallel()
-		require.NotEmpty(t, identitySuffixes)
-		for _, suffix := range identitySuffixes {
-			assert.Contains(t, want, suffix)
-		}
-	})
-}
-
 func Test_roleSuffixOf(t *testing.T) {
 	t.Parallel()
 
 	for _, k := range cientry.Kinds() {
-		if k.Usecase() || k.EnvOnly() {
+		if k.EnvOnly() {
 			continue
 		}
 		for _, root := range []cientry.Root{cientry.RootIdentity, cientry.RootWorkload} {
@@ -420,13 +330,12 @@ func Test_roleSuffixOf(t *testing.T) {
 	}
 
 	for name, c := range map[string]struct{ suffix, event string }{
-		"登録簿に無い role":                      {"-other", cientry.EventPush},
-		"ハイフンの無い role":                     {"apply", cientry.EventPush},
-		"どの種別も許さないイベント":                    {"-apply", "schedule"},
-		"role を持つ種別が許さない":                  {"-unlock", cientry.EventPush},
-		"use case を対象とする種別の role":          {"-integration", cientry.EventSchedule},
-		"use case を対象とする掃除の種別の role":       {"-cleanup", cientry.EventSchedule},
-		"use case を対象とする種別の空の root の role": {"-", cientry.EventSchedule},
+		"登録簿に無い role":                 {"-other", cientry.EventPush},
+		"ハイフンの無い role":                {"apply", cientry.EventPush},
+		"どの種別も許さないイベント":               {"-apply", "schedule"},
+		"role を持つ種別が許さない":             {"-unlock", cientry.EventPush},
+		"env を対象とする種別の role":          {"-ops-plan", cientry.EventWorkflowDispatch},
+		"env を対象とする種別の空の root の role": {"-", cientry.EventWorkflowDispatch},
 	} {
 		t.Run(name+"は接尾辞ではない", func(t *testing.T) {
 			t.Parallel()
@@ -461,11 +370,11 @@ func Test_splitEnvKinds(t *testing.T) {
 			assert.ElementsMatch(t, names(cientry.Kinds()), append(names(shared), names(other)...))
 		})
 
-		t.Run("apply と environment を共有するのは hold だけ", func(t *testing.T) {
+		t.Run("apply と environment を共有するのは hold と reimport だけ", func(t *testing.T) {
 			t.Parallel()
 			shared, _, err := splitEnvKinds(cientry.Kinds())
 			require.NoError(t, err)
-			assert.Equal(t, []string{cientry.Hold}, names(shared))
+			assert.Equal(t, []string{cientry.Hold, cientry.Reimport}, names(shared))
 		})
 
 		t.Run("初期化された変数は登録簿を分けたものと同じ", func(t *testing.T) {
@@ -484,8 +393,8 @@ func Test_splitEnvKinds(t *testing.T) {
 			keep func(cientry.Kind) bool
 			want string
 		}{
-			"apply と environment を共有する種別が無い": {func(k cientry.Kind) bool { return k.Name != cientry.Hold }, "role を共有する種別がありません"},
-			"そのほかの種別が無い":                     {func(k cientry.Kind) bool { return k.Name == cientry.Hold }, "role を共有しない種別がありません"},
+			"apply と environment を共有する種別が無い": {func(k cientry.Kind) bool { return !sharesApplyEnv(k) }, "role を共有する種別がありません"},
+			"そのほかの種別が無い":                     {sharesApplyEnv, "role を共有しない種別がありません"},
 			"種別が1つも無い":                       {func(cientry.Kind) bool { return false }, "role を共有する種別がありません"},
 		} {
 			t.Run(name+"なら失敗する", func(t *testing.T) {
@@ -544,4 +453,9 @@ func Test_hasEntry(t *testing.T) {
 			assert.Equal(t, c.want, hasEntry(jobs[0], otherEntry))
 		})
 	}
+}
+
+// sharesApplyEnv は、apply と environment を共有する種別（hold と reimport）かを返します。
+func sharesApplyEnv(k cientry.Kind) bool {
+	return k.Name == cientry.Hold || k.Name == cientry.Reimport
 }

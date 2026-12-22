@@ -1,5 +1,5 @@
 # kics-scan disable=e592a0c5-5bdb-414c-9066-5dba7cdea370,e38a8e0a-b88b-4902-b3fe-b0fcb17d5c10
-# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
+# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（usecases/account-baseline/README.md）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # e38a8e0a（tag）: tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たない。撤回: 共通の tag 入力を配線したとき。
 
 resource "aws_organizations_organization" "this" {
@@ -38,13 +38,40 @@ locals {
 }
 
 resource "aws_organizations_organizational_unit" "top" {
-  for_each = toset(["Security", "Workloads", "Sandbox", "PolicyStaging"])
+  for_each = toset(["Security", "Workloads"])
 
   name      = each.key
   parent_id = local.root_id
 
   lifecycle {
     prevent_destroy = true
+  }
+}
+
+# 使わなくなった OU は、Terraform の追跡だけを外す。閉じたアカウントが組織に残る間は空にならないので、消すのは所有者の手。
+moved {
+  from = aws_organizations_organizational_unit.top["Sandbox"]
+  to   = aws_organizations_organizational_unit.retired_sandbox
+}
+
+removed {
+  from = aws_organizations_organizational_unit.retired_sandbox
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+moved {
+  from = aws_organizations_organizational_unit.top["PolicyStaging"]
+  to   = aws_organizations_organizational_unit.retired_policy_staging
+}
+
+removed {
+  from = aws_organizations_organizational_unit.retired_policy_staging
+
+  lifecycle {
+    destroy = false
   }
 }
 

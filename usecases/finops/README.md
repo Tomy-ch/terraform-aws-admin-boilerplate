@@ -1,6 +1,6 @@
 # finops
 
-1つのアカウントに、月の予算（AWS Budgets）と費用の異常の検知（AWS Cost Anomaly Detection）を持ち、どちらの通知も同じアカウントの `ops-notification` の Topic へ送るユースケース。常駐層に属し（`docs/v1.0-plan/scope.md` 第10.2節）、7つのアカウントのそれぞれの workload root から呼ばれる。
+1つのアカウントに、月の予算（AWS Budgets）と費用の異常の検知（AWS Cost Anomaly Detection）を持ち、どちらの通知も同じアカウントの `ops-notification` の Topic へ送るユースケース。アプリケーションの有無に関わらずアカウントに置く層に属し、6つのアカウントのそれぞれの workload root から呼ばれる。
 
 ## 解決する問題
 
@@ -16,7 +16,7 @@
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
 | `project` | `string`（英小文字と数字、75文字以内） | 名前の先頭に置くプロジェクトの token。最も長い予算の名前（`<project>-log-archive-monthly-cost`）を Budgets の上限の100文字に収める |
-| `env` | `admin` / `security` / `log-archive` / `sandbox` / `dev` / `stg` / `prd` | 置くアカウントの env の token。`admin` の monitor はメンバーアカウントごと、ほかは AWS のサービスごとに費用を分ける（[finops/ADR-0001](docs/adr/0001-monitor-dimension-by-account.md)） |
+| `env` | `admin` / `security` / `log-archive` / `dev` / `stg` / `prd` | 置くアカウントの env の token。`admin` の monitor はメンバーアカウントごと、ほかは AWS のサービスごとに費用を分ける（[finops/ADR-0001](docs/adr/0001-monitor-dimension-by-account.md)） |
 | `notification_topic_arn` | `string`（SNS の Topic の ARN。FIFO の Topic は受けない） | 同じアカウントの `ops-notification` の `topic_arn`。partition とアカウントが provider のものと違えば plan で落ちる。Budgets は別のアカウントの Topic へ通知できない |
 | `monthly_budget_usd` | `number`（0より大きく、小数2桁まで） | このアカウントの月の予算の額（USD）。管理アカウントでは組織全体の費用に対する予算になる |
 | `anomaly_threshold_usd` | `number`（0より大きく、10000000000 以下） | 通知する異常の影響額の下限（USD）。影響額がこの額以上で、かつ期待値に対して40%以上の異常を通知する |
@@ -37,7 +37,7 @@
 
 supported:
 
-- 7つのアカウントのそれぞれに1つずつ置き、そのアカウントの Topic へ通知する構成
+- 6つのアカウントのそれぞれに1つずつ置き、そのアカウントの Topic へ通知する構成
 - 管理アカウントで組織全体の予算と、メンバーアカウントごとの異常の検知を持つ構成
 
 unsupported:
@@ -70,11 +70,11 @@ unsupported:
 - Contract Test: 公開 output を持たないので、`tests/contract.tftest.hcl` が各公開入力の届き先（Topic が予算と異常の通知の宛先に、額が予算に、閾値が異常の閾値に、`env` が monitor の次元に）を固定する
 - Policy Test（`make tf-policy`）: `reference/tests/policy-input.tftest.hcl` の plan に対して、予算の action の作成と更新が無いこと、予算が通知を持ち、予算の通知と異常の subscription の宛先が同じ Topic 1つで email を持たないこと、頻度が `IMMEDIATE` であること、予算が費用を filter で絞らないこと、usecase の instance ごとに予算と subscription が1つずつあることを確かめる。plan で決まらない値は 02-04 が落とす（`PLAN-FINOPS-*`。一覧は [`conftest/plan/README.md`](../../conftest/plan/README.md)）
 - Static Analysis（`make layer-check`・`make infra-code-gate`）: 層の規則と、resource の型の分類を、HCL のソースで確かめる。`make root-check` の `RT106` が、宣言 `required_callers.finops.except` に無いすべての workload root が finops をちょうど1回、`count`・`for_each` なしで呼ぶことを確かめる
-- 実環境テストの形: scope.md 第11.1節の区分「破棄できるが、仕様で残るものがある」に当たる。sandbox では常駐の実体と AWS managed monitor の枠を共有して複製を作れないので、[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定14 の既定（作成して破棄する）を常駐の実体で行い、destroy して作り直す。残存は決定16 の期待残存と照合する
+- 実環境テスト（Integration / E2E）: 持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)）。
 
-7つのアカウントの workload root（`env/admin`・`env/security`・`env/log-archive`・`env/dev`・`env/stg`・`env/prd`・`env/sandbox`）が呼ぶ。sandbox の掃除 CI が照合するのは state-backend の複製だけで、finops の資源を照合・削除の対象にしない。sandbox での destroy と作り直しは、`env/sandbox/` から finops の呼び出しを外す変更と戻す変更を、CI の apply の経路で昇格させて行う。外す変更は同じ変更で `conftest/hcl/root/decl.json` の `required_callers.finops.except` に `sandbox` を足し、戻す変更は同じ変更でそれを外す（足さないと `RT106` が外す変更を落とす。戻し忘れは検査しない）。CI は destroy の後の残存を読み直さない。予算と anomaly monitor と subscription の残存は、戻す変更の昇格を開く前に、人が `make setup-finops-preflight-check` で、どれも0件であることを読む（作り直した後に読むと、作り直した3つを数える）。次の故障モードは、sandbox の実環境テストでは見ていない（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定17）。このうち API の拒否のように apply が失敗する形のものは、finops を呼ぶ root の CI の apply で現れる:
+6つのアカウントの workload root（`env/admin`・`env/security`・`env/log-archive`・`env/dev`・`env/stg`・`env/prd`）が呼ぶ。次は、実際の AWS で確かめるテストを持たない。このうち API の拒否のように apply が失敗する形のものは、finops を呼ぶ root の CI の apply で現れる:
 
-- 通知が Topic に届くこと。Budgets が暗号化した Topic へ送るための鍵の policy の文例を AWS は示していない。Budgets は課金データの反映を、Cost Anomaly Detection は検知までの最大24時間と10日の履歴を待つので、apply の後の検証の時間内には観測できない
+- 通知が Topic に届くこと。Budgets が暗号化した Topic へ送るための鍵の policy の文例を AWS は示していない。Budgets は課金データの反映を、Cost Anomaly Detection は検知までの最大24時間と10日の履歴を待つ
 - API が名前・Topic の region・AWS managed monitor の枠で拒むこと。メンバーアカウントに手で作った AWS services monitor が在ると、apply が枠で落ちる。枠と名前については、配線の前の人の確認（`make setup-finops-preflight-check`。[`docs/setup/finops.md`](../../docs/setup/finops.md) の 3.1）が、そのアカウントに anomaly monitor と subscription と予算が無いことを見る
 - `limit_amount` の読み戻しと、期間を書かない予算の読み戻しで、plan が毎回差分を出すこと
 - 管理アカウントの予算と `LINKED_ACCOUNT` の monitor が、管理アカウント自身の費用を含むこと
@@ -113,5 +113,5 @@ Security Hub の FSBP と CIS AWS Foundations Benchmark に、Budgets・Cost Exp
 
 ## 版
 
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求であり、実行して確かめたのは 1.17.2（`mise.toml`）だけである
-- AWS Provider は `>= 6.68.0, < 7.0.0`。6.68.0 に固定した複製で `terraform validate` と `terraform test` が通ることを確かめた。reference の lock の版は `providers/` の正本が持つ
+- Terraform は `>= 1.11.0, < 2.0.0`。下限は、呼ぶ `internal/cost-anomaly` の宣言（テストの `override_during` の要求。1.11.0 から）である。Terraform は呼ぶ module の `required_version` も満たすことを求める。reference の宣言も、テストの `override_during` の要求で `>= 1.11.0`
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ

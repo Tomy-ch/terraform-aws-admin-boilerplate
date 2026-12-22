@@ -1,5 +1,5 @@
 # kics-scan disable=e592a0c5-5bdb-414c-9066-5dba7cdea370,4bc4dd4c-7d8d-405e-a0fb-57fa4c31b4d9
-# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
+# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（usecases/account-baseline/README.md）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # 4bc4dd4c（HTTP の要求を受ける）: Resource を local の Bucket の ARN で組むので KICS が TLS の Deny を読めない。TLS の Deny は Unit Test（tests/policy.tftest.hcl）が文書の完全一致で固定する。撤回: KICS が local で組んだ Resource を読めるようになったとき。
 
 # Deny だけを持つ。書き込みの許可は role の identity policy が持つ（organization-baseline/ADR-0102 決定1）。

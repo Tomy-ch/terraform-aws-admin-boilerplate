@@ -19,7 +19,7 @@ state を細かく分ける利点は、誤った apply と state の破損の範
 
 ### env とアカウント
 
-1. 本 ADR は、1つの env が1つのアカウントに対応する構成を対象とする。1つのアカウントに複数の env を置く構成はサポートしない（`docs/v1.0-plan/scope.md` 第10.1節）ので、その root と key を定めない。
+1. env とアカウントを1対1に対応させ、アカウントを管理（`admin`）・セキュリティ（`security`）・ログ保管（`log-archive`）・各環境（`dev`・`stg`・`prd`）の6つとする。セキュリティのアカウントは組織の検知の委任管理者で、検知を調べる日常の作業をここで行い、管理アカウントに入れない。ログ保管のアカウントは組織の監査ログを改変できない形で保管する。その監査ログの保管庫は、書き込みと、セキュリティのアカウントの調査用の role からの読み取り（読み取りだけで、記録される）のほかに出入りを持たない。1つのアカウントに複数の env を置く構成と、Organizations に属さない単独のアカウントに env を置く構成はサポートせず、その root と key を定めない。前者は環境の境界を名前とタグの規約に頼ることになり、SCP・IAM Access Analyzer・GuardDuty・S3 の Public Access Block などアカウント単位の統制が env の間で共有されるか効かない（AWS Well-Architected Framework の FND01-BP01 は環境をアカウントで分けることを求める）。後者は組織・OU・SCP を前提とする統制と、アカウントをまたぐ処理が成り立たない。
 
 ### root の単位
 
@@ -27,12 +27,12 @@ state を細かく分ける利点は、誤った apply と state の破損の範
 3. identity root は、bootstrap の構成物と統制の構成物（ADR-0602 決定1）を持つ usecase だけを呼び、apply-identity の role で apply する。統制の構成物を持つ usecase（`organization-baseline`）を呼ぶのは、管理アカウントの identity root だけである。アカウントの前提の構成物（ADR-0602 決定1）も identity root が持ち、bootstrap の構成物を持つ usecase に置く。それを前提にする workload root の usecase と同じ apply で作ると成り立たないからである。それを前提にする workload root の usecase は、その構成物を作らず、識別子を入力で受けず、AWS が決める名前で存在を plan の中で読み、無ければ plan で失敗させる。これは ADR-0102 決定16 の、名前を AWS が決める構成物の例外に当たる。
 4. workload root は、identity root が呼ぶもの以外のすべての usecase を呼び、apply の role で apply する。identity root と workload root の間の受け渡しは、root をまたぐ受け渡し（ADR-0102 決定16）である。
 5. workload root は `env/<env>/` の直下の `*.tf` とし、identity root は `env/<env>/identity/` の直下の `*.tf` とする。provider の依存の lock（`.terraform.lock.hcl`）は root ごとに持つ（ADR-0205 決定9）。
-6. 管理アカウントの identity root は、メンバーアカウントを立ち上げる間に限り、そのメンバーアカウントの bootstrap の構成物とアカウントの前提の構成物も呼ぶ。その state は管理アカウントの Bucket に置く。立ち上げの後、メンバーアカウントの identity root が `import` block で取り込み、管理アカウントの identity root は `removed` block（`destroy = false`）で手放す。取り込みは、state を書く前に plan で突合する（ADR-0602 決定6・8）。管理アカウントの identity root に、メンバーアカウントの bootstrap の構成物を手放す `removed` block を足す変更は、そのメンバーの identity root の CI の plan が変更なしと取り込んだ構成物の存在を示さない限り、リリース線の gate を通らない。管理アカウントの identity root の plan の入口は、メンバーアカウントの identity root が在る間、管理アカウントの state が持つそのメンバーの bootstrap の構成物の resource が、メンバーの identity root の `import` block の取り込み先にすべて書かれていることを求める。管理アカウントの identity root の plan の入口と apply の入口は、管理アカウントの state が持つメンバーアカウントの bootstrap の構成物の resource の削除（置換を含む）と、`moved` block による別の名前の module への移動を含む plan で失敗する。手放しは `removed` block（`destroy = false`）による管理からの除外であり、削除ではない。メンバーアカウントの identity root の state がその bootstrap の構成物を持たないとき、その root の plan と apply の入口は、作成と削除を含む plan で失敗する。この経路は ADR-0602 決定9 の cross-account access であり、ADR-0301 決定18 に従う。メンバーアカウントの bootstrap の構成物を、管理アカウントの identity root の apply は、apply-identity の role がそのアカウントの `OrganizationAccountAccessRole` を引き受けて変更する。plan は、plan の role が、そのアカウントにだけ置く立ち上げ用の読み取りの role を引き受けて読む。読み取りの role は統制の構成物として管理アカウントから配り、信頼条件を管理アカウントの plan の role に限り、変更系の権限を持たない。plan の role に `OrganizationAccountAccessRole` を引き受けさせない（ADR-0602 決定13）。どちらの role の引き受けも、立ち上げの中のアカウントに限って IAM で許し、立ち上げの中でないメンバーアカウントでは SCP で拒む。
+6. 管理アカウントの identity root は、メンバーアカウントを立ち上げる間に限り、そのメンバーアカウントの bootstrap の構成物とアカウントの前提の構成物も呼ぶ。その state は管理アカウントの Bucket に置く。立ち上げの後、メンバーアカウントの identity root が `import` block で取り込み、管理アカウントの identity root は `removed` block（`destroy = false`）で手放す。取り込みは、state を書く前に plan で突合する（ADR-0602 決定6・8）。管理アカウントの identity root に、メンバーアカウントの bootstrap の構成物を手放す `removed` block を足す変更は、そのメンバーの identity root の CI の plan が変更なしと取り込んだ構成物の存在を示さない限り、リリース線の gate を通らない。管理アカウントの identity root の plan の入口は、メンバーアカウントの identity root が在る間、管理アカウントの state が持つそのメンバーの bootstrap の構成物の resource が、メンバーの identity root の `import` block の取り込み先にすべて書かれていることを求める。管理アカウントの identity root の plan の入口と apply の入口は、管理アカウントの state が持つメンバーアカウントの bootstrap の構成物の resource の削除（置換を含む）と、`moved` block による別の名前の module への移動を含む plan で失敗する。手放しは `removed` block（`destroy = false`）による管理からの除外であり、削除ではない。メンバーアカウントの identity root の state がその bootstrap の構成物を持たないとき、その root の plan と apply の入口は、作成と削除を含む plan で失敗する。メンバーアカウントの identity root の plan の入口は、管理アカウントの identity root にそのメンバーを手放す `removed` block が在るとき、そのアカウントの repository-wide/ADR-0209 決定2 の集合のすべてのリージョンで既定の VPC を読み、1つでも在るか、読めないリージョンがあれば失敗する（account-baseline/ADR-0105 決定2）。この経路は ADR-0602 決定9 の cross-account access であり、ADR-0301 決定18 に従う。メンバーアカウントの bootstrap の構成物を、管理アカウントの identity root の apply は、apply-identity の role がそのアカウントの `OrganizationAccountAccessRole` を引き受けて変更する。plan は、plan の role が、そのアカウントにだけ置く立ち上げ用の読み取りの role を引き受けて読む。読み取りの role は統制の構成物として管理アカウントから配り、信頼条件を管理アカウントの plan の role に限り、変更系の権限を持たない。plan の role に `OrganizationAccountAccessRole` を引き受けさせない（ADR-0602 決定13）。どちらの role の引き受けも、立ち上げの中のアカウントに限って IAM で許し、立ち上げの中でないメンバーアカウントでは SCP で拒む。
 
 ### state と lock
 
 7. 各 root の state は、そのアカウントの state Bucket に、root ごとに固定した1つの key で置く。identity root は `identity/terraform.tfstate`、workload root は `workload/terraform.tfstate` とする。CLI の workspace を使わない。backend は state を暗号化する設定（`encrypt = true`）とし、鍵の指定（`kms_key_id`）はソースに書かず init で渡す。
-8. lock は、S3 backend が state の key の隣に置く lock file（`<key>.tflock`）で取る。plan の role は state にも lock file にも書き込まない（ADR-0602 決定13）。したがって plan は lock を取らずに実行する。apply は lock を取る（ADR-0601 決定16）。apply が途中で止まって残った lock file を CI から消すのは、lock の解除の role（ADR-0602 決定13）だけとする。消してよいのは、apply の job の実行時間の上限を超えて残った lock だけであり、読んだ版と同じ版であることを条件に消す。lock の解除の実行は、apply の実行を待たせず、取り消さない。消すのは、CI のランナーが apply の job か lock を残す job で取った lock だけである。
+8. lock は、S3 backend が state の key の隣に置く lock file（`<key>.tflock`）で取る。plan の role は state にも lock file にも書き込まない（ADR-0602 決定13）。したがって plan は lock を取らずに実行する。apply は lock を取る（ADR-0601 決定16）。apply が途中で止まって残った lock file を CI から消すのは、lock の解除の role（ADR-0602 決定13）だけとする。消してよいのは、apply の job の実行時間の上限を超えて残った lock だけであり、読んだ版と同じ版であることを条件に消す。lock の解除の実行は、apply の実行を待たせず、取り消さない。消すのは、CI のランナーが apply の job か lock を残す job か state の取り込み直しの job（ADR-0602 決定13）で取った lock だけである。
 
    lock の解除の role の権限は、lock が残る障害が起きるまで使われない。障害の前に実物で一度評価できるように、root ごとに、lock を残す job を1つ置く。lock を残す job は、その root の apply の job と同じ role・environment・concurrency の group で、その root の lock を取る。state と AWS の resource を変えず、apply せず、lock を外さずに終わる。起動は手動の起動だけとする（ADR-0602 決定14）。
 
@@ -53,10 +53,9 @@ state を細かく分ける利点は、誤った apply と state の破損の範
 
 ### サービス基盤のリポジトリとの境界
 
-14. dev・stg・prd・sandbox の各 identity root は、サービス基盤のリポジトリ（本リポジトリとは別に、それらのアカウントのサービス資源を持つリポジトリ）のために、state Bucket・plan の出力の Bucket・apply の出力の Bucket を1つずつと、state の鍵と出力の鍵を1本ずつ払い出す。本リポジトリ（管理基盤のリポジトリ）の2つの root と固定の key は決定2-13 に従う。サービス基盤のリポジトリの root の構成と state の分け方は、サービス基盤のリポジトリが決める。
+14. dev・stg・prd の各 identity root は、サービス基盤のリポジトリ（本リポジトリとは別に、それらのアカウントのサービス資源を持つリポジトリ）のために、state Bucket・plan の出力の Bucket・apply の出力の Bucket を1つずつと、state の鍵と出力の鍵を1本ずつ払い出す。本リポジトリ（管理基盤のリポジトリ）の2つの root と固定の key は決定2-13 に従う。サービス基盤のリポジトリの root の構成と state の分け方は、サービス基盤のリポジトリが決める。
 15. 払い出す Bucket と鍵は bootstrap の構成物（ADR-0602 (bootstrap-and-ci-authentication) 決定1）として identity root が持ち、apply-identity の role で apply する。サービス基盤のリポジトリの state と plan と apply の出力は、払い出した Bucket と鍵に置き、本リポジトリの state Bucket と state の鍵（決定7）と、plan と apply の出力の Bucket と出力の鍵（ADR-0602 (bootstrap-and-ci-authentication) 決定13）を使わない。
 16. サービス基盤のリポジトリの CI の4つの role（ADR-0602 (bootstrap-and-ci-authentication) 決定20）に付ける boundary は、本リポジトリの state Bucket・plan の出力の Bucket・apply の出力の Bucket とその object、state の鍵と出力の鍵の ARN を対象とする操作を明示的に拒否する。本リポジトリの鍵の Key Policy は、サービス基盤のリポジトリの CI に暗号の操作を許さない。逆向きにも、本リポジトリの CI の role に、払い出した Bucket の object の読み書きと払い出した鍵の復号を与えない。CI のうち、払い出した Bucket と鍵の設定を管理するのは、本リポジトリの apply-identity の role とする。
-17. 検証の器の env（sandbox。ADR-0601 (change-delivery-path) 決定4）では、両方のリポジトリの実環境テストが同じ排他を取得してから複製を作り、期待残存の照合（ADR-0401 (testing-policy) 決定16）と掃除が終わってから解放する。この排他は state の lock file（決定8）と別にする。排他の方式は本 ADR で定めない。
 
 ## 検討した代替案
 
@@ -117,10 +116,10 @@ identity root を bootstrap の構成物に限ったまま、統制を workload 
   - 管理アカウントの identity root の state にだけ在り、メンバーアカウントの identity root の設定に無い構成物のうち、resource の block の単位で import block に書かれたものの instance の欠けと、メンバーアカウントの identity root を足す前のもの。手放すと、どちらの state も持たない（メンバーの設定に在って取り込みが漏れた構成物は、作成として plan に出るので検査が止める）
   - 決定14-16 の払い出しと拒否。その検査は未配線で、払い出しを置く変更が作る（検証方法）。検査が見るのは reference の plan の policy・対象の ARN・role への付与であり、サービス基盤のリポジトリの CI の role が、boundary の拒否のほかの経路で本リポジトリの state に届かないことは保証しない
   - サービス基盤のリポジトリの root の構成、state の分け方、lock、stateful な resource の保護（決定14。サービス基盤のリポジトリが持つ）
-  - 決定17 の排他。方式を置く変更までは成り立たない
 
 ## 検証方法
 
+- 決定1 のアカウントの集合と各アカウントの役割は、機械判定しない。アカウントを足す・役割を変える変更をレビューで見る
 - Static Analysis（`make root-check`）: 次の2つを検査する（決定3・4）
   - `env/<env>/identity/` が bootstrap の構成物か統制の構成物を持つ usecase 以外を呼ばないこと。統制の構成物を持つ usecase を、管理アカウント以外の identity root が呼ばないこと
   - `env/<env>/` の直下がそれらの usecase を呼ばないこと
@@ -128,9 +127,10 @@ identity root を bootstrap の構成物に限ったまま、統制を workload 
 - Unit Test（`scripts/tf-local`）: plan の入口が lock を取らず、apply の入口と lock を残す入口が取ること。lock を残す入口が apply しないこと（決定8）
 - Unit Test（`scripts/tf-local`）: lock の解除が消す lock の経過時間の閾値が、apply の job の `timeout-minutes` を超えること。削除が、読んだ版の ETag を条件にすること。CI のランナー以外が取った lock を消さないこと（決定8）
 - Static Analysis（`make oidc-job-lint`）: lock の解除の job が、同じ root の apply の job と異なる concurrency の group を持ち、実行中の run を取り消さないこと（決定8）
-- Static Analysis（`make oidc-job-lint`）: `env/` の下で `*.tf` を持つディレクトリ（`.terraform` の下を除く）が決定5 の配置にだけ在り、その各 root に、その root を plan する job が1つ以上、apply する job と lock の解除の job と lock を残す job が1つずつあること（決定2-5・8）
+- Static Analysis（`make oidc-job-lint`）: `env/` の下で `*.tf` を持つディレクトリ（`.terraform` の下を除く）が決定5 の配置にだけ在り、その各 root に、その root を plan する job が1つ以上、apply する job と lock の解除の job と lock を残す job が1つずつあり、state の取り込み直しの job（ADR-0602 決定13）が多くとも1つであること（決定2-5・8）
 - Static Analysis（`make oidc-job-lint`）: lock を残す job が、同じ root の apply の job と同じ role・environment・concurrency の group を持ち、実行中の run を取り消さず、起動が入力の無い手動の起動だけで、terraform を lock を残す入口でだけ走らせること（決定8）
-- Static Analysis（`make oidc-job-lint`）: apply・lock の解除・lock を残す job が取る role が、走らせる入口の root に対応すること（identity root は `apply-identity`・`unlock-identity`、workload root は `apply`・`unlock`）（決定3・4・8）
+- Static Analysis（`make oidc-job-lint`）: state の取り込み直しの job が、同じ root の apply の job と同じ role・environment・concurrency の group を持ち、実行中の run を取り消さず、起動が入力の無い手動の起動だけで、terraform を取り込み直しの入口でだけ走らせること（ADR-0602 決定13）
+- Static Analysis（`make oidc-job-lint`）: apply・lock の解除・lock を残す・state の取り込み直しの job が取る role が、走らせる入口の root に対応すること（identity root は `apply-identity`・`unlock-identity`、workload root は `apply`・`unlock`）（決定3・4・8）
 - Static Analysis: apply の job が、apply する plan に決定11-13 の Policy Test を掛け、その成功を apply の条件にしていること（決定11）
 - Policy Test（`plan.state_backend_write_deny`）: state Bucket の bucket policy が、各 apply の role の ARN について、もう一方の root の key と lock file への書き込みを拒否し、lock の解除の role の ARN について、対応する root の lock file の削除のほかの書き込みを拒否すること（決定9）
 - Policy Test（apply の role と lock の解除の role の権限の与え方を持つ use-case の Policy Test）: reference の plan で、apply の role が、state Bucket と identity root の state と lock file の ARN への読み取り以外の Action と、state Bucket のすべての object への `s3:DeleteObjectVersion` と、state の鍵の Key Policy がアカウントへ委任する Action を、条件なしで拒まれること。lock の解除の role の Allow が、対応する root の lock file の一覧・読み取り・削除に限られること（決定10）
@@ -139,10 +139,11 @@ identity root を bootstrap の構成物に限ったまま、統制を workload 
 - Unit Test（前提の構成物を読む workload root の usecase）: 前提の構成物の data source の postcondition が、別の実体で plan を落とすこと（決定3）
 - Unit Test（`scripts/lib/bootstrapclose`・`scripts/tf-local`）: 管理アカウントの identity root にそのメンバーの bootstrap の構成物を手放す `removed` block が在るとき、メンバーアカウントの identity root の plan の入口が、変更を含む plan、取り込んだ module の resource を持たない plan、`destroy = false` でない `removed` block、管理アカウントの identity root を読めないこと、`removed` block の数が独立に数えた数と違うことで失敗すること。管理アカウントの identity root の plan の入口が、`removed` block が名指す env のメンバーの plan が gate に数えられないとき失敗すること。管理アカウントの identity root の plan の入口が、メンバーの identity root が在り、管理アカウントの state のそのメンバーの bootstrap の resource のどれかに `import` block が無いとき失敗すること。管理アカウントの identity root の plan の入口と apply の入口が、名前が `<ユースケース>_` で始まる module の resource の削除か置換か、別の名前の module への移動を含む plan で失敗すること（決定6）
 - Unit Test（`scripts/tf-local`）: メンバーアカウントの identity root の state が bootstrap の構成物を持たないとき、plan と apply の入口が作成か削除を含む plan で失敗し、apply しないこと（決定6）
+- Unit Test（`scripts/tf-local`）: 管理アカウントの identity root にそのメンバーを手放す `removed` block が在るとき、メンバーアカウントの identity root の plan の入口が、集合のどれかのリージョンの既定の VPC、読めないリージョン、読んだリージョンの数の不足で失敗し、手放す `removed` block が無ければ EC2 を読まないこと（決定6）
 
 - Policy Test（払い出しを持つ use-case の Policy Test。未配線）: reference の plan で、サービス基盤のリポジトリの CI の4つの role のそれぞれに付ける boundary が、本リポジトリの3つの Bucket とその object、2つの鍵の ARN を対象とする操作を拒否し、4つの role にそれぞれの boundary が付くこと。本リポジトリの CI の role の権限に、払い出した Bucket の object の読み書きと払い出した鍵の復号が無く、払い出した state の鍵と出力の鍵の Key Policy の暗号の操作の許可先に、本リポジトリの CI の role が無いこと。本リポジトリの state の鍵と出力の鍵の Key Policy が、サービス基盤のリポジトリの CI の role に暗号の操作を許さないこと（決定16）
-- Unit Test（払い出しを持つ use-case。未配線）: 払い出しの資源を dev・stg・prd・sandbox の identity root だけが持ち、管理・security・log-archive の identity root が持たないこと。7つの identity root が同じ usecase を呼ぶので、root ごとに資源の有無を見る（決定14-15）
-- 実環境の受け入れ（未配線）: 共有の排他について、同時に起動して一方だけが取得できることと、中断から戻しても後の実行の排他を消さないこと。サービス基盤のリポジトリの実際の role で、本リポジトリの state の読み取りと統制の構成物の変更が拒まれること（決定16-17）
+- Unit Test（払い出しを持つ use-case。未配線）: 払い出しの資源を dev・stg・prd の identity root だけが持ち、管理・security・log-archive の identity root が持たないこと。6つの identity root が同じ usecase を呼ぶので、root ごとに資源の有無を見る（決定14-15）
+- 実環境の受け入れ（dev。未配線）: サービス基盤のリポジトリの実際の role で、本リポジトリの state の読み取りと統制の構成物の変更が拒まれること（決定16）
 
 ## 影響
 

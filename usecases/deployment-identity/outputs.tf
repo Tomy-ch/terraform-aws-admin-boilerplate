@@ -24,7 +24,7 @@ output "unlock_role_arn" {
 }
 
 output "ops_role_arns" {
-  description = "ops-migrate の role の ARN（key は plan・apply・verify）。GitHub Actions の environment `<env>-ops-plan`・`<env>-ops-apply`・`<env>-ops-verify` の job が assume する（deployment-identity/ADR-0201 決定27）。log-archive の ops-ledger の書き手と読み手に渡す。"
+  description = "ops-migrate の role の ARN（key は plan・apply・verify）。GitHub Actions の environment `<env>-ops-plan`・`<env>-ops-apply`・`<env>-ops-verify` の job が assume する（deployment-identity/ADR-0201 決定24）。log-archive の ops-ledger の書き手と読み手に渡す。"
   value = {
     plan   = module.github_oidc.role_arns["ops_plan"]
     apply  = module.github_oidc.role_arns["ops_apply"]

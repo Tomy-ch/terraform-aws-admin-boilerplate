@@ -22,6 +22,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/tfexec"
 	"terraform-aws-boilerplate/scripts/lib/tflock"
 	"terraform-aws-boilerplate/scripts/lib/toolrun/tooltest"
+	"terraform-aws-boilerplate/scripts/lib/unitresult"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -428,6 +429,21 @@ func Test_runEachN(t *testing.T) {
 
 func Test_runFmt(t *testing.T) {
 	t.Parallel()
+
+	t.Run("-units を渡すと、root ごとの結果を書く", func(t *testing.T) {
+		t.Parallel()
+		base := okTree(t, map[string]string{"usecases/fail-fmt-check": ""})
+		tool, _ := fakeTool(t)
+		units := filepath.Join(t.TempDir(), "tf-fmt-check.json")
+		err := runFmt([]string{"-check", "-units", units, "-base", base, "modules", "usecases"}, &bytes.Buffer{}, tool)
+		require.ErrorIs(t, err, errDirsFailed)
+		got, rerr := unitresult.Read(units)
+		require.NoError(t, rerr)
+		assert.Equal(t, []unitresult.Unit{
+			{Stage: "tf-fmt-check", Unit: "modules", Status: unitresult.Success},
+			{Stage: "tf-fmt-check", Unit: "usecases", Status: unitresult.Failure},
+		}, got)
+	})
 
 	t.Run("root ごとに fmt を起動する", func(t *testing.T) {
 		t.Parallel()
@@ -1232,6 +1248,20 @@ func Test_placeAliasStub(t *testing.T) {
 func Test_runTest(t *testing.T) {
 	t.Parallel()
 
+	t.Run("-units を渡すと、test を起動したディレクトリごとの結果を書く", func(t *testing.T) {
+		t.Parallel()
+		base := okTree(t, map[string]string{"modules/notest/main.tf": ""})
+		tool, _ := fakeTool(t)
+		units := filepath.Join(t.TempDir(), "tf-test.json")
+		require.NoError(t, runTest([]string{"-units", units, "-base", base, "-data", "/d", "modules", "usecases"}, &bytes.Buffer{}, tool))
+		got, err := unitresult.Read(units)
+		require.NoError(t, err)
+		assert.Equal(t, []unitresult.Unit{
+			{Stage: "tf-test", Unit: "modules/a", Status: unitresult.Success},
+			{Stage: "tf-test", Unit: "usecases/b", Status: unitresult.Success},
+		}, got)
+	})
+
 	t.Run("*.tftest.hcl を持つディレクトリだけで test を起動する", func(t *testing.T) {
 		t.Parallel()
 		base := okTree(t, map[string]string{"modules/notest/main.tf": "", "modules/direct/main.tf": "", "modules/direct/d.tftest.hcl": ""})
@@ -1331,6 +1361,21 @@ func writeRuleset(t *testing.T) string {
 
 func Test_runLint(t *testing.T) {
 	t.Parallel()
+
+	t.Run("-units を渡すと、ディレクトリごとの結果を書く", func(t *testing.T) {
+		t.Parallel()
+		_, args := lintFixture(t, map[string]string{"usecases/b/fail-lint": ""})
+		tool, _ := fakeTool(t)
+		units := filepath.Join(t.TempDir(), "tf-lint.json")
+		err := runLint(append(append([]string{"-units", units}, args...), "modules", "usecases"), &bytes.Buffer{}, tool)
+		require.ErrorIs(t, err, errDirsFailed)
+		got, rerr := unitresult.Read(units)
+		require.NoError(t, rerr)
+		assert.Equal(t, []unitresult.Unit{
+			{Stage: "tf-lint", Unit: "modules/a", Status: unitresult.Success},
+			{Stage: "tf-lint", Unit: "usecases/b", Status: unitresult.Failure},
+		}, got)
+	})
 
 	t.Run("ruleset の版を確かめてから、設定と ruleset の置き場を渡して各ディレクトリで TFLint を起動する", func(t *testing.T) {
 		t.Parallel()

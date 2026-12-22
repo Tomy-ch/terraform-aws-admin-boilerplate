@@ -8,8 +8,8 @@ mock_provider "aws" {
 }
 
 variables {
-  name               = "tabp-sandbox-ops-notification-us-east-1"
-  heartbeat_role_arn = "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat"
+  name               = "tabp-dev-ops-notification-us-east-1"
+  heartbeat_role_arn = "arn:aws:iam::123456789012:role/tabp-dev-ops-heartbeat"
   alarm_name_prefix  = "tabp-"
 }
 
@@ -52,12 +52,12 @@ run "same_values_as_general_modules" {
       tostring(aws_sns_topic.this.fifo_topic),
       tostring(aws_sns_topic.this.signature_version),
       aws_sns_topic.this.tracing_config,
-    ] == ["tabp-sandbox-ops-notification-us-east-1", "false", "2", "PassThrough"]
+    ] == ["tabp-dev-ops-notification-us-east-1", "false", "2", "PassThrough"]
     error_message = "Topic の名前か属性が modules/sns と同じ値になっていません。"
   }
 
   assert {
-    condition     = aws_kms_alias.this.name == "alias/tabp-sandbox-ops-notification-us-east-1"
+    condition     = aws_kms_alias.this.name == "alias/tabp-dev-ops-notification-us-east-1"
     error_message = "鍵の alias が alias/<name> になっていません。"
   }
 }
@@ -69,7 +69,7 @@ override_resource {
 
 override_resource {
   target = aws_sns_topic.this
-  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
+  values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1" }
 }
 
 # 鍵の ARN と Topic の ARN は plan では決まらないので、mock の apply で配線を見る。
@@ -93,7 +93,7 @@ run "wiring" {
   }
 
   assert {
-    condition     = output.topic_arn == "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+    condition     = output.topic_arn == "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"
     error_message = "topic_arn の出力が us-east-1 の Topic の ARN になっていません。"
   }
 }

@@ -21,7 +21,6 @@ const (
 	accountBaselineFromSectool = "../account-baseline"
 	// envRootsFromSectool は、-usecase（usecases/security-tooling）から見た、env の root の親。
 	envRootsFromSectool = "../../env"
-	sandboxEnv          = "sandbox"
 	// aggregatorPageMax は、get-aggregate-discovered-resource-counts の1回の頁の上限（AWS の上限）。
 	aggregatorPageMax = "1000"
 	// aggregatorPagesMax は、頁をたどる回数の上限。超えたら、読めない応答とする。
@@ -106,7 +105,7 @@ func expectedAggregation(o options, ids map[string]string, partition string) ([]
 	for _, env := range slices.Sorted(slices.Values(envs)) {
 		ab.env = env
 
-		// 記録を置かない env（sandbox）の root は読まない。
+		// 記録を置かない env の root は読まない。
 		placed, _, _, err := readConfigPlacement(ab)
 		if err != nil {
 			return nil, nil, err
@@ -395,8 +394,8 @@ func aggregateCounts(c *client, name, key, account string) (map[string]int64, er
 //   - 期待のアカウント（env）ごとに、resource が1件以上集まっていること（❌ にする）。
 //   - 期待のアカウント × リージョンの組のうち、resource が集まっている組の数（行として出すだけ。resource が0件のリージョンは
 //     行が返らないので、組が欠けていることは、集まっていないことの証明にならない）。
-//   - 期待の外のアカウントのデータが無いこと。sandbox（recorder を置かない。検証の一時の recorder が在りうる）は、行として出すだけ。
-func checkAggregatorCoverage(c *client, d aggregatorDecl, sources []aggregatorSource, regions []string, ids map[string]string, r *report, w io.Writer) error {
+//   - 期待の外のアカウントのデータが無いこと。
+func checkAggregatorCoverage(c *client, d aggregatorDecl, sources []aggregatorSource, regions []string, r *report, w io.Writer) error {
 	pairs, total := 0, len(sources)*len(regions)
 	seen := map[string]bool{}
 
@@ -451,11 +450,7 @@ func checkAggregatorCoverage(c *client, d aggregatorDecl, sources []aggregatorSo
 	unknown := 0
 
 	for id, n := range accounts {
-		switch {
-		case n == 0 || expected[id]:
-		case id == ids[sandboxEnv]:
-			fmt.Fprintf(w, "  %s: recorder を置かない env のデータが在ります（resource %d 件。由来は、この確認では判定しません）\n", sandboxEnv, n)
-		default:
+		if n > 0 && !expected[id] {
 			unknown++
 		}
 	}
@@ -526,7 +521,7 @@ func checkAggregator(o options, c *client, w io.Writer) error {
 		return err
 	}
 
-	if err := checkAggregatorCoverage(c, d, sources, regions, ids, r, w); err != nil {
+	if err := checkAggregatorCoverage(c, d, sources, regions, r, w); err != nil {
 		return err
 	}
 

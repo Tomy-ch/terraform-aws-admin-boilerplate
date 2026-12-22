@@ -9,7 +9,7 @@
 
 `modules/sns` の `publishers` と `modules/kms` の `users.services.sns` は、Topic と鍵へ publish する AWS のサービスを受ける。暗号化した Topic へ publish するには、Topic Policy と Key Policy の両方が送り手を許す必要があり、片方を欠くと通知は黙って拒まれる。
 
-`docs/v1.0-plan/scope.md` 第9.3節は、alarm を metric を出す resource の module が持ち、CloudWatch からの publish を Topic と鍵が受けることを `ops-notification` が持つとする。alarm を持つ module はどの usecase にも現れ、Topic の側は送り手が増えたことを知らない。`aws:SourceAccount` の条件は plan の後でなければ評価されないので、alarm を持つ側が「Topic が自分を受けるか」を plan で確かめる手段も無い。
+alarm は metric を出す resource の module が持つ（repository-wide/ADR-0102 (use-case-centric-scope) 決定23）。CloudWatch からの publish を Topic と鍵が受けることは、このユースケースが持つ。alarm を持つ module はどの usecase にも現れ、Topic の側は送り手が増えたことを知らない。`aws:SourceAccount` の条件は plan の後でなければ評価されないので、alarm を持つ側が「Topic が自分を受けるか」を plan で確かめる手段も無い。
 
 使う送り手は、CloudWatch（alarm）、EventBridge（GuardDuty の検知などの rule）、Budgets と Cost Anomaly Detection（`finops`）である。Cost Anomaly Detection は `costalerts.amazonaws.com` が SNS の購読として送る（AWS Cost Management User Guide「Creating an Amazon SNS topic for anomaly notifications」）。
 
@@ -40,7 +40,7 @@ provider の region の Topic と揃うが、送る者の居ない許可が3つ�
 
 ## 保証範囲
 
-固定の集合は `tests/composition.tftest.hcl` が、Topic Policy と Key Policy の送り手が宣言の集合と一致することは Policy Test が見る。実際に4つの経路が拒まれずに届くことは、sandbox の Integration Test で人が確かめる（README の「検証方法」）。
+固定の集合は `tests/composition.tftest.hcl` が、Topic Policy と Key Policy の送り手が宣言の集合と一致することは Policy Test が見る。実際に4つの経路が拒まれずに届くことは保証しない。apply の後の着信で人が確かめる（README の「検証方法」、repository-wide/ADR-0401 (testing-policy) 決定12）。
 
 ## 検証方法
 
@@ -53,5 +53,5 @@ provider の region の Topic と揃うが、送る者の居ない許可が3つ�
 ## 見直し条件
 
 - 4つのほかに、同じアカウントのサービスから Topic へ送る送り手が要るとき
-- EventBridge の送信が暗号化コンテキストの条件で拒まれると sandbox で分かったとき（送り手の usecase が role を持つ形へ移る）
+- EventBridge の送信が暗号化コンテキストの条件で拒まれると分かったとき（送り手の usecase が role を持つ形へ移る）
 - us-east-1 の EventBridge の rule から送る送り手が要るとき（us-east-1 の Topic に `events` を足す）

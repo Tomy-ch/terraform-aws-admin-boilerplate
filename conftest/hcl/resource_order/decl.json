@@ -219,42 +219,6 @@
       },
       {
         "module": "usecases/deployment-identity/internal/github-oidc",
-        "resource": "aws_iam_policy.replica",
-        "after": "aws_iam_role_policy.apply_identity",
-        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
-      },
-      {
-        "module": "usecases/deployment-identity/internal/github-oidc",
-        "resource": "aws_iam_policy.manage_3",
-        "after": "aws_iam_role_policy.apply_identity",
-        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
-      },
-      {
-        "module": "usecases/deployment-identity/internal/github-oidc",
-        "resource": "aws_iam_policy.replica",
-        "after": "aws_iam_role_policy_attachment.manage_3",
-        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
-      },
-      {
-        "module": "usecases/deployment-identity/internal/github-oidc",
-        "resource": "aws_iam_role_policy_attachment.replica",
-        "after": "aws_iam_role_policy.this",
-        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
-      },
-      {
-        "module": "usecases/deployment-identity/internal/github-oidc",
-        "resource": "aws_iam_role_policy_attachment.replica",
-        "after": "aws_iam_role_policy_attachment.manage_3",
-        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
-      },
-      {
-        "module": "usecases/deployment-identity/internal/github-oidc",
-        "resource": "aws_iam_role_policy_attachments_exclusive.this",
-        "after": "aws_iam_role_policy_attachment.replica",
-        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
-      },
-      {
-        "module": "usecases/deployment-identity/internal/github-oidc",
         "resource": "aws_iam_policy.boundary",
         "after": "aws_iam_role_policy.apply_identity",
         "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
@@ -613,6 +577,14 @@
         "target": "modules/kms",
         "input": "create_after",
         "value": "module.ledger.inputs_id",
+        "adr": "usecases/ops-ledger/docs/adr/0201-ledger-key.md"
+      },
+      {
+        "module": "usecases/ops-ledger",
+        "call": "local_ledger_key",
+        "target": "modules/kms",
+        "input": "create_after",
+        "value": "module.local_ledger[0].inputs_id",
         "adr": "usecases/ops-ledger/docs/adr/0201-ledger-key.md"
       },
       {

@@ -48,13 +48,10 @@ direct(inp) := msgs if {
 	region := data.plan.deployment_identity_region_deny.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	inventory := data.plan.deployment_identity_policy_inventory.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	roles := data.plan.deployment_identity_role_inventory.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
-	integration := data.plan.deployment_identity_integration_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
-	cleanup := data.plan.deployment_identity_cleanup_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
-	integration_config := data.plan.deployment_identity_integration_config_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	ops := data.plan.deployment_identity_ops_roles.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	management := lib.canonical_account with input as inp with data.policy_plan as decl
 	trail := data.plan.deployment_identity_organization_trail.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env with data.plan.lib.instance_management_account as management
-	all := ((((((((((((((trust | plan_role) | apply_role) | aio) | unlock) | assume) | awp) | wlkeyalias) | region) | inventory) | roles) | integration) | cleanup) | integration_config) | ops) | trail
+	all := (((((((((((trust | plan_role) | apply_role) | aio) | unlock) | assume) | awp) | wlkeyalias) | region) | inventory) | roles) | ops) | trail
 	msgs := {sprintf("[PLAN-DIM-01] instance m: %s", [m]) | some m in all}
 }
 
@@ -136,29 +133,6 @@ test_violation_member_role_inventory if {
 	not fixture.has("[PLAN-DIM-01] instance m: [PLAN-RINV-01] di.json: module.deployment_identity.module.github_oidc.aws_iam_role.config_check", messages(member_input([])))
 }
 
-test_violation_member_integration_role if {
-	address := data.policy_plan.deployment_identity.integration_role.role
-	rc := {"address": member_address(substring(address, count("module.deployment_identity."), -1)), "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-log-archive-ci-integration"}, "after_unknown": {}}}
-	fixture.has(sprintf("[PLAN-DIM-01] instance m: [PLAN-INTEG-06] %s は env sandbox にだけ置く", [address]), messages(member_input([rc])))
-	not fixture.has("[PLAN-DIM-01] instance m: [PLAN-INTEG-06]", messages(member_input([])))
-}
-
-# Config の検証の role も宣言の env（sandbox）の instance にだけ置く。log-archive の member に在れば、Config を常駐させるアカウントで Config を止められる role になる。
-test_violation_member_integration_config_role if {
-	address := data.policy_plan.deployment_identity.integration_config_role.role
-	rc := {"address": member_address(substring(address, count("module.deployment_identity."), -1)), "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-log-archive-ci-integration-config"}, "after_unknown": {}}}
-	fixture.has(sprintf("[PLAN-DIM-01] instance m: [PLAN-INTCFG-06] %s は env sandbox にだけ置く", [address]), messages(member_input([rc])))
-	not fixture.has("[PLAN-DIM-01] instance m: [PLAN-INTCFG-06]", messages(member_input([])))
-}
-
-# 掃除の role も宣言の env（sandbox）の instance にだけ置く。log-archive の member に在れば、その instance の違反として報告する。
-test_violation_member_cleanup_role if {
-	address := data.policy_plan.deployment_identity.cleanup_role.role
-	rc := {"address": member_address(substring(address, count("module.deployment_identity."), -1)), "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-log-archive-ci-cleanup"}, "after_unknown": {}}}
-	fixture.has(sprintf("[PLAN-DIM-01] instance m: [PLAN-CLEAN-06] %s は env sandbox にだけ置く", [address]), messages(member_input([rc])))
-	not fixture.has("[PLAN-DIM-01] instance m: [PLAN-CLEAN-06]", messages(member_input([])))
-}
-
 # 管理アカウントの ID は、正規の instance の apply-identity の role の ARN から取る。正規の instance が無いか、ARN が無ければ null。
 test_pass_canonical_account_from_apply_identity_role if {
 	lib.canonical_account == "123456789012" with input as canonical_input([]) with data.policy_plan as decl
@@ -167,39 +141,6 @@ test_pass_canonical_account_from_apply_identity_role if {
 	address := data.policy_plan.deployment_identity.apply_identity_role.role
 	without_arn := [json.remove(rc, ["change/after/arn"]) | some rc in rcs; rc.address == address]
 	lib.canonical_account == null with input as [file("di.json", array.concat([rc | some rc in rcs; rc.address != address], without_arn))] with data.policy_plan as decl
-}
-
-# sandbox の instance の掃除の role は、付け替える前の正規の instance の管理アカウントの ID で評価される。
-sandbox_member := object.union(member, {"name": "s", "env": "sandbox", "state_backend": "module.state_backend_s.", "deployment_identity": "module.deployment_identity_s."})
-
-sandbox_decl := object.union(data.policy_plan, {"state_backend": object.union(data.policy_plan.state_backend, {"instances": {"sb": [sandbox_member]}})})
-
-sandbox_cleanup_policy := {
-	"address": concat("", [sandbox_member.deployment_identity, substring(data.policy_plan.deployment_identity.cleanup_role.policy, count("module.deployment_identity."), -1)]),
-	"type": "aws_iam_role_policy",
-	"change": {"actions": ["create"], "after": {"name": "cleanup", "policy": json.marshal({"Statement": [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}]})}, "after_unknown": {}},
-}
-
-sandbox_moved(rc) := object.union(rc, {"address": concat("", [sandbox_member.deployment_identity, substring(rc.address, count("module.deployment_identity."), -1)])}) if startswith(rc.address, "module.deployment_identity.")
-
-management_message := "[PLAN-DIM-01] instance s: [PLAN-CLEAN-00] 管理アカウントの ID を"
-
-test_pass_member_cleanup_role_reads_canonical_management_account if {
-	with_canonical := [file("sb.json", []), file("di.json", array.concat(rcs, array.concat([sandbox_moved(rc) | some rc in rcs; startswith(rc.address, "module.deployment_identity.")], [sandbox_cleanup_policy])))]
-	not fixture.has(management_message, p.deny) with input as with_canonical with data.policy_plan as sandbox_decl
-
-	without_canonical := [file("sb.json", []), file("di.json", array.concat([sandbox_moved(rc) | some rc in rcs; startswith(rc.address, "module.deployment_identity.")], [sandbox_cleanup_policy]))]
-	fixture.has(management_message, p.deny) with input as without_canonical with data.policy_plan as sandbox_decl
-}
-
-# sandbox の instance は、Config の検証の role の規則を、その instance の env（sandbox）で受ける。role と inline policy が無ければ、
-# その instance の違反として報告する。
-test_violation_sandbox_member_without_integration_config_role if {
-	inp := [file("sb.json", []), file("di.json", [sandbox_moved(rc) | some rc in rcs; startswith(rc.address, "module.deployment_identity.")])]
-	msgs := p.deny with input as inp with data.policy_plan as sandbox_decl
-	every a in [data.policy_plan.deployment_identity.integration_config_role.role, data.policy_plan.deployment_identity.integration_config_role.policy] {
-		sprintf("[PLAN-DIM-01] instance s: [PLAN-INTCFG-00] env sandbox の instance に、Config の検証の role の宣言の %s がありません", [a]) in msgs
-	}
 }
 
 test_violation_member_form_requirement_governance_not_declared if {
@@ -264,9 +205,9 @@ member_policy(kind, statements) := {
 }
 
 test_violation_member_workload_key_aliases if {
-	aliases := [sprintf("arn:aws:kms:%s:111111111111:alias/tabp-log-archive-%s", x) | some x in [["ap-northeast-1", "ops-notification"], ["ap-northeast-1", "audit"], ["ap-northeast-1", "audit-access-log"], ["us-east-1", "ops-notification-us-east-1"]]]
+	aliases := [sprintf("arn:aws:kms:%s:111111111111:alias/tabp-log-archive-%s", x) | some x in [["ap-northeast-1", "ops-notification"], ["ap-northeast-1", "audit"], ["ap-northeast-1", "audit-access-log"]]]
 	actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-	keys := ["arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:us-east-1:111111111111:key/*"]
+	keys := ["arn:aws:kms:ap-northeast-1:111111111111:key/*"]
 	conditions := {"Bool": {"kms:MultiRegion": "false"}, "StringEquals": {"kms:KeyOrigin": "AWS_KMS", "kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT"}}
 	contact := {"Sid": "ReadSecurityContactParameter", "Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/account-baseline/security-contact"}
 	valid := [{"Sid": "ManageWorkloadKeyAliases", "Effect": "Allow", "Action": actions, "Resource": aliases}, {"Sid": "ManageWorkloadKeyAliasTargets", "Effect": "Allow", "Action": actions, "Resource": keys, "Condition": conditions}]

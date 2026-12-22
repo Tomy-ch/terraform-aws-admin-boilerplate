@@ -1162,6 +1162,7 @@ workload_key_policies := [
 	"module.audit_evidence.module.access_log_key.aws_kms_key_policy.this",
 	"module.ops_ledger.module.ledger_key.aws_kms_key_policy.this",
 	"module.ops_ledger.module.access_log_key.aws_kms_key_policy.this",
+	"module.ops_ledger.module.local_ledger_key[0].aws_kms_key_policy.this",
 ]
 
 workload_rcs := array.concat(
@@ -1258,7 +1259,7 @@ test_violation_workload_root_create_plan_document_unknown if {
 }
 
 # 宣言の鍵の名前や組の address が CI の plan のファイルとずれると、ここが落ちる。
-ops_notification_roots := {sprintf("%s-workload", [e]) | some e in ["dev", "stg", "prd", "sandbox"]}
+ops_notification_roots := {sprintf("%s-workload", [e]) | some e in ["dev", "stg", "prd"]}
 
 declared_key_policies(r) := [x.policy | some x in data.policy_plan.workload_roots[r].resource_policies; endswith(x.policy, ".aws_kms_key_policy.this")]
 

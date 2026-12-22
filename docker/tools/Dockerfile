@@ -5,7 +5,7 @@
 # ==============================================================================
 # go_tools_builder: mise.toml の宣言どおりに道具を入れ、バイナリだけを取り出す
 # ==============================================================================
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS go_tools_builder
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS go_tools_builder
 
 # パイプの左側が失敗しても右側が成功すれば RUN が通ってしまう既定を塞ぐ。
 # 下の版の検査はコマンド置換の中でパイプを使うため、これが無いと**検査が実行されないまま緑になる**。
@@ -27,9 +27,9 @@ ENV MISE_DATA_DIR=/root/.local/share/mise \
 # 版と照合値は make pin-mise-resolve が mise.toml の min_version から書く写しで、make pin-mise-check が守る。
 ARG TARGETARCH
 RUN set -eu; \
-    mise_version="2026.12.0"; \
-    mise_sha256_amd64="b917962e5d89fb23b9b7ae313bcae836b8270f52a8627b2c62451bb36db0615c"; \
-    mise_sha256_arm64="bb784e9341029db819b14cbcd18ab3b9ae3741e3b9d8cd7a1eefcbb3c0a9767e"; \
+    mise_version="2026.12.5"; \
+    mise_sha256_amd64="144e9d71401f86e975375a1b466e8ee419f2e0c3f7a5d5d217e436545e1cc624"; \
+    mise_sha256_arm64="6a229559d0f862ab0d336bea6878fe969b4833c3ee334506fb1c9b20c65365c6"; \
     case "${TARGETARCH:-}" in \
       amd64) asset=x64; sum="$mise_sha256_amd64" ;; \
       arm64) asset=arm64; sum="$mise_sha256_arm64" ;; \
@@ -51,7 +51,7 @@ RUN mise trust mise.toml
 # 値をここで mise.toml から直接読まない理由は mise.toml 冒頭が持つ。焼き込みは
 # `make versions-apply` が書き `versions-check` が守る。
 RUN set -eu; \
-    declared_go="1.27.4"; \
+    declared_go="1.27.5"; \
     actual="$(go version | sed 's|^go version go\([^ ]*\).*|\1|')"; \
     [ "$declared_go" = "$actual" ] || { \
       echo "Go の版がずれています: 宣言=$declared_go / ベースイメージ=$actual" >&2; \
@@ -99,7 +99,7 @@ RUN mkdir /out \
 # ==============================================================================
 # go_tools: 運用機構（scripts/）を走らせる。mise 本体も install キャッシュもここには無い
 # ==============================================================================
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS go_tools
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS go_tools
 
 # git: 運用機構とそのテストが git を実際に起動する（ADR-0503 決定6）。
 # make: レシピをコンテナ側で実行する経路のため。
@@ -132,7 +132,7 @@ CMD []
 # ビルドを要求するため、ここはベースイメージに頼る。
 #
 # この段が mise を使わない理由は docker/tools/README.md が持つ。
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS node_tools_builder
+FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS node_tools_builder
 
 # pipefail 付きのシェルへ切り替える理由は go_tools_builder 段の SHELL 直上が持つ。
 # alpine の `sh` は busybox で、pipefail を持たない。
@@ -143,9 +143,9 @@ RUN apk add --no-cache ca-certificates curl
 # 版と照合値は make pin-pnpm-resolve が mise.toml の宣言から書く写しで、make pin-pnpm-check が守る。
 ARG TARGETARCH
 RUN set -eu; \
-    pnpm_version="12.19.0"; \
-    pnpm_sha256_amd64="b41d7b2d8f47187fdf9b3df170f984ffb02ef14bd27d353ccff704cef0d1af6e"; \
-    pnpm_sha256_arm64="cf6a59cbbd06800575d8274cd5f84eb9de74794ec495630b554bfef341ecd0d8"; \
+    pnpm_version="12.28.0"; \
+    pnpm_sha256_amd64="bff945d051b1e7ef84fc075344777cbbad1c0566f9174b8eceb59dd2a63b4630"; \
+    pnpm_sha256_arm64="9b48aadd3f24540599665ad1c5a9656fee7b4efc61e81ff72d5407ea6565e613"; \
     case "${TARGETARCH:-}" in \
       amd64) asset=x64; sum="$pnpm_sha256_amd64" ;; \
       arm64) asset=arm64; sum="$pnpm_sha256_arm64" ;; \
@@ -169,7 +169,7 @@ RUN pnpm install --frozen-lockfile --prod --store-dir /tmp/pnpm-store
 # node_tools: npm エコシステムの道具
 # ==============================================================================
 # pnpm と curl はこの段へ持ち込まない（ADR-0503 決定11）。
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS node_tools
+FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS node_tools
 
 SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 
@@ -177,7 +177,7 @@ SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 RUN apk add --no-cache bash ca-certificates git make
 
 RUN set -eu; \
-    declared_node="26.13.1"; \
+    declared_node="26.14.0"; \
     actual_node="$(node --version | sed 's|^v||')"; \
     [ "$declared_node" = "$actual_node" ] || { \
       echo "Node の版がずれています: 宣言=$declared_node / ベースイメージ=$actual_node" >&2; \

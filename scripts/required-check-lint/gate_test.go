@@ -2,7 +2,6 @@ package main
 
 import (
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/harden"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
-	"terraform-aws-boilerplate/scripts/lib/sandboxfixture"
 )
 
 func parsed(t *testing.T, file, src string) wfDoc {
@@ -109,7 +107,29 @@ jobs:
       failed-job: scheduled-verify
 `
 
+// downloadStep は、判定の job が inline で持つ、go-modules の action の download と同じ step（job の steps の字下げ）。
+const downloadStep = `      - name: Download Go modules
+        shell: bash
+        env:
+          ATTEMPTS: "4"
+          DELAY_SECONDS: "15"
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 "$ATTEMPTS"); do
+            if GOWORK=off go -C scripts mod download; then
+              exit 0
+            fi
+          done
+          exit 1
+`
+
 // editorconfig-checker-enable
+
+// download は、downloadStep と同じ正本。
+func download() gomodules.Download {
+	return gomodules.New(map[string]string{"ATTEMPTS": "4", "DELAY_SECONDS": "15"},
+		"set -euo pipefail\nfor attempt in $(seq 1 \"$ATTEMPTS\"); do\n  if GOWORK=off go -C scripts mod download; then\n    exit 0\n  fi\ndone\nexit 1\n")
+}
 
 // jobOf は、fixture の src から job id の区間（次の job の手前まで）を返す。
 func jobOf(src, id string) string {
@@ -147,6 +167,7 @@ func Test_gateFindings(t *testing.T) {
 			{File: "wf/line-verify.yaml", Source: lineVerifySrc},
 			{File: "wf/a.yaml", Source: "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n"},
 			{File: "wf/b.yaml", Source: "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n"},
+			{File: "wf/deploy-gate-admin.yaml", Source: validTree()["wf/deploy-gate-admin.yaml"]},
 			{File: "wf/scheduled-verify.yaml", Source: scheduledVerifySrc},
 		}
 	}
@@ -160,11 +181,24 @@ func Test_gateFindings(t *testing.T) {
 		assert.Empty(t, gateFindings(in, valid()))
 	})
 
+	t.Run("admin の gate の workflow から egress の受付の step を外せば違反にする", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[4].Source = strings.Replace(srcs[4].Source, "make promotion-egress-gate", "make other", 1)
+		require.NotEqual(t, valid()[4].Source, srcs[4].Source)
+		got := gateFindings(in, srcs)
+		require.NotEmpty(t, got)
+		assert.Equal(t, "wf/deploy-gate-admin.yaml", got[0].File)
+		assert.Contains(t, messages(got), "egress の許可の受付（ADR-0603 決定46）: ")
+		assert.Contains(t, messages(got), "`make promotion-egress-gate RUNNER_MODE=host` の step がちょうど1つ要ります（実際: 0）")
+	})
+
 	t.Run("先行を名指す宛先で受付の step が無ければ違反にする", func(t *testing.T) {
 		t.Parallel()
 		ordered := in
 		ordered.branches = adminOnly
-		ordered.branches.Deploy = append(slices.Clone(adminOnly.Deploy), orderBranches.Deploy...)
+		// develop と staging の gate の workflow は置かないので、宣言には先行を名指す production だけを足す。
+		ordered.branches.Deploy = append(slices.Clone(adminOnly.Deploy), orderBranches.Deploy[2])
 		srcs := append(valid(), Source{File: "wf/" + orderFile, Source: orderWorkflow})
 		assert.Empty(t, gateFindings(ordered, srcs))
 		srcs[len(srcs)-1].Source = strings.Replace(orderWorkflow, "make promotion-order-gate", "make other", 1)
@@ -1332,15 +1366,15 @@ func Test_stepFindings(t *testing.T) {
 
 	t.Run("inline の無い stepSpec は、正本と同じ download の step も run: として拒む", func(t *testing.T) {
 		t.Parallel()
-		f := find(t, steps(sandboxfixture.DownloadStep, judgeStep), gateStep)
+		f := find(t, steps(downloadStep, judgeStep), gateStep)
 		assert.Contains(t, messages(f), "判定の step より前の step に run: を置けません")
 	})
 
 	t.Run("inline を持つ stepSpec は、正本と同じ download の step を認める", func(t *testing.T) {
 		t.Parallel()
 		spec := gateStep
-		spec.inline = sandboxfixture.Download(t)
-		assert.Empty(t, messages(find(t, steps(sandboxfixture.DownloadStep, judgeStep), spec)))
+		spec.inline = download()
+		assert.Empty(t, messages(find(t, steps(downloadStep, judgeStep), spec)))
 	})
 
 	t.Run("違反は違反の key の行と、step の行に付く", func(t *testing.T) {
@@ -1739,160 +1773,6 @@ func Test_collisionFindings(t *testing.T) {
 	})
 }
 
-func sandboxDoc(t *testing.T, from, to string) wfDoc {
-	t.Helper()
-	tree := sandboxfixture.New()
-	if from != "" {
-		tree = tree.Replace(t, sandboxfixture.SandboxWorkflow, from, to)
-	}
-	return parsed(t, sandboxfixture.SandboxWorkflow, tree[sandboxfixture.SandboxWorkflow])
-}
-
-func Test_sandboxJudgeFindings(t *testing.T) {
-	t.Parallel()
-
-	t.Run("判定の job が照合と apply の job のすべてを待ち、決まった判定の step で判定すれば違反0件", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, messages(sandboxJudgeFindings([]wfDoc{sandboxDoc(t, "", "")}, sandboxfixture.Download(t))))
-	})
-
-	// 判定の step より前に置ける run: は、go-modules の action の正本とちょうど同じ download の step だけである。
-	judgeDownload := sandboxfixture.DownloadStep + "      - name: Judge the sandbox apply"
-	judgeWith := func(step string) string { return step + "      - name: Judge the sandbox apply" }
-	for name, c := range map[string]struct{ from, to string }{
-		"download の step の本文を1文字変える":   {judgeDownload, judgeWith(strings.Replace(sandboxfixture.DownloadStep, "exit 0", "exit 1", 1))},
-		"download の step の env の値を変える": {judgeDownload, judgeWith(strings.Replace(sandboxfixture.DownloadStep, `DELAY_SECONDS: "15"`, `DELAY_SECONDS: "1"`, 1))},
-		"download の step の env に名前を足す": {judgeDownload, judgeWith(strings.Replace(sandboxfixture.DownloadStep, `          DELAY_SECONDS: "15"`+"\n", `          DELAY_SECONDS: "15"`+"\n          BASH_ENV: /tmp/x\n", 1))},
-		"download の step に if: を置く":    {judgeDownload, judgeWith(strings.Replace(sandboxfixture.DownloadStep, "        shell: bash\n", "        if: false\n        shell: bash\n", 1))},
-		"判定の step より前に別の run: を足す":     {"      - name: Judge the sandbox apply", "      - run: echo x >> \"$GITHUB_ENV\"\n      - name: Judge the sandbox apply"},
-	} {
-		t.Run(name+"なら違反", func(t *testing.T) {
-			t.Parallel()
-			assert.Contains(t, messages(sandboxJudgeFindings([]wfDoc{sandboxDoc(t, c.from, c.to)}, sandboxfixture.Download(t))), "判定の step より前の step に run: を置けません")
-		})
-	}
-
-	t.Run("download の step の正本を読まなければ、判定の job の download の step も違反", func(t *testing.T) {
-		t.Parallel()
-		assert.Contains(t, messages(sandboxJudgeFindings([]wfDoc{sandboxDoc(t, "", "")}, gomodules.Download{})), "判定の step より前の step に run: を置けません")
-	})
-
-	// ruleset がこの context を required としないので、判定の job の欠けを見るのはこの検査だけである。
-	t.Run("照合の job を持つ workflow に判定の job が無ければ落ちる", func(t *testing.T) {
-		t.Parallel()
-		d := sandboxDoc(t, "  sandbox-apply:\n", "  other-judge:\n")
-		got := sandboxJudgeFindings([]wfDoc{d}, sandboxfixture.Download(t))
-		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, "判定の job `sandbox-apply` がちょうど1つ要ります（0 件）")
-	})
-
-	t.Run("照合の job を持つ workflow に判定の job が2つあれば落ちる", func(t *testing.T) {
-		t.Parallel()
-		d := sandboxDoc(t, "", "")
-		d.jobs = append(d.jobs, d.jobs[slices.IndexFunc(d.jobs, func(j wfJob) bool { return j.id == requiredchecks.SandboxContext })])
-		assert.Contains(t, messages(sandboxJudgeFindings([]wfDoc{d}, sandboxfixture.Download(t))), "判定の job `sandbox-apply` がちょうど1つ要ります（2 件）")
-	})
-
-	t.Run("照合の job も判定の job も無い workflow は対象にしない", func(t *testing.T) {
-		t.Parallel()
-		d := parsed(t, "wf/other.yaml", "on:\n  pull_request:\njobs:\n  a:\n    steps:\n      - run: make ci-apply-sandbox-identity RUNNER_MODE=host\n")
-		assert.Empty(t, sandboxJudgeFindings([]wfDoc{d}, sandboxfixture.Download(t)))
-	})
-
-	for name, c := range map[string]struct{ from, to, want string }{
-		"needs から apply の job を1つ外す":          {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "    needs: [sandbox-apply-reuse, apply-sandbox-workload]\n    if: ${{ always() }}", "の needs: に `apply-sandbox-identity` がありません"},
-		"needs に apply でない job を置く":           {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload, sandbox-source-check]\n    if: ${{ always() }}", "の needs: の `sandbox-source-check` は宣言から導かれない job です"},
-		"判定の step が gate の入口を起動する":            {"        run: make ci-sandbox-judge RUNNER_MODE=host\n", "        run: make ci-gate RUNNER_MODE=host\n", "の判定の step の run: は"},
-		"判定の step に後続のコマンドを置く":                {"        run: make ci-sandbox-judge RUNNER_MODE=host\n", "        run: make ci-sandbox-judge RUNNER_MODE=host || true\n", "の判定の step の run: は"},
-		"判定を needs のすべての成功に戻す":                {"        run: make ci-sandbox-judge RUNNER_MODE=host\n", "        run: make ci-needs-judge RUNNER_MODE=host\n", "の判定の step の run: は"},
-		"判定の step が HEAD_SHA を渡さない":           {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: make ci-sandbox-judge", "        run: make ci-sandbox-judge", "の env の HEAD_SHA は"},
-		"判定の step の HEAD_SHA が base の commit": {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: make ci-sandbox-judge", "          HEAD_SHA: ${{ github.event.pull_request.base.sha }}\n        run: make ci-sandbox-judge", "の env の HEAD_SHA は"},
-		"照合の job が workflow に無い":              {"          make ci-sandbox-reuse RUNNER_MODE=host\n", "          make other RUNNER_MODE=host\n", "照合の job（make ci-sandbox-reuse）がちょうど1つ要ります（0 件）"},
-		"if: が always() でない":                  {"    if: ${{ always() }}\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}", "    if: ${{ !cancelled() }}\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}", "の if: は always() にします"},
-		"判定の step が NEEDS を渡さない":              {"          NEEDS: ${{ toJSON(needs) }}\n          HEAD_SHA", "          NEEDS: x\n          HEAD_SHA", "の env の NEEDS は"},
-		"needs から照合の job を外す":                 {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "    needs: [apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "の needs: に `sandbox-apply-reuse` がありません"},
-		"判定の job に continue-on-error を置く":     {"  sandbox-apply:\n", "  sandbox-apply:\n    continue-on-error: true\n", "continue-on-error を置けません"},
-		"判定の job に if: が無い":                   {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}\n", "    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n", "に if: がありません"},
-		"判定の job に needs: が無い":                {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}\n", "    if: ${{ always() }}\n", "に needs: がありません"},
-	} {
-		t.Run(name+"なら違反", func(t *testing.T) {
-			t.Parallel()
-			assert.Contains(t, messages(sandboxJudgeFindings([]wfDoc{sandboxDoc(t, c.from, c.to)}, sandboxfixture.Download(t))), c.want)
-		})
-	}
-
-	// 判定する対象が無い判定の job は、何も見ずに合格を報告する。
-	t.Run("同じ workflow に apply の job が無ければ違反", func(t *testing.T) {
-		t.Parallel()
-		d := parsed(t, "x.yaml", "on:\n  pull_request:\njobs:\n  sandbox-apply:\n    if: ${{ always() }}\n    runs-on: x\n    steps:\n      - env:\n          NEEDS: ${{ toJSON(needs) }}\n        run: make ci-needs-judge RUNNER_MODE=host\n")
-		assert.Equal(t, "job `sandbox-apply` の workflow に apply の job（make ci-apply-*）がありません。判定する対象がありません", messages(sandboxJudgeFindings([]wfDoc{d}, sandboxfixture.Download(t))))
-	})
-}
-
-func Test_headEnvFindings(t *testing.T) {
-	t.Parallel()
-
-	judge := func(t *testing.T, from, to string) wfJob {
-		t.Helper()
-		for _, j := range sandboxDoc(t, from, to).jobs {
-			if j.id == "sandbox-apply" {
-				return j
-			}
-		}
-		t.Fatal("判定の job がありません")
-		return wfJob{}
-	}
-	t.Run("HEAD_SHA が Pull Request の head の commit なら違反0件", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, headEnvFindings("sandbox-apply", "x.yaml", judge(t, "", "")))
-	})
-	t.Run("HEAD_SHA が無ければ違反", func(t *testing.T) {
-		t.Parallel()
-		j := judge(t, "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: make ci-sandbox-judge", "        run: make ci-sandbox-judge")
-		assert.Contains(t, messages(headEnvFindings("sandbox-apply", "x.yaml", j)), "の env の HEAD_SHA は")
-	})
-	t.Run("steps が無ければ何も見ない", func(t *testing.T) {
-		t.Parallel()
-		d := parsed(t, "x.yaml", "on:\n  pull_request:\njobs:\n  sandbox-apply:\n    runs-on: x\n")
-		assert.Empty(t, headEnvFindings("sandbox-apply", "x.yaml", d.jobs[0]))
-	})
-}
-
-func Test_runsApply(t *testing.T) {
-	t.Parallel()
-
-	t.Run("sandbox の木では apply の入口を起動する job だけが apply の job", func(t *testing.T) {
-		t.Parallel()
-		d := sandboxDoc(t, "", "")
-		got := map[string]bool{}
-		for _, j := range d.jobs {
-			got[j.id] = runsApply(j)
-		}
-		assert.Equal(t, map[string]bool{
-			"sandbox-source-check": false, "sandbox-infra-code-gate": false, "sandbox-resource-order-check": false, "sandbox-layer-check": false, "sandbox-apply-reuse": false,
-			"sandbox-root-check": false, "apply-sandbox-identity": true, "apply-sandbox-workload": true, "sandbox-apply": false,
-		}, got)
-	})
-
-	t.Run("steps の無い job は apply の job でない", func(t *testing.T) {
-		t.Parallel()
-		j := parsed(t, "x.yaml", "on:\n  push:\njobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n").jobs[0]
-		assert.False(t, runsApply(j))
-	})
-
-	t.Run("run: のシェルのコメントの行にだけ入口があれば apply の job でない", func(t *testing.T) {
-		t.Parallel()
-		j := parsed(t, "x.yaml", "on:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          # make ci-apply-x\n          echo ok\n").jobs[0]
-		assert.False(t, runsApply(j))
-	})
-
-	t.Run("コメントの行の後に入口があれば apply の job", func(t *testing.T) {
-		t.Parallel()
-		j := parsed(t, "x.yaml", "on:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          # apply\n          make ci-apply-x\n").jobs[0]
-		assert.True(t, runsApply(j))
-	})
-}
-
 // planDecl は、env dev の plan の context を2つ持つ検査の宣言。
 var planDecl = checksdecl.Decl{Checks: []checksdecl.Check{
 	{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev", Contexts: []string{"plan-dev-identity", "plan-dev-workload"}},
@@ -2072,51 +1952,6 @@ func Test_planJudgeFindings(t *testing.T) {
 		t.Parallel()
 		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: make ci-plan-dev-identity-x RUNNER_MODE=host\n")}, gomodules.Download{}))
 		assert.Contains(t, got, "（実際: 0）")
-	})
-}
-
-func Test_runsEntry(t *testing.T) {
-	t.Parallel()
-
-	entry := regexp.MustCompile(`\bmake\b.*\bci-plan-dev-identity(?:\s|$)`)
-	cases := map[string]struct {
-		src  string
-		want bool
-	}{
-		"入口を起動する step があれば当たる":   {"      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", true},
-		"入口の後ろに何も無くても当たる":        {"      - run: make ci-plan-dev-identity\n", true},
-		"コメントの行の入口は当たらない":        {"      - run: |\n          # make ci-plan-dev-identity\n          echo\n", false},
-		"入口の無い job は当たらない":       {"      - run: echo\n", false},
-		"名前の前方だけ一致する入口は当たらない":    {"      - run: make ci-plan-dev-identity-x\n", false},
-		"step の run: でない値は当たらない": {"      - name: make ci-plan-dev-identity\n        run: echo\n", false},
-	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			j := parsed(t, "x.yaml", "on:\n  push:\njobs:\n  a:\n    runs-on: x\n    steps:\n"+c.src).jobs[0]
-			assert.Equal(t, c.want, runsEntry(j, entry))
-		})
-	}
-
-	t.Run("steps の無い job は当たらない", func(t *testing.T) {
-		t.Parallel()
-		j := parsed(t, "x.yaml", "on:\n  push:\njobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n").jobs[0]
-		assert.False(t, runsEntry(j, entry))
-	})
-	t.Run("sandbox の木で照合の入口に当たるのは照合の job だけ", func(t *testing.T) {
-		t.Parallel()
-		got := map[string]bool{}
-		for _, j := range sandboxDoc(t, "", "").jobs {
-			got[j.id] = runsEntry(j, reuseRun)
-		}
-		assert.True(t, got["sandbox-apply-reuse"])
-		assert.False(t, got["sandbox-apply"])
-		assert.False(t, got["apply-sandbox-identity"])
-	})
-	t.Run("照合の入口がシェルのコメントの行にだけあれば当たらない", func(t *testing.T) {
-		t.Parallel()
-		d := parsed(t, "x.yaml", "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: |\n          # make ci-sandbox-reuse\n          echo x\n")
-		assert.False(t, runsEntry(d.jobs[0], reuseRun))
 	})
 }
 

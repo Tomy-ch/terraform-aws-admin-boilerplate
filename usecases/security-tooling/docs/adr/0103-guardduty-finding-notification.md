@@ -34,6 +34,7 @@ SCP `deny-detection-stop` は、通知の rule・alarm・dead-letter queue と�
    - `-success-rate`: 配送の試行のうち成功した割合（`100 * SuccessfulInvocationAttempts / InvocationAttempts`。どちらも合計）が 100 未満。再試行で後から成功した失敗も、その周期の点が比べられれば拾う
 6. dead-letter queue の message を人が読む入口を置く（`make setup-security-tooling-dlq-read`）。入口は `sqs:ReceiveMessage` だけを打ち、消さない。**送り直しの経路は持たない。** 公式の頁が挙げる送り直しの手は、どちらも message を消す。SCP `deny-detection-stop` は message の削除・消去・移動の Action を拒む文を持ち、CI の role にもその Action を与えない（deployment-identity/ADR-0201 (enumerated-permissions) 決定13）。経路を直した後は、message の時刻から取りこぼした期間を読み、その期間の finding を GuardDuty で見る。
 7. 経路が Slack まで届くことは、人が、security の break-glass の role から sample finding を打って確かめる（`make setup-security-tooling-sample-findings`）。この手順が使う主体は、security の break-glass の role である。Identity Center の permission set のうち security に割り当てるものの managed policy は `ReadOnlyAccess`・`Billing`・`AWSSupportAccess` で（organization-baseline/ADR-0204 (identity-center-permission-sets) 決定1）、break-glass の role は `AdministratorAccess` を持つ（organization-baseline/ADR-0202 (member-break-glass-via-stacksets) 決定4）。この確かめを、毎月の break-glass の試験（`docs/setup/organization-baseline.md` 3.6）に重ねる。試験で切り替えるメンバーを security にし、その role の profile で入口を打つ。GuardDuty の detector が無い間は、確かめは行えない。CI の role に `guardduty:CreateSampleFindings` を与えない。
+   このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間（security-tooling/ADR-0402 の「このリポジトリの運用（公式推奨からの逸脱）」）、この確かめを行わない。有効に戻した後の最初の毎月の試験で、到達を確かめ直す。 <!-- sample:line -->
 8. 名前は security-tooling/ADR-0201 (detection-stop-denied-by-scp) 決定1 の表の名前と接頭辞に置く。
 
 ## 公式推奨からの逸脱
@@ -52,7 +53,7 @@ repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。
 
 ## 検討した代替案
 
-通知を置くリージョンの範囲について、3つを比べた。dead-letter queue の暗号化と、実環境テストの範囲は、範囲と独立の選択なので、下に分けて書く。
+通知を置くリージョンの範囲について、3つを比べた。dead-letter queue の暗号化は、範囲と独立の選択なので、下に分けて書く。
 
 ### 案A: 使うリージョンの us-east-1 から provider の region の bus へ転送する
 
@@ -80,27 +81,22 @@ repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。
 
 SQS の管理の鍵を使う形は、鍵の資源が要らず、人が読むのに鍵の権限が要らない。復号を、queue を読む IAM の権限と別に絞れない。SQS の管理の鍵の queue に EventBridge が書けることを述べる文は見つかっていない。顧客管理の鍵を採った。
 
-### 実環境テストの範囲
-
-複製の経路に試しの finding を流して配送まで見る形は、常駐の detector に試しの finding を書かせ、本物の通知へ流れうる操作を、定期の CI の合否に使うことになる。複製は、作成・在ること・drift 0・配線の読み取り・破棄・残存の照合までを見て、配送を見ない。配送は、人の毎月の確かめ（決定7）が見る。複製の fixture は `internal/finding-notification` だけを呼び（repository-wide/ADR-0102 (use-case-centric-scope) 決定12 のただし書き。security-tooling は Macie の型の `singletons` の持ち主である）、通知先の Topic とその鍵、dead-letter queue の鍵と alias を前提の resource として持つ。
-
 ## 意図的に捨てるもの
 
 - us-east-1（provider の region でないとき）の finding の通知
 - リージョンをまたぐ転送、転送の role、経路の心拍
 - dead-letter queue の message の送り直し
-- 配送が働くことの、CI による繰り返しの確かめ（検証方法。複製の実環境テストは、作成・配線・破棄までを見る）
+- 配送が働くことの、CI による繰り返しの確かめ（配送は、人の毎月の確かめ（決定7）が見る）
 
 ## 保証範囲
 
-- 保証すること（最後の項のほかは、reference と env の plan の上の保証である。Unit Test と Policy Test）
+- 保証すること（reference と env の plan の上の保証である。Unit Test と Policy Test）
   - rule・target・dead-letter queue が1つずつで、rule が default の event bus に在り、event pattern が決定1 の形であること
   - target が、同じリージョン・同じアカウントの Topic 1つを向き、role と input transformer を持たず、dead-letter queue がこの queue の ARN であること
   - queue が標準で、保持期間が 14 日で、鍵を alias の名前で指すこと。queue policy の Allow が決定3 の1つで、TLS でない要求の Deny を持つこと
   - Key Policy の文が決定4 のとおりで、読み手の文が、入力を渡したときにだけ在ること
   - alarm が4つで、metric・式・閾値・周期・評価・欠測・action が決定5 のとおりであること
   - 名前が、security-tooling/ADR-0201 (detection-stop-denied-by-scp) 決定1 の表の名前と接頭辞に入ること（Unit Test が名前を固定する。SCP の側の名前は、organization-baseline の `PLAN-ORG-12` が見る。2つの対応は、名前の文字列の一致である）
-  - sandbox の複製で、経路の作成・drift 0・破棄が実際の Provider と AWS の API で通り、破棄の後の残りが2つの鍵の削除の待ちだけであること。複製の配線が、検証方法の実環境テストの項に挙げた形であること（rule の状態と event pattern、target が1つで複製の Topic と dead-letter queue と再試行の値を持つこと、queue の鍵の alias とその参照先と queue policy、Topic の鍵、4つの alarm の3つの action）。queue の保持期間と visibility timeout、alarm の metric・式・閾値・周期・評価・欠測は、上の Unit Test と Policy Test の保証であり、複製は読まない（実環境テスト。security の実体の保証ではない）
 - 保証しないこと
   - GuardDuty が有効であること。この ADR は有効化を決めず、detector が無ければ rule に当たる event は無い
   - provider の region のほかのリージョンの finding の通知（公式推奨からの逸脱）。global のサービスに由来する finding が provider の region で生成されること
@@ -115,8 +111,8 @@ SQS の管理の鍵を使う形は、鍵の資源が要らず、人が読むの�
   - 通知がちょうど1回届くこと。後続の発生の通知の速さ。抑止の規則で自動 archive された finding（EventBridge に出ない）。メンバーのアカウントの finding が通知されること（人の確かめは security 自身の sample finding である）
   - `-success-rate` が、失敗の在った周期に必ず鳴ること、finding の無い周期に鳴らないこと
   - 新しい環境で、検知の有効化より先に通知が置かれていること
-  - 複製が写した前提（通知先の Topic の Topic Policy と鍵の Key Policy、dead-letter queue の鍵の Key Policy）と、security の実体の差。写しが `modules/sns`・`modules/kms` に同じ入力を渡したときの文書と同じことは mock の test が見るが、実体（`ops-notification` の Topic は送り手が4つで心拍の role の文を持ち、dead-letter queue の鍵は読み手の permission set の文を持ちうる）とは比べない
-  - 実環境テストが Release の契機で走ること（repository-wide/ADR-0401 (testing-policy) 決定8。検証の job は schedule と手動の起動だけで走る。#816）
+  - 経路の作成と破棄が、実際の Provider と AWS の API で通ること。作成の順は security への apply で初めて現れ、破棄は試さない。破棄の後に残る resource（repository-wide/ADR-0401 (testing-policy) 決定12）
+  - 作成した rule・target・queue・alarm の、AWS が持つ配線が宣言と一致すること。作成の後の変化は、env の root の定期の drift の検出が見る
 
 ## 検証方法
 
@@ -137,25 +133,17 @@ SQS の管理の鍵を使う形は、鍵の資源が要らず、人が読むの�
 - Policy Test は、reference の plan と、security の workload の実 plan に掛かる（`plan.kms_key_policy` は reference の plan だけ）。期待の partition・リージョン・アカウントと project は、通知の module の外の値（CloudTrail が引き受ける role の inline policy と、trail の Log Group の名前）から取る
 - target が queue policy の後に作られることは、`depends_on` の宣言で見る（`conftest/hcl/resource_order`）。queue が鍵の alias と Key Policy の後に作られることは、queue の precondition が鍵の ARN を参照することに依り、検査は無い。実際の AWS での作成と破棄の順は、見ない
 - 実環境（人）: 経路を置いた後と、毎月の break-glass の試験で、`make setup-security-tooling-notification-check` で構成物を読み、`make setup-security-tooling-sample-findings` で sample finding を打ち、Slack に届くことを見る。`make setup-security-tooling-dlq-read` を読み手の role で打ち、読めて、message が消えないことを見る（message が在るとき）。結果を Pull Request か試験の記録に書く。3つの入口は、通知の経路と同じ時に入る別の変更が足す
-- 実環境テスト（Integration Test）は、repository-wide/ADR-0401 (testing-policy) 決定14 の表の第1行の形（実行ごとに複製を作成・破棄する）を採る。`terraform-test-sandbox.yaml` の `test-sandbox-security-tooling`（`make ci-test-sandbox-security-tooling`）が、検証の fixture（`tests/integration/replica/`）を sandbox の検証の role で apply し、在ることと drift 0 を見て、検証の中身（`scripts/replica-probe-security-tooling` の `wiring`）で次を読み取りで確かめ、destroy し、残りを期待残存の宣言（`scripts/replica-test/expected/security-tooling.json`）と照らす。
-  - rule が default の event bus で有効で、event pattern が決定1 の形ちょうどで、role と時刻の式を持たないこと
-  - target が1つで、複製の Topic を向き、dead-letter queue が複製の queue で、再試行が決定2 の値で、role と event の加工を持たないこと
-  - queue が複製の alias で鍵を指し、その alias の参照先が複製の DLQ の鍵で、queue policy が決定3 の2つの文だけであること。Topic が複製の Topic の鍵で暗号化されていること
-  - 4つの alarm の3つの action が、どれも複製の Topic 1つだけであること
-
-  複製は GuardDuty を呼ばず、finding も試しの event も作らず、Topic に購読を置かず、dead-letter queue の message を送りも受けもしない。前提の Topic Policy と2つの Key Policy は `modules/sns`・`modules/kms` の写しで、写しが元の module に同じ入力を渡したときの文書と同じことは、fixture の `tests/policies.tftest.hcl`（mock）が見る。
-- 配送を見ないことで検出できない故障モードと、残る観測。**残る観測は、実環境テストの代わりにならない**（人が月に1回、成功の経路を1通だけ見る）
+- Integration Test と E2E Test は実環境で走らせない（repository-wide/ADR-0401 (testing-policy) 決定5）。plan・昇格の apply・drift のほかに残る観測と、それが見ない故障モードを、同 決定12 の様式で記す。**残る観測は、Integration Test の代わりにならない**（人が月に1回、成功の経路を1通だけ見る）
 
   | 故障モード | 残る観測 |
   | --- | --- |
-  | Provider と AWS の API の組み合わせの誤り（作成の順、破棄の順） | 複製の実環境テスト（宣言か依存の変わった後と、新しい env の前）。security の実体の作成の順（queue の precondition に依る順）は、複製の fixture の順（`depends_on`）と同じではない |
-  | 作成の後の drift | 複製の実環境テストの drift 0（同じ契機）と、env の root の定期の drift の検出 |
-  | 破棄の失敗と残存 | 複製の実環境テストの残存の照合（同じ契機）。止まった run の余剰は、同じ use case の次の run か、所有者の報告の入口で見る。security の実体は破棄しない |
+  | Provider と AWS の API の組み合わせの誤り（作成の順、破棄の順） | 作成の順は、security への apply で初めて現れる。破棄の順は何も見ない（security の実体は破棄しない） |
+  | 作成の後の drift | env の root の定期の drift の検出 |
+  | 破棄の失敗と残存 | 何も見ない（security の実体は破棄しない） |
   | EventBridge が Topic へ publish できること | 人の確かめ（毎月） |
-  | EventBridge が、顧客管理の鍵の dead-letter queue へ書けること | 何も見ない（複製は message を送らない。sample finding は成功の経路だけを通る。`dlq-read` は、既に message が在るときの読み手の確かめである） |
+  | EventBridge が、顧客管理の鍵の dead-letter queue へ書けること | 何も見ない（sample finding は成功の経路だけを通る。`dlq-read` は、既に message が在るときの読み手の確かめである） |
   | メンバーのアカウントの finding が通知されること | 何も見ない（人の確かめは security 自身の sample finding である） |
-  | 後の変更で経路が壊れたこと | 配線の形の崩れは、宣言か依存を変えたときの複製の実環境テスト。属性だけの変更（event pattern、再試行の値、alarm の action）は、複製の実環境テストを起こさないので、mock の test と Policy Test が見る範囲のほかは、次の契機まで見ない。配送の崩れは、人の確かめ（毎月）と、その間の配送の alarm だけである。finding が届かないことは、finding が無いことと区別できない |
-  | security の実体が、写した前提（Topic Policy・Key Policy）と違うこと | 何も見ない。写しと元の module の一致は mock の test が見る |
+  | 後の変更で経路が壊れたこと | 配線の形の崩れは、mock の test と Policy Test が見る範囲のほかは、変更の後の security への apply と drift の検出まで見ない。配送の崩れは、人の確かめ（毎月）と、その間の配送の alarm だけである。finding が届かないことは、finding が無いことと区別できない |
 
 ## 影響
 
@@ -163,7 +151,7 @@ SQS の管理の鍵を使う形は、鍵の資源が要らず、人が読むの�
 - finding の通知は、Chatbot の描画が載せるなら、アカウントの ID と resource の ARN を Slack へ運ぶ
 - GuardDuty のコンソールの「Generate sample findings」は、全部の型の sample finding を作る。event pattern は絞らないので、そのすべてが rule に当たる。手順書は、コンソールで押さず、入口を使うと書く
 - security-tooling の公開の入力が1つ増える（`dlq_reader_permission_set_name`）
-- 毎月の break-glass の試験の手順に、security の break-glass の role の profile で sample finding を打つ手順が要る。いまの 3.6 は、コンソールで、管理アカウントと、メンバーのうち1つの role へ切り替える手順である。CLI でメンバーの break-glass の role を使う先例は、3.7 の `staging-probe`（sandbox）に在る
+- 毎月の break-glass の試験の手順に、security の break-glass の role の profile で sample finding を打つ手順が要る。いまの 3.6 は、コンソールで、管理アカウントと、メンバーのうち1つの role へ切り替える手順である。CLI でメンバーの break-glass の role を使う先例は無い
 
 ## 見直し条件
 
@@ -172,9 +160,7 @@ SQS の管理の鍵を使う形は、鍵の資源が要らず、人が読むの�
 - Security Hub のリージョンをまたぐ集約を採るとき
 - 組織として使うリージョンを SCP で絞るとき
 - provider の region のほかのリージョンで finding が出たと分かったとき
-- 常駐の detector と本物の通知を刺激せずに、複製の rule にだけ当たる event を作れると分かったとき（実環境テストを配送まで広げる）
-- `ops-notification` の Topic か、dead-letter queue の鍵の入力の形が変わり、複製の前提の写しが security の実体の形から離れたとき
-- security-tooling が `singletons` の持ち主でなくなり、fixture が `internal/finding-notification` を呼べなくなったとき（repository-wide/ADR-0102 (use-case-centric-scope) 決定12）
+- 常駐の detector と本物の通知を刺激せずに、rule にだけ当たる event を作れると分かったとき（配送の確かめを CI に置く）
 - dead-letter queue への書き込みか、Topic への publish が、実環境で失敗したと分かったとき
 - AWS が、EventBridge が dead-letter queue への書き込みに載せる要求元のキーを文書にしたとき
 - 通知がほかの警報を埋もれさせたとき

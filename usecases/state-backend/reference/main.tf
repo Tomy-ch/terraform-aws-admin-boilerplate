@@ -73,42 +73,6 @@ module "state_backend_log_archive" {
 }
 
 provider "aws" {
-  alias  = "sandbox"
-  region = "ap-northeast-1"
-}
-
-module "state_backend_sandbox" {
-  source = "../"
-
-  provision_service = true
-  service = {
-    role_arns = {
-      plan    = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-plan"
-      backend = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-backend"
-      unlock  = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-unlock"
-    }
-    state_keys           = ["service/terraform.tfstate"]
-    break_glass_role_arn = "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass"
-    provisioning_grant   = "tabp-ci-apply-identity-20261214000000000000000001"
-  }
-  providers = {
-    aws = aws.sandbox
-  }
-
-  project                                 = "tabp"
-  env                                     = "sandbox"
-  state_noncurrent_version_retention_days = 90
-  output_reader_permission_set_name       = "tabp-terraform-plan"
-  ci_role_arns = {
-    plan            = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-plan"
-    apply           = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-apply"
-    apply_identity  = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-apply-identity"
-    unlock_identity = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-unlock-identity"
-    unlock          = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-unlock"
-  }
-}
-
-provider "aws" {
   alias  = "dev"
   region = "ap-northeast-1"
 }

@@ -1,5 +1,5 @@
 # kics-scan disable=e592a0c5-5bdb-414c-9066-5dba7cdea370,e38a8e0a-b88b-4902-b3fe-b0fcb17d5c10
-# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
+# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（usecases/account-baseline/README.md）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # e38a8e0a（tag）: tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たず、tag の書き込みの権限も持たない（deployment-identity/ADR-0201）。撤回: 共通の tag 入力を配線したとき。
 
 # サービス基盤のリポジトリの CI の4つの role と役割ごとの boundary と、払い出しの契約の parameter（deployment-identity/ADR-0003 決定1-6）。
@@ -319,8 +319,8 @@ resource "aws_ssm_parameter" "service_contract" {
 
   lifecycle {
     precondition {
-      condition     = var.service.registry_project != local.project && !anytrue([for _, p in var.replica_prefixes : startswith(var.service.registry_project, p)])
-      error_message = "service.registry_project が、本リポジトリの project と同じか、実環境テストの複製の接頭辞で始まります。"
+      condition     = var.service.registry_project != local.project
+      error_message = "service.registry_project が、本リポジトリの project と同じです。"
     }
   }
 

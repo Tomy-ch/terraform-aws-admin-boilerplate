@@ -13,7 +13,7 @@ mock_provider "aws" {
     defaults = { id = "o-abcdefghij", master_account_id = "222222222222" }
   }
   mock_data "aws_ssm_parameter" {
-    defaults = { insecure_value = "{\"log-archive\":\"123456789012\",\"security\":\"333333333333\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\"}" }
+    defaults = { insecure_value = "{\"log-archive\":\"123456789012\",\"security\":\"333333333333\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\"}" }
   }
   mock_data "aws_iam_role" {
     defaults = {
@@ -52,6 +52,31 @@ override_resource {
   target          = module.ops_ledger.module.ledger_key.aws_kms_key.this
   override_during = plan
   values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/9999abcd-12ab-34cd-56ef-1234567890ab" }
+}
+
+# 2つの記録の Bucket に別々の正規の ID を plan で与え、Object Lock の設定の bucket を実際の参照から決める（PLAN-OPL-01）。
+override_resource {
+  target          = module.ops_ledger.module.ledger.aws_s3_bucket.this
+  override_during = plan
+  values = {
+    id  = "tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an"
+    arn = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an"
+  }
+}
+
+override_resource {
+  target          = module.ops_ledger.module.local_ledger[0].aws_s3_bucket.this
+  override_during = plan
+  values = {
+    id  = "tabp-log-archive-ops-local-123456789012-ap-northeast-1-an"
+    arn = "arn:aws:s3:::tabp-log-archive-ops-local-123456789012-ap-northeast-1-an"
+  }
+}
+
+override_resource {
+  target          = module.ops_ledger.module.local_ledger_key[0].aws_kms_key.this
+  override_during = plan
+  values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/8888abcd-12ab-34cd-56ef-1234567890ab" }
 }
 
 run "policy_input" {

@@ -7,21 +7,20 @@
 
 ## Context
 
-監査の証跡は、記録される側の主体が消したり読めなくしたりできない場所に置く必要がある。AWS SRA は、組織の証跡を専用の Log Archive のアカウントに集め、そこを改変できない保管にすることを求める（「Log storage in the Log Archive account MUST be immutable」）。`docs/v1.0-plan/scope.md` 第10.1節は、ログ保管（log-archive）のアカウントを組織の監査ログの保管に充てる。
+監査の証跡は、記録される側の主体が消したり読めなくしたりできない場所に置く必要がある。AWS SRA は、組織の証跡を専用の Log Archive のアカウントに集め、そこを改変できない保管にすることを求める（「Log storage in the Log Archive account MUST be immutable」）。本リポジトリは、ログ保管（log-archive）のアカウントを組織の監査ログの保管に充てる（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。
 
 書き手は、組織の trail（管理アカウントが所有する）と、各アカウントの AWS Config である。書き手の形はまだ動く（GuardDuty の finding の書き出しが加わりうる）。
 
 ## Decision
 
-1. 保管の Bucket と鍵は log-archive のアカウントに1組だけ置く。`env` は `log-archive` と、検証の器の `sandbox` だけを受ける。
+1. 保管の Bucket と鍵は log-archive のアカウントに1組だけ置く。`env` は `log-archive` だけを受ける。
 2. ほかのアカウント（admin・security・dev・stg・prd）に置く構成は持たない。
 3. このユースケースは experimental で始める（repository-wide/ADR-0102 (use-case-centric-scope) 決定19-22）。免除されるのは公開契約の後方互換性だけである。
 4. stable へ昇格する条件は、次のすべてを満たすことである。
    - log-archive のアカウントへ CI が apply し、その後の CI の plan が変更なしを示す
    - 組織の trail と Config の配信が届き、配信された object に既定の保持が付いていることを確かめる
-   - sandbox で apply・検証・destroy が通り、期待残存との照合で余剰が0件になる
    - 配信の途絶の alarm が OK の状態になる
-5. log-archive のアカウントへの配線と sandbox の検証のどちらかが、v1.0.0 の版を切るまでに入らないときは、このユースケースを削除する。
+5. log-archive のアカウントへの配線が、v1.0.0 の版を切るまでに入らないときは、このユースケースを削除する。
 
 ## 検討した代替案
 
@@ -51,7 +50,7 @@
 
 ## 保証範囲
 
-- 保証すること: `env` が `log-archive` と `sandbox` 以外の値なら plan で落ちること
+- 保証すること: `env` が `log-archive` 以外の値なら plan で落ちること
 - 保証しないこと: このユースケースが実際に log-archive のアカウントに置かれること（呼び出す root の配置が決める）
 
 ## 検証方法

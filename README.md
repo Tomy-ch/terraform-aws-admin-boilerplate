@@ -1,4 +1,4 @@
-# terraform-aws-boilerplate
+# terraform-aws-admin-boilerplate
 
 **限定された AWS アーキテクチャとユースケースを、安全かつ再現可能な形で Terraform へエンコードした
 参照実装。** 汎用の Terraform module collection ではなく、**自由度より保証可能性を優先する**
@@ -12,7 +12,7 @@
 
 ## 現在の状態
 
-**Terraform の実装は、bootstrap のユースケースの `state-backend` と `deployment-identity`、ユースケースの `finops` と `network-foundation`、VPC Endpoint の `private-aws-access`、公開の Hosted Zone の `dns-zone`、組織の証跡を保管する `audit-evidence`、通知の `ops-notification`、常駐層のユースケースの `image-registry`、アカウントとリージョンの安全側の設定の `account-baseline`、一般 module の `modules/s3/`・`modules/kms/`・`modules/log-group/`・`modules/vended-log-group/`・`modules/sns/`・`modules/vpc/`・`modules/default-regions/` だけである。** `state-backend` と `deployment-identity` はどちらも bootstrap の段1-4 の分だけを持ち、`modules/s3/`・`modules/kms/` は `state-backend` が呼び、`modules/kms/`・`modules/log-group/`・`modules/vpc/` は `network-foundation` が呼び、`modules/kms/`・`modules/vended-log-group/` は `audit-evidence` が、`modules/kms/`・`modules/sns/` は `ops-notification` が、`modules/kms/` は `image-registry` が呼ぶ。`modules/default-regions/` は `account-baseline` と `deployment-identity` が呼ぶ。`audit-evidence` は log-archive の workload root が、`finops` と `account-baseline` は管理・security・log-archive・dev・stg・prd・sandbox の workload root が、`image-registry` は dev・stg・prd・sandbox の workload root が呼び、`network-foundation`・`private-aws-access`・`dns-zone` を呼ぶ env は無い。そのほかに存在するのは、決定（`docs/adr/`）と、それを守るための機構である。
+**Terraform の実装は、bootstrap のユースケースの `state-backend` と `deployment-identity`、ユースケースの `finops` と `network-foundation`、VPC Endpoint の `private-aws-access`、公開の Hosted Zone の `dns-zone`、組織の証跡を保管する `audit-evidence`、通知の `ops-notification`、常駐層のユースケースの `image-registry`、アカウントとリージョンの安全側の設定の `account-baseline`、一般 module の `modules/s3/`・`modules/kms/`・`modules/log-group/`・`modules/vended-log-group/`・`modules/sns/`・`modules/vpc/`・`modules/default-regions/` だけである。** `state-backend` と `deployment-identity` はどちらも bootstrap の段1-4 の分だけを持ち、`modules/s3/`・`modules/kms/` は `state-backend` が呼び、`modules/kms/`・`modules/log-group/`・`modules/vpc/` は `network-foundation` が呼び、`modules/kms/`・`modules/vended-log-group/` は `audit-evidence` が、`modules/kms/`・`modules/sns/` は `ops-notification` が、`modules/kms/` は `image-registry` が呼ぶ。`modules/default-regions/` は `account-baseline` と `deployment-identity` が呼ぶ。`audit-evidence` は log-archive の workload root が、`finops` と `account-baseline` は管理・security・log-archive・dev・stg・prd の workload root が、`image-registry` は dev・stg・prd の workload root が呼び、`network-foundation`・`private-aws-access`・`dns-zone` を呼ぶ env は無い。そのほかに存在するのは、決定（`docs/adr/`）と、それを守るための機構である。
 
 | 区分 | 状態 |
 | --- | --- |
@@ -23,8 +23,8 @@
 | `docker/` | 道具を提供するイメージ。版の出所は `mise.toml` だけ |
 | `conftest/` | Conftest の Rego と宣言。`plan/` が Policy Test（[`conftest/plan/README.md`](conftest/plan/README.md)） |
 | `modules/` | 一般 module の `s3/`・`kms/`・`log-group/`・`vended-log-group/`・`sns/`・`vpc/` だけ |
-| `usecases/` | `state-backend/` と `deployment-identity/`（bootstrap の段1-4 の分）と、各アカウントの workload root（`admin/`・`security/`・`log-archive/`・`dev/`・`stg/`・`prd/`・`sandbox/`）が呼ぶ `ops-notification/`・`finops/`・`account-baseline/` と、log-archive の workload root が呼ぶ `audit-evidence/` と、security の workload root が呼ぶ `security-tooling/` と、dev・stg・prd・sandbox の workload root が呼ぶ `image-registry/` と、`network-foundation/`・`private-aws-access/`・`dns-zone/`（どの root からも呼ばれない）だけ |
-| `env/` | 管理アカウントと、メンバーアカウントの `security`・`log-archive`・`dev`・`stg`・`prd`・`sandbox` の、identity root（`<env>/identity/`）と workload root（`<env>/`）だけ |
+| `usecases/` | `state-backend/` と `deployment-identity/`（bootstrap の段1-4 の分）と、各アカウントの workload root（`admin/`・`security/`・`log-archive/`・`dev/`・`stg/`・`prd/`）が呼ぶ `ops-notification/`・`finops/`・`account-baseline/` と、log-archive の workload root が呼ぶ `audit-evidence/` と、security の workload root が呼ぶ `security-tooling/` と、dev・stg・prd の workload root が呼ぶ `image-registry/` と、`network-foundation/`・`private-aws-access/`・`dns-zone/`（どの root からも呼ばれない）だけ |
+| `env/` | 管理アカウントと、メンバーアカウントの `security`・`log-archive`・`dev`・`stg`・`prd` の、identity root（`<env>/identity/`）と workload root（`<env>/`）だけ |
 | `providers/` | provider の版の正本（`providers.toml` と、そこから作る `.terraform.lock.hcl`）。root の lock はその写し（[`providers/README.md`](providers/README.md)） |
 | Terraform 側の検査 | fmt / validate / TFLint / `terraform test` / Policy Test（Conftest、入力は plan）と、Conftest によるインフラ内コードの検出・resource の作成の順序の検査・層の規則の検査・root の構成と backend 設定の不変条件の検査（入力は HCL のソースから作る JSON）は `make`・pre-commit・CI に配線済み |
 
@@ -35,11 +35,16 @@
 
 ```sh
 mise install                 # ホストへ道具を導入する（mise.toml の全エントリ。npm: の道具は除く）
-make host-tools-install      # うち、手元での実行がホストのものだけ（terraform / AWS CLI / pnpm）
+make host-tools-install      # うち、手元での実行がホストのものだけ（terraform / AWS CLI / pnpm）。mise.lock の照合値で確かめて入れる
 make help                    # 検査とターゲットの一覧
 make md-lint                 # 既定は RUNNER_MODE=container（docker compose 経由）
 make md-lint RUNNER_MODE=host  # ホストで実行する（npm の道具は起動のたびに lockfile から入れる）
 ```
+
+`make host-tools-install` が照合値で確かめるのは、新しく入れる取得物だけである。素の `mise install` で同じ版を
+先に入れていれば、後で `make host-tools-install` が通っても、照合値で確かめたことにはならない。確かめて入れるには、
+その版が入っていない状態から `make host-tools-install` を使う。`mise.lock` に entry の無い platform（Intel の Mac
+ほか）では、`make host-tools-install` は道具を入れない。
 
 同じ検査に対して実行環境ごとの定義は作らない。定義は `.makefiles/` が1箇所で持ち、実行環境の差は
 起動の前置きだけで表す（同 決定8）。

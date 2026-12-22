@@ -16,7 +16,7 @@ module "state_backend" {
     unlock          = module.deployment_identity.unlock_role_arn
   }
   bootstrap_executor_user_name = local.bootstrap_executor_user_name
-  # state-backend の break_glass_role_arn（variables.tf）。 v1.0.0 で削除: #141
+  # v1.0.0 で削除: #141
   break_glass_role_arn = module.organization_baseline.break_glass_role_arn
 }
 
@@ -28,11 +28,10 @@ module "deployment_identity" {
   project = "tabp"
   env     = "admin"
   github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
+    owner         = "Tomy-ch"
+    owner_id      = "182787471"
+    repository    = "terraform-aws-admin-boilerplate"
+    repository_id = "1370808564"
   }
   state_bucket_arn        = module.state_backend.bucket_arn
   state_key_arn           = module.state_backend.state_key_arn
@@ -52,6 +51,8 @@ module "deployment_identity" {
 
   log_archive_account_id = lookup(module.organization_baseline.account_ids, "log-archive", null)
   ops_ledger_key_lookup  = local.ops_ledger_key_lookup
+  # 鍵を探す ID は、organization_baseline の変更を待たずに読む前回の apply の値（repository-wide/ADR-0605 決定10）。
+  ops_ledger_key_account_id = one([for v in data.aws_ssm_parameter.account_ids[*].insecure_value : jsondecode(v)["log-archive"]])
 
   organization = module.organization_baseline.organization
 
@@ -89,10 +90,17 @@ module "organization_baseline" {
   bootstrap_executor_user_name        = local.bootstrap_executor_user_name
 }
 
+# 段2 だけで読む。段1 では parameter の存在を求めない（新しい組織では、この root の初回の apply が作る）。
+data "aws_ssm_parameter" "account_ids" {
+  count = local.ops_ledger_key_lookup ? 1 : 0
+
+  name = "/tabp/organization-baseline/account-ids"
+}
+
 locals {
-  # ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。段1（false）は記録の鍵を引かず、role に鍵の文を置かない。
-  # log-archive の workload root が記録の鍵を作った後に、段2（true）にする変更で、deployment-identity が鍵を引いて鍵の文を置く。
-  ops_ledger_key_lookup = false
+  # ops-migrate の role の段（deployment-identity/ADR-0201 決定24）。true（段2）は log-archive の記録の鍵を alias から引き、
+  # role に鍵の文を置く。CI の入口の登録簿の、ops の role の assume の拒否を確かめ始める時点と一致させる（scripts/lib/cientry）。
+  ops_ledger_key_lookup = true
 
   # 新しいアカウントの bootstrap の段4 の実行者（一時 IAM user の名前）。段3 で入れ、段5 の最初の変更で null に戻す（docs/setup/bootstrap.md）。
   bootstrap_executor_user_name = null
@@ -108,7 +116,7 @@ locals {
     ]
     member_assignments = concat(
       [
-        for pair in setproduct(["security", "log-archive", "dev", "stg", "prd", "sandbox"], ["read_only", "terraform_plan", "billing", "support"]) :
+        for pair in setproduct(["security", "log-archive", "dev", "stg", "prd"], ["read_only", "terraform_plan", "billing", "support"]) :
         { account = pair[0], permission_set = pair[1], group = "operators" }
       ],
       # 証跡の読み手は、plan と apply の出力の読み手（operators）と分ける（organization-baseline/ADR-0204 決定12）。

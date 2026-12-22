@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/bootstrapclose"
@@ -23,7 +24,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/policyresult"
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
-	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
 	"terraform-aws-boilerplate/scripts/lib/tfoutput"
 	"terraform-aws-boilerplate/scripts/lib/toolrun"
 	"terraform-aws-boilerplate/scripts/lib/toolrun/tooltest"
@@ -166,8 +166,6 @@ func newFlow(t *testing.T, knobs map[string]string, extra ...string) *flow {
 	f.d = deps{readFile: os.ReadFile, environ: environ, git: stubGit("", ""), now: time.Now, tool: tool, stderr: &stderr, root: closeRepo(t, "")}
 	return f
 }
-
-var closeDecl = bootstrapclose.Decl{ManagementEnv: "admin", Usecases: []string{"deployment-identity", "state-backend"}}
 
 // closeRepo は、立ち上げを閉じる順序の段が読む木（root の宣言、検査と分岐の宣言、ci.mk、管理アカウントと log-archive の
 // identity root）を持つリポジトリ直下。admin の main.tf は body。log-archive の plan は gate に数えられる。
@@ -866,8 +864,8 @@ func Test_ciPrepareState(t *testing.T) {
 
 	t.Run("メンバーの identity root の apply は、立ち上げを閉じる順序の段を要る", func(t *testing.T) {
 		t.Parallel()
-		f := memberFlow(t, "sandbox", "identity")
-		s, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "sandbox", "identity", "p", f.base, f.header, f.state)
+		f := memberFlow(t, "dev", "identity")
+		s, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "dev", "identity", "p", f.base, f.header, f.state)
 		require.NoError(t, err)
 		assert.True(t, s.Close)
 	})
@@ -882,9 +880,9 @@ func Test_ciPrepareState(t *testing.T) {
 
 	t.Run("workload root の apply は root の宣言を読まない", func(t *testing.T) {
 		t.Parallel()
-		f := memberFlow(t, "sandbox", "workload")
+		f := memberFlow(t, "dev", "workload")
 		require.NoError(t, os.Remove(filepath.Join(f.d.root, bootstrapclose.DeclFile)))
-		s, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "sandbox", "workload", "p", f.base, f.header, f.state)
+		s, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "dev", "workload", "p", f.base, f.header, f.state)
 		require.NoError(t, err)
 		assert.False(t, s.Close)
 	})
@@ -893,7 +891,7 @@ func Test_ciPrepareState(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
 		require.NoError(t, os.Remove(filepath.Join(f.d.root, bootstrapclose.DeclFile)))
-		_, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "sandbox", "identity", "p", f.base, f.header, f.state)
+		_, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "dev", "identity", "p", f.base, f.header, f.state)
 		require.ErrorIs(t, err, bootstrapclose.ErrInput)
 	})
 }
@@ -1565,12 +1563,16 @@ func Test_ciBootstrapCloseStep(t *testing.T) {
 		require.ErrorIs(t, err, fs.ErrPermission)
 	})
 
-	t.Run("権限の段が終わった管理アカウントの入口は判定する", func(t *testing.T) {
+	t.Run("権限の段が終わった管理アカウントの入口は判定し、既定の VPC の段のために明示的な0を残す", func(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "admin-identity", "", `{"resource_changes": []}`, nil)
 		got, err := ciBootstrapCloseStep([]string{"-state", statePath}, d, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Contains(t, got, "admin を手放す removed block はありません")
+		s, err := loadCIState(statePath)
+		require.NoError(t, err)
+		require.NotNil(t, s.CloseTargets)
+		assert.Zero(t, *s.CloseTargets)
 	})
 
 	t.Run("順序を満たせば段を終わりに残す", func(t *testing.T) {
@@ -1585,6 +1587,19 @@ func Test_ciBootstrapCloseStep(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, s.Done, stageClose)
 		assert.Empty(t, s.Stage)
+		require.NotNil(t, s.CloseTargets)
+		assert.Equal(t, 1, *s.CloseTargets)
+	})
+
+	t.Run("apply の入口は、手放す removed block の数を既定の VPC の段のために残さない", func(t *testing.T) {
+		t.Parallel()
+		statePath, d := closeState(t, "log-archive-identity", closeRemoved, closeHeld, func(s *ciState) { s.Mode = ciModeApply })
+		_, err := ciBootstrapCloseStep([]string{"-state", statePath}, d, &bytes.Buffer{})
+		require.NoError(t, err)
+		s, err := loadCIState(statePath)
+		require.NoError(t, err)
+		assert.Contains(t, s.Done, stageClose)
+		assert.Nil(t, s.CloseTargets)
 	})
 
 	t.Run("plan が変更を含めば判定として段の失敗を残し、終了コードは 1", func(t *testing.T) {
@@ -1644,7 +1659,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 	t.Run("removed block が無ければ、読んだファイルと removed block の数を添えて対象なしで通る", func(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "log-archive-identity", "", closeHeld, nil)
-		got, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
+		got, _, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Equal(t, "✅ log-archive を手放す removed block はありません（admin の identity root の .tf 1 件、removed block 0 件を読みました）", got)
 	})
@@ -1654,7 +1669,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		statePath, d := closeState(t, "security-identity", closeRemoved, closeHeld, func(s *ciState) { s.PlanChanged = true })
 		require.NoError(t, os.MkdirAll(filepath.Join(d.root, "env", "security", "identity"), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(d.root, "env", "security", "identity", "main.tf"), nil, 0o600))
-		got, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
+		got, _, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Equal(t, "✅ security を手放す removed block はありません（admin の identity root の .tf 1 件、removed block 1 件を読みました）", got)
 	})
@@ -1663,7 +1678,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "log-archive-identity", closeRemoved, `{"resource_changes": []}`, nil)
 		var out bytes.Buffer
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &out)
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &out)
 		require.ErrorIs(t, err, bootstrapclose.ErrOrder)
 		assert.Equal(t, "state に bootstrap の構成物がありません（取り込みの前）。作成 0 件、削除 0 件\nmodule.state_backend_log_archive → log-archive の module.state_backend（変更の無い resource 0 件）\n", out.String())
 	})
@@ -1671,7 +1686,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 	t.Run("診断の行を書けなければ、判定の失敗に書き込みの失敗を足して返す", func(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "log-archive-identity", closeRemoved, `{"resource_changes": []}`, nil)
-		_, err := ciRunBootstrapClose(load(t, statePath), d, failingWriter{})
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, failingWriter{})
 		require.ErrorIs(t, err, bootstrapclose.ErrOrder)
 		require.ErrorIs(t, err, errWrite)
 	})
@@ -1679,7 +1694,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 	t.Run("判定が通っても診断の行を書けなければ失敗にする", func(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "log-archive-identity", closeRemoved, closeHeld, nil)
-		_, err := ciRunBootstrapClose(load(t, statePath), d, failingWriter{})
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, failingWriter{})
 		require.ErrorIs(t, err, errWrite)
 	})
 
@@ -1688,7 +1703,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		statePath, d := closeState(t, "log-archive-identity", closeRemoved, closeHeld, nil)
 		s := load(t, statePath)
 		require.NoError(t, os.Remove(s.JSON))
-		_, err := ciRunBootstrapClose(s, d, &bytes.Buffer{})
+		_, _, err := ciRunBootstrapClose(s, d, &bytes.Buffer{})
 		require.ErrorIs(t, err, bootstrapclose.ErrInput)
 		assert.Contains(t, err.Error(), "plan の JSON を読めません")
 	})
@@ -1711,7 +1726,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 			t.Parallel()
 			statePath, d := closeState(t, "log-archive-identity", closeRemoved, closeHeld, nil)
 			mutate(t, d.root)
-			_, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
+			_, _, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
 			require.ErrorIs(t, err, bootstrapclose.ErrInput)
 			assert.Equal(t, 2, exitCode(err))
 		})
@@ -1721,7 +1736,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "log-archive-identity", closeRemoved, closeHeld, nil)
 		d.root = filepath.Join(d.root, "absent")
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
 		require.ErrorIs(t, err, bootstrapclose.ErrInput)
 	})
 
@@ -1731,7 +1746,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		outside := filepath.Join(t.TempDir(), "outside.tf")
 		require.NoError(t, os.WriteFile(outside, []byte(closeRemoved), 0o600))
 		require.NoError(t, os.Symlink(outside, filepath.Join(d.root, "env", "admin", "identity", "outside.tf")))
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
 		require.ErrorIs(t, err, bootstrapclose.ErrInput)
 	})
 
@@ -1740,7 +1755,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		statePath, d := closeState(t, "log-archive-identity", closeRemoved, closeHeld, nil)
 		s := load(t, statePath)
 		s.Root = "identity"
-		_, err := ciRunBootstrapClose(s, d, &bytes.Buffer{})
+		_, _, err := ciRunBootstrapClose(s, d, &bytes.Buffer{})
 		require.ErrorIs(t, err, errCIState)
 	})
 
@@ -1749,7 +1764,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		plan := `{"resource_changes": [{"address": "module.state_backend.module.s3.aws_s3_bucket.this", "mode": "managed", "change": {"actions": ["create"]}}]}`
 		statePath, d := closeState(t, "log-archive-identity", "", plan, nil)
 		var out bytes.Buffer
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &out)
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &out)
 		require.ErrorIs(t, err, bootstrapclose.ErrFirstImport)
 		assert.Equal(t, 1, exitCode(err))
 		assert.Equal(t, "state に bootstrap の構成物がありません（取り込みの前）。作成 1 件、削除 0 件\n", out.String())
@@ -1761,7 +1776,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "admin-identity", "", adminPlan, nil)
 		var out bytes.Buffer
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &out)
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &out)
 		require.ErrorIs(t, err, bootstrapclose.ErrImports)
 		assert.Equal(t, 1, exitCode(err))
 		assert.Equal(t, "log-archive: 管理アカウントの state のメンバーの構成物 1 件のうち、env/log-archive/identity の import block に無いもの 1 件\n", out.String())
@@ -1772,7 +1787,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		statePath, d := closeState(t, "admin-identity", "", adminPlan, nil)
 		require.NoError(t, os.WriteFile(filepath.Join(d.root, "env", "log-archive", "identity", "imports.tf"), []byte("import {\n  to = module.state_backend.module.s3.aws_s3_bucket.this\n  id = \"b\"\n}\n"), 0o600))
 		var out bytes.Buffer
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &out)
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &out)
 		require.NoError(t, err)
 		assert.Equal(t, "log-archive: 管理アカウントの state のメンバーの構成物 1 件のうち、env/log-archive/identity の import block に無いもの 0 件\n"+
 			"メンバーの bootstrap の構成物の削除 0 件、その module の外への移動 0 件\n", out.String())
@@ -1783,7 +1798,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		statePath, d := closeState(t, "admin-identity", closeRemoved, adminPlan, nil)
 		require.NoError(t, os.WriteFile(filepath.Join(d.root, "env", "log-archive", "identity", "imports.tf"), []byte("import {\n  to = module.state_backend.module.s3.aws_s3_bucket.this\n  id = \"b\"\n}\n"), 0o600))
 		var out bytes.Buffer
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &out)
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &out)
 		require.NoError(t, err)
 		assert.Equal(t, "log-archive: 管理アカウントの state のメンバーの構成物 1 件のうち、env/log-archive/identity の import block に無いもの 0 件\n"+
 			"メンバーの bootstrap の構成物の削除 0 件、その module の外への移動 0 件\n"+
@@ -1798,7 +1813,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(d.root, "env", "log-archive", "identity", "imports.tf"), []byte("import {\n  to = module.state_backend.module.s3.aws_s3_bucket.this\n  id = \"b\"\n}\n"), 0o600))
 		require.NoError(t, os.Remove(filepath.Join(d.root, checksdecl.File)))
 		var out bytes.Buffer
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &out)
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &out)
 		require.ErrorIs(t, err, bootstrapclose.ErrMemberDelete)
 		assert.Equal(t, 1, exitCode(err))
 		assert.Equal(t, "log-archive: 管理アカウントの state のメンバーの構成物 1 件のうち、env/log-archive/identity の import block に無いもの 0 件\n"+
@@ -1812,7 +1827,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		statePath, d := closeState(t, "admin-identity", "", plan, nil)
 		require.NoError(t, os.WriteFile(filepath.Join(d.root, "env", "log-archive", "identity", "imports.tf"), []byte("import {\n  to = module.state_backend.module.s3.aws_s3_bucket.this\n  id = \"b\"\n}\n"), 0o600))
 		var out bytes.Buffer
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &out)
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &out)
 		require.ErrorIs(t, err, bootstrapclose.ErrMemberDelete)
 		assert.Equal(t, 1, exitCode(err))
 		assert.Equal(t, "log-archive: 管理アカウントの state のメンバーの構成物 1 件のうち、env/log-archive/identity の import block に無いもの 0 件\n"+
@@ -1828,7 +1843,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		s.Mode = ciModeApply
 		s.Permissions = false
 		var out bytes.Buffer
-		_, err := ciRunBootstrapClose(s, d, &out)
+		_, _, err := ciRunBootstrapClose(s, d, &out)
 		require.ErrorIs(t, err, bootstrapclose.ErrMemberDelete)
 		assert.Equal(t, 1, exitCode(err))
 		assert.Equal(t, "メンバーの bootstrap の構成物の削除 1 件、その module の外への移動 0 件\n", out.String())
@@ -1843,7 +1858,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		s.Mode = mode
 		s.Permissions = mode == ciModePlan
 		var out bytes.Buffer
-		got, err := ciRunBootstrapClose(s, d, &out)
+		got, _, err := ciRunBootstrapClose(s, d, &out)
 		return got + "\n" + out.String(), err
 	}
 
@@ -1865,7 +1880,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		statePath, d := closeState(t, "admin-identity", closeRemoved, adminPlan, nil)
 		require.NoError(t, os.WriteFile(filepath.Join(d.root, "env", "log-archive", "identity", "imports.tf"), []byte("import {\n  to = module.state_backend.module.s3.aws_s3_bucket.this\n  id = \"b\"\n}\n"), 0o600))
 		require.NoError(t, os.Remove(filepath.Join(d.root, checksdecl.File)))
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
 		require.ErrorIs(t, err, bootstrapclose.ErrInput)
 		assert.Contains(t, err.Error(), checksdecl.File)
 	})
@@ -1876,10 +1891,10 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		s := load(t, statePath)
 		s.Mode = ciModeApply
 		s.Permissions = false
-		_, err := ciRunBootstrapClose(s, d, &bytes.Buffer{})
+		_, _, err := ciRunBootstrapClose(s, d, &bytes.Buffer{})
 		require.NoError(t, err)
 		s.Mode = ciModePlan
-		_, err = ciRunBootstrapClose(s, d, &bytes.Buffer{})
+		_, _, err = ciRunBootstrapClose(s, d, &bytes.Buffer{})
 		require.ErrorIs(t, err, bootstrapclose.ErrInput)
 	})
 
@@ -1892,7 +1907,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		s.Mode = ciModeApply
 		s.Permissions = false
 		var out bytes.Buffer
-		_, err := ciRunBootstrapClose(s, d, &out)
+		_, _, err := ciRunBootstrapClose(s, d, &out)
 		require.ErrorIs(t, err, bootstrapclose.ErrMemberDelete)
 		assert.Equal(t, "メンバーの bootstrap の構成物の削除 0 件、その module の外への移動 1 件\n", out.String())
 	})
@@ -1900,7 +1915,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 	t.Run("管理アカウントの plan の JSON を読めなければ読めない", func(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "admin-identity", "", `{`, nil)
-		_, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
+		_, _, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
 		require.ErrorIs(t, err, bootstrapclose.ErrInput)
 	})
 
@@ -1908,7 +1923,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "admin-identity", closeRemoved, `{"resource_changes": []}`, nil)
 		var out bytes.Buffer
-		got, err := ciRunBootstrapClose(load(t, statePath), d, &out)
+		got, _, err := ciRunBootstrapClose(load(t, statePath), d, &out)
 		require.NoError(t, err)
 		assert.Equal(t, "✅ 立ち上げを閉じる順序を満たします（removed block 1 件）", got)
 		assert.Equal(t, "メンバーの bootstrap の構成物の削除 0 件、その module の外への移動 0 件\n"+
@@ -1919,7 +1934,7 @@ func Test_ciRunBootstrapClose(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "admin-identity", "", `{"resource_changes": []}`, nil)
 		require.NoError(t, os.Remove(filepath.Join(d.root, checksdecl.File)))
-		got, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
+		got, _, err := ciRunBootstrapClose(load(t, statePath), d, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Contains(t, got, "removed block 0 件")
 	})
@@ -1944,7 +1959,7 @@ func Test_ciCloseManagement(t *testing.T) {
 	t.Run("Target が無ければ宣言を読まずに対象なし", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
-		lines, err := ciCloseManagement(os.DirFS(root), root, closeDecl, nil)
+		lines, err := ciCloseManagement(os.DirFS(root), root, nil)
 		require.NoError(t, err)
 		assert.Empty(t, lines)
 	})
@@ -1952,7 +1967,7 @@ func Test_ciCloseManagement(t *testing.T) {
 	t.Run("メンバーの plan が gate に数えられなければ、その env を挙げて判定として落ちる", func(t *testing.T) {
 		t.Parallel()
 		root := repoWith(t, "", map[string]string{checksdecl.File: closeOtherChecks})
-		lines, err := ciCloseManagement(os.DirFS(root), root, closeDecl, targets)
+		lines, err := ciCloseManagement(os.DirFS(root), root, targets)
 		require.ErrorIs(t, err, bootstrapclose.ErrUncounted)
 		assert.Contains(t, err.Error(), "log-archive（")
 		assert.Empty(t, lines)
@@ -1974,7 +1989,7 @@ func Test_ciCloseManagement(t *testing.T) {
 		t.Run(name+"なら判定に届かない", func(t *testing.T) {
 			t.Parallel()
 			root := repoWith(t, c.without, c.override)
-			_, err := ciCloseManagement(os.DirFS(root), root, closeDecl, targets)
+			_, err := ciCloseManagement(os.DirFS(root), root, targets)
 			require.ErrorIs(t, err, bootstrapclose.ErrInput)
 			if c.want != nil {
 				require.ErrorIs(t, err, c.want)
@@ -2192,7 +2207,7 @@ func Test_ciApplyStep(t *testing.T) {
 		t.Parallel()
 		tool, k := fakeFlow(t, nil)
 		dir := t.TempDir()
-		s := ciState{Mode: ciModeApply, Root: "sandbox-identity", Dir: dir, Out: filepath.Join(dir, "out.txt"), Close: true,
+		s := ciState{Mode: ciModeApply, Root: "dev-identity", Dir: dir, Out: filepath.Join(dir, "out.txt"), Close: true,
 			Done: []string{stagePrepare, stageInit, stagePlan, stagePolicy}}
 		statePath := filepath.Join(dir, "state.json")
 		require.NoError(t, s.save(statePath))
@@ -2234,10 +2249,10 @@ func Test_ciApplyStep(t *testing.T) {
 		require.ErrorIs(t, f.step("ci-apply", "-state", f.state, "-timeout", "5s"), errApplyFailed)
 		out := f.stdout.String()
 		assert.Contains(t, out, "診断: kind=bpa-default-state; region=us-west-2; address=")
-		assert.Contains(t, out, "make local-bpa-reimport-admin REGIONS=us-west-2 で")
+		assert.Contains(t, out, ".github/workflows/terraform-reimport.yaml を起動して region us-west-2 の")
 		s, err := loadCIState(f.state)
 		require.NoError(t, err)
-		assert.Contains(t, s.Diag[len(s.Diag)-1], "make local-bpa-reimport-admin REGIONS=us-west-2 で")
+		assert.Contains(t, s.Diag[len(s.Diag)-1], ".github/workflows/terraform-reimport.yaml を起動して region us-west-2 の")
 	})
 
 	t.Run("plan の入口の state は apply しない", func(t *testing.T) {
@@ -2306,6 +2321,76 @@ func Test_ciRunApply(t *testing.T) {
 		code, err := ciRunApply(ciState{Dir: t.TempDir(), Out: fileWith(t, "")}, deps{tool: shTool(`exit 1`)}, time.Minute)
 		require.NoError(t, err)
 		assert.Equal(t, 1, code)
+	})
+}
+
+func Test_waitWithLimit(t *testing.T) {
+	t.Parallel()
+
+	errExit := errors.New("exit 1")
+
+	t.Run("割り込みで終わった wait が、届けた結果を返す前に戻っても、結果を待って届けたと読む", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			waitCh, entered, release := make(chan error), make(chan struct{}), make(chan struct{})
+			interrupt := func() error {
+				close(entered)
+				<-release
+				return nil
+			}
+			type result struct {
+				interrupted bool
+				err         error
+			}
+			res := make(chan result, 1)
+			go func() {
+				i, err := waitWithLimit(func() error { return <-waitCh }, time.Second, interrupt)
+				res <- result{i, err}
+			}()
+			<-entered
+			waitCh <- errExit
+			synctest.Wait()
+			select {
+			case r := <-res:
+				t.Fatalf("interrupt の結果を待たずに返った: %+v", r)
+			default:
+			}
+			close(release)
+			r := <-res
+			assert.True(t, r.interrupted)
+			require.ErrorIs(t, r.err, errExit)
+		})
+	})
+
+	t.Run("期限の内に終われば割り込まない", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			interrupted, err := waitWithLimit(func() error { return errExit }, time.Minute, func() error { calls++; return nil })
+			// 偽の時計を期限の先まで進め、止めた timer が後から割り込まないことも見る。
+			time.Sleep(2 * time.Minute)
+			synctest.Wait()
+			assert.False(t, interrupted)
+			assert.Zero(t, calls)
+			require.ErrorIs(t, err, errExit)
+		})
+	})
+
+	t.Run("割り込みを届けられなければ、届けたと読まない", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			waitCh := make(chan error)
+			calls := 0
+			interrupt := func() error {
+				calls++
+				waitCh <- nil
+				return os.ErrProcessDone
+			}
+			interrupted, err := waitWithLimit(func() error { return <-waitCh }, time.Second, interrupt)
+			assert.Equal(t, 1, calls)
+			assert.False(t, interrupted)
+			require.NoError(t, err)
+		})
 	})
 }
 
@@ -2515,14 +2600,18 @@ func Test_ciRequired(t *testing.T) {
 		s    ciState
 		want []string
 	}{
-		"plan の入口は apply の段を要らない":                     {ciState{Mode: ciModePlan}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageUpload}},
-		"apply の入口は apply の段を要る":                      {ciState{Mode: ciModeApply}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageApply, stageUpload}},
-		"権限の段が要る入口は、Policy の後に権限の段を要る":                {ciState{Mode: ciModePlan, Permissions: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageUpload}},
-		"立ち上げを閉じる順序の段だけが要る入口は、Policy の後にその段を要る":       {ciState{Mode: ciModePlan, Close: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageUpload}},
-		"立ち上げを閉じる順序の段が要る入口は、権限の段の後にその段を要る":            {ciState{Mode: ciModePlan, Permissions: true, Close: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageClose, stageUpload}},
-		"apply の後の権限の段が要る apply の入口は、apply の後にその段を要る": {ciState{Mode: ciModeApply, AppliedCheck: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageApply, stageAppliedPermissions, stageUpload}},
-		"plan の入口は、apply の後の権限の段を要らない":                {ciState{Mode: ciModePlan, AppliedCheck: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageUpload}},
-		"昇格の plan は、権限の段の前に先行する apply の版の評価の段を要る":     {ciState{Mode: ciModePlan, Permissions: true, Promotion: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageLivePermissions, stagePermissions, stageUpload}},
+		"plan の入口は apply の段を要らない":                                        {ciState{Mode: ciModePlan}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageUpload}},
+		"apply の入口は apply の段を要る":                                         {ciState{Mode: ciModeApply}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageApply, stageUpload}},
+		"権限の段が要る入口は、Policy の後に権限の段を要る":                                   {ciState{Mode: ciModePlan, Permissions: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageUpload}},
+		"立ち上げを閉じる順序の段だけが要る入口は、Policy の後にその段を要る":                          {ciState{Mode: ciModePlan, Close: true, CloseTargets: new(0)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageUpload}},
+		"その env を手放す removed block が在るメンバーの plan は、順序の段の後に既定の VPC の段を要る": {ciState{Mode: ciModePlan, Close: true, CloseTargets: new(1)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageCloseVPC, stageUpload}},
+		"手放す removed block の数が負の plan の入口は、既定の VPC の段を要る":                {ciState{Mode: ciModePlan, Close: true, CloseTargets: new(-1)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageCloseVPC, stageUpload}},
+		"手放す removed block の数を残していない plan の入口は、既定の VPC の段を要る":            {ciState{Mode: ciModePlan, Close: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageCloseVPC, stageUpload}},
+		"apply の入口は、手放す removed block の数があっても既定の VPC の段を要らない":            {ciState{Mode: ciModeApply, Close: true, CloseTargets: new(1)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageApply, stageUpload}},
+		"立ち上げを閉じる順序の段が要る入口は、権限の段の後にその段を要る":                               {ciState{Mode: ciModePlan, Permissions: true, Close: true, CloseTargets: new(0)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageClose, stageUpload}},
+		"apply の後の権限の段が要る apply の入口は、apply の後にその段を要る":                    {ciState{Mode: ciModeApply, AppliedCheck: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageApply, stageAppliedPermissions, stageUpload}},
+		"plan の入口は、apply の後の権限の段を要らない":                                   {ciState{Mode: ciModePlan, AppliedCheck: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageUpload}},
+		"昇格の plan は、権限の段の前に先行する apply の版の評価の段を要る":                        {ciState{Mode: ciModePlan, Permissions: true, Promotion: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageLivePermissions, stagePermissions, stageUpload}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2743,88 +2832,6 @@ func Test_isVerdict(t *testing.T) {
 func summaryLine(add, chg int) string {
 	return `{"@level":"info","type":"change_summary","changes":{"add":` + strconv.Itoa(add) + `,"change":` + strconv.Itoa(chg) +
 		`,"import":0,"remove":0,"operation":"plan"}}` + "\n"
-}
-
-func Test_managementContexts(t *testing.T) {
-	t.Parallel()
-
-	sandbox := branchdecl.Branches{
-		Deploy:     []branchdecl.DeployBranch{{Branch: "admin", Env: "admin", From: []string{"release/"}}},
-		Lines:      branchdecl.Lines{Release: "release/", Hotfix: "hotfix/"},
-		Validation: &branchdecl.Validation{Env: "sandbox"},
-	}
-	sandboxTargets := []bootstrapclose.Target{{From: "module.state_backend_sandbox", Env: "sandbox", Usecase: "state-backend"}}
-	ruleset := func(name string, contexts ...string) string {
-		checks := make([]string, 0, len(contexts))
-		for _, c := range contexts {
-			checks = append(checks, `{"context": "`+c+`"}`)
-		}
-		return `{"name": "` + name + `", "rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [` + strings.Join(checks, ",") + `]}}]}`
-	}
-	write := func(t *testing.T, files map[string]string) string {
-		t.Helper()
-		root := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(root, requiredchecks.Dir), 0o700))
-		for name, body := range files {
-			require.NoError(t, os.WriteFile(filepath.Join(root, requiredchecks.Dir, name), []byte(body), 0o600))
-		}
-		return root
-	}
-
-	t.Run("管理アカウントのデプロイブランチの ruleset の context だけを返す", func(t *testing.T) {
-		t.Parallel()
-		root := write(t, map[string]string{
-			"deploy-admin.json":    ruleset("deploy-admin", "deploy-source-check", "sandbox-apply"),
-			"deploy-security.json": ruleset("deploy-security", "other"),
-		})
-		got, err := managementContexts(root, closeDecl, sandboxTargets, sandbox)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"deploy-source-check", "sandbox-apply"}, got)
-	})
-
-	t.Run("検証の器の env を手放す Target が無ければ読まない", func(t *testing.T) {
-		t.Parallel()
-		got, err := managementContexts(filepath.Join(t.TempDir(), "absent"), closeDecl, []bootstrapclose.Target{{Env: "log-archive"}}, sandbox)
-		require.NoError(t, err)
-		assert.Empty(t, got)
-	})
-
-	t.Run("validation の宣言が無ければ読まない", func(t *testing.T) {
-		t.Parallel()
-		b := sandbox
-		b.Validation = nil
-		got, err := managementContexts(filepath.Join(t.TempDir(), "absent"), closeDecl, sandboxTargets, b)
-		require.NoError(t, err)
-		assert.Empty(t, got)
-	})
-
-	t.Run("管理アカウントの env のデプロイブランチが無ければ失敗する", func(t *testing.T) {
-		t.Parallel()
-		b := sandbox
-		b.Deploy = nil
-		_, err := managementContexts(write(t, nil), closeDecl, sandboxTargets, b)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "admin のデプロイブランチがありません")
-	})
-
-	t.Run("ruleset の置き場に宣言が1つも無ければ失敗する", func(t *testing.T) {
-		t.Parallel()
-		_, err := managementContexts(write(t, nil), closeDecl, sandboxTargets, sandbox)
-		require.ErrorIs(t, err, requiredchecks.ErrNone)
-	})
-
-	t.Run("管理アカウントのデプロイブランチの ruleset が無ければ空を返す（後段が数えられないとして落とす）", func(t *testing.T) {
-		t.Parallel()
-		got, err := managementContexts(write(t, map[string]string{"deploy-security.json": ruleset("deploy-security", "sandbox-apply")}), closeDecl, sandboxTargets, sandbox)
-		require.NoError(t, err)
-		assert.Empty(t, got)
-	})
-
-	t.Run("ruleset の宣言を読めなければ失敗する", func(t *testing.T) {
-		t.Parallel()
-		_, err := managementContexts(write(t, map[string]string{"deploy-admin.json": "{"}), closeDecl, sandboxTargets, sandbox)
-		require.ErrorIs(t, err, requiredchecks.ErrRead)
-	})
 }
 
 func Test_readCloseDecl(t *testing.T) {

@@ -92,21 +92,18 @@ usecase_aliases(env) := names if {
 
 usecase_aliases("security") := ["sec-cloudtrail-logs", "sec-guardduty-dlq"]
 
-usecase_aliases(env) := ["ecr"] if env in {"dev", "stg", "prd", "sandbox"}
+usecase_aliases(env) := ["ecr"] if env in {"dev", "stg", "prd"}
 
-usecase_aliases(env) := [] if not env in {"log-archive", "security", "dev", "stg", "prd", "sandbox"}
+usecase_aliases(env) := [] if not env in {"log-archive", "security", "dev", "stg", "prd"}
 
-expected_alias_arns(w) := regional | east if {
+expected_alias_arns(w) := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s", [partition, region, account, np, n]) | some n in array.concat(["ops-notification"], usecase_aliases(env))} if {
 	[project, env] := name_parts(w)
 	[partition, region, account] := place(w)
 	np := sprintf("%s-%s", [project, env])
-	regional := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s", [partition, region, account, np, n]) | some n in array.concat(["ops-notification"], usecase_aliases(env))}
-	east := {sprintf("arn:aws:kms:us-east-1:%s:alias/%s-ops-notification-us-east-1", [account, np]) | partition == "aws"}
 }
 
-expected_key_arns(w) := {sprintf("arn:%s:kms:%s:%s:key/*", [partition, r, account]) | some r in regions} if {
+expected_key_arns(w) := {sprintf("arn:%s:kms:%s:%s:key/*", [partition, region, account])} if {
 	[partition, region, account] := place(w)
-	regions := {region} | {"us-east-1" | partition == "aws"}
 }
 
 actions(s) := {lower(a) | some a in lib.as_array(object.get(s, "Action", []))}
@@ -182,7 +179,7 @@ placed_alias(s, r, w) if {
 	alias_shape(s, w)
 }
 
-# 鍵側の権限は workload policy の鍵側の文で検査する（deployment-identity/ADR-0201 決定17・27）。
+# 鍵側の権限は workload policy の鍵側の文で検査する（deployment-identity/ADR-0201 決定17・24）。
 placed_alias(s, r, w) if {
 	kind(r.document) == "workload_3"
 	name_parts(w)[1] == "log-archive"
@@ -191,7 +188,7 @@ placed_alias(s, r, w) if {
 	not s.Condition
 }
 
-ops_ledger_alias_arns(w) := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s-%s", [partition, region, account, project, env, n]) | some n in ["ops-ledger", "ops-ledger-access-log"]} if {
+ops_ledger_alias_arns(w) := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s-%s", [partition, region, account, project, env, n]) | some n in ["ops-ledger", "ops-local", "ops-ledger-access-log"]} if {
 	[project, env] := name_parts(w)
 	[partition, region, account] := place(w)
 }

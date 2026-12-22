@@ -294,7 +294,7 @@ jobs:
           head=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote "https://github.com/$REPO.git" "refs/heads/$REF" \
             | awk -v ref="refs/heads/$REF" '$2 == ref { n++; sha = $1 } END { if (n != 1) exit 1; print sha }') \
             || { echo "❌ git ls-remote で $REF の先頭を1つに決められません"; exit 1; }
-          test "$SHA" = "$head" || { echo "❌ $SHA は $REF の先頭（$head）ではないので lock を残しません"; exit 1; }
+          test "$SHA" = "$head" || { echo "❌ $SHA は $REF の先頭（${head}）ではないので lock を残しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment security-apply-identity の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout
@@ -394,6 +394,8 @@ jobs:
             guardduty.us-east-1.amazonaws.com
             macie2.ap-northeast-1.amazonaws.com
             macie2.us-east-1.amazonaws.com
+            securityhub.ap-northeast-1.amazonaws.com
+            securityhub.us-east-1.amazonaws.com
             budgets.amazonaws.com
             ce.us-east-1.amazonaws.com
             access-analyzer.ap-northeast-1.amazonaws.com
@@ -559,6 +561,8 @@ jobs:
             guardduty.us-east-1.amazonaws.com
             macie2.ap-northeast-1.amazonaws.com
             macie2.us-east-1.amazonaws.com
+            securityhub.ap-northeast-1.amazonaws.com
+            securityhub.us-east-1.amazonaws.com
             budgets.amazonaws.com
             ce.us-east-1.amazonaws.com
             access-analyzer.ap-northeast-1.amazonaws.com
@@ -649,7 +653,7 @@ jobs:
           head=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote "https://github.com/$REPO.git" "refs/heads/$REF" \
             | awk -v ref="refs/heads/$REF" '$2 == ref { n++; sha = $1 } END { if (n != 1) exit 1; print sha }') \
             || { echo "❌ git ls-remote で $REF の先頭を1つに決められません"; exit 1; }
-          test "$SHA" = "$head" || { echo "❌ $SHA は $REF の先頭（$head）ではないので lock を残しません"; exit 1; }
+          test "$SHA" = "$head" || { echo "❌ $SHA は $REF の先頭（${head}）ではないので lock を残しません"; exit 1; }
           test -n "$ACCOUNT_ID" || { echo "❌ environment security-apply の secret AWS_ACCOUNT_ID がありません"; exit 1; }
 
       - name: Checkout

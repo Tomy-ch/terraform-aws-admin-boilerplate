@@ -7,7 +7,7 @@
 
 ## Context
 
-AWS Config の記録（recorder と配信）は、sandbox のほかのアカウントの、使うリージョン（repository-wide/ADR-0209 決定8）に `account-baseline` が置く（account-baseline/ADR-0102 (config-recorder-except-sandbox)）。記録した構成と準拠の状態は、アカウントとリージョンごとに在り、1か所で引く手段は、このリポジトリに無い。
+AWS Config の記録（recorder と配信）は、workload root を持つすべてのアカウントの、使うリージョン（repository-wide/ADR-0209 決定8）に `account-baseline` が置く（account-baseline/ADR-0102 (config-recorder-in-every-account)）。記録した構成と準拠の状態は、アカウントとリージョンごとに在り、1か所で引く手段は、このリポジトリに無い。
 
 AWS Security Reference Architecture（SRA）の Security Tooling のアカウントの節は "The AWS Config delegated administrator account SHOULD also aggregate resource configuration and compliance data from all member accounts" と書き、SRA の checklist は "AWS Config MUST have an organization aggregator set up. The aggregator includes all Regions." と書く。Config の委任管理者は security のアカウントに指定している（`config.amazonaws.com`）。
 
@@ -80,10 +80,10 @@ SRA の checklist の MUST と、本文の SHOULD から外れる。Security Hub
 - 保証しないこと
   - **委任管理者から、いまの登録（`config.amazonaws.com` の1つ）のまま、aggregator を作れること。** 公式の文書が食い違う（Context）。最初の apply まで分からない
   - **Config が、この role を引き受けられること。** `aws:SourceAccount` の条件に当たる値を Config が載せることは、確かめていない。当たらなければ、aggregator は作れても、何も集まらない
-  - 集まるアカウントとリージョンの範囲。recorder の無いアカウント（sandbox）の状態。sandbox の検証の一時の recorder のデータが、いつ現れて、いつ消えるか
+  - 集まるアカウントとリージョンの範囲
   - 集めたデータが残ること。role が7日を超えて無効なら、Config は組織のデータを消す
-  - SCP が、security のアカウントで role と aggregator を守ること。`deny-detection-stop` の付け先は、いまは PolicyStaging だけである（security-tooling/ADR-0201 (detection-stop-denied-by-scp) の「保証しないこと」）。広げるまで、security のアカウントのほかの主体が、role の信頼・inline policy・boundary と、aggregator を変えうる
-  - SCP `deny-detection-stop` の `DenyTrailRoleChange` が、Config が引き受ける role への操作を実際に拒むこと。PolicyStaging では、sandbox の break-glass の role から、拒まれなくても何も変えない要求で試す（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定11）。staging-probe は、Config の role 名と存在しない inline policy 名を指定して `iam:DeleteRolePolicy` を呼ぶ。応答が SCP による明示的な拒否を示した場合に限り、その要求の拒否を確認できる。資源が存在しないという応答だけでは判定できない。Policy Test と Unit Test は、`DenyTrailRoleChange` の `Resource` に Config の role 名が含まれることを文字列の一致で確かめる。
+  - SCP が、security のアカウントで role と aggregator を守ること。`deny-detection-stop` は付け先を持たない（security-tooling/ADR-0201 (detection-stop-denied-by-scp) 決定7）。付けるまで、security のアカウントのほかの主体が、role の信頼・inline policy・boundary と、aggregator を変えうる
+  - SCP `deny-detection-stop` の `DenyTrailRoleChange` が、Config が引き受ける role への操作を実際に拒むこと。実環境では試さない（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定11）。Policy Test と Unit Test は、`DenyTrailRoleChange` の `Resource` に Config の role 名が含まれることを文字列の一致で確かめる。
   - AWS が aggregator に要る Action を増やしたときに、role がそれを持つこと。role の権限は列挙した4つに固定で、AWS の managed policy の改訂を追わない。足りなくなれば、aggregator の source の状態が失敗になるか、集まる範囲が欠ける。知る手段は、人の確かめだけである
   - security の CI の apply の role が、provider の region のほかの aggregator を作らないこと。その role は、provider の region のどの aggregator も作成・更新できる（deployment-identity/ADR-0201 (enumerated-permissions) 決定13）。宣言の外の aggregator は、Policy Test が plan で落とす
 
@@ -101,9 +101,7 @@ SRA の checklist の MUST と、本文の SHOULD から外れる。Security Hub
   | 6 | — | — | — |
 
 - 実環境（人）: aggregator を置いた後に、security の read-only の主体で、aggregator がちょうど1つ在ること、source の状態が成功であること、集まったアカウントとリージョンの範囲を読む。読む入口は、aggregator と同じ時に入る別の変更が足す。それまでは、`aws configservice describe-configuration-aggregator-sources-status` を人が打つ。結果を Pull Request に書く
-- 実環境テスト（Integration Test）は置いていない。組織の aggregator は、組織と委任管理者の登録に依り、検証のアカウントに複製を作れない。repository-wide/ADR-0401 (testing-policy) 決定17 の様式で記録する。
-  - 置くのに要るもの（費用）: 検証の組織か、検証のアカウントへの委任の登録。検証の role に aggregator の作成と削除の権限
-  - 検出できなくなる故障モードと、残る観測。**残る観測は、実環境テストの代わりにならない**
+- Integration Test と E2E Test は実環境で走らせない（repository-wide/ADR-0401 (testing-policy) 決定5）。plan・昇格の apply・drift のほかに残る観測と、それが見ない故障モードを、同 決定12 の様式で記録する。**残る観測は、Integration Test の代わりにならない**
 
     | 故障モード | 残る観測 |
     | --- | --- |

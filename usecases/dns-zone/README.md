@@ -1,6 +1,6 @@
 # dns-zone
 
-各環境のアカウント（dev・stg・prd・sandbox）に、その環境の公開の Route 53 Hosted Zone を1つ持つユースケース。prd の zone は登録したドメインの apex で、dev と stg の zone へ委任する。record は、それが指す先を持つユースケースが書く。常駐層である（[dns-zone/ADR-0001](docs/adr/0001-one-zone-per-environment-account.md)、[scope.md 第7節・第10.2節](../../docs/v1.0-plan/scope.md)）。
+各環境のアカウント（dev・stg・prd）に、その環境の公開の Route 53 Hosted Zone を1つ持つユースケース。prd の zone は登録したドメインの apex で、dev と stg の zone へ委任する。record は、それが指す先を持つユースケースが書く。アプリケーションの有無に関わらずアカウントに置く層である（[dns-zone/ADR-0001](docs/adr/0001-one-zone-per-environment-account.md)）。
 
 ## 解決する問題
 
@@ -18,18 +18,18 @@
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
 | `project` | `string`（英小文字と数字、42文字以内） | 名前の先頭の token |
-| `env` | `dev` / `stg` / `prd` / `sandbox` | zone を置くアカウントの env の token。prd の zone は `apex_domain`、ほかは `<env>.<apex_domain>` |
+| `env` | `dev` / `stg` / `prd` | zone を置くアカウントの env の token。prd の zone は `apex_domain`、ほかは `<env>.<apex_domain>` |
 | `apex_domain` | `string`（小文字の FQDN、末尾のドットを持たない、240文字以内） | 登録したドメインの apex。登録は人の手順（[`docs/setup/dns-zone.md`](../../docs/setup/dns-zone.md)） |
 | `delegations` | `map(object({ name_servers = list(string), ds_record = optional(string) }))` | prd の zone から dev・stg の zone へ委任する値。key は `dev` か `stg`。`name_servers` は子の zone の出力 `name_servers`（Route 53 の name server を重ねずに4つ）、`ds_record` は子の zone の出力 `ds_record`（`<key tag> 13 2 <digest>`）。prd のほかは空の map を渡す（渡すと plan で落ちる） |
 | `query_log_retention_days` | `number` | 公開 DNS のクエリログを残す日数。365 以上の、CloudWatch Logs が受ける値 |
-| `query_log_deletion_protection` | `bool` | クエリログの Log Group の削除を拒むか。sandbox のように destroy する環境では `false` |
+| `query_log_deletion_protection` | `bool` | クエリログの Log Group の削除を拒むか |
 | `notify_topic_arn` | `string`（us-east-1 の SNS の Topic の ARN） | DNSSEC の alarm の通知先。同じアカウントの us-east-1 の Topic（#421） |
 
 どの入力も既定値を持たない。
 
 | 出力 | 使う側 |
 | --- | --- |
-| `zone_id` | record を書くユースケース（`dns = { zone_id, name }`。[scope.md 第3.1節](../../docs/v1.0-plan/scope.md)） |
+| `zone_id` | record を書くユースケース（[dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md) 決定2） |
 | `zone_arn` | record を書く role の権限の Resource（`deployment-identity`） |
 | `zone_name` | record を書くユースケースと、record を書く権限の名前の絞り込み。末尾のドットを持たない |
 | `name_servers` | dev・stg では prd の `delegations`、prd ではドメインの registrar（人が写す） |
@@ -53,7 +53,7 @@
 | --- | --- |
 | zone の control plane の accelerated recovery | prd の zone の変更の可用性を要件にしたとき。型付きの bool として足す（[dns-zone/ADR-0201](docs/adr/0201-zone-replacement-and-deletion-stopped.md)） |
 | record set protection（apex の NS・SOA の変更の保護） | AWS Provider が resource を持ったとき |
-| Resource ごとの resource policy（`resource_arn`）でのクエリログの許可 | Route 53 がその形を受けることを sandbox で確かめたとき（[dns-zone/ADR-0301](docs/adr/0301-query-logging-in-us-east-1.md)） |
+| Resource ごとの resource policy（`resource_arn`）でのクエリログの許可 | Route 53 がその形を受けることを、AWS の文書か実環境で確かめたとき（[dns-zone/ADR-0301](docs/adr/0301-query-logging-in-us-east-1.md)） |
 
 ## supported / unsupported
 
@@ -63,7 +63,6 @@
 | unsupported | NS と DS のほかの record をこのユースケースが書くこと。record は指す先を持つユースケースが書く（[dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md)） |
 | unsupported | zone の record をすべて排他に持つこと（`aws_route53_records_exclusive`）。他のユースケースの record を消す |
 | unsupported | private zone と VPC の関連付け、Route 53 Resolver |
-| unsupported | sandbox の zone の委任。sandbox の zone は公開の DNS から引けない |
 | unsupported | 孫の委任（dev・stg の zone のさらに下の zone）と、prd のほかの zone からの委任 |
 | unsupported | 別のアカウントの state・provider・role を使った委任の書き込み（[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定18）。値は人が env の値へ写す（[dns-zone/ADR-0101](docs/adr/0101-delegation-values-passed-by-input.md)） |
 | unsupported | reusable delegation set、ドメインの登録（Route 53 Domains）、health check と failover の record |
@@ -76,7 +75,7 @@
 | 資源 | 持ち主 |
 | --- | --- |
 | zone、委任の NS と DS、クエリログの設定と Log Group と鍵、DNSSEC の鍵と KSK と署名、DNSSEC の alarm | このユースケース |
-| us-east-1 のアカウント単位の CloudWatch Logs の resource policy の枠（リージョンに10個まで）のうち1つ | このユースケース。同じ region に policy を足すユースケースは、この1つを数に入れる。sandbox で複製を並行して作ると、複製ごとに1つ使う |
+| us-east-1 のアカウント単位の CloudWatch Logs の resource policy の枠（リージョンに10個まで）のうち1つ | このユースケース。同じ region に policy を足すユースケースは、この1つを数に入れる |
 | NS と DS のほかの record | その record が指す先を持つユースケース |
 | record を書く role の権限（`route53:ChangeResourceRecordSets` の名前の絞り込み） | `deployment-identity`（#814） |
 | ドメインの登録、registrar の NS と DS、KSK の rotation | 人（[`docs/setup/dns-zone.md`](../../docs/setup/dns-zone.md)） |
@@ -85,7 +84,7 @@
 ## 依存するユースケースと判断 Issue
 
 - 依存するユースケース: `ops-notification`（us-east-1 の Topic。#421）。それまで env へ配線できない
-- 判断: #94（共有基盤の持ち主、Route 53 の論点）、#98（常駐層の完了条件）、#86（sandbox の常駐）
+- 判断: #94（共有基盤の持ち主、Route 53 の論点）、#98（常駐層の完了条件）
 
 ## record を書くユースケースへの契約
 
@@ -100,7 +99,7 @@
 | Unit | `internal/*/tests/`、`tests/composition.tftest.hcl` | zone の名前の導出、`force_destroy` と accelerated recovery の固定、委任の NS と DS の名前・型・TTL、DNSSEC の鍵の種別と region と Key Policy、クエリログの Log Group の名前と resource policy と、保持日数と削除の保護が Log Group に届くこと、alarm の metric と region と通知先、prd のほかの環境が委任を持てないこと（`tests/composition.tftest.hcl`） |
 | Contract | `tests/contract.tftest.hcl`、`tests/validation.tftest.hcl` | 出力の配線、入力の許容値 |
 | Policy | `conftest/plan/dns_zone.rego` と `conftest/plan/stateful_protection.rego`（入力は `reference/tests/policy-input.tftest.hcl` の plan） | 下の表 |
-| Integration / E2E | sandbox の workload root（`env/sandbox/`）の apply の経路で行う | 下の「保証しないもの」の各項 |
+| Integration / E2E | 持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)） | 下の「保証しないもの」の各項 |
 
 | Policy | 何を見るか |
 | --- | --- |
@@ -113,18 +112,9 @@
 | `PLAN-DNS-05` | このユースケースの record が NS か DS で、名前が zone の apex でなく、zone の名前の下の DNS のラベル（各63字以下）だけでできていて、全体が253字以下で、`*` と `\052` を含まないこと |
 | `PLAN-DNS-06` | ユースケースの下に宣言の外の型が無いこと |
 
-**完了条件の区分:** [scope.md 第11.1節](../../docs/v1.0-plan/scope.md)の「複製を作れる」。sandbox で、常駐する zone と名前・鍵・Log Group・resource policy を共有しない複製（別の `project` と委任しない `apex_domain`）を作り、apply → 検証 → destroy する。複製は委任されないので、公開の DNS からの到達ではなく API の状態で検証する。
-
-sandbox の destroy の後の期待残存（識別子・状態・期限）:
-
-- クエリログの鍵（us-east-1、alias `<project>-sandbox-dns-query-logs`、状態は削除待ち、期限は 30 日）
-- DNSSEC の鍵（us-east-1、alias `<project>-sandbox-dns-dnssec`、状態は削除待ち、期限は 30 日）
-
-alias は destroy で消えるので、destroy の前に key ID を控えて照合する。残存検出は us-east-1 も走査する（#76）。
-
 ## 保証しないもの
 
-- 実際の AWS での作成と破棄。この変更の時点で、このユースケースを呼ぶ env の root が無い（dev・stg・prd・sandbox の workload root は在るが呼ばない。dev・stg・prd の配線は #814）
+- 実際の AWS での作成と破棄。この変更の時点で、このユースケースを呼ぶ env の root が無い（dev・stg・prd の workload root は在るが呼ばない。配線は #814）
 - Route 53 が、鍵で暗号化した Log Group と、Resource を1つの Log Group に絞った resource policy と `aws:SourceAccount` の条件を受けて、クエリログを書けること
 - DNSSEC の Key Policy の2つの文に `aws:SourceAccount` を置いても、KSK の作成と署名が通ること。KSK を作る role に鍵の権限が要らないこと（AWS の文書は要求を書いていない）
 - CloudWatch の alarm が us-east-1 の Topic へ通知できること（#421）
@@ -165,8 +155,7 @@ alias は destroy で消えるので、destroy の前に key ID を控えて照�
 ## 公式推奨からの逸脱（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定11）
 
 - **KMS.4（鍵の自動 rotation）が DNSSEC の鍵に Finding を出す場合。** 非対称の鍵は自動 rotation を持てない。外れる推奨は KMS.4、理由は鍵の種別が Route 53 の要件（`ECC_NIST_P256`）で決まること、影響は鍵の rotation を人の手順（KSK の rotation）が持つこと、代替案は無い、見直し条件は KMS が非対称の鍵の自動 rotation を持ったとき。Security Hub の文書は非対称の鍵の扱いを書いておらず、Finding が出るかは確かめていない
-- **KMS.3（削除予定の鍵）が sandbox の複製の destroy の後に Finding を出す。** 期待残存の鍵である（上の「検証方法」）
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。resource の `region` 引数（AWS Provider v6）を literal で使う（[dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md)）。`terraform test` は v6.73.0 で走らせた。reference の lock の版は `providers/` の正本が持つ
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。resource の `region` 引数（AWS Provider v6）を literal で使う（[dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md)）。テストに使う版と reference の lock は `providers/` の正本が持つ

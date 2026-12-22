@@ -13,12 +13,12 @@
 .PHONY: promotion-lock-merge-check ## admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=）
 .PHONY: promotion-order-gate ## [CI] prd への昇格を、先行（develop か staging）の apply の成功で受け付ける判定
 .PHONY: promotion-order-check ## prd への merge の前に、先行の apply の成功を今の応答で照らす（PR=・HEAD=）
+.PHONY: promotion-egress-gate ## [CI] 昇格を、宛先の env の root が要る egress の宛先を head の job の許可が通すときだけ受け付ける判定
+.PHONY: promotion-compat-check ## [CI] 線の Pull Request の merge の木を、各デプロイブランチの先頭の昇格の受付が読めるかを確かめる（ADR-0603 決定50）
 .PHONY: ci-changes ## [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17）
 .PHONY: ci-gate ## [CI] Pull Request の gate の判定（ADR-0603 決定17・18）
 .PHONY: ci-line-gate ## [CI] 線への push の検証の判定（ADR-0603 決定37・38）
 .PHONY: ci-needs-judge ## [CI] needs のすべての job が success であることの判定
-.PHONY: ci-sandbox-reuse ## [CI] sandbox への apply の前に、同じ head の commit の信頼できる成功を照合する（ADR-0601 決定4）
-.PHONY: ci-sandbox-judge ## [CI] sandbox への apply の判定（照合の指示と apply の job の結果。ADR-0601 決定4）
 .PHONY: create-deploy-branch ## DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回）
 .PHONY: delete-undeclared-ruleset ## 宣言に無い名前の ruleset（RULESET=）を、名前に当たるものがちょうど1件のときだけ消す（管理者の資格情報）
 .PHONY: deploy-branch-exists ## DEPLOY_ENV のデプロイブランチが在ることを確かめる（読み取りのみ。bootstrap の段4 の apply の前）
@@ -66,6 +66,14 @@ promotion-order-gate:
 promotion-order-check:
 	@GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST_GITHUB,promotion-order,check --pr "$${PR:-}" --head "$${HEAD:-}",GH_TOKEN)
 
+# 入力と出力、終了コードの意味は scripts/promotion-egress/main.go の説明が持つ。
+promotion-egress-gate:
+	@$(call RUN_SCRIPT_HOST_GITHUB,promotion-egress,gate,GH_TOKEN)
+
+# 入力と出力、終了コードの意味は scripts/promotion-compat/main.go の説明が持つ。
+promotion-compat-check:
+	@$(call RUN_SCRIPT_HOST,promotion-compat,check)
+
 # 判定は scripts/ci-gate が持つ。git の履歴を読むので、ツールランナーを経由しない。
 ci-changes:
 	@$(call RUN_SCRIPT_HOST,ci-gate,changes --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --output "$${GITHUB_OUTPUT:-}")
@@ -79,14 +87,6 @@ ci-line-gate:
 # NEEDS は ci-gate が環境変数から読む。
 ci-needs-judge:
 	@$(call RUN_SCRIPT_HOST,ci-gate,needs --summary "$${GITHUB_STEP_SUMMARY:-}")
-
-# GH_TOKEN・GITHUB_REPOSITORY・GITHUB_REPOSITORY_ID・HEAD_SHA・GITHUB_OUTPUT は sandbox-reuse が環境変数から読む。
-ci-sandbox-reuse:
-	@$(call RUN_SCRIPT_HOST_GITHUB,sandbox-reuse,,GH_TOKEN)
-
-# NEEDS は ci-gate が環境変数から読む。
-ci-sandbox-judge:
-	@$(call RUN_SCRIPT_HOST,ci-gate,sandbox --head "$${HEAD_SHA:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
 
 # DEPLOY_ENV は人が渡す値。
 create-deploy-branch:

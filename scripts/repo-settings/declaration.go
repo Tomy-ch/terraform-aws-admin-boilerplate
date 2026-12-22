@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -20,7 +24,7 @@ type environment struct {
 	DeployFrom string `json:"deploy_from"`
 	// CanAdminsBypass は省略を許さないためにポインタで受ける。
 	CanAdminsBypass *bool `json:"can_admins_bypass"`
-	// Reviewers は承認者（ADR-0603 決定46）。省略と空の一覧を分けるためにポインタで受ける。値は記号
+	// Reviewers は承認者（ADR-0603 決定49）。省略と空の一覧を分けるためにポインタで受ける。値は記号
 	// [reviewerRepositoryOwner] だけで、適用と突合がリポジトリの所有者の ID に解く。
 	Reviewers *[]string `json:"reviewers"`
 }
@@ -36,17 +40,9 @@ const (
 	deployFromProtectedPR  = "protected-and-pull-requests"
 	deployFromDeployBranch = "deploy-branch"
 	deployFromAny          = "any"
-	// deployFromPullRequests は、Pull Request の ref だけを許す種類。検証の器の env（branches.json の validation）の
-	// apply の role の environment だけが使う（ADR-0602 決定14 の例外）。
-	deployFromPullRequests = "pull-requests"
-	// deployFromDeployEnvBranches は、env を持つデプロイブランチ（sandbox への apply を起動する Pull Request の base）
-	// だけを許す種類。検証の器の env の lock の解除の role の environment だけが使う（ADR-0602 決定14）。検証の器の
-	// env はデプロイブランチを持たず、デプロイブランチは Pull Request の merge でだけ進む。
-	deployFromDeployEnvBranches = "deploy-env-branches"
 )
 
-// pullRequestRef は、plan の environment と検証の器の apply の environment が Pull Request の job を通すために許す
-// ref。宣言の値ではなく GitHub が Pull Request の run に与える ref の形である。
+// pullRequestRef は、plan の environment が Pull Request の job を通すために許す ref。宣言の値ではなく GitHub が Pull Request の run に与える ref の形である。
 const pullRequestRef = "refs/pull/*/merge"
 
 var (
@@ -77,8 +73,21 @@ func requiresReviewers(name string) bool {
 	if _, ok := approvePair(name); ok {
 		return true
 	}
-	_, role, ok := cientry.SplitEnvironment(name)
-	return ok && role == opsApplyRole()
+	env, role, ok := cientry.SplitEnvironment(name)
+	return ok && role == opsApplyRole() && !cientry.OpsMergeApproved(env)
+}
+
+// mergeApprovedEnv は、name が、デプロイブランチの merge を承認とする env（[cientry.OpsMergeApproved]）の ops-migrate の
+// apply か承認の environment なら、その env を返します（ADR-0603 決定49）。
+func mergeApprovedEnv(name string) (string, bool) {
+	if pair, ok := approvePair(name); ok {
+		name = pair
+	}
+	env, role, ok := cientry.SplitEnvironment(name)
+	if !ok || role != opsApplyRole() || !cientry.OpsMergeApproved(env) {
+		return "", false
+	}
+	return env, true
 }
 
 func envBase(name string) (string, bool) {
@@ -89,6 +98,15 @@ func envBase(name string) (string, bool) {
 }
 
 func validateReviewers(e environment) error {
+	if env, ok := mergeApprovedEnv(e.Name); ok {
+		if _, approve := approvePair(e.Name); approve {
+			return xerrors.Wrapf(errDeclaration, "environment %q は宣言できません（env %s はデプロイブランチの merge を承認とし、承認の environment を持ちません）", e.Name, env)
+		}
+		if e.Reviewers != nil {
+			return xerrors.Wrapf(errDeclaration, "environment %q は reviewers を持てません（env %s はデプロイブランチの merge を承認とします）", e.Name, env)
+		}
+		return nil
+	}
 	if !requiresReviewers(e.Name) {
 		if e.Reviewers != nil {
 			return xerrors.Wrapf(errDeclaration, "environment %q は reviewers を持てません（持てるのは ops-migrate の apply と承認の environment だけです）", e.Name)
@@ -111,7 +129,7 @@ func checkApprovePairs(envs []environment) error {
 		if pair, ok := approvePair(e.Name); ok && !names[pair] {
 			missing = append(missing, pair)
 		}
-		if base, role, ok := cientry.SplitEnvironment(e.Name); ok && role == opsApplyRole() && !names[base+"-"+opsApproveRole] {
+		if base, role, ok := cientry.SplitEnvironment(e.Name); ok && role == opsApplyRole() && !cientry.OpsMergeApproved(base) && !names[base+"-"+opsApproveRole] {
 			missing = append(missing, base+"-"+opsApproveRole)
 		}
 	}
@@ -140,21 +158,43 @@ func readVulnerabilityReporting(path string) (bool, error) {
 	return *v.Enabled, nil
 }
 
-// readEnvironments は environment の宣言を読み、検証します。validation は検証の器の env（無ければ空）。
-func readEnvironments(path, validation string) ([]environment, error) {
+// readEnvironments は environment の宣言を読み、検証します。
+func readEnvironments(path string) ([]environment, error) {
 	var envs []environment
 	if err := branchdecl.DecodeStrict(path, &envs, environmentKeys); err != nil {
 		return nil, err
 	}
-	if err := validateEnvironments(envs, validation); err != nil {
+	if err := rejectNullReviewers(path); err != nil {
+		return nil, err
+	}
+	if err := validateEnvironments(envs); err != nil {
 		return nil, xerrors.Wrapf(err, "%s", path)
 	}
 	return envs, nil
 }
 
-// validateEnvironments は、名前の接尾辞と deploy_from の対応（ADR-0602 決定14）を宣言の側で固定します。validation は
-// 検証の器の env（[requiredDeployFrom]）。
-func validateEnvironments(envs []environment, validation string) error {
+// rejectNullReviewers は、path の宣言のどれかの environment が reviewers に null を書いていれば errDeclaration を返します。
+// encoding/json は null を省略と同じ nil にするので、承認者を持てない environment（省略だけが正しい形）に書いた null が
+// 省略として通る。
+func rejectNullReviewers(path string) error {
+	src, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return xerrors.Wrapf(err, "%s の読み取り", path)
+	}
+	var raw []map[string]json.RawMessage
+	if err := json.Unmarshal(src, &raw); err != nil {
+		return xerrors.Wrapf(errDeclaration, "%s: %v", path, err)
+	}
+	for i, e := range raw {
+		if v, ok := e["reviewers"]; ok && string(bytes.TrimSpace(v)) == "null" {
+			return xerrors.Wrapf(errDeclaration, "%s: %d 件目の environment の reviewers が null です。承認者を持たないなら reviewers を書かないでください", path, i+1)
+		}
+	}
+	return nil
+}
+
+// validateEnvironments は、名前の接尾辞と deploy_from の対応（ADR-0602 決定14）を宣言の側で固定します。
+func validateEnvironments(envs []environment) error {
 	if len(envs) == 0 {
 		return errEmptyDeclaration
 	}
@@ -169,7 +209,7 @@ func validateEnvironments(envs []environment, validation string) error {
 		seen[e.Name] = true
 		switch e.DeployFrom {
 		case deployFromProtected, deployFromProtectedPR, deployFromAny:
-		case deployFromDeployBranch, deployFromPullRequests, deployFromDeployEnvBranches:
+		case deployFromDeployBranch:
 			if _, ok := envBase(e.Name); !ok {
 				return xerrors.Wrapf(errDeclaration, "environment %q は deployment-identity の env の名前ではないので deploy_from %q を使えません", e.Name, e.DeployFrom)
 			}
@@ -179,7 +219,7 @@ func validateEnvironments(envs []environment, validation string) error {
 		if e.CanAdminsBypass == nil || *e.CanAdminsBypass {
 			return xerrors.Wrapf(errDeclaration, "environment %q の can_admins_bypass は false でなければなりません", e.Name)
 		}
-		if want, ok := requiredDeployFrom(e.Name, validation); ok && e.DeployFrom != want {
+		if want, ok := requiredDeployFrom(e.Name); ok && e.DeployFrom != want {
 			return xerrors.Wrapf(errDeclaration, "environment %q の deploy_from は %q でなければなりません", e.Name, want)
 		}
 		if err := validateReviewers(e); err != nil {
@@ -189,22 +229,16 @@ func validateEnvironments(envs []environment, validation string) error {
 	return checkApprovePairs(envs)
 }
 
-func requiredDeployFrom(name, validation string) (string, bool) {
+func requiredDeployFrom(name string) (string, bool) {
 	if pair, ok := approvePair(name); ok {
 		name = pair
 	}
-	base, suffix, ok := splitIdentity(name)
+	_, suffix, ok := splitIdentity(name)
 	switch {
 	case !ok:
 		return "", false
 	case isPullRequestSuffix(suffix):
 		return deployFromProtectedPR, true
-	case isUsecaseSuffix(suffix):
-		return deployFromProtected, true
-	case validation != "" && base == validation && isApplySuffix(suffix):
-		return deployFromPullRequests, true
-	case validation != "" && base == validation && (isUnlockSuffix(suffix) || isEnvRoleSuffix(suffix)):
-		return deployFromDeployEnvBranches, true
 	default:
 		return deployFromDeployBranch, true
 	}
@@ -291,17 +325,11 @@ func lineGlobs(b branches) []string {
 
 // environmentPatterns は、environment の deploy_from を deployment branch policy のパターンへ展開します。
 // any は policy を持たないので nil を返す。deploy-branch は、名前の env のデプロイブランチ1つだけを許す。
-// env のデプロイブランチが宣言に在ることは checkDeployEnvs が先に確かめる（検証の器の env は持たないので、
-// パターンは0件になる）。
+// env のデプロイブランチが宣言に在ることは checkDeployEnvs が先に確かめる。
 func environmentPatterns(b branches, e environment) []string {
 	switch e.DeployFrom {
 	case deployFromAny:
 		return nil
-	case deployFromPullRequests:
-		return []string{pullRequestRef}
-	case deployFromDeployEnvBranches:
-		// nil は policy を持たない（どの ref も通す）の意味になるので、0件は空の一覧で返す。
-		return append([]string{}, deployNamesByEnv(b, true)...)
 	case deployFromDeployBranch:
 		env, _ := envBase(e.Name)
 		if d, ok := b.DeployForEnv(env); ok {
@@ -321,7 +349,7 @@ func environmentPatterns(b branches, e environment) []string {
 }
 
 // predecessorEnvs は、prd の昇格の先行（prd のデプロイブランチの after）が名指すべきデプロイブランチの env。本番と同じ
-// workload の構成を持ち、prd より先に同じ head を apply する env だけを置く。admin・security・log-archive・検証の器を
+// workload の構成を持ち、prd より先に同じ head を apply する env だけを置く。admin・security・log-archive を
 // 先行にすると、prd へ入る木を prd と同じ構成で先に当てたことにならない。
 var predecessorEnvs = []string{"dev", "stg"}
 

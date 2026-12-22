@@ -7,15 +7,13 @@
 
 ## Context
 
-各アカウントは自分の state と apply の経路を持ち、ユースケースは環境ごとにそのアカウントの root から呼ばれる（repository-wide/ADR-0604 (state-split-by-apply-role)）。Route 53 の Hosted Zone は公開面を持つユースケースが共有し、常駐層に置く（docs/v1.0-plan/scope.md 第10.2節）。zone の名前を環境ごとに入力で受けると、子の zone の名前と、親が書く委任の NS の名前が食い違いうる。sandbox の常駐の zone は、完了条件の「apply → 検証 → destroy」を常駐の実体では満たせない（repository-wide/ADR-0401 (testing-policy) 決定14）。
+各アカウントは自分の state と apply の経路を持ち、ユースケースは環境ごとにそのアカウントの root から呼ばれる（repository-wide/ADR-0604 (state-split-by-apply-role)）。Route 53 の Hosted Zone は公開面を持つユースケースが共有するので、それらより先に、アプリケーションの有無に関わらず置く。zone の名前を環境ごとに入力で受けると、子の zone の名前と、親が書く委任の NS の名前が食い違いうる。
 
 ## Decision
 
-1. 各環境のアカウント（dev・stg・prd・sandbox）の workload root が、このユースケースを1回呼び、公開の zone を1つ持つ。
+1. 各環境のアカウント（dev・stg・prd）の workload root が、このユースケースを1回呼び、公開の zone を1つ持つ。
 2. zone の名前は入力 `apex_domain` と `env` から導く。prd は `apex_domain`、ほかは `<env>.<apex_domain>`。zone の名前を入力に取らない。
-3. prd の zone が dev と stg の zone へ委任する（dns-zone/ADR-0101）。sandbox の zone は委任しない。
-4. 完了条件は docs/v1.0-plan/scope.md 第11.1節の「複製を作れる」の区分に入れる。sandbox で、常駐する zone と名前・鍵・Log Group・resource policy を共有しない複製を作り、apply → 検証 → destroy する。複製は委任しない `apex_domain` で作り、API の状態で検証する。
-5. 期待残存は、us-east-1 のクエリログの鍵と DNSSEC の鍵の2本（状態は削除待ち、期限は 30 日）で、識別子で照合する（repository-wide/ADR-0401 決定16）。
+3. prd の zone が dev と stg の zone へ委任する（dns-zone/ADR-0101）。
 
 ## 検討した代替案
 
@@ -33,13 +31,13 @@ zone の持ち主が2つになり、`force_destroy` と置換の保護を二重�
 
 ## 意図的に捨てるもの
 
-- sandbox の zone を公開の DNS から引くこと。
-- 環境の数と名前を利用者が変えること（`env` の4つに限る）。
+- 環境の数と名前を利用者が変えること（`env` の3つに限る）。
 
 ## 保証範囲
 
 - zone の名前の導出は `tests/composition.tftest.hcl` と `tests/contract.tftest.hcl` が mock の plan で見る。
-- 複製での apply → 検証 → destroy は、sandbox の workload root（`env/sandbox/`）がこのユースケースを呼んだときに、実環境テストの複製（repository-wide/ADR-0401 決定14）で行う。
+- zone と委任の作成が実際の AWS で通ることは、env の workload root がこのユースケースを呼んだときに、prd より先に apply される dev・stg のデプロイブランチの apply で確かめる（repository-wide/ADR-0401 (testing-policy) 決定5）。
+- 保証しないこと: destroy が実際の AWS で通ること、destroy の後に削除待ちの鍵（us-east-1 のクエリログの鍵と DNSSEC の鍵）のほかに resource が残らないこと（repository-wide/ADR-0401 (testing-policy) 決定12）。
 
 ## 検証方法
 
@@ -48,9 +46,7 @@ zone の持ち主が2つになり、`force_destroy` と置換の保護を二重�
 ## 影響
 
 - record を書くユースケースは、環境ごとに `zone_id` と `zone_name` を受ける。
-- 期待残存の照合には us-east-1 の走査が要る（#76）。
 
 ## 見直し条件
 
-- sandbox の zone に公開の到達性が要るとき（`delegations` の key に sandbox を足す）。
 - 環境の集合が変わるとき。

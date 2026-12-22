@@ -969,7 +969,7 @@ ops_state(root, actions) := [{"path": sprintf("%s.json", [root]), "contents": {
 }}]
 
 test_violation_ops_notification_us_east_1_retirement_after_apply if {
-	every e in ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"] {
+	every e in ["admin", "security", "log-archive", "dev", "stg", "prd"] {
 		root := sprintf("%s-workload", [e])
 		every actions in [["delete"], ["forget"]] {
 			msgs := stateful_protection.deny with input as ops_state(root, actions)
@@ -977,5 +977,90 @@ test_violation_ops_notification_us_east_1_retirement_after_apply if {
 				fixture.has(sprintf("[PLAN-STATE-01] %s.json: 保護の対象 %s を", [root, r[0]]), msgs)
 			}
 		}
+	}
+}
+
+# 許可の項目が移す前の address と actions を持つなら、その移しとその actions の除外だけに当たる。
+retired_account := "module.organization_baseline.module.organization.aws_organizations_account.retired_sandbox"
+
+moved_change(address, previous, actions) := {"address": address, "previous_address": previous, "type": "aws_organizations_account", "change": {"actions": actions}}
+
+retire_decl(entry) := {"protected_types": ["aws_s3_bucket", "aws_s3_bucket_lifecycle_configuration", "aws_ecr_lifecycle_policy", "aws_organizations_account"], "allow": {"admin-identity": [entry]}}
+
+retire_entry := {"address": retired_account, "previous_address": "module.organization_baseline.module.organization.aws_organizations_account.this[\"sandbox\"]", "actions": ["forget"], "reason": "追跡だけを外す"}
+
+test_pass_allow_entry_with_previous_address_and_actions if {
+	rc := moved_change(retired_account, retire_entry.previous_address, ["forget"])
+	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [rc], [retired_account]) with data.policy_plan.stateful_protection as retire_decl(retire_entry)
+	count(msgs) == 0
+}
+
+test_violation_allow_entry_with_other_previous_address if {
+	rc := moved_change(retired_account, "module.organization_baseline.module.organization.aws_organizations_account.this[\"dev\"]", ["forget"])
+	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [rc], [retired_account]) with data.policy_plan.stateful_protection as retire_decl(retire_entry)
+	fixture.has("[PLAN-STATE-01] tmp/ci-plan/admin-identity.json", msgs)
+	fixture.has("[PLAN-STATE-02]", msgs)
+}
+
+test_violation_allow_entry_with_other_actions if {
+	rc := moved_change(retired_account, retire_entry.previous_address, ["delete"])
+	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [rc], [retired_account]) with data.policy_plan.stateful_protection as retire_decl(retire_entry)
+	fixture.has("[PLAN-STATE-01] tmp/ci-plan/admin-identity.json", msgs)
+}
+
+test_violation_allow_entry_without_previous_address_in_plan if {
+	rc := change(retired_account, "aws_organizations_account", ["forget"])
+	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [rc], [retired_account]) with data.policy_plan.stateful_protection as retire_decl(retire_entry)
+	fixture.has("[PLAN-STATE-01] tmp/ci-plan/admin-identity.json", msgs)
+}
+
+test_violation_allow_entry_with_empty_previous_address if {
+	rc := moved_change(retired_account, retire_entry.previous_address, ["forget"])
+	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [rc], [retired_account]) with data.policy_plan.stateful_protection as retire_decl(object.union(retire_entry, {"previous_address": ""}))
+	fixture.has("[PLAN-STATE-00]", msgs)
+}
+
+test_violation_allow_entry_with_non_array_actions if {
+	rc := moved_change(retired_account, retire_entry.previous_address, ["forget"])
+	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [rc], [retired_account]) with data.policy_plan.stateful_protection as retire_decl(object.union(retire_entry, {"actions": "forget"}))
+	fixture.has("[PLAN-STATE-00]", msgs)
+}
+
+# 同じ移す先の2つの許可は、当たった移しの項目だけが使われたと数える。
+test_violation_unused_allow_entry_with_same_address if {
+	other := object.union(retire_entry, {"previous_address": "module.organization_baseline.module.organization.aws_organizations_account.this[\"legacy\"]"})
+	d := {"protected_types": ["aws_s3_bucket", "aws_s3_bucket_lifecycle_configuration", "aws_ecr_lifecycle_policy", "aws_organizations_account"], "allow": {"admin-identity": [retire_entry, other]}}
+	rc := moved_change(retired_account, retire_entry.previous_address, ["forget"])
+	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [rc], [retired_account]) with data.policy_plan.stateful_protection as d
+	fixture.has("[PLAN-STATE-02]", msgs)
+	not fixture.has("[PLAN-STATE-01]", msgs)
+}
+
+# organization-baseline の moved と同じ移しを、実際の宣言（conftest/plan/decl.json）で照らす。
+org_prefix := "module.organization_baseline.module.organization."
+
+real_retirements := [
+	{"to": "aws_organizations_account.retired_sandbox", "from": "aws_organizations_account.this[\"sandbox\"]", "type": "aws_organizations_account"},
+	{"to": "aws_organizations_organizational_unit.retired_sandbox", "from": "aws_organizations_organizational_unit.top[\"Sandbox\"]", "type": "aws_organizations_organizational_unit"},
+	{"to": "aws_organizations_organizational_unit.retired_policy_staging", "from": "aws_organizations_organizational_unit.top[\"PolicyStaging\"]", "type": "aws_organizations_organizational_unit"},
+]
+
+real_retire_change(r, from, actions) := {"address": concat("", [org_prefix, r.to]), "previous_address": from, "type": r.type, "change": {"actions": actions}}
+
+real_retire_plan(rcs) := plan_with_state("tmp/ci-plan/admin-identity.json", rcs, [concat("", [org_prefix, r.to]) | some r in real_retirements])
+
+# 実際の宣言の許可に、外した3つの移す先の address は無い（ほかの address の許可を足す余地は残す）。
+test_pass_real_decl_allow_has_no_retired_address if {
+	every r in real_retirements {
+		not concat("", [org_prefix, r.to]) in {a.address | some a in object.get(data.policy_plan.stateful_protection.allow, "admin-identity", [])}
+	}
+}
+
+# 許可は回収した。実際の宣言では、同じ移しの forget も保護の対象の除外として落ちる。
+test_violation_real_decl_has_no_allow_for_retirements if {
+	rcs := [real_retire_change(r, concat("", [org_prefix, r.from]), ["forget"]) | some r in real_retirements]
+	msgs := stateful_protection.deny with input as real_retire_plan(rcs)
+	every r in real_retirements {
+		fixture.has(sprintf("[PLAN-STATE-01] tmp/ci-plan/admin-identity.json: 保護の対象 %s%s", [org_prefix, r.to]), msgs)
 	}
 }

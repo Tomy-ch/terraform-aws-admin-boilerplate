@@ -1,5 +1,5 @@
 # kics-scan disable=e592a0c5-5bdb-414c-9066-5dba7cdea370,e38a8e0a-b88b-4902-b3fe-b0fcb17d5c10
-# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
+# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（usecases/account-baseline/README.md）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # e38a8e0a（tag）: tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たない。撤回: 共通の tag 入力を配線したとき。
 
 locals {
@@ -10,7 +10,6 @@ locals {
     dev           = aws_organizations_organizational_unit.workloads["NonProd"].id
     stg           = aws_organizations_organizational_unit.workloads["NonProd"].id
     prd           = aws_organizations_organizational_unit.workloads["Prod"].id
-    sandbox       = aws_organizations_organizational_unit.top["Sandbox"].id
   }
 }
 
@@ -47,5 +46,20 @@ resource "aws_organizations_account" "this" {
       condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", local.member_account_emails[each.key]))
       error_message = "parameter /<project>/organization-baseline/member-account-emails の値がメールの形ではありません。"
     }
+  }
+}
+
+# 閉じるアカウントは、組織から外さず Terraform の追跡だけを外す。閉じるのは管理アカウントの所有者の手（organization-baseline/ADR-0101）。
+# removed は for_each の instance を名指せないので、単独の address へ移してから外す。
+moved {
+  from = aws_organizations_account.this["sandbox"]
+  to   = aws_organizations_account.retired_sandbox
+}
+
+removed {
+  from = aws_organizations_account.retired_sandbox
+
+  lifecycle {
+    destroy = false
   }
 }

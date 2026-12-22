@@ -24,7 +24,7 @@ const (
 	type = string
 
 	validation {
-		condition     = contains(["admin", "security", "log-archive", "sandbox", "dev", "stg", "prd"], var.env)
+		condition     = contains(["admin", "security", "log-archive", "dev", "stg", "prd"], var.env)
 		error_message = "x"
 	}
 }
@@ -67,7 +67,6 @@ variable "security_contact" {
 
 module "config_recorder" {
 	source = "./internal/config-recorder"
-	count  = var.env == "sandbox" ? 0 : 1
 
 	regions = module.default_regions.used_by_partition[data.aws_partition.current.partition]
 }
@@ -98,6 +97,16 @@ output "used_by_partition" {
 )
 
 var abRegionsPath = path.Join(testUsecase, "../../modules/default-regions", moduleOutputsFile)
+
+// abMainSkipping は、env でだけ Config の recorder を置かない（count が 0 に評価される）宣言。
+func abMainSkipping(env string) string {
+	return strings.Replace(abMainTF, "source = \"./internal/config-recorder\"\n", "source = \"./internal/config-recorder\"\n\tcount  = var.env == \""+env+"\" ? 0 : 1\n", 1)
+}
+
+// abFilesSkipping は、abFiles の main.tf を abMainSkipping(env) にしたもの。
+func abFilesSkipping(env string) map[string]string {
+	return withFile(abFiles(), abMainFile, abMainSkipping(env))
+}
 
 func abFiles() map[string]string {
 	return map[string]string{
@@ -199,8 +208,8 @@ func Test_readConfigShape(t *testing.T) {
 	t.Run("count が 0 になる env なら placed でない", func(t *testing.T) {
 		t.Parallel()
 
-		o := abOptions(abFiles())
-		o.env = "sandbox"
+		o := abOptions(abFilesSkipping("stg"))
+		o.env = "stg"
 		got, err := readConfigShape(o)
 		require.NoError(t, err)
 		assert.False(t, got.placed)
@@ -237,7 +246,7 @@ func Test_readConfigShape(t *testing.T) {
 	})
 
 	// ADR-0702 決定17 の但し書き: 写しと正本のずれを検出する検査は、実物を読む。
-	t.Run("実際の account-baseline を読め、sandbox だけが Config を置かず、集合が使うリージョン（-region と us-east-1）", func(t *testing.T) {
+	t.Run("実際の account-baseline を読め、どの env も Config を置き、集合が使うリージョン（-region と us-east-1）", func(t *testing.T) {
 		t.Parallel()
 
 		_, self, _, ok := runtime.Caller(0)
@@ -249,11 +258,11 @@ func Test_readConfigShape(t *testing.T) {
 		o.readFile = os.ReadFile
 		o.region = "eu-west-1"
 
-		for _, env := range []string{"admin", "security", "log-archive", "sandbox", "dev", "stg", "prd"} {
+		for _, env := range []string{"admin", "security", "log-archive", "dev", "stg", "prd"} {
 			o.env = env
 			got, err := readConfigShape(o)
 			require.NoError(t, err, env)
-			assert.Equal(t, env != "sandbox", got.placed, env)
+			assert.True(t, got.placed, env)
 			assert.Equal(t, []string{"eu-west-1", "us-east-1"}, got.regions["aws"], env)
 		}
 	})
@@ -327,8 +336,8 @@ func Test_moduleCount(t *testing.T) {
 		want  bool
 	}{
 		"count が無ければ置く":         {"", "dev", true},
-		"count が 1 に評価されれば置く":   {`var.env == "sandbox" ? 0 : 1`, "dev", true},
-		"count が 0 に評価されれば置かない": {`var.env == "sandbox" ? 0 : 1`, "sandbox", false},
+		"count が 1 に評価されれば置く":   {`var.env == "stg" ? 0 : 1`, "dev", true},
+		"count が 0 に評価されれば置かない": {`var.env == "stg" ? 0 : 1`, "stg", false},
 		"count がリテラルの 0 なら置かない": {"0", "dev", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -753,8 +762,8 @@ func Test_checkAccountBaselinePreflight(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, nil)
-		o := abOptions(abFiles())
-		o.env = "sandbox"
+		o := abOptions(abFilesSkipping("stg"))
+		o.env = "stg"
 		require.ErrorIs(t, checkAccountBaselinePreflight(o, testClient(f), &bytes.Buffer{}), errConfigNotPlaced)
 		assert.Empty(t, f.calls)
 	})
@@ -1728,14 +1737,14 @@ func Test_usedOutputShape(t *testing.T) {
 func Test_readConfigPlacement(t *testing.T) {
 	t.Parallel()
 
-	t.Run("sandbox では置かず、ほかの env では置き、リージョンを読まない", func(t *testing.T) {
+	t.Run("count が 0 になる env では置かず、ほかの env では置き、リージョンを読まない", func(t *testing.T) {
 		t.Parallel()
 
-		files := abFiles()
+		files := abFilesSkipping("stg")
 		// リージョンの読み取りに届けば落ちる形にして、置くかの判定がリージョンに依らないことを確かめる。
 		delete(files, abRegionsPath)
 
-		for env, want := range map[string]bool{"sandbox": false, "dev": true, "admin": true} {
+		for env, want := range map[string]bool{"stg": false, "dev": true, "admin": true} {
 			o := abOptions(files)
 			o.env = env
 

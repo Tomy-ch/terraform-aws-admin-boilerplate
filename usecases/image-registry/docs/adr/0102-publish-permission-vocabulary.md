@@ -12,7 +12,7 @@ push の role は、本番で動くイメージを置ける資格情報である
 ## Decision
 
 1. push の role の Allow を次の2文に固定する。利用者に選ばせない。
-   - repository の ARN に、`ecr:BatchCheckLayerAvailability`・`ecr:BatchGetImage`・`ecr:CompleteLayerUpload`・`ecr:InitiateLayerUpload`・`ecr:PutImage`・`ecr:UploadLayerPart`（Amazon ECR User Guide の単一 repository への push の例）と、`ecr:DescribeImages`・`ecr:DescribeImageScanFindings`（発火側がデプロイの前にスキャン結果を読む。`docs/v1.0-plan/scope.md` 第9.4節）
+   - repository の ARN に、`ecr:BatchCheckLayerAvailability`・`ecr:BatchGetImage`・`ecr:CompleteLayerUpload`・`ecr:InitiateLayerUpload`・`ecr:PutImage`・`ecr:UploadLayerPart`（Amazon ECR User Guide の単一 repository への push の例）と、`ecr:DescribeImages`・`ecr:DescribeImageScanFindings`（発火側がデプロイの前にスキャン結果を読む）
    - Resource `"*"` に `ecr:GetAuthorizationToken`。この Action は resource-level の権限を持たない（Service Authorization Reference。repository-wide/ADR-0301 決定9）
 2. 上の集合と完全一致で検査する。拒否の一覧で見ない。AWS が足す Action を見逃すためである。
 3. role の inline policy をこの1つに、managed policy を空に、排他の resource で固定する。
@@ -36,7 +36,6 @@ repository ごとに role を分ける意味が無くなる。
 
 - Policy Test（`plan.image_registry_publisher`）: Allow の Action の集合の完全一致（`PLAN-PUB-01`）、push の Action の Resource が同じ instance の repository の ARN だけであること（`PLAN-PUB-02`）、Resource `"*"` の文が `ecr:GetAuthorizationToken` だけであること（`PLAN-PUB-03`）、排他の resource（`PLAN-PUB-04`）、push の role の permissions boundary が、鍵を持つ project の repository では `<name_prefix>-ci-boundary-image-registry-<論理名>`（論理名は同じ instance の repository の名前から取る）で、払い出しの project の repository では鍵を持つ project の `<name_prefix>-ci-boundary-image-registry` で、role の名前が repository の `<name_prefix>-ecr-` で始まること（`PLAN-PUB-05`。deployment-identity/ADR-0201 決定14・15）
 - Policy Test（`plan.iam_action_wildcard`）: `ecr:GetAuthorizationToken` は `conftest/plan/decl.json` の `resource_wildcard_actions` に宣言する（`PLAN-IAM-03`）
-- Integration（sandbox）: 実 push で語彙が足りること。未実施（`README.md` の検出できない故障モード）
 
 ## 影響
 

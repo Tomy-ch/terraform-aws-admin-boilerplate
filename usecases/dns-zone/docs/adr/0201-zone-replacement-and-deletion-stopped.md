@@ -20,7 +20,7 @@ zone を destroy するか作り直すと、親の委任の NS が宙に浮く�
 
 ### 案A: `force_destroy` を入力にする
 
-sandbox の destroy のために入力で切り替えると、prd でも true にできる。複製の zone は NS と SOA だけを持つので、false のまま destroy できる。
+destroy のために入力で切り替えると、prd でも true にできる。NS と SOA だけを持つ zone は、false のまま destroy できる。
 
 ### 案B: 置換の検出を dns-zone の専用の Policy に置く
 

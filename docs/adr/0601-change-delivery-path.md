@@ -53,7 +53,7 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 4. env ごとに、固定名の保護ブランチを1つ、その env のデプロイブランチとして置く。デプロイブランチへの merge の後、CI/CD がその env へ apply する。リリース線と hotfix の線は変更を集める線であり、デプロイブランチを持つ env へ apply しない。デプロイブランチは、宣言がそのブランチに名指す線のどれかがデフォルトブランチである間に、デフォルトブランチから到達できる commit を運ぶ Pull Request の merge だけで変更を受け取る（ADR-0603 決定31）。どの env にどのデプロイブランチを置くかは、分岐のパターンの単一宣言（ADR-0603 決定1）が持つ。
 
-    検証の器（sandbox）にも、ほかの env と同じくデプロイブランチを置く。sandbox のデプロイブランチは、ほかのデプロイブランチの受付の先行に数えない（ADR-0603 決定43）。リリースされていない変更を本番の前に実環境へ当てる確かめは、prd の受付が develop か staging の apply の成功を求めることで行う（同）。検証のための複製の作成と破棄（ADR-0401 決定14）は、sandbox の apply と別の concurrency の group で行う。
+    リリースされていない変更を本番の前に実環境へ当てる確かめは、prd の受付が develop か staging の apply の成功を求めることで行う（ADR-0603 決定43）。
 5. 人がローカル環境から本番環境へ直接 apply しない。
 6. apply 対象の Terraform コードは、merge された commit と一致しなければならない。plan を取得した commit と apply する commit が異なる経路を作らない。
 7. 本番相当の環境への適用に、承認を要する機構（environment protection 等）を用いてよい。
@@ -66,7 +66,7 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 ### Drift
 
-11. Drift Detection を deployment 機構の代替として使用しない。通常の変更反映は Git → CI/CD → AWS の経路のみで行う。例外は、決定20 の一覧の属性を発火側が変えることと、既に在る組織のアカウントを、使うリージョン（repository-wide/ADR-0209 決定8）で、Amazon Macie の委任管理者からメンバーとして初回に登録することと、既に在るアカウントの、repository-wide/ADR-0209 の集合のリージョンの既定の VPC を、依存の無い組に限り、所有者が ADR-0702 決定27 の書き込みの入口で一度だけ消すこと（account-baseline/ADR-0106 決定2）と、どの root の宣言にも無い資源と state から外した資源への書き込みを、承認した manifest の行だけとして ADR-0606 の機構で行うこと（その経路と記録と照合は ADR-0606 が持つ）だけとする。Macie の登録は、その登録を Terraform の宣言として持てない場合に限り、所有者が ADR-0702 決定27 の書き込みの入口で、まだ登録されていない組にだけ行う。メンバーの停止・関連づけの解除・削除は、この例外に含めない。既定の VPC の削除は、作り直しとほかの資源の削除を含めない。
+11. Drift Detection を deployment 機構の代替として使用しない。通常の変更反映は Git → CI/CD → AWS の経路のみで行う。例外は、決定20 の一覧の属性を発火側が変えることと、既に在る組織のアカウントを、使うリージョン（repository-wide/ADR-0209 決定8）で、Amazon Macie の委任管理者からメンバーとして初回に登録することと、既に在るアカウントの、repository-wide/ADR-0209 の集合のリージョンの既定の VPC を、依存の無い組に限り、所有者が ADR-0702 決定27 の書き込みの入口で一度だけ消すこと（account-baseline/ADR-0105 決定2）と、どの root の宣言にも無い資源と state から外した資源への書き込みを、承認した manifest の行だけとして ADR-0606 の機構で行うこと（その経路と記録と照合は ADR-0606 が持つ）だけとする。Macie の登録は、その登録を Terraform の宣言として持てない場合に限り、所有者が ADR-0702 決定27 の書き込みの入口で、まだ登録されていない組にだけ行う。メンバーの停止・関連づけの解除・削除は、この例外に含めない。既定の VPC の削除は、作り直しとほかの資源の削除を含めない。
 12. Drift Detection を、宣言か state に在る resource についての次の検出に用いる。
 
     - AWS Console からの手動変更
@@ -110,7 +110,11 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 ### 管理アカウントへの昇格の受理
 
-24. 管理アカウントへの通常昇格は、promotion-lock が指定した先行 identity apply について、deployment-identity/ADR-0201 決定26の5と候補自身の plan の権限検査が必須の `plan-admin-identity` で成功した場合に限り受理する。先行 apply 直後の照合の失敗・未実行・中断は、対象を変更する理由にも、5を免除する理由にもならない。先行 apply 失敗後に所有者が1回に限り解除する回復の昇格は、決定26の6に従う。排他と merge 直前の照合は promotion-lock の決定が所有する。これらの受理条件を機械的に強制してから構造による延期を有効にする。
+24. 管理アカウントへの通常昇格は、promotion-lock が指定した先行 identity apply について、deployment-identity/ADR-0201 決定23の5と候補自身の plan の権限検査が必須の `plan-admin-identity` で成功した場合に限り受理する。先行 apply 直後の照合の失敗・未実行・中断は、対象を変更する理由にも、5を免除する理由にもならない。先行 apply 失敗後に所有者が1回に限り解除する回復の昇格は、決定26の6に従う。排他と merge 直前の照合は promotion-lock の決定が所有する。これらの受理条件を機械的に強制してから構造による延期を有効にする。
+
+### Release の契機
+
+25. Release のタグは、基点のブランチ（ADR-0603 決定1 の宣言の `release_base`）の先頭の commit を固定し、その commit について、管理側の各ユースケースに宣言した必須の検査を変更の path で絞らずに走らせた結果を確かめてから打つ。必須の検査と、その検査の中の対象の単位は、ユースケースごとの単一の宣言が持つ。記録を作る道具は、固定した commit の run と attempt に属する、対象の単位ごとの実際の結果を宣言と突き合わせる。各ユースケースに必須の検査が1つ以上あり、宣言したすべての対象の単位の実行と成功を確かめたときに限り、タグを打つ。宣言の対象が0件、結果の欠け・重複・読めない、未実行・スキップ・中断・失敗が1つでもあれば、理由を報告して、タグの作成の前に止まる（repository-wide/ADR-0702 (repository-operations-substrate) 決定13-16）。Release には、固定した commit、run の識別子、ユースケースと必須の検査と結果の対応を、機械で読める asset として添え、同じ記録から作った達否の表を本文に載せる。Pull Request でだけ走る検査（plan）は、デプロイブランチの先頭の木の定期の plan（決定12）の run の結果で代える。その run の同じ attempt で各 root が実際に plan した commit の木が、固定した commit の木と一致し、判定が差の無いものであるときに限り、その root を満たしたとする。
 
 ## 検討した代替案
 
@@ -182,6 +186,8 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - 保証しないこと: drift の定期実行が走ること。GitHub の schedule は遅延し、落とされ、public のリポジトリでは 60 日の無活動で無効になる。失敗と取り消しは通知する
 - 保証しないこと: 実行中の Task 定義の revision が、Terraform が登録した revision であること。発火側が登録した revision の中身が Terraform の宣言と一致すること（事後の検出のみ。決定23）
 - 保証しないこと: Terraform の宣言の変更が、発火側の次の更新より前に、実行中の Service へ届くこと（決定21）
+- 保証しないこと: 決定20 の一覧を使う use-case で、Terraform が Task 定義を変えた後、発火側の更新を経て、その変更が実行中のタスクへ届くこと（決定21）。実環境では確かめない。Contract Test は発火側が元にする revision の識別子が出力されることだけを見る
+- 保証しないこと: Release の記録が、固定した commit の木の実環境への apply の成功を示すこと。drift の clean は、plan の時点で差が無いことだけを示す。drift の plan は Policy を掛けないので、Policy の結果は線の検証の Policy の検査（mock の plan）の記録による（決定25）
 
 ## 検証方法
 
@@ -189,19 +195,18 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - 整合の検査（宛先ごとの required の `deploy-source-check-<宛先>`、ADR-0603 決定35）: デプロイブランチへ入る Pull Request について、デフォルトブランチが宣言の線であり、head がデフォルトブランチから到達でき、merge の結果の木が head の木と一致すること（決定4、ADR-0603 決定31）
 - 運用機構（make repo-settings-check）: 宣言で、デプロイブランチを持つ env がそれぞれちょうど1つのデプロイブランチを持ち、デプロイブランチが受け取る線が宣言の線であること（決定4）
 - Static Analysis で、Pull Request 契機の workflow が apply を含まないことを確かめる。
-- `make oidc-job-lint` で、検証のための複製を作成・破棄する job の concurrency の group が sandbox の apply の group と異なることを確かめる。
 - Static Analysis: 検証ジョブの実行順序が決定9 を満たすこと
 - Static Analysis（make oidc-job-lint）: plan の job を持つ root ごとに drift の job がちょうど1つあり、schedule と入力の無い手動の起動だけで起動し、資格情報を取る前に env のデプロイブランチの先頭の commit を checkout し、結果を GitHub の issue と通知に残すこと（報告の job と失敗・drift の通知の job の存在と `if:` の形）
 - Static Analysis: リポジトリへの書き込みの資格情報（`contents: write`）を持つ job が、決定18 の形に限られること（`make contents-write-lint`）
 - Static Analysis（HCL）: `lifecycle.ignore_changes` が、決定20 の一覧の resource type と属性の組にだけ現れ、`all` を含まないこと
 - Policy Test: 発火側の role の `iam:PassRole` の Resource が当該 use-case の Task Role と Execution Role に限られ、`iam:PassedToService` の条件で ECS のタスクに限られること。`ecs:UpdateService` の Resource が当該 Service に限られること（決定22）
 - Contract Test: 決定20 の一覧を使う use-case が、発火側が元にする revision の識別子を出力すること（決定21）
-- 実環境（sandbox）: 決定20 の一覧を使う use-case で、Terraform が Task 定義を変えた後、発火側の更新を経て、その変更が実行中のタスクへ届くこと（決定21）
 - Unit Test（scripts/tf-local・scripts/lib/ownedattrs）: 外す組が決定20 の表から読まれ、表の外の属性と、同じ resource のほかの属性を外さないこと
 - Unit Test（scripts/tf-local）: role の `inline_policy` と `managed_policy_arns` だけが変わった drift を、同じ plan で refresh した同じ module の inline policy と付与の集合にちょうど一致するときに限って外し、子の resource が state に無い、本文が違う（本文は空白・キーの順・数の書き方によらず、値で比べる）、要素の過不足、前回の値にだけ在る inline policy の名前・付与の ARN、ほかの属性が混ざる、同じ module の同名の role、読めない子の場合は外さず、子の resource と一覧を排他的に持つ resource の側の drift は残すこと（決定12）
 - Unit Test（scripts/tf-local）で、自分の inline policy の作成・更新、自分への管理 policy の新規付与、自分に付いている customer managed policy の本文の更新について、各拒否に対応する許可の追加と、権限変更の完了から拒まれた操作の開始までの順序を確かめる。初回に ARN が未確定の policy の作成と付与、`iam:PolicyARN` を条件とする `iam:AttachRolePolicy`、役割ごとの `iam:PermissionsBoundary` を条件とする `iam:CreateRole`、条件を持たない `iam:CreatePolicy` を含める。別の role・policy・instance、付与を伴わない作成、本文を変えない更新、別の対象や条件値、既にあった Allow、評価できない要求、明示の Deny、別種のエラーの混在、診断または完了記録の欠落・重複、並行して先に始まった操作では、待機に進まないことを確かめる。
 - Unit Test（scripts/tf-local）で、再 plan の state に初回の権限変更が残り、書き込みが初回に未完了の作成・更新の部分集合である場合に限り、新しい plan を apply することを確かめる。拒否に続いて未着手だった変更、残りが空の場合、初回の参照と完了記録に一致する ARN の確定を含める。完了済みの変更の再出現、書き込み先・操作・既知値の変化、更新で書き換える属性の増加、未確定値の照合不能、初回の apply の書き込みで説明できない drift（書き込みの無い role、ほかの属性の変化、本文の違い、完了していない付与の ARN、要素の減少、増えない一覧、0 から始まらないか完了した付与の数と合わない付与の数、作成していない管理 policy の付与の数、別の鍵の Key Policy と完了していない Key Policy、作成していない resource の tag の変化と値の入った tag、読めない形）、output の変更、provider の action、取り込み・移動・手放し・削除・置換では apply に進まないことを確かめる。作成を完了した role と管理 policy の写しと空の tag の表し方、着手されなかった一覧を排他的に持つ resource の付与の ARN、鍵の Key Policy の写しを含む、説明できる drift だけのときは部分集合の照合へ進み、説明できない drift の理由には address（key を伏せる）と変わった最上位の属性の名前を値を出さずに入れることと、開始だけで終わった書き込みを説明の元にしないことを確かめる。
 - Unit Test（scripts/tf-local）で、決定17 のやり直しが apply の入口の identity root に限られ、待機後も同じ commit が先頭にあり、期限内に新しい plan の検査をすべて通った場合にだけ、同じ job の同じ attempt で1回行われることを確かめる。workload root、先頭の変更、期限切れ、検査の欠落、2回目の失敗を含める。初回と最終の結果が記録に残り、finish が apply の job の outputs の `failure` を最終の結果で書くことを確かめる。workload の開始は上の Static Analysis が確かめる identity root の apply の job の成功を、デプロイブランチの revert の判定はその outputs を読む。
+- Unit Test（scripts/release）: 宣言の対象が0件、結果の欠け・重複・読めない、未実行・スキップ・中断・失敗、固定した commit と違う run、plan した木が固定した commit の木と違う drift の記録、clean でない drift の記録のどれでも、タグを作らずに止まること。すべての対象の単位が成功したときに限り、固定した commit にタグを打ち、記録を asset として添えること（決定25）
 
 ## 影響
 
@@ -218,7 +223,6 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - 環境の数が増え、単一の apply 経路では表現できなくなった場合
 - state backend の決定が、決定16 の前提（排他制御）を満たせない方向へ動いた場合
 - GitHub が、Pull Request の作成だけを許し承認を許さない権限を `GITHUB_TOKEN` に与えた場合（決定17 の「人が開く」を見直す）
-- sandbox のデプロイブランチを、ほかのデプロイブランチの受付の先行に数える必要が生じたとき（決定4）
 - hotfix の間に、デプロイブランチへ当てる必要が生じたとき（決定4。hotfix の間はデフォルトブランチがリリース線でない）
 - 決定21 の経路（Terraform の宣言の変更が、発火側の次の更新で実行中の Service へ届くこと）が成り立たないと分かったとき。案H を再検討する
 - RunTask がコンテナのイメージを override できるようになったとき（Context。発火側が revision を登録する理由が消える）

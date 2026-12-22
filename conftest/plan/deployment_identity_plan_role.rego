@@ -280,3 +280,56 @@ deny contains msg if {
 	not regex.match(`^[a-z0-9-]+:`, action)
 	msg := sprintf("[PLAN-ROLE-05] %s: plan の role の Allow の Action %s の service の名前が、wildcard を含むか読めません", [a.path, action])
 }
+
+# reference の plan とメンバーの形では、root ごとの宣言（env_deployment_identity_plan_reads が照らす）の和集合の外の Action を落とす
+# （deployment-identity/ADR-0201 決定8）。立ち上げの読み取りの role の引き受けは、メンバーの立ち上げの間だけ現れるので宣言の外に置く。
+plan_reads := object.get(data.policy_plan, "deployment_identity_plan_reads", {})
+
+plan_reads_policies := object.get(plan_reads, "policies", {})
+
+plan_reads_roots := object.get(plan_reads, "roots", [])
+
+distinct_strings(xs) if {
+	is_array(xs)
+	count(xs) > 0
+	every x in xs { is_string(x) }
+	count({x | some x in xs}) == count(xs)
+}
+
+# 宣言の形が崩れていれば、和集合は使わずに空とし、どの Action も落とす。メンバーの形は管理アカウントだけの policy を宣言から
+# 外すので、address の集合の一致はここでは見ない（env の入力で PLAN-PREAD-00 が見る）。
+well_formed_plan_reads if {
+	distinct_strings(plan_reads_roots)
+	is_object(plan_reads_policies)
+	count(plan_reads_policies) > 0
+	every _, vs in plan_reads_policies {
+		is_array(vs)
+		count(vs) > 0
+		every v in vs {
+			is_object(v)
+			object.keys(v) == {"roots", "actions"}
+			distinct_strings(v.roots)
+			every r in v.roots { r in plan_reads_roots }
+			distinct_strings(v.actions)
+			every x in v.actions { regex.match(`^[a-z0-9-]+:[A-Za-z0-9]+$`, x) }
+			count({lower(x) | some x in v.actions}) == count(v.actions)
+		}
+		every r in plan_reads_roots { count([v | some v in vs; r in v.roots]) <= 1 }
+	}
+}
+
+declared_plan_actions := {lower(x) |
+	some _, vs in plan_reads_policies
+	some v in vs
+	some x in v.actions
+} | lib.sample_plan_read_action_set if well_formed_plan_reads
+
+else := set()
+
+deny contains msg if {
+	some a in allows
+	some action in lib.lower_all(object.get(a.statement, "Action", []))
+	not action in declared_plan_actions
+	not bootstrap_read_assume(a.statement, action)
+	msg := sprintf("[PLAN-ROLE-06] %s: plan の role の Allow の Action %s が、data.policy_plan.deployment_identity_plan_reads.policies のどの宣言にもありません", [a.path, action])
+}

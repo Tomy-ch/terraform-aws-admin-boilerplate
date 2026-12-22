@@ -162,31 +162,16 @@ CI の権限については循環の性質が異なる。backend さえあれば
     与えない。lock の解除の role は、本 ADR が apply の role に課す条件（決定14-16）に従い、apply 系の role
     とは別の environment を持つ。
 
-    apply 系の role を、apply のほかには、lock を残す job（ADR-0604 決定8）にだけ使う。この job は apply せず、
-    state と AWS の resource を変えない。lock の解除の role の権限を、lock が残る障害の前に実物で評価するために
-    置く。
+    apply 系の role を、apply のほかには、lock を残す job（ADR-0604 決定8）と、state の取り込み直しの job にだけ使う。
+    lock を残す job は apply せず、state と AWS の resource を変えない。lock の解除の role の権限を、lock が残る障害の
+    前に実物で評価するために置く。
 
-    検証の器（sandbox。ADR-0601 決定4）の env にだけ、検証の role を apply 系の role とは別に置く。実環境テストの
-    複製（ADR-0401 決定14）を作り、消すためである。検証の role が作り消すのは、名前の接頭辞と実行の識別子の tag で
-    限った複製だけとし、state Bucket と plan と apply の出力の Bucket には書かない。bootstrap の構成物、統制の構成物、
-    アカウントの前提の構成物と、その env の常駐の構成物を変更する権限を与えない。これを、常駐の名前の接頭辞
-    （`<project>-`）を持つ S3 の Bucket と IAM の role と policy への Deny と、その接頭辞の alias を持つ鍵の管理と、
-    その alias の付け外しへの Deny で裏打ちする。権限の列挙は当該 use-case の ADR が持つ（決定16）。検証の role は、
-    本 ADR が apply の role に課す条件（決定14-16）のうち起動条件を除くものに従い、apply 系の role とは別の environment を持つ。
-    検証の器の env にだけ、アカウントかリージョンに1つしか置けない設定を作って消す検証の role を、上の検証の role とは
-    別に置いてよい。その設定を検証の器に常駐させないと決めた usecase（ADR-0401 決定14）の、作成と破棄を確かめるためである。
-    この role が作り消すのは、その usecase の ADR が列挙した型だけとし、名前を付けられる資源は名前の接頭辞で、付けられない
-    資源は、名前を付けた資源との順か実行の識別子の tag で、その実行のものと決まるものに限る。決まらないものは消さず、検証を
-    失敗で終える。決まらないものを消すのは所有者であり、この role にも掃除の role にも、そのための権限を足さない。組織の
-    ポリシーの例外に入れるときは、アカウントとその設定の Action に限る。権限の列挙は当該 use-case の ADR が持つ（決定16）。
-    上の検証の role と掃除の role には、この設定の権限を与えない。この role は、常駐の構成物への Deny と、決定14 の
-    environment と起動条件について、上の検証の role と同じ条件に従い、上の検証の role とも別の environment を持つ。
-    検証の器の env にだけ、掃除の role を apply 系の role と検証の role とは別に置く。実環境テストの複製の期待残存の照合
-    （ADR-0401 決定16）が余剰とした resource を消すためである。掃除の role は、削除と、削除の手順が要る設定の変更と、
-    鍵の削除の予約と、読み取りと、アカウントの取り違えを防ぐ確認の読み取りだけを持ち、resource の作成、IAM の role と
-    policy の作成と付け外しと受け渡し、account alias の変更の権限を持たない。消せるのは、複製の名前の接頭辞か、鍵では
-    実行の識別子の tag で限った resource のうち、削除の前に型ごとの所有の根拠を確かめたものだけとし、常駐の構成物への
-    Deny は検証の role と同じ形で裏打ちする。権限の列挙は当該 use-case の ADR が持つ（決定16）。
+    state の取り込み直しの job は、AWS 側では宣言どおりに作られたのに provider が作成を失敗にして taint した resource
+    を、AWS の resource を変えずに、state の中で取り込み直す。taint の replace が、削除の側で宣言の外の設定まで外す型に
+    限って置く。どの型を対象にするかは、その型を持つ use-case が、原因と撤回の条件とともに README の故障モードの表に
+    書く。job は、その root の state の中で taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりで
+    あることを読み取りで確かめてから state を変える。確かめられなければ state を変えない。この job は apply せず、
+    AWS の resource を変えない。取り込み直した後の差分は、通常の apply の経路で当てる。
 
     Terraform の外の AWS の書き込み（ADR-0606）のために、各 env に ops-migrate の3つの role（plan・apply・照合）を、
     Terraform を実行する role とは別に置く。plan の role は読み取りと、記録の Bucket の自分の session の manifest の
@@ -195,7 +180,7 @@ CI の権限については循環の性質が異なる。backend さえあれば
     その鍵・trail・role 自身の権限を変える権限を持たない。role は ops-migrate だけが、実行 ID を session の名前にして
     引き受け、Terraform の CI の入口の資格情報の取得（`ci-aws-credentials`）はこの3つの role を拒む。3つの role は、
     本 ADR が apply の role に課す条件（決定14-16）のうち起動条件を除くものに従い、互いと、ほかの role とは別の
-    environment を持つ。権限の列挙は deployment-identity/ADR-0201 決定27 が持つ（決定16）。
+    environment を持つ。権限の列挙は deployment-identity/ADR-0201 決定24 が持つ（決定16）。
 14. 各 role の信頼条件を、GitHub Actions の OIDC claim のうち **environment** によって限定する。ref と
     event による限定（`ref:` / `pull_request` 形式の `sub`）を用いない。ref の限定は environment の
     deployment branch policy が、event の限定は workflow の起動条件が担う。
@@ -206,9 +191,8 @@ CI の権限については循環の性質が異なる。backend さえあれば
     - role ごとに environment を分ける。plan の role の environment は保護ブランチと Pull Request を許し、
       apply の role と lock の解除の role の environment は、その env のデプロイブランチ（ADR-0601 決定4）
       だけを許す。deployment branch policy が Pull Request の ref をどう扱うかは、実装の前に一次資料で
-      確かめ、当該 use-case の ADR に記録する。検証の role の environment は、保護ブランチを許す。起動をデフォルトブランチに
-      限るのは、下の起動条件と job の条件である。ops-migrate の3つの role の environment（`<env>-ops-plan`・
-      `<env>-ops-apply`・`<env>-ops-verify`）と、資格情報を持たない再確認の environment（`<env>-ops-approve`）は、
+      確かめ、当該 use-case の ADR に記録する。ops-migrate の3つの role の environment（`<env>-ops-plan`・
+      `<env>-ops-apply`・`<env>-ops-verify`）と、資格情報を持たない再確認の environment（`<env>-ops-approve`。承認者を持つ env だけ。ADR-0606 決定12）は、
       その env のデプロイブランチだけを許す。
     - fork からの Pull Request では、plan の job を role の assume の前に失敗させる。
       skip にしない（ADR-0603 決定17 により skip は成功として数えられる）。この限定は deployment branch
@@ -220,13 +204,9 @@ CI の権限については循環の性質が異なる。backend さえあれば
     - environment の管理者による保護の迂回を無効とする。これは ADR-0603 決定22 が禁じるブランチの保護規則の
       bypass とは別の設定である
     - apply の role を assume する job の起動条件を、デプロイブランチへの push と手動の起動に限る。lock の
-      解除の role を assume する job の起動条件は、手動の起動だけとする。lock を残す job（ADR-0604 決定8）の起動条件は、手動の起動だけとする。いずれの手動の起動も ref や commit を
+      解除の role を assume する job の起動条件は、手動の起動だけとする。lock を残す job（ADR-0604 決定8）と state の取り込み直しの job（決定13）の起動条件は、手動の起動だけとする。いずれの手動の起動も ref や commit を
       入力に取らず、起動したブランチの最新の commit だけを対象とする。environment は同じ ref から起動された
-      event を区別しないためである。検証の role を assume する job の起動条件は、デフォルトブランチへの push と入力の無い
-      手動の起動だけとし、デフォルトブランチ以外からの起動を、資格情報を取る前に失敗させる。掃除の role を assume する job は、
-      検証の role の job と同じ workflow の中で、その workflow のすべての検証の job の後に走る。検証の job が失敗しても
-      走るが、資格情報より前の検出の job が成功したときに限る。起動条件は検証の role の job と同じとし、environment は
-      保護ブランチを許す。ops-migrate の3つの role を assume する job の起動条件は、手動の起動だけとする。その手動の
+      event を区別しないためである。ops-migrate の3つの role を assume する job の起動条件は、手動の起動だけとする。その手動の
       起動は、manifest の key・digest・版 ID などを入力に取る。入力は ref や commit を選ばず、起動したブランチの最新の
       commit の機構が、入力の値を記録の Bucket の manifest と承認に照らす（ADR-0606 決定12）。
 
@@ -247,7 +227,6 @@ CI の権限については循環の性質が異なる。backend さえあれば
 20. サービス基盤のリポジトリ（ADR-0604 (state-split-by-apply-role) 決定14）の CI が、そのリポジトリの root を plan・apply し、lock を外すための role を、その env の identity root が払い出す。role は、plan の role、apply の2つの role（払い出した state と lock と apply の出力を扱う backend の role と、サービス資源を変更する資源の role）、lock の解除の role の4つとする。4つの role は既存の GitHub Actions の OIDC provider を使う。plan の role と lock の解除の role はそれぞれ別の environment に結び付け、apply の2つの role は同じ apply の environment に結び付ける。決定12・15・16 をこの role にも当てる。plan の role に変更系の権限を与えず、書き込みは払い出した plan の出力の Bucket への `s3:PutObject` に限る。backend の role にサービス資源の変更を与えず、資源の role に払い出した state・lock・出力の object の読み書きと、その暗号の操作を与えない。出力の暗号の操作と全文の公開の制限には決定13 を当てる。
 21. 4つの role の信頼条件は、`aud`、immutable 形式の `sub`、リポジトリと所有者の ID を `StringEquals` の完全一致で限る。リポジトリと所有者の名前と ID は、その role を持つ use-case が型付きの入力として受け、ワイルドカードを含む値を受けない。environment 名は役割（plan・apply・lock の解除）から固定して作り、入力にしない。apply の2つの role は同じ apply の environment を信頼し、権限の限定は資格情報ごとに置く。environment の宣言と保護、その突合はサービス基盤のリポジトリが持ち、本リポジトリは宣言せず突合しない（決定14 の第2項以降を本リポジトリの側で適用しない）。
 22. 4つの role に付ける boundary と、サービス基盤のリポジトリが作る role の用途ごとの boundary は、その env の identity root が持つ。サービス基盤の資源の role は、所定の用途の boundary を付けた IAM role だけを作成・変更でき、boundary の解除、別の用途の boundary への差し替え、boundary の policy そのものの変更はできない。ほかの3つの role には IAM role の作成・変更を与えない。4つの role の boundary は、本リポジトリの state と plan と apply の出力に、読み取りと復号を含めた拒否を置き、bootstrap の構成物・統制の構成物・アカウントの前提の構成物（決定1）と本リポジトリの CI の role に、変更の拒否を置く。払い出した backend への正規のデータの操作は決定20 に従う。
-23. サービス基盤のリポジトリが検証の器の env で行う検証と掃除に用いる主体と権限は、共有の排他（ADR-0604 (state-split-by-apply-role) 決定17）を受け入れる変更で定める。サービス基盤への apply の権限だけを根拠に、掃除の権限を与えない。
 
 ## 検討した代替案
 
@@ -326,7 +305,7 @@ plan の role は変更系の権限を一切持たずに済む。ただし plan 
 
 - 保証すること: bootstrap の構成物が Terraform の管理下にあり、以後の変更が ADR-0601 の経路に乗ること。CI が長期の資格情報を保持しないこと。apply の role のセッションが、bootstrap の構成物（決定1）のうち state の鍵・出力の鍵とそれぞれの alias を除く resource の ARN を対象とする要求で読み取り以外の Action を、state Bucket のすべての object の版の削除を、state の鍵と出力の鍵の ARN を対象とする要求でその Key Policy がアカウントへ委任する Action を、許されないこと。これは、明示の Deny がほかのどの policy の Allow にも勝つという AWS の評価の規則と、apply の role の権限の与え方を持つ use-case（決定16）の Policy Test が見る拒否から導く。Policy Test が見るのは use-case の reference の plan であって、env の root が作る role ではない。CI role を assume できるのが当該リポジトリの、宣言された environment の job に限られること。その environment の deployment branch policy が宣言と一致すること（突合の検査が通っている限り）。lock の解除の role の権限が、対応する root の lock file の一覧・読み取り・削除と、その lock file の復号に限られること
 - 保証すること: apply の role のセッションが、統制の構成物（決定1）を変更する Action を許されないこと。apply の role の権限の与え方を持つ use-case の Policy Test が、reference の plan で見る
-- 保証しないこと: 段1 の CLI 実行そのものの再現性。これは段2 の plan による突合で事後的に確認される。同一リポジトリへ Pull Request を開ける主体が、workflow を書き換えて plan の role を assume すること（その role は plan の出力の置き場への書き込みのほかに変更系を持たないが、state を読める。決定13）。その主体が plan の出力の置き場へ偽の出力を書くこと（版管理により上書き前の版は残り、削除はできない。決定13）。management account の root による state backend への書き込みと resource-based policy の削除（決定11）と、そのほかの bootstrap の構成物の変更。member account での SCP と root 資格情報の中央管理による拒否が、それを持つ use-case の外で機能すること（決定11）。回復の契機に用いる人の資格情報の発行と管理（決定9）。発火側の environment が保護されていること。発火側のリポジトリで environment の deployment branch policy と承認を誰が設定するかは、本リポジトリの外にある（決定19）。apply の role が作るか渡す別の主体（作った role、サービスへ渡す role、S3 Batch Operations の job 等）による bootstrap の構成物の変更。bootstrap の構成物の ARN を通らない要求（S3 の access point 等）による変更。Resource "*" でしか与えられない Action（アカウントの Public Access Block の設定等）による変更。apply の role の policy が帯域外で外されるか足されている間の権限。AWS が読み取りの動詞の名前で変更系の Action を足すこと。env の root が reference と違う値を渡すこと。Policy Test の宣言（bootstrap の構成物を持つ use-case の一覧と、その resource の型の分類）が正しいこと（宣言の変更のレビューに依る。alias の作成・削除・付け替えが鍵の ARN への権限を要することを含む）。apply の job が打ち切られたときに、apply の全文を置き終えること（決定13）。apply-identity の role が、plan の出力の Bucket の設定（lifecycle・版管理・Bucket Policy）か自分の権限を変えて、apply の全文を消すこと（決定13。その変更は Pull Request のレビューを経る）。デフォルトブランチでない保護ブランチの workflow の定義が、job の条件を外して検証の role を assume すること（決定14。environment は保護ブランチを許し、デフォルトブランチへの限定は job の条件が持つ。その定義の変更は Pull Request のレビューを経る）。検証の role が、常駐の名前の接頭辞の alias を持たない鍵（alias の作成の前に止まった apply の鍵と、リポジトリの外で作られた鍵）に tag を付け、Key Policy を書き換え、削除を予定すること（決定13。Deny は常駐の鍵を alias で見分ける）。許可の文法に当たる値が、受け取り手にとって機微な語を含まないこと（文法は値の形を限るのであって、意味を限らない。決定13）。AWS・Terraform・provider・aws CLI の出力の文の形が、文法の正本が前提にする形のままであること（形が変われば、その値は伏せた件数に数えられる）。人やエージェントが手元で読んだ値を公開の面へ写すとき、許可の文法の粒度に留めること（手順書が規則を持ち、検査は無い）
+- 保証しないこと: 段1 の CLI 実行そのものの再現性。これは段2 の plan による突合で事後的に確認される。同一リポジトリへ Pull Request を開ける主体が、workflow を書き換えて plan の role を assume すること（その role は plan の出力の置き場への書き込みのほかに変更系を持たないが、state を読める。決定13）。その主体が plan の出力の置き場へ偽の出力を書くこと（版管理により上書き前の版は残り、削除はできない。決定13）。management account の root による state backend への書き込みと resource-based policy の削除（決定11）と、そのほかの bootstrap の構成物の変更。member account での SCP と root 資格情報の中央管理による拒否が、それを持つ use-case の外で機能すること（決定11）。回復の契機に用いる人の資格情報の発行と管理（決定9）。発火側の environment が保護されていること。発火側のリポジトリで environment の deployment branch policy と承認を誰が設定するかは、本リポジトリの外にある（決定19）。apply の role が作るか渡す別の主体（作った role、サービスへ渡す role、S3 Batch Operations の job 等）による bootstrap の構成物の変更。bootstrap の構成物の ARN を通らない要求（S3 の access point 等）による変更。Resource "*" でしか与えられない Action（アカウントの Public Access Block の設定等）による変更。apply の role の policy が帯域外で外されるか足されている間の権限。AWS が読み取りの動詞の名前で変更系の Action を足すこと。env の root が reference と違う値を渡すこと。Policy Test の宣言（bootstrap の構成物を持つ use-case の一覧と、その resource の型の分類）が正しいこと（宣言の変更のレビューに依る。alias の作成・削除・付け替えが鍵の ARN への権限を要することを含む）。apply の job が打ち切られたときに、apply の全文を置き終えること（決定13）。apply-identity の role が、plan の出力の Bucket の設定（lifecycle・版管理・Bucket Policy）か自分の権限を変えて、apply の全文を消すこと（決定13。その変更は Pull Request のレビューを経る）。許可の文法に当たる値が、受け取り手にとって機微な語を含まないこと（文法は値の形を限るのであって、意味を限らない。決定13）。AWS・Terraform・provider・aws CLI の出力の文の形が、文法の正本が前提にする形のままであること（形が変われば、その値は伏せた件数に数えられる）。人やエージェントが手元で読んだ値を公開の面へ写すとき、許可の文法の粒度に留めること（手順書が規則を持ち、検査は無い）
 
 - 保証しないこと: 決定20-22 の信頼条件・boundary・払い出し。その検査は未配線で、払い出しを置く変更が作る（検証方法）。サービス基盤のリポジトリの environment の保護と deployment branch policy（決定21。サービス基盤のリポジトリが持つ）
 
@@ -344,16 +323,15 @@ plan の role は変更系の権限を一切持たずに済む。ただし plan 
 - Policy Test: lock の解除の role の Allow が、対応する root の lock file の一覧・読み取り・削除に限られ、その復号を Key Policy が同じ lock file の object に限って許すこと（決定13）
 - Policy Test（apply-identity の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: apply-identity の role の、plan の出力の置き場の object に届く Allow が、plan の role が書けない key への `s3:PutObject` だけであること（決定13）
 - Policy Test（apply の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: reference の plan で、apply の role が、bootstrap の構成物（決定1）のうち state の鍵・出力の鍵とそれぞれの alias を除く resource の ARN ごとに読み取り以外の Action を、state Bucket のすべての object の版の削除を、state の鍵と出力の鍵の Key Policy がアカウントへ委任する Action を、条件なしで拒まれること。bootstrap の構成物を持つ use-case の下の resource が、宣言ですべて分類されていること（決定13）
-- Static Analysis（`make oidc-job-lint`）: 検証の role を assume する job が、apply 系の job と異なる role と `environment` を宣言し、起動がデフォルトブランチへの push（線の branches だけ）と入力の無い手動の起動だけで、デフォルトブランチ以外からの起動を資格情報を取る前に失敗させること（決定13-14）
-- Policy Test（検証の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: 検証の role と、1つしか置けない設定を作って消す検証の role が、常駐の名前の接頭辞を持つ S3 の Bucket と IAM の role と policy と、その接頭辞の alias の付け外しを条件なしの Deny で、その alias を持つ鍵の管理を `kms:ResourceAliases` の条件の Deny で拒まれること（決定13）。Deny が実際の要求で効くことは、検証の role について、検証の driver の否定の確認が実物で見る
-- Static Analysis: apply の role を assume する job の起動条件が、デプロイブランチへの push と手動の起動に限られ、手動の起動が ref や commit を入力に取らないこと。lock を残す job の起動が、入力の無い手動の起動だけであること（決定13-14）
+- Static Analysis: apply の role を assume する job の起動条件が、デプロイブランチへの push と手動の起動に限られ、手動の起動が ref や commit を入力に取らないこと。lock を残す job と state の取り込み直しの job の起動が、入力の無い手動の起動だけであること（決定13-14）
+- Unit Test（`scripts/tf-local`）: state の取り込み直しの入口が、taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりでなければ state を変えず、apply しないこと（決定13）
 - Static Analysis: plan の role を assume する job が、fork からの Pull Request で assume の前に失敗する条件を持つこと（決定14）
 - Policy Test: 信頼条件にワイルドカードが存在しないこと（決定15、ADR-0402）
 - Policy Test: 信頼条件の `sub` が environment 形式であり、ref 形式と event 形式を含まないこと（決定14）
 - Policy Test: 信頼条件が `aud`、リポジトリ、environment 名、リポジトリと所有者の ID を完全一致で限定していること（決定14）
 - 運用機構（`make repo-settings-check`、ADR-0501 決定5）: environment 名が environment の宣言に存在すること（決定14）
 - Policy Test（`plan.state_backend_write_deny`）: state Bucket の bucket policy が、CI の apply 系の role と lock の解除の role 以外の主体による object の書き込みを、role の ARN の完全一致を例外として拒否し、state の鍵以外での `s3:PutObject` を拒否すること。state の鍵の key policy が、鍵の生成と復号を CI の role にだけ許し、拒否の文を持たないこと（決定11）。出力の鍵の key policy の Principal `*` の文が、`terraform_plan` の permission set の role の名前の pattern に限った復号だけの1文であること（`plan.kms_key_policy` の `PLAN-KMS-01`・`PLAN-KMS-15`。決定13）（bootstrap の実行者の例外の除去は `docs/setup/bootstrap.md` 段5 の成功条件が見る。Policy Test は env の root を入力にしない）
-- 突合: environment の宣言と GitHub 上の実態が一致すること、deployment branch policy のパターンが分岐のパターンの単一宣言から生成されたものと一致すること、apply 系と lock の解除の environment が、その env のデプロイブランチだけを許すこと。検証の environment が保護ブランチを許すこと（決定14、ADR-0603 決定4-7）
+- 突合: environment の宣言と GitHub 上の実態が一致すること、deployment branch policy のパターンが分岐のパターンの単一宣言から生成されたものと一致すること、apply 系と lock の解除の environment が、その env のデプロイブランチだけを許すこと（決定14、ADR-0603 決定4-7）
 - Policy Test（apply の role の権限の与え方を持つ use-case の Policy Test）: reference の plan で、apply の role が、統制の構成物の変更（Organizations の組織・OU・アカウント・policy とその付け先、root の資格情報の中央管理、break-glass の IAM user と role、Identity Center の permission set と割当）を、条件なしで拒まれること（決定13）
 - Contract Test: bootstrap の use-case の公開 variable / output の schema
 - Policy Test（発火側の role を持つ use-case の Policy Test）: 発火側の role の信頼条件が、決定14 の第1項の形を完全一致で持ち、ワイルドカードを含まないこと（決定19）
@@ -375,7 +353,7 @@ plan の role は変更系の権限を一切持たずに済む。ただし plan 
 - apply-identity の role に、統制の構成物の変更の権限が加わる。その与え方は `deployment-identity` の ADR が持つ。
 - apply の role の権限設計（決定16）が、当該 use-case の最大の設計課題になる。ADR-0301 決定8 のもとでは wildcard による解決が採れない。
 - workload root の use-case が、本リポジトリの外のリポジトリを信頼する role を持つ。その role は apply の role が作る（決定19）。
-- dev・stg・prd・sandbox の identity root が、サービス基盤のリポジトリを信頼する4つの role と、それぞれの boundary と、用途ごとの boundary を持つ（決定20-22）。
+- dev・stg・prd の identity root が、サービス基盤のリポジトリを信頼する4つの role と、それぞれの boundary と、用途ごとの boundary を持つ（決定20-22）。
 
 ## 見直し条件
 

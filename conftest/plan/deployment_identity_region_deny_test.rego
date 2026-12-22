@@ -574,7 +574,7 @@ image_registry_address := "module.x.aws_iam_policy.image_registry[0]"
 
 image_registry_read_address := "module.x.aws_iam_policy.image_registry_read[0]"
 
-image_registry_envs := ["dev", "stg", "prd", "sandbox"]
+image_registry_envs := ["dev", "stg", "prd"]
 
 image_di := json.patch(di, [
 	{"op": "add", "path": "/plan_role/managed_policies/-", "value": image_registry_read_address},
@@ -607,7 +607,7 @@ test_pass_image_registry_policies if {
 	count(messages_for(valid_world, image_di, regions)) == 0
 }
 
-# env dev・stg・prd・sandbox の instance では、image-registry の policy の region の * も apply の role の Deny で覆う。
+# env dev・stg・prd の instance では、image-registry の policy の region の * も apply の role の Deny で覆う。
 test_violation_image_registry_policy_not_covered if {
 	every env in image_registry_envs {
 		msgs := messages_for(image_world([]), image_di, regions) with data.plan.lib.instance_env as env

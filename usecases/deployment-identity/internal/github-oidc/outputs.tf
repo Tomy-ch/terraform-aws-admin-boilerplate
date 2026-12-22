@@ -7,7 +7,7 @@ output "role_arns" {
 
 output "roles" {
   description = "役割ごとの role の名前と、信頼条件が受け入れる GitHub の environment 名。"
-  value       = { for k, r in local.env_roles : k => { name = local.all_roles[k].name, environment = r.environment } }
+  value       = { for k, r in local.roles : k => { name = local.all_roles[k].name, environment = r.environment } }
 }
 
 output "trust_policies" {
@@ -70,8 +70,9 @@ output "identity_center_manage_role_arn" {
   description = "IAM Identity Center の permission set・付与・割当を書き込む role（apply-identity）の ARN。その書き込みと読み取りの policy を role に付けた後に決まる。Identity Center のインスタンスを受けないときは null。"
   value       = local.identity_center ? local.role_arns["apply_identity"] : null
 
-  # 受け手の permission set の作成を付与の後に置く（organization-baseline/ADR-0204 決定11）。
-  depends_on = [aws_iam_role_policy_attachment.governance_3, aws_iam_policy.members, aws_iam_role_policy_attachment.members]
+  # 受け手の permission set の作成を付与の後に置く（organization-baseline/ADR-0204 決定11）。割当の読み取り（plan の role の
+  # governance-read-2）にも依存させ、割当を消す apply では、消し終えてから読み取りの文を縮める。
+  depends_on = [aws_iam_role_policy_attachment.governance_3, aws_iam_policy.members, aws_iam_role_policy_attachment.members, aws_iam_policy.governance_read_2, aws_iam_role_policy_attachment.plan_governance_read_2]
 }
 
 output "ec2_report_manage_role_arn" {
@@ -119,8 +120,9 @@ output "organization_policy_attach_role_arn" {
   description = "組織の policy を付け外す role（apply-identity）の ARN。その権限を持つ統制の policy の本文の更新と role への付与の後に決まる。organization を受けないときは null。"
   value       = var.organization == null ? null : local.role_arns["apply_identity"]
 
-  # 受け手の policy の付けを、統制の policy の本文の更新と付与の後に置く（deployment-identity/ADR-0201 決定4）。
-  depends_on = [aws_iam_policy.governance_6, aws_iam_role_policy_attachment.governance_6]
+  # 受け手の policy の付けを、統制の policy の本文の更新と付与の後に置く（deployment-identity/ADR-0201 決定4）。付けの読み取り
+  # （governance-read-3）にも依存させ、付けを消す apply では、消し終えてから読み取りの文を縮める。
+  depends_on = [aws_iam_policy.governance_6, aws_iam_role_policy_attachment.governance_6, aws_iam_policy.governance_read_3, aws_iam_role_policy_attachment.governance_read_3, aws_iam_role_policy_attachment.plan_governance_read_3]
 }
 
 output "identity_center_owner_tag" {

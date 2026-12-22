@@ -2376,7 +2376,7 @@ func Test_retryDirectRef(t *testing.T) {
 		entries, err := os.ReadDir(dir)
 		require.NoError(t, err)
 		found := 0
-		replica := false
+		forEach := false
 		for _, e := range entries {
 			if terraformIgnores(e.Name()) || !strings.HasSuffix(e.Name(), ".tf") {
 				continue
@@ -2400,19 +2400,19 @@ func Test_retryDirectRef(t *testing.T) {
 				got, ok := retryDirectRef(dir, attachmentType+"."+b.Labels[1]+key, "policy_arn", key)
 				assert.True(t, ok, b.Labels[1])
 				assert.True(t, strings.HasPrefix(got, managedPolicyType+"."), "%s: %s", b.Labels[1], got)
-				if b.Labels[1] == "replica" {
-					replica = true
+				if b.Labels[1] == "image_registry_roles" {
+					forEach = true
 					// for_each の付与は、同じ key の管理 policy の instance に結ぶ（固定の key への参照を通さない）。
-					for _, k := range []string{`["integration-a"]`, `["integration-b"]`} {
-						got, ok := retryDirectRef(dir, attachmentType+".replica"+k, "policy_arn", k)
+					for _, k := range []string{`["a"]`, `["b"]`} {
+						got, ok := retryDirectRef(dir, attachmentType+".image_registry_roles"+k, "policy_arn", k)
 						assert.True(t, ok)
-						assert.Equal(t, managedPolicyType+".replica"+k, got)
+						assert.Equal(t, managedPolicyType+".image_registry_roles"+k, got)
 					}
 				}
 			}
 		}
 		assert.Positive(t, found)
-		assert.True(t, replica, "検証の role の付与 replica を見ていません")
+		assert.True(t, forEach, "for_each の付与 image_registry_roles を見ていません")
 	})
 
 	t.Run("each.key の index を instance の key に置き換える", func(t *testing.T) {
@@ -2801,24 +2801,6 @@ func Test_retryHeadCurrent(t *testing.T) {
 		t.Parallel()
 		s, d := retryHeadDeps(t, push, commitSHA, retryRemote(commitSHA))
 		assert.Empty(t, retryHeadCurrent(s, d))
-	})
-
-	t.Run("Pull Request の契機は、merge の commit ではなく event の head の commit と head のブランチを比べる", func(t *testing.T) {
-		t.Parallel()
-		event := fileWith(t, `{"pull_request":{"head":{"sha":"`+commitSHA+`"}}}`)
-		pr := []string{"GITHUB_EVENT_NAME=pull_request", "GITHUB_HEAD_REF=log-archive", "GITHUB_REF_NAME=12/merge",
-			"GITHUB_SHA=" + strings.Repeat("e", 40), "GITHUB_EVENT_PATH=" + event}
-		s, d := retryHeadDeps(t, pr, commitSHA, retryRemote(commitSHA))
-		assert.Empty(t, retryHeadCurrent(s, d))
-		s, d = retryHeadDeps(t, pr, commitSHA, retryRemote(strings.Repeat("b", 40)))
-		assert.NotEmpty(t, retryHeadCurrent(s, d))
-	})
-
-	t.Run("Pull Request の event を読めなければ理由を返す", func(t *testing.T) {
-		t.Parallel()
-		pr := []string{"GITHUB_EVENT_NAME=pull_request", "GITHUB_HEAD_REF=log-archive", "GITHUB_EVENT_PATH=/nonexistent"}
-		s, d := retryHeadDeps(t, pr, commitSHA, retryRemote(commitSHA))
-		assert.NotEmpty(t, retryHeadCurrent(s, d))
 	})
 
 	for name, c := range map[string]struct{ step, want string }{
@@ -4314,7 +4296,7 @@ func Test_retryCopyDrift(t *testing.T) {
 		return retryCopyDrift(p1, rc, retryChangedAttrs(rc.Change.Before, rc.Change.After), copyDone, st)
 	}
 
-	t.Run("sandbox の identity root のやり直しの drift の形は、どれも初回に完了した書き込みの写しなので真", func(t *testing.T) {
+	t.Run("identity root のやり直しの drift の形は、どれも初回に完了した書き込みの写しなので真", func(t *testing.T) {
 		t.Parallel()
 		for _, rc := range copyDrifts(t) {
 			assert.True(t, check(rc), rc.Address)

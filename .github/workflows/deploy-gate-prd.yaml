@@ -23,10 +23,13 @@ jobs:
   deploy-source-check-prd:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # actions の読み取りは、昇格の受付（promotion-order）が先行のデプロイブランチの apply の run と job を読むため。
+    # actions の読み取りは、昇格の受付（promotion-order）が先行のデプロイブランチの、egress の許可の受付（promotion-egress）が
+    # 宛先の先頭の apply の run と job を読むため。pull-requests の読み取りは、egress の許可の受付が宛先の open な Pull Request を
+    # 読むため。
     permissions:
       contents: read
       actions: read
+      pull-requests: read
 
     steps:
       - name: Harden the runner
@@ -182,6 +185,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: make promotion-order-gate RUNNER_MODE=host
+
+      # egress の許可の受付（ADR-0603 決定46）。
+      - name: Accept the egress allowance of the promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: make promotion-egress-gate RUNNER_MODE=host
 
   detect-infra-code:
     runs-on: ubuntu-24.04
@@ -368,6 +380,23 @@ jobs:
             ram.ap-northeast-1.amazonaws.com
             *.s3-control.ap-northeast-1.amazonaws.com
             ssm.ap-northeast-1.amazonaws.com
+            ec2.ap-northeast-1.amazonaws.com
+            ec2.ap-northeast-2.amazonaws.com
+            ec2.ap-northeast-3.amazonaws.com
+            ec2.ap-south-1.amazonaws.com
+            ec2.ap-southeast-1.amazonaws.com
+            ec2.ap-southeast-2.amazonaws.com
+            ec2.ca-central-1.amazonaws.com
+            ec2.eu-central-1.amazonaws.com
+            ec2.eu-north-1.amazonaws.com
+            ec2.eu-west-1.amazonaws.com
+            ec2.eu-west-2.amazonaws.com
+            ec2.eu-west-3.amazonaws.com
+            ec2.sa-east-1.amazonaws.com
+            ec2.us-east-1.amazonaws.com
+            ec2.us-east-2.amazonaws.com
+            ec2.us-west-1.amazonaws.com
+            ec2.us-west-2.amazonaws.com
       - name: Prepare to retry hardening the runner
         if: steps.harden-runner.outcome != 'success'
         continue-on-error: true
@@ -444,6 +473,23 @@ jobs:
             ram.ap-northeast-1.amazonaws.com
             *.s3-control.ap-northeast-1.amazonaws.com
             ssm.ap-northeast-1.amazonaws.com
+            ec2.ap-northeast-1.amazonaws.com
+            ec2.ap-northeast-2.amazonaws.com
+            ec2.ap-northeast-3.amazonaws.com
+            ec2.ap-south-1.amazonaws.com
+            ec2.ap-southeast-1.amazonaws.com
+            ec2.ap-southeast-2.amazonaws.com
+            ec2.ca-central-1.amazonaws.com
+            ec2.eu-central-1.amazonaws.com
+            ec2.eu-north-1.amazonaws.com
+            ec2.eu-west-1.amazonaws.com
+            ec2.eu-west-2.amazonaws.com
+            ec2.eu-west-3.amazonaws.com
+            ec2.sa-east-1.amazonaws.com
+            ec2.us-east-1.amazonaws.com
+            ec2.us-east-2.amazonaws.com
+            ec2.us-west-1.amazonaws.com
+            ec2.us-west-2.amazonaws.com
 
       # skip ではなく失敗にする（ADR-0602 決定14）。fork と Dependabot の run は secret を受けない。
       - name: Refuse untrusted Pull Requests
@@ -486,7 +532,7 @@ jobs:
           CI_PR: ${{ github.event.pull_request.number }}
         run: make ci-plan-prd-identity RUNNER_MODE=host
 
-  # required の context。本体の failure・cancelled・skipped を成功として数えない（README.md の「plan の job」）。
+  # required の context（README.md の「plan の job」）。
   plan-prd-identity:
     needs: [run-plan-prd-identity]
     if: ${{ always() }}
@@ -975,7 +1021,7 @@ jobs:
           CI_PR: ${{ github.event.pull_request.number }}
         run: make ci-plan-prd-workload RUNNER_MODE=host
 
-  # required の context。本体の failure・cancelled・skipped を成功として数えない（README.md の「plan の job」）。
+  # required の context（README.md の「plan の job」）。
   plan-prd-workload:
     needs: [run-plan-prd-workload]
     if: ${{ always() }}

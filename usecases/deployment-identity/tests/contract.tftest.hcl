@@ -58,7 +58,7 @@ run "outputs" {
     error_message = "5つの role の ARN が互いに異なっていません。"
   }
 
-  # log-archive の ops-ledger は、この出力から書き手と読み手の role ARN を受ける（deployment-identity/ADR-0201 決定27）。
+  # log-archive の ops-ledger は、この出力から書き手と読み手の role ARN を受ける（deployment-identity/ADR-0201 決定24）。
   assert {
     condition = output.ops_role_arns == {
       plan   = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-plan"
@@ -339,8 +339,8 @@ run "object_lock_wiring" {
   }
 
   assert {
-    condition     = one([for s in jsondecode(module.github_oidc.audit_evidence_policy).Statement : s.Resource if s.Sid == "PutWorkloadObjectLock"]) == "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an" && [for s in jsondecode(module.github_oidc.workload_3_policy).Statement : s.Resource if contains(flatten([s.Action]), "s3:PutBucketObjectLockConfiguration")] == ["arn:aws:s3:::tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an"]
-    error_message = "env が log-archive の apply の role に、Object Lock の既定の保持の書き込みが、audit-evidence の保管庫（audit-evidence の policy）と ops-ledger の記録の Bucket（workload-3）に渡っていません。"
+    condition     = one([for s in jsondecode(module.github_oidc.audit_evidence_policy).Statement : s.Resource if s.Sid == "PutWorkloadObjectLock"]) == "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an" && [for s in jsondecode(module.github_oidc.workload_3_policy).Statement : s.Resource if contains(flatten([s.Action]), "s3:PutBucketObjectLockConfiguration")] == [["arn:aws:s3:::tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an", "arn:aws:s3:::tabp-log-archive-ops-local-111111111111-ap-northeast-1-an"]]
+    error_message = "env が log-archive の apply の role に、Object Lock の既定の保持の書き込みが、audit-evidence の保管庫（audit-evidence の policy）と ops-ledger の2つの記録の Bucket（workload-3）に渡っていません。"
   }
 }
 
@@ -495,20 +495,20 @@ run "audit_evidence_boundary_wiring_at_cap" {
   }
 }
 
-run "no_audit_evidence_boundary_in_sandbox" {
+run "no_audit_evidence_boundary_in_dev" {
   command = apply
 
   variables {
-    env                          = "sandbox"
+    env                          = "dev"
     image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
-    state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
+    state_bucket_arn             = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
     state_key_arn                = "arn:aws:kms:ap-northeast-1:111111111111:key/abcdef01-2345-6789-abcd-ef0123456789"
     output_key_arn               = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-2345-6789-abcd-ef0123456789"
-    plan_output_bucket_arn       = "arn:aws:s3:::tabp-sandbox-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn      = "arn:aws:s3:::tabp-sandbox-tfapply-111111111111-ap-northeast-1-an"
+    plan_output_bucket_arn       = "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn      = "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an"
     break_glass_arns             = ["arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"]
   }
 
@@ -519,10 +519,10 @@ run "no_audit_evidence_boundary_in_sandbox" {
 
   assert {
     condition = output.permissions_boundary_arns == {
-      "image-registry-app" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-image-registry-app"
-      "ops-notification"   = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-ops-notification"
+      "image-registry-app" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry-app"
+      "ops-notification"   = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-ops-notification"
     }
-    error_message = "env が sandbox の permissions_boundary_arns が、image-registry の論理名 app と ops-notification の boundary の ARN だけを返していません（払い出しの無い env は払い出し専用の image-registry の boundary を持たない。audit-evidence の boundary は log-archive にだけ置く）。"
+    error_message = "env が dev の permissions_boundary_arns が、image-registry の論理名 app と ops-notification の boundary の ARN だけを返していません（払い出しの無い env は払い出し専用の image-registry の boundary を持たない。audit-evidence の boundary は log-archive にだけ置く）。"
   }
 }
 

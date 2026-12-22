@@ -1,5 +1,5 @@
 # kics-scan disable=e592a0c5-5bdb-414c-9066-5dba7cdea370,4bc4dd4c-7d8d-405e-a0fb-57fa4c31b4d9
-# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
+# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（usecases/account-baseline/README.md）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # 4bc4dd4c（HTTP の要求を受ける）: 書き手と読み手の文を env ごとに組むので、Statement を concat で書き、KICS が TLS の Deny を読めない。Deny の在ることは tests/policy.tftest.hcl の statements の run が見る。撤回: KICS が concat を評価するようになったとき。
 
 locals {
@@ -48,13 +48,35 @@ locals {
       Action    = ["s3:PutObjectRetention", "s3:PutObjectLegalHold", "s3:BypassGovernanceRetention"]
       Resource  = local.objects
     },
+    # header を省いた書き込みが既定の保持の値で条件キーを持つかは公式に記載が無いので、キーの有無でなく値で拒む（ops-ledger/ADR-0102 決定1）。
+    # 否定の演算子は条件キーが無い要求で真になるので、Null で値が在ることを確かめてから比べる。
     {
-      Sid       = "DenyRetentionOnWrite"
+      Sid       = "DenyOtherLockModeOnWrite"
       Effect    = "Deny"
       Principal = "*"
       Action    = "s3:PutObject"
       Resource  = local.objects
-      Condition = { Null = { "s3:object-lock-mode" = "false" } }
+      Condition = {
+        Null            = { "s3:object-lock-mode" = "false" }
+        StringNotEquals = { "s3:object-lock-mode" = var.retention.mode }
+      }
+    },
+    {
+      Sid       = "DenyShortRetentionOnWrite"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:PutObject"
+      Resource  = local.objects
+      Condition = { NumericLessThan = { "s3:object-lock-remaining-retention-days" = tostring(var.retention.days) } }
+    },
+    # COMPLIANCE の版は期限まで誰も消せないので、既定より長い保持は取り消せない保管になる。
+    {
+      Sid       = "DenyLongRetentionOnWrite"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:PutObject"
+      Resource  = local.objects
+      Condition = { NumericGreaterThan = { "s3:object-lock-remaining-retention-days" = tostring(var.retention.days) } }
     },
     {
       Sid       = "DenyLegalHoldOnWrite"

@@ -8,7 +8,7 @@
 
 | ID | タイトル | Status |
 | --- | --- | --- |
-| [0001](0001-log-archive-placement.md) | 記録の Bucket を log-archive のアカウントに1つ置き、sandbox にはこのユースケースの検証のためだけに置く | Accepted |
+| [0001](0001-log-archive-placement.md) | 記録の Bucket を log-archive のアカウントに1つ置く | Accepted |
 
 ### 01 保管の保護
 

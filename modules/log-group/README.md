@@ -29,7 +29,7 @@ CloudWatch Logs の Log Group を、保持日数と鍵による暗号化を必�
 | 持たないもの | 行き先 |
 | --- | --- |
 | 365 日より短い保持 | 責務外（ADR-0102 決定5・7）。要る usecase は、逸脱として Log Group ごと `internal/` に置き、ADR-0207 決定11 の記録を持つ |
-| `aws_cloudwatch_log_subscription_filter` | 置き場は未決。`docs/v1.0-plan/scope.md` 第9.3節（消費者が購読する）と ADR-0102 決定18（attachment は親と同じ module）が食い違い、決める側に返している（#91） |
+| `aws_cloudwatch_log_subscription_filter` | この一般 module は購読を持たない。購読が要る usecase は、Log Group と Subscription Filter をともに `internal/` に置く（ADR-0102 決定15・18） |
 | `aws_cloudwatch_log_metric_filter`・`aws_cloudwatch_log_index_policy`・`aws_cloudwatch_log_stream` | 要る usecase が Log Group ごと `internal/` に置く（ADR-0102 決定15・18） |
 | `aws_cloudwatch_log_data_protection_policy` | 何を機微とみなすかは usecase ごとに違い、一般 module が持つと入力の切り替えか、識別子を AWS の表現で受ける入力になる（ADR-0102 決定15、ADR-0204 決定2）。要る usecase が Log Group ごと `internal/` に置く |
 | `aws_cloudwatch_log_resource_policy` | AWS のサービスが書く Log Group は `modules/vended-log-group`。アカウント単位の policy（`policy_name`）は置かない（リージョンに10個までの共有の資源で、親を持たない） |
@@ -52,7 +52,7 @@ CloudWatch Logs の Log Group を、保持日数と鍵による暗号化を必�
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。使う引数が v6.68.0 の Provider の文書に在ること、引数と許容値が v6.70.0 の文書のとおりであることを確かめた。`terraform test` を走らせたのは 6.73.0 だけである
+- AWS Provider の下限は、この module が使う引数と振る舞いから導いた版を `versions.tf` が宣言する（ADR-0205 決定7）。`aws_cloudwatch_log_group` の `deletion_protection_enabled` が入った版が下限を決める。テストに使う版は `providers/` の正本が持つ
 - Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求である
 
 ## 公式実装の参照（ADR-0206 決定7・8）
@@ -70,7 +70,7 @@ CloudWatch Logs の Log Group を、保持日数と鍵による暗号化を必�
 
 採用しなかった知見と理由:
 
-- `aws-ia/cloudwatch-log-group` の保持日数の既定 `0`（無期限）: 保持日数を明示する方針（`docs/v1.0-plan/scope.md` 第9.3節）に反する
+- `aws-ia/cloudwatch-log-group` の保持日数の既定 `0`（無期限）: 保持日数を明示し無期限を選ばない規則（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定18）に反する
 - 同じ module の `name_prefix`: Provider が乱数を付け、Key Policy に渡す名前と一致させられない
 - 同じ module の IAM role と、`logs:CreateLogGroup` を含む Resource `"*"` の policy: 最小権限に反し、Log Group の暗黙の作成を許す（ADR-0301 決定8・9）
 - 同じ module の Service principal の文字列入力と `tags` の map 入力: AWS の表現をそのまま受ける入力になる（ADR-0204 決定2・5）

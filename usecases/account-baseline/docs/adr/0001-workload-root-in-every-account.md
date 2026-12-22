@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-11-24
 - Scope: account-baseline
-- Related: repository-wide/ADR-0102, repository-wide/ADR-0204, repository-wide/ADR-0604, account-baseline/ADR-0101, account-baseline/ADR-0102, account-baseline/ADR-0103, account-baseline/ADR-0105, security-tooling/ADR-0401
+- Related: repository-wide/ADR-0102, repository-wide/ADR-0204, repository-wide/ADR-0604, account-baseline/ADR-0101, account-baseline/ADR-0102, account-baseline/ADR-0103, account-baseline/ADR-0104, security-tooling/ADR-0401
 
 ## Context
 
@@ -11,22 +11,21 @@ Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS F
 
 AWS SRA は、Config と Access Analyzer をアカウントの onboarding と baselining で全アカウントに置くことを求め、EBS の既定の暗号化を「every account and Region」で有効にすることを求める。一方で、組織の trail・GuardDuty の組織の設定・Config の集約・組織の analyzer・Inspector・Security Hub は、委任管理者（security のアカウント）から持つ形を示す。
 
-アカウントは管理・security・log-archive・sandbox・dev・stg・prd の7つである（`docs/v1.0-plan/scope.md` 第10.1節）。1つの env の root は identity root と workload root の2つで、identity root は bootstrap と統制の構成物を持つ usecase だけを呼ぶ（repository-wide/ADR-0604 (state-split-by-apply-role) 決定3・4）。
+アカウントは管理・security・log-archive・dev・stg・prd の6つである（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。1つの env の root は identity root と workload root の2つで、identity root は bootstrap と統制の構成物を持つ usecase だけを呼ぶ（repository-wide/ADR-0604 (state-split-by-apply-role) 決定3・4）。
 
 ## Decision
 
-1. このユースケースは、7つのアカウントのすべての workload root から呼ぶ。identity root からは呼ばない。`env` は7つの env の token だけを受ける。
+1. このユースケースは、6つのアカウントのすべての workload root から呼ぶ。identity root からは呼ばない。`env` は6つの env の token だけを受ける。
 2. 持つのは、アカウントかリージョンに1つしか置けない安全側の設定だけとする。
    - アカウントに1つ: S3 Public Access Block（4項目）、セキュリティの代替の連絡先、IAM の password policy
    - リージョンごと: EBS の既定の暗号化、外部アクセスの analyzer（type `ACCOUNT`）、AWS Config の記録、VPC Block Public Access（`block-bidirectional`）、SSM document の公開共有の `Disable`、SSM Automation のログの出力先の `CloudWatch`、EMR の block public access（22 だけを許す）
-   - リージョンごと（使うリージョンだけ）: ECR の registry のスキャンの設定（account-baseline/ADR-0105）
-3. 組織の側の検知（組織の trail、GuardDuty、Config の集約、組織の analyzer、Inspector、Security Hub、検知の通知）は持たない。検知の設定・finding・通知の持ち主は `security-tooling` である。検知の有効・無効をアカウントとリージョンへ配る Organizations の policy は `organization-baseline` が持ち、その中身は `security-tooling` が決める。Inspector の有効化は持たず、メンバーのアカウントの ECR の registry のスキャンの設定（頻度と filter）だけを持つ。頻度と filter は ECR の側でしか変えられず、Inspector の有効化はそれを固定しない（account-baseline/ADR-0105）。
+   - リージョンごと（使うリージョンだけ）: ECR の registry のスキャンの設定（account-baseline/ADR-0104）
+3. 組織の側の検知（組織の trail、GuardDuty、Config の集約、組織の analyzer、Inspector、Security Hub、検知の通知）は持たない。検知の設定・finding・通知の持ち主は `security-tooling` である。検知の有効・無効をアカウントとリージョンへ配る Organizations の policy は `organization-baseline` が持ち、その中身は `security-tooling` が決める。Inspector の有効化は持たず、メンバーのアカウントの ECR の registry のスキャンの設定（頻度と filter）だけを持つ。頻度と filter は ECR の側でしか変えられず、Inspector の有効化はそれを固定しない（account-baseline/ADR-0104）。
 4. env による違いは `env` の token から導き、機能のフラグを入力に置かない（repository-wide/ADR-0204 (no-generic-escape-hatch)）。
-   - `sandbox`: AWS Config を置かない（account-baseline/ADR-0102 (config-recorder-except-sandbox)）
    - `admin`: IAM の password policy を置かない。管理アカウントの password policy は `organization-baseline` の break-glass が持つ。ECR の registry のスキャンの設定を置かない。管理アカウントは Inspector の範囲の外である（security-tooling/ADR-0401 決定6）
-5. 出力を持たない。消費者が無い。通知に値する metric を出す resource を持たないので、通知の Topic を受けない（`docs/v1.0-plan/scope.md` 第7節）。
+5. 出力を持たない。消費者が無い。通知に値する metric を出す resource を持たないので、通知の Topic を受けない（repository-wide/ADR-0102 (use-case-centric-scope) 決定25）。
 6. このユースケースは experimental で始める（repository-wide/ADR-0102 (use-case-centric-scope) 決定19-22）。免除されるのは公開契約の後方互換性だけである。
-7. stable へ昇格する条件は、7つのアカウントの env の root から呼ばれ、sandbox の検証を通ったことである。sandbox の検証の形は README の「検証方法」が持つ。
+7. stable へ昇格する条件は、6つのアカウントの workload root から呼ばれ、それぞれの昇格の apply が成功し、drift の検出で差が無いことである（repository-wide/ADR-0401 (testing-policy) 決定5）。
 8. 決定7 の条件が v1.0.0 の版を切るまでに満たされないときは、このユースケースを削除する。
 
 ## 検討した代替案
@@ -62,12 +61,12 @@ AWS SRA は、Config と Access Analyzer をアカウントの onboarding と ba
 
 ## 保証範囲
 
-- 保証すること: `env` が7つの token の外なら plan で落ちること。`sandbox` で Config を置かず、`admin` で password policy を置かず、ほかの env では両方を置くこと。account-baseline が持つアカウントかリージョンに1つの型を、ほかのユースケース・env・一般 module が宣言すれば層の検査で落ちること。reference の plan の間で password policy の値が `organization-baseline` の break-glass と食い違えば Policy Test で落ちること
-- 保証しないこと: このユースケースが実際に7つのアカウントの workload root から呼ばれること（呼び出す root の配置が決める）
+- 保証すること: `env` が6つの token の外なら plan で落ちること。`admin` で password policy を置かず、ほかの env では置くこと。どの env でも Config を置くこと。account-baseline が持つアカウントかリージョンに1つの型を、ほかのユースケース・env・一般 module が宣言すれば層の検査で落ちること。reference の plan の間で password policy の値が `organization-baseline` の break-glass と食い違えば Policy Test で落ちること
+- 保証しないこと: このユースケースが実際に6つのアカウントの workload root から呼ばれること（呼び出す root の配置が決める）
 
 ## 検証方法
 
-- Contract Test: `tests/validation.tftest.hcl` の `unknown_env` が、ほかの `env` を拒むことを確かめる。`tests/contract.tftest.hcl` の `workload_account`・`sandbox_has_no_config`・`management_account_has_no_password_policy` が、env ごとの合成の件数を確かめる
+- Contract Test: `tests/validation.tftest.hcl` の `unknown_env` が、ほかの `env` を拒むことを確かめる。`tests/contract.tftest.hcl` の `workload_account`・`management_account_has_no_password_policy` が、env ごとの合成の件数を確かめる
 - Static Analysis（`make layer-check`）: `LY401` が、アカウントかリージョンに1つの型が持ち主の外で宣言されることを落とす（password policy は `organization-baseline` も認める）。
 - Static Analysis（`make root-check`）: `conftest/hcl/root` の `RT106` が、すべての workload root が `account-baseline` をちょうど1回、`count`・`for_each` なしで呼ぶことを確かめる（決定1）。identity root から呼ばないことは `RT101` が確かめる
 - Policy Test（`make tf-policy`）: `PLAN-ACB-06` が、reference の plan の間で password policy の値（`conftest/plan/decl.json` の `account_baseline.password_policy_keys`）が食い違うことを落とす。比べる相手（層の宣言 `conftest/hcl/layer/decl.json` の `singletons` が password policy の持ち主とする usecase の password policy）が入力に無いときと、宣言の属性で値が1つも読めないときも落とす

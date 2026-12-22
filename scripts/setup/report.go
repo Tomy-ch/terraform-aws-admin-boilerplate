@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"slices"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -54,4 +55,35 @@ func (r *report) result() error {
 	}
 
 	return nil
+}
+
+// unreadable は、行の文に、読めなかった失敗を添える。err が nil ならそのまま。
+func unreadable(line string, err error) string {
+	if err == nil {
+		return line
+	}
+
+	return line + "（読めない: " + err.Error() + "）"
+}
+
+// setDiff は、整列した不足分と余剰分を、この順で返す。
+func setDiff(want, got []string) ([]string, []string) {
+	var missing, extra []string
+
+	for _, w := range want {
+		if !slices.Contains(got, w) {
+			missing = append(missing, w)
+		}
+	}
+
+	for _, g := range got {
+		if !slices.Contains(want, g) && !slices.Contains(extra, g) {
+			extra = append(extra, g)
+		}
+	}
+
+	slices.Sort(missing)
+	slices.Sort(extra)
+
+	return missing, extra
 }

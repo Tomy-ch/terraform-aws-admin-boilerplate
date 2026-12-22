@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,7 +17,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
-	"terraform-aws-boilerplate/scripts/lib/sandboxfixture"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -117,6 +117,10 @@ jobs:
 jobs:
   deploy-source-check-admin:
     runs-on: x
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       pr: ${{ steps.promotion-lock.outputs.pr }}
       head-sha: ${{ steps.promotion-lock.outputs.head_sha }}
@@ -144,6 +148,12 @@ jobs:
           name: promotion-lock-${{ github.run_attempt }}
           path: out/promotion-lock.json
           if-no-files-found: error
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: make promotion-egress-gate RUNNER_MODE=host
 `,
 		"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n",
 		"wf/b.yaml": "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n",
@@ -165,6 +175,52 @@ func treeWith(files map[string]string) map[string]string {
 	return tree
 }
 
+// editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
+
+// planJudgeTree は、validTree に env admin の plan の検査（context は plan-admin-identity）を足し、その判定の job が
+// 判定の step より前に downloadStep を inline で持つ木を返す。go-modules の action は置かない。
+func planJudgeTree() map[string]string {
+	tree := validTree()
+	tree["checks.json"] = `{"checks": [
+  {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
+  {"name": "b", "workflow": "b.yaml", "paths": ["x/**"], "scope": "change", "required": true},
+  {"name": "terraform-plan-admin", "workflow": "terraform-plan-admin.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["plan-admin-identity"]}
+]}`
+	tree["wf/terraform-plan-admin.yaml"] = "on:\n  workflow_call:\njobs:\n  p:\n    runs-on: x\n"
+	tree["wf/pr-gate.yaml"] = strings.Replace(tree["wf/pr-gate.yaml"], `  gate:
+    needs: [changes, call-a, call-b]
+`, `  call-terraform-plan-admin:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-admin')) }}
+    uses: ./.github/workflows/terraform-plan-admin.yaml
+  gate:
+    needs: [changes, call-a, call-b, call-terraform-plan-admin]
+`, 1)
+	tree["wf/deploy-gate-admin.yaml"] += `  run-plan-admin-identity:
+    needs: deploy-source-check-admin
+    runs-on: x
+    steps:
+      - run: make ci-plan-admin-identity RUNNER_MODE=host
+  plan-admin-identity:
+    needs: [run-plan-admin-identity]
+    if: ${{ always() }}
+    runs-on: x
+    permissions:
+      contents: read
+    steps:
+` + downloadStep + `      - name: Judge the identity plan
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: make ci-needs-judge RUNNER_MODE=host
+`
+	return tree
+}
+
+// editorconfig-checker-enable
+
+// goModulesAction は、downloadStep を正本の download の step として持つ go-modules の action の定義。
+var goModulesAction = "runs:\n  using: composite\n  steps:" + strings.ReplaceAll("\n"+strings.TrimSuffix(downloadStep, "\n"), "\n  ", "\n") + "\n"
+
 func treeFiles() ([]string, error) { return []string{"x/a.go", "y.md"}, nil }
 
 func runArgs(root string) []string {
@@ -176,114 +232,8 @@ func runArgs(root string) []string {
 	}
 }
 
-func sandboxArgs(t *testing.T, tree sandboxfixture.Tree) []string {
-	t.Helper()
-	root := sandboxfixture.Write(t, tree)
-	return []string{
-		"-rulesets", filepath.Join(root, sandboxfixture.RulesetsDir),
-		"-checks", filepath.Join(root, sandboxfixture.ChecksFile),
-		"-branches", filepath.Join(root, sandboxfixture.BranchesFile),
-		"-workflows", filepath.Join(root, sandboxfixture.WorkflowsDir),
-	}
-}
-
 func Test_run(t *testing.T) {
 	t.Parallel()
-
-	// 木は lib/sandboxfixture が持つ。
-	t.Run("sandbox の木", func(t *testing.T) {
-		t.Parallel()
-
-		// requiringSandbox は、deploy-admin.json の required に sandbox への apply を足した木を返す。判定の job の形の
-		// 検査は、ruleset がその context を required とするときに効く。
-		requiringSandbox := func(t *testing.T, tree sandboxfixture.Tree) sandboxfixture.Tree {
-			t.Helper()
-			return tree.Replace(t, sandboxfixture.RulesetsDir+"/deploy-admin.json", "\"context\": \"line-gate\"", "\"context\": \"sandbox-apply\", \"integration_id\": 15368 },\n          { \"context\": \"line-gate\"")
-		}
-
-		t.Run("ruleset が sandbox への apply を required としなければ、その context を数えない", func(t *testing.T) {
-			t.Parallel()
-			var out bytes.Buffer
-			require.NoError(t, run(sandboxArgs(t, sandboxfixture.New()), treeFiles, &out), out.String())
-			assert.Contains(t, out.String(), "ruleset の required context 3 件、検査 1 件と workflow 8 件")
-		})
-
-		t.Run("ruleset の sandbox への apply を報告する判定の job が形を満たす", func(t *testing.T) {
-			t.Parallel()
-			var out bytes.Buffer
-			require.NoError(t, run(sandboxArgs(t, requiringSandbox(t, sandboxfixture.New())), treeFiles, &out), out.String())
-			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 1 件と workflow 8 件")
-		})
-
-		t.Run("go-modules の action が在るのに読めなければ、判定せずに読めないで落ちる", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New()
-			tree[sandboxfixture.GoModulesAction] = "runs: [\n"
-			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &bytes.Buffer{}), gomodules.ErrUnreadable)
-		})
-
-		t.Run("go-modules の action の正本が環境を替える形を持てば、判定せずに落ちる", func(t *testing.T) {
-			t.Parallel()
-			require.ErrorIs(t, run(sandboxArgs(t, sandboxfixture.New().Replace(t, sandboxfixture.GoModulesAction, "        set -euo pipefail\n        # download", "        set -euo pipefail\n        echo X=1 >> \"$GITHUB_ENV\"\n        # download")), treeFiles, &bytes.Buffer{}), gomodules.ErrUnsafe)
-		})
-
-		t.Run("go-modules の action が無ければ、判定の job の download の step も run: として落ちる", func(t *testing.T) {
-			t.Parallel()
-			var out bytes.Buffer
-			require.ErrorIs(t, run(sandboxArgs(t, sandboxfixture.New().Without(t, sandboxfixture.GoModulesAction)), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "判定の step より前の step に run: を置けません")
-		})
-
-		t.Run("ruleset が sandbox への apply を required とするのに報告する job が無ければ落ちる", func(t *testing.T) {
-			t.Parallel()
-			tree := requiringSandbox(t, sandboxfixture.New()).Replace(t, sandboxfixture.SandboxWorkflow, "  sandbox-apply:\n", "  sandbox-judge:\n")
-			var out bytes.Buffer
-			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "required context `sandbox-apply` を報告する job は 1 件必要です（実際: 0）")
-		})
-
-		// ruleset がこの context を required としないとき、判定の job の欠けを落とすのは sandboxJudgeFindings だけである。
-		t.Run("sandbox への apply が required でなくても、照合の job を持つ workflow に判定の job が無ければ落ちる", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "  sandbox-apply:\n", "  sandbox-judge:\n")
-			var out bytes.Buffer
-			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "判定の job `sandbox-apply` がちょうど1つ要ります（0 件）")
-		})
-
-		t.Run("判定の job が apply の job を1つ待たなければ落ちる", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n", "    needs: [sandbox-apply-reuse, apply-sandbox-workload]\n")
-			var out bytes.Buffer
-			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "の needs: に `apply-sandbox-identity` がありません")
-		})
-
-		t.Run("sandbox の apply の workflow の pull_request に paths を置けば落ちる", func(t *testing.T) {
-			t.Parallel()
-			tree := requiringSandbox(t, sandboxfixture.New()).Replace(t, sandboxfixture.SandboxWorkflow, "    branches: # branch-set: deploy-env", "    paths:\n      - 'env/**'\n    branches: # branch-set: deploy-env")
-			var out bytes.Buffer
-			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "の pull_request に `paths` が残っています")
-		})
-
-		t.Run("sandbox への apply が required でなければ paths を置いても edited を欠いても通る", func(t *testing.T) {
-			t.Parallel()
-			tree := sandboxfixture.New().
-				Replace(t, sandboxfixture.SandboxWorkflow, "    branches: # branch-set: deploy-env", "    paths:\n      - 'env/**'\n    branches: # branch-set: deploy-env").
-				Replace(t, sandboxfixture.SandboxWorkflow, "types: [opened, synchronize, reopened, edited]", "types: [opened, synchronize, reopened]")
-			var out bytes.Buffer
-			require.NoError(t, run(sandboxArgs(t, tree), treeFiles, &out), out.String())
-		})
-
-		t.Run("sandbox の apply の workflow の types が edited を欠けば落ちる", func(t *testing.T) {
-			t.Parallel()
-			tree := requiringSandbox(t, sandboxfixture.New()).Replace(t, sandboxfixture.SandboxWorkflow, "types: [opened, synchronize, reopened, edited]", "types: [opened, synchronize, reopened]")
-			var out bytes.Buffer
-			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "terraform-apply-sandbox.yaml の pull_request の types は")
-		})
-	})
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -305,10 +255,42 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run(runArgs(root), treeFiles, &out))
 			assert.Contains(t, out.String(), "ruleset の required context 3 件、検査 2 件と workflow 6 件")
 		})
+
+		t.Run("go-modules の action が在れば、plan の判定の job は判定の step より前に正本と同じ download の step を持てる", func(t *testing.T) {
+			t.Parallel()
+			tree := planJudgeTree()
+			tree["actions/go-modules/action.yaml"] = goModulesAction
+			var out bytes.Buffer
+			require.NoError(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), out.String())
+			assert.Contains(t, out.String(), "検査 3 件と workflow 7 件")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("go-modules の action が在るのに読めなければ、判定せずに読めないで落ちる", func(t *testing.T) {
+			t.Parallel()
+			root := writeFixture(t, treeWith(map[string]string{"actions/go-modules/action.yaml": "runs: [\n"}))
+			require.ErrorIs(t, run(runArgs(root), treeFiles, &bytes.Buffer{}), gomodules.ErrUnreadable)
+		})
+
+		t.Run("go-modules の action の正本が環境を替える形を持てば、判定せずに落ちる", func(t *testing.T) {
+			t.Parallel()
+			action := "runs:\n  using: composite\n  steps:\n    - name: Download Go modules\n      shell: bash\n      run: |\n        GOWORK=off go -C scripts mod download\n        echo X=1 >> \"$GITHUB_ENV\"\n"
+			root := writeFixture(t, treeWith(map[string]string{"actions/go-modules/action.yaml": action}))
+			require.ErrorIs(t, run(runArgs(root), treeFiles, &bytes.Buffer{}), gomodules.ErrUnsafe)
+		})
+
+		t.Run("go-modules の action が無ければ、plan の判定の job の download の step も run: として落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := planJudgeTree()
+			src := tree["wf/deploy-gate-admin.yaml"]
+			at := strings.Index(src, downloadStep) + strings.Index(downloadStep, "        run: |")
+			var out bytes.Buffer
+			require.ErrorIs(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), fmt.Sprintf(":%d  job `plan-admin-identity` の判定の step より前の step に run: を置けません", strings.Count(src[:at], "\n")+1))
+		})
 
 		t.Run("違反は件数とともに、ファイルの順に並べて落ちる", func(t *testing.T) {
 			t.Parallel()

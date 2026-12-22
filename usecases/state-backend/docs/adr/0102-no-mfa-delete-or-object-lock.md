@@ -9,7 +9,7 @@
 
 S3 は、版の削除と版管理の停止に MFA を要求する MFA delete と、object の上書きと削除を期間で禁じる Object Lock を持つ。Security Hub の S3.20 は MFA delete を推奨する。
 
-MFA delete は Bucket の所有者（root）しか有効にできず、lifecycle の設定と併用できない。bootstrap は root を使わず（`docs/setup/bootstrap.md`）、state Bucket は lifecycle を持つ（state-backend/ADR-0103 (expire-noncurrent-state-versions)）。Object Lock は、S3 backend が lock file（`<key>.tflock`）を置いて消す動作と、sandbox の複製の破棄に干渉する。
+MFA delete は Bucket の所有者（root）しか有効にできず、lifecycle の設定と併用できない。bootstrap は root を使わず（`docs/setup/bootstrap.md`）、state Bucket は lifecycle を持つ（state-backend/ADR-0103 (expire-noncurrent-state-versions)）。Object Lock は、S3 backend が lock file（`<key>.tflock`）を置いて消す動作と、Bucket の破棄に干渉する。
 
 ## Decision
 
@@ -26,7 +26,7 @@ root での操作が要り、bootstrap の実行者を一時 IAM user に限る�
 
 ### 案B: Object Lock（governance）を掛ける
 
-lock file の削除が保持期間に当たる。sandbox の複製を destroy できなくなる。
+lock file の削除が保持期間に当たる。保持期間の間、Bucket を destroy できなくなる。
 
 ### 評価
 
@@ -52,7 +52,7 @@ state の版を、書き込みの権限を持つ主体からも守ること。
 ## 検証方法
 
 - Unit Test: `modules/s3/tests/naming.tftest.hcl` の `bucket_attributes` が、版管理が `Enabled` であることを mock の plan で確かめる
-- `modules/s3` は `aws_s3_bucket_object_lock_configuration` を持たず、`aws_s3_bucket_versioning` に `mfa` を渡さない。これを見る検査は無い（Policy で固定するかは #210）
+- Policy Test: `plan.state_backend_bucket`（`PLAN-SBB-*`）が、state Bucket（払い出した state Bucket を含む）ごとに、`object_lock_enabled` が plan で `false` に決まること、同じ plan にその Bucket を指すか指す先が plan で決まらない `aws_s3_bucket_object_lock_configuration` が無いこと、その Bucket の `aws_s3_bucket_versioning` が `mfa` を持たず、`mfa_delete` が `Enabled` に決まらず、`status` が `Enabled` であることを確かめる。reference の plan、env の identity root の mock の plan、CI の plan と apply の plan に掛かる
 - Security: `make kics` が c5b31ab9 を `modules/s3/main.tf` 以外の path で報告しないこと。抑止の宣言は同ファイル先頭の `kics-scan disable` が持つ
 
 ## 影響

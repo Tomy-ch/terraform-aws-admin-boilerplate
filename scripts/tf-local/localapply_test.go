@@ -188,7 +188,7 @@ func Test_localDeploy(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			writeRepo(t, root, map[string]string{branchdecl.File: branchesOK})
-			_, err := localDeploy(root, "sandbox")
+			_, err := localDeploy(root, "qa")
 			require.ErrorIs(t, err, errLocalRefs)
 		})
 	})
@@ -653,20 +653,6 @@ func Test_localTreeStep(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("管理アカウントの identity root が検証の器の env を手放せば、git を起動せずに errLocalValidation", func(t *testing.T) {
-			t.Parallel()
-			f := newLocalFlow(t, nil)
-			prepare(f, ciModeLocal)
-			writeRepo(t, f.d.root, map[string]string{
-				branchdecl.File:                strings.Replace(branchesOK, `"lines"`, `"validation": {"env": "sandbox"}, "lines"`, 1),
-				"env/sandbox/identity/main.tf": "module \"state_backend\" {}\n",
-				"env/admin/identity/main.tf":   "removed {\n  from = module.state_backend_sandbox\n\n  lifecycle {\n    destroy = false\n  }\n}\n",
-			})
-			require.ErrorIs(t, f.step("local-tree", "-state", f.state), errLocalValidation)
-			assert.NotContains(t, f.calls(), "git-")
-			assert.Empty(t, f.localState().Commit)
-		})
-
 		t.Run("state の root の名前が <env>-<root> の形でなければ、git を起動せずに errCIState", func(t *testing.T) {
 			t.Parallel()
 			f := newLocalFlow(t, nil)
@@ -680,7 +666,7 @@ func Test_localTreeStep(t *testing.T) {
 			t.Parallel()
 			f := newLocalFlow(t, nil)
 			prepare(f, ciModeLocal)
-			f.editState(func(s *ciState) { s.Root = "sandbox-identity" })
+			f.editState(func(s *ciState) { s.Root = "qa-identity" })
 			require.ErrorIs(t, f.step("local-tree", "-state", f.state), errLocalRefs)
 			assert.NotContains(t, f.calls(), "git-")
 		})
@@ -1142,7 +1128,7 @@ func Test_localApplyStep(t *testing.T) {
 			require.NoError(t, f.localPlan())
 			require.ErrorIs(t, f.localApply(), errApplyFailed)
 			assert.Contains(t, f.stdout.String(), "診断: kind=bpa-default-state; region=us-east-1; ")
-			assert.Contains(t, f.stdout.String(), "make local-bpa-reimport-admin REGIONS=us-east-1 で")
+			assert.Contains(t, f.stdout.String(), ".github/workflows/terraform-reimport.yaml を起動して region us-east-1 の")
 		})
 
 		t.Run("打ち切れば errApplyTimeout で、state を消し、やり直しは errLocalNotReady", func(t *testing.T) {
@@ -1398,71 +1384,6 @@ func Test_ensurePrivateDir(t *testing.T) {
 	})
 }
 
-func Test_localValidationClose(t *testing.T) {
-	t.Parallel()
-
-	removedSandbox := "removed {\n  from = module.state_backend_sandbox\n\n  lifecycle {\n    destroy = false\n  }\n}\n"
-	withSandbox := func(t *testing.T, body string) string {
-		t.Helper()
-		root := closeRepo(t, body)
-		require.NoError(t, os.MkdirAll(filepath.Join(root, "env", "sandbox", "identity"), 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(root, "env", "sandbox", "identity", "main.tf"), []byte("module \"state_backend\" {}\n"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(root, branchdecl.File), []byte(strings.Replace(closeBranches, `"revert": "revert/"`, `"revert": "revert/", "validation": {"env": "sandbox"}`, 1)), 0o600))
-		return root
-	}
-
-	t.Run("管理アカウントの identity root が検証の器の env を手放せば拒む", func(t *testing.T) {
-		t.Parallel()
-		err := localValidationClose(withSandbox(t, removedSandbox), "admin", "admin-identity")
-		require.ErrorIs(t, err, errLocalValidation)
-		assert.Equal(t, 1, exitCode(err))
-		assert.Contains(t, err.Error(), "env/admin/identity/main.tf（1 件）")
-	})
-
-	t.Run("ほかの env を手放すだけなら通る", func(t *testing.T) {
-		t.Parallel()
-		require.NoError(t, localValidationClose(withSandbox(t, closeRemoved), "admin", "admin-identity"))
-	})
-
-	t.Run("validation の宣言が無ければ removed block を読まずに通る", func(t *testing.T) {
-		t.Parallel()
-		root := closeRepo(t, "removed {\n")
-		require.NoError(t, localValidationClose(root, "admin", "admin-identity"))
-	})
-
-	t.Run("管理アカウントでない env と workload root は何も読まない", func(t *testing.T) {
-		t.Parallel()
-		absent := filepath.Join(t.TempDir(), "absent")
-		require.NoError(t, localValidationClose(absent, "admin", "admin-workload"))
-		require.NoError(t, localValidationClose(withSandbox(t, removedSandbox), "security", "security-identity"))
-	})
-
-	t.Run("管理アカウントの identity root を読めなければ拒む", func(t *testing.T) {
-		t.Parallel()
-		err := localValidationClose(withSandbox(t, "removed {\n"), "admin", "admin-identity")
-		require.ErrorIs(t, err, bootstrapclose.ErrInput)
-	})
-
-	t.Run("root の宣言を読めなければ拒む", func(t *testing.T) {
-		t.Parallel()
-		err := localValidationClose(t.TempDir(), "admin", "admin-identity")
-		require.ErrorIs(t, err, bootstrapclose.ErrInput)
-	})
-
-	t.Run("分岐の宣言を読めなければ拒む", func(t *testing.T) {
-		t.Parallel()
-		root := closeRepo(t, "")
-		require.NoError(t, os.WriteFile(filepath.Join(root, branchdecl.File), []byte("{"), 0o600))
-		err := localValidationClose(root, "admin", "admin-identity")
-		require.ErrorIs(t, err, bootstrapclose.ErrInput)
-	})
-}
-
-// memberDeletePlan は、管理アカウントの state のメンバーの構成物を1件削除する plan の JSON。
-const memberDeletePlan = `{"format_version":"1.2",` +
-	`"prior_state":{"values":{"root_module":{"child_modules":[{"resources":[{"address":"module.state_backend_dev.aws_s3_bucket.this","mode":"managed"}]}]}}},` +
-	`"resource_changes":[{"address":"module.state_backend_dev.aws_s3_bucket.this","mode":"managed","change":{"actions":["delete"]}}],"output_changes":{}}`
-
 func Test_localMemberDelete(t *testing.T) {
 	t.Parallel()
 
@@ -1549,3 +1470,8 @@ func Test_localMemberDelete(t *testing.T) {
 		require.ErrorIs(t, err, errCIState)
 	})
 }
+
+// memberDeletePlan は、管理アカウントの state のメンバーの構成物を1件削除する plan の JSON。
+const memberDeletePlan = `{"format_version":"1.2",` +
+	`"prior_state":{"values":{"root_module":{"child_modules":[{"resources":[{"address":"module.state_backend_dev.aws_s3_bucket.this","mode":"managed"}]}]}}},` +
+	`"resource_changes":[{"address":"module.state_backend_dev.aws_s3_bucket.this","mode":"managed","change":{"actions":["delete"]}}],"output_changes":{}}`

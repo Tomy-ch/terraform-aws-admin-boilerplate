@@ -1,9 +1,10 @@
 // Package ghactions は、GitHub の REST から、デプロイブランチの先頭と、その先頭への push の apply の run の結果を、読み切れる
 // 応答だけで読みます。
 //
-// 読み手は promotion-lock（admin の昇格の受付、ADR-0603 決定40〜42）と promotion-order（prd の昇格の受付）である。
-// どちらも、読み切れない応答・欠けた行・問いと合わない記録を成功に数えない。同じ証拠を道具ごとに別の規則で読むと、一方が
-// 拒む応答をもう一方が受け付ける。
+// 読み手は promotion-lock（admin の昇格の受付、ADR-0603 決定40〜42）と promotion-order（prd の昇格の受付）と
+// promotion-egress（昇格の egress の許可の受付）と release（Release の記録、ADR-0601 決定25）である。
+// いずれも、読み切れない応答・欠けた行・問いと合わない記録を成功に数えない。同じ証拠を道具ごとに別の規則で読むと、ある道具が
+// 拒む応答を別の道具が受け付ける。
 package ghactions
 
 import (
@@ -31,11 +32,13 @@ type Getter interface {
 }
 
 // HTTPGetter は、token を付けて GitHub の REST を読む [Getter]。Deadline を過ぎた要求は送らない。artifact の zip の取得は
-// 別のホストへの redirect になり、net/http は別のホストへ Authorization を渡さない。
+// 別のホストへの redirect になり、net/http は別のホストへ Authorization を渡さない。MaxBody が正なら、本体がそれを
+// 超える応答を読み切らずに [ErrAPI] にする。
 type HTTPGetter struct {
 	Client   *http.Client
 	Token    string
 	Deadline time.Time
+	MaxBody  int64
 }
 
 // Get は、u を1回読み、本体と次の頁の URL を返します。200 でなければ [ErrAPI]。
@@ -54,9 +57,16 @@ func (h HTTPGetter) Get(u string) ([]byte, string, error) {
 		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
+	var r io.Reader = resp.Body
+	if h.MaxBody > 0 {
+		r = io.LimitReader(resp.Body, h.MaxBody+1)
+	}
+	body, err := io.ReadAll(r)
 	if err != nil {
 		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+	}
+	if h.MaxBody > 0 && int64(len(body)) > h.MaxBody {
+		return nil, "", xerrors.Wrapf(ErrAPI, "%s: 本体が上限 %d を超えます", u, h.MaxBody)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", xerrors.Wrapf(ErrAPI, "%s: HTTP %d", u, resp.StatusCode)

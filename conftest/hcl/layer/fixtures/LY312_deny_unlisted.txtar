@@ -1,0 +1,10 @@
+-- modules/m/main.tf --
+resource "aws_s3_bucket" "this" {
+  lifecycle {
+    ignore_changes = [tags]
+  }
+}
+-- modules/m/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}

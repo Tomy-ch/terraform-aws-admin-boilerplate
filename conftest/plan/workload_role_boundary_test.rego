@@ -3,7 +3,7 @@ package plan.workload_role_boundary_test
 import data.plan.fixture
 import data.plan.workload_role_boundary as p
 
-boundary := "arn:aws:iam::123456789012:policy/tabp-sandbox-ci-boundary-ops-notification"
+boundary := "arn:aws:iam::123456789012:policy/tabp-stg-ci-boundary-ops-notification"
 
 role(address, name, b) := {"address": address, "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": name, "arn": sprintf("arn:aws:iam::123456789012:role/%s", [name]), "permissions_boundary": b}, "after_unknown": {}}}
 
@@ -11,7 +11,7 @@ heartbeat := "module.ops_notification.module.heartbeat.aws_iam_role.this"
 
 chat := "module.ops_notification.module.chat.aws_iam_role.this"
 
-valid := [role(heartbeat, "tabp-sandbox-ops-heartbeat", boundary), role(chat, "tabp-sandbox-ops-chat", boundary)]
+valid := [role(heartbeat, "tabp-stg-ops-heartbeat", boundary), role(chat, "tabp-stg-ops-chat", boundary)]
 
 decl := {"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"]}}}
 
@@ -31,14 +31,14 @@ test_pass_valid if {
 
 # 宣言の外の module の role と、宣言した module の role でない resource は見ない。
 test_pass_other_resources_ignored if {
-	other := role("module.network_foundation.module.vpc.aws_iam_role.flow_logs", "tabp-sandbox-vpc-flow-logs", null)
-	policy := {"address": "module.ops_notification.module.chat.aws_iam_policy.read", "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {"name": "tabp-sandbox-ops-chat-read"}, "after_unknown": {}}}
+	other := role("module.network_foundation.module.vpc.aws_iam_role.flow_logs", "tabp-stg-vpc-flow-logs", null)
+	policy := {"address": "module.ops_notification.module.chat.aws_iam_policy.read", "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {"name": "tabp-stg-ops-chat-read"}, "after_unknown": {}}}
 	count(messages_for(array.concat(valid, [other, policy]), decl)) == 0
 }
 
 # module の index key を除いた address で宣言と突き合わせる。
 test_pass_indexed_module if {
-	rcs := [role("module.ops_notification[\"a\"].module.heartbeat.aws_iam_role.this", "tabp-sandbox-ops-heartbeat", boundary)]
+	rcs := [role("module.ops_notification[\"a\"].module.heartbeat.aws_iam_role.this", "tabp-stg-ops-heartbeat", boundary)]
 	count(messages_for(rcs, decl)) == 0
 }
 
@@ -97,22 +97,22 @@ test_violation_role_without_declared_boundary if {
 	every b in [
 		null,
 		"",
-		"arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary",
-		"arn:aws:iam::123456789012:policy/tabp-sandbox-ci-boundary-other",
-		"arn:aws:iam::123456789012:policy/tabp-sandbox-ci-boundary-ops-notification-x",
-		"x-arn:aws:iam::123456789012:policy/tabp-sandbox-ci-boundary-ops-notification",
-		"arn:aws:iam::210987654321:policy/tabp-sandbox-ci-boundary-ops-notification",
+		"arn:aws:iam::123456789012:policy/tabp-stg-workload-boundary",
+		"arn:aws:iam::123456789012:policy/tabp-stg-ci-boundary-other",
+		"arn:aws:iam::123456789012:policy/tabp-stg-ci-boundary-ops-notification-x",
+		"x-arn:aws:iam::123456789012:policy/tabp-stg-ci-boundary-ops-notification",
+		"arn:aws:iam::210987654321:policy/tabp-stg-ci-boundary-ops-notification",
 		"arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-ops-notification",
 		"arn:aws:iam::aws:policy/AdministratorAccess",
 	] {
-		rcs := [role(heartbeat, "tabp-sandbox-ops-heartbeat", b), valid[1]]
+		rcs := [role(heartbeat, "tabp-stg-ops-heartbeat", b), valid[1]]
 		fixture.has(sprintf("[PLAN-WRB-01] p.json: %s の permissions_boundary", [heartbeat]), messages_for(rcs, decl))
 	}
 }
 
 # role の名前は <name_prefix>- に、宣言した usecase の IAM の接頭辞を続けて始まる。
 test_violation_role_name_outside_usecase_prefix if {
-	every name in ["tabp-sandbox-heartbeat", "tabp-sandbox-ci-heartbeat", "tabp-sandbox-OPS-heartbeat", "x-tabp-sandbox-ops-heartbeat"] {
+	every name in ["tabp-stg-heartbeat", "tabp-stg-ci-heartbeat", "tabp-stg-OPS-heartbeat", "x-tabp-stg-ops-heartbeat"] {
 		rcs := [role(heartbeat, name, boundary), valid[1]]
 		fixture.has(sprintf("[PLAN-WRB-01] p.json: %s の permissions_boundary", [heartbeat]), messages_for(rcs, decl))
 	}
@@ -121,7 +121,7 @@ test_violation_role_name_outside_usecase_prefix if {
 # 入れ子の module の接頭辞も宣言できる。
 test_pass_nested_module_prefix if {
 	d := {"modules": {"module.workload.module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"]}}}
-	rcs := [role("module.workload.module.ops_notification.module.heartbeat.aws_iam_role.this", "tabp-sandbox-ops-heartbeat", boundary)]
+	rcs := [role("module.workload.module.ops_notification.module.heartbeat.aws_iam_role.this", "tabp-stg-ops-heartbeat", boundary)]
 	count(messages_for(rcs, d)) == 0
 }
 
@@ -148,7 +148,7 @@ test_violation_role_missing_in_one_declared_root if {
 
 # 宣言していない root のファイルに在る、宣言した module の role も boundary を見る。
 test_violation_role_in_undeclared_root_still_checked if {
-	msgs := messages_files({"a-workload": valid, "b-workload": valid, "c-workload": [role(heartbeat, "tabp-sandbox-ops-heartbeat", null)]}, two_roots)
+	msgs := messages_files({"a-workload": valid, "b-workload": valid, "c-workload": [role(heartbeat, "tabp-stg-ops-heartbeat", null)]}, two_roots)
 	fixture.has(sprintf("[PLAN-WRB-01] c-workload.json: %s の permissions_boundary", [heartbeat]), msgs)
 	count(msgs) == 1
 }
@@ -180,7 +180,6 @@ real_roles := {
 	"dev-workload": ["ops"],
 	"stg-workload": ["ops"],
 	"prd-workload": ["ops"],
-	"sandbox-workload": ["ops"],
 	"ops-notification": ["ops"],
 	"security-tooling": ["sec"],
 	"audit-evidence": ["cfg", "gd"],
@@ -206,7 +205,7 @@ test_pass_real_declaration_log_archive_before_guardduty if {
 
 real_env(root) := trim_suffix(root, "-workload") if endswith(root, "-workload")
 
-real_env(root) := "sandbox" if not endswith(root, "-workload")
+real_env(root) := "stg" if not endswith(root, "-workload")
 
 real_role(root, "ops") := role("module.ops_notification.module.heartbeat.aws_iam_role.this", sprintf("tabp-%s-ops-heartbeat", [real_env(root)]), sprintf("arn:aws:iam::123456789012:policy/tabp-%s-ci-boundary-ops-notification", [real_env(root)]))
 
@@ -240,7 +239,7 @@ test_violation_real_declaration_role_missing_per_root if {
 
 # 実の宣言の ops-notification の module は、heartbeat のほかの role（chat）も boundary を見る。
 test_violation_real_declaration_other_role_in_module if {
-	chat_role := role("module.ops_notification.module.chat.aws_iam_role.this", "tabp-sandbox-ops-chat", null)
+	chat_role := role("module.ops_notification.module.chat.aws_iam_role.this", "tabp-stg-ops-chat", null)
 	msgs := p.deny with input as plan_files({"ops-notification": [real_role("ops-notification", "ops"), chat_role]})
 	fixture.has("[PLAN-WRB-01] ops-notification.json: module.ops_notification.module.chat.aws_iam_role.this の permissions_boundary", msgs)
 	count(msgs) == 1

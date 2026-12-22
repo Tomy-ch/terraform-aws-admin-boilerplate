@@ -12,25 +12,19 @@
 
 ## 現在の配線状態
 
-**Terraform の実装は、ユースケースの `usecases/state-backend/` と `usecases/deployment-identity/`（bootstrap の段1-4 の分）と `usecases/finops/`・`usecases/network-foundation/`・`usecases/private-aws-access/`・`usecases/dns-zone/`・`usecases/audit-evidence/`・`usecases/ops-notification/`・`usecases/image-registry/`・`usecases/organization-baseline/`・`usecases/account-baseline/`・`usecases/security-tooling/`・`usecases/ops-ledger/`、管理アカウントの identity root の `env/admin/identity/` と workload root の `env/admin/`、security と log-archive の identity root の `env/security/identity/`・`env/log-archive/identity/` と workload root の `env/security/`・`env/log-archive/`、dev と stg と prd と sandbox の identity root の `env/dev/identity/`・`env/stg/identity/`・`env/prd/identity/`・`env/sandbox/identity/`、dev と stg と prd と sandbox の workload root の `env/dev/`・`env/stg/`・`env/prd/`・`env/sandbox/`、一般 module の `modules/s3/`・`modules/kms/`・`modules/log-group/`・`modules/vended-log-group/`・`modules/sns/`・`modules/vpc/`・`modules/default-regions/` だけである。** 決定（`docs/adr/`）と、それを守る機構
+**Terraform の実装は、ユースケースの `usecases/state-backend/` と `usecases/deployment-identity/` と `usecases/finops/`・`usecases/network-foundation/`・`usecases/private-aws-access/`・`usecases/dns-zone/`・`usecases/audit-evidence/`・`usecases/ops-notification/`・`usecases/image-registry/`・`usecases/organization-baseline/`・`usecases/account-baseline/`・`usecases/security-tooling/`・`usecases/ops-ledger/`、管理アカウントの identity root の `env/admin/identity/` と workload root の `env/admin/`、security と log-archive の identity root の `env/security/identity/`・`env/log-archive/identity/` と workload root の `env/security/`・`env/log-archive/`、dev と stg と prd の identity root の `env/dev/identity/`・`env/stg/identity/`・`env/prd/identity/`、dev と stg と prd の workload root の `env/dev/`・`env/stg/`・`env/prd/`、一般 module の `modules/s3/`・`modules/kms/`・`modules/log-group/`・`modules/vended-log-group/`・`modules/sns/`・`modules/vpc/`・`modules/default-regions/` だけである。** 決定（`docs/adr/`）と、それを守る機構
 （`.github/` / `.makefiles/` / `scripts/` / `docker/`）は配線済みである。次はいずれも未配線とする。
 
-- `usecases/` / `env/` —— `state-backend`・`deployment-identity`・`organization-baseline`・`finops`・`network-foundation`・`private-aws-access`・`dns-zone`・`audit-evidence`・`ops-notification`・`image-registry`・`account-baseline`・`security-tooling`・`ops-ledger` と管理アカウントと security と log-archive の identity root と workload root と、dev と stg と prd と sandbox の identity root と workload root のほかに、ユースケースと環境が無い。`account-baseline` と `finops` を呼ぶ env は管理・security・log-archive・dev・stg・prd・sandbox の workload root だけで、`image-registry` を呼ぶ env は dev・stg・prd・sandbox の workload root だけで、`ops-ledger` を呼ぶ env は log-archive の workload root だけで、`network-foundation`・`private-aws-access`・`dns-zone` を呼ぶ env は無い
-- 発火側が所有する状態の検査（[0601](docs/adr/0601-change-delivery-path.md) 決定20-23 の検証方法）—— `lifecycle.ignore_changes`
-  を決定20 の一覧に限る HCL の検査、発火側の role の PassRole と Service の更新の Policy Test、元にする revision の
-  Contract Test は未作成である。決定20 の一覧を使う最初のユースケースを足す変更が作る
-- Release の契機の実環境テスト（[0401](docs/adr/0401-testing-policy.md) 決定8）—— 実環境テストの複製のテストは、どのユースケースのものも
-  `terraform-test-sandbox.yaml` の push（宣言か依存の変わった use case）と手動の起動だけで走り、Release の契機からは走らない（#816）
+- `usecases/` / `env/` —— `state-backend`・`deployment-identity`・`organization-baseline`・`finops`・`network-foundation`・`private-aws-access`・`dns-zone`・`audit-evidence`・`ops-notification`・`image-registry`・`account-baseline`・`security-tooling`・`ops-ledger` と管理アカウントと security と log-archive の identity root と workload root と、dev と stg と prd の identity root と workload root のほかに、ユースケースと環境が無い。`account-baseline` と `finops` を呼ぶ env は管理・security・log-archive・dev・stg・prd の workload root だけで、`image-registry` を呼ぶ env は dev・stg・prd の workload root だけで、`ops-ledger` を呼ぶ env は log-archive の workload root だけで、`network-foundation`・`private-aws-access`・`dns-zone` を呼ぶ env は無い
+- 発火側が所有する状態の検査（[0601](docs/adr/0601-change-delivery-path.md) 決定20-23 の検証方法）—— 発火側の role の PassRole と
+  Service の更新の Policy Test、元にする revision の Contract Test は未作成で、決定20 の一覧の `aws_ecs_service` の行を使う
+  最初のユースケースを足す変更が作る
 - サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-17、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-23、
-  [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しと、
-  それを dev・stg・prd・sandbox の identity root だけに置く検査と、決定8 の parameter は未作成である。払い出しを置く変更が作る。決定7 の設定と確認の
-  入口（`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、読む parameter が無いので、どの env でも実行していない。
-  受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方のリポジトリを使う sandbox の
-  受け入れが確かめる
-- Terraform の外の AWS の書き込みの機構（[0606](docs/adr/0606-out-of-band-aws-operations.md)、Proposed）—— 運用機構 `ops-migrate` の check・plan・apply・verify、
-  各 env の identity root の用途の role、記録の Bucket（`ops-ledger`。log-archive の workload root が呼ぶ）と、7つの env の ops の
-  environment と承認者の宣言、dev の workflow は配線済みで、dev 以外の env の workflow は未作成である。dev での最初の plan から照合までの
-  確かめの後に、ほかの env の workflow を足し、0606 を Accepted にする変更がこの行を外す（#1909）
+  [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しの
+  資源と role と決定8 の parameter は、dev・stg・prd の identity root に配線済みである。決定7 の設定と確認の入口
+  （`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、値を置く受け側の environment が無いので、どの env でも
+  実行していない。受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方の
+  リポジトリを使う dev の受け入れが確かめる
 
 **未配線の道具について「実行した」と報告しない。** 配線され次第この節から外し、この節が空になったとき節ごと削除する。
 
@@ -197,7 +191,7 @@ v1.0.0 より前では次を解除する。
 
 - **道具はそのまま実行する。** version manager のサブコマンドで包まない（[0501](docs/adr/0501-development-tooling-composition.md) 決定20）。bare で解決しないなら、直すのは `PATH` であって wrapper ではない。
 - **Terraform コードを変更したら、最低限 `terraform fmt` / `terraform validate` / TFLint / `terraform test` を実行する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定28）。security / policy の道具が配線されていれば、それらも実行する。
-- **実 AWS の優先順位は mock → plan → 実 provider → 実 AWS**（[0501](docs/adr/0501-development-tooling-composition.md) 決定30）。Unit Test で確認できることのために resource を作らない。作る場合は、破棄の失敗を検出できる構成で行う（[0401](docs/adr/0401-testing-policy.md) 決定14-16）。
+- **実 AWS の優先順位は mock → plan → 実 provider → 実 AWS**（[0501](docs/adr/0501-development-tooling-composition.md) 決定30）。Unit Test で確認できることのために resource を作らない。このリポジトリでは実環境で resource を作って調べない（[0401](docs/adr/0401-testing-policy.md) 決定5）。
 - **CI の実行結果は、失敗したステップのログから読む。** 実行全体のログを引くと、失敗と無関係な出力が大量に混じる。全体を引くときは、何で絞り込めなかったかを述べる。**ゲートの判定を、行や件数を落とすフィルタ越しに報告しない。**
 - **`terraform console` で評価する。** 複雑な expression を推測だけで実装しない（[0501](docs/adr/0501-development-tooling-composition.md) 決定27）。
 

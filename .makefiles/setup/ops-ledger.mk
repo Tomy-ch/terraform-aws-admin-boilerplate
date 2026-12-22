@@ -15,7 +15,7 @@ define SETUP_OPS_LEDGER_RUN
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/$(SETUP_OPS_LEDGER_ROOT)")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" $(2)
 endef
 
-.PHONY: setup-ops-ledger-stage2-check ## identity root の段2 の前: 記録の鍵の alias が Enabled の鍵を指し、Key Policy が log-archive のほかの env のアカウントの root に alias を指した DescribeKey だけを許し、記録の Bucket の既定の保持が COMPLIANCE・retention_days の日数（PROFILE=<log-archive の read-only の profile>）
+.PHONY: setup-ops-ledger-stage2-check ## identity root の段2 の前: 記録の鍵の alias が Enabled の鍵を指し、Key Policy が local ops_envs の log-archive のほかの env のアカウントの root に alias を指した DescribeKey だけを許し、記録の Bucket の既定の保持が COMPLIANCE・retention_days の日数（PROFILE=<log-archive の read-only の profile>）
 setup-ops-ledger-stage2-check:
 	$(call SETUP_OPS_LEDGER_RUN,ops-ledger-stage2-check,-usecase "$(SETUP_OPS_LEDGER_ROOT)")
 
