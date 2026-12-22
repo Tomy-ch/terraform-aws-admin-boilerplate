@@ -147,7 +147,7 @@ func applyEnvs(src string) ([]string, error) {
 	for _, job := range workflow.SplitJobs(src).Jobs {
 		shared := isSharedEnvJob(job)
 		if shared && hasEntry(job, otherEntry) {
-			return nil, xerrors.Wrapf(errTrigger, "job %s が lock を残す入口とほかの CI の入口を併せ持ちます。lock を残す job か apply の job かを決められません", job.ID)
+			return nil, xerrors.Wrapf(errTrigger, "job %s が apply と environment を共有する入口（%s）とほかの CI の入口を併せ持ちます。apply の job かを決められません", job.ID, sharedEnvNames())
 		}
 		from, to, hasSteps := workflow.StepsSpan(job)
 		for i, l := range job.Lines {
@@ -169,6 +169,15 @@ func applyEnvs(src string) ([]string, error) {
 		}
 	}
 	return envs, nil
+}
+
+// sharedEnvNames は sharedEnvKinds の入口の接頭辞を「・」でつなぎます。
+func sharedEnvNames() string {
+	names := make([]string, 0, len(sharedEnvKinds))
+	for _, k := range sharedEnvKinds {
+		names = append(names, "ci-"+k.Name+"-*")
+	}
+	return strings.Join(names, "・")
 }
 
 // isSharedEnvJob はコメントと step の name: の行を数えない。

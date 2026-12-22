@@ -185,6 +185,13 @@ func Test_applyEnvs(t *testing.T) {
 			require.ErrorIs(t, err, errTrigger)
 		})
 	}
+
+	t.Run("取り込み直しの入口と apply の入口を併せ持つ job は、共有する入口を名指して失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, err := applyEnvs("jobs:\n  a:\n    environment: x-apply\n    steps:\n      - run: make ci-apply-x-workload\n      - run: make ci-reimport-x-workload\n")
+		require.ErrorIs(t, err, errTrigger)
+		assert.Contains(t, err.Error(), "apply と environment を共有する入口（ci-hold-*・ci-reimport-*）")
+	})
 }
 
 func Test_renderPushBranches(t *testing.T) {
