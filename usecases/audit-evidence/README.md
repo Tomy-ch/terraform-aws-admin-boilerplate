@@ -4,7 +4,7 @@
 
 ## 解決する問題
 
-記録される側の主体（管理アカウントを含む）が、自分の記録を消すことも、鍵を止めて読めなくすることもできない場所に、証跡を保持の期間のあいだ残す（[`docs/v1.0-plan/scope.md`](../../docs/v1.0-plan/scope.md) 第10.1節）。書き手は AWS のサービスだけで、人と CI の主体は object を書かず、消さず、保持を変えない（[audit-evidence/ADR-0102](docs/adr/0102-archive-bucket-policy.md)）。
+記録される側の主体（管理アカウントを含む）が、自分の記録を消すことも、鍵を止めて読めなくすることもできない場所に、証跡を保持の期間のあいだ残す（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）。書き手は AWS のサービスだけで、人と CI の主体は object を書かず、消さず、保持を変えない（[audit-evidence/ADR-0102](docs/adr/0102-archive-bucket-policy.md)）。
 
 ## 実行形態とネットワーク境界
 
@@ -77,7 +77,7 @@ unsupported:
 | storage class の移行 | 費用の最適化で一意の推奨が無く、調査の取り出しに遅延と最低保管期間が掛かる |
 | legal hold と event hold | Bucket Policy が拒む（[audit-evidence/ADR-0102](docs/adr/0102-archive-bucket-policy.md)） |
 | 書き手が object ごとに保持を指定すること | 既定の保持を超える指定と、別の mode の指定は Bucket Policy が拒む |
-| ALB・VPC Flow Logs・CloudFront・WAF・Route 53 のログをこの Bucket へ寄せること | それぞれを出すユースケースの Log Group か Bucket が持つ（`docs/v1.0-plan/scope.md` 第9.3節）。ALB のアクセスログの宛先は SSE-S3 に限られる |
+| ALB・VPC Flow Logs・CloudFront・WAF・Route 53 のログをこの Bucket へ寄せること | それぞれを出すユースケースの Log Group か Bucket が持つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定26）。ALB のアクセスログの宛先は SSE-S3 に限られる |
 | trail と data events の selector を持つこと | 組織の trail（`security-tooling`）が持つ |
 | Security Lake | v1.0 の範囲の外 |
 

@@ -1,7 +1,9 @@
 // Package main は、リリースタグとリリースブランチを作成するツール。
 //
-//	tag    -bump <patch|minor|major>                     基点のブランチの HEAD にタグを打ち、GitHub Release を作る
+//	tag    -bump <patch|minor|major>                     基点のブランチの先頭を固定し、必須の検査の記録が達成なら
+//	                                                     その commit にタグを打ち、記録を添えた GitHub Release を作る
 //	tag    -version <vX.Y.Z>                             指定の版で同じことをする（タグが無い初回はこちら）
+//	tag    -resume <vX.Y.Z>                              打ったタグの Release と記録の asset の欠けだけを足す
 //	branch -bump <patch|minor|major> -line <役割>        次バージョンの線を切り、デフォルトブランチに設定する
 //
 // 基点のブランチ（release_base）、線の役割（release / hotfix）の接頭辞、版の形は、分岐のパターンの宣言
@@ -9,6 +11,9 @@
 //
 // -bump は `git tag` の最新の版を起点に次バージョンを決める。-version は
 // 既存のどのタグよりも新しい版だけを受け付け、-bump と同時には指定できない。
+//
+// タグの前に、管理側の usecase ごとの必須の検査を、固定した commit について走らせて記録を作り、未達ならタグを
+// 打たずに止まる（ADR-0601 決定25。段は record.go）。
 //
 // 取り消しの効かない操作（タグの push / Release の作成 / デフォルトブランチの切り替え）を
 // 含むため、make のレシピではなくここに在る。理由は scripts/README.md の release 行。
@@ -25,12 +30,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/releaserecord"
 	"terraform-aws-boilerplate/scripts/lib/reporoot"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -65,6 +72,11 @@ var (
 	errUnknownSubcommand  = xerrors.New("❌ unknown subcommand (tag / branch)")
 	errUnknownLine        = xerrors.New("❌ -line は線の役割を指定してください")
 	errNoReleaseBase      = xerrors.New("❌ 宣言に release_base の印を持つブランチがありません")
+	errBaseMoved          = xerrors.New("❌ 記録を作る間に基点のブランチの先頭が動きました。タグを打たずに止めました。打ち直してください")
+	errAssetMismatch      = xerrors.New("❌ Release に添えた記録が、手元の記録と違います")
+	errResumeFlags        = xerrors.New("❌ -resume は -bump・-version と同時に指定できません")
+	errResumeNoTag        = xerrors.New("❌ 再開するタグがありません")
+	errResumeRecord       = xerrors.New("❌ 再開に使う記録が、タグと結びつく達成の記録ではありません")
 )
 
 // version は、タグと線の名前の版。読み書きと比較は宣言の読み手が持つ。
@@ -80,6 +92,8 @@ type runner struct {
 	run                func(s step) error
 	output             func(name string, args ...string) (string, error)
 	remoteBranchExists func(branch string) (bool, error)
+	// record は、タグの前の記録を作る（recorder.record）。未達なら errUnmet。
+	record func(decl branchdecl.Branches, base, next string) (recordOut, error)
 }
 
 func main() {
@@ -179,13 +193,25 @@ func syncReleaseBaseSteps(base string) []step {
 	}
 }
 
-// タグ本文は既定の cleanup だと `#` で始まる行を落とすので、ノートの見出しを残すよう verbatim で打つ。
-func tagSteps(next, notePath string) []step {
+// tagSteps は、固定した commit sha にタグを打って push し、ノートと記録の表を本文にした Release を作り、記録を asset
+// として添える手順を返す。gh の操作は、origin と照らしたリポジトリ repo へ向ける。タグ本文は既定の cleanup だと `#`
+// で始まる行を落とすので、ノートの見出しを残すよう verbatim で打つ。
+func tagSteps(repo, next, sha, notePath, notesPath, recordPath string) []step {
 	return []step{
-		{name: "git", args: []string{"tag", "-a", next, "--cleanup=verbatim", "-F", notePath}},
+		{name: "git", args: []string{"tag", "-a", next, sha, "--cleanup=verbatim", "-F", notePath}},
 		{name: "git", args: []string{"push", "origin", next}},
-		{name: "gh", args: []string{"release", "create", next, "--title", next, "--notes-file", notePath}},
+		createStep(repo, next, notesPath),
+		uploadStep(repo, next, recordPath),
 	}
+}
+
+func createStep(repo, tag, notesPath string) step {
+	return step{name: "gh", args: []string{"release", "create", tag, "--repo", repo, "--verify-tag", "--title", tag, "--notes-file", notesPath}}
+}
+
+// uploadStep は、記録を asset として添える。既に在る asset を置き換えない。
+func uploadStep(repo, tag, recordPath string) step {
+	return step{name: "gh", args: []string{"release", "upload", tag, recordPath, "--repo", repo}}
 }
 
 func branchSteps(base, branch string) []step {
@@ -281,6 +307,7 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 	fs := flag.NewFlagSet("tag", flag.ContinueOnError)
 	bumpKind := fs.String("bump", "", "patch / minor / major")
 	explicit := fs.String("version", "", "打つ版 vX.Y.Z（-bump と同時に指定できない）")
+	resume := fs.String("resume", "", "Release と記録の asset の欠けを足す、打ったタグの版 vX.Y.Z")
 
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -291,7 +318,16 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 		return errNoReleaseBase
 	}
 
-	next, err := resolveTagVersion(r, flagsSet(fs), *bumpKind, *explicit)
+	set := flagsSet(fs)
+	if set["resume"] {
+		if set["bump"] || set["version"] {
+			return errResumeFlags
+		}
+
+		return resumeTag(r, *resume)
+	}
+
+	next, err := resolveTagVersion(r, set, *bumpKind, *explicit)
 	if err != nil {
 		return err
 	}
@@ -312,11 +348,179 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 		return err
 	}
 
-	if err := r.runAll(tagSteps(next.String(), note)); err != nil {
+	// 同じ版の実行を、記録の作成から公開まで1つに限る。公開する記録を、ほかの実行が書き換えない。
+	unlock, err := lock(filepath.Join(recordDir, next.String()))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	out, err := r.record(decl, base.Branch, next.String())
+	if err != nil {
 		return err
 	}
 
-	log.Printf("✅ タグを打ちました %s on %s HEAD", next, base.Branch)
+	// 待つ間に基点が動いていれば、記録の commit は基点の先頭ではない。
+	if err := r.run(step{name: "git", args: []string{"fetch", "origin", base.Branch}}); err != nil {
+		return err
+	}
+
+	tip, err := r.output("git", "rev-parse", "--verify", "origin/"+base.Branch)
+	if err != nil {
+		return err
+	}
+
+	if strings.TrimSpace(tip) != out.SHA {
+		return xerrors.Wrapf(errBaseMoved, "記録 %s・先頭 %s", out.SHA, strings.TrimSpace(tip))
+	}
+
+	if err := r.runAll(tagSteps(out.Repo, next.String(), out.SHA, note, out.Notes, out.Record)); err != nil {
+		return err
+	}
+
+	if err := verifyAsset(r, out.Repo, next.String(), out.Body); err != nil {
+		return err
+	}
+
+	log.Printf("✅ タグを打ちました %s on %s（%s）", next, base.Branch, out.SHA)
+
+	return nil
+}
+
+// verifyAsset は、Release に添えた記録を読み戻し、判定した記録 want と同じであることを確かめる。
+func verifyAsset(r runner, repo, tag string, want []byte) error {
+	got, err := r.output("gh", "release", "download", tag, "--repo", repo, "--pattern", recordAsset, "--output", "-")
+	if err != nil {
+		return err
+	}
+
+	if got != string(want) {
+		return xerrors.Wrapf(errAssetMismatch, "%s の %s", tag, recordAsset)
+	}
+
+	return nil
+}
+
+// checkResumeRecord は、手元の記録 rec が、版 tag の、commit sha と木 tree に結びつく達成の記録として欠けなく揃って
+// いるかを確かめる。記録の行が宣言の求めるすべての行かは、記録を作った判定が確かめている。ここでは、達成でない
+// 行と、空の行と、run・attempt・木の食い違いを落とす。
+func checkResumeRecord(rec releaserecord.Record, tag, sha, tree string) error {
+	switch {
+	case !rec.Met || rec.Release != tag || rec.SHA != sha:
+		return xerrors.Wrapf(errResumeRecord, "%s（記録の版 %s・commit %s・達成 %t、タグの commit %s）", tag, rec.Release, rec.SHA, rec.Met, sha)
+	case rec.Version != 1 || rec.Verify.ID < 1 || rec.Drift.ID < 1 || rec.Verify.Attempt != 1 || rec.Drift.Attempt != 1 ||
+		rec.Tree != tree || len(rec.Problems) > 0 || len(rec.Usecases) == 0:
+		return xerrors.Wrapf(errResumeRecord, "%s: 記録の版・run・attempt・木・usecase が欠けているかタグと合わないか、問題が残っています", tag)
+	}
+
+	for _, u := range rec.Usecases {
+		if !u.Met || u.Name == "" || len(u.Rows) == 0 {
+			return xerrors.Wrapf(errResumeRecord, "%s: usecase %q が達成でありません", tag, u.Name)
+		}
+
+		for _, row := range u.Rows {
+			if row.Status != releaserecord.Met || row.Check == "" || row.Unit == "" {
+				return xerrors.Wrapf(errResumeRecord, "%s: %s の %q・%q が達成でありません", tag, u.Name, row.Check, row.Unit)
+			}
+		}
+	}
+
+	return nil
+}
+
+// resumeTag は、打ったタグ tag の Release と記録の asset の欠けを足す。手元の記録が、そのタグの commit と版に結びつく
+// 達成の記録でなければ止まる。Release が無ければ、タグの commit のノートと記録から作った表を本文にして作る。asset が
+// 無ければ添え、在れば置き換えずに読み戻して確かめる。タグを打ち直さない。
+func resumeTag(r runner, tag string) error {
+	if v, ok := branchdecl.ParseVersion(tag); !ok || v.String() != tag {
+		return xerrors.Wrap(errVersionFormat, strconv.Quote(tag))
+	}
+
+	out, err := listTags(r)
+	if err != nil {
+		return err
+	}
+
+	if !slices.Contains(strings.Fields(out), tag) {
+		return xerrors.Wrap(errResumeNoTag, tag)
+	}
+
+	shaOut, err := r.output("git", "rev-parse", "--verify", tag+"^{commit}")
+	if err != nil {
+		return err
+	}
+
+	treeOut, err := r.output("git", "rev-parse", "--verify", tag+"^{tree}")
+	if err != nil {
+		return err
+	}
+
+	sha := strings.TrimSpace(shaOut)
+	dir := filepath.Join(recordDir, tag)
+	recordPath := filepath.Join(dir, recordAsset)
+
+	unlock, err := lock(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	body, err := os.ReadFile(filepath.Clean(recordPath))
+	if err != nil {
+		return xerrors.Wrapf(errResumeRecord, "%s: %v", recordPath, err)
+	}
+
+	rec, err := parseRecord(recordPath, body)
+	if err != nil {
+		return err
+	}
+
+	if err := checkResumeRecord(rec, tag, sha, strings.TrimSpace(treeOut)); err != nil {
+		return err
+	}
+
+	repo, err := resolveRepo(r.output)
+	if err != nil {
+		return err
+	}
+
+	releases, err := r.output("gh", "release", "list", "--repo", repo, "--limit", "1000", "--json", "tagName", "--jq", ".[].tagName")
+	if err != nil {
+		return err
+	}
+
+	if !slices.Contains(strings.Fields(releases), tag) {
+		note, err := r.output("git", "show", sha+":"+notePath(tag))
+		if err != nil {
+			return err
+		}
+
+		notes, err := writeNotes(dir, note, rec.Table())
+		if err != nil {
+			return err
+		}
+
+		if err := r.run(createStep(repo, tag, notes)); err != nil {
+			return err
+		}
+	}
+
+	assets, err := r.output("gh", "release", "view", tag, "--repo", repo, "--json", "assets", "--jq", ".assets[].name")
+	if err != nil {
+		return err
+	}
+
+	if !slices.Contains(strings.Fields(assets), recordAsset) {
+		if err := r.run(uploadStep(repo, tag, recordPath)); err != nil {
+			return err
+		}
+	}
+
+	if err := verifyAsset(r, repo, tag, body); err != nil {
+		return err
+	}
+
+	log.Printf("✅ %s の Release と記録の asset を揃えました", tag)
 
 	return nil
 }
@@ -438,7 +642,7 @@ func runBranch(r runner, decl branchdecl.Branches, args []string) error {
 }
 
 func hostRunner() runner {
-	return runner{run: run, output: output, remoteBranchExists: remoteBranchExists}
+	return runner{run: run, output: output, remoteBranchExists: remoteBranchExists, record: hostRecord}
 }
 
 // remoteBranchExists は、origin に同名ブランチが既にあるかを返します。

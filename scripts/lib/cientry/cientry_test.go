@@ -885,23 +885,10 @@ func TestCheckDeclared(t *testing.T) {
 		})
 
 		// 写しと正本のずれを検出する検査は、正本の実物を読んでよい（ADR-0702 決定17）。
-		// pendingKinds は、登録簿に先に入れ、ci.mk の入口を後の変更で足す種別。デプロイブランチの古いコードの昇格の受付は
-		// 登録簿に無い種別の入口を落とすので、登録簿を全 env へ昇格させてから入口を足す（所有者の決定 2026-12-22）。
-		// reimport は、state の取り込み直しの入口を入れ直す Pull Request で、ここから消す。入口が ci.mk に入ったのに
-		// ここに残っていれば、下の検査が落とす。
-		pendingKinds := []string{Reimport}
-
 		t.Run("写しと正本のずれ: 実物の ci.mk が登録簿のすべての種別の入口を持つ", func(t *testing.T) {
 			t.Parallel()
 			entries, err := ParseRepo(repoRoot)
 			require.NoError(t, err)
-			for _, name := range pendingKinds {
-				require.False(t, slices.ContainsFunc(entries, func(e Entry) bool { return e.Kind.Name == name }),
-					"%s の入口が ci.mk に在ります。pendingKinds から外してください", name)
-				k, ok := Lookup(name)
-				require.True(t, ok, name)
-				entries = append(entries, Entry{Target: "ci-" + name + "-pending", Kind: k})
-			}
 			assert.NoError(t, CheckDeclared(entries))
 		})
 	})

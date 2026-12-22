@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/fakeexec"
+	"terraform-aws-boilerplate/scripts/lib/releaserecord"
 	"terraform-aws-boilerplate/scripts/lib/reporoot"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -24,9 +26,16 @@ import (
 const (
 	tagListCall       = "git tag"
 	fetchTagsCall     = "git fetch --tags origin"
-	annotateTagCall   = "git tag -a v1.2.4 --cleanup=verbatim -F .github/release/v1.2.4.md"
+	annotateTagCall   = "git tag -a v1.2.4 " + fakeSHA + " --cleanup=verbatim -F .github/release/v1.2.4.md"
 	tagPushCall       = "git push origin v1.2.4"
-	releaseCreateCall = "gh release create v1.2.4 --title v1.2.4 --notes-file .github/release/v1.2.4.md"
+	releaseCreateCall = "gh release create v1.2.4 --repo o/r --verify-tag --title v1.2.4 --notes-file tmp/release/v1.2.4/notes.md"
+	assetUploadCall   = "gh release upload v1.2.4 tmp/release/v1.2.4/release-record.json --repo o/r"
+	assetGetCall      = "gh release download v1.2.4 --repo o/r --pattern release-record.json --output -"
+	recordCall        = "record production v1.2.4"
+	tipCall           = "git rev-parse --verify origin/production"
+	fakeSHA           = "1111111111111111111111111111111111111111"
+	fakeRecord        = "{\"record\": true}\n"
+	fakeTable         = "## Release の記録（達成）\n"
 	branchCreateCall  = "git switch -c release/v1.3.0 origin/production"
 	branchPushCall    = "git push origin release/v1.3.0"
 	defaultBranchCall = "gh repo edit --default-branch release/v1.3.0"
@@ -44,10 +53,38 @@ type fakeRunner struct {
 	failOn         string
 	remoteBranches map[string]bool
 	lsRemoteFails  bool
+	// recordErr は、record が返す誤り（空なら、作業ディレクトリへ記録と表を書いて達成を返す）。
+	recordErr error
 }
 
 func (f *fakeRunner) runner() runner {
-	return runner{run: f.run, output: f.output, remoteBranchExists: f.remoteBranchExists}
+	return runner{run: f.run, output: f.output, remoteBranchExists: f.remoteBranchExists, record: f.record}
+}
+
+// record は、記録の作成の代わりに、作業ディレクトリの tmp/release/<next> へ記録と表を書き、fakeSHA を返す。
+func (f *fakeRunner) record(_ branchdecl.Branches, base, next string) (recordOut, error) {
+	f.calls = append(f.calls, "record "+base+" "+next)
+	if f.recordErr != nil {
+		return recordOut{}, f.recordErr
+	}
+
+	dir := filepath.Join(recordDir, next)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return recordOut{}, err
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, recordAsset), []byte(fakeRecord), 0o600); err != nil {
+		return recordOut{}, err
+	}
+
+	note, err := os.ReadFile(notePath(next))
+	if err != nil {
+		return recordOut{}, err
+	}
+
+	notes, err := writeNotes(dir, string(note), fakeTable)
+
+	return recordOut{SHA: fakeSHA, Record: filepath.Join(dir, recordAsset), Notes: notes, Body: []byte(fakeRecord), Repo: "o/r"}, err
 }
 
 func (f *fakeRunner) run(s step) error {
@@ -98,7 +135,7 @@ var otherDecl = branchdecl.Branches{
 }
 
 func taggableRunner() *fakeRunner {
-	return &fakeRunner{outputs: map[string]string{tagListCall: "v1.2.3\n"}}
+	return &fakeRunner{outputs: map[string]string{tagListCall: "v1.2.3\n", tipCall: fakeSHA + "\n", assetGetCall: fakeRecord}}
 }
 
 // writeNote は、writeNoteFor を v1.2.4（taggableRunner の次のパッチ版）で呼ぶ。
@@ -274,20 +311,21 @@ func Test_tagSteps(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("タグ作成 → push → GitHub Release の順に並べる", func(t *testing.T) {
+		t.Run("固定した commit へのタグ作成 → push → GitHub Release → 記録の添付の順に並べる", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []string{
-				"git tag -a v1.2.4 --cleanup=verbatim -F .github/release/v1.2.4.md",
-				"git push origin v1.2.4",
-				"gh release create v1.2.4 --title v1.2.4 --notes-file .github/release/v1.2.4.md",
-			}, commands(tagSteps("v1.2.4", notePath("v1.2.4"))))
+				annotateTagCall,
+				tagPushCall,
+				releaseCreateCall,
+				assetUploadCall,
+			}, commands(tagSteps("o/r", "v1.2.4", fakeSHA, notePath("v1.2.4"), "tmp/release/v1.2.4/notes.md", "tmp/release/v1.2.4/release-record.json")))
 		})
 
-		t.Run("タグ本文と Release 本文は同じリリースノートを指す", func(t *testing.T) {
+		t.Run("タグ本文はリリースノート、Release 本文は表を連ねた本文を指す", func(t *testing.T) {
 			t.Parallel()
-			steps := tagSteps("v9.9.9", notePath("v9.9.9"))
+			steps := tagSteps("o/r", "v9.9.9", fakeSHA, notePath("v9.9.9"), "n.md", "r.json")
 			assert.Equal(t, ".github/release/v9.9.9.md", steps[0].args[len(steps[0].args)-1])
-			assert.Equal(t, ".github/release/v9.9.9.md", steps[2].args[len(steps[2].args)-1])
+			assert.Equal(t, "n.md", steps[2].args[len(steps[2].args)-1])
 		})
 
 		t.Run("タグ本文はリリースノートを見出しまでそのまま持つ", func(t *testing.T) {
@@ -297,7 +335,7 @@ func Test_tagSteps(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(dir, releaseNoteDir), 0o750))
 			require.NoError(t, os.WriteFile(filepath.Join(dir, notePath("v1.2.4")), []byte(note), 0o600))
 
-			gitIn(t, dir, append([]string{"-c", "tag.gpgsign=false"}, tagSteps("v1.2.4", notePath("v1.2.4"))[0].args...)...)
+			gitIn(t, dir, append([]string{"-c", "tag.gpgsign=false"}, tagSteps("o/r", "v1.2.4", "HEAD", notePath("v1.2.4"), "", "")[0].args...)...)
 			//nolint:gosec // 引数は本ファイル内のリテラルと t.TempDir のパス
 			got, err := exec.CommandContext(t.Context(), "git", "-C", dir, "tag", "-l", "--format=%(contents)", "v1.2.4").Output()
 			require.NoError(t, err)
@@ -918,16 +956,24 @@ func Test_runTag(t *testing.T) {
 				"git switch production",
 				"git reset --hard origin/production",
 				fetchTagsCall,
+				recordCall,
+				"git fetch origin production",
+				tipCall,
 				annotateTagCall,
 				tagPushCall,
 				releaseCreateCall,
+				assetUploadCall,
+				assetGetCall,
 			}, f.calls)
+			notes, err := os.ReadFile("tmp/release/v1.2.4/notes.md")
+			require.NoError(t, err)
+			assert.Equal(t, "note\n\n"+fakeTable, string(notes))
 		})
 
 		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
 		t.Run("タグが無くても -version の版で -bump と同じ順に進む", func(t *testing.T) {
 			writeNoteFor(t, "v0.1.0")
-			f := &fakeRunner{}
+			f := &fakeRunner{outputs: map[string]string{tipCall: fakeSHA, "gh release download v0.1.0 --repo o/r --pattern release-record.json --output -": fakeRecord}}
 
 			require.NoError(t, runTag(f.runner(), testDecl, []string{"-version", "v0.1.0"}))
 			assert.Equal(t, []string{
@@ -937,9 +983,14 @@ func Test_runTag(t *testing.T) {
 				"git switch production",
 				"git reset --hard origin/production",
 				fetchTagsCall,
-				"git tag -a v0.1.0 --cleanup=verbatim -F .github/release/v0.1.0.md",
+				"record production v0.1.0",
+				"git fetch origin production",
+				tipCall,
+				"git tag -a v0.1.0 " + fakeSHA + " --cleanup=verbatim -F .github/release/v0.1.0.md",
 				"git push origin v0.1.0",
-				"gh release create v0.1.0 --title v0.1.0 --notes-file .github/release/v0.1.0.md",
+				"gh release create v0.1.0 --repo o/r --verify-tag --title v0.1.0 --notes-file tmp/release/v0.1.0/notes.md",
+				"gh release upload v0.1.0 tmp/release/v0.1.0/release-record.json --repo o/r",
+				"gh release download v0.1.0 --repo o/r --pattern release-record.json --output -",
 			}, f.calls)
 		})
 	})
@@ -1097,6 +1148,102 @@ func Test_runTag(t *testing.T) {
 
 			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errFakeCommand)
 			assert.NotContains(t, f.calls, releaseCreateCall)
+		})
+
+		// ADR-0601 決定25: 記録が未達なら、タグの作成の前に止まる。
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("記録が未達ならタグも push も Release も作らない", func(t *testing.T) {
+			writeNote(t)
+			f := taggableRunner()
+			f.recordErr = errUnmet
+
+			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errUnmet)
+			assert.Equal(t, []string{
+				fetchTagsCall, tagListCall,
+				"git fetch origin production", "git switch production", "git reset --hard origin/production", fetchTagsCall,
+				recordCall,
+			}, f.calls)
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("ノートが無ければ記録を作らない", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			f := taggableRunner()
+
+			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errNoReleaseNote)
+			assert.NotContains(t, f.calls, recordCall)
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("記録を作る間に基点の先頭が動いたらタグを打たない", func(t *testing.T) {
+			writeNote(t)
+			f := taggableRunner()
+			f.outputs[tipCall] = strings.Repeat("2", 40) + "\n"
+
+			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errBaseMoved)
+			assert.Equal(t, []string{
+				fetchTagsCall, tagListCall,
+				"git fetch origin production", "git switch production", "git reset --hard origin/production", fetchTagsCall,
+				recordCall, "git fetch origin production", tipCall,
+			}, f.calls)
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("基点の先頭を読めなければタグを打たない", func(t *testing.T) {
+			writeNote(t)
+			f := taggableRunner()
+			f.failOn = tipCall
+
+			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errFakeCommand)
+			assert.NotContains(t, f.calls, annotateTagCall)
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("Release を作れなければ記録を添えない", func(t *testing.T) {
+			writeNote(t)
+			f := taggableRunner()
+			f.failOn = releaseCreateCall
+
+			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errFakeCommand)
+			assert.NotContains(t, f.calls, assetUploadCall)
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("添えた記録を読み戻して手元と違えば失敗にする", func(t *testing.T) {
+			writeNote(t)
+			f := taggableRunner()
+			f.outputs[assetGetCall] = "{}\n"
+
+			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errAssetMismatch)
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("同じ版の別の実行がロックを持っていれば記録を作らない", func(t *testing.T) {
+			writeNote(t)
+			require.NoError(t, os.MkdirAll(recordDir, 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(recordDir, "v1.2.4.lock"), nil, 0o600))
+			f := taggableRunner()
+
+			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errLocked)
+			assert.NotContains(t, f.calls, recordCall)
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("公開の後にロックを解く", func(t *testing.T) {
+			writeNote(t)
+			f := taggableRunner()
+
+			require.NoError(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}))
+			assert.NoFileExists(t, filepath.Join(recordDir, "v1.2.4.lock"))
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("-resume と -version の同時指定では手順を 1 つも実行しない", func(t *testing.T) {
+			writeNote(t)
+			f := taggableRunner()
+
+			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-resume", "v1.2.3", "-version", "v1.2.4"}), errResumeFlags)
+			assert.Empty(t, f.calls)
 		})
 	})
 }
@@ -1609,4 +1756,277 @@ func TestEntryRequiresRepoRoot(t *testing.T) {
 		assert.Contains(t, got, "GIT_DIR: が環境に立っています")
 		assert.Empty(t, lines(calls))
 	})
+}
+
+func Test_verifyAsset(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読み戻した asset が判定した記録と同じなら成功", func(t *testing.T) {
+		t.Parallel()
+		f := taggableRunner()
+		require.NoError(t, verifyAsset(f.runner(), "o/r", "v1.2.4", []byte(fakeRecord)))
+		assert.Equal(t, []string{assetGetCall}, f.calls)
+	})
+
+	t.Run("読み戻した asset が違えば errAssetMismatch", func(t *testing.T) {
+		t.Parallel()
+		f := taggableRunner()
+		f.outputs[assetGetCall] = ""
+		require.ErrorIs(t, verifyAsset(f.runner(), "o/r", "v1.2.4", []byte(fakeRecord)), errAssetMismatch)
+	})
+
+	t.Run("読み戻せなければその誤り", func(t *testing.T) {
+		t.Parallel()
+		f := taggableRunner()
+		f.failOn = assetGetCall
+		require.ErrorIs(t, verifyAsset(f.runner(), "o/r", "v1.2.4", []byte(fakeRecord)), errFakeCommand)
+	})
+}
+
+func Test_createStep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("対象のリポジトリを名指し、push したタグを確かめて Release を作る", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, releaseCreateCall, createStep("o/r", "v1.2.4", "tmp/release/v1.2.4/notes.md").String())
+	})
+}
+
+func Test_uploadStep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("在る asset を置き換えない", func(t *testing.T) {
+		t.Parallel()
+		got := uploadStep("o/r", "v1.2.4", "tmp/release/v1.2.4/release-record.json")
+		assert.Equal(t, assetUploadCall, got.String())
+		assert.NotContains(t, got.args, "--clobber")
+	})
+}
+
+// resumeTree は、再開のフィクスチャのタグの木。commit（fakeSHA）と違う値にして、取り違えを見分ける。
+const resumeTree = "3333333333333333333333333333333333333333"
+
+// metRecord は、版 v1.2.4 の、commit sha に結びつく記録の JSON を返す。met が偽なら行も未達にする。
+func metRecord(t *testing.T, met bool, release, sha string) []byte {
+	t.Helper()
+	return recordWith(t, func(r *releaserecord.Record) {
+		r.Release, r.SHA, r.Met = release, sha, met
+		r.Usecases[0].Met = met
+		if !met {
+			r.Usecases[0].Rows[0].Status = releaserecord.Unmet
+		}
+	})
+}
+
+// recordWith は、達成の記録に mutate を当てた JSON を返す。
+func recordWith(t *testing.T, mutate func(r *releaserecord.Record)) []byte {
+	t.Helper()
+	rec := releaserecord.Record{
+		Version: 1, Release: "v1.2.4", SHA: fakeSHA, Tree: resumeTree, Met: true, Problems: []string{},
+		Verify: releaserecord.Run{ID: 1, Attempt: 1}, Drift: releaserecord.Run{ID: 2, Attempt: 1},
+		Usecases: []releaserecord.Usecase{{Name: "finops", Met: true, Rows: []releaserecord.Row{{Check: "drift", Unit: "env/prd", Status: releaserecord.Met}}}},
+	}
+	mutate(&rec)
+	body, err := rec.Marshal()
+	require.NoError(t, err)
+	return body
+}
+
+const (
+	releaseListCall = "gh release list --repo o/r --limit 1000 --json tagName --jq .[].tagName"
+	assetListCall   = "gh release view v1.2.4 --repo o/r --json assets --jq .assets[].name"
+	remoteCall      = "git remote get-url --all origin"
+	pushURLCall     = "git remote get-url --push --all origin"
+	ghRepoCall      = "gh repo view --json nameWithOwner --jq .nameWithOwner"
+)
+
+// resumeFixture は、作業ディレクトリを移し、v1.2.4 の記録 body を置いて、再開の手順の出力を揃えた runner を返す。
+func resumeFixture(t *testing.T, body []byte) *fakeRunner {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	dir := filepath.Join(recordDir, "v1.2.4")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, recordAsset), body, 0o600))
+	f := taggableRunner()
+	f.outputs[tagListCall] = "v1.2.3\nv1.2.4\n"
+	f.outputs["git rev-parse --verify v1.2.4^{commit}"] = fakeSHA + "\n"
+	f.outputs["git show "+fakeSHA+":.github/release/v1.2.4.md"] = "note\n"
+	f.outputs[remoteCall] = "git@github.com:o/r.git\n"
+	f.outputs[pushURLCall] = "git@github.com:o/r.git\n"
+	f.outputs["git rev-parse --verify v1.2.4^{tree}"] = resumeTree + "\n"
+	f.outputs[ghRepoCall] = "o/r\n"
+	f.outputs[assetGetCall] = string(body)
+	return f
+}
+
+//nolint:paralleltest // 子が t.Chdir を使うため並列化不可
+func Test_resumeTag(t *testing.T) {
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("Release が無ければタグの commit のノートと記録の表で作り、記録を添えて読み戻す。タグは打ち直さない", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		require.NoError(t, resumeTag(f.runner(), "v1.2.4"))
+		assert.Contains(t, f.calls, releaseCreateCall)
+		assert.Contains(t, f.calls, assetUploadCall)
+		assert.Contains(t, f.calls, assetGetCall)
+		assert.NotContains(t, f.calls, annotateTagCall)
+		assert.NotContains(t, f.calls, tagPushCall)
+		notes, err := os.ReadFile(filepath.Join(recordDir, "v1.2.4", "notes.md"))
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(string(notes), "note\n\n## Release の記録（達成）"))
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("Release と asset が在れば作らず、添えず、読み戻すだけ", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.outputs[releaseListCall] = "v1.2.4\n"
+		f.outputs[assetListCall] = recordAsset + "\n"
+		require.NoError(t, resumeTag(f.runner(), "v1.2.4"))
+		assert.NotContains(t, f.calls, releaseCreateCall)
+		assert.NotContains(t, f.calls, assetUploadCall)
+		assert.Contains(t, f.calls, assetGetCall)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("在る asset が記録と違えば errAssetMismatch", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.outputs[releaseListCall] = "v1.2.4\n"
+		f.outputs[assetListCall] = recordAsset + "\n"
+		f.outputs[assetGetCall] = "{}"
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errAssetMismatch)
+	})
+
+	mismatch := map[string]func(r *releaserecord.Record){
+		"記録の全体だけが未達":     func(r *releaserecord.Record) { r.Met = false },
+		"記録の版が違う":        func(r *releaserecord.Record) { r.Release = "v1.2.3" },
+		"記録の commit が違う": func(r *releaserecord.Record) { r.SHA = strings.Repeat("2", 40) },
+		"記録の木がタグと違う":     func(r *releaserecord.Record) { r.Tree = fakeSHA },
+		"記録の行が無い":        func(r *releaserecord.Record) { r.Usecases = nil },
+	}
+	for name, mutate := range mismatch {
+		//nolint:paralleltest // t.Chdir を使うため並列化不可
+		t.Run(name+"ならタグにも Release にも asset にも触れない", func(t *testing.T) {
+			f := resumeFixture(t, recordWith(t, mutate))
+			require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errResumeRecord)
+			assert.Equal(t, []string{fetchTagsCall, tagListCall, "git rev-parse --verify v1.2.4^{commit}", "git rev-parse --verify v1.2.4^{tree}"}, f.calls)
+		})
+	}
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("手元の記録が JSON でなければ errResumeRecord", func(t *testing.T) {
+		f := resumeFixture(t, []byte("not json"))
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errResumeRecord)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("達成の記録の後ろに余分な値があれば、照会の前に errResumeRecord", func(t *testing.T) {
+		f := resumeFixture(t, append(metRecord(t, true, "v1.2.4", fakeSHA), []byte("{}\n")...))
+		err := resumeTag(f.runner(), "v1.2.4")
+		require.ErrorIs(t, err, errResumeRecord)
+		assert.Contains(t, err.Error(), "余分な値")
+		assert.Equal(t, []string{fetchTagsCall, tagListCall, "git rev-parse --verify v1.2.4^{commit}", "git rev-parse --verify v1.2.4^{tree}"}, f.calls)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("Release が在り asset が無ければ、作らずに添えてから読み戻す", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.outputs[releaseListCall] = "v1.2.4\n"
+		require.NoError(t, resumeTag(f.runner(), "v1.2.4"))
+		assert.NotContains(t, f.calls, releaseCreateCall)
+		assert.Equal(t, []string{releaseListCall, assetListCall, assetUploadCall, assetGetCall}, f.calls[len(f.calls)-4:])
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("Release を作れなければ添えない", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.failOn = releaseCreateCall
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errFakeCommand)
+		assert.NotContains(t, f.calls, assetUploadCall)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("添えられなければ読み戻さない", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.failOn = assetUploadCall
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errFakeCommand)
+		assert.NotContains(t, f.calls, assetGetCall)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("origin と gh の対象が違えば Release に触れない", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.outputs[ghRepoCall] = "other/r\n"
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errRepo)
+		assert.NotContains(t, f.calls, releaseListCall)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("同じ版の別の実行がロックを持っていれば Release に触れない", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		require.NoError(t, os.WriteFile(filepath.Join(recordDir, "v1.2.4.lock"), nil, 0o600))
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errLocked)
+		for _, c := range f.calls {
+			assert.False(t, strings.HasPrefix(c, "gh "), c)
+		}
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("タグが無ければ errResumeNoTag", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		f.outputs[tagListCall] = "v1.2.3\n"
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errResumeNoTag)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("版の形でなければ手順を 1 つも実行しない", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.02.4"), errVersionFormat)
+		assert.Empty(t, f.calls)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("記録が無ければ errResumeRecord", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		require.NoError(t, os.Remove(filepath.Join(recordDir, "v1.2.4", recordAsset)))
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errResumeRecord)
+	})
+}
+
+func Test_checkResumeRecord(t *testing.T) {
+	t.Parallel()
+
+	good := func() releaserecord.Record {
+		var rec releaserecord.Record
+		require.NoError(t, json.Unmarshal(metRecord(t, true, "v1.2.4", fakeSHA), &rec))
+		return rec
+	}
+
+	t.Run("達成で欠けの無い記録なら通す", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkResumeRecord(good(), "v1.2.4", fakeSHA, resumeTree))
+	})
+
+	cases := map[string]func(r *releaserecord.Record){
+		"記録の形の版が違う":        func(r *releaserecord.Record) { r.Version = 2 },
+		"検査の run が無い":      func(r *releaserecord.Record) { r.Verify.ID = 0 },
+		"drift の run が無い":  func(r *releaserecord.Record) { r.Drift.ID = 0 },
+		"問題が残っている":         func(r *releaserecord.Record) { r.Problems = []string{"x"} },
+		"usecase が無い":      func(r *releaserecord.Record) { r.Usecases = nil },
+		"行が未達":             func(r *releaserecord.Record) { r.Usecases[0].Rows[0].Status = releaserecord.Unmet },
+		"usecase が未達":      func(r *releaserecord.Record) { r.Usecases[0].Met = false },
+		"usecase に行が無い":    func(r *releaserecord.Record) { r.Usecases[0].Rows = nil },
+		"検査の run が再実行":     func(r *releaserecord.Record) { r.Verify.Attempt = 2 },
+		"drift の run が再実行": func(r *releaserecord.Record) { r.Drift.Attempt = 2 },
+		"木がタグと違う":          func(r *releaserecord.Record) { r.Tree = strings.Repeat("9", 40) },
+		"行の検査の名前が空":        func(r *releaserecord.Record) { r.Usecases[0].Rows[0].Check = "" },
+		"行の単位が空":           func(r *releaserecord.Record) { r.Usecases[0].Rows[0].Unit = "" },
+		"usecase の名前が空":    func(r *releaserecord.Record) { r.Usecases[0].Name = "" },
+	}
+	for name, mutate := range cases {
+		t.Run(name+"なら errResumeRecord", func(t *testing.T) {
+			t.Parallel()
+			rec := good()
+			mutate(&rec)
+			require.ErrorIs(t, checkResumeRecord(rec, "v1.2.4", fakeSHA, resumeTree), errResumeRecord)
+		})
+	}
 }
