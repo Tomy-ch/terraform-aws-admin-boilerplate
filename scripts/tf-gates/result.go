@@ -114,7 +114,7 @@ func runResult(args []string, w io.Writer) error {
 	}
 
 	if *units != "" {
-		if err := unitresult.Write(*units, validateUnits(results, remaining, mismatches, *ignorePath)); err != nil {
+		if err := unitresult.Write(*units, validateUnits(results, remaining, warnings, mismatches, *ignorePath)); err != nil {
 			return xerrors.Wrapf(errUnreadable, "単位ごとの結果を書けません: %v", err)
 		}
 	}
@@ -249,13 +249,22 @@ func readManifest(path string) ([]manifestEntry, error) {
 }
 
 // validateUnits は、ディレクトリごとの validate の結果を返します。エラーがあるか、抑止されない警告が現れたディレクトリは
-// Failure です。件数の合わない抑止の宣言があれば、宣言そのものを単位とする Failure を足します（どのディレクトリの
-// 失敗かを決められないため）。
-func validateUnits(results []dirResult, remaining []warning, mismatches []ignoreMismatch, ignorePath string) []unitresult.Unit {
+// Failure です。件数の合わない抑止の宣言に当たった警告も、抑止されないものと数えます。件数の合わない宣言があれば、
+// 宣言そのものを単位とする Failure も足します（当たる警告が0件の宣言は、どのディレクトリの失敗かを決められないため）。
+func validateUnits(results []dirResult, remaining, warnings []warning, mismatches []ignoreMismatch, ignorePath string) []unitresult.Unit {
 	warned := map[string]bool{}
 	for _, w := range remaining {
 		for _, d := range w.dirs {
 			warned[d] = true
+		}
+	}
+	for _, w := range warnings {
+		for _, m := range mismatches {
+			if m.entry.matches(w) {
+				for _, d := range w.dirs {
+					warned[d] = true
+				}
+			}
 		}
 	}
 

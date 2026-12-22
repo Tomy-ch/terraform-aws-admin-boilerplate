@@ -140,14 +140,14 @@ jobs:
         env:
           TF_UNITS_DIR: tmp/units
 
-      # 対象の単位ごとの結果（scripts/lib/unitresult）。Release の記録が run と attempt ごとに読む。
+      # 対象の単位ごとの結果（scripts/lib/unitresult）。検査の step が落ちても書いた分を上げる。
       - name: Upload the per-unit results
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: units-tf-fmt-check-${{ github.run_attempt }}
           path: tmp/units/
-          if-no-files-found: warn
+          if-no-files-found: error
 
   tf-lint:
     runs-on: ubuntu-24.04
@@ -288,14 +288,14 @@ jobs:
       - name: Check that removed internal addresses have moved or removed blocks
         run: make moved-detect RUNNER_MODE=host
 
-      # 対象の単位ごとの結果（scripts/lib/unitresult）。Release の記録が run と attempt ごとに読む。
+      # 対象の単位ごとの結果（scripts/lib/unitresult）。検査の step が落ちても書いた分を上げる。
       - name: Upload the per-unit results
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: units-tf-lint-${{ github.run_attempt }}
           path: tmp/units/
-          if-no-files-found: warn
+          if-no-files-found: error
 
   tf-validate-test:
     runs-on: ubuntu-24.04
@@ -430,14 +430,14 @@ jobs:
         env:
           TF_UNITS_DIR: tmp/units
 
-      # 対象の単位ごとの結果（scripts/lib/unitresult）。Release の記録が run と attempt ごとに読む。
+      # 対象の単位ごとの結果（scripts/lib/unitresult）。検査の step が落ちても書いた分を上げる。
       - name: Upload the per-unit results
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: units-tf-validate-test-${{ github.run_attempt }}
           path: tmp/units/
-          if-no-files-found: warn
+          if-no-files-found: error
 
   # Rego のテストは CPU で律速するので、shard に分けて別の runner で走らせる。各 shard は自分の報告を宣言と突き合わせて
   # 落ち、tf-policy の job が全 shard の報告を集めて突き合わせる。shard の本数は matrix の値の数で、policy-rego shard へ
@@ -730,14 +730,14 @@ jobs:
         env:
           TF_UNITS_DIR: tmp/units
 
-      # 対象の単位ごとの結果（scripts/lib/unitresult）。Release の記録が run と attempt ごとに読む。
+      # 対象の単位ごとの結果（scripts/lib/unitresult）。検査の step が落ちても書いた分を上げる。
       - name: Upload the per-unit results
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: units-tf-policy-plan-${{ github.run_attempt }}
           path: tmp/units/
-          if-no-files-found: warn
+          if-no-files-found: error
 
   # 必須の検査の名前を tf-policy のまま保つ。shard と plan の両方の成功を求め、shard の報告を集めて、宣言と名前で
   # 突き合わせる（漏れ・重なり・0件の shard を落とす）。前の job が落ちても、ここを走らせて名指して落とす。

@@ -5005,7 +5005,7 @@ jobs:
           close-comment: デプロイブランチの木の plan に drift が無くなったので閉じます。
 
       # drift の job が plan した commit と木と判定の記録（scripts/lib/driftrecord）。drift の job は資格情報を取った後に
-      # action を呼べないので、資格情報を持たないこの job が needs の outputs から組んで上げる。Release の記録が読む。
+      # action を呼べないので、資格情報を持たないこの job が needs の outputs から組んで上げる。
       - name: Write the drift records
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         env:

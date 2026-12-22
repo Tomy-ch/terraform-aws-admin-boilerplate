@@ -320,7 +320,7 @@ func TestUnits(t *testing.T) {
 		assert.Equal(t, []unitresult.Unit{
 			{Stage: "tf-policy-reference", Unit: "plan.bad", Status: unitresult.Failure},
 			{Stage: "tf-policy-reference", Unit: "plan.extra", Status: unitresult.Failure},
-			{Stage: "tf-policy-reference", Unit: "plan.none", Status: unitresult.Failure},
+			{Stage: "tf-policy-reference", Unit: "plan.none", Status: unitresult.NotRun},
 			{Stage: "tf-policy-reference", Unit: "plan.ok", Status: unitresult.Success},
 			{Stage: "tf-policy-reference", Unit: "plan.short", Status: unitresult.Failure},
 		}, got)

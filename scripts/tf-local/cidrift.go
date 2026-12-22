@@ -645,16 +645,18 @@ var driftRequired = []string{stagePrepare, stageInit, stageLockBefore, stagePlan
 
 // ciFinishDrift は drift の入口の ci-finish です。すべての段が終わっていれば、job summary に判定と項目を、
 // GITHUB_OUTPUT に result・count・digest を書き、drift と未確定なら判定として落ちる。段が終わっていなければ
-// result を書かずに落ちる（読み手は空の result を失敗とする）。どちらの経路でも、plan した commit と木を
-// GITHUB_OUTPUT の planned-sha・planned-tree に書く（ci-drift-records が記録に組む）。
+// result を書かずに落ちる（読み手は空の result を失敗とする）。plan の段が終わっていれば、どちらの経路でも、plan した
+// commit と木を GITHUB_OUTPUT の planned-sha・planned-tree に書く（ci-drift-records が記録に組む）。
 func ciFinishDrift(s ciState, d deps) (string, error) {
 	for _, step := range driftRequired {
 		if !slices.Contains(s.Done, step) {
 			s.fail(step)
 		}
 	}
-	if err := writePlanned(d); err != nil {
-		return "", xerrors.Join(errCIOutput, err)
+	if slices.Contains(s.Done, stagePlan) {
+		if err := writePlanned(d); err != nil {
+			return "", xerrors.Join(errCIOutput, err)
+		}
 	}
 	if s.Stage != "" {
 		err := errCIUnfinish
@@ -995,8 +997,8 @@ func writePlanned(d deps) error {
 // ciDriftRecordsStep は、報告の job の needs（CI_NEEDS）から、drift の入口の root ごとに、drift の job が plan した
 // commit と木と判定の記録を -out の下に書きます（drift-record-<env>-<root>.json）。drift の job は資格情報を持つので、
 // artifact に上げる action を置けない。資格情報を持たない報告の job が、job の outputs から記録を組む。plan した
-// commit と木を出さなかった job（前の段で落ちた・昇格の前）の記録は書かない（読み手は無い記録を未達とする）。記録が
-// 1つも無ければ失敗する。
+// commit と木を出さなかった job（plan の前で落ちた・昇格の前）の記録は書かない（読み手は無い記録を未達とする）。記録が
+// 1つも無くても、drift の報告を止めないよう失敗にせず、警告を返す。clean は job が成功したときだけ clean とする。
 func ciDriftRecordsStep(args []string, d deps) (string, error) {
 	fs := flag.NewFlagSet("ci-drift-records", flag.ContinueOnError)
 	fs.SetOutput(d.stderr)
@@ -1031,7 +1033,10 @@ func ciDriftRecordsStep(args []string, d deps) (string, error) {
 		}
 		// result を書かずに落ちた job（段が終わらなかった）は failed。drift と未確定の job は result を書いてから落ちる。
 		result := driftrecord.Failed
-		if v := n.Outputs["result"]; slices.Contains([]string{verdictClean, verdictDrift, verdictInconclusive}, v) {
+		switch v := n.Outputs["result"]; {
+		case v == verdictClean && n.Result == "success":
+			result = driftrecord.Clean
+		case v == verdictDrift || v == verdictInconclusive:
 			result = driftrecord.Result(v)
 		}
 		path := filepath.Join(*out, "drift-record-"+root+".json")
@@ -1041,7 +1046,7 @@ func ciDriftRecordsStep(args []string, d deps) (string, error) {
 		written++
 	}
 	if written == 0 {
-		return "", xerrors.Wrap(errDriftReport, "plan した commit と木を出した drift の job が1つもありません")
+		return "⚠️ plan した commit と木を出した drift の job が1つもありません。記録を書きませんでした", nil
 	}
 
 	return fmt.Sprintf("✅ drift の記録 %d 件を %s に書きました", written, *out), nil

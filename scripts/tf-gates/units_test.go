@@ -61,6 +61,22 @@ func Test_runEachStatus(t *testing.T) {
 		require.ErrorIs(t, err, errTool)
 		assert.Equal(t, []unitresult.Status{unitresult.Success, unitresult.NotRun, unitresult.NotRun}, got)
 	})
+
+	t.Run("並行に走り終えた後の対象も、前の対象で打ち切れば NotRun にする", func(t *testing.T) {
+		t.Parallel()
+		targets, cmdOf := shCmds(t, map[string]string{"b": "exit 0", "c": "exit 0"}, "a", "b", "c")
+		got, err := runEachStatus("tf-x", targets, &bytes.Buffer{}, nil, 3, cmdOf)
+		require.ErrorIs(t, err, errTool)
+		assert.Equal(t, []unitresult.Status{unitresult.NotRun, unitresult.NotRun, unitresult.NotRun}, got)
+	})
+
+	t.Run("出力を流せなければ、0 で終わった対象も NotRun にする", func(t *testing.T) {
+		t.Parallel()
+		targets, cmdOf := shCmds(t, map[string]string{"a": "echo x", "b": "exit 0"}, "a", "b")
+		got, err := runEachStatus("tf-x", targets, failWriter{}, nil, 1, cmdOf)
+		require.ErrorIs(t, err, errTool)
+		assert.Equal(t, []unitresult.Status{unitresult.NotRun, unitresult.NotRun}, got)
+	})
 }
 
 func Test_runEachUnits(t *testing.T) {
@@ -122,7 +138,7 @@ func Test_validateUnits(t *testing.T) {
 
 	t.Run("エラーのあるディレクトリと、抑止されない警告が現れたディレクトリを Failure にする", func(t *testing.T) {
 		t.Parallel()
-		got := validateUnits(results, []warning{{dirs: []string{"usecases/c"}}}, nil, ".tf-validate-ignore.yaml")
+		got := validateUnits(results, []warning{{dirs: []string{"usecases/c"}}}, nil, nil, ".tf-validate-ignore.yaml")
 		assert.Equal(t, []unitresult.Unit{
 			{Stage: "tf-validate", Unit: "usecases/a", Status: unitresult.Success},
 			{Stage: "tf-validate", Unit: "usecases/b", Status: unitresult.Failure},
@@ -132,9 +148,26 @@ func Test_validateUnits(t *testing.T) {
 
 	t.Run("件数の合わない抑止があれば、宣言を単位とする Failure を足す", func(t *testing.T) {
 		t.Parallel()
-		got := validateUnits(results[:1], nil, []ignoreMismatch{{}}, ".tf-validate-ignore.yaml")
+		got := validateUnits(results[:1], nil, nil, []ignoreMismatch{{}}, ".tf-validate-ignore.yaml")
 		assert.Equal(t, []unitresult.Unit{
 			{Stage: "tf-validate", Unit: "usecases/a", Status: unitresult.Success},
+			{Stage: "tf-validate", Unit: ".tf-validate-ignore.yaml", Status: unitresult.Failure},
+		}, got)
+	})
+
+	t.Run("件数の合わない抑止に当たった警告の発生元を Failure にし、抑止の外の発生元は Success のまま", func(t *testing.T) {
+		t.Parallel()
+		over := ignoreEntry{Summary: "s", Path: "a.tf", Occurrences: 1}
+		warnings := []warning{
+			{summary: "s", path: "a.tf", dirs: []string{"usecases/a"}},
+			{summary: "s", path: "a.tf", dirs: []string{"usecases/a"}},
+			{summary: "t", path: "c.tf", dirs: []string{"usecases/c"}},
+		}
+		got := validateUnits(results, nil, warnings, []ignoreMismatch{{entry: over, matched: 2}}, ".tf-validate-ignore.yaml")
+		assert.Equal(t, []unitresult.Unit{
+			{Stage: "tf-validate", Unit: "usecases/a", Status: unitresult.Failure},
+			{Stage: "tf-validate", Unit: "usecases/b", Status: unitresult.Failure},
+			{Stage: "tf-validate", Unit: "usecases/c", Status: unitresult.Success},
 			{Stage: "tf-validate", Unit: ".tf-validate-ignore.yaml", Status: unitresult.Failure},
 		}, got)
 	})

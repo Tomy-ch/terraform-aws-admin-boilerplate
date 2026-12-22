@@ -127,11 +127,18 @@ func runEachStatus(name string, targets []target, w io.Writer, detect []int, job
 			stop()
 		}
 	}
+	// statuses は targets の順の判定。打ち切り（起動の失敗・検出でない終了コード・出力の失敗）の対象と、その後の対象は、
+	// 並行に走り終えていても NotRun のまま残す。
+	statuses := make([]unitresult.Status, len(targets))
+	for i := range statuses {
+		statuses[i] = unitresult.NotRun
+	}
 	emit := func(stop func()) {
 		for next < len(results) && results[next].done {
 			r, t := &results[next], targets[next]
 			put(r.out.Bytes(), t, stop)
 			r.out = bytes.Buffer{}
+			ok := abortErr == nil && writeErr == nil
 			switch {
 			case abortErr != nil:
 			case r.err != nil:
@@ -141,6 +148,13 @@ func runEachStatus(name string, targets []target, w io.Writer, detect []int, job
 			case r.code != 0:
 				put(fmt.Appendf(nil, "%s: %s: exit status %d\n", name, t.path, r.code), t, stop)
 				failed = append(failed, t.path)
+				if ok {
+					statuses[next] = unitresult.Failure
+				}
+			default:
+				if ok {
+					statuses[next] = unitresult.Success
+				}
 			}
 			next++
 		}
@@ -158,17 +172,6 @@ func runEachStatus(name string, targets []target, w io.Writer, detect []int, job
 		r.done, r.code, r.err = true, code, err
 		emit(stop)
 	})
-	statuses := make([]unitresult.Status, len(targets))
-	for i, r := range results {
-		switch {
-		case !r.done || r.err != nil || notDetected(r.code):
-			statuses[i] = unitresult.NotRun
-		case r.code != 0:
-			statuses[i] = unitresult.Failure
-		default:
-			statuses[i] = unitresult.Success
-		}
-	}
 	if abortErr != nil || writeErr != nil {
 		return statuses, xerrors.Join(abortErr, writeErr)
 	}

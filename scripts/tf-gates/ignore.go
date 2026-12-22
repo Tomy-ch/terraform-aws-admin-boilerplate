@@ -85,6 +85,11 @@ type ignoreMismatch struct {
 	matched int
 }
 
+// matches は、宣言 e が警告 w に当たるかを返します。位置を持たない警告には当たりません。
+func (e ignoreEntry) matches(w warning) bool {
+	return w.path != "" && e.Summary == w.summary && e.Path == w.path && e.Block == w.block && e.Detail == w.detail
+}
+
 // applyIgnore は宣言に当たる警告を外し、残った警告、外した件数、件数の合わない宣言を返します。
 // 照合は summary・path・block・detail の完全一致で、位置を持たない警告には当たりません。
 func applyIgnore(entries []ignoreEntry, warnings []warning) ([]warning, int, []ignoreMismatch) {
@@ -93,12 +98,10 @@ func applyIgnore(entries []ignoreEntry, warnings []warning) ([]warning, int, []i
 	suppressed := 0
 	for _, w := range warnings {
 		hit := -1
-		if w.path != "" {
-			for i, e := range entries {
-				if e.Summary == w.summary && e.Path == w.path && e.Block == w.block && e.Detail == w.detail {
-					hit = i
-					break
-				}
+		for i, e := range entries {
+			if e.matches(w) {
+				hit = i
+				break
 			}
 		}
 		if hit < 0 {
