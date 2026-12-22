@@ -698,10 +698,11 @@ func TestParse(t *testing.T) {
 			assert.Equal(t, "ops-plan", got[0].Role)
 		})
 
-		t.Run("drift の入口でないターゲット（ci-target-drift・ci-report-drift）を入口として読まない", func(t *testing.T) {
+		t.Run("drift の入口でないターゲット（ci-target-drift・ci-report-drift・ci-report-drift-records）を入口として読まない", func(t *testing.T) {
 			t.Parallel()
 			extra := ".PHONY: ci-target-drift ## x\nci-target-drift:\n\t@$(call TF_LOCAL,ci-drift-target -env $(CI_ENV))\n" +
-				".PHONY: ci-report-drift ## x\nci-report-drift:\n\t@$(call TF_LOCAL,ci-drift-report)\n"
+				".PHONY: ci-report-drift ## x\nci-report-drift:\n\t@$(call TF_LOCAL,ci-drift-report)\n" +
+				".PHONY: ci-report-drift-records ## x\nci-report-drift-records:\n\t@$(call TF_LOCAL,ci-drift-records -out x)\n"
 			got, err := Parse(fixture([3]string{Drift, "t", "identity"}) + extra)
 			require.NoError(t, err)
 			require.Len(t, got, 1)
