@@ -791,12 +791,17 @@ all_closed_plan(exceptions) := fixture.plan(array.concat(
 	array.concat(valid_attachments, [attachment("deny-bootstrap-role", id) | some id in unused_account_ids]),
 ))
 
+# 5つのメンバーのすべてに deny-bootstrap-role を付ける宣言。
+all_closed_decl := object.union(account_decl, {
+	"attachments": object.union(decl.attachments, {"deny-bootstrap-role": ["security", "log-archive", "dev", "stg", "prd"]}),
+})
+
 # すべて閉じた plan では、立ち上げの中の env は無く、但し書きを除けば例外は CI の role の10だけになる。
 # 閉じた env の break-glass の role を1つでも戻せば落とす。
 test_unused_regions_all_closed if {
-	p.unused_bootstrapping_envs == set() with input as all_closed_plan(unused_ci_exceptions) with data.policy_plan as pp(account_decl)
-	not fixture.has("[PLAN-ORG-15]", p.deny) with input as all_closed_plan(unused_ci_exceptions) with data.policy_plan as pp(account_decl) with p.unused_legacy_break_glass as set() with p.unused_break_glass_missing as false
-	fixture.has("[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が", p.deny) with input as all_closed_plan(array.concat(unused_ci_exceptions, ["arn:aws:iam::818181818181:role/break-glass/tabp-break-glass"])) with data.policy_plan as pp(account_decl) with p.unused_legacy_break_glass as set() with p.unused_break_glass_missing as false
+	p.unused_bootstrapping_envs == set() with input as all_closed_plan(unused_ci_exceptions) with data.policy_plan as pp(all_closed_decl)
+	count(p.deny) == 0 with input as all_closed_plan(unused_ci_exceptions) with data.policy_plan as pp(all_closed_decl) with p.unused_legacy_break_glass as set() with p.unused_break_glass_missing as false
+	fixture.has("[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が", p.deny) with input as all_closed_plan(array.concat(unused_ci_exceptions, ["arn:aws:iam::818181818181:role/break-glass/tabp-break-glass"])) with data.policy_plan as pp(all_closed_decl) with p.unused_legacy_break_glass as set() with p.unused_break_glass_missing as false
 }
 
 # 立ち上げの中の5つのうち dev だけアカウントの ID が plan で決まらなければ、dev の分を組めないので落とす。

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -208,6 +209,39 @@ func Test_ciBootstrapCloseVPCStep(t *testing.T) {
 		})
 	}
 
+	t.Run("state に手放す removed block の数の key が無ければ、aws を起動せず壊れた state として段の失敗に残す", func(t *testing.T) {
+		t.Parallel()
+		statePath, regionsFile, d, k := closeVPCState(t, all, nil, nil)
+		raw, err := os.ReadFile(statePath)
+		require.NoError(t, err)
+		var m map[string]any
+		require.NoError(t, json.Unmarshal(raw, &m))
+		require.Contains(t, m, "close_targets")
+		delete(m, "close_targets")
+		raw, err = json.Marshal(m)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(statePath, raw, 0o600))
+		_, err = ciBootstrapCloseVPCStep([]string{"-state", statePath, "-regions-file", regionsFile}, d, &bytes.Buffer{})
+		require.ErrorIs(t, err, errCIState)
+		assert.Empty(t, closeVPCCalls(t, k))
+		s, lerr := loadCIState(statePath)
+		require.NoError(t, lerr)
+		assert.Equal(t, stageCloseVPC, s.Stage)
+	})
+
+	t.Run("壊れた state の段の失敗を残せなければ、壊れた state に保存の失敗を足して返す", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "書けないディレクトリを作る")
+		statePath, regionsFile, d, k := closeVPCState(t, all, nil, func(s *ciState) { s.CloseTargets = new(-1) })
+		dir := filepath.Dir(statePath)
+		require.NoError(t, os.Chmod(dir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		_, err := ciBootstrapCloseVPCStep([]string{"-state", statePath, "-regions-file", regionsFile}, d, &bytes.Buffer{})
+		require.ErrorIs(t, err, errCIState)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		assert.Empty(t, closeVPCCalls(t, k))
+	})
+
 	t.Run("全リージョンが0件でも、段の終わりを state に残せなければ成功しない", func(t *testing.T) {
 		t.Parallel()
 		testenv.RequireNonRoot(t, "書けないディレクトリを作る")
@@ -310,7 +344,7 @@ func Test_closeVPCRegions(t *testing.T) {
 		"HCL として読めない":             "output \"by_partition\" {\n",
 		"17件でも条件式の要素":             closeVPCOutputs("toset([\"" + strings.Join(closeVPCAllRegions[1:], "\", \"") + "\", true ? \"ap-northeast-1\" : \"x\"])"),
 		"17件でも補間の要素":              closeVPCOutputs("toset([\"" + strings.Join(closeVPCAllRegions[1:], "\", \"") + "\", \"ap-northeast-${1}\"])"),
-		"aws の key が2つ":           "output \"by_partition\" {\n  value = {\n    aws = " + closeVPCSet(closeVPCAllRegions) + "\n    aws = toset([])\n  }\n}\n",
+		"aws の key が2つ":           "output \"by_partition\" {\n  value = {\n    aws = " + closeVPCSet(closeVPCAllRegions) + "\n    aws = " + closeVPCSet(closeVPCAllRegions) + "\n  }\n}\n",
 	} {
 		t.Run(name+"なら errCloseVPCRegions", func(t *testing.T) {
 			t.Parallel()
