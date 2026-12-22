@@ -24,6 +24,12 @@ resource "terraform_data" "inputs" {
       condition     = length(setintersection(toset([for p in local.writer_pairs : p.arn]), toset([for p in local.reader_pairs : p.arn]))) == 0
       error_message = "同じ role を writers と readers の両方に渡さないでください。"
     }
+
+    # CI の経路の role と手元の経路の role を兼ねると、経路の分離が消える（repository-wide/ADR-0606 決定19）。
+    precondition {
+      condition     = length(setintersection(toset(concat([for p in local.writer_pairs : p.arn], [for p in local.reader_pairs : p.arn])), var.excluded_principals)) == 0
+      error_message = "同じ role を、CI の経路の記録と手元の経路の記録の両方の書き手か読み手に渡さないでください。"
+    }
   }
 }
 

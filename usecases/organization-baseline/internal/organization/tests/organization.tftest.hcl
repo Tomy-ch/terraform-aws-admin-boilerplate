@@ -777,7 +777,7 @@ run "vault_scp" {
         "s3:PutMetricsConfiguration",
         "s3:PutReplicationConfiguration",
       ]
-      Resource = ["arn:aws:s3:::tabp-log-archive-audit-*", "arn:aws:s3:::tabp-log-archive-ops-ledger-*"]
+      Resource = ["arn:aws:s3:::tabp-log-archive-audit-*", "arn:aws:s3:::tabp-log-archive-ops-ledger-*", "arn:aws:s3:::tabp-log-archive-ops-local-*"]
       Condition = {
         ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" }
         Null       = { "aws:AssumedRoot" = "true" }
@@ -794,7 +794,7 @@ run "vault_scp" {
       Resource = "arn:aws:kms:*:*:key/*"
       Condition = {
         ArnNotLike               = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" }
-        "ForAnyValue:StringLike" = { "kms:ResourceAliases" = ["alias/tabp-log-archive-audit*", "alias/tabp-log-archive-ops-ledger*"] }
+        "ForAnyValue:StringLike" = { "kms:ResourceAliases" = ["alias/tabp-log-archive-audit*", "alias/tabp-log-archive-ops-ledger*", "alias/tabp-log-archive-ops-local*"] }
       }
     }
     error_message = "protect-log-vault の DenyVaultKeyChange が、audit-evidence/ADR-0105・ops-ledger/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
@@ -805,7 +805,7 @@ run "vault_scp" {
       Sid       = "DenyVaultAliasChange"
       Effect    = "Deny"
       Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-      Resource  = ["arn:aws:kms:*:*:alias/tabp-log-archive-audit*", "arn:aws:kms:*:*:alias/tabp-log-archive-ops-ledger*"]
+      Resource  = ["arn:aws:kms:*:*:alias/tabp-log-archive-audit*", "arn:aws:kms:*:*:alias/tabp-log-archive-ops-ledger*", "arn:aws:kms:*:*:alias/tabp-log-archive-ops-local*"]
       Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" } }
     }
     error_message = "protect-log-vault の DenyVaultAliasChange が、audit-evidence/ADR-0105・ops-ledger/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
@@ -842,6 +842,7 @@ run "vault_scp" {
         "arn:aws:logs:*:*:delivery-destination:tabp-log-archive-ops-ledger*",
         "arn:aws:logs:*:*:delivery-source:tabp-log-archive-audit*",
         "arn:aws:logs:*:*:delivery-source:tabp-log-archive-ops-ledger*",
+        "arn:aws:logs:*:*:delivery-source:tabp-log-archive-ops-local*",
         "arn:aws:logs:*:*:delivery:*",
         "arn:aws:logs:*:*:log-group:tabp-log-archive-audit*",
         "arn:aws:logs:*:*:log-group:tabp-log-archive-ops-ledger*",
@@ -946,14 +947,15 @@ run "vault_scp_project" {
 
   assert {
     condition = [for s in jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement : s.Resource] == [
-      ["arn:aws:s3:::other-log-archive-audit-*", "arn:aws:s3:::other-log-archive-ops-ledger-*"],
+      ["arn:aws:s3:::other-log-archive-audit-*", "arn:aws:s3:::other-log-archive-ops-ledger-*", "arn:aws:s3:::other-log-archive-ops-local-*"],
       "arn:aws:kms:*:*:key/*",
-      ["arn:aws:kms:*:*:alias/other-log-archive-audit*", "arn:aws:kms:*:*:alias/other-log-archive-ops-ledger*"],
+      ["arn:aws:kms:*:*:alias/other-log-archive-audit*", "arn:aws:kms:*:*:alias/other-log-archive-ops-ledger*", "arn:aws:kms:*:*:alias/other-log-archive-ops-local*"],
       [
         "arn:aws:logs:*:*:delivery-destination:other-log-archive-audit*",
         "arn:aws:logs:*:*:delivery-destination:other-log-archive-ops-ledger*",
         "arn:aws:logs:*:*:delivery-source:other-log-archive-audit*",
         "arn:aws:logs:*:*:delivery-source:other-log-archive-ops-ledger*",
+        "arn:aws:logs:*:*:delivery-source:other-log-archive-ops-local*",
         "arn:aws:logs:*:*:delivery:*",
         "arn:aws:logs:*:*:log-group:other-log-archive-audit*",
         "arn:aws:logs:*:*:log-group:other-log-archive-ops-ledger*",
@@ -977,7 +979,7 @@ run "vault_scp_project" {
   }
 
   assert {
-    condition     = jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement[1].Condition["ForAnyValue:StringLike"] == { "kms:ResourceAliases" = ["alias/other-log-archive-audit*", "alias/other-log-archive-ops-ledger*"] }
+    condition     = jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement[1].Condition["ForAnyValue:StringLike"] == { "kms:ResourceAliases" = ["alias/other-log-archive-audit*", "alias/other-log-archive-ops-ledger*", "alias/other-log-archive-ops-local*"] }
     error_message = "protect-log-vault の鍵の alias の条件が project から組まれていません。"
   }
 }

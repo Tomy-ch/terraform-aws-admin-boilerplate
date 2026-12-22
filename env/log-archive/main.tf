@@ -134,6 +134,8 @@ locals {
   # workload root は identity root の state を読めないため、role ARN は deployment-identity/ADR-0201 決定24 の命名規則から組む。
   ops_envs      = ["admin", "security", "log-archive", "dev", "stg", "prd"]
   ops_role_arns = { for e in local.ops_envs : e => { for r in ["plan", "apply", "verify"] : r => "arn:${data.aws_partition.current.partition}:iam::${local.account_ids[e]}:role/tabp-${e}-ci-ops-${r}" } }
+  # 手元の経路（repository-wide/ADR-0606 決定19）の主体。organization-baseline の member_break_glass_role（name と path）と同じ形。
+  ops_break_glass_arns = { for e in local.ops_envs : e => "arn:${data.aws_partition.current.partition}:iam::${local.account_ids[e]}:role/break-glass/tabp-break-glass" }
 }
 
 module "ops_ledger" {
@@ -146,4 +148,6 @@ module "ops_ledger" {
   writers                   = { for e in local.ops_envs : e => { plan = [local.ops_role_arns[e].plan], apply = [local.ops_role_arns[e].apply] } }
   # Bucket Policy は `writers` の apply role に、その env の記録の読み取りを付ける。
   readers = { for e in local.ops_envs : e => [local.ops_role_arns[e].verify] }
+  # 手元の経路の記録は、CI の記録と別の Bucket と鍵に置く（repository-wide/ADR-0606 決定16・19）。
+  local_writers = { for e in local.ops_envs : e => [local.ops_break_glass_arns[e]] }
 }

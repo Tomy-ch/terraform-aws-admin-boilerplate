@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,6 +104,125 @@ func Test_dispatch(t *testing.T) {
 		})
 	}
 
+	// ledgerArgs は、経路（local）の正しい値が揃った subcommand の起動の引数に、-ledger-bucket の bucket を足したものです。
+	ledgerArgs := func(t *testing.T, w *world, sub string, local bool, bucket string) []string {
+		t.Helper()
+		args := []string{sub, "-env", "stg", "-execution-id", testExecution, "-control", "control.json", "-region", testRegion, "-ledger-bucket", bucket}
+		key := testManifestKey
+		if local {
+			args = append(args, "-role-arn", localRole, "-local", w.writeCredentials(t, "cred-"+sub+".json", "AK-"+sub), "-project", testProject)
+			key = "stg/" + localAssumedID + "/manifest.json"
+		} else {
+			args = append(args, "-role-arn", w.role(map[string]string{"plan": "plan", "apply": "apply", "verify": "verify"}[sub]))
+		}
+		switch sub {
+		case "plan":
+			args = append(args, "-regions", testRegion, "-allowed-regions-file", "regions.tf", "-migration", "ops/migration.json",
+				"-apply-role-arn", args[slices.Index(args, "-role-arn")+1], "-repository", testRepo, "-commit", testCommit, "-trigger", triggerSCPDenied, "-trigger-basis", "x")
+			if !local {
+				args = args[:len(args)-4]
+			}
+		case "apply":
+			args = append(args, "-manifest-key", key, "-digest", strings.Repeat("0", 64), "-version-id", "v1", "-repository", testRepo)
+			if !local {
+				args = append(args, "-run-id", applyRun)
+			}
+		case "verify":
+			args = append(args, "-manifest-key", key, "-ledger-key-arn", ledgerKey)
+		}
+
+		return args
+	}
+	for _, sub := range []string{"plan", "apply", "verify"} {
+		for name, c := range map[string]struct {
+			local  bool
+			bucket string
+		}{
+			"CI の経路に手元の経路の Bucket":  {false, testLocalBucket},
+			"手元の経路に CI の経路の Bucket": {true, testBucket},
+			"CI の経路に任意の名前":          {false, "my-bucket"},
+			"手元の経路に接尾辞の付いた名前":       {true, testLocalBucket + "-x"},
+			"CI の経路に ops-ledgerx":   {false, "proj-log-archive-ops-ledgerx-" + testLogArchive + "-" + testRegion + "-an"},
+		} {
+			t.Run(sub+" の"+name+"は、STS にも S3 にも触れずに errUsage", func(t *testing.T) {
+				t.Parallel()
+
+				w := newWorld(t)
+				d := w.localDeps(t, "")
+				d.getenv = w.deps().getenv
+				err := dispatch(context.Background(), ledgerArgs(t, w, sub, c.local, c.bucket), &bytes.Buffer{}, w.dir, d)
+				require.ErrorIs(t, err, errUsage)
+				assert.Empty(t, w.sts.calls)
+				assert.Empty(t, w.sts.identities)
+				assert.Empty(t, w.ledger.keys())
+				assert.Zero(t, w.ledger.gets+w.ledger.lists)
+			})
+		}
+	}
+
+	for _, sub := range []string{"plan", "apply", "verify"} {
+		for name, local := range map[string]bool{"CI の経路": false, "手元の経路": true} {
+			t.Run(sub+" の"+name+"の正規の Bucket の名前は、引数の検査を通って資格情報の主体の確かめまで進み、S3 に触れない", func(t *testing.T) {
+				t.Parallel()
+
+				// 次の段（CI は AssumeRoleWithWebIdentity、手元は GetCallerIdentity）を、この例に固有のエラーで落とす。
+				w := newWorld(t)
+				w.sts.err = apiErr{code: "IDPCommunicationError", status: 400}
+				w.sts.callerErr = apiErr{code: "ExpiredToken", status: 403}
+				d := w.localDeps(t, "")
+				d.getenv = w.deps().getenv
+				bucket := testBucket
+				if local {
+					bucket = testLocalBucket
+				}
+				err := dispatch(context.Background(), ledgerArgs(t, w, sub, local, bucket), &bytes.Buffer{}, w.dir, d)
+				require.ErrorIs(t, err, errAssume)
+				code := "IDPCommunicationError"
+				if local {
+					code = "ExpiredToken"
+					assert.Empty(t, w.sts.calls, "手元の経路は role を引き受けない")
+					assert.Equal(t, []string{"AK-" + sub}, w.sts.identities, "資格情報のファイルの session で主体を確かめた")
+				} else {
+					assert.Len(t, w.sts.calls, 1, "CI の経路は role を引き受けに行った")
+					assert.Empty(t, w.sts.identities)
+				}
+				assert.Contains(t, publicError(err), "code="+code)
+				assert.Empty(t, w.ledger.keys())
+				assert.Zero(t, w.ledger.gets+w.ledger.lists)
+			})
+		}
+	}
+
+	// stopArgs は、ほかの引数が揃った apply の起動に、試験の停止の指定 stop（nil なら省略）を足した引数です。local が偽なら
+	// CI の経路の引数にする。
+	stopArgs := func(local bool, stop []string) []string {
+		args := []string{"apply", "-env", "dev", "-execution-id", "e-1", "-control", "c", "-region", testRegion,
+			"-digest", strings.Repeat("0", 64), "-version-id", "v1", "-repository", testRepo}
+		if local {
+			args = append(args, "-ledger-bucket", testLocalBucket, "-role-arn", localRole, "-local", "c.json", "-project", testProject, "-manifest-key", "dev/"+localAssumedID+"/manifest.json")
+		} else {
+			args = append(args, "-ledger-bucket", testBucket, "-role-arn", "arn:aws:iam::"+testAccount+":role/proj-dev-ci-ops-apply", "-run-id", applyRun, "-manifest-key", "dev/AROAPROJDEVCIOPSPLAN:e-1/manifest.json")
+		}
+
+		return append(args, stop...)
+	}
+	for name, c := range map[string]struct {
+		args []string
+		want error
+	}{
+		"CI の経路での指定は errUsage":        {stopArgs(false, []string{"-stop-after-accept", "1"}), errUsage},
+		"数でない値は errUsage":             {stopArgs(true, []string{"-stop-after-accept", "x"}), errUsage},
+		"明示した 0 は errUsage":           {stopArgs(true, []string{"-stop-after-accept", "0"}), errUsage},
+		"省略は使い方の誤りにならず、端末の確認まで進む":     {stopArgs(true, nil), errNotTerminal},
+		"正の行の番号は使い方の誤りにならず、端末の確認まで進む": {stopArgs(true, []string{"-stop-after-accept", "1"}), errNotTerminal},
+	} {
+		t.Run("試験の停止の指定の"+name, func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, dispatch(context.Background(), c.args, &bytes.Buffer{}, t.TempDir(), fixedDeps()), c.want)
+		})
+	}
+
 	t.Run("plan・apply・verify は flag の値を各段へ渡す", func(t *testing.T) {
 		t.Parallel()
 
@@ -146,6 +266,8 @@ func Test_exitCode(t *testing.T) {
 		"ルール0件は 2":        {xerrors.Wrap(errNoRules, "x"), 2},
 		"照合の所見は 1":        {xerrors.Wrap(errVerifyFindings, "x"), 1},
 		"結果不明の停止は 3":      {xerrors.Wrap(errResultUnknown, "x"), 3},
+		"試験の停止は 3":        {xerrors.Wrap(errTestStop, "x"), 3},
+		"確認の打ち込みの不一致は 2":  {xerrors.Wrap(errConfirm, "x"), 2},
 		"照合待ちは 4":         {xerrors.Wrap(errVerifyPending, "x"), 4},
 		"AWS のエラーは 2":     {xerrors.Wrap(errAWS, "x"), 2},
 		"承認の欠けは 2":        {xerrors.Wrap(errNotApproved, "x"), 2},
@@ -188,6 +310,8 @@ func Test_publicError(t *testing.T) {
 		"知らない誤りは定型の文":                           {xerrors.New("AKIASECRETVALUE"), "失敗しました"},
 		"dev の approve の行の拒否は理由を出し、ルールの名前を出さない": {atLine(2, xerrors.Wrapf(errMergeApprove, "approve のルール %q に当たります", "AKIASECRETVALUE")), errMergeApprove.Error() + "（行 2）"},
 		"approve の行の拒否を、承認の欠けより先に選ぶ":            {xerrors.Join(errNotApproved, errMergeApprove), errMergeApprove.Error()},
+		"試験の停止は行の番号を添え、資格情報のファイルの path を出さない":   {atLine(1, xerrors.Wrapf(errTestStop, "%s", "AKIASECRETVALUE")), errTestStop.Error() + "（行 1）"},
+		"手元の資格情報の誤りは sentinel の文だけを出す":          {xerrors.Wrapf(errLocalCredential, "%s", "AKIASECRETVALUE"), errLocalCredential.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -249,8 +373,8 @@ func Test_commonFlagsOn(t *testing.T) {
 		fs := flag.NewFlagSet("x", flag.ContinueOnError)
 		var c commonFlags
 		commonFlagsOn(fs, &c)
-		require.NoError(t, fs.Parse([]string{"-env", "stg", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", "b", "-region", "r", "-role-arn", "a"}))
-		assert.Equal(t, commonFlags{Env: "stg", ExecutionID: "e-1", Control: "c", Bucket: "b", Region: "r", RoleARN: "a"}, c)
+		require.NoError(t, fs.Parse([]string{"-env", "stg", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", "b", "-region", "r", "-role-arn", "a", "-local", "l", "-project", "p"}))
+		assert.Equal(t, commonFlags{Env: "stg", ExecutionID: "e-1", Control: "c", Bucket: "b", Region: "r", RoleARN: "a", Local: "l", Project: "p"}, c)
 	})
 }
 

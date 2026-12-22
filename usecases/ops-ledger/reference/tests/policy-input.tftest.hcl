@@ -38,6 +38,30 @@ override_resource {
 }
 
 override_resource {
+  target          = module.ops_ledger.module.local_ledger[0].aws_s3_bucket.this
+  override_during = plan
+  values = {
+    id                  = "tabp-log-archive-ops-local-123456789012-ap-northeast-1-an"
+    arn                 = "arn:aws:s3:::tabp-log-archive-ops-local-123456789012-ap-northeast-1-an"
+    acceleration_status = null
+    acl                 = null
+    policy              = null
+    request_payer       = null
+  }
+}
+
+override_resource {
+  target          = module.ops_ledger.module.local_ledger_key[0].aws_kms_key.this
+  override_during = plan
+  values = {
+    arn    = "arn:aws:kms:ap-northeast-1:123456789012:key/9abcabcd-12ab-34cd-56ef-1234567890ab"
+    id     = "9abcabcd-12ab-34cd-56ef-1234567890ab"
+    key_id = "9abcabcd-12ab-34cd-56ef-1234567890ab"
+    policy = null
+  }
+}
+
+override_resource {
   target          = module.ops_ledger.module.access_log_key.aws_kms_key.this
   override_during = plan
   values = {

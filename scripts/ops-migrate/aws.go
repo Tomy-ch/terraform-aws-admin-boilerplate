@@ -30,6 +30,7 @@ import (
 
 type stsAPI interface {
 	AssumeRoleWithWebIdentity(context.Context, *sts.AssumeRoleWithWebIdentityInput, ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error)
+	GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error)
 }
 
 type kmsAPI interface {
@@ -53,12 +54,14 @@ type trailAPI interface {
 	LookupEvents(context.Context, *cloudtrail.LookupEventsInput, ...func(*cloudtrail.Options)) (*cloudtrail.LookupEventsOutput, error)
 }
 
-// services は、引き受けた session の資格情報で組んだ client の組です。
+// services は、引き受けた session の資格情報で組んだ client の組です。sts は、手元の経路が資格情報の主体を確かめる
+// GetCallerIdentity だけに使う。
 type services struct {
 	kms    kmsAPI
 	sns    snsAPI
 	ledger ledgerAPI
 	trail  trailAPI
+	sts    stsAPI
 }
 
 const (
@@ -119,7 +122,10 @@ func newServices(region string, s session, client aws.HTTPClient) services {
 	creds := s.creds
 	cfg := awsConfig(region, aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) { return creds, nil }), client)
 
-	return services{kms: kms.NewFromConfig(cfg), sns: sns.NewFromConfig(cfg), ledger: s3.NewFromConfig(cfg), trail: cloudtrail.NewFromConfig(cfg)}
+	return services{
+		kms: kms.NewFromConfig(cfg), sns: sns.NewFromConfig(cfg), ledger: s3.NewFromConfig(cfg), trail: cloudtrail.NewFromConfig(cfg),
+		sts: sts.NewFromConfig(cfg),
+	}
 }
 
 // oidcToken は、GitHub Actions の OIDC の要求先から、audience を STS にした token を取ります。要求先は GitHub Actions の
