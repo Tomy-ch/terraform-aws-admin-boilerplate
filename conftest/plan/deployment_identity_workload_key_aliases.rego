@@ -188,7 +188,7 @@ placed_alias(s, r, w) if {
 	not s.Condition
 }
 
-ops_ledger_alias_arns(w) := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s-%s", [partition, region, account, project, env, n]) | some n in ["ops-ledger", "ops-ledger-access-log"]} if {
+ops_ledger_alias_arns(w) := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s-%s", [partition, region, account, project, env, n]) | some n in ["ops-ledger", "ops-local", "ops-ledger-access-log"]} if {
 	[project, env] := name_parts(w)
 	[partition, region, account] := place(w)
 }

@@ -810,6 +810,37 @@ func Test_trailEventOf(t *testing.T) {
 			"同じ EventID は同じ1件、別の操作と別の session は別に数える")
 	})
 
+	t.Run("手元の経路では、manifest の region の GetCallerIdentity を session ごとに1件だけ除き、2件目とほかの region は照らす", func(t *testing.T) {
+		t.Parallel()
+
+		local := scope
+		local.IdentityRegion = testRegion
+		b := ledgerBudget{}
+		keep := func(id, key, region string) bool {
+			_, k, err := trailEventOf(ctEvent(id, key, testNow, "sts.amazonaws.com", "GetCallerIdentity", "r-"+id, nil), region, local, b)
+			require.NoError(t, err)
+
+			return k
+		}
+		assert.Equal(t, []bool{false, false, true, false, true},
+			[]bool{keep("g1", "AK", testRegion), keep("g1", "AK", testRegion), keep("g2", "AK", testRegion), keep("g3", "AK2", testRegion), keep("g4", "AK3", "us-east-1")},
+			"同じ EventID は同じ1件、別の session は別に数え、manifest の region の外は除かない")
+	})
+
+	t.Run("CI の経路と窓の外（budget が nil）では GetCallerIdentity を除かない", func(t *testing.T) {
+		t.Parallel()
+
+		e := ctEvent("g", "AK", testNow, "sts.amazonaws.com", "GetCallerIdentity", "r", nil)
+		_, keep, err := of(e)
+		require.NoError(t, err)
+		assert.True(t, keep)
+		local := scope
+		local.IdentityRegion = testRegion
+		_, keep, err = trailEventOf(e, testRegion, local, nil)
+		require.NoError(t, err)
+		assert.True(t, keep)
+	})
+
 	t.Run("鍵を resources で名指す event も除く", func(t *testing.T) {
 		t.Parallel()
 
@@ -963,7 +994,32 @@ func Test_openAudit(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, a.hist, 1)
 		assert.Equal(t, []string{testRegion}, a.regions)
-		assert.Equal(t, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/stg/e-1/", Manifest: "arn:aws:s3:::" + testBucket + "/" + testManifestKey, KeyARN: ledgerKey}, a.scope)
+		assert.Equal(t, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/stg/e-1/", Manifest: "arn:aws:s3:::" + testBucket + "/" + testManifestKey, KeyARN: ledgerKey}, a.scope, "CI の経路は GetCallerIdentity を除かない")
+	})
+
+	t.Run("手元の経路は、plan とどの試行とも違う資格情報のファイルの session で読み、使い回した資格情報は errLocalCredential", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
+		ld, err := lineDigest(w.manifest2(t, w.localManifestKey()).Lines[1])
+		require.NoError(t, err)
+		apply := w.writeCredentials(t, "apply.json", "AK-A1")
+		require.NoError(t, runApply(context.Background(), w.localApplyFlags(apply, digest, version), w.dir, &bytes.Buffer{}, w.localDeps(t, typed(digest)+typed(ld))))
+
+		f := verifyFlagsOf(w)
+		f.commonFlags, f.ManifestKey = w.localCommon(w.writeCredentials(t, "verify.json", "AK-V")), w.localManifestKey()
+		a, err := openAudit(context.Background(), f, w.dir, w.localDeps(t, ""))
+		require.NoError(t, err)
+		assert.Equal(t, "AK-V", a.s.AccessKeyID)
+		assert.Equal(t, testRegion, a.scope.IdentityRegion, "手元の経路の GetCallerIdentity を除く")
+		require.Len(t, a.hist, 1)
+		assert.Equal(t, basisLocal, a.hist[0].Approval.Basis)
+		assert.Empty(t, w.sts.calls)
+
+		f.Local = apply
+		_, err = openAudit(context.Background(), f, w.dir, w.localDeps(t, ""))
+		require.ErrorIs(t, err, errLocalCredential)
 	})
 
 	t.Run("制御ファイルが manifest と違えば errMismatch", func(t *testing.T) {
@@ -1016,6 +1072,24 @@ func Test_readAuditManifest(t *testing.T) {
 		assert.Len(t, m.Lines, 2)
 		assert.Equal(t, w.ledger.body(t, testManifestKey), body)
 		assert.Equal(t, "v1", version)
+	})
+
+	t.Run("manifest の local の欄と起動の経路が食い違えば、両方向とも errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
+		f := verifyFlagsOf(w)
+		f.ManifestKey = w.localManifestKey()
+		_, _, _, err := readAuditManifest(context.Background(), ledger{api: w.ledger, bucket: testBucket}, f)
+		require.ErrorIs(t, err, errMismatch, "CI の経路の照合が手元の経路の manifest を読む")
+
+		ci := newWorld(t)
+		ci.plan(t)
+		lf := verifyFlagsOf(ci)
+		lf.commonFlags = ci.localCommon("cred.json")
+		_, _, _, err = readAuditManifest(context.Background(), ledger{api: ci.ledger, bucket: testLocalBucket}, lf)
+		require.ErrorIs(t, err, errMismatch, "手元の経路の照合が CI の経路の manifest を読む")
 	})
 
 	t.Run("-manifest-key の key に manifest が無ければ、ほかの key を読まずに errRecordMissing", func(t *testing.T) {
@@ -1311,6 +1385,23 @@ func Test_ledgerOwn(t *testing.T) {
 			}
 		})
 	}
+}
+
+func Test_identityOwn(t *testing.T) {
+	t.Parallel()
+
+	local := ledgerScope{IdentityRegion: testRegion}
+	rec := cloudTrailRecord{EventSource: "sts.amazonaws.com", EventName: "GetCallerIdentity"}
+
+	t.Run("手元の経路の manifest の region の GetCallerIdentity だけが真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, identityOwn(rec, testRegion, local))
+		assert.False(t, identityOwn(rec, "us-east-1", local), "ほかの region")
+		assert.False(t, identityOwn(rec, testRegion, ledgerScope{}), "CI の経路")
+		assert.False(t, identityOwn(cloudTrailRecord{EventSource: "sts.amazonaws.com", EventName: "GetSessionToken"}, testRegion, local), "ほかの操作")
+		assert.False(t, identityOwn(cloudTrailRecord{EventSource: "iam.amazonaws.com", EventName: "GetCallerIdentity"}, testRegion, local), "ほかのサービス")
+	})
 }
 
 func Test_ledgerBudget_take(t *testing.T) {

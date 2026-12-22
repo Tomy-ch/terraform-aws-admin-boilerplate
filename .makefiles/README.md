@@ -151,6 +151,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `policy-rego-check` | CI の Rego のテストの job が terraform を走らせない形か（届くコードと workflow）を検査 |
 | `pr-comment-fence-lint` | PR コメント本文が Markdown を壊さないことを検査 |
 | `pr-comment-secret-lint` | PR へコメントする job に GITHUB_TOKEN 以外の secret を渡していないか検査 |
+| `release-checks-lint` | usecase ごとの必須の検査の宣言（release-checks.json）を、usecase・検査・Policy の package・env の呼び出しと突き合わせる |
 | `required-check-lint` | 保護設定が required とした context の報告 job と起動条件を検査 |
 | `shell-lint` | ファイルとして置かれたシェルスクリプトを検査 |
 | `tf-job-lint` | credentials を持たずに terraform を走らせる job の権限・checkout・uses: を検査 |
@@ -365,7 +366,9 @@ bootstrap の plan の期待値と identity root の一致）と、その検査�
 ### `terraform/operation/`
 
 Terraform を動かす入口。`local.mk` は人の手元（AWS へのログイン、env の root の init と plan）、`ci.mk` は
-CI（OIDC で role を assume しての plan と apply）。
+CI（OIDC で role を assume しての plan と apply）。`ops-local.mk` は ops-migrate の手元の経路（ADR-0606 決定19）で、
+所有者が break-glass の IAM user の profile で AWS CLI の `sts assume-role` を打って資格情報のファイルを作り、
+`scripts/ops-migrate` がそのファイルだけを読む。
 
 検査の起動の表の外にあり、ホストの terraform と AWS CLI を人か CI の role の資格情報で起動する。
 `TF_ENV`（資格情報を外す）を経由しない。`local.mk` の init と plan は、`scripts/tf-local` の段
@@ -536,6 +539,10 @@ aws の起動は bootstrap-check が持つ。
 | `local-plan-security-identity` | [所有者] security の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
 | `local-plan-security-workload` | [所有者] security の workload root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
 | `local-plan-stg-identity` | [所有者] stg の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `ops-migrate-local-apply` | [所有者] 手元の経路: 新しい資格情報で、承認した digest と版 ID の manifest を、確認の打ち込みの後に実行する。採用の試験では STOP_AFTER_ACCEPT=&lt;行&gt; で受理の直後に止め、資格情報のファイルを残す（PROFILE= ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET= REGION= REPO= MANIFEST_KEY= DIGEST= VERSION_ID=） |
+| `ops-migrate-local-outside-request` | [所有者] 採用の試験: 止めた apply の資格情報で、機構を通らない読み取り（sns list-topics の1頁）を1つ送る。照合がそれを承認行の無い要求として挙げることを見る（CREDENTIALS=&lt;apply が残した tmp/ops-local の下のファイル&gt; REGION=） |
+| `ops-migrate-local-plan` | [所有者] 手元の経路: break-glass の role で移行のファイルを plan し、manifest を手元の経路の記録の Bucket（ops-local）に置く（PROFILE=&lt;break-glass の user の profile&gt; ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET=&lt;手元の経路の記録の Bucket&gt; REGION= REGIONS= MIGRATION= TRIGGER=&lt;scp-denied\|ci-unreachable\|adoption-test&gt; TRIGGER_BASIS= REPO=&lt;owner&gt;/&lt;repo&gt;） |
+| `ops-migrate-local-verify` | [所有者] 手元の経路: 新しい資格情報で、CloudTrail の管理 event を記録と照らす。apply の終わりから15分以上たってから起動する（PROFILE= ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET= REGION= MANIFEST_KEY= LEDGER_KEY_ARN=&lt;手元の経路の記録の鍵&gt;） |
 | `plan-admin-identity` | 段2-4: 管理アカウントの identity root を lock を取らずに plan し、出力を tmp/plan/ に残す（要 make aws-login） |
 | `sso-login` | IAM Identity Center の profile で aws sso login する（PROFILE=&lt;profile&gt;） |
 
