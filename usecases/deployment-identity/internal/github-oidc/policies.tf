@@ -343,13 +343,11 @@ locals {
   workload_regions      = distinct(concat([data.aws_region.current.region], data.aws_partition.current.partition == "aws" ? ["us-east-1"] : []))
   workload_arn_suffixes = [for r in local.workload_regions : "${r}:${data.aws_caller_identity.current.account_id}"]
   workload_key_arns     = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:kms:${x}:key/*"]
-  # ops-notification の Topic と心拍の schedule は、README の公開名で、置く region ごとに組む（決定13）。us-east-1 の分は aws の
-  # partition のときだけ置く（repository-wide/ADR-0208 決定5）。
-  # provider の region が us-east-1 でも、2つの名前をそれぞれ置く。
-  ops_regional_names = concat(
-    [{ suffix = local.regional_arn_suffix, topic = "${var.name_prefix}-ops-notification", schedule = "${var.name_prefix}-ops-heartbeat" }],
-    data.aws_partition.current.partition == "aws" ? [{ suffix = "us-east-1:${data.aws_caller_identity.current.account_id}", topic = "${var.name_prefix}-ops-notification-us-east-1", schedule = "${var.name_prefix}-ops-us-east-1" }] : [],
-  )
+  # このリポジトリの env は ops-notification の us-east-1 の Topic を置かないので、ops-notification に固有の権限は provider の region
+  # だけで組む（決定13・15・16）。
+  regional_key_arns = ["arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"]
+  # ops-notification の Topic と心拍の schedule は、README の公開名と provider の region で組む（決定13）。
+  ops_regional_names  = [{ suffix = local.regional_arn_suffix, topic = "${var.name_prefix}-ops-notification", schedule = "${var.name_prefix}-ops-heartbeat" }]
   workload_topic_arns = [for n in local.ops_regional_names : "arn:${data.aws_partition.current.partition}:sns:${n.suffix}:${n.topic}"]
   workload_schedule_arns = flatten([for n in local.ops_regional_names : [
     "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule-group/${n.schedule}",
@@ -370,10 +368,7 @@ locals {
     local.security ? ["${var.name_prefix}-sec-cloudtrail-logs", "${var.name_prefix}-sec-guardduty-dlq"] : [],
     local.image_registry ? ["${var.name_prefix}-ecr"] : [],
   )
-  workload_alias_arns = concat(
-    [for n in local.workload_alias_names : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${n}"],
-    data.aws_partition.current.partition == "aws" ? ["arn:aws:kms:us-east-1:${data.aws_caller_identity.current.account_id}:alias/${var.name_prefix}-ops-notification-us-east-1"] : [],
-  )
+  workload_alias_arns = [for n in local.workload_alias_names : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${n}"]
   # monitor と subscription の ARN は名前を含まないので、名前で限れない（決定13）。
   workload_budget_arn    = "arn:${data.aws_partition.current.partition}:budgets::${data.aws_caller_identity.current.account_id}:budget/${var.name_prefix}-monthly-cost"
   anomaly_detection_arns = [for t in ["anomalymonitor", "anomalysubscription"] : "arn:${data.aws_partition.current.partition}:ce::${data.aws_caller_identity.current.account_id}:${t}/*"]
@@ -475,10 +470,10 @@ locals {
   ) : []
   # audit-evidence（log-archive）: アクセスログの Log Group と配送先、保管庫と2つの受けの Bucket の配送元、保管庫の途絶の alarm、
   # 受けの Bucket の複製の alarm（GuardDuty は finding の所属アカウントごと）。ops-ledger（log-archive）: 記録の Bucket のアクセスログの
-  # Log Group と配送先と、記録の Bucket の配送元（決定24）。
+  # Log Group と配送先と、2つの記録の Bucket の配送元（決定24）。
   audit_access_log            = "${local.usecase_iam_all["audit-evidence"].prefix}access-log"
   audit_log_group_names       = local.object_lock_configurable ? [local.audit_access_log, local.ops_ledger_access_log] : []
-  audit_delivery_sources      = local.object_lock_configurable ? concat([for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"], [local.ops_ledger_access_log]) : []
+  audit_delivery_sources      = local.object_lock_configurable ? concat([for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"], [local.ops_ledger_access_log, local.ops_local_access_log]) : []
   audit_delivery_destinations = local.object_lock_configurable ? [local.audit_access_log, local.ops_ledger_access_log] : []
   audit_alarm_names = local.object_lock_configurable ? concat(
     ["${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled"],
@@ -981,7 +976,7 @@ locals {
       Sid       = "ManageWorkloadKeyAliasTargets"
       Effect    = "Allow"
       Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-      Resource  = local.workload_key_arns
+      Resource  = local.regional_key_arns
       Condition = local.workload_key_conditions
     },
     {
@@ -1039,20 +1034,20 @@ locals {
   boundary_allow_statements = merge({
     "ops-notification" = concat(
       [
-        # 心拍の role の publish 先の2つの Topic（ops-notification の README の公開名。心拍の role の policy と同じ組）。
+        # 心拍の role の publish 先の Topic（ops-notification の README の公開名。心拍の role の policy と同じ）。
         { Sid = "PublishTopics", Effect = "Allow", Action = "sns:Publish", Resource = local.workload_topic_arns },
         {
           Sid       = "UseKeysViaSns"
           Effect    = "Allow"
           Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
-          Resource  = local.workload_key_arns
-          Condition = { StringEquals = { "kms:ViaService" = [for r in local.workload_regions : "sns.${r}.amazonaws.com"] } }
+          Resource  = local.regional_key_arns
+          Condition = { StringEquals = { "kms:ViaService" = ["sns.${data.aws_region.current.region}.amazonaws.com"] } }
         },
         {
           Sid      = "ReadAlarms"
           Effect   = "Allow"
           Action   = ["cloudwatch:DescribeAlarmHistory", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]
-          Resource = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:cloudwatch:${x}:alarm:*"]
+          Resource = ["arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm:*"]
         },
       ],
       # boundary は 6,144 文字が上限なので、Sid に service の名前を入れない。

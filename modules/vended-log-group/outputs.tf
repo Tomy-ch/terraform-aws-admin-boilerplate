@@ -14,3 +14,8 @@ output "delivery_destination_arn" {
   description = "delivery destination の ARN。送り側の delivery が名指す。resource policy の後に決まる。"
   value       = aws_cloudwatch_log_delivery_destination.this.arn
 }
+
+output "resource_policy" {
+  description = "Log Group の resource policy の文書（JSON）。呼ぶ usecase の Unit Test が、受ける delivery source の配線を見る。"
+  value       = aws_cloudwatch_log_resource_policy.this.policy_document
+}

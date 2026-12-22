@@ -17,6 +17,11 @@ override_resource {
 }
 
 override_resource {
+  target = module.ops_ledger.module.local_ledger_key[0].aws_kms_key.this
+  values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/9abcabcd-12ab-34cd-56ef-1234567890ab" }
+}
+
+override_resource {
   target = module.ops_ledger.module.access_log_key.aws_kms_key.this
   values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab" }
 }
@@ -35,7 +40,7 @@ run "reference_plan" {
   command = plan
 
   assert {
-    condition     = output.bucket_name == "tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an"
-    error_message = "reference の Bucket の名前が、公開名の形になっていません。"
+    condition     = output.bucket_name == "tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an" && output.local_bucket_name == "tabp-log-archive-ops-local-123456789012-ap-northeast-1-an"
+    error_message = "reference の CI の記録と手元の経路の記録の Bucket の名前が、公開名の形になっていません。"
   }
 }

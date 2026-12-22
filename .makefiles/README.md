@@ -201,9 +201,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `apply-vulnerability-reporting` | private-vulnerability-reporting.json を対象リポジトリの Private Vulnerability Reporting へ適用 |
 | `ci-changes` | [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17） |
 | `ci-gate` | [CI] Pull Request の gate の判定（ADR-0603 決定17・18） |
-| `ci-gate-evidence` | [CI] gate が検査した commit と第1親の木を、照合の証拠に書く（照合の影の段。判定には使わない） |
 | `ci-line-gate` | [CI] 線への push の検証の判定（ADR-0603 決定37・38） |
-| `ci-line-match` | [CI] 線への push の commit を、gate が検査した木と照合して記録する（照合の影の段。判定には使わない） |
 | `ci-needs-judge` | [CI] needs のすべての job が success であることの判定 |
 | `create-default-labels` | .github/settings/labels.json に基づいてラベルを作成 |
 | `create-deploy-branch` | DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回） |
@@ -367,7 +365,9 @@ bootstrap の plan の期待値と identity root の一致）と、その検査�
 ### `terraform/operation/`
 
 Terraform を動かす入口。`local.mk` は人の手元（AWS へのログイン、env の root の init と plan）、`ci.mk` は
-CI（OIDC で role を assume しての plan と apply）。
+CI（OIDC で role を assume しての plan と apply）。`ops-local.mk` は ops-migrate の手元の経路（ADR-0606 決定19）で、
+所有者が break-glass の IAM user の profile で AWS CLI の `sts assume-role` を打って資格情報のファイルを作り、
+`scripts/ops-migrate` がそのファイルだけを読む。
 
 検査の起動の表の外にあり、ホストの terraform と AWS CLI を人か CI の role の資格情報で起動する。
 `TF_ENV`（資格情報を外す）を経由しない。`local.mk` の init と plan は、`scripts/tf-local` の段
@@ -538,6 +538,10 @@ aws の起動は bootstrap-check が持つ。
 | `local-plan-security-identity` | [所有者] security の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
 | `local-plan-security-workload` | [所有者] security の workload root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
 | `local-plan-stg-identity` | [所有者] stg の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
+| `ops-migrate-local-apply` | [所有者] 手元の経路: 新しい資格情報で、承認した digest と版 ID の manifest を、確認の打ち込みの後に実行する。採用の試験では STOP_AFTER_ACCEPT=&lt;行&gt; で受理の直後に止め、資格情報のファイルを残す（PROFILE= ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET= REGION= REPO= MANIFEST_KEY= DIGEST= VERSION_ID=） |
+| `ops-migrate-local-outside-request` | [所有者] 採用の試験: 止めた apply の資格情報で、機構を通らない読み取り（sns list-topics の1頁）を1つ送る。照合がそれを承認行の無い要求として挙げることを見る（CREDENTIALS=&lt;apply が残した tmp/ops-local の下のファイル&gt; REGION=） |
+| `ops-migrate-local-plan` | [所有者] 手元の経路: break-glass の role で移行のファイルを plan し、manifest を手元の経路の記録の Bucket（ops-local）に置く（PROFILE=&lt;break-glass の user の profile&gt; ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET=&lt;手元の経路の記録の Bucket&gt; REGION= REGIONS= MIGRATION= TRIGGER=&lt;scp-denied\|ci-unreachable\|adoption-test&gt; TRIGGER_BASIS= REPO=&lt;owner&gt;/&lt;repo&gt;） |
+| `ops-migrate-local-verify` | [所有者] 手元の経路: 新しい資格情報で、CloudTrail の管理 event を記録と照らす。apply の終わりから15分以上たってから起動する（PROFILE= ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET= REGION= MANIFEST_KEY= LEDGER_KEY_ARN=&lt;手元の経路の記録の鍵&gt;） |
 | `plan-admin-identity` | 段2-4: 管理アカウントの identity root を lock を取らずに plan し、出力を tmp/plan/ に残す（要 make aws-login） |
 | `sso-login` | IAM Identity Center の profile で aws sso login する（PROFILE=&lt;profile&gt;） |
 
@@ -598,7 +602,7 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 | `setup-ops-notification-chatbot-role-check` | 1 の前提: Chatbot の service-linked role が在る（PROFILE=&lt;そのアカウントの profile&gt; ENV=&lt;env&gt;） |
 | `setup-ops-notification-resubscribe` | 3.4 手順2: 購読の無い Topic を Chatbot の構成から外して保存し、足し直して保存する（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
 | `setup-ops-notification-subscriptions-check` | 3.4 手順1: provider の region の Topic と、env の root が置くなら us-east-1 の Topic のそれぞれに Chatbot の購読がちょうど1つ在る（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
-| `setup-ops-notification-us-east-1-retire` | 4 の撤去: CI の apply が state から外した us-east-1 の Topic・鍵・alias を break-glass で消す。APPLY が無ければ対象を読むだけ（PROFILES="&lt;env&gt;=&lt;break-glass の profile&gt; ..." [APPLY=1]） |
+| `setup-ops-notification-us-east-1-retire` | 4 の確かめ: 旧い us-east-1 の Topic・鍵・alias の撤去の残りを break-glass で読む。書かない（PROFILES="&lt;env&gt;=&lt;break-glass の profile&gt; ..."） |
 | `setup-ops-notification-workspace-check` | 3.2 手順4・3.3 手順1: ENABLED の Slack の workspace が在り、その team ID を出す（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
 | `setup-organization-baseline-account-ids-restore` | 3.19 手順1: 消えたアカウントの ID の一覧の parameter を、宣言と同じ形で置き直す（PROFILE=&lt;管理アカウントの profile&gt;、ID を伏せずに出すなら IDS=1） |
 | `setup-organization-baseline-account-quota-check` | 3.8 手順2: アカウント数の上限が、在るアカウントと作るアカウントの計以上である（PROFILE=&lt;profile&gt;） |
