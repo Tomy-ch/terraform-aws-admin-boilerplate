@@ -7,7 +7,7 @@
 
 ## Context
 
-ログ保管のアカウントの出入りは、書き込みと、security の調査用の role からの読み取り（読み取りだけで、記録される）に限る（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。AWS SRA の Security Tooling account の頁は "Security Tooling account access SHOULD default to read-only/audit roles." と書き、Log Archive account の頁は "You MUST define and enforce which principals can access operational log data in the Log Archive account." と書く。
+ログ保管のアカウントの監査ログの保管庫の出入りは、書き込みと、security の調査用の role からの読み取り（読み取りだけで、記録される）に限る（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。AWS SRA の Security Tooling account の頁は "Security Tooling account access SHOULD default to read-only/audit roles." と書き、Log Archive account の頁は "You MUST define and enforce which principals can access operational log data in the Log Archive account." と書く。
 
 別のアカウントの主体が S3 の object を読むには、Bucket の側と主体のアカウントの側の両方の許可が要る（Amazon S3 User Guide「How Amazon S3 authorizes a request for an object operation」: "If the requester is an IAM principal, the principal must have permission from the parent AWS account to which it belongs."）。鍵も同じである（AWS KMS Developer Guide「Allowing users in other accounts to use a KMS key」: "Neither the key policy nor the IAM policy alone is sufficient—you must change both."）。保管庫は S3 Bucket Key を使わないので、S3 を経た復号の暗号化コンテキストは object の ARN である（audit-evidence の `internal/archive-bucket`）。
 

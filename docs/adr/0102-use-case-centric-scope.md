@@ -113,10 +113,10 @@
 
 ### 基盤系の通知とログ
 
-23. 通知のための CloudWatch の metric alarm は、その metric を出す resource を持つ module（一般 module か、ユースケースの `internal/` の module）に置く。alarm だけを集めた module を設けない。alarm が鳴るかは metric を出す側の仕様（報告される条件、inactive での送信の停止、前提の機能の有効化）で決まるので、その知識を resource と同じ module に置く。CloudWatch Logs の metric filter が出す metric の alarm は、filter と Log Group と同じ module に置く。Topic のほかへ action を送る alarm（scaling など）は、決定23・24 の対象外とする。
-24. alarm を持つ module は、同じアカウントの基盤系の通知の Topic の ARN を入力で受け、`alarm_actions`・`ok_actions`・`insufficient_data_actions` のすべてにその Topic だけを入れ、`actions_enabled` と `treat_missing_data` を明示する。`treat_missing_data` の値は metric ごとにその module が決める。
+23. 通知のための CloudWatch の metric alarm は、その metric を出す resource を持つ module（一般 module か、ユースケースの `internal/` の module）に置く。alarm だけを集めた module を設けない。alarm が鳴るかは metric を出す側の仕様（報告される条件、inactive での送信の停止、前提の機能の有効化）で決まるので、その知識を resource と同じ module に置く。CloudWatch Logs の metric filter が出す metric の alarm は、filter と Log Group と同じ module に置く。Topic のほかへ action を送る alarm（scaling など）は、決定23 の対象外とする。
+24. alarm を持つ module は、同じアカウントの基盤系の通知の Topic の ARN を入力で受け、`alarm_actions`・`ok_actions`・`insufficient_data_actions` のすべてにその Topic だけを入れ、`actions_enabled` と `treat_missing_data` を明示する。`treat_missing_data` の値は metric ごとにその module が決める。決定24 は、すべての metric alarm に掛かる。Topic のほかへ action を送る alarm を置く変更は、決定24 の対象の分け方と、その検査を同じ変更で決める。
 25. 通知に値する metric を出す resource を持つユースケースは、決定24 の Topic の ARN を入力に持つ。その Topic より先に立つユースケースと、通知に値する metric を出す resource を持たないユースケースは受けず、受けないことと理由を、そのユースケースの `README.md` の入力の節に書く。
-26. ログを出す resource を持つユースケースは、そのログの Log Group（S3 にしか出せない種別は Bucket）を自分で持ち、所在を出力に含める。S3 のサーバーアクセスログは、S3 ではなく CloudWatch Logs へ配送する。
+26. ログを出す resource を持つユースケースは、そのログの Log Group（S3 にしか出せない種別は Bucket）を自分で持つ。所在を出力に含めるかは ADR-0201 決定8・9 に従う。S3 のサーバーアクセスログは、S3 ではなく CloudWatch Logs へ配送する。
 
 ## 検討した代替案
 
