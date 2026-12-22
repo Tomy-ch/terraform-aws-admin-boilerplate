@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,13 +29,15 @@ import (
 )
 
 const (
-	apiBase    = "https://api.test/repos/o/r"
-	treeSHA    = "3333333333333333333333333333333333333333"
-	otherTree  = "4444444444444444444444444444444444444444"
-	defBranch  = "release/v1.0.0"
-	verifyID   = 11
-	driftID    = 22
-	checksJSON = `{"common_checks":["terraform-gates"],"other_checks":{},"common_packages":[],` +
+	verifyDispatch = "gh workflow run scheduled-verify.yaml --repo o/r --ref production"
+	driftDispatch  = "gh workflow run terraform-drift.yaml --repo o/r --ref " + defBranch
+	apiBase        = "https://api.test/repos/o/r"
+	treeSHA        = "3333333333333333333333333333333333333333"
+	otherTree      = "4444444444444444444444444444444444444444"
+	defBranch      = "release/v1.0.0"
+	verifyID       = 11
+	driftID        = 22
+	checksJSON     = `{"common_checks":["terraform-gates"],"other_checks":{},"common_packages":[],` +
 		`"usecases":{"finops":{"packages":["plan.finops"]}},"excluded_usecases":{},"excluded_packages":{}}`
 )
 
@@ -65,17 +68,6 @@ func (f *fakeAPI) Get(u string) ([]byte, string, error) {
 	return []byte(seq[i]), f.next[u], nil
 }
 
-// runsPath は、ghactions.Runs が組む run の一覧の問いのパス。
-func runsPath(workflow, branch string, since time.Time) string {
-	q := url.Values{}
-	q.Set("event", "workflow_dispatch")
-	q.Set("branch", branch)
-	q.Set("created", ">="+since.UTC().Format(time.RFC3339))
-	q.Set("per_page", "100")
-
-	return "/actions/workflows/" + workflow + "/runs?" + q.Encode()
-}
-
 func runJSON(id int64, workflow, branch, sha, status string) string {
 	b, _ := json.Marshal(map[string]any{
 		"id": id, "run_attempt": 1, "head_sha": sha, "head_branch": branch, "event": "workflow_dispatch",
@@ -83,10 +75,6 @@ func runJSON(id int64, workflow, branch, sha, status string) string {
 	})
 
 	return string(b)
-}
-
-func runsJSON(runs ...string) string {
-	return `{"total_count":` + itoa(len(runs)) + `,"workflow_runs":[` + strings.Join(runs, ",") + `]}`
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
@@ -155,13 +143,11 @@ func newFixture(t *testing.T) *fixture {
 		"git rev-parse --verify HEAD^{tree}":              treeSHA + "\n",
 		"git rev-parse --verify origin/production^{tree}": treeSHA + "\n",
 		"git rev-parse --verify origin/develop^{tree}":    treeSHA + "\n",
+		verifyDispatch: "✓ Created workflow_dispatch event\n\nhttps://github.com/o/r/actions/runs/11\n",
+		driftDispatch:  "https://github.com/O/R/actions/runs/22\n",
 	}}
-	since := fx.now.Add(-clockSkew)
 	a := fx.api
 	a.set("", `{"permissions":{"push":true},"default_branch":"`+defBranch+`"}`)
-	// 1回目は起動の前の控えで、まだ run は無い。
-	a.set(runsPath(verifyWorkflow, "production", since), runsJSON(), runsJSON(runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued")))
-	a.set(runsPath(driftWorkflow, defBranch, since), runsJSON(), runsJSON(runJSON(driftID, driftWorkflow, defBranch, strings.Repeat("5", 40), "queued")))
 	a.set("/actions/runs/11", runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "completed"))
 	a.set("/actions/runs/22", runJSON(driftID, driftWorkflow, defBranch, strings.Repeat("5", 40), "completed"))
 	a.set("/actions/runs/11/attempts/1/jobs?per_page=100",
@@ -228,7 +214,6 @@ func Test_recorder_record(t *testing.T) {
 		notes, err := os.ReadFile(out.Notes)
 		require.NoError(t, err)
 		assert.True(t, strings.HasPrefix(string(notes), "# v1.0.0\n\n## Release の記録（達成）"))
-		assert.NoFileExists(t, fx.c.dir+".lock")
 	})
 
 	t.Run("drift の判定が clean でなければ、記録を書いて errUnmet", func(t *testing.T) {
@@ -268,26 +253,22 @@ func Test_recorder_record(t *testing.T) {
 		assert.NotContains(t, strings.Join(fx.git.calls, "\n"), "gh workflow run")
 	})
 
-	t.Run("起動の前に在った手動の run を、自分の起動の run に数えない", func(t *testing.T) {
+	t.Run("起動した run が別の ref のものなら errRunAmbig", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		old := runJSON(99, verifyWorkflow, "production", fakeSHA, "completed")
-		fx.api.set(runsPath(verifyWorkflow, "production", fx.now.Add(-clockSkew)), runsJSON(old), runsJSON(old, runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued")))
-		out, err := fx.c.record(recordDecl, "production", "v1.0.0")
-		require.NoError(t, err)
-		rec, err := readRecord(out.Record)
-		require.NoError(t, err)
-		assert.Equal(t, int64(verifyID), rec.Verify.ID)
+		fx.api.set("/actions/runs/11", runJSON(verifyID, verifyWorkflow, "develop", fakeSHA, "completed"))
+		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
+		require.ErrorIs(t, err, errRunAmbig)
 	})
 
-	t.Run("同じ版の別の実行が記録を作っていれば、何もせずに止まる", func(t *testing.T) {
+	t.Run("記録を書くディレクトリがリンクなら、起動する前に止まる", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		require.NoError(t, os.MkdirAll(fx.c.dir, 0o750))
-		require.NoError(t, os.WriteFile(fx.c.dir+".lock", nil, 0o600))
+		target := t.TempDir()
+		require.NoError(t, os.Symlink(target, fx.c.dir))
 		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
-		require.ErrorIs(t, err, errLocked)
-		assert.Empty(t, fx.git.calls)
+		require.ErrorIs(t, err, errArtifact)
+		assert.NotContains(t, strings.Join(fx.git.calls, "\n"), "gh workflow run")
 	})
 
 	t.Run("固定した commit の木を取り出せなければ、起動する前に止まる", func(t *testing.T) {
@@ -312,7 +293,7 @@ func Test_recorder_record(t *testing.T) {
 	t.Run("起動に失敗すれば止まる", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		fx.git.failOn = "gh workflow run terraform-drift.yaml --repo o/r --ref " + defBranch
+		fx.git.failOn = driftDispatch
 		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
 		require.ErrorIs(t, err, errFakeCommand)
 	})
@@ -421,53 +402,96 @@ func Test_recorder_defaultBranch(t *testing.T) {
 	})
 }
 
+func Test_recorder_dispatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("gh が返した run の URL から id を読む", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		id, err := fx.c.dispatch(verifyWorkflow, "production")
+		require.NoError(t, err)
+		assert.Equal(t, int64(verifyID), id)
+	})
+
+	for name, out := range map[string]string{
+		"run の URL が無い":      "✓ Created workflow_dispatch event\n",
+		"run の URL が2つある":    "https://github.com/o/r/actions/runs/1 https://github.com/o/r/actions/runs/2",
+		"別のリポジトリの run の URL": "https://github.com/fork/r/actions/runs/11",
+	} {
+		t.Run(name+"なら errRunNotFound", func(t *testing.T) {
+			t.Parallel()
+			fx := newFixture(t)
+			fx.git.outputs[verifyDispatch] = out
+			_, err := fx.c.dispatch(verifyWorkflow, "production")
+			require.ErrorIs(t, err, errRunNotFound)
+		})
+	}
+
+	t.Run("起動に失敗すればその誤り", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.git.failOn = verifyDispatch
+		_, err := fx.c.dispatch(verifyWorkflow, "production")
+		require.ErrorIs(t, err, errFakeCommand)
+	})
+}
+
 func Test_recorder_findRun(t *testing.T) {
 	t.Parallel()
 
-	since := func(fx *fixture) time.Time { return fx.now.Add(-clockSkew) }
-
-	t.Run("run が現れるまで待つ", func(t *testing.T) {
+	t.Run("run が読めるようになるまで待つ", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		fx.api.set(runsPath(verifyWorkflow, "production", since(fx)), runsJSON(), runsJSON(runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued")))
-		r, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx), nil)
+		delete(fx.api.bodies, apiBase+"/actions/runs/11")
+		fx.c.sleep = func(d time.Duration) {
+			fx.slept++
+			fx.now = fx.now.Add(d)
+			fx.api.set("/actions/runs/11", runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued"))
+		}
+		r, err := fx.c.findRun(verifyWorkflow, verifyID, "production", fakeSHA)
 		require.NoError(t, err)
 		assert.Equal(t, int64(verifyID), r.ID)
 		assert.Equal(t, 1, fx.slept)
 	})
 
-	t.Run("固定した commit でない run を数えない", func(t *testing.T) {
+	t.Run("上限まで読めなければ errRunNotFound", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		fx.api.set(runsPath(verifyWorkflow, "production", since(fx)), runsJSON(runJSON(verifyID, verifyWorkflow, "production", otherTree, "queued")))
-		_, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx), nil)
-		require.ErrorIs(t, err, errRunNotFound)
-	})
-
-	t.Run("控えた run を数えない", func(t *testing.T) {
-		t.Parallel()
-		fx := newFixture(t)
-		fx.api.set(runsPath(verifyWorkflow, "production", since(fx)), runsJSON(runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued")))
-		_, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx), map[int64]bool{verifyID: true})
-		require.ErrorIs(t, err, errRunNotFound)
-	})
-
-	t.Run("上限まで現れなければ errRunNotFound", func(t *testing.T) {
-		t.Parallel()
-		fx := newFixture(t)
-		fx.api.set(runsPath(verifyWorkflow, "production", since(fx)), runsJSON())
-		_, err := fx.c.findRun(verifyWorkflow, "production", fakeSHA, since(fx), nil)
+		delete(fx.api.bodies, apiBase+"/actions/runs/11")
+		_, err := fx.c.findRun(verifyWorkflow, verifyID, "production", fakeSHA)
 		require.ErrorIs(t, err, errRunNotFound)
 		assert.Equal(t, 5, fx.slept)
 	})
 
-	t.Run("2つ以上あれば errRunAmbig", func(t *testing.T) {
+	mismatch := map[string]string{
+		"workflow が違う": runJSON(verifyID, driftWorkflow, "production", fakeSHA, "queued"),
+		"ref が違う":      runJSON(verifyID, verifyWorkflow, "develop", fakeSHA, "queued"),
+		"commit が違う":   runJSON(verifyID, verifyWorkflow, "production", otherTree, "queued"),
+		"id が違う":       runJSON(12, verifyWorkflow, "production", fakeSHA, "queued"),
+	}
+	for name, body := range mismatch {
+		t.Run(name+"なら errRunAmbig", func(t *testing.T) {
+			t.Parallel()
+			fx := newFixture(t)
+			fx.api.set("/actions/runs/11", body)
+			_, err := fx.c.findRun(verifyWorkflow, verifyID, "production", fakeSHA)
+			require.ErrorIs(t, err, errRunAmbig)
+		})
+	}
+
+	t.Run("定期の起動の run なら errRunAmbig", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
-		fx.api.set(runsPath(driftWorkflow, defBranch, since(fx)), runsJSON(
-			runJSON(driftID, driftWorkflow, defBranch, fakeSHA, "queued"), runJSON(driftID+1, driftWorkflow, defBranch, fakeSHA, "queued")))
-		_, err := fx.c.findRun(driftWorkflow, defBranch, "", since(fx), nil)
+		fx.api.set("/actions/runs/11", strings.Replace(runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "queued"), "workflow_dispatch", "schedule", 1))
+		_, err := fx.c.findRun(verifyWorkflow, verifyID, "production", fakeSHA)
 		require.ErrorIs(t, err, errRunAmbig)
+	})
+
+	t.Run("sha が空なら commit を照らさない", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		_, err := fx.c.findRun(driftWorkflow, driftID, defBranch, "")
+		require.NoError(t, err)
 	})
 }
 
@@ -826,36 +850,14 @@ func Test_lock(t *testing.T) {
 		require.NoError(t, err)
 		unlock2()
 	})
-}
 
-func Test_dispatchQuery(t *testing.T) {
-	t.Parallel()
-
-	t.Run("手動の起動・ブランチ・作成の時刻の下限で絞る", func(t *testing.T) {
+	t.Run("版のディレクトリがリンクなら errArtifact で、ロックを作らない", func(t *testing.T) {
 		t.Parallel()
-		q := dispatchQuery("production", time.Date(2027, 1, 1, 9, 0, 0, 0, time.FixedZone("JST", 9*3600)))
-		assert.Equal(t, "branch=production&created=%3E%3D2027-01-01T00%3A00%3A00Z&event=workflow_dispatch", q.Encode())
-	})
-}
-
-func Test_recorder_runIDs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("問いに合う run の id を返す", func(t *testing.T) {
-		t.Parallel()
-		fx := newFixture(t)
-		since := fx.now.Add(-clockSkew)
-		fx.api.set(runsPath(verifyWorkflow, "production", since), runsJSON(runJSON(5, verifyWorkflow, "production", fakeSHA, "completed")))
-		got, err := fx.c.runIDs(verifyWorkflow, "production", since)
-		require.NoError(t, err)
-		assert.Equal(t, map[int64]bool{5: true}, got)
-	})
-
-	t.Run("一覧を読めなければ ErrAPI", func(t *testing.T) {
-		t.Parallel()
-		fx := newFixture(t)
-		_, err := fx.c.runIDs(verifyWorkflow, "other", fx.now)
-		require.ErrorIs(t, err, ghactions.ErrAPI)
+		dir := filepath.Join(t.TempDir(), "v1.0.0")
+		require.NoError(t, os.Symlink(t.TempDir(), dir))
+		_, err := lock(dir)
+		require.ErrorIs(t, err, errArtifact)
+		assert.NoFileExists(t, dir+".lock")
 	})
 }
 
@@ -863,11 +865,15 @@ func Test_samePage(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]bool{
-		"https://x/a?b=1&page=2":   true,
-		"https://x/a?b=1&page=":    false,
-		"https://x/a?b=1&page=2&z": false,
-		"https://x/a?b=2&page=2":   false,
-		"https://y/a?b=1&page=2":   false,
+		"https://x/a?b=1&page=2":        true,
+		"https://x/a?page=3&b=1":        true,
+		"https://x/a?b=1&page=":         false,
+		"https://x/a?b=1&page=1":        false,
+		"https://x/a?b=1&page=2&page=3": false,
+		"https://x/a?b=1&page=2&z=1":    false,
+		"https://x/a?b=2&page=2":        false,
+		"https://y/a?b=1&page=2":        false,
+		"https://x/other?b=1&page=2":    false,
 	}
 	for u, want := range cases {
 		t.Run(u+" を見る", func(t *testing.T) {
@@ -880,37 +886,44 @@ func Test_samePage(t *testing.T) {
 func Test_resolveRepo(t *testing.T) {
 	t.Parallel()
 
-	out := func(remote, gh string) func(string, ...string) (string, error) {
-		return func(name string, _ ...string) (string, error) {
-			if name == "git" {
-				return remote, nil
+	out := func(fetch, push, gh string) func(string, ...string) (string, error) {
+		return func(name string, args ...string) (string, error) {
+			switch {
+			case name == "gh":
+				return gh, nil
+			case slices.Contains(args, "--push"):
+				return push, nil
+			default:
+				return fetch, nil
 			}
-			return gh, nil
 		}
 	}
 
 	for _, remote := range []string{"git@github.com:o/r.git\n", "https://github.com/o/r\n", "ssh://git@github.com/O/R.git"} {
 		t.Run(strings.TrimSpace(remote)+" と gh の o/r は同じ", func(t *testing.T) {
 			t.Parallel()
-			got, err := resolveRepo(out(remote, "o/r\n"))
+			got, err := resolveRepo(out(remote, remote, "o/r\n"))
 			require.NoError(t, err)
 			assert.Equal(t, "o/r", got)
 		})
 	}
 
-	t.Run("gh の対象が違えば errRepo", func(t *testing.T) {
-		t.Parallel()
-		_, err := resolveRepo(out("git@github.com:o/r.git", "fork/r"))
-		require.ErrorIs(t, err, errRepo)
-	})
+	cases := map[string]func(string, ...string) (string, error){
+		"gh の対象が違う":           out("git@github.com:o/r.git", "git@github.com:o/r.git", "fork/r"),
+		"push の URL が違う":      out("git@github.com:o/r.git", "git@github.com:fork/r.git", "o/r"),
+		"push の URL の1つが違う":   out("git@github.com:o/r.git", "git@github.com:o/r.git\ngit@github.com:fork/r.git", "o/r"),
+		"origin が GitHub でない": out("/tmp/repo", "/tmp/repo", "o/r"),
+		"push の URL が返らない":    out("git@github.com:o/r.git", "", "o/r"),
+	}
+	for name, f := range cases {
+		t.Run(name+"なら errRepo", func(t *testing.T) {
+			t.Parallel()
+			_, err := resolveRepo(f)
+			require.ErrorIs(t, err, errRepo)
+		})
+	}
 
-	t.Run("origin が GitHub でなければ errRepo", func(t *testing.T) {
-		t.Parallel()
-		_, err := resolveRepo(out("/tmp/repo", "o/r"))
-		require.ErrorIs(t, err, errRepo)
-	})
-
-	t.Run("origin を読めなければその誤り", func(t *testing.T) {
+	t.Run("gh を読めなければその誤り", func(t *testing.T) {
 		t.Parallel()
 		_, err := resolveRepo(func(string, ...string) (string, error) { return "", errFakeCommand })
 		require.ErrorIs(t, err, errFakeCommand)
@@ -935,15 +948,17 @@ func tarOf(t *testing.T, entries []*tar.Header, bodies map[string]string) []byte
 func Test_untar(t *testing.T) {
 	t.Parallel()
 
-	t.Run("ファイルとディレクトリを書き、リンクを書かない", func(t *testing.T) {
+	t.Run("ファイルとディレクトリを書いて blob の名前を返し、リンクを書かない", func(t *testing.T) {
 		t.Parallel()
-		dir := t.TempDir()
+		dir := filepath.Join(t.TempDir(), "tree")
 		raw := tarOf(t, []*tar.Header{
 			{Name: "a/", Typeflag: tar.TypeDir, Mode: 0o755},
 			{Name: "a/b.tf", Typeflag: tar.TypeReg, Mode: 0o644},
 			{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
 		}, map[string]string{"a/b.tf": "x"})
-		require.NoError(t, untar(bytes.NewReader(raw), dir))
+		got, err := untar(bytes.NewReader(raw), dir)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"a/b.tf": blobName([]byte("x"))}, got)
 		body, err := os.ReadFile(filepath.Join(dir, "a", "b.tf"))
 		require.NoError(t, err)
 		assert.Equal(t, "x", string(body))
@@ -955,13 +970,123 @@ func Test_untar(t *testing.T) {
 		t.Parallel()
 		dir := filepath.Join(t.TempDir(), "tree")
 		raw := tarOf(t, []*tar.Header{{Name: "../x", Typeflag: tar.TypeReg, Mode: 0o644}}, map[string]string{"../x": "x"})
-		require.ErrorIs(t, untar(bytes.NewReader(raw), dir), errTree)
+		_, err := untar(bytes.NewReader(raw), dir)
+		require.ErrorIs(t, err, errTree)
 		assert.NoFileExists(t, filepath.Join(filepath.Dir(dir), "x"))
+	})
+
+	t.Run("同じ path が2つあれば errTree", func(t *testing.T) {
+		t.Parallel()
+		raw := tarOf(t, []*tar.Header{{Name: "a", Typeflag: tar.TypeReg, Mode: 0o644}, {Name: "a", Typeflag: tar.TypeReg, Mode: 0o644}}, map[string]string{"a": "x"})
+		_, err := untar(bytes.NewReader(raw), filepath.Join(t.TempDir(), "tree"))
+		require.ErrorIs(t, err, errTree)
+	})
+
+	t.Run("書く先が既に在れば errTree", func(t *testing.T) {
+		t.Parallel()
+		_, err := untar(bytes.NewReader(tarOf(t, nil, nil)), t.TempDir())
+		require.ErrorIs(t, err, errTree)
 	})
 
 	t.Run("tar でなければ errTree", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, untar(strings.NewReader("not a tar, padded to look like a header block"+strings.Repeat("x", 600)), t.TempDir()), errTree)
+		_, err := untar(strings.NewReader("not a tar, padded to look like a header block"+strings.Repeat("x", 600)), filepath.Join(t.TempDir(), "tree"))
+		require.ErrorIs(t, err, errTree)
+	})
+}
+
+func Test_treeBlobs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("通常のファイルだけを数え、リンクと submodule を数えない", func(t *testing.T) {
+		t.Parallel()
+		listing := "100644 blob aaa\ta.tf\x00100755 blob bbb\tbin/x\x00120000 blob ccc\tlink\x00160000 commit ddd\tsub\x00"
+		got, err := treeBlobs(listing)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"a.tf": "aaa", "bin/x": "bbb"}, got)
+	})
+
+	t.Run("読めない行は errTree", func(t *testing.T) {
+		t.Parallel()
+		_, err := treeBlobs("100644 blob\x00")
+		require.ErrorIs(t, err, errTree)
+	})
+
+	t.Run("通常のファイルが0件なら errTree", func(t *testing.T) {
+		t.Parallel()
+		_, err := treeBlobs("")
+		require.ErrorIs(t, err, errTree)
+	})
+}
+
+func Test_sameBlobs(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]string{"a": "1", "b": "2"}
+	cases := map[string]map[string]string{
+		"欠けている": {"a": "1"},
+		"中身が違う": {"a": "1", "b": "3"},
+		"木に無い":  {"a": "1", "b": "2", "c": "3"},
+	}
+	for name, got := range cases {
+		t.Run(name+"なら errTree", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, sameBlobs(want, got), errTree)
+		})
+	}
+
+	t.Run("過不足なく同じなら成功", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, sameBlobs(want, map[string]string{"a": "1", "b": "2"}))
+	})
+}
+
+func Test_blobName(t *testing.T) {
+	t.Parallel()
+
+	t.Run("git の blob の名前と同じ", func(t *testing.T) {
+		t.Parallel()
+		// `printf 'x' | git hash-object --stdin` の値。
+		assert.Equal(t, "c1b0730e0133447badcfd47fd144e254807b06e1", blobName([]byte("x")))
+		assert.Equal(t, "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", blobName(nil))
+	})
+}
+
+func Test_realDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("リンクでないディレクトリなら成功", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, realDir(t.TempDir()))
+	})
+
+	t.Run("リンクなら errArtifact", func(t *testing.T) {
+		t.Parallel()
+		link := filepath.Join(t.TempDir(), "link")
+		require.NoError(t, os.Symlink(t.TempDir(), link))
+		require.ErrorIs(t, realDir(link), errArtifact)
+	})
+
+	t.Run("無ければその誤り", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, realDir(filepath.Join(t.TempDir(), "none")), os.ErrNotExist)
+	})
+}
+
+func Test_parseRecord(t *testing.T) {
+	t.Parallel()
+
+	t.Run("未知のキーは errResumeRecord", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseRecord("r", []byte(`{"met":true,"extra":1}`))
+		require.ErrorIs(t, err, errResumeRecord)
+	})
+
+	t.Run("記録を読む", func(t *testing.T) {
+		t.Parallel()
+		rec, err := parseRecord("r", []byte(`{"met":true,"release":"v1.0.0"}`))
+		require.NoError(t, err)
+		assert.Equal(t, releaserecord.Record{Met: true, Release: "v1.0.0"}, rec)
 	})
 }
 

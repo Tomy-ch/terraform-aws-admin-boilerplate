@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
 )
@@ -49,7 +50,7 @@ func TestReadTargets(t *testing.T) {
 			TestDirs:  map[string][]string{"finops": {"usecases/finops", "usecases/finops/reference"}},
 			Roots:     map[string][]string{"finops": {"env/admin", "env/prd/identity"}},
 			RootTests: map[string]bool{"env/admin": true, "env/prd/identity": false},
-			CheckJobs: map[string][]string{"checkov": {"checkov", "named"}},
+			CheckJobs: map[string][]WantJob{"checkov": {{Name: "checkov"}, {Name: "named"}}},
 		}, got)
 	})
 
@@ -151,7 +152,16 @@ func Test_checkJobs(t *testing.T) {
 		t.Parallel()
 		got, err := checkJobs(treeFS(), []string{"checkov"})
 		require.NoError(t, err)
-		assert.Equal(t, map[string][]string{"checkov": {"checkov", "named"}}, got)
+		assert.Equal(t, map[string][]WantJob{"checkov": {{Name: "checkov"}, {Name: "named"}}}, got)
+	})
+
+	t.Run("matrix の job は展開の数を持つ", func(t *testing.T) {
+		t.Parallel()
+		fsys := treeFS()
+		fsys[".github/workflows/checkov.yaml"] = file("jobs:\n  r:\n    name: r (${{ matrix.a }})\n    strategy:\n      matrix:\n        a: [1, 2]\n        b: [x, y, z]\n")
+		got, err := checkJobs(fsys, []string{"checkov"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]WantJob{"checkov": {{Name: "r (${{ matrix.a }})", Matrix: 6}}}, got)
 	})
 
 	t.Run("検査を呼ぶ job が無ければ ErrTargets", func(t *testing.T) {
@@ -175,4 +185,39 @@ func Test_checkJobs(t *testing.T) {
 		_, err := checkJobs(fsys, []string{"checkov"})
 		require.ErrorIs(t, err, ErrTargets)
 	})
+}
+
+func Test_matrixSize(t *testing.T) {
+	t.Parallel()
+
+	node := func(t *testing.T, src string) yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
+		return *doc.Content[0]
+	}
+
+	t.Run("キーごとの列の長さの積を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := matrixSize("w", "j", node(t, "a: [1, 2]\nb: [x, y, z]\n"))
+		require.NoError(t, err)
+		assert.Equal(t, 6, got)
+	})
+
+	bad := map[string]string{
+		"include を持つ": "a: [1]\ninclude:\n  - a: 2\n",
+		"exclude を持つ": "a: [1, 2]\nexclude:\n  - a: 2\n",
+		"式の matrix":   "${{ fromJSON(x) }}\n",
+		"列が式":         "a: ${{ fromJSON(x) }}\n",
+		"列の値が式":       "a: [1, '${{ x }}']\n",
+		"空の列":         "a: []\n",
+		"列の値が map":    "a: [{k: v}]\n",
+	}
+	for name, src := range bad {
+		t.Run(name+"なら ErrTargets", func(t *testing.T) {
+			t.Parallel()
+			_, err := matrixSize("w", "j", node(t, src))
+			require.ErrorIs(t, err, ErrTargets)
+		})
+	}
 }

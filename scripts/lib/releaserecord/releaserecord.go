@@ -98,13 +98,20 @@ type DriftFile struct {
 //   - TestDirs: そのうち terraform test を持つもの（tf-test の単位）
 //   - Roots: usecase を呼ぶ env の root（drift の単位。tf-validate・tf-lint・tf-test の単位にも足す）
 //   - RootTests: Roots のうち terraform test を持つもの
-//   - CheckJobs: 宣言の検査ごとに、scheduled-verify が呼ぶ workflow の job の表示名（matrix の job は `${{` の前まで）
+//   - CheckJobs: 宣言の検査ごとに、scheduled-verify が呼ぶ workflow の job
 type Targets struct {
 	Dirs      map[string][]string
 	TestDirs  map[string][]string
 	Roots     map[string][]string
 	RootTests map[string]bool
-	CheckJobs map[string][]string
+	CheckJobs map[string][]WantJob
+}
+
+// WantJob は、呼ばれる workflow の job 1つ。Name は表示名（`name` があればそれ、無ければ job の id）。Matrix は、matrix
+// を持つ job の展開の数で、持たなければ0。
+type WantJob struct {
+	Name   string
+	Matrix int
 }
 
 // Input は、記録の材料。
@@ -307,10 +314,10 @@ func judgeUsecase(in Input, name string, stages map[string]map[string]unitresult
 	return u
 }
 
-// jobRow は、宣言の検査 check の job（scheduled-verify の `call-<check> / <job>`）の行。want は、呼ばれる workflow の
-// job の表示名で、それぞれに当たる job が在り（matrix でない job はちょうど1つ）、当たった job と接頭辞に合うすべての
-// job が success のときに限り満たす。
-func jobRow(check string, want []string, jobs []Job) Row {
+// jobRow は、宣言の検査 check の job（scheduled-verify の `call-<check> / <job>`）の行。want の job ごとに、matrix で
+// なければちょうど1つ、matrix なら展開の数ちょうどの、名前の重ならない job が在り、`call-<check> / ` で始まるすべての
+// job が success のときに限り満たす。matrix の job は、名前に式があれば式の前までの字面で、無ければ `<名前> (` で当てる。
+func jobRow(check string, want []WantJob, jobs []Job) Row {
 	prefix := "call-" + check + " / "
 	row := Row{Check: check, Unit: wholeUnit, Status: Unmet}
 	if len(want) == 0 {
@@ -321,27 +328,28 @@ func jobRow(check string, want []string, jobs []Job) Row {
 
 	var reasons []string
 	for _, w := range want {
-		// 名前に式を持つ job（matrix）は、式の前までの字面で当てる。名前を持たない matrix の job は `<id> (...)` に展開される。
-		literal, matrix := w, false
-		if before, _, ok := strings.Cut(w, "${{"); ok {
-			literal, matrix = before, true
+		match := func(name string) bool { return name == prefix+w.Name }
+		if w.Matrix > 0 {
+			literal := w.Name + " ("
+			if before, _, ok := strings.Cut(w.Name, "${{"); ok {
+				literal = before
+			}
+			match = func(name string) bool { return strings.HasPrefix(name, prefix+literal) }
 		}
-		exact, expanded := 0, 0
+		names := map[string]int{}
+		n := 0
 		for _, j := range jobs {
-			switch {
-			case matrix && strings.HasPrefix(j.Name, prefix+literal):
-				expanded++
-			case !matrix && j.Name == prefix+w:
-				exact++
-			case !matrix && strings.HasPrefix(j.Name, prefix+w+" ("):
-				expanded++
+			if match(j.Name) {
+				names[j.Name]++
+				n++
 			}
 		}
+		expect := max(w.Matrix, 1)
 		switch {
-		case exact == 0 && expanded == 0:
-			reasons = append(reasons, "job "+prefix+w+" がありません")
-		case exact > 1:
-			reasons = append(reasons, fmt.Sprintf("job %s%s が %d 件あります", prefix, w, exact))
+		case n == 0:
+			reasons = append(reasons, "job "+prefix+w.Name+" がありません")
+		case n != expect || len(names) != n:
+			reasons = append(reasons, fmt.Sprintf("job %s%s が %d 件（名前の違うもの %d 件）あります。%d 件でなければなりません", prefix, w.Name, n, len(names), expect))
 		}
 	}
 

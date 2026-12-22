@@ -1210,6 +1210,26 @@ func Test_runTag(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("同じ版の別の実行がロックを持っていれば記録を作らない", func(t *testing.T) {
+			writeNote(t)
+			require.NoError(t, os.MkdirAll(recordDir, 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(recordDir, "v1.2.4.lock"), nil, 0o600))
+			f := taggableRunner()
+
+			require.ErrorIs(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}), errLocked)
+			assert.NotContains(t, f.calls, recordCall)
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("公開の後にロックを解く", func(t *testing.T) {
+			writeNote(t)
+			f := taggableRunner()
+
+			require.NoError(t, runTag(f.runner(), testDecl, []string{"-bump", "patch"}))
+			assert.NoFileExists(t, filepath.Join(recordDir, "v1.2.4.lock"))
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
 		t.Run("-resume と -version の同時指定では手順を 1 つも実行しない", func(t *testing.T) {
 			writeNote(t)
 			f := taggableRunner()
@@ -1795,7 +1815,8 @@ func metRecord(t *testing.T, met bool, release, sha string) []byte {
 const (
 	releaseListCall = "gh release list --repo o/r --limit 1000 --json tagName --jq .[].tagName"
 	assetListCall   = "gh release view v1.2.4 --repo o/r --json assets --jq .assets[].name"
-	remoteCall      = "git remote get-url origin"
+	remoteCall      = "git remote get-url --all origin"
+	pushURLCall     = "git remote get-url --push --all origin"
 	ghRepoCall      = "gh repo view --json nameWithOwner --jq .nameWithOwner"
 )
 
@@ -1811,6 +1832,8 @@ func resumeFixture(t *testing.T, body []byte) *fakeRunner {
 	f.outputs["git rev-parse --verify v1.2.4^{commit}"] = fakeSHA + "\n"
 	f.outputs["git show "+fakeSHA+":.github/release/v1.2.4.md"] = "note\n"
 	f.outputs[remoteCall] = "git@github.com:o/r.git\n"
+	f.outputs[pushURLCall] = "git@github.com:o/r.git\n"
+	f.outputs["git rev-parse --verify v1.2.4^{tree}"] = fakeSHA + "\n"
 	f.outputs[ghRepoCall] = "o/r\n"
 	f.outputs[assetGetCall] = string(body)
 	return f
@@ -1886,6 +1909,16 @@ func Test_resumeTag(t *testing.T) {
 	})
 
 	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("同じ版の別の実行がロックを持っていれば Release に触れない", func(t *testing.T) {
+		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+		require.NoError(t, os.WriteFile(filepath.Join(recordDir, "v1.2.4.lock"), nil, 0o600))
+		require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), errLocked)
+		for _, c := range f.calls {
+			assert.False(t, strings.HasPrefix(c, "gh "), c)
+		}
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
 	t.Run("タグが無ければ errResumeNoTag", func(t *testing.T) {
 		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
 		f.outputs[tagListCall] = "v1.2.3\n"
@@ -1918,25 +1951,31 @@ func Test_checkResumeRecord(t *testing.T) {
 
 	t.Run("達成で欠けの無い記録なら通す", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, checkResumeRecord(good(), "v1.2.4", fakeSHA))
+		require.NoError(t, checkResumeRecord(good(), "v1.2.4", fakeSHA, fakeSHA))
 	})
 
 	cases := map[string]func(r *releaserecord.Record){
-		"記録の形の版が違う":       func(r *releaserecord.Record) { r.Version = 2 },
-		"検査の run が無い":     func(r *releaserecord.Record) { r.Verify.ID = 0 },
-		"drift の run が無い": func(r *releaserecord.Record) { r.Drift.ID = 0 },
-		"問題が残っている":        func(r *releaserecord.Record) { r.Problems = []string{"x"} },
-		"usecase が無い":     func(r *releaserecord.Record) { r.Usecases = nil },
-		"行が未達":            func(r *releaserecord.Record) { r.Usecases[0].Rows[0].Status = releaserecord.Unmet },
-		"usecase が未達":     func(r *releaserecord.Record) { r.Usecases[0].Met = false },
-		"usecase に行が無い":   func(r *releaserecord.Record) { r.Usecases[0].Rows = nil },
+		"記録の形の版が違う":        func(r *releaserecord.Record) { r.Version = 2 },
+		"検査の run が無い":      func(r *releaserecord.Record) { r.Verify.ID = 0 },
+		"drift の run が無い":  func(r *releaserecord.Record) { r.Drift.ID = 0 },
+		"問題が残っている":         func(r *releaserecord.Record) { r.Problems = []string{"x"} },
+		"usecase が無い":      func(r *releaserecord.Record) { r.Usecases = nil },
+		"行が未達":             func(r *releaserecord.Record) { r.Usecases[0].Rows[0].Status = releaserecord.Unmet },
+		"usecase が未達":      func(r *releaserecord.Record) { r.Usecases[0].Met = false },
+		"usecase に行が無い":    func(r *releaserecord.Record) { r.Usecases[0].Rows = nil },
+		"検査の run が再実行":     func(r *releaserecord.Record) { r.Verify.Attempt = 2 },
+		"drift の run が再実行": func(r *releaserecord.Record) { r.Drift.Attempt = 2 },
+		"木がタグと違う":          func(r *releaserecord.Record) { r.Tree = strings.Repeat("9", 40) },
+		"行の検査の名前が空":        func(r *releaserecord.Record) { r.Usecases[0].Rows[0].Check = "" },
+		"行の単位が空":           func(r *releaserecord.Record) { r.Usecases[0].Rows[0].Unit = "" },
+		"usecase の名前が空":    func(r *releaserecord.Record) { r.Usecases[0].Name = "" },
 	}
 	for name, mutate := range cases {
 		t.Run(name+"なら errResumeRecord", func(t *testing.T) {
 			t.Parallel()
 			rec := good()
 			mutate(&rec)
-			require.ErrorIs(t, checkResumeRecord(rec, "v1.2.4", fakeSHA), errResumeRecord)
+			require.ErrorIs(t, checkResumeRecord(rec, "v1.2.4", fakeSHA, fakeSHA), errResumeRecord)
 		})
 	}
 }

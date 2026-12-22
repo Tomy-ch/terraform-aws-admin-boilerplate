@@ -348,6 +348,13 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 		return err
 	}
 
+	// 同じ版の実行を、記録の作成から公開まで1つに限る。公開する記録を、ほかの実行が書き換えない。
+	unlock, err := lock(filepath.Join(recordDir, next.String()))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	out, err := r.record(decl, base.Branch, next.String())
 	if err != nil {
 		return err
@@ -394,24 +401,26 @@ func verifyAsset(r runner, repo, tag string, want []byte) error {
 	return nil
 }
 
-// checkResumeRecord は、手元の記録 rec が、版 tag の、commit sha に結びつく達成の記録として欠けなく揃っているかを
-// 確かめる。
-func checkResumeRecord(rec releaserecord.Record, tag, sha string) error {
+// checkResumeRecord は、手元の記録 rec が、版 tag の、commit sha と木 tree に結びつく達成の記録として欠けなく揃って
+// いるかを確かめる。記録の行が宣言の求めるすべての行かは、記録を作った判定が確かめている。ここでは、達成でない
+// 行と、空の行と、run・attempt・木の食い違いを落とす。
+func checkResumeRecord(rec releaserecord.Record, tag, sha, tree string) error {
 	switch {
 	case !rec.Met || rec.Release != tag || rec.SHA != sha:
 		return xerrors.Wrapf(errResumeRecord, "%s（記録の版 %s・commit %s・達成 %t、タグの commit %s）", tag, rec.Release, rec.SHA, rec.Met, sha)
-	case rec.Version != 1 || rec.Verify.ID < 1 || rec.Drift.ID < 1 || len(rec.Problems) > 0 || len(rec.Usecases) == 0:
-		return xerrors.Wrapf(errResumeRecord, "%s: 記録の版・run・usecase が欠けているか、問題が残っています", tag)
+	case rec.Version != 1 || rec.Verify.ID < 1 || rec.Drift.ID < 1 || rec.Verify.Attempt != 1 || rec.Drift.Attempt != 1 ||
+		rec.Tree != tree || len(rec.Problems) > 0 || len(rec.Usecases) == 0:
+		return xerrors.Wrapf(errResumeRecord, "%s: 記録の版・run・attempt・木・usecase が欠けているかタグと合わないか、問題が残っています", tag)
 	}
 
 	for _, u := range rec.Usecases {
-		if !u.Met || len(u.Rows) == 0 {
-			return xerrors.Wrapf(errResumeRecord, "%s: usecase %s が達成でありません", tag, u.Name)
+		if !u.Met || u.Name == "" || len(u.Rows) == 0 {
+			return xerrors.Wrapf(errResumeRecord, "%s: usecase %q が達成でありません", tag, u.Name)
 		}
 
 		for _, row := range u.Rows {
-			if row.Status != releaserecord.Met {
-				return xerrors.Wrapf(errResumeRecord, "%s: %s の %s・%s が達成でありません", tag, u.Name, row.Check, row.Unit)
+			if row.Status != releaserecord.Met || row.Check == "" || row.Unit == "" {
+				return xerrors.Wrapf(errResumeRecord, "%s: %s の %q・%q が達成でありません", tag, u.Name, row.Check, row.Unit)
 			}
 		}
 	}
@@ -441,21 +450,32 @@ func resumeTag(r runner, tag string) error {
 		return err
 	}
 
+	treeOut, err := r.output("git", "rev-parse", "--verify", tag+"^{tree}")
+	if err != nil {
+		return err
+	}
+
 	sha := strings.TrimSpace(shaOut)
 	dir := filepath.Join(recordDir, tag)
 	recordPath := filepath.Join(dir, recordAsset)
+
+	unlock, err := lock(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	body, err := os.ReadFile(filepath.Clean(recordPath))
 	if err != nil {
 		return xerrors.Wrapf(errResumeRecord, "%s: %v", recordPath, err)
 	}
 
-	rec, err := readRecord(recordPath)
+	rec, err := parseRecord(recordPath, body)
 	if err != nil {
 		return err
 	}
 
-	if err := checkResumeRecord(rec, tag, sha); err != nil {
+	if err := checkResumeRecord(rec, tag, sha, strings.TrimSpace(treeOut)); err != nil {
 		return err
 	}
 

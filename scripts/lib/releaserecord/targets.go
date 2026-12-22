@@ -122,9 +122,35 @@ func hasTests(fsys fs.FS, dir string) (bool, error) {
 
 type workflowJobs struct {
 	Jobs map[string]struct {
-		Uses string `yaml:"uses"`
-		Name string `yaml:"name"`
+		Uses     string `yaml:"uses"`
+		Name     string `yaml:"name"`
+		Strategy *struct {
+			Matrix yaml.Node `yaml:"matrix"`
+		} `yaml:"strategy"`
 	} `yaml:"jobs"`
+}
+
+// matrixSize は、matrix の展開の数を返す。matrix は、キーごとに字面の列を持つ map に限る。include・exclude・式の
+// matrix は、展開の数を木から決められないので ErrTargets（数えずに通すと、展開の欠けを見落とす）。
+func matrixSize(p, id string, m yaml.Node) (int, error) {
+	if m.Kind != yaml.MappingNode || len(m.Content) == 0 {
+		return 0, xerrors.Wrapf(ErrTargets, "%s の %s の matrix は、キーごとの列を持つ map ではありません", p, id)
+	}
+	size := 1
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		key, val := m.Content[i].Value, m.Content[i+1]
+		if key == "include" || key == "exclude" || val.Kind != yaml.SequenceNode || len(val.Content) == 0 {
+			return 0, xerrors.Wrapf(ErrTargets, "%s の %s の matrix の %s から展開の数を決められません", p, id, key)
+		}
+		for _, v := range val.Content {
+			if v.Kind != yaml.ScalarNode || strings.Contains(v.Value, "${{") {
+				return 0, xerrors.Wrapf(ErrTargets, "%s の %s の matrix の %s に字面でない値があります", p, id, key)
+			}
+		}
+		size *= len(val.Content)
+	}
+
+	return size, nil
 }
 
 func readJobs(fsys fs.FS, p string) (workflowJobs, error) {
@@ -143,16 +169,16 @@ func readJobs(fsys fs.FS, p string) (workflowJobs, error) {
 	return w, nil
 }
 
-// checkJobs は、検査ごとに、scheduled-verify の `call-<検査>` が呼ぶ workflow の job の表示名（`name` があればそれ、
-// 無ければ job の id）を辞書順で返す。呼び出しの job が無い、リポジトリの中の workflow を呼ばない、呼ばれる
-// workflow に job が無い、は ErrTargets。
-func checkJobs(fsys fs.FS, checks []string) (map[string][]string, error) {
+// checkJobs は、検査ごとに、scheduled-verify の `call-<検査>` が呼ぶ workflow の job を、表示名（`name` があればそれ、
+// 無ければ job の id）の辞書順で返す。呼び出しの job が無い、リポジトリの中の workflow を呼ばない、呼ばれる
+// workflow に job が無い、matrix の展開の数を決められない、は ErrTargets。
+func checkJobs(fsys fs.FS, checks []string) (map[string][]WantJob, error) {
 	verify, err := readJobs(fsys, VerifyWorkflow)
 	if err != nil {
 		return nil, err
 	}
 
-	out := map[string][]string{}
+	out := map[string][]WantJob{}
 	for _, c := range checks {
 		caller, ok := verify.Jobs["call-"+c]
 		if !ok {
@@ -166,16 +192,21 @@ func checkJobs(fsys fs.FS, checks []string) (map[string][]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		names := make([]string, 0, len(w.Jobs))
+		want := make([]WantJob, 0, len(w.Jobs))
 		for id, j := range w.Jobs {
-			name := id
+			job := WantJob{Name: id}
 			if j.Name != "" {
-				name = j.Name
+				job.Name = j.Name
 			}
-			names = append(names, name)
+			if j.Strategy != nil && !j.Strategy.Matrix.IsZero() {
+				if job.Matrix, err = matrixSize(called, id, j.Strategy.Matrix); err != nil {
+					return nil, err
+				}
+			}
+			want = append(want, job)
 		}
-		slices.Sort(names)
-		out[c] = names
+		slices.SortFunc(want, func(a, b WantJob) int { return strings.Compare(a.Name, b.Name) })
+		out[c] = want
 	}
 
 	return out, nil
