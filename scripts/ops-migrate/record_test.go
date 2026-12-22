@@ -23,6 +23,7 @@ func Test_recordKey(t *testing.T) {
 		"行の結果":   {recordResult, 2, 3, "dev/e-1/attempt-2/line-3/result.json"},
 		"試行の終わり": {recordAttemptEnd, 10, 0, "dev/e-1/attempt-10/end.json"},
 		"行の解決":   {recordResolution, 2, 3, "dev/e-1/attempt-2/line-3/resolution.json"},
+		"行の再確認":  {recordConfirm, 2, 3, "dev/e-1/attempt-2/line-3/confirm.json"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -296,6 +297,16 @@ func Test_approvalRecord_MarshalJSON(t *testing.T) {
 		"environment の形": {testEnvironmentApproval, testEnvironmentApprovalJSON},
 		"デプロイブランチの形":     {testDeployBranchApproval, testDeployBranchApprovalJSON},
 		"根拠の種類の無い旧い形":    {testLegacyApproval, testLegacyApprovalJSON},
+		"手元の経路の形":        {testLocalApproval, testLocalApprovalJSON},
+		"手元の経路の形は、ほかの形の値を書かない": {
+			func() approvalRecord {
+				r := testLocalApproval
+				r.RunID, r.Approver, r.Ref = "1", "a", "refs/heads/develop"
+
+				return r
+			}(),
+			testLocalApprovalJSON,
+		},
 		"再確認の無い environment の形は空の配列を書く": {
 			approvalRecord{ManifestDigest: "d", VersionID: "v", Environment: "stg-ops-apply", Basis: basisEnvironment, RunID: "1", Approver: "a"},
 			`{"manifest_digest":"d","version_id":"v","environment":"stg-ops-apply","basis":"environment","run_id":"1","approver":"a","reconfirmations":[]}`,
@@ -337,6 +348,7 @@ func Test_approvalRecord_UnmarshalJSON(t *testing.T) {
 		"environment の形":          {testEnvironmentApprovalJSON, testEnvironmentApproval},
 		"デプロイブランチの形":              {testDeployBranchApprovalJSON, testDeployBranchApproval},
 		"basis の項目の無い記録は旧い形として読む": {testLegacyApprovalJSON, testLegacyApproval},
+		"手元の経路の形":                 {testLocalApprovalJSON, testLocalApproval},
 	} {
 		t.Run(name+"を読む", func(t *testing.T) {
 			t.Parallel()
@@ -357,6 +369,7 @@ func Test_approvalRecord_UnmarshalJSON(t *testing.T) {
 		"デプロイブランチの形に承認者を混ぜる":        strings.Replace(testDeployBranchApprovalJSON, `"run_id":"1"`, `"run_id":"1","approver":"a"`, 1),
 		"デプロイブランチの形に再確認を混ぜる":        strings.Replace(testDeployBranchApprovalJSON, `"run_id":"1"`, `"run_id":"1","reconfirmations":[]`, 1),
 		"旧い形にデプロイブランチの sha を混ぜる":    strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","sha":"`+testRunSHA+`"`, 1),
+		"手元の経路の形に run を混ぜる":         strings.Replace(testLocalApprovalJSON, `"trigger"`, `"run_id":"1","trigger"`, 1),
 		"知らない項目":                    strings.Replace(testLegacyApprovalJSON, `"run_id":"1"`, `"run_id":"1","x":1`, 1),
 		"basis の鍵が重複する（後勝ちで別の形になる）": strings.Replace(testDeployBranchApprovalJSON, `"basis":"deploy-branch"`, `"basis":"deploy-branch","basis":"environment"`, 1),
 		"basis と Basis の両方を持つ":      strings.Replace(testEnvironmentApprovalJSON, `"basis":"environment"`, `"basis":"environment","Basis":"deploy-branch"`, 1),
@@ -468,3 +481,11 @@ func Test_checkReconfirmationKeys(t *testing.T) {
 		})
 	}
 }
+
+var testLocalApproval = approvalRecord{
+	ManifestDigest: "d", VersionID: "v", Environment: "dev", Basis: basisLocal, Trigger: triggerAdoptionTest,
+	SessionARN: localARN, Confirmed: "2026-12-15T00:00:00Z",
+}
+
+const testLocalApprovalJSON = `{"manifest_digest":"d","version_id":"v","environment":"dev","basis":"local","trigger":"adoption-test",` +
+	`"session_arn":"` + localARN + `","confirmed":"2026-12-15T00:00:00Z"}`

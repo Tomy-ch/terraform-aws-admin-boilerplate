@@ -11,9 +11,9 @@ repository-wide/ADR-0606 (out-of-band-aws-operations) 決定16 は、ops-migrate
 
 ## Decision
 
-1. 記録の Bucket は、組織に1つだけ、log-archive のアカウントの provider の region に置く。env ごとの記録は、key の接頭辞 `<env>/` で分ける。
+1. 記録の Bucket は、log-archive のアカウントの provider の region に、経路ごとに1つずつ置く（CI の経路と手元の経路。repository-wide/ADR-0606 決定16）。どちらも、env ごとの記録を key の接頭辞 `<env>/` で分ける。
 2. 入力 `env` は `log-archive` だけを受ける。
-3. Bucket の名前は `<project>-<env>-ops-ledger-<account>-<region>-an` とし、account regional namespace で作る。
+3. Bucket の名前は `<project>-<env>-ops-ledger-<account>-<region>-an` とし、account regional namespace で作る。手元の経路の記録の Bucket の名前は `<project>-<env>-ops-local-<account>-<region>-an` とする。
 4. このユースケースを env/log-archive から呼ぶのは、書き手の role が在った後とする（ADR-0201 (ledger-key) 決定4）。
 
 ## 検討した代替案
@@ -41,11 +41,11 @@ repository-wide/ADR-0606 (out-of-band-aws-operations) 決定16 は、ops-migrate
 ## 意図的に捨てるもの
 
 - アカウントごとに独立した記録先
-- log-archive のアカウントが使えないときの記録（repository-wide/ADR-0606 (out-of-band-aws-operations) の手元の経路でも、記録はこの Bucket に書く）
+- log-archive のアカウントが使えないときの記録（repository-wide/ADR-0606 (out-of-band-aws-operations) の手元の経路の記録も、log-archive の手元の経路の記録の Bucket に書く）
 
 ## 保証範囲
 
-- 保証すること: 入力 `env` が log-archive であり、Bucket の名前が決定3 の形であること
+- 保証すること: 入力 `env` が log-archive であり、Bucket の名前が決定3 の2つの形であること
 - 保証しないこと: 実際に置くアカウント（呼ぶ root と、その資格情報が決める）。このユースケースが env/log-archive から呼ばれていること（決定4 の後）
 
 ## 検証方法
@@ -56,7 +56,7 @@ repository-wide/ADR-0606 (out-of-band-aws-operations) 決定16 は、ops-migrate
 
 ## 影響
 
-- log-archive のアカウントに、Bucket と鍵2つと Log Group が増える（env から呼ぶ変更の後）。
+- log-archive のアカウントに、Bucket 2つと鍵3つと Log Group が増える（env から呼ぶ変更の後）。
 
 ## 見直し条件
 
