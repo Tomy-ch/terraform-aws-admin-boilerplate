@@ -16,6 +16,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/policyresult"
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/tfoutput"
+	"terraform-aws-boilerplate/scripts/lib/unitresult"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -422,9 +423,14 @@ func runPolicyResult(args []string, readFile func(string) ([]byte, error)) (stri
 	policy := fs.String("policy", "", "")
 	decl := fs.String("decl", "", "")
 	target := fs.String("target", "", "")
+	units := fs.String("units", "", "")
 
 	if err := fs.Parse(args); err != nil {
 		return "", xerrors.Wrap(errUsage, err.Error())
+	}
+
+	if *units != "" && *target == "" {
+		return "", xerrors.Wrap(errUsage, "-units は -target と一緒に渡します")
 	}
 
 	single := *namespace != "" || *rego != ""
@@ -474,7 +480,15 @@ func runPolicyResult(args []string, readFile func(string) ([]byte, error)) (stri
 		entries = slices.DeleteFunc(entries, func(e policyresult.Entry) bool { return e.Namespace != *namespace })
 	}
 
-	return policyresult.Judge(rules, entries)
+	line, judgeErr := policyresult.Judge(rules, entries)
+
+	if *units != "" {
+		if err := unitresult.Write(*units, policyresult.Units("tf-policy-"+*target, rules, entries)); err != nil {
+			return "", xerrors.Join(judgeErr, xerrors.Wrapf(errPolicyJSON, "単位ごとの結果を書けません: %v", err))
+		}
+	}
+
+	return line, judgeErr
 }
 
 // envNamespacePrefix は、宣言 env_mock_roots の env の root の入力にだけ掛ける package の名前の接頭辞です（tf-policy と同じ）。
