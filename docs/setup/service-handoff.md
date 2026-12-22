@@ -65,10 +65,10 @@ dev・stg・prd の identity root が払い出した値を、サービス基盤�
 2. 付与の成功の時刻を読む。`ci-trail` は失敗した呼び出しだけを出すので、成功した付与は event history から引く
 
    ```sh
-   aws cloudtrail lookup-events --profile <その env のアカウントの読み取り専用の主体の profile> --region us-east-1 --lookup-attributes AttributeKey=EventName,AttributeValue=AttachRolePolicy --max-results 20
+   aws cloudtrail lookup-events --profile <その env のアカウントの読み取り専用の主体の profile> --region us-east-1 --lookup-attributes AttributeKey=EventName,AttributeValue=AttachRolePolicy --start-time <失敗した apply の job の開始の時刻>
    ```
 
-   同じ run の session の、apply-identity の role への `<project>-<env>-ci-apply-identity-service` の付与を探す
+   同じ run の session の、apply-identity の role への `<project>-<env>-ci-apply-identity-service` の付与で、`CloudTrailEvent` に `errorCode` が無いものを探す。見つからなければ手順4へ進む
 3. 拒否がその付与の直後なら、反映の遅れの見込みが高い。失敗した run を「Re-run failed jobs」で一度だけ走らせ直す。緑になったら、用意された revert のブランチを消す（[bootstrap 手順書](bootstrap.md#段5-の-ci-の-apply-が失敗した) の `AccessDenied` の行と同じ扱い）
 4. 付与の直後でないか、走らせ直しも同じ拒否で落ちたなら、拒否された Action・主体・理由を読み、権限を直す変更を昇格するか、通知の revert を使うかを決める
 
