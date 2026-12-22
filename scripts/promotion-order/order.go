@@ -46,6 +46,20 @@ type result struct {
 // predecessors は、宣言で base（宛先のデプロイブランチ）が名指す先行を、宣言の順に返します。宛先が after を持たない、
 // 先行の apply の workflow が dir の木に無い、は入力の誤り（受付の配線か宣言が違う）。
 func predecessors(b branchdecl.Branches, base, dir string) ([]predecessor, error) {
+	ps, err := predecessorsOf(b, base)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range ps {
+		if _, err := os.Stat(filepath.Join(dir, ".github", "workflows", p.workflow)); err != nil {
+			return nil, xerrors.Wrapf(errUsage, "先行 %s の apply の workflow %s がありません", p.branch, p.workflow)
+		}
+	}
+	return ps, nil
+}
+
+// predecessorsOf は、宣言で base が名指す先行と、受付がその apply を探す workflow と job の名前を、宣言の順に返します。木は読まない。
+func predecessorsOf(b branchdecl.Branches, base string) ([]predecessor, error) {
 	d, ok := b.DeployForBranch(base)
 	if !ok || len(d.After) == 0 {
 		return nil, xerrors.Wrapf(errUsage, "%s は先行（after）を持つデプロイブランチではありません", base)
@@ -57,9 +71,6 @@ func predecessors(b branchdecl.Branches, base, dir string) ([]predecessor, error
 			return nil, xerrors.Wrapf(errUsage, "先行 %s は env を持つデプロイブランチではありません", name)
 		}
 		wf := "terraform-apply-" + p.Env + ".yaml"
-		if _, err := os.Stat(filepath.Join(dir, ".github", "workflows", wf)); err != nil {
-			return nil, xerrors.Wrapf(errUsage, "先行 %s の apply の workflow %s がありません", name, wf)
-		}
 		out = append(out, predecessor{branch: name, env: p.Env, workflow: wf, jobs: []string{"apply-" + p.Env + "-identity", "apply-" + p.Env + "-workload"}})
 	}
 	return out, nil
