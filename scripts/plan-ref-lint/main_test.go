@@ -14,10 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-const ref = "docs/" + planDir + "/README.md"
+// wantPlan は、計画文書のディレクトリの正式な名前。subject の planDir から作らず、ここで独立に書きます。
+const wantPlan = "v1.0" + "-plan"
+
+const ref = "docs/" + wantPlan + "/README.md"
 
 // buildTree は、files を一時ディレクトリへ書き、root と、追跡ファイルの一覧（昇順）を返します。
 func buildTree(t *testing.T, files map[string]string) (string, []string) {
@@ -111,6 +115,27 @@ func Test_exitCode(t *testing.T) {
 	}
 }
 
+func Test_runMain(t *testing.T) {
+	t.Parallel()
+
+	t.Run("参照が無ければ 0", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := buildTree(t, map[string]string{"a.md": "a\n"})
+		assert.Equal(t, 0, runMain([]string{"-root", root}, &bytes.Buffer{}, fixedSources(tracked, nil)))
+	})
+
+	t.Run("違反があれば 1", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := buildTree(t, map[string]string{"a.md": ref + "\n"})
+		assert.Equal(t, 1, runMain([]string{"-root", root}, &bytes.Buffer{}, fixedSources(tracked, []string{"a.md:1"})))
+	})
+
+	t.Run("対象が無ければ 2", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 2, runMain([]string{"-root", t.TempDir()}, &bytes.Buffer{}, fixedSources(nil, nil)))
+	})
+}
+
 func Test_run(t *testing.T) {
 	t.Parallel()
 
@@ -155,9 +180,9 @@ func Test_run(t *testing.T) {
 	t.Run("計画文書とリリースノートの参照は見ない", func(t *testing.T) {
 		t.Parallel()
 		root, tracked := buildTree(t, map[string]string{
-			"docs/" + planDir + "/x.md": ref + "\n",
-			".github/release/v0.1.0.md": ref + "\n",
-			"a.md":                      "a\n",
+			"docs/" + wantPlan + "/x.md": ref + "\n",
+			".github/release/v0.1.0.md":  ref + "\n",
+			"a.md":                       "a\n",
 		})
 		var out bytes.Buffer
 		require.NoError(t, run([]string{"-root", root}, &out, fixedSources(tracked, nil)))
@@ -174,7 +199,7 @@ func Test_run(t *testing.T) {
 
 	t.Run("読んだファイルが0件なら errNoTargets", func(t *testing.T) {
 		t.Parallel()
-		root, tracked := buildTree(t, map[string]string{"docs/" + planDir + "/x.md": "x\n"})
+		root, tracked := buildTree(t, map[string]string{"docs/" + wantPlan + "/x.md": "x\n"})
 		err := run([]string{"-root", root}, &bytes.Buffer{}, fixedSources(append(tracked, "gone.md"), nil))
 		require.ErrorIs(t, err, errNoTargets)
 	})
@@ -184,7 +209,69 @@ func Test_run(t *testing.T) {
 		require.ErrorIs(t, run([]string{"-root", t.TempDir()}, &bytes.Buffer{}, fixedSources(nil, nil)), errNoTargets)
 	})
 
-	t.Run("読めないファイルがあれば errUnreadable", func(t *testing.T) {
+	t.Run("計画文書の正式な名前への参照を残存ファイルから検出する", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := buildTree(t, map[string]string{"a.md": "see docs/v1.0" + "-plan/README.md\n"})
+		var out bytes.Buffer
+		err := run([]string{"-root", root}, &out, fixedSources(tracked, []string{"a.md:1"}))
+		require.ErrorIs(t, err, errViolations)
+		assert.Contains(t, out.String(), "  a.md\n    :1  ")
+	})
+
+	t.Run("追跡の一覧が逆順でも、違反をファイルの名前の順に出す", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := buildTree(t, map[string]string{"a.md": ref + "\n", "b.md": ref + "\n", "c.md": ref + "\n"})
+		reversed := []string{tracked[2], tracked[1], tracked[0]}
+		var out bytes.Buffer
+		err := run([]string{"-root", root}, &out, fixedSources(reversed, []string{"c.md:1", "b.md:1", "a.md:1"}))
+		require.ErrorIs(t, err, errViolations)
+		got := out.String()
+		a, b, c := strings.Index(got, "  a.md\n"), strings.Index(got, "  b.md\n"), strings.Index(got, "  c.md\n")
+		require.NotEqual(t, -1, a, got)
+		assert.Less(t, a, b, got)
+		assert.Less(t, b, c, got)
+	})
+
+	t.Run("通常のファイルを読めなければ、正常なファイルが在っても errUnreadable でそのパスを名指す", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "root はファイルの権限を無視する")
+		root, tracked := buildTree(t, map[string]string{"ok.md": "a\n", "locked.md": ref + "\n"})
+		require.NoError(t, os.Chmod(filepath.Join(root, "locked.md"), 0o000))
+		err := run([]string{"-root", root}, &bytes.Buffer{}, fixedSources(tracked, []string{"locked.md:1"}))
+		require.ErrorIs(t, err, errUnreadable)
+		assert.Contains(t, err.Error(), "locked.md")
+	})
+
+	t.Run("親ディレクトリを探索できない追跡ファイルは、正常なファイルが在っても errUnreadable でそのパスを名指す", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "root はディレクトリの権限を無視する")
+		root, tracked := buildTree(t, map[string]string{"ok.md": "a\n", "closed/x.md": ref + "\n"})
+		dir := filepath.Join(root, "closed")
+		require.NoError(t, os.Chmod(dir, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
+		err := run([]string{"-root", root}, &bytes.Buffer{}, fixedSources(tracked, []string{"closed/x.md:1"}))
+		require.ErrorIs(t, err, errUnreadable)
+		assert.Contains(t, err.Error(), "closed/x.md")
+	})
+
+	t.Run("読んだ経路が0件で git grep にだけ位置が在れば errCountMismatch", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := buildTree(t, map[string]string{"a.md": "a\n"})
+		err := run([]string{"-root", root}, &bytes.Buffer{}, fixedSources(tracked, []string{"a.md:1"}))
+		require.ErrorIs(t, err, errCountMismatch)
+		assert.Contains(t, err.Error(), `git grep にだけ在る ["a.md:1"]`)
+	})
+
+	t.Run("件数が同じで位置が違えば、両側を名指して errCountMismatch", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := buildTree(t, map[string]string{"a.md": ref + "\n"})
+		err := run([]string{"-root", root}, &bytes.Buffer{}, fixedSources(tracked, []string{"a.md:2"}))
+		require.ErrorIs(t, err, errCountMismatch)
+		assert.Contains(t, err.Error(), `読んだ経路にだけ在る ["a.md:1"]`)
+		assert.Contains(t, err.Error(), `git grep にだけ在る ["a.md:2"]`)
+	})
+
+	t.Run("symlink の追跡ファイルは errUnreadable", func(t *testing.T) {
 		t.Parallel()
 		root, tracked := buildTree(t, map[string]string{"real.md": ref + "\n"})
 		require.NoError(t, os.Symlink("real.md", filepath.Join(root, "link.md")))
@@ -225,13 +312,13 @@ func Test_run(t *testing.T) {
 	t.Run("実物の git の2つの経路は、CRLF・末尾の改行なし・NUL を含む行とリリースノートの除外で一致する", func(t *testing.T) {
 		t.Parallel()
 		root := gitRepo(t, map[string]string{
-			"a.md":                      "a\r\n" + ref + "\r\n",
-			"b.bin":                     "\x00x\n" + ref,
-			"日本語.md":                    "x\n",
-			"docs/" + planDir + "/x.md": ref + "\n",
-			".github/release/v0.1.0.md": ref + "\n",
-			".github/release/README.md": ref + "\n",
-			".github/release/x/v1.md":   ref + "\n",
+			"a.md":                       "a\r\n" + ref + "\r\n",
+			"b.bin":                      "\x00x\n" + ref,
+			"日本語.md":                     "x\n",
+			"docs/" + wantPlan + "/x.md": ref + "\n",
+			".github/release/v0.1.0.md":  ref + "\n",
+			".github/release/README.md":  ref + "\n",
+			".github/release/x/v1.md":    ref + "\n",
 		})
 		var out bytes.Buffer
 		require.ErrorIs(t, run([]string{"-root", root}, &out, realSources(root)), errViolations)
@@ -271,22 +358,26 @@ func Test_run(t *testing.T) {
 func Test_isExcluded(t *testing.T) {
 	t.Parallel()
 
-	for path, want := range map[string]bool{
-		"docs/" + planDir + "/a.md":   true,
-		".github/release/v0.1.0.md":   true,
-		".github/release/v.md":        true,
-		".github/release/README.md":   false,
-		".github/release/v0.1.0.txt":  false,
-		".github/release/x/v0.1.0.md": false,
-		".github/release.md":          false,
-		"docs/" + planDir + ".md":     false,
-		"docs/adr/" + planDir + "/x":  false,
-		".github/workflows/x.yaml":    false,
-		"x/docs/" + planDir + "/a.md": false,
+	for _, c := range []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"計画文書のディレクトリの下は外す", "docs/" + wantPlan + "/a.md", true},
+		{"リリースノートは外す", ".github/release/v0.1.0.md", true},
+		{"v と .md の間が空のリリースノートも外す", ".github/release/v.md", true},
+		{"リリースの直下でも v で始まらないものは見る", ".github/release/README.md", false},
+		{"リリースの直下でも .md で終わらないものは見る", ".github/release/v0.1.0.txt", false},
+		{"リリースの下のディレクトリの中は見る", ".github/release/x/v0.1.0.md", false},
+		{"リリースのディレクトリと名前が前方で重なるファイルは見る", ".github/release.md", false},
+		{"計画文書と名前が前方で重なるファイルは見る", "docs/" + wantPlan + ".md", false},
+		{"別のディレクトリの下の同名のディレクトリは見る", "docs/adr/" + wantPlan + "/x", false},
+		{"関係の無いパスは見る", ".github/workflows/x.yaml", false},
+		{"計画文書のパスを途中に含むだけのものは見る", "x/docs/" + wantPlan + "/a.md", false},
 	} {
-		t.Run(path, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, want, isExcluded(path))
+			assert.Equal(t, c.want, isExcluded(c.path))
 		})
 	}
 }
@@ -328,7 +419,7 @@ func Test_scan(t *testing.T) {
 
 	t.Run("名前を含む行を、1始まりの行番号で返す", func(t *testing.T) {
 		t.Parallel()
-		got := scan("a.md", []byte("x\n"+ref+"\ny\n`"+planDir+"`\n"))
+		got := scan("a.md", []byte("x\n"+ref+"\ny\n`"+wantPlan+"`\n"))
 		require.Len(t, got, 2)
 		assert.Equal(t, []int{2, 4}, []int{got[0].Line, got[1].Line})
 		assert.Equal(t, "a.md", got[0].File)
@@ -336,14 +427,14 @@ func Test_scan(t *testing.T) {
 
 	t.Run("末尾に改行の無い最後の行も見る", func(t *testing.T) {
 		t.Parallel()
-		got := scan("a.md", []byte("x\n"+planDir))
+		got := scan("a.md", []byte("x\n"+wantPlan))
 		require.Len(t, got, 1)
 		assert.Equal(t, 2, got[0].Line)
 	})
 
 	t.Run("CR は行を区切らない", func(t *testing.T) {
 		t.Parallel()
-		got := scan("a.md", []byte("x\r"+planDir+"\r\n"))
+		got := scan("a.md", []byte("x\r"+wantPlan+"\r\n"))
 		require.Len(t, got, 1)
 		assert.Equal(t, 1, got[0].Line)
 	})
@@ -428,18 +519,18 @@ func Test_gitGrep(t *testing.T) {
 	t.Run("名前を含む行の位置を、除くディレクトリと追跡していないファイルを外して返す", func(t *testing.T) {
 		t.Parallel()
 		root := gitRepo(t, map[string]string{
-			"日本語.md":                      "x\n" + ref + "\n",
-			"docs/" + planDir + "/x.md":   ref + "\n",
-			".github/release/v0.1.0.md":   ref + "\n",
-			".github/release/README.md":   ref + "\n",
-			".github/release/x/v1.md":     ref + "\n",
-			"docs/adr/" + planDir + ".md": ref + "\n",
+			"日本語.md":                       "x\n" + ref + "\n",
+			"docs/" + wantPlan + "/x.md":   ref + "\n",
+			".github/release/v0.1.0.md":    ref + "\n",
+			".github/release/README.md":    ref + "\n",
+			".github/release/x/v1.md":      ref + "\n",
+			"docs/adr/" + wantPlan + ".md": ref + "\n",
 		})
 		require.NoError(t, os.WriteFile(filepath.Join(root, "untracked.md"), []byte(ref+"\n"), 0o600))
 		got, err := gitGrep(root, isolatedOutside(root))
 		require.NoError(t, err)
 		sort.Strings(got)
-		assert.Equal(t, []string{".github/release/README.md:1", ".github/release/x/v1.md:1", "docs/adr/" + planDir + ".md:1", "日本語.md:2"}, got)
+		assert.Equal(t, []string{".github/release/README.md:1", ".github/release/x/v1.md:1", "docs/adr/" + wantPlan + ".md:1", "日本語.md:2"}, got)
 	})
 
 	t.Run("一致が無ければ空を返し、エラーにしない", func(t *testing.T) {
@@ -518,6 +609,55 @@ func Test_gitTopLevel(t *testing.T) {
 		_, err := gitTopLevel(dir, isolatedOutside(dir))
 		var exit *exec.ExitError
 		require.ErrorAs(t, err, &exit)
+	})
+}
+
+// exitWith は、終了コード code で終わったプロセスの *exec.ExitError を返します。
+func exitWith(t *testing.T, code string) error {
+	t.Helper()
+	err := exec.CommandContext(t.Context(), "sh", "-c", "exit "+code).Run()
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit)
+	return err
+}
+
+func Test_grepPositions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("記録ごとに <パス>:<行> を返し、内容の NUL を区切りと取り違えない", func(t *testing.T) {
+		t.Parallel()
+		got, err := grepPositions([]byte("a.md\x001\x00x\nb/c.md\x0012\x00y\x00z\n"), nil)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a.md:1", "b/c.md:12"}, got)
+	})
+
+	t.Run("終了コード 1 で出力が空なら、一致なしとして空を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := grepPositions(nil, exitWith(t, "1"))
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("終了コード 1 でも出力が在れば、一致なしにせず失敗を返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := grepPositions([]byte("a.md\x001\x00x\n"), exitWith(t, "1"))
+		var exit *exec.ExitError
+		require.ErrorAs(t, err, &exit)
+	})
+
+	t.Run("終了コード 1 以外の失敗はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := grepPositions(nil, exitWith(t, "128"))
+		var exit *exec.ExitError
+		require.ErrorAs(t, err, &exit)
+		assert.Equal(t, 128, exit.ExitCode())
+	})
+
+	t.Run("区切りの欠けた記録は errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		_, err := grepPositions([]byte("a.md\x001\x00x\nbroken\n"), nil)
+		require.ErrorIs(t, err, errUnreadable)
+		assert.Contains(t, err.Error(), "broken")
 	})
 }
 

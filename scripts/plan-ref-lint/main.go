@@ -67,10 +67,16 @@ func main() {
 		tracked:  func(dir string) ([]string, error) { return gitFiles(dir, gitEnv) },
 		grep:     func(dir string) ([]string, error) { return gitGrep(dir, gitEnv) },
 	}
-	if err := run(os.Args[1:], os.Stdout, src); err != nil {
+	os.Exit(runMain(os.Args[1:], os.Stdout, src))
+}
+
+// runMain は run を呼び、エラーを標準のロガーへ出して、プロセスの終了コードを返します。
+func runMain(args []string, out io.Writer, src sources) int {
+	err := run(args, out, src)
+	if err != nil {
 		log.Printf("❌ %s: %v", toolName, err)
-		os.Exit(exitCode(err))
 	}
+	return exitCode(err)
 }
 
 func gitEnv() ([]string, error) { return gitenv.Env(os.Environ()) }
@@ -263,6 +269,12 @@ func gitGrep(dir string, isolated func() ([]string, error)) ([]string, error) {
 		"grep", "-z", "-n", "-a", "-F", "--no-color", "-e", planDir, "--", ".",
 		":(exclude)"+planDocsDir, ":(exclude,glob)"+releaseNotes)
 	raw, err := gitOutput(cmd, dir, isolated)
+	return grepPositions(raw, err)
+}
+
+// grepPositions は、`git grep -z -n` の標準出力と終了の結果から位置を返します。終了コード 1 で出力が空なら一致なし
+// として空を返し、それ以外の失敗はそのまま返します。区切りの欠けた記録は errUnreadable です。
+func grepPositions(raw []byte, err error) ([]string, error) {
 	var exit *exec.ExitError
 	if xerrors.As(err, &exit) && exit.ExitCode() == 1 && len(raw) == 0 {
 		return nil, nil
