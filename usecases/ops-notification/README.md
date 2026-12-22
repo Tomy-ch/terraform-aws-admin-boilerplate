@@ -70,7 +70,7 @@ unsupported:
 - provider の region と us-east-1 の外の alarm を Chatbot が読むこと（`PLAN-NOTIFY-07`、`internal/chat-slack/tests/`）
 - aws の外の partition。us-east-1 は aws の partition の region で、Chatbot の構成も us-west-2 に置く（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md) 決定1）。`internal/chat-slack` の構成の precondition（と、us-east-1 の Topic を置くときは `internal/us-east-1-topic` の precondition）が plan で止める
 - us-east-1 の Topic への CloudWatch のほかの送り手（[ops-notification/ADR-0101](docs/adr/0101-fixed-publishers.md)）
-- metric alarm と composite alarm。alarm は metric を出す resource を持つ module が持つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定23）
+- metric alarm と composite alarm。metric alarm は metric を出す resource を持つ module が持つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定23）
 
 まだ持たないもの（契約への一般化の候補）:
 
