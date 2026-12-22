@@ -4,7 +4,6 @@ name: Promotion Compat
 # （ADR-0603 決定50〜52）。受付の読み取りと受付が探す名前の一覧は、先頭の commit の scripts から build した道具が出す。
 
 on:
-  workflow_dispatch:
   workflow_call:
 
 permissions:

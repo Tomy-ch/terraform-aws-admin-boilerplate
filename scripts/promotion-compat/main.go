@@ -17,7 +17,7 @@
 // 受付の読み取りと名前の一覧は先頭のコードが出し、このコードはそれを MERGE_SHA の木と照らすだけである。
 //
 // 出す行は、対象ごとの `promotion-compat: <branch> <env> <先頭> <scripts の木> <ok|fail>` と、fail の理由の行、最後の
-// `promotion-compat: targets <対象の数> builds <build の数> failed <fail の数>`。終了コードは、すべて ok のときが 0、読み切った
+// `promotion-compat: targets <対象の数> read <結果の数> builds <build の数> failed <fail の数>`。終了コードは、すべて ok のときが 0、読み切った
 // うえで fail が在るときが 1、入力の誤りか読み切れないときが 2。
 package main
 

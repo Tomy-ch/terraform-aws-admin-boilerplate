@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha1" //nolint:gosec // git の object の名前の算出に使う
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -130,7 +132,7 @@ func check(d deps, dir, tmp, base, merge string) (string, error) {
 		}
 		vs = append(vs, judge(d, dir, work, merge, t, bt))
 	}
-	return report(vs, len(built))
+	return report(targets, vs, len(built))
 }
 
 // targetsOf は、base の宣言で env を持つデプロイブランチを、宣言の順に対象として返します。merge の宣言とその集合が違えば、
@@ -233,10 +235,11 @@ type builtTools struct {
 	err  error
 }
 
-// buildTools は、t の先頭の scripts を取り出し、tools を build します。
+// buildTools は、t の scripts の木を取り出し、tools を build します。build をまとめる鍵（scripts の木）と build の入力を
+// 同じにするため、commit ではなく scripts の木の object から取り出し、取り出した中身がその木と一致することを確かめる。
 func buildTools(d deps, dir, work string, t target) builtTools {
 	src := filepath.Join(work, "src-"+t.scripts)
-	if err := extract(d, dir, t.tip, src, "scripts"); err != nil {
+	if err := extractTree(d, dir, t.scripts, filepath.Join(src, "scripts")); err != nil {
 		return builtTools{err: err}
 	}
 	bins := map[string]string{}
@@ -248,6 +251,77 @@ func buildTools(d deps, dir, work string, t target) builtTools {
 		bins[pkg] = out
 	}
 	return builtTools{bins: bins}
+}
+
+// extractTree は、木の object tree を git archive で out へ取り出し、中身が木の blob と path・mode・ハッシュで過不足なく
+// 一致することを確かめます（木の中の .gitattributes の export-ignore・export-subst は、archive を木と違えさせる）。
+func extractTree(d deps, dir, tree, out string) error {
+	data, err := d.git(dir, "archive", "--format=tar", tree)
+	if err != nil {
+		return xerrors.Wrapf(errGit, "git archive %s: %v", tree, err)
+	}
+	if err := gittree.Untar(data, out); err != nil {
+		return xerrors.Wrapf(err, "%s", tree)
+	}
+	raw, err := d.git(dir, "ls-tree", "-r", "-z", "--full-tree", tree)
+	if err != nil {
+		return xerrors.Wrapf(errGit, "git ls-tree %s: %v", tree, err)
+	}
+	want := map[string][2]string{}
+	for _, rec := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
+		meta, p, ok := strings.Cut(rec, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 3 || f[1] != "blob" || (f[0] != "100644" && f[0] != "100755") {
+			return xerrors.Wrapf(errGit, "%s の木の項目 %q を data として読めません", tree, rec)
+		}
+		want[p] = [2]string{f[0], f[2]}
+	}
+	seen := 0
+	err = filepath.WalkDir(out, func(p string, e os.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(out, p)
+		if err != nil {
+			return err
+		}
+		w, ok := want[filepath.ToSlash(rel)]
+		if !ok || !e.Type().IsRegular() {
+			return xerrors.Wrapf(errGit, "%s の木に無い %s が取り出されました", tree, rel)
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		mode := "100644"
+		if info.Mode().Perm()&0o100 != 0 {
+			mode = "100755"
+		}
+		body, err := os.ReadFile(p) //nolint:gosec // 取り出した一時ディレクトリの中
+		if err != nil {
+			return err
+		}
+		if mode != w[0] || blobHash(body) != w[1] {
+			return xerrors.Wrapf(errGit, "%s の %s が木の blob と一致しません", tree, rel)
+		}
+		seen++
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if seen != len(want) {
+		return xerrors.Wrapf(errGit, "%s の木の %d 件のうち %d 件しか取り出されていません", tree, len(want), seen)
+	}
+	return nil
+}
+
+// blobHash は、body を git の blob として持つときの SHA-1 の object の名前を返します。
+func blobHash(body []byte) string {
+	h := sha1.New() //nolint:gosec // git の object の名前の算出であって、暗号の用途ではない
+	fmt.Fprintf(h, "blob %d\x00", len(body))
+	h.Write(body)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // extract は、commit sha の paths を git archive で out へ取り出します。
@@ -295,11 +369,14 @@ func readReasons(d deps, dir, work, merge string, t target, bin string) []string
 	}
 }
 
-// report は、対象ごとの行と集計の行を組み立てます。fail が1つでも在れば errCompat。
-func report(vs []verdict, builds int) (string, error) {
+// report は、対象ごとの行と集計の行を組み立てます。結果が対象（base の宣言から決めたもの）とちょうど1件ずつ対応しないか、
+// 対象が0件か、fail が1つでも在れば成功で返さない。
+func report(targets []target, vs []verdict, builds int) (string, error) {
 	var sb strings.Builder
 	failed := 0
+	got := map[string]int{}
 	for _, v := range vs {
+		got[v.branch]++
 		mark := "ok"
 		if len(v.reasons) > 0 {
 			mark = "fail"
@@ -310,9 +387,17 @@ func report(vs []verdict, builds int) (string, error) {
 			fmt.Fprintf(&sb, "❌ %s: %s\n", v.branch, r)
 		}
 	}
-	fmt.Fprintf(&sb, "promotion-compat: targets %d builds %d failed %d\n", len(vs), builds, failed)
-	if len(vs) == 0 {
+	fmt.Fprintf(&sb, "promotion-compat: targets %d read %d builds %d failed %d\n", len(targets), len(vs), builds, failed)
+	if len(targets) == 0 {
 		return sb.String(), errEmpty
+	}
+	for _, t := range targets {
+		if got[t.branch] != 1 {
+			return sb.String(), xerrors.Wrapf(errCompat, "対象 %s の結果が %d 件です（1件を期待）", t.branch, got[t.branch])
+		}
+	}
+	if len(vs) != len(targets) {
+		return sb.String(), xerrors.Wrapf(errCompat, "結果 %d 件が対象 %d 件と合いません", len(vs), len(targets))
 	}
 	if failed > 0 {
 		return sb.String(), xerrors.Wrapf(errCompat, "%d 件のデプロイブランチ", failed)

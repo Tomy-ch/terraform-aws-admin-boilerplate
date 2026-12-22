@@ -76,7 +76,7 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "promotion-compat: admin admin ")
 		assert.Contains(t, out.String(), "promotion-compat: production prd ")
 		assert.Contains(t, out.String(), "promotion-compat: develop dev ")
-		assert.True(t, strings.HasSuffix(out.String(), "promotion-compat: targets 3 builds 1 failed 0\n"), out.String())
+		assert.True(t, strings.HasSuffix(out.String(), "promotion-compat: targets 3 read 3 builds 1 failed 0\n"), out.String())
 	})
 
 	t.Run("fail が在れば 1", func(t *testing.T) {
@@ -171,6 +171,45 @@ func Test_check(t *testing.T) {
 		require.NoError(t, err, text)
 		assert.Len(t, f.builds, 2*len(tools))
 		assert.Contains(t, text, "builds 2 failed 0")
+	})
+
+	t.Run("scripts を共有する別の先頭にも、それぞれの env と先頭と merge の木を渡し、contract はその先頭の宣言の木で起動する", func(t *testing.T) {
+		t.Parallel()
+		r := newRepo(t)
+		base := r.commit(baseTree())
+		other := r.commit(baseTree().with(".github/workflows/x.yaml", "jobs: {}\n"))
+		merge := r.commit(baseTree())
+		r.tips(map[string]string{"admin": base, "production": other, "develop": base})
+		f := okTools()
+		text, err := check(f.deps(), r.dir, t.TempDir(), base, merge)
+		require.NoError(t, err, text)
+		assert.Len(t, f.builds, len(tools), "scripts の木は同じ")
+		reads := map[string][]string{}
+		for _, c := range f.runs {
+			switch c.args[0] {
+			case "read":
+				assert.Equal(t, r.dir, c.cwd)
+				require.Len(t, c.env, 1)
+				assert.True(t, strings.HasPrefix(c.env[0], "RUNNER_TEMP="))
+				reads[c.args[2]] = c.args
+			case "contract":
+				assert.Equal(t, branchesJSON, c.decl, "contract の cwd に先頭の宣言がある")
+			}
+		}
+		assert.Equal(t, map[string][]string{
+			"admin": {"read", "--env", "admin", "--base-sha", base, "--head-sha", merge},
+			"prd":   {"read", "--env", "prd", "--base-sha", other, "--head-sha", merge},
+			"dev":   {"read", "--env", "dev", "--base-sha", base, "--head-sha", merge},
+		}, reads)
+	})
+
+	t.Run("登録の無い道具の呼び出しは成功に読ませない", func(t *testing.T) {
+		t.Parallel()
+		r, base, merge := world(t, baseTree(), baseTree(), baseTree())
+		f := okTools()
+		delete(f.outputs, "promotion-lock contract")
+		_, err := check(f.deps(), r.dir, t.TempDir(), base, merge)
+		require.ErrorIs(t, err, errCompat)
 	})
 
 	t.Run("build できなければ、その木を共有する対象をすべて fail にする", func(t *testing.T) {
@@ -296,17 +335,47 @@ func Test_buildTools(t *testing.T) {
 		sha := r.commit(baseTree())
 		f := okTools()
 		work := t.TempDir()
-		bt := buildTools(f.deps(), r.dir, work, target{tip: sha, scripts: "s"})
+		tree := gitT(t, r.dir, "rev-parse", sha+":scripts")
+		bt := buildTools(f.deps(), r.dir, work, target{tip: sha, scripts: tree})
 		require.NoError(t, bt.err)
 		assert.Len(t, bt.bins, len(tools))
-		assert.FileExists(t, filepath.Join(work, "src-s", "scripts", "go.mod"))
+		assert.FileExists(t, filepath.Join(work, "src-"+tree, "scripts", "go.mod"))
 	})
 
-	t.Run("先頭の commit が無ければ誤り", func(t *testing.T) {
+	t.Run("scripts の木が無ければ誤り", func(t *testing.T) {
 		t.Parallel()
-		bt := buildTools(okTools().deps(), newRepo(t).dir, t.TempDir(), target{tip: strings.Repeat("1", 40), scripts: "s"})
+		bt := buildTools(okTools().deps(), newRepo(t).dir, t.TempDir(), target{tip: strings.Repeat("1", 40), scripts: strings.Repeat("2", 40)})
 		require.ErrorIs(t, bt.err, errGit)
 	})
+
+	t.Run("木の中の export-ignore で取り出しが木と違えば誤り（build を共有する鍵と入力をずらさない）", func(t *testing.T) {
+		t.Parallel()
+		r := newRepo(t)
+		sha := r.commit(baseTree().with("scripts/.gitattributes", "go.mod export-ignore\n"))
+		tree := gitT(t, r.dir, "rev-parse", sha+":scripts")
+		bt := buildTools(okTools().deps(), r.dir, t.TempDir(), target{tip: sha, scripts: tree})
+		require.ErrorIs(t, bt.err, errGit)
+		assert.Contains(t, bt.err.Error(), "しか取り出されていません")
+	})
+}
+
+func Test_extractTree(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	sha := r.commit(baseTree().with("scripts/run.sh", "#!/bin/sh\n"))
+	tree := gitT(t, r.dir, "rev-parse", sha+":scripts")
+	out := t.TempDir()
+	require.NoError(t, extractTree(okTools().deps(), r.dir, tree, out))
+	assert.FileExists(t, filepath.Join(out, "go.mod"))
+	require.ErrorIs(t, extractTree(okTools().deps(), r.dir, strings.Repeat("3", 40), t.TempDir()), errGit)
+}
+
+func Test_blobHash(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	sha := r.commit(baseTree())
+	want := gitT(t, r.dir, "rev-parse", sha+":scripts/go.mod")
+	assert.Equal(t, want, blobHash([]byte("module x\n")))
 }
 
 func Test_extract(t *testing.T) {
@@ -386,19 +455,40 @@ func Test_lacksEntry(t *testing.T) {
 
 func Test_report(t *testing.T) {
 	t.Parallel()
+	a := target{branch: "a", env: "x", tip: "t", scripts: "s"}
+	b := target{branch: "b", env: "y", tip: "t", scripts: "s"}
 
 	t.Run("対象ごとの行と、fail の理由と、集計の行を出す", func(t *testing.T) {
 		t.Parallel()
-		text, err := report([]verdict{{target: target{branch: "a", env: "x", tip: "t", scripts: "s"}}, {target: target{branch: "b", env: "y", tip: "t", scripts: "s"}, reasons: []string{"r"}}}, 1)
+		text, err := report([]target{a, b}, []verdict{{target: a}, {target: b, reasons: []string{"r"}}}, 1)
 		require.ErrorIs(t, err, errCompat)
-		assert.Equal(t, "promotion-compat: a x t s ok\npromotion-compat: b y t s fail\n❌ b: r\npromotion-compat: targets 2 builds 1 failed 1\n", text)
+		assert.Equal(t, "promotion-compat: a x t s ok\npromotion-compat: b y t s fail\n❌ b: r\npromotion-compat: targets 2 read 2 builds 1 failed 1\n", text)
+	})
+
+	t.Run("すべて ok なら成功", func(t *testing.T) {
+		t.Parallel()
+		_, err := report([]target{a, b}, []verdict{{target: a}, {target: b}}, 1)
+		require.NoError(t, err)
+	})
+
+	t.Run("対象より結果が少ないなら、残りが ok でも成功で返さない", func(t *testing.T) {
+		t.Parallel()
+		text, err := report([]target{a, b}, []verdict{{target: a}}, 1)
+		require.ErrorIs(t, err, errCompat)
+		assert.Contains(t, text, "targets 2 read 1 ")
+	})
+
+	t.Run("同じ対象の結果が2件なら成功で返さない", func(t *testing.T) {
+		t.Parallel()
+		_, err := report([]target{a, b}, []verdict{{target: a}, {target: a}}, 1)
+		require.ErrorIs(t, err, errCompat)
 	})
 
 	t.Run("対象が0件なら成功で返さない", func(t *testing.T) {
 		t.Parallel()
-		text, err := report(nil, 0)
+		text, err := report(nil, nil, 0)
 		require.ErrorIs(t, err, errEmpty)
-		assert.Equal(t, "promotion-compat: targets 0 builds 0 failed 0\n", text)
+		assert.Equal(t, "promotion-compat: targets 0 read 0 builds 0 failed 0\n", text)
 	})
 }
 

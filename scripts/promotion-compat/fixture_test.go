@@ -34,6 +34,8 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
       - run: make deploy-source-check RUNNER_MODE=host
       - id: promotion-lock
+        env:
+          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json
         run: make promotion-lock-gate RUNNER_MODE=host
       - uses: actions/upload-artifact@abc
         with:
@@ -169,12 +171,22 @@ func world(t *testing.T, base, merge, tip tree) (r *repo, baseSHA, mergeSHA stri
 	return r, baseSHA, mergeSHA
 }
 
-// fakeTools は、build と道具の起動の偽物。outputs は「道具 サブコマンド」→ {出力, 終了コード}。
+// fakeTools は、build と道具の起動の偽物。outputs は「道具 サブコマンド」→ {出力, 終了コード}。登録の無い呼び出しは、
+// 終了コード 99 の「登録の無い呼び出し」を返し、成功に読ませない。
 type fakeTools struct {
 	builds  []string
 	failPkg string
 	outputs map[string]result
 	calls   []string
+	runs    []call
+}
+
+// call は、道具の起動1回の記録。
+type call struct {
+	tool, cwd string
+	env, args []string
+	// decl は、起動の時点で cwd に在った branches.json の本文（無ければ空）。
+	decl string
 }
 
 type result struct {
@@ -210,10 +222,15 @@ func (f *fakeTools) deps() deps {
 			}
 			return nil
 		},
-		exec: func(bin, _ string, _ []string, args ...string) (string, int, error) {
+		exec: func(bin, cwd string, env []string, args ...string) (string, int, error) {
 			key := filepath.Base(bin) + " " + args[0]
 			f.calls = append(f.calls, key)
-			r := f.outputs[key]
+			decl, _ := os.ReadFile(filepath.Join(cwd, ".github", "settings", "branches.json")) //nolint:gosec // テストの一時ディレクトリ
+			f.runs = append(f.runs, call{tool: filepath.Base(bin), cwd: cwd, env: env, args: args, decl: string(decl)})
+			r, ok := f.outputs[key]
+			if !ok {
+				return "登録の無い呼び出し " + key + "\n", 99, nil
+			}
 			return r.out, r.code, nil
 		},
 	}

@@ -9,29 +9,52 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"terraform-aws-boilerplate/scripts/lib/egressdecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// gateMake は、promotion-lock の受付を走らせる make の入口。output の鍵の参照は、この入口を run する step の id で探す。
-const gateMake = "make promotion-lock-gate"
+// gateTarget は、promotion-lock の受付を走らせる make の入口。lockFileEnv は、その受付が判定の組を書くファイルの入力
+// （scripts/promotion-lock/main.go の gate の入力）。artifact と output の照合は、この入口を run する step を起点にする。
+const (
+	gateTarget  = "promotion-lock-gate"
+	lockFileEnv = "PROMOTION_LOCK_FILE"
+)
 
-// wfFile は、workflow のうち照合に使う欄。
+// stepRef は、式の中の step の output への参照。
+var stepRef = regexp.MustCompile(`steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)`)
+
+// wfFile は、workflow のうち照合に使う欄。names は REST の job の一覧で名前がただ1つに決まる job の id → 名前。
 type wfFile struct {
 	RunName string           `yaml:"run-name"`
 	Jobs    map[string]wfJob `yaml:"jobs"`
-	text    string
+	names   map[string]string
 }
 
 type wfJob struct {
-	Name  string   `yaml:"name"`
-	Steps []wfStep `yaml:"steps"`
+	Outputs map[string]string `yaml:"outputs"`
+	Steps   []wfStep          `yaml:"steps"`
 }
 
 type wfStep struct {
 	ID   string            `yaml:"id"`
 	Uses string            `yaml:"uses"`
 	Run  string            `yaml:"run"`
+	If   string            `yaml:"if"`
+	Env  map[string]string `yaml:"env"`
 	With map[string]string `yaml:"with"`
+}
+
+// exprs は、step の式を持ちうる欄の値を返します。
+func (s wfStep) exprs() []string {
+	out := make([]string, 0, 2+len(s.Env)+len(s.With))
+	out = append(out, s.Run, s.If)
+	for _, v := range s.Env {
+		out = append(out, v)
+	}
+	for _, v := range s.With {
+		out = append(out, v)
+	}
+	return out
 }
 
 // workflows は、merge の木の workflow をファイル名ごとに遅延して読む。読めなかったファイルは err を持つ。
@@ -67,24 +90,43 @@ func (w *workflows) get(name string) (wfFile, error) {
 	} else if err := yaml.Unmarshal([]byte(text), &r.f); err != nil {
 		r.err = xerrors.Wrapf(err, "merge の木の workflow %s を読めません", name)
 	} else {
-		r.f.text = text
+		r.f.names = egressdecl.JobNames([]byte(text))
 	}
 	w.cache[name] = r
 	return r.f, r.err
 }
 
-// hasJob は、GitHub が job の一覧で返す名前（name が在ればそれ、無ければ id）が job の job を持つかを返します。
+// hasJob は、REST の job の一覧で job の名前を持つ job が、ちょうど1つに決まるかを返します。受付は同じ名前の job が2つ
+// 在ると読めないので、名前を字面から決められない job（matrix・reusable workflow・式の name）と重なりうるときも偽。
 func (f wfFile) hasJob(job string) bool {
-	for id, j := range f.Jobs {
-		name := j.Name
-		if name == "" {
-			name = id
-		}
+	n := 0
+	for _, name := range f.names {
 		if name == job {
-			return true
+			n++
 		}
 	}
-	return false
+	return n == 1
+}
+
+// gateStep は、gateTarget を run する step を探し、その job の id と step の位置を返します。id を持つその step が
+// ちょうど1つでなければ誤り。
+func (f wfFile) gateStep(file string) (string, int, error) {
+	type hit struct {
+		job string
+		at  int
+	}
+	var hits []hit
+	for jid, j := range f.Jobs {
+		for i, s := range j.Steps {
+			if slices.Contains(makeTargets(s.Run), gateTarget) {
+				hits = append(hits, hit{job: jid, at: i})
+			}
+		}
+	}
+	if len(hits) != 1 || f.Jobs[hits[0].job].Steps[hits[0].at].ID == "" {
+		return "", 0, xerrors.Newf("merge の木の %s に、id を持って make %s を run する step が %d 件です（id を持つ1件を期待）", file, gateTarget, len(hits))
+	}
+	return hits[0].job, hits[0].at, nil
 }
 
 // contractReasons は、先頭の promotion-order と promotion-lock の contract を tipDir（先頭の宣言を置いた木）で起動し、
@@ -197,9 +239,7 @@ func lockReasons(lines []string, wf *workflows) []string {
 			continue
 		}
 		f, _ := wf.get(file)
-		if !f.uploads(a[0], a[1]) {
-			reasons = append(reasons, fmt.Sprintf("merge の木の %s に、name %q で %s を上げる upload の step がありません", file, a[0], a[1]))
-		}
+		reasons = append(reasons, f.artifactReasons(file, a[0], a[1])...)
 	}
 	for file, keys := range outputs {
 		f, _ := wf.get(file)
@@ -208,36 +248,64 @@ func lockReasons(lines []string, wf *workflows) []string {
 	return reasons
 }
 
-// uploads は、actions/upload-artifact の step が name の式で、file をパスの末尾に持つものを上げるかを返します。
-func (f wfFile) uploads(name, file string) bool {
-	for _, j := range f.Jobs {
-		for _, s := range j.Steps {
-			if strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["name"] == name && path.Base(s.With["path"]) == file {
-				return true
-			}
+// artifactReasons は、gate の step が lockFileEnv に置くファイルを、同じ job の後の upload の step が、name の式で
+// ちょうど1つ上げ、そのファイルの名前が file であるかを照らします。
+func (f wfFile) artifactReasons(file, name, lockFile string) []string {
+	jid, at, err := f.gateStep(file)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	steps := f.Jobs[jid].Steps
+	src := steps[at].Env[lockFileEnv]
+	if src == "" || path.Base(src) != lockFile {
+		return []string{fmt.Sprintf("merge の木の %s の受付の step が、%s に %s を置きません（%q）", file, lockFileEnv, lockFile, src)}
+	}
+	var ups []wfStep
+	for _, s := range steps[at+1:] {
+		if strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["path"] == src {
+			ups = append(ups, s)
 		}
 	}
-	return false
+	if len(ups) != 1 || ups[0].With["name"] != name {
+		return []string{fmt.Sprintf("merge の木の %s の job %s に、受付の後で %s を name %q で上げる upload の step がちょうど1つありません", file, jid, src, name)}
+	}
+	return nil
 }
 
-// outputReasons は、gateMake を run する step の id を探し、その step の output への参照の鍵が keys に在るかを照らします。
+// outputReasons は、gate の step の job の中の step の output への参照（job の outputs と各 step の式）を解き、受付の step
+// への参照の鍵が keys に在るか、参照先の step がその job に在るかを照らします。
 func (f wfFile) outputReasons(file string, keys []string) []string {
-	var ids []string
-	for _, j := range f.Jobs {
-		for _, s := range j.Steps {
-			if strings.Contains(s.Run, gateMake) && s.ID != "" {
-				ids = append(ids, s.ID)
-			}
+	jid, at, err := f.gateStep(file)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	j := f.Jobs[jid]
+	gate := j.Steps[at].ID
+	ids := map[string]bool{}
+	for _, s := range j.Steps {
+		if s.ID != "" {
+			ids[s.ID] = true
 		}
 	}
-	if len(ids) != 1 {
-		return []string{fmt.Sprintf("merge の木の %s に、id を持って %s を run する step が %d 件です（1件を期待）", file, gateMake, len(ids))}
+	var texts []string
+	for k, v := range j.Outputs {
+		if strings.Contains(v, "steps.") && !stepRef.MatchString(v) {
+			return []string{fmt.Sprintf("merge の木の %s の job %s の output %s の式 %q を読めません", file, jid, k, v)}
+		}
+		texts = append(texts, v)
 	}
-	ref := regexp.MustCompile(`steps\.` + regexp.QuoteMeta(ids[0]) + `\.outputs\.([A-Za-z0-9_-]+)`)
+	for _, s := range j.Steps {
+		texts = append(texts, s.exprs()...)
+	}
 	var reasons []string
-	for _, m := range ref.FindAllStringSubmatch(f.text, -1) {
-		if !slices.Contains(keys, m[1]) {
-			reasons = append(reasons, fmt.Sprintf("merge の木の %s が、受付の書かない output %s を読みます", file, m[1]))
+	for _, t := range texts {
+		for _, m := range stepRef.FindAllStringSubmatch(t, -1) {
+			switch {
+			case !ids[m[1]]:
+				reasons = append(reasons, fmt.Sprintf("merge の木の %s の job %s が、無い step %s の output を読みます", file, jid, m[1]))
+			case m[1] == gate && !slices.Contains(keys, m[2]):
+				reasons = append(reasons, fmt.Sprintf("merge の木の %s が、受付の書かない output %s を読みます", file, m[2]))
+			}
 		}
 	}
 	return reasons
