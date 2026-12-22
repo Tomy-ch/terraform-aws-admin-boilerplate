@@ -65,7 +65,8 @@ func TestRead(t *testing.T) {
 	for name, body := range map[string]string{
 		"JSON でない":   `{`,
 		"版が違う":       `{"version": 2, "units": [{"stage": "s", "unit": "u", "status": "success"}]}`,
-		"未知のキー":      `{"version": 1, "units": [], "extra": 1}`,
+		"未知のキー":      `{"version": 1, "units": [{"stage": "s", "unit": "u", "status": "success"}], "extra": 1}`,
+		"単位に未知のキー":   `{"version": 1, "units": [{"stage": "s", "unit": "u", "status": "success", "extra": 1}]}`,
 		"単位が0件":      `{"version": 1, "units": []}`,
 		"知らない状態":     `{"version": 1, "units": [{"stage": "s", "unit": "u", "status": "skipped"}]}`,
 		"後ろに余分な値を持つ": `{"version": 1, "units": [{"stage": "s", "unit": "u", "status": "success"}]}{}`,

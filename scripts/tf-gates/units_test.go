@@ -62,11 +62,17 @@ func Test_runEachStatus(t *testing.T) {
 		assert.Equal(t, []unitresult.Status{unitresult.Success, unitresult.NotRun, unitresult.NotRun}, got)
 	})
 
-	t.Run("並行に走り終えた後の対象も、前の対象で打ち切れば NotRun にする", func(t *testing.T) {
+	t.Run("後の対象が 0 で走り終えてから前の対象で打ち切っても、後の対象を NotRun にする", func(t *testing.T) {
 		t.Parallel()
-		targets, cmdOf := shCmds(t, map[string]string{"b": "exit 0", "c": "exit 0"}, "a", "b", "c")
-		got, err := runEachStatus("tf-x", targets, &bytes.Buffer{}, nil, 3, cmdOf)
-		require.ErrorIs(t, err, errTool)
+		d := t.TempDir()
+		targets, cmdOf := shCmds(t, map[string]string{
+			"a": "until [ -f " + d + "/b ] && [ -f " + d + "/c ]; do sleep 0.01; done; exit 9",
+			"b": "touch " + d + "/b", "c": "touch " + d + "/c",
+		}, "a", "b", "c")
+		got, err := runEachStatus("tf-x", targets, &bytes.Buffer{}, []int{2}, 3, cmdOf)
+		require.ErrorIs(t, err, errToolFailed)
+		assert.FileExists(t, filepath.Join(d, "b"))
+		assert.FileExists(t, filepath.Join(d, "c"))
 		assert.Equal(t, []unitresult.Status{unitresult.NotRun, unitresult.NotRun, unitresult.NotRun}, got)
 	})
 
@@ -104,14 +110,12 @@ func Test_runEachUnits(t *testing.T) {
 		}, got)
 	})
 
-	t.Run("units が空なら何も書かない", func(t *testing.T) {
+	t.Run("units が空なら、書かずに走らせた結果のエラーだけを返す", func(t *testing.T) {
 		t.Parallel()
-		targets, cmdOf := shCmds(t, map[string]string{"a": "exit 0"}, "a")
-		dir := t.TempDir()
-		require.NoError(t, runEachUnits("tf-x", "", targets, &bytes.Buffer{}, nil, 1, cmdOf))
-		entries, err := os.ReadDir(dir)
-		require.NoError(t, err)
-		assert.Empty(t, entries)
+		targets, cmdOf := shCmds(t, map[string]string{"a": "exit 1"}, "a")
+		err := runEachUnits("tf-x", "", targets, &bytes.Buffer{}, nil, 1, cmdOf)
+		require.ErrorIs(t, err, errDirsFailed)
+		require.NotErrorIs(t, err, errTool)
 	})
 
 	t.Run("結果を書けなければ errTool を返す", func(t *testing.T) {
