@@ -116,11 +116,6 @@ run "outputs" {
   }
 
   assert {
-    condition     = output.access_log_group_arn == "arn:aws:logs:ap-northeast-1:123456789012:log-group:tabp-log-archive-audit-access-log"
-    error_message = "access_log_group_arn がアクセスログの Log Group の ARN を返していません。"
-  }
-
-  assert {
     condition     = output.config_bucket_name == "tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an"
     error_message = "config_bucket_name が Config の受けの Bucket の完全な名前を返していません。"
   }
