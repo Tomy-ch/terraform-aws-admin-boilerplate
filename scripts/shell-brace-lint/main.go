@@ -156,8 +156,7 @@ func collect(root string) (targets, error) {
 			t.make = append(t.make, rel)
 		case strings.HasSuffix(name, ".sh"):
 			t.shell = append(t.shell, rel)
-		case name == "action.yml" || name == "action.yaml" ||
-			(strings.HasPrefix(rel, workflowsDir) && !strings.Contains(rel[len(workflowsDir):], "/") && isYAML(name)):
+		case name == "action.yml" || name == "action.yaml" || isWorkflow(rel):
 			t.yaml = append(t.yaml, rel)
 		}
 		return nil
@@ -169,6 +168,12 @@ func collect(root string) (targets, error) {
 	slices.Sort(t.shell)
 	slices.Sort(t.yaml)
 	return t, nil
+}
+
+// isWorkflow は、rel が .github/workflows の直下の YAML かを返します。
+func isWorkflow(rel string) bool {
+	name, ok := strings.CutPrefix(rel, workflowsDir)
+	return ok && !strings.Contains(name, "/") && isYAML(name)
 }
 
 func isYAML(name string) bool {
@@ -199,7 +204,7 @@ func checkYAML(root, file string) ([]lintreport.Finding, int, int, error) {
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	steps, err := shellSteps(file, doc, strings.HasPrefix(file, workflowsDir))
+	steps, err := shellSteps(file, doc, isWorkflow(file))
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -290,10 +295,10 @@ func shellSteps(file string, doc *yaml.Node, workflow bool) ([]step, error) {
 			if r == nil {
 				continue
 			}
-			if r.Kind != yaml.ScalarNode {
+			if r.Kind != yaml.ScalarNode || r.ShortTag() != "!!str" {
 				return nil, xerrors.Wrapf(errRunNotString, "%s:%d", file, r.Line)
 			}
-			if r.Style == yaml.FoldedStyle {
+			if r.Style&yaml.FoldedStyle != 0 {
 				return nil, xerrors.Wrapf(errFoldedRun, "%s:%d", file, r.Line)
 			}
 			shell := l.shell
@@ -361,9 +366,12 @@ type heredoc struct {
 	stripTabs bool
 }
 
-// frame は、引用の状態である。`$(` の中は外の引用と独立に読むので、入れ子ごとに1つ持つ。
+// frame は、引用の状態である。`$(` の中は外の引用と独立に読むので、入れ子ごとに1つ持つ。depth は、
+// その中で開いたままの `(`（サブシェル）の数で、`$(` を閉じる `)` と区別する。arith は `$((` の中である。
 type frame struct {
 	single, double bool
+	depth          int
+	arith          bool
 }
 
 // bareRefs は、本文 text の中の波括弧の無い変数の参照のうち、直後が ASCII の外の文字であるものを返します。
@@ -387,7 +395,8 @@ func bareRefs(text string, k kind) []ref {
 				}
 				continue
 			}
-			if len(pending) > 0 {
+			// ヒアドキュメントの本文は、引用と `$(` の外の改行の後から始まる。
+			if len(pending) > 0 && len(stack) == 1 && !stack[0].single && !stack[0].double {
 				var body []ref
 				i, line, body = heredocBodies(text, i+1, line, pending)
 				refs = append(refs, body...)
@@ -407,7 +416,9 @@ func bareRefs(text string, k kind) []ref {
 		switch {
 		case c == '\\':
 			if i+1 < len(text) && text[i+1] == '\n' {
-				line++ // 行の継続。make でも次の行は同じシェルである。
+				line++ // 行の継続。make でも次の行は同じシェルで、語の頭かどうかも持ち越す。
+				i++
+				continue
 			}
 			i++
 		case c == '\'' && !fr.double:
@@ -421,12 +432,22 @@ func bareRefs(text string, k kind) []ref {
 			}
 			i += next - 1
 			continue
-		case !fr.double && (c == ' ' || c == '\t' || c == ';' || c == '&' || c == '|' || c == '('):
+		case c == '(' && !fr.double:
+			fr.depth++
 			wordStart = true
 			continue
-		case c == ')' && !fr.double && len(stack) > 1:
-			stack = stack[:len(stack)-1]
-		case c == '<' && k == kindShell && !fr.double && strings.HasPrefix(text[i:], "<<") && !strings.HasPrefix(text[i:], "<<<"):
+		case !fr.double && (c == ' ' || c == '\t' || c == ';' || c == '&' || c == '|'):
+			wordStart = true
+			continue
+		case c == ')' && !fr.double:
+			if fr.depth > 0 {
+				fr.depth--
+			} else if len(stack) > 1 {
+				stack = stack[:len(stack)-1]
+			}
+		case c == '<' && strings.HasPrefix(text[i:], "<<<"):
+			i += 2 // here-string。引数はふつうの語として読む。
+		case c == '<' && k == kindShell && !fr.double && !fr.arith && strings.HasPrefix(text[i:], "<<"):
 			var h heredoc
 			var ok bool
 			if h, i, ok = heredocAt(text, i+2); ok {
@@ -436,14 +457,20 @@ func bareRefs(text string, k kind) []ref {
 			start := i + 1
 			if k == kindMake {
 				if start >= len(text) || text[start] != '$' {
-					i++ // make の参照（$(X)・$X）。
+					if start < len(text) && text[start] != '\n' {
+						i++ // make の参照（$(X)・$X）。
+					}
 					break
 				}
 				start++
 			}
 			if start < len(text) && text[start] == '(' {
-				stack = append(stack, frame{})
+				arith := start+1 < len(text) && text[start+1] == '('
+				stack = append(stack, frame{arith: arith})
 				i = start
+				if arith {
+					i++
+				}
 				wordStart = true
 				continue
 			}
@@ -507,7 +534,7 @@ func heredocAt(text string, at int) (heredoc, int, bool) {
 		}
 	}
 	h.delim = word.String()
-	if h.delim == "" {
+	if h.delim == "" && !h.quoted {
 		return heredoc{}, at - 1, false
 	}
 	return h, i - 1, true

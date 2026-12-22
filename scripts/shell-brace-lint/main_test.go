@@ -54,7 +54,7 @@ func Test_run(t *testing.T) {
 	t.Run("違反が無ければ成功し、種別ごとの件数と run の件数を報告する", func(t *testing.T) {
 		t.Parallel()
 		files := cleanTree()
-		files[".github/workflows/a.yaml"] = cleanWorkflow + "      - run: true\n      - shell: python\n        run: print(1)\n"
+		files[".github/workflows/a.yaml"] = cleanWorkflow + "      - run: 'true'\n      - shell: python\n        run: print(1)\n"
 		var out bytes.Buffer
 		require.NoError(t, run(rootAt(writeTree(t, files)), &out))
 		assert.Contains(t, out.String(), "make 2・シェル 1・YAML 2 ファイル（シェルの run 3 件、ほかの shell 1 件）")
@@ -151,16 +151,30 @@ func Test_collect(t *testing.T) {
 		files["usecases/a/b.sh"] = cleanShell
 		files["other/c.mk"] = cleanMake
 		files["ci/d/action.yaml"] = cleanAction
+		files[".github/workflows/tools/action.yml"] = cleanAction
 		got, err := collect(writeTree(t, files))
 		require.NoError(t, err)
 		assert.Equal(t, []string{".makefiles/a/b.mk", "Makefile", "other/c.mk"}, got.make)
 		assert.Equal(t, []string{".claude/skills/x/run.sh", "usecases/a/b.sh"}, got.shell)
-		assert.Equal(t, []string{".github/actions/b/action.yml", ".github/workflows/a.yaml", "ci/d/action.yaml"}, got.yaml)
+		assert.Equal(t, []string{".github/actions/b/action.yml", ".github/workflows/a.yaml", ".github/workflows/tools/action.yml", "ci/d/action.yaml"}, got.yaml)
 	})
 	t.Run("root が無ければ落ちる", func(t *testing.T) {
 		t.Parallel()
 		_, err := collect(filepath.Join(t.TempDir(), "missing"))
 		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+func Test_isWorkflow(t *testing.T) {
+	t.Parallel()
+
+	t.Run(".github/workflows の直下の YAML だけを workflow とする", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, isWorkflow(".github/workflows/a.yaml"))
+		assert.True(t, isWorkflow(".github/workflows/a.yml"))
+		assert.False(t, isWorkflow(".github/workflows/tools/action.yml"))
+		assert.False(t, isWorkflow(".github/workflows/README.md"))
+		assert.False(t, isWorkflow("x/.github/workflows/a.yaml"))
 	})
 }
 
@@ -206,6 +220,14 @@ func Test_checkYAML(t *testing.T) {
 		assert.Equal(t, 2, n)
 		assert.Zero(t, skipped)
 		assert.Equal(t, []lintreport.Finding{finding("action.yml", 4, "a", kindShell), finding("action.yml", 8, "b", kindShell)}, got)
+	})
+	t.Run("workflow の下の action は runs.steps を読む", func(t *testing.T) {
+		t.Parallel()
+		root := writeTree(t, map[string]string{".github/workflows/tools/action.yml": "runs:\n  steps:\n    - shell: bash\n      run: echo $a（\n"})
+		got, n, _, err := checkYAML(root, ".github/workflows/tools/action.yml")
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		assert.Equal(t, []lintreport.Finding{finding(".github/workflows/tools/action.yml", 4, "a", kindShell)}, got)
 	})
 	t.Run("shell がシェルでない run は見ずに数える", func(t *testing.T) {
 		t.Parallel()
@@ -309,10 +331,17 @@ func Test_shellSteps(t *testing.T) {
 		require.Len(t, got, 1)
 		assert.Equal(t, "echo $a（", got[0].run.Value)
 	})
-	t.Run("run が文字列でなければ落ちる", func(t *testing.T) {
+	for name, body := range map[string]string{"列": "[a]", "真偽値": "true", "数値": "1", "null": "null"} {
+		t.Run("run が"+name+"なら落ちる", func(t *testing.T) {
+			t.Parallel()
+			_, err := shellSteps("a", parse(t, "runs:\n  steps:\n    - run: "+body+"\n"), false)
+			require.ErrorIs(t, err, errRunNotString)
+		})
+	}
+	t.Run("タグを付けた折り畳みの run も落ちる", func(t *testing.T) {
 		t.Parallel()
-		_, err := shellSteps("a", parse(t, "runs:\n  steps:\n    - run: [a]\n"), false)
-		require.ErrorIs(t, err, errRunNotString)
+		_, err := shellSteps("a", parse(t, "runs:\n  steps:\n    - run: !!str >\n        echo\n"), false)
+		require.ErrorIs(t, err, errFoldedRun)
 	})
 	t.Run("折り畳みの run は落ちる", func(t *testing.T) {
 		t.Parallel()
@@ -398,48 +427,55 @@ func Test_bareRefs(t *testing.T) {
 		k    kind
 		want []ref
 	}{
-		"シェル: 直後が全角なら返す":                 {`echo "$cred（a）"`, kindShell, []ref{{0, "cred"}}},
-		"シェル: 直後が ASCII なら返さない":          {`echo "$cred (a)" $x/$y`, kindShell, nil},
-		"シェル: 直後が U+007F なら返さない":         {"echo $x\u007f", kindShell, nil},
-		"シェル: 直後が U+0080 なら返す":           {"echo $x\u0080", kindShell, []ref{{0, "x"}}},
-		"シェル: 波括弧があれば返さない":               {`echo "${cred}（a）"`, kindShell, nil},
-		"シェル: 1行に複数あれば順に返す":              {`echo $a、$b_2。`, kindShell, []ref{{0, "a"}, {0, "b_2"}}},
-		"シェル: 行をまたいで行を数える":               {"echo $a（\necho $b（", kindShell, []ref{{0, "a"}, {1, "b"}}},
-		"シェル: シングルクォートの中は返さない":           {`echo '$cred（a）'`, kindShell, nil},
-		"シェル: シングルクォートを閉じた後は返す":          {`echo '$a（' $b（`, kindShell, []ref{{0, "b"}}},
-		"シェル: シングルクォートの中の \\ は引用を閉じさせる":  {`echo 'a\' $b（`, kindShell, []ref{{0, "b"}}},
-		"シェル: 行をまたぐシングルクォートの中は返さない":      {"echo 'a\n$b（'\necho $c（", kindShell, []ref{{2, "c"}}},
-		"シェル: ダブルクォートの中のアポストロフィは引用にしない":  {`echo "don't $a（"`, kindShell, []ref{{0, "a"}}},
-		"シェル: \\$ は返さない":                 {`echo "\$cred（a）"`, kindShell, nil},
-		"シェル: コメントの中は返さない":               {`true # $cred（a）`, kindShell, nil},
-		"シェル: タブに続くコメントの手前の違反だけを返す":      {"echo $a（\t# $b（", kindShell, []ref{{0, "a"}}},
-		"シェル: ; に続くコメントは返さない":            {`echo ok;# $cred（`, kindShell, nil},
-		"シェル: 語の途中の # はコメントにしない":         {`echo a#$b（`, kindShell, []ref{{0, "b"}}},
-		"シェル: \\ で逃がした空白の後の # はコメントにしない": {`echo a\ #$b（`, kindShell, []ref{{0, "b"}}},
-		"シェル: ダブルクォートの中の空白に続く # の後も返す":   {`echo "a #$b（"`, kindShell, []ref{{0, "b"}}},
-		"シェル: 行をまたぐダブルクォートの中の # の後も返す":   {"echo \"a\n# $b（\"", kindShell, []ref{{1, "b"}}},
-		"シェル: $# と ${#x} はコメントにしない":      {`echo $# ${#x} $a（`, kindShell, []ref{{0, "a"}}},
-		"シェル: 位置と特殊の変数は返さない":             {`echo $1あ $?あ $@あ`, kindShell, nil},
-		"シェル: $$ の後の名前は PID の後の文字である":    {`echo $$あ $$x（`, kindShell, nil},
-		"シェル: $( の中は外の引用と独立に読む":          {`echo "$(printf '%s' '$a（')" "$b（"`, kindShell, []ref{{0, "b"}}},
-		"シェル: $( の中の違反を返す":               {`x="$(echo $a（)"`, kindShell, []ref{{0, "a"}}},
-		"シェル: 引用符付きのヒアドキュメントは返さない":       {"cat <<'EOF'\n$a（\nEOF\necho $b（", kindShell, []ref{{3, "b"}}},
-		"シェル: 引用符の無いヒアドキュメントの本文を返す":      {"cat <<EOF\n# $a（ 'x'\nEOF\n", kindShell, []ref{{1, "a"}}},
-		"シェル: <<- はタブを外した区切り語で閉じる":       {"cat <<-EOF\n\t$a（\n\tEOF\necho $b（", kindShell, []ref{{1, "a"}, {3, "b"}}},
-		"シェル: \\ 付きの区切り語は引用符付きと同じ":       {"cat <<\\EOF\n$a（\nEOF\n", kindShell, nil},
-		"シェル: <<< はヒアドキュメントにしない":         {"cat <<< x\necho $a（", kindShell, []ref{{1, "a"}}},
-		"make: $$ の直後が全角なら返す":            {"\t@echo \"$$cred（a）\"", kindMake, []ref{{0, "cred"}}},
-		"make: $ 1つは make の参照として返さない":    {"\t@echo $(X)（ $X（", kindMake, nil},
-		"make: $$$$ は PID として返さない":       {"\t@echo $$$$x（", kindMake, nil},
-		"make: PID に続く $$ の変数は返す":        {"\t@echo $$$$$$x（", kindMake, []ref{{0, "x"}}},
-		"make: \\$$ は返さない":               {"\t@echo \\$$x（", kindMake, nil},
-		"make: コメントの行は返さない":              {"# $$cred（a）", kindMake, nil},
-		"make: 波括弧があれば返さない":              {"\t@echo $${cred}（a）", kindMake, nil},
-		"make: 行末の $ は返さない":              {"\t@echo $", kindMake, nil},
-		"make: 引用の状態を次の行へ持ち越さない":         {"\t@echo \"don't\n\t@echo '$$a（'", kindMake, nil},
-		"make: \\ で続く行は引用の状態を持ち越す":       {"\t@echo '\\\n$$a（'", kindMake, nil},
-		"make: $$( の中の違反を返す":             {"\t@x=\"$$(echo $$a（)\"", kindMake, []ref{{0, "a"}}},
-		"行の末尾の名前は返さない":                   {`echo $cred`, kindShell, nil},
+		"シェル: 直後が全角なら返す":                       {`echo "$cred（a）"`, kindShell, []ref{{0, "cred"}}},
+		"シェル: 直後が ASCII なら返さない":                {`echo "$cred (a)" $x/$y`, kindShell, nil},
+		"シェル: 直後が U+007F なら返さない":               {"echo $x\u007f", kindShell, nil},
+		"シェル: 直後が U+0080 なら返す":                 {"echo $x\u0080", kindShell, []ref{{0, "x"}}},
+		"シェル: 波括弧があれば返さない":                     {`echo "${cred}（a）"`, kindShell, nil},
+		"シェル: 1行に複数あれば順に返す":                    {`echo $a、$b_2。`, kindShell, []ref{{0, "a"}, {0, "b_2"}}},
+		"シェル: 行をまたいで行を数える":                     {"echo $a（\necho $b（", kindShell, []ref{{0, "a"}, {1, "b"}}},
+		"シェル: シングルクォートの中は返さない":                 {`echo '$cred（a）'`, kindShell, nil},
+		"シェル: シングルクォートを閉じた後は返す":                {`echo '$a（' $b（`, kindShell, []ref{{0, "b"}}},
+		"シェル: シングルクォートの中の \\ は引用を閉じさせる":        {`echo 'a\' $b（`, kindShell, []ref{{0, "b"}}},
+		"シェル: 行をまたぐシングルクォートの中は返さない":            {"echo 'a\n$b（'\necho $c（", kindShell, []ref{{2, "c"}}},
+		"シェル: ダブルクォートの中のアポストロフィは引用にしない":        {`echo "don't $a（"`, kindShell, []ref{{0, "a"}}},
+		"シェル: \\$ は返さない":                       {`echo "\$cred（a）"`, kindShell, nil},
+		"シェル: コメントの中は返さない":                     {`true # $cred（a）`, kindShell, nil},
+		"シェル: タブに続くコメントの手前の違反だけを返す":            {"echo $a（\t# $b（", kindShell, []ref{{0, "a"}}},
+		"シェル: ; に続くコメントは返さない":                  {`echo ok;# $cred（`, kindShell, nil},
+		"シェル: 語の途中の # はコメントにしない":               {`echo a#$b（`, kindShell, []ref{{0, "b"}}},
+		"シェル: \\ で逃がした空白の後の # はコメントにしない":       {`echo a\ #$b（`, kindShell, []ref{{0, "b"}}},
+		"シェル: ダブルクォートの中の空白に続く # の後も返す":         {`echo "a #$b（"`, kindShell, []ref{{0, "b"}}},
+		"シェル: 行をまたぐダブルクォートの中の # の後も返す":         {"echo \"a\n# $b（\"", kindShell, []ref{{1, "b"}}},
+		"シェル: $# と ${#x} はコメントにしない":            {`echo $# ${#x} $a（`, kindShell, []ref{{0, "a"}}},
+		"シェル: 位置と特殊の変数は返さない":                   {`echo $1あ $?あ $@あ`, kindShell, nil},
+		"シェル: $$ の後の名前は PID の後の文字である":          {`echo $$あ $$x（`, kindShell, nil},
+		"シェル: $( の中は外の引用と独立に読む":                {`echo "$(printf '%s' '$a（')" "$b（"`, kindShell, []ref{{0, "b"}}},
+		"シェル: $( の中の違反を返す":                     {`x="$(echo $a（)"`, kindShell, []ref{{0, "a"}}},
+		"シェル: 引用符付きのヒアドキュメントは返さない":             {"cat <<'EOF'\n$a（\nEOF\necho $b（", kindShell, []ref{{3, "b"}}},
+		"シェル: 引用符の無いヒアドキュメントの本文を返す":            {"cat <<EOF\n# $a（ 'x'\nEOF\n", kindShell, []ref{{1, "a"}}},
+		"シェル: <<- はタブを外した区切り語で閉じる":             {"cat <<-EOF\n\t$a（\n\tEOF\necho $b（", kindShell, []ref{{1, "a"}, {3, "b"}}},
+		"シェル: \\ 付きの区切り語は引用符付きと同じ":             {"cat <<\\EOF\n$a（\nEOF\n", kindShell, nil},
+		"シェル: <<< の引数はふつうに読み、後の行をヒアドキュメントにしない": {"cat <<< \"$a（\"\necho '$b（'", kindShell, []ref{{0, "a"}}},
+		"シェル: 算術の << はヒアドキュメントにしない":            {"echo $((1 << 2))\necho $a（", kindShell, []ref{{1, "a"}}},
+		"シェル: 区切り語の後の複数行の引用は引数として読む":           {"cat <<'EOF' \"a\n$x（\"\n$y（\nEOF\necho $z（", kindShell, []ref{{1, "x"}, {4, "z"}}},
+		"シェル: $( の中のサブシェルの ) で $( を閉じない":       {`echo "$( (true); echo '$x（' )" "$y（"`, kindShell, []ref{{0, "y"}}},
+		"シェル: 語の頭で \\ と改行で続けた後の # はコメント":       {"echo \\\n# $x（", kindShell, nil},
+		"シェル: 語の途中で \\ と改行で続けた後の # は語の続き":      {"echo a\\\n#$x（", kindShell, []ref{{1, "x"}}},
+		"シェル: 空の引用符の区切り語は本文を見ない":               {"cat <<''\n$a（\n\necho $b（", kindShell, []ref{{3, "b"}}},
+		"make: $$ の直後が全角なら返す":                  {"\t@echo \"$$cred（a）\"", kindMake, []ref{{0, "cred"}}},
+		"make: $ 1つは make の参照として返さない":          {"\t@echo $(X)（ $X（", kindMake, nil},
+		"make: $$$$ は PID として返さない":             {"\t@echo $$$$x（", kindMake, nil},
+		"make: PID に続く $$ の変数は返す":              {"\t@echo $$$$$$x（", kindMake, []ref{{0, "x"}}},
+		"make: \\$$ は返さない":                     {"\t@echo \\$$x（", kindMake, nil},
+		"make: コメントの行は返さない":                    {"# $$cred（a）", kindMake, nil},
+		"make: 波括弧があれば返さない":                    {"\t@echo $${cred}（a）", kindMake, nil},
+		"make: 行末の $ は返さない":                    {"\t@echo $", kindMake, nil},
+		"make: 行末の $ の次の行を正しい行で返す":             {"\t@echo $\n\t@echo $$x（", kindMake, []ref{{1, "x"}}},
+		"make: 引用の状態を次の行へ持ち越さない":               {"\t@echo \"don't\n\t@echo '$$a（'", kindMake, nil},
+		"make: \\ で続く行は引用の状態を持ち越す":             {"\t@echo '\\\n$$a（'", kindMake, nil},
+		"make: $$( の中の違反を返す":                   {"\t@x=\"$$(echo $$a（)\"", kindMake, []ref{{0, "a"}}},
+		"行の末尾の名前は返さない":                         {`echo $cred`, kindShell, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -455,21 +491,26 @@ func Test_heredocAt(t *testing.T) {
 		text string
 		want heredoc
 		ok   bool
+		rest string
 	}{
-		"裸の区切り語":       {"<<EOF\n", heredoc{delim: "EOF"}, true},
-		"空白の後の区切り語":    {"<< EOF;", heredoc{delim: "EOF"}, true},
-		"シングルクォート":     {"<<'E F'\n", heredoc{delim: "E F", quoted: true}, true},
-		"ダブルクォート":      {`<<"EOF"`, heredoc{delim: "EOF", quoted: true}, true},
-		"\\ で逃がした区切り語": {`<<\EOF`, heredoc{delim: "EOF", quoted: true}, true},
-		"<<- はタブを外す":   {"<<-EOF\n", heredoc{delim: "EOF", stripTabs: true}, true},
-		"区切り語が無い":      {"<< \n", heredoc{}, false},
-		"閉じない引用符":      {"<<'EOF\n", heredoc{}, false},
+		"裸の区切り語":       {"<<EOF\n", heredoc{delim: "EOF"}, true, "\n"},
+		"空白の後の区切り語":    {"<< EOF;", heredoc{delim: "EOF"}, true, ";"},
+		"シングルクォート":     {"<<'E F'\n", heredoc{delim: "E F", quoted: true}, true, "\n"},
+		"ダブルクォート":      {`<<"EOF"`, heredoc{delim: "EOF", quoted: true}, true, ""},
+		"\\ で逃がした区切り語": {`<<\EOF`, heredoc{delim: "EOF", quoted: true}, true, ""},
+		"<<- はタブを外す":   {"<<-EOF\n", heredoc{delim: "EOF", stripTabs: true}, true, "\n"},
+		"空の引用符の区切り語":   {"<<''\n", heredoc{quoted: true}, true, "\n"},
+		"区切り語が無い":      {"<< \n", heredoc{}, false, ""},
+		"閉じない引用符":      {"<<'EOF\n", heredoc{}, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, _, ok := heredocAt(c.text, 2)
+			got, end, ok := heredocAt(c.text, 2)
 			assert.Equal(t, c.ok, ok)
 			assert.Equal(t, c.want, got)
+			if ok {
+				assert.Equal(t, c.rest, c.text[end+1:], "読み終えた位置")
+			}
 		})
 	}
 }
