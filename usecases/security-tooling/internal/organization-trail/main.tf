@@ -1,6 +1,6 @@
 # kics-scan disable=482b7d26-0bdb-4b5f-bf6f-545826c0a3dd,e592a0c5-5bdb-414c-9066-5dba7cdea370,e38a8e0a-b88b-4902-b3fe-b0fcb17d5c10
 # 482b7d26（trail の SNS の通知）: 配信ごとの通知は置かない。検知の通知は #610 の metric filter と alarm と、audit-evidence の配信の途絶の alarm が持ち、security の apply の role は SNS の通知の設定の権限を持たない（README の unsupported）。撤回: 配信ごとの通知が要ると決めたとき。
-# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
+# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（usecases/account-baseline/README.md）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # e38a8e0a（tag）: tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たない。撤回: 共通の tag 入力を配線したとき。
 
 # 組織の trail（security-tooling/ADR-0101）。委任管理者の security のアカウントから作り、所有者は管理アカウントになる。
