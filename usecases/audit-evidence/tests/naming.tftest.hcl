@@ -83,6 +83,11 @@ run "names" {
   }
 
   assert {
+    condition     = module.access_log.log_group_name == "tabp-log-archive-audit-access-log"
+    error_message = "アクセスログの Log Group の名前が <project>-<env>-audit-access-log になっていません。手順書はこの名前で読みます。"
+  }
+
+  assert {
     condition     = output.bucket_arn == "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an"
     error_message = "保管の Bucket の名前が <project>-<env>-audit-<account>-<region>-an になっていません。"
   }
