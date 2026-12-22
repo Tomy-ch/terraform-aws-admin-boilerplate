@@ -9,6 +9,11 @@
 //	    merge の前に、今の応答で同じ判定を行う。Pull Request が open で、宛先が先行を持つデプロイブランチで、head が
 //	    指定の SHA であることも確かめる。入力: GH_TOKEN・GITHUB_REPOSITORY
 //
+//	promotion-order contract
+//	    リリース線への Pull Request の互換の検査が、デプロイブランチの先頭のコードで走らせる。宣言で先行を持つデプロイブランチ
+//	    ごとに、受付が先行の apply を探す workflow と job の名前を `promotion-order: contract <宛先> <先行> <workflow> <job>` の行で
+//	    出す。先行は作業ディレクトリの branches.json から決める（GitHub の認証と workflow のファイルは要らない）。入力: 無し
+//
 // 宣言（branches.json）と先行の apply の workflow の有無は作業ディレクトリから読む。先行ごとに
 // `promotion-order: <branch> <ok|absent|running|failed|unknown>` の行を出し、Pull Request が問いと合わないときは
 // `promotion-order: pr mismatch` を出す。最後に `promotion-order: verdict <accept|wait|stop|error>` を1行出す（accept は
@@ -93,7 +98,10 @@ func verdict(err error, lines string) string {
 
 func dispatch(args []string, getenv func(string) string, g ghactions.Getter, root, dir string, out io.Writer) error {
 	if len(args) == 0 {
-		return xerrors.Wrap(errUsage, "subcommand（gate か check）がありません")
+		return xerrors.Wrap(errUsage, "subcommand（gate・check・contract）がありません")
+	}
+	if args[0] == "contract" {
+		return runContract(dir, args[1:], out)
 	}
 	if getenv("GH_TOKEN") == "" {
 		return xerrors.Wrap(errUsage, "GH_TOKEN がありません")
@@ -115,6 +123,38 @@ func dispatch(args []string, getenv func(string) string, g ghactions.Getter, roo
 	default:
 		return xerrors.Wrapf(errUsage, "subcommand %q を知りません", args[0])
 	}
+}
+
+// runContract は、先行を持つデプロイブランチごとに、受付が先行の apply を探す workflow と job の名前を出します。先行を持つ
+// デプロイブランチが1つも無ければ誤り（照らすものが0件の契約を、互換の検査に成功と読ませない）。
+func runContract(dir string, args []string, out io.Writer) error {
+	if len(args) != 0 {
+		return xerrors.Wrapf(errUsage, "contract は引数を取りません: %v", args)
+	}
+	b, err := branchdecl.Read(filepath.Join(dir, branchdecl.File))
+	if err != nil {
+		return xerrors.Wrap(errUsage, err.Error())
+	}
+	n := 0
+	for _, base := range b.DeployNames() {
+		if d, _ := b.DeployForBranch(base); len(d.After) == 0 {
+			continue
+		}
+		ps, err := predecessorsOf(b, base)
+		if err != nil {
+			return err
+		}
+		for _, p := range ps {
+			for _, j := range p.jobs {
+				fmt.Fprintf(out, "promotion-order: contract %s %s %s %s\n", base, p.branch, p.workflow, j)
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		return xerrors.Wrap(errUsage, "宣言に先行を持つデプロイブランチがありません")
+	}
+	return nil
 }
 
 func runGate(a ghactions.API, b branchdecl.Branches, dir string, args []string, getenv func(string) string, out io.Writer) error {
