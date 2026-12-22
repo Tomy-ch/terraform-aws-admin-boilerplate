@@ -270,7 +270,7 @@ var std = func() registry {
 			IdentityRole: "unlock-identity", WorkloadRole: "unlock"},
 		Kind{Name: Hold, Terraform: true, Lock: LockKeep, Events: []string{EventWorkflowDispatch},
 			IdentityRole: applyIdentityRole, WorkloadRole: "apply"},
-		// state の取り込み直し。入口は対象の型を持つ root にだけ置く。
+		// state の取り込み直し（ADR-0602 決定13）。入口は対象の型を持つ root にだけ置く。
 		Kind{Name: Reimport, Terraform: true, Lock: LockRelease, Events: []string{EventWorkflowDispatch},
 			IdentityRole: applyIdentityRole, WorkloadRole: "apply"},
 		Kind{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true,

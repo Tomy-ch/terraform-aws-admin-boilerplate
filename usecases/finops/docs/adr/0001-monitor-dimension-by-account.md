@@ -71,7 +71,7 @@ AWS Well-Architected の COST02-BP05 は、アカウントごとにアカウン�
 
 - 外れる推奨: AWS Well-Architected COST01-BP05 の「Set a budget for the overall account spend, and a budget for the workload by using tags」の後半（ワークロードの単位の予算）
 - 外れる理由: ワークロードの単位で予算を切るには、予算の filter（`cost_filter`・`filter_expression`）に、タグの名前と値を Provider と API の表現のまま渡すことになる（repository-wide/ADR-0204 (no-generic-escape-hatch)）。タグを cost allocation tag として有効にする操作も、このユースケースの外にある
-- ユースケース上の制約: 1つのアカウントに1つの env だけを置く（`docs/v1.0-plan/scope.md` 第10.1節）。アカウントの費用の全体の予算が、その env の予算になる
+- ユースケース上の制約: 1つのアカウントに1つの env だけを置く（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。アカウントの費用の全体の予算が、その env の予算になる
 - 影響: cost では、1つのアカウントの中の部分ごとの超過を予算では検知しない。サービスごとの異常は `SERVICE` の monitor が見る。security と availability への影響は無い
 - 代替案: タグの名前と値を型付きの入力で受けて filter を組む案。cost allocation tag の有効化を前提に置くことになり、採らない
 - 見直し条件: 1つのアカウントに複数のワークロードを置く構成を supported にしたとき。タグの規約が型付きの入力として決まったとき

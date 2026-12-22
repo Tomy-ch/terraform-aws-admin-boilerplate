@@ -48,7 +48,7 @@ CI は OIDC で role を assume して AWS を操作する（[ADR-0602](../../do
 | 出力 | 使う側 |
 | --- | --- |
 | `plan_role_arn` | 人が確かめるときの参照。CI の plan の job は assume の前に state を読めないので、この output を読まず、`scripts/tf-local` の `ci-credentials` が同じ名前の規則で ARN を組む（規則の一致は `tf-local` のテストが見る）。`state-backend` の `ci_role_arns.plan`（state の鍵と出力の鍵の Key Policy） |
-| `apply_role_arn` | workload root の apply の job と lock を残す job。`state-backend` の `ci_role_arns.apply`（state Bucket の Bucket Policy の、workload root の state と lock file の書き込み。[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定9。state の鍵と出力の鍵の Key Policy の、S3 経由の暗号化と復号。apply の出力の Bucket の Bucket Policy の書き手） |
+| `apply_role_arn` | workload root の apply の job と lock を残す job と state の取り込み直しの job。`state-backend` の `ci_role_arns.apply`（state Bucket の Bucket Policy の、workload root の state と lock file の書き込み。[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定9。state の鍵と出力の鍵の Key Policy の、S3 経由の暗号化と復号。apply の出力の Bucket の Bucket Policy の書き手） |
 | `apply_identity_role_arn` | `terraform-apply.yaml` の `apply-admin-identity` と `terraform-lock-hold.yaml` の `hold-admin-identity`。`state-backend` の `ci_role_arns.apply_identity`（state の鍵と出力の鍵の Key Policy と、state Bucket の Bucket Policy の identity root の state と lock file の書き込み） |
 | `unlock_identity_role_arn` | `terraform-unlock.yaml` の `unlock-admin-identity`（`scripts/tf-local` の `ci-credentials` が同じ名前の規則で ARN を組む）。`state-backend` の `ci_role_arns.unlock_identity`（state の鍵の Key Policy の、lock file に限った復号と、state Bucket の Bucket Policy の lock file の削除） |
 | `unlock_role_arn` | workload root の lock の解除の job。`state-backend` の `ci_role_arns.unlock`（state Bucket の Bucket Policy の、workload root の lock file の削除と、state の鍵の Key Policy の、その object に限った復号） |
@@ -71,7 +71,7 @@ role と environment の名前は入力から決まる。利用者は選ばな�
 | 役割 | role 名 | GitHub の environment | 使う場面 |
 | --- | --- | --- | --- |
 | plan | `<project>-<env>-ci-plan` | `<env>-plan` | identity root と workload root の plan（lock を取らない） |
-| apply | `<project>-<env>-ci-apply` | `<env>-apply` | workload root の apply と、その lock を残す job（ADR-0604 決定8） |
+| apply | `<project>-<env>-ci-apply` | `<env>-apply` | workload root の apply と、その lock を残す job（ADR-0604 決定8）と state の取り込み直しの job（ADR-0602 決定13） |
 | apply-identity | `<project>-<env>-ci-apply-identity` | `<env>-apply-identity` | identity root の apply と、その lock を残す job（`terraform-lock-hold.yaml`。ADR-0604 決定8） |
 | unlock-identity | `<project>-<env>-ci-unlock-identity` | `<env>-unlock-identity` | identity root の state に残った lock の解除（`terraform-unlock.yaml`） |
 | unlock | `<project>-<env>-ci-unlock` | `<env>-unlock` | workload root の state に残った lock の解除 |
@@ -82,7 +82,7 @@ role と environment の名前は入力から決まる。利用者は選ばな�
 role の集合は CI の入口の種別の登録簿（`scripts/lib/cientry`）の role と過不足なく一致し、`internal/github-oidc` の `local.roles` との一致は `lib/cientry` のテスト（`TestCheckTerraformRoles`）が、この表の役割の列との一致は同じく `Test_registry_checkReadmeRoles` が見る。登録簿の種別が対象の env を限るとき、その role は `local.roles` の `envs` に同じ env を持ち、その env でだけ作る（[deployment-identity/ADR-0001](docs/adr/0001-ci-roles-in-management-account.md) 決定1）。role を足すときは、同じ変更で登録簿の種別にその role を持たせる。どの入口も取らない role は作らない。
 
 - ログの所在: 無い。`AssumeRoleWithWebIdentity` の記録は CloudTrail が持ち、その配置は `security-tooling` と `audit-evidence` が持つ
-- 基盤系アラームの通知先 Topic ARN: 受けない。フェーズ0 の `deployment-identity` は対象外である（[scope.md 第7節](../../docs/v1.0-plan/scope.md)）
+- 基盤系アラームの通知先 Topic ARN: 受けない。フェーズ0 の `deployment-identity` は Topic より先に立つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）
 
 ## 持つもの
 
@@ -114,7 +114,7 @@ supported:
 
 unsupported:
 
-- 1つのアカウントに複数の env を置く構成と、Organizations に属さない単独のアカウントで使うこと（`docs/v1.0-plan/scope.md` 第10.1節、[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）
+- 1つのアカウントに複数の env を置く構成と、Organizations に属さない単独のアカウントで使うこと（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）
 - 旧形式の `sub`（`repo:<owner>/<repo>:...`）のリポジトリと、GitHub Enterprise Server（[deployment-identity/ADR-0101](docs/adr/0101-trust-by-immutable-environment-subject.md) 決定5）。旧形式のリポジトリは、opt-in で immutable 形式にしてから使う
 - Enterprise Managed User の個人アカウントが所有するリポジトリ。login が `_` を含み、`github.owner` の検査が受け付けない。その login が `sub` にどう現れるかを確かめていない
 - fork からの Pull Request で plan を成立させること。plan の job は fork の Pull Request で assume の前に失敗する（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定14）

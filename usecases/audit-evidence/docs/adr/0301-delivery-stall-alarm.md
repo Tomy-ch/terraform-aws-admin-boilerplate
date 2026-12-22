@@ -7,7 +7,7 @@
 
 ## Context
 
-trail を止める、Bucket Policy で配信を拒む、鍵を止めるといった操作は、既に書かれた証跡を消さないが、以後の証跡を残させない。`docs/v1.0-plan/scope.md` 第9.3節は、通知のための metric alarm を、その metric を出す resource を持つ module が持ち、同じアカウントの通知の Topic へ送るとする。組織の trail は数分ごとに配信する。
+trail を止める、Bucket Policy で配信を拒む、鍵を止めるといった操作は、既に書かれた証跡を消さないが、以後の証跡を残させない。通知のための metric alarm は、その metric を出す resource を持つ module が持ち、同じアカウントの通知の Topic へ送る（repository-wide/ADR-0102 (use-case-centric-scope) 決定23・24）。組織の trail は数分ごとに配信する。
 
 S3 の request metrics は、要求が無い期間には metric を出さない。
 
@@ -21,7 +21,7 @@ S3 の request metrics は、要求が無い期間には metric を出さない�
 
 ### 案A: alarm を持たず、Topic も受けない
 
-証跡の途絶に誰も気づかない。`docs/v1.0-plan/scope.md` 第7節の基盤系アラームの通知先の要求から外れる。
+証跡の途絶に誰も気づかない。通知に値する metric を出す resource を持つユースケースが Topic を受ける規則（repository-wide/ADR-0102 (use-case-centric-scope) 決定25）から外れる。
 
 ### 案B: 途絶の検知を組織の trail の側に置く
 
@@ -51,7 +51,7 @@ trail だけの途絶の検知。Config が書き込んでいる間は、trail �
 ## 検証方法
 
 - Unit Test: `internal/archive-bucket/tests/alarm.tftest.hcl` が alarm の値を mock の apply で確かめる
-- Policy Test: `PLAN-ALARM-01`（3つの action が同じ SNS の Topic 1つだけを指す。根拠は `docs/v1.0-plan/scope.md` 第9.3節で、すべての metric alarm に掛かる）、`PLAN-AUDIT-00`（alarm が入力に在る）
+- Policy Test: `PLAN-ALARM-01`（3つの action が同じ SNS の Topic 1つだけを指す。根拠は repository-wide/ADR-0102 (use-case-centric-scope) 決定24 で、すべての metric alarm に掛かる）、`PLAN-AUDIT-00`（alarm が入力に在る）
 - Security: `actions_enabled` は Checkov の CKV_AWS_319 が見る
 
 ## 影響

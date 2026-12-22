@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -199,7 +198,7 @@ func Test_lockStale(t *testing.T) {
 
 	threshold := applyJobTimeout + staleLockMargin
 	stale := func(etag string, modified time.Time, body string) (string, error) {
-		return lockStale(lockETagA, []byte(lockMeta(etag, modified)), []byte(body), lockNow)
+		return lockStale("admin-workload", lockETagA, []byte(lockMeta(etag, modified)), []byte(body), lockNow)
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -249,10 +248,10 @@ func Test_lockStale(t *testing.T) {
 		}
 	})
 
-	t.Run("CI のランナーが apply の job で取った plan と apply の lock は消す", func(t *testing.T) {
+	t.Run("CI のランナーが apply の job で取った plan と apply の lock と、取り込み直しの job で取った import と state rm の lock は消す", func(t *testing.T) {
 		t.Parallel()
 
-		for _, op := range []string{"OperationTypePlan", "OperationTypeApply"} {
+		for _, op := range []string{"OperationTypePlan", "OperationTypeApply", "OperationTypeInvalid", "state-rm"} {
 			t.Run(op, func(t *testing.T) {
 				t.Parallel()
 
@@ -275,13 +274,14 @@ func Test_lockStale(t *testing.T) {
 		for name, c := range map[string]struct {
 			body, never string
 		}{
-			"人の手元の apply の lock":       {lockBody(lockID, "alice@laptop.local"), "alice"},
-			"runner を含むだけの利用者の lock":   {lockBody(lockID, "xrunner@host"), "xrunner"},
-			"Who の無い lock":             {lockBody(lockID, ""), ""},
-			"CI のランナーの refresh の lock": {withOp("OperationTypeRefresh"), ""},
-			"CI のランナーの invalid の lock": {withOp("OperationTypeInvalid"), ""},
-			"小文字の Operation の lock":    {withOp("operationtypeapply"), ""},
-			"Operation の無い lock":       {`{"ID":` + strconv.Quote(lockID) + `,"Who":"runner@fv-az1-2"}`, ""},
+			"人の手元の apply の lock":          {lockBody(lockID, "alice@laptop.local"), "alice"},
+			"runner を含むだけの利用者の lock":      {lockBody(lockID, "xrunner@host"), "xrunner"},
+			"Who の無い lock":                {lockBody(lockID, ""), ""},
+			"CI のランナーの refresh の lock":    {withOp("OperationTypeRefresh"), ""},
+			"CI のランナーの state mv の lock":   {withOp("state-mv"), ""},
+			"CI のランナーの state push の lock": {withOp("state-push"), ""},
+			"小文字の Operation の lock":       {withOp("operationtypeapply"), ""},
+			"Operation の無い lock":          {`{"ID":` + strconv.Quote(lockID) + `,"Who":"runner@fv-az1-2"}`, ""},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -311,18 +311,7 @@ func Test_lockStale(t *testing.T) {
 				want[e.Kind.Name]++
 			}
 			workflows := filepath.Join("..", "..", ".github", "workflows")
-			// pendingKinds は、登録簿に先に入れ、ci.mk の入口と job を後の変更で足す種別（lib/cientry の TestCheckDeclared と
-			// 同じ。所有者の決定 2026-12-22）。reimport は、state の取り込み直しの入口を入れ直す Pull Request で、ここから消す。
-			// 入口が ci.mk に入ったのにここに残っていれば、この検査が落とす。
-			pendingKinds := []string{cientry.Reimport}
 			for _, k := range cientry.Kinds() {
-				if slices.Contains(pendingKinds, k.Name) {
-					t.Run("種別 "+k.Name+" は入口を足すまで ci.mk に無い", func(t *testing.T) {
-						t.Parallel()
-						assert.Zero(t, want[k.Name], "ci.mk に種別 %s の入口が在ります。pendingKinds から外してください", k.Name)
-					})
-					continue
-				}
 				t.Run("種別 "+k.Name, func(t *testing.T) {
 					t.Parallel()
 					assertKindTimeout(t, k, want[k.Name], workflows)
@@ -365,7 +354,7 @@ func Test_lockStale(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 
-				got, err := lockStale(lockETagA, []byte(c.meta), []byte(c.body), lockNow)
+				got, err := lockStale("admin-workload", lockETagA, []byte(c.meta), []byte(c.body), lockNow)
 				require.ErrorIs(t, err, c.want)
 				assert.Empty(t, got)
 			})
@@ -648,7 +637,7 @@ func Test_ciLock(t *testing.T) {
 		t.Parallel()
 
 		for _, op := range []string{planOperation, applyOperation} {
-			line, got, err := ciLock(lockETagA, []byte(lockMeta(lockETagA, modified)), []byte(lockBodyOp(lockID, "runner@fv-az1-2", op)), lockNow)
+			line, got, err := ciLock("admin-workload", lockETagA, []byte(lockMeta(lockETagA, modified)), []byte(lockBodyOp(lockID, "runner@fv-az1-2", op)), lockNow)
 			require.NoError(t, err)
 			assert.Contains(t, line, "Operation="+op)
 			assert.True(t, got.Equal(modified))
@@ -658,7 +647,7 @@ func Test_ciLock(t *testing.T) {
 	t.Run("古さでは失敗しない", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := ciLock(lockETagA, []byte(lockMeta(lockETagA, lockNow)), []byte(lockBody(lockID, "runner@fv-az1-2")), lockNow)
+		_, _, err := ciLock("admin-workload", lockETagA, []byte(lockMeta(lockETagA, lockNow)), []byte(lockBody(lockID, "runner@fv-az1-2")), lockNow)
 		require.NoError(t, err)
 	})
 
@@ -677,7 +666,7 @@ func Test_ciLock(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := ciLock(lockETagA, []byte(c.meta), []byte(c.body), lockNow)
+			_, _, err := ciLock("admin-workload", lockETagA, []byte(c.meta), []byte(c.body), lockNow)
 			require.ErrorIs(t, err, c.want)
 		})
 	}
@@ -690,7 +679,7 @@ func Test_lockHeld(t *testing.T) {
 		t.Parallel()
 
 		modified := time.Date(2026, 11, 12, 11, 59, 0, 0, time.UTC)
-		got, err := lockHeld(lockETagA, []byte(lockMeta(lockETagA, modified)), []byte(lockBodyOp(lockID, "runner@fv-az1-2", planOperation)), lockNow)
+		got, err := lockHeld("admin-workload", lockETagA, []byte(lockMeta(lockETagA, modified)), []byte(lockBodyOp(lockID, "runner@fv-az1-2", planOperation)), lockNow)
 		require.NoError(t, err)
 		assert.Contains(t, got, "ID="+lockID)
 		assert.Contains(t, got, "Terraform Unlock が消せるのは 2026-11-12T12:34:00Z より後")
@@ -702,13 +691,13 @@ func Test_lockHeld(t *testing.T) {
 		modified := lockNow.Add(-(applyJobTimeout + staleLockMargin))
 		meta, body := []byte(lockMeta(lockETagA, modified)), []byte(lockBody(lockID, "runner@fv-az1-2"))
 
-		_, err := lockStale(lockETagA, meta, body, lockNow)
+		_, err := lockStale("admin-workload", lockETagA, meta, body, lockNow)
 		require.ErrorIs(t, err, errLockFresh, "境界の時刻ちょうどでは消さない")
 
-		_, err = lockStale(lockETagA, meta, body, lockNow.Add(time.Second))
+		_, err = lockStale("admin-workload", lockETagA, meta, body, lockNow.Add(time.Second))
 		require.NoError(t, err, "境界を過ぎれば消す")
 
-		got, err := lockHeld(lockETagA, meta, body, lockNow)
+		got, err := lockHeld("admin-workload", lockETagA, meta, body, lockNow)
 		require.NoError(t, err)
 		assert.Contains(t, got, lockNow.UTC().Format(time.RFC3339)+" より後")
 	})
@@ -716,7 +705,7 @@ func Test_lockHeld(t *testing.T) {
 	t.Run("lock の解除が消さない形なら errLockForeign", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := lockHeld(lockETagA, []byte(lockMeta(lockETagA, lockNow)), []byte(lockBody(lockID, "alice@laptop")), lockNow)
+		_, err := lockHeld("admin-workload", lockETagA, []byte(lockMeta(lockETagA, lockNow)), []byte(lockBody(lockID, "alice@laptop")), lockNow)
 		require.ErrorIs(t, err, errLockForeign)
 	})
 }
@@ -904,4 +893,35 @@ func assertKindTimeout(t *testing.T, k cientry.Kind, entries int, workflows stri
 	default:
 		t.Fatalf("種別 %s の lock の扱い %d を知りません", k.Name, k.Lock)
 	}
+}
+
+func Test_ciOperationsFor(t *testing.T) {
+	t.Parallel()
+
+	t.Run("workload root では、apply と lock を残す job の lock に加えて、取り込み直しの job の import と state rm の lock を消す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{planOperation, applyOperation, importOperation, stateRmOperation}, ciOperationsFor("dev-workload"))
+	})
+
+	t.Run("identity root では、取り込み直しの入口が無いので import と state rm の lock を消さない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{planOperation, applyOperation}, ciOperationsFor("dev-identity"))
+	})
+
+	t.Run("返り値を書き換えても次の呼び出しは変わらない", func(t *testing.T) {
+		t.Parallel()
+		got := ciOperationsFor("admin-workload")
+		got[0] = "x"
+		assert.Equal(t, planOperation, ciOperationsFor("admin-workload")[0])
+		assert.Equal(t, planOperation, ciOperations[0])
+	})
+
+	t.Run("identity root の import と state rm の lock は、古くても消さない", func(t *testing.T) {
+		t.Parallel()
+		for _, op := range []string{importOperation, stateRmOperation} {
+			body := strings.Replace(lockBody(lockID, "runner@fv-az1-2"), "OperationTypeApply", op, 1)
+			_, err := lockStale("admin-identity", lockETagA, []byte(lockMeta(lockETagA, lockNow.Add(-time.Hour))), []byte(body), lockNow)
+			require.ErrorIs(t, err, errLockForeign, op)
+		}
+	})
 }
