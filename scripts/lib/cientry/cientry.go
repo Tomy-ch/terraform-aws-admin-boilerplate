@@ -252,7 +252,7 @@ const callPrefix = "\t@$(call CI_"
 
 // nonEntries は ci- で始まるが入口ではないターゲット。root を持たない。名前は種別の入口の接頭辞
 // （ci-<種別>-）で始めない —— workflow の検査は、その接頭辞で始まる語を入口として数える。
-var nonEntries = []string{"ci-aws-credentials", "ci-assume-denied", "ci-target-drift", "ci-report-drift"}
+var nonEntries = []string{"ci-aws-credentials", "ci-assume-denied", "ci-target-drift", "ci-report-drift", "ci-report-drift-records"}
 
 type registry []Kind
 

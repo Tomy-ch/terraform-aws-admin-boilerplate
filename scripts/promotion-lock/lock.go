@@ -20,6 +20,11 @@ const (
 	recoveryWorkflow = "admin-recovery-approve.yaml"
 	// artifactPrefix は、gate の run が上げる、判定の組の artifact の名前の頭。後ろに run の attempt を付ける。
 	artifactPrefix = "promotion-lock-"
+	// artifactNameExpr は、gate の workflow が artifact を上げるときの名前の式。check の readArtifact は、その式が
+	// 評価された値（artifactPrefix と attempt）を探す。
+	artifactNameExpr = artifactPrefix + "${{ github.run_attempt }}"
+	// recoveryRunName は、承認の workflow の run-name の式。recoveryTitle は、その式が評価された値を読む。
+	recoveryRunName = "admin-recovery base=${{ inputs.base }} run=${{ inputs.run }} attempt=${{ inputs.attempt }} pr=${{ inputs.pr }} head=${{ inputs.head }}"
 	// lockFile は、artifact の中の判定の組のファイル。
 	lockFile = "promotion-lock.json"
 	lockEnv  = "admin"
