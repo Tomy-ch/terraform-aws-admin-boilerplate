@@ -33,7 +33,7 @@ security-tooling/ADR-0101 の multi-region の組織の trail は、すべての
    - `AssumeRoot`
 
    break-glass の user と role は、path `/break-glass/` で見分ける（organization-baseline/ADR-0201）。root の使用の filter は、Security Hub の CloudWatch.1 の文字列と一致させる。
-3. alarm は、合計が1以上、周期1分、評価1回とする。`treat_missing_data` は `notBreaching`、3つの action には Topic だけを入れる（`docs/v1.0-plan/scope.md` 第9.3節）。
+3. alarm は、合計が1以上、周期1分、評価1回とする。`treat_missing_data` は `notBreaching`、3つの action には Topic だけを入れる（repository-wide/ADR-0102 (use-case-centric-scope) 決定24）。
 4. repository-wide/ADR-0301 決定19 の「`ops-notification` の Topic」は、security のアカウントの `ops-notification` の Topic を指すと読む。alarm と Topic は同じ security のアカウントに在るので、通知はアカウントを越えない（ops-notification/ADR-0001）。
 5. Security Hub の CloudWatch.2 から CloudWatch.14（CIS の監視の項目）の metric filter と alarm は、ここでは置かない。この逸脱の記録は、下の「公式推奨からの逸脱」節が持つ（repository-wide/ADR-0207 決定11）。
 

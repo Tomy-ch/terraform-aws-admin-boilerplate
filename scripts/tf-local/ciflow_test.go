@@ -2249,10 +2249,10 @@ func Test_ciApplyStep(t *testing.T) {
 		require.ErrorIs(t, f.step("ci-apply", "-state", f.state, "-timeout", "5s"), errApplyFailed)
 		out := f.stdout.String()
 		assert.Contains(t, out, "診断: kind=bpa-default-state; region=us-west-2; address=")
-		assert.Contains(t, out, "make local-bpa-reimport-admin REGIONS=us-west-2 で")
+		assert.Contains(t, out, ".github/workflows/terraform-reimport.yaml を起動して region us-west-2 の")
 		s, err := loadCIState(f.state)
 		require.NoError(t, err)
-		assert.Contains(t, s.Diag[len(s.Diag)-1], "make local-bpa-reimport-admin REGIONS=us-west-2 で")
+		assert.Contains(t, s.Diag[len(s.Diag)-1], ".github/workflows/terraform-reimport.yaml を起動して region us-west-2 の")
 	})
 
 	t.Run("plan の入口の state は apply しない", func(t *testing.T) {

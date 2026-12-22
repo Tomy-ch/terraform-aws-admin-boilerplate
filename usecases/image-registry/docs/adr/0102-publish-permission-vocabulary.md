@@ -12,7 +12,7 @@ push の role は、本番で動くイメージを置ける資格情報である
 ## Decision
 
 1. push の role の Allow を次の2文に固定する。利用者に選ばせない。
-   - repository の ARN に、`ecr:BatchCheckLayerAvailability`・`ecr:BatchGetImage`・`ecr:CompleteLayerUpload`・`ecr:InitiateLayerUpload`・`ecr:PutImage`・`ecr:UploadLayerPart`（Amazon ECR User Guide の単一 repository への push の例）と、`ecr:DescribeImages`・`ecr:DescribeImageScanFindings`（発火側がデプロイの前にスキャン結果を読む。`docs/v1.0-plan/scope.md` 第9.4節）
+   - repository の ARN に、`ecr:BatchCheckLayerAvailability`・`ecr:BatchGetImage`・`ecr:CompleteLayerUpload`・`ecr:InitiateLayerUpload`・`ecr:PutImage`・`ecr:UploadLayerPart`（Amazon ECR User Guide の単一 repository への push の例）と、`ecr:DescribeImages`・`ecr:DescribeImageScanFindings`（発火側がデプロイの前にスキャン結果を読む）
    - Resource `"*"` に `ecr:GetAuthorizationToken`。この Action は resource-level の権限を持たない（Service Authorization Reference。repository-wide/ADR-0301 決定9）
 2. 上の集合と完全一致で検査する。拒否の一覧で見ない。AWS が足す Action を見逃すためである。
 3. role の inline policy をこの1つに、managed policy を空に、排他の resource で固定する。

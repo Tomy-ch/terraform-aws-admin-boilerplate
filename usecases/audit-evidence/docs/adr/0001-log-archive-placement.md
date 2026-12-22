@@ -7,7 +7,7 @@
 
 ## Context
 
-監査の証跡は、記録される側の主体が消したり読めなくしたりできない場所に置く必要がある。AWS SRA は、組織の証跡を専用の Log Archive のアカウントに集め、そこを改変できない保管にすることを求める（「Log storage in the Log Archive account MUST be immutable」）。`docs/v1.0-plan/scope.md` 第10.1節は、ログ保管（log-archive）のアカウントを組織の監査ログの保管に充てる。
+監査の証跡は、記録される側の主体が消したり読めなくしたりできない場所に置く必要がある。AWS SRA は、組織の証跡を専用の Log Archive のアカウントに集め、そこを改変できない保管にすることを求める（「Log storage in the Log Archive account MUST be immutable」）。本リポジトリは、ログ保管（log-archive）のアカウントを組織の監査ログの保管に充てる（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。
 
 書き手は、組織の trail（管理アカウントが所有する）と、各アカウントの AWS Config である。書き手の形はまだ動く（GuardDuty の finding の書き出しが加わりうる）。
 

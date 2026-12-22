@@ -7,7 +7,7 @@
 
 ## Context
 
-基盤系のアラームは平常時に1通も来ないので、経路（Topic・鍵・Chatbot の構成・Slack の認可）が壊れても気づけない。同じ Topic へ送る alarm は、その経路の故障を知らせられない。アカウントの外で死活を見る仕組みは無い（`docs/v1.0-plan/scope.md` 第9.3節、#97）。
+基盤系のアラームは平常時に1通も来ないので、経路（Topic・鍵・Chatbot の構成・Slack の認可）が壊れても気づけない。同じ Topic へ送る alarm は、その経路の故障を知らせられない。アカウントの外で死活を見る仕組みは無い（#97）。
 
 EventBridge Scheduler は SNS の Publish を templated target として呼べ、本文に予定時刻（`<aws.scheduler.scheduled-time>`）を置換して渡す（EventBridge Scheduler User Guide「Templated targets」「Context attributes」）。実行 role の信頼の `aws:SourceArn` は schedule group の ARN でなければならない（同「Confused deputy prevention」）。Amazon Q Developer in chat applications は `version`・`source`・`content.description` を持つ JSON を custom notification として描く（同 Administrator Guide「Custom notifications」）。Scheduler が別の region の Topic へ送れることは文書に無い。
 

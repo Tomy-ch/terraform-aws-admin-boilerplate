@@ -12,7 +12,7 @@ variable "env" {
   description = "このアカウントの環境の役割（dev / stg / prd）。名前の2つ目の token になる。"
   type        = string
 
-  # 管理アカウントにワークロードを置かない（docs/v1.0-plan/scope.md 第10.1節）。
+  # 管理アカウントにワークロードを置かない（usecases/image-registry/README.md の入力 env）。
   validation {
     condition     = contains(["dev", "stg", "prd"], var.env)
     error_message = "env は dev・stg・prd のどれかにしてください。"

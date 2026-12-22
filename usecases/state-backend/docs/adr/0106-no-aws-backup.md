@@ -7,7 +7,7 @@
 
 ## Context
 
-AWS Prescriptive Guidance の Backend best practices は、state Bucket に版管理とあわせて AWS Backup による backup を推奨する。`docs/v1.0-plan/scope.md` 第8節は、AWS Backup を独立したユースケースにせず、関係するユースケースの内部で扱うとする。
+AWS Prescriptive Guidance の Backend best practices は、state Bucket に版管理とあわせて AWS Backup による backup を推奨する。AWS Backup は独立したユースケースにせず、使うユースケースの内部で扱う（repository-wide/ADR-0102 (use-case-centric-scope) 決定1）。
 
 AWS Backup の S3 の backup は、Bucket の版管理を前提とし、continuous の backup では Bucket の EventBridge への通知を要する。continuous の backup は35日までの任意の時点へ戻せ、periodic の backup は保持の期間を長く取れる。backup は object だけを持ち、Bucket Policy と Bucket の設定を持たない。SSE-KMS の object では、AWS Backup が元の鍵で復号し、vault の鍵で暗号化し直す（AWS Backup Developer Guide「Amazon S3 backups」）。vault の backup は、Vault Lock の compliance mode で、root を含むどの主体も保持の期間のあいだ消せなくなる。その lock は取り消せない（同「AWS Backup Vault Lock」）。
 
@@ -30,7 +30,7 @@ vault・vault の鍵・backup plan・選択・AWS Backup の service role を st
 
 ### 案A3: 案A2 に、別のアカウント（log-archive）の vault への写しを足す
 
-管理アカウントの侵害からも state を戻せる。log-archive に vault・vault の鍵・写しの受けの権限を置き、アカウントをまたぐ写しの配線を足す。これは別の場所に写しを持つ DR の判断であり、`docs/v1.0-plan/scope.md` は DR を v1.0 の対象外とする。
+管理アカウントの侵害からも state を戻せる。log-archive に vault・vault の鍵・写しの受けの権限を置き、アカウントをまたぐ写しの配線を足す。これは別の場所に写しを持つ DR の判断であり、このユースケースは DR を範囲に含めない（README の unsupported の、state Bucket のリージョン間の複製）。
 
 ### 評価
 

@@ -4,7 +4,7 @@
 
 ## 解決する問題
 
-Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS Foundations Benchmark には、resource ではなくアカウントかアカウント×リージョンを単位に評価するコントロールがある。対応する設定はアカウントかリージョンに1つしか置けず、2つの宣言は互いに上書きする。このユースケースは、それらの設定の唯一の持ち主として、6つのアカウント（`docs/v1.0-plan/scope.md` 第10.1節）に同じ値で置く。
+Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS Foundations Benchmark には、resource ではなくアカウントかアカウント×リージョンを単位に評価するコントロールがある。対応する設定はアカウントかリージョンに1つしか置けず、2つの宣言は互いに上書きする。このユースケースは、それらの設定の唯一の持ち主として、6つのアカウント（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）に同じ値で置く。
 
 ## 実行形態とネットワーク境界
 
@@ -29,7 +29,7 @@ Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS F
 出力は無い。
 
 - ログの所在: 無い。Config の配信物は `audit-evidence` の Config の受けの Bucket が受け、保管庫へ複製する（audit-evidence/ADR-0106）。設定の変更の記録は組織の trail が持つ
-- 基盤系アラームの通知先 Topic ARN: 受けない。通知に値する metric を出す resource を持たない（`docs/v1.0-plan/scope.md` 第7節）
+- 基盤系アラームの通知先 Topic ARN: 受けない。通知に値する metric を出す resource を持たない（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）
 
 ## 持つもの
 
@@ -77,7 +77,7 @@ unsupported:
 | VPC Block Public Access の例外（exclusion） | 例外は Internet Gateway を通す subnet の持ち主の判断で、このユースケースは両向きを止める形だけを持つ |
 | Config の記録の範囲と頻度を選ぶこと | 公式推奨で一意に決まるので固定する（[account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md)） |
 | `env` によらず Config や password policy の有無を選ぶこと | 機能のフラグを置かない（[ADR-0204](../../docs/adr/0204-no-generic-escape-hatch.md)） |
-| 1つのアカウントに複数の env を置く構成 | `docs/v1.0-plan/scope.md` 第10.1節 |
+| 1つのアカウントに複数の env を置く構成 | [ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1 |
 
 ## 所有者
 
@@ -136,7 +136,7 @@ KICS の e592a0c5（IAM Access Analyzer）は、analyzer を宣言しない `int
 | SLR の主体での、別のアカウントの Bucket と鍵への配信が拒まれる | Config の配信が届かない | 無い。`audit-evidence` の配信の途絶の alarm は、組織の trail が書き込んでいる間は鳴らない。複製の alarm は受けの Bucket に届いた版の複製しか見ない |
 | 実 API が読み戻す設定の値が宣言と違う | plan が毎回差分を出す | 配線の後の plan |
 | SSM の `setting_id` を `/ssm/...` の形で書いたのに、実 API が ARN の形で読み戻す | plan が毎回差分を出す | 配線の後の plan |
-| 初めて VPC Block Public Access を設定するアカウントとリージョンで、設定の直後の読み取りが `default-state` を返し、provider の待ちが作成を失敗にする（[hashicorp/terraform-provider-aws#49517](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/49517)・[#50832](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/50832)） | 設定は宣言どおりに入るが、resource が taint され、state の region が provider の既定のリージョンになる。replace の削除の側は既定のリージョンの設定を外す（[#50838](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/50838)） | apply の診断の `kind=bpa-default-state`。replace は `PLAN-STATE-*` が止め、state は [`docs/setup/account-baseline.md`](../../docs/setup/account-baseline.md) の 3.3 で取り込み直す。#49517 と #50832 が閉じ、直した版へ provider を上げたら、回復の入口（`make local-bpa-reimport-<env>`）と診断の分類を消す |
+| 初めて VPC Block Public Access を設定するアカウントとリージョンで、設定の直後の読み取りが `default-state` を返し、provider の待ちが作成を失敗にする（[hashicorp/terraform-provider-aws#49517](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/49517)・[#50832](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/50832)） | 設定は宣言どおりに入るが、resource が taint され、state の region が provider の既定のリージョンになる。replace の削除の側は既定のリージョンの設定を外す（[#50838](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/50838)） | apply の診断の `kind=bpa-default-state`。replace は `PLAN-STATE-*` が止め、state は、env ごとの state の取り込み直しの workflow（ADR-0602 決定13。手順は [`docs/setup/account-baseline.md`](../../docs/setup/account-baseline.md) の 3.3）で取り込み直す。#49517 と #50832 が閉じ、直した版へ provider を上げたら、取り込み直しの workflow と入口（`ci-reimport-<env>-workload`）、`scripts/tf-local` の取り込み直しの段と診断の分類を消す |
 | 別の経路（Security Hub の central configuration、Control Tower など）が先に recorder か delivery channel を作っている | 作成が止まり、apply が落ちる | 配線の前の人の確認（`make setup-account-baseline-preflight-check`。使うリージョンの recorder と delivery channel） |
 | mock の SLR の ARN は手書きで、実 provider の値の形と一致することを確かめていない | `PLAN-ACB-02` の `role_arn` の検査が、実際の値と違う形を見て通る | 無い。どの層も見ていない |
 | opt-in のリージョンの判定を、mock の `aws_regions` の値でしか確かめていない | 実 provider の `aws_regions` が返す集合が mock と違えば、有効な opt-in のリージョンを見逃す | 無い |

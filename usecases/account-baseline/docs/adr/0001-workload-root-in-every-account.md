@@ -11,7 +11,7 @@ Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS F
 
 AWS SRA は、Config と Access Analyzer をアカウントの onboarding と baselining で全アカウントに置くことを求め、EBS の既定の暗号化を「every account and Region」で有効にすることを求める。一方で、組織の trail・GuardDuty の組織の設定・Config の集約・組織の analyzer・Inspector・Security Hub は、委任管理者（security のアカウント）から持つ形を示す。
 
-アカウントは管理・security・log-archive・dev・stg・prd の6つである（`docs/v1.0-plan/scope.md` 第10.1節）。1つの env の root は identity root と workload root の2つで、identity root は bootstrap と統制の構成物を持つ usecase だけを呼ぶ（repository-wide/ADR-0604 (state-split-by-apply-role) 決定3・4）。
+アカウントは管理・security・log-archive・dev・stg・prd の6つである（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。1つの env の root は identity root と workload root の2つで、identity root は bootstrap と統制の構成物を持つ usecase だけを呼ぶ（repository-wide/ADR-0604 (state-split-by-apply-role) 決定3・4）。
 
 ## Decision
 
@@ -23,7 +23,7 @@ AWS SRA は、Config と Access Analyzer をアカウントの onboarding と ba
 3. 組織の側の検知（組織の trail、GuardDuty、Config の集約、組織の analyzer、Inspector、Security Hub、検知の通知）は持たない。検知の設定・finding・通知の持ち主は `security-tooling` である。検知の有効・無効をアカウントとリージョンへ配る Organizations の policy は `organization-baseline` が持ち、その中身は `security-tooling` が決める。Inspector の有効化は持たず、メンバーのアカウントの ECR の registry のスキャンの設定（頻度と filter）だけを持つ。頻度と filter は ECR の側でしか変えられず、Inspector の有効化はそれを固定しない（account-baseline/ADR-0104）。
 4. env による違いは `env` の token から導き、機能のフラグを入力に置かない（repository-wide/ADR-0204 (no-generic-escape-hatch)）。
    - `admin`: IAM の password policy を置かない。管理アカウントの password policy は `organization-baseline` の break-glass が持つ。ECR の registry のスキャンの設定を置かない。管理アカウントは Inspector の範囲の外である（security-tooling/ADR-0401 決定6）
-5. 出力を持たない。消費者が無い。通知に値する metric を出す resource を持たないので、通知の Topic を受けない（`docs/v1.0-plan/scope.md` 第7節）。
+5. 出力を持たない。消費者が無い。通知に値する metric を出す resource を持たないので、通知の Topic を受けない（repository-wide/ADR-0102 (use-case-centric-scope) 決定25）。
 6. このユースケースは experimental で始める（repository-wide/ADR-0102 (use-case-centric-scope) 決定19-22）。免除されるのは公開契約の後方互換性だけである。
 7. stable へ昇格する条件は、6つのアカウントの workload root から呼ばれ、それぞれの昇格の apply が成功し、drift の検出で差が無いことである（repository-wide/ADR-0401 (testing-policy) 決定5）。
 8. 決定7 の条件が v1.0.0 の版を切るまでに満たされないときは、このユースケースを削除する。
