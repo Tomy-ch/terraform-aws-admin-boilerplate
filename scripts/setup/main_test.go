@@ -96,7 +96,7 @@ func Test_entries(t *testing.T) {
 			"ops-workspace-check":                        nil,
 			"ops-subscriptions-check":                    nil,
 			"ops-resubscribe":                            {"chatbot update-slack-channel-configuration"},
-			"ops-us-east-1-retire":                       {"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"},
+			"ops-us-east-1-retire":                       nil,
 			"audit-vault-check":                          nil,
 			"audit-describe-key-check":                   nil,
 			"audit-writer-check":                         nil,
@@ -360,9 +360,9 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", updateCall(opsUSTopicARN)},
-		"ops-us-east-1-retire": {[]string{"-usecase", testUsecase, "-profiles", "dev=bg-dev", "-apply"}, func(t *testing.T) *fakeAWS {
-			return retireWithProfile(retireWorld(t, nil), "bg-dev")
-		}, "tabp\n", retireDelAlias + " --profile bg-dev"},
+		"ops-us-east-1-retire": {[]string{"-usecase", testUsecase, "-profiles", "dev=bg-dev"}, func(t *testing.T) *fakeAWS {
+			return retireWithProfile(retireWorld(t, retireGone(t)), "bg-dev")
+		}, "", retireGetTopic + " --profile bg-dev"},
 		"account-baseline-preflight-check": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
 			return preflightWorld(t, nil)
 		}, "", describeChannel},
