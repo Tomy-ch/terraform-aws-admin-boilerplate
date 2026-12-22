@@ -148,7 +148,7 @@ func runEachStatus(name string, targets []target, w io.Writer, detect []int, job
 			case r.code != 0:
 				put(fmt.Appendf(nil, "%s: %s: exit status %d\n", name, t.path, r.code), t, stop)
 				failed = append(failed, t.path)
-				if ok {
+				if ok && writeErr == nil {
 					statuses[next] = unitresult.Failure
 				}
 			default:

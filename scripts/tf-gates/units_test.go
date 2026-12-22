@@ -70,6 +70,14 @@ func Test_runEachStatus(t *testing.T) {
 		assert.Equal(t, []unitresult.Status{unitresult.NotRun, unitresult.NotRun, unitresult.NotRun}, got)
 	})
 
+	t.Run("落ちた対象の診断行を流せなければ、その対象も NotRun にする", func(t *testing.T) {
+		t.Parallel()
+		targets, cmdOf := shCmds(t, map[string]string{"a": "exit 1"}, "a")
+		got, err := runEachStatus("tf-x", targets, failWriter{}, nil, 1, cmdOf)
+		require.ErrorIs(t, err, errTool)
+		assert.Equal(t, []unitresult.Status{unitresult.NotRun}, got)
+	})
+
 	t.Run("出力を流せなければ、0 で終わった対象も NotRun にする", func(t *testing.T) {
 		t.Parallel()
 		targets, cmdOf := shCmds(t, map[string]string{"a": "echo x", "b": "exit 0"}, "a", "b")
