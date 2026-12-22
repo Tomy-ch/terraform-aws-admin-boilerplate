@@ -580,6 +580,14 @@
         "adr": "usecases/ops-ledger/docs/adr/0201-ledger-key.md"
       },
       {
+        "module": "usecases/ops-ledger",
+        "call": "local_ledger_key",
+        "target": "modules/kms",
+        "input": "create_after",
+        "value": "module.local_ledger[0].inputs_id",
+        "adr": "usecases/ops-ledger/docs/adr/0201-ledger-key.md"
+      },
+      {
         "module": "usecases/state-backend",
         "call": "service_backend",
         "target": "usecases/state-backend/internal/service-backend",

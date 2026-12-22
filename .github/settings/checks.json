@@ -241,6 +241,7 @@
         "scripts/go.sum",
         "conftest/plan/**",
         "conftest/hcl/**",
+        "docs/adr/0601-change-delivery-path.md",
         "docs/setup/scripts/check-plan.*"
       ],
       "scope": "tree",

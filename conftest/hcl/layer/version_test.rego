@@ -139,6 +139,7 @@ pin_denies(doc, pin) := result if {
 		with data.hcl_block_counts as counts_of(doc)
 		with data.layer_schema as fixture_schema
 		with data.terraform_pin as pin
+		with data.owned_attributes as fixture_owned
 }
 
 test_LY504_allow_valid_pin if {
@@ -170,6 +171,7 @@ test_LY504_deny_missing_pin_without_declarations if {
 		with data.hcl_parsed_files as parsed_of(fx("ok_module"))
 		with data.hcl_block_counts as counts_of(fx("ok_module"))
 		with data.layer_schema as fixture_schema
+		with data.owned_attributes as fixture_owned
 	count(msgs) == 1
 	count(with_id(msgs, "LY504")) == 1
 }

@@ -52,7 +52,14 @@ denies_raw(doc, listed, d, parsed, counts) := result if {
 		with data.hcl_block_counts as counts
 		with data.layer_schema as fixture_schema
 		with data.terraform_pin as fixture_pin
+		with data.owned_attributes as fixture_owned
 }
+
+# fixture_owned は、ADR-0601 決定20 の一覧の写し（tf-local owned-attrs の出力の形）。
+fixture_owned := [
+	{"type": "aws_ecs_service", "attribute": "task_definition"},
+	{"type": "aws_organizations_organization", "attribute": "aws_service_access_principals"},
+]
 
 # fixture_pin は、fixture のどの下限とも違う Terraform の pin。
 fixture_pin := "9.9.9"
@@ -517,6 +524,16 @@ fixture_cases := {
 	"LY309_deny_wrong_resource_type",
 	"LY310_deny_module_without_owned_argument",
 	"LY310_deny_owned_name_only_in_other_module",
+	"LY312_allow_listed",
+	"LY312_deny_all",
+	"LY312_deny_cross_pair",
+	"LY312_deny_empty_literal",
+	"LY312_deny_folded_expression",
+	"LY312_deny_mixed",
+	"LY312_deny_other_type",
+	"LY312_deny_partial",
+	"LY312_deny_string",
+	"LY312_deny_unlisted",
 	"LY401_allow_data_source_outside_owner",
 	"LY401_allow_macie_owner",
 	"LY401_allow_owner_internal",
