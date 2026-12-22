@@ -13,7 +13,7 @@
 - Security Hub の S3.20 と CIS AWS Foundations Benchmark 2.1.2（MFA delete）
 - Security Hub の S3.11（event notification）
 
-`docs/v1.0-plan/scope.md` 第7.2節は、DR（リージョン間の複製）を v1.0 の対象外とする。MFA delete は Bucket の所有者（root）しか有効にできず、lifecycle の設定と併用できない（Security Hub の S3.20 の文書）。
+このユースケースは、DR（リージョン間の複製）を範囲に含めない。MFA delete は Bucket の所有者（root）しか有効にできず、lifecycle の設定と併用できない（Security Hub の S3.20 の文書）。
 
 ## Decision
 
@@ -26,7 +26,7 @@
 
 ### 案A: 別のリージョンに Object Lock の Bucket と鍵を置いて複製する
 
-`docs/v1.0-plan/scope.md` 第7.2節の改訂を要る。Bucket・鍵・複製の role と権限が倍になる。
+DR をこのユースケースの範囲に含める変更になる。Bucket・鍵・複製の role と権限が倍になる。
 
 ### 案B: root で MFA delete を有効にする
 

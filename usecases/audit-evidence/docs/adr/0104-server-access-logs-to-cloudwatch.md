@@ -7,7 +7,7 @@
 
 ## Context
 
-Object Lock を有効にした Bucket は S3 サーバーアクセスログの宛先にできず、宛先の Bucket は SSE-S3 に限られる（Amazon S3 User Guide「Object Lock considerations」「Enabling Amazon S3 server access logging」）。`docs/v1.0-plan/scope.md` 第9.1節は、S3 サーバーアクセスログを S3 ではなく CloudWatch Logs へ配送するとする。S3 は CloudWatch Logs の配送（delivery source・delivery destination・delivery）で `S3_SERVER_ACCESS_LOGS` を送れる（CloudWatch Logs API Reference「PutDeliverySource」）。
+Object Lock を有効にした Bucket は S3 サーバーアクセスログの宛先にできず、宛先の Bucket は SSE-S3 に限られる（Amazon S3 User Guide「Object Lock considerations」「Enabling Amazon S3 server access logging」）。S3 サーバーアクセスログは、S3 ではなく CloudWatch Logs へ配送する（repository-wide/ADR-0102 (use-case-centric-scope) 決定26）。S3 は CloudWatch Logs の配送（delivery source・delivery destination・delivery）で `S3_SERVER_ACCESS_LOGS` を送れる（CloudWatch Logs API Reference「PutDeliverySource」）。
 
 Security Hub の S3.9 と CloudTrail.7（CIS v3.0.0 3.4）は、S3 宛てのサーバーアクセスログを見る。
 
@@ -21,7 +21,7 @@ Security Hub の S3.9 と CloudTrail.7（CIS v3.0.0 3.4）は、S3 宛てのサ�
 
 ### 案A: SSE-S3 のログ用の Bucket を別に置く
 
-`docs/v1.0-plan/scope.md` 第9.1節の SSE-S3 の例外を増やす。ログ用の Bucket 自身のログの置き場がまた要る。
+SSE-KMS を使えない Bucket を1つ増やす。ログ用の Bucket 自身のログの置き場がまた要る。
 
 ### 案B: サーバーアクセスログを持たない
 

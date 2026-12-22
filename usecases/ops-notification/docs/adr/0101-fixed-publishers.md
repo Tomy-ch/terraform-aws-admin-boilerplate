@@ -9,7 +9,7 @@
 
 `modules/sns` の `publishers` と `modules/kms` の `users.services.sns` は、Topic と鍵へ publish する AWS のサービスを受ける。暗号化した Topic へ publish するには、Topic Policy と Key Policy の両方が送り手を許す必要があり、片方を欠くと通知は黙って拒まれる。
 
-`docs/v1.0-plan/scope.md` 第9.3節は、alarm を metric を出す resource の module が持ち、CloudWatch からの publish を Topic と鍵が受けることを `ops-notification` が持つとする。alarm を持つ module はどの usecase にも現れ、Topic の側は送り手が増えたことを知らない。`aws:SourceAccount` の条件は plan の後でなければ評価されないので、alarm を持つ側が「Topic が自分を受けるか」を plan で確かめる手段も無い。
+alarm は metric を出す resource の module が持つ（repository-wide/ADR-0102 (use-case-centric-scope) 決定23）。CloudWatch からの publish を Topic と鍵が受けることは、このユースケースが持つ。alarm を持つ module はどの usecase にも現れ、Topic の側は送り手が増えたことを知らない。`aws:SourceAccount` の条件は plan の後でなければ評価されないので、alarm を持つ側が「Topic が自分を受けるか」を plan で確かめる手段も無い。
 
 使う送り手は、CloudWatch（alarm）、EventBridge（GuardDuty の検知などの rule）、Budgets と Cost Anomaly Detection（`finops`）である。Cost Anomaly Detection は `costalerts.amazonaws.com` が SNS の購読として送る（AWS Cost Management User Guide「Creating an Amazon SNS topic for anomaly notifications」）。
 

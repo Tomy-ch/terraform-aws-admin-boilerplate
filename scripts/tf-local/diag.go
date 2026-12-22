@@ -74,7 +74,7 @@ type streamDiag struct {
 	Unparsed       int
 	UnparsedErrors int
 	Summaries      []map[string]any
-	// BPARegions は、bpaDefaultState の診断の region。 v1.0.0 で削除: #141
+	// BPARegions は、bpaDefaultState の診断の region。
 	BPARegions []string
 }
 
@@ -119,7 +119,7 @@ func readStream(data []byte) streamDiag {
 			line, masked := diagnosticLine(*l.Diagnostic)
 			d.Lines = append(d.Lines, line)
 			d.Masked += masked
-			if region, ok := bpaDefaultState(*l.Diagnostic); ok { // v1.0.0 で削除: #141
+			if region, ok := bpaDefaultState(*l.Diagnostic); ok {
 				d.BPARegions = append(d.BPARegions, region)
 			}
 		}
@@ -139,10 +139,10 @@ func diagnosticLine(diag streamDiagnostic) (string, int) {
 		if !ok {
 			extracted, ok = publicdiag.SDK(diag.Detail)
 		}
-		region, bpa := bpaDefaultState(diag) // v1.0.0 で削除: #141
+		region, bpa := bpaDefaultState(diag)
 
 		switch {
-		case bpa: // v1.0.0 で削除: #141
+		case bpa:
 			fields = []publicdiag.Field{{Name: "kind", Value: "bpa-default-state"}, {Name: "region", Value: region}}
 		case ok:
 			fields = extracted
