@@ -1563,12 +1563,16 @@ func Test_ciBootstrapCloseStep(t *testing.T) {
 		require.ErrorIs(t, err, fs.ErrPermission)
 	})
 
-	t.Run("権限の段が終わった管理アカウントの入口は判定する", func(t *testing.T) {
+	t.Run("権限の段が終わった管理アカウントの入口は判定し、既定の VPC の段のために明示的な0を残す", func(t *testing.T) {
 		t.Parallel()
 		statePath, d := closeState(t, "admin-identity", "", `{"resource_changes": []}`, nil)
 		got, err := ciBootstrapCloseStep([]string{"-state", statePath}, d, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Contains(t, got, "admin を手放す removed block はありません")
+		s, err := loadCIState(statePath)
+		require.NoError(t, err)
+		require.NotNil(t, s.CloseTargets)
+		assert.Zero(t, *s.CloseTargets)
 	})
 
 	t.Run("順序を満たせば段を終わりに残す", func(t *testing.T) {
@@ -2601,6 +2605,7 @@ func Test_ciRequired(t *testing.T) {
 		"権限の段が要る入口は、Policy の後に権限の段を要る":                                   {ciState{Mode: ciModePlan, Permissions: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageUpload}},
 		"立ち上げを閉じる順序の段だけが要る入口は、Policy の後にその段を要る":                          {ciState{Mode: ciModePlan, Close: true, CloseTargets: new(0)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageUpload}},
 		"その env を手放す removed block が在るメンバーの plan は、順序の段の後に既定の VPC の段を要る": {ciState{Mode: ciModePlan, Close: true, CloseTargets: new(1)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageCloseVPC, stageUpload}},
+		"手放す removed block の数が負の plan の入口は、既定の VPC の段を要る":                {ciState{Mode: ciModePlan, Close: true, CloseTargets: new(-1)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageCloseVPC, stageUpload}},
 		"手放す removed block の数を残していない plan の入口は、既定の VPC の段を要る":            {ciState{Mode: ciModePlan, Close: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageCloseVPC, stageUpload}},
 		"apply の入口は、手放す removed block の数があっても既定の VPC の段を要らない":            {ciState{Mode: ciModeApply, Close: true, CloseTargets: new(1)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageApply, stageUpload}},
 		"立ち上げを閉じる順序の段が要る入口は、権限の段の後にその段を要る":                               {ciState{Mode: ciModePlan, Permissions: true, Close: true, CloseTargets: new(0)}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageClose, stageUpload}},

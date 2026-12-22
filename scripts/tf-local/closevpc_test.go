@@ -13,6 +13,8 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 var closeVPCAllRegions = []string{
@@ -83,7 +85,11 @@ func Test_ciBootstrapCloseVPCStep(t *testing.T) {
 		assert.Equal(t, closeVPCAllRegions, closeVPCCalls(t, k))
 		assert.Contains(t, readKnob(t, k, "calls.log"), stepCICloseVPC+" tf-local-close-vpc-")
 		assert.Contains(t, readKnob(t, k, "calls.log"), "profile=tabp-dev-ci-plan")
-		assert.Equal(t, 17, strings.Count(out.String(), ": 既定の VPC 0 件\n"))
+		var want strings.Builder
+		for _, r := range closeVPCAllRegions {
+			want.WriteString(r + ": 既定の VPC 0 件\n")
+		}
+		assert.Equal(t, want.String(), out.String())
 		s, lerr := loadCIState(statePath)
 		require.NoError(t, lerr)
 		assert.Contains(t, s.Done, stageCloseVPC)
@@ -195,8 +201,26 @@ func Test_ciBootstrapCloseVPCStep(t *testing.T) {
 			_, err := ciBootstrapCloseVPCStep([]string{"-state", statePath, "-regions-file", regionsFile}, d, &bytes.Buffer{})
 			require.ErrorIs(t, err, errCIState)
 			assert.Empty(t, closeVPCCalls(t, k))
+			s, lerr := loadCIState(statePath)
+			require.NoError(t, lerr)
+			assert.Equal(t, stageCloseVPC, s.Stage)
+			assert.False(t, s.Established)
 		})
 	}
+
+	t.Run("全リージョンが0件でも、段の終わりを state に残せなければ成功しない", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "書けないディレクトリを作る")
+		statePath, regionsFile, d, _ := closeVPCState(t, all, nil, nil)
+		dir := filepath.Dir(statePath)
+		require.NoError(t, os.Chmod(dir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		_, err := ciBootstrapCloseVPCStep([]string{"-state", statePath, "-regions-file", regionsFile}, d, &bytes.Buffer{})
+		require.ErrorIs(t, err, fs.ErrPermission)
+		s, lerr := loadCIState(statePath)
+		require.NoError(t, lerr)
+		assert.NotContains(t, s.Done, stageCloseVPC)
+	})
 
 	t.Run("集合を読めなければ aws を起動せず、判定に届いていないとして段の失敗を残す", func(t *testing.T) {
 		t.Parallel()
@@ -213,6 +237,7 @@ func Test_ciBootstrapCloseVPCStep(t *testing.T) {
 
 	t.Run("判定の失敗を state に残せなければ、判定の失敗に保存の失敗を足して返す", func(t *testing.T) {
 		t.Parallel()
+		testenv.RequireNonRoot(t, "書けないディレクトリを作る")
 		statePath, regionsFile, d, _ := closeVPCState(t, all, map[string]string{stepCICloseVPC + ".1.out": "1\n"}, nil)
 		dir := filepath.Dir(statePath)
 		require.NoError(t, os.Chmod(dir, 0o500))
@@ -283,6 +308,9 @@ func Test_closeVPCRegions(t *testing.T) {
 		"value が無い":               "output \"by_partition\" {\n  description = \"d\"\n}\n",
 		"output by_partition が無い": "output \"used_by_partition\" {\n  value = {}\n}\n",
 		"HCL として読めない":             "output \"by_partition\" {\n",
+		"17件でも条件式の要素":             closeVPCOutputs("toset([\"" + strings.Join(closeVPCAllRegions[1:], "\", \"") + "\", true ? \"ap-northeast-1\" : \"x\"])"),
+		"17件でも補間の要素":              closeVPCOutputs("toset([\"" + strings.Join(closeVPCAllRegions[1:], "\", \"") + "\", \"ap-northeast-${1}\"])"),
+		"aws の key が2つ":           "output \"by_partition\" {\n  value = {\n    aws = " + closeVPCSet(closeVPCAllRegions) + "\n    aws = toset([])\n  }\n}\n",
 	} {
 		t.Run(name+"なら errCloseVPCRegions", func(t *testing.T) {
 			t.Parallel()
@@ -307,7 +335,7 @@ func Test_ciRunCloseVPC(t *testing.T) {
 		s, err := loadCIState(statePath)
 		require.NoError(t, err)
 		err = ciRunCloseVPC(s, d, regionsFile, failingWriter{})
-		require.Error(t, err)
+		require.ErrorIs(t, err, errWrite)
 		assert.Len(t, closeVPCCalls(t, k), 1)
 	})
 
@@ -320,6 +348,32 @@ func Test_ciRunCloseVPC(t *testing.T) {
 		require.ErrorIs(t, err, errCloseVPCRegions)
 		assert.Empty(t, closeVPCCalls(t, k))
 	})
+}
+
+func Test_regionLiteral(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		src  string
+		want string
+		ok   bool
+	}{
+		"リージョンの名前の literal":   {`"us-east-1"`, "us-east-1", true},
+		"リージョンの名前でない literal": {`"global"`, "", false},
+		"補間":  {`"us-east-${1}"`, "", false},
+		"条件式": {`true ? "us-east-1" : "x"`, "", false},
+		"数":   {`1`, "", false},
+		"変数":  {`var.region`, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			expr, diags := hclsyntax.ParseExpression([]byte(c.src), "x.tf", hcl.InitialPos)
+			require.False(t, diags.HasErrors())
+			got, ok := regionLiteral(expr)
+			assert.Equal(t, c.ok, ok)
+			assert.Equal(t, c.want, got)
+		})
+	}
 }
 
 func Test_closeVPCPartition(t *testing.T) {
