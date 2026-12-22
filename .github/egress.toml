@@ -206,6 +206,14 @@ hosts = [
   "account.us-east-1.amazonaws.com",
 ]
 
+# メンバーの identity root の plan の job 用。立ち上げを閉じる段（tf-local の ci-bootstrap-close-vpc。repository-wide/ADR-0604
+# 決定6）が、repository-wide/ADR-0209 の集合の各リージョンの既定の VPC を読む。apply と workload root の job には持たせない。
+[class.aws-bootstrap-close]
+includes = ["aws"]
+hosts = [
+  "ec2.{default-regions}.amazonaws.com",
+]
+
 # ops-migrate（ADR-0606）の plan と apply。terraform を呼ばず、aws-sdk-go-v2 で STS・記録の Bucket（S3）と、型付きの操作の
 # サービス（KMS・SNS）の provider の region の endpoint を呼ぶ。GitHub の承認の読み取りは base の api.github.com。
 [class.aws-ops]
@@ -670,22 +678,22 @@ classes = ["terraform", "aws-governance"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."deploy-gate-security.yaml:run-plan-security-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-dev.yaml:run-plan-dev-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-dev.yaml:run-plan-dev-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."deploy-gate-stg.yaml:run-plan-stg-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-stg.yaml:run-plan-stg-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."deploy-gate-prd.yaml:run-plan-prd-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-prd.yaml:run-plan-prd-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
@@ -694,7 +702,7 @@ classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 classes = ["terraform", "aws-notify", "aws-trail", "aws-cost", "aws-baseline"]
 
 [job."deploy-gate-log-archive.yaml:run-plan-log-archive-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-log-archive.yaml:run-plan-log-archive-workload"]
 classes = ["terraform", "aws-notify", "aws-audit", "aws-cost", "aws-baseline"]
@@ -721,22 +729,22 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."terraform-plan-security.yaml:security-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-dev.yaml:dev-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-dev.yaml:dev-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."terraform-plan-stg.yaml:stg-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-stg.yaml:stg-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."terraform-plan-prd.yaml:prd-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-prd.yaml:prd-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
@@ -748,7 +756,7 @@ classes = ["terraform", "aws-notify", "aws-trail", "aws-cost", "aws-baseline"]
 classes = ["mise"]
 
 [job."terraform-plan-log-archive.yaml:log-archive-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-log-archive.yaml:log-archive-workload"]
 classes = ["terraform", "aws-notify", "aws-audit", "aws-cost", "aws-baseline"]
