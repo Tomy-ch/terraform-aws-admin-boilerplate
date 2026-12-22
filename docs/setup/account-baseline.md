@@ -83,7 +83,7 @@
 
 ### 3.6 既定の VPC を一度だけ消す
 
-各アカウントの、既定で有効な全リージョン（`usecases/account-baseline` の module `regional_controls` の `regions` が引く集合）の既定の VPC を、依存の無いものだけ一度だけ消す（[account-baseline/ADR-0105](../../usecases/account-baseline/docs/adr/0105-no-default-vpc.md) 決定2、[ADR-0601](../adr/0601-change-delivery-path.md) 決定11 の例外）。所有者が行う。メンバーアカウントでは、使うリージョンの外への要求を SCP が拒み、例外になる人の主体はメンバーの break-glass の role だけなので、その role の profile で行い、使った日と目的を Pull Request に書く。管理アカウントでは、EC2 に書ける profile で行う。
+各アカウントの、既定で有効な全リージョン（`usecases/account-baseline` の module `regional_controls` の `regions` が引く集合）の既定の VPC を、依存の無いものだけ一度だけ消す（[account-baseline/ADR-0105](../../usecases/account-baseline/docs/adr/0105-no-default-vpc.md) 決定2、[ADR-0601](../adr/0601-change-delivery-path.md) 決定11 の例外）。所有者が行う。メンバーアカウントでは、立ち上げの間（[`member-bootstrap.md`](member-bootstrap.md) の 3.3 の6）に、そのアカウントの break-glass の role の profile で行い、使った日と目的を Pull Request に書く。使うリージョンの外への要求を SCP が拒み、例外になる人の主体は、立ち上げの中のアカウントの break-glass の role だけである（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) 決定9）。v1.0.0 までは、立ち上げを閉じたアカウントの break-glass の role も例外である。 <!-- v1.0.0 で削除: #141 -->管理アカウントでは、EC2 に書ける profile で行う。
 
 1. 確かめだけを打ち、リージョンごとに「無い」「消す」「書かない（依存の数）」「読めない」を見る。この入口は書かない
 
@@ -92,6 +92,7 @@
    ```
 
    - 依存として数えるのは、ENI・instance・VPC endpoint・NAT gateway・peering（要求側と受け側）・既定でない subnet・既定でない security group・既定でない network ACL・VPN gateway の接続・Transit Gateway の接続・egress-only IGW・flow log・main でない経路表（関連付けの無いものを含む）・2つ目からの IGW と、main の経路表の local と既定の経路（IGW へ）のほかの経路である。どれかが在るリージョンは「書かない」
+   - 入口は、region を、そのアカウントの identity root（`env/<env>/identity`。管理アカウントは `env/admin/identity`）の provider から読む。workload root は立ち上げを閉じた後に足すので、立ち上げの間は無い
    - 資格情報のアカウントが、管理アカウントが共有するアカウントの ID の一覧（parameter `/<project>/organization-baseline/account-ids`）の `ENV` の ID（admin は管理アカウント）でなければ、EC2 を読まずに止まる。profile は、その parameter を `ssm:GetParameter` で読めること。一覧で2つの env が同じアカウントに解けるときも止まる
    - 「書かない」か「読めない」リージョンが在れば NG で終わる。どちらも消さない
    - 既定の subnet を暗黙に使う起動設定（launch template ほか）は、この数には現れない。使っていないことを、利用者に確かめる
