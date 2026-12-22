@@ -19,6 +19,7 @@ CI_PLAN_DIR ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP),tmp)/ci-plan
 # drift の報告の入力（開いている issue の一覧。workflow の step が gh で書く）と、issue の本文の置き場。
 CI_DRIFT_ISSUES ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP),tmp)/drift-issues.json
 CI_DRIFT_BODY ?= $(CI_PLAN_DIR)/drift-report.md
+CI_DRIFT_RECORDS ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP),tmp)/drift-records
 CI_ROLE ?= plan
 # $(1)=env $(2)=役割。role 名と同じ形にする（tf-local ci-credentials が置く profile の名前）。
 CI_PROFILE = $(TF_LOCAL_PROJECT)-$(1)-ci-$(2)
@@ -192,6 +193,10 @@ ci-target-drift:
 .PHONY: ci-report-drift ## [CI] drift の job の結果（CI_NEEDS）と開いている issue から、issue の本文・開閉・通知を決める
 ci-report-drift:
 	@$(call TF_LOCAL,ci-drift-report -issues "$(CI_DRIFT_ISSUES)" -body "$(CI_DRIFT_BODY)")
+
+.PHONY: ci-report-drift-records ## [CI] drift の job の outputs（CI_NEEDS）から、plan した commit と木と判定の記録を書く
+ci-report-drift-records:
+	@$(call TF_LOCAL,ci-drift-records -out "$(CI_DRIFT_RECORDS)")
 
 .PHONY: ci-plan-admin-identity ## [CI] 管理アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-admin-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_ADMIN_IDENTITY)

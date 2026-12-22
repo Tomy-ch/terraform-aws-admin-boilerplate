@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/unitresult"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -191,4 +192,45 @@ func Judge(rules map[string]int, entries []Entry) (string, error) {
 	}
 
 	return strings.Join(lines, "\n"), nil
+}
+
+// Units は、Judge と同じ数え方で、名前空間ごとの結果を返します（stage を段とし、名前空間を単位とする）。評価が0件の
+// 名前空間は NotRun、違反がある・評価の数が宣言の数と違う名前空間は Failure です。rules に無く評価だけがある名前空間も
+// 載せます。
+func Units(stage string, rules map[string]int, entries []Entry) []unitresult.Unit {
+	evaluated := map[string]int{}
+	failed := map[string]bool{}
+
+	for _, e := range entries {
+		evaluated[e.Namespace] += e.Successes + len(e.Failures) + len(e.Warnings) + len(e.Exceptions)
+		if len(e.Failures) > 0 {
+			failed[e.Namespace] = true
+		}
+	}
+
+	namespaces := map[string]bool{}
+	for ns := range rules {
+		namespaces[ns] = true
+	}
+
+	for ns, n := range evaluated {
+		if n > 0 {
+			namespaces[ns] = true
+		}
+	}
+
+	out := make([]unitresult.Unit, 0, len(namespaces))
+	for _, ns := range slices.Sorted(maps.Keys(namespaces)) {
+		status := unitresult.Success
+		switch {
+		case evaluated[ns] == 0:
+			status = unitresult.NotRun
+		case failed[ns] || evaluated[ns] != rules[ns]:
+			status = unitresult.Failure
+		}
+
+		out = append(out, unitresult.Unit{Stage: stage, Unit: ns, Status: status})
+	}
+
+	return out
 }
