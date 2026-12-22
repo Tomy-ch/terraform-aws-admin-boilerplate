@@ -80,6 +80,23 @@ func Test_runRead(t *testing.T) {
 		assert.ErrorIs(t, readErr(t, r.dir, tip, head), errTree)
 	})
 
+	t.Run("commit でない object（木）の SHA は、木を読めても 2 で、read の行を出さない", func(t *testing.T) {
+		t.Parallel()
+		r, tip, head := promotion(t, s1(env), s1(env))
+		tree := gitT(t, r.dir, "rev-parse", head+"^{tree}")
+		var out bytes.Buffer
+		code := run(readArgs(tip, tree), getenvOf(nil), nil, testRoot, r.dir, realGit, &out)
+		assert.Equal(t, 2, code, out.String())
+		assert.ErrorIs(t, runRead(r.dir, t.TempDir(), realGit, readArgs(tip, tree)[1:], &bytes.Buffer{}), errUsage)
+		assert.NotContains(t, out.String(), "promotion-egress: read ")
+	})
+
+	t.Run("手元に無い commit は、取り出せずに 2", func(t *testing.T) {
+		t.Parallel()
+		r, tip, _ := promotion(t, s1(env), s1(env))
+		assert.ErrorIs(t, runRead(r.dir, t.TempDir(), realGit, readArgs(tip, strings.Repeat("1", 40))[1:], &bytes.Buffer{}), errTree)
+	})
+
 	t.Run("引数の誤りは 2", func(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), s1(env))

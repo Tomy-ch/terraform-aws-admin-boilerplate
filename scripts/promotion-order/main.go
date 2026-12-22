@@ -12,7 +12,7 @@
 //	promotion-order contract
 //	    リリース線への Pull Request の互換の検査が、デプロイブランチの先頭のコードで走らせる。宣言で先行を持つデプロイブランチ
 //	    ごとに、受付が先行の apply を探す workflow と job の名前を `promotion-order: contract <宛先> <先行> <workflow> <job>` の行で
-//	    出す。GitHub にも木にも触れない。入力: 無し
+//	    出す。先行は作業ディレクトリの branches.json から決める（GitHub の認証と workflow のファイルは要らない）。入力: 無し
 //
 // 宣言（branches.json）と先行の apply の workflow の有無は作業ディレクトリから読む。先行ごとに
 // `promotion-order: <branch> <ok|absent|running|failed|unknown>` の行を出し、Pull Request が問いと合わないときは

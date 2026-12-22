@@ -147,6 +147,15 @@ func runRead(dir, tmp string, git gitFunc, args []string, out io.Writer) error {
 	if !ghactions.FullSHA.MatchString(*baseSHA) || !ghactions.FullSHA.MatchString(*headSHA) {
 		return xerrors.Wrapf(errUsage, "--base-sha=%q・--head-sha=%q は完全な SHA ではありません", *baseSHA, *headSHA)
 	}
+	for _, sha := range []string{*baseSHA, *headSHA} {
+		typ, err := git(dir, "cat-file", "-t", sha)
+		if err != nil {
+			return xerrors.Wrapf(errTree, "git cat-file %s: %v", sha, err)
+		}
+		if strings.TrimSpace(string(typ)) != "commit" {
+			return xerrors.Wrapf(errUsage, "%s は commit ではありません（%s）", sha, strings.TrimSpace(string(typ)))
+		}
+	}
 	sides, err := readTrees(git, dir, tmp, *env, *baseSHA, *headSHA)
 	for _, s := range sides {
 		fmt.Fprintf(out, "promotion-egress: read %s %s %s jobs %d\n", *env, s.side, s.sha, s.jobs)

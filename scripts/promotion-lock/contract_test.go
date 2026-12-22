@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,8 +23,9 @@ func Test_runContract(t *testing.T) {
 			"promotion-lock: contract job terraform-apply.yaml apply-admin-identity",
 			"promotion-lock: contract job terraform-apply.yaml apply-admin-workload",
 			"promotion-lock: contract job deploy-gate-admin.yaml deploy-source-check-admin",
-			"promotion-lock: contract workflow admin-recovery-approve.yaml",
-			"promotion-lock: contract artifact deploy-gate-admin.yaml promotion-lock- promotion-lock.json",
+			"promotion-lock: contract artifact-file deploy-gate-admin.yaml promotion-lock.json",
+			"promotion-lock: contract artifact-name deploy-gate-admin.yaml promotion-lock-${{ github.run_attempt }}",
+			"promotion-lock: contract run-name admin-recovery-approve.yaml admin-recovery base=${{ inputs.base }} run=${{ inputs.run }} attempt=${{ inputs.attempt }} pr=${{ inputs.pr }} head=${{ inputs.head }}",
 			"promotion-lock: contract output deploy-gate-admin.yaml pr",
 			"promotion-lock: contract output deploy-gate-admin.yaml head_sha",
 			"promotion-lock: contract output deploy-gate-admin.yaml base_sha",
@@ -63,6 +65,19 @@ func Test_contractLines(t *testing.T) {
 		}
 		require.NotEmpty(t, keys)
 		assert.Equal(t, keys, got)
+	})
+
+	t.Run("artifact の名前の式を attempt で評価した値が、check が探す名前と同じ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, artifactPrefix+strconv.Itoa(2), strings.ReplaceAll(artifactNameExpr, "${{ github.run_attempt }}", "2"))
+	})
+
+	t.Run("run-name の式を入力で評価した値を、受付の recoveryTitle が読み、値を順に取り出す", func(t *testing.T) {
+		t.Parallel()
+		title := strings.NewReplacer("${{ inputs.base }}", baseSHA, "${{ inputs.run }}", "7", "${{ inputs.attempt }}", "2",
+			"${{ inputs.pr }}", "12", "${{ inputs.head }}", headSHA).Replace(recoveryRunName)
+		assert.Equal(t, recoveryTitleOf(baseSHA, 7, 2, 12, headSHA), title)
+		assert.Equal(t, []string{title, baseSHA, "7", "2", "12", headSHA}, recoveryTitle.FindStringSubmatch(title))
 	})
 
 	t.Run("apply の job は、受付が成功を数える job と同じ", func(t *testing.T) {

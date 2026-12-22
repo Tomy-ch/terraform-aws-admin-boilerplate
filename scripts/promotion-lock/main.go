@@ -12,8 +12,10 @@
 //
 //	promotion-lock contract
 //	    リリース線への Pull Request の互換の検査が、デプロイブランチの先頭のコードで走らせる。受付が GitHub で探す workflow・
-//	    job・artifact の名前と、gate が GITHUB_OUTPUT へ書く鍵を、`promotion-lock: contract job <workflow> <job>`・
-//	    `workflow <workflow>`・`artifact <workflow> <接頭辞> <ファイル>`・`output <workflow> <鍵>` の行で出す。入力: 無し
+//	    job・artifact・run-name の形と、gate が GITHUB_OUTPUT へ書く鍵を、`promotion-lock: contract <種類> <workflow> <値>` の
+//	    行で出す。種類は job（job の名前）・artifact-file（artifact の中のファイル）・artifact-name（upload の name の式）・
+//	    run-name（承認の workflow の run-name の式）・output（鍵）。値は行の残り全体で、空白を含みうる。GitHub にも宣言にも
+//	    触れない。入力: 無し
 //
 // 宣言（branches.json と .github/CODEOWNERS）は作業ディレクトリから読む。終了コードは、受け付けるときが 0、受け付けない
 // ときが 1、入力が誤っているか読み切れないときが 2。
@@ -226,7 +228,7 @@ func runMergeCheck(a api, args []string, branch, owner string, now func() time.T
 	return nil
 }
 
-// runContract は、受付が GitHub で探す workflow・job・artifact の名前と、gate が GITHUB_OUTPUT へ書く鍵を、
+// runContract は、受付が GitHub で探す workflow・job・artifact・run-name の形と、gate が GITHUB_OUTPUT へ書く鍵を、
 // `promotion-lock: contract <種類> ...` の行で出します。GitHub にも木にも触れない。
 func runContract(args []string, out io.Writer) error {
 	if len(args) != 0 {
@@ -244,7 +246,10 @@ func contractLines() []string {
 	for _, j := range applyJobs {
 		lines = append(lines, "job "+applyWorkflow+" "+j)
 	}
-	lines = append(lines, "job "+gateWorkflow+" "+gateJob, "workflow "+recoveryWorkflow, "artifact "+gateWorkflow+" "+artifactPrefix+" "+lockFile)
+	lines = append(lines, "job "+gateWorkflow+" "+gateJob,
+		"artifact-file "+gateWorkflow+" "+lockFile,
+		"artifact-name "+gateWorkflow+" "+artifactNameExpr,
+		"run-name "+recoveryWorkflow+" "+recoveryRunName)
 	for _, kv := range outputLines(verdict{}) {
 		k, _, _ := strings.Cut(kv, "=")
 		lines = append(lines, "output "+gateWorkflow+" "+k)
