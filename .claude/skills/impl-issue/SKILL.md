@@ -625,17 +625,17 @@ Open the PR first via `submit-pr`, so CI starts while you verify locally.
 
 ### PR の Development へ issue を紐付ける
 
-**PR を作ったら、その場で対応する issue が PR の Development 欄に載っていることを確かめる。** 本文の
-`closes #<n>` は `submit-pr` がブランチ名 `feature/<n>-<slug>` から足すが、GitHub がそれを紐付けとして
-扱うのは base がデフォルトブランチのときだけである。Step 2 のとおりデフォルトブランチは1つ前の
-リリース線に留まりうるので、キーワードが在っても欄は空のことがある。
+**判定・キーワード・照合の手順は `submit-pr` が持つ**（その Step 4 *起点の issue と閉じるキーワード* と
+Step 7 *起点の issue の紐付けを照らす*）。ここで写さない。このスキルが渡すのは2つである。
 
-```bash
-gh pr view <pr> --json closingIssuesReferences -q '[.closingIssuesReferences[].number]'
-```
+- 起点の issue の番号
+- 計画の完成の定義に照らした判定（完了 / 一部 / 保留）と、その根拠 —— Step 5 で計画と diff を突き合わせた結果
 
-結果に `<n>` が無ければ、PR の Development 欄から issue を手で紐付ける必要がある。それを run record へ
-書き、merge の確認（下の *Merge*）でユーザーへ依頼する。紐付けを確かめないまま merge へ進まない。
+`submit-pr` の報告の `起点の issue:` の行を、そのまま run record へ書く。照合が一致しなかったもの、
+未確認のもの、手の作業（Development の欄の紐付け、merge の後に手で閉じること）が残るものは、
+**merge の確認（下の *Merge*）の前に取り直す** —— 保留の理由がそろったか、人が紐付けたかを
+`closingIssuesReferences` で読み直し、残っていればユーザーへの merge の問いに並べる。
+紐付けを確かめないまま merge へ進まない。
 
 ### merge のゲート —— 何が「動いた」の証拠か
 
@@ -679,12 +679,21 @@ what runtime verification found, and merge with `gh pr merge <n> --merge` once t
 
 ## Step 9 — Close out
 
-Close the issue **manually** — auto-closing keywords do not fire when the PR targets a release branch
-rather than the default branch:
+Read the issue's state after the merge rather than assuming it. 閉じるキーワードが効くのは、判定が
+完了で、PR の base が既定のブランチだったときだけである（`submit-pr` Step 4）。
 
 ```bash
-gh issue comment <n> --body-file <handover> && gh issue close <n>
+gh issue view <n> --json state -q .state
 ```
+
+- `CLOSED` —— merge が閉じた。引き継ぎのコメントだけを書く。
+- `OPEN` で判定が完了 —— base が既定のブランチ以外だった回である。手で閉じる。
+
+  ```bash
+  gh issue comment <n> --body-file <handover> && gh issue close <n>
+  ```
+
+- `OPEN` で判定が一部・保留 —— 閉じない。残る項目と、何がそろえば閉じるかを引き継ぎのコメントに書く。
 
 The handover comment covers what was decided, what surprised you relative to the plan, and what was
 deliberately left undone.
@@ -710,7 +719,7 @@ answers as a payload so the sub-skill skips its own gate.
 | Sub-skill | Pass through | Suppresses |
 | --- | --- | --- |
 | `commit` | The grouping you already presented | Its grouping-approval question |
-| `submit-pr` | That a review already ran; the push decision | Its Phase 0 review prompt and push confirmation |
+| `submit-pr` | That a review already ran; the push decision; 起点の issue の番号と、完成の定義に照らした判定 | Its Phase 0 review prompt and push confirmation |
 | `impl-review` | Scope, reviewer model, `--codex-model` | Its Step 0 |
 | `test-review` | Scope, reviewer model, `--codex-model` | Its scope and Codex questions |
 | `settle-comments` (Step 4) | Scope **and apply mode** | Its scope and apply-mode questions |
@@ -736,7 +745,7 @@ decision points this skill exists to create.
 - ✅ At a seam, write the record and recommend compacting — asking at the PR seam, announcing at the
   Step 5 one, and announcing at both when the user has delegated and left.
 - ✅ Pass every sub-skill its settled answers, apply mode included.
-- ✅ PR を作ったら、issue が PR の Development 欄に載っていることを `closingIssuesReferences` で確かめる。
+- ✅ PR を作ったら、`submit-pr` の `closingIssuesReferences` の照合の結果を run record へ書き、残りを merge の前に取り直す。
 - ✅ Say explicitly which gates ran and which did not.
 - ✅ Read the traces, not just the status code.
 - ✅ Verify a finding at runtime before filing an issue for it.
@@ -782,5 +791,6 @@ decision points this skill exists to create.
 - [ ] Decision points presented together.
 - [ ] PR opened, then runtime verification (curl + traces) completed — or its absence stated together
       with which of the two options was taken — before merging.
-- [ ] Issue closed manually with a handover comment; unrelated findings routed per issue mode, each
+- [ ] 起点の issue の判定と `closingIssuesReferences` の照合を run record に書き、保留と手の作業を merge の前に取り直した。
+- [ ] Issue state read after the merge, closed by hand only when the judgment was 完了 and it stayed open, with a handover comment; unrelated findings routed per issue mode, each
       verified before filing; remaining judgment calls recorded in a PR comment.
