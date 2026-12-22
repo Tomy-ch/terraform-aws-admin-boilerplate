@@ -111,5 +111,5 @@ jobs:
             echo "::add-mask::$auth"
             git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote "https://github.com/$REPO.git" "refs/heads/$REF" >/dev/null
             after=$(used)
-            echo "ls-remote: used $before -> $after（差 $((after - before))）" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "ls-remote: used $before -> ${after}（差 $((after - before))）" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
