@@ -1057,9 +1057,11 @@ audit_bucket(r, kind) if {
 	regex.match(sprintf(`^arn:%s:s3:::%s-audit-%s%s-%s-an$`, [partition, name_prefix, kind, account, provider_region]), r)
 }
 
+# CI の経路と手元の経路の記録の Bucket（ops-ledger/ADR-0001 決定3）。
 ops_ledger_bucket(r) if {
 	sprintf("%v", [lib.instance_env]) == "log-archive"
-	r == sprintf("arn:%s:s3:::%s-ops-ledger-%s-%s-an", [partition, name_prefix, account, provider_region])
+	some n in ["ops-ledger", "ops-local"]
+	r == sprintf("arn:%s:s3:::%s-%s-%s-%s-an", [partition, name_prefix, n, account, provider_region])
 }
 
 # Action の * と ? は対象の Action にも当たる（lib.iam_match）。

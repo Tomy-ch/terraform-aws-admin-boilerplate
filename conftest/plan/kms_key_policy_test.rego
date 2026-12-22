@@ -1162,6 +1162,7 @@ workload_key_policies := [
 	"module.audit_evidence.module.access_log_key.aws_kms_key_policy.this",
 	"module.ops_ledger.module.ledger_key.aws_kms_key_policy.this",
 	"module.ops_ledger.module.access_log_key.aws_kms_key_policy.this",
+	"module.ops_ledger.module.local_ledger_key[0].aws_kms_key_policy.this",
 ]
 
 workload_rcs := array.concat(
