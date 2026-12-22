@@ -13,6 +13,6 @@ host-tools-install:
 		|| { echo "❌ mise が PATH にありません。README「使い方」を見てください。"; exit 1; }
 	@MISE_LOCKED=1 mise install "aqua:hashicorp/terraform@1.17.2"
 	@MISE_LOCKED=1 mise install "aqua:aws/aws-cli@2.36.40"
-	@MISE_LOCKED=1 mise install "aqua:pnpm/pnpm@12.27.0"
+	@MISE_LOCKED=1 mise install "aqua:pnpm/pnpm@12.28.0"
 	@mise reshim
 	@echo "✅ ホストで実行する道具を導入しました。"
