@@ -778,6 +778,21 @@ test_unused_regions_exceptions_follow_bootstrapping if {
 	}
 }
 
+# 立ち上げの中の env があるのに break-glass の role の path が plan で決まらなければ、期待を組めないので落とす。
+# 但し書きの5つを除いた形（v1.0.0 の後）でも落ちることを見る。
+test_violation_unused_regions_bootstrap_break_glass_unknown if {
+	bg := "module.b.aws_iam_role.this"
+	unknown := {"address": bg, "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-break-glass"}, "after_unknown": {"path": true}}}
+	docs := unused_with([{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": unused_ci_exceptions}])
+	inp := fixture.plan(array.concat(array.concat([c | some c in base; c.address != bg], [unknown]), array.concat([policy(k, d) | some k, d in docs], valid_attachments)))
+	fixture.has("[PLAN-ORG-15] 立ち上げの中の env の break-glass の role の例外を", p.deny) with input as inp with data.policy_plan as pp(decl) with p.unused_legacy_break_glass as set()
+}
+
+# 立ち上げの中の env が無ければ、組めないことを問わない。
+test_unused_regions_bootstrap_break_glass_not_required_without_bootstrapping if {
+	not p.unused_bootstrap_break_glass_missing with input as valid with data.policy_plan as pp(decl) with p.unused_bootstrapping_envs as set()
+}
+
 # v1.0.0 までは、立ち上げを閉じた env があっても、例外は CI の role の10と5つの break-glass の role の和集合（重複なし）である。 v1.0.0 で削除: #141
 test_pass_unused_regions_union_with_legacy if { # v1.0.0 で削除: #141
 	not fixture.has("[PLAN-ORG-15]", p.deny) with input as bootstrap_closed_plan(unused_exceptions) with data.policy_plan as pp(account_decl) # v1.0.0 で削除: #141

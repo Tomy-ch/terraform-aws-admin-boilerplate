@@ -1815,11 +1815,18 @@ unused_regions_exceptions(s) if {
 
 # CI の role のほかの例外。立ち上げの中の env の break-glass の role（organization-baseline/ADR-0101 決定9）の、
 # 宣言のアカウントの ID と plan の break-glass の role の path と名前から組んだ ARN。
-unused_extra_exceptions contains v if {
+unused_extra_exceptions contains v if some v in unused_bootstrap_break_glass
+
+unused_bootstrap_break_glass := {sprintf("arn:aws:iam::%s:role%s%s", [declared_account_id(env), role.path, role.name]) |
 	role := after(object.get(break_glass, "role", ""))
 	some env in unused_bootstrapping_envs
-	v := sprintf("arn:aws:iam::%s:role%s%s", [declared_account_id(env), role.path, role.name])
 }
+
+# 立ち上げの中の env の ARN を組めない（アカウントの ID か role の path と名前が plan で決まらない）と、期待の集合も縮み、
+# その env の分の欠けた文が通るので、組めた数が立ち上げの中の env の数と違うことを落とす。
+deny contains "[PLAN-ORG-15] 立ち上げの中の env の break-glass の role の例外を、宣言のアカウントの ID と plan の break-glass の role の path と名前から、env ごとに1つずつ組めません" if unused_bootstrap_break_glass_missing
+
+unused_bootstrap_break_glass_missing if count([s | some s in unused_regions_statements]) * (count(unused_bootstrapping_envs) - count(unused_bootstrap_break_glass)) != 0
 
 # 立ち上げの中の env は、宣言のメンバーの env のうち、plan に deny-bootstrap-role の付与が無い env とする。
 unused_bootstrapping_envs := {env | some env in {"security", "log-archive", "dev", "stg", "prd"}; not env in attached_targets("deny-bootstrap-role")}
