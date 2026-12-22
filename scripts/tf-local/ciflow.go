@@ -1512,8 +1512,8 @@ func ciRequired(s ciState) []string {
 	if s.Close {
 		steps = append(steps, stageClose)
 	}
-	// 数が無い state は、段が要るものとして扱う（ci-bootstrap-close-vpc が数の無い state を拒む）。
-	if s.Mode == ciModePlan && s.Close && (s.CloseTargets == nil || *s.CloseTargets > 0) {
+	// 明示的な0のほかは、段が要るものとして扱う（ci-bootstrap-close-vpc は数の無い state と負の数を拒む）。
+	if s.Mode == ciModePlan && s.Close && (s.CloseTargets == nil || *s.CloseTargets != 0) {
 		steps = append(steps, stageCloseVPC)
 	}
 	if s.Mode == ciModeApply {

@@ -60,9 +60,16 @@ func ciBootstrapCloseVPCStep(args []string, d deps, stdout io.Writer) (string, e
 	if s.Stage != "" || !slices.Contains(s.Done, stageClose) {
 		return "前の段が終わっていないので既定の VPC を読みません", nil
 	}
-	// 順序の段を終えた plan の入口は数を必ず残す。無い state は、黙って読まずに終えず、壊れた state として拒む。
+	// 順序の段を終えた plan の入口は数を必ず残す。無い state は、黙って読まずに終えず、壊れた state として段の失敗に残す。
 	if s.CloseTargets == nil || *s.CloseTargets < 0 {
-		return "", xerrors.Wrap(errCIState, "立ち上げを閉じる順序の段が、手放す removed block の数を残していません")
+		err := xerrors.Wrap(errCIState, "立ち上げを閉じる順序の段が、手放す removed block の数を残していません")
+		s.fail(stageCloseVPC)
+		s.Established = false
+		if serr := s.save(statePath); serr != nil {
+			return "", errors.Join(err, serr)
+		}
+
+		return "", err
 	}
 	if *s.CloseTargets == 0 {
 		return "この env を手放す removed block が無いので既定の VPC を読みません", nil
@@ -168,10 +175,14 @@ func closeVPCPartition(expr hclsyntax.Expression) ([]string, error) {
 	if !ok {
 		return nil, xerrors.Wrap(errCloseVPCRegions, "object ではありません")
 	}
+	var regions []string
 	for _, item := range obj.Items {
 		key, diags := item.KeyExpr.Value(nil)
 		if diags.HasErrors() || key.Type() != cty.String || key.AsString() != defaultRegionPartition {
 			continue
+		}
+		if regions != nil {
+			return nil, xerrors.Wrap(errCloseVPCRegions, defaultRegionPartition+" の key が2つあります")
 		}
 		call, ok := item.ValueExpr.(*hclsyntax.FunctionCallExpr)
 		if !ok || call.Name != "toset" || len(call.Args) != 1 {
@@ -181,20 +192,36 @@ func closeVPCPartition(expr hclsyntax.Expression) ([]string, error) {
 		if !ok {
 			return nil, xerrors.Wrap(errCloseVPCRegions, "一覧ではありません")
 		}
-		regions := make([]string, 0, len(tuple.Exprs))
+		regions = make([]string, 0, len(tuple.Exprs))
 		for _, e := range tuple.Exprs {
-			v, diags := e.Value(nil)
-			if diags.HasErrors() || v.Type() != cty.String || !publicdiag.IsRegion(v.AsString()) {
-				return nil, xerrors.Wrap(errCloseVPCRegions, "リージョンの名前の文字列でない要素があります")
+			r, ok := regionLiteral(e)
+			if !ok {
+				return nil, xerrors.Wrap(errCloseVPCRegions, "リージョンの名前の文字列の literal でない要素があります")
 			}
-			if slices.Contains(regions, v.AsString()) {
-				return nil, xerrors.Wrapf(errCloseVPCRegions, "%s が重なっています", v.AsString())
+			if slices.Contains(regions, r) {
+				return nil, xerrors.Wrapf(errCloseVPCRegions, "%s が重なっています", r)
 			}
-			regions = append(regions, v.AsString())
+			regions = append(regions, r)
 		}
-
-		return regions, nil
+	}
+	if regions == nil {
+		return nil, xerrors.Wrap(errCloseVPCRegions, defaultRegionPartition+" の key がありません")
 	}
 
-	return nil, xerrors.Wrap(errCloseVPCRegions, defaultRegionPartition+" の key がありません")
+	return regions, nil
+}
+
+// regionLiteral は、式が補間を持たない文字列の literal 1つで、リージョンの名前の形のときだけ、その値を返します。
+// 条件式や関数の呼び出しは、値が決まっても受けない（宣言の形を literal の並びに限る）。
+func regionLiteral(e hclsyntax.Expression) (string, bool) {
+	t, ok := e.(*hclsyntax.TemplateExpr)
+	if !ok || len(t.Parts) != 1 {
+		return "", false
+	}
+	lit, ok := t.Parts[0].(*hclsyntax.LiteralValueExpr)
+	if !ok || lit.Val.Type() != cty.String || !publicdiag.IsRegion(lit.Val.AsString()) {
+		return "", false
+	}
+
+	return lit.Val.AsString(), true
 }
