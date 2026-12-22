@@ -29,7 +29,7 @@
 
 | 出力 | 使う側 |
 | --- | --- |
-| `zone_id` | record を書くユースケース（`dns = { zone_id, name }`。[dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md) 決定2） |
+| `zone_id` | record を書くユースケース（[dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md) 決定2） |
 | `zone_arn` | record を書く role の権限の Resource（`deployment-identity`） |
 | `zone_name` | record を書くユースケースと、record を書く権限の名前の絞り込み。末尾のドットを持たない |
 | `name_servers` | dev・stg では prd の `delegations`、prd ではドメインの registrar（人が写す） |
