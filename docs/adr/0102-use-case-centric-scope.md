@@ -111,6 +111,13 @@
 21. experimentalが免除されるのは「公開契約の後方互換性」のみとする。
 22. experimentalなユースケースは、stableへの昇格条件と、満たせない場合の削除を、そのユースケースのADRへ記録する。無期限のexperimentalを許容しない。
 
+### 基盤系の通知とログ
+
+23. 通知のための CloudWatch の metric alarm は、その metric を出す resource を持つ module（一般 module か、ユースケースの `internal/` の module）に置く。alarm だけを集めた module を設けない。alarm が鳴るかは metric を出す側の仕様（報告される条件、inactive での送信の停止、前提の機能の有効化）で決まるので、その知識を resource と同じ module に置く。CloudWatch Logs の metric filter が出す metric の alarm は、filter と Log Group と同じ module に置く。Topic のほかへ action を送る alarm（scaling など）は、決定23・24 の対象外とする。
+24. alarm を持つ module は、同じアカウントの基盤系の通知の Topic の ARN を入力で受け、`alarm_actions`・`ok_actions`・`insufficient_data_actions` のすべてにその Topic だけを入れ、`actions_enabled` と `treat_missing_data` を明示する。`treat_missing_data` の値は metric ごとにその module が決める。
+25. 通知に値する metric を出す resource を持つユースケースは、決定24 の Topic の ARN を入力に持つ。その Topic より先に立つユースケースと、通知に値する metric を出す resource を持たないユースケースは受けず、受けないことと理由を、そのユースケースの `README.md` の入力の節に書く。
+26. ログを出す resource を持つユースケースは、そのログの Log Group（S3 にしか出せない種別は Bucket）を自分で持ち、所在を出力に含める。S3 のサーバーアクセスログは、S3 ではなく CloudWatch Logs へ配送する。
+
 ## 検討した代替案
 
 ### 案A: AWSサービス単位でmoduleを切る
@@ -166,6 +173,8 @@
 - 各ユースケースは supported / unsupported を記述したドキュメントを持つこと（Static Analysisで存在を検査）
 - 各ユースケースは最低1つの reference を持ち、Contract TestおよびPolicy Testの対象とすること（ADR-0401）
 - experimentalなユースケースは、その旨と昇格・削除条件がADRとして存在すること
+- Policy Test（`plan.metric_alarm_actions`、`PLAN-ALARM-01`）: すべての metric alarm の3つの action が、同じ SNS の Topic 1つだけを指すこと（決定24）。`actions_enabled` は Checkov の CKV_AWS_319 が見る
+- 決定23・25・26 は機械判定できない。alarm と metric を出す resource が別の module に在る、ユースケースが Topic を受けない理由を README に書かない、は崩れ始めた徴候であり、レビューで見る
 - 次を、Static Analysis 層で HCL のソースから作った JSON を Conftest が読んで検査する（ADR-0501 決定5）
   - `usecases/<use-case>/` 直下の `*.tf` に `resource` block と `provider` block と、決定14 の root module にしか置けない block が無いこと（決定14）
   - module block の `source` が、層ごとに許された先だけを指すこと（決定17）
