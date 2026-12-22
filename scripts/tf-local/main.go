@@ -16,8 +16,8 @@
 //
 // 入口の段は、1回の起動で1つの目的の道具（aws か terraform か conftest か bootstrap-check か git）だけを、固定の引数で
 // 起動する（ADR-0702 決定3・24）。人の手元の段は local.go と sso.go、CI の資格情報の段は cicred.go、plan と apply の段は ciflow.go、
-// lock の解除と lock を残す段は cihold.go、taint された VPC BPA を state に取り込み直す段は cireimport.go、drift の検出の段は cidrift.go、所有者が手元から管理アカウントと security・log-archive の
-// root と dev・stg・prd の identity root を apply する段は localapply.go、VPC BPA を手元から取り込み直す段は localbpa.go
+// lock の解除と lock を残す段は cihold.go、drift の検出の段は cidrift.go、所有者が手元から管理アカウントと security・log-archive の
+// root と dev・stg・prd の identity root を apply する段は localapply.go、taint された VPC BPA を state に取り込み直す段は localbpa.go
 // （どちらも v1.0.0 で削除: #141）が持つ。値を決められない入力はすべて失敗し
 // （終了コードは下）、make はその時点で後の段を起動しない。make のレシピに分岐を置かず、判断はすべてここのテストで固定する。
 //
@@ -120,8 +120,8 @@ var verdicts = []error{
 	errLockFresh, errLockForeign, errLockExists,
 	errCIFailed, errCIUnfinish,
 	errDriftFound, errDriftInconclusive,
-	errBPANotReady, errBPAState, errBPAMoved,
 	errLocalDirty, errLocalIgnored, errLocalUnreachable, errLocalCaller, errLocalStale, // v1.0.0 で削除: #141
+	errBPANotReady, errBPAState, // v1.0.0 で削除: #141
 }
 
 func exitCode(err error) int {
@@ -204,14 +204,6 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = ciHoldPlanStep(args[1:], d)
 	case "ci-hold-verify":
 		value, err = ciHoldVerifyStep(args[1:], d, out)
-	case "ci-reimport-targets":
-		value, err = ciReimportTargetsStep(args[1:], d, out)
-	case "ci-reimport-check":
-		value, err = ciReimportCheckStep(args[1:], d, out)
-	case "ci-reimport-import":
-		value, err = ciReimportImportStep(args[1:], d, out)
-	case "ci-reimport-show":
-		value, err = ciReimportShowStep(args[1:], d, out)
 	case "ci-drift-target":
 		value, err = ciDriftTargetStep(args[1:], d, out)
 	case "ci-drift-lock":
