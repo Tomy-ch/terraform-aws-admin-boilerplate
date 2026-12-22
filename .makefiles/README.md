@@ -491,12 +491,6 @@ aws の起動は bootstrap-check が持つ。
 | `ci-plan-security-workload` | [CI] security アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-plan-stg-identity` | [CI] stg アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-plan-stg-workload` | [CI] stg アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
-| `ci-reimport-admin-workload` | [CI] 管理アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
-| `ci-reimport-dev-workload` | [CI] dev アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
-| `ci-reimport-log-archive-workload` | [CI] log-archive アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
-| `ci-reimport-prd-workload` | [CI] prd アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
-| `ci-reimport-security-workload` | [CI] security アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
-| `ci-reimport-stg-workload` | [CI] stg アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
 | `ci-report-drift` | [CI] drift の job の結果（CI_NEEDS）と開いている issue から、issue の本文・開閉・通知を決める |
 | `ci-target-drift` | [CI] CI_ENV のデプロイブランチの先頭の commit と、その木が drift の入口を持つか（昇格の済み）を GITHUB_OUTPUT に書く |
 | `ci-trail` | CI の run が AWS で拒まれた・失敗した呼び出しを CloudTrail から引く（PROFILE=&lt;読み取り専用の主体の profile&gt; RUN=&lt;run ID&gt; ATTEMPT=&lt;n&gt;、24時間より前の run は SINCE=&lt;Go の期間。例 72h&gt;、メンバーは MEMBER_PROFILE=） |

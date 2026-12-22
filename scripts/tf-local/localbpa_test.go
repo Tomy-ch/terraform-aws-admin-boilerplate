@@ -1,16 +1,47 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"terraform-aws-boilerplate/scripts/lib/publicdiag"
+	"terraform-aws-boilerplate/scripts/lib/toolrun"
+	"terraform-aws-boilerplate/scripts/lib/toolrun/tooltest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // v1.0.0 で削除: #141
+
+func bpaDescribe(acct, region, mode, state string) string {
+	return `{"VpcBlockPublicAccessOptions":{"AwsAccountId":"` + acct + `","AwsRegion":"` + region +
+		`","State":"` + state + `","InternetGatewayBlockMode":"` + mode + `","ManagedBy":"account"}}`
+}
+
+// bpaShow は、region ごとの VPC BPA を module の入れ子の下に持つ `terraform show -json` の state。
+func bpaShow(t *testing.T, values map[string]map[string]any) string {
+	t.Helper()
+	var resources []map[string]any
+	for addr, v := range values {
+		resources = append(resources, map[string]any{"address": addr, "values": v})
+	}
+	raw, err := json.Marshal(map[string]any{"values": map[string]any{"root_module": map[string]any{
+		"resources":     []any{map[string]any{"address": "aws_x.this", "values": map[string]any{"id": "x"}}},
+		"child_modules": []any{map[string]any{"child_modules": []any{map[string]any{"resources": resources}}}},
+	}}})
+	require.NoError(t, err)
+	return string(raw)
+}
+
+func bpaValues(region, id, mode string) map[string]any {
+	return map[string]any{"id": id, "region": region, "aws_region": id, "internet_gateway_block_mode": mode}
+}
 
 // newBPAFlow は、admin の workload root を取り込み直す入口の偽の道具。既定の応答は、us-east-1 と us-west-2 が宣言の
 // mode で update-complete、state には us-east-1 だけが在り、取り込んだ後の state は2つとも region と mode を持つ。
@@ -101,6 +132,170 @@ func Test_bpaRegions(t *testing.T) {
 				t.Parallel()
 				_, err := bpaRegions(raw)
 				require.ErrorIs(t, err, errBPARegions)
+				assert.Equal(t, 2, exitCode(err))
+			})
+		}
+	})
+}
+
+func Test_bpaAddress(t *testing.T) {
+	t.Parallel()
+
+	t.Run("region を key にした address を組む", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, `module.account_baseline.module.regional_controls.aws_vpc_block_public_access_options.this["us-east-1"]`, bpaAddress("us-east-1"))
+	})
+
+	t.Run("address の module と resource の名前が、env の root と account-baseline の宣言と一致する", func(t *testing.T) {
+		t.Parallel()
+		require.NotEmpty(t, bpaEnvs)
+		for _, env := range bpaEnvs {
+			tf, err := os.ReadFile(filepath.Join("..", "..", "env", env, "main.tf"))
+			require.NoError(t, err)
+			assert.Regexp(t, `(?m)^module "account_baseline" \{\n\s+source\s+= "\.\./\.\./usecases/account-baseline"`, string(tf), env)
+		}
+		uc, err := os.ReadFile(filepath.Join("..", "..", "usecases", "account-baseline", "main.tf"))
+		require.NoError(t, err)
+		assert.Regexp(t, `(?m)^module "regional_controls" \{\n\s+source\s+= "\./internal/regional-controls"`, string(uc))
+		rc, err := os.ReadFile(filepath.Join("..", "..", "usecases", "account-baseline", "internal", "regional-controls", "main.tf"))
+		require.NoError(t, err)
+		assert.Regexp(t, `(?m)^resource "aws_vpc_block_public_access_options" "this" \{\n\s+for_each\s+= var\.regions\n\n\s+region\s+= each\.key\n`, string(rc))
+		assert.Regexp(t, regexp.MustCompile(`internet_gateway_block_mode = "`+bpaMode+`"`), string(rc))
+	})
+}
+
+func Test_bpaReady(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("アカウントと region が合い、宣言の mode で update-complete なら通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, bpaReady([]byte(bpaDescribe(account, "us-east-1", bpaMode, bpaComplete)), account, "us-east-1"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, c := range map[string]struct {
+			raw  string
+			want error
+			code int
+		}{
+			"反映の途中":         {bpaDescribe(account, "us-east-1", bpaMode, "update-in-progress"), errBPANotReady, 1},
+			"default-state": {bpaDescribe(account, "us-east-1", "off", "default-state"), errBPANotReady, 1},
+			"mode が違う":      {bpaDescribe(account, "us-east-1", "block-ingress", bpaComplete), errBPANotReady, 1},
+			"別の region の応答": {bpaDescribe(account, "us-west-2", bpaMode, bpaComplete), errBPAAWS, 2},
+			"別のアカウントの応答":    {bpaDescribe("111111111111", "us-east-1", bpaMode, bpaComplete), errBPAAWS, 2},
+			"JSON でない":      {"not json", errBPAAWS, 2},
+			"options が無い":   {`{}`, errBPAAWS, 2},
+			"空":             {"", errBPAAWS, 2},
+		} {
+			t.Run(name+"なら止める", func(t *testing.T) {
+				t.Parallel()
+				err := bpaReady([]byte(c.raw), account, "us-east-1")
+				require.ErrorIs(t, err, c.want)
+				assert.Equal(t, c.code, exitCode(err))
+			})
+		}
+	})
+}
+
+func Test_bpaCLIArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("値を単引用符で囲み、空白でつなぐ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, `'a["x"]' 'x@x'`, bpaCLIArgs(`a["x"]`, "x@x"))
+	})
+}
+
+func Test_bpaTerraform(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("root で state の profile と region、足した環境で起動し、stdout を返す", func(t *testing.T) {
+			t.Parallel()
+			f := newBPAFlow(t, nil)
+			require.NoError(t, f.bpaPrepare())
+			s := f.localState()
+			out, err := bpaTerraform(f.d, s, stepBPAStateRm, "TF_CLI_ARGS_state_rm='a'")
+			require.NoError(t, err)
+			assert.Empty(t, out)
+			calls := f.callsOf(stepBPAStateRm)
+			require.Len(t, calls, 1)
+			require.NotEmpty(t, s.Region)
+			assert.Contains(t, calls[0], stepBPAStateRm+" "+filepath.Base(s.Dir)+" profile=tabp-admin-breakglass region="+s.Region+" ")
+			assert.Contains(t, calls[0], " rm='a' ")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("非ゼロで終われば errBPATerraform で、終了コード 2", func(t *testing.T) {
+			t.Parallel()
+			f := newBPAFlow(t, map[string]string{stepBPAStateList + ".rc": "1"})
+			require.NoError(t, f.bpaPrepare())
+			_, err := bpaTerraform(f.d, f.localState(), stepBPAStateList)
+			require.ErrorIs(t, err, errBPATerraform)
+			assert.Equal(t, 2, exitCode(err))
+		})
+
+		t.Run("起動できなければ ErrTool", func(t *testing.T) {
+			t.Parallel()
+			_, err := bpaTerraform(deps{tool: tooltest.Missing, stderr: &bytes.Buffer{}}, ciState{Dir: t.TempDir()}, stepBPAStateList)
+			require.ErrorIs(t, err, toolrun.ErrTool)
+		})
+	})
+}
+
+func Test_bpaShowValues(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入れ子の module の resource まで address ごとに返す", func(t *testing.T) {
+			t.Parallel()
+			values, err := bpaShowValues([]byte(bpaShow(t, map[string]map[string]any{bpaAddress("us-east-1"): bpaValues("us-east-1", "us-east-1", bpaMode)})))
+			require.NoError(t, err)
+			assert.Equal(t, bpaShown{Values: bpaValues("us-east-1", "us-east-1", bpaMode)}, values[bpaAddress("us-east-1")])
+			assert.Equal(t, bpaShown{Values: map[string]any{"id": "x"}}, values["aws_x.this"])
+		})
+
+		t.Run("tainted を読む", func(t *testing.T) {
+			t.Parallel()
+			values, err := bpaShowValues([]byte(`{"values":{"root_module":{"resources":[{"address":"a.b","tainted":true,"values":{}}]}}}`))
+			require.NoError(t, err)
+			assert.True(t, values["a.b"].Tainted)
+		})
+
+		t.Run("resource の無い state は空で返す", func(t *testing.T) {
+			t.Parallel()
+			values, err := bpaShowValues([]byte(`{"values":{"root_module":{}}}`))
+			require.NoError(t, err)
+			assert.Empty(t, values)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, raw := range map[string]string{
+			"JSON でない":     "x",
+			"values が無い":   `{"format_version":"1.0"}`,
+			"module の形が違う": `{"values":{"root_module":{"resources":"x"}}}`,
+			"入れ子の形が違う":     `{"values":{"root_module":{"child_modules":[{"resources":1}]}}}`,
+		} {
+			t.Run(name+"なら errBPAState", func(t *testing.T) {
+				t.Parallel()
+				_, err := bpaShowValues([]byte(raw))
+				require.ErrorIs(t, err, errBPAShow)
 				assert.Equal(t, 2, exitCode(err))
 			})
 		}
@@ -427,5 +622,88 @@ func Test_localBPAShowStep(t *testing.T) {
 			require.ErrorIs(t, f.step("local-bpa-show", "-state", f.state), errLocalNotReady)
 			assert.Empty(t, f.callsOf(stepBPAShow))
 		})
+	})
+}
+
+func bpaDiag(region string) streamDiagnostic {
+	return streamDiagnostic{Severity: "error", Address: bpaAddress(region),
+		Summary: "waiting for VPC Block Public Access Options (" + region + ") create",
+		Detail:  "unexpected state 'default-state', wanted target 'update-complete'. last error: Default State"}
+}
+
+func Test_bpaDefaultState(t *testing.T) {
+	t.Parallel()
+
+	t.Run("summary の region を返す", func(t *testing.T) {
+		t.Parallel()
+		region, ok := bpaDefaultState(bpaDiag("us-west-2"))
+		assert.True(t, ok)
+		assert.Equal(t, "us-west-2", region)
+	})
+
+	for name, fn := range map[string]func(*streamDiagnostic){
+		"別の型の address": func(d *streamDiagnostic) { d.Address = "aws_x.this" },
+		"update の待ち": func(d *streamDiagnostic) {
+			d.Summary = "waiting for VPC Block Public Access Options (us-west-2) update"
+		},
+		"待ちの打ち切り": func(d *streamDiagnostic) { d.Detail = "timeout while waiting for state to become 'update-complete'" },
+		"summary の region の形が違う": func(d *streamDiagnostic) {
+			d.Summary = "waiting for VPC Block Public Access Options (111111111111) create"
+		},
+		"summary の region が region の文法に当たらない": func(d *streamDiagnostic) {
+			d.Summary = "waiting for VPC Block Public Access Options (us-foo-bar-1) create"
+		},
+		"detail が空": func(d *streamDiagnostic) { d.Detail = "" },
+	} {
+		t.Run(name+"なら当たらない", func(t *testing.T) {
+			t.Parallel()
+			d := bpaDiag("us-west-2")
+			fn(&d)
+			_, ok := bpaDefaultState(d)
+			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_bpaRecovery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("region を並べ替え、重複を除いて、env の入口を名指す", func(t *testing.T) {
+		t.Parallel()
+		lines := bpaRecovery(streamDiag{BPARegions: []string{"us-west-2", "us-east-1", "us-west-2"}}, "log-archive")
+		require.Len(t, lines, 1)
+		assert.Contains(t, lines[0], "make local-bpa-reimport-log-archive REGIONS=us-east-1,us-west-2 で")
+		assert.Contains(t, lines[0], "apply を走らせ直さない")
+		assert.False(t, publicdiag.Valid(lines[0]), "診断の行の文法とは別の行として出す")
+	})
+
+	t.Run("入口の無い env では、入口を名指さずに手順書を指す", func(t *testing.T) {
+		t.Parallel()
+		lines := bpaRecovery(streamDiag{BPARegions: []string{"us-east-1"}}, "qa")
+		require.Len(t, lines, 1)
+		assert.NotContains(t, lines[0], "make local-bpa-reimport")
+		assert.Contains(t, lines[0], "env qa には取り込み直す入口が無い")
+		assert.Contains(t, lines[0], "docs/setup/account-baseline.md 3.3")
+	})
+
+	t.Run("入口を持つとする env は、local.mk が入口を持つ env と一致する", func(t *testing.T) {
+		t.Parallel()
+		mk, err := os.ReadFile(filepath.Join("..", "..", ".makefiles", "terraform", "operation", "local.mk"))
+		require.NoError(t, err)
+		var envs []string
+		for _, m := range regexp.MustCompile(`(?m)^local-bpa-reimport-([a-z-]+):\n\t\$\(call TF_LOCAL_BPA_REIMPORT,([a-z-]+)\)$`).FindAllStringSubmatch(string(mk), -1) {
+			assert.Equal(t, m[1], m[2], "入口の名前と、取り込み直す env が違う")
+			envs = append(envs, m[1])
+		}
+		require.NotEmpty(t, envs, "local.mk から入口を1つも読めない")
+		// 入口の名前はレシピの書式と別に数え、上の形で読めない入口を残さない。
+		names := regexp.MustCompile(`(?m)^local-bpa-reimport-([a-z-]+)\s*:`).FindAllString(string(mk), -1)
+		assert.Len(t, names, len(envs), "local.mk に、上の形で読めない入口がある")
+		assert.ElementsMatch(t, envs, bpaEnvs)
+	})
+
+	t.Run("該当の診断が無ければ何も足さない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, bpaRecovery(streamDiag{}, "admin"))
 	})
 }
