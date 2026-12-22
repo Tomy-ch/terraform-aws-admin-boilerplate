@@ -73,7 +73,7 @@ func Test_runEachStatus(t *testing.T) {
 	t.Run("落ちた対象の診断行を流せなければ、その対象も NotRun にする", func(t *testing.T) {
 		t.Parallel()
 		targets, cmdOf := shCmds(t, map[string]string{"a": "exit 1"}, "a")
-		got, err := runEachStatus("tf-x", targets, failWriter{}, nil, 1, cmdOf)
+		got, err := runEachStatus("tf-x", targets, diagFailWriter{}, nil, 1, cmdOf)
 		require.ErrorIs(t, err, errTool)
 		assert.Equal(t, []unitresult.Status{unitresult.NotRun}, got)
 	})
@@ -179,4 +179,15 @@ func Test_validateUnits(t *testing.T) {
 			{Stage: "tf-validate", Unit: ".tf-validate-ignore.yaml", Status: unitresult.Failure},
 		}, got)
 	})
+}
+
+// diagFailWriter は、落ちた対象の診断行（exit status）の書き込みだけを失敗させる。
+type diagFailWriter struct{}
+
+func (diagFailWriter) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("exit status")) {
+		return 0, errWrite
+	}
+
+	return len(b), nil
 }
