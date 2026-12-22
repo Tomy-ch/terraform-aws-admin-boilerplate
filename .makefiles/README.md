@@ -179,10 +179,11 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `sample-remove-check` | サンプルの印と manifest を検査（書き換えなし・CI 用） |
 | `setup-remove-samples` | サンプル（SonarCloud・dependency-review を含む）を取り除き、egress・.makefiles/README.md の表・Codex の rules の生成物を作り直す。DRY_RUN=1 で計画だけを表示 |
 | `setup-repo` | リポジトリの初期化 |
-| `tag-major` | リリースタグ(vX+1.0.0)を作成 |
-| `tag-minor` | リリースタグ(vX.Y+1.0)を作成 |
-| `tag-patch` | リリースタグ(vX.Y.Z+1)を作成 |
-| `tag-version` | 指定の版でリリースタグを作成 (VERSION=vX.Y.Z。タグが無い初回はこちら) |
+| `tag-major` | 必須の検査の記録が達成ならリリースタグ(vX+1.0.0)を作成 |
+| `tag-minor` | 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成 |
+| `tag-patch` | 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成 |
+| `tag-resume` | 打ったタグの Release と記録の asset の欠けを足す (VERSION=vX.Y.Z。タグは打ち直さない) |
+| `tag-version` | 必須の検査の記録が達成なら指定の版でリリースタグを作成 (VERSION=vX.Y.Z。タグが無い初回はこちら) |
 
 <!-- END_MAKE_TARGETS github/operation/ -->
 
