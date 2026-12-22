@@ -2,6 +2,6 @@
 # make pin-images-resolve で解決・make pin-images-apply で Dockerfile / docker-compose へ反映する。
 "bridgecrew/checkov:3.4.3" = "sha256:bfe9d70bb7f044aba49bd99675813445f106dee6072da583f51008cb667f3a63"
 "checkmarx/kics:v2.2.0" = "sha256:ef29dbac14b046b1ef65f3280646112e927a61781c5f01bca1aeb723e0b96003"
-"golang:1.27.4-bookworm" = "sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34"
+"golang:1.27.5-bookworm" = "sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e"
 "node:26.14.0-alpine" = "sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb"
 "semgrep/semgrep:1.183.0" = "sha256:2e45517a85e13a9cca14a2a00df6bb48affd66b8ebfae1b0991cd57578362fb0"
