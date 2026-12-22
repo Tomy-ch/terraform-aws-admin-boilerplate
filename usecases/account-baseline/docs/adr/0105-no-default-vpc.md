@@ -11,7 +11,9 @@
 
 AWS Control Tower は、Account Factory で作るアカウントと landing zone の管理アカウントで、統制するリージョンの既定の VPC を消す（Control Tower User Guide）。Security Hub の EC2 のコントロールには、既定の VPC が無いことを見るものが無く、EC2.9（instance の public IPv4）と EC2.15（subnet の public IP の自動割当て）が、既定の VPC と既定の subnet を原因として挙げる。
 
-メンバーアカウントでは、使うリージョンの外への要求を SCP が拒み、例外は CI の plan・apply の role と、立ち上げの中のメンバーアカウントの break-glass の role である（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9・12）。v1.0.0 までは、すべてのメンバーの break-glass の role も例外である。 <!-- v1.0.0 で削除: #141 --> 管理アカウントには SCP が効かない。
+メンバーアカウントでは、使うリージョンの外への要求を SCP が拒み、例外は CI の plan・apply の role と、立ち上げの中のメンバーアカウントの break-glass の role である（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9・12）。
+v1.0.0 までは、すべてのメンバーの break-glass の role も例外である。 <!-- v1.0.0 で削除: #141 -->
+管理アカウントには SCP が効かない。
 
 ## Decision
 
