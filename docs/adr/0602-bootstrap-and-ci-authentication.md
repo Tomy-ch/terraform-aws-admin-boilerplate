@@ -162,16 +162,9 @@ CI の権限については循環の性質が異なる。backend さえあれば
     与えない。lock の解除の role は、本 ADR が apply の role に課す条件（決定14-16）に従い、apply 系の role
     とは別の environment を持つ。
 
-    apply 系の role を、apply のほかには、lock を残す job（ADR-0604 決定8）と、state の取り込み直しの job にだけ使う。
-    lock を残す job は apply せず、state と AWS の resource を変えない。lock の解除の role の権限を、lock が残る障害の
-    前に実物で評価するために置く。
-
-    state の取り込み直しの job は、AWS 側では宣言どおりに作られたのに provider が作成を失敗にして taint した resource
-    を、AWS の resource を変えずに、state の中で取り込み直す。taint の replace が、削除の側で宣言の外の設定まで外す型に
-    限って置く。どの型を対象にするかは、その型を持つ use-case が、原因と撤回の条件とともに README の故障モードの表に
-    書く。job は、その root の state の中で taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりで
-    あることを読み取りで確かめてから state を変える。確かめられなければ state を変えない。この job は apply せず、
-    AWS の resource を変えない。取り込み直した後の差分は、通常の apply の経路で当てる。
+    apply 系の role を、apply のほかには、lock を残す job（ADR-0604 決定8）にだけ使う。この job は apply せず、
+    state と AWS の resource を変えない。lock の解除の role の権限を、lock が残る障害の前に実物で評価するために
+    置く。
 
     Terraform の外の AWS の書き込み（ADR-0606）のために、各 env に ops-migrate の3つの role（plan・apply・照合）を、
     Terraform を実行する role とは別に置く。plan の role は読み取りと、記録の Bucket の自分の session の manifest の
@@ -204,7 +197,7 @@ CI の権限については循環の性質が異なる。backend さえあれば
     - environment の管理者による保護の迂回を無効とする。これは ADR-0603 決定22 が禁じるブランチの保護規則の
       bypass とは別の設定である
     - apply の role を assume する job の起動条件を、デプロイブランチへの push と手動の起動に限る。lock の
-      解除の role を assume する job の起動条件は、手動の起動だけとする。lock を残す job（ADR-0604 決定8）と state の取り込み直しの job（決定13）の起動条件は、手動の起動だけとする。いずれの手動の起動も ref や commit を
+      解除の role を assume する job の起動条件は、手動の起動だけとする。lock を残す job（ADR-0604 決定8）の起動条件は、手動の起動だけとする。いずれの手動の起動も ref や commit を
       入力に取らず、起動したブランチの最新の commit だけを対象とする。environment は同じ ref から起動された
       event を区別しないためである。ops-migrate の3つの role を assume する job の起動条件は、手動の起動だけとする。その手動の
       起動は、manifest の key・digest・版 ID などを入力に取る。入力は ref や commit を選ばず、起動したブランチの最新の
@@ -323,8 +316,7 @@ plan の role は変更系の権限を一切持たずに済む。ただし plan 
 - Policy Test: lock の解除の role の Allow が、対応する root の lock file の一覧・読み取り・削除に限られ、その復号を Key Policy が同じ lock file の object に限って許すこと（決定13）
 - Policy Test（apply-identity の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: apply-identity の role の、plan の出力の置き場の object に届く Allow が、plan の role が書けない key への `s3:PutObject` だけであること（決定13）
 - Policy Test（apply の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: reference の plan で、apply の role が、bootstrap の構成物（決定1）のうち state の鍵・出力の鍵とそれぞれの alias を除く resource の ARN ごとに読み取り以外の Action を、state Bucket のすべての object の版の削除を、state の鍵と出力の鍵の Key Policy がアカウントへ委任する Action を、条件なしで拒まれること。bootstrap の構成物を持つ use-case の下の resource が、宣言ですべて分類されていること（決定13）
-- Static Analysis: apply の role を assume する job の起動条件が、デプロイブランチへの push と手動の起動に限られ、手動の起動が ref や commit を入力に取らないこと。lock を残す job と state の取り込み直しの job の起動が、入力の無い手動の起動だけであること（決定13-14）
-- Unit Test（`scripts/tf-local`）: state の取り込み直しの入口が、taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりでなければ state を変えず、apply しないこと（決定13）
+- Static Analysis: apply の role を assume する job の起動条件が、デプロイブランチへの push と手動の起動に限られ、手動の起動が ref や commit を入力に取らないこと。lock を残す job の起動が、入力の無い手動の起動だけであること（決定13-14）
 - Static Analysis: plan の role を assume する job が、fork からの Pull Request で assume の前に失敗する条件を持つこと（決定14）
 - Policy Test: 信頼条件にワイルドカードが存在しないこと（決定15、ADR-0402）
 - Policy Test: 信頼条件の `sub` が environment 形式であり、ref 形式と event 形式を含まないこと（決定14）

@@ -1,6 +1,6 @@
 # ops-ledger
 
-Terraform の外の AWS の書き込み（[ADR-0606](../../docs/adr/0606-out-of-band-aws-operations.md)）の行ごとの記録を、書き換えと削除のできない形で保管するユースケース。ログ保管（log-archive）のアカウントに、Object Lock を掛けた S3 Bucket と、記録を暗号化する鍵と、Bucket の S3 サーバーアクセスログの受け口を1組だけ持つ。
+Terraform の外の AWS の書き込み（[ADR-0606](../../docs/adr/0606-out-of-band-aws-operations.md)）の行ごとの記録を、書き換えと削除のできない形で保管するユースケース。ログ保管（log-archive）のアカウントに、Object Lock を掛けた S3 Bucket と記録を暗号化する鍵を、経路ごとに1組ずつ（CI の経路と、`local_writers` を渡したときの手元の経路）持ち、2つの Bucket の S3 サーバーアクセスログの受け口を1つ持つ（[ops-ledger/ADR-0001](docs/adr/0001-log-archive-placement.md)）。
 
 ## 解決する問題
 
@@ -8,7 +8,7 @@ ops-migrate の承認・試行・行の意図と結果を、保持の期間の�
 
 ## 実行形態とネットワーク境界
 
-- AWS の上で動く処理は無い。書き手は、各アカウントの CI の ops-migrate の role（と、`writers` の `apply` に渡したときの break-glass の手元の実行）で、どちらも ADR-0606 の経路だけが書く
+- AWS の上で動く処理は無い。書き手は、各アカウントの CI の ops-migrate の role（CI の記録の Bucket）と、`local_writers` に渡した break-glass の手元の実行（手元の経路の記録の Bucket）で、どちらも ADR-0606 の経路だけが書く。CI の role は手元の経路の記録の Bucket に書けずその鍵を使えず、break-glass の role は CI の記録の Bucket に書けずその鍵を使えない（ADR-0606 決定19）
 - 外への egress は無い。Bucket は Public Access Block の4項目をすべて有効にし、ACL を無効にする（`BucketOwnerEnforced`）
 - TLS でない要求と、`If-None-Match` の無い書き込みは、Bucket Policy の Deny で拒否する
 - サーバーアクセスログは CloudWatch Logs の配送で同じアカウントの Log Group へ送る（[ops-ledger/ADR-0103](docs/adr/0103-server-access-logs-to-cloudwatch.md)）
@@ -21,20 +21,24 @@ ops-migrate の承認・試行・行の意図と結果を、保持の期間の�
 | `env` | `log-archive` | 置くアカウントの env の token。保持を COMPLIANCE で掛ける（[ops-ledger/ADR-0101](docs/adr/0101-object-lock-retention.md)） |
 | `retention_days` | `number`（365 以上 3653 以下の整数、既定値なし） | 記録の各版をロックする日数。誰も短縮できない。lifecycle は現在の版を失効させない（非現在の版は、保持の後に lifecycle が消す） |
 | `access_log_retention_days` | `number`（365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653） | サーバーアクセスログの Log Group の保持日数 |
-| `writers` | `map(object({ plan = optional(set(string), []), apply = optional(set(string), []) }))`（key は env の名前、値は IAM role の ARN（path を持ってよい）。1つ以上の env と、各 env に合わせて1つ以上の role。1つの role は1か所だけ。既定値なし） | 記録を書く role。`plan` の role は、その env の自分の session の manifest（`<env>/${aws:userid}/manifest.json`。`aws:userid` は `<role の ID>:<実行 ID>`）だけに、`apply` の role（CI の apply の role と、手元の経路の break-glass の role）は、その env の key の接頭辞 `<env>/` の下に書け、同じ接頭辞の下の版を一覧し（`s3:ListBucketVersions`）、版 ID を添えて読み（`s3:GetObjectVersion`）、復号できる（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md)・[0201](docs/adr/0201-ledger-key.md)） |
+| `writers` | `map(object({ plan = optional(set(string), []), apply = optional(set(string), []) }))`（key は env の名前、値は IAM role の ARN（path を持ってよい）。1つ以上の env と、各 env に合わせて1つ以上の role。1つの role は1か所だけ。既定値なし） | 記録を書く role。`plan` の role は、その env の自分の session の manifest（`<env>/${aws:userid}/manifest.json`。`aws:userid` は `<role の ID>:<実行 ID>`）だけに、`apply` の role（CI の apply の role）は、その env の key の接頭辞 `<env>/` の下に書け、同じ接頭辞の下の版を一覧し（`s3:ListBucketVersions`）、版 ID を添えて読み（`s3:GetObjectVersion`）、復号できる（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md)・[0201](docs/adr/0201-ledger-key.md)） |
 | `readers` | `map(set(string))`（key は env の名前、値は IAM role の ARN。既定は空。書き手と兼ねない） | 記録を読む role。各 role は、その env の key の接頭辞の下だけを、版の一覧と版 ID を添えた読み取りで読める（版を名指さない `s3:GetObject` と `s3:ListBucket` は許さない）。記録の Bucket と同じアカウントの role も受ける（[ops-ledger/ADR-0201](docs/adr/0201-ledger-key.md)） |
+| `local_writers` | `map(set(string))`（key は env の名前、値は IAM role の ARN（path を持ってよい）。各 env に1つ以上の role。1つの role は1か所だけで、`writers`・`readers` と兼ねない。既定は空） | 手元の経路（ADR-0606 決定19）の記録を書く role（各 env の break-glass の role）。空でなければ、CI の記録と別の Bucket（`<project>-<env>-ops-local-<account>-<region>-an`）と鍵（alias `<project>-<env>-ops-local`）を作り、各 role に、`writers` の `apply` と同じ形（その Bucket の `<env>/` の下への条件付きの書き込みと、版の一覧と版 ID を添えた読み取りと、その鍵の S3 を経たデータ鍵の生成と復号）だけを許す。別のアカウントの root への `kms:DescribeKey` は許さない。空なら、手元の経路の Bucket と鍵を作らない（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md) 決定7・[0201](docs/adr/0201-ledger-key.md) 決定2） |
 
 | 出力 | 意味 |
 | --- | --- |
 | `bucket_name` | 記録の Bucket の名前（`<project>-<env>-ops-ledger-<account>-<region>-an`）。Bucket Policy の後に決まる |
 | `bucket_arn` | 記録の Bucket の ARN |
 | `kms_key_arn` | 記録の鍵の ARN。別のアカウントの書き手と読み手の IAM policy にも、Key Policy と同じ許可が要る（[ops-ledger/ADR-0201](docs/adr/0201-ledger-key.md)） |
+| `local_bucket_name` | 手元の経路の記録の Bucket の名前（`<project>-<env>-ops-local-<account>-<region>-an`）。Bucket Policy の後に決まる。`local_writers` が空なら `null` |
+| `local_bucket_arn` | 手元の経路の記録の Bucket の ARN。`local_writers` が空なら `null` |
+| `local_kms_key_arn` | 手元の経路の記録の鍵の ARN。手元の経路は Bucket と一組で受ける。`local_writers` が空なら `null` |
 
 ## supported / unsupported
 
 supported:
 
-- ops-migrate の行ごとの記録の保管（env ごとの key の接頭辞）
+- ops-migrate の行ごとの記録の保管（env ごとの key の接頭辞。CI の経路と手元の経路で別の Bucket と鍵）
 - log-archive での COMPLIANCE の保持
 - Bucket の S3 サーバーアクセスログの CloudWatch Logs への配送
 
@@ -42,7 +46,7 @@ unsupported:
 
 | 要求 | 理由 |
 | --- | --- |
-| log-archive 以外のアカウントに置く、複数の Bucket を置く | [ops-ledger/ADR-0001](docs/adr/0001-log-archive-placement.md) |
+| log-archive 以外のアカウントに置く、経路ごとの1つの外に Bucket を置く | [ops-ledger/ADR-0001](docs/adr/0001-log-archive-placement.md) |
 | ops-migrate のほかの書き手（AWS のサービス、人の直接の書き込み） | [ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md) |
 | 書き手が object ごとに既定と違う mode か既定と違う日数の保持を指定すること、legal hold | Bucket Policy が拒む（同上） |
 | リージョン間の複製、MFA delete、event notification | [ops-ledger/ADR-0104](docs/adr/0104-deviations-replication-mfa-delete-notifications.md) |
@@ -53,16 +57,16 @@ unsupported:
 
 | resource | 所有 |
 | --- | --- |
-| 記録の Bucket と attachment、Bucket Policy、lifecycle、delivery source と delivery、入力の precondition | [`internal/ledger-bucket`](internal/ledger-bucket/)（Object Lock は `modules/s3` に無いので、Bucket ごとここに置く） |
-| 記録の鍵、アクセスログの鍵 | [`modules/kms`](../../modules/kms/README.md) を2回呼ぶ |
-| アクセスログの Log Group、resource policy、delivery destination | [`modules/vended-log-group`](../../modules/vended-log-group/README.md) |
+| 記録の Bucket と attachment、Bucket Policy、lifecycle、delivery source と delivery、入力の precondition | [`internal/ledger-bucket`](internal/ledger-bucket/)（Object Lock は `modules/s3` に無いので、Bucket ごとここに置く）。CI の経路と手元の経路で2回呼ぶ |
+| 2つの記録の鍵、アクセスログの鍵 | [`modules/kms`](../../modules/kms/README.md) を3回呼ぶ |
+| アクセスログの Log Group、resource policy、delivery destination（2つの Bucket で共有する） | [`modules/vended-log-group`](../../modules/vended-log-group/README.md) |
 | 書き手と読み手の role と、その IAM policy | このユースケースの外（`deployment-identity`。ADR-0606 決定12） |
 
 ## 依存するユースケースと判断 Issue
 
-- 書き手と読み手: ops-migrate の role（#1909、`deployment-identity`）。role の ARN を `writers`・`readers` に渡す。Key Policy は主体が在って見えることを求めるので、role を作った後に呼ぶ
+- 書き手と読み手: ops-migrate の role（#1909、`deployment-identity`）。role の ARN を `writers`・`readers` に渡す。手元の経路の書き手は各 env の break-glass の role（`organization-baseline`）で、`local_writers` に渡す。Key Policy は主体が在って見えることを求めるので、role を作った後に呼ぶ
 - アカウント: log-archive のアカウント。log-archive の workload root（`env/log-archive/`）が呼ぶ。apply の順（identity root の段1、このユースケース、段2 の鍵の文）は [ops-ledger 手順書](../../docs/setup/ops-ledger.md)
-- 統制: `organization-baseline` の SCP `protect-log-vault`。CI の apply の role だけを例外にする（[ops-ledger/ADR-0105](docs/adr/0105-ledger-config-changed-only-by-ci-apply.md)）
+- 統制: `organization-baseline` の SCP `protect-log-vault`。CI の apply の role だけを例外にする。手元の経路の記録の構成物を作ってから SCP がそれを名指すまでの間は保護の外にある（[ops-ledger/ADR-0105](docs/adr/0105-ledger-config-changed-only-by-ci-apply.md)）
 
 ## 運用
 
@@ -70,11 +74,11 @@ unsupported:
 
 ## 検証方法
 
-- Unit Test（`tests/ledger.tftest.hcl`）: Bucket の名前、既定の保持（COMPLIANCE の入力の日数）と `force_destroy` を持たないこと、記録の鍵とアクセスログの配送の配線、鍵の利用者の分け方（plan の書き手・apply の書き手・読み手を、同じアカウントと別のアカウントで）と、別のアカウントの書き手と読み手のアカウントへの alias 越しの DescribeKey
+- Unit Test（`tests/ledger.tftest.hcl`）: Bucket の名前、既定の保持（COMPLIANCE の入力の日数）と `force_destroy` を持たないこと、記録の鍵とアクセスログの配送の配線、鍵の利用者の分け方（plan の書き手・apply の書き手・読み手を、同じアカウントと別のアカウントで）と、別のアカウントの書き手と読み手のアカウントへの alias 越しの DescribeKey。手元の経路の記録の Bucket と鍵の配線（Allow と鍵の利用者が `local_writers` の role だけで、CI の記録の Bucket と鍵が break-glass の role を名指さないこと）、2つの Bucket のアクセスログが別々の delivery source から同じ delivery destination へ向くこと、`local_writers` が空なら作らないこと、6つの env での両方の Bucket Policy と Key Policy の長さ
 - Unit Test（`internal/ledger-bucket/tests/`）: Bucket の namespace と Object Lock、版、公開の遮断、SSE-KMS（Bucket Key を使わない）、lifecycle の日数、アクセスログの配送、Bucket Policy の文の完全一致、同じアカウントの読み手の受け入れと書き手を兼ねる読み手の拒否、module の入力の検査
-- Contract Test（`tests/validation.tftest.hcl`）: 入力の受ける形と拒む形
+- Contract Test（`tests/validation.tftest.hcl`）: 入力の受ける形と拒む形。経路をまたぐ role の重なりの拒否は、両方の Bucket の module の precondition（`internal/ledger-bucket/tests/policy.tftest.hcl`）と、親がその module へ相手の経路の role を渡すこと（`tests/ledger.tftest.hcl`）が見る
 - reference（`reference/`）: plan と、Policy Test の入力
-- Policy Test（`make tf-policy`）: reference の plan で、鍵の別のアカウントの書き手と読み手の文が、宣言の Key Policy の、決まった形の文に限られること（`PLAN-KMS-03`）、同じアカウントの読み手の接頭辞の文（`PLAN-KMS-12`）、alias 越しの DescribeKey の文（`PLAN-KMS-13`）。log-archive の workload root の mock の plan で、既定の保持が COMPLIANCE の日数で、`If-None-Match` の無い書き込みと削除を拒み、plan の書き手の Allow が自分の session の manifest だけであること（`plan.env_ops_ledger` の `PLAN-OPL-*`。ADR-0606 決定16）
+- Policy Test（`make tf-policy`）: reference の plan で、鍵の別のアカウントの書き手と読み手の文が、宣言の Key Policy の、決まった形の文に限られること（`PLAN-KMS-03`）、同じアカウントの読み手の接頭辞の文（`PLAN-KMS-12`）、alias 越しの DescribeKey の文（`PLAN-KMS-13`）。log-archive の workload root の mock の plan で、既定の保持が COMPLIANCE の日数で、`If-None-Match` の無い書き込みと削除を拒み、plan の書き手の Allow が自分の session の manifest だけであること。手元の経路の記録の Bucket と鍵にも同じ規則を当て、Allow と鍵の暗号操作が break-glass の role だけであること（`plan.env_ops_ledger` の `PLAN-OPL-*`。ADR-0606 決定16・19）
 - 実環境テスト（Integration / E2E）: 持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)）。mock で検出できない故障モードは「保証しないもの」が持つ
 
 ## 保証しないもの

@@ -1128,7 +1128,7 @@ func Test_localApplyStep(t *testing.T) {
 			require.NoError(t, f.localPlan())
 			require.ErrorIs(t, f.localApply(), errApplyFailed)
 			assert.Contains(t, f.stdout.String(), "診断: kind=bpa-default-state; region=us-east-1; ")
-			assert.Contains(t, f.stdout.String(), ".github/workflows/terraform-reimport.yaml を起動して region us-east-1 の")
+			assert.Contains(t, f.stdout.String(), "make local-bpa-reimport-admin REGIONS=us-east-1 で")
 		})
 
 		t.Run("打ち切れば errApplyTimeout で、state を消し、やり直しは errLocalNotReady", func(t *testing.T) {

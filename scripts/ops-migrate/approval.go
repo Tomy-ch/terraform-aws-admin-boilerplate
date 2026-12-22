@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/ghactions"
@@ -224,11 +225,34 @@ func approvalBasis(env string) string {
 	return basisEnvironment
 }
 
-// checkApproval は、この apply が組んだ承認の記録が、env の形（approvalBasis）の記録で、buildApproval の組める値で
-// あることを確かめます。旧い形（Basis が空）の記録は受けない。deployRef は checkApprovalValues と同じです。違えば
-// errNotApproved です。
+// manifestBasis は、manifest m の承認の記録の根拠の種類です。手元の経路の manifest は basisLocal、ほかは env の形
+// （approvalBasis）です。
+func manifestBasis(m manifest, env string) string {
+	if m.Local != nil {
+		return basisLocal
+	}
+
+	return approvalBasis(env)
+}
+
+// buildLocalApproval は、手元の経路の apply の承認の記録を、manifest の契機と、試行の主体の session の ARN と、所有者の
+// 確認の打ち込みの時刻から組みます（ADR-0606 決定19）。
+func buildLocalApproval(m manifest, digest, version, env, sessionARN string, confirmed time.Time) (approvalRecord, error) {
+	if m.Local == nil {
+		return approvalRecord{}, xerrors.Wrap(errNotApproved, "manifest が手元の経路のものではありません")
+	}
+
+	return approvalRecord{
+		ManifestDigest: digest, VersionID: version, Environment: env, Basis: basisLocal, Trigger: m.Local.Trigger,
+		SessionARN: sessionARN, Confirmed: confirmed.UTC().Format(time.RFC3339Nano),
+	}, nil
+}
+
+// checkApproval は、この apply が組んだ承認の記録が、manifest と env の形（manifestBasis）の記録で、buildApproval か
+// buildLocalApproval の組める値であることを確かめます。旧い形（Basis が空）の記録は受けない。deployRef は
+// checkApprovalValues と同じです。違えば errNotApproved です。
 func checkApproval(rec approvalRecord, m manifest, digest, version, env, deployRef string) error {
-	if rec.Basis != approvalBasis(env) {
+	if rec.Basis != manifestBasis(m, env) {
 		return xerrors.Wrapf(errNotApproved, "承認の記録の根拠の種類 %q が env %s の形ではありません", rec.Basis, env)
 	}
 
@@ -236,13 +260,20 @@ func checkApproval(rec approvalRecord, m manifest, digest, version, env, deployR
 }
 
 // checkApprovalValues は、承認の記録が、同じ digest と版 ID の組に対する `<env>-ops-apply` の、run の ID を持つ記録で、
-// 根拠の種類ごとの値を持つことを確かめます。根拠の種類と env の組は呼び手が確かめる。
+// 根拠の種類ごとの値を持つことを確かめます。根拠の種類と env の組は呼び手が確かめる。basisLocal の記録は
+// checkLocalValues で照らし、手元の経路の manifest にほかの根拠の種類の記録は受けない。
 //
 // basisDeployBranch の記録は、deployRef（呼び手が宣言から引いた、その env のデプロイブランチの完全な ref）にちょうど
 // 一致する ref・40桁の16進の sha・起動者を持ち、承認者と再確認を持たず、manifest は approve の行を持たない。basisEnvironment と旧い形の記録は、承認者を持ち、ref・sha・起動者を持たず、再確認は
 // checkReconfirmations の条件を満たす。違えば errNotApproved です。
 func checkApprovalValues(rec approvalRecord, m manifest, digest, version, env, deployRef string) error {
 	switch {
+	case rec.Basis == basisLocal:
+		return checkLocalValues(rec, m, digest, version, env)
+	case m.Local != nil:
+		return xerrors.Wrap(errNotApproved, "手元の経路の manifest に、CI の経路の承認の記録があります")
+	case rec.Trigger != "" || rec.SessionARN != "" || rec.Confirmed != "":
+		return xerrors.Wrap(errNotApproved, "CI の経路の承認の記録に、手元の経路の記録の値があります")
 	case rec.ManifestDigest != digest || rec.VersionID != version:
 		return xerrors.Wrap(errNotApproved, "承認の記録が別の digest か版 ID の組のものです")
 	case rec.Environment != env+"-ops-apply":
@@ -258,6 +289,27 @@ func checkApprovalValues(rec approvalRecord, m manifest, digest, version, env, d
 	}
 
 	return checkReconfirmations(rec, m)
+}
+
+// checkLocalValues は、basisLocal の承認の記録が、手元の経路の manifest m の、同じ digest と版 ID の組に対する env の
+// 記録で、m の契機と、m の break-glass の role の実行 ID の session（localSessionARN）と、読める確認の時刻を持ち、run・
+// 承認者・再確認・デプロイブランチの値を持たないことを確かめます。違えば errNotApproved です。
+func checkLocalValues(rec approvalRecord, m manifest, digest, version, env string) error {
+	_, timeErr := time.Parse(time.RFC3339Nano, rec.Confirmed)
+	switch {
+	case m.Local == nil:
+		return xerrors.Wrap(errNotApproved, "CI の経路の manifest に、手元の経路の承認の記録があります")
+	case rec.ManifestDigest != digest || rec.VersionID != version:
+		return xerrors.Wrap(errNotApproved, "承認の記録が別の digest か版 ID の組のものです")
+	case rec.Environment != env || rec.Trigger != m.Local.Trigger:
+		return xerrors.Wrap(errNotApproved, "手元の経路の承認の記録の env か契機が manifest と違います")
+	case rec.SessionARN == "" || rec.SessionARN != localSessionARN(m) || timeErr != nil:
+		return xerrors.Wrap(errNotApproved, "手元の経路の承認の記録の主体が break-glass の role の session でないか、確認の時刻を読めません")
+	case rec.RunID != "" || rec.Approver != "" || len(rec.Reconfirmations) > 0 || rec.Ref != "" || rec.SHA != "" || rec.Actor != "":
+		return xerrors.Wrap(errNotApproved, "手元の経路の承認の記録が、CI の経路の記録の値を持ちます")
+	}
+
+	return nil
 }
 
 func checkDeployBranchValues(rec approvalRecord, m manifest, deployRef string) error {

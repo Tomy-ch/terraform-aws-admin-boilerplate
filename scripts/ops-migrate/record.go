@@ -22,6 +22,7 @@ const (
 	recordResult
 	recordAttemptEnd
 	recordResolution
+	recordConfirm
 )
 
 var (
@@ -75,17 +76,21 @@ func executionPrefix(env, executionID string) (string, error) {
 	return env + "/" + executionID + "/", nil
 }
 
-// 承認の記録の根拠の種類です（ADR-0606 決定12）。basisEnvironment は environment の承認者による承認、basisDeployBranch
-// はデプロイブランチの merge を承認とする env の、デプロイブランチの run による起動です。
+// 承認の記録の根拠の種類です（ADR-0606 決定12・19）。basisEnvironment は environment の承認者による承認、basisDeployBranch
+// はデプロイブランチの merge を承認とする env の、デプロイブランチの run による起動、basisLocal は手元の経路の所有者の
+// 確認の打ち込みです。
 const (
 	basisEnvironment  = "environment"
 	basisDeployBranch = "deploy-branch"
+	basisLocal        = "local"
 )
 
 // approvalRecord は、承認の記録です。manifest の digest と版 ID の組に結び付ける（ADR-0606 決定12・15）。
 //
 // Basis が basisEnvironment の記録は、承認者と approve の行の本人による再確認（無ければ空の配列）を持つ。
 // basisDeployBranch の記録は、run の OIDC の claim の Ref・SHA・Actor（起動者）を持ち、承認者と再確認を持たない。
+// basisLocal の記録は、manifest の契機（Trigger）・その試行の主体の session（SessionARN）・確認の打ち込みの時刻
+// （Confirmed）を持ち、run・承認者・再確認を持たない（approve の行の再確認は行ごとの lineConfirmRecord）。
 // Basis が空の記録は、根拠の種類の項目を持たない旧い形で、試行の記録を読むときにだけ受ける（checkAttemptApproval）。
 // JSON の形は MarshalJSON と UnmarshalJSON が決める。
 type approvalRecord struct {
@@ -99,6 +104,9 @@ type approvalRecord struct {
 	Ref             string
 	SHA             string
 	Actor           string
+	Trigger         string
+	SessionARN      string
+	Confirmed       string
 }
 
 // legacyApproval は、根拠の種類を持たない旧い形の承認の記録の JSON です。
@@ -132,6 +140,16 @@ type deployBranchApproval struct {
 	Actor          string `json:"actor"`
 }
 
+type localApproval struct {
+	ManifestDigest string `json:"manifest_digest"`
+	VersionID      string `json:"version_id"`
+	Environment    string `json:"environment"`
+	Basis          string `json:"basis"`
+	Trigger        string `json:"trigger"`
+	SessionARN     string `json:"session_arn"`
+	Confirmed      string `json:"confirmed"`
+}
+
 // MarshalJSON は、根拠の種類の形で書きます。その形に無い項目は書かない（混ぜた値は checkApproval が拒む）。
 func (r approvalRecord) MarshalJSON() ([]byte, error) {
 	switch r.Basis {
@@ -144,6 +162,8 @@ func (r approvalRecord) MarshalJSON() ([]byte, error) {
 		return json.Marshal(environmentApproval{r.ManifestDigest, r.VersionID, r.Environment, r.Basis, r.RunID, r.Approver, re})
 	case basisDeployBranch:
 		return json.Marshal(deployBranchApproval{r.ManifestDigest, r.VersionID, r.Environment, r.Basis, r.RunID, r.Ref, r.SHA, r.Actor})
+	case basisLocal:
+		return json.Marshal(localApproval{r.ManifestDigest, r.VersionID, r.Environment, r.Basis, r.Trigger, r.SessionARN, r.Confirmed})
 	case "":
 		return json.Marshal(legacyApproval{r.ManifestDigest, r.VersionID, r.Environment, r.RunID, r.Approver, r.Reconfirmations})
 	}
@@ -174,6 +194,8 @@ func (r *approvalRecord) UnmarshalJSON(data []byte) error {
 			shape = &environmentApproval{}
 		case *basis == basisDeployBranch:
 			shape = &deployBranchApproval{}
+		case *basis == basisLocal:
+			shape = &localApproval{}
 		default:
 			return xerrors.Wrapf(errRecord, "承認の記録の basis %q を知りません", *basis)
 		}
@@ -201,6 +223,8 @@ func (r *approvalRecord) UnmarshalJSON(data []byte) error {
 		*r = approvalRecord{ManifestDigest: v.ManifestDigest, VersionID: v.VersionID, Environment: v.Environment, Basis: v.Basis, RunID: v.RunID, Approver: v.Approver, Reconfirmations: v.Reconfirmations}
 	case *deployBranchApproval:
 		*r = approvalRecord{ManifestDigest: v.ManifestDigest, VersionID: v.VersionID, Environment: v.Environment, Basis: v.Basis, RunID: v.RunID, Ref: v.Ref, SHA: v.SHA, Actor: v.Actor}
+	case *localApproval:
+		*r = approvalRecord{ManifestDigest: v.ManifestDigest, VersionID: v.VersionID, Environment: v.Environment, Basis: v.Basis, Trigger: v.Trigger, SessionARN: v.SessionARN, Confirmed: v.Confirmed}
 	case *legacyApproval:
 		*r = approvalRecord{ManifestDigest: v.ManifestDigest, VersionID: v.VersionID, Environment: v.Environment, RunID: v.RunID, Approver: v.Approver, Reconfirmations: v.Reconfirmations}
 	}
@@ -288,7 +312,8 @@ type reconfirmation struct {
 }
 
 // AWS へ要求を送る前に試行開始を記録する（ADR-0606 決定14）。
-// RunID は、その試行を起動した workflow の run、ApprovalDigest は、その試行が使う承認の記録（試行の approval.json）の digest です。
+// RunID は、その試行を起動した workflow の run（手元の経路では空）、ApprovalDigest は、その試行が使う承認の記録（試行の
+// approval.json）の digest です。
 type attemptStartRecord struct {
 	Attempt          int    `json:"attempt"`
 	ManifestDigest   string `json:"manifest_digest"`
@@ -369,7 +394,7 @@ func recordKey(kind recordKind, env, executionID string, attempt, line int) (str
 	}
 
 	base := strings.TrimSuffix(prefix, "/")
-	needLine := kind == recordIntent || kind == recordResult || kind == recordResolution
+	needLine := kind == recordIntent || kind == recordResult || kind == recordResolution || kind == recordConfirm
 	if attempt < 1 || needLine != (line > 0) || line < 0 {
 		return "", xerrors.Wrapf(errRecordKey, "種類 %d に試行 %d と行 %d は合いません", kind, attempt, line)
 	}
@@ -387,6 +412,8 @@ func recordKey(kind recordKind, env, executionID string, attempt, line int) (str
 		return fmt.Sprintf("%s/attempt-%d/end.json", base, attempt), nil
 	case recordResolution:
 		return fmt.Sprintf("%s/attempt-%d/line-%d/resolution.json", base, attempt, line), nil
+	case recordConfirm:
+		return fmt.Sprintf("%s/attempt-%d/line-%d/confirm.json", base, attempt, line), nil
 	}
 
 	return "", xerrors.Wrapf(errRecordKey, "知らない種類 %d", kind)

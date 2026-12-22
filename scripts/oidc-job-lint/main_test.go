@@ -1258,7 +1258,7 @@ func Test_check(t *testing.T) {
 		n, f := check(deployGateAdminFile, strings.Replace(planWorkflow, "      id-token: write\n", "", 1), envs)
 		assert.Zero(t, n)
 		require.Len(t, f, 1, messages(f))
-		assert.Regexp(t, `^job plan-admin-identity は CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-reimport-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を走らせますが（\d+ 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません$`, f[0].Message)
+		assert.Regexp(t, `^job plan-admin-identity は CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を走らせますが（\d+ 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません$`, f[0].Message)
 		before, _, found := strings.Cut(planWorkflow, "  plan-admin-identity:\n")
 		require.True(t, found)
 		assert.Equal(t, strings.Count(before, "\n")+1, f[0].Line)
@@ -1290,7 +1290,7 @@ func Test_check(t *testing.T) {
 		n, f := check(deployGateAdminFile, "on:\n  push:\nx: make ci-apply-a\n", envs)
 		assert.Zero(t, n)
 		require.Len(t, f, 1, messages(f))
-		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-reimport-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 1 件のうち 1 件を、job の行として読めません", f[0].Message)
+		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 1 件のうち 1 件を、job の行として読めません", f[0].Message)
 	})
 
 	t.Run("job の外の入口が2行なら2件と報せる", func(t *testing.T) {
@@ -1300,7 +1300,7 @@ func Test_check(t *testing.T) {
 		assert.Equal(t, 1, n)
 		require.Len(t, f, 1, messages(f))
 		require.Equal(t, 1, strings.Count(planWorkflow, "ci-plan-"), "planWorkflow の入口の行の数が前提と違う")
-		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-reimport-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 3 件のうち 2 件を、job の行として読めません", f[0].Message)
+		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 3 件のうち 2 件を、job の行として読めません", f[0].Message)
 	})
 
 	t.Run("permissions を持たない入口の job は違反にする", func(t *testing.T) {
@@ -1348,7 +1348,7 @@ func Test_check(t *testing.T) {
 				f = f[1:]
 			}
 			require.Len(t, f, 1, messages(f))
-			assert.Regexp(t, `^CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-reimport-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を持つ行 \d+ 件のうち 1 件を、job の行として読めません$`, f[0].Message)
+			assert.Regexp(t, `^CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を持つ行 \d+ 件のうち 1 件を、job の行として読めません$`, f[0].Message)
 		})
 	}
 
@@ -1519,7 +1519,6 @@ func Test_checkJob(t *testing.T) {
 		{cientry.Apply, applyWorkflow, applyEntryLine, "      - run: make ci-apply-admin-workload RUNNER_MODE=host\n"},
 		{cientry.Unlock, unlockWorkflow, unlockEntryLine, "      - run: make ci-unlock-admin-workload RUNNER_MODE=host\n"},
 		{cientry.Hold, holdWorkflow, holdEntryLine, "      - run: make ci-hold-admin-workload RUNNER_MODE=host\n"},
-		{cientry.Reimport, reimportWorkflow, reimportEntryLine, "      - run: make ci-reimport-stg-workload RUNNER_MODE=host\n"},
 	} {
 		for n, to := range map[int]string{0: "", 2: c.other + c.entry} {
 			t.Run(fmt.Sprintf("%s の入口が %d 件なら role を比べずに数の違反を出す", c.kind, n), func(t *testing.T) {
@@ -4874,9 +4873,9 @@ func Test_checkUnlock(t *testing.T) {
 		"concurrency が無ければ違反":            {unlockWfConcurrency, "", "cancel-in-progress: false の concurrency"},
 		"実行中を取り消す concurrency は違反":       {"  cancel-in-progress: false\n", "  cancel-in-progress: true\n", "cancel-in-progress: false の concurrency"},
 		"refuse-stale が無ければ違反":           {"        id: refuse-stale\n", "", "refuse-stale の step"},
-		"同じ workflow の apply の job は違反":  {"jobs:\n", "jobs:\n  apply:\n    steps:\n      - run: make ci-apply-admin-identity RUNNER_MODE=host\n", "plan と apply と drift と lock を残す job と state の取り込み直しの job（apply）を置かないで"},
-		"同じ workflow の plan の job は違反":   {"jobs:\n", "jobs:\n  plan:\n    steps:\n      - run: make ci-plan-admin-identity RUNNER_MODE=host\n", "plan と apply と drift と lock を残す job と state の取り込み直しの job（plan）を置かないで"},
-		"同じ workflow の lock を残す job は違反": {"jobs:\n", "jobs:\n  hold:\n    steps:\n      - run: make ci-hold-admin-identity RUNNER_MODE=host\n", "plan と apply と drift と lock を残す job と state の取り込み直しの job（hold）を置かないで"},
+		"同じ workflow の apply の job は違反":  {"jobs:\n", "jobs:\n  apply:\n    steps:\n      - run: make ci-apply-admin-identity RUNNER_MODE=host\n", "plan と apply と drift と lock を残す job（apply）を置かないで"},
+		"同じ workflow の plan の job は違反":   {"jobs:\n", "jobs:\n  plan:\n    steps:\n      - run: make ci-plan-admin-identity RUNNER_MODE=host\n", "plan と apply と drift と lock を残す job（plan）を置かないで"},
+		"同じ workflow の lock を残す job は違反": {"jobs:\n", "jobs:\n  hold:\n    steps:\n      - run: make ci-hold-admin-identity RUNNER_MODE=host\n", "plan と apply と drift と lock を残す job（hold）を置かないで"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -5746,9 +5745,8 @@ func Test_namedKinds(t *testing.T) {
 		t.Parallel()
 		got, err := namedKinds(cientry.Lookup)
 		require.NoError(t, err)
-		assert.Len(t, got, 9)
+		assert.Len(t, got, 8)
 		assert.Equal(t, cientry.OpsApply, got[cientry.OpsApply].Name)
-		assert.Equal(t, cientry.Reimport, got[cientry.Reimport].Name)
 		assert.Equal(t, cientry.Hold, got[cientry.Hold].Name)
 		assert.Equal(t, cientry.Drift, got[cientry.Drift].Name)
 	})
@@ -5793,7 +5791,7 @@ func Test_entryNames(t *testing.T) {
 	t.Run("違反の文の入口の並びは種別の一覧から組む", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Equal(t, "make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-reimport-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*", entryNames)
+		assert.Equal(t, "make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*", entryNames)
 	})
 
 	t.Run("登録簿のすべての種別を登録簿の順に並べる", func(t *testing.T) {
@@ -5814,11 +5812,11 @@ func Test_entryRegexps(t *testing.T) {
 		got  *regexp.Regexp
 		want string
 	}{
-		"ciEntry":     {ciEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|hold|reimport|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
-		"entryToken":  {entryToken, `\bci-(?:plan|apply|unlock|hold|reimport|drift|opsplan|opsapply|opsverify)-`},
+		"ciEntry":     {ciEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|hold|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
+		"entryToken":  {entryToken, `\bci-(?:plan|apply|unlock|hold|drift|opsplan|opsapply|opsverify)-`},
 		"unlockEntry": {unlockEntry, `\bmake\b.*\bci-(?:unlock)-([a-z0-9-]+)`},
 		"holdEntry":   {holdEntry, `\bmake\b.*\bci-(?:hold)-([a-z0-9-]+)`},
-		"otherEntry":  {otherEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|reimport|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
+		"otherEntry":  {otherEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
 		"applyEntry":  {applyEntry, `\bmake\b.*\bci-(?:apply)-([a-z0-9-]+)`},
 		"planEntry":   {planEntry, `\bmake\b.*\bci-(?:plan)-[a-z0-9-]+`},
 		"runEntry":    {runEntry, `\bmake\b.*\bci-(?:plan|apply|drift)-[a-z0-9-]+`},
@@ -6449,7 +6447,7 @@ func Test_runHold(t *testing.T) {
 		"同じ root の apply が2つなら違反":                  {all(map[string]string{"apply2.yml": applyWorkflow}), "（2 件）"},
 		"lock を残す job の group が式なら違反":              {all(map[string]string{"hold.yaml": strings.Replace(holdWorkflow, holdGroup, "  group: ${{ github.workflow }}\n", 1)}), "lock を残す job の concurrency の group を字面で書いて"},
 		"apply の group が式なら比べられないので違反":             {all(map[string]string{"apply.yml": strings.Replace(applyWorkflow, "  group: terraform-apply-admin\n", "  group: ${{ github.workflow }}\n", 1)}), "lock を残す job の group と同じことを確かめられません"},
-		"lock を残す job を lock の解除の workflow に置けば違反": {all(map[string]string{"hold.yaml": "", "unlock.yaml": unlockWorkflow + strings.SplitN(holdWorkflow, "jobs:\n", 2)[1]}), "lock を残す job と state の取り込み直しの job（hold-admin-identity）を置かないで"},
+		"lock を残す job を lock の解除の workflow に置けば違反": {all(map[string]string{"hold.yaml": "", "unlock.yaml": unlockWorkflow + strings.SplitN(holdWorkflow, "jobs:\n", 2)[1]}), "lock を残す job（hold-admin-identity）を置かないで"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -8312,297 +8310,5 @@ func Test_staticSet(t *testing.T) {
 		for _, g := range applyGates {
 			assert.Contains(t, got, strings.TrimPrefix(g.check, "make "), g.noun)
 		}
-	})
-}
-
-// reimportWorkflow は、workload root の state の取り込み直しの job を1つ持つ workflow。apply の job（applyWorkflow の
-// workload root の job）と同じ group と environment を持つ。
-var reimportWorkflow = strings.Join([]string{
-	"name: Terraform Reimport",
-	"",
-	"on:",
-	"  workflow_dispatch:",
-	"",
-	"permissions:",
-	"  contents: read",
-	"",
-	"concurrency:",
-	"  group: terraform-apply-admin",
-	"  cancel-in-progress: false",
-	"",
-	"jobs:",
-	"  reimport-infra-code-gate:",
-	"    runs-on: ubuntu-24.04",
-	"    permissions:",
-	"      contents: read",
-	"    steps:",
-	"      - run: make infra-code-gate RUNNER_MODE=host",
-	"",
-	"  reimport-admin-workload:",
-	"    needs: reimport-infra-code-gate",
-	"    if: ${{ needs.reimport-infra-code-gate.result == 'success' }}",
-	"    runs-on: ubuntu-24.04",
-	"    environment: admin-apply",
-	"    permissions:",
-	"      contents: read",
-	"      id-token: write",
-	"    steps:",
-	"      - name: Refuse stale commits",
-	"        id: refuse-stale",
-	staleEnv,
-	staleRun,
-	"      - uses: actions/checkout@0000000000000000000000000000000000000000",
-	"        with:",
-	"          persist-credentials: false",
-	"      - run: make ci-aws-credentials CI_ENV=admin CI_ROLE=apply RUNNER_MODE=host",
-	"      - run: make ci-reimport-admin-workload RUNNER_MODE=host",
-	"",
-}, "\n")
-
-const reimportEntryLine = "      - run: make ci-reimport-admin-workload RUNNER_MODE=host\n"
-
-func reimportWith(t *testing.T, from, to string) (workflow.Job, workflowInfo) {
-	t.Helper()
-
-	src := replaced(t, reimportWorkflow, from, to)
-
-	return jobOf(t, src, "reimport-admin-workload"), infoOf(src)
-}
-
-func Test_isReimport(t *testing.T) {
-	t.Parallel()
-
-	for name, c := range map[string]struct {
-		job  workflow.Job
-		want bool
-	}{
-		"make ci-reimport-* を走らせる job": {jobOf(t, reimportWorkflow, "reimport-admin-workload"), true},
-		"lock を残す job":                 {jobOf(t, holdWorkflow, "hold-admin-identity"), false},
-		"apply の job":                  {jobOf(t, applyWorkflow, "apply-admin-identity"), false},
-		"コメントと name: の make ci-reimport- は数えない": {workflow.Job{Lines: lines("      # make ci-reimport-admin-workload", "      - name: make ci-reimport-admin-workload")}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, c.want, isReimport(c.job))
-		})
-	}
-}
-
-func Test_checkReimport(t *testing.T) {
-	t.Parallel()
-
-	t.Run("規則を満たせば違反0件", func(t *testing.T) {
-		t.Parallel()
-
-		job := jobOf(t, reimportWorkflow, "reimport-admin-workload")
-		assert.Empty(t, checkReimport(job, credOf(job), infoOf(reimportWorkflow), formatted))
-		assert.Empty(t, checkJob("r.yaml", job, planPerms, envs, infoOf(reimportWorkflow)), "checkJob も取り込み直しの job として通す")
-	})
-
-	for name, c := range map[string]struct{ from, to, want string }{
-		"push の起動は違反":                                     {"  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n    branches: [admin]\n", "workflow_dispatch だけ"},
-		"workflow_dispatch が無ければ違反":                       {"  workflow_dispatch:\n", "  push:\n", "workflow_dispatch だけ"},
-		"inputs は違反（region を入力に取らない）":                     {"  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      regions:\n        type: string\n", "inputs を置かないで"},
-		"concurrency が無ければ違反":                             {"concurrency:\n  group: terraform-apply-admin\n  cancel-in-progress: false\n", "", "cancel-in-progress: false の concurrency"},
-		"実行中を取り消す concurrency は違反":                        {"  cancel-in-progress: false\n", "  cancel-in-progress: true\n", "cancel-in-progress: false の concurrency"},
-		"refuse-stale が無ければ違反":                            {"        id: refuse-stale\n", "", "refuse-stale の step"},
-		"同じ workflow の apply の job は違反":                   {"jobs:\n", "jobs:\n  apply:\n    steps:\n      - run: make ci-apply-admin-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（apply）を置かないで"},
-		"同じ workflow の lock を残す job は違反":                  {"jobs:\n", "jobs:\n  hold:\n    steps:\n      - run: make ci-hold-admin-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（hold）を置かないで"},
-		"同じ workflow の lock の解除の job は違反":                 {"jobs:\n", "jobs:\n  unlock:\n    steps:\n      - run: make ci-unlock-admin-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（unlock）を置かないで"},
-		"同じ workflow の別 root の取り込み直しの job は違反":            {"jobs:\n", "jobs:\n  other:\n    steps:\n      - run: make ci-reimport-dev-workload RUNNER_MODE=host\n", "ほかの CI の入口を持つ job（other）を置かないで"},
-		"matrix の strategy は違反":                           {"    environment: admin-apply\n", "    environment: admin-apply\n    strategy:\n      matrix:\n        n: [1, 2]\n", "strategy を置かないで"},
-		"refuse-stale の SHA を Pull Request の head にすれば違反": {"SHA: ${{ github.sha }}", "SHA: ${{ github.event.pull_request.head.sha }}", "env: に `SHA: ${{ github.sha }}` をちょうど1つ"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			job, w := reimportWith(t, c.from, c.to)
-			assert.Contains(t, messages(checkReimport(job, credOf(job), w, formatted)), c.want)
-		})
-	}
-
-	for name, c := range map[string]struct{ role, env, want string }{
-		"plan の role は違反":                           {"plan", "admin-plan", "state の取り込み直しの job は apply の role を取ってください（plan）"},
-		"unlock の role は違反":                         {"unlock", "admin-unlock", "state の取り込み直しの job は apply の role を取ってください（unlock）"},
-		"workload root で apply-identity の role は違反": {"apply-identity", "admin-apply-identity", "apply の role を取ってください（apply-identity）"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			src := replaced(t, replaced(t, reimportWorkflow, "CI_ROLE=apply ", "CI_ROLE="+c.role+" "), "environment: admin-apply", "environment: "+c.env)
-			got := messages(checkJob("r.yaml", jobOf(t, src, "reimport-admin-workload"), planPerms, envs, infoOf(src)))
-			assert.Contains(t, got, c.want)
-			assert.NotContains(t, got, "lock の解除の job（make ci-unlock-*）だけが取って", "lock の解除の role の違反を二重に出さない")
-		})
-	}
-}
-
-func Test_checkReimportEntry(t *testing.T) {
-	t.Parallel()
-
-	t.Run("make ci-reimport-* を1回だけ走らせれば違反0件", func(t *testing.T) {
-		t.Parallel()
-
-		assert.Empty(t, checkReimportEntry(jobOf(t, reimportWorkflow, "reimport-admin-workload"), formatted))
-	})
-
-	t.Run("terraform を入れる行と name: とコメントは数えない", func(t *testing.T) {
-		t.Parallel()
-
-		job := workflow.Job{Number: 1, Lines: lines(
-			"          tools: aqua:hashicorp/terraform aqua:aws/aws-cli go",
-			"      - name: make ci-apply-admin-workload terraform",
-			"      # terraform import",
-			"      - run: make ci-reimport-admin-workload RUNNER_MODE=host",
-		)}
-		assert.Empty(t, checkReimportEntry(job, formatted))
-	})
-
-	for name, c := range map[string]struct {
-		lines []string
-		want  string
-	}{
-		"入口が無ければ違反":            {[]string{"      - run: echo"}, "1回だけ走らせてください（0 回）"},
-		"入口が2回なら違反":            {[]string{"      - run: make ci-reimport-admin-workload RUNNER_MODE=host", "      - run: make ci-reimport-admin-workload RUNNER_MODE=host"}, "1回だけ走らせてください（2 回）"},
-		"terraform を直に走らせれば違反": {[]string{"      - run: make ci-reimport-admin-workload RUNNER_MODE=host", "      - run: terraform import x y"}, "terraform を直に走らせず"},
-		"apply の入口を併せ持てば違反":    {[]string{"      - run: make ci-reimport-admin-workload ci-apply-admin-workload RUNNER_MODE=host"}, "他の CI の入口も走らせず"},
-		"lock を残す入口を併せ持てば違反":   {[]string{"      - run: make ci-reimport-admin-workload RUNNER_MODE=host", "      - run: make ci-hold-admin-workload RUNNER_MODE=host"}, "他の CI の入口も走らせず"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Contains(t, messages(checkReimportEntry(workflow.Job{Number: 1, Lines: lines(c.lines...)}, formatted)), c.want)
-		})
-	}
-}
-
-func Test_runReimport(t *testing.T) {
-	t.Parallel()
-
-	// applyWorkflow は identity root の apply の job だけを持つので、取り込み直しの job も identity root へ向ける。
-	reimport := replaced(t, replaced(t, replaced(t, reimportWorkflow, "ci-reimport-admin-workload", "ci-reimport-admin-identity"),
-		"CI_ROLE=apply ", "CI_ROLE=apply-identity "), "    environment: admin-apply\n", "    environment: admin-apply-identity\n")
-	all := func(over map[string]string) map[string]string {
-		m := map[string]string{deployGateAdminFile: planWorkflow, "apply.yml": applyWorkflow, "unlock.yaml": unlockWorkflow, "hold.yaml": holdWorkflow, "reimport.yaml": reimport}
-		maps.Copy(m, over)
-
-		return m
-	}
-
-	t.Run("取り込み直しの job が apply の job と同じ group と environment を持てば成功する", func(t *testing.T) {
-		t.Parallel()
-
-		wf, env := repoWith(t, all(nil), envDecl)
-		var out bytes.Buffer
-		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
-		assert.Contains(t, out.String(), "job 5 件")
-	})
-
-	for name, c := range map[string]struct {
-		files map[string]string
-		want  string
-	}{
-		"group が apply と違えば違反":                    {all(map[string]string{"reimport.yaml": strings.Replace(reimport, "  group: terraform-apply-admin\n", "  group: terraform-reimport-admin\n", 1)}), "apply と並んで走り、lock を奪い合います"},
-		"group が式なら、取り込み直しの job として違反を出す":         {all(map[string]string{"reimport.yaml": strings.Replace(reimport, "  group: terraform-apply-admin\n", "  group: ${{ github.workflow }}\n", 1)}), "state の取り込み直しの job の concurrency の group を字面で書いて"},
-		"apply の workflow が無ければ違反":                {map[string]string{"reimport.yaml": reimport}, "make ci-apply-admin-identity を走らせる apply の job が、ちょうど1つではありません（0 件）"},
-		"取り込み直しの job を lock の解除の workflow に置けば違反": {all(map[string]string{"reimport.yaml": "", "unlock.yaml": unlockWorkflow + strings.SplitN(reimport, "jobs:\n", 2)[1]}), "state の取り込み直しの job（reimport-admin-workload）を置かないで"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			files := maps.Clone(c.files)
-			for k, v := range files {
-				if v == "" {
-					delete(files, k)
-				}
-			}
-			wf, env := repoWith(t, files, envDecl)
-			var out bytes.Buffer
-			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
-			assert.Contains(t, out.String(), c.want)
-		})
-	}
-}
-
-func Test_checkRootCoverage_reimport(t *testing.T) {
-	t.Parallel()
-
-	reimport := func(n int) string {
-		var b strings.Builder
-		b.WriteString("on:\n  workflow_dispatch:\njobs:\n")
-		for i := range n {
-			b.WriteString(fmt.Sprintf("  reimport-%d:\n", i) + rootPerm + "    steps:\n      - run: make ci-reimport-admin-workload RUNNER_MODE=host\n")
-		}
-		return b.String()
-	}
-
-	t.Run("2つの workload root に1つずつなら違反0件、一方に2つならその root だけを報せる", func(t *testing.T) {
-		t.Parallel()
-		jobs := rootJobs("admin-workload", "security-workload")
-		jobs["reimport.yaml"] = "on:\n  workflow_dispatch:\njobs:\n" +
-			"  a:\n" + rootPerm + "    steps:\n      - run: make ci-reimport-admin-workload RUNNER_MODE=host\n" +
-			"  b:\n" + rootPerm + "    steps:\n      - run: make ci-reimport-security-workload RUNNER_MODE=host\n"
-		_, findings, err := checkRootCoverage(rootsWith(t, "admin", "security"), jobs)
-		require.NoError(t, err)
-		assert.Empty(t, messages(findings))
-		jobs["reimport2.yaml"] = "on:\n  workflow_dispatch:\njobs:\n  c:\n" + rootPerm + "    steps:\n      - run: make ci-reimport-security-workload RUNNER_MODE=host\n"
-		_, findings, err = checkRootCoverage(rootsWith(t, "admin", "security"), jobs)
-		require.NoError(t, err)
-		assert.Equal(t, "root security-workload の state の取り込み直しの job が 2 件です（多くとも1件。ADR-0602 決定13）\n", messages(findings))
-	})
-
-	for name, c := range map[string]struct {
-		n    int
-		want string
-	}{
-		"取り込み直しの job が無い root は違反にしない（多くとも1つ）": {0, ""},
-		"取り込み直しの job が1つなら違反0件":                {1, ""},
-		"取り込み直しの job が2つなら違反":                  {2, "root admin-workload の state の取り込み直しの job が 2 件です（多くとも1件。ADR-0602 決定13）\n"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			jobs := rootJobs("admin-workload")
-			if c.n > 0 {
-				jobs["reimport.yaml"] = reimport(c.n)
-			}
-			_, findings, err := checkRootCoverage(rootsWith(t, "admin"), jobs)
-			require.NoError(t, err)
-			assert.Equal(t, c.want, messages(findings))
-		})
-	}
-}
-
-func Test_checkHoldPairing_reimport(t *testing.T) {
-	t.Parallel()
-
-	const (
-		root = "admin-workload"
-		env  = "admin-apply"
-	)
-
-	t.Run("取り込み直しの job も apply の job と照合し、違反を取り込み直しの job の文で出す", func(t *testing.T) {
-		t.Parallel()
-
-		ok := checkHoldPairing([]groupRecord{holdRecord("a", root, "g", cientry.Apply, env), holdRecord("r", root, "g", cientry.Reimport, env)})
-		assert.Empty(t, ok)
-		got := checkHoldPairing([]groupRecord{holdRecord("a", root, "g", cientry.Apply, env), holdRecord("r", root, "g", cientry.Reimport, "admin-apply-identity")})
-		require.Len(t, got, 1)
-		assert.Equal(t, "r", got[0].File)
-		assert.Contains(t, got[0].Message, `environment "admin-apply-identity" が、apply の job j（a）の environment "admin-apply" と違います`)
-	})
-
-	t.Run("取り込み直しの job は、ほかの取り込み直しの job を相手に数えない", func(t *testing.T) {
-		t.Parallel()
-
-		got := holdProblem(holdRecord("r", root, "g", cientry.Reimport, env), []groupRecord{holdRecord("s", root, "g", cientry.Reimport, env)})
-		assert.Contains(t, got, "（0 件）")
-	})
-
-	t.Run("apply の group を読めなければ、取り込み直しの job の文で出す", func(t *testing.T) {
-		t.Parallel()
-
-		got := holdProblem(holdRecord("r", root, "g", cientry.Reimport, env), []groupRecord{holdRecord("a", root, "${{ x }}", cientry.Apply, env)})
-		assert.Contains(t, got, "state の取り込み直しの job の group と同じことを確かめられません")
 	})
 }
