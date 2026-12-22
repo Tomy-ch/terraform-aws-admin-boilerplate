@@ -20,6 +20,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/tfexec"
 	"terraform-aws-boilerplate/scripts/lib/tflock"
 	"terraform-aws-boilerplate/scripts/lib/toolrun"
+	"terraform-aws-boilerplate/scripts/lib/unitresult"
 	"terraform-aws-boilerplate/scripts/lib/workdir"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -89,6 +90,14 @@ func runEach(name string, targets []target, w io.Writer, detect []int, cmdOf fun
 // 出力を w へ流せないときは、新しい対象を起動せず、起動済みの終わりを待って返します。起動済みの対象の出力は、
 // 打ち切った後も targets の順に流します。打ち切った対象より前に落ちたディレクトリは文面にだけ添えます。
 func runEachN(name string, targets []target, w io.Writer, detect []int, jobs int, cmdOf func(target) *exec.Cmd) error {
+	_, err := runEachStatus(name, targets, w, detect, jobs, cmdOf)
+
+	return err
+}
+
+// runEachStatus は [runEachN] と同じく走らせ、targets の順に、対象ごとの結果も返します。走って 0 で終わった対象は
+// Success、落ちたディレクトリとして数えた対象は Failure、起動しなかったか、打ち切りの原因になった対象は NotRun です。
+func runEachStatus(name string, targets []target, w io.Writer, detect []int, jobs int, cmdOf func(target) *exec.Cmd) ([]unitresult.Status, error) {
 	type outcome struct {
 		done bool
 		out  bytes.Buffer
@@ -118,11 +127,18 @@ func runEachN(name string, targets []target, w io.Writer, detect []int, jobs int
 			stop()
 		}
 	}
+	// statuses は targets の順の判定。打ち切り（起動の失敗・検出でない終了コード・出力の失敗）の対象と、その後の対象は、
+	// 並行に走り終えていても NotRun のまま残す。
+	statuses := make([]unitresult.Status, len(targets))
+	for i := range statuses {
+		statuses[i] = unitresult.NotRun
+	}
 	emit := func(stop func()) {
 		for next < len(results) && results[next].done {
 			r, t := &results[next], targets[next]
 			put(r.out.Bytes(), t, stop)
 			r.out = bytes.Buffer{}
+			ok := abortErr == nil && writeErr == nil
 			switch {
 			case abortErr != nil:
 			case r.err != nil:
@@ -132,6 +148,13 @@ func runEachN(name string, targets []target, w io.Writer, detect []int, jobs int
 			case r.code != 0:
 				put(fmt.Appendf(nil, "%s: %s: exit status %d\n", name, t.path, r.code), t, stop)
 				failed = append(failed, t.path)
+				if ok && writeErr == nil {
+					statuses[next] = unitresult.Failure
+				}
+			default:
+				if ok {
+					statuses[next] = unitresult.Success
+				}
 			}
 			next++
 		}
@@ -150,27 +173,54 @@ func runEachN(name string, targets []target, w io.Writer, detect []int, jobs int
 		emit(stop)
 	})
 	if abortErr != nil || writeErr != nil {
-		return xerrors.Join(abortErr, writeErr)
+		return statuses, xerrors.Join(abortErr, writeErr)
 	}
 	if dispatched != len(targets) || next != len(targets) {
-		return xerrors.Wrapf(errTool, "%s: %d 件のうち %d 件しか結果を受けていません", name, len(targets), next)
+		return statuses, xerrors.Wrapf(errTool, "%s: %d 件のうち %d 件しか結果を受けていません", name, len(targets), next)
 	}
 	if len(failed) > 0 {
 		if _, err := fmt.Fprintf(w, "❌ %s が落ちたディレクトリ: %s\n", name, strings.Join(failed, " ")); err != nil {
-			return xerrors.Wrapf(errTool, "%s: 落ちたディレクトリの報告を流せません: %v", name, err)
+			return statuses, xerrors.Wrapf(errTool, "%s: 落ちたディレクトリの報告を流せません: %v", name, err)
 		}
 
-		return xerrors.Wrapf(errDirsFailed, "%s: %d 件", name, len(failed))
+		return statuses, xerrors.Wrapf(errDirsFailed, "%s: %d 件", name, len(failed))
 	}
 
-	return nil
+	return statuses, nil
+}
+
+// runEachUnits は [runEachStatus] で走らせ、units が空でなければ、対象ごとの結果を units へ書きます（name を段とし、
+// 対象の rel を単位とする）。走らせた結果のエラーと書き込みのエラーを合わせて返します。
+func runEachUnits(name, units string, targets []target, w io.Writer, detect []int, jobs int, cmdOf func(target) *exec.Cmd) error {
+	statuses, err := runEachStatus(name, targets, w, detect, jobs, cmdOf)
+	if units == "" {
+		return err
+	}
+
+	out := make([]unitresult.Unit, len(targets))
+	for i, t := range targets {
+		out[i] = unitresult.Unit{Stage: name, Unit: t.rel, Status: statuses[i]}
+	}
+
+	if werr := unitresult.Write(units, out); werr != nil {
+		return xerrors.Join(err, xerrors.Wrapf(errTool, "%s: 単位ごとの結果を書けません: %v", name, werr))
+	}
+
+	return err
+}
+
+// unitsFlag は、単位ごとの結果を書くファイルの flag を足します。空なら書きません。
+func unitsFlag(f *flag.FlagSet, units *string) {
+	f.StringVar(units, "units", "", "対象ごとの結果を書く JSON のファイル（空なら書かない）")
 }
 
 // runFmt は、root ごとに terraform fmt を起動します。fmt は root の下を再帰で見るので、ディレクトリごとには起動しません。
 func runFmt(args []string, w io.Writer, tool toolFunc) error {
 	var check bool
+	var units string
 	s, err := parseCommon("fmt", args, w, func(f *flag.FlagSet) {
 		f.BoolVar(&check, "check", false, "書き換えずに、整っていなければ落とす")
+		unitsFlag(f, &units)
 	})
 	if err != nil {
 		return err
@@ -201,7 +251,7 @@ func runFmt(args []string, w io.Writer, tool toolFunc) error {
 		detect = detectFmtCheck
 	}
 
-	return runEach(name, targets, w, detect, func(t target) *exec.Cmd { return tool(context.Background(), t.path, env, step) })
+	return runEachUnits(name, units, targets, w, detect, 1, func(t target) *exec.Cmd { return tool(context.Background(), t.path, env, step) })
 }
 
 // parseData は、-data を持つサブコマンドの引数を読み、対象のディレクトリを返します。
@@ -500,7 +550,11 @@ func placeAliasStub(dir string) (func() error, error) {
 // runTest は、*.tftest.hcl を持つディレクトリで terraform test を起動します。そうしたディレクトリが0件なら落とします。
 func runTest(args []string, w io.Writer, tool toolFunc) error {
 	var jobs int
-	data, targets, err := parseData("test", args, w, func(f *flag.FlagSet) { jobsFlag(f, &jobs) })
+	var units string
+	data, targets, err := parseData("test", args, w, func(f *flag.FlagSet) {
+		jobsFlag(f, &jobs)
+		unitsFlag(f, &units)
+	})
 	if err != nil {
 		return err
 	}
@@ -521,7 +575,7 @@ func runTest(args []string, w io.Writer, tool toolFunc) error {
 		return xerrors.Wrap(errNoTargets, "*.tftest.hcl を持つディレクトリが0件です")
 	}
 
-	if err := runEachN("tf-test", tested, w, nil, jobs, func(t target) *exec.Cmd {
+	if err := runEachUnits("tf-test", units, tested, w, nil, jobs, func(t target) *exec.Cmd {
 		return tool(context.Background(), t.path, tfexec.Env(os.Environ(), "TF_DATA_DIR="+tfexec.DataDir(data, t.rel)), stepTest)
 	}); err != nil {
 		return err
@@ -535,8 +589,9 @@ func runTest(args []string, w io.Writer, tool toolFunc) error {
 // 起動します。ruleset は mise が mise.lock の照合値で取ったものを使い、TFLint には取らせません（tflint --init を
 // 走らせない）。TFLint は置かれた plugin の版を確かめないので、ここで確かめます。
 func runLint(args []string, w io.Writer, tool toolFunc) error {
-	var config, ruleset, miseToml string
+	var config, ruleset, miseToml, units string
 	s, err := parseCommon("lint", args, w, func(f *flag.FlagSet) {
+		unitsFlag(f, &units)
 		f.StringVar(&config, "config", "", "TFLint の設定（.tflint.hcl）")
 		f.StringVar(&ruleset, "ruleset", "", "AWS ruleset の実行ファイル（"+rulesetFile+"）")
 		f.StringVar(&miseToml, "mise", "", "ruleset の版を宣言する mise.toml")
@@ -569,7 +624,7 @@ func runLint(args []string, w io.Writer, tool toolFunc) error {
 		return err
 	}
 
-	return runEach("tf-lint", targets, w, detectLint, func(t target) *exec.Cmd { return tool(context.Background(), t.path, env, stepLint) })
+	return runEachUnits("tf-lint", units, targets, w, detectLint, 1, func(t target) *exec.Cmd { return tool(context.Background(), t.path, env, stepLint) })
 }
 
 // rulesetKey は AWS ruleset を宣言する mise.toml のキーです。取得元を terraform-linters の org に限るのは、このキーと

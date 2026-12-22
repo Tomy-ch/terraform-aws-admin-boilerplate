@@ -134,6 +134,11 @@
       "reason": "lockfile から入れた node_modules/.bin の npm の道具に process を置き換える。shebang が node を PATH から探す"
     },
     {
+      "at": "promotion-compat.realExec",
+      "runs": "tool:promotion-egress",
+      "reason": "各デプロイブランチの先頭の scripts から build した受付の道具（promotion-egress・promotion-order・promotion-lock）を、build の出力のパスで起動する。外のコマンドを起動するのは promotion-egress の read（git）だけで、promotion-order と promotion-lock の contract は何も起動しない"
+    },
+    {
       "at": "tf-local.appliedCommand",
       "runs": "tool:bootstrap-check",
       "reason": "make が tmp/bin にビルドした bootstrap-check を絶対パスで起動する"

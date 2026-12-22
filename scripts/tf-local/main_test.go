@@ -29,6 +29,7 @@ const (
 	backendOK    = "terraform {\n  backend \"s3\" {\n    key    = \"identity/terraform.tfstate\"\n    region = \"ap-northeast-1\"\n  }\n}\n"
 	providersOK  = "provider \"aws\" {\n  region = \"ap-northeast-1\"\n}\n"
 	commitSHA    = "0123456789abcdef0123456789abcdef01234567"
+	treeSHA      = "89abcdef0123456789abcdef0123456789abcdef"
 )
 
 type failingWriter struct{}
@@ -66,6 +67,8 @@ func stubGitWith(revParse, status, failOn string) func(args ...string) (string, 
 		switch {
 		case slices.Equal(args, []string{"rev-parse", "HEAD"}):
 			return revParse, nil
+		case slices.Equal(args, []string{"rev-parse", "HEAD^{tree}"}):
+			return treeSHA + "\n", nil
 		case slices.Equal(args, []string{"status", "--porcelain"}):
 			return status, nil
 		}

@@ -1258,7 +1258,7 @@ func Test_check(t *testing.T) {
 		n, f := check(deployGateAdminFile, strings.Replace(planWorkflow, "      id-token: write\n", "", 1), envs)
 		assert.Zero(t, n)
 		require.Len(t, f, 1, messages(f))
-		assert.Regexp(t, `^job plan-admin-identity は CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を走らせますが（\d+ 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません$`, f[0].Message)
+		assert.Regexp(t, `^job plan-admin-identity は CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-reimport-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を走らせますが（\d+ 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません$`, f[0].Message)
 		before, _, found := strings.Cut(planWorkflow, "  plan-admin-identity:\n")
 		require.True(t, found)
 		assert.Equal(t, strings.Count(before, "\n")+1, f[0].Line)
@@ -1290,7 +1290,7 @@ func Test_check(t *testing.T) {
 		n, f := check(deployGateAdminFile, "on:\n  push:\nx: make ci-apply-a\n", envs)
 		assert.Zero(t, n)
 		require.Len(t, f, 1, messages(f))
-		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 1 件のうち 1 件を、job の行として読めません", f[0].Message)
+		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-reimport-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 1 件のうち 1 件を、job の行として読めません", f[0].Message)
 	})
 
 	t.Run("job の外の入口が2行なら2件と報せる", func(t *testing.T) {
@@ -1300,7 +1300,7 @@ func Test_check(t *testing.T) {
 		assert.Equal(t, 1, n)
 		require.Len(t, f, 1, messages(f))
 		require.Equal(t, 1, strings.Count(planWorkflow, "ci-plan-"), "planWorkflow の入口の行の数が前提と違う")
-		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 3 件のうち 2 件を、job の行として読めません", f[0].Message)
+		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-reimport-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 3 件のうち 2 件を、job の行として読めません", f[0].Message)
 	})
 
 	t.Run("permissions を持たない入口の job は違反にする", func(t *testing.T) {
@@ -1348,7 +1348,7 @@ func Test_check(t *testing.T) {
 				f = f[1:]
 			}
 			require.Len(t, f, 1, messages(f))
-			assert.Regexp(t, `^CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を持つ行 \d+ 件のうち 1 件を、job の行として読めません$`, f[0].Message)
+			assert.Regexp(t, `^CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-reimport-\*・ci-drift-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を持つ行 \d+ 件のうち 1 件を、job の行として読めません$`, f[0].Message)
 		})
 	}
 
@@ -5650,7 +5650,19 @@ func Test_jobKind(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		// pendingKinds は、登録簿に先に入れ、ci.mk の入口とこの検査の規則を後の変更で足す種別（lib/cientry の TestCheckDeclared
+		// と同じ。所有者の決定 2026-12-22）。規則を足すまでは apply の job として検査する。reimport は、state の取り込み直しの
+		// 入口を入れ直す Pull Request で、ここから消す。入口か規則を足したのにここに残っていれば、この検査が落とす。
+		pendingKinds := []string{cientry.Reimport}
+		t.Run("pendingKinds の種別の入口は実物の ci.mk に無い", func(t *testing.T) {
+			t.Parallel()
+			assertPendingAbsent(t, pendingKinds)
+		})
 		for _, k := range cientry.Kinds() {
+			if slices.Contains(pendingKinds, k.Name) {
+				assertPendingJobKind(t, k, jobWith)
+				continue
+			}
 			if k.EnvOnly() {
 				t.Run(k.Name+" の入口を持つ job は、種別の規則を持たないので apply の job として検査する", func(t *testing.T) {
 					t.Parallel()
@@ -5791,7 +5803,7 @@ func Test_entryNames(t *testing.T) {
 	t.Run("違反の文の入口の並びは種別の一覧から組む", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Equal(t, "make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*", entryNames)
+		assert.Equal(t, "make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-reimport-*・ci-drift-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*", entryNames)
 	})
 
 	t.Run("登録簿のすべての種別を登録簿の順に並べる", func(t *testing.T) {
@@ -5812,11 +5824,11 @@ func Test_entryRegexps(t *testing.T) {
 		got  *regexp.Regexp
 		want string
 	}{
-		"ciEntry":     {ciEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|hold|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
-		"entryToken":  {entryToken, `\bci-(?:plan|apply|unlock|hold|drift|opsplan|opsapply|opsverify)-`},
+		"ciEntry":     {ciEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|hold|reimport|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
+		"entryToken":  {entryToken, `\bci-(?:plan|apply|unlock|hold|reimport|drift|opsplan|opsapply|opsverify)-`},
 		"unlockEntry": {unlockEntry, `\bmake\b.*\bci-(?:unlock)-([a-z0-9-]+)`},
 		"holdEntry":   {holdEntry, `\bmake\b.*\bci-(?:hold)-([a-z0-9-]+)`},
-		"otherEntry":  {otherEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
+		"otherEntry":  {otherEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|reimport|drift|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
 		"applyEntry":  {applyEntry, `\bmake\b.*\bci-(?:apply)-([a-z0-9-]+)`},
 		"planEntry":   {planEntry, `\bmake\b.*\bci-(?:plan)-[a-z0-9-]+`},
 		"runEntry":    {runEntry, `\bmake\b.*\bci-(?:plan|apply|drift)-[a-z0-9-]+`},
@@ -8311,4 +8323,30 @@ func Test_staticSet(t *testing.T) {
 			assert.Contains(t, got, strings.TrimPrefix(g.check, "make "), g.noun)
 		}
 	})
+}
+
+// assertPendingJobKind は、規則をまだ持たない種別 k の入口だけを持つ job が、両方の root で apply の job として扱われることを
+// 見ます。k の規則を足したら、Test_jobKind の pendingKinds から k を外す。
+func assertPendingJobKind(t *testing.T, k cientry.Kind, jobWith func(*testing.T, ...string) workflow.Job) {
+	t.Helper()
+
+	for _, root := range []cientry.Root{cientry.RootIdentity, cientry.RootWorkload} {
+		t.Run(k.Name+" の入口だけを持つ job は、規則を足すまで apply の job（"+string(root)+"）", func(t *testing.T) {
+			t.Parallel()
+			job := jobWith(t, "make ci-"+k.Name+"-admin-"+string(root)+" RUNNER_MODE=host")
+			assert.Equal(t, cientry.Apply, jobKind(job, k.Role(root)), "%s の規則が在ります。pendingKinds から外してください", k.Name)
+		})
+	}
+}
+
+// assertPendingAbsent は、pending の種別の入口が実物の ci.mk に無いことを見ます。
+func assertPendingAbsent(t *testing.T, pending []string) {
+	t.Helper()
+
+	entries, err := cientry.ParseRepo(filepath.Join("..", ".."))
+	require.NoError(t, err)
+	for _, name := range pending {
+		assert.False(t, slices.ContainsFunc(entries, func(e cientry.Entry) bool { return e.Kind.Name == name }),
+			"%s の入口が ci.mk に在ります。規則を足し、pendingKinds から外してください", name)
+	}
 }
