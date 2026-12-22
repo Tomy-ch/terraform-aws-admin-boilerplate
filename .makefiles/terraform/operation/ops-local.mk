@@ -36,7 +36,7 @@ define OPS_LOCAL_RUN
 @$(call BUILD_SCRIPT_HOST,ops-migrate)
 @set -eu; \
 	for v in OPS_LOCAL_PROFILE OPS_LOCAL_ENV OPS_LOCAL_ACCOUNT OPS_LOCAL_EXECUTION_ID OPS_LOCAL_LEDGER_BUCKET OPS_LOCAL_REGION; do \
-		eval "test -n \"\$${$$v}\"" || { echo "❌ $$v（make の変数は OPS_LOCAL_ を外した名前）が空です" >&2; exit 2; }; \
+		eval "test -n \"\$${$$v}\"" || { echo "❌ $${v}（make の変数は OPS_LOCAL_ を外した名前）が空です" >&2; exit 2; }; \
 	done; \
 	printf '%s\n' "$$OPS_LOCAL_EXECUTION_ID" | grep -Eqx '[a-z0-9][a-z0-9-]{0,63}' || { echo "❌ EXECUTION_ID は英小文字・数字で始まる、英小文字・数字・ハイフンの64文字以内です" >&2; exit 2; }; \
 	unset_env=$$($(call TF_LOCAL,env-unset)); \
@@ -48,7 +48,7 @@ define OPS_LOCAL_RUN
 	cred=$$(mktemp "$(OPS_LOCAL_DIR)/$$OPS_LOCAL_EXECUTION_ID/$(1).XXXXXXXX"); \
 	env $$unset_env $(AWS_BIN) sts assume-role --profile "$$OPS_LOCAL_PROFILE" --role-arn "$(OPS_LOCAL_ROLE_ARN)" --role-session-name "$$OPS_LOCAL_EXECUTION_ID" --duration-seconds 3600 --output json > "$$cred"; \
 	rc=0; env $$unset_env ./$(SCRIPT_BIN)/ops-migrate $(2) || rc=$$?; \
-	$(if $(filter 1,$(3)),if test -n "$$OPS_LOCAL_STOP_AFTER_ACCEPT" && test "$$rc" -eq 3; then keep=1; echo "資格情報のファイル: $$cred（試験の後に片付ける）"; fi;) \
+	$(if $(filter 1,$(3)),if test -n "$$OPS_LOCAL_STOP_AFTER_ACCEPT" && test "$$rc" -eq 3; then keep=1; echo "資格情報のファイル: $${cred}（試験の後に片付ける）"; fi;) \
 	exit $$rc
 endef
 

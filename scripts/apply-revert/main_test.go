@@ -654,55 +654,60 @@ func Test_revertRange(t *testing.T) {
 func Test_touchesWorkflows(t *testing.T) {
 	t.Parallel()
 
-	h := newHistory(t)
-	r := (&fake{dir: h.dir}).runner()
-	worktree := func(t *testing.T, args ...string) {
-		t.Helper()
-		worktreeMu.Lock()
-		defer worktreeMu.Unlock()
-		git(t, h.dir, append([]string{"worktree"}, args...)...)
-	}
-	commit := func(t *testing.T, from string, change func(dir string)) string {
+	// 並列のサブテストは、それぞれ自分のリポジトリで worktree を作る。worktree の作成と、同じリポジトリでの兄弟の
+	// add・commit を並行させない。
+	commit := func(t *testing.T, h history, from string, change func(dir string)) string {
 		t.Helper()
 		w := t.TempDir()
-		worktree(t, "add", "-q", "--detach", w, from)
-		t.Cleanup(func() { worktree(t, "remove", "--force", w) })
+		git(t, h.dir, "worktree", "add", "-q", "--detach", w, from)
+		t.Cleanup(func() { git(t, h.dir, "worktree", "remove", "--force", w) })
 		change(w)
 		git(t, w, "add", "-A")
 		git(t, w, "commit", "-q", "-m", "change")
 		return git(t, w, "rev-parse", "HEAD")
 	}
-	write := func(dir, path string) {
+	write := func(t *testing.T, dir, path string) {
+		t.Helper()
 		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, path), []byte("x\n"), 0o600))
 	}
 
 	for name, c := range map[string]struct {
-		from   func() string
-		change func(dir string)
+		from   func(h history) string
+		change func(t *testing.T, dir string)
 		want   bool
 	}{
-		"workflows の外だけなら false":                {func() string { return h.base }, func(d string) { write(d, "x.tf") }, false},
-		"workflows に足せば true":                   {func() string { return h.base }, func(d string) { write(d, ".github/workflows/a.yaml") }, true},
-		"接頭辞だけ同じ workflows-x/ は false":          {func() string { return h.base }, func(d string) { write(d, ".github/workflows-x/a.yaml") }, false},
-		"同じ .github の下でも workflows でなければ false": {func() string { return h.base }, func(d string) { write(d, ".github/CODEOWNERS") }, false},
-		"workflow を消せば true": {func() string { return h.workflowHead }, func(d string) {
+		"workflows の外だけなら false": {func(h history) string { return h.base }, func(t *testing.T, d string) { write(t, d, "x.tf") }, false},
+		"workflows に足せば true": {func(h history) string { return h.base }, func(t *testing.T, d string) {
+			write(t, d, ".github/workflows/a.yaml")
+		}, true},
+		"接頭辞だけ同じ workflows-x/ は false": {func(h history) string { return h.base }, func(t *testing.T, d string) {
+			write(t, d, ".github/workflows-x/a.yaml")
+		}, false},
+		"同じ .github の下でも workflows でなければ false": {func(h history) string { return h.base }, func(t *testing.T, d string) {
+			write(t, d, ".github/CODEOWNERS")
+		}, false},
+		"workflow を消せば true": {func(h history) string { return h.workflowHead }, func(t *testing.T, d string) {
 			require.NoError(t, os.Remove(filepath.Join(d, ".github/workflows/x.yaml")))
 		}, true},
-		"空白を含む名前の workflow も true": {func() string { return h.base }, func(d string) { write(d, ".github/workflows/a b.yaml") }, true},
+		"空白を含む名前の workflow も true": {func(h history) string { return h.base }, func(t *testing.T, d string) {
+			write(t, d, ".github/workflows/a b.yaml")
+		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			from := c.from()
-			to := commit(t, from, c.change)
-			got, err := touchesWorkflows(r, from, to)
+			h := newHistory(t)
+			from := c.from(h)
+			to := commit(t, h, from, func(dir string) { c.change(t, dir) })
+			got, err := touchesWorkflows((&fake{dir: h.dir}).runner(), from, to)
 			require.NoError(t, err)
 			assert.Equal(t, c.want, got)
 		})
 	}
 	t.Run("commit を解決できなければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		_, err := touchesWorkflows(r, strings.Repeat("0", 40), h.head)
+		h := newHistory(t)
+		_, err := touchesWorkflows((&fake{dir: h.dir}).runner(), strings.Repeat("0", 40), h.head)
 		require.ErrorIs(t, err, errGit)
 	})
 }
