@@ -1918,6 +1918,15 @@ func Test_resumeTag(t *testing.T) {
 	})
 
 	//nolint:paralleltest // t.Chdir を使うため並列化不可
+	t.Run("達成の記録の後ろに余分な値があれば、照会の前に errResumeRecord", func(t *testing.T) {
+		f := resumeFixture(t, append(metRecord(t, true, "v1.2.4", fakeSHA), []byte("{}\n")...))
+		err := resumeTag(f.runner(), "v1.2.4")
+		require.ErrorIs(t, err, errResumeRecord)
+		assert.Contains(t, err.Error(), "余分な値")
+		assert.Equal(t, []string{fetchTagsCall, tagListCall, "git rev-parse --verify v1.2.4^{commit}", "git rev-parse --verify v1.2.4^{tree}"}, f.calls)
+	})
+
+	//nolint:paralleltest // t.Chdir を使うため並列化不可
 	t.Run("Release が在り asset が無ければ、作らずに添えてから読み戻す", func(t *testing.T) {
 		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
 		f.outputs[releaseListCall] = "v1.2.4\n"

@@ -18,7 +18,14 @@ func TestRecord_Table(t *testing.T) {
 		assert.Contains(t, table, "## Release の記録（達成）")
 		assert.Contains(t, table, "| finops | tf-validate | 4/4 | 達成 |")
 		assert.Equal(t, 1, strings.Count(table, "| finops | tf-validate |"))
-		assert.Equal(t, len(groups(Judge(goodInput()).Usecases[0].Rows)), strings.Count(table, "| finops |"))
+		checks := map[string]bool{}
+		for _, row := range Judge(goodInput()).Usecases[0].Rows {
+			checks[row.Check] = true
+		}
+		for c := range checks {
+			assert.Equal(t, 1, strings.Count(table, "| finops | "+c+" |"), c)
+		}
+		assert.Equal(t, len(checks), strings.Count(table, "| finops |"))
 		assert.Contains(t, table, "| finops | drift | 2/2 | 達成 |")
 		assert.Contains(t, table, "drift の plan は Policy を掛けない")
 		assert.NotContains(t, table, "未達の理由")

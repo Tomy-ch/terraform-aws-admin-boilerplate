@@ -569,6 +569,25 @@ func Test_recorder_jobs(t *testing.T) {
 		})
 	}
 
+	t.Run("頁の間で total_count が変われば ErrAPI", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.api.set(path, `{"total_count":1,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
+		fx.api.next[apiBase+path] = apiBase + path + "&page=2"
+		fx.api.set(path+"&page=2", `{"total_count":2,"jobs":[{"name":"b","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
+		_, err := fx.c.jobs(run)
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+	})
+
+	t.Run("次の頁を読めなければ、読めた頁で済ませずに ErrAPI", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.api.set(path, `{"total_count":2,"jobs":[{"name":"a","status":"completed","conclusion":"success","run_attempt":1,"run_id":11}]}`)
+		fx.api.next[apiBase+path] = apiBase + path + "&page=2"
+		_, err := fx.c.jobs(run)
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+	})
+
 	t.Run("次の頁が別の資源を指せば ErrAPI", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
@@ -618,9 +637,10 @@ func Test_recorder_artifact(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{
-		"上限を超える":  `{"total_count":1,"artifacts":[{"id":1,"name":"units-tf-lint-1","size_in_bytes":99999999}]}`,
-		"空":       `{"total_count":1,"artifacts":[{"id":1,"name":"units-tf-lint-1","size_in_bytes":0}]}`,
-		"一覧の形が違う": `{"artifacts":[]}`,
+		"上限を超える":                `{"total_count":1,"artifacts":[{"id":1,"name":"units-tf-lint-1","size_in_bytes":99999999}]}`,
+		"空":                     `{"total_count":1,"artifacts":[{"id":1,"name":"units-tf-lint-1","size_in_bytes":0}]}`,
+		"一覧の形が違う":               `{"artifacts":[]}`,
+		"件数が total_count と合わない": `{"total_count":2,"artifacts":[{"id":1,"name":"units-tf-lint-1","size_in_bytes":10}]}`,
 	} {
 		t.Run(name+"なら errArtifact", func(t *testing.T) {
 			t.Parallel()
@@ -691,6 +711,26 @@ func Test_extract(t *testing.T) {
 		}
 		require.NoError(t, zw.Close())
 		_, err := extract(buf.Bytes(), filepath.Join(t.TempDir(), "out"))
+		require.ErrorIs(t, err, errArtifact)
+	})
+
+	t.Run("開ける zip の中に読めないファイルがあれば errArtifact", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, name := range []string{"good.json", "bad.json"} {
+			w, err := zw.Create(name)
+			require.NoError(t, err)
+			_, err = w.Write([]byte("content-" + name))
+			require.NoError(t, err)
+		}
+		require.NoError(t, zw.Close())
+		raw := buf.Bytes()
+		// bad.json の中身の1バイトを変え、CRC を合わなくする。zip は開けるが、そのファイルは読めない。
+		i := bytes.Index(raw, []byte("content-bad.json"))
+		require.Positive(t, i)
+		raw[i] ^= 0xff
+		_, err := extract(raw, filepath.Join(t.TempDir(), "out"))
 		require.ErrorIs(t, err, errArtifact)
 	})
 
@@ -777,7 +817,10 @@ func Test_recorder_write(t *testing.T) {
 	t.Run("達成なら記録と表と Release の本文を書き、記録の JSON を返す", func(t *testing.T) {
 		t.Parallel()
 		c := recorder{dir: t.TempDir()}
-		rec := releaserecord.Record{Met: true, SHA: fakeSHA, Release: "v1.0.0"}
+		rec := releaserecord.Record{Met: true, SHA: fakeSHA, Release: "v1.0.0", Usecases: []releaserecord.Usecase{{
+			Name: "finops", Met: true,
+			Rows: []releaserecord.Row{{Check: "tf-lint", Unit: "u", Status: releaserecord.Met}, {Check: "drift", Unit: "env/prd", Status: releaserecord.Met}},
+		}}}
 		out, err := c.write(rec, "note\n")
 		require.NoError(t, err)
 		assert.Equal(t, fakeSHA, out.SHA)
@@ -791,6 +834,8 @@ func Test_recorder_write(t *testing.T) {
 		notes, err := os.ReadFile(out.Notes)
 		require.NoError(t, err)
 		assert.Equal(t, "note\n\n"+rec.Table(), string(notes))
+		assert.Contains(t, string(notes), "| finops | tf-lint | 1/1 | 達成 |")
+		assert.Contains(t, string(notes), "| finops | drift | 1/1 | 達成 |")
 	})
 
 	t.Run("未達なら記録と表を書いたうえで errUnmet で、本文を書かない", func(t *testing.T) {
