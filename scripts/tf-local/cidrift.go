@@ -20,6 +20,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/cientry"
+	"terraform-aws-boilerplate/scripts/lib/driftrecord"
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/ownedattrs"
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
@@ -644,11 +645,17 @@ var driftRequired = []string{stagePrepare, stageInit, stageLockBefore, stagePlan
 
 // ciFinishDrift は drift の入口の ci-finish です。すべての段が終わっていれば、job summary に判定と項目を、
 // GITHUB_OUTPUT に result・count・digest を書き、drift と未確定なら判定として落ちる。段が終わっていなければ
-// result を書かずに落ちる（読み手は空の result を失敗とする）。
+// result を書かずに落ちる（読み手は空の result を失敗とする）。plan の段が終わっていれば、どちらの経路でも、plan した
+// commit と木を GITHUB_OUTPUT の planned-sha・planned-tree に書く（ci-drift-records が記録に組む）。
 func ciFinishDrift(s ciState, d deps) (string, error) {
 	for _, step := range driftRequired {
 		if !slices.Contains(s.Done, step) {
 			s.fail(step)
+		}
+	}
+	if slices.Contains(s.Done, stagePlan) {
+		if err := writePlanned(d); err != nil {
+			return "", xerrors.Join(errCIOutput, err)
 		}
 	}
 	if s.Stage != "" {
@@ -970,4 +977,77 @@ func reportSummary(outcomes []rootOutcome, r driftReport) string {
 	fmt.Fprintf(&b, "\n昇格の前の root: %d 件\n\nissue: %s、通知: %s、通知の後の issue: %s\n", unpromoted, r.State, r.Notify, map[string]string{"": "書かない"}[r.MarkState]+r.MarkState)
 
 	return b.String()
+}
+
+// writePlanned は、作業ディレクトリの HEAD（drift の job が checkout した、plan した commit）とその木を、
+// GITHUB_OUTPUT の planned-sha・planned-tree に書きます。
+func writePlanned(d deps) error {
+	sha, err := d.git("rev-parse", "HEAD")
+	if err != nil {
+		return xerrors.Wrapf(err, "plan した commit を git から読めません")
+	}
+	tree, err := d.git("rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return xerrors.Wrapf(err, "plan した commit の木を git から読めません")
+	}
+
+	return appendGitHub(envValue(d.environ, "GITHUB_OUTPUT"), fmt.Sprintf("planned-sha=%s\nplanned-tree=%s\n", strings.TrimSpace(sha), strings.TrimSpace(tree)))
+}
+
+// ciDriftRecordsStep は、報告の job の needs（CI_NEEDS）から、drift の入口の root ごとに、drift の job が plan した
+// commit と木と判定の記録を -out の下に書きます（drift-record-<env>-<root>.json）。drift の job は資格情報を持つので、
+// artifact に上げる action を置けない。資格情報を持たない報告の job が、job の outputs から記録を組む。plan した
+// commit と木を出さなかった job（plan の前で落ちた・昇格の前）の記録は書かない（読み手は無い記録を未達とする）。記録が
+// 1つも無くても、drift の報告を止めないよう失敗にせず、警告を返す。clean は job が成功したときだけ clean とする。
+func ciDriftRecordsStep(args []string, d deps) (string, error) {
+	fs := flag.NewFlagSet("ci-drift-records", flag.ContinueOnError)
+	fs.SetOutput(d.stderr)
+	out := fs.String("out", "", "")
+	if err := fs.Parse(args); err != nil {
+		return "", xerrors.Wrap(errUsage, err.Error())
+	}
+	if *out == "" || fs.NArg() > 0 {
+		return "", errUsage
+	}
+	entries, err := cientry.ParseRepo(d.root)
+	if err != nil {
+		return "", xerrors.Wrap(errDriftReport, err.Error())
+	}
+	var needs map[string]needsJob
+	if err := json.Unmarshal([]byte(envValue(d.environ, "CI_NEEDS")), &needs); err != nil || len(needs) == 0 {
+		return "", xerrors.Wrap(errDriftReport, "CI_NEEDS が needs の JSON ではありません")
+	}
+	written := 0
+	for _, e := range entries {
+		if e.Kind.Name != cientry.Drift {
+			continue
+		}
+		root := e.Env + "-" + string(e.Root)
+		n, ok := needs[driftJobPrefix+root]
+		if !ok {
+			return "", xerrors.Wrapf(errDriftReport, "needs に %s がありません", driftJobPrefix+root)
+		}
+		sha, tree := n.Outputs["planned-sha"], n.Outputs["planned-tree"]
+		if sha == "" || tree == "" {
+			continue
+		}
+		// result を書かずに落ちた job（段が終わらなかった）は failed。drift と未確定の job は result を書いてから落ちる。
+		result := driftrecord.Failed
+		switch v := n.Outputs["result"]; {
+		case v == verdictClean && n.Result == "success":
+			result = driftrecord.Clean
+		case v == verdictDrift || v == verdictInconclusive:
+			result = driftrecord.Result(v)
+		}
+		path := filepath.Join(*out, "drift-record-"+root+".json")
+		if err := driftrecord.Write(path, driftrecord.Record{State: root, SHA: sha, Tree: tree, Result: result}); err != nil {
+			return "", xerrors.Wrapf(errDriftReport, "%s: %v", path, err)
+		}
+		written++
+	}
+	if written == 0 {
+		return "⚠️ plan した commit と木を出した drift の job が1つもありません。記録を書きませんでした", nil
+	}
+
+	return fmt.Sprintf("✅ drift の記録 %d 件を %s に書きました", written, *out), nil
 }

@@ -210,6 +210,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `deploy-branch-exists` | DEPLOY_ENV のデプロイブランチが在ることを確かめる（読み取りのみ。bootstrap の段4 の apply の前） |
 | `deploy-source-check` | [CI] デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31） |
 | `gh-login` | ghコマンドでログインを行います |
+| `promotion-compat-check` | [CI] 線の Pull Request の merge の木を、各デプロイブランチの先頭の昇格の受付が読めるかを確かめる（ADR-0603 決定50） |
 | `promotion-egress-gate` | [CI] 昇格を、宛先の env の root が要る egress の宛先を head の job の許可が通すときだけ受け付ける判定 |
 | `promotion-lock-gate` | [CI] admin への昇格を1件ずつ受け付ける判定（ADR-0603 決定40〜42） |
 | `promotion-lock-merge-check` | admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=） |
@@ -494,6 +495,7 @@ aws の起動は bootstrap-check が持つ。
 | `ci-plan-stg-identity` | [CI] stg アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-plan-stg-workload` | [CI] stg アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-report-drift` | [CI] drift の job の結果（CI_NEEDS）と開いている issue から、issue の本文・開閉・通知を決める |
+| `ci-report-drift-records` | [CI] drift の job の outputs（CI_NEEDS）から、plan した commit と木と判定の記録を書く |
 | `ci-target-drift` | [CI] CI_ENV のデプロイブランチの先頭の commit と、その木が drift の入口を持つか（昇格の済み）を GITHUB_OUTPUT に書く |
 | `ci-trail` | CI の run が AWS で拒まれた・失敗した呼び出しを CloudTrail から引く（PROFILE=&lt;読み取り専用の主体の profile&gt; RUN=&lt;run ID&gt; ATTEMPT=&lt;n&gt;、24時間より前の run は SINCE=&lt;Go の期間。例 72h&gt;、メンバーは MEMBER_PROFILE=） |
 | `ci-unlock-admin-identity` | [CI] 管理アカウントの identity root の state に、apply の job の timeout を超えて残った lock を外す |

@@ -1,6 +1,8 @@
 package policyresult
 
 import (
+	"terraform-aws-boilerplate/scripts/lib/unitresult"
+
 	"os"
 	"path/filepath"
 	"testing"
@@ -299,4 +301,28 @@ func policyDirWith(t *testing.T, files map[string]string) string {
 	}
 
 	return dir
+}
+
+func TestUnits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前空間ごとに、Judge と同じ数え方で結果を返す", func(t *testing.T) {
+		t.Parallel()
+
+		entries, err := Parse([]byte(`[
+			{"namespace": "plan.ok", "successes": 2},
+			{"namespace": "plan.bad", "successes": 1, "failures": [{"msg": "x"}]},
+			{"namespace": "plan.short", "successes": 1},
+			{"namespace": "plan.extra", "successes": 1}
+		]`))
+		require.NoError(t, err)
+		got := Units("tf-policy-reference", map[string]int{"plan.ok": 2, "plan.bad": 2, "plan.short": 2, "plan.none": 1}, entries)
+		assert.Equal(t, []unitresult.Unit{
+			{Stage: "tf-policy-reference", Unit: "plan.bad", Status: unitresult.Failure},
+			{Stage: "tf-policy-reference", Unit: "plan.extra", Status: unitresult.Failure},
+			{Stage: "tf-policy-reference", Unit: "plan.none", Status: unitresult.NotRun},
+			{Stage: "tf-policy-reference", Unit: "plan.ok", Status: unitresult.Success},
+			{Stage: "tf-policy-reference", Unit: "plan.short", Status: unitresult.Failure},
+		}, got)
+	})
 }

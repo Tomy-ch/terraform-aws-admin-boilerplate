@@ -158,3 +158,26 @@ func replaceOnce(t *testing.T, s, old, repl string) string {
 	require.GreaterOrEqual(t, i, 0, "置き換え元 %q が見つかりません", old)
 	return s[:i] + repl + s[i+len(old):]
 }
+
+func Test_ignoreEntry_matches(t *testing.T) {
+	t.Parallel()
+
+	e := ignoreEntry{Summary: "s", Path: "a.tf", Block: "b", Detail: "d"}
+	for name, tc := range map[string]struct {
+		w    warning
+		want bool
+	}{
+		"summary・path・block・detail が一致すれば当たる": {w: warning{summary: "s", path: "a.tf", block: "b", detail: "d"}, want: true},
+		"detail が違えば当たらない":                    {w: warning{summary: "s", path: "a.tf", block: "b", detail: "x"}, want: false},
+		"位置を持たない警告には、宣言の path が空でも当たらない":      {w: warning{summary: "s", block: "b", detail: "d"}, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			entry := e
+			if tc.w.path == "" {
+				entry.Path = ""
+			}
+			assert.Equal(t, tc.want, entry.matches(tc.w))
+		})
+	}
+}
