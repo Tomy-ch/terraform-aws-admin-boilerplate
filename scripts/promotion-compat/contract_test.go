@@ -105,6 +105,13 @@ func Test_wfFile_gateStep(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = f2.gateStep("g")
 	assert.ErrorContains(t, err, "2 件")
+
+	quoted := okFiles()
+	quoted["deploy-gate-admin.yaml"] += "  other:\n    runs-on: x\n    steps:\n      - run: make promotion-lock-gate LABEL='a b'\n"
+	f3, err := wfOf(quoted).get("deploy-gate-admin.yaml")
+	require.NoError(t, err)
+	_, _, err = f3.gateStep("g")
+	assert.ErrorContains(t, err, "数えられません", "読めない2件目を数え落とさない")
 }
 
 func Test_stepRefs(t *testing.T) {
@@ -116,6 +123,8 @@ func Test_stepRefs(t *testing.T) {
 	assert.False(t, ok)
 	_, ok = stepRefs("${{ steps['promotion-lock'].outputs.kind }}")
 	assert.False(t, ok, "step の id を添字で書く形は読めない")
+	_, ok = stepRefs("echo 'mysteps.promotion-lock.outcome' ${{ steps['promotion-lock'].outputs.missing }}")
+	assert.False(t, ok, "数が合っても、読めない位置が在れば読めない")
 	got, ok = stepRefs("no refs")
 	assert.True(t, ok)
 	assert.Empty(t, got)
@@ -124,6 +133,8 @@ func Test_stepRefs(t *testing.T) {
 func Test_exprKey(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, exprKey("a-${{ github.run_attempt }}"), exprKey("a-${{github.run_attempt}}"))
+	assert.NotEqual(t, exprKey("a -${{ github.run_attempt }}"), exprKey("a-${{ github.run_attempt }}"), "式の外の空白は残す")
+	assert.NotEqual(t, exprKey("${{ format('a b') }}"), exprKey("${{ format('ab') }}"), "引用の中の空白は残す")
 	assert.NotEqual(t, exprKey("a-${{ github.run_id }}"), exprKey("a-${{ github.run_attempt }}"))
 }
 
@@ -234,6 +245,12 @@ func Test_lockReasons(t *testing.T) {
 		t.Parallel()
 		files := edited(t, gate, "      - run: echo", "      - uses: actions/upload-artifact@abc\n        with:\n          name: promotion-lock-${{ github.run_attempt }}\n          path: other.json\n          overwrite: true\n      - run: echo")
 		assert.Contains(t, strings.Join(lockReasons(lines, wfOf(files)), "\n"), "（2 件）")
+	})
+
+	t.Run("正しい upload の name に式の外の空白を足すと理由にする", func(t *testing.T) {
+		t.Parallel()
+		files := edited(t, gate, "name: promotion-lock-${{ github.run_attempt }}", "name: promotion-lock -${{ github.run_attempt }}")
+		assert.Contains(t, strings.Join(lockReasons(lines, wfOf(files)), "\n"), "（0 件）")
 	})
 
 	t.Run("式の空白だけが違う同じ name の upload を足すと理由にする", func(t *testing.T) {

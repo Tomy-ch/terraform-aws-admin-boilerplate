@@ -25,21 +25,30 @@ const (
 // （step の id を添字で書く形を含む）は読めないとする。
 var (
 	stepRef  = regexp.MustCompile(`steps\.([A-Za-z0-9_-]+)\.(?:outputs(?:\.([A-Za-z0-9_-]+)|\[['"]([A-Za-z0-9_-]+)['"]\])|(?:outcome|conclusion)\b)`)
-	stepWord = regexp.MustCompile(`\bsteps\s*[.\[]`)
+	stepWord = regexp.MustCompile(`steps\s*[.\[]`)
 )
 
 // ref は、step の文脈への参照1つ。key は output の鍵（outcome・conclusion なら空）。
 type ref struct{ step, key string }
 
-// stepRefs は、式 text の中の step の文脈への参照を返します。読めない出現が在れば ok は偽。
+// stepRefs は、式 text の中の step の文脈への参照を返します。`steps.` か `steps[` の出現の位置ごとに、そこから読める形が
+// 始まることを要り、1つでも読めない位置が在れば ok は偽。
 func stepRefs(text string) ([]ref, bool) {
-	ms := stepRef.FindAllStringSubmatch(text, -1)
-	if len(ms) != len(stepWord.FindAllStringIndex(text, -1)) {
-		return nil, false
-	}
-	out := make([]ref, 0, len(ms))
-	for _, m := range ms {
-		out = append(out, ref{step: m[1], key: m[2] + m[3]})
+	words := stepWord.FindAllStringIndex(text, -1)
+	out := make([]ref, 0, len(words))
+	for _, w := range words {
+		m := stepRef.FindStringSubmatchIndex(text[w[0]:])
+		if m == nil || m[0] != 0 {
+			return nil, false
+		}
+		sub := text[w[0]:]
+		key := ""
+		for _, g := range [][2]int{{m[4], m[5]}, {m[6], m[7]}} {
+			if g[0] >= 0 {
+				key = sub[g[0]:g[1]]
+			}
+		}
+		out = append(out, ref{step: sub[m[2]:m[3]], key: key})
 	}
 	return out, true
 }
@@ -140,7 +149,11 @@ func (f wfFile) gateStep(file string) (string, int, error) {
 	var hits []hit
 	for jid, j := range f.Jobs {
 		for i, s := range j.Steps {
-			if targets, _ := makeTargets(s.Run); slices.Contains(targets, gateTarget) {
+			targets, ok := makeTargets(s.Run)
+			if !ok && strings.Contains(s.Run, gateTarget) {
+				return "", 0, xerrors.Newf("merge の木の %s の job %s の step %d の make の呼び出しを読めず、%s を run する step を数えられません", file, jid, i+1, gateTarget)
+			}
+			if slices.Contains(targets, gateTarget) {
 				hits = append(hits, hit{job: jid, at: i})
 			}
 		}
@@ -274,8 +287,30 @@ func lockReasons(lines []string, wf *workflows) []string {
 	return reasons
 }
 
-// exprKey は、式の中の空白を除いた比較の鍵を返します。空白だけが違う式は、同じ値に評価される。
-func exprKey(s string) string { return strings.Join(strings.Fields(s), "") }
+// exprBody は、`${{ ... }}` の式の本体。
+var exprBody = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
+
+// exprKey は、`${{ }}` の中の、引用の外の空白だけを除いた比較の鍵を返します。式の外の字面と引用の中は、そのまま比べる。
+func exprKey(s string) string {
+	return exprBody.ReplaceAllStringFunc(s, func(m string) string {
+		var b strings.Builder
+		var quote rune
+		for _, r := range m {
+			switch {
+			case quote != 0:
+				if r == quote {
+					quote = 0
+				}
+			case r == '\'' || r == '"':
+				quote = r
+			case r == ' ' || r == '\t':
+				continue
+			}
+			b.WriteRune(r)
+		}
+		return b.String()
+	})
+}
 
 // artifactReasons は、workflow の中で name の式を使う upload の step がちょうど1つで、それが gate の step と同じ job の後に
 // 在り、gate の step が lockFileEnv に置くファイル（名前が lockFile）を上げるかを照らします。
