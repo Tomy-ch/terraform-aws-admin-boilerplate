@@ -7,7 +7,7 @@
 
 ## Context
 
-Security Hub の S3.9（S3 general purpose buckets should have server access logging enabled）は、汎用の Bucket に S3 サーバーアクセスログを有効にすることを推奨する。`docs/v1.0-plan/scope.md` 第9.3節は、S3 サーバーアクセスログを S3 ではなく CloudWatch Logs へ配送するとする。
+Security Hub の S3.9（S3 general purpose buckets should have server access logging enabled）は、汎用の Bucket に S3 サーバーアクセスログを有効にすることを推奨する。S3 サーバーアクセスログは、S3 ではなく CloudWatch Logs へ配送する（repository-wide/ADR-0102 (use-case-centric-scope) 決定26）。
 
 state Bucket と2つの出力の Bucket の設定と object を変えられる主体は、CI の apply-identity の role と、管理アカウントの root である。apply-identity の role は、自分を含む CI の role の権限を変えられる（deployment-identity/ADR-0201 (enumerated-permissions) 決定6）。配送の構成物（delivery source・delivery destination・delivery・Log Group とその保持期間）は、同じアカウントの中に置かれる。これらの主体は、Bucket を改変する前に配送を止めるか、Log Group を消すか、保持期間を縮められる。
 
@@ -16,7 +16,7 @@ state Bucket と2つの出力の Bucket の設定と object を変えられる�
 1. state Bucket と2つの出力の Bucket に、S3 サーバーアクセスログを持たせない。`aws_s3_bucket_logging` も、CloudWatch Logs への配送の構成物も置かない。
 2. 理由は、記録が、記録すべき主体に対して効かないことにある。3つの Bucket を改変できる主体は、同じ権限で記録を止められる。そのため、記録はその主体の改変に気づく手段にならない。
 3. 改変には、振る舞いの検知（Amazon GuardDuty）で気づく形を採る。検知はこのユースケースの外に置き、フェーズ1 で入れる（#256）。
-4. API の呼び出しの記録は CloudTrail が持つ。管理イベントは組織の trail（`security-tooling`）が記録し、`audit-evidence` が保管する。object の読み書き（data events）は、組織の trail に selector を足す変更が記録する（security-tooling/ADR-0101 決定2、`docs/v1.0-plan/scope.md` 第7節）。
+4. API の呼び出しの記録は CloudTrail が持つ。管理イベントは組織の trail（`security-tooling`）が記録し、`audit-evidence` が保管する。object の読み書き（data events）は、組織の trail に selector を足す変更が記録する（security-tooling/ADR-0101 決定2）。
 5. 決定1 を公式推奨からの逸脱として記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。Checkov の CKV_AWS_18 と KICS の f861041c を `modules/s3/main.tf` と `internal/plan-output/main.tf` で、SonarCloud の S6258 を `sonar-project.properties` で同じ2つの path に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。各抑止の理由の正本は本 ADR とする。外れる理由となるユースケース上の制約は、3つの Bucket を改変できる主体が、同じアカウントに置かれる配送の構成物も止められることである（Context）。
 
 ## 検討した代替案
@@ -27,7 +27,7 @@ state Bucket と2つの出力の Bucket の設定と object を変えられる�
 
 ### 案B: 同じアカウントのログ先 Bucket へ配送する（`aws_s3_bucket_logging`）
 
-案A と同じく、決定2 の主体が止められる。ログ先 Bucket は SSE-KMS を使えない（`docs/v1.0-plan/scope.md` 第9.1節）。
+案A と同じく、決定2 の主体が止められる。ログ先 Bucket は SSE-KMS を使えない（Amazon S3 User Guide「Enabling Amazon S3 server access logging」）。
 
 ### 案C: 別のアカウントの改ざんできない保管先へ配送する
 

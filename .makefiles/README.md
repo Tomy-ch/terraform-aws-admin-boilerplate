@@ -179,10 +179,11 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `sample-remove-check` | サンプルの印と manifest を検査（書き換えなし・CI 用） |
 | `setup-remove-samples` | サンプル（SonarCloud・dependency-review を含む）を取り除き、egress・.makefiles/README.md の表・Codex の rules の生成物を作り直す。DRY_RUN=1 で計画だけを表示 |
 | `setup-repo` | リポジトリの初期化 |
-| `tag-major` | リリースタグ(vX+1.0.0)を作成 |
-| `tag-minor` | リリースタグ(vX.Y+1.0)を作成 |
-| `tag-patch` | リリースタグ(vX.Y.Z+1)を作成 |
-| `tag-version` | 指定の版でリリースタグを作成 (VERSION=vX.Y.Z。タグが無い初回はこちら) |
+| `tag-major` | 必須の検査の記録が達成ならリリースタグ(vX+1.0.0)を作成 |
+| `tag-minor` | 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成 |
+| `tag-patch` | 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成 |
+| `tag-resume` | 打ったタグの Release と記録の asset の欠けを足す (VERSION=vX.Y.Z。タグは打ち直さない) |
+| `tag-version` | 必須の検査の記録が達成なら指定の版でリリースタグを作成 (VERSION=vX.Y.Z。タグが無い初回はこちら) |
 
 <!-- END_MAKE_TARGETS github/operation/ -->
 
@@ -269,6 +270,7 @@ Markdown の体裁、ADR の構造、スキルの参照の実在、この文書�
 | `makefiles-readme-check` | .makefiles/README.md のターゲットの表が make target の宣言どおりか検証（書き換えなし） |
 | `md-fix` | Markdown の体裁を自動修正 |
 | `md-lint` | Markdown の体裁を検査 |
+| `plan-ref-lint` | 計画文書の外の追跡ファイルが、v1.0.0 で消す計画文書を参照しないかを検査 |
 | `ref-record-lint` | ユースケースと一般 module の README が公式実装の参照記録を持つかを検査 |
 | `skill-lint` | スキルが名指しした make target / スキル / パスの実在を検査 |
 
@@ -496,6 +498,12 @@ aws の起動は bootstrap-check が持つ。
 | `ci-plan-security-workload` | [CI] security アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-plan-stg-identity` | [CI] stg アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-plan-stg-workload` | [CI] stg アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-reimport-admin-workload` | [CI] 管理アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
+| `ci-reimport-dev-workload` | [CI] dev アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
+| `ci-reimport-log-archive-workload` | [CI] log-archive アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
+| `ci-reimport-prd-workload` | [CI] prd アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
+| `ci-reimport-security-workload` | [CI] security アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
+| `ci-reimport-stg-workload` | [CI] stg アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
 | `ci-report-drift` | [CI] drift の job の結果（CI_NEEDS）と開いている issue から、issue の本文・開閉・通知を決める |
 | `ci-report-drift-records` | [CI] drift の job の outputs（CI_NEEDS）から、plan した commit と木と判定の記録を書く |
 | `ci-target-drift` | [CI] CI_ENV のデプロイブランチの先頭の commit と、その木が drift の入口を持つか（昇格の済み）を GITHUB_OUTPUT に書く |

@@ -1,6 +1,6 @@
 # security-tooling
 
-組織の検知を、security のアカウントの委任管理者で持つユースケース（[`docs/v1.0-plan/scope.md`](../../docs/v1.0-plan/scope.md) 第7節）。**experimental** であり、昇格と削除の条件は [security-tooling/ADR-0001](docs/adr/0001-security-account-delegated-admin.md) が持つ。
+組織の検知を、security のアカウントの委任管理者で持つユースケース（[security-tooling/ADR-0001](docs/adr/0001-security-account-delegated-admin.md)）。**experimental** であり、昇格と削除の条件は [security-tooling/ADR-0001](docs/adr/0001-security-account-delegated-admin.md) が持つ。
 
 ## 解決する問題
 
