@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -67,9 +66,15 @@ func Test_contractLines(t *testing.T) {
 		assert.Equal(t, keys, got)
 	})
 
-	t.Run("artifact の名前の式を attempt で評価した値が、check が探す名前と同じ", func(t *testing.T) {
+	t.Run("artifact の名前の式を attempt で評価した名前の artifact を、check の readArtifact がその attempt で読む", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, artifactPrefix+strconv.Itoa(2), strings.ReplaceAll(artifactNameExpr, "${{ github.run_attempt }}", "2"))
+		a := artifactOf(t, 900, gateRun, 2, normalVerdict())
+		a.name = strings.ReplaceAll(artifactNameExpr, "${{ github.run_attempt }}", "2")
+		w := okWorld()
+		w.artifacts = []artifact{a}
+		v, err := readArtifact(w.api(), gateRun, 2)
+		require.NoError(t, err)
+		assert.Equal(t, normalVerdict(), v)
 	})
 
 	t.Run("run-name の式を入力で評価した値を、受付の recoveryTitle が読み、値を順に取り出す", func(t *testing.T) {

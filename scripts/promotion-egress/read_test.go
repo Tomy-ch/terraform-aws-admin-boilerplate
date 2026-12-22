@@ -80,15 +80,21 @@ func Test_runRead(t *testing.T) {
 		assert.ErrorIs(t, readErr(t, r.dir, tip, head), errTree)
 	})
 
-	t.Run("commit でない object（木）の SHA は、木を読めても 2 で、read の行を出さない", func(t *testing.T) {
+	t.Run("commit でない object（木）の SHA は、基準・候補のどちらでも、木を読めても 2 で、read の行を出さない", func(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), s1(env))
-		tree := gitT(t, r.dir, "rev-parse", head+"^{tree}")
-		var out bytes.Buffer
-		code := run(readArgs(tip, tree), getenvOf(nil), nil, testRoot, r.dir, realGit, &out)
-		assert.Equal(t, 2, code, out.String())
-		assert.ErrorIs(t, runRead(r.dir, t.TempDir(), realGit, readArgs(tip, tree)[1:], &bytes.Buffer{}), errUsage)
-		assert.NotContains(t, out.String(), "promotion-egress: read ")
+		tipTree := gitT(t, r.dir, "rev-parse", tip+"^{tree}")
+		headTree := gitT(t, r.dir, "rev-parse", head+"^{tree}")
+		for name, args := range map[string][]string{
+			"基準が木": readArgs(tipTree, head),
+			"候補が木": readArgs(tip, headTree),
+		} {
+			var out bytes.Buffer
+			code := run(args, getenvOf(nil), nil, testRoot, r.dir, realGit, &out)
+			assert.Equal(t, 2, code, name+": "+out.String())
+			assert.ErrorIs(t, runRead(r.dir, t.TempDir(), realGit, args[1:], &bytes.Buffer{}), errUsage, name)
+			assert.NotContains(t, out.String(), "promotion-egress: read ", name)
+		}
 	})
 
 	t.Run("手元に無い commit は、取り出せずに 2", func(t *testing.T) {
