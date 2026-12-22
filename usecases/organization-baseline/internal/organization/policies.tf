@@ -535,10 +535,10 @@ locals {
         {
           Sid    = "DenyUnusedRegions"
           Effect = "Deny"
-          # AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）が、要求のリージョンで拒まない Action。
+          # AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）が、要求のリージョンで拒まない Action と、global の Chatbot（chatbot:*）。
           NotAction = [
             "a4b:*", "acm:*", "aws-marketplace-management:*", "aws-marketplace:*", "aws-portal:*", "budgets:*", "ce:*",
-            "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
+            "chatbot:*", "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
             "ec2:DescribeTransitGateways", "ec2:DescribeVpnGateways", "fms:*", "globalaccelerator:*", "health:*", "iam:*",
             "importexport:*", "kms:*", "mobileanalytics:*", "networkmanager:*", "organizations:*", "pricing:*", "route53:*",
             "route53domains:*", "route53-recovery-cluster:*", "route53-recovery-control-config:*",

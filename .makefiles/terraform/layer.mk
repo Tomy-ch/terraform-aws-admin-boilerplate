@@ -40,9 +40,14 @@ layer-schema: layer-inputs
 	@$(call RUN_SCRIPT_HOST,provider-schema,fetch -dir "$(LY_SCHEMA_DIR)")
 	@$(call RUN_SCRIPT,provider-schema,merge -provider $(LY_AWS_PROVIDER) -dir "$(LY_SCHEMA_DIR)" -out $(LY_OUT)/schema.json)
 
+.PHONY: layer-owned ## 層の検査に渡す ADR-0601 決定20 の一覧（ignore_changes に置ける組）を、ADR の表から作る
+layer-owned:
+	@mkdir -p $(LY_OUT)
+	@$(call RUN_SCRIPT,tf-local,owned-attrs) > $(LY_OUT)/owned.json
+
 .PHONY: layer-detect ## Terraform の構成を層の規則で検査し、読んだファイルを独立の走査と突き合わせる
-layer-detect: layer-schema
+layer-detect: layer-schema layer-owned
 	@$(call HCL_INPUT,$(LY_BASE),$(LY_OUT),$(LY_ROOTS))
 	-@$(GO_TOOL) $(CONFTEST_BIN) test $(foreach p,$(LY_POLICY),-p $(p)) --data $(LY_DECL) --data $(LY_OUT)/files.json --data $(LY_OUT)/hcl-counts.json \
-		--data $(LY_OUT)/schema.json --namespace $(LY_NS) --no-color -o json $(LY_OUT)/hcl-input.json > $(LY_OUT)/result.json
+		--data $(LY_OUT)/schema.json --data $(LY_OUT)/owned.json --namespace $(LY_NS) --no-color -o json $(LY_OUT)/hcl-input.json > $(LY_OUT)/result.json
 	@$(call RUN_SCRIPT,tf-local,policy-result -namespace $(LY_NS) -rego $(LY_REGO) $(LY_OUT)/result.json)
