@@ -182,6 +182,43 @@ func Test_planLines(t *testing.T) {
 		assert.Empty(t, acceptanceDrift(t, filepath.Join("..", "..")))
 	})
 
+	t.Run("写しと正本のずれ: 実物の stg の受け入れの移行は、実物の制御ファイルで stg の approve の1行になり、dev と prd では拒まれる", func(t *testing.T) {
+		t.Parallel()
+
+		// 移行のファイルと、それを許す制御ファイルのルールの組を確かめるので、実物を読む（ADR-0702 決定17 の但し書き）。
+		repo := filepath.Join("..", "..")
+		at := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return at }
+		ctl, err := loadControl(repo, "ops/control.json", at)
+		require.NoError(t, err)
+		src, err := readMigration(repo, "ops/0003-ops-accept-stg-delete-topic.json")
+		require.NoError(t, err)
+		m, err := decodeMigration(src)
+		require.NoError(t, err)
+		topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-stg-ops-accept"
+		fake := &fakeSNS{topics: map[string]bool{topic: true}}
+
+		got, err := planLines(context.Background(), services{sns: fake}, ctl.rules, m, "stg", testAccount, clock)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, actionApprove, got[0].Action)
+		assert.Equal(t, "sns-delete-stg-ops-accept-topic", got[0].Rule)
+		assert.Equal(t, []string{"sns", "delete-topic", "--topic-arn", topic}, got[0].Argv)
+		require.Len(t, got[0].Preconditions, 1)
+		assert.Equal(t, []string{"sns", "get-topic-attributes", "--topic-arn", topic}, got[0].Preconditions[0].Argv)
+		for _, phase := range []string{phasePlan, phaseApply} {
+			assert.Equal(t, actionAllow, decide(ctl.rules, got[0].Preconditions[0].Argv, phase, "stg", at).Action, phase)
+		}
+		assert.Empty(t, fake.sends, "plan は書き込みを送らない")
+
+		for _, env := range []string{"dev", "prd"} {
+			_, err = planLines(context.Background(), services{sns: fake}, ctl.rules, m, env, testAccount, clock)
+			require.ErrorIs(t, err, errDenied, env)
+			// 前提の読み取りの拒否と区別するため、削除の行そのものが apply で拒まれることも見る。
+			assert.Equal(t, actionDeny, decide(ctl.rules, got[0].Argv, phaseApply, env, at).Action, env)
+		}
+	})
+
 	for name, c := range map[string]struct {
 		control   string
 		migration bool
