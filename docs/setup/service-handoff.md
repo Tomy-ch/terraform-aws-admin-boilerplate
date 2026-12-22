@@ -10,7 +10,7 @@ dev・stg・prd の identity root が払い出した値を、サービス基盤�
 
 前提は次のとおり。
 
-- その env の identity root の払い出しが apply され、契約の parameter が在ること
+- その env の identity root の払い出しが apply され、契約の parameter が在ること。その apply が鍵の作成で落ちたときは 3.3 を行う
 - 受け側のリポジトリに、environment `<env>-service-plan`・`<env>-service-apply`・`<env>-service-unlock` が在ること。environment の作成は受け側のリポジトリの立ち上げが持つ
 - `gh` が受け側のリポジトリへ認証されていること。環境変数 `GH_REPO`・`GH_HOST` が無いこと（在ると入口は書き込まない）
 
@@ -56,3 +56,11 @@ dev・stg・prd の identity root が払い出した値を、サービス基盤�
 
    - 3つの environment のそれぞれに、管理する secret（apply は6つ、ほかは5つ）が在り、どれも `SINCE` 以後に更新されていることを確かめる
    - secret の値は GitHub から読めないので、値の一致は確かめない。受け側の CI は認証の後に照合する（repository-wide/ADR-0605 決定9）。照合の範囲は同 決定9 が持つ
+
+### 3.3 払い出しの apply が鍵の作成で落ちたとき
+
+払い出しを足す昇格では、apply-identity の role に払い出しの管理の policy（`<project>-<env>-ci-apply-identity-service`）を付ける付与と、払い出す鍵の作成が、同じ identity root の同じ apply に入る。鍵の作成は付与の後に置かれる（state-backend/ADR-0002 決定6）。付けた policy が IAM の評価へ反映される前に鍵の作成へ進むと、その apply は鍵の作成の `AccessDenied` で落ちる。
+
+1. `make ci-trail PROFILE=<その env のアカウントの読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` で拒否を引く（[bootstrap 手順書](bootstrap.md#cloudtrail-で拒否を引く)）。拒否の時刻が、同じ apply の付与（`AttachRolePolicy`）の成功の直後かを確かめる
+2. 直後なら、IAM の反映の遅れである。失敗した run を「Re-run failed jobs」で走らせ直す。緑になったら、用意された revert のブランチを消す
+3. 走らせ直しも同じ `AccessDenied` で落ちるなら、権限の不足である。直す変更を昇格する
