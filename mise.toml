@@ -97,12 +97,12 @@ golangci-lint = "2.15.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 
 # ローカルの git hook。速いフィードバックのために置き、CI の代替としない（ADR-0501 決定26）。
-lefthook = "2.3.1"
+lefthook = "2.3.2"
 
 # --- npm エコシステム（ADR-0503 決定14） ---
 
 # 版を変えたら make pin-pnpm-resolve で Dockerfile の写しと照合値を書き直す。
-"aqua:pnpm/pnpm" = "12.27.0"
+"aqua:pnpm/pnpm" = "12.28.0"
 
 # 版を変えたら make versions-apply と make node-tools-lock で package.json と lockfile へ写す。
 
