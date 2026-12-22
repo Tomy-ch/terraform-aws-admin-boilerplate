@@ -124,7 +124,7 @@ type ciState struct {
 	Permissions bool     `json:"permissions"`
 	Close       bool     `json:"close"`
 	// CloseTargets は、メンバーの plan の入口で ci-bootstrap-close が数えた、その env を手放す removed block の数です。
-	CloseTargets int `json:"close_targets"`
+	CloseTargets *int `json:"close_targets"`
 	// AppliedCheck は、入口が apply の後の権限の段（applied.go）を要ること。
 	AppliedCheck bool `json:"applied_check"`
 	// Promotion は、入口が管理アカウントへの昇格の plan で、先行する apply の版の評価の段（live.go）を要ること。Lock は
@@ -1139,7 +1139,7 @@ func ciBootstrapCloseStep(args []string, d deps, stdout io.Writer) (string, erro
 	}
 	// 既定の VPC の段（ci-bootstrap-close-vpc）は plan の入口だけが持つので、apply の入口では数を残さない。
 	if s.Mode == ciModePlan {
-		s.CloseTargets = targets
+		s.CloseTargets = &targets
 	}
 	s.done(stageClose)
 
@@ -1512,7 +1512,8 @@ func ciRequired(s ciState) []string {
 	if s.Close {
 		steps = append(steps, stageClose)
 	}
-	if s.Mode == ciModePlan && s.Close && s.CloseTargets > 0 {
+	// 数が無い state は、段が要るものとして扱う（ci-bootstrap-close-vpc が数の無い state を拒む）。
+	if s.Mode == ciModePlan && s.Close && (s.CloseTargets == nil || *s.CloseTargets > 0) {
 		steps = append(steps, stageCloseVPC)
 	}
 	if s.Mode == ciModeApply {

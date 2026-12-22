@@ -60,7 +60,11 @@ func ciBootstrapCloseVPCStep(args []string, d deps, stdout io.Writer) (string, e
 	if s.Stage != "" || !slices.Contains(s.Done, stageClose) {
 		return "前の段が終わっていないので既定の VPC を読みません", nil
 	}
-	if s.CloseTargets == 0 {
+	// 順序の段を終えた plan の入口は数を必ず残す。無い state は、黙って読まずに終えず、壊れた state として拒む。
+	if s.CloseTargets == nil || *s.CloseTargets < 0 {
+		return "", xerrors.Wrap(errCIState, "立ち上げを閉じる順序の段が、手放す removed block の数を残していません")
+	}
+	if *s.CloseTargets == 0 {
 		return "この env を手放す removed block が無いので既定の VPC を読みません", nil
 	}
 	err = ciRunCloseVPC(s, d, regionsFile, stdout)
@@ -97,12 +101,13 @@ func ciRunCloseVPC(s ciState, d deps, regionsFile string, stdout io.Writer) erro
 		case err != nil:
 			unread++
 			line = r + ": 読めません"
-		case perr != nil || n < 0:
+		// 既定の VPC はリージョンに高々1つである。ほかの値は、公開のログに出さずに読めない応答とする（ADR-0602 決定13）。
+		case perr != nil || n < 0 || n > 1:
 			unread++
 			line = r + ": 応答が件数ではありません"
-		case n > 0:
+		case n == 1:
 			found++
-			line = fmt.Sprintf("%s: 既定の VPC %d 件", r, n)
+			line = r + ": 既定の VPC 1 件"
 		default:
 			line = r + ": 既定の VPC 0 件"
 		}

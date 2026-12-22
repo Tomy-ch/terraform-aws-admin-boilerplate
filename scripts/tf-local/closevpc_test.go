@@ -36,7 +36,7 @@ func closeVPCSet(regions []string) string {
 func closeVPCState(t *testing.T, outputs string, knobs map[string]string, mutate func(*ciState)) (string, string, deps, string) {
 	t.Helper()
 	dir := t.TempDir()
-	s := ciState{Mode: ciModePlan, Root: "dev-identity", Dir: dir, Out: filepath.Join(dir, "out.txt"), Profile: "tabp-dev-ci-plan", Region: "ap-northeast-1", Close: true, CloseTargets: 1,
+	s := ciState{Mode: ciModePlan, Root: "dev-identity", Dir: dir, Out: filepath.Join(dir, "out.txt"), Profile: "tabp-dev-ci-plan", Region: "ap-northeast-1", Close: true, CloseTargets: new(1),
 		Done: []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose}}
 	if mutate != nil {
 		mutate(&s)
@@ -128,10 +128,12 @@ func Test_ciBootstrapCloseVPCStep(t *testing.T) {
 	})
 
 	for name, body := range map[string]string{
-		"数でない": "None\n",
-		"負の数":  "-1\n",
-		"空":    "",
-		"2つの数": "0\n0\n",
+		"数でない":  "None\n",
+		"負の数":   "-1\n",
+		"空":     "",
+		"2つの数":  "0\n0\n",
+		"2以上の数": "2\n",
+		"12桁の数": "123456789012\n",
 	} {
 		t.Run("応答が"+name+"なら読めないとして失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -140,12 +142,14 @@ func Test_ciBootstrapCloseVPCStep(t *testing.T) {
 			_, err := ciBootstrapCloseVPCStep([]string{"-state", statePath, "-regions-file", regionsFile}, d, &out)
 			require.ErrorIs(t, err, errCloseVPCUnread)
 			assert.Contains(t, out.String(), "ap-northeast-2: 応答が件数ではありません\n")
+			assert.NotContains(t, out.String(), "ap-northeast-2: 既定の VPC")
+			assert.NotRegexp(t, `\d{12}`, out.String())
 		})
 	}
 
 	t.Run("既定の VPC が在り、読めないリージョンもあれば、在ることを判定として返す", func(t *testing.T) {
 		t.Parallel()
-		statePath, regionsFile, d, _ := closeVPCState(t, all, map[string]string{stepCICloseVPC + ".1.rc": "254", stepCICloseVPC + ".2.out": "2\n"}, nil)
+		statePath, regionsFile, d, _ := closeVPCState(t, all, map[string]string{stepCICloseVPC + ".1.rc": "254", stepCICloseVPC + ".2.out": "1\n"}, nil)
 		_, err := ciBootstrapCloseVPCStep([]string{"-state", statePath, "-regions-file", regionsFile}, d, &bytes.Buffer{})
 		require.ErrorIs(t, err, errCloseVPCFound)
 		assert.Equal(t, 1, exitCode(err))
@@ -174,7 +178,7 @@ func Test_ciBootstrapCloseVPCStep(t *testing.T) {
 
 	t.Run("その env を手放す removed block が無ければ、aws を起動せず段も残さない", func(t *testing.T) {
 		t.Parallel()
-		statePath, regionsFile, d, k := closeVPCState(t, all, nil, func(s *ciState) { s.CloseTargets = 0 })
+		statePath, regionsFile, d, k := closeVPCState(t, all, nil, func(s *ciState) { s.CloseTargets = new(0) })
 		got, err := ciBootstrapCloseVPCStep([]string{"-state", statePath, "-regions-file", regionsFile}, d, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Equal(t, "この env を手放す removed block が無いので既定の VPC を読みません", got)
@@ -183,6 +187,16 @@ func Test_ciBootstrapCloseVPCStep(t *testing.T) {
 		require.NoError(t, lerr)
 		assert.NotContains(t, s.Done, stageCloseVPC)
 	})
+
+	for name, v := range map[string]*int{"無い": nil, "負": new(-1)} {
+		t.Run("順序の段を終えた state の手放す removed block の数が"+name+"なら、aws を起動せず壊れた state として拒む", func(t *testing.T) {
+			t.Parallel()
+			statePath, regionsFile, d, k := closeVPCState(t, all, nil, func(s *ciState) { s.CloseTargets = v })
+			_, err := ciBootstrapCloseVPCStep([]string{"-state", statePath, "-regions-file", regionsFile}, d, &bytes.Buffer{})
+			require.ErrorIs(t, err, errCIState)
+			assert.Empty(t, closeVPCCalls(t, k))
+		})
+	}
 
 	t.Run("集合を読めなければ aws を起動せず、判定に届いていないとして段の失敗を残す", func(t *testing.T) {
 		t.Parallel()
