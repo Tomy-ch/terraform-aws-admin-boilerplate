@@ -236,9 +236,9 @@ func Test_wfFile_outputReasons(t *testing.T) {
 	assert.Contains(t, got[0], "output mode")
 
 	odd := edited(t, "deploy-gate-admin.yaml", "    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    outputs:\n      odd: ${{ steps.x }}\n")
-	fo, err := wfOf(odd).get("deploy-gate-admin.yaml")
+	fOdd, err := wfOf(odd).get("deploy-gate-admin.yaml")
 	require.NoError(t, err)
-	assert.Contains(t, fo.outputReasons("g", []string{"pr", "mode"})[0], "読めません")
+	assert.Contains(t, fOdd.outputReasons("g", []string{"pr", "mode"})[0], "読めません")
 
 	viaOutputs := edited(t, "deploy-gate-admin.yaml", "    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    outputs:\n      apply: ${{ steps.promotion-lock.outputs.kind }}\n")
 	fv, err := wfOf(viaOutputs).get("deploy-gate-admin.yaml")
