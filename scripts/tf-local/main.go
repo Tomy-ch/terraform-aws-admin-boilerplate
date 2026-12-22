@@ -7,10 +7,12 @@
 //	tf-local plan-header
 //	    plan の log の1行目（plan した commit と、作業ツリーに未コミットの変更があるか）を出す
 //	tf-local policy-result -namespace <ns> -rego <file> <conftest.json>
-//	tf-local policy-result -policy <dir> [-decl <decl.json> -target reference|env] <conftest.json>
+//	tf-local policy-result -policy <dir> [-decl <decl.json> -target reference|env [-units <file>]] <conftest.json>
 //	    `conftest test -o json` の結果から、名前空間の規則の評価件数と違反を読む。違反が無いのに
 //	    評価が rego の `deny contains` の数でなければ失敗する。-policy は dir の下の rego を走査して、
 //	    package ごとに突き合わせる。-target は、掛けた先（reference の入力か、宣言 env_mock_roots の env の root の入力か）の package だけを突き合わせる
+//	tf-local owned-attrs
+//	    ADR-0601 決定20 の一覧を、層の検査（conftest/hcl/layer）の data の JSON で出す
 //	tf-local sso-login -profile <profile>
 //	    profile の IAM Identity Center の session を、aws sso login を人の端末につないで取り直す
 //
@@ -68,7 +70,7 @@ var (
 	commitPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-	errUsage            = xerrors.New("❌ usage: tf-local env-unset | plan-header | policy-result ... | sso-login -profile <profile> | local-prepare|local-init|local-plan ... | ci-credentials|ci-assume-denied ... | ci-prepare|ci-init|ci-plan|ci-policy|ci-permissions|ci-bootstrap-close|ci-apply|ci-retry-arm|ci-retry-head|ci-applied-permissions|ci-live-permissions|ci-upload|ci-finish ... | ci-unlock ... | ci-hold-absent|ci-hold-plan|ci-hold-verify ... | ci-drift-target|ci-drift-lock|ci-drift|ci-drift-report ...")
+	errUsage            = xerrors.New("❌ usage: tf-local env-unset | plan-header | policy-result ... | owned-attrs | sso-login -profile <profile> | local-prepare|local-init|local-plan ... | ci-credentials|ci-assume-denied ... | ci-prepare|ci-init|ci-plan|ci-policy|ci-permissions|ci-bootstrap-close|ci-bootstrap-close-vpc|ci-apply|ci-retry-arm|ci-retry-head|ci-applied-permissions|ci-live-permissions|ci-upload|ci-finish ... | ci-unlock ... | ci-hold-absent|ci-hold-plan|ci-hold-verify ... | ci-drift-target|ci-drift-lock|ci-drift|ci-drift-report|ci-drift-records ...")
 	errBackendMissing   = xerrors.New("❌ backend.tf がありません")
 	errProvidersMissing = xerrors.New("❌ providers.tf がありません")
 	errRegionMismatch   = xerrors.New("❌ provider と backend の region が違います")
@@ -115,7 +117,7 @@ var verdicts = []error{
 	errRootCredentials, errStateKeyMissing, errStateKeyMismatch,
 	errPlanFailed, errPlanErrored, errLocalPlan,
 	errCIPolicy, policyresult.ErrViolation, errCIPermissions, errCIApplied, errCILive, bootstrapclose.ErrOrder, bootstrapclose.ErrUncounted,
-	bootstrapclose.ErrImports, bootstrapclose.ErrFirstImport, bootstrapclose.ErrMemberDelete,
+	bootstrapclose.ErrImports, bootstrapclose.ErrFirstImport, bootstrapclose.ErrMemberDelete, errCloseVPCFound,
 	errApplyFailed, errApplyTimeout, errAssumeSucceeded,
 	errLockFresh, errLockForeign, errLockExists,
 	errCIFailed, errCIUnfinish,
@@ -133,6 +135,7 @@ var argCounts = map[string]int{
 	"region":      2,
 	"env-unset":   1,
 	"plan-header": 1,
+	"owned-attrs": 1,
 }
 
 func run(args []string, out io.Writer, d deps) error {
@@ -158,6 +161,8 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = planHeader(d.git)
 	case "policy-result":
 		value, err = runPolicyResult(args[1:], d.readFile)
+	case "owned-attrs":
+		value, err = ownedAttrsJSON(d)
 	case "sso-login":
 		value, err = ssoLogin(args[1:], d, out)
 	case "local-prepare":
@@ -186,6 +191,8 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = ciAppliedPermissionsStep(args[1:], d, out)
 	case "ci-bootstrap-close":
 		value, err = ciBootstrapCloseStep(args[1:], d, out)
+	case "ci-bootstrap-close-vpc":
+		value, err = ciBootstrapCloseVPCStep(args[1:], d, out)
 	case "ci-apply":
 		value, err = ciApplyStep(args[1:], d, out)
 	case "ci-retry-arm":
@@ -212,6 +219,8 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = ciDriftStep(args[1:], d, out)
 	case "ci-drift-report":
 		value, err = ciDriftReportStep(args[1:], d)
+	case "ci-drift-records":
+		value, err = ciDriftRecordsStep(args[1:], d)
 	// 手元の apply の入口の段。 v1.0.0 で削除: #141
 	case "local-tree":
 		value, err = localTreeStep(args[1:], d, out)

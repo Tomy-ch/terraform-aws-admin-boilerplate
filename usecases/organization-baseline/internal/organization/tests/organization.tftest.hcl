@@ -777,7 +777,7 @@ run "vault_scp" {
         "s3:PutMetricsConfiguration",
         "s3:PutReplicationConfiguration",
       ]
-      Resource = ["arn:aws:s3:::tabp-log-archive-audit-*", "arn:aws:s3:::tabp-log-archive-ops-ledger-*"]
+      Resource = ["arn:aws:s3:::tabp-log-archive-audit-*", "arn:aws:s3:::tabp-log-archive-ops-ledger-*", "arn:aws:s3:::tabp-log-archive-ops-local-*"]
       Condition = {
         ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" }
         Null       = { "aws:AssumedRoot" = "true" }
@@ -794,7 +794,7 @@ run "vault_scp" {
       Resource = "arn:aws:kms:*:*:key/*"
       Condition = {
         ArnNotLike               = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" }
-        "ForAnyValue:StringLike" = { "kms:ResourceAliases" = ["alias/tabp-log-archive-audit*", "alias/tabp-log-archive-ops-ledger*"] }
+        "ForAnyValue:StringLike" = { "kms:ResourceAliases" = ["alias/tabp-log-archive-audit*", "alias/tabp-log-archive-ops-ledger*", "alias/tabp-log-archive-ops-local*"] }
       }
     }
     error_message = "protect-log-vault の DenyVaultKeyChange が、audit-evidence/ADR-0105・ops-ledger/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
@@ -805,7 +805,7 @@ run "vault_scp" {
       Sid       = "DenyVaultAliasChange"
       Effect    = "Deny"
       Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-      Resource  = ["arn:aws:kms:*:*:alias/tabp-log-archive-audit*", "arn:aws:kms:*:*:alias/tabp-log-archive-ops-ledger*"]
+      Resource  = ["arn:aws:kms:*:*:alias/tabp-log-archive-audit*", "arn:aws:kms:*:*:alias/tabp-log-archive-ops-ledger*", "arn:aws:kms:*:*:alias/tabp-log-archive-ops-local*"]
       Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" } }
     }
     error_message = "protect-log-vault の DenyVaultAliasChange が、audit-evidence/ADR-0105・ops-ledger/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
@@ -842,6 +842,7 @@ run "vault_scp" {
         "arn:aws:logs:*:*:delivery-destination:tabp-log-archive-ops-ledger*",
         "arn:aws:logs:*:*:delivery-source:tabp-log-archive-audit*",
         "arn:aws:logs:*:*:delivery-source:tabp-log-archive-ops-ledger*",
+        "arn:aws:logs:*:*:delivery-source:tabp-log-archive-ops-local*",
         "arn:aws:logs:*:*:delivery:*",
         "arn:aws:logs:*:*:log-group:tabp-log-archive-audit*",
         "arn:aws:logs:*:*:log-group:tabp-log-archive-ops-ledger*",
@@ -946,14 +947,15 @@ run "vault_scp_project" {
 
   assert {
     condition = [for s in jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement : s.Resource] == [
-      ["arn:aws:s3:::other-log-archive-audit-*", "arn:aws:s3:::other-log-archive-ops-ledger-*"],
+      ["arn:aws:s3:::other-log-archive-audit-*", "arn:aws:s3:::other-log-archive-ops-ledger-*", "arn:aws:s3:::other-log-archive-ops-local-*"],
       "arn:aws:kms:*:*:key/*",
-      ["arn:aws:kms:*:*:alias/other-log-archive-audit*", "arn:aws:kms:*:*:alias/other-log-archive-ops-ledger*"],
+      ["arn:aws:kms:*:*:alias/other-log-archive-audit*", "arn:aws:kms:*:*:alias/other-log-archive-ops-ledger*", "arn:aws:kms:*:*:alias/other-log-archive-ops-local*"],
       [
         "arn:aws:logs:*:*:delivery-destination:other-log-archive-audit*",
         "arn:aws:logs:*:*:delivery-destination:other-log-archive-ops-ledger*",
         "arn:aws:logs:*:*:delivery-source:other-log-archive-audit*",
         "arn:aws:logs:*:*:delivery-source:other-log-archive-ops-ledger*",
+        "arn:aws:logs:*:*:delivery-source:other-log-archive-ops-local*",
         "arn:aws:logs:*:*:delivery:*",
         "arn:aws:logs:*:*:log-group:other-log-archive-audit*",
         "arn:aws:logs:*:*:log-group:other-log-archive-ops-ledger*",
@@ -977,7 +979,7 @@ run "vault_scp_project" {
   }
 
   assert {
-    condition     = jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement[1].Condition["ForAnyValue:StringLike"] == { "kms:ResourceAliases" = ["alias/other-log-archive-audit*", "alias/other-log-archive-ops-ledger*"] }
+    condition     = jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement[1].Condition["ForAnyValue:StringLike"] == { "kms:ResourceAliases" = ["alias/other-log-archive-audit*", "alias/other-log-archive-ops-ledger*", "alias/other-log-archive-ops-local*"] }
     error_message = "protect-log-vault の鍵の alias の条件が project から組まれていません。"
   }
 }
@@ -1431,6 +1433,22 @@ run "bootstrap_closed" {
     )
     error_message = "立ち上げを終えた5つのメンバーへの直の付けが、それぞれのアカウントへ deny-bootstrap-role の policy を付けていないか、deny-detection-stop の policy を付ける付けがあります。"
   }
+
+  # 立ち上げの中のアカウントが無いときの、使うリージョンの外への要求の拒否の例外を ARN の一覧で確かめる（organization-baseline/ADR-0101 決定9・12）。
+  assert {
+    condition = jsondecode(aws_organizations_policy.this["deny-enable-region"].content).Statement[1].Condition.ArnNotLike["aws:PrincipalArn"] == [
+      "arn:aws:iam::222222222222:role/tabp-security-ci-plan", "arn:aws:iam::222222222222:role/tabp-security-ci-apply",
+      "arn:aws:iam::333333333333:role/tabp-log-archive-ci-plan", "arn:aws:iam::333333333333:role/tabp-log-archive-ci-apply",
+      "arn:aws:iam::444444444444:role/tabp-dev-ci-plan", "arn:aws:iam::444444444444:role/tabp-dev-ci-apply",
+      "arn:aws:iam::555555555555:role/tabp-stg-ci-plan", "arn:aws:iam::555555555555:role/tabp-stg-ci-apply",
+      "arn:aws:iam::666666666666:role/tabp-prd-ci-plan", "arn:aws:iam::666666666666:role/tabp-prd-ci-apply",
+      # メンバーの break-glass の role（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
+      "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass", "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass", # v1.0.0 で削除: #141
+      "arn:aws:iam::444444444444:role/break-glass/tabp-break-glass", "arn:aws:iam::555555555555:role/break-glass/tabp-break-glass", # v1.0.0 で削除: #141
+      "arn:aws:iam::666666666666:role/break-glass/tabp-break-glass",                                                                # v1.0.0 で削除: #141
+    ]
+    error_message = "立ち上げの中のアカウントが無いときの、使うリージョンの外への要求の拒否の例外が、期待する ARN の一覧と一致しません（organization-baseline/ADR-0101 決定9・12）。"
+  }
 }
 
 run "emails_must_match_accounts" {
@@ -1573,7 +1591,7 @@ run "delegated_admin_regions_not_empty" {
 }
 
 # 使うリージョンの外への要求の拒否（repository-wide/ADR-0209、organization-baseline/ADR-0101）。
-# NotAction は AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）の一覧との完全一致。
+# NotAction は organization-baseline/ADR-0101 決定12 の一覧（AWS の例の SCP の一覧と chatbot:*）との完全一致。
 run "unused_regions_scp" {
   command = apply
   # 前の run の state のアカウント（ID は mock の既定）を引き継がず、env ごとに別の ID で作る。
@@ -1616,7 +1634,7 @@ run "unused_regions_scp" {
         Effect = "Deny"
         NotAction = [
           "a4b:*", "acm:*", "aws-marketplace-management:*", "aws-marketplace:*", "aws-portal:*", "budgets:*", "ce:*",
-          "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
+          "chatbot:*", "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
           "ec2:DescribeTransitGateways", "ec2:DescribeVpnGateways", "fms:*", "globalaccelerator:*", "health:*", "iam:*",
           "importexport:*", "kms:*", "mobileanalytics:*", "networkmanager:*", "organizations:*", "pricing:*", "route53:*",
           "route53domains:*", "route53-recovery-cluster:*", "route53-recovery-control-config:*",
@@ -1633,16 +1651,68 @@ run "unused_regions_scp" {
             "arn:aws:iam::555555555555:role/tabp-dev-ci-plan", "arn:aws:iam::555555555555:role/tabp-dev-ci-apply",
             "arn:aws:iam::666666666666:role/tabp-stg-ci-plan", "arn:aws:iam::666666666666:role/tabp-stg-ci-apply",
             "arn:aws:iam::777777777777:role/tabp-prd-ci-plan", "arn:aws:iam::777777777777:role/tabp-prd-ci-apply",
-            # メンバーの break-glass の role（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
-            "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass", "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass", # v1.0.0 で削除: #141
-            "arn:aws:iam::555555555555:role/break-glass/tabp-break-glass", "arn:aws:iam::666666666666:role/break-glass/tabp-break-glass", # v1.0.0 で削除: #141
-            "arn:aws:iam::777777777777:role/break-glass/tabp-break-glass",                                                                # v1.0.0 で削除: #141
+            # 立ち上げの中のアカウントの break-glass の role（organization-baseline/ADR-0101 決定9）。この run はすべてが立ち上げの中。
+            "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass", "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass",
+            "arn:aws:iam::555555555555:role/break-glass/tabp-break-glass", "arn:aws:iam::666666666666:role/break-glass/tabp-break-glass",
+            "arn:aws:iam::777777777777:role/break-glass/tabp-break-glass",
           ] }
           Null = { "aws:AssumedRoot" = "true" }
         }
       }]
     }
-    error_message = "deny-enable-region の文が、DenyEnableRegion と、AWS の例の形（NotAction の一覧、使うリージョンの外の要求、メンバーの workload の CI の plan・apply の role の例外）と違います。例外は env ごとのアカウントの ID で限ります。break-glass の role は、v1.0.0 までの但し書きのほかは例外にしません（organization-baseline/ADR-0101 決定9・11）。sts:AssumeRoot の特権のセッションは外します（同 決定8）。"
+    error_message = "deny-enable-region の文が、DenyEnableRegion と、AWS の例の形（NotAction の一覧、使うリージョンの外の要求、メンバーの workload の CI の plan・apply の role の例外）と違います。例外は env ごとのアカウントの ID で限ります。break-glass の role は、立ち上げの中のアカウントのものだけを例外にします（organization-baseline/ADR-0101 決定9・12）。sts:AssumeRoot の特権のセッションは外します（同 決定8）。"
+  }
+}
+
+# 立ち上げの中でないアカウントの break-glass の role は、使うリージョンの外への要求の拒否の例外にしない（organization-baseline/ADR-0101 決定9・12）。
+# 例外は重複なく並ぶ。
+run "unused_regions_scp_partial_bootstrapping" {
+  command   = apply
+  state_key = "unused_regions_scp_partial_bootstrapping"
+
+  variables {
+    used_regions  = ["us-east-1", "eu-west-1"]
+    bootstrapping = ["dev", "stg"]
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["security"]
+    values = { id = "333333333333" }
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["log-archive"]
+    values = { id = "222222222222" }
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["dev"]
+    values = { id = "555555555555" }
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["stg"]
+    values = { id = "666666666666" }
+  }
+
+  override_resource {
+    target = aws_organizations_account.this["prd"]
+    values = { id = "777777777777" }
+  }
+
+  assert {
+    condition = jsondecode(aws_organizations_policy.this["deny-enable-region"].content).Statement[1].Condition.ArnNotLike["aws:PrincipalArn"] == [
+      "arn:aws:iam::333333333333:role/tabp-security-ci-plan", "arn:aws:iam::333333333333:role/tabp-security-ci-apply",
+      "arn:aws:iam::222222222222:role/tabp-log-archive-ci-plan", "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply",
+      "arn:aws:iam::555555555555:role/tabp-dev-ci-plan", "arn:aws:iam::555555555555:role/tabp-dev-ci-apply",
+      "arn:aws:iam::666666666666:role/tabp-stg-ci-plan", "arn:aws:iam::666666666666:role/tabp-stg-ci-apply",
+      "arn:aws:iam::777777777777:role/tabp-prd-ci-plan", "arn:aws:iam::777777777777:role/tabp-prd-ci-apply",
+      "arn:aws:iam::555555555555:role/break-glass/tabp-break-glass", "arn:aws:iam::666666666666:role/break-glass/tabp-break-glass",
+      # 立ち上げの中でないアカウントの break-glass の role（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
+      "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass", "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass", # v1.0.0 で削除: #141
+      "arn:aws:iam::777777777777:role/break-glass/tabp-break-glass",                                                                # v1.0.0 で削除: #141
+    ]
+    error_message = "使うリージョンの外への要求の拒否の例外が、CI の role の10と、立ち上げの中の dev・stg の break-glass の role と、v1.0.0 までの但し書きの break-glass の role を、重複なく並べていません（organization-baseline/ADR-0101 決定9・12）。"
   }
 }
 

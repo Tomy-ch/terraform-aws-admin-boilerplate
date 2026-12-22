@@ -128,6 +128,13 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
 - 判定は base に依るので、`deploy-gate-<env>.yaml` は `pull_request` の `edited`（base の付け替えを含む）でも起動する。
   env を持つデプロイブランチへ base を付け替えた Pull Request で、付け替えた後の base の宛先の出所の検査と plan が走る。`types` が
   `opened`・`synchronize`・`reopened`・`edited` を含むことは `make required-check-lint` が見る
+- **受付のコードと、それが読む宣言の形は、同じ変更に入れない。** 昇格の受付は宛先の先頭のコードで head の木を読むので、受付の
+  コードが知らない形（`ci.mk` の入口の種別や入口でないターゲット、egress の宣言の欄、workflow の job・artifact・run-name の名前、
+  受付の出力の鍵、base の commit で呼ぶ make の入口）を線へ入れると、その変更を運ぶ昇格はどの宛先でも止まる。先に受付のコードの
+  変更だけを入れて env を持つすべてのデプロイブランチへ昇格し、その後に形を足す（ADR-0603 決定52）。その間に登録簿と入口の対応の
+  テストが要る除外は、形を足す変更で外す。順を逆にした線の Pull Request は、gate が呼ぶ `promotion-compat.yaml` が落とす
+  （ADR-0603 決定50）。この検査は各デプロイブランチの先頭（`refs/remotes/origin/<branch>`）の `scripts` から受付の道具を
+  build し、merge の木を読ませる。`checks.json` の `scope` が `pr` なので、線の検証からは呼ばない（決定51）
 - `call-trivy-release-gate` は `trivy-release-gate.yaml` を条件なしで呼ぶ。起動の `branches:` が base を env を持つ
   デプロイブランチに限るためである。env を持たないデプロイブランチ宛の Pull Request では、gate が `checks.json` の
   `bases` に従って呼ぶ
@@ -567,6 +574,7 @@ workload root を plan し、drift を検出する（ADR-0601 決定12）。検�
   残りがあれば drift とする。一覧は ADR の表から `scripts/lib/ownedattrs` が読み、読めなければ判定しない。
   削除・置換は一覧の resource type でも外さない。`check` block（ADR-0601 決定23）の結果は読まない。plan は lock を
   取らず（ADR-0604 決定8）、Policy も掛けない —— 適用の判断をしないからである
+- **plan した commit と木を記録する。** drift の job は、checkout した commit とその木を outputs の `planned-sha`・`planned-tree` に書く。資格情報を持たない報告の job（`report`）が、needs の outputs から root ごとの記録（`scripts/lib/driftrecord`）を組み、artifact `drift-records-<attempt>` に上げる。drift の job は資格情報を取った後に action を呼べない（`make oidc-job-lint`）ため、記録を上げるのは報告の job である。記録を組むのは plan の段が終わった job だけで、ほかの job（plan の段かその前で落ちた・昇格の前）の記録は無く、記録が1つも無くても drift の報告は止めない。clean の記録は、job が成功したときだけ書く
 - **apply と重なった回は判定しない。** plan の前と後に state の lock file の有無を見て、在れば未確定とする。apply の
   途中の実態を drift と取り違えて issue を開かないためである。未確定は失敗として通知し、issue は動かさない
 - **結果は3値で、肯定側から読む。** drift の job は GITHUB_OUTPUT の `result` に `clean`・`drift`・`inconclusive` を書き、
@@ -1047,6 +1055,7 @@ job の先頭に並んでいないこと、本体と再試行の間が生成し�
 | `aws-audit` | `aws` に加えて CloudWatch Logs・monitoring の endpoint | 証跡の保管庫を持つ workload root を Terraform で扱う job |
 | `aws-trail` | `aws` に加えて CloudWatch Logs・monitoring・CloudTrail・EventBridge・SQS の endpoint と、GuardDuty と Macie（`used-regions` の各 region）の endpoint | 組織の trail と、それを受ける Log Group と、GuardDuty の finding の通知の rule と dead-letter queue と、GuardDuty の finding の書き出し先と、Macie の組織の設定と security の session を持つ workload root（security）を Terraform で扱う job |
 | `aws-baseline` | `aws` に加えて IAM Access Analyzer・EC2・EMR・SSM（`default-regions` の集合の各 region）と Config・ECR の API（`used-regions` の各 region）と Account の endpoint | アカウントとリージョンの安全側の設定（account-baseline）を持つ workload root を Terraform で扱う job |
+| `aws-bootstrap-close` | `aws` に加えて EC2（`default-regions` の集合の各 region）の endpoint | メンバーの identity root の plan の job（立ち上げを閉じる段が集合の各リージョンの既定の VPC を読む。[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定6） |
 | `aws-ops` | `aws-state` に加えて KMS・SNS の provider の region の endpoint | ops-migrate の plan と apply の job（型付きの操作のサービスを SDK で呼ぶ） |
 | `aws-ops-trail` | `aws-state` に加えて CloudTrail（`default-regions` の集合の各 region）の endpoint | ops-migrate の照合（verify）の job |
 

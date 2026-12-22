@@ -40,6 +40,10 @@ TF_GATES = $(call RUN_SCRIPT_HOST,tf-gates,$(1) -base "$(TF_BASE)" $(TF_GATES_RO
 # （例: make tf-validate tf-test TF_GATES_JOBS=2）。
 TF_GATES_JOBS ?=
 TF_GATES_JOBS_FLAG = $(if $(TF_GATES_JOBS),-jobs $(TF_GATES_JOBS))
+# 段ごとの、対象の単位の結果（JSON）を書くディレクトリ。空なら書かない。CI の検査の job が渡して artifact に置く。
+# $(1)=段の名前（ファイル名）
+TF_UNITS_DIR ?=
+TF_UNITS_FLAG = $(if $(TF_UNITS_DIR),-units "$(TF_UNITS_DIR)/$(1).json")
 
 .PHONY: tf-fmt ## Terraform の書式を整える
 tf-fmt:
@@ -49,7 +53,7 @@ tf-fmt:
 .PHONY: tf-fmt-check ## Terraform の書式を検査
 tf-fmt-check:
 	@mkdir -p "$$TF_PLUGIN_CACHE_DIR"
-	@$(call TF_GATES,fmt,-check)
+	@$(call TF_GATES,fmt,-check $(call TF_UNITS_FLAG,tf-fmt-check))
 
 .PHONY: tf-init
 tf-init: tf-lock-check
@@ -76,15 +80,15 @@ tf-providers-lock:
 .PHONY: tf-validate ## Terraform の構成を検査し、エラーと抑止されない警告で落とす（provider の取得を伴う）
 tf-validate: tf-init
 	@$(call TF_GATES,validate,-data "$(TF_GATES_DATA)" -out "$(TF_VALIDATE_OUT)" $(TF_GATES_JOBS_FLAG) $(TF_VALIDATE_CANARY_FLAGS))
-	@$(call RUN_SCRIPT,tf-gates,result -base $(TF_BASE) -manifest $(TF_VALIDATE_OUT)/manifest.tsv -ignore $(TF_VALIDATE_IGNORE))
+	@$(call RUN_SCRIPT,tf-gates,result -base $(TF_BASE) -manifest $(TF_VALIDATE_OUT)/manifest.tsv -ignore $(TF_VALIDATE_IGNORE) $(call TF_UNITS_FLAG,tf-validate))
 
 .PHONY: tf-test ## terraform test を実行（*.tftest.hcl を持つディレクトリ）
 tf-test: tf-init
-	@$(call TF_GATES,test,-data "$(TF_GATES_DATA)" $(TF_GATES_JOBS_FLAG))
+	@$(call TF_GATES,test,-data "$(TF_GATES_DATA)" $(TF_GATES_JOBS_FLAG) $(call TF_UNITS_FLAG,tf-test))
 
 .PHONY: tf-lint ## TFLint で Terraform を検査
 tf-lint: tool-cooldown-check
-	@$(call RUN_SCRIPT,tf-gates,lint -base "$(TF_BASE)" -config .tflint.hcl -ruleset "$(TFLINT_RULESET_$(RUNNER_MODE))" -mise mise.toml $(TF_ROOTS))
+	@$(call RUN_SCRIPT,tf-gates,lint -base "$(TF_BASE)" $(call TF_UNITS_FLAG,tf-lint) -config .tflint.hcl -ruleset "$(TFLINT_RULESET_$(RUNNER_MODE))" -mise mise.toml $(TF_ROOTS))
 
 # .lefthook.yaml の skip 条件。対象が0件のときだけ成功する。
 .PHONY: tf-no-targets

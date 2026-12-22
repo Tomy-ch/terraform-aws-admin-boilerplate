@@ -30,6 +30,7 @@ const (
 	Apply     = "apply"
 	Unlock    = "unlock"
 	Hold      = "hold"
+	Reimport  = "reimport"
 	Drift     = "drift"
 	OpsPlan   = "opsplan"
 	OpsApply  = "opsapply"
@@ -252,20 +253,26 @@ const callPrefix = "\t@$(call CI_"
 
 // nonEntries は ci- で始まるが入口ではないターゲット。root を持たない。名前は種別の入口の接頭辞
 // （ci-<種別>-）で始めない —— workflow の検査は、その接頭辞で始まる語を入口として数える。
-var nonEntries = []string{"ci-aws-credentials", "ci-assume-denied", "ci-target-drift", "ci-report-drift"}
+var nonEntries = []string{"ci-aws-credentials", "ci-assume-denied", "ci-target-drift", "ci-report-drift", "ci-report-drift-records"}
 
 type registry []Kind
+
+// applyIdentityRole は、identity root を apply 系の role で走らせる種別（apply・hold・reimport）の role。
+const applyIdentityRole = "apply-identity"
 
 var std = func() registry {
 	r, err := newRegistry(
 		Kind{Name: Plan, Terraform: true, Lock: LockSkip, Events: []string{EventPullRequest},
 			IdentityRole: "plan", WorkloadRole: "plan"},
 		Kind{Name: Apply, Terraform: true, Lock: LockRelease, Events: []string{EventPush, EventWorkflowDispatch},
-			IdentityRole: "apply-identity", WorkloadRole: "apply"},
+			IdentityRole: applyIdentityRole, WorkloadRole: "apply"},
 		Kind{Name: Unlock, Terraform: false, Lock: LockRemove, Events: []string{EventWorkflowDispatch},
 			IdentityRole: "unlock-identity", WorkloadRole: "unlock"},
 		Kind{Name: Hold, Terraform: true, Lock: LockKeep, Events: []string{EventWorkflowDispatch},
-			IdentityRole: "apply-identity", WorkloadRole: "apply"},
+			IdentityRole: applyIdentityRole, WorkloadRole: "apply"},
+		// state の取り込み直し。入口は対象の型を持つ root にだけ置く。
+		Kind{Name: Reimport, Terraform: true, Lock: LockRelease, Events: []string{EventWorkflowDispatch},
+			IdentityRole: applyIdentityRole, WorkloadRole: "apply"},
 		Kind{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true,
 			IdentityRole: "plan", WorkloadRole: "plan"},
 		// 資格情報は ops-migrate が引き受ける（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定24）。

@@ -661,3 +661,14 @@ func Test_yamlValue(t *testing.T) {
 	assert.Nil(t, yamlValue(yamlValue(doc.Content[0], "l"), "a"))
 	assert.Nil(t, yamlValue(nil, "a"))
 }
+
+func TestJobNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("jobNames と同じく、名前がただ1つに決まる job だけを返す", func(t *testing.T) {
+		t.Parallel()
+		data := []byte("jobs:\n  a:\n    runs-on: x\n  b:\n    name: a\n    runs-on: x\n  c:\n    runs-on: x\n")
+		assert.Equal(t, jobNames(data), JobNames(data))
+		assert.Equal(t, map[string]string{"c": "c"}, JobNames(data))
+	})
+}

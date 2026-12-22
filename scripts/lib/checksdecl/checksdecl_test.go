@@ -35,6 +35,13 @@ func TestParse(t *testing.T) {
 				},
 			}, d.Checks)
 		})
+
+		t.Run("scope に pr を読む", func(t *testing.T) {
+			t.Parallel()
+			d, err := Parse([]byte(`{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "pr", "required": true, "bases": ["line"]}]}`))
+			require.NoError(t, err)
+			assert.Equal(t, ScopePR, d.Checks[0].Scope)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -209,6 +216,7 @@ func TestDecl_TreeChecks(t *testing.T) {
 			d := Decl{Checks: []Check{
 				{Name: "a", Scope: ScopeTree, Required: &yes},
 				{Name: "c", Scope: ScopeChange, Required: &yes},
+				{Name: "compat", Scope: ScopePR, Required: &yes},
 				{Name: "info", Scope: ScopeTree, Required: &no},
 				{Name: "plan", Scope: ScopeTree, Required: &yes, PlanEnv: "admin"},
 				{Name: "b", Scope: ScopeTree, Required: &yes},

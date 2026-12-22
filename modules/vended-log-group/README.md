@@ -20,6 +20,7 @@ AWS のサービスが CloudWatch Logs の V2 permissions の配送（delivery s
 | --- | --- |
 | `log_group_name`・`log_group_arn` | `modules/log-group` と同じ値。ただし `log_group_arn` と resource policy の文の Resource は resource の `arn` ではなく partition・リージョン・アカウントと `name` から組むので、作成の plan でも値が決まる。resource policy の `resource_arn` は親の Log Group の `arn` を参照する（ADR-0102 決定18）ので作成の plan では決まらず、`conftest/plan` の `plan.log_group` は、その参照と Log Group の名前と plan の前に読んだ data から ARN を組んで見る |
 | `delivery_destination_arn` | 送り側の module が置く `aws_cloudwatch_log_delivery` の宛先。resource policy の後に決まるので、それを名指す delivery も resource policy の後に作られる |
+| `resource_policy` | Log Group の resource policy の文書（JSON）。呼ぶ usecase の Unit Test が、受ける delivery source（`aws:SourceArn`）の配線を見る |
 
 保持日数の下限と削除の保護の扱いは `modules/log-group` の README が持つ。
 

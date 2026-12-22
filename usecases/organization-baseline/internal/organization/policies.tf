@@ -18,25 +18,28 @@ locals {
   baseline_apply_role_patterns    = [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::*:role/${var.project}-${env}-ci-apply"]
 
   # audit-evidence の構成物の名前の先頭（`<project>-<env>-audit`）。
-  vault_prefix    = "${var.project}-log-archive-audit"
-  ledger_prefix   = "${var.project}-log-archive-ops-ledger"
-  vault_exception = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["log-archive"].id}:role/${var.project}-log-archive-ci-apply" } }
+  vault_prefix  = "${var.project}-log-archive-audit"
+  ledger_prefix = "${var.project}-log-archive-ops-ledger"
+  # 手元の経路の記録の Bucket・鍵・配送元（ops-ledger/ADR-0105 決定1）。配送先と Log Group は ledger_prefix の側を共有する。
+  local_ledger_prefix = "${var.project}-log-archive-ops-local"
+  vault_exception     = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["log-archive"].id}:role/${var.project}-log-archive-ci-apply" } }
 
   # security-tooling の構成物の名前。security-tooling の README の固定の名前と security-tooling/ADR-0201 決定1 の名前に揃える。
   organization_trail_name = "${var.project}-organization"
   detection_prefix        = "${var.project}-security-sec-cloudtrail-logs"
   guardduty_notification  = "${var.project}-security-sec-guardduty"
-  # 既定で有効な全リージョンの統制を読み書きする、メンバーの workload の CI の role（repository-wide/ADR-0209）。
-  # 名前だけでなく、その env のアカウントの ID で限る。
-  unused_region_exception_patterns = concat(
+  # 既定で有効な全リージョンの統制を読み書きする、メンバーの workload の CI の role（repository-wide/ADR-0209）と、
+  # 立ち上げの中のアカウントの break-glass の role（organization-baseline/ADR-0101 決定9）。名前だけでなく、そのアカウントの ID で限る。
+  unused_region_exception_patterns = distinct(concat(
     flatten([
       for env in ["security", "log-archive", "dev", "stg", "prd"] : [
         for suffix in ["plan", "apply"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role/${var.project}-${env}-ci-${suffix}"
       ]
     ]),
+    [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role${var.break_glass_role_path}${var.break_glass_role_name}" if contains(var.bootstrapping, env)],
     # メンバーの break-glass の role。所有者の手元の plan・apply と VPC BPA の取り込み直しのため（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
     [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role${var.break_glass_role_path}${var.break_glass_role_name}"], # v1.0.0 で削除: #141
-  )
+  ))
 
   # 例外は名前だけでなく security のアカウントの ID で限る（security-tooling/ADR-0201 決定2）。
   detection_exception = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["security"].id}:role/${var.project}-security-ci-apply" } }
@@ -416,7 +419,7 @@ locals {
             "s3:PutMetricsConfiguration",
             "s3:PutReplicationConfiguration",
           ]
-          Resource = [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:s3:::${p}-*"]
+          Resource = [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "arn:aws:s3:::${p}-*"]
           # sts:AssumeRoot の root のセッションの回復（Bucket Policy の解除）は拒まない（organization-baseline/ADR-0101 決定8、PLAN-ORG-04）。
           Condition = merge(local.vault_exception, { Null = { "aws:AssumedRoot" = "true" } })
         },
@@ -425,13 +428,13 @@ locals {
           Effect    = "Deny"
           Action    = ["kms:CreateGrant", "kms:DisableKey", "kms:DisableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource  = "arn:aws:kms:*:*:key/*"
-          Condition = merge(local.vault_exception, { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = [for p in [local.vault_prefix, local.ledger_prefix] : "alias/${p}*"] } })
+          Condition = merge(local.vault_exception, { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "alias/${p}*"] } })
         },
         {
           Sid       = "DenyVaultAliasChange"
           Effect    = "Deny"
           Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-          Resource  = [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:kms:*:*:alias/${p}*"]
+          Resource  = [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "arn:aws:kms:*:*:alias/${p}*"]
           Condition = local.vault_exception
         },
         {
@@ -461,7 +464,7 @@ locals {
           ]
           Resource = concat(
             [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:delivery-destination:${p}*"],
-            [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:delivery-source:${p}*"],
+            [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "arn:aws:logs:*:*:delivery-source:${p}*"],
             ["arn:aws:logs:*:*:delivery:*"],
             [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:log-group:${p}*"],
           )
@@ -533,10 +536,10 @@ locals {
         {
           Sid    = "DenyUnusedRegions"
           Effect = "Deny"
-          # AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）が、要求のリージョンで拒まない Action。
+          # AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）が、要求のリージョンで拒まない Action と、global の Chatbot（chatbot:*）。
           NotAction = [
             "a4b:*", "acm:*", "aws-marketplace-management:*", "aws-marketplace:*", "aws-portal:*", "budgets:*", "ce:*",
-            "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
+            "chatbot:*", "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
             "ec2:DescribeTransitGateways", "ec2:DescribeVpnGateways", "fms:*", "globalaccelerator:*", "health:*", "iam:*",
             "importexport:*", "kms:*", "mobileanalytics:*", "networkmanager:*", "organizations:*", "pricing:*", "route53:*",
             "route53domains:*", "route53-recovery-cluster:*", "route53-recovery-control-config:*",

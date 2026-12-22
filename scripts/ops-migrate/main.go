@@ -8,13 +8,18 @@
 // 共通は -env・-execution-id・-control・-ledger-bucket・-region・-role-arn（引き受ける role）です。-approve-run-id は、
 // 承認者を持つ env の apply だけが受け、デプロイブランチの merge を承認とする env では使い方の誤りです。
 //
+// 手元の経路（ADR-0606 決定19）は、共通に -local <資格情報のファイル> と -project <project> を足し、-role-arn にその
+// アカウントの break-glass の role を名指す。資格情報のファイルは、人が AWS CLI の `sts assume-role` で得た出力で、機構は
+// それを読むだけで、人の設定・環境の資格情報・OIDC・GitHub を読まない。plan は -trigger <契機> -trigger-basis <根拠> を、
+// apply は採用の試験の契機の manifest にだけ -stop-after-accept <行> を受ける。-run-id と -approve-run-id は受けない。
+//
 // check は、制御ファイルを読み、ADR-0606 決定9-11 の静的な検査を掛けます。本検査の前に、同じ起動の中で、落ちるべき
 // 制御ファイル（canary）に同じ検査を当て、落ちなければ本検査を行わずに失敗します（ADR-0702 決定25）。
 // plan は読み取りだけを行い、manifest を証跡の Bucket に置いて、その key と digest と版 ID を出す。apply は承認した digest の manifest
 // の行を、意図・送信・結果の記録とともに実行する。verify は CloudTrail の管理 event を記録と照らす。plan・apply・verify
 // は GitHub Actions の OIDC の token で role を引き受け、AWS を aws-sdk-go-v2 で呼ぶ。
 //
-// 終了コードは、通れば 0、違反・canary の不成立・照合の所見は 1、結果不明の停止は 3、照合待ちは 4、それ以外の失敗（使い方の誤り・
+// 終了コードは、通れば 0、違反・canary の不成立・照合の所見は 1、結果不明の停止（試験の停止を含む）は 3、照合待ちは 4、それ以外の失敗（使い方の誤り・
 // 読めない入力・解釈できない制御ファイル・承認や照合の不一致・AWS のエラー）は 2 です。
 // 機構は外部のプログラムを起動しません（ADR-0606 決定7）。
 package main
@@ -29,10 +34,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"golang.org/x/term"
 
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -88,6 +95,12 @@ var (
 	errVerifyPending   = xerrors.New("照合待ちです（CloudTrail の配信を待つ間）")
 	errRedirect        = xerrors.New("redirect を辿りません")
 	errOutput          = xerrors.New("出力を書けません")
+	errLocalCredential = xerrors.New("手元の資格情報のファイルを受けません")
+	errPrincipal       = xerrors.New("資格情報の主体が、そのアカウントの break-glass の role の、この実行 ID の session ではありません")
+	errTrigger         = xerrors.New("手元の経路の契機か根拠が誤っています")
+	errNotTerminal     = xerrors.New("標準入力が端末ではないので書きません")
+	errConfirm         = xerrors.New("確認の打ち込みが合わないので送りません")
+	errTestStop        = xerrors.New("試験の停止の指定で、受理の直後に止めました（結果不明）")
 )
 
 // deps は、run が外界に触れる口です。テストは偽物に差し替える。
@@ -99,6 +112,11 @@ type deps struct {
 	services   func(region string, s session) services
 	selfDigest func() (string, error)
 	sleep      func(context.Context, time.Duration) error
+	// stdin と isTerminal は、手元の経路の確認の打ち込みと、標準入力が端末かの判定です（ADR-0606 決定19）。
+	stdin      io.Reader
+	isTerminal func() bool
+	// stderr は、手元の経路の確認の詳細（契機の根拠・argv・digest）と打ち込みの促しを出す口です。
+	stderr io.Writer
 }
 
 func main() {
@@ -117,6 +135,9 @@ func main() {
 		},
 		services:   func(region string, s session) services { return newServices(region, s, client) },
 		selfDigest: selfDigest,
+		stdin:      os.Stdin,
+		stderr:     os.Stderr,
+		isTerminal: func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
 		sleep: func(ctx context.Context, wait time.Duration) error {
 			t := time.NewTimer(wait)
 			defer t.Stop()
@@ -161,7 +182,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, workdir s
 
 // publicSentinels は、publicError が名指す sentinel を、具体的なものから順に並べたものです。
 var publicSentinels = []error{
-	errResultUnknown, errManifestEnded, errReplan, errAttemptActive, errAttemptTaken, errPrecondition, errManifestExpired,
+	errTestStop, errNotTerminal, errConfirm, errLocalCredential, errPrincipal, errTrigger, errResultUnknown, errManifestEnded, errReplan, errAttemptActive, errAttemptTaken, errPrecondition, errManifestExpired,
 	errMergeApprove, errNotApproved, errMismatch, errDenied, errBuiltin, errUnknownOp, errOpArgs, errMigration, errManifest,
 	errAssume, errOIDC, errAWS, errTrail, errGitHub, errRecordExists, errRecordMissing, errRecordKey, errRecord,
 	errVerifyFindings, errVerifyPending, errOutput, errRedirect, errViolation, errNoRules, errShape, errRegionSet, errRead, errEncode, errUsage,
@@ -232,6 +253,8 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 		fs.StringVar(&f.ApplyRoleARN, "apply-role-arn", "", "apply を実行する role の ARN")
 		fs.StringVar(&f.Repository, "repository", "", "owner/repo")
 		fs.StringVar(&f.Commit, "commit", "", "commit の SHA")
+		fs.StringVar(&f.Trigger, "trigger", "", "手元の経路の契機（scp-denied・ci-unreachable・adoption-test）")
+		fs.StringVar(&f.TriggerBasis, "trigger-basis", "", "手元の経路の契機の根拠")
 		if err := parse(true); err != nil {
 			return err
 		}
@@ -247,6 +270,12 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 		fs.StringVar(&f.Repository, "repository", "", "owner/repo")
 		fs.StringVar(&f.RunID, "run-id", "", "apply を起動した run の ID")
 		fs.StringVar(&f.ApproveRunID, "approve-run-id", "", "approve の行の再確認を受けた run の ID")
+		fs.Func("stop-after-accept", "採用の試験で、受理の直後に止める行の番号", func(v string) error {
+			n, err := strconv.Atoi(v)
+			f.StopAfter, f.StopGiven = n, true
+
+			return err
+		})
 		if err := parse(true); err != nil {
 			return err
 		}
@@ -278,6 +307,8 @@ func commonFlagsOn(fs *flag.FlagSet, c *commonFlags) {
 	fs.StringVar(&c.Bucket, "ledger-bucket", "", "証跡の Bucket の名前")
 	fs.StringVar(&c.Region, "region", "", "region")
 	fs.StringVar(&c.RoleARN, "role-arn", "", "引き受ける role の ARN")
+	fs.StringVar(&c.Local, "local", "", "手元の経路の資格情報のファイル（AWS CLI の sts assume-role の出力）")
+	fs.StringVar(&c.Project, "project", "", "手元の経路の project の名前")
 }
 
 // parseFlags は、args を fs で読み、余分な位置の引数を拒みます。validate が真なら共通の値の形も確かめる。読めなければ
@@ -300,7 +331,7 @@ func exitCode(err error) int {
 	switch {
 	case err == nil:
 		return 0
-	case xerrors.Is(err, errResultUnknown):
+	case xerrors.Is(err, errResultUnknown), xerrors.Is(err, errTestStop):
 		return 3
 	case xerrors.Is(err, errVerifyPending):
 		return 4

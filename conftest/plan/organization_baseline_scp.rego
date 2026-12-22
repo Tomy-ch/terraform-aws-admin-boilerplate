@@ -781,23 +781,25 @@ vault_resources := {
 	"ledger-log-group": sprintf(`^arn:aws:logs:\*:\*:log-group:%s-log-archive-ops-ledger\*$`, [vault_project]),
 	"ledger-delivery-source": sprintf(`^arn:aws:logs:\*:\*:delivery-source:%s-log-archive-ops-ledger\*$`, [vault_project]),
 	"ledger-delivery-destination": sprintf(`^arn:aws:logs:\*:\*:delivery-destination:%s-log-archive-ops-ledger\*$`, [vault_project]),
+	# 手元の経路の記録（ops-ledger/ADR-0105 決定1）。delivery destination と Log Group は CI の経路の記録と共有する。
+	"local-bucket": sprintf(`^arn:aws:s3:::%s-log-archive-ops-local-\*$`, [vault_project]),
+	"local-alias": sprintf(`^arn:aws:kms:\*:\*:alias/%s-log-archive-ops-local\*$`, [vault_project]),
+	"local-delivery-source": sprintf(`^arn:aws:logs:\*:\*:delivery-source:%s-log-archive-ops-local\*$`, [vault_project]),
 }
 
-# 記録の種類は、保管庫の同じ種類と同じ Action と条件で拒む。
-vault_ledger_kinds := {
-	"bucket": "ledger-bucket", "alias": "ledger-alias", "log-group": "ledger-log-group",
-	"delivery-source": "ledger-delivery-source", "delivery-destination": "ledger-delivery-destination",
+# 記録の種類は、保管庫の同じ種類（値）と同じ Action と条件で拒む。
+vault_record_kinds := {
+	"ledger-bucket": "bucket", "ledger-alias": "alias", "ledger-log-group": "log-group",
+	"ledger-delivery-source": "delivery-source", "ledger-delivery-destination": "delivery-destination",
+	"local-bucket": "bucket", "local-alias": "alias", "local-delivery-source": "delivery-source",
 }
 
-vault_base_kind(kind) := base if {
-	some base, k in vault_ledger_kinds
-	k == kind
-}
+vault_base_kind(kind) := vault_record_kinds[kind]
 
-vault_base_kind(kind) := kind if not kind in {k | some k in vault_ledger_kinds}
+vault_base_kind(kind) := kind if not vault_record_kinds[kind]
 
 # 鍵は alias の条件で名指す（audit-evidence/ADR-0105 決定4）。
-vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger"}}
+vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger", "ops-local"}}
 
 vault_ci_apply := sprintf("arn:aws:iam::%s:role/%s-log-archive-ci-apply", [log_archive_account_id, vault_project])
 
@@ -903,7 +905,7 @@ vault_denied contains [a, kind] if {
 	some a in lib.lower_all(object.get(s, "Action", []))
 }
 
-vault_required := vault_audit_required | {[pair[0], vault_ledger_kinds[pair[1]]] | some pair in vault_audit_required; vault_ledger_kinds[pair[1]]}
+vault_required := vault_audit_required | {[pair[0], kind] | some pair in vault_audit_required; some kind, base in vault_record_kinds; base == pair[1]}
 
 deny contains msg if {
 	content("protect-log-vault")
@@ -1647,7 +1649,7 @@ deny contains msg if {
 # sample:replace-end
 
 # 使うリージョンの外への要求の拒否（repository-wide/ADR-0209、organization-baseline/ADR-0101）。宣言 unused_regions の
-# not_actions は AWS の例の SCP の NotAction、used_regions は使うリージョン。
+# not_actions は organization-baseline/ADR-0101 決定12 の NotAction（AWS の例の SCP の一覧と chatbot:*）、used_regions は使うリージョン。
 unused_regions := object.get(ob, "unused_regions", {})
 
 declared_used_regions := {r | some r in lib.as_array(object.get(unused_regions, "used_regions", []))}
@@ -1768,7 +1770,7 @@ deny contains msg if {
 deny contains msg if {
 	some s in unused_regions_statements
 	not unused_regions_exceptions(s)
-	msg := "[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が、1つの project の、メンバーの env（security・log-archive・dev・stg・prd）の CI の plan と apply の role の、アカウントの ID を持つ ARN のちょうど10と、v1.0.0 までは同じ env の break-glass の role の5つではありません"
+	msg := "[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が、1つの project の、メンバーの env（security・log-archive・dev・stg・prd）の CI の plan と apply の role の、アカウントの ID を持つ ARN のちょうど10と、立ち上げの中の env（plan に deny-bootstrap-role の付与が無い env）の break-glass の role の和集合と、重複なく一致しません。v1.0.0 までは、和集合にすべてのメンバーの env の break-glass の role を足します"
 }
 
 unused_regions_exception_projects contains m[2] if {
@@ -1811,21 +1813,33 @@ unused_regions_exceptions(s) if {
 	count(values) == 10 + count(unused_extra_exceptions)
 }
 
-# CI の role のほかの例外。v1.0.0 で但し書きの行を消すと空に戻り、例外は CI の role の 10 だけになる。
-default unused_extra_exceptions := set()
+# CI の role のほかの例外。立ち上げの中の env の break-glass の role（organization-baseline/ADR-0101 決定9）の、
+# 宣言のアカウントの ID と plan の break-glass の role の path と名前から組んだ ARN。
+unused_extra_exceptions contains v if some v in unused_bootstrap_break_glass
 
-# v1.0.0 までは、メンバーの env の break-glass の role の5つ（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
-# env ごとの宣言のアカウントの ID と、plan の break-glass の role の path と名前で組む。 v1.0.0 で削除: #141
-unused_extra_exceptions := want if { # v1.0.0 で削除: #141
-	role := after(object.get(break_glass, "role", "")) # v1.0.0 で削除: #141
-	want := {sprintf("arn:aws:iam::%s:role%s%s", [declared_account_id(env), role.path, role.name]) | some env in ["security", "log-archive", "dev", "stg", "prd"]} # v1.0.0 で削除: #141
-	count(want) == 5 # v1.0.0 で削除: #141
-} # v1.0.0 で削除: #141
+unused_bootstrap_break_glass := {sprintf("arn:aws:iam::%s:role%s%s", [declared_account_id(env), role.path, role.name]) |
+	role := after(object.get(break_glass, "role", ""))
+	some env in unused_bootstrapping_envs
+}
 
-# 5つを組めないと、追加の例外は既定の空になり、CI の role の 10 だけの文も通るので、組めないことを落とす。 v1.0.0 で削除: #141
+# 立ち上げの中の env の ARN を組めない（アカウントの ID か role の path と名前が plan で決まらない）と、期待の集合も縮み、
+# その env の分の欠けた文が通るので、組めた数が立ち上げの中の env の数と違うことを落とす。
+deny contains "[PLAN-ORG-15] 立ち上げの中の env の break-glass の role の例外を、宣言のアカウントの ID と plan の break-glass の role の path と名前から、env ごとに1つずつ組めません" if unused_bootstrap_break_glass_missing
+
+unused_bootstrap_break_glass_missing if count([s | some s in unused_regions_statements]) * (count(unused_bootstrapping_envs) - count(unused_bootstrap_break_glass)) != 0
+
+# 立ち上げの中の env は、宣言のメンバーの env のうち、plan に deny-bootstrap-role の付与が無い env とする。
+unused_bootstrapping_envs := {env | some env in {"security", "log-archive", "dev", "stg", "prd"}; not env in attached_targets("deny-bootstrap-role")}
+
+# v1.0.0 までは、メンバーの env の break-glass の role の5つも足す（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
+unused_extra_exceptions contains v if some v in unused_legacy_break_glass # v1.0.0 で削除: #141
+
+unused_legacy_break_glass := {sprintf("arn:aws:iam::%s:role%s%s", [declared_account_id(env), role.path, role.name]) | role := after(object.get(break_glass, "role", "")); some env in ["security", "log-archive", "dev", "stg", "prd"]} # v1.0.0 で削除: #141
+
+# 5つを組めないと、和集合は立ち上げの中の env の分だけになり、但し書きの無い文も通るので、組めないことを落とす。 v1.0.0 で削除: #141
 deny contains "[PLAN-ORG-15] v1.0.0 までの break-glass の role の例外の5つを、宣言のアカウントの ID と plan の break-glass の role の path と名前から組めません" if unused_break_glass_missing # v1.0.0 で削除: #141
 
-unused_break_glass_missing if count([s | some s in unused_regions_statements]) * (5 - count(unused_extra_exceptions)) != 0 # v1.0.0 で削除: #141
+unused_break_glass_missing if count([s | some s in unused_regions_statements]) * (5 - count(unused_legacy_break_glass)) != 0 # v1.0.0 で削除: #141
 
 declared_account_id(env) := after(accounts[env].address).id
 
