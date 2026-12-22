@@ -20,8 +20,28 @@ const (
 	lockFileEnv = "PROMOTION_LOCK_FILE"
 )
 
-// stepRef は、式の中の step の output への参照。
-var stepRef = regexp.MustCompile(`steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)`)
+// stepRef は、式の中の step の文脈への参照。読める形は `steps.<id>.outputs.<鍵>`・`steps.<id>.outputs['<鍵>']`
+// （"" も）・`steps.<id>.outcome`・`steps.<id>.conclusion` で、`steps.` を持ちながらこれらに当たらない出現は読めないとする。
+var (
+	stepRef  = regexp.MustCompile(`steps\.([A-Za-z0-9_-]+)\.(?:outputs(?:\.([A-Za-z0-9_-]+)|\[['"]([A-Za-z0-9_-]+)['"]\])|(?:outcome|conclusion)\b)`)
+	stepWord = regexp.MustCompile(`\bsteps\.`)
+)
+
+// ref は、step の文脈への参照1つ。key は output の鍵（outcome・conclusion なら空）。
+type ref struct{ step, key string }
+
+// stepRefs は、式 text の中の step の文脈への参照を返します。読めない出現が在れば ok は偽。
+func stepRefs(text string) ([]ref, bool) {
+	ms := stepRef.FindAllStringSubmatch(text, -1)
+	if len(ms) != len(stepWord.FindAllStringIndex(text, -1)) {
+		return nil, false
+	}
+	out := make([]ref, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, ref{step: m[1], key: m[2] + m[3]})
+	}
+	return out, true
+}
 
 // wfFile は、workflow のうち照合に使う欄。names は REST の job の一覧で名前がただ1つに決まる job の id → 名前。
 type wfFile struct {
@@ -36,12 +56,13 @@ type wfJob struct {
 }
 
 type wfStep struct {
-	ID   string            `yaml:"id"`
-	Uses string            `yaml:"uses"`
-	Run  string            `yaml:"run"`
-	If   string            `yaml:"if"`
-	Env  map[string]string `yaml:"env"`
-	With map[string]string `yaml:"with"`
+	ID               string            `yaml:"id"`
+	WorkingDirectory string            `yaml:"working-directory"`
+	Uses             string            `yaml:"uses"`
+	Run              string            `yaml:"run"`
+	If               string            `yaml:"if"`
+	Env              map[string]string `yaml:"env"`
+	With             map[string]string `yaml:"with"`
 }
 
 // exprs は、step の式を持ちうる欄の値を返します。
@@ -196,7 +217,7 @@ func orderReasons(lines []string, wf *workflows) []string {
 // lockReasons は、promotion-lock の `<種類> <workflow> <値>` の行を、merge の木の workflow と照らします。値は行の残り全体。
 func lockReasons(lines []string, wf *workflows) []string {
 	var reasons []string
-	outputs := map[string][]string{}
+	outputs, jobs := map[string][]string{}, map[string][]string{}
 	artifacts := map[string][2]string{} // workflow → {name の式, ファイル}
 	for _, l := range lines {
 		kind, rest, ok1 := strings.Cut(l, " ")
@@ -212,6 +233,7 @@ func lockReasons(lines []string, wf *workflows) []string {
 		}
 		switch kind {
 		case "job":
+			jobs[file] = append(jobs[file], value)
 			if !f.hasJob(value) {
 				reasons = append(reasons, fmt.Sprintf("merge の木の %s に、受付が探す job %s がありません", file, value))
 			}
@@ -244,30 +266,39 @@ func lockReasons(lines []string, wf *workflows) []string {
 	for file, keys := range outputs {
 		f, _ := wf.get(file)
 		reasons = append(reasons, f.outputReasons(file, keys)...)
+		if jid, _, err := f.gateStep(file); err == nil && !slices.Contains(jobs[file], f.names[jid]) {
+			reasons = append(reasons, fmt.Sprintf("merge の木の %s で受付を走らせる job %s が、受付が成功を確かめる job %v ではありません", file, jid, jobs[file]))
+		}
 	}
 	return reasons
 }
 
-// artifactReasons は、gate の step が lockFileEnv に置くファイルを、同じ job の後の upload の step が、name の式で
-// ちょうど1つ上げ、そのファイルの名前が file であるかを照らします。
+// artifactReasons は、workflow の中で name の式を使う upload の step がちょうど1つで、それが gate の step と同じ job の後に
+// 在り、gate の step が lockFileEnv に置くファイル（名前が lockFile）を上げるかを照らします。
 func (f wfFile) artifactReasons(file, name, lockFile string) []string {
 	jid, at, err := f.gateStep(file)
 	if err != nil {
 		return []string{err.Error()}
 	}
-	steps := f.Jobs[jid].Steps
-	src := steps[at].Env[lockFileEnv]
+	src := f.Jobs[jid].Steps[at].Env[lockFileEnv]
 	if src == "" || path.Base(src) != lockFile {
 		return []string{fmt.Sprintf("merge の木の %s の受付の step が、%s に %s を置きません（%q）", file, lockFileEnv, lockFile, src)}
 	}
-	var ups []wfStep
-	for _, s := range steps[at+1:] {
-		if strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["path"] == src {
-			ups = append(ups, s)
+	type hit struct {
+		job  string
+		at   int
+		path string
+	}
+	var ups []hit
+	for id, j := range f.Jobs {
+		for i, s := range j.Steps {
+			if strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["name"] == name {
+				ups = append(ups, hit{job: id, at: i, path: s.With["path"]})
+			}
 		}
 	}
-	if len(ups) != 1 || ups[0].With["name"] != name {
-		return []string{fmt.Sprintf("merge の木の %s の job %s に、受付の後で %s を name %q で上げる upload の step がちょうど1つありません", file, jid, src, name)}
+	if len(ups) != 1 || ups[0].job != jid || ups[0].at <= at || ups[0].path != src {
+		return []string{fmt.Sprintf("merge の木の %s で name %q を使う upload の step が、job %s の受付の後で %s を上げるただ1つの step ではありません（%d 件）", file, name, jid, src, len(ups))}
 	}
 	return nil
 }
@@ -287,24 +318,29 @@ func (f wfFile) outputReasons(file string, keys []string) []string {
 			ids[s.ID] = true
 		}
 	}
-	var texts []string
+	type src struct{ where, text string }
+	var texts []src
 	for k, v := range j.Outputs {
-		if strings.Contains(v, "steps.") && !stepRef.MatchString(v) {
-			return []string{fmt.Sprintf("merge の木の %s の job %s の output %s の式 %q を読めません", file, jid, k, v)}
-		}
-		texts = append(texts, v)
+		texts = append(texts, src{where: "output " + k, text: v})
 	}
-	for _, s := range j.Steps {
-		texts = append(texts, s.exprs()...)
+	for i, s := range j.Steps {
+		for _, e := range s.exprs() {
+			texts = append(texts, src{where: fmt.Sprintf("step %d", i+1), text: e})
+		}
 	}
 	var reasons []string
 	for _, t := range texts {
-		for _, m := range stepRef.FindAllStringSubmatch(t, -1) {
+		refs, ok := stepRefs(t.text)
+		if !ok {
+			reasons = append(reasons, fmt.Sprintf("merge の木の %s の job %s の %s の式 %q で、step の参照を読めません", file, jid, t.where, t.text))
+			continue
+		}
+		for _, r := range refs {
 			switch {
-			case !ids[m[1]]:
-				reasons = append(reasons, fmt.Sprintf("merge の木の %s の job %s が、無い step %s の output を読みます", file, jid, m[1]))
-			case m[1] == gate && !slices.Contains(keys, m[2]):
-				reasons = append(reasons, fmt.Sprintf("merge の木の %s が、受付の書かない output %s を読みます", file, m[2]))
+			case !ids[r.step]:
+				reasons = append(reasons, fmt.Sprintf("merge の木の %s の job %s が、無い step %s を参照します", file, jid, r.step))
+			case r.step == gate && r.key != "" && !slices.Contains(keys, r.key):
+				reasons = append(reasons, fmt.Sprintf("merge の木の %s が、受付の書かない output %s を読みます", file, r.key))
 			}
 		}
 	}

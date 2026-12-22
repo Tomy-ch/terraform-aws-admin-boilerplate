@@ -78,6 +78,30 @@ func Test_makeReasons(t *testing.T) {
 		assert.Contains(t, got[0], "not-in-base")
 	})
 
+	t.Run("環境変数を前に置いた make も照らす", func(t *testing.T) {
+		t.Parallel()
+		files := edited(t, "deploy-gate-admin.yaml", "run: make deploy-source-check RUNNER_MODE=host", "run: |\n          make deploy-source-check\n          RUNNER_MODE=host make missing-target")
+		got := makeReasons(makeDir(t, makeMK), "admin", wfOf(files))
+		require.Len(t, got, 1, got)
+		assert.Contains(t, got[0], "missing-target")
+	})
+
+	t.Run("path へ別の木を checkout しても、直下の木は base のまま照らす", func(t *testing.T) {
+		t.Parallel()
+		files := edited(t, "deploy-gate-admin.yaml", "      - run: echo", "      - uses: actions/checkout@abc\n        with:\n          path: helper\n      - run: make after-helper\n      - run: echo")
+		got := makeReasons(makeDir(t, makeMK), "admin", wfOf(files))
+		require.Len(t, got, 1, got)
+		assert.Contains(t, got[0], "after-helper")
+	})
+
+	t.Run("working-directory で make を呼ぶ step は、どの木か読めないので理由にする", func(t *testing.T) {
+		t.Parallel()
+		files := edited(t, "deploy-gate-admin.yaml", "      - run: echo", "      - working-directory: helper\n        run: make deploy-source-check\n      - run: echo")
+		got := makeReasons(makeDir(t, makeMK), "admin", wfOf(files))
+		require.Len(t, got, 1, got)
+		assert.Contains(t, got[0], "working-directory")
+	})
+
 	t.Run("後で merge の木を checkout し直した後の make は照らさない", func(t *testing.T) {
 		t.Parallel()
 		files := edited(t, "deploy-gate-admin.yaml", "      - run: echo", "      - uses: actions/checkout@abc\n      - run: make head-only\n      - run: echo")
@@ -92,10 +116,18 @@ func Test_makeReasons(t *testing.T) {
 	})
 }
 
+func Test_splitCommands(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"a ", " b ", "", " c"}, splitCommands("a ; b && c"))
+	assert.Equal(t, []string{`echo 'x;y' `, ` echo "p|q"`}, splitCommands(`echo 'x;y' ; echo "p|q"`))
+}
+
 func Test_makeTargets(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []string{"a", "b"}, makeTargets("make -k a b RUNNER_MODE=host"))
 	assert.Equal(t, []string{"x", "y", "z"}, makeTargets("set -e\nmake x && make y\ncd d; make z || true"))
+	assert.Equal(t, []string{"m"}, makeTargets("X=1 env Y=2 make m"))
+	assert.Equal(t, []string{"a"}, makeTargets(`echo "x; make b" && make a`))
 	assert.Empty(t, makeTargets("echo make"))
 	assert.Empty(t, makeTargets(""))
 }

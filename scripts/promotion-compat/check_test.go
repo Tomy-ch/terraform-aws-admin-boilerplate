@@ -177,30 +177,44 @@ func Test_check(t *testing.T) {
 		t.Parallel()
 		r := newRepo(t)
 		base := r.commit(baseTree())
-		other := r.commit(baseTree().with(".github/workflows/x.yaml", "jobs: {}\n"))
+		otherDecl := strings.Replace(branchesJSON, `"after": ["develop"]`, `"after": ["develop", "admin"]`, 1)
+		require.NotEqual(t, branchesJSON, otherDecl)
+		other := r.commit(baseTree().with(".github/settings/branches.json", otherDecl))
 		merge := r.commit(baseTree())
 		r.tips(map[string]string{"admin": base, "production": other, "develop": base})
 		f := okTools()
 		text, err := check(f.deps(), r.dir, t.TempDir(), base, merge)
 		require.NoError(t, err, text)
 		assert.Len(t, f.builds, len(tools), "scripts の木は同じ")
-		reads := map[string][]string{}
+		type seen struct{ tool, decl string }
+		var got []string
+		contracts := map[string][]seen{}
 		for _, c := range f.runs {
-			switch c.args[0] {
-			case "read":
+			got = append(got, c.tool+" "+strings.Join(c.args, " "))
+			if c.args[0] == "read" {
 				assert.Equal(t, r.dir, c.cwd)
 				require.Len(t, c.env, 1)
 				assert.True(t, strings.HasPrefix(c.env[0], "RUNNER_TEMP="))
-				reads[c.args[2]] = c.args
-			case "contract":
-				assert.Equal(t, branchesJSON, c.decl, "contract の cwd に先頭の宣言がある")
+			} else {
+				contracts[c.cwd] = append(contracts[c.cwd], seen{tool: c.tool, decl: c.decl})
 			}
 		}
-		assert.Equal(t, map[string][]string{
-			"admin": {"read", "--env", "admin", "--base-sha", base, "--head-sha", merge},
-			"prd":   {"read", "--env", "prd", "--base-sha", other, "--head-sha", merge},
-			"dev":   {"read", "--env", "dev", "--base-sha", base, "--head-sha", merge},
-		}, reads)
+		assert.Equal(t, []string{
+			"promotion-egress read --env admin --base-sha " + base + " --head-sha " + merge,
+			"promotion-order contract", "promotion-lock contract",
+			"promotion-egress read --env prd --base-sha " + other + " --head-sha " + merge,
+			"promotion-order contract", "promotion-lock contract",
+			"promotion-egress read --env dev --base-sha " + base + " --head-sha " + merge,
+			"promotion-order contract", "promotion-lock contract",
+		}, got)
+		require.Len(t, contracts, 2, "先頭ごとに別の木で起動する")
+		var decls []string
+		for _, ss := range contracts {
+			for _, x := range ss {
+				decls = append(decls, x.decl)
+			}
+		}
+		assert.ElementsMatch(t, []string{branchesJSON, branchesJSON, branchesJSON, branchesJSON, otherDecl, otherDecl}, decls)
 	})
 
 	t.Run("登録の無い道具の呼び出しは成功に読ませない", func(t *testing.T) {

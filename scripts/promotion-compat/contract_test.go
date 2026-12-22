@@ -107,6 +107,18 @@ func Test_wfFile_gateStep(t *testing.T) {
 	assert.ErrorContains(t, err, "2 件")
 }
 
+func Test_stepRefs(t *testing.T) {
+	t.Parallel()
+	got, ok := stepRefs("${{ steps.a.outputs.x }} ${{ steps.b.outputs['y'] }} ${{ steps.c.outcome }}")
+	require.True(t, ok)
+	assert.Equal(t, []ref{{step: "a", key: "x"}, {step: "b", key: "y"}, {step: "c"}}, got)
+	_, ok = stepRefs("${{ steps.a.outputs[matrix.k] }}")
+	assert.False(t, ok)
+	got, ok = stepRefs("no refs")
+	assert.True(t, ok)
+	assert.Empty(t, got)
+}
+
 func Test_wfStep_exprs(t *testing.T) {
 	t.Parallel()
 	got := wfStep{Run: "r", If: "i", Env: map[string]string{"E": "e"}, With: map[string]string{"w": "v"}}.exprs()
@@ -184,8 +196,8 @@ func Test_lockReasons(t *testing.T) {
 	}{
 		"gate の job の改名":                    {files: edited(t, gate, "deploy-source-check-admin:", "dsc-admin:"), want: "job deploy-source-check-admin がありません"},
 		"run-name の項目の順の入れ替え":               {files: edited(t, "admin-recovery-approve.yaml", "base=${{ inputs.base }} pr=${{ inputs.pr }}", "pr=${{ inputs.pr }} base=${{ inputs.base }}"), want: "run-name"},
-		"artifact の名前の接尾辞の変更":               {files: edited(t, gate, "promotion-lock-${{ github.run_attempt }}", "promotion-lock-${{ github.run_id }}"), want: "ちょうど1つありません"},
-		"upload を別のパスの同じ名前のファイルに":           {files: edited(t, gate, "path: ${{ runner.temp }}/promotion-lock/promotion-lock.json", "path: ${{ runner.temp }}/other/promotion-lock.json"), want: "ちょうど1つありません"},
+		"artifact の名前の接尾辞の変更":               {files: edited(t, gate, "promotion-lock-${{ github.run_attempt }}", "promotion-lock-${{ github.run_id }}"), want: "ただ1つの step ではありません"},
+		"upload を別のパスの同じ名前のファイルに":           {files: edited(t, gate, "path: ${{ runner.temp }}/promotion-lock/promotion-lock.json", "path: ${{ runner.temp }}/other/promotion-lock.json"), want: "ただ1つの step ではありません"},
 		"受付が別の名前のファイルに書く":                   {files: edited(t, gate, "PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json", "PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/lock.json"), want: "PROMOTION_LOCK_FILE に promotion-lock.json を置きません"},
 		"受付の書かない output を読む":                {files: edited(t, gate, "outputs.mode", "outputs.kind"), want: "output kind"},
 		"受付の step に id が無い":                 {files: edited(t, gate, "      - id: promotion-lock\n", "      - name: x\n"), want: "id を持つ1件を期待"},
@@ -198,6 +210,23 @@ func Test_lockReasons(t *testing.T) {
 			assert.Contains(t, strings.Join(got, "\n"), c.want)
 		})
 	}
+
+	t.Run("job の名前を残したまま、受付と upload を別の job へ移すと理由にする", func(t *testing.T) {
+		t.Parallel()
+		files := okFiles()
+		body := files[gate]
+		i := strings.Index(body, "      - id: promotion-lock\n")
+		j := strings.Index(body, "      - run: echo")
+		files[gate] = body[:i] + body[j:] + "  moved:\n    runs-on: x\n    steps:\n" + body[i:j]
+		got := strings.Join(lockReasons(lines, wfOf(files)), "\n")
+		assert.Contains(t, got, "受付を走らせる job moved が")
+	})
+
+	t.Run("同じ name の artifact を別の path で上げ直す upload を足すと理由にする", func(t *testing.T) {
+		t.Parallel()
+		files := edited(t, gate, "      - run: echo", "      - uses: actions/upload-artifact@abc\n        with:\n          name: promotion-lock-${{ github.run_attempt }}\n          path: other.json\n          overwrite: true\n      - run: echo")
+		assert.Contains(t, strings.Join(lockReasons(lines, wfOf(files)), "\n"), "（2 件）")
+	})
 
 	t.Run("読めない行と知らない種類と片方だけの artifact は理由にする", func(t *testing.T) {
 		t.Parallel()
@@ -244,6 +273,21 @@ func Test_wfFile_outputReasons(t *testing.T) {
 	fv, err := wfOf(viaOutputs).get("deploy-gate-admin.yaml")
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(fv.outputReasons("g", []string{"pr", "mode"}), "\n"), "output kind", "job の outputs の参照も照らす")
+
+	bracket := edited(t, "deploy-gate-admin.yaml", "${{ steps.promotion-lock.outputs.mode }}", "${{ steps.promotion-lock.outputs['kind'] }}")
+	fb, err := wfOf(bracket).get("deploy-gate-admin.yaml")
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(fb.outputReasons("g", []string{"pr", "mode"}), "\n"), "output kind", "添字の記法も鍵を読む")
+
+	outcome := edited(t, "deploy-gate-admin.yaml", "    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    outputs:\n      ok: ${{ steps.promotion-lock.outcome }}\n")
+	fc2, err := wfOf(outcome).get("deploy-gate-admin.yaml")
+	require.NoError(t, err)
+	assert.Empty(t, fc2.outputReasons("g", []string{"pr", "mode"}), "outcome は鍵の照合に数えない")
+
+	mixed := edited(t, "deploy-gate-admin.yaml", "${{ steps.promotion-lock.outputs.mode }}", "${{ steps.promotion-lock.outputs.mode }} ${{ steps.promotion-lock.outputs[format('x')] }}")
+	fm, err := wfOf(mixed).get("deploy-gate-admin.yaml")
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(fm.outputReasons("g", []string{"pr", "mode"}), "\n"), "読めません", "1つ読めても、ほかの読めない参照を落とす")
 
 	comment := okFiles()
 	comment["deploy-gate-admin.yaml"] += "# ${{ steps.promotion-lock.outputs.kind }}\n"
