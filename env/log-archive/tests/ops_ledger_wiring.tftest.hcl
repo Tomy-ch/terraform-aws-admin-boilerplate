@@ -33,11 +33,17 @@ override_module {
   target = module.account_baseline
 }
 
-# 記録の鍵に、ほかの鍵と違う ARN を plan で与える。公開する鍵の ARN が記録の鍵のものかを見分ける。
+# 2つの記録の鍵に、ほかの鍵と違う ARN を plan で与える。公開する鍵の ARN が、それぞれの記録の鍵のものかを見分ける。
 override_resource {
   target          = module.ops_ledger.module.ledger_key.aws_kms_key.this
   override_during = plan
   values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/0e0e0e0e-12ab-34cd-56ef-1234567890ab" }
+}
+
+override_resource {
+  target          = module.ops_ledger.module.local_ledger_key[0].aws_kms_key.this
+  override_during = plan
+  values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/0f0f0f0f-12ab-34cd-56ef-1234567890ab" }
 }
 
 run "ops_roles_follow_the_naming_rule" {
@@ -75,6 +81,16 @@ run "ops_roles_follow_the_naming_rule" {
   assert {
     condition     = output.ops_ledger.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/0e0e0e0e-12ab-34cd-56ef-1234567890ab"
     error_message = "公開する鍵の ARN が、記録の鍵（module.ops_ledger の ledger_key）の ARN ではありません。"
+  }
+
+  assert {
+    condition     = output.ops_ledger.local_bucket_name == "tabp-log-archive-ops-local-123456789012-ap-northeast-1-an" && output.ops_ledger.local_bucket_arn == "arn:aws:s3:::tabp-log-archive-ops-local-123456789012-ap-northeast-1-an"
+    error_message = "手元の経路の記録の Bucket が、このアカウントの tabp-log-archive-ops-local の名前になっていません（repository-wide/ADR-0606 決定16）。"
+  }
+
+  assert {
+    condition     = output.ops_ledger.local_kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/0f0f0f0f-12ab-34cd-56ef-1234567890ab"
+    error_message = "公開する手元の経路の鍵の ARN が、手元の経路の記録の鍵（module.ops_ledger の local_ledger_key）の ARN ではありません。"
   }
 }
 

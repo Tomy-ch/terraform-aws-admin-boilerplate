@@ -42,7 +42,9 @@ import (
 const (
 	testAccount     = "000000000000"
 	testRegion      = "ap-northeast-1"
-	testBucket      = "proj-log-archive-ops-ledger"
+	testBucket      = "proj-log-archive-ops-ledger-" + testLogArchive + "-" + testRegion + "-an"
+	testLocalBucket = "proj-log-archive-ops-local-" + testLogArchive + "-" + testRegion + "-an"
+	testLogArchive  = "111111111111"
 	testExecution   = "e-1"
 	testRepo        = "o/r"
 	testCommit      = "0123456789abcdef0123456789abcdef01234567"
@@ -849,7 +851,7 @@ func (w *world) localDeps(t *testing.T, input string) deps {
 
 func (w *world) localCommon(cred string) commonFlags {
 	c := w.common(localRole)
-	c.Local, c.Project = cred, testProject
+	c.Local, c.Project, c.Bucket = cred, testProject, testLocalBucket
 
 	return c
 }

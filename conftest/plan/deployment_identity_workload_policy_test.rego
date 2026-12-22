@@ -81,7 +81,7 @@ valid_policy_3 := [
 
 valid_read_2 := [{"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/account-baseline/security-contact"}]
 
-valid_read := [{"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"]}]
+valid_read := [{"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"]}]
 
 bootstrap_denies := [
 	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("%s:role/tabp-admin-ci-*", [iam]), sprintf("%s:role/break-glass/b", [iam])]},
@@ -90,7 +90,11 @@ bootstrap_denies := [
 
 apply_only := [{"Sid": "DenyBoundaryRemoval", "Effect": "Deny", "Action": "iam:DeleteRolePermissionsBoundary", "Resource": "*"}]
 
-boundary_allow := [{"Effect": "Allow", "Action": "sns:Publish", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-*"}]
+ops_publish := {"Sid": "PublishTopics", "Effect": "Allow", "Action": "sns:Publish", "Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"]}
+
+ops_sns_key := {"Sid": "UseKeysViaSns", "Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": ["arn:aws:kms:ap-northeast-1:123456789012:key/*"], "Condition": {"StringEquals": {"kms:ViaService": ["sns.ap-northeast-1.amazonaws.com"]}}}
+
+boundary_allow := [ops_publish, ops_sns_key]
 
 res(type, address, after) := {"address": address, "type": type, "change": {"actions": ["create"], "after": after, "after_unknown": {}}}
 
@@ -1664,6 +1668,7 @@ test_violation_named_arn_bypass_in_other_page if {
 test_violation_named_arn_region_and_env if {
 	every r in [
 		"arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification-us-east-1",
+		"arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1",
 		"arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification",
 		"arn:aws:sns:ap-northeast-1:210987654321:tabp-admin-ops-notification",
 	] {
@@ -1672,6 +1677,8 @@ test_violation_named_arn_region_and_env if {
 	}
 	every r in [
 		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-us-east-1",
 		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-heartbeat",
 		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*",
 	] {
@@ -1685,8 +1692,6 @@ test_pass_named_arns if {
 		{"Effect": "Allow", "Action": ["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup"], "Resource": [
 			"arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-admin-ops-heartbeat",
 			"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat",
-			"arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
-			"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-us-east-1",
 		]},
 		{"Effect": "Allow", "Action": "chatbot:UpdateSlackChannelConfiguration", "Resource": "arn:aws:chatbot::123456789012:chat-configuration/slack-channel/tabp-admin-ops-chat"},
 		{"Effect": "Allow", "Action": "budgets:ModifyBudget", "Resource": "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost"},
@@ -1698,7 +1703,6 @@ test_pass_named_arns if {
 test_pass_group_schedules_deletion if {
 	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [
 		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*",
-		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*",
 	]}])
 	count(messages(workload)) == 0
 }
@@ -1724,14 +1728,18 @@ test_violation_group_schedules_mixed if {
 	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, r]), messages(arns))
 }
 
-# aws の外の partition では、us-east-1 の group の名前を受けない。provider のリージョンの心拍の group は受ける。
-test_group_schedules_outside_aws_partition if {
+# us-east-1 の group の名前は、aws の partition でも外の partition でも受けない。provider のリージョンの心拍の group は受ける。
+test_group_schedules_us_east_1_name_in_any_partition if {
 	heartbeat := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
 	east := "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*"
 	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [heartbeat, east]}])
 	msgs := messages_for(in_partition(world(workload, valid_boundary, valid_apply), "aws-cn"), decl)
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, strings.replace_n({"arn:aws:": "arn:aws-cn:"}, east)]), msgs)
 	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, strings.replace_n({"arn:aws:": "arn:aws-cn:"}, heartbeat)]), msgs)
+
+	aws_msgs := messages(workload)
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, east]), aws_msgs)
+	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, heartbeat]), aws_msgs)
 }
 
 test_violation_group_schedules_outside_resident_groups if {
@@ -2425,12 +2433,16 @@ test_violation_action_and_not_action_allow_on_apply_role if {
 
 ops_ledger_bucket := "arn:aws:s3:::tabp-admin-ops-ledger-123456789012-ap-northeast-1-an"
 
+ops_local_bucket := "arn:aws:s3:::tabp-admin-ops-local-123456789012-ap-northeast-1-an"
+
+ops_ledger_buckets := [ops_ledger_bucket, ops_local_bucket]
+
 ops_ledger_statements := [
-	{"Effect": "Allow", "Action": "s3:CreateBucket", "Resource": ops_ledger_bucket, "Condition": {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}},
-	{"Effect": "Allow", "Action": ["s3:AllowVendedLogDeliveryForResource", "s3:PutBucketObjectLockConfiguration", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration"], "Resource": ops_ledger_bucket},
+	{"Effect": "Allow", "Action": "s3:CreateBucket", "Resource": ops_ledger_buckets, "Condition": {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}},
+	{"Effect": "Allow", "Action": ["s3:AllowVendedLogDeliveryForResource", "s3:PutBucketObjectLockConfiguration", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration"], "Resource": ops_ledger_buckets},
 ]
 
-ops_ledger_read := {"Effect": "Allow", "Action": ["s3:GetBucketObjectLockConfiguration", "s3:GetBucketPolicy", "s3:ListBucket"], "Resource": ops_ledger_bucket}
+ops_ledger_read := {"Effect": "Allow", "Action": ["s3:GetBucketObjectLockConfiguration", "s3:GetBucketPolicy", "s3:ListBucket"], "Resource": ops_ledger_buckets}
 
 test_pass_ops_ledger_bucket_in_log_archive if {
 	rcs := array.concat(without(without(valid_world, policy_3_address), read_2_address), [policy_3_rc(array.concat(valid_policy_3, ops_ledger_statements)), read_2_rc(array.concat(valid_read_2, [ops_ledger_read]))])
@@ -2441,12 +2453,110 @@ test_pass_ops_ledger_bucket_in_log_archive if {
 test_violation_ops_ledger_bucket_outside_log_archive if {
 	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, ops_ledger_statements))])
 	every env in [null, "security", "dev", "stg"] {
-		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を %s に許しています", [policy_3_address, ops_ledger_bucket]), messages_for(rcs, decl)) with data.plan.lib.instance_env as env
+		every b in ops_ledger_buckets {
+			fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を %s に許しています", [policy_3_address, b]), messages_for(rcs, decl)) with data.plan.lib.instance_env as env
+		}
 	}
 }
 
 test_violation_ops_ledger_bucket_with_other_name if {
-	other := "arn:aws:s3:::tabp-admin-ops-ledger-123456789012-ap-northeast-1-an-x"
-	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, [{"Effect": "Allow", "Action": "s3:PutBucketPolicy", "Resource": other}]))])
-	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketpolicy を %s に許しています", [policy_3_address, other]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "log-archive"
+	every other in [
+		"arn:aws:s3:::tabp-admin-ops-ledger-123456789012-ap-northeast-1-an-x",
+		"arn:aws:s3:::tabp-admin-ops-local-123456789012-ap-northeast-1-an-x",
+		"arn:aws:s3:::tabp-admin-ops-other-123456789012-ap-northeast-1-an",
+	] {
+		rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, [{"Effect": "Allow", "Action": "s3:PutBucketPolicy", "Resource": other}]))])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketpolicy を %s に許しています", [policy_3_address, other]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "log-archive"
+	}
+}
+
+# --- PLAN-AWP-08（ops-notification の boundary の publish と SNS 経由の鍵） ---
+
+awp08(boundary) := {m | some m in messages_for(world(valid_workload, array.concat(boundary, bootstrap_denies), valid_apply), decl); startswith(m, "[PLAN-AWP-08]")}
+
+test_pass_ops_boundary_provider_region if {
+	count(awp08(boundary_allow)) == 0
+}
+
+test_pass_ops_boundary_other_partition if {
+	count({m | some m in messages_for(in_partition(valid_world, "aws-cn"), decl); startswith(m, "[PLAN-AWP-08]")}) == 0
+}
+
+test_violation_ops_boundary_publish if {
+	every r in [
+		["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"],
+		["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-*"],
+		["arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification"],
+		[],
+	] {
+		some m in awp08([object.union(ops_publish, {"Resource": r}), ops_sns_key])
+		contains(m, "sns:Publish の Resource が")
+	}
+}
+
+test_violation_ops_boundary_sns_key if {
+	every s in [
+		object.union(ops_sns_key, {"Resource": ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]}),
+		object.union(ops_sns_key, {"Condition": {"StringEquals": {"kms:ViaService": ["sns.ap-northeast-1.amazonaws.com", "sns.us-east-1.amazonaws.com"]}}}),
+		object.union(ops_sns_key, {"Condition": {"StringEquals": {"kms:ViaService": ["sns.us-east-1.amazonaws.com"]}}}),
+		object.union(ops_sns_key, {"Resource": "arn:aws:kms:ap-northeast-1:123456789012:key/*", "Condition": {"StringEquals": {"kms:ViaService": "sns.*.amazonaws.com"}}}),
+	] {
+		some m in awp08([ops_publish, s])
+		contains(m, "SNS 経由の鍵の文が")
+	}
+}
+
+test_violation_ops_boundary_statement_missing if {
+	fixture.has("[PLAN-AWP-08] module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"ops-notification\"]: ops-notification の boundary に、sns:Publish の Allow の文がありません", awp08([ops_sns_key]))
+	fixture.has("[PLAN-AWP-08] module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"ops-notification\"]: ops-notification の boundary に、SNS 経由の kms:Decrypt・kms:GenerateDataKey の Allow の文がありません", awp08([ops_publish]))
+}
+
+# us-east-1 用の名前は、読み取りの頁でも SC1 の頁でも、aws の外の partition でも受けない。
+test_violation_us_east_1_names_on_each_page if {
+	east_topic := "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"
+	read := [{"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", east_topic]}]
+	read_msgs := messages_for(array.concat(without(valid_world, read_address), [read_rc(read)]), decl)
+	some m1 in read_msgs
+	startswith(m1, sprintf("[PLAN-AWP-06] p.json: %s", [read_address]))
+	contains(m1, east_topic)
+
+	east_group := "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*"
+	sc1 := array.concat(valid_policy_3, [{"Sid": "DeleteWorkloadGroupSchedules", "Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*", east_group]}])
+	sc1_msgs := messages_for(array.concat(without(valid_world, policy_3_address), [policy_3_rc(sc1)]), decl)
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [policy_3_address, east_group]), sc1_msgs)
+
+	cn_topic := "arn:aws-cn:sns:cn-north-1:123456789012:tabp-admin-ops-notification-us-east-1"
+	cn := array.concat(in_partition(valid_workload, "aws-cn"), [{"Effect": "Allow", "Action": "sns:CreateTopic", "Resource": cn_topic}])
+	cn_msgs := messages_for(in_partition(world(cn, valid_boundary, valid_apply), "aws-cn"), decl)
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が sns:createtopic を %s に許しています", [workload_address, cn_topic]), cn_msgs)
+}
+
+test_violation_ops_boundary_sns_key_actions if {
+	every a in [["kms:Decrypt"], ["kms:GenerateDataKey"], "kms:Decrypt"] {
+		some m in awp08([ops_publish, object.union(ops_sns_key, {"Action": a})])
+		contains(m, "SNS 経由の鍵の文が")
+	}
+}
+
+# 正しい publish の文に加えて、Action の wildcard で sns:Publish に当たる別の文があれば、その文の Resource で落ちる。
+test_violation_ops_boundary_publish_by_wildcard_action if {
+	extra := {"Effect": "Allow", "Action": "sns:Pub*", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-other"}
+	some m in awp08([ops_publish, ops_sns_key, extra])
+	contains(m, "sns:Publish の Resource が")
+	contains(m, "tabp-admin-other")
+}
+
+# provider の region を cn-north-1 にそろえた aws-cn の世界。region も partition も state の鍵から導く。
+cn_world(boundary) := json.unmarshal(strings.replace_n({"arn:aws:": "arn:aws-cn:", "ap-northeast-1": "cn-north-1"}, json.marshal(world(valid_workload, array.concat(boundary, bootstrap_denies), valid_apply))))
+
+cn_awp08(boundary) := {m | some m in messages_for(cn_world(boundary), decl); startswith(m, "[PLAN-AWP-08]")}
+
+test_pass_ops_boundary_cn_provider_region if {
+	count(cn_awp08(boundary_allow)) == 0
+}
+
+test_violation_ops_boundary_cn_old_name if {
+	old := object.union(ops_publish, {"Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification-us-east-1"]})
+	some m in cn_awp08([old, ops_sns_key])
+	contains(m, "arn:aws-cn:sns:cn-north-1:123456789012:tabp-admin-ops-notification-us-east-1")
 }

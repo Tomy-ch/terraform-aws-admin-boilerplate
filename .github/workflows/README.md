@@ -85,11 +85,6 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 - plan は呼ばない。AWS の状態に依って木だけでは決まらず、Pull Request でだけ走る（「plan の job」）
 - `line-verify.yaml` は push だけで起動し、push を path で絞らない。job の id `line-gate` はこの workflow の外に
   置かない —— skip された job の check は、同じ commit の同じ名前の required の context を成功として満たす
-- 線の照合の影の段: `line-verify.yaml` の job `line-match`（`make ci-line-match`）は、push の commit が、merge の前に
-  gate が検査した木と同じ入力を持つかを照らして記録するだけで、`line-gate` の `needs` に入らず、判定に使わない。証拠は
-  `pr-gate.yaml` の job `gate-evidence`（`make ci-gate-evidence`。`gate` の成功を待つ）が置く artifact である。影の段の
-  間は、`line-match` は `line-gate` の後（つまり線の検査の後）に走って両方の結果を並べ、2つの job は `continue-on-error` で、失敗しても Pull
-  Request と線を赤くしない。照らす事項は [`scripts/README.md`](../../scripts/README.md) の `line-match/` の行が持つ
 
 `scheduled-verify.yaml` は、毎日の schedule でデフォルトブランチの先頭に、手動の起動では選んだ ref に、`line-verify.yaml` と
 同じ検査を呼ぶ（ADR-0401 決定8 の定期実行の行）。線が動かない日も、runner のイメージの更新のような木の外の変化で
@@ -338,7 +333,7 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   `apply-prd-identity` と `apply-prd-workload` の両方の成功を言う。`make tag-*` は apply の成否を確かめない
 - **Pull Request の plan を持ち越さない。** job が push の commit で plan し直し、その plan に Policy
   （identity root は `plan.stateful_protection`・`plan.kms_key_policy`・`plan.resource_policy_exclusive`・`plan.s3_bucket_namespace`・
-  `plan.state_backend_write_deny`、workload root は root ごとに `ci.mk` の `POLICY_NAMESPACES_<ENV>_WORKLOAD` が並べるもの。どの root にも `plan.stateful_protection`・`plan.s3_bucket_namespace` が掛かる。ほかの Policy が workload root の実 plan に掛からない理由は `usecases/ops-notification/README.md` の
+  `plan.state_backend_write_deny`・`plan.state_backend_bucket`、workload root は root ごとに `ci.mk` の `POLICY_NAMESPACES_<ENV>_WORKLOAD` が並べるもの。どの root にも `plan.stateful_protection`・`plan.s3_bucket_namespace` が掛かる。ほかの Policy が workload root の実 plan に掛からない理由は `usecases/ops-notification/README.md` の
   保証しないもの）を掛け、通った plan だけを apply する（ADR-0601 決定6、ADR-0604 決定11、
   `.makefiles/terraform/operation/ci.mk` の `CI_APPLY`）。plan は lock を取る。変更の無い plan も apply する
 - **古い commit を apply しない。** 再実行は元の run の commit と payload を使うので、job の `if:` は古い

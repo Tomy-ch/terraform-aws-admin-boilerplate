@@ -59,6 +59,7 @@ func Test_entries(t *testing.T) {
 			"member-email-update":    {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
 			"account-quota-check":    nil,
 			"member-accounts-check":  nil,
+			"account-ids-restore":    {"ssm put-parameter"},
 			"stacksets-access":       {"cloudformation activate-organizations-access"},
 			"stacksets-access-check": nil,
 			"stack-instances-check":  nil,
@@ -95,7 +96,7 @@ func Test_entries(t *testing.T) {
 			"ops-workspace-check":                        nil,
 			"ops-subscriptions-check":                    nil,
 			"ops-resubscribe":                            {"chatbot update-slack-channel-configuration"},
-			"ops-us-east-1-retire":                       {"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"},
+			"ops-us-east-1-retire":                       nil,
 			"audit-vault-check":                          nil,
 			"audit-describe-key-check":                   nil,
 			"audit-writer-check":                         nil,
@@ -217,6 +218,12 @@ func Test_entries(t *testing.T) {
 		"member-accounts-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return memberAccountsWorld(t, securityAccount+","+logArchive, allAccountsJSON)
 		}, "", underSecurityKey},
+		"account-ids-restore": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
+			f := restoreWorld(t, securityAccount+","+logArchive)
+			maps.Copy(f.responses, managementWorld("111111111111", "111111111111"))
+
+			return f
+		}, "tabp\n", restorePut},
 		"stacksets-access": {nil, func(t *testing.T) *fakeAWS {
 			f := stackSetsWorld(t, "DISABLED", "ENABLED", false, true)
 			maps.Copy(f.responses, managementWorld("111111111111", "111111111111"))
@@ -353,9 +360,9 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", updateCall(opsUSTopicARN)},
-		"ops-us-east-1-retire": {[]string{"-usecase", testUsecase, "-profiles", "dev=bg-dev", "-apply"}, func(t *testing.T) *fakeAWS {
-			return retireWithProfile(retireWorld(t, nil), "bg-dev")
-		}, "tabp\n", retireDelAlias + " --profile bg-dev"},
+		"ops-us-east-1-retire": {[]string{"-usecase", testUsecase, "-profiles", "dev=bg-dev"}, func(t *testing.T) *fakeAWS {
+			return retireWithProfile(retireWorld(t, retireGone(t)), "bg-dev")
+		}, "", retireGetTopic + " --profile bg-dev"},
 		"account-baseline-preflight-check": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
 			return preflightWorld(t, nil)
 		}, "", describeChannel},

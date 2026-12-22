@@ -52,7 +52,7 @@ define OPS_LOCAL_RUN
 	exit $$rc
 endef
 
-.PHONY: ops-migrate-local-plan ## [所有者] 手元の経路: break-glass の role で移行のファイルを plan し、manifest を記録の Bucket に置く（PROFILE=<break-glass の user の profile> ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET= REGION= REGIONS= MIGRATION= TRIGGER=<scp-denied|ci-unreachable|adoption-test> TRIGGER_BASIS= REPO=<owner>/<repo>）
+.PHONY: ops-migrate-local-plan ## [所有者] 手元の経路: break-glass の role で移行のファイルを plan し、manifest を手元の経路の記録の Bucket（ops-local）に置く（PROFILE=<break-glass の user の profile> ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET=<手元の経路の記録の Bucket> REGION= REGIONS= MIGRATION= TRIGGER=<scp-denied|ci-unreachable|adoption-test> TRIGGER_BASIS= REPO=<owner>/<repo>）
 ops-migrate-local-plan:
 	$(call OPS_LOCAL_RUN,plan,plan $(OPS_LOCAL_COMMON) -regions "$$OPS_LOCAL_REGIONS" -allowed-regions-file "$(TF_BASE)/modules/default-regions/outputs.tf" -migration "$$OPS_LOCAL_MIGRATION" -apply-role-arn "$(OPS_LOCAL_ROLE_ARN)" -repository "$$OPS_LOCAL_REPOSITORY" -commit "$$(git rev-parse HEAD)" -trigger "$$OPS_LOCAL_TRIGGER" -trigger-basis "$$OPS_LOCAL_TRIGGER_BASIS",)
 
@@ -60,7 +60,7 @@ ops-migrate-local-plan:
 ops-migrate-local-apply:
 	$(call OPS_LOCAL_RUN,apply,apply $(OPS_LOCAL_COMMON) -manifest-key "$$OPS_LOCAL_MANIFEST_KEY" -digest "$$OPS_LOCAL_DIGEST" -version-id "$$OPS_LOCAL_VERSION_ID" -repository "$$OPS_LOCAL_REPOSITORY" $${OPS_LOCAL_STOP_AFTER_ACCEPT:+-stop-after-accept "$$OPS_LOCAL_STOP_AFTER_ACCEPT"},1)
 
-.PHONY: ops-migrate-local-verify ## [所有者] 手元の経路: 新しい資格情報で、CloudTrail の管理 event を記録と照らす。apply の終わりから15分以上たってから起動する（PROFILE= ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET= REGION= MANIFEST_KEY= LEDGER_KEY_ARN=）
+.PHONY: ops-migrate-local-verify ## [所有者] 手元の経路: 新しい資格情報で、CloudTrail の管理 event を記録と照らす。apply の終わりから15分以上たってから起動する（PROFILE= ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET= REGION= MANIFEST_KEY= LEDGER_KEY_ARN=<手元の経路の記録の鍵>）
 ops-migrate-local-verify:
 	$(call OPS_LOCAL_RUN,verify,verify $(OPS_LOCAL_COMMON) -manifest-key "$$OPS_LOCAL_MANIFEST_KEY" -ledger-key-arn "$$OPS_LOCAL_LEDGER_KEY_ARN",)
 

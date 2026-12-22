@@ -81,3 +81,10 @@ variable "access_log_destination_arn" {
     error_message = "access_log_destination_arn は CloudWatch Logs の delivery destination の ARN にしてください。"
   }
 }
+
+variable "excluded_principals" {
+  description = "この Bucket の書き手と読み手に置かない role の ARN（もう一方の経路の記録の書き手と読み手）。入力の precondition が、writers・readers との重なりを拒む。"
+  type        = set(string)
+  default     = []
+  nullable    = false
+}

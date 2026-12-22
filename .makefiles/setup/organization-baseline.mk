@@ -42,6 +42,10 @@ setup-organization-baseline-account-quota-check:
 setup-organization-baseline-member-accounts-check:
 	$(call SETUP_RUN,member-accounts-check,-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids))
 
+.PHONY: setup-organization-baseline-account-ids-restore ## 3.19 手順1: 消えたアカウントの ID の一覧の parameter を、宣言と同じ形で置き直す（PROFILE=<管理アカウントの profile>、ID を伏せずに出すなら IDS=1）
+setup-organization-baseline-account-ids-restore:
+	$(call SETUP_RUN,account-ids-restore,-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids))
+
 .PHONY: setup-organization-baseline-stacksets-access ## 3.5: StackSets の信頼アクセスを有効にする（PROFILE=<profile>）
 setup-organization-baseline-stacksets-access:
 	$(call SETUP_RUN,stacksets-access,)

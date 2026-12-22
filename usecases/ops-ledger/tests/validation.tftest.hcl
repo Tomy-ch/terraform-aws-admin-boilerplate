@@ -144,3 +144,50 @@ run "accepts_reader_in_ledger_account" {
     readers = { "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"] }
   }
 }
+
+run "accepts_local_writers_with_path" {
+  command = plan
+  variables {
+    local_writers = { dev = ["arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"], "log-archive" = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"] }
+  }
+}
+
+run "rejects_local_writer_env_with_upper_case" {
+  command = plan
+  variables {
+    local_writers = { Dev = ["arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"] }
+  }
+  expect_failures = [var.local_writers]
+}
+
+run "rejects_local_writer_env_with_no_role" {
+  command = plan
+  variables {
+    local_writers = { dev = [] }
+  }
+  expect_failures = [var.local_writers]
+}
+
+run "rejects_local_writer_that_is_not_a_role" {
+  command = plan
+  variables {
+    local_writers = { dev = ["arn:aws:iam::222222222222:root"] }
+  }
+  expect_failures = [var.local_writers]
+}
+
+run "rejects_local_writer_with_wildcard" {
+  command = plan
+  variables {
+    local_writers = { dev = ["arn:aws:iam::222222222222:role/break-glass/*"] }
+  }
+  expect_failures = [var.local_writers]
+}
+
+run "rejects_same_local_writer_in_two_envs" {
+  command = plan
+  variables {
+    local_writers = { dev = ["arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"], stg = ["arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"] }
+  }
+  expect_failures = [var.local_writers]
+}

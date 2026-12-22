@@ -145,7 +145,9 @@ module "ops_ledger" {
   env                       = local.env
   retention_days            = 365
   access_log_retention_days = 365
-  writers                   = { for e in local.ops_envs : e => { plan = [local.ops_role_arns[e].plan], apply = [local.ops_role_arns[e].apply, local.ops_break_glass_arns[e]] } }
+  writers                   = { for e in local.ops_envs : e => { plan = [local.ops_role_arns[e].plan], apply = [local.ops_role_arns[e].apply] } }
   # Bucket Policy は `writers` の apply role に、その env の記録の読み取りを付ける。
   readers = { for e in local.ops_envs : e => [local.ops_role_arns[e].verify] }
+  # 手元の経路の記録は、CI の記録と別の Bucket と鍵に置く（repository-wide/ADR-0606 決定16・19）。
+  local_writers = { for e in local.ops_envs : e => [local.ops_break_glass_arns[e]] }
 }

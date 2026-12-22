@@ -184,6 +184,8 @@ func readAuditManifest(ctx context.Context, lg ledger, f verifyFlags) (manifest,
 		return manifest{}, nil, "", xerrors.Wrap(errManifest, "manifest に行がありません")
 	case m.Env != f.Env || m.ExecutionID != f.ExecutionID:
 		return manifest{}, nil, "", xerrors.Wrap(errMismatch, "manifest の env・実行 ID が起動の値と違います")
+	case (f.Local != "") != (m.Local != nil):
+		return manifest{}, nil, "", xerrors.Wrap(errMismatch, "manifest の経路（手元か CI か）が起動の経路と違います")
 	}
 
 	return m, body, version, nil

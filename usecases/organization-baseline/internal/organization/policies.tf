@@ -18,9 +18,11 @@ locals {
   baseline_apply_role_patterns    = [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::*:role/${var.project}-${env}-ci-apply"]
 
   # audit-evidence の構成物の名前の先頭（`<project>-<env>-audit`）。
-  vault_prefix    = "${var.project}-log-archive-audit"
-  ledger_prefix   = "${var.project}-log-archive-ops-ledger"
-  vault_exception = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["log-archive"].id}:role/${var.project}-log-archive-ci-apply" } }
+  vault_prefix  = "${var.project}-log-archive-audit"
+  ledger_prefix = "${var.project}-log-archive-ops-ledger"
+  # 手元の経路の記録の Bucket・鍵・配送元（ops-ledger/ADR-0105 決定1）。配送先と Log Group は ledger_prefix の側を共有する。
+  local_ledger_prefix = "${var.project}-log-archive-ops-local"
+  vault_exception     = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["log-archive"].id}:role/${var.project}-log-archive-ci-apply" } }
 
   # security-tooling の構成物の名前。security-tooling の README の固定の名前と security-tooling/ADR-0201 決定1 の名前に揃える。
   organization_trail_name = "${var.project}-organization"
@@ -187,10 +189,12 @@ locals {
           Effect = "Deny"
           Action = [
             "securityhub:BatchDisableStandards",
+            "securityhub:BatchEnableStandards",
             "securityhub:BatchUpdateAutomationRules",
             "securityhub:BatchUpdateStandardsControlAssociations",
             "securityhub:CreateAutomationRule",
             "securityhub:CreateFindingAggregator",
+            "securityhub:CreateMembers",
             "securityhub:DeleteConfigurationPolicy",
             "securityhub:DeleteFindingAggregator",
             "securityhub:DeleteMembers",
@@ -199,6 +203,7 @@ locals {
             "securityhub:DisassociateFromAdministratorAccount",
             "securityhub:DisassociateFromMasterAccount",
             "securityhub:DisassociateMembers",
+            "securityhub:EnableImportFindingsForProduct",
             "securityhub:EnableSecurityHub",
             "securityhub:StartConfigurationPolicyDisassociation",
             "securityhub:UpdateConfigurationPolicy",
@@ -413,7 +418,7 @@ locals {
             "s3:PutMetricsConfiguration",
             "s3:PutReplicationConfiguration",
           ]
-          Resource = [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:s3:::${p}-*"]
+          Resource = [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "arn:aws:s3:::${p}-*"]
           # sts:AssumeRoot の root のセッションの回復（Bucket Policy の解除）は拒まない（organization-baseline/ADR-0101 決定8、PLAN-ORG-04）。
           Condition = merge(local.vault_exception, { Null = { "aws:AssumedRoot" = "true" } })
         },
@@ -422,13 +427,13 @@ locals {
           Effect    = "Deny"
           Action    = ["kms:CreateGrant", "kms:DisableKey", "kms:DisableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource  = "arn:aws:kms:*:*:key/*"
-          Condition = merge(local.vault_exception, { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = [for p in [local.vault_prefix, local.ledger_prefix] : "alias/${p}*"] } })
+          Condition = merge(local.vault_exception, { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "alias/${p}*"] } })
         },
         {
           Sid       = "DenyVaultAliasChange"
           Effect    = "Deny"
           Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-          Resource  = [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:kms:*:*:alias/${p}*"]
+          Resource  = [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "arn:aws:kms:*:*:alias/${p}*"]
           Condition = local.vault_exception
         },
         {
@@ -458,7 +463,7 @@ locals {
           ]
           Resource = concat(
             [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:delivery-destination:${p}*"],
-            [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:delivery-source:${p}*"],
+            [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "arn:aws:logs:*:*:delivery-source:${p}*"],
             ["arn:aws:logs:*:*:delivery:*"],
             [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:log-group:${p}*"],
           )
