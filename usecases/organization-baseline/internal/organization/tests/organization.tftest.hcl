@@ -1573,7 +1573,7 @@ run "delegated_admin_regions_not_empty" {
 }
 
 # 使うリージョンの外への要求の拒否（repository-wide/ADR-0209、organization-baseline/ADR-0101）。
-# NotAction は AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）の一覧との完全一致。
+# NotAction は organization-baseline/ADR-0101 決定12 の一覧（AWS の例の SCP の一覧と chatbot:*）との完全一致。
 run "unused_regions_scp" {
   command = apply
   # 前の run の state のアカウント（ID は mock の既定）を引き継がず、env ごとに別の ID で作る。
