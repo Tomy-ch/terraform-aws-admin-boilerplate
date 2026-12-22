@@ -164,6 +164,14 @@ func Test_checkJobs(t *testing.T) {
 		assert.Equal(t, map[string][]string{"checkov": {"r (1/2)", "r (2/2)"}}, got)
 	})
 
+	t.Run("2つの job が同じ名前になれば ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		fsys := treeFS()
+		fsys[".github/workflows/checkov.yaml"] = file("jobs:\n  r:\n    name: r (${{ matrix.shard }}/${{ strategy.job-total }})\n    strategy:\n      matrix:\n        shard: [1, 2]\n  other:\n    name: r (1/2)\n")
+		_, err := checkJobs(fsys, []string{"checkov"})
+		require.ErrorIs(t, err, ErrTargets)
+	})
+
 	t.Run("検査を呼ぶ job が無ければ ErrTargets", func(t *testing.T) {
 		t.Parallel()
 		_, err := checkJobs(treeFS(), []string{"kics"})
@@ -231,6 +239,8 @@ func Test_jobNames(t *testing.T) {
 		"名前が matrix に無いキーを指す": {"r (${{ matrix.b }})", "a: [1]\n"},
 		"名前に置き換えられない式がある":     {"r (${{ github.ref }})", "a: [1]\n"},
 		"展開すると名前が重なる":         {"r", "a: [1, 2]\n"},
+		"列の値が小数":              {"", "a: [1.0, 2.0]\n"},
+		"列の値が真偽値":             {"", "a: [true, false]\n"},
 	}
 	for name, c := range bad {
 		t.Run(name+"なら ErrTargets", func(t *testing.T) {

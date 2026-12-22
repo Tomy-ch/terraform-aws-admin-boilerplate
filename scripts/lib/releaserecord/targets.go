@@ -161,8 +161,9 @@ func jobNames(p, id, name string, m *yaml.Node) ([]string, error) {
 			return nil, xerrors.Wrapf(ErrTargets, "%s の %s の matrix の %s から展開を決められません", p, id, key)
 		}
 		for _, v := range val.Content {
-			if v.Kind != yaml.ScalarNode || strings.Contains(v.Value, "${{") {
-				return nil, xerrors.Wrapf(ErrTargets, "%s の %s の matrix の %s に字面でない値があります", p, id, key)
+			// 名前に出る字面が決まる、整数と文字列に限る（小数や真偽値は、名前での表し方が変わりうる）。
+			if v.Kind != yaml.ScalarNode || (v.Tag != "!!int" && v.Tag != "!!str") || strings.Contains(v.Value, "${{") {
+				return nil, xerrors.Wrapf(ErrTargets, "%s の %s の matrix の %s に、整数か文字列の字面でない値 %q があります", p, id, key, v.Value)
 			}
 			values[key] = append(values[key], v.Value)
 		}
@@ -236,7 +237,7 @@ func readJobs(fsys fs.FS, p string) (workflowJobs, error) {
 
 // checkJobs は、検査ごとに、scheduled-verify の `call-<検査>` が呼ぶ workflow の job の名前（jobNames）を辞書順で返す。
 // 呼び出しの job が無い、リポジトリの中の workflow を呼ばない、呼ばれる workflow に job が無い、名前を決められない、
-// は ErrTargets。
+// 2つの job が同じ名前になる（1つの job の結果を2つに数えてしまう）、は ErrTargets。
 func checkJobs(fsys fs.FS, checks []string) (map[string][]string, error) {
 	verify, err := readJobs(fsys, VerifyWorkflow)
 	if err != nil {
@@ -270,6 +271,11 @@ func checkJobs(fsys fs.FS, checks []string) (map[string][]string, error) {
 			want = append(want, names...)
 		}
 		slices.Sort(want)
+		for i := 1; i < len(want); i++ {
+			if want[i] == want[i-1] {
+				return nil, xerrors.Wrapf(ErrTargets, "%s の2つの job が同じ名前 %q になります", called, want[i])
+			}
+		}
 		out[c] = want
 	}
 
