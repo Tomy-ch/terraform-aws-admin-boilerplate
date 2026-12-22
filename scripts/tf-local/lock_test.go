@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -312,18 +311,7 @@ func Test_lockStale(t *testing.T) {
 				want[e.Kind.Name]++
 			}
 			workflows := filepath.Join("..", "..", ".github", "workflows")
-			// pendingKinds は、登録簿に先に入れ、ci.mk の入口と job を後の変更で足す種別（lib/cientry の TestCheckDeclared と
-			// 同じ。所有者の決定 2026-12-22）。reimport は、state の取り込み直しの入口を入れ直す Pull Request で、ここから消す。
-			// 入口が ci.mk に入ったのにここに残っていれば、この検査が落とす。
-			pendingKinds := []string{cientry.Reimport}
 			for _, k := range cientry.Kinds() {
-				if slices.Contains(pendingKinds, k.Name) {
-					t.Run("種別 "+k.Name+" は入口を足すまで ci.mk に無い", func(t *testing.T) {
-						t.Parallel()
-						assert.Zero(t, want[k.Name], "ci.mk に種別 %s の入口が在ります。pendingKinds から外してください", k.Name)
-					})
-					continue
-				}
 				t.Run("種別 "+k.Name, func(t *testing.T) {
 					t.Parallel()
 					assertKindTimeout(t, k, want[k.Name], workflows)

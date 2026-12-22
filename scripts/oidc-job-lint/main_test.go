@@ -5651,19 +5651,7 @@ func Test_jobKind(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		// pendingKinds は、登録簿に先に入れ、ci.mk の入口とこの検査の規則を後の変更で足す種別（lib/cientry の TestCheckDeclared
-		// と同じ。所有者の決定 2026-12-22）。規則を足すまでは apply の job として検査する。reimport は、state の取り込み直しの
-		// 入口を入れ直す Pull Request で、ここから消す。入口か規則を足したのにここに残っていれば、この検査が落とす。
-		pendingKinds := []string{cientry.Reimport}
-		t.Run("pendingKinds の種別の入口は実物の ci.mk に無い", func(t *testing.T) {
-			t.Parallel()
-			assertPendingAbsent(t, pendingKinds)
-		})
 		for _, k := range cientry.Kinds() {
-			if slices.Contains(pendingKinds, k.Name) {
-				assertPendingJobKind(t, k, jobWith)
-				continue
-			}
 			if k.EnvOnly() {
 				t.Run(k.Name+" の入口を持つ job は、種別の規則を持たないので apply の job として検査する", func(t *testing.T) {
 					t.Parallel()
