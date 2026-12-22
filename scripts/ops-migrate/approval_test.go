@@ -481,6 +481,95 @@ func Test_approvalBasis(t *testing.T) {
 	}
 }
 
+func Test_manifestBasis(t *testing.T) {
+	t.Parallel()
+
+	t.Run("手元の経路の manifest は env に依らず local で、CI の経路の manifest は env の形", func(t *testing.T) {
+		t.Parallel()
+
+		local := manifest{Local: &localBasis{Trigger: triggerSCPDenied}}
+		assert.Equal(t, basisLocal, manifestBasis(local, "dev"))
+		assert.Equal(t, basisLocal, manifestBasis(local, "stg"))
+		assert.Equal(t, basisDeployBranch, manifestBasis(manifest{}, "dev"))
+		assert.Equal(t, basisEnvironment, manifestBasis(manifest{}, "stg"))
+	})
+}
+
+// testLocalManifest は、手元の経路の manifest の承認の照合に要る値です。
+var testLocalManifest = manifest{
+	ExecutionID: testExecution, Account: testAccount, Partition: "aws", ExpectedRole: localRole,
+	Local: &localBasis{Trigger: triggerSCPDenied, Basis: "x"}, Lines: []manifestLine{{N: 1, Action: actionApprove}},
+}
+
+func Test_buildLocalApproval(t *testing.T) {
+	t.Parallel()
+
+	t.Run("manifest の契機と主体と確認の時刻を持つ、env の手元の承認の記録を組む", func(t *testing.T) {
+		t.Parallel()
+
+		rec, err := buildLocalApproval(testLocalManifest, "d", "v1", "stg", localARN, testNow)
+		require.NoError(t, err)
+		assert.Equal(t, approvalRecord{
+			ManifestDigest: "d", VersionID: "v1", Environment: "stg", Basis: basisLocal, Trigger: triggerSCPDenied,
+			SessionARN: localARN, Confirmed: "2026-12-15T00:00:00Z",
+		}, rec)
+		require.NoError(t, checkApproval(rec, testLocalManifest, "d", "v1", "stg", ""))
+	})
+
+	t.Run("CI の経路の manifest なら errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := buildLocalApproval(manifest{}, "d", "v1", "stg", localARN, testNow)
+		require.ErrorIs(t, err, errNotApproved)
+	})
+}
+
+func Test_checkLocalValues(t *testing.T) {
+	t.Parallel()
+
+	ok := approvalRecord{
+		ManifestDigest: "d", VersionID: "v1", Environment: "stg", Basis: basisLocal, Trigger: triggerSCPDenied,
+		SessionARN: localARN, Confirmed: "2026-12-15T00:00:00Z",
+	}
+	t.Run("値の揃った手元の承認の記録は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkLocalValues(ok, testLocalManifest, "d", "v1", "stg"))
+	})
+
+	for name, mutate := range map[string]func(*approvalRecord){
+		"digest が違う":                    func(r *approvalRecord) { r.ManifestDigest = "x" },
+		"版 ID が違う":                      func(r *approvalRecord) { r.VersionID = "v9" },
+		"environment が <env>-ops-apply": func(r *approvalRecord) { r.Environment = "stg-ops-apply" },
+		"契機が manifest と違う":              func(r *approvalRecord) { r.Trigger = triggerCIUnreachable },
+		"主体が CI の role の session": func(r *approvalRecord) {
+			r.SessionARN = "arn:aws:sts::" + testAccount + ":assumed-role/proj-stg-ci-ops-apply/" + testExecution
+		},
+		"主体が無い":             func(r *approvalRecord) { r.SessionARN = "" },
+		"確認の時刻を読めない":        func(r *approvalRecord) { r.Confirmed = "x" },
+		"run を持つ":           func(r *approvalRecord) { r.RunID = applyRun },
+		"承認者を持つ":            func(r *approvalRecord) { r.Approver = "owner" },
+		"再確認を持つ":            func(r *approvalRecord) { r.Reconfirmations = []reconfirmation{{Line: 1}} },
+		"デプロイブランチの ref を持つ": func(r *approvalRecord) { r.Ref = testDeployRef },
+	} {
+		t.Run(name+"なら errNotApproved", func(t *testing.T) {
+			t.Parallel()
+
+			r := ok
+			mutate(&r)
+			require.ErrorIs(t, checkLocalValues(r, testLocalManifest, "d", "v1", "stg"), errNotApproved)
+		})
+	}
+
+	t.Run("CI の経路の manifest なら errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		ci := testLocalManifest
+		ci.Local = nil
+		require.ErrorIs(t, checkLocalValues(ok, ci, "d", "v1", "stg"), errNotApproved)
+	})
+}
+
 func Test_checkApproval(t *testing.T) {
 	t.Parallel()
 
@@ -619,6 +708,17 @@ func Test_checkApprovalValues(t *testing.T) {
 		Ref: testDeployRef, SHA: testRunSHA, Actor: testActor,
 	}
 	legacy := approvalRecord{ManifestDigest: d, VersionID: v, Environment: "stg-ops-apply", RunID: applyRun, Approver: "owner"}
+
+	t.Run("手元の経路の manifest に CI の記録を、CI の経路の manifest に手元の値を混ぜた記録を受けない", func(t *testing.T) {
+		t.Parallel()
+
+		env := legacy
+		env.Basis = basisEnvironment
+		require.ErrorIs(t, checkApprovalValues(env, testLocalManifest, d, v, "stg", ""), errNotApproved)
+		mixed := env
+		mixed.SessionARN = localARN
+		require.ErrorIs(t, checkApprovalValues(mixed, m, d, v, "stg", ""), errNotApproved)
+	})
 
 	t.Run("根拠の種類と env の組を見ず、根拠の種類ごとの値を見る", func(t *testing.T) {
 		t.Parallel()
