@@ -42,7 +42,7 @@ variable "access_log_retention_days" {
 }
 
 variable "writers" {
-  description = "記録を書く主体。key は記録を書く env の名前で、値はその env の ops-migrate の role の ARN の組。plan は自分の session の manifest（`<env>/<role の ID>:<session の名前>/manifest.json`。Bucket Policy の Resource の `$${aws:userid}` で限る）だけを、apply（CI の apply の role と、手元の経路の break-glass の role）は `<env>/` の下を、条件付きの書き込み（If-None-Match）で書ける。apply は、自分の env の `<env>/` の下の版の一覧（`s3:ListBucketVersions`）と版 ID を添えた読み取り（`s3:GetObjectVersion`）と、その復号も持つ（repository-wide/ADR-0606 決定12・14・16・19、ops-ledger/ADR-0102 決定3）。"
+  description = "記録を書く主体。key は記録を書く env の名前で、値はその env の ops-migrate の role の ARN の組。plan は自分の session の manifest（`<env>/<role の ID>:<session の名前>/manifest.json`。Bucket Policy の Resource の `$${aws:userid}` で限る）だけを、apply（CI の apply の role）は `<env>/` の下を、条件付きの書き込み（If-None-Match）で書ける。apply は、自分の env の `<env>/` の下の版の一覧（`s3:ListBucketVersions`）と版 ID を添えた読み取り（`s3:GetObjectVersion`）と、その復号も持つ（repository-wide/ADR-0606 決定12・14・16、ops-ledger/ADR-0102 決定3）。手元の経路の break-glass の role は local_writers に渡す。"
   type = map(object({
     plan  = optional(set(string), [])
     apply = optional(set(string), [])
@@ -80,5 +80,28 @@ variable "readers" {
   validation {
     condition     = alltrue(flatten([for _, arns in var.readers : [for a in arns : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+$", a))]]))
     error_message = "readers の値は IAM role の ARN にしてください（path を持ってよい）。user・root・ワイルドカードは受けません。"
+  }
+}
+
+variable "local_writers" {
+  description = "手元の経路（repository-wide/ADR-0606 決定19）の記録を書く主体。key は記録を書く env の名前で、値はその env のアカウントの break-glass の role の ARN。空でなければ、CI の記録と別の Bucket（`<project>-<env>-ops-local-<account_id>-<region>-an`）と鍵（alias `<project>-<env>-ops-local`）を作り、各 role に、その Bucket の `<env>/` の下への条件付きの書き込み（If-None-Match）と、同じ接頭辞の下の版の一覧と版 ID を添えた読み取りと、その鍵の S3 を経たデータ鍵の生成と復号を許す（writers の apply と同じ形。ops-ledger/ADR-0102 決定7、ADR-0201 決定2）。writers・readers の role と兼ねない。空なら、手元の経路の Bucket と鍵を作らない。"
+  type        = map(set(string))
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for e, arns in var.local_writers : can(regex("^[a-z][a-z0-9-]*$", e)) && length(arns) > 0])
+    error_message = "local_writers の各 env に1つ以上の role の ARN を持たせてください。env の名前は英小文字で始まる英小文字・数字・ハイフンにしてください。"
+  }
+
+  validation {
+    condition     = alltrue(flatten([for _, arns in var.local_writers : [for a in arns : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+$", a))]]))
+    error_message = "local_writers の値は IAM role の ARN にしてください（path を持ってよい）。user・root・ワイルドカードは受けません。"
+  }
+
+  # env をまたいで置くと、範囲の Deny が互いを拒む。
+  validation {
+    condition     = length(flatten([for _, arns in var.local_writers : tolist(arns)])) == length(distinct(flatten([for _, arns in var.local_writers : tolist(arns)])))
+    error_message = "local_writers の同じ role を、2つの env に置かないでください。"
   }
 }

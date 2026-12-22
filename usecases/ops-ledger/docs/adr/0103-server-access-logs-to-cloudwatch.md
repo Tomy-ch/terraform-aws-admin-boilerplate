@@ -11,7 +11,7 @@ Security Hub の S3.9 は、汎用の Bucket に S3 サーバーアクセスロ�
 
 ## Decision
 
-1. 記録の Bucket の S3 サーバーアクセスログを、`modules/vended-log-group` で、同じアカウントの CloudWatch Logs の Log Group へ配送する。
+1. 記録の Bucket の S3 サーバーアクセスログを、`modules/vended-log-group` で、同じアカウントの CloudWatch Logs の Log Group へ配送する。手元の経路の記録の Bucket（ops-ledger/ADR-0001 決定1）のサーバーアクセスログも、同じ Log Group と delivery destination へ送る。delivery source は Bucket ごとに1つずつ持ち、受け側の resource policy の `aws:SourceArn` に、その2つだけを並べる。
 2. Log Group は専用の鍵で暗号化し、保持の日数を入力 `access_log_retention_days` で受け、log-archive では削除の保護を掛ける。
 3. S3 宛てのアクセスログを持たないことを、公式推奨からの逸脱として記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。
    - 外れる対象: Security Hub S3.9
@@ -55,13 +55,13 @@ S3 User Guide の推奨だが、費用がかかり、repository-wide/ADR-0606 (o
 ## 検証方法
 
 - Unit Test（`internal/ledger-bucket/tests/bucket.tftest.hcl`）: delivery source の log type と、配送の元と宛先
-- Unit Test（`tests/ledger.tftest.hcl`）: Log Group の名前と、記録の Bucket の配送の宛先がその Log Group の delivery destination であること
+- Unit Test（`tests/ledger.tftest.hcl`）: Log Group の名前と、記録の Bucket の配送の宛先がその Log Group の delivery destination であること。2つの Bucket の ARN から別々の source と delivery が同じ destination へ向き、受け側の `aws:SourceArn` がその2つだけであること
 - Security: SonarCloud の S6258 の抑止は `sonar-project.properties` の `s6258opsledger` が持つ
 - Checkov と KICS の抑止が `internal/ledger-bucket/main.tf` の行に、SonarCloud の抑止が `internal/ledger-bucket/**` に限られ、理由と撤回の条件を持つことは、機械の検査を持たない（レビューが見る）
 
 ## 影響
 
-- Security Hub の S3.9 の所見が1件残る。
+- Security Hub の S3.9 の所見が2件残る（CI の経路と手元の経路の記録の Bucket）。
 
 ## 見直し条件
 

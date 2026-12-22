@@ -603,6 +603,133 @@ func appliedHistory(t *testing.T) (manifest, string, string, []attemptLog) {
 	return w.manifest(t), digest, version, h
 }
 
+// localHistory は、承認者を持つ env（stg）の手元の経路で plan と apply を行い（approve の行の再確認を含む）、manifest・
+// digest・版 ID・試行の記録を返します。
+func localHistory(t *testing.T) (manifest, string, string, []attemptLog) {
+	t.Helper()
+
+	w := newWorld(t)
+	digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
+	m := w.manifest2(t, w.localManifestKey())
+	ld, err := lineDigest(m.Lines[1])
+	require.NoError(t, err)
+	d := w.localDeps(t, typed(digest)+typed(ld))
+	require.NoError(t, runApply(context.Background(), w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), w.dir, &bytes.Buffer{}, d))
+	h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "stg", "e-1")
+	require.NoError(t, err)
+
+	return m, digest, version, h
+}
+
+func Test_checkLineConfirm(t *testing.T) {
+	t.Parallel()
+
+	m, digest, version, hist := localHistory(t)
+	check := func(t *testing.T, a attemptLog, m manifest, n int) error {
+		t.Helper()
+		within, err := checkAttemptHead(&a, digest, m.Local != nil)
+		require.NoError(t, err)
+
+		return checkLineConfirm(&a, m, digest, version, n, a.lineRecords(n), within)
+	}
+	// at は、試行の終わりを testNow の10分後に延ばし、行 2 の再確認・最初の読み取り・意図の時刻を、その窓の中の testNow から
+	// の分で置いた複製です。
+	at := func(confirm, read, intent int) attemptLog {
+		a := cloneLog(hist[0])
+		a.End = &attemptEndRecord{Attempt: 1, Ended: testNow.Add(10 * time.Minute).Format(time.RFC3339Nano)}
+		stamp := func(minutes int) string {
+			return testNow.Add(time.Duration(minutes) * time.Minute).Format(time.RFC3339Nano)
+		}
+		c := a.Confirms[2]
+		c.Confirmed = stamp(confirm)
+		a.Confirms[2] = c
+		reads := slices.Clone(a.Reads[2])
+		reads[0].Written = stamp(read)
+		a.Reads[2] = reads
+		in := a.Intents[2]
+		in.Written = stamp(intent)
+		a.Intents[2] = in
+
+		return a
+	}
+
+	t.Run("手元の経路の approve の行の、意図より前の再確認と、再確認を持たない approve でない行は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, check(t, hist[0], m, 2))
+		require.NoError(t, check(t, hist[0], m, 1))
+	})
+
+	t.Run("再確認・最初の読み取り・意図が窓の中の同じ時刻なら通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, check(t, at(2, 2, 2), m, 2))
+	})
+
+	t.Run("最初の読み取りだけが再確認より早ければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, check(t, at(2, 1, 3), m, 2), errRecord)
+	})
+
+	t.Run("意図だけが再確認より早ければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, check(t, at(2, 2, 1), m, 2), errRecord)
+	})
+
+	for name, mutate := range map[string]func(*lineConfirmRecord){
+		"行の digest が違う":         func(c *lineConfirmRecord) { c.LineDigest = strings.Repeat("0", 64) },
+		"manifest の digest が違う": func(c *lineConfirmRecord) { c.ManifestDigest = strings.Repeat("0", 64) },
+		"版 ID が違う":              func(c *lineConfirmRecord) { c.VersionID = "v9" },
+		"主体が試行と違う": func(c *lineConfirmRecord) {
+			c.SessionARN = "arn:aws:sts::" + testAccount + ":assumed-role/proj-break-glass/e-2"
+		},
+		"時刻が試行の窓の前": func(c *lineConfirmRecord) { c.Confirmed = testNow.Add(-time.Minute).Format(time.RFC3339Nano) },
+		"時刻を読めない":   func(c *lineConfirmRecord) { c.Confirmed = "x" },
+	} {
+		t.Run("再確認の"+name+"なら errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			a := cloneLog(hist[0])
+			c := a.Confirms[2]
+			mutate(&c)
+			a.Confirms[2] = c
+			require.ErrorIs(t, check(t, a, m, 2), errRecord)
+		})
+	}
+
+	t.Run("手元の経路の approve の行の意図に、同じ試行の再確認が無ければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		a := cloneLog(hist[0])
+		delete(a.Confirms, 2)
+		require.ErrorIs(t, check(t, a, m, 2), errRecord)
+	})
+
+	t.Run("approve でない行と CI の経路の manifest の再確認は errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		a := cloneLog(hist[0])
+		a.Confirms[1] = a.Confirms[2]
+		require.ErrorIs(t, check(t, a, m, 1), errRecord)
+		ci := m
+		ci.Local = nil
+		b := cloneLog(hist[0])
+		b.Start.RunID = applyRun
+		require.ErrorIs(t, check(t, b, ci, 2), errRecord)
+	})
+}
+
+// cloneLog は、試行の記録の再確認・意図・読み取りの map を写した複製です。
+func cloneLog(a attemptLog) attemptLog {
+	a.Confirms = maps.Clone(a.Confirms)
+	a.Intents = maps.Clone(a.Intents)
+	a.Reads = maps.Clone(a.Reads)
+
+	return a
+}
+
 func Test_loadAttempts(t *testing.T) {
 	t.Parallel()
 
@@ -787,7 +914,7 @@ func Test_checkAttemptHead(t *testing.T) {
 		t.Parallel()
 
 		a := hist[0]
-		within, err := checkAttemptHead(&a, digest)
+		within, err := checkAttemptHead(&a, digest, false)
 		require.NoError(t, err)
 		assert.True(t, within(a.Start.Started))
 		assert.False(t, within("2000-01-01T00:00:00Z"))
@@ -798,11 +925,24 @@ func Test_checkAttemptHead(t *testing.T) {
 
 		a := hist[0]
 		a.Start.AccessKeyID = ""
-		_, err := checkAttemptHead(&a, digest)
+		_, err := checkAttemptHead(&a, digest, false)
 		require.ErrorIs(t, err, errRecord)
 		b := hist[0]
-		_, err = checkAttemptHead(&b, strings.Repeat("0", 64))
+		_, err = checkAttemptHead(&b, strings.Repeat("0", 64), false)
 		require.ErrorIs(t, err, errMismatch)
+	})
+
+	t.Run("手元の経路の試行は run を持たず、CI の経路の試行は run を持つ", func(t *testing.T) {
+		t.Parallel()
+
+		a := hist[0]
+		_, err := checkAttemptHead(&a, digest, true)
+		require.ErrorIs(t, err, errRecord, "CI の試行を手元の経路の manifest で読む")
+		a.Start.RunID = ""
+		_, err = checkAttemptHead(&a, digest, true)
+		require.NoError(t, err)
+		_, err = checkAttemptHead(&a, digest, false)
+		require.ErrorIs(t, err, errRecord, "手元の試行を CI の経路の manifest で読む")
 	})
 }
 
@@ -818,10 +958,51 @@ func Test_checkLineRange(t *testing.T) {
 		a.ReadResults[3] = readResultRecord{}
 		require.ErrorIs(t, checkLineRange(a, 2), errMismatch)
 	})
+	t.Run("再確認だけを置いた記録も、行 1 と最終行は通り、0 と最終行の次は errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		for n, want := range map[int]error{1: nil, 2: nil, 0: errMismatch, 3: errMismatch} {
+			a := newAttemptLog()
+			a.Confirms[n] = lineConfirmRecord{}
+			if want == nil {
+				require.NoError(t, checkLineRange(a, 2), n)
+
+				continue
+			}
+			require.ErrorIs(t, checkLineRange(a, 2), want, n)
+		}
+	})
 }
 
 func Test_checkAttemptApproval(t *testing.T) {
 	t.Parallel()
+
+	lm, ldigest, lversion, lhist := localHistory(t)
+	t.Run("手元の経路の試行の、試行の主体と窓の中の確認の承認の記録は通る", func(t *testing.T) {
+		t.Parallel()
+
+		a := lhist[0]
+		require.NoError(t, checkAttemptApproval(&a, lm, ldigest, lversion, "stg", ""))
+	})
+
+	for name, mutate := range map[string]func(*approvalRecord){
+		"主体が試行の主体と違う": func(r *approvalRecord) {
+			r.SessionARN = "arn:aws:sts::" + testAccount + ":assumed-role/proj-break-glass/x"
+		},
+		"確認の時刻が試行の窓の前":       func(r *approvalRecord) { r.Confirmed = testNow.Add(-time.Minute).Format(time.RFC3339Nano) },
+		"根拠の種類が environment": func(r *approvalRecord) { r.Basis = basisEnvironment },
+		"根拠の種類が無い旧い形":        func(r *approvalRecord) { r.Basis = "" },
+	} {
+		t.Run("手元の経路の試行の承認の記録の"+name+"なら errNotApproved", func(t *testing.T) {
+			t.Parallel()
+
+			a := lhist[0]
+			r := *a.Approval
+			mutate(&r)
+			a.Approval = &r
+			require.ErrorIs(t, checkAttemptApproval(&a, lm, ldigest, lversion, "stg", ""), errNotApproved)
+		})
+	}
 
 	m, digest, version, hist := appliedHistory(t)
 	t.Run("開始の記録の名指す承認の記録は通る", func(t *testing.T) {
@@ -979,7 +1160,7 @@ func Test_checkLineRecords(t *testing.T) {
 
 	m, _, _, hist := appliedHistory(t)
 	a := hist[0]
-	within, err := checkAttemptHead(&a, a.Start.ManifestDigest)
+	within, err := checkAttemptHead(&a, a.Start.ManifestDigest, false)
 	require.NoError(t, err)
 
 	t.Run("apply が置いた行の記録は通る", func(t *testing.T) {
@@ -1134,6 +1315,18 @@ func Test_attemptLog_decodeLine(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, [2]int{1, 2}, [2]int{gotAttempt, gotLine})
 		assert.Equal(t, 1, a.Results[2].Requests)
+	})
+
+	t.Run("再確認の記録を足す", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		gotAttempt, gotLine, err := a.decodeLine("confirm", 2, []byte(`{"attempt":1,"line":2,"line_digest":"l","manifest_digest":"d","version_id":"v","session_arn":"s","confirmed":"c"}`))
+		require.NoError(t, err)
+		assert.Equal(t, [2]int{1, 2}, [2]int{gotAttempt, gotLine})
+		assert.Equal(t, "l", a.Confirms[2].LineDigest)
+		_, _, err = a.decodeLine("confirm", 2, []byte(`{"attempt":1,"line":2,"x":1}`))
+		require.ErrorIs(t, err, errRecord)
 	})
 
 	t.Run("読めない記録は足さずに errRecord", func(t *testing.T) {
