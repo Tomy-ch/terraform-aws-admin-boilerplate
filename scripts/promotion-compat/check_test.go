@@ -186,18 +186,19 @@ func Test_check(t *testing.T) {
 		text, err := check(f.deps(), r.dir, t.TempDir(), base, merge)
 		require.NoError(t, err, text)
 		assert.Len(t, f.builds, len(tools), "scripts の木は同じ")
-		type seen struct{ tool, decl string }
 		var got []string
-		contracts := map[string][]seen{}
+		declOf := map[string]string{"admin": branchesJSON, "prd": otherDecl, "dev": branchesJSON}
+		env := ""
 		for _, c := range f.runs {
 			got = append(got, c.tool+" "+strings.Join(c.args, " "))
 			if c.args[0] == "read" {
+				env = c.args[2]
 				assert.Equal(t, r.dir, c.cwd)
 				require.Len(t, c.env, 1)
 				assert.True(t, strings.HasPrefix(c.env[0], "RUNNER_TEMP="))
-			} else {
-				contracts[c.cwd] = append(contracts[c.cwd], seen{tool: c.tool, decl: c.decl})
+				continue
 			}
+			assert.Equal(t, declOf[env], c.decl, "%s の %s は、その先頭の宣言の木で起動する", env, c.tool)
 		}
 		assert.Equal(t, []string{
 			"promotion-egress read --env admin --base-sha " + base + " --head-sha " + merge,
@@ -207,14 +208,6 @@ func Test_check(t *testing.T) {
 			"promotion-egress read --env dev --base-sha " + base + " --head-sha " + merge,
 			"promotion-order contract", "promotion-lock contract",
 		}, got)
-		require.Len(t, contracts, 2, "先頭ごとに別の木で起動する")
-		var decls []string
-		for _, ss := range contracts {
-			for _, x := range ss {
-				decls = append(decls, x.decl)
-			}
-		}
-		assert.ElementsMatch(t, []string{branchesJSON, branchesJSON, branchesJSON, branchesJSON, otherDecl, otherDecl}, decls)
 	})
 
 	t.Run("登録の無い道具の呼び出しは成功に読ませない", func(t *testing.T) {

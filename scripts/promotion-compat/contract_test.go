@@ -114,9 +114,17 @@ func Test_stepRefs(t *testing.T) {
 	assert.Equal(t, []ref{{step: "a", key: "x"}, {step: "b", key: "y"}, {step: "c"}}, got)
 	_, ok = stepRefs("${{ steps.a.outputs[matrix.k] }}")
 	assert.False(t, ok)
+	_, ok = stepRefs("${{ steps['promotion-lock'].outputs.kind }}")
+	assert.False(t, ok, "step の id を添字で書く形は読めない")
 	got, ok = stepRefs("no refs")
 	assert.True(t, ok)
 	assert.Empty(t, got)
+}
+
+func Test_exprKey(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, exprKey("a-${{ github.run_attempt }}"), exprKey("a-${{github.run_attempt}}"))
+	assert.NotEqual(t, exprKey("a-${{ github.run_id }}"), exprKey("a-${{ github.run_attempt }}"))
 }
 
 func Test_wfStep_exprs(t *testing.T) {
@@ -225,6 +233,12 @@ func Test_lockReasons(t *testing.T) {
 	t.Run("同じ name の artifact を別の path で上げ直す upload を足すと理由にする", func(t *testing.T) {
 		t.Parallel()
 		files := edited(t, gate, "      - run: echo", "      - uses: actions/upload-artifact@abc\n        with:\n          name: promotion-lock-${{ github.run_attempt }}\n          path: other.json\n          overwrite: true\n      - run: echo")
+		assert.Contains(t, strings.Join(lockReasons(lines, wfOf(files)), "\n"), "（2 件）")
+	})
+
+	t.Run("式の空白だけが違う同じ name の upload を足すと理由にする", func(t *testing.T) {
+		t.Parallel()
+		files := edited(t, gate, "      - run: echo", "      - uses: actions/upload-artifact@abc\n        with:\n          name: promotion-lock-${{github.run_attempt}}\n          path: other.json\n          overwrite: true\n      - run: echo")
 		assert.Contains(t, strings.Join(lockReasons(lines, wfOf(files)), "\n"), "（2 件）")
 	})
 

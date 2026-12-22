@@ -102,6 +102,29 @@ func Test_makeReasons(t *testing.T) {
 		assert.Contains(t, got[0], "working-directory")
 	})
 
+	t.Run("引用を持つ make の呼び出しは、ほかの呼び出しが通っても理由にする", func(t *testing.T) {
+		t.Parallel()
+		files := edited(t, "deploy-gate-admin.yaml", "run: make deploy-source-check RUNNER_MODE=host", "run: |\n          make deploy-source-check\n          LABEL='a b' make missing-target")
+		got := makeReasons(makeDir(t, makeMK), "admin", wfOf(files))
+		require.Len(t, got, 1, got)
+		assert.Contains(t, got[0], "make の呼び出しを読めません")
+	})
+
+	t.Run("base の commit を path へ checkout する形は理由にする", func(t *testing.T) {
+		t.Parallel()
+		files := okFiles()
+		files["deploy-gate-admin.yaml"] += "  helper:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@abc\n      - uses: actions/checkout@abc\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n          path: helper\n      - working-directory: helper\n        run: make missing\n"
+		got := makeReasons(makeDir(t, makeMK), "admin", wfOf(files))
+		require.Len(t, got, 1, got)
+		assert.Contains(t, got[0], `path "helper"`)
+	})
+
+	t.Run("path が . の checkout は直下の木として読む", func(t *testing.T) {
+		t.Parallel()
+		files := edited(t, "deploy-gate-admin.yaml", "          ref: ${{ github.event.pull_request.base.sha }}\n", "          ref: ${{ github.event.pull_request.base.sha }}\n          path: .\n")
+		assert.Empty(t, makeReasons(makeDir(t, makeMK), "admin", wfOf(files)))
+	})
+
 	t.Run("後で merge の木を checkout し直した後の make は照らさない", func(t *testing.T) {
 		t.Parallel()
 		files := edited(t, "deploy-gate-admin.yaml", "      - run: echo", "      - uses: actions/checkout@abc\n      - run: make head-only\n      - run: echo")
@@ -116,18 +139,28 @@ func Test_makeReasons(t *testing.T) {
 	})
 }
 
-func Test_splitCommands(t *testing.T) {
+func Test_mentionsMake(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, []string{"a ", " b ", "", " c"}, splitCommands("a ; b && c"))
-	assert.Equal(t, []string{`echo 'x;y' `, ` echo "p|q"`}, splitCommands(`echo 'x;y' ; echo "p|q"`))
+	assert.True(t, mentionsMake("make x"))
+	assert.True(t, mentionsMake("X=1 make x"))
+	assert.False(t, mentionsMake("makefile-lint"))
+	assert.False(t, mentionsMake("cmake x"))
 }
 
 func Test_makeTargets(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, []string{"a", "b"}, makeTargets("make -k a b RUNNER_MODE=host"))
-	assert.Equal(t, []string{"x", "y", "z"}, makeTargets("set -e\nmake x && make y\ncd d; make z || true"))
-	assert.Equal(t, []string{"m"}, makeTargets("X=1 env Y=2 make m"))
-	assert.Equal(t, []string{"a"}, makeTargets(`echo "x; make b" && make a`))
-	assert.Empty(t, makeTargets("echo make"))
-	assert.Empty(t, makeTargets(""))
+	got := func(run string) []string {
+		out, ok := makeTargets(run)
+		require.True(t, ok, run)
+		return out
+	}
+	assert.Equal(t, []string{"a", "b"}, got("make -k a b RUNNER_MODE=host"))
+	assert.Equal(t, []string{"x", "y", "z"}, got("set -e\nmake x && make y\ncd d; make z || true"))
+	assert.Equal(t, []string{"m"}, got("X=1 env Y=2 make m"))
+	assert.Empty(t, got("echo make"))
+	assert.Empty(t, got(""))
+	for _, run := range []string{`LABEL='a b' make missing-target`, `echo "x; make b" && make a`, "make a \\"} {
+		_, ok := makeTargets(run)
+		assert.False(t, ok, run)
+	}
 }

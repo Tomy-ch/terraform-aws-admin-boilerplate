@@ -21,10 +21,11 @@ const (
 )
 
 // stepRef は、式の中の step の文脈への参照。読める形は `steps.<id>.outputs.<鍵>`・`steps.<id>.outputs['<鍵>']`
-// （"" も）・`steps.<id>.outcome`・`steps.<id>.conclusion` で、`steps.` を持ちながらこれらに当たらない出現は読めないとする。
+// （"" も）・`steps.<id>.outcome`・`steps.<id>.conclusion` で、`steps.` か `steps[` を持ちながらこれらに当たらない出現
+// （step の id を添字で書く形を含む）は読めないとする。
 var (
 	stepRef  = regexp.MustCompile(`steps\.([A-Za-z0-9_-]+)\.(?:outputs(?:\.([A-Za-z0-9_-]+)|\[['"]([A-Za-z0-9_-]+)['"]\])|(?:outcome|conclusion)\b)`)
-	stepWord = regexp.MustCompile(`\bsteps\.`)
+	stepWord = regexp.MustCompile(`\bsteps\s*[.\[]`)
 )
 
 // ref は、step の文脈への参照1つ。key は output の鍵（outcome・conclusion なら空）。
@@ -139,7 +140,7 @@ func (f wfFile) gateStep(file string) (string, int, error) {
 	var hits []hit
 	for jid, j := range f.Jobs {
 		for i, s := range j.Steps {
-			if slices.Contains(makeTargets(s.Run), gateTarget) {
+			if targets, _ := makeTargets(s.Run); slices.Contains(targets, gateTarget) {
 				hits = append(hits, hit{job: jid, at: i})
 			}
 		}
@@ -273,6 +274,9 @@ func lockReasons(lines []string, wf *workflows) []string {
 	return reasons
 }
 
+// exprKey は、式の中の空白を除いた比較の鍵を返します。空白だけが違う式は、同じ値に評価される。
+func exprKey(s string) string { return strings.Join(strings.Fields(s), "") }
+
 // artifactReasons は、workflow の中で name の式を使う upload の step がちょうど1つで、それが gate の step と同じ job の後に
 // 在り、gate の step が lockFileEnv に置くファイル（名前が lockFile）を上げるかを照らします。
 func (f wfFile) artifactReasons(file, name, lockFile string) []string {
@@ -292,7 +296,7 @@ func (f wfFile) artifactReasons(file, name, lockFile string) []string {
 	var ups []hit
 	for id, j := range f.Jobs {
 		for i, s := range j.Steps {
-			if strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["name"] == name {
+			if strings.HasPrefix(s.Uses, "actions/upload-artifact@") && exprKey(s.With["name"]) == exprKey(name) {
 				ups = append(ups, hit{job: id, at: i, path: s.With["path"]})
 			}
 		}
