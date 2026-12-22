@@ -1,6 +1,6 @@
 # ops-notification
 
-1つのアカウントに、基盤系の通知を受ける暗号化した SNS の Topic を provider の region に1つと、us-east-1 にしか出ない metric の alarm を置くアカウントでは us-east-1 に1つ、それを購読する Amazon Q Developer in chat applications（旧 AWS Chatbot。以下 Chatbot）の Slack の channel の構成を1つ、通知経路の死活を見る毎日の心拍（EventBridge Scheduler）を1つ持つユースケース。各アカウントの workload root から呼ばれる常駐層である（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md)、[scope.md 第9.3節・第10.2節](../../docs/v1.0-plan/scope.md)）。
+1つのアカウントに、基盤系の通知を受ける暗号化した SNS の Topic を provider の region に1つと、us-east-1 にしか出ない metric の alarm を置くアカウントでは us-east-1 に1つ、それを購読する Amazon Q Developer in chat applications（旧 AWS Chatbot。以下 Chatbot）の Slack の channel の構成を1つ、通知経路の死活を見る毎日の心拍（EventBridge Scheduler）を1つ持つユースケース。各アカウントの workload root から呼ばれる常駐層である（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md)）。
 
 ## 解決する問題
 
@@ -64,7 +64,7 @@ unsupported:
 - アカウントを越えて通知を送ること・集約すること（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md)）
 - 乗っ取られたアカウントで通知が止められたことに、外から気づくこと（#97 が受け入れた弱点）
 - 心拍の不在の自動検知。見直し条件: アカウントの外の仕組み（obp）が稼働したとき
-- アプリ系のアラートの経路（Grafana Alerting）の死活。obp が持つ（[scope.md 第9.3節](../../docs/v1.0-plan/scope.md)）
+- アプリ系のアラートの経路（Grafana Alerting）の死活。obp が持つ
 - チャットからの書き込みの操作（[ops-notification/ADR-0201](docs/adr/0201-chat-destination-read-only.md)）
 - Chatbot の service-linked role を、このユースケースが作ること。identity root が先に作る（[ops-notification/ADR-0201](docs/adr/0201-chat-destination-read-only.md) 決定9、[deployment-identity/ADR-0002](../deployment-identity/docs/adr/0002-account-prerequisite-service-linked-roles.md)）
 - provider の region と us-east-1 の外の alarm を Chatbot が読むこと（`PLAN-NOTIFY-07`、`internal/chat-slack/tests/`）

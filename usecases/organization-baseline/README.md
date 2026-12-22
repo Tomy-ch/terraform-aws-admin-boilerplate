@@ -4,7 +4,7 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 
 ## 解決する問題
 
-環境の境界をアカウントで分け（[scope.md 第10.1節](../../docs/v1.0-plan/scope.md)）、メンバーアカウントの中の主体（root と CI の role を含む）が外せない禁止を、組織の側から掛ける。人の通常の到達経路（IAM Identity Center）が使えないときの緊急の経路（break-glass）を持つ（[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定19）。
+環境の境界をアカウントで分け（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）、メンバーアカウントの中の主体（root と CI の role を含む）が外せない禁止を、組織の側から掛ける。人の通常の到達経路（IAM Identity Center）が使えないときの緊急の経路（break-glass）を持つ（[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定19）。
 
 ## 実行形態とネットワーク境界
 
@@ -81,13 +81,13 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 
 supported:
 
-- 管理アカウントが1つの組織で、6つのアカウント（管理・security・log-archive・dev・stg・prd）を持つ構成（[scope.md 第10.1節](../../docs/v1.0-plan/scope.md)）
+- 管理アカウントが1つの組織で、6つのアカウント（管理・security・log-archive・dev・stg・prd）を持つ構成（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）
 - 組織をこの usecase の apply で作る構成。deployment-identity と組み合わせるときは、AWS が払い出す ID が [deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定21 の入力 `organization` の境界に収まる必要がある（収まらないときは deployment-identity の validation が拒む。ID が plan で決まっていれば plan で、組織を同じ apply で作るときは、ID が決まる apply の途中で拒む）
 
 unsupported:
 
 - 同一アカウント構成（1つのアカウントに複数の環境の役割を持たせる構成と、組織を作らない構成。#99）
-- 管理・security・log-archive・dev・stg・prd の6アカウント構成に、7つ目のアカウントを追加すること（[scope.md 第10.1節](../../docs/v1.0-plan/scope.md)）
+- 管理・security・log-archive・dev・stg・prd の6アカウント構成に、7つ目のアカウントを追加すること（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）
 - 既に組織を持つ管理アカウント。組織を `import` で取り込む手順は持たない
 - IAM Identity Center を provider のリージョン（`ap-northeast-1`）のほかで有効にした組織
 - Identity Center の管理、root の資格情報の中央管理の委任（[organization-baseline/ADR-0001](docs/adr/0001-governance-in-management-identity-root.md)）

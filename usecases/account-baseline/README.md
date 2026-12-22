@@ -4,7 +4,7 @@
 
 ## 解決する問題
 
-Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS Foundations Benchmark には、resource ではなくアカウントかアカウント×リージョンを単位に評価するコントロールがある。対応する設定はアカウントかリージョンに1つしか置けず、2つの宣言は互いに上書きする。このユースケースは、それらの設定の唯一の持ち主として、6つのアカウント（`docs/v1.0-plan/scope.md` 第10.1節）に同じ値で置く。
+Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS Foundations Benchmark には、resource ではなくアカウントかアカウント×リージョンを単位に評価するコントロールがある。対応する設定はアカウントかリージョンに1つしか置けず、2つの宣言は互いに上書きする。このユースケースは、それらの設定の唯一の持ち主として、6つのアカウント（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）に同じ値で置く。
 
 ## 実行形態とネットワーク境界
 
@@ -77,7 +77,7 @@ unsupported:
 | VPC Block Public Access の例外（exclusion） | 例外は Internet Gateway を通す subnet の持ち主の判断で、このユースケースは両向きを止める形だけを持つ |
 | Config の記録の範囲と頻度を選ぶこと | 公式推奨で一意に決まるので固定する（[account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md)） |
 | `env` によらず Config や password policy の有無を選ぶこと | 機能のフラグを置かない（[ADR-0204](../../docs/adr/0204-no-generic-escape-hatch.md)） |
-| 1つのアカウントに複数の env を置く構成 | `docs/v1.0-plan/scope.md` 第10.1節 |
+| 1つのアカウントに複数の env を置く構成 | [ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1 |
 
 ## 所有者
 
