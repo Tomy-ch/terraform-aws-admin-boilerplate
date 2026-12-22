@@ -29,6 +29,16 @@
       "required": true
     },
     {
+      "name": "promotion-compat",
+      "workflow": "promotion-compat.yaml",
+      "paths": [],
+      "scope": "pr",
+      "required": true,
+      "bases": [
+        "line"
+      ]
+    },
+    {
       "name": "hygiene",
       "workflow": "hygiene.yaml",
       "paths": [],

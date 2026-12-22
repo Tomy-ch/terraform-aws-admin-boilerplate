@@ -331,14 +331,18 @@ func Test_checkUses(t *testing.T) {
 		"      - uses: actions/cache@abc\n"+
 		"      - uses: ./.github/actions/setup-mise/../other\n"+
 		"      - { uses: actions/cache@abc }\n"+
+		"      - uses: actions/upload-artifact@abc # v7\n"+
+		"      - uses: actions/download-artifact@abc\n"+
 		"      # - uses: evil/x@abc\n"+
 		"      - run: echo \"see uses: pin\"\n")
 	got := checkUses("a.yaml", job)
-	require.Len(t, got, 3)
+	require.Len(t, got, 4)
 	assert.Equal(t, 8, got[0].Line)
 	assert.Contains(t, got[0].Message, "actions/cache@abc")
 	assert.Equal(t, 9, got[1].Line)
 	assert.Contains(t, got[1].Message, "./.github/actions/setup-mise/../other")
 	assert.Equal(t, 10, got[2].Line)
 	assert.Contains(t, got[2].Message, "uses: を読み取れません")
+	assert.Equal(t, 12, got[3].Line)
+	assert.Contains(t, got[3].Message, "actions/download-artifact@abc")
 }

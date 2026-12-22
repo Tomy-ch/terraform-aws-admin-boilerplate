@@ -303,6 +303,9 @@ type jobPattern struct {
 	prefix string
 }
 
+// JobNames は、jobNames を外へ出す。REST の job の一覧で名前がただ1つに決まる job だけを、job id → 名前で返す。
+func JobNames(data []byte) map[string]string { return jobNames(data) }
+
 // jobNames は workflow の本文から、job id ごとの REST の名前を返します。名前を持てるのは、block の mapping で、キーがすべて
 // 素の字面で、matrix を持たず、reusable workflow を呼ばない job だけで、名前は直下の素の文字列の name:（式を持たない）か、
 // name: が無ければ job id。そのうえで、同じ workflow のどの job（CI の入口を呼ばない job も含む）とも名前が重なりえない
