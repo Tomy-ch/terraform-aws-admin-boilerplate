@@ -3,7 +3,11 @@
 // 計画文書のディレクトリは v1.0.0 で削除します（#141）。残るファイルがそこを名指していれば、削除した日に参照が
 // 宙に浮きます。
 //
-// 対象は git の追跡ファイルのうち、計画文書のディレクトリと `.github/release/` の下に無いものです。その中で
+// -root はリポジトリの最上位でなければなりません。サブディレクトリを渡すと、2つの経路がどちらもその下だけを見て
+// 一致してしまうためです。
+//
+// 対象は git の追跡ファイルのうち、計画文書のディレクトリの下に無く、`.github/release/` の直下のリリースノート
+// （`v` で始まり `.md` で終わるファイル）でもないものです。その中で
 // ディレクトリの名前（このソースでは連結で組み立てます。書けばこのソース自身が違反になります）を含む行を、
 // ファイルと行の位置で報告します。作業ツリーから消えた追跡ファイル（ErrNotExist）だけを外し、外した後に読んだ
 // ファイルが0件なら落ちます。
@@ -37,16 +41,19 @@ const toolName = "plan-ref-lint"
 // planDir は、計画文書のディレクトリの名前です。
 const planDir = "v1.0" + "-plan"
 
-// 計画文書を名指してよいディレクトリ。計画文書そのものと、過去の版のリリースノートです。
+// 計画文書を名指してよいもの。計画文書そのものと、過去の版のリリースノートです。releaseNotes は git の glob の
+// pathspec で、`*` は `/` を跨ぎません。isExcluded が同じ形を持ちます。
 const (
-	planDocsDir = "docs/" + planDir + "/"
-	releaseDir  = ".github/release/"
+	planDocsDir   = "docs/" + planDir + "/"
+	releaseDir    = ".github/release/"
+	releaseNotes  = releaseDir + "v*.md"
+	releasePrefix = "v"
+	releaseSuffix = ".md"
 )
-
-var excludedDirs = []string{planDocsDir, releaseDir}
 
 var (
 	errUsage         = xerrors.New("引数が正しくありません")
+	errNotTopLevel   = xerrors.New("-root がリポジトリの最上位ではありません")
 	errUnreadable    = xerrors.New("検査対象を読み取れません")
 	errNoTargets     = xerrors.New("検査対象のファイルが0件です")
 	errCountMismatch = xerrors.New("2つの経路で得た位置が一致しません")
@@ -56,8 +63,9 @@ var (
 func main() {
 	log.SetFlags(0)
 	src := sources{
-		tracked: func(dir string) ([]string, error) { return gitFiles(dir, gitEnv) },
-		grep:    func(dir string) ([]string, error) { return gitGrep(dir, gitEnv) },
+		toplevel: func(dir string) (string, error) { return gitTopLevel(dir, gitEnv) },
+		tracked:  func(dir string) ([]string, error) { return gitFiles(dir, gitEnv) },
+		grep:     func(dir string) ([]string, error) { return gitGrep(dir, gitEnv) },
 	}
 	if err := run(os.Args[1:], os.Stdout, src); err != nil {
 		log.Printf("❌ %s: %v", toolName, err)
@@ -78,11 +86,13 @@ func exitCode(err error) int {
 	}
 }
 
-// sources は、dir のリポジトリから2つの経路で情報を得ます。tracked は追跡ファイルを、grep は計画文書の名前を
-// 含む行の位置（`<パス>:<行>`）を、どちらも dir からの相対パスで返します。テストは差し替えます。
+// sources は、dir のリポジトリから情報を得ます。toplevel は作業ツリーの最上位の絶対パスを、tracked は追跡ファイルを、
+// grep は計画文書の名前を含む行の位置（`<パス>:<行>`）を、後の2つは dir からの相対パスで返します。テストは
+// 差し替えます。
 type sources struct {
-	tracked func(dir string) ([]string, error)
-	grep    func(dir string) ([]string, error)
+	toplevel func(dir string) (string, error)
+	tracked  func(dir string) ([]string, error)
+	grep     func(dir string) ([]string, error)
 }
 
 func run(args []string, out io.Writer, src sources) error {
@@ -96,6 +106,9 @@ func run(args []string, out io.Writer, src sources) error {
 		return xerrors.Wrapf(errUsage, "余分な引数 %q", fset.Args())
 	}
 
+	if err := checkTopLevel(*root, src.toplevel); err != nil {
+		return err
+	}
 	tracked, err := src.tracked(*root)
 	if err != nil {
 		return xerrors.Wrapf(errUnreadable, "追跡ファイルの一覧: %v", err)
@@ -140,13 +153,37 @@ func run(args []string, out io.Writer, src sources) error {
 	return nil
 }
 
-func isExcluded(path string) bool {
-	for _, dir := range excludedDirs {
-		if strings.HasPrefix(path, dir) {
-			return true
-		}
+// checkTopLevel は、root が toplevel の返す作業ツリーの最上位と、シンボリックリンクを解いて一致しなければ
+// errNotTopLevel を返します。
+func checkTopLevel(root string, toplevel func(dir string) (string, error)) error {
+	top, err := toplevel(root)
+	if err != nil {
+		return xerrors.Wrapf(errUnreadable, "作業ツリーの最上位: %v", err)
 	}
-	return false
+	want, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		return xerrors.Wrapf(errUnreadable, "作業ツリーの最上位 %s: %v", top, err)
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return xerrors.Wrapf(errUnreadable, "-root %s: %v", root, err)
+	}
+	got, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return xerrors.Wrapf(errUnreadable, "-root %s: %v", root, err)
+	}
+	if got != want {
+		return xerrors.Wrapf(errNotTopLevel, "-root %s、最上位 %s", got, want)
+	}
+	return nil
+}
+
+func isExcluded(path string) bool {
+	if strings.HasPrefix(path, planDocsDir) {
+		return true
+	}
+	name, ok := strings.CutPrefix(path, releaseDir)
+	return ok && !strings.Contains(name, "/") && strings.HasPrefix(name, releasePrefix) && strings.HasSuffix(name, releaseSuffix)
 }
 
 // readTracked は、通常のファイルだけを読みます。symlink とディレクトリは、git grep と読む中身が一致しないので
@@ -224,7 +261,7 @@ func gitFiles(dir string, isolated func() ([]string, error)) ([]string, error) {
 func gitGrep(dir string, isolated func() ([]string, error)) ([]string, error) {
 	cmd := exec.CommandContext(context.Background(), "git", "-c", "core.quotepath=false",
 		"grep", "-z", "-n", "-a", "-F", "--no-color", "-e", planDir, "--", ".",
-		":(exclude)"+planDocsDir, ":(exclude)"+releaseDir)
+		":(exclude)"+planDocsDir, ":(exclude,glob)"+releaseNotes)
 	raw, err := gitOutput(cmd, dir, isolated)
 	var exit *exec.ExitError
 	if xerrors.As(err, &exit) && exit.ExitCode() == 1 && len(raw) == 0 {
@@ -245,6 +282,16 @@ func gitGrep(dir string, isolated func() ([]string, error)) ([]string, error) {
 		out = append(out, parts[0]+":"+parts[1])
 	}
 	return out, nil
+}
+
+// gitTopLevel は、dir を含む作業ツリーの最上位の絶対パスを、isolated が返す env の git で返します。
+func gitTopLevel(dir string, isolated func() ([]string, error)) (string, error) {
+	cmd := exec.CommandContext(context.Background(), "git", "rev-parse", "--show-toplevel")
+	raw, err := gitOutput(cmd, dir, isolated)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(string(raw), "\n"), nil
 }
 
 // gitOutput は、cmd を dir で、isolated が返す env で起動し、標準出力を返します。

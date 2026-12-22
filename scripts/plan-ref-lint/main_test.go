@@ -34,10 +34,23 @@ func buildTree(t *testing.T, files map[string]string) (string, []string) {
 	return root, names
 }
 
+// sameDir は、渡された dir をそのまま作業ツリーの最上位として返します。
+func sameDir(dir string) (string, error) { return filepath.Abs(dir) }
+
 func fixedSources(tracked, grepped []string) sources {
 	return sources{
-		tracked: func(string) ([]string, error) { return tracked, nil },
-		grep:    func(string) ([]string, error) { return grepped, nil },
+		toplevel: sameDir,
+		tracked:  func(string) ([]string, error) { return tracked, nil },
+		grep:     func(string) ([]string, error) { return grepped, nil },
+	}
+}
+
+// realSources は、main と同じく実物の git で3つの経路を得ます。
+func realSources(root string) sources {
+	return sources{
+		toplevel: func(dir string) (string, error) { return gitTopLevel(dir, isolatedOutside(root)) },
+		tracked:  func(dir string) ([]string, error) { return gitFiles(dir, isolatedOutside(root)) },
+		grep:     func(dir string) ([]string, error) { return gitGrep(dir, isolatedOutside(root)) },
 	}
 }
 
@@ -127,7 +140,19 @@ func Test_run(t *testing.T) {
 		assert.Less(t, a, z, "ファイルの名前の順に出す")
 	})
 
-	t.Run("計画文書とリリースノートの下の参照は見ない", func(t *testing.T) {
+	t.Run("リリースノートの外の .github/release/ の参照は違反になる", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := buildTree(t, map[string]string{
+			".github/release/README.md": ref + "\n",
+			".github/release/v0.1.0.md": ref + "\n",
+		})
+		var out bytes.Buffer
+		err := run([]string{"-root", root}, &out, fixedSources(tracked, []string{".github/release/README.md:1"}))
+		require.ErrorIs(t, err, errViolations)
+		assert.Contains(t, out.String(), "  .github/release/README.md\n    :1  ")
+	})
+
+	t.Run("計画文書とリリースノートの参照は見ない", func(t *testing.T) {
 		t.Parallel()
 		root, tracked := buildTree(t, map[string]string{
 			"docs/" + planDir + "/x.md": ref + "\n",
@@ -171,8 +196,9 @@ func Test_run(t *testing.T) {
 	t.Run("追跡ファイルの一覧を得られなければ errUnreadable", func(t *testing.T) {
 		t.Parallel()
 		src := sources{
-			tracked: func(string) ([]string, error) { return nil, errors.New("boom") },
-			grep:    func(string) ([]string, error) { return nil, nil },
+			toplevel: sameDir,
+			tracked:  func(string) ([]string, error) { return nil, errors.New("boom") },
+			grep:     func(string) ([]string, error) { return nil, nil },
 		}
 		require.ErrorIs(t, run(nil, &bytes.Buffer{}, src), errUnreadable)
 	})
@@ -181,8 +207,9 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		root, tracked := buildTree(t, map[string]string{"a.md": "a\n"})
 		src := sources{
-			tracked: func(string) ([]string, error) { return tracked, nil },
-			grep:    func(string) ([]string, error) { return nil, errors.New("boom") },
+			toplevel: sameDir,
+			tracked:  func(string) ([]string, error) { return tracked, nil },
+			grep:     func(string) ([]string, error) { return nil, errors.New("boom") },
 		}
 		require.ErrorIs(t, run([]string{"-root", root}, &bytes.Buffer{}, src), errUnreadable)
 	})
@@ -195,21 +222,39 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, err.Error(), `git grep にだけ在る ["b.md:3"]`)
 	})
 
-	t.Run("実物の git の2つの経路は、CRLF・末尾の改行なし・NUL を含む行で一致する", func(t *testing.T) {
+	t.Run("実物の git の2つの経路は、CRLF・末尾の改行なし・NUL を含む行とリリースノートの除外で一致する", func(t *testing.T) {
 		t.Parallel()
 		root := gitRepo(t, map[string]string{
 			"a.md":                      "a\r\n" + ref + "\r\n",
 			"b.bin":                     "\x00x\n" + ref,
 			"日本語.md":                    "x\n",
 			"docs/" + planDir + "/x.md": ref + "\n",
+			".github/release/v0.1.0.md": ref + "\n",
+			".github/release/README.md": ref + "\n",
+			".github/release/x/v1.md":   ref + "\n",
 		})
-		src := sources{
-			tracked: func(dir string) ([]string, error) { return gitFiles(dir, isolatedOutside(root)) },
-			grep:    func(dir string) ([]string, error) { return gitGrep(dir, isolatedOutside(root)) },
-		}
 		var out bytes.Buffer
-		require.ErrorIs(t, run([]string{"-root", root}, &out, src), errViolations)
-		assert.True(t, strings.HasPrefix(out.String(), "❌ plan-ref-lint: 2 件の違反\n"), out.String())
+		require.ErrorIs(t, run([]string{"-root", root}, &out, realSources(root)), errViolations)
+		got := out.String()
+		assert.True(t, strings.HasPrefix(got, "❌ plan-ref-lint: 4 件の違反\n"), got)
+		assert.Contains(t, got, "  .github/release/README.md\n")
+		assert.Contains(t, got, "  .github/release/x/v1.md\n")
+		assert.NotContains(t, got, "v0.1.0.md")
+	})
+
+	t.Run("-root にサブディレクトリを渡せば、参照が在っても errNotTopLevel", func(t *testing.T) {
+		t.Parallel()
+		root := gitRepo(t, map[string]string{"a.md": ref + "\n", "sub/b.md": "b\n"})
+		err := run([]string{"-root", filepath.Join(root, "sub")}, &bytes.Buffer{}, realSources(root))
+		require.ErrorIs(t, err, errNotTopLevel)
+	})
+
+	t.Run("作業ツリーの最上位を得られなければ errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := buildTree(t, map[string]string{"a.md": "a\n"})
+		src := fixedSources(tracked, nil)
+		src.toplevel = func(string) (string, error) { return "", errors.New("boom") }
+		require.ErrorIs(t, run([]string{"-root", root}, &bytes.Buffer{}, src), errUnreadable)
 	})
 
 	for name, args := range map[string][]string{
@@ -229,6 +274,11 @@ func Test_isExcluded(t *testing.T) {
 	for path, want := range map[string]bool{
 		"docs/" + planDir + "/a.md":   true,
 		".github/release/v0.1.0.md":   true,
+		".github/release/v.md":        true,
+		".github/release/README.md":   false,
+		".github/release/v0.1.0.txt":  false,
+		".github/release/x/v0.1.0.md": false,
+		".github/release.md":          false,
 		"docs/" + planDir + ".md":     false,
 		"docs/adr/" + planDir + "/x":  false,
 		".github/workflows/x.yaml":    false,
@@ -381,13 +431,15 @@ func Test_gitGrep(t *testing.T) {
 			"日本語.md":                      "x\n" + ref + "\n",
 			"docs/" + planDir + "/x.md":   ref + "\n",
 			".github/release/v0.1.0.md":   ref + "\n",
+			".github/release/README.md":   ref + "\n",
+			".github/release/x/v1.md":     ref + "\n",
 			"docs/adr/" + planDir + ".md": ref + "\n",
 		})
 		require.NoError(t, os.WriteFile(filepath.Join(root, "untracked.md"), []byte(ref+"\n"), 0o600))
 		got, err := gitGrep(root, isolatedOutside(root))
 		require.NoError(t, err)
 		sort.Strings(got)
-		assert.Equal(t, []string{"docs/adr/" + planDir + ".md:1", "日本語.md:2"}, got)
+		assert.Equal(t, []string{".github/release/README.md:1", ".github/release/x/v1.md:1", "docs/adr/" + planDir + ".md:1", "日本語.md:2"}, got)
 	})
 
 	t.Run("一致が無ければ空を返し、エラーにしない", func(t *testing.T) {
@@ -405,6 +457,67 @@ func Test_gitGrep(t *testing.T) {
 		var exit *exec.ExitError
 		require.ErrorAs(t, err, &exit)
 		assert.NotEqual(t, 1, exit.ExitCode(), "一致なしと取り違えない")
+	})
+}
+
+func Test_checkTopLevel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最上位と一致すれば nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkTopLevel(t.TempDir(), sameDir))
+	})
+
+	t.Run("シンボリックリンクを解いて一致すれば nil", func(t *testing.T) {
+		t.Parallel()
+		target := t.TempDir()
+		link := filepath.Join(t.TempDir(), "link")
+		require.NoError(t, os.Symlink(target, link))
+		require.NoError(t, checkTopLevel(link, func(string) (string, error) { return target, nil }))
+	})
+
+	t.Run("最上位と食い違えば errNotTopLevel", func(t *testing.T) {
+		t.Parallel()
+		top := t.TempDir()
+		sub := filepath.Join(top, "sub")
+		require.NoError(t, os.Mkdir(sub, 0o750))
+		err := checkTopLevel(sub, func(string) (string, error) { return top, nil })
+		require.ErrorIs(t, err, errNotTopLevel)
+	})
+
+	t.Run("最上位を得られなければ errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		err := checkTopLevel(t.TempDir(), func(string) (string, error) { return "", errors.New("boom") })
+		require.ErrorIs(t, err, errUnreadable)
+	})
+
+	t.Run("-root が無ければ errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		top := t.TempDir()
+		err := checkTopLevel(filepath.Join(top, "gone"), func(string) (string, error) { return top, nil })
+		require.ErrorIs(t, err, errUnreadable)
+	})
+}
+
+func Test_gitTopLevel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("サブディレクトリから、作業ツリーの最上位を改行なしで返す", func(t *testing.T) {
+		t.Parallel()
+		root := gitRepo(t, map[string]string{"sub/a.md": ""})
+		got, err := gitTopLevel(filepath.Join(root, "sub"), isolatedOutside(root))
+		require.NoError(t, err)
+		want, err := filepath.EvalSymlinks(root)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("リポジトリでなければ、git の失敗を返す", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		_, err := gitTopLevel(dir, isolatedOutside(dir))
+		var exit *exec.ExitError
+		require.ErrorAs(t, err, &exit)
 	})
 }
 
