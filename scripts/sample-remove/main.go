@@ -214,7 +214,7 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 		}
 		b, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
 		if err != nil {
-			return plan{}, xerrors.Wrapf(errRead, "%s: %v", f, err)
+			return plan{}, readErr(f, err)
 		}
 		content := string(b)
 		n, err := m.Count(content)
@@ -253,7 +253,7 @@ func prunePins(root string, ds []domain, files []string, p *plan) error {
 	lockPath := filepath.Join(root, pinFile)
 	b, err := os.ReadFile(filepath.Clean(lockPath))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", pinFile, err)
+		return readErr(pinFile, err)
 	}
 	lock := string(b)
 	if s, ok := p.writes[pinFile]; ok {
@@ -314,7 +314,7 @@ func pinReferenced(root, action string, files []string, p *plan) (bool, error) {
 		if !ok {
 			b, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
 			if err != nil {
-				return false, xerrors.Wrapf(errRead, "%s: %v", f, err)
+				return false, readErr(f, err)
 			}
 			content = string(b)
 		}
@@ -335,7 +335,7 @@ func dropChecks(root string, ds []domain, p *plan) error {
 	}
 	b, err := os.ReadFile(filepath.Clean(filepath.Join(root, checksdecl.File)))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", checksdecl.File, err)
+		return readErr(checksdecl.File, err)
 	}
 	decl, err := checksdecl.Parse(b)
 	if err != nil {
@@ -360,7 +360,7 @@ func dropChecks(root string, ds []domain, p *plan) error {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(decl); err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", checksdecl.File, err)
+		return readErr(checksdecl.File, err)
 	}
 	after, err := checksdecl.Parse(buf.Bytes())
 	if err != nil {
@@ -398,7 +398,7 @@ func dropReleaseChecks(root string, ds []domain, p *plan) error {
 	}
 	b, err := os.ReadFile(filepath.Clean(filepath.Join(root, releasecheckdecl.File)))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", releasecheckdecl.File, err)
+		return readErr(releasecheckdecl.File, err)
 	}
 	decl, err := releasecheckdecl.Parse(b)
 	if err != nil {
@@ -416,7 +416,7 @@ func dropReleaseChecks(root string, ds []domain, p *plan) error {
 	}
 	out, err := rewriteReleaseChecks(b, found)
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", releasecheckdecl.File, err)
+		return readErr(releasecheckdecl.File, err)
 	}
 	after, err := releasecheckdecl.Parse(out)
 	if err != nil {
@@ -436,11 +436,40 @@ func dropReleaseChecks(root string, ds []domain, p *plan) error {
 // 元の字面のまま残し、外した欄も元の並びで書く —— 構造体の map を通して書き直すと、キーが辞書順に並べ替わり、
 // 取り除きに関わらない差分が下流の最初の commit に混ざる。
 func rewriteReleaseChecks(raw []byte, drop []string) ([]byte, error) {
+	top, err := topLevelFields(raw)
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]string, 0, len(top))
+	for _, f := range top {
+		val := string(f.value)
+		switch f.key {
+		case "common_checks":
+			val, err = dropFromArray(f.value, drop)
+		case "other_checks":
+			val, err = dropFromObject(f.value, drop)
+		}
+		if err != nil {
+			return nil, xerrors.Wrap(err, f.key)
+		}
+		lines = append(lines, "  "+quote(f.key)+": "+val)
+	}
+	return []byte("{\n" + strings.Join(lines, ",\n") + "\n}\n"), nil
+}
+
+// rawField は、object の1つのキーと、その値の元の字面。
+type rawField struct {
+	key   string
+	value json.RawMessage
+}
+
+// topLevelFields は、object の最上位のキーと値の元の字面を、書かれた順で返します。
+func topLevelFields(raw []byte) ([]rawField, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return nil, xerrors.New("object で始まりません")
 	}
-	var fields []string
+	var fields []rawField
 	for dec.More() {
 		t, err := dec.Token()
 		if err != nil {
@@ -454,20 +483,9 @@ func rewriteReleaseChecks(raw []byte, drop []string) ([]byte, error) {
 		if err := dec.Decode(&v); err != nil {
 			return nil, err
 		}
-		val := string(v)
-		switch key {
-		case "common_checks":
-			if val, err = dropFromArray(v, drop); err != nil {
-				return nil, xerrors.Wrap(err, key)
-			}
-		case "other_checks":
-			if val, err = dropFromObject(v, drop); err != nil {
-				return nil, xerrors.Wrap(err, key)
-			}
-		}
-		fields = append(fields, "  "+quote(key)+": "+val)
+		fields = append(fields, rawField{key: key, value: v})
 	}
-	return []byte("{\n" + strings.Join(fields, ",\n") + "\n}\n"), nil
+	return fields, nil
 }
 
 // dropFromArray は、文字列の配列 v から drop の名前を外し、宣言の字下げ（要素は4つ）で書きます。
@@ -533,6 +551,11 @@ func quote(s string) string {
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(s) // 文字列の encode は失敗しない
 	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+// readErr は、path を読めない・解釈できないことを errRead で包みます。
+func readErr(path string, err error) error {
+	return xerrors.Wrapf(errRead, "%s: %v", path, err)
 }
 
 // under は、path が prefixes のいずれか（またはその配下）に当たるかを返します。

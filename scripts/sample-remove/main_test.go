@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1047,4 +1048,41 @@ func Test_quote(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, `"<a&b> \"x\"\n"`, quote("<a&b> \"x\"\n"))
 	})
+}
+
+func Test_readErr(t *testing.T) {
+	t.Parallel()
+
+	t.Run("パスと元のエラーを添えて errRead で包む", func(t *testing.T) {
+		t.Parallel()
+		err := readErr("a.json", xerrors.New("壊れている"))
+		require.ErrorIs(t, err, errRead)
+		assert.Contains(t, err.Error(), "a.json: 壊れている")
+	})
+}
+
+func Test_topLevelFields(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最上位のキーと値の字面を、書かれた順で返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := topLevelFields([]byte(`{"z": [1, 2], "a": {"k": "v"}}`))
+		require.NoError(t, err)
+		assert.Equal(t, []rawField{{key: "z", value: json.RawMessage(`[1, 2]`)}, {key: "a", value: json.RawMessage(`{"k": "v"}`)}}, got)
+	})
+
+	t.Run("空の object は0件", func(t *testing.T) {
+		t.Parallel()
+		got, err := topLevelFields([]byte(`{}`))
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for name, raw := range map[string]string{"object でない": `[]`, "壊れている": `{"a": `, "空": ``} {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := topLevelFields([]byte(raw))
+			require.Error(t, err)
+		})
+	}
 }

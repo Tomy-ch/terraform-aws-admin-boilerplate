@@ -67,11 +67,25 @@ type indexFile struct {
 type indexReader func(root, path string) ([]indexFile, error)
 
 // checkAgentTools は、tools の各道具が mise.toml に宣言され、roots の下の index のどのファイルにも、その鍵と
-// コマンドの名前が現れないことを確かめます。照らしたファイルの数を返す。index に項目が1つも無い経路があれば
-// 誤り —— 探す範囲が黙って縮む。
+// コマンドの名前が現れないことを確かめます。照らしたファイルの数を返す。
 func checkAgentTools(entries []misetoml.Entry, tools map[string]string, roots []string, read indexReader, root string) (int, error) {
+	patterns, err := agentPatterns(entries, tools)
+	if err != nil {
+		return 0, err
+	}
+	files, err := readRoots(root, roots, read)
+	if err != nil {
+		return 0, err
+	}
+
+	return scanAgentFiles(files, patterns)
+}
+
+// agentPatterns は、tools の各道具の鍵とコマンドの名前に当たる式を返します。表が空か、表の道具が mise.toml に
+// 無ければ誤り。
+func agentPatterns(entries []misetoml.Entry, tools map[string]string) ([]*regexp.Regexp, error) {
 	if len(tools) == 0 {
-		return 0, errNoAgentTool
+		return nil, errNoAgentTool
 	}
 	keys := make([]string, 0, len(tools))
 	for k := range tools {
@@ -81,26 +95,38 @@ func checkAgentTools(entries []misetoml.Entry, tools map[string]string, roots []
 	patterns := make([]*regexp.Regexp, 0, 2*len(keys))
 	for _, k := range keys {
 		if _, ok := misetoml.Lookup(entries, k); !ok {
-			return 0, xerrors.Wrapf(errAgentToolOrphan, "%s", k)
+			return nil, xerrors.Wrapf(errAgentToolOrphan, "%s", k)
 		}
 		patterns = append(patterns, regexp.MustCompile(regexp.QuoteMeta(k)), commandPattern(tools[k]))
 	}
 
+	return patterns, nil
+}
+
+// readRoots は、roots の各経路の index の項目を返します。経路の宣言が空か、index に項目が1つも無い経路があれば
+// 誤り —— 探す範囲が黙って縮む。
+func readRoots(root string, roots []string, read indexReader) ([]indexFile, error) {
 	if len(roots) == 0 {
-		return 0, xerrors.Wrapf(errAgentScanEmpty, "探す経路の宣言が空です")
+		return nil, xerrors.Wrapf(errAgentScanEmpty, "探す経路の宣言が空です")
 	}
 	var files []indexFile
 	for _, r := range roots {
 		got, err := read(root, r)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		if len(got) == 0 {
-			return 0, xerrors.Wrapf(errAgentScanEmpty, "%s", r)
+			return nil, xerrors.Wrapf(errAgentScanEmpty, "%s", r)
 		}
 		files = append(files, got...)
 	}
 
+	return files, nil
+}
+
+// scanAgentFiles は、files のうち Markdown と表そのものを除いた通常のファイルを patterns で照らし、照らした数を
+// 返します。symlink、通常のファイルでない項目、当たった行があれば誤り。照らすものが残らなければ誤り。
+func scanAgentFiles(files []indexFile, patterns []*regexp.Regexp) (int, error) {
 	var hits []string
 	scanned := 0
 	for _, f := range files {

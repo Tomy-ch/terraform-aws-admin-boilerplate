@@ -398,7 +398,7 @@ func Test_gitIndexFiles(t *testing.T) {
 	})
 }
 
-func Test_gitIndexFiles_外側のgit環境(t *testing.T) {
+func Test_gitIndexFilesOuterGitEnv(t *testing.T) {
 	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の index を列挙して読む", func(t *testing.T) {
 		root, git := gitRepo(t, nil)
 		git("add", "docker")
@@ -566,5 +566,121 @@ func Test_runAgentCheck(t *testing.T) {
 		root := agentTree(t, nil)
 		require.NoError(t, os.Remove(filepath.Join(root, miseFile)))
 		require.ErrorIs(t, runAgentCheck(root, &bytes.Buffer{}, testAgentTools, testRoots, walkIndex), errAgentScanIndex)
+	})
+}
+
+func Test_agentPatterns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("鍵とコマンドの名前の2つの式を、鍵の順で返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := agentPatterns(entriesOf(t, agentMise), testAgentTools)
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.True(t, got[0].MatchString("x aqua:rtk-ai/rtk y"))
+		assert.True(t, got[1].MatchString("\t@rtk ls"))
+	})
+
+	t.Run("表が空なら errNoAgentTool", func(t *testing.T) {
+		t.Parallel()
+		_, err := agentPatterns(entriesOf(t, agentMise), map[string]string{})
+		require.ErrorIs(t, err, errNoAgentTool)
+	})
+
+	t.Run("表の道具が mise.toml に無ければ、名指して errAgentToolOrphan", func(t *testing.T) {
+		t.Parallel()
+		_, err := agentPatterns(entriesOf(t, "[tools]\ngo = \"1.27.1\"\n"), testAgentTools)
+		require.ErrorIs(t, err, errAgentToolOrphan)
+		assert.Contains(t, err.Error(), "aqua:rtk-ai/rtk")
+	})
+}
+
+func Test_readRoots(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各経路の項目を、経路の順に並べて返す", func(t *testing.T) {
+		t.Parallel()
+		read := func(_, path string) ([]indexFile, error) {
+			return []indexFile{{path: path + "/a", mode: modeFile}}, nil
+		}
+		got, err := readRoots("", []string{"x", "y"}, read)
+		require.NoError(t, err)
+		assert.Equal(t, []indexFile{{path: "x/a", mode: modeFile}, {path: "y/a", mode: modeFile}}, got)
+	})
+
+	t.Run("経路の宣言が空なら errAgentScanEmpty", func(t *testing.T) {
+		t.Parallel()
+		_, err := readRoots("", nil, walkIndex)
+		require.ErrorIs(t, err, errAgentScanEmpty)
+	})
+
+	t.Run("項目が無い経路があれば、名指して errAgentScanEmpty", func(t *testing.T) {
+		t.Parallel()
+		read := func(_, path string) ([]indexFile, error) {
+			if path == "empty" {
+				return nil, nil
+			}
+			return []indexFile{{path: path + "/a", mode: modeFile}}, nil
+		}
+		_, err := readRoots("", []string{"x", "empty"}, read)
+		require.ErrorIs(t, err, errAgentScanEmpty)
+		assert.Contains(t, err.Error(), "empty")
+	})
+
+	t.Run("読み手が失敗すればそのエラー", func(t *testing.T) {
+		t.Parallel()
+		boom := xerrors.New("index の失敗")
+		_, err := readRoots("", []string{"x"}, func(string, string) ([]indexFile, error) { return nil, boom })
+		require.ErrorIs(t, err, boom)
+	})
+}
+
+func Test_scanAgentFiles(t *testing.T) {
+	t.Parallel()
+
+	patterns := []*regexp.Regexp{commandPattern("rtk")}
+
+	t.Run("Markdown と表そのものを除いて照らし、照らした数を返す", func(t *testing.T) {
+		t.Parallel()
+		files := []indexFile{
+			{path: "a.mk", mode: modeFile, body: []byte("x\n")},
+			{path: "b.sh", mode: modeExec, body: []byte("y\n")},
+			{path: "c.md", mode: modeFile, body: []byte("rtk\n")},
+			{path: "scripts/versions/agenttools.go", mode: modeFile, body: []byte("rtk\n")},
+		}
+		got, err := scanAgentFiles(files, patterns)
+		require.NoError(t, err)
+		assert.Equal(t, 2, got)
+	})
+
+	t.Run("当たった行を、ファイルと行で名指して errAgentToolUsed", func(t *testing.T) {
+		t.Parallel()
+		_, err := scanAgentFiles([]indexFile{{path: "a.mk", mode: modeFile, body: []byte("x\nrtk ls\n")}}, patterns)
+		require.ErrorIs(t, err, errAgentToolUsed)
+		assert.Contains(t, err.Error(), "a.mk:2")
+	})
+
+	t.Run("symlink は errAgentScanLink", func(t *testing.T) {
+		t.Parallel()
+		_, err := scanAgentFiles([]indexFile{{path: "l", mode: modeSymlink, body: []byte("rtk")}}, patterns)
+		require.ErrorIs(t, err, errAgentScanLink)
+	})
+
+	t.Run("通常のファイルでない項目は errAgentScanIndex", func(t *testing.T) {
+		t.Parallel()
+		_, err := scanAgentFiles([]indexFile{{path: "sub", mode: modeGitlink}}, patterns)
+		require.ErrorIs(t, err, errAgentScanIndex)
+	})
+
+	t.Run("NUL を含む中身は errAgentScanBinary", func(t *testing.T) {
+		t.Parallel()
+		_, err := scanAgentFiles([]indexFile{{path: "b", mode: modeFile, body: []byte("\x00")}}, patterns)
+		require.ErrorIs(t, err, errAgentScanBinary)
+	})
+
+	t.Run("照らすものが残らなければ errAgentScanEmpty", func(t *testing.T) {
+		t.Parallel()
+		_, err := scanAgentFiles([]indexFile{{path: "c.md", mode: modeFile}}, patterns)
+		require.ErrorIs(t, err, errAgentScanEmpty)
 	})
 }
