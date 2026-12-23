@@ -427,24 +427,29 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 }
 
 // aliasCycle は、n の下で alias が経路の上の node へ戻る循環を探し、戻った先の node を返します。
-// 無ければ nil。mapping の key も alias になれるので、key と値の両方をたどる。
-func aliasCycle(n *yaml.Node, onPath map[*yaml.Node]bool) *yaml.Node {
+// 無ければ nil。mapping の key も alias になれるので、key と値の両方をたどる。state は node ごとに
+// 走査中（true）か走査を終えた（false）かを持ち、終えた node はたどり直さない —— 共有の anchor が
+// 重なる入力で、走査の回数が node の数に対して指数的に増えないため。
+func aliasCycle(n *yaml.Node, state map[*yaml.Node]bool) *yaml.Node {
 	if n == nil {
 		return nil
 	}
-	if onPath[n] {
-		return n
+	if inProgress, seen := state[n]; seen {
+		if inProgress {
+			return n
+		}
+		return nil
 	}
-	onPath[n] = true
-	defer delete(onPath, n)
-	if c := aliasCycle(n.Alias, onPath); c != nil {
+	state[n] = true
+	if c := aliasCycle(n.Alias, state); c != nil {
 		return c
 	}
 	for _, child := range n.Content {
-		if c := aliasCycle(child, onPath); c != nil {
+		if c := aliasCycle(child, state); c != nil {
 			return c
 		}
 	}
+	state[n] = false
 	return nil
 }
 
