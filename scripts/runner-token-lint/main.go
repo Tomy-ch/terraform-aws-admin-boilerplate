@@ -348,6 +348,9 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 			return nil, xerrors.Wrapf(errUnreadable, "%s: service %s が mapping ではありません", path, services.Content[i-1].Value)
 		}
 	}
+	if c := aliasCycle(root, map[*yaml.Node]bool{}); c != nil {
+		return nil, xerrors.Wrapf(errUnreadable, "%s: %d 行目の node を、その中の alias が指しています（循環）", path, c.Line)
+	}
 
 	var findings []lintreport.Finding
 	add := func(line int, format string, a ...any) {
@@ -384,21 +387,8 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 		}
 	}
 
-	// onPath は、いまたどっている経路の上の node である。alias が自分の祖先を指す循環は、
-	// たどり続けて返らないので、経路の上の再訪を読めない YAML として落とす。
-	onPath := map[*yaml.Node]bool{}
-	var cycle *yaml.Node
 	var walk func(n *yaml.Node, keys []string)
 	walk = func(n *yaml.Node, keys []string) {
-		if cycle != nil {
-			return
-		}
-		if onPath[n] {
-			cycle = n
-			return
-		}
-		onPath[n] = true
-		defer delete(onPath, n)
 		switch n.Kind {
 		case yaml.AliasNode:
 			walk(n.Alias, keys)
@@ -431,12 +421,31 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 		}
 	}
 	walk(root, nil)
-	if cycle != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: %d 行目の node を、その中の alias が指しています（循環）", path, cycle.Line)
-	}
 
 	lintreport.Sort(findings)
 	return findings, nil
+}
+
+// aliasCycle は、n の下で alias が経路の上の node へ戻る循環を探し、戻った先の node を返します。
+// 無ければ nil。mapping の key も alias になれるので、key と値の両方をたどる。
+func aliasCycle(n *yaml.Node, onPath map[*yaml.Node]bool) *yaml.Node {
+	if n == nil {
+		return nil
+	}
+	if onPath[n] {
+		return n
+	}
+	onPath[n] = true
+	defer delete(onPath, n)
+	if c := aliasCycle(n.Alias, onPath); c != nil {
+		return c
+	}
+	for _, child := range n.Content {
+		if c := aliasCycle(child, onPath); c != nil {
+			return c
+		}
+	}
+	return nil
 }
 
 // resolve は、alias をたどった先の node を返します。
