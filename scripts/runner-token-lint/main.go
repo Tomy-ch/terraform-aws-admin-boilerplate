@@ -224,10 +224,13 @@ func judge(path string, defs []def) []lintreport.Finding {
 			}
 			continue
 		}
-		// ビルドの環境から token を外す unset は、token を渡さないので許す。GitHub 用の前置きと同じ字面で、
-		// 同じ subshell のビルドの直前にあるものを1回だけ除く。ビルドから離した unset や2つ目の unset は、
-		// ビルドに効かないか余計なので、token に触れたとして残る。
-		if len(tokenRefs(strings.Replace(spaces.ReplaceAllString(d.value, " "), buildUnset+buildCommand, buildCommand, 1))) > 0 {
+		// ビルドの環境から token を外すだけのホストの前置きは、token を渡さないので許す。決めた値の全体と
+		// 一致するものに限る —— unset の字面を値の中から探して除く形は、実行されない unset（引数の文字列など）
+		// やビルドから離した unset を通す。
+		if want, ok := hostUnsetValues[d.name]; ok && strings.TrimSpace(spaces.ReplaceAllString(d.value, " ")) == want {
+			continue
+		}
+		if len(tokenRefs(d.value)) > 0 {
 			add(d.line, "%s は GitHub 用の前置きではないのに token の変数に触れています。token を渡すなら githubLaunchers に足し、同じ形にしてください", d.name)
 		}
 	}
@@ -246,6 +249,11 @@ const launcherCore = buildUnset + `go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$
 const buildUnset = "(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; "
 
 const launcherPrologue = `sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); `
+
+// hostUnsetValues は、token を渡さずビルドの環境から外すだけのホストの前置きの値の全体です。
+var hostUnsetValues = map[string]string{
+	"RUN_SCRIPT_HOST_ARGS": launcherPrologue + buildUnset + `go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)`,
+}
 
 // launcherValues は、GitHub 用の前置きごとの値の全体です。空白の並びを1つの空白に寄せて比べる。
 // 全体の字面の一致で見るのは、シェルの読みを推し量る判定が、外し漏れ・別の変数への代入・別の道具の

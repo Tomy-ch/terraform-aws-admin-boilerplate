@@ -327,12 +327,45 @@ func Test_judge(t *testing.T) {
 	})
 
 	// ビルドの環境から token を外すだけの前置きは token を渡さないので通す（RUN_SCRIPT_HOST_ARGS の形）。
-	t.Run("ほかのホストの前置きが、ビルドの unset で token を外すだけなら通す", func(t *testing.T) {
+	hostArgs := "RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \\\n" +
+		"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o \"$$PWD/$(SCRIPT_BIN)/$(1)\" ./$(1)); \\\n" +
+		"\texec \"./$(SCRIPT_BIN)/$(1)\" \"$$@\"' $(1)\n"
+
+	t.Run("RUN_SCRIPT_HOST_ARGS が、決めた形でビルドの unset で token を外すだけなら通す", func(t *testing.T) {
 		t.Parallel()
 
-		body := goodRunner + "RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; \\\n\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o x ./$(1)); \\\n\texec ./x \"$$@\"' $(1)\n"
+		assert.Empty(t, judge("r.mk", readDefs(goodRunner+hostArgs)))
+	})
 
-		assert.Empty(t, judge("r.mk", readDefs(body)))
+	t.Run("同じ unset の形でも、RUN_SCRIPT_HOST_ARGS でない前置きなら落とす", func(t *testing.T) {
+		t.Parallel()
+
+		got := judge("r.mk", readDefs(goodRunner+strings.Replace(hostArgs, "RUN_SCRIPT_HOST_ARGS", "RUN_SCRIPT_OTHER", 1)))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "RUN_SCRIPT_OTHER は GitHub 用の前置きではないのに")
+	})
+
+	t.Run("実行されない文字列の中に unset を置いても、例外にしない", func(t *testing.T) {
+		t.Parallel()
+
+		body := goodRunner + "RUN_SCRIPT_HOST_ARGS = sh -c ': \"(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build)\"; go -C scripts build -o x ./$(1); exec ./x'\n"
+
+		got := judge("r.mk", readDefs(body))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "RUN_SCRIPT_HOST_ARGS は GitHub 用の前置きではないのに")
+	})
+
+	t.Run("ビルドの直前の unset を2つ置いたら落とす", func(t *testing.T) {
+		t.Parallel()
+
+		body := goodRunner + strings.Replace(hostArgs, "exec ", "(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o y ./y); exec ", 1)
+
+		got := judge("r.mk", readDefs(body))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "RUN_SCRIPT_HOST_ARGS は GitHub 用の前置きではないのに")
 	})
 
 	t.Run("ほかのホストの前置きが、unset に加えて token を渡したら落とす", func(t *testing.T) {
