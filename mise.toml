@@ -16,7 +16,7 @@
 # min_version は mise にとっては下限だが、このリポジトリでは CI とイメージのビルドが入れる mise 本体の版の宣言
 # として読む（ADR-0503 決定2）。x.y.z で書く。写しは `make pin-mise-resolve` が docker/tools/Dockerfile と
 # .github/actions/setup-mise/action.yaml へ書き、`make pin-mise-check` が守る。
-min_version = "2026.12.5"
+min_version = "2026.12.6"
 
 [tools]
 
@@ -41,7 +41,7 @@ python = "3.14.10"
 # 実行エンジン（ADR-0502 決定1）。OpenTofu を採らない理由は同 ADR 決定3。
 # module が宣言する required_version は、使用する機能から導かれる下限であって
 # この pin と同じ値ではない（同 決定2）。
-"aqua:hashicorp/terraform" = "1.17.2"
+"aqua:hashicorp/terraform" = "1.17.3"
 
 # Static Analysis の権威（ADR-0501 決定4）。`terraform validate` の代替ではなく補完（同 決定5）。
 "aqua:terraform-linters/tflint" = "0.66.0"
