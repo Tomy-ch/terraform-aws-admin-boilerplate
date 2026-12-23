@@ -1062,6 +1062,28 @@ func Test_bpaVerifyRegions(t *testing.T) {
 		assert.Contains(t, err.Error(), "us-east-1: id・aws_region が宣言と違います")
 	})
 
+	for name, v := range map[string]map[string]any{
+		"region だけが provider の既定のまま": bpaValues("ap-northeast-1", "us-east-1", bpaMode),
+		"id が違う":         bpaValues("us-east-1", "ap-northeast-1", bpaMode),
+		"mode が違う":       bpaValues("us-east-1", "us-east-1", "off"),
+		"aws_region が違う": {"id": "us-east-1", "region": "us-east-1", "aws_region": "ap-northeast-1", "internet_gateway_block_mode": bpaMode},
+		"値が欠けている":        {},
+	} {
+		t.Run(name+"なら errBPAState で、終了コード 1", func(t *testing.T) {
+			t.Parallel()
+			f := newReimportFlow(t, map[string]string{stepBPAShow + ".1.out": bpaShow(t, map[string]map[string]any{bpaAddress("us-east-1"): v})})
+			err := bpaVerifyRegions(f.d, reimportedState(t, f), []string{"us-east-1"}, &bytes.Buffer{})
+			require.ErrorIs(t, err, errBPAState)
+			assert.Equal(t, 1, exitCode(err))
+		})
+	}
+
+	t.Run("region が state に無ければ errBPAState", func(t *testing.T) {
+		t.Parallel()
+		f := newReimportFlow(t, map[string]string{stepBPAShow + ".1.out": bpaShow(t, map[string]map[string]any{bpaAddress("us-west-2"): bpaValues("us-west-2", "us-west-2", bpaMode)})})
+		require.ErrorIs(t, bpaVerifyRegions(f.d, reimportedState(t, f), []string{"us-east-1"}, &bytes.Buffer{}), errBPAState)
+	})
+
 	t.Run("show を読めなければ errBPAShow", func(t *testing.T) {
 		t.Parallel()
 		f := newReimportFlow(t, map[string]string{stepBPAShow + ".1.out": "x"})

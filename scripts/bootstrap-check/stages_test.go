@@ -1052,7 +1052,14 @@ func Test_keyPolicy(t *testing.T) {
 
 	dupReader["Statement"] = append(append([]any{}, dr[:7]...), dr[6])
 
+	// 外した break-glass の role の文（state と lock file の4つに限った暗号操作）を、正しい8文に足した形。
+	breakGlass := `{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"},"Action":["kms:GenerateDataKey","kms:Decrypt"],"Resource":"*",` +
+		`"Condition":{"StringLike":{"kms:EncryptionContext:aws:s3:arn":["` + sb + `/identity/terraform.tfstate","` + sb + `/identity/terraform.tfstate.tflock","` + sb + `/workload/terraform.tfstate","` + sb + `/workload/terraform.tfstate.tflock"]},` +
+		`"StringEquals":{"kms:ViaService":"s3.ap-northeast-1.amazonaws.com"}}}`
+	withBreakGlass := doc(strings.TrimSuffix(keyPolicyDoc(), "]}") + "," + breakGlass + "]}")
+
 	for name, d := range map[string]map[string]any{
+		"外した break-glass の文を足した9文":           withBreakGlass,
 		"読み手の文が無い（文が7つ）":                     seven,
 		"読み手の文を unlock の文の複製に置き換える（文は8つのまま）": dupReader,
 		"読み手が state Bucket の object を復号できる":  swap(readerObjects, `"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*","`+pb+`/*","`+sb+`/*"]`),
