@@ -1428,6 +1428,46 @@ all_keyword(e) if {
 	count(e.steps) == 0
 }
 
+# --- project の token の語（repository-wide/ADR-0210 決定5。LY601） ---
+
+project_token_source := "modules/project-token"
+
+project_token_modules(d) := {c.name | some c in calls; c.dir == d; target(c) == project_token_source}
+
+ref_address(r) := concat(".", array.concat([r.root], [s.name | some s in r.steps]))
+
+# 単項の式（`!strcontains(var.project, w)`）は子を持たない other として入力に現れるので、中身は Unit Test の負例が見る。
+cloud_word_validation(b) if {
+	some a in b.attributes
+	a.path == "validation.condition"
+	e := a.expr
+	e.kind == "call"
+	e.name == "alltrue"
+	e.expand == false
+	count(e.args) == 1
+	f := e.args[0]
+	f.kind == "for"
+	f.key == null
+	f.cond == null
+	f.group == false
+	f.value == {"kind": "other", "syntax": "unary"}
+	f.collection.kind == "traversal"
+	f.collection.root == "module"
+	[m, w] := [st.name | some st in f.collection.steps]
+	w == "cloud_words"
+	every st in f.collection.steps { st.kind == "attr" }
+	m in project_token_modules(hcl.dir(b.file))
+	{ref_address(r) | some r in a.refs} == {sprintf("module.%s.cloud_words", [m]), "var.project"}
+}
+
+deny contains msg if {
+	some b in hcl.tf_blocks(hcl.doc, "variable")
+	b.labels == ["project"]
+	layer(hcl.dir(b.file)) == "usecase"
+	not cloud_word_validation(b)
+	msg := sprintf("LY601 [project の token の語] %s の variable \"project\" が、同じディレクトリから呼ぶ %s の cloud_words の各語を含まないことを alltrue で確かめる validation を持ちません（ADR-0210 決定5）→ module を呼び、condition を alltrue([for w in module.<名前>.cloud_words : !strcontains(var.project, w)]) にする", [b.file, project_token_source])
+}
+
 # --- HCL の入力（hcl-input の出力。ADR-0501 決定5） ---
 
 deny contains msg if {

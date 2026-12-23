@@ -3,7 +3,8 @@
 [ADR-0102](../../../docs/adr/0102-use-case-centric-scope.md) 決定14・16・17・18 の層の規則と、
 [ADR-0301](../../../docs/adr/0301-least-privilege-policy.md) 決定21 の attachment の参照と、[ADR-0205](../../../docs/adr/0205-module-dependency-policy.md) 決定8・
 [ADR-0502](../../../docs/adr/0502-execution-engine-selection.md) 決定2 の Terraform 本体の下限と、
-[ADR-0601](../../../docs/adr/0601-change-delivery-path.md) 決定20 の `lifecycle.ignore_changes` に置ける組を、HCL のソースで検査する
+[ADR-0601](../../../docs/adr/0601-change-delivery-path.md) 決定20 の `lifecycle.ignore_changes` に置ける組と、
+[ADR-0210](../../../docs/adr/0210-project-token-names-role-not-cloud.md) 決定5 の project の token の `validation` の形を、HCL のソースで検査する
 （各 ADR の検証方法。[ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) 決定5 がソースの構造の規約として
 Conftest に割り当てる）。何を禁じるかは ADR が持ち、ここには再掲しない。検査(3)でどの参照を辿り、何を違反とするかは
 ここが持つ（同 検証方法）。
@@ -65,6 +66,7 @@ symlink は実体のファイルで書く）。
 | `LY502` | `required_version` を `>= x.y.z` か `>= x.y.z, < a.b.c` の文字列（版は SemVer として正しいもの）として読めない（下限の項を2つ持つ形も読まない）、1つのディレクトリに2つ以上ある、または module の呼び出しの呼び手か呼び先が宣言していない | `>= x.y.z, < 2.0.0` の形で1つだけ書く |
 | `LY503` | `required_version` の下限が、`mise.toml` の Terraform の pin（宣言の `terraform_pin`）と同じ（ADR-0502 決定2） | 下限を使う機能から導く |
 | `LY504` | 宣言の `terraform_pin` が `x.y.z` の文字列でない（pre-release と build の印も受けない） | `decl.json` の最上位に `terraform_pin` のキーが在ることを確かめ（無ければ足し）、`make versions-apply` で `mise.toml` の版を写す |
+| `LY601` | `usecases/<use-case>/` 直下の `.tf` の `variable "project"` が、`validation` の `condition` として、`alltrue` の引数に1つの `for` を置き、その反復の対象が同じディレクトリから呼ぶ `modules/project-token`（`source` を解いた先）の module の出力 `cloud_words` で、値が単項の式で、参照が `cloud_words` と `var.project` のちょうど2つである形を持たない（ADR-0210 決定5）。単項の式の中身は入力に現れないので見ない（各 usecase の Unit Test の負例が見る）。`internal/` の下の `variable "project"` は見ない | 同じディレクトリで `modules/project-token` を呼び、`condition = alltrue([for w in module.<名前>.cloud_words : !strcontains(var.project, w)])` にする |
 
 ## 層の決め方
 
