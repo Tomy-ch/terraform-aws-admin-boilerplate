@@ -7,36 +7,34 @@
 # 値を出す入口なので、ai- の静かに走らせる入口で包まない。gate-* は CI に任せたことを出力でだけ伝える。
 AI_QUIET_EXCLUDE += load-status gate-%
 
-LOAD_GATE = $(call RUN_SCRIPT_HOST_ARGS,load-band) gate -make "$(MAKE)" $(1)
-
 .PHONY: load-status ## ホストの負荷の帯と、帯を決めた根拠を出す
 load-status:
 	@$(call RUN_SCRIPT_HOST,load-band,status)
 
-.PHONY: gate-go-test ## 負荷が飽和していなければ go-test を走らせ、飽和していれば CI に任せる
+.PHONY: gate-go-test ## 負荷が飽和していなければ go-test を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる
 gate-go-test:
-	@$(call LOAD_GATE,go-test)
+	@$(call RUN_SCRIPT_HOST_ARGS,load-band) gate -make "$(MAKE)" go-test
 
-.PHONY: gate-tf-validate-test ## 負荷が飽和していなければ tf-validate・tf-test・tf-policy・check-plan-expected を走らせ、飽和していれば CI に任せる
+.PHONY: gate-tf-validate-test ## 負荷が飽和していなければ tf-validate・tf-test・tf-policy・check-plan-expected を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる
 gate-tf-validate-test:
-	@$(call LOAD_GATE,tf-validate-test)
+	@$(call RUN_SCRIPT_HOST_ARGS,load-band) gate -make "$(MAKE)" tf-validate-test
 
-.PHONY: gate-tf-lint ## 負荷が飽和していなければ tf-lint を走らせ、飽和していれば CI に任せる
+.PHONY: gate-tf-lint ## 負荷が飽和していなければ tf-lint を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる
 gate-tf-lint:
-	@$(call LOAD_GATE,tf-lint)
+	@$(call RUN_SCRIPT_HOST_ARGS,load-band) gate -make "$(MAKE)" tf-lint
 
-.PHONY: gate-infra-code-gate ## 負荷が飽和していなければ infra-code-gate を走らせ、飽和していれば CI に任せる
+.PHONY: gate-infra-code-gate ## 負荷が飽和していなければ infra-code-gate を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる
 gate-infra-code-gate:
-	@$(call LOAD_GATE,infra-code-gate)
+	@$(call RUN_SCRIPT_HOST_ARGS,load-band) gate -make "$(MAKE)" infra-code-gate
 
-.PHONY: gate-resource-order-check ## 負荷が飽和していなければ resource-order-check を走らせ、飽和していれば CI に任せる
+.PHONY: gate-resource-order-check ## 負荷が飽和していなければ resource-order-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる
 gate-resource-order-check:
-	@$(call LOAD_GATE,resource-order-check)
+	@$(call RUN_SCRIPT_HOST_ARGS,load-band) gate -make "$(MAKE)" resource-order-check
 
-.PHONY: gate-layer-check ## 負荷が飽和していなければ layer-check を走らせ、飽和していれば CI に任せる
+.PHONY: gate-layer-check ## 負荷が飽和していなければ layer-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる
 gate-layer-check:
-	@$(call LOAD_GATE,layer-check)
+	@$(call RUN_SCRIPT_HOST_ARGS,load-band) gate -make "$(MAKE)" layer-check
 
-.PHONY: gate-root-check ## 負荷が飽和していなければ root-check を走らせ、飽和していれば CI に任せる
+.PHONY: gate-root-check ## 負荷が飽和していなければ root-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる
 gate-root-check:
-	@$(call LOAD_GATE,root-check)
+	@$(call RUN_SCRIPT_HOST_ARGS,load-band) gate -make "$(MAKE)" root-check
