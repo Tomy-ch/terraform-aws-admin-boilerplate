@@ -442,34 +442,6 @@ func unconditioned(s any) (bool, bool) {
 	return m["Resource"] == "*", true
 }
 
-// outputKeyPolicy は、出力の鍵の Key Policy が5文で、アカウントへの委任と、3つの書き手の、それぞれが書く object に
-// 限った S3 経由の暗号操作と、permission set の role の、S3 経由で、アカウントの内から、2つの出力の Bucket の object に
-// 限った復号だけであること。
-func outputKeyPolicy(v map[string]any, n names) bool {
-	stmts, ok := items(get(v, "Statement"))
-	if !ok || len(stmts) != 5 {
-		return false
-	}
-
-	via := n.s3Via()
-	pb, ab := bucketARN(n.planBucket), bucketARN(n.applyBucket)
-	write := func(role string, objects ...string) bool {
-		return anyStatement(stmts,
-			fieldEq("Allow", "Effect"),
-			arrEq([]string{n.roleARN(role)}, false, "Principal", "AWS"),
-			arrEq([]string{"kms:Decrypt", "kms:GenerateDataKey"}, true, "Action"),
-			arrEq(objects, true, "Condition", "StringLike", "kms:EncryptionContext:aws:s3:arn"),
-			fieldEq(via, "Condition", "StringEquals", "kms:ViaService"),
-		)
-	}
-
-	return accountDelegation(stmts, n) &&
-		write(n.plan, pb+"/branch/*", pb+"/pr/*") &&
-		write(n.applyIdentity, pb+applyObjects) &&
-		write(n.apply, ab+applyObjects) &&
-		outputReader(stmts, n)
-}
-
 // outputReader は、アカウントの出力の読み手の permission set の role に、S3 経由の kms:Decrypt を、2つの出力の Bucket の /* の
 // ちょうど2件に限って許す Allow の文が在ること。
 func outputReader(stmts []any, n names) bool {
@@ -576,7 +548,6 @@ func stage4Steps(n names, readFile func(string) ([]byte, error)) []step {
 
 	steps = append(steps,
 		checkStep(expectJSON("state の鍵が有効な対称鍵（単一リージョン、AWS_KMS）", activeSymmetricKey, "kms", "describe-key", "--key-id", n.keyAlias)),
-		checkStep(expectJSON("出力の鍵が有効な対称鍵（単一リージョン、AWS_KMS）", activeSymmetricKey, "kms", "describe-key", "--key-id", n.outputKeyAlias)),
 		checkStep(expectJSON("組織の FeatureSet が ALL", func(v map[string]any) bool {
 			return at(v, "Organization", "FeatureSet") == "ALL"
 		}, "organizations", "describe-organization")),
@@ -605,16 +576,6 @@ func stage4Steps(n names, readFile func(string) ([]byte, error)) []step {
 				" の state と lock file と書く出力の object に限った S3 経由の暗号操作・"+n.plan+" の state の復号と書く出力の object の暗号操作・"+
 				n.unlockIdentity+" と "+n.unlock+" のそれぞれの lock file の復号・permission set "+n.project+"-terraform-plan の role の2つの出力の Bucket の object に限った復号の8文だけ", func(v map[string]any) bool {
 				return keyPolicy(v, n)
-			}, "kms", "get-key-policy", "--key-id", key, "--policy-name", "default")
-		})),
-		checkStep(withKeyARN("出力の鍵", n.outputKeyAlias, func(key string) check {
-			return expectJSON("出力の鍵の自動 rotation が 365 日", yearlyRotation, "kms", "get-key-rotation-status", "--key-id", key)
-		})),
-		checkStep(withKeyARN("出力の鍵", n.outputKeyAlias, func(key string) check {
-			return expectDocument("出力の鍵の Key Policy が、アカウントへの委任・"+n.plan+" と "+n.applyIdentity+" と "+n.apply+
-				" の書く object に限った S3 経由の暗号操作・permission set "+n.project+"-terraform-plan の role の、アカウントの内から S3 経由で"+
-				"2つの出力の Bucket の object に限った復号の5文だけ", func(v map[string]any) bool {
-				return outputKeyPolicy(v, n)
 			}, "kms", "get-key-policy", "--key-id", key, "--policy-name", "default")
 		})),
 		checkStep(expectJSON("Chatbot の service-linked role の path が "+chatbotSLRPath, func(v map[string]any) bool {

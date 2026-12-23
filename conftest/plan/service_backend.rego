@@ -68,7 +68,7 @@ service_role(m, role) := a if {
 	some a in service_roles(m, role)
 }
 
-contract_objects(m, role) := {o |
+key_objects(m, role) := {o |
 	body := doc_at(m.path, state_key(m))
 	some s in lib.statements(body)
 	s.Effect == "Allow"
@@ -77,6 +77,15 @@ contract_objects(m, role) := {o |
 	some op in ["StringEquals", "StringLike"]
 	some o in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), op, {}), "kms:EncryptionContext:aws:s3:arn", []))
 }
+
+# 鍵は3つの Bucket が共有するので、Key Policy の object を Bucket で分ける。
+bucket_objects(m, role, address) := {o |
+	some o in key_objects(m, role)
+	is_string(o)
+	startswith(o, sprintf("%s/", [bucket_arn(m, address)]))
+}
+
+contract_objects(m, role) := bucket_objects(m, role, state_bucket(m))
 
 lock_objects(m) := contract_objects(m, "unlock")
 
@@ -113,6 +122,16 @@ deny contains msg if {
 	some m in modules
 	not doc_at(m.path, state_key(m))
 	msg := sprintf("[PLAN-SVB-00] %s: 払い出しの %s が入力に無いか、文書として読めません", [m.path, state_key(m)])
+}
+
+# 鍵が state Bucket の下の object を1つも許さなければ、書き手を閉じ込める 02・03 の照合の対象が空になって黙って通る。
+deny contains msg if {
+	some m in modules
+	doc_at(m.path, state_key(m))
+	bucket_arn(m, state_bucket(m))
+	some role in ["backend", "unlock"]
+	count(contract_objects(m, role)) == 0
+	msg := sprintf("[PLAN-SVB-00] %s: 払い出しの state の鍵 %s が、サービス基盤の %s の role に state Bucket %s の下の object を許していません", [m.path, state_key(m), role, bucket_arn(m, state_bucket(m))])
 }
 
 # 同じ アカウントの主体には Bucket Policy の Allow だけで権限が付く。払い出しの Bucket Policy は Deny だけを持つ。
@@ -259,4 +278,15 @@ deny contains msg if {
 	])
 	n != 1
 	msg := sprintf("[PLAN-SVB-04] %s: 払い出しの出力の Bucket の Bucket Policy %s に、サービス基盤の %s の role の %v の外への書き込みを拒否する文が %d 件です（1件を期待）", [m.path, output_policy(m, kind), role, sort(want), n])
+}
+
+# 鍵が出力の書き手に許す object は、Bucket Policy が書き手を閉じ込める接頭辞と同じである。
+deny contains msg if {
+	some m in modules
+	some kind, role in output_writer
+	arn := bucket_arn(m, output_bucket(m, kind))
+	want := {sprintf("%s/%s*", [arn, p]) | some p in output_prefixes[kind]}
+	got := bucket_objects(m, role, output_bucket(m, kind))
+	got != want
+	msg := sprintf("[PLAN-SVB-04] %s: 払い出しの state の鍵 %s がサービス基盤の %s の role に許す出力の object %v が、書き手の接頭辞 %v と一致しません", [m.path, state_key(m), role, sort(got), sort(want)])
 }

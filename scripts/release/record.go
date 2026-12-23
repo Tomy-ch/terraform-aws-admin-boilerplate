@@ -52,7 +52,7 @@ var unitArtifacts = []string{"units-tf-fmt-check", "units-tf-lint", "units-tf-va
 const driftArtifact = "drift-records"
 
 var (
-	errPermission  = xerrors.New("❌ この token ではリポジトリへ書き込めません。workflow の起動と Release の作成には書き込みの権限が要ります")
+	errPermission  = xerrors.New("❌ この token ではリポジトリへ書き込めないか、管理者の権限がありません。workflow の起動と Release の作成には書き込みの、デフォルトブランチの切り替えには管理者の権限が要ります")
 	errBaseNotTip  = xerrors.New("❌ 基点のブランチの手元の先頭が origin と違います")
 	errDeployTrees = xerrors.New("❌ デプロイブランチの先頭の木が、固定した commit の木と違います。6つのデプロイブランチを同じ木に揃えてから打ち直してください（docs/setup/release.md）")
 	errRunNotFound = xerrors.New("❌ 起動した run が見つかりません")
@@ -252,18 +252,20 @@ func realDir(dir string) error {
 	return nil
 }
 
-// checkPermission は、token の持ち主がリポジトリへ書き込めることを確かめる。起動と Release の作成の前に止めるための
-// 先回りで、起動か作成が拒まれても、それはタグの前に止まる。
+// checkPermission は、token の持ち主がリポジトリへ書き込め、管理者の権限を持つことを確かめる。タグの後の Release の
+// 作成とデフォルトブランチの切り替え（管理者だけができる、ADR-0603 決定31）が拒まれてタグだけが公開されないよう、
+// タグの前に止める。
 func (c recorder) checkPermission() error {
 	var repo struct {
 		Permissions *struct {
-			Push bool `json:"push"`
+			Push  bool `json:"push"`
+			Admin bool `json:"admin"`
 		} `json:"permissions"`
 	}
 	if err := c.api.One("", &repo); err != nil {
 		return err
 	}
-	if repo.Permissions == nil || !repo.Permissions.Push {
+	if repo.Permissions == nil || !repo.Permissions.Push || !repo.Permissions.Admin {
 		return errPermission
 	}
 
