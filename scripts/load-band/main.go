@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -166,6 +167,16 @@ func gate(args []string, d deps) error {
 		if err != nil {
 			if err := printLines(d.out, fmt.Sprintf("load-band: commit する変更を読めないので、負荷が高くても %s を手元で実行します", name),
 				reasonLine(b, m, 0)+" staged=unknown("+err.Error()+")"); err != nil {
+				return err
+			}
+
+			return d.runChild(*makeBin, goals)
+		}
+
+		// 宣言そのものが動く commit では、CI は base の宣言で選び、手元は動いた宣言で照らすので、食い違う。
+		if slices.Contains(files, checksdecl.File) {
+			if err := printLines(d.out, fmt.Sprintf("load-band: この commit は %s を変えるので、負荷が高くても %s を手元で実行します", checksdecl.File, name),
+				reasonLine(b, m, 0)+" staged="+strconv.Itoa(len(files))); err != nil {
 				return err
 			}
 

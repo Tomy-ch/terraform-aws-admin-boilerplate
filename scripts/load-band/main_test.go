@@ -250,6 +250,38 @@ func Test_gate(t *testing.T) {
 		assert.NotContains(t, f.out.String(), "任せました")
 	})
 
+	t.Run("defer の帯でも、commit する変更に checks.json があれば、paths に当たっても手元で起動する", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, true)
+		f.d.staged = func() ([]string, error) { return []string{".github/settings/checks.json", "usecases/x/main.tf"}, nil }
+		require.NoError(t, gate([]string{"-make", "make", "infra-code-gate"}, f.d))
+		assert.Equal(t, []childCall{{"make", []string{"-k", "infra-code-gate"}}}, *f.calls)
+		assert.Contains(t, f.out.String(), "load-band: この commit は .github/settings/checks.json を変えるので、負荷が高くても infra-code-gate を手元で実行します\n")
+		assert.Contains(t, f.out.String(), " staged=2\n")
+		assert.NotContains(t, f.out.String(), "任せました")
+	})
+
+	t.Run("defer の帯で、checks.json を含まず paths に当たる変更なら任せる", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, true)
+		f.d.staged = func() ([]string, error) { return []string{".github/settings/checks.yaml", "usecases/x/main.tf"}, nil }
+		require.NoError(t, gate([]string{"-make", "make", "infra-code-gate"}, f.d))
+		assert.Empty(t, *f.calls)
+		assert.Contains(t, f.out.String(), "load-band: infra-code-gate を CI（terraform-gates.yaml）に任せました。手元では実行していません\n")
+	})
+
+	t.Run("defer の帯で checks.json を変える commit の判定の行を書けなければ、子を起動せず誤り", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, true)
+		f.d.staged = func() ([]string, error) { return []string{".github/settings/checks.json"}, nil }
+		f.d.out = failWriter{}
+		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), errClosed)
+		assert.Empty(t, *f.calls)
+	})
+
 	t.Run("defer の帯でも、commit する変更が0件なら手元で起動する", func(t *testing.T) {
 		t.Parallel()
 
