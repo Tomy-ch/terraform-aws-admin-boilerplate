@@ -346,8 +346,8 @@ func Test_trivyInputs(t *testing.T) {
 	assert.Equal(t, checksdecl.PathInputs("scripts/go.mod", "web/yarn.lock", "web/", "trivy.yaml"), got)
 
 	root := trivyInputs([]string{"yarn.lock"})
-	assert.Contains(t, root, checksdecl.Input{Name: "yarn.lock の隣の package.json", Kind: checksdecl.InputFile, Target: "package.json"},
-		"直下の yarn.lock は、木の全体ではなく隣の package.json を入力にする")
+	assert.Contains(t, root, checksdecl.Input{Name: "直下の yarn.lock の隣（リポジトリの全体）", Kind: checksdecl.InputGlob, Target: "**"},
+		"直下の yarn.lock の隣はリポジトリの全体で、** だけが覆う")
 }
 
 func Test_versionsCandidates(t *testing.T) {
@@ -360,10 +360,10 @@ func Test_versionsCandidates(t *testing.T) {
 func Test_recipeLines(t *testing.T) {
 	t.Parallel()
 
-	raw := "a:\n\t@one\n\ttwo\n\nb: a\n\tthree\n# a:\n"
+	raw := "a:\n\t@one\n\n# 注記\n\ttwo\nV := x\n\tnot-a\nb: a\n\tthree\n# a:\n"
 	got, found := recipeLines(raw, "a")
 	assert.True(t, found)
-	assert.Equal(t, []string{"one", "two"}, got)
+	assert.Equal(t, []string{"one", "two"}, got, "空行とコメントは recipe を終わらせず、宣言で終わる")
 	_, found = recipeLines(raw, "c")
 	assert.False(t, found)
 }
@@ -372,7 +372,7 @@ func Test_assignRe(t *testing.T) {
 	t.Parallel()
 
 	re := assignRe("X_Y")
-	for _, l := range []string{"X_Y := a", "X_Y=a", "override X_Y += b", "export X_Y ?= c", "  X_Y ::= d"} {
+	for _, l := range []string{"X_Y := a", "X_Y=a", "override X_Y += b", "export X_Y ?= c", "  X_Y ::= d", "t: X_Y := e", "%.o: override X_Y = f"} {
 		assert.True(t, re.MatchString(l), l)
 	}
 	for _, l := range []string{"X_YZ := a", "# X_Y := a", "\t$(X_Y) run"} {
@@ -435,6 +435,23 @@ func Test_premiseFindings(t *testing.T) {
 		assert.Contains(t, got[0].Message, "target t の recipe に `run other`")
 		assert.Contains(t, got[1].Message, "変数 V への代入")
 		assert.Equal(t, ".github/workflows/comment.yaml", got[2].File, "name とコメントの字面は起動ではない")
+	})
+
+	t.Run("target ごとの代入も数えて落とす", func(t *testing.T) {
+		t.Parallel()
+		r := writeRepo(t, map[string]string{".makefiles/x.mk": "V := a b\nt: V := other\nt:\n\t@run $(V)\n"})
+		got, err := premiseFindings(r, []string{".makefiles/x.mk"}, external{check: "c", assigns: []assign{{"V", "a b"}}})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "2 件")
+	})
+
+	t.Run("起動の行に target を足すと落とす", func(t *testing.T) {
+		t.Parallel()
+		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: make t RUNNER_MODE=host md-lint\n"})
+		got, err := premiseFindings(r, nil, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
 	})
 
 	t.Run("変数への代入が2つなら落とす", func(t *testing.T) {

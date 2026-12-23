@@ -61,7 +61,8 @@ type assign struct {
 	value string
 }
 
-// runLine は、入力の定義が前提とする、workflow の run の中の make の起動です。コメントでない行が text を含むこと。
+// runLine は、入力の定義が前提とする、workflow の step の run の中の make の起動です。前後の空白を除いた1行が text と
+// 一致すること（target や引数を足すと一致しない）。
 type runLine struct {
 	file string
 	text string
@@ -116,7 +117,8 @@ func trivyInputs(tracked []string) []checksdecl.Input {
 	for _, f := range tracked {
 		if path.Base(f) == trivyYarnLock {
 			if dir := path.Dir(f); dir == "." {
-				out = append(out, checksdecl.Input{Name: "yarn.lock の隣の package.json", Kind: checksdecl.InputFile, Target: "package.json"})
+				// 直下の yarn.lock の隣はリポジトリの全体なので、`**` だけが覆う。
+				out = append(out, checksdecl.Input{Name: "直下の yarn.lock の隣（リポジトリの全体）", Kind: checksdecl.InputGlob, Target: "**"})
 			} else {
 				out = append(out, checksdecl.PathInput(dir+"/"))
 			}
@@ -191,7 +193,7 @@ var externals = []external{
 		// versions の check は、workflow が走らせる target と、その target が読む入力を前提に入力を定める。
 		check: "versions-check",
 		runLines: []runLine{{".github/workflows/versions-check.yaml",
-			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host"}},
+			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log"}},
 		recipes: []recipe{
 			{".makefiles/python/tools.mk", "py-lock-check", "$(call RUN_SCRIPT_HOST,python-tools,lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml)"},
 			{".makefiles/docker/node-tools.mk", "node-tools-lock-check", "$(call RUN_SCRIPT_HOST,node-tools,lock-check -dir $(NODE_TOOLS_DIR))"},
@@ -307,8 +309,8 @@ func countEmpty(decl checksdecl.Decl) int {
 	return n
 }
 
-// recipeLines は、make の定義 raw の target の recipe の行を、先頭の tab と `@` を除いて返します。target の行が無ければ
-// found は false。
+// recipeLines は、make の定義 raw の target の recipe の行を、先頭の tab と `@` を除いて返します。make が読み飛ばす空行と
+// tab の無いコメントの行は recipe を終わらせない。target の行が無ければ found は false。
 func recipeLines(raw, target string) (lines []string, found bool) {
 	in := false
 	for _, l := range strings.Split(raw, "\n") {
@@ -317,6 +319,7 @@ func recipeLines(raw, target string) (lines []string, found bool) {
 			in, found = true, true
 		case in && strings.HasPrefix(l, "\t"):
 			lines = append(lines, strings.TrimPrefix(strings.TrimPrefix(l, "\t"), "@"))
+		case in && (strings.TrimSpace(l) == "" || strings.HasPrefix(strings.TrimSpace(l), "#")):
 		case in:
 			in = false
 		}
@@ -324,9 +327,10 @@ func recipeLines(raw, target string) (lines []string, found bool) {
 	return lines, found
 }
 
-// assignRe は、make の変数 name への代入の行の形です。override・export を前に置く形と、どの代入の演算子も拾う。
+// assignRe は、make の変数 name への代入の行の形です。target ごと・pattern ごとの代入（`t: NAME := v`）、override・export を
+// 前に置く形と、どの代入の演算子も拾う。
 func assignRe(name string) *regexp.Regexp {
-	return regexp.MustCompile(`^\s*(?:override\s+|export\s+)*` + regexp.QuoteMeta(name) + `\s*(?:::=|:=|\?=|\+=|!=|=)`)
+	return regexp.MustCompile(`^\s*(?:[^\t#=:]+:\s*)?(?:override\s+|export\s+)*` + regexp.QuoteMeta(name) + `\s*(?:::=|:=|\?=|\+=|!=|=)`)
 }
 
 // makeFiles は、追跡しているファイル tracked のうち、Makefile と .makefiles の下の .mk を返します。
@@ -395,7 +399,7 @@ func premiseFindings(repo string, tracked []string, e external) ([]lintreport.Fi
 		}
 		if !slices.ContainsFunc(runs, func(run string) bool {
 			return slices.ContainsFunc(strings.Split(run, "\n"), func(l string) bool {
-				return !strings.HasPrefix(strings.TrimSpace(l), "#") && strings.Contains(l, w.text)
+				return strings.TrimSpace(l) == w.text
 			})
 		}) {
 			finding(w.file, fmt.Sprintf("step の run に `%s` を起動する行がありません", w.text))
