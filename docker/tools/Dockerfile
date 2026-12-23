@@ -209,8 +209,11 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY --from=uv_dist /uv /usr/local/bin/uv
 
 # uv に Python を取りに行かせない。使うのはベースイメージの Python である。
+# 取得は1本ずつにする。CI の runner では、build のコンテナから同時に多くの名前を引くと、egress の DNS の検査を
+# 通る前に名前解決が落ちる（1件ずつなら引ける）。
 ENV UV_PYTHON_DOWNLOADS=never \
-    UV_NO_CACHE=1
+    UV_NO_CACHE=1 \
+    UV_CONCURRENT_DOWNLOADS=1
 
 # ハッシュ照合つきで、wheel だけを入れる根拠は ADR-0503 決定15-17。lockfile は make py-lock が作る。
 WORKDIR /opt/python-tools
