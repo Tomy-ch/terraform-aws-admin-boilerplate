@@ -12,9 +12,11 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -31,14 +33,21 @@ var (
 func main() {
 	log.SetFlags(0)
 	err := run(os.Args[1:], os.Stderr)
+	if err != nil {
+		log.Printf("❌ sonar-findings: %v", err)
+	}
+	os.Exit(exitCode(err))
+}
+
+// exitCode は、BLOCKER・HIGH の所見を 1、入力を読めないことを 2 に分けます。
+func exitCode(err error) int {
 	switch {
 	case err == nil:
+		return 0
 	case xerrors.Is(err, errHigh):
-		log.Printf("❌ sonar-findings: %v", err)
-		os.Exit(1)
+		return 1
 	default:
-		log.Printf("❌ sonar-findings: %v", err)
-		os.Exit(2)
+		return 2
 	}
 }
 
@@ -55,6 +64,12 @@ func run(args []string, stderr io.Writer) error {
 		return errUsage
 	}
 
+	// 前の出力が残っていると、呼び手は読めなかった入力を所見ありと取り違えます。
+	for _, out := range []string{*sarifPath, *summaryPath} {
+		if err := os.Remove(filepath.Clean(out)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return xerrors.Wrapf(errWrite, "%s: %v", out, err)
+		}
+	}
 	issues, err := readPages(*pagesDir)
 	if err != nil {
 		return err
@@ -67,11 +82,8 @@ func run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Clean(*sarifPath), doc, 0o600); err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", *sarifPath, err)
-	}
-	if err := os.WriteFile(filepath.Clean(*summaryPath), []byte(summary(findings)), 0o600); err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", *summaryPath, err)
+	if err := writeOutputs(*sarifPath, doc, *summaryPath, summary(findings)); err != nil {
+		return err
 	}
 	if n := countHigh(findings); n > 0 {
 		return xerrors.Wrapf(errHigh, "%d 件", n)
@@ -79,4 +91,23 @@ func run(args []string, stderr io.Writer) error {
 	fmt.Fprintf(stderr, "✅ sonar-findings: BLOCKER・HIGH の所見はありません（所見 %d 件）\n", len(findings))
 
 	return nil
+}
+
+// writeOutputs は SARIF、要約の順に書きます。どちらかを書けなければ両方を消します —— 呼び手は
+// 要約が在ることを、入力を読み切った印として使います。
+func writeOutputs(sarifPath string, doc []byte, summaryPath, sum string) error {
+	err := os.WriteFile(filepath.Clean(sarifPath), doc, 0o600)
+	if err == nil {
+		err = os.WriteFile(filepath.Clean(summaryPath), []byte(sum), 0o600)
+	}
+	if err == nil {
+		return nil
+	}
+	for _, out := range []string{sarifPath, summaryPath} {
+		if rerr := os.Remove(filepath.Clean(out)); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
+	}
+
+	return xerrors.Wrapf(errWrite, "%v", err)
 }

@@ -40,6 +40,21 @@ func Test_sarifJSON(t *testing.T) {
 		assert.Nil(t, res[2].Locations[0].PhysicalLocation.Region)
 		assert.Empty(t, res[3].Locations)
 		assert.Equal(t, "d", res[3].Message.Text)
+
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(got, &raw))
+		ids := []any{}
+		for _, r := range raw["runs"].([]any)[0].(map[string]any)["results"].([]any) {
+			ids = append(ids, r.(map[string]any)["ruleId"])
+		}
+		assert.Equal(t, []any{"go:S3776", "go:S3776", "go:S1", "go:S0", "go:S0"}, ids)
+	})
+
+	t.Run("ファイル名の # と ? を escape して書く", func(t *testing.T) {
+		t.Parallel()
+		got, err := sarifJSON([]finding{{rule: "r", message: "m", severity: sevLow, file: "docs/a#b?.md", line: 1}})
+		require.NoError(t, err)
+		assert.Contains(t, string(got), `"uri": "docs/a%23b%3F.md"`)
 	})
 
 	t.Run("所見0件でも results を空の配列で書く", func(t *testing.T) {
@@ -52,4 +67,18 @@ func Test_sarifJSON(t *testing.T) {
 		assert.Equal(t, []any{}, run["results"])
 		assert.Equal(t, []any{}, run["tool"].(map[string]any)["driver"].(map[string]any)["rules"])
 	})
+}
+
+func Test_relURI(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ in, want string }{
+		"区切りを保ち、そのままでよい要素は変えない": {"scripts/a/main.go", "scripts/a/main.go"},
+		"# と ? と空白を escape する":  {"a b/c#d?.go", "a%20b/c%23d%3F.go"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, relURI(c.in))
+		})
+	}
 }

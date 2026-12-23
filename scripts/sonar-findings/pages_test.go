@@ -158,6 +158,16 @@ func Test_readPages(t *testing.T) {
 		assert.Contains(t, err.Error(), "最後の頁ではない")
 	})
 
+	t.Run("最後でない頁が pageSize より多ければ誤り", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writePage(t, dir, "page-1.json", 1, 2, 3, rawIssue("a", "MAJOR"), rawIssue("b", "MAJOR"), rawIssue("c", "MAJOR"))
+		writePage(t, dir, "page-2.json", 2, 2, 3)
+		_, err := readPages(dir)
+		require.ErrorIs(t, err, errPaging)
+		assert.Contains(t, err.Error(), "最後の頁ではない")
+	})
+
 	t.Run("所見の数が total と合わなければ誤り", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
@@ -199,6 +209,7 @@ func Test_readPages(t *testing.T) {
 		writePage(t, dir, "page-1.json", 1, 0, 0)
 		_, err := readPages(dir)
 		require.ErrorIs(t, err, errPaging)
+		assert.Contains(t, err.Error(), "pageSize 0")
 	})
 
 	t.Run("total が負なら誤り", func(t *testing.T) {
@@ -207,6 +218,7 @@ func Test_readPages(t *testing.T) {
 		writePage(t, dir, "page-1.json", 1, 500, -1)
 		_, err := readPages(dir)
 		require.ErrorIs(t, err, errPaging)
+		assert.Contains(t, err.Error(), "total -1")
 	})
 
 	t.Run("同じ所見が2つの頁に現れたら誤り", func(t *testing.T) {
@@ -216,6 +228,32 @@ func Test_readPages(t *testing.T) {
 		writePage(t, dir, "page-2.json", 2, 1, 2, rawIssue("a", "MAJOR"))
 		_, err := readPages(dir)
 		require.ErrorIs(t, err, errDupIssue)
+	})
+
+	t.Run("同じ頁の中で同じ所見が重なれば誤り", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writePage(t, dir, "page-1.json", 1, 500, 2, rawIssue("a", "MAJOR"), rawIssue("a", "MAJOR"))
+		_, err := readPages(dir)
+		require.ErrorIs(t, err, errDupIssue)
+	})
+
+	t.Run("頁の名前の symlink は誤り", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		other := t.TempDir()
+		writePage(t, other, "page-1.json", 1, 500, 0)
+		require.NoError(t, os.Symlink(filepath.Join(other, "page-1.json"), filepath.Join(dir, "page-1.json")))
+		_, err := readPages(dir)
+		require.ErrorIs(t, err, errPageName)
+	})
+
+	t.Run("桁あふれする頁の番号は誤り", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeRaw(t, dir, "page-99999999999999999999.json", "{}")
+		_, err := readPages(dir)
+		require.ErrorIs(t, err, errPageName)
 	})
 
 	t.Run("読めない頁は誤り", func(t *testing.T) {

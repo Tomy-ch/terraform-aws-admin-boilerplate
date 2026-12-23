@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"net/url"
 	"slices"
+	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -81,7 +83,7 @@ func sarifJSON(findings []finding) ([]byte, error) {
 		}
 		r := sarifResult{RuleID: f.rule, Level: sarifLevel[f.severity], Message: sarifMessage{Text: f.message}}
 		if f.file != "" {
-			loc := sarifLocation{PhysicalLocation: sarifPhysical{ArtifactLocation: sarifArtifact{URI: f.file}}}
+			loc := sarifLocation{PhysicalLocation: sarifPhysical{ArtifactLocation: sarifArtifact{URI: relURI(f.file)}}}
 			if f.line > 0 {
 				loc.PhysicalLocation.Region = &sarifRegion{StartLine: f.line}
 			}
@@ -108,4 +110,15 @@ func sarifJSON(findings []finding) ([]byte, error) {
 	}
 
 	return append(out, '\n'), nil
+}
+
+// relURI はパスの要素ごとに URI の escape を掛けます。"#" や "?" を含むファイル名を、断片や
+// 問い合わせと読ませないためです。
+func relURI(p string) string {
+	parts := strings.Split(p, "/")
+	for i, s := range parts {
+		parts[i] = url.PathEscape(s)
+	}
+
+	return strings.Join(parts, "/")
 }

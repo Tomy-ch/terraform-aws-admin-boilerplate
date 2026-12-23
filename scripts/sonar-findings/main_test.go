@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 func Test_run(t *testing.T) {
@@ -74,6 +76,38 @@ func Test_run(t *testing.T) {
 		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSeverity)
 		assert.NoFileExists(t, sarif)
+		assert.NoFileExists(t, sum)
+	})
+
+	t.Run("入力を読めなければ前の出力を消して残さない", func(t *testing.T) {
+		t.Parallel()
+		pages, sarif, sum := setup(t)
+		require.NoError(t, os.WriteFile(sarif, []byte("old"), 0o600))
+		require.NoError(t, os.WriteFile(sum, []byte("old"), 0o600))
+		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
+		require.ErrorIs(t, err, errNoPages)
+		assert.NoFileExists(t, sarif)
+		assert.NoFileExists(t, sum)
+	})
+
+	t.Run("前の出力を消せなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		pages, sarif, sum := setup(t)
+		require.NoError(t, os.Mkdir(sum, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(sum, "x"), nil, 0o600))
+		writePage(t, pages, "page-1.json", 1, 500, 0)
+		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
+		require.ErrorIs(t, err, errWrite)
+	})
+
+	t.Run("頁の paging が食い違えば何も書かない", func(t *testing.T) {
+		t.Parallel()
+		pages, sarif, sum := setup(t)
+		writePage(t, pages, "page-1.json", 1, 500, 2, rawIssue("a", "MAJOR"))
+		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
+		require.ErrorIs(t, err, errPaging)
+		assert.NoFileExists(t, sarif)
+		assert.NoFileExists(t, sum)
 	})
 
 	t.Run("SARIF を書けなければ誤り", func(t *testing.T) {
@@ -90,13 +124,16 @@ func Test_run(t *testing.T) {
 		writePage(t, pages, "page-1.json", 1, 500, 0)
 		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", filepath.Join(pages, "no", "s.md")}, &bytes.Buffer{})
 		require.ErrorIs(t, err, errWrite)
+		assert.NoFileExists(t, sarif)
 	})
 
 	for name, args := range map[string][]string{
-		"引数が無ければ使い方の誤り":      {},
-		"-sarif が無ければ使い方の誤り": {"-pages", "p", "-summary", "s"},
-		"余分な引数は使い方の誤り":       {"-pages", "p", "-sarif", "x", "-summary", "s", "extra"},
-		"知らない flag は使い方の誤り":  {"-bogus"},
+		"引数が無ければ使い方の誤り":        {},
+		"-sarif が無ければ使い方の誤り":   {"-pages", "p", "-summary", "s"},
+		"-pages が無ければ使い方の誤り":   {"-sarif", "x", "-summary", "s"},
+		"-summary が無ければ使い方の誤り": {"-pages", "p", "-sarif", "x"},
+		"余分な引数は使い方の誤り":         {"-pages", "p", "-sarif", "x", "-summary", "s", "extra"},
+		"知らない flag は使い方の誤り":    {"-bogus"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -104,4 +141,56 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, err, errUsage)
 		})
 	}
+}
+
+func Test_exitCode(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		err  error
+		want int
+	}{
+		"誤りが無ければ0":       {nil, 0},
+		"errHigh は1":     {errHigh, 1},
+		"包んだ errHigh も1": {xerrors.Wrapf(errHigh, "%d 件", 3), 1},
+		"ほかの誤りは2":        {errPaging, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, exitCode(c.err))
+		})
+	}
+}
+
+func Test_writeOutputs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("SARIF と要約を書く", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		sarif, sum := filepath.Join(dir, "a.sarif"), filepath.Join(dir, "s.md")
+		require.NoError(t, writeOutputs(sarif, []byte("{}"), sum, "要約"))
+		got, err := os.ReadFile(sum)
+		require.NoError(t, err)
+		assert.Equal(t, "要約", string(got))
+		assert.FileExists(t, sarif)
+	})
+
+	t.Run("要約を書けなければ、先に書いた SARIF も消す", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		sarif := filepath.Join(dir, "a.sarif")
+		err := writeOutputs(sarif, []byte("{}"), filepath.Join(dir, "no", "s.md"), "要約")
+		require.ErrorIs(t, err, errWrite)
+		assert.NoFileExists(t, sarif)
+	})
+
+	t.Run("SARIF を書けなければ要約を書かない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		sum := filepath.Join(dir, "s.md")
+		err := writeOutputs(filepath.Join(dir, "no", "a.sarif"), []byte("{}"), sum, "要約")
+		require.ErrorIs(t, err, errWrite)
+		assert.NoFileExists(t, sum)
+	})
 }

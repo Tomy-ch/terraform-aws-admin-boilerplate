@@ -22,7 +22,9 @@ func Test_classify(t *testing.T) {
 	t.Run("所見を振り分け、行は line を先に、無ければ textRange から取る", func(t *testing.T) {
 		t.Parallel()
 		in := []issue{
-			{Key: "a", Rule: "go:S3776", Message: "m", Component: "p:scripts/a.go", Line: 7, Impacts: impactsOf("HIGH")},
+			{Key: "a", Rule: "go:S3776", Message: "m", Component: "p:scripts/a.go", Line: 7, TextRange: &struct {
+				StartLine int `json:"startLine"`
+			}{StartLine: 99}, Impacts: impactsOf("HIGH")},
 			{Key: "b", Rule: "go:S100", Message: "n", Component: "p:scripts/b.go", TextRange: &struct {
 				StartLine int `json:"startLine"`
 			}{StartLine: 9}, Severity: "MINOR"},
@@ -167,12 +169,13 @@ func Test_summary(t *testing.T) {
 	t.Run("件数を数え、BLOCKER・HIGH だけを並べる", func(t *testing.T) {
 		t.Parallel()
 		got := summary([]finding{
-			{rule: "go:S3776", message: "複雑", severity: sevHigh, file: "a.go", line: 3},
+			{rule: "go:S3776", message: "複雑\n  です", severity: sevHigh, file: "a.go", line: 3},
+			{rule: "go:S9", message: "中", severity: sevMedium, file: "c.go", line: 2},
 			{rule: "go:S100", message: "名前", severity: sevLow, file: "b.go", line: 1},
 			{rule: "go:S2", message: "致命", severity: sevBlocker},
 		})
-		assert.Equal(t, "所見 3 件（BLOCKER 1・HIGH 1・MEDIUM 0・LOW 1・INFO 0）\n"+
-			"- [HIGH] `a.go:3` go:S3776 — 複雑\n"+
+		assert.Equal(t, "所見 4 件（BLOCKER 1・HIGH 1・MEDIUM 1・LOW 1・INFO 0）\n"+
+			"- [HIGH] `a.go:3` go:S3776 — 複雑 です\n"+
 			"- [BLOCKER] `(project)` go:S2 — 致命\n", got)
 	})
 
@@ -198,4 +201,29 @@ func Test_location(t *testing.T) {
 			assert.Equal(t, c.want, location(c.f))
 		})
 	}
+}
+
+func Test_code(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ in, want string }{
+		"バッククォートが無ければ1つで囲む":   {"a.go:3", "`a.go:3`"},
+		"中のバッククォートより長く囲む":     {"a`b.go", "``a`b.go``"},
+		"端のバッククォートは空白を挟んで囲む":  {"`a.go", "`` `a.go ``"},
+		"末尾のバッククォートも空白を挟んで囲む": {"a.go`", "`` a.go` ``"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, code(c.in))
+		})
+	}
+}
+
+func Test_oneLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("改行と続く空白を1つの空白にする", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "a b c", oneLine("a\n\n  b\r\nc\n"))
+	})
 }

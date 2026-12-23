@@ -120,7 +120,7 @@ func relPath(component string) (string, error) {
 
 		return "", nil
 	}
-	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, `\`) || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") {
+	if strings.HasPrefix(p, "/") || strings.Contains(p, `\`) || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") {
 		return "", xerrors.Wrapf(errComponent, "%q", p)
 	}
 
@@ -151,10 +151,28 @@ func summary(findings []finding) string {
 		if f.severity < sevHigh {
 			continue
 		}
-		fmt.Fprintf(&b, "- [%s] `%s` %s — %s\n", severityName[f.severity], location(f), f.rule, f.message)
+		fmt.Fprintf(&b, "- [%s] %s %s — %s\n", severityName[f.severity], code(location(f)), f.rule, oneLine(f.message))
 	}
 
 	return b.String()
+}
+
+// code は文字列を Markdown のコードの区間に入れます。中のバッククォートより長い囲みを使います。
+func code(s string) string {
+	fence := "`"
+	for strings.Contains(s, fence) {
+		fence += "`"
+	}
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		return fence + " " + s + " " + fence
+	}
+
+	return fence + s + fence
+}
+
+// oneLine は改行を空白に変え、1件の所見を一覧の1項目に収めます。
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func location(f finding) string {

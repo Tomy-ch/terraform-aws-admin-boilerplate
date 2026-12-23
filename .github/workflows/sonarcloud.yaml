@@ -177,7 +177,7 @@ jobs:
             echo "::error::unexpected ceTaskId in the analysis task"
             exit 1
           fi
-          if ! [[ "${PROJECT_KEY-}" =~ ^[A-Za-z0-9_.:-]+$ ]]; then
+          if ! [[ "${PROJECT_KEY-}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
             echo "::error::unexpected projectKey in the analysis task"
             exit 1
           fi
@@ -249,8 +249,9 @@ jobs:
             echo "::error::the pull request number is missing"
             exit 1
           fi
-          dir=sonarcloud-issues
-          mkdir -p "$dir"
+          # Outside the checkout, so nothing the pull request carries lands among the pages.
+          dir="${RUNNER_TEMP}/sonarcloud-issues"
+          mkdir "$dir"
           size=500
           # The API serves at most 10000 issues, which is 20 pages of 500.
           for page in $(seq 1 20); do
@@ -271,11 +272,11 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sonarcloud-issues
-          path: sonarcloud-issues/
+          path: ${{ runner.temp }}/sonarcloud-issues/
           if-no-files-found: error
 
   # Judges the fetched issues without SONAR_TOKEN; the only job that writes to code scanning.
-  # Without fetched issues (no token, no pull request) the steps after the tool setup are skipped.
+  # Without a token or a pull request the steps after the tool setup are skipped.
   findings:
     needs: sonarcloud
     if: always()
@@ -409,11 +410,18 @@ jobs:
           sarif_file: tmp/sonarcloud/sonarcloud.sarif
           category: sonarcloud
 
+      # A pull request that should have been fetched but was not (the scan, the gate or a page failed)
+      # fails here too, so this job never reports green without judging anything.
       - name: Fail on a BLOCKER or HIGH finding
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && needs.sonarcloud.outputs.fetched == 'true'
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && needs.sonarcloud.outputs.configured == 'true' && github.event_name == 'pull_request'
         env:
+          FETCHED: ${{ needs.sonarcloud.outputs.fetched }}
           VERDICT: ${{ steps.judge.outputs.verdict }}
         run: |
+          if [ "${FETCHED-}" != "true" ]; then
+            echo "::error::the pull request's SonarCloud issues were not fetched"
+            exit 1
+          fi
           case "${VERDICT-}" in
             pass) ;;
             high) echo "::error::SonarCloud reported a BLOCKER or HIGH finding in the new code"; exit 1 ;;
