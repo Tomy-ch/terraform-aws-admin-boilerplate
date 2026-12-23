@@ -28,6 +28,7 @@ include .makefiles/go/test.mk
 include .makefiles/markdown/lint.mk
 include .makefiles/markdown/makefiles-readme.mk
 include .makefiles/agents/codex.mk
+include .makefiles/agents/quiet.mk
 
 # リポジトリの衛生
 include .makefiles/hygiene/editorconfig.mk
@@ -70,6 +71,7 @@ include .makefiles/setup/account-baseline.mk
 include .makefiles/setup/finops.mk
 include .makefiles/setup/security-tooling.mk
 include .makefiles/setup/service-handoff.mk
+override AI_QUIET_EXCLUDE += setup-%
 include .makefiles/setup/state-backend.mk
 # Docker関連
 include .makefiles/docker/lint.mk
@@ -79,6 +81,8 @@ include .makefiles/python/tools.mk
 
 # GitHub関連
 include .makefiles/github/operation/setup-repository.mk
+
+override AI_QUIET_EXCLUDE += help
 
 # 一覧を読むだけの入口を docker に依らせないため、ホストで起動する。
 .PHONY: help

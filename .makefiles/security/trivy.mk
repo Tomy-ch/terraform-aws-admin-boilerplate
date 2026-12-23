@@ -35,3 +35,5 @@ trivy-license:
 ##
 trivy-secret:
 	@$(call RUN_SCRIPT,secret-scan,"$$@") secret-scan trivy -format "$(TRIVY_FORMAT)"
+
+override AI_QUIET_EXCLUDE += trivy-fs trivy-license
