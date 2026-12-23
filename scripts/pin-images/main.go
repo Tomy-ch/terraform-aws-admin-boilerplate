@@ -295,26 +295,18 @@ func scannedPatterns() []string {
 }
 
 // pathsInputs は、check の判定が読む入力（scannedPatterns が当たりうるファイルと、道具の build の入力）を返します。
-func pathsInputs(root string) ([]checksdecl.Input, error) {
+func pathsInputs() []checksdecl.Input {
 	var out []checksdecl.Input
 	for _, p := range scannedPatterns() {
-		ins, err := checksdecl.GlobInputs(root, p)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, ins...)
+		out = append(out, checksdecl.GlobInput(p))
 	}
-	return append(out, checksdecl.GoToolInputs(toolName)...), nil
+	return append(out, checksdecl.GoToolInputs(toolName)...)
 }
 
 // checkPaths は、検査 checkName の paths が、gate の定義と workflow と pathsInputs を覆うことを checksdecl.CheckCoverage で
 // 確かめます。
 func checkPaths(root string) error {
-	inputs, err := pathsInputs(root)
-	if err != nil {
-		return err
-	}
-	if err := checksdecl.CheckCoverage(root, checkName, inputs...); err != nil {
+	if err := checksdecl.CheckCoverage(root, checkName, pathsInputs()...); err != nil {
 		return err
 	}
 	log.Printf("✅ 検査 %s の paths が、check の読む入力を覆います", checkName)

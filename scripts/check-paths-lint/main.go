@@ -11,7 +11,8 @@
 // 見るもの:
 //
 //   - paths が空の検査が checksdecl.AlwaysRun に理由を持ち、AlwaysRun の検査の paths が空であること。
-//   - externals の各検査について、走査器を起動する make の字面が、入力の定義の前提のままであること。
+//   - externals の各検査について、入力の定義が前提とする make の recipe の行・変数への代入・workflow の起動が、木の
+//     とおりであること。
 //   - externals の各検査の paths が、workflow の入力（lib/checksdecl の RunInputs）と走査器の入力を覆うこと。木に無い名前の
 //     候補は、追跡しているファイルに在るときだけ入力にする —— どのファイルにも当たらない glob は required-check-lint が
 //     落とすので、在る名前だけを paths に書き、名前が足された変更でここが落ちる。
@@ -28,11 +29,13 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
+	"terraform-aws-boilerplate/scripts/lib/misetoml"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -41,46 +44,50 @@ var (
 	errFindings   = xerrors.New("検査の paths が読む入力を覆いません")
 )
 
-// recipe は、走査器を起動する make の定義の所在と、入力の定義が前提とする字面です。
+// recipe は、入力の定義が前提とする、make の target の recipe の1行です。line は先頭の tab と `@` を除いた字面。
 type recipe struct {
+	file   string
+	target string
+	line   string
+}
+
+// assign は、入力の定義が前提とする make の変数の値です。Makefile と .makefiles の下で、name への代入はこの1つだけで
+// なければならない（`+=`・`?=`・上書きも代入に数える）。
+type assign struct {
+	name  string
+	value string
+}
+
+// runLine は、入力の定義が前提とする、workflow の run の中の make の起動です。コメントでない行が text を含むこと。
+type runLine struct {
 	file string
 	text string
 }
 
-// external は、道具の外の走査器が読む検査1つです。inputs は、追跡しているファイル tracked から走査器の入力を返す。
+// external は、道具の外の走査器が読む検査か、道具の check が見られない入力を持つ検査1つです。inputs は、追跡している
+// ファイル tracked から入力を返す。
 type external struct {
-	check   string
-	recipes []recipe
-	inputs  func(tracked []string) []checksdecl.Input
+	check    string
+	recipes  []recipe
+	assigns  []assign
+	runLines []runLine
+	inputs   func(tracked []string) []checksdecl.Input
 }
-
-// hadolintArgs は、docker-lint が hadolint に渡す設定と走査の対象です（.makefiles/docker/lint.mk）。シェルの glob
-// `docker/*/Dockerfile` は docker の下のディレクトリを足せば広がるので、docker の下の全体を入力にする。
-const hadolintArgs = "hadolint --config .hadolint.yaml docker/*/Dockerfile"
-
-// zizmorTarget は、zizmor が走査するディレクトリです（.makefiles/security/zizmor.mk）。zizmor 1.33.1 は渡したディレクトリを
-// 再帰で歩く（crates/zizmor/src/registry/input.rs の directory_walker）。
-const zizmorTarget = "ZIZMOR_TARGET := .github/workflows .github/actions"
 
 // zizmorConfigs は、zizmor 1.33.1 が Git の root で探す設定の名前です（crates/zizmor/src/config/mod.rs の
-// CONFIG_CANDIDATES）。
+// CONFIG_CANDIDATES）。走査は ZIZMOR_TARGET のディレクトリを再帰で歩く（crates/zizmor/src/registry/input.rs）。
 var zizmorConfigs = []string{".github/zizmor.yml", ".github/zizmor.yaml", "zizmor.yml", "zizmor.yaml"}
-
-// trivyFSRecipes は、trivy-fs の job が起動する走査です（.makefiles/security/trivy.mk）。license の走査に --license-full を
-// 足すと、license-file の analyzer が拡張子の多くのファイルを読むようになるので、字面を前提として照らす。
-var trivyFSRecipes = []recipe{
-	{".makefiles/security/trivy.mk", "TRIVY_VULN_FLAGS := --scanners vuln --pkg-types library"},
-	{".makefiles/security/trivy.mk", "trivy fs $(TRIVY_VULN_FLAGS) --ignore-unfixed --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) ."},
-	{".makefiles/security/trivy.mk", "trivy fs --scanners license --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) ."},
-}
 
 // trivyLockNames は、Trivy 0.77.0 の `trivy fs` の言語の analyzer が、名前で読む lockfile です（pkg/fanal/types/const.go と
 // pkg/fanal/analyzer/language の各 Required。fs では TypeIndividualPkgs の gobinary・単体の package.json・dist-info は無効）。
-// yarn の analyzer は yarn.lock の隣で package.json と license* も読むが、yarn.lock が在るときだけ結果を変える。
 var trivyLockNames = []string{
 	"go.mod", "go.sum", "package-lock.json", "pnpm-lock.yaml", "bun.lock", "yarn.lock",
 	"requirements.txt", "Pipfile.lock", "poetry.lock", "pyproject.toml", "uv.lock", "pylock.toml",
 }
+
+// trivyYarnLock は、隣のディレクトリの package.json と license* も読ませる lockfile です（pkg/fanal/analyzer/language/
+// nodejs/yarn）。在るときは、そのディレクトリの木を入力にする。
+const trivyYarnLock = "yarn.lock"
 
 // trivyCwdFiles は、Trivy 0.77.0 が作業ディレクトリから既定で読む設定と抑止です（pkg/flag/global_flags.go の --config、
 // pkg/result/filter.go の DefaultIgnoreFile）。
@@ -99,6 +106,38 @@ func isTrivyLock(base string) bool {
 	return ok && mid != "" && !strings.Contains(mid, ".")
 }
 
+// trivyInputs は、追跡しているファイル tracked のうち Trivy の fs が読む lockfile と、yarn.lock の在るディレクトリの木と、
+// 在る trivyCwdFiles を返します。
+func trivyInputs(tracked []string) []checksdecl.Input {
+	out := byName(tracked, isTrivyLock)
+	for _, f := range tracked {
+		if path.Base(f) == trivyYarnLock {
+			if dir := path.Dir(f); dir == "." {
+				out = append(out, checksdecl.Input{Name: "yarn.lock の隣の package.json", Kind: checksdecl.InputFile, Target: "package.json"})
+			} else {
+				out = append(out, checksdecl.PathInput(dir+"/"))
+			}
+		}
+	}
+	return append(out, present(tracked, trivyCwdFiles)...)
+}
+
+// dockerIgnore は、versions-check の道具のイメージの build が context（リポジトリの直下）から読む除外の宣言です。
+const dockerIgnore = ".dockerignore"
+
+// versionsCandidates は、versions-check が読むのに、木に無いので paths に書けない入力の候補です。追跡しているファイルに
+// 在れば入力にする。versions の check も同じ候補を照らすが、候補を足す変更そのものでは versions-check が走らないので、
+// 常に走るここでも照らす。
+func versionsCandidates(tracked []string) []checksdecl.Input {
+	out := present(tracked, append(slices.Clone(misetoml.LocalConfigFiles), dockerIgnore))
+	for _, d := range misetoml.LocalConfDirs {
+		if slices.ContainsFunc(tracked, func(f string) bool { return strings.HasPrefix(f, d+"/") }) {
+			out = append(out, checksdecl.PathInput(d+"/"))
+		}
+	}
+	return out
+}
+
 // sample:begin
 
 // dependencyManifests は、GitHub の依存グラフが manifest として読む名前です（docs.github.com の "Dependency graph supported
@@ -111,28 +150,51 @@ var dependencyManifests = []string{
 
 // sample:end
 
-// externals は、道具の外の走査器が読む検査です。
+// externals は、check-paths-lint が覆いを照らす検査です。
 var externals = []external{
 	{
+		// hadolint のシェルの glob `docker/*/Dockerfile` は、docker の下にディレクトリを足せば広がる。
 		check:   "docker-lint",
-		recipes: []recipe{{".makefiles/docker/lint.mk", hadolintArgs}},
+		recipes: []recipe{{".makefiles/docker/lint.mk", "docker-lint", "$(GO_TOOL) hadolint --config .hadolint.yaml docker/*/Dockerfile"}},
 		inputs: func([]string) []checksdecl.Input {
 			return checksdecl.PathInputs(".hadolint.yaml", "docker/")
 		},
 	},
 	{
-		check:   "zizmor",
-		recipes: []recipe{{".makefiles/security/zizmor.mk", zizmorTarget}},
+		check: "zizmor",
+		recipes: []recipe{
+			{".makefiles/security/zizmor.mk", "zizmor", "$(GO_TOOL) zizmor --no-progress --min-severity $(ZIZMOR_GATE_SEVERITY) $(ZIZMOR_TARGET)"},
+			{".makefiles/security/zizmor.mk", "zizmor-sarif", "$(GO_TOOL) zizmor --no-progress --format sarif $(ZIZMOR_TARGET)"},
+		},
+		assigns: []assign{{"ZIZMOR_TARGET", ".github/workflows .github/actions"}},
 		inputs: func(tracked []string) []checksdecl.Input {
 			return append(checksdecl.PathInputs(".github/workflows/", ".github/actions/"), present(tracked, zizmorConfigs)...)
 		},
 	},
 	{
-		check:   "trivy-fs",
-		recipes: trivyFSRecipes,
-		inputs: func(tracked []string) []checksdecl.Input {
-			return append(byName(tracked, isTrivyLock), present(tracked, trivyCwdFiles)...)
+		// license の走査に --license-full を足すと、license-file の analyzer が拡張子の多くのファイルを読む。
+		check: "trivy-fs",
+		recipes: []recipe{
+			{".makefiles/security/trivy.mk", "trivy-fs", "$(GO_TOOL) trivy fs $(TRIVY_VULN_FLAGS) --ignore-unfixed --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) ."},
+			{".makefiles/security/trivy.mk", "trivy-license", "$(GO_TOOL) trivy fs --scanners license --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) ."},
 		},
+		assigns: []assign{
+			{"TRIVY_VULN_FLAGS", "--scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM"},
+			{"TRIVY_SKIP_FLAGS", "--skip-version-check"},
+		},
+		inputs: trivyInputs,
+	},
+	{
+		// versions の check は、workflow が走らせる target と、その target が読む入力を前提に入力を定める。
+		check: "versions-check",
+		runLines: []runLine{{".github/workflows/versions-check.yaml",
+			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host"}},
+		recipes: []recipe{
+			{".makefiles/python/tools.mk", "py-lock-check", "$(call RUN_SCRIPT_HOST,python-tools,lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml)"},
+			{".makefiles/docker/node-tools.mk", "node-tools-lock-check", "$(call RUN_SCRIPT_HOST,node-tools,lock-check -dir $(NODE_TOOLS_DIR))"},
+		},
+		assigns: []assign{{"NODE_TOOLS_DIR", "docker/tools/node"}},
+		inputs:  versionsCandidates,
 	},
 	// sample:begin
 	{
@@ -226,7 +288,7 @@ func run(args []string, out io.Writer, ls lsFunc, exts []external) error {
 		fmt.Fprintln(out, lintreport.Format(findings))
 		return xerrors.Wrapf(errFindings, "%d 件", len(findings))
 	}
-	fmt.Fprintf(out, "✅ check-paths-lint: paths が空の検査 %d 件が常に走らせる理由を持ち、道具の外の走査器が読む検査 %d 件の paths が入力を覆います\n",
+	fmt.Fprintf(out, "✅ check-paths-lint: paths が空の検査 %d 件が常に走らせる理由を持ち、ここで入力を照らす検査 %d 件の paths が入力を覆います\n",
 		countEmpty(decl), len(exts))
 	return nil
 }
@@ -242,25 +304,115 @@ func countEmpty(decl checksdecl.Decl) int {
 	return n
 }
 
-// judge は、常に走らせる理由と、exts の各検査の make の字面と paths の覆いを検査します。make の定義か workflow を読めな
-// ければ errUnreadable —— 入力を決められないまま覆いを確かめない。
+// recipeLines は、make の定義 raw の target の recipe の行を、先頭の tab と `@` を除いて返します。target の行が無ければ
+// found は false。
+func recipeLines(raw, target string) (lines []string, found bool) {
+	in := false
+	for _, l := range strings.Split(raw, "\n") {
+		switch {
+		case strings.HasPrefix(l, target+":"):
+			in, found = true, true
+		case in && strings.HasPrefix(l, "\t"):
+			lines = append(lines, strings.TrimPrefix(strings.TrimPrefix(l, "\t"), "@"))
+		case in:
+			in = false
+		}
+	}
+	return lines, found
+}
+
+// assignRe は、make の変数 name への代入の行の形です。override・export を前に置く形と、どの代入の演算子も拾う。
+func assignRe(name string) *regexp.Regexp {
+	return regexp.MustCompile(`^\s*(?:override\s+|export\s+)*` + regexp.QuoteMeta(name) + `\s*(?:::=|:=|\?=|\+=|!=|=)`)
+}
+
+// makeFiles は、追跡しているファイル tracked のうち、Makefile と .makefiles の下の .mk を返します。
+func makeFiles(tracked []string) []string {
+	var out []string
+	for _, f := range tracked {
+		if f == "Makefile" || (strings.HasPrefix(f, ".makefiles/") && strings.HasSuffix(f, ".mk")) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// readRel は、リポジトリ repo の相対 path f を読みます。
+func readRel(repo, f string) (string, error) {
+	raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, filepath.FromSlash(f))))
+	if err != nil {
+		return "", xerrors.Wrapf(errUnreadable, "%s: %v", f, err)
+	}
+	return string(raw), nil
+}
+
+// premiseFindings は、検査 e の入力の定義が前提とする make の recipe・変数・workflow の起動が、木のとおりかを検査します。
+func premiseFindings(repo string, tracked []string, e external) ([]lintreport.Finding, error) {
+	var out []lintreport.Finding
+	finding := func(file, msg string) {
+		out = append(out, lintreport.Finding{File: file, Line: 1, Message: fmt.Sprintf(
+			"検査 %s の入力の定義の前提が崩れています: %s。check-paths-lint の入力の定義を走査器に合わせてください", e.check, msg)})
+	}
+	for _, r := range e.recipes {
+		raw, err := readRel(repo, r.file)
+		if err != nil {
+			return nil, err
+		}
+		lines, found := recipeLines(raw, r.target)
+		if !found || !slices.Contains(lines, r.line) {
+			finding(r.file, fmt.Sprintf("target %s の recipe に `%s` がありません", r.target, r.line))
+		}
+	}
+	for _, a := range e.assigns {
+		re := assignRe(a.name)
+		var defs []string
+		for _, f := range makeFiles(tracked) {
+			raw, err := readRel(repo, f)
+			if err != nil {
+				return nil, err
+			}
+			for _, l := range strings.Split(raw, "\n") {
+				if re.MatchString(l) {
+					defs = append(defs, strings.TrimSpace(l))
+				}
+			}
+		}
+		if want := a.name + " := " + a.value; len(defs) != 1 || defs[0] != want {
+			finding("Makefile", fmt.Sprintf("変数 %s への代入が `%s` の1つではありません（%d 件: %s）", a.name, want, len(defs), strings.Join(defs, " / ")))
+		}
+	}
+	for _, w := range e.runLines {
+		raw, err := readRel(repo, w.file)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(strings.Split(raw, "\n"), func(l string) bool {
+			return !strings.HasPrefix(strings.TrimSpace(l), "#") && strings.Contains(l, w.text)
+		}) {
+			finding(w.file, fmt.Sprintf("`%s` を起動する行がありません", w.text))
+		}
+	}
+	return out, nil
+}
+
+// judge は、常に走らせる理由と、exts の各検査の入力の定義の前提と paths の覆いを検査します。make の定義か workflow を
+// 読めないか、検査の入力が0件なら errUnreadable —— 入力を決められないまま覆いを確かめない。
 func judge(repo string, decl checksdecl.Decl, tracked []string, exts []external) ([]lintreport.Finding, error) {
 	var findings []lintreport.Finding
 	for _, m := range checksdecl.AlwaysRunFindings(decl) {
 		findings = append(findings, lintreport.Finding{File: checksdecl.File, Line: 1, Message: m})
 	}
 	for _, e := range exts {
-		for _, r := range e.recipes {
-			raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, filepath.FromSlash(r.file))))
-			if err != nil {
-				return nil, xerrors.Wrapf(errUnreadable, "%s: %v", r.file, err)
-			}
-			if !strings.Contains(string(raw), r.text) {
-				findings = append(findings, lintreport.Finding{File: r.file, Line: 1, Message: fmt.Sprintf(
-					"検査 %s の走査器の起動が、入力の定義の前提の字面 `%s` を持ちません。check-paths-lint の入力の定義を走査器に合わせてください", e.check, r.text)})
-			}
+		premise, err := premiseFindings(repo, tracked, e)
+		if err != nil {
+			return nil, err
 		}
-		inputs, err := checksdecl.CheckInputs(repo, decl, e.check, e.inputs(tracked)...)
+		findings = append(findings, premise...)
+		own := e.inputs(tracked)
+		if len(own) == 0 {
+			return nil, xerrors.Wrapf(errUnreadable, "検査 %s の走査器が読む入力が0件です", e.check)
+		}
+		inputs, err := checksdecl.CheckInputs(repo, decl, e.check, own...)
 		if err != nil {
 			return nil, xerrors.Join(errUnreadable, err)
 		}

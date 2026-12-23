@@ -23,18 +23,6 @@ var pathsTools = []string{"versions", "pin-mise", "pin-pnpm", "node-tools", "pyt
 // dockerIgnore は、イメージの build が context（リポジトリの直下）から読む除外の宣言です。在るときだけ入力にする。
 const dockerIgnore = ".dockerignore"
 
-// miseConfigFiles と miseConfDirs は、mise がリポジトリの直下で読む設定ファイルと、その下のファイルをすべて読む
-// ディレクトリの候補です。mise-npm-disabled は mise の解決した設定を読むので、在るものはどれも判定を変える。出典は
-// mise 2026.12.6 の src/config/mod.rs で、idiomatic な版のファイルは既定で読まない。
-var (
-	miseConfigFiles = []string{
-		".tool-versions", "mise.toml", ".mise.toml", "mise.local.toml", ".mise.local.toml",
-		".config/mise.toml", ".config/mise.local.toml", ".config/mise/config.toml", ".config/mise/config.local.toml",
-		".config/mise/mise.toml", ".mise/config.toml", ".mise/config.local.toml", "mise/config.toml", "mise/config.local.toml",
-	}
-	miseConfDirs = []string{".config/mise/conf.d", ".mise/conf.d", "mise/conf.d"}
-)
-
 // pathsInputs は、リポジトリ root で pathsCheck の workflow が読む入力を返します。check の rule の写し先と宣言、
 // lock-check の mise.lock と MISE_LOCKED を確かめる先、agent-check の agentScanRoots、node-tools と python-tools の
 // 宣言のディレクトリ、イメージの build の Dockerfile のディレクトリ、在る mise の設定と dockerIgnore、pathsTools の
@@ -56,7 +44,7 @@ func pathsInputs(root string) ([]checksdecl.Input, error) {
 		}
 		files = append(files, r)
 	}
-	for _, f := range append(slices.Clone(miseConfigFiles), dockerIgnore) {
+	for _, f := range append(slices.Clone(misetoml.LocalConfigFiles), dockerIgnore) {
 		exists, dir, err := statPath(root, f)
 		if err != nil {
 			return nil, err
@@ -65,7 +53,7 @@ func pathsInputs(root string) ([]checksdecl.Input, error) {
 			files = append(files, f)
 		}
 	}
-	for _, d := range miseConfDirs {
+	for _, d := range misetoml.LocalConfDirs {
 		_, dir, err := statPath(root, d)
 		if err != nil {
 			return nil, err

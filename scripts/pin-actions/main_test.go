@@ -2120,14 +2120,13 @@ const coveringPaths = `[".github/settings/checks.json", "Makefile", ".makefiles/
 func writeChecks(t *testing.T, root, paths string) {
 	t.Helper()
 	writeFile(t, root, checksdecl.File, `{"checks": [{"name": "`+checkName+`", "workflow": "`+checkWorkflow+`", "paths": `+paths+`, "scope": "tree", "required": true}]}`)
-	writeFile(t, root, ".github/workflows/"+checkWorkflow, "jobs: {}\n")
+	writeFile(t, root, ".github/workflows/"+checkWorkflow, "jobs:\n  a:\n    steps: []\n")
 }
 
 func Test_pathsInputs(t *testing.T) {
 	t.Parallel()
 
-	got, err := pathsInputs(t.TempDir())
-	require.NoError(t, err)
+	got := pathsInputs()
 	assert.Equal(t, checksdecl.PathInputs(
 		".github/workflows/", ".github/actions/", lockFile,
 		"scripts/pin-actions/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum",

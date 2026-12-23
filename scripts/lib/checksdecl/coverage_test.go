@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 // writeRepo は、files（リポジトリ直下からの path と中身）を持つ一時のリポジトリを作って返します。
@@ -54,6 +55,9 @@ func TestCovered(t *testing.T) {
 		{"どこでもの名前は見本の名前で覆わない", []string{"**/x.tf"}, Input{Name: "*.tf", Kind: InputAnywhere, Target: ".tf"}, false},
 		{"空の名前は覆わない", []string{"**"}, Input{Name: "空", Kind: InputAnywhere}, false},
 		{"どこでものディレクトリは **/dir/** で覆う", []string{"**/.terraform/**"}, Input{Name: ".terraform", Kind: InputAnywhereTree, Target: ".terraform"}, true},
+		{"直下の glob は同じ glob で覆う", []string{"x-*.yaml"}, GlobInput("x-*.yaml"), true},
+		{"直下の glob は ** で覆う", []string{"**"}, GlobInput("x-*.yaml"), true},
+		{"直下の glob は、いま当たるファイルだけでは覆わない", []string{"x-a.yaml"}, GlobInput("x-*.yaml"), false},
 		{"知らない形は覆わない", []string{"**"}, Input{Name: "?", Kind: InputKind(99), Target: "x"}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -139,7 +143,7 @@ func TestRunInputs(t *testing.T) {
 
 	t.Run("actions/setup-go を呼ぶなら go の module の宣言を返す", func(t *testing.T) {
 		t.Parallel()
-		repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "      - uses: actions/setup-go@abc # v7\n"})
+		repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "jobs:\n  a:\n    steps:\n      - uses: actions/setup-go@abc # v7\n      - run: |\n          # make はコメントでは起動しない\n          echo make-ish\n"})
 		got, err := RunInputs(repo, "x.yaml")
 		require.NoError(t, err)
 		assert.Contains(t, got, PathInput("scripts/go.sum"))
@@ -147,9 +151,53 @@ func TestRunInputs(t *testing.T) {
 		assert.NotContains(t, got, PathInput("Makefile"), "make を起動しない workflow は make の定義を読まない")
 	})
 
+	t.Run("job が呼ぶ再利用の workflow と、path の付いた make の起動を辿る", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{
+			".github/workflows/x.yaml": "jobs:\n  a:\n    uses: ./.github/workflows/y.yaml\n",
+			".github/workflows/y.yaml": "jobs:\n  b:\n    steps:\n      - run: /usr/bin/make y\n",
+		})
+		got, err := RunInputs(repo, "x.yaml")
+		require.NoError(t, err)
+		assert.Contains(t, got, PathInput(".github/workflows/y.yaml"))
+		assert.Contains(t, got, PathInput("Makefile"))
+	})
+
+	t.Run("折り畳みの uses も読む", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{
+			".github/workflows/x.yaml":     "jobs:\n  a:\n    steps:\n      - uses: >-\n          ./.github/actions/a\n",
+			".github/actions/a/action.yml": "runs:\n  using: composite\n  steps: []\n",
+		})
+		got, err := RunInputs(repo, "x.yaml")
+		require.NoError(t, err)
+		assert.Contains(t, got, PathInput(".github/actions/a/"))
+	})
+
 	t.Run("workflow を読めなければ ErrCoverage", func(t *testing.T) {
 		t.Parallel()
 		_, err := RunInputs(t.TempDir(), "x.yaml")
+		require.ErrorIs(t, err, ErrCoverage)
+	})
+
+	t.Run("job の無い workflow は ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "on: push\n"})
+		_, err := RunInputs(repo, "x.yaml")
+		require.ErrorIs(t, err, ErrCoverage)
+	})
+
+	t.Run("YAML として読めなければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "jobs: [\n"})
+		_, err := RunInputs(repo, "x.yaml")
+		require.ErrorIs(t, err, ErrCoverage)
+	})
+
+	t.Run("uses が文字列でなければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "jobs:\n  a:\n    steps:\n      - uses: [a]\n"})
+		_, err := RunInputs(repo, "x.yaml")
 		require.ErrorIs(t, err, ErrCoverage)
 	})
 
@@ -175,36 +223,12 @@ func Test_actionFile(t *testing.T) {
 	require.ErrorIs(t, err, ErrCoverage)
 }
 
-func TestGlobInputs(t *testing.T) {
+func TestGlobInput(t *testing.T) {
 	t.Parallel()
 
-	t.Run("glob の記号が無ければファイル", func(t *testing.T) {
-		t.Parallel()
-		got, err := GlobInputs(t.TempDir(), "a/b.toml")
-		require.NoError(t, err)
-		assert.Equal(t, PathInputs("a/b.toml"), got)
-	})
-
-	t.Run("記号を含む segment より前のディレクトリの木", func(t *testing.T) {
-		t.Parallel()
-		got, err := GlobInputs(t.TempDir(), ".github/actions/**/action.yml")
-		require.NoError(t, err)
-		assert.Equal(t, PathInputs(".github/actions/"), got)
-	})
-
-	t.Run("直下の glob は、いま当たるファイル", func(t *testing.T) {
-		t.Parallel()
-		repo := writeRepo(t, map[string]string{"x-a.yaml": "", "y.yaml": ""})
-		got, err := GlobInputs(repo, "x-*.yaml")
-		require.NoError(t, err)
-		assert.Equal(t, PathInputs("x-a.yaml"), got)
-	})
-
-	t.Run("解釈できない直下の glob は誤り", func(t *testing.T) {
-		t.Parallel()
-		_, err := GlobInputs(t.TempDir(), "[")
-		require.ErrorIs(t, err, filepath.ErrBadPattern)
-	})
+	assert.Equal(t, PathInput("a/b.toml"), GlobInput("a/b.toml"), "glob の記号が無ければファイル")
+	assert.Equal(t, PathInput(".github/actions/"), GlobInput(".github/actions/**/action.yml"), "記号を含む segment より前のディレクトリの木")
+	assert.Equal(t, Input{Name: "x-*.yaml", Kind: InputGlob, Target: "x-*.yaml"}, GlobInput("x-*.yaml"), "直下の glob は glob そのもの")
 }
 
 func TestGoToolInputs(t *testing.T) {
@@ -216,7 +240,7 @@ func TestGoToolInputs(t *testing.T) {
 func TestCheckInputs(t *testing.T) {
 	t.Parallel()
 
-	repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "steps: []\n"})
+	repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "jobs:\n  a:\n    steps: []\n"})
 	decl := declOf(Check{Name: "c", Workflow: "x.yaml"})
 
 	got, err := CheckInputs(repo, decl, "c", PathInput("tool.toml"))
@@ -243,7 +267,7 @@ func TestReadDecl(t *testing.T) {
 func TestCheckCoverage(t *testing.T) {
 	t.Parallel()
 
-	wf := "steps:\n  - run: make c\n"
+	wf := "jobs:\n  a:\n    steps:\n      - run: make c\n"
 	body := func(paths string) string {
 		return `{"checks": [{"name": "c", "workflow": "x.yaml", "paths": ` + paths + `, "scope": "tree", "required": true}]}`
 	}
@@ -332,4 +356,62 @@ func TestAlwaysRunFindings(t *testing.T) {
 		got := AlwaysRunFindings(declOf())
 		assert.Len(t, got, len(AlwaysRun))
 	})
+}
+
+func Test_scalar(t *testing.T) {
+	t.Parallel()
+
+	got, err := scalar("f", &yaml.Node{}, "uses")
+	require.NoError(t, err)
+	assert.Empty(t, got, "欄が無ければ空")
+	got, err = scalar("f", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "./a"}, "uses")
+	require.NoError(t, err)
+	assert.Equal(t, "./a", got)
+	_, err = scalar("f", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "1"}, "uses")
+	require.ErrorIs(t, err, ErrCoverage)
+	_, err = scalar("f", &yaml.Node{Kind: yaml.SequenceNode}, "uses")
+	require.ErrorIs(t, err, ErrCoverage)
+}
+
+func Test_readSteps(t *testing.T) {
+	t.Parallel()
+
+	str := func(v string) yaml.Node { return yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v} }
+	job := str("./.github/workflows/y.yaml")
+	got, err := readSteps("f", []step{
+		{Uses: str("./.github/actions/a/")},
+		{Uses: str("actions/setup-go@x")},
+		{Run: str("echo a\n# make b\nmake c")},
+	}, []*yaml.Node{&job})
+	require.NoError(t, err)
+	assert.Equal(t, runFacts{uses: []string{".github/workflows/y.yaml", ".github/actions/a"}, usesGo: true, usesMk: true}, got)
+
+	got, err = readSteps("f", []step{{Run: str("# make b\necho remake")}}, nil)
+	require.NoError(t, err)
+	assert.False(t, got.usesMk, "コメントの行と語の一部の make は起動ではない")
+
+	_, err = readSteps("f", []step{{Run: yaml.Node{Kind: yaml.SequenceNode}}}, nil)
+	require.ErrorIs(t, err, ErrCoverage)
+}
+
+func Test_readRunFile(t *testing.T) {
+	t.Parallel()
+
+	repo := writeRepo(t, map[string]string{
+		".github/workflows/x.yaml":     "jobs:\n  a:\n    steps:\n      - run: make x\n",
+		".github/actions/a/action.yml": "runs:\n  using: node20\n  main: index.js\n",
+		".github/actions/b/action.yml": "runs: [\n",
+	})
+	got, err := readRunFile(repo, ".github/workflows/x.yaml", true)
+	require.NoError(t, err)
+	assert.True(t, got.usesMk)
+
+	got, err = readRunFile(repo, ".github/actions/a/action.yml", false)
+	require.NoError(t, err)
+	assert.Equal(t, runFacts{}, got, "composite でない action は step を持たない")
+
+	_, err = readRunFile(repo, ".github/actions/b/action.yml", false)
+	require.ErrorIs(t, err, ErrCoverage)
+	_, err = readRunFile(repo, ".github/workflows/none.yaml", true)
+	require.ErrorIs(t, err, ErrCoverage)
 }

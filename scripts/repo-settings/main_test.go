@@ -75,7 +75,7 @@ func writeRepo(t *testing.T, common string) string {
 	writeFile(t, root, labelsFile, labelsFixture)
 	writeFile(t, root, "env/x/identity/main.tf", identityRootFixture)
 	writeFile(t, root, ".github/workflows/apply.yaml", applyWorkflowFixture)
-	writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  push:\n    branches: # branch-set: deploy\n      - 'main'\n  pull_request:\nconcurrency:\n  group: ${{ github.ref }}\n")
+	writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  push:\n    branches: # branch-set: deploy\n      - 'main'\n  pull_request:\nconcurrency:\n  group: ${{ github.ref }}\njobs:\n  a:\n    steps: []\n")
 	return root
 }
 
@@ -479,7 +479,7 @@ func Test_readDeclarations(t *testing.T) {
 			appendFile(t, root, ".github/workflows/apply.yaml", "    if: ${{ contains(fromJSON('[\"main\"]'), github.base_ref) }} # branch-set: deploy\n")
 		}, errBranchSet},
 		{"印 branch-set の行が1つも無ければ失敗する", func(root string) {
-			writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  pull_request:\nconcurrency:\n  group: ${{ github.ref }}\n")
+			writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  pull_request:\nconcurrency:\n  group: ${{ github.ref }}\njobs:\n  a:\n    steps: []\n")
 		}, errBranchSet},
 		{"include を定められなければ失敗する", func(root string) {
 			writeFile(t, root, commonRulesetFile, strings.Replace(commonFixture, `"include"`, `"included"`, 1))
