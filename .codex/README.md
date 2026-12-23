@@ -9,7 +9,7 @@
 | --- | --- |
 | `config.toml` | sandbox・承認・資格情報の環境変数の除外・AGENTS.md の読み込みの上限 |
 | `hooks.json`、`hooks/` | セッションの開始で CODEX.md を渡す hook |
-| `rules/` | Codex が走らせないコマンド。`make-targets.rules` は `make codex-rules-apply` の生成物で、手で編集しない |
+| `rules/` | Codex が走らせないコマンド。`make-targets.rules` は `make codex-rules-apply` の生成物で、手で編集しない。`rtk.rules` は先頭が `rtk` のコマンドを丸ごと塞ぐ（引数を実体のコマンドへ渡すサブコマンドがほかの rules を外し、rules は禁止が許可に勝つので許す形だけを残せない） |
 | `skills/<名前>/` | スキル。`SKILL.md` と `agents/openai.yaml` の対 |
 | `agents/<名前>.toml` | 読み取り専用の役（finder・verifier など）。スキルが並行の作業を任せる先 |
 | `worktrees/` | 作業用の worktree（gitignore 済み） |

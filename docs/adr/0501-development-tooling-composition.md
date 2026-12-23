@@ -198,7 +198,7 @@ Security は事情が違う。誤設定の規則は道具ごとに独立に書�
 
 31. 初期導入を Terraform CLI / TFLint / `terraform test` / Trivy / Checkov / KICS / Semgrep CE / Dependabot / Terraform MCP Server とする。
 32. 次段階を Conftest（OPA）/ Infracost / tfautomv / ローカル hook とする。
-33. terraform-docs / Rover / Inframap は必要が生じた時点で導入する。未使用の道具を pin だけ置かない。
+33. terraform-docs / Rover / Inframap は必要が生じた時点で導入する。未使用の道具を pin だけ置かない。ただし、エージェントが作業の中で直接呼ぶ道具は、`.makefiles/`・`.github/workflows/`・`docker/tools/Dockerfile` のどれからも呼ばれなくても pin する —— pin しなければ、版と取得元が cooldown を通らないまま、エージェントの手元ごとに割れる。その道具を build・test・CI と必須の検査の経路へ入れない（AGENTS.md 制約3）。
 
 ## 検討した代替案
 
