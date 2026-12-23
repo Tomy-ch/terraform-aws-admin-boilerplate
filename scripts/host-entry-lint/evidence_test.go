@@ -19,7 +19,7 @@ func Test_collect(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o600))
 		fa, err := collect([]pkgFiles{{Dir: dir, Files: []string{"a.go"}}})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"git", "fetch"}, fa.callLits)
+		assert.Equal(t, []string{"git", "fetch"}, fa.callArgs)
 		assert.Contains(t, fa.lits, "https://api.github.com/x")
 		assert.Equal(t, []string{"os", "os/exec"}, fa.imports)
 		assert.True(t, fa.stdin)
@@ -54,9 +54,9 @@ func Test_facts_has(t *testing.T) {
 	t.Parallel()
 	t.Run("git は git に加えて、書くか資格情報を使う部分コマンドの字面を要する", func(t *testing.T) {
 		t.Parallel()
-		assert.False(t, facts{callLits: []string{"git", "show"}}.has(categories["git"]))
-		assert.True(t, facts{callLits: []string{"git", "ls-remote"}}.has(categories["git"]))
-		assert.False(t, facts{callLits: []string{"fetch"}}.has(categories["git"]))
+		assert.False(t, facts{callArgs: []string{"git", "show"}}.has(categories["git"]))
+		assert.True(t, facts{callArgs: []string{"git", "ls-remote"}}.has(categories["git"]))
+		assert.False(t, facts{callArgs: []string{"fetch"}}.has(categories["git"]))
 	})
 	t.Run("字面は部分で、import は / で終わるものだけ下の package に当たる", func(t *testing.T) {
 		t.Parallel()

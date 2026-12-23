@@ -102,7 +102,7 @@ func Test_scanAll(t *testing.T) {
 
 func Test_check(t *testing.T) {
 	t.Parallel()
-	docker := map[string]facts{"dk": {callLits: []string{"docker"}}}
+	docker := map[string]facts{"dk": {callArgs: []string{"docker"}}}
 	mk := func(owners ...string) *marker {
 		return &marker{File: "a.mk", Line: 1, Tool: "dk", Categories: []string{"docker"}, owners: owners}
 	}
@@ -183,7 +183,7 @@ func Test_hookTargets(t *testing.T) {
 func Test_report(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
-	report(&out, map[string]facts{"b": {callLits: []string{"git", "fetch", "gh"}}, "a": {stdin: true}})
+	report(&out, map[string]facts{"b": {callArgs: []string{"git", "fetch", "gh"}}, "a": {stdin: true}})
 	assert.Equal(t, "a: terminal\nb: git,github\n", out.String())
 }
 

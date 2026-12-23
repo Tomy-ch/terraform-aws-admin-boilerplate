@@ -67,7 +67,7 @@ type depsFunc func(tool string) ([]pkgFiles, error)
 
 // facts は、道具のコードから集めた、証拠になりうる事実。
 type facts struct {
-	callLits []string
+	callArgs []string
 	lits     []string
 	imports  []string
 	stdin    bool
@@ -93,7 +93,7 @@ func collect(pkgs []pkgFiles) (facts, error) {
 				case *ast.CallExpr:
 					for _, a := range x.Args {
 						if v, ok := stringLit(a); ok {
-							fa.callLits = append(fa.callLits, v)
+							fa.callArgs = append(fa.callArgs, v)
 						}
 					}
 				case *ast.BasicLit:
@@ -126,8 +126,8 @@ func (fa facts) has(c category) bool {
 	if c.stdin && fa.stdin {
 		return true
 	}
-	if slices.ContainsFunc(c.cmds, func(cmd string) bool { return slices.Contains(fa.callLits, cmd) }) &&
-		(len(c.with) == 0 || slices.ContainsFunc(c.with, func(w string) bool { return slices.Contains(fa.callLits, w) })) {
+	if slices.ContainsFunc(c.cmds, func(cmd string) bool { return slices.Contains(fa.callArgs, cmd) }) &&
+		(len(c.with) == 0 || slices.ContainsFunc(c.with, func(w string) bool { return slices.Contains(fa.callArgs, w) })) {
 		return true
 	}
 	if slices.ContainsFunc(c.lits, func(l string) bool {
