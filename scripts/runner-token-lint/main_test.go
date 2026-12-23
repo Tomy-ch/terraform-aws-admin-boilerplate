@@ -152,7 +152,7 @@ func Test_run(t *testing.T) {
 			err := run([]string{"-runner", writeFile(t, "runner.mk", body), "-compose", writeFile(t, "c.yaml", goodCompose)}, &out)
 
 			require.ErrorIs(t, err, errFindings)
-			assert.Contains(t, out.String(), ":9  RUN_SCRIPT_HOST_GITHUB: 道具のビルドが unset の subshell の中にありません")
+			assert.Contains(t, out.String(), ":9  RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません")
 		})
 
 		t.Run("runner.mk と compose の両方の違反を、同じ報告に載せる", func(t *testing.T) {
@@ -270,6 +270,15 @@ func Test_judge(t *testing.T) {
 		assert.Equal(t, 15, got[0].Line)
 	})
 
+	t.Run("export で token の変数そのものを定義したら落とす", func(t *testing.T) {
+		t.Parallel()
+
+		got := judge("r.mk", readDefs(goodRunner+"export GITHUB_TOKEN = $(OTHER_SECRET)\n"))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "変数 GITHUB_TOKEN は token の変数そのものです")
+	})
+
 	t.Run("HOST_GITHUB_TOKEN が欠けたら、その名前を挙げる", func(t *testing.T) {
 		t.Parallel()
 
@@ -305,7 +314,7 @@ func Test_judge(t *testing.T) {
 		got := judge("r.mk", readDefs(body))
 
 		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, `HOST_GITHUB_TOKEN: GITHUB_TOKEN="…" の代入1つになっていません`)
+		assert.Contains(t, got[0].Message, "HOST_GITHUB_TOKEN: 値が ")
 	})
 
 	t.Run("ほかの変数が HOST_GITHUB_TOKEN を参照したら、その変数を挙げる", func(t *testing.T) {
@@ -344,13 +353,16 @@ func Test_checkGitHubLauncher(t *testing.T) {
 	t.Parallel()
 
 	value := readDefs(goodLauncher)[0].value
+	argsValue := readDefs(goodArgsLauncher)[0].value
 
-	t.Run("決定4 の形なら違反は無い", func(t *testing.T) {
+	t.Run("決定4 の形なら、引数の番号が 3 でも 2 でも違反は無い", func(t *testing.T) {
 		t.Parallel()
 
 		assert.Empty(t, checkGitHubLauncher(value))
+		assert.Empty(t, checkGitHubLauncher(argsValue))
 	})
 
+	const notShape = "ビルドと起動が決定4 の形ではありません"
 	tests := map[string]struct {
 		from, to string
 		want     string
@@ -359,56 +371,45 @@ func Test_checkGitHubLauncher(t *testing.T) {
 			from: "go -C scripts build", to: "true", want: "ちょうど1回ではありません（0 回）",
 		},
 		"ビルドが2回": {
-			from: "exec ", to: "go -C scripts build -o y ./y; exec ", want: "ちょうど1回ではありません（2 回）",
+			from: "set -eu;", to: "set -eu; go -C scripts build -o y ./y;", want: "ちょうど1回ではありません（2 回）",
 		},
 		"ただ1つのビルドが subshell の外": {
-			from: `MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1));`, to: `MFLAGS; true); go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1);`, want: "unset の subshell の中にありません",
+			from: `MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1));`, to: `MFLAGS; true); go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1);`, want: notShape,
 		},
 		"unset が GITHUB_TOKEN を外さない": {
-			from: "unset GITHUB_TOKEN GH_TOKEN", to: "unset GH_TOKEN", want: "GITHUB_TOKEN を外していません",
+			from: "unset GITHUB_TOKEN GH_TOKEN", to: "unset GH_TOKEN", want: notShape,
 		},
 		"unset が GH_TOKEN を外さない": {
-			from: "unset GITHUB_TOKEN GH_TOKEN ", to: "unset GITHUB_TOKEN ", want: "GH_TOKEN を外していません",
+			from: "unset GITHUB_TOKEN GH_TOKEN ", to: "unset GITHUB_TOKEN ", want: notShape,
 		},
 		"unset が MAKEFLAGS を外さない": {
-			from: " MAKEFLAGS ", to: " ", want: "MAKEFLAGS を外していません",
+			from: " MAKEFLAGS ", to: " ", want: notShape,
 		},
 		"unset が MFLAGS を外さない": {
-			from: " MFLAGS;", to: ";", want: "MFLAGS を外していません",
-		},
-		"unset の後に ; が遅い": {
-			from: "MFLAGS; go", to: "MFLAGS && go", want: "unset の後に ; が無く",
+			from: " MFLAGS;", to: ";", want: notShape,
 		},
 		"起動の直前に token の代入が無い": {
-			from: `$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec`, to: `exec`, want: "起動の直前に token の代入がありません",
+			from: `$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec`, to: `exec`, want: notShape,
+		},
+		"token を別の変数へ代入する": {
+			from: `$(or $(3),GITHUB_TOKEN)="$${`, to: `OTHER="$${`, want: notShape,
 		},
 		"起動する道具がビルドした道具と違う": {
-			from: `exec "./$(SCRIPT_BIN)/$(1)"`, to: `exec "./other"`, want: "揃っていません",
+			from: `exec "./$(SCRIPT_BIN)/$(1)"`, to: `exec "./other"`, want: notShape,
+		},
+		"起動する道具の名前に続きがある": {
+			from: `exec "./$(SCRIPT_BIN)/$(1)"`, to: `exec "./$(SCRIPT_BIN)/$(1)".old`, want: "道具の名前の続きがあります",
 		},
 		"ビルドの出力先が起動する道具と違う": {
-			from: `-o "$$PWD/$(SCRIPT_BIN)/$(1)"`, to: `-o "$$PWD/other"`, want: "揃っていません",
-		},
-		"起動が無い": {
-			from: " exec ", to: " ", want: "起動（exec）がありません",
-		},
-		"token の代入と起動の間に別のコマンドがある": {
-			from: ` exec "./`, to: `; echo; exec "./`, want: "1つのコマンドになっていません",
+			from: `-o "$$PWD/$(SCRIPT_BIN)/$(1)"`, to: `-o "$(SCRIPT_BIN)/$(1)"`, want: notShape,
 		},
 		"build の前に token を export する": {
-			from: "set -eu;", to: `set -eu; export GITHUB_TOKEN="$$(gh auth token)";`, want: "unset と起動の直前の代入の外",
+			from: "set -eu;", to: `set -eu; export GITHUB_TOKEN="$$(gh auth token)";`, want: "ビルドと起動の形の外に現れます",
 		},
-		"subshell が閉じていない": {
-			from: `./$(1));`, to: `./$(1);`, want: "unset の subshell の中にありません",
+		"起動の後に token を渡す": {
+			from: `exec "./$(SCRIPT_BIN)/$(1)" $(2)`, to: `exec "./$(SCRIPT_BIN)/$(1)" $(2) GH_TOKEN`, want: "ビルドと起動の形の外に現れます",
 		},
 	}
-
-	t.Run(" ; が1つも無いなら落とす", func(t *testing.T) {
-		t.Parallel()
-
-		got := checkGitHubLauncher(strings.ReplaceAll(value, ";", ""))
-
-		assert.Contains(t, strings.Join(got, "\n"), "unset の後に ; が無く")
-	})
 
 	for name, tt := range tests {
 		t.Run(name+"なら落とす", func(t *testing.T) {
@@ -417,29 +418,15 @@ func Test_checkGitHubLauncher(t *testing.T) {
 
 			got := checkGitHubLauncher(strings.Replace(value, tt.from, tt.to, 1))
 
-			require.NotEmpty(t, got)
-			if tt.want != "" {
-				assert.Contains(t, strings.Join(got, "\n"), tt.want)
-			}
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0], tt.want)
 		})
 	}
-}
 
-func Test_matchParen(t *testing.T) {
-	t.Parallel()
-
-	t.Run("make の $( ) を含んでも、対応する閉じ括弧を返す", func(t *testing.T) {
+	t.Run("行の継続の空白が違っても、同じ形として読む", func(t *testing.T) {
 		t.Parallel()
 
-		v := "(unset A; go build $(B) ./$(1)); exec"
-
-		assert.Equal(t, strings.Index(v, "));")+1, matchParen(v, 0))
-	})
-
-	t.Run("閉じていなければ -1", func(t *testing.T) {
-		t.Parallel()
-
-		assert.Equal(t, -1, matchParen("(a $(b)", 0))
+		assert.Empty(t, checkGitHubLauncher(strings.ReplaceAll(value, " ", "  ")))
 	})
 }
 
@@ -470,23 +457,23 @@ func Test_tokenRefs(t *testing.T) {
 func Test_checkHostToken(t *testing.T) {
 	t.Parallel()
 
-	t.Run("GITHUB_TOKEN への代入1つなら通る", func(t *testing.T) {
+	t.Run("決められた形なら通る", func(t *testing.T) {
 		t.Parallel()
 
 		assert.Empty(t, checkHostToken(`GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"`))
 	})
 
 	tests := map[string]string{
-		"別の変数への代入":     `GH_TOKEN="$$(gh auth token)"`,
-		"代入が2つ":        `GITHUB_TOKEN="x" OTHER="y"`,
-		"GH_TOKEN を含む": `GITHUB_TOKEN="$${GH_TOKEN}"`,
-		"引用符で閉じない":     `GITHUB_TOKEN="x" sh -c y`,
+		"GITHUB_TOKEN 以外への代入": `OTHER="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"`,
+		"代入が2つ":               `GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}" OTHER="y"`,
+		"右辺で別のコマンドを起動する":      `GITHUB_TOKEN="$$(cat secret)"`,
+		"GH_TOKEN から取る":       `GITHUB_TOKEN="$${GH_TOKEN}"`,
 	}
 	for name, v := range tests {
 		t.Run(name+"なら落とす", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Contains(t, checkHostToken(v), "代入1つになっていません")
+			assert.Contains(t, checkHostToken(v), "ではありません")
 		})
 	}
 }
@@ -494,18 +481,22 @@ func Test_checkHostToken(t *testing.T) {
 func Test_checkComposeLauncher(t *testing.T) {
 	t.Parallel()
 
-	t.Run("HOST_GITHUB_TOKEN を1回、sh の前に置けば通る", func(t *testing.T) {
+	t.Run("HOST_GITHUB_TOKEN を1回、sh の起動の環境の代入として置けば通る", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Empty(t, checkComposeLauncher(`A=1 $(HOST_GITHUB_TOKEN) sh -c 'docker compose run'`))
+		assert.Empty(t, checkComposeLauncher(`A=$$(id -u) B="$$(git rev-parse x)" $(HOST_GITHUB_TOKEN) sh -c 'docker compose run "$$@"' compose-run $(1)`))
 	})
 
+	const notEnv = "sh と同じコマンドの環境の代入になっていません"
 	tests := map[string]struct{ v, want string }{
-		"参照が無い":         {v: `sh -c 'docker compose run'`, want: "ちょうど1回ではありません（0 回）"},
-		"参照が2回":         {v: `$(HOST_GITHUB_TOKEN) $(HOST_GITHUB_TOKEN) sh -c x`, want: "ちょうど1回ではありません（2 回）"},
-		"直に token に触れる": {v: `$(HOST_GITHUB_TOKEN) GH_TOKEN=x sh -c x`, want: "通さずに token の変数に触れています"},
-		"参照が sh の後":     {v: `sh -c 'x' $(HOST_GITHUB_TOKEN)`, want: "sh の前にありません"},
-		"sh が無い":        {v: `$(HOST_GITHUB_TOKEN) docker compose run`, want: "sh の前にありません"},
+		"参照が無い":          {v: `sh -c 'docker compose run'`, want: "ちょうど1回ではありません（0 回）"},
+		"参照が2回":          {v: `$(HOST_GITHUB_TOKEN) $(HOST_GITHUB_TOKEN) sh -c x`, want: "ちょうど1回ではありません（2 回）"},
+		"直に token に触れる":  {v: `$(HOST_GITHUB_TOKEN) GH_TOKEN=x sh -c x`, want: "通さずに token の変数に触れています"},
+		"参照が sh の後":      {v: `sh -c 'x' $(HOST_GITHUB_TOKEN)`, want: notEnv},
+		"参照が別のコマンドの引数":   {v: `echo $(HOST_GITHUB_TOKEN) sh -c 'docker compose run'`, want: notEnv},
+		"参照が前の別のコマンドの代入": {v: `$(HOST_GITHUB_TOKEN) true; sh -c 'docker compose run'`, want: notEnv},
+		"sh が無い":         {v: `$(HOST_GITHUB_TOKEN) docker compose run`, want: notEnv},
+		"シェルとして読めない":     {v: `$(HOST_GITHUB_TOKEN) sh -c 'unterminated`, want: "シェルとして読めません"},
 	}
 	for name, tt := range tests {
 		t.Run(name+"なら落とす", func(t *testing.T) {
@@ -584,6 +575,9 @@ func Test_judgeCompose(t *testing.T) {
 			"token の secret を実行時の secrets に長形式で渡す": {
 				from: "    environment:\n      HOME: /tmp", to: "    secrets:\n      - source: github_token\n        target: t\n    environment:\n      HOME: /tmp", want: "services.go_tool_runner.secrets が token の secret github_token を実行時に渡しています",
 			},
+			"マージキーで欄を継承する": {
+				from: "  other:\n    image: x", to: "  other:\n    image: x\n    <<: {secrets: [github_token]}", want: "services.other にマージキー（<<）があります",
+			},
 			"anchor で token を service へ持ち込む": {
 				from: "  other:\n    image: x", to: "  other:\n    image: x\n    environment: &tok\n      GH_TOKEN: x\n  third:\n    environment: *tok", want: "services.third.environment の key GH_TOKEN",
 			},
@@ -654,8 +648,8 @@ func Test_runCanary(t *testing.T) {
 
 	// 登録表から1件を消すと本体とテストの両方から消えるので、期待する組を名前で固定する。
 	want := map[string]string{
-		"unset が無い":                         "道具のビルドが unset の subshell の中にありません",
-		"build の前に token を export する":       "unset と起動の直前の代入の外に現れます",
+		"unset が無い":                         "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"build の前に token を export する":       "ビルドと起動の形の外に現れます",
 		"GitHub 用の前置きが無い":                   "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません",
 		"ほかの前置きが token を渡す":                 "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
 		"ツールランナーの前置きが token を直に渡す":          "COMPOSE_RUN: HOST_GITHUB_TOKEN を通さずに",
