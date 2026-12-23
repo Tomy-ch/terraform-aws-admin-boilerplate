@@ -1263,8 +1263,11 @@ func Test_checkFollowups(t *testing.T) {
 		got, err := checkReadme("R.md", []byte(content))
 		require.NoError(t, err)
 		require.Len(t, got, 3)
-		n := lineOf(t, content, "```text")
-		assert.Equal(t, n, strconv.Itoa(got[0].Line))
+		open, _ := strconv.Atoi(lineOf(t, content, "```text"))
+		for i, f := range got {
+			assert.Equal(t, open+i, f.Line)
+			assert.Contains(t, f.Message, "追従レビューの行と空行のほかの行")
+		}
 	})
 
 	t.Run("番兵: 正しい行と並んでも、拾い損ねた候補で止める", func(t *testing.T) {
@@ -1537,6 +1540,22 @@ func Test_isLabel(t *testing.T) {
 			assert.Equal(t, c.want, isLabel(c.text, adoptedLabel))
 		})
 	}
+}
+
+func Test_matchCandidates(t *testing.T) {
+	t.Parallel()
+
+	t.Run("同じ集合なら nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, matchCandidates(map[int]bool{4: true}, map[int]bool{4: true}))
+	})
+
+	t.Run("同じ数でも行が違えば、両側の行を名指して止める", func(t *testing.T) {
+		t.Parallel()
+		err := matchCandidates(map[int]bool{1: true, 2: true}, map[int]bool{1: true, 3: true})
+		require.ErrorIs(t, err, errCountMismatch)
+		assert.Contains(t, err.Error(), "候補にだけ在る行: [2]、形でだけ拾った行: [3]")
+	})
 }
 
 func Test_lineDiff(t *testing.T) {

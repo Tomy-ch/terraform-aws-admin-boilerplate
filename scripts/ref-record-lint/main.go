@@ -597,8 +597,8 @@ func checkFollowups(body []scanLine, orig []string, end int, refDate *time.Time)
 			add(l.Number, "字下げした行・一覧の項目・前にコメントを置いた行の `追従レビュー:` は読みません。行頭から書きます")
 		}
 	}
-	if only := lineDiff(candidates, res.lines); only != "" {
-		return res, xerrors.Wrapf(errCountMismatch, "追従レビューの候補の行と、形で拾った行が食い違います（%s）", only)
+	if err := matchCandidates(candidates, res.lines); err != nil {
+		return res, err
 	}
 	for _, l := range wellFormed {
 		for _, msg := range checkFollowupLine(l.Text, refDate) {
@@ -623,6 +623,15 @@ func checkFollowups(body []scanLine, orig []string, end int, refDate *time.Time)
 		add(n, "追従レビューの行より後ろの節に、追従レビューの行と空行のほかの行があります。追従レビューの行は節の末尾に置きます")
 	}
 	return res, nil
+}
+
+// matchCandidates は、2つの経路で拾った行の番号の集合が食い違えば、片側にだけ在る行を名指して errCountMismatch を
+// 返します。件数ではなく集合で比べるので、逆向きの食い違いが同じ数でも相殺しません。
+func matchCandidates(candidates, found map[int]bool) error {
+	if only := lineDiff(candidates, found); only != "" {
+		return xerrors.Wrapf(errCountMismatch, "追従レビューの候補の行と、形で拾った行が食い違います（%s）", only)
+	}
+	return nil
 }
 
 // lineDiff は、片方にだけ在る行の番号を名指す文を返します。食い違いが無ければ空です。
