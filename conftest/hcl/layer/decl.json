@@ -1,5 +1,5 @@
 {
-  "terraform_pin": "1.17.2",
+  "terraform_pin": "1.17.3",
   "layer_decl": {
     "attachments": {
       "aws_accessanalyzer_archive_rule": {
