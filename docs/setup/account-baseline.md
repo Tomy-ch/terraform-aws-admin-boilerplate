@@ -79,9 +79,7 @@
    - 初めての apply の直後は、作成したときの state と読み直した実態の差（属性の名前が付いた `update` の行。`tags` や `recording_group` など）で判定が drift になり、job が赤になることがある。同じ resource に plan の変更の行が無ければ、この差は宣言との差ではなく、手順4 の apply が state を書き直すと消える
 4. CI の apply を、手順3で確かめた木と同じ commit で走らせ直す。失敗した apply の run を走らせ直すか、その commit を昇格する。別の commit を昇格するなら、その昇格の Pull Request の plan で手順3を確かめ直す。成功した後に drift の run を起こし、その env の `drift-<env>-workload` の job が成功で、判定が clean（0 件）であることを確かめる
 
-途中で落ちたとき: 外す前に落ちたなら、手順2 を起動し直せばよい。state から外したが import できていない region は、taint の印が state に残らないので、次の起動の対象にならず、手順3 の plan に作成として現れる。taint が残った region は置換として現れる。どちらも apply を走らせ直さずに止めて、Pull Request か issue に記録して相談する。止まった lock は、35分を過ぎてから `Terraform Unlock` が外せる。取り込み直しの workflow と下の手元の入口を、同じ env で同時に使わない —— 互いの state の書き換えを排他しない。
-
-v1.0.0 まで、所有者は手元の入口（`make local-bpa-reimport-<env> REGIONS=<region>,<region>`）を、break-glass の role の profile（[`organization-baseline.md`](organization-baseline.md) の 3.14）で使ってもよい。入口は region を入力に取り、手順2 と同じ確かめと取り込みを行う。手元の plan の入口（`make local-plan-<env>-workload`）を持つ admin・security・log-archive は、手順3 をそれで見てもよい。 <!-- v1.0.0 で削除: #141 -->
+途中で落ちたとき: 外す前に落ちたなら、手順2 を起動し直せばよい。state から外したが import できていない region は、taint の印が state に残らないので、次の起動の対象にならず、手順3 の plan に作成として現れる。taint が残った region は置換として現れる。どちらも apply を走らせ直さずに止めて、Pull Request か issue に記録して相談する。止まった lock は、35分を過ぎてから `Terraform Unlock` が外せる。
 
 ### 3.6 既定の VPC を一度だけ消す
 
