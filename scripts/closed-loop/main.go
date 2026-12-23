@@ -8,6 +8,9 @@
 //	closed-loop report
 //	    send が送る予定の題と本文を標準出力に出す。gh を起動せず、送出索引も書かない。
 //
+//	closed-loop mark <段の名前>
+//	    いまの窓に段の時刻を打刻する。スキルと git の post-commit が起動する。開いた窓が無ければ何もせずに 0 で終える。
+//
 // 作業ディレクトリをリポジトリ直下として読む。終了コードは、成功と送らずに終えたときが 0、送れなかった窓があるか置き場が
 // 読めないときが 1、使い方の誤りが 2。hook はどの終了コードでも作業を止めない（決定24）。
 package main
@@ -27,13 +30,16 @@ import (
 
 const logFile = "send.log"
 
-var errUsage = xerrors.New("使い方が誤っています（closed-loop send | report）")
+var errUsage = xerrors.New("使い方が誤っています（closed-loop send | report | mark <段の名前>）")
 
 func main() {
 	os.Exit(run(os.Args[1:], closedloop.NewStore("."), execRun, os.Stdout))
 }
 
 func run(args []string, st closedloop.Store, r runFunc, out io.Writer) int {
+	if len(args) == 2 && args[0] == "mark" {
+		return mark(st, args[len(args)-1], out)
+	}
 	if len(args) != 1 || (args[0] != "send" && args[0] != "report") {
 		fmt.Fprintf(out, "closed-loop: %v\n", errUsage)
 		return 2
@@ -61,6 +67,21 @@ func run(args []string, st closedloop.Store, r runFunc, out io.Writer) int {
 		return 0
 	default:
 		fmt.Fprintf(log, "closed-loop: %v\n", err)
+		return 1
+	}
+}
+
+// mark は、いまの窓に段 name を打刻します。窓が無いのは人の commit などで、誤りではない。
+func mark(st closedloop.Store, name string, out io.Writer) int {
+	err := st.Mark(name)
+	switch {
+	case err == nil, xerrors.Is(err, closedloop.ErrNoWindow):
+		return 0
+	case xerrors.Is(err, closedloop.ErrMark):
+		fmt.Fprintf(out, "closed-loop: %v\n", err)
+		return 2
+	default:
+		fmt.Fprintf(out, "closed-loop: %v\n", err)
 		return 1
 	}
 }

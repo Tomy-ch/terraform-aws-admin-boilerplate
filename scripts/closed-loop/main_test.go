@@ -21,7 +21,7 @@ func Test_run(t *testing.T) {
 	t.Parallel()
 	t.Run("使い方の誤りは 2", func(t *testing.T) {
 		t.Parallel()
-		for _, args := range [][]string{nil, {"weekly"}, {"send", "x"}} {
+		for _, args := range [][]string{nil, {"weekly"}, {"send", "x"}, {"mark"}} {
 			var out bytes.Buffer
 			assert.Equal(t, 2, run(args, newRepo(t), newFake().run, &out), args)
 		}
@@ -71,6 +71,36 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, 0, run([]string{"report"}, st, f.run, &out))
 		assert.Contains(t, out.String(), "## 件数")
 		assert.Empty(t, f.calls)
+	})
+}
+
+func Test_mark(t *testing.T) {
+	t.Parallel()
+	t.Run("いまの窓に打刻して 0", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup"}
+		require.NoError(t, st.OnEvent(ev, false))
+		assert.Equal(t, 0, run([]string{"mark", "prOpenedAt"}, st, newFake().run, &bytes.Buffer{}))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		assert.Len(t, ws[0].Marks["prOpenedAt"], 1)
+	})
+	t.Run("窓が無ければ何もせずに 0", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		assert.Equal(t, 0, mark(newRepo(t), "commitAt", &out))
+		assert.Empty(t, out.String())
+	})
+	t.Run("一覧の外の段は 2", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 2, mark(newRepo(t), "nopeAt", &bytes.Buffer{}))
+	})
+	t.Run("設定が読めなければ 1", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		require.NoError(t, os.Remove(filepath.Join(st.Repo, closedloop.ConfigFile)))
+		assert.Equal(t, 1, mark(st, "commitAt", &bytes.Buffer{}))
 	})
 }
 

@@ -9,3 +9,7 @@ closed-loop-report:
 .PHONY: closed-loop-send ## 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は tmp/closed-loop/send.log）
 closed-loop-send:
 	@$(call RUN_SCRIPT_HOST,closed-loop,send)
+
+.PHONY: closed-loop-mark ## いまの窓に段の時刻を打刻する（NAME=<.agents/closed-loop/config.json の段の名前>。開いた窓が無ければ何もしない）
+closed-loop-mark:
+	@$(call RUN_SCRIPT_HOST,closed-loop,mark "$(NAME)")

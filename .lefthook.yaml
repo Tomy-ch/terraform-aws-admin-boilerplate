@@ -303,6 +303,12 @@ commit-msg:
     commitlint:
       run: cat {1} | make -s commitlint-msg
 
+# 窓に commit の時刻を打刻する（ADR-0703 決定7）。検査ではなく、どの失敗でも commit を止めない（同 決定24）。
+post-commit:
+  commands:
+    closed-loop-mark:
+      run: make -s closed-loop-mark NAME=commitAt >/dev/null 2>&1 || true
+
 pre-push:
   parallel: true
   commands:
