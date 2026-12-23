@@ -591,6 +591,15 @@ func Test_premiseFindings(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
+	t.Run("同じ行に make が2回あれば2回と数える", func(t *testing.T) {
+		t.Parallel()
+		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: make a; make b\n"})
+		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make a; make b"}}})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "（2 回）")
+	})
+
 	t.Run("ヒアドキュメントの本文の make は起動に数えない", func(t *testing.T) {
 		t.Parallel()
 		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: |\n          make t RUNNER_MODE=host\n          cat <<'EOF'\n          make help\n          EOF\n"})
@@ -631,6 +640,24 @@ func Test_countOf(t *testing.T) {
 	assert.Zero(t, countOf(nil, "a"))
 }
 
+func Test_invokesMakeWords(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, invokesMakeWords([]string{"command", "-p", "make"}))
+	assert.False(t, invokesMakeWords([]string{"command", "-v", "make"}))
+	assert.False(t, invokesMakeWords(nil))
+}
+
+func Test_envInvokesMake(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, envInvokesMake([]string{"-u", "C", "A=b", "make"}))
+	assert.False(t, envInvokesMake([]string{"A=b", "-u", "C", "make"}), "代入の後ろの -u はコマンドである")
+	assert.True(t, envInvokesMake([]string{"-S", ""}), "字面で決まらない -S の値は起動に数える")
+	assert.True(t, envInvokesMake([]string{"-S"}), "値の無い -S は起動に数える")
+	assert.False(t, envInvokesMake([]string{"-", "A=b"}))
+}
+
 func Test_invokesMake(t *testing.T) {
 	t.Parallel()
 
@@ -643,13 +670,27 @@ func Test_invokesMake(t *testing.T) {
 		"make t": true, "/usr/bin/make t": true, "/opt/tools=v1/bin/make t": true,
 		"exec make t": true, "exec -a x make t": true, "builtin make t": true,
 		"command make t": true, "command -p make t": true, "command -v make": false, "command -V make": false,
-		"env make t": true, "env -i make t": true, "env A=b -u C make t": true, "env -C dir make t": true, "env A=b": false,
+		"env make t": true, "env -i make t": true, "env -u C A=b make t": true, "env A=b -u C make t": false, "env -C dir make t": true, "env A=b": false,
+		"env -S 'make other'": true, "env -S 'printf %s' make": false, "env -S \"$X\" t": true, "env -i /opt/tools=v1/bin/make": false,
 		"remake t": false, "echo make": false, "$MAKE t": false, "command -p": false,
 	} {
 		t.Run(cmd, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, want, invokesMake(words(cmd)))
 		})
+	}
+}
+
+func Test_wordLit(t *testing.T) {
+	t.Parallel()
+
+	word := func(src string) *syntax.Word {
+		f, err := syntax.NewParser().Parse(strings.NewReader("x "+src), "")
+		require.NoError(t, err)
+		return f.Stmts[0].Cmd.(*syntax.CallExpr).Args[1]
+	}
+	for src, want := range map[string]string{"make": "make", "'a b'": "a b", `"a b"`: "a b", `a"b"'c'`: "abc", "$X": "", `"$X"`: "", "$(x)": ""} {
+		assert.Equal(t, want, wordLit(word(src)), src)
 	}
 }
 

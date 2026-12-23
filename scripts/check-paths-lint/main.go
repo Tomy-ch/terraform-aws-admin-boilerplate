@@ -440,53 +440,96 @@ func countOf(xs []string, x string) int {
 	return n
 }
 
-// envArgOptions は、env の、次の語を値に取るオプションです。
-var envArgOptions = []string{"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}
+// envArgOptions は、env の、次の語を値に取るオプションです（-S・--split-string は invokesMake が分割して読む）。
+var envArgOptions = []string{"-u", "-C", "--unset", "--chdir"}
 
 // invokesMake は、コマンドの語 args が make を起動するかを返します。exec・builtin・command・env の前置きとそのオプションを
-// 読み飛ばし、`command -v make` のような問い合わせは起動に数えない。語が字面で決まらなければ make ではない。
+// 読み飛ばし、`command -v make` のような問い合わせは起動に数えない。env はオプション・変数の代入・コマンドの順に読み、
+// -S の値は分割して先頭に戻す。-S の値が字面で決まらなければ、起動として数える（登録の無い起動として落ちる側に倒す）。
+// コマンドの語が字面で決まらなければ make ではない。
 func invokesMake(args []*syntax.Word) bool {
+	words := make([]string, 0, len(args))
+	for _, w := range args {
+		words = append(words, wordLit(w))
+	}
+	return invokesMakeWords(words)
+}
+
+// wordLit は、語 w を字面で決まる文字列にします。引用符の中も字面なら読み、展開を含めば空文字列を返す。
+func wordLit(w *syntax.Word) string {
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, q := range p.Parts {
+				l, ok := q.(*syntax.Lit)
+				if !ok {
+					return ""
+				}
+				b.WriteString(l.Value)
+			}
+		default:
+			return ""
+		}
+	}
+	return b.String()
+}
+
+// invokesMakeWords は、字面にした語 words で [invokesMake] を行います。字面で決まらない語は空文字列である。
+func invokesMakeWords(words []string) bool {
 	i := 0
-	for i < len(args) {
-		lit := args[i].Lit()
-		switch lit {
+	for i < len(words) {
+		switch words[i] {
 		case "exec", "builtin":
 			i++
-			for i < len(args) && strings.HasPrefix(args[i].Lit(), "-") {
-				if args[i].Lit() == "-a" {
+			for i < len(words) && strings.HasPrefix(words[i], "-") {
+				if words[i] == "-a" {
 					i++
 				}
 				i++
 			}
 		case "command":
 			i++
-			for i < len(args) && strings.HasPrefix(args[i].Lit(), "-") {
-				if strings.ContainsAny(args[i].Lit(), "vV") {
+			for i < len(words) && strings.HasPrefix(words[i], "-") {
+				if strings.ContainsAny(words[i], "vV") {
 					return false
 				}
 				i++
 			}
 		case "env":
-			i++
-			for i < len(args) {
-				a := args[i].Lit()
-				switch {
-				case slices.Contains(envArgOptions, a):
-					i += 2
-				case strings.HasPrefix(a, "-"):
-					i++
-				case strings.Contains(a, "=") && !strings.HasPrefix(a, "/"):
-					i++
-				default:
-					return a == "make" || strings.HasSuffix(a, "/make")
-				}
-			}
-			return false
+			return envInvokesMake(words[i+1:])
 		default:
-			return lit == "make" || strings.HasSuffix(lit, "/make")
+			return words[i] == "make" || strings.HasSuffix(words[i], "/make")
 		}
 	}
 	return false
+}
+
+// envInvokesMake は、env の後ろの語 words が make を起動するかを返します。
+func envInvokesMake(words []string) bool {
+	i := 0
+	for i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "-" {
+		switch a := words[i]; {
+		case a == "-S" || a == "--split-string":
+			rest := words[i+1:]
+			if len(rest) == 0 || rest[0] == "" {
+				return true
+			}
+			return envInvokesMake(append(strings.Fields(rest[0]), rest[1:]...))
+		case slices.Contains(envArgOptions, a):
+			i += 2
+		default:
+			i++
+		}
+	}
+	for i < len(words) && (words[i] == "-" || strings.Contains(words[i], "=")) {
+		i++
+	}
+	return i < len(words) && invokesMakeWords(words[i:])
 }
 
 // makeCallLines は、workflow f の run の本文 run を Bash として読み、コマンドの位置で make を起動する各々の、起動が始まる行を
