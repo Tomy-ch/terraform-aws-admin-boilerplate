@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/docrouter"
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -207,7 +210,8 @@ func Test_check(t *testing.T) {
 	t.Run("当たらない glob と無い文書を両方挙げ、指し先を数える", func(t *testing.T) {
 		t.Parallel()
 		root := repo(t, "", "a.md")
-		broken, refs := check(root, []docrouter.Route{{Line: 3, Glob: "none/*", Docs: []string{"a.md", "b.md"}}}, []string{"a.md"})
+		broken, refs, err := check(root, []docrouter.Route{{Line: 3, Glob: "none/*", Docs: []string{"a.md", "b.md"}}}, []string{"a.md"})
+		require.NoError(t, err)
 		assert.Equal(t, 2, refs)
 		assert.Equal(t, []string{"3 行目: glob none/* は、その行の文書のほかの、作業ツリーに在る追跡ファイルに当たりません", "3 行目: 文書 b.md は追跡されていません"}, broken)
 	})
@@ -216,13 +220,37 @@ func Test_check(t *testing.T) {
 func Test_globHits(t *testing.T) {
 	t.Parallel()
 
-	t.Run("文書のほかの、作業ツリーに在る追跡ファイルに当たれば真", func(t *testing.T) {
+	rt := docrouter.Route{Glob: "*", Docs: []string{"a.md"}}
+	for name, tc := range map[string]struct {
+		tracked []string
+		want    bool
+	}{
+		"文書のほかの在る追跡ファイル": {tracked: []string{"a.md", "x/y.tf"}, want: true},
+		"文書だけ": {tracked: []string{"a.md"}},
+		"作業ツリーから消えた追跡ファイル":         {tracked: []string{"a.md", "gone.tf"}},
+		"同じ名前のディレクトリに置き換わった追跡ファイル": {tracked: []string{"a.md", "dir"}},
+		"親がファイルの追跡ファイル":            {tracked: []string{"a.md", "x/y.tf/z"}},
+	} {
+		t.Run(name+"なら "+strconv.FormatBool(tc.want), func(t *testing.T) {
+			t.Parallel()
+			root := repo(t, "", "a.md", "x/y.tf")
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "dir"), 0o700))
+			got, err := globHits(root, rt, tc.tracked)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("唯一の候補を調べられなければ、当たらないと言わずにエラー", func(t *testing.T) {
 		t.Parallel()
+		testenv.RequireNonRoot(t, "root はディレクトリの権限を無視する")
 		root := repo(t, "", "a.md", "x/y.tf")
-		rt := docrouter.Route{Glob: "*", Docs: []string{"a.md"}}
-		assert.True(t, globHits(root, rt, []string{"a.md", "x/y.tf"}))
-		assert.False(t, globHits(root, rt, []string{"a.md"}))
-		assert.False(t, globHits(root, rt, []string{"a.md", "gone.tf"}))
+		require.NoError(t, os.Chmod(filepath.Join(root, "x"), 0o000))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "x"), 0o700) })
+		_, err := globHits(root, rt, []string{"a.md", "x/y.tf"})
+		require.ErrorIs(t, err, fs.ErrPermission)
+		_, _, err = check(root, []docrouter.Route{rt}, []string{"a.md", "x/y.tf"})
+		require.ErrorIs(t, err, fs.ErrPermission)
 	})
 }
 

@@ -3,7 +3,6 @@ package docrouter
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -49,19 +48,20 @@ func Resolve(root, p string, routes []Route) ([]string, error) {
 	return out, nil
 }
 
-// nearestReadme は、p の親から root まで上へ辿り、最初に在る README を root からの相対パスで返します。無いことの
-// ほかの理由で調べられなければ、上の README を最も近いものとして返さずにエラーにする。
+// nearestReadme は、p の親から root まで上へ辿り、最初に在る README を root からの相対パスで返します。symlink を
+// 通る README は数えない。無いことのほかの理由で調べられなければ、上の README を最も近いものとして返さずにエラーに
+// する。
 func nearestReadme(root, p string) (string, bool, error) {
 	for dir := path.Dir(p); ; dir = path.Dir(dir) {
 		cand := readme
 		if dir != "." {
 			cand = dir + "/" + readme
 		}
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(cand)))
+		info, err := lstatNoLink(root, cand)
 		switch {
 		case err == nil && info.Mode().IsRegular():
 			return cand, true, nil
-		case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
+		case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, ErrNotRegular):
 			return "", false, xerrors.Wrapf(err, "%s", cand)
 		}
 		if dir == "." {

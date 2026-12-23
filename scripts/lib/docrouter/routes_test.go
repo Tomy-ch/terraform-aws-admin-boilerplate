@@ -1,12 +1,15 @@
 package docrouter
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 func TestParse(t *testing.T) {
@@ -93,6 +96,27 @@ func TestReadFile(t *testing.T) {
 		assert.Equal(t, []byte("x"), got)
 	})
 
+	t.Run("表の親のディレクトリが木の外への symlink なら ErrNotRegular", func(t *testing.T) {
+		t.Parallel()
+		outside := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(outside, "doc-router"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(outside, "doc-router", "routes.conf"), []byte("x"), 0o600))
+		root := t.TempDir()
+		require.NoError(t, os.Symlink(outside, filepath.Join(root, ".agents")))
+		_, err := ReadFile(root)
+		require.ErrorIs(t, err, ErrNotRegular)
+	})
+
+	t.Run("通常のファイルでも読めなければ、そのエラー", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "root はファイルの権限を無視する")
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, ".agents", "doc-router"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, File), []byte("x"), 0o000))
+		_, err := ReadFile(root)
+		require.ErrorIs(t, err, fs.ErrPermission)
+	})
+
 	t.Run("表がディレクトリなら ErrNotRegular", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
@@ -131,6 +155,35 @@ func Test_globRe(t *testing.T) {
 	t.Run("* は / を越え、ほかの記号は字面", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, `(?s)^a\.b.*c$`, globRe("a.b*c").String())
+	})
+}
+
+func Test_lstatNoLink(t *testing.T) {
+	t.Parallel()
+
+	t.Run("symlink の無い道なら末尾の情報を返す", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, "a/b.md")
+		info, err := lstatNoLink(root, "a/b.md")
+		require.NoError(t, err)
+		assert.True(t, info.Mode().IsRegular())
+	})
+
+	t.Run("途中か末尾が symlink なら ErrNotRegular", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, "real/b.md")
+		require.NoError(t, os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "a")))
+		require.NoError(t, os.Symlink(filepath.Join(root, "real", "b.md"), filepath.Join(root, "real", "c.md")))
+		for _, p := range []string{"a/b.md", "real/c.md"} {
+			_, err := lstatNoLink(root, p)
+			require.ErrorIs(t, err, ErrNotRegular, p)
+		}
+	})
+
+	t.Run("無ければ ErrNotExist", func(t *testing.T) {
+		t.Parallel()
+		_, err := lstatNoLink(t.TempDir(), "a/b.md")
+		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 }
 

@@ -29,8 +29,9 @@ var (
 	ErrDuplicate = xerrors.New("doc-router の表に同じ glob が2行あります")
 	// ErrPath は、パスがリポジトリの外を指すか、相対パスでないこと。
 	ErrPath = xerrors.New("リポジトリ直下からの相対パスではありません")
-	// ErrNotRegular は、表が通常のファイルでないこと。symlink を辿ると、同じ commit でも端末ごとに読む中身が割れる。
-	ErrNotRegular = xerrors.New("doc-router の表が通常のファイルではありません")
+	// ErrNotRegular は、表が通常のファイルでないか、表までの道に symlink があること。symlink を辿ると、同じ commit
+	// でも端末ごとに読む中身が割れる。
+	ErrNotRegular = xerrors.New("doc-router の表が、symlink を通らない通常のファイルではありません")
 )
 
 // Route は表の1行。Line は表の中の行番号（1始まり）。
@@ -93,10 +94,11 @@ func Load(root string) ([]Route, error) {
 	return Parse(b)
 }
 
-// ReadFile は root の表の中身を返します。表が通常のファイルでなければ ErrNotRegular。
+// ReadFile は root の表の中身を返します。表が通常のファイルでないか、root から表までの道に symlink があれば
+// ErrNotRegular。
 func ReadFile(root string) ([]byte, error) {
 	p := filepath.Join(root, File)
-	info, err := os.Lstat(p)
+	info, err := lstatNoLink(root, File)
 	if err != nil {
 		return nil, xerrors.Wrapf(err, "%s", File)
 	}
@@ -123,6 +125,29 @@ func globRe(glob string) *regexp.Regexp {
 	}
 
 	return regexp.MustCompile("(?s)^" + strings.Join(parts, ".*") + "$")
+}
+
+// errLink は、道の途中に symlink があること。
+var errLink = xerrors.New("symlink を通ります")
+
+// lstatNoLink は、root からの相対パス rel の各成分を Lstat し、途中か末尾に symlink があれば ErrNotRegular を
+// 包んで返します。末尾の FileInfo を返す。
+func lstatNoLink(root, rel string) (os.FileInfo, error) {
+	var info os.FileInfo
+	cur := root
+	for _, part := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, part)
+		var err error
+		info, err = os.Lstat(cur)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, xerrors.Wrapf(ErrNotRegular, "%v", errLink)
+		}
+	}
+
+	return info, nil
 }
 
 // checkRel は、p がリポジトリ直下からの相対パスで、外へ出ないかを確かめます。

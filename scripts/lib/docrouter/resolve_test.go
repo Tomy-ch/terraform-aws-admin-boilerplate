@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 func tree(t *testing.T, files ...string) string {
@@ -101,8 +103,22 @@ func Test_nearestReadme(t *testing.T) {
 		assert.Equal(t, "README.md", got)
 	})
 
+	t.Run("symlink の README と、symlink のディレクトリの下の README は数えない", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, "README.md", "real/README.md", "a/x.tf")
+		require.NoError(t, os.Symlink(filepath.Join(root, "real", "README.md"), filepath.Join(root, "a", "README.md")))
+		require.NoError(t, os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "b")))
+		for _, p := range []string{"a/x.tf", "b/x.tf"} {
+			got, ok, err := nearestReadme(root, p)
+			require.NoError(t, err, p)
+			require.True(t, ok, p)
+			assert.Equal(t, "README.md", got, p)
+		}
+	})
+
 	t.Run("下の段を調べられなければ、上の README を返さずにエラー", func(t *testing.T) {
 		t.Parallel()
+		testenv.RequireNonRoot(t, "root はディレクトリの権限を無視する")
 		root := tree(t, "README.md", "a/x.tf")
 		require.NoError(t, os.Chmod(filepath.Join(root, "a"), 0o000))
 		t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "a"), 0o700) })
