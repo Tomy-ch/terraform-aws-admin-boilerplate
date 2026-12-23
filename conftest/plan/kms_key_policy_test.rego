@@ -2442,7 +2442,12 @@ test_violation_provisioned_break_glass_decl_extra_key if {
 
 # 名前と path を分け直すと同じ ARN を組めるので、名前に / を、path に / で囲まない形を受けない。
 test_violation_provisioned_break_glass_decl_bad_name_or_path if {
-	every bg in [{"name": "break-glass/tabp-break-glass", "path": "/"}, {"name": "tabp-break-glass", "path": "break-glass"}] {
+	every bg in [
+		{"name": "break-glass/tabp-break-glass", "path": "/"},
+		{"name": "tabp-break-glass", "path": "break-glass"},
+		{"name": concat("", [x | some _ in numbers.range(1, 65); x := "a"]), "path": "/break-glass/"},
+		{"name": "tabp-break-glass", "path": concat("", ["/", concat("", [x | some _ in numbers.range(1, 511); x := "a"]), "/"])},
+	] {
 		msgs := prov_deny([prov_key(prov_indexed(prov_state), good_prov)]) with data.policy_plan.state_backend.break_glass as bg
 		some m in msgs
 		startswith(m, "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が")

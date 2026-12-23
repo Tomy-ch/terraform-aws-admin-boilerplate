@@ -1064,10 +1064,10 @@ func Test_bpaVerifyRegions(t *testing.T) {
 
 	for name, v := range map[string]map[string]any{
 		"region だけが provider の既定のまま": bpaValues("ap-northeast-1", "us-east-1", bpaMode),
-		"id が違う":         bpaValues("us-east-1", "ap-northeast-1", bpaMode),
-		"mode が違う":       bpaValues("us-east-1", "us-east-1", "off"),
-		"aws_region が違う": {"id": "us-east-1", "region": "us-east-1", "aws_region": "ap-northeast-1", "internet_gateway_block_mode": bpaMode},
-		"値が欠けている":        {},
+		"id だけが違う":                   {"id": "ap-northeast-1", "region": "us-east-1", "aws_region": "us-east-1", "internet_gateway_block_mode": bpaMode},
+		"mode が違う":                   bpaValues("us-east-1", "us-east-1", "off"),
+		"aws_region が違う":             {"id": "us-east-1", "region": "us-east-1", "aws_region": "ap-northeast-1", "internet_gateway_block_mode": bpaMode},
+		"値が欠けている":                    {},
 	} {
 		t.Run(name+"なら errBPAState で、終了コード 1", func(t *testing.T) {
 			t.Parallel()

@@ -1079,9 +1079,10 @@ break_glass_declared if {
 	is_object(declared_break_glass)
 	object.keys(declared_break_glass) == {"name", "path"}
 	is_string(declared_break_glass.name)
-	regex.match(`^[A-Za-z0-9+=,.@_-]+$`, declared_break_glass.name)
+	regex.match(`^[A-Za-z0-9+=,.@_-]{1,64}$`, declared_break_glass.name)
 	is_string(declared_break_glass.path)
-	regex.match(`^/([A-Za-z0-9+=,.@_-]+/)*$`, declared_break_glass.path)
+	regex.match(`^(/|/[!-~]+/)$`, declared_break_glass.path)
+	count(declared_break_glass.path) <= 512
 }
 
 expected_break_glass(r) := sprintf("arn:%s:iam::%s:role%s%s", [partition(r.body), account(r.body), declared_break_glass.path, declared_break_glass.name])
