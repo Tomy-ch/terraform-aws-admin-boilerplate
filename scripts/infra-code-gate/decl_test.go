@@ -41,28 +41,28 @@ const declOK = `{"infra_code_decl": {` +
 	`{"id": "usecases/x#resource.aws_lambda_function.g", "owner": "external", "repository": "github.com/org/app", "reasons": ["type", "provisioner"]}` +
 	`]}}`
 
-// gateRequired は、buildRepo の木で検出の検査の paths が持たなければならない pattern と、それだけが覆う入力です。本体の
-// 一覧（codeownerTargets・runInputs ほか）から写さずに書く —— 本体から入力が1つ消えれば、ここで外した pattern の違反が
-// 出なくなって落ちる。
-var gateRequired = map[string]string{
-	"Makefile":                      "Makefile",
-	".makefiles/**":                 ".makefiles/",
-	"docker-compose.yaml":           "docker-compose.yaml",
-	"docker/tools/Dockerfile":       "docker/tools/Dockerfile",
-	"mise.toml":                     "mise.toml",
-	"mise.lock":                     "mise.lock",
-	"scripts/**":                    "scripts/go.mod",
-	"conftest/**":                   "conftest/hcl/",
-	".github/settings/**":           ".github/settings/checks.json",
-	".github/CODEOWNERS":            ".github/CODEOWNERS",
-	".github/workflows/**":          ".github/workflows/",
-	".github/actions/setup-mise/**": ".github/actions/setup-mise/",
-	".github/actions/go-modules/**": ".github/actions/go-modules/",
-	"usecases/**":                   "usecases/",
-	"modules/**":                    "modules/",
-	"env/**":                        "env/",
-	"**/*.tf*":                      "追跡している *.tf ",
-	"**/.terraform*/**":             "追跡している .terraform/ の下",
+// gateRequired は、buildRepo の木で検出の検査の paths が持たなければならない pattern と、それだけが覆う入力（違反に出る
+// 名前）です。本体の一覧（codeownerTargets・runInputs ほか）から写さずに書く —— 本体から入力が1つ消えれば、ここで
+// 外した pattern の違反にその入力が出なくなって落ちる。
+var gateRequired = map[string][]string{
+	"Makefile":                      {"Makefile"},
+	".makefiles/**":                 {".makefiles/", ".makefiles/terraform/infra-code.mk", ".makefiles/terraform/hcl-input.mk", ".makefiles/gate.mk", ".makefiles/runner.mk"},
+	"docker-compose.yaml":           {"docker-compose.yaml"},
+	"docker/tools/Dockerfile":       {"docker/tools/Dockerfile"},
+	"mise.toml":                     {"mise.toml"},
+	"mise.lock":                     {"mise.lock"},
+	"scripts/**":                    {"scripts/go.mod", "scripts/go.sum", "scripts/infra-code-gate/", "scripts/hcl-input/", "scripts/hcl-tally/", "scripts/tf-job-lint/", "scripts/lib/a/", "scripts/lib/b/", "scripts/lib/c/"},
+	"conftest/**":                   {"conftest/hcl/", "conftest/hcl/infra_code/decl.json", "conftest/hcl/lib/", "conftest/hcl/infra_code/", "conftest/hcl/lib/fixtures/"},
+	".github/settings/**":           {".github/settings/checks.json", ".github/settings/rulesets/"},
+	".github/CODEOWNERS":            {".github/CODEOWNERS"},
+	".github/workflows/**":          {".github/workflows/", ".github/workflows/terraform-gates.yaml", ".github/workflows/terraform-apply.yaml", ".github/workflows/terraform-unlock.yaml"},
+	".github/actions/setup-mise/**": {".github/actions/setup-mise/"},
+	".github/actions/go-modules/**": {".github/actions/go-modules/"},
+	"usecases/**":                   {"usecases/", "usecases/x/internal/fn/src/", "usecases/x/docs/adr/"},
+	"modules/**":                    {"modules/"},
+	"env/**":                        {"env/"},
+	"**/*.tf*":                      {"追跡している *.tf", "追跡している *.tf.json", "追跡している *.tftest.hcl", "追跡している *.tftest.json", "追跡している *.tfquery.hcl"},
+	"**/.terraform*/**":             {"追跡している .terraform/ の下"},
 }
 
 // gatePathsOK は、検出の検査の paths のうち、buildRepo の木で検出が読む入力をすべて覆うものです。
@@ -348,6 +348,20 @@ func Test_runDecl(t *testing.T) {
 				want: errViolations,
 				msg:  "検出が読む env/ の変化が、検査 infra-code-gate の paths のどれにも、どの深さでも当たりません",
 			},
+			"検出の検査の paths が構成ファイルの名前の一部だけを覆う glob なら違反": {
+				mutate: func(t *testing.T, repo string) {
+					paths := slices.DeleteFunc(slices.Clone(gatePathsOK), func(p string) bool { return p == "**/*.tf*" })
+					writeFile(t, filepath.Join(repo, checksdecl.File), checksWith(append(paths, "**/[xP]*.tf*")))
+				},
+				want: errViolations,
+				msg:  "検出が読む 追跡している *.tf の変化",
+			},
+			"検出が読む場所の基点を target ごとに上書きすればエラー": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), makeFixtures[".makefiles/gate.mk"]+"infra-code-verify: IC_BASE = alternate\n")
+				},
+				want: errMakeDefs,
+			},
 			"検出が読む場所の基点が . でなければエラー": {
 				mutate: func(t *testing.T, repo string) {
 					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_BASE ?= .", "IC_BASE ?= tmp/base", 1))
@@ -382,14 +396,16 @@ func Test_runDecl(t *testing.T) {
 				msg:  "Status が Accepted ではありません",
 			},
 		}
-		for pattern, input := range gateRequired {
-			t.Run("検出の検査の paths から "+pattern+" を外せば違反", func(t *testing.T) {
+		for pattern, inputs := range gateRequired {
+			t.Run("検出の検査の paths から "+pattern+" を外せば、それだけが覆う入力がすべて違反", func(t *testing.T) {
 				t.Parallel()
 				repo := buildRepo(t)
 				writeFile(t, filepath.Join(repo, checksdecl.File), checksWith(slices.DeleteFunc(slices.Clone(gatePathsOK), func(p string) bool { return p == pattern })))
 				var out bytes.Buffer
 				require.ErrorIs(t, runDecl([]string{"-decl", testDeclPath}, repo, &out), errViolations)
-				assert.Contains(t, out.String(), "検出が読む "+input)
+				for _, in := range inputs {
+					assert.Contains(t, out.String(), "検出が読む "+in+" の変化")
+				}
 			})
 		}
 		for name, tt := range tests {

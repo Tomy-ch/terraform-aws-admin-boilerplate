@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,15 +30,12 @@ const icBaseVar = "IC_BASE"
 // runInputs は、検出の job が道具を入れるときに読む、版の宣言と action です。setup-mise は go を入れるとき go-modules を呼ぶ。
 var runInputs = []string{"mise.lock", ".github/actions/setup-mise/", ".github/actions/go-modules/"}
 
-// anywhereNames は、どこに置いても読む名前の形の見本の、名前の部分です。glob が名前の一部を字面で決めていれば落とす。
-var anywhereNames = []string{"x", "Probe_9-z.v2"}
-
 type inputKind int
 
 const (
 	inputFile         inputKind = iota // target のファイル
 	inputTree                          // target のディレクトリの下のどの深さのファイルも
-	inputAnywhere                      // どこに置いた names も
+	inputAnywhere                      // どこに置いた、名前が target で終わるどのファイルも
 	inputAnywhereTree                  // どこに置いたディレクトリ target の下のどの深さのファイルも
 )
 
@@ -46,7 +44,6 @@ type readInput struct {
 	name   string
 	kind   inputKind
 	target string
-	names  []string
 }
 
 // pathInput は、path p の入力を返します。末尾が `/` ならディレクトリで、その下のどの深さのファイルの変化も入力とする。
@@ -62,17 +59,13 @@ func pathInput(p string) readInput {
 func trackedInputs() []readInput {
 	out := make([]readInput, 0, len(countedSuffixes)+1)
 	for _, s := range countedSuffixes {
-		names := make([]string, 0, len(anywhereNames))
-		for _, n := range anywhereNames {
-			names = append(names, n+s)
-		}
-		out = append(out, readInput{name: "追跡している *" + s, kind: inputAnywhere, names: names})
+		out = append(out, readInput{name: "追跡している *" + s, kind: inputAnywhere, target: s})
 	}
 	return append(out, readInput{name: "追跡している .terraform/ の下", kind: inputAnywhereTree, target: ".terraform"})
 }
 
-// covered は、paths のどれかが入力 in を覆うかを返します。ディレクトリとどこにでも置けるものは、どの深さでも当たる
-// glob（lib/checksdecl の Covers*）だけを覆いとする —— 見本の深さだけに当たる glob を通さない。
+// covered は、paths のどれかが入力 in を覆うかを返します。ディレクトリとどこにでも置けるものは、どの深さの、どの名前にも
+// 当たると形で決まる glob（lib/checksdecl の Covers*）だけを覆いとする —— 見本の深さや名前にだけ当たる glob を通さない。
 func covered(paths []string, in readInput) bool {
 	switch in.kind {
 	case inputFile:
@@ -80,12 +73,7 @@ func covered(paths []string, in readInput) bool {
 	case inputTree:
 		return slices.ContainsFunc(paths, func(g string) bool { return checksdecl.CoversTree(g, in.target) })
 	case inputAnywhere:
-		for _, n := range in.names {
-			if !slices.ContainsFunc(paths, func(g string) bool { return checksdecl.CoversAnywhere(g, n) }) {
-				return false
-			}
-		}
-		return len(in.names) > 0
+		return in.target != "" && slices.ContainsFunc(paths, func(g string) bool { return checksdecl.CoversSuffix(g, in.target) })
 	case inputAnywhereTree:
 		return slices.ContainsFunc(paths, func(g string) bool { return checksdecl.CoversAnywhereTree(g, in.target) })
 	}
@@ -95,7 +83,8 @@ func covered(paths []string, in readInput) bool {
 // declInputs は、検出（make infra-code-gate）が読む入力を返します。code owner の対象（codeownerTargets と、道具と
 // workflow から導いた derived）、読み込んだ make の定義、files に渡した宣言、workflow を探すディレクトリ、許可リストの
 // 項目のソースの所在と ADR の置き場所、icVars のディレクトリ、count が追跡の全体から読むもの、runInputs を返す。
-// icVars の変数が無いか字面で決まらないとき、icBaseVar が無いか `.` でないときは errMakeDefs にする —— 読む場所を
+// icVars の変数が無いか字面で決まらないとき、icBaseVar が無いか `.` でないとき、どれかを target ごとに上書きするときは
+// errMakeDefs にする —— 読む場所を
 // 決められないまま覆いを確かめない。
 func declInputs(repo string, d *declaration, defs *makeDefs, derived []string, files ...string) ([]readInput, error) {
 	bases := defs.vars[icBaseVar]
@@ -105,6 +94,16 @@ func declInputs(repo string, d *declaration, defs *makeDefs, derived []string, f
 	for _, b := range bases {
 		if strings.TrimSpace(b) != "." {
 			return nil, xerrors.Wrapf(errMakeDefs, "検出が読む場所の基点の変数 %s の値 %q が . ではありません", icBaseVar, b)
+		}
+	}
+	// target ごとの値は、その target と前提の recipe で全体の値を上書きする。読む場所は全体の値からしか決めない。
+	watched := append([]string{icBaseVar}, icVars...)
+	for _, t := range slices.Sorted(maps.Keys(defs.rules)) {
+		for _, tv := range defs.rules[t].targetVars {
+			m := assignLine.FindStringSubmatch(strings.TrimSpace(tv))
+			if m != nil && slices.Contains(watched, m[1]) {
+				return nil, xerrors.Wrapf(errMakeDefs, "target %s が検出が読む場所の変数 %s を target ごとに上書きします", t, m[1])
+			}
 		}
 	}
 	var out []readInput

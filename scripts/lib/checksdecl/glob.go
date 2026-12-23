@@ -88,14 +88,29 @@ func CoversTree(pattern, dir string) bool {
 	return false
 }
 
-// CoversAnywhere は、pattern が、どのディレクトリの下に置いた rel（例: `x.tf`、`.terraform/modules/modules.json`）にも
-// 当たるかを返す。当たるのは `**` と、`**/` の後ろが rel に当たる形だけである。
-func CoversAnywhere(pattern, rel string) bool {
+// CoversSuffix は、pattern が、どのディレクトリの下に置いた、名前が suffix で終わるどのファイルにも当たるかを返す。
+// 見本の名前に当てるのではなく、形で決める: 覆うのは `**` と `**/<名前の glob>` だけで、名前の glob は `*` の後ろに
+// glob の記号を含まない字面 lit を置き、末尾に `*` を1つ置いてもよい形に限る。`*lit` は suffix が lit で終わるとき、
+// `*lit*` は suffix が lit を含むときに、名前が suffix で終わるファイルをすべて覆う。`**/[xP]*.tf` のように名前の一部を
+// 限る glob は覆わない。
+func CoversSuffix(pattern, suffix string) bool {
 	if pattern == "**" {
 		return true
 	}
-	rest, ok := strings.CutPrefix(pattern, "**/")
-	return ok && MatchGlob(rest, rel)
+	last, ok := strings.CutPrefix(pattern, "**/")
+	if !ok || strings.Contains(last, "/") {
+		return false
+	}
+	lit, ok := strings.CutPrefix(last, "*")
+	if !ok {
+		return false
+	}
+	// lit に glob の記号が残れば、記号を持たない suffix の字面とは一致しないので、下の比較で覆わないと決まる。
+	lit, star := strings.CutSuffix(lit, "*")
+	if star {
+		return strings.Contains(suffix, lit)
+	}
+	return strings.HasSuffix(suffix, lit)
 }
 
 // CoversAnywhereTree は、pattern が、どのディレクトリの下に置いたディレクトリ name の下のどの深さのファイルにも当たるかを

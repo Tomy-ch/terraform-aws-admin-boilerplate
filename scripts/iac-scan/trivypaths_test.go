@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,7 +14,7 @@ import (
 )
 
 // wantTrivyFiles は、Trivy 0.77.0 の既定の config の走査が読むファイルの名前の見本です。本体の trivyScanned から写さずに
-// 書く —— 本体から名前が1つ消えれば、その名前だけを外した paths が通って落ちる。
+// 書く —— 本体の一覧と食い違えば落ちる。
 var wantTrivyFiles = []string{
 	"x.tf", "x.tf.json", "x.tfvars", "x.tofu", "x.tofu.json", ".terraform/modules/modules.json",
 	"Dockerfile", "Containerfile", "Dockerfile.dev", "Containerfile.dev", "x.Dockerfile", "x.dockerfile", "x.containerfile",
@@ -49,9 +48,9 @@ func Test_trivyCoverage(t *testing.T) {
 		t.Parallel()
 
 		for name, paths := range map[string][]string{
-			"paths が空なら常に走るので通す":   {},
-			"** はすべてを覆う":           {"**"},
-			"どこに置いた見本の名前もすべて覆えば通す": literalPaths(wantTrivyFiles),
+			"paths が空なら常に走るので通す":     {},
+			"** はすべての path に当たるので通す": {"**"},
+			"** をほかの path と並べても通す":   {"usecases/**", "**"},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -63,20 +62,20 @@ func Test_trivyCoverage(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, f := range wantTrivyFiles {
-			t.Run(f+" を覆わなければ落とす", func(t *testing.T) {
+		for name, paths := range map[string][]string{
+			"走査が読む名前の見本をすべて並べても、抑止の宣言を覆わないので落とす": literalPaths(wantTrivyFiles),
+			"見本の名前に抑止の宣言を足しても、名前を並べたものは落とす":      append(literalPaths(wantTrivyFiles), ".trivyignore.yaml"),
+			"拡張子の glob を並べたものは落とす":               {"**/*.tf*", "**/*.yaml", "**/*.yml", "**/*.json", "**/Dockerfile*", ".trivyignore.yaml"},
+			"**/* も ** ではないので落とす":                {"**/*"},
+			"root を限った paths は落とす":               {"usecases/**", "modules/**", "env/**", "docker/**/Dockerfile"},
+		} {
+			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				paths := literalPaths(slices.DeleteFunc(slices.Clone(wantTrivyFiles), func(n string) bool { return n == f }))
 				err := trivyCoverage(trivyDecl(paths), trivyScanned)
 				require.ErrorIs(t, err, errTrivyPaths)
-				assert.Contains(t, err.Error(), "の "+f)
+				assert.Contains(t, err.Error(), trivyIgnore)
 			})
 		}
-
-		t.Run("root を限った paths は、どこに置いたものも覆わないので落とす", func(t *testing.T) {
-			t.Parallel()
-			require.ErrorIs(t, trivyCoverage(trivyDecl([]string{"usecases/**", "modules/**", "env/**", "docker/**/Dockerfile"}), trivyScanned), errTrivyPaths)
-		})
 
 		t.Run("宣言に検査が無ければ落とす", func(t *testing.T) {
 			t.Parallel()
@@ -91,6 +90,15 @@ func Test_trivyCoverage(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, trivyCoverage(trivyDecl([]string{"**"}), nil), errTrivyPaths)
 		})
+	})
+
+	t.Run("走査が読む種類の一覧は、見本の名前をすべて持つ", func(t *testing.T) {
+		t.Parallel()
+		var got []string
+		for _, ty := range trivyScanned {
+			got = append(got, ty.files...)
+		}
+		assert.ElementsMatch(t, wantTrivyFiles, got)
 	})
 }
 

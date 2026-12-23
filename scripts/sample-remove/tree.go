@@ -21,7 +21,20 @@ var treeSources = []string{"terraform-gates"}
 // パッケージ、取り除く手順の起動の定義、job の封じ込めの宣言。treeCheck の workflow 自身は宣言の workflow から足す。
 var treeExtras = []string{"scripts/sample-remove/**", "scripts/lib/**", ".makefiles/**", "Makefile", ".github/egress.toml"}
 
+// sourceInputs は、treeSources の検査が読むファイルのうち、元の検査の paths が覆わなければならない見本です。treeCheck の
+// paths は元の検査の paths の字面を写すので、元の検査が狭まれば両方が同じ入力を落とす。tf-validate-test の
+// check-plan-expected（scripts/bootstrap-check）は check-plan.expected と check-plan-*.expected を読む。
+var sourceInputs = map[string][]string{
+	"terraform-gates": {
+		"docs/setup/scripts/check-plan.expected",
+		"docs/setup/scripts/check-plan-identity-center.expected",
+		"docs/setup/scripts/check-plan-Probe_9-z.expected",
+	},
+}
+
 var (
+	// errSourcePaths は、treeSources の検査の paths が sourceInputs を覆わないことを表す。
+	errSourcePaths = xerrors.New("❌ 取り除いた後の木で走らせる検査の元の検査の paths が、それが読むファイルを覆いません")
 	// errTreePaths は、treeCheck の paths が、取り除いた後の木での結果を変える path を欠くことを表す。
 	errTreePaths = xerrors.New("❌ 取り除いた後の木の検査の paths が、結果を変える path を欠いています")
 	// errTreeAlways は、treeSources のどれかが常に走るのに、treeCheck が paths で絞られていることを表す。
@@ -44,7 +57,8 @@ func checkTree(root string) error {
 // treeCoverage は、検査 treeCheck の paths が、treeSources の各検査の paths と treeExtras と自身の workflow をすべて字面で
 // 持つことを確かめます。gate は paths に当たる変更でだけ treeCheck を呼ぶので、欠けた path の変更で取り除いた後の木の
 // 検査が走らない（ADR-0603 決定17）。paths が空の treeCheck は常に走るので確かめない。treeCheck か treeSources の検査が
-// 宣言に無ければ errMissingCheck —— 確かめる相手が無いまま通さない。
+// 宣言に無ければ errMissingCheck —— 確かめる相手が無いまま通さない。元の検査の paths が sourceInputs を覆わなければ
+// errSourcePaths にする。
 func treeCoverage(decl checksdecl.Decl) error {
 	byName := map[string]checksdecl.Check{}
 	for _, c := range decl.Checks {
@@ -62,6 +76,11 @@ func treeCoverage(decl checksdecl.Decl) error {
 		}
 		if len(c.Paths) == 0 && len(tree.Paths) > 0 {
 			return xerrors.Wrapf(errTreeAlways, "%s は常に走るのに、%s は paths を持ちます", name, treeCheck)
+		}
+		for _, f := range sourceInputs[name] {
+			if len(c.Paths) > 0 && !slices.ContainsFunc(c.Paths, func(g string) bool { return checksdecl.MatchGlob(g, f) }) {
+				return xerrors.Wrapf(errSourcePaths, "%s の paths が %s に当たりません", name, f)
+			}
 		}
 		want = append(want, c.Paths...)
 	}

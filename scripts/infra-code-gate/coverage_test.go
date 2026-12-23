@@ -51,8 +51,7 @@ func Test_trackedInputs(t *testing.T) {
 	for i, s := range countedSuffixes {
 		t.Run("構成ファイル *"+s+" はどこに置いた、どの名前のものも入力にする", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, inputAnywhere, got[i].kind)
-			assert.Equal(t, []string{"x" + s, "Probe_9-z.v2" + s}, got[i].names)
+			assert.Equal(t, readInput{name: "追跡している *" + s, kind: inputAnywhere, target: s}, got[i])
 		})
 	}
 	t.Run(".terraform はどこに置いたものの下も入力にする", func(t *testing.T) {
@@ -64,25 +63,26 @@ func Test_trackedInputs(t *testing.T) {
 func Test_covered(t *testing.T) {
 	t.Parallel()
 
-	tf := readInput{kind: inputAnywhere, names: []string{"x.tf", "Probe_9-z.v2.tf"}}
+	tf := readInput{kind: inputAnywhere, target: ".tf"}
 	dotTF := readInput{kind: inputAnywhereTree, target: ".terraform"}
 	for name, c := range map[string]struct {
 		paths []string
 		in    readInput
 		want  bool
 	}{
-		"ファイルはそれに当たる glob で覆う":                 {[]string{"mise.*"}, pathInput("mise.lock"), true},
-		"ファイルは当たらない glob では覆わない":               {[]string{"mise.toml"}, pathInput("mise.lock"), false},
-		"ディレクトリは祖先の /** で覆う":                   {[]string{"usecases/**"}, pathInput("usecases/x/docs/adr/"), true},
-		"ディレクトリは深さを限った glob を並べても覆わない":         {[]string{"env/*", "env/*/*", "env/*/*/*/*"}, pathInput("env/"), false},
-		"ディレクトリは ** で覆う":                       {[]string{"**"}, pathInput("env/"), true},
-		"どこにでも置ける名前は **/ と名前の glob で覆う":        {[]string{"**/*.tf*"}, tf, true},
-		"どこにでも置ける名前は root を限った glob では覆わない":    {[]string{"usecases/**", "modules/**", "env/**"}, tf, false},
-		"どこにでも置ける名前は名前を字面で決めた glob では覆わない":     {[]string{"**/x.tf"}, tf, false},
-		"名前の見本が無ければ覆わない":                       {[]string{"**"}, readInput{kind: inputAnywhere}, false},
-		"どこにでも置けるディレクトリは **/ と /** の glob で覆う": {[]string{"**/.terraform*/**"}, dotTF, true},
-		"どこにでも置けるディレクトリは直下だけの glob では覆わない":     {[]string{".terraform/**"}, dotTF, false},
-		"どこにでも置けるディレクトリは深さを限った glob では覆わない":    {[]string{"**/.terraform/*"}, dotTF, false},
+		"ファイルはそれに当たる glob で覆う":                   {[]string{"mise.*"}, pathInput("mise.lock"), true},
+		"ファイルは当たらない glob では覆わない":                 {[]string{"mise.toml"}, pathInput("mise.lock"), false},
+		"ディレクトリは祖先の /** で覆う":                     {[]string{"usecases/**"}, pathInput("usecases/x/docs/adr/"), true},
+		"ディレクトリは深さを限った glob を並べても覆わない":           {[]string{"env/*", "env/*/*", "env/*/*/*/*"}, pathInput("env/"), false},
+		"ディレクトリは ** で覆う":                         {[]string{"**"}, pathInput("env/"), true},
+		"どこにでも置ける名前は **/ と名前の glob で覆う":          {[]string{"**/*.tf*"}, tf, true},
+		"どこにでも置ける名前は root を限った glob では覆わない":      {[]string{"usecases/**", "modules/**", "env/**"}, tf, false},
+		"どこにでも置ける名前は名前を字面で決めた glob では覆わない":       {[]string{"**/x.tf"}, tf, false},
+		"どこにでも置ける名前は名前の一部を文字の集合で限った glob では覆わない": {[]string{"**/[xP]*.tf*"}, tf, false},
+		"名前の末尾が空なら覆わない":                          {[]string{"**"}, readInput{kind: inputAnywhere}, false},
+		"どこにでも置けるディレクトリは **/ と /** の glob で覆う":   {[]string{"**/.terraform*/**"}, dotTF, true},
+		"どこにでも置けるディレクトリは直下だけの glob では覆わない":       {[]string{".terraform/**"}, dotTF, false},
+		"どこにでも置けるディレクトリは深さを限った glob では覆わない":      {[]string{"**/.terraform/*"}, dotTF, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -172,11 +172,13 @@ func Test_declInputs(t *testing.T) {
 		t.Parallel()
 
 		for name, gate := range map[string]string{
-			"変数が無い":      strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_FIXTURES ?= conftest/hcl/lib/fixtures\n", "", 1),
-			"変数が変数を参照する": strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_ROOTS = usecases modules env", "IC_ROOTS = $(TF_ROOTS)", 1),
-			"変数の値が空":     strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_POLICY = conftest/hcl/lib conftest/hcl/infra_code", "IC_POLICY =", 1),
-			"基点の変数が無い":   strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_BASE ?= .\n", "", 1),
-			"基点が . でない":  strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_BASE ?= .", "IC_BASE ?= tmp/base", 1),
+			"変数が無い":                  strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_FIXTURES ?= conftest/hcl/lib/fixtures\n", "", 1),
+			"変数が変数を参照する":             strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_ROOTS = usecases modules env", "IC_ROOTS = $(TF_ROOTS)", 1),
+			"変数の値が空":                 strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_POLICY = conftest/hcl/lib conftest/hcl/infra_code", "IC_POLICY =", 1),
+			"基点の変数が無い":               strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_BASE ?= .\n", "", 1),
+			"基点が . でない":              strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_BASE ?= .", "IC_BASE ?= tmp/base", 1),
+			"基点を target ごとに上書きする":    makeFixtures[".makefiles/gate.mk"] + "infra-code-verify: IC_BASE = alternate\n",
+			"root を target ごとに上書きする": makeFixtures[".makefiles/gate.mk"] + "infra-code-gate: override IC_ROOTS = other\n",
 		} {
 			t.Run("検出が読む場所の"+name+"ならエラー", func(t *testing.T) {
 				t.Parallel()
@@ -196,7 +198,7 @@ func Test_coverageFindings(t *testing.T) {
 	inputs := []readInput{
 		pathInput("Makefile"),
 		pathInput("conftest/hcl/"),
-		{name: "追跡している *.tf", kind: inputAnywhere, names: []string{"x.tf", "Probe_9-z.v2.tf"}},
+		{name: "追跡している *.tf", kind: inputAnywhere, target: ".tf"},
 		{name: "追跡している .terraform/ の下", kind: inputAnywhereTree, target: ".terraform"},
 	}
 	covering := []string{"Makefile", "conftest/hcl/**", "**/*.tf*", "**/.terraform*/**"}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -118,6 +119,29 @@ func Test_treeCoverage(t *testing.T) {
 			require.ErrorIs(t, err, errMissingCheck)
 			assert.Contains(t, err.Error(), "terraform-gates")
 		})
+
+		// 元の検査と treeCheck の両方を同じ形へ狭めると、字面の包含は保たれたまま、tf-validate-test が読む期待値の
+		// ファイルを両方が落とす。見本は本体の sourceInputs から写さずに書く。
+		for narrowed, missed := range map[string][]string{
+			"docs/setup/scripts/check-plan.*": {"docs/setup/scripts/check-plan-identity-center.expected"},
+			"docs/setup/scripts/check-plan-*": {"docs/setup/scripts/check-plan.expected"},
+			"docs/setup/scripts/check-plan.expected docs/setup/scripts/check-plan-identity-center.expected": nil,
+		} {
+			t.Run("元の検査と取り除いた後の木の検査の両方を "+narrowed+" に狭めれば落とす", func(t *testing.T) {
+				t.Parallel()
+				swap := func(ps []string) []string {
+					ps = slices.DeleteFunc(ps, func(p string) bool { return p == "docs/setup/scripts/check-plan*" })
+					return append(ps, strings.Fields(narrowed)...)
+				}
+				d := withTree(withTree(treeFixture(), "terraform-gates", swap), treeCheck, swap)
+				err := treeCoverage(d)
+				require.ErrorIs(t, err, errSourcePaths)
+				assert.Contains(t, err.Error(), "terraform-gates")
+				for _, f := range missed {
+					assert.Contains(t, err.Error(), f)
+				}
+			})
+		}
 
 		t.Run("元の検査が常に走るのに paths で絞っていれば落とす", func(t *testing.T) {
 			t.Parallel()

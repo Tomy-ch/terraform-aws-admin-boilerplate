@@ -33,25 +33,34 @@ func TestCoversTree(t *testing.T) {
 	}
 }
 
-func TestCoversAnywhere(t *testing.T) {
+func TestCoversSuffix(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct {
-		pattern, rel string
-		want         bool
+		pattern, suffix string
+		want            bool
 	}{
-		{"**", "Makefile", true},
-		{"**/*.tf*", "x.tf", true},
-		{"**/*.tf*", "Probe_9-z.v2.tf.json", true},
-		{"**/.terraform/modules/modules.json", ".terraform/modules/modules.json", true},
-		{"*.tf", "x.tf", false},
-		{"usecases/**/*.tf", "x.tf", false},
-		{"**/x.tf", "Probe_9-z.v2.tf", false},
-		{"**/*.tf", "x.tfvars", false},
+		{"**", ".tf", true},
+		{"**/*", ".tf", true},
+		{"**/*.tf", ".tf", true},
+		{"**/*.json", ".tf.json", true},
+		{"**/*.tf*", ".tf", true},
+		{"**/*.tf*", ".tftest.hcl", true},
+		{"**/*tf*", ".tfquery.hcl", true},
+		{"**/*.tf", ".tf.json", false},
+		{"**/*.tf*", ".hcl", false},
+		{"**/[xP]*.tf*", ".tf", false},
+		{"**/x.tf", ".tf", false},
+		{"**/*.t?", ".tf", false},
+		{"**/*[.]tf", ".tf", false},
+		{"**/**/*.tf", ".tf", false},
+		{"*.tf", ".tf", false},
+		{"usecases/**/*.tf", ".tf", false},
+		{"**/*.tf/**", ".tf", false},
 	} {
-		t.Run(c.pattern+" と "+c.rel, func(t *testing.T) {
+		t.Run(c.pattern+" と "+c.suffix, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, CoversAnywhere(c.pattern, c.rel))
+			assert.Equal(t, c.want, CoversSuffix(c.pattern, c.suffix))
 		})
 	}
 }
