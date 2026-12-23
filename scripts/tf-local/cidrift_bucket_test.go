@@ -104,21 +104,56 @@ func Test_driftItems_バケットの写し(t *testing.T) {
 		}, got)
 	})
 
+	t.Run("バケットの写しを外しても、宣言どおりの兄弟の側の drift は残す", func(t *testing.T) {
+		t.Parallel()
+		sibDrift := `{"address":"` + sbEncrypt + `","module_address":"` + sbModule + `","mode":"managed","type":"aws_s3_bucket_server_side_encryption_configuration",` +
+			`"change":{"actions":["update"],"before":{"bucket":"b","expected_bucket_owner":"x"},"after":{"bucket":"b","expected_bucket_owner":""}}}`
+		got := plan(t, bucketDriftPlan(policyOnly+","+sibDrift, noops, sibs))
+		assert.Equal(t, []driftItem{{Op: "update", Address: sbEncrypt, Attrs: []string{"expected_bucket_owner"}}}, got)
+	})
+
+	t.Run("兄弟の actions を読めなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, err := driftItems([]byte(bucketDriftPlan(policyOnly, `{"address":"`+sbPolicy+`","change":{"actions":"no-op"}}`, sibs)), owned)
+		require.ErrorIs(t, err, errDriftJSON)
+	})
+
+	otherBucket := strings.Replace(bucketRes("b"), sbBucket, sbModule+".aws_s3_bucket.other", 1)
 	for name, c := range map[string]struct {
 		in   string
 		want []driftItem
 	}{
-		"prior_state が無い":             {driftPlan(noops, both), left("policy", "server_side_encryption_configuration")},
-		"policy の兄弟が state に無い":       {bucketDriftPlan(policyOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", newSSERule)), left("policy")},
-		"暗号化の兄弟が state に無い":           {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)), left("server_side_encryption_configuration")},
-		"policy の本文が違う":               {bucketDriftPlan(policyOnly, noops, bucketRes("b")+","+policySib(sbPolicy, "b", `{\"Sid\":\"x\"}`)), left("policy")},
-		"暗号化の鍵が違う":                    {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", strings.Replace(newSSERule, "arn:k2", "arn:k3", 1))), left("server_side_encryption_configuration")},
-		"暗号化の bucket_key_enabled が違う": {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", strings.Replace(newSSERule, "true", "false", 1))), left("server_side_encryption_configuration")},
-		"兄弟の rule が1つ多い":              {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", "["+newSSERule[1:len(newSSERule)-1]+`,{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":false}]`)), left("server_side_encryption_configuration")},
-		"policy の兄弟の plan に変更がある":     {bucketDriftPlan(policyOnly, `{"address":"`+sbPolicy+`","change":{"actions":["update"]}}`+","+noop(sbEncrypt), sibs), left("policy")},
-		"暗号化の兄弟の plan に変更がある":         {bucketDriftPlan(sseOnly, noop(sbPolicy)+","+`{"address":"`+sbEncrypt+`","change":{"actions":["update"]}}`, sibs), left("server_side_encryption_configuration")},
-		"兄弟の plan が無い":                {bucketDriftPlan(policyOnly, "", sibs), left("policy")},
-		"兄弟の plan が2つ在る":              {bucketDriftPlan(policyOnly, noops+","+noop(sbPolicy), sibs), left("policy")},
+		"バケット自身が state に無い":               {bucketDriftPlan(policyOnly, noops, policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", newSSERule)), left("policy")},
+		"別の address のバケットが同じ module で同名":  {bucketDriftPlan(policyOnly, noops, sibs+","+otherBucket), left("policy")},
+		"bucket 名を読めないバケットが同じ module に在る": {bucketDriftPlan(policyOnly, noops, sibs+","+`{"address":"y","mode":"managed","type":"aws_s3_bucket","values":{}}`), left("policy")},
+		"暗号化の rule に比べられる欄が無い": {
+			bucketDriftPlan(bucketDrift(bucketState("b", newPolicy, oldSSE), bucketState("b", newPolicy, `[{"rule":[{}]}]`)), noops,
+				bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", `[{"blocked_encryption_types":[]}]`)),
+			left("server_side_encryption_configuration"),
+		},
+		"resource_changes の欄が無い":             {strings.Replace(bucketDriftPlan(policyOnly, "", sibs), `"resource_changes":[],`, "", 1), left("policy")},
+		"兄弟の change の欠けた plan の後に no-op が在る": {bucketDriftPlan(policyOnly, `{"address":"`+sbPolicy+`"}`+","+noops, sibs), left("policy")},
+		"prior_state が無い":                    {driftPlan(noops, both), left("policy", "server_side_encryption_configuration")},
+		"policy の兄弟が state に無い":              {bucketDriftPlan(policyOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", newSSERule)), left("policy")},
+		"暗号化の兄弟が state に無い":                  {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)), left("server_side_encryption_configuration")},
+		"policy の本文が違う":                      {bucketDriftPlan(policyOnly, noops, bucketRes("b")+","+policySib(sbPolicy, "b", `{\"Sid\":\"x\"}`)), left("policy")},
+		"暗号化の鍵が違う":                           {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", strings.Replace(newSSERule, "arn:k2", "arn:k3", 1))), left("server_side_encryption_configuration")},
+		"暗号化の bucket_key_enabled が違う":        {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", strings.Replace(newSSERule, "true", "false", 1))), left("server_side_encryption_configuration")},
+		"兄弟の rule が1つ多い":                     {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", "["+newSSERule[1:len(newSSERule)-1]+`,{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":false}]`)), left("server_side_encryption_configuration")},
+		"policy の兄弟の plan に変更がある":            {bucketDriftPlan(policyOnly, `{"address":"`+sbPolicy+`","change":{"actions":["update"]}}`+","+noop(sbEncrypt), sibs), left("policy")},
+		"暗号化の兄弟の plan に変更がある":                {bucketDriftPlan(sseOnly, noop(sbPolicy)+","+`{"address":"`+sbEncrypt+`","change":{"actions":["update"]}}`, sibs), left("server_side_encryption_configuration")},
+		"兄弟の plan が無い":                       {bucketDriftPlan(policyOnly, "", sibs), left("policy")},
+		"policy だけが変わり、暗号化の兄弟が state に無い":    {bucketDriftPlan(policyOnly, noops, bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)), left("policy")},
+		"policy だけが変わり、暗号化の兄弟の plan に変更がある":  {bucketDriftPlan(policyOnly, noop(sbPolicy)+","+`{"address":"`+sbEncrypt+`","change":{"actions":["update"]}}`, sibs), left("policy")},
+		"両方が変わり、policy は一致し暗号化の鍵が違う": {
+			bucketDriftPlan(both, noops, bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", strings.Replace(newSSERule, "arn:k2", "arn:k3", 1))),
+			left("policy", "server_side_encryption_configuration"),
+		},
+		"両方が変わり、暗号化は一致し policy の本文が違う": {
+			bucketDriftPlan(both, noops, bucketRes("b")+","+policySib(sbPolicy, "b", `{\"Sid\":\"x\"}`)+","+encryptSib(sbEncrypt, "b", newSSERule)),
+			left("policy", "server_side_encryption_configuration"),
+		},
+		"兄弟の plan が2つ在る": {bucketDriftPlan(policyOnly, noops+","+noop(sbPolicy), sibs), left("policy")},
 		"ほかの属性が混ざる": {
 			bucketDriftPlan(bucketDrift(`{"bucket":"b","policy":`+oldPolicy+`,"tags":{}}`, `{"bucket":"b","policy":`+newPolicy+`,"tags":{"x":"y"}}`), noops, sibs),
 			left("policy", "tags"),
@@ -153,23 +188,60 @@ func Test_collectBucketSiblings(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"resources":[`+bucketRes("b")+`],"child_modules":[{"address":"`+sbModule+`","resources":[`+
 		bucketRes("b")+","+bucketRes("b")+","+policySib(sbPolicy, "b", "{}")+","+encryptSib(sbEncrypt, "b", "[]")+","+
 		`{"address":"d","mode":"data","type":"aws_s3_bucket_policy","values":{"bucket":"b"}}`+`]},{"address":"module.broken","resources":[`+
-		`{"address":"x","mode":"managed","type":"aws_s3_bucket_server_side_encryption_configuration","values":{}}]}]}`), &m))
+		`{"address":"x","mode":"managed","type":"aws_s3_bucket_server_side_encryption_configuration","values":{}}]},{"address":"module.nameless","resources":[`+
+		`{"address":"z","mode":"managed","type":"aws_s3_bucket","values":{}}]}]}`), &m))
 	got := collectBucketSiblings(m)
 	k := bucketKey{Module: sbModule, Bucket: "b"}
-	assert.Equal(t, map[bucketKey]int{{Bucket: "b"}: 1, k: 2}, got.Buckets)
-	require.Len(t, got.Policy[k], 1)
-	assert.Equal(t, sbPolicy, got.Policy[k][0].Address)
-	require.Len(t, got.Encryption[k], 1)
-	assert.Equal(t, sbEncrypt, got.Encryption[k][0].Address)
-	assert.Equal(t, map[string]bool{"module.broken": true}, got.Broken)
+
+	t.Run("同じ bucket 名のバケットを module ごとに数える", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[bucketKey]int{{Bucket: "b"}: 1, k: 2}, got.Buckets)
+	})
+
+	t.Run("管理下の写しの元を module と bucket 名で集め、data source を入れない", func(t *testing.T) {
+		t.Parallel()
+		require.Len(t, got.Policy[k], 1)
+		assert.Equal(t, sbPolicy, got.Policy[k][0].Address)
+		require.Len(t, got.Encryption[k], 1)
+		assert.Equal(t, sbEncrypt, got.Encryption[k][0].Address)
+	})
+
+	t.Run("bucket 名を読めないバケットか写しの元を持つ module を読めないとする", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[string]bool{"module.broken": true, "module.nameless": true}, got.Broken)
+	})
 }
 
 func Test_plannedActions(t *testing.T) {
 	t.Parallel()
 
-	var changes []plannedChange
-	require.NoError(t, json.Unmarshal([]byte(`[`+noop("a")+`,{"address":"b","change":{"actions":["delete","create"]}},`+noop("c")+`,`+noop("c")+`,{"address":"d"}]`), &changes))
-	assert.Equal(t, map[string]string{"a": "no-op", "b": "delete+create", "c": ""}, plannedActions(changes))
+	parse := func(t *testing.T, raw string) []plannedChange {
+		t.Helper()
+		var changes []plannedChange
+		require.NoError(t, json.Unmarshal([]byte(raw), &changes))
+		return changes
+	}
+
+	t.Run("address ごとに actions を繋ぐ", func(t *testing.T) {
+		t.Parallel()
+		got := plannedActions(parse(t, `[`+noop("a")+`,{"address":"b","change":{"actions":["delete","create"]}}]`))
+		assert.Equal(t, map[string]string{"a": "no-op", "b": "delete+create"}, got)
+	})
+
+	t.Run("同じ address が2度現れたら空にする", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[string]string{"c": ""}, plannedActions(parse(t, `[`+noop("c")+`,`+noop("c")+`]`)))
+	})
+
+	t.Run("change の欠けた項目の後に同じ address が現れても空にする", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[string]string{"d": ""}, plannedActions(parse(t, `[{"address":"d"},`+noop("d")+`]`)))
+	})
+
+	t.Run("change の欠けた項目は登録しない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, plannedActions(parse(t, `[{"address":"e"}]`)))
+	})
 }
 
 func Test_bucketCopyStale(t *testing.T) {
@@ -179,10 +251,10 @@ func Test_bucketCopyStale(t *testing.T) {
 	sib := bucketSiblings{
 		Buckets:    map[bucketKey]int{k: 1},
 		Policy:     map[bucketKey][]bucketSibling{k: {{Address: sbPolicy, Values: map[string]any{"policy": `{"a":1}`}}}},
-		Encryption: map[bucketKey][]bucketSibling{},
+		Encryption: map[bucketKey][]bucketSibling{k: {{Address: sbEncrypt, Values: map[string]any{"rule": []any{}}}}},
 		Broken:     map[string]bool{},
 	}
-	planned := map[string]string{sbPolicy: "no-op"}
+	planned := map[string]string{sbPolicy: "no-op", sbEncrypt: "no-op"}
 	drift := func(t *testing.T, raw string) resourceDrift {
 		t.Helper()
 		var r resourceDrift
@@ -202,17 +274,22 @@ func Test_bucketCopyStale(t *testing.T) {
 		sib     bucketSiblings
 		planned map[string]string
 	}{
-		"変わった属性が無い":            {ok, nil, sib, planned},
-		"policy と別の属性":         {ok, []string{"policy", "tags"}, sib, planned},
-		"バケットでない type":         {strings.Replace(ok, `"aws_s3_bucket"`, `"aws_s3_bucket_acl"`, 1), []string{"policy"}, sib, planned},
-		"data source":          {strings.Replace(ok, `"managed"`, `"data"`, 1), []string{"policy"}, sib, planned},
-		"after に bucket 名が無い":  {bucketDrift(`{"bucket":"b"}`, `{"policy":"{\"a\":1}"}`), []string{"policy"}, sib, planned},
-		"after が object でない":   {bucketDrift(`{"bucket":"b"}`, `"x"`), []string{"policy"}, sib, planned},
-		"同じ bucket 名のバケットが2つ":  {ok, []string{"policy"}, bucketSiblings{Buckets: map[bucketKey]int{k: 2}, Policy: sib.Policy, Broken: map[string]bool{}}, planned},
-		"module に読めない兄弟が在る":    {ok, []string{"policy"}, bucketSiblings{Buckets: sib.Buckets, Policy: sib.Policy, Broken: map[string]bool{sbModule: true}}, planned},
-		"兄弟の plan が no-op でない": {ok, []string{"policy"}, sib, map[string]string{sbPolicy: "update"}},
-		"兄弟の plan が空（重複）":      {ok, []string{"policy"}, sib, map[string]string{sbPolicy: ""}},
-		"暗号化の兄弟が無い":            {bucketDrift(`{"bucket":"b"}`, `{"bucket":"b","server_side_encryption_configuration":`+newSSE+`}`), []string{"server_side_encryption_configuration"}, sib, planned},
+		"変わった属性が無い":                   {ok, nil, sib, planned},
+		"policy と別の属性":                {ok, []string{"policy", "tags"}, sib, planned},
+		"バケットでない type":                {strings.Replace(ok, `"aws_s3_bucket"`, `"aws_s3_bucket_acl"`, 1), []string{"policy"}, sib, planned},
+		"data source":                 {strings.Replace(ok, `"managed"`, `"data"`, 1), []string{"policy"}, sib, planned},
+		"after に bucket 名が無い":         {bucketDrift(`{"bucket":"b"}`, `{"policy":"{\"a\":1}"}`), []string{"policy"}, sib, planned},
+		"after が object でない":          {bucketDrift(`{"bucket":"b"}`, `"x"`), []string{"policy"}, sib, planned},
+		"同じ bucket 名のバケットが2つ":         {ok, []string{"policy"}, bucketSiblings{Buckets: map[bucketKey]int{k: 2}, Policy: sib.Policy, Encryption: sib.Encryption, Broken: map[string]bool{}}, planned},
+		"同じ bucket 名のバケットが state に無い": {ok, []string{"policy"}, bucketSiblings{Buckets: map[bucketKey]int{}, Policy: sib.Policy, Encryption: sib.Encryption, Broken: map[string]bool{}}, planned},
+		"変わっていない属性の兄弟が無い":             {ok, []string{"policy"}, bucketSiblings{Buckets: sib.Buckets, Policy: sib.Policy, Encryption: map[bucketKey][]bucketSibling{}, Broken: map[string]bool{}}, planned},
+		"変わっていない属性の兄弟が2つ":             {ok, []string{"policy"}, bucketSiblings{Buckets: sib.Buckets, Policy: sib.Policy, Encryption: map[bucketKey][]bucketSibling{k: {sib.Encryption[k][0], sib.Encryption[k][0]}}, Broken: map[string]bool{}}, planned},
+		"変わっていない属性の兄弟の plan に変更":      {ok, []string{"policy"}, sib, map[string]string{sbPolicy: "no-op", sbEncrypt: "update"}},
+		"変わった属性の兄弟が2つ":                {ok, []string{"policy"}, bucketSiblings{Buckets: sib.Buckets, Policy: map[bucketKey][]bucketSibling{k: {sib.Policy[k][0], sib.Policy[k][0]}}, Encryption: sib.Encryption, Broken: map[string]bool{}}, planned},
+		"module に読めない兄弟が在る":           {ok, []string{"policy"}, bucketSiblings{Buckets: sib.Buckets, Policy: sib.Policy, Encryption: sib.Encryption, Broken: map[string]bool{sbModule: true}}, planned},
+		"兄弟の plan が no-op でない":        {ok, []string{"policy"}, sib, map[string]string{sbPolicy: "update", sbEncrypt: "no-op"}},
+		"兄弟の plan が空（重複）":             {ok, []string{"policy"}, sib, map[string]string{sbPolicy: "", sbEncrypt: "no-op"}},
+		"暗号化の写しが兄弟と違う":                {bucketDrift(`{"bucket":"b"}`, `{"bucket":"b","server_side_encryption_configuration":`+newSSE+`}`), []string{"server_side_encryption_configuration"}, sib, planned},
 	} {
 		t.Run(name+"なら偽", func(t *testing.T) {
 			t.Parallel()
@@ -225,7 +302,12 @@ func Test_policyCopyMatches(t *testing.T) {
 	t.Parallel()
 
 	s := bucketSibling{Values: map[string]any{"policy": `{"b":[1],"a":1}`}}
-	assert.True(t, policyCopyMatches(`{"a": 1.0, "b": [1]}`, s))
+
+	t.Run("空白・キーの順・数の書き方だけが違えば一致する", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, policyCopyMatches(`{"a": 1.0, "b": [1]}`, s))
+	})
+
 	for name, c := range map[string]struct {
 		copied any
 		s      bucketSibling
@@ -284,25 +366,35 @@ func Test_encryptionCopyMatches(t *testing.T) {
 func Test_encryptionRules(t *testing.T) {
 	t.Parallel()
 
-	var v any
-	require.NoError(t, json.Unmarshal([]byte(`[{"bucket_key_enabled":true,"x":1},{"apply_server_side_encryption_by_default":[]}]`), &v))
+	parse := func(t *testing.T, raw string) any {
+		t.Helper()
+		var v any
+		require.NoError(t, json.Unmarshal([]byte(raw), &v))
+		return v
+	}
+	full := `{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":true}`
 
-	t.Run("strict でなければ写しの欄の外を落とし、名前の順に並べる", func(t *testing.T) {
+	t.Run("写しの欄の外を落とし、名前の順に並べる", func(t *testing.T) {
 		t.Parallel()
-		got, ok := encryptionRules(v, false)
+		got, ok := encryptionRules(parse(t, `[{"bucket_key_enabled":false,"apply_server_side_encryption_by_default":[],"x":1},`+full+`]`), false)
 		require.True(t, ok)
-		assert.Equal(t, []string{`{"apply_server_side_encryption_by_default":[]}`, `{"bucket_key_enabled":true}`}, got)
+		assert.Equal(t, []string{`{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":false}`, full}, got)
 	})
 
-	t.Run("strict なら写しの欄の外を持つ rule を読めないとする", func(t *testing.T) {
-		t.Parallel()
-		_, ok := encryptionRules(v, true)
-		assert.False(t, ok)
-	})
-
-	t.Run("list でなければ読めない", func(t *testing.T) {
-		t.Parallel()
-		_, ok := encryptionRules(map[string]any{}, false)
-		assert.False(t, ok)
-	})
+	for name, c := range map[string]struct {
+		raw    string
+		strict bool
+	}{
+		"strict で写しの欄の外を持つ":       {`[{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":true,"x":1}]`, true},
+		"bucket_key_enabled が欠ける": {`[{"apply_server_side_encryption_by_default":[]}]`, false},
+		"比べられる欄が1つも無い":            {`[{"blocked_encryption_types":[]}]`, false},
+		"list でない":                {`{}`, false},
+		"要素が object でない":          {`[1]`, false},
+	} {
+		t.Run(name+"なら読めない", func(t *testing.T) {
+			t.Parallel()
+			_, ok := encryptionRules(parse(t, c.raw), c.strict)
+			assert.False(t, ok)
+		})
+	}
 }

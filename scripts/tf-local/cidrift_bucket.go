@@ -29,7 +29,7 @@ type bucketSibling struct {
 }
 
 // bucketSiblings の Buckets は module と bucket 名ごとのバケットの数、Policy と Encryption は同じ組の写しの元、Broken は
-// bucket 名を読めない写しの元を持つ module です。
+// bucket 名を読めないバケットか写しの元を持つ module です。
 type bucketSiblings struct {
 	Buckets    map[bucketKey]int
 	Policy     map[bucketKey][]bucketSibling
@@ -55,6 +55,11 @@ func collectBucketSiblings(m driftStateModule) bucketSiblings {
 			k := bucketKey{Module: m.Address, Bucket: name}
 			switch r.Type {
 			case bucketType:
+				if name == "" {
+					out.Broken[m.Address] = true
+
+					continue
+				}
 				out.Buckets[k]++
 			case bucketPolicyType, bucketEncryptionType:
 				if name == "" || r.Address == "" {
@@ -107,10 +112,10 @@ type plannedChange struct {
 }
 
 // bucketCopyStale は、update の項目 r（変わった最上位の属性 attrs）が、バケット（aws_s3_bucket）の写しの古さかを返します
-// （ADR-0601 決定12）。変わった属性は policy と server_side_encryption_configuration に限り、それぞれ refresh した値が、
-// 同じ module の同じ bucket 名の写しの元（bucket policy・暗号化の設定）の refresh した値に一致し、その写しの元の plan が
-// 変更なし（no-op。宣言どおり）であることを求める。写しの元が無い・2つ以上在る・読めない、同じ bucket 名のバケットが
-// 2つ以上在る、写しが空なら外さない。bucket 名が前回と違えば、変わった属性に bucket が入るので外さない。
+// （ADR-0601 決定12）。変わった属性は policy と server_side_encryption_configuration に限り、同じ module の同じ bucket 名の
+// バケットと写しの元（bucket policy・暗号化の設定）がそれぞれ1つずつだけ在り、写しの元の plan がどちらも変更なし（no-op。
+// 宣言どおり）で、変わった属性の refresh した値が、対応する写しの元の refresh した値に一致することを求める。写しの元を
+// 読めない、写しが空なら外さない。bucket 名が前回と違えば、変わった属性に bucket が入るので外さない。
 func bucketCopyStale(r resourceDrift, attrs []string, sib bucketSiblings, planned map[string]string) bool {
 	if r.Mode != "managed" || r.Type != bucketType || len(attrs) == 0 {
 		return false
@@ -121,21 +126,24 @@ func bucketCopyStale(r resourceDrift, attrs []string, sib bucketSiblings, planne
 	}
 	name, _ := after["bucket"].(string)
 	k := bucketKey{Module: r.ModuleAddress, Bucket: name}
-	if name == "" || sib.Buckets[k] != 1 || sib.Broken[r.ModuleAddress] {
+	if name == "" || sib.Buckets[k] != 1 || sib.Broken[r.ModuleAddress] || len(sib.Policy[k]) != 1 || len(sib.Encryption[k]) != 1 {
+		return false
+	}
+	policy, encryption := sib.Policy[k][0], sib.Encryption[k][0]
+	if planned[policy.Address] != "no-op" || planned[encryption.Address] != "no-op" {
 		return false
 	}
 	for _, a := range attrs {
-		var group []bucketSibling
-		var match func(copied any, s bucketSibling) bool
 		switch a {
 		case bucketPolicyAttr:
-			group, match = sib.Policy[k], policyCopyMatches
+			if !policyCopyMatches(after[a], policy) {
+				return false
+			}
 		case bucketEncryptionAttr:
-			group, match = sib.Encryption[k], encryptionCopyMatches
+			if !encryptionCopyMatches(after[a], encryption) {
+				return false
+			}
 		default:
-			return false
-		}
-		if len(group) != 1 || planned[group[0].Address] != "no-op" || !match(after[a], group[0]) {
 			return false
 		}
 	}
@@ -175,8 +183,8 @@ func encryptionCopyMatches(copied any, s bucketSibling) bool {
 	return ok && okWant && len(got) > 0 && reflect.DeepEqual(got, want)
 }
 
-// encryptionRules は、rule の list を、encryptionRuleKeys の欄だけを持つ正規化した JSON の並び（名前の順）にします。strict なら、
-// その欄の外を持つ rule を読めないとする。
+// encryptionRules は、rule の list を、encryptionRuleKeys の欄だけを持つ正規化した JSON の並び（名前の順）にします。
+// encryptionRuleKeys の欄が欠けた rule は読めないとする。strict なら、その欄の外を持つ rule も読めないとする。
 func encryptionRules(v any, strict bool) ([]string, bool) {
 	rules, ok := v.([]any)
 	if !ok {
@@ -195,6 +203,9 @@ func encryptionRules(v any, strict bool) ([]string, bool) {
 			} else if strict {
 				return nil, false
 			}
+		}
+		if len(picked) != len(encryptionRuleKeys) {
+			return nil, false
 		}
 		b, err := json.Marshal(picked)
 		if err != nil {
