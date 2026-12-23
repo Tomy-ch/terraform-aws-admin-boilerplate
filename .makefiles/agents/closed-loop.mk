@@ -12,7 +12,7 @@ closed-loop-report:
 .PHONY: closed-loop-send ## 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は tmp/closed-loop/send.log）
 closed-loop-send:
 	@sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.build.XXXXXX"); \
-		(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$d/closed-loop" ./closed-loop) || { rmdir "$$d"; exit 1; }; \
+		(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/closed-loop" ./closed-loop) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 		mv -f "$$d/closed-loop" "$$PWD/$(SCRIPT_BIN)/closed-loop"; rmdir "$$d"; \
 		exec "./$(SCRIPT_BIN)/closed-loop" send'
 

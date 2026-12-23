@@ -24,13 +24,13 @@ COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$
 
 // goodLauncher は、runner.mk の GitHub 用の前置きと同じ形です（3行）。
 const goodLauncher = `RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.build.XXXXXX"); \
-	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$d/$(1)" ./$(1)) || { rmdir "$$d"; exit 1; }; \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 	mv -f "$$d/$(1)" "$$PWD/$(SCRIPT_BIN)/$(1)"; rmdir "$$d"; \
 	$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 `
 
 const goodArgsLauncher = `RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.build.XXXXXX"); \
-	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$d/$(1)" ./$(1)) || { rmdir "$$d"; exit 1; }; \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 	mv -f "$$d/$(1)" "$$PWD/$(SCRIPT_BIN)/$(1)"; rmdir "$$d"; \
 	$(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
 `
@@ -152,7 +152,7 @@ func Test_run(t *testing.T) {
 		t.Run("unset を消した前置きは、違反として位置つきで報告する", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			body := composePart + plainHost + strings.Replace(goodLauncher, "(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; ", "(", 1) + goodArgsLauncher
+			body := composePart + plainHost + strings.Replace(goodLauncher, "(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && ", "(", 1) + goodArgsLauncher
 
 			err := run([]string{"-runner", writeFile(t, "runner.mk", body), "-compose", writeFile(t, "c.yaml", goodCompose)}, &out)
 
@@ -333,7 +333,7 @@ func Test_judge(t *testing.T) {
 
 	// ビルドの環境から token を外すだけの前置きは token を渡さないので通す（RUN_SCRIPT_HOST_ARGS の形）。
 	hostArgs := "RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d \"$$PWD/$(SCRIPT_BIN)/.build.XXXXXX\"); \\\n" +
-		"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o \"$$d/$(1)\" ./$(1)) || { rmdir \"$$d\"; exit 1; }; \\\n" +
+		"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o \"$$d/$(1)\" ./$(1)) || { rc=$$?; rmdir \"$$d\" || true; exit $$rc; }; \\\n" +
 		"\tmv -f \"$$d/$(1)\" \"$$PWD/$(SCRIPT_BIN)/$(1)\"; rmdir \"$$d\"; \\\n" +
 		"\texec \"./$(SCRIPT_BIN)/$(1)\" \"$$@\"' $(1)\n"
 
@@ -484,7 +484,7 @@ func Test_checkGitHubLauncher(t *testing.T) {
 			from: "set -eu;", to: "set -eu; go -C scripts build -o y ./y;", want: "ちょうど1回ではありません（2 回）",
 		},
 		"ただ1つのビルドが subshell の外": {
-			from: `MFLAGS; go -C scripts build -o "$$d/$(1)" ./$(1))`, to: `MFLAGS; true); go -C scripts build -o "$$d/$(1)" ./$(1)`, want: notShape,
+			from: `MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1))`, to: `MFLAGS && true); go -C scripts build -o "$$d/$(1)" ./$(1)`, want: notShape,
 		},
 		"unset が GITHUB_TOKEN を外さない": {
 			from: "unset GITHUB_TOKEN GH_TOKEN", to: "unset GH_TOKEN", want: notShape,
@@ -496,7 +496,13 @@ func Test_checkGitHubLauncher(t *testing.T) {
 			from: " MAKEFLAGS ", to: " ", want: notShape,
 		},
 		"unset が MFLAGS を外さない": {
-			from: " MFLAGS;", to: ";", want: notShape,
+			from: " MFLAGS &&", to: " &&", want: notShape,
+		},
+		"unset が落ちてもビルドへ進む": {
+			from: "MFLAGS && go", to: "MFLAGS; go", want: notShape,
+		},
+		"ビルドの終了コードを捨てる": {
+			from: `exit $$rc;`, to: `exit 1;`, want: notShape,
 		},
 		"起動の直前に token の代入が無い": {
 			from: `$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec`, to: `exec`, want: notShape,
@@ -1111,6 +1117,10 @@ func Test_runCanary(t *testing.T) {
 	want := map[string]string{
 		"unset が無い":                         "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
 		"build の前に token を export する":       "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"ビルドを tmp/bin へ直に書く":                "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"置き換える先が起動する道具と違う":                  "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"一時ディレクトリから置き換えない":                  "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"ARGS 版のビルドを tmp/bin へ直に書く":         "RUN_SCRIPT_HOST_GITHUB_ARGS: ビルドと起動が決定4 の形ではありません",
 		"GitHub 用の前置きが無い":                   "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません",
 		"ほかの前置きが token を渡す":                 "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
 		"ツールランナーの前置きが token を直に渡す":          "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
