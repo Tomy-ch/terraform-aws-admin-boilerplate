@@ -86,8 +86,8 @@ func Test_decide(t *testing.T) {
 		"中断だけでも送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, interrupts: 1}}, fresh, sendIt},
 		"件数が分かって活動が無ければ empty":          {summary{agent: "claude", marks: none, counts: counts{known: true, toolCalls: 3}}, fresh, recordEmpty},
 		"Claude の transcript を読めなければ待つ": {summary{agent: "claude", marks: none}, fresh, retryLater},
-		"待つのは retryWindow の1つ手前まで":      {summary{agent: "claude", marks: none}, retryWindow - time.Second, retryLater},
-		"retryWindow が経ったら待たずに empty":   {summary{agent: "claude", marks: none}, retryWindow, recordEmpty},
+		"閉じてから7日の1ミリ秒前までは待つ":            {summary{agent: "claude", marks: none}, 7*24*time.Hour - time.Millisecond, retryLater},
+		"閉じてから7日ちょうどで待たずに empty":        {summary{agent: "claude", marks: none}, 7 * 24 * time.Hour, recordEmpty},
 		"打刻の無い Codex の窓は empty":         {summary{agent: "codex", marks: none}, fresh, recordEmpty},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -2,7 +2,7 @@
 #
 # どれもホストで走らせる。読む transcript はホストのエージェントの置き場に在り、送出は利用者の gh の認証を使う。
 # send は token を渡さず、gh が自分で持つ github.com の認証を使う（closed-loop が gh の宛先を github.com に固定する）。
-# ビルドには呼び出し元の token とコマンドラインの変数を渡さない（RUN_SCRIPT_HOST_GITHUB のビルドと同じ外し方）。
+# ビルドの前に GITHUB_TOKEN・GH_TOKEN・MAKEFLAGS・MFLAGS を外す（RUN_SCRIPT_HOST_GITHUB のビルドと同じ外し方）。
 # weekly は workflow が渡す GH_TOKEN を、起動する道具にだけ渡し、ビルドには渡さない（RUN_SCRIPT_HOST_GITHUB）。
 
 .PHONY: closed-loop-report ## 閉じて未送出の窓について、送る予定の Feedback Issue の題と本文を出す（gh を起動せず、何も書かない）
