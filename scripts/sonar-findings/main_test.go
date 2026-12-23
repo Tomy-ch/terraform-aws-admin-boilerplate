@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -261,5 +264,64 @@ func Test_writeOutputs(t *testing.T) {
 		err := writeOutputs(filepath.Join(dir, "no", "a.sarif"), []byte("{}"), sum, "要約")
 		require.ErrorIs(t, err, errWrite)
 		assert.NoFileExists(t, sum)
+	})
+}
+
+// failingWriter は書き込みで失敗するファイルです。作るところまでは本物で行います。
+type failingWriter struct{ f *os.File }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, errors.New("書けない") }
+func (w failingWriter) Close() error              { return w.f.Close() }
+
+func Test_writeOutputsWith(t *testing.T) {
+	t.Parallel()
+
+	t.Run("作った要約に書けなければ、SARIF と書きかけの要約の両方を消す", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		sarif, sum := filepath.Join(dir, "a.sarif"), filepath.Join(dir, "s.md")
+		create := func(p string) (io.WriteCloser, error) {
+			f, err := createExcl(p)
+			if err != nil || p != sum {
+				return f, err
+			}
+
+			return failingWriter{f: f.(*os.File)}, nil
+		}
+		err := writeOutputsWith(create, sarif, []byte("{}"), sum, "要約")
+		require.ErrorIs(t, err, errWrite)
+		assert.NoFileExists(t, sarif)
+		assert.NoFileExists(t, sum)
+	})
+}
+
+func Test_createFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("作って書き、作ったパスを足す", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "a")
+		var created []string
+		require.NoError(t, createFile(createExcl, p, []byte("x"), &created))
+		assert.Equal(t, []string{p}, created)
+	})
+
+	t.Run("作れなければ足さない", func(t *testing.T) {
+		t.Parallel()
+		var created []string
+		require.Error(t, createFile(createExcl, filepath.Join(t.TempDir(), "no", "a"), nil, &created))
+		assert.Empty(t, created)
+	})
+}
+
+func Test_createExcl(t *testing.T) {
+	t.Parallel()
+
+	t.Run("既にあるパスは作らない", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "a")
+		require.NoError(t, os.WriteFile(p, []byte("先"), 0o600))
+		_, err := createExcl(p)
+		require.ErrorIs(t, err, fs.ErrExist)
 	})
 }

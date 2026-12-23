@@ -89,12 +89,17 @@ func run(args []string, stderr io.Writer) error {
 
 // writeOutputs は SARIF、要約の順に、どちらも無いパスへ新しく作って書きます。既にある出力を上書きせず、
 // どちらかを書けなければこの呼び出しが作ったものだけを消します —— 呼び手は要約が在ることを、この実行が
-// 入力を読み切った印として使います。
+// 入力を読み切った印として使います。出力先のディレクトリは呼び手がこの実行のためだけに作るもので、
+// 別の実行と共有しません。
 func writeOutputs(sarifPath string, doc []byte, summaryPath, sum string) error {
+	return writeOutputsWith(createExcl, sarifPath, doc, summaryPath, sum)
+}
+
+func writeOutputsWith(create func(string) (io.WriteCloser, error), sarifPath string, doc []byte, summaryPath, sum string) error {
 	var created []string
-	err := createFile(sarifPath, doc, &created)
+	err := createFile(create, sarifPath, doc, &created)
 	if err == nil {
-		err = createFile(summaryPath, []byte(sum), &created)
+		err = createFile(create, summaryPath, []byte(sum), &created)
 	}
 	if err == nil {
 		return nil
@@ -108,10 +113,10 @@ func writeOutputs(sarifPath string, doc []byte, summaryPath, sum string) error {
 	return xerrors.Wrapf(errWrite, "%v", err)
 }
 
-// createFile は path を O_EXCL で作って data を書きます。作れたら created へ足します。
-func createFile(path string, data []byte, created *[]string) error {
+// createFile は path を作って data を書きます。作れたら、書けたかに関わらず created へ足します。
+func createFile(create func(string) (io.WriteCloser, error), path string, data []byte, created *[]string) error {
 	path = filepath.Clean(path)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := create(path)
 	if err != nil {
 		return err
 	}
@@ -119,4 +124,8 @@ func createFile(path string, data []byte, created *[]string) error {
 	_, werr := f.Write(data)
 
 	return errors.Join(werr, f.Close())
+}
+
+func createExcl(path string) (io.WriteCloser, error) {
+	return os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 }
