@@ -12,8 +12,8 @@ on:
 permissions:
   contents: read
 
-# 同じ線へ後の push が来たら、前の run を取り消す。昇格が見るのは線の先頭の commit だけで、取り消された commit は
-# line-gate の成功を持たないのでデプロイブランチへ入らない（ADR-0603 決定37）。
+# 同じ線へ後の push が来たら、前の run を取り消す。取り消された commit は line-gate の成功を持たないので
+# デプロイブランチへ入らない（ADR-0603 決定37）。昇格する commit は line-gate の成功の後に固定する（docs/setup/release.md）。
 concurrency:
   group: line-verify-${{ github.ref }}
   cancel-in-progress: true
