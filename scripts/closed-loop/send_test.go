@@ -61,14 +61,16 @@ func Test_ghRepo(t *testing.T) {
 func Test_pending(t *testing.T) {
 	t.Parallel()
 	ws := []closedloop.Window{
-		{ID: "a", Closed: 0}, {ID: "b", Closed: 1}, {ID: "c", Closed: 1}, {ID: "d", Closed: 1}, {ID: "e", Closed: 1},
+		{ID: "a", Closed: 0}, {ID: "b", Closed: 1}, {ID: "c", Closed: 1}, {ID: "d", Closed: 1}, {ID: "e", Closed: 1}, {ID: "f", Closed: 2},
 	}
-	idx := map[string]indexEntry{"c": {State: stateSent}, "d": {State: stateEmpty}, "e": {State: stateSending}}
+	idx := map[string]indexEntry{
+		"c": {State: stateSent}, "d": {State: stateEmpty, Closed: 1}, "e": {State: stateSending}, "f": {State: stateEmpty, Closed: 1},
+	}
 	var ids []string
 	for _, w := range pending(ws, idx) {
 		ids = append(ids, w.ID)
 	}
-	assert.Equal(t, []string{"b", "e"}, ids)
+	assert.Equal(t, []string{"b", "e", "f"}, ids, "empty と決めた後に resume で伸びて閉じ直した窓は、判定し直す")
 }
 
 func Test_decide(t *testing.T) {
@@ -250,6 +252,9 @@ func Test_send(t *testing.T) {
 		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errBody, "長さの7桁は形の外")
 		assert.Empty(t, f.creates())
 		assert.Empty(t, indexOf(t, st))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		assert.False(t, ws[0].Frozen, "送らない窓は凍結しない")
 	})
 	t.Run("transcript の ARN・profile・利用者名は、gh が受け取る本文に出ない", func(t *testing.T) {
 		t.Parallel()
@@ -354,6 +359,72 @@ func Test_send(t *testing.T) {
 		defer release()
 		require.ErrorIs(t, send(st, loadConfig(t, st), newFake().run, &bytes.Buffer{}), errLocked)
 	})
+	t.Run("次の回まで待つ窓は凍結せず、resume で同じ窓が続く", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup", Transcript: filepath.Join(t.TempDir(), "none.jsonl")}
+		require.NoError(t, st.OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, st.OnEvent(ev, false))
+		f := newFake()
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		assert.Empty(t, f.creates())
+		ev.Kind, ev.Source = closedloop.EventSessionStart, "resume"
+		require.NoError(t, st.OnEvent(ev, false))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		require.Len(t, ws, 1)
+		assert.False(t, ws[0].Frozen)
+		assert.Zero(t, ws[0].Closed)
+	})
+	t.Run("empty と決めた窓も凍結せず、resume で伸びて閉じ直したら判定し直して送る", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
+		at := func(m int) closedloop.Store {
+			c := st
+			c.Now = func() time.Time { return t0.Add(time.Duration(m) * time.Minute) }
+			return c
+		}
+		require.NoError(t, at(0).OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, at(10).OnEvent(ev, false))
+		f := newFake()
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		require.Len(t, ws, 1)
+		id := ws[0].ID
+		assert.Equal(t, map[string]indexEntry{id: {State: stateEmpty, Closed: ws[0].Closed}}, indexOf(t, st))
+		assert.False(t, ws[0].Frozen)
+		ev.Kind, ev.Source = closedloop.EventSessionStart, "resume"
+		require.NoError(t, at(20).OnEvent(ev, false))
+		require.NoError(t, at(30).Mark("commitAt"))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, at(40).OnEvent(ev, false))
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		ws, err = st.Windows()
+		require.NoError(t, err)
+		require.Len(t, ws, 1, "resume で同じ窓が続く")
+		assert.Equal(t, map[string]indexEntry{id: {State: stateSent, Issue: 101}}, indexOf(t, st))
+		assert.Contains(t, f.bodies[0], "commitAt")
+	})
+	t.Run("送り始めて作れなかった窓は凍結され、resume しても伸びずに新しい窓が開く", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		f := newFake()
+		f.createErr = true
+		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errSend)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "resume"}
+		require.NoError(t, st.OnEvent(ev, false))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		require.Len(t, ws, 2)
+		assert.True(t, ws[0].Frozen)
+		assert.Equal(t, stateSending, indexOf(t, st)[ws[0].ID].State)
+		assert.Zero(t, ws[1].Closed)
+	})
 	t.Run("送った窓は凍結され、resume しても伸びずに新しい窓が開く", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
@@ -376,6 +447,23 @@ func Test_sender_one(t *testing.T) {
 		t.Helper()
 		return sender{st: st, cfg: loadConfig(t, st), run: f.run, repo: "someone/downstream", labels: f.labels, idx: map[string]indexEntry{}, log: &bytes.Buffer{}}
 	}
+	t.Run("凍結の前に resume で開き直された窓は送らず、凍結もしない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "resume"}
+		require.NoError(t, st.OnEvent(ev, false))
+		f := newFake()
+		require.NoError(t, newSender(t, st, f).one(ws[0]), "読んだ時点で閉じていた窓")
+		assert.Empty(t, f.creates())
+		assert.Empty(t, indexOf(t, st))
+		now, err := st.Windows()
+		require.NoError(t, err)
+		require.Len(t, now, 1)
+		assert.False(t, now[0].Frozen)
+	})
 	t.Run("打刻の無い Codex の窓は送らずに empty と記録する", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
@@ -386,7 +474,7 @@ func Test_sender_one(t *testing.T) {
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		f := newFake()
-		require.NoError(t, newSender(t, st, f).one(ws[0].ID))
+		require.NoError(t, newSender(t, st, f).one(ws[0]))
 		assert.Empty(t, f.creates())
 		assert.Equal(t, stateEmpty, indexOf(t, st)[ws[0].ID].State)
 	})
@@ -400,7 +488,7 @@ func Test_sender_one(t *testing.T) {
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		f := newFake()
-		require.NoError(t, newSender(t, st, f).one(ws[0].ID))
+		require.NoError(t, newSender(t, st, f).one(ws[0]))
 		assert.Empty(t, f.creates())
 		assert.Empty(t, indexOf(t, st))
 	})
@@ -418,7 +506,7 @@ func Test_sender_one(t *testing.T) {
 		f.issues = []map[string]any{{"number": 9, "body": marker(id)}}
 		sd := newSender(t, st, f)
 		sd.idx[id] = indexEntry{State: stateSending}
-		require.NoError(t, sd.one(id))
+		require.NoError(t, sd.one(ws[0]))
 		assert.Equal(t, indexEntry{State: stateSent, Issue: 9}, indexOf(t, st)[id])
 		assert.Empty(t, f.creates())
 	})
@@ -439,7 +527,7 @@ func Test_sender_one(t *testing.T) {
 		f := newFake()
 		sd := newSender(t, late, f)
 		sd.idx[id] = indexEntry{State: stateSending}
-		require.NoError(t, sd.one(id))
+		require.NoError(t, sd.one(ws[0]))
 		assert.Equal(t, map[string]indexEntry{id: {State: stateSending}}, sd.idx)
 		assert.Empty(t, f.creates())
 	})
@@ -451,7 +539,7 @@ func Test_sender_one(t *testing.T) {
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		f := newFake()
-		require.NoError(t, newSender(t, st, f).one(ws[0].ID))
+		require.NoError(t, newSender(t, st, f).one(ws[0]))
 		assert.Empty(t, f.creates())
 	})
 	t.Run("作った Issue が送り先の外を指せば誤り", func(t *testing.T) {
@@ -464,7 +552,7 @@ func Test_sender_one(t *testing.T) {
 		sd.run = func([]byte, string, ...string) ([]byte, error) {
 			return []byte("https://github.com/upstream/repo/issues/1\n"), nil
 		}
-		require.ErrorIs(t, sd.one(ws[0].ID), errSend)
+		require.ErrorIs(t, sd.one(ws[0]), errSend)
 	})
 }
 
@@ -589,4 +677,51 @@ func Test_writeIndex(t *testing.T) {
 	got, err := readIndex(dir)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+}
+
+func Test_sender_prepare(t *testing.T) {
+	t.Parallel()
+	t.Run("送る窓は sendIt で、本文が形に当たる", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		sd := sender{st: st, cfg: loadConfig(t, st), idx: map[string]indexEntry{}}
+		s, v, err := sd.prepare(ws[0])
+		require.NoError(t, err)
+		assert.Equal(t, sendIt, v)
+		assert.NotEmpty(t, s.marks)
+	})
+	t.Run("送らない窓は本文を確かめずに verdict だけ返す", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
+		require.NoError(t, st.OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, st.OnEvent(ev, false))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		sd := sender{st: st, cfg: loadConfig(t, st), idx: map[string]indexEntry{}}
+		_, v, err := sd.prepare(ws[0])
+		require.NoError(t, err)
+		assert.Equal(t, recordEmpty, v)
+	})
+	t.Run("送る窓の本文が形に当たらなければ errBody", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		long := st
+		long.Now = func() time.Time { return t0 }
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
+		require.NoError(t, long.OnEvent(ev, false))
+		require.NoError(t, long.Mark("commitAt"))
+		long.Now = func() time.Time { return t0.Add(1_000_000 * time.Minute) }
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, long.OnEvent(ev, false))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		sd := sender{st: st, cfg: loadConfig(t, st), idx: map[string]indexEntry{}}
+		_, _, err = sd.prepare(ws[0])
+		require.ErrorIs(t, err, errBody)
+	})
 }

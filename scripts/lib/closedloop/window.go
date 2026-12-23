@@ -1,8 +1,8 @@
 // Package closedloop は、エージェントの作業の窓を、その worktree の tmp/closed-loop/ に打刻します（ADR-0703 決定3-8）。
 //
 // 窓の境界は hook の事象から決めます。手動の圧縮と clear だけが窓を切り替え、自動の圧縮と resume は同じ窓を続け、
-// SessionEnd が閉じます。子の session（subagent、エージェントが起動した別の CLI）は窓に触れません。送出が凍結した窓は
-// 開き直さず、resume でも新しい窓を開きます（決定13 の送出済みの窓を後から伸ばさないため）。
+// SessionEnd が閉じます。子の session（subagent、エージェントが起動した別の CLI）は窓に触れません。送出を始めた窓は
+// 送出が凍結し、resume でも開き直さず新しい窓を開きます（決定4 の但し書き）。
 package closedloop
 
 import (
@@ -199,7 +199,7 @@ func (s Store) Mark(name string) error {
 	return nil
 }
 
-// Freeze は、閉じた窓 id を送出のために凍結し、凍結した時点の窓を返します。開いている窓は ErrOpen です。凍結した窓は
+// Freeze は、送ると決めた閉じた窓 id を凍結し、凍結した時点の窓を返します。開いている窓は ErrOpen です。凍結した窓は
 // resume でも開き直さず、打刻も受けません。
 func (s Store) Freeze(id string) (Window, error) {
 	release, err := s.lock()
