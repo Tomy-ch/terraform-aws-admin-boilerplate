@@ -28,6 +28,7 @@ include .makefiles/go/test.mk
 include .makefiles/markdown/lint.mk
 include .makefiles/markdown/makefiles-readme.mk
 include .makefiles/agents/codex.mk
+include .makefiles/agents/closed-loop.mk
 include .makefiles/agents/quiet.mk
 
 # リポジトリの衛生

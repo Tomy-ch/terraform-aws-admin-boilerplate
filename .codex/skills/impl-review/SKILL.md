@@ -104,6 +104,12 @@ git diff --name-only "origin/${BASE}...HEAD"
 
 ## Step 1 — Gather Context
 
+Record the start of the review before gathering context.
+
+```bash
+make -s closed-loop-mark NAME=reviewStartedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
+
 - Resolve the base ref and produce the review target: `git diff <base>...HEAD`（未コミットなら HEAD との差分と未追跡の対象ファイルを確認）、
   および変更ファイル一覧（`git diff --name-only ...`）。
 - **触れた区分を判定する。** 区分ごとに走るレンズが変わる。

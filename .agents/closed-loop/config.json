@@ -1,0 +1,7 @@
+{
+  "marks": ["planApprovedAt", "implStartedAt", "commitAt", "reviewStartedAt", "prOpenedAt", "mergedAt"],
+  "rules": [
+    {"signal": "toolFailures", "min": 1, "label": "feedback/tooling"},
+    {"signal": "interrupts", "min": 1, "label": "feedback/ai-misread"}
+  ]
+}

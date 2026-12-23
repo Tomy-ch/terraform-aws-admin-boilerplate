@@ -148,6 +148,10 @@ skill the single point through which the other two are remembered.
 
 ## Step 1 — Gather Context
 
+```bash
+make -s closed-loop-mark NAME=reviewStartedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
+
 - Resolve the base ref and produce the review target: `git diff <base>...HEAD`（未コミットなら `git diff`）、
   および変更ファイル一覧（`git diff --name-only ...`）。
 - **触れた区分を判定する。** 区分ごとに走るレンズが変わる。

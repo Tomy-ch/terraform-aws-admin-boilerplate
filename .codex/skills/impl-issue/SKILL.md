@@ -415,10 +415,20 @@ Present the plan and **wait for approval. Do not implement before it.**
 **That approval covers Steps 4–9.** The plan enumerates the whole run, so no phase inside it needs
 approving again; the run continues to the next stopping point on its own.
 
+Record the time when the user approves the plan.
+
+```bash
+make -s closed-loop-mark NAME=planApprovedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
+
 ## Step 4 — Implement, watching five trip-wires
 
 The plan is approved and implementation begins — the boundary between deciding and building, which
 only this skill knows:
+
+```bash
+make -s closed-loop-mark NAME=implStartedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
 
 Follow the approved plan. These triggers are deliberately mechanical — relying on you to *notice* that
 a decision was significant is exactly how drift goes unreported.
@@ -571,6 +581,12 @@ gh pr checks <n>
 Then ask before merging. Row 5 of the stopping list puts the merge itself with the user, so green
 checks are the precondition for the question rather than the answer to it: report what CI said and
 what runtime verification found, and ask the user to merge. Verify the PR is merged before Step 9.
+
+Record the merge after confirming it succeeded.
+
+```bash
+make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
 
 ## Step 9 — Close out
 
