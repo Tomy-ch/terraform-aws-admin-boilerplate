@@ -827,6 +827,16 @@ func Test_dropReleaseChecks(t *testing.T) {
 			assert.Empty(t, p.droppedReleaseChecks)
 		})
 
+		t.Run("宣言に在るものと無いものが混ざれば、在るものだけを外したと記録する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(root, []domain{{name: "x", checks: []string{"gate-only", "scan-check"}}}, &p))
+			assert.Equal(t, []string{"scan-check"}, p.droppedReleaseChecks)
+			assert.Equal(t, strings.Replace(fixtureReleaseChecks, ",\n    \"scan-check\"", "", 1), p.writes[releasecheckdecl.File])
+		})
+
 		t.Run("manifest に検査が無ければ宣言を読まない", func(t *testing.T) {
 			t.Parallel()
 			p := plan{writes: map[string]string{}}
@@ -861,6 +871,17 @@ func Test_dropReleaseChecks(t *testing.T) {
 				assert.Empty(t, p.writes)
 			})
 		}
+
+		t.Run("欄のキーの字面が違い、書き直しの後に検査が残るなら、書かずに誤りにする", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: strings.Replace(fixtureReleaseChecks, "\"common_checks\"", "\"Common_Checks\"", 1)})
+			p := plan{writes: map[string]string{}}
+			err := dropReleaseChecks(root, []domain{{name: "x", checks: []string{"scan-check"}}}, &p)
+			require.ErrorIs(t, err, errStillListed)
+			assert.Empty(t, p.writes)
+			assert.Empty(t, p.droppedReleaseChecks)
+		})
 
 		// common_checks を空にすると、release-checks-lint が何も照らさない宣言になる。
 		t.Run("外すと common_checks が空になるなら、書かずに誤りにする", func(t *testing.T) {

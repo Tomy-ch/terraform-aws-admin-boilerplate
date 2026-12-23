@@ -101,6 +101,9 @@ var (
 	errBadMarker       = xerrors.New("❌ sample: の印を解釈できません")
 	errMissingCheck    = xerrors.New("❌ manifest の検査が " + checksdecl.File + " にありません")
 	errRead            = xerrors.New("❌ ファイルを読めません")
+	// errStillListed は、書き直した宣言に外したはずの検査が残ること。読み手はキーを大文字小文字を問わず欄へ当てるが、
+	// 書き直しは字面で欄を選ぶので、字面の違うキーの欄は書き直されない。
+	errStillListed = xerrors.New("❌ 外したはずの検査が宣言に残っています")
 )
 
 // plan は、apply が書き換えるものを書く前にすべて決めたもの。
@@ -411,8 +414,14 @@ func dropReleaseChecks(root string, ds []domain, p *plan) error {
 	if err != nil {
 		return xerrors.Wrapf(errRead, "%s: %v", releasecheckdecl.File, err)
 	}
-	if _, err := releasecheckdecl.Parse(out); err != nil {
+	after, err := releasecheckdecl.Parse(out)
+	if err != nil {
 		return xerrors.Join(errRead, xerrors.Wrapf(err, "%s から外した後", releasecheckdecl.File))
+	}
+	for _, name := range found {
+		if _, other := after.OtherChecks[name]; slices.Contains(after.CommonChecks, name) || other {
+			return xerrors.Wrapf(errStillListed, "%s: %s", releasecheckdecl.File, name)
+		}
 	}
 	p.droppedReleaseChecks = append(p.droppedReleaseChecks, found...)
 	p.writes[releasecheckdecl.File] = string(out)

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -284,9 +283,23 @@ func parseCatFile(out []byte, oids []string) ([][]byte, error) {
 	return blobs, nil
 }
 
-// runAgentCheck は、root の mise.toml を読み、エージェント専用の道具の検査を走らせて結果を out へ出します。
+// indexMise は、照らすファイルと同じ index から mise.toml を読みます。作業ツリーから読むと、1回の起動の中で表は
+// 作業ツリー、照らす中身は index と、読む元が割れる。
+func indexMise(root string, read indexReader) ([]misetoml.Entry, error) {
+	got, err := read(root, miseFile)
+	if err != nil {
+		return nil, err
+	}
+	if len(got) != 1 || got[0].path != miseFile || (got[0].mode != modeFile && got[0].mode != modeExec) {
+		return nil, xerrors.Wrapf(errAgentScanIndex, "%s が index に通常のファイルとして1件ありません", miseFile)
+	}
+
+	return misetoml.Parse(got[0].body)
+}
+
+// runAgentCheck は、root の index の mise.toml を読み、エージェント専用の道具の検査を走らせて結果を out へ出します。
 func runAgentCheck(root string, out io.Writer, tools map[string]string, roots []string, read indexReader) error {
-	entries, err := misetoml.ParseFile(filepath.Join(root, miseFile))
+	entries, err := indexMise(root, read)
 	if err != nil {
 		return err
 	}

@@ -365,6 +365,22 @@ func Test_gitIndexFiles(t *testing.T) {
 		assert.Contains(t, err.Error(), ".makefiles/b.mk:2")
 	})
 
+	// 照らす経路の下の submodule を列挙から落とすと、照らさないまま件数だけが減る。
+	t.Run("gitlink は中身を読まずに mode 160000 で返し、照らすときに errAgentScanIndex にする", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, nil)
+		git("add", "docker")
+		git("update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,docker/sub")
+
+		got, err := gitIndexFiles(root, "docker")
+		require.NoError(t, err)
+		assert.Contains(t, got, indexFile{path: "docker/sub", mode: modeGitlink})
+		assert.Contains(t, got, indexFile{path: "docker/tools/Dockerfile", mode: modeFile, body: []byte("FROM scratch\n")})
+
+		_, err = checkAgentTools(entriesOf(t, agentMise), testAgentTools, []string{"docker"}, gitIndexFiles, root)
+		require.ErrorIs(t, err, errAgentScanIndex)
+	})
+
 	t.Run("symlink は mode 120000 で返す", func(t *testing.T) {
 		t.Parallel()
 		root, git := gitRepo(t, nil)
@@ -396,6 +412,67 @@ func Test_gitIndexFiles_外側のgit環境(t *testing.T) {
 		got, err := gitIndexFiles(root, "docker")
 		require.NoError(t, err)
 		assert.Equal(t, []indexFile{{path: "docker/tools/Dockerfile", mode: modeFile, body: []byte("FROM scratch\n")}}, got)
+	})
+}
+
+func Test_indexMise(t *testing.T) {
+	t.Parallel()
+
+	// pre-commit で部分的に stage したとき、commit に入るのは index の中身。表も同じ元から読む。
+	t.Run("作業ツリーと食い違っても、index の mise.toml を読む", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, nil)
+		git("add", miseFile)
+		require.NoError(t, os.WriteFile(filepath.Join(root, miseFile), []byte("[tools]\ngo = \"1.27.1\"\n"), 0o600))
+
+		got, err := indexMise(root, gitIndexFiles)
+		require.NoError(t, err)
+		_, ok := misetoml.Lookup(got, "aqua:rtk-ai/rtk")
+		assert.True(t, ok)
+	})
+
+	for name, files := range map[string][]indexFile{
+		"無い":      nil,
+		"symlink": {{path: miseFile, mode: modeSymlink, body: []byte("x")}},
+		"別のパスだけ":  {{path: "other.toml", mode: modeFile, body: []byte(agentMise)}},
+		"2件ある":    {{path: miseFile, mode: modeFile, body: []byte(agentMise)}, {path: miseFile, mode: modeFile, body: []byte(agentMise)}},
+	} {
+		t.Run("index の mise.toml が"+name+"なら errAgentScanIndex", func(t *testing.T) {
+			t.Parallel()
+			_, err := indexMise("", func(string, string) ([]indexFile, error) { return files, nil })
+			require.ErrorIs(t, err, errAgentScanIndex)
+		})
+	}
+
+	t.Run("読み手が失敗すればそのエラー", func(t *testing.T) {
+		t.Parallel()
+		boom := xerrors.New("index の失敗")
+		_, err := indexMise("", func(string, string) ([]indexFile, error) { return nil, boom })
+		require.ErrorIs(t, err, boom)
+	})
+
+	t.Run("中身を解釈できなければエラー", func(t *testing.T) {
+		t.Parallel()
+		_, err := indexMise("", func(string, string) ([]indexFile, error) {
+			return []indexFile{{path: miseFile, mode: modeFile, body: []byte("[tools]\nbroken line\n")}}, nil
+		})
+		require.ErrorIs(t, err, misetoml.ErrInvalidLine)
+	})
+}
+
+// git add -N の項目は index では空の blob。commit に入るのも空なので、空として照らす。
+func Test_gitIndexFiles_intentToAdd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("git add -N の項目は空の中身で返す", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, map[string]string{"docker/new.sh": "rtk ls\n"})
+		git("add", "docker/tools/Dockerfile")
+		git("add", "-N", "docker/new.sh")
+
+		got, err := gitIndexFiles(root, "docker")
+		require.NoError(t, err)
+		assert.Contains(t, got, indexFile{path: "docker/new.sh", mode: modeFile, body: []byte{}})
 	})
 }
 
@@ -477,10 +554,10 @@ func Test_runAgentCheck(t *testing.T) {
 		assert.Empty(t, out.String())
 	})
 
-	t.Run("mise.toml を読めなければエラー", func(t *testing.T) {
+	t.Run("mise.toml が index に無ければ errAgentScanIndex", func(t *testing.T) {
 		t.Parallel()
 		root := agentTree(t, nil)
 		require.NoError(t, os.Remove(filepath.Join(root, miseFile)))
-		require.ErrorIs(t, runAgentCheck(root, &bytes.Buffer{}, testAgentTools, testRoots, walkIndex), os.ErrNotExist)
+		require.ErrorIs(t, runAgentCheck(root, &bytes.Buffer{}, testAgentTools, testRoots, walkIndex), errAgentScanIndex)
 	})
 }
