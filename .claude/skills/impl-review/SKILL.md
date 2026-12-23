@@ -1,7 +1,7 @@
 ---
 name: impl-review
 description: >-
-  Local adversarial, low-bias review of THE CHANGE ITSELF, run on a model different from the implementer's, with lenses for ADR conformance, gate discipline, security, correctness and declaration drift — plus a mechanical stage that actually runs the gates the change touches. Scope (changed files / branch-vs-base diff / specific paths) and reviewer model are confirmed at the start, along with the model of an additional Codex CLI reviewer whenever the chosen scope lets it run (`--codex-model <model>` presets it, `--codex-model none` disables it); findings are reported in Japanese and posted to the branch's PR as inline comments by default (`--no-comment` to skip). Read-only on source — every lens reports and the user fixes. Use before commit / PR to get an independent second opinion the implementer's own model would not surface. Its subject is the implementation and nothing else: it carries no test lens and no comment lens and chains no other skill — `/test-review` is the peer asked for separately under the Review Phase Protocol in `AGENTS.md`, and the comment stock is `/settle-comments`, which runs as the last step of implementing rather than as a review. Do NOT use it to review tests (`test-review`) or comments (`settle-comments`).
+  Local adversarial, low-bias review of THE CHANGE ITSELF, run on a model different from the implementer's, with lenses for ADR conformance, gate discipline, security, correctness, declaration drift and documentation accuracy — plus a mechanical stage that actually runs the gates the change touches. Scope (changed files / branch-vs-base diff / specific paths) and reviewer model are confirmed at the start, along with the model of an additional Codex CLI reviewer whenever the chosen scope lets it run (`--codex-model <model>` presets it, `--codex-model none` disables it); findings are reported in Japanese and posted to the branch's PR as inline comments by default (`--no-comment` to skip). Read-only on source — every lens reports and the user fixes. Use before commit / PR to get an independent second opinion the implementer's own model would not surface. Its subject is the implementation and nothing else: it carries no test lens and no comment lens and chains no other skill — `/test-review` is the peer asked for separately under the Review Phase Protocol in `AGENTS.md`, and the comment stock is `/settle-comments`, which runs as the last step of implementing rather than as a review. Do NOT use it to review tests (`test-review`) or comments (`settle-comments`).
 ---
 
 # Impl Review
@@ -24,7 +24,7 @@ Do NOT use this skill for:
 
 | | |
 | --- | --- |
-| **Owns** | 変更そのもの（adr-conformance / gate-discipline / security / correctness / declaration-drift） |
+| **Owns** | 変更そのもの（adr-conformance / gate-discipline / security / correctness / declaration-drift / doc-accuracy） |
 | **Never** | テスト観点（`test-review`）/ コメント観点（`settle-comments`）/ 他スキルの呼び出し |
 | **Starts when** | レビュー可能な差分とその意図が存在するとき |
 | **Stops when** | tier 1 の finding が人間の設計判断を要するとき |
@@ -55,7 +55,7 @@ called it "high". The tiers in the Step 2 table are that ranking:
 | --- | --- | --- |
 | 1 | `adr-conformance`, `adr-placement` | 決定に従っているか、その決定が正しい範囲を拘束しているか —— コードが**何であるべきか** |
 | 2 | `gate-discipline`, `security`, `correctness` | それが**働くか** —— とくに、検査が黙って範囲を縮めていないか |
-| 3 | `declaration-drift` | 宣言と実態が**離れていないか** |
+| 3 | `declaration-drift`, `doc-accuracy` | 宣言と実態が**離れていないか** |
 
 **A change at a higher tier propagates downward; a lower tier does not, as a rule, act on a higher
 one.** ADR に反する実装を直せば、その実装に対して検証した振る舞いは無効になる。命名の指摘が決定を
@@ -184,7 +184,9 @@ Spawn all finders concurrently (issue every `Agent` call in a single message). A
 from Core Idea — pass the Step 0 user-selected reviewer model to every `Agent` call via the `model`
 parameter.
 
-すべて `adversarial-reviewer` を使う（`agentType: "adversarial-reviewer"`、`label` は `find:<lens>`）。
+`doc-accuracy` のほかは `adversarial-reviewer` を使う（`agentType: "adversarial-reviewer"`、`label` は `find:<lens>`）。
+`doc-accuracy` は散文の主張を実物で確かめる専用の役 `doc-reviewer` を使う（`agentType: "doc-reviewer"`、`label` は `find:doc-accuracy`）。
+どちらにも Step 0 で選んだ reviewer のモデルを渡し、所見は同じく Step 3 の `review-verifier` を通す。
 **同じメッセージで Step 2a の Codex を background で起動する。**
 
 | Finder | Tier | Run when | 見るもの |
@@ -195,6 +197,7 @@ parameter.
 | `security` | 2 | always | 最小権限、資格情報の経路、秘密の露出、注入 |
 | `correctness` | 2 | always | 論理の誤り、境界、エラーの扱い |
 | `declaration-drift` | 3 | 宣言を触れたとき | 宣言を読む側がすべて追随しているか。版・パターン・許可リストの二重化 |
+| `doc-accuracy` | 3 | 文書（`**/README.md`・`docs/**`・`usecases/*/docs/**`。`.claude/**`・`.codex/**` を除く）を触れたとき | 変わった散文の主張が木と合っているか、検査手段の無い主張を足していないか（ADR-0701 決定12・13）。変わった宣言を読む側への波及は `declaration-drift` が見る。2つが同じ事実を返したら1件に畳み、`declaration-drift` の枠で書く |
 
 各プロンプトには必ず含める: レンズ名とその定義、base ref と変更ファイル一覧と diff、そして
 **その領域を所有する ADR へのポインタ**（`docs/adr/README.md` と、該当する ADR のパス）。
@@ -387,7 +390,7 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 
 - ✅ Guarantee reviewer model ≠ implementer model (user selects it in Step 0; warn + confirm if they pick the implementer's model).
 - ✅ Rank findings by tier (Precedence): order the report by tier, hold lower-tier findings that wait on a higher one, fold duplicate facts into the higher tier's framing, and ask the user when a lower-tier finding looks critical enough to outrank the tier above it.
-- ✅ Run finders concurrently (one message, multiple `Agent` calls) via `adversarial-reviewer`, one per lens, and launch the Codex reviewer (Step 2a) in the same message.
+- ✅ Run finders concurrently (one message, multiple `Agent` calls) — `adversarial-reviewer` for every lens except `doc-accuracy`, which runs on `doc-reviewer` — and launch the Codex reviewer (Step 2a) in the same message.
 - ✅ Count findings by origin (Claude のレンズ / Codex / 両方), and state on the `Codex:` line which model ran and why — or why it did not run.
 - ✅ Independently verify every finding before reporting; drop REFUTED.
 - ✅ 触れた区分に対応するゲートを実際に走らせ、その出力を**それ自身が報告したとおりに**載せる。落ちたゲートは findings より先に置く。
@@ -408,7 +411,7 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 - [ ] Scope confirmed via `AskUserQuestion`; base ref resolved.
 - [ ] Reviewer model selected in Step 0 and verified ≠ implementer model (warn + confirm if same).
 - [ ] Codex model recommended from the change with a reason (or taken from `--codex-model`); Step 2a run on a tree taken out by `git archive` (no `.git`, no `tmp/`) that was removed afterwards — or its absence / failure reported.
-- [ ] Finders fanned out concurrently via `adversarial-reviewer`（触れた区分に応じて `gate-discipline` / `declaration-drift` を含める）— no test lens, no comment lens.
+- [ ] Finders fanned out concurrently via `adversarial-reviewer`（触れた区分に応じて `gate-discipline` / `declaration-drift` を含める）と、文書を触れたときの `doc-reviewer`（`doc-accuracy`）— no test lens, no comment lens.
 - [ ] Duplicate facts folded into the higher tier; report ordered by tier then severity; lower-tier findings waiting on a higher one marked `保留`.
 - [ ] Every finding independently verified — Codex's included; REFUTED dropped (count kept, by origin).
 - [ ] 触れた区分のゲートを実際に走らせ、その出力を報告へ載せた（落ちたゲートは findings より先）。
