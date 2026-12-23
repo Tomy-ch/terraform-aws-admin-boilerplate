@@ -441,7 +441,6 @@ jobs:
       - name: Run codex rules check
         run: make codex-rules-check RUNNER_MODE=host
 
-      # 編集先を統べる文書を引く表の行が、追跡されたファイルと文書を指しているか。
       # 何を見るかは scripts/README.md の doc-router-lint 行が持つ。
       - name: Run doc router lint
         run: make doc-router-lint RUNNER_MODE=host

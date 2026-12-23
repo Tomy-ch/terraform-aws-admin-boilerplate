@@ -165,8 +165,7 @@ func Test_noticeWithin(t *testing.T) {
 	})
 }
 
-// TestNotice_外側のgit環境 は、hook が渡す GIT_DIR・GIT_INDEX_FILE を継いでも、指定した木を読むことを固定します。
-// t.Setenv を使うので並行にしない。
+// TestNotice_外側のgit環境 は t.Setenv を使うので並行にしない。
 func TestNotice_外側のgit環境(t *testing.T) {
 	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、指定した木を読む", func(t *testing.T) {
 		root, git := gitRepo(t)
@@ -221,7 +220,6 @@ func killedErr(t *testing.T) error {
 	return xerrors.Wrapf(err, "git")
 }
 
-// exitErr は、終了コード code の *exec.ExitError を返します。
 func exitErr(t *testing.T, code int) error {
 	t.Helper()
 	err := exec.CommandContext(t.Context(), "sh", "-c", "exit "+strconv.Itoa(code)).Run()
@@ -525,8 +523,7 @@ func Test_reason(t *testing.T) {
 	})
 }
 
-// Test_runGit_止めた子孫 は、子孫が出力を開いたまま止まる git を、取り消した後に待ち続けないことを固定します。
-// t.Setenv を使うので並行にしない。
+// Test_runGit_止めた子孫 は t.Setenv を使うので並行にしない。
 func Test_runGit_止めた子孫(t *testing.T) {
 	t.Run("取り消した後、子孫がパイプを開いたままでも戻る", func(t *testing.T) {
 		bin := t.TempDir()

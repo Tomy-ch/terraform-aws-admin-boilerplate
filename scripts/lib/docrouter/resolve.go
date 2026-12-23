@@ -11,7 +11,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// readme は、上へ辿って探す README の名前。
 const readme = "README.md"
 
 // Resolve は、リポジトリ直下からの相対パス p の編集を統べる文書を返します。先頭は p の親から上へ辿って最初に

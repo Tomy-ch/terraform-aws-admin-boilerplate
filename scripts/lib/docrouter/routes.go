@@ -44,7 +44,8 @@ type Route struct {
 
 var lineRe = regexp.MustCompile(`^([^\s=#]+)[ \t]*=[ \t]*([^#]*?)[ \t]*#[ \t]*(\S.*)$`)
 
-// Parse は表の中身を読みます。データの行（空行と `#` で始まる行のほか）は、どれも Route にならなければ ErrLine。
+// Parse は表の中身を読みます。データの行（空行と `#` で始まる行のほか）を1行も読み飛ばさず、Route にできない行が
+// あればエラー（ErrLine・ErrPath・ErrDuplicate）。
 func Parse(content []byte) ([]Route, error) {
 	var routes []Route
 	seen := map[string]int{}
@@ -127,7 +128,6 @@ func globRe(glob string) *regexp.Regexp {
 	return regexp.MustCompile("(?s)^" + strings.Join(parts, ".*") + "$")
 }
 
-// errLink は、道の途中に symlink があること。
 var errLink = xerrors.New("symlink を通ります")
 
 // lstatNoLink は、root からの相対パス rel の各成分を Lstat し、途中か末尾に symlink があれば ErrNotRegular を

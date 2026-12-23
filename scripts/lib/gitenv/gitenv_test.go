@@ -36,8 +36,7 @@ func TestEnvContext(t *testing.T) {
 	})
 }
 
-// TestEnvContext_起動後の取り消し は、子孫が出力を開いたまま止まる git を、起動した後で打ち切れることを固定します。
-// t.Setenv を使うので並行にしない。
+// TestEnvContext_起動後の取り消し は t.Setenv を使うので並行にしない。
 func TestEnvContext_起動後の取り消し(t *testing.T) {
 	t.Run("一覧の照会を起動した後に取り消しても、パイプを待ち続けず ErrNames で戻る", func(t *testing.T) {
 		started := stuckGit(t)

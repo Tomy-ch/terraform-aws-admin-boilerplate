@@ -267,8 +267,7 @@ func Test_globHits(t *testing.T) {
 	})
 }
 
-// Test_gitLsFiles_外側のgit環境 は、hook が渡す GIT_DIR・GIT_INDEX_FILE を継いでも root の木を列挙することを
-// 固定します。t.Setenv を使うので並行にしない。
+// Test_gitLsFiles_外側のgit環境 は t.Setenv を使うので並行にしない。
 func Test_gitLsFiles_外側のgit環境(t *testing.T) {
 	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の追跡ファイルを返す", func(t *testing.T) {
 		root := initRepo(t, "a.txt")
