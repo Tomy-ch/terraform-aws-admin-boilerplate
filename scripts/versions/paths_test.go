@@ -102,6 +102,13 @@ func Test_pathsInputs(t *testing.T) {
 	})
 }
 
+func Test_ruleFiles(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []string{"x/only-here", toolsDockerfile}, ruleFiles([]rule{{file: "x/only-here"}, {file: toolsDockerfile}}))
+	assert.Empty(t, ruleFiles(nil))
+}
+
 func Test_statPath(t *testing.T) {
 	t.Parallel()
 

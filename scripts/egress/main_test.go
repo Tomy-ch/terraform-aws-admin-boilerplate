@@ -1578,11 +1578,30 @@ func Test_pathsInputs(t *testing.T) {
 
 	t.Run("root を辿れなければその誤りを返す", func(t *testing.T) {
 		t.Parallel()
+		repo := t.TempDir()
+		res := "resource \"aws_s3_bucket\" \"b\" {}\n"
+		for _, f := range []string{"env/t/main.tf", "env/t/identity/main.tf", "usecases/u/reference/main.tf"} {
+			writeFile(t, repo, f, res)
+		}
 		d, err := egressdecl.Parse(testSSOT + "\n[root.\"env/none\"]\njobs = [\"a.yaml:one\"]\n")
 		require.NoError(t, err)
-		_, err = pathsInputs(t.TempDir(), d)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "Terraform の設定ファイル（*.tf）が無いディレクトリ", "root のディレクトリが無いことを返す")
+		_, err = pathsInputs(repo, d)
+		require.ErrorIs(t, err, egressdecl.ErrNoTerraform)
+		assert.Contains(t, err.Error(), "env/none")
+	})
+
+	t.Run("reference の root を辿れなければその誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		res := "resource \"aws_s3_bucket\" \"b\" {}\n"
+		writeFile(t, repo, "env/t/main.tf", res)
+		writeFile(t, repo, "env/t/identity/main.tf", res)
+		writeFile(t, repo, "usecases/u/reference/main.tf", "module \"m\" {\n  source = \"../../../modules/none\"\n}\n")
+		d, err := egressdecl.Parse(testSSOT + "\n[root.\"env/t\"]\njobs = [\"a.yaml:one\"]\n")
+		require.NoError(t, err)
+		_, err = pathsInputs(repo, d)
+		require.ErrorIs(t, err, egressdecl.ErrNoTerraform)
+		assert.Contains(t, err.Error(), "modules/none")
 	})
 
 	t.Run("reference の root が無ければ ErrNoReferenceRoots", func(t *testing.T) {

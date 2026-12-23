@@ -253,10 +253,12 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
 		repo := fixture(t, `[]`)
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "ext.mk"), []byte("ext:\n\tscan other\n"), 0o600))
 		err := run([]string{"-repo", repo}, &out, ls("dir/a"), []external{extCheck})
 		require.ErrorIs(t, err, errFindings)
-		assert.Contains(t, out.String(), "❌ check-paths-lint: 1 件")
+		assert.Contains(t, out.String(), "❌ check-paths-lint: 2 件\n")
 		assert.Contains(t, out.String(), "検査 ext の paths が空です")
+		assert.Contains(t, out.String(), "target ext の recipe に")
 	})
 
 	t.Run("違反が無ければ成功を報告する", func(t *testing.T) {
@@ -307,23 +309,56 @@ func Test_externals(t *testing.T) {
 		}
 	})
 
-	// 木に無い候補の名前を足すと、本物の登録がそれを名指して落とす。
-	for _, cand := range []string{".mise.toml", ".dockerignore", ".mise/conf.d/a.toml", "zizmor.yaml", "trivy.yaml", ".trivyignore", "x/requirements.txt", "web/yarn.lock", "x/uv.lock"} {
-		t.Run("候補 "+cand+" を足すと落ちる", func(t *testing.T) {
+	// 木に無い候補の名前を足すと、本物の登録の、その候補を読む検査がそれを名指して落とす。
+	for _, c := range []struct{ cand, check, want string }{
+		{".mise.toml", "versions-check", ".mise.toml"},
+		{".dockerignore", "versions-check", ".dockerignore"},
+		{".mise/conf.d/a.toml", "versions-check", ".mise/conf.d/"},
+		{"zizmor.yaml", "zizmor", "zizmor.yaml"},
+		{"trivy.yaml", "trivy-fs", "trivy.yaml"},
+		{".trivyignore", "trivy-fs", ".trivyignore"},
+		{"x/uv.lock", "trivy-fs", "x/uv.lock"},
+		{"web/yarn.lock", "trivy-fs", "web/"},
+		{"x/requirements.txt", "trivy-fs", "x/requirements.txt"},
+		// sample:begin
+		{"x/requirements.txt", "dependency-review", "x/requirements.txt"},
+		// sample:end
+	} {
+		t.Run("候補 "+c.cand+" を足すと "+c.check+" が落ちる", func(t *testing.T) {
 			t.Parallel()
-			f, err := judge(repo, decl, append(slices.Clone(tracked), cand), externals)
+			f, err := judge(repo, decl, append(slices.Clone(tracked), c.cand), externals)
 			require.NoError(t, err)
-			require.NotEmpty(t, f)
-			want := cand
-			if cand == ".mise/conf.d/a.toml" {
-				want = ".mise/conf.d/"
-			}
-			if cand == "web/yarn.lock" {
-				want = "web/"
-			}
-			assert.True(t, slices.ContainsFunc(f, func(x lintreport.Finding) bool { return strings.Contains(x.Message, " "+want+" ") }), "%v", f)
+			prefix := "検査 " + c.check + " の走査器が読む " + c.want + " の変化"
+			assert.True(t, slices.ContainsFunc(f, func(x lintreport.Finding) bool { return strings.HasPrefix(x.Message, prefix) }), "%s を探す: %v", prefix, f)
 		})
 	}
+
+	t.Run("本物の versions-check の登録は、起動の行に target を足すと落とす", func(t *testing.T) {
+		t.Parallel()
+		i := slices.IndexFunc(externals, func(e external) bool { return e.check == "versions-check" })
+		require.GreaterOrEqual(t, i, 0)
+		e := externals[i]
+		require.Len(t, e.runLines, 1)
+		files := map[string]string{}
+		for _, f := range append(makeFiles(tracked), e.runLines[0].file) {
+			raw, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(f)))
+			require.NoError(t, err)
+			files[f] = string(raw)
+		}
+		ok := writeRepo(t, files)
+		got, err := premiseFindings(ok, makeFiles(tracked), e)
+		require.NoError(t, err)
+		assert.Empty(t, got, "写した木では前提のとおり")
+
+		wf := e.runLines[0].file
+		files[wf] = strings.Replace(files[wf], " RUNNER_MODE=host 2>&1", " md-lint RUNNER_MODE=host 2>&1", 1)
+		require.Contains(t, files[wf], " md-lint RUNNER_MODE=host 2>&1", "起動の行を書き換えられた")
+		bad := writeRepo(t, files)
+		got, err = premiseFindings(bad, makeFiles(tracked), e)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, wf, got[0].File)
+	})
 }
 
 func Test_workflowRuns(t *testing.T) {
@@ -444,6 +479,14 @@ func Test_premiseFindings(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Message, "2 件")
+	})
+
+	t.Run("起動の行の前後の空白は字面に数えない", func(t *testing.T) {
+		t.Parallel()
+		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: |\n          set -e\n            make t RUNNER_MODE=host  \n"})
+		got, err := premiseFindings(r, nil, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
+		require.NoError(t, err)
+		assert.Empty(t, got)
 	})
 
 	t.Run("起動の行に target を足すと落とす", func(t *testing.T) {

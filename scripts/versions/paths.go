@@ -30,9 +30,7 @@ const dockerIgnore = ".dockerignore"
 func pathsInputs(root string) ([]checksdecl.Input, error) {
 	files := []string{miseFile, misetoml.LockFile, pyToolsReqs, layerDeclFile, nodeToolsPkg, pnpmWorkspace,
 		setupMiseAction, toolsDockerfile, hostToolsMake}
-	for _, r := range rules(declared{}) {
-		files = append(files, r.file)
-	}
+	files = append(files, ruleFiles(rules(declared{}))...)
 	files = append(files, path.Dir(nodeToolsPkg)+"/", path.Dir(pyToolsReqs)+"/", path.Dir(path.Dir(toolsDockerfile))+"/")
 	for _, r := range agentScanRoots {
 		_, dir, err := statPath(root, r)
@@ -67,6 +65,15 @@ func pathsInputs(root string) ([]checksdecl.Input, error) {
 		out = append(out, checksdecl.GoToolInputs(tool)...)
 	}
 	return out, nil
+}
+
+// ruleFiles は、写しの規則 rs の写し先を返します。規則に写し先を足せば、入力にも足される。
+func ruleFiles(rs []rule) []string {
+	out := make([]string, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, r.file)
+	}
+	return out
 }
 
 // statPath は、root からの相対パス p が在るかと、ディレクトリかを返します。無いことは失敗にせず、それ以外の失敗は
