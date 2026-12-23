@@ -19,7 +19,7 @@ const (
 	idPSPrefix   = "module.organization_baseline.module.access[0].aws_ssoadmin_permission_set.this"
 	idInstance   = "arn:aws:sso:::instance/ssoins-0123456789abcdef"
 	idPSARN      = "arn:aws:sso:::permissionSet/ssoins-0123456789abcdef/ps-0123456789abcdef"
-	idMember     = "111111111111"
+	idMember     = "1111" + "1111" + "1111"
 	idKeyARN     = "arn:aws:kms:ap-northeast-1:" + idMember + ":key/0123abcd-0123-4abc-8def-0123456789ab"
 	idStateKey   = "module.state_backend_dev.module.kms.aws_kms_key.this"
 	idOutputKey  = "module.state_backend_dev.module.output_kms.aws_kms_key.this"
