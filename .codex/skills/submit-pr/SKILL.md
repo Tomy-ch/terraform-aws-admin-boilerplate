@@ -306,6 +306,12 @@ Step 6's push already updated the PR's diff. Do NOT touch the PR's title or body
 gh pr edit <number> [--title "<new-title>"] [--body-file "<body-file>"]
 ```
 
+PR を新規作成した直後だけ打刻し、既存 PR の更新時は省く。
+
+```bash
+make -s closed-loop-mark NAME=prOpenedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
+
 ### 起点の issue の紐付けを照らす
 
 Step 4 で起点の issue がすでに `CLOSED` だった場合は、照合を省き、その状態を報告に書く。手で閉じる作業は不要である。
