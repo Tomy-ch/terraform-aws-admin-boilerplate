@@ -116,7 +116,9 @@ make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
 ### `agents/`
 
 エージェントの作業を支える入口 —— ターゲットを静かに走らせる `ai-<target>`（「補足」）、sync-ai の移植の契約を
-Codex へ渡す入口と、Codex に走らせない make target の rules の生成と照合。何をどこに置くかは `.codex/README.md` が、rules の分類は `scripts/codex-rules` が持つ。
+Codex へ渡す入口、エージェントに走らせない・確かめてから走らせる操作の Codex の rules と Claude Code の設定の生成と照合、
+Claude Code の hook の binary の build。何をどこに置くかは `.codex/README.md` と `.claude/README.md` が、分類と行の表は
+`scripts/lib/agentrules` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS agents/ -->
 

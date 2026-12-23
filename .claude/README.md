@@ -1,0 +1,53 @@
+# `.claude/`
+
+このリポジトリで Claude Code が読む設定を置く。リポジトリの規約は AGENTS.md が持ち、ここには置き場と、Claude で道具を使うときの運用だけを書く。
+
+## 置き場
+
+| パス | 中身 |
+| --- | --- |
+| `skills/<名前>/` | スキル。`SKILL.md` と、それが読む参照 |
+| `agents/<名前>.md` | subagent の役 |
+| `settings.json` | 権限の規則（deny・ask・allow）と hook の登録。`make codex-rules-apply` の生成物で、手で編集しない（Edit も deny にしてある）。正本は `scripts/lib/agentrules` の宣言と make target の宣言で、Codex の rules（`.codex/rules/`）と同じ宣言から作る。個人の設定は `settings.local.json`（commit しない）に置く |
+
+## 権限と hook
+
+`settings.json` は2つの層を持つ。
+
+| 層 | 何をするか | 外せるか |
+| --- | --- | --- |
+| 静的な規則 | `permissions.deny`・`ask`・`allow`。その綴りに当たる起動がすべてその判定になるものだけを置く | deny は hook でも allow でも外せない |
+| command-guard | Bash の PreToolUse の hook。コマンドを shell として読み、包み（`env`・`sudo`・`xargs`・`sh -c`・`rtk` ほか）と後ろへ置いた option を見て、例外を持つ判定（make の target・`git push` の宛先・`gh api` の method と path・`aws s3 cp` の向き）を出す | deny は exit 2 で止める |
+
+- **非対話の起動（`claude -p`）では、ask はどの mode でも deny と同じになる**（実測、Claude Code 2.1.351）。確認を出す相手が居ないからである。対話のセッションでは、AWS の既定の ask は「確かめて選り分ける」の意味で効き、非対話の起動では止まる。
+- **プロジェクトの allow（rtk の読み取りの5つの形を含む）は、workspace trust を受け入れるまで無視される**（実測）。deny・ask・hook は trust の前から効く。
+- **hook の ask は allow に勝つ**（実測）。allow の綴りに当たっても、command-guard が ask を返せば確認になる。
+- AWS は既定で ask にし、書き込み・権限とタグの変更・秘密と資格情報を返す読み取り・認証と `--debug` を deny にする。名指しの操作の静的な規則は、global option の無い `aws <サービス> <操作>` と、在る `aws * <サービス> <操作>` の2形を並べる —— 途中の `*` の前後の空白は両方要り、`*` は前後の空白を飛び越えない（実測）。
+- 直に打つ `terraform plan`・backend つきの `init`・`output`・`show`・`test` と `gh pr merge` は素通しにする。apply・destroy・import・state の書き換え・`providers lock` は deny。
+- 宣言を変えたら `make codex-rules-apply` で設定を、`make agent-hook-build` で binary を作り直す。どちらかが古いと command-guard は判定せずに知らせる（次の節）。
+
+## command-guard の状態
+
+起動部は `scripts/agent-hook/launch.sh`、binary は `make agent-hook-build` が `tmp/bin/agent-hook` に作る。binary は起動のたびに、埋め込んだ入力の hash を今の source と、設定が渡す契約の版を自分の表と照らす。
+
+| 状態 | 誰が見つけるか | 知らせ | guard だけが止める操作 |
+| --- | --- | --- | --- |
+| 正常 | | deny・ask のときだけ | 止まる |
+| binary が無い | 起動部 | `make agent-hook-build` を案内する1行、exit 1 | 止まらない（静的な規則だけが効く） |
+| binary だけ古い | binary | `make agent-hook-build` を案内する1行、exit 1 | 同上 |
+| 設定だけ古い・新しい | binary | `make codex-rules-apply` と `make agent-hook-build` を案内する1行、exit 1 | 同上 |
+| 起動部が無い・木の直下を取れない | settings.json の command | 固定の1行、exit 1 | 同上 |
+| 入力の異常・panic | binary | 種類だけの固定の1行、exit 1 | 同上 |
+
+exit 1 は hook の誤りで、Claude Code は止めずに続ける。知らせは入力の断片と path を含まない。
+
+## 残るリスク
+
+設定と command-guard は誤って走らせることへの歯止めであり、資格情報を持たせないことに代わる境界ではない。
+
+- **サブディレクトリから起動すると、プロジェクトの設定が読まれない**（実測）。deny も hook も効かない。AGENTS.md はリポジトリか worktree の直下から起動することを求める。worktree から起動したときは、その worktree の写しの `settings.json` が読まれる（実測）。
+- **スクリプトと recipe の中は見ない。** `bash <script>.sh` の中、make の recipe の中、運用機構の binary を直に起動したときの中のコマンドは判定しない。make は target の名前と代入で判定する。
+- **command-guard が使えないとき、`aws s3 cp`・`sync` の upload は ask に落ちる。** 向きは静的な規則では見分けられず、deny は guard だけが出す。
+- **壊れた settings.json は、そのファイルの規則をすべて落とす**（実測。警告だけで続く）。手で編集せず、`make codex-rules-apply` が生成し、`make codex-rules-check` がずれを落とす。
+- **argv の先頭が字面で決まらないコマンド**（`$TOOL apply`）は、道具が分からないので判定しない。
+- **Codex には command-guard が無い。** Codex の rules は argv の先頭からの字句の一致だけで判定し、後ろへ置いた option・前へ置いた代入・包みを見ない（`.codex/README.md` の残るリスク）。
