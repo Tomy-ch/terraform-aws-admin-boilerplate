@@ -11,15 +11,13 @@ name: Config Scan
 
 on:
   push:
-    branches: # branch-set: ruleset
+    branches: # branch-set: deploy
       - 'admin'
       - 'security'
       - 'log-archive'
       - 'production'
       - 'staging'
       - 'develop'
-      - 'release/**'
-      - 'hotfix/**'
   workflow_dispatch:
   workflow_call:
 

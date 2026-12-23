@@ -2,9 +2,6 @@ package main
 
 import (
 	"bytes"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,10 +23,6 @@ const agentMise = "[tools]\n\"aqua:rtk-ai/rtk\" = \"1.3.0\"\n"
 
 var testRoots = []string{".makefiles", ".github", "docker", ".lefthook.yaml"}
 
-var testRuleDirs = []string{"docker/hook/", "docker/rules/"}
-
-var testNames = map[string]bool{"rtk": true}
-
 // agentTree は、探す経路を持つ木を作り、files を書いて root を返します。
 func agentTree(t *testing.T, files map[string]string) string {
 	t.Helper()
@@ -40,8 +33,6 @@ func agentTree(t *testing.T, files map[string]string) string {
 		".github/workflows/ci.yaml": "on: push\n",
 		"docker/tools/Dockerfile":   "FROM scratch\n",
 		".lefthook.yaml":            "pre-commit: {}\n",
-		"docker/hook/h.go":          "package hook\n",
-		"docker/rules/r.go":         "package rules\n",
 	}
 	for k, v := range files {
 		base[k] = v
@@ -55,24 +46,36 @@ func agentTree(t *testing.T, files map[string]string) string {
 	return root
 }
 
-// walkLister は、root の下を辿って path の下のファイルを返す lister の代わり（git を使わない）。
-func walkLister(root, path string) ([]string, error) {
-	var out []string
+// walkIndex は、root の下を辿って path の下のファイルを index の項目として返す indexReader の代わり（git を使わない）。
+// symlink は指す先を中身にして mode 120000 にする。
+func walkIndex(root, path string) ([]indexFile, error) {
+	var out []indexFile
 	err := filepath.Walk(filepath.Join(root, path), func(p string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() {
-			rel, _ := filepath.Rel(root, p)
-			out = append(out, filepath.ToSlash(rel))
+		if info.IsDir() {
+			return nil
 		}
+		rel, _ := filepath.Rel(root, p)
+		f := indexFile{path: filepath.ToSlash(rel), mode: modeFile}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			f.mode, f.body = modeSymlink, []byte(target)
+		} else if f.body, err = os.ReadFile(p); err != nil {
+			return err
+		}
+		out = append(out, f)
 
 		return nil
 	})
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
 
 	return out, err
 }
@@ -90,14 +93,8 @@ func Test_checkAgentTools(t *testing.T) {
 
 	check := func(t *testing.T, root string, tools map[string]string, roots []string) (int, error) {
 		t.Helper()
-		n, err := checkAgentTools(root, entriesOf(t, agentMise), tools, roots, testRuleDirs, walkLister)
 
-		return n.text, err
-	}
-	checkRules := func(t *testing.T, files map[string]string, ruleDirs []string) (agentScan, error) {
-		t.Helper()
-
-		return checkAgentTools(agentTree(t, files), entriesOf(t, agentMise), testAgentTools, testRoots, ruleDirs, walkLister)
+		return checkAgentTools(entriesOf(t, agentMise), tools, roots, walkIndex, root)
 	}
 
 	t.Run("宣言されていて、どの経路にも現れなければ、照らしたファイルの数を返す", func(t *testing.T) {
@@ -113,9 +110,16 @@ func Test_checkAgentTools(t *testing.T) {
 		require.ErrorIs(t, err, errNoAgentTool)
 	})
 
+	t.Run("表の誤りと経路の誤りが重なれば、表の誤りを先に返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := check(t, agentTree(t, nil), map[string]string{}, nil)
+		require.ErrorIs(t, err, errNoAgentTool)
+		require.NotErrorIs(t, err, errAgentScanEmpty)
+	})
+
 	t.Run("表の道具が mise.toml に無ければ errAgentToolOrphan", func(t *testing.T) {
 		t.Parallel()
-		_, err := checkAgentTools(agentTree(t, nil), entriesOf(t, "[tools]\ngo = \"1.27.1\"\n"), testAgentTools, testRoots, testRuleDirs, walkLister)
+		_, err := checkAgentTools(entriesOf(t, "[tools]\ngo = \"1.27.1\"\n"), testAgentTools, testRoots, walkIndex, agentTree(t, nil))
 		require.ErrorIs(t, err, errAgentToolOrphan)
 	})
 
@@ -129,22 +133,31 @@ func Test_checkAgentTools(t *testing.T) {
 	t.Run("列挙が失敗すればそのエラーを返す", func(t *testing.T) {
 		t.Parallel()
 		boom := xerrors.New("列挙の失敗")
-		_, err := checkAgentTools(agentTree(t, nil), entriesOf(t, agentMise), testAgentTools, testRoots, testRuleDirs,
-			func(string, string) ([]string, error) { return nil, boom })
+		_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, testRoots,
+			func(string, string) ([]indexFile, error) { return nil, boom }, agentTree(t, nil))
 		require.ErrorIs(t, err, boom)
 	})
 
-	t.Run("列挙したファイルが読めなければ、件数を返さずにエラー", func(t *testing.T) {
-		t.Parallel()
-		_, err := checkAgentTools(agentTree(t, nil), entriesOf(t, agentMise), testAgentTools, []string{"x"}, testRuleDirs,
-			func(root, p string) ([]string, error) {
-				if p == "x" {
-					return []string{"x/gone"}, nil
-				}
+	for _, mode := range []string{modeGitlink, "040000", ""} {
+		t.Run("通常のファイルでない index の項目（mode "+mode+"）は、照らさずに errAgentScanIndex", func(t *testing.T) {
+			t.Parallel()
+			read := func(string, string) ([]indexFile, error) {
+				return []indexFile{{path: "x/sub", mode: mode, body: []byte("rtk\n")}}, nil
+			}
+			_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, []string{"x"}, read, agentTree(t, nil))
+			require.ErrorIs(t, err, errAgentScanIndex)
+			require.NotErrorIs(t, err, errAgentToolUsed)
+		})
+	}
 
-				return walkLister(root, p)
-			})
-		require.ErrorIs(t, err, os.ErrNotExist)
+	t.Run("実行の mode（100755）のファイルも照らす", func(t *testing.T) {
+		t.Parallel()
+		read := func(string, string) ([]indexFile, error) {
+			return []indexFile{{path: "x/run.sh", mode: modeExec, body: []byte("#!/bin/sh\nrtk ls\n")}}, nil
+		}
+		_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, []string{"x"}, read, agentTree(t, nil))
+		require.ErrorIs(t, err, errAgentToolUsed)
+		assert.Contains(t, err.Error(), "x/run.sh:2")
 	})
 
 	t.Run("NUL を含むファイルは照らせないので errAgentScanBinary", func(t *testing.T) {
@@ -190,14 +203,12 @@ func Test_checkAgentTools(t *testing.T) {
 				target := targets[r]
 				require.NotEmpty(t, target, "本番の経路 %s に置く先を決めていない", r)
 				files := map[string]string{
-					"Makefile":                    "x:\n\t@true\n",
-					"docker-compose.yaml":         "services: {}\n",
-					"scripts/a/main.go":           "package main\n",
-					"scripts/agent-hook/main.go":  "package main\n",
-					"scripts/lib/agentrules/a.go": "package agentrules\n",
+					"Makefile":            "x:\n\t@true\n",
+					"docker-compose.yaml": "services: {}\n",
+					"scripts/a/main.go":   "package main\n",
 				}
 				files[target] = "x\nrtk ls\n"
-				_, err := checkAgentTools(agentTree(t, files), entriesOf(t, agentMise), testAgentTools, agentScanRoots, agentRuleDirs, walkLister)
+				_, err := check(t, agentTree(t, files), testAgentTools, agentScanRoots)
 				require.ErrorIs(t, err, errAgentToolUsed)
 				assert.Contains(t, err.Error(), target+":2")
 			})
@@ -251,118 +262,11 @@ func Test_checkAgentTools(t *testing.T) {
 		}
 	})
 
-	t.Run("規則の正本のディレクトリでは、名前の字句と .go 以外のデータを照らさない", func(t *testing.T) {
-		t.Parallel()
-		n, err := checkRules(t, map[string]string{
-			"docker/rules/r.go":             "package rules\n\n// rtk を拒む\nvar denied = []string{\"rtk\", \"rtk ls\"}\n",
-			"docker/rules/testdata/x.rules": "rtk\n",
-			"docker/hook/v.jsonl":           "{\"cmd\":\"rtk ls\"}\n",
-		}, testRuleDirs)
-		require.NoError(t, err)
-		assert.Equal(t, agentScan{text: 4, goFiles: 2}, n)
-	})
-
-	t.Run("規則の正本のディレクトリの中で rtk を起動する形は、ファイルと行を名指して errAgentToolUsed", func(t *testing.T) {
-		t.Parallel()
-		for name, tc := range map[string]struct {
-			files map[string]string
-			want  string
-		}{
-			"exec.Command の literal": {files: map[string]string{
-				"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"rtk\", \"ls\")\n",
-			}, want: "docker/rules/r.go:5"},
-			"別名の import": {files: map[string]string{
-				"docker/hook/h.go": "package hook\n\nimport ex \"os/exec\"\n\nvar c = ex.Command(\"rtk\")\n",
-			}, want: "docker/hook/h.go:5"},
-			"同じファイルの定数": {files: map[string]string{
-				"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nconst tool = \"/usr/local/bin/rtk\"\n\nvar c = exec.Command(tool)\n",
-			}, want: "docker/rules/r.go:7"},
-			"同じパッケージの別のファイルの定数": {files: map[string]string{
-				"docker/rules/c.go": "package rules\n\nconst tool = \"rtk\"\n",
-				"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(tool)\n",
-			}, want: "docker/rules/r.go:5"},
-			"sh -c の後ろの literal": {files: map[string]string{
-				"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"sh\", \"-c\", \"rtk ls\")\n",
-			}, want: "docker/rules/r.go:5"},
-			"_test.go の中": {files: map[string]string{
-				"docker/rules/r_test.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"rtk\")\n",
-			}, want: "docker/rules/r_test.go:5"},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				_, err := checkRules(t, tc.files, testRuleDirs)
-				require.ErrorIs(t, err, errAgentToolUsed)
-				assert.Contains(t, err.Error(), tc.want)
-			})
-		}
-	})
-
-	t.Run("規則の正本の外の .go の字句は従来どおり拒む", func(t *testing.T) {
-		t.Parallel()
-		_, err := checkRules(t, map[string]string{"docker/tools/x.go": "package tools\n\n// rtk\n"}, testRuleDirs)
-		require.ErrorIs(t, err, errAgentToolUsed)
-		assert.Contains(t, err.Error(), "docker/tools/x.go:3")
-	})
-
-	t.Run("前方一致する隣のディレクトリは除かない", func(t *testing.T) {
-		t.Parallel()
-		_, err := checkRules(t, map[string]string{"docker/rulesx/a.txt": "rtk\n"}, testRuleDirs)
-		require.ErrorIs(t, err, errAgentToolUsed)
-		assert.Contains(t, err.Error(), "docker/rulesx/a.txt:1")
-	})
-
-	t.Run("規則の正本の .go が構文として読めなければ、黙って飛ばさずに errAgentRuleParse", func(t *testing.T) {
-		t.Parallel()
-		_, err := checkRules(t, map[string]string{"docker/rules/bad.go": "package rules\nfunc (\n"}, testRuleDirs)
-		require.ErrorIs(t, err, errAgentRuleParse)
-		assert.Contains(t, err.Error(), "docker/rules/bad.go")
-	})
-
-	t.Run("規則の正本のディレクトリの宣言が空なら errAgentScanEmpty", func(t *testing.T) {
-		t.Parallel()
-		_, err := checkRules(t, nil, nil)
-		require.ErrorIs(t, err, errAgentScanEmpty)
-	})
-
-	t.Run("追跡されたファイルが無い規則の正本のディレクトリは、名指して errAgentScanEmpty", func(t *testing.T) {
-		t.Parallel()
-		_, err := checkRules(t, nil, []string{"docker/rules/", "docker/gone/"})
-		require.ErrorIs(t, err, errAgentScanEmpty)
-		assert.Contains(t, err.Error(), "docker/gone/")
-	})
-
-	t.Run("規則の正本のディレクトリに .go が1つも無ければ errAgentScanEmpty", func(t *testing.T) {
-		t.Parallel()
-		_, err := checkRules(t, nil, []string{"docker/tools/"})
-		require.ErrorIs(t, err, errAgentScanEmpty)
-	})
-
-	t.Run("規則の正本の中の追跡された symlink は errAgentScanLink", func(t *testing.T) {
-		t.Parallel()
-		root := agentTree(t, nil)
-		outside := filepath.Join(t.TempDir(), "outside.go")
-		require.NoError(t, os.WriteFile(outside, []byte("package x\n"), 0o600))
-		require.NoError(t, os.Symlink(outside, filepath.Join(root, "docker", "rules", "link.go")))
-		_, err := checkAgentTools(root, entriesOf(t, agentMise), testAgentTools, testRoots, testRuleDirs, walkLister)
-		require.ErrorIs(t, err, errAgentScanLink)
-	})
-
-	t.Run("本番の除外の表は空でなく、各々が / で終わり、ソースの木に .go を持つディレクトリ", func(t *testing.T) {
-		t.Parallel()
-		require.NotEmpty(t, agentRuleDirs)
-		for _, d := range agentRuleDirs {
-			assert.True(t, strings.HasSuffix(d, "/"), "%s は / で終わらない（前方一致で隣のディレクトリを巻き込む）", d)
-			gos, err := filepath.Glob(filepath.Join("..", "..", filepath.FromSlash(d), "*.go"))
-			require.NoError(t, err)
-			assert.NotEmpty(t, gos, "%s に .go が無い（改名や移動で除外が宙に浮いている）", d)
-		}
-	})
-
 	t.Run("コマンドの名前を含まない鍵だけでも違反になる", func(t *testing.T) {
 		t.Parallel()
 		tools := map[string]string{"aqua:o/r": "zz"}
 		root := agentTree(t, map[string]string{".makefiles/b.mk": "x:\n\tmise install aqua:o/r\n"})
-		_, err := checkAgentTools(root, entriesOf(t, "[tools]\n\"aqua:o/r\" = \"1.0.0\"\n"), tools, testRoots, testRuleDirs, walkLister)
+		_, err := checkAgentTools(entriesOf(t, "[tools]\n\"aqua:o/r\" = \"1.0.0\"\n"), tools, testRoots, walkIndex, root)
 		require.ErrorIs(t, err, errAgentToolUsed)
 		assert.Contains(t, err.Error(), ".makefiles/b.mk:2")
 	})
@@ -391,63 +295,258 @@ func Test_commandPattern(t *testing.T) {
 	}
 }
 
-func Test_grepFile(t *testing.T) {
+func Test_grepBytes(t *testing.T) {
 	t.Parallel()
 
 	re := []*regexp.Regexp{regexp.MustCompile(`b`)}
 	t.Run("当たる行の番号を返す", func(t *testing.T) {
 		t.Parallel()
-		p := filepath.Join(t.TempDir(), "f")
-		require.NoError(t, os.WriteFile(p, []byte("a\nb\nab\n"), 0o600))
-		got, err := grepFile(p, re)
+		got, err := grepBytes("f", []byte("a\nb\nab\n"), re)
 		require.NoError(t, err)
 		assert.Equal(t, []int{2, 3}, got)
 	})
 
-	t.Run("NUL を含むファイルは errAgentScanBinary", func(t *testing.T) {
+	t.Run("NUL を含む中身は、名前を添えて errAgentScanBinary", func(t *testing.T) {
 		t.Parallel()
-		p := filepath.Join(t.TempDir(), "f")
-		require.NoError(t, os.WriteFile(p, []byte("b\x00\n"), 0o600))
-		_, err := grepFile(p, re)
+		_, err := grepBytes("f.bin", []byte("b\x00\n"), re)
 		require.ErrorIs(t, err, errAgentScanBinary)
+		assert.Contains(t, err.Error(), "f.bin")
 	})
 
-	t.Run("読めなければエラー", func(t *testing.T) {
+	t.Run("空の中身は0行", func(t *testing.T) {
 		t.Parallel()
-		_, err := grepFile(filepath.Join(t.TempDir(), "無い"), re)
-		require.ErrorIs(t, err, os.ErrNotExist)
+		got, err := grepBytes("f", nil, re)
+		require.NoError(t, err)
+		assert.Empty(t, got)
 	})
 }
 
-func Test_gitLsFiles(t *testing.T) {
+func gitRepo(t *testing.T, files map[string]string) (string, func(args ...string)) {
+	t.Helper()
+	root := agentTree(t, files)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q")
+
+	return root, git
+}
+
+func Test_gitIndexFiles(t *testing.T) {
 	t.Parallel()
 
-	t.Run("追跡されたファイルだけを、指定の経路の下から返す", func(t *testing.T) {
+	t.Run("index の項目だけを、指定の経路の下から、index の中身で返す", func(t *testing.T) {
 		t.Parallel()
-		root := agentTree(t, map[string]string{"docker/untracked.txt": "x\n"})
-		git := func(args ...string) {
-			cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
-			cmd.Dir = root
-			out, err := cmd.CombinedOutput()
-			require.NoError(t, err, string(out))
-		}
-		git("init", "-q")
+		root, git := gitRepo(t, map[string]string{"docker/untracked.txt": "x\n"})
 		git("add", "docker/tools/Dockerfile", ".makefiles/a.mk")
+		require.NoError(t, os.WriteFile(filepath.Join(root, "docker", "tools", "Dockerfile"), []byte("作業ツリーだけの中身\n"), 0o600))
 
-		got, err := gitLsFiles(root, "docker")
+		got, err := gitIndexFiles(root, "docker")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"docker/tools/Dockerfile"}, got)
+		assert.Equal(t, []indexFile{{path: "docker/tools/Dockerfile", mode: modeFile, body: []byte("FROM scratch\n")}}, got)
 
-		none, err := gitLsFiles(root, ".github")
+		none, err := gitIndexFiles(root, ".github")
 		require.NoError(t, err)
-		assert.Empty(t, none, "追跡されていない経路は0件（呼び手が errAgentScanEmpty にする）")
+		assert.Empty(t, none, "index に無い経路は0件（呼び手が errAgentScanEmpty にする）")
+	})
+
+	// 理由は indexReader の doc。
+	t.Run("作業ツリーから消えて index に残るファイルも、index の中身で返す", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, map[string]string{".makefiles/b.mk": "x:\n\trtk ls\n"})
+		git("add", ".makefiles")
+		require.NoError(t, os.Remove(filepath.Join(root, ".makefiles", "b.mk")))
+
+		got, err := gitIndexFiles(root, ".makefiles")
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, indexFile{path: ".makefiles/b.mk", mode: modeFile, body: []byte("x:\n\trtk ls\n")}, got[1])
+
+		_, err = checkAgentTools(entriesOf(t, agentMise), testAgentTools, []string{".makefiles"}, gitIndexFiles, root)
+		require.ErrorIs(t, err, errAgentToolUsed)
+		assert.Contains(t, err.Error(), ".makefiles/b.mk:2")
+	})
+
+	// 照らす経路の下の submodule を列挙から落とすと、照らさないまま件数だけが減る。
+	t.Run("gitlink は中身を読まずに mode 160000 で返し、照らすときに errAgentScanIndex にする", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, nil)
+		git("add", "docker")
+		git("update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,docker/sub")
+
+		got, err := gitIndexFiles(root, "docker")
+		require.NoError(t, err)
+		assert.Contains(t, got, indexFile{path: "docker/sub", mode: modeGitlink})
+		assert.Contains(t, got, indexFile{path: "docker/tools/Dockerfile", mode: modeFile, body: []byte("FROM scratch\n")})
+
+		_, err = checkAgentTools(entriesOf(t, agentMise), testAgentTools, []string{"docker"}, gitIndexFiles, root)
+		require.ErrorIs(t, err, errAgentScanIndex)
+	})
+
+	t.Run("symlink は mode 120000 で返す", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, nil)
+		require.NoError(t, os.Symlink("../outside", filepath.Join(root, "docker", "link")))
+		git("add", "docker")
+
+		got, err := gitIndexFiles(root, "docker")
+		require.NoError(t, err)
+		assert.Contains(t, got, indexFile{path: "docker/link", mode: modeSymlink, body: []byte("../outside")})
 	})
 
 	t.Run("git のリポジトリでなければエラー", func(t *testing.T) {
 		t.Parallel()
-		_, err := gitLsFiles(t.TempDir(), "docker")
+		_, err := gitIndexFiles(t.TempDir(), "docker")
 		require.Error(t, err)
 	})
+}
+
+func Test_gitIndexFilesOuterGitEnv(t *testing.T) {
+	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の index を列挙して読む", func(t *testing.T) {
+		root, git := gitRepo(t, nil)
+		git("add", "docker")
+		outer, outerGit := gitRepo(t, map[string]string{"docker/outer.txt": "rtk\n", "docker/tools/Dockerfile": "FROM outer\n"})
+		outerGit("add", "docker")
+		t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
+		t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
+
+		got, err := gitIndexFiles(root, "docker")
+		require.NoError(t, err)
+		assert.Equal(t, []indexFile{{path: "docker/tools/Dockerfile", mode: modeFile, body: []byte("FROM scratch\n")}}, got)
+	})
+}
+
+func Test_indexMise(t *testing.T) {
+	t.Parallel()
+
+	// pre-commit で部分的に stage したとき、commit に入るのは index の中身。表も同じ元から読む。
+	t.Run("作業ツリーと食い違っても、index の mise.toml を読む", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, nil)
+		git("add", miseFile)
+		require.NoError(t, os.WriteFile(filepath.Join(root, miseFile), []byte("[tools]\ngo = \"1.27.1\"\n"), 0o600))
+
+		got, err := indexMise(root, gitIndexFiles)
+		require.NoError(t, err)
+		_, ok := misetoml.Lookup(got, "aqua:rtk-ai/rtk")
+		assert.True(t, ok)
+	})
+
+	for name, files := range map[string][]indexFile{
+		"無い":      nil,
+		"symlink": {{path: miseFile, mode: modeSymlink, body: []byte("x")}},
+		"別のパスだけ":  {{path: "other.toml", mode: modeFile, body: []byte(agentMise)}},
+		"2件ある":    {{path: miseFile, mode: modeFile, body: []byte(agentMise)}, {path: miseFile, mode: modeFile, body: []byte(agentMise)}},
+	} {
+		t.Run("index の mise.toml が"+name+"なら errAgentScanIndex", func(t *testing.T) {
+			t.Parallel()
+			_, err := indexMise("", func(string, string) ([]indexFile, error) { return files, nil })
+			require.ErrorIs(t, err, errAgentScanIndex)
+		})
+	}
+
+	t.Run("実行の mode（100755）の mise.toml も読む", func(t *testing.T) {
+		t.Parallel()
+		got, err := indexMise("", func(string, string) ([]indexFile, error) {
+			return []indexFile{{path: miseFile, mode: modeExec, body: []byte(agentMise)}}, nil
+		})
+		require.NoError(t, err)
+		assert.Len(t, got, 1)
+	})
+
+	t.Run("読み手が失敗すればそのエラー", func(t *testing.T) {
+		t.Parallel()
+		boom := xerrors.New("index の失敗")
+		_, err := indexMise("", func(string, string) ([]indexFile, error) { return nil, boom })
+		require.ErrorIs(t, err, boom)
+	})
+
+	t.Run("中身を解釈できなければエラー", func(t *testing.T) {
+		t.Parallel()
+		_, err := indexMise("", func(string, string) ([]indexFile, error) {
+			return []indexFile{{path: miseFile, mode: modeFile, body: []byte("[tools]\nbroken line\n")}}, nil
+		})
+		require.ErrorIs(t, err, misetoml.ErrInvalidLine)
+	})
+}
+
+// git add -N の項目は index では空の blob。commit に入るのも空なので、空として照らす。
+func Test_gitIndexFiles_intentToAdd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("git add -N の項目は空の中身で返す", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, map[string]string{"docker/new.sh": "rtk ls\n"})
+		git("add", "docker/tools/Dockerfile")
+		git("add", "-N", "docker/new.sh")
+
+		got, err := gitIndexFiles(root, "docker")
+		require.NoError(t, err)
+		assert.Contains(t, got, indexFile{path: "docker/new.sh", mode: modeFile, body: []byte{}})
+	})
+}
+
+func Test_parseLsFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("mode・blob・パスを読み、空白を含むパスを保つ", func(t *testing.T) {
+		t.Parallel()
+		got, err := parseLsFiles([]byte("100644 aaa 0\ta b.txt\x00120000 bbb 0\tl\x00"))
+		require.NoError(t, err)
+		assert.Equal(t, []lsEntry{{mode: "100644", oid: "aaa", path: "a b.txt"}, {mode: "120000", oid: "bbb", path: "l"}}, got)
+	})
+
+	t.Run("空の出力は0件", func(t *testing.T) {
+		t.Parallel()
+		got, err := parseLsFiles(nil)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for name, out := range map[string]string{
+		"解決していない項目": "100644 aaa 2\tconflict.txt\x00",
+		"tab が無い":   "100644 aaa 0 x\x00",
+		"欄が足りない":    "100644 aaa\tx\x00",
+		"パスが空":      "100644 aaa 0\t\x00",
+	} {
+		t.Run(name+"は errAgentScanIndex", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseLsFiles([]byte(out))
+			require.ErrorIs(t, err, errAgentScanIndex)
+		})
+	}
+}
+
+func Test_parseCatFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("渡した順に中身を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := parseCatFile([]byte("a1 blob 3\nfoo\nb2 blob 0\n\n"), []string{"a1", "b2"})
+		require.NoError(t, err)
+		assert.Equal(t, [][]byte{[]byte("foo"), {}}, got)
+	})
+
+	for name, out := range map[string]string{
+		"見出しが無い":     "",
+		"missing":    "a1 missing\n",
+		"blob でない":   "a1 tree 3\nfoo\n",
+		"名前が食い違う":    "zz blob 3\nfoo\n",
+		"大きさが数でない":   "a1 blob x\nfoo\n",
+		"中身が短い":      "a1 blob 9\nfoo\n",
+		"中身の後に改行が無い": "a1 blob 3\nfooX",
+		"余りがある":      "a1 blob 3\nfoo\nextra",
+	} {
+		t.Run(name+"なら、飛ばさずに errAgentScanIndex", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseCatFile([]byte(out), []string{"a1"})
+			require.ErrorIs(t, err, errAgentScanIndex)
+		})
+	}
 }
 
 func Test_runAgentCheck(t *testing.T) {
@@ -456,303 +555,149 @@ func Test_runAgentCheck(t *testing.T) {
 	t.Run("通れば道具と照らしたファイルの数を出す", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, runAgentCheck(agentTree(t, nil), &out, testAgentTools, testRoots, testRuleDirs, walkLister))
+		require.NoError(t, runAgentCheck(agentTree(t, nil), &out, testAgentTools, testRoots, walkIndex))
 		assert.Contains(t, out.String(), "エージェント専用の道具 1 件")
 		assert.Contains(t, out.String(), "ファイル 4 件")
-		assert.Contains(t, out.String(), ".go 2 件")
 	})
 
 	t.Run("本番の表で、レシピの rtk を拒む", func(t *testing.T) {
 		t.Parallel()
 		root := agentTree(t, map[string]string{".makefiles/b.mk": "x:\n\trtk ls\n"})
 		var out bytes.Buffer
-		require.ErrorIs(t, runAgentCheck(root, &out, agentTools, testRoots, testRuleDirs, walkLister), errAgentToolUsed)
+		require.ErrorIs(t, runAgentCheck(root, &out, agentTools, testRoots, walkIndex), errAgentToolUsed)
 		assert.Empty(t, out.String())
 	})
 
-	t.Run("mise.toml を読めなければエラー", func(t *testing.T) {
+	t.Run("mise.toml が index に無ければ errAgentScanIndex", func(t *testing.T) {
 		t.Parallel()
 		root := agentTree(t, nil)
 		require.NoError(t, os.Remove(filepath.Join(root, miseFile)))
-		require.ErrorIs(t, runAgentCheck(root, &bytes.Buffer{}, testAgentTools, testRoots, testRuleDirs, walkLister), os.ErrNotExist)
+		require.ErrorIs(t, runAgentCheck(root, &bytes.Buffer{}, testAgentTools, testRoots, walkIndex), errAgentScanIndex)
 	})
 }
 
-// parseGo は、src を1つの Go のファイルとして読みます。
-func parseGo(t *testing.T, src string) (*token.FileSet, *ast.File) {
-	t.Helper()
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "x.go", src, parser.SkipObjectResolution)
-	require.NoError(t, err)
-
-	return fset, f
-}
-
-func Test_checkRuleGoFiles(t *testing.T) {
+func Test_agentPatterns(t *testing.T) {
 	t.Parallel()
 
-	write := func(t *testing.T, files map[string]string) string {
-		t.Helper()
-		root := t.TempDir()
-		for rel, body := range files {
-			p := filepath.Join(root, filepath.FromSlash(rel))
-			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
-			require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
-		}
-
-		return root
-	}
-
-	t.Run(".go だけを読んで数え、起動の形を名指す", func(t *testing.T) {
+	t.Run("鍵とコマンドの名前の2つの式を、鍵の順で返す", func(t *testing.T) {
 		t.Parallel()
-		files := map[string]string{
-			"a/c.go":      "package a\n\nconst tool = \"rtk\"\n",
-			"a/r.go":      "package a\n\nimport \"os/exec\"\n\nvar c = exec.Command(tool)\n",
-			"a/x.rules":   "rtk\n",
-			"b/b_test.go": "package b_test\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"git\")\n",
-		}
-		hits, n, err := checkRuleGoFiles(write(t, files), []string{"a/c.go", "a/r.go", "a/x.rules", "b/b_test.go"}, testNames)
+		got, err := agentPatterns(entriesOf(t, agentMise), testAgentTools)
 		require.NoError(t, err)
-		assert.Equal(t, 3, n)
-		assert.Equal(t, []string{"a/r.go:5"}, hits)
+		require.Len(t, got, 2)
+		assert.True(t, got[0].MatchString("x aqua:rtk-ai/rtk y"))
+		assert.True(t, got[1].MatchString("\t@rtk ls"))
 	})
 
-	t.Run("定数は同じパッケージの中でだけ解く", func(t *testing.T) {
+	t.Run("表が空なら errNoAgentTool", func(t *testing.T) {
 		t.Parallel()
-		files := map[string]string{
-			"a/c.go":   "package a\n\nconst tool = \"rtk\"\n",
-			"b/r.go":   "package b\n\nimport \"os/exec\"\n\nvar c = exec.Command(tool)\n",
-			"a/r_x.go": "package a_test\n\nimport \"os/exec\"\n\nvar c = exec.Command(tool)\n",
+		_, err := agentPatterns(entriesOf(t, agentMise), map[string]string{})
+		require.ErrorIs(t, err, errNoAgentTool)
+	})
+
+	t.Run("mise.toml に無い道具が2つあれば、鍵の辞書順で先のものを名指す", func(t *testing.T) {
+		t.Parallel()
+		tools := map[string]string{"aqua:z/z": "zz", "aqua:a/a": "aa", "aqua:m/m": "mm"}
+		for range 20 {
+			_, err := agentPatterns(entriesOf(t, "[tools]\n\"aqua:m/m\" = \"1.0.0\"\n"), tools)
+			require.ErrorIs(t, err, errAgentToolOrphan)
+			assert.Contains(t, err.Error(), "aqua:a/a")
 		}
-		hits, _, err := checkRuleGoFiles(write(t, files), []string{"a/c.go", "a/r_x.go", "b/r.go"}, testNames)
+	})
+
+	t.Run("表の道具が mise.toml に無ければ、名指して errAgentToolOrphan", func(t *testing.T) {
+		t.Parallel()
+		_, err := agentPatterns(entriesOf(t, "[tools]\ngo = \"1.27.1\"\n"), testAgentTools)
+		require.ErrorIs(t, err, errAgentToolOrphan)
+		assert.Contains(t, err.Error(), "aqua:rtk-ai/rtk")
+	})
+}
+
+func Test_readRoots(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各経路の項目を、経路の順に並べて返す", func(t *testing.T) {
+		t.Parallel()
+		read := func(_, path string) ([]indexFile, error) {
+			return []indexFile{{path: path + "/a", mode: modeFile}}, nil
+		}
+		got, err := readRoots("", []string{"x", "y"}, read)
 		require.NoError(t, err)
-		assert.Empty(t, hits)
+		assert.Equal(t, []indexFile{{path: "x/a", mode: modeFile}, {path: "y/a", mode: modeFile}}, got)
 	})
 
-	t.Run("読めない .go は errAgentRuleParse", func(t *testing.T) {
+	t.Run("経路の宣言が空なら errAgentScanEmpty", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := checkRuleGoFiles(write(t, map[string]string{"a/bad.go": "package\n"}), []string{"a/bad.go"}, testNames)
-		require.ErrorIs(t, err, errAgentRuleParse)
+		_, err := readRoots("", nil, walkIndex)
+		require.ErrorIs(t, err, errAgentScanEmpty)
 	})
 
-	t.Run("無い .go は errAgentRuleParse", func(t *testing.T) {
+	t.Run("項目が無い経路があれば、名指して errAgentScanEmpty", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := checkRuleGoFiles(t.TempDir(), []string{"a/gone.go"}, testNames)
-		require.ErrorIs(t, err, errAgentRuleParse)
+		read := func(_, path string) ([]indexFile, error) {
+			if path == "empty" {
+				return nil, nil
+			}
+			return []indexFile{{path: path + "/a", mode: modeFile}}, nil
+		}
+		_, err := readRoots("", []string{"x", "empty"}, read)
+		require.ErrorIs(t, err, errAgentScanEmpty)
+		assert.Contains(t, err.Error(), "empty")
 	})
 
-	t.Run(".go が無ければ0件", func(t *testing.T) {
+	t.Run("読み手が失敗すればそのエラー", func(t *testing.T) {
 		t.Parallel()
-		hits, n, err := checkRuleGoFiles(write(t, map[string]string{"a/x.jsonl": "rtk\n"}), []string{"a/x.jsonl"}, testNames)
+		boom := xerrors.New("index の失敗")
+		_, err := readRoots("", []string{"x"}, func(string, string) ([]indexFile, error) { return nil, boom })
+		require.ErrorIs(t, err, boom)
+	})
+}
+
+func Test_scanAgentFiles(t *testing.T) {
+	t.Parallel()
+
+	patterns := []*regexp.Regexp{commandPattern("rtk")}
+
+	t.Run("Markdown と表そのものを除いて照らし、照らした数を返す", func(t *testing.T) {
+		t.Parallel()
+		files := []indexFile{
+			{path: "a.mk", mode: modeFile, body: []byte("x\n")},
+			{path: "b.sh", mode: modeExec, body: []byte("y\n")},
+			{path: "c.md", mode: modeFile, body: []byte("rtk\n")},
+			{path: "scripts/versions/agenttools.go", mode: modeFile, body: []byte("rtk\n")},
+		}
+		got, err := scanAgentFiles(files, patterns)
 		require.NoError(t, err)
-		assert.Zero(t, n)
-		assert.Empty(t, hits)
-	})
-}
-
-func Test_stringConsts(t *testing.T) {
-	t.Parallel()
-
-	_, f := parseGo(t, `package a
-
-const single = "a"
-
-const (
-	x, y = "x", "y"
-	z
-	_ = "skip"
-	typed Name = "t"
-)
-
-func g() {
-	const local = "l"
-}
-
-var notConst = "v"
-`)
-	got := stringConsts([]*ast.File{f})
-	lit := func(name string) []string {
-		var out []string
-		for _, e := range got[name] {
-			out = append(out, resolveStrings(e, got, 0)...)
-		}
-
-		return out
-	}
-	assert.Equal(t, []string{"a"}, lit("single"))
-	assert.Equal(t, []string{"x"}, lit("x"))
-	assert.Equal(t, []string{"y"}, lit("y"))
-	assert.Equal(t, []string{"x"}, lit("z"), "値を省いた定数は前の行の値を繰り返す")
-	assert.Equal(t, []string{"t"}, lit("typed"))
-	assert.Equal(t, []string{"l"}, lit("local"))
-	assert.NotContains(t, got, "_")
-	assert.NotContains(t, got, "notConst")
-}
-
-func Test_resolveStrings(t *testing.T) {
-	t.Parallel()
-
-	_, f := parseGo(t, "package a\n\nconst (\n\tbase = \"rt\"\n\ttool = base + \"k\"\n\tloop = loop\n\tdup = \"a\"\n)\n\nconst dup = \"b\"\n")
-	consts := stringConsts([]*ast.File{f})
-	for _, tc := range []struct {
-		expr string
-		want []string
-	}{
-		{expr: `"rtk"`, want: []string{"rtk"}},
-		{expr: "`rtk`", want: []string{"rtk"}},
-		{expr: `("rtk")`, want: []string{"rtk"}},
-		{expr: "tool", want: []string{"rtk"}},
-		{expr: `base + "k"`, want: []string{"rtk"}},
-		{expr: "dup", want: []string{"a", "b"}},
-		{expr: "unknown"},
-		{expr: "loop"},
-		{expr: `filepath.Join("a", "rtk")`},
-		{expr: "os.Args[0]"},
-		{expr: "1"},
-		{expr: `"a" - "b"`},
-		{expr: `"\x"`},
-	} {
-		t.Run(tc.expr, func(t *testing.T) {
-			t.Parallel()
-			e, err := parser.ParseExpr(tc.expr)
-			if err != nil {
-				e = &ast.BasicLit{Kind: token.STRING, Value: tc.expr}
-			}
-			assert.Equal(t, tc.want, resolveStrings(e, consts, 0))
-		})
-	}
-}
-
-func Test_importLocals(t *testing.T) {
-	t.Parallel()
-
-	_, f := parseGo(t, `package a
-
-import (
-	"fmt"
-	ex "os/exec"
-	. "syscall"
-	_ "os"
-	osx "os"
-)
-`)
-	assert.Equal(t, map[string]string{"ex": "os/exec", ".syscall": "syscall", "osx": "os"}, importLocals(f))
-
-	_, f = parseGo(t, "package a\n\nimport (\n\t\"os\"\n\t\"os/exec\"\n)\n")
-	assert.Equal(t, map[string]string{"exec": "os/exec", "os": "os"}, importLocals(f))
-}
-
-func Test_execTarget(t *testing.T) {
-	t.Parallel()
-
-	locals := map[string]string{"exec": "os/exec", "syscall": "syscall", "os": "os"}
-	str := func(es []ast.Expr) []string {
-		var out []string
-		for _, e := range es {
-			if lit, ok := e.(*ast.BasicLit); ok {
-				out = append(out, lit.Value)
-			} else {
-				out = append(out, "?")
-			}
-		}
-
-		return out
-	}
-	for _, tc := range []struct {
-		expr        string
-		locals      map[string]string
-		names, args []string
-		notTarget   bool
-	}{
-		{expr: `exec.Command("a", "b", "c")`, names: []string{`"a"`}, args: []string{`"b"`, `"c"`}},
-		{expr: `exec.CommandContext(ctx, "a", "b")`, names: []string{`"a"`}, args: []string{`"b"`}},
-		{expr: `exec.Command("a", []string{"b", "c"}...)`, names: []string{`"a"`}, args: []string{`"b"`, `"c"`}},
-		{expr: `exec.Command("a", "b", xs...)`, names: []string{`"a"`}, args: []string{`"b"`}},
-		{expr: `exec.Command("a", v)`, names: []string{`"a"`}, args: []string{"?"}},
-		{expr: `exec.LookPath("a")`, names: []string{`"a"`}},
-		{expr: `syscall.Exec("/p", []string{"a", "b"}, nil)`, names: []string{`"/p"`, `"a"`}, args: []string{`"b"`}},
-		{expr: `syscall.Exec("/p", argv, nil)`, names: []string{`"/p"`}},
-		{expr: `os.StartProcess("/p", []string{"a"}, nil)`, names: []string{`"/p"`, `"a"`}},
-		{expr: `Command("a")`, locals: map[string]string{".os/exec": "os/exec"}, names: []string{`"a"`}},
-		{expr: `Command("a")`, notTarget: true},
-		{expr: `strings.Command("a")`, notTarget: true},
-		{expr: `exec.Other("a")`, notTarget: true},
-		{expr: `exec.CommandContext(ctx)`, notTarget: true},
-		{expr: `f()("a")`, notTarget: true},
-		{expr: `x.y.Command("a")`, notTarget: true},
-	} {
-		t.Run(tc.expr, func(t *testing.T) {
-			t.Parallel()
-			e, err := parser.ParseExpr(tc.expr)
-			require.NoError(t, err)
-			call, ok := e.(*ast.CallExpr)
-			require.True(t, ok)
-			l := locals
-			if tc.locals != nil {
-				l = tc.locals
-			}
-			names, args, ok := execTarget(call, l)
-			if tc.notTarget {
-				assert.False(t, ok)
-
-				return
-			}
-			require.True(t, ok)
-			assert.Equal(t, tc.names, str(names))
-			assert.Equal(t, tc.args, str(args))
-		})
-	}
-}
-
-func Test_execCallHits(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name, body string
-		hit        bool
-	}{
-		{name: "literal の名前", body: `exec.Command("rtk")`, hit: true},
-		{name: "パスつきの名前", body: `exec.Command("/usr/local/bin/rtk", "ls")`, hit: true},
-		{name: "CommandContext の名前", body: `exec.CommandContext(ctx, "rtk")`, hit: true},
-		{name: "LookPath", body: `exec.LookPath("rtk")`, hit: true},
-		{name: "syscall.Exec の path", body: `syscall.Exec("/bin/rtk", nil, nil)`, hit: true},
-		{name: "syscall.Exec の argv[0]", body: `syscall.Exec("/bin/x", []string{"rtk"}, nil)`, hit: true},
-		{name: "os.StartProcess", body: `os.StartProcess("rtk", nil, nil)`, hit: true},
-		{name: "sh -c の文", body: `exec.Command("sh", "-c", "x && rtk ls")`, hit: true},
-		{name: "bash -ec の文", body: `exec.Command("/bin/bash", "-ec", "rtk")`, hit: true},
-		{name: "zsh -c の可変長の文", body: `exec.Command("zsh", []string{"-c", "rtk"}...)`, hit: true},
-		{name: "sh -c の定数の文", body: `exec.Command("sh", "-c", script)`, hit: true},
-		{name: "ほかの名前", body: `exec.Command("git", "rtk")`},
-		{name: "名前の一部", body: `exec.Command("artk")`},
-		{name: "sh の -c より前", body: `exec.Command("sh", "rtk.sh", "-c")`},
-		{name: "sh -c の文の語の一部", body: `exec.Command("sh", "-c", "x-rtk-y")`},
-		{name: "sh -c の実行時の文", body: `exec.Command("sh", "-c", command)`},
-		{name: "実行時に決まる名前", body: `exec.Command(os.Args[0], "rtk")`},
-		{name: "filepath.Join の名前", body: `exec.Command(filepath.Join(d, "rtk"))`},
-		{name: "起動でない呼び出し", body: `fmt.Println("rtk")`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			src := "package a\n\nimport (\n\t\"os\"\n\t\"os/exec\"\n\t\"syscall\"\n)\n\nconst script = \"rtk ls\"\n\nfunc f() {\n\t_ = " + tc.body + "\n}\n"
-			fset, f := parseGo(t, src)
-			hits := execCallHits(fset, "a/x.go", f, stringConsts([]*ast.File{f}), testNames)
-			if tc.hit {
-				assert.Equal(t, []string{"a/x.go:12"}, hits)
-			} else {
-				assert.Empty(t, hits)
-			}
-		})
-	}
-
-	t.Run("起動する道具の import が無ければ照らさない", func(t *testing.T) {
-		t.Parallel()
-		fset, f := parseGo(t, "package a\n\nfunc Command(string) {}\n\nfunc g() { Command(\"rtk\") }\n")
-		assert.Empty(t, execCallHits(fset, "a/x.go", f, nil, testNames))
+		assert.Equal(t, 2, got)
 	})
 
-	t.Run("dot import の形", func(t *testing.T) {
+	t.Run("当たった行を、ファイルと行で名指して errAgentToolUsed", func(t *testing.T) {
 		t.Parallel()
-		fset, f := parseGo(t, "package a\n\nimport . \"os/exec\"\n\nvar c = Command(\"rtk\")\n")
-		assert.Equal(t, []string{"a/x.go:5"}, execCallHits(fset, "a/x.go", f, nil, testNames))
+		_, err := scanAgentFiles([]indexFile{{path: "a.mk", mode: modeFile, body: []byte("x\nrtk ls\n")}}, patterns)
+		require.ErrorIs(t, err, errAgentToolUsed)
+		assert.Contains(t, err.Error(), "a.mk:2")
+	})
+
+	t.Run("symlink は errAgentScanLink", func(t *testing.T) {
+		t.Parallel()
+		_, err := scanAgentFiles([]indexFile{{path: "l", mode: modeSymlink, body: []byte("rtk")}}, patterns)
+		require.ErrorIs(t, err, errAgentScanLink)
+	})
+
+	t.Run("通常のファイルでない項目は errAgentScanIndex", func(t *testing.T) {
+		t.Parallel()
+		_, err := scanAgentFiles([]indexFile{{path: "sub", mode: modeGitlink}}, patterns)
+		require.ErrorIs(t, err, errAgentScanIndex)
+	})
+
+	t.Run("NUL を含む中身は errAgentScanBinary", func(t *testing.T) {
+		t.Parallel()
+		_, err := scanAgentFiles([]indexFile{{path: "b", mode: modeFile, body: []byte("\x00")}}, patterns)
+		require.ErrorIs(t, err, errAgentScanBinary)
+	})
+
+	t.Run("照らすものが残らなければ errAgentScanEmpty", func(t *testing.T) {
+		t.Parallel()
+		_, err := scanAgentFiles([]indexFile{{path: "c.md", mode: modeFile}}, patterns)
+		require.ErrorIs(t, err, errAgentScanEmpty)
 	})
 }

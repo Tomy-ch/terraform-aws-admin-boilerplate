@@ -90,6 +90,8 @@ type gateInput struct {
 	// download は、plan の判定の job が判定の step より前に置ける、go-modules の action の download と
 	// 同じ step の正本（[stepSpec] の inline）。ゼロ値は何にも当たらない。
 	download gomodules.Download
+	// uploadActions は、SARIF を送る composite action の集合（[readUploadActions]）。
+	uploadActions actionSet
 }
 
 type wfDoc struct {
@@ -192,6 +194,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	findings = append(findings, lockFindings(docs)...)
 	findings = append(findings, orderFindings(in.branches, in.workflowsDir, byName, failed)...)
 	findings = append(findings, egressFindings(in.branches, in.workflowsDir, byName, failed)...)
+	findings = append(findings, scanFindings(in.branches, in.workflowsDir, docs, byName, failed, in.uploadActions)...)
 
 	contexts := map[string]bool{}
 	for _, c := range in.contexts {

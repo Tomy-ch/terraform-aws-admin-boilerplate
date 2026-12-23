@@ -419,7 +419,7 @@ func run(args []string, root string, out io.Writer, tool toolFunc, tables source
 	case "lock":
 		return writeLock(root, out, tool, tables, sig.verify)
 	case "agent-check":
-		return runAgentCheck(root, out, agentTools, agentScanRoots, agentRuleDirs, gitLsFiles)
+		return runAgentCheck(root, out, agentTools, agentScanRoots, gitIndexFiles)
 	case "lock-check":
 		if err := checkLock(root, tables); err != nil {
 			return err
