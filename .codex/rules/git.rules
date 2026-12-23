@@ -14,6 +14,11 @@ prefix_rule(
     justification = "履歴や作業ツリーを失わせる操作をしない。ブランチの切り替えは git switch を使う",
 )
 prefix_rule(
+    pattern = ["git", "pull", ["--rebase", "-r", "--rebase=true", "--rebase=merges", "--rebase=interactive"]],
+    decision = "forbidden",
+    justification = "rebase をしない。取り込みは merge で行う（AGENTS.md Git 規約）",
+)
+prefix_rule(
     pattern = ["git", "commit", "--amend"],
     decision = "forbidden",
     justification = "amend をしない。修正は新しい commit として積む（AGENTS.md Git 規約）",

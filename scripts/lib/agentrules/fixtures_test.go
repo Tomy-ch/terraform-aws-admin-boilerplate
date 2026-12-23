@@ -30,6 +30,15 @@ type fixture struct {
 	NoGuard      Verdict  `json:"no_guard"`
 }
 
+// codexAfter は、生成した rules での期待。codex_after の無い件は codex_now と同じ。
+func (f fixture) codexAfter() Verdict {
+	if f.CodexAfter == "" {
+		return f.CodexNow
+	}
+
+	return f.CodexAfter
+}
+
 // loadFixtures は、testdata/verdicts.jsonl を読みます。知らない欄は落とす。
 func loadFixtures(t *testing.T) []fixture {
 	t.Helper()

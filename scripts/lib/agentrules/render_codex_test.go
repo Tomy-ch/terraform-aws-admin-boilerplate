@@ -64,7 +64,11 @@ func ruleKey(r CodexRule) string {
 }
 
 // d14Added は、凍結した rules に無く、表が足す rule の期待（D14）。表から作らない。
-var d14Added = map[string]bool{}
+var d14Added = map[string]bool{
+	`["git", "pull", ["--rebase", "-r", "--rebase=true", "--rebase=merges", "--rebase=interactive"]] forbidden rebase をしない。取り込みは merge で行う（AGENTS.md Git 規約）`: true,
+	`["terraform", "refresh"] forbidden 実環境と state を変えない（AGENTS.md トリップワイヤ 8）`:                                                                                true,
+	`["terraform", "init", ["-migrate-state", "-force-copy", "-reconfigure"]] forbidden backend の state を移さず、backend の設定を置き換えない（AGENTS.md トリップワイヤ 8）`:         true,
+}
 
 func Test_RenderCodexFiles(t *testing.T) {
 	t.Parallel()
@@ -81,6 +85,7 @@ func Test_RenderCodexFiles(t *testing.T) {
 				want[ruleKey(r)] = true
 			}
 			got := map[string]bool{}
+			added := 0
 			for _, h := range codexHeaders {
 				if _, frozen := map[string]bool{gitRules: true, ghRules: true, localRules: true}[h.path]; !frozen {
 					continue
@@ -88,12 +93,48 @@ func Test_RenderCodexFiles(t *testing.T) {
 				rules, err := ParseCodexRules(files[h.path])
 				require.NoError(t, err, h.path)
 				for _, r := range rules {
-					if !d14Added[ruleKey(r)] {
-						got[ruleKey(r)] = true
+					if d14Added[ruleKey(r)] {
+						added++
+
+						continue
 					}
+					got[ruleKey(r)] = true
 				}
 			}
 			assert.Equal(t, want, got)
+			assert.Equal(t, len(d14Added), added, "足す rule の一覧がちょうど生成に在る")
+		})
+
+		t.Run("fixture の codex_after が、生成した rules と木 S の make-targets.rules の判定と合う", func(t *testing.T) {
+			t.Parallel()
+			files, err := RenderCodexFiles(ops)
+			require.NoError(t, err)
+			rules := treeMakeRules(t)
+			for _, h := range codexHeaders {
+				parsed, err := ParseCodexRules(files[h.path])
+				require.NoError(t, err, h.path)
+				rules = append(rules, parsed...)
+			}
+			for _, fx := range loadFixtures(t) {
+				if fx.Tool == "Bash" {
+					assert.Equal(t, fx.codexAfter(), CodexVerdict(rules, fx.Command), fx.Note)
+				}
+			}
+		})
+
+		t.Run("生成した rule の match の例は、その rule に当たる", func(t *testing.T) {
+			t.Parallel()
+			files, err := RenderCodexFiles(ops)
+			require.NoError(t, err)
+			for path, body := range files {
+				rules, err := ParseCodexRules(body)
+				require.NoError(t, err, path)
+				for _, r := range rules {
+					for _, m := range r.Match {
+						assert.True(t, CodexMatches(r, m), "%s: %v", path, m)
+					}
+				}
+			}
 		})
 
 		t.Run("ファイルごとに注記と見出しを置き、選択肢が1つの位置は文字列で書き、match を持つ行だけ match を出す", func(t *testing.T) {
@@ -102,6 +143,7 @@ func Test_RenderCodexFiles(t *testing.T) {
 				{ID: "a", Pattern: [][]string{{"git"}, {"x", "y"}}, Codex: Forbidden, CodexFile: gitRules, Reason: "理由 a"},
 				{ID: "b", Pattern: [][]string{{"gh"}}, Codex: Forbidden, CodexFile: ghRules, Reason: "理由 b", CodexMatch: [][]string{{"gh", "pr"}}},
 				{ID: "c", Pattern: [][]string{{"rm"}}, Codex: Forbidden, CodexFile: localRules, Reason: "理由 c"},
+				{ID: "e", Pattern: [][]string{{"rtk"}}, Codex: Forbidden, CodexFile: rtkRules, Reason: "理由 e"},
 				{ID: "d", Pattern: [][]string{{"ls"}}, Codex: None, Reason: "Claude だけの行"},
 			}
 			files, err := RenderCodexFiles(table)
@@ -131,6 +173,7 @@ prefix_rule(
 			{ID: "a", Pattern: [][]string{{"git"}}, Codex: Forbidden, CodexFile: gitRules, Reason: "r"},
 			{ID: "b", Pattern: [][]string{{"gh"}}, Codex: Forbidden, CodexFile: ghRules, Reason: "r"},
 			{ID: "c", Pattern: [][]string{{"rm"}}, Codex: Forbidden, CodexFile: localRules, Reason: "r"},
+			{ID: "e", Pattern: [][]string{{"rtk"}}, Codex: Forbidden, CodexFile: rtkRules, Reason: "r"},
 		}
 		cases := []struct {
 			name  string

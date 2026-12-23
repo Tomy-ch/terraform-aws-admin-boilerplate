@@ -14,6 +14,16 @@ prefix_rule(
     justification = "実環境と state を変えない（AGENTS.md トリップワイヤ 8）",
 )
 prefix_rule(
+    pattern = ["terraform", "refresh"],
+    decision = "forbidden",
+    justification = "実環境と state を変えない（AGENTS.md トリップワイヤ 8）",
+)
+prefix_rule(
+    pattern = ["terraform", "init", ["-migrate-state", "-force-copy", "-reconfigure"]],
+    decision = "forbidden",
+    justification = "backend の state を移さず、backend の設定を置き換えない（AGENTS.md トリップワイヤ 8）",
+)
+prefix_rule(
     pattern = ["aws"],
     decision = "forbidden",
     justification = "AWS の API を呼ばない。確かめは mock・plan・CI で行う（ADR-0501 決定30）",

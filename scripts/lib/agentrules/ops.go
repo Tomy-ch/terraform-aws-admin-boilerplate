@@ -78,12 +78,17 @@ var codexHeaders = []struct {
 		"作業ツリーの外と実環境へ及ぶ操作の境界。実環境への apply は AGENTS.md の *トリップワイヤ* 8 に当たる。",
 		"make の入口は make-targets.rules（生成物）が持つ。",
 	}},
+	{path: ".codex/rules/rtk.rules", header: []string{
+		"Codex は rtk を走らせない。rtk は引数を実体のコマンドへ渡すサブコマンド（`rtk git push`・`rtk bypass` など）を",
+		"多く持ち、ほかの rules の先頭の字句の一致を外す。rules は禁止が許可に勝つので、許す形だけを残すことはできない。",
+	}},
 }
 
 const (
 	gitRules   = ".codex/rules/git.rules"
 	ghRules    = ".codex/rules/github.rules"
 	localRules = ".codex/rules/local-safety.rules"
+	rtkRules   = ".codex/rules/rtk.rules"
 )
 
 // ops は、make の外の操作の宣言。make の target は MakeVerdicts が make の宣言から導く。
@@ -97,6 +102,11 @@ var ops = []Op{
 		ID: "git.destructive.codex", Pattern: [][]string{{"git"}, {"rebase", "filter-branch", "filter-repo", "reset", "clean", "gc", "prune", "update-ref", "restore", "checkout"}},
 		Codex: Forbidden, CodexFile: gitRules,
 		Reason: "履歴や作業ツリーを失わせる操作をしない。ブランチの切り替えは git switch を使う",
+	},
+	{
+		ID: "git.pull.rebase.codex", Pattern: [][]string{{"git"}, {"pull"}, {"--rebase", "-r", "--rebase=true", "--rebase=merges", "--rebase=interactive"}},
+		Codex: Forbidden, CodexFile: gitRules,
+		Reason: "rebase をしない。取り込みは merge で行う（AGENTS.md Git 規約）",
 	},
 	{
 		ID: "git.amend", Pattern: [][]string{{"git"}, {"commit"}, {"--amend"}},
@@ -199,6 +209,16 @@ var ops = []Op{
 		Reason: "実環境と state を変えない（AGENTS.md トリップワイヤ 8）",
 	},
 	{
+		ID: "tf.refresh.codex", Pattern: [][]string{{"terraform"}, {"refresh"}},
+		Codex: Forbidden, CodexFile: localRules,
+		Reason: "実環境と state を変えない（AGENTS.md トリップワイヤ 8）",
+	},
+	{
+		ID: "tf.init.migrate", Pattern: [][]string{{"terraform"}, {"init"}, {"-migrate-state", "-force-copy", "-reconfigure"}},
+		Codex: Forbidden, CodexFile: localRules,
+		Reason: "backend の state を移さず、backend の設定を置き換えない（AGENTS.md トリップワイヤ 8）",
+	},
+	{
 		ID: "aws.any", Pattern: [][]string{{"aws"}},
 		Codex: Forbidden, CodexFile: localRules,
 		Reason: "AWS の API を呼ばない。確かめは mock・plan・CI で行う（ADR-0501 決定30）",
@@ -222,5 +242,11 @@ var ops = []Op{
 		ID: "shell-c.codex", Pattern: [][]string{{"sh", "bash", "zsh"}, {"-c"}},
 		Codex: Forbidden, CodexFile: localRules,
 		Reason: "文字列で包んだコマンドには rules が当たらない。コマンドをそのまま走らせる",
+	},
+	{
+		ID: "rtk.codex", Pattern: [][]string{{"rtk"}},
+		Codex: Forbidden, CodexFile: rtkRules,
+		CodexMatch: [][]string{{"rtk", "git", "diff"}, {"rtk", "git", "push", "--force"}, {"rtk", "bypass", "rm", "x"}, {"rtk", "grep", "x"}},
+		Reason:     "Codex は rtk を使わない。出力は原文で読む（AGENTS.md 使うコマンド、.codex/README.md）",
 	},
 }
