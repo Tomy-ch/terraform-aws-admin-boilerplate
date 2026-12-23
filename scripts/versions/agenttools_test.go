@@ -46,24 +46,36 @@ func agentTree(t *testing.T, files map[string]string) string {
 	return root
 }
 
-// walkLister は、root の下を辿って path の下のファイルを返す lister の代わり（git を使わない）。
-func walkLister(root, path string) ([]string, error) {
-	var out []string
+// walkIndex は、root の下を辿って path の下のファイルを index の項目として返す indexReader の代わり（git を使わない）。
+// symlink は指す先を中身にして mode 120000 にする。
+func walkIndex(root, path string) ([]indexFile, error) {
+	var out []indexFile
 	err := filepath.Walk(filepath.Join(root, path), func(p string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() {
-			rel, _ := filepath.Rel(root, p)
-			out = append(out, filepath.ToSlash(rel))
+		if info.IsDir() {
+			return nil
 		}
+		rel, _ := filepath.Rel(root, p)
+		f := indexFile{path: filepath.ToSlash(rel), mode: modeFile}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			f.mode, f.body = modeSymlink, []byte(target)
+		} else if f.body, err = os.ReadFile(p); err != nil {
+			return err
+		}
+		out = append(out, f)
 
 		return nil
 	})
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
 
 	return out, err
 }
@@ -82,7 +94,7 @@ func Test_checkAgentTools(t *testing.T) {
 	check := func(t *testing.T, root string, tools map[string]string, roots []string) (int, error) {
 		t.Helper()
 
-		return checkAgentTools(root, entriesOf(t, agentMise), tools, roots, walkLister)
+		return checkAgentTools(entriesOf(t, agentMise), tools, roots, walkIndex, root)
 	}
 
 	t.Run("宣言されていて、どの経路にも現れなければ、照らしたファイルの数を返す", func(t *testing.T) {
@@ -100,7 +112,7 @@ func Test_checkAgentTools(t *testing.T) {
 
 	t.Run("表の道具が mise.toml に無ければ errAgentToolOrphan", func(t *testing.T) {
 		t.Parallel()
-		_, err := checkAgentTools(agentTree(t, nil), entriesOf(t, "[tools]\ngo = \"1.27.1\"\n"), testAgentTools, testRoots, walkLister)
+		_, err := checkAgentTools(entriesOf(t, "[tools]\ngo = \"1.27.1\"\n"), testAgentTools, testRoots, walkIndex, agentTree(t, nil))
 		require.ErrorIs(t, err, errAgentToolOrphan)
 	})
 
@@ -114,16 +126,31 @@ func Test_checkAgentTools(t *testing.T) {
 	t.Run("列挙が失敗すればそのエラーを返す", func(t *testing.T) {
 		t.Parallel()
 		boom := xerrors.New("列挙の失敗")
-		_, err := checkAgentTools(agentTree(t, nil), entriesOf(t, agentMise), testAgentTools, testRoots,
-			func(string, string) ([]string, error) { return nil, boom })
+		_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, testRoots,
+			func(string, string) ([]indexFile, error) { return nil, boom }, agentTree(t, nil))
 		require.ErrorIs(t, err, boom)
 	})
 
-	t.Run("列挙したファイルが読めなければ、件数を返さずにエラー", func(t *testing.T) {
+	for _, mode := range []string{modeGitlink, "040000", ""} {
+		t.Run("通常のファイルでない index の項目（mode "+mode+"）は、照らさずに errAgentScanIndex", func(t *testing.T) {
+			t.Parallel()
+			read := func(string, string) ([]indexFile, error) {
+				return []indexFile{{path: "x/sub", mode: mode, body: []byte("rtk\n")}}, nil
+			}
+			_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, []string{"x"}, read, agentTree(t, nil))
+			require.ErrorIs(t, err, errAgentScanIndex)
+			require.NotErrorIs(t, err, errAgentToolUsed)
+		})
+	}
+
+	t.Run("実行の mode（100755）のファイルも照らす", func(t *testing.T) {
 		t.Parallel()
-		_, err := checkAgentTools(agentTree(t, nil), entriesOf(t, agentMise), testAgentTools, []string{"x"},
-			func(string, string) ([]string, error) { return []string{"x/gone"}, nil })
-		require.ErrorIs(t, err, os.ErrNotExist)
+		read := func(string, string) ([]indexFile, error) {
+			return []indexFile{{path: "x/run.sh", mode: modeExec, body: []byte("#!/bin/sh\nrtk ls\n")}}, nil
+		}
+		_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, []string{"x"}, read, agentTree(t, nil))
+		require.ErrorIs(t, err, errAgentToolUsed)
+		assert.Contains(t, err.Error(), "x/run.sh:2")
 	})
 
 	t.Run("NUL を含むファイルは照らせないので errAgentScanBinary", func(t *testing.T) {
@@ -232,7 +259,7 @@ func Test_checkAgentTools(t *testing.T) {
 		t.Parallel()
 		tools := map[string]string{"aqua:o/r": "zz"}
 		root := agentTree(t, map[string]string{".makefiles/b.mk": "x:\n\tmise install aqua:o/r\n"})
-		_, err := checkAgentTools(root, entriesOf(t, "[tools]\n\"aqua:o/r\" = \"1.0.0\"\n"), tools, testRoots, walkLister)
+		_, err := checkAgentTools(entriesOf(t, "[tools]\n\"aqua:o/r\" = \"1.0.0\"\n"), tools, testRoots, walkIndex, root)
 		require.ErrorIs(t, err, errAgentToolUsed)
 		assert.Contains(t, err.Error(), ".makefiles/b.mk:2")
 	})
@@ -261,63 +288,174 @@ func Test_commandPattern(t *testing.T) {
 	}
 }
 
-func Test_grepFile(t *testing.T) {
+func Test_grepBytes(t *testing.T) {
 	t.Parallel()
 
 	re := []*regexp.Regexp{regexp.MustCompile(`b`)}
 	t.Run("当たる行の番号を返す", func(t *testing.T) {
 		t.Parallel()
-		p := filepath.Join(t.TempDir(), "f")
-		require.NoError(t, os.WriteFile(p, []byte("a\nb\nab\n"), 0o600))
-		got, err := grepFile(p, re)
+		got, err := grepBytes("f", []byte("a\nb\nab\n"), re)
 		require.NoError(t, err)
 		assert.Equal(t, []int{2, 3}, got)
 	})
 
-	t.Run("NUL を含むファイルは errAgentScanBinary", func(t *testing.T) {
+	t.Run("NUL を含む中身は、名前を添えて errAgentScanBinary", func(t *testing.T) {
 		t.Parallel()
-		p := filepath.Join(t.TempDir(), "f")
-		require.NoError(t, os.WriteFile(p, []byte("b\x00\n"), 0o600))
-		_, err := grepFile(p, re)
+		_, err := grepBytes("f.bin", []byte("b\x00\n"), re)
 		require.ErrorIs(t, err, errAgentScanBinary)
+		assert.Contains(t, err.Error(), "f.bin")
 	})
 
-	t.Run("読めなければエラー", func(t *testing.T) {
+	t.Run("空の中身は0行", func(t *testing.T) {
 		t.Parallel()
-		_, err := grepFile(filepath.Join(t.TempDir(), "無い"), re)
-		require.ErrorIs(t, err, os.ErrNotExist)
+		got, err := grepBytes("f", nil, re)
+		require.NoError(t, err)
+		assert.Empty(t, got)
 	})
 }
 
-func Test_gitLsFiles(t *testing.T) {
+// gitRepo は、agentTree を git のリポジトリにし、git を打つ関数を返します。
+func gitRepo(t *testing.T, files map[string]string) (string, func(args ...string)) {
+	t.Helper()
+	root := agentTree(t, files)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q")
+
+	return root, git
+}
+
+func Test_gitIndexFiles(t *testing.T) {
 	t.Parallel()
 
-	t.Run("追跡されたファイルだけを、指定の経路の下から返す", func(t *testing.T) {
+	t.Run("index の項目だけを、指定の経路の下から、index の中身で返す", func(t *testing.T) {
 		t.Parallel()
-		root := agentTree(t, map[string]string{"docker/untracked.txt": "x\n"})
-		git := func(args ...string) {
-			cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
-			cmd.Dir = root
-			out, err := cmd.CombinedOutput()
-			require.NoError(t, err, string(out))
-		}
-		git("init", "-q")
+		root, git := gitRepo(t, map[string]string{"docker/untracked.txt": "x\n"})
 		git("add", "docker/tools/Dockerfile", ".makefiles/a.mk")
+		require.NoError(t, os.WriteFile(filepath.Join(root, "docker", "tools", "Dockerfile"), []byte("作業ツリーだけの中身\n"), 0o600))
 
-		got, err := gitLsFiles(root, "docker")
+		got, err := gitIndexFiles(root, "docker")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"docker/tools/Dockerfile"}, got)
+		assert.Equal(t, []indexFile{{path: "docker/tools/Dockerfile", mode: modeFile, body: []byte("FROM scratch\n")}}, got)
 
-		none, err := gitLsFiles(root, ".github")
+		none, err := gitIndexFiles(root, ".github")
 		require.NoError(t, err)
-		assert.Empty(t, none, "追跡されていない経路は0件（呼び手が errAgentScanEmpty にする）")
+		assert.Empty(t, none, "index に無い経路は0件（呼び手が errAgentScanEmpty にする）")
+	})
+
+	// 消して index に残るファイルは commit に入りうる。作業ツリーから読むと開けずに落ちるか、中身の rtk を見落とす。
+	t.Run("作業ツリーから消えて index に残るファイルも、index の中身で返す", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, map[string]string{".makefiles/b.mk": "x:\n\trtk ls\n"})
+		git("add", ".makefiles")
+		require.NoError(t, os.Remove(filepath.Join(root, ".makefiles", "b.mk")))
+
+		got, err := gitIndexFiles(root, ".makefiles")
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, indexFile{path: ".makefiles/b.mk", mode: modeFile, body: []byte("x:\n\trtk ls\n")}, got[1])
+
+		_, err = checkAgentTools(entriesOf(t, agentMise), testAgentTools, []string{".makefiles"}, gitIndexFiles, root)
+		require.ErrorIs(t, err, errAgentToolUsed)
+		assert.Contains(t, err.Error(), ".makefiles/b.mk:2")
+	})
+
+	t.Run("symlink は mode 120000 で返す", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t, nil)
+		require.NoError(t, os.Symlink("../outside", filepath.Join(root, "docker", "link")))
+		git("add", "docker")
+
+		got, err := gitIndexFiles(root, "docker")
+		require.NoError(t, err)
+		assert.Contains(t, got, indexFile{path: "docker/link", mode: modeSymlink, body: []byte("../outside")})
 	})
 
 	t.Run("git のリポジトリでなければエラー", func(t *testing.T) {
 		t.Parallel()
-		_, err := gitLsFiles(t.TempDir(), "docker")
+		_, err := gitIndexFiles(t.TempDir(), "docker")
 		require.Error(t, err)
 	})
+}
+
+// Test_gitIndexFiles_外側のgit環境 は t.Setenv を使うので並行にしない。
+func Test_gitIndexFiles_外側のgit環境(t *testing.T) {
+	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の index を列挙して読む", func(t *testing.T) {
+		root, git := gitRepo(t, nil)
+		git("add", "docker")
+		outer, outerGit := gitRepo(t, map[string]string{"docker/outer.txt": "rtk\n", "docker/tools/Dockerfile": "FROM outer\n"})
+		outerGit("add", "docker")
+		t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
+		t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
+
+		got, err := gitIndexFiles(root, "docker")
+		require.NoError(t, err)
+		assert.Equal(t, []indexFile{{path: "docker/tools/Dockerfile", mode: modeFile, body: []byte("FROM scratch\n")}}, got)
+	})
+}
+
+func Test_parseLsFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("mode・blob・パスを読み、空白を含むパスを保つ", func(t *testing.T) {
+		t.Parallel()
+		got, err := parseLsFiles([]byte("100644 aaa 0\ta b.txt\x00120000 bbb 0\tl\x00"))
+		require.NoError(t, err)
+		assert.Equal(t, []lsEntry{{mode: "100644", oid: "aaa", path: "a b.txt"}, {mode: "120000", oid: "bbb", path: "l"}}, got)
+	})
+
+	t.Run("空の出力は0件", func(t *testing.T) {
+		t.Parallel()
+		got, err := parseLsFiles(nil)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for name, out := range map[string]string{
+		"解決していない項目": "100644 aaa 2\tconflict.txt\x00",
+		"tab が無い":   "100644 aaa 0 x\x00",
+		"欄が足りない":    "100644 aaa\tx\x00",
+		"パスが空":      "100644 aaa 0\t\x00",
+	} {
+		t.Run(name+"は errAgentScanIndex", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseLsFiles([]byte(out))
+			require.ErrorIs(t, err, errAgentScanIndex)
+		})
+	}
+}
+
+func Test_parseCatFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("渡した順に中身を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := parseCatFile([]byte("a1 blob 3\nfoo\nb2 blob 0\n\n"), []string{"a1", "b2"})
+		require.NoError(t, err)
+		assert.Equal(t, [][]byte{[]byte("foo"), {}}, got)
+	})
+
+	for name, out := range map[string]string{
+		"見出しが無い":     "",
+		"missing":    "a1 missing\n",
+		"blob でない":   "a1 tree 3\nfoo\n",
+		"名前が食い違う":    "zz blob 3\nfoo\n",
+		"大きさが数でない":   "a1 blob x\nfoo\n",
+		"中身が短い":      "a1 blob 9\nfoo\n",
+		"中身の後に改行が無い": "a1 blob 3\nfooX",
+		"余りがある":      "a1 blob 3\nfoo\nextra",
+	} {
+		t.Run(name+"なら、飛ばさずに errAgentScanIndex", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseCatFile([]byte(out), []string{"a1"})
+			require.ErrorIs(t, err, errAgentScanIndex)
+		})
+	}
 }
 
 func Test_runAgentCheck(t *testing.T) {
@@ -326,7 +464,7 @@ func Test_runAgentCheck(t *testing.T) {
 	t.Run("通れば道具と照らしたファイルの数を出す", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, runAgentCheck(agentTree(t, nil), &out, testAgentTools, testRoots, walkLister))
+		require.NoError(t, runAgentCheck(agentTree(t, nil), &out, testAgentTools, testRoots, walkIndex))
 		assert.Contains(t, out.String(), "エージェント専用の道具 1 件")
 		assert.Contains(t, out.String(), "ファイル 4 件")
 	})
@@ -335,7 +473,7 @@ func Test_runAgentCheck(t *testing.T) {
 		t.Parallel()
 		root := agentTree(t, map[string]string{".makefiles/b.mk": "x:\n\trtk ls\n"})
 		var out bytes.Buffer
-		require.ErrorIs(t, runAgentCheck(root, &out, agentTools, testRoots, walkLister), errAgentToolUsed)
+		require.ErrorIs(t, runAgentCheck(root, &out, agentTools, testRoots, walkIndex), errAgentToolUsed)
 		assert.Empty(t, out.String())
 	})
 
@@ -343,6 +481,6 @@ func Test_runAgentCheck(t *testing.T) {
 		t.Parallel()
 		root := agentTree(t, nil)
 		require.NoError(t, os.Remove(filepath.Join(root, miseFile)))
-		require.ErrorIs(t, runAgentCheck(root, &bytes.Buffer{}, testAgentTools, testRoots, walkLister), os.ErrNotExist)
+		require.ErrorIs(t, runAgentCheck(root, &bytes.Buffer{}, testAgentTools, testRoots, walkIndex), os.ErrNotExist)
 	})
 }
