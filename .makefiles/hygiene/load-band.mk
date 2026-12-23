@@ -5,7 +5,7 @@
 ## 道具はホストの負荷を読むので、RUN_SCRIPT ではなく RUN_SCRIPT_HOST で起動する。
 
 # 値を出す入口なので、ai- の静かに走らせる入口で包まない。gate-* は CI に任せたことを出力でだけ伝える。
-AI_QUIET_EXCLUDE += load-status gate-%
+override AI_QUIET_EXCLUDE += load-status gate-%
 
 .PHONY: load-status ## ホストの負荷の帯と、帯を決めた根拠を出す
 load-status:
