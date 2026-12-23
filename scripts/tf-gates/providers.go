@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
+	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
 	"terraform-aws-boilerplate/scripts/lib/tflock"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -260,7 +261,7 @@ func planLock(dir string, c canonical) (lockPlan, error) {
 // applyLock は、planLock が決めたとおりに lock を置くか消します。
 func applyLock(p lockPlan, content []byte) error {
 	if p.place {
-		if err := os.WriteFile(p.path, content, lockPerm); err != nil {
+		if err := atomicwrite.Apply(map[string]string{p.path: string(content)}, lockPerm); err != nil {
 			return xerrors.Wrapf(err, "%s の書き込み", p.path)
 		}
 
