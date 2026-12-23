@@ -8,6 +8,7 @@ setup-service-handoff-%: export SETUP_REPO = $(call literal_value,REPO)
 setup-service-handoff-%: export SETUP_SINCE = $(call literal_value,SINCE)
 
 # $(1)=入口 $(2)=入口に足す引数
+# host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_HANDOFF_RUN
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_ENV/identity")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -env "$$SETUP_ENV" -repo "$$SETUP_REPO" $(2)
 endef

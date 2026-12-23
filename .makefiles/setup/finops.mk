@@ -9,6 +9,7 @@ setup-finops-%: export SETUP_PROFILE = $(call literal_value,PROFILE)
 setup-finops-%: export SETUP_ENV = $(call literal_value,ENV)
 
 # $(1)=入口
+# host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_FINOPS_RUN
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_ENV")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -env "$$SETUP_ENV" -usecase "$(SETUP_FINOPS_TOPIC_USECASE)"
 endef
