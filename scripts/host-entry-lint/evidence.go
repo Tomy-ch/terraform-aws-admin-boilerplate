@@ -15,7 +15,7 @@ import (
 // category は、ADR-0503 決定4 のホストの行の1つの区分と、道具がその前提を使うことの証拠。証拠は、道具の package から
 // 辿れる非テストのコードに、次のどれかが在ること。
 //   - cmds: 呼び出しの引数に字面で渡すコマンドの名前（exec や起動の helper に渡す名前）
-//   - lits: 文字列の字面の部分文字列（API の宛先、読む入力のパス）
+//   - substrs: 文字列の字面の部分文字列（API の宛先、読む入力のパス）
 //   - imports: import のパス（`/` で終わるものは、その下の package も当たる）
 //   - stdin: os.Stdin を参照すること
 //
@@ -25,7 +25,7 @@ type category struct {
 	hook    bool
 	cmds    []string
 	with    []string
-	lits    []string
+	substrs []string
 	imports []string
 	stdin   bool
 }
@@ -36,15 +36,15 @@ var categories = map[string]category{
 	"git": {cmds: []string{"git"}, with: []string{
 		"fetch", "push", "pull", "clone", "ls-remote", "worktree", "commit", "tag", "update-ref", "merge", "merge-tree", "checkout", "switch", "reset", "stash",
 	}},
-	"github":          {cmds: []string{"gh"}, lits: []string{"api.github.com"}},
+	"github":          {cmds: []string{"gh"}, substrs: []string{"api.github.com"}},
 	"agent-cli":       {cmds: []string{"codex", "claude"}},
 	"docker":          {cmds: []string{"docker"}},
 	"terraform":       {cmds: []string{"terraform"}},
 	"make":            {cmds: []string{"make", "MAKE"}},
-	"toolchain-input": {cmds: []string{"mise"}, lits: []string{"mise.toml", "mise.lock", "docker/tools/", "Dockerfile", "docker-compose.yaml"}},
+	"toolchain-input": {cmds: []string{"mise"}, substrs: []string{"mise.toml", "mise.lock", "docker/tools/", "Dockerfile", "docker-compose.yaml"}},
 	"terminal":        {stdin: true, imports: []string{"golang.org/x/term"}},
 	"lockfile":        {cmds: []string{"pnpm", "uv"}},
-	"host-state":      {cmds: []string{"sysctl"}, lits: []string{"/proc/loadavg"}, imports: []string{"terraform-aws-boilerplate/scripts/lib/closedloop"}},
+	"host-state":      {cmds: []string{"sysctl"}, substrs: []string{"/proc/loadavg"}, imports: []string{"terraform-aws-boilerplate/scripts/lib/closedloop"}},
 	"agent-hook":      {hook: true},
 }
 
@@ -68,7 +68,7 @@ type depsFunc func(tool string) ([]pkgFiles, error)
 // facts は、道具のコードから集めた、証拠になりうる事実。
 type facts struct {
 	callArgs []string
-	lits     []string
+	substrs  []string
 	imports  []string
 	stdin    bool
 }
@@ -98,7 +98,7 @@ func collect(pkgs []pkgFiles) (facts, error) {
 					}
 				case *ast.BasicLit:
 					if v, ok := stringLit(x); ok {
-						fa.lits = append(fa.lits, v)
+						fa.substrs = append(fa.substrs, v)
 					}
 				case *ast.SelectorExpr:
 					if id, ok := x.X.(*ast.Ident); ok && id.Name == "os" && x.Sel.Name == "Stdin" {
@@ -130,8 +130,8 @@ func (fa facts) has(c category) bool {
 		(len(c.with) == 0 || slices.ContainsFunc(c.with, func(w string) bool { return slices.Contains(fa.callArgs, w) })) {
 		return true
 	}
-	if slices.ContainsFunc(c.lits, func(l string) bool {
-		return slices.ContainsFunc(fa.lits, func(v string) bool { return strings.Contains(v, l) })
+	if slices.ContainsFunc(c.substrs, func(l string) bool {
+		return slices.ContainsFunc(fa.substrs, func(v string) bool { return strings.Contains(v, l) })
 	}) {
 		return true
 	}

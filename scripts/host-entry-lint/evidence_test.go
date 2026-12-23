@@ -20,7 +20,7 @@ func Test_collect(t *testing.T) {
 		fa, err := collect([]pkgFiles{{Dir: dir, Files: []string{"a.go"}}})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"git", "fetch"}, fa.callArgs)
-		assert.Contains(t, fa.lits, "https://api.github.com/x")
+		assert.Contains(t, fa.substrs, "https://api.github.com/x")
 		assert.Equal(t, []string{"os", "os/exec"}, fa.imports)
 		assert.True(t, fa.stdin)
 	})
@@ -60,7 +60,7 @@ func Test_facts_has(t *testing.T) {
 	})
 	t.Run("字面は部分で、import は / で終わるものだけ下の package に当たる", func(t *testing.T) {
 		t.Parallel()
-		assert.True(t, facts{lits: []string{"read /proc/loadavg now"}}.has(categories["host-state"]))
+		assert.True(t, facts{substrs: []string{"read /proc/loadavg now"}}.has(categories["host-state"]))
 		assert.True(t, facts{imports: []string{"github.com/aws/aws-sdk-go-v2/service/sts"}}.has(categories["aws"]))
 		assert.True(t, facts{imports: []string{"terraform-aws-boilerplate/scripts/lib/closedloop"}}.has(categories["host-state"]))
 		assert.False(t, facts{imports: []string{"terraform-aws-boilerplate/scripts/lib/closedloopx"}}.has(categories["host-state"]))
@@ -68,7 +68,7 @@ func Test_facts_has(t *testing.T) {
 	t.Run("terminal は os.Stdin で、字面の docker では当たらない", func(t *testing.T) {
 		t.Parallel()
 		assert.True(t, facts{stdin: true}.has(categories["terminal"]))
-		assert.False(t, facts{lits: []string{"docker"}}.has(categories["docker"]), "呼び出しの引数でない字面は数えない")
+		assert.False(t, facts{substrs: []string{"docker"}}.has(categories["docker"]), "呼び出しの引数でない字面は数えない")
 		assert.False(t, facts{}.has(categories["agent-hook"]), "agent-hook は道具のコードでは当たらない")
 	})
 }
