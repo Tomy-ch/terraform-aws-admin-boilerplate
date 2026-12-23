@@ -68,7 +68,7 @@
 
 1. **触ろうとしているディレクトリを所有する `README.md` を読む。** 無ければ最も近い祖先まで遡る。そこが述べる責務境界と supported / unsupported は、ゲートが検査できる範囲より広い。
 2. **上の索引を開き、変更が触れる決定を所有する項目を読む。** 何が決まっているかは `docs/adr/README.md` と当該ユースケースの `docs/adr/README.md` が、その適用範囲は当該ユースケースの `README.md` が持つ。
-3. **既存の実装が既に覆っていないかを確認する。** 同じユースケース内を先に探し、新規作成より既存の編集を選ぶ。重複のみを理由に共通化しないこと（[0205](docs/adr/0205-module-dependency-policy.md) 決定11）と、重複に気づかず二重に書くことは別である。
+3. **既存の実装が既に覆っていないかを確認する。** 同じユースケース内を先に探し、新規作成より既存の編集を選ぶ。重複のみを理由に共通化しないこと（[0205](docs/adr/0205-module-dependency-policy.md) 決定11）と、重複に気づかず二重に書くことは別である。どこから呼ばれるか・何を参照するか・変更がどこまで及ぶかという構造の問いは、先に graphify の知識グラフ（取得・鮮度の確かめ・問い合わせは `/graphify`）から引き、`rg` と所有する文書で確かめる —— グラフは辿り着く手段であって証拠ではない。
 4. **契約をコードより先に動かす。** 公開 `variable` / `output` の変更は公開契約の変更であり（[0201](docs/adr/0201-public-interface-policy.md)、[0202](docs/adr/0202-internal-topology-as-implementation-detail.md) 決定1）、Contract Test の更新を伴う。内部 resource の address を変える変更は、同じ変更の中で `moved` block を提供する（[0202](docs/adr/0202-internal-topology-as-implementation-detail.md) 決定6）。
 5. **変更の種類に対応するテスト層を先に更新する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定29）。どの層かは [0401](docs/adr/0401-testing-policy.md) 決定4 と [0501](docs/adr/0501-development-tooling-composition.md) 決定9 が決める。
 6. **その操作を所有するスキルがあるなら、手順を導出し直さずスキルを起動する。** commit、Pull Request の作成、レビュー、コメント在庫の整理にはそれぞれスキルがある。フックの扱いと検証の順序はその手順の中にあってここには無いので、手で組み直した等価物は黙ってそれらを落とす。
@@ -183,6 +183,7 @@
 
 - **エージェントは、リポジトリの直下か worktree の直下で起動する。** サブディレクトリから起動すると、`.claude/settings.json` の deny・ask・hook が読まれない。機械の止めが外れたまま動くことになる（`.claude/README.md`）。
 - **エージェントは make の target を `make ai-<target>` で呼ぶ。** 出力は `tmp/ai-logs/<target>.txt` へ退避され、成功のときは何も出ず、失敗のときはログの場所と終了コードが出る。出力そのものが値になる target と報告だけの target は対象外で、素の target で呼ぶ（一覧は `.makefiles/README.md` の「エージェントの静かな入口」）。検査の所見や件数を報告するときは、成功のときもログの全文を読む —— 何も出ないことは、所見が無いことの証拠ではない。
+- **rtk は探索の補助にだけ使う。** 使ってよいのは `rtk git diff`・`rtk git status`・`rtk git log`・`rtk ls`・`rtk find` で、出力を縮めて文脈を節約する。検査の所見・件数・plan・state・JSON・CI の失敗の理由は、行を落とさない原文で読む —— `rtk grep` は大きい入力を黙って切り詰め、`rtk read` は行を落とし、`rtk log` は失敗の理由を消す。コマンドを自動で書き換えるホームの hook（`rtk init -g`）は入れない。
 - **道具はそのまま実行する。** version manager のサブコマンドで包まない（[0501](docs/adr/0501-development-tooling-composition.md) 決定20）。bare で解決しないなら、直すのは `PATH` であって wrapper ではない。
 - **Terraform コードを変更したら、最低限 `terraform fmt` / `terraform validate` / TFLint / `terraform test` を実行する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定28）。security / policy の道具が配線されていれば、それらも実行する。
 - **実 AWS の優先順位は mock → plan → 実 provider → 実 AWS**（[0501](docs/adr/0501-development-tooling-composition.md) 決定30）。Unit Test で確認できることのために resource を作らない。このリポジトリでは実環境で resource を作って調べない（[0401](docs/adr/0401-testing-policy.md) 決定5）。

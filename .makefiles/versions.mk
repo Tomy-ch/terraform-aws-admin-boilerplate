@@ -15,6 +15,7 @@ versions-apply:
 versions-check:
 	@$(call RUN_SCRIPT_HOST,versions,check)
 	@$(call RUN_SCRIPT_HOST,versions,lock-check)
+	@$(call RUN_SCRIPT_HOST,versions,agent-check)
 
 mise-lock:
 	@$(call RUN_SCRIPT_HOST,versions,lock)

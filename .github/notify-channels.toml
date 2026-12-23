@@ -46,4 +46,5 @@
 "job:terraform-drift.yaml:notify-drift" = "deploy-critical"
 "job:terraform-drift.yaml:notify-failure" = "deploy-critical"
 "job:partitions-drift-report.yaml:notify-failure" = "maintenance"
+"job:closed-loop-weekly.yaml:notify-failure" = "maintenance"
 "job:scheduled-verify.yaml:notify-failure" = "maintenance"

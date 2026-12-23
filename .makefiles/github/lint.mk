@@ -8,7 +8,7 @@
 ##   zizmor              zizmor.mk が持つ（lint に束ねない理由もそこにある）
 
 .PHONY: actions-lint ## GitHub Actions の定義を検査（actionlint + composite + シェル）
-actions-lint: actionlint actions-shellcheck shell-lint shell-brace-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint release-checks-lint
+actions-lint: actionlint actions-shellcheck shell-lint shell-brace-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint release-checks-lint runner-token-lint
 
 .PHONY: actionlint ## workflow の構文と run: のシェルを検査
 actionlint:
@@ -73,6 +73,10 @@ pr-comment-fence-lint:
 .PHONY: actions-mise-pin-lint ## mise 導入 action の版・digest・キャッシュキーの三点一致を検査
 actions-mise-pin-lint:
 	@$(call RUN_SCRIPT,actions-mise-pin-lint,)
+
+.PHONY: runner-token-lint ## GitHub の token が運用機構のビルドとコンテナの環境に渡らず、起動した道具と build の secret にだけ渡ることを検査（ADR-0503 決定4・12）
+runner-token-lint:
+	@$(call RUN_SCRIPT,runner-token-lint,)
 
 .PHONY: go-modules-lint ## Go のモジュールの取得が go-modules の action を通り、復元した cache を go.sum と突き合わせることを検査
 go-modules-lint:
