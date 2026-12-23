@@ -151,9 +151,12 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/agent-config-scan"
           mkdir -p "$out"
+          # 出力先を開けない失敗を、道具の終了コード 1 と取り違えないよう、先に開く。
+          exec 3> "$out/report.txt"
           code=0
           trustabl scan . --rules-ref "$RULES_REF" --format human \
-            --json-out "$out/report.json" --sarif-out "$out/report.sarif" > "$out/report.txt" || code=$?
+            --json-out "$out/report.json" --sarif-out "$out/report.sarif" >&3 || code=$?
+          exec 3>&-
           case "$code" in
             0|1) ;;
             *) echo "::error::trustabl exited ${code}; the scan did not complete"; exit 1 ;;
@@ -163,7 +166,7 @@ jobs:
             exit 1
           fi
           # スキルもエージェントも1つも読まなかった走査は、所見0件ではなく走査の失敗として落とす。
-          if ! jq -e '((.skills // []) | length) + ((.subagents // []) | length) > 0' "$out/report.json" > /dev/null; then
+          if ! jq -e '[.skills // [], .subagents // []] | all(type == "array") and (map(length) | add) > 0' "$out/report.json" > /dev/null; then
             echo "::error::trustabl found no skills and no subagents to scan"
             exit 1
           fi
