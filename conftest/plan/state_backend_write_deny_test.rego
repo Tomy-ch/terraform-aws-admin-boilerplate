@@ -8,7 +8,7 @@ decl := {
 		"module": "module.d.",
 		"plan_role": {"role": "module.d.aws_iam_role.this[\"plan\"]", "policy": "module.d.aws_iam_role_policy.this[\"plan\"]"},
 		"apply_role": {"role": "module.d.aws_iam_role.this[\"apply\"]", "policy": "module.d.aws_iam_role_policy.this[\"apply\"]", "bootstrap": {"modules": ["module.s.", "module.d."]}},
-		"apply_identity_role": {"role": "module.d.aws_iam_role.apply_identity", "policy": "module.d.aws_iam_role_policy.apply_identity", "output_bucket": "module.s.module.plan_output.aws_s3_bucket.this"},
+		"apply_identity_role": {"role": "module.d.aws_iam_role.apply_identity", "policy": "module.d.aws_iam_role_policy.apply_identity", "output_bucket": "module.s.module.plan_output.aws_s3_bucket.this", "output_bucket_policy": "module.s.module.plan_output.aws_s3_bucket_policy.this"},
 		"unlock_role": {"role": "module.d.aws_iam_role.this[\"unlock_identity\"]", "policy": "module.d.aws_iam_role_policy.this[\"unlock_identity\"]", "lock_key": "identity/terraform.tfstate.tflock"},
 		"workload_unlock_role": {"role": "module.d.aws_iam_role.this[\"unlock\"]", "policy": "module.d.aws_iam_role_policy.this[\"unlock\"]", "lock_key": "workload/terraform.tfstate.tflock"},
 	},
@@ -18,6 +18,8 @@ decl := {
 		"bucket_policy": "module.s.module.s3.aws_s3_bucket_policy.this",
 		"state_key": "module.s.module.kms.aws_kms_key.this",
 		"key_policy": "module.s.module.kms.aws_kms_key_policy.this",
+		"apply_output_bucket": "module.s.module.apply_output.aws_s3_bucket.this",
+		"apply_output_bucket_policy": "module.s.module.apply_output.aws_s3_bucket_policy.this",
 		"roots": [
 			{"writer": "apply_identity_role", "state": "identity/terraform.tfstate", "unlocker": "unlock_role"},
 			{"writer": "apply_role", "state": "workload/terraform.tfstate", "unlocker": "workload_unlock_role"},
@@ -172,17 +174,51 @@ roles := [
 
 input_with(statements, key_statements) := input_on(statements, key_statements, role_policies)
 
-input_on(statements, key_statements, policies) := [
+# 出力の2つの Bucket の Bucket Policy（usecases/state-backend/internal/plan-output/policy.tf と同じ形。12 が見る）。
+out_tls(bucket) := {"Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*", "Action": "s3:*", "Resource": [bucket, sprintf("%s/*", [bucket])], "Condition": {"Bool": {"aws:SecureTransport": "false"}}}
+
+out_others(bucket, arns) := {"Sid": "DenyObjectWriteByOthers", "Effect": "Deny", "Principal": "*", "Action": ["s3:PutObject", "s3:ReplicateObject"], "Resource": sprintf("%s/*", [bucket]), "Condition": {"ArnNotEquals": {"aws:PrincipalArn": arns}}}
+
+out_deletion(bucket) := {"Sid": "DenyObjectDeletion", "Effect": "Deny", "Principal": "*", "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ReplicateDelete"], "Resource": sprintf("%s/*", [bucket])}
+
+out_prefix(bucket, arn, prefixes) := {"Sid": "DenyObjectWriteOutsidePrefixesX", "Effect": "Deny", "Principal": "*", "Action": ["s3:PutObject", "s3:ReplicateObject"], "NotResource": [sprintf("%s/%s*", [bucket, x]) | some x in prefixes], "Condition": {"ArnEquals": {"aws:PrincipalArn": arn}}}
+
+plan_output_statements := [out_tls(pb), out_others(pb, [ai, plan_arn]), out_deletion(pb), out_prefix(pb, plan_arn, ["branch/", "pr/"]), out_prefix(pb, ai, ["apply/"])]
+
+apply_output_statements := [out_tls(ab), out_others(ab, [a]), out_deletion(ab), out_prefix(ab, a, ["apply/"])]
+
+plan_output_bucket := "module.s.module.plan_output.aws_s3_bucket.this"
+
+plan_output_policy := "module.s.module.plan_output.aws_s3_bucket_policy.this"
+
+apply_output_bucket := "module.s.module.apply_output.aws_s3_bucket.this"
+
+apply_output_policy := "module.s.module.apply_output.aws_s3_bucket_policy.this"
+
+output_rcs(plan_statements, apply_statements) := [
+	change(plan_output_bucket, "aws_s3_bucket", {"arn": pb}),
+	change(apply_output_bucket, "aws_s3_bucket", {"arn": ab}),
+	fixture.doc("aws_s3_bucket_policy", plan_output_policy, "policy", {"Statement": plan_statements}),
+	fixture.doc("aws_s3_bucket_policy", apply_output_policy, "policy", {"Statement": apply_statements}),
+]
+
+input_on(statements, key_statements, policies) := input_outputs(statements, key_statements, policies, plan_output_statements, apply_output_statements)
+
+# 位置で差し替えるテストがあるので、出力の Bucket の4つは state-backend.json の末尾に置く。
+input_outputs(statements, key_statements, policies, plan_statements, apply_statements) := [
 	{"path": "deployment-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(roles, [
 	fixture.doc("aws_iam_role_policy", address, "policy", {"Statement": body}) |
 		some address, body in policies
 	])}},
-	{"path": "state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": [
-		change("module.s.module.s3.aws_s3_bucket.this", "aws_s3_bucket", {"arn": b}),
-		change("module.s.module.kms.aws_kms_key.this", "aws_kms_key", {"arn": key}),
-		fixture.doc("aws_s3_bucket_policy", "module.s.module.s3.aws_s3_bucket_policy.this", "policy", {"Statement": statements}),
-		fixture.doc("aws_kms_key_policy", "module.s.module.kms.aws_kms_key_policy.this", "policy", {"Statement": key_statements}),
-	]}},
+	{"path": "state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(
+		[
+			change("module.s.module.s3.aws_s3_bucket.this", "aws_s3_bucket", {"arn": b}),
+			change("module.s.module.kms.aws_kms_key.this", "aws_kms_key", {"arn": key}),
+			fixture.doc("aws_s3_bucket_policy", "module.s.module.s3.aws_s3_bucket_policy.this", "policy", {"Statement": statements}),
+			fixture.doc("aws_kms_key_policy", "module.s.module.kms.aws_kms_key_policy.this", "policy", {"Statement": key_statements}),
+		],
+		output_rcs(plan_statements, apply_statements),
+	)}},
 ]
 
 # 宣言は丸ごと差し替える（理由は lib/fixture.rego の inline_declaration）。
@@ -914,7 +950,8 @@ markers := [change("module.sm.module.plan_output.aws_s3_bucket.this", "aws_s3_bu
 
 canonical_rcs(statements, key_statements) := array.concat(input_with(statements, key_statements)[0].contents.resource_changes, input_with(statements, key_statements)[1].contents.resource_changes)
 
-admin_identity(rcs) := {"path": "input/admin-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(rcs, markers)}}
+# メンバーの fixture が出力の Bucket を持つときは、印を重ねない（同じ address が2つあると after が1つに決まらない）。
+admin_identity(rcs) := {"path": "input/admin-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(rcs, [m | some m in markers; not m.address in {rc.address | some rc in rcs}])}}
 
 with_member(rcs) := array.concat(input_with(valid_statements, valid_key_statements), [admin_identity(rcs)])
 
@@ -1607,4 +1644,138 @@ test_violation_state_key_arn_without_region if {
 	s3_arn := json.patch(inp, [{"op": "replace", "path": "/1/contents/resource_changes/1/change/after/arn", "value": "arn:aws:s3:ap-northeast-1:123456789012:key/x"}])
 	fixture.has("[PLAN-SBW-10] state の鍵 module.s.module.kms.aws_kms_key.this の ARN \"arn:aws:s3:ap-northeast-1:123456789012:key/x\" から region を読めず", messages_for(s3_arn, decl))
 	count({m | some m in messages_for(input_with(valid_statements, valid_key_statements), decl); contains(m, "region を読めず")}) == 0
+}
+
+# --- 12: 出力の2つの Bucket の Bucket Policy（state-backend/ADR-0201 決定8） ---
+
+sbw12(msgs) := {m | some m in msgs; startswith(m, "[PLAN-SBW-12]")}
+
+out_messages(plan_statements, apply_statements) := messages_for(input_outputs(valid_statements, valid_key_statements, role_policies, plan_statements, apply_statements), decl)
+
+out_replace(statements, i, s) := replace(statements, i, s)
+
+break_glass := "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"
+
+test_pass_output_statement_order_independent if {
+	count(out_messages(array.reverse(plan_output_statements), array.reverse(apply_output_statements))) == 0
+}
+
+test_pass_output_condition_case_insensitive if {
+	s := json.patch(out_others(pb, [ai, plan_arn]), [{"op": "replace", "path": "/Condition", "value": {"arnNotEquals": {"AWS:PrincipalArn": [plan_arn, ai]}}}])
+	count(out_messages(out_replace(plan_output_statements, 1, s), apply_output_statements)) == 0
+}
+
+# 例外が宣言の書き手より広い。宣言の role をすべて残して1つ足すだけでも落とす（集合の一致であって、含むことではない）。
+test_violation_output_exceptions_wider if {
+	every c in [
+		{"plan": out_replace(plan_output_statements, 1, out_others(pb, [ai, plan_arn, break_glass])), "apply": apply_output_statements, "kind": "plan", "extra": break_glass},
+		{"plan": out_replace(plan_output_statements, 1, out_others(pb, [ai, plan_arn, a])), "apply": apply_output_statements, "kind": "plan", "extra": a},
+		{"plan": plan_output_statements, "apply": out_replace(apply_output_statements, 1, out_others(ab, [a, ai])), "kind": "apply", "extra": ai},
+	] {
+		fixture.has(sprintf("[PLAN-SBW-12] %s の出力の Bucket の Bucket Policy %q の書き込みの拒否の例外に、書き手の role でない %s があります", [c.kind, {"plan": plan_output_policy, "apply": apply_output_policy}[c.kind], c.extra]), out_messages(c.plan, c.apply))
+	}
+}
+
+# 例外が宣言の書き手より狭い（書き手が自分の Bucket に書けなくなる）。
+test_violation_output_exceptions_narrower if {
+	every c in [
+		{"plan": out_replace(plan_output_statements, 1, out_others(pb, [plan_arn])), "apply": apply_output_statements, "kind": "plan"},
+		{"plan": out_replace(plan_output_statements, 1, out_others(pb, [ai])), "apply": apply_output_statements, "kind": "plan"},
+		{"plan": plan_output_statements, "apply": out_replace(apply_output_statements, 1, out_others(ab, [])), "kind": "apply"},
+	] {
+		fixture.has(sprintf("[PLAN-SBW-12] %s の出力の Bucket の Bucket Policy %q に、object の書き込みを書き手の role", [c.kind, {"plan": plan_output_policy, "apply": apply_output_policy}[c.kind]]), out_messages(c.plan, c.apply))
+	}
+}
+
+# 書き込みの拒否の文が0件・2件、別の演算子、別の Resource は、ちょうど1件の一致にならない。
+test_violation_output_others_count_and_shape if {
+	like := json.patch(out_others(pb, [ai, plan_arn]), [{"op": "replace", "path": "/Condition", "value": {"ArnNotLike": {"aws:PrincipalArn": [ai, plan_arn]}}}])
+	extra_condition := json.patch(out_others(pb, [ai, plan_arn]), [{"op": "add", "path": "/Condition/Bool", "value": {"aws:SecureTransport": "true"}}])
+	other_resource := json.patch(out_others(pb, [ai, plan_arn]), [{"op": "replace", "path": "/Resource", "value": sprintf("%s/apply/*", [pb])}])
+	every st in [
+		remove(plan_output_statements, 1),
+		array.concat(plan_output_statements, [out_others(pb, [ai, plan_arn])]),
+		out_replace(plan_output_statements, 1, like),
+		out_replace(plan_output_statements, 1, extra_condition),
+		out_replace(plan_output_statements, 1, other_resource),
+	] {
+		fixture.has("[PLAN-SBW-12] plan の出力の Bucket の Bucket Policy", out_messages(st, apply_output_statements))
+	}
+}
+
+test_violation_output_prefix_confinement if {
+	every st in [
+		out_replace(plan_output_statements, 3, out_prefix(pb, plan_arn, ["pr/"])),
+		out_replace(plan_output_statements, 3, out_prefix(pb, plan_arn, ["branch/", "pr/", "apply/"])),
+		out_replace(out_replace(plan_output_statements, 3, out_prefix(pb, plan_arn, ["apply/"])), 4, out_prefix(pb, ai, ["branch/", "pr/"])),
+		remove(plan_output_statements, 4),
+	] {
+		fixture.has("[PLAN-SBW-12] plan の出力の Bucket の Bucket Policy", out_messages(st, apply_output_statements))
+	}
+	fixture.has("[PLAN-SBW-12] apply の出力の Bucket の Bucket Policy", out_messages(plan_output_statements, remove(apply_output_statements, 3)))
+}
+
+test_violation_output_deletion if {
+	conditional := json.patch(out_deletion(ab), [{"op": "add", "path": "/Condition", "value": {"ArnNotEquals": {"aws:PrincipalArn": [a]}}}])
+	partial := json.patch(out_deletion(ab), [{"op": "replace", "path": "/Action", "value": ["s3:DeleteObject"]}])
+	every st in [remove(apply_output_statements, 2), out_replace(apply_output_statements, 2, conditional), out_replace(apply_output_statements, 2, partial)] {
+		fixture.has("[PLAN-SBW-12] apply の出力の Bucket の Bucket Policy", out_messages(plan_output_statements, st))
+	}
+}
+
+# 対象の Bucket が0件（出力の Bucket と Bucket Policy が入力に無い）なら、12 は何も見ずに通らず、00 で落ちる。
+test_violation_output_buckets_absent if {
+	inp := json.patch(input_with(valid_statements, valid_key_statements), [{"op": "replace", "path": "/1/contents/resource_changes", "value": array.slice(input_with(valid_statements, valid_key_statements)[1].contents.resource_changes, 0, 4)}])
+	msgs := messages_for(inp, decl)
+	every c in [["plan", plan_output_bucket, plan_output_policy], ["apply", apply_output_bucket, apply_output_policy]] {
+		fixture.has(sprintf("[PLAN-SBW-00] %s の出力の Bucket %q が入力にありません", [c[0], c[1]]), msgs)
+		fixture.has(sprintf("[PLAN-SBW-00] %s の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません", [c[0], c[2]]), msgs)
+	}
+}
+
+test_violation_output_declaration_missing if {
+	every c in [
+		{"d": {"deployment_identity": decl.deployment_identity, "state_backend": object.remove(decl.state_backend, ["apply_output_bucket"])}, "name": "state_backend.apply_output_bucket"},
+		{"d": {"deployment_identity": decl.deployment_identity, "state_backend": object.remove(decl.state_backend, ["apply_output_bucket_policy"])}, "name": "state_backend.apply_output_bucket_policy"},
+		{"d": json.patch(decl, [{"op": "remove", "path": "/deployment_identity/apply_identity_role/output_bucket_policy"}]), "name": "deployment_identity.apply_identity_role.output_bucket_policy"},
+		{"d": json.patch(decl, [{"op": "remove", "path": "/deployment_identity/apply_identity_role/output_bucket"}]), "name": "deployment_identity.apply_identity_role.output_bucket"},
+	] {
+		fixture.has(sprintf("[PLAN-SBW-00] data.policy_plan.%s が宣言にありません", [c.name]), messages_on(valid_statements, valid_key_statements, c.d))
+	}
+	d := with_state_backend({"apply_output_bucket_policy": "module.x.aws_s3_bucket_policy.this"})
+	fixture.has("[PLAN-SBW-00] data.policy_plan.state_backend.apply_output_bucket_policy \"module.x.aws_s3_bucket_policy.this\" が state_backend.module か deployment_identity.module で始まりません", messages_on(valid_statements, valid_key_statements, d))
+}
+
+# 作成でない plan で出力の Bucket の ARN が読めなければ、12 は照らさずに 00 で落ちる。
+test_violation_output_bucket_arn_unreadable if {
+	inp := json.patch(input_with(valid_statements, valid_key_statements), [{"op": "replace", "path": "/1/contents/resource_changes/4/change/after", "value": {}}])
+	fixture.has(sprintf("[PLAN-SBW-00] plan の出力の Bucket %q の ARN を入力から読めません", [plan_output_bucket]), messages_for(inp, decl))
+}
+
+# Bucket と同じ plan で作り、Bucket Policy の文書が決まらないときは読まずに通す。Bucket を作らない plan で文書が決まらなければ落とす。
+pending_policy(inp, n) := json.patch(inp, [
+	{"op": "replace", "path": sprintf("/1/contents/resource_changes/%d/change/after", [n]), "value": {}},
+	{"op": "replace", "path": sprintf("/1/contents/resource_changes/%d/change/after_unknown", [n]), "value": {"policy": true}},
+])
+
+test_pass_output_policy_pending_with_bucket_created if {
+	inp := pending_policy(input_with(valid_statements, valid_key_statements), 6)
+	msgs := messages_for(inp, decl)
+	count([m | some m in msgs; contains(m, plan_output_policy)]) == 0
+	count(msgs) == 0
+}
+
+test_violation_output_policy_pending_without_bucket_created if {
+	inp := json.patch(pending_policy(input_with(valid_statements, valid_key_statements), 6), [{"op": "replace", "path": "/1/contents/resource_changes/4/change/actions", "value": ["no-op"]}])
+	fixture.has(sprintf("[PLAN-SBW-00] plan の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません", [plan_output_policy]), messages_for(inp, decl))
+}
+
+# メンバーの instance の出力の Bucket の例外に、正規の instance の role を置けば、メンバーの instance として落ちる。
+test_violation_member_output_exceptions_admin_role if {
+	plan_statements := out_replace(plan_output_statements, 1, out_others(pb, ["ADMIN_PLAN", ai]))
+	base := input_outputs(valid_statements, valid_key_statements, role_policies, plan_statements, apply_output_statements)
+	rcs := [noop(rc) | some rc in member_with(array.concat(base[0].contents.resource_changes, base[1].contents.resource_changes), {"ADMIN_PLAN": plan_arn})]
+	msgs := member_messages(rcs, [security])
+	fixture.has("[PLAN-SBW-12] admin-identity の instance security: plan の出力の Bucket の Bucket Policy", msgs)
+	count(sbw12({m | some m in msgs; not contains(m, "admin-identity の instance security")})) == 0
 }
