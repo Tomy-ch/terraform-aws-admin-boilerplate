@@ -27,7 +27,7 @@ SCP の付け先は `organization-baseline` が持ち、何を拒むかは守る
    | 配送と Log Group | audit-evidence/ADR-0105 決定1 の配送と Log Group の行と同じ | `delivery-destination:<l>*`・`delivery-source:<l>*`・`delivery-source:<m>*`・`log-group:<l>*`（いずれも `arn:aws:logs:*:*:` の後。delivery destination と Log Group は2つの Bucket で共有する。`delivery:*` と、CloudWatch Logs の resource policy の文は保管庫と共有する） |
 
    新しい SCP を作らない。例外と付け先と拒む Action が保管庫と同じで、文を分けると同じ Action の並びを2か所で持つ。
-2. 例外は log-archive の CI の apply の role だけとし、その ARN のアカウントを log-archive のアカウントの ID に限る（Security の OU のほかのアカウントの同名の role は例外に入らない）。文は保管庫と共有するので、保管庫の例外も同じに限る。
+2. 例外は log-archive の CI の apply の role だけとし、その ARN のアカウントを log-archive のアカウントの ID に限る（Security の OU のほかのアカウントの同名の role は例外に入らない）。文は保管庫と共有するので、保管庫の例外も同じに限る。Bucket の文は、保管庫と同じく `Null` の `aws:AssumedRoot` を `true` に限り、`sts:AssumeRoot` の root のセッションを例外にする（回復の経路。organization-baseline/ADR-0101 決定8、audit-evidence/ADR-0105 決定6）。
 3. break-glass の role を例外にしない（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9、`PLAN-ORG-05`）。記録の構成物が壊れたときの回復は、audit-evidence/ADR-0105 決定3 と同じく CI の apply の経路で行う。
 4. 記録の構成物の作成と変更は、log-archive の CI の apply の role だけが行う。手元の apply（break-glass の role）は、既にある `DenyVaultLogResourcePolicyChange` で止まる。そのため、記録の Bucket は CI の昇格の apply で作る。
 5. 鍵は ARN を名前から組めないので、`kms:ResourceAliases` で記録の3つの鍵（CI の記録の鍵、手元の経路の記録の鍵、アクセスログの鍵）に限る。alias の作成・付け替え・削除を同じ SCP で拒むので、例外の外の主体は鍵から alias を外して条件を外せない（audit-evidence/ADR-0105 決定4 と同じ）。
@@ -65,10 +65,9 @@ audit-evidence/ADR-0105 の案A と同じ理由で採らない。決定4 の app
 
 ## 保証範囲
 
-- 保証すること: `protect-log-vault` が決定1 の Action を決定1 の Resource と alias について拒み、例外が log-archive の CI の apply の role だけであること（`PLAN-ORG-11`）
+- 保証すること: `protect-log-vault` が決定1 の Action を決定1 の Resource と alias について拒み、例外が log-archive の CI の apply の role と、Bucket の文の root のセッションだけであること（`PLAN-ORG-11`）
 - 保証しないこと: 管理アカウントの主体の操作。SCP は管理アカウントに効かない
 - 保証しないこと: 手元の経路の記録の構成物を作ってから SCP に `<m>` を足すまでの間、例外の外の主体がそれを変えられること。手元の経路は、SCP の後に使い始める（docs/setup/ops-migrate.md）
-- 保証しないこと: `sts:AssumeRoot` の root のセッションによる Bucket Policy の解除（audit-evidence/ADR-0105 決定6 と同じ文）
 - 保証しないこと: 鍵に記録の alias が付いていない間と、alias の変更が鍵の認可に届くまでの間の、例外の外の主体の鍵の操作（audit-evidence/ADR-0105 の保証しないことと同じ性質）
 - 保証しないこと: 記録の Bucket の inventory の設定（`s3:PutInventoryConfiguration`）を拒むこと。inventory は object の一覧を別の Bucket へ出すだけで、記録の中身・保持・書き込みを変えない
 - 保証しないこと: `sts:AssumeRoot` の root のセッションによる、記録の Bucket の Bucket Policy の解除と設定の変更。Bucket の文は、保管庫と同じく root のセッションを例外にする（回復の経路。organization-baseline/ADR-0101 決定8）
