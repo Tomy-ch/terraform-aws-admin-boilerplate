@@ -189,7 +189,7 @@ The following lefthook pre-commit commands will be SKIPPED during commits but
 re-run together in Step 6 via `lefthook run pre-commit --force` after all commits succeed:
   - <name>            (<run>)
   - …（`.lefthook.yaml` の `pre-commit.commands.*` をすべて、宣言順に）
-Plus `make ai-go-fmt` as a final formatting pass.
+Plus `make go-fmt` as a final formatting pass.
 ```
 
 **列挙を手で書き写さない。** `.lefthook.yaml` が増えたとき、写した一覧は黙って古くなる。

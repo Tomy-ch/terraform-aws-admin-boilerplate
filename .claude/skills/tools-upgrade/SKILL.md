@@ -24,7 +24,7 @@ description: >-
 
 **言語ランタイム（`core:go`・`core:node`・`core:python`）にもリリースの窓が掛かる。** 棚卸しの結果には含め、
 このスキルの更新候補からは外す。ランタイムを上げるときは、宣言を書き換える前に
-`make ai-tool-cooldown-candidate` で候補を照らす（`scripts/README.md` の `tool-cooldown/` の行）。
+`make tool-cooldown-candidate` で候補を照らす（`scripts/README.md` の `tool-cooldown/` の行）。
 
 ## When to Use
 
@@ -35,7 +35,7 @@ description: >-
 Do NOT use it for:
 
 - **Go のランタイム** — `/go-upgrade`。写しへの伝播（`scripts/go.mod` と Dockerfile）が違う
-- **node / python のランタイム** — 同じく `mise.toml` を直したら `make ai-versions-apply` が要る
+- **node / python のランタイム** — 同じく `mise.toml` を直したら `make versions-apply` が要る
 - GitHub Actions / Docker image の固定 — `/actions-pin` / `/images-pin`
 - 勧告が名指しした1件の依存 — そちらは `go.mod` の話で、このスキルの対象ではない
 

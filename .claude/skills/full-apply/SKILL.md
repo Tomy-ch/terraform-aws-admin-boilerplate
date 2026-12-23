@@ -61,7 +61,7 @@ mechanism itself is delegated to the `commit` skill (see 6.).
 1. Confirm `mod_*.md` exists in `--reviews-dir` (default `tmp/skills/reviews`). If not, tell the user "run
    `full-verify` first" and exit.
 2. **Check go toolchain connectivity** (this repository is Go / mise-managed). `make ai-go-fmt` / `make
-   go-lint` / `make ai-go-test` are the canonical paths. If `go`/`make` fails due to a broken GOROOT or version
+   ai-go-lint` / `make ai-go-test` are the canonical paths. If `go`/`make` fails due to a broken GOROOT or version
    mismatch, make the mise-managed go explicit — verify connectivity with `mise exec go -- go
    version`, or if there's a pin mismatch, align with `mise install`. Do not directly rummage through
    a specific machine's mise install path (leave no environment-dependent hacks). Ensure

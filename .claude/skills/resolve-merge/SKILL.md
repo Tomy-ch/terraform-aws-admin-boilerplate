@@ -108,12 +108,16 @@ git diff --name-only --diff-filter=U
 **Step 2 が何も見つけなくても走らせる。そして走らせたと言う。**
 
 ```bash
-make ai-versions-check || make ai-versions-apply
-make ai-egress-check   || make ai-egress-apply
+make ai-versions-check    # 落ちたら tmp/ai-logs/versions-check.txt を読み、ずれのときだけ make ai-versions-apply
+make ai-egress-check      # 同じく、ずれのときだけ make ai-egress-apply
 make ai-pin-actions-check
 make ai-pin-images-check
-make ai-tf-lock-check   || make ai-tf-lock-apply
+make ai-tf-lock-check     # 同じく、ずれのときだけ make ai-tf-lock-apply
 ```
+
+`check` と `apply` を `||` で繋がない。`make ai-<target>` は、検査が起動できなかったとき（同じ target が別の窓で
+実行中など）も失敗で返るので、繋ぐと、ずれていないのに生成器が走る。落ちたらログを読み、宣言とのずれを
+報告しているときだけ `apply` を打つ。
 
 `check` を先に出すのは、`resolve` が網へ出てクールダウンに当たるためである —— ずれていないのに
 毎回 resolver を回すと、窓に捕まっただけの失敗を merge のたびに作る。

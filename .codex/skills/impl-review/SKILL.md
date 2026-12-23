@@ -221,7 +221,7 @@ Give each finding and its base ref to a separate review-verifier with the select
 | `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make ai-tf-fmt-check` / `make ai-tf-validate` / `make ai-tf-test` / `make ai-tf-lint` / `make ai-trivy-config` / `make ai-checkov` / `make ai-kics` / `make ai-semgrep` / `make ai-tf-policy` |
 | `.makefiles/terraform/**` / `scripts/tf-gates/**` / `scripts/tf-policy/**` | `make ai-tf-validate`（本走査の前に canary を走らせる）/ `make ai-tf-policy` |
 
-**走らせる前に `make help` で対象が実在するか確かめる。** この表は現時点の配線であり、`make` が
+**走らせる前に `make help` で対象が実在するか確かめる**（表の `ai-` を外した名前で照らす）。この表は現時点の配線であり、`make` が
 持っていないターゲットを走らせたつもりで報告しない。何が未配線かは `AGENTS.md` *現在の配線状態* が持つ
 —— 無いものを「通った」と書くのが、このスキルが最も避けるべき報告である。
 
