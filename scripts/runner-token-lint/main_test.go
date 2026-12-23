@@ -769,6 +769,37 @@ func Test_judgeCompose(t *testing.T) {
 			})
 		}
 
+		t.Run("共有の anchor の重なりで展開が上限を超えたら、走査し続けずに番兵で返す", func(t *testing.T) {
+			t.Parallel()
+
+			var b strings.Builder
+			b.WriteString("services:\n  a:\n    image: busybox\nx-l0: &l0 [x]\n")
+			for i := 1; i <= 64; i++ {
+				fmt.Fprintf(&b, "x-l%d: &l%d [*l%d, *l%d]\n", i, i, i-1, i-1)
+			}
+
+			_, err := judgeCompose("c.yaml", []byte(b.String()))
+
+			require.ErrorIs(t, err, errUnreadable)
+			assert.Contains(t, err.Error(), "alias の展開が")
+		})
+
+		t.Run("展開が上限ちょうどなら落とさず、上限を1つ超えたら落とす", func(t *testing.T) {
+			t.Parallel()
+
+			// 走査は mapping の値だけをたどる。root・services の値・a の値・image の値・x-pad の
+			// sequence で 5 node、そこに n 個の scalar を足して 5+n node になる。
+			body := func(n int) string {
+				return "services:\n  a:\n    image: busybox\nx-pad: [" + strings.TrimSuffix(strings.Repeat("v,", n), ",") + "]\n"
+			}
+
+			_, err := judgeCompose("c.yaml", []byte(body(maxWalkVisits-5)))
+			require.NoError(t, err)
+
+			_, err = judgeCompose("c.yaml", []byte(body(maxWalkVisits-4)))
+			require.ErrorIs(t, err, errUnreadable)
+		})
+
 		t.Run("同じ anchor を循環せずに2回参照するなら、循環として落とさず、その先の token も見る", func(t *testing.T) {
 			t.Parallel()
 
