@@ -752,8 +752,10 @@ func Test_judgeCompose(t *testing.T) {
 		}
 
 		cycles := map[string]string{
-			"mapping の alias が自分の祖先を指す":  "services:\n  a: &x\n    image: busybox\n    b: *x\n",
-			"sequence の alias が自分の祖先を指す": "services:\n  a:\n    command: &x\n      - echo\n      - *x\n",
+			"mapping の alias が自分の祖先を指す":                "services:\n  a: &x\n    image: busybox\n    b: *x\n",
+			"sequence の alias が自分の祖先を指す":               "services:\n  a:\n    command: &x\n      - echo\n      - *x\n",
+			"sequence を挟んで alias が祖先の mapping を指す":     "services:\n  a: &x\n    command:\n      - *x\n",
+			"mapping の key の alias が自分を含む mapping を指す": "services:\n  a:\n    image: busybox\nx-loop: &x\n  ? *x\n  : ok\n",
 		}
 		for name, body := range cycles {
 			t.Run(name+"循環なら、たどり続けずに番兵で返す", func(t *testing.T) {
@@ -906,5 +908,48 @@ func Test_canaryVerdict(t *testing.T) {
 
 		require.ErrorIs(t, err, errUnreadable)
 		assert.Nil(t, msgs)
+	})
+}
+
+func Test_aliasCycle(t *testing.T) {
+	t.Parallel()
+
+	parse := func(t *testing.T, body string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(body), &doc))
+
+		return &doc
+	}
+
+	t.Run("循環が無ければ nil を返す（同じ anchor の2回の参照を含む）", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Nil(t, aliasCycle(parse(t, "x: &a {k: v}\ny: *a\nz: [*a, *a]\n"), map[*yaml.Node]bool{}))
+	})
+
+	t.Run("値の alias が祖先を指せば、戻った先の node を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got := aliasCycle(parse(t, "a: &x\n  b: *x\n"), map[*yaml.Node]bool{})
+
+		require.NotNil(t, got)
+		assert.Equal(t, yaml.MappingNode, got.Kind)
+		assert.Equal(t, 1, got.Line, "anchor を置いた行")
+	})
+
+	t.Run("key の alias が自分を含む mapping を指せば、戻った先の node を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got := aliasCycle(parse(t, "x: &x\n  ? *x\n  : ok\n"), map[*yaml.Node]bool{})
+
+		require.NotNil(t, got)
+		assert.Equal(t, yaml.MappingNode, got.Kind)
+	})
+
+	t.Run("nil なら nil を返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Nil(t, aliasCycle(nil, map[*yaml.Node]bool{}))
 	})
 }
