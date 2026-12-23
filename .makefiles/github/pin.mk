@@ -23,3 +23,5 @@ pin-runners-apply:
 
 pin-runners-check:
 	@$(call RUN_SCRIPT,pin-runners,check)
+
+override AI_QUIET_EXCLUDE += pin-actions-resolve
