@@ -86,6 +86,14 @@ ADR-0702 決定6-7 が持ちます。
 |`cover-gate/`|`go test -coverprofile` が書いたプロファイルの総カバレッジを下限と比べ、割っていれば非ゼロで終わる。総カバレッジは `go tool cover -func` の `total:` 行から取る —— プロファイルの集計規則（`-covermode` ごとの重み付け）を写し取らずに済ませるためで、ここが持つのは「取り出す」ことと「比較する」ことだけ。**`go tool cover` はプロファイルが記録する module 相対の package path を解決するために `go.mod` を要るので、起動ディレクトリを `-module`（既定 `scripts`）で固定する** —— リポジトリ直下から起動すると `go.mod file not found` で落ち、それは**カバレッジ不足ではなく道具の失敗**である。判定を awk のパイプラインで書くと、数値でないパーセンテージが `t+0` で 0 へ強制され、壊れたプロファイルがカバレッジ不足として報告される。|`make cover-gate`|
 |`go-test-fails/`|go test のログから、成功しか報告していない行（行頭の `ok`・`?` と、カバレッジの行）を落とし、失敗の行だけを出す。カバレッジの行は通過の行のほかに、失敗したパッケージの分とテストの無いパッケージの分の形でも出るので、行頭だけを見ると最大の行が素通りする。`gh run view --log` の行の接頭辞（job・step・時刻）は剥がしてから見る。`-strip` に渡した作業ディレクトリの接頭辞は、どの行からも消す。失敗の行が無ければ stderr に報せ、stdout は空にする（呼び出し側が stdout の空で判定できるように）。|`make go-test-fails`|
 
+### 手元の hook の振り分け
+
+検査ではなく、手元の hook が重い検査をいま走らせるかを決めます。CI の判定には加わりません（ADR-0702 決定19）。
+
+|スクリプト|説明|呼び出し元|
+|---|---|---|
+|`load-band/`|ホストの直近1分の load average（darwin は `sysctl -n vm.loadavg`、linux は `/proc/loadavg`）を CPU の数で割った値で帯を決める。0.75 未満は normal で、元の make をそのまま起動する。0.75 以上 1 未満は limited で、`tf-validate-test` にだけ `TF_GATES_JOBS` を渡して起動する。値は 2 と「CPU の数 ÷ 動いている worktree の数」の小さい方で、1 を下回らない。1 以上は defer で、子を起動せず、任せた先の workflow と根拠の行を出して成功で返す。任せる先の `.github/workflows/<ファイル>` が無ければ、任せずに失敗する。閾値の根拠: 手元の判定が誤った負荷（Conftest の時間切れ、Rego の全体の SIGTERM、go test の時間切れ、opa test の偽の FAIL）はどれも CPU の数を大きく超えていた。1 は、走らせ待ちのプロセスが CPU の数に並ぶ点で、ここから先の手元の失敗は変更によるものと信じられない。0.75 は、平常の負荷と 1 の間に置いた、絞り始めの点である。動いている worktree は、共有の git ディレクトリの index と `worktrees/*/index` のうち、mtime が直近1時間の内のもの。git は起動せず `.git` の指し先を辿る。登録の数は残っているだけの worktree を含むので使わない。数は limited の並列度にだけ使い、帯は決めない。次のときは帯を見ずに元の make を起動する: 環境変数 `CI` が在るとき（値は問わない。任せた先が CI 自身になる経路を作らない）、load average が読めないとき（読めないことを理由に検査を手元から外さない）。worktree を数えられないときは、limited の並列度を 1 にする。子の終了コードはそのまま返す。根拠の行は `key=value` で、帯を決めた値と閾値をすべて載せる|`make load-status` / `make gate-<名前>`（`.lefthook.yaml` の pre-commit）|
+
 ### 宣言の固定と drift 検出
 
 宣言を1箇所へ置き、`apply` がそれを各所へ書き込み、`check` が drift で落ちる形です
