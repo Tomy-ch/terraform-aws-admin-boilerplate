@@ -140,20 +140,81 @@ func Test_writeShared(t *testing.T) {
 		assert.NoDirExists(t, dir)
 	})
 
-	// 2つの一時ファイルを書き終えてから置き換えるので、メタデータを書けなければ知識グラフも置き換えない。
-	t.Run("メタデータの一時ファイルを書けなければ既存の知識グラフを保つ", func(t *testing.T) {
+	t.Run("出力先に中身があれば書かずに落とし、中身と親を元のまま保つ", func(t *testing.T) {
 		t.Parallel()
 
-		dir := t.TempDir()
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "publish")
 		old := `{"nodes":[{"id":"old"}]}`
+		require.NoError(t, os.Mkdir(dir, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, graphFile), []byte(old), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, metadataFile+".atomicwrite.tmp"), []byte("x"), 0o600))
-		require.ErrorIs(t, writeShared(dir, []byte(validGraph), validMeta), fs.ErrExist)
+		require.ErrorIs(t, writeShared(dir, []byte(validGraph), validMeta), errOutNotEmpty)
 
 		got, err := os.ReadFile(filepath.Join(dir, graphFile)) //nolint:gosec // テストの一時ファイル
 		require.NoError(t, err)
 		assert.Equal(t, old, string(got))
+		assert.NoFileExists(t, filepath.Join(dir, metadataFile))
+		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
 	})
+
+	t.Run("空の出力先には書く", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "publish")
+		require.NoError(t, os.Mkdir(dir, 0o750))
+		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
+		assert.Equal(t, []string{graphFile, metadataFile}, entryNames(t, dir))
+		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
+	})
+
+	t.Run("知識グラフを書いた後にメタデータを書けなければ、出力先を作らず一時ディレクトリも残さない", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "publish")
+		var stagedIn string
+		failMeta := func(name string, data []byte, perm fs.FileMode) error {
+			stagedIn = filepath.Dir(filepath.Dir(name))
+			if filepath.Base(name) == metadataFile {
+				return fs.ErrPermission
+			}
+
+			return os.WriteFile(name, data, perm)
+		}
+		require.ErrorIs(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: failMeta, rename: os.Rename}), fs.ErrPermission)
+		assert.Equal(t, parent, stagedIn, "一時ディレクトリは出力先と同じ親に作る（rename をファイルシステムの中に収める）")
+		assert.NoDirExists(t, dir)
+		assert.Empty(t, entryNames(t, parent))
+	})
+
+	t.Run("出力先がディレクトリでなければ書かずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "publish")
+		require.NoError(t, os.WriteFile(dir, []byte("x"), 0o600))
+		err := writeShared(dir, []byte(validGraph), validMeta)
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, errOutNotEmpty)
+		assert.FileExists(t, dir)
+		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
+	})
+}
+
+// entryNames は、dir の直下の名前を名前の順で返します。
+func entryNames(t *testing.T, dir string) []string {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+
+	return names
 }
 
 func Test_readShared(t *testing.T) {
@@ -345,5 +406,81 @@ func Test_onlySharedFiles(t *testing.T) {
 	t.Run("置き場が無ければ落とす", func(t *testing.T) {
 		t.Parallel()
 		require.ErrorIs(t, onlySharedFiles(filepath.Join(t.TempDir(), "none")), fs.ErrNotExist)
+	})
+}
+
+func Test_writeSharedWith(t *testing.T) {
+	t.Parallel()
+
+	t.Run("差し込んだ操作で2つのファイルを書き、出力先にする", func(t *testing.T) {
+		t.Parallel()
+
+		dir := filepath.Join(t.TempDir(), "publish")
+		var wrote []string
+		write := func(name string, data []byte, perm fs.FileMode) error {
+			wrote = append(wrote, filepath.Base(name))
+			return os.WriteFile(name, data, perm)
+		}
+		require.NoError(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: write, rename: os.Rename}))
+		assert.Equal(t, []string{graphFile, metadataFile}, wrote)
+		got, err := readShared(dir)
+		require.NoError(t, err)
+		assert.Equal(t, validMeta, got)
+	})
+
+	t.Run("最初のファイルを書けなければ、出力先を作らず一時ディレクトリも残さない", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "publish")
+		fail := func(string, []byte, fs.FileMode) error { return fs.ErrPermission }
+		require.ErrorIs(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: fail, rename: os.Rename}), fs.ErrPermission)
+		assert.NoDirExists(t, dir)
+		assert.Empty(t, entryNames(t, parent))
+	})
+
+	t.Run("一時ディレクトリを出力先にできなければ落とし、出力先を作らず一時ディレクトリも残さない", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "publish")
+		fail := func(string, string) error { return fs.ErrPermission }
+		require.ErrorIs(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: os.WriteFile, rename: fail}), fs.ErrPermission)
+		assert.NoDirExists(t, dir)
+		assert.Empty(t, entryNames(t, parent))
+	})
+}
+
+func Test_removeStaging(t *testing.T) {
+	t.Parallel()
+
+	t.Run("公開の2つのファイルと一時ディレクトリを消す", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		dir := filepath.Join(parent, ".graphify-publish-x")
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, graphFile), []byte("x"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, metadataFile), []byte("x"), 0o600))
+		removeStaging(dir)
+		assert.Empty(t, entryNames(t, parent))
+	})
+
+	t.Run("知らないファイルがあれば、それとディレクトリを残す", func(t *testing.T) {
+		t.Parallel()
+
+		dir := filepath.Join(t.TempDir(), ".graphify-publish-x")
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "other"), []byte("x"), 0o600))
+		removeStaging(dir)
+		assert.Equal(t, []string{"other"}, entryNames(t, dir))
+	})
+
+	t.Run("無いディレクトリには何もしない", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		removeStaging(filepath.Join(parent, "gone"))
+		assert.Empty(t, entryNames(t, parent))
 	})
 }

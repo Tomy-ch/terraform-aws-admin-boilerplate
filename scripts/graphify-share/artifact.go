@@ -4,13 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -26,6 +27,7 @@ var (
 	errBadMetadata = xerrors.New("❌ metadata.json が共有グラフのメタデータの形ではありません")
 	errNoPin       = xerrors.New("❌ graphify の要求の行が見つかりません")
 	errExtraFiles  = xerrors.New("❌ 共有グラフの artifact が graph.json と metadata.json の2つのファイルではありません")
+	errOutNotEmpty = xerrors.New("❌ 公開の出力先に中身があります。前回の出力を消してから走らせ直してください")
 	errStale       = xerrors.New("❌ 置き場に、取得したものと違う中身があります。そのディレクトリを消してから取り直してください")
 )
 
@@ -96,8 +98,20 @@ func graphifyPin(path string) (string, error) {
 }
 
 // writeShared は、検証した知識グラフとメタデータを dir へ書きます。グラフとメタデータを取得側と同じ検査に掛けてから、
-// 2つを atomicwrite でまとめて書く。どちらかを書けなければ、既存の2つは元のまま残る。
+// dir と同じ親の一時ディレクトリへ2つを書き切り、そのディレクトリを1回の rename で dir にする。dir は無いか空でなければ
+// ならず、中身があれば書かずに落とす。どの段で落ちても、dir は無いか空のまま残り、片方だけが新しい状態はできない。
 func writeShared(dir string, graph []byte, m metadata) error {
+	return writeSharedWith(dir, graph, m, publishOps{write: os.WriteFile, rename: os.Rename})
+}
+
+// publishOps は、writeShared が一時ディレクトリへ書く操作と、それを出力先にする操作です。テストが失敗を差し込む境界。
+type publishOps struct {
+	write  func(name string, data []byte, perm fs.FileMode) error
+	rename func(oldpath, newpath string) error
+}
+
+// writeSharedWith は writeShared の本体です。
+func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) error {
 	if err := checkGraph(graph); err != nil {
 		return err
 	}
@@ -111,14 +125,49 @@ func writeShared(dir string, graph []byte, m metadata) error {
 		return err
 	}
 
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	switch entries, err := os.ReadDir(dir); {
+	case err == nil && len(entries) > 0:
+		return xerrors.Wrapf(errOutNotEmpty, "%s", dir)
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return xerrors.Wrap(err, dir)
 	}
 
-	return atomicwrite.Apply(map[string]string{
-		filepath.Join(dir, graphFile):    string(graph),
-		filepath.Join(dir, metadataFile): string(meta) + "\n",
-	}, 0o600)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
+		return xerrors.Wrap(err, dir)
+	}
+
+	staging, err := os.MkdirTemp(filepath.Dir(dir), ".graphify-publish-*")
+	if err != nil {
+		return xerrors.Wrap(err, "公開の一時ディレクトリ")
+	}
+	defer removeStaging(staging)
+
+	files := map[string][]byte{graphFile: graph, metadataFile: []byte(string(meta) + "\n")}
+	for _, name := range []string{graphFile, metadataFile} {
+		if err := ops.write(filepath.Join(staging, name), files[name], 0o600); err != nil {
+			return xerrors.Wrap(err, name)
+		}
+	}
+
+	// 空の dir は rename の置き換えの先にならない OS がある。消してから rename するので、間の一瞬は dir が無い。
+	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return xerrors.Wrap(err, dir)
+	}
+
+	if err := ops.rename(staging, dir); err != nil {
+		return xerrors.Wrap(err, dir)
+	}
+
+	return nil
+}
+
+// removeStaging は、rename しなかった一時ディレクトリ dir と、その中の公開の2つのファイルを消します。rename した後は
+// dir が無いので何もしない。
+func removeStaging(dir string) {
+	for _, name := range []string{graphFile, metadataFile} {
+		_ = os.Remove(filepath.Join(dir, name))
+	}
+	_ = os.Remove(dir)
 }
 
 // readShared は、取得した dir の知識グラフとメタデータを確かめ、メタデータを返します。

@@ -80,13 +80,11 @@ func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
 			return nil, os.WriteFile(filepath.Join(dir, metadataFile), []byte(s.rawMeta), 0o600)
 		}
 
-		if s.extra {
-			if err := os.WriteFile(filepath.Join(dir, "extra.sh"), []byte("x"), 0o600); err != nil {
-				return nil, err
-			}
+		if err := writeShared(dir, []byte(validGraph), s.shared); err != nil || !s.extra {
+			return nil, err
 		}
 
-		return nil, writeShared(dir, []byte(validGraph), s.shared)
+		return nil, os.WriteFile(filepath.Join(dir, "extra.sh"), []byte("x"), 0o600)
 	}
 
 	return nil, nil
