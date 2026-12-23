@@ -88,7 +88,7 @@ func run(args []string, out io.Writer) error {
 		return xerrors.Wrap(err, "引数の解釈")
 	}
 
-	if err := runCanary(); err != nil {
+	if err := runCanary(canaryCases); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "✅ canary: 落ちるべき前置きをすべて落としました")
@@ -541,20 +541,20 @@ var canaryCases = map[string]canaryCase{
 	},
 }
 
-// runCanary は、土台の形が通り、canaryCases がどれも狙った違反で落ちることを確かめます。
+// runCanary は、土台の形が通り、cases がどれも狙った違反で落ちることを確かめます。
 //
 // 違反の文まで照らす。別の理由で落ちたことを canary の成功と読むと、狙った判定が壊れても気付けない。
-func runCanary() error {
+func runCanary(cases map[string]canaryCase) error {
 	if msgs, err := canaryVerdict(canaryCase{runner: canaryRunner, compose: canaryCompose}); err != nil || len(msgs) > 0 {
 		return xerrors.Wrapf(errCanary, "土台の形を落とします: %v %v", err, msgs)
 	}
-	names := make([]string, 0, len(canaryCases))
-	for name := range canaryCases {
+	names := make([]string, 0, len(cases))
+	for name := range cases {
 		names = append(names, name)
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		c := canaryCases[name]
+		c := cases[name]
 		msgs, err := canaryVerdict(c)
 		if err != nil {
 			return xerrors.Wrapf(errCanary, "「%s」を読めません: %v", name, err)

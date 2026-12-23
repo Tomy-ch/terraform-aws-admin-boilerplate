@@ -538,6 +538,16 @@ func Test_judgeCompose(t *testing.T) {
 		})
 	})
 
+	t.Run("token を持たない secret は、実行時に渡しても違反にしない", func(t *testing.T) {
+		t.Parallel()
+		compose := strings.Replace(goodCompose, "  other:\n    image: x", "  other:\n    image: x\n    secrets: [plain]", 1) + "  plain:\n    file: ./plain.txt\n"
+
+		got, err := judgeCompose("c.yaml", []byte(compose))
+
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -574,6 +584,9 @@ func Test_judgeCompose(t *testing.T) {
 			},
 			"token の secret を実行時の secrets に長形式で渡す": {
 				from: "    environment:\n      HOME: /tmp", to: "    secrets:\n      - source: github_token\n        target: t\n    environment:\n      HOME: /tmp", want: "services.go_tool_runner.secrets が token の secret github_token を実行時に渡しています",
+			},
+			"token の secret を実行時の secrets に alias で渡す": {
+				from: "  other:\n    image: x", to: "  other:\n    image: x\n    labels: {k: &sec github_token}\n    secrets: [*sec]", want: "services.other.secrets が token の secret github_token を実行時に渡しています",
 			},
 			"マージキーで欄を継承する": {
 				from: "  other:\n    image: x", to: "  other:\n    image: x\n    <<: {secrets: [github_token]}", want: "services.other にマージキー（<<）があります",
@@ -643,7 +656,34 @@ func Test_runCanary(t *testing.T) {
 	t.Run("組み込みの canary はすべて狙った違反で落ち、土台の形は通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, runCanary())
+		require.NoError(t, runCanary(canaryCases))
+	})
+
+	t.Run("狙いと違う違反で落ちる組は、canary の失敗として名前つきで返す", func(t *testing.T) {
+		t.Parallel()
+		cases := map[string]canaryCase{"別の理由": {runner: "", compose: canaryCompose, want: "env_file"}}
+
+		err := runCanary(cases)
+
+		require.ErrorIs(t, err, errCanary)
+		assert.Contains(t, err.Error(), "「別の理由」を狙った違反で落としません")
+	})
+
+	t.Run("compose を読めない組は、canary の失敗として返す", func(t *testing.T) {
+		t.Parallel()
+		cases := map[string]canaryCase{"読めない": {runner: canaryRunner, compose: "services: [", want: "x"}}
+
+		err := runCanary(cases)
+
+		require.ErrorIs(t, err, errCanary)
+		assert.Contains(t, err.Error(), "「読めない」を読めません")
+	})
+
+	t.Run("落ちない組は、canary の失敗として返す", func(t *testing.T) {
+		t.Parallel()
+		cases := map[string]canaryCase{"落ちない": {runner: canaryRunner, compose: canaryCompose, want: "x"}}
+
+		require.ErrorIs(t, runCanary(cases), errCanary)
 	})
 
 	// 登録表から1件を消すと本体とテストの両方から消えるので、期待する組を名前で固定する。
