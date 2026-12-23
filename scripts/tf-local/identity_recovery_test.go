@@ -188,6 +188,9 @@ func Test_identityDeclared(t *testing.T) {
 			"key の形が不正":                   func(pp map[string]any) { ir(pp)["permission_set_keys"] = []string{`x"]`} },
 			"メンバーのアカウントの address が空":      func(pp map[string]any) { ir(pp)["member_account"] = "" },
 			"instances が無い":               func(pp map[string]any) { delete(sb(pp), "instances") },
+			"instances が空の object":        func(pp map[string]any) { sb(pp)["instances"] = map[string]any{} },
+			"admin-identity が null":       func(pp map[string]any) { sb(pp)["instances"].(map[string]any)[identityRecoveryRoot] = nil },
+			"admin-identity が空の配列":        func(pp map[string]any) { sb(pp)["instances"].(map[string]any)[identityRecoveryRoot] = []any{} },
 			"instance の env が空": func(pp map[string]any) {
 				sb(pp)["instances"] = map[string]any{identityRecoveryRoot: []any{map[string]any{"name": "dev", "env": "", "state_backend": "module.state_backend_dev."}}}
 			},

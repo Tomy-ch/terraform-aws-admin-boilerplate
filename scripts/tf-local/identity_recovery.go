@@ -128,11 +128,16 @@ func identityDeclared(raw []byte) (map[string]declaredTarget, error) {
 	if sb.Module == "" || !okState || !okOutput || stateKey == "" || outputKey == "" {
 		return nil, xerrors.Wrap(errIdentityDecl, "state_backend の鍵の address が module の下にありません")
 	}
-	// instances の中の admin-identity の省略は立ち上げの中のメンバーが無いことで、instances そのものの欠落は宣言の崩れ。
-	if sb.Instances == nil {
-		return nil, xerrors.Wrap(errIdentityDecl, "state_backend.instances がありません")
+	// admin-identity のキーの省略は立ち上げの中のメンバーが無いことで、instances の欠落・空と、キーがあって空の配列は
+	// 宣言の崩れ（plan.state_backend_write_deny の instances の形の検査と同じ）。
+	if len(sb.Instances) == 0 {
+		return nil, xerrors.Wrap(errIdentityDecl, "state_backend.instances が無いか空です")
 	}
-	for _, inst := range sb.Instances[identityRecoveryRoot] {
+	members, ok := sb.Instances[identityRecoveryRoot]
+	if ok && len(members) == 0 {
+		return nil, xerrors.Wrap(errIdentityDecl, "state_backend.instances の admin-identity が空です")
+	}
+	for _, inst := range members {
 		if !declModule.MatchString(inst.StateBackend) || !declName.MatchString(inst.Name) || !declName.MatchString(inst.Env) {
 			return nil, xerrors.Wrap(errIdentityDecl, "admin-identity の instance の接頭辞か名前か env の形が不正です")
 		}
