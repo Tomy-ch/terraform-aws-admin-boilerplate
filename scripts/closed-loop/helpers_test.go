@@ -54,7 +54,7 @@ func loadConfig(t *testing.T, st closedloop.Store) closedloop.Config {
 	return cfg
 }
 
-// transcriptLines は、Claude の transcript の行の一覧を組みます。at は t0 からの分。
+// tline は、Claude の transcript の1行の fixture。at は t0 からの分。
 type tline struct {
 	at      int
 	typ     string
