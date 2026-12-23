@@ -2873,7 +2873,6 @@ func Test_afterTagError(t *testing.T) {
 		})
 	}
 
-	// 予定の線が別の commit に在ると、branch-* は同じ名前の線を作れない。
 	t.Run("予定の線が見えなくなったなら、同じ名前の線の案内を添えずに人の判断を求める", func(t *testing.T) {
 		t.Parallel()
 		err := afterTagError(xerrors.Wrap(errLineVanished, "release/v1.3.0"), "v1.2.4", "minor")
