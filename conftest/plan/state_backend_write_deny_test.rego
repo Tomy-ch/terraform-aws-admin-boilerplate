@@ -1114,7 +1114,9 @@ test_violation_member_creating_role_name_unreadable if {
 		some rc in member_creating(valid_statements, valid_key_statements)
 		x := unknown_after_if_plan_role(rc)
 	]
-	fixture.has("[PLAN-SBW-00] admin-identity の instance security: role \"module.dm.aws_iam_role.this[\\\"plan\\\"]\"（data.policy_plan.deployment_identity.plan_role.role）の名前を入力から読めません", member_messages(rcs, [creating_security]))
+	msgs := member_messages(rcs, [creating_security])
+	fixture.has("[PLAN-SBW-00] admin-identity の instance security: role \"module.dm.aws_iam_role.this[\\\"plan\\\"]\"（data.policy_plan.deployment_identity.plan_role.role）の名前を入力から読めません", msgs)
+	fixture.has("[PLAN-SBW-12] admin-identity の instance security: plan の出力の Bucket の書き手の role [\"apply_identity_role\", \"plan_role\"] の ARN がそろわず", msgs)
 }
 
 unknown_after_if_plan_role(rc) := unknown_after(rc, ["arn", "name"]) if rc.address == "module.dm.aws_iam_role.this[\"plan\"]"
@@ -1269,13 +1271,21 @@ forget(rc) := json.patch(rc, [
 ])
 
 test_pass_removed_member_forgotten if {
-	rcs := [forget(rc) | some rc in array.concat(member_of(canonical_rcs(valid_statements, valid_key_statements)), markers)]
+	member := member_of(canonical_rcs(valid_statements, valid_key_statements))
+	rcs := [forget(rc) | some rc in array.concat(member, [m | some m in markers; not m.address in {x.address | some x in member}])]
 	inp := array.concat(input_with(valid_statements, valid_key_statements), [{"path": "input/admin-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": rcs}}])
 	count(messages_for(inp, decl)) == 0
 }
 
+marker_addresses := {m.address | some m in markers}
+
+# 印に当たる resource だけを書く変更のまま残す（ほかは管理から外す）。
+forget_unless_marker(rc) := rc if rc.address in marker_addresses
+
+forget_unless_marker(rc) := forget(rc) if not rc.address in marker_addresses
+
 test_violation_removed_member_with_a_writing_marker if {
-	rcs := array.concat([forget(rc) | some rc in member_of(canonical_rcs(valid_statements, valid_key_statements))], markers)
+	rcs := [forget_unless_marker(rc) | some rc in member_of(canonical_rcs(valid_statements, valid_key_statements))]
 	inp := array.concat(input_with(valid_statements, valid_key_statements), [{"path": "input/admin-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": rcs}}])
 	fixture.has("[PLAN-SBW-00] input/admin-identity.json: state-backend の instance（prefix \"module.sm.\"）が宣言にありません", messages_for(inp, decl))
 }
@@ -1572,9 +1582,11 @@ test_violation_output_others_count_and_shape if {
 		out_replace(plan_output_statements, 1, extra_condition),
 		out_replace(plan_output_statements, 1, other_resource),
 	] {
-		fixture.has("[PLAN-SBW-12] plan の出力の Bucket の Bucket Policy", out_messages(st, apply_output_statements))
+		fixture.has(sprintf("[PLAN-SBW-12] plan の出力の Bucket の Bucket Policy %q に、object の書き込みを書き手の role", [plan_output_policy]), out_messages(st, apply_output_statements))
 	}
 }
+
+prefix_message(kind, policy, role, objects, n) := sprintf("[PLAN-SBW-12] %s の出力の Bucket の Bucket Policy %q に、%s の role の %v の外への書き込みを拒否する文が %d 件です", [kind, policy, role, objects, n])
 
 test_violation_output_prefix_confinement if {
 	every st in [
@@ -1585,14 +1597,17 @@ test_violation_output_prefix_confinement if {
 	] {
 		fixture.has("[PLAN-SBW-12] plan の出力の Bucket の Bucket Policy", out_messages(st, apply_output_statements))
 	}
-	fixture.has("[PLAN-SBW-12] apply の出力の Bucket の Bucket Policy", out_messages(plan_output_statements, remove(apply_output_statements, 3)))
+	apply_objects_want := [sprintf("%s/apply/*", [ab])]
+	fixture.has(prefix_message("apply", apply_output_policy, "apply_role", apply_objects_want, 0), out_messages(plan_output_statements, remove(apply_output_statements, 3)))
+	fixture.has(prefix_message("apply", apply_output_policy, "apply_role", apply_objects_want, 0), out_messages(plan_output_statements, out_replace(apply_output_statements, 3, out_prefix(ab, a, ["pr/"]))))
+	fixture.has(prefix_message("apply", apply_output_policy, "apply_role", apply_objects_want, 2), out_messages(plan_output_statements, array.concat(apply_output_statements, [out_prefix(ab, a, ["apply/"])])))
 }
 
 test_violation_output_deletion if {
 	conditional := json.patch(out_deletion(ab), [{"op": "add", "path": "/Condition", "value": {"ArnNotEquals": {"aws:PrincipalArn": [a]}}}])
 	partial := json.patch(out_deletion(ab), [{"op": "replace", "path": "/Action", "value": ["s3:DeleteObject"]}])
 	every st in [remove(apply_output_statements, 2), out_replace(apply_output_statements, 2, conditional), out_replace(apply_output_statements, 2, partial)] {
-		fixture.has("[PLAN-SBW-12] apply の出力の Bucket の Bucket Policy", out_messages(plan_output_statements, st))
+		fixture.has(sprintf("[PLAN-SBW-12] apply の出力の Bucket の Bucket Policy %q が、すべての主体の object の削除", [apply_output_policy]), out_messages(plan_output_statements, st))
 	}
 }
 
@@ -1615,6 +1630,8 @@ test_violation_output_declaration_missing if {
 	] {
 		fixture.has(sprintf("[PLAN-SBW-00] data.policy_plan.%s が宣言にありません", [c.name]), messages_on(valid_statements, valid_key_statements, c.d))
 	}
+	d0 := json.patch(decl, [{"op": "replace", "path": "/deployment_identity/apply_identity_role/output_bucket", "value": "module.x.aws_s3_bucket.this"}])
+	fixture.has("[PLAN-SBW-00] data.policy_plan.deployment_identity.apply_identity_role.output_bucket \"module.x.aws_s3_bucket.this\" が state_backend.module か deployment_identity.module で始まりません", messages_on(valid_statements, valid_key_statements, d0))
 	d := with_state_backend({"apply_output_bucket_policy": "module.x.aws_s3_bucket_policy.this"})
 	fixture.has("[PLAN-SBW-00] data.policy_plan.state_backend.apply_output_bucket_policy \"module.x.aws_s3_bucket_policy.this\" が state_backend.module か deployment_identity.module で始まりません", messages_on(valid_statements, valid_key_statements, d))
 }
@@ -1643,6 +1660,21 @@ test_violation_output_policy_pending_without_bucket_created if {
 	fixture.has(sprintf("[PLAN-SBW-00] plan の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません", [plan_output_policy]), messages_for(inp, decl))
 }
 
+member_plan_output_policy := "module.sm.module.plan_output.aws_s3_bucket_policy.this"
+
+# 決まって読めない Bucket Policy は、Bucket を同じ plan で作っていても免除しない（免除は文書が決まらないときだけ）。
+test_violation_output_policy_broken_with_bucket_created if {
+	inp := json.patch(input_with(valid_statements, valid_key_statements), [{"op": "replace", "path": "/1/contents/resource_changes/6/change/after/policy", "value": "{"}])
+	fixture.has(sprintf("[PLAN-SBW-00] plan の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません", [plan_output_policy]), messages_for(inp, decl))
+}
+
+# 作成の plan のメンバーでも、読める出力の Bucket Policy は、名前から組んだ ARN で照らす。
+test_violation_member_creating_output_exceptions_admin_role if {
+	base := input_outputs(valid_statements, valid_key_statements, role_policies, out_replace(plan_output_statements, 1, out_others(pb, ["ADMIN_PLAN", ai])), apply_output_statements)
+	rcs := [creating_readable_rc(rc) | some rc in member_with(array.concat(base[0].contents.resource_changes, base[1].contents.resource_changes), {"ADMIN_PLAN": plan_arn})]
+	fixture.has(sprintf("[PLAN-SBW-12] admin-identity の instance security: plan の出力の Bucket の Bucket Policy %q の書き込みの拒否の例外に、書き手の role でない %s があります", [member_plan_output_policy, plan_arn]), member_messages(rcs, [creating_security]))
+}
+
 # 作らない Bucket の ARN は名前から補わない。
 test_violation_output_bucket_arn_missing_without_create if {
 	inp := json.patch(input_with(valid_statements, valid_key_statements), [
@@ -1665,7 +1697,7 @@ test_violation_member_output_exceptions_admin_role if {
 	base := input_outputs(valid_statements, valid_key_statements, role_policies, plan_statements, apply_output_statements)
 	rcs := [noop(rc) | some rc in member_with(array.concat(base[0].contents.resource_changes, base[1].contents.resource_changes), {"ADMIN_PLAN": plan_arn})]
 	msgs := member_messages(rcs, [security])
-	fixture.has("[PLAN-SBW-12] admin-identity の instance security: plan の出力の Bucket の Bucket Policy", msgs)
+	fixture.has(sprintf("[PLAN-SBW-12] admin-identity の instance security: plan の出力の Bucket の Bucket Policy %q の書き込みの拒否の例外に、書き手の role でない %s があります", [member_plan_output_policy, plan_arn]), msgs)
 	count(sbw12({m | some m in msgs; not contains(m, "admin-identity の instance security")})) == 0
 }
 
