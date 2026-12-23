@@ -781,20 +781,23 @@ func Test_judgeCompose(t *testing.T) {
 			_, err := judgeCompose("c.yaml", []byte(b.String()))
 
 			require.ErrorIs(t, err, errUnreadable)
-			assert.Contains(t, err.Error(), "alias の展開が")
+			assert.Contains(t, err.Error(), "上限")
 		})
 
 		t.Run("展開が上限ちょうどなら落とさず、上限を1つ超えたら落とす", func(t *testing.T) {
 			t.Parallel()
 
 			// 走査は mapping の値だけをたどる。root・services の値・a の値・image の値・x-pad の
-			// sequence で 5 node、そこに n 個の scalar を足して 5+n node になる。
+			// sequence で 5 node、そこに n 個の scalar を足して 5+n node になる。最後の1つは token に
+			// して、上限ちょうどの入力を最後の node まで検査したことも見る。
 			body := func(n int) string {
-				return "services:\n  a:\n    image: busybox\nx-pad: [" + strings.TrimSuffix(strings.Repeat("v,", n), ",") + "]\n"
+				return "services:\n  a:\n    image: busybox\nx-pad: [" + strings.Repeat("v,", n-1) + "GH_TOKEN]\n"
 			}
 
-			_, err := judgeCompose("c.yaml", []byte(body(maxWalkVisits-5)))
+			got, err := judgeCompose("c.yaml", []byte(body(maxWalkVisits-5)))
 			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0].Message, "x-pad が token の変数（GH_TOKEN）を持ちます")
 
 			_, err = judgeCompose("c.yaml", []byte(body(maxWalkVisits-4)))
 			require.ErrorIs(t, err, errUnreadable)
