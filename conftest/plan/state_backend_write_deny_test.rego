@@ -1102,8 +1102,11 @@ member_partial_after_untaint := [partial_after_untaint(rc) | some rc in member_a
 
 # 出力の鍵を分けた形でも同じ。両方の Key Policy を作り、鍵は作り直さない。
 split_member_after_untaint := [after_untaint(rc) | some rc in member_of(array.concat(
-	split_input(split_state_statements, split_output_statements)[0].contents.resource_changes,
-	split_input(split_state_statements, split_output_statements)[1].contents.resource_changes,
+	array.concat(
+		split_input(split_state_statements, split_output_statements)[0].contents.resource_changes,
+		split_input(split_state_statements, split_output_statements)[1].contents.resource_changes,
+	),
+	[output_key_noop],
 ))]
 
 split_member_messages(members) := messages_for(
@@ -1112,7 +1115,12 @@ split_member_messages(members) := messages_for(
 )
 
 test_recovery_after_untaint_with_split_output_key if {
-	count([rc | some rc in split_member_after_untaint; rc.type == "aws_kms_key_policy"; rc.change.actions == ["create"]]) == 2
+	{rc.address: rc.change.actions | some rc in split_member_after_untaint; rc.type in {"aws_kms_key", "aws_kms_key_policy"}} == {
+		"module.sm.module.kms.aws_kms_key.this": ["no-op"],
+		"module.sm.module.output_kms.aws_kms_key.this": ["no-op"],
+		"module.sm.module.kms.aws_kms_key_policy.this": ["create"],
+		"module.sm.module.output_kms.aws_kms_key_policy.this": ["create"],
+	}
 	count(split_member_messages([security])) == 0
 	fixture.has("[PLAN-SBW-11] admin-identity の instance security: creating を宣言したのに", split_member_messages([creating_security]))
 }

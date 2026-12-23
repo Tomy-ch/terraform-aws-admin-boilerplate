@@ -277,8 +277,8 @@ func permissionSetReady(describe, tags []byte, t identityTarget) error {
 	}
 	var tl struct {
 		Tags *[]struct {
-			Key   string `json:"Key"`
-			Value string `json:"Value"`
+			Key   string  `json:"Key"`
+			Value *string `json:"Value"`
 		} `json:"Tags"`
 	}
 	if err := json.Unmarshal(tags, &tl); err != nil || tl.Tags == nil {
@@ -286,7 +286,11 @@ func permissionSetReady(describe, tags []byte, t identityTarget) error {
 	}
 	got := map[string]string{}
 	for _, tag := range *tl.Tags {
-		got[tag.Key] = tag.Value
+		// Value の欠落・null を空の値と読まない。
+		if tag.Value == nil {
+			return xerrors.Wrapf(errIdentityAWS, "%s の tag の応答を読めません", t.Label)
+		}
+		got[tag.Key] = *tag.Value
 	}
 	for k, v := range t.Tags {
 		if gv, ok := got[k]; !ok || gv != v {

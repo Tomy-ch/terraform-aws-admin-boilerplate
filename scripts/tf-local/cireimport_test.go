@@ -320,8 +320,12 @@ func Test_reimportEnvs(t *testing.T) {
 		assert.Len(t, names, len(envs)+len(identity), "ci.mk に、上の形で読めない入口がある")
 		assert.ElementsMatch(t, envs, reimportEnvs)
 		// identity root の段は宣言を読むので、CI_REIMPORT の targets と import の段は正本の宣言を渡す。
+		body := regexp.MustCompile(`(?s)\ndefine CI_REIMPORT\n(.*?)\nendef\n`).FindStringSubmatch(string(mk))
+		require.NotNil(t, body, "ci.mk に CI_REIMPORT の定義が無い")
 		for _, stage := range []string{"ci-reimport-targets", "ci-reimport-import"} {
-			assert.Regexp(t, `(?m)^@\$\(call TF_LOCAL,`+stage+` -state "\$\(call CI_STATE,\$\(1\),\$\(2\)\)" -decl \$\(POLICY_PLAN_DECL\)\)$`, string(mk), stage)
+			calls := regexp.MustCompile(`(?m)^@\$\(call TF_LOCAL,`+stage+` .*$`).FindAllString(body[1], -1)
+			require.Len(t, calls, 1, stage)
+			assert.Equal(t, `@$(call TF_LOCAL,`+stage+` -state "$(call CI_STATE,$(1),$(2))" -decl $(POLICY_PLAN_DECL))`, calls[0])
 		}
 	})
 

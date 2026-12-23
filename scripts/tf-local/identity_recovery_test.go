@@ -358,6 +358,9 @@ func Test_permissionSetReady(t *testing.T) {
 		empty := identityTarget{Label: "x", ID: idPSARN, Tags: map[string]string{"owner": ""}}
 		require.NoError(t, permissionSetReady([]byte(idDescribePS), []byte(`{"Tags":[{"Key":"owner","Value":""}]}`), empty))
 		require.ErrorIs(t, permissionSetReady([]byte(idDescribePS), []byte(`{"Tags":[]}`), empty), errIdentityMismatch)
+		for _, partial := range []string{`{"Tags":[{"Key":"owner"}]}`, `{"Tags":[{"Key":"owner","Value":null}]}`} {
+			require.ErrorIs(t, permissionSetReady([]byte(idDescribePS), []byte(partial), empty), errIdentityAWS, partial)
+		}
 	})
 
 	t.Run("同じ ARN で読め、state の tag をすべて同じ値で持てば通す（AWS 側の余分な tag は見ない）", func(t *testing.T) {
@@ -634,6 +637,7 @@ func Test_identityRecoveryFlow(t *testing.T) {
 			"import の段で state を読み直せない":         {map[string]string{stepBPAShow + ".2.rc": "1"}, "ci-reimport-import", errBPATerraform},
 			"import の段で読み直した state が JSON でない": {map[string]string{stepBPAShow + ".2.out": "not json"}, "ci-reimport-import", errBPAShow},
 			"show の段で state を読めない":             {map[string]string{stepBPAShow + ".3.rc": "1"}, "ci-reimport-show", errBPATerraform},
+			"show の段で state が JSON でない":        {map[string]string{stepBPAShow + ".3.out": "not json"}, "ci-reimport-show", errBPAShow},
 		} {
 			t.Run(name+"なら、その段で止まり、それより前なら untaint しない", func(t *testing.T) {
 				t.Parallel()
@@ -648,11 +652,12 @@ func Test_identityRecoveryFlow(t *testing.T) {
 
 		t.Run("照合が失敗しても、公開の出力と返す文に ARN・アカウント・tag の値を出さない", func(t *testing.T) {
 			t.Parallel()
-			f, decl := newIdentityFlow(t, map[string]string{stepPermissionSetTag + ".out": `{"Tags":[{"Key":"owner","Value":"other"}]}`})
+			f, decl := newIdentityFlow(t, map[string]string{stepPermissionSetTag + ".out": `{"Tags":[{"Key":"owner","Value":"aws-side-mark"}]}`})
 			err := f.identitySteps(decl)
 			require.ErrorIs(t, err, errIdentityMismatch)
+			assert.Empty(t, f.knob("untaint.log"))
 			public := f.stdout.String() + f.d.stderr.(*bytes.Buffer).String() + err.Error()
-			for _, secret := range []string{"deployment-identity", "ssoins-", idMember, "0123abcd"} {
+			for _, secret := range []string{"deployment-identity", "aws-side-mark", "ssoins-", idMember, "0123abcd"} {
 				assert.NotContains(t, public, secret)
 			}
 		})
