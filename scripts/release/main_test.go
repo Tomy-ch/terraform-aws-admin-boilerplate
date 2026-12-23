@@ -1474,6 +1474,34 @@ func Test_runTag(t *testing.T) {
 			})
 		}
 
+		// NEXT=none の打ち方は公開の前にだけ意味がある。公開の後に示すと、打ち直しを誘う。
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("公開の前にデフォルトブランチが hotfix の線なら、NEXT=none の打ち方を示す", func(t *testing.T) {
+			writeNote(t)
+			f := lineRunner()
+			f.outputSeq[defaultReadCall] = []string{"hotfix/v1.2.5\n"}
+
+			err := run(f)
+			require.ErrorIs(t, err, errDefaultNotRelease)
+			assert.Contains(t, err.Error(), "NEXT=none")
+			assert.Empty(t, writes(f.calls))
+		})
+
+		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
+		t.Run("公開の後にデフォルトブランチが hotfix の線になれば、NEXT=none を示さず branch-<種別> を示す", func(t *testing.T) {
+			writeNote(t)
+			f := lineRunner()
+			f.outputSeq[defaultReadCall] = []string{oldLine + "\n", oldLine + "\n", "hotfix/v1.2.5\n"}
+			delete(f.refs, lineRef)
+
+			err := run(f)
+			require.ErrorIs(t, err, errDefaultNotRelease)
+			require.ErrorIs(t, err, errLineStale)
+			assert.Contains(t, err.Error(), "hotfix/v1.2.5")
+			assert.NotContains(t, err.Error(), "NEXT=none")
+			assert.Equal(t, published, writes(f.calls))
+		})
+
 		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
 		t.Run("作業ツリーが汚れていれば基点へ合わせる前に止まる", func(t *testing.T) {
 			writeNote(t)
@@ -2461,6 +2489,18 @@ func Test_resumeTag(t *testing.T) {
 		assert.NotContains(t, f.calls, assetUploadCall)
 	})
 
+	for name, stderr := range map[string]string{"前に改行、後に改行2つ": "\nrelease not found\n\n", "前後に空白": " release not found \n"} {
+		//nolint:paralleltest // t.Chdir を使うため並列化不可
+		t.Run("not found の文言が"+name+"で囲まれていれば、作らず添えずにその誤り", func(t *testing.T) {
+			f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
+			injected := xerrors.Wrap(&exec.ExitError{Stderr: []byte(stderr)}, "failed: gh release view")
+			f.errOn = map[string]error{releaseViewCall: injected}
+			require.ErrorIs(t, resumeTag(f.runner(), "v1.2.4"), injected)
+			assert.NotContains(t, f.calls, releaseCreateCall)
+			assert.NotContains(t, f.calls, assetUploadCall)
+		})
+	}
+
 	//nolint:paralleltest // t.Chdir を使うため並列化不可
 	t.Run("not found の文言を含むだけのほかの失敗なら、作らず添えずにその誤り", func(t *testing.T) {
 		f := resumeFixture(t, metRecord(t, true, "v1.2.4", fakeSHA))
@@ -3403,6 +3443,13 @@ func Test_releaseNotFound(t *testing.T) {
 		assert.True(t, releaseNotFound(ghNotFound()))
 	})
 
+	for name, stderr := range map[string]string{"末尾の改行が CRLF": "release not found\r\n", "末尾に改行が無い": "release not found"} {
+		t.Run(name+"でも真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, releaseNotFound(&exec.ExitError{Stderr: []byte(stderr)}))
+		})
+	}
+
 	t.Run("ほかの stderr で終わったなら偽", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, releaseNotFound(&exec.ExitError{Stderr: []byte("HTTP 502\n")}))
@@ -3413,6 +3460,9 @@ func Test_releaseNotFound(t *testing.T) {
 		"文言の前に別の文":        "error: release not found in cache; HTTP 502\n",
 		"文言の後に別の行":        "release not found\nHTTP 502\n",
 		"別の名前の not found": "asset release not found\n",
+		"前に改行、後に改行2つ":     "\nrelease not found\n\n",
+		"前後に空白":           " release not found \n",
+		"改行の無い文言の後に空白":    "release not found ",
 	} {
 		t.Run(name+"なら偽", func(t *testing.T) {
 			t.Parallel()
@@ -3590,7 +3640,7 @@ func Test_advanceLine(t *testing.T) {
 	t.Run("線が無ければ、基点と古い線と権限を確かめてから作成・切り替え・読み直しの順に進む", func(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
-		require.NoError(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0"))
+		require.NoError(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true))
 		assert.Equal(t, []string{
 			lineRefCall, defaultReadCall, baseRefCall, oldFetchCall, logCall, permCall,
 			lineCreateCall, lineDefaultCall, defaultReadCall, lineRefCall,
@@ -3601,7 +3651,7 @@ func Test_advanceLine(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
 		f.refSeq = nil
-		require.NoError(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0"))
+		require.NoError(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true))
 		assert.Equal(t, []string{
 			lineRefCall, defaultReadCall, oldFetchCall, logCall, permCall, lineDefaultCall, defaultReadCall, lineRefCall,
 		}, f.calls)
@@ -3611,16 +3661,26 @@ func Test_advanceLine(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
 		f.outputs[permCall] = `{"admin":false,"push":true}`
-		require.ErrorIs(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0"), errPermission)
+		require.ErrorIs(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true), errPermission)
 		assert.NotContains(t, f.calls, lineCreateCall)
 		assert.NotContains(t, f.calls, lineDefaultCall)
+	})
+
+	// 在ると確かめた後の段では線を作らない。作れる状態でも、見えなくなった線を作り直すかは人が決める。
+	t.Run("線を作らない段で線が無ければ、基点も古い線も権限も作れる状態でも何も書かずに errLineVanished", func(t *testing.T) {
+		t.Parallel()
+		f := publishedRunner(t)
+		err := advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", false)
+		require.ErrorIs(t, err, errLineVanished)
+		assert.Empty(t, writes(f.calls))
+		assert.NotContains(t, f.calls, permCall)
 	})
 
 	t.Run("線を照会できなければ何もしない", func(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
 		f.refFailOn = lineRef
-		require.ErrorIs(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0"), errRemoteRef)
+		require.ErrorIs(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true), errRemoteRef)
 		assert.Equal(t, []string{lineRefCall}, f.calls)
 	})
 
@@ -3628,7 +3688,7 @@ func Test_advanceLine(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
 		f.failOn = defaultReadCall
-		require.ErrorIs(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0"), errFakeCommand)
+		require.ErrorIs(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true), errFakeCommand)
 		assert.Equal(t, []string{lineRefCall, defaultReadCall}, f.calls)
 	})
 }
@@ -3823,6 +3883,11 @@ func Test_resumeLine(t *testing.T) {
 			require.ErrorIs(t, err, errLineDecision)
 			require.NotErrorIs(t, err, errLineStale)
 			assert.NotContains(t, err.Error(), "make branch-minor で")
+			assert.Contains(t, err.Error(), def)
+			assert.Contains(t, err.Error(), "release/v1.3.0 は既にタグの commit "+fakeSHA+" に在ります")
+			assert.Contains(t, err.Error(), "人の判断が要ります")
+			assert.NotContains(t, err.Error(), "別の commit")
+			assert.NotContains(t, err.Error(), "NEXT=none")
 			assert.Empty(t, writes(f.calls))
 		})
 	}
@@ -4054,6 +4119,18 @@ func Test_settleLine(t *testing.T) {
 		assert.Empty(t, writes(f.calls))
 	})
 
+	t.Run("タグの commit に在ると確かめた線が、続く照会で無くなっていれば、作らずに人の判断を求める", func(t *testing.T) {
+		t.Parallel()
+		f := publishedRunner(t)
+		f.refSeq = map[string][]string{lineRef: {fakeSHA, ""}}
+		err := settle(f, errLineBaseMoved)
+		require.ErrorIs(t, err, errLineVanished)
+		require.ErrorIs(t, err, errLineDecision)
+		require.NotErrorIs(t, err, errLineStale)
+		require.NotErrorIs(t, err, errLineIncomplete)
+		assert.Empty(t, writes(f.calls))
+	})
+
 	t.Run("線を切れない状態で予定の線がタグの commit に在れば、デフォルトブランチの状態から切り替えて確かめる", func(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
@@ -4079,6 +4156,42 @@ func Test_settleLine(t *testing.T) {
 			f := publishedRunner(t)
 			require.Error(t, settle(f, cause))
 			assert.Empty(t, f.calls)
+		})
+	}
+}
+
+func Test_prePublishHint(t *testing.T) {
+	t.Parallel()
+
+	t.Run("release の線でないデフォルトブランチには、NEXT=none の打ち方を添える", func(t *testing.T) {
+		t.Parallel()
+		err := prePublishHint(xerrors.Wrap(errDefaultNotRelease, "hotfix/v1.2.5"))
+		require.ErrorIs(t, err, errDefaultNotRelease)
+		assert.Contains(t, err.Error(), "NEXT=none")
+	})
+
+	t.Run("ほかの誤りはそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		err := prePublishHint(errUnpromoted)
+		require.ErrorIs(t, err, errUnpromoted)
+		assert.NotContains(t, err.Error(), "NEXT=none")
+	})
+}
+
+func Test_needsDecision(t *testing.T) {
+	t.Parallel()
+
+	for _, e := range []error{errLineHead, errLineBlocked, errLineVanished} {
+		t.Run(e.Error()+" は真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, needsDecision(xerrors.Wrap(e, "x")))
+		})
+	}
+
+	for _, e := range []error{errLineBaseMoved, errUnpromoted, errDefaultNotRelease, errFakeCommand} {
+		t.Run(e.Error()+" は偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, needsDecision(e))
 		})
 	}
 }

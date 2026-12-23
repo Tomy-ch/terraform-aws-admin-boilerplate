@@ -110,8 +110,9 @@ var (
 	errLineMismatch       = xerrors.New("❌ 線を切った後のデフォルトブランチか線の先頭が、期待と違います。自動では戻しません")
 	errLineIncomplete     = xerrors.New("❌ 次の線の段が終わっていません")
 	errLineStale          = xerrors.New("❌ 次の線を、タグの commit から予定どおりに切れない状態です")
-	errLineDecision       = xerrors.New("❌ 予定の線が既に別の commit を指しています。自動では続けません")
+	errLineDecision       = xerrors.New("❌ 人の判断が要ります。自動では続けません")
 	errLineBlocked        = xerrors.New("❌ 予定の線はタグの commit に在りますが、今のデフォルトブランチから切り替えられません")
+	errLineVanished       = xerrors.New("❌ 予定の線がタグの commit に在ると確かめた後に、origin で見えなくなりました")
 	errExtraArgs          = xerrors.New("❌ フラグの後に余分な引数があります")
 	errReleaseDraft       = xerrors.New("❌ タグの Release が下書きです。公開するか消すかを人が決めてから再開してください")
 	errReleaseResponse    = xerrors.New("❌ Release の応答を読めません")
@@ -492,7 +493,7 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 		}
 
 		if err := checkLine(r, decl, repo, "origin/"+base.Branch, line); err != nil {
-			return err
+			return prePublishHint(err)
 		}
 	}
 
@@ -524,7 +525,7 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 
 	if line != "" {
 		if err := checkLine(r, decl, out.Repo, out.SHA, line); err != nil {
-			return err
+			return prePublishHint(err)
 		}
 	}
 
@@ -547,6 +548,16 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 	}
 
 	return nil
+}
+
+// prePublishHint は、タグを打つ前の線の確かめの失敗 err に、デフォルトブランチが release の線でないときの打ち方を添える。
+// 公開した後の案内には使わない。
+func prePublishHint(err error) error {
+	if xerrors.Is(err, errDefaultNotRelease) {
+		return xerrors.Wrap(err, "hotfix の最中なら、線を release へ戻してから打つか NEXT=none で打ってください")
+	}
+
+	return err
 }
 
 // checkNextKind は、-next の種別 kind が patch / minor / major のどれかかを確かめる。allowNone が真なら none も受ける。
@@ -626,7 +637,7 @@ func readDefault(r runner, repo string) (string, error) {
 func checkOldLineName(decl branchdecl.Branches, old, line string) error {
 	role, oldV, ok := decl.ParseLine(old)
 	if !ok || role != branchdecl.RoleRelease {
-		return xerrors.Wrapf(errDefaultNotRelease, "%s。hotfix の最中なら、線を release へ戻してから打つか NEXT=none で打ってください", old)
+		return xerrors.Wrap(errDefaultNotRelease, old)
 	}
 
 	// line は nextLine が宣言から組み立てたので、必ず読める。
@@ -864,13 +875,12 @@ func verifyLine(r runner, repo, line, sha string) error {
 	return nil
 }
 
-// afterTagError は、タグと Release を公開した後の線の段の失敗 err に、次に打つ入口を添える。予定の線が別の commit に
-// 在るか、タグの commit に在ってもデフォルトブランチから切り替えられなければ、branch-* もその名前の線を作れないので、
-// 人の判断を求める。線が無く、基点か古い線が動いたなど、タグの commit から線を切れない状態なら make branch-<kind>
+// afterTagError は、タグと Release を公開した後の線の段の失敗 err に、次に打つ入口を添える。人の判断を要する状態
+// （needsDecision）なら、branch-* もその名前の線を作れないので、人の判断を求める。線が無く、基点か古い線が動いたなど、タグの commit から線を切れない状態なら make branch-<kind>
 // （基点の先頭から切る）を示す。ほかは make tag-line-resume を示す。タグを打ち直す入口は示さない。線の有無は呼び手
 // （settleLine）が確かめる。
 func afterTagError(err error, tag, kind string) error {
-	if xerrors.Is(err, errLineHead) || xerrors.Is(err, errLineBlocked) {
+	if needsDecision(err) {
 		return xerrors.Join(err, xerrors.Wrapf(errLineDecision,
 			"タグ %s と Release は公開済みです。タグを打ち直さず、線をどうするかを人が決めてください。make branch-%s は同じ名前の線を作れません", tag, kind))
 	}
@@ -889,6 +899,12 @@ func incompleteError(err error, tag, kind string) error {
 		"タグ %s と Release は公開済みです。タグを打ち直さず、make tag-line-resume VERSION=%s NEXT=%s で線の段を再開してください", tag, tag, kind))
 }
 
+// needsDecision は、err が人の判断を要する状態（予定の線が別の commit に在る、タグの commit に在るがデフォルトブランチから
+// 切り替えられない、在ると確かめた線が見えなくなった）を表すかを返す。
+func needsDecision(err error) bool {
+	return xerrors.Is(err, errLineHead) || xerrors.Is(err, errLineBlocked) || xerrors.Is(err, errLineVanished)
+}
+
 // isStale は、err が、タグの commit から線を切れない状態（基点の移動、古い線の未昇格の変更、デフォルトブランチの線の
 // 新しさ、release でないデフォルトブランチ）を表すかを返す。
 func isStale(err error) bool {
@@ -905,7 +921,7 @@ func isStale(err error) bool {
 // 示す前に line を照会し、無ければそのまま示す。別の commit に在れば期待と観測を添えて人の判断を求め、タグの commit
 // sha に在ればデフォルトブランチの状態から残りの段を行う（advanceLine）。照会できなければ tag-line-resume を示す。
 func settleLine(r runner, decl branchdecl.Branches, repo, base, sha, line, tag, kind string, err error) error {
-	if xerrors.Is(err, errLineHead) || xerrors.Is(err, errLineBlocked) || !isStale(err) {
+	if needsDecision(err) || !isStale(err) {
 		return afterTagError(err, tag, kind)
 	}
 
@@ -921,7 +937,7 @@ func settleLine(r runner, decl branchdecl.Branches, repo, base, sha, line, tag, 
 
 	log.Printf("ℹ️ 線 %s はタグの commit %s に在ります。デフォルトブランチの状態から残りの段を決めます", line, sha)
 
-	if aerr := advanceLine(r, decl, repo, base, sha, line); aerr != nil {
+	if aerr := advanceLine(r, decl, repo, base, sha, line, false); aerr != nil {
 		return afterTagError(aerr, tag, kind)
 	}
 
@@ -962,7 +978,7 @@ func resumeLine(r runner, decl branchdecl.Branches, base, tag, kind string) erro
 
 	log.Printf("🔖 タグ %s（%s）の次の線 %s の欠けを足します", tag, sha, line)
 
-	if err := advanceLine(r, decl, repo, base, sha, line); err != nil {
+	if err := advanceLine(r, decl, repo, base, sha, line, true); err != nil {
 		return settleLine(r, decl, repo, base, sha, line, tag, kind, err)
 	}
 
@@ -970,9 +986,16 @@ func resumeLine(r runner, decl branchdecl.Branches, base, tag, kind string) erro
 }
 
 // releaseNotFound は、gh が「Release が無い」と答えて失敗したか（標準エラー出力が gh の not found の文言の1行だけか）を
-// 返す。その文言を含むほかの失敗は含めない。
+// 返す。末尾の改行1つ（\n か \r\n）だけを除いて比べ、その文言を含むほかの失敗は含めない。
 func releaseNotFound(err error) bool {
-	return strings.TrimSpace(exitStderr(err)) == "release not found"
+	stderr := exitStderr(err)
+	if s, ok := strings.CutSuffix(stderr, "\r\n"); ok {
+		stderr = s
+	} else {
+		stderr = strings.TrimSuffix(stderr, "\n")
+	}
+
+	return stderr == "release not found"
 }
 
 // lookupRelease は、タグ tag の Release を名指しで読み、在るかと、添えてある asset の名前を返す。無ければ found は偽。
@@ -1096,8 +1119,8 @@ func checkRelease(r runner, repo, tag string) error {
 // advanceLine は、origin の線 line とデフォルトブランチの状態から、欠けた段だけを行う。線が無ければ、基点の先頭が sha
 // のままで古い線に届かない commit が無いことを確かめて作成・切り替え・確かめ。線が sha に在りデフォルトブランチが古い
 // 線なら、切り替え・確かめ（古い線に届かない commit があれば、運ぶべきものとして出して続ける）。両方済みなら確かめだけ。
-// 書き込む前に、push と管理者の権限を確かめる。
-func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line string) error {
+// 書き込む前に、push と管理者の権限を確かめる。allowCreate が偽なら線を作らず、線が無ければ errLineVanished で止まる。
+func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line string, allowCreate bool) error {
 	head, found, err := r.remoteRef("refs/heads/" + line)
 	if err != nil {
 		return err
@@ -1115,7 +1138,7 @@ func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line strin
 		return verifyLine(r, repo, line, sha)
 	case found:
 		if err := checkOldLineName(decl, def, line); err != nil {
-			return xerrors.Join(err, xerrors.Wrapf(errLineBlocked, "線 %s・デフォルトブランチ %s", line, def))
+			return xerrors.Wrapf(errLineBlocked, "予定の線 %s は既にタグの commit %s に在ります。デフォルトブランチ %s から切り替えられません（%v）", line, sha, def, err)
 		}
 
 		commits, err := unpromoted(r, def, sha)
@@ -1131,6 +1154,8 @@ func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line strin
 		if err := checkWritePermission(r, repo); err != nil {
 			return err
 		}
+	case !allowCreate:
+		return xerrors.Wrapf(errLineVanished, "%s（デフォルトブランチ %s）。線を作らずに止めました", line, def)
 	default:
 		if err := checkBase(r, base, sha); err != nil {
 			return err
