@@ -440,12 +440,12 @@ func countOf(xs []string, x string) int {
 	return n
 }
 
-// envArgOptions は、env の、次の語を値に取るオプションです（-S・--split-string は invokesMake が分割して読む）。
+// envArgOptions は、env の、次の語を値に取るオプションです（-S・--split-string は envInvokesMake が起動として数える）。
 var envArgOptions = []string{"-u", "-C", "--unset", "--chdir"}
 
 // invokesMake は、コマンドの語 args が make を起動するかを返します。exec・builtin・command・env の前置きとそのオプションを
 // 読み飛ばし、`command -v make` のような問い合わせは起動に数えない。env はオプション・変数の代入・コマンドの順に読み、
-// -S の値は分割して先頭に戻す。-S の値が字面で決まらなければ、起動として数える（登録の無い起動として落ちる側に倒す）。
+// -S（--split-string）を使う env は、値によらず起動として数える（登録の無い起動として落ちる側に倒す）。
 // コマンドの語が字面で決まらなければ make ではない。
 func invokesMake(args []*syntax.Word) bool {
 	words := make([]string, 0, len(args))
@@ -514,12 +514,9 @@ func envInvokesMake(words []string) bool {
 	i := 0
 	for i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "-" {
 		switch a := words[i]; {
-		case a == "-S" || a == "--split-string":
-			rest := words[i+1:]
-			if len(rest) == 0 || rest[0] == "" {
-				return true
-			}
-			return envInvokesMake(append(strings.Fields(rest[0]), rest[1:]...))
+		case strings.HasPrefix(a, "-S") || strings.HasPrefix(a, "--split-string"):
+			// -S の値の分割は env 自身の引用の規則に従う。読み直さず、起動として数えて登録の無い起動として落とす。
+			return true
 		case slices.Contains(envArgOptions, a):
 			i += 2
 		default:

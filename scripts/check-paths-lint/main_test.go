@@ -653,8 +653,8 @@ func Test_envInvokesMake(t *testing.T) {
 
 	assert.True(t, envInvokesMake([]string{"-u", "C", "A=b", "make"}))
 	assert.False(t, envInvokesMake([]string{"A=b", "-u", "C", "make"}), "代入の後ろの -u はコマンドである")
-	assert.True(t, envInvokesMake([]string{"-S", ""}), "字面で決まらない -S の値は起動に数える")
-	assert.True(t, envInvokesMake([]string{"-S"}), "値の無い -S は起動に数える")
+	assert.True(t, envInvokesMake([]string{"-S", "printf %s"}), "-S を使う env は値によらず起動に数える")
+	assert.True(t, envInvokesMake([]string{"--split-string=x"}), "値を連結した形も同じ")
 	assert.False(t, envInvokesMake([]string{"-", "A=b"}))
 }
 
@@ -671,7 +671,8 @@ func Test_invokesMake(t *testing.T) {
 		"exec make t": true, "exec -a x make t": true, "builtin make t": true,
 		"command make t": true, "command -p make t": true, "command -v make": false, "command -V make": false,
 		"env make t": true, "env -i make t": true, "env -u C A=b make t": true, "env A=b -u C make t": false, "env -C dir make t": true, "env A=b": false,
-		"env -S 'make other'": true, "env -S 'printf %s' make": false, "env -S \"$X\" t": true, "env -i /opt/tools=v1/bin/make": false,
+		"env -S 'make other'": true, "env -S '\"make\" other'": true, "env --split-string='make other'": true, "env -S'make' x": true,
+		"env -S 'printf %s' make": true, "env -i -S ''": true, "env -i /opt/tools=v1/bin/make": false,
 		"remake t": false, "echo make": false, "$MAKE t": false, "command -p": false,
 	} {
 		t.Run(cmd, func(t *testing.T) {
