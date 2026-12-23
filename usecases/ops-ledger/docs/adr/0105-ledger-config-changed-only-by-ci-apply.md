@@ -71,7 +71,7 @@ audit-evidence/ADR-0105 の案A と同じ理由で採らない。決定4 の app
 - 保証しないこと: `sts:AssumeRoot` の root のセッションによる Bucket Policy の解除（audit-evidence/ADR-0105 決定6 と同じ文）
 - 保証しないこと: 鍵に記録の alias が付いていない間と、alias の変更が鍵の認可に届くまでの間の、例外の外の主体の鍵の操作（audit-evidence/ADR-0105 の保証しないことと同じ性質）
 - 保証しないこと: 記録の Bucket の inventory の設定（`s3:PutInventoryConfiguration`）を拒むこと。inventory は object の一覧を別の Bucket へ出すだけで、記録の中身・保持・書き込みを変えない
-- 保証しないこと: `sts:AssumeRoot` の root のセッションによる、記録の Bucket の Bucket Policy の解除（保管庫と同じ回復の経路）
+- 保証しないこと: `sts:AssumeRoot` の root のセッションによる、記録の Bucket の Bucket Policy の解除と設定の変更。Bucket の文は、保管庫と同じく root のセッションを例外にする（回復の経路。organization-baseline/ADR-0101 決定8）
 - 保証しないこと: SCP が実際に要求を拒むこと。記録の文は保管庫の文に Resource を足したもので、実環境では試さない。文書の一致だけを `PLAN-ORG-11` と Unit Test が見る（organization-baseline/ADR-0101 の保証しないこと）
 
 ## 検証方法
