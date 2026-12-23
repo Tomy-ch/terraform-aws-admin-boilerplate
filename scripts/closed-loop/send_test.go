@@ -407,7 +407,7 @@ func Test_send(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, ws, 1, "resume で同じ窓が続く")
 		assert.Equal(t, map[string]indexEntry{id: {State: stateSent, Issue: 101}}, indexOf(t, st))
-		assert.Contains(t, f.bodies[0], "commitAt")
+		assert.Contains(t, strings.Split(f.bodies[0], "\n"), "- commitAt: 30", "開き直した後の打刻が本文に入る")
 	})
 	t.Run("送り始めて作れなかった窓は凍結され、resume しても伸びずに新しい窓が開く", func(t *testing.T) {
 		t.Parallel()
@@ -475,7 +475,7 @@ func Test_sender_one(t *testing.T) {
 		assert.False(t, now[0].Frozen)
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
 		require.Len(t, f.bodies, 1)
-		assert.Contains(t, f.bodies[0], "prOpenedAt")
+		assert.Contains(t, strings.Split(f.bodies[0], "\n"), "- prOpenedAt: 60", "開き直した後の打刻が本文に入る")
 	})
 	t.Run("打刻の無い Codex の窓は送らずに empty と記録する", func(t *testing.T) {
 		t.Parallel()
