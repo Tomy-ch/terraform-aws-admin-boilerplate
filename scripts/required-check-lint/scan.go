@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -10,74 +13,85 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/harden"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 const (
 	// uploadSarifAction は、code scanning へ SARIF を送る action（`@` より前）。
 	uploadSarifAction = "github/codeql-action/upload-sarif"
+	// localActionPrefix は、リポジトリの中の composite action を名指す uses: の接頭辞。
+	localActionPrefix = "./.github/actions/"
 	scanPrefix        = "code scanning の既定ブランチの更新: "
 )
 
-// eventRefContext は、if: が名指すと、線の検証から呼ばれた run（呼び手の push の値で評価される）で偽になりうる、
-// イベントと ref の context。`github[...]` の添字の記法は名前を読めないので、同じく依るものとして扱う。
-var eventRefContext = regexp.MustCompile(`(?i)\bgithub\s*(?:\.\s*(?:event_name|event|ref|ref_name|ref_type|head_ref|base_ref)\b|\[)`)
+var (
+	errActions = xerrors.New("composite action の定義を読めません")
 
-// scanFindings は、code scanning へ SARIF を送る step を持つ workflow ごとに、既定ブランチ（線のどれか）の code scanning が
-// 線への push のたびに更新されることを検査します。自身の push が線を path で絞らずに含むか（[pushCoversLines]）、
-// line-verify.yaml の job に呼ばれなければならない。呼ばれるなら、呼ぶ job の permissions が `security-events: write` を持ち、
-// 送る step とその job の if: がイベントと ref に依らないこと —— 呼ばれた run の github は呼び手の push のものなので、
-// どちらかを欠くと、線の検証の run は送らないまま成功する。line-verify.yaml が読めなければ、ほかの検査が違反として
-// 返すので何もしない。
-func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
+	// hashFilesNonEmpty は、送る step の if: に置ける、SARIF のファイルが在ることの条件。
+	hashFilesNonEmpty = regexp.MustCompile(`^hashFiles\('[^'()]+'\)\s*!=\s*''$`)
+)
+
+// uploadSite は、SARIF を送る step 1つ。step は upload-sarif を直接使うか、それを（入れ子を含めて）使う composite action を
+// 使う。
+type uploadSite struct {
+	job  wfJob
+	step *yaml.Node
+}
+
+// scanFindings は、SARIF を送る step を持つ workflow ごとに、既定ブランチ（線のどれか）の code scanning が線への push の
+// たびに更新されることを検査します。uploadActions は、送る composite action の [localActionKey] の集合（[readUploadActions]）。
+//
+// 自身の push が線を path で絞らずに含むか（[pushCoversLines]）、push が線を含む line-verify.yaml の job に呼ばれなければ
+// ならない。呼ばれるなら、呼ぶ job と送る job の実効の permissions が `security-events: write` を持ち、送る step とそれを持つ
+// job の if: が [uploadIfAllowed] の形であること —— 呼ばれた run の github は呼び手の push のもので、どれかを欠くと、線の
+// 検証の run は送らないまま成功する。line-verify.yaml が呼ぶ workflow の中の job が、送る reusable workflow を入れ子で呼ぶ
+// 形も違反にする（入れ子の送信の権限と条件はここで辿らない）。
+//
+// 線の検証から呼ばれず、自身の push が線を含む workflow（scorecard.yaml）は、if: の形も、既定ブランチへの push で送る step に
+// 届くかも検査しない。その job の if: は schedule と既定ブランチをイベントと ref で正当に見ており、形で判定できない。
+// upload-sarif を内側で使う、リポジトリの外の action も見分けられない。line-verify.yaml が読めなければ、ほかの検査が違反と
+// して返すので何もしない。
+func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byName map[string]wfDoc, failed map[string]bool, uploadActions map[string]bool) []lintreport.Finding {
 	if failed[lineVerifyFile] {
 		return nil
 	}
+	prefixes := b.Lines.Prefixes()
+	lv, lvFound := byName[lineVerifyFile]
+	lvCovers := lvFound && len(prefixes) > 0 && pushCoversLines(lv, prefixes)
 	callers := map[string]wfJob{}
-	if lv, ok := byName[lineVerifyFile]; ok {
-		for _, j := range lv.jobs {
-			if _, u := j.get("uses"); u != nil && u.Kind == yaml.ScalarNode && strings.HasPrefix(u.Value, localWorkflowPrefix) {
-				callers[strings.TrimPrefix(u.Value, localWorkflowPrefix)] = j
-			}
+	for _, j := range lv.jobs {
+		if _, u := j.get("uses"); u != nil && u.Kind == yaml.ScalarNode && strings.HasPrefix(u.Value, localWorkflowPrefix) {
+			callers[strings.TrimPrefix(u.Value, localWorkflowPrefix)] = j
 		}
 	}
 	lvFile := filepath.Join(workflowsDir, lineVerifyFile)
-	prefixes := b.Lines.Prefixes()
+	_, lvPerms := lookup(lv.root, "permissions")
+
+	sites := map[string][]uploadSite{}
+	for _, d := range docs {
+		if s := uploadSites(d, uploadActions); len(s) > 0 {
+			sites[filepath.Base(d.file)] = s
+		}
+	}
+	uploads := uploadingWorkflows(docs, sites)
 
 	var findings []lintreport.Finding
+	add := func(file string, line int, format string, args ...any) {
+		findings = append(findings, lintreport.Finding{File: file, Line: line, Message: scanPrefix + fmt.Sprintf(format, args...)})
+	}
 	for _, d := range docs {
-		add := func(file string, line int, format string, args ...any) {
-			findings = append(findings, lintreport.Finding{File: file, Line: line, Message: scanPrefix + fmt.Sprintf(format, args...)})
-		}
 		name := filepath.Base(d.file)
-		uploads := 0
-		var gated []lintreport.Finding
-		for _, j := range d.jobs {
-			_, steps := j.get("steps")
-			if steps == nil || steps.Kind != yaml.SequenceNode {
-				continue
-			}
-			jobHas := false
-			for _, st := range steps.Content {
-				_, u := lookup(st, "uses")
-				if u == nil || u.Kind != yaml.ScalarNode {
-					continue
+		if _, called := callers[name]; called {
+			for _, j := range d.jobs {
+				if _, u := j.get("uses"); u != nil && u.Kind == yaml.ScalarNode && uploads[strings.TrimPrefix(u.Value, localWorkflowPrefix)] && strings.HasPrefix(u.Value, localWorkflowPrefix) {
+					add(d.file, j.line, "%s から呼ばれる %s の job `%s` が、SARIF を送る reusable workflow を入れ子で呼びます。入れ子の送信は扱えません。%s から直接呼んでください", lineVerifyFile, name, j.id, lineVerifyFile)
 				}
-				action, _, _ := strings.Cut(strings.TrimSpace(u.Value), "@")
-				if !strings.EqualFold(action, uploadSarifAction) {
-					continue
-				}
-				uploads++
-				jobHas = true
-				if k, v := lookup(st, "if"); k != nil && v.Kind == yaml.ScalarNode && eventRefContext.MatchString(v.Value) {
-					gated = append(gated, lintreport.Finding{File: d.file, Line: k.Line, Message: scanPrefix + fmt.Sprintf("job `%s` の %s の step の if: がイベントか ref に依ります。%s から呼ばれた run は呼び手の push の値で評価するので、送らないまま成功しえます", j.id, uploadSarifAction, lineVerifyFile)})
-				}
-			}
-			if k, v := j.get("if"); jobHas && k != nil && v.Kind == yaml.ScalarNode && eventRefContext.MatchString(v.Value) {
-				gated = append(gated, lintreport.Finding{File: d.file, Line: k.Line, Message: scanPrefix + fmt.Sprintf("%s の step を持つ job `%s` の if: がイベントか ref に依ります。%s から呼ばれた run は呼び手の push の値で評価するので、送らないまま成功しえます", uploadSarifAction, j.id, lineVerifyFile)})
 			}
 		}
-		if uploads == 0 {
+		s := sites[name]
+		if len(s) == 0 {
 			continue
 		}
 		if len(prefixes) == 0 {
@@ -85,23 +99,211 @@ func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byNa
 			continue
 		}
 		caller, called := callers[name]
-		if !called {
-			if !pushCoversLines(d, prefixes) {
-				line := 1
-				if e, ok := d.event("push"); ok {
-					line = e.line
-				}
-				add(d.file, line, "%s は %s の step を持ちますが、自身の push が線（%s）を path で絞らずに含まず、%s からも呼ばれません。既定ブランチの code scanning が更新されません", name, uploadSarifAction, strings.Join(lineGlobs(prefixes), "・"), lineVerifyFile)
+		if !called || !lvCovers {
+			if pushCoversLines(d, prefixes) {
+				continue
 			}
+			line := 1
+			if e, ok := d.event("push"); ok {
+				line = e.line
+			}
+			lines := strings.Join(lineGlobs(prefixes), "・")
+			if called {
+				add(d.file, line, "%s は SARIF を送る step を持ち、%s から呼ばれますが、%s の push が線（%s）を path で絞らずに含まず、自身の push も含みません。既定ブランチの code scanning が更新されません", name, lineVerifyFile, lineVerifyFile, lines)
+				continue
+			}
+			add(d.file, line, "%s は SARIF を送る step を持ちますが、自身の push が線（%s）を path で絞らずに含まず、%s からも呼ばれません。既定ブランチの code scanning が更新されません", name, lines, lineVerifyFile)
 			continue
 		}
-		_, perms := caller.get("permissions")
-		if _, v := lookup(perms, "security-events"); v == nil || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != "write" {
+		if _, perms := caller.get("permissions"); !grantsSecurityEvents(perms, lvPerms) {
 			add(lvFile, caller.line, "%s を呼ぶ job `%s` の permissions に `security-events: write` を置いてください。呼ばれた run が code scanning へ送れません", name, caller.id)
 		}
-		findings = append(findings, gated...)
+		_, top := lookup(d.root, "permissions")
+		seen := map[string]bool{}
+		for _, site := range s {
+			if k, v := lookup(site.step, "if"); k != nil && !uploadIfAllowed(v) {
+				add(d.file, k.Line, "job `%s` の SARIF を送る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", site.job.id, harden.Guard, lineVerifyFile)
+			}
+			if seen[site.job.id] {
+				continue
+			}
+			seen[site.job.id] = true
+			if k, v := site.job.get("if"); k != nil && !uploadIfAllowed(v) {
+				add(d.file, k.Line, "SARIF を送る step を持つ job `%s` の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", site.job.id, harden.Guard, lineVerifyFile)
+			}
+			if _, perms := site.job.get("permissions"); !grantsSecurityEvents(perms, top) {
+				add(d.file, site.job.line, "SARIF を送る step を持つ job `%s` の実効の permissions に `security-events: write` がありません。code scanning へ送れません", site.job.id)
+			}
+		}
 	}
 	return findings
+}
+
+// uploadSites は、d の job の step のうち SARIF を送るものを、文書の順に返します。uses: が upload-sarif（`@` より前を大文字
+// 小文字を区別せずに比べる）か、uploadActions に在る composite action のものを数える。
+func uploadSites(d wfDoc, uploadActions map[string]bool) []uploadSite {
+	var out []uploadSite
+	for _, j := range d.jobs {
+		_, steps := j.get("steps")
+		if steps == nil || steps.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, st := range steps.Content {
+			if _, u := lookup(st, "uses"); u != nil && u.Kind == yaml.ScalarNode && uploadsVia(u.Value, uploadActions) {
+				out = append(out, uploadSite{job: j, step: st})
+			}
+		}
+	}
+	return out
+}
+
+// uploadsVia は、uses: の値 uses が SARIF を送る action を名指すかを返します。
+func uploadsVia(uses string, uploadActions map[string]bool) bool {
+	if key, ok := localActionKey(uses); ok {
+		return uploadActions[key]
+	}
+	action, _, _ := strings.Cut(uses, "@")
+	return strings.EqualFold(action, uploadSarifAction)
+}
+
+// uploadingWorkflows は、SARIF を送る step を持つ（sites に在る）か、そういう reusable workflow を job の uses: で（入れ子を
+// 含めて）呼ぶ workflow の名前の集合を返します。
+func uploadingWorkflows(docs []wfDoc, sites map[string][]uploadSite) map[string]bool {
+	out := map[string]bool{}
+	for name := range sites {
+		out[name] = true
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, d := range docs {
+			name := filepath.Base(d.file)
+			if out[name] {
+				continue
+			}
+			for _, j := range d.jobs {
+				if _, u := j.get("uses"); u != nil && u.Kind == yaml.ScalarNode && strings.HasPrefix(u.Value, localWorkflowPrefix) && out[strings.TrimPrefix(u.Value, localWorkflowPrefix)] {
+					out[name] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// grantsSecurityEvents は、job の permissions（jobPerms）か、それが無ければ workflow の permissions（topPerms）が
+// `security-events: write`（または write-all）を与えるかを返します。どちらも無ければ、既定の権限はリポジトリの設定に依るので
+// false にする。
+func grantsSecurityEvents(jobPerms, topPerms *yaml.Node) bool {
+	p := jobPerms
+	if p == nil {
+		p = topPerms
+	}
+	if p == nil {
+		return false
+	}
+	if p.Kind == yaml.ScalarNode {
+		return strings.TrimSpace(p.Value) == "write-all"
+	}
+	_, v := lookup(p, "security-events")
+	return v != nil && v.Kind == yaml.ScalarNode && strings.TrimSpace(v.Value) == "write"
+}
+
+// uploadIfAllowed は、送る step か job の if: の値 v が、許した項（[harden.Guard]・always()・hashFiles('<path>') != ”）だけの
+// `&&` の積かを返します。許した項は線の検証の呼び出しでも push でも同じ値になる。それ以外の形（イベント・ref・定数の false
+// など）は、送らないまま成功しうるものを数え上げきれないので拒む。
+func uploadIfAllowed(v *yaml.Node) bool {
+	if v == nil || v.Kind != yaml.ScalarNode {
+		return false
+	}
+	for _, part := range strings.Split(unwrapExpr(v.Value), "&&") {
+		p := strings.TrimSpace(part)
+		if p != "always()" && p != harden.Guard && !hashFilesNonEmpty.MatchString(p) {
+			return false
+		}
+	}
+	return true
+}
+
+// localActionKey は、uses: の値がリポジトリの中の composite action を名指すなら、`.github/actions/` から始まる、`/` 区切りの
+// 整えたパスを返します。
+func localActionKey(uses string) (string, bool) {
+	if !strings.HasPrefix(uses, localActionPrefix) {
+		return "", false
+	}
+	return path.Clean(strings.TrimPrefix(uses, "./")), true
+}
+
+// readUploadActions は、workflowsDir の隣の actions/ の下の composite action（action.yml / action.yaml）を読み、upload-sarif を
+// 直接か、ほかの composite action を通じて使うものの [localActionKey] の集合を返します。actions/ が無ければ空です。読めない
+// 定義は errActions で返す —— 読めない action の送信を見落としたまま通さない。
+func readUploadActions(workflowsDir string) (map[string]bool, error) {
+	dir := filepath.Join(filepath.Dir(workflowsDir), "actions")
+	root, err := os.OpenRoot(dir)
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return map[string]bool{}, nil
+	}
+	if err != nil {
+		return nil, xerrors.Wrapf(errActions, "%s: %v", dir, err)
+	}
+	defer func() { _ = root.Close() }()
+	direct := map[string]bool{}
+	deps := map[string][]string{}
+	err = fs.WalkDir(root.FS(), ".", func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return xerrors.Wrapf(errActions, "%s: %v", p, err)
+		}
+		if e.IsDir() || (e.Name() != "action.yml" && e.Name() != "action.yaml") {
+			return nil
+		}
+		key := path.Clean(".github/actions/" + path.Dir(p))
+		src, err := fs.ReadFile(root.FS(), p)
+		if err != nil {
+			return xerrors.Wrapf(errActions, "%s: %v", p, err)
+		}
+		var doc yaml.Node
+		if err := yaml.Unmarshal(src, &doc); err != nil {
+			return xerrors.Wrapf(errActions, "%s: %v", p, err)
+		}
+		if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+			return xerrors.Wrapf(errActions, "%s: 最上位が mapping ではありません", p)
+		}
+		_, runs := lookup(doc.Content[0], "runs")
+		_, steps := lookup(runs, "steps")
+		if steps == nil {
+			return nil
+		}
+		for _, st := range steps.Content {
+			_, u := lookup(st, "uses")
+			if u == nil || u.Kind != yaml.ScalarNode {
+				continue
+			}
+			if dep, ok := localActionKey(u.Value); ok {
+				deps[key] = append(deps[key], dep)
+			} else if uploadsVia(u.Value, nil) {
+				direct[key] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for key := range direct {
+		out[key] = true
+	}
+	for changed := true; changed; {
+		changed = false
+		for key, ds := range deps {
+			if !out[key] && slices.ContainsFunc(ds, func(d string) bool { return out[d] }) {
+				out[key] = true
+				changed = true
+			}
+		}
+	}
+	return out, nil
 }
 
 // pushCoversLines は、workflow 自身の push が、接頭辞 prefixes の各線（`<接頭辞>**`）へのすべての push で起動するかを返します。

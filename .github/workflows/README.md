@@ -197,8 +197,11 @@ ruleset が直接 required とする context は、merge の前に**報告され
 - **既定ブランチの code scanning は、線の検証の呼び出しが更新する。** 既定ブランチは線のどれかで、`line-verify.yaml` は
   線への push のたびに検査を path で絞らずに呼ぶ。code scanning へ SARIF を送る workflow は、その呼び出しの run で送れば、
   自身の `push` に線を含めなくてよい。呼ばれた run の `github` は呼び手の push のものなので、送る step とそれを持つ job の
-  `if:` はイベントと ref を見ず、`line-verify.yaml` の呼ぶ job は `security-events: write` を持つ。線の検証から呼ばれない
-  送る workflow は、自身の `push` が線を path で絞らずに含む
+  `if:` は線の検証の呼び出しでも同じ値になる決まった項（runner の準備の成否・`always()`・SARIF のファイルの有無）だけで書き、
+  `line-verify.yaml` の呼ぶ job と送る job は `security-events: write` を持つ。送る reusable workflow は `line-verify.yaml` から
+  直接呼び、入れ子にしない。線の検証から呼ばれない送る workflow は、自身の `push` が線を path で絞らずに含む。その
+  workflow（`scorecard.yaml`）の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action の内側の送信は
+  検査しない
 
 形は `make required-check-lint` が見る。
 
