@@ -194,6 +194,11 @@ ruleset が直接 required とする context は、merge の前に**報告され
   呼び手か、同じ ref のほかの呼び手（線への push の `line-verify.yaml` と、同じ workflow 自身の `push` の起動）と
   取り消しの group を共有しうる。呼ばれた run の取り消しは呼び手の group が担う。単独の `push`・`schedule` の
   run は、同じ ref の後の run に取り消されない
+- **既定ブランチの code scanning は、線の検証の呼び出しが更新する。** 既定ブランチは線のどれかで、`line-verify.yaml` は
+  線への push のたびに検査を path で絞らずに呼ぶ。code scanning へ SARIF を送る workflow は、その呼び出しの run で送れば、
+  自身の `push` に線を含めなくてよい。呼ばれた run の `github` は呼び手の push のものなので、送る step とそれを持つ job の
+  `if:` はイベントと ref を見ず、`line-verify.yaml` の呼ぶ job は `security-events: write` を持つ。線の検証から呼ばれない
+  送る workflow は、自身の `push` が線を path で絞らずに含む
 
 形は `make required-check-lint` が見る。
 
