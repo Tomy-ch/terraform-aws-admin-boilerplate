@@ -83,6 +83,8 @@ const justification = "実 AWS のアカウントか GitHub の状態に触れ�
 // リポジトリの手順と道具が実際に使う形だけを持つ。
 var flagForms = []string{"--silent", "-k", "-s"}
 
+const quietPrefix = "ai-"
+
 type target struct {
 	name string
 	desc string
@@ -560,14 +562,20 @@ func render(forbidden []string) string {
 	for _, f := range flagForms {
 		flags = append(flags, strconv.Quote(f))
 	}
+	// `make ai-<target>`（.makefiles/agents/quiet.mk）は <target> を走らせるので、同じ禁止を当てる。
+	spellings := make([]string, 0, 2*len(forbidden))
+	for _, name := range forbidden {
+		spellings = append(spellings, name, quietPrefix+name)
+	}
+	sort.Strings(spellings)
 
 	patterns := []struct{ pattern, match string }{
 		{
-			pattern: `["make", ` + list(forbidden, "    ") + `]`,
+			pattern: `["make", ` + list(spellings, "    ") + `]`,
 			match:   `[["make", ` + strconv.Quote(forbidden[0]) + `]]`,
 		},
 		{
-			pattern: `["make", [` + strings.Join(flags, ", ") + `], ` + list(forbidden, "    ") + `]`,
+			pattern: `["make", [` + strings.Join(flags, ", ") + `], ` + list(spellings, "    ") + `]`,
 			match:   `[["make", ` + flags[0] + `, ` + strconv.Quote(forbidden[0]) + `]]`,
 		},
 	}

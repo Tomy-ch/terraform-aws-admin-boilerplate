@@ -93,7 +93,9 @@ func Test_run(t *testing.T) {
 		got, err := os.ReadFile(rulesPath(root))
 		require.NoError(t, err)
 		assert.Contains(t, string(got), `"apply-x",`)
+		assert.Contains(t, string(got), `"ai-apply-x",`)
 		assert.NotContains(t, string(got), `"egress-apply"`)
+		assert.NotContains(t, string(got), `"ai-egress-apply"`)
 
 		out.Reset()
 		require.NoError(t, run([]string{"check"}, root, &out))
@@ -140,6 +142,7 @@ func Test_run(t *testing.T) {
 		got, err := os.ReadFile(rulesPath(root))
 		require.NoError(t, err)
 		assert.Contains(t, string(got), `"lint",`)
+		assert.Contains(t, string(got), `"ai-lint",`)
 	})
 
 	t.Run("forbiddenNames は期待の名前をちょうど持つ", func(t *testing.T) {
@@ -800,6 +803,8 @@ func Test_render(t *testing.T) {
 
 prefix_rule(
 	pattern = ["make", [
+		"ai-apply-x",
+		"ai-tag-y",
 		"apply-x",
 		"tag-y",
 	]],
@@ -810,6 +815,8 @@ prefix_rule(
 
 prefix_rule(
 	pattern = ["make", ["--silent", "-k", "-s"], [
+		"ai-apply-x",
+		"ai-tag-y",
 		"apply-x",
 		"tag-y",
 	]],
