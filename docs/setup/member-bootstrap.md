@@ -86,7 +86,6 @@ import が読み戻さない属性（`deletion_window_in_days` と `bypass_polic
    4. `gh workflow run terraform-unlock-<env>.yaml --ref <branch>` の run が緑で、`unlock-<env>-identity` のログに 2 と同じ lock の ID が出ることを確かめる。段5 の手順6 の 3（一時 IAM user で lock file を見る）は行わず、この ID の一致で lock が外れたことを確かめる
    5. `<branch>` の最新の apply の run を「Re-run all jobs」で再実行し、緑で plan の要約が `No changes.` であることを確かめる。3 の間に lock で落ちた run があれば、それも再実行する
 6. そのアカウントの既定の VPC を消す。[`account-baseline.md`](account-baseline.md) の 3.6 の手順を、そのアカウントの break-glass の role の profile で行う。使うリージョンの外への要求の拒否（`deny-enable-region`）は、立ち上げの中のアカウントの break-glass の role だけを例外にする（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) 決定9）ので、立ち上げを閉じる前に行う。
-   v1.0.0 までは、立ち上げを閉じたアカウントの break-glass の role も例外である。 <!-- v1.0.0 で削除: #141 -->
    3.6 の 4 の出力（すべてのリージョンが「無い」）を、アカウントの ID を伏せて、立ち上げを閉じる Pull Request に書く
 
 取り込みの apply から立ち上げを閉じるまで、同じ構成物を管理アカウントとメンバーアカウントの両方の state が持つ。この間に `usecases/state-backend`・`usecases/deployment-identity`・`modules/s3`・`modules/kms` を変える Pull Request を release へ merge すると、先に昇格した側の apply が当て、他方の plan と drift に差分が出る。この間は、それらを変える Pull Request を merge しない。merge したなら、admin とメンバーの両方へ昇格してから閉じる。
@@ -97,7 +96,6 @@ import が読み戻さない属性（`deletion_window_in_days` と `bypass_polic
 
 - 管理アカウントの identity root に `removed` block があると、メンバーの identity root の plan の入口の段 `ci-bootstrap-close` が、そのメンバーの plan が変更なしで、取り込んだ `module.state_backend`・`module.deployment_identity`（添字を付けずに呼ぶ）の resource を持つことを求める。満たさなければ、リリース線の gate が `call-terraform-plan-<env>` で落ちる
 - 同じ入口の段 `ci-bootstrap-close-vpc` は、そのメンバーを手放す `removed` block があるとき、メンバーの CI の plan の role で、既定で有効な全リージョン（`modules/default-regions`）の既定の VPC を数える。1つでも在るか、読めないリージョンがあれば、同じ gate で落ちる。ログにはリージョンと件数だけが出る。落ちたら、この Pull Request を merge せず、3.3 の6 をやり直す。立ち上げを閉じた後に残りに気づいても、`bootstrapping` に戻さない（戻すと `OrganizationAccountAccessRole` の統制まで開く）。
-  v1.0.0 までは、閉じた後もそのアカウントの break-glass の role で消せる <!-- v1.0.0 で削除: #141 -->
 - 管理アカウントの plan の入口の同じ段は、手放す env のメンバーの plan が gate に数えられることを求める。`removed` block のファイルを変えたリリース線宛の Pull Request で gate が走らせる（`.github/settings/checks.json` と `.github/settings/branches.json`）、`plan_env` がその env の required の検査があり、`.makefiles/terraform/operation/ci.mk` に `ci-plan-<env>-identity` があること
 - 管理アカウントの plan の入口の同じ段は、`removed` block の有無を問わず、メンバーの構成物（`module.<ユースケース>_<env>` の下）の削除と置換と、`moved` block でその module の外へ移すこと（メンバー同士の module の間も含む）を1件でも含む plan を落とす。手放しは `removed` block の管理からの除外（forget）であり、削除ではない。下の 1 で `removed` block に替えるはずの module が1つでも消えるだけだと、その module の resource は削除として plan に出る。管理アカウントの apply の入口（`ci-apply-admin-identity`）も、当てる直前の plan に同じ削除と移動の判定を掛ける（取り込みと順序は plan の入口だけが見る）
 - `removed` block の `from` は `module.<ユースケース>_<env>`（`-` は `_`）の module 1つ、`destroy` は `false` にする。管理アカウントの identity root のほかの形の `removed` block は、段が読めずに落とす
@@ -133,7 +131,6 @@ import が読み戻さない属性（`deletion_window_in_days` と `bypass_polic
 
 - Chatbot への Slack の workspace の認可（下の手順1。アカウントごとに1回）
 - 購読の張り直し（`make setup-ops-notification-resubscribe`。下の手順8）
-- v1.0.0 まで、workspace の確かめ（`make setup-ops-notification-workspace-check`。下の手順2）。Chatbot は us-west-2 に在り、workspace-check が呼ぶ Chatbot の API を、メンバーへの割当の profile では SCP が拒む <!-- v1.0.0 で削除: #141 -->
 - account-baseline の代替の連絡先の parameter を置くこと（[`account-baseline.md`](account-baseline.md) の 3.2。アカウントごとに、workload root が account-baseline を呼ぶ変更の merge の前に1回と、連絡先を変えるとき）
 - 鍵と Topic の人手の削除。CI の apply の role はそれらの削除の権限を持たず、`plan.stateful_protection` も削除の plan を落とす。戻すときは、`conftest/plan/decl.json` の `stateful_protection.allow` に address と理由を足す Pull Request を経てから消す（鍵は削除の予約で、30日待つ）
 
@@ -147,7 +144,7 @@ workload root を足す Pull Request の release への merge の前に行う。
    make setup-ops-notification-chatbot-role-check PROFILE=<そのアカウントの profile> ENV=<env>
    ```
 
-   v1.0.0 まで、workspace-check の `PROFILE` には、そのアカウントの break-glass の role の profile を渡す（[`ops-notification.md`](ops-notification.md) の 3.2）。 <!-- v1.0.0 で削除: #141 -->
+   2つの入口は読むだけなので、`PROFILE` には、そのアカウントへの割当の `read_only` の profile を渡す。Chatbot の API は、使うリージョンの外への要求の拒否の `NotAction` に在る（[`ops-notification.md`](ops-notification.md) の 3.2）。
 
 その Pull Request の release への merge の後に、リポジトリの管理者が次を行う。
 
