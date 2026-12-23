@@ -224,8 +224,10 @@ func judge(path string, defs []def) []lintreport.Finding {
 			}
 			continue
 		}
-		// ビルドの環境から token を外す unset は、token を渡さないので許す。字面は GitHub 用の前置きと同じ形に限る。
-		if len(tokenRefs(spaces.ReplaceAllString(strings.ReplaceAll(spaces.ReplaceAllString(d.value, " "), buildUnset, ""), " "))) > 0 {
+		// ビルドの環境から token を外す unset は、token を渡さないので許す。GitHub 用の前置きと同じ字面で、
+		// 同じ subshell のビルドの直前にあるものを1回だけ除く。ビルドから離した unset や2つ目の unset は、
+		// ビルドに効かないか余計なので、token に触れたとして残る。
+		if len(tokenRefs(strings.Replace(spaces.ReplaceAllString(d.value, " "), buildUnset+buildCommand, buildCommand, 1))) > 0 {
 			add(d.line, "%s は GitHub 用の前置きではないのに token の変数に触れています。token を渡すなら githubLaunchers に足し、同じ形にしてください", d.name)
 		}
 	}
