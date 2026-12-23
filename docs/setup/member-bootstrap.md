@@ -148,7 +148,7 @@ workload root を足す Pull Request の release への merge の前に行う。
    make setup-ops-notification-chatbot-role-check PROFILE=<そのアカウントの profile> ENV=<env>
    ```
 
-   2つの入口は読むだけなので、`PROFILE` には、そのアカウントへの割当の profile を渡す。Chatbot の API は、使うリージョンの外への要求の拒否の `NotAction` に在る（[`ops-notification.md`](ops-notification.md) の 3.2）。
+   2つの入口は読むだけなので、`PROFILE` には、そのアカウントへの割当の `read_only` の profile を渡す。Chatbot の API は、使うリージョンの外への要求の拒否の `NotAction` に在る（[`ops-notification.md`](ops-notification.md) の 3.2）。
 
 その Pull Request の release への merge の後に、リポジトリの管理者が次を行う。
 

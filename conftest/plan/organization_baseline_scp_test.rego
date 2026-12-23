@@ -795,6 +795,21 @@ test_unused_regions_all_closed if {
 	fixture.has("[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が", p.deny) with input as all_closed_plan(array.concat(unused_ci_exceptions, ["arn:aws:iam::818181818181:role/break-glass/tabp-break-glass"])) with data.policy_plan as pp(all_closed_decl)
 }
 
+# すべて閉じた plan では、break-glass の role の path が plan で決まらなくても、CI の role の10だけの例外で通る。
+test_unused_regions_all_closed_break_glass_unknown if {
+	bg := "module.b.aws_iam_role.this"
+	unknown := {"address": bg, "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-break-glass"}, "after_unknown": {"path": true}}}
+	docs := object.union(
+		unused_with([{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": unused_ci_exceptions}]),
+		{"deny-bootstrap-role": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [{"Effect": "Deny", "Action": "*", "Resource": "*", "Condition": {"ArnLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/OrganizationAccountAccessRole"}}}]}},
+	)
+	inp := fixture.plan(array.concat(
+		array.concat(array.concat([c | some c in base; c.address != bg], [unknown]), [policy(k, d) | some k, d in docs]),
+		array.concat(valid_attachments, [attachment("deny-bootstrap-role", id) | some id in unused_account_ids]),
+	))
+	not fixture.has("[PLAN-ORG-15]", p.deny) with input as inp with data.policy_plan as pp(all_closed_decl)
+}
+
 # 立ち上げの中の5つのうち dev だけアカウントの ID が plan で決まらなければ、dev の分を組めないので落とす。
 test_violation_unused_regions_bootstrap_break_glass_one_unknown if {
 	dev := "module.o.aws_organizations_account.this[\"dev\"]"
