@@ -190,8 +190,8 @@ func planJudgeTree() map[string]string {
 	tree["wf/pr-gate.yaml"] = strings.Replace(tree["wf/pr-gate.yaml"], `  gate:
     needs: [changes, call-a, call-b]
 `, `  call-terraform-plan-admin:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-admin')) }}
+    needs: [changes, detect-infra-code]
+    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-admin')) }}
     uses: ./.github/workflows/terraform-plan-admin.yaml
   gate:
     needs: [changes, call-a, call-b, call-terraform-plan-admin]
