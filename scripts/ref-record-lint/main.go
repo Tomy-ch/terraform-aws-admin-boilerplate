@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +59,7 @@ const (
 	dateLayoutSize   = len(dateLayout)
 	dateShape        = "YYYY-MM-DD"
 	frontMatterFence = "---"
+	followupLabel    = "追従レビュー"
 )
 
 // 読まない形の違反。走査がこれらを読めば、後ろの行の意味が変わる。
@@ -79,6 +81,12 @@ var (
 	commentStart    = regexp.MustCompile(`^ {0,3}<!--`)
 	blockQuote      = regexp.MustCompile(`^ {0,3}>`)
 	indentedCode    = regexp.MustCompile(`^( {4}| {0,3}\t)`)
+	// followupShape は、interpretation-audit の Step 4 が書く追従レビューの行の形。欄の中の自由記述は最短で
+	// 読み、欄の区切りの字面（`、範囲: `・`）: 対象 ` ほか）で終える。
+	followupShape     = regexp.MustCompile(`^追従レビュー: ([0-9]{4}-[0-9]{2}-[0-9]{2})（契機: (.+?)、範囲: (.+?)、読んだ版: (.+?)）: 対象 (\S+)・差異なし (\S+)・逸脱宣言あり (\S+)・差異あり (\S+?)(?:（.*?）)?・未判定 (\S+)$`)
+	followupVersion   = regexp.MustCompile(`^Provider [0-9]+\.[0-9]+\.[0-9]+`)
+	followupCount     = regexp.MustCompile(`^[0-9]+$`)
+	followupMalformed = regexp.MustCompile(`^([ \t]+|[ \t]*([-+*]|[0-9]{1,9}[.)])[ \t]+)` + followupLabel)
 )
 
 // headingTails と dateTails は、見出しと日付の直後に続いてよいもの。行末も許します。
@@ -323,7 +331,7 @@ func checkReadme(path string, content []byte) ([]lintreport.Finding, error) {
 	case len(at) > 1:
 		return []lintreport.Finding{{File: path, Line: lines[at[1]].Number, Message: fmt.Sprintf("%q の見出しが %d 件あります。1つにまとめます", heading, len(at))}}, nil
 	}
-	return checkSection(path, lines[at[0]].Number, section(lines, at[0])), nil
+	return checkSection(path, lines[at[0]].Number, section(lines, at[0]), strings.Split(string(content), "\n"))
 }
 
 // 見出しの形をした行を、見出しとして読まなかった理由。
@@ -504,18 +512,40 @@ func section(lines []scanLine, start int) []scanLine {
 	return lines[start+1 : end]
 }
 
-func checkSection(path string, headingLine int, body []scanLine) []lintreport.Finding {
+// checkSection は、参照記録の節を検査します。orig は README の元の行（CRLF を LF にしたもの）で、追従レビューの
+// 行の前の空行と、その後ろの行を、フェンスとコメントを除かずに見るのに使います。追従レビューの行とその崩れた形は、
+// 版と一覧の検査から外し、checkFollowups だけが見ます。
+func checkSection(path string, headingLine int, body []scanLine, orig []string) ([]lintreport.Finding, error) {
 	var findings []lintreport.Finding
 	add := func(line int, msg string) {
 		findings = append(findings, lintreport.Finding{File: path, Line: line, Message: msg})
 	}
 
-	if line, msg, ok := checkDate(body); !ok {
+	line, msg, dateOK := checkDate(body)
+	if !dateOK {
 		if line == 0 {
 			line = headingLine
 		}
 		add(line, msg)
 	}
+	var refDate *time.Time
+	if dateOK {
+		for _, l := range body {
+			if v, found := strings.CutPrefix(l.Text, datePrefix); found {
+				if d, err := time.Parse(dateLayout, v[:dateLayoutSize]); err == nil {
+					refDate = &d
+				}
+			}
+		}
+	}
+	follow, err := checkFollowups(body, orig, refDate)
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s", path)
+	}
+	for _, f := range follow.findings {
+		add(f.Line, f.Message)
+	}
+	body = withoutLines(body, follow.lines)
 	if !hasProviderVersion(body) {
 		add(headingLine, "節に AWS Provider の version（`AWS Provider v6.70.0` の形）がありません")
 	}
@@ -527,7 +557,137 @@ func checkSection(path string, headingLine int, body []scanLine) []lintreport.Fi
 			add(f.Line, f.Message)
 		}
 	}
-	return findings
+	return findings, nil
+}
+
+// followups は checkFollowups の結果です。lines は、追従レビューの行とその崩れた形の行の番号です。
+type followups struct {
+	findings []lintreport.Finding
+	lines    map[int]bool
+}
+
+// checkFollowups は、節の追従レビュー（ADR-0206 決定12・13）の行を検査します。追従レビューの行が無いことは
+// 違反ではありません。行を行頭の `追従レビュー` と崩れた形（字下げ・一覧の項目）の2つの形で拾い、それとは別に
+// isFollowupCandidate で数えた候補の数と食い違えば、拾い損ねた形があるので errCountMismatch を返します。
+func checkFollowups(body []scanLine, orig []string, refDate *time.Time) (followups, error) {
+	res := followups{lines: map[int]bool{}}
+	add := func(line int, msg string) {
+		res.findings = append(res.findings, lintreport.Finding{Line: line, Message: msg})
+	}
+	candidates := 0
+	var wellFormed []scanLine
+	for _, l := range body {
+		if isFollowupCandidate(l.Text) {
+			candidates++
+		}
+		switch {
+		case strings.HasPrefix(l.Text, followupLabel):
+			wellFormed = append(wellFormed, l)
+			res.lines[l.Number] = true
+		case followupMalformed.MatchString(l.Text):
+			res.lines[l.Number] = true
+			add(l.Number, "字下げした行と一覧の項目の `追従レビュー:` は読みません。行頭から書きます")
+		}
+	}
+	if candidates != len(res.lines) {
+		return res, xerrors.Wrapf(errCountMismatch, "追従レビューの候補の行が %d 件、形で拾った行が %d 件", candidates, len(res.lines))
+	}
+	for _, l := range wellFormed {
+		for _, msg := range checkFollowupLine(l.Text, refDate) {
+			add(l.Number, msg)
+		}
+	}
+	if len(res.lines) == 0 || len(body) == 0 {
+		return res, nil
+	}
+
+	first := body[len(body)-1].Number
+	for n := range res.lines {
+		first = min(first, n)
+		if n < 2 || strings.TrimSpace(orig[n-2]) != "" {
+			add(n, "追従レビューの行の前に空行がありません")
+		}
+	}
+	for n := first; n <= body[len(body)-1].Number; n++ {
+		if res.lines[n] || strings.TrimSpace(orig[n-1]) == "" {
+			continue
+		}
+		add(n, "追従レビューの行より後ろの節に、追従レビューの行と空行のほかの行があります。追従レビューの行は節の末尾に置きます")
+	}
+	return res, nil
+}
+
+// checkFollowupLine は、行頭が `追従レビュー` の1行の形・日付・件数・版を検査し、違反の文を返します。refDate は
+// 参照日で、参照日の検査が通ったときだけ渡ります。
+func checkFollowupLine(text string, refDate *time.Time) []string {
+	m := followupShape.FindStringSubmatch(text)
+	if m == nil {
+		return []string{"追従レビューの行が `追従レビュー: YYYY-MM-DD（契機: …、範囲: …、読んだ版: Provider <版>…）: 対象 <n>・差異なし <n>・逸脱宣言あり <n>・差異あり <n>・未判定 <n>` の形ではありません"}
+	}
+	var msgs []string
+	date, err := time.Parse(dateLayout, m[1])
+	switch {
+	case err != nil:
+		msgs = append(msgs, fmt.Sprintf("追従レビューの日付 %q を日付（%s）として読めません", m[1], dateShape))
+	case refDate != nil && date.Before(*refDate):
+		msgs = append(msgs, fmt.Sprintf("追従レビューの日付 %s が参照日 %s より前です", m[1], refDate.Format(dateLayout)))
+	}
+	for i, name := range []string{"契機", "範囲", "読んだ版"} {
+		if strings.TrimSpace(m[2+i]) == "" {
+			msgs = append(msgs, fmt.Sprintf("追従レビューの %s が空です", name))
+		}
+	}
+	if !followupVersion.MatchString(m[4]) {
+		msgs = append(msgs, "追従レビューの読んだ版が `Provider <版>` で始まりません")
+	}
+	if providerVersion.MatchString(text) {
+		msgs = append(msgs, "追従レビューの行に `AWS Provider` の版の字面があります。最初の参照の版と取り違えるので `読んだ版: Provider <版>` と書きます")
+	}
+	names := []string{"対象", "差異なし", "逸脱宣言あり", "差異あり", "未判定"}
+	counts := make([]int64, len(names))
+	for i, name := range names {
+		v := m[5+i]
+		n, err := strconv.ParseInt(v, 10, 32)
+		if !followupCount.MatchString(v) || err != nil {
+			msgs = append(msgs, fmt.Sprintf("追従レビューの %s の件数 %q を数として読めません", name, v))
+			return msgs
+		}
+		counts[i] = n
+	}
+	if counts[0] == 0 {
+		msgs = append(msgs, "追従レビューの対象が0件です")
+	}
+	if sum := counts[1] + counts[2] + counts[3] + counts[4]; sum != counts[0] {
+		msgs = append(msgs, fmt.Sprintf("追従レビューの判定と未判定の件数の合計 %d が、対象の %d 件と一致しません", sum, counts[0]))
+	}
+	return msgs
+}
+
+// isFollowupCandidate は、字下げと一覧の印を外すと `追従レビュー` で始まる行かを返します。checkFollowups が形で
+// 拾った行の数と突き合わせる、形に依らない経路です。
+func isFollowupCandidate(text string) bool {
+	t := strings.TrimLeft(text, " \t")
+	if rest, ok := strings.CutPrefix(t, "- "); ok {
+		t = rest
+	} else if rest, ok := strings.CutPrefix(t, "* "); ok {
+		t = rest
+	} else if rest, ok := strings.CutPrefix(t, "+ "); ok {
+		t = rest
+	} else if i := strings.IndexFunc(t, func(r rune) bool { return r < '0' || r > '9' }); i > 0 && i < len(t)-1 && (t[i] == '.' || t[i] == ')') && (t[i+1] == ' ' || t[i+1] == '\t') {
+		t = t[i+2:]
+	}
+	return strings.HasPrefix(strings.TrimLeft(t, " \t"), followupLabel)
+}
+
+// withoutLines は、番号が drop に在る行を除いた body を返します。
+func withoutLines(body []scanLine, drop map[int]bool) []scanLine {
+	out := make([]scanLine, 0, len(body))
+	for _, l := range body {
+		if !drop[l.Number] {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // checkDate は、節の `参照日: ` の行が1つだけ在り、日付として読めるかを返します。違反のとき、行が無ければ
