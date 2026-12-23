@@ -54,6 +54,7 @@
 | 綴りと `.editorconfig` | typos / editorconfig-checker | pre-commit hook と CI |
 | 供給網の衛生 | OpenSSF Scorecard（報告のみ。code scanning へ） | 週次と既定ブランチへの push |
 | 運用機構と workflow のデータの流れ | CodeQL（go・actions。報告のみ。code scanning へ） | 週次と手動 |
+| エージェントの設定 | Trustabl（報告のみ。job の要約と artifact へ） | 週次と手動 |
 | 依存の更新 | Dependabot + cooldown | 週次 |
 
 それ以外は所見を見せるだけにしています。赤が常態になると、赤を見て手を止める習慣のほうが先に壊れるためです。

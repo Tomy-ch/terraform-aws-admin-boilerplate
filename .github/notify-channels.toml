@@ -20,6 +20,7 @@
 "job:zizmor-schedule.yaml:notify-failure" = "security"
 "job:scorecard.yaml:notify-failure" = "security"
 "job:codeql.yaml:notify-failure" = "security"
+"job:agent-config-scan.yaml:notify-failure" = "security"
 "job:terraform-apply.yaml:notify-failure" = "deploy-critical"
 "job:terraform-apply.yaml:notify-revert" = "deploy-critical"
 "job:terraform-apply.yaml:notify-success-admin-identity" = "deploy-critical"
