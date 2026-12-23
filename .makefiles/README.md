@@ -329,14 +329,25 @@ Markdown の体裁、ADR の構造、スキルの参照の実在、この文書�
 
 ### `python/`
 
-PyPI 側の道具の lockfile の生成と照合、知識グラフ（[0503](../docs/adr/0503-tool-execution-form.md) 決定14-18）。`graphify` と `graphify-query` は必須の検査の経路に載せない。
+PyPI 側の道具の lockfile の生成と照合、知識グラフ（[0503](../docs/adr/0503-tool-execution-form.md) 決定14-18）。`graphify`・`graphify-query`・`graphify-fetch`・`graphify-publish` は必須の検査の経路に載せない。
+
+公開ブランチ（`branches.json` の release_base のデプロイブランチと各線）の知識グラフは、`graphify.yaml` が push のたびに
+artifact として公開する（保持は90日）。`make graphify-fetch` を作業の worktree で走らせると、`GRAPHIFY_BRANCH` が在ればそれを、
+無ければ作業ブランチ → 同じリポジトリの open な Pull Request の base の連鎖 → PR が無い段の `origin` の追跡先の順に公開ブランチを
+探し、最後に成功した実行の共有グラフを `tmp/graphify/shared/<artifact の ID>/` へ取得する。detached HEAD・複数の PR・循環・
+公開ブランチに届かないときは推測せず、`GRAPHIFY_BRANCH=<公開ブランチ>` の指定を求める。出力の「取得元」のブランチを作業の
+ベース（Pull Request の base）と照らし、「生成元の commit」を調べる commit と照らしてから、出力が示す
+`make graphify-query GRAPH=<取得した graph.json> Q='問い'` で問う。取得は利用者の `gh` の認証を使う。fine-grained の
+token では Actions の読み取りの権限が要る。
 
 <!-- BEGIN_MAKE_TARGETS python/ -->
 
 | ターゲット | 説明 |
 | --- | --- |
 | `graphify` | Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
-| `graphify-query` | make graphify が作った知識グラフへ問う（Q='問い'。LLM を呼ばない） |
+| `graphify-fetch` | 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチと生成元の commit を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify） |
+| `graphify-publish` | 知識グラフと生成元のメタデータを tmp/graphify/publish/ へ書く（公開の workflow 用。公開ブランチの ref 以外では落とす） |
+| `graphify-query` | 知識グラフへ問う（Q='問い'。既定は make graphify の出力、GRAPH=&lt;graph.json&gt; で make graphify-fetch の取得分。LLM を呼ばない） |
 | `py-lock` | python/ の宣言から lockfile を作り直す（PyPI を引くので手元で走らせる） |
 | `py-lock-check` | python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI/hook用） |
 | `python-tools-image-check` | python_tools のイメージを組み、lockfile のハッシュ照合つきの同期を実際に通す |
