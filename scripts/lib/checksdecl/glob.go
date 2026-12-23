@@ -67,3 +67,43 @@ func matchSegs(pat, segs []string) bool {
 	}
 	return len(segs) == 0
 }
+
+// CoversTree は、pattern がディレクトリ dir（`/` 区切り、末尾の `/` なし）の下のどの深さのどのファイルにも当たるかを返す。
+// 当たるのは `**` と、dir かその祖先に当たる glob の後ろに `/**` を置いた形だけである。`dir/*` や `dir/*/*` を並べても、
+// それより深いファイルを落とすので覆わない。
+func CoversTree(pattern, dir string) bool {
+	if pattern == "**" {
+		return true
+	}
+	prefix, ok := strings.CutSuffix(pattern, "/**")
+	if !ok {
+		return false
+	}
+	segs := strings.Split(dir, "/")
+	for k := 1; k <= len(segs); k++ {
+		if MatchGlob(prefix, strings.Join(segs[:k], "/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// CoversAnywhere は、pattern が、どのディレクトリの下に置いた rel（例: `x.tf`、`.terraform/modules/modules.json`）にも
+// 当たるかを返す。当たるのは `**` と、`**/` の後ろが rel に当たる形だけである。
+func CoversAnywhere(pattern, rel string) bool {
+	if pattern == "**" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(pattern, "**/")
+	return ok && MatchGlob(rest, rel)
+}
+
+// CoversAnywhereTree は、pattern が、どのディレクトリの下に置いたディレクトリ name の下のどの深さのファイルにも当たるかを
+// 返す。当たるのは `**` と、`**/` の後ろが [CoversTree] で name を覆う形だけである。
+func CoversAnywhereTree(pattern, name string) bool {
+	if pattern == "**" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(pattern, "**/")
+	return ok && CoversTree(rest, name)
+}

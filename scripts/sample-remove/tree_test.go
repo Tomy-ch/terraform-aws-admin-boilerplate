@@ -13,30 +13,26 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 )
 
-// treeFixture は、treeSources の各検査が自分の workflow と共有の paths を持ち、treeCheck がそれらと treeExtras と自身の
-// workflow をすべて持つ宣言を返します。
+// wantTreeExtras は、元の検査の paths の外で treeCheck の paths が持たなければならない path です。本体の treeExtras から
+// 写さずに書く —— 本体から1つ消えれば、ここに残った path の欠けで落ちる。
+var wantTreeExtras = []string{
+	"scripts/sample-remove/**", "scripts/lib/**", ".makefiles/**", "Makefile", ".github/egress.toml",
+	".github/workflows/sample-remove-tree.yaml",
+}
+
+// tgPaths は、fixture の terraform-gates の paths です。wantTreeExtras と重ならない。
+var tgPaths = []string{".github/workflows/terraform-gates.yaml", "usecases/**", "conftest/plan/**", "docs/setup/scripts/check-plan*"}
+
+// treeFixture は、terraform-gates と Security の道具の検査と、terraform-gates の paths と wantTreeExtras をすべて持つ
+// treeCheck の宣言を返します。Security の道具の paths は treeCheck が持たなくてよい。
 func treeFixture() checksdecl.Decl {
 	yes := true
-	srcPaths := map[string][]string{
-		"terraform-gates": {".github/workflows/terraform-gates.yaml", "usecases/**", "conftest/plan/**"},
-		"checkov":         {".github/workflows/checkov.yaml", "usecases/**", ".makefiles/security/checkov.mk"},
-		"kics":            {".github/workflows/kics.yaml", "usecases/**"},
-		"semgrep":         {".github/workflows/semgrep.yaml", "usecases/**"},
-		"trivy-config":    {".github/workflows/trivy-config.yaml", ".trivyignore.yaml"},
-	}
-	var d checksdecl.Decl
-	tree := []string{".github/workflows/sample-remove-tree.yaml"}
-	for _, name := range treeSources {
-		d.Checks = append(d.Checks, checksdecl.Check{Name: name, Workflow: name + ".yaml", Paths: srcPaths[name], Scope: checksdecl.ScopeTree, Required: &yes})
-		for _, p := range srcPaths[name] {
-			if !slices.Contains(tree, p) {
-				tree = append(tree, p)
-			}
-		}
-	}
-	tree = append(tree, treeExtras...)
-	d.Checks = append(d.Checks, checksdecl.Check{Name: treeCheck, Workflow: "sample-remove-tree.yaml", Paths: tree, Scope: checksdecl.ScopeTree, Required: &yes})
-	return d
+	return checksdecl.Decl{Checks: []checksdecl.Check{
+		{Name: "terraform-gates", Workflow: "terraform-gates.yaml", Paths: slices.Clone(tgPaths), Scope: checksdecl.ScopeTree, Required: &yes},
+		{Name: "trivy-config", Workflow: "trivy-config.yaml", Paths: []string{}, Scope: checksdecl.ScopeTree, Required: &yes},
+		{Name: "checkov", Workflow: "checkov.yaml", Paths: []string{".makefiles/security/checkov.mk", "usecases/**"}, Scope: checksdecl.ScopeTree, Required: &yes},
+		{Name: treeCheck, Workflow: "sample-remove-tree.yaml", Paths: slices.Concat(tgPaths, wantTreeExtras), Scope: checksdecl.ScopeTree, Required: &yes},
+	}}
 }
 
 // withTree は、d の検査 name の paths を f で書き換えた写しを返します。
@@ -73,6 +69,13 @@ func Test_treeCoverage(t *testing.T) {
 			require.NoError(t, treeCoverage(treeFixture()))
 		})
 
+		t.Run("Security の道具の paths を持たなくても通す", func(t *testing.T) {
+			t.Parallel()
+			d := withTree(treeFixture(), treeCheck, without("usecases/**"))
+			d = withTree(d, "terraform-gates", without("usecases/**"))
+			require.NoError(t, treeCoverage(d))
+		})
+
 		t.Run("それより多くの path を持っても通す", func(t *testing.T) {
 			t.Parallel()
 			d := withTree(treeFixture(), treeCheck, func(ps []string) []string { return append(ps, "docs/**") })
@@ -89,17 +92,8 @@ func Test_treeCoverage(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		missing := map[string]string{
-			"terraform-gates の path": "conftest/plan/**",
-			"Security の道具の path":     ".makefiles/security/checkov.mk",
-			"trivy-config の path":    ".trivyignore.yaml",
-			"取り除く道具":                 "scripts/sample-remove/**",
-			"取り除く道具が import するパッケージ": "scripts/lib/**",
-			"job の封じ込めの宣言":           ".github/egress.toml",
-			"自身の workflow":           ".github/workflows/sample-remove-tree.yaml",
-		}
-		for name, p := range missing {
-			t.Run(name+"を欠けば落とす", func(t *testing.T) {
+		for _, p := range slices.Concat(tgPaths, wantTreeExtras) {
+			t.Run(p+" を欠けば落とす", func(t *testing.T) {
 				t.Parallel()
 				err := treeCoverage(withTree(treeFixture(), treeCheck, without(p)))
 				require.ErrorIs(t, err, errTreePaths)
@@ -119,15 +113,15 @@ func Test_treeCoverage(t *testing.T) {
 		t.Run("宣言に元の検査が無ければ落とす", func(t *testing.T) {
 			t.Parallel()
 			d := treeFixture()
-			d.Checks = slices.DeleteFunc(d.Checks, func(c checksdecl.Check) bool { return c.Name == "kics" })
+			d.Checks = slices.DeleteFunc(d.Checks, func(c checksdecl.Check) bool { return c.Name == "terraform-gates" })
 			err := treeCoverage(d)
 			require.ErrorIs(t, err, errMissingCheck)
-			assert.Contains(t, err.Error(), "kics")
+			assert.Contains(t, err.Error(), "terraform-gates")
 		})
 
 		t.Run("元の検査が常に走るのに paths で絞っていれば落とす", func(t *testing.T) {
 			t.Parallel()
-			d := withTree(treeFixture(), "semgrep", func([]string) []string { return []string{} })
+			d := withTree(treeFixture(), "terraform-gates", func([]string) []string { return []string{} })
 			require.ErrorIs(t, treeCoverage(d), errTreeAlways)
 		})
 	})

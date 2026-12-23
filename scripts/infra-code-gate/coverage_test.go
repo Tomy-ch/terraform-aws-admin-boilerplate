@@ -32,14 +32,14 @@ func inputNames(in []readInput) []string {
 func Test_pathInput(t *testing.T) {
 	t.Parallel()
 
-	t.Run("ファイルはその path だけを見本にする", func(t *testing.T) {
+	t.Run("末尾が / でなければファイルの入力にする", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, readInput{name: "mise.toml", probes: []string{"mise.toml"}}, pathInput("mise.toml"))
+		assert.Equal(t, readInput{name: "mise.toml", kind: inputFile, target: "mise.toml"}, pathInput("mise.toml"))
 	})
 
-	t.Run("ディレクトリは直下と、その下の階層のファイルを見本にする", func(t *testing.T) {
+	t.Run("末尾が / ならディレクトリの下のどの深さも入力にする", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, readInput{name: "conftest/hcl/", probes: []string{"conftest/hcl/x", "conftest/hcl/x/x"}}, pathInput("conftest/hcl/"))
+		assert.Equal(t, readInput{name: "conftest/hcl/", kind: inputTree, target: "conftest/hcl"}, pathInput("conftest/hcl/"))
 	})
 }
 
@@ -49,15 +49,46 @@ func Test_trackedInputs(t *testing.T) {
 	got := trackedInputs()
 	require.Len(t, got, len(countedSuffixes)+1)
 	for i, s := range countedSuffixes {
-		t.Run("構成ファイル *"+s+" はリポジトリの直下と下の階層を見本にする", func(t *testing.T) {
+		t.Run("構成ファイル *"+s+" はどこに置いた、どの名前のものも入力にする", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"x" + s, "x/x" + s}, got[i].probes)
+			assert.Equal(t, inputAnywhere, got[i].kind)
+			assert.Equal(t, []string{"x" + s, "Probe_9-z.v2" + s}, got[i].names)
 		})
 	}
-	t.Run(".terraform はリポジトリの直下と下の階層のものを見本にする", func(t *testing.T) {
+	t.Run(".terraform はどこに置いたものの下も入力にする", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{".terraform/x", "x/.terraform/x"}, got[len(got)-1].probes)
+		assert.Equal(t, readInput{name: "追跡している .terraform/ の下", kind: inputAnywhereTree, target: ".terraform"}, got[len(got)-1])
 	})
+}
+
+func Test_covered(t *testing.T) {
+	t.Parallel()
+
+	tf := readInput{kind: inputAnywhere, names: []string{"x.tf", "Probe_9-z.v2.tf"}}
+	dotTF := readInput{kind: inputAnywhereTree, target: ".terraform"}
+	for name, c := range map[string]struct {
+		paths []string
+		in    readInput
+		want  bool
+	}{
+		"ファイルはそれに当たる glob で覆う":                 {[]string{"mise.*"}, pathInput("mise.lock"), true},
+		"ファイルは当たらない glob では覆わない":               {[]string{"mise.toml"}, pathInput("mise.lock"), false},
+		"ディレクトリは祖先の /** で覆う":                   {[]string{"usecases/**"}, pathInput("usecases/x/docs/adr/"), true},
+		"ディレクトリは深さを限った glob を並べても覆わない":         {[]string{"env/*", "env/*/*", "env/*/*/*/*"}, pathInput("env/"), false},
+		"ディレクトリは ** で覆う":                       {[]string{"**"}, pathInput("env/"), true},
+		"どこにでも置ける名前は **/ と名前の glob で覆う":        {[]string{"**/*.tf*"}, tf, true},
+		"どこにでも置ける名前は root を限った glob では覆わない":    {[]string{"usecases/**", "modules/**", "env/**"}, tf, false},
+		"どこにでも置ける名前は名前を字面で決めた glob では覆わない":     {[]string{"**/x.tf"}, tf, false},
+		"名前の見本が無ければ覆わない":                       {[]string{"**"}, readInput{kind: inputAnywhere}, false},
+		"どこにでも置けるディレクトリは **/ と /** の glob で覆う": {[]string{"**/.terraform*/**"}, dotTF, true},
+		"どこにでも置けるディレクトリは直下だけの glob では覆わない":     {[]string{".terraform/**"}, dotTF, false},
+		"どこにでも置けるディレクトリは深さを限った glob では覆わない":    {[]string{"**/.terraform/*"}, dotTF, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, covered(c.paths, c.in))
+		})
+	}
 }
 
 func Test_declInputs(t *testing.T) {
@@ -144,6 +175,8 @@ func Test_declInputs(t *testing.T) {
 			"変数が無い":      strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_FIXTURES ?= conftest/hcl/lib/fixtures\n", "", 1),
 			"変数が変数を参照する": strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_ROOTS = usecases modules env", "IC_ROOTS = $(TF_ROOTS)", 1),
 			"変数の値が空":     strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_POLICY = conftest/hcl/lib conftest/hcl/infra_code", "IC_POLICY =", 1),
+			"基点の変数が無い":   strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_BASE ?= .\n", "", 1),
+			"基点が . でない":  strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_BASE ?= .", "IC_BASE ?= tmp/base", 1),
 		} {
 			t.Run("検出が読む場所の"+name+"ならエラー", func(t *testing.T) {
 				t.Parallel()
@@ -163,8 +196,8 @@ func Test_coverageFindings(t *testing.T) {
 	inputs := []readInput{
 		pathInput("Makefile"),
 		pathInput("conftest/hcl/"),
-		{name: "追跡している *.tf", probes: []string{"x.tf", "x/x.tf"}},
-		{name: "追跡している .terraform/ の下", probes: []string{".terraform/x", "x/.terraform/x"}},
+		{name: "追跡している *.tf", kind: inputAnywhere, names: []string{"x.tf", "Probe_9-z.v2.tf"}},
+		{name: "追跡している .terraform/ の下", kind: inputAnywhereTree, target: ".terraform"},
 	}
 	covering := []string{"Makefile", "conftest/hcl/**", "**/*.tf*", "**/.terraform*/**"}
 
@@ -189,10 +222,10 @@ func Test_coverageFindings(t *testing.T) {
 			paths []string
 			want  string
 		}{
-			"ファイルの入力に当たらない":             {[]string{"conftest/hcl/**", "**/*.tf*", "**/.terraform*/**"}, "検出が読む Makefile の変化（Makefile）"},
-			"ディレクトリの下の階層に当たらない":         {[]string{"Makefile", "conftest/hcl/*", "**/*.tf*", "**/.terraform*/**"}, "検出が読む conftest/hcl/ の変化（conftest/hcl/x/x）"},
-			"どこに足した構成ファイルにも当たらない":       {[]string{"Makefile", "conftest/hcl/**", "usecases/**", "**/.terraform*/**"}, "検出が読む 追跡している *.tf の変化（x.tf）"},
-			"下の階層の .terraform の下に当たらない": {[]string{"Makefile", "conftest/hcl/**", "**/*.tf*", ".terraform/**"}, "検出が読む 追跡している .terraform/ の下 の変化（x/.terraform/x）"},
+			"ファイルの入力に当たらない":             {[]string{"conftest/hcl/**", "**/*.tf*", "**/.terraform*/**"}, "検出が読む Makefile の変化"},
+			"ディレクトリの下の深い階層に当たらない":       {[]string{"Makefile", "conftest/hcl/*", "conftest/hcl/*/*", "**/*.tf*", "**/.terraform*/**"}, "検出が読む conftest/hcl/ の変化"},
+			"どこに足した構成ファイルにも当たらない":       {[]string{"Makefile", "conftest/hcl/**", "usecases/**", "**/.terraform*/**"}, "検出が読む 追跡している *.tf の変化"},
+			"下の階層の .terraform の下に当たらない": {[]string{"Makefile", "conftest/hcl/**", "**/*.tf*", ".terraform/**"}, "検出が読む 追跡している .terraform/ の下 の変化"},
 		} {
 			t.Run(name+"なら違反", func(t *testing.T) {
 				t.Parallel()

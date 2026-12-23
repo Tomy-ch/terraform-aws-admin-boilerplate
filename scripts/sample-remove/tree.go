@@ -10,12 +10,12 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// treeCheck は、取り除いた後の木で Terraform の検査と Security の道具を走らせる検査の、検査の宣言での名前です。
+// treeCheck は、取り除いた後の木で terraform validate・terraform test・Policy を走らせる検査の、検査の宣言での名前です。
 const treeCheck = "sample-remove-tree"
 
 // treeSources は、treeCheck が取り除いた後の木で走らせる検査を、Pull Request の木で走らせる検査です。取り除いた後の木での
 // 結果は同じ入力で決まるので、treeCheck の paths はこれらの paths をすべて持つ。
-var treeSources = []string{"terraform-gates", "checkov", "kics", "semgrep", "trivy-config"}
+var treeSources = []string{"terraform-gates"}
 
 // treeExtras は、treeSources の paths の外で、取り除いた後の木を変えるものです。取り除く道具とそれが import する
 // パッケージ、取り除く手順の起動の定義、job の封じ込めの宣言。treeCheck の workflow 自身は宣言の workflow から足す。
