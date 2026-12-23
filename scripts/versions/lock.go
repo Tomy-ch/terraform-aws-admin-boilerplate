@@ -86,7 +86,7 @@ const candidateDir = "tmp"
 // mise.lock は1バイトも変えません（ADR-0503 決定2）。並んで走る writeLock は排他し、置く直前に root の mise.toml と
 // mise.lock が写した時点のままかを確かめて、その間の手での編集を古い候補で上書きしません（確かめと置き換えの間の
 // 編集は捕まえません）。
-func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, verify func(dir string, out io.Writer) error) error {
+func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, verify func(dir string, out io.Writer) error) (err error) {
 	tools, err := lockTools(root)
 	if err != nil {
 		return err
@@ -111,7 +111,13 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() {
+		unlockErr := unlock()
+		if err == nil && unlockErr != nil {
+			unlockErr = xerrors.Wrap(unlockErr, misetoml.LockFile+" は置き換え済みで、排他の後始末に失敗しました")
+		}
+		err = xerrors.Join(err, unlockErr)
+	}()
 	dir, cleanup, err := workdir.Temp(parent, "mise-lock-")
 	if err != nil {
 		return xerrors.Wrap(err, parent)
@@ -184,39 +190,33 @@ func copyFile(src, dst string, required bool) ([]byte, error) {
 
 // lockExclusive は path を開いて排他の flock を取り、外す関数を返します。ほかが持っていれば errLockBusy です。
 // flock はプロセスが終われば外れるので、落ちたプロセスの残した印で止まりません。
-func lockExclusive(path string) (func(), error) {
+func lockExclusive(path string) (func() error, error) {
 	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, xerrors.Wrap(err, path)
 	}
-	unlock, err := lockFile(f)
-	if err != nil {
+
+	return lockOpened(f, path)
+}
+
+// lockOpened は開いた f に排他の flock を取り、外す関数を返します。取れなければ f を閉じます。
+//
+// 外す関数は LOCK_UN を呼んでから閉じます。fork から exec までの間、子は fd の写しを持つので、閉じるだけでは
+// その間ほかが取れません。
+func lockOpened(f *os.File, path string) (func() error, error) {
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
-		if xerrors.Is(err, errLockBusy) {
-			return nil, err
+		if xerrors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errLockBusy
 		}
 
 		return nil, xerrors.Wrap(err, path)
 	}
 
-	return unlock, nil
-}
+	return func() error {
+		unlockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 
-// lockFile は開いた f に排他の flock を取り、外して f を閉じる関数を返します。ほかが持っていれば errLockBusy です。
-func lockFile(f *os.File) (func(), error) {
-	fd := int(f.Fd())
-	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if xerrors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errLockBusy
-		}
-
-		return nil, err
-	}
-
-	return func() {
-		// Close だけでは、fd を継いだ fork の子が exec するまで同じ open file description を持ち、flock が残る。
-		_ = syscall.Flock(fd, syscall.LOCK_UN)
-		_ = f.Close()
+		return xerrors.Wrap(xerrors.Join(unlockErr, f.Close()), path)
 	}, nil
 }
 
