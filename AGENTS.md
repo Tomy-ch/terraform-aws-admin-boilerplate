@@ -122,7 +122,7 @@
 | 公式推奨から外れる構成の採用 | [0207](docs/adr/0207-default-value-policy.md) 決定11 —— 外れる対象・理由・影響・代替案・見直し条件を記録する |
 | 新しいユースケースの追加、および要求を責務外と判断すること | [0102](docs/adr/0102-use-case-centric-scope.md) 決定5・7 |
 | experimental なユースケースの stable への昇格、および削除 | [0102](docs/adr/0102-use-case-centric-scope.md) 決定22 |
-| ADR の supersede（v1.0.0 までは Accepted ADR の本文の書き換え） | [0001](docs/adr/0001-adr-process-and-placement.md) 決定2・3 <!-- v1.0.0 で削除: #141 --> |
+| ADR の supersede | [0001](docs/adr/0001-adr-process-and-placement.md) 決定2・3 |
 | 検出結果の新規の抑止 | [0501](docs/adr/0501-development-tooling-composition.md) 決定13 —— 理由を書けないものは抑止せず、値そのものを直す |
 | amend したうえで既存の Pull Request ブランチへ push すること | *Git 規約* —— そこにある文言をそのまま使う |
 
@@ -166,16 +166,9 @@
 
 エージェントの設定は、そのエージェント自身であっても指示なしに触らない —— `.claude/` / `.codex/` / `CODEX.md` / `.agents/` / `.cursor/` / `.github/copilot-instructions.md` / `.gemini/` / `GEMINI.md` 等。`AGENTS.md` はすべてのエージェントが共有する保護された文書である。
 
-### v1.0.0 までの暫定
+### スキルの起動による指示
 
-> **暫定の節である。v1.0.0 で削除する。** <!-- v1.0.0 で削除: #141 -->
-
-v1.0.0 より前では次を解除する。
-
-- `AGENTS.md`、リポジトリ直下の設定ファイル、`.github/` を、変更ごとの承認なしに編集してよい
-- `LICENSE` は解除しない
-
-**ADR の immutable は v1.0.0 に達するまで適用しない。決定を変えるときは、Accepted ADR の本文の直接の書き換えを推奨する** —— 規則とその理由は [0001](docs/adr/0001-adr-process-and-placement.md) 決定2 の但し書きが持つ。**承認の要件は解除しない** —— 決定の変更は *停止点* のままであり、書き換えの前に案を差し出して承認を得る（*保護された文書*）。番号は identity ではなく順序であり、削除に伴って詰めてよい（同 決定5-9）—— 詰めるときは決定7 が挙げる更新を同一の変更で行う。`make adr-lint` がその整合を見る。
+**スキルの起動そのものを、そのスキルが列挙する範囲の編集の明示の指示とみなす** —— 範囲は、スキルの本文か、スキルの手順で承認を得た一覧（`impl-issue` の計画の *Files to touch* など）が名指すパスに限り、その実行の間に限る。列挙の外へ広げるには、別に指示を受ける。*保護された文書* はスキルの起動の下でも保護され、生成物（*トリップワイヤ* 4）は生成器と resolver の出力としてのみ書き換える。
 
 ## 道具の導入
 
@@ -227,5 +220,3 @@ v1.0.0 より前では次を解除する。
 - `AGENTS.md`（本書）
 - Accepted ADR の本文（`docs/adr/0001-*.md` 以降で Status が Accepted のもの）
 - `LICENSE`
-
-> v1.0.0 までは `AGENTS.md` の承認要件を解除する —— *v1.0.0 までの暫定* を見よ。ADR の immutable も v1.0.0 までは適用しないが（0001 決定2）、Accepted ADR の本文の承認要件は解除しない。 <!-- v1.0.0 で削除: #141 -->
