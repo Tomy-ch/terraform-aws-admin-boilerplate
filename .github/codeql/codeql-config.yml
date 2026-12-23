@@ -1,0 +1,10 @@
+# CodeQL の解析の範囲と query suite（.github/workflows/codeql.yaml が読む）。
+# go の言語は scripts/ の運用機構を、actions の言語は .github/ の workflow と composite action を見る。
+name: codeql
+
+queries:
+  - uses: security-extended
+
+paths:
+  - scripts
+  - .github
