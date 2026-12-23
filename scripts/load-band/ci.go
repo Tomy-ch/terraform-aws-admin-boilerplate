@@ -68,13 +68,14 @@ func ciCovers(root, ciName string, files []string) (bool, string, error) {
 	return false, "", xerrors.Wrap(errCheckUndeclared, ciName)
 }
 
-// stagedFiles は、root で commit しようとしているファイル（index と HEAD の差）の一覧を返します。hook が渡す
+// stagedFiles は、root で commit しようとしているファイル（index と HEAD の差）の一覧を返します。改名は元と先の両方を
+// 返す（CI の差分と同じ --no-renames。元の位置の宣言が消えたことを見落とさない）。hook が渡す
 // GIT_INDEX_FILE を使うので、env は切り離さない（`git commit <path>` の一時の index を読むため）。
 func stagedFiles(root string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--name-only", "-z")
+	cmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--name-only", "--no-renames", "-z")
 	cmd.Dir = root
 
 	out, err := cmd.Output()

@@ -221,6 +221,22 @@ func Test_stagedFiles(t *testing.T) {
 		assert.Equal(t, []string{"usecases/a b.tf"}, got)
 	})
 
+	t.Run("改名は元と先の両方を返す", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		gitIn(t, dir, "init", "-q")
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".github", "settings"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".github", "settings", "checks.json"), []byte(testChecks), 0o644))
+		gitIn(t, dir, "add", ".")
+		gitIn(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "init")
+		gitIn(t, dir, "mv", ".github/settings/checks.json", "moved.json")
+
+		got, err := stagedFiles(dir)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{".github/settings/checks.json", "moved.json"}, got)
+	})
+
 	t.Run("何も staged していなければ0件", func(t *testing.T) {
 		t.Parallel()
 

@@ -272,14 +272,36 @@ func Test_gate(t *testing.T) {
 		assert.Contains(t, f.out.String(), "load-band: infra-code-gate を CI（terraform-gates.yaml）に任せました。手元では実行していません\n")
 	})
 
-	t.Run("defer の帯で checks.json を変える commit の判定の行を書けなければ、子を起動せず誤り", func(t *testing.T) {
+	t.Run("defer の帯で checks.json を変える commit の根拠の行を書けなければ、子を起動せず誤り", func(t *testing.T) {
 		t.Parallel()
 
 		f := newFixture(t, 16, nil, nil, true)
 		f.d.staged = func() ([]string, error) { return []string{".github/settings/checks.json"}, nil }
-		f.d.out = failWriter{}
+		rec := &bytes.Buffer{}
+		f.d.out = failAfter(1, rec)
 		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), errClosed)
 		assert.Empty(t, *f.calls)
+		assert.Equal(t, "load-band: この commit は .github/settings/checks.json を変えるので、負荷が高くても go-test を手元で実行します\n", rec.String())
+	})
+
+	t.Run("defer の帯で checks.json を消す commit は、宣言を読まずに手元で起動する", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, false)
+		f.d.staged = func() ([]string, error) { return []string{".github/settings/checks.json"}, nil }
+		require.NoError(t, gate([]string{"-make", "make", "go-test"}, f.d))
+		assert.Equal(t, []childCall{{"make", []string{"go-test"}}}, *f.calls)
+		assert.Contains(t, f.out.String(), "load-band: この commit は .github/settings/checks.json を変えるので、負荷が高くても go-test を手元で実行します\n")
+	})
+
+	t.Run("defer の帯で checks.json を変える commit でも、子の失敗をそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, true)
+		f.d.staged = func() ([]string, error) { return []string{".github/settings/checks.json"}, nil }
+		boom := errors.New("boom")
+		f.d.runChild = func(string, []string) error { return boom }
+		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), boom)
 	})
 
 	t.Run("defer の帯でも、commit する変更が0件なら手元で起動する", func(t *testing.T) {
@@ -346,7 +368,7 @@ func Test_gate(t *testing.T) {
 		t.Parallel()
 
 		f := newFixture(t, 16, nil, nil, true)
-		f.d.out = failAfter(1)
+		f.d.out = failAfter(1, nil)
 		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), errClosed)
 		assert.Empty(t, *f.calls)
 	})
@@ -577,12 +599,19 @@ func Test_reasonLine(t *testing.T) {
 // errClosed は、failWriter が返す誤り。
 var errClosed = errors.New("closed")
 
-// failWriter は、ok 回の書き込みを受け、その後は errClosed で失敗させる。
-type failWriter struct{ ok *int }
+// failWriter は、ok 回の書き込みを受けて rec へ写し、その後は errClosed で失敗させる。
+type failWriter struct {
+	ok  *int
+	rec *bytes.Buffer
+}
 
 func (w failWriter) Write(p []byte) (int, error) {
 	if w.ok != nil && *w.ok > 0 {
 		*w.ok--
+
+		if w.rec != nil {
+			w.rec.Write(p)
+		}
 
 		return len(p), nil
 	}
@@ -590,8 +619,8 @@ func (w failWriter) Write(p []byte) (int, error) {
 	return 0, errClosed
 }
 
-// failAfter は、n 回の書き込みを受けてから失敗する writer を返します。
-func failAfter(n int) failWriter { return failWriter{ok: &n} }
+// failAfter は、n 回の書き込みを受けて rec へ写してから失敗する writer を返します。
+func failAfter(n int, rec *bytes.Buffer) failWriter { return failWriter{ok: &n, rec: rec} }
 
 func Test_printLines(t *testing.T) {
 	t.Parallel()
@@ -623,13 +652,16 @@ func Test_failWriter_Write(t *testing.T) {
 	t.Run("受ける回数を使い切るまでは成功する", func(t *testing.T) {
 		t.Parallel()
 
-		w := failAfter(1)
+		rec := &bytes.Buffer{}
+		w := failAfter(1, rec)
 		n, err := w.Write([]byte("ab"))
 		require.NoError(t, err)
 		assert.Equal(t, 2, n)
+		assert.Equal(t, "ab", rec.String())
 
 		_, err = w.Write([]byte("x"))
 		require.ErrorIs(t, err, errClosed)
+		assert.Equal(t, "ab", rec.String())
 	})
 }
 
