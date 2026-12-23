@@ -510,10 +510,17 @@ func invokesMakeWords(words []string) bool {
 }
 
 // envInvokesMake は、env の後ろの語 words が make を起動するかを返します。
+// 字面で決まらない語は、オプションの位置でも代入とコマンドの位置でも起動として数える（-S を隠しうる）。`--` は
+// オプションを終わらせる。
 func envInvokesMake(words []string) bool {
 	i := 0
-	for i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "-" {
+	for i < len(words) && (words[i] == "" || strings.HasPrefix(words[i], "-")) && words[i] != "-" {
 		switch a := words[i]; {
+		case a == "":
+			return true
+		case a == "--":
+			i++
+			return envAfterOptions(words[i:])
 		case strings.HasPrefix(a, "-S") || strings.HasPrefix(a, "--split-string"):
 			// -S の値の分割は env 自身の引用の規則に従う。読み直さず、起動として数えて登録の無い起動として落とす。
 			return true
@@ -523,10 +530,22 @@ func envInvokesMake(words []string) bool {
 			i++
 		}
 	}
+	return envAfterOptions(words[i:])
+}
+
+// envAfterOptions は、env のオプションの後ろの語 words（変数の代入とコマンド）が make を起動するかを返します。
+func envAfterOptions(words []string) bool {
+	i := 0
 	for i < len(words) && (words[i] == "-" || strings.Contains(words[i], "=")) {
 		i++
 	}
-	return i < len(words) && invokesMakeWords(words[i:])
+	switch {
+	case i >= len(words):
+		return false
+	case words[i] == "":
+		return true
+	}
+	return invokesMakeWords(words[i:])
 }
 
 // makeCallLines は、workflow f の run の本文 run を Bash として読み、コマンドの位置で make を起動する各々の、起動が始まる行を

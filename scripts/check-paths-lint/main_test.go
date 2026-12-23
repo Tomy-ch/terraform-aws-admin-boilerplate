@@ -658,6 +658,15 @@ func Test_envInvokesMake(t *testing.T) {
 	assert.False(t, envInvokesMake([]string{"-", "A=b"}))
 }
 
+func Test_envAfterOptions(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, envAfterOptions([]string{"A=b", "make"}))
+	assert.True(t, envAfterOptions([]string{"A=b", ""}), "字面で決まらないコマンドは起動に数える")
+	assert.False(t, envAfterOptions([]string{"A=b"}))
+	assert.False(t, envAfterOptions([]string{"-Shelper"}), "オプションの後ろの - で始まる語はコマンドである")
+}
+
 func Test_invokesMake(t *testing.T) {
 	t.Parallel()
 
@@ -673,6 +682,7 @@ func Test_invokesMake(t *testing.T) {
 		"env make t": true, "env -i make t": true, "env -u C A=b make t": true, "env A=b -u C make t": false, "env -C dir make t": true, "env A=b": false,
 		"env -S 'make other'": true, "env -S '\"make\" other'": true, "env --split-string='make other'": true, "env -S'make' x": true,
 		"env -S 'printf %s' make": true, "env -i -S ''": true, "env -i /opt/tools=v1/bin/make": false,
+		"env -S\"$SPEC\"": true, "env --split-string=\"$SPEC\"": true, "env \"$X\" t": true, "env -- -Shelper": false, "env -- make t": true,
 		"remake t": false, "echo make": false, "$MAKE t": false, "command -p": false,
 	} {
 		t.Run(cmd, func(t *testing.T) {
