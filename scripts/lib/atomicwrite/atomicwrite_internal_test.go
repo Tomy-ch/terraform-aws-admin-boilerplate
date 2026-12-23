@@ -319,6 +319,29 @@ func Test_createExclusive(t *testing.T) {
 			assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm())
 			assert.Equal(t, "x", readFile(t, path))
 		})
+		// 0o600 だけでは、perm を無視して固定のモードで作る退行を見分けられない。
+		// umask を変えずに見るため、同じモードで作った対照のファイルと比べる。
+		t.Run("渡したモードが既定と違っても、そのモードで作る", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "f")
+			control := filepath.Join(dir, "control")
+			c, err := os.OpenFile(control, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o400) //nolint:gosec // G304: t.TempDir() 配下のみ
+			require.NoError(t, err)
+			require.NoError(t, c.Close())
+
+			f, err := createExclusive(path, 0o400)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+
+			got, err := os.Stat(path)
+			require.NoError(t, err)
+			want, err := os.Stat(control)
+			require.NoError(t, err)
+			assert.Equal(t, want.Mode().Perm(), got.Mode().Perm())
+			assert.NotEqual(t, fs.FileMode(0o600), got.Mode().Perm())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
