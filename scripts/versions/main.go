@@ -1,8 +1,9 @@
 // Package main は、mise.toml が宣言する言語ランタイムの版を、それを書き写している箇所へ
 // 反映・検証するツール。
 //
-//	apply   宣言どおりに書き換える
-//	check   宣言からずれていないかを検査する（書き換えなし）
+//	apply        宣言どおりに書き換える
+//	check        宣言からずれていないかを検査する（書き換えなし）
+//	agent-check  エージェントが直接呼ぶ道具（ADR-0501 決定33 の但し書き）を、build・test・CI の経路が呼んでいないかを検査する
 //
 // **版の正本は mise.toml である**（ADR-0501 決定19）。Dockerfile の `FROM golang:` や
 // go.mod の `go` ディレクティブは同じ事実の写しであり、写しは放っておくと古くなる。
@@ -64,7 +65,7 @@ const (
 )
 
 var (
-	errUsage = xerrors.New("usage: versions <apply|check|lock|lock-check|signature-check [base]>")
+	errUsage = xerrors.New("usage: versions <apply|check|lock|lock-check|agent-check|signature-check [base]>")
 	errDrift = xerrors.New("版の写しが mise.toml からずれています")
 	errShape = xerrors.New("版の宣言または写しの形が想定と異なります")
 )
@@ -414,6 +415,8 @@ func run(args []string, root string, out io.Writer, tool toolFunc, tables source
 		return applyAll(root, true, out)
 	case "lock":
 		return writeLock(root, out, tool, tables, sig.verify)
+	case "agent-check":
+		return runAgentCheck(root, out, agentTools, agentScanRoots)
 	case "lock-check":
 		if err := checkLock(root, tables); err != nil {
 			return err
