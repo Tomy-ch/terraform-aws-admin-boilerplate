@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 const validGraph = `{"nodes":[{"id":"usecases/state-backend"}],"links":[]}`
@@ -218,15 +220,63 @@ func Test_writeShared(t *testing.T) {
 		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
 	})
 
-	t.Run("親を作れなければ落とす", func(t *testing.T) {
+	t.Run("親を作れなければ落とし、何も作らない", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "root は書き込みの権限の無いディレクトリにも作れる")
+
+		ro := t.TempDir()
+		require.NoError(t, os.Chmod(ro, 0o500))       //nolint:gosec // テストの一時ディレクトリを読み取りだけにする
+		t.Cleanup(func() { _ = os.Chmod(ro, 0o700) }) //nolint:gosec // 消せるように戻す
+		require.ErrorIs(t, writeShared(filepath.Join(ro, "sub", "publish"), []byte(validGraph), validMeta), fs.ErrPermission)
+		assert.Empty(t, entryNames(t, ro))
+	})
+
+	t.Run("一時ディレクトリを作れなければ落とし、何も作らない", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "root は書き込みの権限の無いディレクトリにも作れる")
+
+		ro := t.TempDir()
+		require.NoError(t, os.Chmod(ro, 0o500))       //nolint:gosec // テストの一時ディレクトリを読み取りだけにする
+		t.Cleanup(func() { _ = os.Chmod(ro, 0o700) }) //nolint:gosec // 消せるように戻す
+		require.ErrorIs(t, writeShared(filepath.Join(ro, "publish"), []byte(validGraph), validMeta), fs.ErrPermission)
+		assert.Empty(t, entryNames(t, ro))
+	})
+
+	t.Run("途中の .. は解かずに、symlink を辿った先の親へ書く", func(t *testing.T) {
 		t.Parallel()
 
-		parent := filepath.Join(t.TempDir(), "file")
-		require.NoError(t, os.WriteFile(parent, []byte("x"), 0o600))
-		require.Error(t, writeShared(filepath.Join(parent, "publish"), []byte(validGraph), validMeta))
-		got, err := os.ReadFile(parent) //nolint:gosec // テストの一時ファイル
-		require.NoError(t, err)
-		assert.Equal(t, "x", string(got))
+		base := t.TempDir()
+		other := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(other, "sub"), 0o750))
+		require.NoError(t, os.Symlink(filepath.Join(other, "sub"), filepath.Join(base, "link")))
+		sep := string(filepath.Separator)
+		require.NoError(t, writeShared(base+sep+"link"+sep+".."+sep+"publish", []byte(validGraph), validMeta))
+		assert.Equal(t, []string{graphFile, metadataFile}, entryNames(t, filepath.Join(other, "publish")))
+		assert.Equal(t, []string{"link"}, entryNames(t, base))
+	})
+
+	t.Run("出力先にできず一時ディレクトリも消せなければ、残ったことをエラーに含める", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "publish")
+		var staging string
+		write := func(name string, data []byte, perm fs.FileMode) error {
+			staging = filepath.Dir(name)
+			if filepath.Base(name) == metadataFile {
+				if err := os.WriteFile(filepath.Join(staging, "stray"), []byte("x"), 0o600); err != nil {
+					return err
+				}
+			}
+
+			return os.WriteFile(name, data, perm)
+		}
+		fail := func(string, string) error { return fs.ErrPermission }
+		err := writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: write, rename: fail})
+		require.ErrorIs(t, err, fs.ErrPermission)
+		assert.Contains(t, err.Error(), staging)
+		assert.Equal(t, []string{"stray"}, entryNames(t, staging))
+		assert.NoDirExists(t, dir)
 	})
 }
 
@@ -316,6 +366,29 @@ func Test_place(t *testing.T) {
 		assert.NoDirExists(t, staging)
 	})
 
+	t.Run("同じ成果物に、問い合わせが作った cache のディレクトリが在っても、それを使う", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		target := filepath.Join(parent, "7")
+		require.NoError(t, writeShared(target, []byte(validGraph), validMeta))
+		require.NoError(t, os.Mkdir(filepath.Join(target, queryCacheDir), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(target, queryCacheDir, "last_query_stamp"), []byte("1"), 0o600))
+		staging := staged(t, parent)
+		require.NoError(t, place(staging, target))
+		assert.FileExists(t, filepath.Join(target, queryCacheDir, "last_query_stamp"))
+	})
+
+	t.Run("同じ成果物でも cache が通常のファイルなら使わずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		target := filepath.Join(parent, "7")
+		require.NoError(t, writeShared(target, []byte(validGraph), validMeta))
+		require.NoError(t, os.WriteFile(filepath.Join(target, queryCacheDir), []byte("x"), 0o600))
+		require.ErrorIs(t, place(staged(t, parent), target), errStale)
+	})
+
 	t.Run("同じ成果物が既に在れば、それを使う", func(t *testing.T) {
 		t.Parallel()
 
@@ -402,7 +475,7 @@ func Test_onlySharedFiles(t *testing.T) {
 
 		dir := t.TempDir()
 		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
-		require.NoError(t, onlySharedFiles(dir))
+		require.NoError(t, onlySharedFiles(dir, false))
 	})
 
 	t.Run("余分なファイルがあれば落とす", func(t *testing.T) {
@@ -411,7 +484,26 @@ func Test_onlySharedFiles(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "extra.sh"), []byte("x"), 0o600))
-		require.ErrorIs(t, onlySharedFiles(dir), errExtraFiles)
+		require.ErrorIs(t, onlySharedFiles(dir, false), errExtraFiles)
+	})
+
+	t.Run("取得の後の置き場なら、問い合わせの cache のディレクトリを許す", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
+		require.NoError(t, os.Mkdir(filepath.Join(dir, queryCacheDir), 0o750))
+		require.NoError(t, onlySharedFiles(dir, true))
+		require.ErrorIs(t, onlySharedFiles(dir, false), errExtraFiles)
+	})
+
+	t.Run("cache の名前でも通常のファイルなら、取得の後の置き場でも落とす", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, queryCacheDir), []byte("x"), 0o600))
+		require.ErrorIs(t, onlySharedFiles(dir, true), errExtraFiles)
 	})
 
 	t.Run("片方が欠ければ落とす", func(t *testing.T) {
@@ -419,7 +511,7 @@ func Test_onlySharedFiles(t *testing.T) {
 
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, graphFile), []byte(validGraph), 0o600))
-		require.ErrorIs(t, onlySharedFiles(dir), errExtraFiles)
+		require.ErrorIs(t, onlySharedFiles(dir, false), errExtraFiles)
 	})
 
 	t.Run("symlink は通常のファイルとして数えない", func(t *testing.T) {
@@ -428,12 +520,12 @@ func Test_onlySharedFiles(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, graphFile), []byte(validGraph), 0o600))
 		require.NoError(t, os.Symlink(filepath.Join(dir, graphFile), filepath.Join(dir, metadataFile)))
-		require.ErrorIs(t, onlySharedFiles(dir), errExtraFiles)
+		require.ErrorIs(t, onlySharedFiles(dir, false), errExtraFiles)
 	})
 
 	t.Run("置き場が無ければ落とす", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, onlySharedFiles(filepath.Join(t.TempDir(), "none")), fs.ErrNotExist)
+		require.ErrorIs(t, onlySharedFiles(filepath.Join(t.TempDir(), "none"), false), fs.ErrNotExist)
 	})
 }
 
@@ -490,7 +582,7 @@ func Test_removeStaging(t *testing.T) {
 		require.NoError(t, os.Mkdir(dir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, graphFile), []byte("x"), 0o600))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, metadataFile), []byte("x"), 0o600))
-		removeStaging(dir)
+		require.NoError(t, removeStaging(dir))
 		assert.Empty(t, entryNames(t, parent))
 	})
 
@@ -500,7 +592,9 @@ func Test_removeStaging(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), ".graphify-publish-x")
 		require.NoError(t, os.Mkdir(dir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "other"), []byte("x"), 0o600))
-		removeStaging(dir)
+		err := removeStaging(dir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), dir)
 		assert.Equal(t, []string{"other"}, entryNames(t, dir))
 	})
 
@@ -508,7 +602,7 @@ func Test_removeStaging(t *testing.T) {
 		t.Parallel()
 
 		parent := t.TempDir()
-		removeStaging(filepath.Join(parent, "gone"))
+		require.NoError(t, removeStaging(filepath.Join(parent, "gone")))
 		assert.Empty(t, entryNames(t, parent))
 	})
 }
@@ -552,16 +646,18 @@ func Test_checkOutDir(t *testing.T) {
 			parent := t.TempDir()
 			path := filepath.Join(parent, "publish")
 			setup(t, path)
+			before := describe(t, path)
 			require.ErrorIs(t, checkOutDir(path), errOutNotDir)
 			require.ErrorIs(t, writeShared(path, []byte(validGraph), validMeta), errOutNotDir)
-			_, err := os.Lstat(path)
-			require.NoError(t, err)
+			assert.Equal(t, before, describe(t, path))
 			assert.Equal(t, []string{"publish"}, entryNames(t, parent))
 		})
 	}
 
 	t.Run("中身を読めないディレクトリは、空とせずに落とす", func(t *testing.T) {
 		t.Parallel()
+
+		testenv.RequireNonRoot(t, "root は権限の無いディレクトリも読める")
 
 		dir := filepath.Join(t.TempDir(), "publish")
 		require.NoError(t, os.Mkdir(dir, 0o000))
@@ -580,4 +676,42 @@ func Test_checkOutDir(t *testing.T) {
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, errOutNotDir)
 	})
+}
+
+// describe は、path の種類と中身（ファイルなら本文、symlink なら指す先）を1行で返します。
+func describe(t *testing.T, path string) string {
+	t.Helper()
+
+	info, err := os.Lstat(path)
+	require.NoError(t, err)
+
+	if info.Mode()&fs.ModeSymlink != 0 {
+		dest, err := os.Readlink(path)
+		require.NoError(t, err)
+
+		return "symlink " + dest
+	}
+
+	body, err := os.ReadFile(path) //nolint:gosec // テストの一時ファイル
+	require.NoError(t, err)
+
+	return "file " + string(body)
+}
+
+func Test_trimTrailingSeparators(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"a/b/":    "a/b",
+		"a/b//":   "a/b",
+		"a/../b/": "a/../b",
+		"/":       "/",
+		"a":       "a",
+		"":        "",
+	} {
+		t.Run(in+" は "+want, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, trimTrailingSeparators(in))
+		})
+	}
 }

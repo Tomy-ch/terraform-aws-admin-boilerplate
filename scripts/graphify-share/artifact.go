@@ -113,7 +113,7 @@ type publishOps struct {
 }
 
 // writeSharedWith は writeShared の本体です。
-func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) error {
+func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) (err error) {
 	if err := checkGraph(graph); err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) error
 		return err
 	}
 
-	dir = filepath.Clean(dir)
+	dir = trimTrailingSeparators(dir)
 	if err := checkOutDir(dir); err != nil {
 		return err
 	}
@@ -140,7 +140,11 @@ func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) error
 	if err != nil {
 		return xerrors.Wrap(err, "公開の一時ディレクトリ")
 	}
-	defer removeStaging(staging)
+	defer func() {
+		if cleanupErr := removeStaging(staging); cleanupErr != nil {
+			err = xerrors.Join(err, cleanupErr)
+		}
+	}()
 
 	files := map[string][]byte{graphFile: graph, metadataFile: []byte(string(meta) + "\n")}
 	for _, name := range []string{graphFile, metadataFile} {
@@ -188,12 +192,33 @@ func checkOutDir(dir string) error {
 }
 
 // removeStaging は、rename しなかった一時ディレクトリ dir と、その中の公開の2つのファイルを消します。rename した後は
-// dir が無いので何もしない。
-func removeStaging(dir string) {
+// dir が無いので何もしない。消せなければ、残ったパスを名指したエラーを返す。
+func removeStaging(dir string) error {
+	var errs []error
 	for _, name := range []string{graphFile, metadataFile} {
-		_ = os.Remove(filepath.Join(dir, name))
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
-	_ = os.Remove(dir)
+	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
+
+	if len(errs) > 0 {
+		return xerrors.Wrapf(errors.Join(errs...), "公開の一時ディレクトリが残りました: %s", dir)
+	}
+
+	return nil
+}
+
+// trimTrailingSeparators は、path の末尾の区切りを外します。途中の .. は、symlink を辿った先を変えるので解かない。
+// 区切りだけのパス（ルート）はそのまま返す。
+func trimTrailingSeparators(path string) string {
+	for len(path) > 1 && os.IsPathSeparator(path[len(path)-1]) {
+		path = path[:len(path)-1]
+	}
+
+	return path
 }
 
 // readShared は、取得した dir の知識グラフとメタデータを確かめ、メタデータを返します。
@@ -215,8 +240,13 @@ func readShared(dir string) (metadata, error) {
 	return readMetadata(meta)
 }
 
-// onlySharedFiles は、展開した dir が graph.json と metadata.json の2つの通常のファイルだけを持つかを確かめます。
-func onlySharedFiles(dir string) error {
+// queryCacheDir は、graphify query が問い合わせたグラフの隣に作るディレクトリの名前です（graphify の cli の
+// _touch_query_stamp。置き場所は変えられない）。
+const queryCacheDir = "cache"
+
+// onlySharedFiles は、dir が graph.json と metadata.json の2つの通常のファイルだけを持つかを確かめます。allowQueryCache なら、
+// 取得の後に問い合わせた置き場として、queryCacheDir の名前のディレクトリも許す。展開した artifact には許さない。
+func onlySharedFiles(dir string, allowQueryCache bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return xerrors.Wrap(err, dir)
@@ -225,6 +255,10 @@ func onlySharedFiles(dir string) error {
 	var names []string
 
 	for _, e := range entries {
+		if allowQueryCache && e.Name() == queryCacheDir && e.Type().IsDir() {
+			continue
+		}
+
 		if !e.Type().IsRegular() {
 			return xerrors.Wrapf(errExtraFiles, "通常のファイルでないもの %q", e.Name())
 		}
@@ -258,7 +292,7 @@ func place(staging, target string) error {
 		return xerrors.Wrapf(errStale, "%s（%v）", target, err)
 	}
 
-	if extraErr := onlySharedFiles(target); extraErr != nil {
+	if extraErr := onlySharedFiles(target, true); extraErr != nil {
 		if xerrors.Is(extraErr, errExtraFiles) {
 			return xerrors.Wrapf(errStale, "%s（%v）", target, extraErr)
 		}
