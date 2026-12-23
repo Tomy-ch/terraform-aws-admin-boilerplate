@@ -56,3 +56,8 @@ module "project_repository" {
   github_oidc_provider_arn = var.github_oidc_provider_arn
   permissions_boundary_arn = var.permissions_boundary_arn
 }
+
+# repository-wide/ADR-0210 決定2。
+module "project_token" {
+  source = "../../modules/project-token"
+}

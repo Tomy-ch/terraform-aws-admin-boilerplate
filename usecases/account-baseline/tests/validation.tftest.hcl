@@ -37,6 +37,14 @@ run "project_with_hyphen" {
   expect_failures = [var.project]
 }
 
+run "rejects_project_with_cloud_word" {
+  command = plan
+  variables {
+    project = "tabpaws"
+  }
+  expect_failures = [var.project]
+}
+
 run "project_at_maximum_length" {
   command = plan
   variables {

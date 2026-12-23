@@ -725,6 +725,16 @@ run "rejects_project_over_33_chars" {
   expect_failures = [var.project]
 }
 
+run "rejects_project_with_cloud_word" {
+  command = plan
+
+  variables {
+    project = "tabpaws"
+  }
+
+  expect_failures = [var.project]
+}
+
 run "rejects_owner_over_39_chars" {
   command = plan
 
@@ -2120,6 +2130,22 @@ run "service_registry_project_20_chars" {
     condition     = length(output.service_role_arns) == 4
     error_message = "形の境界の token で、払い出しの4つの role が計画されていません。"
   }
+}
+
+run "service_registry_project_cloud_word" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmeaws" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
 }
 
 run "service_registry_project_same_as_project" {

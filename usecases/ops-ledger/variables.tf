@@ -7,6 +7,12 @@ variable "project" {
     condition     = can(regex("^[a-z0-9]+$", var.project))
     error_message = "project は英小文字と数字だけにしてください。"
   }
+
+  # repository-wide/ADR-0210 決定5。
+  validation {
+    condition     = alltrue([for w in module.project_token.cloud_words : !strcontains(var.project, w)])
+    error_message = "project にクラウドの種類の名前（aws・gcp・azure など。一覧は modules/project-token の cloud_words）を含めないでください。"
+  }
 }
 
 variable "env" {

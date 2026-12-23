@@ -60,6 +60,16 @@ run "project_rejects_hyphen" {
   expect_failures = [var.project]
 }
 
+run "rejects_project_with_cloud_word" {
+  command = plan
+
+  variables {
+    project = "tabpaws"
+  }
+
+  expect_failures = [var.project]
+}
+
 run "project_accepts_42_characters" {
   command = plan
 
