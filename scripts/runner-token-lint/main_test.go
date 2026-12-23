@@ -734,30 +734,50 @@ func Test_judgeCompose(t *testing.T) {
 			})
 		}
 
-		unreadable := map[string]string{
-			"YAML として読めない": "services: [",
-			"空":            "",
-			"トップレベルが mapping でない":                        "- a\n- b\n",
-			"services が無い":                               "secrets: {}\n",
-			"services が空":                                "services: {}\n",
-			"services が mapping でない":                     "services: [a]\n",
-			"service が mapping でない":                      "services:\n  a: x\n",
-			"文書が2つある":                                    "services:\n  a: {}\n---\nservices:\n  b:\n    environment:\n      GH_TOKEN: x\n",
-			"mapping の alias が自分の祖先を指す循環":                "services:\n  a: &x\n    image: busybox\n    b: *x\n",
-			"sequence の alias が自分の祖先を指す循環":               "services:\n  a:\n    command: &x\n      - echo\n      - *x\n",
-			"sequence を挟んで alias が祖先の mapping を指す循環":     "services:\n  a: &x\n    command:\n      - *x\n",
-			"mapping の key の alias が自分を含む mapping を指す循環": "services:\n  a:\n    image: busybox\nx-loop: &x\n  ? *x\n  : ok\n",
-			"共有の anchor の重なりで展開が上限を超える":                  "services:\n  a:\n    image: busybox\n" + sharedAnchors("x-l", 64),
+		unreadable := map[string]struct{ body, want string }{
+			"YAML として読めない": {"services: [", "YAML として読めません"},
+			"空":            {"", "YAML として読めません"},
+			"トップレベルが mapping でない":                        {"- a\n- b\n", "トップレベルが mapping ではありません"},
+			"services が無い":                               {"secrets: {}\n", "services が1件もありません"},
+			"services が空":                                {"services: {}\n", "services が1件もありません"},
+			"services が mapping でない":                     {"services: [a]\n", "services が1件もありません"},
+			"service が mapping でない":                      {"services:\n  a: x\n", "service a が mapping ではありません"},
+			"文書が2つある":                                    {"services:\n  a: {}\n---\nservices:\n  b:\n    environment:\n      GH_TOKEN: x\n", "YAML の文書が1つではありません"},
+			"mapping の alias が自分の祖先を指す循環":                {"services:\n  a: &x\n    image: busybox\n    b: *x\n", "循環"},
+			"sequence の alias が自分の祖先を指す循環":               {"services:\n  a:\n    command: &x\n      - echo\n      - *x\n", "循環"},
+			"sequence を挟んで alias が祖先の mapping を指す循環":     {"services:\n  a: &x\n    command:\n      - *x\n", "循環"},
+			"mapping の key の alias が自分を含む mapping を指す循環": {"services:\n  a:\n    image: busybox\nx-loop: &x\n  ? *x\n  : ok\n", "循環"},
+			"共有の anchor の重なりで展開が上限を超える":                  {"services:\n  a:\n    image: busybox\n" + sharedAnchors("x-l", 64), "上限"},
 		}
-		for name, body := range unreadable {
+		for name, tc := range unreadable {
 			t.Run(name+"なら、違反なしと言わずに番兵で返す", func(t *testing.T) {
 				t.Parallel()
 
-				_, err := judgeCompose("c.yaml", []byte(body))
+				_, err := judgeCompose("c.yaml", []byte(tc.body))
 
 				require.ErrorIs(t, err, errUnreadable)
+				assert.Contains(t, err.Error(), tc.want)
 			})
 		}
+
+		t.Run("走査した node が上限ちょうどなら最後の node まで見て通し、1つ超えたら番兵で返す", func(t *testing.T) {
+			t.Parallel()
+
+			// 走査は mapping の値だけをたどる。root・services の値・a の値・image の値・x-pad の
+			// sequence で 5 node、そこに n 個の scalar を足して 5+n node になる。
+			body := func(n int) string {
+				return "services:\n  a:\n    image: busybox\nx-pad: [" + strings.Repeat("v,", n-1) + "GH_TOKEN]\n"
+			}
+
+			got, err := judgeCompose("c.yaml", []byte(body(maxWalkVisits-5)))
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0].Message, "x-pad が token の変数（GH_TOKEN）を持ちます")
+
+			_, err = judgeCompose("c.yaml", []byte(body(maxWalkVisits-4)))
+			require.ErrorIs(t, err, errUnreadable)
+			assert.Contains(t, err.Error(), "上限")
+		})
 
 		t.Run("同じ anchor を循環せずに2回参照するなら、循環として落とさず、その先の token も見る", func(t *testing.T) {
 			t.Parallel()
@@ -946,6 +966,7 @@ func Test_walkCompose(t *testing.T) {
 
 		over := walkBody(t, body(maxWalkVisits-1))
 		assert.Greater(t, over.visits, maxWalkVisits)
+		assert.Empty(t, over.findings, "上限の外の node は検査しない")
 	})
 
 	t.Run("共有の anchor の重なりで上限を超えたら、走査し続けずに返る", func(t *testing.T) {
