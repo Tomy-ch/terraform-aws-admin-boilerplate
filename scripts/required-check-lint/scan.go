@@ -63,6 +63,10 @@ type uploadSite struct {
 // 検証の run は送らないまま成功する。line-verify.yaml が呼ぶ workflow の中の job が、送る reusable workflow を入れ子で呼ぶ
 // 形も違反にする（入れ子の送信の権限と条件はここで辿らない）。
 //
+// 起動が schedule と workflow_dispatch だけの workflow（[scheduledOnly]）は対象から外す。PR の gate と線の検証から呼ばれ
+// ない週次の走査で、既定ブランチの code scanning を週に1度更新する形だからである。この検査が守るのは、PR でも走る検査の
+// 線の分を、push の起動を外した後も線の検証が担っていることである。
+//
 // 線の検証から呼ばれず、自身の push が線を含む workflow（scorecard.yaml）は、if: の形も、既定ブランチへの push で送る step に
 // 届くかも検査しない。その job の if: は schedule と既定ブランチをイベントと ref で正当に見ており、形で判定できない。
 // upload-sarif を内側で使う、リポジトリの外の action も見分けられない。line-verify.yaml が読めなければ、ほかの検査が違反と
@@ -105,7 +109,7 @@ func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byNa
 			}
 		}
 		s := sites[name]
-		if len(s) == 0 {
+		if len(s) == 0 || scheduledOnly(d) {
 			continue
 		}
 		if len(prefixes) == 0 {
@@ -375,6 +379,25 @@ func readUploadActions(workflowsDir string) (actionSet, error) {
 		}
 	}
 	return actionSet{uploads: out, defs: defs}, nil
+}
+
+// scheduledOnly は、workflow の起動が schedule と workflow_dispatch だけで、schedule を含むかを、on: の字面で返します。
+// ほかのイベント（workflow_call・pull_request・push を含む）を1つでも持てば false にする。
+func scheduledOnly(d wfDoc) bool {
+	if len(d.events) == 0 {
+		return false
+	}
+	hasSchedule := false
+	for _, e := range d.events {
+		switch e.name {
+		case "schedule":
+			hasSchedule = true
+		case "workflow_dispatch":
+		default:
+			return false
+		}
+	}
+	return hasSchedule
 }
 
 // pushCoversLines は、workflow 自身の push が、接頭辞 prefixes の各線（`<接頭辞>**`）へのすべての push で起動するかを返します。
