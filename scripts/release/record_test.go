@@ -147,7 +147,7 @@ func newFixture(t *testing.T) *fixture {
 		driftDispatch:  "https://github.com/O/R/actions/runs/22\n",
 	}}
 	a := fx.api
-	a.set("", `{"permissions":{"push":true},"default_branch":"`+defBranch+`"}`)
+	a.set("", `{"permissions":{"push":true,"admin":true},"default_branch":"`+defBranch+`"}`)
 	a.set("/actions/runs/11", runJSON(verifyID, verifyWorkflow, "production", fakeSHA, "completed"))
 	a.set("/actions/runs/22", runJSON(driftID, driftWorkflow, defBranch, strings.Repeat("5", 40), "completed"))
 	a.set("/actions/runs/11/attempts/1/jobs?per_page=100",
@@ -303,7 +303,9 @@ func Test_recorder_checkPermission(t *testing.T) {
 	t.Parallel()
 
 	for name, body := range map[string]string{
-		"push が偽":         `{"permissions":{"push":false}}`,
+		"push が偽":         `{"permissions":{"push":false,"admin":true}}`,
+		"admin が偽":        `{"permissions":{"push":true,"admin":false}}`,
+		"admin が無い":       `{"permissions":{"push":true}}`,
 		"permissions が無い": `{"default_branch":"x"}`,
 	} {
 		t.Run(name+"なら errPermission", func(t *testing.T) {
@@ -313,6 +315,12 @@ func Test_recorder_checkPermission(t *testing.T) {
 			require.ErrorIs(t, fx.c.checkPermission(), errPermission)
 		})
 	}
+
+	t.Run("push と admin がともに真なら通す", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		require.NoError(t, fx.c.checkPermission())
+	})
 
 	t.Run("リポジトリを読めなければ ErrAPI", func(t *testing.T) {
 		t.Parallel()
