@@ -29,6 +29,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/markers"
+	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -47,7 +48,8 @@ type domain struct {
 	// actions は、このサンプルが持ち込んだ pin の action の名前。消したあとどこからも参照されなければ、
 	// その action の pin をすべて外す。
 	actions []string
-	// checks は、このサンプルが gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。
+	// checks は、このサンプルが gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。usecase ごとの必須の検査の
+	// 宣言（release-checks.json）に在れば、そこからも外す。
 	checks []string
 }
 
@@ -110,6 +112,8 @@ type plan struct {
 	markedFiles   []string
 	droppedPins   []string
 	droppedChecks []string
+	// droppedReleaseChecks は、usecase ごとの必須の検査の宣言から外した検査の名前。
+	droppedReleaseChecks []string
 }
 
 func main() {
@@ -230,6 +234,9 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 	if err := dropChecks(root, ds, &p); err != nil {
 		return plan{}, err
 	}
+	if err := dropReleaseChecks(root, ds, &p); err != nil {
+		return plan{}, err
+	}
 	return p, nil
 }
 
@@ -315,14 +322,7 @@ func pinReferenced(root, action string, files []string, p *plan) (bool, error) {
 // 読み、外した後も同じ読み手で読め、線の検証が走らせる検査（TreeChecks）が残ることを確かめてから書く。宣言に
 // 無い名前は、外したつもりで残る経路になるのでエラーにする。複数の domain が名指す検査は1度だけ外す。
 func dropChecks(root string, ds []domain, p *plan) error {
-	var targets []string
-	for _, d := range ds {
-		for _, c := range d.checks {
-			if !slices.Contains(targets, c) {
-				targets = append(targets, c)
-			}
-		}
-	}
+	targets := checkTargets(ds)
 	if len(targets) == 0 {
 		return nil
 	}
@@ -367,6 +367,69 @@ func dropChecks(root string, ds []domain, p *plan) error {
 	return nil
 }
 
+// checkTargets は、manifest の検査の名前を、重ねずに manifest の順で返します。
+func checkTargets(ds []domain) []string {
+	var targets []string
+	for _, d := range ds {
+		for _, c := range d.checks {
+			if !slices.Contains(targets, c) {
+				targets = append(targets, c)
+			}
+		}
+	}
+	return targets
+}
+
+// dropReleaseChecks は、manifest の検査を usecase ごとの必須の検査の宣言（common_checks と other_checks）から外す
+// 書き換えを p へ加えます。宣言は lib/releasecheckdecl で読み、外した後も同じ読み手で読めることを確かめてから
+// 書く（common_checks が空になれば、その読み手が落とす）。release-checks-lint は、checks.json から消えた検査が
+// ここに残ると落ちる。どちらの欄にも無い manifest の検査は、外す対象が無いだけなのでエラーにしない。
+func dropReleaseChecks(root string, ds []domain, p *plan) error {
+	targets := checkTargets(ds)
+	if len(targets) == 0 {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(root, releasecheckdecl.File)))
+	if err != nil {
+		return xerrors.Wrapf(errRead, "%s: %v", releasecheckdecl.File, err)
+	}
+	decl, err := releasecheckdecl.Parse(b)
+	if err != nil {
+		return xerrors.Join(errRead, xerrors.Wrap(err, releasecheckdecl.File))
+	}
+	var found []string
+	for _, name := range targets {
+		_, other := decl.OtherChecks[name]
+		if slices.Contains(decl.CommonChecks, name) || other {
+			found = append(found, name)
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	decl.CommonChecks = slices.DeleteFunc(slices.Clone(decl.CommonChecks), func(c string) bool { return slices.Contains(found, c) })
+	other := make(map[string]string, len(decl.OtherChecks))
+	for k, v := range decl.OtherChecks {
+		if !slices.Contains(found, k) {
+			other[k] = v
+		}
+	}
+	decl.OtherChecks = other
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(decl); err != nil {
+		return xerrors.Wrapf(errRead, "%s: %v", releasecheckdecl.File, err)
+	}
+	if _, err := releasecheckdecl.Parse(buf.Bytes()); err != nil {
+		return xerrors.Join(errRead, xerrors.Wrapf(err, "%s から外した後", releasecheckdecl.File))
+	}
+	p.droppedReleaseChecks = append(p.droppedReleaseChecks, found...)
+	p.writes[releasecheckdecl.File] = buf.String()
+	return nil
+}
+
 // under は、path が prefixes のいずれか（またはその配下）に当たるかを返します。
 func under(path string, prefixes []string) bool {
 	for _, pre := range prefixes {
@@ -394,6 +457,10 @@ func report(w io.Writer, p plan) {
 	}
 	fmt.Fprintf(w, "gate の検査から外すもの（%d 件）:\n", len(p.droppedChecks))
 	for _, c := range p.droppedChecks {
+		fmt.Fprintf(w, "  - %s\n", c)
+	}
+	fmt.Fprintf(w, "usecase ごとの必須の検査から外すもの（%d 件）:\n", len(p.droppedReleaseChecks))
+	for _, c := range p.droppedReleaseChecks {
 		fmt.Fprintf(w, "  - %s\n", c)
 	}
 }

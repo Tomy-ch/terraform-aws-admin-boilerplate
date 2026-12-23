@@ -14,6 +14,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/markers"
+	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -204,13 +205,24 @@ func Test_build(t *testing.T) {
 		t.Run("manifest の検査を gate の検査の宣言から外す計画を加える", func(t *testing.T) {
 			t.Parallel()
 			root, list := fixtureTree(t)
-			writeTree(t, root, map[string]string{checksdecl.File: fixtureChecks})
+			writeTree(t, root, map[string]string{checksdecl.File: fixtureChecks, releasecheckdecl.File: fixtureReleaseChecks})
 			ds := append(append([]domain{}, fixtureDomains...), domain{name: "scan-check", checks: []string{"scan-check"}})
 			p, err := build(root, ds, func(string) ([]string, error) { return list, nil })
 			require.NoError(t, err)
 			assert.Equal(t, []string{"scan-check"}, p.droppedChecks)
 			assert.Contains(t, p.writes, checksdecl.File)
 			assert.NotContains(t, p.writes[checksdecl.File], "scan-check")
+			assert.Equal(t, []string{"scan-check"}, p.droppedReleaseChecks)
+			assert.NotContains(t, p.writes[releasecheckdecl.File], "scan-check")
+		})
+
+		t.Run("usecase ごとの必須の検査の宣言を読めなければ、書かずに誤りにする", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeTree(t, root, map[string]string{checksdecl.File: fixtureChecks})
+			ds := append(append([]domain{}, fixtureDomains...), domain{name: "scan-check", checks: []string{"scan-check"}})
+			_, err := build(root, ds, func(string) ([]string, error) { return list, nil })
+			require.ErrorIs(t, err, errRead)
 		})
 
 		t.Run("消すパスが0件でも印があれば通す", func(t *testing.T) {
@@ -545,15 +557,15 @@ func Test_report(t *testing.T) {
 		t.Run("消すパス・印のファイル・外す pin を件数とともに書く", func(t *testing.T) {
 			t.Parallel()
 			var w bytes.Buffer
-			report(&w, plan{deletes: []string{"a"}, markedFiles: []string{"z.md", "b.md"}, markerCount: 3, droppedPins: []string{"acme/scan@v1"}, droppedChecks: []string{"scan-check"}})
-			assert.Equal(t, "消すパス（1 件）:\n  - a\n印を取り除くファイル（2 件、印 3 個）:\n  - b.md\n  - z.md\n外す pin（1 件）:\n  - acme/scan@v1\ngate の検査から外すもの（1 件）:\n  - scan-check\n", w.String())
+			report(&w, plan{deletes: []string{"a"}, markedFiles: []string{"z.md", "b.md"}, markerCount: 3, droppedPins: []string{"acme/scan@v1"}, droppedChecks: []string{"scan-check"}, droppedReleaseChecks: []string{"scan-check"}})
+			assert.Equal(t, "消すパス（1 件）:\n  - a\n印を取り除くファイル（2 件、印 3 個）:\n  - b.md\n  - z.md\n外す pin（1 件）:\n  - acme/scan@v1\ngate の検査から外すもの（1 件）:\n  - scan-check\nusecase ごとの必須の検査から外すもの（1 件）:\n  - scan-check\n", w.String())
 		})
 
 		t.Run("空の plan でも各見出しを0件で書く", func(t *testing.T) {
 			t.Parallel()
 			var w bytes.Buffer
 			report(&w, plan{})
-			assert.Equal(t, "消すパス（0 件）:\n印を取り除くファイル（0 件、印 0 個）:\n外す pin（0 件）:\ngate の検査から外すもの（0 件）:\n", w.String())
+			assert.Equal(t, "消すパス（0 件）:\n印を取り除くファイル（0 件、印 0 個）:\n外す pin（0 件）:\ngate の検査から外すもの（0 件）:\nusecase ごとの必須の検査から外すもの（0 件）:\n", w.String())
 		})
 	})
 }
@@ -750,5 +762,133 @@ func Test_dropChecks(t *testing.T) {
 			assert.Empty(t, p.writes)
 			assert.Empty(t, p.droppedChecks)
 		})
+	})
+}
+
+// fixtureReleaseChecks は、manifest の検査（scan-check）を common_checks に、other-scan を other_checks に持つ宣言。
+const fixtureReleaseChecks = `{
+  "common_checks": [
+    "a",
+    "scan-check"
+  ],
+  "other_checks": {
+    "other-scan": "理由",
+    "z": "理由"
+  },
+  "common_packages": [],
+  "usecases": {
+    "u": {
+      "packages": [
+        "plan.u"
+      ]
+    }
+  },
+  "excluded_usecases": {},
+  "excluded_packages": {}
+}
+`
+
+func Test_dropReleaseChecks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("common_checks の manifest の検査を外し、残りを同じ書式で書く", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(root, []domain{{name: "x", checks: []string{"scan-check"}}}, &p))
+			assert.Equal(t, []string{"scan-check"}, p.droppedReleaseChecks)
+			assert.Equal(t, strings.Replace(fixtureReleaseChecks, ",\n    \"scan-check\"", "", 1), p.writes[releasecheckdecl.File])
+		})
+
+		t.Run("other_checks の manifest の検査も外す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(root, []domain{{name: "x", checks: []string{"scan-check"}}, {name: "y", checks: []string{"other-scan"}}}, &p))
+			assert.Equal(t, []string{"scan-check", "other-scan"}, p.droppedReleaseChecks)
+			got, err := releasecheckdecl.Parse([]byte(p.writes[releasecheckdecl.File]))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a"}, got.CommonChecks)
+			assert.Equal(t, map[string]string{"z": "理由"}, got.OtherChecks)
+		})
+
+		// sonarcloud のように、gate にはあっても usecase ごとの必須の検査に無い manifest の検査は外す対象が無い。
+		t.Run("どちらの欄にも無い manifest の検査だけなら、書かずに通す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(root, []domain{{name: "x", checks: []string{"gate-only"}}}, &p))
+			assert.Empty(t, p.writes)
+			assert.Empty(t, p.droppedReleaseChecks)
+		})
+
+		t.Run("manifest に検査が無ければ宣言を読まない", func(t *testing.T) {
+			t.Parallel()
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(t.TempDir(), []domain{{name: "x"}}, &p))
+			assert.Empty(t, p.writes)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言を読めなければ誤りにする", func(t *testing.T) {
+			t.Parallel()
+			p := plan{writes: map[string]string{}}
+			require.ErrorIs(t, dropReleaseChecks(t.TempDir(), []domain{{name: "x", checks: []string{"a"}}}, &p), errRead)
+		})
+
+		for name, body := range map[string]string{
+			"解釈できない":              "{",
+			"common_checks の欄が無い": strings.Replace(fixtureReleaseChecks, "\"common_checks\": [\n    \"a\",\n    \"scan-check\"\n  ],\n", "", 1),
+			"other_checks の欄が無い":  strings.Replace(fixtureReleaseChecks, "\"other_checks\": {\n    \"other-scan\": \"理由\",\n    \"z\": \"理由\"\n  },\n", "", 1),
+			"空の名前がある":             strings.Replace(fixtureReleaseChecks, "\"a\",", "\"\",", 1),
+		} {
+			t.Run("宣言が"+name+"なら誤りにする", func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				writeTree(t, root, map[string]string{releasecheckdecl.File: body})
+				p := plan{writes: map[string]string{}}
+				err := dropReleaseChecks(root, []domain{{name: "x", checks: []string{"scan-check"}}}, &p)
+				require.ErrorIs(t, err, errRead)
+				require.ErrorIs(t, err, releasecheckdecl.ErrShape)
+				assert.Empty(t, p.writes)
+			})
+		}
+
+		// common_checks を空にすると、release-checks-lint が何も照らさない宣言になる。
+		t.Run("外すと common_checks が空になるなら、書かずに誤りにする", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			err := dropReleaseChecks(root, []domain{{name: "x", checks: []string{"a", "scan-check"}}}, &p)
+			require.ErrorIs(t, err, errRead)
+			require.ErrorIs(t, err, releasecheckdecl.ErrShape)
+			assert.Empty(t, p.writes)
+			assert.Empty(t, p.droppedReleaseChecks)
+		})
+	})
+}
+
+func Test_checkTargets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("manifest の検査を、重ねずに manifest の順で返す", func(t *testing.T) {
+		t.Parallel()
+		ds := []domain{{name: "x", checks: []string{"b", "a"}}, {name: "y"}, {name: "z", checks: []string{"a", "c"}}}
+		assert.Equal(t, []string{"b", "a", "c"}, checkTargets(ds))
+	})
+
+	t.Run("検査を持つ domain が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, checkTargets([]domain{{name: "x"}}))
 	})
 }
