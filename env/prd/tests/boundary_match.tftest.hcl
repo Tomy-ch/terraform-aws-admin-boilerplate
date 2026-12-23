@@ -49,8 +49,8 @@ run "sender" {
     service = {
       github           = { owner = "Tomy-ch", owner_id = "182787471", repository = "terraform-aws-service-boilerplate", repository_id = "1494671082" }
       bucket_names     = { state = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-111111111111-ap-northeast-1-an" }
-      key_alias_names  = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }
-      contract_version = "2"
+      key_alias_names  = { state = "alias/tabp-svc-prd-tfstate" }
+      contract_version = "3"
       state_keys       = ["service/terraform.tfstate"]
       registry_project = "tasbp"
     }

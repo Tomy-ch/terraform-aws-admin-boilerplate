@@ -9,7 +9,6 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -18,16 +17,14 @@ import (
 // 出力に ARN と context の値を出さない理由は ADR-0602 決定13。
 
 const (
-	typeRolePolicy        = "aws_iam_role_policy"
-	typeRolePolicies      = "aws_iam_role_policies_exclusive"
-	typeRoleAttachments   = "aws_iam_role_policy_attachments_exclusive"
-	typeManagedPolicy     = "aws_iam_policy"
-	typePermissionSet     = "aws_ssoadmin_permission_set"
-	typeAccountAssignment = "aws_ssoadmin_account_assignment"
-	canaryTargetRegionKey = "cloudformation:TargetRegion"
-	// outputKeyCreatingMaxDays は、出力の鍵を足す plan の宣言の期限の上限（今日から）。
-	outputKeyCreatingMaxDays = 90
-	planPermissionsHeadline  = "# plan-permissions"
+	typeRolePolicy          = "aws_iam_role_policy"
+	typeRolePolicies        = "aws_iam_role_policies_exclusive"
+	typeRoleAttachments     = "aws_iam_role_policy_attachments_exclusive"
+	typeManagedPolicy       = "aws_iam_policy"
+	typePermissionSet       = "aws_ssoadmin_permission_set"
+	typeAccountAssignment   = "aws_ssoadmin_account_assignment"
+	canaryTargetRegionKey   = "cloudformation:TargetRegion"
+	planPermissionsHeadline = "# plan-permissions"
 )
 
 var (
@@ -35,7 +32,7 @@ var (
 	errPlanPermJSON   = xerrors.New("plan の JSON の形が想定と違います。権限を評価できません")
 	errPlanPermEmpty  = xerrors.New("plan に resource_changes がありません。権限を評価できません")
 	errPlanPermNoDocs = xerrors.New("plan から文書を決められた CI の role が1つもありません。権限を評価できません")
-	errPlanPermDecl   = xerrors.New("Policy Test の宣言（conftest/plan/decl.json）を読めないか、出力の鍵の作成の宣言の形が違います。権限を評価できません")
+	errPlanPermDecl   = xerrors.New("Policy Test の宣言（conftest/plan/decl.json）を読めないか、宣言の形が違います。権限を評価できません")
 	// errCanary は、落ちるべき文書が NG にならないこと。評価器が文書を見ていないので、本走査をしない（ADR-0702 決定25）。
 	errCanary         = xerrors.New("落ちるべき文書が simulate で NG になりません。権限を評価できません")
 	errPlanPermDetail = xerrors.New("aws の error の文を -detail のファイルへ書けません")
@@ -180,54 +177,6 @@ func (c planChange) stringsOf(key string) ([]string, bool) {
 	return stringsAt(c.after[key], "")
 }
 
-// outputKeyCreating は、Policy Test の宣言（conftest/plan/decl.json）の state_backend.output_key_creating を読み、宣言が
-// あって plan が state_backend.output_key を作る（change.actions が create だけ）こと。宣言の形と読み方は
-// plan.state_backend_write_deny と同じである。期限（expires）はその日の終わり（UTC）まで有効で、今日から 90 日より先の期限は
-// 受けない（plan.state_backend_write_deny の 11 と同じ）。宣言を読めないか、宣言の形が違うか、期限を外れれば errPlanPermDecl。
-func outputKeyCreating(decl []byte, changes []planChange, now time.Time) (bool, error) {
-	top, ok := decodeObject(decl)
-	if !ok {
-		return false, xerrors.Wrap(errPlanPermDecl, "JSON の object ではない")
-	}
-
-	sb, _ := at(top, "policy_plan", "state_backend").(map[string]any)
-	if sb == nil {
-		return false, xerrors.Wrap(errPlanPermDecl, "policy_plan.state_backend が object ではない")
-	}
-
-	raw, declared := sb["output_key_creating"]
-	if !declared {
-		return false, nil
-	}
-
-	m, _ := raw.(map[string]any)
-	reason, _ := m["reason"].(string)
-	expires, _ := m["expires"].(string)
-	date, dateErr := time.Parse(time.DateOnly, expires)
-
-	if len(m) != 2 || strings.TrimSpace(reason) == "" || dateErr != nil {
-		return false, xerrors.Wrap(errPlanPermDecl, "output_key_creating が、空でない reason の文字列と、expires（YYYY-MM-DD）だけを持つ object ではない")
-	}
-
-	end := date.AddDate(0, 0, 1)
-	if !now.Before(end) {
-		return false, xerrors.Wrapf(errPlanPermDecl, "output_key_creating の期限 %s が過ぎている", expires)
-	}
-
-	if end.After(now.Add(time.Duration(outputKeyCreatingMaxDays+1) * 24 * time.Hour)) {
-		return false, xerrors.Wrapf(errPlanPermDecl, "output_key_creating の期限 %s が、今日から %d 日より先", expires, outputKeyCreatingMaxDays)
-	}
-
-	key, _ := sb["output_key"].(string)
-	if key == "" {
-		return false, xerrors.Wrap(errPlanPermDecl, "output_key_creating を宣言したのに output_key が文字列ではない")
-	}
-
-	return slices.ContainsFunc(changes, func(c planChange) bool {
-		return c.address == key && slices.Equal(c.actions, []string{"create"})
-	}), nil
-}
-
 // planDocument は、after の policy の文書。削除・plan で決まらない・空・JSON の object でなければ、address を名指す理由を返す。
 func planDocument(c planChange) (string, string) {
 	if c.after == nil {
@@ -281,26 +230,19 @@ func managedPolicyARN(c planChange, account string) string {
 }
 
 // rolePolicies は、plan から導いた1つの role の policy の文書と、付く managed policy の名前（並べ替えたもの）。
-// unresolved が空でなければ、文書を決められなかった理由。deferred が空でなければ、出力の鍵を作る plan
-// （outputKeyCreating）で plan で決まらなかった文書の address で、docs はその role の文書の一部だけなので行を評価しない。
+// unresolved が空でなければ、文書を決められなかった理由。
 type rolePolicies struct {
 	docs       []string
 	managed    []string
 	unresolved string
-	deferred   string
 	// pending は、構造（structure.go）から本文を組んだときに除いた、作る組織の資源の ARN の要素の数。
 	pending int
 }
 
-// planDocuments は、CI の role ごとの文書。outputKey が真なら、出力の鍵の ARN を policy に持つ plan・apply・apply-identity の
-// role（deployment-identity/ADR-0201 決定3・5）の、plan で決まらない文書を決められない理由にせず deferred に残す
-// （roleDocuments）。plan は決まらない理由を持たないので、ほかの role の決まらない文書は今までどおり決められない。同じ role の
-// 集合を conftest/plan/state_backend_write_deny.rego の output_key_roles が持つ。
-func planDocuments(changes []planChange, n names, outputKey bool, structures structureDecl) map[string]rolePolicies {
+func planDocuments(changes []planChange, n names, structures structureDecl) map[string]rolePolicies {
 	out := map[string]rolePolicies{}
 	for _, role := range n.ciRoles() {
-		holdsKey := role == n.plan || role == n.apply || role == n.applyIdentity
-		out[role] = roleDocuments(changes, n, n.roleName(role), outputKey && holdsKey, structures)
+		out[role] = roleDocuments(changes, n, n.roleName(role), structures)
 	}
 
 	return out
@@ -321,9 +263,8 @@ func only(changes []planChange, typ, key, roleName string) []planChange {
 // roleDocuments は、roleName の role の文書。inline は aws_iam_role_policy の文書、managed は
 // aws_iam_role_policy_attachments_exclusive の policy_arns の ARN に当たる aws_iam_policy（managedPolicyARN）の文書である。inline の数は
 // aws_iam_role_policies_exclusive の policy_names の数と、managed の数は policy_arns の数と突き合わせ、合わなければ
-// 決められない（ADR-0702 決定15）。outputKey が真なら、plan で決まらない文書は数に入れて deferred に残し、managed の名前も
-// 残す。削除・空・JSON として読めない文書は、outputKey によらず決められない。
-func roleDocuments(changes []planChange, n names, roleName string, outputKey bool, structures structureDecl) rolePolicies {
+// 決められない（ADR-0702 決定15）。
+func roleDocuments(changes []planChange, n names, roleName string, structures structureDecl) rolePolicies {
 	exclusive := only(changes, typeRolePolicies, "role_name", roleName)
 	attachments := only(changes, typeRoleAttachments, "role_name", roleName)
 	inline := only(changes, typeRolePolicy, "role", roleName)
@@ -336,24 +277,12 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 		return unresolved("plan に %s の %s が %d 個、%s が %d 個（1個ずつを期待）", roleName, typeRolePolicies, len(exclusive), typeRoleAttachments, len(attachments))
 	}
 
-	var docs, deferred []string
-
-	// 出力の鍵の ARN を持つ文書は、3つの role の inline policy と、apply-identity の manage の policy だけである
-	// （deployment-identity/ADR-0201 決定3・5）。ほかの文書が決まらなければ、鍵を作る plan でも決められない。
-	holdsKey := func(c planChange) bool {
-		return c.typ == typeRolePolicy || (c.typ == typeManagedPolicy && c.owner("name") == n.roleName(n.applyIdentity+"-manage"))
-	}
+	var docs []string
 
 	created := createdOrganizationResources(changes)
 	pending := 0
 
 	document := func(c planChange) (string, string) {
-		if outputKey && c.after != nil && c.unknownAt("policy") && holdsKey(c) {
-			deferred = append(deferred, c.address)
-
-			return "", ""
-		}
-
 		doc, reason := planDocument(c)
 
 		key, declared := structures.declaredStructure(c)
@@ -425,8 +354,8 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 		}
 	}
 
-	if len(docs)+len(deferred) != len(policyNames) {
-		return unresolved("inline policy の文書が %d 個で、%s の policy_names の %d 個と合わない", len(docs)+len(deferred), exclusive[0].address, len(policyNames))
+	if len(docs) != len(policyNames) {
+		return unresolved("inline policy の文書が %d 個で、%s の policy_names の %d 個と合わない", len(docs), exclusive[0].address, len(policyNames))
 	}
 
 	arns, ok := attachments[0].stringsOf("policy_arns")
@@ -468,15 +397,11 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 		return unresolved("managed policy の文書が %d 個で、%s の policy_arns の %d 個と合わない", len(managed), attachments[0].address, len(arns))
 	}
 
-	if len(docs) == 0 && len(deferred) == 0 {
+	if len(docs) == 0 {
 		return unresolved("plan に %s の文書が1つも無い", roleName)
 	}
 
 	slices.Sort(managed)
-
-	if len(deferred) > 0 {
-		return rolePolicies{docs: docs, managed: managed, deferred: strings.Join(deferred, "、") + " の文書が plan で決まらない", pending: pending}
-	}
 
 	return rolePolicies{docs: docs, managed: managed, pending: pending}
 }
@@ -533,11 +458,9 @@ type planItem struct {
 	row *simRow
 }
 
-// planGroup の skipped は、出力の鍵を作る plan で評価しなかった行の注記。件数に数えず、NG の行と別に出す。
 type planGroup struct {
 	heading string
 	items   []planItem
-	skipped []string
 }
 
 // planPermissionGroups は、permissions の表の行に plan の文書を与えた確認の表。条件つきの区分は、前提の policy が
@@ -555,17 +478,9 @@ func planPermissionGroups(n names, policies map[string]rolePolicies, icPlanned b
 			g.items = append(g.items, planItem{check: l.check})
 		}
 
-		skipped := map[string]int{}
-
 		addRows := func(rows []simRow) {
 			for _, r := range rows {
 				p := policies[r.role]
-				if p.deferred != "" {
-					skipped[r.role]++
-
-					continue
-				}
-
 				r.docs = p.docs
 				if p.unresolved != "" {
 					r.unresolved = p.unresolved
@@ -599,12 +514,6 @@ func planPermissionGroups(n names, policies map[string]rolePolicies, icPlanned b
 			g.items = append(g.items, planItem{check: gr.ng})
 		default:
 			g.items = append(g.items, planItem{check: fixedCheck(fmt.Sprintf("この区分の前提の managed policy の付き方を決められない（上の区分の NG。条件つきの %d 行を確かめない）", len(s.gated)+len(s.absentRows)), verdict{})})
-		}
-
-		for _, role := range n.ciRoles() {
-			if skipped[role] > 0 {
-				g.skipped = append(g.skipped, fmt.Sprintf("SKIP  %s: %d 行を確かめない（出力の鍵を作る plan。%s）", role, skipped[role], policies[role].deferred))
-			}
 		}
 
 		groups = append(groups, g)
@@ -661,10 +570,6 @@ func runPlanChecks(q *query, out io.Writer, groups []planGroup) error {
 		fmt.Fprintf(out, "%s: ok %d 件、NG %d 件\n", g.heading, len(g.items)-len(lines), len(lines))
 
 		for _, l := range lines {
-			fmt.Fprintln(out, l)
-		}
-
-		for _, l := range g.skipped {
 			fmt.Fprintln(out, l)
 		}
 	}
@@ -758,10 +663,12 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 		return xerrors.Wrap(errPlanPermDecl, o.decl)
 	}
 
-	outputKey, err := outputKeyCreating(declRaw, changes, d.now())
+	structures, err := readStructureDecl(declRaw)
 	if err != nil {
 		return err
 	}
+
+	structures.allowDeferral = o.allowDeferral
 
 	q := newQuery(d.aws, o.region)
 	q.terse = true
@@ -792,12 +699,6 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 	}
 
 	n := newNames(verifyOptions{project: o.project, region: o.region}, account)
-	structures, err := readStructureDecl(declRaw)
-	if err != nil {
-		return err
-	}
-
-	structures.allowDeferral = o.allowDeferral
 
 	// 宣言を起点に、構造の resource・input の key の集合・宣言の policy を plan と照らす。role の文書から引けた policy
 	// だけを見ると、宣言から落ちた policy の構造の照合が黙って抜ける。
@@ -807,21 +708,16 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 		return xerrors.Wrap(errMismatch, reason)
 	}
 
-	policies := planDocuments(changes, n, outputKey, structures)
+	policies := planDocuments(changes, n, structures)
 
 	if pending := pendingElements(policies, n); pending > 0 {
 		fmt.Fprintf(out, "# 作る組織の資源の ARN の要素 %d 個を、apply の後と次の plan の確かめへ送った（本文の決まる部分は、この plan で確かめる）\n", pending)
 	}
 
-	if !slices.ContainsFunc(n.ciRoles(), func(role string) bool { return policies[role].unresolved == "" && policies[role].deferred == "" }) {
+	if !slices.ContainsFunc(n.ciRoles(), func(role string) bool { return policies[role].unresolved == "" }) {
 		var reasons []string
 		for _, role := range n.ciRoles() {
-			reason := policies[role].unresolved
-			if reason == "" {
-				reason = policies[role].deferred + "（出力の鍵を作る plan）"
-			}
-
-			reasons = append(reasons, role+": "+reason)
+			reasons = append(reasons, role+": "+policies[role].unresolved)
 		}
 
 		return xerrors.Wrap(errPlanPermNoDocs, strings.Join(reasons, "; "))

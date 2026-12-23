@@ -17,9 +17,8 @@ key_policies contains r if {
 	r.document.attr == "policy"
 }
 
-# 払い出す鍵（state-backend/ADR-0002 決定7）。address（index key を除いた形）から種類（state か output）へ。管理は名指しの role
-# が持ち、アカウントへの委任は break-glass の role に限った回復の1文だけ（16）。output は出力の鍵の permission set の読み手の
-# 文を持つ（01・15）。
+# 払い出す鍵（state-backend/ADR-0002 決定7）。address（index key を除いた形）から種類（state）へ。管理は名指しの role が持ち、
+# アカウントへの委任は break-glass の role に限った回復の1文だけ（16）。出力の permission set の読み手の文も持つ（01・15）。
 provisioned := object.get(object.get(data.policy_plan, "kms_key_policy", {}), "provisioned", {})
 
 provisioned_kind(address) := provisioned[lib.strip_index(address)] if is_object(provisioned)
@@ -217,8 +216,8 @@ rewritten(d) if "create" in d.change.actions
 
 rewritten(d) if not d.change.before.policy == d.change.after.policy
 
-# state の鍵と出力の鍵の Key Policy と、アカウントへ委任せず role を名指す Key Policy（named_administrators）が、role を ARN で名指す。
-role_naming_key_policies := (declared_key_policies | declared_output_key_policies) | {a | is_array(named_administrators); some a in named_administrators}
+# state の鍵の Key Policy と、アカウントへ委任せず role を名指す Key Policy（named_administrators）が、role を ARN で名指す。
+role_naming_key_policies := declared_key_policies | {a | is_array(named_administrators); some a in named_administrators}
 
 deny contains msg if {
 	some r in key_policies
@@ -303,10 +302,6 @@ deny contains msg if {
 
 # 出力の object の人の読み手の文（state-backend/ADR-0201 決定10、ADR-0301 決定12）。permission set の割当を作り直すと role の ARN の
 # 接尾辞が変わるので、Principal を "*" にし、aws:PrincipalArn の条件で読み手を名指す。01 の例外の形は permission_set_reader が持つ。
-declared_output_key_policy := data.policy_plan.state_backend.output_key_policy if is_string(data.policy_plan.state_backend.output_key_policy)
-
-declared_output_key_policies := {lib.rebase(declared_output_key_policy, i) | some i in lib.state_instances}
-
 declared_output_reader := data.policy_plan.state_backend.output_reader_permission_set if {
 	is_string(data.policy_plan.state_backend.output_reader_permission_set)
 	regex.match(`^[A-Za-z0-9+=,.@_-]{1,32}$`, data.policy_plan.state_backend.output_reader_permission_set)
@@ -342,12 +337,12 @@ permission_set_reader(s, r) if {
 # 宣言した鍵は、その instance の root の文書に限る。
 reader_key_policy(r) if reader_instance(r)
 
-reader_key_policy(r) if provisioned_kind(r.document.address) == "output"
+reader_key_policy(r) if provisioned_kind(r.document.address) == "state"
 
 # state Bucket と同じ root に限る（deployment_identity_root には当てない）。
 reader_instance(r) := i if {
 	some i in lib.state_instances
-	r.document.address in {lib.rebase(declared_key_policy, i), lib.rebase(declared_output_key_policy, i)}
+	r.document.address == lib.rebase(declared_key_policy, i)
 	state_root(r.document.path, i)
 }
 
@@ -360,7 +355,7 @@ state_root(path, i) if {
 
 # 出力の Bucket の名前の接頭辞（<project>-<env>）とリージョンの組。読み手の文の外から決める: 宣言した鍵では、同じ instance の
 # 同じファイルの state の鍵の Key Policy が CI の role に許す state Bucket（<接頭辞>-tfstate-<account>-<region>-an）の object から、
-# 払い出す出力の鍵では、その文書のサービス基盤の文の Bucket から（<project>-svc-<env>）。
+# 払い出す state の鍵では、その文書のサービス基盤の文の Bucket から（<project>-svc-<env>）。
 reader_buckets(r) := declared_reader_buckets(r) | provisioned_reader_buckets(r)
 
 declared_reader_buckets(r) := {[x[1], x[2]] |
@@ -376,7 +371,7 @@ declared_reader_buckets(r) := {[x[1], x[2]] |
 }
 
 provisioned_reader_buckets(r) := {[sprintf("%s-svc-%s", [project, substring(n, count(project) + 1, -1)]), prov_region(r)] |
-	provisioned_kind(r.document.address) == "output"
+	provisioned_kind(r.document.address) == "state"
 	n := prov_name(r)
 	project := split(n, "-")[0]
 }
@@ -431,28 +426,12 @@ sqs_permission_set_reader(s, r) if {
 }
 
 deny contains msg if {
-	not declared_output_key_policy
-	msg := "[PLAN-KMS-15] 宣言 state_backend.output_key_policy が無いか、文字列ではありません"
-}
-
-deny contains msg if {
 	not declared_output_reader
 	msg := "[PLAN-KMS-15] 宣言 state_backend.output_reader_permission_set が無いか、permission set の名前（英数字と +=,.@_- の 1-32 文字）ではありません"
 }
 
-# 宣言した出力の鍵の Key Policy は、読み手の文をちょうど1つ持つ。無ければ人が全文を読めず、2つ以上なら読み手が宣言より増える。
+# 宣言した state の鍵の Key Policy は、読み手の文をちょうど1つ持つ。無ければ人が全文を読めず、2つ以上なら読み手が宣言より増える。
 # Key Policy が入力に在ることは PLAN-RPE-00 が見る。
-deny contains msg if {
-	some i in lib.state_instances
-	address := lib.rebase(declared_output_key_policy, i)
-	some r in key_policies
-	r.document.address == address
-	state_root(r.document.path, i)
-	n := count([s | some s in allows(r.body); permission_set_reader(s, r)])
-	n != 1
-	msg := sprintf("[PLAN-KMS-15] %s: %s が permission set の読み手の文を %d 件持ちます（1件を期待）", [r.document.path, r.document.address, n])
-}
-
 deny contains msg if {
 	some i in lib.state_instances
 	address := lib.rebase(declared_key_policy, i)
@@ -466,10 +445,10 @@ deny contains msg if {
 
 deny contains msg if {
 	some r in key_policies
-	provisioned_kind(r.document.address) == "output"
+	provisioned_kind(r.document.address) == "state"
 	n := count([s | some s in allows(r.body); permission_set_reader(s, r)])
 	n != 1
-	msg := sprintf("[PLAN-KMS-15] %s: 払い出す出力の鍵 %s が permission set の読み手の文を %d 件持ちます（1件を期待）", [r.document.path, r.document.address, n])
+	msg := sprintf("[PLAN-KMS-15] %s: 払い出す state の鍵 %s が permission set の読み手の文を %d 件持ちます（1件を期待）", [r.document.path, r.document.address, n])
 }
 
 wildcard_principal(s) if s.Principal == "*"
@@ -1050,13 +1029,13 @@ foreign_root(a, body, acct) if {
 # --- 払い出す鍵（16） ---
 #
 # 文は state-backend/ADR-0002 決定7 の組のどれかに当たらなければならない。本リポジトリの apply-identity の role の管理、plan の role の
-# 読み取り、break-glass の role に限った回復の委任、サービス基盤の CI の role の S3 経由の暗号操作、出力の鍵の人の読み手。
+# 読み取り、break-glass の role に限った回復の委任、サービス基盤の CI の role の S3 経由の暗号操作、出力の人の読み手。
 # 管理と読み取りの文の主体は role の名前の末尾で、回復の主体は宣言した break-glass の role（state_backend.break_glass）の完全な ARN
 # で見る。例外（04）は、この判定を通った文書の文にだけ当てる。
 
 deny contains msg if {
 	not well_formed_provisioned
-	msg := "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が、index key を除いた aws_kms_key の address から \"state\" か \"output\" へのオブジェクトではないか、その address が層の宣言 inline_owned_modules の aws_kms_key の policy に無いか、宣言 state_backend.break_glass が name（IAM の role の名前）と path（IAM の path）だけを持つ object ではありません"
+	msg := "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が、index key を除いた aws_kms_key の address から \"state\" へのオブジェクトではないか、その address が層の宣言 inline_owned_modules の aws_kms_key の policy に無いか、宣言 state_backend.break_glass が name（IAM の role の名前）と path（IAM の path）だけを持つ object ではありません"
 }
 
 declared_break_glass := object.get(object.get(data.policy_plan, "state_backend", {}), "break_glass", {})
@@ -1065,7 +1044,7 @@ well_formed_provisioned if {
 	is_object(provisioned)
 	every a, kind in provisioned {
 		regex.match(`^(module\.[a-z0-9_]+\.)*aws_kms_key\.[a-z0-9_]+$`, a)
-		kind in {"state", "output"}
+		kind == "state"
 
 		# 文書として読むには、親の引数の排他所有の宣言が要る。
 		a in object.get(object.get(lib.inline_owned_documents, "aws_kms_key", {}), "policy", [])
@@ -1203,14 +1182,26 @@ prov_region(r) := g if {
 	some g in prov_regions(r)
 }
 
+prov_object_group(o, r) := "state" if prov_bucket_parts(o, r)[2] == "tfstate"
+
+prov_object_group(o, r) := "output" if prov_bucket_parts(o, r)[2] in {"tfplan", "tfapply"}
+
+prov_statement_groups(s, r) := {prov_object_group(o, r) | some o in prov_objects(s)}
+
+prov_statement_group(s, r) := g if {
+	count(prov_statement_groups(s, r)) == 1
+	some g in prov_statement_groups(s, r)
+	count([o | some o in prov_objects(s); prov_object_group(o, r)]) == count(prov_objects(s))
+}
+
 provisioned_service(s, r) if {
-	kind := provisioned_kind(r.document.address)
+	provisioned_kind(r.document.address)
 	no_extras(s)
 	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource", "Condition"}
 	s.Effect == "Allow"
 	s.Resource == "*"
 	role := prov_service_role(s, r)
-	rule := prov_service_rules[kind][role]
+	rule := prov_service_rules[prov_statement_group(s, r)][role]
 	exact_actions(s, rule.actions)
 	prov_service_condition(s, r)
 	objects := prov_objects(s)
@@ -1221,34 +1212,36 @@ provisioned_service(s, r) if {
 	}
 }
 
-prov_role_objects(r, role) := {o |
+prov_role_objects(r, group, role) := {o |
 	some s in allows(r.body)
 	provisioned_service(s, r)
+	prov_statement_group(s, r) == group
 	prov_service_role(s, r) == role
 	some o in prov_objects(s)
 }
 
 prov_bucket_arn(r, kind) := sprintf("arn:%s:s3:::%s-svc-%s-%s-%s-%s-an", [partition(r.body), split(prov_name(r), "-")[0], substring(prov_name(r), count(split(prov_name(r), "-")[0]) + 1, -1), kind, account(r.body), prov_region(r)])
 
-# role ごとの object の集合（state-backend/ADR-0002 決定4・7）。
-prov_expected_objects(r, "backend") := prov_role_objects(r, "plan") | {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "plan")} if provisioned_kind(r.document.address) == "state"
+# 組と role ごとの object の集合（state-backend/ADR-0002 決定4・7）。
+prov_expected_objects(r, "state", "backend") := prov_role_objects(r, "state", "plan") | {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "state", "plan")}
 
-prov_expected_objects(r, "unlock") := {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "plan")} if provisioned_kind(r.document.address) == "state"
+prov_expected_objects(r, "state", "unlock") := {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "state", "plan")}
 
-prov_expected_objects(r, "plan") := {sprintf("%s/pr/*", [prov_bucket_arn(r, "tfplan")]), sprintf("%s/branch/*", [prov_bucket_arn(r, "tfplan")])} if provisioned_kind(r.document.address) == "output"
+prov_expected_objects(r, "output", "plan") := {sprintf("%s/pr/*", [prov_bucket_arn(r, "tfplan")]), sprintf("%s/branch/*", [prov_bucket_arn(r, "tfplan")])}
 
-prov_expected_objects(r, "backend") := {sprintf("%s/apply/*", [prov_bucket_arn(r, "tfapply")])} if provisioned_kind(r.document.address) == "output"
+prov_expected_objects(r, "output", "backend") := {sprintf("%s/apply/*", [prov_bucket_arn(r, "tfapply")])}
 
 deny contains msg if {
 	some r in key_policies
 	provisioned_kind(r.document.address)
 	account(r.body)
 	prov_name(r)
+	some group in ["state", "output"]
 	some role in ["plan", "backend", "unlock"]
-	want := prov_expected_objects(r, role)
-	got := prov_role_objects(r, role)
+	want := prov_expected_objects(r, group, role)
+	got := prov_role_objects(r, group, role)
 	got != want
-	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s のサービス基盤の %s の role の object %v が、決定7 の組 %v と違います", [r.document.path, r.document.address, role, sort(got), sort(want)])
+	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s のサービス基盤の %s の role の %s の object %v が、決定7 の組 %v と違います", [r.document.path, r.document.address, role, group, sort(got), sort(want)])
 }
 
 provisioned_classified(s, r) if provisioned_admin(s, r)
@@ -1260,7 +1253,7 @@ provisioned_classified(s, r) if recovery_statement(s, r)
 provisioned_classified(s, r) if provisioned_service(s, r)
 
 provisioned_classified(s, r) if {
-	provisioned_kind(r.document.address) == "output"
+	provisioned_kind(r.document.address) == "state"
 	permission_set_reader(s, r)
 }
 
@@ -1272,7 +1265,7 @@ deny contains msg if {
 	account(r.body)
 	some s in allows(r.body)
 	not provisioned_classified(s, r)
-	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の文 %v が、state-backend/ADR-0002 決定7 の組（apply-identity の role の管理、plan の role の読み取り、宣言した break-glass の role に限った回復の委任、サービス基盤の CI の role の暗号操作、出力の鍵の人の読み手）のどれにも当たりません", [r.document.path, r.document.address, object.get(s, "Sid", "(Sid なし)")])
+	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の文 %v が、state-backend/ADR-0002 決定7 の組（apply-identity の role の管理、plan の role の読み取り、宣言した break-glass の role に限った回復の委任、サービス基盤の CI の role の暗号操作、出力の人の読み手）のどれにも当たりません", [r.document.path, r.document.address, object.get(s, "Sid", "(Sid なし)")])
 }
 
 deny contains msg if {
@@ -1283,8 +1276,10 @@ deny contains msg if {
 		"apply-identity の role の管理の文": count([s | some s in allows(r.body); provisioned_admin(s, r)]),
 		"plan の role の読み取りの文": count([s | some s in allows(r.body); provisioned_read(s, r)]),
 		"回復の委任の文": count([s | some s in allows(r.body); recovery_statement(s, r)]),
-		"サービス基盤の plan の role の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "plan"]),
-		"サービス基盤の apply の backend の role の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "backend"]),
+		"サービス基盤の plan の role の state の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "plan"; prov_statement_group(s, r) == "state"]),
+		"サービス基盤の plan の role の出力の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "plan"; prov_statement_group(s, r) == "output"]),
+		"サービス基盤の apply の backend の role の state の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "backend"; prov_statement_group(s, r) == "state"]),
+		"サービス基盤の apply の backend の role の出力の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "backend"; prov_statement_group(s, r) == "output"]),
 	}
 	n != 1
 	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の%sが %d 件です（1件を期待）", [r.document.path, r.document.address, kind, n])

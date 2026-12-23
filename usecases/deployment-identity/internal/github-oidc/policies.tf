@@ -1696,9 +1696,8 @@ locals {
       ]
       Resource = aws_iam_openid_connect_provider.github.arn
     },
-    # state の鍵と出力の鍵とそれぞれの alias を作る権限は与えない（deployment-identity/ADR-0201 決定3）。
+    # state の鍵とその alias を作る権限は与えない（deployment-identity/ADR-0201 決定3）。
     { Sid = "ManageStateKey", Effect = "Allow", Action = ["kms:EnableKeyRotation", "kms:PutKeyPolicy"], Resource = var.state_key_arn },
-    { Sid = "ManageOutputKey", Effect = "Allow", Action = ["kms:EnableKeyRotation", "kms:PutKeyPolicy"], Resource = var.output_key_arn },
     ], [for s in [
       {
         Sid       = "CreateChatbotServiceLinkedRole"

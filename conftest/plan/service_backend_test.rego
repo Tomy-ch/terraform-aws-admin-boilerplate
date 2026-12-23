@@ -32,6 +32,8 @@ key_policy := {"Version": "2012-10-17", "Statement": [
 	{"Sid": "ServicePlanViaS3Read", "Effect": "Allow", "Principal": {"AWS": [role("plan")]}, "Action": "kms:Decrypt", "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com", "kms:EncryptionContext:aws:s3:arn": [state_obj]}}},
 	{"Sid": "ServiceBackendViaS3ReadWrite", "Effect": "Allow", "Principal": {"AWS": [role("backend")]}, "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [state_obj, lock_obj]}}},
 	{"Sid": "ServiceUnlockViaS3Read", "Effect": "Allow", "Principal": {"AWS": [role("unlock")]}, "Action": "kms:Decrypt", "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com", "kms:EncryptionContext:aws:s3:arn": [lock_obj]}}},
+	{"Sid": "ServicePlanOutputViaS3ReadWrite", "Effect": "Allow", "Principal": {"AWS": [role("plan")]}, "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("%s/branch/*", [arn(plan_name)]), sprintf("%s/pr/*", [arn(plan_name)])]}}},
+	{"Sid": "ServiceBackendOutputViaS3ReadWrite", "Effect": "Allow", "Principal": {"AWS": [role("backend")]}, "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("%s/apply/*", [arn(apply_name)])]}}},
 ]}
 
 write5 := ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutObject", "s3:ReplicateDelete", "s3:ReplicateObject"]
@@ -70,9 +72,9 @@ world(state, plan_out, apply_out) := [
 
 good := world(state_statements, plan_out, apply_out)
 
-owned := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [concat("", [pre_decl, "aws_kms_key.state"]), concat("", [pre_decl, "aws_kms_key.output"])]}}}}
+owned := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [concat("", [pre_decl, "aws_kms_key.state"])]}}}}
 
-provisioned := {concat("", [pre_decl, "aws_kms_key.state"]): "state", concat("", [pre_decl, "aws_kms_key.output"]): "output"}
+provisioned := {concat("", [pre_decl, "aws_kms_key.state"]): "state"}
 
 messages(rcs) := found if {
 	found := p.deny with input as fixture.plan(rcs)
@@ -313,4 +315,48 @@ test_pass_output_prefix_confinement_with_principal_array if {
 test_violation_output_prefix_confinement_extra_condition if {
 	extra := json.patch(apply_out[2], [{"op": "add", "path": "/Condition/StringEquals", "value": {"aws:SourceVpce": "vpce-1"}}])
 	messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], extra])) == {prefix_msg("apply_output", "backend", [sprintf("%s/apply/*", [arn(apply_name)])])}
+}
+
+# --- 鍵1本の Key Policy の object を Bucket で分ける ---
+
+key_with(sid, objects) := json.patch(state_key, [{"op": "replace", "path": "/change/after/policy", "value": json.marshal({"Version": "2012-10-17", "Statement": [st |
+	some x in key_policy.Statement
+	st := pick_objects(x, sid, objects)
+]})}])
+
+pick_objects(x, sid, objects) := json.patch(x, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": objects}]) if x.Sid == sid
+
+pick_objects(x, sid, _) := x if x.Sid != sid
+
+# 鍵が backend に apply の出力の object も許していても、state Bucket の書き手の集合は state と lock だけから組む（PLAN-SVB-03）。
+test_pass_state_writers_ignore_output_objects_on_the_key if {
+	not fixture.has("[PLAN-SVB-03]", messages(good))
+}
+
+test_violation_state_writers_include_output_object if {
+	s := json.patch(state_statements[1], [{"op": "add", "path": "/NotResource/-", "value": sprintf("%s/apply/*", [arn(apply_name)])}])
+	fixture.has("[PLAN-SVB-03]", messages(state_with(1, s)))
+}
+
+test_violation_key_output_objects_differ_from_writer_prefixes if {
+	rcs := array.concat([key_with("ServiceBackendOutputViaS3ReadWrite", [sprintf("%s/other/*", [arn(apply_name)])])], [x | some x in good; x != state_key])
+	some m in messages(rcs)
+	startswith(m, "[PLAN-SVB-04]")
+	contains(m, "がサービス基盤の backend の role に許す出力の object")
+	rcs2 := array.concat([key_with("ServicePlanOutputViaS3ReadWrite", [sprintf("%s/pr/*", [arn(plan_name)])])], [x | some x in good; x != state_key])
+	some m2 in messages(rcs2)
+	contains(m2, "がサービス基盤の plan の role に許す出力の object")
+}
+
+# 鍵の state と lock の object が実の state Bucket と別の Bucket を指すと、02・03 の照合の対象が空になる。空なら落とす。
+test_violation_contract_objects_outside_state_bucket if {
+	other := json.marshal(key_policy)
+	moved := replace(other, state_name, "tabp-svc-dev-tfstate-other")
+	k := json.patch(state_key, [{"op": "replace", "path": "/change/after/policy", "value": moved}])
+	msgs := messages(array.concat([k], [x | some x in good; x != state_key]))
+	some m in msgs
+	startswith(m, "[PLAN-SVB-00]")
+	contains(m, "サービス基盤の backend の role に state Bucket")
+	some m2 in msgs
+	contains(m2, "サービス基盤の unlock の role に state Bucket")
 }

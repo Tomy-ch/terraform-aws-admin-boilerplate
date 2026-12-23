@@ -646,6 +646,8 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 | `setup-security-tooling-sample-findings` | 3.2: sample finding を1つ作り、Slack に届くことを人が見る（PROFILE=&lt;security の break-glass の role の profile&gt;） |
 | `setup-service-handoff-check` | 受け側の3つの environment に、管理する secret（apply は6つ、ほかは5つ）がそろい、set の基準の時刻以後に更新されたことを確かめる（PROFILE=&lt;profile&gt; ENV=&lt;env&gt; REPO=&lt;owner&gt;/&lt;受け側のリポジトリ&gt; SINCE=&lt;set が出した基準の時刻&gt;） |
 | `setup-service-handoff-set` | 払い出しの契約の parameter から、受け側の3つの environment に secret を置く（PROFILE=&lt;その env のアカウントの profile&gt; ENV=&lt;env&gt; REPO=&lt;owner&gt;/&lt;受け側のリポジトリ&gt;） |
+| `setup-state-backend-output-key-retire` | 旧の出力の鍵9本の退役（break-glass）: 全 env の前提を読んでから、APPLY=1 のときだけ削除を予約し alias を消す。EVIDENCE の統括の記録は形と揃いだけを確かめ、記録が事実であることは確かめない（gh を起動しない）（PROFILES="&lt;env&gt;=&lt;break-glass の profile&gt; ..." READ_PROFILES="&lt;env&gt;=&lt;read-only の profile&gt; ..." EVIDENCE=&lt;記録の file&gt; [APPLY=1]） |
+| `setup-state-backend-output-key-versions` | 旧の出力の鍵の版の照合（読むだけ）: 18の出力の Bucket の既定の鍵と全版の鍵を読み、旧の出力の鍵の版が無いことを判定する。REQUIRE_SWITCHED=1 なら払い出しの Bucket の既定の鍵が払い出しの state の鍵であること（予約の前）を求める（PROFILES="admin=&lt;read-only の profile&gt; security=... log-archive=... dev=... stg=... prd=..." [REQUIRE_SWITCHED=1]） |
 
 <!-- END_MAKE_TARGETS setup/ -->
 

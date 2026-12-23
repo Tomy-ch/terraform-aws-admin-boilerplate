@@ -605,7 +605,7 @@ terraform は取り消しの信号（SIGINT・SIGTERM）で lock を外してか
 （`CI_REIMPORT`）を、identity root の apply の job と同じ environment（`admin-apply-identity`）と role（apply-identity）で走らせ、
 CI の apply が作成の後に失敗して残した taint のうち、回復の対象として宣言された address の taint を、AWS の resource を変えずに外す
 （ADR-0602 決定13）。対象は `conftest/plan/decl.json` の `identity_recovery` の permission set と、`state_backend.instances` の
-`admin-identity` の接頭辞から導く立ち上げの中のメンバーの state の鍵と出力の鍵で、原因と撤回の条件は
+`admin-identity` の接頭辞から導く立ち上げの中のメンバーの state の鍵で、原因と撤回の条件は
 `usecases/organization-baseline/README.md` と `usecases/state-backend/README.md` の故障モードの表が、手順は
 `docs/setup/organization-baseline.md` 3.3 と `docs/setup/member-bootstrap.md` 3.2 が持つ。上の規則のうち、入力を取らないこと・
 apply しないこと・concurrency の group・ほかの入口を置かないこと・stderr を出さないこと・起動のブランチ（`--ref admin`）は同じである。

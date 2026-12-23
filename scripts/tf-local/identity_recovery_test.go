@@ -22,7 +22,6 @@ const (
 	idMember     = "1111" + "1111" + "1111"
 	idKeyARN     = "arn:aws:kms:ap-northeast-1:" + idMember + ":key/0123abcd-0123-4abc-8def-0123456789ab"
 	idStateKey   = "module.state_backend_dev.module.kms.aws_kms_key.this"
-	idOutputKey  = "module.state_backend_dev.module.output_kms.aws_kms_key.this"
 	idAccounts   = "module.organization_baseline.module.organization.aws_organizations_account.this"
 	idOwnerTag   = `{"Tags":[{"Key":"owner","Value":"deployment-identity"},{"Key":"extra","Value":"x"}]}`
 	idDescribePS = `{"PermissionSet":{"PermissionSetArn":"` + idPSARN + `","Name":"tabp-read-only"}}`
@@ -44,9 +43,8 @@ func idShow(t *testing.T, values map[string]map[string]any, tainted ...string) s
 func idDecl(t *testing.T, instances bool) string {
 	t.Helper()
 	sb := map[string]any{
-		"module":     "module.state_backend.",
-		"state_key":  "module.state_backend.module.kms.aws_kms_key.this",
-		"output_key": "module.state_backend.module.output_kms.aws_kms_key.this",
+		"module":    "module.state_backend.",
+		"state_key": "module.state_backend.module.kms.aws_kms_key.this",
 		"instances": map[string]any{"state-backend": []any{
 			map[string]any{"name": "security", "state_backend": "module.state_backend_security."},
 		}},
@@ -73,15 +71,13 @@ func idDescribeKey(arn, acct, state string, extra string) string {
 		`","KeyManager":"CUSTOMER","MultiRegion":false` + extra + `}}`
 }
 
-// idTainted は、permission set の read_only とメンバー dev の state の鍵が taint され、billing と出力の鍵は taint されて
-// いない state。
+// idTainted は、permission set の read_only とメンバー dev の state の鍵が taint され、billing は taint されていない state。
 func idTainted(t *testing.T) string {
 	t.Helper()
 	return idShow(t, map[string]map[string]any{
 		idPS("read_only"): idPSValues(idPSARN),
 		idPS("billing"):   idPSValues("arn:aws:sso:::permissionSet/ssoins-0123456789abcdef/ps-fedcba9876543210"),
 		idStateKey:        idKeyValues(idKeyARN),
-		idOutputKey:       idKeyValues("arn:aws:kms:ap-northeast-1:" + idMember + ":key/ffffffff-0123-4abc-8def-0123456789ab"),
 	}, idPS("read_only"), idStateKey)
 }
 
@@ -145,7 +141,7 @@ func Test_identityDeclared(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("permission set の key と、admin-identity の instance の state の鍵と出力の鍵を宣言とする", func(t *testing.T) {
+		t.Run("permission set の key と、admin-identity の instance の state の鍵を宣言とする", func(t *testing.T) {
 			t.Parallel()
 			got, err := identityDeclared([]byte(idDecl(t, true)))
 			require.NoError(t, err)
@@ -153,7 +149,6 @@ func Test_identityDeclared(t *testing.T) {
 				idPS("read_only"): {kind: identityKindPermissionSet, label: "permission set read_only"},
 				idPS("billing"):   {kind: identityKindPermissionSet, label: "permission set billing"},
 				idStateKey:        {identityKindKey, "dev の state の鍵", idAccounts + `["dev"]`},
-				idOutputKey:       {identityKindKey, "dev の出力の鍵", idAccounts + `["dev"]`},
 			}, got)
 		})
 
@@ -194,8 +189,11 @@ func Test_identityDeclared(t *testing.T) {
 			"instance の env が空": func(pp map[string]any) {
 				sb(pp)["instances"] = map[string]any{identityRecoveryRoot: []any{map[string]any{"name": "dev", "env": "", "state_backend": "module.state_backend_dev."}}}
 			},
-			"state_key が module の下に無い": func(pp map[string]any) { sb(pp)["state_key"] = "module.other.aws_kms_key.this" },
-			"output_key が module と同じ":  func(pp map[string]any) { sb(pp)["output_key"] = "module.state_backend." },
+			"state_key が module の下に無い":    func(pp map[string]any) { sb(pp)["state_key"] = "module.other.aws_kms_key.this" },
+			"module が module 名の途中で切れている":  func(pp map[string]any) { sb(pp)["module"] = "module.state_backend.module.k" },
+			"module が区切りの . で終わらない":       func(pp map[string]any) { sb(pp)["module"] = "module.state_backend" },
+			"module が無い":                  func(pp map[string]any) { delete(sb(pp), "module") },
+			"state_key が aws_kms_key でない": func(pp map[string]any) { sb(pp)["state_key"] = "module.state_backend.module.kms.aws_kms_alias.this" },
 			"instance の接頭辞の形が不正": func(pp map[string]any) {
 				sb(pp)["instances"] = map[string]any{identityRecoveryRoot: []any{map[string]any{"name": "dev", "state_backend": "module.x."}}}
 			},
@@ -561,6 +559,24 @@ func Test_identityRecoveryFlow(t *testing.T) {
 			f, decl := newIdentityFlow(t, map[string]string{stepBPAShow + ".1.out": raw})
 			require.ErrorIs(t, f.identitySteps(decl), errIdentityOutside)
 			assert.Empty(t, f.callsOf(stepPermissionSet))
+			assert.Empty(t, f.knob("untaint.log"))
+		})
+
+		t.Run("宣言に output_key が残っていても、旧の出力の鍵の taint は宣言の外として止め、state の鍵も変えない", func(t *testing.T) {
+			t.Parallel()
+			var d map[string]any
+			require.NoError(t, json.Unmarshal([]byte(idDecl(t, true)), &d))
+			d["policy_plan"].(map[string]any)["state_backend"].(map[string]any)["output_key"] = "module.state_backend.module.output_kms.aws_kms_key.this"
+			raw, err := json.Marshal(d)
+			require.NoError(t, err)
+			oldOutputKey := "module.state_backend_dev.module.output_kms.aws_kms_key.this"
+			state := idShow(t, map[string]map[string]any{
+				idStateKey:   idKeyValues(idKeyARN),
+				oldOutputKey: idKeyValues("arn:aws:kms:ap-northeast-1:" + idMember + ":key/ffffffff-0123-4abc-8def-0123456789ab"),
+			}, idStateKey, oldOutputKey)
+			f, _ := newIdentityFlow(t, map[string]string{stepBPAShow + ".1.out": state})
+			require.ErrorIs(t, f.identitySteps(fileWith(t, string(raw))), errIdentityOutside)
+			assert.Empty(t, f.callsOf(stepKMSDescribeKey))
 			assert.Empty(t, f.knob("untaint.log"))
 		})
 
