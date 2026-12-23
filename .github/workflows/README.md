@@ -614,9 +614,9 @@ apply しないこと・concurrency の group・ほかの入口を置かない�
   あれば、address を出さずに件数だけを出して止まる。メンバーの宣言が無い間（立ち上げの中のアカウントが無い間）は、メンバーの鍵の
   taint も宣言の外である
 - **state を変える前に、同じ実体が AWS に在り、作成を終えていることを確かめる。** permission set は state の ARN で読め、state の
-  tag（所有の tag）をすべて同じ値で持つこと、メンバーの鍵はそのアカウントの `OrganizationAccountAccessRole` を引き受けて、state の
-  ARN の鍵が有効で削除の予約が無く、単一 region の顧客管理の鍵であることを読む（`ci-reimport-check`）。管理アカウント自身の鍵は
-  対象にしない
+  tag（所有の tag）をすべて同じ値で持つこと、メンバーの鍵は、鍵の ARN のアカウントが state の組織のアカウントのうち宣言の env の
+  ものと一致することを求めてから、そのアカウントの `OrganizationAccountAccessRole` を引き受けて、state の ARN の鍵が有効で削除の
+  予約が無く、単一 region の顧客管理の鍵であることを読む（`ci-reimport-check`）。管理アカウント自身の鍵は対象にしない
 - **taint だけを外す。** 外す直前に、対象の address と識別子が確かめたときのままであることを確かめ直し、1件ずつ `terraform untaint`
   を打つ。外した後の state で、taint が無く確かめた実体を指すことを確かめるまで成功しない（`ci-reimport-import`・`ci-reimport-show`）
 - 外した後の差分（メンバーの鍵の alias と Key Policy など）は、通常の plan と Policy を通して当てる。メンバーの鍵では、先に

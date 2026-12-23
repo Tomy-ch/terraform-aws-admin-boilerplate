@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,8 +42,10 @@ const (
 )
 
 var (
-	permissionSetARN = regexp.MustCompile(`^arn:aws[a-z-]*:sso:::permissionSet/(ssoins-[0-9a-f]{16})/ps-[0-9a-f]{16}$`)
-	instanceARN      = regexp.MustCompile(`^arn:aws[a-z-]*:sso:::instance/(ssoins-[0-9a-f]{16})$`)
+	// instance の ID の形は deployment-identity の identity_center_instance_arn の検査と同じ。
+	permissionSetARN = regexp.MustCompile(`^arn:aws[a-z-]*:sso:::permissionSet/((?:sso)?ins-[a-zA-Z0-9.-]{16})/ps-[a-zA-Z0-9.-]{16}$`)
+	instanceARN      = regexp.MustCompile(`^arn:aws[a-z-]*:sso:::instance/((?:sso)?ins-[a-zA-Z0-9.-]{16})$`)
+	accountID        = regexp.MustCompile(`^[0-9]{12}$`)
 	keyARN           = regexp.MustCompile(`^arn:(aws[a-z-]*):kms:([a-z0-9-]+):([0-9]{12}):key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	declKey          = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	declModule       = regexp.MustCompile(`^module\.state_backend_[a-z0-9_]+\.$`)
@@ -57,19 +60,23 @@ var (
 )
 
 // identityTarget は、ci-reimport-targets が state から読んで後の段へ運ぶ、taint された対象の1件です。Label は宣言から
-// 組んだ公開してよい名前で、ID・Instance・Tags は state の値なので公開の面へ出さない。
+// 組んだ公開してよい名前で、ID・Instance・Account・Tags は state の値なので公開の面へ出さない。Account は、メンバーの鍵の
+// 宣言の env のアカウントを、鍵の ARN と別に state の組織のアカウントから読んだもの。
 type identityTarget struct {
 	Address  string            `json:"address"`
 	Kind     string            `json:"kind"`
 	Label    string            `json:"label"`
 	ID       string            `json:"id"`
 	Instance string            `json:"instance,omitempty"`
+	Account  string            `json:"account,omitempty"`
 	Tags     map[string]string `json:"tags,omitempty"`
 }
 
 type declaredTarget struct {
 	kind  string
 	label string
+	// account は、メンバーの鍵の env のアカウントの resource の address。
+	account string
 }
 
 // identityDecl は、decl.json の policy_plan のうち、回復の対象を決める欄です。
@@ -78,6 +85,7 @@ type identityDecl struct {
 		IdentityRecovery *struct {
 			PermissionSet     string   `json:"permission_set"`
 			PermissionSetKeys []string `json:"permission_set_keys"`
+			MemberAccount     string   `json:"member_account"`
 		} `json:"identity_recovery"`
 		StateBackend *struct {
 			Module    string `json:"module"`
@@ -85,6 +93,7 @@ type identityDecl struct {
 			OutputKey string `json:"output_key"`
 			Instances map[string][]struct {
 				Name         string `json:"name"`
+				Env          string `json:"env"`
 				StateBackend string `json:"state_backend"`
 			} `json:"instances"`
 		} `json:"state_backend"`
@@ -93,8 +102,8 @@ type identityDecl struct {
 
 // identityDeclared は、decl.json から、回復の対象として宣言された address と、その種類・公開してよい名前を返します。
 // permission set は identity_recovery の key、メンバーの鍵は state_backend.instances の admin-identity の接頭辞と
-// state_key・output_key の相対 address から組む。立ち上げの中のメンバーが無ければ鍵は0件で、欄が欠けるか形が崩れて
-// いれば失敗する。
+// state_key・output_key の相対 address から組み、env のアカウントの address を member_account から組む。立ち上げの中の
+// メンバーが無ければ鍵は0件で、欄が欠けるか形が崩れていれば失敗する。
 func identityDeclared(raw []byte) (map[string]declaredTarget, error) {
 	var d identityDecl
 	if err := json.Unmarshal(raw, &d); err != nil {
@@ -104,27 +113,32 @@ func identityDeclared(raw []byte) (map[string]declaredTarget, error) {
 	if ir == nil || sb == nil {
 		return nil, xerrors.Wrap(errIdentityDecl, "identity_recovery か state_backend がありません")
 	}
-	if ir.PermissionSet == "" || len(ir.PermissionSetKeys) == 0 {
-		return nil, xerrors.Wrap(errIdentityDecl, "permission set の address か key がありません")
+	if ir.PermissionSet == "" || len(ir.PermissionSetKeys) == 0 || ir.MemberAccount == "" {
+		return nil, xerrors.Wrap(errIdentityDecl, "permission set の address か key か、メンバーのアカウントの address がありません")
 	}
 	declared := map[string]declaredTarget{}
 	for _, k := range ir.PermissionSetKeys {
 		if !declKey.MatchString(k) {
 			return nil, xerrors.Wrap(errIdentityDecl, "permission set の key の形が不正です")
 		}
-		declared[fmt.Sprintf(permissionSetFormat, ir.PermissionSet, k)] = declaredTarget{identityKindPermissionSet, "permission set " + k}
+		declared[fmt.Sprintf(permissionSetFormat, ir.PermissionSet, k)] = declaredTarget{kind: identityKindPermissionSet, label: "permission set " + k}
 	}
 	stateKey, okState := strings.CutPrefix(sb.StateKey, sb.Module)
 	outputKey, okOutput := strings.CutPrefix(sb.OutputKey, sb.Module)
 	if sb.Module == "" || !okState || !okOutput || stateKey == "" || outputKey == "" {
 		return nil, xerrors.Wrap(errIdentityDecl, "state_backend の鍵の address が module の下にありません")
 	}
+	// instances の中の admin-identity の省略は立ち上げの中のメンバーが無いことで、instances そのものの欠落は宣言の崩れ。
+	if sb.Instances == nil {
+		return nil, xerrors.Wrap(errIdentityDecl, "state_backend.instances がありません")
+	}
 	for _, inst := range sb.Instances[identityRecoveryRoot] {
-		if !declModule.MatchString(inst.StateBackend) || !declName.MatchString(inst.Name) {
-			return nil, xerrors.Wrap(errIdentityDecl, "admin-identity の instance の接頭辞か名前の形が不正です")
+		if !declModule.MatchString(inst.StateBackend) || !declName.MatchString(inst.Name) || !declName.MatchString(inst.Env) {
+			return nil, xerrors.Wrap(errIdentityDecl, "admin-identity の instance の接頭辞か名前か env の形が不正です")
 		}
-		declared[inst.StateBackend+stateKey] = declaredTarget{identityKindKey, inst.Name + " の state の鍵"}
-		declared[inst.StateBackend+outputKey] = declaredTarget{identityKindKey, inst.Name + " の出力の鍵"}
+		account := fmt.Sprintf(permissionSetFormat, ir.MemberAccount, inst.Env)
+		declared[inst.StateBackend+stateKey] = declaredTarget{identityKindKey, inst.Name + " の state の鍵", account}
+		declared[inst.StateBackend+outputKey] = declaredTarget{identityKindKey, inst.Name + " の出力の鍵", account}
 	}
 
 	return declared, nil
@@ -144,7 +158,7 @@ func identityTargets(values map[string]bpaShown, declared map[string]declaredTar
 			outside++
 			continue
 		}
-		t, err := identityTargetOf(addr, decl, v.Values)
+		t, err := identityTargetOf(addr, decl, v.Values, values)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +172,9 @@ func identityTargets(values map[string]bpaShown, declared map[string]declaredTar
 	return targets, nil
 }
 
-func identityTargetOf(addr string, decl declaredTarget, v map[string]any) (identityTarget, error) {
+// identityTargetOf は、taint された1件の state の値から対象を組みます。メンバーの鍵は、宣言の env のアカウントを values
+// の組織のアカウントから読み、鍵の ARN のアカウントと一致することを求める。
+func identityTargetOf(addr string, decl declaredTarget, v map[string]any, values map[string]bpaShown) (identityTarget, error) {
 	t := identityTarget{Address: addr, Kind: decl.kind, Label: decl.label}
 	t.ID, _ = v["arn"].(string)
 	switch decl.kind {
@@ -182,8 +198,16 @@ func identityTargetOf(addr string, decl declaredTarget, v map[string]any) (ident
 			return t, xerrors.Wrapf(errIdentityState, "%s: tags_all が空です", decl.label)
 		}
 	case identityKindKey:
-		if keyARN.FindStringSubmatch(t.ID) == nil {
+		m := keyARN.FindStringSubmatch(t.ID)
+		if m == nil {
 			return t, xerrors.Wrapf(errIdentityState, "%s: arn", decl.label)
+		}
+		t.Account, _ = values[decl.account].Values["id"].(string)
+		if !accountID.MatchString(t.Account) {
+			return t, xerrors.Wrapf(errIdentityState, "%s: env のアカウントを state から読めません", decl.label)
+		}
+		if m[3] != t.Account {
+			return t, xerrors.Wrapf(errIdentityState, "%s: 鍵の ARN のアカウントが、宣言の env のアカウントと違います", decl.label)
 		}
 	}
 
@@ -338,6 +362,9 @@ func identityCheckTargets(d deps, s ciState, targets []identityTarget, stdout io
 				return xerrors.Wrapf(errIdentityState, "%s: arn", t.Label)
 			}
 			partition, region, account := m[1], m[2], m[3]
+			if account != t.Account {
+				return xerrors.Wrapf(errIdentityState, "%s: 鍵の ARN のアカウントが、宣言の env のアカウントと違います", t.Label)
+			}
 			// 管理アカウント自身の鍵は段4 の実行者が作り、この入口の対象ではない。
 			if account == s.Account {
 				return xerrors.Wrapf(errIdentityState, "%s: 管理アカウントの鍵です", t.Label)
@@ -365,10 +392,12 @@ func identityCheckTargets(d deps, s ciState, targets []identityTarget, stdout io
 	return nil
 }
 
-// identitySameTargets は、state から読み直した対象が、確かめた対象と address と識別子で一致することです。
+// identitySameTargets は、state から読み直した対象が、確かめた対象と、照合に使った値（address・識別子・アカウント・tag）で
+// 一致することです。
 func identitySameTargets(checked, now []identityTarget) bool {
 	return slices.EqualFunc(checked, now, func(a, b identityTarget) bool {
-		return a.Address == b.Address && a.Kind == b.Kind && a.ID == b.ID && a.Instance == b.Instance
+		return a.Address == b.Address && a.Kind == b.Kind && a.ID == b.ID && a.Instance == b.Instance &&
+			a.Account == b.Account && maps.Equal(a.Tags, b.Tags)
 	})
 }
 

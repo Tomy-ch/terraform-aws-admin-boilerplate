@@ -23,11 +23,22 @@ const (
 	idKeyARN     = "arn:aws:kms:ap-northeast-1:" + idMember + ":key/0123abcd-0123-4abc-8def-0123456789ab"
 	idStateKey   = "module.state_backend_dev.module.kms.aws_kms_key.this"
 	idOutputKey  = "module.state_backend_dev.module.output_kms.aws_kms_key.this"
+	idAccounts   = "module.organization_baseline.module.organization.aws_organizations_account.this"
 	idOwnerTag   = `{"Tags":[{"Key":"owner","Value":"deployment-identity"},{"Key":"extra","Value":"x"}]}`
 	idDescribePS = `{"PermissionSet":{"PermissionSetArn":"` + idPSARN + `","Name":"tabp-read-only"}}`
 )
 
 func idPS(key string) string { return fmt.Sprintf(permissionSetFormat, idPSPrefix, key) }
+
+// idShow は、組織のメンバー dev のアカウント（ID は idMember）を足した state。
+func idShow(t *testing.T, values map[string]map[string]any, tainted ...string) string {
+	t.Helper()
+	all := map[string]map[string]any{fmt.Sprintf(permissionSetFormat, idAccounts, "dev"): {"id": idMember}}
+	for k, v := range values {
+		all[k] = v
+	}
+	return bpaShow(t, all, tainted...)
+}
 
 // idDecl は、回復の対象の宣言。instances が true なら、立ち上げの中のメンバー dev を admin-identity に持つ。
 func idDecl(t *testing.T, instances bool) string {
@@ -41,10 +52,10 @@ func idDecl(t *testing.T, instances bool) string {
 		}},
 	}
 	if instances {
-		sb["instances"].(map[string]any)[identityRecoveryRoot] = []any{map[string]any{"name": "dev", "state_backend": "module.state_backend_dev."}}
+		sb["instances"].(map[string]any)[identityRecoveryRoot] = []any{map[string]any{"name": "dev", "env": "dev", "state_backend": "module.state_backend_dev."}}
 	}
 	raw, err := json.Marshal(map[string]any{"policy_plan": map[string]any{
-		"identity_recovery": map[string]any{"permission_set": idPSPrefix, "permission_set_keys": []string{"read_only", "billing"}},
+		"identity_recovery": map[string]any{"permission_set": idPSPrefix, "permission_set_keys": []string{"read_only", "billing"}, "member_account": idAccounts},
 		"state_backend":     sb,
 	}})
 	require.NoError(t, err)
@@ -66,7 +77,7 @@ func idDescribeKey(arn, acct, state string, extra string) string {
 // いない state。
 func idTainted(t *testing.T) string {
 	t.Helper()
-	return bpaShow(t, map[string]map[string]any{
+	return idShow(t, map[string]map[string]any{
 		idPS("read_only"): idPSValues(idPSARN),
 		idPS("billing"):   idPSValues("arn:aws:sso:::permissionSet/ssoins-0123456789abcdef/ps-fedcba9876543210"),
 		idStateKey:        idKeyValues(idKeyARN),
@@ -76,7 +87,7 @@ func idTainted(t *testing.T) string {
 
 func idUntainted(t *testing.T) string {
 	t.Helper()
-	return bpaShow(t, map[string]map[string]any{idPS("read_only"): idPSValues(idPSARN), idStateKey: idKeyValues(idKeyARN)})
+	return idShow(t, map[string]map[string]any{idPS("read_only"): idPSValues(idPSARN), idStateKey: idKeyValues(idKeyARN)})
 }
 
 // newIdentityFlow は、管理アカウントの identity root の taint を外す入口の偽の道具。既定では、targets と import の
@@ -139,10 +150,10 @@ func Test_identityDeclared(t *testing.T) {
 			got, err := identityDeclared([]byte(idDecl(t, true)))
 			require.NoError(t, err)
 			assert.Equal(t, map[string]declaredTarget{
-				idPS("read_only"): {identityKindPermissionSet, "permission set read_only"},
-				idPS("billing"):   {identityKindPermissionSet, "permission set billing"},
-				idStateKey:        {identityKindKey, "dev の state の鍵"},
-				idOutputKey:       {identityKindKey, "dev の出力の鍵"},
+				idPS("read_only"): {kind: identityKindPermissionSet, label: "permission set read_only"},
+				idPS("billing"):   {kind: identityKindPermissionSet, label: "permission set billing"},
+				idStateKey:        {identityKindKey, "dev の state の鍵", idAccounts + `["dev"]`},
+				idOutputKey:       {identityKindKey, "dev の出力の鍵", idAccounts + `["dev"]`},
 			}, got)
 		})
 
@@ -175,8 +186,13 @@ func Test_identityDeclared(t *testing.T) {
 			"permission set の address が空": func(pp map[string]any) { ir(pp)["permission_set"] = "" },
 			"permission set の key が0件":    func(pp map[string]any) { ir(pp)["permission_set_keys"] = []string{} },
 			"key の形が不正":                   func(pp map[string]any) { ir(pp)["permission_set_keys"] = []string{`x"]`} },
-			"state_key が module の下に無い":    func(pp map[string]any) { sb(pp)["state_key"] = "module.other.aws_kms_key.this" },
-			"output_key が module と同じ":     func(pp map[string]any) { sb(pp)["output_key"] = "module.state_backend." },
+			"メンバーのアカウントの address が空":      func(pp map[string]any) { ir(pp)["member_account"] = "" },
+			"instances が無い":               func(pp map[string]any) { delete(sb(pp), "instances") },
+			"instance の env が空": func(pp map[string]any) {
+				sb(pp)["instances"] = map[string]any{identityRecoveryRoot: []any{map[string]any{"name": "dev", "env": "", "state_backend": "module.state_backend_dev."}}}
+			},
+			"state_key が module の下に無い": func(pp map[string]any) { sb(pp)["state_key"] = "module.other.aws_kms_key.this" },
+			"output_key が module と同じ":  func(pp map[string]any) { sb(pp)["output_key"] = "module.state_backend." },
 			"instance の接頭辞の形が不正": func(pp map[string]any) {
 				sb(pp)["instances"] = map[string]any{identityRecoveryRoot: []any{map[string]any{"name": "dev", "state_backend": "module.x."}}}
 			},
@@ -228,6 +244,9 @@ func Test_identityDeclared(t *testing.T) {
 		for _, k := range keys {
 			assert.Contains(t, got, idPS(k))
 		}
+		assert.Equal(t, idAccounts, d.PolicyPlan.IdentityRecovery.MemberAccount)
+		assert.Regexp(t, `(?m)^module "organization" \{\n\s+source\s+= "\./internal/organization"\n`, read("usecases", "organization-baseline", "main.tf"))
+		assert.Regexp(t, `(?m)^resource "aws_organizations_account" "this" \{\n\s+for_each\s+= local\.member_accounts\n`, read("usecases", "organization-baseline", "internal", "organization", "accounts.tf"))
 	})
 }
 
@@ -253,7 +272,7 @@ func Test_identityTargets(t *testing.T) {
 			require.Len(t, got, 2)
 			assert.Equal(t, identityTarget{Address: idPS("read_only"), Kind: identityKindPermissionSet, Label: "permission set read_only",
 				ID: idPSARN, Instance: idInstance, Tags: map[string]string{"owner": "deployment-identity"}}, got[0])
-			assert.Equal(t, identityTarget{Address: idStateKey, Kind: identityKindKey, Label: "dev の state の鍵", ID: idKeyARN}, got[1])
+			assert.Equal(t, identityTarget{Address: idStateKey, Kind: identityKindKey, Label: "dev の state の鍵", ID: idKeyARN, Account: idMember}, got[1])
 		})
 
 		t.Run("taint が無ければ0件", func(t *testing.T) {
@@ -269,7 +288,7 @@ func Test_identityTargets(t *testing.T) {
 
 		t.Run("宣言の外の taint が1つでもあれば、address を出さずに件数で止める", func(t *testing.T) {
 			t.Parallel()
-			raw := bpaShow(t, map[string]map[string]any{
+			raw := idShow(t, map[string]map[string]any{
 				idPS("read_only"):                    idPSValues(idPSARN),
 				`module.secret_mark.aws_y.this["k"]`: {"id": "x"},
 				idPS("support"):                      idPSValues(idPSARN),
@@ -289,11 +308,27 @@ func Test_identityTargets(t *testing.T) {
 		} {
 			t.Run(name+"なら errIdentityState", func(t *testing.T) {
 				t.Parallel()
-				raw := bpaShow(t, map[string]map[string]any{idPS("read_only"): v}, idPS("read_only"))
+				raw := idShow(t, map[string]map[string]any{idPS("read_only"): v}, idPS("read_only"))
 				_, err := identityTargets(values(t, raw), declared)
 				require.ErrorIs(t, err, errIdentityState)
 			})
 		}
+
+		t.Run("state に env のアカウントが無ければ errIdentityState", func(t *testing.T) {
+			t.Parallel()
+			raw := bpaShow(t, map[string]map[string]any{idStateKey: idKeyValues(idKeyARN)}, idStateKey)
+			_, err := identityTargets(values(t, raw), declared)
+			require.ErrorIs(t, err, errIdentityState)
+		})
+
+		t.Run("鍵の ARN が別のアカウントの鍵なら、宣言の env のアカウントと違うとして errIdentityState", func(t *testing.T) {
+			t.Parallel()
+			other := strings.Replace(idKeyARN, idMember, "2222"+"2222"+"2222", 1)
+			raw := idShow(t, map[string]map[string]any{idStateKey: idKeyValues(other)}, idStateKey)
+			_, err := identityTargets(values(t, raw), declared)
+			require.ErrorIs(t, err, errIdentityState)
+			assert.Contains(t, err.Error(), "宣言の env のアカウントと違います")
+		})
 
 		for name, arn := range map[string]string{
 			"鍵の arn が無い":     "",
@@ -302,7 +337,7 @@ func Test_identityTargets(t *testing.T) {
 		} {
 			t.Run(name+"なら errIdentityState", func(t *testing.T) {
 				t.Parallel()
-				raw := bpaShow(t, map[string]map[string]any{idStateKey: idKeyValues(arn)}, idStateKey)
+				raw := idShow(t, map[string]map[string]any{idStateKey: idKeyValues(arn)}, idStateKey)
 				_, err := identityTargets(values(t, raw), declared)
 				require.ErrorIs(t, err, errIdentityState)
 			})
@@ -405,6 +440,8 @@ func Test_identitySameTargets(t *testing.T) {
 		"address が違う":  {{Address: "y", Kind: identityKindKey, ID: "1"}},
 		"instance が違う": {{Address: "x", Kind: identityKindKey, ID: "1", Instance: "i"}},
 		"件数が違う":        {},
+		"アカウントが違う":     {{Address: "x", Kind: identityKindKey, ID: "1", Account: "a"}},
+		"tag が違う":      {{Address: "x", Kind: identityKindKey, ID: "1", Tags: map[string]string{"k": "v"}}},
 	} {
 		t.Run(name+"なら違う", func(t *testing.T) {
 			t.Parallel()
@@ -499,7 +536,7 @@ func Test_identityRecoveryFlow(t *testing.T) {
 
 		t.Run("宣言の外の taint があれば、AWS を読まず state を変えずに止める", func(t *testing.T) {
 			t.Parallel()
-			raw := bpaShow(t, map[string]map[string]any{idPS("read_only"): idPSValues(idPSARN), "module.x.aws_y.this": {"id": "x"}},
+			raw := idShow(t, map[string]map[string]any{idPS("read_only"): idPSValues(idPSARN), "module.x.aws_y.this": {"id": "x"}},
 				idPS("read_only"), "module.x.aws_y.this")
 			f, decl := newIdentityFlow(t, map[string]string{stepBPAShow + ".1.out": raw})
 			require.ErrorIs(t, f.identitySteps(decl), errIdentityOutside)
@@ -538,7 +575,7 @@ func Test_identityRecoveryFlow(t *testing.T) {
 		t.Run("管理アカウント自身の鍵は、引き受けずに止める", func(t *testing.T) {
 			t.Parallel()
 			own := strings.Replace(idKeyARN, idMember, account, 1)
-			raw := bpaShow(t, map[string]map[string]any{idStateKey: idKeyValues(own)}, idStateKey)
+			raw := idShow(t, map[string]map[string]any{idStateKey: idKeyValues(own)}, idStateKey)
 			f, decl := newIdentityFlow(t, map[string]string{stepBPAShow + ".1.out": raw})
 			require.ErrorIs(t, f.identitySteps(decl), errIdentityState)
 			assert.Empty(t, f.callsOf(stepKMSDescribeKey))
@@ -546,7 +583,7 @@ func Test_identityRecoveryFlow(t *testing.T) {
 
 		t.Run("確かめた後に taint が変われば、untaint せずに止める", func(t *testing.T) {
 			t.Parallel()
-			moved := bpaShow(t, map[string]map[string]any{idPS("read_only"): idPSValues(idPSARN), idStateKey: idKeyValues(idKeyARN)}, idStateKey)
+			moved := idShow(t, map[string]map[string]any{idPS("read_only"): idPSValues(idPSARN), idStateKey: idKeyValues(idKeyARN)}, idStateKey)
 			f, decl := newIdentityFlow(t, map[string]string{stepBPAShow + ".2.out": moved})
 			require.ErrorIs(t, f.identitySteps(decl), errBPAMoved)
 			assert.Empty(t, f.knob("untaint.log"))
@@ -554,7 +591,7 @@ func Test_identityRecoveryFlow(t *testing.T) {
 
 		t.Run("確かめた後に state の実体が入れ替われば、untaint せずに止める", func(t *testing.T) {
 			t.Parallel()
-			swapped := bpaShow(t, map[string]map[string]any{
+			swapped := idShow(t, map[string]map[string]any{
 				idPS("read_only"): idPSValues(idPSARN),
 				idStateKey:        idKeyValues(strings.Replace(idKeyARN, "0123abcd", "ffffffff", 1)),
 			}, idPS("read_only"), idStateKey)
@@ -573,10 +610,10 @@ func Test_identityRecoveryFlow(t *testing.T) {
 		for name, raw := range map[string]func(t *testing.T) string{
 			"taint が残っている": idTainted,
 			"対象が state に無い": func(t *testing.T) string {
-				return bpaShow(t, map[string]map[string]any{idStateKey: idKeyValues(idKeyARN)})
+				return idShow(t, map[string]map[string]any{idStateKey: idKeyValues(idKeyARN)})
 			},
 			"別の実体を指している": func(t *testing.T) string {
-				return bpaShow(t, map[string]map[string]any{idPS("read_only"): idPSValues(idPSARN), idStateKey: idKeyValues(strings.Replace(idKeyARN, "0123abcd", "ffffffff", 1))})
+				return idShow(t, map[string]map[string]any{idPS("read_only"): idPSValues(idPSARN), idStateKey: idKeyValues(strings.Replace(idKeyARN, "0123abcd", "ffffffff", 1))})
 			},
 		} {
 			t.Run("untaint の後の state で"+name+"なら errIdentityState", func(t *testing.T) {
@@ -620,25 +657,35 @@ func idPrepared(t *testing.T, f *flow) ciState {
 
 var (
 	idPSTarget  = identityTarget{Address: idPS("read_only"), Kind: identityKindPermissionSet, Label: "permission set read_only", ID: idPSARN, Instance: idInstance, Tags: map[string]string{"owner": "deployment-identity"}}
-	idKeyTarget = identityTarget{Address: idStateKey, Kind: identityKindKey, Label: "dev の state の鍵", ID: idKeyARN}
+	idKeyTarget = identityTarget{Address: idStateKey, Kind: identityKindKey, Label: "dev の state の鍵", ID: idKeyARN, Account: idMember}
 )
 
 func Test_identityTargetOf(t *testing.T) {
 	t.Parallel()
 
-	t.Run("permission set は ARN・instance・tag を、鍵は ARN を state から運ぶ", func(t *testing.T) {
+	t.Run("instance の ID は deployment-identity の検査と同じ形（ins- と英大文字）も受ける", func(t *testing.T) {
 		t.Parallel()
-		got, err := identityTargetOf(idPS("read_only"), declaredTarget{identityKindPermissionSet, "permission set read_only"}, idPSValues(idPSARN))
+		ps := "arn:aws:sso:::permissionSet/ins-ABCDEF0123456789/ps-ABCDEF0123456789"
+		v := map[string]any{"arn": ps, "instance_arn": "arn:aws:sso:::instance/ins-ABCDEF0123456789", "tags_all": map[string]any{"owner": "x"}}
+		_, err := identityTargetOf(idPS("read_only"), declaredTarget{kind: identityKindPermissionSet, label: "x"}, v, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("permission set は ARN・instance・tag を、鍵は ARN と env のアカウントを state から運ぶ", func(t *testing.T) {
+		t.Parallel()
+		v, err := bpaShowValues([]byte(idShow(t, nil)))
+		require.NoError(t, err)
+		got, err := identityTargetOf(idPS("read_only"), declaredTarget{kind: identityKindPermissionSet, label: "permission set read_only"}, idPSValues(idPSARN), v)
 		require.NoError(t, err)
 		assert.Equal(t, idPSTarget, got)
-		got, err = identityTargetOf(idStateKey, declaredTarget{identityKindKey, "dev の state の鍵"}, idKeyValues(idKeyARN))
+		got, err = identityTargetOf(idStateKey, declaredTarget{identityKindKey, "dev の state の鍵", idAccounts + `["dev"]`}, idKeyValues(idKeyARN), v)
 		require.NoError(t, err)
 		assert.Equal(t, idKeyTarget, got)
 	})
 
 	t.Run("識別子が型の形でなければ errIdentityState で、値を文に出さない", func(t *testing.T) {
 		t.Parallel()
-		_, err := identityTargetOf(idStateKey, declaredTarget{identityKindKey, "dev の state の鍵"}, idKeyValues("MARK-arn"))
+		_, err := identityTargetOf(idStateKey, declaredTarget{identityKindKey, "dev の state の鍵", idAccounts + `["dev"]`}, idKeyValues("MARK-arn"), nil)
 		require.ErrorIs(t, err, errIdentityState)
 		assert.NotContains(t, err.Error(), "MARK")
 	})
@@ -693,9 +740,10 @@ func Test_identityCheckTargets(t *testing.T) {
 	})
 
 	for name, target := range map[string]identityTarget{
-		"管理アカウントの鍵":    {Address: idStateKey, Kind: identityKindKey, Label: "x", ID: strings.Replace(idKeyARN, idMember, account, 1)},
-		"鍵の ARN の形が不正": {Address: idStateKey, Kind: identityKindKey, Label: "x", ID: "arn"},
-		"知らない種類":       {Address: idStateKey, Kind: "other", Label: "x", ID: idKeyARN},
+		"管理アカウントの鍵":             {Address: idStateKey, Kind: identityKindKey, Label: "x", ID: strings.Replace(idKeyARN, idMember, account, 1), Account: account},
+		"env のアカウントと鍵の ARN が違う": {Address: idStateKey, Kind: identityKindKey, Label: "x", ID: idKeyARN, Account: account},
+		"鍵の ARN の形が不正":          {Address: idStateKey, Kind: identityKindKey, Label: "x", ID: "arn"},
+		"知らない種類":                {Address: idStateKey, Kind: "other", Label: "x", ID: idKeyARN},
 	} {
 		t.Run(name+"なら、AWS を読まずに errIdentityState", func(t *testing.T) {
 			t.Parallel()

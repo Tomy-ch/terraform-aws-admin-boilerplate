@@ -732,7 +732,8 @@
         "support",
         "organization_admin",
         "audit_reader"
-      ]
+      ],
+      "member_account": "module.organization_baseline.module.organization.aws_organizations_account.this"
     },
     "state_backend": {
       "module": "module.state_backend.",
