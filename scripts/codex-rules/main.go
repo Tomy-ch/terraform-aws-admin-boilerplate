@@ -1,15 +1,16 @@
-// Package main は、Codex CLI が走らせてはならない make target を、make target の宣言から
-// `.codex/rules/make-targets.rules` へ生成・検証するツール。
+// Package main は、AI エージェントに走らせない・確かめてから走らせる操作の宣言（scripts/lib/agentrules）と make target
+// の宣言から、Codex CLI の rules（`.codex/rules/*.rules`）と Claude Code の設定（`.claude/settings.json`）を生成・
+// 検証するツール。
 //
-//	apply   宣言から rules を生成して書く
-//	check   書かれた rules が生成し直したものと同じかを検査する（書き換えなし）
+//	apply   宣言から生成物を作って書く
+//	check   書かれた生成物が生成し直したものと同じかを検査する（書き換えなし。無い生成物もずれとして落とす）
 //
-// **正本は make target の宣言である。** `Makefile` から `include` を辿った各ファイルの
-// `.PHONY: <name> ## <説明>` の行で、読み方は scripts/lib/makedecl が持つ。rules を手で書くと、
-// target が足されたときに禁止が黙って欠ける。
+// **正本は宣言である。** make target は `Makefile` から `include` を辿った各ファイルの `.PHONY: <name> ## <説明>` の
+// 行で、読み方は scripts/lib/makedecl が持つ。保護ブランチは `.github/settings/branches.json`（scripts/lib/branchdecl）。
+// 生成物を手で書くと、target が足されたときに禁止が黙って欠ける。
 //
 // Codex の prefix_rule は argv の先頭の字句と完全一致で比べる。`make PROFILE=x <target>`・
-// `make -C <dir> <target>`・2つ目以降に置いた target は当たらない。rules は誤って走らせることへの
+// `make -C <dir> <target>`・2つ目以降に置いた target は当たらない。rules と設定は誤って走らせることへの
 // 歯止めであり、資格情報を持たせないことに代わる境界ではない。
 package main
 
