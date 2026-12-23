@@ -52,61 +52,29 @@ type page struct {
 	Issues *[]issue `json:"issues"`
 }
 
+// errDetail は、対象とその誤りを並べる書式です。
+const errDetail = "%s: %v"
+
 // readPages は dir の page-<n>.json をすべて読み、頁の順に所見を並べて返します。
 // 頁は 1 から欠けずに並び、どの頁も同じ pageSize と total を持ち、頁の数が
 // total と pageSize から決まる数に一致し、最後の頁の外はどれも満杯でなければなりません。
 func readPages(dir string) ([]issue, error) {
-	entries, err := os.ReadDir(filepath.Clean(dir))
+	names, err := pageNames(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(errPage, "%s: %v", dir, err)
+		return nil, err
 	}
-	byIndex := map[int]string{}
-	for _, e := range entries {
-		m := pageName.FindStringSubmatch(e.Name())
-		if m == nil || !e.Type().IsRegular() {
-			return nil, xerrors.Wrapf(errPageName, "%s", e.Name())
-		}
-		n, err := strconv.Atoi(m[1])
-		if err != nil {
-			return nil, xerrors.Wrapf(errPageName, "%s: %v", e.Name(), err)
-		}
-		byIndex[n] = e.Name()
-	}
-	if len(byIndex) == 0 {
-		return nil, xerrors.Wrapf(errNoPages, "%s", dir)
-	}
-
 	var (
-		all       []issue
-		size      int
-		total     int
-		seen      = map[string]bool{}
-		lastIndex = len(byIndex)
+		all   []issue
+		shape paging
+		seen  = map[string]bool{}
 	)
-	for i := 1; i <= lastIndex; i++ {
-		name, ok := byIndex[i]
-		if !ok {
-			return nil, xerrors.Wrapf(errPageGap, "page-%d.json がありません（頁は %d 個）", i, lastIndex)
-		}
+	for i, name := range names {
 		p, err := readPage(filepath.Join(dir, name))
 		if err != nil {
 			return nil, err
 		}
-		if *p.Paging.PageIndex != i {
-			return nil, xerrors.Wrapf(errPaging, "%s の pageIndex が %d", name, *p.Paging.PageIndex)
-		}
-		if i == 1 {
-			size, total = *p.Paging.PageSize, *p.Paging.Total
-			if size <= 0 || total < 0 {
-				return nil, xerrors.Wrapf(errPaging, "%s の pageSize %d・total %d", name, size, total)
-			}
-		}
-		if *p.Paging.PageSize != size || *p.Paging.Total != total {
-			return nil, xerrors.Wrapf(errPaging, "%s の pageSize・total（%d・%d）が page-1.json（%d・%d）と違います",
-				name, *p.Paging.PageSize, *p.Paging.Total, size, total)
-		}
-		if i < lastIndex && len(*p.Issues) != size {
-			return nil, xerrors.Wrapf(errPaging, "%s は最後の頁ではないのに所見が %d 件（pageSize %d）", name, len(*p.Issues), size)
+		if err := shape.check(name, i+1, len(names), p); err != nil {
+			return nil, err
 		}
 		for _, is := range *p.Issues {
 			if seen[is.Key] {
@@ -116,24 +84,85 @@ func readPages(dir string) ([]issue, error) {
 		}
 		all = append(all, *p.Issues...)
 	}
-	if want := max(1, (total+size-1)/size); lastIndex != want {
-		return nil, xerrors.Wrapf(errPaging, "頁が %d 個ありますが、total %d・pageSize %d からは %d 個です", lastIndex, total, size, want)
+	if want := max(1, (shape.total+shape.size-1)/shape.size); len(names) != want {
+		return nil, xerrors.Wrapf(errPaging, "頁が %d 個ありますが、total %d・pageSize %d からは %d 個です", len(names), shape.total, shape.size, want)
 	}
-	if len(all) != total {
-		return nil, xerrors.Wrapf(errPaging, "所見が %d 件ですが、total は %d 件です", len(all), total)
+	if len(all) != shape.total {
+		return nil, xerrors.Wrapf(errPaging, "所見が %d 件ですが、total は %d 件です", len(all), shape.total)
 	}
 
 	return all, nil
 }
 
+// pageNames は dir の頁のファイル名を、頁の番号の順に返します。頁の外のファイル、0個の頁、
+// 1 から連続しない番号は誤りです。
+func pageNames(dir string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Clean(dir))
+	if err != nil {
+		return nil, xerrors.Wrapf(errPage, errDetail, dir, err)
+	}
+	byIndex := map[int]string{}
+	for _, e := range entries {
+		m := pageName.FindStringSubmatch(e.Name())
+		if m == nil || !e.Type().IsRegular() {
+			return nil, xerrors.Wrapf(errPageName, "%s", e.Name())
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			return nil, xerrors.Wrapf(errPageName, errDetail, e.Name(), err)
+		}
+		byIndex[n] = e.Name()
+	}
+	if len(byIndex) == 0 {
+		return nil, xerrors.Wrapf(errNoPages, "%s", dir)
+	}
+	names := make([]string, 0, len(byIndex))
+	for i := 1; i <= len(byIndex); i++ {
+		name, ok := byIndex[i]
+		if !ok {
+			return nil, xerrors.Wrapf(errPageGap, "page-%d.json がありません（頁は %d 個）", i, len(byIndex))
+		}
+		names = append(names, name)
+	}
+
+	return names, nil
+}
+
+// paging は page-1.json の pageSize と total を持ち、続く頁をそれに照らします。
+type paging struct {
+	size, total int
+}
+
+// check は index 番目（1 始まり、頁は全部で last 個）の頁 p を照らします。1番目の頁で size と total を決めます。
+func (g *paging) check(name string, index, last int, p page) error {
+	if *p.Paging.PageIndex != index {
+		return xerrors.Wrapf(errPaging, "%s の pageIndex が %d", name, *p.Paging.PageIndex)
+	}
+	if index == 1 {
+		g.size, g.total = *p.Paging.PageSize, *p.Paging.Total
+		if g.size <= 0 || g.total < 0 {
+			return xerrors.Wrapf(errPaging, "%s の pageSize %d・total %d", name, g.size, g.total)
+		}
+	}
+	if *p.Paging.PageSize != g.size || *p.Paging.Total != g.total {
+		return xerrors.Wrapf(errPaging, "%s の pageSize・total（%d・%d）が page-1.json（%d・%d）と違います",
+			name, *p.Paging.PageSize, *p.Paging.Total, g.size, g.total)
+	}
+	if index < last && len(*p.Issues) != g.size {
+		return xerrors.Wrapf(errPaging, "%s は最後の頁ではないのに所見が %d 件（pageSize %d）", name, len(*p.Issues), g.size)
+	}
+
+	return nil
+}
+
 func readPage(path string) (page, error) {
 	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return page{}, xerrors.Wrapf(errPage, "%s: %v", path, err)
+		return page{}, xerrors.Wrapf(errPage, errDetail, path, err)
 	}
 	var p page
 	if err := json.Unmarshal(data, &p); err != nil {
-		return page{}, xerrors.Wrapf(errPage, "%s: %v", path, err)
+		return page{}, xerrors.Wrapf(errPage, errDetail, path, err)
 	}
 	if p.Paging == nil || p.Paging.PageIndex == nil || p.Paging.PageSize == nil || p.Paging.Total == nil || p.Issues == nil {
 		return page{}, xerrors.Wrapf(errPage, "%s に paging（pageIndex・pageSize・total）か issues がありません", path)

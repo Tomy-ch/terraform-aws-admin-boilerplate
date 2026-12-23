@@ -312,3 +312,90 @@ func Test_readPage(t *testing.T) {
 		assert.Equal(t, 10, (*got.Issues)[0].Line)
 	})
 }
+
+func Test_pageNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("頁の番号の順に並べ、10 を 2 より後に置く", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		for i := 1; i <= 10; i++ {
+			writeRaw(t, dir, fmt.Sprintf("page-%d.json", i), "{}")
+		}
+		got, err := pageNames(dir)
+		require.NoError(t, err)
+		require.Len(t, got, 10)
+		assert.Equal(t, "page-2.json", got[1])
+		assert.Equal(t, "page-10.json", got[9])
+	})
+
+	t.Run("頁が無ければ誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := pageNames(t.TempDir())
+		require.ErrorIs(t, err, errNoPages)
+	})
+
+	t.Run("1 から連続しなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeRaw(t, dir, "page-2.json", "{}")
+		_, err := pageNames(dir)
+		require.ErrorIs(t, err, errPageGap)
+	})
+
+	t.Run("頁の外のファイルは誤り", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeRaw(t, dir, "README.md", "")
+		_, err := pageNames(dir)
+		require.ErrorIs(t, err, errPageName)
+	})
+}
+
+func Test_paging_check(t *testing.T) {
+	t.Parallel()
+
+	mk := func(index, size, total, n int) page {
+		issues := make([]issue, n)
+		var p page
+		p.Paging = &struct {
+			PageIndex *int `json:"pageIndex"`
+			PageSize  *int `json:"pageSize"`
+			Total     *int `json:"total"`
+		}{&index, &size, &total}
+		p.Issues = &issues
+
+		return p
+	}
+
+	t.Run("1番目の頁で size と total を決め、続く頁を照らす", func(t *testing.T) {
+		t.Parallel()
+		var g paging
+		require.NoError(t, g.check("page-1.json", 1, 2, mk(1, 2, 3, 2)))
+		assert.Equal(t, paging{size: 2, total: 3}, g)
+		require.NoError(t, g.check("page-2.json", 2, 2, mk(2, 2, 3, 1)))
+	})
+
+	for name, c := range map[string]struct {
+		first, p page
+		index    int
+	}{
+		"pageIndex が番号と違えば誤り": {mk(1, 2, 3, 2), mk(3, 2, 3, 1), 2},
+		"total が1番目と違えば誤り":    {mk(1, 2, 3, 2), mk(2, 2, 4, 1), 2},
+		"pageSize が1番目と違えば誤り": {mk(1, 2, 3, 2), mk(2, 3, 3, 1), 2},
+		"最後でない頁が満杯でなければ誤り":    {mk(1, 2, 5, 2), mk(2, 2, 5, 1), 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var g paging
+			require.NoError(t, g.check("page-1.json", 1, 3, c.first))
+			require.ErrorIs(t, g.check("page-x.json", c.index, 3, c.p), errPaging)
+		})
+	}
+
+	t.Run("pageSize が0なら誤り", func(t *testing.T) {
+		t.Parallel()
+		var g paging
+		require.ErrorIs(t, g.check("page-1.json", 1, 1, mk(1, 0, 0, 0)), errPaging)
+	})
+}
