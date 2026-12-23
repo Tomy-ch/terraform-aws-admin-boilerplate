@@ -159,7 +159,7 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 		if args[0] == "merge-source" {
 			return mergeSource(root, c, *repo, *pr, *head, realGit, out)
 		}
-		return mergedReporters(root, c, *repo, *pr, *head, out)
+		return mergedReporters(root, c, *repo, *pr, *head, realGit, out)
 	case "deploy-branch":
 		if *env == "" {
 			return errUsage

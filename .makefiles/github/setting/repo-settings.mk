@@ -9,8 +9,8 @@
 .PHONY: apply-environments ## environments.json を対象リポジトリの environment へ適用
 .PHONY: apply-vulnerability-reporting ## private-vulnerability-reporting.json を対象リポジトリの Private Vulnerability Reporting へ適用
 .PHONY: deploy-source-check ## [CI] デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31）
-.PHONY: promotion-source-check ## 昇格の merge の前に、出所の検査と線の検証の run の成功を今の応答で照らす（PR=・HEAD=。先に git fetch）
-.PHONY: promotion-reporter-check ## 昇格の merge の後に、required の名前の check の報告元の workflow を照らす（PR=・HEAD=）
+.PHONY: promotion-source-check ## 昇格の merge の前に、出所の検査と線の検証の run の成功を今の応答で照らし、head を固定した merge のコマンドを出す（PR=・HEAD=。先に git fetch）
+.PHONY: promotion-reporter-check ## 昇格の merge の後に、required の名前の check の報告元の workflow を、merge の前の宛先の先頭の木の期待で照らす（PR=・HEAD=。先に git fetch）
 .PHONY: promotion-lock-gate ## [CI] admin への昇格を1件ずつ受け付ける判定（ADR-0603 決定40〜42）
 .PHONY: promotion-lock-merge-check ## admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=）
 .PHONY: promotion-order-gate ## [CI] prd への昇格を、先行（develop か staging）の apply の成功で受け付ける判定

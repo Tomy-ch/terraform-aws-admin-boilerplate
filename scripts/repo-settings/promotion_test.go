@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,39 +26,28 @@ func prBody(state string, merged bool, head, base string) string {
 
 const prTarget = "GET /repos/o/r/pulls/7"
 
-func Test_readPromotionPR(t *testing.T) {
+func Test_fetchPromotionPR(t *testing.T) {
 	t.Parallel()
 
-	b, err := readBranches(func() string {
-		root := t.TempDir()
-		writeFile(t, root, branchesFile, sourceBranches)
-		return root
-	}())
-	require.NoError(t, err)
-	read := func(t *testing.T, body, number, head string) (promotionPR, string, *fakeGitHub, error) {
+	read := func(t *testing.T, body, number, head string) (promotionPR, *fakeGitHub, error) {
 		t.Helper()
 		f, c := newFakeGitHub(t, map[string]fakeResponse{prTarget: ok(body)})
 		a, err := newPromotionAPI(c, repo)
 		require.NoError(t, err)
-		pr, base, err := readPromotionPR(a, b, number, head)
-		return pr, base, f, err
+		pr, err := fetchPromotionPR(a, number, head)
+		return pr, f, err
 	}
 
-	t.Run("head が一致し base がデプロイブランチなら、その名前を返す", func(t *testing.T) {
+	t.Run("head が一致すれば Pull Request の欄を返す", func(t *testing.T) {
 		t.Parallel()
-		pr, base, _, err := read(t, prBody("open", false, testHead, "admin"), "7", testHead)
+		pr, _, err := read(t, prBody("open", false, testHead, "admin"), "7", testHead)
 		require.NoError(t, err)
-		assert.Equal(t, "admin", base)
 		assert.Equal(t, "open", pr.State)
+		assert.Equal(t, "admin", pr.Base.Ref)
 	})
 	t.Run("head が指定と違えば失敗する", func(t *testing.T) {
 		t.Parallel()
-		_, _, _, err := read(t, prBody("open", false, strings.Repeat("2", 40), "admin"), "7", testHead)
-		require.ErrorIs(t, err, errPromotionPR)
-	})
-	t.Run("base がデプロイブランチでなければ失敗する", func(t *testing.T) {
-		t.Parallel()
-		_, _, _, err := read(t, prBody("open", false, testHead, "release/v1"), "7", testHead)
+		_, _, err := read(t, prBody("open", false, strings.Repeat("2", 40), "admin"), "7", testHead)
 		require.ErrorIs(t, err, errPromotionPR)
 	})
 	for name, body := range map[string]string{
@@ -66,7 +58,7 @@ func Test_readPromotionPR(t *testing.T) {
 	} {
 		t.Run(name+"応答は読めない", func(t *testing.T) {
 			t.Parallel()
-			_, _, _, err := read(t, body, "7", testHead)
+			_, _, err := read(t, body, "7", testHead)
 			require.ErrorIs(t, err, ghactions.ErrAPI)
 		})
 	}
@@ -78,11 +70,37 @@ func Test_readPromotionPR(t *testing.T) {
 	} {
 		t.Run(name+"なら問い合わせずに使い方の誤り", func(t *testing.T) {
 			t.Parallel()
-			_, _, f, err := read(t, prBody("open", false, testHead, "admin"), in[0], in[1])
+			_, f, err := read(t, prBody("open", false, testHead, "admin"), in[0], in[1])
 			require.ErrorIs(t, err, errUsage)
 			assert.Zero(t, requestCount(f))
 		})
 	}
+}
+
+func Test_deployOf(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeFile(t, root, branchesFile, sourceBranches)
+	b, err := readBranches(root)
+	require.NoError(t, err)
+	pr := func(base string) promotionPR {
+		p := promotionPR{}
+		require.NoError(t, json.Unmarshal([]byte(prBody("open", false, testHead, base)), &p))
+		return p
+	}
+
+	t.Run("base がデプロイブランチならそれを返す", func(t *testing.T) {
+		t.Parallel()
+		d, err := deployOf(b, pr("production"), "7")
+		require.NoError(t, err)
+		assert.Equal(t, "prd", d.Env)
+	})
+	t.Run("base がデプロイブランチでなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, err := deployOf(b, pr("release/v1"), "7")
+		require.ErrorIs(t, err, errPromotionPR)
+	})
 }
 
 func Test_newPromotionAPI(t *testing.T) {
@@ -129,6 +147,7 @@ func Test_mergeSource(t *testing.T) {
 		out, err := merge(t, mergeSourceRoutes(t, r.head, r.base), r.head)
 		require.NoError(t, err)
 		assert.Contains(t, out, "線の検証が成功しています")
+		assert.Contains(t, out, "gh pr merge 7 --merge --match-head-commit "+r.head, "merge を確かめた head に限る形を出す")
 	})
 	t.Run("線の検証の run が無ければ失敗する", func(t *testing.T) {
 		t.Parallel()
@@ -149,6 +168,13 @@ func Test_mergeSource(t *testing.T) {
 		routes["GET /repos/o/r"] = ok(`{"default_branch": "hotfix/v1"}`)
 		_, err := merge(t, routes, r.head)
 		require.ErrorIs(t, err, errSource)
+	})
+	t.Run("base がデプロイブランチでなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		routes := mergeSourceRoutes(t, r.head, r.base)
+		routes[prTarget] = ok(prBody("open", false, r.head, "release/v1"))
+		_, err := merge(t, routes, r.head)
+		require.ErrorIs(t, err, errPromotionPR)
 	})
 	t.Run("Pull Request が open でなければ失敗する", func(t *testing.T) {
 		t.Parallel()
@@ -218,18 +244,51 @@ jobs:
 `
 )
 
-// reporterRoot は、admin の ruleset が required とする3つの context（deploy-source-check-admin・plan-admin-identity・
-// line-gate）を、それぞれ1つの workflow の job が持つ木。
-func reporterRoot(t *testing.T) string {
+// writeReporterTree は、admin の ruleset が required とする3つの context（deploy-source-check-admin・plan-admin-identity・
+// line-gate）を、それぞれ1つの workflow の job が持つ木を root に書く。
+func writeReporterTree(t *testing.T, root string) {
 	t.Helper()
-	root := t.TempDir()
 	writeFile(t, root, branchesFile, sourceBranches)
 	writeFile(t, root, checksdecl.File, reporterChecks)
 	writeFile(t, root, workflowsDir+"/deploy-gate-admin.yaml", gateAdminWorkflow)
 	writeFile(t, root, workflowsDir+"/line-verify.yaml", lineVerifyFixture)
 	writeFile(t, root, workflowsDir+"/pr-gate.yaml", prGateFixture)
 	writeFile(t, root, workflowsDir+"/README.md", "line-gate:\n")
+}
+
+func reporterRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	writeReporterTree(t, root)
 	return root
+}
+
+// reporterRepo は、宛先の merge の前の先頭 base（writeReporterTree の木）と、候補の木を持つ head と、base に head を merge した
+// merge commit を持つ一時のリポジトリ。candidate は head の木を変え、作業ツリーは merge の後の木のまま残す。
+type reporterRepo struct {
+	dir, base, head, merge string
+}
+
+func newReporterRepo(t *testing.T, candidate func(dir string)) reporterRepo {
+	t.Helper()
+	dir := t.TempDir()
+	gitT(t, dir, "init", "-q", "-b", "admin")
+	writeReporterTree(t, dir)
+	gitT(t, dir, "add", "-A")
+	gitT(t, dir, "commit", "-q", "-m", "base")
+	r := reporterRepo{dir: dir, base: gitT(t, dir, "rev-parse", "HEAD")}
+	gitT(t, dir, "switch", "-q", "-c", "rel")
+	writeFile(t, dir, "main.tf", "b\n")
+	if candidate != nil {
+		candidate(dir)
+	}
+	gitT(t, dir, "add", "-A")
+	gitT(t, dir, "commit", "-q", "-m", "candidate")
+	r.head = gitT(t, dir, "rev-parse", "HEAD")
+	gitT(t, dir, "switch", "-q", "admin")
+	gitT(t, dir, "merge", "-q", "--no-ff", "-m", "merge", "rel")
+	r.merge = gitT(t, dir, "rev-parse", "HEAD")
+	return r
 }
 
 type checkRunFixture struct {
@@ -247,17 +306,23 @@ func suiteTarget(id int64) string {
 	return fmt.Sprintf("GET /repos/o/r/actions/runs?check_suite_id=%d&per_page=100", id)
 }
 
-// reporterRoutes は、#7（merge 済み、head は testHead、base は admin）と、testHead の check run の一覧 runs と、check suite
+func mergedPRBody(head, merge string) string {
+	return fmt.Sprintf(`{"state": "closed", "merged": true, "merge_commit_sha": %q, "head": {"sha": %q}, "base": {"ref": "admin"}}`, merge, head)
+}
+
+// reporterRoutes は、r の #7（merge 済み、base は admin）と merge commit の親と、head の check run の一覧 runs と、check suite
 // → workflow のファイル suites の GitHub の代役の経路。
-func reporterRoutes(t *testing.T, runs []checkRunFixture, suites map[int64]string) map[string]fakeResponse {
+func reporterRoutes(t *testing.T, r reporterRepo, runs []checkRunFixture, suites map[int64]string) map[string]fakeResponse {
 	t.Helper()
 	rows := make([]any, 0, len(runs))
-	for _, r := range runs {
-		rows = append(rows, map[string]any{"id": r.id, "name": r.name, "app": map[string]any{"id": r.app}, "check_suite": map[string]any{"id": r.suite}})
+	for _, cr := range runs {
+		rows = append(rows, map[string]any{"id": cr.id, "name": cr.name, "app": map[string]any{"id": cr.app}, "check_suite": map[string]any{"id": cr.suite}})
 	}
+	tree := gitT(t, r.dir, "rev-parse", r.merge+"^{tree}")
 	routes := map[string]fakeResponse{
-		prTarget:                  ok(prBody("closed", true, testHead, "admin")),
-		checkRunsTarget(testHead): ok(mustJSON(t, map[string]any{"total_count": len(rows), "check_runs": rows})),
+		prTarget:                                ok(mergedPRBody(r.head, r.merge)),
+		"GET /repos/o/r/git/commits/" + r.merge: ok(fmt.Sprintf(`{"sha": %q, "tree": {"sha": %q}, "parents": [{"sha": %q}, {"sha": %q}]}`, r.merge, tree, r.base, r.head)),
+		checkRunsTarget(r.head):                 ok(mustJSON(t, map[string]any{"total_count": len(rows), "check_runs": rows})),
 	}
 	for id, path := range suites {
 		routes[suiteTarget(id)] = ok(mustJSON(t, map[string]any{"total_count": 1, "workflow_runs": []any{map[string]any{"id": id + 1000, "check_suite_id": id, "path": path}}}))
@@ -278,23 +343,46 @@ var expectedSuites = map[int64]string{100: workflowsDir + "/line-verify.yaml", 2
 func Test_mergedReporters(t *testing.T) {
 	t.Parallel()
 
-	root := reporterRoot(t)
-	check := func(t *testing.T, routes map[string]fakeResponse) (string, *fakeGitHub, error) {
+	r := newReporterRepo(t, nil)
+	check := func(t *testing.T, r reporterRepo, routes map[string]fakeResponse) (string, *fakeGitHub, error) {
 		t.Helper()
 		f, c := newFakeGitHub(t, routes)
 		var out bytes.Buffer
-		err := mergedReporters(root, c, repo, "7", testHead, &out)
+		err := mergedReporters(r.dir, c, repo, "7", r.head, realGit, &out)
 		return out.String(), f, err
 	}
 
 	t.Run("required の名前の check をどれも期待する workflow が報告していれば成功する", func(t *testing.T) {
 		t.Parallel()
-		out, f, err := check(t, reporterRoutes(t, expectedRuns, expectedSuites))
+		out, f, err := check(t, r, reporterRoutes(t, r, expectedRuns, expectedSuites))
 		require.NoError(t, err)
-		assert.Contains(t, out, "required の名前の check 3 件は、どれも期待する workflow が報告しています")
-		for _, r := range f.requests {
-			assert.NotEqual(t, strings.TrimPrefix(suiteTarget(300), "GET "), r.target, "required でない名前の check の報告元は読まない")
+		assert.Contains(t, out, "required の名前の check 3 件は、どれも期待する workflow（merge の前の先頭 "+r.base[:7]+" の木）が報告しています")
+		for _, req := range f.requests {
+			assert.NotEqual(t, strings.TrimPrefix(suiteTarget(300), "GET "), req.target, "required でない名前の check の報告元は読まない")
 		}
+	})
+
+	// 候補の木（作業ツリー）が workflow と宣言を動かしても、期待は merge の前の先頭の木から導く。
+	moved := newReporterRepo(t, func(dir string) {
+		writeFile(t, dir, workflowsDir+"/line-verify.yaml", strings.Replace(lineVerifyFixture, "  line-gate:\n", "  other:\n", 1))
+		writeFile(t, dir, workflowsDir+"/evil.yaml", "on:\n  pull_request:\njobs:\n  line-gate:\n    runs-on: x\n")
+		writeFile(t, dir, checksdecl.File, strings.Replace(reporterChecks, `"contexts": ["plan-admin-identity"]`, `"contexts": ["plan-admin-x"]`, 1))
+		writeFile(t, dir, branchesFile, strings.Replace(sourceBranches, `{"branch": "admin", "env": "admin", "from": ["release/"]}, `, "", 1))
+	})
+	t.Run("候補の木が workflow と宣言を動かしても、merge の前の先頭の木の期待で照らす", func(t *testing.T) {
+		t.Parallel()
+		require.FileExists(t, filepath.Join(moved.dir, workflowsDir, "evil.yaml"), "作業ツリーは候補の木である")
+		out, _, err := check(t, moved, reporterRoutes(t, moved, expectedRuns, expectedSuites))
+		require.NoError(t, err)
+		assert.Contains(t, out, "3 件")
+	})
+	t.Run("候補の木で line-gate を名乗る workflow の報告は、期待する workflow のほかとして落とす", func(t *testing.T) {
+		t.Parallel()
+		runs := append([]checkRunFixture{{9, "line-gate", githubActionsAppID, 900}}, expectedRuns...)
+		suites := map[int64]string{100: expectedSuites[100], 200: expectedSuites[200], 900: workflowsDir + "/evil.yaml"}
+		out, _, err := check(t, moved, reporterRoutes(t, moved, runs, suites))
+		require.ErrorIs(t, err, errReporter)
+		assert.Contains(t, out, "check run 9（line-gate）を .github/workflows/evil.yaml が報告しています（期待するのは .github/workflows/line-verify.yaml）")
 	})
 
 	mismatched := map[string]struct {
@@ -334,7 +422,7 @@ func Test_mergedReporters(t *testing.T) {
 	for name, tc := range mismatched {
 		t.Run(name+"なら失敗する", func(t *testing.T) {
 			t.Parallel()
-			out, _, err := check(t, reporterRoutes(t, tc.runs, tc.suites))
+			out, _, err := check(t, r, reporterRoutes(t, r, tc.runs, tc.suites))
 			require.ErrorIs(t, err, errReporter)
 			assert.Contains(t, out, tc.want)
 		})
@@ -342,34 +430,132 @@ func Test_mergedReporters(t *testing.T) {
 
 	t.Run("merge されていなければ、check run を読まずに失敗する", func(t *testing.T) {
 		t.Parallel()
-		routes := reporterRoutes(t, expectedRuns, expectedSuites)
-		routes[prTarget] = ok(prBody("open", false, testHead, "admin"))
-		_, f, err := check(t, routes)
+		routes := reporterRoutes(t, r, expectedRuns, expectedSuites)
+		routes[prTarget] = ok(prBody("open", false, r.head, "admin"))
+		_, f, err := check(t, r, routes)
 		require.ErrorIs(t, err, errPromotionPR)
 		assert.Equal(t, 1, requestCount(f))
 	})
+	t.Run("merge commit の第2親が head でなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		routes := reporterRoutes(t, r, expectedRuns, expectedSuites)
+		routes["GET /repos/o/r/git/commits/"+r.merge] = ok(strings.Replace(routes["GET /repos/o/r/git/commits/"+r.merge].body, r.head, r.base, 1))
+		_, _, err := check(t, r, routes)
+		require.ErrorIs(t, err, errPromotionPR)
+	})
+	t.Run("merge commit が merge でなければ（親が1つ）失敗する", func(t *testing.T) {
+		t.Parallel()
+		routes := reporterRoutes(t, r, expectedRuns, expectedSuites)
+		routes["GET /repos/o/r/git/commits/"+r.merge] = ok(fmt.Sprintf(`{"sha": %q, "tree": {"sha": %q}, "parents": [{"sha": %q}]}`, r.merge, strings.Repeat("a", 40), r.head))
+		_, _, err := check(t, r, routes)
+		require.ErrorIs(t, err, errPromotionPR)
+	})
+	t.Run("merge の前の先頭の object が手元に無ければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		routes := reporterRoutes(t, r, expectedRuns, expectedSuites)
+		absent := strings.Repeat("9", 40)
+		routes["GET /repos/o/r/git/commits/"+r.merge] = ok(fmt.Sprintf(`{"sha": %q, "tree": {"sha": %q}, "parents": [{"sha": %q}, {"sha": %q}]}`, r.merge, strings.Repeat("a", 40), absent, r.head))
+		_, _, err := check(t, r, routes)
+		require.ErrorIs(t, err, errSourceGit)
+	})
+	t.Run("宛先が merge の前の先頭の宣言でデプロイブランチでなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		routes := reporterRoutes(t, r, expectedRuns, expectedSuites)
+		routes[prTarget] = ok(strings.Replace(mergedPRBody(r.head, r.merge), `"ref": "admin"`, `"ref": "release/v1"`, 1))
+		_, _, err := check(t, r, routes)
+		require.ErrorIs(t, err, errPromotionPR)
+	})
 	t.Run("check run の一覧を読み切れなければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		routes := reporterRoutes(t, expectedRuns, expectedSuites)
-		routes[checkRunsTarget(testHead)] = ok(strings.Replace(routes[checkRunsTarget(testHead)].body, `"total_count":4`, `"total_count":5`, 1))
-		_, _, err := check(t, routes)
+		routes := reporterRoutes(t, r, expectedRuns, expectedSuites)
+		routes[checkRunsTarget(r.head)] = ok(strings.Replace(routes[checkRunsTarget(r.head)].body, `"total_count":4`, `"total_count":5`, 1))
+		_, _, err := check(t, r, routes)
 		require.ErrorIs(t, err, ghactions.ErrAPI)
 	})
 	t.Run("check suite の run を1つに決められなければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		routes := reporterRoutes(t, expectedRuns, expectedSuites)
+		routes := reporterRoutes(t, r, expectedRuns, expectedSuites)
 		routes[suiteTarget(100)] = fakeResponse{status: http.StatusInternalServerError, body: "{}"}
-		_, _, err := check(t, routes)
+		_, _, err := check(t, r, routes)
 		require.ErrorIs(t, err, ghactions.ErrAPI)
 	})
-	t.Run("期待する workflow を宣言から1つに決められなければ、問い合わせずに失敗する", func(t *testing.T) {
+	t.Run("期待する workflow を merge の前の先頭の木から1つに決められなければ、check run を読まずに失敗する", func(t *testing.T) {
 		t.Parallel()
-		dup := reporterRoot(t)
-		writeFile(t, dup, workflowsDir+"/pr-gate.yaml", prGateFixture+"  line-gate:\n    runs-on: x\n")
-		f, c := newFakeGitHub(t, reporterRoutes(t, expectedRuns, expectedSuites))
-		err := mergedReporters(dup, c, repo, "7", testHead, &bytes.Buffer{})
+		dup := newReporterRepo(t, nil)
+		writeFile(t, dup.dir, workflowsDir+"/pr-gate.yaml", prGateFixture+"  line-gate:\n    runs-on: x\n")
+		gitT(t, dup.dir, "commit", "-q", "-am", "dup")
+		dup.base = gitT(t, dup.dir, "rev-parse", "HEAD")
+		f, c := newFakeGitHub(t, reporterRoutes(t, dup, expectedRuns, expectedSuites))
+		err := mergedReporters(dup.dir, c, repo, "7", dup.head, realGit, &bytes.Buffer{})
 		require.ErrorIs(t, err, errNoReporter)
-		assert.Equal(t, 1, requestCount(f), "Pull Request のほかは読まない")
+		for _, req := range f.requests {
+			assert.NotContains(t, req.target, "/check-runs", "check run は読まない")
+		}
+	})
+	t.Run("token が無ければ問い合わせずに errNoToken", func(t *testing.T) {
+		t.Parallel()
+		f, c := newFakeGitHub(t, map[string]fakeResponse{})
+		c.token = ""
+		require.ErrorIs(t, mergedReporters(r.dir, c, repo, "7", r.head, realGit, &bytes.Buffer{}), errNoToken)
+		assert.Zero(t, requestCount(f))
+	})
+}
+
+func Test_trustedRoot(t *testing.T) {
+	t.Parallel()
+
+	moved := newReporterRepo(t, func(dir string) {
+		writeFile(t, dir, workflowsDir+"/evil.yaml", "on:\n  pull_request:\njobs:\n  line-gate:\n    runs-on: x\n")
+		writeFile(t, dir, workflowsDir+"/nested/deep.yaml", "jobs:\n  x:\n    runs-on: x\n")
+		writeFile(t, dir, workflowsDir+"/dir.yaml/inner.yaml", "jobs:\n  x:\n    runs-on: x\n")
+	})
+
+	t.Run("commit の宣言と直下の workflow だけを、作業ツリーでなく object から書き出す", func(t *testing.T) {
+		t.Parallel()
+		dir, cleanup, err := trustedRoot(git, moved.dir, moved.base)
+		require.NoError(t, err)
+		t.Cleanup(cleanup)
+		for _, f := range []string{branchesFile, checksdecl.File, workflowsDir + "/line-verify.yaml", workflowsDir + "/deploy-gate-admin.yaml", workflowsDir + "/pr-gate.yaml"} {
+			assert.FileExists(t, filepath.Join(dir, f))
+		}
+		assert.NoFileExists(t, filepath.Join(dir, workflowsDir, "evil.yaml"), "merge の後の木の workflow は書き出さない")
+		assert.NoFileExists(t, filepath.Join(dir, workflowsDir, "README.md"), "workflow でないファイルは書き出さない")
+		body, err := os.ReadFile(filepath.Join(dir, workflowsDir, "line-verify.yaml"))
+		require.NoError(t, err)
+		assert.Equal(t, lineVerifyFixture, string(body))
+	})
+	t.Run("直下より深い workflow と blob でない項目は書き出さない", func(t *testing.T) {
+		t.Parallel()
+		dir, cleanup, err := trustedRoot(git, moved.dir, moved.head)
+		require.NoError(t, err)
+		t.Cleanup(cleanup)
+		assert.FileExists(t, filepath.Join(dir, workflowsDir, "evil.yaml"))
+		assert.NoDirExists(t, filepath.Join(dir, workflowsDir, "nested"))
+		assert.NoFileExists(t, filepath.Join(dir, workflowsDir, "dir.yaml"), "名前が .yaml でもディレクトリ（tree）は workflow でない")
+	})
+	t.Run("後片付けで書き出した置き場を消す", func(t *testing.T) {
+		t.Parallel()
+		dir, cleanup, err := trustedRoot(git, moved.dir, moved.base)
+		require.NoError(t, err)
+		cleanup()
+		assert.NoDirExists(t, dir)
+	})
+	t.Run("commit が完全な SHA でなければ git を呼ばずに失敗する", func(t *testing.T) {
+		t.Parallel()
+		called := false
+		_, _, err := trustedRoot(func(string, ...string) (string, error) { called = true; return "", nil }, moved.dir, "admin")
+		require.ErrorIs(t, err, errSourceGit)
+		assert.False(t, called)
+	})
+	t.Run("宣言の object が無ければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		bare := t.TempDir()
+		gitT(t, bare, "init", "-q", "-b", "x")
+		writeFile(t, bare, workflowsDir+"/a.yaml", "jobs:\n")
+		gitT(t, bare, "add", "-A")
+		gitT(t, bare, "commit", "-q", "-m", "no-decl")
+		_, _, err := trustedRoot(git, bare, gitT(t, bare, "rev-parse", "HEAD"))
+		require.ErrorIs(t, err, errSourceGit)
 	})
 }
 

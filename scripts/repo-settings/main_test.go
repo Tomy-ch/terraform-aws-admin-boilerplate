@@ -18,6 +18,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/cooldown"
+	"terraform-aws-boilerplate/scripts/lib/ghactions"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
@@ -295,6 +296,20 @@ func Test_run(t *testing.T) {
 		require.ErrorIs(t, err, errSource)
 		err = run([]string{"source", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), c, &bytes.Buffer{})
 		require.ErrorIs(t, err, errNoRepo, "-repo が無ければ線の検証を読めない")
+
+		noToken := c
+		noToken.token = ""
+		err = run([]string{"source", "-repo=o/r", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), noToken, &bytes.Buffer{})
+		require.ErrorIs(t, err, errNoToken, "token が無ければ線の検証を読めない")
+
+		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+			denied := lineRoutes(t, "release/v1", head, lineRun{})
+			denied[lineRunsTarget("release/v1", head)] = fakeResponse{status: status, body: `{"message": "Bad credentials"}`}
+			_, dc := newFakeGitHub(t, denied)
+			err = run([]string{"source", "-repo=o/r", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), dc, &bytes.Buffer{})
+			require.ErrorIs(t, err, ghactions.ErrAPI, "認証を拒まれた応答を成功とも不成功とも読まない（HTTP %d）", status)
+			require.NotErrorIs(t, err, errLineVerify)
+		}
 	})
 	t.Run("merge-source と merged-reporters は -repo が無ければ errNoRepo", func(t *testing.T) {
 		t.Parallel()
@@ -302,16 +317,25 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, run([]string{sub, "-pr", "1", "-head", strings.Repeat("a", 40)}, fixedWD(t.TempDir()), githubClient{token: "t"}, &bytes.Buffer{}), errNoRepo)
 		}
 	})
-	t.Run("merge-source と merged-reporters は -pr と -head を受け付け、Pull Request の読み取りまで届く", func(t *testing.T) {
+	t.Run("merge-source は -pr と -head の昇格の出所の検査を取り直し、merge の形を出す", func(t *testing.T) {
 		t.Parallel()
-		root := writeRepo(t, syncedCommon)
-		for _, sub := range []string{"merge-source", "merged-reporters"} {
-			f, c := newFakeGitHub(t, map[string]fakeResponse{})
-			err := run([]string{sub, "-repo=o/r", "-pr", "7", "-head", strings.Repeat("a", 40)}, fixedWD(root), c, &bytes.Buffer{})
-			require.Error(t, err)
-			require.NotEmpty(t, f.requests)
-			assert.Equal(t, "/repos/o/r/pulls/7", f.requests[0].target)
-		}
+		r := newSourceRepo(t)
+		_, c := newFakeGitHub(t, mergeSourceRoutes(t, r.head, r.base))
+		var out bytes.Buffer
+		require.NoError(t, run([]string{"merge-source", "-repo=o/r", "-pr", "7", "-head", r.head}, fixedWD(r.dir), c, &out))
+		assert.Contains(t, out.String(), "--match-head-commit "+r.head)
+		require.ErrorIs(t, run([]string{"merged-reporters", "-repo=o/r", "-pr", "7", "-head", r.head}, fixedWD(r.dir), c, &bytes.Buffer{}), errPromotionPR,
+			"open な Pull Request を merged-reporters は受け付けない")
+	})
+	t.Run("merged-reporters は -pr と -head の merge の後の報告元を照らす", func(t *testing.T) {
+		t.Parallel()
+		r := newReporterRepo(t, nil)
+		_, c := newFakeGitHub(t, reporterRoutes(t, r, expectedRuns, expectedSuites))
+		var out bytes.Buffer
+		require.NoError(t, run([]string{"merged-reporters", "-repo=o/r", "-pr", "7", "-head", r.head}, fixedWD(r.dir), c, &out))
+		assert.Contains(t, out.String(), "required の名前の check 3 件")
+		require.ErrorIs(t, run([]string{"merge-source", "-repo=o/r", "-pr", "7", "-head", r.head}, fixedWD(r.dir), c, &bytes.Buffer{}), errPromotionPR,
+			"merge 済みの Pull Request を merge-source は受け付けない")
 	})
 	t.Run("usage はすべてのサブコマンドを名指す", func(t *testing.T) {
 		t.Parallel()

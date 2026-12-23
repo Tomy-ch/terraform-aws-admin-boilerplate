@@ -68,15 +68,14 @@ func verifyLine(a ghactions.API, line, sha string) error {
 	return xerrors.Wrapf(errLineVerify, "%s", strings.Join(reasons, "; "))
 }
 
-// lineRunFailure は、一覧の run を読み直し、成功と数えられなければその理由を、数えられれば空を返します。
+// lineRunFailure は、一覧の run を読み直し、成功と数えられなければその理由を、数えられれば空を返します。job の結果を読んだ後に
+// run をもう一度読み、attempt・status・conclusion が変わっていれば（確かめの間に再実行が始まった）成功と数えない。
 func lineRunFailure(a ghactions.API, listed ghactions.Run, line, sha string) (string, error) {
-	var r ghactions.Run
-	if err := a.One(fmt.Sprintf("/actions/runs/%d", listed.ID), &r); err != nil {
+	r, err := readRunDetail(a, listed.ID)
+	if err != nil {
 		return "", err
 	}
 	switch {
-	case r.ID != listed.ID:
-		return "", xerrors.Wrapf(ghactions.ErrAPI, "run %d を問うて run %d が返りました", listed.ID, r.ID)
 	case r.Event != "push" || r.HeadBranch != line || r.HeadSHA != sha || r.Path != lineVerifyPath:
 		return fmt.Sprintf("run %d は %s への push の %s ではありません（event %q・branch %q・head %q・path %q）",
 			r.ID, line, lineVerifyPath, r.Event, r.HeadBranch, r.HeadSHA, r.Path), nil
@@ -92,5 +91,45 @@ func lineRunFailure(a ghactions.API, listed ghactions.Run, line, sha string) (st
 	if got := jobs[contextLineGate]; got != ghactions.JobSuccess {
 		return fmt.Sprintf("run %d の attempt %d の job %s は %s です", r.ID, r.RunAttempt, contextLineGate, got), nil
 	}
+	again, err := readRunDetail(a, r.ID)
+	if err != nil {
+		return "", err
+	}
+	if again.RunAttempt != r.RunAttempt || again.Status != r.Status || again.Conclusion != r.Conclusion {
+		return fmt.Sprintf("run %d が確かめの間に変わりました（attempt %d→%d・status %q→%q・conclusion %q→%q）",
+			r.ID, r.RunAttempt, again.RunAttempt, r.Status, again.Status, r.Conclusion, again.Conclusion), nil
+	}
 	return "", nil
+}
+
+// readRunDetail は、run id を読み直します。id が問いと違う、event・head_branch・head_sha・path・status が無いか空、
+// run_attempt が無いか1未満、completed なのに conclusion が無いか空、のどれかなら [ghactions.ErrAPI] —— 欠けた記録を
+// 「問いと合わない run」と読むと、ほかの run の成功で通ってしまい、読めなかったことが消える。
+func readRunDetail(a ghactions.API, id int64) (ghactions.Run, error) {
+	var d struct {
+		ID         *int64  `json:"id"`
+		RunAttempt *int    `json:"run_attempt"`
+		HeadSHA    *string `json:"head_sha"`
+		HeadBranch *string `json:"head_branch"`
+		Event      *string `json:"event"`
+		Path       *string `json:"path"`
+		Status     *string `json:"status"`
+		Conclusion *string `json:"conclusion"`
+	}
+	if err := a.One(fmt.Sprintf("/actions/runs/%d", id), &d); err != nil {
+		return ghactions.Run{}, err
+	}
+	present := func(s *string) bool { return s != nil && *s != "" }
+	switch {
+	case d.ID == nil || *d.ID != id:
+		return ghactions.Run{}, xerrors.Wrapf(ghactions.ErrAPI, "run %d を問うて別の run が返りました", id)
+	case d.RunAttempt == nil || *d.RunAttempt < 1 || !present(d.HeadSHA) || !present(d.HeadBranch) || !present(d.Event) ||
+		!present(d.Path) || !present(d.Status) || (*d.Status == "completed" && !present(d.Conclusion)):
+		return ghactions.Run{}, xerrors.Wrapf(ghactions.ErrAPI, "run %d の記録が欠けています", id)
+	}
+	r := ghactions.Run{ID: id, RunAttempt: *d.RunAttempt, HeadSHA: *d.HeadSHA, HeadBranch: *d.HeadBranch, Event: *d.Event, Path: *d.Path, Status: *d.Status}
+	if d.Conclusion != nil {
+		r.Conclusion = *d.Conclusion
+	}
+	return r, nil
 }

@@ -12,7 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/ghactions"
+	"terraform-aws-boilerplate/scripts/lib/workdir"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -29,9 +32,10 @@ var (
 
 // promotionPR は、昇格の Pull Request の、確かめに使う欄。
 type promotionPR struct {
-	State  string `json:"state"`
-	Merged *bool  `json:"merged"`
-	Head   *struct {
+	State          string  `json:"state"`
+	Merged         *bool   `json:"merged"`
+	MergeCommitSHA *string `json:"merge_commit_sha"`
+	Head           *struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
 	Base *struct {
@@ -39,26 +43,32 @@ type promotionPR struct {
 	} `json:"base"`
 }
 
-// readPromotionPR は、Pull Request number を読み、head が head と一致し、base がデプロイブランチであることを確かめて、その
-// base のデプロイブランチの名前を返します。
-func readPromotionPR(a ghactions.API, b branches, number, head string) (promotionPR, string, error) {
+// fetchPromotionPR は、Pull Request number を読み、head が head と一致することを確かめて返します。base がデプロイブランチで
+// あることは、呼び手が信頼する宣言で確かめる。
+func fetchPromotionPR(a ghactions.API, number, head string) (promotionPR, error) {
 	if _, err := strconv.ParseUint(number, 10, 31); err != nil || number == "0" || !sourceSHAFormat.MatchString(head) {
-		return promotionPR{}, "", xerrors.Wrapf(errUsage, "-pr %q・-head %q", number, head)
+		return promotionPR{}, xerrors.Wrapf(errUsage, "-pr %q・-head %q", number, head)
 	}
 	var pr promotionPR
 	if err := a.One("/pulls/"+number, &pr); err != nil {
-		return promotionPR{}, "", err
+		return promotionPR{}, err
 	}
 	if pr.Head == nil || pr.Base == nil || pr.Merged == nil || pr.State == "" {
-		return promotionPR{}, "", xerrors.Wrapf(ghactions.ErrAPI, "Pull Request #%s の state・merged・head・base を読めません", number)
+		return promotionPR{}, xerrors.Wrapf(ghactions.ErrAPI, "Pull Request #%s の state・merged・head・base を読めません", number)
 	}
 	if pr.Head.SHA != head {
-		return promotionPR{}, "", xerrors.Wrapf(errPromotionPR, "#%s の head は %s で、指定の %s ではありません", number, pr.Head.SHA, head)
+		return promotionPR{}, xerrors.Wrapf(errPromotionPR, "#%s の head は %s で、指定の %s ではありません", number, pr.Head.SHA, head)
 	}
-	if _, ok := b.DeployForBranch(pr.Base.Ref); !ok {
-		return promotionPR{}, "", xerrors.Wrapf(errPromotionPR, "#%s の base %s はデプロイブランチではありません", number, pr.Base.Ref)
+	return pr, nil
+}
+
+// deployOf は、Pull Request の base が b のデプロイブランチであればそれを返し、でなければ errPromotionPR を返します。
+func deployOf(b branches, pr promotionPR, number string) (branchdecl.DeployBranch, error) {
+	d, ok := b.DeployForBranch(pr.Base.Ref)
+	if !ok {
+		return branchdecl.DeployBranch{}, xerrors.Wrapf(errPromotionPR, "#%s の base %s はデプロイブランチではありません", number, pr.Base.Ref)
 	}
-	return pr, pr.Base.Ref, nil
+	return d, nil
 }
 
 func newPromotionAPI(c githubClient, repo string) (ghactions.API, error) {
@@ -81,10 +91,15 @@ func mergeSource(root string, c githubClient, repo, number, head string, ops git
 	if err != nil {
 		return err
 	}
-	pr, base, err := readPromotionPR(a, b, number, head)
+	pr, err := fetchPromotionPR(a, number, head)
 	if err != nil {
 		return err
 	}
+	d, err := deployOf(b, pr, number)
+	if err != nil {
+		return err
+	}
+	base := d.Branch
 	if pr.State != "open" {
 		return xerrors.Wrapf(errPromotionPR, "#%s は open ではありません（state %q）", number, pr.State)
 	}
@@ -102,39 +117,64 @@ func mergeSource(root string, c githubClient, repo, number, head string, ops git
 		return err
 	}
 	verify := func(line, sha string) error { return verifyLine(a, line, sha) }
-	return checkSource(root, sourceRequest{base: base, baseSHA: tip, headSHA: head, def: meta.DefaultBranch}, ops, verify, out)
+	if err := checkSource(root, sourceRequest{base: base, baseSHA: tip, headSHA: head, def: meta.DefaultBranch}, ops, verify, out); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "merge は、確かめた head に限って行う: gh pr merge %s --merge --match-head-commit %s\n", number, head)
+	return nil
 }
 
 // mergedReporters は、merge した昇格の Pull Request number（head が head）について、宛先の ruleset が required とする各
 // context の名前の check run を head の commit からすべて読み、どれも、その context を報告する workflow のファイル
 // （[expectedReporters]）の run から GitHub Actions が出したものであることを確かめます。違うものがあるか、check run を1つも
 // 持たない context があれば errReporter。
-func mergedReporters(root string, c githubClient, repo, number, head string, out io.Writer) error {
-	b, err := readBranches(root)
-	if err != nil {
-		return err
-	}
-	checks, err := readChecks(root)
-	if err != nil {
-		return err
-	}
+//
+// 期待（宛先・required の context・報告する workflow）は、作業ツリーではなく、merge commit の第1親（merge の前の宛先の
+// 先頭）の木を、root の clone の git の object から読んで導く（[trustedRoot]）。作業ツリーは昇格した（まだ信頼しない）木で
+// ありうる。呼び手は先に fetch しておく。
+func mergedReporters(root string, c githubClient, repo, number, head string, ops gitOps, out io.Writer) error {
 	a, err := newPromotionAPI(c, repo)
 	if err != nil {
 		return err
 	}
-	pr, base, err := readPromotionPR(a, b, number, head)
+	pr, err := fetchPromotionPR(a, number, head)
 	if err != nil {
 		return err
 	}
-	if !*pr.Merged {
-		return xerrors.Wrapf(errPromotionPR, "#%s は merge されていません", number)
+	if !*pr.Merged || pr.MergeCommitSHA == nil || !sourceSHAFormat.MatchString(*pr.MergeCommitSHA) {
+		return xerrors.Wrapf(errPromotionPR, "#%s は merge されていないか、merge commit を読めません", number)
 	}
-	d, _ := b.DeployForBranch(base)
+	merge, err := ghactions.CommitOf(a, *pr.MergeCommitSHA)
+	if err != nil {
+		return err
+	}
+	if len(merge.Parents) != 2 || merge.Parents[1] != head {
+		return xerrors.Wrapf(errPromotionPR, "#%s の merge commit %s は、第2親を head %s に持つ merge ではありません（親 %v）", number, *pr.MergeCommitSHA, head, merge.Parents)
+	}
+	trusted := merge.Parents[0]
+	tdir, cleanup, err := trustedRoot(ops.run, root, trusted)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	b, err := readBranches(tdir)
+	if err != nil {
+		return err
+	}
+	checks, err := readChecks(tdir)
+	if err != nil {
+		return err
+	}
+	d, err := deployOf(b, pr, number)
+	if err != nil {
+		return err
+	}
+	base := d.Branch
 	contexts, err := deployContexts(d.Env, checks)
 	if err != nil {
 		return err
 	}
-	expected, err := expectedReporters(root, contexts)
+	expected, err := expectedReporters(tdir, contexts)
 	if err != nil {
 		return err
 	}
@@ -179,9 +219,57 @@ func mergedReporters(root string, c githubClient, repo, number, head string, out
 		}
 		return xerrors.Wrapf(errReporter, "%s の #%s の head %s で %d 件", base, number, head[:7], len(findings))
 	}
-	fmt.Fprintf(out, "✅ %s: %s の #%s の head %s の required の名前の check %d 件は、どれも期待する workflow が報告しています\n",
-		toolName, base, number, head[:7], counted)
+	fmt.Fprintf(out, "✅ %s: %s の #%s の head %s の required の名前の check %d 件は、どれも期待する workflow（merge の前の先頭 %s の木）が報告しています\n",
+		toolName, base, number, head[:7], counted, trusted[:7])
 	return nil
+}
+
+// trustedFiles は、trustedRoot が commit から書き出す宣言。
+var trustedFiles = []string{branchesFile, checksdecl.File}
+
+// trustedRoot は、手元の clone dir の commit sha の宣言（trustedFiles）と、workflowsDir の直下の workflow（git ls-tree を
+// 再帰せずに読んだ項目のうち、mode が 100644 か 100755（通常のファイルの blob）で、.yaml か .yml のもの）を、git の object から一時ディレクトリへ書き出し、その置き場と後片付けを返します。
+// 作業ツリーは読まない。object が無ければ（fetch していない）失敗する。
+func trustedRoot(run func(dir string, args ...string) (string, error), dir, sha string) (string, func(), error) {
+	if !sourceSHAFormat.MatchString(sha) {
+		return "", nil, xerrors.Wrapf(errSourceGit, "信頼する commit %q が完全な SHA ではありません", sha)
+	}
+	out, cleanup, err := workdir.Temp("", "repo-settings-trusted-")
+	if err != nil {
+		return "", nil, xerrors.Wrap(err, "一時ディレクトリの作成")
+	}
+	files := map[string]string{}
+	for _, f := range trustedFiles {
+		files[f] = sha + ":" + f
+	}
+	listing, err := run(dir, "ls-tree", "-z", sha, "--", workflowsDir+"/")
+	if err != nil {
+		cleanup()
+		return "", nil, xerrors.Wrapf(errSourceGit, "%s の %s を読めません: %v", sha, workflowsDir, err)
+	}
+	for _, rec := range strings.Split(strings.TrimSuffix(listing, "\x00"), "\x00") {
+		meta, name, ok := strings.Cut(rec, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 3 || (f[0] != "100644" && f[0] != "100755") ||
+			(!strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml")) {
+			continue
+		}
+		files[name] = f[2]
+	}
+	for name, obj := range files {
+		body, err := run(dir, "cat-file", "blob", obj)
+		if err == nil {
+			err = os.MkdirAll(filepath.Join(out, filepath.Dir(name)), 0o750)
+		}
+		if err == nil {
+			err = os.WriteFile(filepath.Join(out, name), []byte(body), 0o600)
+		}
+		if err != nil {
+			cleanup()
+			return "", nil, xerrors.Wrapf(errSourceGit, "%s の %s を書き出せません: %v", sha, name, err)
+		}
+	}
+	return out, cleanup, nil
 }
 
 // expectedReporters は、contexts の各々について、その名前の job を持つ workflow のファイルを root の .github/workflows から

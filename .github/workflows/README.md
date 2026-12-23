@@ -336,10 +336,18 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   照合されず、head の木の `pull_request` の workflow が同じ名前の job を走らせても満たせる。`deploy-source-check-<env>` は、
   上の3つに加えて、head の commit にデフォルトブランチへの push で起動した `line-verify.yaml` の run が在り、その最新の
   attempt が成功し、その attempt の job `line-gate` が成功していることを、GitHub が run に付ける起動のイベント・ブランチ・
-  workflow のファイル・attempt と job の結論で確かめる。昇格の merge は、どのデプロイブランチでも、merge の直前に
-  `git fetch origin` の後で `make promotion-source-check PR=<番号> HEAD=<SHA>` を打ち、0 のときだけ行う（job の定義は
-  head の木のものなので、同じ確かめを今の状態で取り直す）。merge の後には `make promotion-reporter-check PR=<番号> HEAD=<SHA>`
-  を打ち、required の名前の check を期待する workflow のほかが報告していれば、知らせて次の昇格を止める
+  workflow のファイル・attempt と job の結論で確かめる。job の結果を読んだ後に run を読み直し、attempt・status・conclusion が
+  変わっていれば（再実行が始まった）成功と数えない。記録の欄が欠けた run は、ほかの run が成功していても読めない誤りにする
+- **昇格の merge の手順（ADR-0603 決定31）。** どのデプロイブランチでも次の順に行う。job の定義は head の木のものなので、
+  同じ確かめを手元で取り直し、merge を確かめた head に固定する
+  1. `git fetch origin` の後で `make promotion-source-check PR=<番号> HEAD=<SHA>` を打ち、0 のときだけ進む。成功すると、
+     最後に merge のコマンドを出す
+  2. merge は、確かめた head に限って行う: `gh pr merge <番号> --merge --match-head-commit <SHA>`。head が動いていれば
+     GitHub が merge を拒む
+  3. merge の後に `git fetch origin` を打ち、`make promotion-reporter-check PR=<番号> HEAD=<SHA>` を打つ。期待（宛先・
+     required の context・それを報告する workflow のファイル）は、作業ツリーではなく merge commit の第1親（merge の前の宛先の
+     先頭）の木を git の object から読んで導く —— 作業ツリーは、昇格した、まだ信頼しない木でありうる。required の名前の
+     check を期待する workflow のほかが報告していれば、知らせて次の昇格を止める
 - **デプロイブランチはどれも env を持つ（ADR-0603 決定36）。** 出所の検査を課すのは env を持つデプロイブランチの ruleset
   なので、`make repo-settings-check` が env を持たないデプロイブランチを落とす
 - **止めるときは、`admin` 宛の Pull Request を merge しない。** 後続の apply は `admin` への merge でだけ起きる

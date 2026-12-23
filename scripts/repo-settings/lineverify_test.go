@@ -186,6 +186,102 @@ func Test_verifyLine(t *testing.T) {
 	}
 }
 
+// dropField は、run の読み直しの応答から欄 field を外した本体を返す。
+func dropField(t *testing.T, body, field string) string {
+	t.Helper()
+	var m map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &m))
+	delete(m, field)
+	return mustJSON(t, m)
+}
+
+func Test_verifyLine_readsAgain(t *testing.T) {
+	t.Parallel()
+
+	t.Run("job を読んだ後に run の attempt が変われば（再実行が始まった）成功と数えず失敗する", func(t *testing.T) {
+		t.Parallel()
+		f, c := newFakeGitHub(t, lineRoutes(t, testLine, testHead, lineRun{}))
+		f.later["GET /repos/o/r/actions/runs/11"] = ok(mustJSON(t, map[string]any{
+			"id": 11, "run_attempt": 2, "head_sha": testHead, "head_branch": testLine, "event": "push",
+			"path": lineVerifyPath, "status": "in_progress", "conclusion": nil,
+		}))
+		err := githubLineVerifier(c, repo)(testLine, testHead)
+		require.ErrorIs(t, err, errLineVerify)
+		assert.Contains(t, err.Error(), "確かめの間に変わりました")
+	})
+	t.Run("job を読んだ後に attempt だけが変わっても（再実行が成功で終わっていても）成功と数えない", func(t *testing.T) {
+		t.Parallel()
+		f, c := newFakeGitHub(t, lineRoutes(t, testLine, testHead, lineRun{}))
+		f.later["GET /repos/o/r/actions/runs/11"] = ok(strings.Replace(f.routes["GET /repos/o/r/actions/runs/11"].body, `"run_attempt":1`, `"run_attempt":2`, 1))
+		err := githubLineVerifier(c, repo)(testLine, testHead)
+		require.ErrorIs(t, err, errLineVerify)
+		assert.Contains(t, err.Error(), "attempt 1→2")
+	})
+	t.Run("job を読んだ後に conclusion だけが変わっても成功と数えない", func(t *testing.T) {
+		t.Parallel()
+		f, c := newFakeGitHub(t, lineRoutes(t, testLine, testHead, lineRun{}))
+		f.later["GET /repos/o/r/actions/runs/11"] = ok(strings.Replace(f.routes["GET /repos/o/r/actions/runs/11"].body, `"conclusion":"success"`, `"conclusion":"failure"`, 1))
+		err := githubLineVerifier(c, repo)(testLine, testHead)
+		require.ErrorIs(t, err, errLineVerify)
+	})
+	t.Run("記録の欠けた run と成功した run が並べば、成功した run で通さずに読めない誤りにする", func(t *testing.T) {
+		t.Parallel()
+		routes := lineRoutes(t, testLine, testHead, lineRun{id: 11}, lineRun{id: 12})
+		routes["GET /repos/o/r/actions/runs/11"] = ok(dropField(t, routes["GET /repos/o/r/actions/runs/11"].body, "event"))
+		_, c := newFakeGitHub(t, routes)
+		err := githubLineVerifier(c, repo)(testLine, testHead)
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+		require.NotErrorIs(t, err, errLineVerify)
+	})
+}
+
+func Test_readRunDetail(t *testing.T) {
+	t.Parallel()
+
+	read := func(t *testing.T, body string) (ghactions.Run, error) {
+		t.Helper()
+		_, c := newFakeGitHub(t, map[string]fakeResponse{"GET /repos/o/r/actions/runs/11": ok(body)})
+		a, err := newPromotionAPI(c, repo)
+		require.NoError(t, err)
+		return readRunDetail(a, 11)
+	}
+	full := lineRoutes(t, testLine, testHead, lineRun{})["GET /repos/o/r/actions/runs/11"].body
+
+	t.Run("揃った記録を読む", func(t *testing.T) {
+		t.Parallel()
+		r, err := read(t, full)
+		require.NoError(t, err)
+		assert.Equal(t, ghactions.Run{ID: 11, RunAttempt: 1, HeadSHA: testHead, HeadBranch: testLine, Event: "push", Path: lineVerifyPath, Status: "completed", Conclusion: "success"}, r)
+	})
+	t.Run("完了していない run は conclusion が null でも読む", func(t *testing.T) {
+		t.Parallel()
+		r, err := read(t, strings.Replace(strings.Replace(full, `"conclusion":"success"`, `"conclusion":null`, 1), `"status":"completed"`, `"status":"queued"`, 1))
+		require.NoError(t, err)
+		assert.Equal(t, "queued", r.Status)
+		assert.Empty(t, r.Conclusion)
+	})
+	for _, field := range []string{"id", "event", "head_branch", "head_sha", "path", "run_attempt", "status", "conclusion"} {
+		t.Run(field+" が無ければ読めない誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := read(t, dropField(t, full, field))
+			require.ErrorIs(t, err, ghactions.ErrAPI)
+		})
+	}
+	for name, body := range map[string]string{
+		"event が空":        strings.Replace(full, `"event":"push"`, `"event":""`, 1),
+		"status が空":       strings.Replace(full, `"status":"completed"`, `"status":""`, 1),
+		"run_attempt が 0": strings.Replace(full, `"run_attempt":1`, `"run_attempt":0`, 1),
+		"完了しているのに conclusion が空": strings.Replace(full, `"conclusion":"success"`, `"conclusion":""`, 1),
+		"id が問いと違う":              strings.Replace(full, `"id":11`, `"id":12`, 1),
+	} {
+		t.Run(name+"なら読めない誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := read(t, body)
+			require.ErrorIs(t, err, ghactions.ErrAPI)
+		})
+	}
+}
+
 func Test_githubLineVerifier(t *testing.T) {
 	t.Parallel()
 

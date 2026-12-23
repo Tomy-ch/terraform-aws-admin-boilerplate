@@ -26,14 +26,16 @@ var (
 	sourceSHAFormat = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
-// gitOps は、checkSource が使う git の3つの問い合わせ。テストが差し替える継ぎ目である。
+// gitOps は、checkSource が使う git の3つの問い合わせと、mergedReporters が信頼する木の object を読む git の起動。テストが
+// 差し替える継ぎ目である。
 type gitOps struct {
 	isAncestor func(dir, commit, ref string) error
 	mergeTree  func(dir, base, head string) (string, error)
 	tree       func(dir, commit string) (string, error)
+	run        func(dir string, args ...string) (string, error)
 }
 
-var realGit = gitOps{isAncestor: gitIsAncestor, mergeTree: gitMergeTree, tree: gitTree}
+var realGit = gitOps{isAncestor: gitIsAncestor, mergeTree: gitMergeTree, tree: gitTree, run: git}
 
 type exitCoder interface {
 	ExitCode() int

@@ -294,22 +294,6 @@ func Test_envDeployNames(t *testing.T) {
 	})
 }
 
-func Test_checkDeployHasEnv(t *testing.T) {
-	t.Parallel()
-
-	t.Run("デプロイブランチがどれも env を持てば通る", func(t *testing.T) {
-		t.Parallel()
-		require.NoError(t, checkDeployHasEnv(branches{Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "production", Env: "prd"}}}))
-	})
-
-	t.Run("env を持たないデプロイブランチが1つでもあれば、その名前を挙げて落とす", func(t *testing.T) {
-		t.Parallel()
-		err := checkDeployHasEnv(branches{Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "production"}}})
-		require.ErrorIs(t, err, errDeclaration)
-		assert.Contains(t, err.Error(), "デプロイブランチ production が env を持ちません")
-	})
-}
-
 func Test_readBranches(t *testing.T) {
 	t.Parallel()
 

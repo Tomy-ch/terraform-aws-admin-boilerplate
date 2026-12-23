@@ -17,28 +17,17 @@ import (
 // 分岐のパターンの単一宣言（ADR-0603 決定1）。読み方と検証は branchdecl が持つ。
 type branches = branchdecl.Branches
 
-// readBranches は、root の分岐のパターンの宣言を読み、デプロイブランチがどれも env を持つことを確かめます（[checkDeployHasEnv]）。
+// readBranches は、root の分岐のパターンの宣言を読み、デプロイブランチがどれも env を持つことを確かめます
+// （[branchdecl.Branches.RequireEnv]）。
 func readBranches(root string) (branches, error) {
 	b, err := branchdecl.Read(filepath.Join(root, branchesFile))
 	if err != nil {
 		return branches{}, err
 	}
-	if err := checkDeployHasEnv(b); err != nil {
+	if err := b.RequireEnv(); err != nil {
 		return branches{}, xerrors.Wrapf(err, "%s", branchesFile)
 	}
 	return b, nil
-}
-
-// checkDeployHasEnv は、デプロイブランチがどれも env を持つことを確かめます（ADR-0603 決定36）。デプロイブランチへの経路の
-// 検査（決定31）は、env を持つデプロイブランチの ruleset が required とする check で行うので、env を持たないデプロイブランチ
-// には、それを課す場所が無い。
-func checkDeployHasEnv(b branches) error {
-	for _, d := range b.Deploy {
-		if d.Env == "" {
-			return xerrors.Wrapf(errDeclaration, "デプロイブランチ %s が env を持ちません。デプロイブランチはどれも env を持ちます（ADR-0603 決定36）", d.Branch)
-		}
-	}
-	return nil
 }
 
 // environment は、デプロイの environment 1件の宣言（ADR-0603 決定4）。
