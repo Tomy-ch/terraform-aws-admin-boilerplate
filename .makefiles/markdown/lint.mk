@@ -20,6 +20,10 @@ adr-lint:
 skill-lint:
 	@$(call RUN_SCRIPT,skill-lint,)
 
+.PHONY: doc-router-lint ## 編集先を統べる文書を引く表（.agents/doc-router/routes.conf）の行が壊れていないかを検査
+doc-router-lint:
+	@$(call RUN_SCRIPT,doc-router-lint,)
+
 .PHONY: ref-record-lint ## ユースケースと一般 module の README が公式実装の参照記録を持つかを検査
 ref-record-lint:
 	@$(call RUN_SCRIPT,ref-record-lint,)
