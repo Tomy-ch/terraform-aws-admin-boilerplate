@@ -511,6 +511,8 @@ func Test_lockFile(t *testing.T) {
 
 		unlock()
 
+		_, err = f.Stat()
+		require.ErrorIs(t, err, os.ErrClosed, "外す関数は f も閉じる")
 		again, err := lockExclusive(p)
 		require.NoError(t, err, "継いだ fd が残っていても排他は外れている")
 		again()
@@ -530,14 +532,14 @@ func Test_lockFile(t *testing.T) {
 		require.ErrorIs(t, err, errLockBusy)
 	})
 
-	t.Run("閉じた f は errLockBusy でないエラー", func(t *testing.T) {
+	t.Run("閉じた f は errLockBusy でなく EBADF", func(t *testing.T) {
 		t.Parallel()
 		f := open(t, filepath.Join(t.TempDir(), "a.lock"))
 		require.NoError(t, f.Close())
 
 		_, err := lockFile(f)
 
-		require.Error(t, err)
+		require.ErrorIs(t, err, syscall.EBADF)
 		require.NotErrorIs(t, err, errLockBusy)
 	})
 }

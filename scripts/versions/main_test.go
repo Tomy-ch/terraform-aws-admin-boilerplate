@@ -177,6 +177,27 @@ func miseWithout(t *testing.T, key string) string {
 	return strings.Join(kept, "\n")
 }
 
+// snapshot は root の下のファイルを、root からの相対パスごとの中身で返す。
+func snapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	require.NoError(t, filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		got[rel] = string(data)
+
+		return err
+	}))
+
+	return got
+}
+
 func readAt(t *testing.T, root string, parts ...string) string {
 	t.Helper()
 	got, err := os.ReadFile(filepath.Join(append([]string{root}, parts...)...))
@@ -603,6 +624,7 @@ func Test_run(t *testing.T) {
 			"graphify.in に要求の行が無い":          {[]string{"python", "graphify.in"}, [2]string{"graphifyy[terraform]==0.9.1\n", ""}},
 			"graphify.in に要求の行が2つある":        {[]string{"python", "graphify.in"}, [2]string{"graphifyy[terraform]==0.9.1\n", "graphifyy[terraform]==0.9.1\ngraphifyy==0.9.1\n"}},
 			"graphify.in の要求が == で固定していない":  {[]string{"python", "graphify.in"}, [2]string{"graphifyy[terraform]==0.9.1", "graphifyy[terraform]>=0.9.1"}},
+			"graphify.in の行が CRLF":          {[]string{"python", "graphify.in"}, [2]string{"graphifyy[terraform]==0.9.1\n", "graphifyy[terraform]==0.9.1\r\n"}},
 		} {
 			t.Run(name+"なら errShape で落とし、何も書かない", func(t *testing.T) {
 				t.Parallel()
@@ -612,10 +634,11 @@ func Test_run(t *testing.T) {
 				after := strings.Replace(before, b.replace[0], b.replace[1], 1)
 				require.NotEqual(t, before, after, "壊せていない")
 				require.NoError(t, os.WriteFile(path, []byte(after), 0o600))
+				want := snapshot(t, root)
 				var out bytes.Buffer
 
 				require.ErrorIs(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature), errShape)
-				assert.Contains(t, readAt(t, root, "docker", "tools", "Dockerfile"), "golang:1.26.0")
+				assert.Equal(t, want, snapshot(t, root), "壊した写しも含め、どのファイルも書き換わらず、増えも減りもしない")
 			})
 		}
 	})
@@ -1442,14 +1465,14 @@ func Test_plan(t *testing.T) {
 
 			root := t.TempDir()
 			path := filepath.Join(root, "f")
-			require.NoError(t, os.WriteFile(path, []byte("FROM golang:2.0.0-a\n"), 0o600))
+			require.NoError(t, os.WriteFile(path, []byte("# ディスクの中身\nFROM golang:2.0.0-a\n"), 0o600))
 
 			changes, err := plan([]rule{
 				{label: "golang", file: "f", re: dockerFromRe("golang"), version: "9.9.9", count: 1},
-			}, root, map[string]string{"f": "FROM golang:1.0.0-a\n"})
+			}, root, map[string]string{"f": "# 渡した中身\nFROM golang:1.0.0-a\n"})
 
 			require.NoError(t, err)
-			assert.Equal(t, map[string]string{path: "FROM golang:9.9.9-a\n"}, changes)
+			assert.Equal(t, map[string]string{path: "# 渡した中身\nFROM golang:9.9.9-a\n"}, changes)
 		})
 
 		t.Run("read に在るファイルは、無くても読み取りの失敗にしない", func(t *testing.T) {
@@ -1689,7 +1712,6 @@ func Test_checkPyToolsReqs(t *testing.T) {
 		}{
 			"コメントと空行を挟んだ extras 付きの行":     {soundGraphifyIn + "\n  # 字下げしたコメント\n", graphify},
 			"PEP 503 で同じ名前の別の綴り":          {"Graphifyy==0.9.1\n", graphify},
-			"CRLF の行":                     {"graphifyy==0.9.1\r\n", graphify},
 			"[tools] の pypi の道具がどれも要求にある": {soundGraphifyIn + "Foo_Bar==1.0.0\n", withFooBar},
 		} {
 			t.Run(name+"を通す", func(t *testing.T) {
@@ -1721,6 +1743,8 @@ func Test_checkPyToolsReqs(t *testing.T) {
 			"行末にコメントがある":               {"graphifyy==0.9.1 # x\n", graphify, "形でない行"},
 			"字下げした要求":                  {"  graphifyy==0.9.1\n", graphify, "形でない行"},
 			"URL で取る要求":                {"graphifyy @ https://example.com/g.whl\n", graphify, "形でない行"},
+			"CRLF の行":                  {"graphifyy==0.9.1\r\n", graphify, "CR を含みます"},
+			"コメントの行だけが CRLF":           {"# x\r\ngraphifyy==0.9.1\n", graphify, "CR を含みます"},
 		} {
 			t.Run(name+"なら errShape で理由を名指す", func(t *testing.T) {
 				t.Parallel()

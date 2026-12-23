@@ -163,9 +163,13 @@ func checkPyToolsReqs(data []byte, tools []pypiTool) error {
 		want = append(want, pep503Name(p.Name))
 	}
 	sort.Strings(want)
+	// 版の rule（pyPinRe）は版の直後を行末に取るので、CR の残る行には当たらない。読めない形として落とす。
+	if strings.ContainsRune(string(data), '\r') {
+		return xerrors.Wrap(errShape, pyToolsReqs+": 改行は LF だけにする（CR を含みます）")
+	}
 	seen := map[string]bool{}
 	for line := range strings.Lines(string(data)) {
-		line = strings.TrimRight(line, "\r\n")
+		line = strings.TrimSuffix(line, "\n")
 		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
