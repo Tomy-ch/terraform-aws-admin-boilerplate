@@ -90,7 +90,7 @@ PR が無ければ `make base-branch` が `origin` の実状態から活きた�
 `AGENTS.md` *現在の配線状態* は、どの層の宣言でもある。「リポジトリ全体」か、`AGENTS.md`・`env/**`・`usecases/**` の
 いずれかが範囲に入るときは、(A) の対象として `docs` の起動に含める。
 
-(C) を選んだときは散文のまとまりも解く —— 層の `README.md`、`docs/adr/*.md`、`.claude/skills/*/SKILL.md` の本文。
+(C) を選んだときは散文のまとまりも解く —— 層の `README.md`、`docs/adr/*.md`、`usecases/*/docs/adr/*.md`、`.claude/skills/*/SKILL.md` の本文。
 「変更ファイルのみ」なら差分と交わらせる。交わりが空でなければ `docs` の detector の起動を1つ足す。リポジトリ全体なら
 常に足す。**(C) は `docs` の起動にだけ渡し、層の起動の `categories` から外す** —— 層ごとに渡すと、同じスキルの同じ
 写しが層の数だけ所見になる。
