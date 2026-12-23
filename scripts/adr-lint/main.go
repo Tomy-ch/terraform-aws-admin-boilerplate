@@ -691,7 +691,8 @@ func isScopeChar(b byte) bool {
 // 途中では、行が別の ADR の Status を持っているためです。
 //
 // 各行は群の見出し（`### NN <題>`）の下に置かれ、番号の前二桁がその群と一致しなければなりません（冒頭の 14）。
-// `##` までの見出しは群を区切り、`####` 以下は区切りません。コードフェンスの中は、見出しも行も読みません。
+// `##` までの見出しは群を区切り、`####` 以下は区切りません。コードフェンスと HTML コメントの中は、見出しも行も
+// 読みません。一覧の項目の中の見出しは、項目の外の見出しと区別しません。
 // 見出しを読めなくなった日は、全行が群の外として落ちます。次の群の見出しの下へ移されたずらしの行は、変わった後の索引だけからは元の群を知れないので、ここでは落とせません。
 func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 	path := filepath.Join(root, indexFile)
@@ -709,13 +710,14 @@ func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 	var findings []lintreport.Finding
 	listed := make(map[int]entry)
 	group := -1 // いまの行が属する群の見出しの番号。見出しの下でなければ -1
-	var fences mdscan.Blocks
-	for i, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimRight(line, "\r")
-		// フェンスの中は例示であり、見出しも行も索引ではない。
-		if fences.Next(line) {
+	var scan mdscan.Scanner
+	for i, text := range strings.Split(string(raw), "\n") {
+		// フェンスの中は例示であり、HTML コメントの中は読み手に見えない。どちらの見出しも行も索引ではない。
+		r := scan.Next(mdscan.Line{Number: i + 1, Text: strings.TrimRight(text, "\r")})
+		if r.Fence {
 			continue
 		}
+		line := r.Visible
 		if g := groupHeading.FindStringSubmatch(line); g != nil {
 			group, _ = strconv.Atoi(g[1])
 			continue
