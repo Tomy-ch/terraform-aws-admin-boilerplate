@@ -1659,3 +1659,262 @@ func Test_splitOutside(t *testing.T) {
 		assert.Equal(t, []string{"a）", "b"}, splitOutside("a）・b", "・"))
 	})
 }
+
+func Test_referenceDate(t *testing.T) {
+	t.Parallel()
+
+	valid := []scanLine{{Number: 1, Text: "本文"}, {Number: 2, Text: "参照日: 2026-11-19"}}
+
+	t.Run("参照日の検査が通っていなければ nil", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, referenceDate(valid, false))
+	})
+
+	t.Run("参照日の行が無ければ nil", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, referenceDate([]scanLine{{Number: 1, Text: "本文"}}, true))
+	})
+
+	t.Run("日付として読めなければ nil", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, referenceDate([]scanLine{{Number: 1, Text: "参照日: 2026-13-01"}}, true))
+	})
+
+	t.Run("参照日の日付を返す", func(t *testing.T) {
+		t.Parallel()
+		got := referenceDate(valid, true)
+		require.NotNil(t, got)
+		assert.Equal(t, time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC), *got)
+	})
+
+	t.Run("日付の後ろの字を読まない", func(t *testing.T) {
+		t.Parallel()
+		got := referenceDate([]scanLine{{Number: 1, Text: "参照日: 2026-11-19（各文書の取得）"}}, true)
+		require.NotNil(t, got)
+		assert.Equal(t, "2026-11-19", got.Format(dateLayout))
+	})
+}
+
+func Test_classifyFollowups(t *testing.T) {
+	t.Parallel()
+
+	t.Run("空の節では何も拾わない", func(t *testing.T) {
+		t.Parallel()
+		res, wellFormed, candidates := classifyFollowups(nil, nil)
+		assert.Empty(t, res.lines)
+		assert.Empty(t, res.findings)
+		assert.Empty(t, wellFormed)
+		assert.Empty(t, candidates)
+	})
+
+	orig := []string{"本文", "追従レビュー: a", "  追従レビュー: b", "<!-- c -->追従レビュー: d", "本文の追従レビュー"}
+	body := []scanLine{
+		{Number: 1, Text: "本文"},
+		{Number: 2, Text: "追従レビュー: a"},
+		{Number: 3, Text: "  追従レビュー: b"},
+		{Number: 4, Text: "追従レビュー: d"},
+		{Number: 5, Text: "本文の追従レビュー"},
+	}
+	res, wellFormed, candidates := classifyFollowups(body, orig)
+
+	t.Run("行頭から書いた行だけを形の正しい行にする", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []scanLine{{Number: 2, Text: "追従レビュー: a"}}, wellFormed)
+	})
+
+	t.Run("字下げした行と前にコメントを置いた行を崩れた形として名指す", func(t *testing.T) {
+		t.Parallel()
+		require.Len(t, res.findings, 2)
+		assert.Equal(t, 3, res.findings[0].Line)
+		assert.Equal(t, 4, res.findings[1].Line)
+		assert.Contains(t, res.findings[0].Message, "行頭から書きます")
+	})
+
+	t.Run("形で拾った行と候補の行は、本文の中の語を拾わない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[int]bool{2: true, 3: true, 4: true}, res.lines)
+		assert.Equal(t, map[int]bool{2: true, 3: true, 4: true}, candidates)
+	})
+}
+
+func Test_placementFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("追従レビューの行が無ければ、節の末尾に本文があっても違反にしない", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, placementFindings(map[int]bool{}, []string{"本文"}, 1))
+	})
+
+	t.Run("前が空行で節の末尾に在れば受理する", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, placementFindings(map[int]bool{3: true}, []string{"本文", "", "追従レビュー: a"}, 3))
+	})
+
+	t.Run("前の行が空行でなければ違反", func(t *testing.T) {
+		t.Parallel()
+		got := placementFindings(map[int]bool{2: true}, []string{"本文", "追従レビュー: a"}, 2)
+		require.Len(t, got, 1)
+		assert.Equal(t, lintreport.Finding{Line: 2, Message: "追従レビューの行の前に空行がありません"}, got[0])
+	})
+
+	t.Run("README の1行目なら前の空行が無いので違反", func(t *testing.T) {
+		t.Parallel()
+		got := placementFindings(map[int]bool{1: true}, []string{"追従レビュー: a"}, 1)
+		require.Len(t, got, 1)
+		assert.Equal(t, 1, got[0].Line)
+	})
+
+	t.Run("後ろに本文があれば、その行を名指す", func(t *testing.T) {
+		t.Parallel()
+		got := placementFindings(map[int]bool{2: true}, []string{"", "追従レビュー: a", "本文"}, 3)
+		require.Len(t, got, 1)
+		assert.Equal(t, 3, got[0].Line)
+		assert.Contains(t, got[0].Message, "節の末尾に置きます")
+	})
+
+	t.Run("節の終わりより後ろの行は見ない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, placementFindings(map[int]bool{2: true}, []string{"", "追従レビュー: a", "", "## 次の節"}, 3))
+	})
+}
+
+func Test_parseMeta(t *testing.T) {
+	t.Parallel()
+
+	t.Run("3つの欄に分ける", func(t *testing.T) {
+		t.Parallel()
+		got, ok := parseMeta("契機: 年1回、範囲: 全項目、読んだ版: Provider 7.1.0")
+		require.True(t, ok)
+		assert.Equal(t, [3]string{"年1回", "全項目", "Provider 7.1.0"}, got)
+	})
+
+	t.Run("欄の名前で始まらない読点の後ろは、前の欄の値に続ける", func(t *testing.T) {
+		t.Parallel()
+		got, ok := parseMeta("契機: 範囲: 再確認、範囲: 2、4、読んだ版: Provider 7.1.0（注、x）")
+		require.True(t, ok)
+		assert.Equal(t, [3]string{"範囲: 再確認", "2、4", "Provider 7.1.0（注、x）"}, got)
+	})
+
+	for name, text := range map[string]string{
+		"空":        "",
+		"契機で始まらない": "範囲: a、契機: b、読んだ版: c",
+		"欄が重なる":    "契機: a、契機: b、範囲: c、読んだ版: d",
+		"順が違う":     "契機: a、読んだ版: c、範囲: b",
+		"読んだ版が無い":  "契機: a、範囲: b",
+	} {
+		t.Run("読めない: "+name, func(t *testing.T) {
+			t.Parallel()
+			_, ok := parseMeta(text)
+			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_metaLabel(t *testing.T) {
+	t.Parallel()
+
+	labels := []string{"契機: ", "範囲: ", "読んだ版: "}
+	for part, want := range map[string]string{
+		"範囲: 全項目":    "範囲: ",
+		"読んだ版: x":    "読んだ版: ",
+		"契機: a":      "契機: ",
+		"範囲:全項目":     "",
+		"本文 範囲: 全項目": "",
+		"":           "",
+	} {
+		t.Run(strconv.Quote(part), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, metaLabel(part, labels))
+		})
+	}
+
+	t.Run("名前の一覧が空なら空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, metaLabel("範囲: 全項目", nil))
+	})
+}
+
+func Test_parseCounts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("件数の字面を順に返し、数かどうかは見ない", func(t *testing.T) {
+		t.Parallel()
+		got, ok := parseCounts("対象 3・差異なし x・逸脱宣言あり 1・差異あり 1・未判定 0")
+		require.True(t, ok)
+		assert.Equal(t, [5]string{"3", "x", "1", "1", "0"}, got)
+	})
+
+	t.Run("差異ありの括弧を外し、その中の区切りで分けない", func(t *testing.T) {
+		t.Parallel()
+		got, ok := parseCounts("対象 1・差異なし 0・逸脱宣言あり 0・差異あり 1（a・未判定 9）・未判定 0")
+		require.True(t, ok)
+		assert.Equal(t, [5]string{"1", "0", "0", "1", "0"}, got)
+	})
+
+	for name, text := range map[string]string{
+		"空":            "",
+		"項目が足りない":      "対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0",
+		"名前の順が違う":      "対象 1・逸脱宣言あり 0・差異なし 1・差異あり 0・未判定 0",
+		"名前の後ろに空白が無い":  "対象1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0",
+		"差異ありの括弧の後ろに字": "対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0（x）y・未判定 0",
+		"差異ありの括弧が閉じない": "対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0（x・未判定 0",
+	} {
+		t.Run("読めない: "+name, func(t *testing.T) {
+			t.Parallel()
+			_, ok := parseCounts(text)
+			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_stripNote(t *testing.T) {
+	t.Parallel()
+
+	accepted := map[string]string{
+		"":         "",
+		"1":        "1",
+		"1（x）":     "1",
+		"1（a（b）c）": "1",
+		"（x）":      "",
+	}
+	for v, want := range accepted {
+		t.Run("外す: "+strconv.Quote(v), func(t *testing.T) {
+			t.Parallel()
+			got, ok := stripNote(v)
+			require.True(t, ok)
+			assert.Equal(t, want, got)
+		})
+	}
+
+	for _, v := range []string{"1（x", "1（x）y", "1（a（b）"} {
+		t.Run("読めない: "+strconv.Quote(v), func(t *testing.T) {
+			t.Parallel()
+			_, ok := stripNote(v)
+			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_stripMarkers(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]string{
+		"":           "",
+		"追従レビュー":     "追従レビュー",
+		"  > 追従レビュー": "追従レビュー",
+		"- 追従レビュー":   " 追従レビュー",
+		"-\t追従レビュー":  "\t追従レビュー",
+		"- - 追従レビュー": " - 追従レビュー",
+		"12. 追従レビュー": " 追従レビュー",
+		"3)\t追従レビュー": "\t追従レビュー",
+		"-追従レビュー":    "-追従レビュー",
+		"1.":         "1.",
+		"1.追従レビュー":   "1.追従レビュー",
+		"本文":         "本文",
+	} {
+		t.Run(strconv.Quote(text), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, stripMarkers(text))
+		})
+	}
+}
