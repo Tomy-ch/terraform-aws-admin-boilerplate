@@ -575,19 +575,37 @@ func Test_run(t *testing.T) {
 		}, "の run: は make infra-code-gate だけ"},
 		"呼び出し元の if: が検出の項を最上位の || の片側にだけ持つ": {func(t *testing.T) map[string]string {
 			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ needs.detect-infra-code.result == 'success' || always() }}\n"), "plan.yaml": calledPlanWorkflow}
-		}, "needs.detect-infra-code.result == 'success' がありません"},
+		}, "needs.detect-infra-code.result == 'success' を置いてください"},
 		"呼び出し元の if: が検出の項を否定する": {func(t *testing.T) map[string]string {
 			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ !cancelled() && !(needs.detect-infra-code.result == 'success') }}\n"), "plan.yaml": calledPlanWorkflow}
-		}, "needs.detect-infra-code.result == 'success' がありません"},
+		}, "needs.detect-infra-code.result == 'success' を置いてください"},
 		"呼び出し元の if: が検出の項を持たない": {func(t *testing.T) map[string]string {
 			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-admin')) }}\n"), "plan.yaml": calledPlanWorkflow}
-		}, "needs.detect-infra-code.result == 'success' がありません"},
+		}, "needs.detect-infra-code.result == 'success' を置いてください"},
 		"呼び出し元の if: の項が needs の検出の job と別の job を名指す": {func(t *testing.T) map[string]string {
 			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ !cancelled() && needs.changes.result == 'success' }}\n"), "plan.yaml": calledPlanWorkflow}
-		}, "needs.detect-infra-code.result == 'success' がありません"},
+		}, "needs.detect-infra-code.result == 'success' を置いてください"},
 		"2つの呼び出し元の1つだけが検出の成功を待たない": {func(t *testing.T) map[string]string {
 			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-call-2.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ always() }}\n"), "plan.yaml": calledPlanWorkflow}
-		}, "pr-call-2.yaml の job call-plan: if: の最上位の && の項に needs.detect-infra-code.result == 'success' がありません"},
+		}, "pr-call-2.yaml の job call-plan: if: を1つの ${{ }} の式にし、その最上位の && の項に needs.detect-infra-code.result == 'success' を置いてください"},
+		"呼び出し元の if: が空の行の後ろに || always() を続けたブロックスカラー": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: >-\n      ${{ needs.detect-infra-code.result == 'success'\n\n      || always() }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "if: をブロックスカラーにしないでください"},
+		"呼び出し元の if: が2つの ${{ }} を字面の && でつなぐ": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ always() }} && ${{ needs.detect-infra-code.result == 'success' }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "if: を1つの ${{ }} の式にし"},
+		"呼び出し元の if: が式の外に字面を持つ": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ok ${{ needs.detect-infra-code.result == 'success' }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "if: を1つの ${{ }} の式にし"},
+		"呼び出し元の if: が文字列の中の '' の後ろに検出の項を書く": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ github.ref == 'a''&& needs.detect-infra-code.result == ''success''' }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "if: を1つの ${{ }} の式にし"},
+		"2つ目の呼び出し元が workflow 全体の env: で MAKEFLAGS を渡す": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-call-2.yaml": replaced(t, gateCallerWorkflow, "permissions:\n  contents: read\n", "permissions:\n  contents: read\nenv:\n  MAKEFLAGS: -n\n"), "plan.yaml": calledPlanWorkflow}
+		}, "pr-call-2.yaml の job call-plan: MAKEFLAGS と MAKEFILES を渡さないでください"},
+		"2つ目の呼び出し元が workflow 全体の defaults: で working-directory を替える": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-call-2.yaml": replaced(t, gateCallerWorkflow, "permissions:\n  contents: read\n", "permissions:\n  contents: read\ndefaults:\n  run:\n    working-directory: other\n"), "plan.yaml": calledPlanWorkflow}
+		}, "pr-call-2.yaml の job call-plan: 資格情報を取る job か、その job が待つ検出の job を持つ workflow に defaults: と env: を置かないでください"},
 		"検出の job が呼び出し元ではなく呼ばれた側の workflow に在る": {func(t *testing.T) map[string]string {
 			return map[string]string{
 				"pr-call.yaml": replaced(t, gateCallerWorkflow, "  detect-infra-code:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n"+detectLine+"\n", ""),

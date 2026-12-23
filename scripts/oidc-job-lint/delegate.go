@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"path"
 	"path/filepath"
@@ -11,6 +13,8 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
+
+	"gopkg.in/yaml.v3"
 )
 
 // 検出の待ちの呼び出し元への委ね（ADR-0601 決定9）。規則は main.go の package の説明が持つ。
@@ -27,8 +31,7 @@ type delegation struct {
 func callerDelegations(sources map[string]string) map[string]delegation {
 	out := map[string]delegation{}
 	for _, file := range slices.Sorted(maps.Keys(sources)) {
-		jobs := workflow.SplitJobs(sources[file]).Jobs
-		for _, job := range jobs {
+		for _, job := range workflow.SplitJobs(sources[file]).Jobs {
 			callee, _, ok := reusableCall(job)
 			if !ok || !localWorkflow.MatchString(callee) {
 				continue
@@ -36,7 +39,7 @@ func callerDelegations(sources map[string]string) map[string]delegation {
 			key := path.Base(callee)
 			d := out[key]
 			d.callers++
-			if p := callerGateProblem(job, jobs); p != "" {
+			if p := callerGateProblem(sources[file], job); p != "" {
 				d.problems = append(d.problems, fmt.Sprintf("%s の job %s: %s", filepath.Base(file), job.ID, p))
 			}
 			out[key] = d
@@ -45,23 +48,29 @@ func callerDelegations(sources map[string]string) map[string]delegation {
 	return out
 }
 
-// callerGateProblem は、呼び出し元の job が、同じ workflow（jobs）の検出の job D の成功を待つかを判定し、待たなければ
-// 理由を返します。待つとは、D を needs に持ち、D が検出の job の規則（[checkGateJob]）を満たし、job の if: が無いか、
-// if: の最上位の && の項の1つが needs.D.result == 'success' であること。if: が無ければ、needs の暗黙の success() が
-// D の成功を待つ。
-func callerGateProblem(job workflow.Job, jobs []workflow.Job) string {
-	cond, _, hasIf := ifCondition(job)
+// callerGateProblem は、workflow の本文 source の呼び出し元の job が、同じ workflow の検出の job D の成功を待つかを判定し、
+// 待たなければ理由を返します。待つとは、D を needs に持ち、D が検出の job の規則（[checkGateJob]）と、workflow 全体から
+// 受け継ぐ実行の環境の規則（[checkInherited]）を満たし、job の if: が無いか、[conjunctRequires] を満たすこと。if: が
+// 無ければ、needs の暗黙の success() が D の成功を待つ。needs と if: は YAML の構造から読む（[callerKeys]）。
+func callerGateProblem(source string, job workflow.Job) string {
+	names, cond, hasIf, problem := callerKeys(source, job.ID)
+	if problem != "" {
+		return problem
+	}
+	split := workflow.SplitJobs(source)
 	var reasons []string
-	for _, n := range needs(job) {
-		i := slices.IndexFunc(jobs, func(j workflow.Job) bool { return j.ID == n })
-		if i < 0 || !runsGate(jobs[i], detectionGate) {
+	for _, n := range names {
+		i := slices.IndexFunc(split.Jobs, func(j workflow.Job) bool { return j.ID == n })
+		if i < 0 || !runsGate(split.Jobs[i], detectionGate) {
 			continue
 		}
 		var bad []string
-		checkGateJob(jobs[i], detectionGate, nil, func(_ int, format string, args ...any) lintreport.Finding {
+		collect := func(_ int, format string, args ...any) lintreport.Finding {
 			bad = append(bad, fmt.Sprintf(format, args...))
 			return lintreport.Finding{}
-		})
+		}
+		checkGateJob(split.Jobs[i], detectionGate, nil, collect)
+		checkInherited(split.Preamble, split.Jobs[i].Lines, collect)
 		if len(bad) > 0 {
 			reasons = append(reasons, bad[0])
 			continue
@@ -69,12 +78,93 @@ func callerGateProblem(job workflow.Job, jobs []workflow.Job) string {
 		if !hasIf || conjunctRequires(cond, n) {
 			return ""
 		}
-		reasons = append(reasons, fmt.Sprintf("if: の最上位の && の項に needs.%s.result == 'success' がありません", n))
+		reasons = append(reasons, fmt.Sprintf("if: を1つの ${{ }} の式にし、その最上位の && の項に needs.%s.result == 'success' を置いてください", n))
 	}
 	if len(reasons) == 0 {
 		return "needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"
 	}
 	return strings.Join(reasons, "。")
+}
+
+// callerKeys は、workflow の本文 source を YAML として読み、job id の needs の名前と if: の値を返します。行の検査は
+// 字下げの無い空の行で値を切るが、ブロックスカラーの if: はその後ろへ続きうるので、値は YAML の構造から取る。読めない
+// とき、job・needs・if: のキーが2つ在るとき、needs が名前か名前の列でないとき、if: が1行の文字列でない（ブロック
+// スカラーを含む）ときは、委ねない理由を problem に返す。
+func callerKeys(source, id string) (names []string, cond string, hasIf bool, problem string) {
+	dec := yaml.NewDecoder(strings.NewReader(source))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		return nil, "", false, fmt.Sprintf("workflow を YAML として読めません（%v）", err)
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, "", false, "workflow を1つの YAML の文書として読めません"
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, "", false, "workflow の最上位が mapping ではありません"
+	}
+	jobs, n := mappingValue(doc.Content[0], "jobs")
+	if n != 1 {
+		return nil, "", false, "jobs: をちょうど1つ持つ workflow ではありません"
+	}
+	job, n := mappingValue(jobs, id)
+	if n != 1 || job.Kind != yaml.MappingNode {
+		return nil, "", false, fmt.Sprintf("job %s をちょうど1つの mapping として読めません", id)
+	}
+	switch v, n := mappingValue(job, "needs"); {
+	case n > 1:
+		return nil, "", false, "needs: を2つ持ちます"
+	case n == 1 && v.Kind == yaml.ScalarNode:
+		names = []string{v.Value}
+	case n == 1 && v.Kind == yaml.SequenceNode:
+		for _, c := range v.Content {
+			if c.Kind != yaml.ScalarNode {
+				return nil, "", false, "needs: を名前の列として読めません"
+			}
+			names = append(names, c.Value)
+		}
+	case n == 1:
+		return nil, "", false, "needs: を名前の列として読めません"
+	}
+	switch v, n := mappingValue(job, "if"); {
+	case n > 1:
+		return nil, "", false, "if: を2つ持ちます"
+	case n == 1 && (v.Kind != yaml.ScalarNode || v.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0):
+		return nil, "", false, "if: をブロックスカラーにしないでください。検出の待ちを委ねる呼び出し元の if: は1つの ${{ }} の式だけを読みます"
+	case n == 1:
+		return names, v.Value, true, ""
+	}
+	return names, "", false, ""
+}
+
+// mappingValue は、mapping m のデコードしたキーが key の値と、そのキーの数を返します。m が mapping でなければ 0 件。
+func mappingValue(m *yaml.Node, key string) (*yaml.Node, int) {
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil, 0
+	}
+	var v *yaml.Node
+	n := 0
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			v = m.Content[i+1]
+			n++
+		}
+	}
+	return v, n
+}
+
+// singleExpression は、値 v の前後の空白を除いた全体がちょうど1つの ${{ }} の式であれば、その中身を返します。外に
+// 字面を持つ値と、中に ${{ か }} をさらに持つ値は ok を偽にする —— 式の外の && や2つの式は、演算子ではなく文字列である。
+func singleExpression(v string) (string, bool) {
+	t := strings.TrimSpace(v)
+	if len(t) < len("${{}}") || !strings.HasPrefix(t, "${{") || !strings.HasSuffix(t, "}}") {
+		return "", false
+	}
+	inner := t[len("${{") : len(t)-len("}}")]
+	if strings.Contains(inner, "${{") || strings.Contains(inner, "}}") {
+		return "", false
+	}
+	return strings.TrimSpace(inner), true
 }
 
 // delegatedGate は、job が検出の待ちを呼び出し元へ委ねられるかを返します。委ねられるのは、w の起動が workflow_call
@@ -97,7 +187,8 @@ func delegatedGate(job workflow.Job, w workflowInfo) (bool, string) {
 	return true, ""
 }
 
-// topConjuncts は、${{ }} を外した式を、括弧と引用符の外の && で切った項を返します。括弧と引用符の外に || を持つ式は、
+// topConjuncts は、${{ }} を外した式を、括弧と引用符の外の && で切った項を返します。文字列の中で2つ続けた ' は1つの '
+// を表すが、引用符を2度切り替えるので、文字列の中に居ることは変わらない。括弧と引用符の外に || を持つ式は、
 // どの項も式の真を決めないので ok を偽にする。括弧か引用符が閉じない式も ok を偽にする。
 func topConjuncts(expr string) ([]string, bool) {
 	var parts []string
@@ -129,10 +220,15 @@ func topConjuncts(expr string) ([]string, bool) {
 	return append(parts, strings.TrimSpace(expr[start:])), true
 }
 
-// conjunctRequires は、if: の値 cond の最上位の && の項の1つが、空白を除いてそのまま needs.<id>.result == 'success'
-// であるかを返します。否定・括弧で包んだ項・最上位の || の中の項は数えない。
+// conjunctRequires は、if: の値 cond がちょうど1つの ${{ }} の式（[singleExpression]）で、その最上位の && の項の1つが、
+// 空白を除いてそのまま needs.<id>.result == 'success' であるかを返します。否定・括弧で包んだ項・最上位の || の中の
+// 項は数えない。
 func conjunctRequires(cond, id string) bool {
-	parts, ok := topConjuncts(ifExpression(cond))
+	expr, ok := singleExpression(cond)
+	if !ok {
+		return false
+	}
+	parts, ok := topConjuncts(expr)
 	if !ok {
 		return false
 	}

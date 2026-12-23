@@ -26,11 +26,13 @@
 //     needs: を持たない job は、検出の待ちを呼び出し元へ委ねられる（delegate.go）。呼ばれた workflow は呼び出し元の
 //     job の needs と if: が許すまで始まらないので、委ねてよいのは、job の直下の uses: でその workflow を呼ぶ job が
 //     ./.github/workflows/ の下に1つ以上在り、そのすべてが、needs に自分の workflow の検出の job D（上の検出の job の
-//     規則を満たすもの）を持ち、if: を持たないか、${{ }} を外した if: を括弧と引用符の外の && で切った項の1つが空白を
-//     除いてそのまま `needs.D.result == 'success'` であるときに限る。if: が無ければ needs の暗黙の success() が D の
-//     成功を待つ。括弧と引用符の外に || を持つ if:、否定した項、括弧の中だけの項は待つと数えない。ほかの項（!cancelled()
-//     や括弧で包んだ論理和）は問わない。D が別の workflow に在る呼び出し元、呼び出し元が1つも無い workflow、workflow_call の
-//     ほかの起動を持つ workflow は委ねられず、同じ workflow の検出の job を待つ規則で見る
+//     規則と、下の workflow 全体と検出の job の MAKEFLAGS・PATH・GITHUB_ENV・アンカー・defaults:・env: の規則を、呼び出し元の
+//     workflow で満たすもの）を持ち、if: を持たないか、if: の値の全体がちょうど1つの ${{ }} の式で、その中身を括弧と
+//     引用符の外の && で切った項の1つが空白を除いてそのまま `needs.D.result == 'success'` であるときに限る。if: が無ければ
+//     needs の暗黙の success() が D の成功を待つ。呼び出し元の needs と if: は YAML の構造から読み、if: のブロックスカラー、
+//     式の外の字面、2つ以上の ${{ }}、括弧と引用符の外に || を持つ式、否定した項、括弧の中だけの項は待つと数えない。ほかの
+//     項（!cancelled() や括弧で包んだ論理和）は問わない。D が別の workflow に在る呼び出し元、呼び出し元が1つも無い
+//     workflow、workflow_call のほかの起動を持つ workflow は委ねられず、同じ workflow の検出の job を待つ規則で見る
 //   - workflow 全体と対象の job と検出の job に MAKEFLAGS・MAKEFILES・PATH を書かず、GITHUB_PATH と
 //     GITHUB_ENV に書き込まず、YAML のアンカーとエイリアスを使わない。workflow 全体に defaults: と env: を、job に
 //     continue-on-error:・container:・services:・defaults:・env: を、資格情報を取る step と CI の入口の step に
@@ -2441,24 +2443,7 @@ func checkApplyGate(job workflow.Job, jobs []workflow.Job, g gate, finding func(
 // required check、apply の job は通知の起動条件である）。run: は字面からは中身を選べないので、置ける step を
 // 閉じた集合に限る。各形を拒む理由は、その違反の文が持つ。
 func checkHidden(job workflow.Job, cred workflow.Line, refusal string, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
-	var findings []lintreport.Finding
-	for _, l := range append(slices.Clone(w.preamble), job.Lines...) {
-		if commentLine.MatchString(l.Text) {
-			continue
-		}
-		if makeFlags.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i、先に読む makefile は何も実行せずに成功させます"))
-		}
-		if pathKey.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "PATH を替えないでください。make と terraform を別のものに差し替えます"))
-		}
-		findings = append(findings, checkIndirect(l, finding)...)
-	}
-	for _, l := range w.preamble {
-		if defaultsAt.MatchString(l.Text) || envAt.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "資格情報を取る job を持つ workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます"))
-		}
-	}
+	findings := checkInherited(w.preamble, job.Lines, finding)
 	for _, key := range []string{"continue-on-error", "container", "services", "defaults", "env"} {
 		if _, at, ok := jobKey(job, key); ok {
 			findings = append(findings, finding(at, "資格情報を取る job に %s: を置かないでください", key))
@@ -2497,6 +2482,31 @@ func checkHidden(job workflow.Job, cred workflow.Line, refusal string, w workflo
 				// 拒否の step の if: と continue-on-error: は checkRefusal が見る。
 				findings = append(findings, finding(l.Number, "拒否の step に shell:・working-directory: を置かないでください。拒否を実行させずに通します"))
 			}
+		}
+	}
+	return findings
+}
+
+// checkInherited は、workflow 全体（preamble）と job の行（lines）が、job の make を何も実行せずに成功させるか、make と
+// 道具を差し替える形を検査します。資格情報を取る job と、検出の待ちを委ねられる呼び出し元の検出の job（[callerGateProblem]）
+// は、この規則を同じく受ける。
+func checkInherited(preamble, lines []workflow.Line, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, l := range append(slices.Clone(preamble), lines...) {
+		if commentLine.MatchString(l.Text) {
+			continue
+		}
+		if makeFlags.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i、先に読む makefile は何も実行せずに成功させます"))
+		}
+		if pathKey.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "PATH を替えないでください。make と terraform を別のものに差し替えます"))
+		}
+		findings = append(findings, checkIndirect(l, finding)...)
+	}
+	for _, l := range preamble {
+		if defaultsAt.MatchString(l.Text) || envAt.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "資格情報を取る job か、その job が待つ検出の job を持つ workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます"))
 		}
 	}
 	return findings

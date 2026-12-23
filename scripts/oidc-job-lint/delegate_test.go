@@ -1,7 +1,6 @@
 package main
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -9,6 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/workflow"
+
+	"gopkg.in/yaml.v3"
 )
 
 // calledPlanWorkflow は、workflow_call だけで起動し、検出の job を持たず、identity root と workload root の plan を
@@ -108,7 +109,7 @@ func Test_callerGateProblem(t *testing.T) {
 
 	problem := func(t *testing.T, src string) string {
 		t.Helper()
-		return callerGateProblem(jobOf(t, src, "call-plan"), workflow.SplitJobs(src).Jobs)
+		return callerGateProblem(src, jobOf(t, src, "call-plan"))
 	}
 
 	t.Run("検出の job を needs に持ち、if: の最上位の項がその成功なら理由なし", func(t *testing.T) {
@@ -136,13 +137,58 @@ func Test_callerGateProblem(t *testing.T) {
 		"検出の job が needs: を持つ":                {"  detect-infra-code:\n", "  detect-infra-code:\n    needs: changes\n", "needs: を置かないでください"},
 		"検出の job が continue-on-error: を持つ":    {"  detect-infra-code:\n", "  detect-infra-code:\n    continue-on-error: true\n", "if:・continue-on-error:"},
 		"検出の job が別のコマンドも走らせる":                {detectLine, detectLine + "      - run: echo done\n", "run: は make infra-code-gate だけ"},
-		"if: の最上位が || で検出の項を持つ":               {callerIf, "    if: ${{ needs.detect-infra-code.result == 'success' || always() }}\n", "needs.detect-infra-code.result == 'success' がありません"},
-		"&& の後ろに最上位の || を足す":                  {callerIf, "    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' || always() }}\n", "needs.detect-infra-code.result == 'success' がありません"},
-		"検出の項の後ろの && の項に最上位の || を足す":          {callerIf, "    if: ${{ needs.detect-infra-code.result == 'success' && !cancelled() || always() }}\n", "needs.detect-infra-code.result == 'success' がありません"},
-		"検出の項を否定する":                           {callerIf, "    if: ${{ !cancelled() && !(needs.detect-infra-code.result == 'success') }}\n", "needs.detect-infra-code.result == 'success' がありません"},
-		"検出の項を括弧の中にだけ置く":                      {callerIf, "    if: ${{ !cancelled() && (needs.detect-infra-code.result == 'success') }}\n", "needs.detect-infra-code.result == 'success' がありません"},
-		"検出の項が無い":                             {callerIf, "    if: ${{ !cancelled() }}\n", "needs.detect-infra-code.result == 'success' がありません"},
-		"if: の項が needs の検出の job と別の job を名指す": {callerIf, "    if: ${{ !cancelled() && needs.changes.result == 'success' }}\n", "needs.detect-infra-code.result == 'success' がありません"},
+		"if: の最上位が || で検出の項を持つ":               {callerIf, "    if: ${{ needs.detect-infra-code.result == 'success' || always() }}\n", "needs.detect-infra-code.result == 'success' を置いてください"},
+		"&& の後ろに最上位の || を足す":                  {callerIf, "    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' || always() }}\n", "needs.detect-infra-code.result == 'success' を置いてください"},
+		"検出の項の後ろの && の項に最上位の || を足す":          {callerIf, "    if: ${{ needs.detect-infra-code.result == 'success' && !cancelled() || always() }}\n", "needs.detect-infra-code.result == 'success' を置いてください"},
+		"検出の項を否定する":                           {callerIf, "    if: ${{ !cancelled() && !(needs.detect-infra-code.result == 'success') }}\n", "needs.detect-infra-code.result == 'success' を置いてください"},
+		"検出の項を括弧の中にだけ置く":                      {callerIf, "    if: ${{ !cancelled() && (needs.detect-infra-code.result == 'success') }}\n", "needs.detect-infra-code.result == 'success' を置いてください"},
+		"検出の項が無い":                             {callerIf, "    if: ${{ !cancelled() }}\n", "needs.detect-infra-code.result == 'success' を置いてください"},
+		"if: の項が needs の検出の job と別の job を名指す": {callerIf, "    if: ${{ !cancelled() && needs.changes.result == 'success' }}\n", "needs.detect-infra-code.result == 'success' を置いてください"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, problem(t, replaced(t, gateCallerWorkflow, c.from, c.to)), c.want)
+		})
+	}
+
+	// 呼び出し元の if: と needs は YAML の構造から読む。行の検査は字下げの無い空の行で値を切る。
+	for name, c := range map[string]struct{ to, want string }{
+		"空の行の後ろに || always() を続けたブロックスカラーの if:": {"    if: >-\n      ${{ needs.detect-infra-code.result == 'success'\n\n      || always() }}\n", "if: をブロックスカラーにしないでください"},
+		"2つの ${{ }} を字面の && でつないだ if:":          {"    if: ${{ !cancelled() }} && ${{ needs.detect-infra-code.result == 'success' }}\n", "if: を1つの ${{ }} の式にし"},
+		"式の外に字面を持つ if:":                         {"    if: ok ${{ needs.detect-infra-code.result == 'success' }}\n", "if: を1つの ${{ }} の式にし"},
+		"字面の && の後ろに }} で閉じる検出の項を置いた if:":       {"    if: ${{ always() }} && needs.detect-infra-code.result == 'success' }}\n", "if: を1つの ${{ }} の式にし"},
+		"文字列の中の '' の後ろに検出の項を書いた if:":            {"    if: ${{ github.ref == 'a''&& needs.detect-infra-code.result == ''success''' }}\n", "if: を1つの ${{ }} の式にし"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, problem(t, replaced(t, gateCallerWorkflow, callerIf, c.to)), c.want)
+		})
+	}
+
+	t.Run("文字列の中の '' と || を持つ項を並べた if: は理由なし", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, problem(t, replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ needs.detect-infra-code.result == 'success' && contains('it''s || x', 'y') }}\n")))
+	})
+
+	t.Run("needs をブロックの列で書いても読む", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, problem(t, replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs:\n      - changes\n      - detect-infra-code\n")))
+	})
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"if: を2つ持つ":                  {callerIf, callerIf + callerIf, "if: を2つ持ちます"},
+		"needs: を2つ持つ":               {"    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n    needs: [detect-infra-code]\n", "needs: を2つ持ちます"},
+		"needs: が mapping":           {"    needs: [changes, detect-infra-code]\n", "    needs:\n      a: b\n", "needs: を名前の列として読めません"},
+		"YAML として読めない":               {"      id-token: write\n", "      id-token: write\n    x: [\n", "YAML として読めません"},
+		"2つ目の文書を持つ":                  {"permissions:\n", "---\npermissions:\n", "1つの YAML の文書として読めません"},
+		"workflow 全体の env: を持つ":      {"permissions:\n  contents: read\n", "permissions:\n  contents: read\nenv:\n  MAKEFLAGS: -n\n", "MAKEFLAGS と MAKEFILES を渡さないでください"},
+		"workflow 全体の defaults: を持つ": {"permissions:\n  contents: read\n", "permissions:\n  contents: read\ndefaults:\n  run:\n    working-directory: other\n", "defaults: と env: を置かないでください"},
+		"検出の job が GITHUB_ENV に書く":   {detectLine, "      - run: echo X=1 >> \"$GITHUB_ENV\"\n" + detectLine, "GITHUB_PATH と GITHUB_ENV に書かないでください"},
+		"workflow 全体で PATH を替える":     {"permissions:\n  contents: read\n", "permissions:\n  contents: read\nenv:\n  PATH: /tmp\n", "PATH を替えないでください"},
 	} {
 		t.Run(name+"なら理由を返す", func(t *testing.T) {
 			t.Parallel()
@@ -155,10 +201,7 @@ func Test_callerGateProblem(t *testing.T) {
 		t.Parallel()
 
 		src := replaced(t, gateCallerWorkflow, "  detect-infra-code:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n"+detectLine+"\n", "")
-		own := workflow.SplitJobs(src).Jobs
-		assert.Contains(t, callerGateProblem(jobOf(t, src, "call-plan"), own), "make infra-code-gate を走らせる job がありません")
-		withDetect := append(slices.Clone(own), jobOf(t, gateCallerWorkflow, "detect-infra-code"))
-		assert.Empty(t, callerGateProblem(jobOf(t, src, "call-plan"), withDetect), "同じ workflow に在れば認める")
+		assert.Contains(t, problem(t, src), "make infra-code-gate を走らせる job がありません")
 	})
 }
 
@@ -229,10 +272,12 @@ func Test_topConjuncts(t *testing.T) {
 	}{
 		"項が1つ":   {"a", []string{"a"}},
 		"&& で切る": {"a && b&&c", []string{"a", "b", "c"}},
-		"括弧の中の && と || は切らない":  {"!cancelled() && (x || y && z)", []string{"!cancelled()", "(x || y && z)"}},
-		"引用符の中の && と || は切らない": {"a == '&&' && b != '||'", []string{"a == '&&'", "b != '||'"}},
-		"引用符の中の括弧は数えない":        {"a == '(' && b", []string{"a == '('", "b"}},
-		"空の式は空の項1つ":            {"", []string{""}},
+		"括弧の中の && と || は切らない":     {"!cancelled() && (x || y && z)", []string{"!cancelled()", "(x || y && z)"}},
+		"引用符の中の && と || は切らない":    {"a == '&&' && b != '||'", []string{"a == '&&'", "b != '||'"}},
+		"引用符の中の括弧は数えない":           {"a == '(' && b", []string{"a == '('", "b"}},
+		"空の式は空の項1つ":               {"", []string{""}},
+		"文字列の中の '' の後ろの && は切らない": {"a == 'it''s && x' && b", []string{"a == 'it''s && x'", "b"}},
+		"文字列の中の '' の後ろの || は数えない": {"a == 'x''||y' && b", []string{"a == 'x''||y'", "b"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -244,11 +289,13 @@ func Test_topConjuncts(t *testing.T) {
 	}
 
 	for name, expr := range map[string]string{
-		"最上位の ||":    "a && b || c",
-		"先頭の最上位の ||": "a || b && c",
-		"閉じない括弧":     "a && (b",
-		"余る閉じ括弧":     "a) && (b",
-		"閉じない引用符":    "a == 'x && b",
+		"最上位の ||":              "a && b || c",
+		"先頭の最上位の ||":           "a || b && c",
+		"閉じない括弧":               "a && (b",
+		"余る閉じ括弧":               "a) && (b",
+		"閉じない引用符":              "a == 'x && b",
+		"'' の後ろで閉じない引用符":       "a == 'it''s && b",
+		"'' を持つ文字列の後ろの最上位の ||": "a == 'it''s' || b",
 	} {
 		t.Run(name+"なら ok を偽にする", func(t *testing.T) {
 			t.Parallel()
@@ -264,11 +311,10 @@ func Test_conjunctRequires(t *testing.T) {
 	t.Parallel()
 
 	for name, cond := range map[string]string{
-		"${{ }} で包んだ項":    "${{ !cancelled() && needs.d.result == 'success' && (a || b) }}",
-		"${{ }} の無い項":     "needs.d.result == 'success'",
-		"空白の違う項":          "${{needs.d.result=='success'   &&  x}}",
-		"ブロックの記号を持つ項":     ">- ${{ x && needs.d.result == 'success' }}",
-		"status の関数と並べた項": "always() && needs.d.result == 'success'",
+		"${{ }} で包んだ項":             "${{ !cancelled() && needs.d.result == 'success' && (a || b) }}",
+		"空白の違う項":                   "${{needs.d.result=='success'   &&  x}}",
+		"status の関数と並べた項":          "${{ always() && needs.d.result == 'success' }}",
+		"文字列の中の '' と || を持つ項と並べた項": "${{ needs.d.result == 'success' && contains('it''s || x', 'y') }}",
 	} {
 		t.Run(name+"は満たす", func(t *testing.T) {
 			t.Parallel()
@@ -280,14 +326,21 @@ func Test_conjunctRequires(t *testing.T) {
 	for name, cond := range map[string]string{
 		"最上位の || の片側":            "${{ needs.d.result == 'success' || always() }}",
 		"&& で結んだ検出の項の後ろの最上位の ||": "${{ needs.d.result == 'success' && x || always() }}",
-		"否定":               "${{ !(needs.d.result == 'success') }}",
-		"否定の演算子を前に置く":      "${{ !needs.d.result == 'success' }}",
-		"括弧の中だけ":           "${{ x && (needs.d.result == 'success') }}",
-		"別の job の項":        "${{ needs.e.result == 'success' }}",
-		"id を接頭辞に持つ別の job": "${{ needs.d-x.result == 'success' }}",
-		"failure との比較":     "${{ needs.d.result == 'failure' }}",
-		"!= の比較":           "${{ needs.d.result != 'success' }}",
-		"空":                "",
+		"否定":                      "${{ !(needs.d.result == 'success') }}",
+		"否定の演算子を前に置く":             "${{ !needs.d.result == 'success' }}",
+		"括弧の中だけ":                  "${{ x && (needs.d.result == 'success') }}",
+		"別の job の項":               "${{ needs.e.result == 'success' }}",
+		"id を接頭辞に持つ別の job":        "${{ needs.d-x.result == 'success' }}",
+		"failure との比較":            "${{ needs.d.result == 'failure' }}",
+		"!= の比較":                  "${{ needs.d.result != 'success' }}",
+		"空":                       "",
+		"${{ }} の無い式":             "needs.d.result == 'success'",
+		"ブロックの記号を残した式":            ">- ${{ x && needs.d.result == 'success' }}",
+		"2つの ${{ }} を字面の && でつなぐ": "${{ x }} && ${{ needs.d.result == 'success' }}",
+		"式の後ろに字面の && を置く":         "${{ needs.d.result == 'success' }} && x",
+		"式の前に字面を置く":               "ok ${{ needs.d.result == 'success' }}",
+		"字面の && の後ろに }} で閉じる項を置く": "${{ x }} && needs.d.result == 'success' }}",
+		"文字列の中の '' の後ろの項":         "${{ github.ref == 'a''&& needs.d.result == ''success''' }}",
 	} {
 		t.Run(name+"は満たさない", func(t *testing.T) {
 			t.Parallel()
@@ -295,4 +348,179 @@ func Test_conjunctRequires(t *testing.T) {
 			assert.False(t, conjunctRequires(cond, "d"))
 		})
 	}
+}
+
+func Test_callerKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("needs の名前と if: の値を YAML の構造から返す", func(t *testing.T) {
+		t.Parallel()
+
+		names, cond, hasIf, problem := callerKeys(gateCallerWorkflow, "call-plan")
+		assert.Empty(t, problem)
+		assert.Equal(t, []string{"changes", "detect-infra-code"}, names)
+		assert.True(t, hasIf)
+		assert.Equal(t, strings.TrimSpace(strings.TrimPrefix(callerIf, "    if:")), cond)
+	})
+
+	t.Run("needs が1つの名前でも、if: が無くても読む", func(t *testing.T) {
+		t.Parallel()
+
+		src := replaced(t, replaced(t, gateCallerWorkflow, callerIf, ""), "    needs: [changes, detect-infra-code]\n", "    needs: detect-infra-code\n")
+		names, cond, hasIf, problem := callerKeys(src, "call-plan")
+		assert.Empty(t, problem)
+		assert.Equal(t, []string{"detect-infra-code"}, names)
+		assert.False(t, hasIf)
+		assert.Empty(t, cond)
+	})
+
+	t.Run("空の行の後ろへ続くブロックスカラーの if: は行の検査と違う値になるので理由を返す", func(t *testing.T) {
+		t.Parallel()
+
+		src := replaced(t, gateCallerWorkflow, callerIf, "    if: |\n      ${{ needs.detect-infra-code.result == 'success'\n\n      || always() }}\n")
+		_, _, _, problem := callerKeys(src, "call-plan")
+		assert.Contains(t, problem, "if: をブロックスカラーにしないでください")
+	})
+
+	for name, c := range map[string]struct {
+		src, id, want string
+	}{
+		"空の文書":                  {"", "call-plan", "workflow を YAML として読めません"},
+		"最上位が列":                 {"[]\n", "call-plan", "workflow の最上位が mapping ではありません"},
+		"jobs: が無い":             {"on: push\n", "call-plan", "jobs: をちょうど1つ持つ workflow ではありません"},
+		"job が無い":               {gateCallerWorkflow, "other", "job other をちょうど1つの mapping として読めません"},
+		"job が mapping でない":     {"jobs:\n  call-plan: x\n", "call-plan", "job call-plan をちょうど1つの mapping として読めません"},
+		"needs の列に mapping を持つ": {"jobs:\n  call-plan:\n    needs: [{a: b}]\n", "call-plan", "needs: を名前の列として読めません"},
+		"if: が mapping":         {"jobs:\n  call-plan:\n    if:\n      a: b\n", "call-plan", "if: をブロックスカラーにしないでください"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			names, _, hasIf, problem := callerKeys(c.src, c.id)
+			assert.Contains(t, problem, c.want)
+			assert.Nil(t, names)
+			assert.False(t, hasIf)
+		})
+	}
+}
+
+func Test_mappingValue(t *testing.T) {
+	t.Parallel()
+
+	node := func(t *testing.T, src string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
+		return doc.Content[0]
+	}
+
+	t.Run("キーの値と数を返す", func(t *testing.T) {
+		t.Parallel()
+
+		v, n := mappingValue(node(t, "a: 1\nb: 2\n"), "b")
+		assert.Equal(t, 1, n)
+		assert.Equal(t, "2", v.Value)
+	})
+
+	t.Run("同じキーが2つなら2件と数える", func(t *testing.T) {
+		t.Parallel()
+
+		_, n := mappingValue(node(t, "a: 1\na: 2\n"), "a")
+		assert.Equal(t, 2, n)
+	})
+
+	t.Run("引用符のキーはデコードした名前で比べる", func(t *testing.T) {
+		t.Parallel()
+
+		_, n := mappingValue(node(t, "\"i\\x66\": 1\n"), "if")
+		assert.Equal(t, 1, n)
+	})
+
+	for name, m := range map[string]*yaml.Node{"nil": nil, "列": {Kind: yaml.SequenceNode}} {
+		t.Run(name+"なら0件", func(t *testing.T) {
+			t.Parallel()
+
+			v, n := mappingValue(m, "a")
+			assert.Nil(t, v)
+			assert.Zero(t, n)
+		})
+	}
+}
+
+func Test_singleExpression(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ v, want string }{
+		"1つの式":           {"${{ a && b }}", "a && b"},
+		"前後の空白":          {"  ${{a}} \n", "a"},
+		"中身の空の式":         {"${{}}", ""},
+		"文字列の中の '' を持つ式": {"${{ a == 'it''s' }}", "a == 'it''s'"},
+	} {
+		t.Run(name+"は中身を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := singleExpression(c.v)
+			require.True(t, ok)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, v := range map[string]string{
+		"空":           "",
+		"${{ }} の無い式": "a && b",
+		"式の前の字面":      "ok ${{ a }}",
+		"式の後ろの字面":     "${{ a }} && b",
+		"2つの式":        "${{ a }} && ${{ b }}",
+		"中に }} を持つ式":  "${{ a }} && b }}",
+		"閉じない式":       "${{ a",
+		"始まりと終わりが重なる字面": "${{}",
+	} {
+		t.Run(name+"なら ok を偽にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := singleExpression(v)
+			assert.False(t, ok)
+			assert.Empty(t, got)
+		})
+	}
+}
+
+func Test_checkInherited(t *testing.T) {
+	t.Parallel()
+
+	t.Run("make と道具を替える形が無ければ違反0件", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, checkInherited(lines("permissions:", "  contents: read"), lines("    steps:", "      - run: make infra-code-gate"), formatted))
+	})
+
+	for name, c := range map[string]struct {
+		preamble, job []string
+		want          string
+	}{
+		"workflow 全体の env: の MAKEFLAGS": {[]string{"env:", "  MAKEFLAGS: -n"}, nil, "MAKEFLAGS と MAKEFILES を渡さないでください"},
+		"job の行の MAKEFILES":             {nil, []string{"      MAKEFILES: x.mk"}, "MAKEFLAGS と MAKEFILES を渡さないでください"},
+		"job の行の PATH":                  {nil, []string{"      PATH: /tmp"}, "PATH を替えないでください"},
+		"job の行の GITHUB_ENV への書き込み":     {nil, []string{"      - run: echo X=1 >> \"$GITHUB_ENV\""}, "GITHUB_PATH と GITHUB_ENV に書かないでください"},
+		"workflow 全体の defaults:":        {[]string{"defaults:", "  run:", "    working-directory: x"}, nil, "defaults: と env: を置かないでください"},
+		"workflow 全体の env:":             {[]string{"env:", "  X: y"}, nil, "defaults: と env: を置かないでください"},
+	} {
+		t.Run(name+"は違反", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, messages(checkInherited(lines(c.preamble...), lines(c.job...), formatted)), c.want)
+		})
+	}
+
+	t.Run("job の行の env: と defaults: は workflow 全体の規則で見ない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, checkInherited(nil, lines("    env:", "      X: y"), formatted))
+	})
+
+	t.Run("コメントの行は見ない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, checkInherited(lines("# MAKEFLAGS: -n"), lines("      # PATH: /tmp"), formatted))
+	})
 }
