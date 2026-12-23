@@ -122,6 +122,23 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "usecases 2 件 / modules 1 件の README")
 	})
 
+	t.Run("追従レビューの退化した行は、どれも errViolations にする", func(t *testing.T) {
+		t.Parallel()
+		for name, line := range map[string]string{
+			"空":      "追従レビュー:",
+			"数でない件数": strings.Replace(validFollowup, "対象 3", "対象 x", 1),
+			"桁あふれ":   strings.Replace(validFollowup, "対象 3", "対象 99999999999", 1),
+			"対象0件":   "追従レビュー: 2026-12-01（契機: 年1回、範囲: 全項目、読んだ版: Provider 7.1.0）: 対象 0・差異なし 0・逸脱宣言あり 0・差異あり 0・未判定 0",
+			"空の欄":    strings.Replace(validFollowup, "契機: 年1回", "契機:  ", 1),
+		} {
+			files := validTree()
+			files["usecases/a/README.md"] = readmeWith(validSection + "\n" + line + "\n")
+			root, tracked := buildTree(t, files)
+			var out bytes.Buffer
+			require.ErrorIs(t, run([]string{"-root", root}, &out, fixedLister(tracked, nil)), errViolations, name)
+		}
+	})
+
 	t.Run("違反があれば errViolations で、件数とファイルと行をファイルの順に出す", func(t *testing.T) {
 		t.Parallel()
 		files := validTree()
@@ -1025,14 +1042,14 @@ func Test_checkSection(t *testing.T) {
 
 	t.Run("すべて揃えば違反なし", func(t *testing.T) {
 		t.Parallel()
-		got, err := checkSection("R.md", 1, lines(validSection)[1:], strings.Split(validSection, "\n"))
+		got, err := checkSection("R.md", 1, lines(validSection)[1:], strings.Split(validSection, "\n"), len(strings.Split(validSection, "\n")))
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
 
 	t.Run("項目が無い違反は見出しの行に付く", func(t *testing.T) {
 		t.Parallel()
-		got, err := checkSection("R.md", 7, lines("本文だけ\n"), []string{"本文だけ", ""})
+		got, err := checkSection("R.md", 7, lines("本文だけ\n"), []string{"本文だけ", ""}, 2)
 		require.NoError(t, err)
 		require.Len(t, got, 4)
 		msgs := make([]string, 0, len(got))
@@ -1050,7 +1067,7 @@ func Test_checkSection(t *testing.T) {
 	t.Run("項目の行に付く違反は、その行を保つ", func(t *testing.T) {
 		t.Parallel()
 		text := "x\n参照日: 2026-02-30\nAWS Provider 6.70.0\n採用した知見:\n- A\n採用しなかった知見と理由:\n- B\n"
-		got, err := checkSection("R.md", 1, lines(text), strings.Split(text, "\n"))
+		got, err := checkSection("R.md", 1, lines(text), strings.Split(text, "\n"), len(strings.Split(text, "\n")))
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, 2, got[0].Line)
@@ -1060,7 +1077,7 @@ func Test_checkSection(t *testing.T) {
 	t.Run("追従レビューの行は版と一覧の検査から外れる", func(t *testing.T) {
 		t.Parallel()
 		text := validSection + "\n" + validFollowup + "\n"
-		got, err := checkSection("R.md", 1, lines(text)[1:], strings.Split(text, "\n"))
+		got, err := checkSection("R.md", 1, lines(text)[1:], strings.Split(text, "\n"), len(strings.Split(text, "\n")))
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -1094,6 +1111,8 @@ func Test_checkFollowups(t *testing.T) {
 		"全件が未判定":       "\n追従レビュー: 2026-12-01（契機: 年1回、範囲: 全項目、読んだ版: Provider 7.1.0）: 対象 2・差異なし 0・逸脱宣言あり 0・差異あり 0・未判定 2\n",
 		"範囲に読点と括弧":     "\n追従レビュー: 2026-12-01（契機: 特定の usecase、範囲: 採用した知見の2（Budgets）、4、読んだ版: Provider 7.1.0）: 対象 2・差異なし 2・逸脱宣言あり 0・差異あり 0・未判定 0\n",
 		"フェンスの中の例は対象外": "\n```text\n追従レビュー: 例\n```\n",
+		"範囲の括弧の中の欄の名前": "\n追従レビュー: 2026-12-01（契機: 年1回、範囲: 知見 A（注記、読んだ版: メモ）、読んだ版: Provider 7.1.0）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0\n",
+		"件数が32ビットの上限":  "\n追従レビュー: 2026-12-01（契機: 年1回、範囲: 全項目、読んだ版: Provider 7.1.0）: 対象 2147483647・差異なし 2147483647・逸脱宣言あり 0・差異あり 0・未判定 0\n",
 		"コメントの中の例は対象外": "\n<!-- 追従レビュー: 例 -->\n",
 	}
 	for name, tail := range accepted {
@@ -1117,7 +1136,7 @@ func Test_checkFollowups(t *testing.T) {
 		{"後ろの行が空", "\n追従レビュー:\n", "の形ではありません", 1},
 		{"括弧が半角", "\n" + strings.ReplaceAll(strings.ReplaceAll(validFollowup, "（契機", "(契機"), "取得）", "取得)") + "\n", "の形ではありません", 1},
 		{"未判定の欄が無い", "\n" + strings.Replace(validFollowup, "・未判定 0", "", 1) + "\n", "の形ではありません", 1},
-		{"末尾に余計な字", "\n" + validFollowup + " 余計\n", "の形ではありません", 1},
+		{"末尾に余計な字", "\n" + validFollowup + " 余計\n", "未判定 の件数", 1},
 		{"契機が空白だけ", "\n" + strings.Replace(validFollowup, "契機: 年1回", "契機:  ", 1) + "\n", "契機 が空です", 1},
 		{"読んだ版が不明", "\n" + strings.Replace(validFollowup, "Provider 7.1.0・各文書は 2026-12-01 の取得", "不明", 1) + "\n", "`Provider <版>` で始まりません", 1},
 		{"読んだ版が Provider だけ", "\n" + strings.Replace(validFollowup, "Provider 7.1.0・各文書は 2026-12-01 の取得", "Provider", 1) + "\n", "`Provider <版>` で始まりません", 1},
@@ -1135,6 +1154,11 @@ func Test_checkFollowups(t *testing.T) {
 		{"後ろに散文", "\n" + validFollowup + "\n\n補足\n", "追従レビューの行と空行のほかの行", 1},
 		{"後ろに表", "\n" + validFollowup + "\n\n| a |\n", "追従レビューの行と空行のほかの行", 1},
 		{"後ろに下の段の見出し", "\n" + validFollowup + "\n\n### 補足\n", "追従レビューの行と空行のほかの行", 1},
+		{"件数が32ビットの上限を1超える", "\n追従レビュー: 2026-12-01（契機: 年1回、範囲: 全項目、読んだ版: Provider 7.1.0）: 対象 2147483648・差異なし 2147483648・逸脱宣言あり 0・差異あり 0・未判定 0\n", "対象 の件数", 1},
+		{"範囲の欄が重なる", "\n追従レビュー: 2026-12-01（契機: 、範囲: 全項目、範囲: 予備、読んだ版: Provider 7.1.0）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0\n", "の形ではありません", 1},
+		{"未判定の欄が括弧の中にも在る", "\n" + strings.Replace(validFollowup, "差異あり 1（知見 A）・未判定 0", "差異あり 1（知見 A）・未判定 99（補記）・未判定 0", 1) + "\n", "の形ではありません", 1},
+		{"読んだ版の後ろに続く字", "\n" + strings.Replace(validFollowup, "Provider 7.1.0・", "Provider 7.1.0oops・", 1) + "\n", "`Provider <版>` で始まりません", 1},
+		{"前にコメントを置いた行", "\n<!--注記-->" + validFollowup + "\n", "行頭から書きます", 1},
 		{"後ろにフェンス", "\n" + validFollowup + "\n\n```text\nx\n```\n", "追従レビューの行と空行のほかの行", 3},
 	}
 	for _, c := range rejected {
@@ -1161,6 +1185,9 @@ func Test_checkFollowups(t *testing.T) {
 		sec := strings.Replace(validSection, "、AWS Provider v6.70.0 の文書", "", 1)
 		msgs := followupFindings(t, sec, "\n"+strings.Replace(validFollowup, "Provider 7.1.0", "Provider 7.1.0、AWS Provider v7.1.0", 1)+"\n")
 		require.Len(t, msgs, 2)
+		joined := strings.Join(msgs, "\n")
+		assert.Contains(t, joined, "節に AWS Provider の version")
+		assert.Contains(t, joined, "`AWS Provider` の版の字面")
 	})
 
 	for name, line := range map[string]string{
@@ -1181,6 +1208,27 @@ func Test_checkFollowups(t *testing.T) {
 		})
 	}
 
+	t.Run("違反: 入れ子の一覧の追従の行が、最初の参照の版と知見の項目を兼ねない", func(t *testing.T) {
+		t.Parallel()
+		sec := strings.Replace(validSection, "、AWS Provider v6.70.0 の文書", "", 1)
+		sec = strings.Replace(sec, "- 知見 B: 理由\n", "- - "+followupLabel+": AWS Provider v7.1.0\n", 1)
+		joined := strings.Join(followupFindings(t, sec, ""), "\n")
+		assert.Contains(t, joined, "行頭から書きます")
+		assert.Contains(t, joined, "の後に項目がありません")
+		assert.Contains(t, joined, "節に AWS Provider の version")
+	})
+
+	t.Run("違反: 次の見出しに接するフェンスも、節の末尾の検査に入る", func(t *testing.T) {
+		t.Parallel()
+		content := "# x\n\n" + validSection + "\n" + validFollowup + "\n\n```text\nx\n```\n## 次\n"
+		got, err := checkReadme("R.md", []byte(content))
+		require.NoError(t, err)
+		require.Len(t, got, 3)
+		for _, f := range got {
+			assert.Contains(t, f.Message, "追従レビューの行と空行のほかの行")
+		}
+	})
+
 	t.Run("違反: 偽の項目しか無ければ、本物の項目が0件の違反も残る", func(t *testing.T) {
 		t.Parallel()
 		sec := strings.Replace(validSection, "- 知見 B: 理由\n", "- "+validFollowup+"\n", 1)
@@ -1191,16 +1239,16 @@ func Test_checkFollowups(t *testing.T) {
 		assert.Contains(t, joined, "の後に項目がありません")
 	})
 
-	t.Run("番兵: 形で拾えない候補があれば件数の食い違いで止める", func(t *testing.T) {
+	t.Run("番兵: 形の経路が拾えない候補（10桁の番号の項目）で止める", func(t *testing.T) {
 		t.Parallel()
-		_, err := checkReadme("R.md", []byte(readmeWith(validSection+"\n-\t"+validFollowup+"\n")))
+		_, err := checkReadme("R.md", []byte(readmeWith(validSection+"\n1234567890. "+validFollowup+"\n")))
 		require.ErrorIs(t, err, errCountMismatch)
+		assert.Contains(t, err.Error(), "候補にだけ在る行")
 	})
 
-	t.Run("番兵: 候補の数と形で拾った数を直接突き合わせる", func(t *testing.T) {
+	t.Run("番兵: 正しい行と並んでも、拾い損ねた候補で止める", func(t *testing.T) {
 		t.Parallel()
-		body := []scanLine{{Number: 1, Text: "-\t" + validFollowup}}
-		_, err := checkFollowups(body, []string{"-\t" + validFollowup}, nil)
+		_, err := checkReadme("R.md", []byte(readmeWith(validSection+"\n1234567890. "+validFollowup+"\n\n"+validFollowup+"\n")))
 		require.ErrorIs(t, err, errCountMismatch)
 	})
 }
@@ -1232,18 +1280,22 @@ func Test_isFollowupCandidate(t *testing.T) {
 	t.Parallel()
 
 	for text, want := range map[string]bool{
-		"追従レビュー: x":   true,
-		"  追従レビュー: x": true,
-		"\t追従レビュー: x": true,
-		"- 追従レビュー: x": true,
-		"* 追従レビュー":    true,
-		"+ 追従レビュー":    true,
-		"12. 追従レビュー":  true,
-		"3) 追従レビュー":   true,
-		"-\t追従レビュー":   false,
-		"本文の追従レビュー":   false,
-		"":            false,
-		"1.":          false,
+		"追従レビュー: x":          true,
+		"  追従レビュー: x":        true,
+		"\t追従レビュー: x":        true,
+		"- 追従レビュー: x":        true,
+		"* 追従レビュー":           true,
+		"+ 追従レビュー":           true,
+		"12. 追従レビュー":         true,
+		"3) 追従レビュー":          true,
+		"-\t追従レビュー":          true,
+		"- - 追従レビュー":         true,
+		"> 追従レビュー":           true,
+		"-追従レビュー":            false,
+		"1234567890. 追従レビュー": true,
+		"本文の追従レビュー":          false,
+		"":                   false,
+		"1.":                 false,
 	} {
 		t.Run(strconv.Quote(text), func(t *testing.T) {
 			t.Parallel()
