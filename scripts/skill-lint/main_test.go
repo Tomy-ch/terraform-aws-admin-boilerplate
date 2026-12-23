@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -173,7 +174,12 @@ func Test_run(t *testing.T) {
 					f[".claude/agents/solo.md"] = ""
 					f[".codex/agents/solo.toml"] = "name = \"other\"\ndescription = \"説明\"\ndeveloper_instructions = \"x\"\n"
 				},
-				wantOut: "❌ skill-lint: 3 件の不整合",
+				wantOut: "❌ skill-lint: 3 件の不整合\n\n" +
+					"  .claude/agents/reviewer.md\n" +
+					"    :1  静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`\n" +
+					"    :1  存在しない make ターゲットを参照しています: `make md-lnt`\n\n" +
+					"  .codex/agents/solo.toml\n" +
+					"    :0  エージェントの宣言の `name` がファイル名と食い違います: `other`\n",
 			},
 			"Codex の文書の $ の参照に続く、節を宣言しないスキルの節": {
 				mutate: func(f map[string]string) {
@@ -300,6 +306,40 @@ func Test_run(t *testing.T) {
 			})
 		}
 
+		// 番兵の原因になった違反と、もう片方の環境の違反を、番兵で打ち切る前に出す。
+		hidden := map[string]struct {
+			mutate  func(map[string]string)
+			want    error
+			wantOut string
+		}{
+			"唯一の Codex の役が developer_instructions を欠く": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\n"
+				},
+				want:    errNoAgentBody,
+				wantOut: "  .codex/agents/reviewer.toml\n    :0  エージェントの宣言に `developer_instructions` がありません",
+			},
+			"Claude Code の側の役の本文に make が無く、Codex の側に誤った target が在る": {
+				mutate: func(f map[string]string) {
+					f[".claude/agents/reviewer.md"] = "散文だけ\n"
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"`make ai-help`\"\n"
+				},
+				want:    errNoReference,
+				wantOut: "  .codex/agents/reviewer.toml の developer_instructions\n    :1  静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`",
+			},
+		}
+		for name, tt := range hidden {
+			t.Run(name+"なら、番兵で返す前に違反を出す", func(t *testing.T) {
+				t.Parallel()
+				files := soundRepo()
+				tt.mutate(files)
+				var out bytes.Buffer
+				require.ErrorIs(t, run([]string{"-root", fixture(t, files)}, &out, nil), tt.want)
+				assert.Contains(t, out.String(), "検査はこの後のエラーで打ち切りました")
+				assert.Contains(t, out.String(), tt.wantOut)
+			})
+		}
+
 		t.Run("例外の表の理由が空ならエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			files := soundRepo()
@@ -329,6 +369,31 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			require.Error(t, run([]string{"-no-such-flag"}, &out, nil))
+		})
+	})
+}
+
+func Test_withFindings(t *testing.T) {
+	t.Parallel()
+
+	stop := xerrors.New("打ち切り")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("違反が在れば並べ替えて出し、err をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			err := withFindings(&out, []lintreport.Finding{{File: "b", Line: 1, Message: "後"}, {File: "a", Line: 2, Message: "先"}}, stop)
+			require.ErrorIs(t, err, stop)
+			assert.Equal(t, "❌ skill-lint: 2 件の不整合（検査はこの後のエラーで打ち切りました）\n\n  a\n    :2  先\n\n  b\n    :1  後\n", out.String())
+		})
+
+		t.Run("違反が無ければ何も出さず、err をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.ErrorIs(t, withFindings(&out, nil, stop), stop)
+			assert.Empty(t, out.String())
 		})
 	})
 }

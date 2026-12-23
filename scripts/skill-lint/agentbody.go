@@ -74,7 +74,7 @@ func collectAgentBodies(root string, agents pair) ([]agentBody, error) {
 // spans は行から位置つきの span を取り出す関数で、結果は lib/mdscan の抽出と突き合わせます。
 // Codex の側の行番号は developer_instructions の中の行です。
 //
-// 本文が在る環境で make の参照が1件も取れなければ番兵で返します。span の突き合わせは make の参照を
+// 本文が在る環境で make の参照が1件も取れなければ番兵で返します。そのときも、もう片方の環境で見つけた違反は返します。span の突き合わせは make の参照を
 // 選り分ける前の span しか見ないので、選り分けが壊れた日に「参照 0 件」で緑になるのを、ここで塞ぎます。
 func checkAgentBodies(bodies []agentBody, targets targetSet, spans func(string) []codeSpan) ([]lintreport.Finding, int, error) {
 	var findings []lintreport.Finding
@@ -106,7 +106,7 @@ func checkAgentBodies(bodies []agentBody, targets targetSet, spans func(string) 
 	refs := 0
 	for _, dir := range dirs {
 		if perDir[dir] == 0 {
-			return nil, 0, xerrors.Wrapf(errNoReference, "%s の役の本文の make", dir)
+			return findings, 0, xerrors.Wrapf(errNoReference, "%s の役の本文の make", dir)
 		}
 		refs += perDir[dir]
 	}

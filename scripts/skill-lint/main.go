@@ -198,13 +198,13 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 	findings = append(findings, agents...)
 	bodies, err := collectAgentBodies(*root, inv.agents)
 	if err != nil {
-		return err
+		return withFindings(out, findings, err)
 	}
 	bodyFindings, bodyRefs, err := checkAgentBodies(bodies, targets, codeSpans)
-	if err != nil {
-		return err
-	}
 	findings = append(findings, bodyFindings...)
+	if err != nil {
+		return withFindings(out, findings, err)
+	}
 
 	docCount, refs := 0, 0
 	for _, t := range []struct {
@@ -230,6 +230,17 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 	fmt.Fprintf(out, "✅ %s: 文書 %d 件の参照 %d 件と、役の本文 %d 件の make の参照 %d 件が実在し、スキル %d 件・エージェント %d 件が両方の環境に揃っていることを確認しました\n",
 		toolName, docCount, refs, len(bodies), bodyRefs, len(inv.skills.claude), len(inv.agents.claude))
 	return nil
+}
+
+// withFindings は、検査を err で打ち切る前に、それまでに見つけた違反を out へ出し、err を返します。
+// 役の宣言の欠けは役の本文の番兵の原因でもあるので、番兵だけを出すと、どのファイルのどのキーかが消えます。
+func withFindings(out io.Writer, findings []lintreport.Finding, err error) error {
+	if len(findings) > 0 {
+		lintreport.Sort(findings)
+		fmt.Fprintf(out, "❌ %s: %d 件の不整合（検査はこの後のエラーで打ち切りました）\n\n", toolName, len(findings))
+		fmt.Fprintln(out, lintreport.Format(findings))
+	}
+	return err
 }
 
 // checkTree は、1つの環境の文書をすべて検査し、違反と、文書の件数と、確かめた参照の件数を返します。

@@ -195,6 +195,13 @@ func Test_checkAgentBodies(t *testing.T) {
 			})
 		}
 
+		t.Run("make の参照0件の番兵でも、もう片方の環境で見つけた違反は返す", func(t *testing.T) {
+			t.Parallel()
+			findings, _, err := checkAgentBodies([]agentBody{claude("x.md", "散文だけ\n"), codex("y", "`make ai-help`\n")}, targets, codeSpans)
+			require.ErrorIs(t, err, errNoReference)
+			assert.Equal(t, []lintreport.Finding{{File: "y", Line: 1, Message: "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`"}}, findings)
+		})
+
 		t.Run("位置つきの span の抽出が lib/mdscan と食い違えば、本文と行を名指して番兵で返す", func(t *testing.T) {
 			t.Parallel()
 			none := func(string) []codeSpan { return nil }
