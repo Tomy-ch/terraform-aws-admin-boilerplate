@@ -1307,3 +1307,34 @@ func TestModuleDirs(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestReferenceDirs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reference の root が辿るディレクトリを重複なく返す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		ref := "module \"m\" {\n  source = \"../../../modules/m\"\n}\n"
+		writeFile(t, repo, "usecases/a/reference/main.tf", ref)
+		writeFile(t, repo, "usecases/b/reference/main.tf", ref)
+		writeFile(t, repo, "modules/m/main.tf", "resource \"aws_s3_bucket\" \"m\" {}\n")
+		got, err := ReferenceDirs(repo)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"modules/m", "usecases/a/reference", "usecases/b/reference"}, got)
+	})
+
+	t.Run("reference の root が無ければ ErrNoReferenceRoots", func(t *testing.T) {
+		t.Parallel()
+		_, err := ReferenceDirs(t.TempDir())
+		require.ErrorIs(t, err, ErrNoReferenceRoots)
+	})
+
+	t.Run("辿れない reference は誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeFile(t, repo, "usecases/a/reference/main.tf", "module \"m\" {\n  source = \"../../../modules/none\"\n}\n")
+		_, err := ReferenceDirs(repo)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "usecases/a/reference")
+	})
+}

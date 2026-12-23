@@ -3,6 +3,7 @@ package checksdecl
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,7 @@ func TestCovered(t *testing.T) {
 		want  bool
 	}{
 		{"ファイルは当たる glob で覆う", []string{"mise.toml"}, PathInput("mise.toml"), true},
+		{"ファイルはワイルドカードの glob でも覆う", []string{"mise.*"}, PathInput("mise.lock"), true},
 		{"ファイルは当たらない glob で覆わない", []string{"mise.lock"}, PathInput("mise.toml"), false},
 		{"ディレクトリは dir/** で覆う", []string{"scripts/egress/**"}, PathInput("scripts/egress/"), true},
 		{"ディレクトリは dir/* で覆わない", []string{"scripts/egress/*"}, PathInput("scripts/egress/"), false},
@@ -203,9 +205,10 @@ func TestRunInputs(t *testing.T) {
 
 	t.Run("呼ぶ action の定義が無ければ ErrCoverage", func(t *testing.T) {
 		t.Parallel()
-		repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "      - uses: ./.github/actions/none\n"})
+		repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/none\n"})
 		_, err := RunInputs(repo, "x.yaml")
 		require.ErrorIs(t, err, ErrCoverage)
+		assert.Contains(t, err.Error(), ".github/actions/none に action.yaml も action.yml もありません")
 	})
 }
 
@@ -414,4 +417,17 @@ func Test_readRunFile(t *testing.T) {
 	require.ErrorIs(t, err, ErrCoverage)
 	_, err = readRunFile(repo, ".github/workflows/none.yaml", true)
 	require.ErrorIs(t, err, ErrCoverage)
+}
+
+func Test_alwaysRunFindings(t *testing.T) {
+	t.Parallel()
+
+	decl := declOf(Check{Name: "a", Paths: []string{}})
+	assert.Empty(t, alwaysRunFindings(decl, []AlwaysRunCheck{{Name: "a", Reason: "全体を読む"}}))
+	got := alwaysRunFindings(decl, []AlwaysRunCheck{{Name: "a", Reason: " \t"}})
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "検査 a の理由が空です")
+	for _, a := range AlwaysRun {
+		assert.NotEmpty(t, strings.TrimSpace(a.Reason), a.Name)
+	}
 }

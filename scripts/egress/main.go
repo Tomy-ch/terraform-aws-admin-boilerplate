@@ -138,7 +138,8 @@ func run(args []string, wd func() (string, error)) error {
 const referenceTree = "usecases/"
 
 // pathsInputs は、check の判定が読む入力を返します。宣言（ssotFile）、egressdecl.WorkflowFiles が読む workflow の木、
-// CheckCIRoots が読む ci.mk、宣言の各 root が module を辿って読むディレクトリ（egressdecl.ModuleDirs）、referenceTree と、
+// CheckCIRoots が読む ci.mk、宣言の各 root と usecase の reference の root が module を辿って読むディレクトリ
+// （egressdecl.ModuleDirs・ReferenceDirs）、referenceTree と、
 // 道具の build の入力である。root を辿れなければその誤りを返す —— 読む場所を決められないまま覆いを確かめない。
 func pathsInputs(repo string, d *egressdecl.Decl) ([]checksdecl.Input, error) {
 	ps := []string{ssotFile, ".github/workflows/", cientry.Makefile}
@@ -150,6 +151,13 @@ func pathsInputs(repo string, d *egressdecl.Decl) ([]checksdecl.Input, error) {
 		for _, dir := range dirs {
 			ps = append(ps, dir+"/")
 		}
+	}
+	refs, err := egressdecl.ReferenceDirs(repo)
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range refs {
+		ps = append(ps, dir+"/")
 	}
 	ps = append(ps, referenceTree)
 	return append(checksdecl.PathInputs(ps...), checksdecl.GoToolInputs(toolName)...), nil

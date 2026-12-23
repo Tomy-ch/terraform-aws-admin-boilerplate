@@ -40,6 +40,12 @@ func writeChecksDecl(t *testing.T, dir, name string, paths []string) {
 func Test_checkPaths(t *testing.T) {
 	t.Parallel()
 
+	t.Run("入力は、読み手の go.mod とバイパス lockfile をそれ自身として持つ", func(t *testing.T) {
+		t.Parallel()
+		// GoToolInputs も scripts/go.mod を足すので、読み手の定数が直接入っていることを先頭の2つで見る。
+		assert.Equal(t, checksdecl.PathInputs(goModPath, bypassFile), pathsInputs[:2])
+	})
+
 	repo := func(t *testing.T, name string, paths []string) string {
 		t.Helper()
 		dir := t.TempDir()

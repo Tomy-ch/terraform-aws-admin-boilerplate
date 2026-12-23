@@ -406,8 +406,13 @@ var AlwaysRun = []AlwaysRunCheck{
 // 空であることを確かめ、外れるものを文で返します。理由の無い空の paths は、関係の無い変更でも検査を呼び続け、AlwaysRun に
 // 在るのに paths を持つ検査は、読む入力を覆えないまま絞られている。
 func AlwaysRunFindings(decl Decl) []string {
-	reasons := make(map[string]string, len(AlwaysRun))
-	for _, a := range AlwaysRun {
+	return alwaysRunFindings(decl, AlwaysRun)
+}
+
+// alwaysRunFindings は、[AlwaysRunFindings] を一覧 list に対して行います。理由が空の項目も落とす。
+func alwaysRunFindings(decl Decl, list []AlwaysRunCheck) []string {
+	reasons := make(map[string]string, len(list))
+	for _, a := range list {
 		reasons[a.Name] = a.Reason
 	}
 	var out []string
@@ -415,6 +420,9 @@ func AlwaysRunFindings(decl Decl) []string {
 	for _, c := range decl.Checks {
 		declared[c.Name] = true
 		reason, listed := reasons[c.Name]
+		if listed && strings.TrimSpace(reason) == "" {
+			out = append(out, fmt.Sprintf("checksdecl.AlwaysRun の検査 %s の理由が空です", c.Name))
+		}
 		switch {
 		case len(c.Paths) == 0 && !listed:
 			out = append(out, fmt.Sprintf("検査 %s の paths が空です。読む入力を paths に書くか、常に走らせる理由を checksdecl.AlwaysRun に書いてください", c.Name))
@@ -422,7 +430,7 @@ func AlwaysRunFindings(decl Decl) []string {
 			out = append(out, fmt.Sprintf("検査 %s は常に走らせる検査です（%s）。paths を空にしてください", c.Name, reason))
 		}
 	}
-	for _, a := range AlwaysRun {
+	for _, a := range list {
 		if !declared[a.Name] {
 			out = append(out, fmt.Sprintf("checksdecl.AlwaysRun の検査 %s が %s にありません", a.Name, File))
 		}

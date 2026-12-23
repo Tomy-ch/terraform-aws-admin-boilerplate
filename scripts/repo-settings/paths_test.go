@@ -37,6 +37,14 @@ func writePathsRepo(t *testing.T, name string, paths []string) string {
 func Test_checkPaths(t *testing.T) {
 	t.Parallel()
 
+	t.Run("入力は、読み手の宣言と走査するディレクトリをそれ自身として持つ", func(t *testing.T) {
+		t.Parallel()
+		for _, in := range checksdecl.PathInputs(branchesFile, environmentsFile, vulnerabilityReportingFile, rulesetsDir+"/",
+			labelsFile, checksdecl.File, dependabotFile, workflowsDir+"/", actionsDir+"/", envDir+"/") {
+			assert.Contains(t, pathsInputs, in)
+		}
+	})
+
 	t.Run("paths が check の読む入力をすべて覆えば通る", func(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, checkPaths(writePathsRepo(t, pathsCheck, pathsCovering)))

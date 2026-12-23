@@ -57,6 +57,17 @@ func Test_pathsInputs(t *testing.T) {
 		}
 	})
 
+	t.Run("写しの規則の写し先をすべて入力にする", func(t *testing.T) {
+		t.Parallel()
+		got, err := pathsInputs(t.TempDir())
+		require.NoError(t, err)
+		rs := rules(declared{})
+		require.NotEmpty(t, rs)
+		for _, r := range rs {
+			assert.Contains(t, got, checksdecl.PathInput(r.file))
+		}
+	})
+
 	t.Run("在る agentScanRoots のディレクトリは、その下のどの深さも入力にする", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()

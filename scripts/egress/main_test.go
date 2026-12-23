@@ -1562,12 +1562,15 @@ func Test_pathsInputs(t *testing.T) {
 		writeFile(t, repo, "env/t/main.tf", "module \"m\" {\n  source = \"../../modules/m\"\n}\n")
 		writeFile(t, repo, "modules/m/main.tf", "resource \"aws_s3_bucket\" \"b\" {}\n")
 		writeFile(t, repo, "env/t/identity/main.tf", "resource \"aws_s3_bucket\" \"b\" {}\n")
+		writeFile(t, repo, "usecases/u/reference/main.tf", "module \"r\" {\n  source = \"../../../modules/r\"\n}\n")
+		writeFile(t, repo, "modules/r/main.tf", "resource \"aws_s3_bucket\" \"r\" {}\n")
 		d, err := egressdecl.Parse(testSSOT + "\n[root.\"env/t\"]\njobs = [\"a.yaml:one\"]\n")
 		require.NoError(t, err)
 		got, err := pathsInputs(repo, d)
 		require.NoError(t, err)
 		assert.Contains(t, got, checksdecl.PathInput("env/t/"))
 		assert.Contains(t, got, checksdecl.PathInput("modules/m/"))
+		assert.Contains(t, got, checksdecl.PathInput("modules/r/"), "reference の root からだけ辿る module も入力にする")
 		assert.Contains(t, got, checksdecl.PathInput("usecases/"))
 		assert.Contains(t, got, checksdecl.PathInput("scripts/egress/"))
 		assert.NotContains(t, got, checksdecl.PathInput("modules/"), "辿らない module の置き場所は入力にしない")
@@ -1579,6 +1582,18 @@ func Test_pathsInputs(t *testing.T) {
 		require.NoError(t, err)
 		_, err = pathsInputs(t.TempDir(), d)
 		require.Error(t, err)
+		assert.Contains(t, err.Error(), "Terraform の設定ファイル（*.tf）が無いディレクトリ", "root のディレクトリが無いことを返す")
+	})
+
+	t.Run("reference の root が無ければ ErrNoReferenceRoots", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeFile(t, repo, "env/t/main.tf", "resource \"aws_s3_bucket\" \"a\" {}\n")
+		writeFile(t, repo, "env/t/identity/main.tf", "resource \"aws_s3_bucket\" \"b\" {}\n")
+		d, err := egressdecl.Parse(testSSOT + "\n[root.\"env/t\"]\njobs = [\"a.yaml:one\"]\n")
+		require.NoError(t, err)
+		_, err = pathsInputs(repo, d)
+		require.ErrorIs(t, err, egressdecl.ErrNoReferenceRoots)
 	})
 }
 
@@ -1613,7 +1628,7 @@ func Test_checkPaths(t *testing.T) {
 		t.Parallel()
 		err := checkPaths(repo(t, strings.Replace(coveringPaths, `"usecases/**", `, "", 1)))
 		require.ErrorIs(t, err, checksdecl.ErrCoverage)
-		assert.Contains(t, err.Error(), "読む usecases/ の変化")
+		assert.Contains(t, err.Error(), "usecases/ の変化")
 	})
 
 	t.Run("検査が宣言に無ければ ErrCoverage", func(t *testing.T) {

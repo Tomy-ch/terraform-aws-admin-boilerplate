@@ -41,6 +41,12 @@ func writeChecksDecl(t *testing.T, dir, name string, paths []string) {
 func Test_checkPaths(t *testing.T) {
 	t.Parallel()
 
+	t.Run("入力は、読み手の宣言とバイパス lockfile をそれ自身として持つ", func(t *testing.T) {
+		t.Parallel()
+		want := checksdecl.PathInputs(append(declarationPaths(), bypassFile)...)
+		assert.Equal(t, want, pathsInputs[:len(want)])
+	})
+
 	repo := func(t *testing.T, name string, paths []string) string {
 		t.Helper()
 		dir := t.TempDir()

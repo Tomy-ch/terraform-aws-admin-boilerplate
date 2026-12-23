@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -32,6 +33,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
@@ -386,10 +389,44 @@ func premiseFindings(repo string, tracked []string, e external) ([]lintreport.Fi
 		if err != nil {
 			return nil, err
 		}
-		if !slices.ContainsFunc(strings.Split(raw, "\n"), func(l string) bool {
-			return !strings.HasPrefix(strings.TrimSpace(l), "#") && strings.Contains(l, w.text)
+		runs, err := workflowRuns(w.file, raw)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(runs, func(run string) bool {
+			return slices.ContainsFunc(strings.Split(run, "\n"), func(l string) bool {
+				return !strings.HasPrefix(strings.TrimSpace(l), "#") && strings.Contains(l, w.text)
+			})
 		}) {
-			finding(w.file, fmt.Sprintf("`%s` を起動する行がありません", w.text))
+			finding(w.file, fmt.Sprintf("step の run に `%s` を起動する行がありません", w.text))
+		}
+	}
+	return out, nil
+}
+
+// workflowRuns は、workflow f（中身 raw）の job の step の run を返します。YAML として読めないか、run が文字列でなければ
+// errUnreadable —— 起動の行を探せないまま前提が保たれているとは言わない。
+func workflowRuns(f, raw string) ([]string, error) {
+	var doc struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run yaml.Node `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		return nil, xerrors.Wrapf(errUnreadable, "%s: %v", f, err)
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(doc.Jobs)) {
+		for _, st := range doc.Jobs[name].Steps {
+			switch {
+			case st.Run.Kind == 0:
+			case st.Run.Kind == yaml.ScalarNode && st.Run.Tag == "!!str":
+				out = append(out, st.Run.Value)
+			default:
+				return nil, xerrors.Wrapf(errUnreadable, "%s: run が文字列ではありません（%d 行）", f, st.Run.Line)
+			}
 		}
 	}
 	return out, nil

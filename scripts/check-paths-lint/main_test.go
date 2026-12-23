@@ -5,14 +5,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"terraform-aws-boilerplate/scripts/lib/lintreport"
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(testenv.RunGitIsolated(m))
+}
 
 // writeRepo は、files（リポジトリ直下からの path と中身）を持つ一時のリポジトリを作って返します。
 func writeRepo(t *testing.T, files map[string]string) string {
@@ -247,7 +255,8 @@ func Test_run(t *testing.T) {
 		repo := fixture(t, `[]`)
 		err := run([]string{"-repo", repo}, &out, ls("dir/a"), []external{extCheck})
 		require.ErrorIs(t, err, errFindings)
-		assert.Contains(t, out.String(), "❌ check-paths-lint: ")
+		assert.Contains(t, out.String(), "❌ check-paths-lint: 1 件")
+		assert.Contains(t, out.String(), "検査 ext の paths が空です")
 	})
 
 	t.Run("違反が無ければ成功を報告する", func(t *testing.T) {
@@ -274,14 +283,60 @@ func Test_externals(t *testing.T) {
 	decl, err := checksdecl.ReadDecl(repo)
 	require.NoError(t, err)
 	tracked, err := gitLsFiles(repo)
-	if err != nil {
-		t.Skipf("追跡しているファイルを得られません: %v", err)
-	}
-	f, err := judge(repo, decl, tracked, externals)
 	require.NoError(t, err)
-	for _, x := range f {
-		t.Errorf("%s: %s", x.File, x.Message)
+
+	t.Run("登録は、道具の外の走査器の検査と versions-check の候補である", func(t *testing.T) {
+		t.Parallel()
+		names := make([]string, 0, len(externals))
+		for _, e := range externals {
+			names = append(names, e.check)
+		}
+		// sample:replace-begin
+		assert.ElementsMatch(t, []string{"docker-lint", "zizmor", "trivy-fs", "versions-check", "dependency-review"}, names)
+		// sample:replace-with
+		// = assert.ElementsMatch(t, []string{"docker-lint", "zizmor", "trivy-fs", "versions-check"}, names)
+		// sample:replace-end
+	})
+
+	t.Run("本物の木で、前提のとおりで paths が入力を覆う", func(t *testing.T) {
+		t.Parallel()
+		f, err := judge(repo, decl, tracked, externals)
+		require.NoError(t, err)
+		for _, x := range f {
+			t.Errorf("%s: %s", x.File, x.Message)
+		}
+	})
+
+	// 木に無い候補の名前を足すと、本物の登録がそれを名指して落とす。
+	for _, cand := range []string{".mise.toml", ".dockerignore", ".mise/conf.d/a.toml", "zizmor.yaml", "trivy.yaml", ".trivyignore", "x/requirements.txt", "web/yarn.lock", "x/uv.lock"} {
+		t.Run("候補 "+cand+" を足すと落ちる", func(t *testing.T) {
+			t.Parallel()
+			f, err := judge(repo, decl, append(slices.Clone(tracked), cand), externals)
+			require.NoError(t, err)
+			require.NotEmpty(t, f)
+			want := cand
+			if cand == ".mise/conf.d/a.toml" {
+				want = ".mise/conf.d/"
+			}
+			if cand == "web/yarn.lock" {
+				want = "web/"
+			}
+			assert.True(t, slices.ContainsFunc(f, func(x lintreport.Finding) bool { return strings.Contains(x.Message, " "+want+" ") }), "%v", f)
+		})
 	}
+}
+
+func Test_workflowRuns(t *testing.T) {
+	t.Parallel()
+
+	got, err := workflowRuns("w", "jobs:\n  b:\n    steps:\n      - name: make t\n        run: echo b\n  a:\n    steps:\n      - uses: x\n      - run: make t\n")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"make t", "echo b"}, got, "job の名前の順に run だけを返し、name の字面は返さない")
+
+	_, err = workflowRuns("w", "jobs: [\n")
+	require.ErrorIs(t, err, errUnreadable)
+	_, err = workflowRuns("w", "jobs:\n  a:\n    steps:\n      - run: [x]\n")
+	require.ErrorIs(t, err, errUnreadable)
 }
 
 func Test_trivyInputs(t *testing.T) {
@@ -289,6 +344,10 @@ func Test_trivyInputs(t *testing.T) {
 
 	got := trivyInputs([]string{"scripts/go.mod", "web/yarn.lock", "web/package.json", "trivy.yaml", "README.md"})
 	assert.Equal(t, checksdecl.PathInputs("scripts/go.mod", "web/yarn.lock", "web/", "trivy.yaml"), got)
+
+	root := trivyInputs([]string{"yarn.lock"})
+	assert.Contains(t, root, checksdecl.Input{Name: "yarn.lock の隣の package.json", Kind: checksdecl.InputFile, Target: "package.json"},
+		"直下の yarn.lock は、木の全体ではなく隣の package.json を入力にする")
 }
 
 func Test_versionsCandidates(t *testing.T) {
@@ -345,8 +404,8 @@ func Test_premiseFindings(t *testing.T) {
 		"Makefile":                       "include .makefiles/x.mk\n",
 		".makefiles/x.mk":                "V := a b\nt:\n\t@run $(V)\n",
 		".makefiles/y.mk":                "",
-		".github/workflows/w.yaml":       "    run: |\n      # make t\n      make t RUNNER_MODE=host\n",
-		".github/workflows/comment.yaml": "    # make t RUNNER_MODE=host\n",
+		".github/workflows/w.yaml":       "jobs:\n  a:\n    steps:\n      - run: |\n          # make t\n          make t RUNNER_MODE=host\n",
+		".github/workflows/comment.yaml": "jobs:\n  a:\n    steps:\n      - name: make t RUNNER_MODE=host\n        run: |\n          # make t RUNNER_MODE=host\n          echo\n",
 	})
 	tracked := []string{"Makefile", ".makefiles/x.mk", ".makefiles/y.mk"}
 	e := external{
@@ -371,7 +430,11 @@ func Test_premiseFindings(t *testing.T) {
 		bad.runLines = []runLine{{".github/workflows/comment.yaml", "make t RUNNER_MODE=host"}}
 		got, err := premiseFindings(repo, tracked, bad)
 		require.NoError(t, err)
-		assert.Len(t, got, 3)
+		require.Len(t, got, 3)
+		assert.Equal(t, ".makefiles/x.mk", got[0].File)
+		assert.Contains(t, got[0].Message, "target t の recipe に `run other`")
+		assert.Contains(t, got[1].Message, "変数 V への代入")
+		assert.Equal(t, ".github/workflows/comment.yaml", got[2].File, "name とコメントの字面は起動ではない")
 	})
 
 	t.Run("変数への代入が2つなら落とす", func(t *testing.T) {
@@ -386,6 +449,21 @@ func Test_premiseFindings(t *testing.T) {
 	t.Run("make の定義を読めなければ errUnreadable", func(t *testing.T) {
 		t.Parallel()
 		_, err := premiseFindings(t.TempDir(), nil, external{check: "c", recipes: []recipe{{"none.mk", "t", "x"}}})
+		require.ErrorIs(t, err, errUnreadable)
+	})
+
+	t.Run("変数を探す make の定義を読めなければ errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		_, err := premiseFindings(t.TempDir(), []string{"Makefile"}, external{check: "c", assigns: []assign{{"V", "a"}}})
+		require.ErrorIs(t, err, errUnreadable)
+	})
+
+	t.Run("workflow を読めないか YAML でなければ errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		_, err := premiseFindings(t.TempDir(), nil, external{check: "c", runLines: []runLine{{"none.yaml", "make t"}}})
+		require.ErrorIs(t, err, errUnreadable)
+		r := writeRepo(t, map[string]string{"w.yaml": "jobs: [\n"})
+		_, err = premiseFindings(r, nil, external{check: "c", runLines: []runLine{{"w.yaml", "make t"}}})
 		require.ErrorIs(t, err, errUnreadable)
 	})
 }
