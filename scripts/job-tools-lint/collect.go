@@ -100,6 +100,9 @@ func collectCall(c shCall, n *needs, pathBin bool) error {
 	c = u
 	pathBin = pathBin || pathHasBin(c)
 	name := c.Name()
+	if t, ok := builtRunTool(c, n); ok {
+		return collectToolRun(c, n, pathBin, t)
+	}
 	switch {
 	case name == "":
 		return xerrors.Wrapf(errCollect, "起動の名前が字面で決まりません: %s", strings.Join(c.Words, " "))
@@ -194,10 +197,29 @@ func collectPathRun(c shCall, n *needs, pathBin bool) error {
 	if path.Dir(p) != scriptBinDir {
 		return xerrors.Wrapf(errCollect, "パスで起動するものは %s/ の道具だけを読みます: %s", scriptBinDir, c.Words[0])
 	}
+	return collectToolRun(c, n, pathBin, path.Base(p))
+}
+
+// builtRunTool は、起動の名前の語が、同じ shell の中で一時ディレクトリへビルドした出力の原文と同じなら、その道具の
+// 名前を返します（runner.mk の前置きが、自分でビルドした binary を exec する形）。
+func builtRunTool(c shCall, n *needs) (string, bool) {
+	if len(c.Words) == 0 || c.Literal[0] || len(c.Raw) == 0 || c.Raw[0] == "" {
+		return "", false
+	}
+	for t, out := range n.staged {
+		if out == c.Raw[0] {
+			return t, true
+		}
+	}
+	return "", false
+}
+
+// collectToolRun は、scripts/ の道具 tool の起動を読みます。
+func collectToolRun(c shCall, n *needs, pathBin bool, tool string) error {
 	// サブコマンド（最初の引数）だけは字面で決まらなければならない。ほかの引数は、字面で決まらなければ空にする
 	// （道具の中で、起動を選ぶ値として使われていれば、Go の導出がそれを解けずに落とす）。
 	if len(c.Words) > 1 && !c.Literal[1] {
-		return xerrors.Wrapf(errCollect, "%s のサブコマンドが字面で決まりません", c.Words[0])
+		return xerrors.Wrapf(errCollect, "%s のサブコマンドが字面で決まりません", tool)
 	}
 	args := slices.Clone(c.Words[1:])
 	for i := range args {
@@ -209,7 +231,7 @@ func collectPathRun(c shCall, n *needs, pathBin bool) error {
 	for t := range n.Built {
 		built[t] = true
 	}
-	n.Tools = append(n.Tools, toolRun{Tool: path.Base(p), Args: args, PathBin: pathBin, Built: built})
+	n.Tools = append(n.Tools, toolRun{Tool: tool, Args: args, PathBin: pathBin, Built: built})
 	return nil
 }
 

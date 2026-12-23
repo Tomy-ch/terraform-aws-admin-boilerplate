@@ -7,10 +7,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// runScriptLine は、runner.mk の RUN_SCRIPT_HOST が展開する形の行です。
-const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.build.XXXXXX"); ` +
-	`(go -C scripts build -o "$d/tf-policy" ./tf-policy) || { rmdir "$d"; exit 1; }; mv -f "$d/tf-policy" "$PWD/tmp/bin/tf-policy"; rmdir "$d"; ` +
-	`exec "./tmp/bin/tf-policy" plan -base "." -out "$x"'`
+// runScriptLine は、runner.mk の RUN_SCRIPT_HOST が展開する形の行です（自分の一時ディレクトリへビルドして起動する）。
+const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; ` +
+	`find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.tf-policy.*" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; ` +
+	`d=$(mktemp -d "$PWD/tmp/bin/.run.tf-policy.XXXXXX"); ` +
+	`(go -C scripts build -o "$d/tf-policy" ./tf-policy) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
+	`exec "$d/tf-policy" plan -base "." -out "$x"'`
+
+// buildScriptLine は、runner.mk の BUILD_SCRIPT_HOST が展開する形の行です（一時ディレクトリへビルドして tmp/bin へ置き換える）。
+const buildScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.build.XXXXXX"); ` +
+	`(go -C scripts build -o "$d/provider-schema" ./provider-schema) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
+	`mv -f "$d/provider-schema" "$PWD/tmp/bin/provider-schema"; rmdir "$d"'`
 
 func Test_newNeeds(t *testing.T) {
 	t.Parallel()
@@ -27,11 +34,24 @@ func Test_collectLine(t *testing.T) {
 		t.Parallel()
 		n := newNeeds()
 		require.NoError(t, collectLine(runScriptLine, n))
-		assert.Equal(t, map[string]bool{"sh": true, "mkdir": true, "mktemp": true, "go": true, "rmdir": true, "mv": true}, n.Names)
-		assert.Equal(t, map[string]bool{"tf-policy": true}, n.Built)
+		assert.Equal(t, map[string]bool{"sh": true, "mkdir": true, "find": true, "mktemp": true, "go": true, "rmdir": true}, n.Names)
+		assert.Empty(t, n.Built, "自分の一時ディレクトリの binary を起動する形は tmp/bin へ置かない")
 		require.Len(t, n.Tools, 1)
 		assert.Equal(t, "tf-policy", n.Tools[0].Tool)
 		assert.Equal(t, []string{"plan", "-base", ".", "-out", ""}, n.Tools[0].Args, "字面で決まらない引数は空")
+	})
+
+	t.Run("ビルドだけの前置きは tmp/bin へ置いた道具に数える", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		require.NoError(t, collectLine(buildScriptLine, n))
+		assert.Equal(t, map[string]bool{"provider-schema": true}, n.Built)
+		assert.Empty(t, n.Tools)
+	})
+
+	t.Run("ビルドしていない一時ディレクトリの binary の起動は読めない", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, collectLine(`exec "$d/tf-policy" plan`, newNeeds()), errCollect)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -291,6 +311,75 @@ func Test_collectPathRun(t *testing.T) {
 	assert.Equal(t, map[string]bool{"provider-schema": true}, n.Tools[0].Built, "この起動より前にビルドしたもの")
 	n.Built["later"] = true
 	assert.False(t, n.Tools[0].Built["later"], "後のビルドは、この起動の供給にならない")
+}
+
+func Test_builtRunTool(t *testing.T) {
+	t.Parallel()
+	call := func(src string) shCall {
+		cs, err := parseCalls(src)
+		require.NoError(t, err)
+		return cs[0]
+	}
+	staged := func() *needs {
+		n := newNeeds()
+		n.staged["x"] = `"$d/x"`
+		return n
+	}
+
+	t.Run("読まない: ビルドしていない", func(t *testing.T) {
+		t.Parallel()
+		_, ok := builtRunTool(call(`"$d/x" run`), newNeeds())
+		assert.False(t, ok)
+	})
+
+	t.Run("読まない: 出力の原文と違う", func(t *testing.T) {
+		t.Parallel()
+		_, ok := builtRunTool(call(`"$d/y" run`), staged())
+		assert.False(t, ok)
+	})
+
+	t.Run("読まない: 字面で決まる名前", func(t *testing.T) {
+		t.Parallel()
+		_, ok := builtRunTool(call(`x run`), staged())
+		assert.False(t, ok)
+	})
+
+	t.Run("読まない: 原文が無い", func(t *testing.T) {
+		t.Parallel()
+		c := call(`"$d/x" run`)
+		c.Raw = nil
+		_, ok := builtRunTool(c, staged())
+		assert.False(t, ok)
+	})
+
+	t.Run("同じ shell でビルドした出力の起動を、その道具の起動として読む", func(t *testing.T) {
+		t.Parallel()
+		got, ok := builtRunTool(call(`"$d/x" run`), staged())
+		require.True(t, ok)
+		assert.Equal(t, "x", got)
+	})
+}
+
+func Test_collectToolRun(t *testing.T) {
+	t.Parallel()
+
+	t.Run("サブコマンドが字面で決まらなければ読めない", func(t *testing.T) {
+		t.Parallel()
+		cs, err := parseCalls(`"$d/x" "$sub"`)
+		require.NoError(t, err)
+		require.ErrorIs(t, collectToolRun(cs[0], newNeeds(), false, "x"), errCollect)
+	})
+
+	t.Run("道具の名前と引数を足し、その時点のビルドを写す", func(t *testing.T) {
+		t.Parallel()
+		cs, err := parseCalls(`"$d/x" run -a "$v"`)
+		require.NoError(t, err)
+		n := newNeeds()
+		n.Built["p"] = true
+		require.NoError(t, collectToolRun(cs[0], n, true, "x"))
+		require.Len(t, n.Tools, 1)
+		assert.Equal(t, toolRun{Tool: "x", Args: []string{"run", "-a", ""}, PathBin: true, Built: map[string]bool{"p": true}}, n.Tools[0])
+	})
 }
 
 func Test_positional_bind(t *testing.T) {
