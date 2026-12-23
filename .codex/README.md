@@ -9,7 +9,7 @@
 | --- | --- |
 | `config.toml` | sandbox・承認・資格情報の環境変数の除外・AGENTS.md の読み込みの上限 |
 | `hooks.json`、`hooks/` | セッションの開始で CODEX.md を渡す hook |
-| `rules/` | Codex が走らせないコマンド。`make-targets.rules` は `make codex-rules-apply` の生成物で、手で編集しない。`rtk.rules` は rtk の行を落とすサブコマンドと包みの入口を塞ぐ |
+| `rules/` | Codex が走らせないコマンド。`make-targets.rules` は `make codex-rules-apply` の生成物で、手で編集しない。`rtk.rules` は rtk を丸ごと塞ぐ（引数を実体のコマンドへ渡すサブコマンドがほかの rules を外し、rules は禁止が許可に勝つので許す形だけを残せない） |
 | `skills/<名前>/` | スキル。`SKILL.md` と `agents/openai.yaml` の対 |
 | `agents/<名前>.toml` | 読み取り専用の役（finder・verifier など）。スキルが並行の作業を任せる先 |
 | `worktrees/` | 作業用の worktree（gitignore 済み） |
@@ -56,7 +56,7 @@ sandbox・rules・環境変数の除外は事故を減らす歯止めであり�
     `gh --repo=<repo>`、`gh -R<repo>`、`gh api --method=POST`、`gh api -XPOST`）
   - 値を `=` で付けた force（`git push --force-with-lease=<ref>:<sha>`）
   - refspec の `+<ref>`・`:<ref>`
-  - 同じ効果の別のコマンド（`find -delete`・`rtk find -delete`、スクリプト言語からの呼び出し）
+  - 同じ効果の別のコマンド（`find -delete`、スクリプト言語からの呼び出し）
 - **読み取り専用の役。** `.codex/agents/*.toml` の役は読み取り専用を指示でしか守らない。役のファイルに
   `sandbox_mode` を書いても親の設定（workspace-write）は上書きされない（codex-cli 0.174.0 で、子の役が
   作業ツリーへ書けることを確かめた）。
