@@ -27,9 +27,9 @@ ENV MISE_DATA_DIR=/root/.local/share/mise \
 # 版と照合値は make pin-mise-resolve が mise.toml の min_version から書く写しで、make pin-mise-check が守る。
 ARG TARGETARCH
 RUN set -eu; \
-    mise_version="2026.12.5"; \
-    mise_sha256_amd64="144e9d71401f86e975375a1b466e8ee419f2e0c3f7a5d5d217e436545e1cc624"; \
-    mise_sha256_arm64="6a229559d0f862ab0d336bea6878fe969b4833c3ee334506fb1c9b20c65365c6"; \
+    mise_version="2026.12.6"; \
+    mise_sha256_amd64="78c52668fc94bc7e4b82a902f9a192f80296edd7a04990c4ff4da47d174ccdef"; \
+    mise_sha256_arm64="1ce80ad2b79f13e322c33ae25ecb221b1951fc25c85d5c52a19d05d5d6772395"; \
     case "${TARGETARCH:-}" in \
       amd64) asset=x64; sum="$mise_sha256_amd64" ;; \
       arm64) asset=arm64; sum="$mise_sha256_arm64" ;; \
