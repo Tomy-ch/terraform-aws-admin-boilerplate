@@ -20,7 +20,7 @@ state は apply する role ごとに root を分ける（repository-wide/ADR-06
 
 ### 案A: 共有基盤用のアカウントに repository を置き、各環境のアカウントから pull する
 
-共有基盤の持ち主の判断（#94）で採らなかった。repository policy と鍵が別のアカウントの pull を許すことになり、cross-account access を既定で許容しない方針（repository-wide/ADR-0301 (least-privilege-policy) 決定18）の例外を、環境が3つで共有の利点が小さいところに作ることになる。
+共有基盤の持ち主の判断（#94）で採らなかった。repository policy が別のアカウントの pull を許すことになり、cross-account access を既定で許容しない方針（repository-wide/ADR-0301 (least-privilege-policy) 決定18）の例外を、環境が3つで共有の利点が小さいところに作ることになる。
 
 ### 案B: 管理アカウントに置く
 
@@ -35,10 +35,12 @@ state は apply する role ごとに root を分ける（repository-wide/ADR-06
 
 - `env` が dev・stg・prd のどれかであることは validation が見る。
 - どのアカウントに apply するかは env の root と apply の経路が決める。このユースケースは見ない。
+- アカウント間の複製を持たないことを直接照らす検査は無い。apply の role の権限の列挙（deployment-identity/ADR-0201 (enumerated-permissions) 決定13）に ECR の複製の操作が無いことに依る。
 
 ## 検証方法
 
-- `tests/validation.tftest.hcl` が `env` の許容値を固定する（`admin` を拒む）。
+- `tests/validation.tftest.hcl` が、`env` に `admin` と `sandbox` を渡すと落ちることを固定する。
+- Policy Test: `PLAN-ECR-07` が、repository policy が Deny 以外の文を持たない（別のアカウントの pull と push を許さない）ことを reference の plan で見る。
 
 ## 影響
 
