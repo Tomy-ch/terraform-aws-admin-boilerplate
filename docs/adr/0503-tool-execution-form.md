@@ -60,7 +60,7 @@ manifest が版を固定できる範囲には限りがある。
    | 運用機構（ADR-0702）の実行 | コンテナ |
    | 運用機構のうち、実環境の資格情報で `aws` を起動するもの（ADR-0702 決定26） | ホスト |
    | 上流がコンテナイメージとして配布する道具 | コンテナ（上流のイメージを digest で固定する）。ホストのパスを mount せず、検査対象をコンテナへ複写して走らせる。CI も同じ |
-   | パッケージエコシステムの lockfile の生成と照合（pnpm） | ホスト |
+   | パッケージエコシステムの lockfile の生成と照合（pnpm・uv） | ホスト |
 
    lockfile の生成と照合をホストで行うのは、コンテナのイメージがその lockfile から組まれるためである。lockfile が manifest からずれた時点でイメージが組めず、ずれを直す道具をコンテナに置くと、直す手段が先に壊れる。
 
@@ -93,13 +93,13 @@ manifest が版を固定できる範囲には限りがある。
 ### パッケージマネージャ
 
 14. npm エコシステムのパッケージ管理を pnpm、PyPI エコシステムを uv とする。
-15. PyPI 側の lockfile は全エントリが版とハッシュを持つこととし、install 時にハッシュの照合を必須とする。記載漏れのある lockfile は install ごと失敗する。**ハッシュ照合そのものが検査を兼ねる。**
-16. PyPI 側はビルド済み配布物のみを受け付ける。ハッシュが一致した source distribution であっても install 時に setup script が走るため、ハッシュ照合だけでは任意コードの実行を塞げない。
+15. PyPI 側の lockfile は全エントリが版とハッシュを持つこととし、install 時にハッシュの照合を必須とする。記載漏れのある lockfile は install ごと失敗する。**ハッシュ照合そのものが検査を兼ねる。** lockfile は、配布物ごとにファイル名とハッシュを持つ形とする。どの配布物が載っているかを、install を待たずに lockfile から照合できるようにするためである。
+16. PyPI 側はビルド済み配布物のみを受け付ける。ハッシュが一致した source distribution であっても install 時に setup script が走るため、ハッシュ照合だけでは任意コードの実行を塞げない。解決時と install 時の両方で wheel 以外の配布物を拒み、lockfile に wheel 以外の配布物が載っていれば照合を失敗させる。
 17. npm 側は、in-tree のパッケージの有無に関わらず、道具とその推移的な依存を lockfile で固定して frozen で install し、依存のライフサイクルスクリプトの実行可否を宣言する。宣言に無い依存が script を持ち込んだ時点で install を失敗させる。
 
-    lockfile と宣言は1組とし、イメージのビルドも、ホストで直接実行する経路も、その1組から入れる。
-    ホストの経路は道具を起動するたびに frozen の install を通し、lockfile が宣言の写しからずれているか、
-    integrity が合わなければ、道具を起動する前に失敗させる。PATH に在る同名の道具へ退かない。
+    npm 側も PyPI 側も、lockfile と宣言は1組とし、イメージのビルドも、ホストで直接実行する経路も、その1組から入れる。
+    ホストの経路は道具を起動するたびに frozen の install（PyPI 側はハッシュ照合つきの同期）を通し、lockfile が宣言の写しからずれているか、
+    integrity かハッシュが合わなければ、道具を起動する前に失敗させる。PATH に在る同名の道具へ退かない。
 18. 決定17 の宣言の既定は空とし、install 時の script を一律で実行しない。
 
    推移的な依存へは、manifest の道具と同じ供給網の窓を lockfile の解決時に掛ける。直接の依存の窓は manifest に対して掛け、二重に掛けない。
@@ -151,7 +151,7 @@ AWS CLI の配布元は照合値を公開せず、Linux の zip に PGP の署�
 
 ## 保証範囲
 
-- 保証すること: 道具ごとに版の出所が単一であること（manifest、または決定10 の `image:` の tag）。同一の検査の定義が1箇所にあること。install を要する道具が、利用者の環境に依らず同じ依存で実行されること。ランタイムの版が3経路で一致していること（ビルド時に検査する）。npm 側の道具の推移的な依存が、コンテナでもホストの経路でも、同じ lockfile の版と integrity で入ること（決定17・18）
+- 保証すること: 道具ごとに版の出所が単一であること（manifest、または決定10 の `image:` の tag）。同一の検査の定義が1箇所にあること。install を要する道具が、利用者の環境に依らず同じ依存で実行されること。ランタイムの版が3経路で一致していること（ビルド時に検査する）。npm 側の道具の推移的な依存が、コンテナでもホストの経路でも、同じ lockfile の版と integrity で入ること（決定17・18）。PyPI 側の道具の推移的な依存が、コンテナでもホストの経路でも、同じ lockfile の版とハッシュの wheel で入ること（決定15-17）
 - 保証しないこと: 3つの実行環境が同一であること。Docker が利用できない環境での全検査の実行。手元でホストの経路を選んだときに、npm 側の道具を動かすランタイムの版が manifest の宣言と一致すること。手元の導入（make host-tools-install）が lock の照合値で確かめるのは、mise.lock の platform（linux-x64・linux-arm64・macos-arm64）に新しく入れる取得物だけであること。既に入っている同じ版と、入った後に書き換えられたファイルは照らし直さない。mise.lock に entry の無い platform（Intel の Mac ほか）では、手元の導入は道具を入れない。AWS CLI の macOS の pkg の照合値が、配布元の真正性を表すこと。配布元は pkg の署名と期待の署名者を公開しておらず、その照合値は lock を作るときに version manager が配布物から計算した値であり、その時点の配布物を信じる。
 
 ## 検証方法
@@ -161,7 +161,8 @@ AWS CLI の配布元は照合値を公開せず、Linux の zip に PGP の署�
 - Static Analysis: ベースイメージと上流のイメージが digest で固定されていること（決定10）
 - **イメージのビルド**: ランタイムの版が manifest の宣言と一致しない場合にビルドが失敗すること（決定3）
 - **イメージのビルド**: 配布物の照合値と lockfile の integrity が一致しない場合にビルドが失敗すること（決定2・17、`make node-tools-image-check` を CI が走らせる）
-- Static Analysis: PyPI の lockfile の全エントリが版とハッシュを持つこと（決定15）
+- Static Analysis: PyPI の lockfile の全エントリが版とハッシュを持つこと（決定15、`make py-lock-check`）
+- Static Analysis: PyPI の lockfile が wheel だけを持ち、推移的な依存が供給網の窓より新しくないこと（決定16・18、`make py-lock-check`。本走査の前に canary を走らせる）
 - Static Analysis: npm 側の lockfile が manifest の宣言を満たすこと（決定17・18、`make node-tools-lock-check`）
 - Static Analysis: lockfile の解決に掛ける供給網の窓と、窓から外す直接の依存が、manifest 側の窓と道具に一致すること（決定18、`make versions-check`）
 - Static Analysis: イメージが取るパッケージマネージャの版が manifest の宣言と一致し、配布物の照合値が揃っていること（決定2、`make pin-pnpm-check`）
