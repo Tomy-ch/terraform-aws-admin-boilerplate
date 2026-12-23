@@ -115,12 +115,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup mise and required tools
-        if: matrix.language == 'go'
-        uses: ./.github/actions/setup-mise
+      # go は mise の shim ではなく toolchain の go そのものを PATH に置く。shim を通した build は CodeQL の tracer に
+      # 拾われず、database に Go のコードが入らない。版は scripts/go.mod の go 行（make versions-apply が mise.toml から写す）。
+      # 前の run の build cache を復元しない。go-modules-lint が go-modules の step に if: を許さないので、actions の言語でも入れる。
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          tools: go
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          go-version-file: scripts/go.mod
+          cache: false
+
+      - name: Fetch Go modules
+        uses: ./.github/actions/go-modules
+        with:
+          cache: "false"
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -155,6 +162,17 @@ jobs:
           LANGUAGE: ${{ matrix.language }}
 
       # 解析が落ちた言語の SARIF は、途中までのものでも上げない。
+      # go の database に何も入らなかったときに、原因を読めるよう tracer と extractor のログを残す。
+      - name: Upload CodeQL logs
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: codeql-logs-${{ matrix.language }}
+          path: |
+            ${{ runner.temp }}/codeql_databases/log
+            ${{ runner.temp }}/codeql_databases/${{ matrix.language }}/log
+          if-no-files-found: ignore
+
       - name: Upload SARIF artifact
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
