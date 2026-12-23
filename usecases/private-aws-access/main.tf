@@ -20,3 +20,8 @@ module "gateway_endpoint" {
   vpc_id          = var.vpc_id
   route_table_ids = var.route_table_ids
 }
+
+# repository-wide/ADR-0210 決定2。
+module "project_token" {
+  source = "../../modules/project-token"
+}

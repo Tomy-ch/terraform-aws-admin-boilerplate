@@ -32,6 +32,8 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
   区間の中だけを書き、節と印を足さない。
 - 宣言を各所へ書き込むターゲットと、そのずれを落とすターゲットは `-apply` と `-check` の対にする
   （0702 決定10・11）。
+- **`ai-` で始まる名前はターゲットに付けない。** `make ai-<target>` の入口に予約している（下の「補足」）。
+  `scripts/codex-rules` が、その名前の宣言と規則を誤りとする
 
 ## 補足
 
@@ -61,7 +63,7 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 | `$(NODE_TOOL)` | npm 側のツールランナー。host では `docker/tools/node` の lockfile を frozen で入れてから、入れた先の道具を起動する（`scripts/node-tools` の `exec`） | markdownlint-cli2、commitlint |
 | `$(PY_TOOL)` | PyPI 側のツールランナー。host では `python/pylock.graphify.toml` を宣言と lockfile の組を照合し、ハッシュ照合つきで venv へ同期してから、venv の道具を起動する（`scripts/python-tools` の `exec`） | graphify |
 | `$(call RUN_SCRIPT,<名前>,<引数>)` | `scripts/<名前>` をビルドして起動 | このリポジトリが書いた検査 |
-| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | **提供段のコンテナに無い前提を要するもの** —— version manager 自身を入力にする、イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、`git` / `gh` / GitHub の API がホストの資格情報を使う（token はコンテナの環境に通さない。GitHub の API を引く道具は `RUN_SCRIPT_HOST_GITHUB` で、build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口を docker に依らせない（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
+| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | ADR-0503 決定4 のホストの行（実環境の資格情報で `aws` を起動するもの、ツールランナーの提供段に無い前提を要するもの、lockfile の生成と照合）に当たるもの。入口ごとの理由は、その入口を持つ `.mk` のコメントが持つ。例: イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、GitHub の API を引く（`RUN_SCRIPT_HOST_GITHUB` で、token を build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
 | 前置きなし（`terraform` を直接） | ホストの terraform | Terraform 側の検査（ADR-0503 決定4・5）。TFLint だけは `$(GO_TOOL)` を経由する |
 
 最後の1つが要る理由は呼び出し側ごとに違い、いずれも「ツールランナーが提供できない前提」に帰着する
@@ -74,6 +76,34 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 
 `RUN_SCRIPT` がビルドしてから起動するのは、`scripts/` がモジュールルートで `go -C scripts run` が
 作業ディレクトリをそこへ移す一方、各ツールはリポジトリ直下を基準にパスを解決するためである。
+
+### エージェントの静かな入口
+
+`make ai-<target>` は `<target>` を子の make で走らせ、標準出力と標準エラーをまとめて `tmp/ai-logs/<target>.txt` へ
+上書きで書く（入口は `agents/quiet.mk`、判定とログと終了コードの扱いは `scripts/ai-quiet`）。成功のときは何も
+出さずに 0 で終わる。失敗のときは、ログの場所と子の make の終了コードを1行出し、同じ終了コードで終わる。外側の
+make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
+
+- **文面は加工しない。** 色の制御文字も件数の行もログに残る。成否は子の make の終了コードだけで決める
+- **成功のときもログを残す。** 何も出ないことは所見が無いことの証拠ではないので、検査の所見や件数を報告する
+  ときはログの全文を読む
+- **接頭辞にしたのは、接尾辞の `%-ai` だと既存のパターン規則と一致先が割れ、負けた側が黙って別のことをするため**。
+  接頭辞は `agents/quiet.mk` の `override AI_QUIET_PREFIX` の1か所に置き、`scripts/codex-rules` と `scripts/skill-lint` も
+  そこから読む（override なのは、コマンドラインで置き換えると入口の綴りが Codex の rules から外れるため）
+- **出力そのものを読むターゲットは包まない** —— 出力が値か成果物であるものと、報告だけで 0 を返すもの。その
+  ターゲットの `.mk` から `override AI_QUIET_EXCLUDE += <make の filter のパターン>` で足し（override なのは
+  コマンドラインの代入で一覧が消えないため。ほかの書き方は `scripts/skill-lint` が落とす）、`ai-` を付けて呼ぶと素の呼び方を示して失敗する。いまの一覧は
+  `rg -n AI_QUIET_EXCLUDE Makefile .makefiles` で引く
+- 静かに走らせられない名前（`/`・`=`・空白を含む、`ai-` を重ねるなど）は、子を起動せずに失敗する
+- **同じ worktree で同じターゲットを同時に走らせると、後から来た方が「実行中」で落ちる**（ターゲットごとの
+  ロック。置き場は `tmp/ai-locks` で、`clean-ai-logs` は消さない）。**`ai-` を `-j` で複数並べない** —— ターゲットごとに別の子の make が起動するので、共有する前提
+  （`tf-init` など）が子ごとに重ねて走る。複数を走らせるなら素の make で並べる
+- `make -n`・`-q`・`-t` で呼ぶと、ログへ回さずに子の出力をそのまま出す（入口の道具のビルドは走る）
+- ログが symlink なら辿らずに落ちる。子がシグナルで終わったときは、128 にシグナルの番号を足した終了コードで
+  失敗の1行を出す
+- 子の標準入力は空なので、入力を求めるターゲットはプロンプトを出したまま止まらずに落ちる
+- CI と `.lefthook.yaml` は素のターゲットを呼ぶ。そうでなくなったことを見つける検査は無い
+- Codex の rules は、禁止するターゲットの `ai-` の綴りも禁止する（`scripts/codex-rules`）
 
 ### ローカルのフックとの関係
 
@@ -89,13 +119,14 @@ load-band の行が持つ。CI は `gate-*` を呼ばず、元の入口を呼ぶ
 
 ### `agents/`
 
-Codex CLI の設定を支える入口 —— sync-ai の移植の契約を Codex へ渡す入口と、Codex に走らせない make target の
-rules の生成と照合。何をどこに置くかは `.codex/README.md` が、rules の分類は `scripts/codex-rules` が持つ。
+エージェントの作業を支える入口 —— ターゲットを静かに走らせる `ai-<target>`（「補足」）、sync-ai の移植の契約を
+Codex へ渡す入口と、Codex に走らせない make target の rules の生成と照合。何をどこに置くかは `.codex/README.md` が、rules の分類は `scripts/codex-rules` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS agents/ -->
 
 | ターゲット | 説明 |
 | --- | --- |
+| `clean-ai-logs` | make ai-&lt;target&gt; のログ（tmp/ai-logs）を消す |
 | `codex-rules-apply` | Codex に走らせない make target の rules（.codex/rules/make-targets.rules）を宣言から生成 |
 | `codex-rules-check` | .codex/rules/make-targets.rules が make target の宣言どおりか検証（書き換えなし） |
 | `sync-ai-handoff` | sync-ai の移植の契約を Codex へ非対話で渡し、対象の変更を報告する（CONTRACT=&lt;tmp/skills/sync-ai/ の下の契約&gt; TARGETS="&lt;.codex/skills/&lt;name&gt; か .codex/agents/&lt;file&gt;&gt; ..."、モデルは MODEL=、上限は TIMEOUT=&lt;Go の期間&gt;） |

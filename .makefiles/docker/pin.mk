@@ -18,3 +18,5 @@ pin-images-apply:
 
 pin-images-check:
 	@$(call RUN_SCRIPT_HOST,pin-images,check)
+
+override AI_QUIET_EXCLUDE += pin-images-resolve
