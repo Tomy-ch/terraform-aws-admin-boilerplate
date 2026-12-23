@@ -337,6 +337,11 @@ func Test_externals(t *testing.T) {
 		t.Parallel()
 		i := slices.IndexFunc(externals, func(e external) bool { return e.check == "versions-check" })
 		require.GreaterOrEqual(t, i, 0)
+		var targets []string
+		for _, d := range externals[i].dryRuns {
+			targets = append(targets, d.target)
+		}
+		require.Equal(t, []string{"py-lock-check", "node-tools-lock-check"}, targets)
 		for _, d := range externals[i].dryRuns {
 			e := external{check: "versions-check", dryRuns: []dryRun{d}}
 			ok := writeRepo(t, map[string]string{"Makefile": d.target + ":\n\t@" + strings.ReplaceAll(d.line, "$", "$$") + "\n"})
@@ -513,10 +518,11 @@ func Test_premiseFindings(t *testing.T) {
 		bad.runLines = []runLine{{".github/workflows/comment.yaml", "make t RUNNER_MODE=host"}}
 		got, err := premiseFindings(repo, bad)
 		require.NoError(t, err)
-		require.Len(t, got, 3)
+		require.Len(t, got, 4)
 		assert.Contains(t, got[0].Message, "make -n trivy-fs TRIVY_FORMAT=json の展開が `trivy fs b json .`")
 		assert.Contains(t, got[1].Message, "make -n py-lock-check の展開が")
 		assert.Equal(t, ".github/workflows/comment.yaml", got[2].File, "name とコメントの字面は起動ではない")
+		assert.Contains(t, got[3].Message, "make を 0 回起動します")
 	})
 
 	t.Run("展開が2行なら落とす", func(t *testing.T) {
@@ -540,8 +546,38 @@ func Test_premiseFindings(t *testing.T) {
 		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: make t RUNNER_MODE=host md-lint\n"})
 		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
 		require.NoError(t, err)
-		require.Len(t, got, 2, "登録した行が無く、登録の無い make の起動がある")
-		assert.Contains(t, got[1].Message, "前提としない make の起動 `make t RUNNER_MODE=host md-lint`")
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "`make t RUNNER_MODE=host` を起動する行が1つではありません（0 個）")
+	})
+
+	t.Run("cd を前に置く make の起動を足すと落とす", func(t *testing.T) {
+		t.Parallel()
+		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: |\n          make t RUNNER_MODE=host\n          cd sub && make t RUNNER_MODE=host\n"})
+		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
+		require.NoError(t, err)
+		require.NotEmpty(t, got)
+		assert.Contains(t, got[len(got)-1].Message, "make を 2 回起動しますが、登録した起動の行は 1 個です")
+	})
+
+	t.Run("同じ起動の行が2つあるか、二重に登録すれば落とす", func(t *testing.T) {
+		t.Parallel()
+		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: make t RUNNER_MODE=host\n  b:\n    steps:\n      - run: make t RUNNER_MODE=host\n"})
+		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
+		require.NoError(t, err)
+		require.NotEmpty(t, got)
+		assert.Contains(t, got[0].Message, "1つではありません（2 個）")
+		ok := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: make t RUNNER_MODE=host\n"})
+		got, err = premiseFindings(ok, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}, {"w.yaml", "make t RUNNER_MODE=host"}}})
+		require.NoError(t, err)
+		assert.True(t, slices.ContainsFunc(got, func(x lintreport.Finding) bool { return strings.Contains(x.Message, "二重に登録") }), "%v", got)
+	})
+
+	t.Run("ヒアドキュメントの本文の make は起動に数えない", func(t *testing.T) {
+		t.Parallel()
+		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: |\n          make t RUNNER_MODE=host\n          cat <<'EOF'\n          make help\n          EOF\n"})
+		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
+		require.NoError(t, err)
+		assert.Empty(t, got)
 	})
 
 	t.Run("登録の無い make の起動を足すと落とす", func(t *testing.T) {
@@ -550,7 +586,7 @@ func Test_premiseFindings(t *testing.T) {
 		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, "`/usr/bin/make other`")
+		assert.Contains(t, got[0].Message, "make を 2 回起動しますが、登録した起動の行は 1 個です")
 	})
 
 	t.Run("make が失敗すれば errUnreadable", func(t *testing.T) {
@@ -567,4 +603,37 @@ func Test_premiseFindings(t *testing.T) {
 		_, err = premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t"}}})
 		require.ErrorIs(t, err, errUnreadable)
 	})
+}
+
+func Test_countOf(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, 2, countOf([]string{"a", "b", "a"}, "a"))
+	assert.Zero(t, countOf(nil, "a"))
+}
+
+func Test_countMakeCalls(t *testing.T) {
+	t.Parallel()
+
+	for run, want := range map[string]int{
+		"make t RUNNER_MODE=host":                    1,
+		"set -e\ncd sub && make -s t\n":              1,
+		"exec make t":                                1,
+		"env A=b C=d make t":                         1,
+		"FOO=1 /usr/bin/make t; echo make":           1,
+		"cat <<'EOF'\nmake help\nEOF\n":              0,
+		"echo \"make t\"\nremake t\n# make t\n":      0,
+		"make a | tee x\nif true; then make b; fi\n": 2,
+		"command make t > out":                       1,
+	} {
+		t.Run(run, func(t *testing.T) {
+			t.Parallel()
+			got, err := countMakeCalls("w", run)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	}
+
+	_, err := countMakeCalls("w", "if then fi (")
+	require.ErrorIs(t, err, errUnreadable)
 }

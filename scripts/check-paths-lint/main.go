@@ -35,6 +35,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	"mvdan.cc/sh/v3/syntax"
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
@@ -412,18 +413,70 @@ func premiseFindings(repo string, e external) ([]lintreport.Finding, error) {
 				}
 			}
 		}
-		for _, w := range want[f] {
-			if !slices.Contains(got, w) {
-				finding(f, fmt.Sprintf("step の run に `%s` を起動する行がありません", w))
+		calls := 0
+		for _, run := range runs {
+			n, err := countMakeCalls(f, run)
+			if err != nil {
+				return nil, err
+			}
+			calls += n
+		}
+		for k, w := range want[f] {
+			switch {
+			case slices.Contains(want[f][:k], w):
+				finding(f, fmt.Sprintf("起動の行 `%s` を二重に登録しています", w))
+			case countOf(got, w) != 1:
+				finding(f, fmt.Sprintf("step の run に `%s` を起動する行が1つではありません（%d 個）", w, countOf(got, w)))
 			}
 		}
-		for _, g := range got {
-			if !slices.Contains(want[f], g) {
-				finding(f, fmt.Sprintf("step の run に、入力の定義が前提としない make の起動 `%s` があります", g))
-			}
+		if calls != len(want[f]) {
+			finding(f, fmt.Sprintf("step の run が make を %d 回起動しますが、登録した起動の行は %d 個です（cd・exec・env を前に置く起動も数える）", calls, len(want[f])))
 		}
 	}
 	return out, nil
+}
+
+// countOf は、xs の中の x の個数を返します。
+func countOf(xs []string, x string) int {
+	n := 0
+	for _, v := range xs {
+		if v == x {
+			n++
+		}
+	}
+	return n
+}
+
+// makeWrappers は、後ろの語をコマンドとして起動する前置きです。env は変数の代入（`A=b`）を読み飛ばす。
+var makeWrappers = []string{"exec", "command", "builtin", "env"}
+
+// countMakeCalls は、workflow f の run の本文 run を Bash として読み、コマンドの位置で make を起動する回数を返します。
+// `cd x && make`・`exec make`・`env A=b make` も数え、ヒアドキュメントの本文や文字列の中の make は数えない。Bash と
+// して読めなければ errUnreadable。
+func countMakeCalls(f, run string) (int, error) {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(run), f)
+	if err != nil {
+		return 0, xerrors.Wrapf(errUnreadable, "%s: run を Bash として読めません: %v", f, err)
+	}
+	n := 0
+	syntax.Walk(file, func(node syntax.Node) bool {
+		ce, ok := node.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		for _, w := range ce.Args {
+			lit := w.Lit()
+			if slices.Contains(makeWrappers, lit) || (strings.Contains(lit, "=") && !strings.HasPrefix(lit, "-")) {
+				continue
+			}
+			if lit == "make" || strings.HasSuffix(lit, "/make") {
+				n++
+			}
+			break
+		}
+		return true
+	})
+	return n, nil
 }
 
 // makeLine は、run の1行（前後の空白を除いたもの）が make を起動する形です。
