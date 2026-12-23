@@ -142,7 +142,7 @@ When the bucket is ambiguous, inspect the changed file paths from step 2 to infe
 | 触れた場所 | 読者にとっての意味 |
 | --- | --- |
 | `usecases/` / `modules/` / `env/` | 公開契約の変更。**利用者に最も影響する** |
-| `docs/adr/` | 決定の追加・supersede。**規範が変わった** |
+| `docs/adr/` | 決定の追加・変更（形は ADR-0001 決定2）。**規範が変わった** |
 | `scripts/` / `.makefiles/` | 運用機構。検査の増減はここに出る |
 | `.github/workflows/` / `.github/settings/` | CI と保護設定。必須検査が増減したなら明記する |
 | `docker/` / `mise.toml` | 実行環境と道具の版 |

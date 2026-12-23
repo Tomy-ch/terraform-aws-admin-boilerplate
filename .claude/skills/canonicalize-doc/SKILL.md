@@ -1,7 +1,7 @@
 ---
 name: canonicalize-doc
 description: >-
-  Create or sync an English-canonical / Japanese-translation Markdown pair for a README, SKILL, or ADR, preserving heading structure, code blocks, and link targets 1:1. **This skill cannot run today**: ADR-0701 決定6 makes Japanese canonical and 決定7 forbids translation pairs (`*.ja.md`), which is exactly what this skill produces. It refuses to write anything until 決定7 has been superseded (ADR-0001 決定2) — a 停止点 owned by ADR-0001 決定2-3, decided by a human, and **the shape of any such change is not recorded anywhere yet**. Use it once that change has landed and a document needs its counterpart produced or re-synced. Do NOT use it to write a document's content (`sync-readme` / the owning document per ADR-0701 決定2), to edit Accepted ADR bodies, or to translate ad hoc — a one-off translation that lands in the tree is exactly what 決定7 forbids.
+  Create or sync an English-canonical / Japanese-translation Markdown pair for a README, SKILL, or ADR, preserving heading structure, code blocks, and link targets 1:1. **This skill cannot run today**: ADR-0701 決定6 makes Japanese canonical and 決定7 forbids translation pairs (`*.ja.md`), which is exactly what this skill produces. It refuses to write anything until 決定7 has been changed in the form ADR-0001 決定2 prescribes — a 停止点 owned by ADR-0001 決定2-3, decided by a human, and **the shape of any such change is not recorded anywhere yet**. Use it once that change has landed and a document needs its counterpart produced or re-synced. Do NOT use it to write a document's content (`sync-readme` / the owning document per ADR-0701 決定2), to edit Accepted ADR bodies, or to translate ad hoc — a one-off translation that lands in the tree is exactly what 決定7 forbids.
 ---
 
 # Canonicalize Doc
@@ -20,8 +20,8 @@ description: >-
 1. **`docs/adr/0701-documentation-ownership-and-language.md` を開いて確かめる。** Status が
    `Superseded by` なら、`docs/adr/README.md` の一覧から後継の ADR を辿り、その決定を読む。読んだ決定が
    今も翻訳ペアを禁じているなら、**ここで止まる。** ユーザーへそう報せ、ファイルを1つも書かない。
-2. 決定7 の改定は**停止点**である（`AGENTS.md` *停止点*、ADR-0001 決定2-3）。改定は
-   supersede で行われる（ADR-0001 決定2）。
+2. 決定7 の改定は**停止点**である（`AGENTS.md` *停止点*、ADR-0001 決定2-3）。改定の形は
+   ADR-0001 決定2 が持つ。
    このスキルがその判断を代行しない。**スキルが自分で規則の例外を宣言することは、抜け道である。**
 3. 改定が済んでいるなら、改定後の決定が定める**正本の側と訳文の命名**を読み、
    以下の既定より優先させる。このスキルの記述は、改定が landing した時点の形を先取りした

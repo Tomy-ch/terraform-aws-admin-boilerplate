@@ -122,7 +122,7 @@
 | 公式推奨から外れる構成の採用 | [0207](docs/adr/0207-default-value-policy.md) 決定11 —— 外れる対象・理由・影響・代替案・見直し条件を記録する |
 | 新しいユースケースの追加、および要求を責務外と判断すること | [0102](docs/adr/0102-use-case-centric-scope.md) 決定5・7 |
 | experimental なユースケースの stable への昇格、および削除 | [0102](docs/adr/0102-use-case-centric-scope.md) 決定22 |
-| ADR の supersede | [0001](docs/adr/0001-adr-process-and-placement.md) 決定2・3 |
+| Accepted ADR の内容の変更 | [0001](docs/adr/0001-adr-process-and-placement.md) 決定2・3 —— 変更の形は決定2 が持つ |
 | 検出結果の新規の抑止 | [0501](docs/adr/0501-development-tooling-composition.md) 決定13 —— 理由を書けないものは抑止せず、値そのものを直す |
 | amend したうえで既存の Pull Request ブランチへ push すること | *Git 規約* —— そこにある文言をそのまま使う |
 
@@ -219,3 +219,5 @@
 - `AGENTS.md`（本書）
 - Accepted ADR の本文（`docs/adr/0001-*.md` 以降で Status が Accepted のもの）
 - `LICENSE`
+
+Accepted ADR の内容をどの形で変えるかは [0001](docs/adr/0001-adr-process-and-placement.md) 決定2 が持ち、どの形でも承認を要する。
