@@ -167,6 +167,28 @@ test_violation_allow_entries_in_and_out_of_state_split_into_02_and_11 if {
 	count(msgs) == 2
 }
 
+other_bucket := "module.state_backend.module.s3.aws_s3_bucket.other"
+
+one_allow_decl := {"protected_types": ["aws_s3_bucket", "aws_s3_bucket_lifecycle_configuration", "aws_ecr_lifecycle_policy"], "allow": {"admin-identity": [{"address": bucket, "reason": "手放す"}]}}
+
+# 同じ root の許可は、その address にだけ当たる。並べた別の address の除外と削除は 01 で落ちる。
+test_violation_forget_beside_allowed_forget_in_same_root if {
+	every actions in [["forget"], ["delete"]] {
+		rcs := [change(bucket, "aws_s3_bucket", ["forget"]), change(other_bucket, "aws_s3_bucket", actions)]
+		msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", rcs, [bucket, other_bucket]) with data.policy_plan.stateful_protection as one_allow_decl
+		fixture.has(sprintf("[PLAN-STATE-01] tmp/ci-plan/admin-identity.json: 保護の対象 %s", [other_bucket]), msgs)
+		count(msgs) == 1
+	}
+}
+
+# 2つの許可のうち片方の forget だけが当たるなら、欠けた方だけを 02 で報告する。
+test_violation_one_of_two_allowed_forgets_missing if {
+	d := object.union(one_allow_decl, {"allow": {"admin-identity": [{"address": bucket, "reason": "手放す"}, {"address": other_bucket, "reason": "手放す"}]}})
+	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [change(bucket, "aws_s3_bucket", ["forget"])], [bucket, other_bucket]) with data.policy_plan.stateful_protection as d
+	fixture.has(sprintf("[PLAN-STATE-02] tmp/ci-plan/admin-identity.json: 許可の宣言 %s が", [other_bucket]), msgs)
+	count(msgs) == 1
+}
+
 test_pass_allow_entry_matching_delete_in_state if {
 	d := {"protected_types": ["aws_s3_bucket", "aws_s3_bucket_lifecycle_configuration", "aws_ecr_lifecycle_policy"], "allow": {"admin-identity": [{"address": bucket, "reason": "作り直す"}]}}
 	msgs := stateful_protection.deny with input as plan_with_state("tmp/ci-plan/admin-identity.json", [change(bucket, "aws_s3_bucket", ["delete"])], [bucket]) with data.policy_plan.stateful_protection as d
