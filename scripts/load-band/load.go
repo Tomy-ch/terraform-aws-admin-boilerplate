@@ -177,7 +177,7 @@ func commonDir(root string) (string, error) {
 		return dotgit, nil
 	}
 
-	body, err := readRegular(root, ".git", maxPointer)
+	body, err := readRegular(root, ".git")
 	if err != nil {
 		return "", err
 	}
@@ -194,7 +194,7 @@ func commonDir(root string) (string, error) {
 		return "", err
 	}
 
-	cd, err := readRegular(gitdir, "commondir", maxPointer)
+	cd, err := readRegular(gitdir, "commondir")
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return gitdir, nil
 	}
@@ -230,9 +230,9 @@ func requireDir(p string) error {
 	return nil
 }
 
-// readRegular は、dir を開いた [os.Root] の中で、name が通常のファイルなら limit バイトまで読みます。symlink は辿らず、
+// readRegular は、dir を開いた [os.Root] の中で、name が通常のファイルなら maxPointer バイトまで読みます。symlink は辿らず、
 // FIFO などで待ち続けない。
-func readRegular(dir, name string, limit int) ([]byte, error) {
+func readRegular(dir, name string) ([]byte, error) {
 	r, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, xerrors.Wrap(err, dir)
@@ -254,12 +254,12 @@ func readRegular(dir, name string, limit int) ([]byte, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	body, err := io.ReadAll(io.LimitReader(f, maxPointer+1))
 	if err != nil {
 		return nil, xerrors.Wrap(err, filepath.Join(dir, name))
 	}
 
-	if len(body) > limit {
+	if len(body) > maxPointer {
 		return nil, xerrors.Wrap(errNotRegular, filepath.Join(dir, name))
 	}
 

@@ -183,7 +183,7 @@
 
 - **エージェントは、リポジトリの直下か worktree の直下で起動する。** サブディレクトリから起動すると、`.claude/settings.json` の deny・ask・hook が読まれない。機械の止めが外れたまま動くことになる（`.claude/README.md`）。
 - **エージェントは make の target を `make ai-<target>` で呼ぶ。** 出力は `tmp/ai-logs/<target>.txt` へ退避され、成功のときは何も出ず、失敗のときはログの場所と終了コードが出る。出力そのものが値になる target と報告だけの target は対象外で、素の target で呼ぶ（一覧は `.makefiles/README.md` の「エージェントの静かな入口」）。検査の所見や件数を報告するときは、成功のときもログの全文を読む —— 何も出ないことは、所見が無いことの証拠ではない。
-- **rtk は探索の補助にだけ使う。** 使ってよいのは `rtk git diff`・`rtk git status`・`rtk git log`・`rtk ls`・`rtk find` で、出力を縮めて文脈を節約する。検査の所見・件数・plan・state・JSON・CI の失敗の理由は、行を落とさない原文で読む —— `rtk grep` は大きい入力を黙って切り詰め、`rtk read` は行を落とし、`rtk log` は失敗の理由を消す。コマンドを自動で書き換えるホームの hook（`rtk init -g`）は入れない。
+- **rtk は探索の補助にだけ使う。** 使ってよいのは `rtk git diff`・`rtk git status`・`rtk git log`・`rtk ls`・`rtk find` で、出力を縮めて文脈を節約する。検査の所見・件数・plan・state・JSON・CI の失敗の理由は、行を落とさない原文で読む —— `rtk grep` は大きい入力を切り詰めて残りをホームの下のファイルへ逃がし、`rtk read` は `-l`・`-m` で行を落とし、`rtk log` は失敗の理由の続きの行を消す。コマンドを自動で書き換えるホームの hook（`rtk init -g`）は入れない。
 - **道具はそのまま実行する。** version manager のサブコマンドで包まない（[0501](docs/adr/0501-development-tooling-composition.md) 決定20）。bare で解決しないなら、直すのは `PATH` であって wrapper ではない。
 - **Terraform コードを変更したら、最低限 `terraform fmt` / `terraform validate` / TFLint / `terraform test` を実行する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定28）。security / policy の道具が配線されていれば、それらも実行する。
 - **実 AWS の優先順位は mock → plan → 実 provider → 実 AWS**（[0501](docs/adr/0501-development-tooling-composition.md) 決定30）。Unit Test で確認できることのために resource を作らない。このリポジトリでは実環境で resource を作って調べない（[0401](docs/adr/0401-testing-policy.md) 決定5）。

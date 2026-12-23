@@ -501,11 +501,11 @@ In this mode, never batch-apply without per-item confirmation.
 Run this only when something was written. 報告のみ has nothing to verify; 自動適用 needs it most,
 because no human read the edits one at a time.
 
-- `make go-fmt` then `make go-lint` —— `revive` は、規約が要求する場所で doc コメントが消えたことを捕まえる。
-- `make md-lint` when a Markdown destination was written.
-- `make adr-lint` when an ADR was added or revised —— 索引と本文の整合、および参照している
+- `make ai-go-fmt` then `make ai-go-lint` —— `revive` は、規約が要求する場所で doc コメントが消えたことを捕まえる。
+- `make ai-md-lint` when a Markdown destination was written.
+- `make ai-adr-lint` when an ADR was added or revised —— 索引と本文の整合、および参照している
   `ADR-NNNN` が実在することを見る。
-- workflow / `.makefiles/` のコメントを触ったなら `make actions-lint`。コメントに見えて実は
+- workflow / `.makefiles/` のコメントを触ったなら `make ai-actions-lint`。コメントに見えて実は
   ディレクティブだったものを消していないかは、そこで落ちる。
 - Re-read each edited comment once: does the residue still stand on its own for someone who does not
   follow the link? A residue that only makes sense after reading the ADR has been cut too far, and

@@ -402,12 +402,13 @@ type resourceDrift struct {
 // driftItems は、plan の JSON の resource_drift（前回の state と、refresh した実態の差）を項目にします。update の
 // 項目のうち、変わった最上位の属性が1つ以上あり、そのすべてが owned の組（resource type と属性）であるものだけを外す。
 // 削除（after が null）・置換・作成と、変わった属性を読めない update は外さない。no-op は変化ではないので数えない。
-// update は、role の写しの古さ（roleCopyStale、ADR-0601 決定12）のときも外す。値は比べるだけで項目に入れない。
+// update は、role とバケットの写しの古さ（roleCopyStale・bucketCopyStale、ADR-0601 決定12）のときも外す。値は比べるだけで項目に入れない。
 func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 	var p struct {
-		FormatVersion string          `json:"format_version"`
-		ResourceDrift []resourceDrift `json:"resource_drift"`
-		PriorState    *struct {
+		FormatVersion   string          `json:"format_version"`
+		ResourceDrift   []resourceDrift `json:"resource_drift"`
+		ResourceChanges []plannedChange `json:"resource_changes"`
+		PriorState      *struct {
 			Values struct {
 				RootModule driftStateModule `json:"root_module"`
 			} `json:"values"`
@@ -421,9 +422,12 @@ func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 		return nil, xerrors.Wrapf(errDriftJSON, "format_version %q は major が 1 ではありません", p.FormatVersion)
 	}
 	var children roleChildren
+	var buckets bucketSiblings
 	if p.PriorState != nil {
 		children = collectRoleChildren(p.PriorState.Values.RootModule)
+		buckets = collectBucketSiblings(p.PriorState.Values.RootModule)
 	}
+	planned := plannedActions(p.ResourceChanges)
 	var out []driftItem
 	for _, r := range p.ResourceDrift {
 		if r.Address == "" || r.Change == nil || len(r.Change.Actions) == 0 {
@@ -445,7 +449,7 @@ func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 			if len(attrs) > 0 && !slices.ContainsFunc(attrs, func(a string) bool { return !owned.Has(r.Type, a) }) {
 				continue
 			}
-			if roleCopyStale(r, attrs, children) {
+			if roleCopyStale(r, attrs, children) || bucketCopyStale(r, attrs, buckets, planned) {
 				continue
 			}
 			// schema の属性の名前の形でない key は伏せる。
@@ -465,9 +469,10 @@ func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 type driftStateModule struct {
 	Address   string `json:"address"`
 	Resources []struct {
-		Mode   string         `json:"mode"`
-		Type   string         `json:"type"`
-		Values map[string]any `json:"values"`
+		Address string         `json:"address"`
+		Mode    string         `json:"mode"`
+		Type    string         `json:"type"`
+		Values  map[string]any `json:"values"`
 	} `json:"resources"`
 	ChildModules []driftStateModule `json:"child_modules"`
 }

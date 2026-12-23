@@ -47,7 +47,7 @@ var checks = map[string]check{
 	"go-test":              {goals: []string{"go-test"}, ci: "go-test"},
 	"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, ci: "terraform-gates", jobs: true},
 	"tf-lint":              {goals: []string{"tf-lint"}, ci: "terraform-gates"},
-	"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "terraform-gates"},
+	"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "infra-code-gate"},
 	"resource-order-check": {goals: []string{"-k", "resource-order-check"}, ci: "terraform-gates"},
 	"layer-check":          {goals: []string{"-k", "layer-check"}, ci: "terraform-gates"},
 	"root-check":           {goals: []string{"-k", "root-check"}, ci: "terraform-gates"},
@@ -61,6 +61,7 @@ type deps struct {
 	cpus      int
 	now       time.Time
 	staged    func() ([]string, error)
+	index     indexReader
 	runChild  func(name string, args []string) error
 	out       io.Writer
 }
@@ -89,6 +90,7 @@ func main() {
 		cpus:      runtime.NumCPU(),
 		now:       time.Now(),
 		staged:    func() ([]string, error) { return stagedFiles(root) },
+		index:     gitIndex{root: root},
 		runChild:  runChild,
 		out:       os.Stdout,
 	})
@@ -183,7 +185,7 @@ func gate(args []string, d deps) error {
 			return d.runChild(*makeBin, goals)
 		}
 
-		covered, wf, err := ciCovers(d.root, c.ci, files)
+		covered, wf, err := ciCovers(d.index, c.ci, files)
 		if err != nil {
 			return err
 		}

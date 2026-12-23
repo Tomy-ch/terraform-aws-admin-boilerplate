@@ -1,8 +1,8 @@
 // Package closedloop は、エージェントの作業の窓を、その worktree の tmp/closed-loop/ に打刻します（ADR-0703 決定3-8）。
 //
 // 窓の境界は hook の事象から決めます。手動の圧縮と clear だけが窓を切り替え、自動の圧縮と resume は同じ窓を続け、
-// SessionEnd が閉じます。子の session（subagent、エージェントが起動した別の CLI）は窓に触れません。送出が凍結した窓は
-// 開き直さず、resume でも新しい窓を開きます（決定13 の送出済みの窓を後から伸ばさないため）。
+// SessionEnd が閉じます。子の session（subagent、エージェントが起動した別の CLI）は窓に触れません。送出を始めた窓は
+// 送出が凍結し、resume でも開き直さず新しい窓を開きます。
 package closedloop
 
 import (
@@ -45,8 +45,8 @@ var (
 	ErrMark = xerrors.New("段の名前が一覧にありません")
 	// ErrNoWindow は、打刻する開いた窓が無いことを表します。
 	ErrNoWindow = xerrors.New("開いている窓がありません")
-	// ErrOpen は、凍結しようとした窓がまだ開いていることを表します。
-	ErrOpen = xerrors.New("窓がまだ開いています")
+	// ErrOpen は、凍結しようとした窓がまだ開いているか、読んだ時点から開き直されたことを表します。
+	ErrOpen = xerrors.New("窓が開いているか、読んだ時点から開き直されました")
 	// ErrStore は、置き場を読み書きできないことを表します。
 	ErrStore = xerrors.New("打刻の置き場を読み書きできません")
 	// ErrBusy は、置き場のロックを時間内に取れないことを表します。
@@ -70,14 +70,16 @@ type Event struct {
 
 // Window は、1つの窓の meta と打刻です。時刻は Unix のミリ秒で、窓は [Opened, Closed) の半開区間です。
 type Window struct {
-	ID         string             `json:"id"`
-	Agent      string             `json:"agent"`
-	SessionID  string             `json:"session"`
-	Transcript string             `json:"transcript"`
-	Opened     int64              `json:"openedMs"`
-	Closed     int64              `json:"closedMs"`
-	Frozen     bool               `json:"-"`
-	Marks      map[string][]int64 `json:"-"`
+	ID         string `json:"id"`
+	Agent      string `json:"agent"`
+	SessionID  string `json:"session"`
+	Transcript string `json:"transcript"`
+	Opened     int64  `json:"openedMs"`
+	Closed     int64  `json:"closedMs"`
+	// Resumes は、閉じた窓を resume で開き直した回数。開き直すたびに増えるので、読んだ時点の窓との同一性を表す。
+	Resumes int                `json:"resumes,omitempty"`
+	Frozen  bool               `json:"-"`
+	Marks   map[string][]int64 `json:"-"`
 }
 
 // Store は、1つの worktree の打刻の置き場です。Now と Rand はテストが差し替えます。
@@ -141,7 +143,10 @@ func (s Store) onStart(ev Event, now time.Time) error {
 		if !ok || w.Frozen {
 			return s.open(ev, now)
 		}
-		w.Closed = 0
+		if w.Closed != 0 {
+			w.Closed = 0
+			w.Resumes++
+		}
 		if err := s.writeMeta(w); err != nil {
 			return err
 		}
@@ -199,28 +204,25 @@ func (s Store) Mark(name string) error {
 	return nil
 }
 
-// Freeze は、閉じた窓 id を送出のために凍結し、凍結した時点の窓を返します。開いている窓は ErrOpen です。凍結した窓は
-// resume でも開き直さず、打刻も受けません。
-func (s Store) Freeze(id string) (Window, error) {
+// Freeze は、送ると決めた閉じた窓 read を凍結します。いまの窓が開いているか、read を読んだ後に開き直された（閉じた
+// 時刻か開き直した回数が違う）なら、凍結せずに ErrOpen です。凍結した窓は resume でも開き直さず、打刻も受けません。
+func (s Store) Freeze(read Window) error {
 	release, err := s.lock()
 	if err != nil {
-		return Window{}, err
+		return err
 	}
 	defer release()
-	w, err := s.readWindow(id)
+	w, err := s.readWindow(read.ID)
 	if err != nil {
-		return Window{}, err
+		return err
 	}
-	if w.Closed == 0 {
-		return Window{}, ErrOpen
+	if w.Closed == 0 || w.Closed != read.Closed || w.Resumes != read.Resumes {
+		return ErrOpen
 	}
-	if !w.Frozen {
-		if err := WriteFile(filepath.Join(s.Root, "windows", id, frozenFile), nil); err != nil {
-			return Window{}, err
-		}
-		w.Frozen = true
+	if w.Frozen {
+		return nil
 	}
-	return w, nil
+	return WriteFile(filepath.Join(s.Root, "windows", w.ID, frozenFile), nil)
 }
 
 // Windows は、置き場のすべての窓を識別子の順に返します。置き場が無ければ空です。

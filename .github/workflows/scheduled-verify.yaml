@@ -73,6 +73,13 @@ jobs:
       contents: read
   # sample:end
 
+  # sample:begin
+  call-sample-remove-tree:
+    uses: ./.github/workflows/sample-remove-tree.yaml
+    permissions:
+      contents: read
+  # sample:end
+
   call-secret-scan:
     uses: ./.github/workflows/secret-scan.yaml
     permissions:
@@ -112,6 +119,11 @@ jobs:
 
   call-terraform-gates:
     uses: ./.github/workflows/terraform-gates.yaml
+    permissions:
+      contents: read
+
+  call-infra-code-gate:
+    uses: ./.github/workflows/infra-code-gate.yaml
     permissions:
       contents: read
 
@@ -161,6 +173,7 @@ jobs:
       - call-pin-runners-check
       - call-repo-settings-check
       - call-sample-remove-check # sample:line
+      - call-sample-remove-tree # sample:line
       - call-secret-scan
       - call-versions-check
       - call-zizmor
@@ -168,6 +181,7 @@ jobs:
       - call-go-test
       - call-tidy-check
       - call-terraform-gates
+      - call-infra-code-gate
       - call-checkov
       - call-kics
       - call-semgrep

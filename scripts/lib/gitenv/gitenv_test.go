@@ -8,10 +8,55 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 )
+
+// TestEnvContext_起動後の取り消し は t.Setenv を使うので並行にしない。
+func TestEnvContext_起動後の取り消し(t *testing.T) {
+	t.Run("一覧の照会を起動した後に取り消しても、パイプを待ち続けず ErrNames で戻る", func(t *testing.T) {
+		started := stuckGit(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cancelWhenStarted(t, started, cancel)
+
+		begin := time.Now()
+		_, err := EnvContext(ctx, []string{"GIT_DIR=/x", "PATH=" + os.Getenv("PATH")})
+		require.ErrorIs(t, err, ErrNames)
+		assert.FileExists(t, started)
+		assert.Less(t, time.Since(begin), 10*time.Second)
+	})
+}
+
+// stuckGit は、出力を継いだ子孫を残して止まる偽の git を PATH の先頭に置き、子孫が起動した印のパスを返します。
+// t.Setenv を使うので、呼ぶテストは並行にしない。
+func stuckGit(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	started := filepath.Join(bin, "started")
+	fakeexec.Write(t, filepath.Join(bin, "git"), "#!/bin/sh\nsleep 30 &\nsleep 30 &\n: > '"+started+"'\nwait\n", 0o700)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	return started
+}
+
+// cancelWhenStarted は、印のファイルが現れたら cancel します。
+func cancelWhenStarted(t *testing.T, started string, cancel context.CancelFunc) {
+	t.Helper()
+	go func() {
+		defer cancel()
+		for range 500 {
+			if _, err := os.Stat(started); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+}
 
 func TestEnv(t *testing.T) {
 	t.Parallel()
@@ -71,6 +116,14 @@ func TestEnvContext(t *testing.T) {
 			got, err := EnvContext(t.Context(), []string{"GIT_DIR=/x", "HOME=/h"})
 			require.NoError(t, err)
 			assert.Equal(t, []string{"HOME=/h"}, got)
+		})
+
+		t.Run("一覧に無い GIT_ の変数は残す", func(t *testing.T) {
+			t.Parallel()
+			got, err := EnvContext(t.Context(), []string{"GIT_DIR=/x", "GIT_CEILING_DIRECTORIES=/c", "PATH=" + os.Getenv("PATH")})
+			require.NoError(t, err)
+			assert.NotContains(t, got, "GIT_DIR=/x")
+			assert.Contains(t, got, "GIT_CEILING_DIRECTORIES=/c")
 		})
 	})
 

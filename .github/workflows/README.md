@@ -165,7 +165,8 @@ ruleset が直接 required とする context は、merge の前に**報告され
 - `call-<name>` の job が `with:` を持たず、`secrets:` は呼ばれる側の `workflow_call.secrets` の名前へ
   `${{ secrets.<名前> }}` を渡す形に限ること。`pr-gate.yaml` では `needs: changes` と、自分の名前を
   `contains(fromJSON(needs.changes.outputs.run), '<name>')` で見る決まった形の `if:` を持ち、`line-verify.yaml`
-  では `if:` を持たないこと
+  では `if:` を持たないこと。plan の検査（`plan_env` を持つ）の `call-<name>` は、`needs: [changes, detect-infra-code]`
+  と、`needs.detect-infra-code.result == 'success'` を積の1項に足した `if:` を持つ（「インフラ内コードの検出への依存」）
 - `checks.json` が名指す workflow が、下の「gate が呼ぶ workflow」の形であること
 - `line-verify.yaml` が push だけで起動し、job の id `gate`・`line-gate` がそれぞれの workflow の外に無く、
   `call-<name>` の id が required の context と同じ名前でないこと
@@ -202,12 +203,17 @@ ruleset が直接 required とする context は、merge の前に**報告され
 
 `terraform` を AWS credentials 付きで実行する job は、インフラ内コードの検出の成功に依存させる
 （ADR-0601 決定9、ADR-0103）。`needs:` は workflow をまたげないので、その job を置く workflow の中に
-`make infra-code-gate` を走らせる job を置き、`needs:` で依存する。job の `if:` を持つなら
+`make infra-code-gate` を走らせる job を置き、`needs:` で依存する。例外は、`workflow_call` だけで起動する workflow の
+job である。呼ばれた workflow は呼び手の job が始めるまで始まらないので、呼び手の job が、呼び手の workflow の中の
+検出の job を `needs:` に持ち、`if:` を持つなら、その最上位の積（`&&`）の1項に `needs.<検出の id>.result == 'success'`
+を置けば足りる。呼び手が1つも無いか、検出を待たない呼び手が1つでもあれば違反である。`pr-gate.yaml` の
+`detect-infra-code` が、plan の workflow（`terraform-plan*.yaml`）の呼び出しのためのこの検出である。job の `if:` を持つなら
 `needs.<id>.result == 'success'` を含め、status の関数（`always()`・`!cancelled()` など）・論理和・否定を置かない
 —— 置くと、検出が落ちても credentials を伴う job が走る。gate が呼ぶ workflow の job は `if:` を持たず、`needs`
 の暗黙の成功の条件で待つ。検出の job は、その workflow の中で path で絞らない。判定を変える入力
 （宣言、Rego、ADR、code owner の宣言）が広いためである。gate が呼ぶ workflow の中の検出は、gate がその workflow を
-呼んだときに走る。
+呼んだときに走る。`infra-code-gate.yaml` は、`checks.json` の検査 `infra-code-gate` の `paths` に当たる Pull Request で
+呼ばれ、その `paths` が検出の読む入力をすべて覆うことは `make infra-code-gate`（`infra-code-gate decl`）が確かめる。
 
 ### plan の job
 
@@ -216,9 +222,9 @@ identity root と workload root を plan する。置き場は2つある。
 
 | job | 起動 | 判定 |
 | --- | --- | --- |
-| `terraform-plan.yaml` の `admin-identity`・`admin-workload` | gate が `call-terraform-plan-admin` で呼ぶ（`checks.json` の `terraform-plan-admin`）。`plan_env` が `admin` なので、base が `admin` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
+| `terraform-plan.yaml` の `plan-admin`（identity root と workload root を、この順に1つの job で plan する） | gate が `call-terraform-plan-admin` で呼ぶ（`checks.json` の `terraform-plan-admin`）。`plan_env` が `admin` なので、base が `admin` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
 | `deploy-gate-admin.yaml` の `run-plan-admin-identity`・`run-plan-admin-workload` | デプロイブランチ `admin` 宛の Pull Request。path で絞らない —— AWS の側の状態は、どのファイルを変えたかと無関係に plan を変える | 同じ workflow の判定の job `plan-admin-identity`・`plan-admin-workload` を、`deploy-admin` の ruleset が直接 required とする（`checks.json` の `terraform-plan-admin` の `contexts`） |
-| `terraform-plan-<env>.yaml` の `<env>-identity`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`）・`<env>-workload`（同じ `<env>`） | gate が `call-terraform-plan-<env>` で呼ぶ（`checks.json` の `terraform-plan-<env>`）。`plan_env` が `<env>` なので、base が `<env>` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
+| `terraform-plan-<env>.yaml` の `plan-<env>`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`。identity root と workload root を、この順に1つの job で plan する） | gate が `call-terraform-plan-<env>` で呼ぶ（`checks.json` の `terraform-plan-<env>`）。`plan_env` が `<env>` なので、base が `<env>` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
 | `deploy-gate-<env>.yaml` の `run-plan-<env>-identity`・`run-plan-<env>-workload` | env `<env>` のデプロイブランチ宛の Pull Request（admin と同じ理由） | 同じ workflow の判定の job `plan-<env>-identity`・`plan-<env>-workload` を、`deploy-<env>` の ruleset が直接 required とする（`checks.json` の `terraform-plan-<env>` の `contexts`） |
 
 線の検証は plan を呼ばない（「線の検証」）。
@@ -363,7 +369,7 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   job の cancel か `timeout-minutes` の到達で止まったときと、置き場への書き込みが失敗したときは、全文を置けない
 - **AWS のアカウント ID は environment `admin-apply-identity` と `admin-apply` の secret `AWS_ACCOUNT_ID` に置く。**
   無ければ拒否の step で失敗する。置いてから「Re-run failed jobs」で再実行する（先頭の commit のままなら通る）
-- 検出の job は `apply-infra-code-gate` として、この workflow に置く。`terraform-gates.yaml` の
+- 検出の job は `apply-infra-code-gate` として、この workflow に置く。`infra-code-gate.yaml` の
   `infra-code-gate` と同名にすると、必須 context を報告する job が2つになる（`make required-check-lint`）
 - **apply する木で、resource の作成の順序と層の規則と root の構成を確かめる。** `apply-resource-order-check` が
   `make resource-order-check`（[`conftest/hcl/resource_order/`](../../conftest/hcl/resource_order/README.md)）を、
@@ -657,6 +663,7 @@ workload root を plan し、drift を検出する（ADR-0601 決定12）。検�
   `resource_changes`（宣言との差）が1件でもあるか終了コードが 2 なら drift、`resource_drift`（前回の state と refresh した
   実態の差）は、変わった最上位の属性がすべて ADR-0601 決定20 の一覧の組（resource type と属性）である項目だけを外し、
   残りがあれば drift とする。一覧は ADR の表から `scripts/lib/ownedattrs` が読み、読めなければ判定しない。
+  role とバケットの、同じ module の個別の resource の Terraform 自身の写しが古いだけの項目も、ADR-0601 決定12 の条件で外す。
   削除・置換は一覧の resource type でも外さない。`check` block（ADR-0601 決定23）の結果は読まない。plan は lock を
   取らず（ADR-0604 決定8）、Policy も掛けない —— 適用の判断をしないからである
 - **plan した commit と木を記録する。** drift の job は、checkout した commit とその木を outputs の `planned-sha`・`planned-tree` に書く。資格情報を持たない報告の job（`report`）が、needs の outputs から root ごとの記録（`scripts/lib/driftrecord`）を組み、artifact `drift-records-<attempt>` に上げる。drift の job は資格情報を取った後に action を呼べない（`make oidc-job-lint`）ため、記録を上げるのは報告の job である。記録を組むのは plan の段が終わった job だけで、ほかの job（plan の段かその前で落ちた・昇格の前）の記録は無く、記録が1つも無くても drift の報告は止めない。clean の記録は、job が成功したときだけ書く
@@ -929,21 +936,22 @@ truthy 側へ置く。
 | `terraform-gates.yaml:tf-policy-rego`、`terraform-gates.yaml:tf-policy-plan` | 45 | Rego のテストと plan を1つの job で走らせていたときの実測 約14分 |
 | `terraform-gates.yaml:tf-policy` | 15 | 完了した run がまだ無い（shard の報告を集めるだけの job） |
 | `terraform-gates.yaml:tf-lint` | 15 | 実測 約4分 |
-| `terraform-gates.yaml:tf-fmt-check`、`terraform-gates.yaml:infra-code-gate` | 10 | 実測 3分未満 |
+| `terraform-gates.yaml:tf-fmt-check`、`infra-code-gate.yaml:infra-code-gate` | 10 | 実測 3分未満 |
 | `notify.yaml:notify`、`tool-outdated-report.yaml:report`、`partitions-drift-report.yaml:report`、`closed-loop-weekly.yaml:weekly` | 15 | 実測できる完了 run が無い |
 | `md-lint.yaml:adr-lint`、`md-lint.yaml:skill-lint`、`md-lint.yaml:ref-record-lint`、`go-test.yaml:test-mapping` | 15 | 同上（新設） |
 | `go-lint.yaml:go-lint`、`go-lint.yaml:go-fmt-check` | 15 | 同上（新設） |
-| `deploy-gate-<env>.yaml:detect-infra-code`、`terraform-plan.yaml:detect-infra-code`、`terraform-apply.yaml:apply-infra-code-gate`、`terraform-apply.yaml:apply-resource-order-check`、`terraform-apply.yaml:apply-layer-check`、`terraform-apply.yaml:apply-root-check` | 15 | 同上（新設） |
+| `deploy-gate-<env>.yaml:detect-infra-code`、`pr-gate.yaml:detect-infra-code`、`terraform-apply.yaml:apply-infra-code-gate`、`terraform-apply.yaml:apply-resource-order-check`、`terraform-apply.yaml:apply-layer-check`、`terraform-apply.yaml:apply-root-check` | 15 | 同上（新設） |
 | `terraform-unlock.yaml` の3 job | 15 | 同上（新設）。apply の job と違い terraform を呼ばない |
 | `terraform-apply.yaml:revert-plan`、`terraform-apply.yaml:revert-push` | 15 | 同上（新設）。terraform を呼ばない |
-| `deploy-gate-admin.yaml` の plan の本体の2 job、`terraform-plan.yaml` の plan の2 job、`terraform-apply.yaml` の apply の2 job、`terraform-drift.yaml` の drift の2 job | 30 | AWS の API を呼ぶ。role の session（3600 秒）より短く置く |
+| `deploy-gate-admin.yaml` の plan の本体の2 job、`terraform-apply.yaml` の apply の2 job、`terraform-drift.yaml` の drift の2 job | 30 | AWS の API を呼ぶ。role の session（3600 秒）より短く置く |
+| `terraform-plan.yaml:plan-admin` | 45 | 2つの root を1つの role の session で続けて plan する。session（3600 秒）より短く置く |
 | `terraform-{plan,apply,unlock,lock-hold}-<env>.yaml`・`deploy-gate-<env>.yaml`・`terraform-drift.yaml` のメンバーアカウントの env の job | admin の同じ役割の job と同じ | 同上 |
 | `deploy-gate-<env>.yaml` の判定の job（`plan-<env>-identity`・`plan-<env>-workload`） | 15 | 実測できる完了 run が無い（新設）。判定だけを走らせる |
 | `terraform-drift.yaml:drift-target-admin`、`terraform-drift.yaml:drift-infra-code-gate-admin`、`terraform-drift.yaml:report`、`terraform-drift.yaml:mark-report` | 15 | 実測できる完了 run が無い（新設） |
 | `sonarcloud.yaml` の2 job | 15 | 同上（新設） <!-- sample:line --> |
 | `sample-remove-check.yaml:sample-remove-check` | 15 | 実測 約2分 <!-- sample:line --> |
-| `sample-remove-check.yaml:removed-tf-validate-test`、`sample-remove-check.yaml:removed-tf-policy` | 45 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-validate-test` と同じ範囲、`tf-policy-rego` と `tf-policy-plan` を1つの job にした範囲を走らせる。上限はそれぞれの job と同じに置く <!-- sample:line --> |
-| `sample-remove-check.yaml:removed-tf-lint` | 15 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-lint`（最初の親と比べる moved-detect を除く）と `infra-code-gate` と同じ検査を走らせる <!-- sample:line --> |
+| `sample-remove-tree.yaml:removed-tf-validate-test`、`sample-remove-tree.yaml:removed-tf-policy` | 45 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-validate-test` と同じ範囲、`tf-policy-rego` と `tf-policy-plan` を1つの job にした範囲を走らせる。上限はそれぞれの job と同じに置く <!-- sample:line --> |
+| `sample-remove-check.yaml:removed-tf-lint` | 15 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-lint`（最初の親と比べる moved-detect を除く）と `infra-code-gate.yaml:infra-code-gate` と同じ検査を走らせる <!-- sample:line --> |
 | `sample-remove-check.yaml:removed-iac-scan` | 45 | 完了 run の実測が無い（新設）。取り除いた後の木で、Security の4つの道具（それぞれの job の上限は 15）を1つの job で順に走らせる <!-- sample:line --> |
 | `checkov.yaml:checkov`、`kics.yaml:kics`、`semgrep.yaml:semgrep`、`trivy-secret.yaml:trivy-secret` | 15 | 実測できる完了 run が無い（新設） |
 | `secret-scan.yaml` | 15 | 実測は Pull Request のみ。週次（`secret-scan-schedule.yaml` が呼ぶ）は履歴全体を走査し、完了 run が無い |

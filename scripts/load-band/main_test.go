@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,11 +35,12 @@ type fixture struct {
 	env map[string]string
 }
 
-// testChecks は、fixture の .github/settings/checks.json。go-test は scripts/ の、terraform-gates は usecases/ の
-// 変更で走る。
+// testChecks は、fixture の .github/settings/checks.json。go-test は scripts/ の、terraform-gates と infra-code-gate は
+// usecases/ の変更で走る。
 const testChecks = `{"checks": [
 	{"name": "go-test", "workflow": "go-test.yaml", "paths": ["scripts/**"], "scope": "tree", "required": true},
-	{"name": "terraform-gates", "workflow": "terraform-gates.yaml", "paths": ["usecases/**"], "scope": "tree", "required": true}
+	{"name": "terraform-gates", "workflow": "terraform-gates.yaml", "paths": ["usecases/**"], "scope": "tree", "required": true},
+	{"name": "infra-code-gate", "workflow": "infra-code-gate.yaml", "paths": ["usecases/**"], "scope": "tree", "required": true}
 ]}`
 
 // newFixture は、16 CPU・load の値 load・CI の変数 ci（nil なら立っていない）・6件の動いている worktree・
@@ -56,8 +56,9 @@ func newFixture(t *testing.T, load float64, loadErr error, ci *string, declared 
 		touch(t, filepath.Join(common, "worktrees", n, "index"), testNow)
 	}
 
+	index := newFakeIndex("")
 	if declared {
-		writeDecl(t, root, testChecks, "go-test.yaml", "terraform-gates.yaml")
+		index = newFakeIndex(testChecks, "go-test.yaml", "terraform-gates.yaml", "infra-code-gate.yaml")
 	}
 
 	out := &bytes.Buffer{}
@@ -80,6 +81,7 @@ func newFixture(t *testing.T, load float64, loadErr error, ci *string, declared 
 			cpus:   16,
 			now:    testNow,
 			staged: func() ([]string, error) { return []string{"scripts/a.go", "usecases/x/main.tf"}, nil },
+			index:  index,
 			out:    out,
 			runChild: func(name string, args []string) error {
 				*calls = append(*calls, childCall{name, args})
@@ -93,20 +95,38 @@ func newFixture(t *testing.T, load float64, loadErr error, ci *string, declared 
 	}
 }
 
-// writeDecl は、root に checks.json と、名前を挙げた workflow のファイルを置きます。
-func writeDecl(t *testing.T, root, checksJSON string, workflows ...string) {
-	t.Helper()
+// fakeIndex は、git の外で index の項と blob を返す [indexReader]。
+type fakeIndex struct {
+	items map[string]indexEntry
+	blobs map[string][]byte
+	err   error
+}
 
-	settings := filepath.Join(root, ".github", "settings")
-	require.NoError(t, os.MkdirAll(settings, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(settings, "checks.json"), []byte(checksJSON), 0o644))
-
-	dir := filepath.Join(root, ".github", "workflows")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
+// newFakeIndex は、checksJSON を checks.json に、名前を挙げた workflow を通常のファイルとして持つ index を返します。
+// checksJSON が空なら checks.json を持たない。
+func newFakeIndex(checksJSON string, workflows ...string) fakeIndex {
+	f := fakeIndex{items: map[string]indexEntry{}, blobs: map[string][]byte{}}
+	if checksJSON != "" {
+		f.items[".github/settings/checks.json"] = indexEntry{mode: "100644", blob: "decl"}
+		f.blobs["decl"] = []byte(checksJSON)
+	}
 
 	for _, wf := range workflows {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, wf), nil, 0o644))
+		f.items[".github/workflows/"+wf] = indexEntry{mode: "100644", blob: "wf-" + wf}
 	}
+
+	return f
+}
+
+func (f fakeIndex) entries() (map[string]indexEntry, error) { return f.items, f.err }
+
+func (f fakeIndex) blob(name string, _ int) ([]byte, error) {
+	b, ok := f.blobs[name]
+	if !ok {
+		return nil, errIndexEntry
+	}
+
+	return b, nil
 }
 
 func strPtr(s string) *string { return &s }
@@ -245,7 +265,7 @@ func Test_gate(t *testing.T) {
 		f.d.staged = func() ([]string, error) { return []string{"docs/adr/0001-x.md"}, nil }
 		require.NoError(t, gate([]string{"-make", "make", "infra-code-gate"}, f.d))
 		assert.Equal(t, []childCall{{"make", []string{"-k", "infra-code-gate"}}}, *f.calls)
-		assert.Contains(t, f.out.String(), "load-band: この commit の変更は CI（terraform-gates.yaml）の対象外なので、負荷が高くても infra-code-gate を手元で実行します\n")
+		assert.Contains(t, f.out.String(), "load-band: この commit の変更は CI（infra-code-gate.yaml）の対象外なので、負荷が高くても infra-code-gate を手元で実行します\n")
 		assert.Contains(t, f.out.String(), " staged=1\n")
 		assert.NotContains(t, f.out.String(), "任せました")
 	})
@@ -269,7 +289,7 @@ func Test_gate(t *testing.T) {
 		f.d.staged = func() ([]string, error) { return []string{".github/settings/checks.yaml", "usecases/x/main.tf"}, nil }
 		require.NoError(t, gate([]string{"-make", "make", "infra-code-gate"}, f.d))
 		assert.Empty(t, *f.calls)
-		assert.Contains(t, f.out.String(), "load-band: infra-code-gate を CI（terraform-gates.yaml）に任せました。手元では実行していません\n")
+		assert.Contains(t, f.out.String(), "load-band: infra-code-gate を CI（infra-code-gate.yaml）に任せました。手元では実行していません\n")
 	})
 
 	t.Run("defer の帯で checks.json を変える commit の根拠の行を書けなければ、子を起動せず誤り", func(t *testing.T) {
@@ -329,7 +349,7 @@ func Test_gate(t *testing.T) {
 		t.Parallel()
 
 		f := newFixture(t, 16, nil, nil, false)
-		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), fs.ErrNotExist)
+		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), errIndexEntry)
 		assert.Empty(t, *f.calls)
 		assert.NotContains(t, f.out.String(), "任せました")
 	})
@@ -338,7 +358,7 @@ func Test_gate(t *testing.T) {
 		t.Parallel()
 
 		f := newFixture(t, 16, nil, nil, false)
-		writeDecl(t, f.d.root, testChecks, "terraform-gates.yaml")
+		f.d.index = newFakeIndex(testChecks, "terraform-gates.yaml")
 		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), errWorkflowMissing)
 		assert.Empty(t, *f.calls)
 		assert.NotContains(t, f.out.String(), "任せました")
@@ -469,7 +489,7 @@ func Test_gate(t *testing.T) {
 			"go-test":              {goals: []string{"go-test"}, ci: "go-test"},
 			"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, ci: "terraform-gates", jobs: true},
 			"tf-lint":              {goals: []string{"tf-lint"}, ci: "terraform-gates"},
-			"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "terraform-gates"},
+			"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "infra-code-gate"},
 			"resource-order-check": {goals: []string{"-k", "resource-order-check"}, ci: "terraform-gates"},
 			"layer-check":          {goals: []string{"-k", "layer-check"}, ci: "terraform-gates"},
 			"root-check":           {goals: []string{"-k", "root-check"}, ci: "terraform-gates"},
@@ -733,5 +753,54 @@ func Test_childExitCode(t *testing.T) {
 
 		_, ok := childExitCode(nil)
 		assert.False(t, ok)
+	})
+}
+
+func Test_newFakeIndex(t *testing.T) {
+	t.Parallel()
+
+	t.Run("checks.json と workflow を通常のファイルとして持つ", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeIndex("{}", "a.yaml")
+		assert.True(t, f.items[".github/settings/checks.json"].regular())
+		assert.True(t, f.items[".github/workflows/a.yaml"].regular())
+	})
+
+	t.Run("空の宣言なら checks.json を持たない", func(t *testing.T) {
+		t.Parallel()
+
+		_, ok := newFakeIndex("").items[".github/settings/checks.json"]
+		assert.False(t, ok)
+	})
+}
+
+func Test_fakeIndex_entries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("項と誤りをそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeIndex("{}")
+		f.err = errClosed
+		got, err := f.entries()
+		require.ErrorIs(t, err, errClosed)
+		assert.Len(t, got, 1)
+	})
+}
+
+func Test_fakeIndex_blob(t *testing.T) {
+	t.Parallel()
+
+	t.Run("在る blob を返し、無ければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeIndex("{}")
+		got, err := f.blob("decl", 10)
+		require.NoError(t, err)
+		assert.Equal(t, "{}", string(got))
+
+		_, err = f.blob("missing", 10)
+		require.ErrorIs(t, err, errIndexEntry)
 	})
 }

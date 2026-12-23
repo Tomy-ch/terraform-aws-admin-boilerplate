@@ -125,8 +125,8 @@ Do NOT use this skill for:
 書き終えたら:
 
 ```sh
-make md-fix
-make md-lint
+make ai-md-fix
+make ai-md-lint
 ```
 
 `make md-fix` は `markdownlint-cli2 --fix` をリポジトリ全体へ掛け、自動で直せるもの（見出し・リスト・
@@ -134,7 +134,7 @@ make md-lint
 `.markdownlint-cli2.yaml` に照らして検査する。
 
 残った違反は手で直す（見出しの階層、重複する見出し、裸の URL —— 自動修正が解けないもの）。
-**`make md-lint` が綺麗に終わるまで、完了と報告しない。**
+**`make ai-md-lint` が綺麗に終わるまで、完了と報告しない。**
 
 `make md-fix` はリポジトリ全体に効くので、対と無関係な Markdown を書き換えることがある。
 完了を報告するとき、そのファイルを列挙する。
@@ -146,7 +146,7 @@ make md-lint
 - [ ] 向きを確認した。`sync-both` なら、どちらを正とするかも確認した。
 - [ ] 出力先が、改定後の決定が定める命名に従っている。
 - [ ] 見出しの構造とコードブロックが 1:1 である。
-- [ ] `make md-lint` が綺麗に終わった。
+- [ ] `make ai-md-lint` が綺麗に終わった。
 - [ ] 対の外のファイルを書き換えていない。
 
 ## Notes

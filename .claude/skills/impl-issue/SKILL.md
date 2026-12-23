@@ -561,10 +561,10 @@ reading that file, not by recalling the run.
 `check` を持つ。
 
 ```bash
-make versions-apply    # mise.toml       → scripts/go.mod / docker/tools/Dockerfile
-make egress-apply      # .github/egress.toml → workflow の bullfrog の with:
-make pin-actions-apply # .github/actions-pin.toml → uses: の @sha
-make pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
+make ai-versions-apply    # mise.toml       → scripts/go.mod / docker/tools/Dockerfile
+make ai-egress-apply      # .github/egress.toml → workflow の bullfrog の with:
+make ai-pin-actions-apply # .github/actions-pin.toml → uses: の @sha
+make ai-pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
 ```
 
 **生成先を手で編集しない**（*トリップワイヤ* 4）。正本を直して `apply` を走らせる。
@@ -584,7 +584,7 @@ nothing drifted, say so in one line and move on.
 
 ## Step 6 — Local gates
 
-`make go-fmt`、そのあと `lefthook run pre-commit --force`。これが `.lefthook.yaml` の
+`make ai-go-fmt`、そのあと `lefthook run pre-commit --force`。これが `.lefthook.yaml` の
 `pre-commit` を全部並列で回す —— **手で列挙した一覧に置き換えない**。置き換えると、新しく足された
 検査がこの経路から静かに落ちる。
 
