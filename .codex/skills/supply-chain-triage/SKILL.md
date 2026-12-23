@@ -1,7 +1,7 @@
 ---
 name: supply-chain-triage
 description: >-
-  Assess one quarantined Go module, GitHub Action, Docker image, npm release or language runtime before a human decides whether to wait or override the cooldown. Use when a pin, tool or Go gate, or pnpm minimumReleaseAge blocks an urgent candidate, or when `make tool-cooldown-candidate` holds a runtime candidate. Report evidence only.
+  Assess one held release before adoption (「この版は今採って大丈夫？」). Use for Go modules, GitHub Actions, Docker images, npm (pnpm minimumReleaseAge), language runtimes held by tool-cooldown-candidate, and PyPI (tool-cooldown for direct dependencies, uv's lockfile window for transitive dependencies). Report evidence only. Route tool upgrades to $tools-upgrade and first-party code review to $impl-review.
 ---
 
 # Supply-chain Triage
@@ -32,6 +32,9 @@ skill reports "unanswerable" explicitly and refuses to launder silence into a lo
   classified a release 窓待ち, `$dep-vuln-upgrade` hit the 7-day window on a fix,
   `$actions-pin` had to step back or hold, `$images-pin` hit rule 2 / rule 3.
   Record which gate or resolver caught the candidate.
+- PyPI の直接の依存を `make tool-cooldown-gate` が止めたとき、または推移的な依存が
+  `make py-lock` の uv の窓に掛かったとき。npm の推移的な依存を pnpm の
+  `minimumReleaseAge` が `make node-tools-lock` で止めた場合も対象にする。
 - `make tool-cooldown-candidate` が `mise.toml` の言語ランタイムの候補の版を、
   `make tool-cooldown-gate` が `mise.toml` の宣言か `providers/` の正本の lock の provider の版を、`make go-cooldown-gate` が `scripts/go.mod` の直接要求を塞いだとき。That gate *does* fail
   the build, so the question is not whether an override slipped through but whether waiting is
@@ -68,6 +71,8 @@ Do NOT use this skill for:
   `npm install`; if a resolve is unavoidable add `--ignore-scripts --dry-run`. Never `docker run` a
   quarantined image, never execute a downloaded binary, never `go build` / `go generate` a candidate
   module you are about to accuse. 署名とチェックサムの検証には `gpgv` と `shasum` を使ってよい（配布物は実行しない）。
+- **PyPI の候補は wheel を取得して展開し、内容を読むだけにする。** sdist のビルドや import でも
+  コードが実行される。`pip install`、`uv pip install`、`uv tool install`、`pipx` は使わない。
 - **Work outside the repo tree.** Extract artifacts into the session scratchpad (or `tmp/`), never
   into the working tree, so nothing you fetched can be committed by accident.
 - **Cite or drop.** Every axis score carries the command and the observation it rests on. An
@@ -156,17 +161,21 @@ separate line, in the terms that actually differ:
 - **Executes in CI with the job's credentials before our code does** — a GitHub Action, a base
   image, an npm package with an install script. Highest; a compromise here reaches secrets directly.
 - **Linked into the running service** — a Go module, a runtime npm dependency.
+- **PyPI の道具** は、ホストではリポジトリに書き込める開発者の権限で動き、コンテナでは
+  リポジトリがマウントされる。暴露面にはその権限と実行環境を記す。
 - **Build / dev-time only** — a generator or linter in the toolbox image.
 
 ## Procedure
 
 ### 1. Establish the candidate
 
+`$supply-chain-triage [<ecosystem>:<name>@<candidate-version>] [baseline=<version>] [days=<N>]`
+
 Fix these before gathering anything, from the arguments, the calling skill's context, or by asking:
 
 | Field | Note |
 | --- | --- |
-| ecosystem | `go` / `github-actions` / `docker-image` / `npm` / `runtime` — selects the reference file |
+| ecosystem | `go` / `github-actions` / `docker-image` / `npm` / `pypi` / `runtime` — selects the reference file |
 | name + candidate version | The exact thing under consideration (tag, version, digest) |
 | baseline version | What the caller keeps if this is declined; the diff's other end |
 | window `N` and how it was caught | Which disposition fired (`blocked` / `pending` / rule 2 …), and when the candidate ages out |
@@ -180,17 +189,16 @@ its other end and is `?` unless the ecosystem offers another comparison.
 Read the reference matching the candidate. Resolve its relative links from that shared reference directory. Read repository paths from the project root, including after entering the temporary extraction directory. Each gives the commands per axis and states which axes that
 ecosystem cannot answer:
 
-**このリポジトリに在るのは5つだけである。** PyPI のエコシステムは対象を持たないので、
-対応する reference も置いていない —— 対象の無い手順書は、読んだ人を無い場所へ送る。
-PyPI は将来 uv を入れるときに足す。
+このリポジトリが扱うエコシステムは次の6つである。
 
 - `.claude/skills/supply-chain-triage/references/go-modules.md` — Go modules
 - `.claude/skills/supply-chain-triage/references/github-actions.md` — `uses:` references (richest evidence: a real commit range)
 - `.claude/skills/supply-chain-triage/references/docker-images.md` — Dockerfile `FROM` / compose `image:` digests (thinnest evidence)
 - `.claude/skills/supply-chain-triage/references/npm.md` — the `node_tools` image's npm packages（`docker/tools/node/` の package.json と pnpm-lock.yaml）
-- `.claude/skills/supply-chain-triage/references/language-runtimes.md` — mise.toml の言語ランタイム（core:go・core:node）
+- `.claude/skills/supply-chain-triage/references/pypi.md` — `python_tools` イメージとホストの venv で使う PyPI パッケージ（`python/graphify.in` と `python/pylock.graphify.toml`）
+- `.claude/skills/supply-chain-triage/references/language-runtimes.md` — `mise.toml` の言語ランタイム（`core:go`・`core:node`・`core:python`）
 
-For a gate finding outside these five ecosystems, report the missing recipe and leave the gate in force.
+For a gate finding outside these six ecosystems, report the missing recipe and leave the gate in force.
 
 Also read `scripts/README.md` の該当ツールの行 — it records what the
 toolchain already guarantees, which decides whether an axis is free (Go's transparency log) or
@@ -220,7 +228,7 @@ end. Make the no-op explicit — the reader must not have to wonder whether a fi
   S 依存/権限面: <0-3|?>  <同>
   <override が効いた場合はその旨: 「D=3 のため HIGH で下限」「? が2つのため INSUFFICIENT-EVIDENCE」>
 
-暴露面: <CI 資格情報 / 実行時リンク / ビルド時のみ>（スコアとは別軸）
+暴露面: <CI 資格情報 / 実行時リンク / 開発環境でのリポジトリ書き込み権限 / ビルド時のみ>（スコアとは別軸）
 
 所見:
   - <検出した具体物、または「該当署名なし」>
@@ -242,13 +250,17 @@ not make a blocked install possible:
 
 Walls to restate in the report whenever they apply:
 
-- **A cooldown that refuses to install the candidate at all**: likewise uninstallable, and the block
+- **pnpm minimumReleaseAge** blocks installation, and the block
   extends to `--frozen-lockfile` replay, so it reaches CI and every other checkout rather than only
   the machine doing the resolve. pnpm has a per-version exemption (`minimumReleaseAgeExclude`), but
   in this repository that list is generated from the direct dependencies by `make versions-apply`
   and checked by `make versions-check` —— a transitive candidate has no exemption to add, and the
   choice is to wait. Never suggest lowering `minimumReleaseAge` or editing the exclusion list.
-- **Direct declarations under the tool cooldown gate**: the window is enforced by a repository gate rather than by
+- **PyPI の推移的な依存**には `make py-lock` が uv の `--exclude-newer` で窓を掛け、
+  `make py-lock-check` がオフラインで再検査する。例外は無く、LOW でも窓が明けるまで待つ。
+  uv が示したパッケージ名と版を報告する。sdist しか無い場合は wheel が必要なことを伝える。
+- **Direct declarations under `scripts/tool-cooldown`** (including only the direct dependency for PyPI):
+  the window is enforced by a repository gate rather than by
   the resolver, and that gate **fails the build** — so a blocked version is blocked by a check this
   repository owns, and a LOW score does not clear it. The escape hatch is a dated entry in
   `.github/tool-cooldown-bypass.toml` (`expires` / `issue` / `reason`, all required, three months
@@ -287,5 +299,5 @@ Walls to restate in the report whenever they apply:
 - [ ] Exposure reported as a separate line, not folded into the score
 - [ ] Artifact never executed (no `npm install`, no `docker run`, no downloaded binary, no build of the candidate); extracted outside the repo tree
 - [ ] Japanese report printed with band, recommendation, and the explicit statement that nothing was changed
-- [ ] pnpm `minimumReleaseAge` / tool cooldown / `images-pin` rule 3 walls restated when they apply
+- [ ] pnpm `minimumReleaseAge` / tool cooldown（PyPI は直接の依存）/ uv の推移的な依存の窓 / `images-pin` rule 3 の制約を該当時に報告した
 - [ ] No file modified, no window lowered, no upgrade applied

@@ -68,6 +68,7 @@ const (
 	githubAPI   = "https://api.github.com/repos/"
 	goProxyBase = "https://proxy.golang.org/"
 	npmBase     = "https://registry.npmjs.org/"
+	pypiBase    = "https://pypi.org/pypi/"
 
 	// aquaRegistryBase は aqua のパッケージ定義の取得元。GitHub Release を持たない
 	// パッケージの配布物がどこに在るかは、ここにしか書かれていない。commit へ固定する
@@ -102,6 +103,11 @@ var (
 	errBypassInvalidLine   = xerrors.New("invalid bypass line")
 	errBypassDuplicateKey  = xerrors.New("duplicate bypass key")
 	errNoDeclarations      = xerrors.New("no tool declarations found")
+
+	// pypiExtrasRe は extras の表記（`graphifyy[sql]` の `[sql]`）。PyPI は extras を知らない。
+	pypiExtrasRe = regexp.MustCompile(`\[[^\]]*\]$`)
+	// pypiNameSepRe は PEP 503 の名前の正規化で、`-` `_` `.` の連続を `-` 1つへ寄せる。
+	pypiNameSepRe = regexp.MustCompile(`[-_.]+`)
 
 	// bypassLineRe は `"key@version" = { expires = ..., issue = ..., reason = "..." }` を読む。
 	bypassLineRe = regexp.MustCompile(
@@ -600,6 +606,9 @@ func backendKind(backend string) string {
 		return "go"
 	case "npm":
 		return "npm"
+	case "pypi", "pipx":
+		// pipx は mise の pypi backend の旧い名前で、取得元は同じ PyPI である。
+		return "pypi"
 	case "core":
 		return "core"
 	case providerBackend:
@@ -678,6 +687,8 @@ func publishedAt(ctx context.Context, client *http.Client, t tool) (time.Time, e
 		return goModuleAt(ctx, client, ref, t.version)
 	case "npm":
 		return npmPackageAt(ctx, client, ref, t.version)
+	case "pypi":
+		return pypiPackageAt(ctx, client, ref, t.version)
 	case "core":
 		return corePublishedAt(ctx, client, ref, t.version)
 	case providerBackend:
@@ -1017,6 +1028,40 @@ func npmPackageAt(ctx context.Context, client *http.Client, pkg, version string)
 		return time.Time{}, xerrors.Wrap(errNotFound, pkg+"@"+version)
 	}
 	return at, nil
+}
+
+// pypiName は宣言の名前から extras を落とし、PEP 503 で正規化した PyPI の名前を返します。
+func pypiName(name string) string {
+	return pypiNameSepRe.ReplaceAllString(strings.ToLower(pypiExtrasRe.ReplaceAllString(name, "")), "-")
+}
+
+// pypiPackageAt は、その版の配布物のうち最も早いアップロード時刻を返します。配布物が無いか、時刻を欠く配布物が
+// あれば errMissingTime。
+func pypiPackageAt(ctx context.Context, client *http.Client, pkg, version string) (time.Time, error) {
+	var body struct {
+		URLs []struct {
+			//nolint:tagliatelle // PyPI の応答フィールド名
+			UploadTime time.Time `json:"upload_time_iso_8601"`
+		} `json:"urls"`
+	}
+	name := pypiName(pkg)
+	if err := getJSON(ctx, client, pypiBase+url.PathEscape(name)+"/"+url.PathEscape(version)+"/json", &body); err != nil {
+		return time.Time{}, err
+	}
+	if len(body.URLs) == 0 {
+		return time.Time{}, xerrors.Wrap(errMissingTime, name+"@"+version+" に配布物がありません")
+	}
+	var earliest time.Time
+	for _, u := range body.URLs {
+		if u.UploadTime.IsZero() {
+			return time.Time{}, xerrors.Wrap(errMissingTime, name+"@"+version+" の upload_time_iso_8601")
+		}
+		if earliest.IsZero() || u.UploadTime.Before(earliest) {
+			earliest = u.UploadTime
+		}
+	}
+
+	return earliest, nil
 }
 
 // readBypasses はバイパス lockfile を key@version→bypass として読む。空行とコメント行以外で

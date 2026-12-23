@@ -192,14 +192,14 @@ its other end and is `?` unless the ecosystem offers another comparison.
 Read only the one that applies. Each gives the commands per axis and states which axes that
 ecosystem cannot answer:
 
-**このリポジトリに在るのは5つだけである。** PyPI のエコシステムは対象を持たないので、
-対応する reference も置いていない —— 対象の無い手順書は、読んだ人を無い場所へ送る。
-PyPI は将来 uv を入れるときに足す。
+**このリポジトリに在るのは6つだけである。** 対象の無いエコシステムの手順書は置かない ——
+読んだ人を無い場所へ送る。
 
 - `references/go-modules.md` — Go modules
 - `references/github-actions.md` — `uses:` references (richest evidence: a real commit range)
 - `references/docker-images.md` — Dockerfile `FROM` / compose `image:` digests (thinnest evidence)
 - `references/npm.md` — the `node_tools` image's npm packages（`docker/tools/node/` の package.json と pnpm-lock.yaml）
+- `references/pypi.md` — the PyPI packages of the `python_tools` image and the host venv（`python/` の宣言と pylock.toml）
 - `references/language-runtimes.md` — mise.toml の言語ランタイム（core:go・core:node）
 
 Also read `scripts/README.md` の該当ツールの行 — it records what the
@@ -258,7 +258,8 @@ Four walls to restate in the report whenever they apply:
   in this repository that list is generated from the direct dependencies by `make versions-apply`
   and checked by `make versions-check` —— a transitive candidate has no exemption to add, and the
   choice is to wait. Never suggest lowering `minimumReleaseAge` or editing the exclusion list.
-- **PyPI under `scripts/tool-cooldown`**: the window is enforced by a repository gate rather than by
+- **PyPI under `scripts/tool-cooldown`** (the direct dependency; the transitive ones are windowed by
+  `make py-lock` and have no exemption, as with pnpm above): the window is enforced by a repository gate rather than by
   the resolver, and that gate **fails the build** — so a blocked version is blocked by a check this
   repository owns, and a LOW score does not clear it. The escape hatch is a dated entry in
   `.github/tool-cooldown-bypass.toml` (`expires` / `issue` / `reason`, all required, three months

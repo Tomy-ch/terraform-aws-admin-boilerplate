@@ -48,6 +48,12 @@ sqlc = "1.31.1"
 OTEL_LGTM_VERSION = "0.28.0"
 `
 
+// misePythonTools は、mise.toml の python と PyPI の直接の pin の形を最小で再現する。
+const misePythonTools = `[tools]
+python = "3.14.10"
+"pypi:graphifyy" = "0.9.130"
+`
+
 // miseOneAquaTool は、GitHub リリースに紐づく backend のツールを 1 つだけ宣言した mise.toml。
 const miseOneAquaTool = `[tools]
 "aqua:owner/repo" = "1.2.3"
@@ -160,6 +166,15 @@ func releasedOn(t *testing.T, publishedOn string) *http.Client {
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
+	})
+}
+
+// pythonToolsReleasedOn は、misePythonTools の python と graphifyy を publishedOn に公開した上流を返す。
+func pythonToolsReleasedOn(t *testing.T, publishedOn string) *http.Client {
+	t.Helper()
+	return upstreamStub(t, map[string]string{
+		pythonQueryPath("3.14.10"):     pythonRecord("Python 3.14.10", true, false, publishedOn+"T00:00:00Z"),
+		"/pypi/graphifyy/0.9.130/json": pypiVersionJSON(publishedOn + "T00:00:00Z"),
 	})
 }
 
@@ -620,6 +635,13 @@ func Test_backendKind(t *testing.T) {
 			assert.Equal(t, "npm", backendKind("npm:@redocly/cli"))
 		})
 
+		t.Run("pypi と旧い名前の pipx は PyPI 系に分類し、窓はレジストリの窓", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "pypi", backendKind("pypi:graphifyy"))
+			assert.Equal(t, "pypi", backendKind("pipx:graphifyy"))
+			assert.Equal(t, registryWindowDays, windowFor("pypi:graphifyy"))
+		})
+
 		t.Run("取得経路を持たない backend は空種別になる", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, backendKind("asdf:someone/plugin"))
@@ -656,6 +678,16 @@ func Test_windowFor(t *testing.T) {
 		t.Run("npm の窓は 7 日", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, registryWindowDays, windowFor("npm:@redocly/cli"))
+		})
+
+		t.Run("pypi の窓は 7 日", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, registryWindowDays, windowFor("pypi:graphifyy"))
+		})
+
+		t.Run("core:python の窓は core の他のランタイムと同じ 14 日", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, releaseWindowDays, windowFor("core:python"))
 		})
 
 		// 窓を GitHub 側へ倒すと、レジストリ系が本来より長く止まる。既定はレジストリ窓に寄せる。
@@ -1786,6 +1818,90 @@ func Test_npmPackageAt(t *testing.T) {
 	})
 }
 
+// pypiVersionJSON は、PyPI の版の JSON（/pypi/<name>/<version>/json）の urls に、upload_time_iso_8601 を times の
+// 順に持つ配布物を並べる。
+func pypiVersionJSON(times ...string) string {
+	files := make([]string, 0, len(times))
+	for _, at := range times {
+		files = append(files, `{"upload_time_iso_8601":"`+at+`"}`)
+	}
+
+	return `{"urls":[` + strings.Join(files, ",") + `]}`
+}
+
+func Test_pypiName(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"graphifyy":            "graphifyy",
+		"graphifyy[sql]":       "graphifyy",
+		"graphifyy[sql,mcp]":   "graphifyy",
+		"Foo_Bar":              "foo-bar",
+		"foo.._-bar":           "foo-bar",
+		"Zope.Interface[test]": "zope-interface",
+	} {
+		t.Run(in+" は "+want+" へ正規化する", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, pypiName(in))
+		})
+	}
+}
+
+func Test_pypiPackageAt(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("配布物のうち最も早いアップロード時刻を返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/pypi/graphifyy/0.9.130/json",
+				pypiVersionJSON("2026-12-13T21:51:32Z", "2026-12-13T21:51:30Z", "2026-12-14T00:00:00Z")))
+
+			at, err := pypiPackageAt(t.Context(), client, "graphifyy", "0.9.130")
+			require.NoError(t, err)
+			assert.Equal(t, "2026-12-13T21:51:30Z", at.Format(time.RFC3339))
+		})
+
+		t.Run("extras を落とし PEP 503 で正規化した名前で引く", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/pypi/foo-bar/1.0.0/json", pypiVersionJSON("2026-06-01T00:00:00Z")))
+
+			at, err := pypiPackageAt(t.Context(), client, "Foo_Bar[x]", "1.0.0")
+			require.NoError(t, err)
+			assert.Equal(t, "2026-06-01T00:00:00Z", at.Format(time.RFC3339))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上流に無い版は errNotFound", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/pypi/graphifyy/0.9.129/json", pypiVersionJSON("2026-06-01T00:00:00Z")))
+
+			_, err := pypiPackageAt(t.Context(), client, "graphifyy", "0.9.130")
+			require.ErrorIs(t, err, errNotFound)
+		})
+
+		// ゼロ値の時刻を返すと公開から数十年経った扱いになり、窓を無条件に通過する。
+		for name, body := range map[string]string{
+			"urls が空":       `{"urls":[]}`,
+			"urls が無い":      `{}`,
+			"時刻を欠く配布物がある":   `{"urls":[{"upload_time_iso_8601":"2026-06-01T00:00:00Z"},{}]}`,
+			"時刻が null の配布物": `{"urls":[{"upload_time_iso_8601":null}]}`,
+		} {
+			t.Run(name+"なら errMissingTime", func(t *testing.T) {
+				t.Parallel()
+				client := fakeUpstream(t, respondJSON("/pypi/graphifyy/0.9.130/json", body))
+
+				_, err := pypiPackageAt(t.Context(), client, "graphifyy", "0.9.130")
+				require.ErrorIs(t, err, errMissingTime)
+			})
+		}
+	})
+}
+
 func Test_publishedAt(t *testing.T) {
 	t.Parallel()
 
@@ -1843,6 +1959,31 @@ func Test_publishedAt(t *testing.T) {
 			t.Parallel()
 			got := requestedPath(t, tool{key: "npm:@redocly/cli", version: "2.31.4", backend: "npm:@redocly/cli"})
 			assert.Equal(t, "/@redocly/cli", got)
+		})
+
+		// PyPI は extras を知らないため、付けたまま問い合わせると存在しないパッケージになる。
+		t.Run("pipx は extras を落として PyPI のその版を引く", func(t *testing.T) {
+			t.Parallel()
+			got := requestedPath(t, tool{key: "pipx:graphifyy[sql]", version: "0.9.130", backend: "pipx:graphifyy[sql]"})
+			assert.Equal(t, "/pypi/graphifyy/0.9.130/json", got)
+		})
+
+		t.Run("pypi は PyPI のその版の配布物の最も早いアップロード時刻を返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/pypi/graphifyy/0.9.130/json", pypiVersionJSON("2026-12-13T21:51:30.134543Z")))
+
+			at, err := publishedAt(t.Context(), client, tool{key: "pypi:graphifyy", version: "0.9.130", backend: "pypi:graphifyy"})
+			require.NoError(t, err)
+			assert.Equal(t, "2026-12-13T21:51:30Z", at.Truncate(time.Second).Format(time.RFC3339))
+		})
+
+		t.Run("core:python は python.org の版の記録を引く", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{pythonQueryPath("3.14.10"): pythonRecord("Python 3.14.10", true, false, "2026-10-25T04:15:45Z")})
+
+			at, err := publishedAt(t.Context(), client, tool{key: "python", version: "3.14.10", backend: "core:python"})
+			require.NoError(t, err)
+			assert.Equal(t, "2026-10-25T04:15:45Z", at.Format(time.RFC3339))
 		})
 
 		t.Run("github-commit は既定ブランチの commit の committer の日付を返す", func(t *testing.T) {
@@ -2655,6 +2796,28 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("check は上流に問い合わせず、python と pypi の宣言を受ける", func(t *testing.T) {
+			useMiseWorkTree(t, misePythonTools)
+
+			out, err := runCaptured(t, []string{"check"}, offlineClient(), now, noTool)
+
+			require.NoError(t, err)
+			assert.Contains(t, out, "宣言 4 件を読めました")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は窓を越えた core:python と pypi の宣言を確かめて通す", func(t *testing.T) {
+			useMiseGateRepo(t, "[tools]\n", misePythonTools)
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, pythonToolsReleasedOn(t, aged), now, miseTool(t, `echo "core:python"`))
+
+			require.NoError(t, err, out)
+			assert.Contains(t, out, "対象 2 件")
+			assert.Contains(t, out, "違反なし")
+			assert.NotContains(t, out, "公開時刻を取得できませんでした")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("audit は窓内のツールを報告しつつ正常終了する", func(t *testing.T) {
 			useMiseWorkTree(t, miseOneAquaTool)
 
@@ -2933,6 +3096,17 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errBlocking)
 			assert.Contains(t, out, "::error file=.tflint.hcl::github:terraform-linters/tflint-ruleset-aws@0.49.0")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は窓内の core:python と pypi の宣言をそれぞれの窓で失敗にする", func(t *testing.T) {
+			useMiseGateRepo(t, "[tools]\n", misePythonTools)
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, pythonToolsReleasedOn(t, fresh), now, miseTool(t, `echo "core:python"`))
+
+			require.ErrorIs(t, err, errBlocking)
+			assert.Contains(t, out, "python@3.14.10（core:python）は公開 1 日で cooldown 14 日")
+			assert.Contains(t, out, "pypi:graphifyy@0.9.130（pypi:graphifyy）は公開 1 日で cooldown 7 日")
 		})
 
 		// check は TFLint の起動の前に走る。上流へ問い合わせずに、許さない取得元で落ちる必要がある。

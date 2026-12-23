@@ -1,7 +1,7 @@
 ---
 name: tools-upgrade
 description: >-
-  Audit pinned mise tools and Terraform providers and update the approved set. Use for periodic inventories, expired cooldowns and advisory-driven updates (advisory). Excludes runtime upgrades, action and image pins, and advisory-named Go modules.
+  Audit pinned mise tools (including PyPI tools) and Terraform providers and update the approved set (「道具の版を棚卸しして」). Use for periodic checks, expired cooldowns and advisory-driven updates (advisory). Exclude runtimes, action and image pins, and advisory-named Go modules. Use $go-upgrade for Go and $supply-chain-triage for evidence on one held version.
 ---
 
 # Tool Version Upgrade
@@ -20,11 +20,11 @@ description: >-
 ## 窓がツールではなくバックエンドで決まる理由
 
 タグは別のコミットへ付け替えられるので、GitHub Release 経由のものは `pin-actions` / `pin-images` と
-同じ14日。パッケージレジストリ（go / npm）は公開された版が不変なので `go-cooldown` と同じ7日。
+同じ14日。パッケージレジストリ（go / npm / pypi）は公開された版が不変なので `go-cooldown` と同じ7日。
 
-**言語ランタイム（`core:` バックエンド）は受容したリスクとして除外されている。** 汚染された go や
-node の配布物は供給網の1リンクの失敗ではなく言語の信頼モデルの失敗であり、クールダウンでは守れない。
-`outdated` の「ランタイム除外 N 件」はこれである。
+**言語ランタイム（`core:go`・`core:node`・`core:python`）にもリリースの窓が掛かる。**
+棚卸しの結果には含め、今回の更新候補からは外す。ランタイムの更新時は宣言を書き換える前に
+`make tool-cooldown-candidate` で候補を照合する（`scripts/README.md` の `tool-cooldown/`）。
 
 ## When to Use
 
@@ -35,7 +35,7 @@ node の配布物は供給網の1リンクの失敗ではなく言語の信頼�
 Do NOT use it for:
 
 - **Go のランタイム** — `$go-upgrade`。写しへの伝播（`scripts/go.mod` と Dockerfile）が違う
-- **node のランタイム** — 同じく `mise.toml` を直したら `make versions-apply` が要る
+- **node / python のランタイム** — 同じく `mise.toml` を直したら `make versions-apply` が要る
 - GitHub Actions / Docker image の固定 — `$actions-pin` / `$images-pin`
 - 勧告が名指しした1件の依存 — そちらは `go.mod` の話で、このスキルの対象ではない
 
@@ -54,6 +54,7 @@ Do NOT use it for:
 - `.github/tool-cooldown-bypass.toml` —— 理由と失効期限を書けるときだけ（ADR-0702 決定18）
 - `scripts/go.mod` / `docker/tools/Dockerfile` —— `make versions-apply` の出力としてのみ
 - `docker/tools/node/package.json` / `docker/tools/node/pnpm-workspace.yaml` / `docker/tools/node/pnpm-lock.yaml` —— `make versions-apply` と `make node-tools-lock` の出力としてのみ
+- `python/graphify.in` / `python/pylock.graphify.toml` —— それぞれ `make versions-apply` と `make py-lock` の出力としてのみ
 
 **解除されないもの**: `AGENTS.md` / `LICENSE` / Accepted ADR の本文、生成物（*トリップワイヤ* 4）。
 
@@ -105,7 +106,7 @@ triage は報告のみで、宣言も bypass も窓も触らない。
 ❓ 上流を確認できず
   - <tool>: 理由
 
-除外（ランタイム）: go / node —— 窓では守れないため
+別途更新するランタイム（窓の検査対象）: go / node / python
 ```
 
 ### 4. 承認された宣言を更新する
@@ -114,7 +115,8 @@ triage は報告のみで、宣言も bypass も窓も触らない。
 
 ### 5. 写しへ反映する
 
-`go` / `node` を上げたなら、写し（`scripts/go.mod`、`docker/tools/Dockerfile`）が追随する。
+別途 `go` / `node` / `python` を上げたなら、次のコマンドで `docker/tools/Dockerfile` などの写しを更新する。
+`scripts/go.mod` に反映するのは Go の版だけである。
 
 ```sh
 make versions-apply
@@ -134,6 +136,21 @@ make node-tools-lock
 make node-tools-lock-check
 ```
 
+`pypi:` の道具（`pypi:graphifyy`）を上げたなら、次の順で `python/graphify.in` に版を写し、
+`python/pylock.graphify.toml` を作り直して照合する。どちらも手で編集しない。
+
+```sh
+make versions-apply
+make py-lock
+make py-lock-check
+```
+
+`npm:` と同じく `mise.toml` のキーは版の宣言だけに使う。イメージのビルドと `RUNNER_MODE=host` の
+起動では lockfile からハッシュを照合して wheel を同期する（ADR-0503 決定1・14-16）。
+古い lockfile を残すと `make py-lock-check` が宣言とのずれを検出し、実行環境に新しい版が入らない。
+直接の依存には `tool-cooldown` が窓を掛ける。推移的な依存の窓で `make py-lock` が落ちたら、
+そこで止まり、窓が明けるのを待つ。推移的な依存を窓から外す方法は無い。
+
 ### 6. 検証
 
 ```sh
@@ -147,9 +164,9 @@ make go-test
 `gate` は base ref と比較して落とす。**窓に捕まったなら、それは正しく働いている** —— バイパスを
 書く前に §2 へ戻る。
 
-`audit` / `gate` はどちらも `.github/tool-cooldown-bypass.toml` の**期限切れ・3ヶ月超・どれにも
-当たらないエントリ**で落ちる。無効なエントリは効力を失うので、失効したバイパスがそのツールを
-通し続けることはない。
+`audit` は `.github/tool-cooldown-bypass.toml` の**期限切れ・3ヶ月超・どれにも当たらないエントリ**で落ちる。
+`gate` がこの違反で落ちるのは、変更した宣言に掛かるエントリか、差分が追加・更新したエントリに限る。
+無効なエントリにバイパスの効力は無い。
 
 ### 7. 報告
 
@@ -174,6 +191,7 @@ make go-test
 - [ ] 利用者の回答で上げる集合を確定させ、承認されたものだけ書き換えた
 - [ ] ランタイムを上げたなら `make versions-apply` を走らせた（`go` は `$go-upgrade` へ回した）
 - [ ] `npm:` の道具を上げたなら `make versions-apply` と `make node-tools-lock` を走らせ、`make node-tools-lock-check` が通った
+- [ ] `pypi:` の道具を上げたなら `make versions-apply` と `make py-lock` を走らせ、`make py-lock-check` が通った
 - [ ] `tool-cooldown-audit` / `gate` / `versions-check` / `go-lint` / `go-test` を走らせ、出力を
       そのまま報告した
 - [ ] バイパスを書いたなら、理由と失効期限を書いた
