@@ -559,14 +559,14 @@ classes = []
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
 
-# 以下の4つは、取り除いた後の木で terraform-gates.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
-[job."sample-remove-check.yaml:removed-tf-validate-test"]
-classes = ["terraform"]
-
+# 以下の4つは、取り除いた後の木で terraform-gates.yaml と infra-code-gate.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
 [job."sample-remove-check.yaml:removed-tf-lint"]
 classes = ["terraform"]
 
-[job."sample-remove-check.yaml:removed-tf-policy"]
+[job."sample-remove-tree.yaml:removed-tf-validate-test"]
+classes = ["terraform"]
+
+[job."sample-remove-tree.yaml:removed-tf-policy"]
 classes = ["terraform"]
 
 # Checkov・KICS・Semgrep はイメージを Docker Hub から取り、Semgrep のルールは codeload.github.com（base）から取る。
@@ -598,7 +598,7 @@ classes = ["terraform"]
 classes = ["mise"]
 
 # conftest は GitHub Release から入る。Rego と宣言はリポジトリ内に在り、実行時に取りに行かない。
-[job."terraform-gates.yaml:infra-code-gate"]
+[job."infra-code-gate.yaml:infra-code-gate"]
 classes = ["mise"]
 
 # 宣言（checks.json と branches.json）と差分を git から読む。scripts/ci-gate は setup-go の Go で建てる。
@@ -1254,6 +1254,14 @@ classes = ["mise"]
 
 [job."hygiene.yaml:editorconfig-check"]
 classes = ["mise"]
+
+# CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取り、go の言語は scripts/ を組むために
+# Go の toolchain と module を取る。
+[job."codeql.yaml:analyze"]
+classes = ["go"]
+
+[job."codeql.yaml:upload"]
+classes = []
 
 # Scorecard のデータ源（Vulnerabilities・CII-Best-Practices・Fuzzing・パッケージの情報）。publish しないので
 # api.scorecard.dev は要らない。Fuzzing は OSS-Fuzz の build log の Bucket を読み、届かないと check が

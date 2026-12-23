@@ -4,6 +4,6 @@
   "description": "node_tools 段が入れる道具。版は make versions-apply が mise.toml から書く。",
   "dependencies": {
     "@commitlint/cli": "21.3.0",
-    "markdownlint-cli2": "0.24.2"
+    "markdownlint-cli2": "0.25.0"
   }
 }

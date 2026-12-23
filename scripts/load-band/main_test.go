@@ -35,11 +35,12 @@ type fixture struct {
 	env map[string]string
 }
 
-// testChecks は、fixture の .github/settings/checks.json。go-test は scripts/ の、terraform-gates は usecases/ の
-// 変更で走る。
+// testChecks は、fixture の .github/settings/checks.json。go-test は scripts/ の、terraform-gates と infra-code-gate は
+// usecases/ の変更で走る。
 const testChecks = `{"checks": [
 	{"name": "go-test", "workflow": "go-test.yaml", "paths": ["scripts/**"], "scope": "tree", "required": true},
-	{"name": "terraform-gates", "workflow": "terraform-gates.yaml", "paths": ["usecases/**"], "scope": "tree", "required": true}
+	{"name": "terraform-gates", "workflow": "terraform-gates.yaml", "paths": ["usecases/**"], "scope": "tree", "required": true},
+	{"name": "infra-code-gate", "workflow": "infra-code-gate.yaml", "paths": ["usecases/**"], "scope": "tree", "required": true}
 ]}`
 
 // newFixture は、16 CPU・load の値 load・CI の変数 ci（nil なら立っていない）・6件の動いている worktree・
@@ -57,7 +58,7 @@ func newFixture(t *testing.T, load float64, loadErr error, ci *string, declared 
 
 	index := newFakeIndex("")
 	if declared {
-		index = newFakeIndex(testChecks, "go-test.yaml", "terraform-gates.yaml")
+		index = newFakeIndex(testChecks, "go-test.yaml", "terraform-gates.yaml", "infra-code-gate.yaml")
 	}
 
 	out := &bytes.Buffer{}
@@ -264,7 +265,7 @@ func Test_gate(t *testing.T) {
 		f.d.staged = func() ([]string, error) { return []string{"docs/adr/0001-x.md"}, nil }
 		require.NoError(t, gate([]string{"-make", "make", "infra-code-gate"}, f.d))
 		assert.Equal(t, []childCall{{"make", []string{"-k", "infra-code-gate"}}}, *f.calls)
-		assert.Contains(t, f.out.String(), "load-band: この commit の変更は CI（terraform-gates.yaml）の対象外なので、負荷が高くても infra-code-gate を手元で実行します\n")
+		assert.Contains(t, f.out.String(), "load-band: この commit の変更は CI（infra-code-gate.yaml）の対象外なので、負荷が高くても infra-code-gate を手元で実行します\n")
 		assert.Contains(t, f.out.String(), " staged=1\n")
 		assert.NotContains(t, f.out.String(), "任せました")
 	})
@@ -288,7 +289,7 @@ func Test_gate(t *testing.T) {
 		f.d.staged = func() ([]string, error) { return []string{".github/settings/checks.yaml", "usecases/x/main.tf"}, nil }
 		require.NoError(t, gate([]string{"-make", "make", "infra-code-gate"}, f.d))
 		assert.Empty(t, *f.calls)
-		assert.Contains(t, f.out.String(), "load-band: infra-code-gate を CI（terraform-gates.yaml）に任せました。手元では実行していません\n")
+		assert.Contains(t, f.out.String(), "load-band: infra-code-gate を CI（infra-code-gate.yaml）に任せました。手元では実行していません\n")
 	})
 
 	t.Run("defer の帯で checks.json を変える commit の根拠の行を書けなければ、子を起動せず誤り", func(t *testing.T) {
@@ -488,7 +489,7 @@ func Test_gate(t *testing.T) {
 			"go-test":              {goals: []string{"go-test"}, ci: "go-test"},
 			"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, ci: "terraform-gates", jobs: true},
 			"tf-lint":              {goals: []string{"tf-lint"}, ci: "terraform-gates"},
-			"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "terraform-gates"},
+			"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "infra-code-gate"},
 			"resource-order-check": {goals: []string{"-k", "resource-order-check"}, ci: "terraform-gates"},
 			"layer-check":          {goals: []string{"-k", "layer-check"}, ci: "terraform-gates"},
 			"root-check":           {goals: []string{"-k", "root-check"}, ci: "terraform-gates"},

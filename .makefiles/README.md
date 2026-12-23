@@ -317,6 +317,7 @@ Markdown の体裁、ADR の構造、スキルの参照の実在、この文書�
 | ターゲット | 説明 |
 | --- | --- |
 | `adr-lint` | ADR の構造と、外から ADR を指すリンクを検査 |
+| `doc-router-lint` | 編集先を統べる文書を引く表（.agents/doc-router/routes.conf）の行が壊れていないかを検査 |
 | `makefiles-readme-apply` | .makefiles/README.md のターゲットの表を make target の宣言から生成 |
 | `makefiles-readme-check` | .makefiles/README.md のターゲットの表が make target の宣言どおりか検証（書き換えなし） |
 | `md-fix` | Markdown の体裁を自動修正 |

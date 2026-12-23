@@ -17,8 +17,12 @@
 //  11. 本文が参照する、scope を伴う `<scope>/ADR-NNNN` が、その scope に実在すること
 //  12. 同一 scope 内で slug が重複しないこと
 //  13. ユースケースの名前が kebab-case であること
+//  14. 索引の各行が群の見出し（`### NN <題>`）の下にあり、番号の前二桁がその群と一致すること
 //
 // 11 の抽出は、正規表現を使わない経路で数えた件数と行ごとに突き合わせます（ADR-0702 決定15）。
+// 14 は、ADR-0001 決定2 の上書きの区間（ADR を分けて後続の番号を後ろへずらす）から要る。スロット 99 を越えて
+// ずらした番号は、ファイル名の上では次の群の番号になり、既存の番号とぶつからなければ 2 も 7 も通る。群が
+// どれかを宣言しているのは索引の見出しだけなので、そこと突き合わせる。欠番は決定6 が許すので、連続は見ない。
 // 6 と 7 は、番号が identity ではなく順序になったことから要る（ADR-0001 決定5-9）。
 // 番号は削除に伴って詰められるため、**参照が黙って別の決定を指す**経路が開く。
 //
@@ -79,6 +83,10 @@ var (
 	// 宛先は identity の `<scope>/<slug>` で書く（ADR-0001 決定3・4）。slug の形は fileName の第2群と同じ。
 	supersededBy = regexp.MustCompile(`^Superseded by\s+(` + scopeChars + `)/([a-z0-9]+(?:-[a-z0-9]+)*)\s*$`)
 	indexRow     = regexp.MustCompile(`^\|\s*\[(\d{4})\]\(([^)]+)\)\s*\|`)
+	// 索引の群の見出し（ADR-0001 決定10 の前二桁）。`##` までの見出しは群の区切りを外す。
+	// 見出しの字下げは3桁まで（CommonMark）。
+	groupHeading   = regexp.MustCompile(`^ {0,3}###[ \t]+(\d{2})(?:[ \t]|$)`)
+	sectionHeading = regexp.MustCompile(`^ {0,3}#{1,3}(?:[ \t]|$)`)
 	// Status は行の最後のセルとする。最後のセルならタイトルに `|` や `](` が入っても位置がずれない。
 	// リンクのセルと Status の間にセルが1つも無い行は、Status 列を持たない。
 	indexStatus = regexp.MustCompile(`^\|\s*\[\d{4}\]\([^)]+\)\s*\|.*\|[ \t]*([^|]*?)[ \t]*\|[ \t]*$`)
@@ -681,6 +689,11 @@ func isScopeChar(b byte) bool {
 // 索引はその scope の「ADR の一覧が存在する唯一の場所」であり、そこがずれると読み手は決定へ到達できません。
 // Status 列は、索引の行が指すファイルが実ファイルと一致するときだけ本文と比べます。番号の詰め直しの
 // 途中では、行が別の ADR の Status を持っているためです。
+//
+// 各行は群の見出し（`### NN <題>`）の下に置かれ、番号の前二桁がその群と一致しなければなりません（冒頭の 14）。
+// `##` までの見出しは群を区切り、`####` 以下は区切りません。コードフェンスと HTML コメントの中は、見出しも行も
+// 読みません。一覧の項目の中の見出しは、項目の外の見出しと区別しません。
+// 見出しを読めなくなった日は、全行が群の外として落ちます。次の群の見出しの下へ移されたずらしの行は、変わった後の索引だけからは元の群を知れないので、ここでは落とせません。
 func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 	path := filepath.Join(root, indexFile)
 	raw, err := os.ReadFile(filepath.Clean(path))
@@ -696,13 +709,40 @@ func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 	}
 	var findings []lintreport.Finding
 	listed := make(map[int]entry)
-	for i, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimRight(line, "\r")
+	group := -1 // いまの行が属する群の見出しの番号。見出しの下でなければ -1
+	var scan mdscan.Scanner
+	for i, text := range strings.Split(string(raw), "\n") {
+		// フェンスの中は例示であり、HTML コメントの中は読み手に見えない。どちらの見出しも行も索引ではない。
+		r := scan.Next(mdscan.Line{Number: i + 1, Text: strings.TrimRight(text, "\r")})
+		if r.Fence {
+			continue
+		}
+		line := r.Visible
+		if g := groupHeading.FindStringSubmatch(line); g != nil {
+			group, _ = strconv.Atoi(g[1])
+			continue
+		}
+		if sectionHeading.MatchString(line) {
+			group = -1
+			continue
+		}
 		m := indexRow.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
 		num, _ := strconv.Atoi(m[1])
+		switch {
+		case group < 0:
+			findings = append(findings, lintreport.Finding{
+				File: path, Line: i + 1,
+				Message: fmt.Sprintf("索引の ADR-%04d の行が群の見出し（`### NN <題>`）の下にありません", num),
+			})
+		case num/100 != group:
+			findings = append(findings, lintreport.Finding{
+				File: path, Line: i + 1,
+				Message: fmt.Sprintf("索引の ADR-%04d が群 %02d の見出しの下にあります。番号の前二桁が群と一致しません（スロット 99 を越えてずらしていないか。ADR-0001 決定2・10）", num, group),
+			})
+		}
 		if first, dup := listed[num]; dup {
 			findings = append(findings, lintreport.Finding{
 				File: path, Line: i + 1,

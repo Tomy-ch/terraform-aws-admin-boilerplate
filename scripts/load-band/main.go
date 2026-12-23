@@ -47,7 +47,7 @@ var checks = map[string]check{
 	"go-test":              {goals: []string{"go-test"}, ci: "go-test"},
 	"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, ci: "terraform-gates", jobs: true},
 	"tf-lint":              {goals: []string{"tf-lint"}, ci: "terraform-gates"},
-	"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "terraform-gates"},
+	"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "infra-code-gate"},
 	"resource-order-check": {goals: []string{"-k", "resource-order-check"}, ci: "terraform-gates"},
 	"layer-check":          {goals: []string{"-k", "layer-check"}, ci: "terraform-gates"},
 	"root-check":           {goals: []string{"-k", "root-check"}, ci: "terraform-gates"},

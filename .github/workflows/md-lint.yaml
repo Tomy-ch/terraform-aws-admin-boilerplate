@@ -441,6 +441,10 @@ jobs:
       - name: Run codex rules check
         run: make codex-rules-check RUNNER_MODE=host
 
+      # 何を見るかは scripts/README.md の doc-router-lint 行が持つ。
+      - name: Run doc router lint
+        run: make doc-router-lint RUNNER_MODE=host
+
   # 何を見るかと、なぜ要るかは scripts/README.md の ref-record-lint 行が持つ。
   ref-record-lint:
     runs-on: ubuntu-24.04
