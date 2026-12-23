@@ -324,119 +324,156 @@ func tokenRefs(v string) []int {
 //
 // 許すのはトップレベルの secrets.<名前>.environment の値だけである。ほかの場所（service の
 // environment・build の args・command など）に現れれば、コンテナの環境か build 引数へ渡る。
-// env_file は中身を読めないので、どこにも置かせない。読めない YAML・service が0件・alias の循環は errUnreadable。
+// env_file は中身を読めないので、どこにも置かせない。読めない YAML・service が0件・alias の循環・
+// 走査の上限の超過は errUnreadable。
 func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
+	root, services, err := readCompose(path, raw)
+	if err != nil {
+		return nil, err
+	}
+	st := &composeWalk{path: path}
+	runtimeSecretFindings(services, tokenSecretNames(root), st)
+	walkCompose(root, nil, st)
+	if st.visits > maxWalkVisits {
+		return nil, xerrors.Wrapf(errUnreadable, "%s: 走査した node が上限の %d を超えました（共有の anchor の重なりが alias の展開を増やす形など）", path, maxWalkVisits)
+	}
+	lintreport.Sort(st.findings)
+	return st.findings, nil
+}
+
+// readCompose は、compose を1つの YAML の文書として読み、トップレベルの mapping と services を返します。
+// 文書が1つでない・トップレベルが mapping でない・service が0件か mapping でない・alias の循環は errUnreadable。
+func readCompose(path string, raw []byte) (*yaml.Node, *yaml.Node, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: YAML として読めません: %v", path, err)
+		return nil, nil, xerrors.Wrapf(errUnreadable, "%s: YAML として読めません: %v", path, err)
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: YAML の文書が1つではありません。--- の後は検査されません", path)
+		return nil, nil, xerrors.Wrapf(errUnreadable, "%s: YAML の文書が1つではありません。--- の後は検査されません", path)
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: トップレベルが mapping ではありません", path)
+		return nil, nil, xerrors.Wrapf(errUnreadable, "%s: トップレベルが mapping ではありません", path)
 	}
 	root := doc.Content[0]
 	services := mappingValue(root, "services")
 	if services == nil || services.Kind != yaml.MappingNode || len(services.Content) == 0 {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: services が1件もありません", path)
+		return nil, nil, xerrors.Wrapf(errUnreadable, "%s: services が1件もありません", path)
 	}
 	for i := 1; i < len(services.Content); i += 2 {
 		if resolve(services.Content[i]).Kind != yaml.MappingNode {
-			return nil, xerrors.Wrapf(errUnreadable, "%s: service %s が mapping ではありません", path, services.Content[i-1].Value)
+			return nil, nil, xerrors.Wrapf(errUnreadable, "%s: service %s が mapping ではありません", path, services.Content[i-1].Value)
 		}
 	}
 	if c := aliasCycle(root, map[*yaml.Node]bool{}); c != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: %d 行目の node を、その中の alias が指しています（循環）", path, c.Line)
+		return nil, nil, xerrors.Wrapf(errUnreadable, "%s: %d 行目の node を、その中の alias が指しています（循環）", path, c.Line)
 	}
+	return root, services, nil
+}
 
-	var findings []lintreport.Finding
-	add := func(line int, format string, a ...any) {
-		findings = append(findings, lintreport.Finding{File: path, Line: line, Message: fmt.Sprintf(format, a...)})
+// composeWalk は、compose の走査の所見と、たどった node の数です。
+type composeWalk struct {
+	path     string
+	findings []lintreport.Finding
+	visits   int
+}
+
+// add は、所見を1件足します。
+func (w *composeWalk) add(line int, format string, a ...any) {
+	w.findings = append(w.findings, lintreport.Finding{File: w.path, Line: line, Message: fmt.Sprintf(format, a...)})
+}
+
+// tokenSecretNames は、environment に token の変数を持つトップレベルの secret の名前を返します。
+func tokenSecretNames(root *yaml.Node) map[string]bool {
+	names := map[string]bool{}
+	s := resolve(mappingValue(root, "secrets"))
+	if s == nil || s.Kind != yaml.MappingNode {
+		return names
 	}
-
-	// token を持つ secret は、イメージの build にだけ渡す。service の実行時の secrets に渡すと、
-	// コンテナがファイルとして読める。
-	tokenSecrets := map[string]bool{}
-	if secrets := mappingValue(root, "secrets"); secrets != nil && resolve(secrets).Kind == yaml.MappingNode {
-		s := resolve(secrets)
-		for i := 0; i+1 < len(s.Content); i += 2 {
-			if env := mappingValue(resolve(s.Content[i+1]), "environment"); env != nil && len(tokenRefs(resolve(env).Value)) > 0 {
-				tokenSecrets[s.Content[i].Value] = true
-			}
+	for i := 0; i+1 < len(s.Content); i += 2 {
+		if env := mappingValue(resolve(s.Content[i+1]), "environment"); env != nil && len(tokenRefs(resolve(env).Value)) > 0 {
+			names[s.Content[i].Value] = true
 		}
 	}
+	return names
+}
+
+// runtimeSecretFindings は、token を持つ secret を service の実行時の secrets に渡す形を所見にします。
+// token を持つ secret は、イメージの build にだけ渡す。実行時に渡すと、コンテナがファイルとして読める。
+func runtimeSecretFindings(services *yaml.Node, tokenSecrets map[string]bool, w *composeWalk) {
 	for i := 0; i+1 < len(services.Content); i += 2 {
 		runtime := mappingValue(resolve(services.Content[i+1]), "secrets")
 		if runtime == nil {
 			continue
 		}
 		for _, item := range resolve(runtime).Content {
-			item = resolve(item)
-			name := item.Value
-			if item.Kind == yaml.MappingNode {
-				if src := mappingValue(item, "source"); src != nil {
-					name = resolve(src).Value
-				}
-			}
-			if tokenSecrets[name] {
-				add(item.Line, "services.%s.secrets が token の secret %s を実行時に渡しています。build.secrets にだけ渡してください", services.Content[i].Value, name)
+			if name := secretName(resolve(item)); tokenSecrets[name] {
+				w.add(resolve(item).Line, "services.%s.secrets が token の secret %s を実行時に渡しています。build.secrets にだけ渡してください", services.Content[i].Value, name)
 			}
 		}
 	}
+}
 
-	// walk は alias の先を参照のたびに展開する（所見に参照元の key の経路を載せるため）。共有の
-	// anchor が重なると展開が node の数に対して指数的に増えるので、たどった node が上限を超えたら
-	// その場で走査をやめ、読めない入力にする。
-	visits := 0
-	var walk func(n *yaml.Node, keys []string)
-	walk = func(n *yaml.Node, keys []string) {
-		if visits++; visits > maxWalkVisits {
-			return
-		}
-		switch n.Kind {
-		case yaml.AliasNode:
-			walk(n.Alias, keys)
-		case yaml.MappingNode:
-			for i := 0; i+1 < len(n.Content) && visits <= maxWalkVisits; i += 2 {
-				k, v := n.Content[i], n.Content[i+1]
-				if k.Tag == "!!merge" {
-					add(k.Line, "%s にマージキー（<<）があります。継承した欄を読まないので、展開して書いてください", strings.Join(keys, "."))
-				}
-				if k.Value == "env_file" {
-					add(k.Line, "%s に env_file があります。中身を読めないので、token が入らないことを確かめられません", strings.Join(keys, "."))
-				}
-				if len(tokenRefs(k.Value)) > 0 {
-					add(k.Line, "%s の key %s が token の変数です。token はトップレベルの secrets の environment からだけ渡してください", strings.Join(keys, "."), k.Value)
-				}
-				walk(v, append(slices.Clone(keys), k.Value))
-			}
-		case yaml.SequenceNode:
-			for _, c := range n.Content {
-				if visits > maxWalkVisits {
-					return
-				}
-				walk(c, keys)
-			}
-		case yaml.ScalarNode:
-			if len(tokenRefs(n.Value)) == 0 {
-				return
-			}
-			if len(keys) == 3 && keys[0] == "secrets" && keys[2] == "environment" {
-				return
-			}
-			add(n.Line, "%s が token の変数（%s）を持ちます。token はトップレベルの secrets の environment からだけ渡してください", strings.Join(keys, "."), n.Value)
+// secretName は、service の secrets の1項目が指す secret の名前を返します（短形式と source の長形式）。
+func secretName(item *yaml.Node) string {
+	if item.Kind == yaml.MappingNode {
+		if src := mappingValue(item, "source"); src != nil {
+			return resolve(src).Value
 		}
 	}
-	walk(root, nil)
-	if visits > maxWalkVisits {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: 走査した node が上限の %d を超えました（共有の anchor の重なりが alias の展開を増やす形など）", path, maxWalkVisits)
-	}
+	return item.Value
+}
 
-	lintreport.Sort(findings)
-	return findings, nil
+// walkCompose は、node の下で token の変数・マージキー・env_file が現れる場所を所見にします。
+//
+// alias の先を参照のたびに展開する（所見に参照元の key の経路を載せるため）。共有の anchor が
+// 重なると展開が node の数に対して指数的に増えるので、たどった node が上限を超えたらその場で
+// 走査をやめる。超えたことは w.visits で呼び手が見る。
+func walkCompose(n *yaml.Node, keys []string, w *composeWalk) {
+	if w.visits++; w.visits > maxWalkVisits {
+		return
+	}
+	switch n.Kind {
+	case yaml.AliasNode:
+		walkCompose(n.Alias, keys, w)
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content) && w.visits <= maxWalkVisits; i += 2 {
+			checkComposeKey(n.Content[i], keys, w)
+			walkCompose(n.Content[i+1], append(slices.Clone(keys), n.Content[i].Value), w)
+		}
+	case yaml.SequenceNode:
+		for i := 0; i < len(n.Content) && w.visits <= maxWalkVisits; i++ {
+			walkCompose(n.Content[i], keys, w)
+		}
+	case yaml.ScalarNode:
+		checkComposeScalar(n, keys, w)
+	}
+}
+
+// checkComposeKey は、mapping の key がマージキー・env_file・token の変数である形を所見にします。
+func checkComposeKey(k *yaml.Node, keys []string, w *composeWalk) {
+	at := strings.Join(keys, ".")
+	if k.Tag == "!!merge" {
+		w.add(k.Line, "%s にマージキー（<<）があります。継承した欄を読まないので、展開して書いてください", at)
+	}
+	if k.Value == "env_file" {
+		w.add(k.Line, "%s に env_file があります。中身を読めないので、token が入らないことを確かめられません", at)
+	}
+	if len(tokenRefs(k.Value)) > 0 {
+		w.add(k.Line, "%s の key %s が token の変数です。token はトップレベルの secrets の environment からだけ渡してください", at, k.Value)
+	}
+}
+
+// checkComposeScalar は、token の変数を持つ値を、トップレベルの secrets.<名前>.environment のほかで所見にします。
+func checkComposeScalar(n *yaml.Node, keys []string, w *composeWalk) {
+	if len(tokenRefs(n.Value)) == 0 {
+		return
+	}
+	if len(keys) == 3 && keys[0] == "secrets" && keys[2] == "environment" {
+		return
+	}
+	w.add(n.Line, "%s が token の変数（%s）を持ちます。token はトップレベルの secrets の environment からだけ渡してください", strings.Join(keys, "."), n.Value)
 }
 
 // maxWalkVisits は、compose の走査で展開する node の数の上限です。本物の compose は数百 node に収まる。
