@@ -582,6 +582,9 @@ func Test_checkGitHubLauncher(t *testing.T) {
 		"使ったディレクトリを新しくしない": {
 			from: `touch "$$t" || true; `, to: ``, want: notShape,
 		},
+		"touch の失敗で起動を止める": {
+			from: `touch "$$t" || true; `, to: `touch "$$t"; `, want: notShape,
+		},
 		"build の前に token を export する": {
 			from: `set -eu;`, to: `set -eu; export GITHUB_TOKEN="$$(gh auth token)";`, want: notShape,
 		},
