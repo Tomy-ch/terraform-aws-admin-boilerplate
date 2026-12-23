@@ -74,17 +74,17 @@ git diff --name-only --diff-filter=U
 
 | Class | Paths | Resolution |
 | --- | --- | --- |
-| 生成されたインラインブロック | `.github/workflows/*.yaml` の bullfrog step の `with:` | 行を選ばない。正本は `.github/egress.toml`。そちらを先に解決し、`make egress-apply` |
+| 生成されたインラインブロック | `.github/workflows/*.yaml` の bullfrog step の `with:` | 行を選ばない。正本は `.github/egress.toml`。そちらを先に解決し、`make ai-egress-apply` |
 | ピンの lockfile | `.github/actions-pin.toml`、`docker/images-pin.toml` | 行を選ばない。`make pin-actions-resolve` + `apply` / `pin-images-resolve` + `apply` |
-| 生成された行 | `.github/workflows/*.yaml` の `runs-on:` | 行を選ばない。正本は `.github/runners-pin.toml`。そちらを先に解決し、`make pin-runners-apply`。**マーカを持たないので手書きと見分けが付かない** —— 衝突しなくても、片側が workflow を足していればずれる |
-| 版の写し | `scripts/go.mod` の `go` 行、`docker/tools/Dockerfile` の `FROM` タグ | 正本は `mise.toml`。そちらを先に解決し、`make versions-apply` |
+| 生成された行 | `.github/workflows/*.yaml` の `runs-on:` | 行を選ばない。正本は `.github/runners-pin.toml`。そちらを先に解決し、`make ai-pin-runners-apply`。**マーカを持たないので手書きと見分けが付かない** —— 衝突しなくても、片側が workflow を足していればずれる |
+| 版の写し | `scripts/go.mod` の `go` 行、`docker/tools/Dockerfile` の `FROM` タグ | 正本は `mise.toml`。そちらを先に解決し、`make ai-versions-apply` |
 | 依存の lockfile | `scripts/go.sum` | 行を選ばない。`go -C scripts mod tidy` |
 | 保護設定 | `.github/settings/checks.json`、`.github/settings/rulesets/common.json`・`lines.json` | **和集合にしない。** 片方が required から外した検査を、機械的な和集合は黙って戻す。宣言の意図を人へ返す |
-| 生成した ruleset | `.github/settings/rulesets/deploy-*.json` と、`common.json`・`lines.json` の include の区間 | 行を選ばない。`branches.json`・`checks.json` を先に解決し、`make repo-settings-apply` |
+| 生成した ruleset | `.github/settings/rulesets/deploy-*.json` と、`common.json`・`lines.json` の include の区間 | 行を選ばない。`branches.json`・`checks.json` を先に解決し、`make ai-repo-settings-apply` |
 | 追記専用の索引 | `docs/adr/README.md` の表、`usecases/<use-case>/docs/adr/README.md` の表 | 両側のエントリの和集合 —— **ただし同じ scope の中で同じ番号が両側に現れたら Step 5 へ渡す** |
 | ADR の本文 | `docs/adr/*.md` | **両側が同じ ADR を変えている。** どちらを採るかは決定の変更であり停止点なので（ADR-0001 決定2・3）、人へ返す。`Status` の競合（`Superseded by` の宛先・`Deprecated`）は、どちらの後継を採るかの判断として返す。本文の競合は、決定2 が定める変更の形に照らし、決定の変更どうしの衝突か immutable の違反かを添えて返す |
 | provider の版の宣言 | `providers/providers.toml` | **機械的でない。** どちらの版を採るかは provider の更新の決定なので、人へ返す |
-| Terraform の lockfile | `providers/.terraform.lock.hcl`、root の `.terraform.lock.hcl` | 行を選ばない。`providers/providers.toml` を先に解決し、`make tf-providers-lock`（正本を作り直して root へ写す）。宣言が衝突していなければ、root の lock は `make tf-lock-apply` |
+| Terraform の lockfile | `providers/.terraform.lock.hcl`、root の `.terraform.lock.hcl` | 行を選ばない。`providers/providers.toml` を先に解決し、`make ai-tf-providers-lock`（正本を作り直して root へ写す）。宣言が衝突していなければ、root の lock は `make ai-tf-lock-apply` |
 | 実装 | それ以外すべて | **機械的でない。** マーカーを残して手渡す |
 
 分類を先に終える。**どの行にも当たらないパスは、既定で実装である** —— 安全な向きだからである。
@@ -110,12 +110,12 @@ git diff --name-only --diff-filter=U
 **Step 2 が何も見つけなくても走らせる。そして走らせたと言う。**
 
 ```bash
-make versions-check || make versions-apply
-make egress-check   || make egress-apply
-make pin-runners-check || make pin-runners-apply
-make pin-actions-check
-make pin-images-check
-make tf-lock-check   || make tf-lock-apply
+make ai-versions-check || make ai-versions-apply
+make ai-egress-check   || make ai-egress-apply
+make ai-pin-runners-check || make ai-pin-runners-apply
+make ai-pin-actions-check
+make ai-pin-images-check
+make ai-tf-lock-check   || make ai-tf-lock-apply
 ```
 
 `check` を先に出すのは、`resolve` が網へ出てクールダウンに当たるためである —— ずれていないのに

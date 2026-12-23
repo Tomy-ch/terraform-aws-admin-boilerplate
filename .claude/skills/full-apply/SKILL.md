@@ -3,7 +3,7 @@ name: full-apply
 description: >-
   Apply the findings recorded under `tmp/skills/reviews/` by `full-verify`, fixing them top-down by severity and deferring anything that needs design judgment. The counterpart to the read-only `full-verify`. Use it when asked to 「レビュー指摘を直して」, "apply reviews", or "full apply". Do NOT use it to produce the review in the first place (`full-verify`) or to apply findings from `impl-review` / `test-review`, which report to the user rather than to that directory.
 argument-hint: '[--reviews-dir tmp/skills/reviews] [--severity critical|high|medium|low] [--scope <dirs csv>] [--pace dir|file|all] [--dry-run]'
-allowed-tools: Read, Grep, Glob, Edit, Write, AskUserQuestion, Bash(grep:*), Bash(git rev-parse:*), Bash(gofmt:*), Bash(go build:*), Bash(go vet:*), Bash(go test:*), Bash(make go-fmt:*), Bash(make go-lint:*), Bash(make go-test:*), Bash(mise install:*), Bash(mise exec:*)
+allowed-tools: Read, Grep, Glob, Edit, Write, AskUserQuestion, Bash(grep:*), Bash(git rev-parse:*), Bash(gofmt:*), Bash(go build:*), Bash(go vet:*), Bash(go test:*), Bash(make ai-go-fmt:*), Bash(make ai-go-lint:*), Bash(make ai-go-test:*), Bash(mise install:*), Bash(mise exec:*)
 ---
 
 # Full Apply
@@ -60,8 +60,8 @@ mechanism itself is delegated to the `commit` skill (see 6.).
 
 1. Confirm `mod_*.md` exists in `--reviews-dir` (default `tmp/skills/reviews`). If not, tell the user "run
    `full-verify` first" and exit.
-2. **Check go toolchain connectivity** (this repository is Go / mise-managed). `make go-fmt` / `make
-   go-lint` / `make go-test` are the canonical paths. If `go`/`make` fails due to a broken GOROOT or version
+2. **Check go toolchain connectivity** (this repository is Go / mise-managed). `make ai-go-fmt` / `make
+   go-lint` / `make ai-go-test` are the canonical paths. If `go`/`make` fails due to a broken GOROOT or version
    mismatch, make the mise-managed go explicit — verify connectivity with `mise exec go -- go
    version`, or if there's a pin mismatch, align with `mise install`. Do not directly rummage through
    a specific machine's mise install path (leave no environment-dependent hacks). Ensure
@@ -176,7 +176,7 @@ go vet ./path/to/pkg/...
 go test ./path/to/pkg/...
 ```
 
-If possible, the canonical `make go-fmt` → `make go-lint` → `make go-test`. If a test depends on a specific
+If possible, the canonical `make ai-go-fmt` → `make ai-go-lint` → `make ai-go-test`. If a test depends on a specific
 structure of the existing implementation, always confirm the fix did not break it. Do not commit a
 fix that does not go green, and if the cause requires judgment, roll it back to deferred.
 

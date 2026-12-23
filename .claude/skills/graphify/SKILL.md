@@ -21,8 +21,8 @@ Terraform の構成を、AST だけで知識グラフにして読むためのス
 ### 1. グラフを作る
 
 ```sh
-make graphify                      # RUNNER_MODE=container（既定）—— python_tools のコンテナで実行
-make graphify RUNNER_MODE=host     # ホストの uv と Python で、lockfile から tmp/python-tools/venv へ同期して実行
+make ai-graphify                      # RUNNER_MODE=container（既定）—— python_tools のコンテナで実行
+make ai-graphify RUNNER_MODE=host     # ホストの uv と Python で、lockfile から tmp/python-tools/venv へ同期して実行
 ```
 
 - 入力はリポジトリ全体で、`.gitignore` が外すもの（`tmp/` ほか）は読まない。

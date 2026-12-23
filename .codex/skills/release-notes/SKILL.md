@@ -242,8 +242,8 @@ Only write after the user confirms.
 
 ### 6. Verify with Markdown Lint
 
-`make md-fix` の MD_GLOBS を実際の出力ファイルに限定する。生成区間を持つ場合は一時コピーで整形し、人が書く区間の修正だけを反映する。
-続いて `make md-lint` を実行し、対象の違反を直して再検査する。対象外の違反は報告する。検査が成功するまで完了と報告しない。
+`make ai-md-fix` の MD_GLOBS を実際の出力ファイルに限定する。生成区間を持つ場合は一時コピーで整形し、人が書く区間の修正だけを反映する。
+続いて `make ai-md-lint` を実行し、対象の違反を直して再検査する。対象外の違反は報告する。検査が成功するまで完了と報告しない。
 
 ### 7. Final Verification
 
@@ -266,7 +266,7 @@ Confirm the following before reporting completion:
 - [ ] 完了として閉じた issue を集め、除いたもの（定期の報告など）を節の冒頭に書いた
 - [ ] Preview confirmed by the user
 - [ ] `.github/release/<NEW_VERSION>.md` written
-- [ ] `make md-lint` exits cleanly
+- [ ] `make ai-md-lint` exits cleanly
 - [ ] User informed that no git operations were performed
 
 ## Notes

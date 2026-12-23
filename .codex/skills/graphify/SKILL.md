@@ -23,8 +23,8 @@ TFLint、Policy Test などの検査が実際に示した範囲で答える。�
 
 | 実行環境 | コマンド |
 | --- | --- |
-| コンテナ（既定） | `make graphify` は `python_tools` イメージで実行する |
-| ホスト | `make graphify RUNNER_MODE=host` は uv と Python で lockfile から `tmp/python-tools/venv` へ同期して実行する |
+| コンテナ（既定） | `make ai-graphify` は `python_tools` イメージで実行する |
+| ホスト | `make ai-graphify RUNNER_MODE=host` は uv と Python で lockfile から `tmp/python-tools/venv` へ同期して実行する |
 
 リポジトリ全体を `--code-only` で抽出する。`.gitignore` が除外する `tmp/` などは読まない。
 `tmp/graphify/graphify-out/` に `graph.json`、解析の補助ファイル、AST のキャッシュができる。

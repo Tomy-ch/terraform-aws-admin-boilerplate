@@ -211,15 +211,15 @@ Give each finding and its base ref to a separate review-verifier with the select
 
 | 触れた区分 | 走らせるもの |
 | --- | --- |
-| `scripts/**` | `make go-test` / `make go-lint` / `make go-fmt-check` / `make test-mapping` / `make cover-gate` |
-| `docs/adr/**` / `usecases/*/docs/adr/**` | `make adr-lint` |
-| `.github/**` | `make actions-lint` / `make zizmor` / `make egress-check` / `make pin-actions-check` / `make pin-images-check` / `make pin-runners-check` |
-| `.github/settings/**` | `make required-check-lint` |
-| `docker/**` | `make docker-lint` / `make trivy-config` |
-| `*.md` | `make md-lint`。`.claude/skills/**` または `.codex/skills/**` なら `make skill-lint` も |
-| `usecases/**` / `modules/**` | `make ref-record-lint` |
-| `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make tf-fmt-check` / `make tf-validate` / `make tf-test` / `make tf-lint` / `make trivy-config` / `make checkov` / `make kics` / `make semgrep` / `make tf-policy` |
-| `.makefiles/terraform/**` / `scripts/tf-gates/**` / `scripts/tf-policy/**` | `make tf-validate`（本走査の前に canary を走らせる）/ `make tf-policy` |
+| `scripts/**` | `make ai-go-test` / `make ai-go-lint` / `make ai-go-fmt-check` / `make ai-test-mapping` / `make ai-cover-gate` |
+| `docs/adr/**` / `usecases/*/docs/adr/**` | `make ai-adr-lint` |
+| `.github/**` | `make ai-actions-lint` / `make ai-zizmor` / `make ai-egress-check` / `make ai-pin-actions-check` / `make ai-pin-images-check` / `make ai-pin-runners-check` |
+| `.github/settings/**` | `make ai-required-check-lint` |
+| `docker/**` | `make ai-docker-lint` / `make ai-trivy-config` |
+| `*.md` | `make ai-md-lint`。`.claude/skills/**` または `.codex/skills/**` なら `make ai-skill-lint` も |
+| `usecases/**` / `modules/**` | `make ai-ref-record-lint` |
+| `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make ai-tf-fmt-check` / `make ai-tf-validate` / `make ai-tf-test` / `make ai-tf-lint` / `make ai-trivy-config` / `make ai-checkov` / `make ai-kics` / `make ai-semgrep` / `make ai-tf-policy` |
+| `.makefiles/terraform/**` / `scripts/tf-gates/**` / `scripts/tf-policy/**` | `make ai-tf-validate`（本走査の前に canary を走らせる）/ `make ai-tf-policy` |
 
 **走らせる前に `make help` で対象が実在するか確かめる。** この表は現時点の配線であり、`make` が
 持っていないターゲットを走らせたつもりで報告しない。何が未配線かは `AGENTS.md` *現在の配線状態* が持つ
