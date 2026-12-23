@@ -30,7 +30,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -405,32 +404,26 @@ func premiseFindings(repo string, e external) ([]lintreport.Finding, error) {
 		if err != nil {
 			return nil, err
 		}
-		var got []string
+		var calls []string
 		for _, run := range runs {
-			for _, l := range strings.Split(run, "\n") {
-				if l = strings.TrimSpace(l); makeLine.MatchString(l) {
-					got = append(got, l)
-				}
-			}
-		}
-		calls := 0
-		for _, run := range runs {
-			n, err := countMakeCalls(f, run)
+			lines, err := makeCallLines(f, run)
 			if err != nil {
 				return nil, err
 			}
-			calls += n
+			calls = append(calls, lines...)
 		}
 		for k, w := range want[f] {
 			switch {
 			case slices.Contains(want[f][:k], w):
 				finding(f, fmt.Sprintf("起動の行 `%s` を二重に登録しています", w))
-			case countOf(got, w) != 1:
-				finding(f, fmt.Sprintf("step の run に `%s` を起動する行が1つではありません（%d 個）", w, countOf(got, w)))
+			case countOf(calls, w) != 1:
+				finding(f, fmt.Sprintf("step の run で `%s` の行から make を起動するのが1回ではありません（%d 回）", w, countOf(calls, w)))
 			}
 		}
-		if calls != len(want[f]) {
-			finding(f, fmt.Sprintf("step の run が make を %d 回起動しますが、登録した起動の行は %d 個です（cd・exec・env を前に置く起動も数える）", calls, len(want[f])))
+		for _, c := range calls {
+			if !slices.Contains(want[f], c) {
+				finding(f, fmt.Sprintf("step の run に、入力の定義が前提としない make の起動 `%s` があります", c))
+			}
 		}
 	}
 	return out, nil
@@ -447,40 +440,78 @@ func countOf(xs []string, x string) int {
 	return n
 }
 
-// makeWrappers は、後ろの語をコマンドとして起動する前置きです。env は変数の代入（`A=b`）を読み飛ばす。
-var makeWrappers = []string{"exec", "command", "builtin", "env"}
+// envArgOptions は、env の、次の語を値に取るオプションです。
+var envArgOptions = []string{"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}
 
-// countMakeCalls は、workflow f の run の本文 run を Bash として読み、コマンドの位置で make を起動する回数を返します。
-// `cd x && make`・`exec make`・`env A=b make` も数え、ヒアドキュメントの本文や文字列の中の make は数えない。Bash と
-// して読めなければ errUnreadable。
-func countMakeCalls(f, run string) (int, error) {
+// invokesMake は、コマンドの語 args が make を起動するかを返します。exec・builtin・command・env の前置きとそのオプションを
+// 読み飛ばし、`command -v make` のような問い合わせは起動に数えない。語が字面で決まらなければ make ではない。
+func invokesMake(args []*syntax.Word) bool {
+	i := 0
+	for i < len(args) {
+		lit := args[i].Lit()
+		switch lit {
+		case "exec", "builtin":
+			i++
+			for i < len(args) && strings.HasPrefix(args[i].Lit(), "-") {
+				if args[i].Lit() == "-a" {
+					i++
+				}
+				i++
+			}
+		case "command":
+			i++
+			for i < len(args) && strings.HasPrefix(args[i].Lit(), "-") {
+				if strings.ContainsAny(args[i].Lit(), "vV") {
+					return false
+				}
+				i++
+			}
+		case "env":
+			i++
+			for i < len(args) {
+				a := args[i].Lit()
+				switch {
+				case slices.Contains(envArgOptions, a):
+					i += 2
+				case strings.HasPrefix(a, "-"):
+					i++
+				case strings.Contains(a, "=") && !strings.HasPrefix(a, "/"):
+					i++
+				default:
+					return a == "make" || strings.HasSuffix(a, "/make")
+				}
+			}
+			return false
+		default:
+			return lit == "make" || strings.HasSuffix(lit, "/make")
+		}
+	}
+	return false
+}
+
+// makeCallLines は、workflow f の run の本文 run を Bash として読み、コマンドの位置で make を起動する各々の、起動が始まる行を
+// 前後の空白を除いて返します。`cd x && make` は1行として返し、ヒアドキュメントの本文や文字列の中の make は返さない。
+// 前置きの変数の代入（`A=b make`）は構文木が分けて持つ。Bash として読めなければ errUnreadable。
+func makeCallLines(f, run string) ([]string, error) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(run), f)
 	if err != nil {
-		return 0, xerrors.Wrapf(errUnreadable, "%s: run を Bash として読めません: %v", f, err)
+		return nil, xerrors.Wrapf(errUnreadable, "%s: run を Bash として読めません: %v", f, err)
 	}
-	n := 0
+	src := strings.Split(run, "\n")
+	var out []string
 	syntax.Walk(file, func(node syntax.Node) bool {
 		ce, ok := node.(*syntax.CallExpr)
-		if !ok {
+		if !ok || !invokesMake(ce.Args) {
 			return true
 		}
-		for _, w := range ce.Args {
-			lit := w.Lit()
-			if slices.Contains(makeWrappers, lit) || (strings.Contains(lit, "=") && !strings.HasPrefix(lit, "-")) {
-				continue
-			}
-			if lit == "make" || strings.HasSuffix(lit, "/make") {
-				n++
-			}
-			break
+		line := int(ce.Pos().Line())
+		if line >= 1 && line <= len(src) {
+			out = append(out, strings.TrimSpace(src[line-1]))
 		}
 		return true
 	})
-	return n, nil
+	return out, nil
 }
-
-// makeLine は、run の1行（前後の空白を除いたもの）が make を起動する形です。
-var makeLine = regexp.MustCompile(`^(?:\S*/)?make(?:\s|$)`)
 
 // workflowRuns は、workflow f（中身 raw）の job の step の run を返します。YAML として読めないか、run が文字列でなければ
 // errUnreadable —— 起動の行を探せないまま前提が保たれているとは言わない。
