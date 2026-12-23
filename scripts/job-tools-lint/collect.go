@@ -133,6 +133,12 @@ func collectCall(c shCall, n *needs, pathBin bool) error {
 		n.GoTest = true
 	}
 	if t, out, ok := goBuild(c); ok {
+		// 同じ出力へ別の道具をビルドし直したら、その出力は後の道具のものになる。
+		for prev, o := range n.staged {
+			if o == out {
+				delete(n.staged, prev)
+			}
+		}
 		n.staged[t] = out
 	}
 	if t, src, ok := installBin(c); ok && n.staged[t] == src {

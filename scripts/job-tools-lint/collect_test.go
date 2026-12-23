@@ -9,10 +9,10 @@ import (
 
 // runScriptLine は、runner.mk の RUN_SCRIPT_HOST が展開する形の行です（自分の一時ディレクトリへビルドして起動する）。
 const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; ` +
-	`find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.tf-policy.*" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; ` +
+	`find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.tf-policy.*" -mmin +1440 -exec rm -rf {} + 2>/dev/null || true; ` +
 	`d=$(mktemp -d "$PWD/tmp/bin/.run.tf-policy.XXXXXX"); ` +
 	`(go -C scripts build -o "$d/tf-policy" ./tf-policy) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
-	`exec "$d/tf-policy" plan -base "." -out "$x"'`
+	`rc=0; "$d/tf-policy" plan -base "." -out "$x" || rc=$?; rm -rf "$d"; exit $rc'`
 
 // buildScriptLine は、runner.mk の BUILD_SCRIPT_HOST が展開する形の行です（一時ディレクトリへビルドして tmp/bin へ置き換える）。
 const buildScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.build.XXXXXX"); ` +
@@ -34,7 +34,7 @@ func Test_collectLine(t *testing.T) {
 		t.Parallel()
 		n := newNeeds()
 		require.NoError(t, collectLine(runScriptLine, n))
-		assert.Equal(t, map[string]bool{"sh": true, "mkdir": true, "find": true, "mktemp": true, "go": true, "rmdir": true}, n.Names)
+		assert.Equal(t, map[string]bool{"sh": true, "mkdir": true, "find": true, "mktemp": true, "go": true, "rmdir": true, "rm": true}, n.Names)
 		assert.Empty(t, n.Built, "自分の一時ディレクトリの binary を起動する形は tmp/bin へ置かない")
 		require.Len(t, n.Tools, 1)
 		assert.Equal(t, "tf-policy", n.Tools[0].Tool)
@@ -126,6 +126,14 @@ func Test_collectLine(t *testing.T) {
 			require.NoError(t, collectLine(`sh -c 'go -C scripts build -o "$d/x" ./x; mv -f "$d/x" "$PWD/tmp/bin/x"'; true`, n))
 			assert.Equal(t, map[string]bool{"x": true}, n.Built)
 			assert.Empty(t, n.staged, "本文のビルドを外へ持ち出さない")
+		})
+
+		t.Run("同じ出力へ別の道具をビルドし直したら、後の道具の起動として読む", func(t *testing.T) {
+			t.Parallel()
+			n := newNeeds()
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/t" ./x; go -C scripts build -o "$d/t" ./y; "$d/t" run`, n))
+			require.Len(t, n.Tools, 1)
+			assert.Equal(t, "y", n.Tools[0].Tool)
 		})
 
 		t.Run("ビルドの後の置き換えで数える", func(t *testing.T) {
@@ -242,6 +250,14 @@ func Test_goBuild(t *testing.T) {
 		assert.False(t, ok)
 	})
 
+	t.Run("読まない: 出力の原文だけが空", func(t *testing.T) {
+		t.Parallel()
+		c := call(`go -C scripts build -o "$d/x" ./x`)
+		c.Raw[5] = ""
+		_, _, ok := goBuild(c)
+		assert.False(t, ok)
+	})
+
 	t.Run("道具の名前と出力の原文を返す", func(t *testing.T) {
 		t.Parallel()
 		tool, out, ok := goBuild(call(`go -C scripts build -o "$d/x" ./x`))
@@ -278,6 +294,14 @@ func Test_installBin(t *testing.T) {
 		t.Parallel()
 		c := call(`mv -f "$d/x" "$PWD/tmp/bin/x"`)
 		c.Raw = nil
+		_, _, ok := installBin(c)
+		assert.False(t, ok)
+	})
+
+	t.Run("読まない: 置き換える元の原文だけが空", func(t *testing.T) {
+		t.Parallel()
+		c := call(`mv -f "$d/x" "$PWD/tmp/bin/x"`)
+		c.Raw[2] = ""
 		_, _, ok := installBin(c)
 		assert.False(t, ok)
 	})
@@ -338,9 +362,11 @@ func Test_builtRunTool(t *testing.T) {
 		assert.False(t, ok)
 	})
 
-	t.Run("読まない: 字面で決まる名前", func(t *testing.T) {
+	t.Run("読まない: 原文が出力と同じでも字面で決まる名前", func(t *testing.T) {
 		t.Parallel()
-		_, ok := builtRunTool(call(`x run`), staged())
+		n := newNeeds()
+		n.staged["x"] = "x"
+		_, ok := builtRunTool(call(`x run`), n)
 		assert.False(t, ok)
 	})
 
@@ -349,6 +375,16 @@ func Test_builtRunTool(t *testing.T) {
 		c := call(`"$d/x" run`)
 		c.Raw = nil
 		_, ok := builtRunTool(c, staged())
+		assert.False(t, ok)
+	})
+
+	t.Run("読まない: 起動の名前の原文だけが空", func(t *testing.T) {
+		t.Parallel()
+		c := call(`"$d/x" run`)
+		c.Raw[0] = ""
+		n := newNeeds()
+		n.staged["x"] = ""
+		_, ok := builtRunTool(c, n)
 		assert.False(t, ok)
 	})
 
