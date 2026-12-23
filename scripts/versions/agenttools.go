@@ -3,10 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -23,22 +24,30 @@ var agentTools = map[string]string{
 }
 
 // agentScanRoots は、エージェント専用の道具を呼んではならない経路（build・test・CI と必須の検査、ローカルの hook）。
-// skipDirs は、その下を探さない名前。手元で入れた依存の木で、追跡されない。
+// agentScanSelf は、その中で表そのものを持つファイル。Markdown は文書なので照らさない。
 var (
-	agentScanRoots = []string{".makefiles", ".github", "docker", ".lefthook.yaml"}
-	skipDirs       = map[string]bool{"node_modules": true}
+	agentScanRoots = []string{"Makefile", ".makefiles", ".github", "docker", "docker-compose.yaml", ".lefthook.yaml", "scripts"}
+	agentScanSelf  = map[string]bool{
+		"scripts/versions/agenttools.go":      true,
+		"scripts/versions/agenttools_test.go": true,
+	}
 )
 
 var (
 	errNoAgentTool     = xerrors.New("エージェント専用の道具の表が空です")
 	errAgentToolOrphan = xerrors.New("エージェント専用の道具が mise.toml に宣言されていません")
-	errNoAgentScan     = xerrors.New("エージェント専用の道具を探すファイルが0件です")
+	errAgentScanEmpty  = xerrors.New("エージェント専用の道具を探す経路に、追跡されたファイルが1つもありません")
+	errAgentScanBinary = xerrors.New("エージェント専用の道具を探す経路に、文字でないファイルがあります")
 	errAgentToolUsed   = xerrors.New("build・test・CI の経路がエージェント専用の道具を呼んでいます")
 )
 
-// checkAgentTools は、tools の各道具が mise.toml に宣言され、roots の下のどのファイルにも、その鍵とコマンドの名前が
-// 現れないことを確かめます。探したファイルの数を返す。roots の1つでも無ければ誤り —— 探す範囲が黙って縮む。
-func checkAgentTools(root string, entries []misetoml.Entry, tools map[string]string, roots []string) (int, error) {
+// lister は、root の下で git が追跡するファイルのうち、path の下にあるものを root からの相対パスで返します。
+type lister func(root, path string) ([]string, error)
+
+// checkAgentTools は、tools の各道具が mise.toml に宣言され、roots の下の追跡されたどのファイルにも、その鍵と
+// コマンドの名前が現れないことを確かめます。照らしたファイルの数を返す。追跡されたファイルが1つも無い経路があれば
+// 誤り —— 探す範囲が黙って縮む。
+func checkAgentTools(root string, entries []misetoml.Entry, tools map[string]string, roots []string, ls lister) (int, error) {
 	if len(tools) == 0 {
 		return 0, errNoAgentTool
 	}
@@ -52,46 +61,33 @@ func checkAgentTools(root string, entries []misetoml.Entry, tools map[string]str
 		if _, ok := misetoml.Lookup(entries, k); !ok {
 			return 0, xerrors.Wrapf(errAgentToolOrphan, "%s", k)
 		}
-		patterns = append(patterns,
-			regexp.MustCompile(regexp.QuoteMeta(k)),
-			regexp.MustCompile(`(^|[^A-Za-z0-9_.-])`+regexp.QuoteMeta(tools[k])+`($|[^A-Za-z0-9_-])`))
+		patterns = append(patterns, regexp.MustCompile(regexp.QuoteMeta(k)), commandPattern(tools[k]))
 	}
 
 	var files []string
 	for _, r := range roots {
-		top := filepath.Join(root, r)
-		if _, err := os.Lstat(top); err != nil {
-			return 0, xerrors.Wrapf(errNoAgentScan, "%s: %v", r, err)
-		}
-		err := filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() && skipDirs[d.Name()] {
-				return filepath.SkipDir
-			}
-			if d.Type().IsRegular() {
-				files = append(files, p)
-			}
-
-			return nil
-		})
-		if err != nil {
-			return 0, xerrors.Wrapf(err, "%s を辿れません", r)
-		}
-	}
-	if len(files) == 0 {
-		return 0, errNoAgentScan
-	}
-
-	var hits []string
-	for _, p := range files {
-		found, err := grepFile(p, patterns)
+		got, err := ls(root, r)
 		if err != nil {
 			return 0, err
 		}
+		if len(got) == 0 {
+			return 0, xerrors.Wrapf(errAgentScanEmpty, "%s", r)
+		}
+		files = append(files, got...)
+	}
+
+	var hits []string
+	scanned := 0
+	for _, rel := range files {
+		if agentScanSelf[rel] || strings.HasSuffix(rel, ".md") {
+			continue
+		}
+		found, err := grepFile(filepath.Join(root, rel), patterns)
+		if err != nil {
+			return 0, err
+		}
+		scanned++
 		for _, line := range found {
-			rel, _ := filepath.Rel(root, p)
 			hits = append(hits, fmt.Sprintf("%s:%d", rel, line))
 		}
 	}
@@ -99,18 +95,24 @@ func checkAgentTools(root string, entries []misetoml.Entry, tools map[string]str
 		return 0, xerrors.Wrapf(errAgentToolUsed, "%s", strings.Join(hits, ", "))
 	}
 
-	return len(files), nil
+	return scanned, nil
 }
 
-// grepFile は、path の行のうち patterns のどれかに当たる行の番号を返します。NUL を含むファイルは文字ではないので
-// 見ない。
+// commandPattern は、name をコマンドとして呼ぶ字句に当たる式を返します。前は行頭・語でない文字・make のレシピの
+// 接頭辞（`-`・`@`・`+`）で、後ろは行末か語でない文字。`x-rtk-y`・`foo.rtk`・`rtk.json` は名前の一部とみなす。
+func commandPattern(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_.-]|(^|\s)[-@+]+)` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_.-])`)
+}
+
+// grepFile は、path の行のうち patterns のどれかに当たる行の番号を返します。NUL を含むファイルは文字として照らせない
+// ので errAgentScanBinary。
 func grepFile(path string, patterns []*regexp.Regexp) ([]int, error) {
 	b, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return nil, xerrors.Wrapf(err, "%s", path)
 	}
 	if bytes.IndexByte(b, 0) >= 0 {
-		return nil, nil
+		return nil, xerrors.Wrapf(errAgentScanBinary, "%s", path)
 	}
 	var lines []int
 	sc := bufio.NewScanner(bytes.NewReader(b))
@@ -131,17 +133,37 @@ func grepFile(path string, patterns []*regexp.Regexp) ([]int, error) {
 	return lines, nil
 }
 
+// gitLsFiles は、root の下で git が追跡するファイルのうち path の下にあるものを返します。手元で入れた依存や組んだ
+// バイナリのような追跡されないファイルは返さない。
+func gitLsFiles(root, path string) ([]string, error) {
+	cmd := exec.CommandContext(context.Background(), "git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=false", //nolint:gosec // G204: path は agentScanRoots の固定の経路
+		"ls-files", "-z", "--", path)
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "git ls-files -- %s", path)
+	}
+	var files []string
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+
+	return files, nil
+}
+
 // runAgentCheck は、root の mise.toml を読み、エージェント専用の道具の検査を走らせて結果を out へ出します。
-func runAgentCheck(root string, out io.Writer, tools map[string]string, roots []string) error {
+func runAgentCheck(root string, out io.Writer, tools map[string]string, roots []string, ls lister) error {
 	entries, err := misetoml.ParseFile(filepath.Join(root, miseFile))
 	if err != nil {
 		return err
 	}
-	n, err := checkAgentTools(root, entries, tools, roots)
+	n, err := checkAgentTools(root, entries, tools, roots, ls)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "✅ versions: エージェント専用の道具 %d 件を、%s の下の %d ファイルのどれも呼んでいません\n",
+	fmt.Fprintf(out, "✅ versions: エージェント専用の道具 %d 件を、%s の下の追跡されたファイル %d 件（Markdown と表そのものを除く）のどれも呼んでいません\n",
 		len(tools), strings.Join(roots, "・"), n)
 
 	return nil

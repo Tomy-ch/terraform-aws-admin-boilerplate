@@ -1,9 +1,12 @@
 // Package main は、mise.toml が宣言する言語ランタイムの版を、それを書き写している箇所へ
 // 反映・検証するツール。
 //
-//	apply        宣言どおりに書き換える
-//	check        宣言からずれていないかを検査する（書き換えなし）
-//	agent-check  エージェントが直接呼ぶ道具（ADR-0501 決定33 の但し書き）を、build・test・CI の経路が呼んでいないかを検査する
+//	apply            宣言どおりに書き換える
+//	check            宣言からずれていないかを検査する（書き換えなし）
+//	lock             mise.lock を書き直す
+//	lock-check       mise.lock が宣言どおりかを検査する
+//	agent-check      エージェントが直接呼ぶ道具（ADR-0501 決定33 の但し書き）を、build・test・CI の経路が呼んでいないかを検査する
+//	signature-check  mise.lock の AWS CLI の照合値を配布元の署名で照らす
 //
 // **版の正本は mise.toml である**（ADR-0501 決定19）。Dockerfile の `FROM golang:` や
 // go.mod の `go` ディレクティブは同じ事実の写しであり、写しは放っておくと古くなる。
@@ -416,7 +419,7 @@ func run(args []string, root string, out io.Writer, tool toolFunc, tables source
 	case "lock":
 		return writeLock(root, out, tool, tables, sig.verify)
 	case "agent-check":
-		return runAgentCheck(root, out, agentTools, agentScanRoots)
+		return runAgentCheck(root, out, agentTools, agentScanRoots, gitLsFiles)
 	case "lock-check":
 		if err := checkLock(root, tables); err != nil {
 			return err

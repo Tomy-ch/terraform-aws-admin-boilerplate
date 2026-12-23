@@ -14,11 +14,12 @@
 
 rtk はシェルの出力を縮めて文脈を節約する道具で、版は `mise.toml` が pin する（ADR-0501 決定33 の但し書き）。
 使ってよい形と、原文で読むものは AGENTS.md の *使うコマンド* が持つ。Codex は rtk を使わない（`.codex/rules/rtk.rules`）。
-build・test・CI と hook の経路に rtk が現れないことは、`make versions-check`（`scripts/versions` の `agent-check`）が確かめる。
+`Makefile`・`.makefiles/`・`.github/`・`docker/`・`docker-compose.yaml`・`.lefthook.yaml`・`scripts/` の追跡された
+ファイル（Markdown を除く）に rtk が現れないことは、`make versions-check`（`scripts/versions` の `agent-check`）が
+確かめる。
 
 **rtk は所有者が先に入れる。** `mise install` が入れる。入っていない手元でエージェントが `rtk` を打つと、mise の
-shim が自動で入れ、`mise.lock` を書き直して `.mise/` を作る —— 書き直した `mise.lock` は `make versions-check` が
-落とすので、自動の導入に任せない。
+shim が自動で入れ、`mise.lock` を書き直して `.mise/` を作るので、自動の導入に任せない。
 
 ### ホームの hook を入れない
 
