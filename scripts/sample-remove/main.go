@@ -407,27 +407,119 @@ func dropReleaseChecks(root string, ds []domain, p *plan) error {
 	if len(found) == 0 {
 		return nil
 	}
-	decl.CommonChecks = slices.DeleteFunc(slices.Clone(decl.CommonChecks), func(c string) bool { return slices.Contains(found, c) })
-	other := make(map[string]string, len(decl.OtherChecks))
-	for k, v := range decl.OtherChecks {
-		if !slices.Contains(found, k) {
-			other[k] = v
-		}
-	}
-	decl.OtherChecks = other
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(decl); err != nil {
+	out, err := rewriteReleaseChecks(b, found)
+	if err != nil {
 		return xerrors.Wrapf(errRead, "%s: %v", releasecheckdecl.File, err)
 	}
-	if _, err := releasecheckdecl.Parse(buf.Bytes()); err != nil {
+	if _, err := releasecheckdecl.Parse(out); err != nil {
 		return xerrors.Join(errRead, xerrors.Wrapf(err, "%s から外した後", releasecheckdecl.File))
 	}
 	p.droppedReleaseChecks = append(p.droppedReleaseChecks, found...)
-	p.writes[releasecheckdecl.File] = buf.String()
+	p.writes[releasecheckdecl.File] = string(out)
 	return nil
+}
+
+// rewriteReleaseChecks は、宣言の common_checks と other_checks から drop の名前を外した写しを返します。触らない欄は
+// 元の字面のまま残し、外した欄も元の並びで書く —— 構造体の map を通して書き直すと、キーが辞書順に並べ替わり、
+// 取り除きに関わらない差分が下流の最初の commit に混ざる。
+func rewriteReleaseChecks(raw []byte, drop []string) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, xerrors.New("object で始まりません")
+	}
+	var fields []string
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := t.(string)
+		if !ok {
+			return nil, xerrors.Newf("キーが文字列ではありません: %v", t)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		val := string(v)
+		switch key {
+		case "common_checks":
+			if val, err = dropFromArray(v, drop); err != nil {
+				return nil, xerrors.Wrap(err, key)
+			}
+		case "other_checks":
+			if val, err = dropFromObject(v, drop); err != nil {
+				return nil, xerrors.Wrap(err, key)
+			}
+		}
+		fields = append(fields, "  "+quote(key)+": "+val)
+	}
+	return []byte("{\n" + strings.Join(fields, ",\n") + "\n}\n"), nil
+}
+
+// dropFromArray は、文字列の配列 v から drop の名前を外し、宣言の字下げ（要素は4つ）で書きます。
+func dropFromArray(v json.RawMessage, drop []string) (string, error) {
+	var names []string
+	if err := json.Unmarshal(v, &names); err != nil {
+		return "", err
+	}
+	kept := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(drop, n) })
+	if len(kept) == len(names) {
+		return string(v), nil
+	}
+	if len(kept) == 0 {
+		return "[]", nil
+	}
+	lines := make([]string, len(kept))
+	for i, n := range kept {
+		lines[i] = "    " + quote(n)
+	}
+	return "[\n" + strings.Join(lines, ",\n") + "\n  ]", nil
+}
+
+// dropFromObject は、値が文字列の object v から drop の名前のキーを外し、元の並びと宣言の字下げで書きます。
+func dropFromObject(v json.RawMessage, drop []string) (string, error) {
+	dec := json.NewDecoder(bytes.NewReader(v))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return "", xerrors.New("object ではありません")
+	}
+	var lines []string
+	removed := false
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return "", err
+		}
+		k, ok := t.(string)
+		if !ok {
+			return "", xerrors.Newf("キーが文字列ではありません: %v", t)
+		}
+		var val string
+		if err := dec.Decode(&val); err != nil {
+			return "", err
+		}
+		if slices.Contains(drop, k) {
+			removed = true
+			continue
+		}
+		lines = append(lines, "    "+quote(k)+": "+quote(val))
+	}
+	if !removed {
+		return string(v), nil
+	}
+	if len(lines) == 0 {
+		return "{}", nil
+	}
+	return "{\n" + strings.Join(lines, ",\n") + "\n  }", nil
+}
+
+// quote は、s を HTML の文字を逃がさずに JSON の文字列として書きます。
+func quote(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // 文字列の encode は失敗しない
+	return strings.TrimSuffix(buf.String(), "\n")
 }
 
 // under は、path が prefixes のいずれか（またはその配下）に当たるかを返します。

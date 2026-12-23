@@ -892,3 +892,128 @@ func Test_checkTargets(t *testing.T) {
 		assert.Empty(t, checkTargets([]domain{{name: "x"}}))
 	})
 }
+
+func Test_rewriteReleaseChecks(t *testing.T) {
+	t.Parallel()
+
+	// 辞書順でない並びの object と、名前を持たない欄を含む宣言。
+	const unsorted = `{
+  "common_checks": [
+    "z",
+    "scan-check",
+    "a"
+  ],
+  "other_checks": {
+    "y": "理由 <b>",
+    "other-scan": "理由",
+    "b": "理由"
+  },
+  "excluded_usecases": {
+    "zz": "後",
+    "aa": "先"
+  }
+}
+`
+
+	t.Run("外す名前だけを除き、ほかの欄と並びを元の字面のまま残す", func(t *testing.T) {
+		t.Parallel()
+		got, err := rewriteReleaseChecks([]byte(unsorted), []string{"scan-check", "other-scan"})
+		require.NoError(t, err)
+		want := strings.NewReplacer("    \"scan-check\",\n", "", "    \"other-scan\": \"理由\",\n", "").Replace(unsorted)
+		assert.Equal(t, want, string(got))
+	})
+
+	t.Run("外す名前が無ければ、元と同じ字面を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := rewriteReleaseChecks([]byte(unsorted), []string{"gone"})
+		require.NoError(t, err)
+		assert.Equal(t, unsorted, string(got))
+	})
+
+	for name, raw := range map[string]string{
+		"object でない":                "[]",
+		"common_checks が配列でない":      `{"common_checks": {}}`,
+		"other_checks が object でない": `{"other_checks": []}`,
+		"other_checks の値が文字列でない":    `{"other_checks": {"a": 1}}`,
+		"壊れている":                     `{"common_checks": [`,
+	} {
+		t.Run(name+"なら誤りにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := rewriteReleaseChecks([]byte(raw), []string{"a"})
+			require.Error(t, err)
+		})
+	}
+}
+
+func Test_dropFromArray(t *testing.T) {
+	t.Parallel()
+
+	t.Run("外して、要素を4つの字下げで書く", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromArray([]byte(`["a","b","c"]`), []string{"b"})
+		require.NoError(t, err)
+		assert.Equal(t, "[\n    \"a\",\n    \"c\"\n  ]", got)
+	})
+
+	t.Run("外すものが無ければ元の字面", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromArray([]byte(`[ "a" ]`), []string{"x"})
+		require.NoError(t, err)
+		assert.Equal(t, `[ "a" ]`, got)
+	})
+
+	t.Run("すべて外せば空の配列", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromArray([]byte(`["a"]`), []string{"a"})
+		require.NoError(t, err)
+		assert.Equal(t, "[]", got)
+	})
+
+	t.Run("文字列の配列でなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := dropFromArray([]byte(`[1]`), []string{"a"})
+		require.Error(t, err)
+	})
+}
+
+func Test_dropFromObject(t *testing.T) {
+	t.Parallel()
+
+	t.Run("外して、元の並びと4つの字下げで書く", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromObject([]byte(`{"z":"1","a":"2","m":"3"}`), []string{"a"})
+		require.NoError(t, err)
+		assert.Equal(t, "{\n    \"z\": \"1\",\n    \"m\": \"3\"\n  }", got)
+	})
+
+	t.Run("外すものが無ければ元の字面", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromObject([]byte(`{ "a": "1" }`), []string{"x"})
+		require.NoError(t, err)
+		assert.Equal(t, `{ "a": "1" }`, got)
+	})
+
+	t.Run("すべて外せば空の object", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromObject([]byte(`{"a":"1"}`), []string{"a"})
+		require.NoError(t, err)
+		assert.Equal(t, "{}", got)
+	})
+
+	for name, raw := range map[string]string{"object でない": `["a"]`, "値が文字列でない": `{"a":true}`} {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := dropFromObject([]byte(raw), []string{"a"})
+			require.Error(t, err)
+		})
+	}
+}
+
+func Test_quote(t *testing.T) {
+	t.Parallel()
+
+	t.Run("HTML の文字を逃がさず、引用符と制御文字は逃がす", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, `"<a&b> \"x\"\n"`, quote("<a&b> \"x\"\n"))
+	})
+}
