@@ -1,0 +1,28 @@
+-- modules/project-token/outputs.tf --
+output "cloud_words" {
+  value = ["aws"]
+}
+-- modules/project-token/versions.tf --
+terraform {
+  required_version = ">= 1.6.0, < 2.0.0"
+}
+-- modules/other/outputs.tf --
+output "cloud_words" {
+  value = []
+}
+-- modules/other/versions.tf --
+terraform {
+  required_version = ">= 1.6.0, < 2.0.0"
+}
+-- usecases/u/main.tf --
+module "project_token" {
+  source = "../../modules/project-token"
+}
+-- usecases/u/versions.tf --
+terraform {
+  required_version = ">= 1.9.0, < 2.0.0"
+}
+-- usecases/u/variables.tf --
+variable "project" {
+  type = string
+}

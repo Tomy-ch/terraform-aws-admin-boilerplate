@@ -139,6 +139,165 @@ run "project_hyphen" {
   expect_failures = [var.project]
 }
 
+# 語ごとの網羅はここだけに置く。ほかの usecase は aws の1件だけを持ち、validation の形は LY601 が固定する（repository-wide/ADR-0210 決定5）。
+run "project_cloud_word_aws" {
+  command = plan
+
+  variables {
+    project = "tabpawsx"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_amazon" {
+  command = plan
+
+  variables {
+    project = "tabpamazonx"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_gcp" {
+  command = plan
+
+  variables {
+    project = "tabpgcpx"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_google" {
+  command = plan
+
+  variables {
+    project = "tabpgooglex"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_azure" {
+  command = plan
+
+  variables {
+    project = "tabpazurex"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_microsoft" {
+  command = plan
+
+  variables {
+    project = "tabpmicrosoftx"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_oracle" {
+  command = plan
+
+  variables {
+    project = "tabporaclex"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_alibaba" {
+  command = plan
+
+  variables {
+    project = "tabpalibabax"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_aliyun" {
+  command = plan
+
+  variables {
+    project = "tabpaliyunx"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_alicloud" {
+  command = plan
+
+  variables {
+    project = "tabpalicloudx"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_ibm" {
+  command = plan
+
+  variables {
+    project = "tabpibmx"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_tencent" {
+  command = plan
+
+  variables {
+    project = "tabptencentx"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+run "project_cloud_word_huawei" {
+  command = plan
+
+  variables {
+    project = "tabphuaweix"
+    env     = "admin"
+  }
+
+  expect_failures = [var.project]
+}
+
+# oci を語に置かないので、social は通る（repository-wide/ADR-0210 決定2）。
+run "project_social" {
+  command = plan
+
+  variables {
+    project = "social"
+    env     = "admin"
+  }
+
+  assert {
+    condition     = output.bucket_name == "social-admin-tfstate-123456789012-ap-northeast-1-an"
+    error_message = "クラウドの種類の語を含まない project が通りません。"
+  }
+}
+
 run "project_uppercase" {
   command = plan
 

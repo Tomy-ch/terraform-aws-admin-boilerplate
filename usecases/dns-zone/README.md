@@ -17,7 +17,7 @@
 
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
-| `project` | `string`（英小文字と数字、42文字以内） | 名前の先頭の token |
+| `project` | `string`（英小文字と数字、42文字以内） | 名前の先頭の token。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
 | `env` | `dev` / `stg` / `prd` | zone を置くアカウントの env の token。prd の zone は `apex_domain`、ほかは `<env>.<apex_domain>` |
 | `apex_domain` | `string`（小文字の FQDN、末尾のドットを持たない、240文字以内） | 登録したドメインの apex。登録は人の手順（[`docs/setup/dns-zone.md`](../../docs/setup/dns-zone.md)） |
 | `delegations` | `map(object({ name_servers = list(string), ds_record = optional(string) }))` | prd の zone から dev・stg の zone へ委任する値。key は `dev` か `stg`。`name_servers` は子の zone の出力 `name_servers`（Route 53 の name server を重ねずに4つ）、`ds_record` は子の zone の出力 `ds_record`（`<key tag> 13 2 <digest>`）。prd のほかは空の map を渡す（渡すと plan で落ちる） |

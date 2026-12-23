@@ -155,3 +155,8 @@ moved {
   from = aws_cloudwatch_log_delivery.access_log
   to   = module.ledger.aws_cloudwatch_log_delivery.access_log
 }
+
+# repository-wide/ADR-0210 決定2。
+module "project_token" {
+  source = "../../modules/project-token"
+}

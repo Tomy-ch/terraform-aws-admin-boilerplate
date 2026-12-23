@@ -17,7 +17,7 @@ VPC の中に資源を置くユースケース（VPC Endpoint、ECS、RDS など
 
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
-| `project` | `string` | 資源の名前の先頭。英小文字と数字で 42 文字以下 |
+| `project` | `string` | 資源の名前の先頭。英小文字と数字で 42 文字以下。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
 | `env` | `string` | `dev` / `stg` / `prd` |
 | `cidr` | `string` | VPC の IPv4 の CIDR。RFC 1918 の範囲の `/16` から `/24` で、ホスト部が 0、172.17.0.0/16 と重ならない |
 | `availability_zone_ids` | `list(string)` | subnet を置く AZ の ID（例: `apne1-az1`）。2 個から 4 個、重ねない。位置が subnet の CIDR を決めるので、足すときは末尾に足し、途中を消さない |
@@ -136,4 +136,4 @@ subnet の CIDR は、VPC を 16 に分けた4つずつの slot から、tier �
 ## 版
 
 - AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
-- Terraform は `>= 1.7.0, < 2.0.0`
+- Terraform は `>= 1.9.0, < 2.0.0`。下限は、variable の validation がほかの object（`project` の validation が読む `modules/project-token` の出力）を読むことの要求である（1.9.0 から）
