@@ -259,8 +259,7 @@ func Test_judge(t *testing.T) {
 
 		got := judge("r.mk", readDefs(composePart+plainHost+goodLauncher))
 
-		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, "RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません")
+		assert.Equal(t, []lintreport.Finding{{File: "r.mk", Line: 1, Message: "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません"}}, got)
 	})
 
 	t.Run("ほかの変数が token の変数に触れたら、その変数を挙げる", func(t *testing.T) {
@@ -499,6 +498,15 @@ func Test_defineBody(t *testing.T) {
 		assert.Equal(t, 3, last)
 	})
 
+	t.Run("開始の添字が0でなくても、endef の行の添字を lines の中の位置で返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, last := defineBody([]string{"P = 0", "define X", "\ta", "\tb", "endef"}, 1)
+
+		assert.Equal(t, "\ta\n\tb", got)
+		assert.Equal(t, 4, last)
+	})
+
 	t.Run("本文が空なら空の値を返す", func(t *testing.T) {
 		t.Parallel()
 
@@ -537,6 +545,15 @@ func Test_readAssignment(t *testing.T) {
 
 		require.True(t, ok)
 		assert.Equal(t, def{value: "ifeq ($(GH_TOKEN),)", line: 3}, got)
+	})
+
+	t.Run("修飾の付いた行が代入として読めなければ、修飾を外す前の行の全文を値に残す", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := readAssignment("export GH_TOKEN", 3)
+
+		require.True(t, ok)
+		assert.Equal(t, def{value: "export GH_TOKEN", line: 3}, got)
 	})
 
 	t.Run("代入として読めず token にも触れない行は返さない", func(t *testing.T) {
@@ -696,6 +713,7 @@ func Test_isHostUnset(t *testing.T) {
 		"空白の並びと前後の空白が違っても一致とする": {def{name: "RUN_SCRIPT_HOST_ARGS", value: "  " + strings.ReplaceAll(want, " ", " \t ") + "\n"}, true},
 		"値が1字違えば一致としない":         {def{name: "RUN_SCRIPT_HOST_ARGS", value: want + "x"}, false},
 		"同じ値でも一覧に無い名前なら一致としない":  {def{name: "RUN_SCRIPT_OTHER", value: want}, false},
+		"一覧に無い名前で値が空でも一致としない":   {def{name: "RUN_SCRIPT_OTHER"}, false},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
