@@ -56,3 +56,8 @@ moved {
   from = module.config_recorder[0]
   to   = module.config_recorder
 }
+
+# repository-wide/ADR-0210 決定2。
+module "project_token" {
+  source = "../../modules/project-token"
+}
