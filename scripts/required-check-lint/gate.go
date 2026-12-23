@@ -822,16 +822,34 @@ func typesFindings(d wfDoc, types []string) []lintreport.Finding {
 	}}
 }
 
+// detectJob は、gate の workflow で plan の workflow を呼ぶ前に、インフラ内コードを検出する job の id（ADR-0601 決定9）。
+// 形は oidc-job-lint が見る。
+const detectJob = "detect-infra-code"
+
 // callerIf は、gate の workflow の call-<name> の job の if: の式（${{ }} の中身）。changes が success でなければ
-// fail open で走り、判定は gate が失敗にする。
-func callerIf(name string) string {
-	return "!cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), '" + name + "'))"
+// fail open で走り、判定は gate が失敗にする。plan の検査（plan_env を持つ）は、資格情報を取る呼ばれた job が検出の成功の
+// 後にだけ始まるよう、検出の成功を積の1項に持つ。検出が成功しなければ呼ばれず、走るべき検査が skip されたので gate が
+// 失敗にする。
+func callerIf(c checksdecl.Check) string {
+	fail := "(needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), '" + c.Name + "'))"
+	if c.PlanEnv != "" {
+		return "!cancelled() && needs." + detectJob + ".result == 'success' && " + fail
+	}
+	return "!cancelled() && " + fail
+}
+
+// callerNeeds は、gate の workflow の call-<name> の job の needs: の並び。
+func callerNeeds(c checksdecl.Check) []string {
+	if c.PlanEnv != "" {
+		return []string{changesJob, detectJob}
+	}
+	return []string{changesJob}
 }
 
 // callerFindings は、call-* の job 1つが、宣言の検査をそのまま呼ぶ形であることを検査します。with: は呼ばれる側の
 // 入力を変え、secrets: inherit は呼ばれる側へすべての secret を渡す。secrets: は、呼ばれる側 called が
-// workflow_call.secrets で宣言した名前へ secret を1つずつ渡す形だけを許す。gate の workflow では、needs: が changes
-// だけで、if: が [callerIf] であることも課す。線の検証は path で絞らないので、if: を置けない。
+// workflow_call.secrets で宣言した名前へ secret を1つずつ渡す形だけを許す。gate の workflow では、needs: が
+// [callerNeeds] で、if: が [callerIf] であることも課す。線の検証は path で絞らないので、if: を置けない。
 func callerFindings(s gateSpec, file string, j wfJob, c checksdecl.Check, called wfDoc) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
@@ -857,15 +875,16 @@ func callerFindings(s gateSpec, file string, j wfJob, c checksdecl.Check, called
 	}
 	switch {
 	case k == nil:
-		add(j.line, "に if: がありません。`${{ %s }}` にします", callerIf(c.Name))
-	case v.Kind != yaml.ScalarNode || unwrapExpr(v.Value) != callerIf(c.Name):
-		add(k.Line, "の if: は `${{ %s }}` にします", callerIf(c.Name))
+		add(j.line, "に if: がありません。`${{ %s }}` にします", callerIf(c))
+	case v.Kind != yaml.ScalarNode || unwrapExpr(v.Value) != callerIf(c):
+		add(k.Line, "の if: は `${{ %s }}` にします", callerIf(c))
 	}
+	want := callerNeeds(c)
 	nk, nv := j.get("needs")
 	if nk == nil {
-		add(j.line, "に needs: がありません。`needs: %s` にします", changesJob)
-	} else if needs, ok := needsOf(nv); !ok || len(needs) != 1 || needs[0] != changesJob {
-		add(nk.Line, "の needs: は `%s` だけにします", changesJob)
+		add(j.line, "に needs: がありません。`needs: [%s]` にします", strings.Join(want, ", "))
+	} else if needs, ok := needsOf(nv); !ok || !slices.Equal(needs, want) {
+		add(nk.Line, "の needs: は `[%s]` だけにします", strings.Join(want, ", "))
 	}
 	return findings
 }

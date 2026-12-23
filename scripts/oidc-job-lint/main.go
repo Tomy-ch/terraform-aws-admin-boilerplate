@@ -17,11 +17,22 @@
 //   - environment を字面で宣言し、その名前が environments.json に在る
 //   - `make ci-aws-credentials CI_ENV=<env> CI_ROLE=<役割> RUNNER_MODE=host` だけの run: をちょうど1回持ち、
 //     `<env>-<役割>` が environment の名前と一致する。CI_ENV と CI_ROLE は、job のちょうど1つの入口
-//     `make ci-<種別>-<env>-<root>` の env と、root と種別が決める role（entryCredential。ADR-0604 決定3・4・8）に一致する
+//     `make ci-<種別>-<env>-<root>` の env と、root と種別が決める role（entryCredential。ADR-0604 決定3・4・8）に一致する。
+//     入口を2つ以上持てるのは下の plan の job だけで、そのときはすべての入口がこれに一致する
 //   - `needs` に、同じ workflow の中で `make infra-code-gate` を走らせる job を持ち、job の if: を持つなら
 //     その job の成功を条件に含め、status の関数・論理和・否定を置かない（ADR-0601 決定9）。検出の job は
 //     needs:・if:・continue-on-error:・working-directory:・defaults:・env:・shell:・container:・services: を持たず、
-//     run: は `make infra-code-gate`（-k と RUNNER_MODE=host だけ）に限る
+//     run: は `make infra-code-gate`（-k と RUNNER_MODE=host だけ）に限る。ただし起動が workflow_call だけの workflow の
+//     needs: を持たない job は、検出の待ちを呼び出し元へ委ねられる（delegate.go）。呼ばれた workflow は呼び出し元の
+//     job の needs と if: が許すまで始まらないので、委ねてよいのは、job の直下の uses: でその workflow を呼ぶ job が
+//     ./.github/workflows/ の下に1つ以上在り、そのすべてが、needs に自分の workflow の検出の job D（上の検出の job の
+//     規則と、下の workflow 全体と検出の job の MAKEFLAGS・PATH・GITHUB_ENV・アンカー・defaults:・env: の規則を、呼び出し元の
+//     workflow で満たすもの）を持ち、if: を持たないか、if: の値の全体がちょうど1つの ${{ }} の式で、その中身を括弧と
+//     引用符の外の && で切った項の1つが空白を除いてそのまま `needs.D.result == 'success'` であるときに限る。if: が無ければ
+//     needs の暗黙の success() が D の成功を待つ。呼び出し元の needs と if: は YAML の構造から読み、if: のブロックスカラー、
+//     式の外の字面、2つ以上の ${{ }}、括弧と引用符の外に || を持つ式、否定した項、括弧の中だけの項は待つと数えない。ほかの
+//     項（!cancelled() や括弧で包んだ論理和）は問わない。D が別の workflow に在る呼び出し元、呼び出し元が1つも無い
+//     workflow、workflow_call のほかの起動を持つ workflow は委ねられず、同じ workflow の検出の job を待つ規則で見る
 //   - workflow 全体と対象の job と検出の job に MAKEFLAGS・MAKEFILES・PATH を書かず、GITHUB_PATH と
 //     GITHUB_ENV に書き込まず、YAML のアンカーとエイリアスを使わない。workflow 全体に defaults: と env: を、job に
 //     continue-on-error:・container:・services:・defaults:・env: を、資格情報を取る step と CI の入口の step に
@@ -45,7 +56,11 @@
 //   - plan の job は、workflow の起動が workflow_call だけか、deploy-gate-<env>.yaml（<env> は資格情報の CI_ENV）の、
 //     印 `# branch-set: deploy-env:<env>` の branches を持つ pull_request だけで、id が refuse-untrusted で if: と continue-on-error: を持たない step を
 //     資格情報の取得より前に置き（ADR-0602 決定14）、terraform を `make ci-plan-*` でだけ、ちょうど1回走らせる
-//     （lock を取らない経路。ADR-0604 決定8）。deploy-gate-<env>.yaml の plan の job は受付の job を待てる（ADR-0603 の
+//     （lock を取らない経路。ADR-0604 決定8）。起動が workflow_call だけの workflow の plan の job に限り、同じ env の
+//     root ごとに1つの `make ci-plan-<env>-<root>` を複数走らせてよい（checkPlanEntries）。そのときどの入口の env と
+//     root が決める role も資格情報の CI_ENV と CI_ROLE に一致し、資格情報は最初の入口より前に取り、拒否の確認は資格情報の
+//     後で最初の入口より前に1回だけ置く。root の網羅は、この job をその入口のすべての root で数える。
+//     deploy-gate-<env>.yaml の plan の job は受付の job を待てる（ADR-0603 の
 //     admin の受付の決定）。資格情報を取った後で plan の入口より前に
 //     `make ci-assume-denied CI_ENV=<env> RUNNER_MODE=host` だけの run: をちょうど1回持ち、その CI_ENV は資格情報と
 //     同じである —— この job の token で apply 系の role の assume が拒否されることを確かめる。この step は
@@ -94,7 +109,8 @@
 //
 // job の直下の uses: で reusable workflow を呼び、permissions に id-token: write を持つ job は対象の job に数えず、
 // このリポジトリの ./.github/workflows/ の下の、workflow_call だけで起動する workflow を呼び、permissions を
-// contents: read と id-token: write に限ることを要求する。呼ばれた側の job が、それ自身として上の規則を受ける。
+// contents: read と id-token: write に限ることを要求する。呼ばれた側の job が、それ自身として上の規則を受ける
+// （検出の待ちだけは、上のとおり呼び出し元の job へ委ねられる）。
 //
 // CI の入口（登録簿の種別の `make ci-<種別>-*`）を走らせる job が対象でなければ違反にし、
 // 入口の行をファイル全体で別に数えて、job の行として読めない行があれば落とす。root の網羅も、対象の job だけを数える。
@@ -363,14 +379,19 @@ func run(dir, envFile, checksFile, rootsDir string, targetsOf func(string) ([]st
 		groups   []groupRecord
 	)
 	sources := map[string]string{}
-	targets := 0
-	prGates := map[string]int{}
-	for _, p := range workflow.SelectFiles(names, dir) {
+	files := workflow.SelectFiles(names, dir)
+	for _, p := range files {
 		raw, err := root.ReadFile(filepath.Base(p))
 		if err != nil {
 			return xerrors.Wrapf(err, "%s の読み取り", p)
 		}
 		sources[p] = string(raw)
+	}
+	envs.delegations = callerDelegations(sources)
+	targets := 0
+	prGates := map[string]int{}
+	for _, p := range files {
+		raw := []byte(sources[p])
 		n, f := check(p, string(raw), envs)
 		targets += n
 		findings = append(findings, f...)
@@ -520,10 +541,11 @@ func checkPullRequestGate(dir string, records []groupRecord, found int, g gate) 
 }
 
 // environments は、宣言された environment の名前と、出所の検査の job が置ける go-modules の download の step の正本
-// （[gate] の inline）。
+// （[gate] の inline）と、呼ばれる workflow ごとの呼び出し元の判定（[callerDelegations]）。
 type environments struct {
-	names    []string
-	download gomodules.Download
+	names       []string
+	download    gomodules.Download
+	delegations map[string]delegation
 }
 
 // readEnvironments は、宣言された environment の名前を返します。0件の宣言は、どの job の environment も宣言に無いと
@@ -759,7 +781,12 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 	if m := deployGateEnvFile.FindStringSubmatch(filepath.Base(w.file)); kind == cientry.Plan && m != nil {
 		gateEnv = m[1]
 	}
-	findings = append(findings, checkDetection(job, w.jobs, gateEnv, envs.download, finding)...)
+	if delegated, why := delegatedGate(job, w); !delegated {
+		if why != "" {
+			findings = append(findings, finding(job.Number, "検出の待ちを呼び出し元へ委ねられません（%s）", why))
+		}
+		findings = append(findings, checkDetection(job, w.jobs, gateEnv, envs.download, finding)...)
+	}
 	if gateEnv != "" && lockHandoffEnv(w) == gateEnv {
 		findings = append(findings, checkLockHandoff(job, gateEnv, finding)...)
 	}
@@ -818,7 +845,52 @@ func checkPlan(job workflow.Job, cred workflow.Line, w workflowInfo, finding fun
 	findings = append(findings, checkRefusal(job, cred, refuseUntrusted, finding)...)
 	findings = append(findings, checkRefusalContent(job, refuseUntrusted, finding)...)
 	findings = append(findings, checkDenied(job, cred, cientry.Plan, finding)...)
+	findings = append(findings, checkPlanEntries(job, cred, w, finding)...)
 	return append(findings, checkTerraform(job, cientry.Plan, finding)...)
+}
+
+// checkPlanEntries は、plan の入口 make ci-plan-<env>-<root> を2つ以上走らせる plan の job を検査します。許すのは
+// workflow の起動が workflow_call だけのときで、どの入口も資格情報と同じ env の、root ごとに1つで、入口の root が
+// 決める role が資格情報の CI_ROLE と一致し、資格情報を最初の入口より前に取るときに限る。make ci-assume-denied の
+// 回数と位置は checkDenied が、入口の外の terraform と別の種別の入口は checkTerraform が見る。入口が1つ以下なら、
+// 入口の数は checkTerraform が、入口と資格情報の一致は checkRole が見る。
+func checkPlanEntries(job workflow.Job, cred workflow.Line, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	entries := kindEntries(job, cientry.Plan)
+	if len(entries) < 2 {
+		return nil
+	}
+	if keys := triggerNames(w.on); !slices.Equal(keys, []string{eventWorkflowCall}) {
+		return []lintreport.Finding{finding(job.Number, "plan の job は make ci-plan-* を1回だけ走らせてください（%d 回）。root ごとに1つの入口を複数走らせてよいのは、workflow の起動が workflow_call だけのときに限ります（%s）", len(entries), strings.Join(keys, ", "))}
+	}
+	var findings []lintreport.Finding
+	credEnv, credRole := "", ""
+	if m := ciEnv.FindStringSubmatch(cred.Text); m != nil {
+		credEnv = m[1]
+	}
+	if m := ciRole.FindStringSubmatch(cred.Text); m != nil {
+		credRole = m[1]
+	}
+	if cred.Number > entries[0].Number {
+		findings = append(findings, finding(cred.Number, "make ci-aws-credentials は最初の plan の入口より前に置いてください"))
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		envRoot := entryRuns[cientry.Plan].FindStringSubmatch(e.Text)[1]
+		env, want, ok := entryCredential(cientry.Plan, envRoot)
+		switch {
+		case !ok:
+			findings = append(findings, finding(e.Number, "入口 make ci-plan-%s の root を読めません。<env>-identity か <env>-workload の名前にしてください（ADR-0604 決定5）", envRoot))
+			continue
+		case seen[envRoot]:
+			findings = append(findings, finding(e.Number, "入口 make ci-plan-%s を2回走らせています。plan の job の入口は root ごとに1つにしてください", envRoot))
+		case env != credEnv:
+			findings = append(findings, finding(e.Number, "入口 make ci-plan-%s の env %s が、資格情報の CI_ENV=%s と違います。plan の job の入口はすべて同じ env にしてください", envRoot, env, credEnv))
+		case want != credRole:
+			findings = append(findings, finding(e.Number, "入口 make ci-plan-%s の root が決める role %s が、資格情報の CI_ROLE=%s と違います（ADR-0604 決定3・4）", envRoot, want, credRole))
+		}
+		seen[envRoot] = true
+	}
+	return findings
 }
 
 // planTriggerAllowed は、plan の job を持つ workflow w の起動のイベント keys が、workflow_call だけか、plan の種別の
@@ -2371,24 +2443,7 @@ func checkApplyGate(job workflow.Job, jobs []workflow.Job, g gate, finding func(
 // required check、apply の job は通知の起動条件である）。run: は字面からは中身を選べないので、置ける step を
 // 閉じた集合に限る。各形を拒む理由は、その違反の文が持つ。
 func checkHidden(job workflow.Job, cred workflow.Line, refusal string, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
-	var findings []lintreport.Finding
-	for _, l := range append(slices.Clone(w.preamble), job.Lines...) {
-		if commentLine.MatchString(l.Text) {
-			continue
-		}
-		if makeFlags.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i、先に読む makefile は何も実行せずに成功させます"))
-		}
-		if pathKey.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "PATH を替えないでください。make と terraform を別のものに差し替えます"))
-		}
-		findings = append(findings, checkIndirect(l, finding)...)
-	}
-	for _, l := range w.preamble {
-		if defaultsAt.MatchString(l.Text) || envAt.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "資格情報を取る job を持つ workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます"))
-		}
-	}
+	findings := checkInherited(w.preamble, job.Lines, finding)
 	for _, key := range []string{"continue-on-error", "container", "services", "defaults", "env"} {
 		if _, at, ok := jobKey(job, key); ok {
 			findings = append(findings, finding(at, "資格情報を取る job に %s: を置かないでください", key))
@@ -2427,6 +2482,31 @@ func checkHidden(job workflow.Job, cred workflow.Line, refusal string, w workflo
 				// 拒否の step の if: と continue-on-error: は checkRefusal が見る。
 				findings = append(findings, finding(l.Number, "拒否の step に shell:・working-directory: を置かないでください。拒否を実行させずに通します"))
 			}
+		}
+	}
+	return findings
+}
+
+// checkInherited は、workflow 全体（preamble）と job の行（lines）が、job の make を何も実行せずに成功させるか、make と
+// 道具を差し替える形を検査します。資格情報を取る job と、検出の待ちを委ねられる呼び出し元の検出の job（[callerGateProblem]）
+// は、この規則を同じく受ける。
+func checkInherited(preamble, lines []workflow.Line, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, l := range append(slices.Clone(preamble), lines...) {
+		if commentLine.MatchString(l.Text) {
+			continue
+		}
+		if makeFlags.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i、先に読む makefile は何も実行せずに成功させます"))
+		}
+		if pathKey.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "PATH を替えないでください。make と terraform を別のものに差し替えます"))
+		}
+		findings = append(findings, checkIndirect(l, finding)...)
+	}
+	for _, l := range preamble {
+		if defaultsAt.MatchString(l.Text) || envAt.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "資格情報を取る job か、その job が待つ検出の job を持つ workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます"))
 		}
 	}
 	return findings
@@ -2626,7 +2706,8 @@ func checkTerraform(job workflow.Job, kind string, finding func(int, string, ...
 			findings = append(findings, finding(l.Number, "%s の job は terraform を make ci-%s-* でだけ走らせてください", kind, kind))
 		}
 	}
-	if entries != 1 {
+	// plan の入口を2つ以上走らせる job は checkPlanEntries が見る。
+	if entries == 0 || (entries > 1 && kind != cientry.Plan) {
 		findings = append(findings, finding(job.Number, "%s の job は make ci-%s-* を1回だけ走らせてください（%d 回）", kind, kind, entries))
 	}
 	return findings
