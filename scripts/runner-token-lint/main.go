@@ -387,8 +387,14 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 		}
 	}
 
+	// walk は alias の先を参照のたびに展開する（所見に参照元の key の経路を載せるため）。共有の
+	// anchor が重なると展開が node の数に対して指数的に増えるので、上限を超えたら読めない入力にする。
+	visits := 0
 	var walk func(n *yaml.Node, keys []string)
 	walk = func(n *yaml.Node, keys []string) {
+		if visits++; visits > maxWalkVisits {
+			return
+		}
 		switch n.Kind {
 		case yaml.AliasNode:
 			walk(n.Alias, keys)
@@ -421,10 +427,16 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 		}
 	}
 	walk(root, nil)
+	if visits > maxWalkVisits {
+		return nil, xerrors.Wrapf(errUnreadable, "%s: alias の展開が %d node を超えました。共有の anchor の重なりを展開して書いてください", path, maxWalkVisits)
+	}
 
 	lintreport.Sort(findings)
 	return findings, nil
 }
+
+// maxWalkVisits は、compose の走査で展開する node の数の上限です。本物の compose は数百 node に収まる。
+const maxWalkVisits = 100_000
 
 // aliasCycle は、n の下で alias が経路の上の node へ戻る循環を探し、戻った先の node を返します。
 // 無ければ nil。mapping の key も alias になれるので、key と値の両方をたどる。state は node ごとに
