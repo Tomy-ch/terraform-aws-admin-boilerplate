@@ -766,27 +766,26 @@ func Test_dropChecks(t *testing.T) {
 }
 
 // fixtureReleaseChecks は、manifest の検査（scan-check）を common_checks に、other-scan を other_checks に持つ宣言。
-const fixtureReleaseChecks = `{
-  "common_checks": [
-    "a",
-    "scan-check"
-  ],
-  "other_checks": {
-    "other-scan": "理由",
-    "z": "理由"
-  },
-  "common_packages": [],
-  "usecases": {
-    "u": {
-      "packages": [
-        "plan.u"
-      ]
-    }
-  },
-  "excluded_usecases": {},
-  "excluded_packages": {}
-}
-`
+const fixtureReleaseChecks = "{\n" +
+	"  \"common_checks\": [\n" +
+	"    \"a\",\n" +
+	"    \"scan-check\"\n" +
+	"  ],\n" +
+	"  \"other_checks\": {\n" +
+	"    \"other-scan\": \"理由\",\n" +
+	"    \"z\": \"理由\"\n" +
+	"  },\n" +
+	"  \"common_packages\": [],\n" +
+	"  \"usecases\": {\n" +
+	"    \"u\": {\n" +
+	"      \"packages\": [\n" +
+	"        \"plan.u\"\n" +
+	"      ]\n" +
+	"    }\n" +
+	"  },\n" +
+	"  \"excluded_usecases\": {},\n" +
+	"  \"excluded_packages\": {}\n" +
+	"}\n"
 
 func Test_dropReleaseChecks(t *testing.T) {
 	t.Parallel()
@@ -897,23 +896,22 @@ func Test_rewriteReleaseChecks(t *testing.T) {
 	t.Parallel()
 
 	// 辞書順でない並びの object と、名前を持たない欄を含む宣言。
-	const unsorted = `{
-  "common_checks": [
-    "z",
-    "scan-check",
-    "a"
-  ],
-  "other_checks": {
-    "y": "理由 <b>",
-    "other-scan": "理由",
-    "b": "理由"
-  },
-  "excluded_usecases": {
-    "zz": "後",
-    "aa": "先"
-  }
-}
-`
+	const unsorted = "{\n" +
+		"  \"common_checks\": [\n" +
+		"    \"z\",\n" +
+		"    \"scan-check\",\n" +
+		"    \"a\"\n" +
+		"  ],\n" +
+		"  \"other_checks\": {\n" +
+		"    \"y\": \"理由 <b>\",\n" +
+		"    \"other-scan\": \"理由\",\n" +
+		"    \"b\": \"理由\"\n" +
+		"  },\n" +
+		"  \"excluded_usecases\": {\n" +
+		"    \"zz\": \"後\",\n" +
+		"    \"aa\": \"先\"\n" +
+		"  }\n" +
+		"}\n"
 
 	t.Run("外す名前だけを除き、ほかの欄と並びを元の字面のまま残す", func(t *testing.T) {
 		t.Parallel()
