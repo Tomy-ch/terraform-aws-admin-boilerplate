@@ -29,12 +29,15 @@ const (
 	sysctlTimeout = 5 * time.Second
 	// maxPointer は、.git と commondir の読み取りの上限。中身は1行のパスである。
 	maxPointer = 4096
+	// maxDecl は、checks.json の読み取りの上限。
+	maxDecl = 1 << 20
 )
 
 var (
 	errLoadFormat      = xerrors.New("❌ load average を解釈できません")
 	errLoadUnsupported = xerrors.New("❌ この OS の load average の読み方を持っていません")
 	errGitPointer      = xerrors.New("❌ .git の指し先を解釈できません")
+	errNotRegular      = xerrors.New("❌ 通常のファイルでないか、大きすぎます")
 )
 
 // band は、手元の検査をどう走らせるかの帯。
@@ -174,7 +177,7 @@ func commonDir(root string) (string, error) {
 		return dotgit, nil
 	}
 
-	body, err := readRegular(root, ".git")
+	body, err := readRegular(root, ".git", maxPointer)
 	if err != nil {
 		return "", err
 	}
@@ -191,7 +194,7 @@ func commonDir(root string) (string, error) {
 		return "", err
 	}
 
-	cd, err := readRegular(gitdir, "commondir")
+	cd, err := readRegular(gitdir, "commondir", maxPointer)
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return gitdir, nil
 	}
@@ -227,8 +230,9 @@ func requireDir(p string) error {
 	return nil
 }
 
-// readRegular は、dir の中の name が通常のファイルなら、maxPointer バイトまで読みます。FIFO などで待ち続けない。
-func readRegular(dir, name string) ([]byte, error) {
+// readRegular は、dir を開いた [os.Root] の中で、name が通常のファイルなら limit バイトまで読みます。symlink は辿らず、
+// FIFO などで待ち続けない。
+func readRegular(dir, name string, limit int) ([]byte, error) {
 	r, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, xerrors.Wrap(err, dir)
@@ -241,7 +245,7 @@ func readRegular(dir, name string) ([]byte, error) {
 	}
 
 	if !info.Mode().IsRegular() {
-		return nil, xerrors.Wrap(errGitPointer, filepath.Join(dir, name)+" は通常のファイルではありません")
+		return nil, xerrors.Wrap(errNotRegular, filepath.Join(dir, name))
 	}
 
 	f, err := r.Open(name)
@@ -250,13 +254,13 @@ func readRegular(dir, name string) ([]byte, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(f, maxPointer+1))
+	body, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return nil, xerrors.Wrap(err, filepath.Join(dir, name))
 	}
 
-	if len(body) > maxPointer {
-		return nil, xerrors.Wrap(errGitPointer, filepath.Join(dir, name)+" が大きすぎます")
+	if len(body) > limit {
+		return nil, xerrors.Wrap(errNotRegular, filepath.Join(dir, name))
 	}
 
 	return body, nil

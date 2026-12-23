@@ -24,9 +24,9 @@ var (
 // 走るかは gate（ci-gate）と同じ checksdecl の paths の照合で決める。base の役割と plan_env は見ない ——
 // gate 越しにする検査はどちらも持たない。宣言に検査が無いか、workflow のファイルが無ければ誤りにする。
 func ciCovers(root, ciName string, files []string) (bool, string, error) {
-	raw, err := readUnder(filepath.Join(root, filepath.Dir(checksdecl.File)), filepath.Base(checksdecl.File))
+	raw, err := readRegular(root, checksdecl.File, maxDecl)
 	if err != nil {
-		return false, "", xerrors.Wrap(err, checksdecl.File)
+		return false, "", err
 	}
 
 	decl, err := checksdecl.Parse(raw)
@@ -39,9 +39,9 @@ func ciCovers(root, ciName string, files []string) (bool, string, error) {
 			continue
 		}
 
-		wf := filepath.Join(root, ".github", "workflows", c.Workflow)
+		wf := filepath.Join(".github", "workflows", c.Workflow)
 
-		info, err := os.Stat(wf)
+		info, err := lstatUnder(root, wf)
 		if err != nil {
 			return false, "", xerrors.Wrap(xerrors.Wrap(errWorkflowMissing, wf), err.Error())
 		}
@@ -91,4 +91,15 @@ func stagedFiles(root string) ([]string, error) {
 	}
 
 	return files, nil
+}
+
+// lstatUnder は、root を開いた [os.Root] の中で name を Lstat します。symlink は辿らない。
+func lstatUnder(root, name string) (os.FileInfo, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, xerrors.Wrap(err, root)
+	}
+	defer func() { _ = r.Close() }()
+
+	return r.Lstat(name)
 }

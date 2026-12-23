@@ -81,8 +81,9 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 速いフィードバックのために在る（[0501](../docs/adr/0501-development-tooling-composition.md) 決定26）。
 **フックでのみ成立する検査を作らない**（[0702](../docs/adr/0702-repository-operations-substrate.md) 決定19）。
 
-pre-commit の重い検査は、`hygiene/load-band.mk` の `gate-<名前>` 越しに呼ぶ。ホストが飽和していれば手元では
-走らせず、同じ make を PR で走らせる workflow に任せたことを出力する。CI は `gate-*` を呼ばず、元の入口を呼ぶ。
+pre-commit の重い検査は、`hygiene/load-band.mk` の `gate-<名前>` 越しに呼ぶ。ホストが飽和していて、commit する変更で PR の
+CI がその検査を走らせるときだけ、手元では走らせず、任せたことを出力する。判定の詳細は `scripts/README.md` の
+load-band の行が持つ。CI は `gate-*` を呼ばず、元の入口を呼ぶ。
 
 ## 領域ごとの節
 

@@ -382,7 +382,7 @@ func Test_commonDir(t *testing.T) {
 		require.NoError(t, syscall.Mkfifo(filepath.Join(base, ".git"), 0o644))
 
 		_, err := commonDir(base)
-		require.ErrorIs(t, err, errGitPointer)
+		require.ErrorIs(t, err, errNotRegular)
 	})
 
 	t.Run("gitdir: で始まらなければ誤り", func(t *testing.T) {
@@ -447,7 +447,7 @@ func Test_readRegular(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), []byte("gitdir: x"), 0o644))
 
-		got, err := readRegular(dir, "f")
+		got, err := readRegular(dir, "f", maxPointer)
 		require.NoError(t, err)
 		assert.Equal(t, "gitdir: x", string(got))
 	})
@@ -459,12 +459,12 @@ func Test_readRegular(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "ok"), make([]byte, maxPointer), 0o644))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "big"), make([]byte, maxPointer+1), 0o644))
 
-		got, err := readRegular(dir, "ok")
+		got, err := readRegular(dir, "ok", maxPointer)
 		require.NoError(t, err)
 		assert.Len(t, got, maxPointer)
 
-		_, err = readRegular(dir, "big")
-		require.ErrorIs(t, err, errGitPointer)
+		_, err = readRegular(dir, "big", maxPointer)
+		require.ErrorIs(t, err, errNotRegular)
 	})
 
 	t.Run("FIFO は読まずに誤り", func(t *testing.T) {
@@ -473,8 +473,8 @@ func Test_readRegular(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "p"), 0o644))
 
-		_, err := readRegular(dir, "p")
-		require.ErrorIs(t, err, errGitPointer)
+		_, err := readRegular(dir, "p", maxPointer)
+		require.ErrorIs(t, err, errNotRegular)
 	})
 
 	t.Run("symlink は辿らずに誤り", func(t *testing.T) {
@@ -484,21 +484,21 @@ func Test_readRegular(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644))
 		require.NoError(t, os.Symlink("f", filepath.Join(dir, "l")))
 
-		_, err := readRegular(dir, "l")
-		require.ErrorIs(t, err, errGitPointer)
+		_, err := readRegular(dir, "l", maxPointer)
+		require.ErrorIs(t, err, errNotRegular)
 	})
 
 	t.Run("無ければ ErrNotExist", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := readRegular(t.TempDir(), "missing")
+		_, err := readRegular(t.TempDir(), "missing", maxPointer)
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 
 	t.Run("dir が無ければ誤り", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := readRegular(filepath.Join(t.TempDir(), "missing"), "f")
+		_, err := readRegular(filepath.Join(t.TempDir(), "missing"), "f", maxPointer)
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 }

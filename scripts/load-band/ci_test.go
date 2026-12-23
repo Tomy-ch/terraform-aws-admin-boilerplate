@@ -100,6 +100,30 @@ func Test_ciCovers(t *testing.T) {
 		require.ErrorIs(t, err, errWorkflowMissing)
 	})
 
+	t.Run("宣言が symlink なら辿らずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		writeDecl(t, root, testChecks, "go-test.yaml")
+		decl := filepath.Join(root, ".github", "settings", "checks.json")
+		require.NoError(t, os.Rename(decl, filepath.Join(root, "real.json")))
+		require.NoError(t, os.Symlink("../../real.json", decl))
+
+		_, _, err := ciCovers(root, "go-test", []string{"scripts/a.go"})
+		require.ErrorIs(t, err, errNotRegular)
+	})
+
+	t.Run("workflow が symlink なら辿らずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		writeDecl(t, root, testChecks, "terraform-gates.yaml")
+		require.NoError(t, os.Symlink("terraform-gates.yaml", filepath.Join(root, ".github", "workflows", "go-test.yaml")))
+
+		_, _, err := ciCovers(root, "go-test", []string{"scripts/a.go"})
+		require.ErrorIs(t, err, errWorkflowMissing)
+	})
+
 	t.Run("workflow がディレクトリなら誤り", func(t *testing.T) {
 		t.Parallel()
 
@@ -109,6 +133,41 @@ func Test_ciCovers(t *testing.T) {
 
 		_, _, err := ciCovers(root, "go-test", []string{"scripts/a.go"})
 		require.ErrorIs(t, err, errWorkflowMissing)
+	})
+}
+
+func Test_lstatUnder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("symlink を辿らずにその情報を返す", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "f"), nil, 0o644))
+		require.NoError(t, os.Symlink("f", filepath.Join(root, "l")))
+
+		info, err := lstatUnder(root, "l")
+		require.NoError(t, err)
+		assert.Equal(t, os.ModeSymlink, info.Mode()&os.ModeSymlink)
+	})
+
+	t.Run("root の外へは辿らない", func(t *testing.T) {
+		t.Parallel()
+
+		base := t.TempDir()
+		root := filepath.Join(base, "root")
+		require.NoError(t, os.MkdirAll(root, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(base, "out"), nil, 0o644))
+
+		_, err := lstatUnder(root, "../out")
+		require.Error(t, err)
+	})
+
+	t.Run("root が無ければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := lstatUnder(filepath.Join(t.TempDir(), "missing"), "f")
+		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 }
 
