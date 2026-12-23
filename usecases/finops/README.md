@@ -15,7 +15,7 @@
 
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
-| `project` | `string`（英小文字と数字、75文字以内） | 名前の先頭に置くプロジェクトの token。最も長い予算の名前（`<project>-log-archive-monthly-cost`）を Budgets の上限の100文字に収める |
+| `project` | `string`（英小文字と数字、75文字以内） | 名前の先頭に置くプロジェクトの token。最も長い予算の名前（`<project>-log-archive-monthly-cost`）を Budgets の上限の100文字に収める。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
 | `env` | `admin` / `security` / `log-archive` / `dev` / `stg` / `prd` | 置くアカウントの env の token。`admin` の monitor はメンバーアカウントごと、ほかは AWS のサービスごとに費用を分ける（[finops/ADR-0001](docs/adr/0001-monitor-dimension-by-account.md)） |
 | `notification_topic_arn` | `string`（SNS の Topic の ARN。FIFO の Topic は受けない） | 同じアカウントの `ops-notification` の `topic_arn`。partition とアカウントが provider のものと違えば plan で落ちる。Budgets は別のアカウントの Topic へ通知できない |
 | `monthly_budget_usd` | `number`（0より大きく、小数2桁まで） | このアカウントの月の予算の額（USD）。管理アカウントでは組織全体の費用に対する予算になる |

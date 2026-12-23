@@ -20,7 +20,7 @@ CI の plan と apply の全文は公開されるログに出さず、state Buck
 
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
-| `project` | `string`（英小文字と数字） | 名前の先頭に置くプロジェクトの token |
+| `project` | `string`（英小文字と数字） | 名前の先頭に置くプロジェクトの token。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
 | `env` | `dev` / `stg` / `prd` / `admin` / `security` / `log-archive` | Bucket を置くアカウントの env の token（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1） |
 | `state_noncurrent_version_retention_days` | `number`（1以上の整数、既定値なし） | 上書きされた state の版を残す日数。この日数を過ぎた版は消え、その版へは戻せない。現行版は失効させない（[state-backend/ADR-0103](docs/adr/0103-expire-noncurrent-state-versions.md)） |
 | `plan_output_retention_days` | `number`（1以上の整数、既定7） | plan の出力を残す日数。現行版はこの日数で失効し、上書きされた版と失効した版はさらにこの日数で消える |
