@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 
@@ -439,52 +438,74 @@ func Test_lockExclusive(t *testing.T) {
 		require.NoError(t, again())
 	})
 
-	t.Run("並列に子プロセスを起動していても、外した直後に取れる", func(t *testing.T) {
-		t.Parallel()
-		// fork から exec までの間、子は排他を取った fd の写しを持つ。Close だけで外すと、その間は排他が残る。
-		p := filepath.Join(t.TempDir(), "a.lock")
-		ctx, cancel := context.WithCancel(t.Context())
-		var wg sync.WaitGroup
-		for range 8 {
-			wg.Go(func() {
-				for ctx.Err() == nil {
-					_ = exec.CommandContext(ctx, "true").Run()
-				}
-			})
-		}
-		t.Cleanup(func() {
-			cancel()
-			wg.Wait()
-		})
-
-		for range 2000 {
-			unlock, err := lockExclusive(p)
-			require.NoError(t, err)
-			require.NoError(t, unlock())
-			again, err := lockExclusive(p)
-			require.NoError(t, err, "外した直後に取れる")
-			require.NoError(t, again())
-		}
-	})
-
-	t.Run("外すのに失敗すれば、エラーを返す", func(t *testing.T) {
-		t.Parallel()
-		p := filepath.Join(t.TempDir(), "a.lock")
-		unlock, err := lockExclusive(p)
-		require.NoError(t, err)
-		require.NoError(t, unlock())
-
-		err = unlock()
-
-		require.ErrorIs(t, err, syscall.EBADF, "閉じた fd への LOCK_UN の失敗を返す")
-		assert.Contains(t, err.Error(), p)
-	})
-
 	t.Run("置き場のディレクトリが無ければ落ちる", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := lockExclusive(filepath.Join(t.TempDir(), "none", "a.lock"))
 		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+func Test_lockOpened(t *testing.T) {
+	t.Parallel()
+
+	open := func(t *testing.T) (*os.File, string) {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "a.lock")
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600)
+		require.NoError(t, err)
+
+		return f, p
+	}
+
+	t.Run("子プロセスが fd の写しを持っていても、外した直後に取れる", func(t *testing.T) {
+		t.Parallel()
+		f, p := open(t)
+		unlock, err := lockOpened(f, p)
+		require.NoError(t, err)
+		// 子は fork の時点の fd の写しを持つ。生きている間、排他を取った open file description が残る。
+		child := exec.CommandContext(t.Context(), "sleep", "60")
+		child.ExtraFiles = []*os.File{f}
+		require.NoError(t, child.Start())
+		t.Cleanup(func() {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		})
+
+		require.NoError(t, unlock())
+		again, err := lockExclusive(p)
+
+		require.NoError(t, err, "子が写しを持っていても、外した直後に取れる")
+		require.NoError(t, again())
+	})
+
+	t.Run("ほかが持っていれば errLockBusy で、f を閉じる", func(t *testing.T) {
+		t.Parallel()
+		f, p := open(t)
+		unlock, err := lockOpened(f, p)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, unlock()) })
+		g, err := os.OpenFile(p, os.O_RDWR, 0o600)
+		require.NoError(t, err)
+
+		_, err = lockOpened(g, p)
+
+		require.ErrorIs(t, err, errLockBusy)
+		require.ErrorIs(t, g.Close(), os.ErrClosed, "取れなければ f を閉じる")
+	})
+
+	t.Run("2回外すと、LOCK_UN と Close の失敗を返す", func(t *testing.T) {
+		t.Parallel()
+		f, p := open(t)
+		unlock, err := lockOpened(f, p)
+		require.NoError(t, err)
+		require.NoError(t, unlock())
+
+		err = unlock()
+
+		require.ErrorIs(t, err, syscall.EBADF, "閉じた fd への LOCK_UN の失敗")
+		require.ErrorIs(t, err, os.ErrClosed, "閉じた f の Close の失敗")
+		assert.Contains(t, err.Error(), p)
 	})
 }
 

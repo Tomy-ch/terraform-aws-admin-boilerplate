@@ -183,14 +183,20 @@ func copyFile(src, dst string, required bool) ([]byte, error) {
 
 // lockExclusive は path を開いて排他の flock を取り、外す関数を返します。ほかが持っていれば errLockBusy です。
 // flock はプロセスが終われば外れるので、落ちたプロセスの残した印で止まりません。
-//
-// 外す関数は LOCK_UN を呼んでから閉じます。fork から exec までの間、子は fd の写しを持つので、閉じるだけでは
-// その間ほかが取れません。
 func lockExclusive(path string) (func() error, error) {
 	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, xerrors.Wrap(err, path)
 	}
+
+	return lockOpened(f, path)
+}
+
+// lockOpened は開いた f に排他の flock を取り、外す関数を返します。取れなければ f を閉じます。
+//
+// 外す関数は LOCK_UN を呼んでから閉じます。fork から exec までの間、子は fd の写しを持つので、閉じるだけでは
+// その間ほかが取れません。
+func lockOpened(f *os.File, path string) (func() error, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if xerrors.Is(err, syscall.EWOULDBLOCK) {
