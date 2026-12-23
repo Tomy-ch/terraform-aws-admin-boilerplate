@@ -51,7 +51,11 @@
 1. 昇格の apply の job が成功したことを確かめる
 2. `make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で、立ち上げの読み取りの StackSet の stack instance が、立ち上げの中のアカウントで `CURRENT` であることを確かめる
 3. すぐに、`state_backend.instances` からそのアカウントの `creating` を外す Pull Request を作る。apply が途中で落ち、鍵を作り終えたアカウントと作っていないアカウントが混じったら、作り終えたアカウントの `creating` だけを先に外してから、残りを当て直す（作り終えた鍵に `creating` が残ると、当て直しの plan も下の理由で落ちる）。作成を終えた鍵に `creating` が残ると、すべての Pull Request の `plan-admin-identity` が `PLAN-SBW-11` で落ちる。その Pull Request の CI の `plan-admin-identity` が、変更を示さず、`plan.state_backend_write_deny` をすべて通ることを確かめ、Pull Request に書く
-4. 昇格の apply が鍵の作成の後で落ちて、鍵が管理アカウントの state に taint されて残ると、次の `plan-admin-identity` は鍵の置換を示し、`PLAN-STATE-01` で落ちる。tainted を外す経路は無い。人は state に書けず（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定11、[state-backend/ADR-0104](../../usecases/state-backend/docs/adr/0104-state-object-write-deny.md) 決定1）、置換を許す宣言（`stateful_protection.allow`）を足しても、`creating` が残る間は state の鍵の置換の plan を `plan.state_backend_write_deny` が落とす。state の鍵と出力の鍵のどちらが残っても、走らせ直さず、`PLAN-STATE-01` の行と run を Pull Request に記録して、所有者に返す
+4. 昇格の apply が鍵の作成の後で落ちて、鍵が管理アカウントの state に taint されて残ると、次の `plan-admin-identity` は鍵の置換を示し、`PLAN-STATE-01` で落ちる。置換を許す宣言（`stateful_protection.allow`）は足さない。次の順で回復する（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13、[`usecases/state-backend/README.md`](../../usecases/state-backend/README.md) の故障モード）
+   1. 管理アカウントのデプロイブランチから `gh workflow run terraform-reimport-admin-identity.yaml --ref admin` で、taint を外す入口を起動する。入口は、そのアカウントの `OrganizationAccountAccessRole` を引き受けて、同じ鍵が在り、有効で削除の予約が無いことを確かめてから、state の鍵の taint を外す。確かめられないか、回復の対象として宣言されていない taint があれば、何も変えずに止まる。止まったら走らせ直さず、出力と run を Pull Request に記録して所有者に返す
+   2. 3 と同じ形の Pull Request で、そのアカウントの `creating` を外す。taint を外した鍵は作り直されないので、`creating` が残る間は `PLAN-SBW-11` で落ちる。この Pull Request の `plan-admin-identity` には、3 の「変更を示さず」を当てない。鍵の置換が消え、変更がそのアカウントの鍵の alias と Key Policy など残りの作成だけで、`plan.state_backend_write_deny` をすべて通ることを確かめ、Pull Request に書く。その Pull Request の `plan-admin-identity` が、そのアカウントの state Bucket か role の作成を示すとき（apply が鍵より前の resource でも途中で落ちた）は、`creating` を外すと Bucket か role の ARN が読めず `PLAN-SBW-00` で、残すと `PLAN-SBW-11` で落ちる。そのときは進まず、plan の行と run を Pull Request に記録して所有者に返す
+   3. その Pull Request を昇格し、昇格の apply が残り（alias・Key Policy など）を作ることを確かめる
+   4. 実環境で taint を起こして確かめてはいない。`OrganizationAccountAccessRole` が鍵を読めることは、作成の直後の既定の Key Policy に依る
 
 ### 3.3 メンバーアカウントの identity root への取り込み
 
