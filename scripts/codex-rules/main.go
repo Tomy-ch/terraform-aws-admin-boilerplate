@@ -88,7 +88,10 @@ var flagForms = []string{"--silent", "-k", "-s"}
 // quietVar は、静かに走らせる入口の接頭辞を持つ変数（.makefiles/agents/quiet.mk）。
 const quietVar = "AI_QUIET_PREFIX"
 
-var quietPrefixRe = regexp.MustCompile(`^[a-z][a-z0-9]*-$`)
+var (
+	quietPrefixRe   = regexp.MustCompile(`^[a-z][a-z0-9]*-$`)
+	quietOverrideRe = regexp.MustCompile(`^(?:export[ \t]+)?override[ \t]`)
+)
 
 type target struct {
 	name string
@@ -366,13 +369,21 @@ func parseDecls(stmts []makedecl.Statement) ([]target, map[string][]string, erro
 }
 
 // quietPrefix は、静かに走らせる入口の接頭辞を返します。quietVar の値が1つに決まり、接頭辞の形で、かつ
-// `<接頭辞>%` のパターン規則が在ることを求める。どれかを欠けば errNoQuiet。
+// `<接頭辞>%` のパターン規則が在り、代入が override であることを求める。どれかを欠けば errNoQuiet。接頭辞で始まる
+// ほかのパターン規則は errQuietName —— make はより長く当たる規則を選び、入口を通らない。
 func quietPrefix(stmts []makedecl.Statement) (string, error) {
 	vars := collectVars(stmts)
 	def, ok := vars[quietVar]
 	if !ok || !def.ok || !quietPrefixRe.MatchString(def.value) {
 		return "", xerrors.Wrapf(errNoQuiet, "%s の値が1つの接頭辞（例: ai-）に決まりません", quietVar)
 	}
+	for _, st := range stmts {
+		m := assignRe.FindStringSubmatch(strings.TrimLeft(st.Text, " "))
+		if m != nil && m[1] == quietVar && !quietOverrideRe.MatchString(strings.TrimLeft(st.Text, " ")) {
+			return "", xerrors.Wrapf(errNoQuiet, "%s:%d: %s は override で代入する（コマンドラインで置き換えると、入口の綴りが rules から外れる）", st.File, st.Line, quietVar)
+		}
+	}
+	found := false
 	for _, st := range stmts {
 		text := strings.TrimSpace(stripComment(strings.TrimLeft(st.Text, " ")))
 		if _, isDefine := makedecl.DefineName(text); text == "" || isDefine || directiveRe.MatchString(text) || assignRe.MatchString(text) {
@@ -383,13 +394,19 @@ func quietPrefix(stmts []makedecl.Statement) (string, error) {
 			continue
 		}
 		for _, n := range names {
-			if n == def.value+"%" {
-				return def.value, nil
+			switch {
+			case n == def.value+"%":
+				found = true
+			case strings.HasPrefix(n, def.value):
+				return "", xerrors.Wrapf(errQuietName, "%s:%d: %s", st.File, st.Line, n)
 			}
 		}
 	}
+	if !found {
+		return "", xerrors.Wrapf(errNoQuiet, "%s%% の規則がありません", def.value)
+	}
 
-	return "", xerrors.Wrapf(errNoQuiet, "%s%% の規則がありません", def.value)
+	return def.value, nil
 }
 
 // patternRule は、`%` を含む target の規則。
@@ -611,11 +628,12 @@ func render(forbidden []string, prefix string) string {
 	for _, f := range flagForms {
 		flags = append(flags, strconv.Quote(f))
 	}
-	// 静かに走らせる入口は <target> を走らせるので、同じ禁止を当てる。
+	// 静かに走らせる入口は <target> を走らせるので、同じ禁止を当てる。make は goal の先頭の `./` を落として同じ
+	// target を走らせるので、それを付けた綴りも並べる（`./` を重ねた形は列挙できず、.codex/README.md の残るリスク）。
 	seen := map[string]bool{}
-	spellings := make([]string, 0, 2*len(forbidden))
+	spellings := make([]string, 0, 4*len(forbidden))
 	for _, name := range forbidden {
-		for _, s := range []string{name, prefix + name} {
+		for _, s := range []string{name, prefix + name, "./" + name, "./" + prefix + name} {
 			if !seen[s] {
 				seen[s] = true
 				spellings = append(spellings, s)
