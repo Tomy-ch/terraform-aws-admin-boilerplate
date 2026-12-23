@@ -1,3 +1,5 @@
+# このファイルは make codex-rules-apply が生成する。手で編集しない。
+# 正本は scripts/lib/agentrules の宣言（ops.go）。
 # 作業ツリーの外と実環境へ及ぶ操作の境界。実環境への apply は AGENTS.md の *トリップワイヤ* 8 に当たる。
 # make の入口は make-targets.rules（生成物）が持つ。
 

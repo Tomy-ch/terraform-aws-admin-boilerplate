@@ -1,3 +1,5 @@
+# このファイルは make codex-rules-apply が生成する。手で編集しない。
+# 正本は scripts/lib/agentrules の宣言（ops.go）。
 # Codex が走らせてよい Git の操作の境界。正本は AGENTS.md の *Git 規約* と *トリップワイヤ* 7 であり、
 # ここはそれを Codex の実行時に止める側である。
 

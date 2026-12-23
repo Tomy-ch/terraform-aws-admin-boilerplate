@@ -19,6 +19,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/agentrules"
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
@@ -27,14 +29,13 @@ import (
 )
 
 const (
-	rulesFile = ".codex/rules/make-targets.rules"
-	filePerm  = 0o644
-	dirPerm   = 0o755
+	filePerm = 0o644
+	dirPerm  = 0o755
 )
 
 var (
 	errUsage = xerrors.New("usage: codex-rules <apply|check>")
-	errDrift = xerrors.New("Codex の rules が make target の宣言からずれています")
+	errDrift = xerrors.New("生成物が宣言からずれています")
 )
 
 func main() {
@@ -54,37 +55,47 @@ func run(args []string, root string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	info, err := agentrules.ReadMake(stmts)
+	gen, err := agentrules.Generate(stmts)
 	if err != nil {
 		return err
 	}
-	forbidden, err := agentrules.ForbiddenTargets(info)
-	if err != nil {
-		return err
+	rels := make([]string, 0, len(gen.Files))
+	for rel := range gen.Files {
+		rels = append(rels, rel)
 	}
-	want := agentrules.RenderMakeTargets(forbidden, info.Prefix)
-	path := filepath.Join(root, rulesFile)
+	sort.Strings(rels)
 
 	if args[0] == "check" {
-		got, err := os.ReadFile(filepath.Clean(path))
-		if err != nil && !os.IsNotExist(err) {
-			return xerrors.Wrap(err, rulesFile)
+		var drifted []string
+		for _, rel := range rels {
+			got, err := os.ReadFile(filepath.Clean(filepath.Join(root, rel)))
+			if err != nil && !os.IsNotExist(err) {
+				return xerrors.Wrap(err, rel)
+			}
+			if string(got) != gen.Files[rel] {
+				drifted = append(drifted, rel)
+			}
 		}
-		if string(got) != want {
-			return xerrors.Wrap(errDrift, rulesFile+" を make codex-rules-apply で生成し直してください")
+		if len(drifted) > 0 {
+			return xerrors.Wrap(errDrift, strings.Join(drifted, "、")+" を make codex-rules-apply で生成し直してください")
 		}
-		fmt.Fprintf(out, "✅ codex-rules: %s が宣言 %d 件のうち禁止 %d 件と一致しています\n", rulesFile, info.TargetCount(), len(forbidden))
+		fmt.Fprintf(out, "✅ codex-rules: 生成物 %d 個が宣言どおりです（make target %d 件のうち禁止 %d 件）\n", len(rels), gen.Targets, gen.Forbidden)
 
 		return nil
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), dirPerm); err != nil {
-		return xerrors.Wrap(err, filepath.Dir(rulesFile))
+	writes := map[string]string{}
+	for _, rel := range rels {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), dirPerm); err != nil {
+			return xerrors.Wrap(err, filepath.Dir(rel))
+		}
+		writes[path] = gen.Files[rel]
 	}
-	if err := atomicwrite.Apply(map[string]string{path: want}, filePerm); err != nil {
+	if err := atomicwrite.Apply(writes, filePerm); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "✅ codex-rules: 宣言 %d 件のうち禁止 %d 件を %s へ書きました\n", info.TargetCount(), len(forbidden), rulesFile)
+	fmt.Fprintf(out, "✅ codex-rules: 生成物 %d 個を書きました（make target %d 件のうち禁止 %d 件）\n", len(rels), gen.Targets, gen.Forbidden)
 
 	return nil
 }

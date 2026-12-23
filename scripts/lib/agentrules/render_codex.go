@@ -4,6 +4,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 const justification = "実 AWS のアカウントか GitHub の状態に触れる、CI の job だけが走らせる、" +
@@ -71,4 +73,96 @@ func RenderMakeTargets(forbidden []string, prefix string) string {
 	}
 
 	return b.String()
+}
+
+// ErrTable は、宣言の表が生成できない形であること。
+var ErrTable = xerrors.New("宣言の表が不正です")
+
+// generatedNotice は、表から生成する Codex の rules の先頭の注記。
+var generatedNotice = []string{
+	"このファイルは make codex-rules-apply が生成する。手で編集しない。",
+	"正本は scripts/lib/agentrules の宣言（ops.go）。",
+}
+
+// RenderCodexFiles は、表の Codex の行を、codexHeaders のファイルごとの rules にして、path から中身への map で返します。
+//
+// Codex が Forbidden の行は、codexHeaders に在る CodexFile を持たなければならない。rule が1つも無いファイルも
+// ErrTable で落とす —— 黙って空のファイルを書くと、そのファイルの禁止がすべて欠ける。
+func RenderCodexFiles(table []Op) (map[string]string, error) {
+	bodies := map[string]*strings.Builder{}
+	for _, h := range codexHeaders {
+		b := &strings.Builder{}
+		for _, l := range generatedNotice {
+			b.WriteString("# " + l + "\n")
+		}
+		for _, l := range h.header {
+			b.WriteString("# " + l + "\n")
+		}
+		b.WriteString("\n")
+		bodies[h.path] = b
+	}
+	counts := map[string]int{}
+	for _, op := range table {
+		if op.Codex != Forbidden {
+			if op.CodexFile != "" {
+				return nil, xerrors.Wrapf(ErrTable, "%s: Codex の判定が無いのに CodexFile を持つ", op.ID)
+			}
+
+			continue
+		}
+		b, ok := bodies[op.CodexFile]
+		if !ok {
+			return nil, xerrors.Wrapf(ErrTable, "%s: 知らない CodexFile %q", op.ID, op.CodexFile)
+		}
+		if len(op.Pattern) == 0 || op.Reason == "" {
+			return nil, xerrors.Wrapf(ErrTable, "%s: pattern か理由が無い", op.ID)
+		}
+		b.WriteString("prefix_rule(\n")
+		b.WriteString("    pattern = " + starList(op.Pattern) + ",\n")
+		b.WriteString("    decision = \"forbidden\",\n")
+		b.WriteString("    justification = " + strconv.Quote(op.Reason) + ",\n")
+		if len(op.CodexMatch) > 0 {
+			ms := make([]string, 0, len(op.CodexMatch))
+			for _, m := range op.CodexMatch {
+				ms = append(ms, starStrings(m))
+			}
+			b.WriteString("    match = [" + strings.Join(ms, ", ") + "],\n")
+		}
+		b.WriteString(")\n")
+		counts[op.CodexFile]++
+	}
+	out := map[string]string{}
+	for _, h := range codexHeaders {
+		if counts[h.path] == 0 {
+			return nil, xerrors.Wrapf(ErrTable, "%s に書く rule が1つもない", h.path)
+		}
+		out[h.path] = bodies[h.path].String()
+	}
+
+	return out, nil
+}
+
+// starList は、pattern を Starlark の list の字面にします。選択肢が1つの位置は文字列、2つ以上の位置は list にする。
+func starList(pattern [][]string) string {
+	items := make([]string, 0, len(pattern))
+	for _, alts := range pattern {
+		if len(alts) == 1 {
+			items = append(items, strconv.Quote(alts[0]))
+
+			continue
+		}
+		items = append(items, starStrings(alts))
+	}
+
+	return "[" + strings.Join(items, ", ") + "]"
+}
+
+// starStrings は、文字列の並びを Starlark の list の字面にします。
+func starStrings(words []string) string {
+	q := make([]string, 0, len(words))
+	for _, s := range words {
+		q = append(q, strconv.Quote(s))
+	}
+
+	return "[" + strings.Join(q, ", ") + "]"
 }

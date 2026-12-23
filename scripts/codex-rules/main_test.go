@@ -69,7 +69,7 @@ func soundTree(t *testing.T) string {
 func Test_run(t *testing.T) {
 	t.Parallel()
 
-	rulesPath := func(root string) string { return filepath.Join(root, rulesFile) }
+	rulesPath := func(root string) string { return filepath.Join(root, agentrules.MakeTargetsFile) }
 
 	t.Run("apply は rules を書き、続く check は一致を報告する", func(t *testing.T) {
 		t.Parallel()
@@ -77,7 +77,7 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 
 		require.NoError(t, run([]string{"apply"}, root, &out))
-		assert.Contains(t, out.String(), "✅ codex-rules: 宣言")
+		assert.Contains(t, out.String(), "✅ codex-rules: 生成物")
 
 		got, err := os.ReadFile(rulesPath(root))
 		require.NoError(t, err)
@@ -91,7 +91,22 @@ func Test_run(t *testing.T) {
 
 		out.Reset()
 		require.NoError(t, run([]string{"check"}, root, &out))
-		assert.Contains(t, out.String(), "✅ codex-rules: "+rulesFile)
+		assert.Contains(t, out.String(), "✅ codex-rules: 生成物")
+	})
+
+	t.Run("apply は表から生成する rules も書き、check はそれが手で変えられれば errDrift でその path を名指す", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t)
+		require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+		gitRules := filepath.Join(root, ".codex", "rules", "git.rules")
+		got, err := os.ReadFile(gitRules)
+		require.NoError(t, err)
+		assert.Contains(t, string(got), `pattern = ["git", "commit", "--amend"],`)
+
+		require.NoError(t, os.WriteFile(gitRules, []byte("# 手で書いた\n"), 0o600))
+		err = run([]string{"check"}, root, &bytes.Buffer{})
+		require.ErrorIs(t, err, errDrift)
+		require.ErrorContains(t, err, ".codex/rules/git.rules")
 	})
 
 	t.Run("check は rules が無ければ errDrift", func(t *testing.T) {
