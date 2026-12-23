@@ -32,11 +32,11 @@ AWS SRA は、組織の CloudTrail を CloudTrail の委任管理者のアカウ
 
 ### 案A: 管理アカウントの workload root（`env/admin/`）が組織の trail を作る
 
-SRA の委任管理者の形から外れる。Log Group と alarm が管理アカウントに入り、SCP で守れない。組織のすべてのアカウントの管理イベントが管理アカウントの Log Group に入り、scope.md 第10.1節に反する。security のアカウントの配線を待たずに置ける。
+SRA の委任管理者の形から外れる。Log Group と alarm が管理アカウントに入り、SCP で守れない。組織のすべてのアカウントの管理イベントが管理アカウントの Log Group に入り、repository-wide/ADR-0604 (state-split-by-apply-role) 決定1（検知を調べる日常の作業は security のアカウントで行い、管理アカウントに入れない）に反する。security のアカウントの配線を待たずに置ける。
 
 ### 案B: trail と通知を、管理アカウントの別のユースケースにする
 
-このユースケースの残り（GuardDuty ほか）は security のアカウントに置くので、同じユースケースを2つのアカウントから別の形で呼ぶことを避けるには、分けるしかない。repository-wide/ADR-0102 決定3（1つのユースケースは1つのアーキテクチャ）は満たすが、案A と同じく SRA から外れ、scope.md 第7節・#473 の配置を書き換える。
+このユースケースの残り（GuardDuty ほか）は security のアカウントに置くので、同じユースケースを2つのアカウントから別の形で呼ぶことを避けるには、分けるしかない。repository-wide/ADR-0102 決定3（1つのユースケースは1つのアーキテクチャ）は満たすが、案A と同じく SRA から外れ、決定1〜3 の配置（trail・Log Group・通知を security のアカウントに置く）を書き換える。
 
 ### 評価
 

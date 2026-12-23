@@ -16,7 +16,7 @@ Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS F
 
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
-| `project` | `string`（英小文字で始まり、英小文字と数字だけ、234文字以内） | 名前の先頭に置くプロジェクトの token |
+| `project` | `string`（英小文字で始まり、英小文字と数字だけ、234文字以内） | 名前の先頭に置くプロジェクトの token。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
 | `env` | `admin` / `security` / `log-archive` / `dev` / `stg` / `prd` | 置くアカウントの env の token。`admin` では IAM の password policy と ECR の registry のスキャンの設定を置かない |
 | `config_delivery` | `object({ bucket_name = string, kms_key_arn = string })` | Config の配信先。log-archive の `audit-evidence` の `config_bucket_name`（Config の受けの Bucket）と `kms_key_arn`。鍵は単一リージョンの鍵の ARN だけを受け、alias と multi-Region key（`mrk-`）を受けない。`null` を受けない |
 | `config_history_retention_days` | `number`（30 以上 2557 以下の整数） | Config の構成の履歴を保持する日数。`null` を受けない |
@@ -189,4 +189,4 @@ KICS の e592a0c5（IAM Access Analyzer）は、analyzer を宣言しない `int
 ## 版
 
 - AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
-- Terraform は `>= 1.7.0, < 2.0.0`
+- Terraform は `>= 1.9.0, < 2.0.0`。下限は、variable の validation がほかの object（`project` の validation が読む `modules/project-token` の出力）を読むことの要求である（1.9.0 から）

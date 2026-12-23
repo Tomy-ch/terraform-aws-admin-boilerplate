@@ -33,7 +33,7 @@ IAM Identity Center の permission set の role の ARN は、割当の作り直
 
 ### 案B: log-archive の permission set に読ませる
 
-log-archive の中で読むので、Bucket Policy も repository-wide/ADR-0301 決定12 も変わらない。しかし `scope.md` 第10.1節の「security の調査用の role からの読み取り」に反し、証跡の読み手が、log-archive にその permission set を割り当てた人の集合に固定される。
+log-archive の中で読むので、Bucket Policy も repository-wide/ADR-0301 決定12 も変わらない。しかし repository-wide/ADR-0604 (state-split-by-apply-role) 決定1 の「セキュリティのアカウントの調査用の role からの読み取り」に反し、証跡の読み手が、log-archive にその permission set を割り当てた人の集合に固定される。
 
 ### 評価
 
@@ -43,7 +43,7 @@ log-archive の中で読むので、Bucket Policy も repository-wide/ADR-0301 �
 | Testability | 中 | 高 | 高 |
 | Contract Clarity | 中 | 中 | 高 |
 | Maintainability | 中 | 高 | 中 |
-| Scope Control | 中 | 低（`scope.md` に反する） | 高 |
+| Scope Control | 中 | 低（repository-wide/ADR-0604 決定1 に反する） | 高 |
 
 評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
 

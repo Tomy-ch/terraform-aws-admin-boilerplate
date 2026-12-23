@@ -36,6 +36,7 @@
 | [0207](0207-default-value-policy.md) | 設定値は公式ベストプラクティスを根拠に決定し、利用者へ公開しない | Accepted |
 | [0208](0208-us-east-1-resources-by-region-argument.md) | us-east-1 にしか置けない資源は、resource の region 引数で置く | Accepted |
 | [0209](0209-default-regions-for-regional-controls.md) | リージョンごとの安全側の設定は既定で有効な全リージョンに置き、費用の掛かる検知と記録は使うリージョンに限り、その外への要求を拒む | Accepted |
+| [0210](0210-project-token-names-role-not-cloud.md) | project の token は役割を名指し、クラウドの種類の名前を含めない | Accepted |
 
 ### 03 セキュリティ
 
