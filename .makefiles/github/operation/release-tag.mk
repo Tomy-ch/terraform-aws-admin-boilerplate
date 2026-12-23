@@ -15,9 +15,12 @@
 
 RELEASE_TOOL = $(call RUN_SCRIPT_HOST,release,$(1))
 
-# 環境に残った VERSION・NEXT で取り消しの効かないタグを打ったり線を切ったりしないため、コマンドラインの値だけを渡す。
-tag-patch tag-minor tag-major tag-version tag-line-resume: export RELEASE_NEXT = $(if $(filter command line,$(origin NEXT)),$(NEXT))
-tag-version tag-resume tag-line-resume: export RELEASE_TAG_VERSION = $(if $(filter command line,$(origin VERSION)),$(VERSION))
+# 環境に残った VERSION・NEXT で取り消しの効かないタグを打ったり線を切ったりしないため、コマンドラインの値だけを、make で
+# 展開せずにそのまま渡す。RELEASE_NEXT・RELEASE_TAG_VERSION をコマンドラインで与えても、override がそれを退ける。
+# GNU Make 3.81 は対象ごとの `override export` を読めないので、export は全体に置く。
+export RELEASE_NEXT RELEASE_TAG_VERSION
+tag-patch tag-minor tag-major tag-version tag-line-resume: override RELEASE_NEXT = $(if $(filter command line,$(origin NEXT)),$(value NEXT))
+tag-version tag-resume tag-line-resume: override RELEASE_TAG_VERSION = $(if $(filter command line,$(origin VERSION)),$(value VERSION))
 
 tag-patch:
 	@$(call RELEASE_TOOL,tag -bump patch -next "$$RELEASE_NEXT")

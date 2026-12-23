@@ -19,9 +19,14 @@
 //
 // タグの前に、管理側の usecase ごとの必須の検査を、固定した commit について走らせて記録を作り、未達ならタグを
 // 打たずに止まる（ADR-0601 決定25。段は record.go）。次の線は、Release に添えた記録を読み戻せた後にだけ切る。
-// タグを打つ前と ref を作る直前に、基点の先頭が固定した commit のままで、デフォルトブランチが release の線で、
-// その線に固定した commit から届かない commit が無く、次の線が origin にも手元にも無いことを確かめる。ref を
-// 作った後はデフォルトブランチの切り替えまで止まらず、最後にデフォルトブランチと線の先頭を読み直す。
+// 記録の workflow を起動する前（基点の先頭で）と、タグを打つ前と ref を作る直前（固定した commit で）に、デフォルト
+// ブランチが切る線より古い release の線で、その線に基点から届かない commit が無く、次の線が origin に無いことを
+// 確かめ、ref を作る直前には基点の先頭が固定した commit のままであることも確かめる。線は、手元のブランチを作らず、
+// 固定した commit を明示の refspec で push して作る。最後にデフォルトブランチと線の先頭を読み直す。
+//
+// -resume-line は、線が無ければ基点の先頭が固定した commit のままのときだけ作り、線が固定した commit に在るなら基点を
+// 問わずにデフォルトブランチを切り替える（古い線に届かない commit があれば、運ぶべきものとして出す）。書き込む前に
+// push と管理者の権限を確かめる。
 //
 // 取り消しの効かない操作（タグの push / Release の作成 / デフォルトブランチの切り替え）を
 // 含むため、make のレシピではなくここに在る。理由は scripts/README.md の release 行。
@@ -31,6 +36,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io/fs"
@@ -92,10 +98,9 @@ var (
 	errDefaultBranch      = xerrors.New("❌ デフォルトブランチを読めません")
 	errDefaultNotRelease  = xerrors.New("❌ デフォルトブランチが release の線ではありません")
 	errNewerLine          = xerrors.New("❌ デフォルトブランチの線が、切ろうとする線より古くありません")
-	errUnpromoted         = xerrors.New("❌ デフォルトブランチの線に、タグの commit から届かない commit があります（昇格していない変更）")
+	errUnpromoted         = xerrors.New("❌ デフォルトブランチの線に、基点（タグを打つ commit）から届かない commit があります（昇格していない変更）")
 	errLineBaseMoved      = xerrors.New("❌ 基点のブランチの先頭が、タグの commit から動いています")
 	errLineHead           = xerrors.New("❌ origin の線の先頭が、タグの commit と違います")
-	errLocalLine          = xerrors.New("❌ 手元に同名のブランチがあり、その先頭がタグの commit と違います。消してから再開してください")
 	errRemoteRef          = xerrors.New("❌ origin の ref を読めません")
 	errLineMismatch       = xerrors.New("❌ 線を切った後のデフォルトブランチか線の先頭が、期待と違います。自動では戻しません")
 	errLineIncomplete     = xerrors.New("❌ 次の線の段が終わっていません")
@@ -409,6 +414,19 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 		return err
 	}
 
+	// 記録の workflow を起動する前に、固定する前の基点の先頭で線を切れる見込みを確かめる。線を切れない実行に約20〜30分を
+	// 使わない。固定した commit での確かめは、記録の後とタグの後に行う。
+	if line != "" {
+		repo, err := resolveRepo(r.output)
+		if err != nil {
+			return err
+		}
+
+		if err := checkLine(r, decl, repo, "origin/"+base.Branch, line); err != nil {
+			return err
+		}
+	}
+
 	// 同じ版の実行を、記録の作成から公開まで1つに限る。公開する記録を、ほかの実行が書き換えない。
 	unlock, err := lock(filepath.Join(recordDir, next.String()))
 	if err != nil {
@@ -530,9 +548,8 @@ func readDefault(r runner, repo string) (string, error) {
 	return name, nil
 }
 
-// checkOldLine は、今のデフォルトブランチ old が、切ろうとする線 line より古い release の線で、固定した commit sha から
-// 届かない commit を持たないことを確かめる。昇格は merge commit で基点へ入るので、届かない commit は昇格していない変更。
-func checkOldLine(r runner, decl branchdecl.Branches, old, sha, line string) error {
+// checkOldLineName は、今のデフォルトブランチ old が、切ろうとする線 line より古い release の線であることを確かめる。
+func checkOldLineName(decl branchdecl.Branches, old, line string) error {
 	role, oldV, ok := decl.ParseLine(old)
 	if !ok || role != branchdecl.RoleRelease {
 		return xerrors.Wrapf(errDefaultNotRelease, "%s。hotfix の最中なら、線を release へ戻してから打つか NEXT=none で打ってください", old)
@@ -544,23 +561,52 @@ func checkOldLine(r runner, decl branchdecl.Branches, old, sha, line string) err
 		return xerrors.Wrapf(errNewerLine, "デフォルトブランチ %s・切る線 %s", old, line)
 	}
 
+	return nil
+}
+
+// unpromoted は、origin の線 old にあって from から届かない commit を、短い sha と件名の行で返す。昇格は merge commit で
+// 基点へ入るので、届かない commit は昇格していない変更。
+func unpromoted(r runner, old, from string) ([]string, error) {
 	if err := r.run(step{name: "git", args: []string{"fetch", "origin", old}}); err != nil {
+		return nil, err
+	}
+
+	out, err := r.output("git", "log", "--format=%h %s", from+"..origin/"+old)
+	if err != nil {
+		return nil, err
+	}
+
+	var commits []string
+
+	for line := range strings.SplitSeq(out, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			commits = append(commits, line)
+		}
+	}
+
+	return commits, nil
+}
+
+// checkOldLine は、今のデフォルトブランチ old が、切ろうとする線 line より古い release の線で、from から届かない commit を
+// 持たないことを確かめる。
+func checkOldLine(r runner, decl branchdecl.Branches, old, from, line string) error {
+	if err := checkOldLineName(decl, old, line); err != nil {
 		return err
 	}
 
-	out, err := r.output("git", "rev-list", sha+"..origin/"+old)
+	commits, err := unpromoted(r, old, from)
 	if err != nil {
 		return err
 	}
 
-	if commits := strings.Fields(out); len(commits) > 0 {
-		return xerrors.Wrapf(errUnpromoted, "%s に %d 件: %s", old, len(commits), strings.Join(commits, " "))
+	if len(commits) > 0 {
+		return xerrors.Wrapf(errUnpromoted, "%s に %d 件: %s", old, len(commits), strings.Join(commits, "; "))
 	}
 
 	return nil
 }
 
-// checkLineAbsent は、線 line が origin にも手元にも無いことを確かめる。
+// checkLineAbsent は、線 line が origin に無いことを確かめる。
 func checkLineAbsent(r runner, line string) error {
 	exists, err := r.remoteBranchExists(line)
 	if err != nil {
@@ -571,27 +617,18 @@ func checkLineAbsent(r runner, line string) error {
 		return xerrors.Wrap(errBranchExists, "❌ origin のブランチ【 "+line+" 】")
 	}
 
-	local, err := r.output("git", "branch", "--list", line)
-	if err != nil {
-		return err
-	}
-
-	if strings.TrimSpace(local) != "" {
-		return xerrors.Wrap(errBranchExists, "❌ 手元のブランチ【 "+line+" 】")
-	}
-
 	return nil
 }
 
-// checkLine は、固定した commit sha から線 line を切れる状態かを確かめる。デフォルトブランチが古い release の線で、
-// 昇格していない変更を持たず、line がまだ無いこと。基点の先頭は呼び手が確かめる。
-func checkLine(r runner, decl branchdecl.Branches, repo, sha, line string) error {
+// checkLine は、from（commit か origin の ref）から線 line を切れる状態かを確かめる。デフォルトブランチが古い release の
+// 線で、from から届かない commit を持たず、line がまだ無いこと。基点の先頭は呼び手が確かめる。
+func checkLine(r runner, decl branchdecl.Branches, repo, from, line string) error {
 	old, err := readDefault(r, repo)
 	if err != nil {
 		return err
 	}
 
-	if err := checkOldLine(r, decl, old, sha, line); err != nil {
+	if err := checkOldLine(r, decl, old, from, line); err != nil {
 		return err
 	}
 
@@ -612,18 +649,40 @@ func checkBase(r runner, base, sha string) error {
 	return nil
 }
 
-// lineSteps は、固定した commit sha から線 line を切って origin へ新しく push し、リポジトリ repo のデフォルトブランチを
-// その線へ切り替える手順を返す。push は force しない。
+// checkWritePermission は、token の持ち主がリポジトリ repo へ書き込め、管理者の権限を持つことを確かめる（recorder の
+// checkPermission と同じ条件）。線の push とデフォルトブランチの切り替えの前に呼ぶ。
+func checkWritePermission(r runner, repo string) error {
+	out, err := r.output("gh", "api", "repos/"+repo, "--jq", ".permissions")
+	if err != nil {
+		return err
+	}
+
+	var perm *struct {
+		Push  bool `json:"push"`
+		Admin bool `json:"admin"`
+	}
+	if err := json.Unmarshal([]byte(out), &perm); err != nil {
+		return xerrors.Wrapf(errPermission, "%s の権限を読めません（%q）", repo, strings.TrimSpace(out))
+	}
+
+	if perm == nil || !perm.Push || !perm.Admin {
+		return xerrors.Wrapf(errPermission, "%s（%s）", repo, strings.TrimSpace(out))
+	}
+
+	return nil
+}
+
+// lineSteps は、固定した commit sha を線 line として origin へ新しく push し、リポジトリ repo のデフォルトブランチを
+// その線へ切り替える手順を返す。手元のブランチを作らず、作業ツリーに触れない。push は force しない。
 func lineSteps(repo, line, sha string) []step {
 	return []step{
-		{name: "git", args: []string{"switch", "-c", line, sha}},
-		{name: "git", args: []string{"push", "origin", line}},
+		{name: "git", args: []string{"push", "origin", sha + ":refs/heads/" + line}},
 		{name: "gh", args: []string{"repo", "edit", repo, "--default-branch", line}},
 	}
 }
 
 // cutLine は、公開したタグの commit sha から線 line を切り、デフォルトブランチにして、読み直して確かめる。ref を作る
-// 直前に、基点と古い線と line の不在を確かめ直す。ref を作った後は、デフォルトブランチの切り替えまで確かめ直さない（段が失敗すればそこで止まる）。
+// 直前に、基点と古い線と line の不在を確かめ直す。
 func cutLine(r runner, decl branchdecl.Branches, repo, base, sha, line string) error {
 	if err := checkBase(r, base, sha); err != nil {
 		return err
@@ -678,8 +737,7 @@ func afterTagError(err error, tag, kind string) error {
 }
 
 // resumeLine は、公開したタグ tag の次の線（種別 kind）の欠けた段を足す。origin のタグの commit と、Release に添えた
-// 記録を確かめ、origin の状態から段を決める。線が無ければ作成・切り替え・確かめ、線がタグの commit にあり
-// デフォルトブランチが古い線なら切り替え・確かめ、両方済みなら確かめだけ。ほかは止まる。
+// 記録を確かめ、origin の状態から段を決める（advanceLine）。
 func resumeLine(r runner, decl branchdecl.Branches, base, tag, kind string) error {
 	if err := checkNext(decl, kind, false); err != nil {
 		return err
@@ -719,8 +777,15 @@ func resumeLine(r runner, decl branchdecl.Branches, base, tag, kind string) erro
 	return nil
 }
 
-// checkPublished は、タグ tag が origin に在り、その Release に、タグの commit と版に結びつく達成の記録が添えてあることを
-// 確かめ、照らしたリポジトリとタグの commit を返す。
+// releaseNotFound は、gh が「Release が無い」と答えて失敗したかを返す。照会そのものの失敗は含めない。
+func releaseNotFound(err error) bool {
+	var exit *exec.ExitError
+
+	return xerrors.As(err, &exit) && strings.Contains(string(exit.Stderr), "release not found")
+}
+
+// checkPublished は、タグ tag が origin に在り、その公開済みの Release に、タグの commit と版に結びつく達成の記録が添えて
+// あることを確かめ、照らしたリポジトリとタグの commit を返す。
 func checkPublished(r runner, tag string) (string, string, error) {
 	repo, err := resolveRepo(r.output)
 	if err != nil {
@@ -754,22 +819,8 @@ func checkPublished(r runner, tag string) (string, string, error) {
 		return "", "", err
 	}
 
-	releases, err := r.output("gh", "release", "list", "--repo", repo, "--limit", "1000", "--json", "tagName", "--jq", ".[].tagName")
-	if err != nil {
+	if err := checkRelease(r, repo, tag); err != nil {
 		return "", "", err
-	}
-
-	if !slices.Contains(strings.Fields(releases), tag) {
-		return "", "", xerrors.Wrapf(errResumeLineRelease, "%s の Release", tag)
-	}
-
-	assets, err := r.output("gh", "release", "view", tag, "--repo", repo, "--json", "assets", "--jq", ".assets[].name")
-	if err != nil {
-		return "", "", err
-	}
-
-	if !slices.Contains(strings.Fields(assets), recordAsset) {
-		return "", "", xerrors.Wrapf(errResumeLineRelease, "%s の %s", tag, recordAsset)
 	}
 
 	body, err := r.output("gh", "release", "download", tag, "--repo", repo, "--pattern", recordAsset, "--output", "-")
@@ -789,7 +840,46 @@ func checkPublished(r runner, tag string) (string, string, error) {
 	return repo, sha, nil
 }
 
-// advanceLine は、origin の線 line とデフォルトブランチの状態から、欠けた段だけを行う。
+// checkRelease は、タグ tag の Release を名指しで読み、そのタグの、下書きでない Release に記録の asset が添えてあることを
+// 確かめる。Release が無いときは errResumeLineRelease、読めないときはその誤りを返す。
+func checkRelease(r runner, repo, tag string) error {
+	out, err := r.output("gh", "release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,assets")
+	if releaseNotFound(err) {
+		return xerrors.Wrapf(errResumeLineRelease, "%s の Release がありません", tag)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	var rel struct {
+		TagName *string `json:"tagName"`
+		IsDraft *bool   `json:"isDraft"`
+		Assets  *[]struct {
+			Name string `json:"name"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal([]byte(out), &rel); err != nil || rel.TagName == nil || rel.IsDraft == nil || rel.Assets == nil {
+		return xerrors.Wrapf(errResumeLineRelease, "%s の Release の応答を読めません（%q）", tag, strings.TrimSpace(out))
+	}
+
+	if *rel.TagName != tag || *rel.IsDraft {
+		return xerrors.Wrapf(errResumeLineRelease, "%s の Release がそのタグの公開済みの Release ではありません（タグ %s・下書き %t）", tag, *rel.TagName, *rel.IsDraft)
+	}
+
+	for _, a := range *rel.Assets {
+		if a.Name == recordAsset {
+			return nil
+		}
+	}
+
+	return xerrors.Wrapf(errResumeLineRelease, "%s の %s", tag, recordAsset)
+}
+
+// advanceLine は、origin の線 line とデフォルトブランチの状態から、欠けた段だけを行う。線が無ければ、基点の先頭が sha
+// のままで古い線に届かない commit が無いことを確かめて作成・切り替え・確かめ。線が sha に在りデフォルトブランチが古い
+// 線なら、切り替え・確かめ（古い線に届かない commit があれば、運ぶべきものとして出して続ける）。両方済みなら確かめだけ。
+// 書き込む前に、push と管理者の権限を確かめる。
 func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line string) error {
 	head, found, err := r.remoteRef("refs/heads/" + line)
 	if err != nil {
@@ -809,23 +899,32 @@ func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line strin
 	case found && def == line:
 		return verifyLine(r, repo, line, sha)
 	case found:
-		steps = steps[2:]
-	default:
-		reuse, err := localLine(r, line, sha)
+		if err := checkOldLineName(decl, def, line); err != nil {
+			return err
+		}
+
+		commits, err := unpromoted(r, def, sha)
 		if err != nil {
 			return err
 		}
 
-		if reuse {
-			steps = steps[1:]
+		if len(commits) > 0 {
+			log.Printf("⚠️ %s に、タグの commit から届かない commit が %d 件あります。Pull Request で %s へ運んでください:\n  %s",
+				def, len(commits), line, strings.Join(commits, "\n  "))
+		}
+
+		steps = steps[1:]
+	default:
+		if err := checkBase(r, base, sha); err != nil {
+			return err
+		}
+
+		if err := checkOldLine(r, decl, def, sha, line); err != nil {
+			return err
 		}
 	}
 
-	if err := checkBase(r, base, sha); err != nil {
-		return err
-	}
-
-	if err := checkOldLine(r, decl, def, sha, line); err != nil {
+	if err := checkWritePermission(r, repo); err != nil {
 		return err
 	}
 
@@ -834,29 +933,6 @@ func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line strin
 	}
 
 	return verifyLine(r, repo, line, sha)
-}
-
-// localLine は、手元の線 line が、前の実行の残りとして使えるかを返す。無ければ偽、先頭が sha なら真、ほかは errLocalLine。
-func localLine(r runner, line, sha string) (bool, error) {
-	list, err := r.output("git", "branch", "--list", line)
-	if err != nil {
-		return false, err
-	}
-
-	if strings.TrimSpace(list) == "" {
-		return false, nil
-	}
-
-	head, err := r.output("git", "rev-parse", "--verify", "refs/heads/"+line)
-	if err != nil {
-		return false, err
-	}
-
-	if strings.TrimSpace(head) != sha {
-		return false, xerrors.Wrapf(errLocalLine, "%s の先頭 %s・タグの commit %s", line, strings.TrimSpace(head), sha)
-	}
-
-	return true, nil
 }
 
 // verifyAsset は、Release に添えた記録を読み戻し、判定した記録 want と同じであることを確かめる。
@@ -1138,31 +1214,42 @@ func remoteRef(ref string) (string, bool, error) {
 }
 
 // parseLsRemote は、`git ls-remote` の出力 out から、名前がちょうど ref の行の commit を返す。剥がした行（ref^{}）が
-// あればそちらを返す。名前の末尾だけが合う別の ref は数えない。commit の形でない値は errRemoteRef。
+// あればそちらを返す。空の出力は「無い」。名前の末尾だけが合う別の ref の行は数えない。`<commit>\t<名前>` の形でない
+// 行、同じ名前で commit の違う行、剥がす前の行の無い剥がした行は errRemoteRef。
 func parseLsRemote(out, ref string) (string, bool, error) {
 	var direct, peeled string
 
 	for line := range strings.SplitSeq(out, "\n") {
-		sha, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if !ok {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
 
+		sha, name, ok := strings.Cut(line, "\t")
+		if !ok || !ghactions.FullSHA.MatchString(sha) || name == "" || strings.ContainsAny(name, " \t") {
+			return "", false, xerrors.Wrapf(errRemoteRef, "git ls-remote の行 %q を読めません", line)
+		}
+
+		var slot *string
+
 		switch name {
 		case ref:
-			direct = sha
+			slot = &direct
 		case ref + "^{}":
-			peeled = sha
+			slot = &peeled
 		default:
 			continue
 		}
 
-		if !ghactions.FullSHA.MatchString(sha) {
-			return "", false, xerrors.Wrapf(errRemoteRef, "%s の値 %q は commit の形ではありません", name, sha)
+		if *slot != "" && *slot != sha {
+			return "", false, xerrors.Wrapf(errRemoteRef, "%s が違う commit で2つあります（%s・%s）", name, *slot, sha)
 		}
+
+		*slot = sha
 	}
 
 	switch {
+	case peeled != "" && direct == "":
+		return "", false, xerrors.Wrapf(errRemoteRef, "%s^{} があり %s がありません", ref, ref)
 	case peeled != "":
 		return peeled, true, nil
 	case direct != "":
