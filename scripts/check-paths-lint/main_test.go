@@ -407,6 +407,14 @@ func Test_readRel(t *testing.T) {
 	require.ErrorIs(t, err, errUnreadable)
 }
 
+func Test_childEnv(t *testing.T) {
+	t.Parallel()
+
+	in := []string{"PATH=/bin", "GH_TOKEN=x", "GITHUB_TOKEN=y", "HOST_GITHUB_TOKEN=z", "MAKEFLAGS=-k", "MFLAGS=-k", "MAKELEVEL=1", "HOME=/h"}
+	assert.Equal(t, []string{"PATH=/bin", "HOME=/h"}, childEnv(in))
+	assert.Len(t, in, 8, "元の環境は書き換えない")
+}
+
 func Test_makeDryRun(t *testing.T) {
 	t.Parallel()
 
@@ -426,17 +434,26 @@ func Test_makeDryRun(t *testing.T) {
 
 	t.Run("make が失敗すれば errUnreadable", func(t *testing.T) {
 		t.Parallel()
-		_, err := makeDryRun(t.TempDir(), "trivy-fs")
+		_, err := makeDryRun(t.TempDir(), "docker-lint")
 		require.ErrorIs(t, err, errUnreadable)
 	})
 
-	for _, target := range []string{"docker-lint", "zizmor-sarif", "trivy-license", "py-lock-check", "node-tools-lock-check"} {
-		t.Run(target+" を起動する", func(t *testing.T) {
+	for key, target := range map[string]string{
+		"docker-lint": "docker-lint", "zizmor-sarif": "zizmor-sarif", "py-lock-check": "py-lock-check",
+		"node-tools-lock-check": "node-tools-lock-check", "trivy-fs TRIVY_FORMAT=json": "trivy-fs",
+		"trivy-fs TRIVY_FORMAT=sarif": "trivy-fs", "trivy-license TRIVY_FORMAT=json": "trivy-license",
+	} {
+		t.Run(key+" を起動する", func(t *testing.T) {
 			t.Parallel()
-			repo := writeRepo(t, map[string]string{"Makefile": target + ":\n\t@echo " + target + "\n"})
-			got, err := makeDryRun(repo, target)
+			repo := writeRepo(t, map[string]string{"Makefile": target + ":\n\t@echo " + target + " $(TRIVY_FORMAT)\n"})
+			got, err := makeDryRun(repo, key)
 			require.NoError(t, err)
-			assert.Equal(t, []string{"echo " + target}, got)
+			want := "echo " + target + " "
+			if _, v, ok := strings.Cut(key, "TRIVY_FORMAT="); ok {
+				want += v
+			}
+			require.Len(t, got, 1)
+			assert.Equal(t, strings.TrimSpace(want), strings.TrimSpace(got[0]), "workflow が渡す変数のまま展開する")
 		})
 	}
 }
@@ -445,15 +462,15 @@ func Test_premiseFindings(t *testing.T) {
 	t.Parallel()
 
 	repo := writeRepo(t, map[string]string{
-		"Makefile":                       "trivy-fs:\n\t@trivy fs a .\npy-lock-check:\n\t@sh -c 'exec \"./tmp/bin/python-tools\" lock-check -in x'\n",
+		"Makefile":                       "trivy-fs:\n\t@trivy fs a $(TRIVY_FORMAT) .\npy-lock-check:\n\t@cd x; exec \"./tmp/bin/python-tools\" lock-check -in x\n",
 		".github/workflows/w.yaml":       "jobs:\n  a:\n    steps:\n      - run: |\n          # make t\n          make t RUNNER_MODE=host\n",
 		".github/workflows/comment.yaml": "jobs:\n  a:\n    steps:\n      - name: make t RUNNER_MODE=host\n        run: |\n          # make t RUNNER_MODE=host\n          echo\n",
 	})
 	e := external{
 		check: "c",
 		dryRuns: []dryRun{
-			{target: "trivy-fs", line: "trivy fs a ."},
-			{target: "py-lock-check", line: `/python-tools" lock-check -in x'`, suffix: true},
+			{target: "trivy-fs TRIVY_FORMAT=json", line: "trivy fs a json ."},
+			{target: "py-lock-check", line: `cd x; exec "./tmp/bin/python-tools" lock-check -in x`},
 		},
 		runLines: []runLine{{".github/workflows/w.yaml", "make t RUNNER_MODE=host"}},
 	}
@@ -468,12 +485,13 @@ func Test_premiseFindings(t *testing.T) {
 	t.Run("展開と起動の行が違えば、それぞれ落とす", func(t *testing.T) {
 		t.Parallel()
 		bad := e
-		bad.dryRuns = []dryRun{{target: "trivy-fs", line: "trivy fs b ."}, {target: "py-lock-check", line: `lock-check -in y'`, suffix: true}}
+		// 末尾を同じに保ったまま前半を変えても落とす。
+		bad.dryRuns = []dryRun{{target: "trivy-fs TRIVY_FORMAT=json", line: "trivy fs b json ."}, {target: "py-lock-check", line: `exec "./tmp/bin/python-tools" lock-check -in x`}}
 		bad.runLines = []runLine{{".github/workflows/comment.yaml", "make t RUNNER_MODE=host"}}
 		got, err := premiseFindings(repo, bad)
 		require.NoError(t, err)
 		require.Len(t, got, 3)
-		assert.Contains(t, got[0].Message, "make -n trivy-fs の展開が `trivy fs b .`")
+		assert.Contains(t, got[0].Message, "make -n trivy-fs TRIVY_FORMAT=json の展開が `trivy fs b json .`")
 		assert.Contains(t, got[1].Message, "make -n py-lock-check の展開が")
 		assert.Equal(t, ".github/workflows/comment.yaml", got[2].File, "name とコメントの字面は起動ではない")
 	})
@@ -481,7 +499,7 @@ func Test_premiseFindings(t *testing.T) {
 	t.Run("展開が2行なら落とす", func(t *testing.T) {
 		t.Parallel()
 		r := writeRepo(t, map[string]string{"Makefile": "trivy-fs:\n\t@trivy fs a .\n\t@trivy fs extra .\n"})
-		got, err := premiseFindings(r, external{check: "c", dryRuns: []dryRun{{target: "trivy-fs", line: "trivy fs a ."}}})
+		got, err := premiseFindings(r, external{check: "c", dryRuns: []dryRun{{target: "trivy-fs TRIVY_FORMAT=json", line: "trivy fs a ."}}})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 	})
@@ -504,7 +522,7 @@ func Test_premiseFindings(t *testing.T) {
 
 	t.Run("make が失敗すれば errUnreadable", func(t *testing.T) {
 		t.Parallel()
-		_, err := premiseFindings(t.TempDir(), external{check: "c", dryRuns: []dryRun{{target: "trivy-fs", line: "x"}}})
+		_, err := premiseFindings(t.TempDir(), external{check: "c", dryRuns: []dryRun{{target: "docker-lint", line: "x"}}})
 		require.ErrorIs(t, err, errUnreadable)
 	})
 

@@ -47,12 +47,11 @@ var (
 )
 
 // dryRun は、入力の定義が前提とする make の target の展開です。`make -n -s <target> RUNNER_MODE=host` が1行だけを出し、
-// その行が line と一致する（suffix なら line で終わる）こと。展開は make 自身が行うので、変数の上書き・target ごとの代入・
+// その行が line と一致すること。展開は make 自身が行うので、変数の上書き・target ごとの代入・
 // コメントの継続も make の読み方のまま反映される。
 type dryRun struct {
 	target string
 	line   string
-	suffix bool
 }
 
 // runLine は、入力の定義が前提とする、workflow の step の run の中の make の起動です。前後の空白を除いた1行が text と
@@ -172,8 +171,10 @@ var externals = []external{
 		// license の走査に --license-full を足すと、license-file の analyzer が拡張子の多くのファイルを読む。
 		check: "trivy-fs",
 		dryRuns: []dryRun{
-			{target: "trivy-fs", line: "trivy fs --scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM --ignore-unfixed --exit-code 0 --skip-version-check --format table ."},
-			{target: "trivy-license", line: "trivy fs --scanners license --exit-code 0 --skip-version-check --format table ."},
+			// trivy-fs の workflow が渡す TRIVY_FORMAT（json・sarif）のまま展開する。
+			{target: "trivy-fs TRIVY_FORMAT=json", line: "trivy fs --scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM --ignore-unfixed --exit-code 0 --skip-version-check --format json ."},
+			{target: "trivy-fs TRIVY_FORMAT=sarif", line: "trivy fs --scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM --ignore-unfixed --exit-code 0 --skip-version-check --format sarif ."},
+			{target: "trivy-license TRIVY_FORMAT=json", line: "trivy fs --scanners license --exit-code 0 --skip-version-check --format json ."},
 		},
 		inputs: trivyInputs,
 	},
@@ -183,8 +184,8 @@ var externals = []external{
 		runLines: []runLine{{".github/workflows/versions-check.yaml",
 			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log"}},
 		dryRuns: []dryRun{
-			{target: "py-lock-check", line: `/python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`, suffix: true},
-			{target: "node-tools-lock-check", line: `/node-tools" lock-check -dir docker/tools/node'`, suffix: true},
+			{target: "py-lock-check", line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; go -C scripts build -o "$PWD/tmp/bin/python-tools" ./python-tools; exec "./tmp/bin/python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`},
+			{target: "node-tools-lock-check", line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; go -C scripts build -o "$PWD/tmp/bin/node-tools" ./node-tools; exec "./tmp/bin/node-tools" lock-check -dir docker/tools/node'`},
 		},
 		inputs: versionsCandidates,
 	},
@@ -296,8 +297,20 @@ func countEmpty(decl checksdecl.Decl) int {
 	return n
 }
 
+// droppedEnv は、makeDryRun が子の make へ渡さない環境変数です。親の make の旗と、GitHub の token（make -n でも
+// $(shell) の展開は走る）。
+var droppedEnv = []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GITHUB_TOKEN", "GH_TOKEN", "HOST_GITHUB_TOKEN"}
+
+// childEnv は、環境 environ から droppedEnv を除いたものを返します。
+func childEnv(environ []string) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(droppedEnv, name)
+	})
+}
+
 // makeDryRun は、リポジトリ repo で `make -n -s <target> RUNNER_MODE=host` を走らせ、出力の空でない行を返します。target は
-// externals が名指すものに限り、それぞれ字面の引数で起動する。親の make の MAKEFLAGS は子へ渡さない。
+// externals が名指すもの（workflow が渡す変数を含む）に限り、それぞれ字面の引数で起動する。droppedEnv は子へ渡さない。
 func makeDryRun(repo, target string) ([]string, error) {
 	ctx := context.Background()
 	var cmd *exec.Cmd
@@ -308,10 +321,12 @@ func makeDryRun(repo, target string) ([]string, error) {
 		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "zizmor", "RUNNER_MODE=host")
 	case "zizmor-sarif":
 		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "zizmor-sarif", "RUNNER_MODE=host")
-	case "trivy-fs":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-fs", "RUNNER_MODE=host")
-	case "trivy-license":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-license", "RUNNER_MODE=host")
+	case "trivy-fs TRIVY_FORMAT=json":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-fs", "RUNNER_MODE=host", "TRIVY_FORMAT=json")
+	case "trivy-fs TRIVY_FORMAT=sarif":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-fs", "RUNNER_MODE=host", "TRIVY_FORMAT=sarif")
+	case "trivy-license TRIVY_FORMAT=json":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-license", "RUNNER_MODE=host", "TRIVY_FORMAT=json")
 	case "py-lock-check":
 		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "py-lock-check", "RUNNER_MODE=host")
 	case "node-tools-lock-check":
@@ -320,10 +335,7 @@ func makeDryRun(repo, target string) ([]string, error) {
 		return nil, xerrors.Wrapf(errUnreadable, "make の展開を見る target %s を知りません", target)
 	}
 	cmd.Dir = repo
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return name == "MAKEFLAGS" || name == "MFLAGS" || name == "MAKELEVEL"
-	})
+	cmd.Env = childEnv(os.Environ())
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -359,8 +371,7 @@ func premiseFindings(repo string, e external) ([]lintreport.Finding, error) {
 		if err != nil {
 			return nil, err
 		}
-		ok := len(lines) == 1 && (lines[0] == d.line || (d.suffix && strings.HasSuffix(lines[0], d.line)))
-		if !ok {
+		if len(lines) != 1 || lines[0] != d.line {
 			finding("Makefile", fmt.Sprintf("make -n %s の展開が `%s` の1行ではありません（%s）", d.target, d.line, strings.Join(lines, " / ")))
 		}
 	}
