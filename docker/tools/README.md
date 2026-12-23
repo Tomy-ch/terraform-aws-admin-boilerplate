@@ -14,6 +14,9 @@
 | `go_tools` | `golang:*-bookworm` | ビルド済みの道具だけを持つ提供段。mise 本体と install のキャッシュを残さない |
 | `node_tools_builder` | `node:*-alpine` | pnpm を照合して導入し、道具を lockfile どおりに入れる段 |
 | `node_tools` | `node:*-alpine` | 入れた道具だけを持つ提供段。pnpm と curl を残さない |
+| `uv_dist` | `ghcr.io/astral-sh/uv` | uv の単体バイナリを `python_tools_builder` へ渡すだけの段 |
+| `python_tools_builder` | `python:*-slim-bookworm` | 道具を lockfile どおりに、ハッシュ照合つきで venv へ入れる段 |
+| `python_tools` | `python:*-slim-bookworm` | 入れた venv だけを持つ提供段。uv を残さない |
 
 段を分けるのは、提供段に version manager 本体と install のキャッシュを残さないためである
 （ADR-0503 決定11）。ベースイメージは digest で固定する（同 決定10）—— tag だけの参照は、
@@ -31,6 +34,7 @@
 | --- | --- |
 | `go_tools` | `terraform` を除く mise 管理の道具 —— `tflint` / `trivy` / `gitleaks` / `trufflehog` / `typos` / `editorconfig-checker` / `zizmor` / `conftest` / `opa` / `actionlint` / `shellcheck` / `hadolint` / `golangci-lint` / `govulncheck` / `lefthook` |
 | `node_tools` | `markdownlint-cli2` / `@commitlint/cli` |
+| `python_tools` | `graphify`（`graphifyy`。必須の検査の経路には載せない） |
 
 **`terraform` はここに居ない。** 人と CI が最も頻繁に叩く単一の静的バイナリであり、資格情報の
 受け渡しに境界を増やさないため、mise がホストへ入れたものを直接実行する（ADR-0503 決定5）。
@@ -60,12 +64,31 @@ lockfile の生成と照合はホストの pnpm で行う。このイメージ�
 lockfile がずれた時点でイメージ自体が組めなくなるためである。pnpm は `make host-tools-install`
 が入れる。
 
+`python_tools` も mise を持たず、install は uv が行う。node と同じく、mise はベースイメージの Python を
+認めない。PyPI の道具の段は alpine ではなく glibc（bookworm）に置く —— musl では aarch64 の wheel が揃わず、
+wheel だけでは解けない（ADR-0503 決定16）。uv は上流が配布するイメージから取り、digest は
+[`docker/images-pin.toml`](../images-pin.toml) が持つ。uv に Python を取りに行かせず
+（`UV_PYTHON_DOWNLOADS=never`）、ベースイメージの Python を使う。
+
+| 写し | 書く入口 | 守る入口 |
+| --- | --- | --- |
+| [`python/graphify.in`](../../python/graphify.in) の道具の版 | `make versions-apply` | `make versions-check` |
+| [`python/pylock.graphify.toml`](../../python/pylock.graphify.toml)（推移的な依存の版・配布物のファイル名・ハッシュ・公開時刻） | `make py-lock` | `make py-lock-check`（wheel だけか・ハッシュ・宣言との整合・推移的な依存の窓）、`make python-tools-image-check`（ハッシュの照合） |
+| Dockerfile の Python と uv のイメージの tag | `make versions-apply` | `make versions-check` |
+
+lockfile は PEP 751 の形で、配布物ごとにファイル名とハッシュと公開時刻を持つ（ADR-0503 決定15）。
+解決時は `--only-binary :all:` で wheel 以外を拒み、推移的な依存には供給網の窓を掛ける。直接の依存の窓は
+`mise.toml` に対して tool-cooldown が掛け、二重に掛けない（同 決定18）。同期は `--require-hashes` と
+`--only-binary :all:` で行う（同 決定16・17）。lockfile の生成はホストの uv で行い、照合は PyPI を引かずに
+lockfile だけを読む。uv と Python は `make host-tools-install` が入れる。
+
 ## docker-compose サービス
 
 | サービス | 段 | 用途 |
 | --- | --- | --- |
 | `go_tool_runner` | `go_tools` | `$(GO_TOOL)` が前置きとして呼ぶ |
 | `node_tool_runner` | `node_tools` | `$(NODE_TOOL)` が前置きとして呼ぶ |
+| `python_tool_runner` | `python_tools` | `$(PY_TOOL)` が前置きとして呼ぶ |
 
 `go_tool_runner` は、Go の module の cache（`/tmp/go-mod`）と build の cache（`/tmp/go-build`）を、名前付きの volume で `docker compose run --rm` の間に持ち越す。volume は compose の project（既定は checkout のディレクトリ名）ごとに分かれ、同じ名前のディレクトリの checkout どうしは共有する。別の利用者（UID）と共有すると cache に書けずに落ちうるので、分けるときは `COMPOSE_PROJECT_NAME` を変える。コンテナは起動のたびに、cache が在れば `go mod verify` で展開済みの中身を取得の時のハッシュと照らしてからコマンドを起動する。cache が空なら照らさないので、go を使わない道具は通信なしで起動できる。cache に無い依存があると（依存を足した checkout で前の volume を使うときなど）、`verify` がそれを取りに行くので通信が要り、通信できなければ go を使わない道具も起動の前に落ちる。そのときは通信できる状態で一度打つか、volume を消す。テストの成功は `GOFLAGS=-count=1` で再利用させない。volume を作り直すときは `docker compose down -v` で消す。置き場の権限はイメージが持ち、volume は最初に付けたイメージの置き場から作られる。make はコンテナを起動する前にイメージを組み直す（`docker compose build` が通ってから `docker compose run --rm -T`）ので、Dockerfile を変えた後も前のイメージの置き場から volume を作らない。前のイメージで作られた volume は、空なら、組み直したイメージで次に付けたときに置き場の権限を受け取る。ビルドのキャッシュが無いと、組み直しが道具を取り直すので通信が要る（go を使わない道具も、そのときは起動の前に落ちる）。
 

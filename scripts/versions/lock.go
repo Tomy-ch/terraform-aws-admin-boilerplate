@@ -35,14 +35,15 @@ var (
 	errLockBusy   = xerrors.New("ほかの make mise-lock が走っています")
 )
 
-// offGitHubSource は、GitHub Release の外の配布元の host と、url の path が始まるべき接頭辞の一覧です。
-type offGitHubSource struct {
+// distSource は、配布元の host と、url の path が始まるべき接頭辞の一覧です。
+type distSource struct {
 	host     string
 	prefixes []string
 }
 
-// offGitHubHosts は、GitHub Release の外から配布物を取る backend と、その配布元です。
-var offGitHubHosts = map[string]offGitHubSource{
+// distSources は、配布元を backend のキーから導けない backend と、その配布元です。
+var distSources = map[string]distSource{
+	"core:python":              {"github.com", []string{"/astral-sh/python-build-standalone/releases/download/"}},
 	"core:go":                  {"dl.google.com", []string{"/go/"}},
 	"core:node":                {"nodejs.org", []string{"/dist/"}},
 	"aqua:hashicorp/terraform": {"releases.hashicorp.com", []string{"/terraform/"}},
@@ -282,6 +283,7 @@ var shortBackends = map[string]string{
 	"shellcheck":    "aqua:koalaman/shellcheck",
 	"go":            "core:go",
 	"node":          "core:node",
+	"python":        "core:python",
 }
 
 // unverifiedSources は、配布元が照合値を公開しないので mise.lock に照合値を持てない backend と、その理由です。
@@ -300,12 +302,12 @@ var checksumRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // 束ねます。
 type sourceTables struct {
 	short, unverified, githubOwners map[string]string
-	offGitHub                       map[string]offGitHubSource
+	dist                            map[string]distSource
 }
 
-var repoTables = sourceTables{short: shortBackends, offGitHub: offGitHubHosts, unverified: unverifiedSources, githubOwners: githubOwners}
+var repoTables = sourceTables{short: shortBackends, dist: distSources, unverified: unverifiedSources, githubOwners: githubOwners}
 
-// orphanEntries は、shortBackends・offGitHubHosts・unverifiedSources・githubOwners のうち、宣言のどの道具にも当たらない
+// orphanEntries は、shortBackends・distSources・unverifiedSources・githubOwners のうち、宣言のどの道具にも当たらない
 // エントリを名指します。消えた道具のエントリが残ると、同じ名前の道具が戻ったとき、照合値の免除などが黙って
 // 掛かります。
 func orphanEntries(tools []misetoml.Entry, locked []misetoml.LockEntry, tables sourceTables) []string {
@@ -338,7 +340,7 @@ func orphanEntries(tools []misetoml.Entry, locked []misetoml.LockEntry, tables s
 		name    string
 		entries []string
 	}{
-		{"offGitHubHosts", slices.Sorted(maps.Keys(tables.offGitHub))},
+		{"distSources", slices.Sorted(maps.Keys(tables.dist))},
 		{"unverifiedSources", slices.Sorted(maps.Keys(tables.unverified))},
 	} {
 		for _, b := range table.entries {
@@ -433,7 +435,7 @@ func checkURL(backend, version, raw string, tables sourceTables) string {
 	if !versionIn(u.Path, version) {
 		return "版 " + version + " を含みません"
 	}
-	if src, ok := tables.offGitHub[backend]; ok {
+	if src, ok := tables.dist[backend]; ok {
 		if u.Host != src.host || !slices.ContainsFunc(src.prefixes, func(p string) bool { return strings.HasPrefix(u.Path, p) }) {
 			return "配布元は " + src.host + strings.Join(src.prefixes, " か "+src.host) + " です"
 		}

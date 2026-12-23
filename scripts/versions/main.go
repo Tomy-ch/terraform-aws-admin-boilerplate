@@ -18,9 +18,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,18 +42,23 @@ const (
 	nodeToolsPkg  = "docker/tools/node/package.json"
 	pnpmWorkspace = "docker/tools/node/pnpm-workspace.yaml"
 
-	// terraformTool / awsCLITool / pnpmTool は mise.toml の [tools] のキーであり、
-	// `.makefiles/host-tools.mk` が焼き込む名前でもある。
+	// 次の定数は mise.toml の [tools] のキーであり、`.makefiles/host-tools.mk` が焼き込む名前でもある。
 	terraformTool = "aqua:hashicorp/terraform"
 	awsCLITool    = "aqua:aws/aws-cli"
 	pnpmTool      = "aqua:pnpm/pnpm"
+	uvTool        = "aqua:astral-sh/uv"
 
-	// npm の道具は、宣言側のキーと写し側の名前が `npm:` の有無だけ違う。**片方から導く** ——
+	// npm・PyPI の道具は、宣言側のキーと写し側の名前が `npm:`・`pypi:` の有無だけ違う。**片方から導く** ——
 	// 2つ並べて書くと、パッケージ名を直した側だけが動く。
 	markdownlintPkg  = "markdownlint-cli2"
 	commitlintPkg    = "@commitlint/cli"
 	markdownlintTool = "npm:" + markdownlintPkg
 	commitlintTool   = "npm:" + commitlintPkg
+
+	graphifyPkg  = "graphifyy"
+	graphifyTool = "pypi:" + graphifyPkg
+	// pyToolsReqs は、uv が lockfile を解決する元の要求。extras はここが持ち、版の行は mise.toml の写しである。
+	pyToolsReqs = "python/graphify.in"
 )
 
 var (
@@ -80,6 +87,13 @@ var (
 // コメント行を除く理由（`[^#\n]*?` から `\n` を落としてはいけない理由）は bakedRe の宣言が持つ。
 func dockerFromRe(image string) *regexp.Regexp {
 	return regexp.MustCompile(`(?m)^[^#\n]*?(FROM\s+` + regexp.QuoteMeta(image) + `:)` + versionPattern + `(-[\w.-]+)`)
+}
+
+// dockerFromBareRe は、suffix を持たないタグの `FROM <image>:<version>` を捉える正規表現を返します。版の後ろは
+// digest の `@`・空白・行末のどれかで、それを第2群に取って置換で残します。`-alpine` のような suffix の付いたタグには
+// 当たりません。
+func dockerFromBareRe(image string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[^#\n]*?(FROM\s+` + regexp.QuoteMeta(image) + `:)` + versionPattern + `(@|[ \t]|$)`)
 }
 
 // bakedRe は `<前置き><錨><版><閉じ>` の形で焼き込まれた版を捉える正規表現を返します。
@@ -111,6 +125,69 @@ func npmDepRe(pkg string) *regexp.Regexp {
 }
 
 const excludeKey = "minimumReleaseAgeExclude"
+
+func pypiPkgs() []string {
+	return []string{graphifyPkg}
+}
+
+var pep503SepRe = regexp.MustCompile(`[-_.]+`)
+
+// pep503Name は、PyPI のパッケージ名を PEP 503 の正規の形（小文字で、`-`・`_`・`.` の並びを `-` 1つ）にします。
+func pep503Name(name string) string {
+	return pep503SepRe.ReplaceAllString(strings.ToLower(name), "-")
+}
+
+// pyPinRe は、要求の行 `<pkg>[<extras>]==<版>` の版を捉える正規表現を返します。名前は PEP 503 で同じになる綴り
+// （大文字・`-`・`_`・`.` の違い）にも当たり、extras は第1群に入れて置換で残します。
+func pyPinRe(pkg string) *regexp.Regexp {
+	parts := strings.Split(pep503Name(pkg), "-")
+	for i, p := range parts {
+		parts[i] = regexp.QuoteMeta(p)
+	}
+
+	return regexp.MustCompile(`(?mi)^(` + strings.Join(parts, `[-_.]+`) + `(?:\[[a-z0-9._,-]+\])?==)` + versionPattern + `$`)
+}
+
+// pyReqLineRe は、pyToolsReqs に置いてよい要求の行の形です。
+var pyReqLineRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[A-Za-z0-9._,-]+\])?==` + versionPattern + `$`)
+
+// checkPyToolsReqs は、pyToolsReqs の要求が、空行とコメントを除いてどれも `<pkg>[<extras>]==<版>` の形で、名前の
+// 集合が pypiPkgs とちょうど同じで、同じ名前が2度現れないことを検めます。**宣言に無い要求や、`-r`・`--index-url`
+// のような option の行を足すと、mise.toml の版の宣言も tool-cooldown の gate も経ずにイメージへ入る** —— 版の写しの
+// rule は知っている名前の `==` の行しか見ない。
+func checkPyToolsReqs(path string) error {
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return xerrors.Wrap(err, pyToolsReqs)
+	}
+	seen := map[string]bool{}
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimRight(line, "\r\n")
+		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		m := pyReqLineRe.FindStringSubmatch(line)
+		if m == nil {
+			return xerrors.Wrapf(errShape, "%s: `<pkg>[<extras>]==<版>` の形でない行があります: %q", pyToolsReqs, line)
+		}
+		name := pep503Name(m[1])
+		if seen[name] {
+			return xerrors.Wrapf(errShape, "%s: %s の要求が2つあります", pyToolsReqs, name)
+		}
+		seen[name] = true
+	}
+	got := slices.Sorted(maps.Keys(seen))
+	want := make([]string, 0, len(pypiPkgs()))
+	for _, p := range pypiPkgs() {
+		want = append(want, pep503Name(p))
+	}
+	sort.Strings(want)
+	if !slices.Equal(got, want) {
+		return xerrors.Wrap(errShape, fmt.Sprintf("%s: 要求が %v、宣言は %v", pyToolsReqs, got, want))
+	}
+
+	return nil
+}
 
 func npmPkgs() []string {
 	pkgs := []string{markdownlintPkg, commitlintPkg}
@@ -150,10 +227,6 @@ func checkNodeToolsDeps(path string) error {
 	return nil
 }
 
-// checkDisableTools は、mise.toml の [settings] の disable_tools が npm の道具とちょうど同じ集合で
-// あることを検めます。**npm の道具が外れていないと、mise がリポジトリの lockfile を読まずに
-// 推移的な依存を解決し直して入れる**（ADR-0503 決定1）。余りは、宣言した道具を mise の外へ
-// 黙って落とす。
 // layerDeclFile は、層の検査の宣言です。最上位の terraform_pin に mise.toml の Terraform の版を写します。
 const layerDeclFile = "conftest/hcl/layer/decl.json"
 
@@ -180,26 +253,39 @@ func checkLayerPin(path string) error {
 	return nil
 }
 
-func checkDisableTools(path string) error {
+// checkDisableTools は、mise.toml の [settings] の disable_tools が、[tools] が宣言する `npm:` と `pypi:` の道具と
+// ちょうど同じ集合であることを検め、外した道具の数を返します。**npm・pypi の道具が外れていないと、mise が
+// リポジトリの lockfile を読まずに推移的な依存を解決し直して入れる**（ADR-0503 決定1）。余りは、宣言した道具を
+// mise の外へ黙って落とす。外す道具が1つも無い宣言は、何も照らしていないので落とす。
+func checkDisableTools(path string) (int, error) {
+	entries, err := misetoml.ParseFile(path)
+	if err != nil {
+		return 0, err
+	}
 	tools, found, err := misetoml.DisableToolsFile(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !found {
-		return xerrors.Wrap(errShape, miseFile+" の [settings] に disable_tools がありません")
+		return 0, xerrors.Wrap(errShape, miseFile+" の [settings] に disable_tools がありません")
 	}
-	got := append([]string(nil), tools...)
-	sort.Strings(got)
-	want := make([]string, 0, len(npmPkgs()))
-	for _, p := range npmPkgs() {
-		want = append(want, "npm:"+p)
+	var want []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Key, "npm:") || strings.HasPrefix(e.Key, "pypi:") {
+			want = append(want, e.Key)
+		}
+	}
+	if len(want) == 0 {
+		return 0, xerrors.Wrap(errShape, miseFile+" の [tools] に npm・pypi の道具がありません")
 	}
 	sort.Strings(want)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		return xerrors.Wrap(errShape, fmt.Sprintf("%s: disable_tools が %v、npm の道具は %v", miseFile, got, want))
+	got := append([]string(nil), tools...)
+	sort.Strings(got)
+	if !slices.Equal(got, want) {
+		return 0, xerrors.Wrap(errShape, fmt.Sprintf("%s: disable_tools が %v、npm・pypi の道具は %v", miseFile, got, want))
 	}
 
-	return nil
+	return len(got), nil
 }
 
 // excludeBlock は、package.json へ版を書く npm の道具を窓から外す一覧を返します。名前を
@@ -264,11 +350,14 @@ func shellVarRe(name string) *regexp.Regexp {
 type declared struct {
 	Go           string
 	Node         string
+	Python       string
 	Terraform    string
 	AWSCLI       string
 	Pnpm         string
+	UV           string
 	Markdownlint string
 	Commitlint   string
+	Graphify     string
 }
 
 // rule は、1つのファイルの中で正規表現に一致した箇所を1つの版へ揃える単位。
@@ -343,7 +432,11 @@ func applyAll(root string, dryRun bool, out io.Writer) error {
 	if err := checkNodeToolsDeps(filepath.Join(root, nodeToolsPkg)); err != nil {
 		return err
 	}
-	if err := checkDisableTools(filepath.Join(root, miseFile)); err != nil {
+	if err := checkPyToolsReqs(filepath.Join(root, pyToolsReqs)); err != nil {
+		return err
+	}
+	disabled, err := checkDisableTools(filepath.Join(root, miseFile))
+	if err != nil {
 		return err
 	}
 	if err := checkLayerPin(filepath.Join(root, layerDeclFile)); err != nil {
@@ -360,8 +453,8 @@ func applyAll(root string, dryRun bool, out io.Writer) error {
 		// **照合した宣言をすべて名乗る。** 一部しか挙げないと、表から落ちた宣言があっても
 		// 報告は同じ形で緑を返す。
 		fmt.Fprintf(out,
-			"✅ versions: go %s / node %s / terraform %s / aws-cli %s / pnpm %s（host-tools.mk） / markdownlint %s / commitlint %s / pnpm の窓 %d 日 の写しが宣言と一致し、npm の道具 %d 件を mise の install から外しています\n",
-			v.Go, v.Node, v.Terraform, v.AWSCLI, v.Pnpm, v.Markdownlint, v.Commitlint, cooldown.RegistryWindowDays, len(npmPkgs()))
+			"✅ versions: go %s / node %s / python %s / terraform %s / aws-cli %s / pnpm %s / uv %s（host-tools.mk） / markdownlint %s / commitlint %s / graphify %s / pnpm の窓 %d 日 の写しが宣言と一致し、npm・pypi の道具 %d 件を mise の install から外しています\n",
+			v.Go, v.Node, v.Python, v.Terraform, v.AWSCLI, v.Pnpm, v.UV, v.Markdownlint, v.Commitlint, v.Graphify, cooldown.RegistryWindowDays, disabled)
 
 		return nil
 	}
@@ -396,17 +489,23 @@ func rules(v declared) []rule {
 	return []rule{
 		{label: "golang イメージ", file: toolsDockerfile, re: dockerFromRe("golang"), version: v.Go, count: 2},
 		{label: "node イメージ", file: toolsDockerfile, re: dockerFromRe("node"), version: v.Node, count: 2},
+		{label: "python イメージ", file: toolsDockerfile, re: dockerFromRe("python"), version: v.Python, count: 2},
+		{label: "uv イメージ", file: toolsDockerfile, re: dockerFromBareRe("ghcr.io/astral-sh/uv"), version: v.UV, count: 1},
 		{label: "go ディレクティブ", file: "scripts/go.mod", re: goDirectiveRe, version: v.Go, count: 1},
 		{label: "terraform の導入", file: hostToolsMk, re: miseInstallRe(terraformTool), version: v.Terraform, count: 1},
 		{label: "AWS CLI の導入", file: hostToolsMk, re: miseInstallRe(awsCLITool), version: v.AWSCLI, count: 1},
 		{label: "pnpm の導入", file: hostToolsMk, re: miseInstallRe(pnpmTool), version: v.Pnpm, count: 1},
+		{label: "python の導入", file: hostToolsMk, re: miseInstallRe("python"), version: v.Python, count: 1},
+		{label: "uv の導入", file: hostToolsMk, re: miseInstallRe(uvTool), version: v.UV, count: 1},
 		{label: "層の検査の terraform の pin", file: layerDecl, re: topLevelJSONRe("terraform_pin"), version: v.Terraform, count: 1},
 		// ベースイメージの実ランタイムと突き合わせる側の値（ADR-0503 決定3）。イメージの
-		// タグ（golang / node イメージの行）が合っていても、tag が指す中身がずれていればこちらが落とす。
+		// タグの行が合っていても、tag が指す中身がずれていればこちらが落とす。
 		{label: "go の照合値", file: toolsDockerfile, re: shellVarRe("declared_go"), version: v.Go, count: 1},
 		{label: "node の照合値", file: toolsDockerfile, re: shellVarRe("declared_node"), version: v.Node, count: 1},
+		{label: "python の照合値", file: toolsDockerfile, re: shellVarRe("declared_python"), version: v.Python, count: 1},
 		{label: "markdownlint の導入", file: nodeToolsPkg, re: npmDepRe(markdownlintPkg), version: v.Markdownlint, count: 1},
 		{label: "commitlint の導入", file: nodeToolsPkg, re: npmDepRe(commitlintPkg), version: v.Commitlint, count: 1},
+		{label: "graphify の導入", file: pyToolsReqs, re: pyPinRe(graphifyPkg), version: v.Graphify, count: 1},
 		{label: "pnpm の供給網の窓", file: pnpmWorkspace, re: bakedRe("minimumReleaseAge: ", "\n"),
 			version: strconv.Itoa(cooldown.RegistryWindowDays * minutesPerDay), count: 1},
 		{label: "pnpm の窓の除外", file: pnpmWorkspace, blockKey: excludeKey, block: excludeBlock(), count: 1},
@@ -518,11 +617,14 @@ func parseMise(path string) (declared, error) {
 	}{
 		{"go", &v.Go},
 		{"node", &v.Node},
+		{"python", &v.Python},
 		{terraformTool, &v.Terraform},
 		{awsCLITool, &v.AWSCLI},
 		{pnpmTool, &v.Pnpm},
+		{uvTool, &v.UV},
 		{markdownlintTool, &v.Markdownlint},
 		{commitlintTool, &v.Commitlint},
+		{graphifyTool, &v.Graphify},
 	} {
 		// **宣言が欠けていたらそこで止める。** 空のまま進むと、写しを空の版で書き潰す。
 		version, ok := misetoml.Lookup(entries, d.name)

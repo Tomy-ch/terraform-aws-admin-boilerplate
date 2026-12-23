@@ -193,3 +193,54 @@ USER 65534:65534
 
 ENTRYPOINT []
 CMD []
+
+# ==============================================================================
+# python_tools_builder: uv で道具を lockfile どおりに入れる
+# ==============================================================================
+# PyPI の道具は glibc の段に置く。musl（alpine）では aarch64 の wheel が揃わず、wheel だけで解けない
+# （ADR-0503 決定16）。uv は上流が配布するイメージから取り、digest は docker/images-pin.toml が持つ。
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv_dist
+
+FROM python:3.14.10-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS python_tools_builder
+
+# pipefail 付きのシェルへ切り替える理由は go_tools_builder 段の SHELL 直上が持つ。
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+COPY --from=uv_dist /uv /usr/local/bin/uv
+
+# uv に Python を取りに行かせない。使うのはベースイメージの Python である。
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_NO_CACHE=1
+
+# ハッシュ照合つきで、wheel だけを入れる根拠は ADR-0503 決定15-17。lockfile は make py-lock が作る。
+WORKDIR /opt/python-tools
+COPY python/pylock.graphify.toml ./
+RUN uv venv --no-config --python /usr/local/bin/python3 /opt/python-tools/venv \
+    && uv pip sync --no-config --require-hashes --only-binary :all: --python /opt/python-tools/venv/bin/python pylock.graphify.toml
+
+# ==============================================================================
+# python_tools: PyPI エコシステムの道具
+# ==============================================================================
+# uv はこの段へ持ち込まない（ADR-0503 決定11）。
+FROM python:3.14.10-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS python_tools
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+RUN set -eu; \
+    declared_python="3.14.10"; \
+    actual_python="$(python3 -c 'import platform; print(platform.python_version())')"; \
+    [ "$declared_python" = "$actual_python" ] || { \
+      echo "Python の版がずれています: 宣言=$declared_python / ベースイメージ=$actual_python" >&2; \
+      echo "docker/tools/Dockerfile の FROM と mise.toml の python を揃えてください（make versions-apply）" >&2; exit 1; }
+
+# venv は builder 段と同じパスの Python を指すので、同じベースイメージの同じパスへ置く。
+COPY --from=python_tools_builder /opt/python-tools/venv /opt/python-tools/venv
+ENV PATH="/opt/python-tools/venv/bin:$PATH"
+
+WORKDIR /app
+
+# root で動かさない理由は go_tools 段の USER 直上が持つ。
+USER 65534:65534
+
+ENTRYPOINT []
+CMD []

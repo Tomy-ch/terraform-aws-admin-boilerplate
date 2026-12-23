@@ -1,0 +1,534 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
+	"terraform-aws-boilerplate/scripts/lib/toolrun"
+	"terraform-aws-boilerplate/scripts/lib/toolrun/tooltest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	// pyVersionScript は、venv の python なら VENV_PY（無ければ 3.14.10）を、それ以外（PATH のインタプリタ）なら 3.14.10 を出す。
+	pyVersionScript = `case "$1" in */venv/bin/python) echo "${VENV_PY:-3.14.10}" ;; *) echo 3.14.10 ;; esac`
+	venvScript      = `mkdir -p "$2/bin" && : > "$2/bin/python"`
+	// syncScript は、lockfile を読めることを確かめてから venv/bin に道具を置く。
+	syncScript = `grep -q 'lock-version' "$2" || exit 7
+bin=$(dirname "$1") && printf '#!/bin/sh\n' > "$bin/graphify" && chmod +x "$bin/graphify" && echo synced`
+)
+
+type execEnv struct {
+	d        deps
+	f        *fakeTools
+	stderr   *bytes.Buffer
+	lockfile string
+	venv     string
+	lock     string
+	call     *execCall
+}
+
+type execCall struct {
+	bin        string
+	argv       []string
+	env        []string
+	lockExists bool
+}
+
+// execSetup は、mise.toml・lockfile・venv の置き場と、段ごとの台本の偽の道具を用意します。lookPath は
+// /fake/python3.14 を返し、引いた名前を lookups に控える。
+func execSetup(t *testing.T, scripts map[string]string) (*execEnv, *[]string) {
+	t.Helper()
+	wd := miseDir(t, "3.14.10")
+	lockfile := filepath.Join(t.TempDir(), "pylock.graphify.toml")
+	require.NoError(t, os.WriteFile(lockfile, []byte(fixtureLock), 0o600))
+	root := t.TempDir()
+	e := &execEnv{
+		f:        &fakeTools{scripts: scripts},
+		stderr:   &bytes.Buffer{},
+		lockfile: lockfile,
+		venv:     filepath.Join(root, "python-tools", "venv"),
+		lock:     filepath.Join(root, "locks", "l"),
+		call:     &execCall{},
+	}
+	e.d = testDeps(e.f, e.stderr)
+	e.d.wd = func() (string, error) { return wd, nil }
+	var lookups []string
+	e.d.lookPath = func(file string) (string, error) {
+		lookups = append(lookups, file)
+
+		return "/fake/" + file, nil
+	}
+	e.d.execTool = func(bin string, argv, env []string) error {
+		e.call.bin, e.call.argv, e.call.env = bin, argv, env
+		_, err := os.Stat(e.lock)
+		e.call.lockExists = err == nil
+
+		return nil
+	}
+
+	return e, &lookups
+}
+
+func allScripts() map[string]string {
+	return map[string]string{stepPyVersion: pyVersionScript, stepVenv: venvScript, stepSync: syncScript}
+}
+
+func Test_runExec(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	args := func(e *execEnv, rest ...string) []string {
+		return append([]string{"-lockfile", e.lockfile, "-venv", e.venv, "-lock", e.lock}, rest...)
+	}
+	t.Run("venv を作って同期してから venv の道具を引数と環境ごと起動し、lock は起動の前に返す", func(t *testing.T) {
+		t.Parallel()
+		e, lookups := execSetup(t, allScripts())
+		require.NoError(t, runExec(ctx, args(e, "graphify", "extract", "."), e.d))
+		bin := filepath.Join(e.venv, "bin", "graphify")
+		assert.Equal(t, bin, e.call.bin)
+		assert.Equal(t, []string{bin, "extract", "."}, e.call.argv)
+		assert.Equal(t, os.Environ(), e.call.env)
+		assert.False(t, e.call.lockExists)
+		assert.Equal(t, []string{"python3.14"}, *lookups)
+		assert.Equal(t, []string{stepPyVersion, stepVenv, stepPyVersion, stepSync}, e.f.called())
+		sync := e.f.call(t, stepSync)
+		assert.Equal(t, filepath.Join(e.venv, "bin", "python"), sync.operands[0])
+		assert.Equal(t, e.lockfile, sync.operands[1])
+		assert.Equal(t, "UV_PYTHON_DOWNLOADS=never", sync.env[len(sync.env)-1])
+		assert.Contains(t, e.stderr.String(), "synced")
+	})
+	t.Run("同期が落ちたら道具を起動せず、uv の出力を stderr へ流し、lock を返す", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepSync] = "echo 'hash mismatch' >&2; exit 2"
+		e, _ := execSetup(t, s)
+		e.d.execTool = func(string, []string, []string) error { t.Fatal("起動された"); return nil }
+		err := runExec(ctx, args(e, "graphify"), e.d)
+		require.ErrorIs(t, err, errSync)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, e.stderr.String(), "hash mismatch")
+		assert.NoDirExists(t, e.lock)
+	})
+	t.Run("同期の後に道具が無ければ PATH を引かずに落ちる", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepSync] = "true"
+		e, lookups := execSetup(t, s)
+		e.d.execTool = func(string, []string, []string) error { t.Fatal("起動された"); return nil }
+		require.ErrorIs(t, runExec(ctx, args(e, "graphify"), e.d), errNoTool)
+		assert.Equal(t, []string{"python3.14"}, *lookups)
+	})
+	t.Run("道具の名前がディレクトリなら落ちる", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepSync] = `mkdir -p "$(dirname "$1")/graphify"`
+		e, _ := execSetup(t, s)
+		require.ErrorIs(t, runExec(ctx, args(e, "graphify"), e.d), errNoTool)
+	})
+	t.Run("同期の間に中断されたら道具を起動しない", func(t *testing.T) {
+		t.Parallel()
+		cctx, cancel := context.WithCancel(ctx)
+		e, _ := execSetup(t, allScripts())
+		f := e.f
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			cmd := f.tool(c, dir, env, step, operands...)
+			if step == stepSync {
+				cancel()
+			}
+
+			return cmd
+		}
+		e.d.execTool = func(string, []string, []string) error { t.Fatal("起動された"); return nil }
+		require.ErrorIs(t, runExec(cctx, args(e, "graphify"), e.d), errInterrupted)
+	})
+	t.Run("起動に失敗したらそのエラーを返す", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		sentinel := errors.New("exec failed")
+		e.d.execTool = func(string, []string, []string) error { return sentinel }
+		require.ErrorIs(t, runExec(ctx, args(e, "graphify"), e.d), sentinel)
+	})
+	for name, a := range map[string][]string{
+		"-lockfile が無い":   {"-venv", "/v", "-lock", "/l", "t"},
+		"-lockfile が相対パス": {"-lockfile", "p", "-venv", "/v", "-lock", "/l", "t"},
+		"-venv が無い":       {"-lockfile", "/p", "-lock", "/l", "t"},
+		"-venv が相対パス":     {"-lockfile", "/p", "-venv", "v", "-lock", "/l", "t"},
+		"-lock が無い":       {"-lockfile", "/p", "-venv", "/v", "t"},
+		"-lock が相対パス":     {"-lockfile", "/p", "-venv", "/v", "-lock", "l", "t"},
+		"道具の名前が無い":        {"-lockfile", "/p", "-venv", "/v", "-lock", "/l"},
+		"知らないフラグ":         {"-x", "-lockfile", "/p", "-venv", "/v", "-lock", "/l", "t"},
+	} {
+		t.Run(name+"なら usage で落ちる", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeTools{}
+			require.ErrorIs(t, runExec(ctx, a, testDeps(f, io.Discard)), errExecUsage)
+			assert.Empty(t, f.called())
+		})
+	}
+	t.Run("PEP 751 の名前でない -lockfile は写さずに同期の前に落ちる", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeTools{}
+		err := runExec(ctx, []string{"-lockfile", "/r/graphify.pylock.toml", "-venv", "/v", "-lock", "/l", "graphify"}, testDeps(f, io.Discard))
+		require.ErrorIs(t, err, errLockfileName)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Empty(t, f.called())
+	})
+	for _, tool := range []string{"../x", "a/b", ".", "..", ""} {
+		t.Run("道具の名前 "+tool+" は同期の前に落ちる", func(t *testing.T) {
+			t.Parallel()
+			f := &fakeTools{}
+			require.ErrorIs(t, runExec(ctx, []string{"-lockfile", "/pylock.toml", "-venv", "/v", "-lock", "/l", "--", tool}, testDeps(f, io.Discard)), errToolName)
+			assert.Empty(t, f.called())
+		})
+	}
+}
+
+func Test_syncLocked(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	withVenv := func(t *testing.T, e *execEnv) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Join(e.venv, "bin"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(e.venv, "bin", "python"), nil, 0o600))
+	}
+	t.Run("宣言の版の venv が在れば作り直さずに同期し、uv の出力は stderr へ流し、stdin を渡さない", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepSync] = "echo out; echo err >&2; if read x; then echo got-$x; fi"
+		e, lookups := execSetup(t, s)
+		withVenv(t, e)
+		require.NoError(t, syncLocked(ctx, e.lockfile, e.venv, e.lock, e.d))
+		assert.Equal(t, []string{stepPyVersion, stepSync}, e.f.called())
+		assert.Empty(t, *lookups)
+		assert.Contains(t, e.stderr.String(), "out")
+		assert.Contains(t, e.stderr.String(), "err")
+		assert.NotContains(t, e.stderr.String(), "got-payload")
+		assert.NoDirExists(t, e.lock)
+	})
+	t.Run("lock を取れなければ venv にも uv にも触れない", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		require.NoError(t, os.MkdirAll(e.lock, 0o750))
+		require.ErrorIs(t, syncLocked(ctx, e.lockfile, e.venv, e.lock, e.d), errLockBusy)
+		assert.Empty(t, e.f.called())
+		assert.NoDirExists(t, e.venv)
+	})
+	t.Run("mise.toml が python を宣言しなければ lock を取らずに落ちる", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		noPython := miseDir(t, "")
+		e.d.wd = func() (string, error) { return noPython, nil }
+		require.ErrorIs(t, syncLocked(ctx, e.lockfile, e.venv, e.lock, e.d), errMisePython)
+		assert.Empty(t, e.f.called())
+		assert.NoDirExists(t, filepath.Dir(e.lock))
+	})
+	t.Run("lockfile を写さずにそのパスで uv へ渡し、uv が読めずに落ちれば errSync で lock を返す", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		withVenv(t, e)
+		missing := filepath.Join(t.TempDir(), "pylock.toml")
+		err := syncLocked(ctx, missing, e.venv, e.lock, e.d)
+		require.ErrorIs(t, err, errSync)
+		assert.Equal(t, missing, e.f.call(t, stepSync).operands[1])
+		assert.NoDirExists(t, e.lock)
+	})
+	t.Run("uv を起動できなければ ErrTool で不成立（2）", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		withVenv(t, e)
+		f := e.f
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			if step == stepSync {
+				return tooltest.Missing(c, dir, env, step)
+			}
+
+			return f.tool(c, dir, env, step, operands...)
+		}
+		err := syncLocked(ctx, e.lockfile, e.venv, e.lock, e.d)
+		require.ErrorIs(t, err, toolrun.ErrTool)
+		assert.Equal(t, 2, exitCode(err))
+	})
+	t.Run("同期の途中で中断されたら uv を止め、lock を返して中断として落ちる", func(t *testing.T) {
+		t.Parallel()
+		cctx, cancel := context.WithCancel(ctx)
+		s := allScripts()
+		s[stepSync] = `touch "$(dirname "$1")/started"; exec sleep 30`
+		e, _ := execSetup(t, s)
+		withVenv(t, e)
+		go func() {
+			for {
+				if _, err := os.Stat(filepath.Join(e.venv, "bin", "started")); err == nil {
+					cancel()
+
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		start := time.Now()
+		require.ErrorIs(t, syncLocked(cctx, e.lockfile, e.venv, e.lock, e.d), errInterrupted)
+		assert.Less(t, time.Since(start), 10*time.Second)
+		assert.NoDirExists(t, e.lock)
+	})
+}
+
+func Test_ensureVenv(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	t.Run("venv の python が宣言の版なら PATH を引かず作り直さない", func(t *testing.T) {
+		t.Parallel()
+		e, lookups := execSetup(t, allScripts())
+		require.NoError(t, os.MkdirAll(filepath.Join(e.venv, "bin"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(e.venv, "bin", "python"), nil, 0o600))
+		require.NoError(t, ensureVenv(ctx, e.venv, "3.14.10", "3.14", e.d))
+		assert.Equal(t, []string{stepPyVersion}, e.f.called())
+		assert.Empty(t, *lookups)
+	})
+	t.Run("venv が無ければ PATH の python<major.minor> を確かめてから、その絶対パスで作る", func(t *testing.T) {
+		t.Parallel()
+		e, lookups := execSetup(t, allScripts())
+		require.NoError(t, ensureVenv(ctx, e.venv, "3.14.10", "3.14", e.d))
+		assert.Equal(t, []string{"python3.14"}, *lookups)
+		assert.Equal(t, []string{stepPyVersion, stepVenv, stepPyVersion}, e.f.called())
+		v := e.f.call(t, stepVenv)
+		assert.Equal(t, []string{"/fake/python3.14", e.venv}, v.operands)
+		assert.Equal(t, "UV_PYTHON_DOWNLOADS=never", v.env[len(v.env)-1])
+		assert.Equal(t, []string{"/fake/python3.14"}, e.f.call(t, stepPyVersion).operands)
+		assert.FileExists(t, filepath.Join(e.venv, "bin", "python"))
+	})
+	t.Run("venv の python の版が違えば作り直す", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		// 作り直した後は宣言の版を返す。
+		s[stepPyVersion] = `if [ -e "$(dirname "$1")/recreated" ]; then echo 3.14.10; else ` + pyVersionScript + `; fi`
+		s[stepVenv] = venvScript + ` && : > "$2/bin/recreated"`
+		e, lookups := execSetup(t, s)
+		require.NoError(t, os.MkdirAll(filepath.Join(e.venv, "bin"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(e.venv, "bin", "python"), nil, 0o600))
+		e.d.tool = withEnv(e.f, "VENV_PY=3.14.9")
+		require.NoError(t, ensureVenv(ctx, e.venv, "3.14.10", "3.14", e.d))
+		assert.Equal(t, []string{"python3.14"}, *lookups)
+		assert.Equal(t, []string{stepPyVersion, stepPyVersion, stepVenv, stepPyVersion}, e.f.called())
+	})
+	t.Run("PATH にインタプリタが無ければ venv を作らずに落ちる", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		e.d.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+		err := ensureVenv(ctx, e.venv, "3.14.10", "3.14", e.d)
+		require.ErrorIs(t, err, errNoInterpreter)
+		assert.Contains(t, err.Error(), "python3.14")
+		assert.Empty(t, e.f.called())
+	})
+	t.Run("PATH のインタプリタの版が宣言と違えば venv を作らずに落ちる", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepPyVersion] = "echo 3.14.9"
+		e, _ := execSetup(t, s)
+		err := ensureVenv(ctx, e.venv, "3.14.10", "3.14", e.d)
+		require.ErrorIs(t, err, errPythonVersion)
+		assert.Contains(t, err.Error(), "/fake/python3.14 は 3.14.9、宣言は 3.14.10")
+		assert.NotContains(t, e.f.called(), stepVenv)
+	})
+	t.Run("uv venv が落ちれば errVenv で不成立（2）", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepVenv] = "exit 3"
+		e, _ := execSetup(t, s)
+		err := ensureVenv(ctx, e.venv, "3.14.10", "3.14", e.d)
+		require.ErrorIs(t, err, errVenv)
+		assert.Contains(t, err.Error(), "exit status 3")
+		assert.Equal(t, 2, exitCode(err))
+	})
+	t.Run("作った venv の python の版が宣言と違えば落ちる", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		e.d.tool = withEnv(e.f, "VENV_PY=3.14.9")
+		err := ensureVenv(ctx, e.venv, "3.14.10", "3.14", e.d)
+		require.ErrorIs(t, err, errPythonVersion)
+		assert.Contains(t, err.Error(), "作った venv の python は 3.14.9")
+	})
+	t.Run("venv の親を作れなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		file := filepath.Join(t.TempDir(), "f")
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+		err := ensureVenv(ctx, filepath.Join(file, "venv"), "3.14.10", "3.14", e.d)
+		require.ErrorIs(t, err, syscall.ENOTDIR)
+		assert.NotContains(t, e.f.called(), stepVenv)
+	})
+	t.Run("venv の python の版を確かめる途中で中断されたら中断として落ちる", func(t *testing.T) {
+		t.Parallel()
+		cctx, cancel := context.WithCancel(ctx)
+		e, lookups := execSetup(t, allScripts())
+		require.NoError(t, os.MkdirAll(filepath.Join(e.venv, "bin"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(e.venv, "bin", "python"), nil, 0o600))
+		f := e.f
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			cmd := f.tool(c, dir, env, step, operands...)
+			cancel()
+
+			return cmd
+		}
+		require.ErrorIs(t, ensureVenv(cctx, e.venv, "3.14.10", "3.14", e.d), errInterrupted)
+		assert.Empty(t, *lookups)
+	})
+}
+
+// withEnv は、f の台本に環境変数 kv を足して起動する toolFunc を返します。
+func withEnv(f *fakeTools, kv string) toolFunc {
+	return func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+		cmd := f.tool(c, dir, env, step, operands...)
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
+		}
+		cmd.Env = append(cmd.Env, kv)
+
+		return cmd
+	}
+}
+
+func Test_pythonVersion(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	t.Run("インタプリタを operand で渡し、報告した版の前後の空白を落として返し、stdin を渡さない", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeTools{scripts: map[string]string{stepPyVersion: `if read x; then echo got-$x; fi; printf '  3.14.10\n\n'`}}
+		got, err := pythonVersion(ctx, "/x/python3.14", testDeps(f, io.Discard))
+		require.NoError(t, err)
+		assert.Equal(t, "3.14.10", got)
+		assert.Equal(t, []string{"/x/python3.14"}, f.call(t, stepPyVersion).operands)
+	})
+	t.Run("インタプリタが非0で終われば出力を添えて落ちる", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeTools{scripts: map[string]string{stepPyVersion: "echo broken >&2; exit 1"}}
+		_, err := pythonVersion(ctx, "/x/python3.14", testDeps(f, io.Discard))
+		require.ErrorIs(t, err, errPythonVersion)
+		assert.Contains(t, err.Error(), "broken")
+	})
+	t.Run("インタプリタを起動できなければ ErrTool", func(t *testing.T) {
+		t.Parallel()
+		d := testDeps(&fakeTools{}, io.Discard)
+		d.tool = tooltest.Missing
+		_, err := pythonVersion(ctx, "/x/python3.14", d)
+		require.ErrorIs(t, err, toolrun.ErrTool)
+	})
+	t.Run("途中で中断されたら中断として落ちる", func(t *testing.T) {
+		t.Parallel()
+		cctx, cancel := context.WithCancel(ctx)
+		f := &fakeTools{scripts: map[string]string{stepPyVersion: "exec sleep 30"}}
+		d := testDeps(f, io.Discard)
+		d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			cmd := f.tool(c, dir, env, step, operands...)
+			cancel()
+
+			return cmd
+		}
+		_, err := pythonVersion(cctx, "/x/python3.14", d)
+		require.ErrorIs(t, err, errInterrupted)
+	})
+}
+
+func Test_acquireLock(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	t.Run("lock を作り、release で消す。release は2回呼んでよい", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "a", "b", "l")
+		release, err := acquireLock(ctx, lock, testDeps(&fakeTools{}, io.Discard))
+		require.NoError(t, err)
+		assert.DirExists(t, lock)
+		release()
+		release()
+		assert.NoDirExists(t, lock)
+	})
+	t.Run("errLockBusy の文言の2分と待ちの合計が合う", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 2*time.Minute, lockPoll*lockTries)
+	})
+	t.Run("他が持つ lock は 599 回待ってから落ち、他の lock を消さない", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "l")
+		require.NoError(t, os.Mkdir(lock, 0o750))
+		d := testDeps(&fakeTools{}, io.Discard)
+		var waits int
+		d.sleep = func(p time.Duration) {
+			assert.Equal(t, lockPoll, p)
+			waits++
+		}
+		_, err := acquireLock(ctx, lock, d)
+		require.ErrorIs(t, err, errLockBusy)
+		assert.Equal(t, lockTries-1, waits)
+		assert.DirExists(t, lock)
+	})
+	t.Run("最後の試行の前に他が lock を返せば取れる", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "l")
+		require.NoError(t, os.Mkdir(lock, 0o750))
+		d := testDeps(&fakeTools{}, io.Discard)
+		var waits int
+		d.sleep = func(time.Duration) {
+			waits++
+			if waits == lockTries-1 {
+				require.NoError(t, os.Remove(lock))
+			}
+		}
+		release, err := acquireLock(ctx, lock, d)
+		require.NoError(t, err)
+		assert.Equal(t, lockTries-1, waits)
+		release()
+		assert.NoDirExists(t, lock)
+	})
+	t.Run("待ちの間に中断されたら、他の lock を消さずに中断として落ちる", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "l")
+		require.NoError(t, os.Mkdir(lock, 0o750))
+		cctx, cancel := context.WithCancel(ctx)
+		d := testDeps(&fakeTools{}, io.Discard)
+		var waits int
+		d.sleep = func(time.Duration) {
+			waits++
+			if waits == 3 {
+				cancel()
+			}
+		}
+		_, err := acquireLock(cctx, lock, d)
+		require.ErrorIs(t, err, errInterrupted)
+		assert.Equal(t, 3, waits)
+		assert.DirExists(t, lock)
+	})
+	t.Run("lock の親を作れなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+		file := filepath.Join(t.TempDir(), "f")
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+		_, err := acquireLock(ctx, filepath.Join(file, "l"), testDeps(&fakeTools{}, io.Discard))
+		require.ErrorIs(t, err, syscall.ENOTDIR)
+	})
+	t.Run("lock の場所に作れない理由が在れば待たずに落ちる", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "特権実行では書けないディレクトリにも書けるため検証できない")
+		dir := t.TempDir()
+		require.NoError(t, os.Chmod(dir, 0o500))       //nolint:gosec // 書けないディレクトリを作る
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // 片付けのため戻す
+		d := testDeps(&fakeTools{}, io.Discard)
+		d.sleep = func(time.Duration) { t.Fatal("待った") }
+		_, err := acquireLock(ctx, filepath.Join(dir, "l"), d)
+		require.ErrorIs(t, err, fs.ErrPermission)
+	})
+}

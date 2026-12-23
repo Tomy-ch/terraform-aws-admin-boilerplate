@@ -13,9 +13,16 @@ RUNNER_MODE ?= container
 NODE_TOOLS_DIR := docker/tools/node
 NODE_INSTALL_LOCK := tmp/node-tools-install.lock
 
+## PyPI 側の道具をホストで起動する前置き（ADR-0503 決定7・17）。lockfile をハッシュ照合つきで venv へ同期してから、
+## venv の道具を起動する。排他・同期・起動は scripts/python-tools の exec が持つ。
+PYTHON_TOOLS_LOCK := python/pylock.graphify.toml
+PYTHON_TOOLS_VENV := tmp/python-tools/venv
+PYTHON_SYNC_LOCK := tmp/python-tools-sync.lock
+
 ifeq ($(RUNNER_MODE),host)
 GO_TOOL :=
 NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,node-tools) exec -dir "$(CURDIR)/$(NODE_TOOLS_DIR)" -lock "$(CURDIR)/$(NODE_INSTALL_LOCK)"
+PY_TOOL = $(call RUN_SCRIPT_HOST_ARGS,python-tools) exec -lockfile "$(CURDIR)/$(PYTHON_TOOLS_LOCK)" -venv "$(CURDIR)/$(PYTHON_TOOLS_VENV)" -lock "$(CURDIR)/$(PYTHON_SYNC_LOCK)"
 else
 # ホストの gh からトークンを借りる。未認証の GitHub API は 60 req/hour・IP 単位で、
 # イメージの install 群を賄えず 403 になる。token は build の secret に限り、起動したコンテナの道具には見せない。
@@ -31,6 +38,7 @@ COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) \
 		exec docker compose run --rm -T "$$@"' compose-run $(1)
 GO_TOOL := $(call COMPOSE_RUN,go_tool_runner)
 NODE_TOOL := $(call COMPOSE_RUN,node_tool_runner)
+PY_TOOL := $(call COMPOSE_RUN,python_tool_runner)
 endif
 
 ## 運用機構（scripts/）の起動。`go run` にせず、ビルドしてからリポジトリ直下で実行する（理由は .makefiles/README.md）。
