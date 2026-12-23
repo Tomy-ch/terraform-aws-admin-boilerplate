@@ -143,7 +143,7 @@ func runDecl(args []string, repo string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	contexts, unreachable, err := requiredJobs(repo, *checksPath)
+	checks, contexts, unreachable, err := requiredJobs(repo, *checksPath)
 	if err != nil {
 		return err
 	}
@@ -186,6 +186,11 @@ func runDecl(args []string, repo string, out io.Writer) error {
 	findings = append(findings, missing...)
 	findings = append(findings, checkCodeowners(*codeownersPath, rules, targets)...)
 	findings = append(findings, checkCovered(*codeownersPath, rules, defs.files)...)
+	inputs, err := declInputs(repo, d, defs, derived, *declPath, *checksPath, *codeownersPath)
+	if err != nil {
+		return err
+	}
+	findings = append(findings, coverageFindings(*checksPath, checks, inputs)...)
 	if err := report(out, "decl", findings); err != nil {
 		return err
 	}
@@ -195,21 +200,21 @@ func runDecl(args []string, repo string, out io.Writer) error {
 	return nil
 }
 
-// requiredJobs は、検査の宣言 checksPath（repo からの path）の required: true の検査の workflow を読み、その job の id を
+// requiredJobs は、検査の宣言 checksPath（repo からの path）を読んで返し、その required: true の検査の workflow の job の id も
 // 返します。gate はこれらの workflow を Pull Request の必須検査として呼ぶので、その job が required の context に当たる。
 // workflow_call で起動しない workflow は gate が呼べないので、その job を返さずに違反として返す。宣言を読めないことと
 // workflow を読めないことはエラー、required: true の検査が無いことは errNoInput にします。
-func requiredJobs(repo, checksPath string) ([]string, []lintreport.Finding, error) {
+func requiredJobs(repo, checksPath string) (checksdecl.Decl, []string, []lintreport.Finding, error) {
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, checksPath)))
 	if err != nil {
-		return nil, nil, xerrors.Wrapf(checksdecl.ErrDecl, "%s: %v", checksPath, err)
+		return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(checksdecl.ErrDecl, "%s: %v", checksPath, err)
 	}
 	decl, err := checksdecl.Parse(raw)
 	if xerrors.Is(err, checksdecl.ErrNoChecks) {
-		return nil, nil, xerrors.Wrapf(errNoInput, "%s: %v", checksPath, err)
+		return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errNoInput, "%s: %v", checksPath, err)
 	}
 	if err != nil {
-		return nil, nil, xerrors.Wrapf(err, "%s", checksPath)
+		return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(err, "%s", checksPath)
 	}
 	var workflows []string
 	for _, c := range decl.Checks {
@@ -218,7 +223,7 @@ func requiredJobs(repo, checksPath string) ([]string, []lintreport.Finding, erro
 		}
 	}
 	if len(workflows) == 0 {
-		return nil, nil, xerrors.Wrapf(errNoInput, "%s: required の検査がありません", checksPath)
+		return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errNoInput, "%s: required の検査がありません", checksPath)
 	}
 	slices.Sort(workflows)
 
@@ -230,17 +235,17 @@ func requiredJobs(repo, checksPath string) ([]string, []lintreport.Finding, erro
 		p := gateWorkflowDir + "/" + w
 		b, err := os.ReadFile(filepath.Clean(filepath.Join(repo, p)))
 		if err != nil {
-			return nil, nil, xerrors.Wrapf(errWorkflow, "%s: %v", p, err)
+			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, "%s: %v", p, err)
 		}
 		var doc struct {
 			On   yaml.Node `yaml:"on"`
 			Jobs yaml.Node `yaml:"jobs"`
 		}
 		if err := yaml.Unmarshal(b, &doc); err != nil {
-			return nil, nil, xerrors.Wrapf(errWorkflow, "%s: %v", p, err)
+			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, "%s: %v", p, err)
 		}
 		if doc.Jobs.Kind != yaml.MappingNode {
-			return nil, nil, xerrors.Wrapf(errWorkflow, "%s: jobs: が mapping ではありません", p)
+			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, "%s: jobs: が mapping ではありません", p)
 		}
 		if !hasEvent(&doc.On, "workflow_call") {
 			findings = append(findings, lintreport.Finding{File: p, Line: 1, Message: "required の検査の workflow に workflow_call がありません。gate が呼べないので、その job は required の検査になりません"})
@@ -250,7 +255,7 @@ func requiredJobs(repo, checksPath string) ([]string, []lintreport.Finding, erro
 			jobs = append(jobs, doc.Jobs.Content[i].Value)
 		}
 	}
-	return jobs, findings, nil
+	return decl, jobs, findings, nil
 }
 
 // hasEvent は、workflow の on: の値（単一値・配列・マッピング）が event を含むかを返します。
