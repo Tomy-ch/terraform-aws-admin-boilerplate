@@ -32,6 +32,7 @@ include .makefiles/agents/codex.mk
 # リポジトリの衛生
 include .makefiles/hygiene/editorconfig.mk
 include .makefiles/hygiene/typos.mk
+include .makefiles/hygiene/load-band.mk
 
 # セキュリティ関連
 include .makefiles/security/trivy.mk
