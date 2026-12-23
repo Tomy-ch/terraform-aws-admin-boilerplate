@@ -32,6 +32,8 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
   区間の中だけを書き、節と印を足さない。
 - 宣言を各所へ書き込むターゲットと、そのずれを落とすターゲットは `-apply` と `-check` の対にする
   （0702 決定10・11）。
+- **`ai-` で始まる名前はターゲットに付けない。** `make ai-<target>` の入口に予約している（下の「補足」）。
+  `scripts/codex-rules` が、その名前の宣言と規則を誤りとする
 
 ## 補足
 
@@ -75,6 +77,34 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 `RUN_SCRIPT` がビルドしてから起動するのは、`scripts/` がモジュールルートで `go -C scripts run` が
 作業ディレクトリをそこへ移す一方、各ツールはリポジトリ直下を基準にパスを解決するためである。
 
+### エージェントの静かな入口
+
+`make ai-<target>` は `<target>` を子の make で走らせ、標準出力と標準エラーをまとめて `tmp/ai-logs/<target>.txt` へ
+上書きで書く（入口は `agents/quiet.mk`、判定とログと終了コードの扱いは `scripts/ai-quiet`）。成功のときは何も
+出さずに 0 で終わる。失敗のときは、ログの場所と子の make の終了コードを1行出し、同じ終了コードで終わる。外側の
+make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
+
+- **文面は加工しない。** 色の制御文字も件数の行もログに残る。成否は子の make の終了コードだけで決める
+- **成功のときもログを残す。** 何も出ないことは所見が無いことの証拠ではないので、検査の所見や件数を報告する
+  ときはログの全文を読む
+- **接頭辞にしたのは、接尾辞の `%-ai` だと既存のパターン規則と一致先が割れ、負けた側が黙って別のことをするため**。
+  接頭辞は `agents/quiet.mk` の `override AI_QUIET_PREFIX` の1か所に置き、`scripts/codex-rules` と `scripts/skill-lint` も
+  そこから読む（override なのは、コマンドラインで置き換えると入口の綴りが Codex の rules から外れるため）
+- **出力そのものを読むターゲットは包まない** —— 出力が値か成果物であるものと、報告だけで 0 を返すもの。その
+  ターゲットの `.mk` から `override AI_QUIET_EXCLUDE += <make の filter のパターン>` で足し（override なのは
+  コマンドラインの代入で一覧が消えないため。ほかの書き方は `scripts/skill-lint` が落とす）、`ai-` を付けて呼ぶと素の呼び方を示して失敗する。いまの一覧は
+  `rg -n AI_QUIET_EXCLUDE Makefile .makefiles` で引く
+- 静かに走らせられない名前（`/`・`=`・空白を含む、`ai-` を重ねるなど）は、子を起動せずに失敗する
+- **同じ worktree で同じターゲットを同時に走らせると、後から来た方が「実行中」で落ちる**（ターゲットごとの
+  ロック。置き場は `tmp/ai-locks` で、`clean-ai-logs` は消さない）。**`ai-` を `-j` で複数並べない** —— ターゲットごとに別の子の make が起動するので、共有する前提
+  （`tf-init` など）が子ごとに重ねて走る。複数を走らせるなら素の make で並べる
+- `make -n`・`-q`・`-t` で呼ぶと、ログへ回さずに子の出力をそのまま出す（入口の道具のビルドは走る）
+- ログが symlink なら辿らずに落ちる。子がシグナルで終わったときは、128 にシグナルの番号を足した終了コードで
+  失敗の1行を出す
+- 子の標準入力は空なので、入力を求めるターゲットはプロンプトを出したまま止まらずに落ちる
+- CI と `.lefthook.yaml` は素のターゲットを呼ぶ。そうでなくなったことを見つける検査は無い
+- Codex の rules は、禁止するターゲットの `ai-` の綴りも禁止する（`scripts/codex-rules`）
+
 ### ローカルのフックとの関係
 
 `.lefthook.yaml` は `make <target>` を呼ぶだけで、検査を定義しない。権威は CI にあり、フックは
@@ -85,13 +115,14 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 
 ### `agents/`
 
-Codex CLI の設定を支える入口 —— sync-ai の移植の契約を Codex へ渡す入口と、Codex に走らせない make target の
-rules の生成と照合。何をどこに置くかは `.codex/README.md` が、rules の分類は `scripts/codex-rules` が持つ。
+エージェントの作業を支える入口 —— ターゲットを静かに走らせる `ai-<target>`（「補足」）、sync-ai の移植の契約を
+Codex へ渡す入口と、Codex に走らせない make target の rules の生成と照合。何をどこに置くかは `.codex/README.md` が、rules の分類は `scripts/codex-rules` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS agents/ -->
 
 | ターゲット | 説明 |
 | --- | --- |
+| `clean-ai-logs` | make ai-&lt;target&gt; のログ（tmp/ai-logs）を消す |
 | `codex-rules-apply` | Codex に走らせない make target の rules（.codex/rules/make-targets.rules）を宣言から生成 |
 | `codex-rules-check` | .codex/rules/make-targets.rules が make target の宣言どおりか検証（書き換えなし） |
 | `sync-ai-handoff` | sync-ai の移植の契約を Codex へ非対話で渡し、対象の変更を報告する（CONTRACT=&lt;tmp/skills/sync-ai/ の下の契約&gt; TARGETS="&lt;.codex/skills/&lt;name&gt; か .codex/agents/&lt;file&gt;&gt; ..."、モデルは MODEL=、上限は TIMEOUT=&lt;Go の期間&gt;） |
