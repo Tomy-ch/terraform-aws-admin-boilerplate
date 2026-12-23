@@ -1464,7 +1464,6 @@ cloud_word_validation(b) if {
 	f.key == null
 	f.cond == null
 	f.group == false
-	f.key_var == ""
 	f.value == cloud_word_test(f.value_var)
 	f.collection.kind == "traversal"
 	f.collection.root == "module"

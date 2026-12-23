@@ -7,12 +7,29 @@ test_LY601_allow_contains_false_over_cloud_words if {
 	count(with_id(denies(fx("LY601_allow_contains_false_over_cloud_words")), "LY601")) == 0
 }
 
+# 反復の変数の名前と、使わない添字の束縛は問わない。
+test_LY601_allow_named_iterator_and_index if {
+	count(with_id(denies(fx("LY601_allow_named_iterator_and_index")), "LY601")) == 0
+}
+
 test_LY601_deny_without_validation if {
 	only_with(with_id(denies(fx("LY601_deny_without_validation")), "LY601"), "usecases/u/variables.tf の variable \"project\" が")
 }
 
+test_LY601_deny_only_unrelated_validation if {
+	only_with(with_id(denies(fx("LY601_deny_only_unrelated_validation")), "LY601"), "usecases/u/variables.tf の variable \"project\" が")
+}
+
 test_LY601_deny_wrong_source_under_canonical_name if {
 	only_with(with_id(denies(fx("LY601_deny_wrong_source_under_canonical_name")), "LY601"), "usecases/u/variables.tf の variable \"project\" が")
+}
+
+test_LY601_deny_other_module_beside_canonical if {
+	only_with(with_id(denies(fx("LY601_deny_other_module_beside_canonical")), "LY601"), "usecases/u/variables.tf の variable \"project\" が")
+}
+
+test_LY601_deny_other_output if {
+	only_with(with_id(denies(fx("LY601_deny_other_output")), "LY601"), "usecases/u/variables.tf の variable \"project\" が")
 }
 
 test_LY601_deny_unary_negation if {
@@ -21,6 +38,14 @@ test_LY601_deny_unary_negation if {
 
 test_LY601_deny_constant_word if {
 	only_with(with_id(denies(fx("LY601_deny_constant_word")), "LY601"), "usecases/u/variables.tf の variable \"project\" が")
+}
+
+test_LY601_deny_reversed_arguments if {
+	only_with(with_id(denies(fx("LY601_deny_reversed_arguments")), "LY601"), "usecases/u/variables.tf の variable \"project\" が")
+}
+
+test_LY601_deny_list_with_true if {
+	only_with(with_id(denies(fx("LY601_deny_list_with_true")), "LY601"), "usecases/u/variables.tf の variable \"project\" が")
 }
 
 test_LY601_deny_anytrue if {

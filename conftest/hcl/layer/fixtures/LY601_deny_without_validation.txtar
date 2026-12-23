@@ -25,9 +25,4 @@ terraform {
 -- usecases/u/variables.tf --
 variable "project" {
   type = string
-
-  validation {
-    condition     = can(regex("^[a-z0-9]+$", var.project))
-    error_message = "x"
-  }
 }
