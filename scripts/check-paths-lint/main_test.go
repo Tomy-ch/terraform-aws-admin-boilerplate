@@ -669,7 +669,7 @@ func Test_envShortCluster(t *testing.T) {
 	}{
 		{"-i0", 1, 1, false},
 		{"-iu", 2, 2, false},
-		{"-iuFOOu", 1, 1, false},
+		{"-iu123u", 1, 1, false},
 		{"-iuS", 1, 1, false},
 		{"-iS", 1, 0, true},
 		{"-iu", 0, 0, true},
@@ -706,7 +706,7 @@ func Test_invokesMake(t *testing.T) {
 		"env -S 'make other'": true, "env -S '\"make\" other'": true, "env --split-string='make other'": true, "env -S'make' x": true,
 		"env -S 'printf %s' make": true, "env -i -S ''": true, "env -i /opt/tools=v1/bin/make": false,
 		"env -S\"$SPEC\"": true, "env --split-string=\"$SPEC\"": true, "env \"$X\" t": true, "env -- -Shelper": false, "env -- make t": true, "env -iu -- -S 'make t'": true, "env -iS 'make t'": true, "env -iC dir make t": true, "env -iu X true": false,
-		"env -iuFOOu /usr/bin/make t": true, "env -u": true, "env --chdir": true, "env -i -u FOO": false, "env -iu FOO": false, "env -iuS true": false, "env -iu": true, "env -iuX make t": true,
+		"env -iu123u /usr/bin/make t": true, "env -u": true, "env --chdir": true, "env -i -u FOO": false, "env -iu FOO": false, "env -iuS true": false, "env -iu": true, "env -iuX make t": true,
 		"remake t": false, "echo make": false, "$MAKE t": false, "command -p": false,
 	} {
 		t.Run(cmd, func(t *testing.T) {
