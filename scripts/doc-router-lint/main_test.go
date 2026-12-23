@@ -241,6 +241,19 @@ func Test_globHits(t *testing.T) {
 		})
 	}
 
+	t.Run("在る候補と調べられない候補の順を入れ替えても、在る候補で真", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "root はディレクトリの権限を無視する")
+		root := repo(t, "", "a.md", "x/y.tf", "z.tf")
+		require.NoError(t, os.Chmod(filepath.Join(root, "x"), 0o000))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "x"), 0o700) })
+		for _, tracked := range [][]string{{"a.md", "x/y.tf", "z.tf"}, {"a.md", "z.tf", "x/y.tf"}} {
+			got, err := globHits(root, rt, tracked)
+			require.NoError(t, err, tracked)
+			assert.True(t, got, tracked)
+		}
+	})
+
 	t.Run("唯一の候補を調べられなければ、当たらないと言わずにエラー", func(t *testing.T) {
 		t.Parallel()
 		testenv.RequireNonRoot(t, "root はディレクトリの権限を無視する")

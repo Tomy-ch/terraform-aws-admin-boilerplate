@@ -150,8 +150,10 @@ func check(root string, routes []docrouter.Route, tracked []string) ([]string, i
 
 // globHits は、rt の glob が、rt の文書のほかの、作業ツリーにディレクトリでなく在る追跡ファイルに当たるかを返し
 // ます。文書だけに当たる行は、自分を指しているだけで何も案内しない。index に残って作業ツリーから消えたファイルと、
-// 同じ名前のディレクトリに置き換わったものは、commit すれば無くなる。無いことのほかの理由で調べられなければエラー。
+// 同じ名前のディレクトリに置き換わったものは、commit すれば無くなる。在る候補が1つも無く、無いことのほかの理由で
+// 調べられない候補があればエラー（候補の順に依らない）。
 func globHits(root string, rt docrouter.Route, tracked []string) (bool, error) {
+	var unknown error
 	for _, f := range tracked {
 		if slices.Contains(rt.Docs, f) || !docrouter.Match(rt.Glob, f) {
 			continue
@@ -160,12 +162,12 @@ func globHits(root string, rt docrouter.Route, tracked []string) (bool, error) {
 		switch {
 		case err == nil && !info.IsDir():
 			return true, nil
-		case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
-			return false, xerrors.Wrapf(err, "%s", f)
+		case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) && unknown == nil:
+			unknown = xerrors.Wrapf(err, "%s", f)
 		}
 	}
 
-	return false, nil
+	return false, unknown
 }
 
 // gitLsFiles は、root の下で git が追跡するファイルを返します。hook が渡す GIT_DIR・GIT_INDEX_FILE を外した env で
