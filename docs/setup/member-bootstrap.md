@@ -51,6 +51,7 @@
 1. 昇格の apply の job が成功したことを確かめる
 2. `make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で、立ち上げの読み取りの StackSet の stack instance が、立ち上げの中のアカウントで `CURRENT` であることを確かめる
 3. すぐに、`state_backend.instances` からそのアカウントの `creating` を外す Pull Request を作る。apply が途中で落ち、鍵を作り終えたアカウントと作っていないアカウントが混じったら、作り終えたアカウントの `creating` だけを先に外してから、残りを当て直す（作り終えた鍵に `creating` が残ると、当て直しの plan も下の理由で落ちる）。作成を終えた鍵に `creating` が残ると、すべての Pull Request の `plan-admin-identity` が `PLAN-SBW-11` で落ちる。その Pull Request の CI の `plan-admin-identity` が、変更を示さず、`plan.state_backend_write_deny` をすべて通ることを確かめ、Pull Request に書く
+4. 昇格の apply が鍵の作成の後で落ちて、鍵が管理アカウントの state に taint されて残ると、次の `plan-admin-identity` は鍵の置換を示し、`PLAN-STATE-01` で落ちる。tainted を外す経路は無い。人は state に書けず（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定11、[state-backend/ADR-0104](../../usecases/state-backend/docs/adr/0104-state-object-write-deny.md) 決定1）、置換を許す宣言（`stateful_protection.allow`）を足しても、`creating` が残る間は state の鍵の置換の plan を `plan.state_backend_write_deny` が落とす。state の鍵と出力の鍵のどちらが残っても、走らせ直さず、`PLAN-STATE-01` の行と run を Pull Request に記録して、所有者に返す
 
 ### 3.3 メンバーアカウントの identity root への取り込み
 
