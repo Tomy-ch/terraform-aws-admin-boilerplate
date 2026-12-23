@@ -23,8 +23,8 @@ moved-detect:
 	@$(call RUN_SCRIPT_HOST,moved-check,base -out $(MV_OUT)/base)
 	@$(call HCL_TALLY,$(MV_OUT)/base,$(MV_OUT)/base-input,$(MV_ROOTS))
 	@$(call HCL_INPUT,$(MV_OUT)/base,$(MV_OUT)/base-input,$(MV_ROOTS))
-	@$(call RUN_SCRIPT_HOST,moved-check,bundle -doc $(MV_OUT)/base-input/hcl-input.json -counts $(MV_OUT)/base-input/hcl-counts.json -out $(MV_OUT)/moved-base.json)
-	@$(call RUN_SCRIPT_HOST,moved-check,envs -branches .github/settings/branches.json -out $(MV_OUT)/deploy-envs.json)
+	@$(call RUN_SCRIPT,moved-check,bundle -doc $(MV_OUT)/base-input/hcl-input.json -counts $(MV_OUT)/base-input/hcl-counts.json -out $(MV_OUT)/moved-base.json)
+	@$(call RUN_SCRIPT,moved-check,envs -branches .github/settings/branches.json -out $(MV_OUT)/deploy-envs.json)
 	@$(call HCL_TALLY,.,$(MV_OUT)/head,$(MV_ROOTS))
 	@$(call HCL_INPUT,.,$(MV_OUT)/head,$(MV_ROOTS))
 	-@$(GO_TOOL) $(CONFTEST_BIN) test $(foreach p,$(MV_POLICY),-p $(p)) --data $(MV_OUT)/moved-base.json --data $(MV_OUT)/head/hcl-counts.json --data $(MV_OUT)/deploy-envs.json \
