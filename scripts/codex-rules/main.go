@@ -32,7 +32,7 @@ import (
 const (
 	rulesFile = ".codex/rules/make-targets.rules"
 	filePerm  = 0o644
-	dirPerm   = 0o755
+	dirPerm   = 0o750
 )
 
 var (
