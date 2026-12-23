@@ -61,6 +61,7 @@ pre-commit:
     host-entry-lint:
       glob:
         - "Makefile"
+        - ".lefthook.yaml"
         - ".makefiles/**/*.mk"
         - "scripts/**/*.go"
       run: make host-entry-lint

@@ -14,6 +14,10 @@ import (
 // ビルドした道具を同じ入口がホストで起動する。
 var hostPrefixes = []string{"RUN_SCRIPT_HOST", "RUN_SCRIPT_HOST_ARGS", "RUN_SCRIPT_HOST_GITHUB", "RUN_SCRIPT_HOST_GITHUB_ARGS", "BUILD_SCRIPT_HOST"}
 
+// runnerFile は、前置き（hostPrefixes と RUN_SCRIPT）を定義するただ1つのファイル。ほかのファイルで定義し直せば、通常の入口を
+// ホストへ回しても呼び出しとして数えられないので誤りにする。
+const runnerFile = ".makefiles/runner.mk"
+
 var (
 	// callRe は、ホストの前置きの呼び出し。道具の名前は前置きの最初の引数である。
 	callRe = regexp.MustCompile(`\$\(call (RUN_SCRIPT_HOST(?:_GITHUB)?(?:_ARGS)?|BUILD_SCRIPT_HOST),([^,)]*)`)
@@ -26,7 +30,7 @@ var (
 	markerCandRe = regexp.MustCompile(`^#+ *host\b`)
 	// inlineBuildRe は、前置きを通らずに道具をビルドする行。ホストで起動しても印の検査を外れるので拒む。
 	inlineBuildRe = regexp.MustCompile(`go -C scripts (?:build|run)\b`)
-	defineRe      = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*define[ \t]+([A-Za-z0-9_.]+)`)
+	defineRe      = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*define[ \t]+(\S+)`)
 	endefRe       = regexp.MustCompile(`^endef(?:[ \t#]|$)`)
 	// assignRe は、変数の代入の行。左辺がホストの前置きそのものなら、前置きの定義であって呼び出しではない。
 	assignRe = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*([A-Za-z0-9_.]+)[ \t]*(?:\?|\+|::?|!)?=`)
@@ -47,6 +51,7 @@ type call struct {
 	Line   int
 	Prefix string
 	Tool   string
+	text   string
 	owner  string
 }
 
@@ -100,7 +105,10 @@ func scanFile(f makedecl.File) (fileScan, error) {
 		if err != nil {
 			return fileScan{}, xerrors.Wrapf(err, "%s:%d", f.Name, l.No)
 		}
-		if m := assignRe.FindStringSubmatch(trimmed); m != nil && !recipe && define == "" && slices.Contains(append([]string{"RUN_SCRIPT", "BUILD_SCRIPT_HOST"}, hostPrefixes...), m[1]) {
+		if m := assignRe.FindStringSubmatch(trimmed); m != nil && !recipe && define == "" && slices.Contains(append([]string{"RUN_SCRIPT"}, hostPrefixes...), m[1]) {
+			if f.Name != runnerFile {
+				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 前置き %s を %s の外で定義しています", f.Name, l.No, m[1], runnerFile)
+			}
 			continue
 		}
 		fs.count += len(countRe.FindAllString(l.Text, -1))
@@ -112,7 +120,7 @@ func scanFile(f makedecl.File) (fileScan, error) {
 			if !toolRe.MatchString(tool) {
 				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 道具の名前を字面で読めません", f.Name, l.No)
 			}
-			fs.calls = append(fs.calls, call{File: f.Name, Line: l.No, Prefix: c[1], Tool: tool, owner: owner})
+			fs.calls = append(fs.calls, call{File: f.Name, Line: l.No, Prefix: c[1], Tool: tool, text: l.Text, owner: owner})
 		}
 	}
 	return fs, nil
@@ -121,12 +129,14 @@ func scanFile(f makedecl.File) (fileScan, error) {
 // ownerOf は、行の持ち主を返し、規則と define の状態を進めます。直上の塊の印に、その持ち主を足す。
 func ownerOf(l makedecl.Line, trimmed string, recipe bool, rule *[]string, define *string, block []*marker) (string, error) {
 	if *define != "" {
-		if endefRe.MatchString(trimmed) {
-			owner := "define:" + *define
-			*define = ""
-			return owner, nil
+		if defineRe.MatchString(trimmed) {
+			return "", xerrors.Wrap(errShape, "入れ子の define は読めません")
 		}
-		return "define:" + *define, nil
+		owner := *define
+		if endefRe.MatchString(trimmed) {
+			*define = ""
+		}
+		return owner, nil
 	}
 	if recipe {
 		if len(*rule) == 0 {
@@ -135,10 +145,10 @@ func ownerOf(l makedecl.Line, trimmed string, recipe bool, rule *[]string, defin
 		return "target:" + (*rule)[0], nil
 	}
 	if m := defineRe.FindStringSubmatch(trimmed); m != nil {
-		*define = m[1]
+		*define = "define:" + m[1] + "@" + strconv.Itoa(l.No)
 		*rule = nil
-		addOwner(block, "define:"+m[1])
-		return "define:" + m[1], nil
+		addOwner(block, *define)
+		return *define, nil
 	}
 	if names, ok := phonyNames(trimmed); ok {
 		*rule = nil
@@ -166,7 +176,7 @@ func addOwner(block []*marker, owner string) {
 	}
 }
 
-// phonyNames は、`.PHONY:` の行の target の名前を返します。`##` の後ろの説明は除く。
+// phonyNames は、`.PHONY:` の行の target の名前を返します。make のコメント（`#` から後ろ。`##` の説明を含む）は除く。
 func phonyNames(trimmed string) ([]string, bool) {
 	rest, ok := strings.CutPrefix(trimmed, ".PHONY")
 	if !ok {
@@ -176,7 +186,7 @@ func phonyNames(trimmed string) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	body, _, _ := strings.Cut(rest, "##")
+	body, _, _ := strings.Cut(rest, "#")
 	return strings.Fields(body), true
 }
 

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"go/ast"
 	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,6 +26,15 @@ func Test_collect(t *testing.T) {
 		assert.Equal(t, []string{"os", "os/exec"}, fa.imports)
 		assert.True(t, fa.stdin)
 	})
+	t.Run("呼び出しの引数の名前が同じ package の文字列の定数なら、その値を数える", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte("package main\nconst bin = \"terraform\"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "b.go"), []byte("package main\nimport \"os/exec\"\nfunc f() { _ = exec.Command(bin) }\n"), 0o600))
+		fa, err := collect([]pkgFiles{{Dir: dir, Files: []string{"a.go", "b.go"}}})
+		require.NoError(t, err)
+		assert.True(t, fa.has(categories["terraform"]))
+	})
 	t.Run("Go として読めないファイルは errShape", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
@@ -31,6 +42,13 @@ func Test_collect(t *testing.T) {
 		_, err := collect([]pkgFiles{{Dir: dir, Files: []string{"a.go"}}})
 		require.ErrorIs(t, err, errShape)
 	})
+}
+
+func Test_stringConsts(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "a.go", "package p\nconst (\n\tA = \"docker\"\n\tB, C = \"x\", 1\n\tD = A\n)\nvar V = \"v\"\n", 0)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"A": "docker", "B": "x"}, stringConsts([]*ast.File{f}))
 }
 
 func Test_stringLit(t *testing.T) {
@@ -71,4 +89,15 @@ func Test_facts_has(t *testing.T) {
 		assert.False(t, facts{substrs: []string{"docker"}}.has(categories["docker"]), "呼び出しの引数でない字面は数えない")
 		assert.False(t, facts{}.has(categories["agent-hook"]), "agent-hook は道具のコードでは当たらない")
 	})
+}
+
+func Test_usesCI(t *testing.T) {
+	t.Parallel()
+	assert.True(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,a --out "$${GITHUB_OUTPUT:-}")`, facts{}))
+	assert.True(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHA:-}")`, facts{}))
+	assert.False(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHAX:-}")`, facts{}), "宣言の外の変数は数えない")
+	assert.False(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,a "$(GITHUB_OUTPUT)")`, facts{}), "make の変数は runner の環境変数の参照でない")
+	assert.True(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,check)`, facts{callArgs: []string{"MERGE_SHA"}}))
+	assert.True(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,check)`, facts{callArgs: []string{"GITHUB_STEP_SUMMARY"}}))
+	assert.False(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,check)`, facts{substrs: []string{"BASE_SHA"}}), "呼び出しの引数でない字面は数えない")
 }

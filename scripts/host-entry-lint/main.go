@@ -24,6 +24,8 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -39,8 +41,8 @@ var (
 // hookFile は、git の hook の設定。agent-hook の区分の証拠は、印の入口をここが make で呼ぶこと。
 const hookFile = ".lefthook.yaml"
 
-// hookMakeRe は、hook の設定の中の make の起動と、その最初の target。
-var hookMakeRe = regexp.MustCompile(`\bmake(?:\s+-[A-Za-z]+)*\s+([a-z0-9][a-z0-9-]*)`)
+// hookMakeRe は、hook の run の先頭の make の起動と、その最初の target。
+var hookMakeRe = regexp.MustCompile(`^\s*make(?:\s+-[A-Za-z]+)*\s+([a-z0-9][a-z0-9-]*)`)
 
 func main() {
 	log.SetFlags(0)
@@ -51,7 +53,7 @@ func main() {
 	os.Exit(code)
 }
 
-func run(args []string, root string, deps depsFunc, exempts map[[2]string]string, out io.Writer) (int, error) {
+func run(args []string, root string, deps depsFunc, exempts map[[2]string]exemption, out io.Writer) (int, error) {
 	if len(args) != 1 || (args[0] != "check" && args[0] != "report") {
 		return 2, errUsage
 	}
@@ -117,9 +119,12 @@ func scanAll(root string) ([]call, []*marker, error) {
 	return calls, markers, nil
 }
 
-// check は、呼び出しごとに印を探し、印の区分ごとに証拠を確かめ、使われない印を落とします。
-func check(calls []call, markers []*marker, tools map[string]facts, hooks []string, exempts map[[2]string]string) []error {
+// check は、呼び出しごとに印を探し、その呼び出しについて印の区分ごとに証拠を確かめ、使われない印と表の組を落とします。
+// agent-hook と証拠を問わない表は、呼び出しの入口の target で見る（印の別の持ち主の target を借りない）。
+func check(calls []call, markers []*marker, tools map[string]facts, hooks []string, exempts map[[2]string]exemption) []error {
 	var errs []error
+	seen := map[string]bool{}
+	usedExempt := map[[2]string]bool{}
 	for _, c := range calls {
 		var found []*marker
 		for _, m := range markers {
@@ -132,9 +137,29 @@ func check(calls []call, markers []*marker, tools map[string]facts, hooks []stri
 			continue
 		}
 		github := false
+		target := targetOf(c.owner)
 		for _, m := range found {
 			m.used = true
 			github = github || slices.Contains(m.Categories, "github")
+			for _, cat := range m.Categories {
+				key := [2]string{c.Tool, target}
+				if ex, ok := exempts[key]; ok && target != "" && slices.Contains(ex.Categories, cat) {
+					usedExempt[key] = true
+					continue
+				}
+				ok := tools[c.Tool].has(categories[cat])
+				switch {
+				case categories[cat].hook:
+					ok = target != "" && slices.Contains(hooks, target)
+				case categories[cat].ci:
+					ok = usesCI(c.text, tools[c.Tool])
+				}
+				id := fmt.Sprintf("%s:%d:%s:%s", m.File, m.Line, cat, target)
+				if !ok && !seen[id] {
+					seen[id] = true
+					errs = append(errs, xerrors.Wrapf(errEvidence, "%s:%d: %s の %s（%s:%d の呼び出し）", m.File, m.Line, m.Tool, cat, c.File, c.Line))
+				}
+			}
 		}
 		if strings.Contains(c.Prefix, "GITHUB") && !github {
 			errs = append(errs, xerrors.Wrapf(errGitHub, "%s:%d: %s", c.File, c.Line, c.Tool))
@@ -143,53 +168,54 @@ func check(calls []call, markers []*marker, tools map[string]facts, hooks []stri
 	for _, m := range markers {
 		if !m.used {
 			errs = append(errs, xerrors.Wrapf(errStale, "%s:%d: %s", m.File, m.Line, m.Tool))
-			continue
-		}
-		if exempt(m, exempts) {
-			continue
-		}
-		for _, cat := range m.Categories {
-			c := categories[cat]
-			ok := tools[m.Tool].has(c)
-			if c.hook {
-				ok = slices.ContainsFunc(m.owners, func(o string) bool {
-					t, isTarget := strings.CutPrefix(o, "target:")
-					return isTarget && slices.Contains(hooks, t)
-				})
-			}
-			if !ok {
-				errs = append(errs, xerrors.Wrapf(errEvidence, "%s:%d: %s の %s", m.File, m.Line, m.Tool, cat))
-			}
 		}
 	}
 	for k := range exempts {
-		if !slices.ContainsFunc(markers, func(m *marker) bool { return m.used && m.Tool == k[0] && slices.Contains(m.owners, "target:"+k[1]) }) {
+		if !usedExempt[k] {
 			errs = append(errs, xerrors.Wrapf(errExempt, "%s の %s", k[0], k[1]))
 		}
 	}
 	return errs
 }
 
-// exempt は、印が証拠を問わない表 exempts の組に当たるかを返します。
-func exempt(m *marker, exempts map[[2]string]string) bool {
-	for k := range exempts {
-		if m.Tool == k[0] && slices.Contains(m.owners, "target:"+k[1]) {
-			return true
-		}
+// targetOf は、持ち主が規則の target ならその名前を、そうでなければ空を返します。
+func targetOf(owner string) string {
+	t, _ := strings.CutPrefix(owner, "target:")
+	if t == owner {
+		return ""
 	}
-	return false
+	return t
 }
 
-// hookTargets は、git の hook の設定が make で呼ぶ target を返します。読めなければ誤りです。
+// hookConfig は、git の hook の設定の、hook ごとの commands。
+type hookConfig map[string]struct {
+	Commands map[string]map[string]any `yaml:"commands"`
+}
+
+// hookTargets は、git の hook の設定の commands のうち、条件（glob・files・skip・only）を持たずに毎回走るものが、run の
+// 先頭の make で呼ぶ target を返します。読めないか解釈できなければ誤りです。
 func hookTargets(root string) ([]string, error) {
 	data, err := os.ReadFile(filepath.Clean(filepath.Join(root, hookFile)))
 	if err != nil {
 		return nil, xerrors.Wrap(errHooks, hookFile)
 	}
-	var out []string
-	for _, m := range hookMakeRe.FindAllStringSubmatch(string(data), -1) {
-		out = append(out, m[1])
+	var cfg hookConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, xerrors.Wrapf(errHooks, "%s を解釈できません", hookFile)
 	}
+	var out []string
+	for _, h := range cfg {
+		for _, cmd := range h.Commands {
+			if slices.ContainsFunc([]string{"glob", "files", "skip", "only"}, func(k string) bool { _, ok := cmd[k]; return ok }) {
+				continue
+			}
+			run, _ := cmd["run"].(string)
+			if m := hookMakeRe.FindStringSubmatch(run); m != nil {
+				out = append(out, m[1])
+			}
+		}
+	}
+	sort.Strings(out)
 	return out, nil
 }
 

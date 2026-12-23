@@ -81,7 +81,7 @@ func Test_scanAll(t *testing.T) {
 		calls, markers, err := scanAll(root)
 		require.NoError(t, err)
 		require.Len(t, calls, 2)
-		assert.Equal(t, call{File: ".makefiles/a.mk", Line: 7, Prefix: "RUN_SCRIPT_HOST", Tool: "dk", owner: "target:scan"}, calls[0])
+		assert.Equal(t, call{File: ".makefiles/a.mk", Line: 5, Prefix: "RUN_SCRIPT_HOST", Tool: "dk", text: "\t@$(call RUN_SCRIPT_HOST,dk,run)", owner: "target:scan"}, calls[0])
 		assert.Len(t, markers, 2)
 	})
 	t.Run("ホストの呼び出しが1つも無ければ errNoCalls", func(t *testing.T) {
@@ -103,79 +103,105 @@ func Test_scanAll(t *testing.T) {
 func Test_check(t *testing.T) {
 	t.Parallel()
 	docker := map[string]facts{"dk": {callArgs: []string{"docker"}}}
-	mk := func(owners ...string) *marker {
-		return &marker{File: "a.mk", Line: 1, Tool: "dk", Categories: []string{"docker"}, owners: owners}
+	mk := func(cats []string, owners ...string) *marker {
+		return &marker{File: "a.mk", Line: 1, Tool: "dk", Categories: cats, owners: owners}
 	}
-	t.Run("持ち主の印があれば通り、印に使われた印として数える", func(t *testing.T) {
+	at := func(owner string) []call {
+		return []call{{File: "a.mk", Line: 3, Tool: "dk", owner: owner, Prefix: "RUN_SCRIPT_HOST"}}
+	}
+	t.Run("持ち主の印があれば通り、使われた印として数える", func(t *testing.T) {
 		t.Parallel()
-		m := mk("target:a")
-		errs := check([]call{{File: "a.mk", Tool: "dk", owner: "target:a", Prefix: "RUN_SCRIPT_HOST"}}, []*marker{m}, docker, nil, nil)
-		assert.Empty(t, errs)
+		m := mk([]string{"docker"}, "target:a")
+		assert.Empty(t, check(at("target:a"), []*marker{m}, docker, nil, nil))
 		assert.True(t, m.used)
 	})
 	t.Run("別の持ち主・別の道具・別のファイルの印には当たらない", func(t *testing.T) {
 		t.Parallel()
-		for _, m := range []*marker{mk("target:b"), {File: "a.mk", Tool: "other", Categories: []string{"docker"}, owners: []string{"target:a"}}, {File: "b.mk", Tool: "dk", Categories: []string{"docker"}, owners: []string{"target:a"}}} {
-			errs := check([]call{{File: "a.mk", Tool: "dk", owner: "target:a"}}, []*marker{m}, docker, nil, nil)
+		for _, m := range []*marker{mk([]string{"docker"}, "target:b"), {File: "a.mk", Tool: "other", Categories: []string{"docker"}, owners: []string{"target:a"}}, {File: "b.mk", Tool: "dk", Categories: []string{"docker"}, owners: []string{"target:a"}}} {
+			errs := check(at("target:a"), []*marker{m}, docker, nil, nil)
 			require.NotEmpty(t, errs)
 			assert.ErrorIs(t, errs[0], errUnmarked)
 		}
 	})
 	t.Run("呼び出しの無い印は errStale", func(t *testing.T) {
 		t.Parallel()
-		errs := check(nil, []*marker{mk("target:a")}, docker, nil, nil)
+		errs := check(nil, []*marker{mk([]string{"docker"}, "target:a")}, docker, nil, nil)
 		require.Len(t, errs, 1)
 		assert.ErrorIs(t, errs[0], errStale)
 	})
-	t.Run("GITHUB の前置きの入口は github の区分を要する", func(t *testing.T) {
+	t.Run("証拠の無い区分は、印ごとに1つの errEvidence", func(t *testing.T) {
 		t.Parallel()
-		errs := check([]call{{File: "a.mk", Tool: "dk", owner: "target:a", Prefix: "RUN_SCRIPT_HOST_GITHUB"}}, []*marker{mk("target:a")}, docker, nil, nil)
-		require.Len(t, errs, 1)
-		assert.ErrorIs(t, errs[0], errGitHub)
-	})
-	t.Run("agent-hook は、印の入口を hook の設定が呼ぶときだけ通る", func(t *testing.T) {
-		t.Parallel()
-		m := &marker{File: "a.mk", Tool: "dk", Categories: []string{"agent-hook"}, owners: []string{"target:a"}}
-		c := []call{{File: "a.mk", Tool: "dk", owner: "target:a"}}
-		assert.Empty(t, check(c, []*marker{m}, docker, []string{"a"}, nil))
-		m.used = false
-		errs := check(c, []*marker{m}, docker, []string{"b"}, nil)
+		m := mk([]string{"docker", "terraform"}, "target:a")
+		errs := check(append(at("target:a"), at("target:a")...), []*marker{m}, docker, nil, nil)
 		require.Len(t, errs, 1)
 		assert.ErrorIs(t, errs[0], errEvidence)
 	})
-	help := map[[2]string]string{{"makefiles-readme", "help"}: "r"}
-	t.Run("証拠を問わない表の組は証拠を見ず、組に印のある入口が無ければ errExempt", func(t *testing.T) {
+	t.Run("GITHUB の前置きの入口は github の区分を要する", func(t *testing.T) {
 		t.Parallel()
-		m := &marker{File: "Makefile", Tool: "makefiles-readme", Categories: []string{"terminal"}, owners: []string{"target:help"}}
-		c := []call{{File: "Makefile", Tool: "makefiles-readme", owner: "target:help"}}
-		assert.Empty(t, check(c, []*marker{m}, map[string]facts{"makefiles-readme": {}}, nil, help))
-		errs := check(nil, nil, nil, nil, help)
+		c := at("target:a")
+		c[0].Prefix = "RUN_SCRIPT_HOST_GITHUB"
+		errs := check(c, []*marker{mk([]string{"docker"}, "target:a")}, docker, nil, nil)
 		require.Len(t, errs, 1)
-		assert.ErrorIs(t, errs[0], errExempt)
+		assert.ErrorIs(t, errs[0], errGitHub)
+	})
+	t.Run("agent-hook は、呼び出しの入口の target を hook の設定が呼ぶときだけ通り、印の別の持ち主を借りない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, check(at("target:a"), []*marker{mk([]string{"agent-hook"}, "target:a")}, docker, []string{"a"}, nil))
+		errs := check(at("target:a"), []*marker{mk([]string{"agent-hook"}, "target:a", "target:b")}, docker, []string{"b"}, nil)
+		require.Len(t, errs, 1)
+		assert.ErrorIs(t, errs[0], errEvidence)
+		errs = check(at("define:D@1"), []*marker{mk([]string{"agent-hook"}, "define:D@1")}, docker, []string{"D"}, nil)
+		require.Len(t, errs, 1, "target でない持ち主は hook で呼ばれない")
+	})
+	t.Run("ci-runner は、呼び出しの行か道具のコードが CI の runner の環境変数を使うときだけ通る", func(t *testing.T) {
+		t.Parallel()
+		c := at("target:a")
+		c[0].text = `@$(call RUN_SCRIPT_HOST,dk,a --summary "$${GITHUB_STEP_SUMMARY:-}")`
+		assert.Empty(t, check(c, []*marker{mk([]string{"ci-runner"}, "target:a")}, docker, nil, nil))
+		errs := check(at("target:a"), []*marker{mk([]string{"ci-runner"}, "target:a")}, docker, nil, nil)
+		require.Len(t, errs, 1)
+		assert.ErrorIs(t, errs[0], errEvidence)
+	})
+	t.Run("証拠を問わない表は、呼び出しの入口の target と表の区分にだけ効き、使われない行は errExempt", func(t *testing.T) {
+		t.Parallel()
+		ex := map[[2]string]exemption{{"dk", "help"}: {Categories: []string{"terminal"}}}
+		assert.Empty(t, check(at("target:help"), []*marker{mk([]string{"terminal"}, "target:help")}, docker, nil, ex))
+		errs := check(at("target:help"), []*marker{mk([]string{"aws"}, "target:help")}, docker, nil, ex)
+		require.Len(t, errs, 2, "表に無い区分は証拠を問い、表の行は使われない")
+		assert.ErrorIs(t, errs[0], errEvidence)
+		assert.ErrorIs(t, errs[1], errExempt)
+		errs = check(at("target:other"), []*marker{mk([]string{"terminal"}, "target:help", "target:other")}, docker, nil, ex)
+		require.Len(t, errs, 2, "印が help も持っていても、other の呼び出しは表を借りない")
+		assert.ErrorIs(t, errs[0], errEvidence)
+		assert.ErrorIs(t, errs[1], errExempt)
 	})
 }
 
-func Test_exempt(t *testing.T) {
+func Test_targetOf(t *testing.T) {
 	t.Parallel()
-	help := map[[2]string]string{{"makefiles-readme", "help"}: "r"}
-	assert.True(t, exempt(&marker{Tool: "makefiles-readme", owners: []string{"target:help"}}, help))
-	assert.False(t, exempt(&marker{Tool: "makefiles-readme", owners: []string{"target:other"}}, help))
-	assert.False(t, exempt(&marker{Tool: "other", owners: []string{"target:help"}}, help))
+	assert.Equal(t, "a", targetOf("target:a"))
+	assert.Empty(t, targetOf("define:a@1"))
+	assert.Empty(t, targetOf("line:3"))
 }
 
 func Test_hookTargets(t *testing.T) {
 	t.Parallel()
-	t.Run("hook の設定が make で呼ぶ target を、option を飛ばして返す", func(t *testing.T) {
+	t.Run("条件を持たない commands の run の先頭の make の target を、option を飛ばして返す", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
-		writeTree(t, root, map[string]string{hookFile: "a:\n  run: make -s mark NAME=x\nb:\n  run: make lint\nc:\n  run: echo make\n"})
+		writeTree(t, root, map[string]string{hookFile: "post-commit:\n  commands:\n    a:\n      run: make -s mark NAME=x || true\n" +
+			"pre-commit:\n  commands:\n    b:\n      glob: '*.go'\n      run: make lint\n    c:\n      run: true # make -s other\n    d:\n      skip: true\n      run: make skipped\n"})
 		got, err := hookTargets(root)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"mark", "lint"}, got)
+		assert.Equal(t, []string{"mark"}, got, "条件つき・コメントの中・skip は毎回の起動でない")
 	})
-	t.Run("読めなければ errHooks", func(t *testing.T) {
+	t.Run("読めないか解釈できなければ errHooks", func(t *testing.T) {
 		t.Parallel()
 		_, err := hookTargets(t.TempDir())
+		require.ErrorIs(t, err, errHooks)
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{hookFile: "a: [\n"})
+		_, err = hookTargets(root)
 		require.ErrorIs(t, err, errHooks)
 	})
 }
@@ -191,22 +217,27 @@ func Test_listDeps(t *testing.T) {
 	t.Parallel()
 	t.Run("道具から辿れるこのモジュールの package と非テストのファイルを返す", func(t *testing.T) {
 		t.Parallel()
-		pkgs, err := listDeps("..", "host-entry-lint")
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{
+			"go.mod":            "module m\n\ngo 1.21\n",
+			"tool/main.go":      "package main\nimport (\n\t\"fmt\"\n\t\"m/lib\"\n)\nfunc main() { fmt.Println(lib.X) }\n",
+			"tool/main_test.go": "package main\n",
+			"lib/lib.go":        "package lib\nconst X = 1\n",
+			"other/o.go":        "package other\n",
+		})
+		pkgs, err := listDeps(dir, "tool")
 		require.NoError(t, err)
-		var dirs []string
+		got := map[string][]string{}
 		for _, p := range pkgs {
-			dirs = append(dirs, filepath.Base(p.Dir))
-			if filepath.Base(p.Dir) == "host-entry-lint" {
-				assert.Contains(t, p.Files, "main.go")
-				assert.NotContains(t, p.Files, "main_test.go")
-			}
+			got[filepath.Base(p.Dir)] = p.Files
 		}
-		assert.Contains(t, dirs, "makedecl")
-		assert.NotContains(t, dirs, "testify", "モジュールの外は含めない")
+		assert.Equal(t, map[string][]string{"tool": {"main.go"}, "lib": {"lib.go"}}, got, "標準ライブラリ・テスト・辿れない package は含めない")
 	})
 	t.Run("無い道具は誤り", func(t *testing.T) {
 		t.Parallel()
-		_, err := listDeps("..", "no-such-tool")
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{"go.mod": "module m\n\ngo 1.21\n"})
+		_, err := listDeps(dir, "no-such-tool")
 		require.Error(t, err)
 	})
 }

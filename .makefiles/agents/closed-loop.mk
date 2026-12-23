@@ -12,7 +12,6 @@ closed-loop-report:
 
 .PHONY: closed-loop-send ## 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は tmp/closed-loop/send.log）
 # host(closed-loop): github — 利用者の gh の github.com の認証で Issue を作る
-# host(closed-loop): github — 利用者の gh の github.com の認証で Issue を作る
 closed-loop-send:
 	@$(call RUN_SCRIPT_HOST_ARGS,closed-loop) send
 
@@ -24,7 +23,6 @@ closed-loop-mark:
 	@$(call RUN_SCRIPT_HOST,closed-loop,mark)
 
 .PHONY: closed-loop-weekly ## origin の feedback の Issue を分類ごとに集計して Markdown の表を出す（Issue を読むだけ。週次の workflow が Job Summary へ写す）
-# host(closed-loop): github — workflow が渡す token で gh を起動し、Issue を読む
 # host(closed-loop): github — workflow が渡す token で gh を起動し、Issue を読む
 closed-loop-weekly:
 	@$(call RUN_SCRIPT_HOST_GITHUB,closed-loop,weekly,GH_TOKEN)

@@ -78,22 +78,27 @@ promotion-egress-gate:
 	@$(call RUN_SCRIPT_HOST_GITHUB,promotion-egress,gate,GH_TOKEN)
 
 # 入力と出力、終了コードの意味は scripts/promotion-compat/main.go の説明が持つ。
+# host(promotion-compat): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 promotion-compat-check:
-	@$(call RUN_SCRIPT,promotion-compat,check)
+	@$(call RUN_SCRIPT_HOST,promotion-compat,check)
 
-# 判定は scripts/ci-gate が持つ。git の履歴は読むだけなので、ツールランナーで起動する（共通の git ディレクトリを読み取り専用で mount する）。
+# 判定は scripts/ci-gate が持つ。
+# host(ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-changes:
-	@$(call RUN_SCRIPT,ci-gate,changes --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --output "$${GITHUB_OUTPUT:-}")
+	@$(call RUN_SCRIPT_HOST,ci-gate,changes --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --output "$${GITHUB_OUTPUT:-}")
 
+# host(ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-gate:
-	@$(call RUN_SCRIPT,ci-gate,judge --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
+	@$(call RUN_SCRIPT_HOST,ci-gate,judge --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
 
+# host(ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-line-gate:
-	@$(call RUN_SCRIPT,ci-gate,line --decl-rev "$${GITHUB_SHA:-}" --event "$${GITHUB_EVENT_NAME:-}" --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
+	@$(call RUN_SCRIPT_HOST,ci-gate,line --decl-rev "$${GITHUB_SHA:-}" --event "$${GITHUB_EVENT_NAME:-}" --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
 
 # NEEDS は ci-gate が環境変数から読む。
+# host(ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-needs-judge:
-	@$(call RUN_SCRIPT,ci-gate,needs --summary "$${GITHUB_STEP_SUMMARY:-}")
+	@$(call RUN_SCRIPT_HOST,ci-gate,needs --summary "$${GITHUB_STEP_SUMMARY:-}")
 
 # DEPLOY_ENV は人が渡す値。
 create-deploy-branch:
