@@ -496,7 +496,8 @@ classes = ["mise"]
 [job."versions-check.yaml:versions-check"]
 classes = ["mise", "docker-hub"]
 # node_tools のイメージを組むとき、alpine の apk が取るパッケージの配布元。
-extra = ["cdn.alpinelinux.org"]
+# python_tools のイメージを組むとき、uv のイメージの取得元（ghcr.io と、その層の配布元）と、lockfile の wheel の配布元。
+extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org"]
 
 [job."secret-scan.yaml:secret-scan"]
 classes = ["mise"]
@@ -513,13 +514,15 @@ classes = ["mise"]
 
 [job."tool-cooldown.yaml:tool-cooldown"]
 classes = ["mise"]
-# provider の版の公開時刻と一覧を Terraform Registry の API から引く。
-extra = ["registry.terraform.io"]
+# provider の版の公開時刻と一覧を Terraform Registry の API から引く。PyPI の道具の版と Python の版の
+# 公開時刻と一覧を、PyPI と python.org の API から引く。
+extra = ["registry.terraform.io", "pypi.org", "www.python.org"]
 
 [job."tool-outdated-report.yaml:report"]
 classes = ["mise"]
-# provider の版の公開時刻と一覧を Terraform Registry の API から引く。
-extra = ["registry.terraform.io"]
+# provider の版の公開時刻と一覧を Terraform Registry の API から引く。PyPI の道具の版と Python の版の
+# 公開時刻と一覧を、PyPI と python.org の API から引く。
+extra = ["registry.terraform.io", "pypi.org", "www.python.org"]
 
 # sample:begin
 # 走査器の本体は binaries.sonarsource.com から、JRE と解析エンジンは scanner.sonarcloud.io から、
