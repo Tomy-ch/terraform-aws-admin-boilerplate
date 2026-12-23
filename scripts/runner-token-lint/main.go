@@ -34,8 +34,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"mvdan.cc/sh/v3/syntax"
-
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -280,62 +278,20 @@ func checkHostToken(v string) string {
 	return ""
 }
 
-// hostGitHubMarker は、checkComposeLauncher がシェルとして読むときに hostGitHubVar の参照を置き換える
-// 環境変数の代入です。
-const hostGitHubMarker = "RUNNER_TOKEN_LINT_HOST="
+// composeValue は、ツールランナーの前置きの値の全体です。token は hostGitHubVar を1回だけ、
+// docker compose を起動する sh -c と同じコマンドの環境の代入として受ける。GitHub 用の前置きと同じく
+// 全体の字面の一致で見る —— シェルの読みを推し量る判定は、別のコマンドへの参照、make の参照の展開に
+// よる区切りの変化、compose の名前を表示するだけの本文を取りこぼす。形を変えるなら、ここを同じ変更で直す。
+const composeValue = `RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" $(HOST_GITHUB_TOKEN) sh -c 'out=$$(docker compose build --progress=plain "$$1" 2>&1) || { rc=$$?; printf "%s\n" "$$out" >&2; exit $$rc; }; exec docker compose run --rm -T "$$@"' compose-run $(1)`
 
-var makeRef = regexp.MustCompile(`\$\([^()]*\)`)
-
-// composeMakeRefs は、COMPOSE_RUN が持ってよい make の参照です（hostGitHubVar の参照は先に置き換える）。
-var composeMakeRefs = []string{"$(1)"}
-
-// checkComposeLauncher は、ツールランナーの前置きの値を判定します。token は hostGitHubVar を
-// 1回だけ、docker compose を起動する sh と同じコマンドの環境の代入として受ける。
-//
-// make の参照を置き換えてシェルの構文木として読み、参照が sh の起動の代入に在ることを見る。
-// 文字の位置で見ると、別のコマンドの引数に置いた参照を取りこぼす。
+// checkComposeLauncher は、ツールランナーの前置きの値を composeValue と比べます。
 func checkComposeLauncher(v string) string {
 	ref := "$(" + hostGitHubVar + ")"
 	if n := strings.Count(v, ref); n != 1 {
 		return fmt.Sprintf("%s がちょうど1回ではありません（%d 回）", ref, n)
 	}
-	if len(tokenRefs(strings.Replace(v, ref, "", 1))) > 0 {
-		return hostGitHubVar + " を通さずに token の変数に触れています"
-	}
-
-	src := strings.Replace(v, ref, hostGitHubMarker+"x", 1)
-	src = strings.ReplaceAll(src, "$$", "\x00")
-	for _, m := range makeRef.FindAllString(src, -1) {
-		if !slices.Contains(composeMakeRefs, m) {
-			return "make の参照 " + m + " を持ちます。展開の結果がコマンドの区切りを変えうるので、" + strings.Join(composeMakeRefs, "・") + " のほかは置かないでください"
-		}
-	}
-	src = makeRef.ReplaceAllString(src, "makevar")
-	src = strings.ReplaceAll(src, "\x00", "$")
-	file, err := syntax.NewParser().Parse(strings.NewReader(src), "")
-	if err != nil {
-		return "シェルとして読めません: " + err.Error()
-	}
-
-	found := false
-	syntax.Walk(file, func(n syntax.Node) bool {
-		call, ok := n.(*syntax.CallExpr)
-		if !ok {
-			return true
-		}
-		for _, a := range call.Assigns {
-			if a.Name == nil || a.Name.Value+"=" != hostGitHubMarker {
-				continue
-			}
-			if len(call.Args) >= 3 && call.Args[0].Lit() == "sh" && call.Args[1].Lit() == "-c" &&
-				strings.Contains(src[call.Args[2].Pos().Offset():call.Args[2].End().Offset()], "docker compose ") {
-				found = true
-			}
-		}
-		return true
-	})
-	if !found {
-		return ref + " が、docker compose を起動する sh -c と同じコマンドの環境の代入になっていません"
+	if strings.TrimSpace(spaces.ReplaceAllString(v, " ")) != composeValue {
+		return "token の受け渡しが決定4 の形ではありません。期待する値: " + composeValue
 	}
 	return ""
 }
@@ -477,7 +433,7 @@ func mappingValue(m *yaml.Node, key string) *yaml.Node {
 
 // canaryRunner と canaryCompose は、canary を組み立てる土台にする決定4 の形です。
 const canaryRunner = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
-COMPOSE_RUN = A=1 $(HOST_GITHUB_TOKEN) sh -c 'docker compose build "$$1"; exec docker compose run "$$@"' compose-run $(1)
+COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" $(HOST_GITHUB_TOKEN) sh -c 'out=$$(docker compose build --progress=plain "$$1" 2>&1) || { rc=$$?; printf "%s\n" "$$out" >&2; exit $$rc; }; exec docker compose run --rm -T "$$@"' compose-run $(1)
 RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); $(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); $(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
 `
@@ -522,9 +478,9 @@ var canaryCases = map[string]canaryCase{
 		want:    "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
 	},
 	"ツールランナーの前置きが token を直に渡す": {
-		runner:  strings.Replace(canaryRunner, "COMPOSE_RUN = A=1 $(HOST_GITHUB_TOKEN)", `COMPOSE_RUN = A=1 $(HOST_GITHUB_TOKEN) GH_TOKEN="$$(gh auth token)"`, 1),
+		runner:  strings.Replace(canaryRunner, " $(HOST_GITHUB_TOKEN) sh -c", ` $(HOST_GITHUB_TOKEN) GH_TOKEN="$$(gh auth token)" sh -c`, 1),
 		compose: canaryCompose,
-		want:    "COMPOSE_RUN: HOST_GITHUB_TOKEN を通さずに token の変数に触れています",
+		want:    "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
 	},
 	"service の environment に token を足す": {
 		runner:  canaryRunner,

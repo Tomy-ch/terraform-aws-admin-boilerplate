@@ -14,9 +14,9 @@ import (
 
 // composePart は、runner.mk のツールランナーの前置きと同じ形です（4行）。
 const composePart = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
-COMPOSE_RUN = RUNNER_UID=$$(id -u) \
+COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
 	$(HOST_GITHUB_TOKEN) \
-	sh -c 'docker compose build "$$1"; exec docker compose run -T "$$@"' compose-run $(1)
+	sh -c 'out=$$(docker compose build --progress=plain "$$1" 2>&1) || { rc=$$?; printf "%s\n" "$$out" >&2; exit $$rc; }; exec docker compose run --rm -T "$$@"' compose-run $(1)
 `
 
 // goodLauncher は、runner.mk の GitHub 用の前置きと同じ形です（3行）。
@@ -354,7 +354,7 @@ func Test_judge(t *testing.T) {
 		got := judge("r.mk", readDefs(body))
 
 		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, "COMPOSE_RUN: HOST_GITHUB_TOKEN を通さずに")
+		assert.Contains(t, got[0].Message, "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません")
 	})
 }
 
@@ -499,31 +499,32 @@ func Test_checkHostToken(t *testing.T) {
 func Test_checkComposeLauncher(t *testing.T) {
 	t.Parallel()
 
-	t.Run("HOST_GITHUB_TOKEN を1回、sh の起動の環境の代入として置けば通る", func(t *testing.T) {
+	value := strings.TrimSpace(spaces.ReplaceAllString(readDefs(composePart)[1].value, " "))
+
+	t.Run("決められた形なら、行の継続の空白が違っても通る", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Empty(t, checkComposeLauncher(`A=$$(id -u) B="$$(git rev-parse x)" $(HOST_GITHUB_TOKEN) sh -c 'docker compose build x; exec docker compose run "$$@"' compose-run $(1)`))
+		assert.Empty(t, checkComposeLauncher(value))
+		assert.Empty(t, checkComposeLauncher(strings.ReplaceAll(value, " ", "  ")))
 	})
 
-	const notEnv = "sh -c と同じコマンドの環境の代入になっていません"
-	tests := map[string]struct{ v, want string }{
-		"参照が無い":                                 {v: `sh -c 'docker compose run'`, want: "ちょうど1回ではありません（0 回）"},
-		"参照が2回":                                 {v: `$(HOST_GITHUB_TOKEN) $(HOST_GITHUB_TOKEN) sh -c x`, want: "ちょうど1回ではありません（2 回）"},
-		"直に token に触れる":                         {v: `$(HOST_GITHUB_TOKEN) GH_TOKEN=x sh -c x`, want: "通さずに token の変数に触れています"},
-		"参照が sh の後":                             {v: `sh -c 'x' $(HOST_GITHUB_TOKEN)`, want: notEnv},
-		"参照が別のコマンドの引数":                          {v: `echo $(HOST_GITHUB_TOKEN) sh -c 'docker compose run'`, want: notEnv},
-		"参照が前の別のコマンドの代入":                        {v: `$(HOST_GITHUB_TOKEN) true; sh -c 'docker compose run'`, want: notEnv},
-		"sh が無い":                                {v: `$(HOST_GITHUB_TOKEN) docker compose run`, want: notEnv},
-		"代入だけの文の後に sh を起動する":                    {v: `$(HOST_GITHUB_TOKEN); sh -c 'docker compose run'`, want: notEnv},
-		"token を受ける sh が docker compose を起動しない": {v: `$(HOST_GITHUB_TOKEN) sh -c 'curl x'`, want: notEnv},
-		"許していない make の参照を持つ":                    {v: `A=$(OTHER) $(HOST_GITHUB_TOKEN) sh -c 'docker compose run'`, want: "make の参照 $(OTHER) を持ちます"},
-		"シェルとして読めない":                            {v: `$(HOST_GITHUB_TOKEN) sh -c 'unterminated`, want: "シェルとして読めません"},
+	const notShape = "token の受け渡しが決定4 の形ではありません"
+	tests := map[string]struct{ from, to, want string }{
+		"参照が無い":              {from: "$(HOST_GITHUB_TOKEN) ", to: "", want: "ちょうど1回ではありません（0 回）"},
+		"参照が2回":              {from: "$(HOST_GITHUB_TOKEN) ", to: "$(HOST_GITHUB_TOKEN) $(HOST_GITHUB_TOKEN) ", want: "ちょうど1回ではありません（2 回）"},
+		"直に token に触れる":      {from: " sh -c", to: " GH_TOKEN=x sh -c", want: notShape},
+		"参照が別のコマンドの引数":       {from: "RUNNER_UID=", to: "echo RUNNER_UID=", want: notShape},
+		"代入だけの文の後に sh を起動する": {from: "$(HOST_GITHUB_TOKEN) sh", to: "$(HOST_GITHUB_TOKEN); sh", want: notShape},
+		"sh -c の -c を替える":    {from: "sh -c", to: "sh -e", want: notShape},
+		"compose を表示するだけの本文": {from: "exec docker compose run", to: "echo docker compose run", want: notShape},
+		"make の参照で区切りを変えうる":  {from: "RUNNER_UID=", to: "RUNNER_UID=${OTHER} ", want: notShape},
 	}
 	for name, tt := range tests {
 		t.Run(name+"なら落とす", func(t *testing.T) {
 			t.Parallel()
+			require.Contains(t, value, tt.from, "fixture の置き換え元が無い")
 
-			assert.Contains(t, checkComposeLauncher(tt.v), tt.want)
+			assert.Contains(t, checkComposeLauncher(strings.Replace(value, tt.from, tt.to, 1)), tt.want)
 		})
 	}
 }
@@ -723,7 +724,7 @@ func Test_runCanary(t *testing.T) {
 		"build の前に token を export する":       "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
 		"GitHub 用の前置きが無い":                   "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません",
 		"ほかの前置きが token を渡す":                 "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
-		"ツールランナーの前置きが token を直に渡す":          "COMPOSE_RUN: HOST_GITHUB_TOKEN を通さずに",
+		"ツールランナーの前置きが token を直に渡す":          "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
 		"service の environment に token を足す": "services.runner.environment の key GITHUB_TOKEN",
 		"secrets を経ずに build 引数で渡す":          "services.runner.build.args.TOKEN",
 		"token の secret を実行時に渡す":            "services.runner.secrets が token の secret github_token",
