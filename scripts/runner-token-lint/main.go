@@ -364,6 +364,7 @@ RUN_SCRIPT_HOST_GITHUB = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; g
 RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o x ./$(1)); GITHUB_TOKEN="$$(gh auth token)" exec ./x'
 `
 
+// editorconfig-checker-disable -- canary の YAML は空白の字下げが要る。撤回: canary を外部ファイルへ移したとき
 const canaryCompose = `services:
   runner:
     build:
@@ -374,6 +375,8 @@ secrets:
   github_token:
     environment: GITHUB_TOKEN
 `
+
+// editorconfig-checker-enable
 
 type canaryCase struct {
 	runner  string
