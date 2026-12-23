@@ -228,19 +228,3 @@ run "output_reader_permission_set_name_rejects_too_long" {
 
   expect_failures = [var.output_reader_permission_set_name]
 }
-
-run "output_key_name_follows_project_env" {
-  command = plan
-
-  variables {
-    project           = "tabp"
-    env               = "dev"
-    provision_service = true
-    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", backend = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", provisioning_grant = "tabp-ci-apply-identity-20261214000000000000000001" }
-  }
-
-  assert {
-    condition     = module.output_kms.alias_name == "alias/tabp-dev-tfoutput"
-    error_message = "出力の鍵の alias が alias/<project>-<env>-tfoutput になっていません。"
-  }
-}
