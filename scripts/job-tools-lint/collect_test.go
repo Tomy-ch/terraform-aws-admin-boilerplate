@@ -8,13 +8,12 @@ import (
 )
 
 // runScriptLine は、runner.mk の RUN_SCRIPT_HOST が展開する形の行です（自分の一時ディレクトリへビルドして起動する）。
-const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; ` +
-	`(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.tf-policy.*" -mmin +1440 -exec rm -rf {} +) 2>/dev/null || true; ` +
-	`d=$(mktemp -d "$PWD/tmp/bin/.run.tf-policy.tmp.XXXXXX"); ` +
+const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.run.tf-policy.tmp.XXXXXX"); ` +
 	`(go -C scripts build -o "$d/tf-policy" ./tf-policy) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
-	`t="$PWD/tmp/bin/.run.tf-policy.$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$d/tf-policy") | sed "s|/|_|g")"; ` +
-	`if mkdir "$t" 2>/dev/null; then mv -f "$d/tf-policy" "$t/tf-policy"; rmdir "$d"; d="$t"; ` +
-	`elif [ -x "$t/tf-policy" ]; then (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$d") || true; touch "$t"; d="$t"; fi; ` +
+	`if id=$( (go tool buildid "$d/tf-policy")) && id=$(printf "%s" "$id" | sed "s|/|_|g") && [ -n "$id" ]; then t="$PWD/tmp/bin/.run.tf-policy.$id"; ` +
+	`if mkdir "$t" 2>/dev/null; then if mv -f "$d/tf-policy" "$t/tf-policy"; then rmdir "$d" || true; d="$t"; fi; ` +
+	`elif [ -x "$t/tf-policy" ]; then rm -rf "$d" || true; touch "$t" || true; d="$t"; fi; fi; ` +
+	`find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.tf-policy.*" ! -path "$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; ` +
 	`exec "$d/tf-policy" plan -base "." -out "$x"'`
 
 // buildScriptLine は、runner.mk の BUILD_SCRIPT_HOST が展開する形の行です（一時ディレクトリへビルドして tmp/bin へ置き換える）。

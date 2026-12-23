@@ -12,12 +12,12 @@ closed-loop-report:
 .PHONY: closed-loop-send ## 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は tmp/closed-loop/send.log）
 closed-loop-send:
 	@sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-		(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.closed-loop.*" -mmin +1440 -exec rm -rf {} +) 2>/dev/null || true; \
 		d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.closed-loop.tmp.XXXXXX"); \
 		(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/closed-loop" ./closed-loop) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
-		t="$$PWD/$(SCRIPT_BIN)/.run.closed-loop.$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/closed-loop") | sed "s|/|_|g")"; \
-		if mkdir "$$t" 2>/dev/null; then mv -f "$$d/closed-loop" "$$t/closed-loop"; rmdir "$$d"; d="$$t"; \
-		elif [ -x "$$t/closed-loop" ]; then (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$$d") || true; touch "$$t"; d="$$t"; fi; \
+		if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/closed-loop")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.closed-loop.$$id"; \
+		if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/closed-loop" "$$t/closed-loop"; then rmdir "$$d" || true; d="$$t"; fi; \
+		elif [ -x "$$t/closed-loop" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+		find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.closed-loop.*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 		exec "$$d/closed-loop" send'
 
 # 名前は shell の本文に埋めず、環境変数で渡す。closed-loop が閉じた一覧と照らす。
