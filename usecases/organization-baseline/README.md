@@ -44,7 +44,6 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 | `bootstrapping_account_ids` | `bootstrapping` に入れたメンバーアカウントの env から ID への map。管理アカウントの identity root が、立ち上げの provider の引き受け先に使い、`deployment-identity` の `bootstrap_member_account_ids` へ渡して、引き受けをこのアカウントに限る |
 | `bootstrap_read_role` | メンバーへ配る立ち上げの読み取りの role の名前と path（`object({ name, path })`）。管理アカウントの identity root が `deployment-identity` へ渡し、その role を配る StackSet の権限と、plan の role の引き受けの Resource にさせる |
 | `member_break_glass_role` | メンバーへ配る break-glass の role の名前と path（`object({ name, path })`）。管理アカウントの identity root が、立ち上げの中のメンバーの `deployment-identity` に渡す break-glass の ARN を組む |
-| `break_glass_role_arn` | 管理アカウントの break-glass の role の ARN。名前から組むので plan の時点で決まり、それを名指す policy は role の作成を待つ。管理アカウントの identity root が `state-backend` の `break_glass_role_arn` に渡す。v1.0.0 まで、所有者が管理アカウントの2つの root を手元から apply するための一時の output で、v1.0.0 で消す <!-- v1.0.0 で削除: #141 --> |
 | `identity_center_instance_arn` | IAM Identity Center のインスタンスの ARN（`string`。`identity_center` が null なら null）。`deployment-identity` が Identity Center の権限の Resource を組む。permission set の ARN・identity store の ID・主体の ID は出さない |
 | `ec2_report` | EC2 の account status report の出力の Bucket の名前と ARN、report を始める role の ARN、鍵の alias の名前（`object({ bucket_name, bucket_arn, role_arn, key_alias_name })`）。名前から組むので plan で決まる。管理アカウントの identity root が `deployment-identity` へ渡し、apply-identity の権限と apply の role の Deny にさせる。人が report の profile の `role_arn` に写す |
 

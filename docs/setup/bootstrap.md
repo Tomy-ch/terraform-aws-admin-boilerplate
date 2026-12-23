@@ -12,12 +12,12 @@
 
 管理アカウントを作った直後に行う。段の順序と例外は [ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) が定める。
 
-> **注意**: 段5 の後は、一時 IAM user は state を読めない。この手順を障害からの回復には使えない（[`usecases/state-backend/README.md`](../../usecases/state-backend/README.md) の unsupported）。
+> **注意**: 段5 の後は、一時 IAM user は state を読めない。この手順を障害からの回復には使えない。CI の role で bootstrap の構成物を直す apply を完了できなくなったときの回復は、[organization-baseline の手順書](organization-baseline.md) の 3.14 が持つ（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定9）。
 
 ## 2. 設定完了後の状態
 
 - identity root への変更は、リリース線へ merge し、デプロイブランチ `admin` へ昇格したときに CI が apply する。人は apply しない
-- state は state Bucket（`tabp-admin-tfstate-<アカウントID>-ap-northeast-1-an`）に暗号化して保存され、書き込めるのは CI だけである（加えて、所有者が手元から当てる break-glass の role が2つの root の state と lock file に書ける。[organization-baseline の手順書](organization-baseline.md) の 3.14 <!-- v1.0.0 で削除: #141 -->）
+- state は state Bucket（`tabp-admin-tfstate-<アカウントID>-ap-northeast-1-an`）に暗号化して保存され、書き込めるのは CI だけである
 - CI はアクセスキーを持たず、GitHub の OIDC で AWS に入る
 - 残った lock は GitHub Actions の `Terraform Unlock` で外す
 - アカウントは Paid plan で、連絡先・Cost Explorer・Cost Anomaly Detection が設定済みである
@@ -651,7 +651,6 @@ credential_process = aws configure export-credentials --profile tabp-bootstrap -
 | 昇格の Pull Request で `deploy-source-check-<env>` が落ちた | ログの理由を見る。デフォルトブランチがリリース線でない（hotfix の間、最初のリリース線を切る前）なら、デフォルトブランチがリリース線に戻ってから昇格する。到達できない・木が一致しないなら、[`.github/workflows/README.md`](../../.github/workflows/README.md) の「apply の job」に従う |
 | `AccessDenied` で落ち、同じ apply が apply-identity の権限を変えている | `make ci-trail PROFILE=<読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>`（下の「CloudTrail で拒否を引く」）で、拒否の時刻が、同じ apply の権限の更新（`PutRolePolicy`・`CreatePolicyVersion`・`AttachRolePolicy`）の成功の直後であれば、IAM の反映の遅れである。「Re-run failed jobs」で走らせ直し、緑になったら、用意された revert のブランチを消す。走らせ直しも同じ `AccessDenied` で落ちるなら、権限の不足である。直す変更を昇格する |
 | 書き込みの拒否を入れる変更か、段3 の値を外す変更の apply が落ちた | 下の診断を行う |
-| 出力の鍵を足す apply が鍵の作成の後で落ち、次の plan が出力の鍵（`module.state_backend.module.output_kms.aws_kms_key.this`）の置換を示して `PLAN-STATE-01` で止まる（state に taint されて残った） | 所有者が [organization-baseline 手順書](organization-baseline.md) の 3.14 の手順1-5 を行う。手順5 は Policy の段で `PLAN-STATE-01` に落ちるが、その前の init が backend の設定を残す。`PLAN-STATE-01` の行が名指す置換がその鍵の address だけであることを確かめる。`env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u TF_DATA_DIR AWS_PROFILE=<project>-<env>-breakglass terraform -chdir=env/<env>/identity untaint 'module.state_backend.module.output_kms.aws_kms_key.this'` で taint を外し、CI の apply を「Re-run failed jobs」で走らせ直す。鍵を作り直さないので、残った鍵とその alias・Key Policy は次の apply が整える <!-- v1.0.0 で削除: #141 --> |
 
 診断: 一時 IAM user で次を読む。
 
@@ -661,7 +660,7 @@ aws s3api list-objects-v2 --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_I
 ```
 
 - 1つ目を宣言（`modules/s3/policy.tf` と `usecases/state-backend/main.tf`）と比べ、2つ目で lock の残存を見る
-- Bucket Policy の例外が CI の role か state の鍵の ARN と食い違っていたら、回復手順は無い（ADR-0602 決定9）。Pull Request に記録して**止まる**
+- Bucket Policy の例外が CI の role か state の鍵の ARN と食い違っていたら、Pull Request に記録して**止まる**。回復は [organization-baseline 手順書](organization-baseline.md) の 3.14 で行う（ADR-0602 決定9）
 
 #### CloudTrail で拒否を引く
 

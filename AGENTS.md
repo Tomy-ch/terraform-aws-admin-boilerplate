@@ -137,8 +137,7 @@
 5. **権威を主張する2つの情報源が食い違っている。** 気づくことが仕事であり、解決することは仕事ではない。
 6. **文書が、検査手段を持たない主張を述べようとしている**（[0401](docs/adr/0401-testing-policy.md) 決定3、[0701](docs/adr/0701-documentation-ownership-and-language.md) 決定12）。
 7. **次の一手が履歴を書き換えるか、保護ブランチへ触れる** —— force push、rebase、amend してからの push、保護ブランチの checkout。
-8. **次の一手が実環境へ直接 apply する**（[0601](docs/adr/0601-change-delivery-path.md) 決定3・5・13）。bootstrap の初回と回復の apply も含む —— [0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定9 の例外は人が実行するものであり、エージェントがこのワイヤを越える根拠にならない。
-   v1.0.0 より前は、このリポジトリそのものの開発のために、所有者（人）だけが手元から apply してよい（[0601](docs/adr/0601-change-delivery-path.md) 決定3・5 の例外）。エージェントは apply せず、手元の apply の入口（`make local-plan-<env>-*`・`make local-apply-<env>-*`・`make local-check-<env>`・`make local-bpa-reimport-<env>`）も起動しない。管理アカウントと security・log-archive の2つずつの root と、dev・stg・prd の identity root への手元の apply の手順は [organization-baseline の手順書](docs/setup/organization-baseline.md) の 3.14 が持つ。 <!-- v1.0.0 で削除: #141 -->
+8. **次の一手が実環境へ直接 apply する**（[0601](docs/adr/0601-change-delivery-path.md) 決定3・5・13）。bootstrap の初回の apply と、回復の契機の書き戻し（AWS の API で宣言の値を当てる。apply ではない）も含む —— [0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定9 の例外は人が実行するものであり、エージェントがこのワイヤを越える根拠にならない。
 
 ### それ以外
 
