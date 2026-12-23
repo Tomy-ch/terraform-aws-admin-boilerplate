@@ -3,9 +3,10 @@
 //
 //	doc-router-lint [-root <リポジトリ直下>]
 //
-// 各行の glob が git の追跡するファイルの少なくとも1つに当たり、右辺の各文書が追跡された通常のファイルとして在る
-// ことを確かめる。表は不完全でよく、載っていないファイルは問わない —— 欠陥は間違った行だけである。表を読めない・
-// 空・追跡されたファイルが0件・表のデータ行の数とパーサーが読んだ行の数の食い違いは終了コード 2、壊れた行は 1。
+// 各行の glob が、その行の文書のほかの、作業ツリーに在る追跡ファイルの少なくとも1つに当たり、右辺の各文書が追跡
+// された通常のファイルとして在ることを確かめる。表は不完全でよく、載っていないファイルは問わない —— 欠陥は間違った
+// 行だけである。表を読めない・表が通常のファイルでない・空・追跡されたファイルが0件・表のデータ行の数とパーサーが
+// 読んだ行の数の食い違いは終了コード 2、壊れた行は 1。
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/docrouter"
@@ -34,9 +36,12 @@ var (
 // lister は、root の下で git が追跡するファイルを、root からの相対パスで返します。
 type lister func(root string) ([]string, error)
 
+// parser は、表の中身を行に読みます。件数の食い違いの番兵（dataLines）を試すために差し替える。
+type parser func(content []byte) ([]docrouter.Route, error)
+
 func main() {
 	log.SetFlags(0)
-	err := run(os.Args[1:], os.Stdout, gitLsFiles)
+	err := run(os.Args[1:], os.Stdout, gitLsFiles, docrouter.Parse)
 	if err != nil {
 		log.Printf("❌ doc-router-lint: %v", err)
 	}
@@ -54,7 +59,7 @@ func exitCode(err error) int {
 	}
 }
 
-func run(args []string, out io.Writer, ls lister) error {
+func run(args []string, out io.Writer, ls lister, parse parser) error {
 	fset := flag.NewFlagSet("doc-router-lint", flag.ContinueOnError)
 	fset.SetOutput(io.Discard)
 	root := fset.String("root", ".", "リポジトリ直下")
@@ -62,11 +67,11 @@ func run(args []string, out io.Writer, ls lister) error {
 		return errUsage
 	}
 
-	content, err := os.ReadFile(filepath.Join(*root, docrouter.File))
+	content, err := docrouter.ReadFile(*root)
 	if err != nil {
-		return xerrors.Wrapf(err, "%s", docrouter.File)
+		return err
 	}
-	routes, err := docrouter.Parse(content)
+	routes, err := parse(content)
 	if err != nil {
 		return err
 	}
@@ -91,8 +96,8 @@ func run(args []string, out io.Writer, ls lister) error {
 	return nil
 }
 
-// dataLines は、空行と `#` で始まる行のほかの行を数えます。パーサーの読み方とは別の経路で数え、読み飛ばした行を
-// 見つける（ADR-0702 決定15）。
+// dataLines は、空行と `#` で始まる行のほかの行を数えます。パーサーとは別の経路で数え、パーサーが黙って読み
+// 飛ばした行を見つける（ADR-0702 決定15）。
 func dataLines(content string) int {
 	n := 0
 	for _, l := range strings.Split(content, "\n") {
@@ -114,16 +119,8 @@ func check(root string, routes []docrouter.Route, tracked []string) ([]string, i
 	var broken []string
 	refs := 0
 	for _, rt := range routes {
-		matched := false
-		for _, f := range tracked {
-			if docrouter.Match(rt.Glob, f) {
-				matched = true
-
-				break
-			}
-		}
-		if !matched {
-			broken = append(broken, fmt.Sprintf("%d 行目: glob %s はどの追跡ファイルにも当たりません", rt.Line, rt.Glob))
+		if !globHits(root, rt, tracked) {
+			broken = append(broken, fmt.Sprintf("%d 行目: glob %s は、その行の文書のほかの、作業ツリーに在る追跡ファイルに当たりません", rt.Line, rt.Glob))
 		}
 		for _, d := range rt.Docs {
 			refs++
@@ -139,6 +136,21 @@ func check(root string, routes []docrouter.Route, tracked []string) ([]string, i
 	}
 
 	return broken, refs
+}
+
+// globHits は、rt の glob が、rt の文書のほかの、作業ツリーに在る追跡ファイルに当たるかを返します。文書だけに当たる
+// 行は、自分を指しているだけで何も案内しない。index に残って作業ツリーから消えたファイルは、commit すれば無くなる。
+func globHits(root string, rt docrouter.Route, tracked []string) bool {
+	for _, f := range tracked {
+		if slices.Contains(rt.Docs, f) || !docrouter.Match(rt.Glob, f) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(root, f)); err == nil {
+			return true
+		}
+	}
+
+	return false
 }
 
 // gitLsFiles は、root の下で git が追跡するファイルを返します。hook が渡す GIT_DIR・GIT_INDEX_FILE を外した env で

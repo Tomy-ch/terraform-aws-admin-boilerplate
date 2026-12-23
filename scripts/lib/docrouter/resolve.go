@@ -1,10 +1,15 @@
 package docrouter
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 // readme は、上へ辿って探す README の名前。
@@ -26,7 +31,11 @@ func Resolve(root, p string, routes []Route) ([]string, error) {
 			out = append(out, d)
 		}
 	}
-	if r, ok := nearestReadme(root, p); ok {
+	r, ok, err := nearestReadme(root, p)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
 		add(r)
 	}
 	for _, rt := range routes {
@@ -40,18 +49,23 @@ func Resolve(root, p string, routes []Route) ([]string, error) {
 	return out, nil
 }
 
-// nearestReadme は、p の親から root まで上へ辿り、最初に在る README を root からの相対パスで返します。
-func nearestReadme(root, p string) (string, bool) {
+// nearestReadme は、p の親から root まで上へ辿り、最初に在る README を root からの相対パスで返します。無いことの
+// ほかの理由で調べられなければ、上の README を最も近いものとして返さずにエラーにする。
+func nearestReadme(root, p string) (string, bool, error) {
 	for dir := path.Dir(p); ; dir = path.Dir(dir) {
 		cand := readme
 		if dir != "." {
 			cand = dir + "/" + readme
 		}
-		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(cand))); err == nil && info.Mode().IsRegular() {
-			return cand, true
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(cand)))
+		switch {
+		case err == nil && info.Mode().IsRegular():
+			return cand, true, nil
+		case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
+			return "", false, xerrors.Wrapf(err, "%s", cand)
 		}
 		if dir == "." {
-			return "", false
+			return "", false, nil
 		}
 	}
 }

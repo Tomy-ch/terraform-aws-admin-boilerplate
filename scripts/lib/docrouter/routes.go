@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -28,6 +29,8 @@ var (
 	ErrDuplicate = xerrors.New("doc-router の表に同じ glob が2行あります")
 	// ErrPath は、パスがリポジトリの外を指すか、相対パスでないこと。
 	ErrPath = xerrors.New("リポジトリ直下からの相対パスではありません")
+	// ErrNotRegular は、表が通常のファイルでないこと。symlink を辿ると、同じ commit でも端末ごとに読む中身が割れる。
+	ErrNotRegular = xerrors.New("doc-router の表が通常のファイルではありません")
 )
 
 // Route は表の1行。Line は表の中の行番号（1始まり）。
@@ -50,7 +53,7 @@ func Parse(content []byte) ([]Route, error) {
 			continue
 		}
 		m := lineRe.FindStringSubmatch(line)
-		if m == nil {
+		if m == nil || !utf8.ValidString(line) {
 			return nil, xerrors.Wrapf(ErrLine, "%d 行目: `<glob> = <文書>[, <文書>...] # <なぜ>` の形ではありません", i+1)
 		}
 		if err := checkRel(m[1]); err != nil {
@@ -82,12 +85,30 @@ func Parse(content []byte) ([]Route, error) {
 
 // Load は root の表を読みます。
 func Load(root string) ([]Route, error) {
-	b, err := os.ReadFile(filepath.Join(root, File)) //nolint:gosec // G304: File は固定の位置、root は呼び手のリポジトリ直下
+	b, err := ReadFile(root)
+	if err != nil {
+		return nil, err
+	}
+
+	return Parse(b)
+}
+
+// ReadFile は root の表の中身を返します。表が通常のファイルでなければ ErrNotRegular。
+func ReadFile(root string) ([]byte, error) {
+	p := filepath.Join(root, File)
+	info, err := os.Lstat(p)
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s", File)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, xerrors.Wrapf(ErrNotRegular, "%s", File)
+	}
+	b, err := os.ReadFile(p) //nolint:gosec // G304: File は固定の位置、root は呼び手のリポジトリ直下
 	if err != nil {
 		return nil, xerrors.Wrapf(err, "%s", File)
 	}
 
-	return Parse(b)
+	return b, nil
 }
 
 // Match は、リポジトリ直下からの相対パス p が glob に当たるかを返します。
@@ -101,7 +122,7 @@ func globRe(glob string) *regexp.Regexp {
 		parts[i] = regexp.QuoteMeta(s)
 	}
 
-	return regexp.MustCompile("^" + strings.Join(parts, ".*") + "$")
+	return regexp.MustCompile("(?s)^" + strings.Join(parts, ".*") + "$")
 }
 
 // checkRel は、p がリポジトリ直下からの相対パスで、外へ出ないかを確かめます。

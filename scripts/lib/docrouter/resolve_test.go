@@ -1,6 +1,7 @@
 package docrouter
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -76,7 +77,8 @@ func Test_nearestReadme(t *testing.T) {
 		t.Parallel()
 		root := tree(t, "README.md")
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "a", "README.md"), 0o700))
-		got, ok := nearestReadme(root, "a/x.tf")
+		got, ok, err := nearestReadme(root, "a/x.tf")
+		require.NoError(t, err)
 		require.True(t, ok)
 		assert.Equal(t, "README.md", got)
 	})
@@ -84,8 +86,30 @@ func Test_nearestReadme(t *testing.T) {
 	t.Run("直下のファイルは直下の README", func(t *testing.T) {
 		t.Parallel()
 		root := tree(t, "README.md")
-		got, ok := nearestReadme(root, "mise.toml")
+		got, ok, err := nearestReadme(root, "mise.toml")
+		require.NoError(t, err)
 		require.True(t, ok)
 		assert.Equal(t, "README.md", got)
+	})
+
+	t.Run("親がファイルの道も、無いものとして上へ進む", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, "README.md", "a")
+		got, ok, err := nearestReadme(root, "a/b/x.tf")
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, "README.md", got)
+	})
+
+	t.Run("下の段を調べられなければ、上の README を返さずにエラー", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, "README.md", "a/x.tf")
+		require.NoError(t, os.Chmod(filepath.Join(root, "a"), 0o000))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "a"), 0o700) })
+		_, ok, err := nearestReadme(root, "a/x.tf")
+		require.ErrorIs(t, err, fs.ErrPermission)
+		assert.False(t, ok)
+		_, err = Resolve(root, "a/x.tf", nil)
+		require.ErrorIs(t, err, fs.ErrPermission)
 	})
 }
