@@ -436,9 +436,8 @@ jobs:
       - name: Run makefiles readme check
         run: make makefiles-readme-check RUNNER_MODE=host
 
-      # Codex に走らせない make target の rules が、make target の宣言から生成したものと一致するか。
       # 何を見るかは scripts/README.md の agent-rules 行が持つ。
-      - name: Run codex rules check
+      - name: Run agent rules check
         run: make agent-rules-check RUNNER_MODE=host
 
   # 何を見るかと、なぜ要るかは scripts/README.md の ref-record-lint 行が持つ。
