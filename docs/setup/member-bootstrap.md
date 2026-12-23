@@ -51,6 +51,12 @@
 1. 昇格の apply の job が成功したことを確かめる
 2. `make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で、立ち上げの読み取りの StackSet の stack instance が、立ち上げの中のアカウントで `CURRENT` であることを確かめる
 3. すぐに、`state_backend.instances` からそのアカウントの `creating` を外す Pull Request を作る。apply が途中で落ち、鍵を作り終えたアカウントと作っていないアカウントが混じったら、作り終えたアカウントの `creating` だけを先に外してから、残りを当て直す（作り終えた鍵に `creating` が残ると、当て直しの plan も下の理由で落ちる）。作成を終えた鍵に `creating` が残ると、すべての Pull Request の `plan-admin-identity` が `PLAN-SBW-11` で落ちる。その Pull Request の CI の `plan-admin-identity` が、変更を示さず、`plan.state_backend_write_deny` をすべて通ることを確かめ、Pull Request に書く
+4. 昇格の apply が鍵の作成の後で落ちて、鍵が管理アカウントの state に taint されて残ると、次の `plan-admin-identity` は鍵の置換を示し、`PLAN-STATE-01` で落ちる。置換の対象が立ち上げの中のアカウントの `module.state_backend_<env>.module.kms` か `module.state_backend_<env>.module.output_kms` の下だけで、3.3 の Pull Request を作る前なら、鍵を作り直す。そのアカウントの state も、plan と apply の出力も、まだその鍵で暗号化して置いていないからである
+   1. `conftest/plan/decl.json` の `stateful_protection.allow` の `admin-identity`（形は [`conftest/plan/README.md`](../../conftest/plan/README.md) の `stateful_protection` の行）に、`PLAN-STATE-01` が名指す address ごとに address と理由を足す Pull Request を作り、admin へ昇格する。名指す address が上の2つの module の外にあれば、足さずに止まり、所有者に返す
+   2. その apply で鍵を作り直したら、すぐにその項目を消す Pull Request を作る。項目が残ると、置換を含まないすべての Pull Request の `plan-admin-identity` が `PLAN-STATE-02` で落ちる。古い鍵は削除の予約（30日の待機）になる
+   3. 3.3 の Pull Request を作った後に起きたなら、作り直さずに止まり、所有者に返す
+
+   実環境で taint を起こして確かめてはいない。作り直しの削除の予約が、立ち上げの provider が引き受ける `OrganizationAccountAccessRole` で通ることも確かめていない
 
 ### 3.3 メンバーアカウントの identity root への取り込み
 

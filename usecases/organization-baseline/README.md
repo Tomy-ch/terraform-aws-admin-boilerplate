@@ -144,7 +144,7 @@ unsupported:
 | account status report の書き込みが Bucket Policy か Key Policy に拒まれる | `make setup-organization-baseline-ec2-report-check` が report の object を見つけない | 初回の実行。組織の trail は S3 の data event を記録しないので、拒否は記録に残らない（[organization-baseline/ADR-0102](docs/adr/0102-ec2-account-status-report.md) の失敗時の扱い） |
 | 管理アカウントへの割当で、Identity Center が呼び手の資格情報で行う IAM の操作が、CI の role に与えた権限の外になる | 初回の apply が `AccessDenied` で落ち、permission set は在るのに割当が無い | 昇格の後の CloudTrail（拒否の Action と Resource）。再実行で割当が作られる |
 | 割当の provision が失敗し、割当が tainted で残る | 次の plan が割当の作り直しを示す | 割当は保護の型でないので、次の apply が作り直す |
-| permission set の作成の直後の読み戻しが拒まれ、tainted で残る | `prevent_destroy` が次の plan を止める | 作ったばかりで割当も付与も無いので、permission set を消せる人の資格情報で AWS の側から消し、失敗した job を走らせ直す。refresh が state から外し、apply が作り直す。`organization_admin` が在るときは、その資格情報で tainted を外してもよい（[`docs/setup/organization-baseline.md`](../../docs/setup/organization-baseline.md) 3.3） |
+| permission set の作成の直後の読み戻しが拒まれ、tainted で残る | `prevent_destroy` が次の plan を止める | 作ったばかりで割当も付与も無いので、permission set を消せる人の資格情報で AWS の側から消し、失敗した job を走らせ直す。refresh が state から外し、apply が作り直す（[`docs/setup/organization-baseline.md`](../../docs/setup/organization-baseline.md) 3.3）。人は state を読めず書けないので、tainted を外す手は取れない |
 | `organization_admin` の Deny が、人の誤操作でなく意図した変更を止める | bootstrap の構成物を `organization_admin` で直せない | 直すのは CI の経路か break-glass の role である（[organization-baseline/ADR-0204](docs/adr/0204-identity-center-permission-sets.md) の意図的に捨てるもの） |
 
 | RAM の組織との共有が無効なまま、共有の宛先を作る | 昇格の apply が共有の宛先の作成で落ちる（宛先は state に残らない） | 昇格の前の人の手順（[`docs/setup/organization-baseline.md`](../../docs/setup/organization-baseline.md) 3.11）と `make setup-organization-baseline-ram-sharing-check` |
