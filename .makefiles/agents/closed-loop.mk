@@ -24,3 +24,5 @@ closed-loop-mark:
 .PHONY: closed-loop-weekly ## origin の feedback の Issue を分類ごとに集計して Markdown の表を出す（Issue を読むだけ。週次の workflow が Job Summary へ写す）
 closed-loop-weekly:
 	@$(call RUN_SCRIPT_HOST_GITHUB,closed-loop,weekly,GH_TOKEN)
+
+override AI_QUIET_EXCLUDE += closed-loop-report closed-loop-weekly

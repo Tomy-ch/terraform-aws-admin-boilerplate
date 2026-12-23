@@ -32,3 +32,5 @@ graphify-query:
 	@test -n "$$GRAPHIFY_QUERY" || { echo "❌ graphify-query: Q='問い' を渡してください" >&2; exit 2; }
 	@test -f tmp/graphify/graphify-out/graph.json || { echo "❌ graphify-query: 知識グラフがありません。先に make graphify を走らせてください" >&2; exit 2; }
 	@$(PY_TOOL) graphify query "$$GRAPHIFY_QUERY" --graph tmp/graphify/graphify-out/graph.json
+
+override AI_QUIET_EXCLUDE += graphify-query
