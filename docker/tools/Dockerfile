@@ -132,7 +132,7 @@ CMD []
 # ビルドを要求するため、ここはベースイメージに頼る。
 #
 # この段が mise を使わない理由は docker/tools/README.md が持つ。
-FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS node_tools_builder
+FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS node_tools_builder
 
 # pipefail 付きのシェルへ切り替える理由は go_tools_builder 段の SHELL 直上が持つ。
 # alpine の `sh` は busybox で、pipefail を持たない。
@@ -143,9 +143,9 @@ RUN apk add --no-cache ca-certificates curl
 # 版と照合値は make pin-pnpm-resolve が mise.toml の宣言から書く写しで、make pin-pnpm-check が守る。
 ARG TARGETARCH
 RUN set -eu; \
-    pnpm_version="12.28.0"; \
-    pnpm_sha256_amd64="bff945d051b1e7ef84fc075344777cbbad1c0566f9174b8eceb59dd2a63b4630"; \
-    pnpm_sha256_arm64="9b48aadd3f24540599665ad1c5a9656fee7b4efc61e81ff72d5407ea6565e613"; \
+    pnpm_version="12.30.1"; \
+    pnpm_sha256_amd64="c59267a416546864ad3a7b9497c3d5b012114a7e944570524b15f71a407bd6ff"; \
+    pnpm_sha256_arm64="b9fb727a2d2c80d114a078b6d9af53b64c789eced10dd948e632128b173cc95b"; \
     case "${TARGETARCH:-}" in \
       amd64) asset=x64; sum="$pnpm_sha256_amd64" ;; \
       arm64) asset=arm64; sum="$pnpm_sha256_arm64" ;; \
@@ -169,7 +169,7 @@ RUN pnpm install --frozen-lockfile --prod --store-dir /tmp/pnpm-store
 # node_tools: npm エコシステムの道具
 # ==============================================================================
 # pnpm と curl はこの段へ持ち込まない（ADR-0503 決定11）。
-FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS node_tools
+FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS node_tools
 
 SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 
@@ -177,7 +177,7 @@ SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 RUN apk add --no-cache bash ca-certificates git make
 
 RUN set -eu; \
-    declared_node="26.14.0"; \
+    declared_node="26.15.0"; \
     actual_node="$(node --version | sed 's|^v||')"; \
     [ "$declared_node" = "$actual_node" ] || { \
       echo "Node の版がずれています: 宣言=$declared_node / ベースイメージ=$actual_node" >&2; \
@@ -199,7 +199,7 @@ CMD []
 # ==============================================================================
 # PyPI の道具は glibc の段に置く。musl（alpine）では aarch64 の wheel が揃わず、wheel だけで解けない
 # （ADR-0503 決定16）。uv は上流が配布するイメージから取り、digest は docker/images-pin.toml が持つ。
-FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv_dist
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv_dist
 
 FROM python:3.14.10-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS python_tools_builder
 
