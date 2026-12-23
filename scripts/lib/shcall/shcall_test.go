@@ -127,3 +127,31 @@ func Test_WordParam(t *testing.T) {
 		})
 	}
 }
+
+func Test_ExpandPWD(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := map[string]struct {
+			want string
+			lit  bool
+		}{
+			`x "$PWD/a"`: {"/w/a", true},
+			`x $PWD`:     {"/w", true},
+			`x '$PWD'`:   {"$PWD", true},
+			`x "${PWD}"`: {"/w", true},
+			`x "$HOME"`:  {"", false},
+			`x plain`:    {"plain", true},
+		}
+		for src, tc := range cases {
+			t.Run(src, func(t *testing.T) {
+				t.Parallel()
+				got, lit := ExpandPWD(firstWord(t, src, 1), "/w")
+				assert.Equal(t, tc.lit, lit)
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	})
+}

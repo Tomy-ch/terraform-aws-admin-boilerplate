@@ -70,11 +70,16 @@ func ClaudePermissions(in ClaudeInputs) (Permissions, error) {
 		return Permissions{}, err
 	}
 	var p Permissions
-	seen := map[string]bool{}
+	seen := map[string]*[]string{}
+	var conflict string
 	add := func(list *[]string, rule string) {
-		if !seen[rule] {
-			seen[rule] = true
+		prev, ok := seen[rule]
+		switch {
+		case !ok:
+			seen[rule] = list
 			*list = append(*list, rule)
+		case prev != list && conflict == "":
+			conflict = rule
 		}
 	}
 	for _, op := range in.Ops {
@@ -116,6 +121,9 @@ func ClaudePermissions(in ClaudeInputs) (Permissions, error) {
 	}
 	for _, g := range generatedPaths {
 		add(&p.Deny, "Edit("+g.rule+")")
+	}
+	if conflict != "" {
+		return Permissions{}, xerrors.Wrapf(ErrTable, "同じ規則が違う判定に入る: %s", conflict)
 	}
 	if len(p.Deny)+len(p.Ask)+len(p.Allow) == 0 {
 		return Permissions{}, xerrors.Wrap(ErrTable, "Claude の規則が1つもない")
@@ -198,12 +206,18 @@ func ContractVersion(in ClaudeInputs) string {
 	return string(out)
 }
 
-// hookCommand は、hook の command を返します。木の直下（$CLAUDE_PROJECT_DIR）を取れないか、起動部が実行できなければ、
-// 固定の1行を出して exit 1 で終わる（Claude Code は止めずに続け、静的な規則だけが効く）。
+// hookCommand は、hook の command を返します。木の直下（$CLAUDE_PROJECT_DIR）を取れないか、起動部が実行できる通常の
+// ファイルでないか、起動部を起動できなければ（126 以上）、固定の1行を出して exit 1 で終わる（Claude Code は止めずに続け、
+// 静的な規則だけが効く）。起動できた起動部の終了値・stdout・stderr はそのまま返す。起動の失敗の shell の診断（path を
+// 含む）を出さないため、stderr は受け取ってから返す。
 func hookCommand(sub, contract string) string {
-	return `d="${CLAUDE_PROJECT_DIR:-}"; if [ -z "$d" ] || [ ! -x "$d/` + launcher + `" ]; then ` +
+	l := `"$d/` + launcher + `"`
+
+	return `d="${CLAUDE_PROJECT_DIR:-}"; if [ -z "$d" ] || [ ! -f ` + l + ` ] || [ ! -x ` + l + ` ]; then ` +
 		`echo 'agent-hook: 起動部（` + launcher + `）が見つかりません' >&2; exit 1; fi; ` +
-		`exec "$d/` + launcher + `" ` + sub + ` -contract ` + contract
+		`{ e=$(` + l + ` ` + sub + ` -contract ` + contract + ` 2>&1 >&3 3>&-); rc=$?; } 3>&1; ` +
+		`if [ "$rc" -ge 126 ]; then echo 'agent-hook: 起動部（` + launcher + `）を起動できません' >&2; exit 1; fi; ` +
+		`if [ -n "$e" ]; then printf '%s\n' "$e" >&2; fi; exit "$rc"`
 }
 
 type settingsJSON struct {

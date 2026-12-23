@@ -89,8 +89,13 @@ func Parse(src string, lang syntax.LangVariant) ([]Call, error) {
 	return calls, nil
 }
 
-// WordLiteral は、語が字面で決まるなら、引用を外した値と true を返します。
+// WordLiteral は、語が字面で決まるなら、引用を外した値と true を返します。$PWD の参照は `$PWD` の字のまま読む。
 func WordLiteral(w *syntax.Word) (string, bool) {
+	return ExpandPWD(w, "$PWD")
+}
+
+// ExpandPWD は、WordLiteral と同じく語を読み、$PWD の参照（一重引用の中の字は除く）を pwd に置き換えた値を返します。
+func ExpandPWD(w *syntax.Word, pwd string) (string, bool) {
 	var b strings.Builder
 	for _, p := range w.Parts {
 		switch x := p.(type) {
@@ -107,7 +112,7 @@ func WordLiteral(w *syntax.Word) (string, bool) {
 					if !isPWD(y) {
 						return "", false
 					}
-					b.WriteString("$PWD")
+					b.WriteString(pwd)
 				default:
 					return "", false
 				}
@@ -116,7 +121,7 @@ func WordLiteral(w *syntax.Word) (string, bool) {
 			if !isPWD(x) {
 				return "", false
 			}
-			b.WriteString("$PWD")
+			b.WriteString(pwd)
 		default:
 			return "", false
 		}

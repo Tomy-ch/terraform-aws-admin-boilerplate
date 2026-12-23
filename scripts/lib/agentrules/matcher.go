@@ -6,35 +6,43 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 )
 
-// Arg は、引用を外した argv の1語。Literal は、語が字面で決まる（変数・コマンド置換・算術を含まない）かである。
+// Arg は、引用を外した argv の1語。Literal は、語が字面で決まる（変数・コマンド置換・算術を含まない）かで、Prefix は語の
+// 先頭の字面で決まる部分（Literal なら Text と同じ）である。
 type Arg struct {
 	Text    string
 	Literal bool
+	Prefix  string
 }
 
-// MatchContext は、行の条件が読む、コマンドが走る木の宣言。
+// MatchContext は、行の条件が読む、コマンドが走る木の宣言。BranchesUnknown は、保護ブランチの宣言を読めなかったこと
+// （その宣言を要る条件だけが決まらない）。
 type MatchContext struct {
-	Branches branchdecl.Branches
+	Branches        branchdecl.Branches
+	BranchesUnknown bool
 }
 
-// protected は、ref（`refs/heads/` を外して読む）が保護ブランチ（デプロイブランチか線の接頭辞で始まる名前）かを返します。
-func (c MatchContext) protected(ref string) bool {
+// protected は、ref（`refs/heads/` を外して読む）が保護ブランチ（デプロイブランチか線の接頭辞で始まる名前）かと、宣言を
+// 読めたかを返します。
+func (c MatchContext) protected(ref string) (bool, bool) {
+	if c.BranchesUnknown {
+		return false, false
+	}
 	ref = strings.TrimPrefix(ref, "refs/heads/")
 	if ref == "" {
-		return false
+		return false, true
 	}
 	for _, d := range c.Branches.DeployNames() {
 		if ref == d {
-			return true
+			return true, true
 		}
 	}
 	for _, p := range c.Branches.Lines.Prefixes() {
 		if strings.HasPrefix(ref, p) {
-			return true
+			return true, true
 		}
 	}
 
-	return false
+	return false, true
 }
 
 // Matcher は、Pattern の後ろに課す条件。args は道具の名前の後ろのすべての語（global option を含む）で、hit は条件に
@@ -129,12 +137,17 @@ type anyFlag struct {
 func (m anyFlag) match(args []Arg, _ MatchContext) (bool, bool) {
 	known := true
 	for _, a := range args {
+		text := a.Text
 		if !a.Literal {
-			known = false
+			// `-name=$X` のように名前と = が字面で決まる語は、名前だけで当てる。
+			if !strings.Contains(a.Prefix, "=") {
+				known = false
 
-			continue
+				continue
+			}
+			text = a.Prefix
 		}
-		name, _, _ := strings.Cut(a.Text, "=")
+		name, _, _ := strings.Cut(text, "=")
 		for _, n := range m.names {
 			if name == n {
 				return true, true
@@ -186,6 +199,18 @@ func parsePush(args []Arg) (gitPush, bool) {
 			i = len(words)
 		case pushValued[word]:
 			i++
+		case len(word) > 2 && word[0] == '-' && word[1] != '-':
+			// まとめた1文字の option。値を取る o に達したら、残り（無ければ次の語）はその値である。
+			letters := word[1:]
+			if j := strings.IndexByte(letters, 'o'); j >= 0 {
+				if j == len(letters)-1 {
+					i++
+				}
+				letters = letters[:j]
+			}
+			if letters != "" {
+				p.flags = append(p.flags, "-"+letters)
+			}
 		case strings.HasPrefix(word, "-") && word != "-":
 			p.flags = append(p.flags, word)
 			if word == "--delete" || word == "-d" {
@@ -235,8 +260,8 @@ func (m gitPushMatcher) match(args []Arg, ctx MatchContext) (bool, bool) {
 			if _, after, found := strings.Cut(dst, ":"); found {
 				dst = after
 			}
-			if ctx.protected(dst) {
-				return true, true
+			if hit, known := ctx.protected(dst); !known || hit {
+				return hit, known
 			}
 		}
 	case pushTag:
@@ -340,16 +365,22 @@ func (gitSwitchProtected) match(args []Arg, ctx MatchContext) (bool, bool) {
 	if !ok || len(rest) == 0 {
 		return false, ok
 	}
-	words, ok := literalTexts(rest)
-	if !ok {
+	if !rest[0].Literal {
 		return false, false
 	}
-	sub, words := words[0], words[1:]
+	sub, tail := rest[0].Text, rest[1:]
 	if sub == "worktree" {
-		if len(words) == 0 || words[0] != "add" {
+		if len(tail) == 0 || !tail[0].Literal {
+			return false, len(tail) == 0
+		}
+		if tail[0].Text != "add" {
 			return false, true
 		}
-		words = words[1:]
+		tail = tail[1:]
+	}
+	words, ok := literalTexts(tail)
+	if !ok {
+		return false, false
 	}
 	creates := map[string]bool{"-c": true, "-C": true, "--create": true, "--force-create": true, "-b": true, "-B": true, "--orphan": true}
 	created := false
@@ -368,8 +399,8 @@ func (gitSwitchProtected) match(args []Arg, ctx MatchContext) (bool, bool) {
 				i++
 				value = words[i]
 			}
-			if ctx.protected(value) {
-				return true, true
+			if hit, known := ctx.protected(value); !known || hit {
+				return hit, known
 			}
 		case sub == "worktree" && word == "--reason":
 			i++
@@ -381,13 +412,15 @@ func (gitSwitchProtected) match(args []Arg, ctx MatchContext) (bool, bool) {
 	if created {
 		return false, true
 	}
-	switch sub {
-	case "switch":
-		return len(positional) > 0 && ctx.protected(positional[0]), true
-	case "checkout":
-		return !dashdash && len(positional) == 1 && ctx.protected(positional[0]), true
+	switch {
+	case sub == "switch" && len(positional) > 0:
+		return ctx.protected(positional[0])
+	case sub == "checkout" && !dashdash && len(positional) == 1:
+		return ctx.protected(positional[0])
+	case sub == "worktree" && len(positional) > 1:
+		return ctx.protected(positional[1])
 	default:
-		return len(positional) > 1 && ctx.protected(positional[1]), true
+		return false, true
 	}
 }
 
@@ -495,32 +528,69 @@ func (ghAPIWrite) match(args []Arg, ctx MatchContext) (bool, bool) {
 	if !repo {
 		return false, true
 	}
-	if len(segs) == 0 {
-		return true, true
-	}
-	joined := strings.Join(segs, "/")
-	for _, s := range segs {
-		switch s {
-		case "rulesets", "environments", "secrets", "variables", "dispatches", "private-vulnerability-reporting", "releases":
-			return true, true
-		}
-	}
-	switch {
-	case strings.HasPrefix(joined, "actions/permissions"),
-		len(segs) == 4 && segs[0] == "actions" && segs[1] == "workflows" && (segs[3] == "enable" || segs[3] == "disable"),
-		len(segs) >= 3 && segs[0] == "branches" && segs[2] == "protection":
-		return true, true
-	case joined == "git/refs" && p.method == "POST":
-		ref, has := p.fields["ref"]
-		if !has || p.opaque {
-			return false, false
+
+	return restWrite(segs, p, ctx)
+}
+
+// restWrite は、`repos/<owner>/<repo>/` の後ろの段 segs への書き込みが、所有者が行う書き込みかを返します。リソースの名前は
+// 決まった位置で照らし、ref の名前と path（`contents/...` ほか）の中の語には当てない。
+func restWrite(segs []string, p ghAPI, ctx MatchContext) (bool, bool) {
+	at := func(i int) string {
+		if i < len(segs) {
+			return segs[i]
 		}
 
-		return ctx.protected(ref) || strings.HasPrefix(ref, "refs/tags/"), true
-	case strings.HasPrefix(joined, "git/refs/tags/"):
+		return ""
+	}
+	switch at(0) {
+	case "":
 		return true, true
-	case strings.HasPrefix(joined, "git/refs/heads/"):
-		return ctx.protected(strings.TrimPrefix(joined, "git/refs/heads/")) || p.fields["force"] == "true", true
+	case "rulesets", "environments", "private-vulnerability-reporting", "releases":
+		return true, true
+	case "dependabot", "codespaces":
+		return at(1) == "secrets", true
+	case "actions":
+		switch at(1) {
+		case "secrets", "variables", "permissions":
+			return true, true
+		case "workflows":
+			return at(3) == "dispatches" || at(3) == "enable" || at(3) == "disable", true
+		}
+	case "dispatches":
+		return true, true
+	case "branches":
+		for _, s := range segs[2:] {
+			if s == "protection" {
+				return true, true
+			}
+		}
+	case "git":
+		if at(1) != "refs" {
+			return false, true
+		}
+		switch at(2) {
+		case "":
+			if p.method != "POST" {
+				return false, true
+			}
+			ref, has := p.fields["ref"]
+			if !has || p.opaque {
+				return false, false
+			}
+			if strings.HasPrefix(ref, "refs/tags/") {
+				return true, true
+			}
+
+			return ctx.protected(ref)
+		case "tags":
+			return true, true
+		case "heads":
+			if p.fields["force"] == "true" {
+				return true, true
+			}
+
+			return ctx.protected(strings.Join(segs[3:], "/"))
+		}
 	}
 
 	return false, true
@@ -545,10 +615,11 @@ func (ghGraphQLMutation) match(args []Arg, _ MatchContext) (bool, bool) {
 	return graphqlHasMutation(query), true
 }
 
-// graphqlHasMutation は、GraphQL の文書が、最も外の段に mutation の操作の定義を持つかを返します。文字列とコメントの中は
-// 読まない。
+// graphqlHasMutation は、GraphQL の文書が mutation の操作の定義を持つかを返します。操作の種類は、最も外の段で定義が
+// 始まる位置の語だけで読み、その後ろの操作の名前・fragment の名前と型の条件は種類として読まない。文字列とコメントの中は読まない。
 func graphqlHasMutation(doc string) bool {
 	depth := 0
+	start := true
 	for i := 0; i < len(doc); i++ {
 		c := doc[i]
 		switch {
@@ -570,16 +641,21 @@ func graphqlHasMutation(doc string) bool {
 			}
 		case c == '{' || c == '(':
 			depth++
+			start = false
 		case c == '}' || c == ')':
 			depth--
+			if c == '}' && depth == 0 {
+				start = true
+			}
 		case depth == 0 && isNameStart(c):
 			j := i
 			for j < len(doc) && (isNameStart(doc[j]) || doc[j] >= '0' && doc[j] <= '9') {
 				j++
 			}
-			if doc[i:j] == "mutation" {
+			if start && doc[i:j] == "mutation" {
 				return true
 			}
+			start = false
 			i = j - 1
 		}
 	}

@@ -121,6 +121,9 @@ func RenderCodexFiles(table []Op) (map[string]string, error) {
 		if len(op.CodexMatch) > 0 {
 			ms := make([]string, 0, len(op.CodexMatch))
 			for _, m := range op.CodexMatch {
+				if !CodexMatches(CodexRule{Pattern: op.Pattern}, m) {
+					return nil, xerrors.Wrapf(ErrTable, "%s: match の例が rule に当たらない（Codex は rules の読み込みで落ちる）", op.ID)
+				}
 				ms = append(ms, starStrings(m))
 			}
 			b.WriteString("    match = [" + strings.Join(ms, ", ") + "],\n")

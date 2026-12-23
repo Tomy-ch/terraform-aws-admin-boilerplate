@@ -121,6 +121,12 @@ func Test_s3Upload_match(t *testing.T) {
 			{name: "宛先が字面で決まらない", args: "s3 cp f $DST", hit: false, known: false},
 			{name: "global option が字面で決まらない", args: "$P s3 cp f s3://b", hit: false, known: false},
 			{name: "下位コマンドが無い", args: "s3", hit: false, known: true},
+			{name: "引用された ./ で始まる宛先は手元（download）", args: "s3 sync s3://example/docs ./$LOCAL_DIR", hit: false, known: true},
+			{name: "接頭辞が s3:// の宛先は upload", args: "s3 cp ./f s3://$B/k", hit: true, known: true},
+			{name: "接頭辞が s3:// の途中までなら決まらない", args: "s3 cp ./f s$X", hit: false, known: false},
+			{name: "値を取る option の値は宛先でない", args: "s3 cp s3://b/k ./d --sse-c-key s3://x", hit: false, known: true},
+			{name: "位置の引数が3つなら当てない", args: "s3 cp a b s3://c", hit: false, known: true},
+			{name: "値を取るかが分からない option が字面で決まらなければ決まらない", args: "s3 cp --$OPT s3://b/k ./d", hit: false, known: false},
 		})
 	})
 }

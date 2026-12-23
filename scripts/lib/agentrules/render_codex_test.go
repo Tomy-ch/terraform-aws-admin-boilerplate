@@ -185,6 +185,7 @@ prefix_rule(
 			{name: "pattern が無い", extra: Op{ID: "x", Codex: Forbidden, CodexFile: gitRules, Reason: "r"}, drop: -1},
 			{name: "理由が無い", extra: Op{ID: "x", Pattern: [][]string{{"x"}}, Codex: Forbidden, CodexFile: gitRules}, drop: -1},
 			{name: "rule が1つも無いファイル", drop: 2},
+			{name: "match の例が rule に当たらない", extra: Op{ID: "x", Pattern: [][]string{{"x"}}, Codex: Forbidden, CodexFile: gitRules, Reason: "r", CodexMatch: [][]string{{"y"}}}, drop: -1},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name+"なら ErrTable", func(t *testing.T) {

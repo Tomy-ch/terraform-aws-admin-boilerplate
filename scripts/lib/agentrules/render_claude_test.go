@@ -1,7 +1,12 @@
 package agentrules
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -99,6 +104,14 @@ func Test_ClaudePermissions(t *testing.T) {
 			_, err := ClaudePermissions(in)
 			require.ErrorIs(t, err, ErrTable)
 		})
+
+		t.Run("同じ規則が違う判定の list に入れば ErrTable", func(t *testing.T) {
+			t.Parallel()
+			in := smallInputs()
+			in.Ops = append(in.Ops, Op{ID: "z", Pattern: [][]string{{"aws"}}, Claude: Deny, Unknown: Deny, Static: []string{"aws"}, Reason: "r"})
+			_, err := ClaudePermissions(in)
+			require.ErrorIs(t, err, ErrTable)
+		})
 	})
 }
 
@@ -190,10 +203,51 @@ func Test_hookCommand(t *testing.T) {
 		t.Run("木の直下の起動部へ下位コマンドと契約の版を渡し、起動部が無ければ固定の1行で exit 1", func(t *testing.T) {
 			t.Parallel()
 			got := hookCommand("command-guard", "0123abcd")
-			assert.True(t, strings.HasSuffix(got, `exec "$d/scripts/agent-hook/launch.sh" command-guard -contract 0123abcd`), got)
+			assert.Contains(t, got, `"$d/scripts/agent-hook/launch.sh" command-guard -contract 0123abcd`)
 			assert.Contains(t, got, `d="${CLAUDE_PROJECT_DIR:-}"`)
-			assert.Contains(t, got, `[ ! -x "$d/scripts/agent-hook/launch.sh" ]`)
+			assert.Contains(t, got, `[ ! -f "$d/scripts/agent-hook/launch.sh" ] || [ ! -x "$d/scripts/agent-hook/launch.sh" ]`)
 			assert.Contains(t, got, "exit 1")
+		})
+
+		t.Run("起動部を shell で走らせ、通常のファイルでないか起動できなければ固定の1行で 1、起動できれば終了値と出力を返す", func(t *testing.T) {
+			t.Parallel()
+			for name, tc := range map[string]struct {
+				setup func(t *testing.T, p string)
+				code  int
+				out   string
+			}{
+				"起動部が終了値 2 で終わる": {setup: func(t *testing.T, p string) {
+					require.NoError(t, os.WriteFile(p, []byte("#!/bin/sh\necho \"$*\"\nexit 2\n"), 0o700))
+				}, code: 2, out: "command-guard -contract x\n"},
+				"起動部がディレクトリ": {setup: func(t *testing.T, p string) { require.NoError(t, os.MkdirAll(p, 0o750)) }, code: 1},
+				"起動部を起動できない": {setup: func(t *testing.T, p string) {
+					require.NoError(t, os.WriteFile(p, []byte("#!/nonexistent/interpreter\n"), 0o700))
+				}, code: 1},
+			} {
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					root := t.TempDir()
+					p := filepath.Join(root, filepath.FromSlash(launcher))
+					require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+					tc.setup(t, p)
+					cmd := exec.CommandContext(t.Context(), "sh", "-c", hookCommand("command-guard", "x"))
+					cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+root)
+					var out, errb bytes.Buffer
+					cmd.Stdout, cmd.Stderr = &out, &errb
+					err := cmd.Run()
+					code := 0
+					var exit *exec.ExitError
+					if errors.As(err, &exit) {
+						code = exit.ExitCode()
+					}
+					assert.Equal(t, tc.code, code, errb.String())
+					assert.Equal(t, tc.out, out.String())
+					if tc.code == 1 {
+						assert.True(t, strings.HasPrefix(errb.String(), "agent-hook: "), errb.String())
+						assert.NotContains(t, errb.String(), root)
+					}
+				})
+			}
 		})
 	})
 }

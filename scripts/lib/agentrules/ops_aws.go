@@ -291,7 +291,8 @@ var s3Valued = map[string]bool{
 	"--ca-bundle": true, "--cli-read-timeout": true, "--cli-connect-timeout": true,
 }
 
-// s3Upload は、aws s3 cp・sync の宛先（最後の位置の引数）が `s3://` かを見る条件。
+// s3Upload は、aws s3 cp・sync の宛先が `s3://` かを見る条件。option とその値を除いた位置の引数がちょうど2つ（送信元と
+// 宛先）のときだけ読む。宛先が字面で決まらなくても、字面で決まる先頭から手元か S3 かが分かれば判定する（`"./$DIR"` は手元）。
 type s3Upload struct{}
 
 func (s3Upload) match(args []Arg, _ MatchContext) (bool, bool) {
@@ -299,23 +300,38 @@ func (s3Upload) match(args []Arg, _ MatchContext) (bool, bool) {
 	if !ok || len(rest) < 2 {
 		return false, ok
 	}
-	var dst *Arg
+	var positional []Arg
 	for i := 2; i < len(rest); i++ {
 		a := rest[i]
 		switch {
+		case !a.Literal && strings.HasPrefix(a.Prefix, "-"):
+			return false, false
 		case a.Literal && s3Valued[a.Text]:
 			i++
 		case a.Literal && strings.HasPrefix(a.Text, "-") && a.Text != "-":
 		default:
-			dst = &rest[i]
+			positional = append(positional, a)
 		}
 	}
-	if dst == nil {
+	if len(positional) != 2 {
+		for _, a := range positional {
+			if !a.Literal {
+				return false, false
+			}
+		}
+
 		return false, true
 	}
-	if !dst.Literal {
+	dst := positional[1]
+	const s3 = "s3://"
+	switch {
+	case dst.Literal:
+		return strings.HasPrefix(dst.Text, s3), true
+	case strings.HasPrefix(dst.Prefix, s3):
+		return true, true
+	case dst.Prefix == "" || strings.HasPrefix(s3, dst.Prefix):
 		return false, false
+	default:
+		return false, true
 	}
-
-	return strings.HasPrefix(dst.Text, "s3://"), true
 }

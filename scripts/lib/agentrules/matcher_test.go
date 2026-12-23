@@ -9,11 +9,16 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 )
 
-// args は、空白で分けた字面の語の並び。`$` で始まる語は字面で決まらない語にする。
+// args は、空白で分けた字面の語の並び。`$` を含む語は字面で決まらない語にし、Prefix は `$` の前までとする。
 func args(s string) []Arg {
 	var out []Arg
 	for _, f := range strings.Fields(s) {
-		out = append(out, Arg{Text: f, Literal: !strings.HasPrefix(f, "$")})
+		if i := strings.IndexByte(f, '$'); i >= 0 {
+			out = append(out, Arg{Prefix: f[:i]})
+
+			continue
+		}
+		out = append(out, Arg{Text: f, Literal: true, Prefix: f})
 	}
 
 	return out
@@ -66,9 +71,17 @@ func Test_MatchContext_protected(t *testing.T) {
 		for ref, want := range cases {
 			t.Run(ref+" の判定", func(t *testing.T) {
 				t.Parallel()
-				assert.Equal(t, want, testCtx.protected(ref))
+				got, known := testCtx.protected(ref)
+				assert.True(t, known)
+				assert.Equal(t, want, got)
 			})
 		}
+
+		t.Run("宣言を読めなければ決まらない", func(t *testing.T) {
+			t.Parallel()
+			_, known := MatchContext{BranchesUnknown: true}.protected("production")
+			assert.False(t, known)
+		})
 	})
 }
 
@@ -92,7 +105,7 @@ func Test_StripGlobals(t *testing.T) {
 			{name: "gh の -R を除く", tool: "gh", in: "-R o/r workflow run", want: "workflow run", ok: true},
 			{name: "知らない道具は何も除かない", tool: "make", in: "-s lint", want: "-s lint", ok: true},
 			{name: "option だけなら空", tool: "git", in: "-C dir", want: "", ok: true},
-			{name: "字面で決まらない語で止める", tool: "git", in: "$X push", want: "$X push", ok: false},
+			{name: "字面で決まらない語で止める", tool: "git", in: "$X push", want: " push", ok: false},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -101,7 +114,7 @@ func Test_StripGlobals(t *testing.T) {
 				assert.Equal(t, tc.ok, ok)
 				texts := make([]string, 0, len(rest))
 				for _, a := range rest {
-					texts = append(texts, a.Text)
+					texts = append(texts, a.Prefix)
 				}
 				assert.Equal(t, tc.want, strings.Join(texts, " "))
 			})
@@ -160,6 +173,8 @@ func Test_anyFlag_match(t *testing.T) {
 			{name: "名前の続きの語に当たらない", args: "find . -deleted", hit: false, known: true},
 			{name: "字面で決まらない語があっても、当たれば決まる", args: "find $D -delete", hit: true, known: true},
 			{name: "字面で決まらない語があり当たらなければ決まらない", args: "find $D", hit: false, known: false},
+			{name: "名前の確定した = の値が字面で決まらなくても、ほかの option は候補にしない", args: "init -backend-config=$X", hit: false, known: true},
+			{name: "名前の確定した = の値が字面で決まらなくても、名前が当たれば当たる", args: "init -migrate-state=$X", hit: true, known: true},
 		})
 	})
 }
@@ -213,6 +228,8 @@ func Test_gitPushMatcher_match(t *testing.T) {
 				{name: "+ の refspec", args: "push origin +x", hit: true, known: true},
 				{name: "--mirror", args: "push --mirror origin", hit: true, known: true},
 				{name: "ふつうの push は当たらない", args: "push -u origin x", hit: false, known: true},
+				{name: "-o の値の f は force でない", args: "push -oflag -u origin feature/topic", hit: false, known: true},
+				{name: "まとめた -uo の後ろの語は値", args: "push -uo force origin feature/topic", hit: false, known: true},
 				{name: "字面で決まらない refspec", args: "push origin $R", hit: false, known: false},
 			})
 		})
@@ -241,6 +258,26 @@ func Test_gitPushMatcher_match(t *testing.T) {
 				{name: "短い任意の名前は当たらない", args: "push origin foo", hit: false, known: true},
 				{name: "線の名前は tag でない", args: "push origin release/v1.0.0", hit: false, known: true},
 			})
+		})
+
+		t.Run("保護ブランチの宣言を読めなければ、宣言を要る条件だけが決まらない", func(t *testing.T) {
+			t.Parallel()
+			unknown := MatchContext{BranchesUnknown: true}
+			hit, known := gitPushMatcher{kind: pushProtected}.match(args("push origin x"), unknown)
+			assert.False(t, hit)
+			assert.False(t, known)
+			hit, known = gitPushMatcher{kind: pushForce}.match(args("push -f origin x"), unknown)
+			assert.True(t, hit)
+			assert.True(t, known)
+			hit, known = gitSwitchProtected{}.match(args("switch x"), unknown)
+			assert.False(t, hit)
+			assert.False(t, known)
+			hit, known = ghAPIWrite{}.match(args("api -X PUT repos/o/r/rulesets/1"), unknown)
+			assert.True(t, hit)
+			assert.True(t, known)
+			hit, known = ghAPIWrite{}.match(args("api -X DELETE repos/o/r/git/refs/heads/x"), unknown)
+			assert.False(t, hit)
+			assert.False(t, known)
 		})
 	})
 }
@@ -304,6 +341,7 @@ func Test_gitSwitchProtected_match(t *testing.T) {
 			{name: "worktree add -b の新しい branch", args: "worktree add -b feature/z ../w origin/release/v1.0.0", hit: false, known: true},
 			{name: "worktree add --reason の値を位置に数えない", args: "worktree add --lock --reason production ../w", hit: false, known: true},
 			{name: "worktree の add でない下位コマンド", args: "worktree remove ../w", hit: false, known: true},
+			{name: "worktree remove の先が字面で決まらなくても当てない", args: "worktree remove $W", hit: false, known: true},
 			{name: "字面で決まらない名前", args: "switch $B", hit: false, known: false},
 		})
 	})
@@ -407,6 +445,11 @@ func Test_ghAPIWrite_match(t *testing.T) {
 			{name: "ref の値を読めない ref の作成", args: "api repos/o/r/git/refs --input x.json", hit: false, known: false},
 			{name: "保護 ref の削除", args: "api -X DELETE repos/o/r/git/refs/heads/production", hit: true, known: true},
 			{name: "feature の ref の削除", args: "api -X DELETE repos/o/r/git/refs/heads/feature/x", hit: false, known: true},
+			{name: "ref の名前の中の secrets は secret の API でない", args: "api -X DELETE repos/o/r/git/refs/heads/feature/secrets", hit: false, known: true},
+			{name: "contents の path の中の releases は release の API でない", args: "api -X PUT repos/o/r/contents/docs/releases/x.md -f message=m", hit: false, known: true},
+			{name: "environment の下の secret", args: "api -X PUT repos/o/r/environments/dev/secrets/X", hit: true, known: true},
+			{name: "dependabot の secret", args: "api -X PUT repos/o/r/dependabot/secrets/X", hit: true, known: true},
+			{name: "/ を含む線の名前の保護 ref", args: "api -X DELETE repos/o/r/git/refs/heads/release/v1.0.0", hit: true, known: true},
 			{name: "force=true の更新", args: "api -X PATCH repos/o/r/git/refs/heads/feature/x -F force=true -f sha=y", hit: true, known: true},
 			{name: "tag の ref の削除", args: "api -X DELETE repos/o/r/git/refs/tags/v1.0.0", hit: true, known: true},
 			{name: "issue のコメント", args: "api repos/o/r/issues/1/comments -f body=x", hit: false, known: true},
@@ -429,12 +472,12 @@ func Test_ghGraphQLMutation_match(t *testing.T) {
 			hit   bool
 			known bool
 		}{
-			{name: "query だけ", argv: []Arg{{"api", true}, {"graphql", true}, {"-f", true}, {"query=query { viewer { login } }", true}}, hit: false, known: true},
-			{name: "mutation を含む", argv: []Arg{{"api", true}, {"graphql", true}, {"-f", true}, {"query=mutation { x }", true}}, hit: true, known: true},
-			{name: "@file は読めない", argv: []Arg{{"api", true}, {"graphql", true}, {"-F", true}, {"query=@q.graphql", true}}, hit: false, known: false},
-			{name: "query の field が無い", argv: []Arg{{"api", true}, {"graphql", true}, {"-f", true}, {"owner=o", true}}, hit: false, known: false},
-			{name: "graphql でない endpoint", argv: []Arg{{"api", true}, {"repos/o/r", true}}, hit: false, known: true},
-			{name: "引数が字面で決まらない", argv: []Arg{{"api", true}, {"graphql", true}, {"-f", true}, {"query=$Q", false}}, hit: false, known: false},
+			{name: "query だけ", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-f", Literal: true, Prefix: "-f"}, {Text: "query=query { viewer { login } }", Literal: true, Prefix: "query=query { viewer { login } }"}}, hit: false, known: true},
+			{name: "mutation を含む", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-f", Literal: true, Prefix: "-f"}, {Text: "query=mutation { x }", Literal: true, Prefix: "query=mutation { x }"}}, hit: true, known: true},
+			{name: "@file は読めない", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-F", Literal: true, Prefix: "-F"}, {Text: "query=@q.graphql", Literal: true, Prefix: "query=@q.graphql"}}, hit: false, known: false},
+			{name: "query の field が無い", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-f", Literal: true, Prefix: "-f"}, {Text: "owner=o", Literal: true, Prefix: "owner=o"}}, hit: false, known: false},
+			{name: "graphql でない endpoint", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "repos/o/r", Literal: true, Prefix: "repos/o/r"}}, hit: false, known: true},
+			{name: "引数が字面で決まらない", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-f", Literal: true, Prefix: "-f"}, {Prefix: "query="}}, hit: false, known: false},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -468,6 +511,9 @@ func Test_graphqlHasMutation(t *testing.T) {
 			{name: "mutations という名前は mutation でない", doc: "query mutations { a }", want: false},
 			{name: "閉じていないブロック文字列", doc: `query { a(q: """x) }`, want: false},
 			{name: "エスケープを含む文字列", doc: `query { a(q: "x\"mutation") } mutation { b }`, want: true},
+			{name: "query の名前が mutation", doc: "query mutation { viewer { login } }", want: false},
+			{name: "変数の定義を持つ query の後の mutation", doc: "query A($m: Int) { a(x: $m) } mutation B { b }", want: true},
+			{name: "fragment の型の条件の中の名前は操作でない", doc: "fragment mutation on X { a } query { b }", want: false},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -513,5 +559,45 @@ func Test_rtkOutside_match(t *testing.T) {
 			{name: "下位コマンドが字面で決まらない", args: "$X", hit: false, known: false},
 			{name: "git の下位コマンドが字面で決まらない", args: "git $X", hit: false, known: false},
 		})
+	})
+}
+
+func Test_restWrite(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		put := ghAPI{method: "PUT", fields: map[string]string{}}
+		cases := []struct {
+			name  string
+			segs  string
+			p     ghAPI
+			hit   bool
+			known bool
+		}{
+			{name: "リポジトリそのもの", segs: "", p: put, hit: true, known: true},
+			{name: "ruleset", segs: "rulesets/1", p: put, hit: true, known: true},
+			{name: "actions の secret", segs: "actions/secrets/X", p: put, hit: true, known: true},
+			{name: "actions の workflow の一覧は当たらない", segs: "actions/workflows/1", p: put, hit: false, known: true},
+			{name: "branch の名前の後ろの protection", segs: "branches/release/v1/protection", p: put, hit: true, known: true},
+			{name: "branch の rename は当たらない", segs: "branches/x/rename", p: put, hit: false, known: true},
+			{name: "git の refs でない段", segs: "git/trees/x", p: put, hit: false, known: true},
+			{name: "ref の作成でない refs への書き込み", segs: "git/refs", p: put, hit: false, known: true},
+			{name: "/ を含む feature の ref", segs: "git/refs/heads/feature/a/b", p: put, hit: false, known: true},
+			{name: "issue", segs: "issues/1", p: put, hit: false, known: true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var segs []string
+				if tc.segs != "" {
+					segs = strings.Split(tc.segs, "/")
+				}
+				hit, known := restWrite(segs, tc.p, testCtx)
+				assert.Equal(t, tc.hit, hit)
+				assert.Equal(t, tc.known, known)
+			})
+		}
 	})
 }

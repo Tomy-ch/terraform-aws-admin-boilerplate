@@ -24,7 +24,12 @@ type queryFunc func(env []string) ([]byte, error)
 // Env は、environ から git がリポジトリの位置を決める環境変数を外した写しを返します。一覧を得られなければ
 // ErrNames を返し、写しを返しません。
 func Env(environ []string) ([]string, error) {
-	return isolate(environ, queryLocalEnvVars)
+	return EnvContext(context.Background(), environ)
+}
+
+// EnvContext は、問い合わせの git を ctx の期限の中で起動する Env です。期限を過ぎれば ErrNames を返す。
+func EnvContext(ctx context.Context, environ []string) ([]string, error) {
+	return isolate(environ, func(env []string) ([]byte, error) { return queryLocalEnvVars(ctx, env) })
 }
 
 func isolate(environ []string, query queryFunc) ([]string, error) {
@@ -40,8 +45,8 @@ func isolate(environ []string, query queryFunc) ([]string, error) {
 	return without(environ, names), nil
 }
 
-func queryLocalEnvVars(env []string) ([]byte, error) {
-	cmd := exec.CommandContext(context.Background(), "git", "rev-parse", "--local-env-vars")
+func queryLocalEnvVars(ctx context.Context, env []string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--local-env-vars")
 	cmd.Env = env
 
 	return cmd.Output()

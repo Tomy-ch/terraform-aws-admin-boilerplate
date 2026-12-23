@@ -20,7 +20,12 @@ type Output struct {
 
 // Generate は、make の statement と recipe、保護ブランチの宣言、表から、すべての生成物（Codex の rules と Claude の
 // settings.json）を作ります。誤りがあれば何も返さない。
+//
+// 書き込みの前に、fixture に依らない検査（表の形・Codex の match の例・同じ規則が違う判定に入らないこと）を通す。
 func Generate(stmts []makedecl.Statement, recipes map[string][]string, branches branchdecl.Branches) (Output, error) {
+	if err := Validate(ops); err != nil {
+		return Output{}, err
+	}
 	info, err := ReadMake(stmts)
 	if err != nil {
 		return Output{}, err
