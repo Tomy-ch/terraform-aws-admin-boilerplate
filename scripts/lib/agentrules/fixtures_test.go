@@ -3,12 +3,15 @@ package agentrules
 import (
 	"bufio"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/makedecl"
 )
 
 // fixture は、testdata/verdicts.jsonl の1件。期待は人が書き、宣言から作らない（列の意味は付録 A.1）。
@@ -49,6 +52,52 @@ func loadFixtures(t *testing.T) []fixture {
 	require.NotEmpty(t, out)
 
 	return out
+}
+
+// buildTrees は、testdata/trees の木と、Makefile の無い木 E を t.TempDir() に建て、その親を返します。
+func buildTrees(t *testing.T) string {
+	t.Helper()
+
+	root := t.TempDir()
+	src := filepath.Join("testdata", "trees")
+	require.NoError(t, filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(root, rel)
+		if d.IsDir() {
+			return os.MkdirAll(dst, 0o750)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+
+		return os.WriteFile(dst, b, 0o600)
+	}))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "E"), 0o750))
+
+	return root
+}
+
+// treeMakeRules は、テスト用の木 S の宣言から生成した make-targets.rules を読みます。
+func treeMakeRules(t *testing.T) []CodexRule {
+	t.Helper()
+
+	stmts, err := makedecl.Read(filepath.Join(buildTrees(t), "S"))
+	require.NoError(t, err)
+	info, err := ReadMake(stmts)
+	require.NoError(t, err)
+	forbidden, err := ForbiddenTargets(info)
+	require.NoError(t, err)
+	rules, err := ParseCodexRules(RenderMakeTargets(forbidden, info.Prefix))
+	require.NoError(t, err)
+
+	return rules
 }
 
 // readBaseline は、testdata/codex-baseline の凍結した Codex の rules をすべて読みます。

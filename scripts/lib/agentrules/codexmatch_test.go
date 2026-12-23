@@ -241,14 +241,14 @@ func Test_CodexVerdict(t *testing.T) {
 			})
 		}
 
-		t.Run("fixture の codex_now が、凍結した今の rules の判定と合う", func(t *testing.T) {
+		t.Run("fixture の codex_now が、凍結した今の rules と木 S の make-targets.rules の判定と合う", func(t *testing.T) {
 			t.Parallel()
-			baseline := readBaseline(t)
+			rules := append(readBaseline(t), treeMakeRules(t)...)
 			for _, fx := range loadFixtures(t) {
-				if fx.Tool != "Bash" || len(fx.Trees) > 0 {
+				if fx.Tool != "Bash" {
 					continue
 				}
-				assert.Equal(t, fx.CodexNow, CodexVerdict(baseline, fx.Command), fx.Note)
+				assert.Equal(t, fx.CodexNow, CodexVerdict(rules, fx.Command), fx.Note)
 			}
 		})
 	})
