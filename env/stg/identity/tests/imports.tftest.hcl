@@ -141,27 +141,6 @@ override_resource {
   target = module.state_backend.module.kms.aws_kms_key_policy.this
 }
 
-# 出力の鍵の ID は、出力の鍵の alias の data source から取る。state の鍵と別の値にする。
-override_data {
-  target = data.aws_kms_alias.output
-  values = { target_key_id = "5678abcd-12ab-34cd-56ef-1234567890ab" }
-}
-
-# CI の role の policy が出力の鍵の ARN を持つので、ARN を既知の値にする。
-override_resource {
-  target          = module.state_backend.module.output_kms.aws_kms_key.this
-  override_during = plan
-  values          = { arn = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab" }
-}
-
-override_resource {
-  target = module.state_backend.module.output_kms.aws_kms_alias.this
-}
-
-override_resource {
-  target = module.state_backend.module.output_kms.aws_kms_key_policy.this
-}
-
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_openid_connect_provider.github
 }
@@ -319,12 +298,13 @@ run "state_key_id_from_alias" {
   }
 }
 
-run "output_key_id_from_alias" {
+# 退役中の旧の出力の鍵の ARN は、state の鍵の ARN の頭に literal の鍵 ID を継いで組む（deployment-identity/ADR-0201 決定4）。
+run "retiring_output_key_arn" {
   command = plan
 
   assert {
-    condition     = data.aws_kms_alias.output.name == "alias/tabp-stg-tfoutput" && data.aws_kms_alias.output.target_key_id == "5678abcd-12ab-34cd-56ef-1234567890ab"
-    error_message = "出力の鍵の ID を、出力の鍵の alias の data source から取っていません。"
+    condition     = local.retiring_output_key_arn == "arn:aws:kms:ap-northeast-1:111111111111:key/309b0237-7d75-4b9e-8dea-d7741ed9f1b3"
+    error_message = "退役中の旧の出力の鍵の ARN が、state の鍵と同じ partition・リージョン・アカウントの、literal の鍵 ID の ARN になっていません。"
   }
 }
 
@@ -357,7 +337,7 @@ run "service_provisioning_counts" {
     condition = (
       jsonencode(sort(keys(module.deployment_identity.service_role_arns))) == jsonencode(["backend", "plan", "resource", "unlock"]) &&
       jsonencode(module.state_backend.service_bucket_names) == jsonencode({ state = "tabp-svc-stg-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-stg-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-stg-tfapply-111111111111-ap-northeast-1-an" }) &&
-      jsonencode(module.state_backend.service_key_alias_names) == jsonencode({ state = "alias/tabp-svc-stg-tfstate", output = "alias/tabp-svc-stg-tfoutput" })
+      jsonencode(module.state_backend.service_key_alias_names) == jsonencode({ state = "alias/tabp-svc-stg-tfstate" })
     )
     error_message = "stg の identity root に、払い出しの4つの role か、払い出しの Bucket と鍵の alias の名前がありません。"
   }
@@ -409,7 +389,7 @@ run "service_handoff_value" {
       role_arns        = { for r in ["plan", "backend", "resource", "unlock"] : r => "arn:aws:iam::111111111111:role/tabp-stg-ci-service-${r}" }
       state_bucket     = "tabp-svc-stg-tfstate-111111111111-ap-northeast-1-an"
       state_key_arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
-      contract_version = "2"
+      contract_version = "3"
     })
     error_message = "stg の引き渡しの値が期待と違います。"
   }

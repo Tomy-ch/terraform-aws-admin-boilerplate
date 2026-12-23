@@ -43,7 +43,7 @@ service-managed の StackSet は、組織への信頼アクセスを CloudFormat
 
 ## 失敗時の扱い
 
-stack instance の作成や更新が失敗すると、Terraform の apply は StackSet の操作の失敗で止まる（AWS Provider の `aws_cloudformation_stack_instances` は操作の完了を待つ）。作成の API が拒まれたときは、resource は state に入らない。API が通って操作が失敗したときは、resource は state に tainted で残り、次の plan は作り直しを求めて `prevent_destroy` で止まる。CI は削除の権限を持たず、人は state に書けず（repository-wide/ADR-0602 決定11、state-backend/ADR-0104 決定1）、state の鍵の Key Policy に名指されないので読めない（state-backend/ADR-0101）ので、tainted を外す経路は無い。人は走らせ直さず、失敗の理由を記録して所有者に返す。IAM の反映の遅れで拒まれたときは、失敗した job を走らせ直す。権限の不足で拒まれたときは、権限を直す変更を昇格し、同じ apply で resource を作る。手順は `docs/setup/organization-baseline.md` が持つ。
+stack instance の作成や更新が失敗すると、Terraform の apply は StackSet の操作の失敗で止まる（AWS Provider の `aws_cloudformation_stack_instances` は操作の完了を待つ）。作成の API が拒まれたときは、resource は state に入らない。API が通って操作が失敗したときは、resource は state に tainted で残り、次の plan は作り直しを求めて `prevent_destroy` で止まる。StackSet と stack instance を作るのは、新しい管理アカウントの段4 の apply である。既に組織を持つ管理アカウントは unsupported で、後から足したアカウントへの配備は自動配備が行う。したがって、tainted で残るのはその apply である。段4 の実行者は、段5 の最初の変更まで state に書ける（state-backend/ADR-0104 決定7）。原因を直してから tainted を外し、失敗したアカウントへは同じテンプレートで StackSet の更新を送って配り直し、段4 をやり直す。段5 の後の CI の apply はこれらを作らないので、作成の失敗で tainted を残すことはない。tainted が残っていれば、人は走らせ直さず、失敗の理由を記録して所有者に返す。IAM の反映の遅れで拒まれたときは、失敗した job を走らせ直す。権限の不足で拒まれたときは、権限を直す変更を昇格し、同じ apply で resource を作る。手順は `docs/setup/organization-baseline.md` が持つ。
 
 ## 業務要件の変更で修正が必要にならない理由
 

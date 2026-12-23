@@ -97,6 +97,8 @@ bootstrap-check-live-drift) shift; echo "$*" > "$k/drift.args"; cp live.json "$k
 bootstrap-check-live-legacy) shift; echo "$*" > "$k/legacy.args"; cp live.json "$k/legacy.plan"; cp tree/conftest/plan/decl.json "$k/legacy.decl"; cat bootstrap-check > "$k/legacy.bin" ;;
 s3api-get-object) shift; printf '%s\n' "$@" >> "$k/get.args"; if [ -e "$k/lock.body" ]; then cp "$k/lock.body" lock.json; fi ;;
 s3api-delete-object) cat input.json >> "$k/delete.log"; echo >> "$k/delete.log" ;;
+terraform-untaint) echo "$TF_CLI_ARGS_untaint" >> "$k/untaint.log" ;;
+sso-admin-*|kms-describe-key) cat input.json >> "$k/identity.log"; echo >> "$k/identity.log"; if [ -n "${AWS_CONFIG_FILE:-}" ]; then cat "$AWS_CONFIG_FILE" >> "$k/config.log"; fi ;;
 git-*) cat > "$k/$step.stdin" ;;
 esac
 n=$(( $(cat "$k/$step.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$k/$step.n"

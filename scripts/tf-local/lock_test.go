@@ -903,9 +903,14 @@ func Test_ciOperationsFor(t *testing.T) {
 		assert.Equal(t, []string{planOperation, applyOperation, importOperation, stateRmOperation}, ciOperationsFor("dev-workload"))
 	})
 
-	t.Run("identity root では、取り込み直しの入口が無いので import と state rm の lock を消さない", func(t *testing.T) {
+	t.Run("メンバーの identity root では、取り込み直しの入口が無いので import と state rm と untaint の lock を消さない", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{planOperation, applyOperation}, ciOperationsFor("dev-identity"))
+	})
+
+	t.Run("管理アカウントの identity root では、taint を外す job の untaint の lock を消し、import と state rm の lock は消さない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{planOperation, applyOperation, untaintOperation}, ciOperationsFor("admin-identity"))
 	})
 
 	t.Run("返り値を書き換えても次の呼び出しは変わらない", func(t *testing.T) {
@@ -922,6 +927,19 @@ func Test_ciOperationsFor(t *testing.T) {
 			body := strings.Replace(lockBody(lockID, "runner@fv-az1-2"), "OperationTypeApply", op, 1)
 			_, err := lockStale("admin-identity", lockETagA, []byte(lockMeta(lockETagA, lockNow.Add(-time.Hour))), []byte(body), lockNow)
 			require.ErrorIs(t, err, errLockForeign, op)
+		}
+	})
+
+	t.Run("untaint の lock は、管理アカウントの identity root でだけ古ければ消し、ほかの root では消さない", func(t *testing.T) {
+		t.Parallel()
+		// Operation の値は Terraform の command/untaint.go の字面を写す（定数の誤記を同じ定数で隠さない）。
+		body := strings.Replace(lockBody(lockID, "runner@fv-az1-2"), "OperationTypeApply", "untaint", 1)
+		meta := []byte(lockMeta(lockETagA, lockNow.Add(-time.Hour)))
+		_, err := lockStale("admin-identity", lockETagA, meta, []byte(body), lockNow)
+		require.NoError(t, err)
+		for _, root := range []string{"dev-identity", "admin-workload"} {
+			_, err := lockStale(root, lockETagA, meta, []byte(body), lockNow)
+			require.ErrorIs(t, err, errLockForeign, root)
 		}
 	})
 }

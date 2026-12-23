@@ -117,7 +117,7 @@ role の引き受けは連鎖なので、セッションは1時間を超えず�
 
      この出力は ID を伏せないので、Pull Request と issue に貼らない
 
-7. [bootstrap 手順書](bootstrap.md#段2-plan-で突合する) の段2 の最初の plan の前に `false` にした、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `true` に戻す Pull Request を出す。割当は label で書き、管理アカウントへは user、メンバーアカウントへは group で入れる。`identity_center` が null の間は permission set を作らない。`organization_admin` の割当は1つ以上要る。昇格の apply は、CI の apply-identity の role に Identity Center の書き込みの権限を付けてから permission set を作る（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定11）。IAM の反映の遅れで `sso:CreatePermissionSet` が拒まれたら、失敗した job を走らせ直す。作成の直後の読み戻しが拒まれて permission set が tainted で残ると、次の plan は `prevent_destroy` で止まる。作ったばかりの permission set には割当も付与も無いので、permission set を消せる人の資格情報で IAM Identity Center のコンソールから、plan が置換を示す permission set を消し、失敗した job を走らせ直す。管理アカウントへの割当では、Identity Center が CI の apply-identity の role の権限で管理アカウントの IAM に role を作り、SAML provider（`AWSSSO_<ID>_DO_NOT_DELETE`）が無ければ作る。この IAM の権限は、Identity Center を経た要求（`aws:CalledVia` に `sso.amazonaws.com`）に限る（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定3・4）。昇格の apply で割当（`aws_ssoadmin_account_assignment`）が失敗したら、失敗した step の出力の失敗の理由で、拒まれた Action と対象を確かめる。`iam:CreateSAMLProvider` か `iam:UpdateSAMLProvider` の拒否なら、走らせ直さずに issue にする（この2つの要求がこの条件に当たるかは、同 ADR の保証範囲の「保証しないこと」に置く）。昇格の後に 3.10 を行う
+7. [bootstrap 手順書](bootstrap.md#段2-plan-で突合する) の段2 の最初の plan の前に `false` にした、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `true` に戻す Pull Request を出す。割当は label で書き、管理アカウントへは user、メンバーアカウントへは group で入れる。`identity_center` が null の間は permission set を作らない。`organization_admin` の割当は1つ以上要る。昇格の apply は、CI の apply-identity の role に Identity Center の書き込みの権限を付けてから permission set を作る（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定11）。IAM の反映の遅れで `sso:CreatePermissionSet` が拒まれたら、失敗した job を走らせ直す。作成の直後の読み戻しが拒まれて permission set が tainted で残ると、次の plan は `prevent_destroy` で止まる。そのときは、管理アカウントのデプロイブランチから `gh workflow run terraform-reimport-admin-identity.yaml --ref admin` で taint を外す入口を起動する。入口は、同じ permission set が在り、所有の tag で読めることを確かめてから state の taint を外し、宣言の外の taint があるか確かめられなければ何も変えずに止まる（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13）。成功したら、失敗した job を走らせ直す。入口が止まったときは、作ったばかりの permission set には割当も付与も無いので、permission set を消せる人の資格情報で IAM Identity Center のコンソールから、plan が置換を示す permission set を消し、失敗した job を走らせ直す。管理アカウントへの割当では、Identity Center が CI の apply-identity の role の権限で管理アカウントの IAM に role を作り、SAML provider（`AWSSSO_<ID>_DO_NOT_DELETE`）が無ければ作る。この IAM の権限は、Identity Center を経た要求（`aws:CalledVia` に `sso.amazonaws.com`）に限る（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定3・4）。昇格の apply で割当（`aws_ssoadmin_account_assignment`）が失敗したら、失敗した step の出力の失敗の理由で、拒まれた Action と対象を確かめる。`iam:CreateSAMLProvider` か `iam:UpdateSAMLProvider` の拒否なら、走らせ直さずに issue にする（この2つの要求がこの条件に当たるかは、同 ADR の保証範囲の「保証しないこと」に置く）。昇格の後に 3.10 を行う
 
 ### 3.4 break-glass の資格情報を設定する
 
@@ -146,14 +146,9 @@ role の引き受けは連鎖なので、セッションは1時間を超えず�
 1. `make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で、project の StackSet のすべての stack instance が `CURRENT` であることを確かめる
 2. 3.6 の試験で、メンバーアカウントの break-glass の role へも切り替えられることを確かめ、結果を Pull Request に書く
 
-StackSet か stack instance の作成で昇格の apply が失敗したときは、失敗した resource が state に残ったかで直し方が分かれる。`prevent_destroy` を持つ resource が tainted で残ると、次の plan は作り直しを求めて止まる。CI の role は削除の権限を持たない。人は state に書けず（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定11、[state-backend/ADR-0104](../../usecases/state-backend/docs/adr/0104-state-object-write-deny.md) 決定1）、state の鍵の Key Policy に名指されないので読めない（[state-backend/ADR-0101](../../usecases/state-backend/docs/adr/0101-sse-kms-with-state-key.md)）ので、tainted を人が外すこともできない。apply は人が行わず、CI の経路でやり直す。
+StackSet と stack instance を作るのは、新しい管理アカウントの段4 の apply である。既に組織を持つ管理アカウントは unsupported で（[`usecases/organization-baseline/README.md`](../../usecases/organization-baseline/README.md)）、後から足したメンバーへの配備は自動配備が行い、Terraform の作成ではない。段4 の apply がそれらの作成で止まったときは、[bootstrap 手順書](bootstrap.md#段4-の-apply-が失敗した) の段4 の失敗の表に従う。作成の API が拒まれて state に残らなければ原因を直してやり直し、操作が失敗して tainted で残れば、段4 の実行者が原因を直してから tainted を外し、同じテンプレートで StackSet の更新を送って配り直してから段4 をやり直す（[organization-baseline/ADR-0202](../../usecases/organization-baseline/docs/adr/0202-member-break-glass-via-stacksets.md) の失敗時の扱い）。
 
-1. 原因を見る。作成の API が拒まれたなら CloudTrail に `AccessDenied` が残り（[段5 の CI の apply が失敗した](bootstrap.md#cloudtrail-で拒否を引く) の `make ci-trail PROFILE=<読み取り専用の主体の profile>` で引く）、resource は state に入らない。API が通って操作が失敗したなら、CloudFormation の「StackSets」で失敗した StackSet の「オペレーション」に失敗した操作とアカウントの理由が残り、resource は tainted で state に残る
-2. 作成の API が拒まれたとき（resource は state に無い）
-   1. 拒否が、同じ apply の権限の更新の直後なら、IAM の反映の遅れである。失敗した job を走らせ直す（[bootstrap 手順書](bootstrap.md#段5-の-ci-の-apply-が失敗した) の `AccessDenied` の行）
-   2. 走らせ直しも拒まれるなら、権限の不足である。権限を直す Pull Request を昇格する。resource は state に無いので、同じ apply で作られる
-3. 操作が失敗したとき（tainted で残る）: tainted を外す経路は、いまは無い。走らせ直さず、CloudFormation の「StackSets」の失敗した StackSet（`<project>-break-glass` か `<project>-bootstrap-read`）の「オペレーション」に残った失敗の理由と、run を Pull Request に記録して、所有者に返す。置換を許す宣言は足さない（StackSet と stack instance は `prevent_destroy` を持つ）
-4. どちらも、昇格の前に CI の plan が作り直しを示さないことを確かめる
+段5 の後の CI の apply はこれらを作らないので、作成の失敗で tainted を残すことはない。段5 の後に StackSet か stack instance が tainted で残っていれば、走らせ直さず、CloudFormation の「StackSets」の失敗した StackSet（`<project>-break-glass` か `<project>-bootstrap-read`）の「オペレーション」に残った失敗の理由と、run を Pull Request に記録して、所有者に返す。置換を許す宣言は足さない（StackSet と stack instance は `prevent_destroy` を持つ）。
 
 管理アカウントの apply-identity の role の、stack instance の操作の文（`ManageMemberRoleStackInstances`・`LimitMemberRoleStackInstanceRegions`）が実際の要求でどの region を通すかは、所有者が `organization_admin` の一時の profile で `make setup-organization-baseline-stack-instance-region-probe PROFILE=<その profile>` を打って確かめる（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定4、ADR-0702 決定27 の認可の実測）。入口は、資格情報が `organization_admin` の permission set の role でなければ止まる。前提を読んでから作るものと打つ要求を示し、project の名前の入力を受けてから、`g559p` で始まる名前の role 4つ（権限の無い対照、許す側の対照、type の region を問わず条件だけで限る対照、本番の文の写し）と StackSet 1つを作り、存在しない OU を指す `UpdateStackInstances` を regions の3通りで打ち、作ったものを消して読み直す。判定は `# 判定:` の見出しの下の行に、片付けは最後の `# 片付け:` の行に出る。通過の行は AWS の失敗の理由の文を添えるので、認可の後の検証の失敗であることを読んで確かめる。`# 片付け:` の行が残りの名前か、作られたかが分からない資源の名前を出したら、その名前の role と StackSet を同じ profile で読み、在れば消す。残りを読み直せなかったときは、その行が出す名前（起動ごとに違う）で始まる role と StackSet を読んでから消す
 
@@ -279,14 +274,14 @@ break-glass の user の `aws login` のセッションから、break-glass の 
    - 入口は、そのアカウントの CI の入口が全文を置く先（plan の `pr/`、drift の `branch/`、apply の `apply/`。identity root と workload root のそれぞれ）ごとに、最新の全文を選ぶ
    - 全文を `<project>-terraform-plan` の role が取り出せ、state の鍵で暗号化されていること。同じ全文を `DENY_PROFILES` の role が読むと `AccessDenied` になること。`<project>-terraform-plan` の role が、state Bucket の identity root の state を読むと `AccessDenied` になること
    - `PROFILE` が `<project>-terraform-plan` の role でないとき、`DENY_PROFILES` に `<project>-read-only`（管理アカウントでは `<project>-organization-admin` も）の role が無いときは、S3 を読まずに終わる
-   - `object が在る` の行が `❌` なら、その入口の run を待ってやり直す。`取り出せる` の行が `✅` で `暗号化され` の行だけが `❌` で、その入口の最後の run が、2つの出力の Bucket を state の鍵へ切り替える apply より前なら、最新の全文は切り替えの前の版（出力の鍵で暗号化されたもの）でありうる。その入口で切り替えの後の run が全文を1件書くのを待ってやり直す。切り替えの後の run の全文で同じ行が `❌` なら、待たずに、その行を確認に通らない項目として扱う（鍵のほかに、空の全文と SHA-256 の欠けでも `❌` になる）
+   - `object が在る` の行が `❌` なら、その入口の run を待ってやり直す。`取り出せる` の行が `✅` で `暗号化され` の行だけが `❌` なら、その行を確認に通らない項目として扱う（鍵のほかに、空の全文と SHA-256 の欠けでも `❌` になる）
    - 最後の行が `❌ 確認に通らない項目があります` なら、確かめは終わっていて、上の `❌` の行が通らなかった項目である。最後の行がそれ以外の `❌` の診断（aws の失敗、読めない応答、宣言の読みの失敗）なら、そこで止まっていて、先に `✅` の行が出ていても確かめは終わっていない（資格情報の期限、profile の名前、網を見てやり直す）
 
    入口は読み取りだけを行い、全文を手元のファイルに書かない。Bucket の名前・アカウントの ID・key は入口が組み、出力に出さない。入口が見るのは、最新の全文を取り出せることと拒まれることまでで、取り出した中身が、ログが名指す run の全文であることは見ない。資格情報のアカウントは、Bucket の名前（env とアカウントを含む）が在ることでだけ確かめる。終えたら、[SSO の一時の profile](#sso-の一時の-profile) の手順3・4 のとおりに `<project>-terraform-plan-temp` を消す。管理アカウントでは `<project>-org-admin-temp-sso` も消す。結果は env の名前と成否だけを Pull Request に書く
 
 #### plan と apply の全文を読む
 
-CI の plan と apply の全文は、state の鍵の Key Policy が読み手に名指す `<project>-terraform-plan` の permission set の role で読む（[state-backend/ADR-0201](../../usecases/state-backend/docs/adr/0201-plan-output-bucket.md) 決定10）。2つの出力の Bucket を state の鍵へ切り替える前に書いた版は、出力の鍵の Key Policy が同じ role を名指すので、同じ手順で読める（同 決定5）。Key Policy は role の名前の pattern（`AWSReservedSSO_<project>-terraform-plan_*`）で名指すので、名前が `<project>-terraform-plan_` で始まる別の permission set を作って割り当てれば、その role も読める（同 決定10 の但し書き）。`<project>-terraform-plan` は日常の profile にしない（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定7）。
+CI の plan と apply の全文は、state の鍵の Key Policy が読み手に名指す `<project>-terraform-plan` の permission set の role で読む（[state-backend/ADR-0201](../../usecases/state-backend/docs/adr/0201-plan-output-bucket.md) 決定10）。Key Policy は role の名前の pattern（`AWSReservedSSO_<project>-terraform-plan_*`）で名指すので、名前が `<project>-terraform-plan_` で始まる別の permission set を作って割り当てれば、その role も読める（同 決定10 の但し書き）。`<project>-terraform-plan` は日常の profile にしない（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定7）。
 
 特定の run の全文を人が読むときの手順である（失敗の診断、plan の差分の読み直し）。読めることと読めないことの確かめは、上の手順9 の入口で行う。
 
@@ -296,7 +291,7 @@ CI の plan と apply の全文は、state の鍵の Key Policy が読み手に�
 4. `openssl dgst -sha256 -binary tmp/full-output.txt | base64` が、ログの `sha256=` の値と同じであることを確かめる
 5. 読み終えたら `tmp/full-output.txt` を消し、下の [SSO の一時の profile](#sso-の一時の-profile) の手順3・4 のとおりに `<project>-terraform-plan-temp` を消す
 
-この permission set に許す state の鍵と出力の鍵の復号は、2つの出力の Bucket の object に限る。state Bucket の state と lock file は、state の鍵で暗号化されていれば、この profile でも読めない。
+この permission set に許す state の鍵の復号は、2つの出力の Bucket の object に限る。state Bucket の state と lock file は、state の鍵で暗号化されていれば、この profile でも読めない。
 
 #### SSO の一時の profile
 
@@ -322,6 +317,70 @@ CI の plan と apply の全文は、state の鍵の Key Policy が読み手に�
    別のアカウントへ移るときは、`sso_account_id` だけを打ち直す
 3. 終えたら、`~/.aws/config` から `[profile <名前>]` の節を消す（`aws` に節を消すコマンドは無い）。SSO から取った role の資格情報は `~/.aws/cli/cache` に残り、permission set のセッションの長さが過ぎるまで使えるので、`~/.aws/cli/cache` の file もすべて消す（ほかの profile の分は、次の呼び出しで取り直す）
 4. `aws configure list-profiles | grep -E '^[0-9]{12}_|terraform-plan-temp|org-admin-temp'` が何も出さないことを確かめる。ポータルの既定の名前（`<アカウント ID>_<permission set>`）の節が出たら、前の Access keys の写しの残りなので消す
+
+#### 旧の出力の鍵を退役する
+
+2つの出力の Bucket を state の鍵へ寄せ、旧の出力の鍵を Terraform の state から外す変更の apply が、6つの identity root（admin・security・log-archive・dev・stg・prd）で済んだ後に行う。旧の出力の鍵は、本リポジトリの `alias/<project>-<env>-tfoutput` の6本と、払い出しの `alias/<project>-svc-<env>-tfoutput`（dev・stg・prd）の3本である。CI の role は鍵の削除を予約できないので、break-glass の role で予約する（[state-backend/ADR-0002](../../usecases/state-backend/docs/adr/0002-service-state-backend.md) 決定7、[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定18）。
+
+2つの入口は、6つの env のアカウントを1回で回す。`PROFILES`・`READ_PROFILES` は `<env>=<profile>` を空白で区切った並びで、6つの env をちょうど1回ずつ渡す。欠けも余りも、どのアカウントにも打つ前に止まる。region は各 env の identity root の provider から読む。
+
+- 読み取りの profile は、各アカウントの `<project>-read-only` の permission set の role で作る（上の日常の profile と同じ作り方）。入口は、資格情報が permission set の role のセッションで、その permission set が `<project>-read-only` で、組織が共有するアカウントの ID の一覧でその env のアカウントであることを確かめる
+- break-glass の profile は、3.10 と 3.14 の名前の規約（`<project>-<env>-breakglass`）の profile である。入口は、資格情報が同じアカウントの `<project>-break-glass` の role のセッションであることを確かめる
+
+1. 版の照合（読むだけ）。旧の鍵で暗号化された版が出力の Bucket に残っていないことを確かめる
+
+   ```sh
+   make setup-state-backend-output-key-versions PROFILES="admin=<read-only の profile> security=<read-only の profile> log-archive=<read-only の profile> dev=<read-only の profile> stg=<read-only の profile> prd=<read-only の profile>" REQUIRE_SWITCHED=1
+   ```
+
+   - 18の出力の Bucket（本リポジトリの plan と apply の12、払い出しの6）の既定の鍵と、全版の鍵（版ごとの `head-object` の `SSEKMSKeyId`）を読む。削除の印は数だけ数える
+   - 本リポジトリの Bucket は、既定の鍵が state の鍵で、旧の鍵と、state の鍵でも旧の鍵でもない鍵の版が0件であること。state の鍵の版は在ってよい
+   - 払い出しの Bucket は、版も削除の印も0件であること。既定の鍵は、`REQUIRE_SWITCHED=1` なら払い出しの state の鍵（予約の前の判定）、無ければ払い出しの旧の出力の鍵（変更の merge の前の判定）であること
+   - 読み取りの失敗（`AccessDenied` を含む）、頁が終わらない一覧、`SSEKMSKeyId` の無い版は、そこまでを0件として出さずに止まる
+2. 退役の事前表示（書かない）。`APPLY=` を明示し、親の環境の `APPLY=1` をこの呼び出しに持ち込まない
+
+   ```sh
+   make setup-state-backend-output-key-retire PROFILES="admin=<break-glass の profile> security=<break-glass の profile> log-archive=<break-glass の profile> dev=<break-glass の profile> stg=<break-glass の profile> prd=<break-glass の profile>" READ_PROFILES="admin=<read-only の profile> security=<read-only の profile> log-archive=<read-only の profile> dev=<read-only の profile> stg=<read-only の profile> prd=<read-only の profile>" EVIDENCE=tmp/owner/b3-retire/apply-evidence.json APPLY=
+   ```
+
+   入口は、どの env にも書く前に、6つの env のすべてで次を読み取りだけで確かめ、1つでも欠ければ非ゼロで終わる。
+
+   - `EVIDENCE` の記録（下の表）の形と揃い
+   - カスタマー管理ポリシー `<project>-<env>-ci-apply-identity-manage` の既定の版に `ManageOutputKey` の文が無いこと（policy や版を読めないことを「文が無い」と読まない）
+   - 9本の鍵を ID で読めて、状態が `Enabled` か `PendingDeletion` であること。`NotFound`・`Disabled` ほかは止まる
+   - 9本の ID が互いに異なり、各アカウントの `alias/<project>-<env>-tfstate`（払い出しの env では `alias/<project>-svc-<env>-tfstate` も）の参照先と重ならないこと。`-tfoutput` の alias が在れば、その参照先が退役の ID と同じであること
+   - 手順1 の `REQUIRE_SWITCHED=1` と同じ判定
+   - 払い出しの `Enabled` の鍵の Key Policy が、下の控えと照らして進められる形であること
+
+   対象の9本と、それぞれに書くことを出す。9本とも `PendingDeletion` で alias が無ければ、何も書かずに 0 で終わる
+3. 書き込み。手順2 の出力を確かめてから打つ
+
+   ```sh
+   make setup-state-backend-output-key-retire PROFILES="admin=<break-glass の profile> security=<break-glass の profile> log-archive=<break-glass の profile> dev=<break-glass の profile> stg=<break-glass の profile> prd=<break-glass の profile>" READ_PROFILES="admin=<read-only の profile> security=<read-only の profile> log-archive=<read-only の profile> dev=<read-only の profile> stg=<read-only の profile> prd=<read-only の profile>" EVIDENCE=tmp/owner/b3-retire/apply-evidence.json APPLY=1
+   ```
+
+   - 入口は手順2 の確かめをやり直し、最初の書き込みの前に project の名前の打ち込みを求める。拒んだとき・端末でないときは、控えも AWS も書かずに非ゼロで終わる
+   - 本リポジトリの6本は、`Enabled` なら鍵 ID を指定して30日の待ちで削除を予約し、alias が在ればその後に消す
+   - 払い出しの3本は、`Enabled` なら、今の Key Policy を `tmp/owner/b3-retire/<env>-svc-tfoutput-<鍵 ID>-key-policy.json` に初回だけ保存し（既に在る控えは置き換えない。`tmp`・`tmp/owner`・`tmp/owner/b3-retire` が symlink なら書かない）、その後に Sid `BreakGlassKeyRetire` の1文（break-glass の role に `kms:ScheduleKeyDeletion` と `kms:DeleteAlias` だけを許す）を足して読み戻し、削除を予約し、alias が在れば消す。今の Key Policy が控えに同じ1文を足した形なら、put を飛ばして予約から進む
+   - `PendingDeletion` の鍵には、Key Policy の書き換えと予約を繰り返さず、alias が残っていれば alias だけを消す。alias は、消す直前に参照先を読み直し、退役の ID と同じときだけ消す
+   - 終わりに9本を鍵 ID で読み戻し、どれも `PendingDeletion` で削除の予定日が在り、alias が無いときだけ 0 で終わる
+   - 途中で止まったときは、同じコマンドを打ち直す。入口は鍵 ID で状態を読み、済んだ鍵を飛ばす
+
+`EVIDENCE` は、6つの identity root の分の行を持つ JSON の配列である。1行は次の欄を持つ。入口は記録の形と揃いを確かめるだけで、記録が事実であること（run が実在し成功したこと）は確かめず、`gh` も起動しない。読んだ記録は手順2・3 の出力に出すので、目で照らす。
+
+| 欄 | 値 |
+| --- | --- |
+| `root` | `admin-identity`・`security-identity`・`log-archive-identity`・`dev-identity`・`stg-identity`・`prd-identity` のどれか。6行で重ならない |
+| `pr1_revision` | 旧の鍵を state から外した変更の merge commit（40桁）。6行で同じ |
+| `apply_run`・`apply_attempt`・`apply_result` | その root のデプロイの apply の run と attempt と結果。結果は `success` |
+| `pr1_plan_run`・`pr1_plan_attempt`・`pr1_plan_result`・`pr1_plan_forgets` | その root の、上の変更の Pull Request の plan の run と attempt と、照合の結果と forget の件数。結果は `pass`、件数は admin・security・log-archive が `3`、dev・stg・prd が `5` |
+| `pr2_revision` | 後の片付けの変更の head の commit（40桁）。6行で同じ |
+| `pr2_plan_run`・`pr2_plan_attempt`・`pr2_plan_changes` | その root の、片付けの変更の plan の run と attempt と、旧の鍵の address の変更の件数。件数は `0` |
+
+`pr1_plan_result` を `pass` にするのは、その plan の変わる resource の一覧の `forget` の行のすべてが、次のその root の address とちょうど一致し、どれも操作が `forget` だけで、delete・置換・見込みに無い create が0件で、旧の鍵への Deny を持つ resource（apply の role の inline policy と各 boundary）が一覧に出ないときだけである。件数だけで決めない。
+
+- 6つの root: `module.state_backend.module.output_kms.aws_kms_key.this`・`module.state_backend.module.output_kms.aws_kms_key_policy.this`・`module.state_backend.module.output_kms.aws_kms_alias.this`
+- dev・stg・prd では加えて: `module.state_backend.module.service_backend[0].aws_kms_key.output`・`module.state_backend.module.service_backend[0].aws_kms_alias.output`
 
 ### 3.13 Identity Center の user が MFA を失ったとき
 

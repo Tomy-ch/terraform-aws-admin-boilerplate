@@ -542,8 +542,8 @@ func getObject(c *client, bucket, key, owner string) ([]byte, bool, error) {
 	}
 }
 
-// outputKeyARN は、出力の全文を暗号化する鍵（state の鍵）の ARN。鍵が Enabled でなければ空。
-func outputKeyARN(c *client, alias string) (string, error) {
+// stateKeyARN は、出力の全文を暗号化する state の鍵の ARN。鍵が Enabled でなければ空。
+func stateKeyARN(c *client, alias string) (string, error) {
 	var resp struct {
 		Key *struct {
 			Arn     string `json:"Arn"`
@@ -639,7 +639,7 @@ func checkOutputRead(o options, c *client, w io.Writer) error {
 		return err
 	}
 
-	keyARN, err := outputKeyARN(c, d.keyAlias)
+	keyARN, err := stateKeyARN(c, d.keyAlias)
 	if err != nil {
 		return err
 	}
