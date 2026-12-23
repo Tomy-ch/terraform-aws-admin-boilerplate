@@ -22,18 +22,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  analyze:
+  # 言語ごとに job を分ける。go の取得や build の失敗で、actions の SARIF を失わない。
+  analyze-go:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
-    strategy:
-      # 片方の言語の失敗で、もう片方の SARIF を失わない。
-      fail-fast: false
-      matrix:
-        language:
-          - go
-          - actions
 
     steps:
       - name: Harden the runner
@@ -57,9 +51,23 @@ jobs:
             productionresultssa30.blob.core.windows.net
             productionresultssa31.blob.core.windows.net
             productionresultssa32.blob.core.windows.net
+            mise.jdx.dev
             mise-versions.jdx.dev
-            dl.google.com
+            mise.en.dev
+            aquaproj.github.io
             proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            nodejs.org
+            registry.npmjs.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            awscli.amazonaws.com
       - name: Prepare to retry hardening the runner
         if: steps.harden-runner.outcome != 'success'
         continue-on-error: true
@@ -106,18 +114,32 @@ jobs:
             productionresultssa30.blob.core.windows.net
             productionresultssa31.blob.core.windows.net
             productionresultssa32.blob.core.windows.net
+            mise.jdx.dev
             mise-versions.jdx.dev
-            dl.google.com
+            mise.en.dev
+            aquaproj.github.io
             proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            nodejs.org
+            registry.npmjs.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            awscli.amazonaws.com
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # go は mise の shim ではなく toolchain の go そのものを PATH に置く。shim を通した build は CodeQL の tracer に
-      # 拾われず、database に Go のコードが入らない。版は scripts/go.mod の go 行（make versions-apply が mise.toml から写す）。
-      # 前の run の build cache を復元しない。go-modules-lint が go-modules の step に if: を許さないので、actions の言語でも入れる。
+      # go は mise の shim ではなく toolchain の go そのものを PATH に置く。shim を通した build では database に Go の
+      # コードが入らなかった（tracer が build を拾わなかったという見立て。確かめていない）。版は scripts/go.mod の go 行
+      # （make versions-apply が mise.toml から写す）。前の run の build cache を復元しない。
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
@@ -132,19 +154,18 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          languages: ${{ matrix.language }}
+          languages: go
           config-file: ./.github/codeql/codeql-config.yml
-          # go は scripts/ の go.mod を根に持つので、自動の build は module を見つけられない。手で組む。
-          build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
+          # scripts/ の go.mod を根に持つので、自動の build は module を見つけられない。手で組む。
+          build-mode: manual
 
       - name: Build scripts
-        if: matrix.language == 'go'
         run: GOWORK=off go -C scripts build ./...
 
       - name: Analyze
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          category: codeql-${{ matrix.language }}
+          category: codeql-go
           upload: never
           output: ${{ runner.temp }}/codeql-sarif
 
@@ -155,36 +176,159 @@ jobs:
           shopt -s nullglob
           files=("$RUNNER_TEMP"/codeql-sarif/*.sarif)
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::CodeQL wrote no SARIF for ${LANGUAGE}"
+            echo "::error::CodeQL wrote no SARIF for go"
             exit 1
           fi
-        env:
-          LANGUAGE: ${{ matrix.language }}
 
-      # 解析が落ちた言語の SARIF は、途中までのものでも上げない。
-      # go の database に何も入らなかったときに、原因を読めるよう tracer と extractor のログを残す。
+      # 解析が落ちたときに、原因を読めるよう tracer と extractor のログを残す。
       - name: Upload CodeQL logs
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: codeql-logs-${{ matrix.language }}
+          name: codeql-logs-go
           path: |
             ${{ runner.temp }}/codeql_databases/log
-            ${{ runner.temp }}/codeql_databases/${{ matrix.language }}/log
-          if-no-files-found: ignore
+            ${{ runner.temp }}/codeql_databases/go/log
+          if-no-files-found: warn
 
+      # 解析が落ちた言語の SARIF は、途中までのものでも上げない。
       - name: Upload SARIF artifact
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: codeql-${{ matrix.language }}
+          name: codeql-go
+          path: ${{ runner.temp }}/codeql-sarif
+          if-no-files-found: error
+
+  analyze-actions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+              exit 0
+            fi
+          done
+          echo "::warning::the agent download source did not respond; retrying anyway"
+          exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: actions
+          config-file: ./.github/codeql/codeql-config.yml
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: codeql-actions
+          upload: never
+          output: ${{ runner.temp }}/codeql-sarif
+
+      # analyze が SARIF を書かずに返った形を、空の artifact として upload の job へ渡さない。
+      - name: Check SARIF
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/codeql-sarif/*.sarif)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::CodeQL wrote no SARIF for actions"
+            exit 1
+          fi
+
+      # 解析が落ちたときに、原因を読めるよう tracer と extractor のログを残す。
+      - name: Upload CodeQL logs
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: codeql-logs-actions
+          path: |
+            ${{ runner.temp }}/codeql_databases/log
+            ${{ runner.temp }}/codeql_databases/actions/log
+          if-no-files-found: warn
+
+      # 解析が落ちた言語の SARIF は、途中までのものでも上げない。
+      - name: Upload SARIF artifact
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: codeql-actions
           path: ${{ runner.temp }}/codeql-sarif
           if-no-files-found: error
 
   # 片方の言語の解析が落ちても、もう片方の結果は上げる。落ちた言語の leg は artifact が無く、download で落ちる。
   upload:
-    needs: analyze
-    if: ${{ always() && needs.analyze.result != 'cancelled' && needs.analyze.result != 'skipped' }}
+    needs: [analyze-go, analyze-actions]
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -286,8 +430,8 @@ jobs:
 
   # See README.md の「通知の起動条件」.
   notify-failure:
-    needs: [analyze, upload]
-    if: ${{ always() && github.event_name == 'schedule' && (contains(fromJSON('["failure", "cancelled"]'), needs.analyze.result) || contains(fromJSON('["failure", "cancelled"]'), needs.upload.result)) }}
+    needs: [analyze-go, analyze-actions, upload]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(fromJSON('["failure", "cancelled"]'), needs.analyze-go.result) || contains(fromJSON('["failure", "cancelled"]'), needs.analyze-actions.result) || contains(fromJSON('["failure", "cancelled"]'), needs.upload.result)) }}
     uses: ./.github/workflows/notify.yaml
     with:
       failed-job: codeql
