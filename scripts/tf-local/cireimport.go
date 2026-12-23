@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"regexp"
@@ -27,6 +28,9 @@ import (
 //	state から外して `<region>@<region>` で import し、ci-reimport-show（terraform）が取り込んだ state の id・region・mode
 //	を確かめる。対象が無ければ、AWS の設定を読まず、state も変えずに終わる。CI の段は terraform と aws の stderr を公開の
 //	ログへ流さない（ADR-0602 決定13）。
+//
+// 管理アカウントの identity root（identityRecoveryRoot）では、同じ4つの段が、回復の対象として宣言された taint を外す
+// （identity_recovery.go）。
 
 const (
 	ciModeReimport = "reimport"
@@ -347,7 +351,8 @@ func reimportReady(s ciState, stages ...string) error {
 // ciReimportTargetsStep は ci-reimport-targets です。前の試みの印を外してから、state の中の taint された対象の instance の
 // region を求めて、state に残します。対象が無ければ空のまま終わります。terraform だけを起動する。
 func ciReimportTargetsStep(args []string, d deps, stdout io.Writer) (string, error) {
-	statePath, err := ciStepArgs("ci-reimport-targets", args, d, nil)
+	var declPath string
+	statePath, err := ciStepArgs("ci-reimport-targets", args, d, func(fs *flag.FlagSet) { fs.StringVar(&declPath, "decl", "", "") })
 	if err != nil {
 		return "", err
 	}
@@ -358,12 +363,33 @@ func ciReimportTargetsStep(args []string, d deps, stdout io.Writer) (string, err
 	if err := reimportReady(s, stagePrepare, stageInit); err != nil {
 		return "", err
 	}
+	if err := identityRootGuard(s.Root); err != nil {
+		return "", err
+	}
 	s.Done = slices.DeleteFunc(s.Done, func(stage string) bool {
 		return stage == stageReimportTargets || stage == stageReimportCheck || stage == stageReimportImport
 	})
-	s.BPARegions = nil
+	s.BPARegions, s.IdentityTargets = nil, nil
 	if err := s.save(statePath); err != nil {
 		return "", err
+	}
+	if s.Root == identityRecoveryRoot {
+		targets, err := identityReadTargets(d, s, declPath)
+		if err != nil {
+			return "", err
+		}
+		for _, t := range targets {
+			if _, err := fmt.Fprintf(stdout, "%s: taint されています\n", t.Label); err != nil {
+				return "", err
+			}
+		}
+		s.IdentityTargets = targets
+		s.done(stageReimportTargets)
+		if len(targets) == 0 {
+			return "✅ 回復の対象として宣言された taint は state にありません。何も変えません", s.save(statePath)
+		}
+
+		return fmt.Sprintf("✅ 回復の対象として宣言された taint は %d 件です", len(targets)), s.save(statePath)
 	}
 	raw, err := bpaTerraform(d, s, stepBPAShow)
 	if err != nil {
@@ -410,6 +436,17 @@ func ciReimportCheckStep(args []string, d deps, stdout io.Writer) (string, error
 	if err := s.save(statePath); err != nil {
 		return "", err
 	}
+	if s.Root == identityRecoveryRoot {
+		if err := identityCheckTargets(d, s, s.IdentityTargets, stdout); err != nil {
+			return "", err
+		}
+		s.done(stageReimportCheck)
+		if len(s.IdentityTargets) == 0 {
+			return "✅ 確かめる対象はありません", s.save(statePath)
+		}
+
+		return fmt.Sprintf("✅ %d 件は、state に記録された同じ実体が AWS に在り、作成を終えています。state の taint だけを外します", len(s.IdentityTargets)), s.save(statePath)
+	}
 	if err := bpaCheckRegions(d, s, s.BPARegions, stdout); err != nil {
 		return "", err
 	}
@@ -423,7 +460,8 @@ func ciReimportCheckStep(args []string, d deps, stdout io.Writer) (string, error
 
 // ciReimportImportStep は ci-reimport-import です。ci-reimport-check が残した region を取り込み直します。
 func ciReimportImportStep(args []string, d deps, stdout io.Writer) (string, error) {
-	statePath, err := ciStepArgs("ci-reimport-import", args, d, nil)
+	var declPath string
+	statePath, err := ciStepArgs("ci-reimport-import", args, d, func(fs *flag.FlagSet) { fs.StringVar(&declPath, "decl", "", "") })
 	if err != nil {
 		return "", err
 	}
@@ -437,6 +475,19 @@ func ciReimportImportStep(args []string, d deps, stdout io.Writer) (string, erro
 	s.Done = slices.DeleteFunc(s.Done, func(stage string) bool { return stage == stageReimportImport })
 	if err := s.save(statePath); err != nil {
 		return "", err
+	}
+	if s.Root == identityRecoveryRoot {
+		if len(s.IdentityTargets) > 0 {
+			if err := identityUntaintTargets(d, s, declPath, stdout); err != nil {
+				return "", err
+			}
+		}
+		s.done(stageReimportImport)
+		if len(s.IdentityTargets) == 0 {
+			return "✅ taint を外す対象はありません", s.save(statePath)
+		}
+
+		return "✅ state の taint を外しました", s.save(statePath)
 	}
 	if len(s.BPARegions) > 0 {
 		if err := bpaImportRegions(d, s, s.BPARegions, stdout); err != nil {
@@ -463,6 +514,16 @@ func ciReimportShowStep(args []string, d deps, stdout io.Writer) (string, error)
 	}
 	if err := reimportReady(s, stageReimportTargets, stageReimportCheck, stageReimportImport); err != nil {
 		return "", err
+	}
+	if s.Root == identityRecoveryRoot {
+		if len(s.IdentityTargets) == 0 {
+			return "✅ taint を外した対象はありません", nil
+		}
+		if err := identityVerifyTargets(d, s, stdout); err != nil {
+			return "", err
+		}
+
+		return "✅ taint は外れ、確かめた実体を指しています。plan-admin-identity で置換が消えたことを確かめてください（docs/setup/organization-baseline.md 3.3、docs/setup/member-bootstrap.md 3.2）", nil
 	}
 	if len(s.BPARegions) == 0 {
 		return "✅ 取り込み直した対象はありません", nil

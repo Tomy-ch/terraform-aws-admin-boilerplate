@@ -154,6 +154,8 @@ type ciState struct {
 	Digest  string      `json:"digest"`
 	// BPARegions は、VPC BPA を取り込み直す入口で、確かめの段（ci-reimport-check）が残した region。
 	BPARegions []string `json:"bpa_regions"`
+	// IdentityTargets は、管理アカウントの identity root で taint を外す入口の、ci-reimport-targets が残した対象。
+	IdentityTargets []identityTarget `json:"identity_targets"`
 	// 以下は apply の入口のやり直し（ciretry.go）が使う。Started は prepare の時刻、ApplyFrom は直前の apply の stream が
 	// 全文の中で始まる位置、ApplyEnded は直前の apply が終わった時刻。Retry はやり直しの状態（retrySkipped・retryWaited・
 	// retryArmed・retryRefused・retryFailed・retryDone）、RetryEvidence は ci-retry-arm が確かめたやり直しの根拠。
