@@ -5,11 +5,14 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/ghactions"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -22,7 +25,9 @@ const (
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // applyFlags は、apply の起動の値です。Digest と VersionID は plan が出した manifest の digest と版 ID、RunID は apply を
-// 起動した run、ApproveRunID は approve の行の再確認を受けた run です。
+// 起動した run、ApproveRunID は approve の行の再確認を受けた run です（どちらも手元の経路では空）。StopAfter は、採用の
+// 試験の契機の手元の経路の apply だけが受ける、受理の直後に止める行の番号で、0 なら止めない（ADR-0606 決定19）。StopGiven は
+// 指定が在ったかで、明示した 0 を「止めない」と読み違えないために持つ。
 type applyFlags struct {
 	commonFlags
 	ManifestKey  string
@@ -31,25 +36,41 @@ type applyFlags struct {
 	Repository   string
 	RunID        string
 	ApproveRunID string
+	StopAfter    int
+	StopGiven    bool
 }
 
-// runApply は、承認した digest の manifest だけを実行します（ADR-0606 決定6・12・14）。書き込みの前に、manifest の
+// runApply は、承認した digest の manifest だけを実行します（ADR-0606 決定6・12・14・19）。書き込みの前に、manifest の
 // digest・主体・account・partition・region・binary と制御ファイルの digest・行と制御ファイルの照合・承認の記録・
-// 試行の扱いをすべて確かめ、1つでも違えば何も送らない。
+// 試行の扱いをすべて確かめ、1つでも違えば何も送らない。手元の経路では、標準入力が端末でなければ何も書かず、最初の
+// 書き込みの前と approve の行の前に確認の打ち込みを求める。試験の停止（errTestStop）で止めた試行は、終了を記録しない。
 func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, d deps) error {
 	if err := f.validate(); err != nil {
 		return err
+	}
+	if f.Local != "" {
+		if err := requireTerminal(d); err != nil {
+			return err
+		}
 	}
 	a, err := openApply(ctx, f, workdir, d)
 	if err != nil {
 		return err
 	}
-	k, hist, err := claimAttempt(ctx, f, d, a)
+	con := newConsole(d)
+	k, hist, err := claimAttempt(ctx, f, d, a, con)
 	if err != nil {
 		return err
 	}
 
-	runErr := applyLines(ctx, d, a.svc, a.lg, a.ctl.rules, a.m, hist, k)
+	var hooks lineHooks
+	if f.Local != "" {
+		hooks = localHooks(d, con, a.lg, a.m, f.Digest, f.VersionID, f.Project, a.s.ARN, f.StopAfter)
+	}
+	runErr := applyLines(ctx, d, a.svc, a.lg, a.ctl.rules, a.m, hist, k, hooks)
+	if xerrors.Is(runErr, errTestStop) {
+		return runErr
+	}
 	endKey, err := recordKey(recordAttemptEnd, f.Env, f.ExecutionID, k, 0)
 	if err == nil {
 		err = a.lg.putJSON(ctx, endKey, attemptEndRecord{Attempt: k, Ended: d.now().UTC().Format(time.RFC3339Nano)})
@@ -64,9 +85,13 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 	return printSummaries(out, a.m.Lines)
 }
 
-// validate は、apply の起動の値の形を確かめます。
+// validate は、apply の起動の値の形を確かめます。手元の経路は run を受けず、試験の停止の指定は手元の経路だけが受ける。
 func (f applyFlags) validate() error {
 	switch {
+	case f.StopAfter < 0 || (f.StopGiven && f.StopAfter < 1) || ((f.StopGiven || f.StopAfter != 0) && f.Local == ""):
+		return xerrors.Wrap(errUsage, "-stop-after-accept は、手元の経路の採用の試験の apply だけが、正の行の番号で受けます")
+	case f.Local != "" && (f.RunID != "" || f.ApproveRunID != ""):
+		return xerrors.Wrap(errUsage, "手元の経路は -run-id と -approve-run-id を受けません")
 	case !validManifestKey(f.ManifestKey, f.Env, f.ExecutionID):
 		return xerrors.Wrap(errUsage, "-manifest-key が、env と実行 ID の manifest の key の形ではありません")
 	case !digestPattern.MatchString(f.Digest):
@@ -75,45 +100,60 @@ func (f applyFlags) validate() error {
 		return xerrors.Wrap(errUsage, "-version-id の形が誤っています")
 	case !repositoryPattern.MatchString(f.Repository):
 		return xerrors.Wrap(errUsage, "-repository の形が誤っています")
-	case !runIDPattern.MatchString(f.RunID):
+	case f.Local == "" && !runIDPattern.MatchString(f.RunID):
 		return xerrors.Wrap(errUsage, "-run-id の形が誤っています")
 	case f.ApproveRunID != "" && !runIDPattern.MatchString(f.ApproveRunID):
 		return xerrors.Wrap(errUsage, "-approve-run-id の形が誤っています")
+	case f.ApproveRunID != "" && cientry.OpsMergeApproved(f.Env):
+		// 黙って捨てると、渡した側は再確認を照らしたと読み違える。
+		return xerrors.Wrap(errUsage, "-approve-run-id は、デプロイブランチの merge を承認とする env では受けません")
 	}
 
 	return nil
 }
 
-// applyContext は、apply が照らし終えた manifest と、それを実行する session の口です。
+// applyContext は、apply が照らし終えた manifest と、それを実行する session の口です。deployRef は、デプロイブランチの
+// merge を承認とする env の、宣言のデプロイブランチの完全な ref です（ほかの env では空）。
 type applyContext struct {
-	api ghactions.API
-	ctl loadedControl
-	s   session
-	svc services
-	lg  ledger
-	m   manifest
+	api       ghactions.API
+	ctl       loadedControl
+	s         session
+	svc       services
+	lg        ledger
+	m         manifest
+	deployRef string
 }
 
-// openApply は、role を引き受け、token の claim を照らし、版 ID で読んだ manifest を digest・実行の値・行と制御ファイル
-// の照合に照らします。
+// openApply は、role を引き受け（手元の経路では資格情報のファイルを読み）、token の claim を照らし、版 ID で読んだ
+// manifest を digest・実行の値・行と制御ファイルの照合に照らします。試験の停止の指定は、採用の試験の契機の manifest の
+// 行の番号だけを受け、ほかは errUsage です。
 func openApply(ctx context.Context, f applyFlags, workdir string, d deps) (applyContext, error) {
 	var a applyContext
 	var err error
-	if a.api, err = githubAPI(d, f.Repository); err != nil {
-		return applyContext{}, err
+	if f.Local == "" {
+		if a.api, err = githubAPI(d, f.Repository); err != nil {
+			return applyContext{}, err
+		}
 	}
 	if a.ctl, err = loadControl(workdir, f.Control, d.now()); err != nil {
 		return applyContext{}, err
+	}
+	if f.Local == "" && cientry.OpsMergeApproved(f.Env) {
+		if a.deployRef, err = deployRef(workdir, f.Env); err != nil {
+			return applyContext{}, err
+		}
 	}
 	mechanism, err := d.selfDigest()
 	if err != nil {
 		return applyContext{}, xerrors.Wrapf(errRead, "機構の binary の digest を取れません: %v", err)
 	}
-	if a.s, err = assumeRole(ctx, d, f.Region, f.RoleARN, f.ExecutionID); err != nil {
+	if a.s, err = openSession(ctx, d, workdir, f.commonFlags); err != nil {
 		return applyContext{}, err
 	}
-	if err := checkClaims(a.s.Claims, f); err != nil {
-		return applyContext{}, err
+	if f.Local == "" {
+		if err := checkClaims(a.s.Claims, f); err != nil {
+			return applyContext{}, err
+		}
 	}
 	a.svc = d.services(f.Region, a.s)
 	a.lg = ledger{api: a.svc.ledger, bucket: f.Bucket}
@@ -133,32 +173,47 @@ func openApply(ctx context.Context, f applyFlags, workdir string, d deps) (apply
 	if err := checkLines(a.m, a.ctl.rules, f.Env, d.now()); err != nil {
 		return applyContext{}, err
 	}
+	if f.StopAfter != 0 && (a.m.Local == nil || a.m.Local.Trigger != triggerAdoptionTest || f.StopAfter > len(a.m.Lines)) {
+		return applyContext{}, xerrors.Wrap(errUsage, "-stop-after-accept は、採用の試験の契機の manifest の行の番号だけを受けます")
+	}
 
 	return a, nil
 }
 
 // claimAttempt は、承認を組み、試行の記録を照らしてから、次の試行の番号を `If-None-Match: *` の開始の記録で取り、
-// 試行の承認の記録を置きます。番号と、それまでの記録を返す。
-func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext) (int, []attemptLog, error) {
-	rec, err := buildApproval(a.api, a.m, f.Digest, f.VersionID, f.Env, f.Repository, f.RunID, f.ApproveRunID)
-	if err != nil {
-		return 0, nil, err
-	}
-	if err := checkApproval(rec, a.m, f.Digest, f.VersionID, f.Env); err != nil {
-		return 0, nil, err
-	}
-	approvalBody, err := canonicalJSON(rec)
-	if err != nil {
-		return 0, nil, err
+// 試行の承認の記録を置きます。番号と、それまでの記録を返す。CI の経路は承認を GitHub から組んでから記録を読み、手元の
+// 経路は記録を照らした後に、確認の打ち込みから承認を組む（localApprovalOf）。
+func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext, con console) (int, []attemptLog, error) {
+	var rec approvalRecord
+	var err error
+	if f.Local == "" {
+		if rec, err = buildApproval(a.api, a.m, f.Digest, f.VersionID, f.Env, f.Repository, f.RunID, f.ApproveRunID, a.s.Claims, a.deployRef); err != nil {
+			return 0, nil, err
+		}
+		if err := checkApproval(rec, a.m, f.Digest, f.VersionID, f.Env, a.deployRef); err != nil {
+			return 0, nil, err
+		}
 	}
 	hist, err := readHistory(ctx, a.lg, f.Env, f.ExecutionID)
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := validateHistory(hist, a.m, f.Digest, f.VersionID, f.Env); err != nil {
+	if err := validateHistory(hist, a.m, f.Digest, f.VersionID, f.Env, a.deployRef); err != nil {
 		return 0, nil, err
 	}
 	k, err := nextAttempt(hist, d.now())
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := checkStopLine(hist, f.StopAfter); err != nil {
+		return 0, nil, err
+	}
+	if f.Local != "" {
+		if rec, err = localApprovalOf(d, con, f, a, hist); err != nil {
+			return 0, nil, err
+		}
+	}
+	approvalBody, err := canonicalJSON(rec)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -185,11 +240,48 @@ func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext) (in
 	return k, hist, storeApproval(ctx, a.lg, approvalKey, approvalBody)
 }
 
+// checkStopLine は、試験の停止の指定 n（0 なら指定なし）の行が、この試行で実際に送る行（前の試行で済んでも、送らずに
+// 終えても、意図だけを残してもいない行）であることを確かめます。済んだ行は送らず、意図だけの行は事後の状態で解決するか
+// 再計画になり、どちらも受理の直後に止まらないので、指定が黙って効かない。違えば errUsage です。
+func checkStopLine(hist []attemptLog, n int) error {
+	if n == 0 {
+		return nil
+	}
+	p, err := lineHistory(hist, n)
+	if err != nil {
+		return err
+	}
+	if p.done || p.failed || p.pending != nil {
+		return xerrors.Wrapf(errUsage, "-stop-after-accept の行 %d は、この試行で送る行ではありません", n)
+	}
+
+	return nil
+}
+
+// localApprovalOf は、手元の経路の apply の承認の記録を、資格情報が段と試行ごとに取り直されたこと（freshCredential）と、
+// 所有者の確認の打ち込み（confirmApply）を確かめてから組みます。打ち込みが合わなければ errConfirm で、何も書かない。
+func localApprovalOf(d deps, con console, f applyFlags, a applyContext, hist []attemptLog) (approvalRecord, error) {
+	if err := freshCredential(a.s, a.m, hist); err != nil {
+		return approvalRecord{}, err
+	}
+	if err := con.confirmApply(a.m, f.Digest, f.VersionID, f.Project); err != nil {
+		return approvalRecord{}, err
+	}
+	rec, err := buildLocalApproval(a.m, f.Digest, f.VersionID, f.Env, a.s.ARN, d.now())
+	if err != nil {
+		return approvalRecord{}, err
+	}
+
+	return rec, checkApproval(rec, a.m, f.Digest, f.VersionID, f.Env, a.deployRef)
+}
+
 // checkClaims は、STS が受け付けた OIDC token の claim が、この起動の run と repository の、run の初回の試行のもので、
-// environment の claim が在れば `<env>-ops-apply` であることを確かめます。違えば errNotApproved です。run の再実行は、
-// 承認の記録と試行の記録を前の試行と分けられないので受けない（ADR-0606 決定12）。
+// environment の claim が `<env>-ops-apply` であることを確かめます。environment の claim の欠けは、承認者を持つ env でだけ
+// 受ける（デプロイブランチの merge を承認とする env では、environment の claim が承認の根拠の1つになる）。違えば
+// errNotApproved です。run の再実行は、承認の記録と試行の記録を前の試行と分けられないので受けない（ADR-0606 決定12）。
 func checkClaims(c oidcClaims, f applyFlags) error {
-	if c.RunID != f.RunID || c.Repository != f.Repository || (c.Environment != "" && c.Environment != f.Env+"-ops-apply") {
+	envOK := c.Environment == f.Env+"-ops-apply" || (c.Environment == "" && !cientry.OpsMergeApproved(f.Env))
+	if c.RunID != f.RunID || c.Repository != f.Repository || !envOK {
 		return xerrors.Wrap(errNotApproved, "引き受けた session の OIDC の claim が、起動の run・repository・environment と違います")
 	}
 	if c.RunAttempt != "1" {
@@ -197,6 +289,21 @@ func checkClaims(c oidcClaims, f applyFlags) error {
 	}
 
 	return nil
+}
+
+// deployRef は、workdir の分岐のパターンの宣言（branchdecl.File）から、env のデプロイブランチの完全な ref を引きます。
+// 宣言を読めなければ errRead、env のデプロイブランチが無ければ errNotApproved です。
+func deployRef(workdir, env string) (string, error) {
+	b, err := branchdecl.Read(filepath.Join(workdir, branchdecl.File))
+	if err != nil {
+		return "", xerrors.Wrapf(errRead, "%s: %v", branchdecl.File, err)
+	}
+	d, ok := b.DeployForEnv(env)
+	if !ok {
+		return "", xerrors.Wrapf(errNotApproved, "%s に env %s のデプロイブランチがありません", branchdecl.File, env)
+	}
+
+	return "refs/heads/" + d.Branch, nil
 }
 
 // GitHub API の接続先を `https://api.github.com` に固定し、トークンを同じ origin の外へ送らない。
@@ -217,9 +324,18 @@ func githubAPI(d deps, repository string) (ghactions.API, error) {
 	return ghactions.NewAPI(ghactions.HTTPGetter{Client: &client, Token: token, Deadline: d.now().Add(githubTimeout)}, "https://"+githubAPIHost, repository), nil
 }
 
-// checkManifest は、manifest が起動の値・資格情報の主体・機構の binary・制御ファイルと一致し、失効していないことを
-// 確かめます。違えば errMismatch か errManifestExpired です。
+// checkManifest は、manifest が起動の値・資格情報の主体・機構の binary・制御ファイル・経路（手元か CI か）と一致し、
+// 失効していないことを確かめます。手元の経路の manifest の契機と根拠は checkTrigger に照らす。違えば errMismatch か
+// errManifestExpired か errTrigger です。
 func checkManifest(m manifest, f applyFlags, s session, mechanism, controlDigest string, now time.Time) error {
+	if (f.Local != "") != (m.Local != nil) {
+		return xerrors.Wrap(errMismatch, "manifest の経路（手元か CI か）が起動の経路と違います")
+	}
+	if m.Local != nil {
+		if err := checkTrigger(m.Local.Trigger, m.Local.Basis, m.Env); err != nil {
+			return err
+		}
+	}
 	for _, c := range []struct{ name, got, want string }{
 		{"format", strconv.Itoa(m.Format), strconv.Itoa(manifestFormat)},
 		{"実行 ID", m.ExecutionID, f.ExecutionID},
@@ -269,6 +385,9 @@ func checkLines(m manifest, rules []compiledRule, env string, now time.Time) err
 
 // checkLine は、manifest の1行を、planner が組む形と、制御ファイルの phase: apply の照合に照らします。
 func checkLine(l manifestLine, rules []compiledRule, env string, now time.Time) error {
+	if l.Action == actionApprove && cientry.OpsMergeApproved(env) {
+		return xerrors.Wrap(errMergeApprove, "manifest に approve の行があります")
+	}
 	op, err := parseLine(l.Argv)
 	if err != nil {
 		return xerrors.Wrap(errMismatch, "manifest の argv が型付きの書き込みの操作の形ではありません")
@@ -397,14 +516,15 @@ func lineHistory(hist []attemptLog, n int) (priorLine, error) {
 //
 // 止まる場合：前の試行の AWS のエラーか送らなかった行（errManifestEnded）、再開の型が送り直さない行（errReplan）、失効
 // （errManifestExpired）、ルールの変化（errDenied）、前提の変化（errPrecondition）、意図を記録できない（送らない）、
-// 応答から結果を決められないか結果の記録を失った（errResultUnknown）、AWS のエラー（結果を記録して errAWS）。
-func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []compiledRule, m manifest, hist []attemptLog, k int) error {
+// 応答から結果を決められないか結果の記録を失った（errResultUnknown）、AWS のエラー（結果を記録して errAWS）、手元の経路の
+// approve の行の打ち込みの不一致（errConfirm。その行の記録を置かない）、試験の停止（errTestStop。結果を記録しない）。
+func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []compiledRule, m manifest, hist []attemptLog, k int, hooks lineHooks) error {
 	fresh, err := freshness(d, rules, m)
 	if err != nil {
 		return err
 	}
 	for _, l := range m.Lines {
-		if err := applyLine(ctx, d, svc, lg, m, l, hist, k, fresh); err != nil {
+		if err := applyLine(ctx, d, svc, lg, m, l, hist, k, fresh, hooks); err != nil {
 			return atLine(l.N, err)
 		}
 	}
@@ -435,7 +555,8 @@ func freshness(d deps, rules []compiledRule, m manifest) (func([]string, string,
 
 // applyLine は、試行 k で1行を扱います。前の試行で済んだ行は飛ばし、意図だけの行は再開の型で扱い、ほかの行は前提を
 // 読み直してから送る。token の行は、承認の時に固定した同じ要求を送り直す（前の送信で前提は変わりうるので読み直さない）。
-func applyLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, hist []attemptLog, k int, fresh func([]string, string, string) error) error {
+// 送る approve の行は、読み直しの前に hooks.confirm を通す。
+func applyLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, hist []attemptLog, k int, fresh func([]string, string, string) error, hooks lineHooks) error {
 	p, err := lineHistory(hist, l.N)
 	if err != nil {
 		return err
@@ -454,13 +575,18 @@ func applyLine(ctx context.Context, d deps, svc services, lg ledger, m manifest,
 	if err := fresh(l.Argv, l.Action, l.Rule); err != nil {
 		return err
 	}
+	if l.Action == actionApprove && hooks.confirm != nil {
+		if err := hooks.confirm(ctx, l, k); err != nil {
+			return err
+		}
+	}
 	if p.pending == nil {
 		if err := recheckPreconditions(ctx, d, svc, lg, m, l, k, fresh); err != nil {
 			return err
 		}
 	}
 
-	return sendLine(ctx, d, svc, lg, m, l, k, func() error { return fresh(l.Argv, l.Action, l.Rule) })
+	return sendLine(ctx, d, svc, lg, m, l, k, func() error { return fresh(l.Argv, l.Action, l.Rule) }, hooks.stopAfter == l.N)
 }
 
 // recheckPreconditions は、書き込みの直前に、行の前提を照らし直してから読み直し、plan の時点の観測と違えば
@@ -567,8 +693,9 @@ func recordReadFailure(ctx context.Context, d deps, lg ledger, key string, resul
 
 // sendLine は、1行の意図を記録し、ready で照らし直してから AWS へ1回送り、結果を記録します。意図を記録できなければ
 // 送らない。照らし直しが落ちれば、送らなかったことを結果に記録して止まる。AWS が処理しなかったと決められる応答
-// （classify の Answered）だけを結果に記録し、ほかの失敗と、送った後に結果を記録できないときは errResultUnknown。
-func sendLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int, ready func() error) error {
+// （classify の Answered）だけを結果に記録し、ほかの失敗と、送った後に結果を記録できないときは errResultUnknown。stop が
+// 真なら、AWS が成功を返した直後に、結果を記録せずに errTestStop で止まる（採用の試験。ADR-0606 決定19）。
+func sendLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int, ready func() error, stop bool) error {
 	intentKey, err := recordKey(recordIntent, m.Env, m.ExecutionID, k, l.N)
 	if err != nil {
 		return err
@@ -594,6 +721,9 @@ func sendLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, 
 	r := classify(sendErr, md)
 	if !r.Answered {
 		return xerrors.Wrap(errResultUnknown, "応答から AWS が処理したかを決められません")
+	}
+	if stop && sendErr == nil {
+		return xerrors.Wrap(errTestStop, "結果を記録せずに止めます")
 	}
 	res.Requests, res.Written = 1, d.now().UTC().Format(time.RFC3339Nano)
 	if r.RequestID != "" {

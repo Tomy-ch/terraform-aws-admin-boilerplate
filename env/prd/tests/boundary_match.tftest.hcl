@@ -60,7 +60,7 @@ run "sender" {
     github = {
       owner         = "Tomy-ch"
       owner_id      = "182787471"
-      repository    = "terraform-aws-boilerplate"
+      repository    = "terraform-aws-admin-boilerplate"
       repository_id = "1370808564"
     }
     state_bucket_arn        = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"

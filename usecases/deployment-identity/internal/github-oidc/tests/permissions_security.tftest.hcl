@@ -37,15 +37,12 @@ variables {
       "dev"         = "arn:aws:organizations::123456789012:account/o-exampleorg/333333333333"
       "stg"         = "arn:aws:organizations::123456789012:account/o-exampleorg/444444444444"
       "prd"         = "arn:aws:organizations::123456789012:account/o-exampleorg/555555555555"
-      "sandbox"     = "arn:aws:organizations::123456789012:account/o-exampleorg/666666666666"
     }
     organizational_unit_arns = {
-      "Security"      = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001"
-      "Workloads"     = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001"
-      "Sandbox"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sbx00001"
-      "PolicyStaging" = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-stg00001"
-      "Prod"          = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001"
-      "NonProd"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001"
+      "Security"  = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001"
+      "Workloads" = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001"
+      "Prod"      = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001"
+      "NonProd"   = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001"
     }
     policy_arns = {
       "data-perimeter-org-principals"  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000001"
@@ -55,7 +52,6 @@ variables {
       "deny-bootstrap-role"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005"
       "deny-detection-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006"
       "deny-enable-region"             = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007"
-      "deny-guardduty-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008"
       "deny-iam-user"                  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009"
       "deny-leave-and-close"           = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010"
       "deny-root-user"                 = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011"
@@ -904,38 +900,34 @@ run "finding_notification_in_us_east_1" {
     values = { region = "us-east-1" }
   }
 
-  # provider の region が us-east-1 でも、Topic と心拍の schedule は2つの名前をそれぞれ us-east-1 に組む（決定13）。
+  # provider の region が us-east-1 でも、Topic と心拍の schedule は通常の名前だけで組み、us-east-1 用の名前は足さない（決定13）。
   assert {
     condition = [for s in jsondecode(aws_iam_policy.workload_read.policy).Statement : s.Resource if contains(["ReadWorkloadTopics", "ReadWorkloadSchedules"], s.Sid)] == [
-      ["arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification-us-east-1"],
+      ["arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification"],
       [
         "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-security-ops-heartbeat",
         "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-heartbeat/tabp-security-ops-heartbeat",
-        "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-security-ops-us-east-1",
-        "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-us-east-1/tabp-security-ops-us-east-1",
       ],
     ]
-    error_message = "provider の region が us-east-1 のとき、Topic と心拍の schedule の Resource が2つの名前の us-east-1 の ARN になっていません。"
+    error_message = "provider の region が us-east-1 のとき、Topic と心拍の schedule の Resource が通常の名前の us-east-1 の ARN だけになっていません。"
   }
 
   assert {
     condition = [for s in jsondecode(aws_iam_policy.workload.policy).Statement : [s.Action, s.Resource] if contains(["ManageWorkloadTopics", "ManageWorkloadSchedules"], s.Sid)] == [
-      [["sns:CreateTopic", "sns:SetTopicAttributes"], ["arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification-us-east-1"]],
+      [["sns:CreateTopic", "sns:SetTopicAttributes"], ["arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification"]],
       [["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup", "scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup", "scheduler:UpdateSchedule"], [
         "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-security-ops-heartbeat",
         "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-heartbeat/tabp-security-ops-heartbeat",
-        "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-security-ops-us-east-1",
-        "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-us-east-1/tabp-security-ops-us-east-1",
       ]],
     ]
-    error_message = "provider の region が us-east-1 のとき、Topic と心拍の schedule の管理の Action と Resource が2つの名前の us-east-1 の ARN になっていません。"
+    error_message = "provider の region が us-east-1 のとき、Topic と心拍の schedule の管理の Action と Resource が通常の名前の us-east-1 の ARN だけになっていません。"
   }
 
   assert {
     condition = [for s in jsondecode(aws_iam_policy.workload_3.policy).Statement : s if try(s.Sid, "") == "DeleteWorkloadGroupSchedules"] == [
-      { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-us-east-1/*"] },
+      { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-heartbeat/*"] },
     ] && length([for p in [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy] : p if strcontains(p, "DeleteWorkloadGroupSchedules")]) == 0
-    error_message = "provider の region が us-east-1 のとき、常駐の group の中の schedule の削除の文が、2つの group の us-east-1 の ARN の1文ではありません。"
+    error_message = "provider の region が us-east-1 のとき、常駐の group の中の schedule の削除の文が、通常の group の us-east-1 の ARN の1文ではありません。"
   }
 
   assert {
@@ -1066,7 +1058,7 @@ run "finding_notification_in_us_east_1" {
   # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
   assert {
     condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
-      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:us-east-1:123456789012:alias/tabp-security-ops-notification", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-sec-cloudtrail-logs", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-sec-guardduty-dlq", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-ops-notification-us-east-1"] },
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:us-east-1:123456789012:alias/tabp-security-ops-notification", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-sec-cloudtrail-logs", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-sec-guardduty-dlq"] },
       { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:us-east-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
     ])
     error_message = "provider の region が us-east-1 の security の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
@@ -1684,8 +1676,8 @@ run "security_tooling_in_security" {
   # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
   assert {
     condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
-      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-ops-notification", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-sec-cloudtrail-logs", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-sec-guardduty-dlq", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-ops-notification-us-east-1"] },
-      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-ops-notification", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-sec-cloudtrail-logs", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-sec-guardduty-dlq"] },
+      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
     ])
     error_message = "security の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
   }

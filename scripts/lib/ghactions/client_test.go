@@ -50,6 +50,34 @@ func TestHTTPGetter_Get(t *testing.T) {
 		require.ErrorIs(t, err, ErrAPI)
 	})
 
+	maxBody := func(t *testing.T, body string, limit int64) ([]byte, error) {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+		t.Cleanup(srv.Close)
+		got, _, err := HTTPGetter{Client: srv.Client(), Token: "tok", Deadline: time.Now().Add(time.Minute), MaxBody: limit}.Get(srv.URL)
+		return got, err
+	}
+
+	t.Run("MaxBody ちょうどの本体は読む", func(t *testing.T) {
+		t.Parallel()
+		got, err := maxBody(t, "12345", 5)
+		require.NoError(t, err)
+		assert.Equal(t, "12345", string(got))
+	})
+
+	t.Run("MaxBody を1バイトでも超える本体は読めない", func(t *testing.T) {
+		t.Parallel()
+		_, err := maxBody(t, "123456", 5)
+		require.ErrorIs(t, err, ErrAPI)
+	})
+
+	t.Run("MaxBody が0なら上限を置かない", func(t *testing.T) {
+		t.Parallel()
+		got, err := maxBody(t, "123456", 0)
+		require.NoError(t, err)
+		assert.Equal(t, "123456", string(got))
+	})
+
 	t.Run("期限の内なら、要求の context に HTTPGetter の Deadline を付けて送る", func(t *testing.T) {
 		t.Parallel()
 		deadline := time.Now().Add(time.Minute)

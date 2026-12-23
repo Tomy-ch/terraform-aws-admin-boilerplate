@@ -175,7 +175,7 @@ func Test_readOrgShape(t *testing.T) {
 			featureSet:  "ALL",
 			policyTypes: []string{"SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY"},
 			features:    []string{"RootCredentialsManagement", "RootSessions"},
-			topOUs:      []string{"Sandbox", "Security", "Workloads"},
+			topOUs:      []string{"Security", "Workloads"},
 		}, s)
 	})
 

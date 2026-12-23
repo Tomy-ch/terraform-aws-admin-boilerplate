@@ -117,6 +117,10 @@ jobs:
 jobs:
   deploy-source-check-admin:
     runs-on: x
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       pr: ${{ steps.promotion-lock.outputs.pr }}
       head-sha: ${{ steps.promotion-lock.outputs.head_sha }}
@@ -144,6 +148,12 @@ jobs:
           name: promotion-lock-${{ github.run_attempt }}
           path: out/promotion-lock.json
           if-no-files-found: error
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: make promotion-egress-gate RUNNER_MODE=host
 `,
 		"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n",
 		"wf/b.yaml": "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n",

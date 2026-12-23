@@ -22,8 +22,10 @@ security のアカウントの GuardDuty の finding を、`ops-notification` �
 
 - security の provider の region に、rule `<project>-security-sec-guardduty` と、その dead-letter queue・鍵・配送の alarm 4つが在る
 - sample finding を作ると、security の Slack の channel に1通届く
+- このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は、上の1行は当たらない（3.2） <!-- sample:line -->
 - 配送の alarm は、どれも ALARM でない
 - 使うリージョンの finding の書き出し先が、GuardDuty の受けの Bucket へ書き出せている（`PUBLISHING`）
+- このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は、上の1行は当たらない（3.6） <!-- sample:line -->
 - 使うリージョンのそれぞれで、security の Macie の session が `ENABLED` で、委任管理者の組織の設定の `autoEnable` が `true` で、共有のアカウントの ID の一覧の security のほかのアカウントが Macie のメンバーとして `Enabled` で、自動の機微データ検出の `status` が `ENABLED`、メンバーへの自動の有効化（`autoEnableOrganizationMembers`）が `ALL` である（3.7・3.8）
 - 使うリージョンのそれぞれに、IAM Access Analyzer の type が `ORGANIZATION` の analyzer が、宣言の名前 `<project>-organization-external` の1つだけ在り、状態が `ACTIVE` である（3.10）
 
@@ -52,11 +54,13 @@ make setup-security-tooling-notification-check PROFILE=<security の profile>
 
 経路を置いた直後に1回と、毎月の break-glass の試験（[`organization-baseline.md`](organization-baseline.md) の 3.6 の手順4）で行う。security のアカウントで sample finding を作れる人の主体は、break-glass の role だけである。使った日と目的を記録する。
 
+このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は行わない。有効に戻した後の最初の毎月の試験で行う（[security-tooling/ADR-0103](../../usecases/security-tooling/docs/adr/0103-guardduty-finding-notification.md) 決定7）。 <!-- sample:line -->
+
 ```sh
 make setup-security-tooling-sample-findings PROFILE=<security の break-glass の role の profile>
 ```
 
-- profile は、break-glass の user の profile を `source_profile` に、security のアカウントの break-glass の role を `role_arn` に持つ（`organization-baseline.md` の 3.7 の手順2 と同じ形）
+- profile は、break-glass の user の profile を `source_profile` に、security のアカウントの break-glass の role を `role_arn` に持つ（`organization-baseline.md` の 3.10 の手順4 と同じ形）
 - 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、作らずに止まる。主体の名前とアカウント ID の末尾を出し、project の名前の入力を求めてから、provider の region の detector に、型を1つだけ名指して作る
 - コンソールの「Generate sample findings」は使わない。全部の型の sample finding を作り、そのすべてが通知される
 - security の Slack の channel に、finding の通知が1通届くことを見る。届かなければ 3.1 を行い、alarm と dead-letter queue の message の数を読む
@@ -89,9 +93,9 @@ make setup-security-tooling-aggregator-check PROFILE=<security の profile>
 - provider の region に、aggregator `<project>-organization` がちょうど1つ在り、ほかの aggregator が無いこと
 - その source が組織の1つで、すべてのリージョンを集め、Config に渡している role が、このアカウントの `<project>-security-sec-config-org` であること（ARN の全体を比べる）
 - source の状態の行が1つ以上在り、どの行も `SUCCEEDED` であること。成功でない行は、リージョンと状態と error code を出す。英字と下線だけの1〜64文字の語と、リージョンの名前の形でない値は、出さずに印に替える
-- Config の記録を置く env（`account-baseline` の宣言で、sandbox のほか）のアカウントごとに、resource が1件以上集まっていること。期待の env とリージョンは `account-baseline` の宣言から導き（リージョンは使うリージョンで、各 env の root の provider のリージョンと us-east-1。env によって違うか、root の provider のリージョンを読めなければ、aggregator を読まずに 2 で終わる）、env のアカウントの ID は、組織が共有する対応表から引く。記録を置く env が対応表に無いか、対応表が宣言に無い env を持つか、2つの env が同じアカウントに解ければ、aggregator を読まずに 2 で終わる
+- Config の記録を置く env（`account-baseline` の宣言）のアカウントごとに、resource が1件以上集まっていること。期待の env とリージョンは `account-baseline` の宣言から導き（リージョンは使うリージョンで、各 env の root の provider のリージョンと us-east-1。env によって違うか、root の provider のリージョンを読めなければ、aggregator を読まずに 2 で終わる）、env のアカウントの ID は、組織が共有する対応表から引く。記録を置く env が対応表に無いか、対応表が宣言に無い env を持つか、2つの env が同じアカウントに解ければ、aggregator を読まずに 2 で終わる
 - アカウントごとの数にも、データの在る宣言のアカウントが現れること
-- 宣言の外のアカウントのデータが無いこと。sandbox のデータは、行として出すだけである（由来は、この確認では判定しない）
+- 宣言の外のアカウントのデータが無いこと
 
 どれかが違えば `❌` を出して NG で終わる。合否に数えないものを3つ出す。
 
@@ -114,7 +118,6 @@ GuardDuty・Inspector・Security Hub の委任管理者の指定を使うリー�
 
 - 止める入口（`retired-regions-disable`）の detector の削除と Security Hub の無効化は、`deny-detection-stop` が拒む
 - 読み取り（`retired-regions-check` と、止める入口の読み直し）は、使うリージョンの外への要求の拒否が拒む
-- v1.0.0 までは、security の break-glass の role はその例外なので（organization-baseline/ADR-0101 決定9 の但し書き）、この role の profile なら読み取りは通る <!-- v1.0.0 で削除: #141 -->
 
 break-glass の role を使うので、使った日と目的を記録する。
 
@@ -136,6 +139,8 @@ make setup-security-tooling-retired-regions-check PROFILE=<security の profile>
 ### 3.6 GuardDuty の finding の書き出し先を確かめる
 
 security の workload root へ finding の書き出し先を当てる昇格の apply の後と、alarm や監査の前に、security のアカウントの資格情報で行う（security-tooling/ADR-0104）。書き出し先を当てる前に、log-archive の workload root に GuardDuty の受けの Bucket と folder が在ることを、log-archive の read-only の profile で確かめておく（どちらも 404 でなく読めること）。受けの Bucket の Bucket Policy（`aws s3api get-bucket-policy`）に、GuardDuty の Allow の `AWSGuardDutyGetBucketLocation`・`AWSGuardDutyWrite` の2文が在り、`AWSGuardDutyGetBucketLocation` の Resource が受けの Bucket の ARN、`AWSGuardDutyWrite` の Resource がその ARN に `/*` を付けた値であることと、複製のルール（`aws s3api get-bucket-replication`）の filter の prefix が `AWSLogs/<security のアカウント>/GuardDuty/` であることも読む（audit-evidence/ADR-0102 決定2、ADR-0106 決定3）。書き出し先の作成を再試行した後は、成否にかかわらず、log-archive の read-only の profile で、受けの Bucket の key がちょうど `AWSLogs/` の object の版（`aws s3api list-object-versions`）の数と各版の大きさを記録する。版が無ければ0件と記録する（audit-evidence/ADR-0106 の検証方法）。
+
+このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は書き出し先を置かない。`export-check` は、使うリージョンのすべてで書き出し先が無いことを `✅` の条件にする。戻すときの順は [security-tooling/ADR-0104](../../usecases/security-tooling/docs/adr/0104-guardduty-finding-export.md) の「このリポジトリの運用」が持つ。 <!-- sample:line -->
 
 ```sh
 aws s3api head-object --profile <log-archive の read-only の profile> --bucket <project>-log-archive-audit-gd-<log-archive のアカウント>-<region>-an --key AWSLogs/<security のアカウント>/GuardDuty/<region>/
@@ -235,7 +240,6 @@ Security Hub CSPM の標準を組織で有効にするかを決める前に行�
 - 組織の analyzer が、メンバーアカウントの資源の外部アクセスを実際に finding にすること。3.10 は analyzer の状態だけを見る
 
 - aggregator の source の状態の行の粒度（組織に1つか、リージョンごとか）と、`SourceId` の中身。3.4 は、行の数を決め打ちにしない
-- recorder の無いアカウント（sandbox）が、aggregator の状態や結果にどう現れるか
 - aggregator を置いてから、データが集まるまでの時間
 
 - break-glass の role でない主体が sample finding を作ろうとしたときに、AWS が拒むこと（security に割り当てる permission set は、GuardDuty の書き込みを持たない見込みである）

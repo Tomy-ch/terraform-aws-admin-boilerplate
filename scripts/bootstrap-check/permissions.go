@@ -1084,7 +1084,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 				sim(allowed, plan, wrp, "iam:GetPolicy", "iam:GetPolicyVersion"),
 				sim(allowed, plan, wr2p, "iam:GetPolicy", "iam:GetPolicyVersion"),
 				sim(allowed, plan, w3p, "iam:GetPolicy", "iam:GetPolicyVersion"),
-				sim(allowed, plan, "arn:aws:sns:us-east-1:"+n.account+":"+n.prefix+"-ops-notification-us-east-1", "sns:GetTopicAttributes", "sns:ListTagsForResource"),
+				sim(implicitDeny, plan, "arn:aws:sns:us-east-1:"+n.account+":"+n.prefix+"-ops-notification-us-east-1", "sns:GetTopicAttributes", "sns:ListTagsForResource"),
 				sim(implicitDeny, plan, "arn:aws:sns:"+otherRegion(n)+":"+n.account+":"+n.prefix+"-ops-notification", "sns:GetTopicAttributes"),
 				sim(allowed, plan, topic, "sns:GetTopicAttributes", "sns:ListTagsForResource"),
 				sim(implicitDeny, plan, topic, "sns:SetTopicAttributes"),

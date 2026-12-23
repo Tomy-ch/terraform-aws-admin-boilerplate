@@ -1249,6 +1249,185 @@ deny contains msg if {
 	msg := sprintf("LY401 [単一の型の持ち主] %s の %s は、アカウントかリージョンに1つしか置けない型で、持ち主のユースケース（%s）の外で宣言されています。後から apply した側が黙って上書きします（ADR-0102 決定16）→ 持ち主のユースケースに置き、ほかのユースケースは識別子を受け取る", [c.path, address(c), concat(", ", owners)])
 }
 
+# --- Terraform 本体の下限（ADR-0205 決定8、ADR-0502 決定2。LY501〜LY504） ---
+
+# 読める required_version は、`>= x.y.z` だけか、`>= x.y.z, < a.b.c` の文字列。下限の項を2つ持つ形や、ほかの演算子は
+# 読まない（どれが実効の下限かを決めない）。
+version_pattern := `^>= ([0-9]+\.[0-9]+\.[0-9]+)(, < ([0-9]+\.[0-9]+\.[0-9]+))?$`
+
+# version_decls は、.tf の terraform block が書いた required_version の、[ディレクトリ, 式, ファイル, block の位置]。
+# 同じ値の宣言を2つ書いても畳まないよう、ファイルと block の位置を残す。
+version_decls := {[hcl.dir(b.file), e, b.file, i] |
+	some i, b in hcl.doc.blocks
+	hcl.is_tf(b.file)
+	b.type == "terraform"
+	e := hcl.direct_attr(hcl.scope_of(b), "required_version")
+}
+
+version_dirs := {d | some [d, _, _, _] in version_decls}
+
+decl_count(d) := count({[f, i] | some [x, _, f, i] in version_decls; x == d})
+
+lower_bound(e) := m[0][1] if {
+	v := hcl.literal_string(e)
+	m := regex.find_all_string_submatch_n(version_pattern, v, 1)
+	count(m) == 1
+	semver.is_valid(m[0][1])
+	valid_upper(m[0][3])
+}
+
+# valid_upper は、上限が無いか、SemVer として正しいか。
+valid_upper(u) if u == ""
+
+valid_upper(u) if semver.is_valid(u)
+
+# bound_of は、ディレクトリの下限。宣言がちょうど1つで読めるときだけ決まる。
+bound_of(d) := b if {
+	decl_count(d) == 1
+	some [x, e, _, _] in version_decls
+	x == d
+	b := lower_bound(e)
+}
+
+# call_ends は、呼び出しの呼び手と、解決できた呼び先。呼び先を解決できない呼び出しは LY201・LY202 が落とす。
+call_ends(c) := {c.dir} | {t | t := target(c)}
+
+deny contains msg if {
+	some c in calls
+	t := target(c)
+	p := bound_of(c.dir)
+	q := bound_of(t)
+	semver.compare(q, p) > 0
+	msg := sprintf("LY501 [下限の逆転] %s の required_version の下限 %s が、呼ぶ module.%s（%s）の下限 %s を下回ります。Terraform は呼ぶ module の required_version も満たすことを求めます（ADR-0205 決定8）→ 呼び手の下限を %s 以上にする", [c.dir, p, c.name, t, q, q])
+}
+
+deny contains msg if {
+	some [d, e, _, _] in version_decls
+	not lower_bound(e)
+	msg := sprintf("LY502 [下限を読めない] %s の required_version を `>= x.y.z` か `>= x.y.z, < a.b.c` の文字列として読めません（ADR-0205 決定8）→ `>= x.y.z, < 2.0.0` の形で書く", [d])
+}
+
+deny contains msg if {
+	some d in version_dirs
+	decl_count(d) > 1
+	msg := sprintf("LY502 [下限を読めない] %s が required_version を2つ以上宣言しています（ADR-0205 決定8）→ 1つにする", [d])
+}
+
+deny contains msg if {
+	some c in calls
+	some d in call_ends(c)
+	d in dirs
+	not d in version_dirs
+	msg := sprintf("LY502 [下限を読めない] %s は module の呼び出し（%s の module.%s）に関わりますが、required_version を宣言していません（ADR-0205 決定8）→ versions.tf に宣言する", [d, c.dir, c.name])
+}
+
+default terraform_pin := null
+
+terraform_pin := data.terraform_pin if {
+	is_string(data.terraform_pin)
+	regex.match(`^[0-9]+\.[0-9]+\.[0-9]+$`, data.terraform_pin)
+	semver.is_valid(data.terraform_pin)
+}
+
+deny contains msg if {
+	terraform_pin == null
+	msg := "LY504 [pin の宣言] data.terraform_pin が x.y.z の文字列ではありません → conftest/hcl/layer/decl.json の先頭に \"terraform_pin\" のキーが在ることを確かめ（無ければ足し）、make versions-apply で mise.toml の Terraform の版を写す"
+}
+
+deny contains msg if {
+	some [d, e, _, _] in version_decls
+	lower_bound(e) == terraform_pin
+	msg := sprintf("LY503 [pin と同じ下限] %s の required_version の下限 %s が、mise.toml の Terraform の pin と同じです。CLI を上げるたびに下限が上がる構造になります（ADR-0502 決定2）→ 下限は使う機能から導く", [d, terraform_pin])
+}
+
+# --- 発火側が所有する属性（ADR-0601 決定20 と、その検証方法の Static Analysis） ---
+# 一覧は ADR の表を tf-local owned-attrs が読んで data.owned_attributes に渡す。ここは一覧を持たない。
+
+well_formed_fired(x) if {
+	is_array(x)
+	count(x) > 0
+	every p in x {
+		is_object(p)
+		{k | some k, _ in p} == {"type", "attribute"}
+		is_string(p.type)
+		p.type != ""
+		is_string(p.attribute)
+		p.attribute != ""
+		p.attribute != "all"
+	}
+}
+
+default fired_list_ok := false
+
+fired_list_ok if well_formed_fired(data.owned_attributes)
+
+fired_pairs := {[p.type, p.attribute] | some p in data.owned_attributes} if fired_list_ok
+
+deny contains msg if {
+	not fired_list_ok
+	msg := "LY311 [一覧の形] data.owned_attributes が、type と attribute（空でない文字列。attribute は all でない）だけを持つ項目の空でない配列ではありません → make layer-check から起動し、tf-local owned-attrs が ADR-0601 決定20 の表を読めることを確かめる"
+}
+
+# ignore_changes は、最上位の resource の直下の lifecycle の ignore_changes 属性を返す。
+ignore_changes contains {"file": b.file, "address": concat(".", [b.labels[0], b.labels[1]]), "type": b.labels[0], "expr": a.expr} if {
+	some b in hcl.tf_blocks(hcl.doc, "resource")
+	some j, n in b.blocks
+	n.parent == -1
+	n.type == "lifecycle"
+	some a in b.attributes
+	a.parent == j
+	a.path == "lifecycle.ignore_changes"
+}
+
+ignore_changes_ok(ic) if {
+	ic.expr.kind == "tuple"
+	every e in ic.expr.items {
+		fired_item(ic.type, e)
+	}
+}
+
+fired_item(t, e) if {
+	e.kind == "traversal"
+	count(e.steps) == 0
+	[t, e.root] in fired_pairs
+}
+
+deny contains msg if {
+	fired_list_ok
+	some ic in ignore_changes
+	ic.expr.kind == "traversal"
+	ic.expr.root == "all"
+	count(ic.expr.steps) == 0
+	msg := sprintf("LY312 [ignore_changes の外れ] %s の resource %s の lifecycle.ignore_changes が all です（ADR-0601 決定20 は all を用いない）→ 一覧の属性だけを並べる", [ic.file, ic.address])
+}
+
+deny contains msg if {
+	fired_list_ok
+	some ic in ignore_changes
+	empty_literal(ic.expr)
+	msg := sprintf("LY312 [ignore_changes の外れ] %s の resource %s の lifecycle.ignore_changes が空の list か、空の list に畳まれる式です。入力の JSON では2つを区別できません → 外す属性が無ければ ignore_changes を書かない", [ic.file, ic.address])
+}
+
+deny contains msg if {
+	fired_list_ok
+	some ic in ignore_changes
+	not ignore_changes_ok(ic)
+	not all_keyword(ic.expr)
+	not empty_literal(ic.expr)
+	msg := sprintf("LY312 [ignore_changes の外れ] %s の resource %s の lifecycle.ignore_changes に、ADR-0601 決定20 の一覧の外のもの（一覧に無い属性、引用符の文字列、属性の一部の指定、式）があります。許すのは %s の一覧の属性名だけです → 一覧に足すなら ADR-0601 を改める", [ic.file, ic.address, ic.type])
+}
+
+empty_literal(e) if {
+	e.kind == "literal"
+	e.value == []
+}
+
+all_keyword(e) if {
+	e.kind == "traversal"
+	e.root == "all"
+	count(e.steps) == 0
+}
+
 # --- HCL の入力（hcl-input の出力。ADR-0501 決定5） ---
 
 deny contains msg if {

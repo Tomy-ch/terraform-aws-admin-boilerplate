@@ -25,15 +25,16 @@ const (
 )
 
 // guardDutyDecl は、organization-baseline の Terraform から literal として読む、GuardDuty の有効化の policy の宣言。
-// features は guardduty_features、agents は guardduty_runtime_agents、targets は final_targets の guardduty-enablement。
+// features は guardduty_features、agents は guardduty_runtime_agents、targets は policy_targets の guardduty-enablement。
 type guardDutyDecl struct {
 	features []string
 	agents   []string
 	targets  []string
 	shape    inspectorShape
+	off      bool // sample:line
 }
 
-// readGuardDutyDecl は、policies.tf の guardduty_features・guardduty_runtime_agents・final_targets の guardduty-enablement と、
+// readGuardDutyDecl は、policies.tf の guardduty_features・guardduty_runtime_agents・policy_targets の guardduty-enablement と、
 // 委任管理者の指定のリージョンの集合（policy の enablement の key と同じ var.delegated_admin_regions）を読む。Terraform を
 // 起動せず、読めない宣言の形（空の文字列・重複を含む一覧、foundational の無い保護プラン、保護プランの中の
 // runtime_monitoring を含む）は errDeclShape。
@@ -69,13 +70,38 @@ func readGuardDutyDecl(o options) (guardDutyDecl, error) {
 		return guardDutyDecl{}, xerrors.Wrap(errDeclShape, "locals の guardduty_features に "+guardDutyRuntime+" が在ります（runtime_monitoring は guardduty_block が別に書く）")
 	}
 
-	targets, err := readFinalTargets(body, guardDutyPolicyKey)
+	targets, err := readPolicyTargets(body, guardDutyPolicyKey)
 	if err != nil {
 		return guardDutyDecl{}, err
 	}
 
-	return guardDutyDecl{features: lists[0], agents: lists[1], targets: targets, shape: shape}, nil
+	// sample:begin
+	on, err := readSampleSwitch(body, "guardduty_on")
+	if err != nil {
+		return guardDutyDecl{}, err
+	}
+
+	// sample:end
+	// sample:replace-begin
+	return guardDutyDecl{features: lists[0], agents: lists[1], targets: targets, shape: shape, off: !on}, nil
+	// sample:replace-with
+	// = return guardDutyDecl{features: lists[0], agents: lists[1], targets: targets, shape: shape}, nil
+	// sample:replace-end
 }
+
+// sample:begin
+
+// wantStatus は、policy の保護プランと agent の管理の status の期待。policies.tf の guardduty_on（このリポジトリの開発に使う
+// 組織の切り替え。security-tooling/ADR-0402 の「このリポジトリの運用」）が false なら disabled。
+func (d guardDutyDecl) wantStatus() string {
+	if d.off {
+		return "disabled"
+	}
+
+	return guardDutyEnabled
+}
+
+// sample:end
 
 // guardDutyEffective は、実効の GuardDuty の policy（演算子を除いた形）。regions は enablement の、リージョンの key から
 // 保護プランの key ごとの block へ。extra は、宣言の policy が持たない、guardduty.enablement の外の key の違い。
@@ -179,7 +205,11 @@ func (e guardDutyEffective) matches(d guardDutyDecl, regions []string) (bool, st
 				allowed = append(allowed, guardDutyAdditional)
 			}
 
-			fields, diff, err := guardDutyPlanDiff(region+" の "+plan, raw, allowed)
+			// sample:replace-begin
+			fields, diff, err := guardDutyPlanDiff(region+" の "+plan, raw, allowed, d.wantStatus())
+			// sample:replace-with
+			// = fields, diff, err := guardDutyPlanDiff(region+" の "+plan, raw, allowed)
+			// sample:replace-end
 			if err != nil {
 				return false, "", err
 			}
@@ -190,7 +220,11 @@ func (e guardDutyEffective) matches(d guardDutyDecl, regions []string) (bool, st
 				continue
 			}
 
-			agentDiffs, err := guardDutyAgentDiff(region, fields[guardDutyAdditional], d.agents)
+			// sample:replace-begin
+			agentDiffs, err := guardDutyAgentDiff(region, fields[guardDutyAdditional], d.agents, d.wantStatus())
+			// sample:replace-with
+			// = agentDiffs, err := guardDutyAgentDiff(region, fields[guardDutyAdditional], d.agents)
+			// sample:replace-end
 			if err != nil {
 				return false, "", err
 			}
@@ -202,9 +236,10 @@ func (e guardDutyEffective) matches(d guardDutyDecl, regions []string) (bool, st
 	return len(diffs) == 0, strings.Join(diffs, "、"), nil
 }
 
+// sample:replace-begin
 // guardDutyAgentDiff は、region の runtime_monitoring の additional_configuration（raw）が agents をちょうど持ち、どれも
-// enabled であることからの違い。raw が無ければ、それを違いにする。
-func guardDutyAgentDiff(region string, raw json.RawMessage, agents []string) ([]string, error) {
+// status が want であることからの違い。raw が無ければ、それを違いにする。
+func guardDutyAgentDiff(region string, raw json.RawMessage, agents []string, want string) ([]string, error) {
 	where := region + " の " + guardDutyRuntime + " の " + guardDutyAdditional
 
 	if raw == nil {
@@ -230,7 +265,7 @@ func guardDutyAgentDiff(region string, raw json.RawMessage, agents []string) ([]
 
 	for _, agent := range agents {
 		if a, ok := block[agent]; ok {
-			_, diff, err := guardDutyPlanDiff(where+" の "+agent, a, []string{"status"})
+			_, diff, err := guardDutyPlanDiff(where+" の "+agent, a, []string{"status"}, want)
 			if err != nil {
 				return nil, err
 			}
@@ -242,9 +277,9 @@ func guardDutyAgentDiff(region string, raw json.RawMessage, agents []string) ([]
 	return diffs, nil
 }
 
-// guardDutyPlanDiff は、1つの block（raw）の欄と、その status が enabled で、allowed の外の key を持たないことからの違い。
+// guardDutyPlanDiff は、1つの block（raw）の欄と、その status が want で、allowed の外の key を持たないことからの違い。
 // where は違いと誤りの文言に出す block の場所。raw が object でないか、status が文字列でなければ errAWSResponse。
-func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string) (map[string]json.RawMessage, []string, error) {
+func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string, want string) (map[string]json.RawMessage, []string, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return nil, nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" が object ではありません")
@@ -261,7 +296,7 @@ func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string) (map
 			return nil, nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" の status が文字列ではありません")
 		}
 
-		if s != guardDutyEnabled {
+		if s != want {
 			diffs = append(diffs, where+" が "+s)
 		}
 	}
@@ -281,6 +316,88 @@ func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string) (map
 
 	return fields, diffs, nil
 }
+
+// sample:replace-with
+// = // guardDutyAgentDiff は、region の runtime_monitoring の additional_configuration（raw）が agents をちょうど持ち、どれも
+// = // enabled であることからの違い。raw が無ければ、それを違いにする。
+// = func guardDutyAgentDiff(region string, raw json.RawMessage, agents []string) ([]string, error) {
+// = 	where := region + " の " + guardDutyRuntime + " の " + guardDutyAdditional
+// =
+// = 	if raw == nil {
+// = 		return []string{where + " が無い"}, nil
+// = 	}
+// =
+// = 	var block map[string]json.RawMessage
+// = 	if err := json.Unmarshal(raw, &block); err != nil || block == nil {
+// = 		return nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" が object ではありません")
+// = 	}
+// =
+// = 	got := make([]string, 0, len(block))
+// = 	for k := range block {
+// = 		got = append(got, k)
+// = 	}
+// =
+// = 	var diffs []string
+// =
+// = 	if missing, extra := setDiff(agents, got); len(missing) > 0 || len(extra) > 0 {
+// = 		slices.Sort(extra)
+// = 		diffs = append(diffs, fmt.Sprintf("%s に不足 %s・余分 %s", where, joinOrNone(missing), joinOrNone(extra)))
+// = 	}
+// =
+// = 	for _, agent := range agents {
+// = 		if a, ok := block[agent]; ok {
+// = 			_, diff, err := guardDutyPlanDiff(where+" の "+agent, a, []string{"status"})
+// = 			if err != nil {
+// = 				return nil, err
+// = 			}
+// =
+// = 			diffs = append(diffs, diff...)
+// = 		}
+// = 	}
+// =
+// = 	return diffs, nil
+// = }
+// =
+// = // guardDutyPlanDiff は、1つの block（raw）の欄と、その status が enabled で、allowed の外の key を持たないことからの違い。
+// = // where は違いと誤りの文言に出す block の場所。raw が object でないか、status が文字列でなければ errAWSResponse。
+// = func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string) (map[string]json.RawMessage, []string, error) {
+// = 	var fields map[string]json.RawMessage
+// = 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+// = 		return nil, nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" が object ではありません")
+// = 	}
+// =
+// = 	var diffs []string
+// =
+// = 	status, ok := fields["status"]
+// = 	if !ok {
+// = 		diffs = append(diffs, where+" に status が無い")
+// = 	} else {
+// = 		var s string
+// = 		if err := json.Unmarshal(status, &s); err != nil {
+// = 			return nil, nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" の status が文字列ではありません")
+// = 		}
+// =
+// = 		if s != guardDutyEnabled {
+// = 			diffs = append(diffs, where+" が "+s)
+// = 		}
+// = 	}
+// =
+// = 	var extra []string
+// =
+// = 	for k := range fields {
+// = 		if !slices.Contains(allowed, k) {
+// = 			extra = append(extra, k)
+// = 		}
+// = 	}
+// =
+// = 	if len(extra) > 0 {
+// = 		slices.Sort(extra)
+// = 		diffs = append(diffs, where+" に余分な key "+strings.Join(extra, "・"))
+// = 	}
+// =
+// = 	return fields, diffs, nil
+// = }
+// sample:replace-end
 
 // memberEnvsByID は、アカウントの ID の対応表（readAccountIDs）のメンバーの env（readAccountIDs が足す管理アカウントの env を
 // 除く）を、ID から env へ引く表にする。2つの env が同じ ID に解けるか、メンバーの env が管理アカウントの ID に解ければ

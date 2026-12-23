@@ -20,6 +20,7 @@ var orderWorkflow = strings.Join([]string{
 	"    permissions:",
 	"      contents: read",
 	"      actions: read",
+	"      pull-requests: read",
 	"    steps:",
 	"      - uses: actions/checkout@x",
 	"      - name: Source",
@@ -31,6 +32,13 @@ var orderWorkflow = strings.Join([]string{
 	"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
 	"          PR_NUMBER: ${{ github.event.pull_request.number }}",
 	"        run: make promotion-order-gate RUNNER_MODE=host",
+	"      - name: Egress",
+	"        env:",
+	"          GH_TOKEN: ${{ github.token }}",
+	"          BASE_REF: ${{ github.base_ref }}",
+	"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
+	"          PR_NUMBER: ${{ github.event.pull_request.number }}",
+	"        run: make promotion-egress-gate RUNNER_MODE=host",
 	"",
 }, "\n")
 

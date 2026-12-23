@@ -1,6 +1,6 @@
 # dns-zone
 
-各環境のアカウント（dev・stg・prd）に、その環境の公開の Route 53 Hosted Zone を1つ持つユースケース。prd の zone は登録したドメインの apex で、dev と stg の zone へ委任する。record は、それが指す先を持つユースケースが書く。常駐層である（[dns-zone/ADR-0001](docs/adr/0001-one-zone-per-environment-account.md)、[scope.md 第7節・第10.2節](../../docs/v1.0-plan/scope.md)）。
+各環境のアカウント（dev・stg・prd）に、その環境の公開の Route 53 Hosted Zone を1つ持つユースケース。prd の zone は登録したドメインの apex で、dev と stg の zone へ委任する。record は、それが指す先を持つユースケースが書く。アプリケーションの有無に関わらずアカウントに置く層である（[dns-zone/ADR-0001](docs/adr/0001-one-zone-per-environment-account.md)）。
 
 ## 解決する問題
 
@@ -29,7 +29,7 @@
 
 | 出力 | 使う側 |
 | --- | --- |
-| `zone_id` | record を書くユースケース（`dns = { zone_id, name }`。[scope.md 第3.1節](../../docs/v1.0-plan/scope.md)） |
+| `zone_id` | record を書くユースケース（[dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md) 決定2） |
 | `zone_arn` | record を書く role の権限の Resource（`deployment-identity`） |
 | `zone_name` | record を書くユースケースと、record を書く権限の名前の絞り込み。末尾のドットを持たない |
 | `name_servers` | dev・stg では prd の `delegations`、prd ではドメインの registrar（人が写す） |
@@ -158,4 +158,4 @@
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。resource の `region` 引数（AWS Provider v6）を literal で使う（[dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md)）。`terraform test` は v6.73.0 で走らせた。reference の lock の版は `providers/` の正本が持つ
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。resource の `region` 引数（AWS Provider v6）を literal で使う（[dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md)）。テストに使う版と reference の lock は `providers/` の正本が持つ

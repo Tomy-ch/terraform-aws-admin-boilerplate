@@ -37,15 +37,12 @@ variables {
       "dev"         = "arn:aws:organizations::123456789012:account/o-exampleorg/333333333333"
       "stg"         = "arn:aws:organizations::123456789012:account/o-exampleorg/444444444444"
       "prd"         = "arn:aws:organizations::123456789012:account/o-exampleorg/555555555555"
-      "sandbox"     = "arn:aws:organizations::123456789012:account/o-exampleorg/666666666666"
     }
     organizational_unit_arns = {
-      "Security"      = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001"
-      "Workloads"     = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001"
-      "Sandbox"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sbx00001"
-      "PolicyStaging" = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-stg00001"
-      "Prod"          = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001"
-      "NonProd"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001"
+      "Security"  = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001"
+      "Workloads" = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001"
+      "Prod"      = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001"
+      "NonProd"   = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001"
     }
     policy_arns = {
       "data-perimeter-org-principals"  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000001"
@@ -55,7 +52,6 @@ variables {
       "deny-bootstrap-role"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005"
       "deny-detection-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006"
       "deny-enable-region"             = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007"
-      "deny-guardduty-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008"
       "deny-iam-user"                  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009"
       "deny-leave-and-close"           = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010"
       "deny-root-user"                 = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011"
@@ -106,13 +102,13 @@ run "policy_length" {
   state_key = "policy_length"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
-      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
-      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
@@ -120,10 +116,10 @@ run "policy_length" {
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
     bootstrap_read_role    = { name = format("b%063d", 5), path = format("/%064d/", 6) }
-    # 引き受けと Identity Center の割当の Resource はアカウントごとなので、6つの env に別の ID を置く。
-    bootstrap_member_account_ids       = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("%012d", i + 1) }
+    # 引き受けと Identity Center の割当の Resource はアカウントごとなので、5つの env に別の ID を置く。
+    bootstrap_member_account_ids       = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("%012d", i + 1) }
     identity_center_instance_arn       = format("arn:aws-us-gov:sso:::instance/ssoins-%016d", 7)
-    identity_center_member_account_ids = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("%012d", i + 11) }
+    identity_center_member_account_ids = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("%012d", i + 11) }
     state_bucket_arn                   = format("arn:aws-us-gov:s3:::%063d", 1)
     state_key_arn                      = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn                     = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -200,11 +196,11 @@ run "policy_length" {
 
   assert {
     condition = (
-      length(var.bootstrap_member_account_ids) == 6 && length(var.bootstrap_read_role.name) == 64 && length(var.bootstrap_read_role.path) == 66 &&
-      length(one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapReadRoles"])) == 6 &&
-      length(one([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 6
+      length(var.bootstrap_member_account_ids) == 5 && length(var.bootstrap_read_role.name) == 64 && length(var.bootstrap_read_role.path) == 66 &&
+      length(one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapReadRoles"])) == 5 &&
+      length(one([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 5
     )
-    error_message = "境界の入力の立ち上げが、6つのメンバーの env の別々のアカウントと、上限の長さの読み取りの role の名前と path になっていないか、引き受けの Resource が6つではありません。"
+    error_message = "境界の入力の立ち上げが、5つのメンバーの env の別々のアカウントと、上限の長さの読み取りの role の名前と path になっていないか、引き受けの Resource が5つではありません。"
   }
 
   assert {
@@ -324,18 +320,18 @@ run "policy_length" {
     condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
     error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
-  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、4つの OU、12桁の5つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
   # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
   assert {
     condition = (
       can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
-      length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
-      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      length(var.organization.organizational_unit_arns) == 4 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
+      length(var.organization.member_account_arns) == 5 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
       toset(var.organization.policy_types) == toset(["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]) &&
       length(toset(values(var.organization.policy_arns))) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
       toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
     )
-    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
+    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、4つの OU、5つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
 }
 
@@ -345,13 +341,13 @@ run "policy_length_governance_read" {
   state_key = "policy_length_governance_read"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
-      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
-      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
@@ -359,10 +355,10 @@ run "policy_length_governance_read" {
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
     bootstrap_read_role    = { name = format("b%063d", 5), path = format("/%064d/", 6) }
-    # 引き受けと Identity Center の割当の Resource はアカウントごとなので、6つの env に別の ID を置く。
-    bootstrap_member_account_ids       = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("%012d", i + 1) }
+    # 引き受けと Identity Center の割当の Resource はアカウントごとなので、5つの env に別の ID を置く。
+    bootstrap_member_account_ids       = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("%012d", i + 1) }
     identity_center_instance_arn       = format("arn:aws-us-gov:sso:::instance/ssoins-%016d", 7)
-    identity_center_member_account_ids = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("%012d", i + 11) }
+    identity_center_member_account_ids = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("%012d", i + 11) }
     state_bucket_arn                   = format("arn:aws-us-gov:s3:::%063d", 1)
     state_key_arn                      = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn                     = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -417,16 +413,16 @@ run "policy_length_governance_read" {
     condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
     error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
-  # 測る policy が在り、割当先（管理アカウントを含めて7つ）と立ち上げの中のメンバー（6つ）の ARN が文に並ぶこと。どれかが欠けるか
+  # 測る policy が在り、割当先（管理アカウントを含めて6つ）と立ち上げの中のメンバー（5つ）の ARN が文に並ぶこと。どれかが欠けるか
   # 重なると、長さの assert は短い文書で通る。
   assert {
     condition = (
       length(aws_iam_policy.members) == 1 && length(aws_iam_policy.governance_3) == 1 && length(aws_iam_policy.governance_5) == 1 &&
-      [for sid in ["ManageIdentityCenterAssignments", "ReadIdentityCenterAssignments"] : length(flatten([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == sid]))] == [7, 7] &&
-      length(flatten([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"])) == 7 &&
-      length(flatten([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 6
+      [for sid in ["ManageIdentityCenterAssignments", "ReadIdentityCenterAssignments"] : length(flatten([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == sid]))] == [6, 6] &&
+      length(flatten([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"])) == 6 &&
+      length(flatten([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 5
     )
-    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が7つか立ち上げの中のメンバーが6つ、文に並んでいません。"
+    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が6つか立ち上げの中のメンバーが5つ、文に並んでいません。"
   }
 
   # 長さを測る policy の集合は conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致し、どれも決定21 の長さに収まる。
@@ -477,18 +473,18 @@ run "policy_length_governance_read" {
     condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
     error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
-  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、4つの OU、12桁の5つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
   # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
   assert {
     condition = (
       can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
-      length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
-      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      length(var.organization.organizational_unit_arns) == 4 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
+      length(var.organization.member_account_arns) == 5 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
       toset(var.organization.policy_types) == toset(["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]) &&
       length(toset(values(var.organization.policy_arns))) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
       toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
     )
-    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
+    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、4つの OU、5つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
 }
 
@@ -497,13 +493,13 @@ run "policy_length_governance_read_aws" {
   state_key = "policy_length_governance_read_aws"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws:organizations::123456789012:account/o-0000000001/123456789012"
-      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
-      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("arn:aws:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Prod", "NonProd"] : n => format("arn:aws:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
@@ -511,10 +507,10 @@ run "policy_length_governance_read_aws" {
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
     bootstrap_read_role    = { name = format("b%063d", 5), path = format("/%064d/", 6) }
-    # 6つの env に別の ID を置く理由は policy_length と同じ。
-    bootstrap_member_account_ids       = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("%012d", i + 1) }
+    # 5つの env に別の ID を置く理由は policy_length と同じ。
+    bootstrap_member_account_ids       = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("%012d", i + 1) }
     identity_center_instance_arn       = format("arn:aws:sso:::instance/ssoins-%016d", 7)
-    identity_center_member_account_ids = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("%012d", i + 11) }
+    identity_center_member_account_ids = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("%012d", i + 11) }
     state_bucket_arn                   = format("arn:aws:s3:::%063d", 1)
     state_key_arn                      = "arn:aws:kms:ap-southeast-2:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn                     = "arn:aws:kms:ap-southeast-2:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -567,23 +563,23 @@ run "policy_length_governance_read_aws" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : length(st.Resource) if endswith(st.Sid, "ByArn")] == [6, 24, 7]
+    condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : length(st.Resource) if endswith(st.Sid, "ByArn")] == [4, 24, 6]
     error_message = "aws の長さの境界で、完全な ARN の読み取りの OU・policy・アカウントの件数が入力と違います。"
   }
   assert {
     condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
     error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
-  # 測る policy が在り、割当先（管理アカウントを含めて7つ）と立ち上げの中のメンバー（6つ）の ARN が文に並ぶこと。どれかが欠けるか
+  # 測る policy が在り、割当先（管理アカウントを含めて6つ）と立ち上げの中のメンバー（5つ）の ARN が文に並ぶこと。どれかが欠けるか
   # 重なると、長さの assert は短い文書で通る。
   assert {
     condition = (
       length(aws_iam_policy.members) == 1 && length(aws_iam_policy.governance_3) == 1 && length(aws_iam_policy.governance_5) == 1 &&
-      [for sid in ["ManageIdentityCenterAssignments", "ReadIdentityCenterAssignments"] : length(flatten([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == sid]))] == [7, 7] &&
-      length(flatten([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"])) == 7 &&
-      length(flatten([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 6
+      [for sid in ["ManageIdentityCenterAssignments", "ReadIdentityCenterAssignments"] : length(flatten([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == sid]))] == [6, 6] &&
+      length(flatten([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"])) == 6 &&
+      length(flatten([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 5
     )
-    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が7つか立ち上げの中のメンバーが6つ、文に並んでいません。"
+    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が6つか立ち上げの中のメンバーが5つ、文に並んでいません。"
   }
 
   # 長さを測る policy の集合は conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致し、どれも決定21 の長さに収まる。
@@ -634,18 +630,18 @@ run "policy_length_governance_read_aws" {
     condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
     error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
-  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、4つの OU、12桁の5つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
   # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
   assert {
     condition = (
       can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
-      length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
-      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      length(var.organization.organizational_unit_arns) == 4 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
+      length(var.organization.member_account_arns) == 5 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
       toset(var.organization.policy_types) == toset(["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]) &&
       length(toset(values(var.organization.policy_arns))) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
       toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
     )
-    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
+    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、4つの OU、5つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
 }
 
@@ -659,13 +655,13 @@ run "policy_length_outside_admin" {
   }
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
-      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
-      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
@@ -872,13 +868,13 @@ run "policy_length_aws" {
   state_key = "policy_length_aws"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws:organizations::123456789012:account/o-0000000001/123456789012"
-      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
-      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("arn:aws:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Prod", "NonProd"] : n => format("arn:aws:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
@@ -886,10 +882,10 @@ run "policy_length_aws" {
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
     bootstrap_read_role    = { name = format("b%063d", 5), path = format("/%064d/", 6) }
-    # 6つの env に別の ID を置く理由は policy_length と同じ。
-    bootstrap_member_account_ids       = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("%012d", i + 1) }
+    # 5つの env に別の ID を置く理由は policy_length と同じ。
+    bootstrap_member_account_ids       = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("%012d", i + 1) }
     identity_center_instance_arn       = format("arn:aws:sso:::instance/ssoins-%016d", 7)
-    identity_center_member_account_ids = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("%012d", i + 11) }
+    identity_center_member_account_ids = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("%012d", i + 11) }
     state_bucket_arn                   = format("arn:aws:s3:::%063d", 1)
     state_key_arn                      = "arn:aws:kms:ap-southeast-2:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn                     = "arn:aws:kms:ap-southeast-2:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -965,11 +961,11 @@ run "policy_length_aws" {
 
   assert {
     condition = (
-      length(var.bootstrap_member_account_ids) == 6 && length(var.bootstrap_read_role.name) == 64 && length(var.bootstrap_read_role.path) == 66 &&
-      length(one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapReadRoles"])) == 6 &&
-      length(one([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 6
+      length(var.bootstrap_member_account_ids) == 5 && length(var.bootstrap_read_role.name) == 64 && length(var.bootstrap_read_role.path) == 66 &&
+      length(one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapReadRoles"])) == 5 &&
+      length(one([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 5
     )
-    error_message = "境界の入力の立ち上げが、6つのメンバーの env の別々のアカウントと、上限の長さの読み取りの role の名前と path になっていないか、引き受けの Resource が6つではありません。"
+    error_message = "境界の入力の立ち上げが、5つのメンバーの env の別々のアカウントと、上限の長さの読み取りの role の名前と path になっていないか、引き受けの Resource が5つではありません。"
   }
 
   assert {
@@ -1038,20 +1034,23 @@ run "policy_length_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification-us-east-1"]
-    error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification"]
+    error_message = "aws の partition の境界の入力で、心拍の role の publish 先が provider の region の Topic の1つになっていません。"
   }
 
   assert {
     condition = (
-      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
-      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
+      one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"]) == ["arn:${data.aws_partition.current.partition}:sns:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:${var.name_prefix}-ops-notification"] &&
+      one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"]) == [
+        "arn:${data.aws_partition.current.partition}:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule-group/${var.name_prefix}-ops-heartbeat",
+        "arn:${data.aws_partition.current.partition}:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule/${var.name_prefix}-ops-heartbeat/${var.name_prefix}-ops-heartbeat",
+      ] &&
       one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
-        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
-        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+        ["arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com"],
       ]
     )
-    error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
+    error_message = "aws の partition の境界の入力で、ops-notification の Topic・schedule と boundary の鍵が provider の region だけの形になっていません。"
   }
 
   assert {
@@ -1130,18 +1129,18 @@ run "policy_length_aws" {
     condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
     error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
-  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、4つの OU、12桁の5つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
   # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
   assert {
     condition = (
       can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
-      length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
-      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      length(var.organization.organizational_unit_arns) == 4 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
+      length(var.organization.member_account_arns) == 5 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
       toset(var.organization.policy_types) == toset(["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]) &&
       length(toset(values(var.organization.policy_arns))) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
       toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
     )
-    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
+    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、4つの OU、5つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
 }
 
@@ -1262,20 +1261,23 @@ run "policy_length_outside_admin_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification-us-east-1"]
-    error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification"]
+    error_message = "aws の partition の境界の入力で、心拍の role の publish 先が provider の region の Topic の1つになっていません。"
   }
 
   assert {
     condition = (
-      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
-      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
+      one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"]) == ["arn:${data.aws_partition.current.partition}:sns:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:${var.name_prefix}-ops-notification"] &&
+      one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"]) == [
+        "arn:${data.aws_partition.current.partition}:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule-group/${var.name_prefix}-ops-heartbeat",
+        "arn:${data.aws_partition.current.partition}:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule/${var.name_prefix}-ops-heartbeat/${var.name_prefix}-ops-heartbeat",
+      ] &&
       one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
-        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
-        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+        ["arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com"],
       ]
     )
-    error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
+    error_message = "aws の partition の境界の入力で、ops-notification の Topic・schedule と boundary の鍵が provider の region だけの形になっていません。"
   }
 
   # 公開入力の上限（各16件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
@@ -1432,13 +1434,13 @@ run "policy_length_security" {
   }
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
-      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
-      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
@@ -1785,20 +1787,23 @@ run "policy_length_security_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-notification-us-east-1"]
-    error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-notification"]
+    error_message = "aws の partition の境界の入力で、心拍の role の publish 先が provider の region の Topic の1つになっていません。"
   }
 
   assert {
     condition = (
-      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
-      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
+      one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"]) == ["arn:${data.aws_partition.current.partition}:sns:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:${var.name_prefix}-ops-notification"] &&
+      one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"]) == [
+        "arn:${data.aws_partition.current.partition}:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule-group/${var.name_prefix}-ops-heartbeat",
+        "arn:${data.aws_partition.current.partition}:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule/${var.name_prefix}-ops-heartbeat/${var.name_prefix}-ops-heartbeat",
+      ] &&
       one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
-        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
-        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+        ["arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com"],
       ]
     )
-    error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
+    error_message = "aws の partition の境界の入力で、ops-notification の Topic・schedule と boundary の鍵が provider の region だけの形になっていません。"
   }
 
   assert {
@@ -1910,13 +1915,13 @@ run "policy_length_image_registry" {
   }
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
-      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
-      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
@@ -2098,13 +2103,13 @@ run "policy_length_image_registry_max" {
   state_key = "policy_length_image_registry_max"
 
   variables {
-    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 4・メンバー 5、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
-      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
-      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
@@ -2352,20 +2357,23 @@ run "policy_length_image_registry_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789ab-dev-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456789ab-dev-ops-notification-us-east-1"]
-    error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789ab-dev-ops-notification"]
+    error_message = "aws の partition の境界の入力で、心拍の role の publish 先が provider の region の Topic の1つになっていません。"
   }
 
   assert {
     condition = (
-      length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
-      length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
+      one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"]) == ["arn:${data.aws_partition.current.partition}:sns:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:${var.name_prefix}-ops-notification"] &&
+      one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"]) == [
+        "arn:${data.aws_partition.current.partition}:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule-group/${var.name_prefix}-ops-heartbeat",
+        "arn:${data.aws_partition.current.partition}:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule/${var.name_prefix}-ops-heartbeat/${var.name_prefix}-ops-heartbeat",
+      ] &&
       one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
-        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
-        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+        ["arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com"],
       ]
     )
-    error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
+    error_message = "aws の partition の境界の入力で、ops-notification の Topic・schedule と boundary の鍵が provider の region だけの形になっていません。"
   }
 
   assert {

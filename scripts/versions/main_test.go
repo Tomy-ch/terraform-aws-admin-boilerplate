@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,7 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/misetoml"
+	"terraform-aws-boilerplate/scripts/lib/toolrun"
 	"terraform-aws-boilerplate/scripts/lib/toolrun/tooltest"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 const soundMise = `min_version = "2026.6.0"
@@ -116,9 +119,14 @@ func newRepo(t *testing.T, mise, dockerfile, gomod string, hostTools ...string) 
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "docker", "tools", "node"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "docker", "tools", "node", "package.json"), []byte(soundPackageJSON), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "docker", "tools", "node", "pnpm-workspace.yaml"), []byte(soundWorkspace), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "conftest", "hcl", "layer"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "conftest", "hcl", "layer", "decl.json"), []byte(soundLayerDecl), 0o600))
 
 	return root
 }
+
+// soundLayerDecl は、soundMise の terraform の版を pin に持つ層の検査の宣言。
+const soundLayerDecl = "{\n  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}\n}\n"
 
 // miseWithout は soundMise から [tools] の宣言を1つだけ落とした内容を返します。
 //
@@ -165,11 +173,11 @@ func Test_run(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		// lockRunRepo は lock-check が読む4つのファイルを持つ一時リポジトリ。
+		// lockRunRepo は lock-check が読む5つのファイルを持つ一時リポジトリ。
 		lockRunRepo := func(t *testing.T, lock, action string) string {
 			t.Helper()
 			root := lockRepo(t, lockMise, lock)
-			for p, content := range map[string]string{setupMiseAction: action, toolsDockerfile: soundToolsDockerfile} {
+			for p, content := range map[string]string{setupMiseAction: action, toolsDockerfile: soundToolsDockerfile, hostToolsMake: soundHostToolsMake} {
 				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o700))
 				require.NoError(t, os.WriteFile(filepath.Join(root, p), []byte(content), 0o600))
 			}
@@ -180,7 +188,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 
-			require.NoError(t, run([]string{"lock-check"}, lockRunRepo(t, lockSound, soundAction), &out, nil, lockTables))
+			require.NoError(t, run([]string{"lock-check"}, lockRunRepo(t, lockSound, soundAction), &out, nil, lockTables, passSignature))
 			assert.Contains(t, out.String(), "✅ versions: mise.lock")
 		})
 
@@ -189,7 +197,7 @@ func Test_run(t *testing.T) {
 			var out bytes.Buffer
 			root := lockRunRepo(t, strings.Replace(lockSound, `version = "1.7.12"`, `version = "1.7.11"`, 1), soundAction)
 
-			require.ErrorIs(t, run([]string{"lock-check"}, root, &out, nil, lockTables), errLock)
+			require.ErrorIs(t, run([]string{"lock-check"}, root, &out, nil, lockTables, passSignature), errLock)
 			assert.NotContains(t, out.String(), "✅")
 		})
 
@@ -198,7 +206,7 @@ func Test_run(t *testing.T) {
 			var out bytes.Buffer
 			root := lockRunRepo(t, lockSound, strings.Replace(soundAction, `MISE_LOCKED: "1"`, `MISE_LOCKED: "0"`, 1))
 
-			err := run([]string{"lock-check"}, root, &out, nil, lockTables)
+			err := run([]string{"lock-check"}, root, &out, nil, lockTables, passSignature)
 
 			require.ErrorIs(t, err, errLock)
 			assert.Contains(t, err.Error(), setupMiseAction)
@@ -210,7 +218,7 @@ func Test_run(t *testing.T) {
 			f := tooltest.New(t, tooltest.WithPrelude(`cp "$ctl/lock.src" ./mise.lock`))
 			f.Set("lock", "src", lockSound)
 
-			require.NoError(t, run([]string{"lock"}, lockRepo(t, lockMise, ""), &bytes.Buffer{}, f.Tool(), lockTables))
+			require.NoError(t, run([]string{"lock"}, lockRepo(t, lockMise, ""), &bytes.Buffer{}, f.Tool(), lockTables, passSignature))
 			assert.Equal(t, []string{"mise-lock actionlint aqua:aws/aws-cli github:terraform-linters/tflint-ruleset-aws go:golang.org/x/vuln/cmd/govulncheck"}, f.Args())
 		})
 
@@ -220,7 +228,7 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, soundMise, drifted, soundGoMod)
 			var out bytes.Buffer
 
-			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables), errDrift)
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
 			assert.Equal(t, drifted, readAt(t, root, "docker", "tools", "Dockerfile"))
 			// 出力そのものが契約である —— CI ログを読む人が、どの写しがずれたかを知る唯一の手掛かり。
 			assert.Contains(t, out.String(), "Dockerfile")
@@ -232,7 +240,7 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, soundMise, drifted, soundGoMod)
 			var out bytes.Buffer
 
-			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables))
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
 			assert.Equal(t, soundDockerfile, readAt(t, root, "docker", "tools", "Dockerfile"))
 			assert.Contains(t, out.String(), "Dockerfile")
 		})
@@ -243,9 +251,24 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, soundMise, soundDockerfile, soundGoMod, driftedHostTools)
 			var out bytes.Buffer
 
-			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables), errDrift)
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
 			assert.Equal(t, driftedHostTools, readAt(t, root, ".makefiles", "host-tools.mk"))
 			assert.Contains(t, out.String(), "host-tools.mk")
+		})
+
+		t.Run("check は層の検査の terraform の pin のずれをファイルの名前を挙げて報告し、apply が揃える", func(t *testing.T) {
+			t.Parallel()
+			root := newRepo(t, soundMise, soundDockerfile, soundGoMod)
+			drifted := strings.Replace(soundLayerDecl, `"1.16.2"`, `"1.15.0"`, 1)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "conftest", "hcl", "layer", "decl.json"), []byte(drifted), 0o600))
+			var out bytes.Buffer
+
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
+			assert.Contains(t, out.String(), "decl.json")
+			assert.Equal(t, drifted, readAt(t, root, "conftest", "hcl", "layer", "decl.json"))
+
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
+			assert.Equal(t, soundLayerDecl, readAt(t, root, "conftest", "hcl", "layer", "decl.json"))
 		})
 
 		t.Run("apply は host-tools.mk の版も揃える", func(t *testing.T) {
@@ -253,7 +276,7 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, soundMise, soundDockerfile, soundGoMod, driftedHostTools)
 			var out bytes.Buffer
 
-			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables))
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
 			assert.Equal(t, soundHostTools, readAt(t, root, ".makefiles", "host-tools.mk"))
 		})
 
@@ -269,8 +292,8 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, soundMise, drifted, soundGoMod)
 			var out bytes.Buffer
 
-			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables), errDrift)
-			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables))
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
 			assert.Equal(t, soundDockerfile, readAt(t, root, "docker", "tools", "Dockerfile"))
 		})
 
@@ -289,10 +312,10 @@ func Test_run(t *testing.T) {
 				require.NoError(t, os.WriteFile(ws, []byte(drifted), 0o600))
 				var out bytes.Buffer
 
-				require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables), errDrift)
+				require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
 				assert.Contains(t, out.String(), "pnpm-workspace.yaml")
 				assert.Equal(t, drifted, readAt(t, root, "docker", "tools", "node", "pnpm-workspace.yaml"))
-				require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables))
+				require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
 				assert.Equal(t, soundWorkspace, readAt(t, root, "docker", "tools", "node", "pnpm-workspace.yaml"))
 			})
 		}
@@ -309,10 +332,10 @@ func Test_run(t *testing.T) {
 			require.NoError(t, os.WriteFile(pkg, []byte(drifted), 0o600))
 			var out bytes.Buffer
 
-			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables), errDrift)
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
 			assert.Equal(t, drifted, readAt(t, root, "docker", "tools", "node", "package.json"))
 			assert.Contains(t, out.String(), "package.json")
-			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables))
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
 			assert.Equal(t, soundPackageJSON, readAt(t, root, "docker", "tools", "node", "package.json"))
 		})
 
@@ -322,7 +345,7 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, soundMise, drifted, soundGoMod, driftedHostTools)
 			var out bytes.Buffer
 
-			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables))
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
 			assert.Equal(t, soundDockerfile, readAt(t, root, "docker", "tools", "Dockerfile"))
 			assert.Equal(t, soundHostTools, readAt(t, root, ".makefiles", "host-tools.mk"))
 		})
@@ -332,14 +355,14 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, soundMise, strings.ReplaceAll(soundDockerfile, "1.27.1", "1.26.0"), soundGoMod)
 			var out bytes.Buffer
 
-			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables))
-			require.NoError(t, run([]string{"check"}, root, &out, nil, repoTables))
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
+			require.NoError(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature))
 		})
 
 		t.Run("一致していれば宣言の値を報告する", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.NoError(t, run([]string{"check"}, newRepo(t, soundMise, soundDockerfile, soundGoMod), &out, nil, repoTables))
+			require.NoError(t, run([]string{"check"}, newRepo(t, soundMise, soundDockerfile, soundGoMod), &out, nil, repoTables, passSignature))
 			assert.Contains(t, out.String(), "1.27.1")
 			assert.Contains(t, out.String(), "1.16.2")
 			assert.Contains(t, out.String(), "2.36.40")
@@ -358,8 +381,8 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, soundMise, soundDockerfile, soundGoMod, drifted)
 			var out bytes.Buffer
 
-			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables), errDrift)
-			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables))
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
 			assert.Equal(t, soundHostTools, readAt(t, root, ".makefiles", "host-tools.mk"))
 		})
 	})
@@ -368,16 +391,57 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		for name, args := range map[string][]string{
-			"サブコマンドが無い": nil,
-			"未知のサブコマンド": {"no-such"},
-			"引数が多い":     {"check", "extra"},
+			"サブコマンドが無い":              nil,
+			"未知のサブコマンド":              {"no-such"},
+			"引数が多い":                  {"check", "extra"},
+			"signature-check の引数が多い": {"signature-check", "a", "b"},
 		} {
 			t.Run(name+"ならエラーにする", func(t *testing.T) {
 				t.Parallel()
 				var out bytes.Buffer
-				require.ErrorIs(t, run(args, t.TempDir(), &out, nil, repoTables), errUsage)
+				require.ErrorIs(t, run(args, t.TempDir(), &out, nil, repoTables, passSignature), errUsage)
 			})
 		}
+
+		t.Run("signature-check は base が無ければ照らし、在れば base と比べる", func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			sig := signatureDeps{verify: func(string, io.Writer) error { calls++; return nil }, git: tooltest.Missing}
+			root := lockRepo(t, sigMise, soundSigLock())
+
+			require.NoError(t, run([]string{"signature-check"}, root, io.Discard, nil, repoTables, sig))
+			assert.Equal(t, 1, calls)
+			require.ErrorIs(t, run([]string{"signature-check", "origin/base"}, root, io.Discard, nil, repoTables, sig), toolrun.ErrTool, "git を起動できなければ落ちる")
+			assert.Equal(t, 1, calls)
+
+			sig.git = sigGit(t, "", sigMise, soundSigLock()).Tool()
+			require.NoError(t, run([]string{"signature-check", sigBase}, root, io.Discard, nil, repoTables, sig), "base と同じ木なら照らさずに通す")
+			assert.Equal(t, 1, calls)
+		})
+
+		t.Run("signature-check は照合の失敗を返し、照合には root を渡す", func(t *testing.T) {
+			t.Parallel()
+			errVerify := xerrors.New("照合が落ちた")
+			var dirs []string
+			sig := signatureDeps{verify: func(dir string, _ io.Writer) error { dirs = append(dirs, dir); return errVerify }}
+			root := lockRepo(t, sigMise, soundSigLock())
+
+			require.ErrorIs(t, run([]string{"signature-check"}, root, io.Discard, nil, repoTables, sig), errVerify)
+			sig.git = sigGit(t, "scripts/versions/signature.go\n", sigMise, soundSigLock()).Tool()
+			require.ErrorIs(t, run([]string{"signature-check", sigBase}, root, io.Discard, nil, repoTables, sig), errVerify)
+
+			assert.Equal(t, []string{root, root}, dirs)
+		})
+
+		t.Run("lock は署名の照合を候補に掛ける", func(t *testing.T) {
+			t.Parallel()
+			errVerify := xerrors.New("照合が落ちた")
+			f := tooltest.New(t, tooltest.WithPrelude(`cp "$ctl/lock.src" ./mise.lock`))
+			f.Set("lock", "src", lockSound)
+			sig := signatureDeps{verify: func(string, io.Writer) error { return errVerify }, git: tooltest.Missing}
+
+			require.ErrorIs(t, run([]string{"lock"}, lockRepo(t, lockMise, ""), io.Discard, f.Tool(), lockTables, sig), errVerify)
+		})
 
 		// 部分適用が残らない理由は applyAll の宣言が持つ。
 		t.Run("写しの1つが壊れていれば他も書き換えない", func(t *testing.T) {
@@ -386,7 +450,7 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, soundMise, drifted, "module example\n")
 			var out bytes.Buffer
 
-			require.Error(t, run([]string{"apply"}, root, &out, nil, repoTables))
+			require.Error(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
 			assert.Equal(t, drifted, readAt(t, root, "docker", "tools", "Dockerfile"))
 		})
 
@@ -398,8 +462,8 @@ func Test_run(t *testing.T) {
 			root := newRepo(t, mise, drifted, soundGoMod)
 			var out bytes.Buffer
 
-			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables), errShape)
-			require.ErrorIs(t, run([]string{"apply"}, root, &out, nil, repoTables), errShape)
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errShape)
+			require.ErrorIs(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature), errShape)
 			assert.Equal(t, drifted, readAt(t, root, "docker", "tools", "Dockerfile"))
 		})
 
@@ -410,7 +474,7 @@ func Test_run(t *testing.T) {
 				require.NoError(t, os.Remove(filepath.Join(root, "docker", "tools", "node", name)))
 				var out bytes.Buffer
 
-				err := run([]string{"check"}, root, &out, nil, repoTables)
+				err := run([]string{"check"}, root, &out, nil, repoTables, passSignature)
 				require.ErrorIs(t, err, os.ErrNotExist)
 				assert.Contains(t, err.Error(), name)
 			})
@@ -425,6 +489,10 @@ func Test_run(t *testing.T) {
 			"除外の一覧の見出しが無い":                {[]string{"docker", "tools", "node", "pnpm-workspace.yaml"}, [2]string{"minimumReleaseAgeExclude:\n", ""}},
 			"package.json の依存の書式が違う":      {[]string{"docker", "tools", "node", "package.json"}, [2]string{`"markdownlint-cli2": "`, `"markdownlint-cli2" : "`}},
 			"host-tools.mk の pnpm の導入が無い": {[]string{".makefiles", "host-tools.mk"}, [2]string{"\t@mise install \"aqua:pnpm/pnpm@12.17.0\"\n", ""}},
+			"層の検査の宣言に pin が無い":            {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n", ""}},
+			"層の検査の pin が最上位でない":           {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.16.2\"\n  }"}},
+			"層の検査の pin が2つの空白の入れ子にだけ在る":   {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n  \"terraform_pin\": \"1.16.2\"\n  }"}},
+			"層の検査の pin が最上位と入れ子の2つに在る":    {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.15.0\"\n  }"}},
 			"node イメージの FROM が1件しか無い":     {[]string{"docker", "tools", "Dockerfile"}, [2]string{"FROM node:24.21.0-alpine@sha256:bbb AS node_tools_builder\n", ""}},
 		} {
 			t.Run(name+"なら errShape で落とし、何も書かない", func(t *testing.T) {
@@ -437,7 +505,7 @@ func Test_run(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte(after), 0o600))
 				var out bytes.Buffer
 
-				require.ErrorIs(t, run([]string{"apply"}, root, &out, nil, repoTables), errShape)
+				require.ErrorIs(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature), errShape)
 				assert.Contains(t, readAt(t, root, "docker", "tools", "Dockerfile"), "golang:1.26.0")
 			})
 		}
@@ -1161,21 +1229,60 @@ func Test_rules(t *testing.T) {
 				got[r.label] = target{file: r.file, version: r.version, count: r.count}
 			}
 			assert.Equal(t, map[string]target{
-				"golang イメージ":      {file: "docker/tools/Dockerfile", version: "1", count: 2},
-				"node イメージ":        {file: "docker/tools/Dockerfile", version: "2", count: 2},
-				"go ディレクティブ":       {file: "scripts/go.mod", version: "1", count: 1},
-				"terraform の導入":    {file: ".makefiles/host-tools.mk", version: "3", count: 1},
-				"AWS CLI の導入":      {file: ".makefiles/host-tools.mk", version: "4", count: 1},
-				"pnpm の導入":         {file: ".makefiles/host-tools.mk", version: "7", count: 1},
-				"go の照合値":          {file: "docker/tools/Dockerfile", version: "1", count: 1},
-				"node の照合値":        {file: "docker/tools/Dockerfile", version: "2", count: 1},
-				"markdownlint の導入": {file: "docker/tools/node/package.json", version: "5", count: 1},
-				"commitlint の導入":   {file: "docker/tools/node/package.json", version: "6", count: 1},
-				"pnpm の供給網の窓":      {file: "docker/tools/node/pnpm-workspace.yaml", version: "10080", count: 1},
-				"pnpm の窓の除外":       {file: "docker/tools/node/pnpm-workspace.yaml", count: 1},
+				"golang イメージ":           {file: "docker/tools/Dockerfile", version: "1", count: 2},
+				"node イメージ":             {file: "docker/tools/Dockerfile", version: "2", count: 2},
+				"go ディレクティブ":            {file: "scripts/go.mod", version: "1", count: 1},
+				"terraform の導入":         {file: ".makefiles/host-tools.mk", version: "3", count: 1},
+				"AWS CLI の導入":           {file: ".makefiles/host-tools.mk", version: "4", count: 1},
+				"pnpm の導入":              {file: ".makefiles/host-tools.mk", version: "7", count: 1},
+				"層の検査の terraform の pin": {file: "conftest/hcl/layer/decl.json", version: "3", count: 1},
+				"go の照合値":               {file: "docker/tools/Dockerfile", version: "1", count: 1},
+				"node の照合値":             {file: "docker/tools/Dockerfile", version: "2", count: 1},
+				"markdownlint の導入":      {file: "docker/tools/node/package.json", version: "5", count: 1},
+				"commitlint の導入":        {file: "docker/tools/node/package.json", version: "6", count: 1},
+				"pnpm の供給網の窓":           {file: "docker/tools/node/pnpm-workspace.yaml", version: "10080", count: 1},
+				"pnpm の窓の除外":            {file: "docker/tools/node/pnpm-workspace.yaml", count: 1},
 			}, got)
 		})
 	})
+}
+
+func Test_checkLayerPin(t *testing.T) {
+	t.Parallel()
+
+	write := func(t *testing.T, content string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "decl.json")
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		return p
+	}
+
+	require.NoError(t, checkLayerPin(write(t, soundLayerDecl)))
+	for name, content := range map[string]string{
+		"JSON でない":      "{",
+		"最上位に無い":        "{\n  \"layer_decl\": {\n  \"terraform_pin\": \"1.16.2\"\n  }\n}\n",
+		"最上位が文字列でない":    "{\n  \"terraform_pin\": 1\n}\n",
+		"最上位と入れ子の2つに在る": "{\n  \"terraform_pin\": \"1.16.2\",\n  \"x\": {\n    \"terraform_pin\": \"1.15.0\"\n  }\n}\n",
+	} {
+		require.ErrorIs(t, checkLayerPin(write(t, content)), errShape, name)
+	}
+	require.ErrorIs(t, checkLayerPin(filepath.Join(t.TempDir(), "none")), os.ErrNotExist)
+}
+
+func Test_topLevelJSONRe(t *testing.T) {
+	t.Parallel()
+
+	re := topLevelJSONRe("terraform_pin")
+
+	assert.Equal(t, [][]string{{"  \"terraform_pin\": \"1.17.2\"", "  \"terraform_pin\": \"", "\""}},
+		re.FindAllStringSubmatch("{\n  \"terraform_pin\": \"1.17.2\",\n  \"x\": {}\n}\n", -1))
+	for name, in := range map[string]string{
+		"入れ子の同じ key":  "{\n  \"x\": {\n    \"terraform_pin\": \"1.17.2\"\n  }\n}\n",
+		"コロンの前の空白が違う": "{\n  \"terraform_pin\" : \"1.17.2\"\n}\n",
+		"コロンの後の空白が無い": "{\n  \"terraform_pin\":\"1.17.2\"\n}\n",
+	} {
+		assert.Empty(t, re.FindAllString(in, -1), name)
+	}
 }
 
 func Test_plan(t *testing.T) {

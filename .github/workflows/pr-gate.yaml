@@ -191,6 +191,13 @@ jobs:
       contents: read
       pull-requests: write
 
+  call-promotion-compat:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'promotion-compat')) }}
+    uses: ./.github/workflows/promotion-compat.yaml
+    permissions:
+      contents: read
+
   call-hygiene:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'hygiene')) }}
@@ -267,6 +274,13 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'go-cooldown')) }}
     uses: ./.github/workflows/go-cooldown.yaml
+    permissions:
+      contents: read
+
+  call-aws-cli-signature:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'aws-cli-signature')) }}
+    uses: ./.github/workflows/aws-cli-signature.yaml
     permissions:
       contents: read
 
@@ -481,6 +495,7 @@ jobs:
       - call-commitlint
       - call-docker-lint
       - call-egress-check
+      - call-promotion-compat
       - call-hygiene
       - call-md-lint
       - call-pin-actions-check
@@ -491,6 +506,7 @@ jobs:
       - call-secret-scan
       - call-tool-cooldown
       - call-go-cooldown
+      - call-aws-cli-signature
       - call-versions-check
       - call-zizmor
       - call-go-lint

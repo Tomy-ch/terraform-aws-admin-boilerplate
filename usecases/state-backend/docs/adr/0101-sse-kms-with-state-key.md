@@ -60,7 +60,7 @@ S3 は鍵を ARN で名指すことを勧める。alias を付け替えられる
 ## 保証範囲
 
 - 保証すること: state Bucket の既定の暗号化が state の鍵による SSE-KMS で、SSE-C を拒否し、Bucket Key を使わない設定を持つこと。CI の init が鍵の ARN を backend に渡し、鍵が無いか Bucket の既定の鍵と食い違えば init の前に落ちること（いずれも宣言とツールの判定として。実 API での振る舞いは保証しない）
-- 保証しないこと: 切り替えの前に書かれた state の版が、lifecycle の日数（state-backend/ADR-0103 (expire-noncurrent-state-versions)）を過ぎるまで SSE-S3 で残ること。鍵を管理できる主体が alias と Bucket の既定を揃えて付け替えること（突き合わせは片方の付け替えだけを検出する）。Key Policy に名指されない主体（一時 IAM user を含む）が state を読むこと —— 段5 の後の回復は unsupported（README）
+- 保証しないこと: 切り替えの前に書かれた state の版が、lifecycle の日数（state-backend/ADR-0103 (expire-noncurrent-state-versions)）を過ぎるまで SSE-S3 で残ること。鍵を管理できる主体が alias と Bucket の既定を揃えて付け替えること（突き合わせは片方の付け替えだけを検出する）。Key Policy に名指されない主体（一時 IAM user を含む）が state を読むこと。段5 の後の回復（repository-wide/ADR-0602 決定9）は state を読まない
 
 ## 検証方法
 
@@ -89,7 +89,6 @@ S3 は鍵を ARN で名指すことを勧める。alias を付け替えられる
 ## 見直し条件
 
 - workload root を配線するとき（apply の role の読み取りの権限と、Key Policy の利用者）
-- 段5 の後の回復の手順を設計するとき
 - Bucket Key の有無を変える要件ができたとき
 - state-backend 以外の usecase が `modules/s3` を使うとき（鍵の ARN の必須化と Bucket Key を、その usecase の要件で見直す）
 - AWS が新しい Bucket の既定の暗号化を変えたとき（決定4・5）

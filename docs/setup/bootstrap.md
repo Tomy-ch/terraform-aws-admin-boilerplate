@@ -12,12 +12,12 @@
 
 管理アカウントを作った直後に行う。段の順序と例外は [ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) が定める。
 
-> **注意**: 段5 の後は、一時 IAM user は state を読めない。この手順を障害からの回復には使えない（[`usecases/state-backend/README.md`](../../usecases/state-backend/README.md) の unsupported）。
+> **注意**: 段5 の後は、一時 IAM user は state を読めない。この手順を障害からの回復には使えない。CI の role で bootstrap の構成物を直す apply を完了できなくなったときの回復は、[organization-baseline の手順書](organization-baseline.md) の 3.14 が持つ（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定9）。
 
 ## 2. 設定完了後の状態
 
 - identity root への変更は、リリース線へ merge し、デプロイブランチ `admin` へ昇格したときに CI が apply する。人は apply しない
-- state は state Bucket（`tabp-admin-tfstate-<アカウントID>-ap-northeast-1-an`）に暗号化して保存され、書き込めるのは CI だけである（加えて、所有者が手元から当てる break-glass の role が2つの root の state と lock file に書ける。[organization-baseline の手順書](organization-baseline.md) の 3.14 <!-- v1.0.0 で削除: #141 -->）
+- state は state Bucket（`tabp-admin-tfstate-<アカウントID>-ap-northeast-1-an`）に暗号化して保存され、書き込めるのは CI だけである
 - CI はアクセスキーを持たず、GitHub の OIDC で AWS に入る
 - 残った lock は GitHub Actions の `Terraform Unlock` で外す
 - アカウントは Paid plan で、連絡先・Cost Explorer・Cost Anomaly Detection が設定済みである
@@ -37,7 +37,7 @@
 | [段3](#段3-入力の値を用意する) | 自分のリポジトリの値を入れ、Pull Request を開く | 一時 IAM user | `sub` が immutable 形式、Pull Request の commit で `make bootstrap-check-plan` が一致 |
 | [段4](#段4-ローカルから-apply-する) | Pull Request の commit を手元から apply し、merge する | 一時 IAM user、管理者 | plan が `No changes.`、`make bootstrap-verify` の `stage4` と `permissions` が `NG 0 件`、CI の plan が変更なし、記録が Pull Request に在る |
 | [段5](#段5-ci-の-apply-に移る) | 以後の変更を CI に apply させる | 管理者、CI | [段5 の成功条件](#段5-の成功条件)をすべて満たす |
-| [削除](#一時-iam-user-の削除) | 一時 IAM user を消す | root | Credential report の IAM user が break-glass の2つだけ、root はアクセスキー無しで MFA が有効 |
+| [削除](#一時-iam-user-の削除) | 一時 IAM user を消す | root | Credential report の IAM user が break-glass の2つだけ、root はアクセスキー無しで MFA が有効。削除の記録を issue に書いた |
 
 - 上から順に行う。前の作業の完了条件を満たすまで次へ進まない
 - 2-2 の結果と 2-4 は翌日以降に揃う。待つ間に段1 へ進んでよい。2-4 は、管理アカウントの workload root に finops を置く apply より前に済ませる
@@ -54,7 +54,7 @@
 - [ ] MFA デバイス2台（例: セキュリティキー2本、またはセキュリティキー1本＋認証アプリ）。root と一時 IAM user で別の MFA を使うなら、その分も
 - [ ] root のメールアドレスとパスワード（パスワードマネージャー）
 - [ ] 一時 IAM user 用に生成した強いパスワード
-- [ ] AWS CLI 2.32.0 以上（`aws --version`）
+- [ ] AWS CLI 2.32.0 以上（`aws --version`）。リポジトリの `make host-tools-install` で、AWS CLI と Terraform が入っていない状態から入れる —— そのとき `mise.lock` の照合値で確かめる（既に入っている版は確かめ直さない。Intel の Mac は `mise.lock` に entry が無いので入らない。[README](../../README.md)「使い方」）
 - [ ] 今後も受信できる電話番号（primary contact に登録する）
 
 ### アカウントの準備
@@ -115,6 +115,8 @@
 | --- | --- |
 | AWS CLI | 2.32.0 以上 |
 | Terraform | 1.15.0 以上 |
+
+Terraform の 1.15.0 は、S3 backend が `aws login` の資格情報を読める版である。env の identity root と workload root の `required_version` の下限 `>= 1.15.0` は、この条件を root の実行の前提として持つ（[ADR-0205](../adr/0205-module-dependency-policy.md) 決定8）。
 
 1. `aws --version` と `terraform version` で上表を満たすことを確かめる
 2. `env | grep AWS_` で `AWS_ACCESS_KEY_ID` と `AWS_SECRET_ACCESS_KEY` が設定されていないことを確かめる（設定されていると `AWS_PROFILE` より優先される）
@@ -179,7 +181,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
 #### 2-5. メンバーアカウントのメールを置く
 
-段4 の apply は、メンバーアカウント（security・log-archive・dev・stg・prd・sandbox）も作る。`env/admin/identity` が立ち上げの中のメンバーアカウントの module を呼んでいる間（[メンバーアカウントの立ち上げ 手順書](member-bootstrap.md)）は、新しいアカウントの段2-4 を行えない。その provider がまだ無いアカウントの ID を読むためである（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定8）。`make bootstrap-check-account` の最後の確認の行（`段2-4 の前提 …`）が、木がその間でないことを確かめる。段2 の plan はそのメールを管理アカウントの parameter から読むので、parameter が無いと落ちる。[organization-baseline 手順書](organization-baseline.md#38-メンバーアカウントを作る) の手順1-3 を行う。
+段4 の apply は、メンバーアカウント（security・log-archive・dev・stg・prd）も作る。`env/admin/identity` が立ち上げの中のメンバーアカウントの module を呼んでいる間（[メンバーアカウントの立ち上げ 手順書](member-bootstrap.md)）は、新しいアカウントの段2-4 を行えない。その provider がまだ無いアカウントの ID を読むためである（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定8）。`make bootstrap-check-account` の最後の確認の行（`段2-4 の前提 …`）が、木がその間でないことを確かめる。段2 の plan はそのメールを管理アカウントの parameter から読むので、parameter が無いと落ちる。[organization-baseline 手順書](organization-baseline.md#38-メンバーアカウントを作る) の手順1-3 を行う。
 
 ### 段1. state Bucket を作る
 
@@ -224,7 +226,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
 > **重要**: 段2 では apply しない。
 
-最初の plan の前に、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `false` にして（`module "organization_baseline"` の `identity_center` が `null` になる）commit する。ほかの行は変えない。`identity_center` が null の間は、渡す値も null になる。この commit は段3 の Pull Request に含める。IAM Identity Center は組織の後でしか有効にできず、`identity_center` があると段2-4 の plan が Identity Center のインスタンスを読めずに落ちる。Identity Center は段5 の後に [organization-baseline 手順書](organization-baseline.md#33-identity-center-を有効にする) の 3.3 で有効にし、その手順7 で戻す。
+最初の plan の前に、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `false` にして（`module "organization_baseline"` の `identity_center` が `null` になる）commit する。あわせて、ops-migrate の role を段1 の宣言に戻す（log-archive のほかの identity root の `ops_ledger_key_lookup` を `false`、CI の入口の登録簿の ops の3つの種別を `DeniedAfterStage2`。log-archive の記録の鍵がまだ無いので、段2 の宣言のままでは記録の鍵の読みで落ちる。段2 へは [ops-ledger 手順書](ops-ledger.md) の 3.3 で戻す）。ほかの行は変えない。`identity_center` が null の間は、渡す値も null になる。この commit は段3 の Pull Request に含める。IAM Identity Center は組織の後でしか有効にできず、`identity_center` があると段2-4 の plan が Identity Center のインスタンスを読めずに落ちる。Identity Center は段5 の後に [organization-baseline 手順書](organization-baseline.md#33-identity-center-を有効にする) の 3.3 で有効にし、その手順7 で戻す。
 
 1. init する。段2 から段4 の `make` には `TF_LOCAL_MISSING_STATE_KEY=sse-s3` を付ける
 
@@ -565,6 +567,14 @@ Credential report の IAM user が break-glass の2つ（`break-glass-1`・`brea
 
 IAM Identity Center を有効にした後（[organization-baseline.md](organization-baseline.md) 3.12）に、同じ状態を `make bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` でも確かめる。呼び出し元が IAM user でも root でもなく、IAM user が break-glass の2つだけで、root とどの user にもアクセスキーが無く、割り当ての無い仮想 MFA が無ければ `NG 0 件` になる。削除はこの確認を待たない。
 
+削除の実行を、bootstrap を追う issue に記録する。削除は Pull Request を伴わないので、記録の置き場は issue である。削除の日時と実行者は管理アカウントの CloudTrail の Event history に残るが、Event history は90日で読めなくなる。そのため、削除の後すぐに書き、`make bootstrap-verify` の出力は確かめた後に足す。
+
+- 実行者（root）
+- 日時
+- 対象アカウント（「管理アカウント」と書く。アカウント ID・ARN・メールアドレスは書かない）
+- Credential report の要約（break-glass の2つの user が在ること、ほかの IAM user の件数、root のアクセスキーの有無と MFA の有効）。user の名前はメールアドレスを含みうるので、宣言の2つのほかは件数だけを書く
+- `make bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` の出力
+
 ## トラブルシューティング
 
 | 症状 | 対処 |
@@ -627,6 +637,7 @@ credential_process = aws configure export-credentials --profile tabp-bootstrap -
 | 組織の作成の中で、policy の種類（`INSPECTOR_POLICY`・`GUARDDUTY_POLICY`）の有効化が失敗した | やり直さずに止まり、エラーの全文と `terraform state list` の組織の行を Pull Request に記録して所有者に返す。組織の resource は、型を有効にする前に Inspector と GuardDuty の信頼アクセスと委任管理者の指定が無いまま作られる。AWS がその順の有効化を拒むかは確かめていない（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) の保証範囲）。同じ commit でやり直しても同じ所で落ち、再開の手順はまだ無い |
 | その他のエラー | 原因を直した commit を同じ Pull Request に足し、手順4 からやり直す。記録も取り直す |
 | やり直しの手順6 で `before-apply` が NG を返す（Bucket Policy・lifecycle・state の鍵の alias・組織・break-glass の user・group・role など） | `terraform state list` で、前の apply が作ったものとして state に在るかを見る。在れば手順4 の plan の差分で確かめたことにする。無ければ、誰がなぜ置いたかを確かめるまで止まる |
+| やり直しの手順4 の `make bootstrap-check-plan` が、出力の鍵（`module.state_backend.module.output_kms.aws_kms_key.this`）の `destroy` を余剰として示す（前の apply が鍵の作成の後で落ち、鍵が state に taint されて残った） | 余剰がその鍵の `destroy` の1行だけであることと、手順4 と同じ環境の設定で `terraform -chdir=env/admin/identity show "$PWD/tmp/plan/admin-identity.tfplan"` を打ち、その鍵の置換の理由が taint（`is tainted, so must be replaced`）であることを確かめる。理由が違えば untaint せずに止まる。確かめたら `rm -f tmp/plan/admin-identity.tfplan` で plan のファイルを消す。手順4 と同じ環境の設定で `env $unset_env AWS_PROFILE=tabp-bootstrap TF_CLI_CONFIG_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true CHECKPOINT_DISABLE=1 terraform -chdir=env/admin/identity untaint 'module.state_backend.module.output_kms.aws_kms_key.this'` を打ち、手順4 からやり直す。段4 の実行者は identity root の apply の role と同じ key と操作で state と lock file に書ける（[state-backend/ADR-0104](../../usecases/state-backend/docs/adr/0104-state-object-write-deny.md) 決定7）。鍵を作り直さないので、残った alias と Key Policy は、やり直しの apply が作る。回転の設定は鍵そのものの属性なので、やり直しの手順4 の余剰にその鍵の `change` が出たら、進まずに止まって所有者に返す。実環境で taint を起こして確かめてはいない |
 
 やり直しの手順4 では、前の apply が作ったものが state に入っているので、`make bootstrap-check-plan` は不足を示す。手順4 のブロックの `make bootstrap-check-plan PLAN=tmp/plan/admin-identity.tfplan` に `PARTIAL=-partial` を足して実行する。apply 済みのものは `済み` として示され、最後の行が `余剰 0 件` なら次へ進んでよい。余剰があれば止まる。
 
@@ -650,7 +661,7 @@ aws s3api list-objects-v2 --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_I
 ```
 
 - 1つ目を宣言（`modules/s3/policy.tf` と `usecases/state-backend/main.tf`）と比べ、2つ目で lock の残存を見る
-- Bucket Policy の例外が CI の role か state の鍵の ARN と食い違っていたら、回復手順は無い（ADR-0602 決定9）。Pull Request に記録して**止まる**
+- Bucket Policy の例外が CI の role か state の鍵の ARN と食い違っていたら、Pull Request に記録して**止まる**。回復は [organization-baseline 手順書](organization-baseline.md) の 3.14 で行う（ADR-0602 決定9）
 
 #### CloudTrail で拒否を引く
 

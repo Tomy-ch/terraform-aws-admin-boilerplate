@@ -22,7 +22,7 @@ S3 の Bucket と、その不変条件を持つ一般 module（ADR-0102 決定12
 
 `create_after` は Bucket の作成をその後に置く識別子で、既定は `null`。省略すれば依存を足さず、渡すと、渡した式が参照する対象の後に Bucket を作る。Bucket の resource だけが `depends_on` で参照し、値は読まず AWS にも渡さない。Bucket の名前と、Bucket を参照するほかの resource の計画は変わらない（module 単位の `depends_on` と違い、module の data source の読み取りを遅らせない）。順序が `depends_on` に在ることは `conftest/hcl/resource_order` が見る。
 
-`name` は英小文字・数字・ハイフンだけを受け、S3 が予約している接頭辞を拒む。前半が `<project>-<env>-...`（docs/v1.0-plan/scope.md 第3節）に沿うかは、この module では検査しない。前半は呼び出す usecase が組み、その形は usecase のテストで固定する。
+`name` は英小文字・数字・ハイフンだけを受け、S3 が予約している接頭辞を拒む。前半が `<project>-<env>-...`に沿うかは、この module では検査しない。前半は呼び出す usecase が組み、その形は usecase のテストで固定する。
 
 | 出力 | 使う側 |
 | --- | --- |
@@ -46,7 +46,7 @@ Bucket Policy は、テストが mock の下で文書の中身を確かめられ
 
 - Security の4つの道具（ADR-0501 決定6）のうち、Public Access Block を外した値は Trivy・Checkov・KICS が、ACL を有効にした所有権の値は Checkov（CKV2_AWS_65）だけが落とす。Semgrep の固定した rule には、この module の値に当たるものが無い。TLS の要求を見る検査は KICS の 4bc4dd4c だけを確かめた（Trivy・Checkov・Semgrep は確かめていない）。4bc4dd4c は Statement を `concat` で組むこの module の Bucket Policy を読めないので `policy.tf` で抑止しており、同じ理由で KICS の Bucket Policy の Allow を見る検査も効かない。state Bucket の Bucket Policy が TLS の拒否を持つことは Policy Test の `PLAN-SBW-08` が、Deny 以外の文を持たないことは `PLAN-SBW-09` が、reference の plan で見る
 - アクセスログ、通知、リージョン間の複製、MFA delete、IAM Access Analyzer、tag の検査と、Semgrep の版管理の誤検出と、KICS の TLS の検査（Statement を `concat` で組むので KICS が Deny を読めない）は抑止している。理由と撤回条件は各抑止の箇所（`main.tf` / `policy.tf` / `encryption.tf` の先頭と `aws_s3_bucket.this`）が持つ
-- `bucket_namespace`・`force_destroy`・所有権・版管理・暗号化の値は `tests/naming.tftest.hcl` が mock の plan で見る。`kms_key_arn` の validation と precondition は `tests/encryption.tftest.hcl` が見る。Bucket Policy の文書は `tests/policy.tftest.hcl` が mock の apply で完全一致で、`object_writers` と `bootstrap_executor` の入力の検査は `tests/writers.tftest.hcl` が見る。lifecycle の規則と入力の検査は `tests/lifecycle.tftest.hcl` が見る。現行版の失効の `days`、filter の `prefix`、付く Bucket は plan では決まらないので、mock の apply で見る。いずれも module の宣言から導いた値の固定であり、Unit Test に属する（ADR-0501 決定9）
+- `bucket_namespace`・`force_destroy`・`object_lock_enabled`・所有権・版管理（`mfa` を渡さないことを含む）・暗号化の値は `tests/naming.tftest.hcl` が mock の plan で見る。`kms_key_arn` の validation と precondition は `tests/encryption.tftest.hcl` が見る。Bucket Policy の文書は `tests/policy.tftest.hcl` が mock の apply で完全一致で、`object_writers` と `bootstrap_executor` の入力の検査は `tests/writers.tftest.hcl` が見る。lifecycle の規則と入力の検査は `tests/lifecycle.tftest.hcl` が見る。現行版の失効の `days`、filter の `prefix`、付く Bucket は plan では決まらないので、mock の apply で見る。いずれも module の宣言から導いた値の固定であり、Unit Test に属する（ADR-0501 決定9）
 - TLS でない要求と、例外に無い主体の書き込みと、state の鍵以外の暗号化が実際の S3 API で拒否されることは、どのテストも見ていない（E2E。ADR-0401 決定4）
 - AWS service principal の書き込み。`aws:PrincipalArn` を持たない要求は書き込みの拒否に当たる。書き込みを要る service principal を持つ usecase がこの module を使うときに見直す
 - (2)-(4) の Action の外の object の操作（`s3:PutObjectAcl`・`s3:PutObjectTagging`・`s3:DeleteObjectTagging`・`s3:AbortMultipartUpload`）。ACL は無効で、ほかは object の内容を変えない
@@ -57,8 +57,8 @@ Bucket Policy は、テストが mock の下で文書の中身を確かめられ
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。6.68.0 に固定した複製で `terraform validate` と `terraform test` が通ることを確かめた
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求であり、実行して確かめたのは 1.17.2（`mise.toml`）だけである
+- AWS Provider の下限は、この module が使う引数と振る舞いから導いた版を `versions.tf` が宣言する（ADR-0205 決定7）。`aws_s3_bucket` が、書かない非推奨の入れ子の属性を専用の resource に任せるようになった版（`bucket_namespace` が入った版より後）が下限を決める。テストに使う版は `providers/` の正本が持つ
+- Terraform は `>= 1.11.0, < 2.0.0`。下限はテストが使う `override_during` の要求である（1.11.0 から）
 
 ## 公式実装の参照（ADR-0206 決定7・8）
 

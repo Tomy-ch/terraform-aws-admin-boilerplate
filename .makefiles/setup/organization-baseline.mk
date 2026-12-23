@@ -42,6 +42,10 @@ setup-organization-baseline-account-quota-check:
 setup-organization-baseline-member-accounts-check:
 	$(call SETUP_RUN,member-accounts-check,-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids))
 
+.PHONY: setup-organization-baseline-account-ids-restore ## 3.19 手順1: 消えたアカウントの ID の一覧の parameter を、宣言と同じ形で置き直す（PROFILE=<管理アカウントの profile>、ID を伏せずに出すなら IDS=1）
+setup-organization-baseline-account-ids-restore:
+	$(call SETUP_RUN,account-ids-restore,-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids))
+
 .PHONY: setup-organization-baseline-stacksets-access ## 3.5: StackSets の信頼アクセスを有効にする（PROFILE=<profile>）
 setup-organization-baseline-stacksets-access:
 	$(call SETUP_RUN,stacksets-access,)
@@ -53,6 +57,10 @@ setup-organization-baseline-stacksets-access-check:
 .PHONY: setup-organization-baseline-stack-instances-check ## 3.5 の昇格の後: break-glass の StackSet が在り、メンバーアカウントのそれぞれに CURRENT の stack instance が在る（PROFILE=<profile>）
 setup-organization-baseline-stack-instances-check:
 	$(call SETUP_RUN,stack-instances-check,-usecase "$(SETUP_USECASE)")
+
+.PHONY: setup-organization-baseline-stack-instance-region-probe ## [所有者] 認可の実測: 使い捨ての role に apply-identity の role の stack instance の文の写しと対照を置き、存在しない OU を指す UpdateStackInstances が regions の通りごとに拒まれるかを確かめ、作ったものを消す（PROFILE=<organization_admin の一時の profile>）
+setup-organization-baseline-stack-instance-region-probe:
+	$(call SETUP_RUN,stack-instance-region-probe,-usecase "$(SETUP_USECASE)")
 
 .PHONY: setup-organization-baseline-service-access ## 3.9: サービスの信頼アクセス（CloudTrail・Config・Access Analyzer・EC2）を有効にする（PROFILE=<profile>）
 setup-organization-baseline-service-access:
@@ -126,21 +134,9 @@ setup-organization-baseline-break-glass-check:
 setup-organization-baseline-break-glass-usage-check:
 	$(call SETUP_RUN,break-glass-usage-check,-usecase "$(SETUP_USECASE)")
 
-.PHONY: setup-organization-baseline-member-env-secrets ## メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID）を置く。在れば書かない（PROFILE=<管理アカウントの profile> ENVIRONMENTS=<env>[,<env>...] REPO=<owner>/<repo>、置き直すなら REPLACE=1）
+.PHONY: setup-organization-baseline-member-env-secrets ## メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID。admin の environment は組織の管理アカウントの ID）を置く。在れば書かない（PROFILE=<管理アカウントの profile> ENVIRONMENTS=<env>[,<env>...] REPO=<owner>/<repo>、置き直すなら REPLACE=1）
 setup-organization-baseline-member-env-secrets:
 	$(call SETUP_RUN,member-env-secrets,-environments "$$SETUP_ENVIRONMENTS" -repo "$$SETUP_REPO"$(if $(REPLACE),$(if $(filter 1,$(REPLACE)), -replace,$(error REPLACE は 1 のときだけ効きます))))
-
-.PHONY: setup-organization-baseline-staging-placement-check ## 3.7 手順1 の後: sandbox のアカウントの親が PolicyStaging で、PolicyStaging に直接付く policy が宣言と一致する（PROFILE=<管理アカウントの profile>）
-setup-organization-baseline-staging-placement-check:
-	$(call SETUP_RUN,staging-placement-check,-usecase "$(SETUP_USECASE)")
-
-.PHONY: setup-organization-baseline-staging-probe ## 3.7 手順2: PolicyStaging の SCP の拒否を確かめる（PROFILE=<sandbox の break-glass の role の profile>、ORG_PROFILE=<管理アカウントの profile>）
-setup-organization-baseline-staging-probe:
-	$(call SETUP_RUN,staging-probe,-usecase "$(SETUP_USECASE)" -org-profile "$$SETUP_ORG_PROFILE")
-
-.PHONY: setup-organization-baseline-deny-probe ## 3.18: 通常の配置の sandbox で、SCP の明示の拒否を確かめる（PROFILE=<sandbox の break-glass の role の profile>、ORG_PROFILE=<管理アカウントの profile>）
-setup-organization-baseline-deny-probe:
-	$(call SETUP_RUN,organization-baseline-deny-probe,-usecase "$(SETUP_USECASE)" -org-profile "$$SETUP_ORG_PROFILE")
 
 .PHONY: setup-organization-baseline-ec2-report ## 3.15 手順1: EC2 の account status report を始め、ReportId を出す（PROFILE=<report の role の profile>、MEMBER_ENV=<env> か OU=<Root の直下の OU 名> のちょうど1つ、ReportId を伏せずに出すなら IDS=1）
 setup-organization-baseline-ec2-report:

@@ -107,22 +107,10 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 	case stepGitCatFile:
 		// object の名前は stdin の1行（<commit>:<path>）。
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch")
-	// 手元の apply の入口の git の段。 v1.0.0 で削除: #141
-	case stepLocalFetch:
-		// refspec は stdin の行（fetchRefspecs）。shallow にしない（HEAD から線へ辿れるかを見る）。
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--no-recurse-submodules", "--prune", "--quiet", "--stdin", "origin")
-	case stepLocalStatus:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")
-	case stepLocalHead:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
-	case stepLocalRefs:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "for-each-ref", "--format=%(refname)", originRefPrefix)
-	case stepLocalIgnored:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
-	case stepLocalContains:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "for-each-ref", "--contains=HEAD", "--format=%(refname)", originRefPrefix)
-	// VPC BPA を取り込み直す入口の段。region は AWS_REGION で、address と import の ID は TF_CLI_ARGS_state_rm と
-	// TF_CLI_ARGS_import で渡す（bpaCLIArgs）。 v1.0.0 で削除: #141
+	// VPC BPA を取り込み直す段（cireimport.go）。region は AWS_REGION で、address と import の ID は TF_CLI_ARGS_state_rm と
+	// TF_CLI_ARGS_import で渡す（bpaCLIArgs）。
+	case stepCICloseVPC:
+		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true", "--query", "length(Vpcs)", "--output", "text")
 	case stepBPADescribe:
 		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpc-block-public-access-options", "--output", "json")
 	case stepBPAStateList:

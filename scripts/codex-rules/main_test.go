@@ -14,8 +14,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/makedecl"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
+
+// mf は、フィクスチャの1つの make のファイル。
+type mf struct {
+	name    string
+	content string
+}
+
+func stmtsOf(files []mf) []makedecl.Statement {
+	var out []makedecl.Statement
+	for _, f := range files {
+		out = append(out, makedecl.Statements(f.name, f.content)...)
+	}
+
+	return out
+}
 
 func writeTree(t *testing.T, root string, files map[string]string) {
 	t.Helper()
@@ -231,14 +247,14 @@ func Test_run(t *testing.T) {
 		want  error
 	}{
 		{
-			name:  "宣言が1件も無ければ errNoTargets で、何も書かない",
+			name:  "宣言が1件も無ければ makedecl.ErrNoTargets で、何も書かない",
 			files: map[string]string{".makefiles/a.mk": "apply-x:\n", ".makefiles/names.mk": ""},
-			want:  errNoTargets,
+			want:  makedecl.ErrNoTargets,
 		},
 		{
-			name:  "読めない include があれば errRead で、何も書かない",
+			name:  "読めない include があれば makedecl.ErrRead で、何も書かない",
 			files: map[string]string{"Makefile": "include .makefiles/a.mk\ninclude .makefiles/missing.mk\ninclude .makefiles/names.mk\n"},
-			want:  errRead,
+			want:  makedecl.ErrRead,
 		},
 		{
 			name:  "形の違う宣言があれば errShape で、何も書かない",
@@ -265,229 +281,10 @@ func Test_run(t *testing.T) {
 	}
 }
 
-func Test_readMakefiles(t *testing.T) {
-	t.Parallel()
-
-	t.Run("include を入れ子まで辿り、同じファイルは1度だけ読み、行末のコメントを除く", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		writeTree(t, root, map[string]string{
-			"Makefile":          "include .makefiles/a.mk # sample:line\ninclude .makefiles/b.mk\n",
-			".makefiles/a.mk":   "A\ninclude .makefiles/x/c.mk\n",
-			".makefiles/b.mk":   "B\ninclude .makefiles/x/c.mk\n",
-			".makefiles/x/c.mk": "C\n",
-		})
-
-		got, err := readMakefiles(root)
-		require.NoError(t, err)
-		require.Len(t, got, 4)
-		assert.Equal(t, makefile{name: ".makefiles/x/c.mk", content: "C\n"}, got[3])
-	})
-
-	t.Run(".makefiles が無くても Makefile だけを読む", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		writeTree(t, root, map[string]string{"Makefile": ".PHONY: a ## x\n"})
-
-		got, err := readMakefiles(root)
-		require.NoError(t, err)
-		assert.Equal(t, []makefile{{name: "Makefile", content: ".PHONY: a ## x\n"}}, got)
-	})
-
-	failures := []struct {
-		name  string
-		files map[string]string
-		want  error
-	}{
-		{name: "Makefile が無ければ errRead", files: map[string]string{}, want: errRead},
-		{
-			name:  "include 先が無ければ errRead",
-			files: map[string]string{"Makefile": "include .makefiles/missing.mk\n"},
-			want:  errRead,
-		},
-		{
-			name:  "読めなくても進む -include は errShape",
-			files: map[string]string{"Makefile": "-include .makefiles/a.mk\n", ".makefiles/a.mk": ""},
-			want:  errShape,
-		},
-		{
-			name:  "sinclude は errShape",
-			files: map[string]string{"Makefile": "sinclude .makefiles/a.mk\n", ".makefiles/a.mk": ""},
-			want:  errShape,
-		},
-		{
-			name:  "変数を展開する include は errShape",
-			files: map[string]string{"Makefile": "include $(DIR)/a.mk\n"},
-			want:  errShape,
-		},
-		{
-			name:  "glob の include は errShape",
-			files: map[string]string{"Makefile": "include .makefiles/*.mk\n"},
-			want:  errShape,
-		},
-		{
-			name:  "木の外を指す include は errShape",
-			files: map[string]string{"Makefile": "include ../a.mk\n"},
-			want:  errShape,
-		},
-		{
-			name:  "親そのものを指す include は errShape",
-			files: map[string]string{"Makefile": "include ..\n"},
-			want:  errShape,
-		},
-		{
-			name:  "絶対パスの include は errShape",
-			files: map[string]string{"Makefile": "include /etc/a.mk\n"},
-			want:  errShape,
-		},
-		{
-			name:  "名前の無い include は errShape",
-			files: map[string]string{"Makefile": "include  # 空\n"},
-			want:  errShape,
-		},
-		{
-			name:  "tab で始まる include は errShape",
-			files: map[string]string{"Makefile": "\tinclude .makefiles/a.mk\n", ".makefiles/a.mk": ""},
-			want:  errShape,
-		},
-		{
-			name:  "tab で始まる -include も errShape",
-			files: map[string]string{"Makefile": "\t-include .makefiles/a.mk\n", ".makefiles/a.mk": ""},
-			want:  errShape,
-		},
-		{
-			name:  "空白で字下げした -include も errShape",
-			files: map[string]string{"Makefile": "  -include .makefiles/a.mk\n", ".makefiles/a.mk": ""},
-			want:  errShape,
-		},
-		{
-			name:  "空白で字下げした include の先が無ければ errRead",
-			files: map[string]string{"Makefile": "  include .makefiles/missing.mk\n"},
-			want:  errRead,
-		},
-		{
-			name:  "include されていない .mk があれば errUnincluded",
-			files: map[string]string{"Makefile": "include .makefiles/a.mk\n", ".makefiles/a.mk": "", ".makefiles/x/b.mk": ""},
-			want:  errUnincluded,
-		},
-	}
-	for _, tc := range failures {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeTree(t, root, tc.files)
-
-			_, err := readMakefiles(root)
-			require.ErrorIs(t, err, tc.want)
-		})
-	}
-
-	t.Run("`\\` で継続した include の名前も辿る", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		writeTree(t, root, map[string]string{
-			"Makefile":        "include .makefiles/a.mk \\\n\t.makefiles/b.mk\n",
-			".makefiles/a.mk": "A\n",
-			".makefiles/b.mk": "B\n",
-		})
-
-		got, err := readMakefiles(root)
-		require.NoError(t, err)
-		require.Len(t, got, 3)
-		assert.Equal(t, ".makefiles/b.mk", got[2].name)
-	})
-
-	t.Run("空白で字下げした include も辿る", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		writeTree(t, root, map[string]string{
-			"Makefile":        "ifeq ($(X),y)\n  include .makefiles/a.mk\nendif\n",
-			".makefiles/a.mk": "A\n",
-		})
-
-		got, err := readMakefiles(root)
-		require.NoError(t, err)
-		require.Len(t, got, 2)
-		assert.Equal(t, ".makefiles/a.mk", got[1].name)
-	})
-
-	t.Run(".makefiles を読めなければ、無いとは扱わず errRead", func(t *testing.T) {
-		t.Parallel()
-		testenv.RequireNonRoot(t, "特権実行では権限の無いディレクトリも読めるため検証できない")
-		root := t.TempDir()
-		writeTree(t, root, map[string]string{"Makefile": ".PHONY: a ## x\n", ".makefiles/a.mk": ""})
-		dir := filepath.Join(root, makefilesDir)
-		require.NoError(t, os.Chmod(dir, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
-
-		_, err := readMakefiles(root)
-		require.ErrorIs(t, err, errRead)
-	})
-
-	t.Run("root が無ければ errRead", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := readMakefiles(filepath.Join(t.TempDir(), "missing"))
-		require.ErrorIs(t, err, errRead)
-	})
-
-	t.Run("木の外を指す symlink の include は errRead", func(t *testing.T) {
-		t.Parallel()
-		outside := t.TempDir()
-		writeTree(t, outside, map[string]string{"a.mk": ".PHONY: a ## x\n"})
-		root := t.TempDir()
-		writeTree(t, root, map[string]string{"Makefile": "include .makefiles/a.mk\n"})
-		require.NoError(t, os.MkdirAll(filepath.Join(root, makefilesDir), 0o750))
-		require.NoError(t, os.Symlink(filepath.Join(outside, "a.mk"), filepath.Join(root, makefilesDir, "a.mk")))
-
-		_, err := readMakefiles(root)
-		require.ErrorIs(t, err, errRead)
-	})
-}
-
-func Test_logicalLines(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name    string
-		content string
-		want    []line
-	}{
-		{name: "空なら空の1行", content: "", want: []line{{no: 1, text: ""}}},
-		{
-			name:    "継続の無い行はそのまま、行番号は1から",
-			content: "a\nb",
-			want:    []line{{no: 1, text: "a"}, {no: 2, text: "b"}},
-		},
-		{
-			name:    "`\\` で終わる行は次の行とつなぎ、前後の空白を1つの空白にし、始まりの行番号を持つ",
-			content: "x\na:  \\\n\t b \\\n  c\nd",
-			want:    []line{{no: 1, text: "x"}, {no: 2, text: "a: b c"}, {no: 5, text: "d"}},
-		},
-		{
-			name:    "偶数個の `\\` で終わる行は継続しない",
-			content: "a \\\\\nb",
-			want:    []line{{no: 1, text: "a \\\\"}, {no: 2, text: "b"}},
-		},
-		{
-			name:    "最後の行の `\\` はつなぐ先が無いので残す",
-			content: "a \\",
-			want:    []line{{no: 1, text: "a \\"}},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tc.want, logicalLines(tc.content))
-		})
-	}
-}
-
 func Test_collectVars(t *testing.T) {
 	t.Parallel()
 
-	files := []makefile{
+	files := []mf{
 		{name: "a.mk", content: "" +
 			"A := a # コメント\n" +
 			"B = b\n" +
@@ -516,7 +313,7 @@ func Test_collectVars(t *testing.T) {
 		{name: "b.mk", content: "T := t2\n"},
 	}
 
-	got := collectVars(files)
+	got := collectVars(stmtsOf(files))
 	assert.Equal(t, map[string]varDef{
 		"A":   {value: "a", ok: true},
 		"B":   {value: "b", ok: true},
@@ -594,7 +391,7 @@ func Test_parseDecls(t *testing.T) {
 
 	t.Run("make help と同じ形の宣言と、規則の行の prerequisite を集める", func(t *testing.T) {
 		t.Parallel()
-		files := []makefile{
+		files := []mf{
 			{name: "a.mk", content: ".PHONY: a ## 説明 A \n" +
 				".PHONY: help\n" +
 				"a b: d $(FILE) | e # コメント f\n" +
@@ -606,7 +403,7 @@ func Test_parseDecls(t *testing.T) {
 			{name: "b.mk", content: ".PHONY: d ##説明 D\nFILE := tmp-$(SUB).txt\nSUB := s\n"},
 		}
 
-		targets, prereqs, err := parseDecls(files)
+		targets, prereqs, err := parseDecls(stmtsOf(files))
 		require.NoError(t, err)
 		assert.Equal(t, []target{{name: "a", desc: "説明 A"}, {name: "d", desc: "説明 D"}}, targets)
 		assert.Equal(t, map[string][]string{
@@ -619,7 +416,7 @@ func Test_parseDecls(t *testing.T) {
 
 	t.Run("形を問わない target・`;` の recipe・target 固有の変数・パターン規則を読み分ける", func(t *testing.T) {
 		t.Parallel()
-		files := []makefile{{name: "a.mk", content: "" +
+		files := []mf{{name: "a.mk", content: "" +
 			".PHONY: run-x ## 走らせる\n" +
 			"TGZ := tmp/rules-$(C).tar.gz\n" +
 			"C := c1\n" +
@@ -647,7 +444,7 @@ func Test_parseDecls(t *testing.T) {
 			"endef\n" +
 			"include x.mk\n"}}
 
-		_, prereqs, err := parseDecls(files)
+		_, prereqs, err := parseDecls(stmtsOf(files))
 		require.NoError(t, err)
 		assert.Equal(t, map[string][]string{
 			"tmp/rules-c1.tar.gz": {"dl.sh"},
@@ -660,28 +457,28 @@ func Test_parseDecls(t *testing.T) {
 		}, prereqs)
 	})
 
-	t.Run("同じ名前を2度宣言すれば errDuplicate", func(t *testing.T) {
+	t.Run("同じ名前を2度宣言すれば makedecl.ErrDuplicate", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := parseDecls([]makefile{{name: "a.mk", content: ".PHONY: a ## x\n"}, {name: "b.mk", content: ".PHONY: a ## y\n"}})
-		require.ErrorIs(t, err, errDuplicate)
+		_, _, err := parseDecls(stmtsOf([]mf{{name: "a.mk", content: ".PHONY: a ## x\n"}, {name: "b.mk", content: ".PHONY: a ## y\n"}}))
+		require.ErrorIs(t, err, makedecl.ErrDuplicate)
 		assert.Contains(t, err.Error(), "b.mk:1")
 	})
 
 	empties := []struct {
 		name  string
-		files []makefile
+		files []mf
 	}{
-		{name: "ファイルが無ければ errNoTargets", files: nil},
-		{name: "空のファイルだけなら errNoTargets", files: []makefile{{name: "a.mk"}}},
-		{name: "`##` を持たない .PHONY と規則だけなら errNoTargets", files: []makefile{{name: "a.mk", content: ".PHONY: help\nhelp:\n"}}},
+		{name: "ファイルが無ければ makedecl.ErrNoTargets", files: nil},
+		{name: "空のファイルだけなら makedecl.ErrNoTargets", files: []mf{{name: "a.mk"}}},
+		{name: "`##` を持たない .PHONY と規則だけなら makedecl.ErrNoTargets", files: []mf{{name: "a.mk", content: ".PHONY: help\nhelp:\n"}}},
 	}
 	for _, tc := range empties {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := parseDecls(tc.files)
-			require.ErrorIs(t, err, errNoTargets)
+			_, _, err := parseDecls(stmtsOf(tc.files))
+			require.ErrorIs(t, err, makedecl.ErrNoTargets)
 		})
 	}
 
@@ -714,42 +511,9 @@ func Test_parseDecls(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := parseDecls([]makefile{{name: "a.mk", content: ".PHONY: ok ## 説明\n" + tc.content}})
+			_, _, err := parseDecls(stmtsOf([]mf{{name: "a.mk", content: ".PHONY: ok ## 説明\n" + tc.content}}))
 			require.ErrorIs(t, err, errShape)
 			assert.Contains(t, err.Error(), tc.at)
-		})
-	}
-}
-
-func Test_statements(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name    string
-		content string
-		want    []line
-	}{
-		{
-			name:    "recipe の行を除き、空白で字下げした行は残す",
-			content: "a:\n\t@b: c\n  d := e",
-			want:    []line{{no: 1, text: "a:"}, {no: 3, text: "  d := e"}},
-		},
-		{
-			name:    "define の始まりの行は残し、本文と endef を除く",
-			content: "define X\nx: y\nendef\nz:",
-			want:    []line{{no: 1, text: "define X"}, {no: 4, text: "z:"}},
-		},
-		{
-			name:    "入れ子の define は数えて閉じる",
-			content: "define X\ndefine Y\nendef\nx: y\nendef\nz:",
-			want:    []line{{no: 1, text: "define X"}, {no: 6, text: "z:"}},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tc.want, statements(tc.content))
 		})
 	}
 }
@@ -958,10 +722,6 @@ func Test_classify(t *testing.T) {
 		{name: "create- で始まれば禁止", t: target{name: "create-default-labels"}, want: true},
 		{name: "delete- で始まれば禁止", t: target{name: "delete-all-labels"}, want: true},
 		{name: "setup- で始まれば禁止", t: target{name: "setup-repo"}, want: true},
-		{name: "local-apply- で始まれば禁止", t: target{name: "local-apply-admin-identity"}, want: true},
-		{name: "local-bpa- で始まれば禁止", t: target{name: "local-bpa-reimport-admin"}, want: true},
-		{name: "local-plan- で始まれば禁止", t: target{name: "local-plan-admin-identity"}, want: true},
-		{name: "local-check- で始まれば禁止", t: target{name: "local-check-admin"}, want: true},
 		{name: "ci- で始まれば禁止", t: target{name: "ci-trail"}, want: true},
 		{name: "init- で始まれば禁止", t: target{name: "init-admin-identity"}, want: true},
 		{name: "aws-login は禁止", t: target{name: "aws-login"}, want: true},

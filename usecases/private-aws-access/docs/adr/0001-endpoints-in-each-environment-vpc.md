@@ -21,10 +21,10 @@
 6. experimental で始める（repository-wide/ADR-0102 決定19）。stable へ昇格する条件は、次のすべてを満たすことである。
 
     - このユースケースを呼ぶ env のデプロイブランチの apply で作成が通り、その後の drift の検出が差を出さない
-    - VPC の中のクライアントから、許可した Security Group からは機能の操作が endpoint を通って成功し、許可していない Security Group からは届かないことを、実環境で確かめる
+    - このユースケースを呼ぶ env の plan で、ingress の規則が、宣言した消費者の Security Group の参照からの 443/tcp だけで、守られる Security Group と送信元の組が宣言した消費者の集合とちょうど一致することを、Policy Test（`PLAN-PAA-06`）が見る
     - 最初の消費者の module が、`ingress_from` と2つの出力を、形を変えずに使える
 
-7. 最初の消費者のユースケースを足す変更の時点と、v1.0.0 の版を切る時点の、早いほうで、決定6 の条件を判定する。満たせないときは、公開契約を直すか、このユースケースを削除する。直して続けるなら、次に判定する時点をこの決定に書き足す。時点を持たないまま experimental を続けない。昇格と削除は、どちらも人の判断を経る。削除は、このユースケースを範囲に含む計画（`docs/v1.0-plan/scope.md` 第7節）の変更を伴う。
+7. 最初の消費者のユースケースを足す変更の時点と、v1.0.0 の版を切る時点の、早いほうで、決定6 の条件を判定する。満たせないときは、公開契約を直すか、このユースケースを削除する。直して続けるなら、次に判定する時点をこの決定に書き足す。時点を持たないまま experimental を続けない。昇格と削除は、どちらも人の判断を経る。
 
 ## 検討した代替案
 
@@ -54,11 +54,12 @@ endpoint の集合、機能ごとの Security Group の分け方、endpoint poli
 - usecase の直下が resource と provider を持たないことは、層の検査が見る。
 - このユースケースの下に、宣言の外の型の resource が無いことは、Policy（`PLAN-PAA-04`）が reference の plan で見る。
 - experimental が外すのは公開契約の後方互換の保証だけである。型付きの入力、最小権限、Static Analysis・Contract Test・Policy Test・Unit Test は外さない（repository-wide/ADR-0102 決定20・21）。
+- 保証しないこと：許可した Security Group から機能の操作が endpoint を通って実際に成功すること、許可していない Security Group から実際に届かないこと（実環境の到達。repository-wide/ADR-0401 (testing-policy) 決定5・12）。規則の形と組は `PLAN-PAA-06` が見るが、AWS の側で規則が意図どおりに効くことは、plan・昇格の apply・drift のどれも見ない
 
 ## 検証方法
 
 - `tests/contract.tftest.hcl`・`tests/validation.tftest.hcl`・`tests/composition.tftest.hcl` と、`internal/` の2つの module のテスト。
-- 決定6 の条件は、実環境の観測で確かめる。どの mock のテストも見ない。1つ目の条件は、このユースケースを env から呼ぶ変更の後に、デプロイブランチの apply と drift の検出（repository-wide/ADR-0601 (change-delivery-path) 決定12）が見る。2つ目と3つ目の条件は、まだどの検査も見ない。VPC に workload を置く最初の消費者のユースケースを足す変更で確かめる。
+- 決定6 の1つ目の条件は、このユースケースを env から呼ぶ変更の後に、デプロイブランチの apply と drift の検出（repository-wide/ADR-0601 (change-delivery-path) 決定12）が見る。2つ目の条件は、このユースケースを呼ぶ env の plan に当てる Policy Test（`PLAN-PAA-06`）が見る。いま `PLAN-PAA-06` が掛かるのは reference の plan だけで、env の plan には掛かっていない（`scripts/tf-policy` は `plan.env_` の名前空間だけを env の mock の plan に当てる）。このユースケースを最初に呼ぶ env を足す変更で、その env の mock の plan と消費者の宣言に同じ検査を配線する。3つ目の条件は、まだどの検査も見ない。VPC に workload を置く最初の消費者のユースケースを足す変更で確かめる。
 
 ## 影響
 

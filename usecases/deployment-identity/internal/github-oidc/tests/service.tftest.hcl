@@ -843,6 +843,11 @@ run "service_two_state_keys" {
     ] == [["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/a/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/a/terraform.tfstate.tflock", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/b/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/b/terraform.tfstate.tflock"]]
     error_message = "2つの state の key の object と lock の object が、unlock の権限か apply の暗号操作の上限に入っていません。"
   }
+
+  assert {
+    condition     = [for st in jsondecode(aws_iam_role_policy.service["unlock"].policy).Statement : st.Condition if st.Sid == "ListServiceLock"] == [{ StringEquals = { "s3:prefix" = ["a/terraform.tfstate.tflock", "b/terraform.tfstate.tflock"] } }]
+    error_message = "lock の解除の role の s3:prefix が、2つの state の key の lock の object の key と一致しません。"
+  }
 }
 
 # 役割ごとの boundary の統制の変更の Deny（サービスの単位の wildcard）は、本リポジトリの apply の role の統制の変更の Deny の列挙を

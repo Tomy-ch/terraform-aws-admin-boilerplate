@@ -1,5 +1,5 @@
 # kics-scan disable=e592a0c5-5bdb-414c-9066-5dba7cdea370,e38a8e0a-b88b-4902-b3fe-b0fcb17d5c10
-# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
+# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（usecases/account-baseline/README.md）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # e38a8e0a（tag）: tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たない。撤回: 共通の tag 入力を配線したとき。
 # インスタンスは人が有効にする（organization-baseline/ADR-0001 決定4）。0件（未有効か別のリージョン）と2件以上を plan で落とす。
 data "aws_ssoadmin_instances" "this" {
@@ -48,13 +48,13 @@ locals {
     { Sid = "DenyStateKeyChange", Effect = "Deny", NotAction = ["kms:Describe*", "kms:Get*", "kms:List*"], Resource = var.state_key_arn },
     { Sid = "DenyOutputKeyChange", Effect = "Deny", NotAction = ["kms:Describe*", "kms:Get*", "kms:List*"], Resource = var.output_key_arn },
     # 管理アカウントには SCP が効かないので、メンバーの SCP と同じ形で拒む（repository-wide/ADR-0209）。
-    # NotAction は AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）の一覧。
+    # NotAction は AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）の一覧と chatbot:*（organization-baseline/ADR-0101 決定12）。
     {
       Sid    = "DenyUnusedRegions"
       Effect = "Deny"
       NotAction = [
         "a4b:*", "acm:*", "aws-marketplace-management:*", "aws-marketplace:*", "aws-portal:*", "budgets:*", "ce:*",
-        "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
+        "chatbot:*", "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
         "ec2:DescribeTransitGateways", "ec2:DescribeVpnGateways", "fms:*", "globalaccelerator:*", "health:*", "iam:*",
         "importexport:*", "kms:*", "mobileanalytics:*", "networkmanager:*", "organizations:*", "pricing:*", "route53:*",
         "route53domains:*", "route53-recovery-cluster:*", "route53-recovery-control-config:*",

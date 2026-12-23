@@ -1,6 +1,6 @@
 # finops
 
-1つのアカウントに、月の予算（AWS Budgets）と費用の異常の検知（AWS Cost Anomaly Detection）を持ち、どちらの通知も同じアカウントの `ops-notification` の Topic へ送るユースケース。常駐層に属し（`docs/v1.0-plan/scope.md` 第10.2節）、7つのアカウントのそれぞれの workload root から呼ばれる。
+1つのアカウントに、月の予算（AWS Budgets）と費用の異常の検知（AWS Cost Anomaly Detection）を持ち、どちらの通知も同じアカウントの `ops-notification` の Topic へ送るユースケース。アプリケーションの有無に関わらずアカウントに置く層に属し、6つのアカウントのそれぞれの workload root から呼ばれる。
 
 ## 解決する問題
 
@@ -37,7 +37,7 @@
 
 supported:
 
-- 7つのアカウントのそれぞれに1つずつ置き、そのアカウントの Topic へ通知する構成
+- 6つのアカウントのそれぞれに1つずつ置き、そのアカウントの Topic へ通知する構成
 - 管理アカウントで組織全体の予算と、メンバーアカウントごとの異常の検知を持つ構成
 
 unsupported:
@@ -113,5 +113,5 @@ Security Hub の FSBP と CIS AWS Foundations Benchmark に、Budgets・Cost Exp
 
 ## 版
 
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求であり、実行して確かめたのは 1.17.2（`mise.toml`）だけである
-- AWS Provider は `>= 6.68.0, < 7.0.0`。6.68.0 に固定した複製で `terraform validate` と `terraform test` が通ることを確かめた。reference の lock の版は `providers/` の正本が持つ
+- Terraform は `>= 1.11.0, < 2.0.0`。下限は、呼ぶ `internal/cost-anomaly` の宣言（テストの `override_during` の要求。1.11.0 から）である。Terraform は呼ぶ module の `required_version` も満たすことを求める。reference の宣言も、テストの `override_during` の要求で `>= 1.11.0`
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ

@@ -32,6 +32,9 @@ import (
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/cientry"
 )
 
 // AWS と GitHub の偽物。どれもネットワークへ出ない。
@@ -39,18 +42,20 @@ import (
 const (
 	testAccount     = "000000000000"
 	testRegion      = "ap-northeast-1"
-	testBucket      = "proj-log-archive-ops-ledger"
+	testBucket      = "proj-log-archive-ops-ledger-" + testLogArchive + "-" + testRegion + "-an"
+	testLocalBucket = "proj-log-archive-ops-local-" + testLogArchive + "-" + testRegion + "-an"
+	testLogArchive  = "111111111111"
 	testExecution   = "e-1"
 	testRepo        = "o/r"
 	testCommit      = "0123456789abcdef0123456789abcdef01234567"
-	planRole        = "arn:aws:iam::" + testAccount + ":role/proj-dev-ci-ops-plan"
-	applyRole       = "arn:aws:iam::" + testAccount + ":role/proj-dev-ci-ops-apply"
-	verifyRole      = "arn:aws:iam::" + testAccount + ":role/proj-dev-ci-ops-verify"
+	planRole        = "arn:aws:iam::" + testAccount + ":role/proj-stg-ci-ops-plan"
+	applyRole       = "arn:aws:iam::" + testAccount + ":role/proj-stg-ci-ops-apply"
+	verifyRole      = "arn:aws:iam::" + testAccount + ":role/proj-stg-ci-ops-verify"
 	testTopic       = "arn:aws:sns:" + testRegion + ":" + testAccount + ":t"
 	oidcURL         = "https://pipelines.actions.githubusercontent.com/token?x=1"
 	applyRun        = "101"
 	approveRun      = "202"
-	testManifestKey = "dev/AROAPROJDEVCIOPSPLAN:" + testExecution + "/manifest.json"
+	testManifestKey = "stg/AROAPROJSTGCIOPSPLAN:" + testExecution + "/manifest.json"
 )
 
 // apiErr は、AWS が HTTP の応答で返したエラーの偽物です。
@@ -144,12 +149,14 @@ type fakeSNS struct {
 	mu      sync.Mutex
 	topics  map[string]bool
 	sendErr error
+	reads   int
 	sends   []string
 }
 
 func (f *fakeSNS) GetTopicAttributes(_ context.Context, in *sns.GetTopicAttributesInput, _ ...func(*sns.Options)) (*sns.GetTopicAttributesOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.reads++
 	if !f.topics[aws.ToString(in.TopicArn)] {
 		return nil, apiErr{code: "NotFound", status: 404, reqID: "req-get"}
 	}
@@ -282,7 +289,6 @@ func (f *fakeLedger) keys() []string {
 	return out
 }
 
-// inputs は、受けた問い合わせの属性の種類と値・開始・終わりの時刻と続きの token です。
 type fakeTrail struct {
 	mu     sync.Mutex
 	pages  map[string][][]cttypes.Event
@@ -328,7 +334,44 @@ type fakeSTS struct {
 	assumedID *string
 	keys      []string
 	calls     []sts.AssumeRoleWithWebIdentityInput
-	mu        sync.Mutex
+	// caller と callerErr は GetCallerIdentity の応答を差し替える（nil なら呼んだ session の主体を答える）。identities は
+	// GetCallerIdentity を呼んだ session の access key を、呼んだ順に持つ。
+	caller     *sts.GetCallerIdentityOutput
+	callerErr  error
+	identities []string
+	mu         sync.Mutex
+}
+
+// GetCallerIdentity は、session を知らない口の偽物で、差し替えた応答だけを返す。
+func (f *fakeSTS) GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.callerErr != nil {
+		return nil, f.callerErr
+	}
+	if f.caller == nil {
+		return &sts.GetCallerIdentityOutput{}, nil
+	}
+
+	return f.caller, nil
+}
+
+// sessionSTS は、session s の資格情報で組んだ STS の偽物です。GetCallerIdentity は、差し替えが無ければ s の主体を答える。
+type sessionSTS struct {
+	*fakeSTS
+	s session
+}
+
+func (f sessionSTS) GetCallerIdentity(ctx context.Context, in *sts.GetCallerIdentityInput, opts ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+	f.mu.Lock()
+	f.identities = append(f.identities, f.s.AccessKeyID)
+	override := f.caller != nil || f.callerErr != nil
+	f.mu.Unlock()
+	if override {
+		return f.fakeSTS.GetCallerIdentity(ctx, in, opts...)
+	}
+
+	return &sts.GetCallerIdentityOutput{Arn: aws.String(f.s.ARN), Account: aws.String(f.s.Account), UserId: aws.String(f.s.AssumedRoleID)}, nil
 }
 
 func (f *fakeSTS) AssumeRoleWithWebIdentity(_ context.Context, in *sts.AssumeRoleWithWebIdentityInput, _ ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error) {
@@ -372,8 +415,9 @@ func jsonResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}
 }
 
-// world は、偽物の AWS と GitHub を持つ、1つの実行の場です。
+// world は、偽物の AWS と GitHub を持つ、1つの env の1つの実行の場です。name は env の名前です。
 type world struct {
+	name    string
 	dir     string
 	clock   time.Time
 	kms     *fakeKMS
@@ -386,7 +430,11 @@ type world struct {
 	env     map[string]string
 	claims  map[string]any
 	regions string
-	mu      sync.Mutex
+	// tty は、手元の経路の確認の詳細と促しを受ける標準エラーです。
+	tty syncBuffer
+	// paths は、GitHub の REST へ送った要求の path を、送った順に持つ。
+	paths []string
+	mu    sync.Mutex
 }
 
 const testControl = `{"version":1,"rules":[
@@ -398,6 +446,38 @@ const testControl = `{"version":1,"rules":[
 {"id":"del-alias","match":["kms","delete-alias","--alias-name","*"],"action":"allow","phase":"apply","reason":"alias を消す"},
 {"id":"del-topic","match":["sns","delete-topic","--topic-arn","*"],"action":"approve","phase":"apply","reason":"topic を消す"}
 ]}`
+
+// testMergeControl は、デプロイブランチの merge を承認とする env の場の制御ファイルです。topic の削除を、その env には
+// allow で、承認者を持つ env には approve で許し、2つのルールの env を交差させない（ADR-0606 決定12）。
+const testMergeControl = `{"version":1,"rules":[
+{"id":"read-key","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"鍵を読む"},
+{"id":"read-topic","match":["sns","get-topic-attributes","--topic-arn","*"],"action":"allow","reason":"topic を読む"},
+{"id":"reread-key","match":["kms","describe-key","--key-id","*"],"action":"allow","phase":"apply","reason":"鍵を読み直す"},
+{"id":"reread-topic","match":["sns","get-topic-attributes","--topic-arn","*"],"action":"allow","phase":"apply","reason":"topic を読み直す"},
+{"id":"del-key","match":["kms","schedule-key-deletion","--key-id","*","--pending-window-in-days","*"],"action":"allow","phase":"apply","reason":"鍵の削除を予約する"},
+{"id":"del-alias","match":["kms","delete-alias","--alias-name","*"],"action":"allow","phase":"apply","reason":"alias を消す"},
+{"id":"del-topic-dev","match":["sns","delete-topic","--topic-arn","*"],"action":"allow","phase":"apply","env":["dev"],"reason":"dev の topic を消す"},
+{"id":"del-topic","match":["sns","delete-topic","--topic-arn","*"],"action":"approve","phase":"apply","env":["stg","prd"],"reason":"topic を消す"}
+]}`
+
+// testBranches は、分岐のパターンの宣言（branchdecl.File）の形です。
+const testBranches = `{
+"deploy": [
+{ "branch": "production", "env": "prd", "from": ["release/"], "release_base": true, "after": ["develop", "staging"] },
+{ "branch": "staging", "env": "stg", "from": ["release/"] },
+{ "branch": "develop", "env": "dev", "from": ["release/"] }
+],
+"lines": { "release": "release/", "hotfix": "hotfix/" },
+"line_version": "v<major>.<minor>.<patch>",
+"revert": "revert/"
+}`
+
+// テストの dev の場の、デプロイブランチの run の claim の値です。
+const (
+	testDeployRef = "refs/heads/develop"
+	testRunSHA    = "89abcdef0123456789abcdef0123456789abcdef"
+	testActor     = "owner"
+)
 
 // testRegionSet は、modules/default-regions の outputs.tf の形の、リージョンの集合の宣言です。
 const testRegionSet = `output "by_partition" {
@@ -412,10 +492,19 @@ const testMigration = `{"version":1,"basis":{"removed_by":12},"lines":[
 ["sns","delete-topic","--topic-arn","` + testTopic + `"]
 ]}`
 
+// newWorld は、承認者を持つ env（stg）の場です。
 func newWorld(t *testing.T) *world {
 	t.Helper()
 
+	return newWorldIn(t, "stg")
+}
+
+// newWorldIn は、env の場です。role・manifest の key・workflow・environment の名前は env から組む。
+func newWorldIn(t *testing.T, env string) *world {
+	t.Helper()
+
 	w := &world{
+		name:   env,
 		dir:    t.TempDir(),
 		clock:  testNow,
 		kms:    &fakeKMS{states: map[string]string{"k1": "Enabled", "alias/a": "Enabled"}, targets: map[string]string{"alias/a": "k2"}},
@@ -424,10 +513,10 @@ func newWorld(t *testing.T) *world {
 		trail:  &fakeTrail{pages: map[string][][]cttypes.Event{}},
 		sts:    &fakeSTS{},
 		github: map[string]string{
-			"/repos/o/r/actions/runs/" + applyRun + "/approvals":   `[{"state":"approved","environments":[{"name":"dev-ops-apply"}],"user":{"login":"owner"}}]`,
-			"/repos/o/r/actions/runs/" + approveRun + "/approvals": `[{"state":"approved","environments":[{"name":"dev-ops-approve"}],"user":{"login":"owner"}}]`,
+			"/repos/o/r/actions/runs/" + applyRun + "/approvals":   `[{"state":"approved","environments":[{"name":"` + env + `-ops-apply"}],"user":{"login":"owner"}}]`,
+			"/repos/o/r/actions/runs/" + approveRun + "/approvals": `[{"state":"approved","environments":[{"name":"` + env + `-ops-approve"}],"user":{"login":"owner"}}]`,
 		},
-		claims: map[string]any{"run_id": applyRun, "run_attempt": "1", "repository": testRepo, "environment": "dev-ops-apply"},
+		claims: map[string]any{"run_id": applyRun, "run_attempt": "1", "repository": testRepo, "environment": env + "-ops-apply"},
 		env: map[string]string{
 			"ACTIONS_ID_TOKEN_REQUEST_URL": oidcURL, "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "bearer-x",
 			"GITHUB_TOKEN": "gh-x",
@@ -436,6 +525,13 @@ func newWorld(t *testing.T) *world {
 	w.write(t, "control.json", testControl)
 	w.write(t, "ops/migration.json", testMigration)
 	w.write(t, "regions.tf", testRegionSet)
+	w.write(t, branchdecl.File, testBranches)
+	if cientry.OpsMergeApproved(env) {
+		// environment の承認を読めば 404 で落ちるよう、承認の応答を置かない。
+		w.github = map[string]string{}
+		w.claims["ref"], w.claims["sha"], w.claims["actor"] = testDeployRef, testRunSHA, testActor
+		w.write(t, "control.json", testMergeControl)
+	}
 
 	return w
 }
@@ -464,6 +560,7 @@ func (w *world) deps() deps {
 
 			return jsonResponse(http.StatusOK, `{"value":"`+w.token()+`"}`), nil
 		}
+		w.paths = append(w.paths, r.URL.Path)
 		if body, ok := w.github[r.URL.Path]; ok && r.Header.Get("Authorization") == "Bearer gh-x" {
 			return jsonResponse(http.StatusOK, body), nil
 		}
@@ -481,7 +578,7 @@ func (w *world) deps() deps {
 		getenv: func(k string) string { return w.env[k] },
 		http:   client,
 		sts:    func(string) stsAPI { return w.sts },
-		services: func(region string, _ session) services {
+		services: func(region string, s session) services {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			trail := w.trail
@@ -489,15 +586,25 @@ func (w *world) deps() deps {
 				trail = t
 			}
 
-			return services{kms: w.kms, sns: w.sns, ledger: w.ledger, trail: trail}
+			return services{kms: w.kms, sns: w.sns, ledger: w.ledger, trail: trail, sts: sessionSTS{fakeSTS: w.sts, s: s}}
 		},
 		selfDigest: func() (string, error) { return "md", nil },
 		sleep:      func(context.Context, time.Duration) error { return nil },
 	}
 }
 
+// role は、env の用途 kind（plan・apply・verify）の role の ARN です。
+func (w *world) role(kind string) string {
+	return "arn:aws:iam::" + testAccount + ":role/proj-" + w.name + "-ci-ops-" + kind
+}
+
+// manifestKey は、plan が置く manifest の key です（偽の STS が role の名前から組む AssumedRoleId の下）。
+func (w *world) manifestKey() string {
+	return w.name + "/AROAPROJ" + strings.ToUpper(strings.ReplaceAll(w.name, "-", "")) + "CIOPSPLAN:" + testExecution + "/manifest.json"
+}
+
 func (w *world) common(role string) commonFlags {
-	return commonFlags{Env: "dev", ExecutionID: testExecution, Control: "control.json", Bucket: testBucket, Region: testRegion, RoleARN: role}
+	return commonFlags{Env: w.name, ExecutionID: testExecution, Control: "control.json", Bucket: testBucket, Region: testRegion, RoleARN: role}
 }
 
 func (w *world) planFlags() planFlags {
@@ -506,7 +613,7 @@ func (w *world) planFlags() planFlags {
 		regions = testRegion
 	}
 
-	return planFlags{commonFlags: w.common(planRole), Regions: regions, AllowedRegionsFile: "regions.tf", Migration: "ops/migration.json", ApplyRoleARN: applyRole, Repository: testRepo, Commit: testCommit}
+	return planFlags{commonFlags: w.common(w.role("plan")), Regions: regions, AllowedRegionsFile: "regions.tf", Migration: "ops/migration.json", ApplyRoleARN: w.role("apply"), Repository: testRepo, Commit: testCommit}
 }
 
 func (w *world) plan(t *testing.T) (digest, version string) {
@@ -538,9 +645,9 @@ func (w *world) approveTitle(t *testing.T) {
 func (w *world) titles(t *testing.T) (apply, approve string) {
 	t.Helper()
 
-	body := w.ledger.body(t, testManifestKey)
+	body := w.ledger.body(t, w.manifestKey())
 	m := w.manifest(t)
-	head := "dev " + testExecution + " " + digestOf(body) + " v1"
+	head := w.name + " " + testExecution + " " + digestOf(body) + " v1"
 	words := []string{"ops-approve", head}
 	for _, l := range m.Lines {
 		if l.Action == actionApprove {
@@ -553,12 +660,10 @@ func (w *world) titles(t *testing.T) (apply, approve string) {
 	return "ops-apply " + head, strings.Join(words, " ")
 }
 
-const testWorkflowPath = ".github/workflows/ops-migrate-dev.yaml"
-
 func (w *world) setRun(id, title, status, conclusion string) {
 	body, _ := json.Marshal(map[string]any{
 		"display_title": title, "status": status, "conclusion": conclusion, "repository": map[string]any{"full_name": testRepo},
-		"event": "workflow_dispatch", "run_attempt": 1, "path": testWorkflowPath,
+		"event": "workflow_dispatch", "run_attempt": 1, "path": opsWorkflowPath(w.name),
 	})
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -589,14 +694,27 @@ func (w *world) dropRunField(t *testing.T, id, key string) {
 	w.github["/repos/o/r/actions/runs/"+id] = string(body)
 }
 
+// applyFlags は、apply の起動の値です。デプロイブランチの merge を承認とする env では再確認の run を渡さない。
 func (w *world) applyFlags(digest, version string) applyFlags {
-	return applyFlags{commonFlags: w.common(applyRole), ManifestKey: testManifestKey, Digest: digest, VersionID: version, Repository: testRepo, RunID: applyRun, ApproveRunID: approveRun}
+	f := applyFlags{commonFlags: w.common(w.role("apply")), ManifestKey: w.manifestKey(), Digest: digest, VersionID: version, Repository: testRepo, RunID: applyRun, ApproveRunID: approveRun}
+	if cientry.OpsMergeApproved(w.name) {
+		f.ApproveRunID = ""
+	}
+
+	return f
+}
+
+func (w *world) githubPaths() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return slices.Clone(w.paths)
 }
 
 func (w *world) manifest(t *testing.T) manifest {
 	t.Helper()
 
-	m, err := decodeManifest(w.ledger.body(t, testManifestKey))
+	m, err := decodeManifest(w.ledger.body(t, w.manifestKey()))
 	require.NoError(t, err)
 
 	return m
@@ -606,4 +724,196 @@ func (w *world) advance(d time.Duration) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.clock = w.clock.Add(d)
+}
+
+// putManifest は、m を manifest の key の新しい版として置き、その digest と版 ID を返します（plan を経ない manifest）。
+func (w *world) putManifest(t *testing.T, m manifest) (digest, version string) {
+	t.Helper()
+
+	body, err := encodeManifest(m)
+	require.NoError(t, err)
+	w.ledger.mu.Lock()
+	defer w.ledger.mu.Unlock()
+	w.ledger.seq++
+	version = "v" + strconv.Itoa(w.ledger.seq)
+	w.ledger.objects = append(w.ledger.objects, fakeObject{key: w.manifestKey(), version: version, body: body})
+
+	return digestOf(body), version
+}
+
+// putAttempt は、manifest の digest と版 ID への承認の記録 rec を持つ、終えた試行 1 の開始・承認・終了の記録を置きます。
+func (w *world) putAttempt(t *testing.T, rec approvalRecord) {
+	t.Helper()
+
+	body, err := canonicalJSON(rec)
+	require.NoError(t, err)
+	w.putAttemptBody(t, body, rec.ManifestDigest, rec.RunID)
+}
+
+// putAttemptBody は、承認の記録の字面 body をそのまま置き、manifest の digest と run の ID を持つ、終えた試行 1 の開始と
+// 終了の記録を置きます。開始の記録の承認の digest は、置いた字面の digest です。
+func (w *world) putAttemptBody(t *testing.T, body []byte, digest, runID string) {
+	t.Helper()
+
+	lg := ledger{api: w.ledger, bucket: testBucket}
+	prefix := w.name + "/" + testExecution + "/attempt-1/"
+	_, err := lg.put(context.Background(), prefix+"approval.json", body)
+	require.NoError(t, err)
+	require.NoError(t, lg.putJSON(context.Background(), prefix+"start.json", attemptStartRecord{
+		Attempt: 1, ManifestDigest: digest, RunID: runID, ApprovalDigest: digestOf(body), SessionARN: "s", AccessKeyID: "k",
+		Started: testNow.Add(-2 * time.Hour).Format(time.RFC3339Nano), CredentialExpiry: testNow.Add(-time.Hour).Format(time.RFC3339Nano),
+	}))
+	require.NoError(t, lg.putJSON(context.Background(), prefix+"end.json", attemptEndRecord{Attempt: 1, Ended: testNow.Add(-90 * time.Minute).Format(time.RFC3339Nano)}))
+}
+
+// putDeployBranchAttempt は、宣言のデプロイブランチの ref の、デプロイブランチの形の承認の記録を持つ、前の試行を置きます。
+func (w *world) putDeployBranchAttempt(t *testing.T, digest, version string) {
+	t.Helper()
+
+	w.putDeployBranchAttemptOn(t, digest, version, testDeployRef)
+}
+
+// putDeployBranchAttemptOn は、ref の、デプロイブランチの形の承認の記録を持つ、前の試行を置きます。
+func (w *world) putDeployBranchAttemptOn(t *testing.T, digest, version, ref string) {
+	t.Helper()
+
+	w.putAttempt(t, approvalRecord{
+		ManifestDigest: digest, VersionID: version, Environment: w.name + "-ops-apply", Basis: basisDeployBranch, RunID: "303",
+		Ref: ref, SHA: testRunSHA, Actor: testActor,
+	})
+}
+
+// putEnvironmentAttempt は、environment の承認者の形の承認の記録を持つ、前の試行を置きます。
+func (w *world) putEnvironmentAttempt(t *testing.T, digest, version string) {
+	t.Helper()
+
+	w.putAttempt(t, approvalRecord{
+		ManifestDigest: digest, VersionID: version, Environment: w.name + "-ops-apply", Basis: basisEnvironment, RunID: "303",
+		Approver: "owner", Reconfirmations: []reconfirmation{},
+	})
+}
+
+// refFor は、env の承認の記録の照合に渡す、宣言のデプロイブランチの ref です（承認者を持つ env では空）。
+func refFor(env string) string {
+	if cientry.OpsMergeApproved(env) {
+		return testDeployRef
+	}
+
+	return ""
+}
+
+// 手元の経路の場の値です。break-glass の role は path 込みで、STS が返す assumed-role の ARN は path を含まない。
+const (
+	testProject    = "proj"
+	localRole      = "arn:aws:iam::" + testAccount + ":role/break-glass/" + testProject + "-break-glass"
+	localAssumedID = "AROAPROJBREAKGLASS:" + testExecution
+	localARN       = "arn:aws:sts::" + testAccount + ":assumed-role/" + testProject + "-break-glass/" + testExecution
+)
+
+// credentialJSON は、AWS CLI の `sts assume-role --output json` の出力の形の資格情報です。
+func credentialJSON(key, arn, assumedID string, expires time.Time) string {
+	return `{"Credentials":{"AccessKeyId":"` + key + `","SecretAccessKey":"secret-` + key + `","SessionToken":"token-` + key +
+		`","Expiration":"` + expires.UTC().Format("2006-01-02T15:04:05+00:00") + `"},"AssumedRoleUser":{"AssumedRoleId":"` + assumedID +
+		`","Arn":"` + arn + `"},"ResponseMetadata":{"x":1}}`
+}
+
+// writeCredentials は、access key の ID が key の、いまの時刻から1時間で失効する break-glass の session の資格情報を、
+// 場の name に 0600 で置き、その path を返します。
+func (w *world) writeCredentials(t *testing.T, name, key string) string {
+	t.Helper()
+	w.write(t, name, credentialJSON(key, localARN, localAssumedID, w.now().Add(time.Hour)))
+
+	return name
+}
+
+func (w *world) now() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.clock
+}
+
+// localDeps は、標準入力が端末で、打ち込みが input の場の口です。環境変数と STS を読めばテストを落とす。
+func (w *world) localDeps(t *testing.T, input string) deps {
+	t.Helper()
+	d := w.deps()
+	d.stdin = strings.NewReader(input)
+	d.isTerminal = func() bool { return true }
+	d.stderr = &w.tty
+	d.getenv = func(k string) string {
+		t.Errorf("手元の経路が環境変数 %s を読みました", k)
+
+		return w.env[k]
+	}
+
+	return d
+}
+
+func (w *world) localCommon(cred string) commonFlags {
+	c := w.common(localRole)
+	c.Local, c.Project, c.Bucket = cred, testProject, testLocalBucket
+
+	return c
+}
+
+// localManifestKey は、手元の経路の plan が置く manifest の key です（break-glass の session の AssumedRoleId の下）。
+func (w *world) localManifestKey() string {
+	return w.name + "/" + localAssumedID + "/manifest.json"
+}
+
+func (w *world) localPlanFlags(cred, trigger string) planFlags {
+	f := w.planFlags()
+	f.commonFlags = w.localCommon(cred)
+	f.ApplyRoleARN, f.Trigger, f.TriggerBasis = localRole, trigger, "CloudTrail の event e-123 で SCP に拒まれた"
+
+	return f
+}
+
+// localPlan は、手元の経路の plan を cred の資格情報で行い、manifest の digest と版 ID を返します。
+func (w *world) localPlan(t *testing.T, cred, trigger string) (digest, version string) {
+	t.Helper()
+	var out bytes.Buffer
+	require.NoError(t, runPlan(context.Background(), w.localPlanFlags(cred, trigger), w.dir, &out, w.localDeps(t, "")))
+	body := w.ledger.body(t, w.localManifestKey())
+
+	return digestOf(body), "v1"
+}
+
+func (w *world) localApplyFlags(cred, digest, version string) applyFlags {
+	return applyFlags{commonFlags: w.localCommon(cred), ManifestKey: w.localManifestKey(), Digest: digest, VersionID: version, Repository: testRepo}
+}
+
+// typed は、digest の先頭と project の名前の打ち込みです。
+func typed(digest string) string {
+	return digest[:confirmHeadLen] + "\n" + testProject + "\n"
+}
+
+// manifest2 は、key の manifest を読みます。
+func (w *world) manifest2(t *testing.T, key string) manifest {
+	t.Helper()
+
+	m, err := decodeManifest(w.ledger.body(t, key))
+	require.NoError(t, err)
+
+	return m
+}
+
+// syncBuffer は、並行に書かれてもよい bytes.Buffer です。
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
 }

@@ -16,7 +16,7 @@
 # min_version は mise にとっては下限だが、このリポジトリでは CI とイメージのビルドが入れる mise 本体の版の宣言
 # として読む（ADR-0503 決定2）。x.y.z で書く。写しは `make pin-mise-resolve` が docker/tools/Dockerfile と
 # .github/actions/setup-mise/action.yaml へ書き、`make pin-mise-check` が守る。
-min_version = "2026.12.0"
+min_version = "2026.12.5"
 
 [tools]
 
@@ -25,10 +25,10 @@ min_version = "2026.12.0"
 # ==============================================================================
 
 # 運用機構の実装言語（ADR-0702 決定6）。
-go = "1.27.4"
+go = "1.27.5"
 
 # npm エコシステムの道具のためのランタイム。
-node = "26.13.1"
+node = "26.14.0"
 
 
 # ==============================================================================
@@ -47,13 +47,13 @@ node = "26.13.1"
 "github:terraform-linters/tflint-ruleset-aws" = "0.50.0"
 
 # Security の道具の1つ（ADR-0501 決定4・決定6）。Terraform の IaC 走査と、Secret Scan の検出器（ADR-0302 決定2）を兼ねる。
-"aqua:aquasecurity/trivy" = "0.76.2"
+"aqua:aquasecurity/trivy" = "0.77.0"
 
 # Secret Scan の検出器（ADR-0302 決定2）。
 "aqua:gitleaks/gitleaks" = "8.30.1"
 
 # Secret Scan の検出器（ADR-0302 決定2）。AGPL-3.0 の利用の前提は ADR-0302「影響」が持つ。
-"aqua:trufflesecurity/trufflehog" = "3.99.8"
+"aqua:trufflesecurity/trufflehog" = "3.100.1"
 
 # bootstrap の段1 が state backend の実体を作る道具（ADR-0602 決定4）。**ホストで実行する理由は
 # ADR-0504 が持つ。**
@@ -66,16 +66,16 @@ node = "26.13.1"
 
 # template injection の検出。shellcheck 系には構造的に見えない —— ${{ }} はシェルがパースする
 # 前に置換されるため、補間された式は文字列ではなくコードになる。だから lint に束ねず横に並べる。
-"aqua:zizmorcore/zizmor" = "1.32.0"
+"aqua:zizmorcore/zizmor" = "1.33.1"
 
 # workflow 定義の構文と式、run: のシェルを検査する。走査が及ぶのは .github/workflows だけで、
 # composite action の中は scripts/actions-shellcheck が埋める。
 actionlint = "1.7.12"
 # actionlint が run: を検査するために PATH 上で参照する（同梱ではなく別バイナリ）。
-shellcheck = "0.11.0"
+shellcheck = "0.12.0"
 
 # ツールランナーの Dockerfile を検査する。
-hadolint = "2.15.1"
+hadolint = "2.16.1"
 
 # 役割は ADR-0501 決定4・5・8。mise のレジストリは aqua と asdf の2つの backend を持つ。
 "aqua:open-policy-agent/conftest" = "0.71.1"
@@ -84,9 +84,9 @@ hadolint = "2.15.1"
 "aqua:open-policy-agent/opa" = "1.21.1"
 
 # 供給網の衛生の報告。action ではなく CLI を直接実行する理由は ADR-0501 決定6。
-"aqua:ossf/scorecard" = "5.6.0"
+"aqua:ossf/scorecard" = "5.7.0"
 
-"aqua:crate-ci/typos" = "1.52.2"
+"aqua:crate-ci/typos" = "1.53.0"
 
 "aqua:editorconfig-checker/editorconfig-checker" = "4.0.2"
 
@@ -94,23 +94,23 @@ hadolint = "2.15.1"
 golangci-lint = "2.15.0"
 
 # 運用機構（scripts/）の Go の依存の既知脆弱性を報告する。
-"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 
 # ローカルの git hook。速いフィードバックのために置き、CI の代替としない（ADR-0501 決定26）。
-lefthook = "2.2.2"
+lefthook = "2.3.2"
 
 # --- npm エコシステム（ADR-0503 決定14） ---
 
 # 版を変えたら make pin-pnpm-resolve で Dockerfile の写しと照合値を書き直す。
-"aqua:pnpm/pnpm" = "12.19.0"
+"aqua:pnpm/pnpm" = "12.28.0"
 
 # 版を変えたら make versions-apply と make node-tools-lock で package.json と lockfile へ写す。
 
 # Markdown の体裁（既製品を使う理由は ADR-0501 決定3）。
-"npm:markdownlint-cli2" = "0.24.1"
+"npm:markdownlint-cli2" = "0.24.2"
 
 # commit message の検査。規約の正本は commitlint.config.js。
-"npm:@commitlint/cli" = "21.2.4"
+"npm:@commitlint/cli" = "21.3.0"
 
 [settings]
 # `npm:` の道具は版の宣言だけを [tools] に置き、mise には入れさせない（ADR-0503 決定1）。

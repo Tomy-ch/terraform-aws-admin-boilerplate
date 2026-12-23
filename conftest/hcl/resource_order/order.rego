@@ -56,7 +56,8 @@ call_rule(r) if {
 }
 
 # call_value は、呼び出しの規則の value が受ける形: var.<名前> とその属性か、呼び出し元の module の別の呼び出しの
-# output（module.<名前>.<output>）。
+# output（module.<名前>.<output>）か、count を持つ別の呼び出しの固定の instance の output（module.<名前>[<n>].<output>。
+# n は 0 以上の整数を先頭の 0 なしで書いた字面）。
 call_value(v) if {
 	parts := split(v, ".")
 	count(parts) >= 2
@@ -74,6 +75,13 @@ call_value(v) if {
 	hcl_identifier(parts[2])
 }
 
+call_value(v) if {
+	m := regex.find_all_string_submatch_n(`^module\.([^.\[\]]+)\[(0|[1-9][0-9]*)\]\.([^.\[\]]+)$`, v, -1)
+	count(m) == 1
+	hcl_identifier(m[0][1])
+	hcl_identifier(m[0][3])
+}
+
 deny contains msg if {
 	some e in hcl.input_errors
 	msg := sprintf("RO007 [入力の形] %s → make resource-order-check から起動する。hcl-input の出力と conftest/hcl/lib/hcl_input.rego の読む形を揃える", [e])
@@ -88,7 +96,7 @@ deny contains msg if {
 	some i, r in rules
 	not well_formed(r)
 	not call_rule(r)
-	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列（resource と after は <型>.<名前>。after は var.<名前> でもよい）か、module / call / target / input / value / adr の6つの空でない文字列（value は var.<名前> かその属性か、module.<名前>.<output>）を持ちません", [i])
+	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列（resource と after は <型>.<名前>。after は var.<名前> でもよい）か、module / call / target / input / value / adr の6つの空でない文字列（value は var.<名前> かその属性か、module.<名前>.<output> か、module.<名前>[<n>].<output>。n は 0 以上の整数を先頭の 0 なしで書く）を持ちません", [i])
 }
 
 deny contains msg if {
@@ -228,6 +236,29 @@ deny contains msg if {
 passes_value(b, r) if {
 	e := hcl.direct_attr(hcl.scope_of(b), r.input)
 	hcl.address_of(e) == r.value
+}
+
+passes_value(b, r) if {
+	e := hcl.direct_attr(hcl.scope_of(b), r.input)
+	call_address(e) == r.value
+}
+
+# call_address は、count を持つ呼び出しの固定の instance の output を参照する式（module.<名前>[<n>].<output>）の
+# address を返す。段がちょうど「属性・添字・属性」で、添字が 0 以上の整数の数のリテラルのときだけ。文字列の添字
+# （for_each の instance）、splat、変数や式の添字は受けない。RO008 の照合だけが使い、hcl.address_of は添字を
+# 受けないまま残す（moved・root・depends_on の読みを広げない）。
+call_address(e) := sprintf("module.%s[%d].%s", [e.steps[0].name, n, e.steps[2].name]) if {
+	e.kind == "traversal"
+	e.root == "module"
+	count(e.steps) == 3
+	e.steps[0].kind == "attr"
+	e.steps[1].kind == "index"
+	e.steps[2].kind == "attr"
+	e.steps[1].index.form == "literal"
+	n := e.steps[1].index.value
+	is_number(n)
+	n >= 0
+	n == floor(n)
 }
 
 # hcl_identifier は、HCL の識別子（Unicode の文字か _ で始まり、文字・数字・_・- が続く）かを返す。

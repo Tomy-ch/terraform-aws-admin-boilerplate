@@ -2,9 +2,9 @@
 locals {
   project = "tabp"
   env     = "dev"
-  # ops-migrate の role の段（deployment-identity/ADR-0201 決定24）。段1（false）は記録の鍵を引かず、role に鍵の文を置かない。
-  # log-archive の workload root が記録の鍵を作った後に、段2（true）にする変更で、deployment-identity が鍵を引いて鍵の文を置く。
-  ops_ledger_key_lookup = false
+  # ops-migrate の role の段（deployment-identity/ADR-0201 決定24）。true（段2）は log-archive の記録の鍵を alias から引き、
+  # role に鍵の文を置く。CI の入口の登録簿の、ops の role の assume の拒否を確かめ始める時点と一致させる（scripts/lib/cientry）。
+  ops_ledger_key_lookup = true
   # image-registry の repository の論理名。workload root（env/dev/main.tf）の同じ local と同じ字面にする。conftest/hcl/root の検査が
   # 一致を見る（deployment-identity/ADR-0201 決定13）。
   image_registry_repositories = ["app"]
@@ -26,8 +26,6 @@ module "state_backend" {
     unlock_identity = module.deployment_identity.unlock_identity_role_arn
     unlock          = module.deployment_identity.unlock_role_arn
   }
-  # v1.0.0 で削除: #141
-  break_glass_role_arn = local.break_glass_arn
   service = {
     role_arns = {
       plan    = module.deployment_identity.service_role_arns["plan"]
@@ -48,21 +46,21 @@ module "deployment_identity" {
   project = "tabp"
   env     = "dev"
   github = {
-    owner               = "Tomy-ch"
-    owner_id            = "182787471"
-    repository          = "terraform-aws-admin-boilerplate"
-    repository_id       = "1370808564"
-    previous_repository = "terraform-aws-boilerplate"
+    owner         = "Tomy-ch"
+    owner_id      = "182787471"
+    repository    = "terraform-aws-admin-boilerplate"
+    repository_id = "1370808564"
   }
-  state_bucket_arn        = module.state_backend.bucket_arn
-  state_key_arn           = module.state_backend.state_key_arn
-  output_key_arn          = local.retiring_output_key_arn
-  plan_output_bucket_arn  = module.state_backend.plan_output_bucket_arn
-  apply_output_bucket_arn = module.state_backend.apply_output_bucket_arn
-  break_glass_arns        = [local.break_glass_arn]
-  management_account_id   = data.aws_organizations_organization.this.master_account_id
-  log_archive_account_id  = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
-  ops_ledger_key_lookup   = local.ops_ledger_key_lookup
+  state_bucket_arn          = module.state_backend.bucket_arn
+  state_key_arn             = module.state_backend.state_key_arn
+  output_key_arn            = local.retiring_output_key_arn
+  plan_output_bucket_arn    = module.state_backend.plan_output_bucket_arn
+  apply_output_bucket_arn   = module.state_backend.apply_output_bucket_arn
+  break_glass_arns          = [local.break_glass_arn]
+  management_account_id     = data.aws_organizations_organization.this.master_account_id
+  log_archive_account_id    = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
+  ops_ledger_key_lookup     = local.ops_ledger_key_lookup
+  ops_ledger_key_account_id = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
   service = {
     github = {
       owner         = "Tomy-ch"

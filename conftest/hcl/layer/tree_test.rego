@@ -290,6 +290,8 @@ tree_denies(name, d, sch) := result if {
 		with data.hcl_parsed_files as parsed_of(doc)
 		with data.hcl_block_counts as counts_of(doc)
 		with data.layer_schema as sch
+		with data.terraform_pin as fixture_pin
+		with data.owned_attributes as fixture_owned
 }
 
 # tree_fails は、deny がちょうど1つで、その文言が pattern を含むかを返す。

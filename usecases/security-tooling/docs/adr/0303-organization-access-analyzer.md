@@ -15,7 +15,7 @@ IAM Access Analyzer はリージョンのサービスで、外部アクセスの
 
 料金の頁は、外部アクセスの analyzer を "An external access analyzer creates public and cross-account access findings for AWS resources." "This is provided at no additional charge." と書く。内部アクセスの analyzer は "you pay per resource monitored per Region per month"、未使用のアクセスの analyzer は "you pay per IAM role or IAM user per month" と書く。
 
-メンバーアカウントでは、`DenyUnusedRegions` が使うリージョンの外への要求を制限する。この文は `NotAction` の操作（`kms:*` など）、当該メンバーの CI の plan・apply role、v1.0.0 までの当該メンバーの break-glass role、および `sts:AssumeRoot` の特権セッションを拒否の対象から外す。この文だけから、リージョン外での作成・共有や finding の閲覧の実効権限は決まらない。
+メンバーアカウントでは、`DenyUnusedRegions` が使うリージョンの外への要求を制限する。この文は `NotAction` の操作（`kms:*` など）、当該メンバーの CI の plan・apply role、立ち上げの中の当該メンバーの break-glass role、および `sts:AssumeRoot` の特権セッションを拒否の対象から外す。この文だけから、リージョン外での作成・共有や finding の閲覧の実効権限は決まらない。
 
 AWS Provider 6.73.0 の `aws_accessanalyzer_analyzer` は、作成で `CreateAnalyzer` を、読み取りで `GetAnalyzer` を呼び、tag も `GetAnalyzer` の応答から取る。更新は tag だけで、削除は `DeleteAnalyzer` を呼ぶ。`analyzer_name` と `type` は置換の引数である。
 

@@ -53,4 +53,8 @@ run "outputs" {
     condition     = output.delivery_destination_arn == "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:tabp-log-archive-audit-access-log"
     error_message = "delivery_destination_arn が delivery destination の ARN ではありません。"
   }
+  assert {
+    condition     = output.resource_policy == aws_cloudwatch_log_resource_policy.this.policy_document
+    error_message = "resource_policy が Log Group の resource policy の文書ではありません。"
+  }
 }

@@ -19,6 +19,10 @@ mock_provider "aws" {
   mock_data "aws_kms_alias" {
     defaults = { target_key_id = "1234abcd-12ab-34cd-56ef-1234567890ab" }
   }
+  # 段2 の記録の鍵の読み（deployment-identity の postcondition）を通すため、log-archive のアカウントの有効な鍵にする。
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:ap-northeast-1:333333333333:key/abcdef01-2345-6789-abcd-ef0123456789", aws_account_id = "333333333333", enabled = true, key_state = "Enabled" }
+  }
   # attachment の policy_arn は ARN の形を検証するので、mock の policy の ARN を ARN の形にする。
   mock_resource "aws_iam_policy" {
     defaults = { arn = "arn:aws:iam::111111111111:policy/mock" }
@@ -166,7 +170,7 @@ override_resource {
 
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read
-  values = { arn = "arn:aws:iam::111111111111:policy/mock" }
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-security-ci-apply-workload-read" }
 }
 
 override_resource {
@@ -176,7 +180,7 @@ override_resource {
 
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read_2
-  values = { arn = "arn:aws:iam::111111111111:policy/mock" }
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-security-ci-apply-workload-read-2" }
 }
 
 override_resource {
@@ -191,7 +195,7 @@ override_resource {
 
 override_resource {
   target = module.deployment_identity.module.github_oidc.aws_iam_policy.security_tooling_read
-  values = { arn = "arn:aws:iam::111111111111:policy/mock" }
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-security-ci-apply-security-tooling-read" }
 }
 
 override_resource {

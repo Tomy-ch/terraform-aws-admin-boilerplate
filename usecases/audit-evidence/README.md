@@ -4,7 +4,7 @@
 
 ## 解決する問題
 
-記録される側の主体（管理アカウントを含む）が、自分の記録を消すことも、鍵を止めて読めなくすることもできない場所に、証跡を保持の期間のあいだ残す（[`docs/v1.0-plan/scope.md`](../../docs/v1.0-plan/scope.md) 第10.1節）。書き手は AWS のサービスだけで、人と CI の主体は object を書かず、消さず、保持を変えない（[audit-evidence/ADR-0102](docs/adr/0102-archive-bucket-policy.md)）。
+記録される側の主体（管理アカウントを含む）が、自分の記録を消すことも、鍵を止めて読めなくすることもできない場所に、証跡を保持の期間のあいだ残す（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）。書き手は AWS のサービスだけで、人と CI の主体は object を書かず、消さず、保持を変えない（[audit-evidence/ADR-0102](docs/adr/0102-archive-bucket-policy.md)）。
 
 ## 実行形態とネットワーク境界
 
@@ -46,13 +46,12 @@ Bucket の完全な名前が63文字を超えると plan で落ちる。`env = l
 | `bucket_arn` | 組織の trail の S3 data events の対象から、この Bucket を除く（記録のループを避ける）。名前から組むので plan で決まる |
 | `kms_key_arn` | 組織の trail の `kms_key_id`、Config の delivery channel の `s3_kms_key_arn`。Key Policy の後に決まる。trail は `kms_key_id` にこの鍵を必ず設定する。設定しないと、Bucket の既定の暗号化が S3 の暗号化コンテキストで鍵を使い、CloudTrail の文（trail の ARN の暗号化コンテキスト）に当たらず配信が落ちる |
 | `kms_alias_name` | 証跡の鍵の alias の名前（`alias/<project>-<env>-audit`）。入力だけから決まる。Config の配信元のアカウントの root が、log-archive のアカウントの alias の ARN を組むのに使う |
-| `access_log_group_arn` | Bucket の S3 サーバーアクセスログの所在（`docs/v1.0-plan/scope.md` 第9.3節の、出力契約に含めるログの所在）。購読する消費者はまだ無い |
 | `config_bucket_name` | Config の delivery channel の `s3_bucket_name`。Config の配信元が無いときは `null`。Bucket Policy と複製のルールの後に決まる |
 | `config_batch_replication_role_arn` | 複製に失敗した Config の版を運ぶ S3 Batch Replication の job に渡す role。Config の配信元が無いときは `null` |
 | `guardduty_bucket_name` | GuardDuty の finding の書き出し先の宛先。`writers.guardduty` が無いときは `null`。Bucket Policy・複製のルール・folder の後に決まる |
 | `guardduty_batch_replication_role_arn` | 複製に失敗した GuardDuty の finding の版を運ぶ S3 Batch Replication の job に渡す role。`writers.guardduty` が無いときは `null` |
 
-- ログの所在: 保管庫と2つの受けの Bucket の S3 サーバーアクセスログは `access_log_group_arn` の Log Group が持つ。Bucket への API の呼び出しの記録は組織の trail が持つ
+- ログの所在: 保管庫と2つの受けの Bucket の S3 サーバーアクセスログは Log Group `<project>-<env>-audit-access-log` が持つ。所在は出力しない。読む消費者が無く、人の手順は名前で読む（[ADR-0201](../../docs/adr/0201-public-interface-policy.md) 決定9）。Bucket への API の呼び出しの記録は組織の trail が持つ
 - 基盤系アラームの通知先 Topic ARN: `notify_topic_arn` で受ける
 
 ## supported / unsupported
@@ -78,7 +77,7 @@ unsupported:
 | storage class の移行 | 費用の最適化で一意の推奨が無く、調査の取り出しに遅延と最低保管期間が掛かる |
 | legal hold と event hold | Bucket Policy が拒む（[audit-evidence/ADR-0102](docs/adr/0102-archive-bucket-policy.md)） |
 | 書き手が object ごとに保持を指定すること | 既定の保持を超える指定と、別の mode の指定は Bucket Policy が拒む |
-| ALB・VPC Flow Logs・CloudFront・WAF・Route 53 のログをこの Bucket へ寄せること | それぞれを出すユースケースの Log Group か Bucket が持つ（`docs/v1.0-plan/scope.md` 第9.3節）。ALB のアクセスログの宛先は SSE-S3 に限られる |
+| ALB・VPC Flow Logs・CloudFront・WAF・Route 53 のログをこの Bucket へ寄せること | それぞれを出すユースケースの Log Group か Bucket が持つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定26）。ALB のアクセスログの宛先は SSE-S3 に限られる |
 | trail と data events の selector を持つこと | 組織の trail（`security-tooling`）が持つ |
 | Security Lake | v1.0 の範囲の外 |
 
@@ -113,7 +112,7 @@ unsupported:
 | 層 | 何を確かめるか | 道具 |
 | --- | --- | --- |
 | Unit | 保持の mode（COMPLIANCE）と日数、`force_destroy` を持たないこと、Bucket の不変条件、Bucket Policy と lifecycle の文書の完全一致、delivery と alarm の値、入力の検査、受けの Bucket の設定・複製のルール・2つの role の policy・Bucket Policy・複製の alarm、Config の配信元が無いとき Config の受けの Bucket が0件であること、GuardDuty の受けの Bucket の Bucket Policy（folder を書く role の例外の対、GuardDuty の Allow 2文と Deny 2文）・folder・複製・alarm と Key Policy の文、`writers.guardduty` を渡さないときに GuardDuty の受けの Bucket とその文が無いこと、opt-in のリージョンの detector を受けないこと、保管庫が GuardDuty の文を持たず、複製を Config と GuardDuty の prefix の外で拒むこと、保管庫の Bucket Policy の読み手の2文と、Key Policy の読み手の文が、`audit_reader_account_id` から組んだ同じ role を名指すこと（渡さないときは無いこと） | `make tf-test`（`tests/`、`internal/archive-bucket/tests/`、`internal/landing/tests/`、`modules/kms/tests/`） |
-| Contract | 9つの output の値と配線、固定の名前（alias と Bucket の名前の規則）が plan で決まること | `tests/contract.tftest.hcl` |
+| Contract | 8つの output の値と配線、固定の名前（alias と Bucket の名前の規則、アクセスログの Log Group の名前）が plan で決まること | `tests/contract.tftest.hcl`、`tests/naming.tftest.hcl` |
 | Policy | `PLAN-AUDIT-00`-`06`（調査用の role の読み取りの2文の形と、Bucket Policy と Key Policy の読み手の一致、読み手の role が、照らす policy と独立した期待（reference は宣言の固定値、env は共有のアカウントの一覧の security）から組んだ ARN と一致すること、宣言した address と alarm、既定の保持と Bucket 全体に掛かる失効の一致、Allow の形、Deny の Action・Resource・Condition と例外の不在、Object Lock、trail と Config のアカウントの一致、GuardDuty の detector が GuardDuty の受けの Bucket の位置の読み取り・書き込みと鍵の生成で一致し、どの GuardDuty の Allow も `aws:SourceArn` を持ち、Action が位置の読み取り・書き込み・鍵の生成のどれか1つで、書き込みを許すときに証跡の鍵の SSE-KMS でない書き込みを拒む Deny 2文を持つこと、DescribeKey を許すアカウントが Config のアカウントを含み、ほかは1つまで、受けの Bucket が Object Lock を持たないこと、保管庫が Config と GuardDuty の Allow を持たず Config と GuardDuty の prefix の外の複製を拒むこと、受けの Bucket Policy の Allow の形、複製のルールの形）、`PLAN-AUDIT-07`（GuardDuty の受けの Bucket の Object Lock の不在、Allow の形（Principal が GuardDuty だけ、Action ごとに1文、位置の読み取りの Allow の Resource が受けの Bucket の ARN、書き込みの Allow の Resource が受けの Bucket のすべての object）、folder を書く role の例外の対の形と folder の key、ほかの Deny が主体の例外を持たないこと、失効を 0 byte を超える object に限ること、中断した multipart upload の中止を、現行の版を失効させる規則に持たせず、大きさの filter を持つ規則に持たせないこと、複製のルールの形と filter の prefix `AWSLogs/<委任管理者のアカウント>/GuardDuty/`）、`PLAN-ALARM-01`、`PLAN-KMS-*`（宣言した Key Policy の、別のアカウントの調査用の role の S3 を経た `kms:Decrypt` の文の形（`PLAN-KMS-03`・`PLAN-KMS-12`）、宣言した鍵の外のアカウントの要求元と、`PLAN-KMS-13` の外のアカウントの DescribeKey の文の形を含む）、`PLAN-STATE-*`（Bucket・lifecycle・Object Lock の設定・鍵の削除と置換、lifecycle の失効の日数の短縮。保持の日数は失効と同じ入力から決まるので、保持の短縮はこの短縮として現れる。Object Lock の既定の保持だけを縮める変更は見ない）、`PLAN-ORG-11`（`protect-log-vault` の Action・Resource・例外。organization-baseline の reference の plan）、`PLAN-WRB-*`（Config の組と GuardDuty の組の role が、それぞれの組の boundary を持つこと。log-archive の実 plan では、GuardDuty の組の role の存在は求めない） | `make tf-policy`（reference の root の plan）。CI では log-archive の workload root の plan と apply に `plan.audit_evidence`・`plan.kms_key_policy`・`plan.resource_policy_exclusive`・`plan.metric_alarm_actions`・`plan.log_group`・`plan.workload_role_boundary` を掛ける |
 | Static | 層の規則、型の分類、保管庫の Bucket Policy が `depends_on` に Object Lock の既定の保持の設定を持つこと（[audit-evidence/ADR-0101](docs/adr/0101-object-lock-retention.md) 決定2）、受けの Bucket の複製のルールが同じ Bucket の版管理・Public Access Block・Object Ownership・暗号化・Bucket Policy の設定を、失効のルールが複製のルールを `depends_on` に持つこと（[audit-evidence/ADR-0106](docs/adr/0106-config-landing-bucket-and-replication.md) 決定3。宣言は [`conftest/hcl/resource_order/`](../../conftest/hcl/resource_order/README.md)） | `make layer-check`、`make infra-code-gate`、`make resource-order-check` |
 | 実環境の読み取り（log-archive） | 書き手の前: 保管庫の Object Lock の既定の保持、Bucket Policy の文の Sid と Effect、alarm の ALARM と3つの通知先、delivery。受けの Bucket の Object Lock の不在、Bucket Policy の文の Sid と Effect と Config の配信元ごとの文の数、複製のルール、複製の alarm の通知先。複製に失敗した版を運ぶ job の結果（`make setup-audit-evidence-config-replication-retry-check`）。管理アカウントからの alias の ARN の `DescribeKey` が通り、key の ARN では拒まれること。書き手の後: 組織の trail が配信した object の保持の mode と期限、宣言の配信元と受けの Bucket の Bucket Policy の配信の文の配信元の一致、配信元の env ごとの、Config が受けの Bucket に配信した object の在ることと、その保管庫の replica の在ることと保持の mode と期限の下限（`SINCE` を渡せば、その時刻以後の配信に限る）、複製の失敗と滞りの alarm が ALARM でないこと、配信の途絶の alarm の OK | 人が [`docs/setup/audit-evidence.md`](../../docs/setup/audit-evidence.md) の `make setup-audit-evidence-*` で行う |
@@ -134,6 +133,7 @@ mock では検出できない故障モードと、それを見るもの:
 - サーバーアクセスログが Log Group に届くこと —— どこも見ない
 - request metrics が出て、alarm が OK になること —— log-archive で人が同じ入口で
 - detector が作り直されて ID が変わったとき、そのリージョンの GuardDuty の書き出しが止まること（`aws:SourceArn` を detector の ARN の完全一致で限る代償）—— どこも見ない。security の側の書き出しの設定の状態を人が読んで知り、`writers.guardduty.detectors` を直して log-archive へ当てる
+- このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間も、detector は同じ ID で残るので、`writers.guardduty.detectors` を変えない。戻した後に ID が変わっていれば、上の手順で直す（[security-tooling/ADR-0104](../security-tooling/docs/adr/0104-guardduty-finding-export.md) の「このリポジトリの運用」） <!-- sample:line -->
 - GuardDuty が、folder の在る GuardDuty の受けの Bucket へ書けること、folder が失効の filter の外で残ること —— どこも見ない。mock の plan は設定しない失効の filter の大きさにも 0 を入れるので、Unit Test は filter を区別できない（`PLAN-AUDIT-07` は実際の provider の plan で見る）。書けたかは、security の側の書き出しの設定の状態と、受けの Bucket のアクセスログと、保管庫の replica を人が読んで知る
 
 ## 保証しないもの

@@ -80,15 +80,18 @@ func TestKinds(t *testing.T) {
 
 		t.Run("登録簿の順に、種別ごとの属性を返す", func(t *testing.T) {
 			t.Parallel()
+			// ops-migrate の段は宣言で切り替える（docs/setup/ops-ledger.md）。段と identity root の一致は TestCheckOpsStage が見る。
+			stage := opsStage(t)
 			assert.Equal(t, []Kind{
 				{Name: Plan, Terraform: true, Lock: LockSkip, Events: []string{EventPullRequest}, IdentityRole: "plan", WorkloadRole: "plan"},
 				{Name: Apply, Terraform: true, Lock: LockRelease, Events: []string{EventPush, EventWorkflowDispatch}, IdentityRole: "apply-identity", WorkloadRole: "apply"},
 				{Name: Unlock, Terraform: false, Lock: LockRemove, Events: []string{EventWorkflowDispatch}, IdentityRole: "unlock-identity", WorkloadRole: "unlock"},
 				{Name: Hold, Terraform: true, Lock: LockKeep, Events: []string{EventWorkflowDispatch}, IdentityRole: "apply-identity", WorkloadRole: "apply"},
+				{Name: Reimport, Terraform: true, Lock: LockRelease, Events: []string{EventWorkflowDispatch}, IdentityRole: "apply-identity", WorkloadRole: "apply"},
 				{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true, IdentityRole: "plan", WorkloadRole: "plan"},
-				{Name: OpsPlan, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-plan", AssumeDeniedFrom: DeniedAfterStage2},
-				{Name: OpsApply, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-apply", AssumeDeniedFrom: DeniedAfterStage2},
-				{Name: OpsVerify, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-verify", AssumeDeniedFrom: DeniedAfterStage2},
+				{Name: OpsPlan, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-plan", AssumeDeniedFrom: stage},
+				{Name: OpsApply, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-apply", AssumeDeniedFrom: stage},
+				{Name: OpsVerify, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-verify", AssumeDeniedFrom: stage},
 			}, Kinds())
 		})
 
@@ -124,7 +127,7 @@ func TestLookup(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, name := range []string{Plan, Apply, Unlock, Hold, Drift, OpsPlan, OpsApply, OpsVerify} {
+		for _, name := range []string{Plan, Apply, Unlock, Hold, Reimport, Drift, OpsPlan, OpsApply, OpsVerify} {
 			t.Run(name+" を引ける", func(t *testing.T) {
 				t.Parallel()
 				k, ok := Lookup(name)
@@ -218,19 +221,27 @@ func TestDeniedRoles(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		// 段2（DeniedAlways）なら ops-migrate の role が末尾に入り、段1 なら入らない（段ごとの形は Test_registry_deniedRoles が見る）。
+		ops := []string{}
+		if opsStage(t) == DeniedAlways {
+			ops = []string{"ops-plan", "ops-apply", "ops-verify"}
+		}
+
 		t.Run("pull_request で起動する plan の role を除き、env の role を登録簿の順で返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"apply-identity", "apply", "unlock-identity", "unlock"}, DeniedRoles("admin"))
+			assert.Equal(t, append([]string{"apply-identity", "apply", "unlock-identity", "unlock"}, ops...), DeniedRoles("admin"))
 		})
 
-		t.Run("段2 から確かめる ops-migrate の role は拒否の対象に入らない", func(t *testing.T) {
+		t.Run("ops-migrate の role は、段2 なら記録を置く env でも拒否の対象に入り、段1 なら入らない", func(t *testing.T) {
 			t.Parallel()
 			for _, name := range []string{OpsPlan, OpsApply, OpsVerify} {
 				k, ok := Lookup(name)
 				require.True(t, ok)
-				require.Equal(t, DeniedAfterStage2, k.AssumeDeniedFrom)
-				assert.NotContains(t, DeniedRoles("admin"), k.EnvRole)
-				assert.NotContains(t, DeniedRoles("dev"), k.EnvRole)
+				if k.AssumeDeniedFrom == DeniedAlways {
+					assert.Contains(t, DeniedRoles(LedgerEnv), k.EnvRole)
+				} else {
+					assert.NotContains(t, DeniedRoles(LedgerEnv), k.EnvRole)
+				}
 			}
 		})
 
@@ -254,6 +265,26 @@ func TestOpsRoles(t *testing.T) {
 		for _, role := range OpsRoles() {
 			assert.Contains(t, RolesFor("dev"), role)
 		}
+	})
+}
+
+func TestOpsMergeApproved(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("dev だけが、デプロイブランチの merge を承認とする", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, OpsMergeApproved("dev"))
+		})
+
+		t.Run("承認者を持つ env と、名前の近い env は当たらない", func(t *testing.T) {
+			t.Parallel()
+			for _, env := range []string{"admin", "security", "log-archive", "stg", "prd", "", "Dev", "dev ", "dev-ops-apply", "develop"} {
+				assert.False(t, OpsMergeApproved(env), env)
+			}
+		})
 	})
 }
 
@@ -668,10 +699,11 @@ func TestParse(t *testing.T) {
 			assert.Equal(t, "ops-plan", got[0].Role)
 		})
 
-		t.Run("drift の入口でないターゲット（ci-target-drift・ci-report-drift）を入口として読まない", func(t *testing.T) {
+		t.Run("drift の入口でないターゲット（ci-target-drift・ci-report-drift・ci-report-drift-records）を入口として読まない", func(t *testing.T) {
 			t.Parallel()
 			extra := ".PHONY: ci-target-drift ## x\nci-target-drift:\n\t@$(call TF_LOCAL,ci-drift-target -env $(CI_ENV))\n" +
-				".PHONY: ci-report-drift ## x\nci-report-drift:\n\t@$(call TF_LOCAL,ci-drift-report)\n"
+				".PHONY: ci-report-drift ## x\nci-report-drift:\n\t@$(call TF_LOCAL,ci-drift-report)\n" +
+				".PHONY: ci-report-drift-records ## x\nci-report-drift-records:\n\t@$(call TF_LOCAL,ci-drift-records -out x)\n"
 			got, err := Parse(fixture([3]string{Drift, "t", "identity"}) + extra)
 			require.NoError(t, err)
 			require.Len(t, got, 1)
@@ -1431,4 +1463,22 @@ func Test_registry_splitEnvironment(t *testing.T) {
 			assert.False(t, ok)
 		})
 	})
+}
+
+// opsStage は、実物の登録簿の ops-migrate の3つの種別が共有する段を返す。3つが揃わないか、段の値でなければ落とす。
+func opsStage(t *testing.T) DenyStage {
+	t.Helper()
+
+	var stages []DenyStage
+
+	for _, name := range []string{OpsPlan, OpsApply, OpsVerify} {
+		k, ok := Lookup(name)
+		require.True(t, ok)
+		stages = append(stages, k.AssumeDeniedFrom)
+	}
+
+	require.Contains(t, []DenyStage{DeniedAlways, DeniedAfterStage2}, stages[0])
+	require.Equal(t, []DenyStage{stages[0], stages[0], stages[0]}, stages)
+
+	return stages[0]
 }

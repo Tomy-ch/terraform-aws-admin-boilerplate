@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -214,23 +213,6 @@ func Test_names_roleARN(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, "arn:aws:iam::123456789012:role/tabp-admin-ci-apply", testNames("").roleARN("apply"))
-}
-
-// v1.0.0 で削除: #141
-func Test_names_breakGlassRoleARN(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", testNames("").breakGlassRoleARN())
-
-	// 写しと正本のずれを検出する検査は、正本の実物を読んでよい（ADR-0702 決定17）。
-	t.Run("usecases/organization-baseline の break-glass の path と名前の規則と一致する", func(t *testing.T) {
-		t.Parallel()
-
-		tf, err := os.ReadFile(filepath.Join("..", "..", "usecases", "organization-baseline", "main.tf"))
-		require.NoError(t, err)
-		assert.Regexp(t, `break_glass_path\s*=\s*"/break-glass/"`, string(tf))
-		assert.Regexp(t, `break_glass_role_name\s*=\s*"\$\{var\.project\}-break-glass"`, string(tf))
-	})
 }
 
 func Test_names_policyARN(t *testing.T) {
@@ -799,7 +781,7 @@ func Test_checkVerify(t *testing.T) {
 		12 + 2 + // 委任管理者の指定（条件つきは走らない）。permissiveHandler の応答では組織の ARN を読めず、組織のアカウントと OU の読み取りの2行は評価しない
 		5 + // IAM Identity Center（条件つきは走らない）
 		3 + // Chatbot の service-linked role
-		15 + 15 + // workload（条件つきを含む）
+		16 + 15 + // workload（条件つきを含む）
 		7 + 1 + // budgets（条件つきを含む）
 		4 + // unlock-identity
 		5 // unlock

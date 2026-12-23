@@ -77,12 +77,12 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 
 4. 保護設定を宣言としてリポジトリへ置き、適用は宣言から行う。加えて、**実態と宣言を突き合わせる
    検査を持つ**（ADR-0702 決定10-12）。保護設定は、ブランチの保護規則と、デプロイの environment
-   （名前、deployment branch policy、管理者による保護の迂回の可否、決定46 の承認者）を含む。environment の
+   （名前、deployment branch policy、管理者による保護の迂回の可否、決定49 の承認者）を含む。environment の
    deployment branch policy のパターンは、決定1 の宣言から生成する（決定3）。
 5. 一方向の適用にしない。初期化時に1度適用して以後突合しない形を採らない。
 6. 実態の取得には通常の読み取り権限で到達できる手段を用い、突合の検査に管理者の資格情報を要求しない。
 7. 宣言には**実際に適用する値**を書く。「あるべき値」を宣言し、実態だけを別の値にする形を採らない。
-   決定4 の突合が意味を失うためである。承認者数の要件（決定21）は除く。決定46 の承認者の記号は、適用と突合が
+   決定4 の突合が意味を失うためである。承認者数の要件（決定21）は除く。決定49 の承認者の記号は、適用と突合が
    同じ所有者の ID に解いて使うので、実際に適用する値を書く形に当たる。
 8. 宣言した値が一時的な緩和である場合、その事実・理由・復帰条件を、宣言と同じ場所の `README.md` が
    持つ。宣言ファイル自身は値のみを持つ。
@@ -221,7 +221,7 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     木の apply を止めるものがこの検査のほかに無いことを理由に、例外として置く。この検査を required とするのは
     env を持つデプロイブランチの ruleset だけなので、決定11 の人質はデプロイブランチ宛の Pull Request に限られる。赤の原因が状態にあるときは
     required から外さず、状態を直す（決定15 と同じ）。
-33. env が prd のデプロイブランチへ入る Pull Request は、決定43 の受付を経る。
+33. env が prd のデプロイブランチへ入る Pull Request は、決定43 の受付を経る。env を持つデプロイブランチへ入る Pull Request は、どれも決定46 の受付を経る。
 
 ### required check の報告元
 
@@ -237,8 +237,8 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 35. 保護対象に、役割ごとの ruleset を重ねる。
 
     - 共通の ruleset は、すべての保護対象に決定21–26 の規則を課す。
-    - 線の ruleset は、各線と env を持たないデプロイブランチに gate を required とする。
-    - env を持つデプロイブランチごとの ruleset は、その宛先の `deploy-source-check-<宛先>`（決定31）、その宛先の env の plan、線の検証を直接 required とする。prd の宛先の受付は `deploy-source-check-prd` の中で行い、context を増やさない（決定43・44）。`<宛先>` は決定1 の宣言でそのデプロイブランチに対応する env 名とする。出所の検査と plan の各 context は、対応する宛先の検査結果だけを報告する。
+    - 線の ruleset は、各線と env を持たないデプロイブランチに gate を required とする。ブランチの作成には gate を求めない（`do_not_enforce_on_create`）。リリースと hotfix の手順（scripts/release）は線を宣言の基点の先頭から切り、その commit は gate を持たないためである。作成の後の更新は、gate を経る。作成時の gate は、決定34 のとおり同じ名前の context の報告で満たせるので、作成の主体や作成元を限る守りにならない。env を持つデプロイブランチへの経路は決定31 が守る。
+    - env を持つデプロイブランチごとの ruleset は、その宛先の `deploy-source-check-<宛先>`（決定31）、その宛先の env の plan、線の検証を直接 required とする。prd の宛先の受付（決定43・44）と、各宛先の egress の許可の受付（決定46・48）は `deploy-source-check-<宛先>` の中で行い、context を増やさない。`<宛先>` は決定1 の宣言でそのデプロイブランチに対応する env 名とする。出所の検査と plan の各 context は、対応する宛先の検査結果だけを報告する。
 
     どの ruleset の対象も、決定1 の宣言から生成する。
 36. env を持たないデプロイブランチには、決定31 の検査が効かない。このため線の ruleset に入れ、コードの検査を
@@ -300,11 +300,30 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 44. **決定43 は決定9 の基準からは導かれない。** 先行の先頭と apply の結果は変更の外の状態である。prd へ入る木を、同じリポジトリの木から先行の env 自身の両 root へ先に apply できたことを確かめる場所がほかに無いことを理由に、例外として置く。受付を決定31 の既存の required の job に置き、required の context は増やさない。人質は prd 宛の Pull Request に限られる。赤の原因が変更の外にあるときは required から外さず、原因を直す（決定15・32 と同じ）。
 45. どの先行の apply も成功しないときは、先行の側で直す。同じ head の一時的な失敗は先行の apply を再試行し、コードの修正が要るときは修正した head を先行へ昇格し、prd 宛の Pull Request もその head に更新して受付を取り直す。決定43 を外す承認や、先行の成功の代わりとする承認は設けない。決定41 の承認は、admin の失敗が admin を直す昇格を塞ぐ循環を解くためのもので、prd の受付には先行の失敗が先行の修正を塞ぐ循環が無い。
 
+### 昇格の受付での egress の許可
+
+46. env を持つデプロイブランチへ入る Pull Request には、決定31 の検査の job（`deploy-source-check-<宛先>`）で、egress の許可の受付を行う。受付は Pull Request の base の commit のコードで、判定の時点のそのデプロイブランチの先頭の commit の木を基準の木、Pull Request の head の commit の木を候補の木として、次をすべて確かめたときだけ成功する。
+
+    - 基準の先頭と head の merge の結果の木が、衝突せず候補の木と一致する。
+    - 宛先の env の identity root と workload root のそれぞれについて、基準の木がその root に要る宛先を、候補の木でその root の Terraform を実行するすべての job が許す宛先のドメインが通す。要る宛先は、基準の木自身の egress の宣言と Terraform の設定と region から展開する。
+    - その先頭への push で起動した apply の run がちょうど1つあり、その最新の attempt が完了し、同じ attempt のその root の apply の job がちょうど1つ成功していることを確かめられた root には、上だけを課す。run がちょうど1つあり、その最新の attempt が未完了であるか、完了した同じ attempt にその root の apply の job がちょうど1つ在って成功でない root には、加えて、基準の木でその root の Terraform を実行する job が許す宛先のドメインを、候補の木が減らさないことを課す。この追加の条件で受け付けるのは、基準の木の `deploy-source-check-<宛先>` がこの受付を起動する形であるときに限る。そうでない基準の木では、両 root の成功を確かめられたときだけ受け付ける。
+    - 判定の時点で、そのデプロイブランチを宛先とする open な Pull Request が、draft を含めて対象の1件だけであり、その現在の head が判定対象の head と一致する。
+    - open な Pull Request を読んだ後、受付を返す直前に、先頭と、apply の run の最新の attempt と、読んだ job の結果を読み直しても同じである。
+
+    成功の証拠にする apply の job は、基準の木の宣言で、その root の apply の入口を実行するただ1つの job とする。候補の木でも、root ごとにそれがただ1つに解けることを確かめる。候補の木と基準の木は data として読み、その木のコードを実行しない。応答を読み切れないとき、apply の run が無いか2つ以上あるとき、完了した attempt にその root の apply の job が無いとき、木か宣言を読めないとき、root・その root を実行する job・その root に要る宛先のどれかが0件のときは失敗とする。受付は、Pull Request、head、基準の先頭、apply の run と attempt、同じ宛先の open な Pull Request の数、基準の木が受付を起動する形か、root ごとの証拠の状態と課した条件を記録する。
+
+    候補の workflow の実際の許可が候補の宣言と一致することは、この受付では確かめず、同じ head に課す線の検証（決定37）に依る。
+
+    merge の直前のやり直しは置かない。受付の成功を merge の時点の先頭へつなぐのは、上の1件の条件である。デプロイブランチは Pull Request の merge だけで変更を受け取り（ADR-0601 決定4）、その merge には宛先の ruleset が required とする `deploy-source-check-<宛先>` の成功が要る（決定35）。同じ宛先にほかの Pull Request が open な間は、どの受付も成功しない。受付が成功した後に同じ宛先へ Pull Request が作られるか、再開されるか、base が付け替えられたときは、その Pull Request の受付がやり直されて失敗する。競合を観測して失敗した Pull Request は、ほかが閉じた後に、閉じて開き直して受付と plan を取り直す。
+47. 決定46 で、その root に追加の条件を課さない根拠にできるのは、宛先の env 自身の先頭への push による、その root の apply の job の成功だけである。決定43 の先行の成功も、決定41 の回復の承認も、この証拠に代えない。先行の成功は別の root と state についての事実であり、回復の承認は失敗の後に修正を運ぶことを認めるもので、削除の apply が終わったことを示さない。決定40・41 の admin の受付と決定43〜45 の prd の受付は、決定46 と重ねて課す。apply が成功しない間は、その root を実行する job が許す宛先を保ったまま修正を昇格し、許可を外す変更は、成功を確かめた後の昇格で運ぶ。決定46 を外す承認は設けない。
+48. **決定46 は決定9 の基準からは導かれない。** デプロイブランチの先頭と apply の結果と、同じ宛先の open な Pull Request は、変更の外の状態である。削除の apply は state に残る resource の型の宛先を呼ぶと見込まれ、線の木だけからは、宛先の env のその root で削除の apply が終わったかを確かめられない。その root の apply の成功を確かめる前に job の許可を狭める昇格を止める場所が、この受付のほかに無いことを理由に、例外として置く。受付を決定31 の既存の required の job に置き、required の context は増やさない。人質は env を持つデプロイブランチ宛の Pull Request に限られる。同じ宛先に Pull Request が2件以上 open な間は、競合を観測した受付はすべて失敗する。赤の原因が変更の外にあるときは required から外さず、原因を直す（決定15・32 と同じ）。
+
 ### environment の承認者
 
-46. environment の承認者は、Terraform の外の AWS の書き込み（ADR-0606）の apply の environment `<env>-ops-apply` と、
-    `approve` の行の再確認の environment `<env>-ops-approve` に限って宣言し、ほかの environment には置かない。宣言は
-    個人の ID ではなく、記号 `repository-owner` の1要素で持つ。適用と突合は、その記号をリポジトリの所有者の ID に解き、
+49. environment の承認者は、Terraform の外の AWS の書き込み（ADR-0606）の apply の environment `<env>-ops-apply` と、
+    `approve` の行の再確認の environment `<env>-ops-approve` に限って宣言し、ほかの environment には置かない。ただし、
+    デプロイブランチの merge を承認とする env（ADR-0606 決定12。CI の入口の登録簿が持つ）では、`<env>-ops-apply` に承認者を置かず、
+    `<env>-ops-approve` を宣言しない。宣言は個人の ID ではなく、記号 `repository-owner` の1要素で持つ。適用と突合は、その記号をリポジトリの所有者の ID に解き、
     所有者が個人のアカウントでなければ失敗する。所有者の ID は宣言を使うリポジトリの事実であり、配布する宣言に
     書けないためである。
 
@@ -314,7 +333,38 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     実態を読めなければ、ずれとする。
 
     承認の environment は role を持たず、その deployment branch policy の種類は、対になる `<env>-ops-apply` と同じに
-    する。承認の environment を宣言するときは、対の apply の environment も宣言する。
+    する。承認の environment を宣言するときは、対の apply の environment も宣言する。承認者を持つ env の apply の
+    environment を宣言するときは、対の承認の environment も宣言する。
+
+### 線での昇格の受付の互換
+
+50. 線（決定1）へ入る Pull Request には、昇格の受付の互換の検査を置き、required とする。この検査は、env を持つ各デプロイブランチの判定の時点の先頭のコードで、その Pull Request の merge の結果の木を照らし、次をすべて確かめたときだけ成功する。
+
+    - 対象は、Pull Request の base の commit の決定1 の宣言で env を持つデプロイブランチのすべてとする。merge の結果の木の宣言とその集合が一致する。
+    - 各先頭のコードの決定46 の受付が、その先頭の木を基準の木、merge の結果の木を候補の木として、受付と同じ取り出しと読み取りで両方を読み切る。
+    - 各先頭のコードの受付（決定31・40・43・46）が GitHub で探す workflow・job・artifact・run-name の形と、後の step が使う受付の出力の鍵が、merge の結果の木の workflow に在る。
+    - base の commit を checkout して受付を走らせる job の step が呼ぶ make の入口が、その先頭の Makefile に在る。
+
+    受付の読み取りと、受付が探す名前の一覧は、各デプロイブランチの先頭のコードから取り、Pull Request の側のコードを使わない。次のときは失敗とする。
+
+    - 対象が0件のとき
+    - 読み切った対象の数が宣言の数と一致しないとき
+    - 先頭のコードを build できないとき
+    - 先頭のコードが読み取りの入口を持たないとき
+
+    成功は、その run の時点の各先頭に対する事実である。
+51. **決定50 は決定9 の基準からは導かれない。**
+    - デプロイブランチの先頭は、変更の外の状態である。先頭は、revert で受付のコードを戻すこともある。
+    - 受付が知らない宣言の形を線へ入れると、その変更を運ぶ昇格はどの env でも止まり、merge の後には revert でしか戻せない。
+    - merge の前にそれを止める場所がほかに無いことを理由に、例外として置く。
+
+    この検査は、決定37 の線の検証からは呼ばない。線への push の赤で、昇格を止めないためである。人質は、線へ入る Pull Request に限られる。赤の原因が変更の外にあるときは、required から外さず、原因を直す（決定15・32 と同じ）。
+52. 受付のコードが読む宣言の形を足す変更は、次の順で入れる。
+
+    1. 受付のコードの変更だけを入れ、env を持つ各デプロイブランチへ昇格する。
+    2. その後に、宣言の形を足す。
+
+    その間に、登録簿と入口の対応のテストが要する除外は、宣言の形を足す変更で外す。順を逆にした変更は、決定50 が落とす。
 
 ## 検討した代替案
 
@@ -361,6 +411,21 @@ path の skip で報告を埋める形が残る。
 
 昇格の Pull Request が検査を走らせ直さないと、デプロイブランチへ入る木が全検査を通ったことを誰も確かめない。
 
+### 案I: 宛先の ruleset を strict にする
+
+宛先の先頭は直前の昇格の merge commit で、次の線の head はそれを祖先に持たない。head へ base を取り込むと決定31 の
+到達性を満たさない。通常の経路では、一度昇格した宛先へ次の昇格が通らない。
+
+### 案J: merge queue で受付をやり直す
+
+GitHub の文書は、merge queue を Organization の所有のリポジトリに限る。使えたとしても、required のすべての context を
+merge queue の event で報告し直す必要があり、線の検証（決定38）と決定40・43 の受付を作り直す。
+
+### 案K: 宛先への push で、同じ宛先の open な Pull Request の受付を取り直す
+
+push から取り直しの run が作られるまで以前の成功が数えられ、workflow が起動しなければ残る。CI に再実行か status の
+書き込みの権限を要る。
+
 ### 評価
 
 | 評価軸 | 案A: 各所へ直接 | 案B: 管理画面 | 案C: 形式まで規定 | 案D: CI が App で適用 | 案E: workflow_run の gate | 案F: pull_request_target の gate | 案G: ruleset を分けるだけ | 案H: 線の検証なし | 採用案 |
@@ -394,8 +459,9 @@ path の skip で報告を埋める形が残る。
   merge スクリプトは、merge を要求する直前に受付の記録と再取得した応答を照合し、不一致または判定不能なら merge を
   要求しない。この直前の照合が及ぶのは、同スクリプトを通る merge に限る
 - 保証すること（prd の受付）: prd へ入る head を、develop か staging が先頭の merge commit の第2親として持ち、その先頭への push の apply の最新の attempt で両 root が成功していることを、受付で読み取った応答で確認できた場合にだけ受け付ける。
-- 保証しないこと: 突合の検査を走らせていない間に生じたずれ。planの成功が、applyの成功を意味すること。
-- 保証しないこと（決定46 の承認者）: Organization の所有のリポジトリは未対応である。承認者の記号は所有者の利用者の ID に解き、所有者が User でなければ、適用と突合は理由を名指して止まる。承認者の宣言の拡張は、それを要る利用者が出たときに行う。
+- 保証すること（egress の許可の受付）: 受付が成功したとき、受付が読んだ先頭の木と head の木について、その root の Terraform を実行する job が許す宛先のドメインが、その先頭の木がその root に要る宛先を通すこと。その先頭の apply でその root の成功を確かめられなかったときは、その先頭の木の job が許す宛先のドメインを減らしていないこと。受付で読み取った応答と木で確認できた場合にだけ受け付ける。受付は、判定の後に読んだ同じ宛先の open な Pull Request の一覧が対象1件であり、その後に先頭と apply の証拠を読み直して変わっていない場合にだけ成功する。
+- 保証しないこと: 突合の検査を走らせていない間に生じたずれ。planの成功が、applyの成功を意味すること。線と env を持たないデプロイブランチが、宣言の基点の先頭から作られること（作成元を限る規則は無い。決定31 が env を持つデプロイブランチへの経路を守る）。
+- 保証しないこと（決定49 の承認者）: Organization の所有のリポジトリは未対応である。承認者の記号は所有者の利用者の ID に解き、所有者が User でなければ、適用と突合は理由を名指して止まる。承認者の宣言の拡張は、それを要る利用者が出たときに行う。
   commit message の内容が変更を正しく説明していること。merge から管理者による適用までの間に、宣言と
   実態がずれること（決定30）。検査の後にデプロイブランチかデフォルトブランチが進み、merge の結果が
   検査した木と違うこと（決定31。required check は base の更新を要求しない）。Pull Request が検査の job の
@@ -415,6 +481,7 @@ path の skip で報告を埋める形が残る。
   割り込まないことは保証しない。回復の承認で検査するのは記録された起動者である。同じ資格情報を使った所有者本人と
   エージェントを識別することは保証しない。承認の workflow の起動は所有者が行う（ADR-0601 決定19）
 - 保証しないこと（prd の受付）: 受付の後に、先行の先頭が動くこと、先行の apply の run が再実行されて失敗すること。先行で通った apply が prd で通ること（env/dev・env/stg と env/prd は別の root と state であり、prd 固有の入力・権限・AWS の状態は見ていない）。merge のスクリプトを通らない merge で、merge の直前に受付が読み直されること。
+- 保証しないこと（egress の許可の受付）: 同じ宛先へ Pull Request が作られるか、再開されるか、base が付け替えられた直後、その受付の run が作られる前に、同じ head の以前の受付の成功で merge が成立すること（GitHub がその間に以前の成功を数えるかは文書に無く、実地でも確かめていない）。ほぼ同時に作られた同じ宛先の2件の Pull Request が、GitHub の一覧の読みの遅れで互いを読まないこと。それらの event で受付の workflow が起動しないこと。受付の後、merge までに apply の run が再実行されて結果が変わること（merge の直前のやり直しを置かない）。実の AWS で削除が終わったこと（見るのは apply の job の結論である）。宛先のドメインのほかの許可（loopback の IP、DNS の policy）。型を経ない呼び出し（backend・資格情報の交換）と、`ci.mk` の入口を経ずに Terraform を実行する job の宛先。Terraform の外で state か実の resource が変わっていること。基準の木がこの受付を起動する形になる前に狭められた許可のうち、先頭の apply が成功していて表に出ないもの以外。候補の生成器と base の読み手が、同じ宣言から違う許可を出すこと。Pull Request が検査の job の定義を書き換えること（決定31 と同じ）。宛先を塞がれた削除の apply が実際にどう失敗するか。
 
 ## 検証方法
 
@@ -435,10 +502,11 @@ path の skip で報告を埋める形が残る。
 - 突合の検査: 各 ruleset について、宣言と実態の差分が無いこと。宣言に無い ruleset が実在しないこと
 - Static Analysis: 宣言に bypass の列挙が存在しないこと（決定22）
 - Static Analysis: environment の宣言で、管理者による保護の迂回が無効であること（決定4・22）
-- Static Analysis（make repo-settings-check）: 承認者が、`<env>-ops-apply` と `<env>-ops-approve` にだけ記号 `repository-owner` の1要素で在り、
-  承認の environment の対の apply の environment が宣言に在って、deployment branch policy の種類が同じであること（決定46）
+- Static Analysis（make repo-settings-check）: 承認者が、承認者を持つ env の `<env>-ops-apply` と `<env>-ops-approve` にだけ記号 `repository-owner` の1要素で在り、
+  デプロイブランチの merge を承認とする env の `<env>-ops-apply` に承認者が無く、`<env>-ops-approve` の宣言が無く、
+  承認の environment の対の apply の environment が宣言に在って、deployment branch policy の種類が同じであること（決定49）
 - 突合の検査（make repo-settings-drift）: 承認者の ID の集合がちょうど所有者1人で、自己レビューの防止が無効であること。ほかの environment に
-  承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定46。Unit Test は scripts/repo-settings）
+  承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定49。Unit Test は scripts/repo-settings）
 - Static Analysis: 決定23 が挙げる各設定と、code owner による review の要求が宣言に存在すること、および宣言の承認者数が1以上であること（決定21）
 - 宛先ごとの required check `deploy-source-check-<宛先>` で、その宛先の base の commit の宣言とコードを使い、デフォルトブランチが宣言された線のいずれかであること、head がデフォルトブランチから到達できること、merge の結果の木が head の木と一致することを検査する（決定31・35）。
 - Unit Test（`scripts/promotion-order`）で、先行ごとに、先頭の merge commit の第2親と木の一致、apply の run がちょうど1つ、最新の attempt の完了、両 root の job が1つずつ成功を確かめ、1つの先行が成立すれば成功、どれも成立しないか読み切れなければ失敗することを確かめる。別の commit の run、未完了の attempt、job の欠落と重複、run の0件と2件以上、読み切れない頁、判定の間の先頭の移動と再実行、木は一致するが第2親でない先頭、片方の先行が読めず他方が成立する場合と成立しない場合を含める（決定43）。
@@ -456,6 +524,22 @@ path の skip で報告を埋める形が残る。
   `display_title` が展開後の `run-name` に一致すること、および `triggering_actor` が判定対象の起動者を表すことは未確認
   である（決定40・41）
 - 必須の `plan-admin-identity` は、PR の昇格経路から必須段を決める。管理アカウントへの昇格で lock を受け取れなければ失敗とする。通常昇格では先行版の全行評価と候補の権限検査、回復の昇格では有効な解除の照合と延期なしの候補の権限検査を要する。`ci-finish` は各経路の必須段が成功したことを照合し、未実行を失敗とする。`oidc-job-lint` は lock を受け渡す workflow step の欠落を検出する。実行時の値と段の成否は `plan-admin-identity` が検査する。
+- Unit Test（`scripts/promotion-egress`）で、要る宛先の最後の許可を module と同じ変更で外した候補、先頭の apply が失敗・skip・片方の root だけ成功した後に許可を外す候補、型を残して region だけ外した候補（ブロックの region と provider の region の両方）が失敗し、その root の成功の後に不要な許可を外す候補が成功することを確かめる。成功した起点から、第一段の失敗、許可を保つ修正の失敗、第二段の拒否、その root の成功の後の第二段の成功までの連鎖を含める。apply の run の0件と2件以上、読み切れない頁、job の重複と不在、判定の前からの先頭と base のずれ、判定の間の先頭の移動と再実行、読めない木と宣言、root・job・型・宛先の0件、候補で apply の job が解けない場合、受付を起動する形でない基準の木での不成功が失敗することを含める。prd の先行の成功と admin の回復の承認の記録が在っても、宛先の root の成功が無ければ条件が緩まないことを含める。同じ宛先のほかの open な Pull Request（draft を含む）が在る場合、対象が一覧に無い場合、対象の今の head が違う場合、一覧に次頁が在る場合が失敗し、一覧を読んだ後の先頭の移動が読み直しで失敗することを含める（決定46・47）。
+- `make required-check-lint` で、env を持つデプロイブランチごとに、`deploy-source-check-<宛先>` の job が `actions: read` と `pull-requests: read` を持ち、決定31 の検査と決定40・43 の受付の後に、この受付の入口を条件なしに起動することを確かめる。`make oidc-job-lint` で、admin の plan の job が待つ受付の job の `run:` が、決定31・40・46 の入口に限られることを確かめる（決定46）。
+- `scripts/promotion-egress`・`scripts/promotion-order`・`scripts/promotion-lock` の Unit Test で、次を確かめる（決定50）。
+  - 受付の読み取りの入口が、受付と同じ取り出しと読み取りを通り、次を失敗にすること。
+    - 登録簿に無い種別の CI の入口
+    - 入口でないと名指していない `ci-` のターゲット
+    - archive と木の不一致
+    - commit でない SHA
+  - 受付が探す名前と出力の鍵の契約が、受付の実装の探し方と一致すること。
+- 互換の検査の Unit Test で、次が失敗することを確かめる。
+  - 対象の0件
+  - 宣言の集合の不一致
+  - build できない先頭
+  - 入口を持たない先頭
+  - merge の結果の木に無い job・artifact・run-name・出力の鍵・make の入口
+- `make required-check-lint` で、互換の検査が線の Pull Request の gate から呼ばれ、線の検証から呼ばれないことを確かめる（決定50・51）。
 
 ## 影響
 
@@ -468,6 +552,11 @@ path の skip で報告を埋める形が残る。
 - ruleset の適用は複数になり、適用と突合は ruleset ごとに行う。
 - gate の定義が壊れると、すべての Pull Request の merge が止まる（決定18）。
 - prd の昇格は、develop か staging の apply の完了を待つ。
+- 要る宛先の最後の許可を外す昇格は、受付が読んだ先頭の木がその宛先を要らなくなり、その先頭のその root の apply の成功を確かめられるまで、受付を通らない。
+- egress の宣言の書き方と意味・workflow の job の形・CI の入口の形を変える変更は、読み手を先に各デプロイブランチへ昇格してから使う。順を逆にした変更は、線へ入る Pull Request の段階で互換の検査が落とす（決定50・52）。
+- 線へ入る Pull Request の互換の検査の結果は、デプロイブランチの先頭が動くと変わりうる。緑の後に先頭が受付のコードを戻した場合は、昇格の受付が止める（決定31・46）。
+- 受付を起動する形でない先頭の apply が失敗している env では、受付を足す変更そのものを昇格できない。先に apply を成功させる。
+- 同じデプロイブランチを宛先とする Pull Request が2件以上 open な間は、どれも受付を通らない。残す1件を決め、ほかを閉じた後に、その1件を開き直して受付と plan を取り直す。
 
 ## 見直し条件
 
@@ -480,3 +569,4 @@ path の skip で報告を埋める形が残る。
 - 報告した workflow を区別できる `integration_id` の手段が得られた場合
 - 線の ruleset の gate が待つ plan の数が増え、待ちが長くなった場合
 - develop と staging のどちらの構成も prd と分かれ、先行の apply の成功が prd の apply の見込みを示さなくなったとき（決定43）
+- apply が root ごとの成功を、受付が読める記録として残すようになったとき（決定46 の証拠の読み方）

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -27,7 +28,7 @@ var (
 	errEnvironment  = xerrors.New("environment が .github/settings/environments.json にありません")
 	errNoAccountEnv = xerrors.New("environment の名前が <env>-<role> の形ではないので、置くアカウント ID が決まりません")
 	errNoMember     = xerrors.New("メンバーアカウントが組織にありません")
-	errEntryEnv     = xerrors.New("admin の environment は bootstrap-env-secrets で、メンバーの environment は member-env-secrets で置きます")
+	errEntryEnv     = xerrors.New("メンバーの environment は member-env-secrets で置きます")
 
 	accountID  = regexp.MustCompile(`^[0-9]{12}$`)
 	repoName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -188,9 +189,9 @@ func envOf(name string) (string, bool) {
 	return base, true
 }
 
-// accountIDs は、environment ごとに置くアカウント ID。member が偽なら admin の environment だけを受け、資格情報の
-// アカウントの ID にする。真ならメンバーの environment だけを受け、組織の `<project>-<env>` のアカウントの ID にする
-// （資格情報が組織の管理アカウントのものであることは、入口の前提として確かめてある）。
+// accountIDs は、environment ごとに置くアカウント ID。admin の environment は資格情報のアカウントの ID にする。member が
+// 偽なら admin の environment だけを受ける。真ならメンバーの environment を組織の `<project>-<env>` のアカウントの ID にし、
+// admin の environment も受ける（資格情報が組織の管理アカウントのものであることは、入口の前提として確かめてある）。
 func accountIDs(o options, c *client, envs []string, member bool) (map[string]string, error) {
 	if len(envs) == 0 {
 		return nil, xerrors.Wrap(errUsage, "置く environment がありません")
@@ -204,7 +205,7 @@ func accountIDs(o options, c *client, envs []string, member bool) (map[string]st
 		switch {
 		case !ok:
 			return nil, xerrors.Wrap(errNoAccountEnv, e)
-		case (base == managementEnv) == member:
+		case base != managementEnv && !member:
 			return nil, xerrors.Wrap(errEntryEnv, e)
 		}
 
@@ -213,7 +214,7 @@ func accountIDs(o options, c *client, envs []string, member bool) (map[string]st
 
 	ids := map[string]string{}
 
-	if !member {
+	if slices.Contains(slices.Collect(maps.Values(bases)), managementEnv) {
 		var caller struct {
 			Account string `json:"Account"`
 		}
@@ -227,9 +228,13 @@ func accountIDs(o options, c *client, envs []string, member bool) (map[string]st
 		}
 
 		for _, e := range envs {
-			ids[e] = caller.Account
+			if bases[e] == managementEnv {
+				ids[e] = caller.Account
+			}
 		}
+	}
 
+	if len(ids) == len(envs) {
 		return ids, nil
 	}
 
@@ -239,6 +244,10 @@ func accountIDs(o options, c *client, envs []string, member bool) (map[string]st
 	}
 
 	for _, e := range envs {
+		if bases[e] == managementEnv {
+			continue
+		}
+
 		name := accountName(o.project, bases[e])
 
 		a, found, err := accountNamed(accounts, name)

@@ -1,7 +1,8 @@
 ## CI が Terraform を動かす入口（.github/workflows/deploy-gate.yaml と terraform-plan.yaml・terraform-plan-<env>.yaml の plan と、
 ## terraform-apply.yaml・terraform-apply-<env>.yaml の apply と、terraform-drift.yaml の drift の検出）と、state に残った lock を
 ## 外す入口（terraform-unlock.yaml・terraform-unlock-<env>.yaml）と、lock を外さずに残す入口（terraform-lock-hold.yaml・
-## terraform-lock-hold-<env>.yaml）。<env> はメンバーアカウントの identity root と workload root の env。
+## terraform-lock-hold-<env>.yaml）と、taint された VPC Block Public Access を state に取り込み直す入口（terraform-reimport.yaml・
+## terraform-reimport-<env>.yaml）。<env> はメンバーアカウントの identity root と workload root の env。
 ##
 ## ここは scripts/tf-local の段を起動する順序だけを持つ。段は1回の起動で1つの目的の道具だけを固定の引数で起動し、
 ## 値の算出と判定を持ち、段の間の値は CI_STATE のファイルで運ぶ（ADR-0702 決定3・24）。資格情報は ci-credentials が
@@ -19,22 +20,23 @@ CI_PLAN_DIR ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP),tmp)/ci-plan
 # drift の報告の入力（開いている issue の一覧。workflow の step が gh で書く）と、issue の本文の置き場。
 CI_DRIFT_ISSUES ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP),tmp)/drift-issues.json
 CI_DRIFT_BODY ?= $(CI_PLAN_DIR)/drift-report.md
+CI_DRIFT_RECORDS ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP),tmp)/drift-records
 CI_ROLE ?= plan
 # $(1)=env $(2)=役割。role 名と同じ形にする（tf-local ci-credentials が置く profile の名前）。
 CI_PROFILE = $(TF_LOCAL_PROJECT)-$(1)-ci-$(2)
 
 # root ごとに plan に掛ける Policy の名前空間。plan と apply の入口が同じ一覧を使う。
-POLICY_NAMESPACES_ADMIN_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend plan.deployment_identity_organization plan.organization_baseline_parent
+POLICY_NAMESPACES_ADMIN_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.state_backend_bucket plan.service_backend plan.deployment_identity_organization plan.organization_baseline_parent
 POLICY_NAMESPACES_ADMIN_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.workload_role_boundary plan.sns_sender_names
-POLICY_NAMESPACES_SECURITY_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend
+POLICY_NAMESPACES_SECURITY_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.state_backend_bucket plan.service_backend
 POLICY_NAMESPACES_SECURITY_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.registry_scanning plan.security_tooling plan.security_tooling_trail plan.security_tooling_alarms plan.security_tooling_notification plan.security_tooling_aggregator plan.security_tooling_audit_reader plan.metric_alarm_actions plan.workload_role_boundary plan.sns_sender_names
-POLICY_NAMESPACES_LOG_ARCHIVE_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend
+POLICY_NAMESPACES_LOG_ARCHIVE_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.state_backend_bucket plan.service_backend
 POLICY_NAMESPACES_LOG_ARCHIVE_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.registry_scanning plan.kms_key_policy plan.resource_policy_exclusive plan.audit_evidence plan.metric_alarm_actions plan.log_group plan.workload_role_boundary plan.sns_sender_names
-POLICY_NAMESPACES_DEV_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend
+POLICY_NAMESPACES_DEV_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.state_backend_bucket plan.service_backend
 POLICY_NAMESPACES_DEV_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.registry_scanning plan.kms_key_policy plan.resource_policy_exclusive plan.image_registry plan.image_registry_publisher plan.publisher_trust plan.workload_role_boundary plan.sns_sender_names
-POLICY_NAMESPACES_STG_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend
+POLICY_NAMESPACES_STG_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.state_backend_bucket plan.service_backend
 POLICY_NAMESPACES_STG_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.registry_scanning plan.kms_key_policy plan.resource_policy_exclusive plan.image_registry plan.image_registry_publisher plan.publisher_trust plan.workload_role_boundary plan.sns_sender_names
-POLICY_NAMESPACES_PRD_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend
+POLICY_NAMESPACES_PRD_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.state_backend_bucket plan.service_backend
 POLICY_NAMESPACES_PRD_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.registry_scanning plan.kms_key_policy plan.resource_policy_exclusive plan.image_registry plan.image_registry_publisher plan.publisher_trust plan.workload_role_boundary plan.sns_sender_names
 
 # 段の state のファイル。root の名前（$(1)-$(2)）は、decl.json の allow の鍵と同じになる。$(1)=env $(2)=root
@@ -80,6 +82,14 @@ endef
 define CI_BOOTSTRAP_CLOSE
 
 -@$(call TF_LOCAL,ci-bootstrap-close -state "$(call CI_STATE,$(1),$(2))" $(3))
+endef
+
+# $(1)=env $(2)=root。立ち上げを閉じる段の既定の VPC の読み取り（tf-local の ci-bootstrap-close-vpc。ADR-0604 決定6）。
+# メンバーの identity root の plan の入口だけが持つ。その env を手放す removed block が在るとき、集合のすべての
+# リージョンで既定の VPC を読み、在るか読めなければ finish が落とす。
+define CI_BOOTSTRAP_CLOSE_VPC
+
+-@$(call TF_LOCAL,ci-bootstrap-close-vpc -state "$(call CI_STATE,$(1),$(2))" -regions-file "$(TF_BASE)/modules/default-regions/outputs.tf")
 endef
 
 # $(1)=env $(2)=root。apply の後に、統制の policy の実際の本文と付与を、apply した構造と照らす段（tf-local の
@@ -149,6 +159,19 @@ define CI_HOLD
 @$(call TF_LOCAL,ci-hold-verify -state "$(call CI_STATE,$(1),$(2))")
 endef
 
+# $(1)=env $(2)=root。apply が AWS 側では宣言どおりに終えたのに provider が taint した VPC Block Public Access を、apply の role で
+# state にだけ取り込み直す（ADR-0602 決定13）。AWS の resource を変えず、apply しない。taint が無ければ何も変えない。
+define CI_REIMPORT
+@mkdir -p "$(CI_PLAN_DIR)"
+-@$(call TF_LOCAL,plan-header) > "$(CI_PLAN_DIR)/$(1)-$(2).header"
+@$(call TF_LOCAL,ci-prepare -mode reimport -project $(TF_LOCAL_PROJECT) -env $(1) -root $(2) -profile $(TF_LOCAL_PROFILE) -base $(TF_BASE) -header "$(CI_PLAN_DIR)/$(1)-$(2).header" -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-init -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-targets -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-check -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-import -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-show -state "$(call CI_STATE,$(1),$(2))")
+endef
+
 # ops-migrate の plan・apply・照合の入口（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定24）。terraform を呼ばず、
 # ci-aws-credentials も使わない。ops-migrate が OIDC の token で入口の role を1回だけ引き受け、RoleSessionName を実行 ID に
 # する。入口が決めるのは env と role だけで、ほかの値は workflow が環境変数で渡し、レシピに展開せず字面のまま渡す。
@@ -192,6 +215,10 @@ ci-target-drift:
 .PHONY: ci-report-drift ## [CI] drift の job の結果（CI_NEEDS）と開いている issue から、issue の本文・開閉・通知を決める
 ci-report-drift:
 	@$(call TF_LOCAL,ci-drift-report -issues "$(CI_DRIFT_ISSUES)" -body "$(CI_DRIFT_BODY)")
+
+.PHONY: ci-report-drift-records ## [CI] drift の job の outputs（CI_NEEDS）から、plan した commit と木と判定の記録を書く
+ci-report-drift-records:
+	@$(call TF_LOCAL,ci-drift-records -out "$(CI_DRIFT_RECORDS)")
 
 .PHONY: ci-plan-admin-identity ## [CI] 管理アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-admin-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_ADMIN_IDENTITY)
@@ -249,6 +276,11 @@ ci-hold-admin-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,apply)
 ci-hold-admin-workload:
 	@$(call CI_HOLD,admin,workload)
 
+.PHONY: ci-reimport-admin-workload ## [CI] 管理アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-admin-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,apply)
+ci-reimport-admin-workload:
+	@$(call CI_REIMPORT,admin,workload)
+
 .PHONY: ci-drift-admin-identity ## [CI] 管理アカウントの identity root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-admin-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,plan)
 ci-drift-admin-identity:
@@ -262,7 +294,7 @@ ci-drift-admin-workload:
 .PHONY: ci-plan-security-identity ## [CI] security アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-security-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_SECURITY_IDENTITY)
 ci-plan-security-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,plan)
-ci-plan-security-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-security-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-security-identity:
 	@$(call CI_PLAN,security,identity)
 
@@ -310,6 +342,11 @@ ci-hold-security-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,apply)
 ci-hold-security-workload:
 	@$(call CI_HOLD,security,workload)
 
+.PHONY: ci-reimport-security-workload ## [CI] security アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-security-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,apply)
+ci-reimport-security-workload:
+	@$(call CI_REIMPORT,security,workload)
+
 .PHONY: ci-drift-security-workload ## [CI] security アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-security-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,plan)
 ci-drift-security-workload:
@@ -318,7 +355,7 @@ ci-drift-security-workload:
 .PHONY: ci-plan-log-archive-identity ## [CI] log-archive アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-log-archive-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_LOG_ARCHIVE_IDENTITY)
 ci-plan-log-archive-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,plan)
-ci-plan-log-archive-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-log-archive-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-log-archive-identity:
 	@$(call CI_PLAN,log-archive,identity)
 
@@ -366,6 +403,11 @@ ci-hold-log-archive-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,
 ci-hold-log-archive-workload:
 	@$(call CI_HOLD,log-archive,workload)
 
+.PHONY: ci-reimport-log-archive-workload ## [CI] log-archive アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-log-archive-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,apply)
+ci-reimport-log-archive-workload:
+	@$(call CI_REIMPORT,log-archive,workload)
+
 .PHONY: ci-drift-log-archive-workload ## [CI] log-archive アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-log-archive-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,plan)
 ci-drift-log-archive-workload:
@@ -374,7 +416,7 @@ ci-drift-log-archive-workload:
 .PHONY: ci-plan-dev-identity ## [CI] dev アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-dev-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_DEV_IDENTITY)
 ci-plan-dev-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,plan)
-ci-plan-dev-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-dev-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-dev-identity:
 	@$(call CI_PLAN,dev,identity)
 
@@ -422,6 +464,11 @@ ci-hold-dev-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,apply)
 ci-hold-dev-workload:
 	@$(call CI_HOLD,dev,workload)
 
+.PHONY: ci-reimport-dev-workload ## [CI] dev アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-dev-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,apply)
+ci-reimport-dev-workload:
+	@$(call CI_REIMPORT,dev,workload)
+
 .PHONY: ci-drift-dev-workload ## [CI] dev アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-dev-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,plan)
 ci-drift-dev-workload:
@@ -430,7 +477,7 @@ ci-drift-dev-workload:
 .PHONY: ci-plan-stg-identity ## [CI] stg アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-stg-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_STG_IDENTITY)
 ci-plan-stg-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,plan)
-ci-plan-stg-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-stg-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-stg-identity:
 	@$(call CI_PLAN,stg,identity)
 
@@ -478,6 +525,11 @@ ci-hold-stg-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,apply)
 ci-hold-stg-workload:
 	@$(call CI_HOLD,stg,workload)
 
+.PHONY: ci-reimport-stg-workload ## [CI] stg アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-stg-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,apply)
+ci-reimport-stg-workload:
+	@$(call CI_REIMPORT,stg,workload)
+
 .PHONY: ci-drift-stg-workload ## [CI] stg アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-stg-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,plan)
 ci-drift-stg-workload:
@@ -486,7 +538,7 @@ ci-drift-stg-workload:
 .PHONY: ci-plan-prd-identity ## [CI] prd アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-prd-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_PRD_IDENTITY)
 ci-plan-prd-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,plan)
-ci-plan-prd-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-plan-prd-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE CI_BOOTSTRAP_CLOSE_VPC
 ci-plan-prd-identity:
 	@$(call CI_PLAN,prd,identity)
 
@@ -533,6 +585,11 @@ ci-unlock-prd-workload:
 ci-hold-prd-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,apply)
 ci-hold-prd-workload:
 	@$(call CI_HOLD,prd,workload)
+
+.PHONY: ci-reimport-prd-workload ## [CI] prd アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない）
+ci-reimport-prd-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,apply)
+ci-reimport-prd-workload:
+	@$(call CI_REIMPORT,prd,workload)
 
 .PHONY: ci-drift-prd-workload ## [CI] prd アカウントの workload root をデプロイブランチの木で plan し、drift を判定する
 ci-drift-prd-workload: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,plan)

@@ -1,5 +1,5 @@
 # kics-scan disable=e592a0c5-5bdb-414c-9066-5dba7cdea370,e38a8e0a-b88b-4902-b3fe-b0fcb17d5c10
-# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
+# e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（usecases/account-baseline/README.md）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # e38a8e0a（tag）: tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たない。撤回: 共通の tag 入力を配線したとき。
 
 locals {
@@ -8,37 +8,36 @@ locals {
 
   # メンバーの CI の apply 系と lock の解除の role（deployment-identity の `<project>-<env>-ci-<役割>`）。
   state_writer_role_patterns = flatten([
-    for env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"] : [
+    for env in ["security", "log-archive", "dev", "stg", "prd"] : [
       for suffix in ["apply", "apply-identity", "unlock", "unlock-identity"] : "arn:aws:iam::*:role/${var.project}-${env}-ci-${suffix}"
     ]
   ])
   break_glass_role_arn_pattern    = "arn:aws:iam::*:role${var.break_glass_role_path}${var.break_glass_role_name}"
   stacksets_exec_role_arn_pattern = "arn:aws:iam::*:role/stacksets-exec-*"
   bootstrap_read_role_arn_pattern = "arn:aws:iam::*:role${var.bootstrap_read_role_path}${var.bootstrap_read_role_name}"
-  baseline_apply_role_patterns    = [for env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"] : "arn:aws:iam::*:role/${var.project}-${env}-ci-apply"]
-  # sandbox の Config の検証の role（`<project>-sandbox-ci-integration-config`。account-baseline/ADR-0201 決定2）。アカウントを固定する。
-  baseline_config_integration_role_arn = "arn:aws:iam::${aws_organizations_account.this["sandbox"].id}:role/${var.project}-sandbox-ci-integration-config"
+  baseline_apply_role_patterns    = [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::*:role/${var.project}-${env}-ci-apply"]
 
   # audit-evidence の構成物の名前の先頭（`<project>-<env>-audit`）。
-  vault_prefix    = "${var.project}-log-archive-audit"
-  ledger_prefix   = "${var.project}-log-archive-ops-ledger"
-  vault_exception = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["log-archive"].id}:role/${var.project}-log-archive-ci-apply" } }
+  vault_prefix  = "${var.project}-log-archive-audit"
+  ledger_prefix = "${var.project}-log-archive-ops-ledger"
+  # 手元の経路の記録の Bucket・鍵・配送元（ops-ledger/ADR-0105 決定1）。配送先と Log Group は ledger_prefix の側を共有する。
+  local_ledger_prefix = "${var.project}-log-archive-ops-local"
+  vault_exception     = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["log-archive"].id}:role/${var.project}-log-archive-ci-apply" } }
 
   # security-tooling の構成物の名前。security-tooling の README の固定の名前と security-tooling/ADR-0201 決定1 の名前に揃える。
   organization_trail_name = "${var.project}-organization"
   detection_prefix        = "${var.project}-security-sec-cloudtrail-logs"
   guardduty_notification  = "${var.project}-security-sec-guardduty"
-  # 既定で有効な全リージョンの統制を読み書きする、メンバーの workload の CI の role（repository-wide/ADR-0209）。
-  # 名前だけでなく、その env のアカウントの ID で限る。
-  unused_region_exception_patterns = concat(
+  # 既定で有効な全リージョンの統制を読み書きする、メンバーの workload の CI の role（repository-wide/ADR-0209）と、
+  # 立ち上げの中のアカウントの break-glass の role（organization-baseline/ADR-0101 決定9）。名前だけでなく、そのアカウントの ID で限る。
+  unused_region_exception_patterns = distinct(concat(
     flatten([
-      for env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"] : [
+      for env in ["security", "log-archive", "dev", "stg", "prd"] : [
         for suffix in ["plan", "apply"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role/${var.project}-${env}-ci-${suffix}"
       ]
     ]),
-    # メンバーの break-glass の role。所有者の手元の plan・apply と VPC BPA の取り込み直しのため（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
-    [for env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role${var.break_glass_role_path}${var.break_glass_role_name}"], # v1.0.0 で削除: #141
-  )
+    [for env in ["security", "log-archive", "dev", "stg", "prd"] : "arn:aws:iam::${aws_organizations_account.this[env].id}:role${var.break_glass_role_path}${var.break_glass_role_name}" if contains(var.bootstrapping, env)],
+  ))
 
   # 例外は名前だけでなく security のアカウントの ID で限る（security-tooling/ADR-0201 決定2）。
   detection_exception = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["security"].id}:role/${var.project}-security-ci-apply" } }
@@ -110,21 +109,6 @@ locals {
         Resource = "arn:aws:iam::*:saml-provider/AWSSSO_*"
       }]
     }
-    deny-guardduty-stop = {
-      description = "sandbox で GuardDuty を止めることと消すことを拒む。"
-      statements = [{
-        Sid    = "DenyGuardDutyStop"
-        Effect = "Deny"
-        Action = [
-          "guardduty:DeleteDetector",
-          "guardduty:DisassociateFromAdministratorAccount",
-          "guardduty:DisassociateFromMasterAccount",
-          "guardduty:UpdateDetector",
-        ]
-        Resource = "*"
-      }]
-    }
-    # 中身は security-tooling が決める（security-tooling/ADR-0201）。
     deny-detection-stop = {
       description = "組織の検知を止めることと隠すことを、security の CI の apply の role の外に拒む。"
       statements = [
@@ -204,10 +188,12 @@ locals {
           Effect = "Deny"
           Action = [
             "securityhub:BatchDisableStandards",
+            "securityhub:BatchEnableStandards",
             "securityhub:BatchUpdateAutomationRules",
             "securityhub:BatchUpdateStandardsControlAssociations",
             "securityhub:CreateAutomationRule",
             "securityhub:CreateFindingAggregator",
+            "securityhub:CreateMembers",
             "securityhub:DeleteConfigurationPolicy",
             "securityhub:DeleteFindingAggregator",
             "securityhub:DeleteMembers",
@@ -216,6 +202,7 @@ locals {
             "securityhub:DisassociateFromAdministratorAccount",
             "securityhub:DisassociateFromMasterAccount",
             "securityhub:DisassociateMembers",
+            "securityhub:EnableImportFindingsForProduct",
             "securityhub:EnableSecurityHub",
             "securityhub:StartConfigurationPolicyDisassociation",
             "securityhub:UpdateConfigurationPolicy",
@@ -361,7 +348,7 @@ locals {
     }
     # 中身は account-baseline が決める（account-baseline/ADR-0201）。
     deny-baseline-stop = {
-      description = "account-baseline のアカウント単位の安全側の設定を、CI の apply の role の外が止めることと変えることを拒む。Config の Action だけは、sandbox の Config の検証の role も外す。既定の VPC と既定の subnet の作成は、どの主体にも拒む。"
+      description = "account-baseline のアカウント単位の安全側の設定を、CI の apply の role の外が止めることと変えることを拒む。既定の VPC と既定の subnet の作成は、どの主体にも拒む。"
       statements = [{
         Sid    = "DenyBaselineStop"
         Effect = "Deny"
@@ -369,6 +356,13 @@ locals {
           "access-analyzer:CreateArchiveRule",
           "access-analyzer:DeleteAnalyzer",
           "access-analyzer:UpdateArchiveRule",
+          "config:DeleteConfigurationRecorder",
+          "config:DeleteDeliveryChannel",
+          "config:DeleteRetentionConfiguration",
+          "config:PutConfigurationRecorder",
+          "config:PutDeliveryChannel",
+          "config:PutRetentionConfiguration",
+          "config:StopConfigurationRecorder",
           "ec2:CreateVpcBlockPublicAccessExclusion",
           "ec2:DisableEbsEncryptionByDefault",
           "ec2:ModifyVpcBlockPublicAccessExclusion",
@@ -384,23 +378,6 @@ locals {
         Resource = "*"
         Condition = {
           ArnNotLike = { "aws:PrincipalArn" = local.baseline_apply_role_patterns }
-        }
-        }, {
-        # 例外が違う Action だけを分ける。同じ Action を上の文にも置くと、上の文が検証の role を拒む。
-        Sid    = "DenyBaselineConfigStop"
-        Effect = "Deny"
-        Action = [
-          "config:DeleteConfigurationRecorder",
-          "config:DeleteDeliveryChannel",
-          "config:DeleteRetentionConfiguration",
-          "config:PutConfigurationRecorder",
-          "config:PutDeliveryChannel",
-          "config:PutRetentionConfiguration",
-          "config:StopConfigurationRecorder",
-        ]
-        Resource = "*"
-        Condition = {
-          ArnNotLike = { "aws:PrincipalArn" = concat(local.baseline_apply_role_patterns, [local.baseline_config_integration_role_arn]) }
         }
         }, {
         # 既定の VPC は消したまま置く。作り直しは CI の apply の role にも開けない（account-baseline/ADR-0105 決定4）。
@@ -440,7 +417,7 @@ locals {
             "s3:PutMetricsConfiguration",
             "s3:PutReplicationConfiguration",
           ]
-          Resource = [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:s3:::${p}-*"]
+          Resource = [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "arn:aws:s3:::${p}-*"]
           # sts:AssumeRoot の root のセッションの回復（Bucket Policy の解除）は拒まない（organization-baseline/ADR-0101 決定8、PLAN-ORG-04）。
           Condition = merge(local.vault_exception, { Null = { "aws:AssumedRoot" = "true" } })
         },
@@ -449,13 +426,13 @@ locals {
           Effect    = "Deny"
           Action    = ["kms:CreateGrant", "kms:DisableKey", "kms:DisableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource  = "arn:aws:kms:*:*:key/*"
-          Condition = merge(local.vault_exception, { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = [for p in [local.vault_prefix, local.ledger_prefix] : "alias/${p}*"] } })
+          Condition = merge(local.vault_exception, { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "alias/${p}*"] } })
         },
         {
           Sid       = "DenyVaultAliasChange"
           Effect    = "Deny"
           Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-          Resource  = [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:kms:*:*:alias/${p}*"]
+          Resource  = [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "arn:aws:kms:*:*:alias/${p}*"]
           Condition = local.vault_exception
         },
         {
@@ -485,7 +462,7 @@ locals {
           ]
           Resource = concat(
             [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:delivery-destination:${p}*"],
-            [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:delivery-source:${p}*"],
+            [for p in [local.vault_prefix, local.ledger_prefix, local.local_ledger_prefix] : "arn:aws:logs:*:*:delivery-source:${p}*"],
             ["arn:aws:logs:*:*:delivery:*"],
             [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:log-group:${p}*"],
           )
@@ -557,10 +534,10 @@ locals {
         {
           Sid    = "DenyUnusedRegions"
           Effect = "Deny"
-          # AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）が、要求のリージョンで拒まない Action。
+          # AWS の例の SCP（aws-samples/service-control-policy-examples の Region-controls）が、要求のリージョンで拒まない Action と、global の Chatbot（chatbot:*）。
           NotAction = [
             "a4b:*", "acm:*", "aws-marketplace-management:*", "aws-marketplace:*", "aws-portal:*", "budgets:*", "ce:*",
-            "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
+            "chatbot:*", "chime:*", "cloudfront:*", "config:*", "cur:*", "directconnect:*", "ec2:DescribeRegions",
             "ec2:DescribeTransitGateways", "ec2:DescribeVpnGateways", "fms:*", "globalaccelerator:*", "health:*", "iam:*",
             "importexport:*", "kms:*", "mobileanalytics:*", "networkmanager:*", "organizations:*", "pricing:*", "route53:*",
             "route53domains:*", "route53-recovery-cluster:*", "route53-recovery-control-config:*",
@@ -687,14 +664,31 @@ locals {
   # 集合のうち、Inspector が Lambda code scanning を提供しないリージョン。集合にリージョンが足されて Contract Test が赤になったら、
   # Inspector User Guide の Regions and endpoints でそのリージョンの提供を確かめてから、この一覧か期待値を直す。
   inspector_code_unavailable_regions = ["ap-northeast-2", "ap-northeast-3", "ap-south-1", "ca-central-1", "eu-west-3", "sa-east-1", "us-west-1"]
+  # sample:begin
+  # このリポジトリの開発に使う組織では、月に1回の点検の間だけ true にする（security-tooling/ADR-0401 の
+  # 「このリポジトリの運用（公式推奨からの逸脱）」）。false の間は、有効にするリージョンを無効にするリージョンへ移す。
+  # 点検の PR はこの値だけを変える。make setup-organization-baseline-inspector-check もこの値を literal として読む。
+  inspector_on = false
+  # sample:end
+  # sample:replace-begin
   inspector_scan = {
-    enable_in_regions  = { "@@assign" = sort(var.delegated_admin_regions) }
-    disable_in_regions = { "@@assign" = [] }
+    enable_in_regions  = { "@@assign" = local.inspector_on ? sort(var.delegated_admin_regions) : [] }
+    disable_in_regions = { "@@assign" = local.inspector_on ? [] : sort(var.delegated_admin_regions) }
   }
   inspector_code_scan = {
-    enable_in_regions  = { "@@assign" = sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) }
-    disable_in_regions = { "@@assign" = [] }
+    enable_in_regions  = { "@@assign" = local.inspector_on ? sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) : [] }
+    disable_in_regions = { "@@assign" = local.inspector_on ? [] : sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) }
   }
+  # sample:replace-with
+  # = inspector_scan = {
+  # =   enable_in_regions  = { "@@assign" = sort(var.delegated_admin_regions) }
+  # =   disable_in_regions = { "@@assign" = [] }
+  # = }
+  # = inspector_code_scan = {
+  # =   enable_in_regions  = { "@@assign" = sort(setsubtract(var.delegated_admin_regions, local.inspector_code_unavailable_regions)) }
+  # =   disable_in_regions = { "@@assign" = [] }
+  # = }
+  # sample:replace-end
   inspector_policy = {
     inspector = {
       enablement = { for k in local.inspector_scan_types : k => merge(local.inspector_scan,
@@ -706,13 +700,30 @@ locals {
   # どのブロックも全部の保護プランを書く。
   guardduty_features       = ["foundational", "s3_data_events", "eks_audit_logs", "ebs_malware_protection", "rds_login_events", "lambda_network_logs", "ai_protection"]
   guardduty_runtime_agents = ["eks_addon_management", "ec2_agent_management", "ecs_fargate_agent_management"]
+  # sample:begin
+  # このリポジトリの開発に使う組織では、prd に計算資源を置くまで false にする（security-tooling/ADR-0402 の
+  # 「このリポジトリの運用（公式推奨からの逸脱）」）。false の間は、どのブロックも保護プランと agent の管理を disabled で書く。
+  # 戻す PR はこの値だけを変える。make setup-organization-baseline-guardduty-check と -member-check もこの値を literal として読む。
+  guardduty_on     = false
+  guardduty_status = local.guardduty_on ? "enabled" : "disabled"
+  # sample:end
+  # sample:replace-begin
   guardduty_block = merge(
-    { for k in local.guardduty_features : k => { status = { "@@assign" = "enabled" } } },
+    { for k in local.guardduty_features : k => { status = { "@@assign" = local.guardduty_status } } },
     { runtime_monitoring = {
-      status                   = { "@@assign" = "enabled" }
-      additional_configuration = { for k in local.guardduty_runtime_agents : k => { status = { "@@assign" = "enabled" } } }
+      status                   = { "@@assign" = local.guardduty_status }
+      additional_configuration = { for k in local.guardduty_runtime_agents : k => { status = { "@@assign" = local.guardduty_status } } }
     } },
   )
+  # sample:replace-with
+  # = guardduty_block = merge(
+  # =   { for k in local.guardduty_features : k => { status = { "@@assign" = "enabled" } } },
+  # =   { runtime_monitoring = {
+  # =     status                   = { "@@assign" = "enabled" }
+  # =     additional_configuration = { for k in local.guardduty_runtime_agents : k => { status = { "@@assign" = "enabled" } } }
+  # =   } },
+  # = )
+  # sample:replace-end
   guardduty_policy = {
     guardduty = {
       enablement = { for r in sort(var.delegated_admin_regions) : r => local.guardduty_block }
@@ -749,23 +760,21 @@ locals {
     },
   )
 
-  # 最終の付け先へ広げた policy と、その OU（organization-baseline/ADR-0101 決定5〜7・13・14）。広げた policy は、最終の付け先に
-  # Sandbox を含むものだけを PolicyStaging にも付けたままにする（同 決定4。試しの間の sandbox に Sandbox の policy を効かせる）。
-  final_targets = {
-    deny-state-write               = ["Security", "Workloads", "Sandbox"]
-    protect-governance-roles       = ["Security", "Workloads", "Sandbox"]
-    deny-root-user                 = ["Security", "Workloads", "Sandbox"]
+  # policy と、その付け先の OU（organization-baseline/ADR-0101 決定5〜7・13・14）。
+  policy_targets = {
+    deny-state-write               = ["Security", "Workloads"]
+    protect-governance-roles       = ["Security", "Workloads"]
+    deny-root-user                 = ["Security", "Workloads"]
     deny-iam-user                  = ["Security", "Workloads"]
-    deny-guardduty-stop            = ["Sandbox"]
-    deny-baseline-stop             = ["Security", "Workloads", "Sandbox"]
+    deny-baseline-stop             = ["Security", "Workloads"]
     protect-log-vault              = ["Security"]
-    deny-enable-region             = ["Security", "Workloads", "Sandbox"]
-    data-perimeter-org-principals  = ["Security", "Workloads", "Sandbox"]
+    deny-enable-region             = ["Security", "Workloads"]
+    data-perimeter-org-principals  = ["Security", "Workloads"]
     data-perimeter-prod-principals = ["Prod"]
-    data-perimeter-prod-resources  = ["NonProd", "Sandbox"]
-    ec2-defaults                   = ["Security", "Workloads", "Sandbox"]
-    inspector-scans                = ["Security", "Workloads", "Sandbox"]
-    guardduty-enablement           = ["Security", "Workloads", "Sandbox"]
+    data-perimeter-prod-resources  = ["NonProd"]
+    ec2-defaults                   = ["Security", "Workloads"]
+    inspector-scans                = ["Security", "Workloads"]
+    guardduty-enablement           = ["Security", "Workloads"]
   }
 
   ou_ids = merge(
@@ -773,16 +782,10 @@ locals {
     { for k, ou in aws_organizations_organizational_unit.workloads : k => ou.id },
   )
 
-  # 付け先。新しい policy は PolicyStaging で試してから広げる（organization-baseline/ADR-0101）。
   attachments = merge(
     { "deny-leave-and-close/root" = { policy = "deny-leave-and-close", target_id = local.root_id } },
-    { for k in [
-      "deny-detection-stop",
-    ] : "${k}/policy-staging" => { policy = k, target_id = aws_organizations_organizational_unit.top["PolicyStaging"].id } },
-    { for a in flatten([for p, ous in local.final_targets : [for ou in ous : { policy = p, ou = ou }]]) :
+    { for a in flatten([for p, ous in local.policy_targets : [for ou in ous : { policy = p, ou = ou }]]) :
     "${a.policy}/${lower(a.ou)}" => { policy = a.policy, target_id = local.ou_ids[a.ou] } },
-    { for p, ous in local.final_targets :
-    "${p}/policy-staging-sandbox" => { policy = p, target_id = aws_organizations_organizational_unit.top["PolicyStaging"].id } if contains(ous, "Sandbox") },
     # 立ち上げを終えたアカウントでは、OrganizationAccountAccessRole を使わせない（organization-baseline/ADR-0101）。
     { for k, a in aws_organizations_account.this : "deny-bootstrap-role/${k}" => { policy = "deny-bootstrap-role", target_id = a.id } if !contains(var.bootstrapping, k) },
   )
@@ -843,43 +846,17 @@ resource "aws_organizations_policy_attachment" "management" {
   }
 }
 
-# 広げても PolicyStaging に残る付けの、広げる前の address。
+# 付け先を外した policy は、Terraform の追跡だけを外す。消すのは管理アカウントの所有者の手。CI の role の統制の policy は
+# この policy の ARN に依存するので、Terraform で消すと、本文から ARN が外れた後に削除を打ち、拒まれる。
 moved {
-  from = aws_organizations_policy_attachment.this["protect-governance-roles/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["protect-governance-roles/policy-staging-sandbox"]
+  from = aws_organizations_policy.this["deny-guardduty-stop"]
+  to   = aws_organizations_policy.retired_guardduty_stop
 }
 
-moved {
-  from = aws_organizations_policy_attachment.this["deny-root-user/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-root-user/policy-staging-sandbox"]
-}
+removed {
+  from = aws_organizations_policy.retired_guardduty_stop
 
-moved {
-  from = aws_organizations_policy_attachment.this["deny-guardduty-stop/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-guardduty-stop/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["deny-baseline-stop/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-baseline-stop/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["deny-enable-region/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-enable-region/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["data-perimeter-prod-resources/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["data-perimeter-prod-resources/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["deny-state-write/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["deny-state-write/policy-staging-sandbox"]
-}
-
-moved {
-  from = aws_organizations_policy_attachment.this["ec2-defaults/policy-staging"]
-  to   = aws_organizations_policy_attachment.this["ec2-defaults/policy-staging-sandbox"]
+  lifecycle {
+    destroy = false
+  }
 }

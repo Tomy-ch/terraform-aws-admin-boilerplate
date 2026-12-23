@@ -206,6 +206,14 @@ hosts = [
   "account.us-east-1.amazonaws.com",
 ]
 
+# メンバーの identity root の plan の job 用。立ち上げを閉じる段（tf-local の ci-bootstrap-close-vpc。repository-wide/ADR-0604
+# 決定6）が、repository-wide/ADR-0209 の集合の各リージョンの既定の VPC を読む。apply と workload root の job には持たせない。
+[class.aws-bootstrap-close]
+includes = ["aws"]
+hosts = [
+  "ec2.{default-regions}.amazonaws.com",
+]
+
 # ops-migrate（ADR-0606）の plan と apply。terraform を呼ばず、aws-sdk-go-v2 で STS・記録の Bucket（S3）と、型付きの操作の
 # サービス（KMS・SNS）の provider の region の endpoint を呼ぶ。GitHub の承認の読み取りは base の api.github.com。
 [class.aws-ops]
@@ -240,37 +248,37 @@ regions = ["ap-northeast-1", "us-east-1"]
 jobs = ["deploy-gate-admin.yaml:run-plan-admin-identity", "terraform-plan.yaml:admin-identity", "terraform-apply.yaml:apply-admin-identity", "terraform-unlock.yaml:unlock-admin-identity", "terraform-lock-hold.yaml:hold-admin-identity", "terraform-drift.yaml:drift-admin-identity"]
 
 [root."env/admin"]
-jobs = ["deploy-gate-admin.yaml:run-plan-admin-workload", "terraform-plan.yaml:admin-workload", "terraform-apply.yaml:apply-admin-workload", "terraform-unlock.yaml:unlock-admin-workload", "terraform-lock-hold.yaml:hold-admin-workload", "terraform-drift.yaml:drift-admin-workload"]
+jobs = ["deploy-gate-admin.yaml:run-plan-admin-workload", "terraform-plan.yaml:admin-workload", "terraform-apply.yaml:apply-admin-workload", "terraform-unlock.yaml:unlock-admin-workload", "terraform-lock-hold.yaml:hold-admin-workload", "terraform-reimport.yaml:reimport-admin-workload", "terraform-drift.yaml:drift-admin-workload"]
 
 [root."env/security/identity"]
 jobs = ["deploy-gate-security.yaml:run-plan-security-identity", "terraform-plan-security.yaml:security-identity", "terraform-apply-security.yaml:apply-security-identity", "terraform-unlock-security.yaml:unlock-security-identity", "terraform-lock-hold-security.yaml:hold-security-identity", "terraform-drift.yaml:drift-security-identity"]
 
 [root."env/security"]
-jobs = ["deploy-gate-security.yaml:run-plan-security-workload", "terraform-plan-security.yaml:security-workload", "terraform-apply-security.yaml:apply-security-workload", "terraform-unlock-security.yaml:unlock-security-workload", "terraform-lock-hold-security.yaml:hold-security-workload", "terraform-drift.yaml:drift-security-workload"]
+jobs = ["deploy-gate-security.yaml:run-plan-security-workload", "terraform-plan-security.yaml:security-workload", "terraform-apply-security.yaml:apply-security-workload", "terraform-unlock-security.yaml:unlock-security-workload", "terraform-lock-hold-security.yaml:hold-security-workload", "terraform-reimport-security.yaml:reimport-security-workload", "terraform-drift.yaml:drift-security-workload"]
 
 [root."env/log-archive/identity"]
 jobs = ["deploy-gate-log-archive.yaml:run-plan-log-archive-identity", "terraform-plan-log-archive.yaml:log-archive-identity", "terraform-apply-log-archive.yaml:apply-log-archive-identity", "terraform-unlock-log-archive.yaml:unlock-log-archive-identity", "terraform-lock-hold-log-archive.yaml:hold-log-archive-identity", "terraform-drift.yaml:drift-log-archive-identity"]
 
 [root."env/log-archive"]
-jobs = ["deploy-gate-log-archive.yaml:run-plan-log-archive-workload", "terraform-plan-log-archive.yaml:log-archive-workload", "terraform-apply-log-archive.yaml:apply-log-archive-workload", "terraform-unlock-log-archive.yaml:unlock-log-archive-workload", "terraform-lock-hold-log-archive.yaml:hold-log-archive-workload", "terraform-drift.yaml:drift-log-archive-workload"]
+jobs = ["deploy-gate-log-archive.yaml:run-plan-log-archive-workload", "terraform-plan-log-archive.yaml:log-archive-workload", "terraform-apply-log-archive.yaml:apply-log-archive-workload", "terraform-unlock-log-archive.yaml:unlock-log-archive-workload", "terraform-lock-hold-log-archive.yaml:hold-log-archive-workload", "terraform-reimport-log-archive.yaml:reimport-log-archive-workload", "terraform-drift.yaml:drift-log-archive-workload"]
 
 [root."env/dev/identity"]
 jobs = ["deploy-gate-dev.yaml:run-plan-dev-identity", "terraform-plan-dev.yaml:dev-identity", "terraform-apply-dev.yaml:apply-dev-identity", "terraform-unlock-dev.yaml:unlock-dev-identity", "terraform-lock-hold-dev.yaml:hold-dev-identity", "terraform-drift.yaml:drift-dev-identity"]
 
 [root."env/dev"]
-jobs = ["deploy-gate-dev.yaml:run-plan-dev-workload", "terraform-plan-dev.yaml:dev-workload", "terraform-apply-dev.yaml:apply-dev-workload", "terraform-unlock-dev.yaml:unlock-dev-workload", "terraform-lock-hold-dev.yaml:hold-dev-workload", "terraform-drift.yaml:drift-dev-workload"]
+jobs = ["deploy-gate-dev.yaml:run-plan-dev-workload", "terraform-plan-dev.yaml:dev-workload", "terraform-apply-dev.yaml:apply-dev-workload", "terraform-unlock-dev.yaml:unlock-dev-workload", "terraform-lock-hold-dev.yaml:hold-dev-workload", "terraform-reimport-dev.yaml:reimport-dev-workload", "terraform-drift.yaml:drift-dev-workload"]
 
 [root."env/stg/identity"]
 jobs = ["deploy-gate-stg.yaml:run-plan-stg-identity", "terraform-plan-stg.yaml:stg-identity", "terraform-apply-stg.yaml:apply-stg-identity", "terraform-unlock-stg.yaml:unlock-stg-identity", "terraform-lock-hold-stg.yaml:hold-stg-identity", "terraform-drift.yaml:drift-stg-identity"]
 
 [root."env/stg"]
-jobs = ["deploy-gate-stg.yaml:run-plan-stg-workload", "terraform-plan-stg.yaml:stg-workload", "terraform-apply-stg.yaml:apply-stg-workload", "terraform-unlock-stg.yaml:unlock-stg-workload", "terraform-lock-hold-stg.yaml:hold-stg-workload", "terraform-drift.yaml:drift-stg-workload"]
+jobs = ["deploy-gate-stg.yaml:run-plan-stg-workload", "terraform-plan-stg.yaml:stg-workload", "terraform-apply-stg.yaml:apply-stg-workload", "terraform-unlock-stg.yaml:unlock-stg-workload", "terraform-lock-hold-stg.yaml:hold-stg-workload", "terraform-reimport-stg.yaml:reimport-stg-workload", "terraform-drift.yaml:drift-stg-workload"]
 
 [root."env/prd/identity"]
 jobs = ["deploy-gate-prd.yaml:run-plan-prd-identity", "terraform-plan-prd.yaml:prd-identity", "terraform-apply-prd.yaml:apply-prd-identity", "terraform-unlock-prd.yaml:unlock-prd-identity", "terraform-lock-hold-prd.yaml:hold-prd-identity", "terraform-drift.yaml:drift-prd-identity"]
 
 [root."env/prd"]
-jobs = ["deploy-gate-prd.yaml:run-plan-prd-workload", "terraform-plan-prd.yaml:prd-workload", "terraform-apply-prd.yaml:apply-prd-workload", "terraform-unlock-prd.yaml:unlock-prd-workload", "terraform-lock-hold-prd.yaml:hold-prd-workload", "terraform-drift.yaml:drift-prd-workload"]
+jobs = ["deploy-gate-prd.yaml:run-plan-prd-workload", "terraform-plan-prd.yaml:prd-workload", "terraform-apply-prd.yaml:apply-prd-workload", "terraform-unlock-prd.yaml:unlock-prd-workload", "terraform-lock-hold-prd.yaml:hold-prd-workload", "terraform-reimport-prd.yaml:reimport-prd-workload", "terraform-drift.yaml:drift-prd-workload"]
 
 # resource / data source の型が呼ぶ宛先。名前の形と当たり方は scripts/README.md の egress/ の行（make egress-check が拒む）。
 # API を呼ばない型は、型名そのもので hosts を空にする。
@@ -428,11 +436,19 @@ classes = ["mise"]
 [job."egress-check.yaml:egress-check"]
 classes = ["mise"]
 
+[job."promotion-compat.yaml:promotion-compat"]
+classes = ["mise"]
+
 [job."pin-runners-check.yaml:pin-runners-check"]
 classes = ["mise"]
 
 [job."repo-settings.yaml:repo-settings-check"]
 classes = ["mise"]
+
+[job."aws-cli-signature.yaml:aws-cli-signature"]
+classes = ["go"]
+# 署名を照らす AWS CLI の配布物と署名の配布元。
+extra = ["awscli.amazonaws.com"]
 
 [job."go-cooldown.yaml:go-cooldown"]
 classes = ["mise"]
@@ -480,7 +496,7 @@ classes = ["mise"]
 [job."versions-check.yaml:versions-check"]
 classes = ["mise", "docker-hub"]
 # node_tools のイメージを組むとき、alpine の apk が取るパッケージの配布元。
-extra = ["dl-cdn.alpinelinux.org"]
+extra = ["cdn.alpinelinux.org"]
 
 [job."secret-scan.yaml:secret-scan"]
 classes = ["mise"]
@@ -662,22 +678,22 @@ classes = ["terraform", "aws-governance"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."deploy-gate-security.yaml:run-plan-security-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-dev.yaml:run-plan-dev-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-dev.yaml:run-plan-dev-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."deploy-gate-stg.yaml:run-plan-stg-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-stg.yaml:run-plan-stg-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."deploy-gate-prd.yaml:run-plan-prd-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-prd.yaml:run-plan-prd-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
@@ -686,7 +702,7 @@ classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 classes = ["terraform", "aws-notify", "aws-trail", "aws-cost", "aws-baseline"]
 
 [job."deploy-gate-log-archive.yaml:run-plan-log-archive-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."deploy-gate-log-archive.yaml:run-plan-log-archive-workload"]
 classes = ["terraform", "aws-notify", "aws-audit", "aws-cost", "aws-baseline"]
@@ -713,22 +729,22 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."terraform-plan-security.yaml:security-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-dev.yaml:dev-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-dev.yaml:dev-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."terraform-plan-stg.yaml:stg-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-stg.yaml:stg-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."terraform-plan-prd.yaml:prd-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-prd.yaml:prd-workload"]
 classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
@@ -740,7 +756,7 @@ classes = ["terraform", "aws-notify", "aws-trail", "aws-cost", "aws-baseline"]
 classes = ["mise"]
 
 [job."terraform-plan-log-archive.yaml:log-archive-identity"]
-classes = ["terraform", "aws"]
+classes = ["terraform", "aws-bootstrap-close"]
 
 [job."terraform-plan-log-archive.yaml:log-archive-workload"]
 classes = ["terraform", "aws-notify", "aws-audit", "aws-cost", "aws-baseline"]
@@ -894,6 +910,44 @@ classes = ["mise"]
 
 [job."terraform-apply-log-archive.yaml:revert-push"]
 classes = []
+
+# state の取り込み直しの job は、apply の job と同じ root の init と state の操作（state rm・import・show）を走らせ、
+# taint された region の VPC Block Public Access の設定を読む。
+[job."terraform-reimport.yaml:reimport-infra-code-gate"]
+classes = ["mise"]
+
+[job."terraform-reimport.yaml:reimport-admin-workload"]
+classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
+
+[job."terraform-reimport-security.yaml:reimport-infra-code-gate"]
+classes = ["mise"]
+
+[job."terraform-reimport-security.yaml:reimport-security-workload"]
+classes = ["terraform", "aws-notify", "aws-trail", "aws-cost", "aws-baseline"]
+
+[job."terraform-reimport-log-archive.yaml:reimport-infra-code-gate"]
+classes = ["mise"]
+
+[job."terraform-reimport-log-archive.yaml:reimport-log-archive-workload"]
+classes = ["terraform", "aws-notify", "aws-audit", "aws-cost", "aws-baseline"]
+
+[job."terraform-reimport-dev.yaml:reimport-infra-code-gate"]
+classes = ["mise"]
+
+[job."terraform-reimport-dev.yaml:reimport-dev-workload"]
+classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
+
+[job."terraform-reimport-stg.yaml:reimport-infra-code-gate"]
+classes = ["mise"]
+
+[job."terraform-reimport-stg.yaml:reimport-stg-workload"]
+classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
+
+[job."terraform-reimport-prd.yaml:reimport-infra-code-gate"]
+classes = ["mise"]
+
+[job."terraform-reimport-prd.yaml:reimport-prd-workload"]
+classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
 
 [job."terraform-lock-hold.yaml:hold-infra-code-gate"]
 classes = ["mise"]
@@ -1064,20 +1118,92 @@ classes = ["mise", "aws-state"]
 [job."terraform-unlock-dev.yaml:unlock-dev-workload"]
 classes = ["mise", "aws-state"]
 
-# ops-migrate の job（README.md の「ops-migrate の job」）。資格情報は ops-migrate が引き受け、approve の job は資格情報を持たない。
+# ops-migrate の job（README.md の「ops-migrate の job」）。資格情報は ops-migrate が引き受ける。
 [job."ops-migrate-dev.yaml:ops-infra-code-gate"]
 classes = ["mise"]
 
 [job."ops-migrate-dev.yaml:plan"]
 classes = ["go", "aws-ops"]
 
-[job."ops-migrate-dev.yaml:approve"]
-classes = []
-
 [job."ops-migrate-dev.yaml:apply"]
 classes = ["go", "aws-ops"]
 
 [job."ops-migrate-dev.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
+[job."ops-migrate-admin.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-admin.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-admin.yaml:approve"]
+classes = []
+
+[job."ops-migrate-admin.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-admin.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
+[job."ops-migrate-security.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-security.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-security.yaml:approve"]
+classes = []
+
+[job."ops-migrate-security.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-security.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
+[job."ops-migrate-log-archive.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-log-archive.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-log-archive.yaml:approve"]
+classes = []
+
+[job."ops-migrate-log-archive.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-log-archive.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
+[job."ops-migrate-stg.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-stg.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-stg.yaml:approve"]
+classes = []
+
+[job."ops-migrate-stg.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-stg.yaml:verify"]
+classes = ["go", "aws-ops-trail"]
+
+[job."ops-migrate-prd.yaml:ops-infra-code-gate"]
+classes = ["mise"]
+
+[job."ops-migrate-prd.yaml:plan"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-prd.yaml:approve"]
+classes = []
+
+[job."ops-migrate-prd.yaml:apply"]
+classes = ["go", "aws-ops"]
+
+[job."ops-migrate-prd.yaml:verify"]
 classes = ["go", "aws-ops-trail"]
 
 [job."terraform-unlock-stg.yaml:unlock-stg-identity"]

@@ -1,4 +1,4 @@
-# terraform-aws-boilerplate
+# terraform-aws-admin-boilerplate
 
 **限定された AWS アーキテクチャとユースケースを、安全かつ再現可能な形で Terraform へエンコードした
 参照実装。** 汎用の Terraform module collection ではなく、**自由度より保証可能性を優先する**
@@ -35,11 +35,16 @@
 
 ```sh
 mise install                 # ホストへ道具を導入する（mise.toml の全エントリ。npm: の道具は除く）
-make host-tools-install      # うち、手元での実行がホストのものだけ（terraform / AWS CLI / pnpm）
+make host-tools-install      # うち、手元での実行がホストのものだけ（terraform / AWS CLI / pnpm）。mise.lock の照合値で確かめて入れる
 make help                    # 検査とターゲットの一覧
 make md-lint                 # 既定は RUNNER_MODE=container（docker compose 経由）
 make md-lint RUNNER_MODE=host  # ホストで実行する（npm の道具は起動のたびに lockfile から入れる）
 ```
+
+`make host-tools-install` が照合値で確かめるのは、新しく入れる取得物だけである。素の `mise install` で同じ版を
+先に入れていれば、後で `make host-tools-install` が通っても、照合値で確かめたことにはならない。確かめて入れるには、
+その版が入っていない状態から `make host-tools-install` を使う。`mise.lock` に entry の無い platform（Intel の Mac
+ほか）では、`make host-tools-install` は道具を入れない。
 
 同じ検査に対して実行環境ごとの定義は作らない。定義は `.makefiles/` が1箇所で持ち、実行環境の差は
 起動の前置きだけで表す（同 決定8）。

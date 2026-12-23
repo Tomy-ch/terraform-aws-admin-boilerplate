@@ -102,14 +102,8 @@ func Test_command(t *testing.T) {
 		stepCIStateJSON:    {"terraform", "show", "-json", "-no-color"},
 		stepGitArchive:     {"git", "-c", "core.hooksPath=/dev/null", "archive", "--format=tar", "FETCH_HEAD"},
 		stepCIApply:        {"terraform", "apply"},
-		// 手元の apply の入口の git の段。 v1.0.0 で削除: #141
-		stepLocalFetch:    {"git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--no-recurse-submodules", "--prune", "--quiet", "--stdin", "origin"},
-		stepLocalStatus:   {"git", "-c", "core.hooksPath=/dev/null", "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"},
-		stepLocalHead:     {"git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"},
-		stepLocalRefs:     {"git", "-c", "core.hooksPath=/dev/null", "for-each-ref", "--format=%(refname)", "refs/remotes/origin/"},
-		stepLocalContains: {"git", "-c", "core.hooksPath=/dev/null", "for-each-ref", "--contains=HEAD", "--format=%(refname)", "refs/remotes/origin/"},
-		stepLocalIgnored:  {"git", "-c", "core.hooksPath=/dev/null", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"},
-		// VPC BPA を取り込み直す入口の段。 v1.0.0 で削除: #141
+		stepCICloseVPC:     {"aws", "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true", "--query", "length(Vpcs)", "--output", "text"},
+		// VPC BPA を取り込み直す段（cireimport.go）。
 		stepBPADescribe:  {"aws", "ec2", "describe-vpc-block-public-access-options", "--output", "json"},
 		stepBPAStateList: {"terraform", "state", "list"},
 		stepBPAStateRm:   {"terraform", "state", "rm"},

@@ -7,19 +7,19 @@
 //	tf-local plan-header
 //	    plan の log の1行目（plan した commit と、作業ツリーに未コミットの変更があるか）を出す
 //	tf-local policy-result -namespace <ns> -rego <file> <conftest.json>
-//	tf-local policy-result -policy <dir> [-decl <decl.json> -target reference|env] <conftest.json>
+//	tf-local policy-result -policy <dir> [-decl <decl.json> -target reference|env [-units <file>]] <conftest.json>
 //	    `conftest test -o json` の結果から、名前空間の規則の評価件数と違反を読む。違反が無いのに
 //	    評価が rego の `deny contains` の数でなければ失敗する。-policy は dir の下の rego を走査して、
 //	    package ごとに突き合わせる。-target は、掛けた先（reference の入力か、宣言 env_mock_roots の env の root の入力か）の package だけを突き合わせる
+//	tf-local owned-attrs
+//	    ADR-0601 決定20 の一覧を、層の検査（conftest/hcl/layer）の data の JSON で出す
 //	tf-local sso-login -profile <profile>
 //	    profile の IAM Identity Center の session を、aws sso login を人の端末につないで取り直す
 //
 // 入口の段は、1回の起動で1つの目的の道具（aws か terraform か conftest か bootstrap-check か git）だけを、固定の引数で
 // 起動する（ADR-0702 決定3・24）。人の手元の段は local.go と sso.go、CI の資格情報の段は cicred.go、plan と apply の段は ciflow.go、
-// lock の解除と lock を残す段は cihold.go、drift の検出の段は cidrift.go、所有者が手元から管理アカウントと security・log-archive の
-// root と dev・stg・prd の identity root を apply する段は localapply.go、taint された VPC BPA を state に取り込み直す段は localbpa.go
-// （どちらも v1.0.0 で削除: #141）が持つ。値を決められない入力はすべて失敗し
-// （終了コードは下）、make はその時点で後の段を起動しない。make のレシピに分岐を置かず、判断はすべてここのテストで固定する。
+// lock の解除と lock を残す段は cihold.go、taint された VPC BPA を state に取り込み直す段は cireimport.go、drift の検出の段は cidrift.go
+// が持つ。値を決められない入力はすべて失敗し（終了コードは下）、make はその時点で後の段を起動しない。make のレシピに分岐を置かず、判断はすべてここのテストで固定する。
 //
 // 終了コードは lib/toolrun の取り決めで、対象について否と言えた失敗（plan の失敗、Policy の違反、apply の失敗、
 // lock の衝突など。verdicts）を 1、道具を起動できない・値を決められない・入力を読めない・使い方の誤りを 2 にする。
@@ -68,7 +68,7 @@ var (
 	commitPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-	errUsage            = xerrors.New("❌ usage: tf-local env-unset | plan-header | policy-result ... | sso-login -profile <profile> | local-prepare|local-init|local-plan ... | ci-credentials|ci-assume-denied ... | ci-prepare|ci-init|ci-plan|ci-policy|ci-permissions|ci-bootstrap-close|ci-apply|ci-retry-arm|ci-retry-head|ci-applied-permissions|ci-live-permissions|ci-upload|ci-finish ... | ci-unlock ... | ci-hold-absent|ci-hold-plan|ci-hold-verify ... | ci-drift-target|ci-drift-lock|ci-drift|ci-drift-report ...")
+	errUsage            = xerrors.New("❌ usage: tf-local env-unset | plan-header | policy-result ... | owned-attrs | sso-login -profile <profile> | local-prepare|local-init|local-plan ... | ci-credentials|ci-assume-denied ... | ci-prepare|ci-init|ci-plan|ci-policy|ci-permissions|ci-bootstrap-close|ci-bootstrap-close-vpc|ci-apply|ci-retry-arm|ci-retry-head|ci-applied-permissions|ci-live-permissions|ci-upload|ci-finish ... | ci-unlock ... | ci-hold-absent|ci-hold-plan|ci-hold-verify ... | ci-drift-target|ci-drift-lock|ci-drift|ci-drift-report|ci-drift-records ...")
 	errBackendMissing   = xerrors.New("❌ backend.tf がありません")
 	errProvidersMissing = xerrors.New("❌ providers.tf がありません")
 	errRegionMismatch   = xerrors.New("❌ provider と backend の region が違います")
@@ -115,13 +115,12 @@ var verdicts = []error{
 	errRootCredentials, errStateKeyMissing, errStateKeyMismatch,
 	errPlanFailed, errPlanErrored, errLocalPlan,
 	errCIPolicy, policyresult.ErrViolation, errCIPermissions, errCIApplied, errCILive, bootstrapclose.ErrOrder, bootstrapclose.ErrUncounted,
-	bootstrapclose.ErrImports, bootstrapclose.ErrFirstImport, bootstrapclose.ErrMemberDelete,
+	bootstrapclose.ErrImports, bootstrapclose.ErrFirstImport, bootstrapclose.ErrMemberDelete, errCloseVPCFound,
 	errApplyFailed, errApplyTimeout, errAssumeSucceeded,
 	errLockFresh, errLockForeign, errLockExists,
 	errCIFailed, errCIUnfinish,
 	errDriftFound, errDriftInconclusive,
-	errLocalDirty, errLocalIgnored, errLocalUnreachable, errLocalCaller, errLocalStale, // v1.0.0 で削除: #141
-	errBPANotReady, errBPAState, // v1.0.0 で削除: #141
+	errBPANotReady, errBPAState, errBPAMoved,
 }
 
 func exitCode(err error) int {
@@ -133,6 +132,7 @@ var argCounts = map[string]int{
 	"region":      2,
 	"env-unset":   1,
 	"plan-header": 1,
+	"owned-attrs": 1,
 }
 
 func run(args []string, out io.Writer, d deps) error {
@@ -158,6 +158,8 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = planHeader(d.git)
 	case "policy-result":
 		value, err = runPolicyResult(args[1:], d.readFile)
+	case "owned-attrs":
+		value, err = ownedAttrsJSON(d)
 	case "sso-login":
 		value, err = ssoLogin(args[1:], d, out)
 	case "local-prepare":
@@ -186,6 +188,8 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = ciAppliedPermissionsStep(args[1:], d, out)
 	case "ci-bootstrap-close":
 		value, err = ciBootstrapCloseStep(args[1:], d, out)
+	case "ci-bootstrap-close-vpc":
+		value, err = ciBootstrapCloseVPCStep(args[1:], d, out)
 	case "ci-apply":
 		value, err = ciApplyStep(args[1:], d, out)
 	case "ci-retry-arm":
@@ -204,6 +208,14 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = ciHoldPlanStep(args[1:], d)
 	case "ci-hold-verify":
 		value, err = ciHoldVerifyStep(args[1:], d, out)
+	case "ci-reimport-targets":
+		value, err = ciReimportTargetsStep(args[1:], d, out)
+	case "ci-reimport-check":
+		value, err = ciReimportCheckStep(args[1:], d, out)
+	case "ci-reimport-import":
+		value, err = ciReimportImportStep(args[1:], d, out)
+	case "ci-reimport-show":
+		value, err = ciReimportShowStep(args[1:], d, out)
 	case "ci-drift-target":
 		value, err = ciDriftTargetStep(args[1:], d, out)
 	case "ci-drift-lock":
@@ -212,23 +224,8 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = ciDriftStep(args[1:], d, out)
 	case "ci-drift-report":
 		value, err = ciDriftReportStep(args[1:], d)
-	// 手元の apply の入口の段。 v1.0.0 で削除: #141
-	case "local-tree":
-		value, err = localTreeStep(args[1:], d, out)
-	case "local-seal":
-		value, err = localSealStep(args[1:], d, out)
-	case "local-verify":
-		value, err = localVerifyStep(args[1:], d)
-	case "local-caller":
-		value, err = localCallerStep(args[1:], d)
-	case "local-apply":
-		value, err = localApplyStep(args[1:], d, out)
-	case "local-bpa-check":
-		value, err = localBPACheckStep(args[1:], d, out)
-	case "local-bpa-import":
-		value, err = localBPAImportStep(args[1:], d, out)
-	case "local-bpa-show":
-		value, err = localBPAShowStep(args[1:], d, out)
+	case "ci-drift-records":
+		value, err = ciDriftRecordsStep(args[1:], d)
 	default:
 		return xerrors.Wrap(errUsage, args[0])
 	}

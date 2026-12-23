@@ -7,7 +7,7 @@
 
 ## Context
 
-基盤系アラームの通知先（`ops-notification` が出力する SNS Topic の ARN）は、各ユースケースの入力契約に含める規則がある（`docs/v1.0-plan/scope.md` 第7節）。VPC の外への経路を持たない VPC では、endpoint が AWS の service への唯一の経路である。
+基盤系アラームの通知先（`ops-notification` が出力する SNS Topic の ARN）は、各ユースケースの入力契約に含める規則がある（repository-wide/ADR-0102 (use-case-centric-scope) 決定25）。VPC の外への経路を持たない VPC では、endpoint が AWS の service への唯一の経路である。
 
 interface 型の endpoint は、CloudWatch の namespace `AWS/PrivateLinkEndpoints` に metric を出す。`PacketsDropped` は endpoint が落とした packet の数で、AWS の文書は、その増加が endpoint か endpoint service の不調を示しうるとする。metric が報告されるのは、endpoint が通信を受けた1分だけである。gateway 型の endpoint は metric を出さない。endpoint policy と Security Group による拒否は、どの metric にも出ない。
 

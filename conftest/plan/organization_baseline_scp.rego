@@ -24,7 +24,7 @@ required_policies := statement_policies | {"inspector-scans", "guardduty-enablem
 
 # 文書が Statement を持つ policy。Inspector と GuardDuty の policy の文書は Statement を持たない。
 statement_policies := {
-	"deny-leave-and-close", "deny-root-user", "deny-state-write", "protect-governance-roles", "deny-guardduty-stop",
+	"deny-leave-and-close", "deny-root-user", "deny-state-write", "protect-governance-roles",
 	"deny-baseline-stop", "deny-enable-region", "protect-log-vault",
 	"data-perimeter-prod-resources", "data-perimeter-org-principals", "data-perimeter-prod-principals",
 	"deny-detection-stop",
@@ -39,7 +39,7 @@ guardduty_decl := object.get(ob, "guardduty", null)
 # リージョンの集合は repository-wide/ADR-0209 の写し（data.policy_plan.default_regions。正は modules/default-regions）。
 default_region_list := object.get(object.get(data.policy_plan, "default_regions", {}), "aws", null)
 
-required_ous := {"Workloads", "Prod", "PolicyStaging"}
+required_ous := {"Workloads", "Prod"}
 
 after(address) := c.rc.change.after if {
 	some c in lib.changes
@@ -57,6 +57,14 @@ root_id_known if is_string(root_id)
 attachment_declared(key) if {
 	is_array(declared_targets[key])
 	count(declared_targets[key]) > 0
+}
+
+# 本体だけを置き、どこにも付けない policy（organization-baseline/ADR-0101 決定4）。付け先の並びは空でよい。
+unattached_policies := {"deny-detection-stop"}
+
+attachment_declared(key) if {
+	key in unattached_policies
+	is_array(declared_targets[key])
 }
 
 target_names[id] := name if {
@@ -406,7 +414,7 @@ deny contains msg if {
 	msg := "[PLAN-ORG-04] 宣言 assume_root_task_actions が空です"
 }
 
-state_writer_pattern := `^arn:aws:iam::\*:role/[a-z0-9]+-(security|log-archive|sandbox|dev|stg|prd)-ci-(apply|apply-identity|unlock|unlock-identity)$`
+state_writer_pattern := `^arn:aws:iam::\*:role/[a-z0-9]+-(security|log-archive|dev|stg|prd)-ci-(apply|apply-identity|unlock|unlock-identity)$`
 
 state_write_exceptions := {v | some s in statements("deny-state-write"); some v in lib.as_array(s.Condition.ArnNotLike["aws:PrincipalArn"])}
 
@@ -544,36 +552,14 @@ deny contains msg if {
 	msg := sprintf("[PLAN-ORG-07] RCP %s が %s を拒みます", [key, action])
 }
 
-# 他の Action まで拒むと、sandbox の掃除を妨げる。
-deny contains msg if {
-	some s in statements("deny-guardduty-stop")
-	some a in lib.lower_all(object.get(s, "Action", []))
-	not startswith(a, "guardduty:")
-	msg := sprintf("[PLAN-ORG-08] deny-guardduty-stop が GuardDuty の外の Action %s を拒みます", [a])
-}
-
-deny contains msg if {
-	content("deny-guardduty-stop")
-	not guardduty_stop_shape
-	msg := "[PLAN-ORG-08] deny-guardduty-stop が guardduty:DeleteDetector を拒んでいません"
-}
-
-guardduty_stop_shape if {
-	some s in statements("deny-guardduty-stop")
-	s.Effect == "Deny"
-	"guardduty:deletedetector" in lib.lower_all(object.get(s, "Action", []))
-}
-
-# account-baseline の設定を止める Action（account-baseline/ADR-0201 決定1）。例外の違う Config の Action と、そのほかに分ける（同 決定2）。
-# 既定の VPC と既定の subnet の作成は、主体の例外を持たない3つ目の文で拒む（同 決定7、account-baseline/ADR-0105 決定4）。
+# account-baseline の設定を止める Action（account-baseline/ADR-0201 決定1）。既定の VPC と既定の subnet の作成は、主体の例外を
+# 持たない2つ目の文で拒む（同 決定7、account-baseline/ADR-0105 決定4）。
 baseline_actions := {
-	"config": {
+	"stop": {
+		"access-analyzer:createarchiverule", "access-analyzer:deleteanalyzer", "access-analyzer:updatearchiverule",
 		"config:deleteconfigurationrecorder", "config:deletedeliverychannel", "config:deleteretentionconfiguration",
 		"config:putconfigurationrecorder", "config:putdeliverychannel", "config:putretentionconfiguration",
 		"config:stopconfigurationrecorder",
-	},
-	"other": {
-		"access-analyzer:createarchiverule", "access-analyzer:deleteanalyzer", "access-analyzer:updatearchiverule",
 		"ec2:createvpcblockpublicaccessexclusion", "ec2:disableebsencryptionbydefault",
 		"ec2:modifyvpcblockpublicaccessexclusion", "ec2:modifyvpcblockpublicaccessoptions",
 		"ecr:putregistryscanningconfiguration",
@@ -584,15 +570,15 @@ baseline_actions := {
 	"default_vpc": {"ec2:createdefaultsubnet", "ec2:createdefaultvpc"},
 }
 
-baseline_kind_labels := {"config": "Config", "other": "そのほか", "default_vpc": "既定の VPC の作成"}
+baseline_kind_labels := {"stop": "安全側の設定の停止と変更", "default_vpc": "既定の VPC の作成"}
 
 baseline_default_vpc(s) if baseline_kind(s) == "default_vpc"
 
 # 種類ごとの Action の一覧を持つ account-baseline/ADR-0201 の決定。
-baseline_decisions := {"config": "決定1", "other": "決定1", "default_vpc": "決定7"}
+baseline_decisions := {"stop": "決定1", "default_vpc": "決定7"}
 
 # 主体の例外（ArnNotLike の aws:PrincipalArn）を持つ文の種類。
-baseline_excepted_kinds := {"config", "other"}
+baseline_excepted_kinds := {"stop"}
 
 baseline_statements := lib.as_array(object.get(content("deny-baseline-stop"), "Statement", []))
 
@@ -609,36 +595,25 @@ baseline_kind(s) := kind if {
 
 baseline_exception_list(s) := lib.as_array(object.get(object.get(object.get(s, "Condition", {}), "ArnNotLike", {}), "aws:PrincipalArn", []))
 
-# 期待する例外は、文書の外の値（policy の name の project、plan の sandbox のアカウントの ID）から組む。
+# 期待する例外は、文書の外の値（policy の name の project）から組む。
 baseline_project := m[0][1] if {
 	m := regex.find_all_string_submatch_n(`^([a-z0-9]+)-deny-baseline-stop$`, after(policy_addresses["deny-baseline-stop"]).name, 1)
 }
 
-baseline_sandbox_id := id if {
-	id := after(accounts.sandbox.address).id
-	is_string(id)
-	regex.match(`^[0-9]{12}$`, id)
-}
-
 baseline_apply_roles := {sprintf("arn:aws:iam::*:role/%s-%s-ci-apply", [baseline_project, env]) |
-	some env in {"security", "log-archive", "sandbox", "dev", "stg", "prd"}
+	some env in {"security", "log-archive", "dev", "stg", "prd"}
 } if {
 	baseline_project
 }
 
-baseline_exception_labels := {
-	"config": "メンバーの env の CI の apply の role と sandbox の Config の検証の role",
-	"other": "メンバーの env の CI の apply の role",
-}
+baseline_exception_labels := {"stop": "メンバーの env の CI の apply の role"}
 
-baseline_expected_exceptions("other") := baseline_apply_roles
-
-baseline_expected_exceptions("config") := baseline_apply_roles | {sprintf("arn:aws:iam::%s:role/%s-sandbox-ci-integration-config", [baseline_sandbox_id, baseline_project])}
+baseline_expected_exceptions("stop") := baseline_apply_roles
 
 deny contains msg if {
 	n := count(baseline_statements)
-	n != 3
-	msg := sprintf("[PLAN-ORG-09] deny-baseline-stop の文が %d つです。Config の Action の文と、そのほかの Action の文と、既定の VPC の作成の文の3つだけにしてください", [n])
+	n != 2
+	msg := sprintf("[PLAN-ORG-09] deny-baseline-stop の文が %d つです。安全側の設定の停止と変更の文と、既定の VPC の作成の文の2つだけにしてください", [n])
 }
 
 deny contains msg if {
@@ -682,7 +657,7 @@ baseline_distinct_strings(strings, xs) if {
 deny contains msg if {
 	some i, s in baseline_statements
 	not baseline_kind(s)
-	msg := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action が、Config の Action・そのほかの Action・既定の VPC の作成の Action のうち2つ以上に跨るか、どれも含みません", [i])
+	msg := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action が、安全側の設定の停止と変更の Action と既定の VPC の作成の Action の両方に跨るか、どちらも含みません", [i])
 }
 
 deny contains msg if {
@@ -701,11 +676,11 @@ deny contains msg if {
 deny contains msg if {
 	content("deny-baseline-stop")
 	denied := {a | some s in baseline_statements; some a in baseline_action_set(s)}
-	some a in (((baseline_actions.config | baseline_actions.other) | baseline_actions.default_vpc) - denied)
+	some a in ((baseline_actions.stop | baseline_actions.default_vpc) - denied)
 	msg := sprintf("[PLAN-ORG-09] deny-baseline-stop が %s を拒んでいません", [a])
 }
 
-# 同じ Action が両方の文に在ると、例外の狭い方の文が拒み、Config の検証の role の例外が効かない。
+# 同じ Action が両方の文に在ると、例外の無い既定の VPC の文が CI の apply の role まで拒む。
 deny contains msg if {
 	some i, s in baseline_statements
 	some j, t in baseline_statements
@@ -743,12 +718,6 @@ deny contains msg if {
 		"[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（%s の Action）の例外が、%s の集合と一致しません（余分 %v、不足 %v）",
 		[i, baseline_kind_labels[kind], baseline_exception_labels[kind], got - want, want - got],
 	)
-}
-
-deny contains msg if {
-	content("deny-baseline-stop")
-	not baseline_sandbox_id
-	msg := "[PLAN-ORG-09] deny-baseline-stop の Config の文の例外に要る sandbox のアカウントの ID が、宣言の accounts と plan から12桁に決まりません"
 }
 
 deny contains msg if {
@@ -812,23 +781,25 @@ vault_resources := {
 	"ledger-log-group": sprintf(`^arn:aws:logs:\*:\*:log-group:%s-log-archive-ops-ledger\*$`, [vault_project]),
 	"ledger-delivery-source": sprintf(`^arn:aws:logs:\*:\*:delivery-source:%s-log-archive-ops-ledger\*$`, [vault_project]),
 	"ledger-delivery-destination": sprintf(`^arn:aws:logs:\*:\*:delivery-destination:%s-log-archive-ops-ledger\*$`, [vault_project]),
+	# 手元の経路の記録（ops-ledger/ADR-0105 決定1）。delivery destination と Log Group は CI の経路の記録と共有する。
+	"local-bucket": sprintf(`^arn:aws:s3:::%s-log-archive-ops-local-\*$`, [vault_project]),
+	"local-alias": sprintf(`^arn:aws:kms:\*:\*:alias/%s-log-archive-ops-local\*$`, [vault_project]),
+	"local-delivery-source": sprintf(`^arn:aws:logs:\*:\*:delivery-source:%s-log-archive-ops-local\*$`, [vault_project]),
 }
 
-# 記録の種類は、保管庫の同じ種類と同じ Action と条件で拒む。
-vault_ledger_kinds := {
-	"bucket": "ledger-bucket", "alias": "ledger-alias", "log-group": "ledger-log-group",
-	"delivery-source": "ledger-delivery-source", "delivery-destination": "ledger-delivery-destination",
+# 記録の種類は、保管庫の同じ種類（値）と同じ Action と条件で拒む。
+vault_record_kinds := {
+	"ledger-bucket": "bucket", "ledger-alias": "alias", "ledger-log-group": "log-group",
+	"ledger-delivery-source": "delivery-source", "ledger-delivery-destination": "delivery-destination",
+	"local-bucket": "bucket", "local-alias": "alias", "local-delivery-source": "delivery-source",
 }
 
-vault_base_kind(kind) := base if {
-	some base, k in vault_ledger_kinds
-	k == kind
-}
+vault_base_kind(kind) := vault_record_kinds[kind]
 
-vault_base_kind(kind) := kind if not kind in {k | some k in vault_ledger_kinds}
+vault_base_kind(kind) := kind if not vault_record_kinds[kind]
 
 # 鍵は alias の条件で名指す（audit-evidence/ADR-0105 決定4）。
-vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger"}}
+vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger", "ops-local"}}
 
 vault_ci_apply := sprintf("arn:aws:iam::%s:role/%s-log-archive-ci-apply", [log_archive_account_id, vault_project])
 
@@ -934,7 +905,7 @@ vault_denied contains [a, kind] if {
 	some a in lib.lower_all(object.get(s, "Action", []))
 }
 
-vault_required := vault_audit_required | {[pair[0], vault_ledger_kinds[pair[1]]] | some pair in vault_audit_required; vault_ledger_kinds[pair[1]]}
+vault_required := vault_audit_required | {[pair[0], kind] | some pair in vault_audit_required; some kind, base in vault_record_kinds; base == pair[1]}
 
 deny contains msg if {
 	content("protect-log-vault")
@@ -1087,7 +1058,7 @@ detection_key_aliases := {
 	"notification-key": sprintf("alias/%s-security-sec-guardduty-*", [detection_project]),
 }
 
-# Resource "*" の文が拒んでよいサービス。ほかのサービスの Action を拒むと、sandbox の掃除を妨げる。
+# Resource "*" の文が拒んでよいサービス。ほかのサービスの Action を拒むと、検知と無関係な操作まで止める。
 detection_wildcard_services := {"guardduty", "inspector2", "macie2", "securityhub", "config"}
 
 detection_required contains [a, "any"] if {
@@ -1108,15 +1079,18 @@ detection_required contains [a, "any"] if {
 		"macie2:updatefindingsfilter", "macie2:updatemaciesession", "macie2:updatemembersession",
 		"macie2:updateorganizationconfiguration", "macie2:updateresourceprofile", "macie2:updateresourceprofiledetections",
 		"macie2:updatesensitivityinspectiontemplate",
-		"securityhub:batchdisablestandards", "securityhub:batchupdateautomationrules",
-		"securityhub:batchupdatestandardscontrolassociations", "securityhub:createautomationrule",
-		"securityhub:createfindingaggregator", "securityhub:deleteconfigurationpolicy", "securityhub:deletefindingaggregator",
-		"securityhub:deletemembers", "securityhub:disableimportfindingsforproduct", "securityhub:disablesecurityhub",
-		"securityhub:disassociatefromadministratoraccount", "securityhub:disassociatefrommasteraccount",
-		"securityhub:disassociatemembers", "securityhub:enablesecurityhub", "securityhub:startconfigurationpolicydisassociation",
-		"securityhub:updateconfigurationpolicy", "securityhub:updatefindingaggregator",
-		"securityhub:updateorganizationconfiguration", "securityhub:updatesecuritycontrol",
-		"securityhub:updatesecurityhubconfiguration", "securityhub:updatestandardscontrol",
+		"securityhub:batchdisablestandards", "securityhub:batchenablestandards",
+		"securityhub:batchupdateautomationrules", "securityhub:batchupdatestandardscontrolassociations",
+		"securityhub:createautomationrule", "securityhub:createfindingaggregator", "securityhub:createmembers",
+		"securityhub:deleteconfigurationpolicy", "securityhub:deletefindingaggregator",
+		"securityhub:deletemembers", "securityhub:disableimportfindingsforproduct",
+		"securityhub:disablesecurityhub", "securityhub:disassociatefromadministratoraccount",
+		"securityhub:disassociatefrommasteraccount", "securityhub:disassociatemembers",
+		"securityhub:enableimportfindingsforproduct", "securityhub:enablesecurityhub",
+		"securityhub:startconfigurationpolicydisassociation", "securityhub:updateconfigurationpolicy",
+		"securityhub:updatefindingaggregator", "securityhub:updateorganizationconfiguration",
+		"securityhub:updatesecuritycontrol", "securityhub:updatesecurityhubconfiguration",
+		"securityhub:updatestandardscontrol",
 		"config:deleteconfigurationaggregator", "config:putconfigurationaggregator",
 	}
 }
@@ -1489,12 +1463,23 @@ deny contains msg if {
 	msg := sprintf("[PLAN-ORG-13] %s の %s の %s に重複があります", [inspector_key, name, k])
 }
 
+# sample:replace-begin
 deny contains msg if {
 	some name, v in scan_entries
 	xs := assigned(v, "disable_in_regions")
-	count(xs) > 0
-	msg := sprintf("[PLAN-ORG-13] %s の %s の disable_in_regions が空ではありません（%v）", [inspector_key, name, xs])
+	got := {x | some x in xs}
+	got != wanted_disable_regions(name)
+	msg := sprintf("[PLAN-ORG-13] %s の %s の disable_in_regions が %v と違います（余分 %v、不足 %v）", [inspector_key, name, sort(wanted_disable_regions(name)), sort(got - wanted_disable_regions(name)), sort(wanted_disable_regions(name) - got)])
 }
+
+# sample:replace-with
+# = deny contains msg if {
+# = 	some name, v in scan_entries
+# = 	xs := assigned(v, "disable_in_regions")
+# = 	count(xs) > 0
+# = 	msg := sprintf("[PLAN-ORG-13] %s の %s の disable_in_regions が空ではありません（%v）", [inspector_key, name, xs])
+# = }
+# sample:replace-end
 
 region_set := {r | some r in default_region_list}
 
@@ -1506,15 +1491,49 @@ wanted_regions(name) := declared_used_regions - code_unavailable if name == spri
 
 wanted_regions(name) := declared_used_regions if name != sprintf("%s.%s", [code_parent, code_key])
 
+# sample:begin
+# このリポジトリの開発に使う組織では、月に1回の点検の間のほかは、有効にするリージョンを無効にするリージョンへ移す
+# （security-tooling/ADR-0401 の「このリポジトリの運用（公式推奨からの逸脱）」）。文書が止める形かは、scan type の
+# すべての有効にするリージョンが空であることで読む。止める形と点検の間の形のどちらかちょうどを受け、混在を拒む。
+inspector_off if {
+	count(scan_entries) > 0
+	every _, v in scan_entries {
+		count(assigned(v, "enable_in_regions")) == 0
+	}
+}
+
+wanted_enable_regions(name) := set() if inspector_off
+
+wanted_enable_regions(name) := wanted_regions(name) if not inspector_off
+
+wanted_disable_regions(name) := wanted_regions(name) if inspector_off
+
+wanted_disable_regions(name) := set() if not inspector_off
+
+# sample:end
+
+# sample:replace-begin
 deny contains msg if {
 	count(declared_used_regions) > 0
 	inspector_decl_valid
 	some name, v in scan_entries
 	xs := assigned(v, "enable_in_regions")
 	got := {x | some x in xs}
-	got != wanted_regions(name)
-	msg := sprintf("[PLAN-ORG-13] %s の %s の enable_in_regions が %v と違います（余分 %v、不足 %v）", [inspector_key, name, wanted_regions(name), got - wanted_regions(name), wanted_regions(name) - got])
+	got != wanted_enable_regions(name)
+	msg := sprintf("[PLAN-ORG-13] %s の %s の enable_in_regions が %v と違います（余分 %v、不足 %v）", [inspector_key, name, sort(wanted_enable_regions(name)), sort(got - wanted_enable_regions(name)), sort(wanted_enable_regions(name) - got)])
 }
+
+# sample:replace-with
+# = deny contains msg if {
+# = 	count(declared_used_regions) > 0
+# = 	inspector_decl_valid
+# = 	some name, v in scan_entries
+# = 	xs := assigned(v, "enable_in_regions")
+# = 	got := {x | some x in xs}
+# = 	got != wanted_regions(name)
+# = 	msg := sprintf("[PLAN-ORG-13] %s の %s の enable_in_regions が %v と違います（余分 %v、不足 %v）", [inspector_key, name, wanted_regions(name), got - wanted_regions(name), wanted_regions(name) - got])
+# = }
+# sample:replace-end
 
 deny contains msg if {
 	strings_nonempty(default_region_list)
@@ -1581,24 +1600,63 @@ deny contains msg if {
 	msg := sprintf("[PLAN-ORG-14] %s のブロック %v が使うリージョン %v と違います（余分 %v、不足 %v）", [guardduty_key, got, declared_used_regions, got - declared_used_regions, declared_used_regions - got])
 }
 
-# 値は @@assign の enabled だけ。disabled と子の policy の演算子の制限は置かない（security-tooling/ADR-0402 決定4）。
+# sample:begin
+# このリポジトリの開発に使う組織では、prd に計算資源を置くまで、どのブロックも保護プランと agent の管理をすべて disabled で
+# 書く（security-tooling/ADR-0402 の「このリポジトリの運用（公式推奨からの逸脱）」）。ブロックごとに、すべて enabled の形か
+# すべて disabled の形のどちらかちょうどを受け、ブロックの間の混在を拒む。
+disabled_status := {"status": {"@@assign": "disabled"}}
+
+guardduty_block_off := object.union(
+	{f: disabled_status | some f in guardduty_decl.features},
+	{"runtime_monitoring": object.union(disabled_status, {"additional_configuration": {a: disabled_status | some a in guardduty_decl.runtime_agents}})},
+)
+
+guardduty_mode_of(b) := "on" if b == guardduty_block
+
+guardduty_mode_of(b) := "off" if b == guardduty_block_off
+
+guardduty_modes := {m | some _, b in guardduty_enablement; m := guardduty_mode_of(b)}
+
+# sample:end
+
+# sample:replace-begin
+# 値は @@assign の enabled だけか、disabled だけ。子の policy の演算子の制限は置かない（security-tooling/ADR-0402 決定4）。
 deny contains msg if {
 	guardduty_decl_valid
 	is_object(guardduty_enablement)
 	some region, block in guardduty_enablement
 	block != guardduty_block
-	msg := sprintf("[PLAN-ORG-14] %s の %s のブロックが、宣言の保護プランと agent の管理をすべて @@assign の enabled で持つ形と違います", [guardduty_key, region])
+	block != guardduty_block_off
+	msg := sprintf("[PLAN-ORG-14] %s の %s のブロックが、宣言の保護プランと agent の管理をすべて @@assign の enabled で持つ形とも、すべて disabled で持つ形とも違います", [guardduty_key, region])
 }
 
+deny contains msg if {
+	guardduty_decl_valid
+	is_object(guardduty_enablement)
+	count(guardduty_modes) > 1
+	msg := sprintf("[PLAN-ORG-14] %s のブロックの間で enabled と disabled が混ざっています", [guardduty_key])
+}
+
+# sample:replace-with
+# = # 値は @@assign の enabled だけ。disabled と子の policy の演算子の制限は置かない（security-tooling/ADR-0402 決定4）。
+# = deny contains msg if {
+# = 	guardduty_decl_valid
+# = 	is_object(guardduty_enablement)
+# = 	some region, block in guardduty_enablement
+# = 	block != guardduty_block
+# = 	msg := sprintf("[PLAN-ORG-14] %s の %s のブロックが、宣言の保護プランと agent の管理をすべて @@assign の enabled で持つ形と違います", [guardduty_key, region])
+# = }
+# sample:replace-end
+
 # 使うリージョンの外への要求の拒否（repository-wide/ADR-0209、organization-baseline/ADR-0101）。宣言 unused_regions の
-# not_actions は AWS の例の SCP の NotAction、used_regions は使うリージョン。
+# not_actions は organization-baseline/ADR-0101 決定12 の NotAction（AWS の例の SCP の一覧と chatbot:*）、used_regions は使うリージョン。
 unused_regions := object.get(ob, "unused_regions", {})
 
 declared_used_regions := {r | some r in lib.as_array(object.get(unused_regions, "used_regions", []))}
 
 declared_not_actions := {a | some a in lib.as_array(object.get(unused_regions, "not_actions", []))}
 
-unused_exception_pattern := `^arn:aws:iam::([0-9]{12}):role/([a-z0-9]+)-(security|log-archive|sandbox|dev|stg|prd)-ci-(plan|apply)$`
+unused_exception_pattern := `^arn:aws:iam::([0-9]{12}):role/([a-z0-9]+)-(security|log-archive|dev|stg|prd)-ci-(plan|apply)$`
 
 deny contains msg if {
 	not is_object(unused_regions)
@@ -1712,7 +1770,7 @@ deny contains msg if {
 deny contains msg if {
 	some s in unused_regions_statements
 	not unused_regions_exceptions(s)
-	msg := "[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が、1つの project の、メンバーの env（security・log-archive・sandbox・dev・stg・prd）の CI の plan と apply の role の、アカウントの ID を持つ ARN のちょうど12と、v1.0.0 までは同じ env の break-glass の role の6つではありません"
+	msg := "[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が、1つの project の、メンバーの env（security・log-archive・dev・stg・prd）の CI の plan と apply の role の、アカウントの ID を持つ ARN のちょうど10と、立ち上げの中の env（plan に deny-bootstrap-role の付与が無い env）の break-glass の role の和集合と、重複なく一致しません"
 }
 
 unused_regions_exception_projects contains m[2] if {
@@ -1746,30 +1804,32 @@ unused_regions_exceptions(s) if {
 	values := lib.as_array(c["aws:PrincipalArn"])
 	ci := [v | some v in values; regex.match(unused_exception_pattern, v)]
 	parts := {[m[2], m[3], m[4]] | some v in ci; m := regex.find_all_string_submatch_n(unused_exception_pattern, v, 1)[0]}
-	count(parts) == 12
-	count(ci) == 12
+	count(parts) == 10
+	count(ci) == 10
 	count({x[0] | some x in parts}) == 1
 
 	# CI の role の形でない例外は、宣言の追加の例外とちょうど同じ集合で、件数も同じ。
 	{v | some v in values; not regex.match(unused_exception_pattern, v)} == unused_extra_exceptions
-	count(values) == 12 + count(unused_extra_exceptions)
+	count(values) == 10 + count(unused_extra_exceptions)
 }
 
-# CI の role のほかの例外。v1.0.0 で但し書きの行を消すと空に戻り、例外は CI の role の 12 だけになる。
-default unused_extra_exceptions := set()
+# CI の role のほかの例外。立ち上げの中の env の break-glass の role（organization-baseline/ADR-0101 決定9）の、
+# 宣言のアカウントの ID と plan の break-glass の role の path と名前から組んだ ARN。
+unused_extra_exceptions contains v if some v in unused_bootstrap_break_glass
 
-# v1.0.0 までは、メンバーの env の break-glass の role の6つ（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
-# env ごとの宣言のアカウントの ID と、plan の break-glass の role の path と名前で組む。 v1.0.0 で削除: #141
-unused_extra_exceptions := want if { # v1.0.0 で削除: #141
-	role := after(object.get(break_glass, "role", "")) # v1.0.0 で削除: #141
-	want := {sprintf("arn:aws:iam::%s:role%s%s", [declared_account_id(env), role.path, role.name]) | some env in ["security", "log-archive", "sandbox", "dev", "stg", "prd"]} # v1.0.0 で削除: #141
-	count(want) == 6 # v1.0.0 で削除: #141
-} # v1.0.0 で削除: #141
+unused_bootstrap_break_glass := {sprintf("arn:aws:iam::%s:role%s%s", [declared_account_id(env), role.path, role.name]) |
+	role := after(object.get(break_glass, "role", ""))
+	some env in unused_bootstrapping_envs
+}
 
-# 6つを組めないと、追加の例外は既定の空になり、CI の role の 12 だけの文も通るので、組めないことを落とす。 v1.0.0 で削除: #141
-deny contains "[PLAN-ORG-15] v1.0.0 までの break-glass の role の例外の6つを、宣言のアカウントの ID と plan の break-glass の role の path と名前から組めません" if unused_break_glass_missing # v1.0.0 で削除: #141
+# 立ち上げの中の env の ARN を組めない（アカウントの ID か role の path と名前が plan で決まらない）と、期待の集合も縮み、
+# その env の分の欠けた文が通るので、組めた数が立ち上げの中の env の数と違うことを落とす。
+deny contains "[PLAN-ORG-15] 立ち上げの中の env の break-glass の role の例外を、宣言のアカウントの ID と plan の break-glass の role の path と名前から、env ごとに1つずつ組めません" if unused_bootstrap_break_glass_missing
 
-unused_break_glass_missing if count([s | some s in unused_regions_statements]) * (6 - count(unused_extra_exceptions)) != 0 # v1.0.0 で削除: #141
+unused_bootstrap_break_glass_missing if count([s | some s in unused_regions_statements]) * (count(unused_bootstrapping_envs) - count(unused_bootstrap_break_glass)) != 0
+
+# 立ち上げの中の env は、宣言のメンバーの env のうち、plan に deny-bootstrap-role の付与が無い env とする。
+unused_bootstrapping_envs := {env | some env in {"security", "log-archive", "dev", "stg", "prd"}; not env in attached_targets("deny-bootstrap-role")}
 
 declared_account_id(env) := after(accounts[env].address).id
 

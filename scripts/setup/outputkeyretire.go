@@ -25,6 +25,8 @@ const (
 	retireStatementSid   = "BreakGlassKeyRetire"
 	recoveryStatementSid = "BreakGlassKeyRecovery"
 	manageOutputKeySid   = "ManageOutputKey"
+	// keyPendingWindowDays は、鍵の削除の待ちの日数。modules/kms と払い出しの鍵の deletion_window_in_days と同じ。
+	keyPendingWindowDays = "30"
 	// retireBackupDir は、払い出しの鍵の、文を足す前の Key Policy の控えを置く、リポジトリの tmp/ の下の directory。
 	retireBackupDir   = "tmp/owner/b3-retire"
 	keyStateEnabled   = "Enabled"

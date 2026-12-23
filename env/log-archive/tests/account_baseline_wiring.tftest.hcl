@@ -14,7 +14,7 @@ mock_provider "aws" {
     defaults = { id = "o-abcdefghij", master_account_id = "222222222222" }
   }
   mock_data "aws_ssm_parameter" {
-    defaults = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\",\"sandbox\":\"777777777777\"}" }
+    defaults = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\"}" }
   }
   mock_data "aws_regions" {
     defaults = { names = ["ap-northeast-1", "us-east-1"] }
@@ -44,6 +44,13 @@ override_data {
   values = {
     value = "{\"name\":\"Security Team\",\"title\":\"Security\",\"email_address\":\"security@example.com\",\"phone_number\":\"+81 3 0000 0000\"}"
   }
+}
+
+
+# 記録の Bucket の配線は ops_ledger_wiring.tftest.hcl が見る。この file の mock は env の間でアカウントの ID が重なり、
+# 各 env の break-glass の role が2つの env の書き手に重なるので、ops-ledger の入力の検査が落ちる。
+override_module {
+  target = module.ops_ledger
 }
 
 run "config_delivery_is_the_audit_evidence_output" {

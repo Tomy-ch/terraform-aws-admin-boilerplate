@@ -48,6 +48,7 @@ locals {
       ] : s if local.ops_ledger_bucket_arn != null],
       [for s in [{ Sid = "UseLedgerKey", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.ops_ledger_key_arn, Condition = local.ops_ledger_key_condition.apply }] : s if local.ops_ledger_key],
       local.ops_read_statements,
+      [for s in [{ Sid = "DeleteMigrationTopics", Effect = "Allow", Action = "sns:DeleteTopic", Resource = [for n in var.ops_topic_deletions : "arn:${data.aws_partition.current.partition}:sns:${local.regional_arn_suffix}:${n}"] }] : s if length(var.ops_topic_deletions) > 0],
     )
     ops_verify = concat(
       [for s in [
@@ -71,7 +72,7 @@ locals {
     Condition = { StringNotEquals = { "aws:RequestedRegion" = local.ops_regions } }
   }]) }
 
-  # identity root の plan と refresh が、記録の鍵の ARN を alias の ARN から引く（決定27）。log-archive の鍵の ID は入力に
+  # identity root の plan と refresh が、記録の鍵の ARN を alias の ARN から引く（決定24）。log-archive の鍵の ID は入力に
   # 持たないので、要求の alias の名前で限る（決定17 の DescribeLogArchiveKeys と同じ形）。
   ops_ledger_describe_statements = [for id in compact([var.log_archive_account_id]) : {
     Sid       = "DescribeOpsLedgerKey"
@@ -85,25 +86,29 @@ locals {
   # `s3:BypassGovernanceRetention` は与えない（決定17・27）。
   ops_ledger_name       = "${var.name_prefix}-ops-ledger"
   ops_ledger_access_log = "${local.ops_ledger_name}-access-log"
+  # 手元の経路の記録の Bucket と鍵（repository-wide/ADR-0606 決定16、ops-ledger/ADR-0001 決定3）。Log Group と配送先は CI の経路と共有する。
+  ops_local_name         = "${var.name_prefix}-ops-local"
+  ops_local_access_log   = "${local.ops_local_name}-access-log"
+  ops_ledger_bucket_arns = [coalesce(local.ops_ledger_bucket_arn, "-"), "arn:${data.aws_partition.current.partition}:s3:::${local.project}-log-archive-ops-local-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"]
   ops_ledger_manage_statements = [for st in [
     {
       Sid       = "CreateOpsLedgerBucket"
       Effect    = "Allow"
       Action    = "s3:CreateBucket"
-      Resource  = local.ops_ledger_bucket_arn
+      Resource  = local.ops_ledger_bucket_arns
       Condition = { StringEquals = { "s3:x-amz-bucket-namespace" = "account-regional" } }
     },
     # Object Lock を有効にした CreateBucket は s3:PutBucketObjectLockConfiguration も要する。s3:AllowVendedLogDeliveryForResource は、
     # Bucket を配送元にする logs:PutDeliverySource が要する。
-    { Sid = "ConfigureOpsLedgerBucket", Effect = "Allow", Action = sort(concat(local.bucket_configure_actions, ["s3:AllowVendedLogDeliveryForResource", "s3:PutBucketObjectLockConfiguration", "s3:PutLifecycleConfiguration"])), Resource = local.ops_ledger_bucket_arn },
+    { Sid = "ConfigureOpsLedgerBucket", Effect = "Allow", Action = sort(concat(local.bucket_configure_actions, ["s3:AllowVendedLogDeliveryForResource", "s3:PutBucketObjectLockConfiguration", "s3:PutLifecycleConfiguration"])), Resource = local.ops_ledger_bucket_arns },
     {
       Sid      = "ManageOpsLedgerKeyAliases"
       Effect   = "Allow"
       Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-      Resource = [for n in [local.ops_ledger_name, local.ops_ledger_access_log] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${n}"]
+      Resource = [for n in [local.ops_ledger_name, local.ops_local_name, local.ops_ledger_access_log] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${n}"]
     },
   ] : st if local.object_lock_configurable]
   ops_ledger_read_statements = [for st in [
-    { Sid = "ReadOpsLedgerBucket", Effect = "Allow", Action = sort(concat(local.bucket_read_actions, ["s3:ListBucket"])), Resource = local.ops_ledger_bucket_arn },
+    { Sid = "ReadOpsLedgerBucket", Effect = "Allow", Action = sort(concat(local.bucket_read_actions, ["s3:ListBucket"])), Resource = local.ops_ledger_bucket_arns },
   ] : st if local.object_lock_configurable]
 }

@@ -41,9 +41,7 @@ make setup-ops-notification-chatbot-role-check PROFILE=<そのアカウントの
 
 ### 3.2 Chatbot に Slack の workspace を認可する
 
-Chatbot は us-west-2 に在り、使うリージョンの外である。管理アカウントでは、`organization_admin` の permission set も使うリージョンの外の要求を拒むので（repository-wide/ADR-0209 決定9）、3.2・3.3 手順1・3.4 手順2 は管理アカウントの break-glass の role（その profile を `PROFILE` に渡す）で行う。メンバーのアカウントでは、使うリージョンの外への要求を SCP（`deny-enable-region`）が拒む。
-
-v1.0.0 まで、メンバーのアカウントでも、同じ手順をそのアカウントの break-glass の role で行う。この role は、使うリージョンの外への要求の拒否の例外である（organization-baseline/ADR-0101 決定9 の但し書き）。 <!-- v1.0.0 で削除: #141 -->
+Chatbot は us-west-2 に在り、使うリージョンの外である。使うリージョンの外への要求の拒否は、管理アカウントの `organization_admin` の permission set（repository-wide/ADR-0209 決定9）もメンバーの SCP（`deny-enable-region`）も `chatbot:*` を `NotAction` に持ち、Chatbot の API を拒まない（organization-baseline/ADR-0101 決定12）。管理アカウントでは、3.2・3.3 手順1・3.4 手順2 を `organization_admin`（その profile を `PROFILE` に渡す）で行う。メンバーのアカウントへの割当は書き込みの権限を持たないので、3.2 と 3.4 手順2 はそのアカウントの break-glass の role で、3.3 手順1 は割当の `read_only` の profile で行う（[`member-bootstrap.md`](member-bootstrap.md) の 3.5）。
 
 1. そのアカウントのコンソールで、「Amazon Q Developer in chat applications」（旧 AWS Chatbot）を開く
 2. 「チャットクライアント」で「Slack」を選び、「クライアントを設定」を押す（日本語のコンソールでの表記）
@@ -81,21 +79,23 @@ v1.0.0 まで、メンバーのアカウントでも、同じ手順をそのア�
 4. 1通も届かなければ、3.2 の認可と、3.3 の ID と招待を見直す
 5. 2通のうち片方だけ届かなければ、届かない region の Topic・鍵・schedule を見る。手順は [`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md) の「心拍が来なかったときに見るもの」
 
-## 4. us-east-1 の Topic を置かなくなったアカウントの撤去
+## 4. 旧い us-east-1 の Topic の撤去の残りの確かめ
 
-us-east-1 の Topic・鍵・心拍は、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（[ops-notification/ADR-0001](../../usecases/ops-notification/docs/adr/0001-topic-per-account-in-workload-root.md) 決定1）。置いていたアカウントが置かなくなると、CI の apply は us-east-1 の心拍の schedule と Chatbot の購読を消し、us-east-1 の Topic・Topic Policy・鍵・Key Policy・alias を、消さずに state から外す。CI の apply の role は鍵と Topic を消せない（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定18）。残った資源は、所有者が各アカウントの break-glass の role で消す。
+このリポジトリの env の workload root は、us-east-1 の Topic を置かない（`notify_global_metric_alarms = false`）。us-east-1 にしか出ない metric の alarm を持つ usecase を呼ばないことは、`RT108` が見る（[`conftest/hcl/root/README.md`](../../conftest/hcl/root/README.md)）。
 
-1. 対象のアカウントの workload root の CI の apply が済み、state から外れたことを確かめる。apply の結果の全文で、us-east-1 の Topic・鍵・Key Policy が `forget`、心拍の us-east-1 の schedule と schedule group が削除になっていることを見る
-2. 次の入口で、各アカウントの対象を読む。書かない。env と、そのアカウントの break-glass の role の profile の組を、空白で区切って並べる
+いまの呼び出し（`module.us_east_1_alarm_topic`）では、置いていたアカウントが置かなくなる移り（true から false）を、CI の apply は通せない。false にした plan は、鍵・Key Policy・Topic の削除で `PLAN-STATE-01` が落とす。
 
-   ```sh
-   make setup-ops-notification-us-east-1-retire PROFILES="admin=<profile> security=<profile> log-archive=<profile> dev=<profile> stg=<profile> prd=<profile>"
-   ```
+置く条件を持つ前の呼び出し（`module.us_east_1_topic`）が置いた us-east-1 の Topic と alias の有無と、そこから引ける鍵の状態を、次の入口で読む。書かない。env と、そのアカウントの break-glass の role の profile の組を、空白で区切って並べる。
 
-   入口は、アカウントごとに次を確かめてから、us-east-1 の Topic と alias の有無と、鍵の状態を出す。どれかに外れれば、そのアカウントで止まる
-   - env の root が us-east-1 の Topic を置かない（`notify_global_metric_alarms = false`）
-   - 資格情報が、そのアカウントの `<project>-break-glass` の role のセッションである
-   - 資格情報のアカウントが、組織のメンバーアカウントの ID の一覧で env に当たるアカウントで、provider の region の Topic が在る
-   - CI の apply が済んでいる（心拍の us-east-1 の schedule group が無く、Chatbot の構成が us-east-1 の Topic を購読していない）
-3. 出た対象を確かめてから、同じ入口に `APPLY=1` を付けて打つ。アカウントごとに project の名前の入力を求め、us-east-1 の Topic の暗号化の鍵の削除を 30 日の待ちで予約し、Topic を消し、alias を消す。alias が Topic の鍵と別の鍵を指していれば、何も消さずに止まる。PROFILES の組に1つでも形の誤りがあれば、どのアカウントにも打たない。途中で止まれば、同じ入口をやり直す（鍵の予約を先に、alias を最後にするので、やり直しが残った Topic か alias から鍵を引ける。30 日の待ちを過ぎて鍵が消えた後のやり直しも、残った Topic と alias を消す）
-4. break-glass の role を使ったことを Pull Request に記録する。鍵は 30 日の後に消える。削除の待ちの間は課金されない
+```sh
+make setup-ops-notification-us-east-1-retire PROFILES="admin=<profile> security=<profile> log-archive=<profile> dev=<profile> stg=<profile> prd=<profile>"
+```
+
+入口は、アカウントごとに次を確かめてから、us-east-1 の Topic と alias の有無と、鍵の状態を出す。どれかに外れれば、そのアカウントで止まる。
+
+- env の root が us-east-1 の Topic を置かない
+- 資格情報が、そのアカウントの `<project>-break-glass` の role のセッションである
+- 資格情報のアカウントが、組織のメンバーアカウントの ID の一覧で env に当たるアカウントで、provider の region の Topic が在る
+- CI の apply が済んでいる（心拍の us-east-1 の schedule group が無く、Chatbot の構成が us-east-1 の Topic を購読していない）
+
+Topic と alias がどちらも無ければ成功で終わる。どちらかが残っていれば失敗で終わり、所有者が残りを確かめる。

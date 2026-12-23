@@ -21,6 +21,7 @@ const (
 	usecaseFile         = "main.tf"
 	accountsFile        = "internal/organization/accounts.tf"
 	ouFile              = "internal/organization/main.tf"
+	policiesFile        = "internal/organization/policies.tf"
 	breakGlassNameLocal = "break_glass_role_name"
 )
 

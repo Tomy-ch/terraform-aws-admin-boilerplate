@@ -1,10 +1,10 @@
 # image-registry
 
-発火側（GBp を使うアプリケーションの CI）が push するコンテナイメージを、1つの環境アカウントに保管するユースケース。ECR の private repository と、発火側が assume する push の role を持つ。常駐層であり（`docs/v1.0-plan/scope.md` 第10.2節）、各環境アカウント（dev / stg / prd）の workload root から呼ばれる（#94。共有基盤用のアカウントは設けない）。
+発火側（GBp を使うアプリケーションの CI）が push するコンテナイメージを、1つの環境アカウントに保管するユースケース。ECR の private repository と、発火側が assume する push の role を持つ。アプリケーションの有無に関わらずアカウントに置く層であり、各環境アカウント（dev / stg / prd）の workload root から呼ばれる（#94。共有基盤用のアカウントは設けない）。
 
 ## 解決する問題
 
-Task 定義が digest で指定するイメージ（`docs/v1.0-plan/scope.md` 第9.4節）の置き場が要る。置き場には次が要る。
+Task 定義が digest で指定するイメージ（[ADR-0601](../../docs/adr/0601-change-delivery-path.md) 決定20-23）の置き場が要る。置き場には次が要る。
 
 - 同じタグが別のイメージを指さないこと（不変タグ）
 - push の時点と、その後に公開された脆弱性でイメージが調べられること
@@ -42,7 +42,7 @@ AWS のマネージドサービス（ECR）だけで、コードを実行しな�
 | `project_repositories` | `project_repositories` の token ごと、論理名ごとの `arn` と `url`。使い方は `repositories` と同じ |
 | `project_publisher_role_arns` | `project_repositories` の token ごと、論理名ごとの push の role の ARN |
 
-ログの所在は持たない。ECR は Log Group を持たず、API の記録は CloudTrail（`security-tooling`、`audit-evidence`）が持つ。基盤系アラームの通知先も受けない。基盤系アラームの対象となる metric を持たないためである（`docs/v1.0-plan/scope.md` 第7節）。
+ログの所在は持たない。ECR は Log Group を持たず、API の記録は CloudTrail（`security-tooling`、`audit-evidence`）が持つ。基盤系アラームの通知先も受けない。基盤系アラームの対象となる metric を持たないためである（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）。
 
 ### 供給契約（発火側の責務）
 
@@ -158,5 +158,5 @@ Security の道具の抑止（[ADR-0501](../../docs/adr/0501-development-tooling
 
 ## 版
 
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` と `override_resource` の要求であり、実行して確かめるのは `mise.toml` の版だけである
-- AWS Provider は `>= 6.68.0, < 7.0.0`。reference の lock の版は `providers/` の正本が持つ
+- Terraform は `>= 1.9.0, < 2.0.0`。下限は、variable の validation がほかの変数（`project_repositories` の validation が読む `project`）を読むことの要求である（1.9.0 から）。reference の宣言は、テストの `override_during`（1.11.0 から）の要求で `>= 1.11.0`
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ

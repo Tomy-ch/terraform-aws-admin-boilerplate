@@ -11,7 +11,8 @@ import (
 
 const manifestFormat = 1
 
-// manifest は、承認の単位です（ADR-0606 決定3-5）。鍵の順は構造体の宣言の順で固定し、資格情報を含めない。
+// manifest は、承認の単位です（ADR-0606 決定3-5）。鍵の順は構造体の宣言の順で固定し、資格情報を含めない。Local は手元の
+// 経路の manifest だけが持ち（ADR-0606 決定19）、CI の経路の manifest は鍵ごと書かない（同じ format で字面が変わらない）。
 type manifest struct {
 	Format          int               `json:"format"`
 	ExecutionID     string            `json:"execution_id"`
@@ -31,6 +32,7 @@ type manifest struct {
 	Created         string            `json:"created"`
 	Expires         string            `json:"expires"`
 	PlanSession     planSessionRecord `json:"plan_session"`
+	Local           *localBasis       `json:"local,omitempty"`
 	Lines           []manifestLine    `json:"lines"`
 }
 

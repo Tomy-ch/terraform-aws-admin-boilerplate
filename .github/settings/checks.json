@@ -29,6 +29,16 @@
       "required": true
     },
     {
+      "name": "promotion-compat",
+      "workflow": "promotion-compat.yaml",
+      "paths": [],
+      "scope": "pr",
+      "required": true,
+      "bases": [
+        "line"
+      ]
+    },
+    {
       "name": "hygiene",
       "workflow": "hygiene.yaml",
       "paths": [],
@@ -99,6 +109,30 @@
       "required": true
     },
     {
+      "name": "aws-cli-signature",
+      "workflow": "aws-cli-signature.yaml",
+      "paths": [
+        ".github/actions/go-modules/**",
+        ".github/workflows/aws-cli-signature.yaml",
+        ".github/workflows/pr-gate.yaml",
+        ".github/settings/checks.json",
+        ".makefiles/versions.mk",
+        ".makefiles/runner.mk",
+        "Makefile",
+        "mise.toml",
+        "mise.lock",
+        "scripts/versions/**",
+        "scripts/lib/misetoml/**",
+        "scripts/lib/toolrun/**",
+        "scripts/lib/workdir/**",
+        "scripts/lib/xerrors/**",
+        "scripts/go.mod",
+        "scripts/go.sum"
+      ],
+      "scope": "change",
+      "required": true
+    },
+    {
       "name": "versions-check",
       "workflow": "versions-check.yaml",
       "paths": [],
@@ -154,6 +188,7 @@
         "modules/s3/**",
         "docs/setup/bootstrap.md",
         "conftest/plan/decl.json",
+        "ops/**",
         "mise.toml",
         "mise.lock"
       ],
@@ -216,6 +251,7 @@
         "scripts/go.sum",
         "conftest/plan/**",
         "conftest/hcl/**",
+        "docs/adr/0601-change-delivery-path.md",
         "docs/setup/scripts/check-plan.*"
       ],
       "scope": "tree",

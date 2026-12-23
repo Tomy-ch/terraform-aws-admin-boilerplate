@@ -33,16 +33,16 @@ func Test_readHistory(t *testing.T) {
 		t.Parallel()
 
 		l := putRecords(t, map[string]string{
-			"dev/e-1/manifest.json":                `{}`,
-			"dev/e-1/attempt-1/start.json":         `{"attempt":1,"manifest_digest":"d","run_id":"1","session_arn":"s","access_key_id":"AK1","started":"t","credential_expiry":"x"}`,
-			"dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1,"argv":["a","b"],"written":"t"}`,
-			"dev/e-1/attempt-2/start.json":         `{"attempt":2,"manifest_digest":"d","run_id":"2","session_arn":"s","access_key_id":"AK2","started":"t","credential_expiry":"x"}`,
-			"dev/e-1/attempt-2/line-1/intent.json": `{"attempt":2,"line":1,"argv":["a","b"],"written":"t"}`,
-			"dev/e-1/attempt-2/line-1/result.json": `{"attempt":2,"line":1,"requests":1,"request_ids":["r"],"written":"t"}`,
-			"dev/e-1/attempt-2/end.json":           `{"attempt":2,"ended":"t"}`,
-			"dev/e-10/attempt-1/start.json":        `{"attempt":9}`,
+			"stg/e-1/manifest.json":                `{}`,
+			"stg/e-1/attempt-1/start.json":         `{"attempt":1,"manifest_digest":"d","run_id":"1","session_arn":"s","access_key_id":"AK1","started":"t","credential_expiry":"x"}`,
+			"stg/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1,"argv":["a","b"],"written":"t"}`,
+			"stg/e-1/attempt-2/start.json":         `{"attempt":2,"manifest_digest":"d","run_id":"2","session_arn":"s","access_key_id":"AK2","started":"t","credential_expiry":"x"}`,
+			"stg/e-1/attempt-2/line-1/intent.json": `{"attempt":2,"line":1,"argv":["a","b"],"written":"t"}`,
+			"stg/e-1/attempt-2/line-1/result.json": `{"attempt":2,"line":1,"requests":1,"request_ids":["r"],"written":"t"}`,
+			"stg/e-1/attempt-2/end.json":           `{"attempt":2,"ended":"t"}`,
+			"stg/e-10/attempt-1/start.json":        `{"attempt":9}`,
 		})
-		got, err := readHistory(context.Background(), l, "dev", "e-1")
+		got, err := readHistory(context.Background(), l, "stg", "e-1")
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, "AK1", got[0].Start.AccessKeyID)
@@ -58,12 +58,12 @@ func Test_readHistory(t *testing.T) {
 		t.Parallel()
 
 		l := putRecords(t, map[string]string{
-			"dev/e-1/attempt-1/start.json":             start(1),
-			"dev/e-1/attempt-1/line-1/intent.json":     `{"attempt":1,"line":1}`,
-			"dev/e-1/attempt-2/start.json":             start(2),
-			"dev/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1,"observed":"absent","written":"t"}`,
+			"stg/e-1/attempt-1/start.json":             start(1),
+			"stg/e-1/attempt-1/line-1/intent.json":     `{"attempt":1,"line":1}`,
+			"stg/e-1/attempt-2/start.json":             start(2),
+			"stg/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1,"observed":"absent","written":"t"}`,
 		})
-		got, err := readHistory(context.Background(), l, "dev", "e-1")
+		got, err := readHistory(context.Background(), l, "stg", "e-1")
 		require.NoError(t, err)
 		assert.Equal(t, resolutionRecord{Attempt: 2, Line: 1, IntentAttempt: 1, Observed: "absent", Written: "t"}, got[1].Resolutions[1])
 		assert.Empty(t, got[1].Results)
@@ -73,37 +73,37 @@ func Test_readHistory(t *testing.T) {
 		t.Parallel()
 
 		got, err := readHistory(context.Background(), putRecords(t, map[string]string{
-			"dev/e-1/attempt-1/start.json": start(1), "dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
-			"dev/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":1}`,
-		}), "dev", "e-1")
+			"stg/e-1/attempt-1/start.json": start(1), "stg/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
+			"stg/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":1}`,
+		}), "stg", "e-1")
 		require.ErrorIs(t, err, errRecord)
 		assert.Nil(t, got)
 	})
 
 	for name, records := range map[string]map[string]string{
 		"同じ試行の意図を名指す解決": {
-			"dev/e-1/attempt-1/start.json": start(1), "dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
-			"dev/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":1}`,
+			"stg/e-1/attempt-1/start.json": start(1), "stg/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
+			"stg/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":1}`,
 		},
 		"後の試行を名指す解決": {
-			"dev/e-1/attempt-1/start.json": start(1), "dev/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":2}`,
-			"dev/e-1/attempt-2/start.json": start(2), "dev/e-1/attempt-2/line-1/intent.json": `{"attempt":2,"line":1}`,
+			"stg/e-1/attempt-1/start.json": start(1), "stg/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":2}`,
+			"stg/e-1/attempt-2/start.json": start(2), "stg/e-1/attempt-2/line-1/intent.json": `{"attempt":2,"line":1}`,
 		},
 		"意図の無い試行を名指す解決": {
-			"dev/e-1/attempt-1/start.json": start(1),
-			"dev/e-1/attempt-2/start.json": start(2), "dev/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1}`,
+			"stg/e-1/attempt-1/start.json": start(1),
+			"stg/e-1/attempt-2/start.json": start(2), "stg/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1}`,
 		},
 		"結果の在る意図を名指す解決": {
-			"dev/e-1/attempt-1/start.json": start(1), "dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
-			"dev/e-1/attempt-1/line-1/result.json":     `{"attempt":1,"line":1}`,
-			"dev/e-1/attempt-2/start.json":             start(2),
-			"dev/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1}`,
+			"stg/e-1/attempt-1/start.json": start(1), "stg/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
+			"stg/e-1/attempt-1/line-1/result.json":     `{"attempt":1,"line":1}`,
+			"stg/e-1/attempt-2/start.json":             start(2),
+			"stg/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1}`,
 		},
 	} {
 		t.Run(name+"は errRecord", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readHistory(context.Background(), putRecords(t, records), "dev", "e-1")
+			_, err := readHistory(context.Background(), putRecords(t, records), "stg", "e-1")
 			require.ErrorIs(t, err, errRecord)
 		})
 	}
@@ -111,24 +111,24 @@ func Test_readHistory(t *testing.T) {
 	t.Run("記録が無ければ空", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := readHistory(context.Background(), putRecords(t, nil), "dev", "e-1")
+		got, err := readHistory(context.Background(), putRecords(t, nil), "stg", "e-1")
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
 
 	for name, records := range map[string]map[string]string{
-		"知らない形の key":     {"dev/e-1/attempt-1/other.json": `{}`},
-		"開始の記録の無い試行":     {"dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`},
-		"飛んだ試行の番号":       {"dev/e-1/attempt-2/start.json": `{"attempt":2}`},
-		"中身の試行が key と違う": {"dev/e-1/attempt-1/start.json": `{"attempt":2}`},
-		"中身の行が key と違う":  {"dev/e-1/attempt-1/start.json": `{"attempt":1}`, "dev/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":2}`},
-		"意図の無い結果":        {"dev/e-1/attempt-1/start.json": `{"attempt":1}`, "dev/e-1/attempt-1/line-1/result.json": `{"attempt":1,"line":1}`},
-		"未知の鍵を持つ記録":      {"dev/e-1/attempt-1/start.json": `{"attempt":1,"x":1}`},
+		"知らない形の key":     {"stg/e-1/attempt-1/other.json": `{}`},
+		"開始の記録の無い試行":     {"stg/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`},
+		"飛んだ試行の番号":       {"stg/e-1/attempt-2/start.json": `{"attempt":2}`},
+		"中身の試行が key と違う": {"stg/e-1/attempt-1/start.json": `{"attempt":2}`},
+		"中身の行が key と違う":  {"stg/e-1/attempt-1/start.json": `{"attempt":1}`, "stg/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":2}`},
+		"意図の無い結果":        {"stg/e-1/attempt-1/start.json": `{"attempt":1}`, "stg/e-1/attempt-1/line-1/result.json": `{"attempt":1,"line":1}`},
+		"未知の鍵を持つ記録":      {"stg/e-1/attempt-1/start.json": `{"attempt":1,"x":1}`},
 	} {
 		t.Run(name+"は errRecord", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readHistory(context.Background(), putRecords(t, records), "dev", "e-1")
+			_, err := readHistory(context.Background(), putRecords(t, records), "stg", "e-1")
 			require.ErrorIs(t, err, errRecord)
 		})
 	}
@@ -246,7 +246,7 @@ func Test_validateHistory(t *testing.T) {
 	m := w.manifest(t)
 	hist := func(t *testing.T) []attemptLog {
 		t.Helper()
-		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "dev", "e-1")
+		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "stg", "e-1")
 		require.NoError(t, err)
 		require.Len(t, h, 1)
 
@@ -256,13 +256,69 @@ func Test_validateHistory(t *testing.T) {
 	t.Run("apply が置いた記録は通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, validateHistory(hist(t), m, digest, version, "dev"))
+		require.NoError(t, validateHistory(hist(t), m, digest, version, "stg", ""))
 	})
+
+	t.Run("dev の apply が置いた記録は通る", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorldIn(t, "dev")
+		digest, version := w.plan(t)
+		require.NoError(t, runApply(context.Background(), w.applyFlags(digest, version), w.dir, &bytes.Buffer{}, w.deps()))
+		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "dev", testExecution)
+		require.NoError(t, err)
+		require.Len(t, h, 1)
+		require.NoError(t, validateHistory(h, w.manifest(t), digest, version, "dev", testDeployRef))
+	})
+
+	// 根拠の種類の無い記録は、組み直さずに、置かれた字面のまま読む。字面の空白と鍵の順は canonicalJSON と違えてある。
+	for _, env := range []string{"dev", "stg"} {
+		t.Run(env+"の、根拠の種類の無い旧い形の記録を、置かれた字面の digest で照らして通す", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorldIn(t, env)
+			digest, version := w.plan(t)
+			m := w.manifest(t)
+			reconfirmations := ``
+			for _, l := range m.Lines {
+				if l.Action == actionApprove {
+					ld, err := lineDigest(l)
+					require.NoError(t, err)
+					reconfirmations = fmt.Sprintf(`{"approver":"owner","run_id":"%s","line_digest":"%s","line":%d}`, approveRun, ld, l.N)
+				}
+			}
+			body := fmt.Sprintf(`{ "run_id": "%s", "approver": "owner", "reconfirmations": [%s], "environment": "%s-ops-apply", "version_id": "%s", "manifest_digest": "%s" }`,
+				applyRun, reconfirmations, env, version, digest)
+			w.putAttemptBody(t, []byte(body), digest, applyRun)
+			h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, env, testExecution)
+			require.NoError(t, err)
+			require.Len(t, h, 1)
+			assert.Equal(t, digestOf([]byte(body)), h[0].ApprovalDigest)
+			assert.Empty(t, h[0].Approval.Basis)
+			require.NoError(t, validateHistory(h, m, digest, version, env, refFor(env)))
+		})
+	}
+
+	for name, body := range map[string]string{
+		"basis が空文字":   `{"manifest_digest":"d","version_id":"v","environment":"stg-ops-apply","basis":"","run_id":"1","approver":"owner","reconfirmations":[]}`,
+		"basis が null": `{"manifest_digest":"d","version_id":"v","environment":"stg-ops-apply","basis":null,"run_id":"1","approver":"owner","reconfirmations":[]}`,
+		"basis を知らない":  `{"manifest_digest":"d","version_id":"v","environment":"stg-ops-apply","basis":"merge","run_id":"1","approver":"owner","reconfirmations":[]}`,
+		"両方の形の項目を混ぜる":  `{"manifest_digest":"d","version_id":"v","environment":"stg-ops-apply","basis":"environment","run_id":"1","approver":"owner","reconfirmations":[],"ref":"refs/heads/staging"}`,
+	} {
+		t.Run(name+"の承認の記録は、履歴を読む段で errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.putAttemptBody(t, []byte(body), "d", "1")
+			_, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "stg", testExecution)
+			require.ErrorIs(t, err, errRecord)
+		})
+	}
 
 	t.Run("記録が無ければ通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, validateHistory(nil, m, digest, version, "dev"))
+		require.NoError(t, validateHistory(nil, m, digest, version, "stg", ""))
 	})
 
 	for name, c := range map[string]struct {
@@ -315,7 +371,7 @@ func Test_validateHistory(t *testing.T) {
 
 			h := hist(t)
 			c.mutate(&h[0])
-			require.ErrorIs(t, validateHistory(h, m, digest, version, "dev"), c.want)
+			require.ErrorIs(t, validateHistory(h, m, digest, version, "stg", ""), c.want)
 		})
 	}
 
@@ -328,7 +384,7 @@ func Test_validateHistory(t *testing.T) {
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Intents[1] = h[0].Intents[1]
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "dev"), errRecord)
+		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg", ""), errRecord)
 	})
 
 	t.Run("AWS のエラーで終わった後の試行が行を処理すれば errRecord", func(t *testing.T) {
@@ -342,13 +398,13 @@ func Test_validateHistory(t *testing.T) {
 		delete(h[0].Results, 2)
 		delete(h[0].Reads, 2)
 		delete(h[0].ReadResults, 2)
-		require.NoError(t, validateHistory(h, m, digest, version, "dev"), "AWS のエラーで止まった試行1だけなら通る")
+		require.NoError(t, validateHistory(h, m, digest, version, "stg", ""), "AWS のエラーで止まった試行1だけなら通る")
 		next := *newAttemptLog()
 		next.Start = h[0].Start
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Reads[2] = []readRecord{{Attempt: 2, Line: 2, Index: 1, Argv: m.Lines[1].Preconditions[0].Argv, Written: h[0].Start.Started}}
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "dev"), errRecord)
+		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg", ""), errRecord)
 	})
 }
 
@@ -370,7 +426,7 @@ func Test_validResolution(t *testing.T) {
 	m := w.manifest(t)
 	hist := func(t *testing.T) []attemptLog {
 		t.Helper()
-		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "dev", "e-1")
+		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "stg", "e-1")
 		require.NoError(t, err)
 		require.Len(t, h, 2)
 
@@ -391,7 +447,7 @@ func Test_validResolution(t *testing.T) {
 
 		h := hist(t)
 		assert.True(t, check(h))
-		require.NoError(t, validateHistory(h, m, digest, version, "dev"))
+		require.NoError(t, validateHistory(h, m, digest, version, "stg", ""))
 	})
 
 	for name, mutate := range map[string]func([]attemptLog){
@@ -439,7 +495,7 @@ func Test_validResolution(t *testing.T) {
 		r := h[1].Resolutions[1]
 		r.Observed = "key-id=k1;key-state=Enabled"
 		h[1].Resolutions[1] = r
-		require.ErrorIs(t, validateHistory(h, m, digest, version, "dev"), errRecord)
+		require.ErrorIs(t, validateHistory(h, m, digest, version, "stg", ""), errRecord)
 	})
 }
 
@@ -452,7 +508,7 @@ func Test_validateAttempt(t *testing.T) {
 		a := newAttemptLog()
 		a.Start = attemptStartRecord{Attempt: 1, ManifestDigest: "d", RunID: "1", ApprovalDigest: strings.Repeat("a", 64), SessionARN: "s", AccessKeyID: "k",
 			Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"}
-		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "dev", map[int]bool{}, false))
+		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "stg", "", map[int]bool{}, false))
 	})
 }
 
@@ -541,10 +597,137 @@ func appliedHistory(t *testing.T) (manifest, string, string, []attemptLog) {
 	w := newWorld(t)
 	digest, version := w.plan(t)
 	require.NoError(t, runApply(context.Background(), w.applyFlags(digest, version), w.dir, &bytes.Buffer{}, w.deps()))
-	h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "dev", "e-1")
+	h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "stg", "e-1")
 	require.NoError(t, err)
 
 	return w.manifest(t), digest, version, h
+}
+
+// localHistory は、承認者を持つ env（stg）の手元の経路で plan と apply を行い（approve の行の再確認を含む）、manifest・
+// digest・版 ID・試行の記録を返します。
+func localHistory(t *testing.T) (manifest, string, string, []attemptLog) {
+	t.Helper()
+
+	w := newWorld(t)
+	digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
+	m := w.manifest2(t, w.localManifestKey())
+	ld, err := lineDigest(m.Lines[1])
+	require.NoError(t, err)
+	d := w.localDeps(t, typed(digest)+typed(ld))
+	require.NoError(t, runApply(context.Background(), w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), w.dir, &bytes.Buffer{}, d))
+	h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "stg", "e-1")
+	require.NoError(t, err)
+
+	return m, digest, version, h
+}
+
+func Test_checkLineConfirm(t *testing.T) {
+	t.Parallel()
+
+	m, digest, version, hist := localHistory(t)
+	check := func(t *testing.T, a attemptLog, m manifest, n int) error {
+		t.Helper()
+		within, err := checkAttemptHead(&a, digest, m.Local != nil)
+		require.NoError(t, err)
+
+		return checkLineConfirm(&a, m, digest, version, n, a.lineRecords(n), within)
+	}
+	// at は、試行の終わりを testNow の10分後に延ばし、行 2 の再確認・最初の読み取り・意図の時刻を、その窓の中の testNow から
+	// の分で置いた複製です。
+	at := func(confirm, read, intent int) attemptLog {
+		a := cloneLog(hist[0])
+		a.End = &attemptEndRecord{Attempt: 1, Ended: testNow.Add(10 * time.Minute).Format(time.RFC3339Nano)}
+		stamp := func(minutes int) string {
+			return testNow.Add(time.Duration(minutes) * time.Minute).Format(time.RFC3339Nano)
+		}
+		c := a.Confirms[2]
+		c.Confirmed = stamp(confirm)
+		a.Confirms[2] = c
+		reads := slices.Clone(a.Reads[2])
+		reads[0].Written = stamp(read)
+		a.Reads[2] = reads
+		in := a.Intents[2]
+		in.Written = stamp(intent)
+		a.Intents[2] = in
+
+		return a
+	}
+
+	t.Run("手元の経路の approve の行の、意図より前の再確認と、再確認を持たない approve でない行は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, check(t, hist[0], m, 2))
+		require.NoError(t, check(t, hist[0], m, 1))
+	})
+
+	t.Run("再確認・最初の読み取り・意図が窓の中の同じ時刻なら通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, check(t, at(2, 2, 2), m, 2))
+	})
+
+	t.Run("最初の読み取りだけが再確認より早ければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, check(t, at(2, 1, 3), m, 2), errRecord)
+	})
+
+	t.Run("意図だけが再確認より早ければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, check(t, at(2, 2, 1), m, 2), errRecord)
+	})
+
+	for name, mutate := range map[string]func(*lineConfirmRecord){
+		"行の digest が違う":         func(c *lineConfirmRecord) { c.LineDigest = strings.Repeat("0", 64) },
+		"manifest の digest が違う": func(c *lineConfirmRecord) { c.ManifestDigest = strings.Repeat("0", 64) },
+		"版 ID が違う":              func(c *lineConfirmRecord) { c.VersionID = "v9" },
+		"主体が試行と違う": func(c *lineConfirmRecord) {
+			c.SessionARN = "arn:aws:sts::" + testAccount + ":assumed-role/proj-break-glass/e-2"
+		},
+		"時刻が試行の窓の前": func(c *lineConfirmRecord) { c.Confirmed = testNow.Add(-time.Minute).Format(time.RFC3339Nano) },
+		"時刻を読めない":   func(c *lineConfirmRecord) { c.Confirmed = "x" },
+	} {
+		t.Run("再確認の"+name+"なら errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			a := cloneLog(hist[0])
+			c := a.Confirms[2]
+			mutate(&c)
+			a.Confirms[2] = c
+			require.ErrorIs(t, check(t, a, m, 2), errRecord)
+		})
+	}
+
+	t.Run("手元の経路の approve の行の意図に、同じ試行の再確認が無ければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		a := cloneLog(hist[0])
+		delete(a.Confirms, 2)
+		require.ErrorIs(t, check(t, a, m, 2), errRecord)
+	})
+
+	t.Run("approve でない行と CI の経路の manifest の再確認は errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		a := cloneLog(hist[0])
+		a.Confirms[1] = a.Confirms[2]
+		require.ErrorIs(t, check(t, a, m, 1), errRecord)
+		ci := m
+		ci.Local = nil
+		b := cloneLog(hist[0])
+		b.Start.RunID = applyRun
+		require.ErrorIs(t, check(t, b, ci, 2), errRecord)
+	})
+}
+
+// cloneLog は、試行の記録の再確認・意図・読み取りの map を写した複製です。
+func cloneLog(a attemptLog) attemptLog {
+	a.Confirms = maps.Clone(a.Confirms)
+	a.Intents = maps.Clone(a.Intents)
+	a.Reads = maps.Clone(a.Reads)
+
+	return a
 }
 
 func Test_loadAttempts(t *testing.T) {
@@ -731,7 +914,7 @@ func Test_checkAttemptHead(t *testing.T) {
 		t.Parallel()
 
 		a := hist[0]
-		within, err := checkAttemptHead(&a, digest)
+		within, err := checkAttemptHead(&a, digest, false)
 		require.NoError(t, err)
 		assert.True(t, within(a.Start.Started))
 		assert.False(t, within("2000-01-01T00:00:00Z"))
@@ -742,11 +925,24 @@ func Test_checkAttemptHead(t *testing.T) {
 
 		a := hist[0]
 		a.Start.AccessKeyID = ""
-		_, err := checkAttemptHead(&a, digest)
+		_, err := checkAttemptHead(&a, digest, false)
 		require.ErrorIs(t, err, errRecord)
 		b := hist[0]
-		_, err = checkAttemptHead(&b, strings.Repeat("0", 64))
+		_, err = checkAttemptHead(&b, strings.Repeat("0", 64), false)
 		require.ErrorIs(t, err, errMismatch)
+	})
+
+	t.Run("手元の経路の試行は run を持たず、CI の経路の試行は run を持つ", func(t *testing.T) {
+		t.Parallel()
+
+		a := hist[0]
+		_, err := checkAttemptHead(&a, digest, true)
+		require.ErrorIs(t, err, errRecord, "CI の試行を手元の経路の manifest で読む")
+		a.Start.RunID = ""
+		_, err = checkAttemptHead(&a, digest, true)
+		require.NoError(t, err)
+		_, err = checkAttemptHead(&a, digest, false)
+		require.ErrorIs(t, err, errRecord, "手元の試行を CI の経路の manifest で読む")
 	})
 }
 
@@ -762,17 +958,58 @@ func Test_checkLineRange(t *testing.T) {
 		a.ReadResults[3] = readResultRecord{}
 		require.ErrorIs(t, checkLineRange(a, 2), errMismatch)
 	})
+	t.Run("再確認だけを置いた記録も、行 1 と最終行は通り、0 と最終行の次は errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		for n, want := range map[int]error{1: nil, 2: nil, 0: errMismatch, 3: errMismatch} {
+			a := newAttemptLog()
+			a.Confirms[n] = lineConfirmRecord{}
+			if want == nil {
+				require.NoError(t, checkLineRange(a, 2), n)
+
+				continue
+			}
+			require.ErrorIs(t, checkLineRange(a, 2), want, n)
+		}
+	})
 }
 
 func Test_checkAttemptApproval(t *testing.T) {
 	t.Parallel()
+
+	lm, ldigest, lversion, lhist := localHistory(t)
+	t.Run("手元の経路の試行の、試行の主体と窓の中の確認の承認の記録は通る", func(t *testing.T) {
+		t.Parallel()
+
+		a := lhist[0]
+		require.NoError(t, checkAttemptApproval(&a, lm, ldigest, lversion, "stg", ""))
+	})
+
+	for name, mutate := range map[string]func(*approvalRecord){
+		"主体が試行の主体と違う": func(r *approvalRecord) {
+			r.SessionARN = "arn:aws:sts::" + testAccount + ":assumed-role/proj-break-glass/x"
+		},
+		"確認の時刻が試行の窓の前":       func(r *approvalRecord) { r.Confirmed = testNow.Add(-time.Minute).Format(time.RFC3339Nano) },
+		"根拠の種類が environment": func(r *approvalRecord) { r.Basis = basisEnvironment },
+		"根拠の種類が無い旧い形":        func(r *approvalRecord) { r.Basis = "" },
+	} {
+		t.Run("手元の経路の試行の承認の記録の"+name+"なら errNotApproved", func(t *testing.T) {
+			t.Parallel()
+
+			a := lhist[0]
+			r := *a.Approval
+			mutate(&r)
+			a.Approval = &r
+			require.ErrorIs(t, checkAttemptApproval(&a, lm, ldigest, lversion, "stg", ""), errNotApproved)
+		})
+	}
 
 	m, digest, version, hist := appliedHistory(t)
 	t.Run("開始の記録の名指す承認の記録は通る", func(t *testing.T) {
 		t.Parallel()
 
 		a := hist[0]
-		require.NoError(t, checkAttemptApproval(&a, m, digest, version, "dev"))
+		require.NoError(t, checkAttemptApproval(&a, m, digest, version, "stg", ""))
 	})
 
 	for name, mutate := range map[string]func(*attemptLog){
@@ -785,9 +1022,87 @@ func Test_checkAttemptApproval(t *testing.T) {
 
 			a := hist[0]
 			mutate(&a)
-			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "dev"), errNotApproved)
+			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "stg", ""), errNotApproved)
 		})
 	}
+
+	// withApproval は、試行の承認の記録を、字面 body から読んだものに差し替えます（開始の記録の名指す digest も合わせる）。
+	withApproval := func(t *testing.T, a attemptLog, body string) attemptLog {
+		t.Helper()
+		var r approvalRecord
+		require.NoError(t, strictJSON([]byte(body), &r))
+		a.Approval, a.ApprovalDigest, a.Start.ApprovalDigest = &r, digestOf([]byte(body)), digestOf([]byte(body))
+
+		return a
+	}
+	ld, err := lineDigest(m.Lines[1])
+	require.NoError(t, err)
+	legacy := func(env string) string {
+		return `{"manifest_digest":"` + digest + `","version_id":"` + version + `","environment":"` + env + `-ops-apply","run_id":"` + applyRun +
+			`","approver":"owner","reconfirmations":[{"line":2,"line_digest":"` + ld + `","run_id":"` + approveRun + `","approver":"owner"}]}`
+	}
+	deploy := func(env string) string {
+		return `{"manifest_digest":"` + digest + `","version_id":"` + version + `","environment":"` + env + `-ops-apply","basis":"deploy-branch","run_id":"` + applyRun +
+			`","ref":"` + testDeployRef + `","sha":"` + testRunSHA + `","actor":"` + testActor + `"}`
+	}
+	allowOnly := m
+	allowOnly.Lines = m.Lines[:1]
+
+	for _, env := range []string{"dev", "stg"} {
+		t.Run(env+"の、根拠の種類の無い旧い形の記録は、承認者と approve の行の再確認があれば通る", func(t *testing.T) {
+			t.Parallel()
+
+			a := withApproval(t, hist[0], legacy(env))
+			require.NoError(t, checkAttemptApproval(&a, m, digest, version, env, refFor(env)))
+		})
+
+		t.Run(env+"の、根拠の種類の無い旧い形の記録で、再確認が欠ければ errNotApproved", func(t *testing.T) {
+			t.Parallel()
+
+			head, _, ok := strings.Cut(legacy(env), `"reconfirmations"`)
+			require.True(t, ok)
+			a := withApproval(t, hist[0], head+`"reconfirmations":[]}`)
+			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, env, refFor(env)), errNotApproved)
+		})
+
+		t.Run(env+"の、根拠の種類の無い旧い形の記録で、承認者が無ければ errNotApproved", func(t *testing.T) {
+			t.Parallel()
+
+			a := withApproval(t, hist[0], strings.Replace(legacy(env), `"approver":"owner","reconfirmations"`, `"approver":"","reconfirmations"`, 1))
+			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, env, refFor(env)), errNotApproved)
+		})
+	}
+
+	t.Run("dev の、デプロイブランチの形の記録は通る", func(t *testing.T) {
+		t.Parallel()
+
+		a := withApproval(t, hist[0], deploy("dev"))
+		require.NoError(t, checkAttemptApproval(&a, allowOnly, digest, version, "dev", testDeployRef))
+	})
+
+	t.Run("dev の、別のデプロイブランチの ref の記録は errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		a := withApproval(t, hist[0], strings.Replace(deploy("dev"), testDeployRef, "refs/heads/staging", 1))
+		require.ErrorIs(t, checkAttemptApproval(&a, allowOnly, digest, version, "dev", testDeployRef), errNotApproved)
+	})
+
+	for _, env := range []string{"stg", "prd"} {
+		t.Run(env+"の、デプロイブランチの形の記録は、approve の行が無くても errNotApproved", func(t *testing.T) {
+			t.Parallel()
+
+			a := withApproval(t, hist[0], deploy(env))
+			require.ErrorIs(t, checkAttemptApproval(&a, allowOnly, digest, version, env, testDeployRef), errNotApproved, "ref を合わせ、根拠の種類だけが違う")
+		})
+	}
+
+	t.Run("dev の、environment の形の記録は errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		body := strings.Replace(legacy("dev"), `"run_id"`, `"basis":"environment","run_id"`, 1)
+		a := withApproval(t, hist[0], body)
+		require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "dev", testDeployRef), errNotApproved)
+	})
 }
 
 func Test_attemptLog_lineRecords(t *testing.T) {
@@ -845,7 +1160,7 @@ func Test_checkLineRecords(t *testing.T) {
 
 	m, _, _, hist := appliedHistory(t)
 	a := hist[0]
-	within, err := checkAttemptHead(&a, a.Start.ManifestDigest)
+	within, err := checkAttemptHead(&a, a.Start.ManifestDigest, false)
 	require.NoError(t, err)
 
 	t.Run("apply が置いた行の記録は通る", func(t *testing.T) {
@@ -1000,6 +1315,18 @@ func Test_attemptLog_decodeLine(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, [2]int{1, 2}, [2]int{gotAttempt, gotLine})
 		assert.Equal(t, 1, a.Results[2].Requests)
+	})
+
+	t.Run("再確認の記録を足す", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		gotAttempt, gotLine, err := a.decodeLine("confirm", 2, []byte(`{"attempt":1,"line":2,"line_digest":"l","manifest_digest":"d","version_id":"v","session_arn":"s","confirmed":"c"}`))
+		require.NoError(t, err)
+		assert.Equal(t, [2]int{1, 2}, [2]int{gotAttempt, gotLine})
+		assert.Equal(t, "l", a.Confirms[2].LineDigest)
+		_, _, err = a.decodeLine("confirm", 2, []byte(`{"attempt":1,"line":2,"x":1}`))
+		require.ErrorIs(t, err, errRecord)
 	})
 
 	t.Run("読めない記録は足さずに errRecord", func(t *testing.T) {

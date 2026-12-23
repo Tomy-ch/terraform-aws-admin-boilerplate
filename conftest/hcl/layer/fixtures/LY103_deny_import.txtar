@@ -1,5 +1,9 @@
 -- modules/m/main.tf --
 resource "aws_s3_bucket" "this" {}
+-- modules/m/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
+}
 -- usecases/u/extra.tf --
 import {
   to = module.m.aws_s3_bucket.this
@@ -30,4 +34,8 @@ removed {
   lifecycle {
     destroy = false
   }
+}
+-- usecases/u/versions.tf --
+terraform {
+  required_version = ">= 1.7.0, < 2.0.0"
 }

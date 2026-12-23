@@ -16,10 +16,11 @@ import (
 )
 
 // attemptKey は、実行 ID の下の試行の記録の key の形です（recordKey が組む形）。
-var attemptKey = regexp.MustCompile(`^attempt-([1-9][0-9]{0,5})/(?:(start|end|approval)\.json|line-([1-9][0-9]{0,5})/(intent|result|resolution|read-[1-9][0-9]{0,3}(?:\.result)?)\.json)$`)
+var attemptKey = regexp.MustCompile(`^attempt-([1-9][0-9]{0,5})/(?:(start|end|approval)\.json|line-([1-9][0-9]{0,5})/(intent|result|resolution|confirm|read-[1-9][0-9]{0,3}(?:\.result)?)\.json)$`)
 
 // attemptLog は、1つの試行の記録です。
-// ApprovalDigest は、承認の記録の本体の digest です。Reads は、行ごとの読み取りの記録を番号の順に持つ。
+// ApprovalDigest は、承認の記録の本体の digest です。Reads は、行ごとの読み取りの記録を番号の順に持つ。Confirms は、
+// 手元の経路の approve の行の再確認の記録です。
 type attemptLog struct {
 	Start          attemptStartRecord
 	End            *attemptEndRecord
@@ -30,6 +31,7 @@ type attemptLog struct {
 	Resolutions    map[int]resolutionRecord
 	Reads          map[int][]readRecord
 	ReadResults    map[int]readResultRecord
+	Confirms       map[int]lineConfirmRecord
 }
 
 // readHistory は、実行 ID の下の試行の記録をすべて読み、試行の番号の順に返します。知らない形の key、開始の記録の無い
@@ -128,10 +130,11 @@ func newAttemptLog() *attemptLog {
 	return &attemptLog{
 		Intents: map[int]intentRecord{}, Results: map[int]resultRecord{},
 		Resolutions: map[int]resolutionRecord{}, Reads: map[int][]readRecord{}, ReadResults: map[int]readResultRecord{},
+		Confirms: map[int]lineConfirmRecord{},
 	}
 }
 
-// add は、試行 k の記録1つ（kind は start・end・approval・intent・result・resolution・read-<i>）を読み、key と中身の
+// add は、試行 k の記録1つ（kind は start・end・approval・intent・result・resolution・confirm・read-<i>）を読み、key と中身の
 // 試行と行（と読み取りの番号）が合うことを確かめて足します。読み取りの記録は番号の順に足す（呼び手が key の順に渡す）。
 func (a *attemptLog) add(kind string, k, line int, body []byte) error {
 	if idx, ok := strings.CutPrefix(kind, "read-"); ok {
@@ -212,9 +215,18 @@ func (a *attemptLog) decode(kind string, k, line int, body []byte) (int, int, er
 	return a.decodeLine(kind, line, body)
 }
 
-// decodeLine は、行 line の意図・結果・解決の記録を読んで足し、中身の試行と行の番号を返します。読めなければ足さない。
+// decodeLine は、行 line の意図・結果・解決・再確認の記録を読んで足し、中身の試行と行の番号を返します。読めなければ
+// 足さない。
 func (a *attemptLog) decodeLine(kind string, line int, body []byte) (int, int, error) {
 	switch kind {
+	case "confirm":
+		var r lineConfirmRecord
+		if err := strictJSON(body, &r); err != nil {
+			return 0, 0, err
+		}
+		a.Confirms[line] = r
+
+		return r.Attempt, r.Line, nil
 	case "intent":
 		var r intentRecord
 		if err := strictJSON(body, &r); err != nil {
@@ -255,8 +267,9 @@ func strictJSON(body []byte, v any) error {
 }
 
 // validateHistory は、試行の記録を、manifest（digest と版 ID）と、記録の必須の値・時刻・状態の遷移に照らします
-// （ADR-0606 決定14）。apply は試行の番号を取る前に、verify は照らし合わせの前に呼ぶ。違えば errRecord か
-// errMismatch か errNotApproved です。
+// （ADR-0606 決定14）。apply は試行の番号を取る前に、verify は照らし合わせの前に呼ぶ。deployRef は、デプロイブランチの
+// merge を承認とする env の、呼び手が宣言から引いたデプロイブランチの完全な ref で、その形の承認の記録の ref はこれに
+// ちょうど一致しなければならない（ほかの env では空）。違えば errRecord か errMismatch か errNotApproved です。
 //
 // 状態の遷移（apply の行の順と同じ）：試行は、前の試行で済んでいない行を行の順に処理し、済まなかった行（AWS のエラー・
 // 送らなかった・結果の無い意図・意図も解決も無い読み取り）か、記録の無い行の後の行の記録を持たない。行は、結果か解決を
@@ -264,11 +277,11 @@ func strictJSON(body []byte, v any) error {
 // 結果の無い意図を名指し、同じ試行の、応答を得た事後の読み取りを持ち、その観測が操作の達成の条件（writeGuard.done）を
 // 意図の送った時刻の窓で満たす。読み取りは1行に1回（番号 1）で、その結果の記録は読み取りの意図を持つ。意図・結果・
 // 解決・読み取りを持つ試行は、開始の記録が digest を名指す承認の記録を持つ。
-func validateHistory(hist []attemptLog, m manifest, digest, version, env string) error {
+func validateHistory(hist []attemptLog, m manifest, digest, version, env, deployRef string) error {
 	done, ended := map[int]bool{}, false
 	for i := range hist {
 		a := &hist[i]
-		if err := validateAttempt(hist[:i], a, m, digest, version, env, done, ended); err != nil {
+		if err := validateAttempt(hist[:i], a, m, digest, version, env, deployRef, done, ended); err != nil {
 			return err
 		}
 		for _, r := range a.Results {
@@ -310,18 +323,18 @@ func attemptWindow(a *attemptLog) (from, to time.Time, ok bool) {
 	return started, to, true
 }
 
-func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, version, env string, done map[int]bool, ended bool) error {
+func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, version, env, deployRef string, done map[int]bool, ended bool) error {
 	k := a.Start.Attempt
-	within, err := checkAttemptHead(a, digest)
+	within, err := checkAttemptHead(a, digest, m.Local != nil)
 	if err != nil {
 		return err
 	}
 	if err := checkLineRange(a, len(m.Lines)); err != nil {
 		return err
 	}
-	active := len(a.Intents)+len(a.Results)+len(a.Resolutions)+len(a.Reads)+len(a.ReadResults) > 0
+	active := len(a.Intents)+len(a.Results)+len(a.Resolutions)+len(a.Reads)+len(a.ReadResults)+len(a.Confirms) > 0
 	if a.Approval != nil || active {
-		if err := checkAttemptApproval(a, m, digest, version, env); err != nil {
+		if err := checkAttemptApproval(a, m, digest, version, env, deployRef); err != nil {
 			return err
 		}
 	}
@@ -347,6 +360,9 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 		if err := checkLineRecords(prior, m.Lines[n-1], k, n, r, within); err != nil {
 			return err
 		}
+		if err := checkLineConfirm(a, m, digest, version, n, r, within); err != nil {
+			return err
+		}
 		stopped = !r.completed()
 	}
 
@@ -354,13 +370,13 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 }
 
 // checkAttemptHead は、試行の開始と終了の記録の必須の値と、manifest の digest を確かめ、時刻が試行の窓の中かを返す関数を
-// 返します。
-func checkAttemptHead(a *attemptLog, digest string) (func(string) bool, error) {
+// 返します。手元の経路（local）の試行は run を持たず、CI の経路の試行は run を持つ。
+func checkAttemptHead(a *attemptLog, digest string, local bool) (func(string) bool, error) {
 	k := a.Start.Attempt
 	started, last, ok := attemptWindow(a)
 	switch {
 	case !ok || a.Start.SessionARN == "" || a.Start.AccessKeyID == "" ||
-		!runIDPattern.MatchString(a.Start.RunID) || !digestPattern.MatchString(a.Start.ApprovalDigest):
+		local != (a.Start.RunID == "") || (!local && !runIDPattern.MatchString(a.Start.RunID)) || !digestPattern.MatchString(a.Start.ApprovalDigest):
 		return nil, xerrors.Wrapf(errRecord, "試行 %d の開始か終了の記録の値が欠けるか誤っています", k)
 	case a.Start.ManifestDigest != digest:
 		return nil, xerrors.Wrapf(errMismatch, "試行 %d の開始の記録が別の manifest を名指します", k)
@@ -375,7 +391,7 @@ func checkAttemptHead(a *attemptLog, digest string) (func(string) bool, error) {
 
 // checkLineRange は、試行の記録が名指す行が 1 から lines までにあることを確かめます。
 func checkLineRange(a *attemptLog, lines int) error {
-	for _, ns := range []map[int]bool{keysOf(a.Intents), keysOf(a.Results), keysOf(a.Resolutions), keysOf(a.Reads), keysOf(a.ReadResults)} {
+	for _, ns := range []map[int]bool{keysOf(a.Intents), keysOf(a.Results), keysOf(a.Resolutions), keysOf(a.Reads), keysOf(a.ReadResults), keysOf(a.Confirms)} {
 		for n := range ns {
 			if n < 1 || n > lines {
 				return xerrors.Wrapf(errMismatch, "試行 %d の記録が manifest に無い行 %d を名指します", a.Start.Attempt, n)
@@ -387,16 +403,64 @@ func checkLineRange(a *attemptLog, lines int) error {
 }
 
 // checkAttemptApproval は、試行が、開始の記録の名指す、この manifest の承認の記録を、試行の run で持つことを確かめます。
-func checkAttemptApproval(a *attemptLog, m manifest, digest, version, env string) error {
+// 記録の根拠の種類は manifest と env の形（manifestBasis）に限るが、CI の経路の manifest では、根拠の種類を持たない
+// 旧い形の記録を、承認者と approve の行の再確認の検査で受ける。手元の経路の記録は、試行の主体の session のもので、
+// 確認の時刻が試行の窓の中にある。
+func checkAttemptApproval(a *attemptLog, m manifest, digest, version, env, deployRef string) error {
 	k := a.Start.Attempt
 	if a.Approval == nil || a.ApprovalDigest != a.Start.ApprovalDigest {
 		return xerrors.Wrapf(errNotApproved, "試行 %d の承認の記録が無いか、開始の記録が名指すものと違います", k)
 	}
-	if err := checkApproval(*a.Approval, m, digest, version, env); err != nil {
+	if b := a.Approval.Basis; (b != "" || m.Local != nil) && b != manifestBasis(m, env) {
+		return xerrors.Wrapf(errNotApproved, "試行 %d の承認の記録の根拠の種類 %q が env %s の形ではありません", k, b, env)
+	}
+	if err := checkApprovalValues(*a.Approval, m, digest, version, env, deployRef); err != nil {
 		return xerrors.Wrapf(err, "試行 %d", k)
 	}
 	if a.Approval.RunID != a.Start.RunID {
 		return xerrors.Wrapf(errNotApproved, "試行 %d の承認の記録の run が試行の run と違います", k)
+	}
+	if a.Approval.Basis == basisLocal {
+		from, to, ok := attemptWindow(a)
+		confirmed, okTime := parseTime(a.Approval.Confirmed)
+		if a.Approval.SessionARN != a.Start.SessionARN || !ok || !okTime || confirmed.Before(from) || confirmed.After(to) {
+			return xerrors.Wrapf(errNotApproved, "試行 %d の手元の経路の承認の記録が、試行の主体か窓と合いません", k)
+		}
+	}
+
+	return nil
+}
+
+// checkLineConfirm は、試行の行 n の再確認の記録（lineConfirmRecord）を照らします。再確認は、手元の経路の manifest の
+// approve の行だけが持ち、その行の digest・manifest の digest と版 ID・試行の主体を名指し、時刻が試行の窓の中で、その行の
+// 読み取りと意図より前にある。手元の経路の approve の行の意図は、同じ試行の再確認を要する。違えば errRecord です。
+func checkLineConfirm(a *attemptLog, m manifest, digest, version string, n int, r lineRecords, within func(string) bool) error {
+	k, l := a.Start.Attempt, m.Lines[n-1]
+	if !r.hasConfirm {
+		if m.Local != nil && l.Action == actionApprove && r.hasIntent {
+			return xerrors.Wrapf(errRecord, "試行 %d の approve の行 %d の意図の前に、再確認の記録がありません", k, n)
+		}
+
+		return nil
+	}
+	ld, err := lineDigest(l)
+	if err != nil {
+		return err
+	}
+	c := r.confirm
+	confirmed, ok := parseTime(c.Confirmed)
+	before := func(s string) bool {
+		t, ok := parseTime(s)
+
+		return ok && !t.Before(confirmed)
+	}
+	switch {
+	case m.Local == nil || l.Action != actionApprove:
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d は、手元の経路の approve の行ではないのに再確認の記録を持ちます", k, n)
+	case c.LineDigest != ld || c.ManifestDigest != digest || c.VersionID != version || c.SessionARN != a.Start.SessionARN:
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の再確認が、行・manifest・試行の主体を名指しません", k, n)
+	case !ok || !within(c.Confirmed) || (r.hasIntent && !before(r.intent.Written)) || (len(r.reads) > 0 && !before(r.reads[0].Written)):
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の再確認の時刻が、試行の窓の外か、読み取りか意図の後です", k, n)
 	}
 
 	return nil
@@ -404,15 +468,17 @@ func checkAttemptApproval(a *attemptLog, m manifest, digest, version, env string
 
 // lineRecords は、1つの試行の1行の記録です。
 type lineRecords struct {
-	intent    intentRecord
-	hasIntent bool
-	res       resultRecord
-	hasRes    bool
-	rsl       resolutionRecord
-	hasRsl    bool
-	reads     []readRecord
-	rr        readResultRecord
-	hasRR     bool
+	intent     intentRecord
+	hasIntent  bool
+	res        resultRecord
+	hasRes     bool
+	rsl        resolutionRecord
+	hasRsl     bool
+	reads      []readRecord
+	rr         readResultRecord
+	hasRR      bool
+	confirm    lineConfirmRecord
+	hasConfirm bool
 }
 
 // lineRecords は、試行の行 n の記録を集めます。
@@ -423,13 +489,14 @@ func (a *attemptLog) lineRecords(n int) lineRecords {
 	r.rsl, r.hasRsl = a.Resolutions[n]
 	r.rr, r.hasRR = a.ReadResults[n]
 	r.reads = a.Reads[n]
+	r.confirm, r.hasConfirm = a.Confirms[n]
 
 	return r
 }
 
 // active は、行に記録が1つでも在るかを返します。
 func (r lineRecords) active() bool {
-	return r.hasIntent || r.hasRes || r.hasRsl || len(r.reads) > 0 || r.hasRR
+	return r.hasIntent || r.hasRes || r.hasRsl || len(r.reads) > 0 || r.hasRR || r.hasConfirm
 }
 
 // completed は、行がこの試行で済んだか（成功の結果か解決を持つ）を返します。

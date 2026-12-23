@@ -170,10 +170,13 @@ var (
 	ciApply    = entryRuns[cientry.Apply]
 	ciEntry    = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, cientry.Kinds()...)
 	// entryToken は make の有無も名前の形も問わない。行継続・$(MAKE)・式で組んだ名前の入口も数える。
-	entryToken  = cientry.MustPattern(`\bci-`, `-`, cientry.Kinds()...)
-	unlockEntry = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Unlock])
-	holdEntry   = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Hold])
-	otherEntry  = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, slices.DeleteFunc(cientry.Kinds(), func(k cientry.Kind) bool { return k.Name == cientry.Hold })...)
+	entryToken    = cientry.MustPattern(`\bci-`, `-`, cientry.Kinds()...)
+	unlockEntry   = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Unlock])
+	holdEntry     = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Hold])
+	otherEntry    = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, slices.DeleteFunc(cientry.Kinds(), func(k cientry.Kind) bool { return k.Name == cientry.Hold })...)
+	reimportEntry = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Reimport])
+	// jobStrategy は、job の直下の strategy（matrix の展開）の行。
+	jobStrategy = regexp.MustCompile(`^ {4}["']?strategy["']?\s*:`)
 	applyEntry  = cientry.MustPattern(`\bmake\b.*\bci-`, `-([a-z0-9-]+)`, kindOf[cientry.Apply])
 	planEntry   = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, kindOf[cientry.Plan])
 	runEntry    = cientry.MustPattern(`\bmake\b.*\bci-`, `-[a-z0-9-]+`, kindOf[cientry.Plan], kindOf[cientry.Apply], kindOf[cientry.Drift])
@@ -187,7 +190,9 @@ var (
 	rootCheck   = makeRun(`root-check`)
 	sourceCheck = makeRun(`deploy-source-check`)
 	lockRun     = makeRun(`promotion-lock-gate`)
-	lockCheck   = regexp.MustCompile(sourceCheck.String() + `|` + lockRun.String())
+	// egressRun は、egress の許可の受付（ADR-0603 決定46）。
+	egressRun = makeRun(`promotion-egress-gate`)
+	lockCheck = regexp.MustCompile(sourceCheck.String() + `|` + lockRun.String() + `|` + egressRun.String())
 	// 論理和と否定は、status の関数（workflow.StatusFunc）と同じく、検出の失敗を越えて job を走らせうる。!= は比較なので除く。
 	orNot     = regexp.MustCompile(`\|\||!(?:[^=]|$)`)
 	pushPaths = regexp.MustCompile(`^\s+["']?paths(?:-ignore)?["']?[ \t]*:`)
@@ -774,6 +779,8 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 		return append(findings, checkUnlock(job, cred, w, finding)...)
 	case cientry.Hold:
 		return append(findings, checkHold(job, cred, w, finding)...)
+	case cientry.Reimport:
+		return append(findings, checkReimport(job, cred, w, finding)...)
 	case cientry.Plan:
 		return append(findings, checkPlan(job, cred, w, finding)...)
 	}
@@ -789,6 +796,8 @@ func jobKind(job workflow.Job, role string) string {
 		return cientry.Unlock
 	case isHold(job):
 		return cientry.Hold
+	case isReimport(job):
+		return cientry.Reimport
 	case isDrift(job):
 		return cientry.Drift
 	case kindHasRole(kindOf[cientry.Plan], role) || (isUnlockRole(role) && hasLine(job, planEntry)):
@@ -1583,7 +1592,7 @@ func checkNoCancel(job workflow.Job, w workflowInfo, kind string, finding func(i
 // checkUnlockEntry が出す。
 func checkRole(job workflow.Job, cred workflow.Line, role, kind string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	var findings []lintreport.Finding
-	if kind != cientry.Unlock && kind != cientry.Hold && isUnlockRole(role) {
+	if kind != cientry.Unlock && kind != cientry.Hold && kind != cientry.Reimport && isUnlockRole(role) {
 		findings = append(findings, finding(cred.Number, "%s の role は lock の解除の job（make ci-unlock-*）だけが取ってください", role))
 	}
 	entries := kindEntries(job, kind)
@@ -1601,6 +1610,8 @@ func checkRole(job workflow.Job, cred workflow.Line, role, kind string, finding 
 			findings = append(findings, finding(cred.Number, "lock の解除の job は %s の role を取ってください（%s）。その root の lock file を消す権限だけを持つ role です", want, role))
 		case cientry.Hold:
 			findings = append(findings, finding(cred.Number, "lock を残す job は %s の role を取ってください（%s）。その root の apply の job と同じ role で lock を取ります（ADR-0604 決定8）", want, role))
+		case cientry.Reimport:
+			findings = append(findings, finding(cred.Number, "state の取り込み直しの job は %s の role を取ってください（%s）。その root の apply の job と同じ role で state を直します（ADR-0602 決定13）", want, role))
 		default:
 			if !isUnlockRole(role) {
 				findings = append(findings, finding(cred.Number, "%s の job は %s の role を取ってください（%s）。入口 make ci-%s-%s の root が決める role です（ADR-0604 決定3・4）", kind, want, role, kind, envRoot))
@@ -1657,7 +1668,7 @@ var kindOf = func() map[string]cientry.Kind {
 // namedKinds は、規則が名指す種別を lookup で引きます。登録簿に無い種別があればエラーにする。
 func namedKinds(lookup func(string) (cientry.Kind, bool)) (map[string]cientry.Kind, error) {
 	m := map[string]cientry.Kind{}
-	for _, name := range []string{cientry.Plan, cientry.Apply, cientry.Unlock, cientry.Hold, cientry.Drift, cientry.OpsPlan, cientry.OpsApply, cientry.OpsVerify} {
+	for _, name := range []string{cientry.Plan, cientry.Apply, cientry.Unlock, cientry.Hold, cientry.Reimport, cientry.Drift, cientry.OpsPlan, cientry.OpsApply, cientry.OpsVerify} {
 		k, ok := lookup(name)
 		if !ok {
 			return nil, xerrors.Wrapf(errKindMissing, "%s", name)
@@ -1733,6 +1744,54 @@ func checkHoldEntry(job workflow.Job, finding func(int, string, ...any) lintrepo
 	return findings
 }
 
+// checkReimport は、taint された resource を state に取り込み直す job（ADR-0602 決定13）を検査します。入口の本数と
+// terraform の直接の実行は checkReimportEntry が、apply の job との group と environment の一致は checkHoldPairing が見る。
+func checkReimport(job workflow.Job, cred workflow.Line, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	if keys := triggerNames(w.on); !eventsAllowed(keys, kindOf[cientry.Reimport]) {
+		findings = append(findings, finding(w.onLine, "state の取り込み直しの job を持つ workflow の起動は workflow_dispatch だけにしてください。push で起動すると、merge のたびに state を書き換える経路になります（%s）", strings.Join(keys, ", ")))
+	}
+	findings = append(findings, checkTriggerForm(w, "state の取り込み直しの", finding)...)
+	findings = append(findings, checkNoCancel(job, w, "state の取り込み直しの", finding)...)
+	// 別の root の取り込み直しの job も数える。1回の起動が2つの root の state を書き換えないようにする。
+	for _, j := range w.jobs {
+		if j.ID != job.ID && hasLine(j, ciEntry) {
+			findings = append(findings, finding(j.Number, "state の取り込み直しの job と同じ workflow に、ほかの CI の入口を持つ job（%s）を置かないでください。同じ run の中で state の書き換えと並んで走ります", j.ID))
+		}
+	}
+	for _, l := range job.Lines {
+		if jobStrategy.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "state の取り込み直しの job に strategy を置かないでください。matrix で展開した job が、同じ root の state を並んで書き換えます"))
+		}
+	}
+	findings = append(findings, checkRefusal(job, cred, refuseStale, finding)...)
+	findings = append(findings, checkRefusalContent(job, refuseStale, finding)...)
+	return append(findings, checkReimportEntry(job, finding)...)
+}
+
+// checkReimportEntry は、state の取り込み直しの job が make ci-reimport-* をちょうど1回だけ走らせ、terraform を直に
+// 走らせず、他の CI の入口も走らせないことを検査します。
+func checkReimportEntry(job workflow.Job, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	entries := 0
+	for _, l := range job.Lines {
+		if commentLine.MatchString(l.Text) || nameLine.MatchString(l.Text) || installsTF.MatchString(l.Text) {
+			continue
+		}
+		matched := isKindEntry(cientry.Reimport, l.Text)
+		if matched {
+			entries++
+		}
+		if runsTerraform.MatchString(l.Text) || (!matched && ciEntry.MatchString(l.Text)) {
+			findings = append(findings, finding(l.Number, "state の取り込み直しの job は terraform を直に走らせず、他の CI の入口も走らせず、make ci-reimport-* だけを走らせてください"))
+		}
+	}
+	if entries != 1 {
+		findings = append(findings, finding(job.Number, "state の取り込み直しの job は make ci-reimport-* を1回だけ走らせてください（%d 回）", entries))
+	}
+	return findings
+}
+
 // checkUnlock は、state に残った lock を外す job を検査します。人が起動したときだけ走り、実行中の lock の解除を
 // 取り消さず、terraform も他の入口も走らせないことを見ます。apply の group との不一致は checkUnlockIsolation が見る。
 func checkUnlock(job workflow.Job, cred workflow.Line, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
@@ -1743,8 +1802,8 @@ func checkUnlock(job workflow.Job, cred workflow.Line, w workflowInfo, finding f
 	findings = append(findings, checkTriggerForm(w, "lock の解除", finding)...)
 	findings = append(findings, checkNoCancel(job, w, "lock の解除", finding)...)
 	for _, j := range w.jobs {
-		if j.ID != job.ID && (hasLine(j, runEntry) || hasLine(j, holdEntry)) {
-			findings = append(findings, finding(j.Number, "lock の解除の job と同じ workflow に plan と apply と drift と lock を残す job（%s）を置かないでください。同じ run の中で lock の解除と並んで走ります", j.ID))
+		if j.ID != job.ID && (hasLine(j, runEntry) || hasLine(j, holdEntry) || hasLine(j, reimportEntry)) {
+			findings = append(findings, finding(j.Number, "lock の解除の job と同じ workflow に plan と apply と drift と lock を残す job と state の取り込み直しの job（%s）を置かないでください。同じ run の中で lock の解除と並んで走ります", j.ID))
 		}
 	}
 	findings = append(findings, checkRefusal(job, cred, refuseStale, finding)...)
@@ -1816,6 +1875,8 @@ func groupRecords(file, source string) []groupRecord {
 			kind, entry = cientry.Unlock, unlockEntry
 		case isHold(job):
 			kind, entry = cientry.Hold, holdEntry
+		case isReimport(job):
+			kind, entry = cientry.Reimport, reimportEntry
 		case isDrift(job):
 			kind, entry = cientry.Drift, driftEntry
 		}
@@ -1884,13 +1945,13 @@ func isolationProblem(u groupRecord, records []groupRecord) string {
 	return ""
 }
 
-// checkHoldPairing は、lock を残す job の concurrency の group と environment が、同じ root の apply の job のものと
-// 字面で一致することを検査します。group が違えば apply と並んで走って lock を奪い合い、environment が違えば apply と
-// 違う role の信頼条件で lock を取る。
+// checkHoldPairing は、lock を残す job と state の取り込み直しの job の concurrency の group と environment が、同じ root
+// の apply の job のものと字面で一致することを検査します。group が違えば apply と並んで走って lock を奪い合い、
+// environment が違えば apply と違う role の信頼条件で lock を取る。
 func checkHoldPairing(records []groupRecord) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, h := range records {
-		if h.kind != cientry.Hold {
+		if h.kind != cientry.Hold && h.kind != cientry.Reimport {
 			continue
 		}
 		if problem := holdProblem(h, records); problem != "" {
@@ -1900,12 +1961,16 @@ func checkHoldPairing(records []groupRecord) []lintreport.Finding {
 	return findings
 }
 
-// holdProblem は、lock を残す job h の group と environment が apply の job のものと一致すると確かめられない理由を
+// holdProblem は、lock を残す job か state の取り込み直しの job h の group と environment が apply の job のものと一致すると確かめられない理由を
 // 返します。確かめられれば空文字を返す。比べる相手は、h の入口と同じ `<env>-<root>` の apply の入口を走らせる job に
 // 限り、ちょうど1つを要る。
 func holdProblem(h groupRecord, records []groupRecord) string {
+	label := "lock を残す job"
+	if h.kind == cientry.Reimport {
+		label = "state の取り込み直しの job"
+	}
 	if !isLiteral(h.group) {
-		return "lock を残す job の concurrency の group を字面で書いてください。apply の job の group と同じことを確かめられません"
+		return label + " の concurrency の group を字面で書いてください。apply の job の group と同じことを確かめられません"
 	}
 	var applies []groupRecord
 	for _, a := range records {
@@ -1918,7 +1983,7 @@ func holdProblem(h groupRecord, records []groupRecord) string {
 	}
 	a := applies[0]
 	if !isLiteral(a.group) {
-		return fmt.Sprintf("apply の job %s（%s）の concurrency の group を字面で読めません。lock を残す job の group と同じことを確かめられません", a.job.ID, a.file)
+		return fmt.Sprintf("apply の job %s（%s）の concurrency の group を字面で読めません。%s の group と同じことを確かめられません", a.job.ID, a.file, label)
 	}
 	if a.group != h.group {
 		return fmt.Sprintf("concurrency の group %q が、apply の job %s（%s）の group %q と違います。apply と並んで走り、lock を奪い合います", h.group, a.job.ID, a.file, a.group)
@@ -1984,6 +2049,10 @@ func isHold(job workflow.Job) bool {
 	return hasLine(job, holdEntry)
 }
 
+func isReimport(job workflow.Job) bool {
+	return hasLine(job, reimportEntry)
+}
+
 func isDrift(job workflow.Job) bool {
 	return hasLine(job, driftEntry)
 }
@@ -2023,7 +2092,7 @@ var (
 	// lockGate は base の commit のコードと宣言で走らせる。Pull Request 自身に受付の判定を変えさせないため。
 	// lockJobPrefix は、受付の job の id の頭。後ろに deploy-gate-<env>.yaml の env が付く（required の context の名前）。
 	lockJobPrefix = "deploy-source-check-"
-	lockGate      = gate{noun: "出所の検査と昇格の受付", label: "受付の job", check: "make deploy-source-check と make promotion-lock-gate", marks: lockCheck, env: lockEnvKeys}
+	lockGate      = gate{noun: "出所の検査と昇格の受付", label: "受付の job", check: "make deploy-source-check と make promotion-lock-gate と make promotion-egress-gate", marks: lockCheck, env: lockEnvKeys}
 )
 
 // checkDetection は、job が同じ workflow の検出の job の成功を待つことを検査します（ADR-0601 決定9）。
@@ -2111,7 +2180,7 @@ func checkDetection(job workflow.Job, jobs []workflow.Job, gateEnv string, downl
 // upstreamApply は、job が workload root の apply の job で、dep が同じ env の identity root の apply の job かを返します。
 // 待たれる側は資格情報を取り、入口を run: の値そのものとして持つ job に限る。字面に入口を含むだけの job は待てない。
 func upstreamApply(job, dep workflow.Job) bool {
-	if isUnlock(job) || isHold(job) || isUnlock(dep) || isHold(dep) || !hasLine(dep, credentials) {
+	if isUnlock(job) || isHold(job) || isReimport(job) || isUnlock(dep) || isHold(dep) || isReimport(dep) || !hasLine(dep, credentials) {
 		return false
 	}
 	env, ok := strings.CutSuffix(entryRoot(job, ciApply), "-workload")
@@ -3038,6 +3107,9 @@ func checkRootCoverage(rootsDir string, sources map[string]string) (int, []lintr
 		}
 		if n := count(cientry.Hold, false); n != 1 {
 			findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の lock を残す job が %d 件です（1件を期待）", root, n)})
+		}
+		if n := count(cientry.Reimport, false); n > 1 {
+			findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の state の取り込み直しの job が %d 件です（多くとも1件。ADR-0602 決定13）", root, n)})
 		}
 		if n := count(cientry.Drift, false); n != 1 {
 			findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の drift を検出する job が %d 件です（1件を期待。ADR-0601 決定12）", root, n)})

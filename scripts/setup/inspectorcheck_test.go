@@ -7,6 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	// sample:begin
+
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	// sample:end
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,16 +22,17 @@ const (
 	icPoliciesTF = `locals {
 	inspector_scan_types               = ["ec2_scanning", "ecr_scanning", "lambda_standard_scanning"]
 	inspector_code_unavailable_regions = ["us-east-1"]
-	final_targets = {
-		ec2-defaults    = ["Security", "Workloads", "Sandbox"]
-		inspector-scans = ["Sandbox"]
+	inspector_on                       = true # sample:line
+	policy_targets = {
+		ec2-defaults    = ["Security", "Workloads"]
+		inspector-scans = ["Prod"]
 	}
 }
 `
 	icAccountsTF = `locals {
 	member_accounts = {
 		security = aws_organizations_organizational_unit.top["Security"].id
-		sandbox  = aws_organizations_organizational_unit.top["Sandbox"].id
+		prd      = aws_organizations_organizational_unit.workloads["Prod"].id
 		dev      = aws_organizations_organizational_unit.workloads["NonProd"].id
 	}
 }
@@ -43,14 +49,14 @@ resource "aws_organizations_account" "this" {
 }
 `
 	icAccountsJSON = `{"Accounts":[{"Id":"111111111111","Name":"tabp-admin","State":"ACTIVE"},{"Id":"222222222222","Name":"tabp-security","State":"ACTIVE"},` +
-		`{"Id":"333333333333","Name":"tabp-sandbox","State":"ACTIVE"},{"Id":"444444444444","Name":"tabp-dev","State":"ACTIVE"}]}`
+		`{"Id":"333333333333","Name":"tabp-prd","State":"ACTIVE"},{"Id":"444444444444","Name":"tabp-dev","State":"ACTIVE"}]}`
 	icStatusCall  = "inspector2 batch-get-account-status --account-ids 222222222222 333333333333 444444444444"
 	icMembersCall = "inspector2 list-members"
 	icNotFound    = "An error occurred (EffectivePolicyNotFoundException) when calling the DescribeEffectivePolicy operation: no policy"
 	// icNoEffective は、policy の当たらないアカウントで describe-effective-policy が成功で返す形（実物の観測）。
 	icNoEffective = `{"EffectivePolicy":{"PolicyContent":"{}"}}`
-	// icObservedSandbox は、Sandbox に付けた後の sandbox の実効の policy の PolicyContent（実物の観測の写し）。
-	icObservedSandbox = `{"inspector":{"enablement":{` +
+	// icObservedProd は、付け先のメンバーの実効の Inspector の policy の PolicyContent（実物の観測の写し）。
+	icObservedProd = `{"inspector":{"enablement":{` +
 		`"ec2_scanning":{"enable_in_regions":["ap-northeast-1","us-east-1"],"disable_in_regions":[]},` +
 		`"ecr_scanning":{"enable_in_regions":["ap-northeast-1","us-east-1"],"disable_in_regions":[]},` +
 		`"lambda_standard_scanning":{"enable_in_regions":["ap-northeast-1","us-east-1"],"disable_in_regions":[],` +
@@ -95,40 +101,90 @@ func icState(id, ec2 string) string {
 		`,"lambda":` + icEnabledState + `,"lambdaCode":` + icEnabledState + `}}`
 }
 
-func icStates(sandboxEC2 string) string {
-	return `{"accounts":[` + icState("222222222222", "ENABLED") + `,` + icState("333333333333", sandboxEC2) + `,` + icState("444444444444", "DISABLED") + `]}`
+func icStates(prdEC2 string) string {
+	return `{"accounts":[` + icState("222222222222", "ENABLED") + `,` + icState("333333333333", prdEC2) + `,` + icState("444444444444", "DISABLED") + `]}`
 }
+
+// sample:begin
+
+// icStoppedStates は、3つのアカウントのすべての scan type が DISABLED で、prd の欄だけを prd の値で上書きした応答。
+func icStoppedStates(prd map[string]string) string {
+	one := func(id string, over map[string]string) string {
+		field := func(k string) string {
+			st := "DISABLED"
+			if v, ok := over[k]; ok {
+				st = v
+			}
+
+			return `{"status":"` + st + `"}`
+		}
+
+		return `{"accountId":"` + id + `","state":` + icEnabledState + `,"resourceState":{"ec2":` + field("ec2") + `,"ecr":` + field("ecr") +
+			`,"lambda":` + field("lambda") + `,"lambdaCode":` + field("lambdaCode") + `}}`
+	}
+
+	return `{"accounts":[` + one("222222222222", nil) + `,` + one("333333333333", prd) + `,` + one("444444444444", nil) + `]}`
+}
+
+// icStoppedDoc は、止める形の実効の Inspector の policy の文書（Lambda code は提供の在る ap-northeast-1 だけを無効にする）。
+func icStoppedDoc(t *testing.T) string {
+	t.Helper()
+
+	scan := func(disable []string) map[string]any {
+		return map[string]any{"enable_in_regions": []string{}, "disable_in_regions": disable}
+	}
+	regions := []string{"ap-northeast-1", "us-east-1"}
+	lambda := scan(regions)
+	lambda["lambda_code_scanning"] = scan([]string{"ap-northeast-1"})
+	doc, err := json.Marshal(map[string]any{"inspector": map[string]any{"enablement": map[string]any{
+		"ec2_scanning": scan(regions), "ecr_scanning": scan(regions), "lambda_standard_scanning": lambda,
+	}}})
+	require.NoError(t, err)
+
+	resp, err := json.Marshal(map[string]any{"EffectivePolicy": map[string]any{"PolicyContent": string(doc)}})
+	require.NoError(t, err)
+
+	return string(resp)
+}
+
+// icStoppedFiles は、切り替え inspector_on を src の行に置き換えた宣言。
+func icStoppedFiles(src string) map[string]string {
+	return withFile(icFiles(), policiesFile, strings.Replace(icPoliciesTF, "\tinspector_on                       = true # sample:line\n", src, 1))
+}
+
+// sample:end
 
 func icEffective(id string) string {
 	return "organizations describe-effective-policy --policy-type INSPECTOR_POLICY --target-id " + id + icOrg
 }
 
-// icWorld は、inspector-scans が Sandbox に付き、sandbox が宣言どおり有効で、ほかのアカウントには実効の policy が無い世界。
+// icWorld は、inspector-scans が Prod に付き、prd が宣言どおり有効で、ほかのアカウントには実効の policy が無い世界。
 func icWorld(t *testing.T) *fakeAWS {
 	t.Helper()
 
 	f := newFakeAWS(t, map[string]awsResult{
-		"organizations list-accounts" + icOrg:                                           ok(icAccountsJSON),
-		"organizations describe-organization" + icOrg:                                   ok(`{"Organization":{"MasterAccountId":"111111111111"}}`),
-		"sts get-caller-identity":                                                       ok(`{"Account":"222222222222","Arn":"arn:aws:sts::222222222222:assumed-role/ReadOnly/alice"}`),
-		"organizations list-roots" + icOrg:                                              ok(`{"Roots":[{"Id":"r-r1ab","PolicyTypes":[{"Type":"INSPECTOR_POLICY","Status":"ENABLED"}]}]}`),
-		"organizations list-policies --filter INSPECTOR_POLICY" + icOrg:                 ok(`{"Policies":[{"Id":"p-1","Name":"tabp-inspector-scans"}]}`),
-		"organizations list-targets-for-policy --policy-id p-1" + icOrg:                 ok(`{"Targets":[{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"},{"TargetId":"ou-r1ab-staging0","Type":"ORGANIZATIONAL_UNIT","Name":"PolicyStaging"}]}`),
-		"organizations list-organizational-units-for-parent --parent-id r-r1ab" + icOrg: ok(`{"OrganizationalUnits":[{"Id":"ou-r1ab-sandbox0","Name":"Sandbox"},{"Id":"ou-r1ab-security","Name":"Security"},{"Id":"ou-r1ab-workload","Name":"Workloads"},{"Id":"ou-r1ab-staging0","Name":"PolicyStaging"}]}`),
-		"organizations list-parents --child-id 222222222222" + icOrg:                    ok(`{"Parents":[{"Id":"ou-r1ab-security","Type":"ORGANIZATIONAL_UNIT"}]}`),
-		"organizations list-parents --child-id ou-r1ab-security" + icOrg:                ok(`{"Parents":[{"Id":"r-r1ab","Type":"ROOT"}]}`),
-		"organizations list-parents --child-id 333333333333" + icOrg:                    ok(`{"Parents":[{"Id":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT"}]}`),
-		"organizations list-parents --child-id 444444444444" + icOrg:                    ok(`{"Parents":[{"Id":"ou-r1ab-nonprod0","Type":"ORGANIZATIONAL_UNIT"}]}`),
-		"organizations list-parents --child-id ou-r1ab-nonprod0" + icOrg:                ok(`{"Parents":[{"Id":"ou-r1ab-workload","Type":"ORGANIZATIONAL_UNIT"}]}`),
-		"organizations list-parents --child-id ou-r1ab-workload" + icOrg:                ok(`{"Parents":[{"Id":"r-r1ab","Type":"ROOT"}]}`),
-		"organizations list-parents --child-id ou-r1ab-sandbox0" + icOrg:                ok(`{"Parents":[{"Id":"r-r1ab","Type":"ROOT"}]}`),
-		icEffective("333333333333"):                                                     ok(icDoc(t, "ap-northeast-1")),
-		icEffective("222222222222"):                                                     ok(icNoEffective),
-		icEffective("444444444444"):                                                     ok(icNoEffective),
-		icEffective("111111111111"):                                                     ok(icNoEffective),
-		icMembersCall:                                                                   ok(`{"members":[{"accountId":"333333333333","relationshipStatus":"ENABLED"},{"accountId":"444444444444","relationshipStatus":"CREATED"}]}`),
-		icStatusCall:                                                                    ok(icStates("ENABLED")),
-		"inspector2 describe-organization-configuration":                                ok(`{"autoEnable":{"ec2":false,"ecr":false}}`),
+		"organizations list-accounts" + icOrg:                                                     ok(icAccountsJSON),
+		"organizations describe-organization" + icOrg:                                             ok(`{"Organization":{"MasterAccountId":"111111111111"}}`),
+		"sts get-caller-identity":                                                                 ok(`{"Account":"222222222222","Arn":"arn:aws:sts::222222222222:assumed-role/ReadOnly/alice"}`),
+		"organizations list-roots" + icOrg:                                                        ok(`{"Roots":[{"Id":"r-r1ab","PolicyTypes":[{"Type":"INSPECTOR_POLICY","Status":"ENABLED"}]}]}`),
+		"organizations list-policies --filter INSPECTOR_POLICY" + icOrg:                           ok(`{"Policies":[{"Id":"p-1","Name":"tabp-inspector-scans"}]}`),
+		"organizations list-targets-for-policy --policy-id p-1" + icOrg:                           ok(`{"Targets":[{"TargetId":"ou-r1ab-prod0000","Type":"ORGANIZATIONAL_UNIT","Name":"Prod"}]}`),
+		"organizations list-organizational-units-for-parent --parent-id r-r1ab" + icOrg:           ok(`{"OrganizationalUnits":[{"Id":"ou-r1ab-security","Name":"Security"},{"Id":"ou-r1ab-workload","Name":"Workloads"}]}`),
+		"organizations list-organizational-units-for-parent --parent-id ou-r1ab-workload" + icOrg: ok(`{"OrganizationalUnits":[{"Id":"ou-r1ab-prod0000","Name":"Prod"},{"Id":"ou-r1ab-nonprod0","Name":"NonProd"}]}`),
+		"organizations list-parents --child-id 222222222222" + icOrg:                              ok(`{"Parents":[{"Id":"ou-r1ab-security","Type":"ORGANIZATIONAL_UNIT"}]}`),
+		"organizations list-parents --child-id ou-r1ab-security" + icOrg:                          ok(`{"Parents":[{"Id":"r-r1ab","Type":"ROOT"}]}`),
+		"organizations list-parents --child-id 333333333333" + icOrg:                              ok(`{"Parents":[{"Id":"ou-r1ab-prod0000","Type":"ORGANIZATIONAL_UNIT"}]}`),
+		"organizations list-parents --child-id 444444444444" + icOrg:                              ok(`{"Parents":[{"Id":"ou-r1ab-nonprod0","Type":"ORGANIZATIONAL_UNIT"}]}`),
+		"organizations list-parents --child-id ou-r1ab-nonprod0" + icOrg:                          ok(`{"Parents":[{"Id":"ou-r1ab-workload","Type":"ORGANIZATIONAL_UNIT"}]}`),
+		"organizations list-parents --child-id ou-r1ab-workload" + icOrg:                          ok(`{"Parents":[{"Id":"r-r1ab","Type":"ROOT"}]}`),
+		"organizations list-parents --child-id ou-r1ab-prod0000" + icOrg:                          ok(`{"Parents":[{"Id":"ou-r1ab-workload","Type":"ORGANIZATIONAL_UNIT"}]}`),
+		icEffective("333333333333"):                                                               ok(icDoc(t, "ap-northeast-1")),
+		icEffective("222222222222"):                                                               ok(icNoEffective),
+		icEffective("444444444444"):                                                               ok(icNoEffective),
+		icEffective("111111111111"):                                                               ok(icNoEffective),
+		icMembersCall:                                                                             ok(`{"members":[{"accountId":"333333333333","relationshipStatus":"ENABLED"},{"accountId":"444444444444","relationshipStatus":"CREATED"}]}`),
+		icStatusCall:                                                                              ok(icStates("ENABLED")),
+		"inspector2 describe-organization-configuration":                                          ok(`{"autoEnable":{"ec2":false,"ecr":false}}`),
 	})
 	f.namedReads = []string{inspectorStatusRead}
 
@@ -162,17 +218,17 @@ func runCheckInspector(t *testing.T, f *fakeAWS, files map[string]string) (strin
 func Test_checkInspector(t *testing.T) {
 	t.Parallel()
 
-	t.Run("sandbox が宣言どおりなら通し、アカウントの ID を出さない", func(t *testing.T) {
+	t.Run("prd が宣言どおりなら通し、アカウントの ID を出さない", func(t *testing.T) {
 		t.Parallel()
 
 		out, err := runCheckInspector(t, icWorld(t), icFiles())
 		require.NoError(t, err)
 		assert.NotContains(t, out, "❌")
-		assert.Contains(t, out, "✅ policy が覆うアカウントが、宣言の sandbox")
+		assert.Contains(t, out, "✅ policy が覆うアカウントが、宣言の prd")
 		assert.Contains(t, out, "✅ 範囲のメンバーのそれぞれが、宣言の OU の直下に在る\n")
 		assert.Contains(t, out, "✅ Inspector.3（Lambda code）")
 		assert.Contains(t, out, "✅ dev（範囲の外）に実効の Inspector の policy が無い")
-		assert.Contains(t, out, "sandbox の us-east-1 の lambdaCode（提供なし。リージョンの例外の記録）: ENABLED")
+		assert.Contains(t, out, "prd の us-east-1 の lambdaCode（提供なし。リージョンの例外の記録）: ENABLED")
 		assert.Contains(t, out, "dev（範囲の外）: ec2=DISABLED 2")
 		assert.NotContains(t, out, "333333333333")
 	})
@@ -189,7 +245,7 @@ func Test_checkInspector(t *testing.T) {
 
 		err := run([]string{"inspector-check", "-project", testProject, "-region", testRegion, "-usecase", testUsecase, "-org-profile", icOrgProfile}, &out, d)
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out.String(), "❌ sandbox の実効の Inspector の policy が宣言と一致する")
+		assert.Contains(t, out.String(), "❌ prd の実効の Inspector の policy が宣言と一致する")
 	})
 
 	t.Run("Root で INSPECTOR_POLICY が ENABLED でなければ errNG で、実効の policy を読まない", func(t *testing.T) {
@@ -207,7 +263,7 @@ func Test_checkInspector(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		files := withFile(icFiles(), policiesFile, strings.Replace(icPoliciesTF, `inspector-scans = ["Sandbox"]`, `inspector-scans = ["Prod"]`, 1))
+		files := withFile(icFiles(), accountsFile, strings.Replace(icAccountsTF, `workloads["Prod"]`, `workloads["NonProd"]`, 1))
 		_, err := runCheckInspector(t, f, files)
 		require.ErrorIs(t, err, errDeclShape)
 		assert.Empty(t, f.joined())
@@ -220,8 +276,8 @@ func Test_checkInspector(t *testing.T) {
 			"scan type の一覧が式":  strings.Replace(icPoliciesTF, `["ec2_scanning", "ecr_scanning", "lambda_standard_scanning"]`, "var.types", 1),
 			"知らない scan type":   strings.Replace(icPoliciesTF, `"ecr_scanning"`, `"ami_scanning"`, 1),
 			"引くリージョンが式":        strings.Replace(icPoliciesTF, `["us-east-1"]`, "var.unavailable", 1),
-			"付け先が無い":           strings.Replace(icPoliciesTF, `inspector-scans = ["Sandbox"]`, "", 1),
-			"付け先が空":            strings.Replace(icPoliciesTF, `inspector-scans = ["Sandbox"]`, `inspector-scans = []`, 1),
+			"付け先が無い":           strings.Replace(icPoliciesTF, `inspector-scans = ["Prod"]`, "", 1),
+			"付け先が空":            strings.Replace(icPoliciesTF, `inspector-scans = ["Prod"]`, `inspector-scans = []`, 1),
 			"scan type の一覧が無い": strings.Replace(icPoliciesTF, "inspector_scan_types", "x", 1),
 		} {
 			f := icWorld(t)
@@ -241,17 +297,18 @@ func Test_checkInspector(t *testing.T) {
 		assert.NotContains(t, strings.Join(f.ops(), "\n"), "inspector2")
 	})
 
-	t.Run("3.7 の試しで sandbox が PolicyStaging に在れば、範囲と実効の policy は判定し、直下の行だけ ❌", func(t *testing.T) {
+	t.Run("メンバーが宣言の OU の下の別の OU に在れば、範囲と実効の policy は判定し、直下の行だけ ❌", func(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-parents --child-id 333333333333"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-staging0","Type":"ORGANIZATIONAL_UNIT"}]}`)
+		f.responses["organizations list-parents --child-id 333333333333"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-prodsub0","Type":"ORGANIZATIONAL_UNIT"}]}`)
+		f.responses["organizations list-parents --child-id ou-r1ab-prodsub0"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-prod0000","Type":"ORGANIZATIONAL_UNIT"}]}`)
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "✅ policy が覆うアカウントが、宣言の sandbox（不足 なし、余分 なし）")
-		assert.Contains(t, out, "❌ 範囲のメンバーのそれぞれが、宣言の OU の直下に在る（sandbox（宣言の OU Sandbox の直下に無い））")
-		assert.Contains(t, out, "✅ sandbox の実効の Inspector の policy が宣言と一致する")
-		assert.Contains(t, out, "✅ sandbox が、宣言のリージョン 2 のすべてで委任管理者に関連づく")
+		assert.Contains(t, out, "✅ policy が覆うアカウントが、宣言の prd（不足 なし、余分 なし）")
+		assert.Contains(t, out, "❌ 範囲のメンバーのそれぞれが、宣言の OU の直下に在る（prd（宣言の OU Workloads/Prod の直下に無い））")
+		assert.Contains(t, out, "✅ prd の実効の Inspector の policy が宣言と一致する")
+		assert.Contains(t, out, "✅ prd が、宣言のリージョン 2 のすべてで委任管理者に関連づく")
 		for _, control := range []string{"✅ Inspector.1（EC2）", "✅ Inspector.2（ECR）", "✅ Inspector.4（Lambda standard）", "✅ Inspector.3（Lambda code）"} {
 			assert.Contains(t, out, control)
 		}
@@ -262,10 +319,10 @@ func Test_checkInspector(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-targets-for-policy --policy-id p-1"+icOrg] = ok(`{"Targets":[{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"}]}`)
+		f.responses["organizations list-targets-for-policy --policy-id p-1"+icOrg] = ok(`{"Targets":[{"TargetId":"ou-r1ab-nonprod0","Type":"ORGANIZATIONAL_UNIT","Name":"NonProd"}]}`)
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ tabp-inspector-scans の付け先が、宣言の Sandbox・PolicyStaging（今: Sandbox）")
+		assert.Contains(t, out, "❌ tabp-inspector-scans の付け先が、宣言の Prod（今: NonProd（宣言の OU でない ORGANIZATIONAL_UNIT））")
 		assert.NotContains(t, out, "policy が覆うアカウント")
 		assert.NotContains(t, strings.Join(f.joined(), "\n"), "describe-effective-policy")
 		assert.NotContains(t, strings.Join(f.joined(), "\n"), "list-parents")
@@ -275,11 +332,11 @@ func Test_checkInspector(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-targets-for-policy --policy-id p-1"+icOrg] = ok(`{"Targets":[{"TargetId":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT","Name":"Sandbox"},` +
-			`{"TargetId":"ou-r1ab-staging0","Type":"ORGANIZATIONAL_UNIT","Name":"PolicyStaging"},{"TargetId":"` + ec2Mgmt + `","Type":"ACCOUNT","Name":"tabp-admin"}]}`)
+		f.responses["organizations list-targets-for-policy --policy-id p-1"+icOrg] = ok(`{"Targets":[{"TargetId":"ou-r1ab-prod0000","Type":"ORGANIZATIONAL_UNIT","Name":"Prod"},` +
+			`{"TargetId":"` + ec2Mgmt + `","Type":"ACCOUNT","Name":"tabp-admin"}]}`)
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ tabp-inspector-scans の付け先が、宣言の Sandbox・PolicyStaging（今: Sandbox・PolicyStaging・tabp-admin（宣言の OU でない ACCOUNT））")
+		assert.Contains(t, out, "❌ tabp-inspector-scans の付け先が、宣言の Prod（今: Prod・tabp-admin（宣言の OU でない ACCOUNT））")
 		assert.NotContains(t, strings.Join(f.joined(), "\n"), "describe-effective-policy")
 	})
 
@@ -287,13 +344,13 @@ func Test_checkInspector(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-parents --child-id 444444444444"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-sandbox0","Type":"ORGANIZATIONAL_UNIT"}]}`)
+		f.responses["organizations list-parents --child-id 444444444444"+icOrg] = ok(`{"Parents":[{"Id":"ou-r1ab-prod0000","Type":"ORGANIZATIONAL_UNIT"}]}`)
 		f.responses[icEffective("444444444444")] = ok(icDoc(t, "ap-northeast-1"))
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ policy が覆うアカウントが、宣言の sandbox（不足 なし、余分 dev）")
+		assert.Contains(t, out, "❌ policy が覆うアカウントが、宣言の prd（不足 なし、余分 dev）")
 		assert.NotContains(t, out, "Inspector.1")
-		assert.NotContains(t, out, "sandbox の実効の Inspector の policy")
+		assert.NotContains(t, out, "prd の実効の Inspector の policy")
 		assert.NotContains(t, out, "委任管理者に関連づく")
 		assert.Contains(t, out, "❌ dev（範囲の外）に実効の Inspector の policy が無い")
 		assert.NotContains(t, strings.Join(f.joined(), "\n"), "describe-effective-policy --policy-type INSPECTOR_POLICY --target-id 333333333333")
@@ -303,13 +360,13 @@ func Test_checkInspector(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-accounts"+icOrg] = ok(strings.Replace(icAccountsJSON, `"Name":"tabp-sandbox","State":"ACTIVE"`, `"Name":"tabp-sandbox","State":"SUSPENDED"`, 1))
+		f.responses["organizations list-accounts"+icOrg] = ok(strings.Replace(icAccountsJSON, `"Name":"tabp-prd","State":"ACTIVE"`, `"Name":"tabp-prd","State":"SUSPENDED"`, 1))
 		f.responses["inspector2 batch-get-account-status --account-ids 222222222222 444444444444"] =
 			ok(`{"accounts":[` + icState("222222222222", "ENABLED") + `,` + icState("444444444444", "ENABLED") + `]}`)
 		f.responses[icEffective("111111111111")] = ok(icDoc(t, "ap-northeast-1"))
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ policy が覆うアカウントが、宣言の sandbox（不足 sandbox、余分 なし）")
+		assert.Contains(t, out, "❌ policy が覆うアカウントが、宣言の prd（不足 prd、余分 なし）")
 		assert.NotContains(t, out, "Inspector.")
 		assert.Contains(t, out, "❌ 管理アカウントに実効の Inspector の policy が無い")
 		assert.Contains(t, out, "✅ dev（範囲の外）に実効の Inspector の policy が無い")
@@ -319,10 +376,10 @@ func Test_checkInspector(t *testing.T) {
 		t.Parallel()
 
 		f := icWorld(t)
-		f.responses["organizations list-accounts"+icOrg] = ok(strings.Replace(icAccountsJSON, `"Name":"tabp-sandbox"`, `"Name":"sandbox"`, 1))
+		f.responses["organizations list-accounts"+icOrg] = ok(strings.Replace(icAccountsJSON, `"Name":"tabp-prd"`, `"Name":"prd"`, 1))
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "（不足 sandbox、余分 宣言に無いアカウント sandbox）")
+		assert.Contains(t, out, "（不足 prd、余分 宣言に無いアカウント prd）")
 	})
 
 	t.Run("祖先が Root に着かなければ errAWSResponse", func(t *testing.T) {
@@ -341,7 +398,7 @@ func Test_checkInspector(t *testing.T) {
 		f.responses[icEffective("333333333333")] = ok(icDoc(t, "ap-northeast-1", "us-east-1"))
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ sandbox の実効の Inspector の policy が宣言と一致する（lambda_standard_scanning.lambda_code_scanning の有効のリージョンに不足 なし・余分 us-east-1）")
+		assert.Contains(t, out, "❌ prd の実効の Inspector の policy が宣言と一致する（lambda_standard_scanning.lambda_code_scanning の有効のリージョンに不足 なし・余分 us-east-1）")
 		assert.Equal(t, 1, strings.Count(out, "❌"))
 	})
 
@@ -353,7 +410,7 @@ func Test_checkInspector(t *testing.T) {
 			f.responses[icEffective("333333333333")] = res
 			out, err := runCheckInspector(t, f, icFiles())
 			require.ErrorIs(t, err, errNG, name)
-			assert.Contains(t, out, "❌ sandbox の実効の Inspector の policy が宣言と一致する（今: 無い）", name)
+			assert.Contains(t, out, "❌ prd の実効の Inspector の policy が宣言と一致する（今: 無い）", name)
 		}
 	})
 
@@ -402,7 +459,7 @@ func Test_checkInspector(t *testing.T) {
 		f.responses[icMembersCall] = ok(`{"members":[{"accountId":"333333333333","relationshipStatus":"CREATED"}]}`)
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ sandbox が、宣言のリージョン 2 のすべてで委任管理者に関連づく（欠け: ap-northeast-1・us-east-1）")
+		assert.Contains(t, out, "❌ prd が、宣言のリージョン 2 のすべてで委任管理者に関連づく（欠け: ap-northeast-1・us-east-1）")
 	})
 
 	t.Run("関連づいていない範囲のメンバーが在れば、状態を読まずに errNG で返し、読めない状態で止まらない", func(t *testing.T) {
@@ -418,7 +475,7 @@ func Test_checkInspector(t *testing.T) {
 		assert.NotContains(t, out, "Inspector.1")
 		assert.NotContains(t, f.ops(), "inspector2 batch-get-account-status")
 		assert.Equal(t, 1, strings.Count(out, "❌"))
-		assert.Contains(t, out, "❌ sandbox が、宣言のリージョン 2 のすべてで委任管理者に関連づく（欠け: ap-northeast-1・us-east-1）")
+		assert.Contains(t, out, "❌ prd が、宣言のリージョン 2 のすべてで委任管理者に関連づく（欠け: ap-northeast-1・us-east-1）")
 	})
 
 	t.Run("範囲のアカウントの EC2 が無効なら Inspector.1 だけ errNG", func(t *testing.T) {
@@ -429,7 +486,7 @@ func Test_checkInspector(t *testing.T) {
 		out, err := runCheckInspector(t, f, icFiles())
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out, "❌ Inspector.1（EC2）")
-		assert.Contains(t, out, "  有効でない: sandbox: ap-northeast-1=DISABLED・us-east-1=DISABLED")
+		assert.Contains(t, out, "  有効でない: prd: ap-northeast-1=DISABLED・us-east-1=DISABLED")
 		assert.Contains(t, out, "✅ Inspector.2（ECR）")
 		assert.Equal(t, 1, strings.Count(out, "❌"))
 	})
@@ -452,6 +509,62 @@ func Test_checkInspector(t *testing.T) {
 		require.ErrorIs(t, err, errAWSResponse)
 		assert.NotContains(t, out, "Inspector.1")
 	})
+	// sample:begin
+
+	t.Run("止める形の宣言で、実効の policy が止める形で範囲が DISABLED なら通す", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		f.responses[icEffective("333333333333")] = ok(icStoppedDoc(t))
+		f.responses[icStatusCall] = ok(icStoppedStates(nil))
+		out, err := runCheckInspector(t, f, icStoppedFiles("\tinspector_on = false\n"))
+		require.NoError(t, err)
+		assert.NotContains(t, out, "❌")
+		assert.Contains(t, out, "✅ prd の実効の Inspector の policy が宣言と一致する")
+		assert.Contains(t, out, "✅ Inspector.2（ECR）: 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）")
+	})
+
+	t.Run("止める形の宣言で、実効の policy と状態が有効のままなら errNG", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := runCheckInspector(t, icWorld(t), icStoppedFiles("\tinspector_on = false\n"))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ prd の実効の Inspector の policy が宣言と一致する")
+	})
+
+	t.Run("止める形の宣言で、実効の policy が止める形でも ECR が有効のままなら errNG", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		f.responses[icEffective("333333333333")] = ok(icStoppedDoc(t))
+		f.responses[icStatusCall] = ok(icStoppedStates(map[string]string{"ecr": "ENABLED"}))
+		out, err := runCheckInspector(t, f, icStoppedFiles("\tinspector_on = false\n"))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "✅ prd の実効の Inspector の policy が宣言と一致する")
+		assert.Contains(t, out, "❌ Inspector.2（ECR）")
+		assert.Equal(t, 1, strings.Count(out, "❌"))
+	})
+
+	t.Run("切り替えを bool の literal として読めなければ、AWS を呼ばずに errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		for name, src := range map[string]string{
+			"無い":  "",
+			"式":   "\tinspector_on = 1 == 2\n",
+			"文字列": "\tinspector_on = \"false\"\n",
+			"変数":  "\tinspector_on = var.on\n",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				f := icWorld(t)
+				_, err := runCheckInspector(t, f, icStoppedFiles(src))
+				require.ErrorIs(t, err, errDeclShape)
+				assert.Empty(t, f.joined())
+			})
+		}
+	})
+	// sample:end
 }
 
 func Test_readInspectorDecl(t *testing.T) {
@@ -464,7 +577,7 @@ func Test_readInspectorDecl(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []inspectorScan{inspectorScanKinds["ec2_scanning"], inspectorScanKinds["ecr_scanning"], inspectorScanKinds["lambda_standard_scanning"], inspectorCodeScan}, d.scans)
 		assert.Equal(t, []string{"us-east-1"}, d.unavailable)
-		assert.Equal(t, []string{"Sandbox"}, d.targets)
+		assert.Equal(t, []string{"Prod"}, d.targets)
 		assert.Equal(t, "security", d.shape.env)
 	})
 
@@ -540,7 +653,7 @@ func Test_readInspectorEffective(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, map[string]awsResult{call: ok(icDoc(t, "ap-northeast-1"))})
-		e, found, err := readInspectorEffective(testClient(f), "333333333333", "sandbox")
+		e, found, err := readInspectorEffective(testClient(f), "333333333333", "prd")
 		require.NoError(t, err)
 		assert.True(t, found)
 		assert.Equal(t, []string{"ap-northeast-1"}, e.enable[codeScanKey])
@@ -556,20 +669,20 @@ func Test_readInspectorEffective(t *testing.T) {
 		require.NoError(t, err)
 
 		f := newFakeAWS(t, map[string]awsResult{call: ok(string(resp))})
-		e, _, err := readInspectorEffective(testClient(f), "333333333333", "sandbox")
+		e, _, err := readInspectorEffective(testClient(f), "333333333333", "prd")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"a"}, e.enable["ec2_scanning.lambda_code_scanning"])
 		assert.NotContains(t, e.enable, codeScanKey)
 	})
 
-	t.Run("実物の sandbox の形を読み、Lambda code を lambda_standard_scanning の下から読む", func(t *testing.T) {
+	t.Run("実物の形を読み、Lambda code を lambda_standard_scanning の下から読む", func(t *testing.T) {
 		t.Parallel()
 
-		resp, err := json.Marshal(map[string]any{"EffectivePolicy": map[string]any{"PolicyContent": icObservedSandbox}})
+		resp, err := json.Marshal(map[string]any{"EffectivePolicy": map[string]any{"PolicyContent": icObservedProd}})
 		require.NoError(t, err)
 
 		f := newFakeAWS(t, map[string]awsResult{call: ok(string(resp))})
-		e, found, err := readInspectorEffective(testClient(f), "333333333333", "sandbox")
+		e, found, err := readInspectorEffective(testClient(f), "333333333333", "prd")
 		require.NoError(t, err)
 		assert.True(t, found)
 
@@ -582,7 +695,7 @@ func Test_readInspectorEffective(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, map[string]awsResult{call: ok(icNoEffective)})
-		e, found, err := readInspectorEffective(testClient(f), "333333333333", "sandbox")
+		e, found, err := readInspectorEffective(testClient(f), "333333333333", "prd")
 		require.NoError(t, err)
 		assert.False(t, found)
 		assert.Empty(t, e.enable)
@@ -603,9 +716,9 @@ func Test_readInspectorEffective(t *testing.T) {
 			},
 		} {
 			f := newFakeAWS(t, map[string]awsResult{call: c.res})
-			_, _, err := readInspectorEffective(testClient(f), "333333333333", "sandbox")
+			_, _, err := readInspectorEffective(testClient(f), "333333333333", "prd")
 			require.ErrorIs(t, err, c.want, name)
-			assert.Contains(t, err.Error(), "describe-effective-policy（sandbox）", name)
+			assert.Contains(t, err.Error(), "describe-effective-policy（prd）", name)
 			assert.NotContains(t, err.Error(), "333333333333", name)
 		}
 	})
@@ -614,7 +727,7 @@ func Test_readInspectorEffective(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, map[string]awsResult{call: fail(t, icNotFound)})
-		_, found, err := readInspectorEffective(testClient(f), "333333333333", "sandbox")
+		_, found, err := readInspectorEffective(testClient(f), "333333333333", "prd")
 		require.NoError(t, err)
 		assert.False(t, found)
 	})
@@ -623,7 +736,7 @@ func Test_readInspectorEffective(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, map[string]awsResult{call: fail(t, "An error occurred (TargetNotFoundException) when calling the DescribeEffectivePolicy operation: x")})
-		_, _, err := readInspectorEffective(testClient(f), "333333333333", "sandbox")
+		_, _, err := readInspectorEffective(testClient(f), "333333333333", "prd")
 		require.ErrorIs(t, err, errAWSFailed)
 	})
 
@@ -645,7 +758,7 @@ func Test_readInspectorEffective(t *testing.T) {
 			require.NoError(t, err)
 
 			f := newFakeAWS(t, map[string]awsResult{call: ok(string(resp))})
-			_, _, err = readInspectorEffective(testClient(f), "333333333333", "sandbox")
+			_, _, err = readInspectorEffective(testClient(f), "333333333333", "prd")
 			require.ErrorIs(t, err, errAWSResponse)
 		})
 	}
@@ -721,6 +834,61 @@ func Test_inspectorEffective_matches(t *testing.T) {
 		assert.False(t, same)
 		assert.Equal(t, codeScanKey+" の無効のリージョンに us-east-1", diff)
 	})
+	// sample:begin
+
+	stopped := func() inspectorEffective {
+		return inspectorEffective{
+			enable:  map[string][]string{"ec2_scanning": {}, codeScanKey: {}},
+			disable: map[string][]string{"ec2_scanning": {"us-east-1", "ap-northeast-1"}, codeScanKey: {"ap-northeast-1"}},
+		}
+	}
+	off := d
+	off.off = true
+
+	t.Run("止める形の宣言では、有効が空で無効が宣言と集合として一致すれば通す", func(t *testing.T) {
+		t.Parallel()
+
+		same, diff := stopped().matches(off, regions)
+		assert.True(t, same)
+		assert.Empty(t, diff)
+	})
+
+	t.Run("止める形の宣言で、点検の間の形の文書を通さない", func(t *testing.T) {
+		t.Parallel()
+
+		same, diff := good().matches(off, regions)
+		assert.False(t, same)
+		assert.Equal(t, "ec2_scanning の無効のリージョンに不足 ap-northeast-1・us-east-1・余分 なし、ec2_scanning の有効のリージョンに us-east-1・ap-northeast-1、"+
+			codeScanKey+" の無効のリージョンに不足 ap-northeast-1・余分 なし、"+codeScanKey+" の有効のリージョンに ap-northeast-1", diff)
+	})
+
+	t.Run("止める形の宣言で、有効の一覧だけが空でなければ通さない", func(t *testing.T) {
+		t.Parallel()
+
+		e := stopped()
+		e.enable["ec2_scanning"] = []string{"us-east-1"}
+		same, diff := e.matches(off, regions)
+		assert.False(t, same)
+		assert.Equal(t, "ec2_scanning の有効のリージョンに us-east-1", diff)
+	})
+
+	t.Run("点検の間の形の宣言で、止める形の文書を通さない", func(t *testing.T) {
+		t.Parallel()
+
+		same, _ := stopped().matches(d, regions)
+		assert.False(t, same)
+	})
+
+	t.Run("止める形の宣言で、無効のリージョンに提供の無いリージョンが余れば通さない", func(t *testing.T) {
+		t.Parallel()
+
+		e := stopped()
+		e.disable[codeScanKey] = regions
+		same, diff := e.matches(off, regions)
+		assert.False(t, same)
+		assert.Equal(t, codeScanKey+" の無効のリージョンに不足 なし・余分 us-east-1", diff)
+	})
+	// sample:end
 }
 
 func Test_readInspectorStates(t *testing.T) {
@@ -829,7 +997,7 @@ func Test_readInspectorWorld(t *testing.T) {
 		w, err := readInspectorWorld(o, testClient(f), decl(t), org)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"222222222222", "333333333333", "444444444444"}, w.ids())
-		assert.Equal(t, "sandbox", w.names["333333333333"])
+		assert.Equal(t, "prd", w.names["333333333333"])
 		assert.Equal(t, "111111111111", w.management)
 		assert.Equal(t, []string{"ap-northeast-1", "us-east-1"}, w.regions)
 	})
@@ -906,7 +1074,7 @@ func Test_checkInspectorStates(t *testing.T) {
 		require.NoError(t, err)
 
 		world := inspectorOrg{orgMembers: orgMembers{accounts: []orgAccount{{ID: "222222222222"}, {ID: "333333333333"}, {ID: "444444444444"}},
-			names: map[string]string{"222222222222": "security", "333333333333": "sandbox", "444444444444": "dev"}}, regions: []string{"ap-northeast-1", "us-east-1"}}
+			names: map[string]string{"222222222222": "security", "333333333333": "prd", "444444444444": "dev"}}, regions: []string{"ap-northeast-1", "us-east-1"}}
 
 		var out bytes.Buffer
 
@@ -915,7 +1083,180 @@ func Test_checkInspectorStates(t *testing.T) {
 		assert.Equal(t, 4, strings.Count(out.String(), "✅"))
 		assert.Contains(t, out.String(), "security（範囲の外）")
 	})
+	// sample:begin
+
+	stoppedWorld := func(t *testing.T, prd map[string]string) (*fakeAWS, inspectorDecl, inspectorOrg) {
+		t.Helper()
+
+		f := icWorld(t)
+		f.responses[icStatusCall] = ok(icStoppedStates(prd))
+		d, err := readInspectorDecl(testOptionsUC(icFiles()))
+		require.NoError(t, err)
+
+		d.off = true
+		world := inspectorOrg{orgMembers: orgMembers{accounts: []orgAccount{{ID: "222222222222"}, {ID: "333333333333"}, {ID: "444444444444"}},
+			names: map[string]string{"222222222222": "security", "333333333333": "prd", "444444444444": "dev"}}, regions: []string{"ap-northeast-1", "us-east-1"}}
+
+		return f, d, world
+	}
+
+	t.Run("止める形の宣言では、範囲のアカウントのすべてが DISABLED なら通す", func(t *testing.T) {
+		t.Parallel()
+
+		f, d, world := stoppedWorld(t, nil)
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		require.NoError(t, checkInspectorStates(namedClient(f, inspectorStatusRead), &out, r, d, world, map[string]bool{"333333333333": true}))
+		assert.Equal(t, 4, strings.Count(out.String(), "✅"))
+		assert.Contains(t, out.String(), "DISABLED（止める形）")
+	})
+
+	t.Run("止める形の宣言で、ENABLED のままのアカウントを止まっていないと判定する", func(t *testing.T) {
+		t.Parallel()
+
+		f, d, world := stoppedWorld(t, map[string]string{"ec2": "ENABLED", "ecr": "ENABLED", "lambda": "ENABLED", "lambdaCode": "ENABLED"})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		require.ErrorIs(t, checkInspectorStates(namedClient(f, inspectorStatusRead), &out, r, d, world, map[string]bool{"333333333333": true}), errNG)
+		assert.Equal(t, 4, strings.Count(out.String(), "❌"))
+		assert.Contains(t, out.String(), "止まっていない: prd: ap-northeast-1=ENABLED")
+	})
+
+	t.Run("止める形の宣言で、ECR だけが有効のままなら ECR の行だけを止まっていないと判定する", func(t *testing.T) {
+		t.Parallel()
+
+		f, d, world := stoppedWorld(t, map[string]string{"ecr": "ENABLED"})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		require.ErrorIs(t, checkInspectorStates(namedClient(f, inspectorStatusRead), &out, r, d, world, map[string]bool{"333333333333": true}), errNG)
+		assert.Equal(t, 1, strings.Count(out.String(), "❌"))
+		assert.Contains(t, out.String(), "❌ Inspector.2（ECR）: 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）\n  止まっていない: prd: ap-northeast-1=ENABLED・us-east-1=ENABLED\n")
+	})
+
+	t.Run("止める形の宣言で、Lambda code だけが有効のままなら Lambda code の行だけを、提供の在るリージョンで判定する", func(t *testing.T) {
+		t.Parallel()
+
+		f, d, world := stoppedWorld(t, map[string]string{"lambdaCode": "ENABLED"})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		require.ErrorIs(t, checkInspectorStates(namedClient(f, inspectorStatusRead), &out, r, d, world, map[string]bool{"333333333333": true}), errNG)
+		assert.Equal(t, 1, strings.Count(out.String(), "❌"))
+		assert.Contains(t, out.String(), "❌ Inspector.3（Lambda code）: 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）\n  止まっていない: prd: ap-northeast-1=ENABLED\n")
+	})
+
+	t.Run("止める形の宣言で、止める途中の DISABLING を止まったと判定しない", func(t *testing.T) {
+		t.Parallel()
+
+		f, d, world := stoppedWorld(t, map[string]string{"ec2": "DISABLING"})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		require.ErrorIs(t, checkInspectorStates(namedClient(f, inspectorStatusRead), &out, r, d, world, map[string]bool{"333333333333": true}), errNG)
+		assert.Contains(t, out.String(), "止まっていない: prd: ap-northeast-1=DISABLING・us-east-1=DISABLING")
+	})
+	// sample:end
 }
+
+// sample:begin
+
+func Test_readInspectorOff(t *testing.T) {
+	t.Parallel()
+
+	body := func(t *testing.T, src string) *hclsyntax.Body {
+		t.Helper()
+
+		b, err := parseFile(func(string) ([]byte, error) { return []byte(src), nil }, "policies.tf")
+		require.NoError(t, err)
+
+		return b
+	}
+
+	t.Run("false を止める形と読む", func(t *testing.T) {
+		t.Parallel()
+
+		off, err := readInspectorOff(body(t, "locals {\n  inspector_on = false\n}\n"))
+		require.NoError(t, err)
+		assert.True(t, off)
+	})
+
+	t.Run("true を点検の間の形と読む", func(t *testing.T) {
+		t.Parallel()
+
+		off, err := readInspectorOff(body(t, "locals {\n  inspector_on = true\n}\n"))
+		require.NoError(t, err)
+		assert.False(t, off)
+	})
+
+	t.Run("inspector_on を読み、ほかの名前の切り替えを読まない", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := readInspectorOff(body(t, "locals {\n  guardduty_on = false\n}\n"))
+		require.ErrorIs(t, err, errDeclShape)
+		assert.Contains(t, err.Error(), "inspector_on")
+	})
+}
+
+func Test_readSampleSwitch(t *testing.T) {
+	t.Parallel()
+
+	body := func(t *testing.T, src string) *hclsyntax.Body {
+		t.Helper()
+
+		b, err := parseFile(func(string) ([]byte, error) { return []byte(src), nil }, "x.tf")
+		require.NoError(t, err)
+
+		return b
+	}
+
+	t.Run("名指した切り替えの bool の literal を読む", func(t *testing.T) {
+		t.Parallel()
+
+		for src, want := range map[string]bool{
+			"locals {\n  x_on = true\n  y_on = false\n}\n": true,
+			"locals {\n  x_on = false\n  y_on = true\n}\n": false,
+		} {
+			got, err := readSampleSwitch(body(t, src), "x_on")
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		}
+	})
+
+	t.Run("読めない宣言では有効とも止める形とも読まず、名前を出して errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		for name, src := range map[string]string{
+			"無い":            "locals {\n  y_on = true\n}\n",
+			"2つ在る":          "locals {\n  x_on = true\n}\nlocals {\n  x_on = false\n}\n",
+			"文字列":           "locals {\n  x_on = \"false\"\n}\n",
+			"literal でない":   "locals {\n  x_on = var.x\n}\n",
+			"local の参照":     "locals {\n  x_on = local.y\n}\n",
+			"bool の式":       "locals {\n  x_on = (1 == 1)\n}\n",
+			"括弧の無い bool の式": "locals {\n  x_on = 1 == 2\n}\n",
+			"否定":            "locals {\n  x_on = !true\n}\n",
+			"数":             "locals {\n  x_on = 0\n}\n",
+			"null":          "locals {\n  x_on = null\n}\n",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				_, err := readSampleSwitch(body(t, src), "x_on")
+				require.ErrorIs(t, err, errDeclShape)
+				assert.Contains(t, err.Error(), "x_on")
+			})
+		}
+	})
+}
+
+// sample:end
 
 func Test_summarizeStates(t *testing.T) {
 	t.Parallel()

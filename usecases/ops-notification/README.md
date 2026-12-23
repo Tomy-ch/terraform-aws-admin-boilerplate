@@ -1,6 +1,6 @@
 # ops-notification
 
-1つのアカウントに、基盤系の通知を受ける暗号化した SNS の Topic を provider の region に1つと、us-east-1 にしか出ない metric の alarm を置くアカウントでは us-east-1 に1つ、それを購読する Amazon Q Developer in chat applications（旧 AWS Chatbot。以下 Chatbot）の Slack の channel の構成を1つ、通知経路の死活を見る毎日の心拍（EventBridge Scheduler）を1つ持つユースケース。各アカウントの workload root から呼ばれる常駐層である（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md)、[scope.md 第9.3節・第10.2節](../../docs/v1.0-plan/scope.md)）。
+1つのアカウントに、基盤系の通知を受ける暗号化した SNS の Topic を provider の region に1つと、us-east-1 にしか出ない metric の alarm を置くアカウントでは us-east-1 に1つ、それを購読する Amazon Q Developer in chat applications（旧 AWS Chatbot。以下 Chatbot）の Slack の channel の構成を1つ、通知経路の死活を見る毎日の心拍（EventBridge Scheduler）を1つ持つユースケース。各アカウントの workload root から呼ばれる常駐層である（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md)）。
 
 ## 解決する問題
 
@@ -10,7 +10,7 @@
 
 - AWS の上で動く処理は、Scheduler の schedule（Topic への publish）と、Chatbot（Topic の購読と Slack への配送）だけである。コードを持たない
 - Topic は provider の region に置き、TLS でない publish と、名前が `<project>-` で始まらない CloudWatch の alarm からの publish を Topic Policy の Deny で拒む。鍵は customer managed key（`modules/kms`）
-- us-east-1 にしか出ない metric（Route 53 の DNSSEC、CloudFront）の alarm の通知先として、同じ形の Topic と鍵を、その alarm を置くアカウントにだけ us-east-1 に置く（入力 `notify_global_metric_alarms`）。置かなくなったアカウントでは、CI の apply が Topic・鍵・alias を消さずに state から外し（`removed`。apply の role は鍵と Topic を消せない: [deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定18）、所有者が break-glass の role で消す（[手順書](../../docs/setup/ops-notification.md) の 4）。resource の `region = "us-east-1"` で置き、provider を増やさない（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md) 決定1、[repository-wide/ADR-0208](../../docs/adr/0208-us-east-1-resources-by-region-argument.md)）
+- us-east-1 にしか出ない metric（Route 53 の DNSSEC、CloudFront）の alarm の通知先として、同じ形の Topic と鍵を、その alarm を置くアカウントにだけ us-east-1 に置く（入力 `notify_global_metric_alarms`）。置いていたアカウントが置かなくなる移り（true から false）は、CI の apply では通らない。false にした plan は鍵・Key Policy・Topic の削除で落ち、apply の role は鍵と Topic を消せない（[deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定18）。このリポジトリの env の workload root は true にしない（[手順書](../../docs/setup/ops-notification.md) の 4）。resource の `region = "us-east-1"` で置き、provider を増やさない（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md) 決定1、[repository-wide/ADR-0208](../../docs/adr/0208-us-east-1-resources-by-region-argument.md)）
 - Chatbot の構成は us-west-2 に置く（Chatbot の API の region。[ops-notification/ADR-0201](docs/adr/0201-chat-destination-read-only.md) 決定6）。通知は AWS の外（Slack）へ出るので、心拍の本文にアカウント ID と ARN を載せない
 - provider の region の Topic へ publish できるのは、同じアカウントの4つのサービスと心拍の role だけで、us-east-1 の Topic へ publish できるのは、同じアカウントの CloudWatch と心拍の role だけである
 
@@ -32,7 +32,7 @@
 | `us_east_1_topic_arn` | us-east-1 にしか出ない metric の CloudWatch の alarm を持つユースケース（Route 53 の DNSSEC の alarm など）。送り手は CloudWatch だけ。`notify_global_metric_alarms` が false のアカウントでは null。env の root が渡す |
 
 - ログの所在: このユースケースはログを持たない。Chatbot の `logging_level` は `NONE`、SNS の配送状況のログ（delivery status logging）も持たない。API の呼び出しの記録は CloudTrail が持つ
-- 基盤系アラームの通知先 Topic ARN: 受けない。このユースケース自身がその Topic を持つ（[scope.md 第7節](../../docs/v1.0-plan/scope.md)）
+- 基盤系アラームの通知先 Topic ARN: 受けない。このユースケース自身がその Topic を持つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）
 
 ## 持つもの
 
@@ -48,7 +48,7 @@
 
 ## 人が先に行うこと
 
-- Slack の workspace を、そのアカウントの Chatbot のコンソールで認可し、team ID と channel ID を env の値に書く。認可は OAuth で、コマンドにできない。7つのアカウントそれぞれで要る。workspace の持ち主と、通知を見る channel は利用者が決める。手順は [`docs/setup/ops-notification.md`](../../docs/setup/ops-notification.md)
+- Slack の workspace を、そのアカウントの Chatbot のコンソールで認可し、team ID と channel ID を env の値に書く。認可は OAuth で、コマンドにできない。6つのアカウントそれぞれで要る。workspace の持ち主と、通知を見る channel は利用者が決める。手順は [`docs/setup/ops-notification.md`](../../docs/setup/ops-notification.md)
 - 認可の前に apply すると、Chatbot の構成の作成が失敗する見込みである（確かめていない）
 - 同じアカウントの identity root を先に apply する。Chatbot の service-linked role（`AWSServiceRoleForAWSChatbot`）は identity root の `deployment-identity` が作り、このユースケースは作らずに名前で読む。無ければ plan で落ちる（[ops-notification/ADR-0201](docs/adr/0201-chat-destination-read-only.md) 決定9）
 
@@ -64,13 +64,13 @@ unsupported:
 - アカウントを越えて通知を送ること・集約すること（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md)）
 - 乗っ取られたアカウントで通知が止められたことに、外から気づくこと（#97 が受け入れた弱点）
 - 心拍の不在の自動検知。見直し条件: アカウントの外の仕組み（obp）が稼働したとき
-- アプリ系のアラートの経路（Grafana Alerting）の死活。obp が持つ（[scope.md 第9.3節](../../docs/v1.0-plan/scope.md)）
+- アプリ系のアラートの経路（Grafana Alerting）の死活。obp が持つ
 - チャットからの書き込みの操作（[ops-notification/ADR-0201](docs/adr/0201-chat-destination-read-only.md)）
 - Chatbot の service-linked role を、このユースケースが作ること。identity root が先に作る（[ops-notification/ADR-0201](docs/adr/0201-chat-destination-read-only.md) 決定9、[deployment-identity/ADR-0002](../deployment-identity/docs/adr/0002-account-prerequisite-service-linked-roles.md)）
 - provider の region と us-east-1 の外の alarm を Chatbot が読むこと（`PLAN-NOTIFY-07`、`internal/chat-slack/tests/`）
 - aws の外の partition。us-east-1 は aws の partition の region で、Chatbot の構成も us-west-2 に置く（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md) 決定1）。`internal/chat-slack` の構成の precondition（と、us-east-1 の Topic を置くときは `internal/us-east-1-topic` の precondition）が plan で止める
 - us-east-1 の Topic への CloudWatch のほかの送り手（[ops-notification/ADR-0101](docs/adr/0101-fixed-publishers.md)）
-- metric alarm と composite alarm。alarm は metric を出す resource を持つ module が持つ（[scope.md 第9.3節](../../docs/v1.0-plan/scope.md)「アラームの置き場」）
+- metric alarm と composite alarm。通知の metric alarm は metric を出す resource を持つ module が持つ（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定23）
 
 まだ持たないもの（契約への一般化の候補）:
 
@@ -214,5 +214,5 @@ role を CLI やコンソールで作らない。identity root の apply が名�
 
 ## 版
 
-- AWS Provider は `>= 6.68.0, < 7.0.0`。引数は v6.70.0 の Provider の文書で確かめた。テストは v6.73.0 で実行した。`reference/.terraform.lock.hcl` の版は `providers/` の正本が持つ
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求である
+- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
+- Terraform は `>= 1.11.0, < 2.0.0`。下限は、呼ぶ `internal/heartbeat` の宣言（テストの `override_during` の要求。1.11.0 から）である。Terraform は呼ぶ module の `required_version` も満たすことを求める。reference の宣言も、テストの `override_during` の要求で `>= 1.11.0`

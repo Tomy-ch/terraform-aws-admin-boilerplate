@@ -1035,7 +1035,7 @@ foreign_root(a, body, acct) if {
 
 deny contains msg if {
 	not well_formed_provisioned
-	msg := "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が、index key を除いた aws_kms_key の address から \"state\" へのオブジェクトではないか、その address が層の宣言 inline_owned_modules の aws_kms_key の policy に無いか、宣言 state_backend.break_glass の name と path が文字列ではありません"
+	msg := "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が、index key を除いた aws_kms_key の address から \"state\" へのオブジェクトではないか、その address が層の宣言 inline_owned_modules の aws_kms_key の policy に無いか、宣言 state_backend.break_glass が name（IAM の role の名前）と path（IAM の path）だけを持つ object ではありません"
 }
 
 declared_break_glass := object.get(object.get(data.policy_plan, "state_backend", {}), "break_glass", {})
@@ -1055,8 +1055,13 @@ well_formed_provisioned if {
 break_glass_declared if count(provisioned) == 0
 
 break_glass_declared if {
+	is_object(declared_break_glass)
+	object.keys(declared_break_glass) == {"name", "path"}
 	is_string(declared_break_glass.name)
+	regex.match(`^[A-Za-z0-9+=,.@_-]{1,64}$`, declared_break_glass.name)
 	is_string(declared_break_glass.path)
+	regex.match(`^(/|/[!-~]+/)$`, declared_break_glass.path)
+	count(declared_break_glass.path) <= 512
 }
 
 expected_break_glass(r) := sprintf("arn:%s:iam::%s:role%s%s", [partition(r.body), account(r.body), declared_break_glass.path, declared_break_glass.name])

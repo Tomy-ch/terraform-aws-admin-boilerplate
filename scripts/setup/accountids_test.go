@@ -209,9 +209,9 @@ func Test_decodeAccountIDs(t *testing.T) {
 	t.Run("文字列の値の object を読む", func(t *testing.T) {
 		t.Parallel()
 
-		got, ok := decodeAccountIDs(`{"sandbox":"` + auditLA + `","dev":"` + auditAdmin + `"}`)
+		got, ok := decodeAccountIDs(`{"stg":"` + auditLA + `","dev":"` + auditAdmin + `"}`)
 		require.True(t, ok)
-		assert.Equal(t, map[string]string{"sandbox": auditLA, "dev": auditAdmin}, got)
+		assert.Equal(t, map[string]string{"stg": auditLA, "dev": auditAdmin}, got)
 	})
 
 	t.Run("空の object は空の対応表", func(t *testing.T) {
@@ -223,15 +223,15 @@ func Test_decodeAccountIDs(t *testing.T) {
 	})
 
 	for name, value := range map[string]string{
-		"同じ key が2回現れる":    `{"sandbox":"` + auditAdmin + `","sandbox":"` + auditLA + `"}`,
-		"object の後ろに余りが在る": `{"sandbox":"` + auditLA + `"} {}`,
-		"値が文字列でない":         `{"sandbox":1}`,
-		"値が null":          `{"sandbox":null}`,
-		"値が object":        `{"sandbox":{}}`,
+		"同じ key が2回現れる":    `{"stg":"` + auditAdmin + `","stg":"` + auditLA + `"}`,
+		"object の後ろに余りが在る": `{"stg":"` + auditLA + `"} {}`,
+		"値が文字列でない":         `{"stg":1}`,
+		"値が null":          `{"stg":null}`,
+		"値が object":        `{"stg":{}}`,
 		"object でない":       `["` + auditLA + `"]`,
 		"null":             `null`,
 		"空":                ``,
-		"閉じていない":           `{"sandbox":"` + auditLA + `"`,
+		"閉じていない":           `{"stg":"` + auditLA + `"`,
 	} {
 		t.Run(name+"なら false", func(t *testing.T) {
 			t.Parallel()
