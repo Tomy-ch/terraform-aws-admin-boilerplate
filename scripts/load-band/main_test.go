@@ -305,10 +305,19 @@ func Test_gate(t *testing.T) {
 			f := newFixture(t, 16, nil, nil, true)
 			f.d.staged = tc.staged
 			f.d.out = failWriter{}
-			require.Error(t, gate([]string{"-make", "make", "go-test"}, f.d))
+			require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), errClosed)
 			assert.Empty(t, *f.calls)
 		})
 	}
+
+	t.Run("defer で任せるとき根拠の行を書けなければ、成功と言わず誤り", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, true)
+		f.d.out = failAfter(1)
+		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), errClosed)
+		assert.Empty(t, *f.calls)
+	})
 
 	t.Run("load が読めなければ、高負荷でも手元で起動する", func(t *testing.T) {
 		t.Parallel()
@@ -324,6 +333,8 @@ func Test_gate(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t, 246, nil, strPtr(v), false)
+			f.d.load = func() (float64, error) { t.Error("CI の中で load を読んだ"); return 0, nil }
+			f.d.staged = func() ([]string, error) { t.Error("CI の中で staged を読んだ"); return nil, nil }
 			require.NoError(t, gate([]string{"-make", "make", "root-check"}, f.d))
 			assert.Equal(t, []childCall{{"make", []string{"-k", "root-check"}}}, *f.calls)
 			assert.Equal(t, "load-band: CI の中なので、帯を見ずに root-check を実行します\nreason=ci\n", f.out.String())
@@ -364,7 +375,7 @@ func Test_gate(t *testing.T) {
 
 			f := newFixture(t, tc.load, nil, tc.ci, true)
 			f.d.out = failWriter{}
-			require.Error(t, gate([]string{"-make", "make", "go-test"}, f.d))
+			require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), errClosed)
 			assert.Empty(t, *f.calls)
 		})
 	}
@@ -397,13 +408,76 @@ func Test_gate(t *testing.T) {
 		})
 	}
 
-	t.Run("すべての検査に任せる先と起動する make がある", func(t *testing.T) {
+	t.Run("検査ごとの make の引数・任せる先・並列度のつまみは .lefthook.yaml の元の run の行のとおり", func(t *testing.T) {
 		t.Parallel()
 
-		for name, c := range checks {
-			assert.NotEmpty(t, c.goals, name)
-			assert.Contains(t, []string{"go-test", "terraform-gates"}, c.ci, name)
-		}
+		assert.Equal(t, map[string]check{
+			"go-test":              {goals: []string{"go-test"}, ci: "go-test"},
+			"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, ci: "terraform-gates", jobs: true},
+			"tf-lint":              {goals: []string{"tf-lint"}, ci: "terraform-gates"},
+			"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "terraform-gates"},
+			"resource-order-check": {goals: []string{"-k", "resource-order-check"}, ci: "terraform-gates"},
+			"layer-check":          {goals: []string{"-k", "layer-check"}, ci: "terraform-gates"},
+			"root-check":           {goals: []string{"-k", "root-check"}, ci: "terraform-gates"},
+		}, checks)
+	})
+
+	for name, c := range checks {
+		t.Run("defer で "+name+" は自分の CI の paths だけに当たれば任せ、別の検査の paths だけなら手元で起動する", func(t *testing.T) {
+			t.Parallel()
+
+			own, other := "usecases/x/main.tf", "scripts/a.go"
+			if c.ci == "go-test" {
+				own, other = other, own
+			}
+
+			f := newFixture(t, 16, nil, nil, true)
+			f.d.staged = func() ([]string, error) { return []string{own}, nil }
+			require.NoError(t, gate([]string{"-make", "make", name}, f.d))
+			assert.Empty(t, *f.calls)
+			assert.Contains(t, f.out.String(), "（"+c.ci+".yaml）に任せました")
+
+			g := newFixture(t, 16, nil, nil, true)
+			g.d.staged = func() ([]string, error) { return []string{other}, nil }
+			require.NoError(t, gate([]string{"-make", "make", name}, g.d))
+			assert.Equal(t, []childCall{{"make", c.goals}}, *g.calls)
+		})
+	}
+
+	degenerate := []struct {
+		name string
+		cpus int
+		load func() (float64, error)
+	}{
+		{"CPU の数が 0", 0, func() (float64, error) { return 246, nil }},
+		{"load average が壊れている", 16, func() (float64, error) {
+			return readLoad("darwin", func() ([]byte, error) { return []byte("{ NaN }"), nil }, "")
+		}},
+	}
+
+	for _, tc := range degenerate {
+		t.Run(tc.name+"なら normal として元の make を1回起動する", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, 0, nil, nil, true)
+			f.d.cpus = tc.cpus
+			f.d.load = tc.load
+			require.NoError(t, gate([]string{"-make", "make", "go-test"}, f.d))
+			assert.Equal(t, []childCall{{"make", []string{"go-test"}}}, *f.calls)
+			assert.Contains(t, f.out.String(), " band=normal ")
+		})
+	}
+
+	t.Run("limited の帯で worktree の一覧が読めなければ並列度 1", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 12, nil, nil, true)
+		testenv.RemoveUnder(t, f.d.root, ".git/worktrees")
+		require.NoError(t, os.WriteFile(filepath.Join(f.d.root, ".git", "worktrees"), nil, 0o644))
+		require.NoError(t, gate([]string{"-make", "make", "tf-validate-test"}, f.d))
+		require.Len(t, *f.calls, 1)
+		assert.Contains(t, (*f.calls)[0].args, "TF_GATES_JOBS=1")
+		assert.Contains(t, f.out.String(), " active=unknown(")
 	})
 }
 
@@ -468,10 +542,24 @@ func Test_reasonLine(t *testing.T) {
 	})
 }
 
-// failWriter は、書き込みを必ず失敗させる。
-type failWriter struct{}
+// errClosed は、failWriter が返す誤り。
+var errClosed = errors.New("closed")
 
-func (failWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
+// failWriter は、ok 回の書き込みを受け、その後は errClosed で失敗させる。
+type failWriter struct{ ok *int }
+
+func (w failWriter) Write(p []byte) (int, error) {
+	if w.ok != nil && *w.ok > 0 {
+		*w.ok--
+
+		return len(p), nil
+	}
+
+	return 0, errClosed
+}
+
+// failAfter は、n 回の書き込みを受けてから失敗する writer を返します。
+func failAfter(n int) failWriter { return failWriter{ok: &n} }
 
 func Test_printLines(t *testing.T) {
 	t.Parallel()
@@ -486,7 +574,7 @@ func Test_printLines(t *testing.T) {
 
 	t.Run("書けなければ誤り", func(t *testing.T) {
 		t.Parallel()
-		require.Error(t, printLines(failWriter{}, "a"))
+		require.ErrorIs(t, printLines(failWriter{}, "a"), errClosed)
 	})
 }
 
@@ -497,7 +585,19 @@ func Test_failWriter_Write(t *testing.T) {
 		t.Parallel()
 
 		_, err := failWriter{}.Write([]byte("x"))
-		require.Error(t, err)
+		require.ErrorIs(t, err, errClosed)
+	})
+
+	t.Run("受ける回数を使い切るまでは成功する", func(t *testing.T) {
+		t.Parallel()
+
+		w := failAfter(1)
+		n, err := w.Write([]byte("ab"))
+		require.NoError(t, err)
+		assert.Equal(t, 2, n)
+
+		_, err = w.Write([]byte("x"))
+		require.ErrorIs(t, err, errClosed)
 	})
 }
 

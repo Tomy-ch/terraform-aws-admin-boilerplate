@@ -4,8 +4,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
@@ -124,22 +125,36 @@ func Test_readLoad(t *testing.T) {
 	})
 }
 
+// PATH を差し替えるので、ケースは並行に走らせない（t.Setenv）。
 func Test_sysctlLoad(t *testing.T) {
-	t.Parallel()
+	fake := func(t *testing.T, body string) string {
+		t.Helper()
 
-	t.Run("darwin では sysctl の出力を load average として読める", func(t *testing.T) {
-		t.Parallel()
+		dir := t.TempDir()
+		fakeexec.Write(t, filepath.Join(dir, "sysctl"), "#!/bin/sh\n"+body+"\n", 0o755)
+		t.Setenv("PATH", dir)
 
-		if runtime.GOOS != "darwin" {
-			t.Skip("vm.loadavg は darwin の sysctl にしか無く、ほかの OS では起動して確かめられない")
-		}
+		return dir
+	}
+
+	t.Run("sysctl を -n vm.loadavg で起動し、その出力を返す", func(t *testing.T) {
+		dir := fake(t, `printf '%s\n' "$*" > "${0%/*}/args"; echo '{ 6.94 7.43 9.82 }'`)
 
 		out, err := sysctlLoad()
 		require.NoError(t, err)
+		assert.Equal(t, "{ 6.94 7.43 9.82 }\n", string(out))
 
-		got, err := parseLoad(string(out))
+		args, err := readUnder(dir, "args")
 		require.NoError(t, err)
-		assert.GreaterOrEqual(t, got, 0.0)
+		assert.Equal(t, "-n vm.loadavg\n", string(args))
+	})
+
+	t.Run("sysctl が非ゼロで終われば誤り", func(t *testing.T) {
+		fake(t, "exit 1")
+
+		var exitErr *exec.ExitError
+		_, err := sysctlLoad()
+		require.ErrorAs(t, err, &exitErr)
 	})
 }
 
@@ -230,6 +245,29 @@ func Test_countActive(t *testing.T) {
 		assert.Equal(t, 3, got, "主・窓の端ちょうどの a・未来の c の3件。窓の外の b と index の無い d は数えない")
 	})
 
+	window := []struct {
+		name string
+		at   time.Time
+		want int
+	}{
+		{"窓の端の1秒内側は数える", now.Add(-activeWindow + time.Second), 1},
+		{"窓の端ちょうどは数える", now.Add(-activeWindow), 1},
+		{"窓の端の1秒外側は数えない", now.Add(-activeWindow - time.Second), 0},
+	}
+
+	for _, tc := range window {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			root, common := repoFixture(t)
+			touch(t, filepath.Join(common, "index"), tc.at)
+
+			got, err := countActive(root, now)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
 	t.Run("worktree が無く主の index も無ければ 0 件", func(t *testing.T) {
 		t.Parallel()
 
@@ -243,8 +281,10 @@ func Test_countActive(t *testing.T) {
 	t.Run("linked worktree の root からも同じリポジトリを数える", func(t *testing.T) {
 		t.Parallel()
 
-		_, common := repoFixture(t, "w")
+		_, common := repoFixture(t, "w", "v")
+		touch(t, filepath.Join(common, "index"), now)
 		touch(t, filepath.Join(common, "worktrees", "w", "index"), now)
+		touch(t, filepath.Join(common, "worktrees", "v", "index"), now)
 		require.NoError(t, os.WriteFile(filepath.Join(common, "worktrees", "w", "commondir"), []byte("../..\n"), 0o644))
 
 		wt := t.TempDir()
@@ -252,7 +292,7 @@ func Test_countActive(t *testing.T) {
 
 		got, err := countActive(wt, now)
 		require.NoError(t, err)
-		assert.Equal(t, 1, got)
+		assert.Equal(t, 3, got, "commondir を辿って、主・w・v の共有の側を全部数える")
 	})
 
 	t.Run(".git が無ければ誤り", func(t *testing.T) {
@@ -269,7 +309,7 @@ func Test_countActive(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(common, "worktrees"), nil, 0o644))
 
 		_, err := countActive(root, now)
-		require.Error(t, err)
+		require.ErrorIs(t, err, syscall.ENOTDIR)
 	})
 
 	t.Run("index が読めなければ誤り", func(t *testing.T) {
@@ -281,8 +321,7 @@ func Test_countActive(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(common, "worktrees", "x"), nil, 0o644))
 
 		_, err := countActive(root, now)
-		require.Error(t, err)
-		require.NotErrorIs(t, err, fs.ErrNotExist)
+		require.ErrorIs(t, err, syscall.ENOTDIR)
 	})
 }
 
@@ -404,8 +443,7 @@ func Test_commonDir(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(base, ".git"), []byte("gitdir: "+gitdir), 0o644))
 
 		_, err := commonDir(base)
-		require.Error(t, err)
-		require.NotErrorIs(t, err, fs.ErrNotExist)
+		require.ErrorIs(t, err, errNotRegular)
 	})
 
 	t.Run(".git が無ければ誤り", func(t *testing.T) {

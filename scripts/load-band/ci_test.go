@@ -179,8 +179,31 @@ func gitIn(t *testing.T, dir string, args ...string) {
 	require.NoError(t, err, string(out))
 }
 
+// GIT_INDEX_FILE を差し替えるケースがあるので、親は並行に走らせない（t.Setenv）。
 func Test_stagedFiles(t *testing.T) {
-	t.Parallel()
+	t.Run("hook が渡す GIT_INDEX_FILE の一時の index を読む（`git commit <path>` の形）", func(t *testing.T) {
+		dir := t.TempDir()
+		gitIn(t, dir, "init", "-q")
+		gitIn(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "init")
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "scripts"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "usecases"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "scripts", "a.go"), []byte("x"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "usecases", "x.tf"), []byte("x"), 0o644))
+		// 通常の index には scripts/a.go を、一時の index には usecases/x.tf だけを置く。
+		gitIn(t, dir, "add", "scripts/a.go")
+
+		tmpIndex := filepath.Join(t.TempDir(), "index")
+		cmd := exec.CommandContext(context.Background(), "git", "-C", dir, "add", "usecases/x.tf")
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIndex)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+
+		t.Setenv("GIT_INDEX_FILE", tmpIndex)
+
+		got, err := stagedFiles(dir)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"usecases/x.tf"}, got)
+	})
 
 	t.Run("index と HEAD の差のファイルを、空白を含む名前も含めて返す", func(t *testing.T) {
 		t.Parallel()
