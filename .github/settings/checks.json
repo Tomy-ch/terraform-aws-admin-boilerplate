@@ -868,10 +868,12 @@
         ".github/workflows/govulncheck.yaml",
         ".github/workflows/pr-gate.yaml",
         ".github/settings/checks.json",
+        ".makefiles/security/govulncheck.mk",
         "**/*.go",
         "scripts/go.mod",
         "scripts/go.sum",
-        "mise.toml"
+        "mise.toml",
+        "mise.lock"
       ],
       "scope": "tree",
       "required": false
