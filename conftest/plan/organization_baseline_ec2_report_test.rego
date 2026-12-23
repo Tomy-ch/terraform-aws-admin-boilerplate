@@ -149,7 +149,7 @@ test_violation_key_deleter_is_not_break_glass if {
 	ids(with_key_statements(s)) == {"[PLAN-EC2R-04]"}
 }
 
-# PLAN-SBW-12 は宣言の Sid の文の Principal にだけ break-glass の role を受けるので、その Sid を実物と一致させる。
+# break-glass の文の Sid は、宣言の Sid と一致させる。
 test_violation_key_deleter_sid_differs if {
 	s := [key_admin([apply_identity_arn]), json.patch(key_deleter([break_glass_arn]), [{"op": "replace", "path": "/Sid", "value": "Admin"}]), key_read([plan_arn]), key_crypto([role_arn], write)]
 	ids(with_key_statements(s)) == {"[PLAN-EC2R-04]"}

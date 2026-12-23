@@ -112,15 +112,11 @@ func bpaCLIArgs(values ...string) string {
 }
 
 // bpaTerraform は、root で terraform の段を起動して stdout を返します。extra は環境に足す値（TF_CLI_ARGS_<サブコマンド>）。
-// 手元の入口は stderr を人の端末へ出す。CI の取り込み直しの入口は、stderr を公開のログへ出さず、ランナーの中の全文
-// （s.Out）にだけ足す（ADR-0602 決定13）。
+// stderr は公開のログへ出さず、ランナーの中の全文（s.Out）にだけ足す（ADR-0602 決定13）。
 func bpaTerraform(d deps, s ciState, step string, extra ...string) ([]byte, error) {
 	var out, errOut bytes.Buffer
 	cmd := d.tool(context.Background(), s.Dir, localEnv(d.environ, s.Profile, append([]string{"AWS_REGION=" + s.Region}, extra...)...), step)
-	cmd.Stdout, cmd.Stderr = &out, d.stderr
-	if s.Mode == ciModeReimport {
-		cmd.Stderr = &errOut
-	}
+	cmd.Stdout, cmd.Stderr = &out, &errOut
 	code, err := toolrun.Exec(cmd)
 	if werr := appendPrivate(s, errOut.Bytes()); werr != nil {
 		return nil, errors.Join(err, werr)
@@ -151,15 +147,9 @@ func appendPrivate(s ciState, raw []byte) error {
 	return xerrors.Wrap(err, "全文")
 }
 
-// bpaRunAWS は、region で aws の段を起動します。手元の入口は stderr を人の端末へ出し、CI の取り込み直しの入口は、
-// 失敗したときに許可の文法に当たる欄だけを出す（ciRunTool）。
+// bpaRunAWS は、region で aws の段を起動します。失敗したときは許可の文法に当たる欄だけを出す（ciRunTool）。
 func bpaRunAWS(d deps, s ciState, work, region, step string) ([]byte, error) {
-	env := localEnv(d.environ, s.Profile, "AWS_REGION="+region)
-	if s.Mode == ciModeReimport {
-		return ciRunTool(d.tool, work, env, step, d.stderr)
-	}
-
-	return runTool(d.tool, work, env, step, d.stderr)
+	return ciRunTool(d.tool, work, localEnv(d.environ, s.Profile, "AWS_REGION="+region), step, d.stderr)
 }
 
 // bpaShown は、`terraform show -json` の state の resource のうち読む欄です。
@@ -257,23 +247,21 @@ func bpaCheckRegions(d deps, s ciState, regions []string, stdout io.Writer) erro
 // region の無い import は provider の既定のリージョンを state に書く。途中で落ちても、やり直せば state に無い region は
 // import だけをする。
 func bpaImportRegions(d deps, s ciState, regions []string, stdout io.Writer) error {
-	if s.Mode == ciModeReimport {
-		// 確かめの段の後に state が直っていれば、taint の無い instance を外すことになる。外す前に確かめ直す。
-		raw, err := bpaTerraform(d, s, stepBPAShow)
-		if err != nil {
-			return err
-		}
-		values, err := bpaShowValues(raw)
-		if err != nil {
-			return err
-		}
-		tainted, err := bpaTaintedRegions(values)
-		if err != nil {
-			return err
-		}
-		if !slices.Equal(tainted, regions) {
-			return xerrors.Wrapf(errBPAMoved, "確かめた region %s、いまの taint %s", strings.Join(regions, ","), strings.Join(tainted, ","))
-		}
+	// 確かめの段の後に state が直っていれば、taint の無い instance を外すことになる。外す前に確かめ直す。
+	raw, err := bpaTerraform(d, s, stepBPAShow)
+	if err != nil {
+		return err
+	}
+	values, err := bpaShowValues(raw)
+	if err != nil {
+		return err
+	}
+	tainted, err := bpaTaintedRegions(values)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(tainted, regions) {
+		return xerrors.Wrapf(errBPAMoved, "確かめた region %s、いまの taint %s", strings.Join(regions, ","), strings.Join(tainted, ","))
 	}
 	for _, r := range regions {
 		addr := bpaAddress(r)

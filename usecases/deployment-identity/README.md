@@ -111,6 +111,7 @@ supported:
 - 1つのアカウントに、このユースケースの OIDC provider を1つ置く構成
 - メンバーアカウントで、管理アカウントの identity root が、立ち上げの中のアカウント（`organization-baseline` の `bootstrapping`）への provider で呼ぶ構成（[メンバーアカウントの立ち上げ 手順書](../../docs/setup/member-bootstrap.md)）
 - メンバーアカウントの identity root（`env/<env>/identity`）が、管理アカウントの identity root が作った構成物を `import` block で取り込んで呼ぶ構成（同手順書の 3.3）
+- CI の role が bootstrap の構成物を直す apply を完了できなくなったときに、break-glass の role（`organization-baseline`）が、壊れた CI の role の信頼条件と policy を修正を含む commit の宣言の値へ AWS の API で書き戻して回復すること（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定9、[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定19。手順は [`docs/setup/organization-baseline.md`](../../docs/setup/organization-baseline.md) の 3.14）
 
 unsupported:
 
@@ -118,7 +119,6 @@ unsupported:
 - 旧形式の `sub`（`repo:<owner>/<repo>:...`）のリポジトリと、GitHub Enterprise Server（[deployment-identity/ADR-0101](docs/adr/0101-trust-by-immutable-environment-subject.md) 決定5）。旧形式のリポジトリは、opt-in で immutable 形式にしてから使う
 - Enterprise Managed User の個人アカウントが所有するリポジトリ。login が `_` を含み、`github.owner` の検査が受け付けない。その login が `sub` にどう現れるかを確かめていない
 - fork からの Pull Request で plan を成立させること。plan の job は fork の Pull Request で assume の前に失敗する（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定14）
-- 締め出しから回復する手順。回復を行う人の経路は `organization-baseline`（未実装）の break-glass である（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定9、[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定19）
 - 管理アカウントの root による、role と provider の変更を防ぐこと（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定11）
 - 同じアカウントに、このユースケースの外で GitHub Actions の OIDC provider を作ること。provider は URL ごとに1つしか置けない
 - Chatbot の service-linked role を、このユースケースの外（人の CLI・コンソール、ほかの usecase）で作ること。identity root の apply が名前の重複で落ちる。在る role は `import` block で取り込む（[deployment-identity/ADR-0002](docs/adr/0002-account-prerequisite-service-linked-roles.md) 決定4）
