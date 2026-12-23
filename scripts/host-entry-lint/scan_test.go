@@ -1,0 +1,159 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/makedecl"
+)
+
+func scan(t *testing.T, content string) (fileScan, error) {
+	t.Helper()
+	return scanFile(makedecl.File{Name: "a.mk", Content: content})
+}
+
+func Test_scanFile(t *testing.T) {
+	t.Parallel()
+	t.Run("recipe の呼び出しは規則の target、define の本文は define、代入はその行を持ち主にする", func(t *testing.T) {
+		t.Parallel()
+		fs, err := scan(t, "# host(a): docker — r\nx: y\n\t@$(call RUN_SCRIPT_HOST,a,run)\n\n"+
+			"# host(b): aws — r\ndefine D\n@$(call BUILD_SCRIPT_HOST,b)\nendef\n\n"+
+			"# host(c): github — r\nV = $(call RUN_SCRIPT_HOST_GITHUB,c,$(1))\n")
+		require.NoError(t, err)
+		require.Len(t, fs.calls, 3)
+		assert.Equal(t, []string{"target:x", "define:D", "line:11"}, []string{fs.calls[0].owner, fs.calls[1].owner, fs.calls[2].owner})
+		assert.Equal(t, []string{"a", "b", "c"}, []string{fs.calls[0].Tool, fs.calls[1].Tool, fs.calls[2].Tool})
+		assert.Equal(t, 3, fs.count)
+		assert.Equal(t, []string{"target:x"}, fs.markers[0].owners)
+		assert.Equal(t, []string{"define:D"}, fs.markers[1].owners)
+		assert.Equal(t, []string{"line:11"}, fs.markers[2].owners)
+	})
+	t.Run(".PHONY の行の直上の印も、その target の持ち物になる", func(t *testing.T) {
+		t.Parallel()
+		fs, err := scan(t, "# host(a): docker — r\n.PHONY: x ## 説明\nx:\n\t@$(call RUN_SCRIPT_HOST_ARGS,a) run\n")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"target:x"}, fs.markers[0].owners)
+		assert.Equal(t, "target:x", fs.calls[0].owner)
+	})
+	t.Run("空行で塊が切れた印は、どの持ち主も持たない", func(t *testing.T) {
+		t.Parallel()
+		fs, err := scan(t, "# host(a): docker — r\n\nx:\n\t@$(call RUN_SCRIPT_HOST,a,run)\n")
+		require.NoError(t, err)
+		assert.Empty(t, fs.markers[0].owners)
+	})
+	t.Run("前置きの定義の行は呼び出しに数えない", func(t *testing.T) {
+		t.Parallel()
+		fs, err := scan(t, "RUN_SCRIPT_HOST = sh -c 'go -C scripts build ./$(1)'\nRUN_SCRIPT = $(GO_TOOL) sh -c 'go -C scripts build ./$(1)'\n")
+		require.NoError(t, err)
+		assert.Empty(t, fs.calls)
+		assert.Zero(t, fs.count)
+	})
+	t.Run("前置きを通らないビルドは errShape", func(t *testing.T) {
+		t.Parallel()
+		_, err := scan(t, "x:\n\t@sh -c 'go -C scripts build -o b ./t; exec ./b'\n")
+		require.ErrorIs(t, err, errShape)
+	})
+	t.Run("道具の名前を字面で読めない呼び出しは errShape", func(t *testing.T) {
+		t.Parallel()
+		_, err := scan(t, "x:\n\t@$(call RUN_SCRIPT_HOST,$(T),run)\n")
+		require.ErrorIs(t, err, errShape)
+	})
+	t.Run("規則の無い recipe の行は errShape", func(t *testing.T) {
+		t.Parallel()
+		_, err := scan(t, "\t@$(call RUN_SCRIPT_HOST,a,run)\n")
+		require.ErrorIs(t, err, errShape)
+	})
+	t.Run("形の違う印の候補と、語彙の外の区分は誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := scan(t, "# host a: docker\nx:\n")
+		require.ErrorIs(t, err, errShape)
+		_, err = scan(t, "# host(a): network — r\nx:\n")
+		require.ErrorIs(t, err, errVocab)
+	})
+}
+
+func Test_ownerOf(t *testing.T) {
+	t.Parallel()
+	var rule []string
+	define := ""
+	m := &marker{}
+	o, err := ownerOf(makedecl.Line{No: 1}, "a b: c", false, &rule, &define, []*marker{m})
+	require.NoError(t, err)
+	assert.Equal(t, "target:a", o)
+	assert.Equal(t, []string{"a", "b"}, rule)
+	assert.Equal(t, []string{"target:a", "target:b"}, m.owners)
+	o, err = ownerOf(makedecl.Line{No: 2}, "@x", true, &rule, &define, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "target:a", o, "recipe は直前の規則の最初の target")
+	o, err = ownerOf(makedecl.Line{No: 3}, "V := 1", false, &rule, &define, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "line:3", o)
+	assert.Nil(t, rule, "代入の後の recipe は規則を持たない")
+	_, err = ownerOf(makedecl.Line{No: 4}, "@x", true, &rule, &define, nil)
+	require.ErrorIs(t, err, errShape)
+	o, err = ownerOf(makedecl.Line{No: 5}, "override define D", false, &rule, &define, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "define:D", o)
+	o, err = ownerOf(makedecl.Line{No: 6}, "x: y", false, &rule, &define, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "define:D", o, "define の本文の行は規則として読まない")
+	o, err = ownerOf(makedecl.Line{No: 7}, "endef", false, &rule, &define, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "define:D", o)
+	assert.Empty(t, define)
+	o, err = ownerOf(makedecl.Line{No: 8}, ".PHONY: p q ## 説明", false, &rule, &define, []*marker{m})
+	require.NoError(t, err)
+	assert.Equal(t, "phony", o)
+	assert.Contains(t, m.owners, "target:q")
+}
+
+func Test_addOwner(t *testing.T) {
+	t.Parallel()
+	a, b := &marker{}, &marker{}
+	addOwner([]*marker{a, b}, "target:x")
+	assert.Equal(t, []string{"target:x"}, a.owners)
+	assert.Equal(t, []string{"target:x"}, b.owners)
+}
+
+func Test_phonyNames(t *testing.T) {
+	t.Parallel()
+	got, ok := phonyNames(".PHONY: a b ## 説明 c")
+	assert.True(t, ok)
+	assert.Equal(t, []string{"a", "b"}, got)
+	got, ok = phonyNames(".PHONY : a")
+	assert.True(t, ok)
+	assert.Equal(t, []string{"a"}, got)
+	_, ok = phonyNames("PHONY: a")
+	assert.False(t, ok)
+	_, ok = phonyNames(".PHONY_X = a")
+	assert.False(t, ok)
+}
+
+func Test_ruleNames(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{"a := b", "a ::= b", "a = b:c", "ifeq (a,b)", "export A: b", "include a.mk", "endif", ": a"} {
+		_, ok := ruleNames(s)
+		assert.False(t, ok, s)
+	}
+	got, ok := ruleNames("a b: c d")
+	assert.True(t, ok)
+	assert.Equal(t, []string{"a", "b"}, got)
+	got, ok = ruleNames("x: export V = 1")
+	assert.True(t, ok, "target ごとの代入も規則の行")
+	assert.Equal(t, []string{"x"}, got)
+}
+
+func Test_parseMarker(t *testing.T) {
+	t.Parallel()
+	m, err := parseMarker("a.mk", makedecl.Line{No: 3}, "## host(t-1): git,github — 理由")
+	require.NoError(t, err)
+	assert.Equal(t, &marker{File: "a.mk", Line: 3, Tool: "t-1", Categories: []string{"git", "github"}}, m)
+	for _, s := range []string{"# host(t): git", "# host(t): git — ", "# host(T): git — r", "# host(t): git,  — r"} {
+		_, err := parseMarker("a.mk", makedecl.Line{No: 1}, s)
+		require.ErrorIs(t, err, errShape, s)
+	}
+	_, err = parseMarker("a.mk", makedecl.Line{No: 1}, "# host(t): git,nope — r")
+	require.ErrorIs(t, err, errVocab)
+}
