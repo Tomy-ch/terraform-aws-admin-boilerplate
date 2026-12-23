@@ -28,9 +28,14 @@ const dockerIgnore = ".dockerignore"
 // 宣言のディレクトリ、イメージの build の Dockerfile のディレクトリ、在る mise の設定と dockerIgnore、pathsTools の
 // 道具を返す。在るかを確かめられなければエラーにする —— 読む入力を決められないまま覆いを確かめない。
 func pathsInputs(root string) ([]checksdecl.Input, error) {
+	return pathsInputsWith(root, rules(declared{}))
+}
+
+// pathsInputsWith は、写しの規則 rs で [pathsInputs] を組みます。
+func pathsInputsWith(root string, rs []rule) ([]checksdecl.Input, error) {
 	files := []string{miseFile, misetoml.LockFile, pyToolsReqs, layerDeclFile, nodeToolsPkg, pnpmWorkspace,
 		setupMiseAction, toolsDockerfile, hostToolsMake}
-	files = append(files, ruleFiles(rules(declared{}))...)
+	files = append(files, ruleFiles(rs)...)
 	files = append(files, path.Dir(nodeToolsPkg)+"/", path.Dir(pyToolsReqs)+"/", path.Dir(path.Dir(toolsDockerfile))+"/")
 	for _, r := range agentScanRoots {
 		_, dir, err := statPath(root, r)

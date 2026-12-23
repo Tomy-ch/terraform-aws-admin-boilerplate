@@ -102,6 +102,14 @@ func Test_pathsInputs(t *testing.T) {
 	})
 }
 
+func Test_pathsInputsWith(t *testing.T) {
+	t.Parallel()
+
+	got, err := pathsInputsWith(t.TempDir(), []rule{{file: "x/only-here"}})
+	require.NoError(t, err)
+	assert.Contains(t, got, checksdecl.PathInput("x/only-here"), "規則の写し先は入力の組み立てに渡る")
+}
+
 func Test_ruleFiles(t *testing.T) {
 	t.Parallel()
 

@@ -310,10 +310,19 @@ func countEmpty(decl checksdecl.Decl) int {
 }
 
 // recipeLines は、make の定義 raw の target の recipe の行を、先頭の tab と `@` を除いて返します。make が読み飛ばす空行と
-// tab の無いコメントの行は recipe を終わらせない。target の行が無ければ found は false。
+// tab の無いコメントの行（`\` で続く行を含む）は recipe を終わらせず、recipe にも数えない。target の行が無ければ found は false。
 func recipeLines(raw, target string) (lines []string, found bool) {
-	in := false
+	in, comment := false, false
 	for _, l := range strings.Split(raw, "\n") {
+		// `\` で終わる tab の無いコメントは、次の物理行もコメントに含める。
+		if comment {
+			comment = strings.HasSuffix(l, "\\")
+			continue
+		}
+		if t := strings.TrimSpace(l); !strings.HasPrefix(l, "\t") && strings.HasPrefix(t, "#") && strings.HasSuffix(t, "\\") {
+			comment = true
+			continue
+		}
 		switch {
 		case strings.HasPrefix(l, target+":"):
 			in, found = true, true
@@ -327,10 +336,10 @@ func recipeLines(raw, target string) (lines []string, found bool) {
 	return lines, found
 }
 
-// assignRe は、make の変数 name への代入の行の形です。target ごと・pattern ごとの代入（`t: NAME := v`）、override・export を
-// 前に置く形と、どの代入の演算子も拾う。
+// assignRe は、make の変数 name への代入の行の形です。target ごと・pattern ごとの代入（`t: NAME := v`）、override・export・
+// private を前に置く形と、どの代入の演算子も拾う。tab で始まる recipe の行は代入ではない。
 func assignRe(name string) *regexp.Regexp {
-	return regexp.MustCompile(`^\s*(?:[^\t#=:]+:\s*)?(?:override\s+|export\s+)*` + regexp.QuoteMeta(name) + `\s*(?:::=|:=|\?=|\+=|!=|=)`)
+	return regexp.MustCompile(`^ *(?:[^\t#=:]+:[ \t]*)?(?:(?:override|export|private)[ \t]+)*` + regexp.QuoteMeta(name) + `[ \t]*(?:::=|:=|\?=|\+=|!=|=)`)
 }
 
 // makeFiles は、追跡しているファイル tracked のうち、Makefile と .makefiles の下の .mk を返します。

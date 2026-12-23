@@ -351,8 +351,9 @@ func Test_externals(t *testing.T) {
 		assert.Empty(t, got, "写した木では前提のとおり")
 
 		wf := e.runLines[0].file
-		files[wf] = strings.Replace(files[wf], " RUNNER_MODE=host 2>&1", " md-lint RUNNER_MODE=host 2>&1", 1)
-		require.Contains(t, files[wf], " md-lint RUNNER_MODE=host 2>&1", "起動の行を書き換えられた")
+		// 前提の字面を部分として残したまま、後ろに target を足す。
+		files[wf] = strings.Replace(files[wf], " RUNNER_MODE=host 2>&1", " RUNNER_MODE=host md-lint 2>&1", 1)
+		require.Contains(t, files[wf], " RUNNER_MODE=host md-lint 2>&1", "起動の行を書き換えられた")
 		bad := writeRepo(t, files)
 		got, err = premiseFindings(bad, makeFiles(tracked), e)
 		require.NoError(t, err)
@@ -399,6 +400,9 @@ func Test_recipeLines(t *testing.T) {
 	got, found := recipeLines(raw, "a")
 	assert.True(t, found)
 	assert.Equal(t, []string{"one", "two"}, got, "空行とコメントは recipe を終わらせず、宣言で終わる")
+
+	got, _ = recipeLines("a:\n\tone\n# 続くコメント \\\n\tin-comment \\\n\talso-comment\n\ttwo\n", "a")
+	assert.Equal(t, []string{"one", "two"}, got, "\\ で続くコメントの中の行は recipe に数えない")
 	_, found = recipeLines(raw, "c")
 	assert.False(t, found)
 }
@@ -407,10 +411,10 @@ func Test_assignRe(t *testing.T) {
 	t.Parallel()
 
 	re := assignRe("X_Y")
-	for _, l := range []string{"X_Y := a", "X_Y=a", "override X_Y += b", "export X_Y ?= c", "  X_Y ::= d", "t: X_Y := e", "%.o: override X_Y = f"} {
+	for _, l := range []string{"X_Y := a", "X_Y=a", "override X_Y += b", "export X_Y ?= c", "  X_Y ::= d", "t: X_Y := e", "%.o: override X_Y = f", "t: private X_Y := g"} {
 		assert.True(t, re.MatchString(l), l)
 	}
-	for _, l := range []string{"X_YZ := a", "# X_Y := a", "\t$(X_Y) run"} {
+	for _, l := range []string{"X_YZ := a", "# X_Y := a", "\t$(X_Y) run", "\t@echo \"lock: X_Y=value\""} {
 		assert.False(t, re.MatchString(l), l)
 	}
 }
