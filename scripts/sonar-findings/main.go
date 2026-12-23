@@ -66,8 +66,8 @@ func run(args []string, stderr io.Writer) error {
 
 	// 前の出力が残っていると、呼び手は読めなかった入力を所見ありと取り違えます。
 	for _, out := range []string{*sarifPath, *summaryPath} {
-		if err := os.Remove(filepath.Clean(out)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return xerrors.Wrapf(errWrite, "%s: %v", out, err)
+		if _, err := os.Lstat(filepath.Clean(out)); !errors.Is(err, fs.ErrNotExist) {
+			return xerrors.Wrapf(errWrite, "%s が既にあります（出力先は無いパスに限ります）", out)
 		}
 	}
 	issues, err := readPages(*pagesDir)

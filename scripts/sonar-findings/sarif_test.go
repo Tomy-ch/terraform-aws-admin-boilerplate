@@ -75,6 +75,7 @@ func Test_relURI(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
 		"区切りを保ち、そのままでよい要素は変えない": {"scripts/a/main.go", "scripts/a/main.go"},
 		"# と ? と空白を escape する":  {"a b/c#d?.go", "a%20b/c%23d%3F.go"},
+		"先頭の要素の : をスキームと読ませない":  {"a:b.go", "a%3Ab.go"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

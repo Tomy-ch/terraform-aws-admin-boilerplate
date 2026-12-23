@@ -112,12 +112,12 @@ func sarifJSON(findings []finding) ([]byte, error) {
 	return append(out, '\n'), nil
 }
 
-// relURI はパスの要素ごとに URI の escape を掛けます。"#" や "?" を含むファイル名を、断片や
-// 問い合わせと読ませないためです。
+// relURI はパスの要素ごとに URI の escape を掛けます。"#" や "?" を含むファイル名を断片や
+// 問い合わせと、先頭の要素の ":" をスキームと読ませないためです。
 func relURI(p string) string {
 	parts := strings.Split(p, "/")
 	for i, s := range parts {
-		parts[i] = url.PathEscape(s)
+		parts[i] = strings.ReplaceAll(url.PathEscape(s), ":", "%3A")
 	}
 
 	return strings.Join(parts, "/")

@@ -39,6 +39,31 @@ func Test_classify(t *testing.T) {
 		}, got)
 	})
 
+	t.Run("FIXED の所見だけを数えず、受け入れた所見と知らないステータスの所見は数える", func(t *testing.T) {
+		t.Parallel()
+		mk := func(key, status string) issue {
+			return issue{Key: key, Rule: "r", Message: "m", Component: "p:a.go", Impacts: impactsOf("HIGH"), IssueStatus: status}
+		}
+		got, err := classify([]issue{
+			mk("fixed", "FIXED"), mk("open", "OPEN"), mk("confirmed", "CONFIRMED"), mk("accepted", "ACCEPTED"),
+			mk("fp", "FALSE_POSITIVE"), mk("deferred", "DEFERRED"), mk("new", "SOMETHING_NEW"), mk("none", ""),
+		})
+		require.NoError(t, err)
+		keys := make([]string, 0, len(got))
+		for _, f := range got {
+			keys = append(keys, f.key)
+		}
+		assert.Equal(t, []string{"open", "confirmed", "accepted", "fp", "deferred", "new", "none"}, keys)
+		assert.Equal(t, 7, countHigh(got))
+	})
+
+	t.Run("FIXED の所見は重大度を読めなくても誤りにしない", func(t *testing.T) {
+		t.Parallel()
+		got, err := classify([]issue{{Key: "k", IssueStatus: "FIXED"}})
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
 	t.Run("0件なら空", func(t *testing.T) {
 		t.Parallel()
 		got, err := classify(nil)
@@ -137,6 +162,8 @@ func Test_relPath(t *testing.T) {
 		"途中の .. は誤り":       "proj:a/../b",
 		"整っていないパスは誤り":      "proj:a//b",
 		"バックスラッシュは誤り":      `proj:a\b`,
+		"改行を含むパスは誤り":       "proj:a\n\nb.go",
+		"制御文字を含むパスは誤り":     "proj:a\tb.go",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"unicode"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -59,9 +60,17 @@ type finding struct {
 	line int
 }
 
+// fixedStatus は、コードの直しで解決した所見の issueStatus です。数えないのはこれだけで、
+// 画面で Accept・False positive にした所見も、知らないステータスの所見も数えます —— 抑止は
+// sonar-project.properties（理由つき）だけが持ちます。
+const fixedStatus = "FIXED"
+
 func classify(issues []issue) ([]finding, error) {
 	out := make([]finding, 0, len(issues))
 	for _, is := range issues {
+		if is.IssueStatus == fixedStatus {
+			continue
+		}
 		if is.Key == "" || is.Rule == "" || is.Message == "" {
 			return nil, xerrors.Wrapf(errIssue, "key %q・rule %q", is.Key, is.Rule)
 		}
@@ -120,7 +129,7 @@ func relPath(component string) (string, error) {
 
 		return "", nil
 	}
-	if strings.HasPrefix(p, "/") || strings.Contains(p, `\`) || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") {
+	if strings.HasPrefix(p, "/") || strings.Contains(p, `\`) || strings.ContainsFunc(p, unicode.IsControl) || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") {
 		return "", xerrors.Wrapf(errComponent, "%q", p)
 	}
 

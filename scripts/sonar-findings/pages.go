@@ -31,8 +31,9 @@ type issue struct {
 	TextRange *struct {
 		StartLine int `json:"startLine"`
 	} `json:"textRange"`
-	Message string   `json:"message"`
-	Impacts []impact `json:"impacts"`
+	Message     string   `json:"message"`
+	Impacts     []impact `json:"impacts"`
+	IssueStatus string   `json:"issueStatus"`
 }
 
 type impact struct {

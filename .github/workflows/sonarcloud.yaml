@@ -233,8 +233,9 @@ jobs:
           echo "Quality gate: $status" >> "$GITHUB_STEP_SUMMARY"
         shell: bash
 
-      # The issues of a pull request analysis are the ones its new code introduced. Every page is
-      # kept; scripts/sonar-findings refuses a missing page instead of reading it as no finding.
+      # The issues of a pull request analysis are the ones its new code introduced. Every status is
+      # fetched and scripts/sonar-findings leaves out only FIXED, so an issue accepted in the SonarCloud
+      # UI still counts. Every page is kept; a missing page is refused instead of read as no finding.
       - name: Fetch the pull request's issues
         if: steps.token.outputs.configured == 'true' && github.event_name == 'pull_request'
         id: issues
@@ -256,7 +257,7 @@ jobs:
           # The API serves at most 10000 issues, which is 20 pages of 500.
           for page in $(seq 1 20); do
             curl -sS --fail-with-body -H "Authorization: Bearer ${SONAR_TOKEN}" -o "$dir/page-$page.json" \
-              "${SERVER_URL}/api/issues/search?componentKeys=${PROJECT_KEY}&pullRequest=${PR_NUMBER}&resolved=false&ps=${size}&p=${page}"
+              "${SERVER_URL}/api/issues/search?componentKeys=${PROJECT_KEY}&pullRequest=${PR_NUMBER}&ps=${size}&p=${page}"
             total=$(jq -er '.paging.total' "$dir/page-$page.json")
             if [ $((page * size)) -ge "$total" ]; then
               echo "fetched=true" >> "$GITHUB_OUTPUT"
@@ -373,12 +374,14 @@ jobs:
           tools: go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # Pages and outputs live outside the checkout in directories made by this job, so nothing the
+      # pull request carries and nothing left from an earlier step is read as this run's result.
       - name: Download the pull request's issues
         if: needs.sonarcloud.outputs.fetched == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sonarcloud-issues
-          path: tmp/sonarcloud/pages
+          path: ${{ runner.temp }}/sonarcloud-pages
 
       # make exits non-zero on a BLOCKER or HIGH finding and on input it cannot read; the summary
       # file is written only when the input was read, which tells the two apart.
@@ -386,34 +389,39 @@ jobs:
         if: needs.sonarcloud.outputs.fetched == 'true'
         id: judge
         run: |
+          out="${RUNNER_TEMP}/sonarcloud-out"
+          mkdir "$out"
+          echo "dir=$out" >> "$GITHUB_OUTPUT"
           set +e
-          make -s sonar-findings RUNNER_MODE=host
+          make -s sonar-findings RUNNER_MODE=host SONAR_PAGES="${RUNNER_TEMP}/sonarcloud-pages" \
+            SONAR_SARIF="$out/sonarcloud.sarif" SONAR_SUMMARY="$out/summary.md"
           code=$?
           set -e
           if [ "$code" -eq 0 ]; then
             echo "verdict=pass" >> "$GITHUB_OUTPUT"
-          elif [ -f tmp/sonarcloud/summary.md ]; then
+          elif [ -f "$out/summary.md" ]; then
             echo "verdict=high" >> "$GITHUB_OUTPUT"
           else
             echo "verdict=error" >> "$GITHUB_OUTPUT"
           fi
-          if [ -f tmp/sonarcloud/summary.md ]; then
-            cat tmp/sonarcloud/summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$out/summary.md" ]; then
+            cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
           fi
         shell: bash
 
       - name: Upload SonarCloud SARIF to code scanning
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && needs.sonarcloud.outputs.fetched == 'true' && hashFiles('tmp/sonarcloud/sonarcloud.sarif') != ''
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (steps.judge.outputs.verdict == 'pass' || steps.judge.outputs.verdict == 'high')
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: tmp/sonarcloud/sonarcloud.sarif
+          sarif_file: ${{ steps.judge.outputs.dir }}/sonarcloud.sarif
           category: sonarcloud
 
-      # A pull request that should have been fetched but was not (the scan, the gate or a page failed)
-      # fails here too, so this job never reports green without judging anything.
+      # A pull request that should have been fetched but was not (the scan, the gate or a page failed,
+      # or the job stopped before reading the token) fails here too, so this job never reports green
+      # without judging anything. Only a token confirmed missing is exempt.
       - name: Fail on a BLOCKER or HIGH finding
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && needs.sonarcloud.outputs.configured == 'true' && github.event_name == 'pull_request'
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && needs.sonarcloud.outputs.configured != 'false'
         env:
           FETCHED: ${{ needs.sonarcloud.outputs.fetched }}
           VERDICT: ${{ steps.judge.outputs.verdict }}

@@ -79,25 +79,37 @@ func Test_run(t *testing.T) {
 		assert.NoFileExists(t, sum)
 	})
 
-	t.Run("入力を読めなければ前の出力を消して残さない", func(t *testing.T) {
+	t.Run("前の要約が残っていれば、頁を読まずに誤りで返し、残りを変えない", func(t *testing.T) {
 		t.Parallel()
 		pages, sarif, sum := setup(t)
-		require.NoError(t, os.WriteFile(sarif, []byte("old"), 0o600))
 		require.NoError(t, os.WriteFile(sum, []byte("old"), 0o600))
-		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
-		require.ErrorIs(t, err, errNoPages)
-		assert.NoFileExists(t, sarif)
-		assert.NoFileExists(t, sum)
-	})
-
-	t.Run("前の出力を消せなければ誤り", func(t *testing.T) {
-		t.Parallel()
-		pages, sarif, sum := setup(t)
-		require.NoError(t, os.Mkdir(sum, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(sum, "x"), nil, 0o600))
 		writePage(t, pages, "page-1.json", 1, 500, 0)
 		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
 		require.ErrorIs(t, err, errWrite)
+		assert.NoFileExists(t, sarif)
+		got, rerr := os.ReadFile(sum)
+		require.NoError(t, rerr)
+		assert.Equal(t, "old", string(got))
+	})
+
+	t.Run("前の SARIF が残っていれば誤り", func(t *testing.T) {
+		t.Parallel()
+		pages, sarif, sum := setup(t)
+		require.NoError(t, os.WriteFile(sarif, []byte("old"), 0o600))
+		writePage(t, pages, "page-1.json", 1, 500, 0)
+		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
+		require.ErrorIs(t, err, errWrite)
+		assert.NoFileExists(t, sum)
+	})
+
+	t.Run("出力先が空のディレクトリでも誤りで、ディレクトリを残す", func(t *testing.T) {
+		t.Parallel()
+		pages, sarif, sum := setup(t)
+		require.NoError(t, os.Mkdir(sarif, 0o700))
+		writePage(t, pages, "page-1.json", 1, 500, 0)
+		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
+		require.ErrorIs(t, err, errWrite)
+		assert.DirExists(t, sarif)
 	})
 
 	t.Run("頁の paging が食い違えば何も書かない", func(t *testing.T) {
