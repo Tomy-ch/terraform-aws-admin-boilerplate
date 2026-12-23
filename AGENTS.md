@@ -68,7 +68,7 @@
 
 1. **触ろうとしているディレクトリを所有する `README.md` を読む。** 無ければ最も近い祖先まで遡る。そこが述べる責務境界と supported / unsupported は、ゲートが検査できる範囲より広い。
 2. **上の索引を開き、変更が触れる決定を所有する項目を読む。** 何が決まっているかは `docs/adr/README.md` と当該ユースケースの `docs/adr/README.md` が、その適用範囲は当該ユースケースの `README.md` が持つ。
-3. **既存の実装が既に覆っていないかを確認する。** 同じユースケース内を先に探し、新規作成より既存の編集を選ぶ。重複のみを理由に共通化しないこと（[0205](docs/adr/0205-module-dependency-policy.md) 決定11）と、重複に気づかず二重に書くことは別である。
+3. **既存の実装が既に覆っていないかを確認する。** 同じユースケース内を先に探し、新規作成より既存の編集を選ぶ。重複のみを理由に共通化しないこと（[0205](docs/adr/0205-module-dependency-policy.md) 決定11）と、重複に気づかず二重に書くことは別である。どこから呼ばれるか・何を参照するか・変更がどこまで及ぶかという構造の問いは、先に graphify の知識グラフ（取得・鮮度の確かめ・問い合わせは `/graphify`）から引き、`rg` と所有する文書で確かめる —— グラフは辿り着く手段であって証拠ではない。
 4. **契約をコードより先に動かす。** 公開 `variable` / `output` の変更は公開契約の変更であり（[0201](docs/adr/0201-public-interface-policy.md)、[0202](docs/adr/0202-internal-topology-as-implementation-detail.md) 決定1）、Contract Test の更新を伴う。内部 resource の address を変える変更は、同じ変更の中で `moved` block を提供する（[0202](docs/adr/0202-internal-topology-as-implementation-detail.md) 決定6）。
 5. **変更の種類に対応するテスト層を先に更新する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定29）。どの層かは [0401](docs/adr/0401-testing-policy.md) 決定4 と [0501](docs/adr/0501-development-tooling-composition.md) 決定9 が決める。
 6. **その操作を所有するスキルがあるなら、手順を導出し直さずスキルを起動する。** commit、Pull Request の作成、レビュー、コメント在庫の整理にはそれぞれスキルがある。フックの扱いと検証の順序はその手順の中にあってここには無いので、手で組み直した等価物は黙ってそれらを落とす。
