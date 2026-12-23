@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/misetoml"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -38,6 +39,7 @@ var (
 	errAgentToolOrphan = xerrors.New("エージェント専用の道具が mise.toml に宣言されていません")
 	errAgentScanEmpty  = xerrors.New("エージェント専用の道具を探す経路に、追跡されたファイルが1つもありません")
 	errAgentScanBinary = xerrors.New("エージェント専用の道具を探す経路に、文字でないファイルがあります")
+	errAgentScanLink   = xerrors.New("エージェント専用の道具を探す経路に、追跡された symlink があります")
 	errAgentToolUsed   = xerrors.New("build・test・CI の経路がエージェント専用の道具を呼んでいます")
 )
 
@@ -64,6 +66,9 @@ func checkAgentTools(root string, entries []misetoml.Entry, tools map[string]str
 		patterns = append(patterns, regexp.MustCompile(regexp.QuoteMeta(k)), commandPattern(tools[k]))
 	}
 
+	if len(roots) == 0 {
+		return 0, xerrors.Wrapf(errAgentScanEmpty, "探す経路の宣言が空です")
+	}
 	var files []string
 	for _, r := range roots {
 		got, err := ls(root, r)
@@ -82,7 +87,11 @@ func checkAgentTools(root string, entries []misetoml.Entry, tools map[string]str
 		if agentScanSelf[rel] || strings.HasSuffix(rel, ".md") {
 			continue
 		}
-		found, err := grepFile(filepath.Join(root, rel), patterns)
+		p := filepath.Join(root, rel)
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return 0, xerrors.Wrapf(errAgentScanLink, "%s", rel) // 指す先は木の外でありうるので読まない
+		}
+		found, err := grepFile(p, patterns)
 		if err != nil {
 			return 0, err
 		}
@@ -94,14 +103,18 @@ func checkAgentTools(root string, entries []misetoml.Entry, tools map[string]str
 	if len(hits) > 0 {
 		return 0, xerrors.Wrapf(errAgentToolUsed, "%s", strings.Join(hits, ", "))
 	}
+	if scanned == 0 {
+		return 0, xerrors.Wrapf(errAgentScanEmpty, "除外の後に照らすファイルが残りません")
+	}
 
 	return scanned, nil
 }
 
-// commandPattern は、name をコマンドとして呼ぶ字句に当たる式を返します。前は行頭・語でない文字・make のレシピの
-// 接頭辞（`-`・`@`・`+`）で、後ろは行末か語でない文字。`x-rtk-y`・`foo.rtk`・`rtk.json` は名前の一部とみなす。
+// commandPattern は、name をコマンドとして呼ぶ字句に当たる式を返します。前は行頭・語でない文字・tab で始まる行
+// （make のレシピ）の接頭辞（`-`・`@`・`+`）で、後ろは行末か語でない文字。`x-rtk-y`・`-rtk`（引数）・`foo.rtk`・
+// `rtk.json` は名前の一部とみなす。
 func commandPattern(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(^|[^A-Za-z0-9_.-]|(^|\s)[-@+]+)` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_.-])`)
+	return regexp.MustCompile(`(^\t[-@+ \t]*|^|[^A-Za-z0-9_.-])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_.-])`)
 }
 
 // grepFile は、path の行のうち patterns のどれかに当たる行の番号を返します。NUL を含むファイルは文字として照らせない
@@ -139,6 +152,11 @@ func gitLsFiles(root, path string) ([]string, error) {
 	cmd := exec.CommandContext(context.Background(), "git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=false", //nolint:gosec // G204: path は agentScanRoots の固定の経路
 		"ls-files", "-z", "--", path)
 	cmd.Dir = root
+	env, err := gitenv.Env(os.Environ())
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = env // hook が渡す GIT_DIR・GIT_INDEX_FILE を継ぐと、root でない index を読む
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, xerrors.Wrapf(err, "git ls-files -- %s", path)

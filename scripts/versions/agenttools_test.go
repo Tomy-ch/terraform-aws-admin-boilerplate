@@ -132,6 +132,55 @@ func Test_checkAgentTools(t *testing.T) {
 		require.ErrorIs(t, err, errAgentScanBinary)
 	})
 
+	t.Run("探す経路の宣言が空なら errAgentScanEmpty", func(t *testing.T) {
+		t.Parallel()
+		_, err := check(t, agentTree(t, nil), testAgentTools, nil)
+		require.ErrorIs(t, err, errAgentScanEmpty)
+	})
+
+	t.Run("除外の後に照らすファイルが残らなければ errAgentScanEmpty", func(t *testing.T) {
+		t.Parallel()
+		root := agentTree(t, map[string]string{"docs/README.md": "x\n"})
+		_, err := check(t, root, testAgentTools, []string{"docs"})
+		require.ErrorIs(t, err, errAgentScanEmpty)
+	})
+
+	t.Run("追跡された symlink は指す先を読まずに errAgentScanLink", func(t *testing.T) {
+		t.Parallel()
+		root := agentTree(t, nil)
+		outside := filepath.Join(t.TempDir(), "outside")
+		require.NoError(t, os.WriteFile(outside, []byte("rtk\n"), 0o600))
+		require.NoError(t, os.Symlink(outside, filepath.Join(root, "docker", "link")))
+		_, err := check(t, root, testAgentTools, testRoots)
+		require.ErrorIs(t, err, errAgentScanLink)
+		require.NotErrorIs(t, err, errAgentToolUsed)
+	})
+
+	t.Run("本番の経路のどれに置いた rtk も拒む", func(t *testing.T) {
+		t.Parallel()
+		targets := map[string]string{
+			"Makefile": "Makefile", ".makefiles": ".makefiles/a.mk", ".github": ".github/workflows/ci.yaml",
+			"docker": "docker/tools/Dockerfile", "docker-compose.yaml": "docker-compose.yaml",
+			".lefthook.yaml": ".lefthook.yaml", "scripts": "scripts/a/main.go",
+		}
+		for _, r := range agentScanRoots {
+			t.Run(r, func(t *testing.T) {
+				t.Parallel()
+				target := targets[r]
+				require.NotEmpty(t, target, "本番の経路 %s に置く先を決めていない", r)
+				files := map[string]string{
+					"Makefile":            "x:\n\t@true\n",
+					"docker-compose.yaml": "services: {}\n",
+					"scripts/a/main.go":   "package main\n",
+				}
+				files[target] = "x\nrtk ls\n"
+				_, err := check(t, agentTree(t, files), testAgentTools, agentScanRoots)
+				require.ErrorIs(t, err, errAgentToolUsed)
+				assert.Contains(t, err.Error(), target+":2")
+			})
+		}
+	})
+
 	t.Run("Markdown と表そのものは照らさず、数えない", func(t *testing.T) {
 		t.Parallel()
 		root := agentTree(t, map[string]string{
@@ -149,14 +198,15 @@ func Test_checkAgentTools(t *testing.T) {
 		for name, tc := range map[string]struct {
 			file, body, want string
 		}{
-			"make のレシピ":     {file: ".makefiles/b.mk", body: "x:\n\t@rtk git diff\n", want: ".makefiles/b.mk:2"},
-			"make の - の接頭辞": {file: ".makefiles/b.mk", body: "x:\n\t-rtk ls\n", want: ".makefiles/b.mk:2"},
-			"make の + の接頭辞": {file: ".makefiles/b.mk", body: "x:\n\t+rtk ls\n", want: ".makefiles/b.mk:2"},
-			"行頭":            {file: ".makefiles/b.mk", body: "a\nrtk ls\n", want: ".makefiles/b.mk:2"},
-			"パスつき":          {file: ".lefthook.yaml", body: "pre-commit:\n  run: ./rtk ls\n", want: ".lefthook.yaml:2"},
-			"引用":            {file: ".github/workflows/ci.yaml", body: "on: push\nrun: \"rtk\"\n", want: ".github/workflows/ci.yaml:2"},
-			"カンマの前":         {file: "docker/tools/Dockerfile", body: "RUN x rtk, y\n", want: "docker/tools/Dockerfile:1"},
-			"mise の版つきの名前":  {file: "docker/tools/Dockerfile", body: "RUN mise x rtk@1.3.0\n", want: "docker/tools/Dockerfile:1"},
+			"make のレシピ":      {file: ".makefiles/b.mk", body: "x:\n\t@rtk git diff\n", want: ".makefiles/b.mk:2"},
+			"make の - の接頭辞":  {file: ".makefiles/b.mk", body: "x:\n\t-rtk ls\n", want: ".makefiles/b.mk:2"},
+			"make の + の接頭辞":  {file: ".makefiles/b.mk", body: "x:\n\t+rtk ls\n", want: ".makefiles/b.mk:2"},
+			"make の @- の接頭辞": {file: ".makefiles/b.mk", body: "x:\n\t@-rtk ls\n", want: ".makefiles/b.mk:2"},
+			"行頭":             {file: ".makefiles/b.mk", body: "a\nrtk ls\n", want: ".makefiles/b.mk:2"},
+			"パスつき":           {file: ".lefthook.yaml", body: "pre-commit:\n  run: ./rtk ls\n", want: ".lefthook.yaml:2"},
+			"引用":             {file: ".github/workflows/ci.yaml", body: "on: push\nrun: \"rtk\"\n", want: ".github/workflows/ci.yaml:2"},
+			"カンマの前":          {file: "docker/tools/Dockerfile", body: "RUN x rtk, y\n", want: "docker/tools/Dockerfile:1"},
+			"mise の版つきの名前":   {file: "docker/tools/Dockerfile", body: "RUN mise x rtk@1.3.0\n", want: "docker/tools/Dockerfile:1"},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -169,7 +219,7 @@ func Test_checkAgentTools(t *testing.T) {
 
 	t.Run("名前の一部の rtk は呼び出しではない", func(t *testing.T) {
 		t.Parallel()
-		for _, body := range []string{"artk:\n", "rtkx:\n", "x-rtk-y\n", "x-rtk\n", "rtk-y\n", "foo.rtk\n", "rtk.json\n", "RTK ?= x\n"} {
+		for _, body := range []string{"artk:\n", "rtkx:\n", "x-rtk-y\n", "x-rtk\n", "rtk-y\n", "foo.rtk\n", "rtk.json\n", "RTK ?= x\n", "printf '%s' -rtk\n"} {
 			t.Run(strings.TrimSpace(body), func(t *testing.T) {
 				t.Parallel()
 				_, err := check(t, agentTree(t, map[string]string{".makefiles/b.mk": body}), testAgentTools, testRoots)
@@ -200,6 +250,8 @@ func Test_commandPattern(t *testing.T) {
 		{in: "\t@rtk x", want: true},
 		{in: "x rtk", want: true},
 		{in: "x-rtk"},
+		{in: "x -rtk"},
+		{in: "\t-rtk", want: true},
 		{in: "rtk.json"},
 	} {
 		t.Run(tc.in, func(t *testing.T) {
