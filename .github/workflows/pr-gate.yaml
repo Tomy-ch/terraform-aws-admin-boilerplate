@@ -583,6 +583,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      security-events: write
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
   # sample:end

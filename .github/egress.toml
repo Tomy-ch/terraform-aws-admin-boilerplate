@@ -552,6 +552,10 @@ extra = [
   "keys.openpgp.org",
 ]
 
+# 取得した所見の判定は scripts/sonar-findings を build する（go の取得）。SonarCloud には出ない。
+[job."sonarcloud.yaml:findings"]
+classes = ["go"]
+
 [job."sonarcloud.yaml:report"]
 classes = []
 

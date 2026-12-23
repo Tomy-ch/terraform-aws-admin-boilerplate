@@ -55,7 +55,7 @@ type domain struct {
 var manifest = []domain{
 	{
 		name:    "sonarcloud",
-		paths:   []string{".github/workflows/sonarcloud.yaml", "sonar-project.properties"},
+		paths:   []string{".github/workflows/sonarcloud.yaml", "sonar-project.properties", "scripts/sonar-findings", ".makefiles/github/sonarcloud.mk"},
 		actions: []string{"SonarSource/sonarqube-scan-action"},
 		checks:  []string{"sonarcloud"},
 	},
