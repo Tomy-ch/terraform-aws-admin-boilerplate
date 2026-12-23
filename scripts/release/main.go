@@ -42,6 +42,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -881,8 +882,12 @@ func verifyLine(r runner, repo, line, sha string) error {
 // （settleLine）が確かめる。
 func afterTagError(err error, tag, kind string) error {
 	if needsDecision(err) {
-		return xerrors.Join(err, xerrors.Wrapf(errLineDecision,
-			"タグ %s と Release は公開済みです。タグを打ち直さず、線をどうするかを人が決めてください。make branch-%s は同じ名前の線を作れません", tag, kind))
+		guide := fmt.Sprintf("タグ %s と Release は公開済みです。タグを打ち直さず、線の扱いを人が決めてください", tag)
+		if xerrors.Is(err, errLineHead) || xerrors.Is(err, errLineBlocked) {
+			guide += fmt.Sprintf("。予定の線は既に在るので、make branch-%s は同じ名前の線を作れません", kind)
+		}
+
+		return xerrors.Join(err, xerrors.Wrap(errLineDecision, guide))
 	}
 
 	if isStale(err) {
@@ -1126,6 +1131,10 @@ func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line strin
 		return err
 	}
 
+	if !found && !allowCreate {
+		return xerrors.Wrapf(errLineVanished, "%s。線を作らずに止めました", line)
+	}
+
 	def, err := readDefault(r, repo)
 	if err != nil {
 		return err
@@ -1154,8 +1163,6 @@ func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line strin
 		if err := checkWritePermission(r, repo); err != nil {
 			return err
 		}
-	case !allowCreate:
-		return xerrors.Wrapf(errLineVanished, "%s（デフォルトブランチ %s）。線を作らずに止めました", line, def)
 	default:
 		if err := checkBase(r, base, sha); err != nil {
 			return err

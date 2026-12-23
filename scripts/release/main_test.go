@@ -1468,7 +1468,11 @@ func Test_runTag(t *testing.T) {
 				f := lineRunner()
 				tc.setup(f)
 
-				require.ErrorIs(t, run(f), tc.want)
+				err := run(f)
+				require.ErrorIs(t, err, tc.want)
+				if xerrors.Is(tc.want, errDefaultNotRelease) {
+					assert.Contains(t, err.Error(), "NEXT=none")
+				}
 				assert.Contains(t, f.calls, recordCall)
 				assert.Empty(t, writes(f.calls))
 			})
@@ -2870,6 +2874,26 @@ func Test_afterTagError(t *testing.T) {
 	}
 
 	// 予定の線が別の commit に在ると、branch-* は同じ名前の線を作れない。
+	t.Run("予定の線が見えなくなったなら、同じ名前の線の案内を添えずに人の判断を求める", func(t *testing.T) {
+		t.Parallel()
+		err := afterTagError(xerrors.Wrap(errLineVanished, "release/v1.3.0"), "v1.2.4", "minor")
+		require.ErrorIs(t, err, errLineVanished)
+		require.ErrorIs(t, err, errLineDecision)
+		assert.Contains(t, err.Error(), "タグ v1.2.4 と Release は公開済みです")
+		assert.Contains(t, err.Error(), "線の扱いを人が決めてください")
+		assert.NotContains(t, err.Error(), "同じ名前")
+		assert.NotContains(t, err.Error(), "tag-line-resume")
+	})
+
+	t.Run("予定の線が在れば、make branch-* が同じ名前の線を作れないことを添える", func(t *testing.T) {
+		t.Parallel()
+		for _, e := range []error{errLineHead, errLineBlocked} {
+			err := afterTagError(xerrors.Wrap(e, "x"), "v1.2.4", "minor")
+			require.ErrorIs(t, err, errLineDecision)
+			assert.Contains(t, err.Error(), "make branch-minor は同じ名前の線を作れません")
+		}
+	})
+
 	t.Run("予定の線が別の commit に在れば、branch-* も tag-line-resume も示さず人の判断を求める", func(t *testing.T) {
 		t.Parallel()
 		err := afterTagError(xerrors.Wrap(errLineHead, "期待 a・観測 b"), "v1.2.4", "minor")
@@ -3463,6 +3487,7 @@ func Test_releaseNotFound(t *testing.T) {
 		"前に改行、後に改行2つ":     "\nrelease not found\n\n",
 		"前後に空白":           " release not found \n",
 		"改行の無い文言の後に空白":    "release not found ",
+		"後に改行2つ":          "release not found\n\n",
 	} {
 		t.Run(name+"なら偽", func(t *testing.T) {
 			t.Parallel()
@@ -4128,6 +4153,23 @@ func Test_settleLine(t *testing.T) {
 		require.ErrorIs(t, err, errLineDecision)
 		require.NotErrorIs(t, err, errLineStale)
 		require.NotErrorIs(t, err, errLineIncomplete)
+		assert.Empty(t, writes(f.calls))
+	})
+
+	// 線が見えなくなったことは、デフォルトブランチを読めなくても変わらない。
+	t.Run("在ると確かめた線が無くなっていれば、デフォルトブランチを読めなくても、2回の照会だけで人の判断を求める", func(t *testing.T) {
+		t.Parallel()
+		f := publishedRunner(t)
+		f.refSeq = map[string][]string{lineRef: {fakeSHA, ""}}
+		f.failOn = defaultReadCall
+		err := settle(f, errLineBaseMoved)
+		require.ErrorIs(t, err, errLineVanished)
+		require.ErrorIs(t, err, errLineDecision)
+		require.NotErrorIs(t, err, errLineIncomplete)
+		require.NotErrorIs(t, err, errFakeCommand)
+		assert.Equal(t, []string{lineRefCall, lineRefCall}, f.calls)
+		assert.NotContains(t, err.Error(), "tag-line-resume")
+		assert.NotContains(t, err.Error(), "同じ名前")
 		assert.Empty(t, writes(f.calls))
 	})
 
