@@ -193,9 +193,13 @@ func Test_runExec(t *testing.T) {
 		"lockfile のパッケージが0件":         {fixtureIn, requirementsLine(fixtureRequirements) + "\nlock-version = \"1.0\"\npackages = []\n", errNoPackages},
 		".in に解釈できない行がある":            {"graphifyy>=0.9\n", fixtureLock, errInLine},
 		"wheel に sha256 が無い":         {fixtureIn, strings.Replace(fixtureLock, ", hashes = { sha256 = \""+hashB+"\" }", "", 1), errNoHash},
+		"推移的な依存に wheel が無い":          {fixtureIn, strings.Replace(fixtureLock, "wheels = [{ url = \"https://files.pythonhosted.org/packages/bb/networkx-3.7-py3-none-any.whl\", upload-time = 2026-09-21T16:45:14Z, size = 20, hashes = { sha256 = \""+hashB+"\" } }]", "wheels = []", 1), errNoWheels},
+		"推移的な依存の wheel に公開時刻が無い":     {fixtureIn, strings.Replace(fixtureLock, "upload-time = 2026-09-21T16:45:14Z, ", "", 1), errNoUploadTime},
+		"推移的な依存に version が無い":        {fixtureIn, strings.Replace(fixtureLock, "version = \"3.7\"\n", "", 1), errPackageField},
 	} {
 		t.Run(name+"なら排他も同期も起動もせずに落ちる", func(t *testing.T) {
 			t.Parallel()
+			require.False(t, c.in == fixtureIn && c.lock == fixtureLock, "書き換えが当たっていない")
 			e, lookups := execSetup(t, allScripts())
 			require.NoError(t, os.WriteFile(e.in, []byte(c.in), 0o600))
 			require.NoError(t, os.WriteFile(e.lockfile, []byte(c.lock), 0o600))
@@ -382,22 +386,41 @@ func Test_syncLocked(t *testing.T) {
 	})
 	t.Run("PATH のインタプリタの版を読めなければ venv を作らず、lock を返す", func(t *testing.T) {
 		t.Parallel()
-		s := allScripts()
-		s[stepPyVersion] = "echo broken >&2; exit 1"
-		e, _ := execSetup(t, s)
+		e, _ := execSetup(t, allScripts())
+		f := e.f
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			cmd := f.tool(c, dir, env, step, operands...)
+			if step == stepPyVersion && operands[0] == "/fake/python3.14" {
+				return tooltest.Missing(c, dir, env, step)
+			}
+
+			return cmd
+		}
 		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
-		require.ErrorIs(t, err, errPythonVersion)
+		require.ErrorIs(t, err, toolrun.ErrTool)
+		require.NotErrorIs(t, err, errPythonVersion)
 		assert.Equal(t, []string{stepPyVersion}, e.f.called())
+		assert.NoDirExists(t, e.venv)
 		assert.NoDirExists(t, e.lock)
 	})
 	t.Run("作った venv の python の版を読めなければ同期しない", func(t *testing.T) {
 		t.Parallel()
-		s := allScripts()
-		s[stepPyVersion] = `case "$1" in */venv/bin/python) exit 1 ;; *) echo 3.14.10 ;; esac`
-		e, _ := execSetup(t, s)
+		e, _ := execSetup(t, allScripts())
+		f := e.f
+		venvPython := filepath.Join(e.venv, "bin", "python")
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			cmd := f.tool(c, dir, env, step, operands...)
+			if step == stepPyVersion && operands[0] == venvPython {
+				return tooltest.Missing(c, dir, env, step)
+			}
+
+			return cmd
+		}
 		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
-		require.ErrorIs(t, err, errPythonVersion)
+		require.ErrorIs(t, err, toolrun.ErrTool)
+		require.NotErrorIs(t, err, errPythonVersion)
 		assert.Equal(t, []string{stepPyVersion, stepVenv, stepPyVersion}, e.f.called())
+		assert.Equal(t, venvPython, e.f.calls[len(e.f.calls)-1].operands[0])
 		assert.NoDirExists(t, e.lock)
 	})
 	t.Run("uv venv を起動できなければ ErrTool で、同期しない", func(t *testing.T) {
