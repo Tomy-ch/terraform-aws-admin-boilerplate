@@ -2,7 +2,7 @@
 ##
 ## 組の一覧は scripts/lib/checkset が持ち、走らせて検査ごとに名前と合否を1行ずつ出すのは scripts/check-set が持つ。
 ## ここが持つのは入口と、子の make が検査の通過を印に残すレシピだけである（ADR-0702 決定24・25）。入口の名前が組の名前。
-## terraform-gates.yaml の tf-lint・tf-validate-test の job と、sample-remove-check.yaml の取り除いた後の木の job が呼ぶ。
+## terraform-gates.yaml の tf-lint・tf-validate-test の job と、sample-remove-check.yaml・sample-remove-tree.yaml の取り除いた後の木の job が呼ぶ。
 ## PR の木の Security の道具は、道具ごとの workflow が道具の入口を直に呼ぶ（iac-scan を呼ぶのは取り除いた後の木だけ）。
 
 # check-set はホストで走らせる: 子の make が RUNNER_MODE に応じて検査の前置き（ツールランナーの docker を含む）を選び、

@@ -559,19 +559,19 @@ classes = []
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
 
-# 以下の4つは、取り除いた後の木で terraform-gates.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
-[job."sample-remove-check.yaml:removed-tf-validate-test"]
-classes = ["terraform"]
-
+# 以下の4つは、取り除いた後の木で terraform-gates.yaml と infra-code-gate.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
 [job."sample-remove-check.yaml:removed-tf-lint"]
 classes = ["terraform"]
 
-[job."sample-remove-check.yaml:removed-tf-policy"]
+[job."sample-remove-tree.yaml:removed-tf-validate-test"]
+classes = ["terraform"]
+
+[job."sample-remove-tree.yaml:removed-tf-policy"]
 classes = ["terraform"]
 
 # Checkov・KICS・Semgrep はイメージを Docker Hub から取り、Semgrep のルールは codeload.github.com（base）から取る。
 # Trivy は DB と checks バンドルを trivy の先から取る。4つの道具を1つの job で走らせるので、4つの先の和集合を許す。
-[job."sample-remove-check.yaml:removed-iac-scan"]
+[job."sample-remove-tree.yaml:removed-iac-scan"]
 classes = ["trivy", "docker-hub"]
 # sample:end
 
@@ -598,7 +598,7 @@ classes = ["terraform"]
 classes = ["mise"]
 
 # conftest は GitHub Release から入る。Rego と宣言はリポジトリ内に在り、実行時に取りに行かない。
-[job."terraform-gates.yaml:infra-code-gate"]
+[job."infra-code-gate.yaml:infra-code-gate"]
 classes = ["mise"]
 
 # 宣言（checks.json と branches.json）と差分を git から読む。scripts/ci-gate は setup-go の Go で建てる。
