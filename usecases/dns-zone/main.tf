@@ -29,3 +29,8 @@ module "zone" {
   notify_topic_arn    = var.notify_topic_arn
   delegations         = var.delegations
 }
+
+# repository-wide/ADR-0210 決定2。
+module "project_token" {
+  source = "../../modules/project-token"
+}

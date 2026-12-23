@@ -1,0 +1,37 @@
+-- modules/project-token/outputs.tf --
+output "cloud_words" {
+  value = ["aws"]
+}
+-- modules/project-token/versions.tf --
+terraform {
+  required_version = ">= 1.6.0, < 2.0.0"
+}
+-- modules/other/outputs.tf --
+output "cloud_words" {
+  value = []
+}
+-- modules/other/versions.tf --
+terraform {
+  required_version = ">= 1.6.0, < 2.0.0"
+}
+-- usecases/u/main.tf --
+module "vocab" {
+  source = "../../modules/project-token"
+}
+
+module "other" {
+  source = "../../modules/other"
+}
+-- usecases/u/versions.tf --
+terraform {
+  required_version = ">= 1.9.0, < 2.0.0"
+}
+-- usecases/u/variables.tf --
+variable "project" {
+  type = string
+
+  validation {
+    condition     = alltrue([for w in module.other.cloud_words : contains([false], strcontains(var.project, w))])
+    error_message = "x"
+  }
+}

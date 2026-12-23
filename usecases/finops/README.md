@@ -4,7 +4,7 @@
 
 ## 解決する問題
 
-消し残しや想定外の利用による費用の増加に、人が気づけるようにする。予算は超過と超過の予測を、異常の検知は期待値から外れた費用を知らせる。どちらも止める仕組みではない。課金データの反映に数時間から1日の遅れがあり、検知まで最大24時間かかる（scope.md 第10.2節）。
+消し残しや想定外の利用による費用の増加に、人が気づけるようにする。予算は超過と超過の予測を、異常の検知は期待値から外れた費用を知らせる。どちらも止める仕組みではない。Budgets の課金データの反映には数時間から1日の遅れがある（[finops/ADR-0101](docs/adr/0101-notify-through-ops-notification.md)）。Cost Anomaly Detection は検知まで最大24時間かかる。
 
 ## 実行形態とネットワーク境界
 
@@ -15,7 +15,7 @@
 
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
-| `project` | `string`（英小文字と数字、75文字以内） | 名前の先頭に置くプロジェクトの token。最も長い予算の名前（`<project>-log-archive-monthly-cost`）を Budgets の上限の100文字に収める |
+| `project` | `string`（英小文字と数字、75文字以内） | 名前の先頭に置くプロジェクトの token。最も長い予算の名前（`<project>-log-archive-monthly-cost`）を Budgets の上限の100文字に収める。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
 | `env` | `admin` / `security` / `log-archive` / `dev` / `stg` / `prd` | 置くアカウントの env の token。`admin` の monitor はメンバーアカウントごと、ほかは AWS のサービスごとに費用を分ける（[finops/ADR-0001](docs/adr/0001-monitor-dimension-by-account.md)） |
 | `notification_topic_arn` | `string`（SNS の Topic の ARN。FIFO の Topic は受けない） | 同じアカウントの `ops-notification` の `topic_arn`。partition とアカウントが provider のものと違えば plan で落ちる。Budgets は別のアカウントの Topic へ通知できない |
 | `monthly_budget_usd` | `number`（0より大きく、小数2桁まで） | このアカウントの月の予算の額（USD）。管理アカウントでは組織全体の費用に対する予算になる |
@@ -42,7 +42,7 @@ supported:
 
 unsupported:
 
-- 予算で止めること（予算の action）。予算は消し残しの検知に使う（scope.md 第10.2節、[finops/ADR-0101](docs/adr/0101-notify-through-ops-notification.md)）
+- 予算で止めること（予算の action）。予算は消し残しの検知に使う（[finops/ADR-0101](docs/adr/0101-notify-through-ops-notification.md) 決定3）
 - email の宛先と、日次・週次の異常の要約
 - 予算を filter（サービス、タグ、アカウント等）で絞ることと、タグで切ったワークロードの単位の予算
 - タグ・コストカテゴリ・customer managed の monitor
@@ -50,7 +50,7 @@ unsupported:
 - 別のアカウントの Topic への通知
 - 不正利用の即時の検知。遅れが大きいので、侵害の検知の代わりにならない（GuardDuty は `security-tooling` の責務）
 - 管理アカウントに bootstrap の前提として在る AWS services monitor と、その email の subscription を Terraform で持つこと（[finops/ADR-0001](docs/adr/0001-monitor-dimension-by-account.md)）。それらは人が tag `<project>:bootstrap` を付け（`make bootstrap-check-account` が確かめる）、CI の apply の role に、その変更・削除を拒む Deny を置く。実際の要求での評価は確かめていない（[deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) の保証範囲）
-- 1つのアカウントに複数の env を置く構成（scope.md 第10.1節）
+- 1つのアカウントに複数の env を置く構成（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）
 
 ## 所有者
 
@@ -98,7 +98,7 @@ unsupported:
 
 採用しなかった知見と理由:
 
-- 予算の action（COST02-BP05）: scope.md 第10.2節が予算を停止機構にしない（[finops/ADR-0101](docs/adr/0101-notify-through-ops-notification.md)）
+- 予算の action（COST02-BP05）: [finops/ADR-0101](docs/adr/0101-notify-through-ops-notification.md) 決定3 が予算を停止機構にしない
 - タグで切ったワークロードの単位の予算（COST01-BP05）: 予算の filter を Provider と API の表現のまま受けることになる（[ADR-0204](../../docs/adr/0204-no-generic-escape-hatch.md)）
 - EventBridge で異常を受ける経路: subscription はどちらでも要り、event は Cost Anomaly Detection の home region に出るので、Topic へ届けるにはリージョンをまたぐ rule と role が要る。subscription が無いときに event が出るかは文書に無い
 - Provider の SNS の例の、同じアカウントの全主体へ Topic の操作を開く文: Topic Policy は `ops-notification` が持ち、このユースケースは写さない

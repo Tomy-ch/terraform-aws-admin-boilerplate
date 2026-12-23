@@ -49,7 +49,7 @@ Security Hub CSPM の標準・control・組織の設定・リージョンの集�
 
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
-| `project` | `string`（英小文字で始まる、英小文字と数字の 1-35 文字） | 組織の trail の名前 `<project>-organization` と、security のアカウントに作る構成物の名前 `<project>-security-sec-cloudtrail-logs` と、組織の analyzer の名前 `<project>-organization-external` を組む。analyzer の名前は英字で始まるので、先頭を英小文字に限る（[security-tooling/ADR-0303](docs/adr/0303-organization-access-analyzer.md) 決定1） |
+| `project` | `string`（英小文字で始まる、英小文字と数字の 1-35 文字） | 組織の trail の名前 `<project>-organization` と、security のアカウントに作る構成物の名前 `<project>-security-sec-cloudtrail-logs` と、組織の analyzer の名前 `<project>-organization-external` を組む。analyzer の名前は英字で始まるので、先頭を英小文字に限る（[security-tooling/ADR-0303](docs/adr/0303-organization-access-analyzer.md) 決定1）。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
 | `archive` | `object({ bucket_name, kms_key_arn })` | 組織の trail の配信先。`audit-evidence` の出力 `bucket_name` と `kms_key_arn` の値。`kms_key_arn` は key の ARN だけを受ける（CloudTrail は key の ARN を返すので、alias の ARN を渡すと plan に差分が残り続ける） |
 | `finding_export_bucket_name` | `string`（S3 の Bucket の名前） | GuardDuty の finding の書き出し先の宛先。`audit-evidence` の出力 `guardduty_bucket_name`（log-archive の GuardDuty の受けの Bucket）の値。鍵は `archive.kms_key_arn` を使う |
 | `permissions_boundary_arn` | `string`（customer managed policy の ARN） | このユースケースが作る role に付ける permissions boundary（`deployment-identity` の `permissions_boundary_arns["security-tooling"]`）。同じアカウントの policy でなければ plan で落ちる |
