@@ -304,10 +304,6 @@ jobs:
       - name: Run ADR lint
         run: make adr-lint RUNNER_MODE=host
 
-      # v1.0.0 で削除: #141
-      - name: Run plan reference lint
-        run: make plan-ref-lint RUNNER_MODE=host
-
   # 何を見るかと、なぜ要るかは scripts/README.md の skill-lint 行が持つ。
   skill-lint:
     runs-on: ubuntu-24.04
