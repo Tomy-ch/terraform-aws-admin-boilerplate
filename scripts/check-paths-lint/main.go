@@ -525,21 +525,42 @@ func envInvokesMake(words []string) bool {
 			// -S の値の分割は env 自身の引用の規則に従う。読み直さず、起動として数えて登録の無い起動として落とす。
 			return true
 		case slices.Contains(envArgOptions, a):
-			i += 2
-		case !strings.HasPrefix(a, "--") && len(a) > 2:
-			// 短いオプションの連結（-iu など）。S を含めば起動、最後が値を取る u・C なら次の語を値として読む。
-			if strings.Contains(a, "S") {
+			if i+1 >= len(words) {
 				return true
 			}
-			if strings.ContainsAny(a[len(a)-1:], "uC") {
-				i++
+			i += 2
+		case !strings.HasPrefix(a, "--") && len(a) > 2:
+			next, invoked := envShortCluster(a, len(words)-i-1)
+			if invoked {
+				return true
 			}
-			i++
+			i += next
 		default:
 			i++
 		}
 	}
 	return envAfterOptions(words[i:])
+}
+
+// envShortCluster は、env の短いオプションの連結 a（-iu・-iuFOO など）を左から読み、消費する語の数と、make の起動に
+// 数えるかを返します。S に着けば起動に数える。値を取る u・C は、同じ語の残りか次の語を値として読み、次の語が無ければ
+// （rest が0）起動に数える（落ちる側に倒す）。
+func envShortCluster(a string, rest int) (next int, invoked bool) {
+	for k := 1; k < len(a); k++ {
+		switch a[k] {
+		case 'S':
+			return 0, true
+		case 'u', 'C':
+			if k+1 < len(a) {
+				return 1, false
+			}
+			if rest == 0 {
+				return 0, true
+			}
+			return 2, false
+		}
+	}
+	return 1, false
 }
 
 // envAfterOptions は、env のオプションの後ろの語 words（変数の代入とコマンド）が make を起動するかを返します。
