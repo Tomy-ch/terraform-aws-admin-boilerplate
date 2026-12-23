@@ -116,6 +116,8 @@ type fakeGH struct {
 	createErr bool
 	created   int
 	delay     time.Duration
+	list      string // weekly が読む gh issue list の応答
+	listFail  bool
 }
 
 func newFake() *fakeGH {
@@ -145,6 +147,12 @@ func (f *fakeGH) run(name string, args ...string) ([]byte, error) {
 		}
 		return json.Marshal(ls)
 	case "gh issue list":
+		if slices.Contains(args, "--limit") {
+			if f.listFail {
+				return nil, errors.New("list failed")
+			}
+			return []byte(f.list), nil
+		}
 		if f.existing > 0 {
 			return []byte(fmt.Sprintf(`[{"number":%d}]`, f.existing)), nil
 		}

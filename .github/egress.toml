@@ -487,6 +487,10 @@ extra = [
 [job."partitions-drift-report.yaml:report"]
 classes = ["mise"]
 
+# Feedback Issue を gh で読むだけ（api.github.com は base）。Go の道具をビルドする。
+[job."closed-loop-weekly.yaml:weekly"]
+classes = ["mise"]
+
 [job."pin-actions-check.yaml:pin-actions-check"]
 classes = ["mise"]
 

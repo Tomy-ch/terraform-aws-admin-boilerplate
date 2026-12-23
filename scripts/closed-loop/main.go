@@ -8,6 +8,10 @@
 //	closed-loop report
 //	    send が送る予定の題と本文を標準出力に出す。gh を起動せず、送出索引も書かない。
 //
+//	closed-loop weekly
+//	    origin の feedback の Issue を分類ごとに集計し、Markdown の表を標準出力に出す。週次の workflow が Job Summary へ
+//	    写す。Issue を読むだけで書き換えない。
+//
 //	closed-loop mark <段の名前>
 //	    いまの窓に段の時刻を打刻する。スキルと git の post-commit が起動する。開いた窓が無ければ何もせずに 0 で終える。
 //
@@ -30,7 +34,7 @@ import (
 
 const logFile = "send.log"
 
-var errUsage = xerrors.New("使い方が誤っています（closed-loop send | report | mark <段の名前>）")
+var errUsage = xerrors.New("使い方が誤っています（closed-loop send | report | weekly | mark <段の名前>）")
 
 func main() {
 	os.Exit(run(os.Args[1:], closedloop.NewStore("."), execRun, os.Stdout))
@@ -39,6 +43,13 @@ func main() {
 func run(args []string, st closedloop.Store, r runFunc, out io.Writer) int {
 	if len(args) == 2 && args[0] == "mark" {
 		return mark(st, args[len(args)-1], out)
+	}
+	if len(args) == 1 && args[0] == "weekly" {
+		if err := weekly(r, st.Now(), out); err != nil {
+			fmt.Fprintf(out, "closed-loop: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	if len(args) != 1 || (args[0] != "send" && args[0] != "report") {
 		fmt.Fprintf(out, "closed-loop: %v\n", errUsage)

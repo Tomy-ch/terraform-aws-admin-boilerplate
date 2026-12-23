@@ -13,3 +13,7 @@ closed-loop-send:
 .PHONY: closed-loop-mark ## いまの窓に段の時刻を打刻する（NAME=<.agents/closed-loop/config.json の段の名前>。開いた窓が無ければ何もしない）
 closed-loop-mark:
 	@$(call RUN_SCRIPT_HOST,closed-loop,mark "$(NAME)")
+
+.PHONY: closed-loop-weekly ## origin の feedback の Issue を分類ごとに集計して Markdown の表を出す（Issue を読むだけ。週次の workflow が Job Summary へ写す）
+closed-loop-weekly:
+	@$(call RUN_SCRIPT_HOST,closed-loop,weekly)

@@ -67,7 +67,7 @@ ADR-0702 の区分の外に置き、言語と検査の規律（同 決定6・13-
 
 |スクリプト|説明|呼び出し元|
 |---|---|---|
-|`closed-loop/`|閉じた窓の件数と分類と参照だけを、checkout の `origin` の issue tracker へ Feedback Issue として送る（ADR-0703 決定12-21）。本文は決まった形の行だけから組み、送る前にすべての行がその形に当たり12桁以上の数字を含まないことを確かめ、外れれば送らない。ロックと窓ごとの送出索引で、同時に起動しても1つの窓から Issue は1件で、送出済みの窓は送らず、失敗した窓は次の回に持ち越す。`origin` が解けない・`gh` が無いか未認証・送り先に `feedback` の label が無い・別の送出が走っている、はどれも送らずに成功で終える。`mark` は、いまの窓に設定の一覧の段の時刻を打刻し、開いた窓が無ければ何もしない。入力と終了コードは `closed-loop/main.go` の説明が持つ|SessionStart の hook（背景）・`make closed-loop-send`・`make closed-loop-report`・`make closed-loop-mark`（git の post-commit とスキル）|
+|`closed-loop/`|閉じた窓の件数と分類と参照だけを、checkout の `origin` の issue tracker へ Feedback Issue として送る（ADR-0703 決定12-21）。本文は決まった形の行だけから組み、送る前にすべての行がその形に当たり12桁以上の数字を含まないことを確かめ、外れれば送らない。ロックと窓ごとの送出索引で、同時に起動しても1つの窓から Issue は1件で、送出済みの窓は送らず、失敗した窓は次の回に持ち越す。`origin` が解けない・`gh` が無いか未認証・送り先に `feedback` の label が無い・別の送出が走っている、はどれも送らずに成功で終える。`weekly` は、`origin` の feedback の Issue を分類ごとに数え、最後に閉じてから14日の後の同じ分類の再発を表にする（Issue を読むだけ。決定22）。`mark` は、いまの窓に設定の一覧の段の時刻を打刻し、開いた窓が無ければ何もしない。入力と終了コードは `closed-loop/main.go` の説明が持つ|SessionStart の hook（背景）・`make closed-loop-send`・`make closed-loop-report`・`make closed-loop-mark`（git の post-commit とスキル）・`make closed-loop-weekly`（`closed-loop-weekly.yaml`。Issue を読むだけで、必須の検査ではない）|
 
 ### 規約の検査
 

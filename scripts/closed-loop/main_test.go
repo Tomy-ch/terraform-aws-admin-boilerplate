@@ -21,7 +21,7 @@ func Test_run(t *testing.T) {
 	t.Parallel()
 	t.Run("使い方の誤りは 2", func(t *testing.T) {
 		t.Parallel()
-		for _, args := range [][]string{nil, {"weekly"}, {"send", "x"}, {"mark"}} {
+		for _, args := range [][]string{nil, {"other"}, {"send", "x"}, {"weekly", "x"}, {"mark"}} {
 			var out bytes.Buffer
 			assert.Equal(t, 2, run(args, newRepo(t), newFake().run, &out), args)
 		}
@@ -61,6 +61,16 @@ func Test_run(t *testing.T) {
 		f := newFake()
 		f.createErr = true
 		assert.Equal(t, 1, run([]string{"send"}, st, f.run, &bytes.Buffer{}))
+	})
+	t.Run("weekly は表を出して 0、読めなければ 1", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		f.list = "[]"
+		var out bytes.Buffer
+		assert.Equal(t, 0, run([]string{"weekly"}, newRepo(t), f.run, &out))
+		assert.Contains(t, out.String(), "週次の集計")
+		f.listFail = true
+		assert.Equal(t, 1, run([]string{"weekly"}, newRepo(t), f.run, &bytes.Buffer{}))
 	})
 	t.Run("report は本文を出し、gh を起動しない", func(t *testing.T) {
 		t.Parallel()
