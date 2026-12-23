@@ -57,6 +57,8 @@ const (
 
 	// pypiPrefix は PyPI の道具のキーの接頭辞。写し側の名前は、キーからこれを外したもの。
 	pypiPrefix = "pypi:"
+	// graphifyTool は、ほかの PyPI の道具と違って宣言を要求する。.makefiles/python/tools.mk の make graphify が起動する。
+	graphifyTool = pypiPrefix + "graphifyy"
 	// pyToolsReqs は、uv が lockfile を解決する元の要求。extras はここが持ち、版の行は mise.toml の写しである。
 	pyToolsReqs = "python/graphify.in"
 )
@@ -147,30 +149,20 @@ func pyPinRe(pkg string) *regexp.Regexp {
 // pyReqLineRe は、pyToolsReqs に置いてよい要求の行の形です。
 var pyReqLineRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[A-Za-z0-9._,-]+\])?==` + versionPattern + `$`)
 
-// checkPyToolsReqs は、pyToolsReqs の要求が、空行とコメントを除いてどれも `<pkg>[<extras>]==<版>` の形で、名前の
-// 集合が misePath の [tools] の `pypi:` の道具と PEP 503 の名前でちょうど同じで、同じ名前が2度現れないことを検めます。
-// [tools] に `pypi:` の道具が1つも無ければ、何も照らしていないので落とします。**宣言に無い要求や、`-r`・`--index-url`
+// checkPyToolsReqs は、pyToolsReqs の中身 data の要求が、空行とコメントを除いてどれも `<pkg>[<extras>]==<版>` の形で、
+// 名前の集合が tools と PEP 503 の名前でちょうど同じで、同じ名前が2度現れないことを検めます。tools が空なら、何も
+// 照らしていないので落とします。**宣言に無い要求や、`-r`・`--index-url`
 // のような option の行を足すと、mise.toml の版の宣言も tool-cooldown の gate も経ずにイメージへ入る** —— 版の写しの
 // rule は知っている名前の `==` の行しか見ない。
-func checkPyToolsReqs(path, misePath string) error {
-	entries, err := misetoml.ParseFile(misePath)
-	if err != nil {
-		return err
-	}
-	var want []string
-	for _, e := range entries {
-		if name, ok := strings.CutPrefix(e.Key, pypiPrefix); ok {
-			want = append(want, pep503Name(name))
-		}
-	}
-	if len(want) == 0 {
+func checkPyToolsReqs(data []byte, tools []pypiTool) error {
+	if len(tools) == 0 {
 		return xerrors.Wrap(errShape, miseFile+" の [tools] に pypi の道具がありません")
 	}
-	sort.Strings(want)
-	data, err := os.ReadFile(filepath.Clean(path))
-	if err != nil {
-		return xerrors.Wrap(err, pyToolsReqs)
+	want := make([]string, 0, len(tools))
+	for _, p := range tools {
+		want = append(want, pep503Name(p.Name))
 	}
+	sort.Strings(want)
 	seen := map[string]bool{}
 	for line := range strings.Lines(string(data)) {
 		line = strings.TrimRight(line, "\r\n")
@@ -259,16 +251,16 @@ func checkLayerPin(path string) error {
 	return nil
 }
 
-// checkDisableTools は、mise.toml の [settings] の disable_tools が、[tools] が宣言する `npm:` と `pypi:` の道具と
+// checkDisableTools は、mise.toml の中身 content の [settings] の disable_tools が、[tools] が宣言する `npm:` と `pypi:` の道具と
 // ちょうど同じ集合であることを検め、外した道具の数を返します。**npm・pypi の道具が外れていないと、mise が
 // リポジトリの lockfile を読まずに推移的な依存を解決し直して入れる**（ADR-0503 決定1）。余りは、宣言した道具を
 // mise の外へ黙って落とす。外す道具が1つも無い宣言は、何も照らしていないので落とす。
-func checkDisableTools(path string) (int, error) {
-	entries, err := misetoml.ParseFile(path)
+func checkDisableTools(content []byte) (int, error) {
+	entries, err := misetoml.Parse(content)
 	if err != nil {
 		return 0, err
 	}
-	tools, found, err := misetoml.DisableToolsFile(path)
+	tools, found, err := misetoml.DisableTools(content)
 	if err != nil {
 		return 0, err
 	}
@@ -437,18 +429,29 @@ func run(args []string, root string, out io.Writer, tool toolFunc, tables source
 //
 // **全部の rule を検証し終えるまで1バイトも書かない。** 途中で落ちると、前半だけが新しい版に
 // なった状態が残り、呼び出し側には「失敗した」としか見えない。
+//
+// mise.toml と pyToolsReqs は1度だけ読み、検査と rule の両方をその中身に当てる。読み直すと、間に足された
+// PyPI の道具が名前の集合の検査だけを通り、版の rule を持たないまま残りうる。
 func applyAll(root string, dryRun bool, out io.Writer) error {
-	v, err := parseMise(filepath.Join(root, miseFile))
+	mise, err := os.ReadFile(filepath.Clean(filepath.Join(root, miseFile)))
+	if err != nil {
+		return xerrors.Wrap(err, miseFile)
+	}
+	v, err := parseMise(mise)
 	if err != nil {
 		return err
 	}
 	if err := checkNodeToolsDeps(filepath.Join(root, nodeToolsPkg)); err != nil {
 		return err
 	}
-	if err := checkPyToolsReqs(filepath.Join(root, pyToolsReqs), filepath.Join(root, miseFile)); err != nil {
+	reqs, err := os.ReadFile(filepath.Clean(filepath.Join(root, pyToolsReqs)))
+	if err != nil {
+		return xerrors.Wrap(err, pyToolsReqs)
+	}
+	if err := checkPyToolsReqs(reqs, v.Pypi); err != nil {
 		return err
 	}
-	disabled, err := checkDisableTools(filepath.Join(root, miseFile))
+	disabled, err := checkDisableTools(mise)
 	if err != nil {
 		return err
 	}
@@ -456,7 +459,7 @@ func applyAll(root string, dryRun bool, out io.Writer) error {
 		return err
 	}
 
-	changes, err := plan(rules(v), root)
+	changes, err := plan(rules(v), root, map[string]string{pyToolsReqs: string(reqs)})
 	if err != nil {
 		return err
 	}
@@ -544,8 +547,9 @@ func pypiReport(tools []pypiTool) string {
 
 // plan は、書き換えが要るファイルとその内容を返します。空なら宣言と一致しています。
 //
-// 同じファイルに複数の rule が掛かるので、途中の状態を持ち回って順に当てます。
-func plan(rs []rule, root string) (map[string]string, error) {
+// 同じファイルに複数の rule が掛かるので、途中の状態を持ち回って順に当てます。read は root からの相対パスごとに、
+// 呼び手が検査に使った中身を渡すもので、そのファイルは読み直さずにこれへ rule を当てます。
+func plan(rs []rule, root string, read map[string]string) (map[string]string, error) {
 	// **rule が0件なら何も検査していない。** 表が空になったことを「一致」と報告しない
 	// （ADR-0702 決定13）。
 	if len(rs) == 0 {
@@ -559,12 +563,16 @@ func plan(rs []rule, root string) (map[string]string, error) {
 		path := filepath.Join(root, r.file)
 
 		if _, ok := current[path]; !ok {
-			data, err := os.ReadFile(filepath.Clean(path))
-			if err != nil {
-				return nil, xerrors.Wrap(err, r.file)
+			data, ok := read[r.file]
+			if !ok {
+				raw, err := os.ReadFile(filepath.Clean(path))
+				if err != nil {
+					return nil, xerrors.Wrap(err, r.file)
+				}
+				data = string(raw)
 			}
-			current[path] = string(data)
-			original[path] = string(data)
+			current[path] = data
+			original[path] = data
 		}
 
 		next, err := applyRule(r, current[path])
@@ -630,11 +638,11 @@ func applyRule(r rule, content string) (string, error) {
 	return r.re.ReplaceAllString(content, "${1}"+r.version+"${2}"), nil
 }
 
-// parseMise は mise.toml の [tools] が宣言する版のうち、rules が写し先を持つものを返します。
+// parseMise は mise.toml の中身 content の [tools] が宣言する版のうち、rules が写し先を持つものを返します。
 //
 // [tools] の読み取りそのものは misetoml が持ち、ここが決めるのはどのキーを要求するかだけである。
-func parseMise(path string) (declared, error) {
-	entries, err := misetoml.ParseFile(path)
+func parseMise(content []byte) (declared, error) {
+	entries, err := misetoml.Parse(content)
 	if err != nil {
 		return declared{}, err
 	}
@@ -654,6 +662,7 @@ func parseMise(path string) (declared, error) {
 		{uvTool, &v.UV},
 		{markdownlintTool, &v.Markdownlint},
 		{commitlintTool, &v.Commitlint},
+		{graphifyTool, new(string)},
 	} {
 		// **宣言が欠けていたらそこで止める。** 空のまま進むと、写しを空の版で書き潰す。
 		version, ok := misetoml.Lookup(entries, d.name)
@@ -668,9 +677,6 @@ func parseMise(path string) (declared, error) {
 		if name, ok := strings.CutPrefix(e.Key, pypiPrefix); ok {
 			v.Pypi = append(v.Pypi, pypiTool{Name: name, Version: e.Version})
 		}
-	}
-	if len(v.Pypi) == 0 {
-		missing = append(missing, pypiPrefix+" の道具")
 	}
 	if len(missing) > 0 {
 		return declared{}, xerrors.Wrap(errShape, miseFile+" の [tools] に "+strings.Join(missing, ", ")+" がありません")

@@ -690,8 +690,7 @@ func Test_parseMise(t *testing.T) {
 		// [env] にも go というキーがある。table を見ずにキー名だけで拾うと取り違える。
 		t.Run("tools 配下だけを読む", func(t *testing.T) {
 			t.Parallel()
-			root := newRepo(t, soundMise, soundDockerfile, soundGoMod)
-			got, err := parseMise(filepath.Join(root, miseFile))
+			got, err := parseMise([]byte(soundMise))
 			require.NoError(t, err)
 			assert.Equal(t, declared{
 				Go: "1.27.1", Node: "24.21.0", Python: "3.14.1", Terraform: "1.16.2", AWSCLI: "2.36.40", Pnpm: "12.17.0",
@@ -703,8 +702,7 @@ func Test_parseMise(t *testing.T) {
 		// 宣言が在るのに「無い」と報告する。
 		t.Run("引用符付きキーを読む", func(t *testing.T) {
 			t.Parallel()
-			root := newRepo(t, soundMise, soundDockerfile, soundGoMod)
-			got, err := parseMise(filepath.Join(root, miseFile))
+			got, err := parseMise([]byte(soundMise))
 			require.NoError(t, err)
 			assert.Equal(t, "1.16.2", got.Terraform)
 			assert.Equal(t, "2.36.40", got.AWSCLI)
@@ -713,8 +711,7 @@ func Test_parseMise(t *testing.T) {
 		t.Run("コメントを読み飛ばす", func(t *testing.T) {
 			t.Parallel()
 			src := strings.Replace(soundMise, "go = \"1.27.1\"", "# go = \"0.0.0\"\ngo = \"1.27.1\"", 1)
-			root := newRepo(t, src, soundDockerfile, soundGoMod)
-			got, err := parseMise(filepath.Join(root, miseFile))
+			got, err := parseMise([]byte(src))
 			require.NoError(t, err)
 			assert.Equal(t, "1.27.1", got.Go)
 		})
@@ -725,8 +722,7 @@ func Test_parseMise(t *testing.T) {
 			t.Parallel()
 			src := strings.Replace(soundMise,
 				`"aqua:aws/aws-cli" = "2.36.40"`, `"aqua:aws/aws-cli" = { version = "2.36.40" }`, 1)
-			root := newRepo(t, src, soundDockerfile, soundGoMod)
-			got, err := parseMise(filepath.Join(root, miseFile))
+			got, err := parseMise([]byte(src))
 			require.NoError(t, err)
 			assert.Equal(t, "2.36.40", got.AWSCLI)
 		})
@@ -737,11 +733,10 @@ func Test_parseMise(t *testing.T) {
 
 		// 空のまま進むとどうなるかは parseMise の当該チェックが持つ。1つだけ落とす方針は
 		// miseWithout の宣言が持つ。
-		for _, key := range []string{"go", "node", "python", terraformTool, awsCLITool, pnpmTool, uvTool, markdownlintTool, commitlintTool} {
+		for _, key := range []string{"go", "node", "python", terraformTool, awsCLITool, pnpmTool, uvTool, markdownlintTool, commitlintTool, graphifyTool} {
 			t.Run(key+" が無ければエラーにする", func(t *testing.T) {
 				t.Parallel()
-				root := newRepo(t, miseWithout(t, key), soundDockerfile, soundGoMod)
-				_, err := parseMise(filepath.Join(root, miseFile))
+				_, err := parseMise([]byte(miseWithout(t, key)))
 				require.ErrorIs(t, err, errShape)
 				assert.Contains(t, err.Error(), key, "欠落した宣言の名前を報告していない")
 			})
@@ -765,19 +760,19 @@ func Test_parseMise(t *testing.T) {
 		} {
 			t.Run(name+"なら行を名指してエラーにする", func(t *testing.T) {
 				t.Parallel()
-				root := newRepo(t, src, soundDockerfile, soundGoMod)
-				_, err := parseMise(filepath.Join(root, miseFile))
+				_, err := parseMise([]byte(src))
 				require.ErrorIs(t, err, misetoml.ErrInvalidLine)
 			})
 		}
 
-		// pypi の道具を1つも宣言しないと、要求の版の rule が0件になり、何も照らさないまま一致と報告する。
-		t.Run("pypi の道具が1つも無ければエラーにする", func(t *testing.T) {
+		// make graphify が起動する道具なので、ほかの pypi の道具があっても graphifyy の宣言は欠かせない。
+		t.Run("graphifyy をほかの pypi の道具に置き換えた宣言はエラーにする", func(t *testing.T) {
 			t.Parallel()
-			root := newRepo(t, miseWithout(t, "pypi:graphifyy"), soundDockerfile, soundGoMod)
-			_, err := parseMise(filepath.Join(root, miseFile))
+			src := strings.ReplaceAll(soundMise, "pypi:graphifyy", "pypi:foo-bar")
+			require.NotEqual(t, soundMise, src, "置き換えられていない")
+			_, err := parseMise([]byte(src))
 			require.ErrorIs(t, err, errShape)
-			assert.Contains(t, err.Error(), "pypi: の道具")
+			assert.Contains(t, err.Error(), graphifyTool)
 		})
 
 		// 行は読めたが、要求するキーがそもそも [tools] に無い場合。
@@ -787,17 +782,11 @@ func Test_parseMise(t *testing.T) {
 		} {
 			t.Run(name+"ならエラーにする", func(t *testing.T) {
 				t.Parallel()
-				root := newRepo(t, src, soundDockerfile, soundGoMod)
-				_, err := parseMise(filepath.Join(root, miseFile))
+				_, err := parseMise([]byte(src))
 				require.ErrorIs(t, err, errShape)
 			})
 		}
 
-		t.Run("ファイルが無ければエラーにする", func(t *testing.T) {
-			t.Parallel()
-			_, err := parseMise(filepath.Join(t.TempDir(), "no-such.toml"))
-			require.ErrorIs(t, err, os.ErrNotExist)
-		})
 	})
 }
 
@@ -1207,21 +1196,13 @@ func Test_checkDisableTools(t *testing.T) {
 	t.Parallel()
 
 	const tools = "[tools]\ngo = \"1\"\n\"npm:@commitlint/cli\" = \"1\"\n\"npm:markdownlint-cli2\" = \"1\"\n\"pypi:graphifyy\" = \"1\"\n"
-	write := func(t *testing.T, body string) string {
-		t.Helper()
-		path := filepath.Join(t.TempDir(), "mise.toml")
-		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-
-		return path
-	}
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("[tools] の npm・pypi の道具とちょうど同じ集合なら、並びに依らず通し、外した数を返す", func(t *testing.T) {
 			t.Parallel()
-			n, err := checkDisableTools(write(t,
-				tools+"[settings]\ndisable_tools = [\"pypi:graphifyy\", \"npm:markdownlint-cli2\", \"npm:@commitlint/cli\"]\n"))
+			n, err := checkDisableTools([]byte(
+				tools + "[settings]\ndisable_tools = [\"pypi:graphifyy\", \"npm:markdownlint-cli2\", \"npm:@commitlint/cli\"]\n"))
 			require.NoError(t, err)
 			assert.Equal(t, 3, n)
 		})
@@ -1269,7 +1250,7 @@ func Test_checkDisableTools(t *testing.T) {
 		} {
 			t.Run(name+"なら errShape", func(t *testing.T) {
 				t.Parallel()
-				_, err := checkDisableTools(write(t, tt.body))
+				_, err := checkDisableTools([]byte(tt.body))
 				require.ErrorIs(t, err, errShape)
 				assert.Contains(t, err.Error(), tt.want)
 			})
@@ -1277,20 +1258,14 @@ func Test_checkDisableTools(t *testing.T) {
 
 		t.Run("disable_tools を解釈できなければ misetoml のエラー", func(t *testing.T) {
 			t.Parallel()
-			_, err := checkDisableTools(write(t, tools+"[settings]\ndisable_tools = npm\n"))
+			_, err := checkDisableTools([]byte(tools + "[settings]\ndisable_tools = npm\n"))
 			require.ErrorIs(t, err, misetoml.ErrInvalidDisableTools)
 		})
 
 		t.Run("[tools] を解釈できなければ misetoml のエラー", func(t *testing.T) {
 			t.Parallel()
-			_, err := checkDisableTools(write(t, "[tools]\n\"npm:a = \"1\"\n[settings]\ndisable_tools = [\"npm:a\"]\n"))
+			_, err := checkDisableTools([]byte("[tools]\n\"npm:a = \"1\"\n[settings]\ndisable_tools = [\"npm:a\"]\n"))
 			require.ErrorIs(t, err, misetoml.ErrInvalidLine)
-		})
-
-		t.Run("読めなければエラー", func(t *testing.T) {
-			t.Parallel()
-			_, err := checkDisableTools(filepath.Join(t.TempDir(), "mise.toml"))
-			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	})
 }
@@ -1452,7 +1427,7 @@ func Test_plan(t *testing.T) {
 			changes, err := plan([]rule{
 				{label: "golang", file: "f", re: dockerFromRe("golang"), version: "9.9.9", count: 1},
 				{label: "node", file: "f", re: dockerFromRe("node"), version: "8.8.8", count: 1},
-			}, root)
+			}, root, nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{path: "FROM golang:9.9.9-a\nFROM node:8.8.8-b\n"}, changes)
@@ -1460,6 +1435,35 @@ func Test_plan(t *testing.T) {
 
 		// 一致しているファイルを changes に入れると、atomicwrite が無用に書き、apply の報告に
 		// 出ないはずの名前が並ぶ。
+		// 呼び手が検査に使った中身へ rule を当て、ファイルを読み直さない。読み直すと、検査の後に書き換わった中身へ
+		// 検査を経ずに rule が当たる。
+		t.Run("read に渡した中身へ rule を当て、そのファイルは読み直さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			path := filepath.Join(root, "f")
+			require.NoError(t, os.WriteFile(path, []byte("FROM golang:2.0.0-a\n"), 0o600))
+
+			changes, err := plan([]rule{
+				{label: "golang", file: "f", re: dockerFromRe("golang"), version: "9.9.9", count: 1},
+			}, root, map[string]string{"f": "FROM golang:1.0.0-a\n"})
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{path: "FROM golang:9.9.9-a\n"}, changes)
+		})
+
+		t.Run("read に在るファイルは、無くても読み取りの失敗にしない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			changes, err := plan([]rule{
+				{label: "golang", file: "f", re: dockerFromRe("golang"), version: "1.0.0", count: 1},
+			}, root, map[string]string{"f": "FROM golang:1.0.0-a\n"})
+
+			require.NoError(t, err)
+			assert.Empty(t, changes)
+		})
+
 		t.Run("一致しているファイルは changes に入れない", func(t *testing.T) {
 			t.Parallel()
 
@@ -1468,7 +1472,7 @@ func Test_plan(t *testing.T) {
 
 			changes, err := plan([]rule{
 				{label: "golang", file: "f", re: dockerFromRe("golang"), version: "1.27.1", count: 1},
-			}, root)
+			}, root, nil)
 
 			require.NoError(t, err)
 			assert.Empty(t, changes)
@@ -1481,14 +1485,14 @@ func Test_plan(t *testing.T) {
 		// 理由は plan の当該ガードが持つ。
 		t.Run("対応表が空ならエラーにする", func(t *testing.T) {
 			t.Parallel()
-			_, err := plan(nil, t.TempDir())
+			_, err := plan(nil, t.TempDir(), nil)
 			require.ErrorIs(t, err, errShape)
 		})
 
 		t.Run("写しのファイルが無ければエラーにする", func(t *testing.T) {
 			t.Parallel()
 			rs := []rule{{label: "x", file: "no-such", re: goDirectiveRe, version: "1", count: 1}}
-			_, err := plan(rs, t.TempDir())
+			_, err := plan(rs, t.TempDir(), nil)
 			require.ErrorIs(t, err, os.ErrNotExist)
 			require.NotErrorIs(t, err, errShape, "対応表の異常と読み取りの失敗を取り違えている")
 		})
@@ -1673,40 +1677,24 @@ func Test_pyPinRe(t *testing.T) {
 func Test_checkPyToolsReqs(t *testing.T) {
 	t.Parallel()
 
-	// write は要求と mise.toml を1つの一時ディレクトリに置き、2つの path を返す。mise を空にすると soundMise を置く。
-	write := func(t *testing.T, body, mise string) (string, string) {
-		t.Helper()
-		if mise == "" {
-			mise = soundMise
-		}
-		dir := t.TempDir()
-		path, misePath := filepath.Join(dir, "graphify.in"), filepath.Join(dir, miseFile)
-		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-		require.NoError(t, os.WriteFile(misePath, []byte(mise), 0o600))
-
-		return path, misePath
-	}
-	// withPypi は soundMise の [tools] に pypi の道具を1つ足した宣言を返す。
-	withPypi := func(t *testing.T, line string) string {
-		t.Helper()
-		got := strings.Replace(soundMise, "\"pypi:graphifyy\" = \"0.9.1\"\n", "\"pypi:graphifyy\" = \"0.9.1\"\n"+line+"\n", 1)
-		require.NotEqual(t, soundMise, got, "足せていない")
-
-		return got
-	}
+	graphify := []pypiTool{{Name: "graphifyy", Version: "0.9.1"}}
+	withFooBar := []pypiTool{{Name: "graphifyy", Version: "0.9.1"}, {Name: "foo-bar", Version: "1.0.0"}}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tt := range map[string]struct{ body, mise string }{
-			"コメントと空行を挟んだ extras 付きの行":     {soundGraphifyIn + "\n  # 字下げしたコメント\n", ""},
-			"PEP 503 で同じ名前の別の綴り":          {"Graphifyy==0.9.1\n", ""},
-			"CRLF の行":                     {"graphifyy==0.9.1\r\n", ""},
-			"[tools] の pypi の道具がどれも要求にある": {soundGraphifyIn + "Foo_Bar==1.0.0\n", withPypi(t, `"pypi:foo-bar" = "1.0.0"`)},
+		for name, tt := range map[string]struct {
+			body  string
+			tools []pypiTool
+		}{
+			"コメントと空行を挟んだ extras 付きの行":     {soundGraphifyIn + "\n  # 字下げしたコメント\n", graphify},
+			"PEP 503 で同じ名前の別の綴り":          {"Graphifyy==0.9.1\n", graphify},
+			"CRLF の行":                     {"graphifyy==0.9.1\r\n", graphify},
+			"[tools] の pypi の道具がどれも要求にある": {soundGraphifyIn + "Foo_Bar==1.0.0\n", withFooBar},
 		} {
 			t.Run(name+"を通す", func(t *testing.T) {
 				t.Parallel()
-				require.NoError(t, checkPyToolsReqs(write(t, tt.body, tt.mise)))
+				require.NoError(t, checkPyToolsReqs([]byte(tt.body), tt.tools))
 			})
 		}
 	})
@@ -1714,48 +1702,33 @@ func Test_checkPyToolsReqs(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tt := range map[string]struct{ body, mise, say string }{
-			"要求の行が無い":                  {"# コメントだけ\n", "", "要求が []"},
-			"空のファイル":                   {"", "", "要求が []"},
-			"[tools] に無い要求がある":         {soundGraphifyIn + "evil==1.0.0\n", "", "要求が [evil graphifyy]、宣言は [graphifyy]"},
-			"[tools] の pypi の道具が要求に無い": {soundGraphifyIn, withPypi(t, `"pypi:foo-bar" = "1.0.0"`), "要求が [graphifyy]、宣言は [foo-bar graphifyy]"},
-			"[tools] に pypi の道具が無い":    {soundGraphifyIn, "[tools]\ngo = \"1\"\n", "pypi の道具がありません"},
-			"同じ要求が2つある":                {soundGraphifyIn + "graphifyy==0.9.1\n", "", "graphifyy の要求が2つあります"},
-			"PEP 503 で同じ名前の要求が2つある":    {soundGraphifyIn + "GraphifyY==0.9.1\n", "", "graphifyy の要求が2つあります"},
-			"== で固定していない":              {"graphifyy>=0.9.1\n", "", "形でない行"},
-			"版の無い要求":                   {"graphifyy\n", "", "形でない行"},
-			"option の行がある":             {"--index-url https://example.com/simple\n" + soundGraphifyIn, "", "形でない行"},
-			"別の要求のファイルを読む行がある":         {"-r other.in\n" + soundGraphifyIn, "", "形でない行"},
-			"行末にコメントがある":               {"graphifyy==0.9.1 # x\n", "", "形でない行"},
-			"字下げした要求":                  {"  graphifyy==0.9.1\n", "", "形でない行"},
-			"URL で取る要求":                {"graphifyy @ https://example.com/g.whl\n", "", "形でない行"},
+		for name, tt := range map[string]struct {
+			body  string
+			tools []pypiTool
+			say   string
+		}{
+			"要求の行が無い":                  {"# コメントだけ\n", graphify, "要求が []"},
+			"空のファイル":                   {"", graphify, "要求が []"},
+			"[tools] に無い要求がある":         {soundGraphifyIn + "evil==1.0.0\n", graphify, "要求が [evil graphifyy]、宣言は [graphifyy]"},
+			"[tools] の pypi の道具が要求に無い": {soundGraphifyIn, withFooBar, "要求が [graphifyy]、宣言は [foo-bar graphifyy]"},
+			"[tools] に pypi の道具が無い":    {soundGraphifyIn, nil, "pypi の道具がありません"},
+			"同じ要求が2つある":                {soundGraphifyIn + "graphifyy==0.9.1\n", graphify, "graphifyy の要求が2つあります"},
+			"PEP 503 で同じ名前の要求が2つある":    {soundGraphifyIn + "GraphifyY==0.9.1\n", graphify, "graphifyy の要求が2つあります"},
+			"== で固定していない":              {"graphifyy>=0.9.1\n", graphify, "形でない行"},
+			"版の無い要求":                   {"graphifyy\n", graphify, "形でない行"},
+			"option の行がある":             {"--index-url https://example.com/simple\n" + soundGraphifyIn, graphify, "形でない行"},
+			"別の要求のファイルを読む行がある":         {"-r other.in\n" + soundGraphifyIn, graphify, "形でない行"},
+			"行末にコメントがある":               {"graphifyy==0.9.1 # x\n", graphify, "形でない行"},
+			"字下げした要求":                  {"  graphifyy==0.9.1\n", graphify, "形でない行"},
+			"URL で取る要求":                {"graphifyy @ https://example.com/g.whl\n", graphify, "形でない行"},
 		} {
 			t.Run(name+"なら errShape で理由を名指す", func(t *testing.T) {
 				t.Parallel()
-				err := checkPyToolsReqs(write(t, tt.body, tt.mise))
+				err := checkPyToolsReqs([]byte(tt.body), tt.tools)
 				require.ErrorIs(t, err, errShape)
 				assert.Contains(t, err.Error(), tt.say)
 			})
 		}
-
-		t.Run("要求を読めなければ path を添えたエラー", func(t *testing.T) {
-			t.Parallel()
-			_, misePath := write(t, soundGraphifyIn, "")
-			err := checkPyToolsReqs(filepath.Join(t.TempDir(), "graphify.in"), misePath)
-			require.ErrorIs(t, err, os.ErrNotExist)
-			assert.Contains(t, err.Error(), pyToolsReqs)
-		})
-
-		t.Run("mise.toml を読めなければエラー", func(t *testing.T) {
-			t.Parallel()
-			path, _ := write(t, soundGraphifyIn, "")
-			require.ErrorIs(t, checkPyToolsReqs(path, filepath.Join(t.TempDir(), miseFile)), os.ErrNotExist)
-		})
-
-		t.Run("[tools] を解釈できなければ misetoml のエラー", func(t *testing.T) {
-			t.Parallel()
-			require.ErrorIs(t, checkPyToolsReqs(write(t, soundGraphifyIn, "[tools]\n\"pypi:a = \"1\"\n")), misetoml.ErrInvalidLine)
-		})
 	})
 }
 
