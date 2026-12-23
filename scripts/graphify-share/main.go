@@ -190,7 +190,7 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 		return err
 	}
 
-	if err := onlySharedFiles(staging); err != nil {
+	if err := onlySharedFiles(staging, false); err != nil {
 		return err
 	}
 

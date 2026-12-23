@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+
+	"terraform-aws-boilerplate/scripts/lib/lintreport"
 )
 
 // composePart は、runner.mk のツールランナーの前置きと同じ形です（4行）。
@@ -731,25 +734,316 @@ func Test_judgeCompose(t *testing.T) {
 			})
 		}
 
-		unreadable := map[string]string{
-			"YAML として読めない": "services: [",
-			"空":            "",
-			"トップレベルが mapping でない":    "- a\n- b\n",
-			"services が無い":           "secrets: {}\n",
-			"services が空":            "services: {}\n",
-			"services が mapping でない": "services: [a]\n",
-			"service が mapping でない":  "services:\n  a: x\n",
-			"文書が2つある":                "services:\n  a: {}\n---\nservices:\n  b:\n    environment:\n      GH_TOKEN: x\n",
+		unreadable := map[string]struct{ body, want string }{
+			"YAML として読めない": {"services: [", "YAML として読めません"},
+			"空":            {"", "YAML として読めません"},
+			"トップレベルが mapping でない":                        {"- a\n- b\n", "トップレベルが mapping ではありません"},
+			"services が無い":                               {"secrets: {}\n", "services が1件もありません"},
+			"services が空":                                {"services: {}\n", "services が1件もありません"},
+			"services が mapping でない":                     {"services: [a]\n", "services が1件もありません"},
+			"service が mapping でない":                      {"services:\n  a: x\n", "service a が mapping ではありません"},
+			"文書が2つある":                                    {"services:\n  a: {}\n---\nservices:\n  b:\n    environment:\n      GH_TOKEN: x\n", "YAML の文書が1つではありません"},
+			"mapping の alias が自分の祖先を指す循環":                {"services:\n  a: &x\n    image: busybox\n    b: *x\n", "循環"},
+			"sequence の alias が自分の祖先を指す循環":               {"services:\n  a:\n    command: &x\n      - echo\n      - *x\n", "循環"},
+			"sequence を挟んで alias が祖先の mapping を指す循環":     {"services:\n  a: &x\n    command:\n      - *x\n", "循環"},
+			"mapping の key の alias が自分を含む mapping を指す循環": {"services:\n  a:\n    image: busybox\nx-loop: &x\n  ? *x\n  : ok\n", "循環"},
+			"共有の anchor の重なりで展開が上限を超える":                  {"services:\n  a:\n    image: busybox\n" + sharedAnchors("x-l", 64), "上限"},
 		}
-		for name, body := range unreadable {
+		for name, tc := range unreadable {
 			t.Run(name+"なら、違反なしと言わずに番兵で返す", func(t *testing.T) {
 				t.Parallel()
 
-				_, err := judgeCompose("c.yaml", []byte(body))
+				_, err := judgeCompose("c.yaml", []byte(tc.body))
 
 				require.ErrorIs(t, err, errUnreadable)
+				assert.Contains(t, err.Error(), tc.want)
 			})
 		}
+
+		t.Run("走査した node が上限ちょうどなら最後の node まで見て通し、1つ超えたら番兵で返す", func(t *testing.T) {
+			t.Parallel()
+
+			// 走査は mapping の値だけをたどる。root・services の値・a の値・image の値・x-pad の
+			// sequence で 5 node、そこに n 個の scalar を足して 5+n node になる。
+			body := func(n int) string {
+				return "services:\n  a:\n    image: busybox\nx-pad: [" + strings.Repeat("v,", n-1) + "GH_TOKEN]\n"
+			}
+
+			got, err := judgeCompose("c.yaml", []byte(body(maxWalkVisits-5)))
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0].Message, "x-pad が token の変数（GH_TOKEN）を持ちます")
+
+			_, err = judgeCompose("c.yaml", []byte(body(maxWalkVisits-4)))
+			require.ErrorIs(t, err, errUnreadable)
+			assert.Contains(t, err.Error(), "上限")
+		})
+
+		t.Run("同じ anchor を循環せずに2回参照するなら、循環として落とさず、その先の token も見る", func(t *testing.T) {
+			t.Parallel()
+
+			body := "x-env: &env\n  GH_TOKEN: x\nservices:\n  a:\n    environment: *env\n  b:\n    environment: *env\n"
+
+			got, err := judgeCompose("c.yaml", []byte(body))
+
+			require.NoError(t, err)
+			require.Len(t, got, 3)
+			joined := joinMessages(got)
+			assert.Contains(t, joined, "services.a.environment の key GH_TOKEN")
+			assert.Contains(t, joined, "services.b.environment の key GH_TOKEN")
+		})
+	})
+}
+
+// sharedAnchors は、各段が1つ前の段を2回参照する anchor を depth 段重ねた YAML の mapping の行です。
+// 参照のたびに展開すると、2 の depth 乗の node をたどる。
+func sharedAnchors(prefix string, depth int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s0: &l0 [x]\n", prefix)
+	for i := 1; i <= depth; i++ {
+		fmt.Fprintf(&b, "%s%d: &l%d [*l%d, *l%d]\n", prefix, i, i, i-1, i-1)
+	}
+	return b.String()
+}
+
+// joinMessages は、所見の文を改行でつないだものです。
+func joinMessages(got []lintreport.Finding) string {
+	msgs := make([]string, 0, len(got))
+	for _, f := range got {
+		msgs = append(msgs, f.Message)
+	}
+	return strings.Join(msgs, "\n")
+}
+
+func Test_readCompose(t *testing.T) {
+	t.Parallel()
+
+	t.Run("トップレベルの mapping と services を返す", func(t *testing.T) {
+		t.Parallel()
+
+		root, services, err := readCompose("c.yaml", []byte("services:\n  a:\n    image: busybox\n"))
+
+		require.NoError(t, err)
+		assert.Equal(t, yaml.MappingNode, root.Kind)
+		assert.Same(t, root.Content[1], services)
+	})
+
+	t.Run("alias の循環なら、循環と名指して番兵で返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := readCompose("c.yaml", []byte("services:\n  a: &x\n    b: *x\n"))
+
+		require.ErrorIs(t, err, errUnreadable)
+		assert.Contains(t, err.Error(), "2 行目の node を、その中の alias が指しています（循環）")
+	})
+
+	t.Run("service が mapping でなければ、その service を名指して番兵で返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := readCompose("c.yaml", []byte("services:\n  a: x\n"))
+
+		require.ErrorIs(t, err, errUnreadable)
+		assert.Contains(t, err.Error(), "service a が mapping ではありません")
+	})
+}
+
+func Test_composeWalk_add(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ファイル・行・書式を埋めた文で所見を足す", func(t *testing.T) {
+		t.Parallel()
+
+		w := &composeWalk{path: "c.yaml"}
+		w.add(3, "%s と %d", "a", 1)
+
+		assert.Equal(t, []lintreport.Finding{{File: "c.yaml", Line: 3, Message: "a と 1"}}, w.findings)
+	})
+}
+
+func Test_tokenSecretNames(t *testing.T) {
+	t.Parallel()
+
+	parseRoot := func(t *testing.T, body string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(body), &doc))
+
+		return doc.Content[0]
+	}
+
+	t.Run("environment に token の変数を持つ secret だけを返す", func(t *testing.T) {
+		t.Parallel()
+
+		got := tokenSecretNames(parseRoot(t, "secrets:\n  gh:\n    environment: GH_TOKEN\n  other:\n    environment: OTHER\n  file:\n    file: ./x\n"))
+
+		assert.Equal(t, map[string]bool{"gh": true}, got)
+	})
+
+	t.Run("secrets が無い・mapping でないなら空を返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, tokenSecretNames(parseRoot(t, "services: {}\n")))
+		assert.Empty(t, tokenSecretNames(parseRoot(t, "secrets: [a]\n")))
+	})
+}
+
+func Test_runtimeSecretFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("token の secret を実行時に渡す項目だけを、短形式と source の長形式の両方で所見にする", func(t *testing.T) {
+		t.Parallel()
+
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte("a:\n  secrets: [gh, other]\nb:\n  secrets:\n    - source: gh\nc:\n  image: x\n"), &doc))
+		w := &composeWalk{path: "c.yaml"}
+
+		runtimeSecretFindings(doc.Content[0], map[string]bool{"gh": true}, w)
+
+		require.Len(t, w.findings, 2)
+		joined := joinMessages(w.findings)
+		assert.Contains(t, joined, "services.a.secrets が token の secret gh を実行時に渡しています")
+		assert.Contains(t, joined, "services.b.secrets が token の secret gh を実行時に渡しています")
+	})
+}
+
+func Test_secretName(t *testing.T) {
+	t.Parallel()
+
+	t.Run("短形式は値、長形式は source、source の無い長形式は空を返す", func(t *testing.T) {
+		t.Parallel()
+
+		node := func(body string) *yaml.Node {
+			var doc yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte(body), &doc))
+
+			return doc.Content[0]
+		}
+
+		assert.Equal(t, "gh", secretName(node("gh")))
+		assert.Equal(t, "gh", secretName(node("source: gh\ntarget: t\n")))
+		assert.Empty(t, secretName(node("target: t\n")))
+	})
+}
+
+func Test_walkCompose(t *testing.T) {
+	t.Parallel()
+
+	walkBody := func(t *testing.T, body string) *composeWalk {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(body), &doc))
+		w := &composeWalk{path: "c.yaml"}
+		walkCompose(doc.Content[0], nil, w)
+
+		return w
+	}
+
+	t.Run("mapping の key と値、sequence の要素、alias の先を、参照元の key の経路で所見にする", func(t *testing.T) {
+		t.Parallel()
+
+		w := walkBody(t, "x: &e [GH_TOKEN]\na:\n  env_file: f\n  c: [ok, GITHUB_TOKEN]\n  d: *e\n")
+
+		joined := joinMessages(w.findings)
+		assert.Contains(t, joined, "a に env_file があります")
+		assert.Contains(t, joined, "a.c が token の変数（GITHUB_TOKEN）を持ちます")
+		assert.Contains(t, joined, "a.d が token の変数（GH_TOKEN）を持ちます")
+		assert.Contains(t, joined, "x が token の変数（GH_TOKEN）を持ちます")
+		assert.Len(t, w.findings, 4)
+	})
+
+	t.Run("たどった node が上限ちょうどなら最後の node まで見て、1つ超えたら超過を残す", func(t *testing.T) {
+		t.Parallel()
+
+		// root の mapping と x-pad の sequence で 2 node、そこに n 個の scalar を足して 2+n node になる。
+		body := func(n int) string {
+			return "x-pad: [" + strings.Repeat("v,", n-1) + "GH_TOKEN]\n"
+		}
+
+		at := walkBody(t, body(maxWalkVisits-2))
+		assert.Equal(t, maxWalkVisits, at.visits)
+		require.Len(t, at.findings, 1)
+		assert.Contains(t, at.findings[0].Message, "x-pad が token の変数（GH_TOKEN）を持ちます")
+
+		over := walkBody(t, body(maxWalkVisits-1))
+		assert.Greater(t, over.visits, maxWalkVisits)
+		assert.Empty(t, over.findings, "上限の外の node は検査しない")
+	})
+
+	t.Run("共有の anchor の重なりで上限を超えたら、走査し続けずに返る", func(t *testing.T) {
+		t.Parallel()
+
+		w := walkBody(t, sharedAnchors("x-l", 64))
+
+		assert.Equal(t, maxWalkVisits+1, w.visits, "超えた後は、親の mapping・sequence も残りをたどらない")
+	})
+}
+
+func Test_checkComposeKey(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		key  *yaml.Node
+		want string
+	}{
+		"マージキー":          {&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!merge", Value: "<<", Line: 2}, "a.b にマージキー（<<）があります"},
+		"env_file":       {&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "env_file", Line: 2}, "a.b に env_file があります"},
+		"token の変数の key": {&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "GH_TOKEN", Line: 2}, "a.b の key GH_TOKEN が token の変数です"},
+	}
+	for name, tc := range cases {
+		t.Run(name+"なら、その行で所見にする", func(t *testing.T) {
+			t.Parallel()
+
+			w := &composeWalk{path: "c.yaml"}
+			checkComposeKey(tc.key, []string{"a", "b"}, w)
+
+			require.Len(t, w.findings, 1)
+			assert.Equal(t, 2, w.findings[0].Line)
+			assert.Contains(t, w.findings[0].Message, tc.want)
+		})
+	}
+
+	t.Run("ふつうの key なら所見にしない", func(t *testing.T) {
+		t.Parallel()
+
+		w := &composeWalk{path: "c.yaml"}
+		checkComposeKey(&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "image"}, []string{"a"}, w)
+
+		assert.Empty(t, w.findings)
+	})
+}
+
+func Test_checkComposeScalar(t *testing.T) {
+	t.Parallel()
+
+	scalar := &yaml.Node{Kind: yaml.ScalarNode, Value: "GH_TOKEN", Line: 4}
+
+	t.Run("トップレベルの secrets.<名前>.environment なら所見にしない", func(t *testing.T) {
+		t.Parallel()
+
+		w := &composeWalk{path: "c.yaml"}
+		checkComposeScalar(scalar, []string{"secrets", "gh", "environment"}, w)
+
+		assert.Empty(t, w.findings)
+	})
+
+	t.Run("ほかの場所の token の変数は、その行で所見にする", func(t *testing.T) {
+		t.Parallel()
+
+		w := &composeWalk{path: "c.yaml"}
+		checkComposeScalar(scalar, []string{"services", "a", "environment"}, w)
+
+		require.Len(t, w.findings, 1)
+		assert.Equal(t, 4, w.findings[0].Line)
+		assert.Contains(t, w.findings[0].Message, "services.a.environment が token の変数（GH_TOKEN）を持ちます")
+	})
+
+	t.Run("token の変数を持たない値は所見にしない", func(t *testing.T) {
+		t.Parallel()
+
+		w := &composeWalk{path: "c.yaml"}
+		checkComposeScalar(&yaml.Node{Kind: yaml.ScalarNode, Value: "busybox"}, []string{"services", "a", "image"}, w)
+
+		assert.Empty(t, w.findings)
 	})
 }
 
@@ -873,5 +1167,61 @@ func Test_canaryVerdict(t *testing.T) {
 
 		require.ErrorIs(t, err, errUnreadable)
 		assert.Nil(t, msgs)
+	})
+}
+
+func Test_aliasCycle(t *testing.T) {
+	t.Parallel()
+
+	parse := func(t *testing.T, body string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(body), &doc))
+
+		return &doc
+	}
+
+	t.Run("循環が無ければ nil を返す（同じ anchor の2回の参照を含む）", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Nil(t, aliasCycle(parse(t, "x: &a {k: v}\ny: *a\nz: [*a, *a]\n"), map[*yaml.Node]bool{}))
+	})
+
+	t.Run("値の alias が祖先を指せば、戻った先の node を返す", func(t *testing.T) {
+		t.Parallel()
+
+		doc := parse(t, "a: &x\n  b: *x\n")
+
+		got := aliasCycle(doc, map[*yaml.Node]bool{})
+
+		require.NotNil(t, got)
+		assert.Same(t, doc.Content[0].Content[1], got, "alias が戻った先の anchor の node")
+		assert.Equal(t, yaml.MappingNode, got.Kind)
+		assert.Equal(t, 1, got.Line, "anchor を置いた行")
+	})
+
+	t.Run("key の alias が自分を含む mapping を指せば、戻った先の node を返す", func(t *testing.T) {
+		t.Parallel()
+
+		doc := parse(t, "x: &x\n  ? *x\n  : ok\n")
+
+		got := aliasCycle(doc, map[*yaml.Node]bool{})
+
+		require.NotNil(t, got)
+		assert.Same(t, doc.Content[0].Content[1], got, "alias が戻った先の anchor の node")
+		assert.Equal(t, yaml.MappingNode, got.Kind)
+	})
+
+	t.Run("共有の anchor が重なっても、走査を終えた node をたどり直さずに返る", func(t *testing.T) {
+		t.Parallel()
+
+		// たどり直すと 2 の 64 乗の走査になり、返らない。
+		assert.Nil(t, aliasCycle(parse(t, sharedAnchors("l", 64)), map[*yaml.Node]bool{}))
+	})
+
+	t.Run("nil なら nil を返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Nil(t, aliasCycle(nil, map[*yaml.Node]bool{}))
 	})
 }
