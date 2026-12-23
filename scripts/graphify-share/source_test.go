@@ -451,7 +451,11 @@ func Test_github_artifactID(t *testing.T) {
 			out:  `{"total_count":2,"artifacts":[{"id":1,"name":"other","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 			want: 7, wantOK: true,
 		},
-		"失効したものは数えない":     {out: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":true}]}`},
+		"失効したものは数えない": {out: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":true}]}`},
+		"失効した同名があっても、失効していないものが1つなら返す": {
+			out:  `{"total_count":2,"artifacts":[{"id":5,"name":"graphify","expired":true},{"id":7,"name":"graphify","expired":false}]}`,
+			want: 7, wantOK: true,
+		},
 		"無ければ ok は false": {out: `{"total_count":0,"artifacts":[]}`},
 	}
 	for name, tc := range cases {
@@ -467,6 +471,14 @@ func Test_github_artifactID(t *testing.T) {
 		})
 	}
 
+	t.Run("失効していない同名の artifact が頁ごとに1つずつあっても落とす", func(t *testing.T) {
+		t.Parallel()
+
+		out := `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":9,"name":"graphify","expired":false}]}`
+		_, _, err := github{gh: (&fakeCommand{out: out}).run, repo: testRepo}.artifactID(t.Context(), 42)
+		require.ErrorIs(t, err, errAmbiguousArt)
+	})
+
 	t.Run("失効していない同名の artifact が2つ以上なら、1つを選ばずに落とす", func(t *testing.T) {
 		t.Parallel()
 
@@ -481,11 +493,15 @@ func Test_github_artifactID(t *testing.T) {
 		"total_count が欠ける":         `{"artifacts":[]}`,
 		"artifacts が欠ける":           `{"total_count":0}`,
 		"1頁目だけで total_count に足りない": `{"total_count":120,"artifacts":[{"id":7,"name":"other","expired":false}]}`,
-		"頁の間で総数が変わる":               `{"total_count":2,"artifacts":[{"id":1,"name":"other","expired":false}]}` + "\n" + `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
-		"同じ artifact を2回読む":        `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
-		"正しい頁の後ろに余分な字句":            `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}]`,
-		"ID の無い artifact がある":      `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false},{"name":"graphify","expired":false}]}`,
-		"総数が負の頁の後に正しい頁":            `{"total_count":-1,"artifacts":[]}` + "\n" + `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+		"頁の間で総数が減り、読んだ件数が後の総数と合う": `{"total_count":3,"artifacts":[{"id":1,"name":"other","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+		"総数より多く読む":                    `{"total_count":1,"artifacts":[{"id":1,"name":"other","expired":false},{"id":7,"name":"graphify","expired":false}]}`,
+		"別名の artifact の ID が頁をまたいで重複": `{"total_count":3,"artifacts":[{"id":1,"name":"other","expired":false},{"id":7,"name":"graphify","expired":false}]}` + "\n" + `{"total_count":3,"artifacts":[{"id":1,"name":"other","expired":false}]}`,
+		"負の ID の artifact がある":        `{"total_count":1,"artifacts":[{"id":-1,"name":"graphify","expired":false}]}`,
+		"artifacts が null":            `{"total_count":0,"artifacts":null}`,
+		"同じ artifact を2回読む":           `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+		"正しい頁の後ろに余分な字句":               `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}]`,
+		"ID の無い artifact がある":         `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false},{"name":"graphify","expired":false}]}`,
+		"総数が負の頁の後に正しい頁":               `{"total_count":-1,"artifacts":[]}` + "\n" + `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 	}
 	for name, out := range bad {
 		t.Run(name+"は「無い」と言わずに落とす", func(t *testing.T) {

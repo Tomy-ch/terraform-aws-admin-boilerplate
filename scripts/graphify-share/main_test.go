@@ -436,6 +436,25 @@ func Test_fetch(t *testing.T) {
 	okRun := `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`
 	okArt := `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`
 
+	listFailures := map[string]struct {
+		artifacts string
+		want      error
+	}{
+		"artifact を一意に決められなければ取得しない": {`{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false},{"id":9,"name":"graphify","expired":false}]}`, errAmbiguousArt},
+		"artifact の一覧を読めなければ取得しない":   {`{"artifacts":[]}`, errBadResponse},
+	}
+	for name, tc := range listFailures {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			root := repoWithDecl(t)
+			gh := &scriptedGH{runs: okRun, artifacts: tc.artifacts, shared: shared}
+			require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), tc.want)
+			assert.False(t, calledDownload(gh.calls))
+			assert.NoDirExists(t, filepath.Join(root, sharedDir))
+		})
+	}
+
 	t.Run("artifact の取得の失敗をそのまま返し、一時ディレクトリを残さない", func(t *testing.T) {
 		t.Parallel()
 
