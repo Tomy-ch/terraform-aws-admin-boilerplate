@@ -27,6 +27,8 @@ var (
 	errWorkflowMissing = xerrors.New("❌ 任せる先の workflow がありません。CI に任せずに止めます")
 	errIndexEntry      = xerrors.New("❌ index の項を読めません")
 	errGit             = xerrors.New("❌ git で index を読めません")
+	// errNoHeader は、cat-file の見出しを1行も読めなかったこと。git が自分で終わった（失敗した）ときに当たる。
+	errNoHeader = xerrors.Wrap(errIndexEntry, "cat-file の見出しがありません")
 	// objectName は、blob の名前（SHA-1 か SHA-256 の16進）。
 	objectName = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 )
@@ -175,15 +177,16 @@ func (g gitIndex) blob(blob string, limit int) ([]byte, error) {
 	}
 
 	body, perr := parseBatch(bufio.NewReader(stdout), blob, limit)
-	if xerrors.Is(perr, errNotRegular) {
-		// 大きすぎる中身は読まずに子を止める。止めた子の終了は失敗なので、待つだけにする。
+	if perr != nil && !xerrors.Is(perr, errNoHeader) {
+		// 読み取りを途中で打ち切った（大きすぎる・崩れた）ので、残りの出力を待たずに子を止める。止めた子の終了は失敗なので、
+		// 待つだけにして、見つけた誤りを返す。
 		cancel()
 		_ = cmd.Wait()
 
 		return nil, perr
 	}
 
-	// 出力が崩れたのが git の失敗のせいなら、git の失敗として返す。
+	// 見出しが無いのが git の失敗のせいなら、git の失敗として返す。
 	if err := cmd.Wait(); err != nil {
 		return nil, xerrors.Wrap(xerrors.Wrap(errGit, "git cat-file --batch"), err.Error())
 	}
@@ -200,7 +203,7 @@ func (g gitIndex) blob(blob string, limit int) ([]byte, error) {
 func parseBatch(r *bufio.Reader, blob string, limit int) ([]byte, error) {
 	header, err := r.ReadString('\n')
 	if err != nil {
-		return nil, xerrors.Wrap(errIndexEntry, blob+" の見出しを読めません")
+		return nil, xerrors.Wrap(errNoHeader, blob)
 	}
 
 	fields := strings.Fields(header)

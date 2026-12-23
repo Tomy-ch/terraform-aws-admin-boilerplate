@@ -170,6 +170,31 @@ func Test_gitIndex_entries(t *testing.T) {
 		assert.True(t, ok)
 	})
 
+	t.Run("宣言の中身も一時の index の版で決まる", func(t *testing.T) {
+		dir := commitRepo(t, testChecks, "go-test.yaml", "terraform-gates.yaml")
+		// 一時の index の宣言だけ、go-test の paths を docs/** にする。HEAD と通常の index は scripts/** のまま。
+		narrowed := `{"checks": [{"name": "go-test", "workflow": "go-test.yaml", "paths": ["docs/**"], "scope": "tree", "required": true}]}`
+		blob := hashObject(t, dir, narrowed)
+		tmpIndex := filepath.Join(t.TempDir(), "index")
+		for _, args := range [][]string{{"read-tree", "HEAD"}, {"update-index", "--cacheinfo", "100644," + blob + ",.github/settings/checks.json"}} {
+			cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
+			cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIndex)
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+		}
+
+		t.Setenv("GIT_INDEX_FILE", tmpIndex)
+
+		idx := gitIndex{root: dir}
+		ok, _, err := ciCovers(idx, "go-test", []string{"scripts/a.go"})
+		require.NoError(t, err)
+		assert.False(t, ok, "HEAD の宣言なら当たるが、一時の index の宣言では当たらない")
+
+		ok, _, err = ciCovers(idx, "go-test", []string{"docs/a.md"})
+		require.NoError(t, err)
+		assert.True(t, ok)
+	})
+
 	t.Run("一時の index が無ければ、作業ツリーに宣言があっても任せない", func(t *testing.T) {
 		dir := commitRepo(t, testChecks, "go-test.yaml")
 		t.Setenv("GIT_INDEX_FILE", filepath.Join(t.TempDir(), "missing-index"))
@@ -224,6 +249,26 @@ func Test_gitIndex_blob(t *testing.T) {
 		assert.Equal(t, testChecks, string(got))
 
 		// 未ステージで paths を広げても、任せる判定は index の宣言に照らす。
+		ok, _, err := ciCovers(idx, "terraform-gates", []string{"docs/a.md"})
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
+	t.Run("置き換え（refs/replace）の中身は読まない", func(t *testing.T) {
+		t.Parallel()
+
+		dir := commitRepo(t, testChecks, "go-test.yaml", "terraform-gates.yaml")
+		idx := gitIndex{root: dir}
+		entries, err := idx.entries()
+		require.NoError(t, err)
+
+		widened := `{"checks": [{"name": "terraform-gates", "workflow": "terraform-gates.yaml", "paths": ["**"], "scope": "tree", "required": true}]}`
+		gitIn(t, dir, "replace", entries[".github/settings/checks.json"].blob, hashObject(t, dir, widened))
+
+		got, err := idx.blob(entries[".github/settings/checks.json"].blob, maxDecl)
+		require.NoError(t, err)
+		assert.Equal(t, testChecks, string(got))
+
 		ok, _, err := ciCovers(idx, "terraform-gates", []string{"docs/a.md"})
 		require.NoError(t, err)
 		assert.False(t, ok)
@@ -357,6 +402,18 @@ func Test_parseBatch(t *testing.T) {
 			require.ErrorIs(t, err, errIndexEntry)
 		})
 	}
+}
+
+// hashObject は、body を dir のリポジトリへ blob として書き、その名前を返します。
+func hashObject(t *testing.T, dir, body string) string {
+	t.Helper()
+
+	cmd := exec.CommandContext(context.Background(), "git", "-C", dir, "hash-object", "-w", "--stdin")
+	cmd.Stdin = strings.NewReader(body)
+	out, err := cmd.Output()
+	require.NoError(t, err)
+
+	return strings.TrimSpace(string(out))
 }
 
 // gitIn は、dir で git を起動し、失敗したらテストを落とします。
