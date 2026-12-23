@@ -12,10 +12,10 @@ closed-loop-report:
 .PHONY: closed-loop-send ## 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は tmp/closed-loop/send.log）
 closed-loop-send:
 	@sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-		find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.closed-loop.*" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
+		(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.closed-loop.*" -mmin +1440 -exec rm -rf {} +) 2>/dev/null || true; \
 		d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.closed-loop.XXXXXX"); \
 		(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/closed-loop" ./closed-loop) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
-		exec "$$d/closed-loop" send'
+		rc=0; "$$d/closed-loop" send || rc=$$?; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$$d") || true; exit $$rc'
 
 # 名前は shell の本文に埋めず、環境変数で渡す。closed-loop が閉じた一覧と照らす。
 .PHONY: closed-loop-mark ## いまの窓に段の時刻を打刻する（NAME=<.agents/closed-loop/config.json の段の名前>。開いた窓が無ければ何もしない）
