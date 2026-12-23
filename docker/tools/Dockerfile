@@ -216,7 +216,7 @@ ENV UV_PYTHON_DOWNLOADS=never \
 WORKDIR /opt/python-tools
 COPY python/pylock.graphify.toml ./
 RUN uv venv --no-config --python /usr/local/bin/python3 /opt/python-tools/venv \
-    && uv pip sync --no-config --require-hashes --only-binary :all: --python /opt/python-tools/venv/bin/python pylock.graphify.toml
+    && uv pip sync --no-config --require-hashes --no-build --python /opt/python-tools/venv/bin/python pylock.graphify.toml
 
 # ==============================================================================
 # python_tools: PyPI エコシステムの道具

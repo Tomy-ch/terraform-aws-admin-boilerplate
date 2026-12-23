@@ -251,7 +251,7 @@ func Test_command(t *testing.T) {
 		"sync は利用者の設定を読まず、ハッシュと wheel を必須にし、lockfile を境の後ろに置く": {
 			step:     stepSync,
 			operands: []string{"/v/bin/python", "/t/pylock.toml"},
-			want:     []string{"uv", "pip", "sync", "--no-config", "--require-hashes", "--only-binary", ":all:", "--python", "/v/bin/python", "--", "/t/pylock.toml"},
+			want:     []string{"uv", "pip", "sync", "--no-config", "--require-hashes", "--no-build", "--python", "/v/bin/python", "--", "/t/pylock.toml"},
 		},
 		"py-version はインタプリタを隔離して起動する": {
 			step:     stepPyVersion,

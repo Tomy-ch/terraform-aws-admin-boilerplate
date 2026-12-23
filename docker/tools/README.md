@@ -79,7 +79,7 @@ wheel だけでは解けない（ADR-0503 決定16）。uv は上流が配布す
 lockfile は PEP 751 の形で、配布物ごとにファイル名とハッシュと公開時刻を持つ（ADR-0503 決定15）。
 解決時は `--only-binary :all:` で wheel 以外を拒み、推移的な依存には供給網の窓を掛ける。直接の依存の窓は
 `mise.toml` に対して tool-cooldown が掛け、二重に掛けない（同 決定18）。同期は `--require-hashes` と
-`--only-binary :all:` で行う（同 決定16・17）。lockfile の生成はホストの uv で行い、照合は PyPI を引かずに
+`--no-build` で行う（同 決定16・17。uv は `--no-build` と `--only-binary` を併せて受けない）。lockfile の生成はホストの uv で行い、照合は PyPI を引かずに
 lockfile だけを読む。uv と Python は `make host-tools-install` が入れる。
 
 ## docker-compose サービス
