@@ -34,6 +34,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -55,13 +57,6 @@ var githubLaunchers = []string{"RUN_SCRIPT_HOST_GITHUB", "RUN_SCRIPT_HOST_GITHUB
 
 // tokenMarker は、token の変数とその出所（gh auth token。語の間の空白の数は問わない）です。
 var tokenMarker = regexp.MustCompile(`GITHUB_TOKEN|GH_TOKEN|gh\s+auth\s+token`)
-
-// launcherBinary は、GitHub 用の前置きがビルドして起動する道具の置き場です。ビルドの出力先と
-// 起動する道具が同じであることを見る。
-const launcherBinary = "$(SCRIPT_BIN)/$(1)"
-
-// buildUnsets は、ビルドの subshell が外す変数です。MAKEFLAGS・MFLAGS はコマンドラインの変数を運ぶ。
-var buildUnsets = []string{"GITHUB_TOKEN", "GH_TOKEN", "MAKEFLAGS", "MFLAGS"}
 
 const buildCommand = "go -C scripts build"
 
@@ -209,6 +204,10 @@ func judge(path string, defs []def) []lintreport.Finding {
 			add(d.line, "変数の定義として読めない行が token の変数に触れています")
 			continue
 		}
+		if d.name == "GITHUB_TOKEN" || d.name == "GH_TOKEN" {
+			add(d.line, "変数 %s は token の変数そのものです。make の変数として定義しないでください", d.name)
+			continue
+		}
 		if slices.Contains(githubLaunchers, d.name) {
 			for _, msg := range checkGitHubLauncher(d.value) {
 				add(d.line, "%s: %s", d.name, msg)
@@ -236,76 +235,65 @@ func judge(path string, defs []def) []lintreport.Finding {
 	return findings
 }
 
+// launcherCore は、GitHub 用の前置きが持つべき形です。%s は道具が token を読む変数の名前を選ぶ引数の
+// 番号。ビルドを token の変数を外した subshell で行い、同じ置き場の道具を、token の変数への代入を
+// 前に置いて起動する。字面の一致で見るのは、シェルの読みを推し量る判定が、外し漏れ・別の変数への
+// 代入・別の道具の起動を取りこぼすためである。形を変えるなら、ここを同じ変更で直す。
+const launcherCore = `(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); ` +
+	`$(or $(%[1]s),GITHUB_TOKEN)="$${$(or $(%[1]s),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)"`
+
+// hostGitHubValue は、ツールランナーへ渡す token の値が持つべき形です。compose の secret は環境変数
+// GITHUB_TOKEN から読む。
+const hostGitHubValue = `GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"`
+
+var spaces = regexp.MustCompile(`\s+`)
+
 // checkGitHubLauncher は、GitHub 用の前置き1つの値を判定します。
 func checkGitHubLauncher(v string) []string {
+	v = spaces.ReplaceAllString(v, " ")
 	if n := strings.Count(v, buildCommand); n != 1 {
 		return []string{fmt.Sprintf("道具のビルド（%s）がちょうど1回ではありません（%d 回）", buildCommand, n)}
 	}
-	build := strings.Index(v, buildCommand)
-
-	open := strings.LastIndex(v[:build], "(unset ")
-	if open < 0 {
-		return []string{"道具のビルドが unset の subshell の中にありません"}
-	}
-	closing := matchParen(v, open)
-	if closing < 0 || closing < build {
-		return []string{"道具のビルドが unset の subshell の中にありません"}
-	}
-
-	var msgs []string
-	unsetEnd := strings.Index(v[open:], ";")
-	if unsetEnd < 0 || open+unsetEnd > build {
-		return []string{"unset の後に ; が無く、ビルドと分かれていません"}
-	}
-	unsetEnd += open
-	words := strings.Fields(v[open+len("(unset ") : unsetEnd])
-	for _, name := range buildUnsets {
-		if !slices.Contains(words, name) {
-			msgs = append(msgs, fmt.Sprintf("ビルドの subshell が %s を外していません", name))
-		}
-	}
-
-	exec := strings.Index(v[closing:], " exec ")
-	if exec < 0 {
-		return append(msgs, "subshell の後に道具の起動（exec）がありません")
-	}
-	exec += closing
-	if strings.Contains(strings.TrimLeft(v[closing+1:exec], " ;"), ";") {
-		msgs = append(msgs, "token の代入と道具の起動が1つのコマンドになっていません")
-	}
-
-	assigned := false
-	for _, at := range tokenRefs(v) {
-		inUnset := at > open && at < unsetEnd
-		beforeExec := at > closing && at < exec
-		if beforeExec {
-			assigned = true
-		}
-		if !inUnset && !beforeExec {
-			msgs = append(msgs, "token の変数が、unset と起動の直前の代入の外に現れます")
+	core, at := "", -1
+	for _, arg := range []string{"2", "3"} {
+		c := fmt.Sprintf(launcherCore, arg)
+		if i := strings.Index(v, c); i >= 0 && strings.Count(v, c) == 1 {
+			core, at = c, i
 			break
 		}
 	}
-	if !assigned {
-		msgs = append(msgs, "起動の直前に token の代入がありません")
+	if at < 0 {
+		return []string{"ビルドと起動が決定4 の形ではありません。期待する形: " + fmt.Sprintf(launcherCore, "<n>")}
 	}
-	if !strings.Contains(v[build:closing], launcherBinary) || !strings.HasPrefix(strings.TrimLeft(v[exec+len(" exec "):], `"./`), launcherBinary) {
-		msgs = append(msgs, "ビルドの出力先と起動する道具が "+launcherBinary+" で揃っていません")
+	rest := v[:at] + v[at+len(core):]
+	if len(tokenRefs(rest)) > 0 {
+		return []string{"token の変数が、ビルドと起動の形の外に現れます"}
 	}
-	return msgs
+	if after := v[at+len(core):]; after != "" && !strings.HasPrefix(after, " ") && !strings.HasPrefix(after, "'") {
+		return []string{"起動する道具の後に、道具の名前の続きがあります"}
+	}
+	return nil
 }
 
-// checkHostToken は、ツールランナーへ渡す token の値を判定します。compose の secret は環境変数
-// GITHUB_TOKEN から読むので、GITHUB_TOKEN への代入1つだけを許す。
+// checkHostToken は、ツールランナーへ渡す token の値を判定します。
 func checkHostToken(v string) string {
-	if !strings.HasPrefix(v, `GITHUB_TOKEN="`) || !strings.HasSuffix(v, `"`) || strings.Count(v, `"`) != 2 || strings.Contains(v, "GH_TOKEN") {
-		return `GITHUB_TOKEN="…" の代入1つになっていません`
+	if strings.TrimSpace(v) != hostGitHubValue {
+		return "値が " + hostGitHubValue + " ではありません"
 	}
 	return ""
 }
 
+// hostGitHubMarker は、checkComposeLauncher がシェルとして読むときに hostGitHubVar の参照を置き換える
+// 環境変数の代入です。
+const hostGitHubMarker = "RUNNER_TOKEN_LINT_HOST="
+
+var makeRef = regexp.MustCompile(`\$\([^()]*\)`)
+
 // checkComposeLauncher は、ツールランナーの前置きの値を判定します。token は hostGitHubVar を
-// 1回だけ、docker compose を起動する sh の前の環境として受ける。
+// 1回だけ、docker compose を起動する sh と同じコマンドの環境の代入として受ける。
+//
+// make の参照を置き換えてシェルの構文木として読み、参照が sh の起動の代入に在ることを見る。
+// 文字の位置で見ると、別のコマンドの引数に置いた参照を取りこぼす。
 func checkComposeLauncher(v string) string {
 	ref := "$(" + hostGitHubVar + ")"
 	if n := strings.Count(v, ref); n != 1 {
@@ -314,29 +302,35 @@ func checkComposeLauncher(v string) string {
 	if len(tokenRefs(strings.Replace(v, ref, "", 1))) > 0 {
 		return hostGitHubVar + " を通さずに token の変数に触れています"
 	}
-	sh := strings.Index(v, "sh -c")
-	if sh < 0 || strings.Index(v, ref) > sh {
-		return ref + " が docker compose を起動する sh の前にありません"
-	}
-	return ""
-}
 
-// matchParen は、v[open] の "(" に対応する ")" の位置を返します。無ければ -1。
-// make の $( ) もシェルの ( ) も同じ深さで数える。
-func matchParen(v string, open int) int {
-	depth := 0
-	for i := open; i < len(v); i++ {
-		switch v[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return i
+	src := strings.Replace(v, ref, hostGitHubMarker+"x", 1)
+	src = strings.ReplaceAll(src, "$$", "\x00")
+	for makeRef.MatchString(src) {
+		src = makeRef.ReplaceAllString(src, "makevar")
+	}
+	src = strings.ReplaceAll(src, "\x00", "$")
+	file, err := syntax.NewParser().Parse(strings.NewReader(src), "")
+	if err != nil {
+		return "シェルとして読めません: " + err.Error()
+	}
+
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		call, ok := n.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		for _, a := range call.Assigns {
+			if a.Name != nil && a.Name.Value+"=" == hostGitHubMarker && len(call.Args) > 0 && call.Args[0].Lit() == "sh" {
+				found = true
 			}
 		}
+		return true
+	})
+	if !found {
+		return ref + " が、docker compose を起動する sh と同じコマンドの環境の代入になっていません"
 	}
-	return -1
+	return ""
 }
 
 // tokenRefs は、v の中の token の変数とその出所の位置を返します。
@@ -421,6 +415,9 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 		case yaml.MappingNode:
 			for i := 0; i+1 < len(n.Content); i += 2 {
 				k, v := n.Content[i], n.Content[i+1]
+				if k.Value == "<<" {
+					add(k.Line, "%s にマージキー（<<）があります。継承した欄を読まないので、展開して書いてください", strings.Join(keys, "."))
+				}
 				if k.Value == "env_file" {
 					add(k.Line, "%s に env_file があります。中身を読めないので、token が入らないことを確かめられません", strings.Join(keys, "."))
 				}
@@ -472,10 +469,10 @@ func mappingValue(m *yaml.Node, key string) *yaml.Node {
 }
 
 // canaryRunner と canaryCompose は、canary を組み立てる土台にする決定4 の形です。
-const canaryRunner = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}"
-COMPOSE_RUN = $(HOST_GITHUB_TOKEN) sh -c 'docker compose build "$$1"; exec docker compose run "$$@"' compose-run $(1)
-RUN_SCRIPT_HOST_GITHUB = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$(SCRIPT_BIN)/$(1)" ./$(1)); GITHUB_TOKEN="$$(gh auth token)" exec "./$(SCRIPT_BIN)/$(1)"'
-RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$(SCRIPT_BIN)/$(1)" ./$(1)); GITHUB_TOKEN="$$(gh auth token)" exec "./$(SCRIPT_BIN)/$(1)"'
+const canaryRunner = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
+COMPOSE_RUN = A=1 $(HOST_GITHUB_TOKEN) sh -c 'docker compose build "$$1"; exec docker compose run "$$@"' compose-run $(1)
+RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); $(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" $(2)'
+RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); $(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
 `
 
 const canaryCompose = "services:\n" +
@@ -498,14 +495,14 @@ type canaryCase struct {
 // canaryCases は、本走査の前に落ちることを確かめる形です。
 var canaryCases = map[string]canaryCase{
 	"unset が無い": {
-		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_GITHUB = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; ", "RUN_SCRIPT_HOST_GITHUB = sh -c '(", 1),
+		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; ", "RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; (", 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: 道具のビルドが unset の subshell の中にありません",
+		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
 	},
 	"build の前に token を export する": {
-		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_GITHUB = sh -c '(", `RUN_SCRIPT_HOST_GITHUB = sh -c 'export GITHUB_TOKEN="$$(gh auth token)"; (`, 1),
+		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; (", `RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GITHUB_TOKEN="$$(gh auth token)"; (`, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: token の変数が、unset と起動の直前の代入の外に現れます",
+		want:    "RUN_SCRIPT_HOST_GITHUB: token の変数が、ビルドと起動の形の外に現れます",
 	},
 	"GitHub 用の前置きが無い": {
 		runner:  strings.SplitN(canaryRunner, "RUN_SCRIPT_HOST_GITHUB_ARGS", 2)[0],
@@ -518,7 +515,7 @@ var canaryCases = map[string]canaryCase{
 		want:    "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
 	},
 	"ツールランナーの前置きが token を直に渡す": {
-		runner:  strings.Replace(canaryRunner, "COMPOSE_RUN = $(HOST_GITHUB_TOKEN)", `COMPOSE_RUN = $(HOST_GITHUB_TOKEN) GH_TOKEN="$$(gh auth token)"`, 1),
+		runner:  strings.Replace(canaryRunner, "COMPOSE_RUN = A=1 $(HOST_GITHUB_TOKEN)", `COMPOSE_RUN = A=1 $(HOST_GITHUB_TOKEN) GH_TOKEN="$$(gh auth token)"`, 1),
 		compose: canaryCompose,
 		want:    "COMPOSE_RUN: HOST_GITHUB_TOKEN を通さずに token の変数に触れています",
 	},
