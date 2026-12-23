@@ -55,6 +55,20 @@ services:
     entrypoint: ""
     init: true
 
+  python_tool_runner:
+    build:
+      context: .
+      dockerfile: docker/tools/Dockerfile
+      target: python_tools
+    user: "${RUNNER_UID:-1000}:${RUNNER_GID:-1000}"
+    volumes:
+      - .:/app
+    working_dir: /app
+    environment:
+      HOME: /tmp
+    entrypoint: ""
+    init: true
+
   # 上流がイメージとして配布する Security の道具（ADR-0503 決定4・7・10）。digest は
   # make pin-images-apply が docker/images-pin.toml から書く。起動は scripts/iac-scan が
   # 行う。ここの service を `docker compose run` では起動しない。

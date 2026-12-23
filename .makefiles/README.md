@@ -59,6 +59,7 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 | --- | --- | --- |
 | `$(GO_TOOL)` | Go 側のツールランナー | `mise.toml` が pin した Go 製の既製品（golangci-lint、trivy、hadolint ほか） |
 | `$(NODE_TOOL)` | npm 側のツールランナー。host では `docker/tools/node` の lockfile を frozen で入れてから、入れた先の道具を起動する（`scripts/node-tools` の `exec`） | markdownlint-cli2、commitlint |
+| `$(PY_TOOL)` | PyPI 側のツールランナー。host では `python/pylock.graphify.toml` を宣言と lockfile の組を照合し、ハッシュ照合つきで venv へ同期してから、venv の道具を起動する（`scripts/python-tools` の `exec`） | graphify |
 | `$(call RUN_SCRIPT,<名前>,<引数>)` | `scripts/<名前>` をビルドして起動 | このリポジトリが書いた検査 |
 | `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | **提供段のコンテナに無い前提を要するもの** —— version manager 自身を入力にする、イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、`git` / `gh` / GitHub の API がホストの資格情報を使う（token はコンテナの環境に通さない。GitHub の API を引く道具は `RUN_SCRIPT_HOST_GITHUB` で、build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口を docker に依らせない（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
 | 前置きなし（`terraform` を直接） | ホストの terraform | Terraform 側の検査（ADR-0503 決定4・5）。TFLint だけは `$(GO_TOOL)` を経由する |
@@ -180,11 +181,12 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `sample-remove-check` | サンプルの印と manifest を検査（書き換えなし・CI 用） |
 | `setup-remove-samples` | サンプル（SonarCloud・dependency-review を含む）を取り除き、egress・.makefiles/README.md の表・Codex の rules の生成物を作り直す。DRY_RUN=1 で計画だけを表示 |
 | `setup-repo` | リポジトリの初期化 |
-| `tag-major` | 必須の検査の記録が達成ならリリースタグ(vX+1.0.0)を作成 |
-| `tag-minor` | 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成 |
-| `tag-patch` | 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成 |
+| `tag-line-resume` | 公開したタグの次の線の欠けた段を足す (VERSION=vX.Y.Z NEXT=patch\|minor\|major。タグは打ち直さない) |
+| `tag-major` | 必須の検査の記録が達成ならリリースタグ(vX+1.0.0)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
+| `tag-minor` | 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
+| `tag-patch` | 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
 | `tag-resume` | 打ったタグの Release と記録の asset の欠けを足す (VERSION=vX.Y.Z。タグは打ち直さない) |
-| `tag-version` | 必須の検査の記録が達成なら指定の版でリリースタグを作成 (VERSION=vX.Y.Z。タグが無い初回はこちら) |
+| `tag-version` | 必須の検査の記録が達成なら指定の版でリリースタグを作成し、次の線を切る (VERSION=vX.Y.Z NEXT=patch\|minor\|major\|none。タグが無い初回はこちら) |
 
 <!-- END_MAKE_TARGETS github/operation/ -->
 
@@ -276,6 +278,22 @@ Markdown の体裁、ADR の構造、スキルの参照の実在、この文書�
 | `skill-lint` | スキルが名指しした make target / スキル / パスの実在を検査 |
 
 <!-- END_MAKE_TARGETS markdown/ -->
+
+### `python/`
+
+PyPI 側の道具の lockfile の生成と照合、知識グラフ（[0503](../docs/adr/0503-tool-execution-form.md) 決定14-18）。`graphify` と `graphify-query` は必須の検査の経路に載せない。
+
+<!-- BEGIN_MAKE_TARGETS python/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `graphify` | Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
+| `graphify-query` | make graphify が作った知識グラフへ問う（Q='問い'。LLM を呼ばない） |
+| `py-lock` | python/ の宣言から lockfile を作り直す（PyPI を引くので手元で走らせる） |
+| `py-lock-check` | python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI/hook用） |
+| `python-tools-image-check` | python_tools のイメージを組み、lockfile のハッシュ照合つきの同期を実際に通す |
+
+<!-- END_MAKE_TARGETS python/ -->
 
 ### `security/`
 
@@ -400,15 +418,6 @@ apply した構造と `bootstrap-check applied-permissions` で照らす。段�
 identity）から決め、段が走らなければ `ci-finish` が落とす。apply は済んでいるので、失敗の種類は `applied` と書く（revert しない）。
 apply の後に足す段は、入口の target が `CI_AFTER_APPLY` に macro の名前の並びで与える。
 
-`local-plan-<env>-*` と `local-apply-<env>-*`（env は `admin`・`security`・`log-archive` と、identity root だけの
-`dev`・`stg`・`prd`）は、v1.0.0 まで所有者（人）だけが、
-昇格を待たずにそのアカウントの root を、そのアカウントの break-glass の role の session（profile `<project>-<env>-breakglass`）で
-手元から plan して apply する入口で、エージェントは起動しない。`local-check-<env>` は `ci-prepare -mode local` だけを起動し、
-profile がその session になり、そのアカウントの state Bucket と鍵を引けることを、state と lock に触れずに確かめる。plan の入口は CI の apply の
-入口の前と同じ検査を前提に置き、`scripts/tf-local` の `ci-*` の段を `-mode local` で使い、`local-tree`・`local-seal` を足す。
-apply の入口は `local-caller`・`local-verify`・`local-apply` を起動する。Policy の名前空間は `ci.mk` の
-`POLICY_NAMESPACES_<ENV>_*` を CI の入口と共有する。 <!-- v1.0.0 で削除: #141 -->
-
 `bootstrap-check-plan` は、保存した plan を `terraform show -json` で読み、`scripts/bootstrap-check` へ標準入力で
 渡して段2-4 の期待値と突き合わせる。plan のパスと標準入力がホストのものなので `RUN_SCRIPT_HOST` で起動し、
 `terraform show` は `env -i` で起動して資格情報を渡さない。`PARTIAL` は make の引数でだけ渡せる。
@@ -499,6 +508,7 @@ aws の起動は bootstrap-check が持つ。
 | `ci-plan-security-workload` | [CI] security アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-plan-stg-identity` | [CI] stg アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-plan-stg-workload` | [CI] stg アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-reimport-admin-identity` | [CI] 管理アカウントの identity root の state で、回復の対象として宣言された taint を外す（AWS 側は変えない） |
 | `ci-reimport-admin-workload` | [CI] 管理アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
 | `ci-reimport-dev-workload` | [CI] dev アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
 | `ci-reimport-log-archive-workload` | [CI] log-archive アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
@@ -522,36 +532,6 @@ aws の起動は bootstrap-check が持つ。
 | `ci-unlock-stg-identity` | [CI] stg アカウントの identity root の state に、apply の job の timeout を超えて残った lock を外す |
 | `ci-unlock-stg-workload` | [CI] stg アカウントの workload root の state に、apply の job の timeout を超えて残った lock を外す |
 | `init-admin-identity` | 段2-4: 管理アカウントの identity root を state Bucket の backend で init する（要 make aws-login） |
-| `local-apply-admin-identity` | [所有者] local-plan-admin-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
-| `local-apply-admin-workload` | [所有者] local-plan-admin-workload が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
-| `local-apply-dev-identity` | [所有者] local-plan-dev-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
-| `local-apply-log-archive-identity` | [所有者] local-plan-log-archive-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
-| `local-apply-log-archive-workload` | [所有者] local-plan-log-archive-workload が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
-| `local-apply-prd-identity` | [所有者] local-plan-prd-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
-| `local-apply-security-identity` | [所有者] local-plan-security-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
-| `local-apply-security-workload` | [所有者] local-plan-security-workload が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
-| `local-apply-stg-identity` | [所有者] local-plan-stg-identity が残した plan を、HEAD・作業ツリー・呼び出し元を確かめ直して apply する |
-| `local-bpa-reimport-admin` | [所有者] admin の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
-| `local-bpa-reimport-dev` | [所有者] dev の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
-| `local-bpa-reimport-log-archive` | [所有者] log-archive の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
-| `local-bpa-reimport-prd` | [所有者] prd の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
-| `local-bpa-reimport-security` | [所有者] security の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
-| `local-bpa-reimport-stg` | [所有者] stg の workload root の VPC BPA を、AWS 側が宣言の mode で update-complete であることを確かめてから state に取り込み直す（REGIONS=&lt;region,...&gt;） |
-| `local-check-admin` | [所有者] profile &lt;project&gt;-admin-breakglass が admin の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
-| `local-check-dev` | [所有者] profile &lt;project&gt;-dev-breakglass が dev の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
-| `local-check-log-archive` | [所有者] profile &lt;project&gt;-log-archive-breakglass が log-archive の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
-| `local-check-prd` | [所有者] profile &lt;project&gt;-prd-breakglass が prd の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
-| `local-check-security` | [所有者] profile &lt;project&gt;-security-breakglass が security の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
-| `local-check-stg` | [所有者] profile &lt;project&gt;-stg-breakglass が stg の break-glass の role の session になり、state Bucket と鍵を引けることを確かめる |
-| `local-plan-admin-identity` | [所有者] admin の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
-| `local-plan-admin-workload` | [所有者] admin の workload root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
-| `local-plan-dev-identity` | [所有者] dev の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
-| `local-plan-log-archive-identity` | [所有者] log-archive の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
-| `local-plan-log-archive-workload` | [所有者] log-archive の workload root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
-| `local-plan-prd-identity` | [所有者] prd の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
-| `local-plan-security-identity` | [所有者] security の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
-| `local-plan-security-workload` | [所有者] security の workload root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
-| `local-plan-stg-identity` | [所有者] stg の identity root を break-glass の role で lock を取って plan し、Policy を通った plan を手元に残す |
 | `ops-migrate-local-apply` | [所有者] 手元の経路: 新しい資格情報で、承認した digest と版 ID の manifest を、確認の打ち込みの後に実行する。採用の試験では STOP_AFTER_ACCEPT=&lt;行&gt; で受理の直後に止め、資格情報のファイルを残す（PROFILE= ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET= REGION= REPO= MANIFEST_KEY= DIGEST= VERSION_ID=） |
 | `ops-migrate-local-outside-request` | [所有者] 採用の試験: 止めた apply の資格情報で、機構を通らない読み取り（sns list-topics の1頁）を1つ送る。照合がそれを承認行の無い要求として挙げることを見る（CREDENTIALS=&lt;apply が残した tmp/ops-local の下のファイル&gt; REGION=） |
 | `ops-migrate-local-plan` | [所有者] 手元の経路: break-glass の role で移行のファイルを plan し、manifest を手元の経路の記録の Bucket（ops-local）に置く（PROFILE=&lt;break-glass の user の profile&gt; ENV= ACCOUNT= EXECUTION_ID= LEDGER_BUCKET=&lt;手元の経路の記録の Bucket&gt; REGION= REGIONS= MIGRATION= TRIGGER=&lt;scp-denied\|ci-unreachable\|adoption-test&gt; TRIGGER_BASIS= REPO=&lt;owner&gt;/&lt;repo&gt;） |

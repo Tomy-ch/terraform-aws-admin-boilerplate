@@ -117,7 +117,7 @@ role の引き受けは連鎖なので、セッションは1時間を超えず�
 
      この出力は ID を伏せないので、Pull Request と issue に貼らない
 
-7. [bootstrap 手順書](bootstrap.md#段2-plan-で突合する) の段2 の最初の plan の前に `false` にした、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `true` に戻す Pull Request を出す。割当は label で書き、管理アカウントへは user、メンバーアカウントへは group で入れる。`identity_center` が null の間は permission set を作らない。`organization_admin` の割当は1つ以上要る。昇格の apply は、CI の apply-identity の role に Identity Center の書き込みの権限を付けてから permission set を作る（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定11）。IAM の反映の遅れで `sso:CreatePermissionSet` が拒まれたら、失敗した job を走らせ直す。作成の直後の読み戻しが拒まれて permission set が tainted で残ると、次の plan は `prevent_destroy` で止まる。作ったばかりの permission set には割当も付与も無いので、permission set を消せる人の資格情報で IAM Identity Center のコンソールから、plan が置換を示す permission set を消し、失敗した job を走らせ直す。`organization_admin` が在るときは、代わりにその資格情報で `env/admin/identity` を `terraform init` し、`terraform untaint 'module.organization_baseline.module.access[0].aws_ssoadmin_permission_set.this["<key>"]'` で tainted を外してから走らせ直してもよい。管理アカウントへの割当では、Identity Center が CI の apply-identity の role の権限で管理アカウントの IAM に role を作り、SAML provider（`AWSSSO_<ID>_DO_NOT_DELETE`）が無ければ作る。この IAM の権限は、Identity Center を経た要求（`aws:CalledVia` に `sso.amazonaws.com`）に限る（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定3・4）。昇格の apply で割当（`aws_ssoadmin_account_assignment`）が失敗したら、失敗した step の出力の失敗の理由で、拒まれた Action と対象を確かめる。`iam:CreateSAMLProvider` か `iam:UpdateSAMLProvider` の拒否なら、走らせ直さずに issue にする（この2つの要求がこの条件に当たるかは、同 ADR の保証範囲の「保証しないこと」に置く）。昇格の後に 3.10 を行う
+7. [bootstrap 手順書](bootstrap.md#段2-plan-で突合する) の段2 の最初の plan の前に `false` にした、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `true` に戻す Pull Request を出す。割当は label で書き、管理アカウントへは user、メンバーアカウントへは group で入れる。`identity_center` が null の間は permission set を作らない。`organization_admin` の割当は1つ以上要る。昇格の apply は、CI の apply-identity の role に Identity Center の書き込みの権限を付けてから permission set を作る（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定11）。IAM の反映の遅れで `sso:CreatePermissionSet` が拒まれたら、失敗した job を走らせ直す。作成の直後の読み戻しが拒まれて permission set が tainted で残ると、次の plan は `prevent_destroy` で止まる。そのときは、管理アカウントのデプロイブランチから `gh workflow run terraform-reimport-admin-identity.yaml --ref admin` で taint を外す入口を起動する。入口は、同じ permission set が在り、所有の tag で読めることを確かめてから state の taint を外し、宣言の外の taint があるか確かめられなければ何も変えずに止まる（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13）。成功したら、失敗した job を走らせ直す。入口が止まったときは、作ったばかりの permission set には割当も付与も無いので、permission set を消せる人の資格情報で IAM Identity Center のコンソールから、plan が置換を示す permission set を消し、失敗した job を走らせ直す。管理アカウントへの割当では、Identity Center が CI の apply-identity の role の権限で管理アカウントの IAM に role を作り、SAML provider（`AWSSSO_<ID>_DO_NOT_DELETE`）が無ければ作る。この IAM の権限は、Identity Center を経た要求（`aws:CalledVia` に `sso.amazonaws.com`）に限る（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定3・4）。昇格の apply で割当（`aws_ssoadmin_account_assignment`）が失敗したら、失敗した step の出力の失敗の理由で、拒まれた Action と対象を確かめる。`iam:CreateSAMLProvider` か `iam:UpdateSAMLProvider` の拒否なら、走らせ直さずに issue にする（この2つの要求がこの条件に当たるかは、同 ADR の保証範囲の「保証しないこと」に置く）。昇格の後に 3.10 を行う
 
 ### 3.4 break-glass の資格情報を設定する
 
@@ -146,18 +146,9 @@ role の引き受けは連鎖なので、セッションは1時間を超えず�
 1. `make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で、project の StackSet のすべての stack instance が `CURRENT` であることを確かめる
 2. 3.6 の試験で、メンバーアカウントの break-glass の role へも切り替えられることを確かめ、結果を Pull Request に書く
 
-StackSet か stack instance の作成で昇格の apply が失敗したときは、失敗した resource が state に残ったかで直し方が分かれる。`prevent_destroy` を持つ resource が tainted で残ると、次の plan は作り直しを求めて止まる。CI の role は削除の権限を持たないので、tainted は人が外す。apply は人が行わず、CI の経路でやり直す。
+StackSet と stack instance を作るのは、新しい管理アカウントの段4 の apply である。既に組織を持つ管理アカウントは unsupported で（[`usecases/organization-baseline/README.md`](../../usecases/organization-baseline/README.md)）、後から足したメンバーへの配備は自動配備が行い、Terraform の作成ではない。段4 の apply がそれらの作成で止まったときは、[bootstrap 手順書](bootstrap.md#段4-の-apply-が失敗した) の段4 の失敗の表に従う。作成の API が拒まれて state に残らなければ原因を直してやり直し、操作が失敗して tainted で残れば、段4 の実行者が原因を直してから tainted を外し、同じテンプレートで StackSet の更新を送って配り直してから段4 をやり直す（[organization-baseline/ADR-0202](../../usecases/organization-baseline/docs/adr/0202-member-break-glass-via-stacksets.md) の失敗時の扱い）。
 
-1. 原因を見る。作成の API が拒まれたなら CloudTrail に `AccessDenied` が残り（[段5 の CI の apply が失敗した](bootstrap.md#cloudtrail-で拒否を引く) の `make ci-trail PROFILE=<読み取り専用の主体の profile>` で引く）、resource は state に入らない。API が通って操作が失敗したなら、CloudFormation の「StackSets」で失敗した StackSet の「オペレーション」に失敗した操作とアカウントの理由が残り、resource は tainted で state に残る
-2. 作成の API が拒まれたとき（resource は state に無い）
-   1. 拒否が、同じ apply の権限の更新の直後なら、IAM の反映の遅れである。失敗した job を走らせ直す（[bootstrap 手順書](bootstrap.md#段5-の-ci-の-apply-が失敗した) の `AccessDenied` の行）
-   2. 走らせ直しも拒まれるなら、権限の不足である。権限を直す Pull Request を昇格する。resource は state に無いので、同じ apply で作られる
-3. 操作が失敗したとき（tainted で残る）: 先に tainted を外してから直す
-   1. `organization_admin` の資格情報で `env/admin/identity` を `terraform init` し、失敗した resource の tainted を外す（`terraform untaint 'module.organization_baseline.module.break_glass.aws_cloudformation_stack_instances.this'`。StackSet が失敗したなら `aws_cloudformation_stack_set.this` も。立ち上げの読み取りの StackSet なら `module.bootstrap_access` の同じ2つ）
-   2. 原因を Pull Request で直して昇格する。コードの変更が要らなければ、この手順は無い
-   3. 失敗したアカウントへ配り直す。tainted を外した state は作成が済んだ形で残るので、昇格の apply は配り直さない。`organization_admin` の資格情報で CloudFormation の「StackSets」の失敗した StackSet（`<project>-break-glass` か `<project>-bootstrap-read`）を開き、「アクション」の「StackSet の詳細を編集」を、テンプレートとパラメータを変えずに最後まで進めて送る。失敗の後の instance の状態は `OUTDATED` で、この操作がその作成をやり直す（[Retrying failed stack creation or update operations](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/stacksets-troubleshooting.html)）。テンプレートを変えないので、Terraform の宣言とずれない
-   4. すべてのメンバーアカウントの stack instance が `CURRENT` であることを、`make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で確かめる。残っていれば、原因を見て手順3.3 を繰り返す。role の用意に失敗したアカウントの instance は、失敗ではなく飛ばされた（skipped）として残る
-4. どちらも、昇格の前に CI の plan が作り直しを示さないことを確かめる
+段5 の後の CI の apply はこれらを作らないので、作成の失敗で tainted を残すことはない。段5 の後に StackSet か stack instance が tainted で残っていれば、走らせ直さず、CloudFormation の「StackSets」の失敗した StackSet（`<project>-break-glass` か `<project>-bootstrap-read`）の「オペレーション」に残った失敗の理由と、run を Pull Request に記録して、所有者に返す。置換を許す宣言は足さない（StackSet と stack instance は `prevent_destroy` を持つ）。
 
 管理アカウントの apply-identity の role の、stack instance の操作の文（`ManageMemberRoleStackInstances`・`LimitMemberRoleStackInstanceRegions`）が実際の要求でどの region を通すかは、所有者が `organization_admin` の一時の profile で `make setup-organization-baseline-stack-instance-region-probe PROFILE=<その profile>` を打って確かめる（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定4、ADR-0702 決定27 の認可の実測）。入口は、資格情報が `organization_admin` の permission set の role でなければ止まる。前提を読んでから作るものと打つ要求を示し、project の名前の入力を受けてから、`g559p` で始まる名前の role 4つ（権限の無い対照、許す側の対照、type の region を問わず条件だけで限る対照、本番の文の写し）と StackSet 1つを作り、存在しない OU を指す `UpdateStackInstances` を regions の3通りで打ち、作ったものを消して読み直す。判定は `# 判定:` の見出しの下の行に、片付けは最後の `# 片付け:` の行に出る。通過の行は AWS の失敗の理由の文を添えるので、認可の後の検証の失敗であることを読んで確かめる。`# 片付け:` の行が残りの名前か、作られたかが分からない資源の名前を出したら、その名前の role と StackSet を同じ profile で読み、在れば消す。残りを読み直せなかったときは、その行が出す名前（起動ごとに違う）で始まる role と StackSet を読んでから消す
 
@@ -231,7 +222,7 @@ break-glass の user の `aws login` のセッションから、break-glass の 
 1. コンソールに break-glass の user で FIDO を使ってサインインしておく
 2. `aws login --profile <break-glass の user の profile> --region <管理アカウントの provider の region>` を実行し、ブラウザで break-glass の user のセッションを選ぶ。AccessDenied なら、CloudTrail の errorMessage を記録して止まる
 3. `aws sts assume-role --profile <break-glass の user の profile> --role-arn <管理アカウントの break-glass の role の ARN> --role-session-name <project>-breakglass-mfa-check --duration-seconds 900 --query AssumedRoleUser.Arn` が assumed-role の ARN を返すことを確かめる。role の信頼条件が MFA を要るので、成功すればセッションが MFA の印を持つ。資格情報を画面に出さないよう、`--query` で ARN だけを出す
-4. `role_arn` と `source_profile`（break-glass の user の profile）を持つ profile を置き、`aws sts get-caller-identity --profile <その profile>` が assumed-role の ARN を返すかを確かめる。落ちたら、`source_profile` の代わりに `credential_process = aws configure export-credentials --profile <break-glass の user の profile> --format process` を持つ profile を試す。terraform から使う profile（3.14）は、最初からこの形を挟む
+4. `role_arn` と `source_profile`（break-glass の user の profile）を持つ profile を置き、`aws sts get-caller-identity --profile <その profile>` が assumed-role の ARN を返すかを確かめる。落ちたら、`source_profile` の代わりに `credential_process = aws configure export-credentials --profile <break-glass の user の profile> --format process` を持つ profile を試す
 5. `aws logout --profile <break-glass の user の profile>` を実行する
 6. CloudTrail の Event history で、3 と 4 の AssumeRole の `userIdentity.sessionContext.attributes.mfaAuthenticated` を読み、記録に添える
 
@@ -336,30 +327,20 @@ CI の plan と apply の全文は、state の鍵の Key Policy が読み手に�
 3. user が次のサインインで MFA の装置を登録し直す（3.3 の手順3 の「サインイン時に MFA デバイスの登録を求める」）
 4. break-glass を使ったことを記録し、3.6 の手順5 の出力と一緒に残す
 
-### 3.14 管理アカウントと security・log-archive の root と dev・stg・prd の identity root を手元から apply する <!-- v1.0.0 で削除: #141 -->
+### 3.14 CI の role で bootstrap の構成物を直す apply を完了できなくなったときに回復する
 
-v1.0.0 まで、所有者は、管理アカウント（`admin`）と `security`・`log-archive` のそれぞれの identity root と workload root と、`dev`・`stg`・`prd` の identity root を、昇格を待たずに手元から apply してよい。dev・stg・prd の workload root の plan と apply の入口は無く、在るのは VPC Block Public Access を state に取り込み直す入口（[`account-baseline.md`](account-baseline.md) の 3.3）だけである。dev・stg・prd の state の例外は、その identity root の取り込み（[`member-bootstrap.md`](member-bootstrap.md) の 3.3）の CI の apply が当て、入口はその後から使える。使うのは、そのアカウントの break-glass の role のセッションで、state Bucket と state の鍵はその role に2つの root の state と lock file の4つだけを許す（`state-backend` の `break_glass_role_arn`）。エージェントはこの入口を起動しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。 <!-- v1.0.0 で削除: #141 -->
+そのアカウントのどの CI の role も、bootstrap の構成物（CI の role の信頼条件と policy、state Bucket の Bucket Policy、state の鍵の Key Policy など）を直す apply を完了できなくなったとき、所有者が break-glass の role で、壊れた構成物だけを修正を含む commit の宣言の値へ AWS の API で書き戻す（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定9 の2つ目の契機）。Terraform で apply しない。break-glass の role は state に書けず、state の鍵で暗号化された state を読めない（同 決定11）。state と lock file には触れず、Bucket Policy と Key Policy の書き手と利用者も広げない。統制の構成物とアカウントの前提の構成物は変えない（同 決定1）。この手順に make の入口は無く、エージェントは実行しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
 
-メンバーのアカウント（security・log-archive・dev・stg・prd）の break-glass の role は、使うリージョンの外への要求の拒否（`deny-enable-region`）の例外である（organization-baseline/ADR-0101 決定9 の但し書き）。そのため、既定で有効な全リージョンの統制を読む手元の plan・apply と、VPC Block Public Access の取り込み直し（`account-baseline.md` の 3.3）は、この role で通る。 <!-- v1.0.0 で削除: #141 -->
-
-当てられるのは、origin のリリース線かデプロイブランチから到達できる commit（merge 済みの木）だけで、作業ツリーに commit していない変更か、git が無視する Terraform の入力（`*.tfvars`・`override.tf` など）があれば入口が落とす。古い commit も到達できれば通るが、それは実環境を戻す差分になるので、plan の要約で確かめる。手元で当てた変更は、昇格までデプロイブランチの宣言とずれるので、その間 drift の検出が issue を開くことがある。昇格の CI の apply が No changes になれば揃う。 <!-- v1.0.0 で削除: #141 -->
-
-1. 3.10 の手順1-2 のとおり、break-glass の user で `aws login` する。`source_profile` に `aws login` の profile を直接置くと terraform init が落ちるので、その profile の資格情報を AWS CLI に出させる profile `<break-glass の user の profile>-process` を1つ置く <!-- v1.0.0 で削除: #141 -->
-   - `credential_process`: `aws configure export-credentials --profile <break-glass の user の profile> --format process` <!-- v1.0.0 で削除: #141 -->
-2. 当てる env ごとに、次を持つ profile `<project>-<env>-breakglass`（`local.mk` の `TF_LOCAL_BREAKGLASS_PROFILE`）を置く <!-- v1.0.0 で削除: #141 -->
-   - `role_arn`: その env のアカウントの break-glass の role（`arn:aws:iam::<その env のアカウント ID>:role/break-glass/<project>-break-glass`）。管理アカウントのほかの role は StackSet が配り、break-glass の user を直接信頼する。管理アカウントの role から引き受けるのではない <!-- v1.0.0 で削除: #141 -->
-   - `source_profile`: 1 の `<break-glass の user の profile>-process` <!-- v1.0.0 で削除: #141 -->
-   - `role_session_name`: `<project>-<env>-local-apply`（CloudTrail で手元の apply の呼び出しを見分ける） <!-- v1.0.0 で削除: #141 -->
-3. `make local-check-<env>` で、profile がその env のアカウントの break-glass の role のセッションになり、そのアカウントの state Bucket と鍵を引けることを確かめる。別のアカウントの role を指していれば、ここで落ちる <!-- v1.0.0 で削除: #141 -->
-4. GitHub Actions で、その env の CI の apply（admin は `terraform-apply`、ほかは `terraform-apply-<env>`）が走っていないことを確かめる。重なると、後から lock を取りに来た側が落ちる <!-- v1.0.0 で削除: #141 -->
-5. 当てる commit を checkout し、`make local-plan-<env>-identity`（workload root は `make local-plan-<env>-workload`）を実行する。CI の apply の前と同じ4つの検査（`infra-code-gate`・`resource-order-check`・`layer-check`・`root-check`）、木と呼び出し元の確かめ、plan、CI の apply と同じ Policy を順に通し、追加・変更・破棄の件数と変わる resource を表示する。plan の全文は `tmp/local/` にだけ残る。全文はアカウント ID と policy の全文を含むので、会話・issue・Pull Request へ写さない <!-- v1.0.0 で削除: #141 -->
-6. 表示を読み、当ててよければ `make local-apply-<env>-identity`（workload root は `make local-apply-<env>-workload`）を実行する。5 で保存した plan だけを当てる。commit・作業ツリー・plan のファイルが 5 から変わっていれば当てない。同じ plan は2度当たらない <!-- v1.0.0 で削除: #141 -->
-7. apply が途中で落ちて lock が残ったら、`LOCK_ID` を、端末に出た全文の置き場（`tmp/local/apply/` の下）の Lock Info から ID だけ拾い、`env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u TF_DATA_DIR AWS_PROFILE=<project>-<env>-breakglass terraform -chdir=<root の dir> force-unlock <LOCK_ID>` を実行する（root の dir は identity root が `env/<env>/identity`、workload root が `env/<env>`。5 の init が残した backend の設定を使う）。その後に 5 からやり直す <!-- v1.0.0 で削除: #141 -->
-8. `aws logout --profile <break-glass の user の profile>` を実行する <!-- v1.0.0 で削除: #141 -->
-9. 使った日・アカウント・目的を記録し、3.6 の手順5 の出力と一緒に残す。break-glass の user のサインインと role の引き受けは、security の Slack の channel に通知される（3.6 の手順3） <!-- v1.0.0 で削除: #141 -->
-10. 当てた commit を、いつもの昇格でデプロイブランチへ運ぶ。昇格の CI の plan と apply が No changes になることを確かめる <!-- v1.0.0 で削除: #141 -->
-
-SCP の `deny-baseline-stop`・`protect-log-vault` が Security の OU に付いた後は、break-glass の role によるそれらの resource の変更は拒まれる（AccessDenied）。その変更は CI の経路で当てる。 <!-- v1.0.0 で削除: #141 -->
+1. 契機を確かめる。そのアカウントのどの CI の role でも、bootstrap の構成物を直す apply を完了できないことを確かめる。CI の role の引き受けそのものが拒まれたなら、セッションが発行されないので `make ci-trail` では引けない。そのアカウントの CloudTrail の event history で、失敗した run の時刻の `AssumeRoleWithWebIdentity` の失敗を引く。引き受けた後の呼び出しが拒まれたなら、`make ci-trail PROFILE=<そのアカウントの読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` で引く（[bootstrap 手順書](bootstrap.md#cloudtrail-で拒否を引く)）
+2. 壊れた構成物を宣言で直す Pull Request を開く。plan 以外の required check がその commit で成功し、保護設定が承認者を求めるならその承認を得る
+3. 書き込みの前に、書き戻す構成物の address と、値をその commit のどの宣言から導いたか（reference の root か usecase のファイルと、その中の resource）を Pull Request に記録する（同 決定10）。値そのもの（ARN・アカウント ID・policy の全文）は書かない（同 決定13）
+4. 3.10 の手順1-2 のとおり、break-glass の user で `aws login` し、手順4 の形で、そのアカウントの break-glass の role（`arn:aws:iam::<そのアカウントの ID>:role/break-glass/<project>-break-glass`）を引き受ける profile を使う。`role_session_name` は `<project>-<env>-recovery` にし、CloudTrail で回復の呼び出しを見分ける
+5. 3 で記録した構成物だけに、宣言の値を AWS の API で当てる（例: CI の role の信頼条件は `aws iam update-assume-role-policy`、Bucket Policy は `aws s3api put-bucket-policy`、Key Policy は `aws kms put-key-policy`）。値は会話・issue・Pull Request へ写さない
+6. 実行の記録（実行者・日時・対象アカウント・適用した commit）を Pull Request の本文に残す（同 決定10）
+7. `aws logout --profile <break-glass の user の profile>` を実行する
+8. Pull Request の head で CI の plan を走らせ直し、変更なし（No changes）を示すことを確かめてから merge する。変更が残れば、残った構成物が、なお CI の apply を妨げている bootstrap の構成物かを確かめる。そうであれば 3 に足して 4 からやり直す。そうでなければ（統制の構成物やアカウントの前提の構成物の差分を含む）書き戻さず、Pull Request に記録して止まる
+9. 当てた commit をいつもの昇格でデプロイブランチへ運び、昇格の CI の apply が No changes になることを確かめる。管理アカウントでは、`make bootstrap-verify PROFILE=<読み取り専用の主体の profile> STAGE=stage4` が `NG 0 件` を出すことも確かめる
+10. 使った日・アカウント・目的を記録し、3.6 の手順5 の出力と一緒に残す。break-glass の user のサインインと role の引き受けは、security の Slack の channel に通知される（3.6 の手順3）
 
 ### 3.15 EC2 の declarative policy を付ける前に account status report を見る
 

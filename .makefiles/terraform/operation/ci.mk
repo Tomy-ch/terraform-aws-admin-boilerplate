@@ -2,7 +2,8 @@
 ## terraform-apply.yaml・terraform-apply-<env>.yaml の apply と、terraform-drift.yaml の drift の検出）と、state に残った lock を
 ## 外す入口（terraform-unlock.yaml・terraform-unlock-<env>.yaml）と、lock を外さずに残す入口（terraform-lock-hold.yaml・
 ## terraform-lock-hold-<env>.yaml）と、taint された VPC Block Public Access を state に取り込み直す入口（terraform-reimport.yaml・
-## terraform-reimport-<env>.yaml）。<env> はメンバーアカウントの identity root と workload root の env。
+## terraform-reimport-<env>.yaml）と、管理アカウントの identity root で回復の対象として宣言された taint を外す入口
+## （terraform-reimport-admin-identity.yaml）。<env> はメンバーアカウントの identity root と workload root の env。
 ##
 ## ここは scripts/tf-local の段を起動する順序だけを持つ。段は1回の起動で1つの目的の道具だけを固定の引数で起動し、
 ## 値の算出と判定を持ち、段の間の値は CI_STATE のファイルで運ぶ（ADR-0702 決定3・24）。資格情報は ci-credentials が
@@ -160,15 +161,17 @@ define CI_HOLD
 endef
 
 # $(1)=env $(2)=root。apply が AWS 側では宣言どおりに終えたのに provider が taint した VPC Block Public Access を、apply の role で
-# state にだけ取り込み直す（ADR-0602 決定13）。AWS の resource を変えず、apply しない。taint が無ければ何も変えない。
+# state にだけ取り込み直す（ADR-0602 決定13）。管理アカウントの identity root では、回復の対象として宣言された taint を、
+# apply-identity の role で同じ実体と作成の完了を確かめてから外す。AWS の resource を変えず、apply しない。taint が無ければ
+# 何も変えない。
 define CI_REIMPORT
 @mkdir -p "$(CI_PLAN_DIR)"
 -@$(call TF_LOCAL,plan-header) > "$(CI_PLAN_DIR)/$(1)-$(2).header"
 @$(call TF_LOCAL,ci-prepare -mode reimport -project $(TF_LOCAL_PROJECT) -env $(1) -root $(2) -profile $(TF_LOCAL_PROFILE) -base $(TF_BASE) -header "$(CI_PLAN_DIR)/$(1)-$(2).header" -state "$(call CI_STATE,$(1),$(2))")
 @$(call TF_LOCAL,ci-init -state "$(call CI_STATE,$(1),$(2))")
-@$(call TF_LOCAL,ci-reimport-targets -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-targets -state "$(call CI_STATE,$(1),$(2))" -decl $(POLICY_PLAN_DECL))
 @$(call TF_LOCAL,ci-reimport-check -state "$(call CI_STATE,$(1),$(2))")
-@$(call TF_LOCAL,ci-reimport-import -state "$(call CI_STATE,$(1),$(2))")
+@$(call TF_LOCAL,ci-reimport-import -state "$(call CI_STATE,$(1),$(2))" -decl $(POLICY_PLAN_DECL))
 @$(call TF_LOCAL,ci-reimport-show -state "$(call CI_STATE,$(1),$(2))")
 endef
 
@@ -253,6 +256,11 @@ ci-unlock-admin-identity:
 ci-hold-admin-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,apply-identity)
 ci-hold-admin-identity:
 	@$(call CI_HOLD,admin,identity)
+
+.PHONY: ci-reimport-admin-identity ## [CI] 管理アカウントの identity root の state で、回復の対象として宣言された taint を外す（AWS 側は変えない）
+ci-reimport-admin-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,apply-identity)
+ci-reimport-admin-identity:
+	@$(call CI_REIMPORT,admin,identity)
 
 .PHONY: ci-plan-admin-workload ## [CI] 管理アカウントの workload root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-admin-workload: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_ADMIN_WORKLOAD)

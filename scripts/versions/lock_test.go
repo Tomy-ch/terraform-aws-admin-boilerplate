@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -65,7 +66,7 @@ backend = "go:golang.org/x/vuln/cmd/govulncheck"
 // lockTables は lockMise と lockSound に当てる表。孤児の検査が、fixture に無い本物の道具を名指さないように持つ。
 var lockTables = sourceTables{
 	short:        map[string]string{"actionlint": "aqua:rhysd/actionlint"},
-	offGitHub:    map[string]offGitHubSource{"aqua:aws/aws-cli": {"awscli.amazonaws.com", []string{"/awscli-exe-"}}},
+	dist:         map[string]distSource{"aqua:aws/aws-cli": {"awscli.amazonaws.com", []string{"/awscli-exe-"}}},
 	unverified:   map[string]string{"aqua:aws/aws-cli": "配布元が照合値を公開しない"},
 	githubOwners: map[string]string{"terraform-linters": "x"},
 }
@@ -80,6 +81,60 @@ func lockRepo(t *testing.T, mise, lock string) string {
 	}
 
 	return root
+}
+
+// pyLockMise は、core:python と aqua の uv を lock し、pypi の道具を disable_tools で外す宣言。
+const pyLockMise = `[tools]
+python = "3.14.10"
+"aqua:astral-sh/uv" = "0.13.13"
+"pypi:graphifyy" = "0.9.130"
+
+[settings]
+disable_tools = ["pypi:graphifyy"]
+lockfile_platforms = ["linux-x64", "macos-arm64"]
+`
+
+// pyLockSound は、mise lock が pyLockMise に書く形の lock。pypi の道具の entry は持たない。
+const pyLockSound = `lockfile_version = 3
+
+[[tools."aqua:astral-sh/uv"]]
+version = "0.13.13"
+backend = "aqua:astral-sh/uv"
+specifiers = ["0.13.13"]
+
+[tools."aqua:astral-sh/uv"."platforms.linux-x64"]
+checksum = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/1"
+provenance = "github-attestations"
+
+[tools."aqua:astral-sh/uv"."platforms.macos-arm64"]
+checksum = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/2"
+provenance = "github-attestations"
+
+[[tools.python]]
+version = "3.14.10"
+backend = "core:python"
+specifiers = ["3.14.10"]
+
+[tools.python."platforms.linux-x64"]
+checksum = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.macos-arm64"]
+checksum = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-aarch64-apple-darwin-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+`
+
+// pyLockTables は、pyLockMise と pyLockSound に当てる表。core:python の行はリポジトリの表から取り、その配布元の
+// 定義そのものを検める。
+var pyLockTables = sourceTables{
+	short: map[string]string{"python": shortBackends["python"]},
+	dist:  map[string]distSource{"core:python": distSources["core:python"]},
 }
 
 func Test_command(t *testing.T) {
@@ -105,6 +160,19 @@ func Test_lockTools(t *testing.T) {
 			keys = append(keys, e.Key)
 		}
 		assert.Equal(t, []string{"actionlint", "aqua:aws/aws-cli", "github:terraform-linters/tflint-ruleset-aws", "go:golang.org/x/vuln/cmd/govulncheck"}, keys)
+	})
+
+	t.Run("disable_tools の pypi の道具も除く", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := lockTools(lockRepo(t, pyLockMise, ""))
+
+		require.NoError(t, err)
+		keys := make([]string, 0, len(got))
+		for _, e := range got {
+			keys = append(keys, e.Key)
+		}
+		assert.Equal(t, []string{"python", "aqua:astral-sh/uv"}, keys)
 	})
 
 	t.Run("mise.toml を読めなければエラー", func(t *testing.T) {
@@ -331,7 +399,7 @@ func Test_writeLock(t *testing.T) {
 		require.NoError(t, err)
 		unlock, err := lockExclusive(abs)
 		require.NoError(t, err)
-		t.Cleanup(unlock)
+		t.Cleanup(func() { assert.NoError(t, unlock()) })
 		f := tooltest.New(t)
 
 		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockBusy)
@@ -422,19 +490,103 @@ func Test_unchanged(t *testing.T) {
 
 func Test_lockExclusive(t *testing.T) {
 	t.Parallel()
-	p := filepath.Join(t.TempDir(), "a.lock")
 
-	unlock, err := lockExclusive(p)
-	require.NoError(t, err)
-	_, err = lockExclusive(p)
-	require.ErrorIs(t, err, errLockBusy, "持っている間は取れない")
-	unlock()
-	again, err := lockExclusive(p)
-	require.NoError(t, err, "外したら取れる")
-	again()
+	t.Run("持っている間は取れず、外したら取れる", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "a.lock")
 
-	_, err = lockExclusive(filepath.Join(t.TempDir(), "none", "a.lock"))
-	require.ErrorIs(t, err, os.ErrNotExist)
+		unlock, err := lockExclusive(p)
+		require.NoError(t, err)
+		_, err = lockExclusive(p)
+		require.ErrorIs(t, err, errLockBusy, "持っている間は取れない")
+		require.NoError(t, unlock())
+		again, err := lockExclusive(p)
+		require.NoError(t, err, "外したら取れる")
+		require.NoError(t, again())
+	})
+
+	t.Run("置き場のディレクトリが無ければ落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := lockExclusive(filepath.Join(t.TempDir(), "none", "a.lock"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+func Test_lockOpened(t *testing.T) {
+	t.Parallel()
+
+	open := func(t *testing.T) (*os.File, string) {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "a.lock")
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600)
+		require.NoError(t, err)
+		// 途中で落ちたときに残さない。外す関数が先に閉じていれば、この Close の失敗は捨ててよい。
+		t.Cleanup(func() { _ = f.Close() })
+
+		return f, p
+	}
+
+	t.Run("子プロセスが fd の写しを持っていても、外した直後に取れる", func(t *testing.T) {
+		t.Parallel()
+		f, p := open(t)
+		unlock, err := lockOpened(f, p)
+		require.NoError(t, err)
+		// 子は fork の時点の fd の写しを持つ。生きている間、排他を取った open file description が残る。
+		child := exec.CommandContext(t.Context(), "sleep", "60")
+		child.ExtraFiles = []*os.File{f}
+		require.NoError(t, child.Start())
+		exited := make(chan struct{})
+		go func() {
+			_ = child.Wait()
+			close(exited)
+		}()
+		t.Cleanup(func() {
+			_ = child.Process.Kill()
+			<-exited
+		})
+
+		require.NoError(t, unlock())
+		again, err := lockExclusive(p)
+
+		require.NoError(t, err, "子が写しを持っていても、外した直後に取れる")
+		require.NoError(t, again())
+		select {
+		case <-exited:
+			t.Fatal("取り直す前に子が終わっていて、写しを持つ形を作れていない")
+		default:
+		}
+	})
+
+	t.Run("ほかが持っていれば errLockBusy で、f を閉じる", func(t *testing.T) {
+		t.Parallel()
+		f, p := open(t)
+		unlock, err := lockOpened(f, p)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, unlock()) })
+		g, err := os.OpenFile(p, os.O_RDWR, 0o600)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = g.Close() })
+
+		_, err = lockOpened(g, p)
+
+		require.ErrorIs(t, err, errLockBusy)
+		require.ErrorIs(t, g.Close(), os.ErrClosed, "取れなければ f を閉じる")
+	})
+
+	t.Run("2回外すと、LOCK_UN と Close の失敗を返す", func(t *testing.T) {
+		t.Parallel()
+		f, p := open(t)
+		unlock, err := lockOpened(f, p)
+		require.NoError(t, err)
+		require.NoError(t, unlock())
+
+		err = unlock()
+
+		require.ErrorIs(t, err, syscall.EBADF, "閉じた fd への LOCK_UN の失敗")
+		require.ErrorIs(t, err, os.ErrClosed, "閉じた f の Close の失敗")
+		assert.Contains(t, err.Error(), p)
+	})
 }
 
 func Test_copyFile(t *testing.T) {
@@ -476,6 +628,44 @@ func Test_checkLock(t *testing.T) {
 
 		require.NoError(t, checkLock(lockRepo(t, lockMise, lockSound), lockTables))
 	})
+
+	t.Run("core:python と aqua の uv を lock し、disable_tools の pypi の道具を lock しない宣言が成功する", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkLock(lockRepo(t, pyLockMise, pyLockSound), pyLockTables))
+	})
+
+	for name, tt := range map[string]struct{ lock, say string }{
+		"pypi の道具が lock にある": {
+			pyLockSound + "\n[[tools.\"pypi:graphifyy\"]]\nversion = \"0.9.130\"\nbackend = \"pypi:graphifyy\"\n",
+			"pypi:graphifyy は lock する道具ではありません",
+		},
+		"core:python の照合値が blake3": {
+			strings.Replace(pyLockSound, "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "blake3:"+strings.Repeat("d", 64), 1),
+			`python の macos-arm64 の照合値 "blake3:` + strings.Repeat("d", 64) + `" が sha256 ではありません`,
+		},
+		"core:python が python-build-standalone の外を指す": {
+			strings.Replace(pyLockSound, "github.com/astral-sh/python-build-standalone/", "github.com/astral-sh/uv/", 1),
+			"python の linux-x64 の url",
+		},
+		"core:python の backend が別": {
+			strings.Replace(pyLockSound, `backend = "core:python"`, `backend = "aqua:astral-sh/python-build-standalone"`, 1),
+			"python の backend が aqua:astral-sh/python-build-standalone です（宣言からは core:python）",
+		},
+		"uv の platform が欠けている": {
+			strings.Replace(pyLockSound, "[tools.\"aqua:astral-sh/uv\".\"platforms.macos-arm64\"]", "[tools.\"aqua:astral-sh/uv\".\"platforms.linux-arm64\"]", 1),
+			"aqua:astral-sh/uv の macos-arm64 に url がありません",
+		},
+	} {
+		t.Run(name+"なら errLock で理由を名指す", func(t *testing.T) {
+			t.Parallel()
+
+			err := checkLock(lockRepo(t, pyLockMise, tt.lock), pyLockTables)
+
+			require.ErrorIs(t, err, errLock)
+			assert.Contains(t, err.Error(), tt.say)
+		})
+	}
 
 	tests := map[string]struct {
 		mise, lock string
@@ -529,15 +719,15 @@ func Test_checkLock(t *testing.T) {
 		say    string
 	}{
 		"shortBackends に宣言に無い道具がある": {
-			sourceTables{short: map[string]string{"actionlint": "aqua:rhysd/actionlint", "gone": "aqua:o/gone"}, offGitHub: lockTables.offGitHub, unverified: lockTables.unverified, githubOwners: lockTables.githubOwners},
+			sourceTables{short: map[string]string{"actionlint": "aqua:rhysd/actionlint", "gone": "aqua:o/gone"}, dist: lockTables.dist, unverified: lockTables.unverified, githubOwners: lockTables.githubOwners},
 			"shortBackends の gone は mise.toml の [tools] にありません",
 		},
-		"offGitHubHosts に lock に無い backend がある": {
-			sourceTables{short: lockTables.short, offGitHub: map[string]offGitHubSource{"aqua:aws/aws-cli": {"awscli.amazonaws.com", []string{"/awscli-exe-"}}, "core:gone": {"example.com", []string{"/"}}}, unverified: lockTables.unverified, githubOwners: lockTables.githubOwners},
-			"offGitHubHosts の core:gone は mise.lock のどの backend にも当たりません",
+		"distSources に lock に無い backend がある": {
+			sourceTables{short: lockTables.short, dist: map[string]distSource{"aqua:aws/aws-cli": {"awscli.amazonaws.com", []string{"/awscli-exe-"}}, "core:gone": {"example.com", []string{"/"}}}, unverified: lockTables.unverified, githubOwners: lockTables.githubOwners},
+			"distSources の core:gone は mise.lock のどの backend にも当たりません",
 		},
 		"unverifiedSources に lock に無い backend がある": {
-			sourceTables{short: lockTables.short, offGitHub: lockTables.offGitHub, unverified: map[string]string{"aqua:aws/aws-cli": "x", "aqua:o/gone": "x"}, githubOwners: lockTables.githubOwners},
+			sourceTables{short: lockTables.short, dist: lockTables.dist, unverified: map[string]string{"aqua:aws/aws-cli": "x", "aqua:o/gone": "x"}, githubOwners: lockTables.githubOwners},
 			"unverifiedSources の aqua:o/gone は mise.lock のどの backend にも当たりません",
 		},
 	}
@@ -545,12 +735,12 @@ func Test_checkLock(t *testing.T) {
 		tables sourceTables
 		say    string
 	}{
-		sourceTables{short: lockTables.short, offGitHub: lockTables.offGitHub, unverified: lockTables.unverified, githubOwners: map[string]string{"terraform-linters": "x", "gone": "x"}},
+		sourceTables{short: lockTables.short, dist: lockTables.dist, unverified: lockTables.unverified, githubOwners: map[string]string{"terraform-linters": "x", "gone": "x"}},
 		"githubOwners の gone は mise.toml のどの github: の道具にも当たりません",
 	}
 	t.Run("githubOwners が空なら github: の道具を落とす", func(t *testing.T) {
 		t.Parallel()
-		tables := sourceTables{short: lockTables.short, offGitHub: lockTables.offGitHub, unverified: lockTables.unverified}
+		tables := sourceTables{short: lockTables.short, dist: lockTables.dist, unverified: lockTables.unverified}
 
 		err := checkLock(lockRepo(t, lockMise, lockSound), tables)
 
@@ -635,7 +825,7 @@ func Test_checkSources(t *testing.T) {
 
 	t.Run("aqua: の owner は githubOwners に依らない", func(t *testing.T) {
 		t.Parallel()
-		tables := sourceTables{short: repoTables.short, offGitHub: repoTables.offGitHub, unverified: repoTables.unverified}
+		tables := sourceTables{short: repoTables.short, dist: repoTables.dist, unverified: repoTables.unverified}
 
 		assert.Empty(t, checkSources("aqua:o/r", github, []string{"linux-x64"}, tables))
 	})
@@ -740,7 +930,7 @@ func Test_checkSources(t *testing.T) {
 
 	t.Run("渡した表で判定する（照合値の免除を外せば、照合値の無い配布物を名指す）", func(t *testing.T) {
 		t.Parallel()
-		tables := sourceTables{short: repoTables.short, offGitHub: repoTables.offGitHub, unverified: map[string]string{}}
+		tables := sourceTables{short: repoTables.short, dist: repoTables.dist, unverified: map[string]string{}}
 
 		assert.Equal(t, []string{`aqua:aws/aws-cli の linux-x64 の照合値 "" が sha256 ではありません`}, checkSources("aqua:aws/aws-cli", awscli, []string{"linux-x64"}, tables))
 	})
@@ -790,27 +980,29 @@ func Test_checkURL(t *testing.T) {
 	tests := map[string]struct {
 		backend, version, url, want string
 	}{
-		"backend の Release を指せば空":               {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/r.zip", ""},
-		"GitHub の外の配布元を指せば空":                    {"core:go", "1.27.4", "https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz", ""},
-		"https でなければ名指す":                        {"aqua:o/r", "1.0.0", "http://github.com/o/r/releases/download/v1.0.0/r.zip", "query・fragment・利用者を持たない https の url ではありません"},
-		"query があれば名指す":                         {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/r.zip?x=1", "query・fragment・利用者を持たない https の url ではありません"},
-		"fragment があれば名指す":                      {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/r.zip#x", "query・fragment・利用者を持たない https の url ではありません"},
-		"url として読めなければ名指す":                      {"aqua:o/r", "1.0.0", "https://github.com/%zz", "query・fragment・利用者を持たない https の url ではありません"},
-		"利用者があれば名指す":                            {"aqua:o/r", "1.0.0", "https://u@github.com/o/r/releases/download/v1.0.0/r.zip", "query・fragment・利用者を持たない https の url ではありません"},
-		"path に .. があれば名指す":                     {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/../../../../x/y/releases/download/v1.0.0/r.zip", "path が正規化されていません"},
-		"版を含まなければ名指す":                           {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.1/r.zip", "版 1.0.0 を含みません"},
-		"版が別の版の一部としてしか現れなければ名指す":                {"aqua:o/r", "0.5", "https://github.com/o/r/releases/download/v0.50.0/r.zip", "版 0.5 を含みません"},
-		"別の repo の Release なら名指す":               {"aqua:o/r", "1.0.0", "https://github.com/o/other/releases/download/v1.0.0/r.zip", "配布元は github.com/o/r の Release です"},
-		"Release の外の github.com なら名指す":          {"aqua:o/r", "1.0.0", "https://github.com/o/r/archive/v1.0.0.zip", "配布元は github.com/o/r の Release です"},
-		"GitHub の外の配布元が別の host なら名指す":           {"core:go", "1.27.4", "https://example.com/go1.27.4.tar.gz", "配布元は dl.google.com/go/ です"},
-		"GitHub の外の配布元の別の path なら名指す":           {"aqua:hashicorp/terraform", "1.17.2", "https://releases.hashicorp.com/vault/1.17.2/vault_1.17.2_linux_amd64.zip", "配布元は releases.hashicorp.com/terraform/ です"},
-		"配布元の接頭辞のどれかに当たれば空":                     {"aqua:aws/aws-cli", "2.36.40", "https://awscli.amazonaws.com/AWSCLIV2-2.36.40.pkg", ""},
-		"github.com でない host の Release の形なら名指す": {"aqua:o/r", "1.0.0", "https://evil.example/o/r/releases/download/v1.0.0/r.zip", "配布元は github.com/o/r の Release です"},
-		"github.com に似た host なら名指す":             {"aqua:o/r", "1.0.0", "https://github.com.evil.example/o/r/releases/download/v1.0.0/r.zip", "配布元は github.com/o/r の Release です"},
-		"\\ を含めば名指す":                            {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/..\\..\\..\\..\\x/y/releases/download/v1.0.0/r.zip", "\\ や符号化した文字を含みます"},
-		"符号化した \\ を含めば名指す":                      {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/%5c/r.zip", "\\ や符号化した文字を含みます"},
-		"符号化した文字を含めば名指す":                        {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/%72.zip", "\\ や符号化した文字を含みます"},
-		"owner/repo を持たない backend なら名指す":        {"core:python", "3.12.0", "https://example.com/3.12.0.tar.gz", "配布元を決められない backend です"},
+		"backend の Release を指せば空":                               {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/r.zip", ""},
+		"GitHub の外の配布元を指せば空":                                    {"core:go", "1.27.4", "https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz", ""},
+		"https でなければ名指す":                                        {"aqua:o/r", "1.0.0", "http://github.com/o/r/releases/download/v1.0.0/r.zip", "query・fragment・利用者を持たない https の url ではありません"},
+		"query があれば名指す":                                         {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/r.zip?x=1", "query・fragment・利用者を持たない https の url ではありません"},
+		"fragment があれば名指す":                                      {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/r.zip#x", "query・fragment・利用者を持たない https の url ではありません"},
+		"url として読めなければ名指す":                                      {"aqua:o/r", "1.0.0", "https://github.com/%zz", "query・fragment・利用者を持たない https の url ではありません"},
+		"利用者があれば名指す":                                            {"aqua:o/r", "1.0.0", "https://u@github.com/o/r/releases/download/v1.0.0/r.zip", "query・fragment・利用者を持たない https の url ではありません"},
+		"path に .. があれば名指す":                                     {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/../../../../x/y/releases/download/v1.0.0/r.zip", "path が正規化されていません"},
+		"版を含まなければ名指す":                                           {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.1/r.zip", "版 1.0.0 を含みません"},
+		"版が別の版の一部としてしか現れなければ名指す":                                {"aqua:o/r", "0.5", "https://github.com/o/r/releases/download/v0.50.0/r.zip", "版 0.5 を含みません"},
+		"別の repo の Release なら名指す":                               {"aqua:o/r", "1.0.0", "https://github.com/o/other/releases/download/v1.0.0/r.zip", "配布元は github.com/o/r の Release です"},
+		"Release の外の github.com なら名指す":                          {"aqua:o/r", "1.0.0", "https://github.com/o/r/archive/v1.0.0.zip", "配布元は github.com/o/r の Release です"},
+		"GitHub の外の配布元が別の host なら名指す":                           {"core:go", "1.27.4", "https://example.com/go1.27.4.tar.gz", "配布元は dl.google.com/go/ です"},
+		"GitHub の外の配布元の別の path なら名指す":                           {"aqua:hashicorp/terraform", "1.17.2", "https://releases.hashicorp.com/vault/1.17.2/vault_1.17.2_linux_amd64.zip", "配布元は releases.hashicorp.com/terraform/ です"},
+		"配布元の接頭辞のどれかに当たれば空":                                     {"aqua:aws/aws-cli", "2.36.40", "https://awscli.amazonaws.com/AWSCLIV2-2.36.40.pkg", ""},
+		"github.com でない host の Release の形なら名指す":                 {"aqua:o/r", "1.0.0", "https://evil.example/o/r/releases/download/v1.0.0/r.zip", "配布元は github.com/o/r の Release です"},
+		"github.com に似た host なら名指す":                             {"aqua:o/r", "1.0.0", "https://github.com.evil.example/o/r/releases/download/v1.0.0/r.zip", "配布元は github.com/o/r の Release です"},
+		"\\ を含めば名指す":                                            {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/..\\..\\..\\..\\x/y/releases/download/v1.0.0/r.zip", "\\ や符号化した文字を含みます"},
+		"符号化した \\ を含めば名指す":                                      {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/%5c/r.zip", "\\ や符号化した文字を含みます"},
+		"符号化した文字を含めば名指す":                                        {"aqua:o/r", "1.0.0", "https://github.com/o/r/releases/download/v1.0.0/%72.zip", "\\ や符号化した文字を含みます"},
+		"core:python が python-build-standalone の Release を指せば空": {"core:python", "3.14.10", "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz", ""},
+		"core:python が別の repo の Release を指せば名指す":                {"core:python", "3.14.10", "https://github.com/evil/python-build-standalone/releases/download/20261201/cpython-3.14.10+20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz", "配布元は github.com/astral-sh/python-build-standalone/releases/download/ です"},
+		"owner/repo を持たない backend なら名指す":                        {"core:unknown", "3.12.0", "https://example.com/3.12.0.tar.gz", "配布元を決められない backend です"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1114,7 +1306,7 @@ func Test_orphanEntries(t *testing.T) {
 		t.Parallel()
 		tables := sourceTables{
 			short:        map[string]string{"zz": "aqua:o/zz", "actionlint": "aqua:rhysd/actionlint", "aa": "aqua:o/aa"},
-			offGitHub:    map[string]offGitHubSource{"core:gone": {"example.com", []string{"/"}}, "core:alsogone": {"example.com", []string{"/"}}},
+			dist:         map[string]distSource{"core:gone": {"example.com", []string{"/"}}, "core:alsogone": {"example.com", []string{"/"}}},
 			unverified:   map[string]string{"aqua:o/gone": "x", "aqua:o/alsogone": "x"},
 			githubOwners: map[string]string{"zz": "x", "terraform-linters": "x", "aa": "x"},
 		}
@@ -1124,8 +1316,8 @@ func Test_orphanEntries(t *testing.T) {
 			"shortBackends の zz は mise.toml の [tools] にありません",
 			"githubOwners の aa は mise.toml のどの github: の道具にも当たりません",
 			"githubOwners の zz は mise.toml のどの github: の道具にも当たりません",
-			"offGitHubHosts の core:alsogone は mise.lock のどの backend にも当たりません",
-			"offGitHubHosts の core:gone は mise.lock のどの backend にも当たりません",
+			"distSources の core:alsogone は mise.lock のどの backend にも当たりません",
+			"distSources の core:gone は mise.lock のどの backend にも当たりません",
 			"unverifiedSources の aqua:o/alsogone は mise.lock のどの backend にも当たりません",
 			"unverifiedSources の aqua:o/gone は mise.lock のどの backend にも当たりません",
 		}, orphanEntries(tools, locked, tables))

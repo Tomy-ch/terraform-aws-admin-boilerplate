@@ -7,8 +7,7 @@
 立ち上げの中のアカウントが在る間だけ、`env/admin/identity/providers.tf` がそのアカウントの provider と、引き受ける role を選ぶ仕組みを持つ。立ち上げの中のアカウントが無い間は、provider も仕組みも無い。新しいアカウントを立ち上げる変更が、次の規則で戻す。
 
 - メンバーの provider は、呼び出し元の session の発行元（`aws_iam_session_context` の `issuer_arn`）が apply-identity の role の ARN と完全に一致するときだけ `OrganizationAccountAccessRole` を、それ以外の session（名前の近い role、path の違う role、発行元の無い主体を含む）では立ち上げの読み取りの role（`/bootstrap/<project>-bootstrap-read`）を引き受ける。分岐は `tests/bootstrap-providers.tftest.hcl` で固定する
-- 引き受けた session の名前は `tabp-<env>-bootstrap-<apply|local|plan>` である。CloudTrail で、メンバーでの操作が CI の apply・手元の apply・plan のどれによるものかを見分ける
-- v1.0.0 まで、発行元が管理アカウントの break-glass の role の ARN と完全に一致する session（[`organization-baseline.md`](organization-baseline.md) の 3.14 の手元の apply）でも `OrganizationAccountAccessRole` を引き受ける。立ち上げの作成と閉じる変更を、昇格を待たずに手元から当てるためである <!-- v1.0.0 で削除: #141 -->
+- 引き受けた session の名前は `tabp-<env>-bootstrap-<apply|plan>` である。CloudTrail で、メンバーでの操作が CI の apply と plan のどちらによるものかを見分ける
 - 立ち上げの中のアカウントは、`env/admin/identity/main.tf` の `bootstrapping` にあるものだけである。外したアカウントでは、SCP（`deny-bootstrap-role`）と管理アカウントの IAM の Allow の両方から引き受けが消える
 - メンバーアカウントの identity root（`env/<env>/identity`）は、立ち上げで作った構成物を `import` block で取り込む。env のデプロイブランチ（`<branch>`）への昇格の merge で、その root の apply の job（`terraform-apply-<env>.yaml`）が取り込みを apply する
 - 立ち上げの module が `env/admin/identity` に在る間は、新しいリポジトリの bootstrap の段2-4 を行えない（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定8、[`bootstrap.md`](bootstrap.md) の 2-5）。`make bootstrap-check-account` が、その間の木を NG にする
@@ -52,10 +51,15 @@
 1. 昇格の apply の job が成功したことを確かめる
 2. `make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で、立ち上げの読み取りの StackSet の stack instance が、立ち上げの中のアカウントで `CURRENT` であることを確かめる
 3. すぐに、`state_backend.instances` からそのアカウントの `creating` を外す Pull Request を作る。apply が途中で落ち、鍵を作り終えたアカウントと作っていないアカウントが混じったら、作り終えたアカウントの `creating` だけを先に外してから、残りを当て直す（作り終えた鍵に `creating` が残ると、当て直しの plan も下の理由で落ちる）。作成を終えた鍵に `creating` が残ると、すべての Pull Request の `plan-admin-identity` が `PLAN-SBW-11` で落ちる。その Pull Request の CI の `plan-admin-identity` が、変更を示さず、`plan.state_backend_write_deny` をすべて通ることを確かめ、Pull Request に書く
+4. 昇格の apply が鍵の作成の後で落ちて、鍵が管理アカウントの state に taint されて残ると、次の `plan-admin-identity` は鍵の置換を示し、`PLAN-STATE-01` で落ちる。置換を許す宣言（`stateful_protection.allow`）は足さない。次の順で回復する（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13、[`usecases/state-backend/README.md`](../../usecases/state-backend/README.md) の故障モード）
+   1. 管理アカウントのデプロイブランチから `gh workflow run terraform-reimport-admin-identity.yaml --ref admin` で、taint を外す入口を起動する。入口は、そのアカウントの `OrganizationAccountAccessRole` を引き受けて、同じ鍵が在り、有効で削除の予約が無いことを確かめてから、state の鍵と出力の鍵の taint を外す。確かめられないか、回復の対象として宣言されていない taint があれば、何も変えずに止まる。止まったら走らせ直さず、出力と run を Pull Request に記録して所有者に返す
+   2. 3 と同じ形の Pull Request で、そのアカウントの `creating` を外す。taint を外した鍵は作り直されないので、`creating` が残る間は `PLAN-SBW-11` で落ちる。この Pull Request の `plan-admin-identity` には、3 の「変更を示さず」を当てない。鍵の置換が消え、変更がそのアカウントの鍵の alias と Key Policy など残りの作成だけで、`plan.state_backend_write_deny` をすべて通ることを確かめ、Pull Request に書く。その Pull Request の `plan-admin-identity` が、そのアカウントの state Bucket か role の作成を示すとき（apply が鍵より前の resource でも途中で落ちた）は、`creating` を外すと Bucket か role の ARN が読めず `PLAN-SBW-00` で、残すと `PLAN-SBW-11` で落ちる。そのときは進まず、plan の行と run を Pull Request に記録して所有者に返す
+   3. その Pull Request を昇格し、昇格の apply が残り（alias・Key Policy など）を作ることを確かめる
+   4. 実環境で taint を起こして確かめてはいない。`OrganizationAccountAccessRole` が鍵を読めることは、作成の直後の既定の Key Policy に依る
 
 ### 3.3 メンバーアカウントの identity root への取り込み
 
-`env/<env>/identity` を足す Pull Request の CI の `plan-<env>-identity` が、取り込み（import）だけを示すことを確かめる。add と destroy は0、update は state の鍵（`module.state_backend.module.kms.aws_kms_key.this`）と出力の鍵（`module.state_backend.module.output_kms.aws_kms_key.this`）の2件だけである。v1.0.0 までの手元の apply の例外を持つ root（dev・stg・prd）では、加えて state Bucket の Bucket Policy（`module.state_backend.module.s3.aws_s3_bucket_policy.this`）と state の鍵の Key Policy（`module.state_backend.module.kms.aws_kms_key_policy.this`）の2件が、break-glass の role の例外を足す update として出る <!-- v1.0.0 で削除: #141 -->
+`env/<env>/identity` を足す Pull Request の CI の `plan-<env>-identity` が、取り込み（import）だけを示すことを確かめる。add と destroy は0、update は state の鍵（`module.state_backend.module.kms.aws_kms_key.this`）と出力の鍵（`module.state_backend.module.output_kms.aws_kms_key.this`）の2件だけである
 import が読み戻さない属性（`deletion_window_in_days` と `bypass_policy_lockout_safety_check`）を state に書くだけで、API を呼ばない（AWS Provider の source で確かめた見込み）。そのほかの update が出たら、merge せず原因を調べる。件数と address を Pull Request に書く（読み方は [bootstrap 手順書](bootstrap.md#昇格の-pull-request-の-plan-を読む) の「昇格の Pull Request の plan を読む」）。add が1件でもあれば merge しない。とくに鍵の取り込みが欠けると、新しい鍵ができる。CI の段 `ci-bootstrap-close` が次を機械で止める（[ADR-0604](../adr/0604-state-split-by-apply-role.md) 決定6）。管理アカウントの `plan-admin-identity` は、管理アカウントの state のそのメンバーの構成物が `env/<env>/identity` の `import` block に書かれていなければ落ちる（resource の block の単位。`for_each` の import の instance の一部の欠けは見ない）。メンバーの identity root の plan と apply の入口は、state が構成物を1件も持たない間（取り込みの前）、作成か削除を含む plan で落ちる。取り込みの apply が途中で落ちて state が構成物の一部を持つと、残りの作成はこれでは止まらない。この件数の確認は、それらが見ない update の中身を読むために行う。
 
 `env/log-archive/identity/imports.tf` は、`deployment-identity` の audit-evidence の読み取りの policy（`<project>-log-archive-ci-apply-audit-evidence-read`）と、その apply と plan の role への2つの付与の `import` block を持たない。既に引き渡した log-archive では、この3つを log-archive の identity root の通常の apply が作る。新しいリポジトリで log-archive を立ち上げると、管理アカウントの立ち上げがこの3つを作るので、取り込みの Pull Request で次の3つの `import` block を足す（ID の組み方は `imports.tf` の `local.policy_arns` と `local.attachments` と同じ）。
@@ -87,12 +91,9 @@ import が読み戻さない属性（`deletion_window_in_days` と `bypass_polic
    4. `gh workflow run terraform-unlock-<env>.yaml --ref <branch>` の run が緑で、`unlock-<env>-identity` のログに 2 と同じ lock の ID が出ることを確かめる。段5 の手順6 の 3（一時 IAM user で lock file を見る）は行わず、この ID の一致で lock が外れたことを確かめる
    5. `<branch>` の最新の apply の run を「Re-run all jobs」で再実行し、緑で plan の要約が `No changes.` であることを確かめる。3 の間に lock で落ちた run があれば、それも再実行する
 6. そのアカウントの既定の VPC を消す。[`account-baseline.md`](account-baseline.md) の 3.6 の手順を、そのアカウントの break-glass の role の profile で行う。使うリージョンの外への要求の拒否（`deny-enable-region`）は、立ち上げの中のアカウントの break-glass の role だけを例外にする（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) 決定9）ので、立ち上げを閉じる前に行う。
-   v1.0.0 までは、立ち上げを閉じたアカウントの break-glass の role も例外である。 <!-- v1.0.0 で削除: #141 -->
    3.6 の 4 の出力（すべてのリージョンが「無い」）を、アカウントの ID を伏せて、立ち上げを閉じる Pull Request に書く
 
 取り込みの apply から立ち上げを閉じるまで、同じ構成物を管理アカウントとメンバーアカウントの両方の state が持つ。この間に `usecases/state-backend`・`usecases/deployment-identity`・`modules/s3`・`modules/kms` を変える Pull Request を release へ merge すると、先に昇格した側の apply が当て、他方の plan と drift に差分が出る。この間は、それらを変える Pull Request を merge しない。merge したなら、admin とメンバーの両方へ昇格してから閉じる。
-
-v1.0.0 までの手元の apply の例外を持つ root（dev・stg・prd）では、取り込みの apply がメンバーの state Bucket の Bucket Policy と state の鍵の Key Policy に break-glass の role の例外を足し、管理アカウントの state は同じ2つを例外なしで持ち続ける。この間の `plan-admin-identity` と drift はその2件ずつの update を示す。この間は、立ち上げを閉じる apply のほかに管理アカウントの identity root を当てない（昇格も手元の apply も）。当てると例外が外れ、メンバーの plan が変更ありになって、閉じる Pull Request の検査（3.4）が落ちる。前の段落の両方への昇格も、管理アカウントを先にし、メンバーを後にする。当ててしまったら、メンバーへ release を昇格し直して例外を戻してから閉じる <!-- v1.0.0 で削除: #141 -->
 
 ### 3.4 立ち上げを閉じる
 
@@ -100,7 +101,6 @@ v1.0.0 までの手元の apply の例外を持つ root（dev・stg・prd）で�
 
 - 管理アカウントの identity root に `removed` block があると、メンバーの identity root の plan の入口の段 `ci-bootstrap-close` が、そのメンバーの plan が変更なしで、取り込んだ `module.state_backend`・`module.deployment_identity`（添字を付けずに呼ぶ）の resource を持つことを求める。満たさなければ、リリース線の gate が `call-terraform-plan-<env>` で落ちる
 - 同じ入口の段 `ci-bootstrap-close-vpc` は、そのメンバーを手放す `removed` block があるとき、メンバーの CI の plan の role で、既定で有効な全リージョン（`modules/default-regions`）の既定の VPC を数える。1つでも在るか、読めないリージョンがあれば、同じ gate で落ちる。ログにはリージョンと件数だけが出る。落ちたら、この Pull Request を merge せず、3.3 の6 をやり直す。立ち上げを閉じた後に残りに気づいても、`bootstrapping` に戻さない（戻すと `OrganizationAccountAccessRole` の統制まで開く）。
-  v1.0.0 までは、閉じた後もそのアカウントの break-glass の role で消せる <!-- v1.0.0 で削除: #141 -->
 - 管理アカウントの plan の入口の同じ段は、手放す env のメンバーの plan が gate に数えられることを求める。`removed` block のファイルを変えたリリース線宛の Pull Request で gate が走らせる（`.github/settings/checks.json` と `.github/settings/branches.json`）、`plan_env` がその env の required の検査があり、`.makefiles/terraform/operation/ci.mk` に `ci-plan-<env>-identity` があること
 - 管理アカウントの plan の入口の同じ段は、`removed` block の有無を問わず、メンバーの構成物（`module.<ユースケース>_<env>` の下）の削除と置換と、`moved` block でその module の外へ移すこと（メンバー同士の module の間も含む）を1件でも含む plan を落とす。手放しは `removed` block の管理からの除外（forget）であり、削除ではない。下の 1 で `removed` block に替えるはずの module が1つでも消えるだけだと、その module の resource は削除として plan に出る。管理アカウントの apply の入口（`ci-apply-admin-identity`）も、当てる直前の plan に同じ削除と移動の判定を掛ける（取り込みと順序は plan の入口だけが見る）
 - `removed` block の `from` は `module.<ユースケース>_<env>`（`-` は `_`）の module 1つ、`destroy` は `false` にする。管理アカウントの identity root のほかの形の `removed` block は、段が読めずに落とす
@@ -136,9 +136,7 @@ v1.0.0 までの手元の apply の例外を持つ root（dev・stg・prd）で�
 
 - Chatbot への Slack の workspace の認可（下の手順1。アカウントごとに1回）
 - 購読の張り直し（`make setup-ops-notification-resubscribe`。下の手順8）
-- v1.0.0 まで、workspace の確かめ（`make setup-ops-notification-workspace-check`。下の手順2）。Chatbot は us-west-2 に在り、workspace-check が呼ぶ Chatbot の API を、メンバーへの割当の profile では SCP が拒む <!-- v1.0.0 で削除: #141 -->
 - account-baseline の代替の連絡先の parameter を置くこと（[`account-baseline.md`](account-baseline.md) の 3.2。アカウントごとに、workload root が account-baseline を呼ぶ変更の merge の前に1回と、連絡先を変えるとき）
-- v1.0.0 まで、所有者が identity root と workload root を手元から plan して apply すること（[`organization-baseline.md`](organization-baseline.md) の 3.14） <!-- v1.0.0 で削除: #141 -->
 - 鍵と Topic の人手の削除。CI の apply の role はそれらの削除の権限を持たず、`plan.stateful_protection` も削除の plan を落とす。戻すときは、`conftest/plan/decl.json` の `stateful_protection.allow` に address と理由を足す Pull Request を経てから消す（鍵は削除の予約で、30日待つ）
 
 workload root を足す Pull Request の release への merge の前に行う。
@@ -151,7 +149,7 @@ workload root を足す Pull Request の release への merge の前に行う。
    make setup-ops-notification-chatbot-role-check PROFILE=<そのアカウントの profile> ENV=<env>
    ```
 
-   v1.0.0 まで、workspace-check の `PROFILE` には、そのアカウントの break-glass の role の profile を渡す（[`ops-notification.md`](ops-notification.md) の 3.2）。 <!-- v1.0.0 で削除: #141 -->
+   2つの入口は読むだけなので、`PROFILE` には、そのアカウントへの割当の `read_only` の profile を渡す。Chatbot の API は、使うリージョンの外への要求の拒否の `NotAction` に在る（[`ops-notification.md`](ops-notification.md) の 3.2）。
 
 その Pull Request の release への merge の後に、リポジトリの管理者が次を行う。
 
