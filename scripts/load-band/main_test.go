@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,11 +32,21 @@ type fixture struct {
 	d     deps
 	out   *bytes.Buffer
 	calls *[]childCall
+	// env は、lookupEnv が返す CI 以外の環境変数。
+	env map[string]string
 }
 
-// newFixture は、16 CPU・load の値 load・CI の変数 ci（nil なら立っていない）・6件の動いている worktree の
-// 外界を作ります。workflows が true なら、任せる先の workflow を置く。
-func newFixture(t *testing.T, load float64, loadErr error, ci *string, workflows bool) fixture {
+// testChecks は、fixture の .github/settings/checks.json。go-test は scripts/ の、terraform-gates は usecases/ の
+// 変更で走る。
+const testChecks = `{"checks": [
+	{"name": "go-test", "workflow": "go-test.yaml", "paths": ["scripts/**"], "scope": "tree", "required": true},
+	{"name": "terraform-gates", "workflow": "terraform-gates.yaml", "paths": ["usecases/**"], "scope": "tree", "required": true}
+]}`
+
+// newFixture は、16 CPU・load の値 load・CI の変数 ci（nil なら立っていない）・6件の動いている worktree・
+// scripts/ と usecases/ の両方を変える commit の外界を作ります。declared が true なら、checks.json と任せる先の
+// workflow を置く。
+func newFixture(t *testing.T, load float64, loadErr error, ci *string, declared bool) fixture {
 	t.Helper()
 
 	root, common := repoFixture(t, "a", "b", "c", "d", "e")
@@ -45,17 +56,13 @@ func newFixture(t *testing.T, load float64, loadErr error, ci *string, workflows
 		touch(t, filepath.Join(common, "worktrees", n, "index"), testNow)
 	}
 
-	if workflows {
-		dir := filepath.Join(root, ".github", "workflows")
-		require.NoError(t, os.MkdirAll(dir, 0o755))
-
-		for _, wf := range []string{"go-test.yaml", "terraform-gates.yaml"} {
-			require.NoError(t, os.WriteFile(filepath.Join(dir, wf), nil, 0o644))
-		}
+	if declared {
+		writeDecl(t, root, testChecks, "go-test.yaml", "terraform-gates.yaml")
 	}
 
 	out := &bytes.Buffer{}
 	calls := &[]childCall{}
+	env := map[string]string{}
 
 	return fixture{
 		d: deps{
@@ -65,12 +72,15 @@ func newFixture(t *testing.T, load float64, loadErr error, ci *string, workflows
 					return *ci, true
 				}
 
-				return "", false
+				v, ok := env[k]
+
+				return v, ok
 			},
-			load: func() (float64, error) { return load, loadErr },
-			cpus: 16,
-			now:  testNow,
-			out:  out,
+			load:   func() (float64, error) { return load, loadErr },
+			cpus:   16,
+			now:    testNow,
+			staged: func() ([]string, error) { return []string{"scripts/a.go", "usecases/x/main.tf"}, nil },
+			out:    out,
 			runChild: func(name string, args []string) error {
 				*calls = append(*calls, childCall{name, args})
 
@@ -79,6 +89,23 @@ func newFixture(t *testing.T, load float64, loadErr error, ci *string, workflows
 		},
 		out:   out,
 		calls: calls,
+		env:   env,
+	}
+}
+
+// writeDecl は、root に checks.json と、名前を挙げた workflow のファイルを置きます。
+func writeDecl(t *testing.T, root, checksJSON string, workflows ...string) {
+	t.Helper()
+
+	settings := filepath.Join(root, ".github", "settings")
+	require.NoError(t, os.MkdirAll(settings, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(settings, "checks.json"), []byte(checksJSON), 0o644))
+
+	dir := filepath.Join(root, ".github", "workflows")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	for _, wf := range workflows {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, wf), nil, 0o644))
 	}
 }
 
@@ -155,8 +182,28 @@ func Test_gate(t *testing.T) {
 		f := newFixture(t, 12, nil, nil, true)
 		require.NoError(t, gate([]string{"-make", "make", "tf-validate-test"}, f.d))
 		assert.Equal(t, []childCall{{"make", []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected", "TF_GATES_JOBS=2"}}}, *f.calls)
-		assert.Contains(t, f.out.String(), "（負荷が高いので並列度を絞ります）\n")
+		assert.Contains(t, f.out.String(), "（負荷が高いので並列度を 2 に絞ります）\n")
 		assert.Contains(t, f.out.String(), " active=6 window=1h0m0s jobs=2\n")
+	})
+
+	t.Run("limited の帯でも、呼び出し元が決めた TF_GATES_JOBS は上書きしない", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 12, nil, nil, true)
+		f.env["TF_GATES_JOBS"] = "1"
+		require.NoError(t, gate([]string{"-make", "make", "tf-validate-test"}, f.d))
+		assert.Equal(t, []childCall{{"make", []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}}}, *f.calls)
+		assert.Contains(t, f.out.String(), "（負荷は高いが、この検査の並列度は変えません）\n")
+		assert.Contains(t, f.out.String(), " jobs=none\n")
+	})
+
+	t.Run("limited の帯で、空の TF_GATES_JOBS は決めていないものとして足す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 12, nil, nil, true)
+		f.env["TF_GATES_JOBS"] = ""
+		require.NoError(t, gate([]string{"-make", "make", "tf-validate-test"}, f.d))
+		assert.Contains(t, (*f.calls)[0].args, "TF_GATES_JOBS=2")
 	})
 
 	t.Run("limited の帯でも並列度のつまみの無い検査は元の引数のまま", func(t *testing.T) {
@@ -165,6 +212,7 @@ func Test_gate(t *testing.T) {
 		f := newFixture(t, 15.99, nil, nil, true)
 		require.NoError(t, gate([]string{"-make", "make", "go-test"}, f.d))
 		assert.Equal(t, []childCall{{"make", []string{"go-test"}}}, *f.calls)
+		assert.Contains(t, f.out.String(), "（負荷は高いが、この検査の並列度は変えません）\n")
 		assert.Contains(t, f.out.String(), " jobs=none\n")
 	})
 
@@ -186,18 +234,81 @@ func Test_gate(t *testing.T) {
 		assert.Empty(t, *f.calls)
 		assert.Equal(t,
 			"load-band: layer-check を CI（terraform-gates.yaml）に任せました。手元では実行していません\n"+
-				"reason=load-threshold band=defer load1=16 cpus=16 ratio=1 limited_at=0.75 defer_at=1 active=6 window=1h0m0s jobs=none\n",
+				"reason=load-threshold band=defer load1=16 cpus=16 ratio=1 limited_at=0.75 defer_at=1 active=6 window=1h0m0s jobs=none staged=2\n",
 			f.out.String())
+	})
+
+	t.Run("defer の帯でも、commit の変更が CI の対象外なら手元で起動する", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, true)
+		f.d.staged = func() ([]string, error) { return []string{"docs/adr/0001-x.md"}, nil }
+		require.NoError(t, gate([]string{"-make", "make", "infra-code-gate"}, f.d))
+		assert.Equal(t, []childCall{{"make", []string{"-k", "infra-code-gate"}}}, *f.calls)
+		assert.Contains(t, f.out.String(), "load-band: この commit の変更は CI（terraform-gates.yaml）の対象外なので、負荷が高くても infra-code-gate を手元で実行します\n")
+		assert.Contains(t, f.out.String(), " staged=1\n")
+		assert.NotContains(t, f.out.String(), "任せました")
+	})
+
+	t.Run("defer の帯でも、commit する変更が0件なら手元で起動する", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, true)
+		f.d.staged = func() ([]string, error) { return nil, nil }
+		require.NoError(t, gate([]string{"-make", "make", "go-test"}, f.d))
+		assert.Len(t, *f.calls, 1)
+		assert.Contains(t, f.out.String(), " staged=0\n")
+	})
+
+	t.Run("defer の帯でも、commit する変更を読めなければ手元で起動する", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, true)
+		f.d.staged = func() ([]string, error) { return nil, errors.New("git が無い") }
+		require.NoError(t, gate([]string{"-make", "make", "go-test"}, f.d))
+		assert.Len(t, *f.calls, 1)
+		assert.Contains(t, f.out.String(), "load-band: commit する変更を読めないので、負荷が高くても go-test を手元で実行します\n")
+		assert.Contains(t, f.out.String(), " staged=unknown(git が無い)\n")
+	})
+
+	t.Run("defer の帯で任せる先の宣言が無ければ、任せずに誤りで止める", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 16, nil, nil, false)
+		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), fs.ErrNotExist)
+		assert.Empty(t, *f.calls)
+		assert.NotContains(t, f.out.String(), "任せました")
 	})
 
 	t.Run("defer の帯で任せる先の workflow が無ければ、任せずに誤りで止める", func(t *testing.T) {
 		t.Parallel()
 
 		f := newFixture(t, 16, nil, nil, false)
+		writeDecl(t, f.d.root, testChecks, "terraform-gates.yaml")
 		require.ErrorIs(t, gate([]string{"-make", "make", "go-test"}, f.d), errWorkflowMissing)
 		assert.Empty(t, *f.calls)
 		assert.NotContains(t, f.out.String(), "任せました")
 	})
+
+	writeFailDefer := []struct {
+		name   string
+		staged func() ([]string, error)
+	}{
+		{"読めない", func() ([]string, error) { return nil, errors.New("x") }},
+		{"対象外", func() ([]string, error) { return []string{"docs/a.md"}, nil }},
+	}
+
+	for _, tc := range writeFailDefer {
+		t.Run("defer の帯で変更が"+tc.name+"とき判定の行を書けなければ、子を起動せず誤り", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, 16, nil, nil, true)
+			f.d.staged = tc.staged
+			f.d.out = failWriter{}
+			require.Error(t, gate([]string{"-make", "make", "go-test"}, f.d))
+			assert.Empty(t, *f.calls)
+		})
+	}
 
 	t.Run("load が読めなければ、高負荷でも手元で起動する", func(t *testing.T) {
 		t.Parallel()
@@ -291,7 +402,7 @@ func Test_gate(t *testing.T) {
 
 		for name, c := range checks {
 			assert.NotEmpty(t, c.goals, name)
-			assert.Contains(t, []string{"go-test.yaml", "terraform-gates.yaml"}, c.workflow, name)
+			assert.Contains(t, []string{"go-test", "terraform-gates"}, c.ci, name)
 		}
 	})
 }
@@ -415,5 +526,48 @@ func Test_runChild(t *testing.T) {
 	t.Run("起動できなければ誤り", func(t *testing.T) {
 		t.Parallel()
 		require.Error(t, runChild(filepath.Join(t.TempDir(), "missing"), nil))
+	})
+}
+
+func Test_childExitCode(t *testing.T) {
+	t.Parallel()
+
+	runScript := func(t *testing.T, script string) error {
+		t.Helper()
+
+		bin := filepath.Join(t.TempDir(), "child")
+		fakeexec.Write(t, bin, "#!/bin/sh\n"+script+"\n", 0o755)
+
+		return runChild(bin, nil)
+	}
+
+	t.Run("子の終了コードを返す", func(t *testing.T) {
+		t.Parallel()
+
+		code, ok := childExitCode(runScript(t, "exit 3"))
+		assert.True(t, ok)
+		assert.Equal(t, 3, code)
+	})
+
+	t.Run("シグナルで終わった子は 128+シグナル番号", func(t *testing.T) {
+		t.Parallel()
+
+		code, ok := childExitCode(runScript(t, "kill -TERM $$"))
+		assert.True(t, ok)
+		assert.Equal(t, 128+15, code)
+	})
+
+	t.Run("子の失敗でない誤りは対象外", func(t *testing.T) {
+		t.Parallel()
+
+		_, ok := childExitCode(errors.New("x"))
+		assert.False(t, ok)
+	})
+
+	t.Run("nil は対象外", func(t *testing.T) {
+		t.Parallel()
+
+		_, ok := childExitCode(nil)
+		assert.False(t, ok)
 	})
 }

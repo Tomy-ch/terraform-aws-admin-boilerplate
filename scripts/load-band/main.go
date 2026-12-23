@@ -16,41 +16,40 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 var (
-	errUsage           = xerrors.New("❌ usage: load-band status | load-band gate -make <make> <検査>")
-	errUnknownCheck    = xerrors.New("❌ load-band が知らない検査です")
-	errWorkflowMissing = xerrors.New("❌ 任せる先の workflow がありません。CI に任せずに止めます")
+	errUsage        = xerrors.New("❌ usage: load-band status | load-band gate -make <make> <検査>")
+	errUnknownCheck = xerrors.New("❌ load-band が知らない検査です")
 )
 
 // check は、gate 越しにする検査の1つ。
 type check struct {
 	// goals は、手元で起動する make の引数。
 	goals []string
-	// workflow は、同じ検査を PR で走らせる `.github/workflows/` のファイル名。
-	workflow string
+	// ci は、同じ検査を PR で走らせる、.github/settings/checks.json の検査の名前。
+	ci string
 	// jobs が true なら、制限の帯で TF_GATES_JOBS を渡す。
 	jobs bool
 }
 
 // checks は、.lefthook.yaml の pre-commit が gate 越しにする検査。
 var checks = map[string]check{
-	"go-test":              {goals: []string{"go-test"}, workflow: "go-test.yaml"},
-	"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, workflow: "terraform-gates.yaml", jobs: true},
-	"tf-lint":              {goals: []string{"tf-lint"}, workflow: "terraform-gates.yaml"},
-	"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, workflow: "terraform-gates.yaml"},
-	"resource-order-check": {goals: []string{"-k", "resource-order-check"}, workflow: "terraform-gates.yaml"},
-	"layer-check":          {goals: []string{"-k", "layer-check"}, workflow: "terraform-gates.yaml"},
-	"root-check":           {goals: []string{"-k", "root-check"}, workflow: "terraform-gates.yaml"},
+	"go-test":              {goals: []string{"go-test"}, ci: "go-test"},
+	"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, ci: "terraform-gates", jobs: true},
+	"tf-lint":              {goals: []string{"tf-lint"}, ci: "terraform-gates"},
+	"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "terraform-gates"},
+	"resource-order-check": {goals: []string{"-k", "resource-order-check"}, ci: "terraform-gates"},
+	"layer-check":          {goals: []string{"-k", "layer-check"}, ci: "terraform-gates"},
+	"root-check":           {goals: []string{"-k", "root-check"}, ci: "terraform-gates"},
 }
 
 // deps は、run が外界から受け取るもの。
@@ -60,6 +59,7 @@ type deps struct {
 	load      func() (float64, error)
 	cpus      int
 	now       time.Time
+	staged    func() ([]string, error)
 	runChild  func(name string, args []string) error
 	out       io.Writer
 }
@@ -87,13 +87,13 @@ func main() {
 		load:      func() (float64, error) { return readLoad(runtime.GOOS, sysctlLoad, "/proc/loadavg") },
 		cpus:      runtime.NumCPU(),
 		now:       time.Now(),
+		staged:    func() ([]string, error) { return stagedFiles(root) },
 		runChild:  runChild,
 		out:       os.Stdout,
 	})
 
-	var exitErr *exec.ExitError
-	if xerrors.As(err, &exitErr) && exitErr.ExitCode() > 0 {
-		os.Exit(exitErr.ExitCode())
+	if code, ok := childExitCode(err); ok {
+		os.Exit(code)
 	}
 
 	if err != nil {
@@ -160,22 +160,49 @@ func gate(args []string, d deps) error {
 
 	switch b {
 	case bandDefer:
-		wf := filepath.Join(d.root, ".github", "workflows", c.workflow)
-		if _, err := os.Stat(wf); err != nil {
-			return xerrors.Wrap(xerrors.Wrap(errWorkflowMissing, wf), err.Error())
+		// 任せるのは、この commit の変更で PR の CI がその検査を走らせるときだけ。CI の paths の外の変更を
+		// 任せると、どこでも検査されない。
+		files, err := d.staged()
+		if err != nil {
+			if err := printLines(d.out, fmt.Sprintf("load-band: commit する変更を読めないので、負荷が高くても %s を手元で実行します", name),
+				reasonLine(b, m, 0)+" staged=unknown("+err.Error()+")"); err != nil {
+				return err
+			}
+
+			return d.runChild(*makeBin, goals)
+		}
+
+		covered, wf, err := ciCovers(d.root, c.ci, files)
+		if err != nil {
+			return err
+		}
+
+		if !covered {
+			if err := printLines(d.out, fmt.Sprintf("load-band: この commit の変更は CI（%s）の対象外なので、負荷が高くても %s を手元で実行します", wf, name),
+				reasonLine(b, m, 0)+" staged="+strconv.Itoa(len(files))); err != nil {
+				return err
+			}
+
+			return d.runChild(*makeBin, goals)
 		}
 
 		return printLines(d.out,
-			fmt.Sprintf("load-band: %s を CI（%s）に任せました。手元では実行していません", name, c.workflow),
-			reasonLine(b, m, 0))
+			fmt.Sprintf("load-band: %s を CI（%s）に任せました。手元では実行していません", name, wf),
+			reasonLine(b, m, 0)+" staged="+strconv.Itoa(len(files)))
 	case bandLimited:
 		jobs := 0
-		if c.jobs {
+		// 呼び出し元が TF_GATES_JOBS を決めているなら、それを上書きしない。
+		if v, set := d.lookupEnv("TF_GATES_JOBS"); c.jobs && (!set || v == "") {
 			jobs = jobsFor(m.cpus, activeOrUnknown(m))
 			goals = append(goals, "TF_GATES_JOBS="+strconv.Itoa(jobs))
 		}
 
-		if err := printLines(d.out, fmt.Sprintf("load-band: %s を手元で実行します（負荷が高いので並列度を絞ります）", name), reasonLine(b, m, jobs)); err != nil {
+		head := fmt.Sprintf("load-band: %s を手元で実行します（負荷は高いが、この検査の並列度は変えません）", name)
+		if jobs > 0 {
+			head = fmt.Sprintf("load-band: %s を手元で実行します（負荷が高いので並列度を %d に絞ります）", name, jobs)
+		}
+
+		if err := printLines(d.out, head, reasonLine(b, m, jobs)); err != nil {
 			return err
 		}
 	default:
@@ -247,7 +274,7 @@ func printLines(out io.Writer, lines ...string) error {
 
 // runChild は、name を args で起動し、標準入出力をつなぎます。
 func runChild(name string, args []string) error {
-	cmd := exec.CommandContext(context.Background(), name, args...) //nolint:gosec // G204: 実行先は make の入口が渡す $(MAKE)、引数は checks の固定の表と、jobsFor が整数から組んだ TF_GATES_JOBS=<n> だけ。実行先か引数を入力の文字列から選ぶようになれば外す
+	cmd := exec.CommandContext(context.Background(), name, args...) //nolint:gosec // G204: 実行先は -make の値で、手元の呼び出し元が選ぶ（make の入口は $(MAKE) を渡す）。引数は checks の固定の表と、jobsFor が整数から組んだ TF_GATES_JOBS=<n> だけ。引数を入力の文字列から選ぶようになれば外す
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
 	if err := cmd.Run(); err != nil {
@@ -255,4 +282,23 @@ func runChild(name string, args []string) error {
 	}
 
 	return nil
+}
+
+// childExitCode は、err が子の終了なら、このプロセスが返す終了コードを返します。シグナルで終わった子は、シェルの
+// 慣習の 128+シグナル番号にする。
+func childExitCode(err error) (int, bool) {
+	var exitErr *exec.ExitError
+	if !xerrors.As(err, &exitErr) {
+		return 0, false
+	}
+
+	if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal()), true
+	}
+
+	if code := exitErr.ExitCode(); code > 0 {
+		return code, true
+	}
+
+	return 0, false
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 	"time"
 
@@ -338,6 +339,52 @@ func Test_commonDir(t *testing.T) {
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 
+	t.Run("空の gitdir: は誤り", func(t *testing.T) {
+		t.Parallel()
+
+		base := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(base, ".git"), []byte("gitdir:  \n"), 0o644))
+
+		_, err := commonDir(base)
+		require.ErrorIs(t, err, errGitPointer)
+	})
+
+	t.Run("空の commondir は誤り（gitdir 自身と読ませない）", func(t *testing.T) {
+		t.Parallel()
+
+		base := t.TempDir()
+		gitdir := filepath.Join(base, "g")
+		require.NoError(t, os.MkdirAll(gitdir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(gitdir, "commondir"), []byte("\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(base, ".git"), []byte("gitdir: "+gitdir), 0o644))
+
+		_, err := commonDir(base)
+		require.ErrorIs(t, err, errGitPointer)
+	})
+
+	t.Run("commondir の指し先が無ければ誤り（0件と読ませない）", func(t *testing.T) {
+		t.Parallel()
+
+		base := t.TempDir()
+		gitdir := filepath.Join(base, "g")
+		require.NoError(t, os.MkdirAll(gitdir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(gitdir, "commondir"), []byte("../missing\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(base, ".git"), []byte("gitdir: "+gitdir), 0o644))
+
+		_, err := commonDir(base)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+	})
+
+	t.Run(".git が通常のファイルでもディレクトリでもなければ、読まずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		base := t.TempDir()
+		require.NoError(t, syscall.Mkfifo(filepath.Join(base, ".git"), 0o644))
+
+		_, err := commonDir(base)
+		require.ErrorIs(t, err, errGitPointer)
+	})
+
 	t.Run("gitdir: で始まらなければ誤り", func(t *testing.T) {
 		t.Parallel()
 
@@ -365,6 +412,93 @@ func Test_commonDir(t *testing.T) {
 		t.Parallel()
 
 		_, err := commonDir(t.TempDir())
+		require.ErrorIs(t, err, fs.ErrNotExist)
+	})
+}
+
+func Test_requireDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ディレクトリなら nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, requireDir(t.TempDir()))
+	})
+
+	t.Run("ファイルなら誤り", func(t *testing.T) {
+		t.Parallel()
+
+		p := filepath.Join(t.TempDir(), "f")
+		require.NoError(t, os.WriteFile(p, nil, 0o644))
+		require.ErrorIs(t, requireDir(p), errGitPointer)
+	})
+
+	t.Run("無ければ誤り", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, requireDir(filepath.Join(t.TempDir(), "missing")), fs.ErrNotExist)
+	})
+}
+
+func Test_readRegular(t *testing.T) {
+	t.Parallel()
+
+	t.Run("通常のファイルを読む", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), []byte("gitdir: x"), 0o644))
+
+		got, err := readRegular(dir, "f")
+		require.NoError(t, err)
+		assert.Equal(t, "gitdir: x", string(got))
+	})
+
+	t.Run("上限ちょうどは読み、1バイト超えれば誤り", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "ok"), make([]byte, maxPointer), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "big"), make([]byte, maxPointer+1), 0o644))
+
+		got, err := readRegular(dir, "ok")
+		require.NoError(t, err)
+		assert.Len(t, got, maxPointer)
+
+		_, err = readRegular(dir, "big")
+		require.ErrorIs(t, err, errGitPointer)
+	})
+
+	t.Run("FIFO は読まずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "p"), 0o644))
+
+		_, err := readRegular(dir, "p")
+		require.ErrorIs(t, err, errGitPointer)
+	})
+
+	t.Run("symlink は辿らずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644))
+		require.NoError(t, os.Symlink("f", filepath.Join(dir, "l")))
+
+		_, err := readRegular(dir, "l")
+		require.ErrorIs(t, err, errGitPointer)
+	})
+
+	t.Run("無ければ ErrNotExist", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := readRegular(t.TempDir(), "missing")
+		require.ErrorIs(t, err, fs.ErrNotExist)
+	})
+
+	t.Run("dir が無ければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := readRegular(filepath.Join(t.TempDir(), "missing"), "f")
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 }

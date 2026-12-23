@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -26,6 +27,8 @@ const (
 	activeWindow = time.Hour
 	// sysctlTimeout は、load average を読む sysctl の上限。
 	sysctlTimeout = 5 * time.Second
+	// maxPointer は、.git と commondir の読み取りの上限。中身は1行のパスである。
+	maxPointer = 4096
 )
 
 var (
@@ -171,33 +174,92 @@ func commonDir(root string) (string, error) {
 		return dotgit, nil
 	}
 
-	body, err := readUnder(root, ".git")
+	body, err := readRegular(root, ".git")
 	if err != nil {
-		return "", xerrors.Wrap(err, dotgit)
+		return "", err
 	}
 
 	gitdir, found := strings.CutPrefix(strings.TrimSpace(string(body)), "gitdir:")
-	if !found {
+	if gitdir = strings.TrimSpace(gitdir); !found || gitdir == "" {
 		return "", xerrors.Wrap(errGitPointer, dotgit)
 	}
 
-	gitdir = resolveFrom(root, strings.TrimSpace(gitdir))
+	gitdir = resolveFrom(root, gitdir)
 
 	// 指し先が無いまま進むと、数える index が0件になり、動いている worktree が無いと読める。
-	if _, err := os.Stat(gitdir); err != nil {
-		return "", xerrors.Wrap(err, gitdir)
+	if err := requireDir(gitdir); err != nil {
+		return "", err
 	}
 
-	cd, err := readUnder(gitdir, "commondir")
+	cd, err := readRegular(gitdir, "commondir")
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return gitdir, nil
 	}
 
 	if err != nil {
-		return "", xerrors.Wrap(err, gitdir)
+		return "", err
 	}
 
-	return resolveFrom(gitdir, strings.TrimSpace(string(cd))), nil
+	rel := strings.TrimSpace(string(cd))
+	if rel == "" {
+		return "", xerrors.Wrap(errGitPointer, filepath.Join(gitdir, "commondir"))
+	}
+
+	common := resolveFrom(gitdir, rel)
+	if err := requireDir(common); err != nil {
+		return "", err
+	}
+
+	return common, nil
+}
+
+// requireDir は、p がディレクトリでなければ誤りを返します。
+func requireDir(p string) error {
+	info, err := os.Stat(p)
+	if err != nil {
+		return xerrors.Wrap(err, p)
+	}
+
+	if !info.IsDir() {
+		return xerrors.Wrap(errGitPointer, p+" はディレクトリではありません")
+	}
+
+	return nil
+}
+
+// readRegular は、dir の中の name が通常のファイルなら、maxPointer バイトまで読みます。FIFO などで待ち続けない。
+func readRegular(dir, name string) ([]byte, error) {
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, xerrors.Wrap(err, dir)
+	}
+	defer func() { _ = r.Close() }()
+
+	info, err := r.Lstat(name)
+	if err != nil {
+		return nil, xerrors.Wrap(err, filepath.Join(dir, name))
+	}
+
+	if !info.Mode().IsRegular() {
+		return nil, xerrors.Wrap(errGitPointer, filepath.Join(dir, name)+" は通常のファイルではありません")
+	}
+
+	f, err := r.Open(name)
+	if err != nil {
+		return nil, xerrors.Wrap(err, filepath.Join(dir, name))
+	}
+	defer func() { _ = f.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(f, maxPointer+1))
+	if err != nil {
+		return nil, xerrors.Wrap(err, filepath.Join(dir, name))
+	}
+
+	if len(body) > maxPointer {
+		return nil, xerrors.Wrap(errGitPointer, filepath.Join(dir, name)+" が大きすぎます")
+	}
+
+	return body, nil
 }
 
 // resolveFrom は、p が相対なら base からのパスにします。
