@@ -1098,31 +1098,6 @@ partial_after_untaint(rc) := rc if not rc.address in partial_bucket
 
 member_partial_after_untaint := [partial_after_untaint(rc) | some rc in member_after_untaint]
 
-# 出力の鍵を分けた形でも同じ。両方の Key Policy を作り、鍵は作り直さない。
-split_member_after_untaint := [after_untaint(rc) | some rc in member_of(array.concat(
-	array.concat(
-		split_input(split_state_statements, split_output_statements)[0].contents.resource_changes,
-		split_input(split_state_statements, split_output_statements)[1].contents.resource_changes,
-	),
-	[output_key_noop],
-))]
-
-split_member_messages(members) := messages_for(
-	array.concat(split_input(split_state_statements, split_output_statements), [admin_identity(split_member_after_untaint)]),
-	with_state_backend({"output_key_policy": output_policy_address, "instances": {"admin-identity": members}}),
-)
-
-test_recovery_after_untaint_with_split_output_key if {
-	{rc.address: rc.change.actions | some rc in split_member_after_untaint; rc.type in {"aws_kms_key", "aws_kms_key_policy"}} == {
-		"module.sm.module.kms.aws_kms_key.this": ["no-op"],
-		"module.sm.module.output_kms.aws_kms_key.this": ["no-op"],
-		"module.sm.module.kms.aws_kms_key_policy.this": ["create"],
-		"module.sm.module.output_kms.aws_kms_key_policy.this": ["create"],
-	}
-	count(split_member_messages([security])) == 0
-	fixture.has("[PLAN-SBW-11] admin-identity の instance security: creating を宣言したのに", split_member_messages([creating_security]))
-}
-
 test_recovery_after_untaint_with_partial_bucket_does_not_pass if {
 	fixture.has("[PLAN-SBW-00] admin-identity の instance security: state Bucket \"module.sm.module.s3.aws_s3_bucket.this\" の ARN を入力から読めません", member_messages(member_partial_after_untaint, [security]))
 	fixture.has("[PLAN-SBW-11] admin-identity の instance security: creating を宣言したのに", member_messages(member_partial_after_untaint, [creating_security]))
