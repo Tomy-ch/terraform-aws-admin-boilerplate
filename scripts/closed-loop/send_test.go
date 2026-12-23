@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,21 +74,25 @@ func Test_pending(t *testing.T) {
 func Test_decide(t *testing.T) {
 	t.Parallel()
 	none := map[string][]int64{}
+	fresh := time.Hour
 	for name, c := range map[string]struct {
-		s    summary
-		want verdict
+		s     summary
+		since time.Duration
+		want  verdict
 	}{
-		"打刻があれば送る":                      {summary{agent: "codex", marks: map[string][]int64{"commitAt": {1}}}, sendIt},
-		"発話があれば送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, prompts: 1}}, sendIt},
-		"ツールの失敗だけでも送る":                  {summary{agent: "claude", marks: none, counts: counts{known: true, toolFailures: 1}}, sendIt},
-		"中断だけでも送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, interrupts: 1}}, sendIt},
-		"件数が分かって活動が無ければ empty":          {summary{agent: "claude", marks: none, counts: counts{known: true, toolCalls: 3}}, recordEmpty},
-		"Claude の transcript を読めなければ待つ": {summary{agent: "claude", marks: none}, retryLater},
-		"打刻の無い Codex の窓は empty":         {summary{agent: "codex", marks: none}, recordEmpty},
+		"打刻があれば送る":                      {summary{agent: "codex", marks: map[string][]int64{"commitAt": {1}}}, fresh, sendIt},
+		"発話があれば送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, prompts: 1}}, fresh, sendIt},
+		"ツールの失敗だけでも送る":                  {summary{agent: "claude", marks: none, counts: counts{known: true, toolFailures: 1}}, fresh, sendIt},
+		"中断だけでも送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, interrupts: 1}}, fresh, sendIt},
+		"件数が分かって活動が無ければ empty":          {summary{agent: "claude", marks: none, counts: counts{known: true, toolCalls: 3}}, fresh, recordEmpty},
+		"Claude の transcript を読めなければ待つ": {summary{agent: "claude", marks: none}, fresh, retryLater},
+		"待つのは retryWindow の1つ手前まで":      {summary{agent: "claude", marks: none}, retryWindow - time.Second, retryLater},
+		"retryWindow が経ったら待たずに empty":   {summary{agent: "claude", marks: none}, retryWindow, recordEmpty},
+		"打刻の無い Codex の窓は empty":         {summary{agent: "codex", marks: none}, fresh, recordEmpty},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, decide(c.s))
+			assert.Equal(t, c.want, decide(c.s, c.since))
 		})
 	}
 }
@@ -182,11 +187,14 @@ func Test_send(t *testing.T) {
 		assert.Equal(t, map[string]indexEntry{id: {State: stateSent, Issue: 101}}, indexOf(t, st))
 		var order []string
 		for _, c := range f.calls[before:] {
-			if c[0] == "gh" && c[1] == "issue" {
+			switch {
+			case c[0] == "gh" && c[1] == "api" && slices.Contains(c, "--paginate"):
+				order = append(order, "find")
+			case c[0] == "gh" && c[1] == "issue":
 				order = append(order, c[2])
 			}
 		}
-		assert.Equal(t, []string{"list", "create"}, order, "持ち越した窓は、探してから作る")
+		assert.Equal(t, []string{"find", "create"}, order, "持ち越した窓は、探してから作る")
 		assert.Len(t, f.bodies, 1, "作れた Issue は1件")
 	})
 	t.Run("作った後に落ちた窓は、label が外れていても本文の識別行で見つけて作り直さない", func(t *testing.T) {
@@ -206,15 +214,14 @@ func Test_send(t *testing.T) {
 		assert.Empty(t, f.creates())
 		assert.Equal(t, indexEntry{State: stateSent, Issue: 77}, indexOf(t, st)[id])
 		for _, c := range f.calls {
-			if c[0] == "gh" && c[1] == "issue" && c[2] == "list" {
-				assert.Equal(t, "all", flagValue(c, "--state"), "閉じた Issue も探す")
-				assert.Equal(t, "github.com/someone/downstream", flagValue(c, "--repo"))
+			if c[0] == "gh" && c[1] == "api" && slices.Contains(c, "--paginate") {
+				assert.True(t, strings.HasPrefix(c[5], "repos/someone/downstream/issues?state=all&"), "閉じた Issue も探す")
 			}
 		}
 	})
-	t.Run("最近の Issue の応答が null か番号の無い一致なら、作ったかを確かめられないので作り直さない", func(t *testing.T) {
+	t.Run("Issue の応答が null か番号の無い一致なら、作ったかを確かめられないので作り直さない", func(t *testing.T) {
 		t.Parallel()
-		for _, recent := range []string{"null", `[{"body":"<!-- closed-loop window=ID -->"}]`} {
+		for _, recent := range []string{"null\n", `{"body":"<!-- closed-loop window=ID -->"}` + "\n"} {
 			st := newRepo(t)
 			closedWindow(t, st, "s1", workTranscript(t))
 			ws, err := st.Windows()
@@ -286,7 +293,7 @@ func Test_send(t *testing.T) {
 		}
 		assert.Len(t, f.creates(), 1)
 	})
-	t.Run("最近の Issue を読み切れなければ、作ったかを確かめられないので作り直さない", func(t *testing.T) {
+	t.Run("Issue を読み切れなければ、作ったかを確かめられないので作り直さない", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
@@ -386,7 +393,7 @@ func Test_sender_one(t *testing.T) {
 	t.Run("transcript を読めない打刻の無い Claude の窓は、記録せずに次の回まで待つ", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
-		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup", Transcript: "/nonexistent.jsonl"}
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup", Transcript: filepath.Join(t.TempDir(), "none.jsonl")}
 		require.NoError(t, st.OnEvent(ev, false))
 		ev.Kind = closedloop.EventSessionEnd
 		require.NoError(t, st.OnEvent(ev, false))
@@ -396,6 +403,24 @@ func Test_sender_one(t *testing.T) {
 		require.NoError(t, newSender(t, st, f).one(ws[0].ID))
 		assert.Empty(t, f.creates())
 		assert.Empty(t, indexOf(t, st))
+	})
+	t.Run("sending の窓は、transcript を読めず待つ窓でも、先に作った Issue を探して sent にする", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup", Transcript: filepath.Join(t.TempDir(), "none.jsonl")}
+		require.NoError(t, st.OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, st.OnEvent(ev, false))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		id := ws[0].ID
+		f := newFake()
+		f.issues = []map[string]any{{"number": 9, "body": marker(id)}}
+		sd := newSender(t, st, f)
+		sd.idx[id] = indexEntry{State: stateSending}
+		require.NoError(t, sd.one(id))
+		assert.Equal(t, indexEntry{State: stateSent, Issue: 9}, indexOf(t, st)[id])
+		assert.Empty(t, f.creates())
 	})
 	t.Run("開いている窓は送らない", func(t *testing.T) {
 		t.Parallel()
@@ -458,44 +483,39 @@ func Test_marker(t *testing.T) {
 func Test_findIssue(t *testing.T) {
 	t.Parallel()
 	id := "w20261223T101500Z-a1b2c3d4"
-	t.Run("識別行がちょうど1行として在る Issue だけを見つける", func(t *testing.T) {
+	closed := t0.Add(time.Hour).UnixMilli()
+	t.Run("窓が閉じた後に更新された Issue をすべて読み、識別行がちょうど1行として在るものを見つける", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
-		f.issues = []map[string]any{{"number": 3, "body": "x " + marker(id)}, {"number": 5, "body": "a\n" + marker(id) + "\nb"}}
-		n, err := findIssue(f.run, "a/b", id)
-		require.NoError(t, err)
-		assert.Equal(t, 5, n)
-		assert.NotContains(t, f.calls[0], "--label", "label に頼らない")
-	})
-	t.Run("上限の1つ手前まで読んで見つからなければ 0 で、読む件数を上限で問う", func(t *testing.T) {
-		t.Parallel()
-		f := newFake()
-		for i := range recentLimit - 1 {
-			f.issues = append(f.issues, map[string]any{"number": i + 1, "body": "other"})
+		f.issues = []map[string]any{
+			{"number": 2, "body": nil},
+			{"number": 3, "body": "x " + marker(id)},
+			{"number": 5, "body": "a\r\n" + marker(id) + "\r\nb"},
 		}
-		n, err := findIssue(f.run, "a/b", id)
+		n, err := findIssue(f.run, "a/b", id, closed)
+		require.NoError(t, err)
+		assert.Equal(t, 5, n, "CRLF の本文でも一致する")
+		c := f.calls[0]
+		assert.Equal(t, []string{"gh", "api", "--hostname", "github.com", "--paginate"}, c[:5], "label に頼らず、頁を最後まで読む")
+		assert.Equal(t, "repos/a/b/issues?state=all&per_page=100&since=2026-12-23T11%3A00%3A00Z", c[5])
+	})
+	t.Run("見つからなければ 0", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		f.issues = []map[string]any{{"number": 1, "body": "other"}}
+		n, err := findIssue(f.run, "a/b", id, closed)
 		require.NoError(t, err)
 		assert.Zero(t, n)
-		assert.Equal(t, "200", flagValue(f.calls[0], "--limit"))
 	})
-	t.Run("上限まで読んで見つからなければ errUnknown", func(t *testing.T) {
-		t.Parallel()
-		f := newFake()
-		for i := range recentLimit {
-			f.issues = append(f.issues, map[string]any{"number": i + 1, "body": "other"})
-		}
-		_, err := findIssue(f.run, "a/b", id)
-		require.ErrorIs(t, err, errUnknown)
-	})
-	t.Run("読めない・解釈できない・null は errUnknown", func(t *testing.T) {
+	t.Run("読めない・解釈できない・null の要素・番号の無い一致は errUnknown", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.recentErr = true
-		_, err := findIssue(f.run, "a/b", id)
+		_, err := findIssue(f.run, "a/b", id, closed)
 		require.ErrorIs(t, err, errUnknown)
-		for _, body := range []string{"{", "null"} {
+		for _, body := range []string{"{", "null\n", `{"body":"` + marker(id) + `"}` + "\n"} {
 			bad := func([]byte, string, ...string) ([]byte, error) { return []byte(body), nil }
-			_, err = findIssue(bad, "a/b", id)
+			_, err = findIssue(bad, "a/b", id, closed)
 			require.ErrorIs(t, err, errUnknown, body)
 		}
 	})

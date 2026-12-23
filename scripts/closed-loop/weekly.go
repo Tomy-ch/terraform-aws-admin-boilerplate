@@ -68,16 +68,17 @@ func weekly(run runFunc, cfg closedloop.Config, now time.Time, out io.Writer) er
 	if len(issues) >= issueLimit {
 		return xerrors.Wrapf(errWeekly, "上限の %d 件に達しました", issueLimit)
 	}
-	fmt.Fprint(out, renderWeekly(aggregate(issues, cfg, now)))
+	fmt.Fprint(out, renderWeekly(fold(aggregate(issues, now), cfg)))
 	return nil
 }
 
-// aggregate は、Issue を分類ごとに数えます。再発は close ごとに測り、閉じてから remeasureAfter の間に同じ分類の Issue が
-// 作られた close を再発とします。
-func aggregate(issues []feedbackIssue, cfg closedloop.Config, now time.Time) []categoryRow {
+// aggregate は、Issue を元の分類の label ごとに数えます。再発は close ごとに測り、閉じてから remeasureAfter の間に同じ
+// 分類の Issue が作られた close を再発とします。close は Issue ごとの最後の close だけを見る（開き直して閉じた前の close
+// は数えない）。
+func aggregate(issues []feedbackIssue, now time.Time) []categoryRow {
 	byCategory := map[string][]feedbackIssue{}
 	for _, is := range issues {
-		for _, c := range categories(is, cfg) {
+		for _, c := range categories(is) {
 			byCategory[c] = append(byCategory[c], is)
 		}
 	}
@@ -105,6 +106,35 @@ func aggregate(issues []feedbackIssue, cfg closedloop.Config, now time.Time) []c
 		}
 		rows = append(rows, r)
 	}
+	sortRows(rows)
+	return rows
+}
+
+// fold は、設定の規則に無い分類の行を unknownCategory の1行へ足し合わせます。label の名前は人が付けたもので形が
+// 決まらないので、表に出さない。再発は元の分類ごとに測った後に足すので、別の未知の分類どうしを再発と数えない。
+func fold(rows []categoryRow, cfg closedloop.Config) []categoryRow {
+	var out []categoryRow
+	unknown := categoryRow{name: unknownCategory}
+	for _, r := range rows {
+		known := r.name == uncategorized || slices.ContainsFunc(cfg.Rules, func(rl closedloop.Rule) bool { return rl.Label == r.name })
+		if known {
+			out = append(out, r)
+			continue
+		}
+		unknown.open += r.open
+		unknown.total += r.total
+		unknown.measured += r.measured
+		unknown.recurred += r.recurred
+		unknown.waiting += r.waiting
+	}
+	if unknown.total > 0 {
+		out = append(out, unknown)
+	}
+	sortRows(out)
+	return out
+}
+
+func sortRows(rows []categoryRow) {
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].open != rows[j].open {
 			return rows[i].open > rows[j].open
@@ -114,26 +144,14 @@ func aggregate(issues []feedbackIssue, cfg closedloop.Config, now time.Time) []c
 		}
 		return rows[i].name < rows[j].name
 	})
-	return rows
 }
 
-// categories は、Issue の分類を返します。設定の規則の label はその名前、それ以外の feedback/ の label は
-// unknownCategory、分類の label が無ければ uncategorized の1つです。
-func categories(is feedbackIssue, cfg closedloop.Config) []string {
+// categories は、Issue の分類の label（feedback/ で始まるもの）を返します。無ければ uncategorized の1つです。
+func categories(is feedbackIssue) []string {
 	var cs []string
-	add := func(c string) {
-		if !slices.Contains(cs, c) {
-			cs = append(cs, c)
-		}
-	}
 	for _, l := range is.Labels {
-		if !strings.HasPrefix(l.Name, closedloop.BaseLabel+"/") {
-			continue
-		}
-		if slices.ContainsFunc(cfg.Rules, func(r closedloop.Rule) bool { return r.Label == l.Name }) {
-			add(l.Name)
-		} else {
-			add(unknownCategory)
+		if strings.HasPrefix(l.Name, closedloop.BaseLabel+"/") && !slices.Contains(cs, l.Name) {
+			cs = append(cs, l.Name)
 		}
 	}
 	if len(cs) == 0 {

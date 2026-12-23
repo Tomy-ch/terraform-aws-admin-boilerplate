@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,22 @@ func Test_countTranscript(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, counts{known: true, toolCalls: 1}, c)
 	})
+	t.Run("境界はミリ秒で判定する", func(t *testing.T) {
+		t.Parallel()
+		at := t0.Add(10*time.Second + 500*time.Millisecond)
+		path := filepath.Join(t.TempDir(), "ms.jsonl")
+		var lines strings.Builder
+		for _, d := range []time.Duration{-time.Millisecond, 0, time.Millisecond} {
+			lines.WriteString(`{"type":"assistant","timestamp":"` + at.Add(d).Format(time.RFC3339Nano) + `","message":{"content":[{"type":"tool_use"}]}}` + "\n")
+		}
+		require.NoError(t, os.WriteFile(path, []byte(lines.String()), 0o600))
+		from, err := countTranscript(path, at, at.Add(time.Hour))
+		require.NoError(t, err)
+		assert.Equal(t, 2, from.toolCalls, "開始の1ミリ秒前は数えない")
+		to, err := countTranscript(path, t0, at)
+		require.NoError(t, err)
+		assert.Equal(t, 1, to.toolCalls, "終了ちょうどと1ミリ秒後は数えない")
+	})
 	t.Run("subagent の行は数えない", func(t *testing.T) {
 		t.Parallel()
 		path := writeTranscript(t, []tline{{at: 6, typ: "assistant", content: []map[string]any{{"type": "tool_use"}}, side: true}})
@@ -120,8 +137,10 @@ func Test_countLine(t *testing.T) {
 	c, err := countTranscript(path, t0, t0.Add(time.Hour))
 	require.NoError(t, err)
 	assert.Equal(t, counts{known: true}, c, "tool_result だけの user の行は発話でなく、system の行は数えない")
-	var got counts
-	require.ErrorIs(t, countLine(&got, transcriptLine{Type: "assistant", Message: struct {
-		Content json.RawMessage `json:"content"`
-	}{Content: json.RawMessage(`{"x":1}`)}}), errTranscript)
+	for _, raw := range []string{`{"x":1}`, `null`, ``} {
+		var got counts
+		require.ErrorIs(t, countLine(&got, transcriptLine{Type: "user", Message: struct {
+			Content json.RawMessage `json:"content"`
+		}{Content: json.RawMessage(raw)}}), errTranscript, raw)
+	}
 }

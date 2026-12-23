@@ -32,6 +32,16 @@ func Test_run(t *testing.T) {
 		require.NoError(t, os.Remove(filepath.Join(st.Repo, closedloop.ConfigFile)))
 		assert.Equal(t, 1, run([]string{"send"}, st, newFake().run, noEnv, &bytes.Buffer{}))
 	})
+	t.Run("weekly は設定が誤っていても値を出さない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(st.Repo, closedloop.ConfigFile),
+			[]byte(`{"marks":["commitAt"],"rules":[{"signal":"interrupts","min":1,"label":"feedback/x /home/user"}]}`), 0o600))
+		var out bytes.Buffer
+		assert.Equal(t, 1, run([]string{"weekly"}, st, newFake().run, noEnv, &out))
+		assert.Contains(t, out.String(), closedloop.ErrConfig.Error())
+		assert.NotContains(t, out.String(), "/home/user")
+	})
 	t.Run("send は標準出力に何も出さず、結果を send.log に足す", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)

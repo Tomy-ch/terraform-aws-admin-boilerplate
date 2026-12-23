@@ -116,25 +116,23 @@ func Test_aggregate(t *testing.T) {
 			issueJSON(1, -5, 0, "feedback", "feedback/tooling"),
 			issueJSON(2, 1, 3, "feedback", "feedback/tooling"),
 		)
-		rows := aggregate(issues, weeklyConfig, t0.AddDate(0, 0, 30))
+		rows := aggregate(issues, t0.AddDate(0, 0, 30))
 		require.Len(t, rows, 1)
 		assert.Equal(t, categoryRow{name: "feedback/tooling", total: 2, measured: 2, recurred: 1}, rows[0])
 	})
 	t.Run("14日ちょうどに作られた Issue は再発で、それを過ぎたら再発でない", func(t *testing.T) {
 		t.Parallel()
-		at := aggregate(parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/ci"), issueJSON(2, 14, -1, "feedback", "feedback/ci")),
-			closedloop.Config{Rules: []closedloop.Rule{{Signal: "interrupts", Min: 1, Label: "feedback/ci"}}}, t0.AddDate(0, 0, 20))
+		at := aggregate(parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/ci"), issueJSON(2, 14, -1, "feedback", "feedback/ci")), t0.AddDate(0, 0, 20))
 		assert.Equal(t, 1, at[0].recurred)
-		after := aggregate(parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/ci"), issueJSON(2, 15, -1, "feedback", "feedback/ci")),
-			closedloop.Config{Rules: []closedloop.Rule{{Signal: "interrupts", Min: 1, Label: "feedback/ci"}}}, t0.AddDate(0, 0, 20))
+		after := aggregate(parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/ci"), issueJSON(2, 15, -1, "feedback", "feedback/ci")), t0.AddDate(0, 0, 20))
 		assert.Equal(t, 0, after[0].recurred)
 	})
 	t.Run("閉じてから14日の手前の close は測り直し待ちで、14日ちょうどから測る", func(t *testing.T) {
 		t.Parallel()
 		issues := parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/tooling"))
-		before := aggregate(issues, weeklyConfig, t0.Add(remeasureAfter-time.Second))
+		before := aggregate(issues, t0.Add(remeasureAfter-time.Second))
 		assert.Equal(t, categoryRow{name: "feedback/tooling", total: 1, waiting: 1}, before[0])
-		at := aggregate(issues, weeklyConfig, t0.Add(remeasureAfter))
+		at := aggregate(issues, t0.Add(remeasureAfter))
 		assert.Equal(t, categoryRow{name: "feedback/tooling", total: 1, measured: 1}, at[0])
 	})
 	t.Run("未解決の多い順に並べる", func(t *testing.T) {
@@ -142,7 +140,7 @@ func Test_aggregate(t *testing.T) {
 		rows := aggregate(parseIssues(t,
 			issueJSON(1, 0, 1, "feedback", "feedback/tooling"),
 			issueJSON(2, 0, -1, "feedback"),
-		), weeklyConfig, t0)
+		), t0)
 		require.Len(t, rows, 2)
 		assert.Equal(t, uncategorized, rows[0].name)
 	})
@@ -151,10 +149,34 @@ func Test_aggregate(t *testing.T) {
 func Test_categories(t *testing.T) {
 	t.Parallel()
 	var is feedbackIssue
-	require.NoError(t, json.Unmarshal([]byte(`{"labels":[{"name":"feedback"},{"name":"bug"},{"name":"feedback/tooling"},`+
-		`{"name":"feedback/x /home/user | a"},{"name":"feedback/other"}]}`), &is))
-	assert.Equal(t, []string{"feedback/tooling", unknownCategory}, categories(is, weeklyConfig), "設定に無い label の名前は出さない")
-	assert.Equal(t, []string{uncategorized}, categories(feedbackIssue{}, weeklyConfig))
+	require.NoError(t, json.Unmarshal([]byte(`{"labels":[{"name":"feedback"},{"name":"bug"},{"name":"feedback/tooling"},{"name":"feedback/other"}]}`), &is))
+	assert.Equal(t, []string{"feedback/tooling", "feedback/other"}, categories(is))
+	assert.Equal(t, []string{uncategorized}, categories(feedbackIssue{}))
+}
+
+func Test_fold(t *testing.T) {
+	t.Parallel()
+	t.Run("設定に無い分類を1行に足し合わせ、名前を出さない", func(t *testing.T) {
+		t.Parallel()
+		rows := fold([]categoryRow{
+			{name: "feedback/tooling", open: 1, total: 1},
+			{name: "feedback/x /home/user | a", total: 2, measured: 1},
+			{name: "feedback/other", open: 1, total: 1, waiting: 1},
+			{name: uncategorized, total: 1},
+		}, weeklyConfig)
+		assert.Equal(t, []categoryRow{
+			{name: unknownCategory, open: 1, total: 3, measured: 1, waiting: 1},
+			{name: "feedback/tooling", open: 1, total: 1},
+			{name: uncategorized, total: 1},
+		}, rows)
+	})
+	t.Run("別の未知の分類どうしを再発と数えない", func(t *testing.T) {
+		t.Parallel()
+		issues := parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/a"), issueJSON(2, 1, -1, "feedback", "feedback/b"))
+		rows := fold(aggregate(issues, t0.AddDate(0, 0, 20)), weeklyConfig)
+		require.Len(t, rows, 1)
+		assert.Equal(t, categoryRow{name: unknownCategory, open: 1, total: 2, measured: 1}, rows[0])
+	})
 }
 
 func Test_renderWeekly(t *testing.T) {
@@ -162,4 +184,15 @@ func Test_renderWeekly(t *testing.T) {
 	out := renderWeekly([]categoryRow{{name: "feedback/ci", open: 1, total: 3, measured: 2, recurred: 1, waiting: 1}})
 	assert.Contains(t, out, "| feedback/ci | 1 | 3 | 2 | 1 | 1 |\n")
 	assert.Contains(t, renderWeekly(nil), "0件")
+}
+
+func Test_sortRows(t *testing.T) {
+	t.Parallel()
+	rows := []categoryRow{{name: "b", total: 1}, {name: "a", total: 1}, {name: "c", total: 2}, {name: "d", open: 1}}
+	sortRows(rows)
+	var names []string
+	for _, r := range rows {
+		names = append(names, r.name)
+	}
+	assert.Equal(t, []string{"d", "c", "a", "b"}, names, "未解決・合計の多い順、同じなら名前の順")
 }

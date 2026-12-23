@@ -127,6 +127,9 @@ func countLine(c *counts, l transcriptLine) error {
 	if l.Type != "user" && l.Type != "assistant" {
 		return nil
 	}
+	if raw := strings.TrimSpace(string(l.Message.Content)); raw == "" || raw == "null" {
+		return xerrors.Wrap(errTranscript, "content の無い行があります")
+	}
 	if json.Unmarshal(l.Message.Content, &text) != nil {
 		if err := json.Unmarshal(l.Message.Content, &blocks); err != nil {
 			return xerrors.Wrap(errTranscript, "content を解釈できない行があります")

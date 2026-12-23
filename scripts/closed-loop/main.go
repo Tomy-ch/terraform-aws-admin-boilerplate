@@ -59,7 +59,12 @@ func run(args []string, st closedloop.Store, r runFunc, getenv func(string) stri
 	}
 	cfg, err := closedloop.LoadConfig(st.Repo)
 	if err != nil {
-		fmt.Fprintf(out, "closed-loop: %v\n", err)
+		if args[0] == "weekly" {
+			// 週次の出力は Job Summary に載るので、設定の値を含む文言を出さない。
+			fmt.Fprintf(out, "closed-loop: %s（%s）\n", closedloop.ErrConfig.Error(), closedloop.ConfigFile)
+		} else {
+			fmt.Fprintf(out, "closed-loop: %v\n", err)
+		}
 		return 1
 	}
 	if args[0] == "weekly" {

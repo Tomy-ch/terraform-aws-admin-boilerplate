@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/closedloop"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -49,9 +51,8 @@ const (
 	lockFile  = "send.lock"
 	// ghHost は、送り先のホスト。gh の --repo と --hostname にいつも明示し、GH_HOST などの環境で宛先が変わらないようにする。
 	ghHost = "github.com"
-	// recentLimit は、sending の窓の Issue を探すときに読む、送り先の最近の Issue の件数。上限まで返って見つからなければ、
-	// 作ったかを確かめられないものとして作り直さない。
-	recentLimit = 200
+	// retryWindow は、打刻が無く transcript を読めない Claude の窓を、次の回まで待つ間。過ぎたら送らずに empty とする。
+	retryWindow = 7 * 24 * time.Hour
 )
 
 type indexEntry struct {
@@ -103,8 +104,9 @@ const (
 )
 
 // decide は、summary をどう扱うかを決めます。打刻が無く件数が分かって活動も無い窓は empty。打刻が無く Claude の
-// transcript を読めなかった窓は、読めるようになる次の回まで待つ。Codex の窓は件数を数えないので、打刻が無ければ empty。
-func decide(s summary) verdict {
+// transcript を読めなかった窓は、閉じてから retryWindow の間は次の回まで待ち、過ぎたら empty。Codex の窓は件数を
+// 数えないので、打刻が無ければ empty。
+func decide(s summary, sinceClose time.Duration) verdict {
 	if len(s.marks) > 0 {
 		return sendIt
 	}
@@ -114,7 +116,7 @@ func decide(s summary) verdict {
 		}
 		return recordEmpty
 	}
-	if s.agent == "claude" {
+	if s.agent == "claude" && sinceClose < retryWindow {
 		return retryLater
 	}
 	return recordEmpty
@@ -132,7 +134,7 @@ func report(st closedloop.Store, cfg closedloop.Config, out io.Writer) error {
 	}
 	for _, w := range pending(ws, idx) {
 		s := summarize(w, cfg)
-		if decide(s) != sendIt {
+		if decide(s, st.Now().Sub(time.UnixMilli(w.Closed))) != sendIt {
 			continue
 		}
 		title, body := render(s, cfg)
@@ -199,6 +201,7 @@ func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer
 }
 
 // one は、窓 id を凍結してから1件送ります。凍結した後の窓は resume で伸びないので、送った本文と窓が食い違わない。
+// sending のまま残った窓は、何を送るかを決める前に、作った Issue が在るかを先に確かめる。
 func (sd sender) one(id string) error {
 	w, err := sd.st.Freeze(id)
 	if xerrors.Is(err, closedloop.ErrOpen) {
@@ -207,8 +210,17 @@ func (sd sender) one(id string) error {
 	if err != nil {
 		return err
 	}
+	if sd.idx[id].State == stateSending {
+		n, err := findIssue(sd.run, sd.repo, id, w.Closed)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return sd.record(id, indexEntry{State: stateSent, Issue: n})
+		}
+	}
 	s := summarize(w, sd.cfg)
-	switch decide(s) {
+	switch decide(s, sd.st.Now().Sub(time.UnixMilli(w.Closed))) {
 	case recordEmpty:
 		return sd.record(id, indexEntry{State: stateEmpty})
 	case retryLater:
@@ -217,15 +229,6 @@ func (sd sender) one(id string) error {
 	title, body := render(s, sd.cfg)
 	if err := validate(title, body); err != nil {
 		return xerrors.Wrapf(err, "%s", id)
-	}
-	if sd.idx[id].State == stateSending {
-		n, err := findIssue(sd.run, sd.repo, id)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			return sd.record(id, indexEntry{State: stateSent, Issue: n})
-		}
 	}
 	if err := sd.record(id, indexEntry{State: stateSending}); err != nil {
 		return err
@@ -275,33 +278,41 @@ func existingLabels(run runFunc, repo string, cfg closedloop.Config) []string {
 // marker は、窓 id の Issue の本文の先頭の識別行です。
 func marker(id string) string { return "<!-- closed-loop window=" + id + " -->" }
 
-// findIssue は、送り先の最近の Issue のうち、本文に窓 id の識別行をちょうど1行として持つものの番号を返します。label には
-// 頼らない（人が外せる）。見つからず、読んだ件数が上限に達していれば、作ったかを確かめられないので errUnknown です。
-func findIssue(run runFunc, repo, id string) (int, error) {
-	out, err := run(nil, "gh", "issue", "list", "--repo", ghRepo(repo), "--state", "all",
-		"--limit", strconv.Itoa(recentLimit), "--json", "number,body")
+// findIssue は、窓が閉じた時刻より後に更新された送り先の Issue をすべて読み、本文に窓 id の識別行をちょうど1行として
+// 持つものの番号を返します。窓の Issue は窓が閉じた後に作るので、この範囲に必ず入る。label には頼らない（人が外せる）。
+// 読み切れないか、一致した Issue の番号が無ければ、作ったかを確かめられないので errUnknown です。
+func findIssue(run runFunc, repo, id string, closedMs int64) (int, error) {
+	since := time.UnixMilli(closedMs).UTC().Format(time.RFC3339)
+	path := "repos/" + repo + "/issues?state=all&per_page=100&since=" + url.QueryEscape(since)
+	out, err := run(nil, "gh", "api", "--hostname", ghHost, "--paginate", path, "--jq", ".[] | {number, body}")
 	if err != nil {
-		return 0, xerrors.Wrapf(errUnknown, "%s: 最近の Issue を読めません", id)
+		return 0, xerrors.Wrapf(errUnknown, "%s: 送り先の Issue を読めません", id)
 	}
-	var is []struct {
-		Number int    `json:"number"`
-		Body   string `json:"body"`
-	}
-	if err := json.Unmarshal(out, &is); err != nil || is == nil {
-		return 0, xerrors.Wrapf(errUnknown, "%s: 最近の Issue を配列として解釈できません", id)
-	}
-	for _, i := range is {
-		if slices.Contains(strings.Split(i.Body, "\n"), marker(id)) {
-			if i.Number < 1 {
-				return 0, xerrors.Wrapf(errUnknown, "%s: 見つけた Issue の番号がありません", id)
-			}
-			return i.Number, nil
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var i *struct {
+			Number int     `json:"number"`
+			Body   *string `json:"body"`
 		}
+		err := dec.Decode(&i)
+		if err == io.EOF {
+			return 0, nil
+		}
+		if err != nil || i == nil {
+			return 0, xerrors.Wrapf(errUnknown, "%s: 送り先の Issue を解釈できません", id)
+		}
+		if i.Body == nil {
+			continue
+		}
+		lines := strings.Split(strings.ReplaceAll(*i.Body, "\r\n", "\n"), "\n")
+		if !slices.Contains(lines, marker(id)) {
+			continue
+		}
+		if i.Number < 1 {
+			return 0, xerrors.Wrapf(errUnknown, "%s: 見つけた Issue の番号がありません", id)
+		}
+		return i.Number, nil
 	}
-	if len(is) >= recentLimit {
-		return 0, xerrors.Wrapf(errUnknown, "%s: 最近の %d 件に見つかりません", id, recentLimit)
-	}
-	return 0, nil
 }
 
 // issueNumber は、gh issue create が出す URL が送り先の Issue を指すことを確かめ、番号を返します。

@@ -113,7 +113,7 @@ type fakeGH struct {
 	origin    string
 	authFail  bool
 	labels    []string
-	issues    []map[string]any // findIssue が読む最近の Issue（number と body）
+	issues    []map[string]any // findIssue が読む、窓が閉じた後に更新された Issue（number と body）
 	recentErr bool
 	createErr bool
 	createdN  int
@@ -121,7 +121,7 @@ type fakeGH struct {
 	entered   chan struct{} // nil でなければ、gh issue create に入ったときに1度だけ知らせる
 	gate      chan struct{} // nil でなければ、gh issue create はこれが閉じるまで待つ
 	upstream  string        // git remote get-url upstream の応答（origin と取り違えないことを確かめる）
-	recent    string        // 空でなければ、findIssue が読む最近の Issue の応答をこの字面にする
+	recent    string        // 空でなければ、findIssue が読む Issue の応答をこの字面にする
 	list      string        // weekly が読む gh issue list の応答
 	listFail  bool
 }
@@ -147,6 +147,24 @@ func (f *fakeGH) run(stdin []byte, name string, args ...string) ([]byte, error) 
 			return nil, errors.New("not logged in")
 		}
 		return nil, nil
+	case name == "gh" && args[0] == "api" && slices.Contains(args, "--paginate"):
+		if f.recentErr {
+			return nil, errors.New("api failed")
+		}
+		if f.recent != "" {
+			return []byte(f.recent), nil
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var b strings.Builder
+		for _, i := range f.issues {
+			data, err := json.Marshal(i)
+			if err != nil {
+				return nil, err
+			}
+			b.Write(append(data, '\n'))
+		}
+		return []byte(b.String()), nil
 	case name == "gh" && args[0] == "api":
 		for _, l := range f.labels {
 			if strings.HasSuffix(args[3], "/labels/"+url.PathEscape(l)) {
@@ -159,19 +177,6 @@ func (f *fakeGH) run(stdin []byte, name string, args ...string) ([]byte, error) 
 			return nil, errors.New("list failed")
 		}
 		return []byte(f.list), nil
-	case key == "gh issue list":
-		if f.recentErr {
-			return nil, errors.New("list failed")
-		}
-		if f.recent != "" {
-			return []byte(f.recent), nil
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if f.issues == nil {
-			return []byte("[]"), nil
-		}
-		return json.Marshal(f.issues)
 	case key == "gh issue create":
 		if f.entered != nil {
 			f.entered <- struct{}{}
