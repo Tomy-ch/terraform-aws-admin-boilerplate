@@ -37,8 +37,8 @@ make graphify-fetch GRAPHIFY_BRANCH=release/v1.0.0   # 取得元を明示する�
 手元の変更を含めて問うなら、手元で作る。
 
 ```sh
-make graphify                      # RUNNER_MODE=container（既定）—— python_tools のコンテナで実行
-make graphify RUNNER_MODE=host     # ホストの uv と Python で、lockfile から tmp/python-tools/venv へ同期して実行
+make ai-graphify                      # RUNNER_MODE=container（既定）—— python_tools のコンテナで実行
+make ai-graphify RUNNER_MODE=host     # ホストの uv と Python で、lockfile から tmp/python-tools/venv へ同期して実行
 ```
 
 - 入力はリポジトリ全体で、`.gitignore` が外すもの（`tmp/` ほか）は読まない。

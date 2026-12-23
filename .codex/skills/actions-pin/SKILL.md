@@ -137,13 +137,13 @@ make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>   # the parsed exclusion d
 
 **Watch the lockfile diff for a re-pointed tag.** A moving major tag (`# v6`) legitimately advances to a new SHA. An **exact** comment tag (`# v4.1.0`) must not: if `resolve` gives an exact tag a different SHA than the lockfile already recorded, the version reference stayed the same while the code underneath it changed. That is tag re-pointing, the shape of the `tj-actions/changed-files` compromise, and it is a security event rather than a pin refresh. Stop, do not `apply`, and triage it (`$supply-chain-triage`, baseline = the lockfile's previous SHA) before applying the new SHA to any reference — the old and new SHAs are what make an upstream report actionable. If `resolve` aborts with `ref "vN" が見つかりません`, the moving-major tag does not exist — that action should have been a step-2 exact pin; fix and re-run.
 
-If the resolved set includes a SHA refresh the user did not approve, show the additional change and wait for their decision. After checking the lockfile diff, run `make pin-actions-apply`.
+If the resolved set includes a SHA refresh the user did not approve, show the additional change and wait for their decision. After checking the lockfile diff, run `make ai-pin-actions-apply`.
 
 ### 8. Verify
 
 ```sh
-make pin-actions-check     # pins match lockfile
-make actions-lint          # actionlint over workflows
+make ai-pin-actions-check     # pins match lockfile
+make ai-actions-lint          # actionlint over workflows
 ```
 
 Report OK / FAIL per command. Do NOT auto-roll-back on failure — the user decides.
@@ -191,7 +191,7 @@ Confirm before reporting completion:
 - [ ] Any `resolve` quarantine note on a tag whose release looked aged recognized as the commit-date gate firing, not an error
 - [ ] Plan (bumps / step-backs / holds with reasons, with any triage band) presented and confirmed by the user
 - [ ] Comment tags edited only for approved bumps; held / unchanged actions left untouched
-- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make pin-actions-apply` run
-- [ ] `make pin-actions-check` + `make actions-lint` run and reported
+- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make ai-pin-actions-apply` run
+- [ ] `make ai-pin-actions-check` + `make ai-actions-lint` run and reported
 - [ ] Exact-version step-back pins introduced are listed for later revisit
 - [ ] No commit / stage / push performed

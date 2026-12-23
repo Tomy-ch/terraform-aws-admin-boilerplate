@@ -122,7 +122,7 @@ A short prose section calling out:
 
 ## Step 7. Verify with Markdown Lint (only when `--output=file`)
 
-For file output, pass the confirmed output path as the single `MD_GLOBS` value to `make md-fix` and then `make md-lint`. Read the full result, correct remaining violations in the report and repeat until lint passes. Report unexpected side effects.
+For file output, pass the confirmed output path as the single `MD_GLOBS` value to `make ai-md-fix` and then `make ai-md-lint`. Read the full result, correct remaining violations in the report and repeat until lint passes. Report unexpected side effects.
 
 When `--output=inline`, skip this step (no file was written).
 
@@ -145,5 +145,5 @@ Before reporting completion, confirm:
 - [ ] Dependencies detected per the documented rules (self-refs excluded; broken edges recorded)
 - [ ] Report contains Summary, Inventory Tables, Dependency Graph (Mermaid), Notes
 - [ ] Standalone entries appear as isolated nodes in the graph
-- [ ] If `--output=file`, the file was written and `make md-lint` exits cleanly
+- [ ] If `--output=file`, the file was written and `make ai-md-lint` exits cleanly
 - [ ] If `--output=file`, no other path outside the confirmed output was modified
