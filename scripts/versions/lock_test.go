@@ -487,6 +487,61 @@ func Test_unchanged(t *testing.T) {
 	require.ErrorIs(t, unchanged(filepath.Join(dir, "none"), []byte("x")), errLockStale, "在ったはずのファイルが無い")
 }
 
+func Test_lockFile(t *testing.T) {
+	t.Parallel()
+
+	open := func(t *testing.T, p string) *os.File {
+		t.Helper()
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600)
+		require.NoError(t, err)
+
+		return f
+	}
+
+	// fork の子が継いだ fd を、同じ open file description を指す dup で置き換えて作る。
+	t.Run("同じ open file description の fd がほかに開いていても、外した後は取り直せる", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "a.lock")
+		f := open(t, p)
+		unlock, err := lockFile(f)
+		require.NoError(t, err)
+		inherited, err := syscall.Dup(int(f.Fd()))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = syscall.Close(inherited) })
+
+		unlock()
+
+		again, err := lockExclusive(p)
+		require.NoError(t, err, "継いだ fd が残っていても排他は外れている")
+		again()
+	})
+
+	t.Run("ほかが持っていれば errLockBusy", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "a.lock")
+		held, err := lockExclusive(p)
+		require.NoError(t, err)
+		t.Cleanup(held)
+		f := open(t, p)
+		t.Cleanup(func() { _ = f.Close() })
+
+		_, err = lockFile(f)
+
+		require.ErrorIs(t, err, errLockBusy)
+	})
+
+	t.Run("閉じた f は errLockBusy でないエラー", func(t *testing.T) {
+		t.Parallel()
+		f := open(t, filepath.Join(t.TempDir(), "a.lock"))
+		require.NoError(t, f.Close())
+
+		_, err := lockFile(f)
+
+		require.Error(t, err)
+		require.NotErrorIs(t, err, errLockBusy)
+	})
+}
+
 func Test_lockExclusive(t *testing.T) {
 	t.Parallel()
 	p := filepath.Join(t.TempDir(), "a.lock")

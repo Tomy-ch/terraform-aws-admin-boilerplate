@@ -189,16 +189,35 @@ func lockExclusive(path string) (func(), error) {
 	if err != nil {
 		return nil, xerrors.Wrap(err, path)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	unlock, err := lockFile(f)
+	if err != nil {
 		_ = f.Close()
-		if xerrors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errLockBusy
+		if xerrors.Is(err, errLockBusy) {
+			return nil, err
 		}
 
 		return nil, xerrors.Wrap(err, path)
 	}
 
-	return func() { _ = f.Close() }, nil
+	return unlock, nil
+}
+
+// lockFile は開いた f に排他の flock を取り、外して f を閉じる関数を返します。ほかが持っていれば errLockBusy です。
+func lockFile(f *os.File) (func(), error) {
+	fd := int(f.Fd())
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if xerrors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errLockBusy
+		}
+
+		return nil, err
+	}
+
+	return func() {
+		// Close だけでは、fd を継いだ fork の子が exec するまで同じ open file description を持ち、flock が残る。
+		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
 }
 
 // unchanged は、path の中身が want のままかを確かめます。want が nil なら、path が無いままであることを確かめます。
