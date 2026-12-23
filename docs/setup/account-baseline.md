@@ -86,7 +86,6 @@ v1.0.0 まで、所有者は手元の入口（`make local-bpa-reimport-<env> REG
 ### 3.6 既定の VPC を一度だけ消す
 
 各アカウントの、既定で有効な全リージョン（`usecases/account-baseline` の module `regional_controls` の `regions` が引く集合）の既定の VPC を、依存の無いものだけ一度だけ消す（[account-baseline/ADR-0105](../../usecases/account-baseline/docs/adr/0105-no-default-vpc.md) 決定2、[ADR-0601](../adr/0601-change-delivery-path.md) 決定11 の例外）。所有者が行う。メンバーアカウントでは、立ち上げの間（[`member-bootstrap.md`](member-bootstrap.md) の 3.3 の6）に、そのアカウントの break-glass の role の profile で行い、使った日と目的を Pull Request に書く。使うリージョンの外への要求を SCP が拒み、例外になる人の主体は、立ち上げの中のアカウントの break-glass の role だけである（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) 決定9）。
-v1.0.0 までは、立ち上げを閉じたアカウントの break-glass の role も例外である。 <!-- v1.0.0 で削除: #141 -->
 管理アカウントでは、EC2 に書ける profile で行う。
 
 1. 確かめだけを打ち、リージョンごとに「無い」「消す」「書かない（依存の数）」「読めない」を見る。この入口は書かない
