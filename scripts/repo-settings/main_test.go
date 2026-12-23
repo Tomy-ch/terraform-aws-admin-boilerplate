@@ -167,6 +167,9 @@ func Test_run(t *testing.T) {
 		{"drift に -only を渡せば usage で失敗する", []string{"drift", "-repo=o/r", "-only", "ruleset"}},
 		{"source に -base が無ければ usage で失敗する", []string{"source", "-default", "release/v1"}},
 		{"source に -env を渡せば usage で失敗する", []string{"source", "-base", "main", "-env", "x"}},
+		{"merge-source に -base を渡せば usage で失敗する", []string{"merge-source", "-repo=o/r", "-pr", "1", "-head", "x", "-base", "main"}},
+		{"merged-reporters に -env を渡せば usage で失敗する", []string{"merged-reporters", "-repo=o/r", "-pr", "1", "-head", "x", "-env", "x"}},
+		{"source に -pr を渡せば usage で失敗する", []string{"source", "-base", "main", "-pr", "1"}},
 		{"deploy-branch に -env が無ければ usage で失敗する", []string{"deploy-branch"}},
 		{"deploy-branch に -base を渡せば usage で失敗する", []string{"deploy-branch", "-env", "x", "-base", "main"}},
 		{"create-labels に -env を渡せば usage で失敗する", []string{"create-labels", "-repo=o/r", "-env", "x"}},
@@ -283,15 +286,36 @@ func Test_run(t *testing.T) {
 		gitT(t, root, "commit", "-q", "-m", "evil")
 		evil := gitT(t, root, "rev-parse", "HEAD")
 
+		f, c := newFakeGitHub(t, lineRoutes(t, "release/v1", head, lineRun{}))
 		var out bytes.Buffer
-		require.NoError(t, run([]string{"source", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), githubClient{}, &out))
+		require.NoError(t, run([]string{"source", "-repo=o/r", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), c, &out))
 		assert.Contains(t, out.String(), "release/v1 から到達でき")
-		err := run([]string{"source", "-base", "main", "-base-sha", base, "-head-sha", evil, "-default", "release/v1"}, fixedWD(root), githubClient{}, &bytes.Buffer{})
+		assert.Positive(t, requestCount(f), "線の検証の run を GitHub に問う")
+		err := run([]string{"source", "-repo=o/r", "-base", "main", "-base-sha", base, "-head-sha", evil, "-default", "release/v1"}, fixedWD(root), c, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSource)
+		err = run([]string{"source", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), c, &bytes.Buffer{})
+		require.ErrorIs(t, err, errNoRepo, "-repo が無ければ線の検証を読めない")
+	})
+	t.Run("merge-source と merged-reporters は -repo が無ければ errNoRepo", func(t *testing.T) {
+		t.Parallel()
+		for _, sub := range []string{"merge-source", "merged-reporters"} {
+			require.ErrorIs(t, run([]string{sub, "-pr", "1", "-head", strings.Repeat("a", 40)}, fixedWD(t.TempDir()), githubClient{token: "t"}, &bytes.Buffer{}), errNoRepo)
+		}
+	})
+	t.Run("merge-source と merged-reporters は -pr と -head を受け付け、Pull Request の読み取りまで届く", func(t *testing.T) {
+		t.Parallel()
+		root := writeRepo(t, syncedCommon)
+		for _, sub := range []string{"merge-source", "merged-reporters"} {
+			f, c := newFakeGitHub(t, map[string]fakeResponse{})
+			err := run([]string{sub, "-repo=o/r", "-pr", "7", "-head", strings.Repeat("a", 40)}, fixedWD(root), c, &bytes.Buffer{})
+			require.Error(t, err)
+			require.NotEmpty(t, f.requests)
+			assert.Equal(t, "/repos/o/r/pulls/7", f.requests[0].target)
+		}
 	})
 	t.Run("usage はすべてのサブコマンドを名指す", func(t *testing.T) {
 		t.Parallel()
-		for _, sub := range []string{"apply", "check", "drift", "sync", "source", "deploy-branch", "delete-labels", "create-labels", "enable-workflows", "create-deploy-branch", "deploy-branch-exists", "delete-ruleset"} {
+		for _, sub := range []string{"apply", "check", "drift", "sync", "source", "merge-source", "merged-reporters", "deploy-branch", "delete-labels", "create-labels", "enable-workflows", "create-deploy-branch", "deploy-branch-exists", "delete-ruleset"} {
 			assert.Contains(t, errUsage.Error(), sub)
 		}
 	})
@@ -447,8 +471,11 @@ func Test_readDeclarations(t *testing.T) {
 			writeFile(t, root, "env/y/identity/main.tf", strings.Replace(identityRootFixture, `"x"`, `"y"`, 1))
 		}, errEnvironmentMismatch},
 		{"deployment-identity の env にデプロイブランチが無ければ失敗する", func(root string) {
-			writeFile(t, root, branchesFile, `{"deploy": [{"branch": "main", "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`)
+			writeFile(t, root, branchesFile, strings.Replace(branchesFixture, `"env": "x"`, `"env": "y"`, 1))
 		}, errDeployMismatch},
+		{"env を持たないデプロイブランチがあれば宣言の検査で失敗する", func(root string) {
+			writeFile(t, root, branchesFile, strings.Replace(branchesFixture, `"release_base": true}`, `"release_base": true}, {"branch": "tools"}`, 1))
+		}, errDeclaration},
 		{"deployment-identity を呼ぶ root が無ければ失敗する", func(root string) {
 			testenv.RemoveUnder(t, root, "env")
 		}, os.ErrNotExist},

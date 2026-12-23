@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -75,16 +73,17 @@ type sourceRequest struct {
 }
 
 // checkSource は、Pull Request の head の commit をデプロイブランチ base へ入れてよいかを決めます（ADR-0603 決定31）。
-// base が env を持つデプロイブランチでなければ対象外として成功する。そうなら次をすべて要求する。
+// base がデプロイブランチでなければ対象外として成功する。そうなら次をすべて要求する。
 //
 //   - デフォルトブランチがデプロイブランチでなく、その entry の from の線のどれかである
 //   - head が origin/<デフォルトブランチ> の祖先である
 //   - base と head の merge の結果の木が、衝突せず head の木と一致する
+//   - head に、デフォルトブランチへの push で起動した線の検証の成功がある（verify。[verifyLine]）
 //
 // head のブランチ名とリポジトリは見ない（理由は ADR-0603 決定31）。
-// 宣言は root（base の commit を取り出した木）のものを読む。
-func checkSource(root string, req sourceRequest, ops gitOps, out io.Writer) error {
-	b, err := branchdecl.Read(filepath.Join(root, branchesFile))
+// 宣言は root（base の commit を取り出した木）のものを読み、env を持たないデプロイブランチがあれば失敗する（決定36）。
+func checkSource(root string, req sourceRequest, ops gitOps, verify lineVerifier, out io.Writer) error {
+	b, err := readBranches(root)
 	if err != nil {
 		return err
 	}
@@ -128,13 +127,17 @@ func checkSource(root string, req sourceRequest, ops gitOps, out io.Writer) erro
 		return xerrors.Wrapf(errSource, "merge の結果の木が %s の木と一致しません。%s が %s に無い変更を持ちます",
 			req.headSHA[:7], d.Branch, req.def)
 	}
-	fmt.Fprintf(out, "✅ %s: %s は %s から到達でき、%s へ merge した木が一致します\n", toolName, req.headSHA[:7], req.def, d.Branch)
+	if err := verify(req.def, req.headSHA); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "✅ %s: %s は %s から到達でき、%s へ merge した木が一致し、%s への push の線の検証が成功しています\n",
+		toolName, req.headSHA[:7], req.def, d.Branch, req.def)
 	return nil
 }
 
 // deployBranch は、env のデプロイブランチの名前を1行で書きます。人の手順の入口が、宣言から名前を得るのに使う。
 func deployBranch(root, env string, out io.Writer) error {
-	b, err := branchdecl.Read(filepath.Join(root, branchesFile))
+	b, err := readBranches(root)
 	if err != nil {
 		return err
 	}

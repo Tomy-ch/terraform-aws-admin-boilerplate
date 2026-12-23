@@ -1289,14 +1289,26 @@ func planJudgeFindings(decl checksdecl.Decl, checksPath string, docs []wfDoc, do
 	return findings
 }
 
-// sourceEnv は、出所の検査の step の env に渡す値。make deploy-source-check がこの4つを読み、BASE_REF が env を持つ
-// デプロイブランチでなければ「対象外」として成功する（scripts/repo-settings の source）。Pull Request の値の
-// ほかを渡すと、検査しないまま成功しうる。
-var sourceEnv = map[string]string{
-	"BASE_REF":       "${{ github.base_ref }}",
-	"BASE_SHA":       "${{ github.event.pull_request.base.sha }}",
-	"HEAD_SHA":       "${{ github.event.pull_request.head.sha }}",
-	"DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+// sourceEnv は、出所の検査の step の env に渡す値。make deploy-source-check がこの5つを読み、BASE_REF がデプロイ
+// ブランチでなければ「対象外」として成功する（scripts/repo-settings の source）。Pull Request の値の
+// ほかを渡すと、検査しないまま成功しうる。GH_TOKEN は、線の検証の run を読むため（ADR-0603 決定31）。書き方は orderEnv と同じ
+// `名前: 値` の行。
+var sourceEnv = envOfLines([]string{
+	"GH_TOKEN: ${{ github.token }}",
+	"BASE_REF: ${{ github.base_ref }}",
+	"BASE_SHA: ${{ github.event.pull_request.base.sha }}",
+	"HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
+	"DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}",
+})
+
+// envOfLines は、`名前: 値` の行を名前 → 値へ読みます。
+func envOfLines(lines []string) map[string]string {
+	out := make(map[string]string, len(lines))
+	for _, l := range lines {
+		k, v, _ := strings.Cut(l, ": ")
+		out[k] = v
+	}
+	return out
 }
 
 // sourceEnvFindings は、出所の検査の step の env が [sourceEnv] とちょうど一致することを検査します。

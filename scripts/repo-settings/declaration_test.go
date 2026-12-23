@@ -277,26 +277,65 @@ func Test_requiredDeployFrom(t *testing.T) {
 	}
 }
 
-func Test_deployNamesByEnv(t *testing.T) {
+func Test_envDeployNames(t *testing.T) {
 	t.Parallel()
-
-	b := branches{Deploy: []branchdecl.DeployBranch{
-		{Branch: "admin", Env: "admin"}, {Branch: "production"}, {Branch: "security", Env: "security"}, {Branch: "develop"},
-	}}
 
 	t.Run("env を持つデプロイブランチを宣言の順に返す", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"admin", "security"}, deployNamesByEnv(b, true))
-	})
-
-	t.Run("env を持たないデプロイブランチを宣言の順に返す", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, []string{"production", "develop"}, deployNamesByEnv(b, false))
+		b := branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "admin", Env: "admin"}, {Branch: "production"}, {Branch: "security", Env: "security"},
+		}}
+		assert.Equal(t, []string{"admin", "security"}, envDeployNames(b))
 	})
 
 	t.Run("当たるものが無ければ空を返す", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, deployNamesByEnv(branches{Deploy: []branchdecl.DeployBranch{{Branch: "production"}}}, true))
+		assert.Empty(t, envDeployNames(branches{Deploy: []branchdecl.DeployBranch{{Branch: "production"}}}))
+	})
+}
+
+func Test_checkDeployHasEnv(t *testing.T) {
+	t.Parallel()
+
+	t.Run("デプロイブランチがどれも env を持てば通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkDeployHasEnv(branches{Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "production", Env: "prd"}}}))
+	})
+
+	t.Run("env を持たないデプロイブランチが1つでもあれば、その名前を挙げて落とす", func(t *testing.T) {
+		t.Parallel()
+		err := checkDeployHasEnv(branches{Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "production"}}})
+		require.ErrorIs(t, err, errDeclaration)
+		assert.Contains(t, err.Error(), "デプロイブランチ production が env を持ちません")
+	})
+}
+
+func Test_readBranches(t *testing.T) {
+	t.Parallel()
+
+	t.Run("デプロイブランチがどれも env を持つ宣言を読む", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeFile(t, root, branchesFile, sourceBranches)
+		b, err := readBranches(root)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"admin", "production"}, b.DeployNames())
+	})
+
+	t.Run("env を持たないデプロイブランチがあれば宣言の検査で落とす", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeFile(t, root, branchesFile, strings.Replace(sourceBranches, `{"branch": "admin", "env": "admin", "from": ["release/"]}, `, `{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "tools"}, `, 1))
+		_, err := readBranches(root)
+		require.ErrorIs(t, err, errDeclaration)
+		assert.Contains(t, err.Error(), branchesFile)
+		assert.Contains(t, err.Error(), "tools")
+	})
+
+	t.Run("宣言が無ければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, err := readBranches(t.TempDir())
+		require.Error(t, err)
 	})
 }
 
