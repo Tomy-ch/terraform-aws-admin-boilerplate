@@ -342,7 +342,7 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   同じ確かめを手元で取り直し、merge を確かめた head に固定する
   1. `git fetch origin` の後で `make promotion-source-check PR=<番号> HEAD=<SHA>` を打ち、0 のときだけ進む。成功すると、
      最後に merge のコマンドを出す
-  2. merge は、確かめた head に限って行う: `gh pr merge <番号> --merge --match-head-commit <SHA>`。head が動いていれば
+  2. merge は、確かめたリポジトリと head に限って行う: `gh pr merge <番号> --repo <owner/name> --merge --match-head-commit <SHA>`。head が動いていれば
      GitHub が merge を拒む
   3. merge の後に `git fetch origin` を打ち、`make promotion-reporter-check PR=<番号> HEAD=<SHA>` を打つ。期待（宛先・
      required の context・それを報告する workflow のファイル）は、作業ツリーではなく merge commit の第1親（merge の前の宛先の

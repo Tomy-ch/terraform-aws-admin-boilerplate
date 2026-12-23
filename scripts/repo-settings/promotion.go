@@ -120,7 +120,7 @@ func mergeSource(root string, c githubClient, repo, number, head string, ops git
 	if err := checkSource(root, sourceRequest{base: base, baseSHA: tip, headSHA: head, def: meta.DefaultBranch}, ops, verify, out); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "merge は、確かめた head に限って行う: gh pr merge %s --merge --match-head-commit %s\n", number, head)
+	fmt.Fprintf(out, "merge は、確かめたリポジトリと head に限って行う: gh pr merge %s --repo %s --merge --match-head-commit %s\n", number, repo, head)
 	return nil
 }
 
@@ -228,8 +228,9 @@ func mergedReporters(root string, c githubClient, repo, number, head string, ops
 var trustedFiles = []string{branchesFile, checksdecl.File}
 
 // trustedRoot は、手元の clone dir の commit sha の宣言（trustedFiles）と、workflowsDir の直下の workflow（git ls-tree を
-// 再帰せずに読んだ項目のうち、mode が 100644 か 100755（通常のファイルの blob）で、.yaml か .yml のもの）を、git の object から一時ディレクトリへ書き出し、その置き場と後片付けを返します。
-// 作業ツリーは読まない。object が無ければ（fetch していない）失敗する。
+// 再帰せずに読んだ項目のうち、mode が 100644 か 100755（通常のファイルの blob）で、.yaml か .yml のもの）を、git の object
+// から一時ディレクトリへ書き出し、その置き場と後片付けを返します。作業ツリーは読まない。object が無ければ（fetch していない）
+// 失敗する。大文字小文字だけが違う2つの path は、同じファイルへ書かれうるので失敗にし、既に在るファイルは上書きしない。
 func trustedRoot(run func(dir string, args ...string) (string, error), dir, sha string) (string, func(), error) {
 	if !sourceSHAFormat.MatchString(sha) {
 		return "", nil, xerrors.Wrapf(errSourceGit, "信頼する commit %q が完全な SHA ではありません", sha)
@@ -256,13 +257,22 @@ func trustedRoot(run func(dir string, args ...string) (string, error), dir, sha 
 		}
 		files[name] = f[2]
 	}
+	folded := map[string]string{}
+	for name := range files {
+		key := strings.ToLower(name)
+		if other, dup := folded[key]; dup {
+			cleanup()
+			return "", nil, xerrors.Wrapf(errSourceGit, "%s の %s と %s は大文字小文字を区別しないファイルシステムで同じファイルになります", sha, other, name)
+		}
+		folded[key] = name
+	}
 	for name, obj := range files {
 		body, err := run(dir, "cat-file", "blob", obj)
 		if err == nil {
 			err = os.MkdirAll(filepath.Join(out, filepath.Dir(name)), 0o750)
 		}
 		if err == nil {
-			err = os.WriteFile(filepath.Join(out, name), []byte(body), 0o600)
+			err = writeNew(filepath.Join(out, name), []byte(body))
 		}
 		if err != nil {
 			cleanup()
@@ -270,6 +280,16 @@ func trustedRoot(run func(dir string, args ...string) (string, error), dir, sha 
 		}
 	}
 	return out, cleanup, nil
+}
+
+// writeNew は、まだ無いファイル path を作って body を書きます。既に在れば上書きせずに失敗する。
+func writeNew(path string, body []byte) error {
+	f, err := os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(body)
+	return xerrors.Join(werr, f.Close())
 }
 
 // expectedReporters は、contexts の各々について、その名前の job を持つ workflow のファイルを root の .github/workflows から

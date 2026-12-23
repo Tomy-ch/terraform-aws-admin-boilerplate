@@ -147,7 +147,7 @@ func Test_mergeSource(t *testing.T) {
 		out, err := merge(t, mergeSourceRoutes(t, r.head, r.base), r.head)
 		require.NoError(t, err)
 		assert.Contains(t, out, "線の検証が成功しています")
-		assert.Contains(t, out, "gh pr merge 7 --merge --match-head-commit "+r.head, "merge を確かめた head に限る形を出す")
+		assert.Contains(t, out, "gh pr merge 7 --repo o/r --merge --match-head-commit "+r.head, "merge を確かめたリポジトリと head に限る形を出す")
 	})
 	t.Run("線の検証の run が無ければ失敗する", func(t *testing.T) {
 		t.Parallel()
@@ -547,6 +547,38 @@ func Test_trustedRoot(t *testing.T) {
 		require.ErrorIs(t, err, errSourceGit)
 		assert.False(t, called)
 	})
+	t.Run("通常のファイルの workflow は書き出し、.yaml の symlink（mode 120000）は書き出さない", func(t *testing.T) {
+		t.Parallel()
+		repoDir := t.TempDir()
+		gitT(t, repoDir, "init", "-q", "-b", "x")
+		writeReporterTree(t, repoDir)
+		require.NoError(t, os.Symlink("line-verify.yaml", filepath.Join(repoDir, workflowsDir, "link.yaml")))
+		gitT(t, repoDir, "add", "-A")
+		gitT(t, repoDir, "commit", "-q", "-m", "symlink")
+		require.Contains(t, gitT(t, repoDir, "ls-tree", "HEAD", "--", workflowsDir+"/link.yaml"), "120000", "fixture は symlink を commit している")
+		dir, cleanup, err := trustedRoot(git, repoDir, gitT(t, repoDir, "rev-parse", "HEAD"))
+		require.NoError(t, err)
+		t.Cleanup(cleanup)
+		assert.FileExists(t, filepath.Join(dir, workflowsDir, "line-verify.yaml"))
+		_, err = os.Lstat(filepath.Join(dir, workflowsDir, "link.yaml"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+	t.Run("大文字小文字だけが違う2つの workflow は、書き出す前に失敗する", func(t *testing.T) {
+		t.Parallel()
+		blob := strings.Repeat("b", 40)
+		var wrote []string
+		fake := func(_ string, args ...string) (string, error) {
+			if args[0] == "ls-tree" {
+				return "100644 blob " + blob + "\t" + workflowsDir + "/a.yaml\x00100644 blob " + blob + "\t" + workflowsDir + "/A.yaml\x00", nil
+			}
+			wrote = append(wrote, args[len(args)-1])
+			return "x", nil
+		}
+		_, _, err := trustedRoot(fake, t.TempDir(), strings.Repeat("c", 40))
+		require.ErrorIs(t, err, errSourceGit)
+		assert.Contains(t, err.Error(), "大文字小文字を区別しない")
+		assert.Empty(t, wrote, "object を1つも読まない")
+	})
 	t.Run("宣言の object が無ければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		bare := t.TempDir()
@@ -603,6 +635,28 @@ func Test_reportedName(t *testing.T) {
 			assert.Equal(t, want, reportedName(jobs[i]))
 		})
 	}
+}
+
+func Test_writeNew(t *testing.T) {
+	t.Parallel()
+
+	t.Run("無いファイルを作って書く", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "a.yaml")
+		require.NoError(t, writeNew(p, []byte("x")))
+		body, err := os.ReadFile(p)
+		require.NoError(t, err)
+		assert.Equal(t, "x", string(body))
+	})
+	t.Run("既に在るファイルは上書きせずに失敗する", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "a.yaml")
+		require.NoError(t, os.WriteFile(p, []byte("first"), 0o600))
+		require.ErrorIs(t, writeNew(p, []byte("second")), os.ErrExist)
+		body, err := os.ReadFile(p)
+		require.NoError(t, err)
+		assert.Equal(t, "first", string(body))
+	})
 }
 
 // editorconfig-checker-enable

@@ -233,6 +233,15 @@ func Test_verifyLine_readsAgain(t *testing.T) {
 		require.ErrorIs(t, err, ghactions.ErrAPI)
 		require.NotErrorIs(t, err, errLineVerify)
 	})
+	t.Run("成功した run が先に並んでも、後の記録の欠けた run を読んで読めない誤りにする", func(t *testing.T) {
+		t.Parallel()
+		routes := lineRoutes(t, testLine, testHead, lineRun{id: 11}, lineRun{id: 12})
+		routes["GET /repos/o/r/actions/runs/12"] = ok(dropField(t, routes["GET /repos/o/r/actions/runs/12"].body, "path"))
+		_, c := newFakeGitHub(t, routes)
+		err := githubLineVerifier(c, repo)(testLine, testHead)
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+		require.NotErrorIs(t, err, errLineVerify)
+	})
 }
 
 func Test_readRunDetail(t *testing.T) {

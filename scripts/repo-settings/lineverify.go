@@ -45,7 +45,8 @@ func githubLineVerifier(c githubClient, repo string) lineVerifier {
 // が完了して success であり、同じ attempt の job [contextLineGate] が success であることを確かめます。check の名前は見ない ——
 // 名前は、head の木の workflow の同じ名前の job でも満たせる（ADR-0603 決定31・38）。
 //
-// run が無いか、どれも成功と数えられなければ errLineVerify。一覧か記録を読み切れなければ [ghactions.ErrAPI]。
+// run が無いか、どれも成功と数えられなければ errLineVerify。一覧か、どれか1つの run の記録を読み切れなければ、ほかの run が
+// 成功していても [ghactions.ErrAPI]（すべての run を読んでから決める）。
 func verifyLine(a ghactions.API, line, sha string) error {
 	runs, err := ghactions.Runs(a, lineVerifyWorkflow, url.Values{"event": {"push"}, "branch": {line}, "head_sha": {sha}})
 	if err != nil {
@@ -55,15 +56,20 @@ func verifyLine(a ghactions.API, line, sha string) error {
 		return xerrors.Wrapf(errLineVerify, "%s への push の %s の run が %s にありません", line, lineVerifyPath, sha)
 	}
 	reasons := make([]string, 0, len(runs))
+	succeeded := false
 	for _, listed := range runs {
 		reason, err := lineRunFailure(a, listed, line, sha)
 		if err != nil {
 			return err
 		}
 		if reason == "" {
-			return nil
+			succeeded = true
+			continue
 		}
 		reasons = append(reasons, reason)
+	}
+	if succeeded {
+		return nil
 	}
 	return xerrors.Wrapf(errLineVerify, "%s", strings.Join(reasons, "; "))
 }
