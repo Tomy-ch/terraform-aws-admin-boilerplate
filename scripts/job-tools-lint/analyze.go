@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"terraform-aws-boilerplate/scripts/lib/shcall"
 
 	"terraform-aws-boilerplate/scripts/lib/checkset"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -128,7 +129,7 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 					env = map[string]string{}
 				}
 				for k, v := range c.Assigns {
-					if v == dynamicValue {
+					if v == shcall.DynamicValue {
 						return nil, xerrors.Wrapf(errCollect, "子の make の前置きの %s の値が字面で決まりません: %s", k, line)
 					}
 					env[k] = v

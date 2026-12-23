@@ -4,6 +4,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"terraform-aws-boilerplate/scripts/lib/shcall"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -73,7 +74,7 @@ func pathHasBin(c shCall) bool {
 		return false
 	}
 	first, rest, found := strings.Cut(p, ":")
-	if !found && rest == "" && c.Assigns["PATH"] == dynamicValue {
+	if !found && rest == "" && c.Assigns["PATH"] == shcall.DynamicValue {
 		return false // 先頭の要素が字面で決まらない
 	}
 	return strings.HasSuffix(path.Clean(first), "/"+scriptBinDir)

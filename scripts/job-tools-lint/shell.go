@@ -6,10 +6,9 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
+	"terraform-aws-boilerplate/scripts/lib/shcall"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
-
-var errShell = xerrors.New("shell を読めません")
 
 // shCall は、shell のコマンドの位置の1つの起動です。Words は引数を含む語の並びで、Literal[i] は Words[i] が字面で決まる
 // （変数・コマンド置換・算術を含まない）かを表します。Assigns は起動の前置きの代入です。Line は src の中の行（1始まり）。
@@ -39,145 +38,23 @@ func (c shCall) Name() string {
 // parseCalls は、src を bash として読み、コマンドの位置の起動をすべて返します。パイプの両辺、&&・||・; の後、case の枝、
 // 関数の本文、コマンド置換・プロセス置換の中を含みます。echo の引数などの語の中の文字列は、起動に数えません。
 func parseCalls(src string) ([]shCall, error) {
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+	parsed, err := shcall.Parse(src, syntax.LangBash)
 	if err != nil {
-		return nil, xerrors.Wrapf(errShell, "%v", err)
+		return nil, err
 	}
-	var calls []shCall
-	syntax.Walk(f, func(n syntax.Node) bool {
-		ce, ok := n.(*syntax.CallExpr)
-		if !ok || len(ce.Args) == 0 {
-			return true
+	calls := make([]shCall, 0, len(parsed))
+	for _, p := range parsed {
+		c := shCall{
+			Words: p.Words, Literal: p.Literal, Prefix: p.Prefix, Params: p.Params,
+			Assigns: p.Assigns, AssignPrefix: p.AssignPrefix, Line: p.Line,
 		}
-		c := shCall{Line: int(ce.Pos().Line())}
-		for _, w := range ce.Args {
-			s, lit := wordLiteral(w)
-			c.Words = append(c.Words, s)
-			c.Literal = append(c.Literal, lit)
-			c.Prefix = append(c.Prefix, wordPrefix(w))
-			c.Params = append(c.Params, wordParam(w))
+		for _, w := range p.Nodes {
 			c.Subst = append(c.Subst, len(w.Parts) == 1 && envUnsetSubst(w.Parts[0]))
 		}
-		for _, a := range ce.Assigns {
-			if c.Assigns == nil {
-				c.Assigns = map[string]string{}
-				c.AssignPrefix = map[string]string{}
-			}
-			v, prefix := "", ""
-			if a.Append {
-				// VAR+=値 の実値は、外の値に依る。
-				c.Assigns[a.Name.Value] = dynamicValue
-				c.AssignPrefix[a.Name.Value] = ""
-				continue
-			}
-			if a.Value != nil {
-				s, lit := wordLiteral(a.Value)
-				prefix = wordPrefix(a.Value)
-				if !lit {
-					s = dynamicValue
-				} else {
-					prefix = s
-				}
-				v = s
-			}
-			c.Assigns[a.Name.Value] = v
-			c.AssignPrefix[a.Name.Value] = prefix
-		}
 		calls = append(calls, c)
-		return true
-	})
+	}
+
 	return calls, nil
-}
-
-// dynamicValue は、字面で決まらない代入の値の印です。
-const dynamicValue = "\x00dynamic"
-
-// wordLiteral は、語が字面で決まるなら、引用を外した値と true を返します。
-func wordLiteral(w *syntax.Word) (string, bool) {
-	var b strings.Builder
-	for _, p := range w.Parts {
-		switch x := p.(type) {
-		case *syntax.Lit:
-			b.WriteString(x.Value)
-		case *syntax.SglQuoted:
-			b.WriteString(x.Value)
-		case *syntax.DblQuoted:
-			for _, q := range x.Parts {
-				switch y := q.(type) {
-				case *syntax.Lit:
-					b.WriteString(y.Value)
-				case *syntax.ParamExp:
-					if !isPWD(y) {
-						return "", false
-					}
-					b.WriteString("$PWD")
-				default:
-					return "", false
-				}
-			}
-		case *syntax.ParamExp:
-			if !isPWD(x) {
-				return "", false
-			}
-			b.WriteString("$PWD")
-		default:
-			return "", false
-		}
-	}
-	return b.String(), true
-}
-
-// isPWD は、$PWD をそのまま参照する形かを返します。作業ディレクトリからのパス（"$PWD/tmp/bin/<道具>"）は、字面で
-// 決まるものとして $PWD の字のまま読む。
-func isPWD(pe *syntax.ParamExp) bool {
-	return pe.Param != nil && pe.Param.Value == "PWD" && pe.Exp == nil && pe.Repl == nil && pe.Slice == nil &&
-		pe.Index == nil && !pe.Length && !pe.Excl
-}
-
-// wordPrefix は、語の先頭から、字面で決まる部分を返します。
-func wordPrefix(w *syntax.Word) string {
-	var b strings.Builder
-	for _, p := range w.Parts {
-		switch x := p.(type) {
-		case *syntax.Lit:
-			b.WriteString(x.Value)
-		case *syntax.SglQuoted:
-			b.WriteString(x.Value)
-		case *syntax.DblQuoted:
-			for _, q := range x.Parts {
-				l, ok := q.(*syntax.Lit)
-				if !ok {
-					return b.String()
-				}
-				b.WriteString(l.Value)
-			}
-		default:
-			return b.String()
-		}
-	}
-	return b.String()
-}
-
-// wordParam は、語がちょうど $N・$@・"$@"・"$N" のどれかなら、その名前を返します。
-func wordParam(w *syntax.Word) string {
-	parts := w.Parts
-	if len(parts) == 1 {
-		if dq, ok := parts[0].(*syntax.DblQuoted); ok {
-			parts = dq.Parts
-		}
-	}
-	if len(parts) != 1 {
-		return ""
-	}
-	pe, ok := parts[0].(*syntax.ParamExp)
-	if !ok || pe.Param == nil || pe.Exp != nil || pe.Repl != nil || pe.Slice != nil || pe.Index != nil || pe.Length || pe.Excl {
-		return ""
-	}
-	v := pe.Param.Value
-	if v == "@" || v == "*" || (len(v) == 1 && v[0] >= '0' && v[0] <= '9') {
-		return v
-	}
-	return ""
 }
 
 // envUnsetScript は、env の出力から AWS_ の名前の並びを env の -u の並びに書き換える sed の本文です
@@ -199,7 +76,7 @@ func envUnsetSubst(p syntax.WordPart) bool {
 	if !ok || len(left.Args) != 1 || len(left.Assigns) > 0 {
 		return false
 	}
-	if v, lit := wordLiteral(left.Args[0]); !lit || v != "env" {
+	if v, lit := shcall.WordLiteral(left.Args[0]); !lit || v != "env" {
 		return false
 	}
 	right, ok := bc.Y.Cmd.(*syntax.CallExpr)
@@ -208,7 +85,7 @@ func envUnsetSubst(p syntax.WordPart) bool {
 	}
 	var words []string
 	for _, a := range right.Args {
-		v, lit := wordLiteral(a)
+		v, lit := shcall.WordLiteral(a)
 		if !lit {
 			return false
 		}
@@ -263,7 +140,7 @@ func unwrapCallEnv(c shCall) (out shCall, wrapped []string, cleared bool, err er
 				return c, wrapped, cleared, nil
 			}
 			if strings.HasPrefix(c.Words[i], "-") {
-				return c, wrapped, cleared, xerrors.Wrapf(errShell, "command の option %s は読めません", c.Words[i])
+				return c, wrapped, cleared, xerrors.Wrapf(shcall.ErrShell, "command の option %s は読めません", c.Words[i])
 			}
 			wrapped = append(wrapped, "command")
 			c = c.from(i)
@@ -281,16 +158,16 @@ func unwrapCallEnv(c shCall) (out shCall, wrapped []string, cleared bool, err er
 					cleared = true
 				case !c.Literal[i] && envAssign.MatchString(c.Prefix[i]):
 					name, prefix, _ := strings.Cut(c.Prefix[i], "=")
-					assigns[name], prefixes[name] = dynamicValue, prefix
+					assigns[name], prefixes[name] = shcall.DynamicValue, prefix
 				case !c.Literal[i]:
-					return c, wrapped, cleared, xerrors.Wrapf(errShell, "env の語 %d が、option・代入・コマンドのどれか字面で決まりません", i)
+					return c, wrapped, cleared, xerrors.Wrapf(shcall.ErrShell, "env の語 %d が、option・代入・コマンドのどれか字面で決まりません", i)
 				case envAssign.MatchString(c.Words[i]):
 					name, value, _ := strings.Cut(c.Words[i], "=")
 					assigns[name], prefixes[name] = value, value
 				case c.Words[i] == "-i":
 					cleared = true
 				case strings.HasPrefix(c.Words[i], "-"):
-					return c, wrapped, cleared, xerrors.Wrapf(errShell, "env の option %s は読めません", c.Words[i])
+					return c, wrapped, cleared, xerrors.Wrapf(shcall.ErrShell, "env の option %s は読めません", c.Words[i])
 				default:
 					goto done
 				}
@@ -340,7 +217,7 @@ func queryWords(cmd string) ([]string, bool) {
 		if r.N == nil || r.N.Value != "2" || r.Op != syntax.RdrOut || r.Word == nil {
 			return nil, false
 		}
-		if w, ok := wordLiteral(r.Word); !ok || w != "/dev/null" {
+		if w, ok := shcall.WordLiteral(r.Word); !ok || w != "/dev/null" {
 			return nil, false
 		}
 	}
@@ -350,7 +227,7 @@ func queryWords(cmd string) ([]string, bool) {
 	}
 	words := make([]string, 0, len(ce.Args))
 	for _, w := range ce.Args {
-		v, ok := wordLiteral(w)
+		v, ok := shcall.WordLiteral(w)
 		if !ok || strings.Contains(v, "$PWD") {
 			return nil, false
 		}

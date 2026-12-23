@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"terraform-aws-boilerplate/scripts/lib/shcall"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -78,7 +79,7 @@ func stepMakes(p runPoint) ([]stepMake, error) {
 		}
 		inv := makeInvocation{Env: makeEnv(p.Env)}
 		for k, v := range c.Assigns {
-			if v == dynamicValue {
+			if v == shcall.DynamicValue {
 				return nil, xerrors.Wrapf(errMakeArgs, "%s: make の前置きの %s の値が字面で決まりません", where(), k)
 			}
 			inv.Env[k] = v
