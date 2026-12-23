@@ -110,7 +110,13 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	if err != nil {
 		return err
 	}
-	defer func() { err = xerrors.Join(err, unlock()) }()
+	defer func() {
+		unlockErr := unlock()
+		if err == nil && unlockErr != nil {
+			unlockErr = xerrors.Wrap(unlockErr, misetoml.LockFile+" は置き換え済みで、排他を外せませんでした")
+		}
+		err = xerrors.Join(err, unlockErr)
+	}()
 	dir, cleanup, err := workdir.Temp(parent, "mise-lock-")
 	if err != nil {
 		return xerrors.Wrap(err, parent)
