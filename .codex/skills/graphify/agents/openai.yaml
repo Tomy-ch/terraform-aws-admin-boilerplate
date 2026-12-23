@@ -1,0 +1,4 @@
+interface:
+  display_name: "Graphify"
+  short_description: "Terraform の知識グラフで定義や参照、module の依存をたどる"
+  default_prompt: "$graphify を使い、Terraform の構成をグラフにして、module の依存関係を元の .tf で確かめて説明して。"
