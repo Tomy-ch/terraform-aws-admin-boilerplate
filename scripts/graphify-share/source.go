@@ -325,6 +325,10 @@ func (g github) artifactID(ctx context.Context, runID int64) (int64, bool, error
 			return 0, false, xerrors.Wrap(errBadResponse, "artifact の一覧の total_count か artifacts が欠けています")
 		}
 
+		if *page.TotalCount < 0 {
+			return 0, false, xerrors.Wrapf(errBadResponse, "artifact の総数が負です（%d）", *page.TotalCount)
+		}
+
 		if total >= 0 && *page.TotalCount != total {
 			return 0, false, xerrors.Wrapf(errBadResponse, "頁の間で artifact の総数が変わりました（%d → %d）", total, *page.TotalCount)
 		}
@@ -332,6 +336,10 @@ func (g github) artifactID(ctx context.Context, runID int64) (int64, bool, error
 		total = *page.TotalCount
 
 		for _, a := range *page.Artifacts {
+			if a.ID <= 0 {
+				return 0, false, xerrors.Wrap(errBadResponse, "ID の無い artifact があります")
+			}
+
 			if seen[a.ID] {
 				return 0, false, xerrors.Wrapf(errBadResponse, "artifact %d を2回読みました", a.ID)
 			}
@@ -349,7 +357,7 @@ func (g github) artifactID(ctx context.Context, runID int64) (int64, bool, error
 	var ids []int64
 
 	for _, a := range all {
-		if a.Name == artifactName && !a.Expired && a.ID > 0 {
+		if a.Name == artifactName && !a.Expired {
 			ids = append(ids, a.ID)
 		}
 	}

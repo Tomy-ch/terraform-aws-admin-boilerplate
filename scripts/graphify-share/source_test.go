@@ -452,7 +452,6 @@ func Test_github_artifactID(t *testing.T) {
 			want: 7, wantOK: true,
 		},
 		"失効したものは数えない":     {out: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":true}]}`},
-		"ID の無いものは数えない":   {out: `{"total_count":1,"artifacts":[{"name":"graphify","expired":false}]}`},
 		"無ければ ok は false": {out: `{"total_count":0,"artifacts":[]}`},
 	}
 	for name, tc := range cases {
@@ -485,6 +484,8 @@ func Test_github_artifactID(t *testing.T) {
 		"頁の間で総数が変わる":               `{"total_count":2,"artifacts":[{"id":1,"name":"other","expired":false}]}` + "\n" + `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 		"同じ artifact を2回読む":        `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 		"正しい頁の後ろに余分な字句":            `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}]`,
+		"ID の無い artifact がある":      `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false},{"name":"graphify","expired":false}]}`,
+		"総数が負の頁の後に正しい頁":            `{"total_count":-1,"artifacts":[]}` + "\n" + `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 	}
 	for name, out := range bad {
 		t.Run(name+"は「無い」と言わずに落とす", func(t *testing.T) {
