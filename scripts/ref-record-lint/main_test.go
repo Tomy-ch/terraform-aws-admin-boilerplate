@@ -1517,3 +1517,92 @@ func Test_isLabel(t *testing.T) {
 		})
 	}
 }
+
+func Test_lineDiff(t *testing.T) {
+	t.Parallel()
+
+	t.Run("同じ集合なら空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, lineDiff(map[int]bool{3: true}, map[int]bool{3: true}))
+	})
+
+	t.Run("両側の片方にだけ在る行を番号の順に名指す", func(t *testing.T) {
+		t.Parallel()
+		got := lineDiff(map[int]bool{9: true, 2: true, 5: true}, map[int]bool{5: true, 7: true})
+		assert.Equal(t, "候補にだけ在る行: [2 9]、形でだけ拾った行: [7]", got)
+	})
+}
+
+func Test_parseFollowup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("欄に分ける", func(t *testing.T) {
+		t.Parallel()
+		f, ok := parseFollowup(validFollowup)
+		require.True(t, ok)
+		assert.Equal(t, "2026-12-01", f.date)
+		assert.Equal(t, [3]string{"年1回", "全項目", "Provider 7.1.0・各文書は 2026-12-01 の取得"}, f.meta)
+		assert.Equal(t, [5]string{"3", "1", "1", "1", "0"}, f.counts)
+	})
+
+	t.Run("括弧の中の区切りの字面は欄の中身にする", func(t *testing.T) {
+		t.Parallel()
+		f, ok := parseFollowup("追従レビュー: 2026-12-01（契機: a（b、範囲: c）、範囲: d、e、読んだ版: Provider 1.2.3）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0（x・未判定 9）・未判定 0")
+		require.True(t, ok)
+		assert.Equal(t, [3]string{"a（b、範囲: c）", "d、e", "Provider 1.2.3"}, f.meta)
+		assert.Equal(t, "0", f.counts[3])
+	})
+
+	for name, text := range map[string]string{
+		"ラベルが無い":       "x",
+		"日付が短い":        "追従レビュー: 2026",
+		"括弧が開かない":      "追従レビュー: 2026-12-01 契機: a",
+		"括弧が閉じない":      "追従レビュー: 2026-12-01（契機: a、範囲: b、読んだ版: c",
+		"括弧の後ろの区切りが無い": "追従レビュー: 2026-12-01（契機: a、範囲: b、読んだ版: c）対象 1",
+		"契機が先頭に無い":     "追従レビュー: 2026-12-01（範囲: b、契機: a、読んだ版: c）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0",
+		"読んだ版が無い":      "追従レビュー: 2026-12-01（契機: a、範囲: b）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0",
+		"件数の名前の順が違う":   "追従レビュー: 2026-12-01（契機: a、範囲: b、読んだ版: c）: 対象 1・逸脱宣言あり 0・差異なし 1・差異あり 0・未判定 0",
+		"差異ありの括弧の後ろに字": "追従レビュー: 2026-12-01（契機: a、範囲: b、読んだ版: c）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0（x）y・未判定 0",
+	} {
+		t.Run("読めない: "+name, func(t *testing.T) {
+			t.Parallel()
+			_, ok := parseFollowup(text)
+			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_closingParen(t *testing.T) {
+	t.Parallel()
+
+	for s, want := range map[string]int{
+		"a）b":    len("a"),
+		"a（b）c）": len("a（b）c"),
+		"a（b）":   -1,
+		"":       -1,
+	} {
+		t.Run(strconv.Quote(s), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, closingParen(s))
+		})
+	}
+}
+
+func Test_splitOutside(t *testing.T) {
+	t.Parallel()
+
+	t.Run("括弧の外の区切りでだけ分ける", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"a", "b（c・d）", "e"}, splitOutside("a・b（c・d）・e", "・"))
+	})
+
+	t.Run("区切りが無ければ1つ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"abc"}, splitOutside("abc", "・"))
+	})
+
+	t.Run("閉じすぎた括弧は深さを負にしない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"a）", "b"}, splitOutside("a）・b", "・"))
+	})
+}

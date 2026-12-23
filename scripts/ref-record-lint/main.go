@@ -717,11 +717,11 @@ func parseFollowup(text string) (followupFields, bool) {
 	if !ok {
 		return f, false
 	}
-	close := closingParen(rest)
-	if close < 0 {
+	end := closingParen(rest)
+	if end < 0 {
 		return f, false
 	}
-	metaText, tail := rest[:close], rest[close+len("）"):]
+	metaText, tail := rest[:end], rest[end+len("）"):]
 	tail, ok = strings.CutPrefix(tail, ": ")
 	if !ok {
 		return f, false
