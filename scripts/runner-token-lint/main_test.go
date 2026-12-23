@@ -12,8 +12,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// editorconfig-checker-disable -- raw string の fixture は make の行の継続とタブ、YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
-
 // composePart は、runner.mk のツールランナーの前置きと同じ形です（4行）。
 const composePart = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
 COMPOSE_RUN = RUNNER_UID=$$(id -u) \
@@ -40,23 +38,20 @@ RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 `
 
 // goodCompose は、docker-compose.yaml と同じ token の経路です。
-const goodCompose = `services:
-  go_tool_runner:
-    build:
-      context: .
-      secrets:
-        - github_token
-    environment:
-      HOME: /tmp
-  other:
-    image: x
-secrets:
-  # mise の解決を認証付きにするビルド時トークン。GITHUB_TOKEN はコメントなので読まない。
-  github_token:
-    environment: GITHUB_TOKEN
-`
-
-// editorconfig-checker-enable
+const goodCompose = "services:\n" +
+	"  go_tool_runner:\n" +
+	"    build:\n" +
+	"      context: .\n" +
+	"      secrets:\n" +
+	"        - github_token\n" +
+	"    environment:\n" +
+	"      HOME: /tmp\n" +
+	"  other:\n" +
+	"    image: x\n" +
+	"secrets:\n" +
+	"  # mise の解決を認証付きにするビルド時トークン。GITHUB_TOKEN はコメントなので読まない。\n" +
+	"  github_token:\n" +
+	"    environment: GITHUB_TOKEN\n"
 
 const goodRunner = composePart + plainHost + goodLauncher + goodArgsLauncher
 
