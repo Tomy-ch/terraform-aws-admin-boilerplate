@@ -324,7 +324,7 @@ func tokenRefs(v string) []int {
 //
 // 許すのはトップレベルの secrets.<名前>.environment の値だけである。ほかの場所（service の
 // environment・build の args・command など）に現れれば、コンテナの環境か build 引数へ渡る。
-// env_file は中身を読めないので、どこにも置かせない。読めない YAML と service が0件は errUnreadable。
+// env_file は中身を読めないので、どこにも置かせない。読めない YAML・service が0件・alias の循環は errUnreadable。
 func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
@@ -384,8 +384,21 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 		}
 	}
 
+	// onPath は、いまたどっている経路の上の node である。alias が自分の祖先を指す循環は、
+	// たどり続けて返らないので、経路の上の再訪を読めない YAML として落とす。
+	onPath := map[*yaml.Node]bool{}
+	var cycle *yaml.Node
 	var walk func(n *yaml.Node, keys []string)
 	walk = func(n *yaml.Node, keys []string) {
+		if cycle != nil {
+			return
+		}
+		if onPath[n] {
+			cycle = n
+			return
+		}
+		onPath[n] = true
+		defer delete(onPath, n)
 		switch n.Kind {
 		case yaml.AliasNode:
 			walk(n.Alias, keys)
@@ -418,6 +431,9 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 		}
 	}
 	walk(root, nil)
+	if cycle != nil {
+		return nil, xerrors.Wrapf(errUnreadable, "%s: %d 行目の node を、その中の alias が指しています（循環）", path, cycle.Line)
+	}
 
 	lintreport.Sort(findings)
 	return findings, nil
