@@ -384,8 +384,9 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   lock file を使う）は `make root-check` が落とす
 - **env ごとに、apply の workflow と lock の解除の workflow と lock を残す workflow を1つずつ置く。** 1つの workflow が複数の env の apply を
   持つと、`on.push.branches` を1つのデプロイブランチに決められない（`make repo-settings-check`）。同じ env の
-  identity root と workload root の apply の job は同じ workflow に置く。lock の解除の job と lock を残す job と state の取り込み直しの
-  job も、それぞれ env ごとの workflow にまとめる。workflow のファイル名は変えない —— `apply-revert` は最後に成功した run を workflow の
+  identity root と workload root の apply の job は同じ workflow に置く。lock の解除の job と lock を残す job も、それぞれ env ごとの
+  workflow にまとめる。state の取り込み直しの job は root ごとの workflow に置き、管理アカウントの identity root の job は
+  `terraform-reimport-admin-identity.yaml` に置く。workflow のファイル名は変えない —— `apply-revert` は最後に成功した run を workflow の
   ファイル名で引くので、改名はその履歴を断つ。env `admin` の workflow は env の無い名前（`terraform-apply.yaml` など）の
   まま置き、ほかの env の workflow は `terraform-{plan,apply,unlock,lock-hold,reimport}-<env>.yaml` と名付ける
 - **workload root の apply の全文は、apply の出力の Bucket に置く。** identity root の全文は plan の出力の
@@ -450,8 +451,9 @@ environment `admin-unlock` の下で unlock の role を assume して、workloa
 - **CI のランナーが apply の job か lock を残す job か state の取り込み直しの job で取った lock だけを消す。** apply の job は plan で
   lock を取ってから apply し、lock を残す job は plan で lock を取って止まるので、`Operation` が `OperationTypePlan` と `OperationTypeApply`
   の lock を消す。state の取り込み直しの job は `terraform state rm`（`Operation` は `state-rm`）と `terraform import`（種別の無い
-  operation の `OperationTypeInvalid`）で lock を取るので、workload root（取り込み直しの入口を置く root）ではその2つも消す。
-  identity root で消すのは `OperationTypePlan` と `OperationTypeApply` だけである。`Who` が `runner@` で始まらない lock と、`Operation`
+  operation の `OperationTypeInvalid`）で lock を取るので、workload root（VPC BPA の取り込み直しの入口を置く root）ではその2つも消す。
+  管理アカウントの identity root の取り込み直しの job は `terraform untaint`（`Operation` は `untaint`）で lock を取るので、その root
+  ではそれも消す。メンバーアカウントの identity root で消すのは `OperationTypePlan` と `OperationTypeApply` だけである。`Who` が `runner@` で始まらない lock と、`Operation`
   が root ごとのこの集合に無い lock は、古くても ID などを出して失敗する（ADR-0604 決定8）。人の手元の apply の
   lock は、その apply を実行した人が `terraform force-unlock` で外す
 - **版を指定せずに消す。** 版管理の下で delete marker になり、消した lock の版は lifecycle の日数
@@ -598,6 +600,35 @@ terraform は取り消しの信号（SIGINT・SIGTERM）で lock を外してか
 - **taint の原因が、provider の待ちの失敗であること。** 段が見るのは、AWS 側の設定が宣言どおりであることと、state で taint
   されていることだけである。どちらも満たせば、ほかの原因の taint も取り込み直す。起動の前に、apply の診断の `kind=bpa-default-state`
   を確かめる
+
+管理アカウントの identity root の `terraform-reimport-admin-identity.yaml` の `reimport-admin-identity` は、同じ入口の段
+（`CI_REIMPORT`）を、identity root の apply の job と同じ environment（`admin-apply-identity`）と role（apply-identity）で走らせ、
+CI の apply が作成の後に失敗して残した taint のうち、回復の対象として宣言された address の taint を、AWS の resource を変えずに外す
+（ADR-0602 決定13）。対象は `conftest/plan/decl.json` の `identity_recovery` の permission set と、`state_backend.instances` の
+`admin-identity` の接頭辞から導く立ち上げの中のメンバーの state の鍵で、原因と撤回の条件は
+`usecases/organization-baseline/README.md` と `usecases/state-backend/README.md` の故障モードの表が、手順は
+`docs/setup/organization-baseline.md` 3.3 と `docs/setup/member-bootstrap.md` 3.2 が持つ。上の規則のうち、入力を取らないこと・
+apply しないこと・concurrency の group・ほかの入口を置かないこと・stderr を出さないこと・起動のブランチ（`--ref admin`）は同じである。
+
+- **宣言の外の taint があれば、何も変えない。** `ci-reimport-targets` は state の taint をすべて宣言と突き合わせ、1つでも宣言の外に
+  あれば、address を出さずに件数だけを出して止まる。メンバーの宣言が無い間（立ち上げの中のアカウントが無い間）は、メンバーの鍵の
+  taint も宣言の外である
+- **state を変える前に、同じ実体が AWS に在り、作成を終えていることを確かめる。** permission set は state の ARN で読め、state の
+  tag（所有の tag）をすべて同じ値で持つこと、メンバーの鍵は、鍵の ARN のアカウントが state の組織のアカウントのうち宣言の env の
+  ものと一致することを求めてから、そのアカウントの `OrganizationAccountAccessRole` を引き受けて、state の ARN の鍵が有効で削除の
+  予約が無く、単一 region の顧客管理の鍵であることを読む（`ci-reimport-check`）。管理アカウント自身の鍵は対象にしない
+- **taint だけを外す。** 外す直前に、対象の address と識別子が確かめたときのままであることを確かめ直し、1件ずつ `terraform untaint`
+  を打つ。外した後の state で、taint が無く確かめた実体を指すことを確かめるまで成功しない（`ci-reimport-import`・`ci-reimport-show`）
+- 外した後の差分（メンバーの鍵の alias と Key Policy など）は、通常の plan と Policy を通して当てる。メンバーの鍵では、先に
+  `creating` を外す（`docs/setup/member-bootstrap.md` 3.2）
+- 途中で止まった `untaint` の lock は、閾値を超えた後に `Terraform Unlock` の `unlock-admin-identity` が消す（「lock の解除の job」）
+
+保証しないこと:
+
+- **taint の原因が、宣言した故障モードであること。** 段が見るのは、宣言した address で、同じ実体が在り作成を終えていることだけである。
+  permission set の割当や付与、鍵の alias と Key Policy の状態は見ない。それらは後の plan が示す
+- `OrganizationAccountAccessRole` が鍵を読めること（作成の直後の既定の Key Policy に依る）と、apply-identity の role の読み取りの
+  権限が実際の要求に足りること。実環境で taint を起こして確かめてはいない
 
 ### drift の job
 

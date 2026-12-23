@@ -1,9 +1,9 @@
 # Docker base image / docker compose image の pin 対象 digest（SSOT）。
 # make pin-images-resolve で解決・make pin-images-apply で Dockerfile / docker-compose へ反映する。
-"bridgecrew/checkov:3.4.3" = "sha256:bfe9d70bb7f044aba49bd99675813445f106dee6072da583f51008cb667f3a63"
-"checkmarx/kics:v2.2.0" = "sha256:ef29dbac14b046b1ef65f3280646112e927a61781c5f01bca1aeb723e0b96003"
+"bridgecrew/checkov:3.4.14" = "sha256:3f1d4443b31f76a125764803a786f1370a0fe84627d531e8890b7b5d35f73511"
+"checkmarx/kics:v2.2.2" = "sha256:fee5214efedb1793cca218d7b8c056cb4a0cdd53a869797b5a2366bf058da2c9"
 "ghcr.io/astral-sh/uv:0.13.13" = "sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af"
 "golang:1.27.5-bookworm" = "sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e"
 "node:26.14.0-alpine" = "sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb"
 "python:3.14.10-slim-bookworm" = "sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d"
-"semgrep/semgrep:1.183.0" = "sha256:2e45517a85e13a9cca14a2a00df6bb48affd66b8ebfae1b0991cd57578362fb0"
+"semgrep/semgrep:1.188.0" = "sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8"

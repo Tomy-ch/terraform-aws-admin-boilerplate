@@ -28,7 +28,7 @@
 
 | キー | 意味 |
 | --- | --- |
-| `lines.release` | リリース線の接頭辞。`make base-branch` が最新を選び、`make branch-*` が切る線です |
+| `lines.release` | リリース線の接頭辞。`make base-branch` が最新を選び、`make tag-*`（タグの後）と `make branch-*` が切る線です |
 | `lines.hotfix` | hotfix の線の接頭辞。`make hotfix-patch` が切る線です |
 | `line_version` | 線の名前のうち接頭辞に続く版の形。受け付けるのは `v<major>.<minor>.<patch>` だけで、タグの版も同じ形です |
 

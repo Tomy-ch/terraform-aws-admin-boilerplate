@@ -122,6 +122,15 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		cmd = exec.CommandContext(ctx, "terraform", "import")
 	case stepBPAShow:
 		cmd = exec.CommandContext(ctx, "terraform", "show", "-json", "-no-color")
+	// 管理アカウントの identity root で taint を外す段（identity_recovery.go）。address は TF_CLI_ARGS_untaint で渡す。
+	case stepIdentityUntaint:
+		cmd = exec.CommandContext(ctx, "terraform", "untaint")
+	case stepPermissionSet:
+		cmd = exec.CommandContext(ctx, "aws", "sso-admin", "describe-permission-set", "--cli-input-json", "file://input.json", "--output", "json")
+	case stepPermissionSetTag:
+		cmd = exec.CommandContext(ctx, "aws", "sso-admin", "list-tags-for-resource", "--cli-input-json", "file://input.json", "--output", "json")
+	case stepKMSDescribeKey:
+		cmd = exec.CommandContext(ctx, "aws", "kms", "describe-key", "--cli-input-json", "file://input.json", "--output", "json")
 	default:
 		cmd = exec.CommandContext(ctx, "terraform", "plan", "-lock=false", "-input=false", "-no-color")
 	}

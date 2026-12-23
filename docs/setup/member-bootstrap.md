@@ -22,7 +22,7 @@
 
 ## 2. 設定完了後の状態
 
-- 各メンバーアカウントに、state Bucket・state の鍵・plan と apply の出力の Bucket・出力の鍵・GitHub の OIDC provider・CI の5つの role が在る
+- 各メンバーアカウントに、state Bucket・state の鍵・plan と apply の出力の Bucket・GitHub の OIDC provider・CI の5つの role が在る
 - environment `<env>-plan`・`<env>-apply`・`<env>-apply-identity`・`<env>-unlock-identity`・`<env>-unlock` が在り、それぞれに secret `AWS_ACCOUNT_ID`（そのメンバーアカウントの ID）が在る
 - env のデプロイブランチ `<branch>` が在り、ruleset が保護する。`<branch>` は `.github/settings/branches.json` が env に対応づける名前で、security・log-archive は env と同じ、dev・stg・prd は `develop`・`staging`・`production` である
 - 各メンバーアカウントの workload root（`env/<env>`）が `ops-notification` を置き、通知が管理アカウントと同じ Slack の channel に届く
@@ -51,11 +51,15 @@
 1. 昇格の apply の job が成功したことを確かめる
 2. `make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で、立ち上げの読み取りの StackSet の stack instance が、立ち上げの中のアカウントで `CURRENT` であることを確かめる
 3. すぐに、`state_backend.instances` からそのアカウントの `creating` を外す Pull Request を作る。apply が途中で落ち、鍵を作り終えたアカウントと作っていないアカウントが混じったら、作り終えたアカウントの `creating` だけを先に外してから、残りを当て直す（作り終えた鍵に `creating` が残ると、当て直しの plan も下の理由で落ちる）。作成を終えた鍵に `creating` が残ると、すべての Pull Request の `plan-admin-identity` が `PLAN-SBW-11` で落ちる。その Pull Request の CI の `plan-admin-identity` が、変更を示さず、`plan.state_backend_write_deny` をすべて通ることを確かめ、Pull Request に書く
-4. 昇格の apply が鍵の作成の後で落ちて、鍵が管理アカウントの state に taint されて残ると、次の `plan-admin-identity` は鍵の置換を示し、`PLAN-STATE-01` で落ちる。tainted を外す経路は無い。人は state に書けず（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定11、[state-backend/ADR-0104](../../usecases/state-backend/docs/adr/0104-state-object-write-deny.md) 決定1）、置換を許す宣言（`stateful_protection.allow`）を足しても、`creating` が残る間は state の鍵の置換の plan を `plan.state_backend_write_deny` が落とす。state の鍵と出力の鍵のどちらが残っても、走らせ直さず、`PLAN-STATE-01` の行と run を Pull Request に記録して、所有者に返す
+4. 昇格の apply が鍵の作成の後で落ちて、鍵が管理アカウントの state に taint されて残ると、次の `plan-admin-identity` は鍵の置換を示し、`PLAN-STATE-01` で落ちる。置換を許す宣言（`stateful_protection.allow`）は足さない。次の順で回復する（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13、[`usecases/state-backend/README.md`](../../usecases/state-backend/README.md) の故障モード）
+   1. 管理アカウントのデプロイブランチから `gh workflow run terraform-reimport-admin-identity.yaml --ref admin` で、taint を外す入口を起動する。入口は、そのアカウントの `OrganizationAccountAccessRole` を引き受けて、同じ鍵が在り、有効で削除の予約が無いことを確かめてから、state の鍵の taint を外す。確かめられないか、回復の対象として宣言されていない taint があれば、何も変えずに止まる。止まったら走らせ直さず、出力と run を Pull Request に記録して所有者に返す
+   2. 3 と同じ形の Pull Request で、そのアカウントの `creating` を外す。taint を外した鍵は作り直されないので、`creating` が残る間は `PLAN-SBW-11` で落ちる。この Pull Request の `plan-admin-identity` には、3 の「変更を示さず」を当てない。鍵の置換が消え、変更がそのアカウントの鍵の alias と Key Policy など残りの作成だけで、`plan.state_backend_write_deny` をすべて通ることを確かめ、Pull Request に書く。その Pull Request の `plan-admin-identity` が、そのアカウントの state Bucket か role の作成を示すとき（apply が鍵より前の resource でも途中で落ちた）は、`creating` を外すと Bucket か role の ARN が読めず `PLAN-SBW-00` で、残すと `PLAN-SBW-11` で落ちる。そのときは進まず、plan の行と run を Pull Request に記録して所有者に返す
+   3. その Pull Request を昇格し、昇格の apply が残り（alias・Key Policy など）を作ることを確かめる
+   4. 実環境で taint を起こして確かめてはいない。`OrganizationAccountAccessRole` が鍵を読めることは、作成の直後の既定の Key Policy に依る
 
 ### 3.3 メンバーアカウントの identity root への取り込み
 
-`env/<env>/identity` を足す Pull Request の CI の `plan-<env>-identity` が、取り込み（import）だけを示すことを確かめる。add と destroy は0、update は state の鍵（`module.state_backend.module.kms.aws_kms_key.this`）と出力の鍵（`module.state_backend.module.output_kms.aws_kms_key.this`）の2件だけである
+`env/<env>/identity` を足す Pull Request の CI の `plan-<env>-identity` が、取り込み（import）だけを示すことを確かめる。add と destroy は0、update は state の鍵（`module.state_backend.module.kms.aws_kms_key.this`）の1件だけである
 import が読み戻さない属性（`deletion_window_in_days` と `bypass_policy_lockout_safety_check`）を state に書くだけで、API を呼ばない（AWS Provider の source で確かめた見込み）。そのほかの update が出たら、merge せず原因を調べる。件数と address を Pull Request に書く（読み方は [bootstrap 手順書](bootstrap.md#昇格の-pull-request-の-plan-を読む) の「昇格の Pull Request の plan を読む」）。add が1件でもあれば merge しない。とくに鍵の取り込みが欠けると、新しい鍵ができる。CI の段 `ci-bootstrap-close` が次を機械で止める（[ADR-0604](../adr/0604-state-split-by-apply-role.md) 決定6）。管理アカウントの `plan-admin-identity` は、管理アカウントの state のそのメンバーの構成物が `env/<env>/identity` の `import` block に書かれていなければ落ちる（resource の block の単位。`for_each` の import の instance の一部の欠けは見ない）。メンバーの identity root の plan と apply の入口は、state が構成物を1件も持たない間（取り込みの前）、作成か削除を含む plan で落ちる。取り込みの apply が途中で落ちて state が構成物の一部を持つと、残りの作成はこれでは止まらない。この件数の確認は、それらが見ない update の中身を読むために行う。
 
 `env/log-archive/identity/imports.tf` は、`deployment-identity` の audit-evidence の読み取りの policy（`<project>-log-archive-ci-apply-audit-evidence-read`）と、その apply と plan の role への2つの付与の `import` block を持たない。既に引き渡した log-archive では、この3つを log-archive の identity root の通常の apply が作る。新しいリポジトリで log-archive を立ち上げると、管理アカウントの立ち上げがこの3つを作るので、取り込みの Pull Request で次の3つの `import` block を足す（ID の組み方は `imports.tf` の `local.policy_arns` と `local.attachments` と同じ）。

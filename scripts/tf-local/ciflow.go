@@ -154,6 +154,8 @@ type ciState struct {
 	Digest  string      `json:"digest"`
 	// BPARegions は、VPC BPA を取り込み直す入口で、確かめの段（ci-reimport-check）が残した region。
 	BPARegions []string `json:"bpa_regions"`
+	// IdentityTargets は、管理アカウントの identity root で taint を外す入口の、ci-reimport-targets が残した対象。
+	IdentityTargets []identityTarget `json:"identity_targets"`
 	// 以下は apply の入口のやり直し（ciretry.go）が使う。Started は prepare の時刻、ApplyFrom は直前の apply の stream が
 	// 全文の中で始まる位置、ApplyEnded は直前の apply が終わった時刻。Retry はやり直しの状態（retrySkipped・retryWaited・
 	// retryArmed・retryRefused・retryFailed・retryDone）、RetryEvidence は ci-retry-arm が確かめたやり直しの根拠。
@@ -966,7 +968,7 @@ func ciPermissionsStep(args []string, d deps, stdout io.Writer) (string, error) 
 	return "✅ CI の role の権限が表と一致しました", s.save(statePath)
 }
 
-// ciRunPermissions は、plan の JSON と Policy Test の宣言（出力の鍵の作成の宣言を bootstrap-check が読む）を作業ディレクトリへ
+// ciRunPermissions は、plan の JSON と Policy Test の宣言（policy_structures の宣言を bootstrap-check が読む）を作業ディレクトリへ
 // 写し、bootstrap-check を project と region の operand で
 // 1回だけ起動します。bootstrap-check の出力は、12桁の数字を伏せてから stdout と stderr へ
 // 出します（bootstrap-check も伏せる。二重の守り）。bootstrap-check が書いた aws の error の文は全文へ足し、ログには

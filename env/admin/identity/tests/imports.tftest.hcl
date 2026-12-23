@@ -339,8 +339,7 @@ run "no_service_provisioning" {
     condition = (
       module.deployment_identity.service_role_arns == null && module.deployment_identity.service_handoff == null &&
       module.deployment_identity.service_provisioning_grant == null && module.state_backend.service_bucket_names == null &&
-      module.state_backend.service_key_alias_names == null && module.state_backend.service_state_key_arn == null &&
-      module.state_backend.service_output_key_arn == null
+      module.state_backend.service_key_alias_names == null && module.state_backend.service_state_key_arn == null
     )
     error_message = "admin の identity root に、払い出しの構成物があります。"
   }
@@ -358,5 +357,21 @@ run "ops_roles" {
       verify = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-verify"
     }
     error_message = "ops-migrate の role の ARN が、tabp-admin-ci-ops-{plan,apply,verify} になっていません。"
+  }
+}
+
+# 退役中の旧の出力の鍵の ARN は、state の鍵の ARN の頭に literal の鍵 ID を継いで組む（deployment-identity/ADR-0201 決定4）。
+run "retiring_output_key_arn" {
+  command = plan
+
+  override_resource {
+    target          = module.state_backend.module.kms.aws_kms_key.this
+    override_during = plan
+    values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab" }
+  }
+
+  assert {
+    condition     = local.retiring_output_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/d716ef1e-23b1-4e55-8472-4cd63e061eba"
+    error_message = "退役中の旧の出力の鍵の ARN が、state の鍵と同じ partition・リージョン・アカウントの、literal の鍵 ID の ARN になっていません。"
   }
 }
