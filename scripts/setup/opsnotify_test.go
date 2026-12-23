@@ -90,12 +90,9 @@ func opsOptions(files map[string]string) options {
 
 func testOpsShape() opsShape {
 	return opsShape{
-		topics:       []opsTopic{{"tabp-dev-ops-notification", testRegion}, {"tabp-dev-ops-notification-us-east-1", "us-east-1"}},
-		chat:         "tabp-dev-ops-chat",
-		chatRegion:   "us-west-2",
-		usEast1Topic: "tabp-dev-ops-notification-us-east-1",
-		usEast1Group: "tabp-dev-ops-us-east-1",
-		placed:       true,
+		topics:     []opsTopic{{"tabp-dev-ops-notification", testRegion}, {"tabp-dev-ops-notification-us-east-1", "us-east-1"}},
+		chat:       "tabp-dev-ops-chat",
+		chatRegion: "us-west-2",
 	}
 }
 

@@ -96,7 +96,6 @@ func Test_entries(t *testing.T) {
 			"ops-workspace-check":                        nil,
 			"ops-subscriptions-check":                    nil,
 			"ops-resubscribe":                            {"chatbot update-slack-channel-configuration"},
-			"ops-us-east-1-retire":                       nil,
 			"audit-vault-check":                          nil,
 			"audit-describe-key-check":                   nil,
 			"audit-writer-check":                         nil,
@@ -360,9 +359,6 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", updateCall(opsUSTopicARN)},
-		"ops-us-east-1-retire": {[]string{"-usecase", testUsecase, "-profiles", "dev=bg-dev"}, func(t *testing.T) *fakeAWS {
-			return retireWithProfile(retireWorld(t, retireGone(t)), "bg-dev")
-		}, "", retireGetTopic + " --profile bg-dev"},
 		"account-baseline-preflight-check": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
 			return preflightWorld(t, nil)
 		}, "", describeChannel},
@@ -475,7 +471,7 @@ func Test_entries(t *testing.T) {
 		"audit-guardduty-replication-backfill":       {gdRootPath: auditGDRootTF},
 		"audit-guardduty-retire-drain-check":         {gdRootPath: auditGDRootTF},
 		"audit-guardduty-retire-removal-check":       {gdRootPath: retireRootTF([]string{"dev"})},
-		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(), "ops-us-east-1-retire": retireFiles(),
+		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(),
 		"dns-delegation-values": dnsFiles(), "dns-signing-check": dnsFiles(), "dns-ksk-activate": dnsFiles(),
 		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
@@ -524,9 +520,6 @@ func Test_entries(t *testing.T) {
 
 			f := tc.world(t)
 			args := append([]string{name, "-project", testProject, "-region", testRegion}, tc.args...)
-			if entries[name].perProfile {
-				args = append([]string{name, "-project", testProject}, tc.args...)
-			}
 			d := testDeps(f, tc.input, nil)
 			if files, found := runFiles[name]; found {
 				d.readFile = readFiles(files)
@@ -594,9 +587,6 @@ func Test_entries(t *testing.T) {
 			case name == "inspector-status" || name == "inspector-check":
 				assert.Equal(t, []string{"organizations list-accounts --profile " + icOrgProfile, "organizations describe-organization --profile " + icOrgProfile,
 					"sts get-caller-identity"}, f.joined()[:3])
-			case entries[name].perProfile:
-				// 主体の確かめは、組ごとの profile の client で行う。
-				assert.Equal(t, "sts get-caller-identity --profile bg-dev", f.joined()[0])
 			case len(entries[name].writes) > 0:
 				assert.Equal(t, "sts get-caller-identity", f.joined()[0])
 			case strings.HasPrefix(name, "audit-") || readsCaller[name]:
@@ -884,6 +874,7 @@ func Test_parseArgs(t *testing.T) {
 		"ほかの入口に -repo だけ":                           {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-repo", "a/b"}, "-environments と -repo は"},
 		"ほかの入口に -replace":                           {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-replace"}, "-replace は"},
 		"ほかの入口に -apply":                             {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-apply"}, "-apply は"},
+		"ほかの入口に -apply=false":                       {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-apply=false"}, "-apply は"},
 		"member-accounts-check でない入口に -ids":         {[]string{"member-emails-check", "-project", "p", "-region", "r", "-usecase", "a", "-ids"}, "-ids は"},
 		"dns-delegation-values でない dns- の入口に -ids":  {[]string{"dns-signing-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-zone", "z", "-ids"}, "-ids は"},
 		"ops- の入口に -env が無い":                        {[]string{"ops-chatbot-role-check", "-project", "p", "-region", "r"}, "-env は"},
