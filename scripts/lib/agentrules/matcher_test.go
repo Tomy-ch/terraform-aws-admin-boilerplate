@@ -507,25 +507,29 @@ func Test_graphqlHasMutation(t *testing.T) {
 			name string
 			doc  string
 			want bool
+			ok   bool
 		}{
-			{name: "省略の query", doc: "{ viewer { login } }", want: false},
-			{name: "名前つきの mutation", doc: "mutation M($i: X!) { addComment(input: $i) { id } }", want: true},
-			{name: "query と mutation を両方持つ", doc: "query A { a } mutation B { b }", want: true},
-			{name: "選択の中の mutation という field は操作でない", doc: "query { mutation { id } }", want: false},
-			{name: "文字列の中の mutation は読まない", doc: `query { search(q: "mutation") { id } }`, want: false},
-			{name: "ブロック文字列の中の mutation は読まない", doc: `query { search(q: """mutation""") { id } }`, want: false},
-			{name: "コメントの中の mutation は読まない", doc: "# mutation\nquery { a }", want: false},
-			{name: "mutations という名前は mutation でない", doc: "query mutations { a }", want: false},
-			{name: "閉じていないブロック文字列", doc: `query { a(q: """x) }`, want: false},
-			{name: "エスケープを含む文字列", doc: `query { a(q: "x\"mutation") } mutation { b }`, want: true},
-			{name: "query の名前が mutation", doc: "query mutation { viewer { login } }", want: false},
-			{name: "変数の定義を持つ query の後の mutation", doc: "query A($m: Int) { a(x: $m) } mutation B { b }", want: true},
-			{name: "fragment の型の条件の中の名前は操作でない", doc: "fragment mutation on X { a } query { b }", want: false},
+			{name: "省略の query", doc: "{ viewer { login } }", want: false, ok: true},
+			{name: "名前つきの mutation", doc: "mutation M($i: X!) { addComment(input: $i) { id } }", want: true, ok: true},
+			{name: "query と mutation を両方持つ", doc: "query A { a } mutation B { b }", want: true, ok: true},
+			{name: "選択の中の mutation という field は操作でない", doc: "query { mutation { id } }", want: false, ok: true},
+			{name: "文字列の中の mutation は読まない", doc: `query { search(q: "mutation") { id } }`, want: false, ok: true},
+			{name: "ブロック文字列の中の mutation は読まない", doc: `query { search(q: """mutation""") { id } }`, want: false, ok: true},
+			{name: "コメントの中の mutation は読まない", doc: "# mutation\nquery { a }", want: false, ok: true},
+			{name: "mutations という名前は mutation でない", doc: "query mutations { a }", want: false, ok: true},
+			{name: "閉じていないブロック文字列は読めない", doc: `query { a(q: """x) }`, want: false, ok: false},
+			{name: "閉じていない文字列は読めない", doc: `query { a(q: "x) }`, want: false, ok: false},
+			{name: "エスケープを含む文字列", doc: `query { a(q: "x\"mutation") } mutation { b }`, want: true, ok: true},
+			{name: "query の名前が mutation", doc: "query mutation { viewer { login } }", want: false, ok: true},
+			{name: "変数の定義を持つ query の後の mutation", doc: "query A($m: Int) { a(x: $m) } mutation B { b }", want: true, ok: true},
+			{name: "fragment の型の条件の中の名前は操作でない", doc: "fragment mutation on X { a } query { b }", want: false, ok: true},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				assert.Equal(t, tc.want, graphqlHasMutation(tc.doc))
+				got, ok := graphqlHasMutation(tc.doc)
+				assert.Equal(t, tc.ok, ok)
+				assert.Equal(t, tc.want, got)
 			})
 		}
 	})

@@ -620,12 +620,13 @@ func (ghGraphQLMutation) match(args []Arg, _ MatchContext) (bool, bool) {
 		return false, false
 	}
 
-	return graphqlHasMutation(query), true
+	return graphqlHasMutation(query)
 }
 
 // graphqlHasMutation は、GraphQL の文書が mutation の操作の定義を持つかを返します。操作の種類は、最も外の段で定義が
 // 始まる位置の語だけで読み、その後ろの操作の名前・fragment の名前と型の条件は種類として読まない。文字列とコメントの中は読まない。
-func graphqlHasMutation(doc string) bool {
+// 閉じていない文字列を持つ文書は読めないので ok が false。
+func graphqlHasMutation(doc string) (mutation, ok bool) {
 	depth := 0
 	start := true
 	for i := 0; i < len(doc); i++ {
@@ -638,7 +639,7 @@ func graphqlHasMutation(doc string) bool {
 		case strings.HasPrefix(doc[i:], `"""`):
 			end := strings.Index(doc[i+3:], `"""`)
 			if end < 0 {
-				return false
+				return false, false
 			}
 			i += end + 5
 		case c == '"':
@@ -646,6 +647,9 @@ func graphqlHasMutation(doc string) bool {
 				if doc[i] == '\\' {
 					i++
 				}
+			}
+			if i >= len(doc) {
+				return false, false
 			}
 		case c == '{' || c == '(':
 			depth++
@@ -661,14 +665,14 @@ func graphqlHasMutation(doc string) bool {
 				j++
 			}
 			if start && doc[i:j] == "mutation" {
-				return true
+				return true, true
 			}
 			start = false
 			i = j - 1
 		}
 	}
 
-	return false
+	return false, true
 }
 
 // isNameStart は、c が GraphQL の名前の先頭に置ける文字かを返します。

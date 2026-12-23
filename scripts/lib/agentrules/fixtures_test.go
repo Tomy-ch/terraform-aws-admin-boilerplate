@@ -29,6 +29,8 @@ type fixture struct {
 	Guard        Verdict  `json:"guard"`
 	Combined     Verdict  `json:"combined"`
 	NoGuard      Verdict  `json:"no_guard"`
+	// GuardID は、guard が deny か ask を返す件で、その判定を決める行の ID（make と読めない入力は guard の決まった ID）。
+	GuardID string `json:"guard_id"`
 }
 
 // codexAfter は、生成した rules での期待。codex_after の無い件は codex_now と同じ。
@@ -56,6 +58,7 @@ func loadFixtures(t *testing.T) []fixture {
 		dec.DisallowUnknownFields()
 		var fx fixture
 		require.NoError(t, dec.Decode(&fx), sc.Text())
+		checkFixture(t, fx)
 		out = append(out, fx)
 	}
 	require.NoError(t, sc.Err())
@@ -153,7 +156,7 @@ func readBaseline(t *testing.T) []CodexRule {
 	t.Helper()
 
 	var out []CodexRule
-	for _, name := range []string{"git.rules", "github.rules", "local-safety.rules"} {
+	for _, name := range []string{"git.rules", "github.rules", "local-safety.rules", "rtk.rules"} {
 		b, err := os.ReadFile(filepath.Join("testdata", "codex-baseline", name))
 		require.NoError(t, err)
 		rules, err := ParseCodexRules(string(b))
@@ -162,4 +165,38 @@ func readBaseline(t *testing.T) []CodexRule {
 	}
 
 	return out
+}
+
+// checkFixture は、fixture の1件の形を確かめます。道具の名前・木の名前・判定の値の誤記で、検査の対象から黙って外れる行を拒む。
+func checkFixture(t *testing.T, fx fixture) {
+	t.Helper()
+
+	trees := map[string]bool{"S": true, "T": true, "B": true, "E": true}
+	claude := map[Verdict]bool{None: true, Allow: true, Ask: true, Deny: true}
+	switch fx.Tool {
+	case "Bash":
+		require.NotEmpty(t, fx.Command, fx.Note)
+		require.Empty(t, fx.Path, fx.Note)
+		require.Contains(t, []Verdict{None, Forbidden}, fx.CodexNow, fx.Note)
+		if fx.CodexAfter != "" {
+			require.Contains(t, []Verdict{None, Forbidden}, fx.CodexAfter, fx.Note)
+		}
+	case "Edit":
+		require.NotEmpty(t, fx.Path, fx.Note)
+		require.Empty(t, fx.Command, fx.Note)
+		require.Empty(t, fx.CodexNow, fx.Note)
+		require.Empty(t, fx.GuardID, fx.Note)
+	default:
+		require.Failf(t, "知らない道具", "%s: %q", fx.Note, fx.Tool)
+	}
+	for _, v := range []Verdict{fx.ClaudeStatic, fx.Guard, fx.Combined, fx.NoGuard} {
+		require.True(t, claude[v], "%s: 知らない判定 %q", fx.Note, v)
+	}
+	require.NotEqual(t, Allow, fx.Guard, fx.Note)
+	for _, tr := range fx.Trees {
+		require.True(t, trees[tr], "%s: 知らない木 %q", fx.Note, tr)
+	}
+	cwdTree, _, _ := strings.Cut(fx.Cwd, "/")
+	require.True(t, cwdTree == "S" || contains(fx.Trees, cwdTree), "%s: cwd の木 %q が trees に無い", fx.Note, cwdTree)
+	require.Equal(t, fx.GuardID != "", fx.Guard == Deny || fx.Guard == Ask, "%s: guard_id は guard が deny か ask の件だけが持つ", fx.Note)
 }

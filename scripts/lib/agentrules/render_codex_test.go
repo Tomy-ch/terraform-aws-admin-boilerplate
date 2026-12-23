@@ -64,10 +64,10 @@ func ruleKey(r CodexRule) string {
 }
 
 // d14Added は、凍結した rules に無く、表が足す rule の期待。表から作らない。
-var d14Added = map[string]bool{
-	`["git", "pull", ["--rebase", "-r", "--rebase=true", "--rebase=merges", "--rebase=interactive"]] forbidden rebase をしない。取り込みは merge で行う（AGENTS.md Git 規約）`: true,
-	`["terraform", "refresh"] forbidden 実環境と state を変えない（AGENTS.md トリップワイヤ 8）`:                                                                                true,
-	`["terraform", "init", ["-migrate-state", "-force-copy", "-reconfigure"]] forbidden backend の state を移さず、backend の設定を置き換えない（AGENTS.md トリップワイヤ 8）`:         true,
+var d14Added = map[string]string{
+	`["git", "pull", ["--rebase", "-r", "--rebase=true", "--rebase=merges", "--rebase=interactive"]] forbidden rebase をしない。取り込みは merge で行う（AGENTS.md Git 規約）`: gitRules,
+	`["terraform", "refresh"] forbidden 実環境と state を変えない（AGENTS.md トリップワイヤ 8）`:                                                                                localRules,
+	`["terraform", "init", ["-migrate-state", "-force-copy", "-reconfigure"]] forbidden backend の state を移さず、backend の設定を置き換えない（AGENTS.md トリップワイヤ 8）`:         localRules,
 }
 
 func Test_RenderCodexFiles(t *testing.T) {
@@ -85,16 +85,16 @@ func Test_RenderCodexFiles(t *testing.T) {
 				want[ruleKey(r)] = true
 			}
 			got := map[string]bool{}
-			added := 0
+			added := map[string]int{}
 			for _, h := range codexHeaders {
-				if _, frozen := map[string]bool{gitRules: true, ghRules: true, localRules: true}[h.path]; !frozen {
+				if _, frozen := map[string]bool{gitRules: true, ghRules: true, localRules: true, rtkRules: true}[h.path]; !frozen {
 					continue
 				}
 				rules, err := ParseCodexRules(files[h.path])
 				require.NoError(t, err, h.path)
 				for _, r := range rules {
-					if d14Added[ruleKey(r)] {
-						added++
+					if _, isAdded := d14Added[ruleKey(r)]; isAdded {
+						added[h.path+" "+ruleKey(r)]++
 
 						continue
 					}
@@ -102,7 +102,11 @@ func Test_RenderCodexFiles(t *testing.T) {
 				}
 			}
 			assert.Equal(t, want, got)
-			assert.Equal(t, len(d14Added), added, "足す rule の一覧がちょうど生成に在る")
+			wantAdded := map[string]int{}
+			for key, path := range d14Added {
+				wantAdded[path+" "+key] = 1
+			}
+			assert.Equal(t, wantAdded, added, "足す rule は、それぞれの置き場にちょうど1つずつ在る")
 		})
 
 		t.Run("fixture の codex_after が、生成した rules と木 S の make-targets.rules の判定と合う", func(t *testing.T) {

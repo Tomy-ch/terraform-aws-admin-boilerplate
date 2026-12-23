@@ -257,6 +257,49 @@ func Test_hookCommand(t *testing.T) {
 	})
 }
 
+// localSettings は、settings.json を、本体の型に依らずテスト自身のキーで読んだもの（Claude Code が読むキー）。
+type localSettings struct {
+	Permissions struct {
+		Allow []string `json:"allow"`
+		Ask   []string `json:"ask"`
+		Deny  []string `json:"deny"`
+	} `json:"permissions"`
+	Hooks map[string][]struct {
+		Matcher string `json:"matcher"`
+		Hooks   []struct {
+			Type    string `json:"type"`
+			Command string `json:"command"`
+			Timeout int    `json:"timeout"`
+		} `json:"hooks"`
+	} `json:"hooks"`
+}
+
+// readLocalSettings は、settings.json を localSettings で読み、知らないキーを誤りにします。
+func readLocalSettings(t *testing.T, s string) localSettings {
+	t.Helper()
+	var got localSettings
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	require.NoError(t, dec.Decode(&got))
+
+	return got
+}
+
+// assertProductionHook は、settings の hook が、Bash の PreToolUse に command-guard を timeout 10 秒でちょうど1つ登録
+// することを確かめます。
+func assertProductionHook(t *testing.T, s localSettings, contract string) {
+	t.Helper()
+	require.Len(t, s.Hooks, 1)
+	pre := s.Hooks["PreToolUse"]
+	require.Len(t, pre, 1)
+	assert.Equal(t, "Bash", pre[0].Matcher)
+	require.Len(t, pre[0].Hooks, 1)
+	h := pre[0].Hooks[0]
+	assert.Equal(t, "command", h.Type)
+	assert.Equal(t, 10, h.Timeout)
+	assert.True(t, strings.HasSuffix(h.Command, `"$d/scripts/agent-hook/launch.sh" command-guard -contract `+contract), h.Command)
+}
+
 func Test_RenderClaude(t *testing.T) {
 	t.Parallel()
 
@@ -278,6 +321,23 @@ func Test_RenderClaude(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("木 S から生成した settings.json をテスト自身のキーで読むと、規則は fixture と合い、hook は本番の1件", func(t *testing.T) {
+			t.Parallel()
+			in := treeClaudeInputs(t)
+			out, err := RenderClaude(in)
+			require.NoError(t, err)
+			got := readLocalSettings(t, out)
+			p := Permissions{Allow: got.Permissions.Allow, Ask: got.Permissions.Ask, Deny: got.Permissions.Deny}
+			for _, fx := range loadFixtures(t) {
+				input := fx.Command
+				if fx.Tool == "Edit" {
+					input = fx.Path
+				}
+				assert.Equal(t, fx.ClaudeStatic, ClaudeVerdict(p, fx.Tool, input), fx.Note)
+			}
+			assertProductionHook(t, got, ContractVersion(in))
+		})
 
 		t.Run("permissions と hooks だけを持ち、HTML の文字を逃がさず、末尾に改行を置く", func(t *testing.T) {
 			t.Parallel()

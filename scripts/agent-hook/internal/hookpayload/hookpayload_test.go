@@ -46,6 +46,9 @@ func Test_Parse(t *testing.T) {
 			"cwd が文字列でない":             `{"cwd":1}`,
 			"tool_name が文字列でない":       `{"tool_name":1}`,
 			"任意の欄が文字列でない":             `{"session_id":[]}`,
+			"任意の欄が null":              `{"tool_name":"Bash","session_id":null}`,
+			"cwd が null":              `{"cwd":null}`,
+			"tool_input が null":       `{"tool_input":null}`,
 			"tool_input が object でない": `{"tool_input":"ls"}`,
 		}
 		for name, in := range cases {

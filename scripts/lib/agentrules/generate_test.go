@@ -57,7 +57,11 @@ func Test_Generate(t *testing.T) {
 			}
 			assert.Contains(t, out.Files[SettingsFile], `"Bash(make ci-trail)"`)
 			assert.Contains(t, out.Files[SettingsFile], `"Bash(git switch production)"`)
+			settings := readLocalSettings(t, out.Files[SettingsFile])
+			assert.Contains(t, settings.Permissions.Ask, "Bash(make setup-service-handoff-check)")
+			assert.NotContains(t, settings.Permissions.Deny, "Bash(make setup-service-handoff-check)")
 			assert.Len(t, out.Files, len(codexHeaders)+2)
+			assertProductionHook(t, readLocalSettings(t, out.Files[SettingsFile]), Contract())
 		})
 	})
 

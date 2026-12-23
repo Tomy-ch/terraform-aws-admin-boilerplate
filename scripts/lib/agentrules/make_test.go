@@ -903,6 +903,21 @@ func Test_AskTargets(t *testing.T) {
 			}
 		})
 
+		t.Run("名指しの target は、宣言から独立に書いた49件の期待とちょうど同じ", func(t *testing.T) {
+			t.Parallel()
+			got := make([]string, 0, len(askTargets))
+			for _, a := range AskTargets() {
+				got = append(got, a.Target)
+			}
+			sort.Strings(got)
+			assert.Equal(t, wantAskTargets, got)
+		})
+
+		t.Run("setup-service-handoff-check は service-handoff-check を -since の固定の引数で呼ぶ名指し", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, AskTargets(), AskTarget{Target: "setup-service-handoff-check", Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`})
+		})
+
 		t.Run("名指しの target は一意", func(t *testing.T) {
 			t.Parallel()
 			seen := map[string]bool{}
@@ -912,6 +927,60 @@ func Test_AskTargets(t *testing.T) {
 			}
 		})
 	})
+}
+
+// wantAskTargets は、ask の名指しの target の期待。本体の一覧から作らないのは、名指しを外したときにテストが緑のまま
+// 残らないようにするためである（確認の入口は .makefiles/setup/*.mk の recipe を読んで挙げた）。
+var wantAskTargets = []string{
+	"bootstrap-verify",
+	"ci-trail",
+	"setup-account-baseline-preflight-check",
+	"setup-audit-evidence-config-replication-retry-check",
+	"setup-audit-evidence-describe-key-check",
+	"setup-audit-evidence-guardduty-replication-backfill-check",
+	"setup-audit-evidence-guardduty-replication-retry-check",
+	"setup-audit-evidence-guardduty-retire-drain-check",
+	"setup-audit-evidence-guardduty-retire-removal-check",
+	"setup-audit-evidence-vault-check",
+	"setup-audit-evidence-writer-check",
+	"setup-dns-zone-delegation-values",
+	"setup-dns-zone-signing-check",
+	"setup-finops-preflight-check",
+	"setup-ops-ledger-stage2-check",
+	"setup-ops-notification-chatbot-role-check",
+	"setup-ops-notification-subscriptions-check",
+	"setup-ops-notification-workspace-check",
+	"setup-organization-baseline-account-quota-check",
+	"setup-organization-baseline-break-glass-check",
+	"setup-organization-baseline-break-glass-usage-check",
+	"setup-organization-baseline-delegated-admin-check",
+	"setup-organization-baseline-ec2-defaults-check",
+	"setup-organization-baseline-ec2-impact",
+	"setup-organization-baseline-ec2-report-check",
+	"setup-organization-baseline-guardduty-check",
+	"setup-organization-baseline-guardduty-member-check",
+	"setup-organization-baseline-identity-center-check",
+	"setup-organization-baseline-identity-center-user-check",
+	"setup-organization-baseline-inspector-check",
+	"setup-organization-baseline-inspector-member-status",
+	"setup-organization-baseline-inspector-preflight-check",
+	"setup-organization-baseline-inspector-status",
+	"setup-organization-baseline-member-accounts-check",
+	"setup-organization-baseline-member-emails-check",
+	"setup-organization-baseline-organization-check",
+	"setup-organization-baseline-output-read-check",
+	"setup-organization-baseline-ram-sharing-check",
+	"setup-organization-baseline-service-access-check",
+	"setup-organization-baseline-stack-instances-check",
+	"setup-organization-baseline-stacksets-access-check",
+	"setup-security-tooling-access-analyzer-check",
+	"setup-security-tooling-aggregator-check",
+	"setup-security-tooling-export-check",
+	"setup-security-tooling-macie-check",
+	"setup-security-tooling-notification-check",
+	"setup-security-tooling-retired-regions-check",
+	"setup-service-handoff-check",
+	"setup-state-backend-output-key-versions",
 }
 
 func Test_UnmaskVars(t *testing.T) {
@@ -946,12 +1015,14 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 			t.Parallel()
 			content := quietDecl + ".PHONY: bootstrap-verify ## 読む\n.PHONY: ci-trail ## 引く\n" +
 				".PHONY: setup-dns-zone-signing-check ## 確認\nsetup-dns-zone-signing-check:\n\t$(call SETUP_DNS_RUN,dns-signing-check, -apply)\n" +
-				".PHONY: setup-finops-preflight-check ## 確認\nsetup-finops-preflight-check:\n\t$(call SETUP_FINOPS_RUN,finops-preflight-check)\n.PHONY: lint ## 検査\n"
+				".PHONY: setup-finops-preflight-check ## 確認\nsetup-finops-preflight-check:\n\t$(call SETUP_FINOPS_RUN,finops-preflight-check)\n.PHONY: lint ## 検査\n" +
+				".PHONY: setup-service-handoff-check ## 確認\n"
 			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: content}}))
 			require.NoError(t, err)
 			recipes := map[string][]string{
 				"setup-dns-zone-signing-check": {"$(call SETUP_DNS_RUN,dns-signing-check, -apply)"},
 				"setup-finops-preflight-check": {"$(call SETUP_FINOPS_RUN,finops-preflight-check)"},
+				"setup-service-handoff-check":  {`$(call SETUP_HANDOFF_RUN,service-handoff-check,-since "$$SETUP_SINCE")`},
 			}
 			got, err := GuardMakeVerdicts(info, recipes)
 			require.NoError(t, err)
@@ -959,6 +1030,7 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"RAW"}}, got["ci-trail"])
 			assert.Equal(t, MakeVerdict{Claude: Deny}, got["setup-dns-zone-signing-check"])
 			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-finops-preflight-check"])
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-service-handoff-check"])
 			assert.NotContains(t, got, "lint")
 		})
 	})

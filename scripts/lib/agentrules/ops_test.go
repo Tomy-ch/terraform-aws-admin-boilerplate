@@ -86,16 +86,23 @@ func Test_Validate(t *testing.T) {
 			require.NoError(t, Validate(ops))
 		})
 
-		t.Run("Claude の判定を持つ行は、どれも fixture に例を持つ", func(t *testing.T) {
+		t.Run("Claude の deny・ask の行は、どれも fixture にその行が判定を決める例を持ち、allow の行は静的な allow の例を持つ", func(t *testing.T) {
 			t.Parallel()
-			noted := map[string]bool{}
+			decided := map[string]bool{}
+			allowed := map[string]bool{}
 			for _, fx := range loadFixtures(t) {
-				id, _, _ := strings.Cut(fx.Note, ":")
-				noted[id] = true
+				decided[fx.GuardID] = true
+				if fx.ClaudeStatic == Allow {
+					id, _, _ := strings.Cut(fx.Note, ":")
+					allowed[id] = true
+				}
 			}
 			for _, op := range ops {
-				if normalize(op.Claude) != None {
-					assert.True(t, noted[op.ID], "%s の例が testdata/verdicts.jsonl に無い", op.ID)
+				switch normalize(op.Claude) {
+				case Deny, Ask:
+					assert.True(t, decided[op.ID], "%s が判定を決める例（guard_id）が testdata/verdicts.jsonl に無い", op.ID)
+				case Allow:
+					assert.True(t, allowed[op.ID], "%s の静的な allow の例が testdata/verdicts.jsonl に無い", op.ID)
 				}
 			}
 		})

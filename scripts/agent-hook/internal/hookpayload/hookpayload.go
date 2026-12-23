@@ -25,7 +25,7 @@ type Payload struct {
 }
 
 // Parse は、hook の入力を読みます。JSON の object でなければならず、読む欄（hook_event_name・cwd・session_id・tool_name・
-// source・transcript_path）は、在れば文字列、tool_input は在れば object でなければならない。知らない欄は読み飛ばす。
+// source・transcript_path）は、在れば文字列（null は受けない）、tool_input は在れば object でなければならない。知らない欄は読み飛ばす。
 // どれかに外れれば ErrPayload。どの欄が必須かは event と下位コマンドで違うので、RequireTool ほかで確かめる。
 func Parse(b []byte) (Payload, error) {
 	var raw map[string]json.RawMessage
@@ -48,6 +48,9 @@ func Parse(b []byte) (Payload, error) {
 		v, ok := raw[f.key]
 		if !ok {
 			continue
+		}
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return Payload{}, xerrors.Wrapf(ErrPayload, "%s が null", f.key)
 		}
 		if err := json.Unmarshal(v, f.dst); err != nil {
 			return Payload{}, xerrors.Wrapf(ErrPayload, "%s が文字列でない", f.key)
