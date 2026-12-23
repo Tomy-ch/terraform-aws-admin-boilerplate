@@ -1074,6 +1074,17 @@ func Test_checkSection(t *testing.T) {
 		assert.Equal(t, 7, got[1].Line)
 	})
 
+	t.Run("参照日の検査が通らなければ、追従レビューの日付を参照日と比べない", func(t *testing.T) {
+		t.Parallel()
+		sec := strings.Replace(validSection, "の文書\n", "の文書\n参照日: 2026-12-10\n", 1)
+		require.NotEqual(t, validSection, sec)
+		text := sec + "\n" + validFollowup + "\n"
+		got, err := checkSection("R.md", 1, lines(text)[1:], strings.Split(text, "\n"), len(strings.Split(text, "\n")))
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "の行が 2 件あります")
+	})
+
 	t.Run("追従レビューの行は版と一覧の検査から外れる", func(t *testing.T) {
 		t.Parallel()
 		text := validSection + "\n" + validFollowup + "\n"
@@ -1121,6 +1132,21 @@ func Test_checkFollowups(t *testing.T) {
 			assert.Empty(t, followupFindings(t, validSection, tail))
 		})
 	}
+
+	t.Run("違反は崩れた形・各行の検査・置き場の順に並ぶ", func(t *testing.T) {
+		t.Parallel()
+		orig := []string{"本文", "追従レビュー: 崩れ", "", "  追従レビュー: x"}
+		body := []scanLine{{Number: 1, Text: orig[0]}, {Number: 2, Text: orig[1]}, {Number: 3, Text: orig[2]}, {Number: 4, Text: orig[3]}}
+		res, err := checkFollowups(body, orig, 4, nil)
+		require.NoError(t, err)
+		shape := checkFollowupLine(orig[1], nil)
+		require.Len(t, shape, 1)
+		assert.Equal(t, []lintreport.Finding{
+			{Line: 4, Message: "字下げした行・一覧の項目・前にコメントを置いた行の `追従レビュー:` は読みません。行頭から書きます"},
+			{Line: 2, Message: shape[0]},
+			{Line: 2, Message: "追従レビューの行の前に空行がありません"},
+		}, res.findings)
+	})
 
 	t.Run("受理: 次の H2 の同じ形の行は対象外", func(t *testing.T) {
 		t.Parallel()
@@ -1724,10 +1750,10 @@ func Test_classifyFollowups(t *testing.T) {
 
 	t.Run("字下げした行と前にコメントを置いた行を崩れた形として名指す", func(t *testing.T) {
 		t.Parallel()
-		require.Len(t, res.findings, 2)
-		assert.Equal(t, 3, res.findings[0].Line)
-		assert.Equal(t, 4, res.findings[1].Line)
-		assert.Contains(t, res.findings[0].Message, "行頭から書きます")
+		assert.Equal(t, []lintreport.Finding{
+			{Line: 3, Message: "字下げした行・一覧の項目・前にコメントを置いた行の `追従レビュー:` は読みません。行頭から書きます"},
+			{Line: 4, Message: "字下げした行・一覧の項目・前にコメントを置いた行の `追従レビュー:` は読みません。行頭から書きます"},
+		}, res.findings)
 	})
 
 	t.Run("形で拾った行と候補の行は、本文の中の語を拾わない", func(t *testing.T) {
@@ -1767,9 +1793,7 @@ func Test_placementFindings(t *testing.T) {
 	t.Run("後ろに本文があれば、その行を名指す", func(t *testing.T) {
 		t.Parallel()
 		got := placementFindings(map[int]bool{2: true}, []string{"", "追従レビュー: a", "本文"}, 3)
-		require.Len(t, got, 1)
-		assert.Equal(t, 3, got[0].Line)
-		assert.Contains(t, got[0].Message, "節の末尾に置きます")
+		assert.Equal(t, []lintreport.Finding{{Line: 3, Message: "追従レビューの行より後ろの節に、追従レビューの行と空行のほかの行があります。追従レビューの行は節の末尾に置きます"}}, got)
 	})
 
 	t.Run("節の終わりより後ろの行は見ない", func(t *testing.T) {
@@ -1793,6 +1817,13 @@ func Test_parseMeta(t *testing.T) {
 		got, ok := parseMeta("契機: 範囲: 再確認、範囲: 2、4、読んだ版: Provider 7.1.0（注、x）")
 		require.True(t, ok)
 		assert.Equal(t, [3]string{"範囲: 再確認", "2、4", "Provider 7.1.0（注、x）"}, got)
+	})
+
+	t.Run("値が空の欄は空の字面で返す", func(t *testing.T) {
+		t.Parallel()
+		got, ok := parseMeta("契機: 、範囲: b、読んだ版: c")
+		require.True(t, ok)
+		assert.Equal(t, [3]string{"", "b", "c"}, got)
 	})
 
 	for name, text := range map[string]string{
@@ -1851,13 +1882,27 @@ func Test_parseCounts(t *testing.T) {
 		assert.Equal(t, [5]string{"1", "0", "0", "1", "0"}, got)
 	})
 
+	t.Run("差異ありのほかの括弧は外さない", func(t *testing.T) {
+		t.Parallel()
+		got, ok := parseCounts("対象 1・差異なし 1（注）・逸脱宣言あり 0・差異あり 0・未判定 0")
+		require.True(t, ok)
+		assert.Equal(t, "1（注）", got[1])
+	})
+
+	t.Run("値が空の項目は空の字面で返す", func(t *testing.T) {
+		t.Parallel()
+		got, ok := parseCounts("対象 1・差異なし ・逸脱宣言あり 0・差異あり 0・未判定 0")
+		require.True(t, ok)
+		assert.Equal(t, [5]string{"1", "", "0", "0", "0"}, got)
+	})
+
 	for name, text := range map[string]string{
 		"空":            "",
 		"項目が足りない":      "対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0",
 		"名前の順が違う":      "対象 1・逸脱宣言あり 0・差異なし 1・差異あり 0・未判定 0",
 		"名前の後ろに空白が無い":  "対象1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0",
 		"差異ありの括弧の後ろに字": "対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0（x）y・未判定 0",
-		"差異ありの括弧が閉じない": "対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0（x・未判定 0",
+		"閉じない括弧で未判定の欄を分けられない": "対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0（x・未判定 0",
 	} {
 		t.Run("読めない: "+name, func(t *testing.T) {
 			t.Parallel()
@@ -1910,6 +1955,7 @@ func Test_stripMarkers(t *testing.T) {
 		"-追従レビュー":    "-追従レビュー",
 		"1.":         "1.",
 		"1.追従レビュー":   "1.追従レビュー",
+		". 追従レビュー":   ". 追従レビュー",
 		"本文":         "本文",
 	} {
 		t.Run(strconv.Quote(text), func(t *testing.T) {
