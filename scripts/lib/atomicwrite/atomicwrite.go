@@ -26,9 +26,40 @@ const tmpSuffix = ".atomicwrite.tmp"
 // 書き込みの順序は安定させる（パスの昇順）。失敗したときにどこまで進んだかが
 // 実行ごとに変わると、再現できない。
 //
+// 途中で失敗したときは、この呼び出しが作り、まだ rename していない一時ファイルを消そうと
+// してから返す。消せていれば、原因を取り除いた後の同じ引数の再実行が通る。
+//
 // **`<path>.atomicwrite.tmp` が既に在れば、そのパスで失敗します。** 強制終了で残った
 // 一時ファイルは、人が正体を見て消すまで次の実行を通しません。
 func Apply(changes map[string]string, perm fs.FileMode) error {
+	return apply(changes, perm, osOps)
+}
+
+// tempFile は、一時ファイルへの書き込みに使う操作だけを持ちます。
+type tempFile interface {
+	WriteString(s string) (int, error)
+	Close() error
+}
+
+// fileOps は、失敗を差し込みたい段（作成・書き込み・close・rename）の境界です。
+type fileOps struct {
+	create func(name string, perm fs.FileMode) (tempFile, error)
+	rename func(oldpath, newpath string) error
+}
+
+var osOps = fileOps{create: createExclusive, rename: os.Rename}
+
+// createExclusive は、name が在れば失敗する形でファイルを作ります。
+//
+// 一時ファイルの名前は走査したファイル名から予測できる。O_EXCL は既に在るもの（symlink も
+// 前回の残骸も）を拒むので、その名前に置かれた symlink を辿ってツリーの外へ書くことは無い。
+// 先に調べてから開く形と違い、その間に挿し替える隙が無い。
+// 撤回条件: 一時ファイルの名前が予測できない形になったとき。
+func createExclusive(name string, perm fs.FileMode) (tempFile, error) {
+	return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm) //nolint:gosec // 上のコメントを参照
+}
+
+func apply(changes map[string]string, perm fs.FileMode, ops fileOps) error {
 	paths := sortedPaths(changes)
 	temps := make(map[string]string, len(paths))
 
@@ -40,14 +71,13 @@ func Apply(changes map[string]string, perm fs.FileMode) error {
 
 	for _, path := range paths {
 		tmp := path + tmpSuffix
-		// 一時ファイルの名前は走査したファイル名から予測できる。O_EXCL は既に在るもの（symlink も
-		// 前回の残骸も）を拒むので、その名前に置かれた symlink を辿ってツリーの外へ書くことは無い。
-		// 先に調べてから開く形と違い、その間に挿し替える隙が無い。
-		// 撤回条件: 一時ファイルの名前が予測できない形になったとき。
-		f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, modeOf(path, perm)) //nolint:gosec // 上のコメントを参照
+		f, err := ops.create(tmp, modeOf(path, perm))
 		if err != nil {
 			return xerrors.Wrap(err, "create "+tmp)
 		}
+		// 作れた時点で後始末に載せる。書き込みか close で返ったときに残すと、O_EXCL が
+		// 次の実行を止める。作れなかったもの（呼び出し前から在ったもの）は載らないので消さない。
+		temps[path] = tmp
 
 		_, writeErr := f.WriteString(changes[path])
 		closeErr := f.Close()
@@ -57,12 +87,10 @@ func Apply(changes map[string]string, perm fs.FileMode) error {
 		if closeErr != nil {
 			return xerrors.Wrap(closeErr, "close "+tmp)
 		}
-
-		temps[path] = tmp
 	}
 
 	for _, path := range paths {
-		if err := os.Rename(temps[path], path); err != nil {
+		if err := ops.rename(temps[path], path); err != nil {
 			return xerrors.Wrap(err, "rename "+path)
 		}
 
