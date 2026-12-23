@@ -69,6 +69,8 @@ jobs:
             fulcio.sigstore.dev
             awscli.amazonaws.com
             registry.terraform.io
+            pypi.org
+            www.python.org
       - name: Prepare to retry hardening the runner
         if: steps.harden-runner.outcome != 'success'
         continue-on-error: true
@@ -133,6 +135,8 @@ jobs:
             fulcio.sigstore.dev
             awscli.amazonaws.com
             registry.terraform.io
+            pypi.org
+            www.python.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

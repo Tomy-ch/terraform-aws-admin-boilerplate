@@ -1,9 +1,10 @@
-# Evidence collection — language runtimes（`core:go` / `core:node`）
+# Evidence collection — language runtimes（`core:go` / `core:node` / `core:python`）
 
 Read this together with the axis definitions in `SKILL.md`. The candidate here is a runtime declared
 as a `core:` key in `mise.toml`, caught by `make tool-cooldown-candidate` (before `mise.toml` is
 edited) or `make tool-cooldown-gate` (on the pull request). The window counts from the date on
-go.dev's release page (the next day, 00:00 UTC) for Go and from the `nodejs/node` Release for Node
+go.dev's release page (the next day, 00:00 UTC) for Go, from the `nodejs/node` Release for Node, and
+from the `release_date` of python.org's release record for Python
 （`scripts/README.md` の `tool-cooldown/` の行）.
 
 What sets runtimes apart from modules and packages:
@@ -17,14 +18,14 @@ What sets runtimes apart from modules and packages:
   publish time, a bypass does not apply and no triage score changes that — the source has to be
   restored first. Triage here answers only "the version is inside the window".
 
-Never execute the candidate: do not install it with mise, do not run a downloaded `go` / `node`
+Never execute the candidate: do not install it with mise, do not run a downloaded `go` / `node` / `python`
 binary, do not build Go from source (`gorebuild` included — it runs the candidate's build).
 Download and read only.
 
 Set up:
 
 ```sh
-RT=<go|node>
+RT=<go|node|python>
 PLATFORM=<os-arch>     # the host mise installs for: go darwin-arm64 / linux-amd64, node darwin-arm64 / linux-x64
 CAND=<candidate>       # e.g. 1.27.5 / 26.14.0
 BASE=<baseline>        # see below — never read it from a mise.toml that already carries CAND
@@ -163,6 +164,27 @@ git diff "v$BASE" "v$CAND" > "$WORK/node.diff" && wc -l "$WORK/node.diff"   # a 
 
 Node bundles npm and corepack. A release that changes the bundled `deps/npm` or `deps/corepack`
 version is a surface change; check that the notes name it.
+
+## Python
+
+mise installs Python from the prebuilt python-build-standalone archives
+（`mise.lock` の `tools.python` の url）, while the window counts from python.org's release record. The
+two are different artifacts: the CPython release is the source, the archive is a third-party build
+of it.
+
+```sh
+curl -fsS "https://www.python.org/api/v2/downloads/release/?name=Python%20$CAND" \
+  | jq '.[] | {name, is_published, pre_release, release_date, release_notes_url}'
+```
+
+- **P**: CPython releases are cut by the release manager of that minor line. A release cut or signed
+  by someone else is the finding. The python-build-standalone archive carries a
+  GitHub artifact attestation（`mise.lock` の `provenance`）; confirm it names the
+  `astral-sh/python-build-standalone` repository.
+- **D**: the changelog is `release_notes_url`. A patch release that is not a scheduled bugfix or a
+  security release named in the changelog is a `2` until explained.
+- **A**: the archive is a third-party build, not the CPython source tarball. Beyond the attestation
+  above, nothing ties its bytes to the CPython source, and the axis is `?`.
 
 ## What this cannot answer
 
