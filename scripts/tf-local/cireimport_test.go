@@ -311,10 +311,38 @@ func Test_reimportEnvs(t *testing.T) {
 			envs = append(envs, m[1])
 		}
 		require.NotEmpty(t, envs, "ci.mk から入口を1つも読めない")
+		identity := regexp.MustCompile(`(?m)^ci-reimport-([a-z-]+)-identity:\n\t@\$\(call CI_REIMPORT,([a-z-]+),identity\)$`).FindAllStringSubmatch(string(mk), -1)
+		require.Len(t, identity, 1, "identity root の入口は1つだけ")
+		assert.Equal(t, []string{"admin", "admin"}, identity[0][1:], "identity root の入口は管理アカウントだけ")
+		assert.Equal(t, identityRecoveryRoot, identity[0][2]+"-identity")
 		// 入口の名前はレシピの書式と別に数え、上の形で読めない入口を残さない。
 		names := regexp.MustCompile(`(?m)^ci-reimport-[a-z-]+:$`).FindAllString(string(mk), -1)
-		assert.Len(t, names, len(envs), "ci.mk に、上の形で読めない入口がある")
+		assert.Len(t, names, len(envs)+len(identity), "ci.mk に、上の形で読めない入口がある")
 		assert.ElementsMatch(t, envs, reimportEnvs)
+		// identity root の段は宣言を読むので、CI_REIMPORT の targets と import の段は正本の宣言を渡す。
+		body := regexp.MustCompile(`(?s)\ndefine CI_REIMPORT\n(.*?)\nendef\n`).FindStringSubmatch(string(mk))
+		require.NotNil(t, body, "ci.mk に CI_REIMPORT の定義が無い")
+		for _, stage := range []string{"ci-reimport-targets", "ci-reimport-import"} {
+			// make の行頭の印（@・-）の有無にかかわらず数え、印を外した写しの行も2回目として拾う。
+			calls := regexp.MustCompile(`(?m)^[-@]*\$\(call TF_LOCAL,`+stage+` .*$`).FindAllString(body[1], -1)
+			require.Len(t, calls, 1, stage)
+			assert.Equal(t, `@$(call TF_LOCAL,`+stage+` -state "$(call CI_STATE,$(1),$(2))" -decl $(POLICY_PLAN_DECL))`, calls[0])
+		}
+	})
+
+	t.Run("管理アカウントの identity root の workflow は、apply-identity の environment で、その入口だけをちょうど1回走らせる", func(t *testing.T) {
+		t.Parallel()
+		raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "terraform-reimport-admin-identity.yaml"))
+		require.NoError(t, err)
+		run := regexp.MustCompile(`(?m)^\s+(?:-\s+)?run:\s*make (ci-reimport-[a-z-]+) RUNNER_MODE=host\s*$`)
+		var got []string
+		for _, m := range run.FindAllStringSubmatch(string(raw), -1) {
+			got = append(got, m[1])
+		}
+		assert.Equal(t, []string{"ci-reimport-admin-identity"}, got)
+		assert.Regexp(t, `(?m)^\s+environment: admin-apply-identity$`, string(raw))
+		assert.Regexp(t, `(?m)^\s+run: make ci-aws-credentials CI_ENV=admin CI_ROLE=apply-identity RUNNER_MODE=host$`, string(raw))
+		assert.NotRegexp(t, `(?m)^\s+environment: admin-apply$`, string(raw))
 	})
 
 	t.Run("env ごとに、名指す workflow が在り、run: の行でその env の入口だけをちょうど1回走らせる", func(t *testing.T) {

@@ -723,6 +723,18 @@
     "security_group_ingress": {
       "public_entrypoints": []
     },
+    "identity_recovery": {
+      "permission_set": "module.organization_baseline.module.access[0].aws_ssoadmin_permission_set.this",
+      "permission_set_keys": [
+        "read_only",
+        "terraform_plan",
+        "billing",
+        "support",
+        "organization_admin",
+        "audit_reader"
+      ],
+      "member_account": "module.organization_baseline.module.organization.aws_organizations_account.this"
+    },
     "state_backend": {
       "module": "module.state_backend.",
       "bucket": "module.state_backend.module.s3.aws_s3_bucket.this",
