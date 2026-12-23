@@ -478,7 +478,7 @@ func Test_ciRunLive(t *testing.T) {
 		t.Parallel()
 
 		knobs := treeKnobs(t, treePre)
-		knobs[stepCILiveLegacy+".out"] = "# S3 と IAM: ok 3 件、NG 0 件\nSKIP  plan: 3 行を確かめない（出力の鍵を作る plan。x）\n# 結果: 3 件のうち NG 0 件\n"
+		knobs[stepCILiveLegacy+".out"] = "# S3 と IAM: ok 3 件、NG 0 件\nSKIP  plan: 3 行を確かめない（x）\n# 結果: 3 件のうち NG 0 件\n"
 		d, dir, _ := liveDeps(t, knobs)
 
 		require.ErrorIs(t, ciRunLive(liveState(dir), d, io.Discard, "tmp/ci-live"), errCILiveRun)

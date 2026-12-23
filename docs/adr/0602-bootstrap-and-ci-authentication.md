@@ -145,7 +145,7 @@ CI の権限については循環の性質が異なる。backend さえあれば
     復号を持つ。plan に必要だからである。plan と apply の出力の2つの Bucket は、state Bucket と同じ state の鍵で
     暗号化する。state の鍵の Key Policy は、書き手の role にそれぞれが書く object の鍵の生成と復号を、IAM Identity
     Center の permission set `terraform_plan`（organization-baseline/ADR-0204）の role に2つの Bucket の object の
-    復号だけを許す（state-backend/ADR-0201 決定9・10）。切り替えの前に出力の鍵で暗号化した版を読むため、出力の鍵の Key Policy も、同じ主体に同じ object の同じ操作を許したまま残す（同 決定5）。人の読み手の文は暗号化コンテキスト `aws:s3:arn` で2つの出力の Bucket の object に限り、state と lock file の object の暗号操作は CI の role だけに許す。
+    復号だけを許す（state-backend/ADR-0201 決定9・10）。人の読み手の文は暗号化コンテキスト `aws:s3:arn` で2つの出力の Bucket の object に限り、state と lock file の object の暗号操作は CI の role だけに許す。
     したがって plan の role を assume できる主体は state を読める。state に置く秘密の扱いは、当該 use-case
     の ADR が決定する。
 
@@ -177,6 +177,11 @@ CI の権限については循環の性質が異なる。backend さえあれば
     書く。job は、その root の state の中で taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりで
     あることを読み取りで確かめてから state を変える。確かめられなければ state を変えない。この job は apply せず、
     AWS の resource を変えない。取り込み直した後の差分は、通常の apply の経路で当てる。
+    identity root では、CI の apply が作成の後に失敗して state に taint で残り、置換が保護に当たる resource のうち、
+    それを持つ use-case の README が原因と撤回の条件とともに回復の対象として宣言した address だけを、AWS の resource を
+    変えずに、state の中で taint を外してよい。job は、state に記録された同じ実体が AWS に在り、作成を終えた状態に
+    あることを読み取りで確かめてから taint を外し、確かめられなければ state を変えない。残る差分は通常の apply の経路で
+    当てる。
 
     Terraform の外の AWS の書き込み（ADR-0606）のために、各 env に ops-migrate の3つの role（plan・apply・照合）を、
     Terraform を実行する role とは別に置く。plan の role は読み取りと、記録の Bucket の自分の session の manifest の
@@ -309,7 +314,7 @@ identity root の apply がその2つを宣言の形へ戻した後に、残り�
 - 統制の構成物を一度もローカルから作らないこと。管理アカウントの初回の段4 は、identity root が宣言する組織・SCP・break-glass を一時 IAM user で作る（決定1）
 - 信頼条件を AWS 側の宣言だけで読めること。契機の限定は GitHub の environment の宣言と合わせて読む
 - plan の role が書き込みを一切持たないこと。plan の出力の置き場への `s3:PutObject` だけを持つ
-- plan と apply の全文を Pull Request の画面や run のログで読めること。全文は、出力の鍵と state の鍵の Key Policy が出力の object の復号を許す主体（CI の書き手の role と、`terraform_plan` の permission set の role）だけが AWS の認証を経て読む（決定13）
+- plan と apply の全文を Pull Request の画面や run のログで読めること。全文は、state の鍵の Key Policy が出力の object の復号を許す主体（CI の書き手の role と、`terraform_plan` の permission set の role）だけが AWS の認証を経て読む（決定13）
 - 全文から導いた値を、公開の面へ一切出さないこと。許可の文法に当たる値は出す（決定13）。公開の側へ寄せる、安全側を弱める判断であり、出さないものは属性の値・識別子・自由文である
 - plan と apply の全文を1つの Bucket にまとめること。plan の出力の Bucket は bootstrap の構成物であり（決定1）、apply の role はそこへ書けないので、workload root の apply の全文は apply の出力の Bucket に分けて置く（決定13）
 - サービス基盤のリポジトリの environment の保護を、本リポジトリの宣言と突合で見ること（決定21）
@@ -338,12 +343,13 @@ identity root の apply がその2つを宣言の形へ戻した後に、残り�
 - Policy Test（apply の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: reference の plan で、apply の role が、bootstrap の構成物（決定1）のうち state の鍵・出力の鍵とそれぞれの alias を除く resource の ARN ごとに読み取り以外の Action を、state Bucket のすべての object の版の削除を、state の鍵と出力の鍵の Key Policy がアカウントへ委任する Action を、条件なしで拒まれること。bootstrap の構成物を持つ use-case の下の resource が、宣言ですべて分類されていること（決定13）
 - Static Analysis: apply の role を assume する job の起動条件が、デプロイブランチへの push と手動の起動に限られ、手動の起動が ref や commit を入力に取らないこと。lock を残す job と state の取り込み直しの job の起動が、入力の無い手動の起動だけであること（決定13-14）
 - Unit Test（`scripts/tf-local`）: state の取り込み直しの入口が、taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりでなければ state を変えず、apply しないこと（決定13）
+- Unit Test（`scripts/tf-local`）: identity root の taint を外す入口が、回復の対象として宣言された address の外を拒み、state に記録された同じ実体が AWS に在り作成を終えた状態にあることを確かめられなければ state を変えず、apply しないこと（決定13）
 - Static Analysis: plan の role を assume する job が、fork からの Pull Request で assume の前に失敗する条件を持つこと（決定14）
 - Policy Test: 信頼条件にワイルドカードが存在しないこと（決定15、ADR-0402）
 - Policy Test: 信頼条件の `sub` が environment 形式であり、ref 形式と event 形式を含まないこと（決定14）
 - Policy Test: 信頼条件が `aud`、リポジトリ、environment 名、リポジトリと所有者の ID を完全一致で限定していること（決定14）
 - 運用機構（`make repo-settings-check`、ADR-0501 決定5）: environment 名が environment の宣言に存在すること（決定14）
-- Policy Test（`plan.state_backend_write_deny`）: state Bucket の bucket policy が、CI の apply 系の role と lock の解除の role 以外の主体による object の書き込みを、role の ARN の完全一致を例外として拒否し、state の鍵以外での `s3:PutObject` を拒否すること。state の鍵の key policy が、鍵の生成と復号を CI の role にだけ許し、拒否の文を持たないこと（決定11）。出力の鍵の key policy の Principal `*` の文が、`terraform_plan` の permission set の role の名前の pattern に限った復号だけの1文であること（`plan.kms_key_policy` の `PLAN-KMS-01`・`PLAN-KMS-15`。決定13）（bootstrap の実行者の例外の除去は `docs/setup/bootstrap.md` 段5 の成功条件が見る。Policy Test は env の root を入力にしない）
+- Policy Test（`plan.state_backend_write_deny`）: state Bucket の bucket policy が、CI の apply 系の role と lock の解除の role 以外の主体による object の書き込みを、role の ARN の完全一致を例外として拒否し、state の鍵以外での `s3:PutObject` を拒否すること。state の鍵の key policy が、鍵の生成を CI の role にだけ許し、拒否の文を持たないこと（決定11）。その key policy の Principal `*` の文が、`terraform_plan` の permission set の role の名前の pattern に限った復号だけの1文であること（`plan.kms_key_policy` の `PLAN-KMS-01`・`PLAN-KMS-15`。決定13）（bootstrap の実行者の例外の除去は `docs/setup/bootstrap.md` 段5 の成功条件が見る。Policy Test は env の root を入力にしない）
 - 突合: environment の宣言と GitHub 上の実態が一致すること、deployment branch policy のパターンが分岐のパターンの単一宣言から生成されたものと一致すること、apply 系と lock の解除の environment が、その env のデプロイブランチだけを許すこと（決定14、ADR-0603 決定4-7）
 - Policy Test（apply の role の権限の与え方を持つ use-case の Policy Test）: reference の plan で、apply の role が、統制の構成物の変更（Organizations の組織・OU・アカウント・policy とその付け先、root の資格情報の中央管理、break-glass の IAM user と role、Identity Center の permission set と割当）を、条件なしで拒まれること（決定13）
 - Contract Test: bootstrap の use-case の公開 variable / output の schema
@@ -376,4 +382,4 @@ identity root の apply がその2つを宣言の形へ戻した後に、残り�
 - GitHub が environment 形式の `sub` を廃止または変更した場合
 - 回復の契機（決定9）による例外の実行が観測された場合。信頼条件の誤りを merge 前に止める検査の不足を示す
 - アカウントの前提の構成物に、service-linked role でない種類が要るようになった場合（決定1 の対象の限定）
-- IAM Identity Center が permission set の role の path か名前の形（`/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_<名前>_<接尾辞>`）を変えたとき。出力の鍵の読み手の名指し方（決定13）を見直す
+- IAM Identity Center が permission set の role の path か名前の形（`/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_<名前>_<接尾辞>`）を変えたとき。出力の読み手の名指し方（決定13）を見直す

@@ -46,7 +46,7 @@ variable "state_key_arn" {
 }
 
 variable "output_key_arn" {
-  description = "`organization_admin` に変更と暗号操作を拒ませる管理アカウントの plan と apply の出力の鍵の ARN。"
+  description = "`organization_admin` に変更と暗号操作を拒ませる、管理アカウントの退役中の旧の出力の鍵の ARN。"
   type        = string
 }
 

@@ -65,13 +65,11 @@ var (
 		testPlanBucket + " の既定の暗号化が state の鍵の SSE-KMS（Bucket Key なし、SSE-C を拒否）",
 		testApplyBucket + " の既定の暗号化が state の鍵の SSE-KMS（Bucket Key なし、SSE-C を拒否）",
 	}
-	noExecutorDesc      = "Bucket Policy に IAM user が無い（段3 で段4 の実行者を例外に入れていない）"
-	executorDesc        = "Bucket Policy の書き込みの例外（DenyObjectWriteByOthers）に、段4 の実行者 bob が在る"
-	lifecycleDesc       = "lifecycle が規則1つ（版の保持 90 日、delete marker の掃除、未完了の multipart の中止 1 日）"
-	outputKeyPolicyDesc = "出力の鍵の Key Policy が、アカウントへの委任・plan と apply-identity と apply の書く object に限った S3 経由の暗号操作・" +
-		"permission set tabp-terraform-plan の role の、アカウントの内から S3 経由で2つの出力の Bucket の object に限った復号の5文だけ"
-	keyPolicyDesc = "state の鍵の Key Policy が、アカウントへの委任・apply-identity と apply の state と lock file と書く出力の object に限った S3 経由の暗号操作・plan の state の復号と書く出力の object の暗号操作・unlock-identity と unlock のそれぞれの lock file の復号・permission set tabp-terraform-plan の role の2つの出力の Bucket の object に限った復号の8文だけ"
-	stage5Descs   = append(append([]string{}, encryptionDescs...),
+	noExecutorDesc = "Bucket Policy に IAM user が無い（段3 で段4 の実行者を例外に入れていない）"
+	executorDesc   = "Bucket Policy の書き込みの例外（DenyObjectWriteByOthers）に、段4 の実行者 bob が在る"
+	lifecycleDesc  = "lifecycle が規則1つ（版の保持 90 日、delete marker の掃除、未完了の multipart の中止 1 日）"
+	keyPolicyDesc  = "state の鍵の Key Policy が、アカウントへの委任・apply-identity と apply の state と lock file と書く出力の object に限った S3 経由の暗号操作・plan の state の復号と書く出力の object の暗号操作・unlock-identity と unlock のそれぞれの lock file の復号・permission set tabp-terraform-plan の role の2つの出力の Bucket の object に限った復号の8文だけ"
+	stage5Descs    = append(append([]string{}, encryptionDescs...),
 		"identity root の state が state の鍵の SSE-KMS で書かれている",
 		"Bucket Policy の例外に IAM user（段4 の実行者）が無い",
 	)
@@ -95,15 +93,12 @@ func stage4Descs(executor string) []string {
 		executor,
 		lifecycleDesc,
 		"state の鍵が有効な対称鍵（単一リージョン、AWS_KMS）",
-		"出力の鍵が有効な対称鍵（単一リージョン、AWS_KMS）",
 		"組織の FeatureSet が ALL",
 		"IAM user break-glass-1 がアクセスキーを持たない",
 		"IAM user break-glass-2 がアクセスキーを持たない",
 		"role tabp-break-glass の信頼条件が MFA を求める",
 		"state の鍵の自動 rotation が 365 日",
 		keyPolicyDesc,
-		"出力の鍵の自動 rotation が 365 日",
-		outputKeyPolicyDesc,
 		"Chatbot の service-linked role の path が /aws-service-role/management.chatbot.amazonaws.com/",
 		"GuardDuty の service-linked role の path が /aws-service-role/guardduty.amazonaws.com/",
 	)
@@ -112,12 +107,11 @@ func stage4Descs(executor string) []string {
 const (
 	stage1Count      = 4
 	beforeApplyCount = 38
-	stage4Count      = 29
+	stage4Count      = 26
 	stage5Count      = 5
 
-	describeKeyBody       = `{"KeyMetadata":{"Arn":"` + testKeyARN + `","KeyState":"Enabled","KeySpec":"SYMMETRIC_DEFAULT","KeyUsage":"ENCRYPT_DECRYPT","MultiRegion":false,"Origin":"AWS_KMS"}}`
-	describeOutputKeyBody = `{"KeyMetadata":{"Arn":"` + testOutputKeyARN + `","KeyState":"Enabled","KeySpec":"SYMMETRIC_DEFAULT","KeyUsage":"ENCRYPT_DECRYPT","MultiRegion":false,"Origin":"AWS_KMS"}}`
-	stateBucketPolicy     = `{"Version":"2012-10-17","Statement":[` +
+	describeKeyBody   = `{"KeyMetadata":{"Arn":"` + testKeyARN + `","KeyState":"Enabled","KeySpec":"SYMMETRIC_DEFAULT","KeyUsage":"ENCRYPT_DECRYPT","MultiRegion":false,"Origin":"AWS_KMS"}}`
+	stateBucketPolicy = `{"Version":"2012-10-17","Statement":[` +
 		`{"Sid":"DenyInsecureTransport","Effect":"Deny","Principal":"*","Action":"s3:*","Resource":"*","Condition":{"Bool":{"aws:SecureTransport":"false"}}},` +
 		`{"Sid":"DenyObjectWriteByOthers","Effect":"Deny","Principal":"*","Action":"s3:PutObject","Resource":"*",` +
 		`"Condition":{"ArnNotEquals":{"aws:PrincipalArn":["arn:aws:iam::123456789012:role/tabp-admin-ci-apply"]}}}]}`
@@ -175,12 +169,16 @@ func kmsEncryptionBody(key string) string {
 
 func encryptionResponses() map[string]awsResult {
 	return map[string]awsResult{
-		jsonKey("kms", "describe-key", "--key-id", testAlias):       okResult(describeKeyBody),
-		jsonKey("kms", "describe-key", "--key-id", testOutputAlias): okResult(describeOutputKeyBody),
-		s3Key("get-bucket-encryption", testBucket):                  okResult(kmsEncryptionBody(testKeyARN)),
-		s3Key("get-bucket-encryption", testPlanBucket):              okResult(kmsEncryptionBody(testKeyARN)),
-		s3Key("get-bucket-encryption", testApplyBucket):             okResult(kmsEncryptionBody(testKeyARN)),
+		jsonKey("kms", "describe-key", "--key-id", testAlias): okResult(describeKeyBody),
+		s3Key("get-bucket-encryption", testBucket):            okResult(kmsEncryptionBody(testKeyARN)),
+		s3Key("get-bucket-encryption", testPlanBucket):        okResult(kmsEncryptionBody(testKeyARN)),
+		s3Key("get-bucket-encryption", testApplyBucket):       okResult(kmsEncryptionBody(testKeyARN)),
 	}
+}
+
+func otherKeyResponses() map[string]awsResult {
+	return map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", testOtherAlias): okResult(
+		`{"KeyMetadata":{"Arn":"` + testOtherKeyARN + `","KeyState":"Enabled","KeySpec":"SYMMETRIC_DEFAULT","KeyUsage":"ENCRYPT_DECRYPT","MultiRegion":false,"Origin":"AWS_KMS"}}`)}
 }
 
 // keyPolicyDoc は、state の鍵の Key Policy の正しい形。Test_keyPolicy の欠落と置換のケースは、8つ目（読み手）の文の位置を使う。
@@ -219,28 +217,6 @@ func keyPolicyDoc() string {
 // administrationActions は、modules/kms の Key Policy がアカウントへ委任する管理の21 Action（暗号操作と kms:CreateGrant を除く）。
 const administrationActions = `["kms:CancelKeyDeletion","kms:CreateAlias","kms:DeleteAlias","kms:DescribeKey","kms:DisableKey","kms:DisableKeyRotation","kms:EnableKey","kms:EnableKeyRotation","kms:GetKeyPolicy","kms:GetKeyRotationStatus","kms:ListGrants","kms:ListKeyPolicies","kms:ListResourceTags","kms:PutKeyPolicy","kms:RevokeGrant","kms:RotateKeyOnDemand","kms:ScheduleKeyDeletion","kms:TagResource","kms:UntagResource","kms:UpdateAlias","kms:UpdateKeyDescription"]`
 
-// outputKeyPolicyDoc は、出力の鍵の Key Policy の5文。
-func outputKeyPolicyDoc() string {
-	role := func(r string) string { return `["arn:aws:iam::123456789012:role/tabp-admin-ci-` + r + `"]` }
-	pb, ab := "arn:aws:s3:::"+testPlanBucket, "arn:aws:s3:::"+testApplyBucket
-	via := `"kms:ViaService":"s3.ap-northeast-1.amazonaws.com"`
-	write := func(sid, principal, objects string) string {
-		return `{"Sid":"` + sid + `","Effect":"Allow","Principal":{"AWS":` + principal + `},"Action":["kms:Decrypt","kms:GenerateDataKey"],"Resource":"*",` +
-			`"Condition":{"StringEquals":{` + via + `},"StringLike":{"kms:EncryptionContext:aws:s3:arn":` + objects + `}}}`
-	}
-
-	return `{"Version":"2012-10-17","Statement":[` +
-		`{"Sid":"AccountKeyAdministration","Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:root"},"Action":` + administrationActions + `,"Resource":"*"},` +
-		write("RolesViaS3ReadWrite0", role("apply"), `["`+ab+`/apply/*"]`) + `,` +
-		write("RolesViaS3ReadWrite1", role("apply-identity"), `["`+pb+`/apply/*"]`) + `,` +
-		write("RolesViaS3ReadWrite2", role("plan"), `["`+pb+`/branch/*","`+pb+`/pr/*"]`) + `,` +
-		`{"Sid":"PermissionSetsViaS3Read0","Effect":"Allow","Principal":{"AWS":"*"},"Action":"kms:Decrypt","Resource":"*","Condition":{` +
-		`"StringEquals":{"kms:CallerAccount":"123456789012",` + via + `},` +
-		`"ArnLike":{"aws:PrincipalArn":"arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-terraform-plan_*"},` +
-		`"StringLike":{"kms:EncryptionContext:aws:s3:arn":["` + ab + `/*","` + pb + `/*"]}}}` +
-		`]}`
-}
-
 func stage4Responses(t *testing.T, bucketPolicy string) map[string]awsResult {
 	t.Helper()
 
@@ -278,8 +254,6 @@ func stage4Responses(t *testing.T, bucketPolicy string) map[string]awsResult {
 		`{"Effect":"Allow","Condition":{"Bool":{"aws:MultiFactorAuthPresent":"true"}}},{"Effect":"Allow","Condition":{"Bool":{"aws:MultiFactorAuthPresent":"true"}}}]}}}`)
 	r[jsonKey("kms", "get-key-rotation-status", "--key-id", testKeyARN)] = okResult(`{"KeyRotationEnabled":true,"RotationPeriodInDays":365}`)
 	r[jsonKey("kms", "get-key-policy", "--key-id", testKeyARN, "--policy-name", "default")] = policyResult(t, keyPolicyDoc())
-	r[jsonKey("kms", "get-key-rotation-status", "--key-id", testOutputKeyARN)] = okResult(`{"KeyRotationEnabled":true,"RotationPeriodInDays":365}`)
-	r[jsonKey("kms", "get-key-policy", "--key-id", testOutputKeyARN, "--policy-name", "default")] = policyResult(t, outputKeyPolicyDoc())
 	r[jsonKey("iam", "get-role", "--role-name", "AWSServiceRoleForAWSChatbot")] = okResult(`{"Role":{"Path":"/aws-service-role/management.chatbot.amazonaws.com/"}}`)
 	r[jsonKey("iam", "get-role", "--role-name", "AWSServiceRoleForAmazonGuardDuty")] = okResult(`{"Role":{"Path":"/aws-service-role/guardduty.amazonaws.com/"}}`)
 
@@ -358,12 +332,12 @@ func Test_keyARN(t *testing.T) {
 	t.Run("渡した alias の鍵を読む", func(t *testing.T) {
 		t.Parallel()
 
-		f := verifyFake(t, encryptionResponses(), nil)
+		f := verifyFake(t, encryptionResponses(), otherKeyResponses())
 
-		arn, reason, err := keyARN(newQuery(f.fn, testRegion), testOutputAlias)
+		arn, reason, err := keyARN(newQuery(f.fn, testRegion), testOtherAlias)
 
 		require.NoError(t, err)
-		assert.Equal(t, testOutputKeyARN, arn)
+		assert.Equal(t, testOtherKeyARN, arn)
 		assert.Empty(t, reason)
 	})
 
@@ -408,10 +382,12 @@ func Test_expectWithKey(t *testing.T) {
 	t.Run("渡した alias の鍵の ARN と比べる", func(t *testing.T) {
 		t.Parallel()
 
-		for want, k := range map[bool]string{true: testOutputKeyARN, false: testKeyARN} {
-			f := verifyFake(t, encryptionResponses(), map[string]awsResult{jsonKey(args...): okResult(`{"k":"` + k + `"}`)})
+		for want, k := range map[bool]string{true: testOtherKeyARN, false: testKeyARN} {
+			responses := otherKeyResponses()
+			responses[jsonKey(args...)] = okResult(`{"k":"` + k + `"}`)
+			f := verifyFake(t, encryptionResponses(), responses)
 
-			v, err := expectWithKey("d", "出力の鍵", testOutputAlias, pred, args...).eval(newQuery(f.fn, testRegion))
+			v, err := expectWithKey("d", "別の鍵", testOtherAlias, pred, args...).eval(newQuery(f.fn, testRegion))
 
 			require.NoError(t, err)
 			assert.Equal(t, verdict{ok: want}, v, k)
@@ -622,9 +598,9 @@ func Test_kmsEncryptionSteps(t *testing.T) {
 		key    string
 		line   int
 	}{
-		"state Bucket が出力の鍵":         {testBucket, testOutputKeyARN, 0},
-		"plan の出力の Bucket が出力の鍵のまま":  {testPlanBucket, testOutputKeyARN, 1},
-		"apply の出力の Bucket が出力の鍵のまま": {testApplyBucket, testOutputKeyARN, 2},
+		"state Bucket が別の鍵":      {testBucket, testOtherKeyARN, 0},
+		"plan の出力の Bucket が別の鍵":  {testPlanBucket, testOtherKeyARN, 1},
+		"apply の出力の Bucket が別の鍵": {testApplyBucket, testOtherKeyARN, 2},
 	} {
 		t.Run(name+"なら、その行だけ NG", func(t *testing.T) {
 			t.Parallel()
@@ -649,17 +625,6 @@ func Test_kmsEncryptionSteps(t *testing.T) {
 		require.ErrorIs(t, err, errMismatch)
 		const reason = "（state の鍵の ARN を読めない: 呼び出しが失敗: An error occurred (NotFoundException) when calling the X operation: detail）"
 		assert.Equal(t, []string{"NG  " + encryptionDescs[0] + reason, "NG  " + encryptionDescs[1] + reason, "NG  " + encryptionDescs[2] + reason, "# 結果: 3 件のうち NG 3 件"}, lines)
-	})
-
-	t.Run("出力の鍵の ARN を読めなくても、どの行も出力の鍵と比べないので ok", func(t *testing.T) {
-		t.Parallel()
-
-		f := verifyFake(t, encryptionResponses(), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", testOutputAlias): awsError("NotFoundException")})
-
-		lines, err := runStepLines(t, f, kmsEncryptionSteps(n))
-
-		require.NoError(t, err)
-		assert.Equal(t, append(okLines(encryptionDescs), "# 結果: 3 件のうち NG 0 件"), lines)
 	})
 }
 
@@ -1115,97 +1080,40 @@ func Test_outputReader(t *testing.T) {
 
 		return s
 	}
-	sb, pb, ab := "arn:aws:s3:::"+testBucket, "arn:aws:s3:::"+testPlanBucket, "arn:aws:s3:::"+testApplyBucket
-	objects := `"kms:EncryptionContext:aws:s3:arn":["` + ab + `/*","` + pb + `/*"]`
+	swap := func(old, repl string) string {
+		require.Equal(t, 1, strings.Count(keyPolicyDoc(), old), old)
 
-	assert.True(t, outputReader(stmts(outputKeyPolicyDoc()), n))
+		return strings.Replace(keyPolicyDoc(), old, repl, 1)
+	}
+	sb, pb, ab := "arn:aws:s3:::"+testBucket, "arn:aws:s3:::"+testPlanBucket, "arn:aws:s3:::"+testApplyBucket
+	objects := `["` + ab + `/*","` + pb + `/*"]`
+	reader := `/AWSReservedSSO_tabp-terraform-plan_*"`
+	via := `"kms:CallerAccount":"123456789012","kms:ViaService":"s3.ap-northeast-1.amazonaws.com"`
+
 	assert.True(t, outputReader(stmts(keyPolicyDoc()), n))
 
 	for name, doc := range map[string]string{
-		"読み手の文が無い":                          `{"Statement":[]}`,
-		"読み手が state Bucket の object も復号できる": strings.Replace(outputKeyPolicyDoc(), objects, `"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*","`+pb+`/*","`+sb+`/*"]`, 1),
-		"読み手の object が state Bucket に置き換わる": strings.Replace(outputKeyPolicyDoc(), objects, `"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*","`+sb+`/*"]`, 1),
-		"読み手が別の permission set":             strings.Replace(outputKeyPolicyDoc(), `AWSReservedSSO_tabp-terraform-plan_*`, `AWSReservedSSO_tabp-admin_*`, 1),
-		"読み手がアカウントの外から呼べる":                  strings.Replace(outputKeyPolicyDoc(), `"kms:CallerAccount":"123456789012",`, ``, 1),
-		"読み手が Deny":                         strings.Replace(outputKeyPolicyDoc(), `{"Sid":"PermissionSetsViaS3Read0","Effect":"Allow"`, `{"Sid":"PermissionSetsViaS3Read0","Effect":"Deny"`, 1),
+		"読み手の文が無い":                             `{"Statement":[]}`,
+		"読み手の principal を1つの role に限る":         swap(`"Principal":{"AWS":"*"}`, `"Principal":{"AWS":"arn:aws:iam::123456789012:role/x"}`),
+		"読み手が Deny":                            swap(`{"Sid":"PermissionSetsViaS3Read0","Effect":"Allow"`, `{"Sid":"PermissionSetsViaS3Read0","Effect":"Deny"`),
+		"読み手に kms:CallerAccount が無い":           swap(`"kms:CallerAccount":"123456789012",`, ``),
+		"読み手の kms:CallerAccount が別のアカウント":      swap(`"kms:CallerAccount":"123456789012"`, `"kms:CallerAccount":"210987654321"`),
+		"読み手が S3 を経由しない":                       swap(via, `"kms:CallerAccount":"123456789012"`),
+		"読み手の kms:ViaService が別の region":       swap(via, `"kms:CallerAccount":"123456789012","kms:ViaService":"s3.us-east-1.amazonaws.com"`),
+		"読み手に ArnLike が無い":                     swap(`"ArnLike":{"aws:PrincipalArn":"arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-terraform-plan_*"},`, ``),
+		"読み手の role の path の region が wildcard": swap(`sso.amazonaws.com/ap-northeast-1/`, `sso.amazonaws.com/*/`),
+		"読み手の permission set の名前が違う":           swap(reader, `/AWSReservedSSO_tabp-terraform-apply_*"`),
+		"読み手の permission set の名前を問わない":         swap(reader, `/AWSReservedSSO_*"`),
+		"読み手の role の path に region が無い":        swap(`sso.amazonaws.com/ap-northeast-1/`, `sso.amazonaws.com/`),
+		"読み手に kms:GenerateDataKey が入る":         swap(`"Action":"kms:Decrypt","Resource":"*","Condition":{"StringEquals":{"kms:CallerAccount"`, `"Action":["kms:Decrypt","kms:GenerateDataKey"],"Resource":"*","Condition":{"StringEquals":{"kms:CallerAccount"`),
+		"読み手が state Bucket の object も復号できる":    swap(objects, `["`+ab+`/*","`+pb+`/*","`+sb+`/*"]`),
+		"読み手の object が state Bucket に置き換わる":    swap(objects, `["`+ab+`/*","`+sb+`/*"]`),
+		"読み手の object が1つの Bucket だけ":           swap(objects, `["`+ab+`/*"]`),
 	} {
 		t.Run(name+"なら偽", func(t *testing.T) {
 			t.Parallel()
 
-			require.NotEqual(t, outputKeyPolicyDoc(), doc)
 			assert.False(t, outputReader(stmts(doc), n))
-		})
-	}
-}
-
-func Test_outputKeyPolicy(t *testing.T) {
-	t.Parallel()
-
-	n := testNames("")
-	doc := func(s string) map[string]any {
-		v, ok := decode(t, s).(map[string]any)
-		require.True(t, ok)
-
-		return v
-	}
-	swap := func(old, repl string) map[string]any {
-		require.Equal(t, 1, strings.Count(outputKeyPolicyDoc(), old), old)
-
-		return doc(strings.Replace(outputKeyPolicyDoc(), old, repl, 1))
-	}
-	sb, pb, ab := "arn:aws:s3:::"+testBucket, "arn:aws:s3:::"+testPlanBucket, "arn:aws:s3:::"+testApplyBucket
-	reader := `/AWSReservedSSO_tabp-terraform-plan_*"`
-
-	assert.True(t, outputKeyPolicy(doc(outputKeyPolicyDoc()), n))
-
-	four := doc(outputKeyPolicyDoc())
-	stmts, ok := four["Statement"].([]any)
-	require.True(t, ok)
-
-	four["Statement"] = stmts[:4]
-
-	dupWriter := doc(outputKeyPolicyDoc())
-	dup, ok := dupWriter["Statement"].([]any)
-	require.True(t, ok)
-
-	dupWriter["Statement"] = append(append([]any{}, dup[:4]...), dup[3])
-
-	for name, d := range map[string]map[string]any{
-		"読み手の文が無い（文が4つ）":                four,
-		"読み手の文を書き手の文の複製に置き換える（文は5つのまま）": dupWriter,
-		"文が6つ":                                  doc(strings.Replace(outputKeyPolicyDoc(), `"Statement":[`, `"Statement":[{"Effect":"Deny","Principal":"*"},`, 1)),
-		"委任の principal が違う":                     swap(`"arn:aws:iam::123456789012:root"`, `"arn:aws:iam::123456789012:user/x"`),
-		"委任が kms:* を許す":                         swap(`"Action":`+administrationActions, `"Action":"kms:*"`),
-		"委任に kms:Decrypt が入る":                   swap(`"kms:UpdateKeyDescription"]`, `"kms:UpdateKeyDescription","kms:Decrypt"]`),
-		"委任に kms:CreateGrant が入る":               swap(`"kms:UpdateKeyDescription"]`, `"kms:UpdateKeyDescription","kms:CreateGrant"]`),
-		"委任の管理の Action が1つ足りない":                 swap(`"kms:UpdateAlias",`, ``),
-		"委任が NotAction":                         swap(`"Action":`+administrationActions, `"NotAction":["kms:Decrypt"]`),
-		"plan の書く object が Bucket 全体":           swap(`["`+pb+`/branch/*","`+pb+`/pr/*"]`, `["`+pb+`/*"]`),
-		"apply-identity の書く object が Bucket 全体": swap(`["`+pb+`/apply/*"]`, `["`+pb+`/*"]`),
-		"apply の書く object に plan の出力が入る":        swap(`["`+ab+`/apply/*"]`, `["`+ab+`/apply/*","`+pb+`/*"]`),
-		"apply の書く object が Bucket 全体":          swap(`["`+ab+`/apply/*"]`, `["`+ab+`/*"]`),
-		"書き手の kms:ViaService が別の region":        swap(`{"StringEquals":{"kms:ViaService":"s3.ap-northeast-1.amazonaws.com"},"StringLike":{"kms:EncryptionContext:aws:s3:arn":["`+ab+`/apply/*"]}}`, `{"StringEquals":{"kms:ViaService":"s3.us-east-1.amazonaws.com"},"StringLike":{"kms:EncryptionContext:aws:s3:arn":["`+ab+`/apply/*"]}}`),
-		"書き手に余分な action":                        swap(`"RolesViaS3ReadWrite0","Effect":"Allow","Principal":{"AWS":["arn:aws:iam::123456789012:role/tabp-admin-ci-apply"]},"Action":["kms:Decrypt","kms:GenerateDataKey"]`, `"RolesViaS3ReadWrite0","Effect":"Allow","Principal":{"AWS":["arn:aws:iam::123456789012:role/tabp-admin-ci-apply"]},"Action":["kms:Decrypt","kms:GenerateDataKey","kms:Encrypt"]`),
-		"読み手の principal を1つの role に限る":          swap(`"Principal":{"AWS":"*"}`, `"Principal":{"AWS":"arn:aws:iam::123456789012:role/x"}`),
-		"読み手が Deny":                             swap(`{"Sid":"PermissionSetsViaS3Read0","Effect":"Allow"`, `{"Sid":"PermissionSetsViaS3Read0","Effect":"Deny"`),
-		"読み手に kms:CallerAccount が無い":            swap(`"kms:CallerAccount":"123456789012",`, ``),
-		"読み手の kms:CallerAccount が別のアカウント":       swap(`"kms:CallerAccount":"123456789012"`, `"kms:CallerAccount":"210987654321"`),
-		"読み手が S3 を経由しない":                        swap(`"kms:CallerAccount":"123456789012","kms:ViaService":"s3.ap-northeast-1.amazonaws.com"`, `"kms:CallerAccount":"123456789012"`),
-		"読み手の kms:ViaService が別の region":        swap(`"kms:CallerAccount":"123456789012","kms:ViaService":"s3.ap-northeast-1.amazonaws.com"`, `"kms:CallerAccount":"123456789012","kms:ViaService":"s3.us-east-1.amazonaws.com"`),
-		"読み手に ArnLike が無い":                      swap(`"ArnLike":{"aws:PrincipalArn":"arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-terraform-plan_*"},`, ``),
-		"読み手の role の path の region が wildcard":  swap(`sso.amazonaws.com/ap-northeast-1/`, `sso.amazonaws.com/*/`),
-		"読み手の permission set の名前が違う":            swap(reader, `/AWSReservedSSO_tabp-terraform-apply_*"`),
-		"読み手の permission set の名前を問わない":          swap(reader, `/AWSReservedSSO_*"`),
-		"読み手の role の path に region が無い":         swap(`sso.amazonaws.com/ap-northeast-1/`, `sso.amazonaws.com/`),
-		"読み手に kms:GenerateDataKey が入る":          swap(`"Action":"kms:Decrypt"`, `"Action":["kms:Decrypt","kms:GenerateDataKey"]`),
-		"読み手の object に state Bucket が入る":        swap(`["`+ab+`/*","`+pb+`/*"]`, `["`+ab+`/*","`+pb+`/*","`+sb+`/*"]`),
-		"読み手の object が1つの Bucket だけ":            swap(`["`+ab+`/*","`+pb+`/*"]`, `["`+ab+`/*"]`),
-		"委任の文が無い":                               {"Statement": nil},
-	} {
-		t.Run(name+"なら偽", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, outputKeyPolicy(d, n))
 		})
 	}
 
@@ -1213,11 +1121,11 @@ func Test_outputKeyPolicy(t *testing.T) {
 		t.Parallel()
 
 		e := newNames(verifyOptions{project: testProject, region: "us-east-1"}, testAccount)
-		east := strings.ReplaceAll(outputKeyPolicyDoc(), "ap-northeast-1", "us-east-1")
+		east := strings.ReplaceAll(keyPolicyDoc(), "ap-northeast-1", "us-east-1")
 
 		require.Contains(t, east, "sso.amazonaws.com/us-east-1/")
-		assert.False(t, outputKeyPolicy(doc(east), e), "region の入った path")
-		assert.True(t, outputKeyPolicy(doc(strings.Replace(east, "sso.amazonaws.com/us-east-1/", "sso.amazonaws.com/", 1)), e))
+		assert.False(t, outputReader(stmts(east), e), "region の入った path")
+		assert.True(t, outputReader(stmts(strings.Replace(east, "sso.amazonaws.com/us-east-1/", "sso.amazonaws.com/", 1)), e))
 	})
 }
 
@@ -1283,7 +1191,7 @@ func Test_stage4Steps(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Len(t, steps, stage4Count)
-		assert.Equal(t, append(okLines(stage4Descs(noExecutorDesc)), "# 結果: 29 件のうち NG 0 件"), lines)
+		assert.Equal(t, append(okLines(stage4Descs(noExecutorDesc)), "# 結果: 26 件のうち NG 0 件"), lines)
 	})
 
 	t.Run("IAM Identity Center の policy が apply-identity と plan に付いていても、すべて ok", func(t *testing.T) {
@@ -1296,7 +1204,7 @@ func Test_stage4Steps(t *testing.T) {
 		lines, err := runStepLines(t, verifyFake(t, stage4Responses(t, stateBucketPolicy), ic), stage4Steps(n, retentionReader(retentionFile)))
 
 		require.NoError(t, err)
-		assert.Equal(t, append(okLines(stage4Descs(noExecutorDesc)), "# 結果: 29 件のうち NG 0 件"), lines)
+		assert.Equal(t, append(okLines(stage4Descs(noExecutorDesc)), "# 結果: 26 件のうち NG 0 件"), lines)
 	})
 
 	t.Run("実行者ありで、すべて ok", func(t *testing.T) {
@@ -1308,7 +1216,7 @@ func Test_stage4Steps(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Len(t, steps, stage4Count)
-		assert.Equal(t, append(okLines(stage4Descs(executorDesc)), "# 結果: 29 件のうち NG 0 件"), lines)
+		assert.Equal(t, append(okLines(stage4Descs(executorDesc)), "# 結果: 26 件のうち NG 0 件"), lines)
 	})
 
 	t.Run("実行者なしで、Bucket Policy に IAM user が在れば NG", func(t *testing.T) {
@@ -1353,7 +1261,7 @@ func Test_stage4Steps(t *testing.T) {
 		require.ErrorIs(t, err, errMismatch)
 		assert.Contains(t, lines, "NG  state Bucket の Bucket Policy の文がすべて Deny で、TLS でない要求を拒む文が在る（呼び出しが失敗: An error occurred (NoSuchBucketPolicy) when calling the X operation: detail）")
 		assert.Contains(t, lines, "NG  "+noExecutorDesc+"（呼び出しが失敗: An error occurred (NoSuchBucketPolicy) when calling the X operation: detail）")
-		assert.Equal(t, "# 結果: 29 件のうち NG 2 件", lines[len(lines)-1])
+		assert.Equal(t, "# 結果: 26 件のうち NG 2 件", lines[len(lines)-1])
 	})
 
 	for name, tc := range map[string]struct {
@@ -1423,10 +1331,6 @@ func Test_stage4Steps(t *testing.T) {
 			"state の鍵が有効な対称鍵（単一リージョン、AWS_KMS）"},
 		"鍵が外部の素材": {jsonKey("kms", "describe-key", "--key-id", testAlias), strings.Replace(describeKeyBody, `"AWS_KMS"`, `"EXTERNAL"`, 1),
 			"state の鍵が有効な対称鍵（単一リージョン、AWS_KMS）"},
-		"出力の鍵が無効": {jsonKey("kms", "describe-key", "--key-id", testOutputAlias), strings.Replace(describeOutputKeyBody, `"Enabled"`, `"Disabled"`, 1),
-			"出力の鍵が有効な対称鍵（単一リージョン、AWS_KMS）"},
-		"出力の鍵の rotation が 90 日": {jsonKey("kms", "get-key-rotation-status", "--key-id", testOutputKeyARN), `{"KeyRotationEnabled":true,"RotationPeriodInDays":90}`,
-			"出力の鍵の自動 rotation が 365 日"},
 		"組織が請求だけ":             {jsonKey("organizations", "describe-organization"), `{"Organization":{"FeatureSet":"CONSOLIDATED_BILLING"}}`, "組織の FeatureSet が ALL"},
 		"break-glass にアクセスキー": {jsonKey("iam", "list-access-keys", "--user-name", "break-glass-2"), `{"AccessKeyMetadata":[{}]}`, "IAM user break-glass-2 がアクセスキーを持たない"},
 		"MFA を求めない文が在る": {jsonKey("iam", "get-role", "--role-name", "tabp-break-glass"),
@@ -1461,23 +1365,9 @@ func Test_stage4Steps(t *testing.T) {
 
 			require.ErrorIs(t, err, errMismatch)
 			assert.Contains(t, lines, "NG  "+tc.desc)
-			assert.Equal(t, "# 結果: 29 件のうち NG 1 件", lines[len(lines)-1])
+			assert.Equal(t, "# 結果: 26 件のうち NG 1 件", lines[len(lines)-1])
 		})
 	}
-
-	t.Run("出力の鍵の Key Policy が state の鍵のものなら、その行だけ NG", func(t *testing.T) {
-		t.Parallel()
-
-		f := verifyFake(t, stage4Responses(t, stateBucketPolicy), map[string]awsResult{
-			jsonKey("kms", "get-key-policy", "--key-id", testOutputKeyARN, "--policy-name", "default"): policyResult(t, keyPolicyDoc()),
-		})
-
-		lines, err := runStepLines(t, f, stage4Steps(n, retentionReader(retentionFile)))
-
-		require.ErrorIs(t, err, errMismatch)
-		assert.Contains(t, lines, "NG  "+outputKeyPolicyDesc)
-		assert.Equal(t, "# 結果: 29 件のうち NG 1 件", lines[len(lines)-1])
-	})
 
 	t.Run("Key Policy が8文の形でなければ NG", func(t *testing.T) {
 		t.Parallel()
@@ -1492,31 +1382,22 @@ func Test_stage4Steps(t *testing.T) {
 		assert.Contains(t, lines, "NG  "+keyPolicyDesc)
 	})
 
-	for name, tc := range map[string]struct {
-		alias, label string
-		descs        []string
-		total        string
-	}{
-		"state の鍵": {testAlias, "state の鍵", []string{"state の鍵の自動 rotation が 365 日", keyPolicyDesc}, "6"},
-		"出力の鍵":     {testOutputAlias, "出力の鍵", []string{"出力の鍵の自動 rotation が 365 日", outputKeyPolicyDesc}, "3"},
-	} {
-		t.Run(name+"の ARN を読めなければ、rotation と Key Policy の行は理由を添えた NG", func(t *testing.T) {
-			t.Parallel()
+	t.Run("state の鍵の ARN を読めなければ、rotation と Key Policy の行は理由を添えた NG", func(t *testing.T) {
+		t.Parallel()
 
-			f := verifyFake(t, stage4Responses(t, stateBucketPolicy), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", tc.alias): awsError("NotFoundException")})
+		f := verifyFake(t, stage4Responses(t, stateBucketPolicy), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", testAlias): awsError("NotFoundException")})
 
-			lines, err := runStepLines(t, f, stage4Steps(n, retentionReader(retentionFile)))
+		lines, err := runStepLines(t, f, stage4Steps(n, retentionReader(retentionFile)))
 
-			require.ErrorIs(t, err, errMismatch)
+		require.ErrorIs(t, err, errMismatch)
 
-			for _, d := range tc.descs {
-				assert.Contains(t, lines, "NG  "+d+"（"+tc.label+"の ARN を読めない: 呼び出しが失敗: An error occurred (NotFoundException) when calling the X operation: detail）")
-			}
+		for _, d := range []string{"state の鍵の自動 rotation が 365 日", keyPolicyDesc} {
+			assert.Contains(t, lines, "NG  "+d+"（state の鍵の ARN を読めない: 呼び出しが失敗: An error occurred (NotFoundException) when calling the X operation: detail）")
+		}
 
-			// 鍵が有効な対称鍵の行と、既定の暗号化がその鍵の行も、同じ describe-key で NG になる。
-			assert.Equal(t, "# 結果: "+strconv.Itoa(len(stage4Descs(noExecutorDesc)))+" 件のうち NG "+tc.total+" 件", lines[len(lines)-1])
-		})
-	}
+		// 鍵が有効な対称鍵の行と、既定の暗号化がその鍵の行も、同じ describe-key で NG になる。
+		assert.Equal(t, "# 結果: "+strconv.Itoa(len(stage4Descs(noExecutorDesc)))+" 件のうち NG 6 件", lines[len(lines)-1])
+	})
 
 	for name, tc := range map[string]struct {
 		r     awsResult
@@ -1586,17 +1467,6 @@ func Test_stage5Steps(t *testing.T) {
 		}
 
 		assert.Equal(t, "# 結果: 5 件のうち NG 4 件", lines[len(lines)-1])
-	})
-
-	t.Run("出力の鍵の ARN を読めなくても、どの行も出力の鍵と比べないので ok", func(t *testing.T) {
-		t.Parallel()
-
-		f := verifyFake(t, stage5Responses(t), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", testOutputAlias): awsError("NotFoundException")})
-
-		lines, err := runStepLines(t, f, stage5Steps(n))
-
-		require.NoError(t, err)
-		assert.Equal(t, append(okLines(stage5Descs), "# 結果: 5 件のうち NG 0 件"), lines)
 	})
 
 	for name, tc := range map[string]struct {

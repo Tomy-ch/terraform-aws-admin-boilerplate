@@ -18,16 +18,6 @@ output "state_key_alias_name" {
   value       = module.kms.alias_name
 }
 
-output "output_key_arn" {
-  description = "plan と apply の出力の鍵の ARN。CI の role の IAM で、鍵の Action と apply の role の鍵の Deny の Resource をこの鍵に絞るのに使う。Key Policy の置き換えを待たないので、鍵を使う resource には渡さない。"
-  value       = module.output_kms.key_arn_for_iam
-}
-
-output "output_key_alias_name" {
-  description = "plan と apply の出力の鍵の alias の名前（`alias/<project>-<env>-tfoutput`）。入力だけから決まり、鍵より前に参照できる。"
-  value       = module.output_kms.alias_name
-}
-
 output "plan_output_bucket_name" {
   description = "CI の plan と apply の出力を置く Bucket の完全な名前。人が確かめるときの参照で、CI は読まない。"
   value       = module.plan_output.bucket_name
@@ -49,16 +39,11 @@ output "service_bucket_names" {
 }
 
 output "service_key_alias_names" {
-  description = "払い出した state の鍵と出力の鍵の alias の名前（`state`・`output`）。払い出さない env では null。"
+  description = "払い出した state の鍵の alias の名前（`state`）。払い出さない env では null。"
   value       = var.provision_service ? module.service_backend[0].key_alias_names : null
 }
 
 output "service_state_key_arn" {
   description = "払い出した state の鍵の ARN。払い出さない env では null。"
   value       = var.provision_service ? module.service_backend[0].state_key_arn : null
-}
-
-output "service_output_key_arn" {
-  description = "払い出した出力の鍵の ARN。払い出さない env では null。"
-  value       = var.provision_service ? module.service_backend[0].output_key_arn : null
 }

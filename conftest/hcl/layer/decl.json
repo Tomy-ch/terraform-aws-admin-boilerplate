@@ -2415,12 +2415,10 @@
       "aws_kms_key": {
         "policy": {
           "usecases/state-backend/internal/service-backend": {
-            "reason": "払い出す state の鍵と出力の鍵は、最初の CreateKey から最終の Key Policy を持つ。既定の委任の Key Policy の間に IAM の許可が届くのを防ぐ（state-backend/ADR-0002 決定7）。同じ鍵を指す aws_kms_key_policy は置かない",
+            "reason": "払い出す state の鍵は、最初の CreateKey から最終の Key Policy を持つ。既定の委任の Key Policy の間に IAM の許可が届くのを防ぐ（state-backend/ADR-0002 決定7）。同じ鍵を指す aws_kms_key_policy は置かない",
             "addresses": [
               "module.state_backend.module.service_backend.aws_kms_key.state",
-              "module.state_backend.module.service_backend.aws_kms_key.output",
-              "module.state_backend_dev.module.service_backend.aws_kms_key.state",
-              "module.state_backend_dev.module.service_backend.aws_kms_key.output"
+              "module.state_backend_dev.module.service_backend.aws_kms_key.state"
             ]
           }
         }

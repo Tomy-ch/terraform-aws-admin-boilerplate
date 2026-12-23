@@ -227,7 +227,7 @@ func liveSource(t *testing.T, n names) (map[string][]string, map[string][]string
 	t.Helper()
 
 	docs, managed := map[string][]string{}, map[string][]string{}
-	for role, p := range planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{}) {
+	for role, p := range planDocuments(mustChanges(t, identityPlanChanges()), n, structureDecl{}) {
 		docs[role], managed[role] = p.docs, p.managed
 	}
 
@@ -700,7 +700,7 @@ func Test_checkLivePermissions_deferred(t *testing.T) {
 	}
 	var target simRow
 
-	for _, g := range planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{}), true, testKeyARN, "", testInstance, testOrg) {
+	for _, g := range planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, structureDecl{}), true, testKeyARN, "", testInstance, testOrg) {
 		if i := slices.IndexFunc(g.items, func(it planItem) bool { return it.row != nil && it.row.role == n.plan && it.row.want == allowed }); i >= 0 {
 			target = *g.items[i].row
 
@@ -759,11 +759,11 @@ func Test_checkLivePermissions_deferred(t *testing.T) {
 			jsonOf(map[string]any{"input": map[string]any{"workload_read": denyWith("arn:aws:s3:::other", nil)}}), `{"input":{"workload_read":{"Statement":[{"Resource":[false,true]}]}}}`)
 		createdOU := planRC("x", "aws_organizations_organizational_unit", `["create"]`, `{"name":"New"}`, `{"id":true,"arn":true}`)
 		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", setAfter(`{"name":"tabp-admin-ci-apply-workload-read"}`, `{"policy":true}`)), structure, createdOU)
-		declText := `{"policy_plan":{"state_backend":{"output_key":"module.state_backend.module.output_kms.aws_kms_key.this"},"deployment_identity":{"policy_structures":{"structure":"` + structureAddress +
+		declText := `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"` + structureAddress +
 			`","policies":{"workload_read":{"address":"` + oidcPrefix + `aws_iam_policy.workload_read","roles":["plan"]}}}}}}`
 		var calls []string
 
-		f := &fakeAWS{t: t, responses: base(), handler: denyDetermined(planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, false, decl), nil), &calls)}
+		f := &fakeAWS{t: t, responses: base(), handler: denyDetermined(planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, decl), nil), &calls)}
 
 		var out bytes.Buffer
 

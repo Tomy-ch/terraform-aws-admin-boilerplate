@@ -275,7 +275,7 @@ func Test_roleDocuments_structure(t *testing.T) {
 		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody), structure(structureDoc("a", nil), oneUnknown), createdOU)
 		closed := decl
 		closed.allowDeferral = false
-		got := roleDocuments(mustChanges(t, changes), n, role, false, closed)
+		got := roleDocuments(mustChanges(t, changes), n, role, closed)
 
 		assert.Equal(t, oidcPrefix+"aws_iam_policy.workload_read の文書が plan で決まらない（この入口は延期を許さない）", got.unresolved)
 		assert.Zero(t, got.pending)
@@ -285,7 +285,7 @@ func Test_roleDocuments_structure(t *testing.T) {
 		t.Parallel()
 
 		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody), structure(structureDoc("a", nil), oneUnknown), createdOU)
-		got := roleDocuments(mustChanges(t, changes), n, role, false, decl)
+		got := roleDocuments(mustChanges(t, changes), n, role, decl)
 
 		require.Empty(t, got.unresolved)
 		assert.Equal(t, 1, got.pending)
@@ -321,7 +321,7 @@ func Test_roleDocuments_structure(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got := roleDocuments(mustChanges(t, tc.changes), n, role, false, decl)
+			got := roleDocuments(mustChanges(t, tc.changes), n, role, decl)
 
 			assert.Equal(t, tc.want, got.unresolved)
 		})
@@ -407,7 +407,7 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 	n := testNames("")
 	opts := planPermOptions{plan: planPath, decl: declPath, project: testProject, region: testRegion, allowDeferral: true}
 	declOf := func(policies string) string {
-		return `{"policy_plan":{"state_backend":{"output_key":"module.state_backend.module.output_kms.aws_kms_key.this"},"deployment_identity":{"policy_structures":{"structure":"` + structureAddress + `","policies":` + policies + `}}}}`
+		return `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"` + structureAddress + `","policies":` + policies + `}}}}`
 	}
 	declared := declOf(`{"workload_read":{"address":"` + oidcPrefix + `aws_iam_policy.workload_read","roles":["plan"]}}`)
 	decl := structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"workload_read": {address: oidcPrefix + "aws_iam_policy.workload_read", roles: []string{"plan"}}}, allowDeferral: true}
@@ -423,7 +423,7 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 	run := func(t *testing.T, changes []map[string]any, declText string) (string, [][]string, error) {
 		t.Helper()
 
-		policies := planDocuments(mustChanges(t, changes), n, false, decl)
+		policies := planDocuments(mustChanges(t, changes), n, decl)
 		f := &fakeAWS{t: t, responses: map[string]awsResult{stsAccountKey: okResult(testAccount), jsonKey("kms", "describe-key", "--key-id", testAlias): okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)},
 			handler: nil}
 
@@ -451,7 +451,7 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 			structure(structureDocWith("*", nil), `{"input":{"workload_read":{"Statement":[{"Resource":[false,true]}]}}}`), createdOU)
 		closedDecl := decl
 		closedDecl.allowDeferral = false
-		policies := planDocuments(mustChanges(t, changes), n, false, closedDecl)
+		policies := planDocuments(mustChanges(t, changes), n, closedDecl)
 		f := &fakeAWS{t: t, responses: map[string]awsResult{stsAccountKey: okResult(testAccount), jsonKey("kms", "describe-key", "--key-id", testAlias): okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)},
 			handler: planSimHandlerOf(t, n, policies, nil)}
 		closed := opts
@@ -508,7 +508,7 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 		want    error
 		reason  string
 	}{
-		"宣言が無い": {identityPlanChanges(), `{"policy_plan":{"state_backend":{"output_key":"x"}}}`, errPlanPermDecl, "policy_plan.deployment_identity.policy_structures が object ではない"},
+		"宣言が無い": {identityPlanChanges(), `{"policy_plan":{}}`, errPlanPermDecl, "policy_plan.deployment_identity.policy_structures が object ではない"},
 		"宣言した policy の構造が plan に無い": {identityPlanChanges(), declared, errMismatch, "NG  構造の宣言と plan が合わない: 構造（" + structureAddress + "）が plan に無いか、削除される"},
 		"構造の input が空":              {append(identityPlanChanges(), planRC("terraform_data.policy_structures[0]", typeTerraformData, `["update"]`, `{"input":{}}`, `{}`)), declared, errMismatch, "NG  構造の宣言と plan が合わない: 構造の input の key [] が、宣言の policy [workload_read] と合わない"},
 		"構造が在るのに宣言の policy が0件":     {append(identityPlanChanges(), structure(structureDocWith("*"), `{}`)), declOf(`{}`), errMismatch, "NG  構造の宣言と plan が合わない: 構造（" + structureAddress + "）が plan に在るのに、構造を持つ policy の宣言が無い"},
