@@ -16,7 +16,7 @@ md-fix:
 adr-lint:
 	@$(call RUN_SCRIPT,adr-lint,)
 
-.PHONY: skill-lint ## スキルが名指しした make target / スキル / パスの実在を検査
+.PHONY: skill-lint ## スキルと役が名指しした make target と、スキルが名指ししたスキル / パスの実在を検査
 skill-lint:
 	@$(call RUN_SCRIPT,skill-lint,)
 
