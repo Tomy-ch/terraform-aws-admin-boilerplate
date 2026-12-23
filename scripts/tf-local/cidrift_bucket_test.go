@@ -112,6 +112,14 @@ func Test_driftItems_バケットの写し(t *testing.T) {
 		assert.Equal(t, []driftItem{{Op: "update", Address: sbEncrypt, Attrs: []string{"expected_bucket_owner"}}}, got)
 	})
 
+	t.Run("policy の写しを外しても、写しの元の bucket policy 自身の drift は残す", func(t *testing.T) {
+		t.Parallel()
+		sibDrift := `{"address":"` + sbPolicy + `","module_address":"` + sbModule + `","mode":"managed","type":"aws_s3_bucket_policy",` +
+			`"change":{"actions":["update"],"before":{"bucket":"b","policy":` + oldPolicy + `},"after":{"bucket":"b","policy":` + newPolicy + `}}}`
+		got := plan(t, bucketDriftPlan(policyOnly+","+sibDrift, noops, sibs))
+		assert.Equal(t, []driftItem{{Op: "update", Address: sbPolicy, Attrs: []string{"policy"}}}, got)
+	})
+
 	t.Run("兄弟の actions を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		_, err := driftItems([]byte(bucketDriftPlan(policyOnly, `{"address":"`+sbPolicy+`","change":{"actions":"no-op"}}`, sibs)), owned)
@@ -131,6 +139,20 @@ func Test_driftItems_バケットの写し(t *testing.T) {
 				bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", `[{"blocked_encryption_types":[]}]`)),
 			left("server_side_encryption_configuration"),
 		},
+		"暗号化だけが変わり、policy の兄弟が state に無い": {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", newSSERule)), left("server_side_encryption_configuration")},
+		"暗号化だけが変わり、policy の兄弟の plan に変更がある": {
+			bucketDriftPlan(sseOnly, `{"address":"`+sbPolicy+`","change":{"actions":["update"]}}`+","+noop(sbEncrypt), sibs), left("server_side_encryption_configuration"),
+		},
+		"写しと兄弟の rule の値が provider の形でない": {
+			bucketDriftPlan(bucketDrift(bucketState("b", newPolicy, oldSSE), bucketState("b", newPolicy, `[{"rule":[{"apply_server_side_encryption_by_default":"x","bucket_key_enabled":"x"}]}]`)), noops,
+				bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", `[{"apply_server_side_encryption_by_default":"x","bucket_key_enabled":"x"}]`)),
+			left("server_side_encryption_configuration"),
+		},
+		"写しと兄弟の rule が bucket_key_enabled だけを持つ": {
+			bucketDriftPlan(bucketDrift(bucketState("b", newPolicy, oldSSE), bucketState("b", newPolicy, `[{"rule":[{"bucket_key_enabled":true}]}]`)), noops,
+				bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", `[{"bucket_key_enabled":true}]`)),
+			left("server_side_encryption_configuration"),
+		},
 		"resource_changes の欄が無い":             {strings.Replace(bucketDriftPlan(policyOnly, "", sibs), `"resource_changes":[],`, "", 1), left("policy")},
 		"兄弟の change の欠けた plan の後に no-op が在る": {bucketDriftPlan(policyOnly, `{"address":"`+sbPolicy+`"}`+","+noops, sibs), left("policy")},
 		"prior_state が無い":                    {driftPlan(noops, both), left("policy", "server_side_encryption_configuration")},
@@ -138,8 +160,8 @@ func Test_driftItems_バケットの写し(t *testing.T) {
 		"暗号化の兄弟が state に無い":                  {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)), left("server_side_encryption_configuration")},
 		"policy の本文が違う":                      {bucketDriftPlan(policyOnly, noops, bucketRes("b")+","+policySib(sbPolicy, "b", `{\"Sid\":\"x\"}`)), left("policy")},
 		"暗号化の鍵が違う":                           {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", strings.Replace(newSSERule, "arn:k2", "arn:k3", 1))), left("server_side_encryption_configuration")},
-		"暗号化の bucket_key_enabled が違う":        {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", strings.Replace(newSSERule, "true", "false", 1))), left("server_side_encryption_configuration")},
-		"兄弟の rule が1つ多い":                     {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+encryptSib(sbEncrypt, "b", "["+newSSERule[1:len(newSSERule)-1]+`,{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":false}]`)), left("server_side_encryption_configuration")},
+		"暗号化の bucket_key_enabled が違う":        {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", strings.Replace(newSSERule, "true", "false", 1))), left("server_side_encryption_configuration")},
+		"兄弟の rule が1つ多い":                     {bucketDriftPlan(sseOnly, noops, bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", "["+newSSERule[1:len(newSSERule)-1]+`,{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"arn:k9","sse_algorithm":"aws:kms"}],"bucket_key_enabled":false}]`)), left("server_side_encryption_configuration")},
 		"policy の兄弟の plan に変更がある":            {bucketDriftPlan(policyOnly, `{"address":"`+sbPolicy+`","change":{"actions":["update"]}}`+","+noop(sbEncrypt), sibs), left("policy")},
 		"暗号化の兄弟の plan に変更がある":                {bucketDriftPlan(sseOnly, noop(sbPolicy)+","+`{"address":"`+sbEncrypt+`","change":{"actions":["update"]}}`, sibs), left("server_side_encryption_configuration")},
 		"兄弟の plan が無い":                       {bucketDriftPlan(policyOnly, "", sibs), left("policy")},
@@ -372,24 +394,46 @@ func Test_encryptionRules(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(raw), &v))
 		return v
 	}
-	full := `{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":true}`
+	rule := func(key string, enabled bool) string {
+		b := "false"
+		if enabled {
+			b = "true"
+		}
+		return `{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"` + key + `","sse_algorithm":"aws:kms"}],"bucket_key_enabled":` + b + `}`
+	}
 
-	t.Run("写しの欄の外を落とし、名前の順に並べる", func(t *testing.T) {
+	t.Run("写しの欄の外を落とし、逆の順に渡しても名前の順に並べる", func(t *testing.T) {
 		t.Parallel()
-		got, ok := encryptionRules(parse(t, `[{"bucket_key_enabled":false,"apply_server_side_encryption_by_default":[],"x":1},`+full+`]`), false)
+		withExtra := strings.Replace(rule("a", false), `"bucket_key_enabled"`, `"x":1,"bucket_key_enabled"`, 1)
+		got, ok := encryptionRules(parse(t, `[`+rule("b", true)+`,`+withExtra+`]`), false)
 		require.True(t, ok)
-		assert.Equal(t, []string{`{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":false}`, full}, got)
+		assert.Equal(t, []string{rule("a", false), rule("b", true)}, got)
+	})
+
+	t.Run("kms_master_key_id が空の文字列でも読める", func(t *testing.T) {
+		t.Parallel()
+		_, ok := encryptionRules(parse(t, `[`+rule("", true)+`]`), true)
+		assert.True(t, ok)
 	})
 
 	for name, c := range map[string]struct {
 		raw    string
 		strict bool
 	}{
-		"strict で写しの欄の外を持つ":       {`[{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":true,"x":1}]`, true},
-		"bucket_key_enabled が欠ける": {`[{"apply_server_side_encryption_by_default":[]}]`, false},
-		"比べられる欄が1つも無い":            {`[{"blocked_encryption_types":[]}]`, false},
-		"list でない":                {`{}`, false},
-		"要素が object でない":          {`[1]`, false},
+		"strict で写しの欄の外を持つ":                            {`[` + strings.Replace(rule("a", true), `"bucket_key_enabled"`, `"x":1,"bucket_key_enabled"`, 1) + `]`, true},
+		"bucket_key_enabled が欠ける":                      {`[{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"a","sse_algorithm":"aws:kms"}]}]`, false},
+		"apply_server_side_encryption_by_default が欠ける": {`[{"bucket_key_enabled":true}]`, false},
+		"比べられる欄が1つも無い":                                 {`[{"blocked_encryption_types":[]}]`, false},
+		"bucket_key_enabled が真偽値でない":                   {`[` + strings.Replace(rule("a", true), `"bucket_key_enabled":true`, `"bucket_key_enabled":"true"`, 1) + `]`, false},
+		"既定の暗号化が list でない":                             {`[{"apply_server_side_encryption_by_default":"x","bucket_key_enabled":true}]`, false},
+		"既定の暗号化が空の list":                               {`[{"apply_server_side_encryption_by_default":[],"bucket_key_enabled":true}]`, false},
+		"既定の暗号化の要素が2つ":                                 {`[{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"a","sse_algorithm":"aws:kms"},{"kms_master_key_id":"a","sse_algorithm":"aws:kms"}],"bucket_key_enabled":true}]`, false},
+		"既定の暗号化の要素が object でない":                        {`[{"apply_server_side_encryption_by_default":[1],"bucket_key_enabled":true}]`, false},
+		"既定の暗号化に知らない欄が在る":                              {`[{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"a","sse_algorithm":"aws:kms","x":1}],"bucket_key_enabled":true}]`, false},
+		"kms_master_key_id が文字列でない":                    {`[{"apply_server_side_encryption_by_default":[{"kms_master_key_id":1,"sse_algorithm":"aws:kms"}],"bucket_key_enabled":true}]`, false},
+		"sse_algorithm が空":                             {`[` + `{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"a","sse_algorithm":""}],"bucket_key_enabled":true}]`, false},
+		"list でない":                                     {`{}`, false},
+		"要素が object でない":                               {`[1]`, false},
 	} {
 		t.Run(name+"なら読めない", func(t *testing.T) {
 			t.Parallel()

@@ -184,7 +184,8 @@ func encryptionCopyMatches(copied any, s bucketSibling) bool {
 }
 
 // encryptionRules は、rule の list を、encryptionRuleKeys の欄だけを持つ正規化した JSON の並び（名前の順）にします。
-// encryptionRuleKeys の欄が欠けた rule は読めないとする。strict なら、その欄の外を持つ rule も読めないとする。
+// encryptionRuleKeys の欄が欠けるか、欄の値が provider の state の形（encryptionRuleValid）でない rule は読めないとする。
+// strict なら、その欄の外を持つ rule も読めないとする。
 func encryptionRules(v any, strict bool) ([]string, bool) {
 	rules, ok := v.([]any)
 	if !ok {
@@ -204,7 +205,7 @@ func encryptionRules(v any, strict bool) ([]string, bool) {
 				return nil, false
 			}
 		}
-		if len(picked) != len(encryptionRuleKeys) {
+		if !encryptionRuleValid(picked) {
 			return nil, false
 		}
 		b, err := json.Marshal(picked)
@@ -216,4 +217,25 @@ func encryptionRules(v any, strict bool) ([]string, bool) {
 	slices.Sort(out)
 
 	return out, true
+}
+
+// encryptionRuleValid は、rule の欄が provider の state の形かを返します。bucket_key_enabled は真偽値、
+// apply_server_side_encryption_by_default は要素1つの list で、その要素は kms_master_key_id（文字列）と sse_algorithm（空でない
+// 文字列）だけを持つ。
+func encryptionRuleValid(rule map[string]any) bool {
+	if _, ok := rule["bucket_key_enabled"].(bool); !ok {
+		return false
+	}
+	byDefault, ok := rule["apply_server_side_encryption_by_default"].([]any)
+	if !ok || len(byDefault) != 1 {
+		return false
+	}
+	d, ok := byDefault[0].(map[string]any)
+	if !ok || len(d) != 2 {
+		return false
+	}
+	_, okKey := d["kms_master_key_id"].(string)
+	alg, okAlg := d["sse_algorithm"].(string)
+
+	return okKey && okAlg && alg != ""
 }
