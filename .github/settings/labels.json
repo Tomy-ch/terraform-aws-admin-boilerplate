@@ -73,5 +73,20 @@
     "name": "github_actions",
     "description": "GitHub Actions の更新（Dependabot）",
     "color": "000000"
+  },
+  {
+    "name": "feedback",
+    "description": "エージェントの作業の観測の Feedback Issue（ADR-0703）。無ければ送出しない",
+    "color": "fbca04"
+  },
+  {
+    "name": "feedback/tooling",
+    "description": "Feedback Issue の分類: ツールの呼び出しの失敗があった窓",
+    "color": "fef2c0"
+  },
+  {
+    "name": "feedback/ai-misread",
+    "description": "Feedback Issue の分類: 利用者が作業を中断した窓",
+    "color": "fef2c0"
   }
 ]

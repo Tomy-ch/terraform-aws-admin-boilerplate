@@ -142,8 +142,8 @@ advisory が名指すサービスの resource を使う usecase・module を、`
   `採用しなかった知見と理由:` の一覧、照らした Security Hub のコントロールの表、`.tf`、ADR。知見を足す・外す・
   直すことは、設定の変更と同じく ADR-0207 に従う後の作業である。
 
-書いた後に `make ref-record-lint`（引数を取らず、`usecases/` と `modules/` の全体を見る）と、書いた README に絞った
-`make md-lint` を当て、exit code で確かめる。`ref-record-lint` が追従の行について見るのは、形（日付・契機・範囲・
+書いた後に `make ai-ref-record-lint`（引数を取らず、`usecases/` と `modules/` の全体を見る）と、書いた README に絞った
+`make ai-md-lint` を当て、exit code で確かめる。`ref-record-lint` が追従の行について見るのは、形（日付・契機・範囲・
 読んだ版・件数）、日付が参照日以後であること、件数の合計が対象と一致すること、置き場だけである。対を落とさずに
 数えたか、判定と原典の読みが正しいかは見ない —— 成功をその証拠として報告しない。
 
@@ -186,7 +186,7 @@ advisory が名指すサービスの resource を使う usecase・module を、`
 - ✅ 両側を、この回で、実際に開いたものから読む
 - ✅ 対ごとに、判定より先に前提を書く
 - ✅ 値は3つだけ。届かなかった原典は未読として報告する
-- ✅ 書くのは `追従レビュー:` の行だけ。書いた後に `make ref-record-lint` と `make md-lint`
+- ✅ 書くのは `追従レビュー:` の行だけ。書いた後に `make ai-ref-record-lint` と `make ai-md-lint`
 - ❌ `.tf`・ADR・知見の一覧・`参照日:` を書き換える
 - ❌ どちらを動かすかを推奨する
 - ❌ 届かなかった原典を「差異なし」にする

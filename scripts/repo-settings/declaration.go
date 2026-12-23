@@ -267,6 +267,8 @@ const (
 	setGate = "gate"
 	// setDeployEnv は、env を持つデプロイブランチの集合（ruleset deploy-<branch> の対象を合わせたもの）。
 	setDeployEnv = "deploy-env"
+	// setReleaseBaseLines は、release_base のデプロイブランチと各線の集合（知識グラフを公開する workflow の起動条件）。
+	setReleaseBaseLines = "release-base-lines"
 )
 
 // deployNamesByEnv は、env を持つ（withEnv が真）か持たないデプロイブランチの名前を宣言の順に返します。
@@ -297,10 +299,17 @@ func triggerPatterns(b branches, set string) ([]string, error) {
 		out = append(out, lineGlobs(b)...)
 	case setDeployEnv:
 		out = append(out, deployNamesByEnv(b, true)...)
+	case setReleaseBaseLines:
+		base, ok := b.ReleaseBase()
+		if !ok {
+			return nil, xerrors.Wrapf(errBranchSet, "集合 %s の release_base のデプロイブランチがありません", set)
+		}
+		out = append(out, base.Branch)
+		out = append(out, lineGlobs(b)...)
 	default:
 		env, ok := workflow.DeployEnvOf(set)
 		if !ok {
-			return nil, xerrors.Wrapf(errBranchSet, "未知の集合 %q（%s / %s / %s / %s / %s / %s<env>）", set, setRuleset, setDeploy, setLines, setGate, setDeployEnv, workflow.SetDeployEnvOf)
+			return nil, xerrors.Wrapf(errBranchSet, "未知の集合 %q（%s / %s / %s / %s / %s / %s / %s<env>）", set, setRuleset, setDeploy, setLines, setGate, setDeployEnv, setReleaseBaseLines, workflow.SetDeployEnvOf)
 		}
 		d, found := b.DeployForEnv(env)
 		if !found {

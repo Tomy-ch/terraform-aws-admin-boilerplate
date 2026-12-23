@@ -51,6 +51,9 @@ env/**/.terraform.lock.hcl
 # make が組み立てるツールのバイナリ。派生物であり、失っても費用がゼロ。
 tmp/
 
+# mise が道具を自動で入れるときに作る lock の置き場。追跡しない（正本は mise.lock）。
+.mise/
+
 # scripts/<tool>/ で go build を直接打つと、拡張子の無い道具の名前のバイナリができる。
 # scripts/<tool>/ の直下の拡張子の無いファイルはすべて無視されるので、そこへは置けない。
 /scripts/*/*
