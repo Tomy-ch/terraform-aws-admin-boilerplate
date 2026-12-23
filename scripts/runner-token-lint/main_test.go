@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -931,9 +932,12 @@ func Test_aliasCycle(t *testing.T) {
 	t.Run("値の alias が祖先を指せば、戻った先の node を返す", func(t *testing.T) {
 		t.Parallel()
 
-		got := aliasCycle(parse(t, "a: &x\n  b: *x\n"), map[*yaml.Node]bool{})
+		doc := parse(t, "a: &x\n  b: *x\n")
+
+		got := aliasCycle(doc, map[*yaml.Node]bool{})
 
 		require.NotNil(t, got)
+		assert.Same(t, doc.Content[0].Content[1], got, "alias が戻った先の anchor の node")
 		assert.Equal(t, yaml.MappingNode, got.Kind)
 		assert.Equal(t, 1, got.Line, "anchor を置いた行")
 	})
@@ -941,10 +945,26 @@ func Test_aliasCycle(t *testing.T) {
 	t.Run("key の alias が自分を含む mapping を指せば、戻った先の node を返す", func(t *testing.T) {
 		t.Parallel()
 
-		got := aliasCycle(parse(t, "x: &x\n  ? *x\n  : ok\n"), map[*yaml.Node]bool{})
+		doc := parse(t, "x: &x\n  ? *x\n  : ok\n")
+
+		got := aliasCycle(doc, map[*yaml.Node]bool{})
 
 		require.NotNil(t, got)
+		assert.Same(t, doc.Content[0].Content[1], got, "alias が戻った先の anchor の node")
 		assert.Equal(t, yaml.MappingNode, got.Kind)
+	})
+
+	t.Run("共有の anchor が重なっても、走査を終えた node をたどり直さずに返る", func(t *testing.T) {
+		t.Parallel()
+
+		// 各段が1つ前の段を2回参照する。たどり直すと 2 の 64 乗の走査になり、返らない。
+		var b strings.Builder
+		b.WriteString("l0: &l0 [x]\n")
+		for i := 1; i <= 64; i++ {
+			fmt.Fprintf(&b, "l%d: &l%d [*l%d, *l%d]\n", i, i, i-1, i-1)
+		}
+
+		assert.Nil(t, aliasCycle(parse(t, b.String()), map[*yaml.Node]bool{}))
 	})
 
 	t.Run("nil なら nil を返す", func(t *testing.T) {
