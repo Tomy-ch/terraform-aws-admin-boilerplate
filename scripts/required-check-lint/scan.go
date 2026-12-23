@@ -382,9 +382,10 @@ func readUploadActions(workflowsDir string) (actionSet, error) {
 }
 
 // scheduledOnly は、workflow の起動が schedule と workflow_dispatch だけで、schedule を含むかを、on: の字面で返します。
-// ほかのイベント（workflow_call・pull_request・push を含む）を1つでも持てば false にする。
+// ほかのイベント（workflow_call・pull_request・push を含む）を1つでも持つか、最上位の on: が1つでなければ false にする
+// —— YAML の読み手は同じキーの重複を拒まず、[lookup] は最初の on: だけを読む。
 func scheduledOnly(d wfDoc) bool {
-	if len(d.events) == 0 {
+	if len(d.events) == 0 || onKeys(d.root) != 1 {
 		return false
 	}
 	hasSchedule := false
@@ -398,6 +399,20 @@ func scheduledOnly(d wfDoc) bool {
 		}
 	}
 	return hasSchedule
+}
+
+// onKeys は、mapping m の中のキー on の数を返します。
+func onKeys(m *yaml.Node) int {
+	if m == nil || m.Kind != yaml.MappingNode {
+		return 0
+	}
+	n := 0
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if k := m.Content[i]; k.Kind == yaml.ScalarNode && k.Value == "on" {
+			n++
+		}
+	}
+	return n
 }
 
 // pushCoversLines は、workflow 自身の push が、接頭辞 prefixes の各線（`<接頭辞>**`）へのすべての push で起動するかを返します。

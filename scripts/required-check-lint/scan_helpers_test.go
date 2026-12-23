@@ -219,9 +219,45 @@ func Test_scheduledOnly(t *testing.T) {
 		})
 	}
 
+	t.Run("最上位の on: が重なり、後の on: にほかのイベントがある workflow は対象から外さない", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/x.yaml", "on:\n  schedule:\n    - cron: '0 0 * * 1'\non:\n  pull_request:\njobs:\n  x:\n    runs-on: x\n")
+		require.Len(t, d.events, 1, "前提: 最初の on: だけが読まれる")
+		assert.False(t, scheduledOnly(d))
+	})
+
 	t.Run("起動が1つも無い workflow は対象から外さない", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, scheduledOnly(wfDoc{}))
+	})
+}
+
+func Test_onKeys(t *testing.T) {
+	t.Parallel()
+
+	mapping := func(t *testing.T, src string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
+		return doc.Content[0]
+	}
+
+	t.Run("同じキーが重なれば、その数を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 2, onKeys(mapping(t, "on: a\njobs: b\non: c\n")))
+	})
+	t.Run("1つだけなら 1 を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 1, onKeys(mapping(t, "on: a\njobs: b\n")))
+	})
+	t.Run("入れ子のキーは数えない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 0, onKeys(mapping(t, "jobs:\n  on: a\n")))
+	})
+	t.Run("mapping でなければ 0 を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 0, onKeys(mapping(t, "- on\n")))
+		assert.Equal(t, 0, onKeys(nil))
 	})
 }
 
