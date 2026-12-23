@@ -25,9 +25,12 @@ var (
 	uploadRe     = regexp.MustCompile(`upload-time = [0-9][0-9TZ:.+-]*`)
 )
 
+// sha256HexLen は、sha256 を16進で書いたときの桁数です。
+const sha256HexLen = 64
+
 // canarySdist は、canary が写しのパッケージへ足す source distribution の行です。
-const canarySdist = `sdist = { url = "https://files.pythonhosted.org/packages/canary/canary-0.0.0.tar.gz", hashes = { sha256 = "` +
-	"0000000000000000000000000000000000000000000000000000000000000000" + `" } }`
+var canarySdist = `sdist = { url = "https://files.pythonhosted.org/packages/canary/canary-0.0.0.tar.gz", hashes = { sha256 = "` +
+	strings.Repeat("f", sha256HexLen) + `" } }`
 
 // canaryCase は、lockfile の写しの1か所を壊したときに、照合（verify）が返すべきエラーです。
 type canaryCase struct {
