@@ -91,3 +91,5 @@ tf-policy-plan: tf-policy-rego tf-init
 .PHONY: tf-policy-eval ## reference と env の root の plan に Policy を適用する（Rego のテストを除く。CI 用）
 tf-policy-eval: tf-init
 	$(TF_POLICY_EVAL)
+
+AI_QUIET_EXCLUDE += identity-wildcard-allows-propose

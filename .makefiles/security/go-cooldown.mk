@@ -18,3 +18,5 @@ go-cooldown-gate:
 # 棚卸しのみ。バイパスの期限切れだけ失敗させる（期限は go.mod が変わらなくても訪れる）。
 go-cooldown-audit:
 	@$(call RUN_SCRIPT,go-cooldown,audit $(COOLDOWN_REPORT))
+
+AI_QUIET_EXCLUDE += go-cooldown-audit

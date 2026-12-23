@@ -8,3 +8,5 @@ GOVULNCHECK_FORMAT ?= text
 .PHONY: govulncheck ## 運用機構（scripts/）の Go の依存のうち、呼び出し経路が届く既知脆弱性を検査（報告のみ）
 govulncheck:
 	@$(GO_TOOL) sh -c 'rc=0; govulncheck -C scripts -format $(GOVULNCHECK_FORMAT) ./... || rc=$$?; [ "$$rc" -eq 0 ] || [ "$$rc" -eq 3 ]'
+
+AI_QUIET_EXCLUDE += govulncheck

@@ -1,32 +1,18 @@
-# エージェントが target を静かに走らせる入口（make ai-<target>）。使い方と対象外の扱いは .makefiles/README.md が持つ。
+# エージェントが target を静かに走らせる入口（make ai-<target>）。使い方と対象外の扱いは .makefiles/README.md、
+# 判定とログは scripts/ai-quiet。
 
-# clean-ai-logs が rm -rf する先なので、コマンドラインから置き換えさせない。
+# clean-ai-logs が rm -rf する先なので、コマンドラインから置き換えさせない。scripts/ai-quiet の置き場と同じ。
 override AI_LOG_DIR := tmp/ai-logs
-
-# 出力そのものが値になる target。
-AI_QUIET_EXCLUDE += base-branch help
 
 .PHONY: clean-ai-logs ## make ai-<target> のログ（tmp/ai-logs）を消す
 clean-ai-logs:
 	@rm -rf -- '$(AI_LOG_DIR)'
 
-# make 3.81 はパターン固有の変数の値で $* を展開しないので、レシピの中で置き換える。
-ai-%: .ai-quiet-always
-	@target='$(subst ','\'',$*)'; \
-	case $$target in \
-		''|-*|*/*|*=*|ai-*) printf 'make ai-%s: 静かに走らせられる target の名前ではありません\n' "$$target" >&2; exit 2 ;; \
-	esac; \
-	if [ -n '$(if $(filter $(AI_QUIET_EXCLUDE),$*),1)' ]; then \
-		printf 'make ai-%s: 出力そのものが値になる target なので、make %s で呼んでください\n' "$$target" "$$target" >&2; exit 2; \
-	fi; \
-	mkdir -p '$(AI_LOG_DIR)'; \
-	log='$(AI_LOG_DIR)'/"$$target".txt; \
-	$(MAKE) --no-print-directory -- "$$target" > "$$log" 2>&1; \
-	status=$$?; \
-	if [ "$$status" -ne 0 ]; then \
-		printf 'make %s が exit %s で失敗しました。ログ: %s\n' "$$target" "$$status" "$$log" >&2; \
-	fi; \
-	exit "$$status"
+# 接頭辞は scripts/codex-rules と scripts/skill-lint もここから読む。
+AI_QUIET_PREFIX := ai-
 
-# 同じ名前のファイルが在っても ai-% のレシピを走らせる。
-.ai-quiet-always:
+# ホストで走らせる: 子の make が RUNNER_MODE に応じて検査の前置きを選ぶ。MAKE を行に置くのは、make がこの行を
+# 再帰の起動として扱い、jobserver と -n を子へ渡すため。
+.PHONY: .ai-quiet-always
+$(AI_QUIET_PREFIX)%: .ai-quiet-always
+	@MAKE='$(MAKE)' $(call RUN_SCRIPT_HOST_ARGS,ai-quiet) -prefix '$(AI_QUIET_PREFIX)' -target '$(subst ','\'',$*)' -exclude '$(AI_QUIET_EXCLUDE)'

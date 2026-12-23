@@ -81,6 +81,8 @@ include .makefiles/python/tools.mk
 # GitHub関連
 include .makefiles/github/operation/setup-repository.mk
 
+AI_QUIET_EXCLUDE += help
+
 # 一覧を読むだけの入口を docker に依らせないため、ホストで起動する。
 .PHONY: help
 help:

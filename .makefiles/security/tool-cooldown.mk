@@ -40,3 +40,5 @@ tool-cooldown-outdated:
 ## tf-lint が TFLint を起動する前に呼ぶ。読めない記述と許さない取得元は、そこで止まる。
 tool-cooldown-check:
 	@$(call RUN_SCRIPT,tool-cooldown,check)
+
+AI_QUIET_EXCLUDE += tool-cooldown-audit
