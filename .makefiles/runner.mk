@@ -45,36 +45,45 @@ endif
 ## 運用機構（scripts/）の起動。`go run` にせず、ビルドしてからリポジトリ直下で実行する（理由は .makefiles/README.md）。
 ## どの前置きも GOWORK=off を export する（ADR-0103 決定14）。RUN_SCRIPT 系ではビルドと、起動した道具が呼ぶ go に効く。
 ## BUILD_SCRIPT_HOST ではビルドにだけ効き、後で別に起動する道具の環境には届かない。
+##
+## どの前置きも、tmp/bin の下に mktemp -d で作った一時ディレクトリへビルドし、mv で tmp/bin/<道具> を置き換える。rename は
+## 原子的なので、並行に同じ道具をビルドしても、相手が書きかけの binary を検査・起動しない。一時の名前に pid を使わないのは、
+## コンテナが起動ごとに pid の名前空間を分け、並行の2つが同じ pid を取りうるため。ビルドが落ちたときは空の一時ディレクトリを
+## 消す。中断で残った一時ディレクトリは名前が重ならないので、次のビルドを止めない。
 SCRIPT_BIN := tmp/bin
-RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
+RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.build.XXXXXX"); \
+	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rmdir "$$d"; exit 1; }; mv -f "$$d/$(1)" "$$PWD/$(SCRIPT_BIN)/$(1)"; rmdir "$$d"; \
 	exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
 ## 道具をビルドだけする（起動しない）。同じ置き場の別の道具が、ビルドしたものを起動する。
-BUILD_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)'
+BUILD_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.build.XXXXXX"); \
+	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rmdir "$$d"; exit 1; }; mv -f "$$d/$(1)" "$$PWD/$(SCRIPT_BIN)/$(1)"; rmdir "$$d"'
 
 ## 提供段のコンテナに無い前提を要する道具の起動。RUN_SCRIPT と同じく直下で実行する。
 ##
 ## どの前提に当たるかは呼び出し元の .mk のコメントが持つ（.makefiles/README.md）。
-RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
+RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.build.XXXXXX"); \
+	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rmdir "$$d"; exit 1; }; mv -f "$$d/$(1)" "$$PWD/$(SCRIPT_BIN)/$(1)"; rmdir "$$d"; \
 	exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
 ## token は起動する道具にだけ渡す。build では、コマンドラインの変数を運ぶ MAKEFLAGS も外す。
 ## $(3) は道具が token を読む環境変数の名前（既定 GITHUB_TOKEN）。
-RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
+RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.build.XXXXXX"); \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$d/$(1)" ./$(1)) || { rmdir "$$d"; exit 1; }; \
+	mv -f "$$d/$(1)" "$$PWD/$(SCRIPT_BIN)/$(1)"; rmdir "$$d"; \
 	$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
 ## RUN_SCRIPT_HOST_GITHUB の、前置きとして使う形。引数はすべて後ろに続けて渡す。$(2) は token の環境変数の名前。
-RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
+RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.build.XXXXXX"); \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$d/$(1)" ./$(1)) || { rmdir "$$d"; exit 1; }; \
+	mv -f "$$d/$(1)" "$$PWD/$(SCRIPT_BIN)/$(1)"; rmdir "$$d"; \
 	$(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
 
 ## RUN_SCRIPT_HOST の、前置きとして使う形。引数はすべて後ろに続けて渡す（sh -c の本文に埋めない）。build では token と
 ## MAKEFLAGS を外す（起動した道具には残る）。
-RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
+RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.build.XXXXXX"); \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$d/$(1)" ./$(1)) || { rmdir "$$d"; exit 1; }; \
+	mv -f "$$d/$(1)" "$$PWD/$(SCRIPT_BIN)/$(1)"; rmdir "$$d"; \
 	exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
 
 ## literal_value は、変数 $(1) の値を返す。コマンドラインと環境から来た値は make に展開させず字面のまま返す
