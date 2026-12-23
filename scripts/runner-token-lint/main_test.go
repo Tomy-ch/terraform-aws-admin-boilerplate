@@ -447,6 +447,282 @@ func Test_judge(t *testing.T) {
 	})
 }
 
+func Test_joinContinued(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行末の継続をつなぎ、最後の行の添字を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, last := joinContinued([]string{"A = x \\", "\ty \\", "  z", "B = 1"}, 0)
+
+		assert.Equal(t, "A = x  y  z", got)
+		assert.Equal(t, 2, last)
+	})
+
+	t.Run("継続が最後の行まで届けば、最後の行もつなぐ", func(t *testing.T) {
+		t.Parallel()
+
+		got, last := joinContinued([]string{"A = x \\", "y"}, 0)
+
+		assert.Equal(t, "A = x  y", got)
+		assert.Equal(t, 1, last)
+	})
+
+	t.Run("継続の無い行はそのまま返し、添字を進めない", func(t *testing.T) {
+		t.Parallel()
+
+		got, last := joinContinued([]string{"A = 1  ", "B = 2"}, 0)
+
+		assert.Equal(t, "A = 1", got)
+		assert.Equal(t, 0, last)
+	})
+
+	t.Run("最後の行が継続で終われば、そこで止める", func(t *testing.T) {
+		t.Parallel()
+
+		got, last := joinContinued([]string{"A = 1 \\"}, 0)
+
+		assert.Equal(t, `A = 1 \`, got)
+		assert.Equal(t, 0, last)
+	})
+}
+
+func Test_defineBody(t *testing.T) {
+	t.Parallel()
+
+	t.Run("endef までの本文と、endef の行の添字を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, last := defineBody([]string{"define X", "\ta", "\tb", "  endef", "Y = 1"}, 0)
+
+		assert.Equal(t, "\ta\n\tb", got)
+		assert.Equal(t, 3, last)
+	})
+
+	t.Run("本文が空なら空の値を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, last := defineBody([]string{"define X", "endef"}, 0)
+
+		assert.Empty(t, got)
+		assert.Equal(t, 1, last)
+	})
+
+	t.Run("endef が無ければ末尾までを本文とし、末尾の次の添字を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, last := defineBody([]string{"define X", "a", "b"}, 0)
+
+		assert.Equal(t, "a\nb", got)
+		assert.Equal(t, 3, last)
+	})
+}
+
+func Test_readAssignment(t *testing.T) {
+	t.Parallel()
+
+	t.Run("代入なら名前と値と行を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := readAssignment("export override A ::= x y", 7)
+
+		require.True(t, ok)
+		assert.Equal(t, def{name: "A", value: "x y", line: 7}, got)
+	})
+
+	t.Run("代入として読めない行が token に触れていれば、名前の空の定義として返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := readAssignment("ifeq ($(GH_TOKEN),)", 3)
+
+		require.True(t, ok)
+		assert.Equal(t, def{value: "ifeq ($(GH_TOKEN),)", line: 3}, got)
+	})
+
+	t.Run("代入として読めず token にも触れない行は返さない", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := readAssignment("rule: dep", 3)
+
+		assert.False(t, ok)
+		assert.Equal(t, def{}, got)
+	})
+}
+
+func Test_stripModifiers(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct{ in, want string }{
+		"修飾が無ければそのまま返す": {"A = 1", "A = 1"},
+		"override を外す":  {"override A = 1", "A = 1"},
+		"export を外す":    {"export A = 1", "A = 1"},
+		"重なった修飾を順を問わず外し、間の空白も詰める": {"export   override  export A = 1", "A = 1"},
+		"語の一部の override は外さない":    {"overrideA = 1", "overrideA = 1"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, stripModifiers(c.in))
+		})
+	}
+}
+
+func Test_unreadableDef(t *testing.T) {
+	t.Parallel()
+
+	t.Run("token に触れる行は、名前の空の定義として返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := unreadableDef("\tgh  auth token", 4)
+
+		require.True(t, ok)
+		assert.Equal(t, def{value: "\tgh  auth token", line: 4}, got)
+	})
+
+	t.Run("token に触れない行は返さない", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := unreadableDef("\techo ok", 4)
+
+		assert.False(t, ok)
+		assert.Equal(t, def{}, got)
+	})
+}
+
+func Test_missingLaunchers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("すべて在れば空", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, missingLaunchers(readDefs(goodRunner)))
+	})
+
+	t.Run("定義が0件なら、求める前置きをすべて順に挙げる", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, []string{"RUN_SCRIPT_HOST_GITHUB", "RUN_SCRIPT_HOST_GITHUB_ARGS", "COMPOSE_RUN", "HOST_GITHUB_TOKEN"}, missingLaunchers(nil))
+	})
+
+	t.Run("名前の空の定義は前置きに数えない", func(t *testing.T) {
+		t.Parallel()
+
+		defs := append(readDefs(composePart+goodLauncher), def{value: "RUN_SCRIPT_HOST_GITHUB_ARGS GH_TOKEN", line: 9})
+
+		assert.Equal(t, []string{"RUN_SCRIPT_HOST_GITHUB_ARGS"}, missingLaunchers(defs))
+	})
+}
+
+func Test_judgeDef(t *testing.T) {
+	t.Parallel()
+
+	defsByName := map[string]def{}
+	for _, d := range readDefs(goodRunner) {
+		defsByName[d.name] = d
+	}
+
+	t.Run("決めた形の前置きと、token に触れない変数は理由なし", func(t *testing.T) {
+		t.Parallel()
+
+		for _, name := range []string{"RUN_SCRIPT_HOST_GITHUB", "RUN_SCRIPT_HOST_GITHUB_ARGS", "COMPOSE_RUN", "HOST_GITHUB_TOKEN", "RUN_SCRIPT_HOST"} {
+			d, ok := defsByName[name]
+			require.True(t, ok, name)
+			assert.Nil(t, judgeDef(d), name)
+		}
+	})
+
+	t.Run("RUN_SCRIPT_HOST_ARGS が決めた値の全体と一致すれば理由なし", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Nil(t, judgeDef(def{name: "RUN_SCRIPT_HOST_ARGS", value: hostUnsetValues["RUN_SCRIPT_HOST_ARGS"]}))
+	})
+
+	cases := map[string]struct {
+		d    def
+		want []string
+	}{
+		"名前の空の定義": {
+			def{value: "ifeq ($(GH_TOKEN),)"},
+			[]string{"変数の定義として読めない行が token の変数に触れています"},
+		},
+		"GITHUB_TOKEN そのものの定義": {
+			def{name: "GITHUB_TOKEN", value: "x"},
+			[]string{"変数 GITHUB_TOKEN は token の変数そのものです。make の変数として定義しないでください"},
+		},
+		"GH_TOKEN そのものの定義": {
+			def{name: "GH_TOKEN", value: "x"},
+			[]string{"変数 GH_TOKEN は token の変数そのものです。make の変数として定義しないでください"},
+		},
+		"GitHub 用の前置きの形が崩れたら、名前を頭に付けた理由": {
+			def{name: "RUN_SCRIPT_HOST_GITHUB", value: "x"},
+			[]string{"RUN_SCRIPT_HOST_GITHUB: 道具のビルド（go -C scripts build）がちょうど1回ではありません（0 回）"},
+		},
+		"HOST_GITHUB_TOKEN の形が崩れたら、名前を頭に付けた理由": {
+			def{name: "HOST_GITHUB_TOKEN", value: "x"},
+			[]string{"HOST_GITHUB_TOKEN: 値が " + hostGitHubValue + " ではありません"},
+		},
+		"COMPOSE_RUN の形が崩れたら、名前を頭に付けた理由": {
+			def{name: "COMPOSE_RUN", value: "x"},
+			[]string{"COMPOSE_RUN: $(HOST_GITHUB_TOKEN) がちょうど1回ではありません（0 回）"},
+		},
+		"RUN_SCRIPT_HOST_ARGS が決めた値と違い token に触れれば、ほかの変数と同じに落とす": {
+			def{name: "RUN_SCRIPT_HOST_ARGS", value: "(unset GH_TOKEN; x)"},
+			[]string{"RUN_SCRIPT_HOST_ARGS は GitHub 用の前置きではないのに token の変数に触れています。token を渡すなら githubLaunchers に足し、同じ形にしてください"},
+		},
+		"ほかの変数が token に触れる": {
+			def{name: "LEAK", value: "gh auth token"},
+			[]string{"LEAK は GitHub 用の前置きではないのに token の変数に触れています。token を渡すなら githubLaunchers に足し、同じ形にしてください"},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, judgeDef(c.d))
+		})
+	}
+}
+
+func Test_isHostUnset(t *testing.T) {
+	t.Parallel()
+
+	want := hostUnsetValues["RUN_SCRIPT_HOST_ARGS"]
+	cases := map[string]struct {
+		d    def
+		want bool
+	}{
+		"決めた値の全体と一致する":          {def{name: "RUN_SCRIPT_HOST_ARGS", value: want}, true},
+		"空白の並びと前後の空白が違っても一致とする": {def{name: "RUN_SCRIPT_HOST_ARGS", value: "  " + strings.ReplaceAll(want, " ", " \t ") + "\n"}, true},
+		"値が1字違えば一致としない":         {def{name: "RUN_SCRIPT_HOST_ARGS", value: want + "x"}, false},
+		"同じ値でも一覧に無い名前なら一致としない":  {def{name: "RUN_SCRIPT_OTHER", value: want}, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, isHostUnset(c.d))
+		})
+	}
+}
+
+func Test_prefixed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("空でない理由それぞれの頭に名前を付ける", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, []string{"N: a", "N: b %s"}, prefixed("N", "a", "", "b %s"))
+	})
+
+	t.Run("理由がすべて空なら nil", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Nil(t, prefixed("N", ""))
+		assert.Nil(t, prefixed("N"))
+	})
+}
+
 func Test_checkGitHubLauncher(t *testing.T) {
 	t.Parallel()
 
