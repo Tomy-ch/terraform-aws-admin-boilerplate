@@ -402,21 +402,22 @@ Ask the user:
   残したネットワークと docker が返した理由をそのまま報告に1行書き、失敗にしない。理由を「使用中」と決め打ちしない。
 - **PR の後の CI の直しの回には害が無い。** 次の `docker compose run` が、ネットワークが無ければ作り直す。
   ただし同じ project の別の窓が `run` を起動する瞬間と重なると、その `run` は落ちうる。走らせ直せば作り直す。
-- **何をしたかを、消した・残した・飛ばしたのどれかで報告する。** docker が無いか動いていない、または project 名を
+- **何をしたかを、消した・残した・飛ばした・0件のどれかで報告する。** docker が無いか動いていない、または project 名を
   読めないときは何も消さずに飛ばす（label の値を空のまま絞ると、どの project のものでもないネットワークに
-  当たりうる）。一覧を取れなかったことと、対象が0件だったことを同じに扱わない。`set -e` や `pipefail` の下でも
+  当たりうる）。一覧を取れなかったことと、対象が0件だったことを同じに扱わない。一覧は標準出力だけを読み、docker の警告を削除の対象に混ぜない。`set -e` や `pipefail` の下でも
   途中で止まらない形にしてある。
 
 ```bash
 project=$(docker compose config --format json 2>/dev/null | jq -r '.name // empty' 2>/dev/null) || project=""
 if [ -z "${project}" ]; then
   echo "飛ばしました: compose の project 名を読めません（docker か jq が無いか、compose の設定を読めない）"
-elif ! nets=$(docker network ls -q --filter "label=com.docker.compose.project=${project}" 2>&1); then
-  echo "飛ばしました: project ${project} のネットワークの一覧を取れません: ${nets}"
+elif ! nets=$(docker network ls -q --filter "label=com.docker.compose.project=${project}" 2>/dev/null); then
+  echo "飛ばしました: project ${project} のネットワークの一覧を取れません: $(docker network ls -q 2>&1 >/dev/null)"
 elif [ -z "${nets}" ]; then
   echo "消すものはありません: project ${project} のネットワークは0件です"
 else
   printf '%s\n' "${nets}" | while read -r net; do
+    [ -n "${net}" ] || continue
     if err=$(docker network rm "${net}" 2>&1 >/dev/null); then
       echo "消しました: ${net}（project ${project}）"
     else
@@ -461,4 +462,4 @@ Before reporting completion, confirm:
 - [ ] PR URL was reported to the user
 - [ ] (必須) PR 作成/更新後に PR ベースのレビュー実行可否を確認した（深さは変更種別でスケール）
 - [ ] No `--force` was used
-- [ ] この worktree の compose project のネットワークだけを対象にし、消した・残した（docker の理由つき）・飛ばしたのどれかを報告した
+- [ ] この worktree の compose project のネットワークだけを対象にし、消した・残した（docker の理由つき）・飛ばした・0件のどれかを報告した
