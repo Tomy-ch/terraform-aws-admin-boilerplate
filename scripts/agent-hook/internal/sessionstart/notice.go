@@ -8,6 +8,7 @@ package sessionstart
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -26,6 +26,10 @@ const noticeTimeout = 3 * time.Second
 var (
 	// ErrRepo は、git のリポジトリとして読めないこと。
 	ErrRepo = xerrors.New("git のリポジトリを読めません")
+	// ErrTimeout は、期限の内に読み終えなかったこと。
+	ErrTimeout = xerrors.New("期限の内に読めません")
+	// ErrBranch は、HEAD が branch を指すかを読めないこと。
+	ErrBranch = xerrors.New("HEAD の branch を読めません")
 	// ErrHead は、detached の HEAD の commit を読めないこと。
 	ErrHead = xerrors.New("HEAD を読めません")
 	// ErrDecl は、分岐の宣言を読めないこと。
@@ -45,18 +49,20 @@ type gitFunc func(ctx context.Context, dir string, args ...string) (string, erro
 
 // state は、1回の rev-parse で読む checkout の状態。
 type state struct {
-	gitDir, commonDir, top, head string
-	shallow                      bool
+	gitDir, commonDir, top string
+	shallow                bool
 }
 
 // Notice は、dir の checkout について1行を返します。
 func Notice(ctx context.Context, dir string) string {
-	ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
+	return noticeWithin(ctx, dir, noticeTimeout)
+}
+
+// noticeWithin は、全体の期限を timeout にした Notice です。
+func noticeWithin(ctx context.Context, dir string, timeout time.Duration) string {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	env, err := isolatedEnv(ctx, gitenv.Env)
-	if err != nil {
-		return "checkout=不明（" + err.Error() + "）"
-	}
+	env := withoutGitEnv(os.Environ())
 
 	return notice(ctx, dir, func(ctx context.Context, dir string, args ...string) (string, error) {
 		return runGit(ctx, dir, env, args...)
@@ -66,38 +72,48 @@ func Notice(ctx context.Context, dir string) string {
 func notice(ctx context.Context, dir string, git gitFunc) string {
 	st, err := readState(ctx, dir, git)
 	if err != nil {
-		return "checkout=不明（" + err.Error() + "）"
+		return "checkout=不明（" + reason(ctx, err).Error() + "）"
 	}
-	fields := []string{checkoutField(st), branchField(ctx, dir, st, git)}
+	fields := []string{checkoutField(st), branchField(ctx, dir, git)}
 
 	base, err := baseLine(ctx, dir, st.top, git)
 	if err != nil {
-		return strings.Join(append(fields, "base=不明（"+err.Error()+"）"), " ")
+		return strings.Join(append(fields, "base=不明（"+reason(ctx, err).Error()+"）"), " ")
 	}
 	fields = append(fields, "base=origin/"+base+"（ローカル参照）")
 
 	ahead, behind, err := counts(ctx, dir, base, st.shallow, git)
 	if err != nil {
-		return strings.Join(append(fields, "差=不明（"+err.Error()+"）"), " ")
+		return strings.Join(append(fields, "差=不明（"+reason(ctx, err).Error()+"）"), " ")
 	}
 
 	return strings.Join(append(fields, "進み="+ahead, "遅れ="+behind), " ")
 }
 
-// readState は、git-dir・common-dir・toplevel・浅い履歴か・HEAD の短い名前を1回の rev-parse で読みます。
-// パスは空白を含みうるので、行で分ける。
+// reason は、ctx の期限が切れていれば ErrTimeout を、そうでなければ err を返します。期限切れを、読めない理由と
+// 取り違えて書かないため。
+func reason(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ErrTimeout
+	}
+
+	return err
+}
+
+// readState は、git-dir・common-dir・toplevel・浅い履歴かを1回の rev-parse で読みます。HEAD を引数に取ると最初の
+// commit の前の branch で落ちるので、ここでは読まない。パスは空白を含みうるので、行で分ける。
 func readState(ctx context.Context, dir string, git gitFunc) (state, error) {
 	out, err := git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel",
-		"--is-shallow-repository", "--abbrev-ref", "HEAD")
+		"--is-shallow-repository")
 	if err != nil {
 		return state{}, ErrRepo
 	}
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) != 5 || (lines[3] != "true" && lines[3] != "false") || lines[4] == "" {
+	if len(lines) != 4 || (lines[3] != "true" && lines[3] != "false") {
 		return state{}, ErrRepo
 	}
 
-	return state{gitDir: lines[0], commonDir: lines[1], top: lines[2], shallow: lines[3] == "true", head: lines[4]}, nil
+	return state{gitDir: lines[0], commonDir: lines[1], top: lines[2], shallow: lines[3] == "true"}, nil
 }
 
 // checkoutField は、linked worktree か main の checkout かを返します。
@@ -109,10 +125,16 @@ func checkoutField(st state) string {
 	return "checkout=worktree"
 }
 
-// branchField は、HEAD の branch か detached かを返します。--abbrev-ref は detached の HEAD を "HEAD" と答える。
-func branchField(ctx context.Context, dir string, st state, git gitFunc) string {
-	if st.head != "HEAD" {
-		return "branch=" + st.head
+// branchField は、HEAD の branch か detached かを返します。symbolic-ref は HEAD が branch を指さないときだけ
+// 終了コード 1 を返すので、それ以外の失敗（期限切れなど）を detached と読まない。
+func branchField(ctx context.Context, dir string, git gitFunc) string {
+	out, err := git(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err == nil && strings.TrimSpace(out) != "" {
+		return "branch=" + strings.TrimSpace(out)
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return "branch=不明（" + reason(ctx, ErrBranch).Error() + "）"
 	}
 	sha, err := git(ctx, dir, "rev-parse", "--short", "HEAD")
 	if err != nil || strings.TrimSpace(sha) == "" {
@@ -123,8 +145,13 @@ func branchField(ctx context.Context, dir string, st state, git gitFunc) string 
 }
 
 // baseLine は、手元の origin の ref から、リリースの線のうち版が最大の名前を返します。
+// 宣言は通常のファイルに限る —— FIFO を読めば、期限を過ぎても戻らない。
 func baseLine(ctx context.Context, dir, top string, git gitFunc) (string, error) {
-	decl, err := branchdecl.Read(filepath.Join(top, branchdecl.File))
+	p := filepath.Join(top, branchdecl.File)
+	if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
+		return "", ErrDecl
+	}
+	decl, err := branchdecl.Read(p)
 	if err != nil {
 		return "", ErrDecl
 	}
@@ -170,24 +197,18 @@ func counts(ctx context.Context, dir, base string, shallow bool, git gitFunc) (s
 	return m[1], m[2], nil
 }
 
-// isolatedEnv は、hook が渡す GIT_DIR・GIT_INDEX_FILE を外した env を、ctx の期限の内で返します。gitenv.Env は
-// git を期限なしで起動するので、待つ側で期限を掛ける。
-func isolatedEnv(ctx context.Context, envFn func([]string) ([]string, error)) ([]string, error) {
-	type result struct {
-		env []string
-		err error
+// withoutGitEnv は、GIT_ で始まる変数を外した写しを返します。hook が渡す GIT_DIR・GIT_INDEX_FILE を継ぐと、dir では
+// なく外側のリポジトリを読む。照会は読み取りだけなので、git に一覧を問わず（lib/gitenv は期限なしで git を起動する）、
+// 接頭辞で広めに外す。
+func withoutGitEnv(environ []string) []string {
+	kept := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		if !strings.HasPrefix(kv, "GIT_") {
+			kept = append(kept, kv)
+		}
 	}
-	ch := make(chan result, 1)
-	go func() {
-		env, err := envFn(os.Environ())
-		ch <- result{env, err}
-	}()
-	select {
-	case r := <-ch:
-		return r.env, r.err
-	case <-ctx.Done():
-		return nil, xerrors.Wrapf(ctx.Err(), "git の env を作れません")
-	}
+
+	return kept
 }
 
 // runGit は gitFunc の実物です。

@@ -5,8 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,17 +103,45 @@ func TestNotice(t *testing.T) {
 		assert.Equal(t, "checkout=main branch=topic base=不明（.github/settings/branches.json を読めません）", Notice(t.Context(), root))
 	})
 
+	t.Run("最初の commit の前の branch でも、checkout と branch の欄を出す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		cmd := exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "fresh", root)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, ".github", "settings"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".github", "settings", "branches.json"), []byte(branchesJSON), 0o600))
+
+		assert.Equal(t, "checkout=main branch=fresh base=不明（手元にリリースの線の ref がありません）", Notice(t.Context(), root))
+	})
+
 	t.Run("git のリポジトリでなければ、checkout を不明とし理由を書く", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, "checkout=不明（git のリポジトリを読めません）", Notice(t.Context(), t.TempDir()))
 	})
 
-	t.Run("期限が切れていれば、待たずに理由を返す", func(t *testing.T) {
+	t.Run("渡された ctx が切れていれば、期限切れと書く", func(t *testing.T) {
 		t.Parallel()
 		root, _ := gitRepo(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		assert.True(t, strings.HasPrefix(Notice(ctx, root), "checkout=不明（"), Notice(ctx, root))
+		assert.Equal(t, "checkout=不明（期限の内に読めません）", Notice(ctx, root))
+	})
+}
+
+func Test_noticeWithin(t *testing.T) {
+	t.Parallel()
+
+	t.Run("全体の期限を過ぎれば、読めない理由と取り違えず期限切れと書く", func(t *testing.T) {
+		t.Parallel()
+		root, _ := gitRepo(t)
+		assert.Equal(t, "checkout=不明（期限の内に読めません）", noticeWithin(t.Context(), root, time.Nanosecond))
+	})
+
+	t.Run("期限の内なら1行を作る", func(t *testing.T) {
+		t.Parallel()
+		root, _ := gitRepo(t)
+		assert.Equal(t, "checkout=main branch=topic base=不明（手元にリリースの線の ref がありません）", noticeWithin(t.Context(), root, noticeTimeout))
 	})
 }
 
@@ -131,13 +162,34 @@ func TestNotice_外側のgit環境(t *testing.T) {
 
 // fakeGit は、照会の先頭の語ごとに出力とエラーを返す gitFunc です。
 func fakeGit(out map[string]string, fail map[string]bool) gitFunc {
+	return fakeGitErr(out, func(cmd string) error {
+		if fail[cmd] {
+			return xerrors.New("git の失敗")
+		}
+
+		return nil
+	})
+}
+
+// fakeGitErr は、照会の先頭の語ごとに errFor が返すエラーを返す gitFunc です。
+func fakeGitErr(out map[string]string, errFor func(cmd string) error) gitFunc {
 	return func(_ context.Context, _ string, args ...string) (string, error) {
-		if fail[args[0]] {
-			return "", xerrors.New("git の失敗")
+		if err := errFor(args[0]); err != nil {
+			return "", err
 		}
 
 		return out[args[0]], nil
 	}
+}
+
+// exitErr は、終了コード code の *exec.ExitError を返します。
+func exitErr(t *testing.T, code int) error {
+	t.Helper()
+	err := exec.CommandContext(t.Context(), "sh", "-c", "exit "+strconv.Itoa(code)).Run()
+	var ee *exec.ExitError
+	require.ErrorAs(t, err, &ee)
+
+	return xerrors.Wrapf(err, "git")
 }
 
 func Test_notice(t *testing.T) {
@@ -163,18 +215,18 @@ func Test_notice(t *testing.T) {
 func Test_readState(t *testing.T) {
 	t.Parallel()
 
-	t.Run("5行を欄に読み、パスの空白を保つ", func(t *testing.T) {
+	t.Run("4行を欄に読み、パスの空白を保つ", func(t *testing.T) {
 		t.Parallel()
-		st, err := readState(t.Context(), "", fakeGit(map[string]string{"rev-parse": "/a b/.git\n/a b/.git\n/a b\nfalse\ntopic\n"}, nil))
+		st, err := readState(t.Context(), "", fakeGit(map[string]string{"rev-parse": "/a b/.git\n/a b/.git\n/a b\ntrue\n"}, nil))
 		require.NoError(t, err)
-		assert.Equal(t, state{gitDir: "/a b/.git", commonDir: "/a b/.git", top: "/a b", head: "topic"}, st)
+		assert.Equal(t, state{gitDir: "/a b/.git", commonDir: "/a b/.git", top: "/a b", shallow: true}, st)
 	})
 
 	for name, out := range map[string]string{
 		"空の出力":     "",
-		"行が足りない":   "/a/.git\n/a/.git\n/a\nfalse\n",
-		"浅いかが読めない": "/a/.git\n/a/.git\n/a\nmaybe\ntopic\n",
-		"HEAD が空":  "/a/.git\n/a/.git\n/a\nfalse\n\n",
+		"行が足りない":   "/a/.git\n/a/.git\n/a\n",
+		"行が多い":     "/a/.git\n/a/.git\n/a\nfalse\nx\n",
+		"浅いかが読めない": "/a/.git\n/a/.git\n/a\nmaybe\n",
 	} {
 		t.Run(name+"なら ErrRepo", func(t *testing.T) {
 			t.Parallel()
@@ -203,32 +255,79 @@ func Test_checkoutField(t *testing.T) {
 func Test_branchField(t *testing.T) {
 	t.Parallel()
 
-	t.Run("branch の上なら名前を返し、git を呼ばない", func(t *testing.T) {
+	t.Run("branch の上なら名前を返す", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, "branch=topic", branchField(t.Context(), "", state{head: "topic"}, fakeGit(nil, map[string]bool{"rev-parse": true})))
+		assert.Equal(t, "branch=topic", branchField(t.Context(), "", fakeGit(map[string]string{"symbolic-ref": "topic\n"}, nil)))
 	})
 
-	t.Run("detached なら短い SHA を返す", func(t *testing.T) {
+	t.Run("symbolic-ref が終了コード 1 なら detached とし、短い SHA を返す", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, "detached=abc1234", branchField(t.Context(), "", state{head: "HEAD"}, fakeGit(map[string]string{"rev-parse": "abc1234\n"}, nil)))
+		one := exitErr(t, 1)
+		git := fakeGitErr(map[string]string{"rev-parse": "abc1234\n"}, func(cmd string) error {
+			if cmd == "symbolic-ref" {
+				return one
+			}
+
+			return nil
+		})
+		assert.Equal(t, "detached=abc1234", branchField(t.Context(), "", git))
 	})
 
-	t.Run("detached の SHA を読めなければ、branch と言わず不明と書く", func(t *testing.T) {
+	t.Run("detached の SHA を読めなければ不明と書く", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, "detached=不明（HEAD を読めません）", branchField(t.Context(), "", state{head: "HEAD"}, fakeGit(nil, map[string]bool{"rev-parse": true})))
+		one := exitErr(t, 1)
+		git := fakeGitErr(nil, func(cmd string) error {
+			if cmd == "symbolic-ref" {
+				return one
+			}
+
+			return xerrors.New("git の失敗")
+		})
+		assert.Equal(t, "detached=不明（HEAD を読めません）", branchField(t.Context(), "", git))
 	})
+
+	for name, errFn := range map[string]func(t *testing.T) error{
+		"終了コード 1 でない失敗": func(t *testing.T) error { return exitErr(t, 128) },
+		"起動できない失敗":      func(*testing.T) error { return xerrors.New("起動の失敗") },
+	} {
+		t.Run(name+"を detached と読まず、branch を不明と書く", func(t *testing.T) {
+			t.Parallel()
+			e := errFn(t)
+			git := fakeGitErr(map[string]string{"rev-parse": "abc1234\n"}, func(cmd string) error {
+				if cmd == "symbolic-ref" {
+					return e
+				}
+
+				return nil
+			})
+			assert.Equal(t, "branch=不明（HEAD の branch を読めません）", branchField(t.Context(), "", git))
+		})
+	}
 }
 
 func Test_baseLine(t *testing.T) {
 	t.Parallel()
 
-	t.Run("版は数で比べ、hotfix の線と版でない名前は base にしない", func(t *testing.T) {
+	for name, refs := range map[string]string{
+		"小さい版が先": "refs/remotes/origin/release/v1.9.0\nrefs/remotes/origin/release/v1.10.0\nrefs/remotes/origin/hotfix/v9.0.0\nrefs/remotes/origin/release/notaversion\n",
+		"大きい版が先": "refs/remotes/origin/hotfix/v9.0.0\nrefs/remotes/origin/release/v1.10.0\nrefs/remotes/origin/release/notaversion\nrefs/remotes/origin/release/v1.9.0\n",
+	} {
+		t.Run(name+"でも版を数で比べ、hotfix の線と版でない名前は base にしない", func(t *testing.T) {
+			t.Parallel()
+			root, _ := gitRepo(t)
+			got, err := baseLine(t.Context(), "", root, fakeGit(map[string]string{"for-each-ref": refs}, nil))
+			require.NoError(t, err)
+			assert.Equal(t, "release/v1.10.0", got)
+		})
+	}
+
+	t.Run("分岐の宣言が FIFO なら、読まずに ErrDecl", func(t *testing.T) {
 		t.Parallel()
-		root, _ := gitRepo(t)
-		refs := "refs/remotes/origin/release/v1.9.0\nrefs/remotes/origin/release/v1.10.0\nrefs/remotes/origin/hotfix/v9.0.0\nrefs/remotes/origin/release/notaversion\n"
-		got, err := baseLine(t.Context(), "", root, fakeGit(map[string]string{"for-each-ref": refs}, nil))
-		require.NoError(t, err)
-		assert.Equal(t, "release/v1.10.0", got)
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, ".github", "settings"), 0o700))
+		require.NoError(t, syscall.Mkfifo(filepath.Join(root, ".github", "settings", "branches.json"), 0o600))
+		_, err := baseLine(t.Context(), "", root, fakeGit(nil, nil))
+		require.ErrorIs(t, err, ErrDecl)
 	})
 
 	t.Run("分岐の宣言を読めなければ ErrDecl", func(t *testing.T) {
@@ -264,8 +363,11 @@ func Test_counts(t *testing.T) {
 
 	t.Run("浅い履歴なら git を呼ばず ErrShallow", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := counts(t.Context(), "", "release/v1.0.0", true, fakeGit(map[string]string{"rev-list": "2\t1\n"}, nil))
+		calls := 0
+		git := func(context.Context, string, ...string) (string, error) { calls++; return "2\t1\n", nil }
+		_, _, err := counts(t.Context(), "", "release/v1.0.0", true, git)
 		require.ErrorIs(t, err, ErrShallow)
+		assert.Zero(t, calls)
 	})
 
 	for name, out := range map[string]string{"空の出力": "", "1欄": "2\n", "数でない": "a\tb\n"} {
@@ -283,24 +385,24 @@ func Test_counts(t *testing.T) {
 	})
 }
 
-func Test_isolatedEnv(t *testing.T) {
+func Test_withoutGitEnv(t *testing.T) {
 	t.Parallel()
 
-	t.Run("env の照会の結果をそのまま返す", func(t *testing.T) {
+	t.Run("GIT_ で始まる変数だけを外す", func(t *testing.T) {
 		t.Parallel()
-		got, err := isolatedEnv(t.Context(), func([]string) ([]string, error) { return []string{"A=1"}, nil })
-		require.NoError(t, err)
-		assert.Equal(t, []string{"A=1"}, got)
+		assert.Equal(t, []string{"HOME=/h", "XGIT_DIR=x"}, withoutGitEnv([]string{"GIT_DIR=/o", "HOME=/h", "GIT_INDEX_FILE=/i", "XGIT_DIR=x"}))
 	})
+}
 
-	t.Run("env の照会が止まっても、期限で戻る", func(t *testing.T) {
+func Test_reason(t *testing.T) {
+	t.Parallel()
+
+	t.Run("期限が切れていれば ErrTimeout、そうでなければ元のエラー", func(t *testing.T) {
 		t.Parallel()
-		block := make(chan struct{})
-		t.Cleanup(func() { close(block) })
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := isolatedEnv(ctx, func([]string) ([]string, error) { <-block; return nil, nil })
-		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, reason(ctx, ErrRepo), ErrTimeout)
+		require.ErrorIs(t, reason(t.Context(), ErrRepo), ErrRepo)
 	})
 }
 
