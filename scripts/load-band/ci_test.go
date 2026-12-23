@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,13 +16,12 @@ import (
 func Test_ciCovers(t *testing.T) {
 	t.Parallel()
 
+	both := newFakeIndex(testChecks, "go-test.yaml", "terraform-gates.yaml")
+
 	t.Run("paths に当たる変更があれば走り、workflow を返す", func(t *testing.T) {
 		t.Parallel()
 
-		root := t.TempDir()
-		writeDecl(t, root, testChecks, "go-test.yaml", "terraform-gates.yaml")
-
-		ok, wf, err := ciCovers(root, "terraform-gates", []string{"docs/a.md", "usecases/x/main.tf"})
+		ok, wf, err := ciCovers(both, "terraform-gates", []string{"docs/a.md", "usecases/x/main.tf"})
 		require.NoError(t, err)
 		assert.True(t, ok)
 		assert.Equal(t, "terraform-gates.yaml", wf)
@@ -32,10 +30,7 @@ func Test_ciCovers(t *testing.T) {
 	t.Run("paths に当たる変更が無ければ走らない", func(t *testing.T) {
 		t.Parallel()
 
-		root := t.TempDir()
-		writeDecl(t, root, testChecks, "go-test.yaml", "terraform-gates.yaml")
-
-		ok, wf, err := ciCovers(root, "terraform-gates", []string{"docs/a.md", "scripts/a.go"})
+		ok, wf, err := ciCovers(both, "terraform-gates", []string{"docs/a.md", "scripts/a.go"})
 		require.NoError(t, err)
 		assert.False(t, ok)
 		assert.Equal(t, "terraform-gates.yaml", wf)
@@ -44,10 +39,7 @@ func Test_ciCovers(t *testing.T) {
 	t.Run("変更が0件なら走らない", func(t *testing.T) {
 		t.Parallel()
 
-		root := t.TempDir()
-		writeDecl(t, root, testChecks, "go-test.yaml", "terraform-gates.yaml")
-
-		ok, _, err := ciCovers(root, "go-test", nil)
+		ok, _, err := ciCovers(both, "go-test", nil)
 		require.NoError(t, err)
 		assert.False(t, ok)
 	})
@@ -55,10 +47,8 @@ func Test_ciCovers(t *testing.T) {
 	t.Run("paths が空の検査は常に走る", func(t *testing.T) {
 		t.Parallel()
 
-		root := t.TempDir()
-		writeDecl(t, root, `{"checks": [{"name": "go-test", "workflow": "go-test.yaml", "paths": [], "scope": "tree", "required": true}]}`, "go-test.yaml")
-
-		ok, _, err := ciCovers(root, "go-test", nil)
+		idx := newFakeIndex(`{"checks": [{"name": "go-test", "workflow": "go-test.yaml", "paths": [], "scope": "tree", "required": true}]}`, "go-test.yaml")
+		ok, _, err := ciCovers(idx, "go-test", nil)
 		require.NoError(t, err)
 		assert.True(t, ok)
 	})
@@ -66,109 +56,253 @@ func Test_ciCovers(t *testing.T) {
 	t.Run("宣言に検査が無ければ誤り", func(t *testing.T) {
 		t.Parallel()
 
-		root := t.TempDir()
-		writeDecl(t, root, testChecks, "go-test.yaml", "terraform-gates.yaml")
-
-		_, _, err := ciCovers(root, "tf-lint", []string{"usecases/x/main.tf"})
+		_, _, err := ciCovers(both, "tf-lint", []string{"usecases/x/main.tf"})
 		require.ErrorIs(t, err, errCheckUndeclared)
 	})
 
-	t.Run("宣言のファイルが無ければ誤り", func(t *testing.T) {
+	t.Run("index に宣言が無ければ誤り", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := ciCovers(t.TempDir(), "go-test", []string{"scripts/a.go"})
-		require.ErrorIs(t, err, fs.ErrNotExist)
+		_, _, err := ciCovers(newFakeIndex(""), "go-test", []string{"scripts/a.go"})
+		require.ErrorIs(t, err, errIndexEntry)
+	})
+
+	t.Run("index の宣言が通常のファイルでなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		idx := newFakeIndex(testChecks, "go-test.yaml")
+		idx.items[".github/settings/checks.json"] = indexEntry{mode: "120000", blob: "decl"}
+		_, _, err := ciCovers(idx, "go-test", []string{"scripts/a.go"})
+		require.ErrorIs(t, err, errIndexEntry)
+	})
+
+	t.Run("index を読めなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		idx := newFakeIndex(testChecks, "go-test.yaml")
+		idx.err = errClosed
+		_, _, err := ciCovers(idx, "go-test", []string{"scripts/a.go"})
+		require.ErrorIs(t, err, errClosed)
+	})
+
+	t.Run("宣言の blob を読めなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		idx := newFakeIndex(testChecks, "go-test.yaml")
+		delete(idx.blobs, "decl")
+		_, _, err := ciCovers(idx, "go-test", []string{"scripts/a.go"})
+		require.ErrorIs(t, err, errIndexEntry)
 	})
 
 	t.Run("宣言を解釈できなければ誤り", func(t *testing.T) {
 		t.Parallel()
 
-		root := t.TempDir()
-		writeDecl(t, root, `{"checks": [{"name": "go-test"}]}`, "go-test.yaml")
-
-		_, _, err := ciCovers(root, "go-test", []string{"scripts/a.go"})
+		_, _, err := ciCovers(newFakeIndex(`{"checks": [{"name": "go-test"}]}`, "go-test.yaml"), "go-test", []string{"scripts/a.go"})
 		require.ErrorIs(t, err, checksdecl.ErrDecl)
 	})
 
-	t.Run("workflow のファイルが無ければ誤り", func(t *testing.T) {
+	t.Run("index に workflow が無ければ誤り", func(t *testing.T) {
 		t.Parallel()
 
-		root := t.TempDir()
-		writeDecl(t, root, testChecks, "terraform-gates.yaml")
-
-		_, _, err := ciCovers(root, "go-test", []string{"scripts/a.go"})
+		_, _, err := ciCovers(newFakeIndex(testChecks, "terraform-gates.yaml"), "go-test", []string{"scripts/a.go"})
 		require.ErrorIs(t, err, errWorkflowMissing)
 	})
 
-	t.Run("宣言が symlink なら辿らずに誤り", func(t *testing.T) {
+	t.Run("index の workflow が symlink なら誤り", func(t *testing.T) {
 		t.Parallel()
 
-		root := t.TempDir()
-		writeDecl(t, root, testChecks, "go-test.yaml")
-		decl := filepath.Join(root, ".github", "settings", "checks.json")
-		require.NoError(t, os.Rename(decl, filepath.Join(root, "real.json")))
-		require.NoError(t, os.Symlink("../../real.json", decl))
-
-		_, _, err := ciCovers(root, "go-test", []string{"scripts/a.go"})
-		require.ErrorIs(t, err, errNotRegular)
-	})
-
-	t.Run("workflow が symlink なら辿らずに誤り", func(t *testing.T) {
-		t.Parallel()
-
-		root := t.TempDir()
-		writeDecl(t, root, testChecks, "terraform-gates.yaml")
-		require.NoError(t, os.Symlink("terraform-gates.yaml", filepath.Join(root, ".github", "workflows", "go-test.yaml")))
-
-		_, _, err := ciCovers(root, "go-test", []string{"scripts/a.go"})
-		require.ErrorIs(t, err, errWorkflowMissing)
-	})
-
-	t.Run("workflow がディレクトリなら誤り", func(t *testing.T) {
-		t.Parallel()
-
-		root := t.TempDir()
-		writeDecl(t, root, testChecks, "terraform-gates.yaml")
-		require.NoError(t, os.MkdirAll(filepath.Join(root, ".github", "workflows", "go-test.yaml"), 0o755))
-
-		_, _, err := ciCovers(root, "go-test", []string{"scripts/a.go"})
+		idx := newFakeIndex(testChecks, "go-test.yaml")
+		idx.items[".github/workflows/go-test.yaml"] = indexEntry{mode: "120000", blob: "x"}
+		_, _, err := ciCovers(idx, "go-test", []string{"scripts/a.go"})
 		require.ErrorIs(t, err, errWorkflowMissing)
 	})
 }
 
-func Test_lstatUnder(t *testing.T) {
+// commitRepo は、checks.json と workflow を commit したリポジトリを作り、その場所を返します。
+func commitRepo(t *testing.T, checksJSON string, workflows ...string) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	gitIn(t, dir, "init", "-q")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".github", "settings"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".github", "settings", "checks.json"), []byte(checksJSON), 0o644))
+
+	for _, wf := range workflows {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".github", "workflows", wf), []byte("on: x\n"), 0o644))
+	}
+
+	gitIn(t, dir, "add", ".")
+	gitIn(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "init")
+
+	return dir
+}
+
+func Test_gitIndex_entries(t *testing.T) {
 	t.Parallel()
 
-	t.Run("symlink を辿らずにその情報を返す", func(t *testing.T) {
+	t.Run("index の宣言と workflow を通常のファイルとして返す", func(t *testing.T) {
 		t.Parallel()
 
-		root := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(root, "f"), nil, 0o644))
-		require.NoError(t, os.Symlink("f", filepath.Join(root, "l")))
-
-		info, err := lstatUnder(root, "l")
+		dir := commitRepo(t, testChecks, "go-test.yaml")
+		got, err := gitIndex{root: dir}.entries()
 		require.NoError(t, err)
-		assert.Equal(t, os.ModeSymlink, info.Mode()&os.ModeSymlink)
+		assert.True(t, got[".github/settings/checks.json"].regular())
+		assert.True(t, got[".github/workflows/go-test.yaml"].regular())
 	})
 
-	t.Run("root の外へは辿らない", func(t *testing.T) {
+	t.Run("作業ツリーだけに在る workflow は返さない", func(t *testing.T) {
 		t.Parallel()
 
-		base := t.TempDir()
-		root := filepath.Join(base, "root")
-		require.NoError(t, os.MkdirAll(root, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(base, "out"), nil, 0o644))
+		dir := commitRepo(t, testChecks, "terraform-gates.yaml")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".github", "workflows", "go-test.yaml"), []byte("on: x\n"), 0o644))
+		got, err := gitIndex{root: dir}.entries()
+		require.NoError(t, err)
+		assert.NotContains(t, got, ".github/workflows/go-test.yaml")
+	})
 
-		_, err := lstatUnder(root, "../out")
+	t.Run("リポジトリでなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := gitIndex{root: t.TempDir()}.entries()
 		require.Error(t, err)
 	})
+}
 
-	t.Run("root が無ければ誤り", func(t *testing.T) {
+func Test_gitIndex_blob(t *testing.T) {
+	t.Parallel()
+
+	t.Run("index の中身を返し、未ステージの作業ツリーの変更は読まない", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := lstatUnder(filepath.Join(t.TempDir(), "missing"), "f")
-		require.ErrorIs(t, err, fs.ErrNotExist)
+		dir := commitRepo(t, testChecks, "go-test.yaml", "terraform-gates.yaml")
+		widened := `{"checks": [{"name": "terraform-gates", "workflow": "terraform-gates.yaml", "paths": ["**"], "scope": "tree", "required": true}]}`
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".github", "settings", "checks.json"), []byte(widened), 0o644))
+
+		idx := gitIndex{root: dir}
+		entries, err := idx.entries()
+		require.NoError(t, err)
+		got, err := idx.blob(entries[".github/settings/checks.json"].blob, maxDecl)
+		require.NoError(t, err)
+		assert.Equal(t, testChecks, string(got))
+
+		// 未ステージで paths を広げても、任せる判定は index の宣言に照らす。
+		ok, _, err := ciCovers(idx, "terraform-gates", []string{"docs/a.md"})
+		require.NoError(t, err)
+		assert.False(t, ok)
 	})
+
+	t.Run("上限を超える blob は誤り", func(t *testing.T) {
+		t.Parallel()
+
+		dir := commitRepo(t, testChecks, "go-test.yaml")
+		idx := gitIndex{root: dir}
+		entries, err := idx.entries()
+		require.NoError(t, err)
+		_, err = idx.blob(entries[".github/settings/checks.json"].blob, 10)
+		require.ErrorIs(t, err, errNotRegular)
+	})
+
+	t.Run("無い blob は誤り", func(t *testing.T) {
+		t.Parallel()
+
+		dir := commitRepo(t, testChecks, "go-test.yaml")
+		_, err := gitIndex{root: dir}.blob("0000000000000000000000000000000000000000", maxDecl)
+		require.ErrorIs(t, err, errIndexEntry)
+	})
+
+	t.Run("リポジトリでなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := gitIndex{root: t.TempDir()}.blob("x", maxDecl)
+		require.Error(t, err)
+	})
+}
+
+func Test_indexEntry_regular(t *testing.T) {
+	t.Parallel()
+
+	for mode, want := range map[string]bool{"100644": true, "100755": true, "120000": false, "160000": false, "": false} {
+		t.Run("mode "+mode, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, indexEntry{mode: mode}.regular())
+		})
+	}
+}
+
+func Test_parseStage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("NUL で区切った項を読む", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := parseStage([]byte("100644 aaa 0\t.github/settings/checks.json\x00120000 bbb 0\t.github/workflows/l.yaml\x00"))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]indexEntry{
+			".github/settings/checks.json": {mode: "100644", blob: "aaa"},
+			".github/workflows/l.yaml":     {mode: "120000", blob: "bbb"},
+		}, got)
+	})
+
+	t.Run("空なら0件", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := parseStage(nil)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for name, in := range map[string]string{
+		"タブが無い":   "100644 aaa 0 path\x00",
+		"パスが空":    "100644 aaa 0\t\x00",
+		"欄の数が違う":  "100644 aaa\tpath\x00",
+		"衝突の途中の項": "100644 aaa 2\tpath\x00",
+	} {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseStage([]byte(in))
+			require.ErrorIs(t, err, errIndexEntry)
+		})
+	}
+}
+
+func Test_parseBatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("見出しの大きさだけ中身を読む", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := parseBatch([]byte("aaa blob 3\nabc\n"), "aaa", 10)
+		require.NoError(t, err)
+		assert.Equal(t, "abc", string(got))
+	})
+
+	t.Run("上限ちょうどは読み、超えれば誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := parseBatch([]byte("aaa blob 3\nabc\n"), "aaa", 3)
+		require.NoError(t, err)
+		_, err = parseBatch([]byte("aaa blob 3\nabc\n"), "aaa", 2)
+		require.ErrorIs(t, err, errNotRegular)
+	})
+
+	for name, in := range map[string]string{
+		"見出しが無い":   "",
+		"blob でない": "aaa tree 3\nabc\n",
+		"別の名前":     "bbb blob 3\nabc\n",
+		"missing":  "aaa missing\n",
+		"大きさが数でない": "aaa blob x\nabc\n",
+		"大きさが負":    "aaa blob -1\nabc\n",
+		"中身が短い":    "aaa blob 5\nabc",
+	} {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseBatch([]byte(in), "aaa", 10)
+			require.ErrorIs(t, err, errIndexEntry)
+		})
+	}
 }
 
 // gitIn は、dir で git を起動し、失敗したらテストを落とします。

@@ -61,6 +61,7 @@ type deps struct {
 	cpus      int
 	now       time.Time
 	staged    func() ([]string, error)
+	index     indexReader
 	runChild  func(name string, args []string) error
 	out       io.Writer
 }
@@ -89,6 +90,7 @@ func main() {
 		cpus:      runtime.NumCPU(),
 		now:       time.Now(),
 		staged:    func() ([]string, error) { return stagedFiles(root) },
+		index:     gitIndex{root: root},
 		runChild:  runChild,
 		out:       os.Stdout,
 	})
@@ -183,7 +185,7 @@ func gate(args []string, d deps) error {
 			return d.runChild(*makeBin, goals)
 		}
 
-		covered, wf, err := ciCovers(d.root, c.ci, files)
+		covered, wf, err := ciCovers(d.index, c.ci, files)
 		if err != nil {
 			return err
 		}
