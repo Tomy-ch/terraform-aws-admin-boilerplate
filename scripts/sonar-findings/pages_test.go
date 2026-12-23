@@ -380,9 +380,9 @@ func Test_paging_check(t *testing.T) {
 		first, p page
 		index    int
 	}{
-		"pageIndex が番号と違えば誤り": {mk(1, 2, 3, 2), mk(3, 2, 3, 1), 2},
-		"total が1番目と違えば誤り":    {mk(1, 2, 3, 2), mk(2, 2, 4, 1), 2},
-		"pageSize が1番目と違えば誤り": {mk(1, 2, 3, 2), mk(2, 3, 3, 1), 2},
+		"pageIndex が番号と違えば誤り": {mk(1, 2, 6, 2), mk(3, 2, 6, 2), 2},
+		"total が1番目と違えば誤り":    {mk(1, 2, 6, 2), mk(2, 2, 7, 2), 2},
+		"pageSize が1番目と違えば誤り": {mk(1, 2, 6, 2), mk(2, 3, 6, 3), 2},
 		"最後でない頁が満杯でなければ誤り":    {mk(1, 2, 5, 2), mk(2, 2, 5, 1), 2},
 	} {
 		t.Run(name, func(t *testing.T) {
