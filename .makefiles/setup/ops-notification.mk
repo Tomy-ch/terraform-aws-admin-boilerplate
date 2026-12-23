@@ -28,11 +28,3 @@ setup-ops-notification-subscriptions-check:
 .PHONY: setup-ops-notification-resubscribe ## 3.4 手順2: 購読の無い Topic を Chatbot の構成から外して保存し、足し直して保存する（PROFILE=<profile> ENV=<env>）
 setup-ops-notification-resubscribe:
 	$(call SETUP_OPS_RUN,ops-resubscribe,-usecase "$(SETUP_OPS_USECASE)")
-
-# 旧い us-east-1 の撤去の残りの確かめは、アカウントごとの break-glass の profile で、6つのアカウントを1回で回す。PROFILES は
-# 「<env>=<profile>」を空白で区切った並びで、組の確かめと、env ごとの region と profile での繰り返しは setup の入口が持つ。
-setup-ops-notification-us-east-1-retire: export SETUP_PROFILES = $(call literal_value,PROFILES)
-
-.PHONY: setup-ops-notification-us-east-1-retire ## 4 の確かめ: 旧い us-east-1 の Topic・鍵・alias の撤去の残りを break-glass で読む。書かない（PROFILES="<env>=<break-glass の profile> ..."）
-setup-ops-notification-us-east-1-retire:
-	@$(if $(filter-out undefined,$(origin APPLY)),$(error APPLY は受けません。この入口は書きません))set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) ops-us-east-1-retire -project $(TF_LOCAL_PROJECT) -usecase "$(SETUP_OPS_USECASE)" -profiles "$$SETUP_PROFILES"
