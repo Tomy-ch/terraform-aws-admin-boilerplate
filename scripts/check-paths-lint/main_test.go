@@ -333,6 +333,27 @@ func Test_externals(t *testing.T) {
 		})
 	}
 
+	t.Run("本物の lock-check の登録は、起動の行の全体で照らす", func(t *testing.T) {
+		t.Parallel()
+		i := slices.IndexFunc(externals, func(e external) bool { return e.check == "versions-check" })
+		require.GreaterOrEqual(t, i, 0)
+		for _, d := range externals[i].dryRuns {
+			e := external{check: "versions-check", dryRuns: []dryRun{d}}
+			ok := writeRepo(t, map[string]string{"Makefile": d.target + ":\n\t@" + strings.ReplaceAll(d.line, "$", "$$") + "\n"})
+			got, err := premiseFindings(ok, e)
+			require.NoError(t, err)
+			assert.Empty(t, got, d.target)
+
+			// 末尾の exec を保ったまま、前半で別のディレクトリへ移る。
+			moved := strings.Replace(d.line, "set -eu;", "set -eu; cd elsewhere;", 1)
+			require.NotEqual(t, d.line, moved, d.target)
+			bad := writeRepo(t, map[string]string{"Makefile": d.target + ":\n\t@" + strings.ReplaceAll(moved, "$", "$$") + "\n"})
+			got, err = premiseFindings(bad, e)
+			require.NoError(t, err)
+			require.Len(t, got, 1, d.target)
+		}
+	})
+
 	t.Run("本物の versions-check の登録は、起動の行を書き換えると落とす", func(t *testing.T) {
 		t.Parallel()
 		i := slices.IndexFunc(externals, func(e external) bool { return e.check == "versions-check" })
@@ -359,8 +380,10 @@ func Test_externals(t *testing.T) {
 			require.NotEqual(t, string(raw), edited, name)
 			got, err := premiseFindings(writeRepo(t, map[string]string{wf: edited}), e)
 			require.NoError(t, err)
-			require.Len(t, got, 1, name)
-			assert.Equal(t, wf, got[0].File, name)
+			require.NotEmpty(t, got, name)
+			for _, x := range got {
+				assert.Equal(t, wf, x.File, name)
+			}
 		}
 	})
 }
@@ -445,13 +468,13 @@ func Test_makeDryRun(t *testing.T) {
 	} {
 		t.Run(key+" を起動する", func(t *testing.T) {
 			t.Parallel()
-			repo := writeRepo(t, map[string]string{"Makefile": target + ":\n\t@echo " + target + " $(TRIVY_FORMAT)\n"})
+			recipe, want := "\t@echo "+target+"\n", "echo "+target
+			if _, v, ok := strings.Cut(key, "TRIVY_FORMAT="); ok {
+				recipe, want = "\t@echo "+target+" $(TRIVY_FORMAT)\n", want+" "+v
+			}
+			repo := writeRepo(t, map[string]string{"Makefile": target + ":\n" + recipe})
 			got, err := makeDryRun(repo, key)
 			require.NoError(t, err)
-			want := "echo " + target + " "
-			if _, v, ok := strings.Cut(key, "TRIVY_FORMAT="); ok {
-				want += v
-			}
 			require.Len(t, got, 1)
 			assert.Equal(t, strings.TrimSpace(want), strings.TrimSpace(got[0]), "workflow が渡す変数のまま展開する")
 		})
@@ -517,7 +540,17 @@ func Test_premiseFindings(t *testing.T) {
 		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: make t RUNNER_MODE=host md-lint\n"})
 		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
 		require.NoError(t, err)
+		require.Len(t, got, 2, "登録した行が無く、登録の無い make の起動がある")
+		assert.Contains(t, got[1].Message, "前提としない make の起動 `make t RUNNER_MODE=host md-lint`")
+	})
+
+	t.Run("登録の無い make の起動を足すと落とす", func(t *testing.T) {
+		t.Parallel()
+		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: make t RUNNER_MODE=host\n  b:\n    steps:\n      - run: |\n          echo\n          /usr/bin/make other\n"})
+		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
+		require.NoError(t, err)
 		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "`/usr/bin/make other`")
 	})
 
 	t.Run("make が失敗すれば errUnreadable", func(t *testing.T) {

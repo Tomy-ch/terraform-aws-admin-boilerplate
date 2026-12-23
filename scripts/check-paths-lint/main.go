@@ -30,6 +30,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -55,7 +56,8 @@ type dryRun struct {
 }
 
 // runLine は、入力の定義が前提とする、workflow の step の run の中の make の起動です。前後の空白を除いた1行が text と
-// 一致すること（target や引数を足すと一致しない）。
+// 一致すること（target や引数を足すと一致しない）。同じ workflow の run の中で make を起動する行は、登録した runLine の
+// どれかでなければならない（make の起動を足せば落ちる）。
 type runLine struct {
 	file string
 	text string
@@ -151,8 +153,9 @@ var dependencyManifests = []string{
 var externals = []external{
 	{
 		// hadolint のシェルの glob `docker/*/Dockerfile` は、docker の下にディレクトリを足せば広がる。
-		check:   "docker-lint",
-		dryRuns: []dryRun{{target: "docker-lint", line: "hadolint --config .hadolint.yaml docker/*/Dockerfile"}},
+		check:    "docker-lint",
+		dryRuns:  []dryRun{{target: "docker-lint", line: "hadolint --config .hadolint.yaml docker/*/Dockerfile"}},
+		runLines: []runLine{{".github/workflows/docker-lint.yaml", "make docker-lint RUNNER_MODE=host 2>&1 | tee /tmp/hadolint.log"}},
 		inputs: func([]string) []checksdecl.Input {
 			return checksdecl.PathInputs(".hadolint.yaml", "docker/")
 		},
@@ -162,6 +165,10 @@ var externals = []external{
 		dryRuns: []dryRun{
 			{target: "zizmor", line: "zizmor --no-progress --min-severity high .github/workflows .github/actions"},
 			{target: "zizmor-sarif", line: "zizmor --no-progress --format sarif .github/workflows .github/actions"},
+		},
+		runLines: []runLine{
+			{".github/workflows/zizmor.yaml", "make -s zizmor-sarif RUNNER_MODE=host > zizmor.sarif"},
+			{".github/workflows/zizmor.yaml", "make -s zizmor RUNNER_MODE=host | tee zizmor.log"},
 		},
 		inputs: func(tracked []string) []checksdecl.Input {
 			return append(checksdecl.PathInputs(".github/workflows/", ".github/actions/"), present(tracked, zizmorConfigs)...)
@@ -175,6 +182,11 @@ var externals = []external{
 			{target: "trivy-fs TRIVY_FORMAT=json", line: "trivy fs --scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM --ignore-unfixed --exit-code 0 --skip-version-check --format json ."},
 			{target: "trivy-fs TRIVY_FORMAT=sarif", line: "trivy fs --scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM --ignore-unfixed --exit-code 0 --skip-version-check --format sarif ."},
 			{target: "trivy-license TRIVY_FORMAT=json", line: "trivy fs --scanners license --exit-code 0 --skip-version-check --format json ."},
+		},
+		runLines: []runLine{
+			{".github/workflows/trivy-fs.yaml", "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=json > trivy-fs.json"},
+			{".github/workflows/trivy-fs.yaml", "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=sarif > trivy-fs.sarif"},
+			{".github/workflows/trivy-fs.yaml", "make -s trivy-license RUNNER_MODE=host TRIVY_FORMAT=json > trivy-license.json"},
 		},
 		inputs: trivyInputs,
 	},
@@ -375,25 +387,47 @@ func premiseFindings(repo string, e external) ([]lintreport.Finding, error) {
 			finding("Makefile", fmt.Sprintf("make -n %s の展開が `%s` の1行ではありません（%s）", d.target, d.line, strings.Join(lines, " / ")))
 		}
 	}
+	want := map[string][]string{}
+	var files []string
 	for _, w := range e.runLines {
-		raw, err := readRel(repo, w.file)
+		if _, ok := want[w.file]; !ok {
+			files = append(files, w.file)
+		}
+		want[w.file] = append(want[w.file], w.text)
+	}
+	for _, f := range files {
+		raw, err := readRel(repo, f)
 		if err != nil {
 			return nil, err
 		}
-		runs, err := workflowRuns(w.file, raw)
+		runs, err := workflowRuns(f, raw)
 		if err != nil {
 			return nil, err
 		}
-		if !slices.ContainsFunc(runs, func(run string) bool {
-			return slices.ContainsFunc(strings.Split(run, "\n"), func(l string) bool {
-				return strings.TrimSpace(l) == w.text
-			})
-		}) {
-			finding(w.file, fmt.Sprintf("step の run に `%s` を起動する行がありません", w.text))
+		var got []string
+		for _, run := range runs {
+			for _, l := range strings.Split(run, "\n") {
+				if l = strings.TrimSpace(l); makeLine.MatchString(l) {
+					got = append(got, l)
+				}
+			}
+		}
+		for _, w := range want[f] {
+			if !slices.Contains(got, w) {
+				finding(f, fmt.Sprintf("step の run に `%s` を起動する行がありません", w))
+			}
+		}
+		for _, g := range got {
+			if !slices.Contains(want[f], g) {
+				finding(f, fmt.Sprintf("step の run に、入力の定義が前提としない make の起動 `%s` があります", g))
+			}
 		}
 	}
 	return out, nil
 }
+
+// makeLine は、run の1行（前後の空白を除いたもの）が make を起動する形です。
+var makeLine = regexp.MustCompile(`^(?:\S*/)?make(?:\s|$)`)
 
 // workflowRuns は、workflow f（中身 raw）の job の step の run を返します。YAML として読めないか、run が文字列でなければ
 // errUnreadable —— 起動の行を探せないまま前提が保たれているとは言わない。
