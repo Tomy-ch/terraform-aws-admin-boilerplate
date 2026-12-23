@@ -358,7 +358,7 @@ func Test_permissionSetReady(t *testing.T) {
 		empty := identityTarget{Label: "x", ID: idPSARN, Tags: map[string]string{"owner": ""}}
 		require.NoError(t, permissionSetReady([]byte(idDescribePS), []byte(`{"Tags":[{"Key":"owner","Value":""}]}`), empty))
 		require.ErrorIs(t, permissionSetReady([]byte(idDescribePS), []byte(`{"Tags":[]}`), empty), errIdentityMismatch)
-		for _, partial := range []string{`{"Tags":[{"Key":"owner"}]}`, `{"Tags":[{"Key":"owner","Value":null}]}`} {
+		for _, partial := range []string{`{"Tags":[{"Key":"owner"}]}`, `{"Tags":[{"Key":"owner","Value":null}]}`, `{"Tags":[{"Key":"owner","Value":""},{"Key":"extra","Value":null}]}`} {
 			require.ErrorIs(t, permissionSetReady([]byte(idDescribePS), []byte(partial), empty), errIdentityAWS, partial)
 		}
 	})

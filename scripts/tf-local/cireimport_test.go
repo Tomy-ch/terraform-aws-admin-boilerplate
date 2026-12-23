@@ -323,7 +323,8 @@ func Test_reimportEnvs(t *testing.T) {
 		body := regexp.MustCompile(`(?s)\ndefine CI_REIMPORT\n(.*?)\nendef\n`).FindStringSubmatch(string(mk))
 		require.NotNil(t, body, "ci.mk に CI_REIMPORT の定義が無い")
 		for _, stage := range []string{"ci-reimport-targets", "ci-reimport-import"} {
-			calls := regexp.MustCompile(`(?m)^@\$\(call TF_LOCAL,`+stage+` .*$`).FindAllString(body[1], -1)
+			// make の行頭の印（@・-）の有無にかかわらず数え、印を外した写しの行も2回目として拾う。
+			calls := regexp.MustCompile(`(?m)^[-@]*\$\(call TF_LOCAL,`+stage+` .*$`).FindAllString(body[1], -1)
 			require.Len(t, calls, 1, stage)
 			assert.Equal(t, `@$(call TF_LOCAL,`+stage+` -state "$(call CI_STATE,$(1),$(2))" -decl $(POLICY_PLAN_DECL))`, calls[0])
 		}
