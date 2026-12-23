@@ -340,14 +340,14 @@ CI の plan と apply の全文は、state の鍵の Key Policy が読み手に�
 
 そのアカウントのどの CI の role も、bootstrap の構成物（CI の role の信頼条件と policy、state Bucket の Bucket Policy、state の鍵の Key Policy など）を直す apply を完了できなくなったとき、所有者が break-glass の role で、壊れた構成物だけを修正を含む commit の宣言の値へ AWS の API で書き戻す（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定9 の2つ目の契機）。Terraform で apply しない。break-glass の role は state に書けず、state の鍵で暗号化された state を読めない（同 決定11）。state と lock file には触れず、Bucket Policy と Key Policy の書き手と利用者も広げない。統制の構成物とアカウントの前提の構成物は変えない（同 決定1）。この手順に make の入口は無く、エージェントは実行しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
 
-1. 契機を確かめる。失敗した CI の run を `make ci-trail PROFILE=<そのアカウントの読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` で引き（[bootstrap 手順書](bootstrap.md#cloudtrail-で拒否を引く)）、CI の role の引き受けか、bootstrap の構成物を直す apply の呼び出しが拒まれていることを確かめる
+1. 契機を確かめる。そのアカウントのどの CI の role でも、bootstrap の構成物を直す apply を完了できないことを確かめる。CI の role の引き受けそのものが拒まれたなら、セッションが発行されないので `make ci-trail` では引けない。そのアカウントの CloudTrail の event history で、失敗した run の時刻の `AssumeRoleWithWebIdentity` の失敗を引く。引き受けた後の呼び出しが拒まれたなら、`make ci-trail PROFILE=<そのアカウントの読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` で引く（[bootstrap 手順書](bootstrap.md#cloudtrail-で拒否を引く)）
 2. 壊れた構成物を宣言で直す Pull Request を開く。plan 以外の required check がその commit で成功し、保護設定が承認者を求めるならその承認を得る
 3. 書き込みの前に、書き戻す構成物の address と、値をその commit のどの宣言から導いたか（reference の root か usecase のファイルと、その中の resource）を Pull Request に記録する（同 決定10）。値そのもの（ARN・アカウント ID・policy の全文）は書かない（同 決定13）
 4. 3.10 の手順1-2 のとおり、break-glass の user で `aws login` し、手順4 の形で、そのアカウントの break-glass の role（`arn:aws:iam::<そのアカウントの ID>:role/break-glass/<project>-break-glass`）を引き受ける profile を使う。`role_session_name` は `<project>-<env>-recovery` にし、CloudTrail で回復の呼び出しを見分ける
 5. 3 で記録した構成物だけに、宣言の値を AWS の API で当てる（例: CI の role の信頼条件は `aws iam update-assume-role-policy`、Bucket Policy は `aws s3api put-bucket-policy`、Key Policy は `aws kms put-key-policy`）。値は会話・issue・Pull Request へ写さない
 6. 実行の記録（実行者・日時・対象アカウント・適用した commit）を Pull Request の本文に残す（同 決定10）
 7. `aws logout --profile <break-glass の user の profile>` を実行する
-8. Pull Request の head で CI の plan を走らせ直し、変更なし（No changes）を示すことを確かめてから merge する。変更が残れば、残った構成物を 3 に足して 4 からやり直す
+8. Pull Request の head で CI の plan を走らせ直し、変更なし（No changes）を示すことを確かめてから merge する。変更が残れば、残った構成物が、なお CI の apply を妨げている bootstrap の構成物かを確かめる。そうであれば 3 に足して 4 からやり直す。そうでなければ（統制の構成物やアカウントの前提の構成物の差分を含む）書き戻さず、Pull Request に記録して止まる
 9. 当てた commit をいつもの昇格でデプロイブランチへ運び、昇格の CI の apply が No changes になることを確かめる。管理アカウントでは、`make bootstrap-verify PROFILE=<読み取り専用の主体の profile> STAGE=stage4` が `NG 0 件` を出すことも確かめる
 10. 使った日・アカウント・目的を記録し、3.6 の手順5 の出力と一緒に残す。break-glass の user のサインインと role の引き受けは、security の Slack の channel に通知される（3.6 の手順3）
 
