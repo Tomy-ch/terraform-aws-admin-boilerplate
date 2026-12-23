@@ -1,0 +1,488 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/agentrules"
+)
+
+// ws は、空白で分けた語の並び。`$` で始まる語は字面で決まらない語にし、prefix は `$` の前まで。
+func ws(s string) []word {
+	var out []word
+	for _, f := range strings.Fields(s) {
+		if i := strings.IndexByte(f, '$'); i >= 0 {
+			out = append(out, word{text: "", prefix: f[:i], literal: false})
+
+			continue
+		}
+		out = append(out, word{text: f, prefix: f, literal: true})
+	}
+
+	return out
+}
+
+// sGuard は、テスト用の木の親と、木 S に居る guard を返します。
+func sGuard(t *testing.T) (string, guard) {
+	t.Helper()
+	root := buildTrees(t)
+	cwd := filepath.Join(root, "S")
+
+	return root, treeGuard(root, cwd)
+}
+
+func Test_parseShell(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("bash として読む", func(t *testing.T) {
+			t.Parallel()
+			calls, ok := parseShell("a && b")
+			assert.True(t, ok)
+			assert.Len(t, calls, 2)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("bash でも zsh でも読めなければ ok が false", func(t *testing.T) {
+			t.Parallel()
+			_, ok := parseShell(`echo "`)
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_mentionsTool(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := map[string]bool{
+			`terraform apply "`: true,
+			`x; make y "`:       true,
+			`/usr/bin/git x`:    true,
+			`gitk "`:            false,
+			`echo "x`:           false,
+			`my-make "`:         false,
+		}
+		for cmd, want := range cases {
+			t.Run(cmd, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, want, mentionsTool(cmd))
+			})
+		}
+	})
+}
+
+func Test_guard_calls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("起動のうち強い方を返し、前置きの代入を make へ渡す", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			calls, ok := parseShell("terraform state list; IDS=1 make setup-organization-baseline-member-accounts-check")
+			require.True(t, ok)
+			assert.Equal(t, decMakeUnmask, g.calls(calls, g.cwd, 0))
+		})
+	})
+}
+
+func Test_guard_call(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			in   string
+			want agentrules.Verdict
+		}{
+			{name: "command の後ろ", in: "command terraform apply", want: agentrules.Deny},
+			{name: "command -v は問い合わせ", in: "command -v terraform", want: agentrules.None},
+			{name: "timeout の期間の後ろ", in: "timeout -s KILL 10 git rebase", want: agentrules.Deny},
+			{name: "sudo の option の後ろ", in: "sudo -u x terraform destroy", want: agentrules.Deny},
+			{name: "xargs の option の後ろ", in: "xargs -n 1 terraform apply", want: agentrules.Deny},
+			{name: "rtk の中身", in: "rtk git push --force", want: agentrules.Deny},
+			{name: "rtk run の中身", in: "rtk run terraform apply", want: agentrules.Deny},
+			{name: "rtk の塞ぐ下位コマンド", in: "rtk summary", want: agentrules.Deny},
+			{name: "rtk の形の外は ask", in: "rtk git push origin x", want: agentrules.Ask},
+			{name: "mise exec の -- の後ろ", in: "mise exec go@1 -- terraform apply", want: agentrules.Deny},
+			{name: "mise の -- の無い起動は表で判定", in: "mise ls", want: agentrules.None},
+			{name: "絶対パスは basename で見る", in: "/opt/bin/gh workflow run x", want: agentrules.Deny},
+			{name: "道具が字面で決まらない", in: "$T apply", want: agentrules.None},
+			{name: "表に無い道具", in: "ls -la", want: agentrules.None},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, g := sGuard(t)
+				assert.Equal(t, tc.want, g.call(ws(tc.in), nil, g.cwd, 0).Verdict)
+			})
+		}
+
+		t.Run("入れ子が上限を超えれば ask", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			assert.Equal(t, decTooDeep, g.call(ws("ls"), nil, g.cwd, maxDepth+1))
+		})
+	})
+}
+
+func Test_guard_judge(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("git は -C の先の木の保護ブランチで判定する", func(t *testing.T) {
+			t.Parallel()
+			root, g := sGuard(t)
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "T", ".github", "settings"), 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "T", ".github", "settings", "branches.json"),
+				[]byte(`{"deploy":[{"branch":"main","env":"prd","from":["release/"],"release_base":true}],"lines":{"release":"release/","hotfix":"hotfix/"},"line_version":"v<major>.<minor>.<patch>","revert":"revert/"}`), 0o600))
+			assert.Equal(t, agentrules.Deny, g.judge("git", ws("-C ../T push origin main"), g.cwd).Verdict)
+			assert.Equal(t, agentrules.None, g.judge("git", ws("push origin main"), g.cwd).Verdict)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("木の branches.json が読めなければ ask", func(t *testing.T) {
+			t.Parallel()
+			root, g := sGuard(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "S", ".github", "settings", "branches.json"), []byte("{"), 0o600))
+			assert.Equal(t, decTree, g.judge("gh", ws("pr view"), g.cwd))
+		})
+	})
+}
+
+func Test_gitDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			in, want string
+		}{
+			{in: "-C a -C b status", want: "/w/a/b"},
+			{in: "-C /abs status", want: "/abs"},
+			{in: "status", want: "/w"},
+			{in: "-C $D status", want: "/w"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.in, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tc.want, gitDir(ws(tc.in), "/w"))
+			})
+		}
+	})
+}
+
+func Test_guard_branches(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("木に無ければ S のものを使い、S にも無ければ空", func(t *testing.T) {
+			t.Parallel()
+			root, g := sGuard(t)
+			b, ok := g.branches(filepath.Join(root, "E"))
+			assert.True(t, ok)
+			assert.NotEmpty(t, b.DeployNames())
+			require.NoError(t, os.Remove(filepath.Join(root, "S", ".github", "settings", "branches.json")))
+			b, ok = g.branches(filepath.Join(root, "E"))
+			assert.True(t, ok)
+			assert.Empty(t, b.DeployNames())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在るが読めなければ ok が false", func(t *testing.T) {
+			t.Parallel()
+			root, g := sGuard(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "S", ".github", "settings", "branches.json"), []byte(`{}`), 0o600))
+			_, ok := g.branches(g.cwd)
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_toArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("語と字面かを写す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []agentrules.Arg{{Text: "a", Literal: true}, {Text: "", Literal: false}}, toArgs(ws("a $B")))
+		})
+	})
+}
+
+func Test_joinDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("相対は cwd から、絶対はそのまま", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "/w/T", joinDir("/w/S", "../T"))
+			assert.Equal(t, "/x", joinDir("/w", "/x/"))
+		})
+	})
+}
+
+func Test_guard_env(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			in   string
+			want agentrules.Decision
+		}{
+			{name: "代入を後ろの make へ渡す", in: "RAW=1 make ci-trail", want: decMakeUnmask},
+			{name: "-u の値を飛ばす", in: "-u X terraform apply", want: agentrules.Decision{Verdict: agentrules.Deny}},
+			{name: "-C で走るディレクトリを変える", in: "-C ../T make lint", want: decMakeDeny},
+			{name: "-S は中身を判定できない", in: "-S x", want: decOpaque},
+			{name: "字面で決まらない語は判定できない", in: "$X", want: decOpaque},
+			{name: "字面で決まらない値の代入は代入として読む", in: "RAW=$X make ci-trail", want: decMakeUnmask},
+			{name: "コマンドが無ければ当てない", in: "A=1", want: none},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, g := sGuard(t)
+				got := g.env(ws(tc.in), nil, g.cwd, 0)
+				if tc.want.ID == "" {
+					assert.Equal(t, tc.want.Verdict, got.Verdict)
+				} else {
+					assert.Equal(t, tc.want, got)
+				}
+			})
+		}
+	})
+}
+
+func Test_skipWrapper(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			tool, in, want string
+			ok             bool
+		}{
+			{tool: "nohup", in: "git push", want: "git push", ok: true},
+			{tool: "nice", in: "-n 5 git push", want: "git push", ok: true},
+			{tool: "timeout", in: "--foreground 5 git push", want: "git push", ok: true},
+			{tool: "xargs", in: "-I {} git push {}", want: "git push {}", ok: true},
+			{tool: "command", in: "-- git push", want: "git push", ok: true},
+			{tool: "command", in: "-v git", want: "", ok: false},
+			{tool: "sudo", in: "-u", want: "", ok: true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.tool+" "+tc.in, func(t *testing.T) {
+				t.Parallel()
+				rest, ok := skipWrapper(tc.tool, ws(tc.in))
+				assert.Equal(t, tc.ok, ok)
+				var texts []string
+				for _, w := range rest {
+					texts = append(texts, w.text)
+				}
+				assert.Equal(t, tc.want, strings.Join(texts, " "))
+			})
+		}
+	})
+}
+
+func Test_guard_shellC(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		mk := func(args ...word) []word { return args }
+		lit := func(s string) word { return word{text: s, prefix: s, literal: true} }
+		cases := []struct {
+			name string
+			args []word
+			want agentrules.Verdict
+		}{
+			{name: "-c の中を判定する", args: mk(lit("-c"), lit("git rebase")), want: agentrules.Deny},
+			{name: "まとめた -lc の中を判定する", args: mk(lit("-lc"), lit("terraform apply")), want: agentrules.Deny},
+			{name: "-c の中の読めないコマンド", args: mk(lit("-c"), lit(`terraform "`)), want: agentrules.Deny},
+			{name: "-c の中の読めない、道具の無いコマンド", args: mk(lit("-c"), lit(`echo "`)), want: agentrules.None},
+			{name: "-c の中が字面で決まらなければ ask", args: mk(lit("-c"), word{literal: false}), want: agentrules.Ask},
+			{name: "スクリプトの起動は読まない", args: mk(lit("x.sh")), want: agentrules.None},
+			{name: "-c の後ろが無い", args: mk(lit("-c")), want: agentrules.None},
+			{name: "長い option で止める", args: mk(lit("--norc"), lit("-c"), lit("git rebase")), want: agentrules.None},
+			{name: "-e の後ろの -c", args: mk(lit("-e"), lit("-c"), lit("git rebase")), want: agentrules.Deny},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, g := sGuard(t)
+				assert.Equal(t, tc.want, g.shellC(tc.args, g.cwd, 0).Verdict)
+			})
+		}
+	})
+}
+
+func Test_makeArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ディレクトリ・代入・ゴールに分け、値を取る option を飛ばす", func(t *testing.T) {
+			t.Parallel()
+			dir, vars, goals, err := makeArgs(ws("-s -C a -j 4 -I inc A=1 B:=2 ./x .//y RAW=$X --directory=b -Cc z"), map[string]word{"P": {text: "p", literal: true}}, "/w")
+			require.NoError(t, err)
+			assert.Equal(t, "/w/a/b/c", dir)
+			assert.Equal(t, []string{"x", "y", "z"}, goals)
+			assert.Equal(t, word{text: "1", literal: true}, vars["A"])
+			assert.Equal(t, word{text: "2", literal: true}, vars["B"])
+			assert.False(t, vars["RAW"].literal)
+			assert.Equal(t, "p", vars["P"].text)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, in := range []string{"-f x.mk lint", "--file=x lint", "-sf x lint", "$G", "-C $D lint", "-C", "--eval=x lint", "-E x lint"} {
+			t.Run(in+" は errMakeUnknown", func(t *testing.T) {
+				t.Parallel()
+				_, _, _, err := makeArgs(ws(in), nil, "/w")
+				require.ErrorIs(t, err, errMakeUnknown)
+			})
+		}
+	})
+}
+
+func Test_isDigits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空でない数字の並びだけ", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isDigits("42"))
+			assert.False(t, isDigits(""))
+			assert.False(t, isDigits("4x"))
+		})
+	})
+}
+
+func Test_normalizeGoal(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for in, want := range map[string]string{"./x": "x", ".//./x": "x", "x/y": "x/y", ".x": ".x"} {
+			t.Run(in, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, want, normalizeGoal(in))
+			})
+		}
+	})
+}
+
+func Test_guard_makeCall(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			in   string
+			want agentrules.Decision
+		}{
+			{name: "deny の target", in: "apply-branch-protection", want: decMakeDeny},
+			{name: "静かな入口の ask の target", in: "ai-ci-trail", want: decMakeAsk},
+			{name: "伏せを外す代入", in: "ci-trail RAW=1", want: decMakeUnmask},
+			{name: "伏せを外さない値", in: "ci-trail RAW=0", want: decMakeAsk},
+			{name: "ゴールのうち強い方", in: "lint ci-trail apply-branch-protection", want: decMakeDeny},
+			{name: "宣言に無いゴール", in: "no-such", want: none},
+			{name: "ゴールが無ければ当てない", in: "-s", want: none},
+			{name: "別の Makefile", in: "-f x lint", want: decMakeUnknown},
+			{name: "Makefile の無い木", in: "-C ../E lint", want: decTree},
+			{name: "宣言の読めない木", in: "-C ../B lint", want: decTree},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, g := sGuard(t)
+				assert.Equal(t, tc.want, g.makeCall(ws(tc.in), nil, g.cwd))
+			})
+		}
+
+		t.Run("include の読めない木は ask", func(t *testing.T) {
+			t.Parallel()
+			root, g := sGuard(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "E", "Makefile"), []byte("include missing.mk\n"), 0o600))
+			assert.Equal(t, decTree, g.makeCall(ws("-C ../E lint"), nil, g.cwd))
+		})
+
+		t.Run("静かな入口の無い木は ask", func(t *testing.T) {
+			t.Parallel()
+			root, g := sGuard(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "E", "Makefile"), []byte(".PHONY: lint ## 検査\n"), 0o600))
+			assert.Equal(t, decTree, g.makeCall(ws("-C ../E lint"), nil, g.cwd))
+		})
+	})
+}
+
+func Test_unmasks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			w    word
+			want bool
+		}{
+			{w: word{text: "1", literal: true}, want: true},
+			{w: word{text: "0 1", literal: true}, want: true},
+			{w: word{text: "0", literal: true}, want: false},
+			{w: word{text: "", literal: true}, want: false},
+			{w: word{text: "11", literal: true}, want: false},
+			{w: word{literal: false}, want: true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.w.text, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tc.want, unmasks(tc.w))
+			})
+		}
+	})
+}

@@ -935,3 +935,60 @@ func Test_UnmaskVars(t *testing.T) {
 		})
 	})
 }
+
+func Test_GuardMakeVerdicts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言に無い名前は外し、recipe の合わない名指しは deny のまま", func(t *testing.T) {
+			t.Parallel()
+			content := quietDecl + ".PHONY: bootstrap-verify ## 読む\n.PHONY: ci-trail ## 引く\n" +
+				".PHONY: setup-dns-zone-signing-check ## 確認\nsetup-dns-zone-signing-check:\n\t$(call SETUP_DNS_RUN,dns-signing-check, -apply)\n" +
+				".PHONY: setup-finops-preflight-check ## 確認\nsetup-finops-preflight-check:\n\t$(call SETUP_FINOPS_RUN,finops-preflight-check)\n.PHONY: lint ## 検査\n"
+			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: content}}))
+			require.NoError(t, err)
+			recipes := map[string][]string{
+				"setup-dns-zone-signing-check": {"$(call SETUP_DNS_RUN,dns-signing-check, -apply)"},
+				"setup-finops-preflight-check": {"$(call SETUP_FINOPS_RUN,finops-preflight-check)"},
+			}
+			got, err := GuardMakeVerdicts(info, recipes)
+			require.NoError(t, err)
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["bootstrap-verify"])
+			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"RAW"}}, got["ci-trail"])
+			assert.Equal(t, MakeVerdict{Claude: Deny}, got["setup-dns-zone-signing-check"])
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-finops-preflight-check"])
+			assert.NotContains(t, got, "lint")
+		})
+	})
+}
+
+func Test_makeVerdicts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前で挙げる target を names から読む", func(t *testing.T) {
+			t.Parallel()
+			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: lint ## 検査\n.PHONY: other ## x\n"}}))
+			require.NoError(t, err)
+			got, err := makeVerdicts(info, nil, nil, nil, map[string]string{"lint": "理由"})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]MakeVerdict{"lint": {Claude: Deny}}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("names の target が宣言に無ければ ErrUnknownName", func(t *testing.T) {
+			t.Parallel()
+			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: lint ## 検査\n"}}))
+			require.NoError(t, err)
+			_, err = makeVerdicts(info, nil, nil, nil, map[string]string{"x": "理由"})
+			require.ErrorIs(t, err, ErrUnknownName)
+		})
+	})
+}

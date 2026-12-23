@@ -675,7 +675,53 @@ type MakeVerdict struct {
 // prerequisite を辿って強い方を伝播する。名指しの target が宣言に無ければ ErrUnknownName、禁止に当たらなければ
 // ErrTable、recipe が合わなければ ErrAskRecipe。unmask の target は asks に名指したものに限る。
 func MakeVerdicts(m MakeInfo, recipes map[string][]string, asks []AskTarget, unmask map[string][]string) (map[string]MakeVerdict, error) {
-	direct, err := directClass(m.targets, m.prereqs, forbiddenNames)
+	return makeVerdicts(m, recipes, asks, unmask, forbiddenNames)
+}
+
+// GuardMakeVerdicts は、コマンドが走る木の make の宣言から、guard が使う判定を返します。
+//
+// その木が宣言していない名前（名前で挙げた target・ask の名指し）は外し、recipe が名指しと合わない名指しは ask にしない
+// （deny のまま）。別の版の木でも、在る target は生成と同じ規則で分類し、判定を緩める向きには倒さない。
+func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]MakeVerdict, error) {
+	declared := map[string]bool{}
+	for _, t := range m.targets {
+		declared[t.name] = true
+	}
+	names := map[string]string{}
+	for n, why := range forbiddenNames {
+		if declared[n] {
+			names[n] = why
+		}
+	}
+	direct, err := directClass(m.targets, m.prereqs, names)
+	if err != nil {
+		return nil, err
+	}
+	var asks []AskTarget
+	kept := map[string]bool{}
+	for _, a := range askTargets {
+		if !declared[a.Target] || direct[a.Target] != Deny {
+			continue
+		}
+		if a.Entry != "" && checkAskRecipe(a, recipes[a.Target]) != nil {
+			continue
+		}
+		asks = append(asks, a)
+		kept[a.Target] = true
+	}
+	unmask := map[string][]string{}
+	for t, vars := range unmaskVars {
+		if kept[t] {
+			unmask[t] = vars
+		}
+	}
+
+	return makeVerdicts(m, recipes, asks, unmask, names)
+}
+
+// makeVerdicts は、名前で挙げる target を names とした MakeVerdicts。
+func makeVerdicts(m MakeInfo, recipes map[string][]string, asks []AskTarget, unmask map[string][]string, names map[string]string) (map[string]MakeVerdict, error) {
+	direct, err := directClass(m.targets, m.prereqs, names)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,389 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/agent-hook/internal/hookpayload"
+	"terraform-aws-boilerplate/scripts/lib/agentrules"
+	"terraform-aws-boilerplate/scripts/lib/testenv"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// marker は、コマンド・入力・テスト用の Makefile に置く目印。出力のどこにも出てはならない。
+const marker = "MARKER-7f3a-not-a-secret"
+
+// project は、テスト用の木 S に、目印を含む target と binary の入力の一部（go.mod）を足した木を建て、その直下を返します。
+func project(t *testing.T) string {
+	t.Helper()
+
+	root := buildTrees(t)
+	s := filepath.Join(root, "S")
+	mk, err := os.ReadFile(filepath.Join(s, "Makefile"))
+	require.NoError(t, err)
+	mk = append(mk, []byte("\n.PHONY: tag-"+marker+" ## "+marker+"\n")...)
+	require.NoError(t, os.WriteFile(filepath.Join(s, "Makefile"), mk, 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(s, "scripts"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(s, "scripts", "go.mod"), []byte("module x\n"), 0o600))
+
+	return s
+}
+
+// payload は、PreToolUse の Bash の入力。
+func payload(cwd, command string) string {
+	b, err := json.Marshal(map[string]any{
+		"session_id": marker, "cwd": cwd, "hook_event_name": "PreToolUse", "tool_name": "Bash",
+		"tool_input": map[string]string{"command": command}, "transcript_path": "/x/" + marker,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	return string(b)
+}
+
+// notTree は、どの木の中でもないとする toplevel。
+func notTree(string) (string, error) { return "", xerrors.New("木の外") }
+
+// testEnv は、dir を木の直下とし、id を埋め込んだとする外界。
+func testEnv(dir, id, stdin string) (env, *bytes.Buffer, *bytes.Buffer) {
+	var out, errb bytes.Buffer
+
+	return env{
+		stdin: strings.NewReader(stdin), stdout: &out, stderr: &errb, toplevel: notTree, buildID: id,
+		getenv: func(k string) string {
+			if k == "CLAUDE_PROJECT_DIR" {
+				return dir
+			}
+
+			return ""
+		},
+	}, &out, &errb
+}
+
+func Test_main(t *testing.T) {
+	t.Parallel()
+
+	dir := project(t)
+	contract := agentrules.Contract()
+	run := func(t *testing.T, stdin string, extraEnv []string, args ...string) (int, string, string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+		cmd.Env = append(os.Environ(), "AGENT_HOOK_TEST_EXEC=1", "CLAUDE_PROJECT_DIR="+dir)
+		cmd.Env = append(cmd.Env, extraEnv...)
+		cmd.Stdin = strings.NewReader(stdin)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		err := cmd.Run()
+		code := 0
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			code = exit.ExitCode()
+		} else {
+			require.NoError(t, err)
+		}
+
+		return code, out.String(), errb.String()
+	}
+	guardArgs := []string{"command-guard", "-contract", contract}
+
+	cases := []struct {
+		name  string
+		stdin string
+		env   []string
+		args  []string
+		code  int
+		ask   bool
+	}{
+		{name: "deny に当たれば 2", stdin: payload(dir, "git commit --amend -m "+marker), args: guardArgs, code: exitDeny},
+		{name: "目印を含む make の deny も 2", stdin: payload(dir, "make tag-"+marker), args: guardArgs, code: exitDeny},
+		{name: "ask に当たれば 0 で ask の JSON", stdin: payload(dir, "aws s3 ls "+marker), args: guardArgs, code: exitOK, ask: true},
+		{name: "当たらなければ 0", stdin: payload(dir, "git status "+marker), args: guardArgs, code: exitOK},
+		{name: "Bash でない道具は 0", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"` + marker + `"}}`, args: guardArgs, code: exitOK},
+		{name: "shell として読めず、監視する道具の名前を含めば 2", stdin: payload(dir, `terraform apply "`+marker), args: guardArgs, code: exitDeny},
+		{name: "shell として読めず、含まなければ 0", stdin: payload(dir, `echo "`+marker), args: guardArgs, code: exitOK},
+		{name: "JSON として読めなければ 1", stdin: `{"` + marker, args: guardArgs, code: exitError},
+		{name: "tool_name が無ければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_input":{}}`, args: guardArgs, code: exitError},
+		{name: "tool_name が文字列でなければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":1,"tool_input":{}}`, args: guardArgs, code: exitError},
+		{name: "command が無ければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{}}`, args: guardArgs, code: exitError},
+		{name: "command が空なら 1", stdin: payload(dir, ""), args: guardArgs, code: exitError},
+		{name: "command が文字列でなければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":1}}`, args: guardArgs, code: exitError},
+		{name: "cwd が無ければ 1", stdin: `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"x"}}`, args: guardArgs, code: exitError},
+		{name: "cwd が空なら 1", stdin: payload("", "git status"), args: guardArgs, code: exitError},
+		{name: "下位コマンドが無ければ 1", stdin: payload(dir, "git status"), code: exitError},
+		{name: "知らない下位コマンドは 1", stdin: payload(dir, "git status"), args: []string{"session-" + marker}, code: exitError},
+		{name: "-contract が無ければ 1", stdin: payload(dir, "git status"), args: []string{"command-guard"}, code: exitError},
+		{name: "設定だけ古い（契約の版が違う）なら 1", stdin: payload(dir, "git commit --amend"), args: []string{"command-guard", "-contract", "x" + contract}, code: exitError},
+		{name: "binary だけ古い（埋め込んだ識別が違う）なら 1", stdin: payload(dir, "git commit --amend"), env: []string{"AGENT_HOOK_TEST_BUILD_ID=stale"}, args: guardArgs, code: exitError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			code, out, errOut := run(t, tc.stdin, tc.env, tc.args...)
+			assert.Equal(t, tc.code, code, "stderr: %s", errOut)
+			assert.NotContains(t, out, marker)
+			assert.NotContains(t, errOut, marker)
+			assert.NotContains(t, out, dir)
+			assert.NotContains(t, errOut, dir)
+			if tc.ask {
+				var got map[string]map[string]string
+				require.NoError(t, json.Unmarshal([]byte(out), &got))
+				assert.Equal(t, "ask", got["hookSpecificOutput"]["permissionDecision"])
+				assert.Equal(t, "PreToolUse", got["hookSpecificOutput"]["hookEventName"])
+			} else {
+				assert.Empty(t, out)
+			}
+			if tc.code == exitError {
+				assert.Equal(t, 1, strings.Count(errOut, "\n"), errOut)
+			}
+		})
+	}
+}
+
+func Test_execute(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("hook の入力を読む下位コマンドへ入力を渡す", func(t *testing.T) {
+			t.Parallel()
+			dir := project(t)
+			id, err := sourceHash(dir)
+			require.NoError(t, err)
+			e, _, errb := testEnv(dir, id, payload(dir, "git rebase main"))
+			assert.Equal(t, exitDeny, execute([]string{"command-guard", "-contract", agentrules.Contract()}, e))
+			assert.Contains(t, errb.String(), "command-guard: git.rebase: ")
+		})
+
+		t.Run("入力を読まない下位コマンドは stdin を読まない", func(t *testing.T) {
+			t.Parallel()
+			dir := project(t)
+			e, out, _ := testEnv(dir, "", "")
+			e.stdin = failingReader{}
+			assert.Equal(t, exitOK, execute([]string{"identity", "-root", dir}, e))
+			assert.NotEmpty(t, out.String())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("stdin を読めなければ 1", func(t *testing.T) {
+			t.Parallel()
+			e, _, errb := testEnv(t.TempDir(), "", "")
+			e.stdin = failingReader{}
+			assert.Equal(t, exitError, execute([]string{"command-guard", "-contract", "x"}, e))
+			assert.Equal(t, msgPayload+"\n", errb.String())
+		})
+
+		t.Run("panic は固定の1行で 1", func(t *testing.T) {
+			t.Parallel()
+			e, _, errb := testEnv(t.TempDir(), "", payload("/w", "git status"))
+			e.getenv = func(string) string { panic("x") }
+			assert.Equal(t, exitError, execute([]string{"command-guard", "-contract", "x"}, e))
+			assert.Equal(t, msgInternal+"\n", errb.String())
+		})
+
+		t.Run("下位コマンドが無いか知らなければ 1", func(t *testing.T) {
+			t.Parallel()
+			e, _, errb := testEnv(t.TempDir(), "", "")
+			assert.Equal(t, exitError, execute(nil, e))
+			assert.Equal(t, exitError, execute([]string{"x"}, e))
+			assert.Equal(t, strings.Repeat(msgUsage+"\n", 2), errb.String())
+		})
+	})
+}
+
+// failingReader は、読むと誤りを返す。
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("読めない") }
+
+func Test_newFlags(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("知らない flag は誤りを返し、何も出さない", func(t *testing.T) {
+			t.Parallel()
+			fs := newFlags("x")
+			require.Error(t, fs.Parse([]string{"-nope"}))
+		})
+	})
+}
+
+func Test_runCommandGuard(t *testing.T) {
+	t.Parallel()
+
+	bash := func(cwd, command string) hookpayload.Payload {
+		p, err := hookpayload.Parse([]byte(payload(cwd, command)))
+		if err != nil {
+			panic(err)
+		}
+
+		return p
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("判定を返し、木の直下は CLAUDE_PROJECT_DIR の直下とする", func(t *testing.T) {
+			t.Parallel()
+			dir := project(t)
+			id, err := sourceHash(dir)
+			require.NoError(t, err)
+			e, out, _ := testEnv(dir, id, "")
+			assert.Equal(t, exitOK, runCommandGuard([]string{"-contract", agentrules.Contract()}, bash(dir, "terraform state list"), e))
+			assert.Contains(t, out.String(), `"permissionDecision":"ask"`)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		dir := project(t)
+		id, err := sourceHash(dir)
+		require.NoError(t, err)
+		cases := []struct {
+			name string
+			dir  string
+			id   string
+			args []string
+			msg  string
+		}{
+			{name: "CLAUDE_PROJECT_DIR が無い", dir: "", id: id, args: []string{"-contract", agentrules.Contract()}, msg: msgProject},
+			{name: "埋め込んだ識別が無い", dir: dir, id: "", args: []string{"-contract", agentrules.Contract()}, msg: msgStale},
+			{name: "契約の版が違う", dir: dir, id: id, args: []string{"-contract", "x"}, msg: msgContract},
+			{name: "余計な引数", dir: dir, id: id, args: []string{"-contract", "x", "y"}, msg: msgUsage},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name+"なら固定の1行で 1", func(t *testing.T) {
+				t.Parallel()
+				e, _, errb := testEnv(tc.dir, tc.id, "")
+				assert.Equal(t, exitError, runCommandGuard(tc.args, bash(dir, "git commit --amend"), e))
+				assert.Equal(t, tc.msg+"\n", errb.String())
+			})
+		}
+	})
+}
+
+func Test_report(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		dec := agentrules.Decision{ID: "x.y", Reason: "理由", Basis: "根拠"}
+		t.Run("deny は stderr に ID・理由・根拠の1行で 2", func(t *testing.T) {
+			t.Parallel()
+			e, out, errb := testEnv("", "", "")
+			d := dec
+			d.Verdict = agentrules.Deny
+			assert.Equal(t, exitDeny, report(d, e))
+			assert.Equal(t, "command-guard: x.y: 理由（根拠）\n", errb.String())
+			assert.Empty(t, out.String())
+		})
+
+		t.Run("ask は stdout に JSON で 0", func(t *testing.T) {
+			t.Parallel()
+			e, out, errb := testEnv("", "", "")
+			d := dec
+			d.Verdict = agentrules.Ask
+			assert.Equal(t, exitOK, report(d, e))
+			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"command-guard: x.y: 理由"}}`, out.String())
+			assert.Empty(t, errb.String())
+		})
+
+		t.Run("当たらなければ何も出さず 0", func(t *testing.T) {
+			t.Parallel()
+			e, out, errb := testEnv("", "", "")
+			assert.Equal(t, exitOK, report(agentrules.Decision{Verdict: agentrules.None}, e))
+			assert.Empty(t, out.String()+errb.String())
+		})
+	})
+}
+
+func Test_runIdentity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("-root の木の入力の hash を1行で出す", func(t *testing.T) {
+			t.Parallel()
+			dir := project(t)
+			want, err := sourceHash(dir)
+			require.NoError(t, err)
+			e, out, _ := testEnv("", "", "")
+			assert.Equal(t, exitOK, runIdentity([]string{"-root", dir}, hookpayload.Payload{}, e))
+			assert.Equal(t, want+"\n", out.String())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("余計な引数は 1", func(t *testing.T) {
+			t.Parallel()
+			e, _, errb := testEnv("", "", "")
+			assert.Equal(t, exitError, runIdentity([]string{"x"}, hookpayload.Payload{}, e))
+			assert.Equal(t, msgUsage+"\n", errb.String())
+		})
+
+		t.Run("入力を読めなければ 1", func(t *testing.T) {
+			t.Parallel()
+			testenv.RequireNonRoot(t, "特権実行では読めないファイルも読めるため検証できない")
+			dir := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "scripts", "lib"), 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "scripts", "lib", "x.go"), []byte("package x\n"), 0o000))
+			e, _, errb := testEnv("", "", "")
+			assert.Equal(t, exitError, runIdentity([]string{"-root", dir}, hookpayload.Payload{}, e))
+			assert.Equal(t, msgInternal+"\n", errb.String())
+		})
+	})
+}
+
+func Test_gitToplevel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("作業ツリーの中なら直下を返す", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			init := exec.CommandContext(t.Context(), "git", "init", "-q", dir)
+			require.NoError(t, init.Run())
+			sub := filepath.Join(dir, "a", "b")
+			require.NoError(t, os.MkdirAll(sub, 0o750))
+			got, err := gitToplevel(sub)
+			require.NoError(t, err)
+			want, err := filepath.EvalSymlinks(dir)
+			require.NoError(t, err)
+			gotReal, err := filepath.EvalSymlinks(got)
+			require.NoError(t, err)
+			assert.Equal(t, want, gotReal)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("作業ツリーの外なら errNoToplevel", func(t *testing.T) {
+			t.Parallel()
+			_, err := gitToplevel(filepath.Join(t.TempDir(), "missing"))
+			require.ErrorIs(t, err, errNoToplevel)
+		})
+	})
+}

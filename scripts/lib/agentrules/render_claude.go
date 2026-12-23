@@ -3,7 +3,6 @@ package agentrules
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -164,8 +163,9 @@ func expandStatic(spec string, b branchdecl.Branches) []string {
 	}
 }
 
-// ContractVersion は、guard と設定が同じ版の宣言を見ていることを照らす契約の版を返します。表（行の判定・条件・静的な
-// 規則）・ask の名指し・伏せを外す代入・hook の表から作り、木ごとの make の宣言は含めない。
+// ContractVersion は、guard と設定が同じ版の宣言を見ていることを照らす契約の版（a から p の16文字。数字を含まない）を
+// 返します。表（行の判定・条件・静的な規則）・ask の名指し・伏せを外す代入・hook の表から作り、木ごとの make の宣言は
+// 含めない。
 func ContractVersion(in ClaudeInputs) string {
 	type row struct {
 		ID, Claude, Unknown, Match string
@@ -190,8 +190,12 @@ func ContractVersion(in ClaudeInputs) string {
 		panic(err)
 	}
 	sum := sha256.Sum256(b)
+	out := make([]byte, 0, 16)
+	for _, c := range sum[:8] {
+		out = append(out, 'a'+c>>4, 'a'+c&0x0f)
+	}
 
-	return hex.EncodeToString(sum[:8])
+	return string(out)
 }
 
 // hookCommand は、hook の command を返します。木の直下（$CLAUDE_PROJECT_DIR）を取れないか、起動部が実行できなければ、

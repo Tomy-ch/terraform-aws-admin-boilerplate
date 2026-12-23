@@ -148,9 +148,9 @@ func Test_ContractVersion(t *testing.T) {
 
 		base := ContractVersion(smallInputs())
 
-		t.Run("16桁の16進で、同じ入力なら同じ", func(t *testing.T) {
+		t.Run("a から p の16文字で、同じ入力なら同じ", func(t *testing.T) {
 			t.Parallel()
-			assert.Regexp(t, `^[0-9a-f]{16}$`, base)
+			assert.Regexp(t, `^[a-p]{16}$`, base)
 			assert.Equal(t, base, ContractVersion(smallInputs()))
 		})
 
