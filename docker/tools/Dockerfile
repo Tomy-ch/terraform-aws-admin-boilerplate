@@ -215,6 +215,11 @@ ENV UV_PYTHON_DOWNLOADS=never \
 # ハッシュ照合つきで、wheel だけを入れる根拠は ADR-0503 決定15-17。lockfile は make py-lock が作る。
 WORKDIR /opt/python-tools
 COPY python/pylock.graphify.toml ./
+RUN echo "== resolv.conf"; cat /etc/resolv.conf; \
+    for h in files.pythonhosted.org dualstack.python.map.fastly.net cdn.alpinelinux.org registry.npmjs.org; do \
+      echo "== getent ahosts $h"; getent ahosts "$h" || echo "exit=$?"; \
+      echo "== getent ahostsv4 $h"; getent ahostsv4 "$h" || echo "exit=$?"; \
+    done; true
 RUN uv venv --no-config --python /usr/local/bin/python3 /opt/python-tools/venv \
     && uv pip sync --no-config --require-hashes --no-build --python /opt/python-tools/venv/bin/python pylock.graphify.toml
 
