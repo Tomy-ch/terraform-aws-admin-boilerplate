@@ -682,7 +682,7 @@ func Test_invokesMake(t *testing.T) {
 		"env make t": true, "env -i make t": true, "env -u C A=b make t": true, "env A=b -u C make t": false, "env -C dir make t": true, "env A=b": false,
 		"env -S 'make other'": true, "env -S '\"make\" other'": true, "env --split-string='make other'": true, "env -S'make' x": true,
 		"env -S 'printf %s' make": true, "env -i -S ''": true, "env -i /opt/tools=v1/bin/make": false,
-		"env -S\"$SPEC\"": true, "env --split-string=\"$SPEC\"": true, "env \"$X\" t": true, "env -- -Shelper": false, "env -- make t": true,
+		"env -S\"$SPEC\"": true, "env --split-string=\"$SPEC\"": true, "env \"$X\" t": true, "env -- -Shelper": false, "env -- make t": true, "env -iu -- -S 'make t'": true, "env -iS 'make t'": true, "env -iC dir make t": true, "env -iu X true": false,
 		"remake t": false, "echo make": false, "$MAKE t": false, "command -p": false,
 	} {
 		t.Run(cmd, func(t *testing.T) {

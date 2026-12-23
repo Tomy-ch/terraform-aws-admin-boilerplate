@@ -526,6 +526,15 @@ func envInvokesMake(words []string) bool {
 			return true
 		case slices.Contains(envArgOptions, a):
 			i += 2
+		case !strings.HasPrefix(a, "--") && len(a) > 2:
+			// 短いオプションの連結（-iu など）。S を含めば起動、最後が値を取る u・C なら次の語を値として読む。
+			if strings.Contains(a, "S") {
+				return true
+			}
+			if strings.ContainsAny(a[len(a)-1:], "uC") {
+				i++
+			}
+			i++
 		default:
 			i++
 		}
