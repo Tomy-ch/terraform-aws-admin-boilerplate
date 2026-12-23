@@ -66,7 +66,7 @@ symlink は実体のファイルで書く）。
 | `LY502` | `required_version` を `>= x.y.z` か `>= x.y.z, < a.b.c` の文字列（版は SemVer として正しいもの）として読めない（下限の項を2つ持つ形も読まない）、1つのディレクトリに2つ以上ある、または module の呼び出しの呼び手か呼び先が宣言していない | `>= x.y.z, < 2.0.0` の形で1つだけ書く |
 | `LY503` | `required_version` の下限が、`mise.toml` の Terraform の pin（宣言の `terraform_pin`）と同じ（ADR-0502 決定2） | 下限を使う機能から導く |
 | `LY504` | 宣言の `terraform_pin` が `x.y.z` の文字列でない（pre-release と build の印も受けない） | `decl.json` の最上位に `terraform_pin` のキーが在ることを確かめ（無ければ足し）、`make versions-apply` で `mise.toml` の版を写す |
-| `LY601` | `usecases/<use-case>/` 直下の `.tf` の `variable "project"` が、`validation` の `condition` として、`alltrue` の引数に1つの `for` を置き、その反復の対象が同じディレクトリから呼ぶ `modules/project-token`（`source` を解いた先）の module の出力 `cloud_words` で、値が単項の式で、参照が `cloud_words` と `var.project` のちょうど2つである形を持たない（ADR-0210 決定5）。単項の式の中身は入力に現れないので見ない（各 usecase の Unit Test の負例が見る）。`internal/` の下の `variable "project"` は見ない | 同じディレクトリで `modules/project-token` を呼び、`condition = alltrue([for w in module.<名前>.cloud_words : !strcontains(var.project, w)])` にする |
+| `LY601` | `usecases/<use-case>/` 直下の `.tf` の `variable "project"` が、`validation` の `condition` として、`alltrue` の引数に1つの `for` を置き、その反復の対象が同じディレクトリから呼ぶ `modules/project-token`（`source` を解いた先）の module の出力 `cloud_words` で、値が `contains([false], strcontains(var.project, <反復の語>))` である形を持たない（ADR-0210 決定5）。否定を単項の式（`!`）で書くと、その中身は入力に現れず反復の語を照らすかを見られないので、この形も落とす。`internal/` の下の `variable "project"` は見ない | 同じディレクトリで `modules/project-token` を呼び、`condition = alltrue([for w in module.<名前>.cloud_words : contains([false], strcontains(var.project, w))])` にする |
 
 ## 層の決め方
 

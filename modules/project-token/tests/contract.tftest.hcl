@@ -2,10 +2,10 @@ run "cloud_words" {
   command = plan
 
   assert {
-    condition = output.cloud_words == [
+    condition = output.cloud_words == tolist([
       "aws", "amazon", "gcp", "google", "azure", "microsoft", "oracle",
       "alibaba", "aliyun", "alicloud", "ibm", "tencent", "huawei",
-    ]
+    ])
     error_message = "cloud_words が、ADR-0210 決定2 の13語と一致しません。"
   }
 

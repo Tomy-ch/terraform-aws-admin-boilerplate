@@ -60,7 +60,7 @@ run "project_rejects_hyphen" {
   expect_failures = [var.project]
 }
 
-run "rejects_project_with_cloud_word" {
+run "project_rejects_cloud_word" {
   command = plan
 
   variables {

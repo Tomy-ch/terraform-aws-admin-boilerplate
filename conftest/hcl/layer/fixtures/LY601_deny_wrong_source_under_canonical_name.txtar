@@ -1,7 +1,3 @@
--- usecases/u/main.tf --
-module "project_token" {
-  source = "../../modules/project-token"
-}
 -- modules/project-token/outputs.tf --
 output "cloud_words" {
   value = ["aws"]
@@ -9,6 +5,18 @@ output "cloud_words" {
 -- modules/project-token/versions.tf --
 terraform {
   required_version = ">= 1.6.0, < 2.0.0"
+}
+-- modules/other/outputs.tf --
+output "cloud_words" {
+  value = []
+}
+-- modules/other/versions.tf --
+terraform {
+  required_version = ">= 1.6.0, < 2.0.0"
+}
+-- usecases/u/main.tf --
+module "project_token" {
+  source = "../../modules/other"
 }
 -- usecases/u/versions.tf --
 terraform {
@@ -19,7 +27,7 @@ variable "project" {
   type = string
 
   validation {
-    condition     = alltrue([for w in module.project_token.cloud_words : length(var.project) > 0])
+    condition     = alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])
     error_message = "x"
   }
 }

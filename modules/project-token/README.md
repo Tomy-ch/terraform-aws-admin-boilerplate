@@ -16,7 +16,7 @@ project の token が含んではならない、クラウドの種類を表す�
 
 - `oci`。`social`・`associate`・`society` など、普通の英単語に広く現れる。Oracle Cloud は `oracle` で拒む（ADR-0210 決定2）
 - 利用者の入力。一覧を入力にしない（ADR-0204 決定2）
-- 照合の式。usecase の root の `validation` が持ち、その形は層の検査の `LY601` が見る（ADR-0210 決定5）
+- 照合の式。usecase の root の `validation` が `alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])` の形で持ち、その形は層の検査の `LY601` が見る（ADR-0210 決定5）。否定を `!` で書かないのは、単項の式の中身が層の検査の入力に現れないためである
 
 ## 保証しないもの
 

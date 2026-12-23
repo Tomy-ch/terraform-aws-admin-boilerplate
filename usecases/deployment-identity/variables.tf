@@ -16,7 +16,7 @@ variable "project" {
 
   # repository-wide/ADR-0210 決定5。
   validation {
-    condition     = alltrue([for w in module.project_token.cloud_words : !strcontains(var.project, w)])
+    condition     = alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])
     error_message = "project にクラウドの種類の名前（aws・gcp・azure など。一覧は modules/project-token の cloud_words）を含めないでください。"
   }
 }
@@ -392,7 +392,7 @@ variable "service" {
 
   # repository-wide/ADR-0210 決定4。
   validation {
-    condition     = var.service == null ? true : alltrue([for w in module.project_token.cloud_words : !strcontains(var.service.registry_project, w)])
+    condition     = var.service == null ? true : alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.service.registry_project, w))])
     error_message = "service.registry_project にクラウドの種類の名前（aws・gcp・azure など。一覧は modules/project-token の cloud_words）を含めないでください。"
   }
   # 権限と boundary はこの token から範囲を組むので、本リポジトリの範囲に重ならないことを、資源を作る前に見る。
