@@ -43,6 +43,7 @@ type scriptedGH struct {
 	shared    metadata
 	rawMeta   string
 	extra     bool
+	cache     bool
 	dlErr     error
 	calls     [][]string
 }
@@ -80,8 +81,18 @@ func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
 			return nil, os.WriteFile(filepath.Join(dir, metadataFile), []byte(s.rawMeta), 0o600)
 		}
 
-		if err := writeShared(dir, []byte(validGraph), s.shared); err != nil || !s.extra {
+		if err := writeShared(dir, []byte(validGraph), s.shared); err != nil {
 			return nil, err
+		}
+
+		if s.cache {
+			if err := os.Mkdir(filepath.Join(dir, queryCacheDir), 0o750); err != nil {
+				return nil, err
+			}
+		}
+
+		if !s.extra {
+			return nil, nil
 		}
 
 		return nil, os.WriteFile(filepath.Join(dir, "extra.sh"), []byte("x"), 0o600)
@@ -425,6 +436,21 @@ func Test_fetch(t *testing.T) {
 			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 			shared:    shared,
 			extra:     true,
+		}
+		require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errExtraFiles)
+		assert.NoDirExists(t, filepath.Join(root, sharedDir, "7"))
+		noDownloadLeft(t, root)
+	})
+
+	t.Run("artifact に問い合わせの cache のディレクトリがあっても置かない", func(t *testing.T) {
+		t.Parallel()
+
+		root := repoWithDecl(t)
+		gh := &scriptedGH{
+			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+			shared:    shared,
+			cache:     true,
 		}
 		require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errExtraFiles)
 		assert.NoDirExists(t, filepath.Join(root, sharedDir, "7"))

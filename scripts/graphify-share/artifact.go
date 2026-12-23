@@ -28,6 +28,7 @@ var (
 	errBadMetadata = xerrors.New("❌ metadata.json が共有グラフのメタデータの形ではありません")
 	errNoPin       = xerrors.New("❌ graphify の要求の行が見つかりません")
 	errExtraFiles  = xerrors.New("❌ 共有グラフの artifact が graph.json と metadata.json の2つのファイルではありません")
+	errOutPath     = xerrors.New("❌ 公開の出力先に . か .. の要素があります（先頭の ./ を除く）。一時ディレクトリと出力先を同じ親に置けないので、解いたパスを渡してください")
 	errOutNotDir   = xerrors.New("❌ 公開の出力先がディレクトリではありません（symlink かファイル）")
 	errOutNotEmpty = xerrors.New("❌ 公開の出力先に中身があります。前回の出力を消してから走らせ直してください")
 	errStale       = xerrors.New("❌ 置き場に、取得したものと違う中身があります。そのディレクトリを消してから取り直してください")
@@ -128,6 +129,10 @@ func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) (err 
 	}
 
 	dir = trimTrailingSeparators(dir)
+	if err := checkOutPath(dir); err != nil {
+		return err
+	}
+
 	if err := checkOutDir(dir); err != nil {
 		return err
 	}
@@ -161,6 +166,18 @@ func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) (err 
 
 	if err := ops.rename(staging, dir); err != nil {
 		return xerrors.Wrap(err, dir)
+	}
+
+	return nil
+}
+
+// checkOutPath は、公開の出力先 dir が、先頭のほかに . と .. の要素を持たないかを確かめます。一時ディレクトリを置く
+// 親は文字列として dir から決めるので、symlink を辿った先と食い違う要素を拒む。
+func checkOutPath(dir string) error {
+	for i, elem := range strings.Split(filepath.ToSlash(dir), "/") {
+		if elem == ".." || (elem == "." && i > 0) {
+			return xerrors.Wrapf(errOutPath, "%s", dir)
+		}
 	}
 
 	return nil
@@ -240,12 +257,29 @@ func readShared(dir string) (metadata, error) {
 	return readMetadata(meta)
 }
 
+// onlyRegularFiles は、dir の直下が通常のファイルだけかを確かめます。
+func onlyRegularFiles(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return xerrors.Wrap(err, dir)
+	}
+
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			return xerrors.Wrapf(errExtraFiles, "%s の通常のファイルでないもの %q", filepath.Base(dir), e.Name())
+		}
+	}
+
+	return nil
+}
+
 // queryCacheDir は、graphify query が問い合わせたグラフの隣に作るディレクトリの名前です（graphify の cli の
 // _touch_query_stamp。置き場所は変えられない）。
 const queryCacheDir = "cache"
 
 // onlySharedFiles は、dir が graph.json と metadata.json の2つの通常のファイルだけを持つかを確かめます。allowQueryCache なら、
-// 取得の後に問い合わせた置き場として、queryCacheDir の名前のディレクトリも許す。展開した artifact には許さない。
+// 取得の後に問い合わせた置き場として、通常のファイルだけを持つ queryCacheDir の名前のディレクトリも許す。展開した artifact
+// には許さない。
 func onlySharedFiles(dir string, allowQueryCache bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -256,6 +290,10 @@ func onlySharedFiles(dir string, allowQueryCache bool) error {
 
 	for _, e := range entries {
 		if allowQueryCache && e.Name() == queryCacheDir && e.Type().IsDir() {
+			if err := onlyRegularFiles(filepath.Join(dir, queryCacheDir)); err != nil {
+				return err
+			}
+
 			continue
 		}
 

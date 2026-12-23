@@ -242,18 +242,19 @@ func Test_writeShared(t *testing.T) {
 		assert.Empty(t, entryNames(t, ro))
 	})
 
-	t.Run("途中の .. は解かずに、symlink を辿った先の親へ書く", func(t *testing.T) {
-		t.Parallel()
+	for name, out := range map[string]string{
+		"途中の ..": "link/../publish",
+		"末尾の /.": "publish/.",
+		"途中の .":  "a/./publish",
+	} {
+		t.Run(name+"を持つ出力先は、何も作らずに落とす", func(t *testing.T) {
+			t.Parallel()
 
-		base := t.TempDir()
-		other := t.TempDir()
-		require.NoError(t, os.Mkdir(filepath.Join(other, "sub"), 0o750))
-		require.NoError(t, os.Symlink(filepath.Join(other, "sub"), filepath.Join(base, "link")))
-		sep := string(filepath.Separator)
-		require.NoError(t, writeShared(base+sep+"link"+sep+".."+sep+"publish", []byte(validGraph), validMeta))
-		assert.Equal(t, []string{graphFile, metadataFile}, entryNames(t, filepath.Join(other, "publish")))
-		assert.Equal(t, []string{"link"}, entryNames(t, base))
-	})
+			base := t.TempDir()
+			require.ErrorIs(t, writeShared(base+string(filepath.Separator)+filepath.FromSlash(out), []byte(validGraph), validMeta), errOutPath)
+			assert.Empty(t, entryNames(t, base))
+		})
+	}
 
 	t.Run("出力先にできず一時ディレクトリも消せなければ、残ったことをエラーに含める", func(t *testing.T) {
 		t.Parallel()
@@ -377,6 +378,16 @@ func Test_place(t *testing.T) {
 		staging := staged(t, parent)
 		require.NoError(t, place(staging, target))
 		assert.FileExists(t, filepath.Join(target, queryCacheDir, "last_query_stamp"))
+	})
+
+	t.Run("同じ成果物でも cache の中に通常のファイルでないものがあれば使わずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		target := filepath.Join(parent, "7")
+		require.NoError(t, writeShared(target, []byte(validGraph), validMeta))
+		require.NoError(t, os.MkdirAll(filepath.Join(target, queryCacheDir, "last_query_stamp"), 0o750))
+		require.ErrorIs(t, place(staged(t, parent), target), errStale)
 	})
 
 	t.Run("同じ成果物でも cache が通常のファイルなら使わずに落とす", func(t *testing.T) {
@@ -714,4 +725,47 @@ func Test_trimTrailingSeparators(t *testing.T) {
 			assert.Equal(t, want, trimTrailingSeparators(in))
 		})
 	}
+}
+
+func Test_checkOutPath(t *testing.T) {
+	t.Parallel()
+
+	for _, ok := range []string{"tmp/graphify/publish", "./tmp/publish", "/abs/publish", "a..b/publish", ".hidden/publish"} {
+		t.Run(ok+" は通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, checkOutPath(filepath.FromSlash(ok)))
+		})
+	}
+
+	for _, bad := range []string{"../publish", "a/../publish", "a/./publish", "publish/.", "publish/.."} {
+		t.Run(bad+" は落とす", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, checkOutPath(filepath.FromSlash(bad)), errOutPath)
+		})
+	}
+}
+
+func Test_onlyRegularFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("通常のファイルだけなら通す", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a"), []byte("x"), 0o600))
+		require.NoError(t, onlyRegularFiles(dir))
+	})
+
+	t.Run("ディレクトリがあれば落とす", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "d"), 0o750))
+		require.ErrorIs(t, onlyRegularFiles(dir), errExtraFiles)
+	})
+
+	t.Run("読めなければ落とす", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, onlyRegularFiles(filepath.Join(t.TempDir(), "none")), fs.ErrNotExist)
+	})
 }
