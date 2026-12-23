@@ -106,6 +106,7 @@ func Test_run(t *testing.T) {
 		t.Run("check は件数を書き、何も書き換えない", func(t *testing.T) {
 			t.Parallel()
 			root, list := fixtureTree(t)
+			writeChecks(t, root, treeFixture())
 			var w bytes.Buffer
 			require.NoError(t, run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &w))
 			assert.Equal(t, "✅ sample-remove check: 印 4 個（2 ファイル）、manifest のパス 3 件、pin の action 2 件を確認しました\n", w.String())
@@ -145,6 +146,14 @@ func Test_run(t *testing.T) {
 				require.ErrorIs(t, err, errUsage)
 			})
 		}
+
+		t.Run("check は取り除いた後の木の検査の paths が欠けていれば落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeChecks(t, root, withTree(treeFixture(), treeCheck, without("scripts/sample-remove/**")))
+			err := run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errTreePaths)
+		})
 
 		t.Run("apply は manifest のパスが無ければ何も書かずに落ちる", func(t *testing.T) {
 			t.Parallel()

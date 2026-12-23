@@ -1,6 +1,6 @@
 // Package main は、boilerplate のサンプルを派生リポジトリから取り除くツール。
 //
-//	check            印の形と manifest を確かめる（書き換えなし・CI 用）
+//	check            印の形と manifest と、取り除いた後の木の検査の paths を確かめる（書き換えなし・CI 用）
 //	apply [--dry-run] 印の区間を取り除き、manifest のパスを消し、使われなくなった pin を外す
 //
 // サンプルとは、派生リポジトリが自分の構成に差し替えるか、外部の契約を要するために外して
@@ -83,9 +83,10 @@ var manifest = []domain{
 			"scripts/sample-remove",
 			"scripts/lib/markers",
 			".github/workflows/sample-remove-check.yaml",
+			".github/workflows/sample-remove-tree.yaml",
 			".makefiles/github/operation/sample-remove.mk",
 		},
-		checks: []string{"sample-remove-check"},
+		checks: []string{"sample-remove-check", "sample-remove-tree"},
 	},
 }
 
@@ -156,6 +157,9 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 	case args[0] == "check" && len(args) == 1:
 		p, err := build(root, ds, list)
 		if err != nil {
+			return err
+		}
+		if err := checkTree(root); err != nil {
 			return err
 		}
 		fmt.Fprintf(w, "✅ sample-remove check: 印 %d 個（%d ファイル）、manifest のパス %d 件、pin の action %d 件を確認しました\n",

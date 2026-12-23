@@ -380,6 +380,15 @@ jobs:
       contents: read
   # sample:end
 
+  # sample:begin
+  call-sample-remove-tree:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'sample-remove-tree')) }}
+    uses: ./.github/workflows/sample-remove-tree.yaml
+    permissions:
+      contents: read
+  # sample:end
+
   call-secret-scan:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'secret-scan')) }}
@@ -454,6 +463,13 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-gates')) }}
     uses: ./.github/workflows/terraform-gates.yaml
+    permissions:
+      contents: read
+
+  call-infra-code-gate:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'infra-code-gate')) }}
+    uses: ./.github/workflows/infra-code-gate.yaml
     permissions:
       contents: read
 
@@ -628,6 +644,7 @@ jobs:
       - call-pin-runners-check
       - call-repo-settings-check
       - call-sample-remove-check # sample:line
+      - call-sample-remove-tree # sample:line
       - call-secret-scan
       - call-tool-cooldown
       - call-go-cooldown
@@ -638,6 +655,7 @@ jobs:
       - call-go-test
       - call-tidy-check
       - call-terraform-gates
+      - call-infra-code-gate
       - call-terraform-plan-admin
       - call-terraform-plan-security
       - call-terraform-plan-log-archive

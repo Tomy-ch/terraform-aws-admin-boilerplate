@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -38,12 +41,48 @@ const declOK = `{"infra_code_decl": {` +
 	`{"id": "usecases/x#resource.aws_lambda_function.g", "owner": "external", "repository": "github.com/org/app", "reasons": ["type", "provisioner"]}` +
 	`]}}`
 
-// checksOK は、terraform-gates.yaml を required の検査の workflow、lint.yaml を required でない検査の workflow とする検査の
-// 宣言です。
-const checksOK = "{\"checks\": [\n" +
-	"  {\"name\": \"terraform-gates\", \"workflow\": \"terraform-gates.yaml\", \"paths\": [], \"scope\": \"tree\", \"required\": true},\n" +
-	"  {\"name\": \"lint\", \"workflow\": \"lint.yaml\", \"paths\": [], \"scope\": \"change\", \"required\": false}\n" +
-	"]}"
+// gateRequired は、buildRepo の木で検出の検査の paths が持たなければならない pattern と、それだけが覆う入力（違反に出る
+// 名前）です。本体の一覧（codeownerTargets・runInputs ほか）から写さずに書く —— 本体から入力が1つ消えれば、ここで
+// 外した pattern の違反にその入力が出なくなって落ちる。
+var gateRequired = map[string][]string{
+	"Makefile":                      {"Makefile"},
+	".makefiles/**":                 {".makefiles/", ".makefiles/terraform/infra-code.mk", ".makefiles/terraform/hcl-input.mk", ".makefiles/gate.mk", ".makefiles/runner.mk"},
+	"docker-compose.yaml":           {"docker-compose.yaml"},
+	"docker/tools/Dockerfile":       {"docker/tools/Dockerfile"},
+	"mise.toml":                     {"mise.toml"},
+	"mise.lock":                     {"mise.lock"},
+	"scripts/**":                    {"scripts/go.mod", "scripts/go.sum", "scripts/infra-code-gate/", "scripts/hcl-input/", "scripts/hcl-tally/", "scripts/tf-job-lint/", "scripts/lib/a/", "scripts/lib/b/", "scripts/lib/c/"},
+	"conftest/**":                   {"conftest/hcl/", "conftest/hcl/infra_code/decl.json", "conftest/hcl/lib/", "conftest/hcl/infra_code/", "conftest/hcl/lib/fixtures/"},
+	".github/settings/**":           {".github/settings/checks.json", ".github/settings/rulesets/"},
+	".github/CODEOWNERS":            {".github/CODEOWNERS"},
+	".github/workflows/**":          {".github/workflows/", ".github/workflows/terraform-gates.yaml", ".github/workflows/terraform-apply.yaml", ".github/workflows/terraform-unlock.yaml"},
+	".github/actions/setup-mise/**": {".github/actions/setup-mise/"},
+	".github/actions/go-modules/**": {".github/actions/go-modules/"},
+	"usecases/**":                   {"usecases/", "usecases/x/internal/fn/src/", "usecases/x/docs/adr/"},
+	"modules/**":                    {"modules/"},
+	"env/**":                        {"env/"},
+	"**/*.tf*":                      {"追跡している *.tf", "追跡している *.tf.json", "追跡している *.tftest.hcl", "追跡している *.tftest.json", "追跡している *.tfquery.hcl"},
+	"**/.terraform*/**":             {"追跡している .terraform/ の下"},
+}
+
+// gatePathsOK は、検出の検査の paths のうち、buildRepo の木で検出が読む入力をすべて覆うものです。
+var gatePathsOK = slices.Sorted(maps.Keys(gateRequired))
+
+// checksWith は、terraform-gates.yaml を required の検査の workflow、lint.yaml を required でない検査の workflow とし、
+// 検出の検査 infra-code-gate の paths を gatePaths とする検査の宣言です。
+func checksWith(gatePaths []string) string {
+	quoted := make([]string, len(gatePaths))
+	for i, p := range gatePaths {
+		quoted[i] = strconv.Quote(p)
+	}
+	return "{\"checks\": [\n" +
+		"  {\"name\": \"terraform-gates\", \"workflow\": \"terraform-gates.yaml\", \"paths\": [], \"scope\": \"tree\", \"required\": true},\n" +
+		"  {\"name\": \"infra-code-gate\", \"workflow\": \"terraform-gates.yaml\", \"paths\": [" + strings.Join(quoted, ", ") + "], \"scope\": \"tree\", \"required\": true},\n" +
+		"  {\"name\": \"lint\", \"workflow\": \"lint.yaml\", \"paths\": [], \"scope\": \"change\", \"required\": false}\n" +
+		"]}"
+}
+
+var checksOK = checksWith(gatePathsOK)
 
 var gateWorkflowFixtures = map[string]string{
 	"terraform-gates.yaml":  "on:\n  workflow_call:\njobs:\n  infra-code-gate:\n    steps:\n      - run: make infra-code-gate RUNNER_MODE=host\n  python-test:\n    runs-on: x\n",
@@ -73,7 +112,8 @@ var testDetectionTools = []string{"scripts/hcl-input", "scripts/hcl-tally", "scr
 var makeFixtures = map[string]string{
 	"Makefile":             "include .makefiles/runner.mk\ninclude .makefiles/gate.mk\n",
 	".makefiles/runner.mk": "RUN_SCRIPT = sh -c 'go build ./$(1); exec ./$(1) $(2)'\n",
-	".makefiles/gate.mk": "HCL_VERIFY = $(call RUN_SCRIPT,hcl-tally,x)\n" +
+	".makefiles/gate.mk": "IC_BASE ?= .\nIC_ROOTS = usecases modules env\nIC_POLICY = conftest/hcl/lib conftest/hcl/infra_code\nIC_FIXTURES ?= conftest/hcl/lib/fixtures\n" +
+		"HCL_VERIFY = $(call RUN_SCRIPT,hcl-tally,x)\n" +
 		"infra-code-gate: infra-code-verify\n\t@$(call RUN_SCRIPT,infra-code-gate,decl)\n" +
 		"infra-code-verify:\n\t$(call HCL_VERIFY,a)\n\t@$(call RUN_SCRIPT,hcl-input,x)\n" +
 		"resource-order-check layer-check root-check:\n\t$(call HCL_VERIFY,b)\n" +
@@ -151,7 +191,7 @@ func Test_runDecl(t *testing.T) {
 			},
 			"検査の宣言に required の検査が無ければ0件のエラー": {
 				mutate: func(t *testing.T, repo string) {
-					writeFile(t, filepath.Join(repo, checksdecl.File), strings.Replace(checksOK, `"required": true`, `"required": false`, 1))
+					writeFile(t, filepath.Join(repo, checksdecl.File), strings.ReplaceAll(checksOK, `"required": true`, `"required": false`))
 				},
 				want: errNoInput,
 			},
@@ -300,6 +340,54 @@ func Test_runDecl(t *testing.T) {
 				want: errViolations,
 				msg:  "scripts/new-tool/ に当たる行がありません",
 			},
+			"検出の検査の paths がディレクトリを見本の深さまでの glob でしか覆わなければ違反": {
+				mutate: func(t *testing.T, repo string) {
+					paths := slices.DeleteFunc(slices.Clone(gatePathsOK), func(p string) bool { return p == "env/**" })
+					writeFile(t, filepath.Join(repo, checksdecl.File), checksWith(append(paths, "env/*", "env/*/*", "env/*/*/*/*")))
+				},
+				want: errViolations,
+				msg:  "検出が読む env/ の変化が、検査 infra-code-gate の paths のどれにも、どの深さでも当たりません",
+			},
+			"検出の検査の paths が構成ファイルの名前の一部だけを覆う glob なら違反": {
+				mutate: func(t *testing.T, repo string) {
+					paths := slices.DeleteFunc(slices.Clone(gatePathsOK), func(p string) bool { return p == "**/*.tf*" })
+					writeFile(t, filepath.Join(repo, checksdecl.File), checksWith(append(paths, "**/[xP]*.tf*")))
+				},
+				want: errViolations,
+				msg:  "検出が読む 追跡している *.tf の変化",
+			},
+			"検出が読む場所の基点を target ごとに上書きすればエラー": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), makeFixtures[".makefiles/gate.mk"]+"infra-code-verify: IC_BASE = alternate\n")
+				},
+				want: errMakeDefs,
+			},
+			"検出が読む場所の基点が . でなければエラー": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_BASE ?= .", "IC_BASE ?= tmp/base", 1))
+				},
+				want: errMakeDefs,
+			},
+			"検出が読む場所の変数に足した root を検出の検査の paths が覆わなければ違反": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_ROOTS = usecases modules env", "IC_ROOTS = usecases modules env ops", 1))
+				},
+				want: errViolations,
+				msg:  "検出が読む ops/ の変化",
+			},
+			"検査の宣言に検出の検査が無ければ違反": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, checksdecl.File), strings.Replace(checksOK, `"name": "infra-code-gate"`, `"name": "other-gate"`, 1))
+				},
+				want: errViolations,
+				msg:  "検査 infra-code-gate がありません",
+			},
+			"検出が読む場所の変数が起動の定義に無ければエラー": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), strings.Replace(makeFixtures[".makefiles/gate.mk"], "IC_POLICY = conftest/hcl/lib conftest/hcl/infra_code\n", "", 1))
+				},
+				want: errMakeDefs,
+			},
 			"ADR が Accepted でなければ違反": {
 				mutate: func(t *testing.T, repo string) {
 					writeFile(t, filepath.Join(repo, "usecases/x/docs/adr/0001-fn-runtime.md"), strings.Replace(acceptedADR, "Accepted", "Proposed", 1))
@@ -307,6 +395,18 @@ func Test_runDecl(t *testing.T) {
 				want: errViolations,
 				msg:  "Status が Accepted ではありません",
 			},
+		}
+		for pattern, inputs := range gateRequired {
+			t.Run("検出の検査の paths から "+pattern+" を外せば、それだけが覆う入力がすべて違反", func(t *testing.T) {
+				t.Parallel()
+				repo := buildRepo(t)
+				writeFile(t, filepath.Join(repo, checksdecl.File), checksWith(slices.DeleteFunc(slices.Clone(gatePathsOK), func(p string) bool { return p == pattern })))
+				var out bytes.Buffer
+				require.ErrorIs(t, runDecl([]string{"-decl", testDeclPath}, repo, &out), errViolations)
+				for _, in := range inputs {
+					assert.Contains(t, out.String(), "検出が読む "+in+" の変化")
+				}
+			})
 		}
 		for name, tt := range tests {
 			t.Run(name, func(t *testing.T) {
@@ -430,10 +530,11 @@ func Test_requiredJobs(t *testing.T) {
 			"b.yaml":   "on: [push, workflow_call]\njobs:\n  b1:\n    runs-on: x\n  b2:\n    runs-on: x\n",
 			"off.yaml": "on: workflow_call\njobs:\n  off:\n    runs-on: x\n",
 		})
-		jobs, findings, err := requiredJobs(repo, checksdecl.File)
+		got, jobs, findings, err := requiredJobs(repo, checksdecl.File)
 		require.NoError(t, err)
 		assert.Empty(t, findings)
 		assert.Equal(t, []string{"a1", "b1", "b2"}, jobs)
+		assert.Equal(t, []string{"c0", "c1", "c2", "off"}, got.Names())
 	})
 
 	t.Run("workflow_call を持たない workflow の job は返さず、違反を1件返す", func(t *testing.T) {
@@ -442,7 +543,7 @@ func Test_requiredJobs(t *testing.T) {
 			"a.yaml": "on:\n  pull_request:\njobs:\n  a1:\n    runs-on: x\n",
 			"b.yaml": "on:\n  workflow_call:\njobs:\n  b1:\n    runs-on: x\n",
 		})
-		jobs, findings, err := requiredJobs(repo, checksdecl.File)
+		_, jobs, findings, err := requiredJobs(repo, checksdecl.File)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"b1"}, jobs)
 		require.Len(t, findings, 1)
@@ -469,7 +570,7 @@ func Test_requiredJobs(t *testing.T) {
 			if c.checks != "" {
 				repo = write(t, c.checks, c.workflows)
 			}
-			_, _, err := requiredJobs(repo, checksdecl.File)
+			_, _, _, err := requiredJobs(repo, checksdecl.File)
 			require.ErrorIs(t, err, c.want)
 		})
 	}
