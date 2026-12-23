@@ -18,7 +18,7 @@
 
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
-| `project` | `string`（英小文字と数字、37文字以内） | 名前の先頭の token。最も長い名前は role 名 `<project>-log-archive-ops-heartbeat`（63文字） |
+| `project` | `string`（英小文字と数字、37文字以内） | 名前の先頭の token。最も長い名前は role 名 `<project>-log-archive-ops-heartbeat`（63文字）。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
 | `env` | `admin` / `security` / `log-archive` / `dev` / `stg` / `prd` | Topic を置くアカウントの env の token（`state-backend`・`deployment-identity` と同じ token） |
 | `chat` | `object({ slack = object({ team_id = string, channel_id = string }) })` | 通知を届ける Slack の workspace（Chatbot で認可済み）の ID と channel の ID。名前ではなく ID を受ける（Chatbot API Reference の `SlackTeamId`・`SlackChannelId` の形） |
 | `notify_global_metric_alarms` | `bool` | 同じアカウントに、us-east-1 にしか出ない metric の alarm を置くか。true のときだけ、us-east-1 の Topic・鍵・心拍を置き、Chatbot がその Topic を購読する。値は root が呼ぶ usecase から決まり、宣言 `global_metric_alarms` の usecase（`dns-zone`）を呼ぶ workload root だけが true を渡すことを root-check の `RT107` が見る（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md) 決定1） |

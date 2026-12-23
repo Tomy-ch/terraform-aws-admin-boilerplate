@@ -124,3 +124,8 @@ module "guardduty_landing" {
   access_log_destination_arn = module.access_log.delivery_destination_arn
   notify_topic_arn           = var.notify_topic_arn
 }
+
+# repository-wide/ADR-0210 決定2。
+module "project_token" {
+  source = "../../modules/project-token"
+}

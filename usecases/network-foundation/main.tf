@@ -36,3 +36,8 @@ module "subnet_tiers" {
   vpc_cidr              = module.vpc.vpc_cidr
   availability_zone_ids = var.availability_zone_ids
 }
+
+# repository-wide/ADR-0210 決定2。
+module "project_token" {
+  source = "../../modules/project-token"
+}

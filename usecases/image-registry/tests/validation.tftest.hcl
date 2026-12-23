@@ -93,6 +93,16 @@ run "rejects_uppercase_project" {
   expect_failures = [var.project]
 }
 
+run "rejects_project_with_cloud_word" {
+  command = plan
+
+  variables {
+    project = "tabpaws"
+  }
+
+  expect_failures = [var.project]
+}
+
 run "rejects_empty_repositories" {
   command = plan
 
@@ -288,6 +298,29 @@ run "rejects_project_repositories_token_of_21" {
   variables {
     project_repositories = {
       abcdefghijklmnopqrstu = {
+        api = {
+          retained_images = 30
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "dev-publish"
+          }
+        }
+      }
+    }
+  }
+
+  expect_failures = [var.project_repositories]
+}
+
+run "rejects_project_repositories_cloud_word" {
+  command = plan
+
+  variables {
+    project_repositories = {
+      acmeaws = {
         api = {
           retained_images = 30
           publisher = {

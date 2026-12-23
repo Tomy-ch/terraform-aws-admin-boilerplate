@@ -17,7 +17,7 @@ ops-migrate の承認・試行・行の意図と結果を、保持の期間の�
 
 | 入力 | 型 | 意味 |
 | --- | --- | --- |
-| `project` | `string`（英小文字と数字） | 名前の先頭に置くプロジェクトの token |
+| `project` | `string`（英小文字と数字） | 名前の先頭に置くプロジェクトの token。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
 | `env` | `log-archive` | 置くアカウントの env の token。保持を COMPLIANCE で掛ける（[ops-ledger/ADR-0101](docs/adr/0101-object-lock-retention.md)） |
 | `retention_days` | `number`（365 以上 3653 以下の整数、既定値なし） | 記録の各版をロックする日数。誰も短縮できない。lifecycle は現在の版を失効させない（非現在の版は、保持の後に lifecycle が消す） |
 | `access_log_retention_days` | `number`（365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653） | サーバーアクセスログの Log Group の保持日数 |
