@@ -4,7 +4,7 @@ name: Image Scan
 # 道具の既知の脆弱性を Trivy で見る週次の報告。何も止めない（ADR-0501 決定6）。
 #
 # 走査の job は書き込みの権限を持たず、SARIF を artifact に置くだけにする。code scanning へ上げるのは、
-# 何も実行しない upload の job だけである。
+# リポジトリのコードも受け取った artifact も実行しない upload の job だけである。
 #
 # private なリポジトリで GitHub Advanced Security が無い場合、SARIF を code scanning へ送れない。
 # その派生リポジトリはこの workflow と、.github/egress.toml と .github/notify-channels.toml の
@@ -189,9 +189,17 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          make -s trivy-image IMAGE="image-scan-$TARGET" TRIVY_FORMAT=sarif > "$RUNNER_TEMP/trivy-image.sarif"
+          make -s trivy-image IMAGE="image-scan-$TARGET" TRIVY_FORMAT=json > "$RUNNER_TEMP/trivy-image.json"
+          # OS を見分けられず、パッケージを1つも読まなかった走査は、所見0件ではなく走査の失敗として落とす。
+          os=$(jq -r '.Metadata.OS.Family // empty' "$RUNNER_TEMP/trivy-image.json")
+          packages=$(jq '[.Results[]?.Packages[]?] | length' "$RUNNER_TEMP/trivy-image.json")
+          if [ -z "$os" ] || [ "$packages" -eq 0 ]; then
+            echo "::error::Trivy read no OS or no packages in image-scan-${TARGET} (os='${os}', packages=${packages})"
+            exit 1
+          fi
+          trivy convert --format sarif --output "$RUNNER_TEMP/trivy-image.sarif" "$RUNNER_TEMP/trivy-image.json"
           count=$(jq '[.runs[].results[]] | length' "$RUNNER_TEMP/trivy-image.sarif")
-          echo "## Image scan: ${TARGET} — ${count} result(s)" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Image scan: ${TARGET} (${os}) — ${packages} package(s), ${count} result(s)" >> "$GITHUB_STEP_SUMMARY"
 
       # 走査が落ちたイメージの SARIF は、途中までのものでも上げない。
       - name: Upload SARIF artifact

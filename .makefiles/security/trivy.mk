@@ -28,9 +28,13 @@ trivy-fs:
 .PHONY: trivy-image ## 組んだイメージの OS のパッケージと道具の既知脆弱性を検査（報告のみ。IMAGE= で対象を渡す）
 ##
 ## docker の daemon にあるイメージを読むので、ツールランナーの中ではなくホストの trivy で走らせる。
+## --list-all-pkgs は json に読んだパッケージの一覧を載せ、走査が何も読まなかった形を呼び手が見分けられるようにする。
+## make がコマンドラインの値を recipe の環境へ渡すときに展開しないよう、IMAGE を unexport する。
+unexport IMAGE
+trivy-image: export TRIVY_IMAGE = $(call literal_value,IMAGE)
 trivy-image:
-	@test -n "$(IMAGE)" || { echo "❌ trivy-image: IMAGE=<イメージ> を渡してください" >&2; exit 2; }
-	@trivy image --scanners vuln --pkg-types os,library --severity $(TRIVY_VULN_SEVERITY) --ignore-unfixed --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) "$(IMAGE)"
+	@test -n "$$TRIVY_IMAGE" || { echo "❌ trivy-image: IMAGE=<イメージ> を渡してください" >&2; exit 2; }
+	@trivy image --scanners vuln --pkg-types os,library --severity $(TRIVY_VULN_SEVERITY) --ignore-unfixed --list-all-pkgs --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) -- "$$TRIVY_IMAGE"
 
 .PHONY: trivy-fs-release ## 修正版のない脆弱性も含めて依存を検査（リリース昇格ゲート）
 trivy-fs-release:
@@ -47,4 +51,4 @@ trivy-license:
 trivy-secret:
 	@$(call RUN_SCRIPT,secret-scan,"$$@") secret-scan trivy -format "$(TRIVY_FORMAT)"
 
-override AI_QUIET_EXCLUDE += trivy-fs trivy-license
+override AI_QUIET_EXCLUDE += trivy-fs trivy-license trivy-image
