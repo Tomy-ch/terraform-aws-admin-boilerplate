@@ -41,6 +41,7 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
+	"terraform-aws-boilerplate/scripts/lib/makefilter"
 	"terraform-aws-boilerplate/scripts/lib/mdscan"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -84,7 +85,9 @@ var (
 	phonyLine = regexp.MustCompile(`^\.PHONY:\s*(.+)$`)
 	// 規則の行。`target: prereq` の形。`X = v` はコロンが無いので当たらないが、`X := v` は
 	// 当たる —— 代入を規則から外すのは parseTargets である。
-	ruleLine = regexp.MustCompile(`^([A-Za-z0-9_%.+/ -]+):(.*)$`)
+	ruleLine         = regexp.MustCompile(`^([A-Za-z0-9_%.+/ -]+):(.*)$`)
+	quietPrefixLine  = regexp.MustCompile(`^AI_QUIET_PREFIX[ \t]*:?=[ \t]*(\S+)[ \t]*$`)
+	quietExcludeLine = regexp.MustCompile(`^AI_QUIET_EXCLUDE[ \t]*\+=(.*)$`)
 	// パスに見えて参照ではないもの。空白とシェル / URL の約物を含む span は文章か command である。
 	notAPath = regexp.MustCompile("[\\s$\\\\#?!\"'()|`:;@]")
 	// Go の再帰指定（`scripts/...` の形）。パスではなく範囲の指定である。
@@ -295,7 +298,10 @@ func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, err
 			case makeInvocation.MatchString(span):
 				for _, target := range makeTargets(span) {
 					refs++
-					if !e.targets.has(target) {
+					switch {
+					case e.targets.quietExcludedRef(target):
+						finding(line.Number, "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make "+target+"`")
+					case !e.targets.has(target):
 						finding(line.Number, "存在しない make ターゲットを参照しています: `make "+target+"`")
 					}
 				}
@@ -454,11 +460,24 @@ func makeTargets(span string) []string {
 type targetSet struct {
 	exact    map[string]bool
 	patterns []*regexp.Regexp
+	// quietPrefix と quietExclude は、target を静かに走らせる入口（.makefiles/agents/quiet.mk）の接頭辞と、
+	// 包まない target のパターン（make の filter の形）。
+	quietPrefix  string
+	quietExclude []string
 }
 
 func (t targetSet) has(name string) bool {
 	if t.exact[name] {
 		return true
+	}
+	if t.quietPrefix != "" {
+		if inner, ok := strings.CutPrefix(name, t.quietPrefix); ok {
+			if inner == "" || strings.HasPrefix(inner, t.quietPrefix) || t.quietExcluded(inner) {
+				return false
+			}
+
+			return t.has(inner)
+		}
 	}
 	for _, p := range t.patterns {
 		if p.MatchString(name) {
@@ -514,6 +533,7 @@ func collectMakeTargets(root string) (targetSet, error) {
 		for _, name := range parseTargets(string(c)) {
 			addTarget(&set, name)
 		}
+		parseQuiet(string(c), &set)
 	}
 
 	unreached, err := unreachedMakefiles(root, reached)
@@ -628,6 +648,34 @@ func parseTargets(content string) []string {
 		names = append(names, strings.Fields(m[1])...)
 	}
 	return names
+}
+
+func (t targetSet) quietExcluded(name string) bool {
+	return makefilter.Any(t.quietExclude, name)
+}
+
+// quietExcludedRef は、name が接頭辞を付けて対象外の target を呼んでいるかを返します。
+func (t targetSet) quietExcludedRef(name string) bool {
+	inner, ok := strings.CutPrefix(name, t.quietPrefix)
+	return t.quietPrefix != "" && ok && t.quietExcluded(inner)
+}
+
+// parseQuiet は、make の断片 content から、静かに走らせる入口の接頭辞（AI_QUIET_PREFIX の単純な代入）と、
+// 対象外のパターン（AI_QUIET_EXCLUDE への +=）を set へ読みます。
+func parseQuiet(content string, set *targetSet) {
+	for _, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(line, "\t") {
+			continue // レシピ行
+		}
+		line = stripComment(line)
+		if m := quietPrefixLine.FindStringSubmatch(line); m != nil {
+			set.quietPrefix = m[1]
+			continue
+		}
+		if m := quietExcludeLine.FindStringSubmatch(line); m != nil {
+			set.quietExclude = append(set.quietExclude, strings.Fields(m[1])...)
+		}
+	}
 }
 
 // addTarget は集合へ1件加えます。`%` を含むものは接尾規則なので、当たる名前の形として持ちます。

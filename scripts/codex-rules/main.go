@@ -42,6 +42,8 @@ var (
 	errUnknownName = xerrors.New("禁止の名前の一覧に、宣言に無い target があります")
 	errNoForbidden = xerrors.New("禁止する target が1件もありません")
 	errDrift       = xerrors.New("Codex の rules が make target の宣言からずれています")
+	errNoQuiet     = xerrors.New("静かに走らせる入口（AI_QUIET_PREFIX と、その接頭辞の % の規則）が宣言に在りません")
+	errQuietName   = xerrors.New("静かに走らせる入口の接頭辞で始まる target は宣言できません")
 )
 
 // Codex に走らせない make target の分類。**判定はここだけが持つ。** 次のどれかに当たる target を
@@ -83,7 +85,10 @@ const justification = "実 AWS のアカウントか GitHub の状態に触れ�
 // リポジトリの手順と道具が実際に使う形だけを持つ。
 var flagForms = []string{"--silent", "-k", "-s"}
 
-const quietPrefix = "ai-"
+// quietVar は、静かに走らせる入口の接頭辞を持つ変数（.makefiles/agents/quiet.mk）。
+const quietVar = "AI_QUIET_PREFIX"
+
+var quietPrefixRe = regexp.MustCompile(`^[a-z][a-z0-9]*-$`)
 
 type target struct {
 	name string
@@ -144,7 +149,24 @@ func run(args []string, root string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	want := render(forbidden)
+	prefix, err := quietPrefix(stmts)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(targets)+len(prereqs))
+	for _, t := range targets {
+		names = append(names, t.name)
+	}
+	for name := range prereqs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if strings.HasPrefix(name, prefix) {
+			return xerrors.Wrapf(errQuietName, "%s（make %s は入口ではなくこの target を走らせる）", name, name)
+		}
+	}
+	want := render(forbidden, prefix)
 	path := filepath.Join(root, rulesFile)
 
 	if args[0] == "check" {
@@ -341,6 +363,33 @@ func parseDecls(stmts []makedecl.Statement) ([]target, map[string][]string, erro
 	}
 
 	return targets, prereqs, nil
+}
+
+// quietPrefix は、静かに走らせる入口の接頭辞を返します。quietVar の値が1つに決まり、接頭辞の形で、かつ
+// `<接頭辞>%` のパターン規則が在ることを求める。どれかを欠けば errNoQuiet。
+func quietPrefix(stmts []makedecl.Statement) (string, error) {
+	vars := collectVars(stmts)
+	def, ok := vars[quietVar]
+	if !ok || !def.ok || !quietPrefixRe.MatchString(def.value) {
+		return "", xerrors.Wrapf(errNoQuiet, "%s の値が1つの接頭辞（例: ai-）に決まりません", quietVar)
+	}
+	for _, st := range stmts {
+		text := strings.TrimSpace(stripComment(strings.TrimLeft(st.Text, " ")))
+		if _, isDefine := makedecl.DefineName(text); text == "" || isDefine || directiveRe.MatchString(text) || assignRe.MatchString(text) {
+			continue
+		}
+		names, _, ok, err := parseRule(text, vars)
+		if err != nil || !ok {
+			continue
+		}
+		for _, n := range names {
+			if n == def.value+"%" {
+				return def.value, nil
+			}
+		}
+	}
+
+	return "", xerrors.Wrapf(errNoQuiet, "%s%% の規則がありません", def.value)
 }
 
 // patternRule は、`%` を含む target の規則。
@@ -542,7 +591,7 @@ func forbiddenSet(targets []target, prereqs map[string][]string, names map[strin
 //
 // target を先頭に置く形と、flagForms の1つを前に置く形の2つの rule を出す。`match` は Codex が
 // rules を読むときに当たることを確かめる例で、当たらなければ Codex が rules の読み込みで落ちる。
-func render(forbidden []string) string {
+func render(forbidden []string, prefix string) string {
 	var b strings.Builder
 
 	b.WriteString("# このファイルは make codex-rules-apply が生成する。手で編集しない。\n")
@@ -562,21 +611,27 @@ func render(forbidden []string) string {
 	for _, f := range flagForms {
 		flags = append(flags, strconv.Quote(f))
 	}
-	// `make ai-<target>`（.makefiles/agents/quiet.mk）は <target> を走らせるので、同じ禁止を当てる。
+	// 静かに走らせる入口は <target> を走らせるので、同じ禁止を当てる。
+	seen := map[string]bool{}
 	spellings := make([]string, 0, 2*len(forbidden))
 	for _, name := range forbidden {
-		spellings = append(spellings, name, quietPrefix+name)
+		for _, s := range []string{name, prefix + name} {
+			if !seen[s] {
+				seen[s] = true
+				spellings = append(spellings, s)
+			}
+		}
 	}
 	sort.Strings(spellings)
 
 	patterns := []struct{ pattern, match string }{
 		{
 			pattern: `["make", ` + list(spellings, "    ") + `]`,
-			match:   `[["make", ` + strconv.Quote(forbidden[0]) + `]]`,
+			match:   `[["make", ` + strconv.Quote(forbidden[0]) + `], ["make", ` + strconv.Quote(prefix+forbidden[0]) + `]]`,
 		},
 		{
 			pattern: `["make", [` + strings.Join(flags, ", ") + `], ` + list(spellings, "    ") + `]`,
-			match:   `[["make", ` + flags[0] + `, ` + strconv.Quote(forbidden[0]) + `]]`,
+			match:   `[["make", ` + flags[0] + `, ` + strconv.Quote(forbidden[0]) + `], ["make", ` + flags[0] + `, ` + strconv.Quote(prefix+forbidden[0]) + `]]`,
 		},
 	}
 	for _, p := range patterns {
