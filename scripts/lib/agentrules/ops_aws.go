@@ -1,0 +1,321 @@
+package agentrules
+
+import (
+	"strings"
+)
+
+// awsDenyVerbs は、どのサービスでも、操作の名前がこの接頭辞で始まれば止める動詞。接頭辞は、調べた 31 サービスの
+// Service Authorization Reference で、その接頭辞の操作がすべて Write・Permissions management・Tagging のものである。
+// ハイフンの無いもの（enable・invoke など）は、操作の名前がその語そのものであるサービスがあるため。
+var awsDenyVerbs = []string{
+	"create-", "put-", "delete-", "update-", "attach-", "detach-", "tag-", "untag-",
+	"modify-", "run-", "enable", "disable", "register-", "deregister-", "associate-", "disassociate-",
+	"add-", "remove-", "set-", "reset-", "restore-", "terminate-", "reboot-", "import-",
+	"copy-", "replace-", "revoke-", "authorize-", "cancel-", "accept-", "reject-", "invoke",
+	"publish", "send-", "upload-", "change-", "assume-", "close-", "leave-", "move-",
+	"purchase-", "execute-", "rotate-", "schedule-", "purge-", "merge-", "post-", "allocate-",
+	"release-", "activate-", "deactivate-", "invite-", "decline-", "request-", "provision-", "deprovision-",
+	"failover-", "switchover-", "promote-", "abort-", "complete-", "confirm-", "resume-", "pause-",
+	"apply-", "lock-", "unlock-", "assign-", "unassign-", "rollback-", "signal-", "subscribe",
+	"unsubscribe",
+}
+
+// awsDenyOp は、サービスを名指して止める操作。op はその接頭辞で始まる操作に当たり、word が true なら操作の名前と
+// 等しいときだけ当たる（`s3api get-object` が `get-object-acl` を巻き込まないため）。
+type awsDenyOp struct {
+	svc  string
+	op   string
+	word bool
+}
+
+// awsDenyOps は、接頭辞が読み取りと書き込みに混ざるサービスの書き込みの操作、秘密・資格情報・復号の結果を返す
+// 読み取り、CLI の中で完結する認証と書き込みのコマンド。s3 cp・sync は向きで決まるので、ここに置かず s3Upload が見る。
+var awsDenyOps = []awsDenyOp{
+	{svc: "codecommit", op: "batch-associate-approval-rule-template-with-repositories"},
+	{svc: "codecommit", op: "batch-disassociate-approval-rule-template-from-repositories"},
+	{svc: "ec2", op: "batch-modify-ipam-routing-policy-registrations"},
+	{svc: "ecr", op: "batch-delete-image"},
+	{svc: "inspector2", op: "batch-associate-code-security-scan-configuration"},
+	{svc: "inspector2", op: "batch-disassociate-code-security-scan-configuration"},
+	{svc: "inspector2", op: "batch-update-member-ec2-deep-inspection-status"},
+	{svc: "securityhub", op: "batch-delete-automation-rules"},
+	{svc: "securityhub", op: "batch-disable-standards"},
+	{svc: "securityhub", op: "batch-enable-standards"},
+	{svc: "securityhub", op: "batch-import-findings"},
+	{svc: "securityhub", op: "batch-update-automation-rules"},
+	{svc: "securityhub", op: "batch-update-findings"},
+	{svc: "securityhub", op: "batch-update-findings-v2"},
+	{svc: "securityhub", op: "batch-update-standards-control-associations"},
+	{svc: "ec2", op: "export-image"},
+	{svc: "ec2", op: "export-transit-gateway-routes"},
+	{svc: "cloudtrail", op: "generate-query"},
+	{svc: "kms", op: "generate-data-key"},
+	{svc: "kms", op: "generate-data-key-pair"},
+	{svc: "kms", op: "generate-data-key-pair-without-plaintext"},
+	{svc: "kms", op: "generate-data-key-without-plaintext"},
+	{svc: "kms", op: "generate-mac"},
+	{svc: "kms", op: "generate-random"},
+	{svc: "securityhub", op: "generate-recommended-policy-v2"},
+	{svc: "account", op: "start-primary-email-update"},
+	{svc: "backup", op: "start-backup-job"},
+	{svc: "backup", op: "start-copy-job"},
+	{svc: "backup", op: "start-report-job"},
+	{svc: "backup", op: "start-restore-job"},
+	{svc: "backup", op: "start-scan-job"},
+	{svc: "ce", op: "start-commitment-purchase-analysis"},
+	{svc: "ce", op: "start-cost-allocation-tag-backfill"},
+	{svc: "ce", op: "start-savings-plans-purchase-recommendation-generation"},
+	{svc: "cloudformation", op: "start-resource-scan"},
+	{svc: "cloudtrail", op: "start-dashboard-refresh"},
+	{svc: "cloudtrail", op: "start-event-data-store-ingestion"},
+	{svc: "cloudtrail", op: "start-import"},
+	{svc: "cloudtrail", op: "start-logging"},
+	{svc: "cloudtrail", op: "start-query"},
+	{svc: "cloudwatch", op: "start-metric-streams"},
+	{svc: "cloudwatch", op: "start-otel-enrichment"},
+	{svc: "configservice", op: "start-config-rules-evaluation"},
+	{svc: "configservice", op: "start-configuration-recorder"},
+	{svc: "configservice", op: "start-remediation-execution"},
+	{svc: "configservice", op: "start-resource-evaluation"},
+	{svc: "ec2", op: "start-instances"},
+	{svc: "ec2", op: "start-network-insights-access-scope-analysis"},
+	{svc: "ec2", op: "start-network-insights-analysis"},
+	{svc: "ec2", op: "start-vpc-endpoint-service-private-dns-verification"},
+	{svc: "ecr", op: "start-image-scan"},
+	{svc: "ecr", op: "start-lifecycle-policy-preview"},
+	{svc: "ecr", op: "start-replication-backfill"},
+	{svc: "eks", op: "start-insights-refresh"},
+	{svc: "events", op: "start-replay"},
+	{svc: "guardduty", op: "start-malware-scan"},
+	{svc: "guardduty", op: "start-monitoring-members"},
+	{svc: "inspector2", op: "start-cis-session"},
+	{svc: "inspector2", op: "start-code-security-scan"},
+	{svc: "inspector2", op: "start-on-demand-scan"},
+	{svc: "rds", op: "start-activity-stream"},
+	{svc: "rds", op: "start-db-instance"},
+	{svc: "rds", op: "start-db-instance-automated-backups-replication"},
+	{svc: "rds", op: "start-export-task"},
+	{svc: "securityhub", op: "start-configuration-policy-association"},
+	{svc: "securityhub", op: "start-configuration-policy-disassociation"},
+	{svc: "securityhub", op: "start-export-job-v2"},
+	{svc: "securityhub", op: "start-provider-deployment"},
+	{svc: "sqs", op: "start-message-move-task"},
+	{svc: "ssm", op: "start-access-request"},
+	{svc: "ssm", op: "start-associations-once"},
+	{svc: "ssm", op: "start-automation-execution"},
+	{svc: "ssm", op: "start-change-request-execution"},
+	{svc: "ssm", op: "start-session"},
+	{svc: "backup", op: "stop-backup-job"},
+	{svc: "cloudformation", op: "stop-stack-set-operation"},
+	{svc: "cloudtrail", op: "stop-event-data-store-ingestion"},
+	{svc: "cloudtrail", op: "stop-import"},
+	{svc: "cloudtrail", op: "stop-logging"},
+	{svc: "cloudwatch", op: "stop-metric-streams"},
+	{svc: "cloudwatch", op: "stop-otel-enrichment"},
+	{svc: "configservice", op: "stop-configuration-recorder"},
+	{svc: "ec2", op: "stop-instances"},
+	{svc: "ecr", op: "stop-replication-backfill"},
+	{svc: "guardduty", op: "stop-monitoring-members"},
+	{svc: "inspector2", op: "stop-cis-session"},
+	{svc: "lambda", op: "stop-durable-execution"},
+	{svc: "lambda", op: "stop-durable-executions-by-function"},
+	{svc: "rds", op: "stop-activity-stream"},
+	{svc: "rds", op: "stop-db-instance"},
+	{svc: "rds", op: "stop-db-instance-automated-backups-replication"},
+	{svc: "secretsmanager", op: "stop-replication-to-replica"},
+	{svc: "ssm", op: "stop-automation-execution"},
+	{svc: "cloudformation", op: "test-type"},
+	{svc: "codecommit", op: "test-repository-triggers"},
+	{svc: "secretsmanager", op: "validate-resource-policy"},
+	{svc: "secretsmanager", op: "get-secret-value"},
+	{svc: "secretsmanager", op: "batch-get-secret-value"},
+	{svc: "ssm", op: "get-parameter"},
+	{svc: "sts", op: "get-session-token"},
+	{svc: "sts", op: "get-federation-token"},
+	{svc: "sts", op: "get-web-identity-token"},
+	{svc: "sts", op: "get-delegated-access-token"},
+	{svc: "sts", op: "get-scoped-credentials"},
+	{svc: "sts", op: "get-certificate"},
+	{svc: "sts", op: "decode-authorization-message"},
+	{svc: "sts", op: "issue-workload-identity-context"},
+	{svc: "kms", op: "decrypt"},
+	{svc: "kms", op: "re-encrypt"},
+	{svc: "kms", op: "derive-shared-secret"},
+	{svc: "kms", op: "decapsulate"},
+	{svc: "kms", op: "encapsulate"},
+	{svc: "kms", op: "encrypt"},
+	{svc: "kms", op: "sign"},
+	{svc: "kms", op: "verify"},
+	{svc: "ecr", op: "get-authorization-token"},
+	{svc: "ec2", op: "get-password-data"},
+	{svc: "s3api", op: "get-object", word: true},
+	{svc: "sso", op: "get-role-credentials"},
+	{svc: "s3", op: "mv"},
+	{svc: "s3", op: "rm"},
+	{svc: "s3", op: "mb"},
+	{svc: "s3", op: "rb"},
+	{svc: "s3", op: "website"},
+	{svc: "s3", op: "presign"},
+	{svc: "configure", op: "set"},
+	{svc: "configure", op: "get"},
+	{svc: "configure", op: "export-credentials"},
+	{svc: "configure", op: "import"},
+	{svc: "configure", op: "sso"},
+	{svc: "configure", op: "mfa-login"},
+	{svc: "configure", op: "add-model"},
+	{svc: "configure", op: "agent-toolkit"},
+	{svc: "sso", op: "login"},
+	{svc: "sso", op: "logout"},
+	{svc: "rds", op: "generate-db-auth-token"},
+	{svc: "ecr", op: "get-login"},
+	{svc: "eks", op: "get-token"},
+	{svc: "cloudformation", op: "deploy"},
+	{svc: "cloudformation", op: "package"},
+	{svc: "codecommit", op: "credential-helper"},
+}
+
+// awsDenyServices は、操作を問わず止める CLI の下位コマンド（資格情報を取る・捨てる）。
+var awsDenyServices = []string{"login", "logout"}
+
+// awsDenyBare は、引数が無いときだけ止める CLI の下位コマンド（対話で資格情報を書く `aws configure`）。
+var awsDenyBare = []string{"configure"}
+
+// awsDenyStatic は、AWS の止める操作の Claude の静的な規則の中身を返します。
+//
+// 動詞は `aws * <動詞>*` の1形で、サービスの名前が `*` に入る。名指しの操作は、global option の無い
+// `aws <サービス> <操作>*` と、在る `aws * <サービス> <操作>*` の2形を並べる —— 途中の `*` の前後の空白は両方要り、
+// `*` は空に当たらない（段0の実測）。`*` は引数の値の「空白 + 接頭辞」にも当たり、止めすぎる（安全側）。
+func awsDenyStatic() []string {
+	out := make([]string, 0, len(awsDenyVerbs)+2*(len(awsDenyOps)+len(awsDenyServices)+len(awsDenyBare)))
+	for _, v := range awsDenyVerbs {
+		out = append(out, "aws * "+v+"*")
+	}
+	for _, o := range awsDenyOps {
+		tail := "*"
+		if o.word {
+			tail = " *"
+		}
+		out = append(out, "aws "+o.svc+" "+o.op+tail, "aws * "+o.svc+" "+o.op+tail)
+	}
+	for _, s := range awsDenyServices {
+		out = append(out, "aws "+s+"*", "aws * "+s+"*")
+	}
+	for _, s := range awsDenyBare {
+		out = append(out, "aws "+s, "aws * "+s)
+	}
+
+	return out
+}
+
+// awsDenied は、AWS の止める操作（awsDenyVerbs・awsDenyOps・awsDenyServices・awsDenyBare）を、global option を
+// 除いたサービスと操作の名前で見る条件。
+type awsDenied struct{}
+
+func (awsDenied) match(args []Arg, _ MatchContext) (bool, bool) {
+	rest, ok := StripGlobals("aws", args)
+	if !ok {
+		return false, false
+	}
+	if len(rest) == 0 {
+		return false, true
+	}
+	if !rest[0].Literal {
+		return false, false
+	}
+	svc := rest[0].Text
+	for _, s := range awsDenyServices {
+		if svc == s {
+			return true, true
+		}
+	}
+	for _, s := range awsDenyBare {
+		if svc == s && len(rest) == 1 {
+			return true, true
+		}
+	}
+	if len(rest) < 2 {
+		return false, true
+	}
+	if !rest[1].Literal {
+		return false, false
+	}
+	op := rest[1].Text
+	for _, v := range awsDenyVerbs {
+		if strings.HasPrefix(op, v) {
+			return true, true
+		}
+	}
+	for _, o := range awsDenyOps {
+		if svc == o.svc && (op == o.op || !o.word && strings.HasPrefix(op, o.op)) {
+			return true, true
+		}
+	}
+
+	return false, true
+}
+
+// awsInject は、`--debug` と、入力を JSON・YAML・ファイルから差し込む形（`--cli-input-json`・`--cli-input-yaml`、
+// 値の `file://`・`fileb://`）を見る条件。どの位置に在っても当たる。
+type awsInject struct{}
+
+func (awsInject) match(args []Arg, _ MatchContext) (bool, bool) {
+	known := true
+	for _, a := range args {
+		if !a.Literal {
+			known = false
+
+			continue
+		}
+		name, value, _ := strings.Cut(a.Text, "=")
+		switch {
+		case name == "--debug", name == "--cli-input-json", name == "--cli-input-yaml":
+			return true, true
+		case strings.HasPrefix(a.Text, "file://"), strings.HasPrefix(a.Text, "fileb://"),
+			strings.HasPrefix(value, "file://"), strings.HasPrefix(value, "fileb://"):
+			return true, true
+		}
+	}
+
+	return false, known
+}
+
+// s3Valued は、aws s3 cp・sync の、次の語を値に取る option。
+var s3Valued = map[string]bool{
+	"--include": true, "--exclude": true, "--acl": true, "--grants": true, "--storage-class": true, "--sse": true,
+	"--sse-c": true, "--sse-c-key": true, "--sse-kms-key-id": true, "--sse-c-copy-source": true,
+	"--sse-c-copy-source-key": true, "--website-redirect": true, "--content-type": true, "--cache-control": true,
+	"--content-disposition": true, "--content-encoding": true, "--content-language": true, "--expires": true,
+	"--metadata": true, "--metadata-directive": true, "--expected-size": true, "--page-size": true,
+	"--request-payer": true, "--checksum-algorithm": true, "--checksum-mode": true, "--source-region": true,
+	"--profile": true, "--region": true, "--endpoint-url": true, "--output": true, "--query": true, "--color": true,
+	"--ca-bundle": true, "--cli-read-timeout": true, "--cli-connect-timeout": true,
+}
+
+// s3Upload は、aws s3 cp・sync の宛先（最後の位置の引数）が `s3://` かを見る条件。
+type s3Upload struct{}
+
+func (s3Upload) match(args []Arg, _ MatchContext) (bool, bool) {
+	rest, ok := StripGlobals("aws", args)
+	if !ok || len(rest) < 2 {
+		return false, ok
+	}
+	var dst *Arg
+	for i := 2; i < len(rest); i++ {
+		a := rest[i]
+		switch {
+		case a.Literal && s3Valued[a.Text]:
+			i++
+		case a.Literal && strings.HasPrefix(a.Text, "-") && a.Text != "-":
+		default:
+			dst = &rest[i]
+		}
+	}
+	if dst == nil {
+		return false, true
+	}
+	if !dst.Literal {
+		return false, false
+	}
+
+	return strings.HasPrefix(dst.Text, "s3://"), true
+}

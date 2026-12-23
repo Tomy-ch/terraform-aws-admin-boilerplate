@@ -75,9 +75,6 @@ func RenderMakeTargets(forbidden []string, prefix string) string {
 	return b.String()
 }
 
-// ErrTable は、宣言の表が生成できない形であること。
-var ErrTable = xerrors.New("宣言の表が不正です")
-
 // generatedNotice は、表から生成する Codex の rules の先頭の注記。
 var generatedNotice = []string{
 	"このファイルは make codex-rules-apply が生成する。手で編集しない。",

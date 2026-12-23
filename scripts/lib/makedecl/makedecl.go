@@ -75,6 +75,10 @@ var (
 	phonyRe  = regexp.MustCompile(`^ *\.PHONY[ \t]*:`)
 	defineRe = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*define[ \t]+([A-Za-z0-9_.]+)`)
 	endefRe  = regexp.MustCompile(`^endef(?:[ \t#]|$)`)
+	// ruleHeadRe は、target を1つだけ持つ規則の行。`:=`・`::=` の代入は当てない。
+	ruleHeadRe = regexp.MustCompile(`^([A-Za-z0-9_.%-]+)[ \t]*:(?:[^=:]|$)`)
+	// targetVarRe は、規則の右辺が target 固有の変数の代入であるもの。
+	targetVarRe = regexp.MustCompile(`^[ \t]*(?:(?:export|override|private)[ \t]+)*[^\s=:#]+[ \t]*(?:\?=|:::=|::=|:=|\+=|!=|=)`)
 )
 
 // Read は、root の RootMakefile から include を辿った各ファイルの statement を、辿った順・ファイルの中の順で返します。
@@ -163,6 +167,50 @@ func Decls(stmts []Statement) ([]Decl, error) {
 	}
 	if len(out) == 0 {
 		return nil, ErrNoTargets
+	}
+
+	return out, nil
+}
+
+// Recipes は、root の RootMakefile から include を辿った各ファイルの、target を1つだけ持つ規則の recipe の行を、
+// target の名前から行の並び（先頭の tab を除き、`\` の継続をつないだもの）への map で返します。
+//
+// 規則の行の後ろの、tab で始まる行を recipe とする。空行とコメントの行は recipe を閉じず、ほかの行（代入・指令・
+// target を2つ以上持つ規則・target 固有の変数の代入）は閉じる。define の本文は読まない。読めない include は Read と
+// 同じ誤りで落とす。
+func Recipes(root string) (map[string][]string, error) {
+	files, err := readMakefiles(root)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, f := range files {
+		current := ""
+		depth := 0
+		for _, l := range logicalLines(f.content) {
+			trimmed := strings.TrimLeft(l.text, " \t")
+			switch {
+			case depth > 0:
+				if endefRe.MatchString(trimmed) {
+					depth--
+				} else if defineRe.MatchString(trimmed) {
+					depth++
+				}
+			case strings.HasPrefix(l.text, "\t"):
+				if current != "" {
+					out[current] = append(out[current], strings.TrimPrefix(l.text, "\t"))
+				}
+			case trimmed == "" || strings.HasPrefix(trimmed, "#"):
+			case defineRe.MatchString(trimmed):
+				depth++
+				current = ""
+			default:
+				current = ""
+				if m := ruleHeadRe.FindStringSubmatch(l.text); m != nil && !targetVarRe.MatchString(l.text[len(m[0])-1:]) {
+					current = m[1]
+				}
+			}
+		}
 	}
 
 	return out, nil

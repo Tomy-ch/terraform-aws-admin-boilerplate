@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/agentrules"
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
@@ -52,15 +53,46 @@ func namesDecls() string {
 	return b.String()
 }
 
+// asksDecls は、agentrules.ErrUnknownName と agentrules.ErrAskRecipe を避けるために run のフィクスチャが持つ、ask の
+// 名指しの宣言と recipe。wantForbiddenNames に在る名前は names.mk が宣言する。
+func asksDecls() string {
+	var b bytes.Buffer
+	names := map[string]bool{}
+	for _, n := range wantForbiddenNames {
+		names[n] = true
+	}
+	for _, a := range agentrules.AskTargets() {
+		if names[a.Target] {
+			continue
+		}
+		b.WriteString(".PHONY: " + a.Target + " ## 確認\n" + a.Target + ":\n")
+		if a.Entry != "" {
+			call := "\t$(call SETUP_RUN," + a.Entry
+			if a.Args != "" {
+				call += "," + a.Args
+			}
+			b.WriteString(call + ")\n")
+		}
+	}
+
+	return b.String()
+}
+
+// branchesDecl は、run が読む保護ブランチの宣言。
+const branchesDecl = `{"deploy": [{"branch": "production", "env": "prd", "from": ["release/"], "release_base": true}], ` +
+	`"lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}` + "\n"
+
 // soundTree は、run が通る最小の木です。
 func soundTree(t *testing.T) string {
 	t.Helper()
 
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
-		"Makefile":            "include .makefiles/a.mk\ninclude .makefiles/names.mk\n",
-		".makefiles/a.mk":     ".PHONY: apply-x ## x を適用\napply-x:\n\t@true\n.PHONY: egress-apply ## 宣言を反映\n",
-		".makefiles/names.mk": namesDecls(),
+		"Makefile":                       "include .makefiles/a.mk\ninclude .makefiles/names.mk\ninclude .makefiles/asks.mk\n",
+		".makefiles/a.mk":                ".PHONY: apply-x ## x を適用\napply-x:\n\t@true\n.PHONY: egress-apply ## 宣言を反映\n",
+		".makefiles/names.mk":            namesDecls(),
+		".makefiles/asks.mk":             asksDecls(),
+		".github/settings/branches.json": branchesDecl,
 	})
 
 	return root
@@ -92,6 +124,25 @@ func Test_run(t *testing.T) {
 		out.Reset()
 		require.NoError(t, run([]string{"check"}, root, &out))
 		assert.Contains(t, out.String(), "✅ codex-rules: 生成物")
+	})
+
+	t.Run("apply は .claude/settings.json も書き、check は settings.json が無ければ errDrift でその path を名指す", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t)
+		require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+		settings := filepath.Join(root, agentrules.SettingsFile)
+		got, err := os.ReadFile(settings)
+		require.NoError(t, err)
+		assert.Contains(t, string(got), `"Bash(make ci-trail)"`)
+		assert.Contains(t, string(got), `"Bash(git switch production)"`)
+
+		require.NoError(t, os.Remove(settings))
+		var out bytes.Buffer
+		err = run([]string{"check"}, root, &out)
+		require.ErrorIs(t, err, errDrift)
+		require.ErrorContains(t, err, agentrules.SettingsFile)
+		assert.NotContains(t, out.String(), "✅")
+		assert.NoFileExists(t, settings, "check は書かない")
 	})
 
 	t.Run("apply は表から生成する rules も書き、check はそれが手で変えられれば errDrift でその path を名指す", func(t *testing.T) {
@@ -323,7 +374,7 @@ func Test_run(t *testing.T) {
 	}{
 		{
 			name:  "宣言が1件も無ければ makedecl.ErrNoTargets で、何も書かない",
-			files: map[string]string{".makefiles/a.mk": "apply-x:\n", ".makefiles/names.mk": ""},
+			files: map[string]string{".makefiles/a.mk": "apply-x:\n", ".makefiles/names.mk": "", ".makefiles/asks.mk": ""},
 			want:  makedecl.ErrNoTargets,
 		},
 		{
@@ -335,6 +386,16 @@ func Test_run(t *testing.T) {
 			name:  "形の違う宣言があれば makedecl.ErrShape で、何も書かない",
 			files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x\n.PHONY: tag-y tag-z ## y\n"},
 			want:  makedecl.ErrShape,
+		},
+		{
+			name:  "保護ブランチの宣言が空なら branchdecl.ErrEmpty で、何も書かない",
+			files: map[string]string{".github/settings/branches.json": "{}\n"},
+			want:  branchdecl.ErrEmpty,
+		},
+		{
+			name:  "ask の名指しの recipe が違えば agentrules.ErrAskRecipe で、何も書かない",
+			files: map[string]string{".makefiles/asks.mk": strings.Replace(asksDecls(), ",dns-signing-check", ",dns-signing-check, -apply", 1)},
+			want:  agentrules.ErrAskRecipe,
 		},
 		{
 			name:  "名前の一覧の target が宣言に無ければ agentrules.ErrUnknownName で、何も書かない",

@@ -739,3 +739,199 @@ func Test_quietPrefix(t *testing.T) {
 		assert.Equal(t, "ai-", got)
 	})
 }
+
+// askDecls は、forbiddenNames と静かな入口に、渡した宣言を足した make のファイル。
+func askDecls(extra string) []makedecl.Statement {
+	var b strings.Builder
+	b.WriteString(quietDecl)
+	for _, n := range wantForbiddenNames {
+		b.WriteString(".PHONY: " + n + " ## 説明\n")
+	}
+	b.WriteString(extra)
+
+	return stmtsOf([]mf{{name: "a.mk", content: b.String()}})
+}
+
+func Test_MakeVerdicts(t *testing.T) {
+	t.Parallel()
+
+	decls := ".PHONY: setup-x-check ## 確認\n.PHONY: setup-x-delete ## 削除\n.PHONY: lint ## 検査\n" +
+		"ci-trail: \n.PHONY: ci-trail ## 引く\n.PHONY: parent ## 親\nparent: setup-x-check\n" +
+		".PHONY: both ## 両方\nboth: setup-x-check setup-x-delete\n"
+	recipes := map[string][]string{"setup-x-check": {`$(call SETUP_RUN,x-check,-usecase "$(U)")`}}
+	asks := []AskTarget{{Target: "setup-x-check", Entry: "x-check", Args: `-usecase "$(U)"`}, {Target: "ci-trail"}}
+	unmask := map[string][]string{"setup-x-check": {"IDS"}, "ci-trail": {"RAW"}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名指しは ask、ほかの禁止は deny、ask へ届く親は ask で伏せを外す代入を継ぎ、deny へも届けば deny", func(t *testing.T) {
+			t.Parallel()
+			info, err := ReadMake(askDecls(decls))
+			require.NoError(t, err)
+
+			got, err := MakeVerdicts(info, recipes, asks, unmask)
+			require.NoError(t, err)
+			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-x-check"])
+			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"RAW"}}, got["ci-trail"])
+			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["parent"])
+			assert.Equal(t, MakeVerdict{Claude: Deny, Unmask: []string{"IDS"}}, got["both"])
+			assert.Equal(t, MakeVerdict{Claude: Deny}, got["setup-x-delete"])
+			assert.Equal(t, MakeVerdict{Claude: Deny}, got["sso-login"])
+			assert.NotContains(t, got, "lint")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name    string
+			asks    []AskTarget
+			recipes map[string][]string
+			unmask  map[string][]string
+			want    error
+		}{
+			{name: "名指しの target が宣言に無ければ ErrUnknownName", asks: []AskTarget{{Target: "setup-y-check"}}, want: ErrUnknownName},
+			{name: "禁止に当たらない target の名指しは ErrTable", asks: []AskTarget{{Target: "lint"}}, want: ErrTable},
+			{name: "recipe が名指しと違えば ErrAskRecipe", asks: asks, recipes: map[string][]string{"setup-x-check": {"$(call SETUP_RUN,x-check, -apply)"}}, want: ErrAskRecipe},
+			{name: "名指しでない target の伏せを外す代入は ErrTable", asks: asks, recipes: recipes, unmask: map[string][]string{"setup-x-delete": {"IDS"}}, want: ErrTable},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				info, err := ReadMake(askDecls(decls))
+				require.NoError(t, err)
+				_, err = MakeVerdicts(info, tc.recipes, tc.asks, tc.unmask)
+				require.ErrorIs(t, err, tc.want)
+			})
+		}
+
+		t.Run("名前で挙げた target が宣言に無ければ ErrUnknownName", func(t *testing.T) {
+			t.Parallel()
+			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: tag-x ## x\n"}}))
+			require.NoError(t, err)
+			_, err = MakeVerdicts(info, nil, nil, nil)
+			require.ErrorIs(t, err, ErrUnknownName)
+		})
+	})
+}
+
+func Test_checkAskRecipe(t *testing.T) {
+	t.Parallel()
+
+	a := AskTarget{Target: "setup-x-check", Entry: "x-check", Args: `-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids)`}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1行の SETUP*_RUN の呼び出しで、入口と固定の引数が等しければ通る", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, checkAskRecipe(a, []string{`  $(call SETUP_ORG_RUN,x-check,-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids))`}))
+		})
+
+		t.Run("固定の引数の無い呼び出しと、空の固定の引数は同じ", func(t *testing.T) {
+			t.Parallel()
+			b := AskTarget{Target: "t", Entry: "y-check"}
+			require.NoError(t, checkAskRecipe(b, []string{"$(call SETUP_RUN,y-check)"}))
+			require.NoError(t, checkAskRecipe(b, []string{"$(call SETUP_RUN,y-check,)"}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := map[string][]string{
+			"recipe が無い":            nil,
+			"recipe が2行":            {"$(call SETUP_RUN,x-check,)", "@true"},
+			"SETUP*_RUN でない呼び出し":    {"$(call RUN_SCRIPT,x-check,)"},
+			"入口が違う":                 {`$(call SETUP_RUN,x-delete,-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids))`},
+			"固定の引数が違う（-apply を足した）": {`$(call SETUP_RUN,x-check,-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids) -apply)`},
+			"後ろの引数を足した（/identity）":  {`$(call SETUP_RUN,x-check,-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids),/identity)`},
+		}
+		for name, lines := range cases {
+			t.Run(name+"なら ErrAskRecipe", func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, checkAskRecipe(a, lines), ErrAskRecipe)
+			})
+		}
+	})
+}
+
+func Test_splitCallArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			in   string
+			want []string
+		}{
+			{in: "a", want: []string{"a"}},
+			{in: "a,", want: []string{"a", ""}},
+			{in: "a,b $(if $(filter 1,$(X)), -x),c", want: []string{"a", "b $(if $(filter 1,$(X)), -x)", "c"}},
+			{in: `a,"$$V",${B,C}`, want: []string{"a", `"$$V"`, "${B,C}"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.in+" を分ける", func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tc.want, splitCallArgs(tc.in))
+			})
+		}
+	})
+}
+
+func Test_AskTargets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名指しの写しを返し、写しを変えても名指しは変わらない", func(t *testing.T) {
+			t.Parallel()
+			got := AskTargets()
+			require.Len(t, got, len(askTargets))
+			got[0].Target = "x"
+			assert.NotEqual(t, "x", askTargets[0].Target)
+		})
+
+		t.Run("名前の末尾が -check でも、書き込みを持つ入口を呼ぶ default-vpc-check は名指さない", func(t *testing.T) {
+			t.Parallel()
+			for _, a := range AskTargets() {
+				assert.NotEqual(t, "setup-account-baseline-default-vpc-check", a.Target)
+			}
+		})
+
+		t.Run("名指しの target は一意", func(t *testing.T) {
+			t.Parallel()
+			seen := map[string]bool{}
+			for _, a := range AskTargets() {
+				assert.False(t, seen[a.Target], a.Target)
+				seen[a.Target] = true
+			}
+		})
+	})
+}
+
+func Test_UnmaskVars(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ci-trail の RAW と、ID を伏せない4つの入口の IDS の写しを返す", func(t *testing.T) {
+			t.Parallel()
+			got := UnmaskVars()
+			assert.Equal(t, map[string][]string{
+				"ci-trail":                         {"RAW"},
+				"setup-dns-zone-delegation-values": {"IDS"},
+				"setup-organization-baseline-member-accounts-check": {"IDS"},
+				"setup-organization-baseline-ec2-report-check":      {"IDS"},
+				"setup-organization-baseline-ec2-impact":            {"IDS"},
+			}, got)
+			got["ci-trail"][0] = "X"
+			assert.Equal(t, "RAW", unmaskVars["ci-trail"][0])
+		})
+	})
+}

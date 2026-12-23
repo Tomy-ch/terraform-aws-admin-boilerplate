@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/agentrules"
 	"terraform-aws-boilerplate/scripts/lib/tfoutput"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 
@@ -160,6 +161,24 @@ func Test_entries(t *testing.T) {
 		}
 
 		assert.Equal(t, 42, checks)
+	})
+
+	t.Run("Claude で確かめてから走らせる make の名指しが呼ぶ入口は、在って書き込みを持たない", func(t *testing.T) {
+		t.Parallel()
+
+		var named int
+		for _, a := range agentrules.AskTargets() {
+			if a.Entry == "" {
+				continue
+			}
+			named++
+			e, ok := entries[a.Entry]
+			if assert.True(t, ok, a.Target+": "+a.Entry) {
+				assert.Empty(t, e.writes, a.Target+": "+a.Entry)
+				assert.False(t, e.apply, a.Target+": "+a.Entry)
+			}
+		}
+		assert.Positive(t, named)
 	})
 
 	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", func(t *testing.T) {

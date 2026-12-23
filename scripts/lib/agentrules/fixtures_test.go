@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
 )
 
@@ -107,6 +108,44 @@ func treeMakeRules(t *testing.T) []CodexRule {
 	require.NoError(t, err)
 
 	return rules
+}
+
+// treeClaudeInputs は、テスト用の木 S の宣言と branches.json から、Claude の設定を作る入力を組みます。ask の名指しと
+// 伏せを外す代入は、本物の名指しのうち S が宣言するものだけに絞る。
+func treeClaudeInputs(t *testing.T) ClaudeInputs {
+	t.Helper()
+
+	root := filepath.Join(buildTrees(t), "S")
+	stmts, err := makedecl.Read(root)
+	require.NoError(t, err)
+	recipes, err := makedecl.Recipes(root)
+	require.NoError(t, err)
+	branches, err := branchdecl.Read(filepath.Join(root, branchdecl.File))
+	require.NoError(t, err)
+	info, err := ReadMake(stmts)
+	require.NoError(t, err)
+	declared := map[string]bool{}
+	for _, tg := range info.targets {
+		declared[tg.name] = true
+	}
+	var asks []AskTarget
+	for _, a := range AskTargets() {
+		if declared[a.Target] {
+			asks = append(asks, a)
+		}
+	}
+	unmask := map[string][]string{}
+	for k, v := range UnmaskVars() {
+		if declared[k] {
+			unmask[k] = v
+		}
+	}
+	verdicts, err := MakeVerdicts(info, recipes, asks, unmask)
+	require.NoError(t, err)
+
+	return ClaudeInputs{
+		Ops: ops, Make: verdicts, Prefix: info.Prefix, Branches: branches, Asks: asks, Unmask: unmask, Hooks: hookTable,
+	}
 }
 
 // readBaseline は、testdata/codex-baseline の凍結した Codex の rules をすべて読みます。

@@ -1,6 +1,7 @@
 package agentrules
 
 import (
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
 )
 
@@ -17,8 +18,9 @@ type Output struct {
 	Forbidden int
 }
 
-// Generate は、make の statement と表から、すべての生成物を作ります。誤りがあれば何も返さない。
-func Generate(stmts []makedecl.Statement) (Output, error) {
+// Generate は、make の statement と recipe、保護ブランチの宣言、表から、すべての生成物（Codex の rules と Claude の
+// settings.json）を作ります。誤りがあれば何も返さない。
+func Generate(stmts []makedecl.Statement, recipes map[string][]string, branches branchdecl.Branches) (Output, error) {
 	info, err := ReadMake(stmts)
 	if err != nil {
 		return Output{}, err
@@ -27,11 +29,23 @@ func Generate(stmts []makedecl.Statement) (Output, error) {
 	if err != nil {
 		return Output{}, err
 	}
+	verdicts, err := MakeVerdicts(info, recipes, askTargets, unmaskVars)
+	if err != nil {
+		return Output{}, err
+	}
 	files, err := RenderCodexFiles(ops)
 	if err != nil {
 		return Output{}, err
 	}
 	files[MakeTargetsFile] = RenderMakeTargets(forbidden, info.Prefix)
+	settings, err := RenderClaude(ClaudeInputs{
+		Ops: ops, Make: verdicts, Prefix: info.Prefix, Branches: branches,
+		Asks: askTargets, Unmask: unmaskVars, Hooks: hookTable,
+	})
+	if err != nil {
+		return Output{}, err
+	}
+	files[SettingsFile] = settings
 
 	return Output{Files: files, Targets: info.TargetCount(), Forbidden: len(forbidden)}, nil
 }

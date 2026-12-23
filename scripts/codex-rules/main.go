@@ -24,6 +24,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/agentrules"
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -55,7 +56,15 @@ func run(args []string, root string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	gen, err := agentrules.Generate(stmts)
+	recipes, err := makedecl.Recipes(root)
+	if err != nil {
+		return err
+	}
+	branches, err := branchdecl.Read(filepath.Join(root, branchdecl.File))
+	if err != nil {
+		return err
+	}
+	gen, err := agentrules.Generate(stmts, recipes, branches)
 	if err != nil {
 		return err
 	}
