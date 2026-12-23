@@ -790,3 +790,14 @@ func Test_onlyRegularFiles(t *testing.T) {
 		require.ErrorIs(t, onlyRegularFiles(filepath.Join(t.TempDir(), "none")), fs.ErrNotExist)
 	})
 }
+
+func Test_writeShared_出力先の形(t *testing.T) {
+	t.Parallel()
+
+	for _, out := range []string{".", "./", ".//"} {
+		t.Run(out+" は入口で落とす", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, writeShared(filepath.FromSlash(out), []byte(validGraph), validMeta), errOutPath)
+		})
+	}
+}
