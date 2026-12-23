@@ -198,7 +198,7 @@ good_bootstrap_statement(s) if {
 
 bootstrap_user_arn := object.get(decl, "bootstrap_executor_user_arn", "")
 
-# break-glass の管理の文の Sid。PLAN-SBW-12 は、この Sid の文の Principal にだけ break-glass の role を受ける。
+# break-glass の管理の文の Sid。PLAN-EC2R-04 は、break-glass の文がこの Sid を持つことを求める。
 break_glass_sid := object.get(decl, "key_break_glass_statement_sid", null)
 
 bootstrap_count_ok if {
