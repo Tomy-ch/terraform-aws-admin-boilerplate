@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -338,24 +339,20 @@ func Test_branchField(t *testing.T) {
 		assert.Equal(t, "detached=abc1234", branchField(t.Context(), "", git))
 	})
 
-	t.Run("detached の SHA の照会の中で期限が切れたら、期限切れと書く", func(t *testing.T) {
+	t.Run("detached の SHA の照会の中で取り消されたら、読めない理由と取り違えず取り消しと書く", func(t *testing.T) {
 		t.Parallel()
 		one := exitErr(t, 1)
-		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 		git := func(ctx context.Context, _ string, args ...string) (string, error) {
 			if args[0] == "symbolic-ref" {
-				if ctx.Err() != nil {
-					return "", xerrors.New("symbolic-ref の時点で期限が切れていた")
-				}
-
 				return "", one
 			}
-			<-ctx.Done()
+			cancel()
 
 			return "", ctx.Err()
 		}
-		assert.Equal(t, "detached=不明（期限の内に読めません）", branchField(ctx, "", git))
+		assert.Equal(t, "detached=不明（呼び手が取り消しました）", branchField(ctx, "", git))
 	})
 
 	t.Run("detached の SHA を読めなければ不明と書く", func(t *testing.T) {
@@ -525,6 +522,34 @@ func Test_reason(t *testing.T) {
 		require.ErrorIs(t, reason(expired, ErrRepo), ErrTimeout)
 		require.ErrorIs(t, reason(canceled, ErrRepo), ErrCanceled)
 		require.ErrorIs(t, reason(t.Context(), ErrRepo), ErrRepo)
+	})
+}
+
+// Test_runGit_止めた子孫 は、子孫が出力を開いたまま止まる git を、取り消した後に待ち続けないことを固定します。
+// t.Setenv を使うので並行にしない。
+func Test_runGit_止めた子孫(t *testing.T) {
+	t.Run("取り消した後、子孫がパイプを開いたままでも戻る", func(t *testing.T) {
+		bin := t.TempDir()
+		started := filepath.Join(bin, "started")
+		fakeexec.Write(t, filepath.Join(bin, "git"), "#!/bin/sh\nsleep 30 &\nsleep 30 &\n: > '"+started+"'\nwait\n", 0o700)
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() {
+			defer cancel()
+			for range 500 {
+				if _, err := os.Stat(started); err == nil {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+
+		begin := time.Now()
+		_, err := runGit(ctx, t.TempDir(), nil, "rev-parse")
+		require.Error(t, err)
+		assert.FileExists(t, started)
+		assert.Less(t, time.Since(begin), 10*time.Second)
 	})
 }
 
