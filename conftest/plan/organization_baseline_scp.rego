@@ -1770,7 +1770,7 @@ deny contains msg if {
 deny contains msg if {
 	some s in unused_regions_statements
 	not unused_regions_exceptions(s)
-	msg := "[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が、1つの project の、メンバーの env（security・log-archive・dev・stg・prd）の CI の plan と apply の role の、アカウントの ID を持つ ARN のちょうど10と、立ち上げの中の env（plan に deny-bootstrap-role の付与が無い env）の break-glass の role の和集合と、重複なく一致しません。v1.0.0 までは、和集合にすべてのメンバーの env の break-glass の role を足します"
+	msg := "[PLAN-ORG-15] deny-enable-region の使うリージョンの外への要求の拒否の例外が、1つの project の、メンバーの env（security・log-archive・dev・stg・prd）の CI の plan と apply の role の、アカウントの ID を持つ ARN のちょうど10と、立ち上げの中の env（plan に deny-bootstrap-role の付与が無い env）の break-glass の role の和集合と、重複なく一致しません"
 }
 
 unused_regions_exception_projects contains m[2] if {
@@ -1830,16 +1830,6 @@ unused_bootstrap_break_glass_missing if count([s | some s in unused_regions_stat
 
 # 立ち上げの中の env は、宣言のメンバーの env のうち、plan に deny-bootstrap-role の付与が無い env とする。
 unused_bootstrapping_envs := {env | some env in {"security", "log-archive", "dev", "stg", "prd"}; not env in attached_targets("deny-bootstrap-role")}
-
-# v1.0.0 までは、メンバーの env の break-glass の role の5つも足す（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
-unused_extra_exceptions contains v if some v in unused_legacy_break_glass # v1.0.0 で削除: #141
-
-unused_legacy_break_glass := {sprintf("arn:aws:iam::%s:role%s%s", [declared_account_id(env), role.path, role.name]) | role := after(object.get(break_glass, "role", "")); some env in ["security", "log-archive", "dev", "stg", "prd"]} # v1.0.0 で削除: #141
-
-# 5つを組めないと、和集合は立ち上げの中の env の分だけになり、但し書きの無い文も通るので、組めないことを落とす。 v1.0.0 で削除: #141
-deny contains "[PLAN-ORG-15] v1.0.0 までの break-glass の role の例外の5つを、宣言のアカウントの ID と plan の break-glass の role の path と名前から組めません" if unused_break_glass_missing # v1.0.0 で削除: #141
-
-unused_break_glass_missing if count([s | some s in unused_regions_statements]) * (5 - count(unused_legacy_break_glass)) != 0 # v1.0.0 で削除: #141
 
 declared_account_id(env) := after(accounts[env].address).id
 

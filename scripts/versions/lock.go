@@ -35,14 +35,15 @@ var (
 	errLockBusy   = xerrors.New("ほかの make mise-lock が走っています")
 )
 
-// offGitHubSource は、GitHub Release の外の配布元の host と、url の path が始まるべき接頭辞の一覧です。
-type offGitHubSource struct {
+// distSource は、配布元の host と、url の path が始まるべき接頭辞の一覧です。
+type distSource struct {
 	host     string
 	prefixes []string
 }
 
-// offGitHubHosts は、GitHub Release の外から配布物を取る backend と、その配布元です。
-var offGitHubHosts = map[string]offGitHubSource{
+// distSources は、配布元を backend のキーから導けない backend と、その配布元です。
+var distSources = map[string]distSource{
+	"core:python":              {"github.com", []string{"/astral-sh/python-build-standalone/releases/download/"}},
 	"core:go":                  {"dl.google.com", []string{"/go/"}},
 	"core:node":                {"nodejs.org", []string{"/dist/"}},
 	"aqua:hashicorp/terraform": {"releases.hashicorp.com", []string{"/terraform/"}},
@@ -85,7 +86,7 @@ const candidateDir = "tmp"
 // mise.lock は1バイトも変えません（ADR-0503 決定2）。並んで走る writeLock は排他し、置く直前に root の mise.toml と
 // mise.lock が写した時点のままかを確かめて、その間の手での編集を古い候補で上書きしません（確かめと置き換えの間の
 // 編集は捕まえません）。
-func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, verify func(dir string, out io.Writer) error) error {
+func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, verify func(dir string, out io.Writer) error) (err error) {
 	tools, err := lockTools(root)
 	if err != nil {
 		return err
@@ -110,7 +111,13 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() {
+		unlockErr := unlock()
+		if err == nil && unlockErr != nil {
+			unlockErr = xerrors.Wrap(unlockErr, misetoml.LockFile+" は置き換え済みで、排他の後始末に失敗しました")
+		}
+		err = xerrors.Join(err, unlockErr)
+	}()
 	dir, cleanup, err := workdir.Temp(parent, "mise-lock-")
 	if err != nil {
 		return xerrors.Wrap(err, parent)
@@ -183,11 +190,20 @@ func copyFile(src, dst string, required bool) ([]byte, error) {
 
 // lockExclusive は path を開いて排他の flock を取り、外す関数を返します。ほかが持っていれば errLockBusy です。
 // flock はプロセスが終われば外れるので、落ちたプロセスの残した印で止まりません。
-func lockExclusive(path string) (func(), error) {
+func lockExclusive(path string) (func() error, error) {
 	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, xerrors.Wrap(err, path)
 	}
+
+	return lockOpened(f, path)
+}
+
+// lockOpened は開いた f に排他の flock を取り、外す関数を返します。取れなければ f を閉じます。
+//
+// 外す関数は LOCK_UN を呼んでから閉じます。fork から exec までの間、子は fd の写しを持つので、閉じるだけでは
+// その間ほかが取れません。
+func lockOpened(f *os.File, path string) (func() error, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if xerrors.Is(err, syscall.EWOULDBLOCK) {
@@ -197,7 +213,11 @@ func lockExclusive(path string) (func(), error) {
 		return nil, xerrors.Wrap(err, path)
 	}
 
-	return func() { _ = f.Close() }, nil
+	return func() error {
+		unlockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+
+		return xerrors.Wrap(xerrors.Join(unlockErr, f.Close()), path)
+	}, nil
 }
 
 // unchanged は、path の中身が want のままかを確かめます。want が nil なら、path が無いままであることを確かめます。
@@ -282,6 +302,7 @@ var shortBackends = map[string]string{
 	"shellcheck":    "aqua:koalaman/shellcheck",
 	"go":            "core:go",
 	"node":          "core:node",
+	"python":        "core:python",
 }
 
 // unverifiedSources は、配布元が照合値を公開しないので mise.lock に照合値を持てない backend と、その理由です。
@@ -300,12 +321,12 @@ var checksumRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // 束ねます。
 type sourceTables struct {
 	short, unverified, githubOwners map[string]string
-	offGitHub                       map[string]offGitHubSource
+	dist                            map[string]distSource
 }
 
-var repoTables = sourceTables{short: shortBackends, offGitHub: offGitHubHosts, unverified: unverifiedSources, githubOwners: githubOwners}
+var repoTables = sourceTables{short: shortBackends, dist: distSources, unverified: unverifiedSources, githubOwners: githubOwners}
 
-// orphanEntries は、shortBackends・offGitHubHosts・unverifiedSources・githubOwners のうち、宣言のどの道具にも当たらない
+// orphanEntries は、shortBackends・distSources・unverifiedSources・githubOwners のうち、宣言のどの道具にも当たらない
 // エントリを名指します。消えた道具のエントリが残ると、同じ名前の道具が戻ったとき、照合値の免除などが黙って
 // 掛かります。
 func orphanEntries(tools []misetoml.Entry, locked []misetoml.LockEntry, tables sourceTables) []string {
@@ -338,7 +359,7 @@ func orphanEntries(tools []misetoml.Entry, locked []misetoml.LockEntry, tables s
 		name    string
 		entries []string
 	}{
-		{"offGitHubHosts", slices.Sorted(maps.Keys(tables.offGitHub))},
+		{"distSources", slices.Sorted(maps.Keys(tables.dist))},
 		{"unverifiedSources", slices.Sorted(maps.Keys(tables.unverified))},
 	} {
 		for _, b := range table.entries {
@@ -433,7 +454,7 @@ func checkURL(backend, version, raw string, tables sourceTables) string {
 	if !versionIn(u.Path, version) {
 		return "版 " + version + " を含みません"
 	}
-	if src, ok := tables.offGitHub[backend]; ok {
+	if src, ok := tables.dist[backend]; ok {
 		if u.Host != src.host || !slices.ContainsFunc(src.prefixes, func(p string) bool { return strings.HasPrefix(u.Path, p) }) {
 			return "配布元は " + src.host + strings.Join(src.prefixes, " か "+src.host) + " です"
 		}

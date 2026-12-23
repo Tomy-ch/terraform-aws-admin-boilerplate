@@ -736,72 +736,6 @@ func Test_ciPrepareStep(t *testing.T) {
 		})
 	}
 
-	// 手元の apply の入口。 v1.0.0 で削除: #141
-	t.Run("手元の入口は、呼び出し元が break-glass の role でなければ state を書かずに errLocalCaller で落ち、init しない", func(t *testing.T) {
-		t.Parallel()
-		f := newFlow(t, map[string]string{stepCallerIdentity + ".out": account + "\tarn:aws:sts::" + account + ":assumed-role/tabp-admin-ci-apply-identity/gha\n"})
-		err := prepare(f, "-mode", ciModeLocal)
-		require.ErrorIs(t, err, errLocalCaller)
-		assert.NoFileExists(t, f.state)
-		assert.NotContains(t, f.calls(), stepCIInit)
-		assert.NotContains(t, f.calls(), stepListAliases)
-		assert.Empty(t, readKnob(t, filepath.Dir(f.output), "output"))
-	})
-
-	t.Run("手元の入口は、break-glass の role なら出力の Bucket と key を求めずに state を書く", func(t *testing.T) {
-		t.Parallel()
-		f := newFlow(t, map[string]string{stepCallerIdentity + ".out": account + "\tarn:aws:sts::" + account + ":assumed-role/tabp-break-glass/owner\n"}, "GITHUB_RUN_ID=")
-		require.NoError(t, prepare(f, "-mode", ciModeLocal))
-		s, err := loadCIState(f.state)
-		require.NoError(t, err)
-		assert.Equal(t, ciModeLocal, s.Mode)
-		assert.Equal(t, account, s.Account)
-		assert.Empty(t, s.OutBucket)
-		assert.Empty(t, s.Key)
-		assert.False(t, s.Permissions)
-	})
-
-	// v1.0.0 で削除: #141
-	t.Run("手元の入口は、呼び出し元のアカウントで env の state Bucket を読めなければ state を書かずに errLocalAccount で落ち、init しない", func(t *testing.T) {
-		t.Parallel()
-		f := newFlow(t, map[string]string{
-			stepCallerIdentity + ".out": account + "\tarn:aws:sts::" + account + ":assumed-role/tabp-break-glass/owner\n",
-			stepBucketEncrypt + ".rc":   "254",
-		}, "GITHUB_RUN_ID=")
-		err := prepare(f, "-mode", ciModeLocal)
-		require.ErrorIs(t, err, errLocalAccount)
-		require.ErrorIs(t, err, errLocalAWS, "元の aws の失敗を連鎖に残す")
-		assert.Equal(t, 2, exitCode(err), "aws の一時の失敗と区別できないので判定（1）にしない")
-		assert.NoFileExists(t, f.state)
-		assert.NotContains(t, f.calls(), stepCIInit)
-	})
-
-	// v1.0.0 で削除: #141
-	t.Run("CI の入口は、state Bucket を読めない失敗を errLocalAccount にしない", func(t *testing.T) {
-		t.Parallel()
-		f := newFlow(t, map[string]string{stepBucketEncrypt + ".rc": "254"})
-		err := prepare(f)
-		require.Error(t, err)
-		require.NotErrorIs(t, err, errLocalAccount)
-	})
-
-	// v1.0.0 で削除: #141
-	t.Run("手元の入口は、メンバーの env でも、そのアカウントの env の state Bucket を引く", func(t *testing.T) {
-		t.Parallel()
-		f := newFlow(t, map[string]string{
-			stepCallerIdentity + ".out": account + "\tarn:aws:sts::" + account + ":assumed-role/tabp-break-glass/owner\n",
-			stepListAliases + ".out":    aliasesJSON(managedAlias, aliasEntry("alias/tabp-security-tfstate", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-tfstate", stateKeyID)),
-		}, "GITHUB_RUN_ID=")
-		require.NoError(t, os.MkdirAll(filepath.Join(f.base, "env", "security", "identity"), 0o700))
-		for name, text := range map[string]string{"backend.tf": backendOK, "providers.tf": providersOK} {
-			require.NoError(t, os.WriteFile(filepath.Join(f.base, "env", "security", "identity", name), []byte(text), 0o600))
-		}
-		require.NoError(t, prepare(f, "-mode", ciModeLocal, "-env", "security"))
-		assert.JSONEq(t, `{"Bucket":"tabp-security-tfstate-`+account+`-ap-northeast-1-an","ExpectedBucketOwner":"`+account+`"}`, readKnob(t, f.k, "encryption.log"))
-		_, err := loadCIState(f.state)
-		require.NoError(t, err)
-	})
-
 	t.Run("管理アカウントの identity root の plan の入口に昇格の経路の引数が無ければ、昇格でないとして通さない", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
@@ -1498,7 +1432,6 @@ func Test_closeRequired(t *testing.T) {
 		"identity root の apply":      {ciModeApply, "identity", "admin", true},
 		"管理アカウントの env を決められない apply": {ciModeApply, "identity", "", false},
 		"identity root の drift":      {ciModeDrift, "identity", "admin", false},
-		"identity root の local":      {ciModeLocal, "identity", "admin", false},
 		"workload root の plan":       {ciModePlan, "workload", "admin", false},
 		"workload root の apply":      {ciModeApply, "workload", "admin", false},
 	} {

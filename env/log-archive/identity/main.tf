@@ -21,8 +21,6 @@ module "state_backend" {
     unlock_identity = module.deployment_identity.unlock_identity_role_arn
     unlock          = module.deployment_identity.unlock_role_arn
   }
-  # v1.0.0 で削除: #141
-  break_glass_role_arn = local.break_glass_arn
 }
 
 module "deployment_identity" {

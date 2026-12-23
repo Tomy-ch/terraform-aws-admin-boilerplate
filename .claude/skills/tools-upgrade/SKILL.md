@@ -20,11 +20,11 @@ description: >-
 ## 窓がツールではなくバックエンドで決まる理由
 
 タグは別のコミットへ付け替えられるので、GitHub Release 経由のものは `pin-actions` / `pin-images` と
-同じ14日。パッケージレジストリ（go / npm）は公開された版が不変なので `go-cooldown` と同じ7日。
+同じ14日。パッケージレジストリ（go / npm / pypi）は公開された版が不変なので `go-cooldown` と同じ7日。
 
-**言語ランタイム（`core:` バックエンド）は受容したリスクとして除外されている。** 汚染された go や
-node の配布物は供給網の1リンクの失敗ではなく言語の信頼モデルの失敗であり、クールダウンでは守れない。
-`outdated` の「ランタイム除外 N 件」はこれである。
+**言語ランタイム（`core:go`・`core:node`・`core:python`）にもリリースの窓が掛かる。** 棚卸しの結果には含め、
+このスキルの更新候補からは外す。ランタイムを上げるときは、宣言を書き換える前に
+`make tool-cooldown-candidate` で候補を照らす（`scripts/README.md` の `tool-cooldown/` の行）。
 
 ## When to Use
 
@@ -35,7 +35,7 @@ node の配布物は供給網の1リンクの失敗ではなく言語の信頼�
 Do NOT use it for:
 
 - **Go のランタイム** — `/go-upgrade`。写しへの伝播（`scripts/go.mod` と Dockerfile）が違う
-- **node のランタイム** — 同じく `mise.toml` を直したら `make versions-apply` が要る
+- **node / python のランタイム** — 同じく `mise.toml` を直したら `make versions-apply` が要る
 - GitHub Actions / Docker image の固定 — `/actions-pin` / `/images-pin`
 - 勧告が名指しした1件の依存 — そちらは `go.mod` の話で、このスキルの対象ではない
 
@@ -54,6 +54,7 @@ Do NOT use it for:
 - `.github/tool-cooldown-bypass.toml` —— 理由と失効期限を書けるときだけ（ADR-0702 決定18）
 - `scripts/go.mod` / `docker/tools/Dockerfile` —— `make versions-apply` の出力としてのみ
 - `docker/tools/node/package.json` / `docker/tools/node/pnpm-workspace.yaml` / `docker/tools/node/pnpm-lock.yaml` —— `make versions-apply` と `make node-tools-lock` の出力としてのみ
+- `python/graphify.in` / `python/pylock.graphify.toml` —— `make versions-apply` と `make py-lock` の出力としてのみ
 
 **解除されないもの**: `AGENTS.md` / `LICENSE` / Accepted ADR の本文、生成物（*トリップワイヤ* 4）。
 
@@ -105,7 +106,7 @@ triage は報告のみで、宣言も bypass も窓も触らない。
 ❓ 上流を確認できず
   - <tool>: 理由
 
-除外（ランタイム）: go / node —— 窓では守れないため
+ランタイム（候補から外す）: go / node / python —— 上げるときは make tool-cooldown-candidate で照らす
 ```
 
 ### 4. `mise.toml` を直す
@@ -114,7 +115,7 @@ triage は報告のみで、宣言も bypass も窓も触らない。
 
 ### 5. 写しへ反映する
 
-`go` / `node` を上げたなら、写し（`scripts/go.mod`、`docker/tools/Dockerfile`）が追随する。
+`go` / `node` / `python` を上げたなら、写し（`scripts/go.mod`、`docker/tools/Dockerfile`）が追随する。
 
 ```sh
 make versions-apply
@@ -132,6 +133,18 @@ digest の貼り直しまで含めて持っている。
 make versions-apply
 make node-tools-lock
 make node-tools-lock-check
+```
+
+`pypi:` の道具（`pypi:graphifyy`）を上げたなら、版を `python/graphify.in` へ写し、lockfile を作り直す。
+`npm:` と同じく mise.toml のキーは版の宣言だけで、道具はその lockfile から入る（ADR-0503 決定1・17）。
+lockfile を作り直さないと、`make py-lock-check` が宣言とのずれで落ち、イメージのビルドと
+`RUNNER_MODE=host` の起動が同期で落ちる。推移的な依存の窓に捕まって `make py-lock` が落ちたら、
+窓が明けるのを待つ（窓から外す口は無い）。
+
+```sh
+make versions-apply
+make py-lock
+make py-lock-check
 ```
 
 ### 6. 検証
@@ -174,6 +187,7 @@ make go-test
 - [ ] `AskUserQuestion` で上げる集合を確定させ、承認されたものだけ書き換えた
 - [ ] ランタイムを上げたなら `make versions-apply` を走らせた（`go` は `/go-upgrade` へ回した）
 - [ ] `npm:` の道具を上げたなら `make versions-apply` と `make node-tools-lock` を走らせ、`make node-tools-lock-check` が通った
+- [ ] `pypi:` の道具を上げたなら `make versions-apply` と `make py-lock` を走らせ、`make py-lock-check` が通った
 - [ ] `tool-cooldown-audit` / `gate` / `versions-check` / `go-lint` / `go-test` を走らせ、出力を
       そのまま報告した
 - [ ] バイパスを書いたなら、理由と失効期限を書いた
