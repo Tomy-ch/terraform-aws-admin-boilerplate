@@ -1091,12 +1091,6 @@ output_specs := {
 	},
 }
 
-output_change(i, address) := c.rc if {
-	some c in lib.changes
-	c.rc.address == address
-	lib.in_root(c.path, i)
-}
-
 output_docs(i, kind) := output_docs_of[[ikey(i), kind]]
 
 output_docs_of[[ikey(i), kind]] := {r |
@@ -1108,15 +1102,27 @@ output_docs_of[[ikey(i), kind]] := {r |
 	some kind in object.keys(output_specs)
 }
 
-# Bucket と同じ plan で作る Bucket Policy の文書は、Bucket の ARN を持つので plan で決まらない（PLAN-SVB-00 の creating_policy、
-# PLAN-RPE-02 の created_together と同じ扱い）。その plan では文書を読まずに通し、文書が決まる plan で見る。
+# Bucket と同じ plan で作る Bucket Policy の文書は、Bucket の ARN を持つので plan で決まらない（PLAN-SVB-00 の creating_policy と
+# 同じ扱い）。その plan では文書を読まずに通し、文書が決まる plan で見る。Policy と Bucket の作成は同じ plan のファイルに在るものに限る。
 output_policy_pending(i, kind) if {
-	pol := output_change(i, at(output_specs[kind].policy, i))
-	object.get(object.get(pol.change, "after_unknown", {}), "policy", false) == true
-	"create" in output_change(i, at(output_specs[kind].bucket, i)).change.actions
+	some c in lib.changes
+	c.rc.address == at(output_specs[kind].policy, i)
+	lib.in_root(c.path, i)
+	object.get(object.get(c.rc.change, "after_unknown", {}), "policy", false) == true
+	some b in lib.changes
+	b.path == c.path
+	b.rc.address == at(output_specs[kind].bucket, i)
+	"create" in b.rc.change.actions
 }
 
-# 作成の plan では Bucket の ARN が決まらない。名前と、state Bucket の ARN の partition から組む。
+output_bucket_created(i, kind) if {
+	some c in lib.changes
+	c.rc.address == at(output_specs[kind].bucket, i)
+	lib.in_root(c.path, i)
+	"create" in c.rc.change.actions
+}
+
+# 作る Bucket の ARN は plan で決まらない。名前と、state Bucket の ARN の partition から組む。作らない Bucket の ARN は補わない。
 output_bucket_after(i, kind) := after(i, at(output_specs[kind].bucket, i))
 
 output_bucket_arn(i, kind) := a if {
@@ -1126,6 +1132,7 @@ output_bucket_arn(i, kind) := a if {
 
 output_bucket_arn(i, kind) := sprintf("arn:%s:s3:::%s", [split(bucket_arn(i), ":")[1], name]) if {
 	not is_string(object.get(output_bucket_after(i, kind), "arn", null))
+	output_bucket_created(i, kind)
 	name := object.get(output_bucket_after(i, kind), "bucket", null)
 	is_string(name)
 	is_string(bucket_arn(i))

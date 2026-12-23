@@ -1643,6 +1643,22 @@ test_violation_output_policy_pending_without_bucket_created if {
 	fixture.has(sprintf("[PLAN-SBW-00] plan の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません", [plan_output_policy]), messages_for(inp, decl))
 }
 
+# 作らない Bucket の ARN は名前から補わない。
+test_violation_output_bucket_arn_missing_without_create if {
+	inp := json.patch(input_with(valid_statements, valid_key_statements), [
+		{"op": "replace", "path": "/1/contents/resource_changes/4/change/after", "value": {"bucket": "tabp-admin-tfplan-x"}},
+		{"op": "replace", "path": "/1/contents/resource_changes/4/change/actions", "value": ["no-op"]},
+	])
+	fixture.has(sprintf("[PLAN-SBW-00] plan の出力の Bucket %q の ARN を入力から読めません", [plan_output_bucket]), messages_for(inp, decl))
+}
+
+# 別の plan のファイルでの Bucket の作成は、決まらない Bucket Policy の免除にならない。
+test_violation_output_policy_pending_bucket_created_elsewhere if {
+	base := json.patch(pending_policy(input_with(valid_statements, valid_key_statements), 6), [{"op": "replace", "path": "/1/contents/resource_changes/4/change/actions", "value": ["no-op"]}])
+	inp := json.patch(base, [{"op": "add", "path": "/0/contents/resource_changes/-", "value": change(plan_output_bucket, "aws_s3_bucket", {"arn": pb})}])
+	fixture.has(sprintf("[PLAN-SBW-00] plan の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません", [plan_output_policy]), messages_for(inp, decl))
+}
+
 # メンバーの instance の出力の Bucket の例外に、正規の instance の role を置けば、メンバーの instance として落ちる。
 test_violation_member_output_exceptions_admin_role if {
 	plan_statements := out_replace(plan_output_statements, 1, out_others(pb, ["ADMIN_PLAN", ai]))
