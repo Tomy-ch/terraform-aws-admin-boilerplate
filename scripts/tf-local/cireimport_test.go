@@ -319,6 +319,10 @@ func Test_reimportEnvs(t *testing.T) {
 		names := regexp.MustCompile(`(?m)^ci-reimport-[a-z-]+:$`).FindAllString(string(mk), -1)
 		assert.Len(t, names, len(envs)+len(identity), "ci.mk に、上の形で読めない入口がある")
 		assert.ElementsMatch(t, envs, reimportEnvs)
+		// identity root の段は宣言を読むので、CI_REIMPORT の targets と import の段は正本の宣言を渡す。
+		for _, stage := range []string{"ci-reimport-targets", "ci-reimport-import"} {
+			assert.Regexp(t, `(?m)^@\$\(call TF_LOCAL,`+stage+` -state "\$\(call CI_STATE,\$\(1\),\$\(2\)\)" -decl \$\(POLICY_PLAN_DECL\)\)$`, string(mk), stage)
+		}
 	})
 
 	t.Run("管理アカウントの identity root の workflow は、apply-identity の environment で、その入口だけをちょうど1回走らせる", func(t *testing.T) {

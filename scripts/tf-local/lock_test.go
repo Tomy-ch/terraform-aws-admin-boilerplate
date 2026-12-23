@@ -932,7 +932,8 @@ func Test_ciOperationsFor(t *testing.T) {
 
 	t.Run("untaint の lock は、管理アカウントの identity root でだけ古ければ消し、ほかの root では消さない", func(t *testing.T) {
 		t.Parallel()
-		body := strings.Replace(lockBody(lockID, "runner@fv-az1-2"), "OperationTypeApply", untaintOperation, 1)
+		// Operation の値は Terraform の command/untaint.go の字面を写す（定数の誤記を同じ定数で隠さない）。
+		body := strings.Replace(lockBody(lockID, "runner@fv-az1-2"), "OperationTypeApply", "untaint", 1)
 		meta := []byte(lockMeta(lockETagA, lockNow.Add(-time.Hour)))
 		_, err := lockStale("admin-identity", lockETagA, meta, []byte(body), lockNow)
 		require.NoError(t, err)

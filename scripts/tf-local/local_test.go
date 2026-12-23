@@ -109,6 +109,11 @@ func Test_command(t *testing.T) {
 		stepBPAStateRm:   {"terraform", "state", "rm"},
 		stepBPAImport:    {"terraform", "import"},
 		stepBPAShow:      {"terraform", "show", "-json", "-no-color"},
+		// 管理アカウントの identity root で taint を外す段（identity_recovery.go）。
+		stepIdentityUntaint:  {"terraform", "untaint"},
+		stepPermissionSet:    {"aws", "sso-admin", "describe-permission-set", "--cli-input-json", "file://input.json", "--output", "json"},
+		stepPermissionSetTag: {"aws", "sso-admin", "list-tags-for-resource", "--cli-input-json", "file://input.json", "--output", "json"},
+		stepKMSDescribeKey:   {"aws", "kms", "describe-key", "--cli-input-json", "file://input.json", "--output", "json"},
 	} {
 		t.Run(step, func(t *testing.T) {
 			t.Parallel()

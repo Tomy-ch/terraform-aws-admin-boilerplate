@@ -289,7 +289,7 @@ func permissionSetReady(describe, tags []byte, t identityTarget) error {
 		got[tag.Key] = tag.Value
 	}
 	for k, v := range t.Tags {
-		if got[k] != v {
+		if gv, ok := got[k]; !ok || gv != v {
 			// tag の名前と値は公開の面へ出さない。
 			return xerrors.Wrapf(errIdentityMismatch, "%s: tag", t.Label)
 		}
@@ -306,11 +306,12 @@ func keyReady(describe []byte, t identityTarget, account string) error {
 			AWSAccountID string  `json:"AWSAccountId"`
 			KeyState     string  `json:"KeyState"`
 			KeyManager   string  `json:"KeyManager"`
-			MultiRegion  bool    `json:"MultiRegion"`
+			MultiRegion  *bool   `json:"MultiRegion"`
 			DeletionDate *string `json:"DeletionDate"`
 		} `json:"KeyMetadata"`
 	}
-	if err := json.Unmarshal(describe, &out); err != nil || out.KeyMetadata == nil {
+	// MultiRegion の欠落を単一 region と読まない。
+	if err := json.Unmarshal(describe, &out); err != nil || out.KeyMetadata == nil || out.KeyMetadata.MultiRegion == nil {
 		return xerrors.Wrapf(errIdentityAWS, "%s の応答を読めません", t.Label)
 	}
 	m := out.KeyMetadata
@@ -321,7 +322,7 @@ func keyReady(describe []byte, t identityTarget, account string) error {
 	if m.KeyState != "Enabled" || m.DeletionDate != nil {
 		wrong = append(wrong, "状態")
 	}
-	if m.KeyManager != "CUSTOMER" || m.MultiRegion {
+	if m.KeyManager != "CUSTOMER" || *m.MultiRegion {
 		wrong = append(wrong, "種類")
 	}
 	if len(wrong) > 0 {

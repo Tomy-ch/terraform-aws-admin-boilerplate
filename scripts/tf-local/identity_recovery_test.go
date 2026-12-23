@@ -353,6 +353,13 @@ func Test_permissionSetReady(t *testing.T) {
 
 	target := identityTarget{Label: "permission set read_only", ID: idPSARN, Tags: map[string]string{"owner": "deployment-identity"}}
 
+	t.Run("state の tag の値が空なら、AWS にそのキーが空の値で在るときだけ通す", func(t *testing.T) {
+		t.Parallel()
+		empty := identityTarget{Label: "x", ID: idPSARN, Tags: map[string]string{"owner": ""}}
+		require.NoError(t, permissionSetReady([]byte(idDescribePS), []byte(`{"Tags":[{"Key":"owner","Value":""}]}`), empty))
+		require.ErrorIs(t, permissionSetReady([]byte(idDescribePS), []byte(`{"Tags":[]}`), empty), errIdentityMismatch)
+	})
+
 	t.Run("同じ ARN で読め、state の tag をすべて同じ値で持てば通す（AWS 側の余分な tag は見ない）", func(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, permissionSetReady([]byte(idDescribePS), []byte(idOwnerTag), target))
@@ -395,16 +402,18 @@ func Test_keyReady(t *testing.T) {
 		want  error
 		field string
 	}{
-		"別の鍵":             {idDescribeKey(strings.Replace(idKeyARN, "0123abcd", "ffffffff", 1), idMember, "Enabled", ""), errIdentityMismatch, "ARN"},
-		"別のアカウント":         {idDescribeKey(idKeyARN, account, "Enabled", ""), errIdentityMismatch, "ARN"},
-		"削除の予約":           {idDescribeKey(idKeyARN, idMember, "PendingDeletion", `,"DeletionDate":"2027-01-01T00:00:00Z"`), errIdentityMismatch, "状態"},
-		"無効":              {idDescribeKey(idKeyARN, idMember, "Disabled", ""), errIdentityMismatch, "状態"},
-		"作成の途中":           {idDescribeKey(idKeyARN, idMember, "Creating", ""), errIdentityMismatch, "状態"},
-		"有効だが削除の日付がある":    {idDescribeKey(idKeyARN, idMember, "Enabled", `,"DeletionDate":"2027-01-01T00:00:00Z"`), errIdentityMismatch, "状態"},
-		"AWS 管理の鍵":        {strings.Replace(idDescribeKey(idKeyARN, idMember, "Enabled", ""), "CUSTOMER", "AWS", 1), errIdentityMismatch, "種類"},
-		"複数 region の鍵":    {strings.Replace(idDescribeKey(idKeyARN, idMember, "Enabled", ""), `"MultiRegion":false`, `"MultiRegion":true`, 1), errIdentityMismatch, "種類"},
-		"JSON でない":        {"x", errIdentityAWS, ""},
-		"KeyMetadata が無い": {`{}`, errIdentityAWS, ""},
+		"別の鍵":                {idDescribeKey(strings.Replace(idKeyARN, "0123abcd", "ffffffff", 1), idMember, "Enabled", ""), errIdentityMismatch, "ARN"},
+		"別のアカウント":            {idDescribeKey(idKeyARN, account, "Enabled", ""), errIdentityMismatch, "ARN"},
+		"削除の予約":              {idDescribeKey(idKeyARN, idMember, "PendingDeletion", `,"DeletionDate":"2027-01-01T00:00:00Z"`), errIdentityMismatch, "状態"},
+		"無効":                 {idDescribeKey(idKeyARN, idMember, "Disabled", ""), errIdentityMismatch, "状態"},
+		"作成の途中":              {idDescribeKey(idKeyARN, idMember, "Creating", ""), errIdentityMismatch, "状態"},
+		"有効だが削除の日付がある":       {idDescribeKey(idKeyARN, idMember, "Enabled", `,"DeletionDate":"2027-01-01T00:00:00Z"`), errIdentityMismatch, "状態"},
+		"AWS 管理の鍵":           {strings.Replace(idDescribeKey(idKeyARN, idMember, "Enabled", ""), "CUSTOMER", "AWS", 1), errIdentityMismatch, "種類"},
+		"複数 region の鍵":       {strings.Replace(idDescribeKey(idKeyARN, idMember, "Enabled", ""), `"MultiRegion":false`, `"MultiRegion":true`, 1), errIdentityMismatch, "種類"},
+		"JSON でない":           {"x", errIdentityAWS, ""},
+		"MultiRegion が欠ける":   {strings.Replace(idDescribeKey(idKeyARN, idMember, "Enabled", ""), `,"MultiRegion":false`, "", 1), errIdentityAWS, ""},
+		"MultiRegion が null": {strings.Replace(idDescribeKey(idKeyARN, idMember, "Enabled", ""), `"MultiRegion":false`, `"MultiRegion":null`, 1), errIdentityAWS, ""},
+		"KeyMetadata が無い":    {`{}`, errIdentityAWS, ""},
 	} {
 		t.Run(name+"なら止める", func(t *testing.T) {
 			t.Parallel()
@@ -518,8 +527,13 @@ func Test_identityRecoveryFlow(t *testing.T) {
 				"permission set read_only: taint を外しました", "dev の state の鍵: taint は無く、確かめた実体を指しています"} {
 				assert.Contains(t, out, want)
 			}
-			assert.NotContains(t, out, "ssoins-")
-			assert.NotContains(t, out, idMember)
+			public := out + f.d.stderr.(*bytes.Buffer).String()
+			for _, secret := range []string{"deployment-identity", "ssoins-", idMember, "0123abcd"} {
+				assert.NotContains(t, public, secret)
+			}
+			for _, c := range f.callsOf(stepPermissionSetTag) {
+				assert.Contains(t, c, "profile=tabp-admin-ci-apply-identity region=ap-northeast-1")
+			}
 			assert.Empty(t, f.callsOf(stepBPADescribe))
 		})
 
@@ -578,10 +592,17 @@ func Test_identityRecoveryFlow(t *testing.T) {
 		t.Run("管理アカウント自身の鍵は、引き受けずに止める", func(t *testing.T) {
 			t.Parallel()
 			own := strings.Replace(idKeyARN, idMember, account, 1)
-			raw := idShow(t, map[string]map[string]any{idStateKey: idKeyValues(own)}, idStateKey)
+			// 組織の dev のアカウントも管理アカウントに揃え、targets の段を通してから check の段の拒否に当てる。
+			raw := bpaShow(t, map[string]map[string]any{
+				fmt.Sprintf(permissionSetFormat, idAccounts, "dev"): {"id": account},
+				idStateKey: idKeyValues(own),
+			}, idStateKey)
 			f, decl := newIdentityFlow(t, map[string]string{stepBPAShow + ".1.out": raw})
 			require.ErrorIs(t, f.identitySteps(decl), errIdentityState)
+			require.NoError(t, f.errs["ci-reimport-targets"])
+			require.ErrorIs(t, f.errs["ci-reimport-check"], errIdentityState)
 			assert.Empty(t, f.callsOf(stepKMSDescribeKey))
+			assert.Empty(t, f.knob("untaint.log"))
 		})
 
 		t.Run("確かめた後に taint が変われば、untaint せずに止める", func(t *testing.T) {
@@ -601,6 +622,39 @@ func Test_identityRecoveryFlow(t *testing.T) {
 			f, decl := newIdentityFlow(t, map[string]string{stepBPAShow + ".2.out": swapped})
 			require.ErrorIs(t, f.identitySteps(decl), errBPAMoved)
 			assert.Empty(t, f.knob("untaint.log"))
+		})
+
+		for name, c := range map[string]struct {
+			knobs map[string]string
+			stage string
+			want  error
+		}{
+			"targets の段で state を読めない":          {map[string]string{stepBPAShow + ".1.rc": "1"}, "ci-reimport-targets", errBPATerraform},
+			"targets の段で state を JSON として読めない": {map[string]string{stepBPAShow + ".1.out": "not json"}, "ci-reimport-targets", errBPAShow},
+			"import の段で state を読み直せない":         {map[string]string{stepBPAShow + ".2.rc": "1"}, "ci-reimport-import", errBPATerraform},
+			"import の段で読み直した state が JSON でない": {map[string]string{stepBPAShow + ".2.out": "not json"}, "ci-reimport-import", errBPAShow},
+			"show の段で state を読めない":             {map[string]string{stepBPAShow + ".3.rc": "1"}, "ci-reimport-show", errBPATerraform},
+		} {
+			t.Run(name+"なら、その段で止まり、それより前なら untaint しない", func(t *testing.T) {
+				t.Parallel()
+				f, decl := newIdentityFlow(t, c.knobs)
+				require.ErrorIs(t, f.identitySteps(decl), c.want)
+				require.ErrorIs(t, f.errs[c.stage], c.want)
+				if c.stage != "ci-reimport-show" {
+					assert.Empty(t, f.knob("untaint.log"))
+				}
+			})
+		}
+
+		t.Run("照合が失敗しても、公開の出力と返す文に ARN・アカウント・tag の値を出さない", func(t *testing.T) {
+			t.Parallel()
+			f, decl := newIdentityFlow(t, map[string]string{stepPermissionSetTag + ".out": `{"Tags":[{"Key":"owner","Value":"other"}]}`})
+			err := f.identitySteps(decl)
+			require.ErrorIs(t, err, errIdentityMismatch)
+			public := f.stdout.String() + f.d.stderr.(*bytes.Buffer).String() + err.Error()
+			for _, secret := range []string{"deployment-identity", "ssoins-", idMember, "0123abcd"} {
+				assert.NotContains(t, public, secret)
+			}
 		})
 
 		t.Run("untaint が落ちれば、残りを外さずに止める", func(t *testing.T) {
