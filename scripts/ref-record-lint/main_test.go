@@ -1246,6 +1246,27 @@ func Test_checkFollowups(t *testing.T) {
 		assert.Contains(t, err.Error(), "候補にだけ在る行")
 	})
 
+	t.Run("番兵: run でも件数の食い違いで止め、候補の行を名指す", func(t *testing.T) {
+		t.Parallel()
+		files := validTree()
+		files["usecases/a/README.md"] = readmeWith(validSection + "\n1234567890. " + validFollowup + "\n")
+		root, tracked := buildTree(t, files)
+		var out bytes.Buffer
+		err := run([]string{"-root", root}, &out, fixedLister(tracked, nil))
+		require.ErrorIs(t, err, errCountMismatch)
+		assert.Contains(t, err.Error(), "候補にだけ在る行: [22]")
+	})
+
+	t.Run("違反: 節がファイルの末尾で終わるとき、末尾のフェンスも置き場の検査に入る", func(t *testing.T) {
+		t.Parallel()
+		content := "# x\n\n" + validSection + "\n" + validFollowup + "\n\n```text\nx\n```"
+		got, err := checkReadme("R.md", []byte(content))
+		require.NoError(t, err)
+		require.Len(t, got, 3)
+		n := lineOf(t, content, "```text")
+		assert.Equal(t, n, strconv.Itoa(got[0].Line))
+	})
+
 	t.Run("番兵: 正しい行と並んでも、拾い損ねた候補で止める", func(t *testing.T) {
 		t.Parallel()
 		_, err := checkReadme("R.md", []byte(readmeWith(validSection+"\n1234567890. "+validFollowup+"\n\n"+validFollowup+"\n")))
@@ -1526,6 +1547,11 @@ func Test_lineDiff(t *testing.T) {
 		assert.Empty(t, lineDiff(map[int]bool{3: true}, map[int]bool{3: true}))
 	})
 
+	t.Run("同じ数でも行が違えば両側を名指す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "候補にだけ在る行: [2]、形でだけ拾った行: [3]", lineDiff(map[int]bool{1: true, 2: true}, map[int]bool{1: true, 3: true}))
+	})
+
 	t.Run("両側の片方にだけ在る行を番号の順に名指す", func(t *testing.T) {
 		t.Parallel()
 		got := lineDiff(map[int]bool{9: true, 2: true, 5: true}, map[int]bool{5: true, 7: true})
@@ -1545,6 +1571,13 @@ func Test_parseFollowup(t *testing.T) {
 		assert.Equal(t, [5]string{"3", "1", "1", "1", "0"}, f.counts)
 	})
 
+	t.Run("読点の直後でない欄の名前は値の一部にする", func(t *testing.T) {
+		t.Parallel()
+		f, ok := parseFollowup("追従レビュー: 2026-12-01（契機: 範囲: 再確認、範囲: 全項目、読んだ版: Provider 7.1.0）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0")
+		require.True(t, ok)
+		assert.Equal(t, [3]string{"範囲: 再確認", "全項目", "Provider 7.1.0"}, f.meta)
+	})
+
 	t.Run("括弧の中の区切りの字面は欄の中身にする", func(t *testing.T) {
 		t.Parallel()
 		f, ok := parseFollowup("追従レビュー: 2026-12-01（契機: a（b、範囲: c）、範囲: d、e、読んだ版: Provider 1.2.3）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0（x・未判定 9）・未判定 0")
@@ -1554,11 +1587,12 @@ func Test_parseFollowup(t *testing.T) {
 	})
 
 	for name, text := range map[string]string{
-		"ラベルが無い":       "x",
+		"ラベルが無い":       strings.TrimPrefix(validFollowup, followupLabel+": "),
 		"日付が短い":        "追従レビュー: 2026",
 		"括弧が開かない":      "追従レビュー: 2026-12-01 契機: a",
 		"括弧が閉じない":      "追従レビュー: 2026-12-01（契機: a、範囲: b、読んだ版: c",
-		"括弧の後ろの区切りが無い": "追従レビュー: 2026-12-01（契機: a、範囲: b、読んだ版: c）対象 1",
+		"括弧の後ろの区切りが無い": strings.Replace(validFollowup, "取得）: 対象", "取得）対象", 1),
+		"契機が重なる":       "追従レビュー: 2026-12-01（契機: 、契機: 年1回、範囲: 全項目、読んだ版: Provider 7.1.0）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0",
 		"契機が先頭に無い":     "追従レビュー: 2026-12-01（範囲: b、契機: a、読んだ版: c）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0",
 		"読んだ版が無い":      "追従レビュー: 2026-12-01（契機: a、範囲: b）: 対象 1・差異なし 1・逸脱宣言あり 0・差異あり 0・未判定 0",
 		"件数の名前の順が違う":   "追従レビュー: 2026-12-01（契機: a、範囲: b、読んだ版: c）: 対象 1・逸脱宣言あり 0・差異なし 1・差異あり 0・未判定 0",

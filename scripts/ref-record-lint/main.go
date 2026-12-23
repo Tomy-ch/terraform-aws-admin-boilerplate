@@ -731,27 +731,30 @@ func parseFollowup(text string) (followupFields, bool) {
 	if !ok {
 		return f, false
 	}
-	labels := []string{followupMetaNames[1] + ": ", followupMetaNames[2] + ": "}
+	// 欄の名前は、括弧の外の `、` の直後でだけ読む。最初の断片は契機の値で、その中の `範囲: ` は値の一部である。
+	all := []string{followupMetaNames[0] + ": ", followupMetaNames[1] + ": ", followupMetaNames[2] + ": "}
 	idx := 0
 	for i, part := range splitOutside(metaText, "、") {
-		if idx < len(labels) {
-			if v, found := strings.CutPrefix(part, labels[idx]); found {
-				idx++
-				f.meta[idx] = v
-				continue
+		if i > 0 {
+			label := ""
+			for _, l := range all {
+				if strings.HasPrefix(part, l) {
+					label = l
+				}
 			}
-		}
-		for _, l := range labels {
-			if strings.HasPrefix(part, l) {
+			switch {
+			case label != "" && idx+1 < len(all) && label == all[idx+1]:
+				idx++
+				f.meta[idx] = strings.TrimPrefix(part, label)
+				continue
+			case label != "":
 				return f, false
 			}
-		}
-		if i > 0 {
 			f.meta[idx] += "、"
 		}
 		f.meta[idx] += part
 	}
-	if idx != len(labels) {
+	if idx != len(all)-1 {
 		return f, false
 	}
 
