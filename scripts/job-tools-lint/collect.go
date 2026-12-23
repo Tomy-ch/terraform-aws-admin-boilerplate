@@ -31,11 +31,15 @@ type needs struct {
 	MiseWhere []string
 	// GoTest は、go test を起動することを表します。テストが起動する本物の道具は testNeeds が導く。
 	GoTest bool
-	// Built は、go -C scripts build で tmp/bin にビルドした道具です。
-	Built map[string]bool
+	// Built は、tmp/bin にビルドした道具です。runner.mk の形（一時ディレクトリへの go -C scripts build と、tmp/bin/<道具>
+	// への mv -f）の組で数える。staged は、一時ディレクトリへビルドして、まだ tmp/bin へ置き換えていない道具です。
+	Built  map[string]bool
+	staged map[string]bool
 }
 
-func newNeeds() *needs { return &needs{Names: map[string]bool{}, Built: map[string]bool{}} }
+func newNeeds() *needs {
+	return &needs{Names: map[string]bool{}, Built: map[string]bool{}, staged: map[string]bool{}}
+}
 
 // shellBuiltins は、shell の組み込みと予約の、起動に数えない名前です。eval と source は中身を読めないので落とす。
 var shellBuiltins = []string{
@@ -124,22 +128,37 @@ func collectCall(c shCall, n *needs, pathBin bool) error {
 		n.GoTest = true
 	}
 	if t, ok := goBuild(c); ok {
+		n.staged[t] = true
+	}
+	if t, ok := installBin(c); ok && n.staged[t] {
 		n.Built[t] = true
 	}
 	return nil
 }
 
-// goBuild は、go -C scripts build -o <出力> ./<道具> の形で、出力が tmp/bin/<道具> なら、道具の名前を返します。
+// goBuild は、go -C scripts build -o <出力> ./<道具> の形で、出力が字面で決まらない（runner.mk が mktemp -d で作った
+// 一時ディレクトリの下）なら、道具の名前を返します。
 func goBuild(c shCall) (string, bool) {
 	w := c.Words
-	if len(w) != 7 || w[1] != "-C" || w[2] != "scripts" || w[3] != "build" || w[4] != "-o" || !strings.HasPrefix(w[6], "./") {
+	if len(w) != 7 || w[0] != "go" || w[1] != "-C" || w[2] != "scripts" || w[3] != "build" || w[4] != "-o" || c.Literal[5] ||
+		!strings.HasPrefix(w[6], "./") {
 		return "", false
 	}
-	tool := strings.TrimPrefix(w[6], "./")
-	if path.Clean(strings.TrimPrefix(w[5], "$PWD/")) != scriptBinDir+"/"+tool {
+	return strings.TrimPrefix(w[6], "./"), true
+}
+
+// installBin は、mv -f <一時の出力> <tmp/bin/<道具>> の形で、置き換える元が字面で決まらず、先が tmp/bin の直下なら、
+// 道具の名前を返します。
+func installBin(c shCall) (string, bool) {
+	w := c.Words
+	if len(w) != 4 || w[0] != "mv" || w[1] != "-f" || c.Literal[2] || !c.Literal[3] {
 		return "", false
 	}
-	return tool, true
+	p := path.Clean(strings.TrimPrefix(w[3], "$PWD/"))
+	if path.Dir(p) != scriptBinDir {
+		return "", false
+	}
+	return path.Base(p), true
 }
 
 // collectShC は、sh -c '<本文>' [$0 [引数...]] の本文を、$0 と位置引数を外側の引数に束ねて読みます。
