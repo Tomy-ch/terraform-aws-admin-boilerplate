@@ -454,6 +454,8 @@ func Test_lockOpened(t *testing.T) {
 		p := filepath.Join(t.TempDir(), "a.lock")
 		f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600)
 		require.NoError(t, err)
+		// 途中で落ちたときに残さない。外す関数が先に閉じていれば、この Close の失敗は捨ててよい。
+		t.Cleanup(func() { _ = f.Close() })
 
 		return f, p
 	}
@@ -467,9 +469,14 @@ func Test_lockOpened(t *testing.T) {
 		child := exec.CommandContext(t.Context(), "sleep", "60")
 		child.ExtraFiles = []*os.File{f}
 		require.NoError(t, child.Start())
+		exited := make(chan struct{})
+		go func() {
+			_ = child.Wait()
+			close(exited)
+		}()
 		t.Cleanup(func() {
 			_ = child.Process.Kill()
-			_ = child.Wait()
+			<-exited
 		})
 
 		require.NoError(t, unlock())
@@ -477,6 +484,11 @@ func Test_lockOpened(t *testing.T) {
 
 		require.NoError(t, err, "子が写しを持っていても、外した直後に取れる")
 		require.NoError(t, again())
+		select {
+		case <-exited:
+			t.Fatal("取り直す前に子が終わっていて、写しを持つ形を作れていない")
+		default:
+		}
 	})
 
 	t.Run("ほかが持っていれば errLockBusy で、f を閉じる", func(t *testing.T) {
@@ -487,6 +499,7 @@ func Test_lockOpened(t *testing.T) {
 		t.Cleanup(func() { assert.NoError(t, unlock()) })
 		g, err := os.OpenFile(p, os.O_RDWR, 0o600)
 		require.NoError(t, err)
+		t.Cleanup(func() { _ = g.Close() })
 
 		_, err = lockOpened(g, p)
 
