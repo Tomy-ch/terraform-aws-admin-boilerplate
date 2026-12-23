@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -59,7 +60,7 @@ func testEnv(dir, id, stdin string) (env, *bytes.Buffer, *bytes.Buffer) {
 	var out, errb bytes.Buffer
 
 	return env{
-		stdin: strings.NewReader(stdin), stdout: &out, stderr: &errb, toplevel: notTree, buildID: id,
+		stdin: strings.NewReader(stdin), stdout: &out, stderr: &errb, lookup: func(context.Context) func(string) (string, error) { return notTree }, buildID: id,
 		getenv: func(k string) string {
 			if k == "CLAUDE_PROJECT_DIR" {
 				return dir
@@ -108,6 +109,7 @@ func Test_main(t *testing.T) {
 		{name: "目印を含む make の deny も 2", stdin: payload(dir, "make tag-"+marker), args: guardArgs, code: exitDeny},
 		{name: "ask に当たれば 0 で ask の JSON", stdin: payload(dir, "aws s3 ls "+marker), args: guardArgs, code: exitOK, ask: true},
 		{name: "当たらなければ 0", stdin: payload(dir, "git status "+marker), args: guardArgs, code: exitOK},
+		{name: "Bash でない道具は、event に要る欄を見る前に 0", stdin: `{"tool_name":"Read"}`, args: guardArgs, code: exitOK},
 		{name: "Bash でない道具は 0", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"` + marker + `"}}`, args: guardArgs, code: exitOK},
 		{name: "shell として読めず、監視する道具の名前を含めば 2", stdin: payload(dir, `terraform apply "`+marker), args: guardArgs, code: exitDeny},
 		{name: "shell として読めず、含まなければ 0", stdin: payload(dir, `echo "`+marker), args: guardArgs, code: exitOK},
@@ -354,6 +356,39 @@ func Test_runIdentity(t *testing.T) {
 	})
 }
 
+func Test_newGitLookup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じディレクトリは1度だけ問い、結果を使い回す", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", dir).Run())
+			lookup := newGitLookup(t.Context())
+			first, err := lookup(dir)
+			require.NoError(t, err)
+			testenv.RemoveUnder(t, dir, ".git")
+			second, err := lookup(dir)
+			require.NoError(t, err)
+			assert.Equal(t, first, second)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限を過ぎていれば errNoToplevel", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			_, err := newGitLookup(ctx)(t.TempDir())
+			require.ErrorIs(t, err, errNoToplevel)
+		})
+	})
+}
+
 func Test_gitToplevel(t *testing.T) {
 	t.Parallel()
 
@@ -363,11 +398,10 @@ func Test_gitToplevel(t *testing.T) {
 		t.Run("作業ツリーの中なら直下を返す", func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			init := exec.CommandContext(t.Context(), "git", "init", "-q", dir)
-			require.NoError(t, init.Run())
+			require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", dir).Run())
 			sub := filepath.Join(dir, "a", "b")
 			require.NoError(t, os.MkdirAll(sub, 0o750))
-			got, err := gitToplevel(sub)
+			got, err := gitToplevel(t.Context(), os.Environ(), sub)
 			require.NoError(t, err)
 			want, err := filepath.EvalSymlinks(dir)
 			require.NoError(t, err)
@@ -380,9 +414,13 @@ func Test_gitToplevel(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("作業ツリーの外なら errNoToplevel", func(t *testing.T) {
+		t.Run("作業ツリーの外か、期限を過ぎていれば errNoToplevel", func(t *testing.T) {
 			t.Parallel()
-			_, err := gitToplevel(filepath.Join(t.TempDir(), "missing"))
+			_, err := gitToplevel(t.Context(), os.Environ(), filepath.Join(t.TempDir(), "missing"))
+			require.ErrorIs(t, err, errNoToplevel)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			_, err = gitToplevel(ctx, os.Environ(), t.TempDir())
 			require.ErrorIs(t, err, errNoToplevel)
 		})
 	})

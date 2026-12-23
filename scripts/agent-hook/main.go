@@ -44,8 +44,11 @@ const (
 	msgInternal = "agent-hook: 内部の誤り"
 )
 
-// gitTimeout は、木の直下を問う git の期限。
-const gitTimeout = 5 * time.Second
+// errNoToplevel は、ディレクトリが git の作業ツリーの中に無いこと。
+var errNoToplevel = xerrors.New("git の作業ツリーの直下を取れません")
+
+// hookDeadline は、command-guard の全体の期限。hook の表の timeout（10 秒）より短くし、起動する git にも渡す。
+const hookDeadline = 8 * time.Second
 
 // env は、下位コマンドが読む外界。
 type env struct {
@@ -53,8 +56,8 @@ type env struct {
 	stdout io.Writer
 	stderr io.Writer
 	getenv func(string) string
-	// toplevel は、ディレクトリの git の木の直下を返す。
-	toplevel func(dir string) (string, error)
+	// lookup は、ctx の期限の中でディレクトリの git の木の直下を返す関数を作る。
+	lookup func(ctx context.Context) func(dir string) (string, error)
 	// buildID は、binary に埋め込んだ入力の hash。
 	buildID string
 }
@@ -73,7 +76,7 @@ var handlers = map[string]handler{
 
 func main() {
 	os.Exit(execute(os.Args[1:], env{
-		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, toplevel: gitToplevel, buildID: buildID,
+		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, lookup: newGitLookup, buildID: buildID,
 	}))
 }
 
@@ -129,13 +132,31 @@ func runCommandGuard(args []string, p hookpayload.Payload, e env) int {
 
 		return exitError
 	}
+	switch p.ToolName {
+	case "":
+		fmt.Fprintln(e.stderr, msgPayload)
+
+		return exitError
+	case "Bash":
+	default:
+		return exitOK
+	}
+	command, err := p.BashCommand()
+	if err != nil || p.RequireTool() != nil {
+		fmt.Fprintln(e.stderr, msgPayload)
+
+		return exitError
+	}
 	project := e.getenv("CLAUDE_PROJECT_DIR")
 	if project == "" {
 		fmt.Fprintln(e.stderr, msgProject)
 
 		return exitError
 	}
-	if top, err := e.toplevel(project); err == nil {
+	ctx, cancel := context.WithTimeout(context.Background(), hookDeadline)
+	defer cancel()
+	toplevel := e.lookup(ctx)
+	if top, err := toplevel(project); err == nil {
 		project = top
 	}
 	if checkIdentity(project, e.buildID) != nil {
@@ -148,20 +169,11 @@ func runCommandGuard(args []string, p hookpayload.Payload, e env) int {
 
 		return exitError
 	}
-	if p.ToolName != "Bash" {
-		return exitOK
-	}
-	command, err := p.BashCommand()
-	if err != nil {
-		fmt.Fprintln(e.stderr, msgPayload)
-
-		return exitError
-	}
-	tree, err := e.toplevel(p.Cwd)
+	tree, err := toplevel(p.Cwd)
 	if err != nil {
 		tree = ""
 	}
-	dec := guard{project: project, tree: tree, cwd: p.Cwd, toplevel: e.toplevel}.decide(command, p.Cwd)
+	dec := guard{project: project, tree: tree, cwd: p.Cwd, toplevel: toplevel}.decide(command, p.Cwd)
 
 	return report(dec, e)
 }
@@ -211,17 +223,41 @@ func runIdentity(args []string, _ hookpayload.Payload, e env) int {
 	return exitOK
 }
 
-// errNoToplevel は、ディレクトリが git の作業ツリーの中に無いこと。
-var errNoToplevel = xerrors.New("git の作業ツリーの直下を取れません")
+// lookupResult は、1つのディレクトリへの問い合わせの結果。
+type lookupResult struct {
+	top string
+	err error
+}
 
-// gitToplevel は、dir の git の作業ツリーの直下を返します。git は外側のリポジトリから切り離した env で起動する。
-func gitToplevel(dir string) (string, error) {
-	environ, err := gitenv.Env(os.Environ())
-	if err != nil {
-		return "", xerrors.Wrap(errNoToplevel, "env")
+// newGitLookup は、ctx の期限の中で、ディレクトリの git の作業ツリーの直下を問う関数を返します。git へ渡す env は1度だけ
+// 作り、同じディレクトリは1度だけ問う。
+func newGitLookup(ctx context.Context) func(dir string) (string, error) {
+	var environ []string
+	var envErr error
+	envDone := false
+	cache := map[string]lookupResult{}
+
+	return func(dir string) (string, error) {
+		if r, ok := cache[dir]; ok {
+			return r.top, r.err
+		}
+		if !envDone {
+			environ, envErr = gitenv.EnvContext(ctx, os.Environ())
+			envDone = true
+		}
+		r := lookupResult{err: errNoToplevel}
+		if envErr == nil {
+			r.top, r.err = gitToplevel(ctx, environ, dir)
+		}
+		cache[dir] = r
+
+		return r.top, r.err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-	defer cancel()
+}
+
+// gitToplevel は、dir の git の作業ツリーの直下を返します。git は environ（外側のリポジトリから切り離した env）と ctx の
+// 期限で起動する。
+func gitToplevel(ctx context.Context, environ []string, dir string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel")
 	cmd.Dir = dir
 	cmd.Env = environ

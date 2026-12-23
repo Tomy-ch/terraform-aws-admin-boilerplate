@@ -8,8 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"mvdan.cc/sh/v3/syntax"
 
 	"terraform-aws-boilerplate/scripts/lib/agentrules"
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 // ws は、空白で分けた語の並び。`$` で始まる語は字面で決まらない語にし、prefix は `$` の前まで。
@@ -44,9 +46,10 @@ func Test_parseShell(t *testing.T) {
 
 		t.Run("bash として読む", func(t *testing.T) {
 			t.Parallel()
-			calls, ok := parseShell("a && b")
+			calls, file, ok := parseShell("a && b")
 			assert.True(t, ok)
 			assert.Len(t, calls, 2)
+			assert.Len(t, file.Stmts, 1)
 		})
 	})
 
@@ -55,7 +58,7 @@ func Test_parseShell(t *testing.T) {
 
 		t.Run("bash でも zsh でも読めなければ ok が false", func(t *testing.T) {
 			t.Parallel()
-			_, ok := parseShell(`echo "`)
+			_, _, ok := parseShell(`echo "`)
 			assert.False(t, ok)
 		})
 	})
@@ -93,9 +96,21 @@ func Test_guard_calls(t *testing.T) {
 		t.Run("起動のうち強い方を返し、前置きの代入を make へ渡す", func(t *testing.T) {
 			t.Parallel()
 			_, g := sGuard(t)
-			calls, ok := parseShell("terraform state list; IDS=1 make setup-organization-baseline-member-accounts-check")
+			src := "terraform state list; IDS=1 make setup-organization-baseline-member-accounts-check"
+			calls, file, ok := parseShell(src)
 			require.True(t, ok)
-			assert.Equal(t, decMakeUnmask, g.calls(calls, g.cwd, 0))
+			assert.Equal(t, decMakeUnmask, g.calls(calls, cwdMap(file, g.cwd), 0))
+		})
+
+		t.Run("$PWD は起動の走るディレクトリで解き、決まらなければ字面で決まらない語にする", func(t *testing.T) {
+			t.Parallel()
+			root, g := sGuard(t)
+			calls, file, ok := parseShell(`make -C "$PWD/../T" lint; cd "$X"; make -C "$PWD" lint`)
+			require.True(t, ok)
+			dirs := cwdMap(file, g.cwd)
+			assert.Equal(t, decMakeDeny, g.calls(calls[:1], dirs, 0))
+			assert.Equal(t, decMakeUnknown, g.calls(calls[2:], dirs, 0))
+			_ = root
 		})
 	})
 }
@@ -162,11 +177,20 @@ func Test_guard_judge(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("木の branches.json が読めなければ ask", func(t *testing.T) {
+		t.Run("木の branches.json が読めなければ、宣言を要る行だけが ask で、ほかの行はそのまま", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)
 			require.NoError(t, os.WriteFile(filepath.Join(root, "S", ".github", "settings", "branches.json"), []byte("{"), 0o600))
-			assert.Equal(t, decTree, g.judge("gh", ws("pr view"), g.cwd))
+			assert.Equal(t, agentrules.None, g.judge("gh", ws("pr view"), g.cwd).Verdict)
+			assert.Equal(t, agentrules.Ask, g.judge("git", ws("push origin main"), g.cwd).Verdict)
+			assert.Equal(t, agentrules.Deny, g.judge("git", ws("push -f origin x"), g.cwd).Verdict)
+		})
+
+		t.Run("走るディレクトリが決まらなければ、宣言を要る行だけが ask", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			assert.Equal(t, agentrules.Ask, g.judge("git", ws("push origin x"), "").Verdict)
+			assert.Equal(t, agentrules.Deny, g.judge("git", ws("rebase main"), "").Verdict)
 		})
 	})
 }
@@ -216,6 +240,33 @@ func Test_guard_branches(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("木が宣言を持てば、読めなくても S へ戻らない", func(t *testing.T) {
+			t.Parallel()
+			root, g := sGuard(t)
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "T", ".github", "settings", "branches.json"), 0o750))
+			_, ok := g.branches(filepath.Join(root, "T"))
+			assert.False(t, ok)
+		})
+
+		t.Run("在るかを確かめられなければ ok が false", func(t *testing.T) {
+			t.Parallel()
+			testenv.RequireNonRoot(t, "特権実行では読めないディレクトリも読めるため検証できない")
+			root, g := sGuard(t)
+			gh := filepath.Join(root, "T", ".github")
+			require.NoError(t, os.MkdirAll(gh, 0o750))
+			require.NoError(t, os.Chmod(gh, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(gh, 0o750) })
+			_, ok := g.branches(filepath.Join(root, "T"))
+			assert.False(t, ok)
+		})
+
+		t.Run("ディレクトリが決まらなければ ok が false", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			_, ok := g.branches("")
+			assert.False(t, ok)
+		})
+
 		t.Run("在るが読めなければ ok が false", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)
@@ -234,7 +285,7 @@ func Test_toArgs(t *testing.T) {
 
 		t.Run("語と字面かを写す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []agentrules.Arg{{Text: "a", Literal: true}, {Text: "", Literal: false}}, toArgs(ws("a $B")))
+			assert.Equal(t, []agentrules.Arg{{Text: "a", Literal: true, Prefix: "a"}, {Prefix: "-x="}}, toArgs(ws("a -x=$B")))
 		})
 	})
 }
@@ -249,6 +300,8 @@ func Test_joinDir(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "/w/T", joinDir("/w/S", "../T"))
 			assert.Equal(t, "/x", joinDir("/w", "/x/"))
+			assert.Equal(t, "/x", joinDir("", "/x"))
+			assert.Empty(t, joinDir("", "x"))
 		})
 	})
 }
@@ -482,6 +535,97 @@ func Test_unmasks(t *testing.T) {
 			t.Run(tc.w.text, func(t *testing.T) {
 				t.Parallel()
 				assert.Equal(t, tc.want, unmasks(tc.w))
+			})
+		}
+	})
+}
+
+func Test_guard_script(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めれば起動ごとに走るディレクトリで判定し、読めなければ道具の名前を見る", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			assert.Equal(t, decMakeDeny, g.script("cd ../T && make lint", g.cwd, 0))
+			assert.Equal(t, decUnparsable, g.script(`make x "`, g.cwd, 0))
+			assert.Equal(t, none, g.script(`echo "`, g.cwd, 0))
+		})
+	})
+}
+
+func Test_cwdMap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			src  string
+			want []string
+		}{
+			{name: "cd は後ろの起動へ及ぶ", src: "cd a && x; y", want: []string{"/w", "/w/a", "/w/a"}},
+			{name: "subshell の中の cd は外へ及ばない", src: "(cd a; x); y", want: []string{"/w", "/w/a", "/w"}},
+			{name: "パイプの片側の cd は及ばない", src: "cd a | x; y", want: []string{"/w", "/w", "/w"}},
+			{name: "& の cd は及ばない", src: "cd a & y", want: []string{"/w", "/w"}},
+			{name: "字面で決まらない cd の後ろは決まらない", src: `cd "$D"; x`, want: []string{"/w", ""}},
+			{name: "引数の無い cd の後ろは決まらない", src: "cd; x", want: []string{"/w", ""}},
+			{name: "分岐の中で cd すれば後ろは決まらない", src: "if t; then cd a; fi; x", want: []string{"/w", "/w", ""}},
+			{name: "分岐の中で cd しなければ後ろはそのまま", src: "if t; then u; else v; fi; x", want: []string{"/w", "/w", "/w", "/w"}},
+			{name: "繰り返しの中の cd", src: "for i in 1; do cd a; done; x", want: []string{"/w", ""}},
+			{name: "case の中の cd", src: "case x in y) cd a;; esac; x", want: []string{"/w", ""}},
+			{name: "while の条件の中の cd は繰り返しで先が変わるので決まらない", src: "while cd a; do u; done; x", want: []string{"/w", "", ""}},
+			{name: "コマンド置換の中の cd は外へ及ばない", src: "echo $(cd a; x); y", want: []string{"/w", "/w", "/w/a", "/w"}},
+			{name: "関数の本文の cd は外へ及ばない", src: "f() { cd a; }; x", want: []string{"/w", "/w"}},
+			{name: "-P と絶対の先", src: "cd -P /abs; x", want: []string{"/w", "/abs"}},
+			{name: "$PWD を含む先", src: `cd "$PWD/a"; x`, want: []string{"/w", "/w/a"}},
+			{name: "time の後ろ", src: "time cd a; x", want: []string{"/w", "/w/a"}},
+			{name: "redirect の中のコマンド置換", src: "x > $(cd a; y)", want: []string{"/w", "/w", "/w/a"}},
+			{name: "代入だけの文の中のコマンド置換", src: "export A=$(cd a; y); x", want: []string{"/w", "/w/a", "/w"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				calls, file, ok := parseShell(tc.src)
+				require.True(t, ok)
+				dirs := cwdMap(file, "/w")
+				got := make([]string, 0, len(calls))
+				for _, c := range calls {
+					got = append(got, dirs[c.Start])
+				}
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	})
+}
+
+func Test_afterCd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			src, dir, want string
+		}{
+			{src: "cd a", dir: "/w", want: "/w/a"},
+			{src: "cd ~/a", dir: "/w", want: ""},
+			{src: "cd -", dir: "/w", want: ""},
+			{src: "cd a b", dir: "/w", want: ""},
+			{src: "cd a", dir: "", want: ""},
+			{src: "cd /a", dir: "", want: "/a"},
+			{src: "ls a", dir: "/w", want: "/w"},
+			{src: `"$C" a`, dir: "/w", want: "/w"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.src+" @"+tc.dir, func(t *testing.T) {
+				t.Parallel()
+				_, file, ok := parseShell(tc.src)
+				require.True(t, ok)
+				assert.Equal(t, tc.want, afterCd(file.Stmts[0].Cmd.(*syntax.CallExpr).Args, tc.dir))
 			})
 		}
 	})

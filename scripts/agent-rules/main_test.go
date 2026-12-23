@@ -145,6 +145,26 @@ func Test_run(t *testing.T) {
 		assert.NoFileExists(t, settings, "check は書かない")
 	})
 
+	t.Run("check は .codex/rules の生成物でない *.rules を errDrift で名指し、apply はそれを消す", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t)
+		require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+		extra := filepath.Join(root, ".codex", "rules", "obsolete.rules")
+		require.NoError(t, os.WriteFile(extra, []byte("prefix_rule(pattern = [\"x\"], decision = \"forbidden\")\n"), 0o600))
+		other := filepath.Join(root, ".codex", "rules", "README.txt")
+		require.NoError(t, os.WriteFile(other, []byte("x\n"), 0o600))
+
+		err := run([]string{"check"}, root, &bytes.Buffer{})
+		require.ErrorIs(t, err, errDrift)
+		require.ErrorContains(t, err, ".codex/rules/obsolete.rules")
+		assert.FileExists(t, extra, "check は消さない")
+
+		require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+		assert.NoFileExists(t, extra)
+		assert.FileExists(t, other, "*.rules でないファイルは触らない")
+		require.NoError(t, run([]string{"check"}, root, &bytes.Buffer{}))
+	})
+
 	t.Run("apply は表から生成する rules も書き、check はそれが手で変えられれば errDrift でその path を名指す", func(t *testing.T) {
 		t.Parallel()
 		root := soundTree(t)
@@ -415,4 +435,42 @@ func Test_run(t *testing.T) {
 			assert.NoFileExists(t, rulesPath(root))
 		})
 	}
+}
+
+func Test_extraRules(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("生成物でない *.rules だけを返し、ほかのファイルとディレクトリは見ない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{
+				".codex/rules/a.rules": "", ".codex/rules/b.rules": "", ".codex/rules/c.txt": "", ".codex/rules/d.rules/x": "",
+			})
+			got, err := extraRules(root, map[string]string{".codex/rules/a.rules": ""})
+			require.NoError(t, err)
+			assert.Equal(t, []string{".codex/rules/b.rules"}, got)
+		})
+
+		t.Run("置き場が無ければ無い", func(t *testing.T) {
+			t.Parallel()
+			got, err := extraRules(t.TempDir(), nil)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き場を読めなければ誤り", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{".codex/rules": "ファイル\n"})
+			_, err := extraRules(root, nil)
+			require.Error(t, err)
+		})
+	})
 }

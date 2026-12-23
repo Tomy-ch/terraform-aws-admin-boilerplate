@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -53,6 +54,10 @@ var (
 		Verdict: agentrules.Ask, ID: "guard.tree",
 		Reason: "コマンドが走る木の宣言を読めず、判定できない", Basis: "計画 9.2",
 	}
+	decCwd = agentrules.Decision{
+		Verdict: agentrules.Ask, ID: "guard.cwd",
+		Reason: "走るディレクトリが字面で決まらず、木の宣言に依る判定ができない", Basis: "計画 9.2",
+	}
 	decMakeUnknown = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "make.unknown",
 		Reason: "make のゴール・ディレクトリ・ファイルが字面で決まらず、判定できない", Basis: "計画 7.1",
@@ -77,27 +82,185 @@ var none = agentrules.Decision{Verdict: agentrules.None}
 
 // decide は、command（cwd で走る）への判定を返します。
 func (g guard) decide(command, cwd string) agentrules.Decision {
-	calls, ok := parseShell(command)
+	return g.script(command, cwd, 0)
+}
+
+// script は、shell のコマンド列 src（cwd で走り始める）の判定を返します。読めなければ、監視する道具の名前を含むときだけ deny。
+func (g guard) script(src, cwd string, depth int) agentrules.Decision {
+	calls, file, ok := parseShell(src)
 	if !ok {
-		if mentionsTool(command) {
+		if mentionsTool(src) {
 			return decUnparsable
 		}
 
 		return none
 	}
 
-	return g.calls(calls, cwd, 0)
+	return g.calls(calls, cwdMap(file, cwd), depth)
 }
 
-// parseShell は、command を bash として読み、読めなければ zsh として読みます。
-func parseShell(command string) ([]shcall.Call, bool) {
+// parseShell は、command を bash として読み、読めなければ zsh として読みます。起動の並びと構文木を返す。
+func parseShell(command string) ([]shcall.Call, *syntax.File, bool) {
 	for _, lang := range []syntax.LangVariant{syntax.LangBash, syntax.LangZsh} {
-		if calls, err := shcall.Parse(command, lang); err == nil {
-			return calls, true
+		calls, err := shcall.Parse(command, lang)
+		if err != nil {
+			continue
 		}
+		file, err := syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(command), "")
+		if err != nil {
+			continue
+		}
+
+		return calls, file, true
 	}
 
-	return nil, false
+	return nil, nil, false
+}
+
+// cwdMap は、構文木の各起動（最初の語の位置）が走るディレクトリを返します。字面で決まる `cd <dir>` は後ろの起動へ及び、
+// subshell・パイプの両辺・コマンド置換・`&` の中の cd は外へ及ばない。分岐と繰り返しの中で cd したか、cd の先が字面で
+// 決まらなければ、その後ろのディレクトリは空（決まらない）とする。
+func cwdMap(f *syntax.File, cwd string) map[int]string {
+	out := map[int]string{}
+	var stmts func([]*syntax.Stmt, *string)
+	var stmt func(*syntax.Stmt, *string)
+	var cmd func(syntax.Command, *string)
+	inner := func(n syntax.Node, dir string) {
+		syntax.Walk(n, func(m syntax.Node) bool {
+			switch x := m.(type) {
+			case *syntax.CmdSubst:
+				d := dir
+				stmts(x.Stmts, &d)
+
+				return false
+			case *syntax.ProcSubst:
+				d := dir
+				stmts(x.Stmts, &d)
+
+				return false
+			}
+
+			return true
+		})
+	}
+	branch := func(body []*syntax.Stmt, dir *string) {
+		d := *dir
+		stmts(body, &d)
+		if d != *dir {
+			*dir = ""
+		}
+	}
+	stmts = func(list []*syntax.Stmt, dir *string) {
+		for _, st := range list {
+			stmt(st, dir)
+		}
+	}
+	stmt = func(st *syntax.Stmt, dir *string) {
+		for _, r := range st.Redirs {
+			if r.Word != nil {
+				inner(r.Word, *dir)
+			}
+		}
+		if st.Background || st.Coprocess {
+			d := *dir
+			cmd(st.Cmd, &d)
+
+			return
+		}
+		cmd(st.Cmd, dir)
+	}
+	cmd = func(c syntax.Command, dir *string) {
+		switch x := c.(type) {
+		case *syntax.CallExpr:
+			for _, a := range x.Assigns {
+				inner(a, *dir)
+			}
+			for _, w := range x.Args {
+				inner(w, *dir)
+			}
+			if len(x.Args) > 0 {
+				out[int(x.Args[0].Pos().Offset())] = *dir
+				*dir = afterCd(x.Args, *dir)
+			}
+		case *syntax.BinaryCmd:
+			if x.Op == syntax.Pipe || x.Op == syntax.PipeAll {
+				l, r := *dir, *dir
+				stmt(x.X, &l)
+				stmt(x.Y, &r)
+
+				return
+			}
+			stmt(x.X, dir)
+			stmt(x.Y, dir)
+		case *syntax.Subshell:
+			d := *dir
+			stmts(x.Stmts, &d)
+		case *syntax.Block:
+			stmts(x.Stmts, dir)
+		case *syntax.IfClause:
+			stmts(x.Cond, dir)
+			branch(x.Then, dir)
+			if x.Else != nil {
+				d := *dir
+				cmd(x.Else, &d)
+				if d != *dir {
+					*dir = ""
+				}
+			}
+		case *syntax.WhileClause:
+			branch(x.Cond, dir)
+			branch(x.Do, dir)
+		case *syntax.ForClause:
+			inner(x.Loop, *dir)
+			branch(x.Do, dir)
+		case *syntax.CaseClause:
+			inner(x.Word, *dir)
+			for _, item := range x.Items {
+				branch(item.Stmts, dir)
+			}
+		case *syntax.FuncDecl:
+			d := *dir
+			stmt(x.Body, &d)
+		case *syntax.TimeClause:
+			if x.Stmt != nil {
+				stmt(x.Stmt, dir)
+			}
+		default:
+			if c != nil {
+				inner(c, *dir)
+			}
+		}
+	}
+	d := cwd
+	stmts(f.Stmts, &d)
+
+	return out
+}
+
+// afterCd は、起動 args が cd なら移った先のディレクトリを、cd でなければ dir を返します。先が字面で決まらない cd
+// （`cd`・`cd -`・変数）は空を返す。
+func afterCd(args []*syntax.Word, dir string) string {
+	name, ok := shcall.WordLiteral(args[0])
+	if !ok || name != "cd" {
+		return dir
+	}
+	rest := args[1:]
+	for len(rest) > 0 {
+		v, lit := shcall.WordLiteral(rest[0])
+		if !lit || (v != "-P" && v != "-L" && v != "-e" && v != "-@") {
+			break
+		}
+		rest = rest[1:]
+	}
+	if len(rest) != 1 {
+		return ""
+	}
+	target, ok := shcall.ExpandPWD(rest[0], dir)
+	if !ok || target == "-" || target == "" || strings.HasPrefix(target, "~") || dir == "" && !filepath.IsAbs(target) {
+		return ""
+	}
+
+	return joinDir(dir, target)
 }
 
 var toolNameRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])(` + strings.Join(append(agentrules.Tools(), "make"), "|") + `)(?:$|[^A-Za-z0-9_.-])`)
@@ -107,13 +270,26 @@ func mentionsTool(command string) bool {
 	return toolNameRe.MatchString(command)
 }
 
-// calls は、起動の並びの判定のうち強い方を返します。
-func (g guard) calls(calls []shcall.Call, cwd string, depth int) agentrules.Decision {
+// calls は、起動の並びの判定のうち強い方を返します。dirs は起動ごとの走るディレクトリ（cwdMap）。$PWD の参照はそこで解く。
+func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentrules.Decision {
 	best := none
 	for _, c := range calls {
+		cwd := dirs[c.Start]
 		ws := make([]word, len(c.Words))
 		for i := range c.Words {
 			ws[i] = word{text: c.Words[i], prefix: c.Prefix[i], literal: c.Literal[i]}
+			if !c.Literal[i] || i >= len(c.Nodes) {
+				continue
+			}
+			if probe, _ := shcall.ExpandPWD(c.Nodes[i], "\x00"); strings.Contains(probe, "\x00") {
+				if cwd == "" {
+					ws[i] = word{prefix: strings.SplitN(probe, "\x00", 2)[0]}
+
+					continue
+				}
+				ws[i].text, _ = shcall.ExpandPWD(c.Nodes[i], cwd)
+				ws[i].prefix = ws[i].text
+			}
 		}
 		assigns := map[string]word{}
 		for k, v := range c.Assigns {
@@ -174,7 +350,8 @@ func (g guard) call(ws []word, assigns map[string]word, cwd string, depth int) a
 // 起動する（`rtk git push` は `git push`）。
 var rtkPassthrough = map[string]bool{"bypass": true, "proxy": true, "err": true, "test": true, "run": true, "pipe": true}
 
-// judge は、表の行で判定します。git と gh は、コマンドが走る木の保護ブランチの宣言を読む。
+// judge は、表の行で判定します。git と gh は、コマンドが走る木の保護ブランチの宣言を読む。読めなければ、宣言を要る行だけが
+// その行の Unknown になり、ほかの行はそのまま判定する。
 func (g guard) judge(tool string, args []word, cwd string) agentrules.Decision {
 	var ctx agentrules.MatchContext
 	if tool == "git" || tool == "gh" {
@@ -183,10 +360,7 @@ func (g guard) judge(tool string, args []word, cwd string) agentrules.Decision {
 			dir = gitDir(args, cwd)
 		}
 		b, ok := g.branches(dir)
-		if !ok {
-			return decTree
-		}
-		ctx.Branches = b
+		ctx.Branches, ctx.BranchesUnknown = b, !ok
 	}
 
 	return agentrules.Judge(tool, toArgs(args), ctx)
@@ -205,9 +379,12 @@ func gitDir(args []word, cwd string) string {
 	return dir
 }
 
-// branches は、dir の木の branches.json を読みます。木に無ければ S のものを、S にも無ければ空の宣言を使う。在るが
-// 読めなければ ok が false。
+// branches は、dir の木の branches.json を読みます。木がその宣言を持たないときだけ S のものを、S も持たなければ空の宣言を
+// 使う。ディレクトリが決まらないか、宣言が在るが読めないか、在るかを確かめられなければ ok が false。
 func (g guard) branches(dir string) (branchdecl.Branches, bool) {
+	if dir == "" {
+		return branchdecl.Branches{}, false
+	}
 	var candidates []string
 	switch {
 	case dir == g.cwd && g.tree != "":
@@ -220,8 +397,12 @@ func (g guard) branches(dir string) (branchdecl.Branches, bool) {
 	candidates = append(candidates, g.project)
 	for _, root := range candidates {
 		p := filepath.Join(root, branchdecl.File)
-		if _, err := os.Stat(p); err != nil {
+		_, err := os.Stat(p)
+		switch {
+		case xerrors.Is(err, fs.ErrNotExist):
 			continue
+		case err != nil:
+			return branchdecl.Branches{}, false
 		}
 		b, err := branchdecl.Read(p)
 		if err != nil {
@@ -238,16 +419,19 @@ func (g guard) branches(dir string) (branchdecl.Branches, bool) {
 func toArgs(ws []word) []agentrules.Arg {
 	out := make([]agentrules.Arg, len(ws))
 	for i, w := range ws {
-		out[i] = agentrules.Arg{Text: w.text, Literal: w.literal}
+		out[i] = agentrules.Arg{Text: w.text, Literal: w.literal, Prefix: w.prefix}
 	}
 
 	return out
 }
 
-// joinDir は、cwd から見た dir を返します。
+// joinDir は、cwd から見た dir を返します。cwd が決まらず dir が相対なら空（決まらない）。
 func joinDir(cwd, dir string) string {
 	if filepath.IsAbs(dir) {
 		return filepath.Clean(dir)
+	}
+	if cwd == "" {
+		return ""
 	}
 
 	return filepath.Join(cwd, dir)
@@ -346,16 +530,7 @@ func (g guard) shellC(args []word, cwd string, depth int) agentrules.Decision {
 		if !args[i+1].literal {
 			return decOpaque
 		}
-		calls, ok := parseShell(args[i+1].text)
-		if !ok {
-			if mentionsTool(args[i+1].text) {
-				return decUnparsable
-			}
-
-			return none
-		}
-
-		return g.calls(calls, cwd, depth+1)
+		return g.script(args[i+1].text, cwd, depth+1)
 	}
 
 	return none
@@ -456,6 +631,9 @@ func (g guard) makeCall(args []word, assigns map[string]word, cwd string) agentr
 	}
 	if len(goals) == 0 {
 		return none
+	}
+	if dir == "" {
+		return decCwd
 	}
 	stmts, err := makedecl.Read(dir)
 	if err != nil {

@@ -74,9 +74,13 @@ func run(args []string, root string, out io.Writer) error {
 		rels = append(rels, rel)
 	}
 	sort.Strings(rels)
+	extras, err := extraRules(root, gen.Files)
+	if err != nil {
+		return err
+	}
 
 	if args[0] == "check" {
-		var drifted []string
+		drifted := extras
 		for _, rel := range rels {
 			got, err := os.ReadFile(filepath.Clean(filepath.Join(root, rel)))
 			if err != nil && !os.IsNotExist(err) {
@@ -105,7 +109,39 @@ func run(args []string, root string, out io.Writer) error {
 	if err := atomicwrite.Apply(writes, filePerm); err != nil {
 		return err
 	}
+	for _, rel := range extras {
+		if err := os.Remove(filepath.Join(root, rel)); err != nil {
+			return xerrors.Wrap(err, rel)
+		}
+	}
 	fmt.Fprintf(out, "✅ agent-rules: 生成物 %d 個を書きました（make target %d 件のうち禁止 %d 件）\n", len(rels), gen.Targets, gen.Forbidden)
 
 	return nil
+}
+
+// rulesDir は、生成器だけが書く Codex の rules の置き場。
+const rulesDir = ".codex/rules"
+
+// extraRules は、rulesDir の直下の `*.rules` のうち、生成物でないものの path を返します。宣言から消えた rules が残ると、
+// 古い禁止が効き続け、生成物だけを比べる検査はそれを見ない。
+func extraRules(root string, files map[string]string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(root, rulesDir))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+
+		return nil, xerrors.Wrap(err, rulesDir)
+	}
+	var out []string
+	for _, e := range entries {
+		rel := rulesDir + "/" + e.Name()
+		if strings.HasSuffix(e.Name(), ".rules") && !e.IsDir() {
+			if _, ok := files[rel]; !ok {
+				out = append(out, rel)
+			}
+		}
+	}
+
+	return out, nil
 }

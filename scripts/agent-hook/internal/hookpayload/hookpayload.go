@@ -24,12 +24,9 @@ type Payload struct {
 	TranscriptPath string
 }
 
-// toolEvents は、tool_name と tool_input を必須とする event。
-var toolEvents = map[string]bool{"PreToolUse": true, "PostToolUse": true, "PostToolUseFailure": true, "PermissionRequest": true}
-
-// Parse は、hook の入力を読みます。hook_event_name と cwd は空でない文字列、道具の event では tool_name も空でない
-// 文字列で tool_input は object でなければならない。ほかの欄は、在れば文字列でなければならない。知らない欄は読み飛ばす。
-// どれかに外れれば ErrPayload。
+// Parse は、hook の入力を読みます。JSON の object でなければならず、読む欄（hook_event_name・cwd・session_id・tool_name・
+// source・transcript_path）は、在れば文字列、tool_input は在れば object でなければならない。知らない欄は読み飛ばす。
+// どれかに外れれば ErrPayload。どの欄が必須かは event と下位コマンドで違うので、RequireTool ほかで確かめる。
 func Parse(b []byte) (Payload, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil || raw == nil {
@@ -37,12 +34,11 @@ func Parse(b []byte) (Payload, error) {
 	}
 	var p Payload
 	fields := []struct {
-		key      string
-		dst      *string
-		required bool
+		key string
+		dst *string
 	}{
-		{key: "hook_event_name", dst: &p.HookEventName, required: true},
-		{key: "cwd", dst: &p.Cwd, required: true},
+		{key: "hook_event_name", dst: &p.HookEventName},
+		{key: "cwd", dst: &p.Cwd},
 		{key: "session_id", dst: &p.SessionID},
 		{key: "tool_name", dst: &p.ToolName},
 		{key: "source", dst: &p.Source},
@@ -51,31 +47,37 @@ func Parse(b []byte) (Payload, error) {
 	for _, f := range fields {
 		v, ok := raw[f.key]
 		if !ok {
-			if f.required {
-				return Payload{}, xerrors.Wrapf(ErrPayload, "%s が無い", f.key)
-			}
-
 			continue
 		}
 		if err := json.Unmarshal(v, f.dst); err != nil {
 			return Payload{}, xerrors.Wrapf(ErrPayload, "%s が文字列でない", f.key)
 		}
-		if f.required && *f.dst == "" {
-			return Payload{}, xerrors.Wrapf(ErrPayload, "%s が空", f.key)
-		}
 	}
-	if toolEvents[p.HookEventName] {
-		if p.ToolName == "" {
-			return Payload{}, xerrors.Wrap(ErrPayload, "tool_name が無いか空")
-		}
-		in, ok := raw["tool_input"]
-		if !ok || !bytes.HasPrefix(bytes.TrimSpace(in), []byte("{")) {
+	if in, ok := raw["tool_input"]; ok {
+		if !bytes.HasPrefix(bytes.TrimSpace(in), []byte("{")) {
 			return Payload{}, xerrors.Wrap(ErrPayload, "tool_input が object でない")
 		}
 		p.ToolInput = in
 	}
 
 	return p, nil
+}
+
+// RequireTool は、道具の event の必須の欄（空でない hook_event_name・cwd・tool_name と、object の tool_input）を確かめます。
+// 欠ければ ErrPayload。
+func (p Payload) RequireTool() error {
+	switch {
+	case p.HookEventName == "":
+		return xerrors.Wrap(ErrPayload, "hook_event_name が無いか空")
+	case p.Cwd == "":
+		return xerrors.Wrap(ErrPayload, "cwd が無いか空")
+	case p.ToolName == "":
+		return xerrors.Wrap(ErrPayload, "tool_name が無いか空")
+	case p.ToolInput == nil:
+		return xerrors.Wrap(ErrPayload, "tool_input が無い")
+	}
+
+	return nil
 }
 
 // BashCommand は、tool_input の command を返します。空でない文字列でなければ ErrPayload。
