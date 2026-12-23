@@ -42,10 +42,15 @@ const (
 	msgContract = "agent-hook: 設定と binary の版が合いません。make agent-rules-apply と make agent-hook-build を走らせてください"
 	msgProject  = "agent-hook: 木の直下（CLAUDE_PROJECT_DIR）を取れません"
 	msgInternal = "agent-hook: 内部の誤り"
+	msgDeadline = "agent-hook: hook の期限までに終えられません"
 )
 
-// errNoToplevel は、ディレクトリが git の作業ツリーの中に無いこと。
-var errNoToplevel = xerrors.New("git の作業ツリーの直下を取れません")
+var (
+	// errNoToplevel は、git が、ディレクトリは作業ツリーの中に無いと答えたこと。
+	errNoToplevel = xerrors.New("git の作業ツリーの中に無いディレクトリです")
+	// errLookup は、作業ツリーの直下を問えなかったこと（期限・git の起動の失敗）。木の外かどうかは分からない。
+	errLookup = xerrors.New("git の作業ツリーの直下を問えません")
+)
 
 // hookDeadline は、command-guard の全体の期限。hook の表の timeout（10 秒）より短くし、起動する git にも渡す。
 const hookDeadline = 8 * time.Second
@@ -60,12 +65,14 @@ type env struct {
 	lookup func(ctx context.Context) func(dir string) (string, error)
 	// buildID は、binary に埋め込んだ入力の hash。
 	buildID string
+	// deadline は、hook の入力を読み始めてからの期限（0 なら hookDeadline）。
+	deadline time.Duration
 }
 
 // handler は1つの下位コマンド。payload が true なら、stdin の hook の入力を読んで渡す。
 type handler struct {
 	payload bool
-	run     func(args []string, p hookpayload.Payload, e env) int
+	run     func(ctx context.Context, args []string, p hookpayload.Payload, e env) int
 }
 
 // handlers は、下位コマンドの表。
@@ -99,9 +106,22 @@ func execute(args []string, e env) (code int) {
 
 		return exitError
 	}
+	ctx := context.Background()
 	var p hookpayload.Payload
 	if h.payload {
-		b, err := io.ReadAll(e.stdin)
+		deadline := e.deadline
+		if deadline == 0 {
+			deadline = hookDeadline
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, deadline)
+		defer cancel()
+		b, err := readAll(ctx, e.stdin)
+		if xerrors.Is(err, context.DeadlineExceeded) {
+			fmt.Fprintln(e.stderr, msgDeadline)
+
+			return exitError
+		}
 		if err == nil {
 			p, err = hookpayload.Parse(b)
 		}
@@ -112,7 +132,26 @@ func execute(args []string, e env) (code int) {
 		}
 	}
 
-	return h.run(args[1:], p, e)
+	return h.run(ctx, args[1:], p, e)
+}
+
+// readAll は、r を読み終えるか ctx の期限を過ぎるまで読みます。期限を過ぎれば context.DeadlineExceeded。
+func readAll(ctx context.Context, r io.Reader) ([]byte, error) {
+	type result struct {
+		b   []byte
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		b, err := io.ReadAll(r)
+		ch <- result{b, err}
+	}()
+	select {
+	case res := <-ch:
+		return res.b, res.err
+	case <-ctx.Done():
+		return nil, xerrors.Wrap(ctx.Err(), "stdin")
+	}
 }
 
 // newFlags は、出力を捨て、誤りで止まらない flag の集合を返します。
@@ -124,7 +163,7 @@ func newFlags(name string) *flag.FlagSet {
 }
 
 // runCommandGuard は、Bash のコマンドを判定します。
-func runCommandGuard(args []string, p hookpayload.Payload, e env) int {
+func runCommandGuard(ctx context.Context, args []string, p hookpayload.Payload, e env) int {
 	fs := newFlags("command-guard")
 	contract := fs.String("contract", "", "")
 	if fs.Parse(args) != nil || *contract == "" || fs.NArg() != 0 {
@@ -153,14 +192,16 @@ func runCommandGuard(args []string, p hookpayload.Payload, e env) int {
 
 		return exitError
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), hookDeadline)
-	defer cancel()
 	toplevel := e.lookup(ctx)
 	if top, err := toplevel(project); err == nil {
 		project = top
 	}
-	if checkIdentity(project, e.buildID) != nil {
-		fmt.Fprintln(e.stderr, msgStale)
+	if err := checkIdentity(ctx, project, e.buildID); err != nil {
+		if ctx.Err() != nil {
+			fmt.Fprintln(e.stderr, msgDeadline)
+		} else {
+			fmt.Fprintln(e.stderr, msgStale)
+		}
 
 		return exitError
 	}
@@ -169,11 +210,12 @@ func runCommandGuard(args []string, p hookpayload.Payload, e env) int {
 
 		return exitError
 	}
-	tree, err := toplevel(p.Cwd)
-	if err != nil {
-		tree = ""
+	tree, treeErr := toplevel(p.Cwd)
+	g := guard{
+		project: project, tree: tree, treeErr: treeErr, cwd: p.Cwd, toplevel: toplevel,
+		expired: func() bool { return ctx.Err() != nil },
 	}
-	dec := guard{project: project, tree: tree, cwd: p.Cwd, toplevel: toplevel}.decide(command, p.Cwd)
+	dec := g.decide(command, p.Cwd)
 
 	return report(dec, e)
 }
@@ -204,7 +246,7 @@ func report(dec agentrules.Decision, e env) int {
 }
 
 // runIdentity は、-root の木の binary の入力の hash を出します。
-func runIdentity(args []string, _ hookpayload.Payload, e env) int {
+func runIdentity(ctx context.Context, args []string, _ hookpayload.Payload, e env) int {
 	fs := newFlags("identity")
 	root := fs.String("root", ".", "")
 	if fs.Parse(args) != nil || fs.NArg() != 0 {
@@ -212,7 +254,7 @@ func runIdentity(args []string, _ hookpayload.Payload, e env) int {
 
 		return exitError
 	}
-	h, err := sourceHash(*root)
+	h, err := sourceHash(ctx, *root)
 	if err != nil {
 		fmt.Fprintln(e.stderr, msgInternal)
 
@@ -245,7 +287,7 @@ func newGitLookup(ctx context.Context) func(dir string) (string, error) {
 			environ, envErr = gitenv.EnvContext(ctx, os.Environ())
 			envDone = true
 		}
-		r := lookupResult{err: errNoToplevel}
+		r := lookupResult{err: errLookup}
 		if envErr == nil {
 			r.top, r.err = gitToplevel(ctx, environ, dir)
 		}
@@ -262,8 +304,14 @@ func gitToplevel(ctx context.Context, environ []string, dir string) (string, err
 	cmd.Dir = dir
 	cmd.Env = environ
 	out, err := cmd.Output()
-	if err != nil {
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return "", errLookup
+	case xerrors.As(err, &exit):
 		return "", errNoToplevel
+	case err != nil:
+		return "", errLookup
 	}
 
 	return strings.TrimSpace(string(out)), nil

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
@@ -32,7 +33,7 @@ var (
 
 // sourceHash は、root の木の binary の入力（path と中身）の hash を返します。path の順に並べ、symlink は辿らない。無い
 // 入力は含めない。読むのは root を開いた os.Root の中だけ。
-func sourceHash(root string) (string, error) {
+func sourceHash(ctx context.Context, root string) (string, error) {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return "", xerrors.Wrap(err, "root")
@@ -66,6 +67,9 @@ func sourceHash(root string) (string, error) {
 	sort.Strings(rels)
 	h := sha256.New()
 	for _, rel := range rels {
+		if err := ctx.Err(); err != nil {
+			return "", xerrors.Wrap(err, "source")
+		}
 		b, err := r.ReadFile(rel)
 		if err != nil {
 			return "", xerrors.Wrap(err, rel)
@@ -78,8 +82,8 @@ func sourceHash(root string) (string, error) {
 }
 
 // checkIdentity は、埋め込んだ id が、root の今の source の hash と同じかを確かめます。違えば errStaleBinary。
-func checkIdentity(root, id string) error {
-	got, err := sourceHash(root)
+func checkIdentity(ctx context.Context, root, id string) error {
+	got, err := sourceHash(ctx, root)
 	if err != nil {
 		return xerrors.Wrap(errStaleBinary, "source を読めない")
 	}

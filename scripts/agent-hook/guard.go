@@ -25,15 +25,21 @@ type word struct {
 	text    string
 	prefix  string
 	literal bool
+	// single は、展開の後も1語に留まることが構文から決まるか。
+	single bool
 }
 
 // guard は command-guard の判定。project は起動部と行の表の木の直下（S）、tree は hook の入力の cwd の木の直下（T。
 // git の作業ツリーの外なら空）、toplevel は `git -C` の先のディレクトリから、その木の直下を返す。
 type guard struct {
-	project  string
-	tree     string
+	project string
+	tree    string
+	// treeErr は、cwd の木の直下を問うたときの誤り。errNoToplevel は木の外であること。
+	treeErr  error
 	cwd      string
 	toplevel func(dir string) (string, error)
+	// expired は、hook の期限を過ぎたか。nil なら期限を見ない。
+	expired func() bool
 }
 
 // 決まった判定の行。表の外の判定（make・読めないコマンド）の ID と理由。
@@ -53,6 +59,14 @@ var (
 	decTree = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "guard.tree",
 		Reason: "コマンドが走る木の宣言を読めず、判定できない", Basis: "計画 9.2",
+	}
+	decInternal = agentrules.Decision{
+		Verdict: agentrules.Ask, ID: "guard.internal",
+		Reason: "判定の途中で内部の誤りが起き、この起動を判定できない", Basis: "計画 9.3",
+	}
+	decDeadline = agentrules.Decision{
+		Verdict: agentrules.Ask, ID: "guard.deadline",
+		Reason: "hook の期限までに判定を終えられない", Basis: "計画 9.3",
 	}
 	decCwd = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "guard.cwd",
@@ -117,25 +131,33 @@ func parseShell(command string) ([]shcall.Call, *syntax.File, bool) {
 	return nil, nil, false
 }
 
-// cwdMap は、構文木の各起動（最初の語の位置）が走るディレクトリを返します。字面で決まる `cd <dir>` は後ろの起動へ及び、
-// subshell・パイプの両辺・コマンド置換・`&` の中の cd は外へ及ばない。分岐と繰り返しの中で cd したか、cd の先が字面で
-// 決まらなければ、その後ろのディレクトリは空（決まらない）とする。
+// cwdMap は、構文木の各起動（最初の語の位置）が走るディレクトリを返します。
+//
+// 字面で決まる `cd <dir>` は、成り立てば移った先、失敗すれば元のディレクトリのまま後ろへ進む。`&&` の右は左が成り立った
+// 経路、`||` の右は左が失敗した経路で走り、2つの経路は次の文へ進むときにだけ合わさる（違えば空＝決まらない）。subshell・
+// パイプの両辺・コマンド置換・`&`・関数の本文の中の cd は外へ及ばない。分岐と繰り返しの中で cd したか、cd の先が字面で
+// 決まらなければ、その後ろのディレクトリは空とする。
 func cwdMap(f *syntax.File, cwd string) map[int]string {
 	out := map[int]string{}
-	var stmts func([]*syntax.Stmt, *string)
-	var stmt func(*syntax.Stmt, *string)
-	var cmd func(syntax.Command, *string)
+	merge := func(a, b string) string {
+		if a == b {
+			return a
+		}
+
+		return ""
+	}
+	var stmts func([]*syntax.Stmt, string) (string, string)
+	var stmt func(*syntax.Stmt, string) (string, string)
+	var cmd func(syntax.Command, string) (string, string)
 	inner := func(n syntax.Node, dir string) {
 		syntax.Walk(n, func(m syntax.Node) bool {
 			switch x := m.(type) {
 			case *syntax.CmdSubst:
-				d := dir
-				stmts(x.Stmts, &d)
+				stmts(x.Stmts, dir)
 
 				return false
 			case *syntax.ProcSubst:
-				d := dir
-				stmts(x.Stmts, &d)
+				stmts(x.Stmts, dir)
 
 				return false
 			}
@@ -143,102 +165,137 @@ func cwdMap(f *syntax.File, cwd string) map[int]string {
 			return true
 		})
 	}
-	branch := func(body []*syntax.Stmt, dir *string) {
-		d := *dir
-		stmts(body, &d)
-		if d != *dir {
-			*dir = ""
+	// branch は、走るかが決まらない本文を dir で読み、本文がディレクトリを変えうるなら空を返す。
+	branch := func(body []*syntax.Stmt, dir string) string {
+		ok, fail := stmts(body, dir)
+		if ok != dir || fail != dir {
+			return ""
 		}
+
+		return dir
 	}
-	stmts = func(list []*syntax.Stmt, dir *string) {
-		for _, st := range list {
-			stmt(st, dir)
+	stmts = func(list []*syntax.Stmt, dir string) (string, string) {
+		ok, fail := dir, dir
+		for i, st := range list {
+			if i > 0 {
+				dir = merge(ok, fail)
+			}
+			ok, fail = stmt(st, dir)
 		}
+
+		return ok, fail
 	}
-	stmt = func(st *syntax.Stmt, dir *string) {
+	stmt = func(st *syntax.Stmt, dir string) (string, string) {
 		for _, r := range st.Redirs {
 			if r.Word != nil {
-				inner(r.Word, *dir)
+				inner(r.Word, dir)
 			}
 		}
 		if st.Background || st.Coprocess {
-			d := *dir
-			cmd(st.Cmd, &d)
+			cmd(st.Cmd, dir)
 
-			return
+			return dir, dir
 		}
-		cmd(st.Cmd, dir)
+		ok, fail := cmd(st.Cmd, dir)
+		if st.Negated {
+			return fail, ok
+		}
+
+		return ok, fail
 	}
-	cmd = func(c syntax.Command, dir *string) {
+	cmd = func(c syntax.Command, dir string) (string, string) {
 		switch x := c.(type) {
 		case *syntax.CallExpr:
 			for _, a := range x.Assigns {
-				inner(a, *dir)
+				inner(a, dir)
 			}
 			for _, w := range x.Args {
-				inner(w, *dir)
+				inner(w, dir)
 			}
-			if len(x.Args) > 0 {
-				out[int(x.Args[0].Pos().Offset())] = *dir
-				*dir = afterCd(x.Args, *dir)
+			if len(x.Args) == 0 {
+				return dir, dir
 			}
-		case *syntax.BinaryCmd:
-			if x.Op == syntax.Pipe || x.Op == syntax.PipeAll {
-				l, r := *dir, *dir
-				stmt(x.X, &l)
-				stmt(x.Y, &r)
+			out[int(x.Args[0].Pos().Offset())] = dir
 
-				return
+			return afterCd(x.Args, dir), dir
+		case *syntax.BinaryCmd:
+			switch x.Op {
+			case syntax.AndStmt:
+				leftOK, leftFail := stmt(x.X, dir)
+				rightOK, rightFail := stmt(x.Y, leftOK)
+
+				return rightOK, merge(leftFail, rightFail)
+			case syntax.OrStmt:
+				leftOK, leftFail := stmt(x.X, dir)
+				rightOK, rightFail := stmt(x.Y, leftFail)
+
+				return merge(leftOK, rightOK), rightFail
+			default:
+				stmt(x.X, dir)
+				stmt(x.Y, dir)
+
+				return dir, dir
 			}
-			stmt(x.X, dir)
-			stmt(x.Y, dir)
 		case *syntax.Subshell:
-			d := *dir
-			stmts(x.Stmts, &d)
-		case *syntax.Block:
 			stmts(x.Stmts, dir)
+
+			return dir, dir
+		case *syntax.Block:
+			return stmts(x.Stmts, dir)
 		case *syntax.IfClause:
-			stmts(x.Cond, dir)
-			branch(x.Then, dir)
+			cok, cfail := stmts(x.Cond, dir)
+			then := branch(x.Then, cok)
+			alt := cfail
 			if x.Else != nil {
-				d := *dir
-				cmd(x.Else, &d)
-				if d != *dir {
-					*dir = ""
-				}
+				eok, efail := cmd(x.Else, cfail)
+				alt = merge(eok, efail)
 			}
+			d := merge(then, alt)
+
+			return d, d
 		case *syntax.WhileClause:
-			branch(x.Cond, dir)
-			branch(x.Do, dir)
+			c := branch(x.Cond, dir)
+			d := merge(c, branch(x.Do, c))
+
+			return d, d
 		case *syntax.ForClause:
-			inner(x.Loop, *dir)
-			branch(x.Do, dir)
+			inner(x.Loop, dir)
+			d := branch(x.Do, dir)
+
+			return d, d
 		case *syntax.CaseClause:
-			inner(x.Word, *dir)
+			inner(x.Word, dir)
+			d := dir
 			for _, item := range x.Items {
-				branch(item.Stmts, dir)
+				d = merge(d, branch(item.Stmts, dir))
 			}
+
+			return d, d
 		case *syntax.FuncDecl:
-			d := *dir
-			stmt(x.Body, &d)
+			stmt(x.Body, dir)
+
+			return dir, dir
 		case *syntax.TimeClause:
 			if x.Stmt != nil {
-				stmt(x.Stmt, dir)
+				return stmt(x.Stmt, dir)
 			}
+
+			return dir, dir
 		default:
 			if c != nil {
-				inner(c, *dir)
+				inner(c, dir)
 			}
+
+			return dir, dir
 		}
 	}
-	d := cwd
-	stmts(f.Stmts, &d)
+	stmts(f.Stmts, cwd)
 
 	return out
 }
 
 // afterCd は、起動 args が cd なら移った先のディレクトリを、cd でなければ dir を返します。先が字面で決まらない cd
-// （`cd`・`cd -`・変数）は空を返す。
+// （`cd`・`cd -`・変数、dir が決まらないときの相対の先と $PWD に依る先）は空を返す。
 func afterCd(args []*syntax.Word, dir string) string {
 	name, ok := shcall.WordLiteral(args[0])
 	if !ok || name != "cd" {
@@ -247,12 +304,18 @@ func afterCd(args []*syntax.Word, dir string) string {
 	rest := args[1:]
 	for len(rest) > 0 {
 		v, lit := shcall.WordLiteral(rest[0])
-		if !lit || (v != "-P" && v != "-L" && v != "-e" && v != "-@") {
+		if !lit || (v != "-P" && v != "-L" && v != "-e" && v != "-@" && v != "--") {
 			break
 		}
 		rest = rest[1:]
+		if v == "--" {
+			break
+		}
 	}
 	if len(rest) != 1 {
+		return ""
+	}
+	if probe, _ := shcall.ExpandPWD(rest[0], "\x00"); dir == "" && strings.Contains(probe, "\x00") {
 		return ""
 	}
 	target, ok := shcall.ExpandPWD(rest[0], dir)
@@ -277,7 +340,10 @@ func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentr
 		cwd := dirs[c.Start]
 		ws := make([]word, len(c.Words))
 		for i := range c.Words {
-			ws[i] = word{text: c.Words[i], prefix: c.Prefix[i], literal: c.Literal[i]}
+			ws[i] = word{text: c.Words[i], prefix: c.Prefix[i], literal: c.Literal[i], single: c.Literal[i]}
+			if i < len(c.Nodes) {
+				ws[i].single = shcall.SingleField(c.Nodes[i])
+			}
 			if !c.Literal[i] || i >= len(c.Nodes) {
 				continue
 			}
@@ -295,10 +361,24 @@ func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentr
 		for k, v := range c.Assigns {
 			assigns[k] = word{text: v, prefix: c.AssignPrefix[k], literal: v != shcall.DynamicValue}
 		}
-		best = agentrules.StrongerDecision(best, g.call(ws, assigns, cwd, depth))
+		if g.expired != nil && g.expired() {
+			return agentrules.StrongerDecision(best, decDeadline)
+		}
+		best = agentrules.StrongerDecision(best, protect(func() agentrules.Decision { return g.call(ws, assigns, cwd, depth) }))
 	}
 
 	return best
+}
+
+// protect は、f の判定を返します。f が panic すれば ask（decInternal）にし、ほかの起動の判定を失わない。
+func protect(f func() agentrules.Decision) (dec agentrules.Decision) {
+	defer func() {
+		if r := recover(); r != nil {
+			dec = decInternal
+		}
+	}()
+
+	return f()
 }
 
 // call は、1つの起動の判定を返します。包み（env・command・sudo・xargs・`sh -c` ほか、rtk、mise exec）を剥がして中身を
@@ -385,14 +465,16 @@ func (g guard) branches(dir string) (branchdecl.Branches, bool) {
 	if dir == "" {
 		return branchdecl.Branches{}, false
 	}
+	top, err := g.tree, g.treeErr
+	if dir != g.cwd {
+		top, err = g.toplevel(dir)
+	}
 	var candidates []string
 	switch {
-	case dir == g.cwd && g.tree != "":
-		candidates = append(candidates, g.tree)
-	case dir != g.cwd:
-		if top, err := g.toplevel(dir); err == nil {
-			candidates = append(candidates, top)
-		}
+	case err == nil && top != "":
+		candidates = append(candidates, top)
+	case err != nil && !xerrors.Is(err, errNoToplevel):
+		return branchdecl.Branches{}, false
 	}
 	candidates = append(candidates, g.project)
 	for _, root := range candidates {
@@ -419,7 +501,7 @@ func (g guard) branches(dir string) (branchdecl.Branches, bool) {
 func toArgs(ws []word) []agentrules.Arg {
 	out := make([]agentrules.Arg, len(ws))
 	for i, w := range ws {
-		out[i] = agentrules.Arg{Text: w.text, Literal: w.literal, Prefix: w.prefix}
+		out[i] = agentrules.Arg{Text: w.text, Literal: w.literal, Prefix: w.prefix, Single: w.single || w.literal}
 	}
 
 	return out

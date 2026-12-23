@@ -102,6 +102,20 @@ func Test_guard_calls(t *testing.T) {
 			assert.Equal(t, decMakeUnmask, g.calls(calls, cwdMap(file, g.cwd), 0))
 		})
 
+		t.Run("hook の期限を過ぎれば、集めた判定と ask の強い方で止める", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			n := 0
+			g.expired = func() bool { n++; return n > 1 }
+			calls, file, ok := parseShell("git rebase x; ls")
+			require.True(t, ok)
+			assert.Equal(t, agentrules.Deny, g.calls(calls, cwdMap(file, g.cwd), 0).Verdict)
+			n = 0
+			calls, file, ok = parseShell("ls; git rebase x")
+			require.True(t, ok)
+			assert.Equal(t, decDeadline, g.calls(calls, cwdMap(file, g.cwd), 0))
+		})
+
 		t.Run("$PWD は起動の走るディレクトリで解き、決まらなければ字面で決まらない語にする", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)
@@ -260,6 +274,22 @@ func Test_guard_branches(t *testing.T) {
 			assert.False(t, ok)
 		})
 
+		t.Run("木の問い合わせが期限などで失敗すれば、S へ戻らず ok が false", func(t *testing.T) {
+			t.Parallel()
+			root, g := sGuard(t)
+			g.toplevel = func(string) (string, error) { return "", errLookup }
+			_, ok := g.branches(filepath.Join(root, "T"))
+			assert.False(t, ok)
+		})
+
+		t.Run("cwd の木の問い合わせが失敗していれば ok が false", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			g.tree, g.treeErr = "", errLookup
+			_, ok := g.branches(g.cwd)
+			assert.False(t, ok)
+		})
+
 		t.Run("ディレクトリが決まらなければ ok が false", func(t *testing.T) {
 			t.Parallel()
 			_, g := sGuard(t)
@@ -285,7 +315,7 @@ func Test_toArgs(t *testing.T) {
 
 		t.Run("語と字面かを写す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []agentrules.Arg{{Text: "a", Literal: true, Prefix: "a"}, {Prefix: "-x="}}, toArgs(ws("a -x=$B")))
+			assert.Equal(t, []agentrules.Arg{{Text: "a", Literal: true, Prefix: "a", Single: true}, {Prefix: "-x="}}, toArgs(ws("a -x=$B")))
 		})
 	})
 }
@@ -567,8 +597,13 @@ func Test_cwdMap(t *testing.T) {
 			src  string
 			want []string
 		}{
-			{name: "cd は後ろの起動へ及ぶ", src: "cd a && x; y", want: []string{"/w", "/w/a", "/w/a"}},
-			{name: "subshell の中の cd は外へ及ばない", src: "(cd a; x); y", want: []string{"/w", "/w/a", "/w"}},
+			{name: "&& の右は cd の成り立った先で走り、次の文では cd の失敗の経路と合わさって決まらない", src: "cd a && x; y", want: []string{"/w", "/w/a", ""}},
+			{name: "|| の右は cd の失敗の経路（元のディレクトリ）で走る", src: "cd a || x; y", want: []string{"/w", "/w", ""}},
+			{name: "|| の右の cd は左が成り立てば走らず、次の文で合わさって決まらない", src: "true || cd a; y", want: []string{"/w", "/w", ""}},
+			{name: "|| の右の cd と左の成り立ちは、続く && の右で合わさって決まらない", src: "x || cd a && y; z", want: []string{"/w", "/w", "", ""}},
+			{name: "cd しない && は元のまま", src: "x && y; z", want: []string{"/w", "/w", "/w"}},
+			{name: "! は成り立ちと失敗を入れ替える", src: "! cd a || x", want: []string{"/w", "/w/a"}},
+			{name: "subshell の中の cd は外へ及ばない", src: "(cd a && x); y", want: []string{"/w", "/w/a", "/w"}},
 			{name: "パイプの片側の cd は及ばない", src: "cd a | x; y", want: []string{"/w", "/w", "/w"}},
 			{name: "& の cd は及ばない", src: "cd a & y", want: []string{"/w", "/w"}},
 			{name: "字面で決まらない cd の後ろは決まらない", src: `cd "$D"; x`, want: []string{"/w", ""}},
@@ -578,13 +613,13 @@ func Test_cwdMap(t *testing.T) {
 			{name: "繰り返しの中の cd", src: "for i in 1; do cd a; done; x", want: []string{"/w", ""}},
 			{name: "case の中の cd", src: "case x in y) cd a;; esac; x", want: []string{"/w", ""}},
 			{name: "while の条件の中の cd は繰り返しで先が変わるので決まらない", src: "while cd a; do u; done; x", want: []string{"/w", "", ""}},
-			{name: "コマンド置換の中の cd は外へ及ばない", src: "echo $(cd a; x); y", want: []string{"/w", "/w", "/w/a", "/w"}},
+			{name: "コマンド置換の中の cd は外へ及ばない", src: "echo $(cd a && x); y", want: []string{"/w", "/w", "/w/a", "/w"}},
 			{name: "関数の本文の cd は外へ及ばない", src: "f() { cd a; }; x", want: []string{"/w", "/w"}},
-			{name: "-P と絶対の先", src: "cd -P /abs; x", want: []string{"/w", "/abs"}},
-			{name: "$PWD を含む先", src: `cd "$PWD/a"; x`, want: []string{"/w", "/w/a"}},
-			{name: "time の後ろ", src: "time cd a; x", want: []string{"/w", "/w/a"}},
-			{name: "redirect の中のコマンド置換", src: "x > $(cd a; y)", want: []string{"/w", "/w", "/w/a"}},
-			{name: "代入だけの文の中のコマンド置換", src: "export A=$(cd a; y); x", want: []string{"/w", "/w/a", "/w"}},
+			{name: "-P と絶対の先", src: "cd -P /abs && x", want: []string{"/w", "/abs"}},
+			{name: "$PWD を含む先", src: `cd "$PWD/a" && x`, want: []string{"/w", "/w/a"}},
+			{name: "time の後ろ", src: "time cd a && x", want: []string{"/w", "/w/a"}},
+			{name: "redirect の中のコマンド置換", src: "x > $(cd a && y)", want: []string{"/w", "/w", "/w/a"}},
+			{name: "代入だけの文の中のコマンド置換", src: "export A=$(cd a && y); x", want: []string{"/w", "/w/a", "/w"}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -612,6 +647,8 @@ func Test_afterCd(t *testing.T) {
 			src, dir, want string
 		}{
 			{src: "cd a", dir: "/w", want: "/w/a"},
+			{src: "cd -- a", dir: "/w", want: "/w/a"},
+			{src: `cd "$PWD/a"`, dir: "", want: ""},
 			{src: "cd ~/a", dir: "/w", want: ""},
 			{src: "cd -", dir: "/w", want: ""},
 			{src: "cd a b", dir: "/w", want: ""},
@@ -628,5 +665,27 @@ func Test_afterCd(t *testing.T) {
 				assert.Equal(t, tc.want, afterCd(file.Stmts[0].Cmd.(*syntax.CallExpr).Args, tc.dir))
 			})
 		}
+	})
+}
+
+func Test_protect(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("panic しなければ判定をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, decMakeDeny, protect(func() agentrules.Decision { return decMakeDeny }))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("panic は ask の判定にする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, decInternal, protect(func() agentrules.Decision { panic("x") }))
+		})
 	})
 }

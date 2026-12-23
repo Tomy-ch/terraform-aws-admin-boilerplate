@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"testing"
 
@@ -13,7 +14,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("AGENT_HOOK_TEST_EXEC") == "1" {
 		buildID = os.Getenv("AGENT_HOOK_TEST_BUILD_ID")
 		if buildID == "" {
-			h, err := sourceHash(os.Getenv("CLAUDE_PROJECT_DIR"))
+			h, err := sourceHash(context.Background(), os.Getenv("CLAUDE_PROJECT_DIR"))
 			if err != nil {
 				os.Exit(3)
 			}

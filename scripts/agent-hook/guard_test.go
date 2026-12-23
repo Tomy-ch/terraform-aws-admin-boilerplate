@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/agentrules"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 // fixtureDir は、宣言から独立した期待（scripts/lib/agentrules の fixture）の置き場。
@@ -85,7 +84,7 @@ func treeGuard(root, cwd string) guard {
 	top := func(dir string) (string, error) {
 		rel, err := filepath.Rel(root, dir)
 		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-			return "", xerrors.New("木の外")
+			return "", errNoToplevel
 		}
 
 		return filepath.Join(root, strings.Split(rel, string(filepath.Separator))[0]), nil

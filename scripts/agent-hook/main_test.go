@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,7 +19,6 @@ import (
 	"terraform-aws-boilerplate/scripts/agent-hook/internal/hookpayload"
 	"terraform-aws-boilerplate/scripts/lib/agentrules"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 // marker は、コマンド・入力・テスト用の Makefile に置く目印。出力のどこにも出てはならない。
@@ -53,7 +54,7 @@ func payload(cwd, command string) string {
 }
 
 // notTree は、どの木の中でもないとする toplevel。
-func notTree(string) (string, error) { return "", xerrors.New("木の外") }
+func notTree(string) (string, error) { return "", errNoToplevel }
 
 // testEnv は、dir を木の直下とし、id を埋め込んだとする外界。
 func testEnv(dir, id, stdin string) (env, *bytes.Buffer, *bytes.Buffer) {
@@ -160,7 +161,7 @@ func Test_execute(t *testing.T) {
 		t.Run("hook の入力を読む下位コマンドへ入力を渡す", func(t *testing.T) {
 			t.Parallel()
 			dir := project(t)
-			id, err := sourceHash(dir)
+			id, err := sourceHash(t.Context(), dir)
 			require.NoError(t, err)
 			e, _, errb := testEnv(dir, id, payload(dir, "git rebase main"))
 			assert.Equal(t, exitDeny, execute([]string{"command-guard", "-contract", agentrules.Contract()}, e))
@@ -186,6 +187,17 @@ func Test_execute(t *testing.T) {
 			e.stdin = failingReader{}
 			assert.Equal(t, exitError, execute([]string{"command-guard", "-contract", "x"}, e))
 			assert.Equal(t, msgPayload+"\n", errb.String())
+		})
+
+		t.Run("hook の入力を期限までに読み終えなければ、固定の1行で 1", func(t *testing.T) {
+			t.Parallel()
+			e, _, errb := testEnv(t.TempDir(), "", "")
+			r, w := io.Pipe()
+			t.Cleanup(func() { _ = w.Close() })
+			e.stdin = r
+			e.deadline = 50 * time.Millisecond
+			assert.Equal(t, exitError, execute([]string{"command-guard", "-contract", "x"}, e))
+			assert.Equal(t, msgDeadline+"\n", errb.String())
 		})
 
 		t.Run("panic は固定の1行で 1", func(t *testing.T) {
@@ -243,10 +255,10 @@ func Test_runCommandGuard(t *testing.T) {
 		t.Run("判定を返し、木の直下は CLAUDE_PROJECT_DIR の直下とする", func(t *testing.T) {
 			t.Parallel()
 			dir := project(t)
-			id, err := sourceHash(dir)
+			id, err := sourceHash(t.Context(), dir)
 			require.NoError(t, err)
 			e, out, _ := testEnv(dir, id, "")
-			assert.Equal(t, exitOK, runCommandGuard([]string{"-contract", agentrules.Contract()}, bash(dir, "terraform state list"), e))
+			assert.Equal(t, exitOK, runCommandGuard(t.Context(), []string{"-contract", agentrules.Contract()}, bash(dir, "terraform state list"), e))
 			assert.Contains(t, out.String(), `"permissionDecision":"ask"`)
 		})
 	})
@@ -255,7 +267,7 @@ func Test_runCommandGuard(t *testing.T) {
 		t.Parallel()
 
 		dir := project(t)
-		id, err := sourceHash(dir)
+		id, err := sourceHash(t.Context(), dir)
 		require.NoError(t, err)
 		cases := []struct {
 			name string
@@ -273,7 +285,7 @@ func Test_runCommandGuard(t *testing.T) {
 			t.Run(tc.name+"なら固定の1行で 1", func(t *testing.T) {
 				t.Parallel()
 				e, _, errb := testEnv(tc.dir, tc.id, "")
-				assert.Equal(t, exitError, runCommandGuard(tc.args, bash(dir, "git commit --amend"), e))
+				assert.Equal(t, exitError, runCommandGuard(t.Context(), tc.args, bash(dir, "git commit --amend"), e))
 				assert.Equal(t, tc.msg+"\n", errb.String())
 			})
 		}
@@ -325,10 +337,10 @@ func Test_runIdentity(t *testing.T) {
 		t.Run("-root の木の入力の hash を1行で出す", func(t *testing.T) {
 			t.Parallel()
 			dir := project(t)
-			want, err := sourceHash(dir)
+			want, err := sourceHash(t.Context(), dir)
 			require.NoError(t, err)
 			e, out, _ := testEnv("", "", "")
-			assert.Equal(t, exitOK, runIdentity([]string{"-root", dir}, hookpayload.Payload{}, e))
+			assert.Equal(t, exitOK, runIdentity(t.Context(), []string{"-root", dir}, hookpayload.Payload{}, e))
 			assert.Equal(t, want+"\n", out.String())
 		})
 	})
@@ -339,7 +351,7 @@ func Test_runIdentity(t *testing.T) {
 		t.Run("余計な引数は 1", func(t *testing.T) {
 			t.Parallel()
 			e, _, errb := testEnv("", "", "")
-			assert.Equal(t, exitError, runIdentity([]string{"x"}, hookpayload.Payload{}, e))
+			assert.Equal(t, exitError, runIdentity(t.Context(), []string{"x"}, hookpayload.Payload{}, e))
 			assert.Equal(t, msgUsage+"\n", errb.String())
 		})
 
@@ -350,7 +362,7 @@ func Test_runIdentity(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(dir, "scripts", "lib"), 0o750))
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "scripts", "lib", "x.go"), []byte("package x\n"), 0o000))
 			e, _, errb := testEnv("", "", "")
-			assert.Equal(t, exitError, runIdentity([]string{"-root", dir}, hookpayload.Payload{}, e))
+			assert.Equal(t, exitError, runIdentity(t.Context(), []string{"-root", dir}, hookpayload.Payload{}, e))
 			assert.Equal(t, msgInternal+"\n", errb.String())
 		})
 	})
@@ -379,12 +391,12 @@ func Test_newGitLookup(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("期限を過ぎていれば errNoToplevel", func(t *testing.T) {
+		t.Run("期限を過ぎていれば、木の外と区別して errLookup", func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			_, err := newGitLookup(ctx)(t.TempDir())
-			require.ErrorIs(t, err, errNoToplevel)
+			require.ErrorIs(t, err, errLookup)
 		})
 	})
 }
@@ -414,14 +426,55 @@ func Test_gitToplevel(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("作業ツリーの外か、期限を過ぎていれば errNoToplevel", func(t *testing.T) {
+		t.Run("git が作業ツリーの外と答えれば errNoToplevel", func(t *testing.T) {
 			t.Parallel()
-			_, err := gitToplevel(t.Context(), os.Environ(), filepath.Join(t.TempDir(), "missing"))
+			_, err := gitToplevel(t.Context(), os.Environ(), t.TempDir())
 			require.ErrorIs(t, err, errNoToplevel)
+		})
+
+		t.Run("期限を過ぎているか git を起動できなければ errLookup", func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			_, err = gitToplevel(ctx, os.Environ(), t.TempDir())
-			require.ErrorIs(t, err, errNoToplevel)
+			_, err := gitToplevel(ctx, os.Environ(), t.TempDir())
+			require.ErrorIs(t, err, errLookup)
+			_, err = gitToplevel(t.Context(), os.Environ(), filepath.Join(t.TempDir(), "missing"))
+			require.ErrorIs(t, err, errLookup)
+		})
+	})
+}
+
+func Test_readAll(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読み終えれば中身を返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := readAll(t.Context(), strings.NewReader("abc"))
+			require.NoError(t, err)
+			assert.Equal(t, "abc", string(got))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限を過ぎれば context.DeadlineExceeded", func(t *testing.T) {
+			t.Parallel()
+			r, w := io.Pipe()
+			t.Cleanup(func() { _ = w.Close() })
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			_, err := readAll(ctx, r)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		})
+
+		t.Run("読めなければその誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := readAll(t.Context(), failingReader{})
+			require.Error(t, err)
 		})
 	})
 }
