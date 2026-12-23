@@ -389,29 +389,42 @@ Use `AskUserQuestion`:
 ## Step 10. この worktree の compose のネットワークを消す
 
 最後に、この worktree の compose project が作った docker のネットワークを消す。ツールランナーを使う make は
-`docker compose run` を起動し、compose はそのたびに `<project>_default` のネットワークを作るが、`run --rm` は
-コンテナを消してもネットワークを残す。片付けた worktree の分が溜まると、docker の既定のアドレスの枠を
-使い切り、コンテナを使う make がどの worktree でも「all predefined address pools have been fully subnetted」で落ちる。
+`docker compose run` を起動し、compose は project の `<project>_default` のネットワークが無ければ作る。
+`run --rm` はコンテナを消すがネットワークを残す。片付けた worktree の分が溜まると docker の既定のアドレスの枠を
+使い切り、新しいネットワークを要する make が「all predefined address pools have been fully subnetted」で落ちる。
 
 - **この worktree の project の分だけを消す。** `docker network prune` は使わない —— ほかの worktree の窓が
   使う直前のネットワークまで消す。project 名は compose が決めたものを `docker compose config` から読み
-  （`compose` のファイルに `name:` は無く、既定ではこの worktree のディレクトリ名になる。`COMPOSE_PROJECT_NAME` を
-  与えていればそれが勝つ）、compose がネットワークに付ける label で絞る。
-- **使っているコンテナがあれば消さずに通る。** 同じ worktree の別の窓がツールランナーを走らせている間、
-  `docker network rm` は使用中で断る。断られたら、残したネットワークと docker が返した理由をそのまま報告に
-  1行書き、失敗にしない。理由を「使用中」と決め打ちしない —— 消えた直後の競合など、ほかの理由でも断られる。
-- **PR の後の CI の直しの回に害は無い。** 次に `docker compose run` が走るとき、compose はネットワークを
-  作り直す。
-- docker が無いか動いていない、または project 名を読めないときは、何もせずに通る。label の値が空のまま
-  絞ると、どの project のものでもないネットワークに当たりうるので、名前が読めたときだけ消す。
+  （`compose` のファイルに `name:` は無く、既定ではこの worktree のディレクトリ名を compose が正規化したものになる。
+  `COMPOSE_PROJECT_NAME` を与えていればそれが勝つ）、compose がネットワークに付ける label の値で絞る。make にだけ
+  `COMPOSE_PROJECT_NAME` を渡して走らせたなら、同じ値を与えてから打つ。同じ project 名の checkout（同じ名前の
+  ディレクトリ）は compose の資源をもともと共有する（`docker/tools/README.md` の docker-compose サービスの節）ので、
+  その分も同じネットワークであり、使用中なら次の箇条のとおり残る。
+- **断られたら消さずに通る。** 同じ project のコンテナが繋がっている間、`docker network rm` は断る。断られたら、
+  残したネットワークと docker が返した理由をそのまま報告に1行書き、失敗にしない。理由を「使用中」と決め打ちしない。
+- **PR の後の CI の直しの回には害が無い。** 次の `docker compose run` が、ネットワークが無ければ作り直す。
+  ただし同じ project の別の窓が `run` を起動する瞬間と重なると、その `run` は落ちうる。走らせ直せば作り直す。
+- **何をしたかを、消した・残した・飛ばしたのどれかで報告する。** docker が無いか動いていない、または project 名を
+  読めないときは何も消さずに飛ばす（label の値を空のまま絞ると、どの project のものでもないネットワークに
+  当たりうる）。一覧を取れなかったことと、対象が0件だったことを同じに扱わない。`set -e` や `pipefail` の下でも
+  途中で止まらない形にしてある。
 
 ```bash
-project=$(docker compose config --format json 2>/dev/null | jq -r '.name // empty')
-if [ -n "${project}" ]; then
-  docker network ls -q --filter "label=com.docker.compose.project=${project}" 2>/dev/null |
-    while read -r net; do
-      err=$(docker network rm "${net}" 2>&1 >/dev/null) || echo "残しました: ${net}（project ${project}）: ${err}"
-    done
+project=$(docker compose config --format json 2>/dev/null | jq -r '.name // empty' 2>/dev/null) || project=""
+if [ -z "${project}" ]; then
+  echo "飛ばしました: compose の project 名を読めません（docker か jq が無いか、compose の設定を読めない）"
+elif ! nets=$(docker network ls -q --filter "label=com.docker.compose.project=${project}" 2>&1); then
+  echo "飛ばしました: project ${project} のネットワークの一覧を取れません: ${nets}"
+elif [ -z "${nets}" ]; then
+  echo "消すものはありません: project ${project} のネットワークは0件です"
+else
+  printf '%s\n' "${nets}" | while read -r net; do
+    if err=$(docker network rm "${net}" 2>&1 >/dev/null); then
+      echo "消しました: ${net}（project ${project}）"
+    else
+      echo "残しました: ${net}（project ${project}）: ${err}"
+    fi
+  done
 fi
 ```
 
@@ -450,4 +463,4 @@ Before reporting completion, confirm:
 - [ ] PR URL was reported to the user
 - [ ] (必須) PR 作成/更新後に PR ベースのレビュー実行可否を確認した（深さは変更種別でスケール）
 - [ ] No `--force` was used
-- [ ] この worktree の compose project のネットワークだけを消した（使用中で残したものは報告した）
+- [ ] この worktree の compose project のネットワークだけを対象にし、消した・残した（docker の理由つき）・飛ばしたのどれかを報告した
