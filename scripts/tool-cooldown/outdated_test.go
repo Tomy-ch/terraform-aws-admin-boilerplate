@@ -911,6 +911,108 @@ func Test_npmReleases(t *testing.T) {
 	})
 }
 
+func Test_pypiReleases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("安定版ごとに yank されていない配布物の最も早いアップロード時刻を当てる", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/pypi/graphifyy/json": `{"releases":{
+					"0.9.130":[
+						{"upload_time_iso_8601":"2026-12-13T21:51:32Z","yanked":false},
+						{"upload_time_iso_8601":"2026-12-13T21:51:30Z","yanked":false},
+						{"upload_time_iso_8601":"2026-12-01T00:00:00Z","yanked":true}
+					],
+					"0.9.129":[{"upload_time_iso_8601":"2026-12-10T00:00:00Z","yanked":false}]
+				}}`,
+			})
+
+			releases, err := pypiReleases(t.Context(), client, "graphifyy")
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []release{
+				{version: "0.9.130", at: time.Date(2026, 12, 13, 21, 51, 30, 0, time.UTC)},
+				{version: "0.9.129", at: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)},
+			}, releases)
+		})
+
+		t.Run("配布物が無い版、すべて yank された版、安定版でない版を並べない", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/pypi/graphifyy/json": `{"releases":{
+					"0.9.130":[{"upload_time_iso_8601":"2026-12-13T00:00:00Z","yanked":false}],
+					"0.9.131":[],
+					"0.8.48":[{"upload_time_iso_8601":"2026-01-01T00:00:00Z","yanked":true}],
+					"1.0.0rc1":[{"upload_time_iso_8601":"2026-12-20T00:00:00Z","yanked":false}],
+					"1.0.0.dev1":[{"upload_time_iso_8601":"2026-12-21T00:00:00Z","yanked":false}]
+				}}`,
+			})
+
+			releases, err := pypiReleases(t.Context(), client, "graphifyy")
+
+			require.NoError(t, err)
+			assert.Equal(t, []release{{version: "0.9.130", at: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)}}, releases)
+		})
+
+		t.Run("extras を落とし PEP 503 で正規化した名前で引く", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/pypi/foo-bar/json": `{"releases":{"1.0.0":[{"upload_time_iso_8601":"2026-06-01T00:00:00Z"}]}}`,
+			})
+
+			releases, err := pypiReleases(t.Context(), client, "Foo_Bar[x]")
+
+			require.NoError(t, err)
+			require.Len(t, releases, 1)
+			assert.Equal(t, "1.0.0", releases[0].version)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("パッケージが無ければ errNotFound", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := pypiReleases(t.Context(), upstreamStub(t, map[string]string{}), "graphifyy")
+
+			require.ErrorIs(t, err, errNotFound)
+		})
+
+		// 応答の形が変わって1件も読めないのを「更新が無い」と区別しないと、棚卸しが黙って空になる。
+		for name, body := range map[string]string{
+			"releases が無い": `{}`,
+			"releases が空":  `{"releases":{}}`,
+			"すべて yank された": `{"releases":{"1.0.0":[{"upload_time_iso_8601":"2026-06-01T00:00:00Z","yanked":true}]}}`,
+			"安定版でない版だけ":    `{"releases":{"1.0.0rc1":[{"upload_time_iso_8601":"2026-06-01T00:00:00Z"}]}}`,
+			"配布物の無い版だけ":    `{"releases":{"1.0.0":[]}}`,
+		} {
+			t.Run("並べる版が1件も無ければ errNotFound（"+name+"）", func(t *testing.T) {
+				t.Parallel()
+				client := upstreamStub(t, map[string]string{"/pypi/graphifyy/json": body})
+
+				_, err := pypiReleases(t.Context(), client, "graphifyy")
+
+				require.ErrorIs(t, err, errNotFound)
+			})
+		}
+
+		t.Run("yank されていない配布物が時刻を欠けば errMissingTime", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/pypi/graphifyy/json": `{"releases":{"1.0.0":[{"yanked":false}]}}`,
+			})
+
+			_, err := pypiReleases(t.Context(), client, "graphifyy")
+
+			require.ErrorIs(t, err, errMissingTime)
+		})
+	})
+}
+
 func Test_goModuleReleases(t *testing.T) {
 	t.Parallel()
 
@@ -977,6 +1079,8 @@ func Test_listReleases(t *testing.T) {
 				"/doc/devel/release":                       `<h2 id="go1.27.4">go1.27.4 (released 2026-07-01)</h2>`,
 				"/dl/?mode=json&include=all":               `[{"version":"go1.27.4","stable":true}]`,
 				"/repos/nodejs/node/releases?per_page=100": `[{"tag_name":"v26.13.1","published_at":"` + aged + `","prerelease":false,"draft":false}]`,
+				"/pypi/graphifyy/json":                     `{"releases":{"0.9.130":[{"upload_time_iso_8601":"` + aged + `"}]}}`,
+				pythonListPath:                             pythonRecord("Python 3.14.10", true, false, aged),
 			})
 
 			for _, tc := range []struct {
@@ -988,6 +1092,9 @@ func Test_listReleases(t *testing.T) {
 				{backend: providerKey, want: "6.73.0"},
 				{backend: "core:go", want: "1.27.4"},
 				{backend: "core:node", want: "26.13.1"},
+				{backend: "pypi:graphifyy", want: "0.9.130"},
+				{backend: "pipx:graphifyy", want: "0.9.130"},
+				{backend: "core:python", want: "3.14.10"},
 			} {
 				releases, err := listReleases(t.Context(), client, tool{backend: tc.backend, version: "1.27.4"})
 
