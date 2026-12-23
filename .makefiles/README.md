@@ -181,11 +181,12 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `sample-remove-check` | サンプルの印と manifest を検査（書き換えなし・CI 用） |
 | `setup-remove-samples` | サンプル（SonarCloud・dependency-review を含む）を取り除き、egress・.makefiles/README.md の表・Codex の rules の生成物を作り直す。DRY_RUN=1 で計画だけを表示 |
 | `setup-repo` | リポジトリの初期化 |
-| `tag-major` | 必須の検査の記録が達成ならリリースタグ(vX+1.0.0)を作成 |
-| `tag-minor` | 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成 |
-| `tag-patch` | 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成 |
+| `tag-line-resume` | 公開したタグの次の線の欠けた段を足す (VERSION=vX.Y.Z NEXT=patch\|minor\|major。タグは打ち直さない) |
+| `tag-major` | 必須の検査の記録が達成ならリリースタグ(vX+1.0.0)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
+| `tag-minor` | 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
+| `tag-patch` | 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
 | `tag-resume` | 打ったタグの Release と記録の asset の欠けを足す (VERSION=vX.Y.Z。タグは打ち直さない) |
-| `tag-version` | 必須の検査の記録が達成なら指定の版でリリースタグを作成 (VERSION=vX.Y.Z。タグが無い初回はこちら) |
+| `tag-version` | 必須の検査の記録が達成なら指定の版でリリースタグを作成し、次の線を切る (VERSION=vX.Y.Z NEXT=patch\|minor\|major\|none。タグが無い初回はこちら) |
 
 <!-- END_MAKE_TARGETS github/operation/ -->
 
