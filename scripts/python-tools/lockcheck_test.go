@@ -73,6 +73,19 @@ func Test_runLockCheck(t *testing.T) {
 		assert.Equal(t, 2, exitCode(err))
 		assert.NotContains(t, stderr, "canary")
 	})
+	for name, lock := range map[string]string{
+		"requirements の行の無い lockfile":   fixtureBody,
+		"requirements の行が重複した lockfile": requirementsLine(fixtureRequirements) + "\n" + fixtureLock,
+	} {
+		t.Run(name+"は canary の前に requirements のずれ（1）として落ちる", func(t *testing.T) {
+			t.Parallel()
+			stderr, err := check(t, fixtureIn, lock)
+			require.ErrorIs(t, err, errRequirementsDrift)
+			assert.Equal(t, 1, exitCode(err))
+			assert.Contains(t, err.Error(), "make py-lock")
+			assert.NotContains(t, stderr, "canary")
+		})
+	}
 	t.Run("解釈できない行があれば canary の前に落ちる", func(t *testing.T) {
 		t.Parallel()
 		stderr, err := check(t, fixtureIn, fixtureLock+"unknown = 1\n")

@@ -16,6 +16,9 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
+// stagedInName は、uv に渡す宣言の写しの名前です。
+const stagedInName = "requirements.in"
+
 var (
 	errLockUsage = xerrors.New("usage: python-tools lock -in <in> -out <lockfile>")
 	errCompile   = xerrors.New("uv pip compile が落ちました。lockfile を書き換えません")
@@ -38,11 +41,7 @@ func runLock(ctx context.Context, args []string, d deps) error {
 	if err := checkLockfileName(*out); err != nil {
 		return err
 	}
-	inAbs, err := filepath.Abs(*in)
-	if err != nil {
-		return xerrors.Wrap(err, *in)
-	}
-	inBytes, err := os.ReadFile(inAbs) //nolint:gosec // G304: 読むのは呼び手が -in で名指した宣言だけ
+	inBytes, err := os.ReadFile(filepath.Clean(*in))
 	if err != nil {
 		return xerrors.Wrap(err, *in)
 	}
@@ -67,6 +66,11 @@ func runLock(ctx context.Context, args []string, d deps) error {
 		return xerrors.Wrap(err, "lock の一時ディレクトリ")
 	}
 	defer cleanup()
+	// uv には読んだ宣言の写しを渡す。-in を渡すと、requirements の行を作った宣言と uv が解く宣言が、読んだ後の
+	// 書き換えで食い違いうる。
+	if err := writeIn(root, stagedInName, inBytes); err != nil {
+		return err
+	}
 	staged := filepath.Join(root, filepath.Base(*out))
 	// 既存の lockfile を写しておくと、uv はそこに固定された版を優先する（変わらない依存を動かさない）。
 	if prev, err := os.ReadFile(filepath.Clean(*out)); err == nil {
@@ -84,7 +88,7 @@ func runLock(ctx context.Context, args []string, d deps) error {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	operands := []string{inAbs, staged, minor, now.Add(-window).Format(time.RFC3339)}
+	operands := []string{filepath.Join(root, stagedInName), staged, minor, now.Add(-window).Format(time.RFC3339)}
 	for _, name := range names {
 		operands = append(operands, name+"="+stamp)
 	}

@@ -48,15 +48,15 @@ const (
 	pnpmTool      = "aqua:pnpm/pnpm"
 	uvTool        = "aqua:astral-sh/uv"
 
-	// npm・PyPI の道具は、宣言側のキーと写し側の名前が `npm:`・`pypi:` の有無だけ違う。**片方から導く** ——
+	// npm の道具は、宣言側のキーと写し側の名前が `npm:` の有無だけ違う。**片方から導く** ——
 	// 2つ並べて書くと、パッケージ名を直した側だけが動く。
 	markdownlintPkg  = "markdownlint-cli2"
 	commitlintPkg    = "@commitlint/cli"
 	markdownlintTool = "npm:" + markdownlintPkg
 	commitlintTool   = "npm:" + commitlintPkg
 
-	graphifyPkg  = "graphifyy"
-	graphifyTool = "pypi:" + graphifyPkg
+	// pypiPrefix は PyPI の道具のキーの接頭辞。写し側の名前は、キーからこれを外したもの。
+	pypiPrefix = "pypi:"
 	// pyToolsReqs は、uv が lockfile を解決する元の要求。extras はここが持ち、版の行は mise.toml の写しである。
 	pyToolsReqs = "python/graphify.in"
 )
@@ -159,7 +159,7 @@ func checkPyToolsReqs(path, misePath string) error {
 	}
 	var want []string
 	for _, e := range entries {
-		if name, ok := strings.CutPrefix(e.Key, "pypi:"); ok {
+		if name, ok := strings.CutPrefix(e.Key, pypiPrefix); ok {
 			want = append(want, pep503Name(name))
 		}
 	}
@@ -277,7 +277,7 @@ func checkDisableTools(path string) (int, error) {
 	}
 	var want []string
 	for _, e := range entries {
-		if strings.HasPrefix(e.Key, "npm:") || strings.HasPrefix(e.Key, "pypi:") {
+		if strings.HasPrefix(e.Key, "npm:") || strings.HasPrefix(e.Key, pypiPrefix) {
 			want = append(want, e.Key)
 		}
 	}
@@ -363,7 +363,14 @@ type declared struct {
 	UV           string
 	Markdownlint string
 	Commitlint   string
-	Graphify     string
+	// Pypi は [tools] の `pypi:` の道具を、宣言の順で持つ。pyToolsReqs の版の rule は1つの道具に1つ作る。
+	Pypi []pypiTool
+}
+
+// pypiTool は PyPI の道具1つの、パッケージ名（`pypi:` を外したもの）と版。
+type pypiTool struct {
+	Name    string
+	Version string
 }
 
 // rule は、1つのファイルの中で正規表現に一致した箇所を1つの版へ揃える単位。
@@ -459,8 +466,8 @@ func applyAll(root string, dryRun bool, out io.Writer) error {
 		// **照合した宣言をすべて名乗る。** 一部しか挙げないと、表から落ちた宣言があっても
 		// 報告は同じ形で緑を返す。
 		fmt.Fprintf(out,
-			"✅ versions: go %s / node %s / python %s / terraform %s / aws-cli %s / pnpm %s / uv %s（host-tools.mk） / markdownlint %s / commitlint %s / graphify %s / pnpm の窓 %d 日 の写しが宣言と一致し、npm・pypi の道具 %d 件を mise の install から外しています\n",
-			v.Go, v.Node, v.Python, v.Terraform, v.AWSCLI, v.Pnpm, v.UV, v.Markdownlint, v.Commitlint, v.Graphify, cooldown.RegistryWindowDays, disabled)
+			"✅ versions: go %s / node %s / python %s / terraform %s / aws-cli %s / pnpm %s / uv %s（host-tools.mk） / markdownlint %s / commitlint %s / %s / pnpm の窓 %d 日 の写しが宣言と一致し、npm・pypi の道具 %d 件を mise の install から外しています\n",
+			v.Go, v.Node, v.Python, v.Terraform, v.AWSCLI, v.Pnpm, v.UV, v.Markdownlint, v.Commitlint, pypiReport(v.Pypi), cooldown.RegistryWindowDays, disabled)
 
 		return nil
 	}
@@ -482,7 +489,8 @@ func applyAll(root string, dryRun bool, out io.Writer) error {
 
 // rules は、宣言から写しへの対応を返します。**写し先の対応表はここが唯一の在処である。**
 // ただし mise.toml 側で何を読むかは parseMise が別に持つ —— 道具を足すときは、declared の
-// フィールド・parseMise の表の行・applyAll の成功報告・この表を揃える必要がある。
+// フィールド・parseMise の表の行・applyAll の成功報告・この表を揃える必要がある。PyPI の道具だけは [tools] の
+// `pypi:` のキーごとに pyToolsReqs の版の rule を1つ作るので、足すのは要求の行だけでよい。
 func rules(v declared) []rule {
 	const (
 		toolsDockerfile = "docker/tools/Dockerfile"
@@ -492,7 +500,7 @@ func rules(v declared) []rule {
 		layerDecl = layerDeclFile
 	)
 
-	return []rule{
+	fixed := []rule{
 		{label: "golang イメージ", file: toolsDockerfile, re: dockerFromRe("golang"), version: v.Go, count: 2},
 		{label: "node イメージ", file: toolsDockerfile, re: dockerFromRe("node"), version: v.Node, count: 2},
 		{label: "python イメージ", file: toolsDockerfile, re: dockerFromRe("python"), version: v.Python, count: 2},
@@ -511,11 +519,27 @@ func rules(v declared) []rule {
 		{label: "python の照合値", file: toolsDockerfile, re: shellVarRe("declared_python"), version: v.Python, count: 1},
 		{label: "markdownlint の導入", file: nodeToolsPkg, re: npmDepRe(markdownlintPkg), version: v.Markdownlint, count: 1},
 		{label: "commitlint の導入", file: nodeToolsPkg, re: npmDepRe(commitlintPkg), version: v.Commitlint, count: 1},
-		{label: "graphify の導入", file: pyToolsReqs, re: pyPinRe(graphifyPkg), version: v.Graphify, count: 1},
 		{label: "pnpm の供給網の窓", file: pnpmWorkspace, re: bakedRe("minimumReleaseAge: ", "\n"),
 			version: strconv.Itoa(cooldown.RegistryWindowDays * minutesPerDay), count: 1},
 		{label: "pnpm の窓の除外", file: pnpmWorkspace, blockKey: excludeKey, block: excludeBlock(), count: 1},
 	}
+	rs := make([]rule, 0, len(fixed)+len(v.Pypi))
+	rs = append(rs, fixed...)
+	for _, p := range v.Pypi {
+		rs = append(rs, rule{label: p.Name + " の導入", file: pyToolsReqs, re: pyPinRe(p.Name), version: p.Version, count: 1})
+	}
+
+	return rs
+}
+
+// pypiReport は、成功報告に載せる PyPI の道具の名前と版を並べます。
+func pypiReport(tools []pypiTool) string {
+	parts := make([]string, 0, len(tools))
+	for _, p := range tools {
+		parts = append(parts, p.Name+" "+p.Version)
+	}
+
+	return strings.Join(parts, " / ")
 }
 
 // plan は、書き換えが要るファイルとその内容を返します。空なら宣言と一致しています。
@@ -630,7 +654,6 @@ func parseMise(path string) (declared, error) {
 		{uvTool, &v.UV},
 		{markdownlintTool, &v.Markdownlint},
 		{commitlintTool, &v.Commitlint},
-		{graphifyTool, &v.Graphify},
 	} {
 		// **宣言が欠けていたらそこで止める。** 空のまま進むと、写しを空の版で書き潰す。
 		version, ok := misetoml.Lookup(entries, d.name)
@@ -640,6 +663,14 @@ func parseMise(path string) (declared, error) {
 			continue
 		}
 		*d.dst = version
+	}
+	for _, e := range entries {
+		if name, ok := strings.CutPrefix(e.Key, pypiPrefix); ok {
+			v.Pypi = append(v.Pypi, pypiTool{Name: name, Version: e.Version})
+		}
+	}
+	if len(v.Pypi) == 0 {
+		missing = append(missing, pypiPrefix+" の道具")
 	}
 	if len(missing) > 0 {
 		return declared{}, xerrors.Wrap(errShape, miseFile+" の [tools] に "+strings.Join(missing, ", ")+" がありません")

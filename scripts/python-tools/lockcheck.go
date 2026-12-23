@@ -89,6 +89,10 @@ func runLockCheck(args []string, d deps) error {
 	if len(lf.packages) == 0 {
 		return xerrors.Wrap(errNoPackages, *lockfile)
 	}
+	// requirements の行の欠けは、canary の書き換えが当たらない失敗ではなく、lockfile のずれとして落とす。
+	if !lf.hasRequirements {
+		return xerrors.Wrap(errRequirementsDrift, *lockfile+": 1行目に requirements の行がありません")
+	}
 
 	now := d.now()
 	if err := runCanary(lock, decl, now, canaryCases, canaryWant); err != nil {

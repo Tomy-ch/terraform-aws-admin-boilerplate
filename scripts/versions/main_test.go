@@ -387,6 +387,28 @@ func Test_run(t *testing.T) {
 			})
 		}
 
+		// 集合の検査（checkPyToolsReqs）は rule より先に走る。名前が揃っていれば、版のずれは errShape でなく rule の
+		// errDrift まで届き、apply が直せることを、graphifyy でない2つ目の道具で確かめる。
+		t.Run("2つ目の pypi の道具の要求の版のずれは check が errDrift で graphify.in を名指し、apply が揃える", func(t *testing.T) {
+			t.Parallel()
+			mise := strings.Replace(soundMise, "\"pypi:graphifyy\" = \"0.9.1\"\n", "\"pypi:graphifyy\" = \"0.9.1\"\n\"pypi:foo-bar\" = \"1.0.0\"\n", 1)
+			mise = strings.Replace(mise, `"pypi:graphifyy"]`, `"pypi:graphifyy", "pypi:foo-bar"]`, 1)
+			require.NotEqual(t, soundMise, mise, "足せていない")
+			root := newRepo(t, mise, soundDockerfile, soundGoMod)
+			in := filepath.Join(root, "python", "graphify.in")
+			require.NoError(t, os.WriteFile(in, []byte(soundGraphifyIn+"foo-bar==2.0.0\n"), 0o600))
+			var out bytes.Buffer
+
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
+			assert.Contains(t, out.String(), "graphify.in")
+			assert.Equal(t, soundGraphifyIn+"foo-bar==2.0.0\n", readAt(t, root, "python", "graphify.in"))
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
+			assert.Equal(t, soundGraphifyIn+"foo-bar==1.0.0\n", readAt(t, root, "python", "graphify.in"))
+			out.Reset()
+			require.NoError(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature))
+			assert.Contains(t, out.String(), "graphifyy 0.9.1 / foo-bar 1.0.0")
+		})
+
 		t.Run("apply は複数のファイルを同時に揃える", func(t *testing.T) {
 			t.Parallel()
 			drifted := strings.ReplaceAll(soundDockerfile, "golang:1.27.1", "golang:1.26.0")
@@ -421,7 +443,7 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "窓 7 日")
 			assert.Contains(t, out.String(), "python 3.14.1")
 			assert.Contains(t, out.String(), "uv 0.13.1")
-			assert.Contains(t, out.String(), "graphify 0.9.1")
+			assert.Contains(t, out.String(), "graphifyy 0.9.1")
 			assert.Contains(t, out.String(), "npm・pypi の道具 3 件を mise の install から外しています")
 		})
 
@@ -673,7 +695,7 @@ func Test_parseMise(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, declared{
 				Go: "1.27.1", Node: "24.21.0", Python: "3.14.1", Terraform: "1.16.2", AWSCLI: "2.36.40", Pnpm: "12.17.0",
-				UV: "0.13.1", Markdownlint: "0.23.2", Commitlint: "21.2.2", Graphify: "0.9.1",
+				UV: "0.13.1", Markdownlint: "0.23.2", Commitlint: "21.2.2", Pypi: []pypiTool{{Name: "graphifyy", Version: "0.9.1"}},
 			}, got)
 		})
 
@@ -715,7 +737,7 @@ func Test_parseMise(t *testing.T) {
 
 		// 空のまま進むとどうなるかは parseMise の当該チェックが持つ。1つだけ落とす方針は
 		// miseWithout の宣言が持つ。
-		for _, key := range []string{"go", "node", "python", terraformTool, awsCLITool, pnpmTool, uvTool, markdownlintTool, commitlintTool, graphifyTool} {
+		for _, key := range []string{"go", "node", "python", terraformTool, awsCLITool, pnpmTool, uvTool, markdownlintTool, commitlintTool} {
 			t.Run(key+" が無ければエラーにする", func(t *testing.T) {
 				t.Parallel()
 				root := newRepo(t, miseWithout(t, key), soundDockerfile, soundGoMod)
@@ -748,6 +770,15 @@ func Test_parseMise(t *testing.T) {
 				require.ErrorIs(t, err, misetoml.ErrInvalidLine)
 			})
 		}
+
+		// pypi の道具を1つも宣言しないと、要求の版の rule が0件になり、何も照らさないまま一致と報告する。
+		t.Run("pypi の道具が1つも無ければエラーにする", func(t *testing.T) {
+			t.Parallel()
+			root := newRepo(t, miseWithout(t, "pypi:graphifyy"), soundDockerfile, soundGoMod)
+			_, err := parseMise(filepath.Join(root, miseFile))
+			require.ErrorIs(t, err, errShape)
+			assert.Contains(t, err.Error(), "pypi: の道具")
+		})
 
 		// 行は読めたが、要求するキーがそもそも [tools] に無い場合。
 		for name, src := range map[string]string{
@@ -1334,7 +1365,7 @@ func Test_rules(t *testing.T) {
 			got := map[string]target{}
 			for _, r := range rules(declared{
 				Go: "1", Node: "2", Terraform: "3", AWSCLI: "4", Markdownlint: "5", Commitlint: "6", Pnpm: "7",
-				Python: "8", UV: "9", Graphify: "10",
+				Python: "8", UV: "9", Pypi: []pypiTool{{Name: "graphifyy", Version: "10"}, {Name: "foo-bar", Version: "11"}},
 			}) {
 				got[r.label] = target{file: r.file, version: r.version, count: r.count}
 			}
@@ -1346,7 +1377,8 @@ func Test_rules(t *testing.T) {
 				"python の導入":            {file: ".makefiles/host-tools.mk", version: "8", count: 1},
 				"uv の導入":                {file: ".makefiles/host-tools.mk", version: "9", count: 1},
 				"python の照合値":           {file: "docker/tools/Dockerfile", version: "8", count: 1},
-				"graphify の導入":          {file: "python/graphify.in", version: "10", count: 1},
+				"graphifyy の導入":         {file: "python/graphify.in", version: "10", count: 1},
+				"foo-bar の導入":           {file: "python/graphify.in", version: "11", count: 1},
 				"go ディレクティブ":            {file: "scripts/go.mod", version: "1", count: 1},
 				"terraform の導入":         {file: ".makefiles/host-tools.mk", version: "3", count: 1},
 				"AWS CLI の導入":           {file: ".makefiles/host-tools.mk", version: "4", count: 1},
@@ -1632,7 +1664,7 @@ func Test_pyPinRe(t *testing.T) {
 		} {
 			t.Run(name+"を掴まない", func(t *testing.T) {
 				t.Parallel()
-				assert.Empty(t, pyPinRe(graphifyPkg).FindAllString(src, -1))
+				assert.Empty(t, pyPinRe("graphifyy").FindAllString(src, -1))
 			})
 		}
 	})
@@ -1723,6 +1755,25 @@ func Test_checkPyToolsReqs(t *testing.T) {
 		t.Run("[tools] を解釈できなければ misetoml のエラー", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, checkPyToolsReqs(write(t, soundGraphifyIn, "[tools]\n\"pypi:a = \"1\"\n")), misetoml.ErrInvalidLine)
+		})
+	})
+}
+
+func Test_pypiReport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言の順に名前と版を並べる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "graphifyy 0.9.1 / foo-bar 1.0.0",
+				pypiReport([]pypiTool{{Name: "graphifyy", Version: "0.9.1"}, {Name: "foo-bar", Version: "1.0.0"}}))
+		})
+
+		t.Run("空には空を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, pypiReport(nil))
 		})
 	})
 }

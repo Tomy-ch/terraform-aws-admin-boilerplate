@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/toolrun"
+	"terraform-aws-boilerplate/scripts/lib/workdir"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -70,7 +71,7 @@ func runExec(ctx context.Context, args []string, d deps) error {
 		return xerrors.Wrap(err, *lockfile+" は .in と照合が合いません。同期も起動もしません（make py-lock）")
 	}
 
-	if err := syncLocked(ctx, *lockfile, *venv, *lock, d); err != nil {
+	if err := syncLocked(ctx, filepath.Base(*lockfile), lockBytes, *venv, *lock, d); err != nil {
 		return err
 	}
 
@@ -87,9 +88,11 @@ func runExec(ctx context.Context, args []string, d deps) error {
 	return d.execTool(bin, append([]string{bin}, fs.Args()[1:]...), os.Environ())
 }
 
-// syncLocked は、lock を取ってから venv を用意し、lockfile へハッシュ照合つきで同期し、lock を返してから戻ります。
+// syncLocked は、lock を取ってから venv を用意し、照合した lockfile の中身 lockBytes へハッシュ照合つきで同期し、lock を
+// 返してから戻ります。uv には lockBytes を venv の親の下の一時ディレクトリへ名前 name で写したものを渡す —— 元のパスを
+// 渡すと、照合の後（lock の待ちの間）に差し替わった lockfile を照合なしで同期する。
 // 並行の初回の同期は同じ venv へ書き合うので、直列にする。ctx が終われば uv を止め、lock を返してから errInterrupted で戻る。
-func syncLocked(ctx context.Context, lockfile, venv, lock string, d deps) error {
+func syncLocked(ctx context.Context, name string, lockBytes []byte, venv, lock string, d deps) error {
 	exact, minor, err := declaredPython(d)
 	if err != nil {
 		return err
@@ -103,7 +106,13 @@ func syncLocked(ctx context.Context, lockfile, venv, lock string, d deps) error 
 	if err := ensureVenv(ctx, venv, exact, minor, d); err != nil {
 		return err
 	}
-	cmd := d.tool(ctx, "", uvEnv(), stepSync, filepath.Join(venv, "bin", "python"), lockfile)
+	staged, cleanup, err := stageLockfile(lockBytes, name, filepath.Dir(venv))
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	cmd := d.tool(ctx, "", uvEnv(), stepSync, filepath.Join(venv, "bin", "python"), staged)
 	// 道具の stdin（パイプで渡す入力）を uv に読ませない。
 	cmd.Stdin = nil
 	cmd.Stdout, cmd.Stderr = d.stderr, d.stderr
@@ -119,6 +128,24 @@ func syncLocked(ctx context.Context, lockfile, venv, lock string, d deps) error 
 	}
 
 	return nil
+}
+
+// stageLockfile は、b を parent の下に作る一時ディレクトリへ名前 name で書き、そのパスと後片付けを返します。
+func stageLockfile(b []byte, name, parent string) (string, func(), error) {
+	if err := os.MkdirAll(parent, 0o750); err != nil {
+		return "", nil, xerrors.Wrap(err, parent)
+	}
+	dir, cleanup, err := workdir.Temp(parent, "sync.")
+	if err != nil {
+		return "", nil, xerrors.Wrap(err, "同期の一時ディレクトリ")
+	}
+	if err := writeIn(dir, name, b); err != nil {
+		cleanup()
+
+		return "", nil, err
+	}
+
+	return filepath.Join(dir, name), cleanup, nil
 }
 
 // ensureVenv は、venv の python が mise.toml の版でなければ、PATH の python<major.minor> から venv を作り直します。

@@ -204,8 +204,11 @@ func parseLock(b []byte) (lockFile, error) {
 		}
 		if strings.HasPrefix(line, "#") {
 			m := requirementsRe.FindStringSubmatch(line)
-			if m == nil || lineNo != 1 {
+			if m == nil {
 				return lockFile{}, xerrors.Wrap(errLockLine, "1行目の requirements の行のほかにコメントは書けません "+where)
+			}
+			if lineNo != 1 {
+				return lockFile{}, xerrors.Wrap(errRequirementsDrift, "requirements の行は1行目に1つだけ書けます "+where)
 			}
 			req, hasReq = m[1], true
 

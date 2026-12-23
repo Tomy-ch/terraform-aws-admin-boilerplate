@@ -64,7 +64,7 @@ func Test_runLock(t *testing.T) {
 		assert.Equal(t, fixtureLock, string(got))
 		c := e.f.call(t, stepCompile)
 		require.Len(t, c.operands, 5)
-		assert.Equal(t, e.in, c.operands[0])
+		assert.Equal(t, filepath.Join(filepath.Dir(c.operands[1]), stagedInName), c.operands[0])
 		assert.Equal(t, "pylock.graphify.toml", filepath.Base(c.operands[1]))
 		assert.Equal(t, filepath.Join(e.wd, "tmp"), filepath.Dir(filepath.Dir(c.operands[1])))
 		assert.Equal(t, []string{"3.14", "2026-12-16T00:00:00Z", "graphifyy=2026-12-23T00:00:00Z"}, c.operands[2:])
@@ -74,13 +74,32 @@ func Test_runLock(t *testing.T) {
 		assert.Contains(t, e.stderr.String(), "✅ py-lock: "+e.out+" に 3 件")
 		assertNoTempLeft(t, e.wd)
 	})
-	t.Run("相対パスの -in は絶対パスにして渡す", func(t *testing.T) {
+	t.Run("相対パスの -in も読み、uv には読んだ宣言の写しを渡す", func(t *testing.T) {
 		t.Parallel()
-		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
+		e := setup(t, `cp "$1" "$(dirname "$2")/../in-seen"`+"\n"+writeLockScript(fixtureBody), fixtureIn)
 		rel, err := filepath.Rel(mustGetwd(t), e.in)
 		require.NoError(t, err)
 		require.NoError(t, runLock(ctx, []string{"-in", rel, "-out", e.out}, e.d))
-		assert.Equal(t, e.in, e.f.call(t, stepCompile).operands[0])
+		in := e.f.call(t, stepCompile).operands[0]
+		assert.Equal(t, stagedInName, filepath.Base(in))
+		assert.Equal(t, filepath.Dir(e.f.call(t, stepCompile).operands[1]), filepath.Dir(in))
+		got, err := os.ReadFile(filepath.Join(e.wd, "tmp", "in-seen"))
+		require.NoError(t, err)
+		assert.Equal(t, fixtureIn, string(got))
+	})
+	t.Run("読んだ後に -in が書き換わっても、uv は requirements の行を作った宣言を解く", func(t *testing.T) {
+		t.Parallel()
+		e := setup(t, `grep -qx 'graphifyy\[terraform\]==0.9.130' "$1" || exit 8`+"\n"+writeLockScript(fixtureBody), fixtureIn)
+		f := e.f
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			require.NoError(t, os.WriteFile(e.in, []byte("graphifyy[sql]==0.9.130\n"), 0o600))
+
+			return f.tool(c, dir, env, step, operands...)
+		}
+		require.NoError(t, runLock(ctx, []string{"-in", e.in, "-out", e.out}, e.d))
+		got, err := os.ReadFile(e.out)
+		require.NoError(t, err)
+		assert.Equal(t, fixtureLock, string(got))
 	})
 	t.Run("既存の lockfile を uv の出力先へ写してから uv を起動する", func(t *testing.T) {
 		t.Parallel()

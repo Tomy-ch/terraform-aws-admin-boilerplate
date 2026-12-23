@@ -26,9 +26,9 @@ const (
 	// pyVersionScript は、venv の python なら VENV_PY（無ければ 3.14.10）を、それ以外（PATH のインタプリタ）なら 3.14.10 を出す。
 	pyVersionScript = `case "$1" in */venv/bin/python) echo "${VENV_PY:-3.14.10}" ;; *) echo 3.14.10 ;; esac`
 	venvScript      = `mkdir -p "$2/bin" && : > "$2/bin/python"`
-	// syncScript は、lockfile を読めることを確かめてから venv/bin に道具を置く。
+	// syncScript は、lockfile を読めることを確かめ、渡された lockfile を venv/bin/synced-lock へ控えてから venv/bin に道具を置く。
 	syncScript = `grep -q 'lock-version' "$2" || exit 7
-bin=$(dirname "$1") && printf '#!/bin/sh\n' > "$bin/graphify" && chmod +x "$bin/graphify" && echo synced`
+bin=$(dirname "$1") && cp "$2" "$bin/synced-lock" && printf '#!/bin/sh\n' > "$bin/graphify" && chmod +x "$bin/graphify" && echo synced`
 )
 
 type execEnv struct {
@@ -111,9 +111,30 @@ func Test_runExec(t *testing.T) {
 		assert.Equal(t, []string{stepPyVersion, stepVenv, stepPyVersion, stepSync}, e.f.called())
 		sync := e.f.call(t, stepSync)
 		assert.Equal(t, filepath.Join(e.venv, "bin", "python"), sync.operands[0])
-		assert.Equal(t, e.lockfile, sync.operands[1])
+		assert.Equal(t, filepath.Base(e.lockfile), filepath.Base(sync.operands[1]))
+		assert.Equal(t, filepath.Dir(e.venv), filepath.Dir(filepath.Dir(sync.operands[1])))
+		assert.NoFileExists(t, sync.operands[1])
 		assert.Equal(t, "UV_PYTHON_DOWNLOADS=never", sync.env[len(sync.env)-1])
 		assert.Contains(t, e.stderr.String(), "synced")
+	})
+	t.Run("照合の後に lockfile が差し替わっても、照合した中身で同期する", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		f := e.f
+		var once bool
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			// 照合は済み、排他を取った後の最初の段で、lockfile を壊れたものに差し替える。
+			if !once {
+				once = true
+				require.NoError(t, os.WriteFile(e.lockfile, []byte("swapped = true\n"), 0o600))
+			}
+
+			return f.tool(c, dir, env, step, operands...)
+		}
+		require.NoError(t, runExec(ctx, args(e, "graphify"), e.d))
+		got, err := os.ReadFile(filepath.Join(e.venv, "bin", "synced-lock")) //nolint:gosec // t.TempDir 配下
+		require.NoError(t, err)
+		assert.Equal(t, fixtureLock, string(got))
 	})
 	t.Run("同期が落ちたら道具を起動せず、uv の出力を stderr へ流し、lock を返す", func(t *testing.T) {
 		t.Parallel()
@@ -255,7 +276,7 @@ func Test_syncLocked(t *testing.T) {
 		s[stepSync] = "echo out; echo err >&2; if read x; then echo got-$x; fi"
 		e, lookups := execSetup(t, s)
 		withVenv(t, e)
-		require.NoError(t, syncLocked(ctx, e.lockfile, e.venv, e.lock, e.d))
+		require.NoError(t, syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d))
 		assert.Equal(t, []string{stepPyVersion, stepSync}, e.f.called())
 		assert.Empty(t, *lookups)
 		assert.Contains(t, e.stderr.String(), "out")
@@ -267,7 +288,7 @@ func Test_syncLocked(t *testing.T) {
 		t.Parallel()
 		e, _ := execSetup(t, allScripts())
 		require.NoError(t, os.MkdirAll(e.lock, 0o750))
-		require.ErrorIs(t, syncLocked(ctx, e.lockfile, e.venv, e.lock, e.d), errLockBusy)
+		require.ErrorIs(t, syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d), errLockBusy)
 		assert.Empty(t, e.f.called())
 		assert.NoDirExists(t, e.venv)
 	})
@@ -276,19 +297,43 @@ func Test_syncLocked(t *testing.T) {
 		e, _ := execSetup(t, allScripts())
 		noPython := miseDir(t, "")
 		e.d.wd = func() (string, error) { return noPython, nil }
-		require.ErrorIs(t, syncLocked(ctx, e.lockfile, e.venv, e.lock, e.d), errMisePython)
+		require.ErrorIs(t, syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d), errMisePython)
 		assert.Empty(t, e.f.called())
 		assert.NoDirExists(t, filepath.Dir(e.lock))
 	})
-	t.Run("lockfile を写さずにそのパスで uv へ渡し、uv が読めずに落ちれば errSync で lock を返す", func(t *testing.T) {
+	t.Run("渡した中身を venv の親の下の写しにして uv へ渡し、写しを消す", func(t *testing.T) {
 		t.Parallel()
 		e, _ := execSetup(t, allScripts())
 		withVenv(t, e)
-		missing := filepath.Join(t.TempDir(), "pylock.toml")
-		err := syncLocked(ctx, missing, e.venv, e.lock, e.d)
+		require.NoError(t, syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d))
+		staged := e.f.call(t, stepSync).operands[1]
+		assert.Equal(t, "pylock.graphify.toml", filepath.Base(staged))
+		assert.Equal(t, filepath.Dir(e.venv), filepath.Dir(filepath.Dir(staged)))
+		got, err := os.ReadFile(filepath.Join(e.venv, "bin", "synced-lock")) //nolint:gosec // t.TempDir 配下
+		require.NoError(t, err)
+		assert.Equal(t, fixtureLock, string(got))
+		assert.NoDirExists(t, filepath.Dir(staged))
+	})
+	t.Run("同期が落ちても写しを消し、lock を返す", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepSync] = "exit 2"
+		e, _ := execSetup(t, s)
+		withVenv(t, e)
+		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
 		require.ErrorIs(t, err, errSync)
-		assert.Equal(t, missing, e.f.call(t, stepSync).operands[1])
+		assert.NoDirExists(t, filepath.Dir(e.f.call(t, stepSync).operands[1]))
 		assert.NoDirExists(t, e.lock)
+	})
+	t.Run("venv を用意できなければ写しを作らない", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepVenv] = "exit 3"
+		e, _ := execSetup(t, s)
+		require.ErrorIs(t, syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d), errVenv)
+		left, err := filepath.Glob(filepath.Join(filepath.Dir(e.venv), "sync.*"))
+		require.NoError(t, err)
+		assert.Empty(t, left)
 	})
 	t.Run("uv を起動できなければ ErrTool で不成立（2）", func(t *testing.T) {
 		t.Parallel()
@@ -302,7 +347,7 @@ func Test_syncLocked(t *testing.T) {
 
 			return f.tool(c, dir, env, step, operands...)
 		}
-		err := syncLocked(ctx, e.lockfile, e.venv, e.lock, e.d)
+		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
 		require.ErrorIs(t, err, toolrun.ErrTool)
 		assert.Equal(t, 2, exitCode(err))
 	})
@@ -324,7 +369,7 @@ func Test_syncLocked(t *testing.T) {
 			}
 		}()
 		start := time.Now()
-		require.ErrorIs(t, syncLocked(cctx, e.lockfile, e.venv, e.lock, e.d), errInterrupted)
+		require.ErrorIs(t, syncLocked(cctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d), errInterrupted)
 		assert.Less(t, time.Since(start), 10*time.Second)
 		assert.NoDirExists(t, e.lock)
 	})
@@ -574,5 +619,41 @@ func Test_acquireLock(t *testing.T) {
 		d.sleep = func(time.Duration) { t.Fatal("待った") }
 		_, err := acquireLock(ctx, filepath.Join(dir, "l"), d)
 		require.ErrorIs(t, err, fs.ErrPermission)
+	})
+}
+
+func Test_stageLockfile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("parent の下の一時ディレクトリへ name で書き、後片付けで消す", func(t *testing.T) {
+		t.Parallel()
+		parent := filepath.Join(t.TempDir(), "a", "b")
+		staged, cleanup, err := stageLockfile([]byte(fixtureLock), "pylock.graphify.toml", parent)
+		require.NoError(t, err)
+		assert.Equal(t, "pylock.graphify.toml", filepath.Base(staged))
+		assert.Equal(t, parent, filepath.Dir(filepath.Dir(staged)))
+		got, err := os.ReadFile(staged) //nolint:gosec // t.TempDir 配下
+		require.NoError(t, err)
+		assert.Equal(t, fixtureLock, string(got))
+		cleanup()
+		assert.NoDirExists(t, filepath.Dir(staged))
+		assert.DirExists(t, parent)
+	})
+	t.Run("一時ディレクトリの外を指す name なら書かずに一時ディレクトリを消す", func(t *testing.T) {
+		t.Parallel()
+		parent := t.TempDir()
+		_, _, err := stageLockfile([]byte("x"), "../escaped", parent)
+		require.Error(t, err)
+		assert.NoFileExists(t, filepath.Join(parent, "escaped"))
+		left, gerr := filepath.Glob(filepath.Join(parent, "sync.*"))
+		require.NoError(t, gerr)
+		assert.Empty(t, left)
+	})
+	t.Run("parent を作れなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+		file := filepath.Join(t.TempDir(), "f")
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+		_, _, err := stageLockfile([]byte("x"), "pylock.toml", filepath.Join(file, "p"))
+		require.ErrorIs(t, err, syscall.ENOTDIR)
 	})
 }
