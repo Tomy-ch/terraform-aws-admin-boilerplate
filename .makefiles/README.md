@@ -59,6 +59,7 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 | --- | --- | --- |
 | `$(GO_TOOL)` | Go 側のツールランナー | `mise.toml` が pin した Go 製の既製品（golangci-lint、trivy、hadolint ほか） |
 | `$(NODE_TOOL)` | npm 側のツールランナー。host では `docker/tools/node` の lockfile を frozen で入れてから、入れた先の道具を起動する（`scripts/node-tools` の `exec`） | markdownlint-cli2、commitlint |
+| `$(PY_TOOL)` | PyPI 側のツールランナー。host では `python/pylock.graphify.toml` を宣言と lockfile の組を照合し、ハッシュ照合つきで venv へ同期してから、venv の道具を起動する（`scripts/python-tools` の `exec`） | graphify |
 | `$(call RUN_SCRIPT,<名前>,<引数>)` | `scripts/<名前>` をビルドして起動 | このリポジトリが書いた検査 |
 | `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | **提供段のコンテナに無い前提を要するもの** —— version manager 自身を入力にする、イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、`git` / `gh` / GitHub の API がホストの資格情報を使う（token はコンテナの環境に通さない。GitHub の API を引く道具は `RUN_SCRIPT_HOST_GITHUB` で、build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口を docker に依らせない（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
 | 前置きなし（`terraform` を直接） | ホストの terraform | Terraform 側の検査（ADR-0503 決定4・5）。TFLint だけは `$(GO_TOOL)` を経由する |
@@ -276,6 +277,22 @@ Markdown の体裁、ADR の構造、スキルの参照の実在、この文書�
 | `skill-lint` | スキルが名指しした make target / スキル / パスの実在を検査 |
 
 <!-- END_MAKE_TARGETS markdown/ -->
+
+### `python/`
+
+PyPI 側の道具の lockfile の生成と照合、知識グラフ（[0503](../docs/adr/0503-tool-execution-form.md) 決定14-18）。`graphify` と `graphify-query` は必須の検査の経路に載せない。
+
+<!-- BEGIN_MAKE_TARGETS python/ -->
+
+| ターゲット | 説明 |
+| --- | --- |
+| `graphify` | Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
+| `graphify-query` | make graphify が作った知識グラフへ問う（Q='問い'。LLM を呼ばない） |
+| `py-lock` | python/ の宣言から lockfile を作り直す（PyPI を引くので手元で走らせる） |
+| `py-lock-check` | python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI/hook用） |
+| `python-tools-image-check` | python_tools のイメージを組み、lockfile のハッシュ照合つきの同期を実際に通す |
+
+<!-- END_MAKE_TARGETS python/ -->
 
 ### `security/`
 

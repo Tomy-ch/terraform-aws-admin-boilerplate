@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -164,6 +165,8 @@ func listReleases(ctx context.Context, client *http.Client, t tool) ([]release, 
 		return goModuleReleases(ctx, client, ref)
 	case "npm":
 		return npmReleases(ctx, client, ref)
+	case "pypi":
+		return pypiReleases(ctx, client, ref)
 	case "core":
 		return coreReleases(ctx, client, ref, t.version)
 	case providerBackend:
@@ -309,6 +312,51 @@ func npmReleases(ctx context.Context, client *http.Client, pkg string) ([]releas
 			continue
 		}
 		out = append(out, release{version: v, at: at})
+	}
+
+	return out, nil
+}
+
+// pypiReleases は PyPI の安定版を並べます。版の時刻は yank されていない配布物のうち最も早いアップロード時刻で、
+// 配布物が無いか、すべて yank された版は並べません。yank されていない配布物が時刻を欠けば errMissingTime、
+// 並べる版が1件も無ければ errNotFound。
+func pypiReleases(ctx context.Context, client *http.Client, pkg string) ([]release, error) {
+	var body struct {
+		Releases map[string][]struct {
+			//nolint:tagliatelle // PyPI の応答フィールド名
+			UploadTime time.Time `json:"upload_time_iso_8601"`
+			Yanked     bool      `json:"yanked"`
+		} `json:"releases"`
+	}
+	name := pypiName(pkg)
+	if err := getJSON(ctx, client, pypiBase+url.PathEscape(name)+"/json", &body); err != nil {
+		return nil, err
+	}
+
+	out := make([]release, 0, len(body.Releases))
+	for v, files := range body.Releases {
+		if !stableVersion(v) {
+			continue
+		}
+		var earliest time.Time
+		for _, f := range files {
+			if f.Yanked {
+				continue
+			}
+			if f.UploadTime.IsZero() {
+				return nil, xerrors.Wrap(errMissingTime, name+"@"+v+" の upload_time_iso_8601")
+			}
+			if earliest.IsZero() || f.UploadTime.Before(earliest) {
+				earliest = f.UploadTime
+			}
+		}
+		if earliest.IsZero() {
+			continue
+		}
+		out = append(out, release{version: v, at: earliest})
+	}
+	if len(out) == 0 {
+		return nil, xerrors.Wrap(errNotFound, name+" に yank されていない安定版がありません")
 	}
 
 	return out, nil

@@ -75,6 +75,7 @@ include .makefiles/setup/state-backend.mk
 include .makefiles/docker/lint.mk
 include .makefiles/docker/pin.mk
 include .makefiles/docker/node-tools.mk
+include .makefiles/python/tools.mk
 
 # GitHub関連
 include .makefiles/github/operation/setup-repository.mk
