@@ -84,8 +84,9 @@ var (
 	supersededBy = regexp.MustCompile(`^Superseded by\s+(` + scopeChars + `)/([a-z0-9]+(?:-[a-z0-9]+)*)\s*$`)
 	indexRow     = regexp.MustCompile(`^\|\s*\[(\d{4})\]\(([^)]+)\)\s*\|`)
 	// 索引の群の見出し（ADR-0001 決定10 の前二桁）。`##` までの見出しは群の区切りを外す。
-	groupHeading   = regexp.MustCompile(`^###[ \t]+(\d{2})(?:[ \t]|$)`)
-	sectionHeading = regexp.MustCompile(`^#{1,3}(?:[ \t]|$)`)
+	// 見出しの字下げは3桁まで（CommonMark）。
+	groupHeading   = regexp.MustCompile(`^ {0,3}###[ \t]+(\d{2})(?:[ \t]|$)`)
+	sectionHeading = regexp.MustCompile(`^ {0,3}#{1,3}(?:[ \t]|$)`)
 	// Status は行の最後のセルとする。最後のセルならタイトルに `|` や `](` が入っても位置がずれない。
 	// リンクのセルと Status の間にセルが1つも無い行は、Status 列を持たない。
 	indexStatus = regexp.MustCompile(`^\|\s*\[\d{4}\]\([^)]+\)\s*\|.*\|[ \t]*([^|]*?)[ \t]*\|[ \t]*$`)
@@ -690,7 +691,8 @@ func isScopeChar(b byte) bool {
 // 途中では、行が別の ADR の Status を持っているためです。
 //
 // 各行は群の見出し（`### NN <題>`）の下に置かれ、番号の前二桁がその群と一致しなければなりません（冒頭の 14）。
-// `##` までの見出しは群を区切り、`####` 以下は区切りません。見出しを読めなくなった日は、全行が群の外として落ちます。
+// `##` までの見出しは群を区切り、`####` 以下は区切りません。コードフェンスの中は、見出しも行も読みません。
+// 見出しを読めなくなった日は、全行が群の外として落ちます。次の群の見出しの下へ移されたずらしの行は、変わった後の索引だけからは元の群を知れないので、ここでは落とせません。
 func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 	path := filepath.Join(root, indexFile)
 	raw, err := os.ReadFile(filepath.Clean(path))
@@ -707,8 +709,13 @@ func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 	var findings []lintreport.Finding
 	listed := make(map[int]entry)
 	group := -1 // いまの行が属する群の見出しの番号。見出しの下でなければ -1
+	var fences mdscan.Blocks
 	for i, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimRight(line, "\r")
+		// フェンスの中は例示であり、見出しも行も索引ではない。
+		if fences.Next(line) {
+			continue
+		}
 		if g := groupHeading.FindStringSubmatch(line); g != nil {
 			group, _ = strconv.Atoi(g[1])
 			continue

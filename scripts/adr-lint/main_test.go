@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/lintreport"
 )
 
 const soundADR = `# ADR-0001: なにか
@@ -123,7 +125,7 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "ADR 1 件")
 	})
 
-	t.Run("スロット 99 を越えてずらした番号は、既存の番号とぶつからなくても落とす", func(t *testing.T) {
+	t.Run("スロット 99 を越えてずらした番号が元の群の見出しの下に残れば、既存の番号とぶつからなくても落とす", func(t *testing.T) {
 		t.Parallel()
 		root := writeADRs(t, map[string]string{
 			"0199-a.md": soundADRNo("0199"),
@@ -2330,19 +2332,20 @@ func Test_checkIndex(t *testing.T) {
 			assert.Empty(t, findings)
 		})
 
-		t.Run("番号の前二桁が載っている群の見出しと一致すれば、欠番があっても違反は無い", func(t *testing.T) {
+		t.Run("番号の前二桁が載っている群の見出しと一致すれば、欠番やスロット 00 があっても違反は無い", func(t *testing.T) {
 			t.Parallel()
 			root := writeADRs(t, map[string]string{
 				"0101-a.md": soundADRNo("0101"),
 				"0103-c.md": soundADRNo("0103"),
-				"0201-d.md": soundADRNo("0201"),
-				"README.md": "# ADR\n\n## 一覧\n\n### 01 原則\n\n#### 補足の小見出しは群を区切らない\n\n" +
-					row("0101", "0101-a.md") + "\n" + row("0103", "0103-c.md") + "\n\n### 02\r\n\n" + row("0201", "0201-d.md") + "\n",
+				"0200-d.md": soundADRNo("0200"),
+				"README.md": "# ADR\n\n## 一覧\n\n### 01 原則\n\n#### 02 番号で始まる小見出しも群を区切らない\n\n" +
+					row("0101", "0101-a.md") + "\n```md\n### 02 フェンスの中の見出しは群を切り替えない\n" + row("0299", "0299-example.md") + "\n```\n" +
+					row("0103", "0103-c.md") + "\n\n   ### 02\r\n\n" + row("0200", "0200-d.md") + "\n",
 			})
 			docs := []doc{
 				{path: filepath.Join(root, "0101-a.md"), name: "0101-a.md", number: 101, source: soundADRNo("0101")},
 				{path: filepath.Join(root, "0103-c.md"), name: "0103-c.md", number: 103, source: soundADRNo("0103")},
-				{path: filepath.Join(root, "0201-d.md"), name: "0201-d.md", number: 201, source: soundADRNo("0201")},
+				{path: filepath.Join(root, "0200-d.md"), name: "0200-d.md", number: 200, source: soundADRNo("0200")},
 			}
 			findings, err := checkIndex(root, docs)
 			require.NoError(t, err)
@@ -2377,8 +2380,36 @@ func Test_checkIndex(t *testing.T) {
 			findings, err := checkIndex(root, docs)
 			require.NoError(t, err)
 			require.Len(t, findings, 1)
+			assert.Equal(t, filepath.Join(root, "README.md"), findings[0].File)
 			assert.Equal(t, 6, findings[0].Line)
 			assert.Equal(t, "索引の ADR-0200 が群 01 の見出しの下にあります。番号の前二桁が群と一致しません（スロット 99 を越えてずらしていないか。ADR-0001 決定2・10）", findings[0].Message)
+		})
+
+		t.Run("前の群の番号が次の群の見出しの下にあっても落とす", func(t *testing.T) {
+			t.Parallel()
+			root := writeADRs(t, map[string]string{
+				"0199-a.md": soundADRNo("0199"),
+				"README.md": "# ADR\n### 02 契約\n| ID | タイトル | Status |\n| --- | --- | --- |\n" + row("0199", "0199-a.md") + "\n",
+			})
+			findings, err := checkIndex(root, []doc{{path: filepath.Join(root, "0199-a.md"), name: "0199-a.md", number: 199, source: soundADRNo("0199")}})
+			require.NoError(t, err)
+			require.Len(t, findings, 1)
+			assert.Equal(t, 5, findings[0].Line)
+			assert.Contains(t, findings[0].Message, "索引の ADR-0199 が群 02 の見出しの下にあります")
+		})
+
+		t.Run("重複した行が別の群の見出しの下にあれば、重複と群の不一致の両方を落とす", func(t *testing.T) {
+			t.Parallel()
+			root := writeADRs(t, map[string]string{
+				"0001-a.md": soundADR,
+				"README.md": "# ADR\n### 00 運用\n| --- |\n| --- |\n" + row("0001", "0001-a.md") + "\n### 01 原則\n" + row("0001", "0001-a.md") + "\n",
+			})
+			findings, err := checkIndex(root, docsOf(root, "0001-a.md"))
+			require.NoError(t, err)
+			assert.Equal(t, []lintreport.Finding{
+				{File: filepath.Join(root, "README.md"), Line: 7, Message: "索引の ADR-0001 が群 01 の見出しの下にあります。番号の前二桁が群と一致しません（スロット 99 を越えてずらしていないか。ADR-0001 決定2・10）"},
+				{File: filepath.Join(root, "README.md"), Line: 7, Message: "索引に ADR-0001 の行が重複しています（最初の行は 5 行目）"},
+			}, findings)
 		})
 
 		// 見出しの読み方が壊れた日に、全行が群の外として落ちる（黙って緑にならない）ことも、ここが固定する。
@@ -2387,6 +2418,9 @@ func Test_checkIndex(t *testing.T) {
 			"`##` の見出しで群が区切られた後": "# ADR\n### 00 群\n## 読む順序\n| --- |\n" + row("0001", "0001-a.md") + "\n",
 			"前二桁でない見出し":          "# ADR\n### 0 群\n\n| --- |\n" + row("0001", "0001-a.md") + "\n",
 			"番号の後に空白が無い見出し":      "# ADR\n### 00群\n\n| --- |\n" + row("0001", "0001-a.md") + "\n",
+			// 有効な群の後の不正な `###` も群を区切る。区切らなければ、前の群の番号のまま通る。
+			"有効な群の後の、群でない `###` の見出し": "# ADR\n### 00 群\n### 00群\n\n" + row("0001", "0001-a.md") + "\n",
+			"字下げした `##` の見出しで区切られた後":  "# ADR\n### 00 群\n  ## 別節\n\n" + row("0001", "0001-a.md") + "\n",
 		}
 		for name, readme := range notInGroup {
 			t.Run(name+"なら、群の見出しの下にない行として落とす", func(t *testing.T) {
@@ -2395,6 +2429,7 @@ func Test_checkIndex(t *testing.T) {
 				findings, err := checkIndex(root, docsOf(root, "0001-a.md"))
 				require.NoError(t, err)
 				require.Len(t, findings, 1)
+				assert.Equal(t, filepath.Join(root, "README.md"), findings[0].File)
 				assert.Equal(t, 5, findings[0].Line)
 				assert.Equal(t, "索引の ADR-0001 の行が群の見出し（`### NN <題>`）の下にありません", findings[0].Message)
 			})
