@@ -1078,11 +1078,10 @@ func Test_checkSection(t *testing.T) {
 		t.Parallel()
 		sec := strings.Replace(validSection, "の文書\n", "の文書\n参照日: 2026-12-10\n", 1)
 		require.NotEqual(t, validSection, sec)
-		text := sec + "\n" + validFollowup + "\n"
+		text := sec + "\n" + strings.Replace(validFollowup, "2026-12-01（", "2026-11-18（", 1) + "\n"
 		got, err := checkSection("R.md", 1, lines(text)[1:], strings.Split(text, "\n"), len(strings.Split(text, "\n")))
 		require.NoError(t, err)
-		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, "の行が 2 件あります")
+		assert.Equal(t, []lintreport.Finding{{File: "R.md", Line: 4, Message: `"参照日:" の行が 2 件あります`}}, got)
 	})
 
 	t.Run("追従レビューの行は版と一覧の検査から外れる", func(t *testing.T) {
@@ -1139,11 +1138,9 @@ func Test_checkFollowups(t *testing.T) {
 		body := []scanLine{{Number: 1, Text: orig[0]}, {Number: 2, Text: orig[1]}, {Number: 3, Text: orig[2]}, {Number: 4, Text: orig[3]}}
 		res, err := checkFollowups(body, orig, 4, nil)
 		require.NoError(t, err)
-		shape := checkFollowupLine(orig[1], nil)
-		require.Len(t, shape, 1)
 		assert.Equal(t, []lintreport.Finding{
 			{Line: 4, Message: "字下げした行・一覧の項目・前にコメントを置いた行の `追従レビュー:` は読みません。行頭から書きます"},
-			{Line: 2, Message: shape[0]},
+			{Line: 2, Message: "追従レビューの行が `追従レビュー: YYYY-MM-DD（契機: …、範囲: …、読んだ版: Provider <版>…）: 対象 <n>・差異なし <n>・逸脱宣言あり <n>・差異あり <n>・未判定 <n>` の形ではありません"},
 			{Line: 2, Message: "追従レビューの行の前に空行がありません"},
 		}, res.findings)
 	})
@@ -1824,6 +1821,9 @@ func Test_parseMeta(t *testing.T) {
 		got, ok := parseMeta("契機: 、範囲: b、読んだ版: c")
 		require.True(t, ok)
 		assert.Equal(t, [3]string{"", "b", "c"}, got)
+		got, ok = parseMeta("契機: a、範囲: 、読んだ版: ")
+		require.True(t, ok)
+		assert.Equal(t, [3]string{"a", "", ""}, got)
 	})
 
 	for name, text := range map[string]string{
@@ -1884,9 +1884,9 @@ func Test_parseCounts(t *testing.T) {
 
 	t.Run("差異ありのほかの括弧は外さない", func(t *testing.T) {
 		t.Parallel()
-		got, ok := parseCounts("対象 1・差異なし 1（注）・逸脱宣言あり 0・差異あり 0・未判定 0")
+		got, ok := parseCounts("対象 1（a）・差異なし 1（b）・逸脱宣言あり 0（c）・差異あり 0（d）・未判定 0（e）")
 		require.True(t, ok)
-		assert.Equal(t, "1（注）", got[1])
+		assert.Equal(t, [5]string{"1（a）", "1（b）", "0（c）", "0", "0（e）"}, got)
 	})
 
 	t.Run("値が空の項目は空の字面で返す", func(t *testing.T) {
@@ -1894,6 +1894,9 @@ func Test_parseCounts(t *testing.T) {
 		got, ok := parseCounts("対象 1・差異なし ・逸脱宣言あり 0・差異あり 0・未判定 0")
 		require.True(t, ok)
 		assert.Equal(t, [5]string{"1", "", "0", "0", "0"}, got)
+		got, ok = parseCounts("対象 1・差異なし 1・逸脱宣言あり 0・差異あり ・未判定 0")
+		require.True(t, ok)
+		assert.Equal(t, [5]string{"1", "1", "0", "", "0"}, got)
 	})
 
 	for name, text := range map[string]string{
