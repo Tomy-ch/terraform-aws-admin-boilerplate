@@ -6,6 +6,12 @@ variable "project" {
     condition     = length(var.project) <= 20 && can(regex("^[a-z0-9]+$", var.project))
     error_message = "project は小文字と数字だけの20文字以内にしてください。"
   }
+
+  # repository-wide/ADR-0210 決定5。
+  validation {
+    condition     = alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])
+    error_message = "project にクラウドの種類の名前（aws・gcp・azure など。一覧は modules/project-token の cloud_words）を含めないでください。"
+  }
 }
 
 variable "env" {
@@ -62,6 +68,12 @@ variable "project_repositories" {
   validation {
     condition     = alltrue([for t, _ in var.project_repositories : length(t) <= 20 && can(regex("^[a-z0-9]+$", t))])
     error_message = "project_repositories のキー（token）は、project と同じく小文字と数字だけの20文字以内にしてください。"
+  }
+
+  # repository-wide/ADR-0210 決定4。
+  validation {
+    condition     = alltrue([for t, _ in var.project_repositories : alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(t, w))])])
+    error_message = "project_repositories のキー（token）にクラウドの種類の名前（aws・gcp・azure など。一覧は modules/project-token の cloud_words）を含めないでください。"
   }
 
   validation {

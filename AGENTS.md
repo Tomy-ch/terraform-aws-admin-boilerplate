@@ -12,7 +12,7 @@
 
 ## 現在の配線状態
 
-**Terraform の実装は、ユースケースの `usecases/state-backend/` と `usecases/deployment-identity/` と `usecases/finops/`・`usecases/network-foundation/`・`usecases/private-aws-access/`・`usecases/dns-zone/`・`usecases/audit-evidence/`・`usecases/ops-notification/`・`usecases/image-registry/`・`usecases/organization-baseline/`・`usecases/account-baseline/`・`usecases/security-tooling/`・`usecases/ops-ledger/`、管理アカウントの identity root の `env/admin/identity/` と workload root の `env/admin/`、security と log-archive の identity root の `env/security/identity/`・`env/log-archive/identity/` と workload root の `env/security/`・`env/log-archive/`、dev と stg と prd の identity root の `env/dev/identity/`・`env/stg/identity/`・`env/prd/identity/`、dev と stg と prd の workload root の `env/dev/`・`env/stg/`・`env/prd/`、一般 module の `modules/s3/`・`modules/kms/`・`modules/log-group/`・`modules/vended-log-group/`・`modules/sns/`・`modules/vpc/`・`modules/default-regions/` だけである。** 決定（`docs/adr/`）と、それを守る機構
+**Terraform の実装は、ユースケースの `usecases/state-backend/` と `usecases/deployment-identity/` と `usecases/finops/`・`usecases/network-foundation/`・`usecases/private-aws-access/`・`usecases/dns-zone/`・`usecases/audit-evidence/`・`usecases/ops-notification/`・`usecases/image-registry/`・`usecases/organization-baseline/`・`usecases/account-baseline/`・`usecases/security-tooling/`・`usecases/ops-ledger/`、管理アカウントの identity root の `env/admin/identity/` と workload root の `env/admin/`、security と log-archive の identity root の `env/security/identity/`・`env/log-archive/identity/` と workload root の `env/security/`・`env/log-archive/`、dev と stg と prd の identity root の `env/dev/identity/`・`env/stg/identity/`・`env/prd/identity/`、dev と stg と prd の workload root の `env/dev/`・`env/stg/`・`env/prd/`、一般 module の `modules/s3/`・`modules/kms/`・`modules/log-group/`・`modules/vended-log-group/`・`modules/sns/`・`modules/vpc/`・`modules/default-regions/`・`modules/project-token/` だけである。** 決定（`docs/adr/`）と、それを守る機構
 （`.github/` / `.makefiles/` / `scripts/` / `docker/`）は配線済みである。次はいずれも未配線とする。
 
 - `usecases/` / `env/` —— `state-backend`・`deployment-identity`・`organization-baseline`・`finops`・`network-foundation`・`private-aws-access`・`dns-zone`・`audit-evidence`・`ops-notification`・`image-registry`・`account-baseline`・`security-tooling`・`ops-ledger` と管理アカウントと security と log-archive の identity root と workload root と、dev と stg と prd の identity root と workload root のほかに、ユースケースと環境が無い。`account-baseline` と `finops` を呼ぶ env は管理・security・log-archive・dev・stg・prd の workload root だけで、`image-registry` を呼ぶ env は dev・stg・prd の workload root だけで、`ops-ledger` を呼ぶ env は log-archive の workload root だけで、`network-foundation`・`private-aws-access`・`dns-zone` を呼ぶ env は無い
@@ -122,7 +122,7 @@
 | 公式推奨から外れる構成の採用 | [0207](docs/adr/0207-default-value-policy.md) 決定11 —— 外れる対象・理由・影響・代替案・見直し条件を記録する |
 | 新しいユースケースの追加、および要求を責務外と判断すること | [0102](docs/adr/0102-use-case-centric-scope.md) 決定5・7 |
 | experimental なユースケースの stable への昇格、および削除 | [0102](docs/adr/0102-use-case-centric-scope.md) 決定22 |
-| ADR の supersede（v1.0.0 までは Accepted ADR の本文の書き換え） | [0001](docs/adr/0001-adr-process-and-placement.md) 決定2・3 <!-- v1.0.0 で削除: #141 --> |
+| Accepted ADR の内容の変更 | [0001](docs/adr/0001-adr-process-and-placement.md) 決定2・3 —— 変更の形は決定2 が持つ |
 | 検出結果の新規の抑止 | [0501](docs/adr/0501-development-tooling-composition.md) 決定13 —— 理由を書けないものは抑止せず、値そのものを直す |
 | amend したうえで既存の Pull Request ブランチへ push すること | *Git 規約* —— そこにある文言をそのまま使う |
 
@@ -165,16 +165,9 @@
 
 エージェントの設定は、そのエージェント自身であっても指示なしに触らない —— `.claude/` / `.codex/` / `CODEX.md` / `.agents/` / `.cursor/` / `.github/copilot-instructions.md` / `.gemini/` / `GEMINI.md` 等。`AGENTS.md` はすべてのエージェントが共有する保護された文書である。
 
-### v1.0.0 までの暫定
+### スキルの起動による指示
 
-> **暫定の節である。v1.0.0 で削除する。** <!-- v1.0.0 で削除: #141 -->
-
-v1.0.0 より前では次を解除する。
-
-- `AGENTS.md`、リポジトリ直下の設定ファイル、`.github/` を、変更ごとの承認なしに編集してよい
-- `LICENSE` は解除しない
-
-**ADR の immutable は v1.0.0 に達するまで適用しない。決定を変えるときは、Accepted ADR の本文の直接の書き換えを推奨する** —— 規則とその理由は [0001](docs/adr/0001-adr-process-and-placement.md) 決定2 の但し書きが持つ。**承認の要件は解除しない** —— 決定の変更は *停止点* のままであり、書き換えの前に案を差し出して承認を得る（*保護された文書*）。番号は identity ではなく順序であり、削除に伴って詰めてよい（同 決定5-9）—— 詰めるときは決定7 が挙げる更新を同一の変更で行う。`make adr-lint` がその整合を見る。
+**スキルの起動そのものを、そのスキルが列挙する範囲の編集の明示の指示とみなす** —— 範囲は、スキルの本文か、スキルの手順で承認を得た一覧（`impl-issue` の計画の *Files to touch* など）が名指すパスに限り、その実行の間に限る。列挙の外へ広げるには、別に指示を受ける。*保護された文書* はスキルの起動の下でも保護され、生成物（*トリップワイヤ* 4）は生成器と resolver の出力としてのみ書き換える。
 
 ## 道具の導入
 
@@ -188,6 +181,7 @@ v1.0.0 より前では次を解除する。
 
 **道具の割当は [0501](docs/adr/0501-development-tooling-composition.md) 決定4 が持つ。** ここに書くのは、そこから導かれない事項だけである。
 
+- **エージェントは make の target を `make ai-<target>` で呼ぶ。** 出力は `tmp/ai-logs/<target>.txt` へ退避され、成功のときは何も出ず、失敗のときはログの場所と終了コードが出る。出力そのものが値になる target と報告だけの target は対象外で、素の target で呼ぶ（一覧は `.makefiles/README.md` の「エージェントの静かな入口」）。検査の所見や件数を報告するときは、成功のときもログの全文を読む —— 何も出ないことは、所見が無いことの証拠ではない。
 - **道具はそのまま実行する。** version manager のサブコマンドで包まない（[0501](docs/adr/0501-development-tooling-composition.md) 決定20）。bare で解決しないなら、直すのは `PATH` であって wrapper ではない。
 - **Terraform コードを変更したら、最低限 `terraform fmt` / `terraform validate` / TFLint / `terraform test` を実行する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定28）。security / policy の道具が配線されていれば、それらも実行する。
 - **実 AWS の優先順位は mock → plan → 実 provider → 実 AWS**（[0501](docs/adr/0501-development-tooling-composition.md) 決定30）。Unit Test で確認できることのために resource を作らない。このリポジトリでは実環境で resource を作って調べない（[0401](docs/adr/0401-testing-policy.md) 決定5）。
@@ -227,4 +221,4 @@ v1.0.0 より前では次を解除する。
 - Accepted ADR の本文（`docs/adr/0001-*.md` 以降で Status が Accepted のもの）
 - `LICENSE`
 
-> v1.0.0 までは `AGENTS.md` の承認要件を解除する —— *v1.0.0 までの暫定* を見よ。ADR の immutable も v1.0.0 までは適用しないが（0001 決定2）、Accepted ADR の本文の承認要件は解除しない。 <!-- v1.0.0 で削除: #141 -->
+Accepted ADR の内容をどの形で変えるかは [0001](docs/adr/0001-adr-process-and-placement.md) 決定2 が持ち、どの形でも承認を要する。

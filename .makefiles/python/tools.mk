@@ -36,12 +36,16 @@ graphify-query:
 	@test -f "$$GRAPHIFY_GRAPH" || { echo "❌ graphify-query: 知識グラフ $$GRAPHIFY_GRAPH がありません。make graphify か make graphify-fetch を先に走らせてください" >&2; exit 2; }
 	@$(PY_TOOL) graphify query "$$GRAPHIFY_QUERY" --graph "$$GRAPHIFY_GRAPH"
 
+override AI_QUIET_EXCLUDE += graphify-query
+
 ## git と gh を利用者の認証のまま使うのでホストで起動する。
 ## GRAPHIFY_BRANCH は make にも sh -c の本文にも展開させず、別の名前の環境から引数として渡す（Q と同じ）。
 unexport GRAPHIFY_BRANCH
 graphify-fetch: export GRAPHIFY_SHARE_BRANCH = $(call literal_value,GRAPHIFY_BRANCH)
 graphify-fetch:
 	@$(call RUN_SCRIPT_HOST,graphify-share,fetch -branch "$$GRAPHIFY_SHARE_BRANCH")
+
+override AI_QUIET_EXCLUDE += graphify-fetch
 
 graphify-publish: graphify
 	@$(call RUN_SCRIPT,graphify-share,publish -graph tmp/graphify/graphify-out/graph.json -out tmp/graphify/publish -in $(PYTHON_TOOLS_IN))
