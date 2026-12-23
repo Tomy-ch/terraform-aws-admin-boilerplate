@@ -73,7 +73,7 @@ RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRI
 
 ## RUN_SCRIPT_HOST の、前置きとして使う形。引数はすべて後ろに続けて渡す（sh -c の本文に埋めない）。
 RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
 	exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
 
 ## literal_value は、変数 $(1) の値を返す。コマンドラインと環境から来た値は make に展開させず字面のまま返す

@@ -3,7 +3,7 @@ package makefilter
 
 import "strings"
 
-// Match は、name が p に当たるかを返します。`%` は最初の1つだけが任意の1文字以上の並びに当たり、`%` の無い
+// Match は、name が p に当たるかを返します。`%` は最初の1つだけが任意の並び（空も）に当たり、`%` の無い
 // パターンは完全一致です。
 func Match(p, name string) bool {
 	before, after, ok := strings.Cut(p, "%")
@@ -11,7 +11,7 @@ func Match(p, name string) bool {
 		return p == name
 	}
 
-	return len(name) > len(before)+len(after) && strings.HasPrefix(name, before) && strings.HasSuffix(name, after)
+	return len(name) >= len(before)+len(after) && strings.HasPrefix(name, before) && strings.HasSuffix(name, after)
 }
 
 // Any は、name が patterns のどれかに当たるかを返します。

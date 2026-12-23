@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -29,30 +31,71 @@ func Test_runMake(t *testing.T) {
 		assert.Contains(t, out.String(), "stdin-eof\n")
 	})
 
+	t.Run("成功なら 0", func(t *testing.T) {
+		t.Parallel()
+		mk := filepath.Join(t.TempDir(), "make")
+		fakeexec.Write(t, mk, "#!/bin/sh\nexit 0\n", 0o700)
+
+		code, err := runMake(mk, nil, &bytes.Buffer{})
+
+		require.NoError(t, err)
+		assert.Equal(t, 0, code)
+	})
+
+	t.Run("シグナルで終わったら 128 にシグナルの番号を足した終了コード", func(t *testing.T) {
+		t.Parallel()
+		mk := filepath.Join(t.TempDir(), "make")
+		fakeexec.Write(t, mk, "#!/bin/sh\nkill -9 $$\n", 0o700)
+
+		code, err := runMake(mk, nil, &bytes.Buffer{})
+
+		require.NoError(t, err)
+		assert.Equal(t, 137, code)
+	})
+
 	t.Run("起動できなければ errTool", func(t *testing.T) {
 		t.Parallel()
 		_, err := runMake(filepath.Join(t.TempDir(), "無い"), nil, &bytes.Buffer{})
 
-		assert.ErrorIs(t, err, errTool)
+		require.ErrorIs(t, err, errTool)
 	})
 }
 
 func Test_lockFile(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "go-test.lock")
-	unlock, err := lockFile(path)
-	require.NoError(t, err)
+	t.Run("取ったままなら2つ目は待たずに errBusy、外した後は取れる", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "go-test.lock")
+		unlock, err := lockFile(path)
+		require.NoError(t, err)
 
-	_, err = lockFile(path)
-	require.ErrorIs(t, err, errBusy, "取ったままなら2つ目は待たずに errBusy")
+		_, err = lockFile(path)
+		require.ErrorIs(t, err, errBusy)
 
-	unlock()
-	again, err := lockFile(path)
-	require.NoError(t, err, "外した後は取れる")
-	again()
+		unlock()
+		again, err := lockFile(path)
+		require.NoError(t, err)
+		again()
+	})
 
-	_, err = lockFile(filepath.Join(t.TempDir(), "無い", "x.lock"))
-	assert.Error(t, err)
-	assert.NotErrorIs(t, err, errBusy)
+	t.Run("ロックが symlink なら辿らずに、errBusy ではない誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.Symlink(filepath.Join(dir, "target"), filepath.Join(dir, "go-test.lock")))
+
+		_, err := lockFile(filepath.Join(dir, "go-test.lock"))
+
+		require.Error(t, err)
+		require.NotErrorIs(t, err, errBusy)
+		assert.NoFileExists(t, filepath.Join(dir, "target"), "指す先を作らない")
+	})
+
+	t.Run("ロックのファイルを開けなければ、errBusy ではなく開けない理由を返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := lockFile(filepath.Join(t.TempDir(), "無い", "x.lock"))
+
+		require.ErrorIs(t, err, fs.ErrNotExist)
+		require.NotErrorIs(t, err, errBusy)
+	})
 }

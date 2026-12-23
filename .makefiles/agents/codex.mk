@@ -12,3 +12,5 @@ codex-rules-apply:
 .PHONY: codex-rules-check ## .codex/rules/make-targets.rules が make target の宣言どおりか検証（書き換えなし）
 codex-rules-check:
 	@$(call RUN_SCRIPT,codex-rules,check)
+
+AI_QUIET_EXCLUDE += sync-ai-handoff

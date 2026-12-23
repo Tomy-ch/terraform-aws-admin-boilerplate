@@ -88,17 +88,19 @@ make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
 - **成功のときもログを残す。** 何も出ないことは所見が無いことの証拠ではないので、検査の所見や件数を報告する
   ときはログの全文を読む
 - **接頭辞にしたのは、接尾辞の `%-ai` だと既存のパターン規則と一致先が割れ、負けた側が黙って別のことをするため**。
-  接頭辞は `agents/quiet.mk` の `AI_QUIET_PREFIX` の1か所に置き、`scripts/codex-rules` と `scripts/skill-lint` も
-  そこから読む
-- **出力そのものを読むターゲットは包まない** —— 出力が値か成果物であるもの（`base-branch`・`help`・`zizmor-sarif`・
-  `pr-plan` ほか）と、報告だけで 0 を返すもの（`trivy-fs`・`zizmor-audit`・`govulncheck` ほか）。そのターゲットの
-  `.mk` から `AI_QUIET_EXCLUDE` へ make の filter のパターンで `+=` で足し、`ai-` を付けて呼ぶと素の呼び方を示して
-  失敗する。いまの一覧は `make -n ai-x` の `-exclude` に出る
+  接頭辞は `agents/quiet.mk` の `override AI_QUIET_PREFIX` の1か所に置き、`scripts/codex-rules` と `scripts/skill-lint` も
+  そこから読む（override なのは、コマンドラインで置き換えると入口の綴りが Codex の rules から外れるため）
+- **出力そのものを読むターゲットは包まない** —— 出力が値か成果物であるものと、報告だけで 0 を返すもの。その
+  ターゲットの `.mk` から `AI_QUIET_EXCLUDE` へ make の filter のパターンで `+=` で足し（ほかの書き方は
+  `scripts/skill-lint` が落とす）、`ai-` を付けて呼ぶと素の呼び方を示して失敗する。いまの一覧は
+  `rg -n AI_QUIET_EXCLUDE Makefile .makefiles` で引く
 - 静かに走らせられない名前（`/`・`=`・空白を含む、`ai-` を重ねるなど）は、子を起動せずに失敗する
 - **同じ worktree で同じターゲットを同時に走らせると、後から来た方が「実行中」で落ちる**（ターゲットごとの
-  ロック）。**`ai-` を `-j` で複数並べない** —— ターゲットごとに別の子の make が起動するので、共有する前提
+  ロック。置き場は `tmp/ai-locks` で、`clean-ai-logs` は消さない）。**`ai-` を `-j` で複数並べない** —— ターゲットごとに別の子の make が起動するので、共有する前提
   （`tf-init` など）が子ごとに重ねて走る。複数を走らせるなら素の make で並べる
-- `make -n ai-<target>` は、ログへ回さずに子の dry-run の出力をそのまま出す
+- `make -n`・`-q`・`-t` で呼ぶと、ログへ回さずに子の出力をそのまま出す（入口の道具のビルドは走る）
+- ログが symlink なら辿らずに落ちる。子がシグナルで終わったときは、128 にシグナルの番号を足した終了コードで
+  失敗の1行を出す
 - 子の標準入力は空なので、入力を求めるターゲットはプロンプトを出したまま止まらずに落ちる
 - CI と `.lefthook.yaml` は素のターゲットを呼ぶ。そうでなくなったことを見つける検査は無い
 - Codex の rules は、禁止するターゲットの `ai-` の綴りも禁止する（`scripts/codex-rules`）
