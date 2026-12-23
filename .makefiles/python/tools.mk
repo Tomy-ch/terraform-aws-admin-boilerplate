@@ -7,7 +7,9 @@
 .PHONY: py-lock-check ## python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI/hook用）
 .PHONY: python-tools-image-check ## python_tools のイメージを組み、lockfile のハッシュ照合つきの同期を実際に通す
 .PHONY: graphify ## Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない）
-.PHONY: graphify-query ## make graphify が作った知識グラフへ問う（Q='問い'。LLM を呼ばない）
+.PHONY: graphify-query ## 知識グラフへ問う（Q='問い'。既定は make graphify の出力、GRAPH=<graph.json> で make graphify-fetch の取得分。LLM を呼ばない）
+.PHONY: graphify-fetch ## 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチと生成元の commit を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify）
+.PHONY: graphify-publish ## 知識グラフと生成元のメタデータを tmp/graphify/publish/ へ書く（公開の workflow 用。公開ブランチの ref 以外では落とす）
 
 py-lock:
 	@$(call RUN_SCRIPT_HOST,python-tools,lock -in python/graphify.in -out python/pylock.graphify.toml)
@@ -25,12 +27,25 @@ graphify:
 python-tools-image-check:
 	@docker build --no-cache --target python_tools -f docker/tools/Dockerfile -t python-tools-image-check .
 
-## Q は空白や $ を含みうるので、make にも sh -c の本文にも展開させず、環境から引数として渡す（versions.mk の BASE と同じ）。
-unexport Q
+## Q と GRAPH は空白や $ を含みうるので、make にも sh -c の本文にも展開させず、環境から引数として渡す（versions.mk の BASE と同じ）。
+unexport Q GRAPH
 graphify-query: export GRAPHIFY_QUERY = $(call literal_value,Q)
+graphify-query: export GRAPHIFY_GRAPH = $(or $(call literal_value,GRAPH),tmp/graphify/graphify-out/graph.json)
 graphify-query:
 	@test -n "$$GRAPHIFY_QUERY" || { echo "❌ graphify-query: Q='問い' を渡してください" >&2; exit 2; }
-	@test -f tmp/graphify/graphify-out/graph.json || { echo "❌ graphify-query: 知識グラフがありません。先に make graphify を走らせてください" >&2; exit 2; }
-	@$(PY_TOOL) graphify query "$$GRAPHIFY_QUERY" --graph tmp/graphify/graphify-out/graph.json
+	@test -f "$$GRAPHIFY_GRAPH" || { echo "❌ graphify-query: 知識グラフ $$GRAPHIFY_GRAPH がありません。make graphify か make graphify-fetch を先に走らせてください" >&2; exit 2; }
+	@$(PY_TOOL) graphify query "$$GRAPHIFY_QUERY" --graph "$$GRAPHIFY_GRAPH"
 
 override AI_QUIET_EXCLUDE += graphify-query
+
+## git と gh を利用者の認証のまま使うのでホストで起動する。
+## GRAPHIFY_BRANCH は make にも sh -c の本文にも展開させず、別の名前の環境から引数として渡す（Q と同じ）。
+unexport GRAPHIFY_BRANCH
+graphify-fetch: export GRAPHIFY_SHARE_BRANCH = $(call literal_value,GRAPHIFY_BRANCH)
+graphify-fetch:
+	@$(call RUN_SCRIPT_HOST,graphify-share,fetch -branch "$$GRAPHIFY_SHARE_BRANCH")
+
+override AI_QUIET_EXCLUDE += graphify-fetch
+
+graphify-publish: graphify
+	@$(call RUN_SCRIPT,graphify-share,publish -graph tmp/graphify/graphify-out/graph.json -out tmp/graphify/publish -in $(PYTHON_TOOLS_IN))

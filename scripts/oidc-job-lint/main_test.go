@@ -523,6 +523,162 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "呼び出し先 ./.github/workflows/plan.yaml が "+wf+" にありません")
 	})
 
+	// 検出の待ちの呼び出し元への委ね（ADR-0601 決定9）。呼ばれた側の資格情報を取る job が検出を待たずに済むのは、
+	// 呼び出し元の job がすべて自分の workflow の検出の job の成功を待つときだけである。
+	t.Run("呼び出し元が検出の成功を待てば、検出の job を持たない呼ばれた側の合わせた plan の job は違反0件", func(t *testing.T) {
+		t.Parallel()
+
+		wf, env := repoWith(t, map[string]string{"pr-call.yaml": gateCallerWorkflow, "plan.yaml": calledPlanWorkflow}, envDecl)
+		var out bytes.Buffer
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
+		assert.Contains(t, out.String(), "job 1 件")
+	})
+
+	t.Run("呼び出し元が if: を持たず検出の job を needs に持てば違反0件", func(t *testing.T) {
+		t.Parallel()
+
+		wf, env := repoWith(t, map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, ""), "plan.yaml": calledPlanWorkflow}, envDecl)
+		var out bytes.Buffer
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
+	})
+
+	t.Run("呼ばれた側が自分の検出の job を待つ形も、呼び出し元を問わず違反0件", func(t *testing.T) {
+		t.Parallel()
+
+		called := strings.Replace(planWorkflow, "on:\n  pull_request:\n    branches: # branch-set: deploy-env:admin\n      - 'admin'\n", "on:\n  workflow_call:\n", 1)
+		caller := replaced(t, replaced(t, gateCallerWorkflow, callerIf, ""), "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n")
+		wf, env := repoWith(t, map[string]string{"pr-call.yaml": caller, "plan.yaml": called}, envDecl)
+		var out bytes.Buffer
+		require.NoError(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), out.String())
+	})
+
+	const notDelegated = "job plan-admin-identity: needs に、make infra-code-gate を走らせる job を同じ workflow の中に置いてください"
+	for name, c := range map[string]struct {
+		workflows func(t *testing.T) map[string]string
+		why       string
+	}{
+		"呼び出し元が無い": {func(*testing.T) map[string]string { return map[string]string{"plan.yaml": calledPlanWorkflow} }, "この workflow を呼ぶ job がありません"},
+		"呼び出し元が検出の job を needs に持たない": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n"), "plan.yaml": calledPlanWorkflow}
+		}, "make infra-code-gate を走らせる job がありません"},
+		"呼び出し元の検出の job が if: を持つ": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, detectLine, detectLine+"    if: ${{ always() }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "検出の job detect-infra-code に if:"},
+		"呼び出し元の検出の job が needs: を持つ": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, "  detect-infra-code:\n", "  detect-infra-code:\n    needs: changes\n"), "plan.yaml": calledPlanWorkflow}
+		}, "検出の job detect-infra-code に needs:"},
+		"呼び出し元の検出の job が continue-on-error: を持つ": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, "  detect-infra-code:\n", "  detect-infra-code:\n    continue-on-error: true\n"), "plan.yaml": calledPlanWorkflow}
+		}, "検出の job detect-infra-code に if:"},
+		"呼び出し元の検出の job が別のコマンドも走らせる": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, detectLine, detectLine+"      - run: echo done\n"), "plan.yaml": calledPlanWorkflow}
+		}, "の run: は make infra-code-gate だけ"},
+		"呼び出し元の if: が検出の項を最上位の || の片側にだけ持つ": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ needs.detect-infra-code.result == 'success' || always() }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "needs.detect-infra-code.result == 'success' を置いてください"},
+		"呼び出し元の if: が検出の項を否定する": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ !cancelled() && !(needs.detect-infra-code.result == 'success') }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "needs.detect-infra-code.result == 'success' を置いてください"},
+		"呼び出し元の if: が検出の項を持たない": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-admin')) }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "needs.detect-infra-code.result == 'success' を置いてください"},
+		"呼び出し元の if: の項が needs の検出の job と別の job を名指す": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ !cancelled() && needs.changes.result == 'success' }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "needs.detect-infra-code.result == 'success' を置いてください"},
+		"名前の順で後ろのファイルの呼び出し元だけが検出の job を needs に持たない": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-gate.yaml": replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n"), "plan.yaml": calledPlanWorkflow}
+		}, "pr-gate.yaml の job call-plan: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
+		"同じ workflow の後ろの job だけが検出の job を needs に持たない": {func(*testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow + secondCaller, "plan.yaml": calledPlanWorkflow}
+		}, "pr-call.yaml の job call-plan-2: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
+		"id-token を渡さない後ろの呼び出し元だけが検出の job を needs に持たない": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-gate.yaml": replaced(t, replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n"), "      id-token: write\n", ""), "plan.yaml": calledPlanWorkflow}
+		}, "pr-gate.yaml の job call-plan: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
+		"2つの呼び出し元の1つだけが検出の成功を待たない": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-call-2.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ always() }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "pr-call-2.yaml の job call-plan: if: を1つの ${{ }} の式にし、その最上位の && の項に needs.detect-infra-code.result == 'success' を置いてください"},
+		"呼び出し元の if: が空の行の後ろに || always() を続けたブロックスカラー": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: >-\n      ${{ needs.detect-infra-code.result == 'success'\n\n      || always() }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "if: をブロックスカラーにしないでください"},
+		"呼び出し元の if: が2つの ${{ }} を字面の && でつなぐ": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ always() }} && ${{ needs.detect-infra-code.result == 'success' }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "if: を1つの ${{ }} の式にし"},
+		"呼び出し元の if: が式の外に字面を持つ": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ok ${{ needs.detect-infra-code.result == 'success' }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "if: を1つの ${{ }} の式にし"},
+		"呼び出し元の if: が文字列の中の '' の後ろに検出の項を書く": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ github.ref == 'a''&& needs.detect-infra-code.result == ''success''' }}\n"), "plan.yaml": calledPlanWorkflow}
+		}, "if: を1つの ${{ }} の式にし"},
+		"2つ目の呼び出し元が workflow 全体の env: で MAKEFLAGS を渡す": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-call-2.yaml": replaced(t, gateCallerWorkflow, "permissions:\n  contents: read\n", "permissions:\n  contents: read\nenv:\n  MAKEFLAGS: -n\n"), "plan.yaml": calledPlanWorkflow}
+		}, "pr-call-2.yaml の job call-plan: MAKEFLAGS と MAKEFILES を渡さないでください"},
+		"2つ目の呼び出し元が workflow 全体の defaults: で working-directory を替える": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-call-2.yaml": replaced(t, gateCallerWorkflow, "permissions:\n  contents: read\n", "permissions:\n  contents: read\ndefaults:\n  run:\n    working-directory: other\n"), "plan.yaml": calledPlanWorkflow}
+		}, "pr-call-2.yaml の job call-plan: 資格情報を取る job か、その job が待つ検出の job を持つ workflow に defaults: と env: を置かないでください"},
+		"検出の job が呼び出し元ではなく呼ばれた側の workflow に在る": {func(t *testing.T) map[string]string {
+			return map[string]string{
+				"pr-call.yaml": replaced(t, gateCallerWorkflow, "  detect-infra-code:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n"+detectLine+"\n", ""),
+				"plan.yaml":    replaced(t, calledPlanWorkflow, "jobs:\n", "jobs:\n  detect-infra-code:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n"+detectLine+"\n"),
+			}
+		}, "pr-call.yaml の job call-plan: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
+	} {
+		t.Run(name+"なら、呼ばれた側の job は検出を待たない違反で失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			wf, env := repoWith(t, c.workflows(t), envDecl)
+			var out bytes.Buffer
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+			assert.Contains(t, out.String(), notDelegated)
+			assert.Contains(t, out.String(), "検出の待ちを呼び出し元へ委ねられません（")
+			assert.Contains(t, out.String(), c.why)
+		})
+	}
+
+	t.Run("呼ばれた側が workflow_call のほかの起動も持てば、委ねずに検出を待たない違反で失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		called := replaced(t, calledPlanWorkflow, "on:\n  workflow_call:\n", "on:\n  workflow_call:\n  pull_request:\n")
+		wf, env := repoWith(t, map[string]string{"pr-call.yaml": gateCallerWorkflow, "plan.yaml": called}, envDecl)
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+		assert.Contains(t, out.String(), notDelegated)
+		assert.NotContains(t, out.String(), "検出の待ちを呼び出し元へ委ねられません")
+	})
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"同じ root の入口を2つ持つ": {"make ci-plan-admin-workload", "make ci-plan-admin-identity", "job plan-admin-identity: 入口 make ci-plan-admin-identity を2回走らせています"},
+		"別の env の入口を持つ":    {"make ci-plan-admin-workload", "make ci-plan-dev-workload", "job plan-admin-identity: 入口 make ci-plan-dev-workload の env dev が、資格情報の CI_ENV=admin と違います"},
+	} {
+		t.Run("正しい呼び出し元から呼ばれる合わせた plan の job が"+name+"なら違反で失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			wf, env := repoWith(t, map[string]string{"pr-call.yaml": gateCallerWorkflow, "plan.yaml": replaced(t, calledPlanWorkflow, c.from, c.to)}, envDecl)
+			var out bytes.Buffer
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+			assert.Contains(t, out.String(), c.want)
+		})
+	}
+
+	t.Run("合わせた plan の job を deploy-gate-<env>.yaml の pull_request で走らせれば違反で失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		src := replaced(t, planWorkflow, "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n", "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n      - run: make ci-plan-admin-workload RUNNER_MODE=host\n")
+		wf, env := repoWith(t, map[string]string{deployGateAdminFile: src}, envDecl)
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+		assert.Contains(t, out.String(), "plan の job は make ci-plan-* を1回だけ走らせてください（2 回）。root ごとに1つの入口を複数走らせてよいのは、workflow の起動が workflow_call だけのときに限ります（pull_request）")
+	})
+
+	t.Run("apply の job が入口を2つ持てば違反で失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		src := replaced(t, applyWorkflow, applyEntryLine, applyEntryLine+"      - run: make ci-apply-admin-workload RUNNER_MODE=host\n")
+		wf, env := repoWith(t, map[string]string{"apply.yml": src}, envDecl)
+		var out bytes.Buffer
+		require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+		assert.Contains(t, out.String(), "apply の job は make ci-apply-* を1回だけ走らせてください（2 回）")
+	})
+
 	t.Run("対象の job が無ければ errNoTarget", func(t *testing.T) {
 		t.Parallel()
 
@@ -1661,6 +1817,47 @@ func Test_checkJob(t *testing.T) {
 		got := messages(checkJob("a.yaml", jobOf(t, src, "apply-admin-identity"), planPerms, envs, infoOf(src)))
 		assert.Contains(t, got, "unlock-identity の role は lock の解除の job（make ci-unlock-*）だけが取って")
 		assert.NotContains(t, got, "一致しません")
+	})
+
+	// 合わせた plan の job（workflow_call だけで起動する workflow の、identity root と workload root の入口を持つ job）も、
+	// ほかの job と同じ規則を受ける。
+	t.Run("合わせた plan の job", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			denied = "      - name: Confirm the apply-family roles refuse this job\n        env:\n          CI_ACCOUNT_ID: x\n        run: make ci-assume-denied CI_ENV=admin RUNNER_MODE=host\n"
+			plans  = "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n      - run: make ci-plan-admin-workload RUNNER_MODE=host\n"
+			cred   = "        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n"
+		)
+		merged := func(t *testing.T, src string) string {
+			t.Helper()
+			job := jobOf(t, src, "plan-admin-identity")
+			w := infoOf(src)
+			w.file = "plan.yaml"
+			w.envs = environments{delegations: map[string]delegation{"plan.yaml": {callers: 1}}}
+			return messages(checkJob("plan.yaml", job, planPerms, envs, w))
+		}
+
+		t.Run("決まった形なら違反0件", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, merged(t, calledPlanWorkflow))
+		})
+
+		for name, c := range map[string]struct{ from, to, want string }{
+			"plan でない入口を混ぜる":                 {plans, plans + "      - run: make ci-apply-admin-workload RUNNER_MODE=host\n", "plan の job は terraform を make ci-plan-* でだけ走らせてください"},
+			"make ci-assume-denied が無い":      {denied, "", "make ci-assume-denied を1回だけ置いてください（0 回）"},
+			"make ci-assume-denied が2回":      {denied, denied + denied, "make ci-assume-denied を1回だけ置いてください（2 回）"},
+			"make ci-assume-denied が入口の間に在る": {denied + plans, "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n" + denied + "      - run: make ci-plan-admin-workload RUNNER_MODE=host\n", "make ci-assume-denied は plan の入口より前に置いてください"},
+			"make ci-aws-credentials が2回":    {cred, cred + "      - run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n", "make ci-aws-credentials を1回だけ呼んでください（2 回）"},
+			"environment が資格情報の role と食い違う":  {"environment: admin-plan", "environment: admin-apply", "environment admin-apply と、取る role の admin-plan が一致しません"},
+		} {
+			t.Run(name+"なら違反", func(t *testing.T) {
+				t.Parallel()
+
+				assert.Contains(t, merged(t, replaced(t, calledPlanWorkflow, c.from, c.to)), c.want)
+			})
+		}
 	})
 
 	t.Run("apply の役割は apply の規則で見る", func(t *testing.T) {
@@ -3586,11 +3783,10 @@ func Test_checkTerraform(t *testing.T) {
 		assert.Contains(t, messages(checkTerraform(job, cientry.Plan, formatted)), "plan の job は make ci-plan-* を1回だけ走らせてください（0 回）")
 	})
 
-	t.Run("入口が2つなら違反", func(t *testing.T) {
+	t.Run("plan の入口が2つなら、数は checkPlanEntries に任せて違反を出さない", func(t *testing.T) {
 		t.Parallel()
 
-		got := messages(checkTerraform(planWith(t, "      - run: make ci-plan-admin-workload RUNNER_MODE=host\n"), cientry.Plan, formatted))
-		assert.Equal(t, "plan の job は make ci-plan-* を1回だけ走らせてください（2 回）\n", got)
+		assert.Empty(t, checkTerraform(planWith(t, "      - run: make ci-plan-admin-workload RUNNER_MODE=host\n"), cientry.Plan, formatted))
 	})
 
 	t.Run("apply の入口が2つなら違反", func(t *testing.T) {
@@ -6138,6 +6334,17 @@ func Test_checkRootCoverage(t *testing.T) {
 		assert.Empty(t, messages(findings))
 	})
 
+	t.Run("入口を2つ持つ plan の job は、その2つの root をどちらも plan として数える", func(t *testing.T) {
+		t.Parallel()
+		jobs := rootJobs("admin-identity", "admin-workload")
+		jobs[deployGateAdminFile] = replaced(t, replaced(t, jobs[deployGateAdminFile], "make ci-plan-admin-workload", "echo"), "make ci-plan-admin-identity", "echo")
+		jobs["merged-plan.yaml"] = "on:\n  pull_request:\njobs:\n  plan:\n" + rootPerm + "    steps:\n" +
+			"      - run: make ci-plan-admin-identity RUNNER_MODE=host\n      - run: make ci-plan-admin-workload RUNNER_MODE=host\n"
+		_, findings, err := checkRootCoverage(rootsWith(t, "admin/identity", "admin"), jobs)
+		require.NoError(t, err)
+		assert.Empty(t, messages(findings))
+	})
+
 	t.Run("id-token を持たない plan の job は数えない", func(t *testing.T) {
 		t.Parallel()
 		jobs := withoutPlan(rootJobs(four...))
@@ -8605,4 +8812,69 @@ func Test_checkHoldPairing_reimport(t *testing.T) {
 		got := holdProblem(holdRecord("r", root, "g", cientry.Reimport, env), []groupRecord{holdRecord("a", root, "${{ x }}", cientry.Apply, env)})
 		assert.Contains(t, got, "state の取り込み直しの job の group と同じことを確かめられません")
 	})
+}
+
+func Test_checkPlanEntries(t *testing.T) {
+	t.Parallel()
+
+	const identity = "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n"
+	info := func(src string) workflowInfo {
+		w := infoOf(src)
+		w.file = "plan.yaml"
+		return w
+	}
+	entries := func(t *testing.T, src string) []lintreport.Finding {
+		t.Helper()
+		job := jobOf(t, src, "plan-admin-identity")
+		return checkPlanEntries(job, credOf(job), info(src), formatted)
+	}
+
+	t.Run("identity root と workload root の入口を1つずつ持つ job は違反0件", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, entries(t, calledPlanWorkflow))
+	})
+
+	t.Run("入口が1つなら見ない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, entries(t, replaced(t, calledPlanWorkflow, "      - run: make ci-plan-admin-workload RUNNER_MODE=host\n", "")))
+	})
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"同じ root の入口を2つ持つ":      {identity, identity + identity, "入口 make ci-plan-admin-identity を2回走らせています"},
+		"別の env の入口を持つ":         {"make ci-plan-admin-workload", "make ci-plan-dev-workload", "入口 make ci-plan-dev-workload の env dev が、資格情報の CI_ENV=admin と違います"},
+		"root を読めない入口を持つ":       {"make ci-plan-admin-workload", "make ci-plan-admin-other", "入口 make ci-plan-admin-other の root を読めません"},
+		"資格情報の role が plan でない": {"CI_ROLE=plan", "CI_ROLE=apply", "入口 make ci-plan-admin-identity の root が決める role plan が、資格情報の CI_ROLE=apply と違います"},
+	} {
+		t.Run(name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, messages(entries(t, replaced(t, calledPlanWorkflow, c.from, c.to))), c.want)
+		})
+	}
+
+	t.Run("資格情報を最初の入口より後に取れば違反", func(t *testing.T) {
+		t.Parallel()
+
+		const cred = "        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n"
+		src := replaced(t, calledPlanWorkflow, "      - name: Run terraform plan through make\n"+cred, "")
+		src = replaced(t, src, identity, identity+"      - name: Run terraform plan through make\n"+cred)
+		got := entries(t, src)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "make ci-aws-credentials は最初の plan の入口より前に置いてください")
+	})
+
+	for name, on := range map[string]string{
+		"pull_request で起動する":               "on:\n  pull_request:\n",
+		"workflow_call に pull_request を足す": "on:\n  workflow_call:\n  pull_request:\n",
+	} {
+		t.Run("workflow が"+name+"なら、入口の数の違反だけを出す", func(t *testing.T) {
+			t.Parallel()
+
+			got := entries(t, replaced(t, calledPlanWorkflow, "on:\n  workflow_call:\n", on))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "plan の job は make ci-plan-* を1回だけ走らせてください（2 回）")
+		})
+	}
 }

@@ -132,7 +132,7 @@ For each approved bump, edit the trailing comment tag of the relevant `uses:` li
 ```sh
 export GITHUB_TOKEN="$(gh auth token)"
 make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>   # the parsed exclusion days
-make pin-actions-apply
+make ai-pin-actions-apply
 ```
 
 `resolve` re-resolves every referenced tag (current-major actions also get their latest aged within-major SHA) and prints `<key>: 解決先が N 日 (<M) のため既存ピンを維持` for any whose within-major head is inside the window — expected, not a failure.
@@ -142,8 +142,8 @@ make pin-actions-apply
 ### 8. Verify
 
 ```sh
-make pin-actions-check     # pins match lockfile
-make actions-lint          # actionlint over workflows
+make ai-pin-actions-check     # pins match lockfile
+make ai-actions-lint          # actionlint over workflows
 ```
 
 Report OK / FAIL per command. Do NOT auto-roll-back on failure — the user decides.
@@ -191,7 +191,7 @@ Confirm before reporting completion:
 - [ ] Any `resolve` quarantine note on a tag whose release looked aged recognized as the commit-date gate firing, not an error
 - [ ] Plan (bumps / step-backs / holds with reasons, with any triage band) presented and confirmed via `AskUserQuestion`
 - [ ] Comment tags edited only for approved bumps; held / unchanged actions left untouched
-- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make pin-actions-apply` run
-- [ ] `make pin-actions-check` + `make actions-lint` run and reported
+- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make ai-pin-actions-apply` run
+- [ ] `make ai-pin-actions-check` + `make ai-actions-lint` run and reported
 - [ ] Exact-version step-back pins introduced are listed for later revisit
 - [ ] No commit / stage / push performed

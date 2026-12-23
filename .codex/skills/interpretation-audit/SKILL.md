@@ -141,8 +141,8 @@ advisory が名指すサービスの利用箇所を、`.tf` の resource type �
   `採用しなかった知見と理由:` の一覧、照らした Security Hub のコントロールの表、`.tf`、ADR。知見を足す・外す・
   直すことは、設定の変更と同じく ADR-0207 に従う後の作業である。
 
-書いた後に、`make ref-record-lint` を個別パスの指定なしで実行し、`usecases/` と `modules/` 全体を検査する。
-`make md-lint` には `MD_GLOBS` で書いた README のパスだけを渡す。どちらも exit code で結果を確かめる。
+書いた後に、`make ai-ref-record-lint` を個別パスの指定なしで実行し、`usecases/` と `modules/` 全体を検査する。
+`make ai-md-lint` には `MD_GLOBS` で書いた README のパスだけを渡す。どちらも exit code で結果を確かめる。
 参照記録の検査が見るのは節の形であり、追従の日付・件数・原典の読みの正しさは判定しない。
 
 ## Step 5 —— 報告する（日本語）
@@ -188,6 +188,6 @@ advisory が名指すサービスの利用箇所を、`.tf` の resource type �
 - 両側を、この回で、実際に開いたものから読む
 - 対ごとに、判定より先に前提を書く
 - 判定の値は3つだけ。原典に届かなかった対と前提を書けなかった対は、理由を添えて未判定として報告する
-- 書くのは `追従レビュー:` の行だけ。書いた後に `make ref-record-lint` と `make md-lint`
+- 書くのは `追従レビュー:` の行だけ。書いた後に `make ai-ref-record-lint` と `make ai-md-lint`
 - `.tf`・ADR・知見の一覧・`参照日:` を書き換えない
 - どちらを動かすかを推奨しない

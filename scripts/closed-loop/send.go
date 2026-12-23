@@ -39,7 +39,7 @@ func skipped(err error) bool {
 
 // 送出索引の窓の状態。sending は Issue を作る直前に書き、作った後に sent へ進める。sending のまま残った窓は、作った後に
 // 落ちた回かもしれないので、次の回に作る前に送り先の最近の Issue を本文の識別行の完全一致で探す。empty は打刻も活動も
-// 無く送らなかった窓。
+// 無く送らなかった窓で、そう決めたときの窓の開き直した回数を持つ。
 const (
 	stateSending = "sending"
 	stateSent    = "sent"
@@ -58,6 +58,8 @@ const (
 type indexEntry struct {
 	State string `json:"state"`
 	Issue int    `json:"issue,omitempty"`
+	// Resumes は、empty と決めたときの窓の開き直した回数。resume で窓が伸びれば食い違うので、判定し直す。
+	Resumes int `json:"resumes,omitempty"`
 }
 
 // githubRemote は、origin の URL のうち github.com のリポジトリを指す形。
@@ -79,14 +81,15 @@ func originRepo(run runFunc) (string, error) {
 // ghRepo は、gh の --repo に渡す、ホストを含む送り先です。
 func ghRepo(repo string) string { return ghHost + "/" + repo }
 
-// pending は、閉じていて索引で sent・empty でない窓を、識別子の順に返します。
+// pending は、閉じていて索引で sent でなく、いまの開き直した回数で empty と決めていない窓を、識別子の順に返します。
 func pending(ws []closedloop.Window, idx map[string]indexEntry) []closedloop.Window {
 	var out []closedloop.Window
 	for _, w := range ws {
 		if w.Closed == 0 {
 			continue
 		}
-		if st := idx[w.ID].State; st == stateSent || st == stateEmpty {
+		e := idx[w.ID]
+		if e.State == stateSent || e.State == stateEmpty && e.Resumes == w.Resumes {
 			continue
 		}
 		out = append(out, w)
@@ -193,24 +196,23 @@ func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer
 	sd := sender{st: st, cfg: cfg, run: run, repo: repo, labels: labels, idx: idx, log: log}
 	var errs []error
 	for _, w := range todo {
-		if err := sd.one(w.ID); err != nil {
+		if err := sd.one(w); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return xerrors.Join(errs...)
 }
 
-// one は、窓 id を凍結してから1件送ります。凍結した後の窓は resume で伸びないので、送った本文と窓が食い違わない。
+// one は、閉じた窓 w を1件送ります。窓を凍結するのは送ると決めた後だけで、凍結した窓は resume で伸びず新しい窓を開く。
+// 待つ窓・empty の窓・本文が形に当たらない窓は凍結しないので、resume で同じ窓が続く。
 // sending のまま残った窓は、何を送るかを決める前に、作った Issue が在るかを先に確かめる。
-func (sd sender) one(id string) error {
-	w, err := sd.st.Freeze(id)
-	if xerrors.Is(err, closedloop.ErrOpen) {
+func (sd sender) one(w closedloop.Window) error {
+	id := w.ID
+	if w.Closed == 0 {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if sd.idx[id].State == stateSending {
+	sending := sd.idx[id].State == stateSending
+	if sending {
 		n, err := findIssue(sd.run, sd.repo, id)
 		if err != nil {
 			return err
@@ -219,22 +221,27 @@ func (sd sender) one(id string) error {
 			return sd.record(id, indexEntry{State: stateSent, Issue: n})
 		}
 	}
-	s := summarize(w, sd.cfg)
-	v := decide(s, sd.st.Now().Sub(time.UnixMilli(w.Closed)))
-	if v != sendIt && sd.idx[id].State == stateSending {
-		// 一度送ると決めて作れなかった窓は、transcript が読めなくなっても empty にせず、送れるまで持ち越す。
+	s, v, err := sd.prepare(w)
+	if err != nil {
+		return err
+	}
+	if v != sendIt {
+		if sending {
+			// 一度送ると決めて作れなかった窓は、transcript が読めなくなっても empty にせず、送れるまで持ち越す。
+			return nil
+		}
+		if v == recordEmpty {
+			return sd.record(id, indexEntry{State: stateEmpty, Resumes: w.Resumes})
+		}
 		return nil
 	}
-	switch v {
-	case recordEmpty:
-		return sd.record(id, indexEntry{State: stateEmpty})
-	case retryLater:
+	// 数えた窓のまま凍結する。数えた後に resume で開き直されていれば凍結せず、次の回に数え直す。
+	if err := sd.st.Freeze(w); xerrors.Is(err, closedloop.ErrOpen) {
 		return nil
+	} else if err != nil {
+		return err
 	}
 	title, body := render(s, sd.cfg)
-	if err := validate(title, body); err != nil {
-		return xerrors.Wrapf(err, "%s", id)
-	}
 	if err := sd.record(id, indexEntry{State: stateSending}); err != nil {
 		return err
 	}
@@ -254,6 +261,19 @@ func (sd sender) one(id string) error {
 	}
 	fmt.Fprintf(sd.log, "closed-loop: %s を #%d として送りました\n", id, n)
 	return sd.record(id, indexEntry{State: stateSent, Issue: n})
+}
+
+// prepare は、窓 w を数えてどう扱うかを決め、送るなら本文が決まった形に当たることを確かめます（決定20）。
+func (sd sender) prepare(w closedloop.Window) (summary, verdict, error) {
+	s := summarize(w, sd.cfg)
+	v := decide(s, sd.st.Now().Sub(time.UnixMilli(w.Closed)))
+	if v != sendIt {
+		return s, v, nil
+	}
+	if err := validate(render(s, sd.cfg)); err != nil {
+		return s, v, xerrors.Wrapf(err, "%s", w.ID)
+	}
+	return s, v, nil
 }
 
 func (sd sender) record(id string, e indexEntry) error {

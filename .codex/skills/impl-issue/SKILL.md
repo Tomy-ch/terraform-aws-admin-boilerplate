@@ -467,10 +467,10 @@ reading that file, not by recalling the run.
 `check` を持つ。
 
 ```bash
-make versions-apply    # mise.toml       → scripts/go.mod / docker/tools/Dockerfile
-make egress-apply      # .github/egress.toml → workflow の bullfrog の with:
-make pin-actions-apply # .github/actions-pin.toml → uses: の @sha
-make pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
+make ai-versions-apply    # mise.toml       → scripts/go.mod / docker/tools/Dockerfile
+make ai-egress-apply      # .github/egress.toml → workflow の bullfrog の with:
+make ai-pin-actions-apply # .github/actions-pin.toml → uses: の @sha
+make ai-pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
 ```
 
 **生成先を手で編集しない**（*トリップワイヤ* 4）。正本を直して `apply` を走らせる。
@@ -490,7 +490,7 @@ nothing drifted, say so in one line and move on.
 
 ## Step 6 — Local gates
 
-Go の変更は `make go-fmt` で整形する。pre-commit の全検査は `lefthook run pre-commit --force` が所有する。CODEX.md に従い、手元では変更に対応する検査を実行し、残りは CI の結果を確認する。hook と CI の検査は `.lefthook.yaml` と workflow で確かめ、合否はフィルタ無しの出力と終了コードで読む（`$repo-ops` §10）。
+Go の変更は `make ai-go-fmt` で整形する。pre-commit の全検査は `lefthook run pre-commit --force` が所有する。CODEX.md に従い、手元では変更に対応する検査を実行し、残りは CI の結果を確認する。hook と CI の検査は `.lefthook.yaml` と workflow で確かめ、合否はフィルタ無しの出力と終了コードで読む（`$repo-ops` §10）。
 
 ローカルで走らせなかったものがあるなら、**PR にそう書く**。沈黙は「検証済み」と読まれる。
 
