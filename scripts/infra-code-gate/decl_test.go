@@ -1267,6 +1267,7 @@ func Test_globMatch(t *testing.T) {
 		"末尾の ** は残りの全段に当たる":    {pattern: []string{"a", "**"}, segs: []string{"a", "b", "c"}, want: true},
 		"末尾の ** は空の残りに当たる":     {pattern: []string{"a", "**"}, segs: []string{"a"}, want: true},
 		"** だけのパターンは空の対象に当たる":  {pattern: []string{"**"}, segs: nil, want: true},
+		"** の後の段が残りに無ければ当たらない": {pattern: []string{"a", "**", "a"}, segs: []string{"a"}, want: false},
 		"続いた ** は1つと同じに当たる":    {pattern: []string{"**", "**", "c"}, segs: []string{"a", "c"}, want: true},
 	}
 	for name, tt := range tests {
