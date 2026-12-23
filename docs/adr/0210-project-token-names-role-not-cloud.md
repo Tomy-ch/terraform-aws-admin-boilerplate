@@ -76,7 +76,7 @@ token は区切りの文字を持たないので、境目が無い。
 ## 検証方法
 
 - Unit Test: `modules/project-token/tests/`（`cloud_words` の完全一致）、token を受ける各 usecase の負例（決定2 の語を含む token を `expect_failures` で落とす）、env と reference の root の値が通ること（それらの root のテスト）
-- Static Analysis（`make layer-check` の `LY601`）: usecase の root の `variable "project"` が、同じディレクトリの `modules/project-token` の `cloud_words` を反復の対象にし、`var.project` だけを照らす `alltrue` の `validation` を持つこと。単項の式の中身は層の検査の入力に現れないので、Unit Test の負例が見る
+- Static Analysis（`make layer-check` の `LY601`）: usecase の root の `variable "project"` が、同じディレクトリの `modules/project-token` の `cloud_words` を反復の対象にし、`var.project` だけを照らす `alltrue` の `validation` を持つこと。条件の式は `contains([false], strcontains(var.project, w))` の形に限り、反復の語 `w` を照らすことまで層の検査が見る
 
 ## 影響
 
