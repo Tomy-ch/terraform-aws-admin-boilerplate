@@ -144,8 +144,17 @@ func Test_noticeWithin(t *testing.T) {
 	t.Run("env の照会が止まっても、全体の期限で戻る", func(t *testing.T) {
 		t.Parallel()
 		root, _ := gitRepo(t)
-		stuck := func(ctx context.Context, _ []string) ([]string, error) { <-ctx.Done(); return nil, ctx.Err() }
+		stuck := func(ctx context.Context, _ []string) ([]string, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(5 * time.Second):
+				return nil, xerrors.New("期限が env の照会に渡っていない")
+			}
+		}
+		begin := time.Now()
 		assert.Equal(t, "checkout=不明（期限の内に読めません）", noticeWithin(t.Context(), root, 10*time.Millisecond, stuck))
+		assert.Less(t, time.Since(begin), 2*time.Second)
 	})
 
 	t.Run("期限の内なら1行を作る", func(t *testing.T) {
@@ -200,12 +209,10 @@ func fakeGitErr(out map[string]string, errFor func(cmd string) error) gitFunc {
 	}
 }
 
-// killedErr は、期限で殺されたときの *exec.ExitError（終了コード -1）を返します。
+// killedErr は、シグナルで殺されたときの *exec.ExitError（終了コード -1）を返します。期限で殺された git と同じ形。
 func killedErr(t *testing.T) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	defer cancel()
-	err := exec.CommandContext(ctx, "sleep", "5").Run()
+	err := exec.CommandContext(t.Context(), "sh", "-c", "kill -9 $$").Run()
 	var ee *exec.ExitError
 	require.ErrorAs(t, err, &ee)
 	require.Equal(t, -1, ee.ExitCode())
@@ -226,7 +233,7 @@ func exitErr(t *testing.T, code int) error {
 func Test_notice(t *testing.T) {
 	t.Parallel()
 
-	for _, at := range []string{"symbolic-ref", "for-each-ref", "rev-list"} {
+	for at, field := range map[string]string{"rev-parse": "checkout=", "symbolic-ref": "branch=", "for-each-ref": "base=", "rev-list": "差="} {
 		t.Run(at+" の照会の中で取り消されたら、その欄を読めない理由と取り違えず取り消しと書く", func(t *testing.T) {
 			t.Parallel()
 			root, _ := gitRepo(t)
@@ -248,7 +255,7 @@ func Test_notice(t *testing.T) {
 				return out[args[0]], nil
 			}
 			got := notice(ctx, root, git)
-			assert.Contains(t, got, "不明（呼び手が取り消しました）")
+			assert.Contains(t, got, field+"不明（呼び手が取り消しました）")
 			assert.NotContains(t, got, "読めません")
 		})
 	}
@@ -334,15 +341,20 @@ func Test_branchField(t *testing.T) {
 	t.Run("detached の SHA の照会の中で期限が切れたら、期限切れと書く", func(t *testing.T) {
 		t.Parallel()
 		one := exitErr(t, 1)
-		ctx, cancel := context.WithTimeout(t.Context(), 0)
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		t.Cleanup(cancel)
-		git := fakeGitErr(nil, func(cmd string) error {
-			if cmd == "symbolic-ref" {
-				return one
-			}
+		git := func(ctx context.Context, _ string, args ...string) (string, error) {
+			if args[0] == "symbolic-ref" {
+				if ctx.Err() != nil {
+					return "", xerrors.New("symbolic-ref の時点で期限が切れていた")
+				}
 
-			return xerrors.New("git の失敗")
-		})
+				return "", one
+			}
+			<-ctx.Done()
+
+			return "", ctx.Err()
+		}
 		assert.Equal(t, "detached=不明（期限の内に読めません）", branchField(ctx, "", git))
 	})
 
@@ -444,7 +456,14 @@ func Test_readDecl(t *testing.T) {
 		t.Cleanup(func() { close(block) })
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 		t.Cleanup(cancel)
-		stuck := func(string) (branchdecl.Branches, error) { <-block; return branchdecl.Branches{}, nil }
+		stuck := func(string) (branchdecl.Branches, error) {
+			select {
+			case <-block:
+			case <-time.After(5 * time.Second):
+			}
+
+			return branchdecl.Branches{}, nil
+		}
 		_, err := readDecl(ctx, filepath.Join(root, ".github", "settings", "branches.json"), stuck)
 		require.ErrorIs(t, err, ErrTimeout)
 	})

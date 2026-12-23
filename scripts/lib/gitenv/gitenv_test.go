@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,6 +31,26 @@ func TestEnvContext(t *testing.T) {
 		cancel()
 		_, err := EnvContext(ctx, []string{"GIT_DIR=/x", "PATH=" + os.Getenv("PATH")})
 		require.ErrorIs(t, err, ErrNames)
+	})
+}
+
+// TestEnvContext_起動後の取り消し は、PATH の先頭に置いた止まる git を、起動した後で打ち切れることを固定します。
+// 止まる git は出力を継いだ子孫を残すので、パイプが閉じるのを待ち続けないことも見る。t.Setenv を使うので並行にしない。
+func TestEnvContext_起動後の取り消し(t *testing.T) {
+	t.Run("一覧の照会を起動した後に期限が切れても、待ち続けず ErrNames で戻る", func(t *testing.T) {
+		bin := t.TempDir()
+		started := filepath.Join(bin, "started")
+		script := "#!/bin/sh\n: > '" + started + "'\nsleep 30 &\nsleep 30\n"
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700))
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+
+		begin := time.Now()
+		_, err := EnvContext(ctx, []string{"GIT_DIR=/x", "PATH=" + os.Getenv("PATH")})
+		require.ErrorIs(t, err, ErrNames)
+		assert.FileExists(t, started)
+		assert.Less(t, time.Since(begin), 10*time.Second)
 	})
 }
 

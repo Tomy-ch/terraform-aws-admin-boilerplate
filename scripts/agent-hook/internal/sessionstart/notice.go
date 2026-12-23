@@ -102,10 +102,10 @@ func notice(ctx context.Context, dir string, git gitFunc) string {
 // reason は、ctx の期限が切れていれば ErrTimeout を、取り消されていれば ErrCanceled を、どちらでもなければ err を
 // 返します。期限切れを、読めない理由と取り違えて書かないため。
 func reason(ctx context.Context, err error) error {
-	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+	switch cerr := ctx.Err(); {
+	case errors.Is(cerr, context.DeadlineExceeded):
 		return ErrTimeout
-	case ctx.Err() != nil:
+	case cerr != nil:
 		return ErrCanceled
 	}
 
@@ -236,6 +236,8 @@ func runGit(ctx context.Context, dir string, env []string, args ...string) (stri
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...) //nolint:gosec // G204: args はこのパッケージが組む固定の照会と、宣言から読んだ線の名前
 	cmd.Dir = dir
 	cmd.Env = env
+	// ctx で git を止めても、出力を継いだ子孫がパイプを開いたままなら Output は待ち続ける。
+	cmd.WaitDelay = 200 * time.Millisecond
 	out, err := cmd.Output()
 	if err != nil {
 		return "", xerrors.Wrapf(err, "git %s", strings.Join(args, " "))
