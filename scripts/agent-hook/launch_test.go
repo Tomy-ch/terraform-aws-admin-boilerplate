@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -12,7 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/agentrules"
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/fakeexec"
+	"terraform-aws-boilerplate/scripts/lib/makedecl"
 )
 
 // launchTree は、起動部を写した木を建て、その直下を返します。bin は tmp/bin/agent-hook に置くもの（空なら置かない）。
@@ -61,7 +65,7 @@ func TestLaunchScript(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(filepath.Join(root, "tmp", "bin", "agent-hook"), self, 0o700))
 			code, out, errOut := runLaunch(t, root, "no-such-subcommand")
-			assert.Equal(t, exitError, code)
+			assert.Equal(t, 1, code)
 			assert.Empty(t, out)
 			assert.Equal(t, msgUsage+"\n", errOut)
 		})
@@ -94,5 +98,139 @@ func TestLaunchScript(t *testing.T) {
 				assert.NoFileExists(t, filepath.Join(root, "tmp", "bin", "agent-hook.ran"), "起動部は実行形式でないものを起動しない")
 			})
 		}
+	})
+}
+
+// generatedCommand は、生成器が settings.json に書く hook の command を、テスト自身のキーで読んで返します。生成器が通る
+// make の宣言（名前で挙げる target と ask の名指し）を組んで渡す。
+func generatedCommand(t *testing.T) string {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString("override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\n.PHONY: .always\n")
+	declared := map[string]bool{}
+	recipes := map[string][]string{}
+	for _, a := range agentrules.AskTargets() {
+		declared[a.Target] = true
+		b.WriteString(".PHONY: " + a.Target + " ## 確認\n")
+		if a.Entry != "" {
+			call := "$(call SETUP_RUN," + a.Entry
+			if a.Args != "" {
+				call += "," + a.Args
+			}
+			recipes[a.Target] = []string{call + ")"}
+		}
+	}
+	for _, n := range []string{"bootstrap-check-account", "bootstrap-verify", "enable-workflows", "host-tools-install", "sso-login"} {
+		if !declared[n] {
+			b.WriteString(".PHONY: " + n + " ## 説明\n")
+		}
+	}
+	out, err := agentrules.Generate(makedecl.Statements("a.mk", b.String()), recipes, branchdecl.Branches{})
+	require.NoError(t, err)
+	var settings struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out.Files[agentrules.SettingsFile]), &settings))
+	require.Len(t, settings.Hooks["PreToolUse"], 1)
+	require.Len(t, settings.Hooks["PreToolUse"][0].Hooks, 1)
+
+	return settings.Hooks["PreToolUse"][0].Hooks[0].Command
+}
+
+func TestGeneratedHookCommand(t *testing.T) {
+	t.Parallel()
+
+	command := generatedCommand(t)
+	// tree は、本物の launch.sh と、agent-hook として走るテストの binary を置いた木。
+	tree := func(t *testing.T) string {
+		t.Helper()
+		root := launchTree(t)
+		self, err := os.ReadFile(os.Args[0])
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "tmp", "bin", "agent-hook"), self, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "scripts", "go.mod"), []byte("module x\n"), 0o600))
+
+		return root
+	}
+	run := func(t *testing.T, project, stdin string) (int, string, string) {
+		t.Helper()
+		var environ []string
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "CLAUDE_PROJECT_DIR=") {
+				environ = append(environ, kv)
+			}
+		}
+		environ = append(environ, "AGENT_HOOK_TEST_EXEC=1")
+		if project != "" {
+			environ = append(environ, "CLAUDE_PROJECT_DIR="+project)
+		}
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", command)
+		cmd.Env = environ
+		cmd.Stdin = strings.NewReader(stdin)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		err := cmd.Run()
+		code := 0
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			code = exit.ExitCode()
+		} else {
+			require.NoError(t, err)
+		}
+
+		return code, out.String(), errb.String()
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("deny は本物の起動部を通って 2 で返り、出力に入力の目印を出さない", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t)
+			code, out, errOut := run(t, root, payload(root, "git commit --amend -m "+marker))
+			assert.Equal(t, 2, code, errOut)
+			assert.Empty(t, out)
+			assert.True(t, strings.HasPrefix(errOut, "command-guard: git.amend: "), errOut)
+			assert.NotContains(t, errOut, marker)
+		})
+
+		t.Run("ask は本物の起動部を通って 0 と確認の JSON で返る", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t)
+			code, out, errOut := run(t, root, payload(root, "aws s3 ls "+marker))
+			assert.Equal(t, 0, code, errOut)
+			assert.Empty(t, errOut)
+			var got map[string]map[string]string
+			require.NoError(t, json.Unmarshal([]byte(out), &got))
+			assert.Equal(t, "ask", got["hookSpecificOutput"]["permissionDecision"])
+			assert.NotContains(t, out, marker)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		const missing = "agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません\n"
+		t.Run("木の直下が無ければ固定の1行で 1", func(t *testing.T) {
+			t.Parallel()
+			code, out, errOut := run(t, "", payload("/w", "git status"))
+			assert.Equal(t, 1, code)
+			assert.Empty(t, out)
+			assert.Equal(t, missing, errOut)
+		})
+
+		t.Run("起動部が無ければ固定の1行で 1", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			code, out, errOut := run(t, root, payload(root, "git status"))
+			assert.Equal(t, 1, code)
+			assert.Empty(t, out)
+			assert.Equal(t, missing, errOut)
+		})
 	})
 }

@@ -105,28 +105,33 @@ func Test_main(t *testing.T) {
 		args  []string
 		code  int
 		ask   bool
+		// stderr は、固定の1行の期待（空なら照らさない）。
+		stderr string
 	}{
-		{name: "deny に当たれば 2", stdin: payload(dir, "git commit --amend -m "+marker), args: guardArgs, code: exitDeny},
-		{name: "目印を含む make の deny も 2", stdin: payload(dir, "make tag-"+marker), args: guardArgs, code: exitDeny},
-		{name: "ask に当たれば 0 で ask の JSON", stdin: payload(dir, "aws s3 ls "+marker), args: guardArgs, code: exitOK, ask: true},
-		{name: "当たらなければ 0", stdin: payload(dir, "git status "+marker), args: guardArgs, code: exitOK},
-		{name: "Bash でない道具は、event に要る欄を見る前に 0", stdin: `{"tool_name":"Read"}`, args: guardArgs, code: exitOK},
-		{name: "Bash でない道具は 0", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"` + marker + `"}}`, args: guardArgs, code: exitOK},
-		{name: "shell として読めず、監視する道具の名前を含めば 2", stdin: payload(dir, `terraform apply "`+marker), args: guardArgs, code: exitDeny},
-		{name: "shell として読めず、含まなければ 0", stdin: payload(dir, `echo "`+marker), args: guardArgs, code: exitOK},
-		{name: "JSON として読めなければ 1", stdin: `{"` + marker, args: guardArgs, code: exitError},
-		{name: "tool_name が無ければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_input":{}}`, args: guardArgs, code: exitError},
-		{name: "tool_name が文字列でなければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":1,"tool_input":{}}`, args: guardArgs, code: exitError},
-		{name: "command が無ければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{}}`, args: guardArgs, code: exitError},
-		{name: "command が空なら 1", stdin: payload(dir, ""), args: guardArgs, code: exitError},
-		{name: "command が文字列でなければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":1}}`, args: guardArgs, code: exitError},
-		{name: "cwd が無ければ 1", stdin: `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"x"}}`, args: guardArgs, code: exitError},
-		{name: "cwd が空なら 1", stdin: payload("", "git status"), args: guardArgs, code: exitError},
-		{name: "下位コマンドが無ければ 1", stdin: payload(dir, "git status"), code: exitError},
-		{name: "知らない下位コマンドは 1", stdin: payload(dir, "git status"), args: []string{"session-" + marker}, code: exitError},
-		{name: "-contract が無ければ 1", stdin: payload(dir, "git status"), args: []string{"command-guard"}, code: exitError},
-		{name: "設定だけ古い（契約の版が違う）なら 1", stdin: payload(dir, "git commit --amend"), args: []string{"command-guard", "-contract", "x" + contract}, code: exitError},
-		{name: "binary だけ古い（埋め込んだ識別が違う）なら 1", stdin: payload(dir, "git commit --amend"), env: []string{"AGENT_HOOK_TEST_BUILD_ID=stale"}, args: guardArgs, code: exitError},
+		{name: "deny に当たれば 2", stdin: payload(dir, "git commit --amend -m "+marker), args: guardArgs, code: 2},
+		{name: "目印を含む make の deny も 2", stdin: payload(dir, "make tag-"+marker), args: guardArgs, code: 2},
+		{name: "ask に当たれば 0 で ask の JSON", stdin: payload(dir, "aws s3 ls "+marker), args: guardArgs, code: 0, ask: true},
+		{name: "当たらなければ 0", stdin: payload(dir, "git status "+marker), args: guardArgs, code: 0},
+		{name: "Bash でない道具は、event に要る欄を見る前に 0", stdin: `{"tool_name":"Read"}`, args: guardArgs, code: 0},
+		{name: "Bash でない道具は 0", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"` + marker + `"}}`, args: guardArgs, code: 0},
+		{name: "shell として読めず、監視する道具の名前を含めば 2", stdin: payload(dir, `terraform apply "`+marker), args: guardArgs, code: 2},
+		{name: "shell として読めず、含まなければ 0", stdin: payload(dir, `echo "`+marker), args: guardArgs, code: 0},
+		{name: "任意の欄が null なら 1", stdin: `{"session_id":null,"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"` + marker + `"}}`, args: guardArgs, code: 1, stderr: "agent-hook: hook の入力が読めません\n"},
+		{name: "cwd が文字列でなければ 1", stdin: `{"cwd":1,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"` + marker + `"}}`, args: guardArgs, code: 1, stderr: "agent-hook: hook の入力が読めません\n"},
+		{name: "下位コマンドが panic すれば 1", stdin: payload(dir, "git status "+marker), env: []string{"AGENT_HOOK_TEST_PANIC=1"}, args: guardArgs, code: 1, stderr: "agent-hook: 内部の誤り\n"},
+		{name: "JSON として読めなければ 1", stdin: `{"` + marker, args: guardArgs, code: 1},
+		{name: "tool_name が無ければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_input":{}}`, args: guardArgs, code: 1},
+		{name: "tool_name が文字列でなければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":1,"tool_input":{}}`, args: guardArgs, code: 1},
+		{name: "command が無ければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{}}`, args: guardArgs, code: 1},
+		{name: "command が空なら 1", stdin: payload(dir, ""), args: guardArgs, code: 1},
+		{name: "command が文字列でなければ 1", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":1}}`, args: guardArgs, code: 1},
+		{name: "cwd が無ければ 1", stdin: `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"x"}}`, args: guardArgs, code: 1},
+		{name: "cwd が空なら 1", stdin: payload("", "git status"), args: guardArgs, code: 1},
+		{name: "下位コマンドが無ければ 1", stdin: payload(dir, "git status"), code: 1},
+		{name: "知らない下位コマンドは 1", stdin: payload(dir, "git status"), args: []string{"session-" + marker}, code: 1},
+		{name: "-contract が無ければ 1", stdin: payload(dir, "git status"), args: []string{"command-guard"}, code: 1},
+		{name: "設定だけ古い（契約の版が違う）なら 1", stdin: payload(dir, "git commit --amend"), args: []string{"command-guard", "-contract", "x" + contract}, code: 1},
+		{name: "binary だけ古い（埋め込んだ識別が違う）なら 1", stdin: payload(dir, "git commit --amend"), env: []string{"AGENT_HOOK_TEST_BUILD_ID=stale"}, args: guardArgs, code: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,7 +150,10 @@ func Test_main(t *testing.T) {
 			} else {
 				assert.Empty(t, out)
 			}
-			if tc.code == exitError {
+			if tc.stderr != "" {
+				assert.Equal(t, tc.stderr, errOut)
+			}
+			if tc.code == 1 {
 				assert.Equal(t, 1, strings.Count(errOut, "\n"), errOut)
 			}
 		})
@@ -164,7 +172,7 @@ func Test_execute(t *testing.T) {
 			id, err := sourceHash(t.Context(), dir)
 			require.NoError(t, err)
 			e, _, errb := testEnv(dir, id, payload(dir, "git rebase main"))
-			assert.Equal(t, exitDeny, execute([]string{"command-guard", "-contract", agentrules.Contract()}, e))
+			assert.Equal(t, 2, execute([]string{"command-guard", "-contract", agentrules.Contract()}, e))
 			assert.Contains(t, errb.String(), "command-guard: git.rebase: ")
 		})
 
@@ -173,7 +181,7 @@ func Test_execute(t *testing.T) {
 			dir := project(t)
 			e, out, _ := testEnv(dir, "", "")
 			e.stdin = failingReader{}
-			assert.Equal(t, exitOK, execute([]string{"identity", "-root", dir}, e))
+			assert.Equal(t, 0, execute([]string{"identity", "-root", dir}, e))
 			assert.NotEmpty(t, out.String())
 		})
 	})
@@ -185,7 +193,7 @@ func Test_execute(t *testing.T) {
 			t.Parallel()
 			e, _, errb := testEnv(t.TempDir(), "", "")
 			e.stdin = failingReader{}
-			assert.Equal(t, exitError, execute([]string{"command-guard", "-contract", "x"}, e))
+			assert.Equal(t, 1, execute([]string{"command-guard", "-contract", "x"}, e))
 			assert.Equal(t, msgPayload+"\n", errb.String())
 		})
 
@@ -196,7 +204,7 @@ func Test_execute(t *testing.T) {
 			t.Cleanup(func() { _ = w.Close() })
 			e.stdin = r
 			e.deadline = 50 * time.Millisecond
-			assert.Equal(t, exitError, execute([]string{"command-guard", "-contract", "x"}, e))
+			assert.Equal(t, 1, execute([]string{"command-guard", "-contract", "x"}, e))
 			assert.Equal(t, msgDeadline+"\n", errb.String())
 		})
 
@@ -204,24 +212,27 @@ func Test_execute(t *testing.T) {
 			t.Parallel()
 			e, _, errb := testEnv(t.TempDir(), "", payload("/w", "git status"))
 			e.getenv = func(string) string { panic("x") }
-			assert.Equal(t, exitError, execute([]string{"command-guard", "-contract", "x"}, e))
+			assert.Equal(t, 1, execute([]string{"command-guard", "-contract", "x"}, e))
 			assert.Equal(t, msgInternal+"\n", errb.String())
 		})
 
 		t.Run("下位コマンドが無いか知らなければ 1", func(t *testing.T) {
 			t.Parallel()
 			e, _, errb := testEnv(t.TempDir(), "", "")
-			assert.Equal(t, exitError, execute(nil, e))
-			assert.Equal(t, exitError, execute([]string{"x"}, e))
+			assert.Equal(t, 1, execute(nil, e))
+			assert.Equal(t, 1, execute([]string{"x"}, e))
 			assert.Equal(t, strings.Repeat(msgUsage+"\n", 2), errb.String())
 		})
 	})
 }
 
-// failingReader は、読むと誤りを返す。
+// errTestRead は、failingReader が返す誤り。
+var errTestRead = errors.New("読めない")
+
+// failingReader は、読むと errTestRead を返す。
 type failingReader struct{}
 
-func (failingReader) Read([]byte) (int, error) { return 0, errors.New("読めない") }
+func (failingReader) Read([]byte) (int, error) { return 0, errTestRead }
 
 func Test_newFlags(t *testing.T) {
 	t.Parallel()
@@ -258,7 +269,7 @@ func Test_runCommandGuard(t *testing.T) {
 			id, err := sourceHash(t.Context(), dir)
 			require.NoError(t, err)
 			e, out, _ := testEnv(dir, id, "")
-			assert.Equal(t, exitOK, runCommandGuard(t.Context(), []string{"-contract", agentrules.Contract()}, bash(dir, "terraform state list"), e))
+			assert.Equal(t, 0, runCommandGuard(t.Context(), []string{"-contract", agentrules.Contract()}, bash(dir, "terraform state list"), e))
 			assert.Contains(t, out.String(), `"permissionDecision":"ask"`)
 		})
 	})
@@ -285,7 +296,7 @@ func Test_runCommandGuard(t *testing.T) {
 			t.Run(tc.name+"なら固定の1行で 1", func(t *testing.T) {
 				t.Parallel()
 				e, _, errb := testEnv(tc.dir, tc.id, "")
-				assert.Equal(t, exitError, runCommandGuard(t.Context(), tc.args, bash(dir, "git commit --amend"), e))
+				assert.Equal(t, 1, runCommandGuard(t.Context(), tc.args, bash(dir, "git commit --amend"), e))
 				assert.Equal(t, tc.msg+"\n", errb.String())
 			})
 		}
@@ -304,7 +315,7 @@ func Test_report(t *testing.T) {
 			e, out, errb := testEnv("", "", "")
 			d := dec
 			d.Verdict = agentrules.Deny
-			assert.Equal(t, exitDeny, report(d, e))
+			assert.Equal(t, 2, report(d, e))
 			assert.Equal(t, "command-guard: x.y: 理由（根拠）\n", errb.String())
 			assert.Empty(t, out.String())
 		})
@@ -314,7 +325,7 @@ func Test_report(t *testing.T) {
 			e, out, errb := testEnv("", "", "")
 			d := dec
 			d.Verdict = agentrules.Ask
-			assert.Equal(t, exitOK, report(d, e))
+			assert.Equal(t, 0, report(d, e))
 			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"command-guard: x.y: 理由"}}`, out.String())
 			assert.Empty(t, errb.String())
 		})
@@ -322,7 +333,7 @@ func Test_report(t *testing.T) {
 		t.Run("当たらなければ何も出さず 0", func(t *testing.T) {
 			t.Parallel()
 			e, out, errb := testEnv("", "", "")
-			assert.Equal(t, exitOK, report(agentrules.Decision{Verdict: agentrules.None}, e))
+			assert.Equal(t, 0, report(agentrules.Decision{Verdict: agentrules.None}, e))
 			assert.Empty(t, out.String()+errb.String())
 		})
 	})
@@ -340,7 +351,7 @@ func Test_runIdentity(t *testing.T) {
 			want, err := sourceHash(t.Context(), dir)
 			require.NoError(t, err)
 			e, out, _ := testEnv("", "", "")
-			assert.Equal(t, exitOK, runIdentity(t.Context(), []string{"-root", dir}, hookpayload.Payload{}, e))
+			assert.Equal(t, 0, runIdentity(t.Context(), []string{"-root", dir}, hookpayload.Payload{}, e))
 			assert.Equal(t, want+"\n", out.String())
 		})
 	})
@@ -351,7 +362,7 @@ func Test_runIdentity(t *testing.T) {
 		t.Run("余計な引数は 1", func(t *testing.T) {
 			t.Parallel()
 			e, _, errb := testEnv("", "", "")
-			assert.Equal(t, exitError, runIdentity(t.Context(), []string{"x"}, hookpayload.Payload{}, e))
+			assert.Equal(t, 1, runIdentity(t.Context(), []string{"x"}, hookpayload.Payload{}, e))
 			assert.Equal(t, msgUsage+"\n", errb.String())
 		})
 
@@ -362,7 +373,7 @@ func Test_runIdentity(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(dir, "scripts", "lib"), 0o750))
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "scripts", "lib", "x.go"), []byte("package x\n"), 0o000))
 			e, _, errb := testEnv("", "", "")
-			assert.Equal(t, exitError, runIdentity(t.Context(), []string{"-root", dir}, hookpayload.Payload{}, e))
+			assert.Equal(t, 1, runIdentity(t.Context(), []string{"-root", dir}, hookpayload.Payload{}, e))
 			assert.Equal(t, msgInternal+"\n", errb.String())
 		})
 	})
@@ -474,7 +485,7 @@ func Test_readAll(t *testing.T) {
 		t.Run("読めなければその誤り", func(t *testing.T) {
 			t.Parallel()
 			_, err := readAll(t.Context(), failingReader{})
-			require.Error(t, err)
+			require.ErrorIs(t, err, errTestRead)
 		})
 	})
 }

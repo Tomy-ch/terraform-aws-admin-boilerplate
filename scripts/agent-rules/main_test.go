@@ -145,6 +145,55 @@ func Test_run(t *testing.T) {
 		assert.NoFileExists(t, settings, "check は書かない")
 	})
 
+	t.Run("check は壊れた settings.json を errDrift でその path を名指し、元のバイトを変えない", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t)
+		require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+		settings := filepath.Join(root, agentrules.SettingsFile)
+		require.NoError(t, os.WriteFile(settings, []byte("{ 壊れた"), 0o600))
+
+		err := run([]string{"check"}, root, &bytes.Buffer{})
+		require.ErrorIs(t, err, errDrift)
+		require.ErrorContains(t, err, agentrules.SettingsFile)
+		got, err := os.ReadFile(settings)
+		require.NoError(t, err)
+		assert.Equal(t, "{ 壊れた", string(got))
+	})
+
+	for name, tc := range map[string]struct {
+		breakDecl func(t *testing.T, path string)
+		want      error
+	}{
+		"無い": {breakDecl: func(t *testing.T, path string) { require.NoError(t, os.Remove(path)) }, want: fs.ErrNotExist},
+		"読めない": {breakDecl: func(t *testing.T, path string) {
+			require.NoError(t, os.Remove(path))
+			require.NoError(t, os.MkdirAll(path, 0o750))
+		}, want: syscall.EISDIR},
+	} {
+		t.Run("保護ブランチの宣言が"+name+"なら誤りで、前に書いた生成物を1バイトも変えない", func(t *testing.T) {
+			t.Parallel()
+			root := soundTree(t)
+			require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+			before := map[string][]byte{}
+			for _, rel := range []string{agentrules.SettingsFile, agentrules.MakeTargetsFile, ".codex/rules/git.rules"} {
+				b, err := os.ReadFile(filepath.Join(root, rel))
+				require.NoError(t, err)
+				before[rel] = b
+			}
+			writeTree(t, root, map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x\n.PHONY: tag-y ## y\n"})
+			tc.breakDecl(t, filepath.Join(root, ".github", "settings", "branches.json"))
+			var out bytes.Buffer
+
+			require.ErrorIs(t, run([]string{"apply"}, root, &out), tc.want)
+			assert.NotContains(t, out.String(), "✅")
+			for rel, b := range before {
+				got, err := os.ReadFile(filepath.Join(root, rel))
+				require.NoError(t, err)
+				assert.Equal(t, b, got, rel)
+			}
+		})
+	}
+
 	t.Run("check は .codex/rules の生成物でない *.rules を errDrift で名指し、apply はそれを消す", func(t *testing.T) {
 		t.Parallel()
 		root := soundTree(t)

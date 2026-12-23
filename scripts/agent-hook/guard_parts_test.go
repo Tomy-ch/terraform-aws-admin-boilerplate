@@ -257,7 +257,9 @@ func Test_guard_branches(t *testing.T) {
 		t.Run("木が宣言を持てば、読めなくても S へ戻らない", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)
-			require.NoError(t, os.MkdirAll(filepath.Join(root, "T", ".github", "settings", "branches.json"), 0o750))
+			decl := filepath.Join(root, "T", ".github", "settings", "branches.json")
+			require.NoError(t, os.Remove(decl))
+			require.NoError(t, os.MkdirAll(decl, 0o750))
 			_, ok := g.branches(filepath.Join(root, "T"))
 			assert.False(t, ok)
 		})

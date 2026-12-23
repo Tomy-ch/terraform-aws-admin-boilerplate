@@ -28,6 +28,8 @@ type fixture struct {
 	Combined agentrules.Verdict `json:"combined"`
 	Static   agentrules.Verdict `json:"claude_static"`
 	NoGuard  agentrules.Verdict `json:"no_guard"`
+	GuardID  string             `json:"guard_id"`
+	Trees    []string           `json:"trees"`
 }
 
 func loadFixtures(t *testing.T) []fixture {
@@ -42,6 +44,7 @@ func loadFixtures(t *testing.T) []fixture {
 	for sc.Scan() {
 		var fx fixture
 		require.NoError(t, json.Unmarshal(sc.Bytes(), &fx))
+		require.Contains(t, []string{"Bash", "Edit"}, fx.Tool, fx.Note)
 		out = append(out, fx)
 	}
 	require.NoError(t, sc.Err())
@@ -54,6 +57,13 @@ func loadFixtures(t *testing.T) []fixture {
 func buildTrees(t *testing.T) string {
 	t.Helper()
 
+	return buildSomeTrees(t, nil)
+}
+
+// buildSomeTrees は、only に挙げた木（nil ならすべて）を t.TempDir() に建て、その親を返します。
+func buildSomeTrees(t *testing.T, only map[string]bool) string {
+	t.Helper()
+
 	root := t.TempDir()
 	src := filepath.Join(fixtureDir, "trees")
 	require.NoError(t, filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
@@ -63,6 +73,13 @@ func buildTrees(t *testing.T) string {
 		rel, err := filepath.Rel(src, p)
 		if err != nil {
 			return err
+		}
+		if top, _, _ := strings.Cut(filepath.ToSlash(rel), "/"); only != nil && rel != "." && !only[top] {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+
+			return nil
 		}
 		if d.IsDir() {
 			return os.MkdirAll(filepath.Join(root, rel), 0o750)
@@ -74,7 +91,9 @@ func buildTrees(t *testing.T) string {
 
 		return os.WriteFile(filepath.Join(root, rel), b, 0o600)
 	}))
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "E"), 0o750))
+	if only == nil || only["E"] {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "E"), 0o750))
+	}
 
 	return root
 }
@@ -100,18 +119,24 @@ func Test_guard_decide(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("fixture の guard の列と合い、combined はそれと claude_static の強い方、no_guard は claude_static と同じ", func(t *testing.T) {
+		t.Run("fixture の guard の列と、判定を決める行の ID と合い、combined はそれと claude_static の強い方、no_guard は claude_static と同じ", func(t *testing.T) {
 			t.Parallel()
-			root := buildTrees(t)
 			for _, fx := range loadFixtures(t) {
 				if fx.Tool != "Bash" {
 					assert.Equal(t, agentrules.None, fx.Guard, fx.Note)
 
 					continue
 				}
+				// 件が挙げた木（と cwd の S）だけを建てる。trees の漏れは、その木の宣言を読めない判定として表に出る。
+				only := map[string]bool{"S": true}
+				for _, tr := range fx.Trees {
+					only[tr] = true
+				}
+				root := buildSomeTrees(t, only)
 				cwd := filepath.Join(root, filepath.FromSlash(fx.Cwd))
 				got := treeGuard(root, cwd).decide(fx.Command, cwd)
 				assert.Equal(t, fx.Guard, got.Verdict, "%s: %s（%s）", fx.Note, fx.Command, got.ID)
+				assert.Equal(t, fx.GuardID, got.ID, "%s: %s", fx.Note, fx.Command)
 				assert.Equal(t, fx.Combined, agentrules.Stronger(fx.Static, got.Verdict), fx.Note)
 				assert.Equal(t, fx.Static, fx.NoGuard, fx.Note)
 			}
