@@ -195,6 +195,18 @@ var recordDecl = branchdecl.Branches{
 func Test_recorder_record(t *testing.T) {
 	t.Parallel()
 
+	// 管理者でなければデフォルトブランチを切り替えられないので、約20〜30分の起動と待ちの前に止まる。
+	t.Run("push はできても管理者でなければ、workflow を1つも起動せずに errPermission", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.api.set("", `{"permissions":{"push":true,"admin":false},"default_branch":"`+defBranch+`"}`)
+		_, err := fx.c.record(recordDecl, "production", "v1.0.0")
+		require.ErrorIs(t, err, errPermission)
+		for _, c := range fx.git.calls {
+			assert.False(t, strings.HasPrefix(c, "gh workflow run"), c)
+		}
+	})
+
 	t.Run("すべての段が通れば達成の記録と表を書き、固定した commit を返す", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)

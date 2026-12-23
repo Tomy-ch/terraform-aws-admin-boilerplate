@@ -5,6 +5,7 @@
 # タグの前に、基点の先頭の commit を固定し、scheduled-verify を基点で、drift を既定のブランチで起動して待ち（約20〜30分）、
 # 管理側の usecase ごとの必須の検査の記録が達成でなければタグを打たない（ADR-0601 決定25。手順は docs/setup/release.md）。
 # タグと Release の後に、同じ commit から NEXT の種別で上げた次の release の線を切り、既定のブランチにする（NEXT=none は切らない）。
+# 線は GitHub の refs API で新しく作る（既に在る ref は更新しない）。
 
 .PHONY: tag-patch ## 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成し、次の線を切る (NEXT=patch|minor|major|none)
 .PHONY: tag-minor ## 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成し、次の線を切る (NEXT=patch|minor|major|none)
@@ -17,8 +18,10 @@ RELEASE_TOOL = $(call RUN_SCRIPT_HOST,release,$(1))
 
 # 環境に残った VERSION・NEXT で取り消しの効かないタグを打ったり線を切ったりしないため、コマンドラインの値だけを、make で
 # 展開せずにそのまま渡す。RELEASE_NEXT・RELEASE_TAG_VERSION をコマンドラインで与えても、override がそれを退ける。
-# GNU Make 3.81 は対象ごとの `override export` を読めないので、export は全体に置く。
+# コマンドラインの NEXT・VERSION そのものは、make が展開した値になるので recipe の環境へ渡さない。GNU Make 3.81 は
+# 対象ごとの `override export`・`unexport` を読めないので、export と unexport は全体に置く。
 export RELEASE_NEXT RELEASE_TAG_VERSION
+unexport NEXT VERSION
 tag-patch tag-minor tag-major tag-version tag-line-resume: override RELEASE_NEXT = $(if $(filter command line,$(origin NEXT)),$(value NEXT))
 tag-version tag-resume tag-line-resume: override RELEASE_TAG_VERSION = $(if $(filter command line,$(origin VERSION)),$(value VERSION))
 
