@@ -51,7 +51,7 @@ func Test_run(t *testing.T) {
 			var out bytes.Buffer
 			require.NoError(t, run([]string{"-root", fixture(t, soundRepo())}, &out, nil))
 			assert.Contains(t, out.String(), "✅ skill-lint")
-			assert.Contains(t, out.String(), "文書 2 件の参照 6 件")
+			assert.Contains(t, out.String(), "文書 2 件の参照 6 件と、役の本文 2 件の make の参照 0 件")
 			assert.Contains(t, out.String(), "スキル 1 件・エージェント 1 件")
 		})
 
@@ -63,6 +63,18 @@ func Test_run(t *testing.T) {
 			var out bytes.Buffer
 			require.NoError(t, run([]string{"-root", fixture(t, files)}, &out, exemptions))
 			assert.Contains(t, out.String(), "スキル 2 件")
+		})
+
+		// #2399 の基準: 素の呼び出しは、対象外でも検査の名前を挙げる文でも通す。寄せるべき行が素のまま残る向きは
+		// 字面では分けられないので、ここで落とさない。
+		t.Run("役の本文の素の呼び出しと接頭辞つきの実在の呼び出しは通し、フェンスの中は照らさない", func(t *testing.T) {
+			t.Parallel()
+			files := soundRepo()
+			files[".claude/agents/reviewer.md"] = "---\nname: reviewer\n---\n`make md-lint` で検査する。`make help` は素で呼ぶ。\n```sh\nmake ai-help\n`make ai-no-such`\n```\n"
+			files[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = '''\n`make ai-md-lint` を打つ。\n'''\n"
+			var out bytes.Buffer
+			require.NoError(t, run([]string{"-root", fixture(t, files)}, &out, nil))
+			assert.Contains(t, out.String(), "役の本文 2 件の make の参照 3 件")
 		})
 
 		t.Run("フェンスの中は検査しない", func(t *testing.T) {
@@ -126,6 +138,26 @@ func Test_run(t *testing.T) {
 				},
 				wantOut: "`developer_instructions` がありません",
 			},
+			"Claude Code の役の本文の綴りを誤った接頭辞つきの make ターゲット": {
+				mutate:  func(f map[string]string) { f[".claude/agents/reviewer.md"] = "本文\n`make ai-md-lnt` を打つ。\n" },
+				wantOut: "  .claude/agents/reviewer.md\n    :2  存在しない make ターゲットを参照しています: `make ai-md-lnt`",
+			},
+			"Claude Code の役の本文の、対象外への接頭辞": {
+				mutate:  func(f map[string]string) { f[".claude/agents/reviewer.md"] = "`make ai-help`\n" },
+				wantOut: "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`",
+			},
+			"Codex の役の developer_instructions の、対象外への接頭辞": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = '''\n本文\n`make ai-help`\n'''\n"
+				},
+				wantOut: "  .codex/agents/reviewer.toml の developer_instructions\n    :2  静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`",
+			},
+			"Codex の役の developer_instructions の存在しない make ターゲット": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"`make no-such`\"\n"
+				},
+				wantOut: "存在しない make ターゲットを参照しています: `make no-such`",
+			},
 			"Codex の文書の $ の参照に続く、節を宣言しないスキルの節": {
 				mutate: func(f map[string]string) {
 					f[".codex/skills/commit/SKILL.md"] = "---\nname: commit\ndescription: 説明\n---\n`$commit` §2\n"
@@ -181,6 +213,15 @@ func Test_run(t *testing.T) {
 					delete(f, ".codex/agents/reviewer.toml")
 				},
 				want: errNoAgent,
+			},
+			// 合算で数えると、もう片方の環境の役で緑になる。
+			"Claude Code の側の役が1件も無い": {
+				mutate: func(f map[string]string) { delete(f, ".claude/agents/reviewer.md") },
+				want:   errNoAgentBody,
+			},
+			"Codex の側の役が1件も無い": {
+				mutate: func(f map[string]string) { delete(f, ".codex/agents/reviewer.toml") },
+				want:   errNoAgentBody,
 			},
 			"Claude Code の文書から参照を1件も読めない": {
 				mutate: func(f map[string]string) {
@@ -705,6 +746,38 @@ func Test_env_headingsOf(t *testing.T) {
 	})
 }
 
+func Test_makeRefProblems(t *testing.T) {
+	t.Parallel()
+
+	targets := targetSet{exact: map[string]bool{"md-lint": true, "help": true}, quietPrefix: "ai-", quietExclude: []string{"help"}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		tests := map[string]struct {
+			span      string
+			wantRefs  int
+			wantProbs []string
+		}{
+			"素の実在の target":        {span: "make md-lint", wantRefs: 1},
+			"接頭辞つきの実在の target":    {span: "make ai-md-lint", wantRefs: 1},
+			"素の対象外":               {span: "make help", wantRefs: 1},
+			"target の無い make":     {span: "make", wantRefs: 0},
+			"綴りの誤り":               {span: "make ai-md-lnt", wantRefs: 1, wantProbs: []string{"存在しない make ターゲットを参照しています: `make ai-md-lnt`"}},
+			"対象外への接頭辞":            {span: "make ai-help", wantRefs: 1, wantProbs: []string{"静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`"}},
+			"複数の target は1つずつ照らす": {span: "make md-lint ai-help no-such", wantRefs: 3, wantProbs: []string{"静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`", "存在しない make ターゲットを参照しています: `make no-such`"}},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				refs, problems := makeRefProblems(tt.span, targets)
+				assert.Equal(t, tt.wantRefs, refs)
+				assert.Equal(t, tt.wantProbs, problems)
+			})
+		}
+	})
+}
+
 func Test_makeTargets(t *testing.T) {
 	t.Parallel()
 
@@ -723,6 +796,8 @@ func Test_makeTargets(t *testing.T) {
 			"引数が無ければ空":                {span: "make", want: nil},
 			"プレースホルダもターゲットとして拾う":      {span: "make versions-<verb>", want: []string{"versions-<verb>"}},
 			"RUNNER_MODE のような後置も打ち切る": {span: "make md-lint RUNNER_MODE=host", want: []string{"md-lint"}},
+			"省略の印が出たら打ち切る":            {span: "make ... | tee", want: nil},
+			"省略の印の後ろも読まない":            {span: "make md-lint ... other", want: []string{"md-lint"}},
 		}
 
 		for name, tt := range tests {
@@ -1075,6 +1150,7 @@ func Test_exitCode(t *testing.T) {
 			"スキルが0件なら 2":            {err: xerrors.Wrap(errNoSkill, "x"), want: exitNotSeen},
 			"エージェントが0件なら 2":         {err: xerrors.Wrap(errNoAgent, "x"), want: exitNotSeen},
 			"文書が0件なら 2":             {err: xerrors.Wrap(errNoSkillDoc, "x"), want: exitNotSeen},
+			"照らす役の本文が0件なら 2":        {err: xerrors.Wrap(errNoAgentBody, "x"), want: exitNotSeen},
 			"ターゲットが0件なら 2":          {err: errNoMakeTarget, want: exitNotSeen},
 			"参照が0件なら 2":             {err: xerrors.Wrap(errNoReference, "x"), want: exitNotSeen},
 			"span の抽出の食い違いは 2":      {err: xerrors.Wrap(errSpanMismatch, "x"), want: exitNotSeen},

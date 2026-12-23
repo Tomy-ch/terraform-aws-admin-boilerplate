@@ -7,7 +7,7 @@
 //
 // 見るもの:
 //
-//  1. `make <target>` の <target> が実在すること
+//  1. `make <target>` の <target> が実在すること（スキルの文書と、役の本文。agentbody.go）
 //  2. `/<skill>`（Codex の文書では `$<skill>` も）が、同じ環境のスキルに実在すること
 //  3. パスが実在すること
 //  4. `<skill>` §<N>（`/<skill>` §<N>・`$<skill>` §<N> も）が、そのスキルの SKILL.md が宣言する
@@ -146,7 +146,7 @@ func exitCode(err error) int {
 	switch {
 	case err == nil:
 		return exitOK
-	case xerrors.Is(err, errNoSkill), xerrors.Is(err, errNoAgent), xerrors.Is(err, errNoSkillDoc),
+	case xerrors.Is(err, errNoSkill), xerrors.Is(err, errNoAgent), xerrors.Is(err, errNoSkillDoc), xerrors.Is(err, errNoAgentBody),
 		xerrors.Is(err, errNoMakeTarget), xerrors.Is(err, errNoReference),
 		xerrors.Is(err, errSpanMismatch), xerrors.Is(err, errUnreachedMakefile), xerrors.Is(err, errQuietDecl):
 		return exitNotSeen
@@ -194,6 +194,15 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 		return err
 	}
 	findings = append(findings, agents...)
+	bodies, err := collectAgentBodies(*root, inv.agents)
+	if err != nil {
+		return err
+	}
+	bodyFindings, bodyRefs, err := checkAgentBodies(bodies, targets)
+	if err != nil {
+		return err
+	}
+	findings = append(findings, bodyFindings...)
 
 	docCount, refs := 0, 0
 	for _, t := range []struct {
@@ -216,8 +225,8 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 		return xerrors.Wrapf(errFindings, "%d 件", len(findings))
 	}
 
-	fmt.Fprintf(out, "✅ %s: 文書 %d 件の参照 %d 件が実在し、スキル %d 件・エージェント %d 件が両方の環境に揃っていることを確認しました\n",
-		toolName, docCount, refs, len(inv.skills.claude), len(inv.agents.claude))
+	fmt.Fprintf(out, "✅ %s: 文書 %d 件の参照 %d 件と、役の本文 %d 件の make の参照 %d 件が実在し、スキル %d 件・エージェント %d 件が両方の環境に揃っていることを確認しました\n",
+		toolName, docCount, refs, len(bodies), bodyRefs, len(inv.skills.claude), len(inv.agents.claude))
 	return nil
 }
 
@@ -303,14 +312,10 @@ func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, err
 			span := s.text
 			switch {
 			case makeInvocation.MatchString(span):
-				for _, target := range makeTargets(span) {
-					refs++
-					switch {
-					case e.targets.quietExcludedRef(target):
-						finding(line.Number, "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make "+target+"`")
-					case !e.targets.has(target):
-						finding(line.Number, "存在しない make ターゲットを参照しています: `make "+target+"`")
-					}
+				n, problems := makeRefProblems(span, e.targets)
+				refs += n
+				for _, p := range problems {
+					finding(line.Number, p)
 				}
 			case e.skillRef.MatchString(span):
 				refs++
@@ -445,18 +450,35 @@ func (e env) headingsOf(file string) ([]string, error) {
 	return heads, nil
 }
 
+// makeRefProblems は `make ...` の span が名指す target を照らし、照らした件数と違反の文言を返します。
+// スキルの文書と役の本文が同じ規則で照らされるよう、規則はここだけが持ちます。
+func makeRefProblems(span string, targets targetSet) (int, []string) {
+	names := makeTargets(span)
+	var problems []string
+	for _, target := range names {
+		switch {
+		case targets.quietExcludedRef(target):
+			problems = append(problems, "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make "+target+"`")
+		case !targets.has(target):
+			problems = append(problems, "存在しない make ターゲットを参照しています: `make "+target+"`")
+		}
+	}
+	return len(names), problems
+}
+
 // makeTargets は `make ...` の span からターゲット名を取り出します。
 //
 // make へ渡せない形の語が出た時点で**打ち切ります**。`make test 2>&1` の `2>&1` や
 // `make DB=local migrate` の `DB=local` は、その後ろにターゲットが続くとは限らず、
-// 読み違えて存在しない名前を報告するより、読まないほうが害が小さい。
+// 読み違えて存在しない名前を報告するより、読まないほうが害が小さい。`make ... | tee` の `...` も
+// 同じく打ち切る —— 特定のターゲットではなく、何かを省いた印である。
 func makeTargets(span string) []string {
 	var targets []string
 	for _, token := range strings.Fields(span)[1:] {
 		if strings.HasPrefix(token, "-") {
 			continue
 		}
-		if !makeArgument.MatchString(token) {
+		if !makeArgument.MatchString(token) || elision.MatchString(token) {
 			break
 		}
 		targets = append(targets, token)
