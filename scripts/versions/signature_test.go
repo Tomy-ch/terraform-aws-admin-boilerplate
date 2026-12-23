@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -552,10 +553,13 @@ func Test_fetchLimited(t *testing.T) {
 
 	t.Run("つながらなければエラー", func(t *testing.T) {
 		t.Parallel()
-		// 閉じた server のポートは、並列に立つ別の server が拾い直して応答しうる。ポート 0 は待ち受けに使われないので、接続は必ず失敗する。
+		// 閉じた server のポートは、並列に立つ別の server が拾い直して応答しうる。待ち受けに 0 を渡すと OS は 0 以外のポートを割り当てるので、
+		// 127.0.0.1:0 で待ち受ける server は無く、接続は失敗する。
 		got, err := fetchLimited("http://127.0.0.1:0/", 100)
 
-		require.Error(t, err)
+		var opErr *net.OpError
+		require.ErrorAs(t, err, &opErr)
+		assert.Equal(t, "dial", opErr.Op)
 		assert.Nil(t, got)
 	})
 }
