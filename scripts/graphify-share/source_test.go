@@ -443,13 +443,17 @@ func Test_github_artifactID(t *testing.T) {
 		want   int64
 		wantOK bool
 	}{
-		"名前の合う失効していない最初の artifact を返す": {
-			out:  `{"artifacts":[{"id":1,"name":"other","expired":false},{"id":7,"name":"graphify","expired":false},{"id":9,"name":"graphify","expired":false}]}`,
+		"名前の合う失効していない artifact を返す": {
+			out:  `{"total_count":2,"artifacts":[{"id":1,"name":"other","expired":false},{"id":7,"name":"graphify","expired":false}]}`,
 			want: 7, wantOK: true,
 		},
-		"失効したものは数えない":     {out: `{"artifacts":[{"id":7,"name":"graphify","expired":true}]}`},
-		"ID の無いものは数えない":   {out: `{"artifacts":[{"name":"graphify","expired":false}]}`},
-		"無ければ ok は false": {out: `{"artifacts":[]}`},
+		"頁をまたいでも読み切って返す": {
+			out:  `{"total_count":2,"artifacts":[{"id":1,"name":"other","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+			want: 7, wantOK: true,
+		},
+		"失効したものは数えない":     {out: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":true}]}`},
+		"ID の無いものは数えない":   {out: `{"total_count":1,"artifacts":[{"name":"graphify","expired":false}]}`},
+		"無ければ ok は false": {out: `{"total_count":0,"artifacts":[]}`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -460,16 +464,33 @@ func Test_github_artifactID(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantOK, ok)
 			assert.Equal(t, tc.want, got)
-			assert.Equal(t, [][]string{{"api", "--hostname", "github.com", "repos/o/r/actions/runs/42/artifacts"}}, gh.calls)
+			assert.Equal(t, [][]string{{"api", "--hostname", "github.com", "--paginate", "repos/o/r/actions/runs/42/artifacts?per_page=100"}}, gh.calls)
 		})
 	}
 
-	t.Run("読めない応答は落とす", func(t *testing.T) {
+	t.Run("失効していない同名の artifact が2つ以上なら、1つを選ばずに落とす", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := github{gh: (&fakeCommand{out: `[`}).run, repo: testRepo}.artifactID(t.Context(), 42)
-		require.ErrorIs(t, err, errBadResponse)
+		out := `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false},{"id":9,"name":"graphify","expired":false}]}`
+		_, _, err := github{gh: (&fakeCommand{out: out}).run, repo: testRepo}.artifactID(t.Context(), 42)
+		require.ErrorIs(t, err, errAmbiguousArt)
 	})
+
+	bad := map[string]string{
+		"読めない応答":                   `[`,
+		"空の応答":                     ``,
+		"total_count が欠ける":         `{"artifacts":[]}`,
+		"artifacts が欠ける":           `{"total_count":0}`,
+		"1頁目だけで total_count に足りない": `{"total_count":120,"artifacts":[{"id":7,"name":"other","expired":false}]}`,
+	}
+	for name, out := range bad {
+		t.Run(name+"は「無い」と言わずに落とす", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := github{gh: (&fakeCommand{out: out}).run, repo: testRepo}.artifactID(t.Context(), 42)
+			require.ErrorIs(t, err, errBadResponse)
+		})
+	}
 
 	t.Run("gh の失敗を返す", func(t *testing.T) {
 		t.Parallel()

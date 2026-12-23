@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -25,9 +26,10 @@ const (
 )
 
 var (
-	errTooManyPRs  = xerrors.New("❌ open な PR を読み切れません")
-	errBadResponse = xerrors.New("❌ gh の応答を読めません")
-	errOrigin      = xerrors.New("❌ origin の URL から GitHub のリポジトリを読めません")
+	errTooManyPRs   = xerrors.New("❌ open な PR を読み切れません")
+	errBadResponse  = xerrors.New("❌ gh の応答を読めません")
+	errOrigin       = xerrors.New("❌ origin の URL から GitHub のリポジトリを読めません")
+	errAmbiguousArt = xerrors.New("❌ 実行に失効していない共有グラフの artifact が複数あり、どれを取得するか決められません。公開の workflow をそのブランチで実行し直してください")
 )
 
 // publishEvents は、公開の workflow の実行として受け付ける起動の種類。pull_request の実行は PR 側の workflow の定義で
@@ -278,32 +280,68 @@ func (g github) latestRun(ctx context.Context, branch string) (workflowRun, bool
 }
 
 // artifactID は、実行 runID の失効していない共有グラフの artifact の ID を返します。無ければ ok は false。
+// 一覧は頁を読み切り、total_count と件数が合わなければ読み切れていないとして落とす。同名の artifact が2つ以上あれば、
+// 名前で落とす取得がどれを落とすかを ID と結び付けられないので落とす。
 func (g github) artifactID(ctx context.Context, runID int64) (int64, bool, error) {
-	out, err := g.gh(ctx, append(g.repo.apiArgs(), "repos/"+g.repo.owner+"/"+g.repo.name+"/actions/runs/"+strconv.FormatInt(runID, 10)+"/artifacts")...)
+	path := "repos/" + g.repo.owner + "/" + g.repo.name + "/actions/runs/" + strconv.FormatInt(runID, 10) + "/artifacts?per_page=100"
+
+	out, err := g.gh(ctx, append(g.repo.apiArgs(), "--paginate", path)...)
 	if err != nil {
 		return 0, false, err
 	}
 
-	var body struct {
-		Artifacts []struct {
-			ID      int64  `json:"id"`
-			Name    string `json:"name"`
-			Expired bool   `json:"expired"`
-		} `json:"artifacts"`
-	}
-	if err := json.Unmarshal(out, &body); err != nil {
-		return 0, false, xerrors.Wrap(errBadResponse, err.Error())
+	type artifact struct {
+		ID      int64  `json:"id"`
+		Name    string `json:"name"`
+		Expired bool   `json:"expired"`
 	}
 
-	// gh run download --name と同じく、一覧の順で最初の失効していない一致を選ぶ。再実行で試行ごとに並んでも、
-	// どれも同じ commit から作ったもので、照合はメタデータが持つ。
-	for _, a := range body.Artifacts {
+	var (
+		all   []artifact
+		total = -1
+		pages int
+	)
+
+	// --paginate は頁ごとの JSON の値を続けて出す。
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for dec.More() {
+		var page struct {
+			TotalCount *int        `json:"total_count"`
+			Artifacts  *[]artifact `json:"artifacts"`
+		}
+		if err := dec.Decode(&page); err != nil {
+			return 0, false, xerrors.Wrap(errBadResponse, err.Error())
+		}
+
+		if page.TotalCount == nil || page.Artifacts == nil {
+			return 0, false, xerrors.Wrap(errBadResponse, "artifact の一覧の total_count か artifacts が欠けています")
+		}
+
+		total = *page.TotalCount
+		all = append(all, *page.Artifacts...)
+		pages++
+	}
+
+	if pages == 0 || total != len(all) {
+		return 0, false, xerrors.Wrapf(errBadResponse, "artifact の一覧を読み切れません（total_count %d、読んだ %d 件）", total, len(all))
+	}
+
+	var ids []int64
+
+	for _, a := range all {
 		if a.Name == artifactName && !a.Expired && a.ID > 0 {
-			return a.ID, true, nil
+			ids = append(ids, a.ID)
 		}
 	}
 
-	return 0, false, nil
+	switch len(ids) {
+	case 0:
+		return 0, false, nil
+	case 1:
+		return ids[0], true, nil
+	default:
+		return 0, false, xerrors.Wrapf(errAmbiguousArt, "実行 %d に %d 件", runID, len(ids))
+	}
 }
 
 // download は、実行 runID の共有グラフの artifact を dir へ展開します。

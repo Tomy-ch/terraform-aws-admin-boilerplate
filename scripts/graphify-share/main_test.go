@@ -52,7 +52,7 @@ func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
 
 	switch {
 	case args[0] == "api":
-		if !strings.HasSuffix(args[len(args)-1], "/actions/runs/42/artifacts") {
+		if !strings.HasSuffix(args[len(args)-1], "/actions/runs/42/artifacts?per_page=100") {
 			return nil, errors.New("偽の gh: 照会した実行が違う: " + strings.Join(args, " "))
 		}
 
@@ -354,7 +354,7 @@ func Test_fetch(t *testing.T) {
 		gh := &scriptedGH{
 			prs:       `[{"baseRefName":"rel/v1.0.0","isCrossRepository":false}]`,
 			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-			artifacts: `{"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 			shared:    shared,
 		}
 		var out bytes.Buffer
@@ -367,7 +367,7 @@ func Test_fetch(t *testing.T) {
 			"保存先: tmp/graphify/shared/7/graph.json\n"+
 			"問い合わせ: make graphify-query GRAPH=tmp/graphify/shared/7/graph.json Q='問い'\n", out.String())
 		for _, call := range gh.calls {
-			assert.Regexp(t, `(github\.com/o/r|--hostname github\.com repos/o/r/)`, strings.Join(call, " "), "origin のリポジトリを照会する")
+			assert.Regexp(t, `(github\.com/o/r|--hostname github\.com --paginate repos/o/r/)`, strings.Join(call, " "), "origin のリポジトリを照会する")
 		}
 
 		entries, err := os.ReadDir(filepath.Join(root, sharedDir))
@@ -390,7 +390,7 @@ func Test_fetch(t *testing.T) {
 
 		gh := &scriptedGH{
 			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-			artifacts: `{"artifacts":[{"id":7,"name":"graphify","expired":true}]}`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":true}]}`,
 		}
 		root := repoWithDecl(t)
 		require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errNoRun)
@@ -409,7 +409,7 @@ func Test_fetch(t *testing.T) {
 			root := repoWithDecl(t)
 			gh := &scriptedGH{
 				runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-				artifacts: `{"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+				artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 				shared:    m,
 			}
 			require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errMismatch)
@@ -424,7 +424,7 @@ func Test_fetch(t *testing.T) {
 		root := repoWithDecl(t)
 		gh := &scriptedGH{
 			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-			artifacts: `{"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 			shared:    shared,
 			extra:     true,
 		}
@@ -434,7 +434,7 @@ func Test_fetch(t *testing.T) {
 	})
 
 	okRun := `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`
-	okArt := `{"artifacts":[{"id":7,"name":"graphify","expired":false}]}`
+	okArt := `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`
 
 	t.Run("artifact の取得の失敗をそのまま返し、一時ディレクトリを残さない", func(t *testing.T) {
 		t.Parallel()
@@ -520,7 +520,7 @@ func Test_fetch(t *testing.T) {
 		root := repoWithDecl(t)
 		gh := &scriptedGH{
 			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-			artifacts: `{"artifacts":[{"id":9,"name":"graphify","expired":false}]}`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":9,"name":"graphify","expired":false}]}`,
 			shared:    shared,
 		}
 		require.NoError(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}))
