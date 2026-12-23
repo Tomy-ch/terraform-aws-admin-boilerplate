@@ -113,7 +113,7 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	defer func() {
 		unlockErr := unlock()
 		if err == nil && unlockErr != nil {
-			unlockErr = xerrors.Wrap(unlockErr, misetoml.LockFile+" は置き換え済みで、排他を外せませんでした")
+			unlockErr = xerrors.Wrap(unlockErr, misetoml.LockFile+" は置き換え済みで、排他の後始末に失敗しました")
 		}
 		err = xerrors.Join(err, unlockErr)
 	}()
