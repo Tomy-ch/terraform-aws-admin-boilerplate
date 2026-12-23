@@ -137,7 +137,7 @@ make tf-lock-check   || make tf-lock-apply
 - 実装の意味的な衝突
 - **同じ ADR 番号が両側に現れた** —— ADR-0001 決定7 の採番の詰め直しが両側で走った形。
   番号は identity ではないので、どちらを詰め直すかは人が決める
-- **Accepted ADR の本文の衝突** —— immutable の違反（ADR-0001 決定2）
+- **Accepted ADR の本文の衝突** —— 誤字と参照リンクの修正のほかは immutable の違反（ADR-0001 決定2）
 - **保護設定の宣言の衝突** —— 片方が検査を外している可能性がある
 - 宣言そのものの衝突（`mise.toml` の同じキー、`.github/egress.toml` の同じ job）
 
