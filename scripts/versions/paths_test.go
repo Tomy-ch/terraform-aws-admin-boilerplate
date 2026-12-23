@@ -108,6 +108,13 @@ func Test_pathsInputsWith(t *testing.T) {
 	got, err := pathsInputsWith(t.TempDir(), []rule{{file: "x/only-here"}})
 	require.NoError(t, err)
 	assert.Contains(t, got, checksdecl.PathInput("x/only-here"), "規則の写し先は入力の組み立てに渡る")
+
+	root := t.TempDir()
+	want, err := pathsInputsWith(root, rules(declared{}))
+	require.NoError(t, err)
+	prod, err := pathsInputs(root)
+	require.NoError(t, err)
+	assert.Equal(t, want, prod, "pathsInputs は本物の写しの規則を渡す（規則を渡さなければ入力の列が短くなる）")
 }
 
 func Test_ruleFiles(t *testing.T) {

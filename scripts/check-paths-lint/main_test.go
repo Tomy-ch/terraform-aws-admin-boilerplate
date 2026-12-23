@@ -49,13 +49,13 @@ func fixture(t *testing.T, paths string) string {
 	return writeRepo(t, map[string]string{
 		checksdecl.File:              `{"checks": [` + alwaysRunChecks() + `{"name": "ext", "workflow": "ext.yaml", "paths": ` + paths + `, "scope": "tree", "required": true}]}`,
 		".github/workflows/ext.yaml": "jobs:\n  a:\n    steps:\n      - run: make ext\n",
-		"ext.mk":                     "ext:\n\tscan --config .ext.yaml dir\n",
+		"Makefile":                   "docker-lint:\n\t@scan --config .ext.yaml dir\n",
 	})
 }
 
 var extCheck = external{
 	check:   "ext",
-	recipes: []recipe{{"ext.mk", "ext", "scan --config .ext.yaml dir"}},
+	dryRuns: []dryRun{{target: "docker-lint", line: "scan --config .ext.yaml dir"}},
 	inputs: func(tracked []string) []checksdecl.Input {
 		return append(checksdecl.PathInputs("dir/"), present(tracked, []string{".ext.yaml", "ext.yml"})...)
 	},
@@ -184,7 +184,7 @@ func Test_judge(t *testing.T) {
 	t.Run("make の字面が前提から外れれば落とす", func(t *testing.T) {
 		t.Parallel()
 		repo := fixture(t, covering)
-		require.NoError(t, os.WriteFile(filepath.Join(repo, "ext.mk"), []byte("ext:\n\tscan dir other\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "Makefile"), []byte("docker-lint:\n\t@scan dir other\n"), 0o600))
 		got, err := judgeOf(t, repo, tracked)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
@@ -213,7 +213,7 @@ func Test_judge(t *testing.T) {
 	t.Run("make の定義を読めなければ errUnreadable", func(t *testing.T) {
 		t.Parallel()
 		repo := fixture(t, covering)
-		require.NoError(t, os.Remove(filepath.Join(repo, "ext.mk")))
+		require.NoError(t, os.Remove(filepath.Join(repo, "Makefile")))
 		_, err := judgeOf(t, repo, tracked)
 		require.ErrorIs(t, err, errUnreadable)
 	})
@@ -253,12 +253,12 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
 		repo := fixture(t, `[]`)
-		require.NoError(t, os.WriteFile(filepath.Join(repo, "ext.mk"), []byte("ext:\n\tscan other\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "Makefile"), []byte("docker-lint:\n\t@scan other\n"), 0o600))
 		err := run([]string{"-repo", repo}, &out, ls("dir/a"), []external{extCheck})
 		require.ErrorIs(t, err, errFindings)
 		assert.Contains(t, out.String(), "❌ check-paths-lint: 2 件\n")
 		assert.Contains(t, out.String(), "検査 ext の paths が空です")
-		assert.Contains(t, out.String(), "target ext の recipe に")
+		assert.Contains(t, out.String(), "make -n docker-lint の展開が")
 	})
 
 	t.Run("違反が無ければ成功を報告する", func(t *testing.T) {
@@ -333,32 +333,35 @@ func Test_externals(t *testing.T) {
 		})
 	}
 
-	t.Run("本物の versions-check の登録は、起動の行に target を足すと落とす", func(t *testing.T) {
+	t.Run("本物の versions-check の登録は、起動の行を書き換えると落とす", func(t *testing.T) {
 		t.Parallel()
 		i := slices.IndexFunc(externals, func(e external) bool { return e.check == "versions-check" })
 		require.GreaterOrEqual(t, i, 0)
-		e := externals[i]
-		require.Len(t, e.runLines, 1)
-		files := map[string]string{}
-		for _, f := range append(makeFiles(tracked), e.runLines[0].file) {
-			raw, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(f)))
-			require.NoError(t, err)
-			files[f] = string(raw)
-		}
-		ok := writeRepo(t, files)
-		got, err := premiseFindings(ok, makeFiles(tracked), e)
+		require.Len(t, externals[i].runLines, 1)
+		e := external{check: "versions-check", runLines: externals[i].runLines}
+		wf := e.runLines[0].file
+		raw, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(wf)))
+		require.NoError(t, err)
+
+		got, err := premiseFindings(writeRepo(t, map[string]string{wf: string(raw)}), e)
 		require.NoError(t, err)
 		assert.Empty(t, got, "写した木では前提のとおり")
 
-		wf := e.runLines[0].file
-		// 前提の字面を部分として残したまま、後ろに target を足す。
-		files[wf] = strings.Replace(files[wf], " RUNNER_MODE=host 2>&1", " RUNNER_MODE=host md-lint 2>&1", 1)
-		require.Contains(t, files[wf], " RUNNER_MODE=host md-lint 2>&1", "起動の行を書き換えられた")
-		bad := writeRepo(t, files)
-		got, err = premiseFindings(bad, makeFiles(tracked), e)
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		assert.Equal(t, wf, got[0].File)
+		for name, edit := range map[string]func(string) string{
+			"前提の字面の途中に target を足す": func(s string) string {
+				return strings.Replace(s, " RUNNER_MODE=host 2>&1", " RUNNER_MODE=host md-lint 2>&1", 1)
+			},
+			"前提の字面を全部残して後ろに足す": func(s string) string {
+				return strings.Replace(s, e.runLines[0].text, e.runLines[0].text+" && :", 1)
+			},
+		} {
+			edited := edit(string(raw))
+			require.NotEqual(t, string(raw), edited, name)
+			got, err := premiseFindings(writeRepo(t, map[string]string{wf: edited}), e)
+			require.NoError(t, err)
+			require.Len(t, got, 1, name)
+			assert.Equal(t, wf, got[0].File, name)
+		}
 	})
 }
 
@@ -393,38 +396,6 @@ func Test_versionsCandidates(t *testing.T) {
 	assert.Equal(t, checksdecl.PathInputs("mise.toml", ".dockerignore", ".mise/conf.d/"), got)
 }
 
-func Test_recipeLines(t *testing.T) {
-	t.Parallel()
-
-	raw := "a:\n\t@one\n\n# 注記\n\ttwo\nV := x\n\tnot-a\nb: a\n\tthree\n# a:\n"
-	got, found := recipeLines(raw, "a")
-	assert.True(t, found)
-	assert.Equal(t, []string{"one", "two"}, got, "空行とコメントは recipe を終わらせず、宣言で終わる")
-
-	got, _ = recipeLines("a:\n\tone\n# 続くコメント \\\n\tin-comment \\\n\talso-comment\n\ttwo\n", "a")
-	assert.Equal(t, []string{"one", "two"}, got, "\\ で続くコメントの中の行は recipe に数えない")
-	_, found = recipeLines(raw, "c")
-	assert.False(t, found)
-}
-
-func Test_assignRe(t *testing.T) {
-	t.Parallel()
-
-	re := assignRe("X_Y")
-	for _, l := range []string{"X_Y := a", "X_Y=a", "override X_Y += b", "export X_Y ?= c", "  X_Y ::= d", "t: X_Y := e", "%.o: override X_Y = f", "t: private X_Y := g"} {
-		assert.True(t, re.MatchString(l), l)
-	}
-	for _, l := range []string{"X_YZ := a", "# X_Y := a", "\t$(X_Y) run", "\t@echo \"lock: X_Y=value\""} {
-		assert.False(t, re.MatchString(l), l)
-	}
-}
-
-func Test_makeFiles(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, []string{"Makefile", ".makefiles/a/b.mk"}, makeFiles([]string{"Makefile", ".makefiles/a/b.mk", ".makefiles/README.md", "x.mk"}))
-}
-
 func Test_readRel(t *testing.T) {
 	t.Parallel()
 
@@ -436,59 +407,89 @@ func Test_readRel(t *testing.T) {
 	require.ErrorIs(t, err, errUnreadable)
 }
 
+func Test_makeDryRun(t *testing.T) {
+	t.Parallel()
+
+	t.Run("target の展開の空でない行を返す", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{"Makefile": "V := a b\nzizmor: V := c\nzizmor:\n\t@scan $(V) $(RUNNER_MODE)\n\n"})
+		got, err := makeDryRun(repo, "zizmor")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"scan c host"}, got, "target ごとの代入と RUNNER_MODE を make が展開する")
+	})
+
+	t.Run("知らない target は errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		_, err := makeDryRun(t.TempDir(), "other")
+		require.ErrorIs(t, err, errUnreadable)
+	})
+
+	t.Run("make が失敗すれば errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		_, err := makeDryRun(t.TempDir(), "trivy-fs")
+		require.ErrorIs(t, err, errUnreadable)
+	})
+
+	for _, target := range []string{"docker-lint", "zizmor-sarif", "trivy-license", "py-lock-check", "node-tools-lock-check"} {
+		t.Run(target+" を起動する", func(t *testing.T) {
+			t.Parallel()
+			repo := writeRepo(t, map[string]string{"Makefile": target + ":\n\t@echo " + target + "\n"})
+			got, err := makeDryRun(repo, target)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"echo " + target}, got)
+		})
+	}
+}
+
 func Test_premiseFindings(t *testing.T) {
 	t.Parallel()
 
 	repo := writeRepo(t, map[string]string{
-		"Makefile":                       "include .makefiles/x.mk\n",
-		".makefiles/x.mk":                "V := a b\nt:\n\t@run $(V)\n",
-		".makefiles/y.mk":                "",
+		"Makefile":                       "trivy-fs:\n\t@trivy fs a .\npy-lock-check:\n\t@sh -c 'exec \"./tmp/bin/python-tools\" lock-check -in x'\n",
 		".github/workflows/w.yaml":       "jobs:\n  a:\n    steps:\n      - run: |\n          # make t\n          make t RUNNER_MODE=host\n",
 		".github/workflows/comment.yaml": "jobs:\n  a:\n    steps:\n      - name: make t RUNNER_MODE=host\n        run: |\n          # make t RUNNER_MODE=host\n          echo\n",
 	})
-	tracked := []string{"Makefile", ".makefiles/x.mk", ".makefiles/y.mk"}
 	e := external{
-		check:    "c",
-		recipes:  []recipe{{".makefiles/x.mk", "t", "run $(V)"}},
-		assigns:  []assign{{"V", "a b"}},
+		check: "c",
+		dryRuns: []dryRun{
+			{target: "trivy-fs", line: "trivy fs a ."},
+			{target: "py-lock-check", line: `/python-tools" lock-check -in x'`, suffix: true},
+		},
 		runLines: []runLine{{".github/workflows/w.yaml", "make t RUNNER_MODE=host"}},
 	}
 
 	t.Run("前提のとおりなら違反なし", func(t *testing.T) {
 		t.Parallel()
-		got, err := premiseFindings(repo, tracked, e)
+		got, err := premiseFindings(repo, e)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
 
-	t.Run("recipe の行・変数の値・起動の行が違えば落とす", func(t *testing.T) {
+	t.Run("展開と起動の行が違えば、それぞれ落とす", func(t *testing.T) {
 		t.Parallel()
 		bad := e
-		bad.recipes = []recipe{{".makefiles/x.mk", "t", "run other"}}
-		bad.assigns = []assign{{"V", "a"}}
+		bad.dryRuns = []dryRun{{target: "trivy-fs", line: "trivy fs b ."}, {target: "py-lock-check", line: `lock-check -in y'`, suffix: true}}
 		bad.runLines = []runLine{{".github/workflows/comment.yaml", "make t RUNNER_MODE=host"}}
-		got, err := premiseFindings(repo, tracked, bad)
+		got, err := premiseFindings(repo, bad)
 		require.NoError(t, err)
 		require.Len(t, got, 3)
-		assert.Equal(t, ".makefiles/x.mk", got[0].File)
-		assert.Contains(t, got[0].Message, "target t の recipe に `run other`")
-		assert.Contains(t, got[1].Message, "変数 V への代入")
+		assert.Contains(t, got[0].Message, "make -n trivy-fs の展開が `trivy fs b .`")
+		assert.Contains(t, got[1].Message, "make -n py-lock-check の展開が")
 		assert.Equal(t, ".github/workflows/comment.yaml", got[2].File, "name とコメントの字面は起動ではない")
 	})
 
-	t.Run("target ごとの代入も数えて落とす", func(t *testing.T) {
+	t.Run("展開が2行なら落とす", func(t *testing.T) {
 		t.Parallel()
-		r := writeRepo(t, map[string]string{".makefiles/x.mk": "V := a b\nt: V := other\nt:\n\t@run $(V)\n"})
-		got, err := premiseFindings(r, []string{".makefiles/x.mk"}, external{check: "c", assigns: []assign{{"V", "a b"}}})
+		r := writeRepo(t, map[string]string{"Makefile": "trivy-fs:\n\t@trivy fs a .\n\t@trivy fs extra .\n"})
+		got, err := premiseFindings(r, external{check: "c", dryRuns: []dryRun{{target: "trivy-fs", line: "trivy fs a ."}}})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, "2 件")
 	})
 
 	t.Run("起動の行の前後の空白は字面に数えない", func(t *testing.T) {
 		t.Parallel()
 		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: |\n          set -e\n            make t RUNNER_MODE=host  \n"})
-		got, err := premiseFindings(r, nil, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
+		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -496,38 +497,23 @@ func Test_premiseFindings(t *testing.T) {
 	t.Run("起動の行に target を足すと落とす", func(t *testing.T) {
 		t.Parallel()
 		r := writeRepo(t, map[string]string{"w.yaml": "jobs:\n  a:\n    steps:\n      - run: make t RUNNER_MODE=host md-lint\n"})
-		got, err := premiseFindings(r, nil, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
+		got, err := premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t RUNNER_MODE=host"}}})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 	})
 
-	t.Run("変数への代入が2つなら落とす", func(t *testing.T) {
+	t.Run("make が失敗すれば errUnreadable", func(t *testing.T) {
 		t.Parallel()
-		r := writeRepo(t, map[string]string{".makefiles/x.mk": "V := a b\nt:\n\t@run $(V)\n", ".makefiles/y.mk": "V += c\n"})
-		got, err := premiseFindings(r, []string{".makefiles/x.mk", ".makefiles/y.mk"}, external{check: "c", assigns: []assign{{"V", "a b"}}})
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, "2 件")
-	})
-
-	t.Run("make の定義を読めなければ errUnreadable", func(t *testing.T) {
-		t.Parallel()
-		_, err := premiseFindings(t.TempDir(), nil, external{check: "c", recipes: []recipe{{"none.mk", "t", "x"}}})
-		require.ErrorIs(t, err, errUnreadable)
-	})
-
-	t.Run("変数を探す make の定義を読めなければ errUnreadable", func(t *testing.T) {
-		t.Parallel()
-		_, err := premiseFindings(t.TempDir(), []string{"Makefile"}, external{check: "c", assigns: []assign{{"V", "a"}}})
+		_, err := premiseFindings(t.TempDir(), external{check: "c", dryRuns: []dryRun{{target: "trivy-fs", line: "x"}}})
 		require.ErrorIs(t, err, errUnreadable)
 	})
 
 	t.Run("workflow を読めないか YAML でなければ errUnreadable", func(t *testing.T) {
 		t.Parallel()
-		_, err := premiseFindings(t.TempDir(), nil, external{check: "c", runLines: []runLine{{"none.yaml", "make t"}}})
+		_, err := premiseFindings(t.TempDir(), external{check: "c", runLines: []runLine{{"none.yaml", "make t"}}})
 		require.ErrorIs(t, err, errUnreadable)
 		r := writeRepo(t, map[string]string{"w.yaml": "jobs: [\n"})
-		_, err = premiseFindings(r, nil, external{check: "c", runLines: []runLine{{"w.yaml", "make t"}}})
+		_, err = premiseFindings(r, external{check: "c", runLines: []runLine{{"w.yaml", "make t"}}})
 		require.ErrorIs(t, err, errUnreadable)
 	})
 }

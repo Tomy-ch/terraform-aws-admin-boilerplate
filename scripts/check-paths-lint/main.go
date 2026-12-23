@@ -11,7 +11,7 @@
 // 見るもの:
 //
 //   - paths が空の検査が checksdecl.AlwaysRun に理由を持ち、AlwaysRun の検査の paths が空であること。
-//   - externals の各検査について、入力の定義が前提とする make の recipe の行・変数への代入・workflow の起動が、木の
+//   - externals の各検査について、入力の定義が前提とする make の展開（make -n）と workflow の起動が、木の
 //     とおりであること。
 //   - externals の各検査の paths が、workflow の入力（lib/checksdecl の RunInputs）と走査器の入力を覆うこと。木に無い名前の
 //     候補は、追跡しているファイルに在るときだけ入力にする —— どのファイルにも当たらない glob は required-check-lint が
@@ -30,7 +30,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -47,18 +46,13 @@ var (
 	errFindings   = xerrors.New("検査の paths が読む入力を覆いません")
 )
 
-// recipe は、入力の定義が前提とする、make の target の recipe の1行です。line は先頭の tab と `@` を除いた字面。
-type recipe struct {
-	file   string
+// dryRun は、入力の定義が前提とする make の target の展開です。`make -n -s <target> RUNNER_MODE=host` が1行だけを出し、
+// その行が line と一致する（suffix なら line で終わる）こと。展開は make 自身が行うので、変数の上書き・target ごとの代入・
+// コメントの継続も make の読み方のまま反映される。
+type dryRun struct {
 	target string
 	line   string
-}
-
-// assign は、入力の定義が前提とする make の変数の値です。Makefile と .makefiles の下で、name への代入はこの1つだけで
-// なければならない（`+=`・`?=`・上書きも代入に数える）。
-type assign struct {
-	name  string
-	value string
+	suffix bool
 }
 
 // runLine は、入力の定義が前提とする、workflow の step の run の中の make の起動です。前後の空白を除いた1行が text と
@@ -72,8 +66,7 @@ type runLine struct {
 // ファイル tracked から入力を返す。
 type external struct {
 	check    string
-	recipes  []recipe
-	assigns  []assign
+	dryRuns  []dryRun
 	runLines []runLine
 	inputs   func(tracked []string) []checksdecl.Input
 }
@@ -160,18 +153,17 @@ var externals = []external{
 	{
 		// hadolint のシェルの glob `docker/*/Dockerfile` は、docker の下にディレクトリを足せば広がる。
 		check:   "docker-lint",
-		recipes: []recipe{{".makefiles/docker/lint.mk", "docker-lint", "$(GO_TOOL) hadolint --config .hadolint.yaml docker/*/Dockerfile"}},
+		dryRuns: []dryRun{{target: "docker-lint", line: "hadolint --config .hadolint.yaml docker/*/Dockerfile"}},
 		inputs: func([]string) []checksdecl.Input {
 			return checksdecl.PathInputs(".hadolint.yaml", "docker/")
 		},
 	},
 	{
 		check: "zizmor",
-		recipes: []recipe{
-			{".makefiles/security/zizmor.mk", "zizmor", "$(GO_TOOL) zizmor --no-progress --min-severity $(ZIZMOR_GATE_SEVERITY) $(ZIZMOR_TARGET)"},
-			{".makefiles/security/zizmor.mk", "zizmor-sarif", "$(GO_TOOL) zizmor --no-progress --format sarif $(ZIZMOR_TARGET)"},
+		dryRuns: []dryRun{
+			{target: "zizmor", line: "zizmor --no-progress --min-severity high .github/workflows .github/actions"},
+			{target: "zizmor-sarif", line: "zizmor --no-progress --format sarif .github/workflows .github/actions"},
 		},
-		assigns: []assign{{"ZIZMOR_TARGET", ".github/workflows .github/actions"}},
 		inputs: func(tracked []string) []checksdecl.Input {
 			return append(checksdecl.PathInputs(".github/workflows/", ".github/actions/"), present(tracked, zizmorConfigs)...)
 		},
@@ -179,13 +171,9 @@ var externals = []external{
 	{
 		// license の走査に --license-full を足すと、license-file の analyzer が拡張子の多くのファイルを読む。
 		check: "trivy-fs",
-		recipes: []recipe{
-			{".makefiles/security/trivy.mk", "trivy-fs", "$(GO_TOOL) trivy fs $(TRIVY_VULN_FLAGS) --ignore-unfixed --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) ."},
-			{".makefiles/security/trivy.mk", "trivy-license", "$(GO_TOOL) trivy fs --scanners license --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) ."},
-		},
-		assigns: []assign{
-			{"TRIVY_VULN_FLAGS", "--scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM"},
-			{"TRIVY_SKIP_FLAGS", "--skip-version-check"},
+		dryRuns: []dryRun{
+			{target: "trivy-fs", line: "trivy fs --scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM --ignore-unfixed --exit-code 0 --skip-version-check --format table ."},
+			{target: "trivy-license", line: "trivy fs --scanners license --exit-code 0 --skip-version-check --format table ."},
 		},
 		inputs: trivyInputs,
 	},
@@ -194,12 +182,11 @@ var externals = []external{
 		check: "versions-check",
 		runLines: []runLine{{".github/workflows/versions-check.yaml",
 			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log"}},
-		recipes: []recipe{
-			{".makefiles/python/tools.mk", "py-lock-check", "$(call RUN_SCRIPT_HOST,python-tools,lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml)"},
-			{".makefiles/docker/node-tools.mk", "node-tools-lock-check", "$(call RUN_SCRIPT_HOST,node-tools,lock-check -dir $(NODE_TOOLS_DIR))"},
+		dryRuns: []dryRun{
+			{target: "py-lock-check", line: `/python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`, suffix: true},
+			{target: "node-tools-lock-check", line: `/node-tools" lock-check -dir docker/tools/node'`, suffix: true},
 		},
-		assigns: []assign{{"NODE_TOOLS_DIR", "docker/tools/node"}},
-		inputs:  versionsCandidates,
+		inputs: versionsCandidates,
 	},
 	// sample:begin
 	{
@@ -309,48 +296,46 @@ func countEmpty(decl checksdecl.Decl) int {
 	return n
 }
 
-// recipeLines は、make の定義 raw の target の recipe の行を、先頭の tab と `@` を除いて返します。make が読み飛ばす空行と
-// tab の無いコメントの行（`\` で続く行を含む）は recipe を終わらせず、recipe にも数えない。target の行が無ければ found は false。
-func recipeLines(raw, target string) (lines []string, found bool) {
-	in, comment := false, false
-	for _, l := range strings.Split(raw, "\n") {
-		// `\` で終わる tab の無いコメントは、次の物理行もコメントに含める。
-		if comment {
-			comment = strings.HasSuffix(l, "\\")
-			continue
-		}
-		if t := strings.TrimSpace(l); !strings.HasPrefix(l, "\t") && strings.HasPrefix(t, "#") && strings.HasSuffix(t, "\\") {
-			comment = true
-			continue
-		}
-		switch {
-		case strings.HasPrefix(l, target+":"):
-			in, found = true, true
-		case in && strings.HasPrefix(l, "\t"):
-			lines = append(lines, strings.TrimPrefix(strings.TrimPrefix(l, "\t"), "@"))
-		case in && (strings.TrimSpace(l) == "" || strings.HasPrefix(strings.TrimSpace(l), "#")):
-		case in:
-			in = false
-		}
+// makeDryRun は、リポジトリ repo で `make -n -s <target> RUNNER_MODE=host` を走らせ、出力の空でない行を返します。target は
+// externals が名指すものに限り、それぞれ字面の引数で起動する。親の make の MAKEFLAGS は子へ渡さない。
+func makeDryRun(repo, target string) ([]string, error) {
+	ctx := context.Background()
+	var cmd *exec.Cmd
+	switch target {
+	case "docker-lint":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "docker-lint", "RUNNER_MODE=host")
+	case "zizmor":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "zizmor", "RUNNER_MODE=host")
+	case "zizmor-sarif":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "zizmor-sarif", "RUNNER_MODE=host")
+	case "trivy-fs":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-fs", "RUNNER_MODE=host")
+	case "trivy-license":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-license", "RUNNER_MODE=host")
+	case "py-lock-check":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "py-lock-check", "RUNNER_MODE=host")
+	case "node-tools-lock-check":
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "node-tools-lock-check", "RUNNER_MODE=host")
+	default:
+		return nil, xerrors.Wrapf(errUnreadable, "make の展開を見る target %s を知りません", target)
 	}
-	return lines, found
-}
-
-// assignRe は、make の変数 name への代入の行の形です。target ごと・pattern ごとの代入（`t: NAME := v`）、override・export・
-// private を前に置く形と、どの代入の演算子も拾う。tab で始まる recipe の行は代入ではない。
-func assignRe(name string) *regexp.Regexp {
-	return regexp.MustCompile(`^ *(?:[^\t#=:]+:[ \t]*)?(?:(?:override|export|private)[ \t]+)*` + regexp.QuoteMeta(name) + `[ \t]*(?:::=|:=|\?=|\+=|!=|=)`)
-}
-
-// makeFiles は、追跡しているファイル tracked のうち、Makefile と .makefiles の下の .mk を返します。
-func makeFiles(tracked []string) []string {
+	cmd.Dir = repo
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return name == "MAKEFLAGS" || name == "MFLAGS" || name == "MAKELEVEL"
+	})
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, xerrors.Wrapf(errUnreadable, "make -n %s: %v: %s", target, err, strings.TrimSpace(stderr.String()))
+	}
 	var out []string
-	for _, f := range tracked {
-		if f == "Makefile" || (strings.HasPrefix(f, ".makefiles/") && strings.HasSuffix(f, ".mk")) {
-			out = append(out, f)
+	for _, l := range strings.Split(stdout.String(), "\n") {
+		if strings.TrimSpace(l) != "" {
+			out = append(out, l)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // readRel は、リポジトリ repo の相対 path f を読みます。
@@ -362,39 +347,21 @@ func readRel(repo, f string) (string, error) {
 	return string(raw), nil
 }
 
-// premiseFindings は、検査 e の入力の定義が前提とする make の recipe・変数・workflow の起動が、木のとおりかを検査します。
-func premiseFindings(repo string, tracked []string, e external) ([]lintreport.Finding, error) {
+// premiseFindings は、検査 e の入力の定義が前提とする make の展開と workflow の起動が、木のとおりかを検査します。
+func premiseFindings(repo string, e external) ([]lintreport.Finding, error) {
 	var out []lintreport.Finding
 	finding := func(file, msg string) {
 		out = append(out, lintreport.Finding{File: file, Line: 1, Message: fmt.Sprintf(
 			"検査 %s の入力の定義の前提が崩れています: %s。check-paths-lint の入力の定義を走査器に合わせてください", e.check, msg)})
 	}
-	for _, r := range e.recipes {
-		raw, err := readRel(repo, r.file)
+	for _, d := range e.dryRuns {
+		lines, err := makeDryRun(repo, d.target)
 		if err != nil {
 			return nil, err
 		}
-		lines, found := recipeLines(raw, r.target)
-		if !found || !slices.Contains(lines, r.line) {
-			finding(r.file, fmt.Sprintf("target %s の recipe に `%s` がありません", r.target, r.line))
-		}
-	}
-	for _, a := range e.assigns {
-		re := assignRe(a.name)
-		var defs []string
-		for _, f := range makeFiles(tracked) {
-			raw, err := readRel(repo, f)
-			if err != nil {
-				return nil, err
-			}
-			for _, l := range strings.Split(raw, "\n") {
-				if re.MatchString(l) {
-					defs = append(defs, strings.TrimSpace(l))
-				}
-			}
-		}
-		if want := a.name + " := " + a.value; len(defs) != 1 || defs[0] != want {
-			finding("Makefile", fmt.Sprintf("変数 %s への代入が `%s` の1つではありません（%d 件: %s）", a.name, want, len(defs), strings.Join(defs, " / ")))
+		ok := len(lines) == 1 && (lines[0] == d.line || (d.suffix && strings.HasSuffix(lines[0], d.line)))
+		if !ok {
+			finding("Makefile", fmt.Sprintf("make -n %s の展開が `%s` の1行ではありません（%s）", d.target, d.line, strings.Join(lines, " / ")))
 		}
 	}
 	for _, w := range e.runLines {
@@ -453,7 +420,7 @@ func judge(repo string, decl checksdecl.Decl, tracked []string, exts []external)
 		findings = append(findings, lintreport.Finding{File: checksdecl.File, Line: 1, Message: m})
 	}
 	for _, e := range exts {
-		premise, err := premiseFindings(repo, tracked, e)
+		premise, err := premiseFindings(repo, e)
 		if err != nil {
 			return nil, err
 		}
