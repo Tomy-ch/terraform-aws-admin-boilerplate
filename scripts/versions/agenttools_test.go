@@ -100,20 +100,25 @@ func entriesOf(t *testing.T, mise string) []misetoml.Entry {
 	return e
 }
 
+// checkTree は、root の木を testRules で照らし、字句を照らしたファイルの数を返します。
+func checkTree(t *testing.T, root string, tools map[string]string, roots []string) (int, error) {
+	t.Helper()
+	n, err := checkAgentTools(entriesOf(t, agentMise), tools, roots, testRules, walkIndex, root)
+
+	return n.text, err
+}
+
+// checkRuleTree は、files を足した木を rules で照らします。
+func checkRuleTree(t *testing.T, files map[string]string, rules ruleScope) (agentScan, error) {
+	t.Helper()
+
+	return checkAgentTools(entriesOf(t, agentMise), testAgentTools, testRoots, rules, walkIndex, agentTree(t, files))
+}
+
 func Test_checkAgentTools(t *testing.T) {
 	t.Parallel()
 
-	check := func(t *testing.T, root string, tools map[string]string, roots []string) (int, error) {
-		t.Helper()
-		n, err := checkAgentTools(entriesOf(t, agentMise), tools, roots, testRules, walkIndex, root)
-
-		return n.text, err
-	}
-	checkRules := func(t *testing.T, files map[string]string, rules ruleScope) (agentScan, error) {
-		t.Helper()
-
-		return checkAgentTools(entriesOf(t, agentMise), testAgentTools, testRoots, rules, walkIndex, agentTree(t, files))
-	}
+	check, checkRules := checkTree, checkRuleTree
 
 	t.Run("宣言されていて、どの経路にも現れなければ、照らしたファイルの数を返す", func(t *testing.T) {
 		t.Parallel()
@@ -208,32 +213,7 @@ func Test_checkAgentTools(t *testing.T) {
 		require.NotErrorIs(t, err, errAgentToolUsed)
 	})
 
-	t.Run("本番の経路のどれに置いた rtk も拒む", func(t *testing.T) {
-		t.Parallel()
-		targets := map[string]string{
-			"Makefile": "Makefile", ".makefiles": ".makefiles/a.mk", ".github": ".github/workflows/ci.yaml",
-			"docker": "docker/tools/Dockerfile", "docker-compose.yaml": "docker-compose.yaml",
-			".lefthook.yaml": ".lefthook.yaml", "scripts": "scripts/a/main.go",
-		}
-		for _, r := range agentScanRoots {
-			t.Run(r, func(t *testing.T) {
-				t.Parallel()
-				target := targets[r]
-				require.NotEmpty(t, target, "本番の経路 %s に置く先を決めていない", r)
-				files := map[string]string{
-					"Makefile":                    "x:\n\t@true\n",
-					"docker-compose.yaml":         "services: {}\n",
-					"scripts/a/main.go":           "package main\n",
-					"scripts/agent-hook/main.go":  "package main\n",
-					"scripts/lib/agentrules/a.go": "package agentrules\n",
-				}
-				files[target] = "x\nrtk ls\n"
-				_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, ruleScope{dirs: agentRuleDirs}, walkIndex, agentTree(t, files))
-				require.ErrorIs(t, err, errAgentToolUsed)
-				assert.Contains(t, err.Error(), target+":2")
-			})
-		}
-	})
+	t.Run("本番の経路のどれに置いた rtk も拒む", checkAgentToolsProductionRoots)
 
 	t.Run("Markdown と表そのものは照らさず、数えない", func(t *testing.T) {
 		t.Parallel()
@@ -247,40 +227,9 @@ func Test_checkAgentTools(t *testing.T) {
 		assert.Equal(t, 4, n)
 	})
 
-	t.Run("コマンドの名前が現れたら、ファイルと行を名指して errAgentToolUsed", func(t *testing.T) {
-		t.Parallel()
-		for name, tc := range map[string]struct {
-			file, body, want string
-		}{
-			"make のレシピ":      {file: ".makefiles/b.mk", body: "x:\n\t@rtk git diff\n", want: ".makefiles/b.mk:2"},
-			"make の - の接頭辞":  {file: ".makefiles/b.mk", body: "x:\n\t-rtk ls\n", want: ".makefiles/b.mk:2"},
-			"make の + の接頭辞":  {file: ".makefiles/b.mk", body: "x:\n\t+rtk ls\n", want: ".makefiles/b.mk:2"},
-			"make の @- の接頭辞": {file: ".makefiles/b.mk", body: "x:\n\t@-rtk ls\n", want: ".makefiles/b.mk:2"},
-			"行頭":             {file: ".makefiles/b.mk", body: "a\nrtk ls\n", want: ".makefiles/b.mk:2"},
-			"パスつき":           {file: ".lefthook.yaml", body: "pre-commit:\n  run: ./rtk ls\n", want: ".lefthook.yaml:2"},
-			"引用":             {file: ".github/workflows/ci.yaml", body: "on: push\nrun: \"rtk\"\n", want: ".github/workflows/ci.yaml:2"},
-			"カンマの前":          {file: "docker/tools/Dockerfile", body: "RUN x rtk, y\n", want: "docker/tools/Dockerfile:1"},
-			"mise の版つきの名前":   {file: "docker/tools/Dockerfile", body: "RUN mise x rtk@1.3.0\n", want: "docker/tools/Dockerfile:1"},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				_, err := check(t, agentTree(t, map[string]string{tc.file: tc.body}), testAgentTools, testRoots)
-				require.ErrorIs(t, err, errAgentToolUsed)
-				assert.Contains(t, err.Error(), tc.want)
-			})
-		}
-	})
+	t.Run("コマンドの名前が現れたら、ファイルと行を名指して errAgentToolUsed", checkAgentToolsCommandHits)
 
-	t.Run("名前の一部の rtk は呼び出しではない", func(t *testing.T) {
-		t.Parallel()
-		for _, body := range []string{"artk:\n", "rtkx:\n", "x-rtk-y\n", "x-rtk\n", "rtk-y\n", "foo.rtk\n", "rtk.json\n", "RTK ?= x\n", "printf '%s' -rtk\n"} {
-			t.Run(strings.TrimSpace(body), func(t *testing.T) {
-				t.Parallel()
-				_, err := check(t, agentTree(t, map[string]string{".makefiles/b.mk": body}), testAgentTools, testRoots)
-				require.NoError(t, err)
-			})
-		}
-	})
+	t.Run("名前の一部の rtk は呼び出しではない", checkAgentToolsNamePart)
 
 	t.Run("規則の正本のディレクトリでは、名前の字句と data を照らさない", func(t *testing.T) {
 		t.Parallel()
@@ -295,40 +244,7 @@ func Test_checkAgentTools(t *testing.T) {
 		assert.Equal(t, agentScan{text: 4, goFiles: 2}, n)
 	})
 
-	t.Run("規則の正本のディレクトリの中で rtk を起動する形は、ファイルと行を名指して errAgentToolUsed", func(t *testing.T) {
-		t.Parallel()
-		for name, tc := range map[string]struct {
-			files map[string]string
-			want  string
-		}{
-			"exec.Command の literal": {files: map[string]string{
-				"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"rtk\", \"ls\")\n",
-			}, want: "docker/rules/r.go:5"},
-			"別名の import": {files: map[string]string{
-				"docker/hook/h.go": "package hook\n\nimport ex \"os/exec\"\n\nvar c = ex.Command(\"rtk\")\n",
-			}, want: "docker/hook/h.go:5"},
-			"同じパッケージの別のファイルの定数": {files: map[string]string{
-				"docker/rules/c.go": "package rules\n\nconst tool = \"/usr/local/bin/rtk\"\n",
-				"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(tool)\n",
-			}, want: "docker/rules/r.go:5"},
-			"sh -c の本文": {files: map[string]string{
-				"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"sh\", \"-c\", \"rtk ls\")\n",
-			}, want: "docker/rules/r.go:5"},
-			"_test.go の中": {files: map[string]string{
-				"docker/rules/r_test.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"rtk\")\n",
-			}, want: "docker/rules/r_test.go:5"},
-			"規則の正本の .sh": {files: map[string]string{
-				"docker/hook/launch.sh": "#!/bin/sh\nexec rtk ls\n",
-			}, want: "docker/hook/launch.sh:2"},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				_, err := checkRules(t, tc.files, testRules)
-				require.ErrorIs(t, err, errAgentToolUsed)
-				assert.Contains(t, err.Error(), tc.want)
-			})
-		}
-	})
+	t.Run("規則の正本のディレクトリの中で rtk を起動する形は、ファイルと行を名指して errAgentToolUsed", checkAgentToolsRuleStarts)
 
 	t.Run("規則の正本のディレクトリの中で、起動する名前が静的に決まらなければ、ファイルと行と関数を名指して errAgentRuleDynamic", func(t *testing.T) {
 		t.Parallel()
@@ -346,6 +262,8 @@ func Test_checkAgentTools(t *testing.T) {
 		_, err = checkRules(t, files, other)
 		require.ErrorIs(t, err, errAgentRuleAllowStale, "関数の違う許可は当たらない")
 	})
+
+	t.Run("規則の正本のディレクトリの中で、sh -c の本文が実行時に決まれば、許可に無い関数では errAgentRuleDynamic", checkAgentToolsRuntimeShellBody)
 
 	t.Run("どの呼び出しにも当たらない許可は、名指して errAgentRuleAllowStale", func(t *testing.T) {
 		t.Parallel()
@@ -412,52 +330,9 @@ func Test_checkAgentTools(t *testing.T) {
 		})
 	}
 
-	t.Run("本番の除外は決めた2つのディレクトリにちょうど一致する", func(t *testing.T) {
-		t.Parallel()
-		want := []string{"scripts/agent-hook/", "scripts/lib/agentrules/"}
-		assert.ElementsMatch(t, want, agentRuleDirs)
-		for _, d := range agentRuleDirs {
-			assert.True(t, strings.HasPrefix(d, "scripts/"), "%s が探す経路 scripts の外", d)
-		}
-	})
+	t.Run("本番の除外は決めた2つのディレクトリにちょうど一致する", checkAgentToolsProductionRuleDirs)
 
-	t.Run("本番の除外で、2つのディレクトリの中の名前は通し、隣のディレクトリの字句と中の起動は拒む", func(t *testing.T) {
-		t.Parallel()
-		base := map[string]string{
-			"Makefile":            "x:\n\t@true\n",
-			"docker-compose.yaml": "services: {}\n",
-		}
-		with := func(extra map[string]string) map[string]string {
-			m := map[string]string{}
-			for k, v := range base {
-				m[k] = v
-			}
-			for k, v := range extra {
-				m[k] = v
-			}
-
-			return m
-		}
-		prod := ruleScope{dirs: agentRuleDirs}
-		_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, prod, walkIndex, agentTree(t, with(map[string]string{
-			"scripts/agent-hook/a.go":     "package hook\n\n// rtk\n",
-			"scripts/lib/agentrules/b.go": "package agentrules\n\nvar x = \"rtk\"\n",
-			"scripts/agent-hookx/c.txt":   "rtk\n",
-		})))
-		require.ErrorIs(t, err, errAgentToolUsed)
-		assert.Contains(t, err.Error(), "scripts/agent-hookx/c.txt:1")
-		assert.NotContains(t, err.Error(), "scripts/agent-hook/a.go")
-		assert.NotContains(t, err.Error(), "scripts/lib/agentrules/b.go")
-
-		start := "package p\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"rtk\")\n"
-		_, err = checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, prod, walkIndex, agentTree(t, with(map[string]string{
-			"scripts/agent-hook/a.go":     start,
-			"scripts/lib/agentrules/b.go": start,
-		})))
-		require.ErrorIs(t, err, errAgentToolUsed)
-		assert.Contains(t, err.Error(), "scripts/agent-hook/a.go:5")
-		assert.Contains(t, err.Error(), "scripts/lib/agentrules/b.go:5")
-	})
+	t.Run("本番の除外で、2つのディレクトリの中の名前は通し、隣のディレクトリの字句と中の起動は拒む", checkAgentToolsProductionRuleJudgments)
 
 	t.Run("コマンドの名前を含まない鍵だけでも違反になる", func(t *testing.T) {
 		t.Parallel()
@@ -467,6 +342,175 @@ func Test_checkAgentTools(t *testing.T) {
 		require.ErrorIs(t, err, errAgentToolUsed)
 		assert.Contains(t, err.Error(), ".makefiles/b.mk:2")
 	})
+}
+
+// checkAgentToolsProductionRoots は、Test_checkAgentTools の「本番の経路のどれに置いた rtk も拒む」。
+func checkAgentToolsProductionRoots(t *testing.T) {
+	t.Parallel()
+	targets := map[string]string{
+		"Makefile": "Makefile", ".makefiles": ".makefiles/a.mk", ".github": ".github/workflows/ci.yaml",
+		"docker": "docker/tools/Dockerfile", "docker-compose.yaml": "docker-compose.yaml",
+		".lefthook.yaml": ".lefthook.yaml", "scripts": "scripts/a/main.go",
+	}
+	for _, r := range agentScanRoots {
+		t.Run(r, func(t *testing.T) {
+			t.Parallel()
+			target := targets[r]
+			require.NotEmpty(t, target, "本番の経路 %s に置く先を決めていない", r)
+			files := map[string]string{
+				"Makefile":                    "x:\n\t@true\n",
+				"docker-compose.yaml":         "services: {}\n",
+				"scripts/a/main.go":           "package main\n",
+				"scripts/agent-hook/main.go":  "package main\n",
+				"scripts/lib/agentrules/a.go": "package agentrules\n",
+			}
+			files[target] = "x\nrtk ls\n"
+			_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, ruleScope{dirs: agentRuleDirs}, walkIndex, agentTree(t, files))
+			require.ErrorIs(t, err, errAgentToolUsed)
+			assert.Contains(t, err.Error(), target+":2")
+		})
+	}
+}
+
+// checkAgentToolsCommandHits は、Test_checkAgentTools の「コマンドの名前が現れたら、ファイルと行を名指して errAgentToolUsed」。
+func checkAgentToolsCommandHits(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		file, body, want string
+	}{
+		"make のレシピ":      {file: ".makefiles/b.mk", body: "x:\n\t@rtk git diff\n", want: ".makefiles/b.mk:2"},
+		"make の - の接頭辞":  {file: ".makefiles/b.mk", body: "x:\n\t-rtk ls\n", want: ".makefiles/b.mk:2"},
+		"make の + の接頭辞":  {file: ".makefiles/b.mk", body: "x:\n\t+rtk ls\n", want: ".makefiles/b.mk:2"},
+		"make の @- の接頭辞": {file: ".makefiles/b.mk", body: "x:\n\t@-rtk ls\n", want: ".makefiles/b.mk:2"},
+		"行頭":             {file: ".makefiles/b.mk", body: "a\nrtk ls\n", want: ".makefiles/b.mk:2"},
+		"パスつき":           {file: ".lefthook.yaml", body: "pre-commit:\n  run: ./rtk ls\n", want: ".lefthook.yaml:2"},
+		"引用":             {file: ".github/workflows/ci.yaml", body: "on: push\nrun: \"rtk\"\n", want: ".github/workflows/ci.yaml:2"},
+		"カンマの前":          {file: "docker/tools/Dockerfile", body: "RUN x rtk, y\n", want: "docker/tools/Dockerfile:1"},
+		"mise の版つきの名前":   {file: "docker/tools/Dockerfile", body: "RUN mise x rtk@1.3.0\n", want: "docker/tools/Dockerfile:1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := checkTree(t, agentTree(t, map[string]string{tc.file: tc.body}), testAgentTools, testRoots)
+			require.ErrorIs(t, err, errAgentToolUsed)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+// checkAgentToolsNamePart は、Test_checkAgentTools の「名前の一部の rtk は呼び出しではない」。
+func checkAgentToolsNamePart(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{"artk:\n", "rtkx:\n", "x-rtk-y\n", "x-rtk\n", "rtk-y\n", "foo.rtk\n", "rtk.json\n", "RTK ?= x\n", "printf '%s' -rtk\n"} {
+		t.Run(strings.TrimSpace(body), func(t *testing.T) {
+			t.Parallel()
+			_, err := checkTree(t, agentTree(t, map[string]string{".makefiles/b.mk": body}), testAgentTools, testRoots)
+			require.NoError(t, err)
+		})
+	}
+}
+
+// checkAgentToolsRuleStarts は、Test_checkAgentTools の「規則の正本のディレクトリの中で rtk を起動する形は、ファイルと行を名指して errAgentToolUsed」。
+func checkAgentToolsRuleStarts(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"exec.Command の literal": {files: map[string]string{
+			"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"rtk\", \"ls\")\n",
+		}, want: "docker/rules/r.go:5"},
+		"別名の import": {files: map[string]string{
+			"docker/hook/h.go": "package hook\n\nimport ex \"os/exec\"\n\nvar c = ex.Command(\"rtk\")\n",
+		}, want: "docker/hook/h.go:5"},
+		"同じパッケージの別のファイルの定数": {files: map[string]string{
+			"docker/rules/c.go": "package rules\n\nconst tool = \"/usr/local/bin/rtk\"\n",
+			"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(tool)\n",
+		}, want: "docker/rules/r.go:5"},
+		"sh -c の本文": {files: map[string]string{
+			"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"sh\", \"-c\", \"rtk ls\")\n",
+		}, want: "docker/rules/r.go:5"},
+		"_test.go の中": {files: map[string]string{
+			"docker/rules/r_test.go": "package rules\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"rtk\")\n",
+		}, want: "docker/rules/r_test.go:5"},
+		"規則の正本の .sh": {files: map[string]string{
+			"docker/hook/launch.sh": "#!/bin/sh\nexec rtk ls\n",
+		}, want: "docker/hook/launch.sh:2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := checkRuleTree(t, tc.files, testRules)
+			require.ErrorIs(t, err, errAgentToolUsed)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+// checkAgentToolsProductionRuleDirs は、Test_checkAgentTools の「本番の除外は決めた2つのディレクトリにちょうど一致する」。
+func checkAgentToolsProductionRuleDirs(t *testing.T) {
+	t.Parallel()
+	want := []string{"scripts/agent-hook/", "scripts/lib/agentrules/"}
+	assert.ElementsMatch(t, want, agentRuleDirs)
+	for _, d := range agentRuleDirs {
+		assert.True(t, strings.HasPrefix(d, "scripts/"), "%s が探す経路 scripts の外", d)
+	}
+}
+
+// checkAgentToolsProductionRuleJudgments は、Test_checkAgentTools の「本番の除外で、2つのディレクトリの中の名前は通し、隣のディレクトリの字句と中の起動は拒む」。
+func checkAgentToolsProductionRuleJudgments(t *testing.T) {
+	t.Parallel()
+	base := map[string]string{
+		"Makefile":            "x:\n\t@true\n",
+		"docker-compose.yaml": "services: {}\n",
+	}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+
+		return m
+	}
+	prod := ruleScope{dirs: agentRuleDirs}
+	_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, prod, walkIndex, agentTree(t, with(map[string]string{
+		"scripts/agent-hook/a.go":     "package hook\n\n// rtk\n",
+		"scripts/lib/agentrules/b.go": "package agentrules\n\nvar x = \"rtk\"\n",
+		"scripts/agent-hookx/c.txt":   "rtk\n",
+	})))
+	require.ErrorIs(t, err, errAgentToolUsed)
+	assert.Contains(t, err.Error(), "scripts/agent-hookx/c.txt:1")
+	assert.NotContains(t, err.Error(), "scripts/agent-hook/a.go")
+	assert.NotContains(t, err.Error(), "scripts/lib/agentrules/b.go")
+
+	start := "package p\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"rtk\")\n"
+	_, err = checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, prod, walkIndex, agentTree(t, with(map[string]string{
+		"scripts/agent-hook/a.go":     start,
+		"scripts/lib/agentrules/b.go": start,
+	})))
+	require.ErrorIs(t, err, errAgentToolUsed)
+	assert.Contains(t, err.Error(), "scripts/agent-hook/a.go:5")
+	assert.Contains(t, err.Error(), "scripts/lib/agentrules/b.go:5")
+}
+
+// checkAgentToolsRuntimeShellBody は、Test_checkAgentTools の「sh -c の本文が実行時に決まれば…」。
+func checkAgentToolsRuntimeShellBody(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{"docker/rules/r.go": "package rules\n\nimport \"os/exec\"\n\nfunc run(command string) {\n\t_ = exec.Command(\"sh\", \"-c\", command)\n}\n"}
+	_, err := checkRuleTree(t, files, testRules)
+	require.ErrorIs(t, err, errAgentRuleDynamic)
+	assert.Contains(t, err.Error(), "docker/rules/r.go:6")
+	assert.Contains(t, err.Error(), "-c の本文")
+
+	allowed := ruleScope{dirs: testRules.dirs, allow: []ruleExecAllow{{file: "docker/rules/r.go", fn: "run", reason: "テスト"}}}
+	_, err = checkRuleTree(t, files, allowed)
+	require.NoError(t, err)
+
+	stale := ruleScope{dirs: testRules.dirs, allow: append(allowed.allow, ruleExecAllow{file: "docker/rules/r.go", fn: "gone", reason: "テスト"})}
+	_, err = checkRuleTree(t, files, stale)
+	require.ErrorIs(t, err, errAgentRuleAllowStale)
+	assert.Contains(t, err.Error(), "gone")
 }
 
 func Test_commandPattern(t *testing.T) {
@@ -984,7 +1028,7 @@ func Test_checkRuleDirs(t *testing.T) {
 
 	t.Run("本番の許可の一覧は、規則の正本の中のファイルと関数を、理由とともに名指す", func(t *testing.T) {
 		t.Parallel()
-		require.Len(t, agentRuleExecAllow, 2)
+		require.Len(t, agentRuleExecAllow, 5)
 		for _, a := range agentRuleExecAllow {
 			assert.NotEmpty(t, a.fn)
 			assert.NotEmpty(t, a.reason)
@@ -1248,7 +1292,8 @@ func Test_fileExecFindings(t *testing.T) {
 		{name: "-o の値の後ろの -c", body: "func f() { _ = exec.Command(\"bash\", \"-o\", \"pipefail\", \"-c\", \"rtk\") }", used: true},
 		{name: "zsh -c の添字つき slice", body: "func f() { _ = exec.Command(\"zsh\", []string{1: \"rtk ls\", 0: \"-c\"}...) }", used: true},
 		{name: "sh -c の定数の本文", body: "func f() { _ = exec.Command(\"sh\", \"-c\", script) }", used: true},
-		{name: "sh -c の実行時の本文", body: "func f(command string) { _ = exec.Command(\"sh\", \"-c\", command) }"},
+		{name: "sh -c の実行時の本文", body: "func f(command string) { _ = exec.Command(\"sh\", \"-c\", command) }", why: "-c の本文"},
+		{name: "sh -c の連結で組む実行時の本文", body: "func f(code string) { _ = exec.Command(\"sh\", \"-c\", \"exit \"+code) }", why: "-c の本文"},
 		{name: "シェルの slice の変数", body: "func f() { args := []string{\"-c\", \"rtk ls\"}; _ = exec.Command(\"sh\", args...) }", why: "シェルの引数"},
 		{name: "シェルの option が実行時に決まる", body: "func f(o string) { _ = exec.Command(\"sh\", o, \"rtk\") }", why: "シェルの option"},
 		{name: "本文を shell として読めない", body: "func f() { _ = exec.Command(\"sh\", \"-c\", \"if then (\") }", why: "shell として読めません"},
@@ -1585,6 +1630,7 @@ func Test_judgeExec(t *testing.T) {
 		{body: `exec.Command("/bin/sh", "-c", "rtk ls")`, used: true},
 		{body: `exec.Command("/bin/sh", "-c", "echo rtk")`},
 		{body: `exec.Command("sh", xs...)`, why: "シェルの引数"},
+		{body: `exec.Command("sh", "-c", v)`, why: "-c の本文"},
 		{body: `exec.Command("sh", "-c", "if then (")`, why: "shell として読めません"},
 		{body: `exec.Command(v)`, why: "起動する名前"},
 	} {
@@ -1631,7 +1677,7 @@ func Test_shellBody(t *testing.T) {
 		{body: `exec.Command("sh", "+e", "-xc", "a")`, want: "a", found: true},
 		{body: `exec.Command("sh", "script.sh", "-c", "a")`},
 		{body: `exec.Command("sh", "-c")`},
-		{body: `exec.Command("sh", "-c", v)`},
+		{body: `exec.Command("sh", "-c", v)`, why: "-c の本文"},
 		{body: `exec.Command("sh", v, "-c", "a")`, why: "シェルの option"},
 	} {
 		t.Run(tc.body, func(t *testing.T) {

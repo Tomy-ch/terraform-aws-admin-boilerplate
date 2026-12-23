@@ -61,6 +61,9 @@ type ruleExecAllow struct {
 var agentRuleExecAllow = []ruleExecAllow{
 	{file: "scripts/agent-hook/launch_test.go", fn: "runLaunch", reason: "一時ディレクトリに組んだ木の起動部（launch.sh）を走らせる。木の場所は実行時に決まる"},
 	{file: "scripts/agent-hook/main_test.go", fn: "Test_main", reason: "テストのバイナリ自身（os.Args[0]）を子として起動し直す"},
+	{file: "scripts/agent-hook/launch_test.go", fn: "TestGeneratedHookCommand", reason: "生成した設定から読んだ hook の command を sh -c で走らせる。本文は生成物から実行時に読む"},
+	{file: "scripts/lib/agentrules/render_claude_test.go", fn: "Test_hookCommand", reason: "hookCommand が組む command を sh -c で走らせる。本文は被テスト関数の戻り値"},
+	{file: "scripts/agent-hook/internal/sessionstart/notice_test.go", fn: "exitErr", reason: "指定の終了値で終わる子の誤りを作る。本文は引数の終了値から組む"},
 }
 
 // ruleScope は、規則の正本のディレクトリと、その中の許可の一覧。
@@ -729,9 +732,7 @@ func stringValue(e ast.Expr, info *types.Info) (string, bool) {
 
 // judgeExec は、起動するプログラム prog とその後ろの引数 args の判定を返します。prog の base name が道具なら起動。
 // シェルなら、-c の本文（shellBody）のコマンド語に道具があれば起動。prog が静的に決まらない、シェルの引数が並べ
-// られない、本文を shell として読めない、のどれも静的に決まらない。本文そのものが実行時に決まるもの
-// （sh -c "$command"）は照らさない —— 起動するプログラムはシェルとして決まっており、本文の中身は静的には判じられ
-// ない、残る範囲である。
+// られない、本文が実行時に決まる、本文を shell として読めない、のどれも静的に決まらない。
 func judgeExec(pos token.Pos, prog ast.Expr, args []ast.Expr, known bool, info *types.Info, names map[string]bool) []execVerdict {
 	name, ok := stringValue(prog, info)
 	if prog == nil || !ok {
@@ -767,8 +768,7 @@ func judgeExec(pos token.Pos, prog ast.Expr, args []ast.Expr, known bool, info *
 
 // shellBody は、シェルの引数 args から -c の本文（-c を含む option の次のちょうど1つの引数）を返します。本文より
 // 後ろは位置引数（$0・$1…）で、本文ではない。最初の operand（- でも + でも始まらない引数）より前に -c が無ければ、
-// operand はスクリプトのファイルなので found は false。本文が実行時に決まれば found は false。-c より前の option が
-// 静的に決まらなければ why。
+// operand はスクリプトのファイルなので found は false。-c より前の option か本文が静的に決まらなければ why。
 func shellBody(args []ast.Expr, info *types.Info) (string, bool, string) {
 	for i := 0; i < len(args); i++ {
 		v, ok := stringValue(args[i], info)
@@ -780,8 +780,11 @@ func shellBody(args []ast.Expr, info *types.Info) (string, bool, string) {
 				return "", false, ""
 			}
 			body, ok := stringValue(args[i+1], info)
+			if !ok {
+				return "", false, "-c の本文が静的に決まりません"
+			}
 
-			return body, ok, ""
+			return body, true, ""
 		case shellOptArg[v]:
 			i++
 		case !strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "+"):
