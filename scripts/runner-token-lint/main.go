@@ -20,6 +20,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -51,8 +53,12 @@ const (
 // githubLaunchers は、token を起動した道具に渡してよい前置きです。
 var githubLaunchers = []string{"RUN_SCRIPT_HOST_GITHUB", "RUN_SCRIPT_HOST_GITHUB_ARGS"}
 
-// tokenMarkers は、token の変数とその出所です。
-var tokenMarkers = []string{"GITHUB_TOKEN", "GH_TOKEN", "gh auth token"}
+// tokenMarker は、token の変数とその出所（gh auth token。語の間の空白の数は問わない）です。
+var tokenMarker = regexp.MustCompile(`GITHUB_TOKEN|GH_TOKEN|gh\s+auth\s+token`)
+
+// launcherBinary は、GitHub 用の前置きがビルドして起動する道具の置き場です。ビルドの出力先と
+// 起動する道具が同じであることを見る。
+const launcherBinary = "$(SCRIPT_BIN)/$(1)"
 
 // buildUnsets は、ビルドの subshell が外す変数です。MAKEFLAGS・MFLAGS はコマンドラインの変数を運ぶ。
 var buildUnsets = []string{"GITHUB_TOKEN", "GH_TOKEN", "MAKEFLAGS", "MFLAGS"}
@@ -129,7 +135,9 @@ type def struct {
 
 // readDefs は、行の継続をつないだ論理行から、変数の定義を読みます。
 //
-// コメントの行と、レシピの行（タブで始まる）は読まない。define ... endef は本文を値として読む。
+// コメントの行は読まない。define ... endef は本文を値として読む。override・export の付いた代入も
+// 定義として読む。定義として読めない行（レシピ、条件分岐の行など）が token の変数に触れていれば、
+// 名前の空の定義として返し、judge が落とす —— 読めない形で token を渡す行を見逃さない。
 func readDefs(src string) []def {
 	var defs []def
 	lines := strings.Split(src, "\n")
@@ -137,6 +145,9 @@ func readDefs(src string) []def {
 		start := i
 		raw := lines[i]
 		if strings.HasPrefix(raw, "\t") {
+			if len(tokenRefs(raw)) > 0 {
+				defs = append(defs, def{value: raw, line: start + 1})
+			}
 			continue
 		}
 		logical := strings.TrimRight(raw, " ")
@@ -158,8 +169,23 @@ func readDefs(src string) []def {
 			defs = append(defs, def{name: strings.Fields(name)[0], value: strings.Join(body, "\n"), line: start + 1})
 			continue
 		}
-		if m := definition.FindStringSubmatch(trimmed); m != nil {
+		body := trimmed
+		for {
+			rest, ok := strings.CutPrefix(body, "override ")
+			if !ok {
+				rest, ok = strings.CutPrefix(body, "export ")
+			}
+			if !ok {
+				break
+			}
+			body = strings.TrimSpace(rest)
+		}
+		if m := definition.FindStringSubmatch(body); m != nil {
 			defs = append(defs, def{name: m[1], value: m[2], line: start + 1})
+			continue
+		}
+		if len(tokenRefs(trimmed)) > 0 {
+			defs = append(defs, def{value: trimmed, line: start + 1})
 		}
 	}
 	return defs
@@ -179,6 +205,10 @@ func judge(path string, defs []def) []lintreport.Finding {
 	}
 
 	for _, d := range defs {
+		if d.name == "" {
+			add(d.line, "変数の定義として読めない行が token の変数に触れています")
+			continue
+		}
 		if slices.Contains(githubLaunchers, d.name) {
 			for _, msg := range checkGitHubLauncher(d.value) {
 				add(d.line, "%s: %s", d.name, msg)
@@ -186,11 +216,14 @@ func judge(path string, defs []def) []lintreport.Finding {
 			continue
 		}
 		if d.name == hostGitHubVar {
+			if msg := checkHostToken(d.value); msg != "" {
+				add(d.line, "%s: %s", d.name, msg)
+			}
 			continue
 		}
 		if d.name == composeLauncher {
-			if len(tokenRefs(strings.ReplaceAll(d.value, "$("+hostGitHubVar+")", ""))) > 0 {
-				add(d.line, "%s が %s を通さずに token の変数に触れています", d.name, hostGitHubVar)
+			if msg := checkComposeLauncher(d.value); msg != "" {
+				add(d.line, "%s: %s", d.name, msg)
 			}
 			continue
 		}
@@ -241,15 +274,51 @@ func checkGitHubLauncher(v string) []string {
 		msgs = append(msgs, "token の代入と道具の起動が1つのコマンドになっていません")
 	}
 
+	assigned := false
 	for _, at := range tokenRefs(v) {
 		inUnset := at > open && at < unsetEnd
 		beforeExec := at > closing && at < exec
+		if beforeExec {
+			assigned = true
+		}
 		if !inUnset && !beforeExec {
 			msgs = append(msgs, "token の変数が、unset と起動の直前の代入の外に現れます")
 			break
 		}
 	}
+	if !assigned {
+		msgs = append(msgs, "起動の直前に token の代入がありません")
+	}
+	if !strings.Contains(v[build:closing], launcherBinary) || !strings.HasPrefix(strings.TrimLeft(v[exec+len(" exec "):], `"./`), launcherBinary) {
+		msgs = append(msgs, "ビルドの出力先と起動する道具が "+launcherBinary+" で揃っていません")
+	}
 	return msgs
+}
+
+// checkHostToken は、ツールランナーへ渡す token の値を判定します。compose の secret は環境変数
+// GITHUB_TOKEN から読むので、GITHUB_TOKEN への代入1つだけを許す。
+func checkHostToken(v string) string {
+	if !strings.HasPrefix(v, `GITHUB_TOKEN="`) || !strings.HasSuffix(v, `"`) || strings.Count(v, `"`) != 2 || strings.Contains(v, "GH_TOKEN") {
+		return `GITHUB_TOKEN="…" の代入1つになっていません`
+	}
+	return ""
+}
+
+// checkComposeLauncher は、ツールランナーの前置きの値を判定します。token は hostGitHubVar を
+// 1回だけ、docker compose を起動する sh の前の環境として受ける。
+func checkComposeLauncher(v string) string {
+	ref := "$(" + hostGitHubVar + ")"
+	if n := strings.Count(v, ref); n != 1 {
+		return fmt.Sprintf("%s がちょうど1回ではありません（%d 回）", ref, n)
+	}
+	if len(tokenRefs(strings.Replace(v, ref, "", 1))) > 0 {
+		return hostGitHubVar + " を通さずに token の変数に触れています"
+	}
+	sh := strings.Index(v, "sh -c")
+	if sh < 0 || strings.Index(v, ref) > sh {
+		return ref + " が docker compose を起動する sh の前にありません"
+	}
+	return ""
 }
 
 // matchParen は、v[open] の "(" に対応する ")" の位置を返します。無ければ -1。
@@ -272,18 +341,11 @@ func matchParen(v string, open int) int {
 
 // tokenRefs は、v の中の token の変数とその出所の位置を返します。
 func tokenRefs(v string) []int {
-	var at []int
-	for _, m := range tokenMarkers {
-		for i := 0; ; {
-			j := strings.Index(v[i:], m)
-			if j < 0 {
-				break
-			}
-			at = append(at, i+j)
-			i += j + len(m)
-		}
+	matches := tokenMarker.FindAllStringIndex(v, -1)
+	at := make([]int, 0, len(matches))
+	for _, m := range matches {
+		at = append(at, m[0])
 	}
-	slices.Sort(at)
 	return at
 }
 
@@ -293,9 +355,14 @@ func tokenRefs(v string) []int {
 // environment・build の args・command など）に現れれば、コンテナの環境か build 引数へ渡る。
 // env_file は中身を読めないので、どこにも置かせない。読めない YAML と service が0件は errUnreadable。
 func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	if err := dec.Decode(&doc); err != nil {
 		return nil, xerrors.Wrapf(errUnreadable, "%s: YAML として読めません: %v", path, err)
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, xerrors.Wrapf(errUnreadable, "%s: YAML の文書が1つではありません。--- の後は検査されません", path)
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, xerrors.Wrapf(errUnreadable, "%s: トップレベルが mapping ではありません", path)
@@ -305,10 +372,45 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 	if services == nil || services.Kind != yaml.MappingNode || len(services.Content) == 0 {
 		return nil, xerrors.Wrapf(errUnreadable, "%s: services が1件もありません", path)
 	}
+	for i := 1; i < len(services.Content); i += 2 {
+		if resolve(services.Content[i]).Kind != yaml.MappingNode {
+			return nil, xerrors.Wrapf(errUnreadable, "%s: service %s が mapping ではありません", path, services.Content[i-1].Value)
+		}
+	}
 
 	var findings []lintreport.Finding
 	add := func(line int, format string, a ...any) {
 		findings = append(findings, lintreport.Finding{File: path, Line: line, Message: fmt.Sprintf(format, a...)})
+	}
+
+	// token を持つ secret は、イメージの build にだけ渡す。service の実行時の secrets に渡すと、
+	// コンテナがファイルとして読める。
+	tokenSecrets := map[string]bool{}
+	if secrets := mappingValue(root, "secrets"); secrets != nil && resolve(secrets).Kind == yaml.MappingNode {
+		s := resolve(secrets)
+		for i := 0; i+1 < len(s.Content); i += 2 {
+			if env := mappingValue(resolve(s.Content[i+1]), "environment"); env != nil && len(tokenRefs(resolve(env).Value)) > 0 {
+				tokenSecrets[s.Content[i].Value] = true
+			}
+		}
+	}
+	for i := 0; i+1 < len(services.Content); i += 2 {
+		runtime := mappingValue(resolve(services.Content[i+1]), "secrets")
+		if runtime == nil {
+			continue
+		}
+		for _, item := range resolve(runtime).Content {
+			item = resolve(item)
+			name := item.Value
+			if item.Kind == yaml.MappingNode {
+				if src := mappingValue(item, "source"); src != nil {
+					name = resolve(src).Value
+				}
+			}
+			if tokenSecrets[name] {
+				add(item.Line, "services.%s.secrets が token の secret %s を実行時に渡しています。build.secrets にだけ渡してください", services.Content[i].Value, name)
+			}
+		}
 	}
 
 	var walk func(n *yaml.Node, keys []string)
@@ -347,8 +449,20 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 	return findings, nil
 }
 
+// resolve は、alias をたどった先の node を返します。
+func resolve(n *yaml.Node) *yaml.Node {
+	for n != nil && n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	return n
+}
+
 // mappingValue は、mapping の key の値を返します。無ければ nil。
 func mappingValue(m *yaml.Node, key string) *yaml.Node {
+	m = resolve(m)
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
 			return m.Content[i+1]
@@ -360,8 +474,8 @@ func mappingValue(m *yaml.Node, key string) *yaml.Node {
 // canaryRunner と canaryCompose は、canary を組み立てる土台にする決定4 の形です。
 const canaryRunner = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}"
 COMPOSE_RUN = $(HOST_GITHUB_TOKEN) sh -c 'docker compose build "$$1"; exec docker compose run "$$@"' compose-run $(1)
-RUN_SCRIPT_HOST_GITHUB = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o x ./$(1)); GITHUB_TOKEN="$$(gh auth token)" exec ./x'
-RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o x ./$(1)); GITHUB_TOKEN="$$(gh auth token)" exec ./x'
+RUN_SCRIPT_HOST_GITHUB = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$(SCRIPT_BIN)/$(1)" ./$(1)); GITHUB_TOKEN="$$(gh auth token)" exec "./$(SCRIPT_BIN)/$(1)"'
+RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$(SCRIPT_BIN)/$(1)" ./$(1)); GITHUB_TOKEN="$$(gh auth token)" exec "./$(SCRIPT_BIN)/$(1)"'
 `
 
 const canaryCompose = "services:\n" +
@@ -374,9 +488,11 @@ const canaryCompose = "services:\n" +
 	"  github_token:\n" +
 	"    environment: GITHUB_TOKEN\n"
 
+// canaryCase は、土台の形を1か所だけ崩した組と、判定が挙げるべき違反の文です。
 type canaryCase struct {
 	runner  string
 	compose string
+	want    string
 }
 
 // canaryCases は、本走査の前に落ちることを確かめる形です。
@@ -384,41 +500,56 @@ var canaryCases = map[string]canaryCase{
 	"unset が無い": {
 		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_GITHUB = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; ", "RUN_SCRIPT_HOST_GITHUB = sh -c '(", 1),
 		compose: canaryCompose,
+		want:    "RUN_SCRIPT_HOST_GITHUB: 道具のビルドが unset の subshell の中にありません",
 	},
 	"build の前に token を export する": {
 		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_GITHUB = sh -c '(", `RUN_SCRIPT_HOST_GITHUB = sh -c 'export GITHUB_TOKEN="$$(gh auth token)"; (`, 1),
 		compose: canaryCompose,
+		want:    "RUN_SCRIPT_HOST_GITHUB: token の変数が、unset と起動の直前の代入の外に現れます",
 	},
 	"GitHub 用の前置きが無い": {
-		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_GITHUB_ARGS", "RUN_SCRIPT_HOST_OTHER", 1),
+		runner:  strings.SplitN(canaryRunner, "RUN_SCRIPT_HOST_GITHUB_ARGS", 2)[0],
 		compose: canaryCompose,
+		want:    "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません",
 	},
 	"ほかの前置きが token を渡す": {
 		runner:  canaryRunner + "RUN_SCRIPT_HOST = sh -c 'go -C scripts build -o x ./$(1); GITHUB_TOKEN=\"$$(gh auth token)\" exec ./x'\n",
 		compose: canaryCompose,
+		want:    "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
 	},
 	"ツールランナーの前置きが token を直に渡す": {
-		runner:  strings.Replace(canaryRunner, "COMPOSE_RUN = $(HOST_GITHUB_TOKEN)", `COMPOSE_RUN = GH_TOKEN="$$(gh auth token)"`, 1),
+		runner:  strings.Replace(canaryRunner, "COMPOSE_RUN = $(HOST_GITHUB_TOKEN)", `COMPOSE_RUN = $(HOST_GITHUB_TOKEN) GH_TOKEN="$$(gh auth token)"`, 1),
 		compose: canaryCompose,
+		want:    "COMPOSE_RUN: HOST_GITHUB_TOKEN を通さずに token の変数に触れています",
 	},
 	"service の environment に token を足す": {
 		runner:  canaryRunner,
 		compose: strings.Replace(canaryCompose, "HOME: /tmp", "HOME: /tmp\n      GITHUB_TOKEN: ${GITHUB_TOKEN}", 1),
+		want:    "services.runner.environment の key GITHUB_TOKEN が token の変数です",
 	},
 	"secrets を経ずに build 引数で渡す": {
 		runner:  canaryRunner,
 		compose: strings.Replace(canaryCompose, "secrets: [github_token]", "args:\n        TOKEN: ${GH_TOKEN}", 1),
+		want:    "services.runner.build.args.TOKEN が token の変数",
+	},
+	"token の secret を実行時に渡す": {
+		runner:  canaryRunner,
+		compose: strings.Replace(canaryCompose, "    environment:\n      HOME", "    secrets: [github_token]\n    environment:\n      HOME", 1),
+		want:    "services.runner.secrets が token の secret github_token を実行時に渡しています",
 	},
 	"env_file を置く": {
 		runner:  canaryRunner,
 		compose: strings.Replace(canaryCompose, "    environment:\n      HOME", "    env_file: .env\n    environment:\n      HOME", 1),
+		want:    "services.runner に env_file があります",
 	},
 }
 
-// runCanary は、土台の形が通り、canaryCases がどれも落ちることを確かめます。
+// runCanary は、土台の形が通り、canaryCases がどれも狙った違反で落ちることを確かめます。
+//
+// 違反の文まで照らす。別の理由で落ちたことを canary の成功と読むと、狙った判定が壊れても気付けない。
 func runCanary() error {
-	if err := canaryVerdict(canaryCase{runner: canaryRunner, compose: canaryCompose}); err != nil {
-		return xerrors.Wrapf(errCanary, "土台の形を落とします: %v", err)
+	if msgs, err := canaryVerdict(canaryCase{runner: canaryRunner, compose: canaryCompose}); err != nil || len(msgs) > 0 {
+		return xerrors.Wrapf(errCanary, "土台の形を落とします: %v %v", err, msgs)
 	}
 	names := make([]string, 0, len(canaryCases))
 	for name := range canaryCases {
@@ -426,23 +557,29 @@ func runCanary() error {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		if canaryVerdict(canaryCases[name]) == nil {
-			return xerrors.Wrapf(errCanary, "「%s」を落としません", name)
+		c := canaryCases[name]
+		msgs, err := canaryVerdict(c)
+		if err != nil {
+			return xerrors.Wrapf(errCanary, "「%s」を読めません: %v", name, err)
+		}
+		if !slices.ContainsFunc(msgs, func(m string) bool { return strings.Contains(m, c.want) }) {
+			return xerrors.Wrapf(errCanary, "「%s」を狙った違反で落としません（挙げたもの: %v）", name, msgs)
 		}
 	}
 	return nil
 }
 
-// canaryVerdict は、1つの組を判定し、違反があればエラーを返します。
-func canaryVerdict(c canaryCase) error {
+// canaryVerdict は、1つの組を判定し、挙げた違反の文を返します。compose を読めなければエラーを返す。
+func canaryVerdict(c canaryCase) ([]string, error) {
 	findings := judge("canary", readDefs(c.runner))
 	composeFindings, err := judgeCompose("canary", []byte(c.compose))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	findings = append(findings, composeFindings...)
-	if len(findings) > 0 {
-		return xerrors.Newf("%d 件: %s", len(findings), findings[0].Message)
+	msgs := make([]string, 0, len(findings))
+	for _, f := range findings {
+		msgs = append(msgs, f.Message)
 	}
-	return nil
+	return msgs, nil
 }
