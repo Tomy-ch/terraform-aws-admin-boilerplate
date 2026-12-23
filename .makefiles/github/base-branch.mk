@@ -11,4 +11,4 @@
 base-branch:
 	@$(call RUN_SCRIPT_HOST,base-branch,)
 
-AI_QUIET_EXCLUDE += base-branch
+override AI_QUIET_EXCLUDE += base-branch

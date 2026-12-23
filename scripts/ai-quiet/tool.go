@@ -46,7 +46,7 @@ func runMake(path string, args []string, out io.Writer) (int, error) {
 // lockFile は、path の排他のロックを待たずに取り、外す関数を返します。ロックはプロセスが終われば外れるので、落ちた
 // 実行がロックを残さない。
 func lockFile(path string) (func(), error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: path は検査済みの target の名前から組んだ tmp/ai-logs の下
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: path は検査済みの target の名前から組んだ tmp/ai-locks の下
 	if err != nil {
 		return nil, xerrors.Wrapf(err, "ロック %s を開けません", path)
 	}

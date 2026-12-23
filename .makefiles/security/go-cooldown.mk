@@ -19,4 +19,4 @@ go-cooldown-gate:
 go-cooldown-audit:
 	@$(call RUN_SCRIPT,go-cooldown,audit $(COOLDOWN_REPORT))
 
-AI_QUIET_EXCLUDE += go-cooldown-audit
+override AI_QUIET_EXCLUDE += go-cooldown-audit

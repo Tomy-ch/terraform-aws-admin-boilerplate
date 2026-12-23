@@ -9,4 +9,4 @@ pr-plan: export PR_PLAN_CHECK = $(call literal_value,CHECK)
 pr-plan:
 	@$(call RUN_SCRIPT_HOST,pr-plan,-pr "$$PR_PLAN_PR" -check "$$PR_PLAN_CHECK")
 
-AI_QUIET_EXCLUDE += pr-plan
+override AI_QUIET_EXCLUDE += pr-plan

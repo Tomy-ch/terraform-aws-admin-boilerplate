@@ -42,4 +42,4 @@ LOG ?= /dev/stdin
 go-test-fails:
 	@$(call RUN_SCRIPT_HOST,go-test-fails,-log "$(LOG)" -strip "$(CURDIR)/")
 
-AI_QUIET_EXCLUDE += go-test-fails
+override AI_QUIET_EXCLUDE += go-test-fails

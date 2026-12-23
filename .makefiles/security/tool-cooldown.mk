@@ -41,4 +41,4 @@ tool-cooldown-outdated:
 tool-cooldown-check:
 	@$(call RUN_SCRIPT,tool-cooldown,check)
 
-AI_QUIET_EXCLUDE += tool-cooldown-audit tool-cooldown-outdated
+override AI_QUIET_EXCLUDE += tool-cooldown-audit tool-cooldown-outdated

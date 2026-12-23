@@ -87,9 +87,11 @@ var (
 	// 当たる —— 代入を規則から外すのは parseTargets である。
 	ruleLine         = regexp.MustCompile(`^([A-Za-z0-9_%.+/ -]+):(.*)$`)
 	quietPrefixLine  = regexp.MustCompile(`^override[ \t]+AI_QUIET_PREFIX[ \t]*:=[ \t]*([a-z][a-z0-9]*-)[ \t]*$`)
-	quietExcludeLine = regexp.MustCompile(`^AI_QUIET_EXCLUDE[ \t]*\+=([^$\\]*)$`)
+	quietExcludeLine = regexp.MustCompile(`^override[ \t]+AI_QUIET_EXCLUDE[ \t]*\+=([^$\\]*)$`)
 	// quietName は、2つの変数の名前の出現。`$(` の直後（参照）のものは宣言ではない。
-	quietName = regexp.MustCompile(`(^|[^(])\b(AI_QUIET_PREFIX|AI_QUIET_EXCLUDE)\b`)
+	defineStart = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*define[ \t]`)
+	defineEnd   = regexp.MustCompile(`^endef(?:[ \t]|$)`)
+	quietName   = regexp.MustCompile(`(^|[^(])\b(AI_QUIET_PREFIX|AI_QUIET_EXCLUDE)\b`)
 	// パスに見えて参照ではないもの。空白とシェル / URL の約物を含む span は文章か command である。
 	notAPath = regexp.MustCompile("[\\s$\\\\#?!\"'()|`:;@]")
 	// Go の再帰指定（`scripts/...` の形）。パスではなく範囲の指定である。
@@ -671,14 +673,24 @@ func (t targetSet) quietExcludedRef(name string) bool {
 }
 
 // parseQuiet は、make の断片 content から、静かに走らせる入口の接頭辞（`override AI_QUIET_PREFIX := <接頭辞>`）と、
-// 対象外のパターン（`AI_QUIET_EXCLUDE += <パターン> ...`）を set へ読みます。2つの変数をほかの形で書いた行、
+// 対象外のパターン（`override AI_QUIET_EXCLUDE += <パターン> ...`。override なのは、コマンドラインの代入で一覧が
+// 消えないため）を set へ読みます。define の本文は読まない。2つの変数をほかの形で書いた行、
 // 接頭辞の2度目の代入は errQuietDecl —— 読めない形を飛ばすと、make が持つ値と、ここで照らす値が黙って割れる。
 func parseQuiet(content string, set *targetSet) error {
+	inDefine := false
 	for i, line := range strings.Split(content, "\n") {
 		if strings.HasPrefix(line, "\t") {
 			continue // レシピ行
 		}
 		line = strings.TrimRight(stripComment(line), " \t")
+		switch {
+		case inDefine:
+			inDefine = !defineEnd.MatchString(line)
+			continue // define の本文は make が展開するまで代入ではない
+		case defineStart.MatchString(line):
+			inDefine = true
+			continue
+		}
 		if m := quietPrefixLine.FindStringSubmatch(line); m != nil {
 			if set.quietPrefix != "" {
 				return xerrors.Wrapf(errQuietDecl, "%d 行目: AI_QUIET_PREFIX を2度代入しています", i+1)
@@ -691,7 +703,7 @@ func parseQuiet(content string, set *targetSet) error {
 			continue
 		}
 		if quietName.MatchString(line) {
-			return xerrors.Wrapf(errQuietDecl, "%d 行目: 読める形（override AI_QUIET_PREFIX := <接頭辞>・AI_QUIET_EXCLUDE += <パターン>）ではありません: %s", i+1, line)
+			return xerrors.Wrapf(errQuietDecl, "%d 行目: 読める形（override AI_QUIET_PREFIX := <接頭辞>・override AI_QUIET_EXCLUDE += <パターン>）ではありません: %s", i+1, line)
 		}
 	}
 	return nil
@@ -710,11 +722,24 @@ func checkQuiet(set targetSet) error {
 		names = append(names, name)
 	}
 	for _, p := range set.quietExclude {
-		if !anyMatch(p, names) {
+		if !anyMatch(p, names) && !set.providedByPattern(p) {
 			return xerrors.Wrapf(errQuietDecl, "対象外の %s はどの target にも当たりません", p)
 		}
 	}
 	return nil
+}
+
+// providedByPattern は、% を含まない名前 p をパターン規則が作れるかを返します。
+func (t targetSet) providedByPattern(p string) bool {
+	if strings.Contains(p, "%") {
+		return false
+	}
+	for _, re := range t.patterns {
+		if re.MatchString(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // anyMatch は、names のどれかが p に当たるかを返します。

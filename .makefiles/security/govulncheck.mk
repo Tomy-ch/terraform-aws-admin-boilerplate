@@ -9,4 +9,4 @@ GOVULNCHECK_FORMAT ?= text
 govulncheck:
 	@$(GO_TOOL) sh -c 'rc=0; govulncheck -C scripts -format $(GOVULNCHECK_FORMAT) ./... || rc=$$?; [ "$$rc" -eq 0 ] || [ "$$rc" -eq 3 ]'
 
-AI_QUIET_EXCLUDE += govulncheck
+override AI_QUIET_EXCLUDE += govulncheck

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,16 +80,16 @@ func Test_lockFile(t *testing.T) {
 		again()
 	})
 
-	t.Run("ロックが symlink なら辿らずに、errBusy ではない誤りを返す", func(t *testing.T) {
+	t.Run("ロックが symlink なら ELOOP で、指す先を作らない", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		require.NoError(t, os.Symlink(filepath.Join(dir, "target"), filepath.Join(dir, "go-test.lock")))
 
 		_, err := lockFile(filepath.Join(dir, "go-test.lock"))
 
-		require.Error(t, err)
+		require.ErrorIs(t, err, syscall.ELOOP)
 		require.NotErrorIs(t, err, errBusy)
-		assert.NoFileExists(t, filepath.Join(dir, "target"), "指す先を作らない")
+		assert.NoFileExists(t, filepath.Join(dir, "target"))
 	})
 
 	t.Run("ロックのファイルを開けなければ、errBusy ではなく開けない理由を返す", func(t *testing.T) {

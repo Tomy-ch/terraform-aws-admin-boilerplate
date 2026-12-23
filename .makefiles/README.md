@@ -91,8 +91,8 @@ make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
   接頭辞は `agents/quiet.mk` の `override AI_QUIET_PREFIX` の1か所に置き、`scripts/codex-rules` と `scripts/skill-lint` も
   そこから読む（override なのは、コマンドラインで置き換えると入口の綴りが Codex の rules から外れるため）
 - **出力そのものを読むターゲットは包まない** —— 出力が値か成果物であるものと、報告だけで 0 を返すもの。その
-  ターゲットの `.mk` から `AI_QUIET_EXCLUDE` へ make の filter のパターンで `+=` で足し（ほかの書き方は
-  `scripts/skill-lint` が落とす）、`ai-` を付けて呼ぶと素の呼び方を示して失敗する。いまの一覧は
+  ターゲットの `.mk` から `override AI_QUIET_EXCLUDE += <make の filter のパターン>` で足し（override なのは
+  コマンドラインの代入で一覧が消えないため。ほかの書き方は `scripts/skill-lint` が落とす）、`ai-` を付けて呼ぶと素の呼び方を示して失敗する。いまの一覧は
   `rg -n AI_QUIET_EXCLUDE Makefile .makefiles` で引く
 - 静かに走らせられない名前（`/`・`=`・空白を含む、`ai-` を重ねるなど）は、子を起動せずに失敗する
 - **同じ worktree で同じターゲットを同時に走らせると、後から来た方が「実行中」で落ちる**（ターゲットごとの

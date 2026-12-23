@@ -71,7 +71,7 @@ include .makefiles/setup/account-baseline.mk
 include .makefiles/setup/finops.mk
 include .makefiles/setup/security-tooling.mk
 include .makefiles/setup/service-handoff.mk
-AI_QUIET_EXCLUDE += setup-%
+override AI_QUIET_EXCLUDE += setup-%
 include .makefiles/setup/state-backend.mk
 # Docker関連
 include .makefiles/docker/lint.mk
@@ -82,7 +82,7 @@ include .makefiles/python/tools.mk
 # GitHub関連
 include .makefiles/github/operation/setup-repository.mk
 
-AI_QUIET_EXCLUDE += help
+override AI_QUIET_EXCLUDE += help
 
 # 一覧を読むだけの入口を docker に依らせないため、ホストで起動する。
 .PHONY: help

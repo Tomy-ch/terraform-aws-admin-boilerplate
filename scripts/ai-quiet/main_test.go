@@ -96,6 +96,18 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, []string{"--no-print-directory", "--", "go-test"}, mk.args)
 	})
 
+	t.Run("ログは -log-dir に渡した置き場へ書き、失敗の1行もその場所を指す", func(t *testing.T) {
+		t.Parallel()
+		r := call(t, "", args("go-test", "-log-dir", "tmp/other"), e, &fakeMake{text: "出力\n", code: 3}, &fakeLock{})
+
+		require.ErrorIs(t, r.err, errChild)
+		b, err := os.ReadFile(filepath.Join(r.root, "tmp", "other", "go-test.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "出力\n", string(b))
+		assert.NoDirExists(t, filepath.Join(r.root, testLogDir))
+		assert.Equal(t, "make go-test が exit 3 で失敗しました。ログ: tmp/other/go-test.txt\n", r.stderr)
+	})
+
 	t.Run("ロックは target ごとにログと別の置き場で取り、終われば外す", func(t *testing.T) {
 		t.Parallel()
 		l := &fakeLock{}
@@ -178,11 +190,12 @@ func Test_run(t *testing.T) {
 			{name: "パターンの対象外", args: args("gate-go", "-exclude", "gate-%"), e: e, want: errExcluded, wantMsg: "make ai-gate-go: "},
 			{name: "対象外が空", args: args("go-test", "-exclude", " "), e: e, want: errUsage, wantMsg: "-exclude が空"},
 			{name: "対象外を渡さない", args: []string{"-prefix", "ai-", "-log-dir", testLogDir, "-target", "go-test"}, e: e, want: errUsage, wantMsg: "-exclude が空"},
-			{name: "ログの置き場を渡さない", args: []string{"-prefix", "ai-", "-target", "go-test", "-exclude", "help"}, e: e, want: errUsage, wantMsg: "-log-dir"},
-			{name: "ログの置き場が tmp の外", args: args("go-test", "-log-dir", "logs"), e: e, want: errUsage, wantMsg: "-log-dir"},
-			{name: "ログの置き場が上へ出る", args: args("go-test", "-log-dir", "tmp/../x"), e: e, want: errUsage, wantMsg: "-log-dir"},
-			{name: "ログの置き場が tmp そのもの", args: args("go-test", "-log-dir", "tmp"), e: e, want: errUsage, wantMsg: "-log-dir"},
-			{name: "ログの置き場が絶対パス", args: args("go-test", "-log-dir", "/tmp/ai"), e: e, want: errUsage, wantMsg: "-log-dir"},
+			{name: "ログの置き場を渡さない", args: []string{"-prefix", "ai-", "-target", "go-test", "-exclude", "help"}, e: e, want: errUsage, wantMsg: "-log-dir は"},
+			{name: "ログの置き場が tmp の外", args: args("go-test", "-log-dir", "logs"), e: e, want: errUsage, wantMsg: "-log-dir は"},
+			{name: "ログの置き場が上へ出る", args: args("go-test", "-log-dir", "tmp/../x"), e: e, want: errUsage, wantMsg: "-log-dir は"},
+			{name: "ログの置き場が tmp そのもの", args: args("go-test", "-log-dir", "tmp"), e: e, want: errUsage, wantMsg: "-log-dir は"},
+			{name: "ログの置き場が tmp と接頭辞を共有する兄弟", args: args("go-test", "-log-dir", "tmpx/ai-logs"), e: e, want: errUsage, wantMsg: "-log-dir は"},
+			{name: "ログの置き場が絶対パス", args: args("go-test", "-log-dir", "/tmp/ai"), e: e, want: errUsage, wantMsg: "-log-dir は"},
 			{name: "接頭辞を重ねた名前", args: args("ai-go-test"), e: e, want: errName, wantMsg: `"ai-go-test"`},
 			{name: "空白を含む名前", args: args("lint apply-x"), e: e, want: errName, wantMsg: `"lint apply-x"`},
 			{name: "空の名前", args: args(""), e: e, want: errName, wantMsg: `""`},
@@ -279,6 +292,27 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, "守る中身\n", string(b))
 	})
 
+	t.Run("ログやロックの置き場が symlink なら辿らずに errLog で、指す先に書かない", func(t *testing.T) {
+		t.Parallel()
+		for _, dir := range []string{testLogDir, lockDir} {
+			t.Run(dir, func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				outside := t.TempDir()
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "tmp"), 0o700))
+				require.NoError(t, os.Symlink(outside, filepath.Join(root, dir)))
+				mk := &fakeMake{text: "x\n"}
+				r := call(t, root, args("go-test"), e, mk, &fakeLock{})
+
+				require.ErrorIs(t, r.err, errLog)
+				assert.Equal(t, 0, mk.calls)
+				entries, err := os.ReadDir(outside)
+				require.NoError(t, err)
+				assert.Empty(t, entries)
+			})
+		}
+	})
+
 	t.Run("置き場を作れないときも errLog で、子を起動しない", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
@@ -341,6 +375,37 @@ func Test_childError_Unwrap(t *testing.T) {
 	})
 }
 
+func Test_realDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各段が実のディレクトリなら通す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "tmp", "a"), 0o700))
+		require.NoError(t, realDir(root, "tmp/a"))
+	})
+
+	t.Run("途中の段が symlink なら errLog", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "real", "a"), 0o700))
+		require.NoError(t, os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "tmp")))
+		require.ErrorIs(t, realDir(root, "tmp/a"), errLog)
+	})
+
+	t.Run("ファイルなら errLog", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "tmp"), nil, 0o600))
+		require.ErrorIs(t, realDir(root, "tmp"), errLog)
+	})
+
+	t.Run("無ければ errLog", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, realDir(t.TempDir(), "tmp"), errLog)
+	})
+}
+
 func Test_checkTarget(t *testing.T) {
 	t.Parallel()
 
@@ -392,6 +457,7 @@ func Test_noExec(t *testing.T) {
 		{name: "-s だけ", in: "s"},
 		{name: "--no-print-directory は n を含むが dry-run ではない", in: " --no-print-directory -- V=a\\ b"},
 		{name: "-- の後ろは = を含まない語でも見ない", in: "s -- n"},
+		{name: "-- の後ろの - 付きの語も見ない", in: "s -- -n"},
 		{name: "1語目が - 無しの代入は flag ではない", in: "X=n"},
 		{name: "引数を取る flag の引数の n は flag ではない", in: "-Inone"},
 		{name: "1語目の引数を取る flag の後ろの n は見ない", in: "kWnone"},

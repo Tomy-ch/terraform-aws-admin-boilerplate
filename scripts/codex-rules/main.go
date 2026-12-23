@@ -370,7 +370,8 @@ func parseDecls(stmts []makedecl.Statement) ([]target, map[string][]string, erro
 
 // quietPrefix は、静かに走らせる入口の接頭辞を返します。quietVar の値が1つに決まり、接頭辞の形で、かつ
 // `<接頭辞>%` のパターン規則が在り、代入が override であることを求める。どれかを欠けば errNoQuiet。接頭辞で始まる
-// ほかのパターン規則は errQuietName —— make はより長く当たる規則を選び、入口を通らない。
+// ほかの規則と、`%` の前が接頭辞の頭に収まるパターン規則（`%-lint` など、接頭辞つきの名前にも当たる）は errQuietName
+// —— make が版によってそちらを選び、入口を通らない。
 func quietPrefix(stmts []makedecl.Statement) (string, error) {
 	vars := collectVars(stmts)
 	def, ok := vars[quietVar]
@@ -397,7 +398,7 @@ func quietPrefix(stmts []makedecl.Statement) (string, error) {
 			switch {
 			case n == def.value+"%":
 				found = true
-			case strings.HasPrefix(n, def.value):
+			case strings.HasPrefix(n, def.value), strings.Contains(n, "%") && strings.HasPrefix(def.value, strings.SplitN(n, "%", 2)[0]):
 				return "", xerrors.Wrapf(errQuietName, "%s:%d: %s", st.File, st.Line, n)
 			}
 		}

@@ -108,7 +108,7 @@ func run(args []string, e env, root string, stdout, stderr io.Writer, d deps) er
 	}
 	prefix = *pfx
 	logDir := filepath.Clean(*logFlag)
-	if !filepath.IsLocal(logDir) || !strings.HasPrefix(logDir+"/", logRoot) || logDir+"/" == logRoot {
+	if !strings.HasPrefix(logDir+"/", logRoot) || logDir+"/" == logRoot {
 		return fail(xerrors.Wrapf(errUsage, "-log-dir は %s の下の相対パスです: %q", logRoot, *logFlag))
 	}
 	if err := checkTarget(*target, prefix); err != nil {
@@ -144,6 +144,9 @@ func run(args []string, e env, root string, stdout, stderr io.Writer, d deps) er
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
 			return fail(xerrors.Wrapf(errLog, "置き場 %s を作れません: %v", dir, err))
 		}
+		if err := realDir(root, dir); err != nil {
+			return fail(err)
+		}
 	}
 	unlock, err := d.lock(filepath.Join(root, lockDir, *target+".lock"))
 	if err != nil {
@@ -152,7 +155,7 @@ func run(args []string, e env, root string, stdout, stderr io.Writer, d deps) er
 	defer unlock()
 
 	logPath := filepath.Join(logDir, *target+".txt")
-	f, err := os.OpenFile(filepath.Join(root, logPath), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: logPath は checkTarget を通った名前から組んだ tmp/ai-logs の下
+	f, err := os.OpenFile(filepath.Join(root, logPath), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: logPath は -log-dir（tmp/ の下に限る）と checkTarget を通った名前から組む
 	if err != nil {
 		return fail(xerrors.Wrapf(errLog, "ログ %s を開けません: %v", logPath, err))
 	}
@@ -172,6 +175,24 @@ func run(args []string, e env, root string, stdout, stderr io.Writer, d deps) er
 		fmt.Fprintf(stderr, "make %s が exit %d で失敗しました。ログ: %s\n", *target, code, logPath)
 
 		return &childError{code: code}
+	}
+
+	return nil
+}
+
+// realDir は、root の下の相対パス rel の各段が symlink でないディレクトリかを確かめます。ログとロックを O_NOFOLLOW で
+// 開いても、途中の段が symlink なら指す先に書いてしまう。
+func realDir(root, rel string) error {
+	cur := root
+	for _, part := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return xerrors.Wrapf(errLog, "%s を確かめられません: %v", cur, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return xerrors.Wrapf(errLog, "%s が symlink でないディレクトリではありません", cur)
+		}
 	}
 
 	return nil

@@ -13,4 +13,4 @@ codex-rules-apply:
 codex-rules-check:
 	@$(call RUN_SCRIPT,codex-rules,check)
 
-AI_QUIET_EXCLUDE += sync-ai-handoff
+override AI_QUIET_EXCLUDE += sync-ai-handoff

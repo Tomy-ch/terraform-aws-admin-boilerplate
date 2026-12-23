@@ -92,4 +92,4 @@ tf-policy-plan: tf-policy-rego tf-init
 tf-policy-eval: tf-init
 	$(TF_POLICY_EVAL)
 
-AI_QUIET_EXCLUDE += identity-wildcard-allows-propose
+override AI_QUIET_EXCLUDE += identity-wildcard-allows-propose

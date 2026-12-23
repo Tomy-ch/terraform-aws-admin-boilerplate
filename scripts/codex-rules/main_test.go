@@ -958,9 +958,22 @@ func Test_quietPrefix(t *testing.T) {
 		})
 	}
 
-	t.Run("接頭辞で始まるほかのパターン規則は errQuietName", func(t *testing.T) {
+	for name, rule := range map[string]string{
+		"接頭辞で始まるほかのパターン規則":       "ai-report-%:\n",
+		"% の前が無く接頭辞つきの名前にも当たる規則": "%-lint:\n",
+		"% の前が接頭辞の頭に収まる規則":       "a%:\n",
+	} {
+		t.Run(name+"は errQuietName", func(t *testing.T) {
+			t.Parallel()
+			_, err := quietPrefix(stmtsOf([]mf{{name: "q.mk", content: quietDecl + rule}}))
+			require.ErrorIs(t, err, errQuietName)
+		})
+	}
+
+	t.Run("% の前が接頭辞と食い違うパターン規則は入口とぶつからない", func(t *testing.T) {
 		t.Parallel()
-		_, err := quietPrefix(stmtsOf([]mf{{name: "q.mk", content: quietDecl + "ai-report-%:\n"}}))
-		require.ErrorIs(t, err, errQuietName)
+		got, err := quietPrefix(stmtsOf([]mf{{name: "q.mk", content: quietDecl + "check-set-passed/%: %\n"}}))
+		require.NoError(t, err)
+		assert.Equal(t, "ai-", got)
 	})
 }

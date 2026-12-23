@@ -30,7 +30,7 @@ func fixture(t *testing.T, files map[string]string) string {
 
 func soundRepo() map[string]string {
 	return map[string]string{
-		makefile:                                 "include .makefiles/lint.mk\n\n.PHONY: help\nhelp:\n\t@echo\noverride AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\nAI_QUIET_EXCLUDE += help\n",
+		makefile:                                 "include .makefiles/lint.mk\n\n.PHONY: help\nhelp:\n\t@echo\noverride AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\noverride AI_QUIET_EXCLUDE += help\n",
 		".makefiles/lint.mk":                     ".PHONY: md-lint ## Markdown を検査\nmd-lint:\n\t@echo\n",
 		".claude/skills/commit/SKILL.md":         "`make md-lint` と `make help` と `/commit` と `.makefiles/lint.mk`\n",
 		".claude/agents/reviewer.md":             "",
@@ -795,13 +795,27 @@ func Test_collectMakeTargets(t *testing.T) {
 			root := fixture(t, map[string]string{
 				makefile:          "include .makefiles/q.mk\ninclude .makefiles/b.mk\n",
 				".makefiles/q.mk": "override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\n",
-				".makefiles/b.mk": ".PHONY: b\nb:\nAI_QUIET_EXCLUDE += b # 値を読む\n",
+				".makefiles/b.mk": ".PHONY: b\nb:\noverride AI_QUIET_EXCLUDE += b # 値を読む\n",
 			})
 			set, err := collectMakeTargets(root)
 			require.NoError(t, err)
 			assert.Equal(t, "ai-", set.quietPrefix)
 			assert.Equal(t, []string{"b"}, set.quietExclude)
 			assert.Empty(t, set.patterns, "入口のパターン規則を、何でも当たる形として持たない")
+		})
+
+		t.Run("入口の接頭辞が無いか、対象外が実在の target に当たらなければ errQuietDecl", func(t *testing.T) {
+			t.Parallel()
+			for name, mk := range map[string]string{
+				"接頭辞の代入が無い":    ".PHONY: help\nhelp:\noverride AI_QUIET_EXCLUDE += help\n",
+				"対象外が実在に当たらない": ".PHONY: help\nhelp:\noverride AI_QUIET_PREFIX := ai-\noverride AI_QUIET_EXCLUDE += removed\n",
+			} {
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					_, err := collectMakeTargets(fixture(t, map[string]string{makefile: mk}))
+					require.ErrorIs(t, err, errQuietDecl)
+				})
+			}
 		})
 
 		t.Run("入口の宣言を読めない断片が在れば、ファイルを名指して errQuietDecl", func(t *testing.T) {
@@ -818,7 +832,7 @@ func Test_collectMakeTargets(t *testing.T) {
 		t.Run("注釈つきの行・複数の名前・入れ子の include を辿る", func(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, map[string]string{
-				makefile:                 "include .makefiles/a.mk # sample:line\ninclude .makefiles/b.mk ./.makefiles/c.mk\noverride AI_QUIET_PREFIX := ai-\nAI_QUIET_EXCLUDE += a\n",
+				makefile:                 "include .makefiles/a.mk # sample:line\ninclude .makefiles/b.mk ./.makefiles/c.mk\noverride AI_QUIET_PREFIX := ai-\noverride AI_QUIET_EXCLUDE += a\n",
 				".makefiles/a.mk":        ".PHONY: a\na:\n",
 				".makefiles/b.mk":        ".PHONY: b\nb:\ninclude .makefiles/sub/d.mk\n",
 				".makefiles/c.mk":        ".PHONY: c\nc:\ninclude .makefiles/sub/d.mk\n",
@@ -833,7 +847,7 @@ func Test_collectMakeTargets(t *testing.T) {
 
 		t.Run(".makefiles が無ければ突き合わせない", func(t *testing.T) {
 			t.Parallel()
-			root := fixture(t, map[string]string{makefile: ".PHONY: help\nhelp:\noverride AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\nAI_QUIET_EXCLUDE += help\n"})
+			root := fixture(t, map[string]string{makefile: ".PHONY: help\nhelp:\noverride AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\noverride AI_QUIET_EXCLUDE += help\n"})
 			set, err := collectMakeTargets(root)
 			require.NoError(t, err)
 			assert.True(t, set.exact["help"])
@@ -1823,10 +1837,18 @@ func Test_parseQuiet(t *testing.T) {
 	t.Run("override の接頭辞と += の対象外を読み、レシピ行と別の変数と参照は読まない", func(t *testing.T) {
 		t.Parallel()
 		var set targetSet
-		err := parseQuiet("override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: x\n\tAI_QUIET_EXCLUDE += recipe\nAI_QUIET_EXCLUDE += a b # 注釈\nAI_QUIET_EXCLUDE += c\nOTHER += d\n", &set)
+		err := parseQuiet("override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: x\n\toverride AI_QUIET_EXCLUDE += recipe\noverride AI_QUIET_EXCLUDE += a b # 注釈\noverride AI_QUIET_EXCLUDE += c\nOTHER += d\n", &set)
 		require.NoError(t, err)
 		assert.Equal(t, "ai-", set.quietPrefix)
 		assert.Equal(t, []string{"a", "b", "c"}, set.quietExclude)
+	})
+
+	t.Run("define の本文の代入は読まない", func(t *testing.T) {
+		t.Parallel()
+		var set targetSet
+		require.NoError(t, parseQuiet("define BODY\noverride AI_QUIET_EXCLUDE += help\nAI_QUIET_PREFIX = x\nendef\noverride AI_QUIET_EXCLUDE += a\n", &set))
+		assert.Equal(t, []string{"a"}, set.quietExclude)
+		assert.Empty(t, set.quietPrefix)
 	})
 
 	for name, content := range map[string]string{
@@ -1835,9 +1857,9 @@ func Test_parseQuiet(t *testing.T) {
 		"接頭辞の形でない値":       "override AI_QUIET_PREFIX := ai\n",
 		"接頭辞を2度代入":        "override AI_QUIET_PREFIX := ai-\noverride AI_QUIET_PREFIX := ai-\n",
 		":= の対象外":         "AI_QUIET_EXCLUDE := help\n",
-		"override の対象外":   "override AI_QUIET_EXCLUDE += help\n",
-		"行を継ぐ対象外":         "AI_QUIET_EXCLUDE += a \\\n  b\n",
-		"変数の参照を含む対象外":     "AI_QUIET_EXCLUDE += $(X)\n",
+		"override の無い対象外": "AI_QUIET_EXCLUDE += help\n",
+		"行を継ぐ対象外":         "override AI_QUIET_EXCLUDE += a \\\n  b\n",
+		"変数の参照を含む対象外":     "override AI_QUIET_EXCLUDE += $(X)\n",
 	} {
 		t.Run(name+"は errQuietDecl", func(t *testing.T) {
 			t.Parallel()
@@ -1856,6 +1878,12 @@ func Test_checkQuiet(t *testing.T) {
 		require.NoError(t, checkQuiet(targetSet{exact: exact, quietPrefix: "ai-", quietExclude: []string{"help", "gate-%"}}))
 	})
 
+	t.Run("パターン規則が作れる名前の対象外は通す", func(t *testing.T) {
+		t.Parallel()
+		set := targetSet{exact: exact, patterns: []*regexp.Regexp{regexp.MustCompile(`^report-.+$`)}, quietPrefix: "ai-", quietExclude: []string{"report-summary"}}
+		require.NoError(t, checkQuiet(set))
+	})
+
 	for name, set := range map[string]targetSet{
 		"接頭辞が無い":               {exact: exact, quietExclude: []string{"help"}},
 		"対象外が0件":               {exact: exact, quietPrefix: "ai-"},
@@ -1864,6 +1892,25 @@ func Test_checkQuiet(t *testing.T) {
 		t.Run(name+"なら errQuietDecl", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, checkQuiet(set), errQuietDecl)
+		})
+	}
+}
+
+func Test_targetSet_providedByPattern(t *testing.T) {
+	t.Parallel()
+
+	set := targetSet{patterns: []*regexp.Regexp{regexp.MustCompile(`^report-.+$`)}}
+	for _, tc := range []struct {
+		name, in string
+		want     bool
+	}{
+		{name: "パターン規則が作れる名前", in: "report-summary", want: true},
+		{name: "どのパターン規則にも当たらない名前", in: "other"},
+		{name: "% を含むものは名前ではない", in: "report-%"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, set.providedByPattern(tc.in))
 		})
 	}
 }

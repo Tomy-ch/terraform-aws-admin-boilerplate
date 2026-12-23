@@ -31,4 +31,4 @@ zizmor-audit:
 zizmor-sarif:
 	@$(GO_TOOL) zizmor --no-progress --format sarif $(ZIZMOR_TARGET)
 
-AI_QUIET_EXCLUDE += zizmor-audit zizmor-sarif
+override AI_QUIET_EXCLUDE += zizmor-audit zizmor-sarif
