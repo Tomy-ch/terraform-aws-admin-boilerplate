@@ -761,22 +761,8 @@
         "workload_unlock_role"
       ],
       "break_glass": {
-        "exception_roots": [
-          "admin-identity",
-          "security-identity",
-          "log-archive-identity",
-          "dev-identity",
-          "stg-identity",
-          "prd-identity"
-        ],
-        "role_root": "admin-identity",
-        "role": "module.organization_baseline.module.break_glass.aws_iam_role.this",
         "name": "tabp-break-glass",
-        "path": "/break-glass/",
-        "roots": [
-          "apply_identity_role",
-          "apply_role"
-        ]
+        "path": "/break-glass/"
       },
       "apply_output_bucket_policy_statements": 7,
       "instances": {

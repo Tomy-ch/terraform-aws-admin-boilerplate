@@ -63,7 +63,7 @@ var (
 	forbiddenDescMarkers  = []string{"管理者"}
 	forbiddenNamePrefixes = []string{
 		"apply-", "branch-", "hotfix-", "tag-", "create-", "delete-", "setup-",
-		"local-apply-", "local-bpa-", "local-plan-", "local-check-", "ci-", "init-",
+		"ci-", "init-",
 		"aws-login", "gh-login",
 	}
 	// forbiddenNames は、名前と説明の形からは掴めない target。

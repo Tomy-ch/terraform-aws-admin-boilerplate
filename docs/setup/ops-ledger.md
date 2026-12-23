@@ -20,7 +20,7 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 
 | 実施者 | 担当 |
 | --- | --- |
-| 所有者 | 各段の apply（[`organization-baseline.md`](organization-baseline.md) の 3.14 の手元の入口か、CI の apply） |
+| 所有者 | 各段の apply（CI の昇格の apply） |
 | log-archive の読み取りの profile を持つ人 | 段2 へ切り替える前の確認 |
 | リポジトリの管理者 | 段2 へ切り替える Pull Request |
 
@@ -70,7 +70,7 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 1. 段1 の宣言から始めたときは、1つの Pull Request で、次の2つを段2 に戻す（このリポジトリの宣言は既に段2 である）
    - admin・security・dev・stg・prd の identity root（`env/<env>/identity/main.tf`）の `local.ops_ledger_key_lookup` を `true` にする。log-archive の identity root には、この local が無い（鍵の Key Policy が log-archive の role を名指す）
    - CI の入口の登録簿（`scripts/lib/cientry/cientry.go`）の ops の3つの種別（`opsplan`・`opsapply`・`opsverify`）の `AssumeDeniedFrom` を `DeniedAfterStage2` から `DeniedAlways` にする。root の段と登録簿の一致は `TestCheckOpsStage` が見るので、片方だけを変えた Pull Request は go test で落ちる
-2. 段2 の宣言の merge の後、admin・security・dev・stg・prd の identity root を apply する（[`organization-baseline.md`](organization-baseline.md) の 3.14 の `make local-plan-<env>-identity`・`make local-apply-<env>-identity`）
+2. 段2 の宣言の merge の後、admin・security・dev・stg・prd の identity root を CI の昇格で apply する
    - plan は、alias が無いか、`kms:DescribeKey` が拒まれると、data source のエラーで落ちる。返った鍵が log-archive のアカウントの Enabled の鍵でなければ、postcondition で落ちる。どちらも 3.2 をやり直す
 
 ### 3.4 守りの範囲
