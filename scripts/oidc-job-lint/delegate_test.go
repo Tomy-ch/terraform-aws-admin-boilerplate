@@ -278,6 +278,8 @@ func Test_topConjuncts(t *testing.T) {
 		"空の式は空の項1つ":               {"", []string{""}},
 		"文字列の中の '' の後ろの && は切らない": {"a == 'it''s && x' && b", []string{"a == 'it''s && x'", "b"}},
 		"文字列の中の '' の後ろの || は数えない": {"a == 'x''||y' && b", []string{"a == 'x''||y'", "b"}},
+		"添字の中の && と || は切らない":     {"m[a && b || c] && d", []string{"m[a && b || c]", "d"}},
+		"括弧と添字の入れ子":               {"(m[a && (b)] || c) && d", []string{"(m[a && (b)] || c)", "d"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -296,6 +298,9 @@ func Test_topConjuncts(t *testing.T) {
 		"閉じない引用符":              "a == 'x && b",
 		"'' の後ろで閉じない引用符":       "a == 'it''s && b",
 		"'' を持つ文字列の後ろの最上位の ||": "a == 'it''s' || b",
+		"閉じない添字":               "m[a && b",
+		"余る閉じ添字":               "a] && b",
+		"括弧と添字の閉じの食い違い":        "(m[a)] && b",
 	} {
 		t.Run(name+"なら ok を偽にする", func(t *testing.T) {
 			t.Parallel()
@@ -309,6 +314,12 @@ func Test_topConjuncts(t *testing.T) {
 
 func Test_conjunctRequires(t *testing.T) {
 	t.Parallel()
+
+	t.Run("添字の中の検出の比較は、最上位の項として数えない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.False(t, conjunctRequires("${{ fromJSON('[true]')[a && needs.d.result == 'success' && 0] }}", "d"))
+	})
 
 	for name, cond := range map[string]string{
 		"${{ }} で包んだ項":             "${{ !cancelled() && needs.d.result == 'success' && (a || b) }}",

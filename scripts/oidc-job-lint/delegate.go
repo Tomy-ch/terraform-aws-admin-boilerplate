@@ -192,29 +192,35 @@ func delegatedGate(job workflow.Job, w workflowInfo) (bool, string) {
 // どの項も式の真を決めないので ok を偽にする。括弧か引用符が閉じない式も ok を偽にする。
 func topConjuncts(expr string) ([]string, bool) {
 	var parts []string
-	depth, quoted, start := 0, false, 0
+	// open は、閉じていない丸括弧と角括弧（添字）の並び。どちらの中の && と || も最上位の演算子ではない。
+	var open []byte
+	quoted, start := false, 0
 	for i := 0; i < len(expr); i++ {
 		c := expr[i]
 		switch {
 		case c == '\'':
 			quoted = !quoted
 		case quoted:
-		case c == '(':
-			depth++
-		case c == ')':
-			depth--
-			if depth < 0 {
+		case c == '(' || c == '[':
+			open = append(open, c)
+		case c == ')' || c == ']':
+			want := byte('(')
+			if c == ']' {
+				want = '['
+			}
+			if len(open) == 0 || open[len(open)-1] != want {
 				return nil, false
 			}
-		case depth == 0 && i+1 < len(expr) && expr[i:i+2] == "||":
+			open = open[:len(open)-1]
+		case len(open) == 0 && i+1 < len(expr) && expr[i:i+2] == "||":
 			return nil, false
-		case depth == 0 && i+1 < len(expr) && expr[i:i+2] == "&&":
+		case len(open) == 0 && i+1 < len(expr) && expr[i:i+2] == "&&":
 			parts = append(parts, strings.TrimSpace(expr[start:i]))
 			start = i + 2
 			i++
 		}
 	}
-	if depth != 0 || quoted {
+	if len(open) != 0 || quoted {
 		return nil, false
 	}
 	return append(parts, strings.TrimSpace(expr[start:])), true
