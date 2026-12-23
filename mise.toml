@@ -1,7 +1,7 @@
 # ツールチェーンの pin（ADR-0501 決定19）。**ここが持つのは版の宣言だけ**である。
 # 版を並べ直した設定を他に置かない（ADR-0503 決定2）。
 #
-# 実行経路ごとの分担は ADR-0503 決定1、コンテナ内の Go / npm の分担は docker/tools/README.md。
+# 実行経路ごとの分担は ADR-0503 決定1、コンテナ内の Go / npm / PyPI の分担は docker/tools/README.md。
 #
 # **宣言を読む実装は scripts/lib/misetoml だけである**（理由は同パッケージの doc）。写しを持つ側は
 # 読み手ではなく、`make versions-apply` がここから書き `make versions-check` が守る —— 写し先の
@@ -29,6 +29,9 @@ go = "1.27.5"
 
 # npm エコシステムの道具のためのランタイム。
 node = "26.14.0"
+
+# PyPI エコシステムの道具のためのランタイム。
+python = "3.14.10"
 
 
 # ==============================================================================
@@ -112,10 +115,20 @@ lefthook = "2.3.2"
 # commit message の検査。規約の正本は commitlint.config.js。
 "npm:@commitlint/cli" = "21.3.0"
 
+# --- PyPI エコシステム（ADR-0503 決定14） ---
+
+# lockfile の生成と、lockfile からの同期（.makefiles/python/tools.mk）。
+"aqua:astral-sh/uv" = "0.13.13"
+
+# 版を変えたら make versions-apply と make py-lock で python/graphify.in と lockfile へ写す。
+
+# Terraform の構成の知識グラフ（.claude/skills/graphify/）。必須の検査の経路には載せない。
+"pypi:graphifyy" = "0.9.130"
+
 [settings]
-# `npm:` の道具は版の宣言だけを [tools] に置き、mise には入れさせない（ADR-0503 決定1）。
-# mise の npm backend はリポジトリの lockfile を読まずに推移的な依存を解決し直すので、入れるのは
-# docker/tools/node の lockfile である（決定17）。
-disable_tools = ["npm:@commitlint/cli", "npm:markdownlint-cli2"]
+# `npm:` と `pypi:` の道具は版の宣言だけを [tools] に置き、mise には入れさせない（ADR-0503 決定1）。
+# mise の npm・pypi backend はリポジトリの lockfile を読まずに推移的な依存を解決し直すので、入れるのは
+# docker/tools/node と python/ の lockfile である（決定17）。
+disable_tools = ["npm:@commitlint/cli", "npm:markdownlint-cli2", "pypi:graphifyy"]
 # CI のランナーと、手元とイメージのビルドの platform（ADR-0503 決定2）。
 lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64"]

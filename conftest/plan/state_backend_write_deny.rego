@@ -1070,3 +1070,219 @@ via_exact(s, via) if {
 	ops == {"stringequals"}
 	{v | some v in lib.as_array(conditions(s).stringequals["kms:viaservice"])} == {via}
 }
+
+# --- 12: 出力の2つの Bucket の Bucket Policy（state-backend/ADR-0201 決定8） ---
+# 書き手と接頭辞の割当は決定8 が定め、instance によらない。plan の出力の Bucket は plan の role（pr/・branch/）と apply-identity の
+# role（apply/）、apply の出力の Bucket は apply の role（apply/）。払い出しの出力の Bucket の PLAN-SVB-04 と同じ形で見る。
+output_specs := {
+	"plan": {
+		"bucket": object.get(object.get(di, "apply_identity_role", {}), "output_bucket", ""),
+		"policy": object.get(object.get(di, "apply_identity_role", {}), "output_bucket_policy", ""),
+		"bucket_decl": "deployment_identity.apply_identity_role.output_bucket",
+		"policy_decl": "deployment_identity.apply_identity_role.output_bucket_policy",
+		"writers": {"plan_role": ["pr/", "branch/"], "apply_identity_role": ["apply/"]},
+	},
+	"apply": {
+		"bucket": declared_raw("apply_output_bucket"),
+		"policy": declared_raw("apply_output_bucket_policy"),
+		"bucket_decl": "state_backend.apply_output_bucket",
+		"policy_decl": "state_backend.apply_output_bucket_policy",
+		"writers": {"apply_role": ["apply/"]},
+	},
+}
+
+output_docs(i, kind) := output_docs_of[[ikey(i), kind]]
+
+output_docs_of[[ikey(i), kind]] := {r |
+	some r in lib.readable
+	r.document.address == at(output_specs[kind].policy, i)
+	lib.in_root(r.document.path, i)
+} if {
+	some i in lib.instances
+	some kind in object.keys(output_specs)
+}
+
+# Bucket と同じ plan で作る Bucket Policy の文書は、Bucket の ARN を持つので plan で決まらない（PLAN-SVB-00 の creating_policy と
+# 同じ扱い）。その plan では文書を読まずに通し、文書が決まる plan で見る。免除は Bucket Policy の変更ごとに判定し、Bucket の作成は
+# 同じ plan のファイルに在るものに限る。
+output_policy_changes(i, kind) := {c |
+	some c in lib.changes
+	c.rc.address == at(output_specs[kind].policy, i)
+	lib.in_root(c.path, i)
+}
+
+output_policy_pending(i, kind, c) if {
+	object.get(object.get(c.rc.change, "after_unknown", {}), "policy", false) == true
+	some b in lib.changes
+	b.path == c.path
+	b.rc.address == at(output_specs[kind].bucket, i)
+	"create" in b.rc.change.actions
+}
+
+output_bucket_created(i, kind) if {
+	some c in lib.changes
+	c.rc.address == at(output_specs[kind].bucket, i)
+	lib.in_root(c.path, i)
+	"create" in c.rc.change.actions
+}
+
+# 作る Bucket の ARN は plan で決まらない。名前と、state Bucket の ARN の partition から組む。作らない Bucket の ARN は補わない。
+output_bucket_after(i, kind) := after(i, at(output_specs[kind].bucket, i))
+
+output_bucket_arn(i, kind) := a if {
+	a := object.get(output_bucket_after(i, kind), "arn", null)
+	is_string(a)
+}
+
+output_bucket_arn(i, kind) := sprintf("arn:%s:s3:::%s", [split(bucket_arn(i), ":")[1], name]) if {
+	not is_string(object.get(output_bucket_after(i, kind), "arn", null))
+	output_bucket_created(i, kind)
+	name := object.get(output_bucket_after(i, kind), "bucket", null)
+	is_string(name)
+	is_string(bucket_arn(i))
+}
+
+output_bucket_known(i, kind) if is_string(output_bucket_arn(i, kind))
+
+output_writer_arns(i, kind) := {writer_arn(i, name) | some name in object.keys(output_specs[kind].writers)}
+
+output_writers_known(i, kind) if count(output_writer_arns(i, kind)) == count(output_specs[kind].writers)
+
+output_denies(i, kind) := [s |
+	some r in output_docs(i, kind)
+	some s in lib.statements(r.body)
+	s.Effect == "Deny"
+	s.Principal == "*"
+]
+
+output_writes := {"s3:putobject", "s3:replicateobject"}
+
+output_deletes := {"s3:deleteobject", "s3:deleteobjectversion", "s3:replicatedelete"}
+
+output_objects(i, kind) := sprintf("%s/*", [output_bucket_arn(i, kind)])
+
+deny contains msg if {
+	some kind, spec in output_specs
+	some field in ["bucket", "policy"]
+	spec[field] == ""
+	msg := sprintf("[PLAN-SBW-00] data.policy_plan.%s が宣言にありません", [spec[sprintf("%s_decl", [field])]])
+}
+
+deny contains msg if {
+	some kind, spec in output_specs
+	some field in ["bucket", "policy"]
+	spec[field] != ""
+	not lib.rebasable(spec[field])
+	msg := sprintf("[PLAN-SBW-00] data.policy_plan.%s %q が state_backend.module か deployment_identity.module で始まりません", [spec[sprintf("%s_decl", [field])], spec[field]])
+}
+
+deny contains msg if {
+	some i in lib.instances
+	some kind, spec in output_specs
+	spec.bucket != ""
+	not lib.present(at(spec.bucket, i), i)
+	msg := sprintf("[PLAN-SBW-00] %s%s の出力の Bucket %q が入力にありません。address が変わったなら data.policy_plan.%s を直してください", [lib.instance_tag(i), kind, at(spec.bucket, i), spec.bucket_decl])
+}
+
+output_policy_readable_at(i, kind, path) if {
+	some r in output_docs(i, kind)
+	r.document.path == path
+}
+
+deny contains msg if {
+	some i in lib.instances
+	some kind, spec in output_specs
+	spec.policy != ""
+	count(output_policy_changes(i, kind)) == 0
+	msg := sprintf("[PLAN-SBW-00] %s%s の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません。address が変わったなら data.policy_plan.%s を直してください", [lib.instance_tag(i), kind, at(spec.policy, i), spec.policy_decl])
+}
+
+deny contains msg if {
+	some i in lib.instances
+	some kind, spec in output_specs
+	spec.policy != ""
+	some c in output_policy_changes(i, kind)
+	not output_policy_readable_at(i, kind, c.path)
+	not output_policy_pending(i, kind, c)
+	msg := sprintf("[PLAN-SBW-00] %s%s の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません。address が変わったなら data.policy_plan.%s を直してください", [lib.instance_tag(i), kind, at(spec.policy, i), spec.policy_decl])
+}
+
+deny contains msg if {
+	some i in lib.instances
+	some kind, spec in output_specs
+	lib.present(at(spec.bucket, i), i)
+	not output_bucket_known(i, kind)
+	msg := sprintf("[PLAN-SBW-00] %s%s の出力の Bucket %q の ARN を入力から読めません。%s", [lib.instance_tag(i), kind, at(spec.bucket, i), unreadable_hint(i)])
+}
+
+# 書き込みを書き手の外に拒否する文は、例外がちょうど書き手の role の ARN の集合のものを1つだけ持つ。
+deny contains msg if {
+	some i in lib.instances
+	some kind in object.keys(output_specs)
+	count(output_docs(i, kind)) > 0
+	output_bucket_known(i, kind)
+	want := output_writer_arns(i, kind)
+	n := count([s |
+		some s in output_denies(i, kind)
+		output_writes - actions(s) == set()
+		resources(s) == {output_objects(i, kind)}
+		conditions(s) == {"arnnotequals": object.get(conditions(s), "arnnotequals", {})}
+		object.keys(conditions(s).arnnotequals) == {"aws:principalarn"}
+		principal_arn_values(s, "arnnotequals") == want
+	])
+	n != 1
+	msg := sprintf("[PLAN-SBW-12] %s%s の出力の Bucket の Bucket Policy %q に、object の書き込みを書き手の role %v の外に拒否する文が %d 件です（1件を期待）", [lib.instance_tag(i), kind, at(output_specs[kind].policy, i), sort(want), n])
+}
+
+# どの文の書き込みの拒否の例外（ArnNotEquals）にも、書き手の role の外の主体を置かない。
+deny contains msg if {
+	some i in lib.instances
+	some kind in object.keys(output_specs)
+	some s in output_denies(i, kind)
+	"arnnotequals" in object.keys(conditions(s))
+	some p in principal_arn_values(s, "arnnotequals")
+	not p in output_writer_arns(i, kind)
+	msg := sprintf("[PLAN-SBW-12] %s%s の出力の Bucket の Bucket Policy %q の書き込みの拒否の例外に、書き手の role でない %s があります", [lib.instance_tag(i), kind, at(output_specs[kind].policy, i), p])
+}
+
+deny contains msg if {
+	some i in lib.instances
+	some kind in object.keys(output_specs)
+	not output_writers_known(i, kind)
+	msg := sprintf("[PLAN-SBW-12] %s%s の出力の Bucket の書き手の role %v の ARN がそろわず、書き込みの拒否の例外を照らせません", [lib.instance_tag(i), kind, sort(object.keys(output_specs[kind].writers))])
+}
+
+# 書き手ごとに、自分の接頭辞の外への書き込みを拒否する文をちょうど1つ持つ。
+deny contains msg if {
+	some i in lib.instances
+	some kind, spec in output_specs
+	count(output_docs(i, kind)) > 0
+	output_bucket_known(i, kind)
+	some name, prefixes in spec.writers
+	arn := writer_arn(i, name)
+	want := {sprintf("%s/%s*", [output_bucket_arn(i, kind), p]) | some p in prefixes}
+	n := count([s |
+		some s in output_denies(i, kind)
+		object.keys(conditions(s)) == {"arnequals"}
+		object.keys(conditions(s).arnequals) == {"aws:principalarn"}
+		principal_arn_values(s, "arnequals") == {arn}
+		output_writes - actions(s) == set()
+		not_resources(s) == want
+	])
+	n != 1
+	msg := sprintf("[PLAN-SBW-12] %s%s の出力の Bucket の Bucket Policy %q に、%s の role の %v の外への書き込みを拒否する文が %d 件です（1件を期待）", [lib.instance_tag(i), kind, at(spec.policy, i), name, sort(want), n])
+}
+
+deny contains msg if {
+	some i in lib.instances
+	some kind in object.keys(output_specs)
+	count(output_docs(i, kind)) > 0
+	output_bucket_known(i, kind)
+	count([s |
+		some s in output_denies(i, kind)
+		not s.Condition
+		output_deletes - actions(s) == set()
+		resources(s) == {output_objects(i, kind)}
+	]) == 0
+	msg := sprintf("[PLAN-SBW-12] %s%s の出力の Bucket の Bucket Policy %q が、すべての主体の object の削除（s3:DeleteObject・s3:DeleteObjectVersion・s3:ReplicateDelete）を条件なしで拒否していません", [lib.instance_tag(i), kind, at(output_specs[kind].policy, i)])
+}
