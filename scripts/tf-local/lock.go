@@ -22,7 +22,7 @@ const (
 	staleLockMargin = 5 * time.Minute
 
 	// lockFormatTerraform は、lockInfo の形を確かめた Terraform の版。
-	lockFormatTerraform = "1.17.2"
+	lockFormatTerraform = "1.17.3"
 
 	lockSuffix   = ".tflock"
 	maxLogLength = 200
