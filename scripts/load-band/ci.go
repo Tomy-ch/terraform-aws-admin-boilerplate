@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,9 @@ var (
 	errCheckUndeclared = xerrors.New("❌ 任せる先の検査が .github/settings/checks.json にありません。CI に任せずに止めます")
 	errWorkflowMissing = xerrors.New("❌ 任せる先の workflow がありません。CI に任せずに止めます")
 	errIndexEntry      = xerrors.New("❌ index の項を読めません")
+	errGit             = xerrors.New("❌ git で index を読めません")
+	// objectName は、blob の名前（SHA-1 か SHA-256 の16進）。
+	objectName = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 // indexEntry は、index の1つの項。
@@ -109,31 +113,40 @@ func (g gitIndex) entries() (map[string]indexEntry, error) {
 
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, xerrors.Wrap(err, "git ls-files --stage")
+		return nil, xerrors.Wrap(xerrors.Wrap(errGit, "git ls-files --stage"), err.Error())
 	}
 
 	return parseStage(out)
 }
 
-// parseStage は、`git ls-files --stage -z` の出力（`<mode> <blob> <stage>\t<path>` を NUL で区切ったもの）を読みます。
-// 衝突の途中の項（stage が 0 でない）は、どれが commit されるか決まらないので誤りにする。
+// parseStage は、`git ls-files --stage -z` の出力（`<mode> <blob> <stage>\t<path>` を NUL で終えたもの）を読みます。
+// 衝突の途中の項（stage が 0 でない）、NUL で終わらない出力、同じパスの重複、blob の名前でない欄は誤りにする ——
+// どれも、どの項が commit されるかを決められない。
 func parseStage(out []byte) (map[string]indexEntry, error) {
 	entries := map[string]indexEntry{}
 
-	for _, rec := range bytes.Split(out, []byte{0}) {
-		if len(rec) == 0 {
-			continue
-		}
+	if len(out) == 0 {
+		return entries, nil
+	}
 
+	if out[len(out)-1] != 0 {
+		return nil, xerrors.Wrap(errIndexEntry, "NUL で終わっていません")
+	}
+
+	for _, rec := range bytes.Split(out[:len(out)-1], []byte{0}) {
 		meta, path, ok := strings.Cut(string(rec), "\t")
 		fields := strings.Fields(meta)
 
-		if !ok || path == "" || len(fields) != 3 {
+		if !ok || path == "" || len(fields) != 3 || !objectName.MatchString(fields[1]) {
 			return nil, xerrors.Wrap(errIndexEntry, strconv.Quote(string(rec)))
 		}
 
 		if fields[2] != "0" {
 			return nil, xerrors.Wrap(errIndexEntry, path+" は衝突の途中です")
+		}
+
+		if _, dup := entries[path]; dup {
+			return nil, xerrors.Wrap(errIndexEntry, path+" が2回あります")
 		}
 
 		entries[path] = indexEntry{mode: fields[0], blob: fields[1]}
@@ -142,27 +155,49 @@ func parseStage(out []byte) (map[string]indexEntry, error) {
 	return entries, nil
 }
 
-// blob は、blob の中身を limit バイトまで読みます。blob の名前は標準入力で渡す（`git cat-file --batch`）。
+// blob は、blob の中身を limit バイトまで読みます。blob の名前は標準入力で渡す（`git cat-file --batch`）。置き換え
+// （refs/replace）は使わない —— 置き換えた中身は commit されない。出力は上限を超えると読まずに子を止める。
 func (g gitIndex) blob(blob string, limit int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch")
+	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "cat-file", "--batch")
 	cmd.Dir = g.root
 	cmd.Stdin = strings.NewReader(blob + "\n")
 
-	out, err := cmd.Output()
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, xerrors.Wrap(err, "git cat-file --batch")
+		return nil, xerrors.Wrap(errGit, err.Error())
 	}
 
-	return parseBatch(out, blob, limit)
+	if err := cmd.Start(); err != nil {
+		return nil, xerrors.Wrap(errGit, err.Error())
+	}
+
+	body, perr := parseBatch(bufio.NewReader(stdout), blob, limit)
+	if xerrors.Is(perr, errNotRegular) {
+		// 大きすぎる中身は読まずに子を止める。止めた子の終了は失敗なので、待つだけにする。
+		cancel()
+		_ = cmd.Wait()
+
+		return nil, perr
+	}
+
+	// 出力が崩れたのが git の失敗のせいなら、git の失敗として返す。
+	if err := cmd.Wait(); err != nil {
+		return nil, xerrors.Wrap(xerrors.Wrap(errGit, "git cat-file --batch"), err.Error())
+	}
+
+	if perr != nil {
+		return nil, perr
+	}
+
+	return body, nil
 }
 
-// parseBatch は、`git cat-file --batch` の1件の出力（`<blob> blob <size>\n<中身>\n`）から中身を取り出します。
-func parseBatch(out []byte, blob string, limit int) ([]byte, error) {
-	r := bufio.NewReader(bytes.NewReader(out))
-
+// parseBatch は、`git cat-file --batch` の1件の出力（`<blob> blob <size>\n<中身>\n` の後に何も無い）から中身を
+// 取り出します。見出しの大きさが limit を超えれば、中身を読まずに誤りを返す。
+func parseBatch(r *bufio.Reader, blob string, limit int) ([]byte, error) {
 	header, err := r.ReadString('\n')
 	if err != nil {
 		return nil, xerrors.Wrap(errIndexEntry, blob+" の見出しを読めません")
@@ -185,6 +220,14 @@ func parseBatch(out []byte, blob string, limit int) ([]byte, error) {
 	body := make([]byte, size)
 	if _, err := io.ReadFull(r, body); err != nil {
 		return nil, xerrors.Wrap(errIndexEntry, blob+" の中身が短すぎます")
+	}
+
+	if b, err := r.ReadByte(); err != nil || b != '\n' {
+		return nil, xerrors.Wrap(errIndexEntry, blob+" の中身の後に改行がありません")
+	}
+
+	if _, err := r.ReadByte(); !xerrors.Is(err, io.EOF) {
+		return nil, xerrors.Wrap(errIndexEntry, blob+" の後に余分な出力があります")
 	}
 
 	return body, nil
