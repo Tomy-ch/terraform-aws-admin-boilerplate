@@ -1077,6 +1077,32 @@ test_violation_creating_without_the_state_key if {
 	fixture.has("[PLAN-SBW-11] admin-identity の instance security:", member_messages([], [creating_security]))
 }
 
+# 鍵の作成の後で昇格の apply が落ち、taint を外した後の plan（docs/setup/member-bootstrap.md 3.2）。鍵は作り直さない（no-op）
+# ので、後に続く Key Policy だけを作る。
+after_untaint(rc) := json.patch(rc, [{"op": "replace", "path": "/change/actions", "value": ["create"]}]) if rc.type == "aws_kms_key_policy"
+
+after_untaint(rc) := noop(rc) if rc.type != "aws_kms_key_policy"
+
+member_after_untaint := [after_untaint(rc) | some rc in member_of(canonical_rcs(valid_statements, valid_key_statements))]
+
+test_recovery_after_untaint_passes_only_without_creating if {
+	count(member_messages(member_after_untaint, [security])) == 0
+	fixture.has("[PLAN-SBW-11] admin-identity の instance security: creating を宣言したのに、state の鍵", member_messages(member_after_untaint, [creating_security]))
+}
+
+# state Bucket も作り終えていない部分の失敗（docs/setup/member-bootstrap.md 3.2）では、creating を外すと Bucket の ARN が読めず
+# SBW-00、残すと SBW-11 で落ちる。どちらでも通らない。
+partial_after_untaint(rc) := json.patch(creating_rc(rc), [{"op": "replace", "path": "/change/actions", "value": ["create"]}]) if rc.address == "module.sm.module.s3.aws_s3_bucket.this"
+
+partial_after_untaint(rc) := rc if rc.address != "module.sm.module.s3.aws_s3_bucket.this"
+
+member_partial_after_untaint := [partial_after_untaint(rc) | some rc in member_after_untaint]
+
+test_recovery_after_untaint_with_partial_bucket_does_not_pass if {
+	fixture.has("[PLAN-SBW-00] admin-identity の instance security: state Bucket \"module.sm.module.s3.aws_s3_bucket.this\" の ARN を入力から読めません", member_messages(member_partial_after_untaint, [security]))
+	fixture.has("[PLAN-SBW-11] admin-identity の instance security: creating を宣言したのに", member_messages(member_partial_after_untaint, [creating_security]))
+}
+
 test_pass_creating_used if {
 	msgs := member_messages(member_creating(valid_statements, valid_key_statements), [creating_security])
 	not fixture.has("[PLAN-SBW-11]", msgs)

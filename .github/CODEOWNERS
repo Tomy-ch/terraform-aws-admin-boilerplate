@@ -169,6 +169,7 @@ scripts/lib/tfregion/                      @Tomy-ch
 .github/workflows/terraform-unlock.yaml    @Tomy-ch
 .github/workflows/terraform-lock-hold.yaml @Tomy-ch
 .github/workflows/terraform-reimport.yaml  @Tomy-ch
+.github/workflows/terraform-reimport-admin-identity.yaml @Tomy-ch
 .github/workflows/terraform-drift.yaml     @Tomy-ch
 .github/workflows/terraform-plan-security.yaml         @Tomy-ch
 .github/workflows/terraform-plan-log-archive.yaml      @Tomy-ch
