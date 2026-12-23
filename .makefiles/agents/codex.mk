@@ -13,4 +13,14 @@ codex-rules-apply:
 codex-rules-check:
 	@$(call RUN_SCRIPT,codex-rules,check)
 
+# Claude Code の hook がホストで起動するので、ホストで build する。1回目の build（agent-hook-identity）に binary の
+# 入力の hash を計算させ、その値を埋め込んで build し直す（agent-hook は起動のたびに今の source と照らす）。
+.PHONY: agent-hook-build ## Claude Code の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build
+agent-hook-build:
+	@set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
+	(unset MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/agent-hook-identity" ./agent-hook); \
+	id=$$("./$(SCRIPT_BIN)/agent-hook-identity" identity -root "$$PWD"); \
+	(unset MAKEFLAGS MFLAGS; go -C scripts build -ldflags "-X main.buildID=$$id" -o "$$PWD/$(SCRIPT_BIN)/agent-hook" ./agent-hook); \
+	echo "✅ agent-hook: $(SCRIPT_BIN)/agent-hook を build しました"
+
 override AI_QUIET_EXCLUDE += sync-ai-handoff

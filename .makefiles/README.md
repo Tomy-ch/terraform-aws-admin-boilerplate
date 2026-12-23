@@ -122,6 +122,7 @@ Codex へ渡す入口と、Codex に走らせない make target の rules の生
 
 | ターゲット | 説明 |
 | --- | --- |
+| `agent-hook-build` | Claude Code の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build |
 | `clean-ai-logs` | make ai-&lt;target&gt; のログ（tmp/ai-logs）を消す |
 | `codex-rules-apply` | Codex に走らせない make target の rules（.codex/rules/make-targets.rules）を宣言から生成 |
 | `codex-rules-check` | .codex/rules/make-targets.rules が make target の宣言どおりか検証（書き換えなし） |
