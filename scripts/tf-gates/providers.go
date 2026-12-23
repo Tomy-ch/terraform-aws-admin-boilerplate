@@ -11,10 +11,12 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
-	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
 	"terraform-aws-boilerplate/scripts/lib/tflock"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
+
+// copyLockPerm は、root でないディレクトリに置く lock の写しの権限です。写しは追跡せず、同じ利用者の terraform だけが読みます。
+const copyLockPerm fs.FileMode = 0o600
 
 // errProviders は、ディレクトリの required_providers を読めないか、正本と合わないときのエラーです。
 var errProviders = xerrors.New("required_providers が provider の版の正本と合いません")
@@ -261,7 +263,7 @@ func planLock(dir string, c canonical) (lockPlan, error) {
 // applyLock は、planLock が決めたとおりに lock を置くか消します。
 func applyLock(p lockPlan, content []byte) error {
 	if p.place {
-		if err := atomicwrite.Apply(map[string]string{p.path: string(content)}, lockPerm); err != nil {
+		if err := os.WriteFile(p.path, content, copyLockPerm); err != nil {
 			return xerrors.Wrapf(err, "%s の書き込み", p.path)
 		}
 
