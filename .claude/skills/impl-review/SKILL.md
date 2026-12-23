@@ -187,6 +187,8 @@ parameter.
 `doc-accuracy` のほかは `adversarial-reviewer` を使う（`agentType: "adversarial-reviewer"`、`label` は `find:<lens>`）。
 `doc-accuracy` は散文の主張を実物で確かめる専用の役 `doc-reviewer` を使う（`agentType: "doc-reviewer"`、`label` は `find:doc-accuracy`）。
 どちらにも Step 0 で選んだ reviewer のモデルを渡し、所見は同じく Step 3 の `review-verifier` を通す。
+`doc-accuracy` には、上の共通の中身に加えて、対象の文書の一覧と行の方針（diff の範囲なら変わった行を含む文、明示のパスなら
+文書の全体）と、照合に使う木（既定は作業ツリー、commit を名指すならその時点の木）を渡す。Step 2a の Codex にも同じ条件を渡す。
 **同じメッセージで Step 2a の Codex を background で起動する。**
 
 | Finder | Tier | Run when | 見るもの |
