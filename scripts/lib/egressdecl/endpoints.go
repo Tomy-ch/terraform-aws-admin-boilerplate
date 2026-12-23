@@ -105,6 +105,16 @@ func (s *Decl) RootHosts(repo, root string) (map[string][]string, error) {
 	return hosts, nil
 }
 
+// ModuleDirs は、root が module を辿って読むディレクトリ（root 自身を含む）を、repo 直下からのスラッシュ区切りの
+// パスで返す。RootHosts と同じ辿り方で、読み取りは repo の中に閉じる。
+func ModuleDirs(repo, root string) ([]string, error) {
+	_, dirs, err := collectTypes(repo, root)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "root "+root)
+	}
+	return dirs, nil
+}
+
 // CheckReferenceRegions は usecase の reference の root を辿り、どのブロックの region も読めることを確かめる。宛先は
 // 求めない（ADR-0702 決定20）。
 func CheckReferenceRegions(repo string) error {

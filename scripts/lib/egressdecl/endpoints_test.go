@@ -1286,3 +1286,24 @@ func Test_relTo(t *testing.T) {
 		})
 	})
 }
+
+func TestModuleDirs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("root と、相対の source で辿った module のディレクトリを返す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeFile(t, repo, "env/t/main.tf", "module \"m\" {\n  source = \"../../modules/m\"\n}\nresource \"aws_s3_bucket\" \"a\" {}\n")
+		writeFile(t, repo, "modules/m/main.tf", "resource \"aws_s3_bucket\" \"b\" {}\n")
+		writeFile(t, repo, "modules/other/main.tf", "resource \"aws_s3_bucket\" \"c\" {}\n")
+		got, err := ModuleDirs(repo, "env/t")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"env/t", "modules/m"}, got)
+	})
+
+	t.Run("root を辿れなければ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := ModuleDirs(t.TempDir(), "env/none")
+		require.Error(t, err)
+	})
+}

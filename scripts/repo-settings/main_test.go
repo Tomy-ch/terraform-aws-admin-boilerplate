@@ -337,6 +337,17 @@ func Test_run(t *testing.T) {
 		require.NoError(t, run([]string{"check"}, fixedWD(root), githubClient{}, &bytes.Buffer{}))
 	})
 
+	t.Run("check は、checks.json の自身の paths が読む入力を覆わなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		root := writeRepo(t, syncedCommon)
+		writeFile(t, root, checksdecl.File, strings.Replace(checksFixture,
+			`"name": "repo-settings-check", "workflow": "lint.yaml", "paths": []`,
+			`"name": "repo-settings-check", "workflow": "lint.yaml", "paths": [".github/settings/**"]`, 1))
+		err := run([]string{"check"}, fixedWD(root), githubClient{}, &bytes.Buffer{})
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), dependabotFile)
+	})
+
 	t.Run("drift は -repo のリポジトリを読む", func(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, liveRoutes(t))

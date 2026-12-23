@@ -18,6 +18,8 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/egressdecl"
 	"terraform-aws-boilerplate/scripts/lib/harden"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
@@ -25,8 +27,11 @@ import (
 )
 
 const (
-	ssotFile = egressdecl.File
-	filePerm = 0o644
+	toolName = "egress"
+	// checkName は、check を走らせる検査の、検査の宣言（checks.json）での名前です。
+	checkName = "egress-check"
+	ssotFile  = egressdecl.File
+	filePerm  = 0o644
 	// policyAudit は egressdecl の policyAudit と同じ値で、Allowed の audit を with: の egress-policy へ写すのに使う。
 	policyAudit    = "audit"
 	policyBlock    = "block"
@@ -120,10 +125,52 @@ func run(args []string, wd func() (string, error)) error {
 	case "apply":
 		return applyOrCheck(root, false)
 	case "check":
-		return applyOrCheck(root, true)
+		if err := applyOrCheck(root, true); err != nil {
+			return err
+		}
+		return checkPaths(root)
 	default:
 		return errUsage
 	}
+}
+
+// referenceTree は、CheckReferenceRegions が reference の root と usecase の *.tf を読む木です。
+const referenceTree = "usecases/"
+
+// pathsInputs は、check の判定が読む入力を返します。宣言（ssotFile）、egressdecl.WorkflowFiles が読む workflow の木、
+// CheckCIRoots が読む ci.mk、宣言の各 root が module を辿って読むディレクトリ（egressdecl.ModuleDirs）、referenceTree と、
+// 道具の build の入力である。root を辿れなければその誤りを返す —— 読む場所を決められないまま覆いを確かめない。
+func pathsInputs(repo string, d *egressdecl.Decl) ([]checksdecl.Input, error) {
+	ps := []string{ssotFile, ".github/workflows/", cientry.Makefile}
+	for _, r := range d.Roots() {
+		dirs, err := egressdecl.ModuleDirs(repo, strings.TrimSuffix(r, "/"))
+		if err != nil {
+			return nil, err
+		}
+		for _, dir := range dirs {
+			ps = append(ps, dir+"/")
+		}
+	}
+	ps = append(ps, referenceTree)
+	return append(checksdecl.PathInputs(ps...), checksdecl.GoToolInputs(toolName)...), nil
+}
+
+// checkPaths は、宣言を読み、検査 checkName の paths が、gate の定義と workflow と pathsInputs を覆うことを
+// checksdecl.CheckCoverage で確かめます。
+func checkPaths(root string) error {
+	d, err := egressdecl.Read(root)
+	if err != nil {
+		return err
+	}
+	inputs, err := pathsInputs(root, d)
+	if err != nil {
+		return err
+	}
+	if err := checksdecl.CheckCoverage(root, checkName, inputs...); err != nil {
+		return err
+	}
+	log.Printf("✅ 検査 %s の paths が、check の読む入力を覆います", checkName)
+	return nil
 }
 
 // scanJobs は 1 ファイルを job に割り、steps を持つ job ごとに bullfrog step の with: の範囲を返す。

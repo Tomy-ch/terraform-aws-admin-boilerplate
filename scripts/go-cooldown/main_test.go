@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 )
 
 // goModFixture は require ブロックが 2 つに割れた実際の go.mod の形を最小で再現する。
@@ -115,6 +117,7 @@ func useWorkTree(t *testing.T, goMod string) string {
 	t.Helper()
 	dir := t.TempDir()
 	writeGoMod(t, dir, goMod)
+	writeChecksDecl(t, dir, pathsCheck, []string{})
 	t.Chdir(dir)
 	return dir
 }
@@ -135,6 +138,7 @@ func useGateRepo(t *testing.T, base, current string) {
 	dir := t.TempDir()
 	initGoModRepo(t, dir, base)
 	writeGoMod(t, dir, current)
+	writeChecksDecl(t, dir, pathsCheck, []string{})
 	t.Chdir(dir)
 }
 
@@ -154,6 +158,7 @@ func useGateRepoWithBypass(t *testing.T, baseGoMod, baseBypass, currentGoMod, cu
 	if currentBypass != "" {
 		writeWorkTreeBypass(t, dir, currentBypass)
 	}
+	writeChecksDecl(t, dir, pathsCheck, []string{})
 	t.Chdir(dir)
 }
 
@@ -1305,6 +1310,20 @@ func Test_run(t *testing.T) {
 			writeWorkTreeBypass(t, dir, "これは行として解釈できない\n")
 
 			require.ErrorIs(t, run([]string{"audit"}, now), errBypassInvalidLine)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("checks.json の自身の paths が読む入力を覆わなければ失敗にする", func(t *testing.T) {
+			captureLog(t)
+			dir := useWorkTree(t, goModOneRequire)
+			writeChecksDecl(t, dir, pathsCheck, []string{"scripts/go.mod"})
+
+			for _, args := range [][]string{{"gate", "--base=HEAD"}, {"audit"}} {
+				err := run(args, now)
+
+				require.ErrorIs(t, err, checksdecl.ErrCoverage, args[0])
+				assert.Contains(t, err.Error(), bypassFile, args[0])
+			}
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
