@@ -24,6 +24,13 @@ func rawIssue(key, severity string, impacts ...string) map[string]any {
 	}
 }
 
+// withStatus は所見に API の issueStatus を足します。
+func withStatus(is map[string]any, status string) map[string]any {
+	is["issueStatus"] = status
+
+	return is
+}
+
 func writePage(t *testing.T, dir, name string, index, size, total int, issues ...map[string]any) {
 	t.Helper()
 	if issues == nil {

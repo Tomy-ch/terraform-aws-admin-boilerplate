@@ -79,7 +79,7 @@ func Test_run(t *testing.T) {
 		assert.NoFileExists(t, sum)
 	})
 
-	t.Run("前の要約が残っていれば、頁を読まずに誤りで返し、残りを変えない", func(t *testing.T) {
+	t.Run("前の要約が残っていれば誤りで返し、前の要約を変えず SARIF も残さない", func(t *testing.T) {
 		t.Parallel()
 		pages, sarif, sum := setup(t)
 		require.NoError(t, os.WriteFile(sum, []byte("old"), 0o600))
@@ -100,6 +100,37 @@ func Test_run(t *testing.T) {
 		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
 		require.ErrorIs(t, err, errWrite)
 		assert.NoFileExists(t, sum)
+	})
+
+	t.Run("出力先の親がファイルなら、その理由を添えて誤りで返す", func(t *testing.T) {
+		t.Parallel()
+		pages, _, sum := setup(t)
+		parent := filepath.Join(filepath.Dir(pages), "file")
+		require.NoError(t, os.WriteFile(parent, nil, 0o600))
+		writePage(t, pages, "page-1.json", 1, 500, 0)
+		err := run([]string{"-pages", pages, "-sarif", filepath.Join(parent, "out.sarif"), "-summary", sum}, &bytes.Buffer{})
+		require.ErrorIs(t, err, errWrite)
+		assert.Contains(t, err.Error(), "not a directory")
+	})
+
+	t.Run("API の issueStatus を読み、FIXED の HIGH だけなら成功する", func(t *testing.T) {
+		t.Parallel()
+		pages, sarif, sum := setup(t)
+		writePage(t, pages, "page-1.json", 1, 500, 1, withStatus(rawIssue("a", "CRITICAL", "HIGH"), "FIXED"))
+		require.NoError(t, run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{}))
+	})
+
+	t.Run("画面で受け入れた HIGH と知らないステータスの HIGH は数えて落とす", func(t *testing.T) {
+		t.Parallel()
+		pages, sarif, sum := setup(t)
+		writePage(t, pages, "page-1.json", 1, 500, 4,
+			withStatus(rawIssue("a", "CRITICAL", "HIGH"), "FIXED"),
+			withStatus(rawIssue("b", "CRITICAL", "HIGH"), "ACCEPTED"),
+			withStatus(rawIssue("c", "CRITICAL", "HIGH"), "FALSE_POSITIVE"),
+			withStatus(rawIssue("d", "CRITICAL", "HIGH"), "SOMETHING_NEW"))
+		err := run([]string{"-pages", pages, "-sarif", sarif, "-summary", sum}, &bytes.Buffer{})
+		require.ErrorIs(t, err, errHigh)
+		assert.Contains(t, err.Error(), "3 件")
 	})
 
 	t.Run("出力先が空のディレクトリでも誤りで、ディレクトリを残す", func(t *testing.T) {
@@ -195,6 +226,32 @@ func Test_writeOutputs(t *testing.T) {
 		err := writeOutputs(sarif, []byte("{}"), filepath.Join(dir, "no", "s.md"), "要約")
 		require.ErrorIs(t, err, errWrite)
 		assert.NoFileExists(t, sarif)
+	})
+
+	t.Run("要約が既にあれば、自分の作った SARIF だけを消し、既にある要約は残す", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		sarif, sum := filepath.Join(dir, "a.sarif"), filepath.Join(dir, "s.md")
+		require.NoError(t, os.WriteFile(sum, []byte("先の要約"), 0o600))
+		err := writeOutputs(sarif, []byte("{}"), sum, "要約")
+		require.ErrorIs(t, err, errWrite)
+		assert.NoFileExists(t, sarif)
+		got, rerr := os.ReadFile(sum)
+		require.NoError(t, rerr)
+		assert.Equal(t, "先の要約", string(got))
+	})
+
+	t.Run("SARIF が既にあれば上書きせず、要約も書かない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		sarif, sum := filepath.Join(dir, "a.sarif"), filepath.Join(dir, "s.md")
+		require.NoError(t, os.WriteFile(sarif, []byte("先"), 0o600))
+		err := writeOutputs(sarif, []byte("{}"), sum, "要約")
+		require.ErrorIs(t, err, errWrite)
+		got, rerr := os.ReadFile(sarif)
+		require.NoError(t, rerr)
+		assert.Equal(t, "先", string(got))
+		assert.NoFileExists(t, sum)
 	})
 
 	t.Run("SARIF を書けなければ要約を書かない", func(t *testing.T) {

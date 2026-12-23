@@ -64,12 +64,6 @@ func run(args []string, stderr io.Writer) error {
 		return errUsage
 	}
 
-	// 前の出力が残っていると、呼び手は読めなかった入力を所見ありと取り違えます。
-	for _, out := range []string{*sarifPath, *summaryPath} {
-		if _, err := os.Lstat(filepath.Clean(out)); !errors.Is(err, fs.ErrNotExist) {
-			return xerrors.Wrapf(errWrite, "%s が既にあります（出力先は無いパスに限ります）", out)
-		}
-	}
 	issues, err := readPages(*pagesDir)
 	if err != nil {
 		return err
@@ -93,21 +87,36 @@ func run(args []string, stderr io.Writer) error {
 	return nil
 }
 
-// writeOutputs は SARIF、要約の順に書きます。どちらかを書けなければ両方を消します —— 呼び手は
-// 要約が在ることを、入力を読み切った印として使います。
+// writeOutputs は SARIF、要約の順に、どちらも無いパスへ新しく作って書きます。既にある出力を上書きせず、
+// どちらかを書けなければこの呼び出しが作ったものだけを消します —— 呼び手は要約が在ることを、この実行が
+// 入力を読み切った印として使います。
 func writeOutputs(sarifPath string, doc []byte, summaryPath, sum string) error {
-	err := os.WriteFile(filepath.Clean(sarifPath), doc, 0o600)
+	var created []string
+	err := createFile(sarifPath, doc, &created)
 	if err == nil {
-		err = os.WriteFile(filepath.Clean(summaryPath), []byte(sum), 0o600)
+		err = createFile(summaryPath, []byte(sum), &created)
 	}
 	if err == nil {
 		return nil
 	}
-	for _, out := range []string{sarifPath, summaryPath} {
-		if rerr := os.Remove(filepath.Clean(out)); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+	for _, out := range created {
+		if rerr := os.Remove(out); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
 			err = errors.Join(err, rerr)
 		}
 	}
 
 	return xerrors.Wrapf(errWrite, "%v", err)
+}
+
+// createFile は path を O_EXCL で作って data を書きます。作れたら created へ足します。
+func createFile(path string, data []byte, created *[]string) error {
+	path = filepath.Clean(path)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	*created = append(*created, path)
+	_, werr := f.Write(data)
+
+	return errors.Join(werr, f.Close())
 }
