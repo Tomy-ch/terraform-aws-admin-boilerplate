@@ -185,11 +185,31 @@ func TestStore_OnEvent(t *testing.T) {
 
 func TestStore_onStart(t *testing.T) {
 	t.Parallel()
-	st := newTestStore(t)
-	require.NoError(t, st.onStart(ev(EventSessionStart, "s1", "", ""), t0))
-	require.NoError(t, st.onStart(ev(EventSessionStart, "s1", "compact", ""), t0))
-	assert.Len(t, windows(t, st), 1)
-	require.ErrorIs(t, st.onStart(ev(EventSessionStart, "s1", "fork", ""), t0), ErrEvent)
+	t.Run("source が空でも窓を開き、compact は続け、知らない source は ErrEvent", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.onStart(ev(EventSessionStart, "s1", "", ""), t0))
+		require.NoError(t, st.onStart(ev(EventSessionStart, "s1", "compact", ""), t0))
+		assert.Len(t, windows(t, st), 1)
+		require.ErrorIs(t, st.onStart(ev(EventSessionStart, "s1", "fork", ""), t0), ErrEvent)
+	})
+	t.Run("開き直した回数は、閉じた窓を開き直すときだけ1つずつ増える", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
+		assert.Equal(t, 0, windows(t, st)[0].Resumes)
+		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "resume", ""), false))
+		assert.Equal(t, 1, windows(t, st)[0].Resumes)
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "resume", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "compact", ""), false))
+		assert.Equal(t, 1, windows(t, st)[0].Resumes, "開いたままの窓への resume と compact では増えない")
+		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "compact", ""), false))
+		ws := windows(t, st)
+		require.Len(t, ws, 1)
+		assert.Equal(t, 2, ws[0].Resumes)
+	})
 }
 
 func TestStore_Mark(t *testing.T) {
@@ -279,6 +299,19 @@ func TestStore_Freeze(t *testing.T) {
 		require.ErrorIs(t, st.Freeze(read), ErrOpen)
 		assert.False(t, windows(t, st)[0].Frozen)
 		require.NoError(t, st.Freeze(now))
+	})
+	t.Run("閉じた時刻だけが数えた時点と違えば ErrOpen で凍結しない", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
+		w := windows(t, st)[0]
+		stale := w
+		stale.Closed--
+		require.ErrorIs(t, st.Freeze(stale), ErrOpen)
+		assert.False(t, windows(t, st)[0].Frozen)
+		require.NoError(t, st.Freeze(w))
+		assert.True(t, windows(t, st)[0].Frozen)
 	})
 	t.Run("無い窓は ErrStore", func(t *testing.T) {
 		t.Parallel()

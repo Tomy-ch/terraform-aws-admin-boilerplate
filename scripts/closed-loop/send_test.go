@@ -62,15 +62,17 @@ func Test_pending(t *testing.T) {
 	t.Parallel()
 	ws := []closedloop.Window{
 		{ID: "a", Closed: 0}, {ID: "b", Closed: 1}, {ID: "c", Closed: 1}, {ID: "d", Closed: 1}, {ID: "e", Closed: 1}, {ID: "f", Closed: 1, Resumes: 1},
+		{ID: "g", Closed: 1, Resumes: 1}, {ID: "h", Closed: 1, Resumes: 2},
 	}
 	idx := map[string]indexEntry{
 		"c": {State: stateSent}, "d": {State: stateEmpty}, "e": {State: stateSending}, "f": {State: stateEmpty},
+		"g": {State: stateEmpty, Resumes: 1}, "h": {State: stateEmpty, Resumes: 1},
 	}
 	var ids []string
 	for _, w := range pending(ws, idx) {
 		ids = append(ids, w.ID)
 	}
-	assert.Equal(t, []string{"b", "e", "f"}, ids, "empty と決めた後に resume で伸びて閉じ直した窓は、判定し直す")
+	assert.Equal(t, []string{"b", "e", "f", "h"}, ids, "empty と決めたときと開き直した回数が違う窓は、判定し直す")
 }
 
 func Test_decide(t *testing.T) {
@@ -407,7 +409,28 @@ func Test_send(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, ws, 1, "resume で同じ窓が続く")
 		assert.Equal(t, map[string]indexEntry{id: {State: stateSent, Issue: 101}}, indexOf(t, st))
+		require.Len(t, f.bodies, 1)
 		assert.Contains(t, strings.Split(f.bodies[0], "\n"), "- commitAt: 30", "開き直した後の打刻が本文に入る")
+	})
+	t.Run("開き直した後も empty の窓は、そのときの回数を索引に持ち、凍結しない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
+		require.NoError(t, st.OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, st.OnEvent(ev, false))
+		ev.Kind, ev.Source = closedloop.EventSessionStart, "resume"
+		require.NoError(t, st.OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, st.OnEvent(ev, false))
+		f := newFake()
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		require.Len(t, ws, 1)
+		assert.Equal(t, map[string]indexEntry{ws[0].ID: {State: stateEmpty, Resumes: 1}}, indexOf(t, st))
+		assert.False(t, ws[0].Frozen)
+		assert.Empty(t, f.creates())
 	})
 	t.Run("送り始めて作れなかった窓は凍結され、resume しても伸びずに新しい窓が開く", func(t *testing.T) {
 		t.Parallel()
@@ -554,6 +577,23 @@ func Test_sender_one(t *testing.T) {
 		f := newFake()
 		require.NoError(t, newSender(t, st, f).one(ws[0]))
 		assert.Empty(t, f.creates())
+		assert.Empty(t, indexOf(t, st))
+		now, err := st.Windows()
+		require.NoError(t, err)
+		assert.Zero(t, now[0].Closed)
+		assert.False(t, now[0].Frozen)
+	})
+	t.Run("凍結できない誤りは握り潰さず、Issue も索引も作らない", func(t *testing.T) {
+		t.Parallel()
+		src := newRepo(t)
+		closedWindow(t, src, "s1", workTranscript(t))
+		ws, err := src.Windows()
+		require.NoError(t, err)
+		st := newRepo(t)
+		f := newFake()
+		require.ErrorIs(t, newSender(t, st, f).one(ws[0]), closedloop.ErrStore, "置き場に無い窓")
+		assert.Empty(t, f.creates())
+		assert.Empty(t, indexOf(t, st))
 	})
 	t.Run("作った Issue が送り先の外を指せば誤り", func(t *testing.T) {
 		t.Parallel()
@@ -706,13 +746,16 @@ func Test_sender_prepare(t *testing.T) {
 		assert.Equal(t, sendIt, v)
 		assert.NotEmpty(t, s.marks)
 	})
-	t.Run("送らない窓は本文を確かめずに verdict だけ返す", func(t *testing.T) {
+	t.Run("送らない窓は、本文が形に当たらない長さでも確かめずに verdict だけ返す", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
+		long := st
+		long.Now = func() time.Time { return t0 }
 		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
-		require.NoError(t, st.OnEvent(ev, false))
+		require.NoError(t, long.OnEvent(ev, false))
+		long.Now = func() time.Time { return t0.Add(1_000_000 * time.Minute) }
 		ev.Kind = closedloop.EventSessionEnd
-		require.NoError(t, st.OnEvent(ev, false))
+		require.NoError(t, long.OnEvent(ev, false))
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		sd := sender{st: st, cfg: loadConfig(t, st), idx: map[string]indexEntry{}}
