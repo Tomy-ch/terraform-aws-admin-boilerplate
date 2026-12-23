@@ -382,6 +382,7 @@ secret scan、脆弱性・設定の走査、供給網のクールダウン。
 | `trivy-config` | Terraform と Dockerfile の誤設定を検査（閾値は TRIVY_CONFIG_SEVERITY） |
 | `trivy-fs` | 依存の既知脆弱性を検査（報告のみ。ブロック判定は trivy-fs-release が持つ） |
 | `trivy-fs-release` | 修正版のない脆弱性も含めて依存を検査（リリース昇格ゲート） |
+| `trivy-image` | 組んだイメージの OS のパッケージと道具の既知脆弱性を検査（報告のみ。IMAGE= で対象を渡す） |
 | `trivy-license` | 依存のライセンスを列挙（報告のみ） |
 | `trivy-secret` | 作業ツリーの秘密を検査（gitleaks との重複は意図的） |
 | `trufflehog-history` | 全履歴を trufflehog で走査 |

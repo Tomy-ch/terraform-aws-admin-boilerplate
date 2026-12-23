@@ -8,7 +8,9 @@ TRIVY_FORMAT ?= table
 
 TRIVY_SKIP_FLAGS := --skip-version-check
 
-TRIVY_VULN_FLAGS := --scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM
+TRIVY_VULN_SEVERITY := CRITICAL,HIGH,MEDIUM
+
+TRIVY_VULN_FLAGS := --scanners vuln --pkg-types library --severity $(TRIVY_VULN_SEVERITY)
 
 TRIVY_CONFIG_SEVERITY := CRITICAL,HIGH,MEDIUM
 
@@ -22,6 +24,13 @@ trivy-config:
 .PHONY: trivy-fs ## 依存の既知脆弱性を検査（報告のみ。ブロック判定は trivy-fs-release が持つ）
 trivy-fs:
 	@$(GO_TOOL) trivy fs $(TRIVY_VULN_FLAGS) --ignore-unfixed --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) .
+
+.PHONY: trivy-image ## 組んだイメージの OS のパッケージと道具の既知脆弱性を検査（報告のみ。IMAGE= で対象を渡す）
+##
+## docker の daemon にあるイメージを読むので、ツールランナーの中ではなくホストの trivy で走らせる。
+trivy-image:
+	@test -n "$(IMAGE)" || { echo "❌ trivy-image: IMAGE=<イメージ> を渡してください" >&2; exit 2; }
+	@trivy image --scanners vuln --pkg-types os,library --severity $(TRIVY_VULN_SEVERITY) --ignore-unfixed --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) "$(IMAGE)"
 
 .PHONY: trivy-fs-release ## 修正版のない脆弱性も含めて依存を検査（リリース昇格ゲート）
 trivy-fs-release:

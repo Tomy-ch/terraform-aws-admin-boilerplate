@@ -1240,6 +1240,15 @@ classes = ["trivy"]
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["trivy"]
 
+# ツールランナーのイメージを組んで走査する。ベースイメージ（Docker Hub と ghcr.io）、go_tools の段の apt
+# （deb.debian.org）と mise の道具、node_tools の段の apk、python_tools の段の lockfile の wheel の配布元。
+[job."image-scan.yaml:scan"]
+classes = ["trivy", "docker-hub"]
+extra = ["deb.debian.org", "cdn.alpinelinux.org", "files.pythonhosted.org"]
+
+[job."image-scan.yaml:upload"]
+classes = []
+
 [job."govulncheck.yaml:govulncheck"]
 classes = ["mise"]
 extra = [
