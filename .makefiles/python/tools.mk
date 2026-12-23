@@ -22,8 +22,10 @@ graphify:
 
 ## py-lock-check は lockfile の形と窓までしか見ない。配布物のハッシュの照合は、同期したときにだけ走る。
 ## キャッシュした層では同期が走らないので --no-cache で組む。
+## build の名前解決はホストの resolver を使う（--network=host）。CI の runner では build のコンテナの既定の resolver が
+## 名前を引けず、glibc の段の uv が wheel を取れずに落ちる。
 python-tools-image-check:
-	@docker build --no-cache --target python_tools -f docker/tools/Dockerfile -t python-tools-image-check .
+	@docker build --no-cache --network=host --target python_tools -f docker/tools/Dockerfile -t python-tools-image-check .
 
 ## Q は空白や $ を含みうるので、make にも sh -c の本文にも展開させず、環境から引数として渡す（versions.mk の BASE と同じ）。
 unexport Q
