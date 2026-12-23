@@ -314,7 +314,6 @@ func Test_grepBytes(t *testing.T) {
 	})
 }
 
-// gitRepo は、agentTree を git のリポジトリにし、git を打つ関数を返します。
 func gitRepo(t *testing.T, files map[string]string) (string, func(args ...string)) {
 	t.Helper()
 	root := agentTree(t, files)
@@ -348,7 +347,7 @@ func Test_gitIndexFiles(t *testing.T) {
 		assert.Empty(t, none, "index に無い経路は0件（呼び手が errAgentScanEmpty にする）")
 	})
 
-	// 消して index に残るファイルは commit に入りうる。作業ツリーから読むと開けずに落ちるか、中身の rtk を見落とす。
+	// 理由は indexReader の doc。
 	t.Run("作業ツリーから消えて index に残るファイルも、index の中身で返す", func(t *testing.T) {
 		t.Parallel()
 		root, git := gitRepo(t, map[string]string{".makefiles/b.mk": "x:\n\trtk ls\n"})
@@ -399,7 +398,6 @@ func Test_gitIndexFiles(t *testing.T) {
 	})
 }
 
-// Test_gitIndexFiles_外側のgit環境 は t.Setenv を使うので並行にしない。
 func Test_gitIndexFiles_外側のgit環境(t *testing.T) {
 	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の index を列挙して読む", func(t *testing.T) {
 		root, git := gitRepo(t, nil)
@@ -443,6 +441,15 @@ func Test_indexMise(t *testing.T) {
 			require.ErrorIs(t, err, errAgentScanIndex)
 		})
 	}
+
+	t.Run("実行の mode（100755）の mise.toml も読む", func(t *testing.T) {
+		t.Parallel()
+		got, err := indexMise("", func(string, string) ([]indexFile, error) {
+			return []indexFile{{path: miseFile, mode: modeExec, body: []byte(agentMise)}}, nil
+		})
+		require.NoError(t, err)
+		assert.Len(t, got, 1)
+	})
 
 	t.Run("読み手が失敗すればそのエラー", func(t *testing.T) {
 		t.Parallel()

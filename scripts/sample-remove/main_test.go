@@ -765,7 +765,6 @@ func Test_dropChecks(t *testing.T) {
 	})
 }
 
-// fixtureReleaseChecks は、manifest の検査（scan-check）を common_checks に、other-scan を other_checks に持つ宣言。
 const fixtureReleaseChecks = "{\n" +
 	"  \"common_checks\": [\n" +
 	"    \"a\",\n" +
@@ -816,7 +815,6 @@ func Test_dropReleaseChecks(t *testing.T) {
 			assert.Equal(t, map[string]string{"z": "理由"}, got.OtherChecks)
 		})
 
-		// sonarcloud のように、gate にはあっても usecase ごとの必須の検査に無い manifest の検査は外す対象が無い。
 		t.Run("どちらの欄にも無い manifest の検査だけなら、書かずに通す", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -872,16 +870,21 @@ func Test_dropReleaseChecks(t *testing.T) {
 			})
 		}
 
-		t.Run("欄のキーの字面が違い、書き直しの後に検査が残るなら、書かずに誤りにする", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeTree(t, root, map[string]string{releasecheckdecl.File: strings.Replace(fixtureReleaseChecks, "\"common_checks\"", "\"Common_Checks\"", 1)})
-			p := plan{writes: map[string]string{}}
-			err := dropReleaseChecks(root, []domain{{name: "x", checks: []string{"scan-check"}}}, &p)
-			require.ErrorIs(t, err, errStillListed)
-			assert.Empty(t, p.writes)
-			assert.Empty(t, p.droppedReleaseChecks)
-		})
+		for key, check := range map[string]string{"common_checks": "scan-check", "other_checks": "other-scan"} {
+			t.Run(key+" のキーの字面が違い、書き直しの後に検査が残るなら、書かずに誤りにする", func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				odd := strings.ToUpper(key[:1]) + key[1:]
+				body := strings.Replace(fixtureReleaseChecks, "\""+key+"\"", "\""+odd+"\"", 1)
+				require.NotEqual(t, fixtureReleaseChecks, body)
+				writeTree(t, root, map[string]string{releasecheckdecl.File: body})
+				p := plan{writes: map[string]string{}}
+				err := dropReleaseChecks(root, []domain{{name: "x", checks: []string{check}}}, &p)
+				require.ErrorIs(t, err, errStillListed)
+				assert.Empty(t, p.writes)
+				assert.Empty(t, p.droppedReleaseChecks)
+			})
+		}
 
 		// common_checks を空にすると、release-checks-lint が何も照らさない宣言になる。
 		t.Run("外すと common_checks が空になるなら、書かずに誤りにする", func(t *testing.T) {
