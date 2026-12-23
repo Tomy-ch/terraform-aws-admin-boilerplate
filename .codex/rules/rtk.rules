@@ -1,0 +1,9 @@
+# rtk（シェルの出力を縮めて読む補助）の、行を落とすサブコマンドと、任意のコマンドを包む入口。使ってよい形は
+# AGENTS.md の *使うコマンド* が持つ。
+
+prefix_rule(
+    pattern = ["rtk", ["run", "read", "log", "grep", "init", "summary", "smart"]],
+    decision = "forbidden",
+    justification = "rtk は探索の補助（git diff・git status・git log・ls・find）にだけ使う。行を落とすものと、任意のコマンドを包む入口は使わない（AGENTS.md 使うコマンド）",
+    match = [["rtk", "run", "x"], ["rtk", "read", "f"], ["rtk", "log"], ["rtk", "grep", "x"], ["rtk", "init", "-g"], ["rtk", "summary", "x"], ["rtk", "smart", "x"]],
+)
