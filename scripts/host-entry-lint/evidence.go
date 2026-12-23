@@ -60,15 +60,18 @@ var ciVars = []string{"BASE_SHA", "HEAD_SHA", "MERGE_SHA", "NEEDS"}
 // ciOutputs は、runner が作業木の外に置く出力のファイルの環境変数。
 var ciOutputs = []string{"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_ENV", "GITHUB_PATH"}
 
-// ciRefRe は、呼び出しの字面の、シェルの環境変数の参照 `$${NAME…}`。
-var ciRefRe = regexp.MustCompile(`\$\$\{([A-Z_][A-Z0-9_]*)`)
+// ciRefRe は、呼び出しの字面の、シェルの環境変数の参照 `$${NAME…}`。名前はシェルの変数名として丸ごと取り出す。
+var ciRefRe = regexp.MustCompile(`\$\$\{([A-Za-z_][A-Za-z0-9_]*)`)
 
-// envReaders は、環境変数の名前を引数に取る読み出しの関数の名前。
-var envReaders = []string{"Getenv", "LookupEnv", "getenv"}
+// osEnvReaders は、環境変数の名前を引数に取る os の関数。injectedEnvReader は、道具が os.Getenv を注入する引数の名前。
+var (
+	osEnvReaders      = []string{"Getenv", "LookupEnv"}
+	injectedEnvReader = "getenv"
+)
 
 // ciInput と ciOutput は、名前が runner の入力の環境変数か、出力のファイルの環境変数かを返します。
 func ciInput(name string) bool {
-	return slices.Contains(ciVars, name) || strings.HasPrefix(name, "GITHUB_")
+	return slices.Contains(ciVars, name) || strings.HasPrefix(name, "GITHUB_") && !ciOutput(name)
 }
 func ciOutput(name string) bool { return slices.Contains(ciOutputs, name) }
 
@@ -220,13 +223,15 @@ func constValue(e ast.Expr, consts map[string]string) (string, bool) {
 	return v, ok
 }
 
-// envReader は、呼び出しの関数が環境変数の読み出し（envReaders の名前）かを返します。
+// envReader は、呼び出しの関数が環境変数の読み出し（os の関数か、注入した getenv）かを返します。別の型の同名のメソッドは
+// 数えない。
 func envReader(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
-		return slices.Contains(envReaders, f.Name)
+		return f.Name == injectedEnvReader
 	case *ast.SelectorExpr:
-		return slices.Contains(envReaders, f.Sel.Name)
+		id, ok := f.X.(*ast.Ident)
+		return ok && id.Name == "os" && slices.Contains(osEnvReaders, f.Sel.Name)
 	}
 	return false
 }

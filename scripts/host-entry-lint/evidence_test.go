@@ -100,6 +100,11 @@ func Test_usesCI(t *testing.T) {
 	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHA:-}" --out "$${GITHUB_OUTPUT:-}")`, facts{}))
 	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,line --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")`, facts{}))
 	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHA:-}")`, facts{}), "入力だけで出力のファイルを使わない")
+	for _, out := range ciOutputs {
+		assert.False(t, usesCI("$(call RUN_SCRIPT_HOST,x,a \"$${"+out+"}\")", facts{}), out+" だけは入力でない")
+		assert.False(t, usesCI("", facts{envReads: []string{out}}), out+" だけは入力でない")
+	}
+	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a "$${BASE_SHA}" "$${GITHUB_OUTPUT_X}")`, facts{}), "名前の途中までの一致は出力でない")
 	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a "$(GITHUB_OUTPUT)")`, facts{}), "make の変数は runner の環境変数の参照でない")
 	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,check)`, facts{envReads: []string{"MERGE_SHA", "GITHUB_STEP_SUMMARY"}}))
 	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,check)`, facts{callArgs: []string{"GITHUB_OUTPUT", "BASE_SHA"}}), "環境の読み出しでない呼び出しの引数は数えない")
@@ -123,11 +128,20 @@ func Test_constValue(t *testing.T) {
 
 func Test_envReader(t *testing.T) {
 	t.Parallel()
-	for src, want := range map[string]bool{"os.Getenv": true, "os.LookupEnv": true, "getenv": true, "fmt.Println": false, "f()": false} {
+	for src, want := range map[string]bool{"os.Getenv": true, "os.LookupEnv": true, "getenv": true, "cfg.Getenv": false, "fmt.Println": false, "f()": false} {
 		e, err := parser.ParseExpr(src)
 		require.NoError(t, err)
 		assert.Equal(t, want, envReader(e), src)
 	}
+	t.Run("collect は環境の読み出しの第1引数だけを数え、別の型の同名のメソッドは数えない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		src := "package main\nimport \"os\"\ntype c struct{}\nfunc (c) Getenv(string, string) string { return \"\" }\nfunc f(getenv func(string) string) {\n\t_ = os.Getenv(\"NEEDS\")\n\t_ = getenv(\"GITHUB_OUTPUT\")\n\t_ = c{}.Getenv(\"BASE_SHA\", \"GITHUB_STEP_SUMMARY\")\n}\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o600))
+		fa, err := collect([]pkgFiles{{Dir: dir, Files: []string{"a.go"}}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"NEEDS", "GITHUB_OUTPUT"}, fa.envReads)
+	})
 }
 
 func Test_ciInput(t *testing.T) {
@@ -135,6 +149,7 @@ func Test_ciInput(t *testing.T) {
 	assert.True(t, ciInput("NEEDS"))
 	assert.True(t, ciInput("GITHUB_REF"))
 	assert.False(t, ciInput("HOME"))
+	assert.False(t, ciInput("GITHUB_OUTPUT"), "出力のファイルは入力に数えない")
 }
 
 func Test_ciOutput(t *testing.T) {

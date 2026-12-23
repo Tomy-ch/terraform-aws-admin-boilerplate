@@ -41,9 +41,37 @@ var (
 // hookFile は、git の hook の設定。agent-hook の区分の証拠は、印の入口をここが make で呼ぶこと。
 const hookFile = ".lefthook.yaml"
 
-// hookMakeRe は、hook の run の先頭の make の起動と、その最初の target。recipe を走らせない option（-n など）を読み飛ばさない
-// よう、許す option は -s だけにする。
-var hookMakeRe = regexp.MustCompile(`^\s*make(?:\s+-s)*\s+([a-z0-9][a-z0-9-]*)(?:\s|$)`)
+// hookTargetRe と hookVarRe は、hook の run の make の target と、target の後ろに許す変数の代入。
+var (
+	hookTargetRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	hookVarRe    = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*=[^-\s]\S*$`)
+)
+
+// hookMakeTarget は、hook の run が make で1つの target の recipe を走らせるなら、その target を返します。run の最初の
+// シェルの区切り（リダイレクトを含む）の前を読み、make の option は target の前の -s だけ、target の後ろは変数の代入だけを
+// 許す（-n などの recipe を走らせない option を読み飛ばさない）。
+func hookMakeTarget(run string) (string, bool) {
+	if i := strings.IndexAny(run, ">;|&<"); i >= 0 {
+		run = run[:i]
+	}
+	f := strings.Fields(run)
+	if len(f) < 2 || f[0] != "make" {
+		return "", false
+	}
+	i := 1
+	for i < len(f) && f[i] == "-s" {
+		i++
+	}
+	if i >= len(f) || !hookTargetRe.MatchString(f[i]) {
+		return "", false
+	}
+	for _, a := range f[i+1:] {
+		if !hookVarRe.MatchString(a) {
+			return "", false
+		}
+	}
+	return f[i], true
+}
 
 func main() {
 	log.SetFlags(0)
@@ -211,15 +239,15 @@ func hookTargets(root string) ([]string, error) {
 	var out []string
 	for _, h := range cfg {
 		for _, cmd := range h.Commands {
-			if slices.ContainsFunc([]string{"glob", "files", "skip", "only"}, func(k string) bool { _, ok := cmd[k]; return ok }) {
-				continue
-			}
 			run, ok := cmd["run"].(string)
 			if !ok {
 				return nil, xerrors.Wrapf(errHooks, "%s の run が文字列でない command があります", hookFile)
 			}
-			if m := hookMakeRe.FindStringSubmatch(run); m != nil {
-				out = append(out, m[1])
+			if slices.ContainsFunc([]string{"glob", "files", "skip", "only"}, func(k string) bool { _, ok := cmd[k]; return ok }) {
+				continue
+			}
+			if t, ok := hookMakeTarget(run); ok {
+				out = append(out, t)
 			}
 		}
 	}

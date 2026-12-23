@@ -33,7 +33,7 @@ var (
 	defineRe      = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*define[ \t]+(\S+)`)
 	endefRe       = regexp.MustCompile(`^endef(?:[ \t#]|$)`)
 	// assignRe は、変数の代入の行。左辺がホストの前置きそのものなら、前置きの定義であって呼び出しではない。
-	assignRe = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*([A-Za-z0-9_.]+)[ \t]*(?:\?|\+|::?|!)?=`)
+	assignRe = regexp.MustCompile(`^(?:(?:export|override|private|unexport)[ \t]+)*([A-Za-z0-9_.]+)[ \t]*(?:\?|\+|::?|!)?=`)
 )
 
 var (
@@ -131,7 +131,11 @@ func scanFile(f makedecl.File) (fileScan, error) {
 			if recipe && define == "" {
 				targets = slices.Clone(rule)
 			}
-			fs.calls = append(fs.calls, call{File: f.Name, Line: l.No, Prefix: prefix, Tool: tool, text: callSpan(l.Text, idx[0], prefix), owner: owner, targets: targets})
+			span, err := callSpan(l.Text, idx[0], prefix)
+			if err != nil {
+				return fileScan{}, xerrors.Wrapf(err, "%s:%d", f.Name, l.No)
+			}
+			fs.calls = append(fs.calls, call{File: f.Name, Line: l.No, Prefix: prefix, Tool: tool, text: span, owner: owner, targets: targets})
 		}
 	}
 	return fs, nil
@@ -158,28 +162,45 @@ func reservedDef(trimmed string) (string, bool, bool) {
 }
 
 // callSpan は、text の start から始まる前置き prefix の呼び出しの字面を返します。_ARGS の前置きは引数を後ろに続けるので、
-// 行の残りをシェルのコメント（空白の後の #）の前まで返す。ほかは、括弧の対応で閉じる `$(call …)` までを返す。
-func callSpan(text string, start int, prefix string) string {
+// 行の残りのうち、引用の外のシェルの区切り（`;`・`|`・`&`）か空白の後の `#` の前までを返す。ほかは、括弧の対応で閉じる
+// `$(call …)` までを返す。引用か括弧が閉じなければ errShape です。
+func callSpan(text string, start int, prefix string) (string, error) {
 	rest := text[start:]
-	if strings.HasSuffix(prefix, "_ARGS") {
-		if i := strings.Index(rest, " #"); i >= 0 {
-			rest = rest[:i]
-		}
-		return rest
-	}
-	depth := 0
-	for i := 0; i < len(rest); i++ {
-		switch rest[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return rest[:i+1]
+	if !strings.HasSuffix(prefix, "_ARGS") {
+		depth := 0
+		for i := 0; i < len(rest); i++ {
+			switch rest[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					return rest[:i+1], nil
+				}
 			}
 		}
+		return "", xerrors.Wrap(errShape, "前置きの呼び出しの括弧が閉じていません")
 	}
-	return rest
+	var quote byte
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == ';' || c == '|' || c == '&':
+			return rest[:i], nil
+		case c == '#' && i > 0 && (rest[i-1] == ' ' || rest[i-1] == '\t'):
+			return rest[:i], nil
+		}
+	}
+	if quote != 0 {
+		return "", xerrors.Wrap(errShape, "前置きの引数の引用が閉じていません")
+	}
+	return rest, nil
 }
 
 // ownerOf は、行の持ち主を返し、規則と define の状態を進めます。直上の塊の印に、その持ち主を足す。

@@ -197,6 +197,7 @@ func Test_reservedDef(t *testing.T) {
 		"override RUN_SCRIPT_HOST := x":              {true, true},
 		"define RUN_SCRIPT":                          {true, false},
 		"x: RUN_SCRIPT = $(call A,b)":                {true, false},
+		"x: private RUN_SCRIPT = y":                  {true, false},
 		"NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,n)": {false, false},
 		"x: y": {false, false},
 	} {
@@ -207,8 +208,22 @@ func Test_reservedDef(t *testing.T) {
 
 func Test_callSpan(t *testing.T) {
 	t.Parallel()
-	text := "\t@$(call RUN_SCRIPT_HOST,t,a \"$(X)\") # $${GITHUB_OUTPUT}"
-	assert.Equal(t, "$(call RUN_SCRIPT_HOST,t,a \"$(X)\")", callSpan(text, 2, "RUN_SCRIPT_HOST"), "閉じ括弧の後ろのコメントを含めない")
-	text = "\t@$(call RUN_SCRIPT_HOST_ARGS,t) a \"$${BASE_SHA}\" # $${GITHUB_OUTPUT}"
-	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a \"$${BASE_SHA}\"", callSpan(text, 2, "RUN_SCRIPT_HOST_ARGS"), "_ARGS は行の残りをコメントの前まで")
+	got := func(text, prefix string) string {
+		t.Helper()
+		v, err := callSpan(text, 2, prefix)
+		require.NoError(t, err)
+		return v
+	}
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST,t,a \"$(X)\")", got("\t@$(call RUN_SCRIPT_HOST,t,a \"$(X)\") # $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST"), "閉じ括弧の後ろを含めない")
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a \"$${BASE_SHA}\" ", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) a \"$${BASE_SHA}\" #c $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"))
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a\t", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) a\t# $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"), "tab の後の # もコメント")
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a ", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) a && echo $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"), "別のコマンドを含めない")
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) -m \"a # b; c\" -o x", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) -m \"a # b; c\" -o x", "RUN_SCRIPT_HOST_ARGS"), "引用の中の区切りで切らない")
+	for _, bad := range []struct{ text, prefix string }{
+		{"\t@$(call RUN_SCRIPT_HOST,t,a", "RUN_SCRIPT_HOST"},
+		{"\t@$(call RUN_SCRIPT_HOST_ARGS,t) \"a", "RUN_SCRIPT_HOST_ARGS"},
+	} {
+		_, err := callSpan(bad.text, 2, bad.prefix)
+		require.ErrorIs(t, err, errShape, bad.text)
+	}
 }

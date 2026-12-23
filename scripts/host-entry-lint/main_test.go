@@ -216,6 +216,10 @@ func Test_hookTargets(t *testing.T) {
 		writeTree(t, root, map[string]string{hookFile: "post-commit:\n  commands:\n    a:\n      run: [make, mark]\n"})
 		_, err = hookTargets(root)
 		require.ErrorIs(t, err, errHooks, "run が文字列でなければ読めない")
+		root = t.TempDir()
+		writeTree(t, root, map[string]string{hookFile: "pre-commit:\n  commands:\n    a:\n      glob: '*.go'\n      run: [make, mark]\n"})
+		_, err = hookTargets(root)
+		require.ErrorIs(t, err, errHooks, "条件つきでも run が文字列でなければ読めない")
 	})
 }
 
@@ -253,4 +257,23 @@ func Test_listDeps(t *testing.T) {
 		_, err := listDeps(dir, "no-such-tool")
 		require.Error(t, err)
 	})
+}
+
+func Test_hookMakeTarget(t *testing.T) {
+	t.Parallel()
+	for run, want := range map[string]string{
+		"make -s closed-loop-mark NAME=commitAt >/dev/null 2>&1 || true": "closed-loop-mark",
+		"make lint":                   "lint",
+		"make -s closed-loop-mark -n": "",
+		"make -n closed-loop-mark":    "",
+		"make mark.extra":             "",
+		"make mark NAME=-x":           "",
+		"echo make mark":              "",
+		"make":                        "",
+		"make -s a b":                 "",
+	} {
+		got, ok := hookMakeTarget(run)
+		assert.Equal(t, want, got, run)
+		assert.Equal(t, want != "", ok, run)
+	}
 }
