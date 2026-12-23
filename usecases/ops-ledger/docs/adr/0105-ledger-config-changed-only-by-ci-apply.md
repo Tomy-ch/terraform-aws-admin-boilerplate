@@ -1,6 +1,6 @@
 # ADR-0105: 記録の Bucket・鍵・配送は、log-archive の CI の apply の role の外から変えさせない
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 - Scope: ops-ledger
 - Related: ops-ledger/ADR-0102 (ledger-bucket-policy), ops-ledger/ADR-0201 (ledger-key), audit-evidence/ADR-0105 (vault-config-changed-only-by-ci-apply), organization-baseline/ADR-0101 (organizational-units-and-policies), repository-wide/ADR-0606 (out-of-band-aws-operations)
