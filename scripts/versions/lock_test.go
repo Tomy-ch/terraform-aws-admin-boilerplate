@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -331,7 +333,7 @@ func Test_writeLock(t *testing.T) {
 		require.NoError(t, err)
 		unlock, err := lockExclusive(abs)
 		require.NoError(t, err)
-		t.Cleanup(unlock)
+		t.Cleanup(func() { assert.NoError(t, unlock()) })
 		f := tooltest.New(t)
 
 		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockBusy)
@@ -422,19 +424,68 @@ func Test_unchanged(t *testing.T) {
 
 func Test_lockExclusive(t *testing.T) {
 	t.Parallel()
-	p := filepath.Join(t.TempDir(), "a.lock")
 
-	unlock, err := lockExclusive(p)
-	require.NoError(t, err)
-	_, err = lockExclusive(p)
-	require.ErrorIs(t, err, errLockBusy, "持っている間は取れない")
-	unlock()
-	again, err := lockExclusive(p)
-	require.NoError(t, err, "外したら取れる")
-	again()
+	t.Run("持っている間は取れず、外したら取れる", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "a.lock")
 
-	_, err = lockExclusive(filepath.Join(t.TempDir(), "none", "a.lock"))
-	require.ErrorIs(t, err, os.ErrNotExist)
+		unlock, err := lockExclusive(p)
+		require.NoError(t, err)
+		_, err = lockExclusive(p)
+		require.ErrorIs(t, err, errLockBusy, "持っている間は取れない")
+		require.NoError(t, unlock())
+		again, err := lockExclusive(p)
+		require.NoError(t, err, "外したら取れる")
+		require.NoError(t, again())
+	})
+
+	t.Run("並列に子プロセスを起動していても、外した直後に取れる", func(t *testing.T) {
+		t.Parallel()
+		// fork から exec までの間、子は排他を取った fd の写しを持つ。Close だけで外すと、その間は排他が残る。
+		p := filepath.Join(t.TempDir(), "a.lock")
+		ctx, cancel := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				for ctx.Err() == nil {
+					_ = exec.CommandContext(ctx, "true").Run()
+				}
+			})
+		}
+		t.Cleanup(func() {
+			cancel()
+			wg.Wait()
+		})
+
+		for range 2000 {
+			unlock, err := lockExclusive(p)
+			require.NoError(t, err)
+			require.NoError(t, unlock())
+			again, err := lockExclusive(p)
+			require.NoError(t, err, "外した直後に取れる")
+			require.NoError(t, again())
+		}
+	})
+
+	t.Run("外すのに失敗すれば、エラーを返す", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "a.lock")
+		unlock, err := lockExclusive(p)
+		require.NoError(t, err)
+		require.NoError(t, unlock())
+
+		err = unlock()
+
+		require.ErrorIs(t, err, syscall.EBADF, "閉じた fd への LOCK_UN の失敗を返す")
+		assert.Contains(t, err.Error(), p)
+	})
+
+	t.Run("置き場のディレクトリが無ければ落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := lockExclusive(filepath.Join(t.TempDir(), "none", "a.lock"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
 }
 
 func Test_copyFile(t *testing.T) {
