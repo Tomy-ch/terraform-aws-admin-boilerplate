@@ -388,7 +388,8 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 	}
 
 	// walk は alias の先を参照のたびに展開する（所見に参照元の key の経路を載せるため）。共有の
-	// anchor が重なると展開が node の数に対して指数的に増えるので、上限を超えたら読めない入力にする。
+	// anchor が重なると展開が node の数に対して指数的に増えるので、たどった node が上限を超えたら
+	// その場で走査をやめ、読めない入力にする。
 	visits := 0
 	var walk func(n *yaml.Node, keys []string)
 	walk = func(n *yaml.Node, keys []string) {
@@ -399,7 +400,7 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 		case yaml.AliasNode:
 			walk(n.Alias, keys)
 		case yaml.MappingNode:
-			for i := 0; i+1 < len(n.Content); i += 2 {
+			for i := 0; i+1 < len(n.Content) && visits <= maxWalkVisits; i += 2 {
 				k, v := n.Content[i], n.Content[i+1]
 				if k.Tag == "!!merge" {
 					add(k.Line, "%s にマージキー（<<）があります。継承した欄を読まないので、展開して書いてください", strings.Join(keys, "."))
@@ -414,6 +415,9 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 			}
 		case yaml.SequenceNode:
 			for _, c := range n.Content {
+				if visits > maxWalkVisits {
+					return
+				}
 				walk(c, keys)
 			}
 		case yaml.ScalarNode:
@@ -428,7 +432,7 @@ func judgeCompose(path string, raw []byte) ([]lintreport.Finding, error) {
 	}
 	walk(root, nil)
 	if visits > maxWalkVisits {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: alias の展開が %d node を超えました。共有の anchor の重なりを展開して書いてください", path, maxWalkVisits)
+		return nil, xerrors.Wrapf(errUnreadable, "%s: 走査した node が上限の %d を超えました（共有の anchor の重なりが alias の展開を増やす形など）", path, maxWalkVisits)
 	}
 
 	lintreport.Sort(findings)
