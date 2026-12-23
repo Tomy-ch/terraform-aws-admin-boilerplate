@@ -49,7 +49,11 @@ var (
 	keyARN           = regexp.MustCompile(`^arn:(aws[a-z-]*):kms:([a-z0-9-]+):([0-9]{12}):key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	declKey          = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	declModule       = regexp.MustCompile(`^module\.state_backend_[a-z0-9_]+\.$`)
-	declName         = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	// declRootModule・declKeyAddress は、state_backend.module（区切りの . で終わる module の接頭辞）と、その下の state の鍵の
+	// 相対 address の形。module の途中で切れた接頭辞を、state_key の前方一致だけで通さない。
+	declRootModule = regexp.MustCompile(`^(module\.[a-z0-9_]+\.)+$`)
+	declKeyAddress = regexp.MustCompile(`^(module\.[a-z0-9_]+\.)*aws_kms_key\.[a-z0-9_]+$`)
+	declName       = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 	errIdentityDecl     = xerrors.New("❌ decl.json の回復の対象の宣言を読めません")
 	errIdentityOutside  = xerrors.New("❌ 回復の対象として宣言されていない taint が state にあります。state を変えずに止めます（所有者に返す）")
@@ -123,7 +127,7 @@ func identityDeclared(raw []byte) (map[string]declaredTarget, error) {
 		declared[fmt.Sprintf(permissionSetFormat, ir.PermissionSet, k)] = declaredTarget{kind: identityKindPermissionSet, label: "permission set " + k}
 	}
 	stateKey, okState := strings.CutPrefix(sb.StateKey, sb.Module)
-	if sb.Module == "" || !okState || stateKey == "" {
+	if !declRootModule.MatchString(sb.Module) || !okState || !declKeyAddress.MatchString(stateKey) {
 		return nil, xerrors.Wrap(errIdentityDecl, "state_backend の鍵の address が module の下にありません")
 	}
 	// admin-identity のキーの省略は立ち上げの中のメンバーが無いことで、instances の欠落・空と、キーがあって空の配列は

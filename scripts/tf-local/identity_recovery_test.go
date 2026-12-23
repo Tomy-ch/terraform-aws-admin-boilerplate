@@ -189,7 +189,10 @@ func Test_identityDeclared(t *testing.T) {
 			"instance の env が空": func(pp map[string]any) {
 				sb(pp)["instances"] = map[string]any{identityRecoveryRoot: []any{map[string]any{"name": "dev", "env": "", "state_backend": "module.state_backend_dev."}}}
 			},
-			"state_key が module の下に無い": func(pp map[string]any) { sb(pp)["state_key"] = "module.other.aws_kms_key.this" },
+			"state_key が module の下に無い":    func(pp map[string]any) { sb(pp)["state_key"] = "module.other.aws_kms_key.this" },
+			"module が module 名の途中で切れている":  func(pp map[string]any) { sb(pp)["module"] = "module.state_backend.module.k" },
+			"module が区切りの . で終わらない":       func(pp map[string]any) { sb(pp)["module"] = "module.state_backend" },
+			"state_key が aws_kms_key でない": func(pp map[string]any) { sb(pp)["state_key"] = "module.state_backend.module.kms.aws_kms_alias.this" },
 			"instance の接頭辞の形が不正": func(pp map[string]any) {
 				sb(pp)["instances"] = map[string]any{identityRecoveryRoot: []any{map[string]any{"name": "dev", "state_backend": "module.x."}}}
 			},
