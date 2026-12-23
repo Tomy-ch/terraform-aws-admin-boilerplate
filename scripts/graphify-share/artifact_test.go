@@ -390,6 +390,17 @@ func Test_place(t *testing.T) {
 		require.ErrorIs(t, place(staged(t, parent), target), errStale)
 	})
 
+	t.Run("正しい cache があっても、知識グラフが違う置き場は使わずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		target := filepath.Join(parent, "7")
+		require.NoError(t, writeShared(target, []byte(`{"nodes":[{"id":"other"}]}`), validMeta))
+		require.NoError(t, os.Mkdir(filepath.Join(target, queryCacheDir), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(target, queryCacheDir, "last_query_stamp"), []byte("1"), 0o600))
+		require.ErrorIs(t, place(staged(t, parent), target), errStale)
+	})
+
 	t.Run("同じ成果物でも cache が通常のファイルなら使わずに落とす", func(t *testing.T) {
 		t.Parallel()
 
@@ -737,7 +748,7 @@ func Test_checkOutPath(t *testing.T) {
 		})
 	}
 
-	for _, bad := range []string{"../publish", "a/../publish", "a/./publish", "publish/.", "publish/.."} {
+	for _, bad := range []string{"../publish", "a/../publish", "a/./publish", "publish/.", "publish/..", ".", ".."} {
 		t.Run(bad+" は落とす", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, checkOutPath(filepath.FromSlash(bad)), errOutPath)
@@ -761,6 +772,16 @@ func Test_onlyRegularFiles(t *testing.T) {
 
 		dir := t.TempDir()
 		require.NoError(t, os.Mkdir(filepath.Join(dir, "d"), 0o750))
+		require.ErrorIs(t, onlyRegularFiles(dir), errExtraFiles)
+	})
+
+	t.Run("通常のファイルを指す symlink があれば落とす", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		target := filepath.Join(t.TempDir(), "f")
+		require.NoError(t, os.WriteFile(target, []byte("x"), 0o600))
+		require.NoError(t, os.Symlink(target, filepath.Join(dir, "last_query_stamp")))
 		require.ErrorIs(t, onlyRegularFiles(dir), errExtraFiles)
 	})
 

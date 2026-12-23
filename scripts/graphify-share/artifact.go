@@ -28,7 +28,7 @@ var (
 	errBadMetadata = xerrors.New("❌ metadata.json が共有グラフのメタデータの形ではありません")
 	errNoPin       = xerrors.New("❌ graphify の要求の行が見つかりません")
 	errExtraFiles  = xerrors.New("❌ 共有グラフの artifact が graph.json と metadata.json の2つのファイルではありません")
-	errOutPath     = xerrors.New("❌ 公開の出力先に . か .. の要素があります（先頭の ./ を除く）。一時ディレクトリと出力先を同じ親に置けないので、解いたパスを渡してください")
+	errOutPath     = xerrors.New("❌ 公開の出力先が . か、. か .. の要素を持ちます（先頭の ./ を除く）。一時ディレクトリと出力先を同じ親に置けないので、解いたパスを渡してください")
 	errOutNotDir   = xerrors.New("❌ 公開の出力先がディレクトリではありません（symlink かファイル）")
 	errOutNotEmpty = xerrors.New("❌ 公開の出力先に中身があります。前回の出力を消してから走らせ直してください")
 	errStale       = xerrors.New("❌ 置き場に、取得したものと違う中身があります。そのディレクトリを消してから取り直してください")
@@ -171,11 +171,12 @@ func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) (err 
 	return nil
 }
 
-// checkOutPath は、公開の出力先 dir が、先頭のほかに . と .. の要素を持たないかを確かめます。一時ディレクトリを置く
+// checkOutPath は、公開の出力先 dir が、先頭の ./ のほかに . と .. の要素を持たず、. そのものでもないかを確かめます。一時ディレクトリを置く
 // 親は文字列として dir から決めるので、symlink を辿った先と食い違う要素を拒む。
 func checkOutPath(dir string) error {
-	for i, elem := range strings.Split(filepath.ToSlash(dir), "/") {
-		if elem == ".." || (elem == "." && i > 0) {
+	elems := strings.Split(filepath.ToSlash(dir), "/")
+	for i, elem := range elems {
+		if elem == ".." || (elem == "." && (i > 0 || len(elems) == 1)) {
 			return xerrors.Wrapf(errOutPath, "%s", dir)
 		}
 	}
