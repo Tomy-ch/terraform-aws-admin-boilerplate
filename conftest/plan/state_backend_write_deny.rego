@@ -1103,11 +1103,15 @@ output_docs_of[[ikey(i), kind]] := {r |
 }
 
 # Bucket と同じ plan で作る Bucket Policy の文書は、Bucket の ARN を持つので plan で決まらない（PLAN-SVB-00 の creating_policy と
-# 同じ扱い）。その plan では文書を読まずに通し、文書が決まる plan で見る。Policy と Bucket の作成は同じ plan のファイルに在るものに限る。
-output_policy_pending(i, kind) if {
+# 同じ扱い）。その plan では文書を読まずに通し、文書が決まる plan で見る。免除は Bucket Policy の変更ごとに判定し、Bucket の作成は
+# 同じ plan のファイルに在るものに限る。
+output_policy_changes(i, kind) := {c |
 	some c in lib.changes
 	c.rc.address == at(output_specs[kind].policy, i)
 	lib.in_root(c.path, i)
+}
+
+output_policy_pending(i, kind, c) if {
 	object.get(object.get(c.rc.change, "after_unknown", {}), "policy", false) == true
 	some b in lib.changes
 	b.path == c.path
@@ -1180,12 +1184,26 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SBW-00] %s%s の出力の Bucket %q が入力にありません。address が変わったなら data.policy_plan.%s を直してください", [lib.instance_tag(i), kind, at(spec.bucket, i), spec.bucket_decl])
 }
 
+output_policy_readable_at(i, kind, path) if {
+	some r in output_docs(i, kind)
+	r.document.path == path
+}
+
 deny contains msg if {
 	some i in lib.instances
 	some kind, spec in output_specs
 	spec.policy != ""
-	count(output_docs(i, kind)) == 0
-	not output_policy_pending(i, kind)
+	count(output_policy_changes(i, kind)) == 0
+	msg := sprintf("[PLAN-SBW-00] %s%s の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません。address が変わったなら data.policy_plan.%s を直してください", [lib.instance_tag(i), kind, at(spec.policy, i), spec.policy_decl])
+}
+
+deny contains msg if {
+	some i in lib.instances
+	some kind, spec in output_specs
+	spec.policy != ""
+	some c in output_policy_changes(i, kind)
+	not output_policy_readable_at(i, kind, c.path)
+	not output_policy_pending(i, kind, c)
 	msg := sprintf("[PLAN-SBW-00] %s%s の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません。address が変わったなら data.policy_plan.%s を直してください", [lib.instance_tag(i), kind, at(spec.policy, i), spec.policy_decl])
 }
 

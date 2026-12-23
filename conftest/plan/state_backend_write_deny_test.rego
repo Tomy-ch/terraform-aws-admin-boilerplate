@@ -1675,6 +1675,22 @@ test_violation_member_creating_output_exceptions_admin_role if {
 	fixture.has(sprintf("[PLAN-SBW-12] admin-identity の instance security: plan の出力の Bucket の Bucket Policy %q の書き込みの拒否の例外に、書き手の role でない %s があります", [member_plan_output_policy, plan_arn]), member_messages(rcs, [creating_security]))
 }
 
+# 名前から組んだメンバーの出力の Bucket の ARN で照らす。Resource が正規の instance の Bucket なら、書き込みの拒否の文は0件になる。
+test_violation_member_creating_output_resource_admin_bucket if {
+	base := input_outputs(valid_statements, valid_key_statements, role_policies, out_replace(plan_output_statements, 1, out_others("ADMIN_PB", [ai, plan_arn])), apply_output_statements)
+	rcs := [creating_readable_rc(rc) | some rc in member_with(array.concat(base[0].contents.resource_changes, base[1].contents.resource_changes), {"ADMIN_PB": pb})]
+	fixture.has(sprintf("[PLAN-SBW-12] admin-identity の instance security: plan の出力の Bucket の Bucket Policy %q に、object の書き込みを書き手の role", [member_plan_output_policy]), member_messages(rcs, [creating_security]))
+}
+
+# 同じ address の Bucket Policy が2つの plan のファイルに在るとき、免除は変更ごとに判定する。一方の決まらない文書が、
+# もう一方の決まって読めない文書を免除しない。
+test_violation_output_policy_broken_beside_pending if {
+	base := pending_policy(input_with(valid_statements, valid_key_statements), 6)
+	broken := json.patch(fixture.doc("aws_s3_bucket_policy", plan_output_policy, "policy", {"Statement": []}), [{"op": "replace", "path": "/change/after/policy", "value": "{"}])
+	inp := json.patch(base, [{"op": "add", "path": "/0/contents/resource_changes/-", "value": broken}])
+	fixture.has(sprintf("[PLAN-SBW-00] plan の出力の Bucket の Bucket Policy %q が入力に無いか、文書として読めません", [plan_output_policy]), messages_for(inp, decl))
+}
+
 # 作らない Bucket の ARN は名前から補わない。
 test_violation_output_bucket_arn_missing_without_create if {
 	inp := json.patch(input_with(valid_statements, valid_key_statements), [
