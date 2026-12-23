@@ -102,6 +102,28 @@ func Test_run(t *testing.T) {
 			assert.NotContains(t, out.String(), "✅ runner-token-lint")
 		})
 
+		// 不在だけでなく、在るのに読めない（ディレクトリ）ものも番兵で返す。読み取りの誤りを
+		// 不在の時だけ拾う退行を落とす。
+		t.Run("runner.mk のパスがディレクトリなら、番兵で返す", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+
+			err := run([]string{"-runner", t.TempDir(), "-compose", writeFile(t, "c.yaml", goodCompose)}, &out)
+
+			require.ErrorIs(t, err, errUnreadable)
+			assert.NotContains(t, out.String(), "✅ runner-token-lint")
+		})
+
+		t.Run("compose のパスがディレクトリなら、番兵で返す", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+
+			err := run([]string{"-runner", writeFile(t, "runner.mk", goodRunner), "-compose", t.TempDir()}, &out)
+
+			require.ErrorIs(t, err, errUnreadable)
+			assert.NotContains(t, out.String(), "✅ runner-token-lint")
+		})
+
 		t.Run("compose が YAML として読めなければ、番兵で返す", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
@@ -133,14 +155,17 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), ":9  RUN_SCRIPT_HOST_GITHUB: 道具のビルドが unset の subshell の中にありません")
 		})
 
-		t.Run("compose の違反も、runner.mk の違反と同じ報告に載せる", func(t *testing.T) {
+		t.Run("runner.mk と compose の両方の違反を、同じ報告に載せる", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
+			runner := goodRunner + "LEAK = GH_TOKEN=x\n"
 			compose := strings.Replace(goodCompose, "HOME: /tmp", "HOME: /tmp\n      GH_TOKEN: x", 1)
 
-			err := run([]string{"-runner", writeFile(t, "runner.mk", goodRunner), "-compose", writeFile(t, "c.yaml", compose)}, &out)
+			err := run([]string{"-runner", writeFile(t, "runner.mk", runner), "-compose", writeFile(t, "c.yaml", compose)}, &out)
 
 			require.ErrorIs(t, err, errFindings)
+			assert.Contains(t, out.String(), "❌ runner-token-lint: 2 件")
+			assert.Contains(t, out.String(), ":15  LEAK は GitHub 用の前置きではないのに")
 			assert.Contains(t, out.String(), ":9  services.go_tool_runner.environment の key GH_TOKEN が token の変数です")
 		})
 
@@ -162,7 +187,7 @@ func Test_readDefs(t *testing.T) {
 	t.Run("行の継続をつなぎ、定義が始まる行を持つ", func(t *testing.T) {
 		t.Parallel()
 
-		defs := readDefs("A := 1\n# B = コメント\nC = x \\\n\ty\n\trecipe GITHUB_TOKEN\nD ?= z\n")
+		defs := readDefs("A := 1\n# B = コメント GITHUB_TOKEN\nC = x \\\n\ty\n\trecipe\nD ?= z\n")
 
 		require.Len(t, defs, 3)
 		assert.Equal(t, def{name: "A", value: "1", line: 1}, defs[0])
@@ -195,6 +220,26 @@ func Test_readDefs(t *testing.T) {
 
 		assert.Empty(t, readDefs(""))
 	})
+
+	t.Run("override と export の付いた代入も、定義として読む", func(t *testing.T) {
+		t.Parallel()
+
+		defs := readDefs("override G = 1\nexport override H := 2\n")
+
+		require.Len(t, defs, 2)
+		assert.Equal(t, def{name: "G", value: "1", line: 1}, defs[0])
+		assert.Equal(t, def{name: "H", value: "2", line: 2}, defs[1])
+	})
+
+	t.Run("定義として読めない行が token に触れていれば、名前の空の定義として返す", func(t *testing.T) {
+		t.Parallel()
+
+		defs := readDefs("ifeq ($(GH_TOKEN),)\nendif\nrule:\n\tGITHUB_TOKEN=x tool\n\techo ok\n")
+
+		require.Len(t, defs, 2)
+		assert.Equal(t, def{value: "ifeq ($(GH_TOKEN),)", line: 1}, defs[0])
+		assert.Equal(t, def{value: "\tGITHUB_TOKEN=x tool", line: 4}, defs[1])
+	})
 }
 
 func Test_judge(t *testing.T) {
@@ -225,6 +270,44 @@ func Test_judge(t *testing.T) {
 		assert.Equal(t, 15, got[0].Line)
 	})
 
+	t.Run("HOST_GITHUB_TOKEN が欠けたら、その名前を挙げる", func(t *testing.T) {
+		t.Parallel()
+
+		got := judge("r.mk", readDefs(strings.TrimPrefix(goodRunner, composePart[:strings.Index(composePart, "\n")+1])))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "前置き HOST_GITHUB_TOKEN が見つかりません")
+	})
+
+	t.Run("override で上書きした定義も判定する", func(t *testing.T) {
+		t.Parallel()
+
+		got := judge("r.mk", readDefs(goodRunner+"override RUN_SCRIPT_HOST = GH_TOKEN=x sh -c y\n"))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに")
+	})
+
+	t.Run("定義として読めない行が token に触れたら落とす", func(t *testing.T) {
+		t.Parallel()
+
+		got := judge("r.mk", readDefs(goodRunner+"ifneq ($(GH_TOKEN),)\nendif\n"))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "変数の定義として読めない行が token の変数に触れています")
+	})
+
+	t.Run("HOST_GITHUB_TOKEN の形が崩れたら落とす", func(t *testing.T) {
+		t.Parallel()
+
+		body := strings.Replace(goodRunner, `HOST_GITHUB_TOKEN = GITHUB_TOKEN="`, `HOST_GITHUB_TOKEN = GH_TOKEN="`, 1)
+
+		got := judge("r.mk", readDefs(body))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, `HOST_GITHUB_TOKEN: GITHUB_TOKEN="…" の代入1つになっていません`)
+	})
+
 	t.Run("ほかの変数が HOST_GITHUB_TOKEN を参照したら、その変数を挙げる", func(t *testing.T) {
 		t.Parallel()
 
@@ -242,7 +325,7 @@ func Test_judge(t *testing.T) {
 		got := judge("r.mk", readDefs(body))
 
 		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, "COMPOSE_RUN が HOST_GITHUB_TOKEN を通さずに")
+		assert.Contains(t, got[0].Message, "COMPOSE_RUN: $(HOST_GITHUB_TOKEN) がちょうど1回ではありません（0 回）")
 	})
 
 	t.Run("ツールランナーの前置きが HOST_GITHUB_TOKEN に加えて token に触れても落とす", func(t *testing.T) {
@@ -253,7 +336,7 @@ func Test_judge(t *testing.T) {
 		got := judge("r.mk", readDefs(body))
 
 		require.Len(t, got, 1)
-		assert.Contains(t, got[0].Message, "COMPOSE_RUN が HOST_GITHUB_TOKEN を通さずに")
+		assert.Contains(t, got[0].Message, "COMPOSE_RUN: HOST_GITHUB_TOKEN を通さずに")
 	})
 }
 
@@ -278,8 +361,11 @@ func Test_checkGitHubLauncher(t *testing.T) {
 		"ビルドが2回": {
 			from: "exec ", to: "go -C scripts build -o y ./y; exec ", want: "ちょうど1回ではありません（2 回）",
 		},
-		"ビルドが subshell の外": {
-			from: ` ./$(1));`, to: `); go -C scripts build -o x ./$(1);`, want: "",
+		"ただ1つのビルドが subshell の外": {
+			from: `MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1));`, to: `MFLAGS; true); go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1);`, want: "unset の subshell の中にありません",
+		},
+		"unset が GITHUB_TOKEN を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN", to: "unset GH_TOKEN", want: "GITHUB_TOKEN を外していません",
 		},
 		"unset が GH_TOKEN を外さない": {
 			from: "unset GITHUB_TOKEN GH_TOKEN ", to: "unset GITHUB_TOKEN ", want: "GH_TOKEN を外していません",
@@ -287,8 +373,20 @@ func Test_checkGitHubLauncher(t *testing.T) {
 		"unset が MAKEFLAGS を外さない": {
 			from: " MAKEFLAGS ", to: " ", want: "MAKEFLAGS を外していません",
 		},
-		"unset の後に ; が無い": {
+		"unset が MFLAGS を外さない": {
+			from: " MFLAGS;", to: ";", want: "MFLAGS を外していません",
+		},
+		"unset の後に ; が遅い": {
 			from: "MFLAGS; go", to: "MFLAGS && go", want: "unset の後に ; が無く",
+		},
+		"起動の直前に token の代入が無い": {
+			from: `$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec`, to: `exec`, want: "起動の直前に token の代入がありません",
+		},
+		"起動する道具がビルドした道具と違う": {
+			from: `exec "./$(SCRIPT_BIN)/$(1)"`, to: `exec "./other"`, want: "揃っていません",
+		},
+		"ビルドの出力先が起動する道具と違う": {
+			from: `-o "$$PWD/$(SCRIPT_BIN)/$(1)"`, to: `-o "$$PWD/other"`, want: "揃っていません",
 		},
 		"起動が無い": {
 			from: " exec ", to: " ", want: "起動（exec）がありません",
@@ -300,9 +398,17 @@ func Test_checkGitHubLauncher(t *testing.T) {
 			from: "set -eu;", to: `set -eu; export GITHUB_TOKEN="$$(gh auth token)";`, want: "unset と起動の直前の代入の外",
 		},
 		"subshell が閉じていない": {
-			from: `./$(1));`, to: `./$(1);`, want: "",
+			from: `./$(1));`, to: `./$(1);`, want: "unset の subshell の中にありません",
 		},
 	}
+
+	t.Run(" ; が1つも無いなら落とす", func(t *testing.T) {
+		t.Parallel()
+
+		got := checkGitHubLauncher(strings.ReplaceAll(value, ";", ""))
+
+		assert.Contains(t, strings.Join(got, "\n"), "unset の後に ; が無く")
+	})
 
 	for name, tt := range tests {
 		t.Run(name+"なら落とす", func(t *testing.T) {
@@ -348,10 +454,80 @@ func Test_tokenRefs(t *testing.T) {
 		assert.Equal(t, []int{0, 11, 27, 40}, tokenRefs(v))
 	})
 
+	t.Run("gh auth token の語の間の空白が多くても拾う", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, []int{2}, tokenRefs("x gh  auth\ttoken"))
+	})
+
 	t.Run("印が無ければ空", func(t *testing.T) {
 		t.Parallel()
 
 		assert.Empty(t, tokenRefs("RUN_SCRIPT = go build"))
+	})
+}
+
+func Test_checkHostToken(t *testing.T) {
+	t.Parallel()
+
+	t.Run("GITHUB_TOKEN への代入1つなら通る", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, checkHostToken(`GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"`))
+	})
+
+	tests := map[string]string{
+		"別の変数への代入":     `GH_TOKEN="$$(gh auth token)"`,
+		"代入が2つ":        `GITHUB_TOKEN="x" OTHER="y"`,
+		"GH_TOKEN を含む": `GITHUB_TOKEN="$${GH_TOKEN}"`,
+		"引用符で閉じない":     `GITHUB_TOKEN="x" sh -c y`,
+	}
+	for name, v := range tests {
+		t.Run(name+"なら落とす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, checkHostToken(v), "代入1つになっていません")
+		})
+	}
+}
+
+func Test_checkComposeLauncher(t *testing.T) {
+	t.Parallel()
+
+	t.Run("HOST_GITHUB_TOKEN を1回、sh の前に置けば通る", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, checkComposeLauncher(`A=1 $(HOST_GITHUB_TOKEN) sh -c 'docker compose run'`))
+	})
+
+	tests := map[string]struct{ v, want string }{
+		"参照が無い":         {v: `sh -c 'docker compose run'`, want: "ちょうど1回ではありません（0 回）"},
+		"参照が2回":         {v: `$(HOST_GITHUB_TOKEN) $(HOST_GITHUB_TOKEN) sh -c x`, want: "ちょうど1回ではありません（2 回）"},
+		"直に token に触れる": {v: `$(HOST_GITHUB_TOKEN) GH_TOKEN=x sh -c x`, want: "通さずに token の変数に触れています"},
+		"参照が sh の後":     {v: `sh -c 'x' $(HOST_GITHUB_TOKEN)`, want: "sh の前にありません"},
+		"sh が無い":        {v: `$(HOST_GITHUB_TOKEN) docker compose run`, want: "sh の前にありません"},
+	}
+	for name, tt := range tests {
+		t.Run(name+"なら落とす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, checkComposeLauncher(tt.v), tt.want)
+		})
+	}
+}
+
+func Test_resolve(t *testing.T) {
+	t.Parallel()
+
+	t.Run("alias をたどり、alias でなければそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte("a: &x 1\nb: *x\n"), &doc))
+		m := doc.Content[0]
+
+		assert.Equal(t, "1", resolve(m.Content[3]).Value)
+		assert.Same(t, m.Content[1], resolve(m.Content[1]))
+		assert.Nil(t, resolve(nil))
 	})
 }
 
@@ -396,6 +572,18 @@ func Test_judgeCompose(t *testing.T) {
 			"env_file を置く": {
 				from: "  other:\n    image: x", to: "  other:\n    image: x\n    env_file: .env", want: "services.other に env_file があります",
 			},
+			"トップレベルの secrets 以外の environment に token を書く": {
+				from: "secrets:\n  # mise", to: "x-other:\n  name:\n    environment: GITHUB_TOKEN\nsecrets:\n  # mise", want: "x-other.name.environment が token の変数",
+			},
+			"secrets の environment の下の深い欄に token を書く": {
+				from: "    environment: GITHUB_TOKEN", to: "    environment:\n      inner: GITHUB_TOKEN", want: "secrets.github_token.environment.inner が token の変数",
+			},
+			"token の secret を実行時の secrets に短形式で渡す": {
+				from: "    environment:\n      HOME: /tmp", to: "    secrets: [github_token]\n    environment:\n      HOME: /tmp", want: "services.go_tool_runner.secrets が token の secret github_token を実行時に渡しています",
+			},
+			"token の secret を実行時の secrets に長形式で渡す": {
+				from: "    environment:\n      HOME: /tmp", to: "    secrets:\n      - source: github_token\n        target: t\n    environment:\n      HOME: /tmp", want: "services.go_tool_runner.secrets が token の secret github_token を実行時に渡しています",
+			},
 			"anchor で token を service へ持ち込む": {
 				from: "  other:\n    image: x", to: "  other:\n    image: x\n    environment: &tok\n      GH_TOKEN: x\n  third:\n    environment: *tok", want: "services.third.environment の key GH_TOKEN",
 			},
@@ -425,6 +613,8 @@ func Test_judgeCompose(t *testing.T) {
 			"services が無い":           "secrets: {}\n",
 			"services が空":            "services: {}\n",
 			"services が mapping でない": "services: [a]\n",
+			"service が mapping でない":  "services:\n  a: x\n",
+			"文書が2つある":                "services:\n  a: {}\n---\nservices:\n  b:\n    environment:\n      GH_TOKEN: x\n",
 		}
 		for name, body := range unreadable {
 			t.Run(name+"なら、違反なしと言わずに番兵で返す", func(t *testing.T) {
@@ -456,45 +646,80 @@ func Test_mappingValue(t *testing.T) {
 func Test_runCanary(t *testing.T) {
 	t.Parallel()
 
-	t.Run("組み込みの canary はすべて落ち、土台の形は通る", func(t *testing.T) {
+	t.Run("組み込みの canary はすべて狙った違反で落ち、土台の形は通る", func(t *testing.T) {
 		t.Parallel()
 
 		require.NoError(t, runCanary())
 	})
 
-	t.Run("canary の置き換えが、どれも土台の形を実際に変えている", func(t *testing.T) {
+	// 登録表から1件を消すと本体とテストの両方から消えるので、期待する組を名前で固定する。
+	want := map[string]string{
+		"unset が無い":                         "道具のビルドが unset の subshell の中にありません",
+		"build の前に token を export する":       "unset と起動の直前の代入の外に現れます",
+		"GitHub 用の前置きが無い":                   "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません",
+		"ほかの前置きが token を渡す":                 "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
+		"ツールランナーの前置きが token を直に渡す":          "COMPOSE_RUN: HOST_GITHUB_TOKEN を通さずに",
+		"service の environment に token を足す": "services.runner.environment の key GITHUB_TOKEN",
+		"secrets を経ずに build 引数で渡す":          "services.runner.build.args.TOKEN",
+		"token の secret を実行時に渡す":            "services.runner.secrets が token の secret github_token",
+		"env_file を置く":                      "services.runner に env_file があります",
+	}
+
+	t.Run("canary の登録は、期待する組と過不足なく一致する", func(t *testing.T) {
 		t.Parallel()
 
-		for name, c := range canaryCases {
-			assert.False(t, c.runner == canaryRunner && c.compose == canaryCompose, "%s の置き換え元が土台に無い", name)
+		got := make([]string, 0, len(canaryCases))
+		for name := range canaryCases {
+			got = append(got, name)
 		}
+		names := make([]string, 0, len(want))
+		for name := range want {
+			names = append(names, name)
+		}
+		assert.ElementsMatch(t, names, got)
 	})
+
+	for name, msg := range want {
+		t.Run("「"+name+"」は compose を読めて、狙った違反を挙げる", func(t *testing.T) {
+			t.Parallel()
+			c, ok := canaryCases[name]
+			require.True(t, ok, "canary の登録が無い")
+
+			msgs, err := canaryVerdict(c)
+
+			require.NoError(t, err)
+			assert.Contains(t, strings.Join(msgs, "\n"), msg)
+		})
+	}
 }
 
 func Test_canaryVerdict(t *testing.T) {
 	t.Parallel()
 
-	t.Run("土台の形は通る", func(t *testing.T) {
+	t.Run("土台の形は違反0件", func(t *testing.T) {
 		t.Parallel()
 
-		assert.NoError(t, canaryVerdict(canaryCase{runner: canaryRunner, compose: canaryCompose}))
+		msgs, err := canaryVerdict(canaryCase{runner: canaryRunner, compose: canaryCompose})
+
+		require.NoError(t, err)
+		assert.Empty(t, msgs)
 	})
 
-	t.Run("runner.mk の違反を返す", func(t *testing.T) {
+	t.Run("runner.mk の違反の文を返す", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Error(t, canaryVerdict(canaryCase{runner: "", compose: canaryCompose}))
+		msgs, err := canaryVerdict(canaryCase{runner: "", compose: canaryCompose})
+
+		require.NoError(t, err)
+		assert.Contains(t, strings.Join(msgs, "\n"), "前置き COMPOSE_RUN が見つかりません")
 	})
 
-	t.Run("compose の違反を返す", func(t *testing.T) {
+	t.Run("compose を読めなければ、文を返さずにそのエラーを返す", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Error(t, canaryVerdict(canaryCases["env_file を置く"]))
-	})
+		msgs, err := canaryVerdict(canaryCase{runner: canaryRunner, compose: "services: ["})
 
-	t.Run("compose を読めなければ、そのエラーを返す", func(t *testing.T) {
-		t.Parallel()
-
-		require.ErrorIs(t, canaryVerdict(canaryCase{runner: canaryRunner, compose: "services: ["}), errUnreadable)
+		require.ErrorIs(t, err, errUnreadable)
+		assert.Nil(t, msgs)
 	})
 }
