@@ -384,6 +384,38 @@ Ask the user:
 
 **Report which reviews already ran, and on what scope.** A review answered before the push covered the commits that existed then; commits added in response to it are new, unaudited work (`AGENTS.md` *レビューへの応答は、それ自体が未レビューである*). State the unreviewed range — `<そのレビューの最後の commit>...HEAD` — so the second ask is priced against what is actually unexamined.
 
+## Step 10. この worktree の compose のネットワークを消す
+
+最後に、この worktree の compose project が作った docker のネットワークを消す。ツールランナーを使う make は
+`docker compose run` を起動し、compose はそのたびに `<project>_default` のネットワークを作るが、`run --rm` は
+コンテナを消してもネットワークを残す。片付けた worktree の分が溜まると、docker の既定のアドレスの枠を
+使い切り、コンテナを使う make がどの worktree でも「all predefined address pools have been fully subnetted」で落ちる。
+
+- **この worktree の project の分だけを消す。** `docker network prune` は使わない —— ほかの worktree の窓が
+  使う直前のネットワークまで消す。project 名は compose が決めたものを `docker compose config` から読み
+  （`compose` のファイルに `name:` は無く、既定ではこの worktree のディレクトリ名になる。`COMPOSE_PROJECT_NAME` を
+  与えていればそれが勝つ）、compose がネットワークに付ける label で絞る。
+- **使っているコンテナがあれば消さずに通る。** 同じ worktree の別の窓がツールランナーを走らせている間、
+  `docker network rm` は使用中で断る。断られたら、残したネットワークと docker が返した理由をそのまま報告に
+  1行書き、失敗にしない。理由を「使用中」と決め打ちしない —— 消えた直後の競合など、ほかの理由でも断られる。
+- **PR の後の CI の直しの回に害は無い。** 次に `docker compose run` が走るとき、compose はネットワークを
+  作り直す。
+- docker が無いか動いていない、または project 名を読めないときは、何もせずに通る。label の値が空のまま
+  絞ると、どの project のものでもないネットワークに当たりうるので、名前が読めたときだけ消す。
+
+```bash
+project=$(docker compose config --format json 2>/dev/null | jq -r '.name // empty')
+if [ -n "${project}" ]; then
+  docker network ls -q --filter "label=com.docker.compose.project=${project}" 2>/dev/null |
+    while read -r net; do
+      err=$(docker network rm "${net}" 2>&1 >/dev/null) || echo "残しました: ${net}（project ${project}）: ${err}"
+    done
+fi
+```
+
+リポジトリの直下（`docker-compose.yaml` の在る所）で打つ。make の入口は無い —— `make help` に docker の
+ネットワークを扱う target は無い。
+
 ## Constraints
 
 - ❌ Push to a protected branch（`.github/settings/rulesets/common.json` の include が持つ一覧）
@@ -416,3 +448,4 @@ Before reporting completion, confirm:
 - [ ] PR URL was reported to the user
 - [ ] (必須) PR 作成/更新後に PR ベースのレビュー実行可否を確認した（深さは変更種別でスケール）
 - [ ] No `--force` was used
+- [ ] この worktree の compose project のネットワークだけを削除対象とした（削除を断られたネットワークと docker が返した理由を報告した）
