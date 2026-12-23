@@ -1353,12 +1353,23 @@ func Test_globMatch(t *testing.T) {
 		segs    []string
 		want    bool
 	}{
-		"段ごとに当てる":        {pattern: []string{"a", "*.go"}, segs: []string{"a", "b.go"}, want: true},
-		"段の数が違えば当たらない":   {pattern: []string{"a"}, segs: []string{"a", "b"}, want: false},
-		"** は0段に当たる":     {pattern: []string{"a", "**", "c"}, segs: []string{"a", "c"}, want: true},
-		"** は複数段に当たる":    {pattern: []string{"**", "c"}, segs: []string{"a", "b", "c"}, want: true},
-		"壊れたパターンは当たらない":  {pattern: []string{"["}, segs: []string{"["}, want: false},
-		"空のパターンは空にだけ当たる": {pattern: nil, segs: nil, want: true},
+		"段ごとに当てる":              {pattern: []string{"a", "*.go"}, segs: []string{"a", "b.go"}, want: true},
+		"段の数が違えば当たらない":         {pattern: []string{"a"}, segs: []string{"a", "b"}, want: false},
+		"** は0段に当たる":           {pattern: []string{"a", "**", "c"}, segs: []string{"a", "c"}, want: true},
+		"** は複数段に当たる":          {pattern: []string{"**", "c"}, segs: []string{"a", "b", "c"}, want: true},
+		"壊れたパターンは当たらない":        {pattern: []string{"["}, segs: []string{"["}, want: false},
+		"空のパターンは空にだけ当たる":       {pattern: nil, segs: nil, want: true},
+		"空のパターンは段のある対象に当たらない":  {pattern: nil, segs: []string{"a"}, want: false},
+		"対象が先に尽きれば当たらない":       {pattern: []string{"a", "b"}, segs: []string{"a"}, want: false},
+		"空の対象には段のあるパターンが当たらない": {pattern: []string{"a"}, segs: nil, want: false},
+		"1文字の段は同じ1文字にだけ当たる":    {pattern: []string{"a"}, segs: []string{"b"}, want: false},
+		"末尾の * は1段にだけ当たる":      {pattern: []string{"a", "*"}, segs: []string{"a", "b", "c"}, want: false},
+		"末尾の * は空の残りに当たらない":    {pattern: []string{"a", "*"}, segs: []string{"a"}, want: false},
+		"末尾の ** は残りの全段に当たる":    {pattern: []string{"a", "**"}, segs: []string{"a", "b", "c"}, want: true},
+		"末尾の ** は空の残りに当たる":     {pattern: []string{"a", "**"}, segs: []string{"a"}, want: true},
+		"** だけのパターンは空の対象に当たる":  {pattern: []string{"**"}, segs: nil, want: true},
+		"** の後の段が残りに無ければ当たらない": {pattern: []string{"a", "**", "a"}, segs: []string{"a"}, want: false},
+		"続いた ** は1つと同じに当たる":    {pattern: []string{"**", "**", "c"}, segs: []string{"a", "c"}, want: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

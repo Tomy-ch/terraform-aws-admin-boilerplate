@@ -800,23 +800,27 @@ func codeownersMatch(pattern, target string) bool {
 
 // globMatch は、`/` で区切ったパターンの各段を、対象の各段へ当てます。`**` は0段以上に当たります。
 func globMatch(pattern, segs []string) bool {
-	if len(pattern) == 0 {
-		return len(segs) == 0
-	}
-	head, rest := pattern[0], pattern[1:]
-	if head == "**" {
-		for i := range len(segs) + 1 {
-			if globMatch(rest, segs[i:]) {
-				return true
-			}
+	var match func(pi, si int) bool
+	match = func(pi, si int) bool {
+		if pi == len(pattern) {
+			return si == len(segs)
 		}
-		return false
+		if pattern[pi] == "**" {
+			for i := si; i <= len(segs); i++ {
+				if match(pi+1, i) {
+					return true
+				}
+			}
+			return false
+		}
+		if si == len(segs) {
+			return false
+		}
+		ok, err := path.Match(pattern[pi], segs[si])
+		return err == nil && ok && match(pi+1, si+1)
 	}
-	if len(segs) == 0 {
-		return false
-	}
-	ok, err := path.Match(head, segs[0])
-	return err == nil && ok && globMatch(rest, segs[1:])
+
+	return match(0, 0)
 }
 
 func within(root, p string) bool {
