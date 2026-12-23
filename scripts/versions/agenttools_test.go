@@ -110,6 +110,13 @@ func Test_checkAgentTools(t *testing.T) {
 		require.ErrorIs(t, err, errNoAgentTool)
 	})
 
+	t.Run("表の誤りと経路の誤りが重なれば、表の誤りを先に返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := check(t, agentTree(t, nil), map[string]string{}, nil)
+		require.ErrorIs(t, err, errNoAgentTool)
+		require.NotErrorIs(t, err, errAgentScanEmpty)
+	})
+
 	t.Run("表の道具が mise.toml に無ければ errAgentToolOrphan", func(t *testing.T) {
 		t.Parallel()
 		_, err := checkAgentTools(entriesOf(t, "[tools]\ngo = \"1.27.1\"\n"), testAgentTools, testRoots, walkIndex, agentTree(t, nil))
@@ -585,6 +592,16 @@ func Test_agentPatterns(t *testing.T) {
 		t.Parallel()
 		_, err := agentPatterns(entriesOf(t, agentMise), map[string]string{})
 		require.ErrorIs(t, err, errNoAgentTool)
+	})
+
+	t.Run("mise.toml に無い道具が2つあれば、鍵の辞書順で先のものを名指す", func(t *testing.T) {
+		t.Parallel()
+		tools := map[string]string{"aqua:z/z": "zz", "aqua:a/a": "aa", "aqua:m/m": "mm"}
+		for range 20 {
+			_, err := agentPatterns(entriesOf(t, "[tools]\n\"aqua:m/m\" = \"1.0.0\"\n"), tools)
+			require.ErrorIs(t, err, errAgentToolOrphan)
+			assert.Contains(t, err.Error(), "aqua:a/a")
+		}
 	})
 
 	t.Run("表の道具が mise.toml に無ければ、名指して errAgentToolOrphan", func(t *testing.T) {
