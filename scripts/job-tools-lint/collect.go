@@ -32,13 +32,14 @@ type needs struct {
 	// GoTest は、go test を起動することを表します。テストが起動する本物の道具は testNeeds が導く。
 	GoTest bool
 	// Built は、tmp/bin にビルドした道具です。runner.mk の形（一時ディレクトリへの go -C scripts build と、tmp/bin/<道具>
-	// への mv -f）の組で数える。staged は、一時ディレクトリへビルドして、まだ tmp/bin へ置き換えていない道具です。
+	// への mv -f）の組で数える。staged は、同じ shell の中で一時ディレクトリへビルドした道具から、その出力の原文への対応です。
+	// mv -f の置き換える元の原文が出力の原文と同じときだけ組にする。shell が別になる（recipe の別の行、sh -c の本文）と空に戻す。
 	Built  map[string]bool
-	staged map[string]bool
+	staged map[string]string
 }
 
 func newNeeds() *needs {
-	return &needs{Names: map[string]bool{}, Built: map[string]bool{}, staged: map[string]bool{}}
+	return &needs{Names: map[string]bool{}, Built: map[string]bool{}, staged: map[string]string{}}
 }
 
 // shellBuiltins は、shell の組み込みと予約の、起動に数えない名前です。eval と source は中身を読めないので落とす。
@@ -55,6 +56,7 @@ func collectLine(line string, n *needs) error {
 	if err != nil {
 		return xerrors.Wrapf(errCollect, "%s: %v", line, err)
 	}
+	n.staged = map[string]string{} // recipe の行ごとに別の shell で走る
 	return collectCalls(calls, nil, n)
 }
 
@@ -127,38 +129,38 @@ func collectCall(c shCall, n *needs, pathBin bool) error {
 	if name == "go" && slices.Contains(c.Words, "test") {
 		n.GoTest = true
 	}
-	if t, ok := goBuild(c); ok {
-		n.staged[t] = true
+	if t, out, ok := goBuild(c); ok {
+		n.staged[t] = out
 	}
-	if t, ok := installBin(c); ok && n.staged[t] {
+	if t, src, ok := installBin(c); ok && n.staged[t] == src {
 		n.Built[t] = true
 	}
 	return nil
 }
 
 // goBuild は、go -C scripts build -o <出力> ./<道具> の形で、出力が字面で決まらない（runner.mk が mktemp -d で作った
-// 一時ディレクトリの下）なら、道具の名前を返します。
-func goBuild(c shCall) (string, bool) {
+// 一時ディレクトリの下）なら、道具の名前と出力の原文を返します。原文が取れなければ読みません。
+func goBuild(c shCall) (tool, out string, ok bool) {
 	w := c.Words
 	if len(w) != 7 || w[0] != "go" || w[1] != "-C" || w[2] != "scripts" || w[3] != "build" || w[4] != "-o" || c.Literal[5] ||
-		!strings.HasPrefix(w[6], "./") {
-		return "", false
+		!strings.HasPrefix(w[6], "./") || len(c.Raw) != len(w) || c.Raw[5] == "" {
+		return "", "", false
 	}
-	return strings.TrimPrefix(w[6], "./"), true
+	return strings.TrimPrefix(w[6], "./"), c.Raw[5], true
 }
 
 // installBin は、mv -f <一時の出力> <tmp/bin/<道具>> の形で、置き換える元が字面で決まらず、先が tmp/bin の直下なら、
-// 道具の名前を返します。
-func installBin(c shCall) (string, bool) {
+// 道具の名前と置き換える元の原文を返します。原文が取れなければ読みません。
+func installBin(c shCall) (tool, src string, ok bool) {
 	w := c.Words
-	if len(w) != 4 || w[0] != "mv" || w[1] != "-f" || c.Literal[2] || !c.Literal[3] {
-		return "", false
+	if len(w) != 4 || w[0] != "mv" || w[1] != "-f" || c.Literal[2] || !c.Literal[3] || len(c.Raw) != len(w) || c.Raw[2] == "" {
+		return "", "", false
 	}
 	p := path.Clean(strings.TrimPrefix(w[3], "$PWD/"))
 	if path.Dir(p) != scriptBinDir {
-		return "", false
+		return "", "", false
 	}
-	return path.Base(p), true
+	return path.Base(p), c.Raw[2], true
 }
 
 // collectShC は、sh -c '<本文>' [$0 [引数...]] の本文を、$0 と位置引数を外側の引数に束ねて読みます。
@@ -179,6 +181,10 @@ func collectShC(c shCall, n *needs, pathBin bool) error {
 			pos.lit = append(pos.lit, c.Literal[i])
 		}
 	}
+	// 本文は別の shell で走るので、外のビルドと本文の置き換えを組にしない。本文の中のビルドも外へ持ち出さない。
+	outerStaged := n.staged
+	n.staged = map[string]string{}
+	defer func() { n.staged = outerStaged }()
 	return collectCalls(calls, pos, n)
 }
 
@@ -226,27 +232,33 @@ func (p *positional) bind(c shCall) shCall {
 		switch prm := c.Params[i]; {
 		case prm == "@":
 			for j, a := range p.args {
-				out.add(a, p.lit[j], "")
+				out.add(a, p.lit[j], "", "")
 			}
 			continue
 		case prm == "0":
-			out.add(p.zero, true, "")
+			out.add(p.zero, true, "", "")
 			continue
 		case len(prm) == 1 && prm[0] >= '1' && prm[0] <= '9':
 			k := int(prm[0] - '1')
 			if k < len(p.args) {
-				out.add(p.args[k], p.lit[k], "")
+				out.add(p.args[k], p.lit[k], "", "")
 			} else {
-				out.add("", true, "")
+				out.add("", true, "", "")
 			}
 			continue
 		}
-		out.add(w, c.Literal[i], c.Params[i])
+		raw := ""
+		if i < len(c.Raw) {
+			raw = c.Raw[i]
+		}
+		out.add(w, c.Literal[i], c.Params[i], raw)
 	}
 	return out
 }
 
-func (c *shCall) add(w string, lit bool, param string) {
+// add は、語を1つ足します。raw は語の原文で、外側の引数に置き換えた語では空です。
+func (c *shCall) add(w string, lit bool, param, raw string) {
+	c.Raw = append(c.Raw, raw)
 	c.Subst = append(c.Subst, false)
 	c.Words = append(c.Words, w)
 	c.Literal = append(c.Literal, lit)

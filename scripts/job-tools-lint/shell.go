@@ -21,7 +21,9 @@ type shCall struct {
 	// Params[i] は、Words[i] がちょうど1つの位置引数か特殊な引数（$0・$1・"$@" など）なら、その名前です。
 	Params []string
 	// Subst[i] は、Words[i] が引用の無い1つのコマンド置換（$(...)）かを表します。展開の結果は語に分かれる。
-	Subst   []bool
+	Subst []bool
+	// Raw[i] は、Words[i] の引用と展開を残した原文です。字面で決まらない語どうし（"$d/x"）が同じかを比べるのに使う。
+	Raw     []string
 	Assigns map[string]string
 	// AssignPrefix は、Assigns の値の先頭の、字面で決まる部分です（PATH="/x/tmp/bin:$PATH" の /x/tmp/bin:）。
 	AssignPrefix map[string]string
@@ -57,6 +59,7 @@ func parseCalls(src string) ([]shCall, error) {
 			c.Prefix = append(c.Prefix, wordPrefix(w))
 			c.Params = append(c.Params, wordParam(w))
 			c.Subst = append(c.Subst, len(w.Parts) == 1 && envUnsetSubst(w.Parts[0]))
+			c.Raw = append(c.Raw, wordRaw(w))
 		}
 		for _, a := range ce.Assigns {
 			if c.Assigns == nil {
@@ -132,6 +135,15 @@ func wordLiteral(w *syntax.Word) (string, bool) {
 func isPWD(pe *syntax.ParamExp) bool {
 	return pe.Param != nil && pe.Param.Value == "PWD" && pe.Exp == nil && pe.Repl == nil && pe.Slice == nil &&
 		pe.Index == nil && !pe.Length && !pe.Excl
+}
+
+// wordRaw は、語を shell の原文として書き戻します。書き戻せなければ空です。
+func wordRaw(w *syntax.Word) string {
+	var b strings.Builder
+	if err := syntax.NewPrinter().Print(&b, w); err != nil {
+		return ""
+	}
+	return b.String()
 }
 
 // wordPrefix は、語の先頭から、字面で決まる部分を返します。
@@ -228,6 +240,11 @@ func (c shCall) from(i int) shCall {
 		out.Subst = c.Subst[i:]
 	} else {
 		out.Subst = make([]bool, len(out.Words))
+	}
+	if len(c.Raw) >= len(c.Words) {
+		out.Raw = c.Raw[i:]
+	} else {
+		out.Raw = make([]string, len(out.Words))
 	}
 	return out
 }

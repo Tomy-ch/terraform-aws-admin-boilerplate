@@ -78,6 +78,36 @@ func Test_collectLine(t *testing.T) {
 			assert.Empty(t, n.Built)
 		})
 
+		t.Run("同じ道具でも、置き換える元がビルドの出力と違えば数えない", func(t *testing.T) {
+			t.Parallel()
+			n := newNeeds()
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./x; mv -f "$d/y" "$PWD/tmp/bin/x"`, n))
+			assert.Empty(t, n.Built)
+		})
+
+		t.Run("recipe の別の行のビルドとは組にしない", func(t *testing.T) {
+			t.Parallel()
+			n := newNeeds()
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./x`, n))
+			require.NoError(t, collectLine(`mv -f "$d/x" "$PWD/tmp/bin/x"`, n))
+			assert.Empty(t, n.Built)
+		})
+
+		t.Run("sh -c の本文の外のビルドとは組にしない", func(t *testing.T) {
+			t.Parallel()
+			n := newNeeds()
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./x; sh -c 'mv -f "$d/x" "$PWD/tmp/bin/x"'`, n))
+			assert.Empty(t, n.Built)
+		})
+
+		t.Run("sh -c の本文の中で組になれば、外でもビルドしたものに数える", func(t *testing.T) {
+			t.Parallel()
+			n := newNeeds()
+			require.NoError(t, collectLine(`sh -c 'go -C scripts build -o "$d/x" ./x; mv -f "$d/x" "$PWD/tmp/bin/x"'; true`, n))
+			assert.Equal(t, map[string]bool{"x": true}, n.Built)
+			assert.Empty(t, n.staged, "本文のビルドを外へ持ち出さない")
+		})
+
 		t.Run("ビルドの後の置き換えで数える", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
@@ -170,19 +200,35 @@ func Test_goBuild(t *testing.T) {
 		require.NoError(t, err)
 		return cs[0]
 	}
-	_, ok := goBuild(call(`go -C scripts test ./x`))
-	assert.False(t, ok, "build でない")
-	_, ok = goBuild(call(`go -C scripts build -o "$PWD/tmp/bin/x" ./x`))
-	assert.False(t, ok, "tmp/bin へ直に書く形は、一時ディレクトリへのビルドでない")
-	_, ok = goBuild(call(`go -C scripts build -o out/x ./x`))
-	assert.False(t, ok, "字面で決まる出力")
-	_, ok = goBuild(call(`go -C scripts build -o "$d/x" x`))
-	assert.False(t, ok, "道具が ./ で始まらない")
-	_, ok = goBuild(call(`gox -C scripts build -o "$d/x" ./x`))
-	assert.False(t, ok, "go でない")
-	got, ok := goBuild(call(`go -C scripts build -o "$d/x" ./x`))
-	assert.True(t, ok)
-	assert.Equal(t, "x", got)
+	for name, src := range map[string]string{
+		"build でない": `go -C scripts test ./x`,
+		"tmp/bin へ直に書く形は一時ディレクトリへのビルドでない": `go -C scripts build -o "$PWD/tmp/bin/x" ./x`,
+		"字面で決まる出力":      `go -C scripts build -o out/x ./x`,
+		"道具が ./ で始まらない": `go -C scripts build -o "$d/x" x`,
+		"go でない":        `gox -C scripts build -o "$d/x" ./x`,
+	} {
+		t.Run("読まない: "+name, func(t *testing.T) {
+			t.Parallel()
+			_, _, ok := goBuild(call(src))
+			assert.False(t, ok)
+		})
+	}
+
+	t.Run("読まない: 出力の原文が無い", func(t *testing.T) {
+		t.Parallel()
+		c := call(`go -C scripts build -o "$d/x" ./x`)
+		c.Raw = nil
+		_, _, ok := goBuild(c)
+		assert.False(t, ok)
+	})
+
+	t.Run("道具の名前と出力の原文を返す", func(t *testing.T) {
+		t.Parallel()
+		tool, out, ok := goBuild(call(`go -C scripts build -o "$d/x" ./x`))
+		require.True(t, ok)
+		assert.Equal(t, "x", tool)
+		assert.Equal(t, `"$d/x"`, out)
+	})
 }
 
 func Test_installBin(t *testing.T) {
@@ -203,16 +249,25 @@ func Test_installBin(t *testing.T) {
 	} {
 		t.Run("読まない: "+name, func(t *testing.T) {
 			t.Parallel()
-			_, ok := installBin(call(src))
+			_, _, ok := installBin(call(src))
 			assert.False(t, ok)
 		})
 	}
 
+	t.Run("読まない: 置き換える元の原文が無い", func(t *testing.T) {
+		t.Parallel()
+		c := call(`mv -f "$d/x" "$PWD/tmp/bin/x"`)
+		c.Raw = nil
+		_, _, ok := installBin(c)
+		assert.False(t, ok)
+	})
+
 	t.Run("一時の出力から tmp/bin/<道具> への置き換えを読む", func(t *testing.T) {
 		t.Parallel()
-		got, ok := installBin(call(`mv -f "$d/x" "$PWD/tmp/bin/x"`))
+		tool, src, ok := installBin(call(`mv -f "$d/x" "$PWD/tmp/bin/x"`))
 		require.True(t, ok)
-		assert.Equal(t, "x", got)
+		assert.Equal(t, "x", tool)
+		assert.Equal(t, `"$d/x"`, src)
 	})
 }
 
@@ -246,14 +301,17 @@ func Test_positional_bind(t *testing.T) {
 	assert.Equal(t, cs[0], nilPos.bind(cs[0]), "外側が無ければそのまま")
 	got := (&positional{zero: "z", args: []string{"a"}, lit: []bool{true}}).bind(cs[0])
 	assert.Equal(t, []string{"x", "z", "a", "", "a", "y"}, got.Words, "足りない位置引数は空")
+	assert.Equal(t, cs[0].Raw[0], got.Raw[0], "置き換えない語は原文を保つ")
+	assert.Empty(t, got.Raw[1], "外側の引数に置き換えた語の原文は空")
 }
 
 func Test_shCall_add(t *testing.T) {
 	t.Parallel()
 	var c shCall
-	c.add("a", true, "")
-	c.add("", false, "@")
+	c.add("a", true, "", "'a'")
+	c.add("", false, "@", "")
 	assert.Equal(t, []string{"a", ""}, c.Words)
+	assert.Equal(t, []string{"'a'", ""}, c.Raw)
 	assert.Equal(t, []bool{true, false}, c.Literal)
 	assert.Equal(t, []string{"a", ""}, c.Prefix)
 	assert.Equal(t, []string{"", "@"}, c.Params)
