@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,11 @@ func Test_parseIn(t *testing.T) {
 			require.ErrorIs(t, err, errInLine)
 		})
 	}
+	t.Run("有効な宣言の後の長すぎる行で部分的な宣言を採用しない", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseIn([]byte(fixtureIn + strings.Repeat("a", bufio.MaxScanTokenSize+1) + "\n"))
+		require.ErrorIs(t, err, bufio.ErrTooLong)
+	})
 	t.Run("正規化して同じ名前の重複は落ちる", func(t *testing.T) {
 		t.Parallel()
 		_, err := parseIn([]byte("Foo_Bar==1\nfoo-bar==2\n"))
@@ -221,6 +227,14 @@ func Test_parseLock(t *testing.T) {
 			require.ErrorIs(t, err, errLockLine)
 		})
 	}
+	t.Run("完全なパッケージの後の長すぎる行で照合を通さない", func(t *testing.T) {
+		t.Parallel()
+		lock := []byte(fixtureLock + strings.Repeat("x", 4*1024*1024+1) + "\n")
+		_, err := parseLock(lock)
+		require.ErrorIs(t, err, bufio.ErrTooLong)
+		_, err = verify(lock, fixtureDecl(), fixedNow)
+		require.ErrorIs(t, err, bufio.ErrTooLong)
+	})
 	t.Run("空のファイルは lock-version が無いとして落ちる", func(t *testing.T) {
 		t.Parallel()
 		_, err := parseLock(nil)

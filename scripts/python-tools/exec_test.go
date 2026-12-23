@@ -190,6 +190,9 @@ func Test_runExec(t *testing.T) {
 		"推移的な依存が窓の内":                 {fixtureIn, strings.Replace(fixtureLock, "upload-time = 2026-09-21T16:45:14Z", "upload-time = 2026-12-20T00:00:00Z", 1), errTooNew},
 		"lockfile を解釈できない":           {fixtureIn, fixtureLock + "unknown = 1\n", errLockLine},
 		".in に宣言が無い":                 {"# none\n", fixtureLock, errNoDirect},
+		"lockfile のパッケージが0件":         {fixtureIn, requirementsLine(fixtureRequirements) + "\nlock-version = \"1.0\"\npackages = []\n", errNoPackages},
+		".in に解釈できない行がある":            {"graphifyy>=0.9\n", fixtureLock, errInLine},
+		"wheel に sha256 が無い":         {fixtureIn, strings.Replace(fixtureLock, ", hashes = { sha256 = \""+hashB+"\" }", "", 1), errNoHash},
 	} {
 		t.Run(name+"なら排他も同期も起動もせずに落ちる", func(t *testing.T) {
 			t.Parallel()
@@ -216,6 +219,35 @@ func Test_runExec(t *testing.T) {
 		e.lockfile = filepath.Join(t.TempDir(), "pylock.toml")
 		require.ErrorIs(t, runExec(ctx, args(e, "graphify"), e.d), fs.ErrNotExist)
 		assert.Empty(t, e.f.called())
+	})
+	t.Run("同期が通り道具も在るが、起動の直前に中断を見たら起動せず lock を返す", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		f := e.f
+		var staged string
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			if step == stepSync {
+				staged = operands[1]
+			}
+
+			return f.tool(c, dir, env, step, operands...)
+		}
+		// 同期の写しが片付いた後（syncLocked が中断を見終えた後）に初めて中断を報告する ctx。
+		cctx := withLateCancel(ctx, func() bool {
+			if staged == "" {
+				return false
+			}
+			_, err := os.Stat(filepath.Dir(staged))
+
+			return os.IsNotExist(err)
+		})
+		calls := 0
+		e.d.execTool = func(string, []string, []string) error { calls++; return nil }
+		require.ErrorIs(t, runExec(cctx, args(e, "graphify"), e.d), errInterrupted)
+		assert.Equal(t, 0, calls)
+		assert.Equal(t, stepSync, e.f.called()[len(e.f.called())-1])
+		assert.FileExists(t, filepath.Join(e.venv, "bin", "graphify"))
+		assert.NoDirExists(t, e.lock)
 	})
 	t.Run("起動に失敗したらそのエラーを返す", func(t *testing.T) {
 		t.Parallel()
@@ -334,6 +366,76 @@ func Test_syncLocked(t *testing.T) {
 		left, err := filepath.Glob(filepath.Join(filepath.Dir(e.venv), "sync.*"))
 		require.NoError(t, err)
 		assert.Empty(t, left)
+	})
+	t.Run("同期の写しを作れなければ同期せず、lock を返す", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "特権実行では書けないディレクトリにも書けるため検証できない")
+		e, _ := execSetup(t, allScripts())
+		withVenv(t, e)
+		parent := filepath.Dir(e.venv)
+		require.NoError(t, os.Chmod(parent, 0o500))       //nolint:gosec // 写しを作れないディレクトリにする
+		t.Cleanup(func() { _ = os.Chmod(parent, 0o700) }) //nolint:gosec // 片付けのため戻す
+		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		assert.Equal(t, []string{stepPyVersion}, e.f.called())
+		assert.NoDirExists(t, e.lock)
+	})
+	t.Run("PATH のインタプリタの版を読めなければ venv を作らず、lock を返す", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepPyVersion] = "echo broken >&2; exit 1"
+		e, _ := execSetup(t, s)
+		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
+		require.ErrorIs(t, err, errPythonVersion)
+		assert.Equal(t, []string{stepPyVersion}, e.f.called())
+		assert.NoDirExists(t, e.lock)
+	})
+	t.Run("作った venv の python の版を読めなければ同期しない", func(t *testing.T) {
+		t.Parallel()
+		s := allScripts()
+		s[stepPyVersion] = `case "$1" in */venv/bin/python) exit 1 ;; *) echo 3.14.10 ;; esac`
+		e, _ := execSetup(t, s)
+		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
+		require.ErrorIs(t, err, errPythonVersion)
+		assert.Equal(t, []string{stepPyVersion, stepVenv, stepPyVersion}, e.f.called())
+		assert.NoDirExists(t, e.lock)
+	})
+	t.Run("uv venv を起動できなければ ErrTool で、同期しない", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		f := e.f
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			cmd := f.tool(c, dir, env, step, operands...)
+			if step == stepVenv {
+				return tooltest.Missing(c, dir, env, step)
+			}
+
+			return cmd
+		}
+		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
+		require.ErrorIs(t, err, toolrun.ErrTool)
+		require.NotErrorIs(t, err, errInterrupted)
+		assert.Equal(t, []string{stepPyVersion, stepVenv}, e.f.called())
+		assert.NoDirExists(t, e.lock)
+	})
+	t.Run("uv venv の途中で中断されたら中断として落ち、同期しない", func(t *testing.T) {
+		t.Parallel()
+		cctx, cancel := context.WithCancel(ctx)
+		e, _ := execSetup(t, allScripts())
+		f := e.f
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			cmd := f.tool(c, dir, env, step, operands...)
+			if step == stepVenv {
+				cancel()
+			}
+
+			return cmd
+		}
+		err := syncLocked(cctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
+		require.ErrorIs(t, err, errInterrupted)
+		require.NotErrorIs(t, err, toolrun.ErrTool)
+		assert.Equal(t, []string{stepPyVersion, stepVenv}, e.f.called())
+		assert.NoDirExists(t, e.lock)
 	})
 	t.Run("uv を起動できなければ ErrTool で不成立（2）", func(t *testing.T) {
 		t.Parallel()
@@ -656,4 +758,24 @@ func Test_stageLockfile(t *testing.T) {
 		_, _, err := stageLockfile([]byte("x"), "pylock.toml", filepath.Join(file, "p"))
 		require.ErrorIs(t, err, syscall.ENOTDIR)
 	})
+}
+
+// lateCancelCtx は、canceled が真を返すようになってから Err で中断を報告する ctx です。Done は閉じない
+// （起動中の子を止めない）ので、中断が初めて観測される箇所を選べる。
+type lateCancelCtx struct {
+	context.Context
+	canceled func() bool
+}
+
+// withLateCancel は、parent を引き継ぎ、canceled が真を返すようになってから中断を報告する ctx を返します。
+func withLateCancel(parent context.Context, canceled func() bool) context.Context {
+	return &lateCancelCtx{Context: parent, canceled: canceled}
+}
+
+func (c *lateCancelCtx) Err() error {
+	if c.canceled() {
+		return context.Canceled
+	}
+
+	return nil
 }

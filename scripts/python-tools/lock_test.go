@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/toolrun"
 	"terraform-aws-boilerplate/scripts/lib/toolrun/tooltest"
 
@@ -130,6 +131,51 @@ func Test_runLock(t *testing.T) {
 		err := runLock(ctx, []string{"-in", e.in, "-out", e.out}, e.d)
 		require.ErrorIs(t, err, errNotWheel)
 		assert.NoFileExists(t, e.out)
+		assertNoTempLeft(t, e.wd)
+	})
+	t.Run("uv が書いた lockfile が照合を通らなければ、既存の -out は元のバイトのまま", func(t *testing.T) {
+		t.Parallel()
+		bad := strings.Replace(fixtureBody, "version = \"3.7\"\n", "version = \"3.7\"\n"+canarySdist+"\n", 1)
+		e := setup(t, writeLockScript(bad), fixtureIn)
+		require.NoError(t, os.WriteFile(e.out, []byte(fixtureLock), 0o600))
+		require.ErrorIs(t, runLock(ctx, []string{"-in", e.in, "-out", e.out}, e.d), errNotWheel)
+		got, err := os.ReadFile(e.out)
+		require.NoError(t, err)
+		assert.Equal(t, fixtureLock, string(got))
+	})
+	t.Run("uv の途中で中断されたら、既存の -out は元のバイトのまま", func(t *testing.T) {
+		t.Parallel()
+		cctx, cancel := context.WithCancel(ctx)
+		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
+		require.NoError(t, os.WriteFile(e.out, []byte("# PRIOR\n"), 0o600))
+		f := e.f
+		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			cmd := f.tool(c, dir, env, step, operands...)
+			cancel()
+
+			return cmd
+		}
+		require.ErrorIs(t, runLock(cctx, []string{"-in", e.in, "-out", e.out}, e.d), errInterrupted)
+		got, err := os.ReadFile(e.out)
+		require.NoError(t, err)
+		assert.Equal(t, "# PRIOR\n", string(got))
+	})
+	t.Run("照合が通っても -out を書けなければ、既存の -out は元のバイトのまま", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "特権実行では書けないディレクトリにも書けるため検証できない")
+		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
+		outDir := filepath.Join(t.TempDir(), "o")
+		require.NoError(t, os.Mkdir(outDir, 0o750))
+		out := filepath.Join(outDir, "pylock.graphify.toml")
+		require.NoError(t, os.WriteFile(out, []byte("# PRIOR\n"), 0o600))
+		require.NoError(t, os.Chmod(outDir, 0o500))       //nolint:gosec // 書けないディレクトリにする
+		t.Cleanup(func() { _ = os.Chmod(outDir, 0o700) }) //nolint:gosec // 片付けのため戻す
+		err := runLock(ctx, []string{"-in", e.in, "-out", out}, e.d)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		assert.Equal(t, []string{stepCompile}, e.f.called())
+		got, rerr := os.ReadFile(out) //nolint:gosec // t.TempDir 配下
+		require.NoError(t, rerr)
+		assert.Equal(t, "# PRIOR\n", string(got))
 		assertNoTempLeft(t, e.wd)
 	})
 	t.Run("uv が何も書かずに 0 で終われば -out を書き換えずに落ちる", func(t *testing.T) {

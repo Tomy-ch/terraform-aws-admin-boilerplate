@@ -184,10 +184,17 @@ func Test_runCanary(t *testing.T) {
 	})
 	t.Run("壊した写しが照合を通れば落ちる", func(t *testing.T) {
 		t.Parallel()
-		c := canaryCase{name: "noop", want: errNotWheel, mutate: func(b []byte, _ declaration, _ time.Time) ([]byte, error) {
-			return append(append([]byte{}, b...), "# changed\n"...), nil
-		}}
-		err := runCanary(lock, fixtureDecl(), fixedNow, []canaryCase{c}, canaryWant)
+		// 末尾の空行は、書き換えとしては当たるが照合は通る。
+		mutate := func(b []byte, _ declaration, _ time.Time) ([]byte, error) {
+			return append(append([]byte{}, b...), "\n"...), nil
+		}
+		mutated, err := mutate(lock, fixtureDecl(), fixedNow)
+		require.NoError(t, err)
+		require.NotEqual(t, lock, mutated)
+		_, err = verify(mutated, fixtureDecl(), fixedNow)
+		require.NoError(t, err)
+		c := canaryCase{name: "noop", want: errNotWheel, mutate: mutate}
+		err = runCanary(lock, fixtureDecl(), fixedNow, []canaryCase{c}, canaryWant)
 		require.ErrorIs(t, err, errCanaryMissed)
 		assert.Contains(t, err.Error(), "noop")
 	})
@@ -270,8 +277,14 @@ func Test_mutateDrift(t *testing.T) {
 
 	t.Run("名前の順で最初の直接の依存の版だけをずらす", func(t *testing.T) {
 		t.Parallel()
-		direct := declaration{direct: map[string]string{"numpy": "2.5.5", "graphifyy": "0.9.130"}}
-		got, err := mutateDrift([]byte(fixtureLock), direct, fixedNow)
+		direct := declaration{
+			direct:       map[string]string{"numpy": "2.5.5", "graphifyy": "0.9.130"},
+			requirements: "graphifyy==0.9.130; numpy==2.5.5",
+		}
+		lock := []byte(requirementsLine(direct.requirements) + "\n" + fixtureBody)
+		_, err := verify(lock, direct, fixedNow)
+		require.NoError(t, err, "書き換える前は照合を通る")
+		got, err := mutateDrift(lock, direct, fixedNow)
 		require.NoError(t, err)
 		assert.Contains(t, string(got), `version = "0.9.130.canary"`)
 		assert.Contains(t, string(got), `version = "2.5.5"`)

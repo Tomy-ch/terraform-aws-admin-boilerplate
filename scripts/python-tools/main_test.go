@@ -51,7 +51,7 @@ func TestMain(m *testing.M) {
 			execTool: execProcess,
 			lookPath: func(string) (string, error) { return "/fake/python3.14", nil },
 			wd:       os.Getwd,
-			now:      time.Now,
+			now:      func() time.Time { return fixedNow },
 			sleep:    time.Sleep,
 			stderr:   os.Stderr,
 		}
