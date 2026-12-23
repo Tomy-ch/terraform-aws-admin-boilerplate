@@ -27,7 +27,7 @@ type HookRow struct {
 	Timeout int
 }
 
-// hookTable は、settings.json に登録する hook。後続の下位コマンドはここへ行を足す。
+// hookTable は、settings.json に登録する hook。
 var hookTable = []HookRow{
 	{Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
 }
@@ -206,7 +206,6 @@ func hookCommand(sub, contract string) string {
 		`exec "$d/` + launcher + `" ` + sub + ` -contract ` + contract
 }
 
-// settingsJSON は、settings.json の形。
 type settingsJSON struct {
 	Permissions Permissions            `json:"permissions"`
 	Hooks       map[string][]hookGroup `json:"hooks"`

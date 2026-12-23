@@ -208,7 +208,6 @@ func toPattern(v any) ([][]string, bool) {
 	return out, true
 }
 
-// toStrings は、文字列の list を []string へ写します。
 func toStrings(v any) ([]string, bool) {
 	list, ok := v.([]any)
 	if !ok {

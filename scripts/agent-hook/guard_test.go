@@ -31,7 +31,6 @@ type fixture struct {
 	NoGuard  agentrules.Verdict `json:"no_guard"`
 }
 
-// loadFixtures は、fixture を読みます。
 func loadFixtures(t *testing.T) []fixture {
 	t.Helper()
 

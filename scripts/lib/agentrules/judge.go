@@ -70,7 +70,6 @@ func judgeOp(op Op, args, rest []Arg, globalsOK bool, ctx MatchContext) Verdict 
 	}
 }
 
-// contains は、words が w を持つかを返します。
 func contains(words []string, w string) bool {
 	for _, x := range words {
 		if x == w {

@@ -100,7 +100,6 @@ func parseShell(command string) ([]shcall.Call, bool) {
 	return nil, false
 }
 
-// toolNameRe は、監視する道具の名前を語として含むかを見る。
 var toolNameRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])(` + strings.Join(append(agentrules.Tools(), "make"), "|") + `)(?:$|[^A-Za-z0-9_.-])`)
 
 // mentionsTool は、command が監視する道具の名前を語として含むかを返します。

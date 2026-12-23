@@ -33,7 +33,6 @@ type matchCase struct {
 	known bool
 }
 
-// runMatchCases は、条件 m に cases を当てます。
 func runMatchCases(t *testing.T, m Matcher, cases []matchCase) {
 	t.Helper()
 

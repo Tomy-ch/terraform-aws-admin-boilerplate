@@ -201,7 +201,7 @@ func Test_hookCommand(t *testing.T) {
 func Test_RenderClaude(t *testing.T) {
 	t.Parallel()
 
-	// coexist は、同じ event に matcher が2つ、別の event が1つの hook の表（後続の hook が足される形）。
+	// coexist は、同じ event に matcher が2つ、別の event が1つの hook の表。
 	coexist := []HookRow{
 		{Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
 		{Event: "PreToolUse", Matcher: "Edit|Write", Sub: "edit-guard", Timeout: 5},

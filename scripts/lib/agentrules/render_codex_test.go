@@ -63,7 +63,7 @@ func ruleKey(r CodexRule) string {
 	return starList(r.Pattern) + " " + r.Decision + " " + r.Justification
 }
 
-// d14Added は、凍結した rules に無く、表が足す rule の期待（D14）。表から作らない。
+// d14Added は、凍結した rules に無く、表が足す rule の期待。表から作らない。
 var d14Added = map[string]bool{
 	`["git", "pull", ["--rebase", "-r", "--rebase=true", "--rebase=merges", "--rebase=interactive"]] forbidden rebase をしない。取り込みは merge で行う（AGENTS.md Git 規約）`: true,
 	`["terraform", "refresh"] forbidden 実環境と state を変えない（AGENTS.md トリップワイヤ 8）`:                                                                                true,

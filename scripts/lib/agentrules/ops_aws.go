@@ -184,7 +184,7 @@ var awsDenyBare = []string{"configure"}
 //
 // 動詞は `aws * <動詞>*` の1形で、サービスの名前が `*` に入る。名指しの操作は、global option の無い
 // `aws <サービス> <操作>*` と、在る `aws * <サービス> <操作>*` の2形を並べる —— 途中の `*` の前後の空白は両方要り、
-// `*` は空に当たらない（段0の実測）。`*` は引数の値の「空白 + 接頭辞」にも当たり、止めすぎる（安全側）。
+// `*` は空に当たらない。`*` は引数の値の「空白 + 接頭辞」にも当たり、止めすぎる（安全側）。
 func awsDenyStatic() []string {
 	out := make([]string, 0, len(awsDenyVerbs)+2*(len(awsDenyOps)+len(awsDenyServices)+len(awsDenyBare)))
 	for _, v := range awsDenyVerbs {

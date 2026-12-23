@@ -35,7 +35,7 @@ func ParseClaudeRule(rule string) (tool, spec string, err error) {
 // ClaudeVerdict は、道具 tool への入力 input（Bash ならコマンド、Edit なら木の直下からの相対の path）を、
 // 静的な規則 p で判定した結果を返します。
 //
-// Claude Code の公式の文書の写しであって、実物の照合そのものではない（実物の挙動は段0の実測による）。
+// Claude Code の公式の文書の写しであって、実物の照合そのものではない。
 // deny ＞ ask ＞ allow の順に、最初に当たったものが決める。Bash は複合のコマンドを起動ごとに分け、deny と ask は
 // どれか1つの起動に当たれば効き、allow はすべての起動に当たったときだけ効く。形の読めない規則は当てない。
 func ClaudeVerdict(p Permissions, tool, input string) Verdict {

@@ -15,7 +15,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
 )
 
-// fixture は、testdata/verdicts.jsonl の1件。期待は人が書き、宣言から作らない（列の意味は付録 A.1）。
+// fixture は、testdata/verdicts.jsonl の1件。期待は人が書き、宣言から作らない。
 type fixture struct {
 	Note         string   `json:"note"`
 	Tool         string   `json:"tool"`
