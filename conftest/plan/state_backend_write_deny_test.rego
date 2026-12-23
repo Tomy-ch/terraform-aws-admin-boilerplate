@@ -231,6 +231,11 @@ test_violation_others_includes_plan_role if {
 	fixture.has("[PLAN-SBW-01]", messages_with(replace(valid_statements, 1, others([a, ai, plan_arn, u]))))
 }
 
+# 宣言の4つの role をすべて残して1つを足すだけの例外も落とす（集合の一致であって、含むことではない）。
+test_violation_others_adds_undeclared_role if {
+	fixture.has("[PLAN-SBW-01]", messages_with(replace(valid_statements, 1, others([a, ai, u, wu, "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]))))
+}
+
 test_violation_others_misses_unlock_role if {
 	fixture.has("[PLAN-SBW-01]", messages_with(replace(valid_statements, 1, others([a, ai]))))
 }

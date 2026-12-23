@@ -70,7 +70,7 @@ var (
 	lifecycleDesc       = "lifecycle が規則1つ（版の保持 90 日、delete marker の掃除、未完了の multipart の中止 1 日）"
 	outputKeyPolicyDesc = "出力の鍵の Key Policy が、アカウントへの委任・plan と apply-identity と apply の書く object に限った S3 経由の暗号操作・" +
 		"permission set tabp-terraform-plan の role の、アカウントの内から S3 経由で2つの出力の Bucket の object に限った復号の5文だけ"
-	keyPolicyDesc = "state の鍵の Key Policy が、アカウントへの委任・apply-identity と apply の state と lock file と書く出力の object に限った S3 経由の暗号操作・plan の state の復号と書く出力の object の暗号操作・unlock-identity と unlock のそれぞれの lock file の復号・permission set tabp-terraform-plan の role の2つの出力の Bucket の object に限った復号・break-glass の role の2つの root の state と lock file に限った暗号操作の9文だけ"
+	keyPolicyDesc = "state の鍵の Key Policy が、アカウントへの委任・apply-identity と apply の state と lock file と書く出力の object に限った S3 経由の暗号操作・plan の state の復号と書く出力の object の暗号操作・unlock-identity と unlock のそれぞれの lock file の復号・permission set tabp-terraform-plan の role の2つの出力の Bucket の object に限った復号の8文だけ"
 	stage5Descs   = append(append([]string{}, encryptionDescs...),
 		"identity root の state が state の鍵の SSE-KMS で書かれている",
 		"Bucket Policy の例外に IAM user（段4 の実行者）が無い",
@@ -183,8 +183,7 @@ func encryptionResponses() map[string]awsResult {
 	}
 }
 
-// keyPolicyDoc は、state の鍵の Key Policy の正しい形。Test_keyPolicy の欠落と置換のケースは、8つ目（読み手）と9つ目
-// （break-glass）の文の位置を使う。 v1.0.0 で削除: #141
+// keyPolicyDoc は、state の鍵の Key Policy の正しい形。Test_keyPolicy の欠落と置換のケースは、8つ目（読み手）の文の位置を使う。
 func keyPolicyDoc() string {
 	role := func(r string) string { return `"arn:aws:iam::123456789012:role/tabp-admin-ci-` + r + `"` }
 	sb := "arn:aws:s3:::" + testBucket
@@ -213,8 +212,7 @@ func keyPolicyDoc() string {
 		`{"Sid":"PermissionSetsViaS3Read0","Effect":"Allow","Principal":{"AWS":"*"},"Action":"kms:Decrypt","Resource":"*","Condition":{` +
 		`"StringEquals":{"kms:CallerAccount":"123456789012","kms:ViaService":"s3.ap-northeast-1.amazonaws.com"},` +
 		`"ArnLike":{"aws:PrincipalArn":"arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-terraform-plan_*"},` +
-		`"StringLike":{"kms:EncryptionContext:aws:s3:arn":["` + ab + `/*","` + pb + `/*"]}}},` +
-		stmt(`"arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"`, rw, "StringLike", `["`+sb+`/identity/terraform.tfstate","`+sb+`/identity/terraform.tfstate.tflock","`+sb+`/workload/terraform.tfstate","`+sb+`/workload/terraform.tfstate.tflock"]`) +
+		`"StringLike":{"kms:EncryptionContext:aws:s3:arn":["` + ab + `/*","` + pb + `/*"]}}}` +
 		`]}`
 }
 
@@ -1042,53 +1040,46 @@ func Test_keyPolicy(t *testing.T) {
 
 	assert.True(t, keyPolicy(doc(keyPolicyDoc()), n))
 
-	eight := doc(keyPolicyDoc())
-	stmts, ok := eight["Statement"].([]any)
+	seven := doc(keyPolicyDoc())
+	stmts, ok := seven["Statement"].([]any)
 	require.True(t, ok)
 
-	eight["Statement"] = stmts[:8]
-
-	dupUnlock := doc(keyPolicyDoc())
-	dup, ok := dupUnlock["Statement"].([]any)
-	require.True(t, ok)
-
-	dupUnlock["Statement"] = append(append([]any{}, dup[:8]...), dup[6])
+	seven["Statement"] = stmts[:7]
 
 	dupReader := doc(keyPolicyDoc())
 	dr, ok := dupReader["Statement"].([]any)
 	require.True(t, ok)
 
-	dupReader["Statement"] = append(append(append([]any{}, dr[:7]...), dr[6]), dr[8])
+	dupReader["Statement"] = append(append([]any{}, dr[:7]...), dr[6])
+
+	// 外した break-glass の role の文（state と lock file の4つに限った暗号操作）を、正しい8文に足した形。
+	breakGlass := `{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"},"Action":["kms:GenerateDataKey","kms:Decrypt"],"Resource":"*",` +
+		`"Condition":{"StringLike":{"kms:EncryptionContext:aws:s3:arn":["` + sb + `/identity/terraform.tfstate","` + sb + `/identity/terraform.tfstate.tflock","` + sb + `/workload/terraform.tfstate","` + sb + `/workload/terraform.tfstate.tflock"]},` +
+		`"StringEquals":{"kms:ViaService":"s3.ap-northeast-1.amazonaws.com"}}}`
+	withBreakGlass := doc(strings.TrimSuffix(keyPolicyDoc(), "]}") + "," + breakGlass + "]}")
 
 	for name, d := range map[string]map[string]any{
-		"break-glass の文が無い（文が8つ）":                     eight,
-		"読み手の文を unlock の文の複製に置き換える（文は9つのまま）":          dupReader,
-		"読み手が state Bucket の object を復号できる":           swap(readerObjects, `"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*","`+pb+`/*","`+sb+`/*"]`),
-		"読み手の object が state Bucket に置き換わる":           swap(readerObjects, `"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*","`+sb+`/*"]`),
-		"plan の出力の書き込みの文が無い":                          swap(`"`+pb+`/branch/*","`+pb+`/pr/*"`, `"`+pb+`/branch/*"`),
-		"apply の出力の object が足りない":                     swap(`["`+ab+`/apply/*","`+sb+`/workload/terraform.tfstate",`, `["`+sb+`/workload/terraform.tfstate",`),
-		"break-glass の文が5つ目の object を許す":              swap(`"`+sb+`/workload/terraform.tfstate.tflock"]},"StringEquals":{"kms:ViaService":"s3.ap-northeast-1.amazonaws.com"}}}]}`, `"`+sb+`/workload/terraform.tfstate.tflock","`+sb+`/other"]},"StringEquals":{"kms:ViaService":"s3.ap-northeast-1.amazonaws.com"}}}]}`),
-		"break-glass の role の名前が違う":                   swap(`role/break-glass/tabp-break-glass"`, `role/break-glass/tabp-break-glass-x"`),
-		"break-glass の文を unlock の文の複製に置き換える（文は7つのまま）": dupUnlock,
-		"break-glass の文が Deny":                        swap(`{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"}`, `{"Effect":"Deny","Principal":{"AWS":"arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"}`),
-		"break-glass の principal が2つ":                 swap(`{"AWS":"arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"}`, `{"AWS":["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass","arn:aws:iam::123456789012:role/x"]}`),
-		"break-glass の object が1つ足りない":                swap(`"`+sb+`/workload/terraform.tfstate","`+sb+`/workload/terraform.tfstate.tflock"]},"StringEquals"`, `"`+sb+`/workload/terraform.tfstate"]},"StringEquals"`),
-		"break-glass の ViaService が違う":                swap(`/workload/terraform.tfstate.tflock"]},"StringEquals":{"kms:ViaService":"s3.ap-northeast-1.amazonaws.com"}}}]}`, `/workload/terraform.tfstate.tflock"]},"StringEquals":{"kms:ViaService":"s3.us-east-1.amazonaws.com"}}}]}`),
-		"break-glass の action に kms:Encrypt が入る":      swap(`tabp-break-glass"},"Action":["kms:GenerateDataKey","kms:Decrypt"]`, `tabp-break-glass"},"Action":["kms:GenerateDataKey","kms:Decrypt","kms:Encrypt"]`),
-		"委任の文が無い":                                     {"Statement": nil},
-		"委任の principal が違う":                           swap(`"arn:aws:iam::123456789012:root"`, `"arn:aws:iam::123456789012:user/x"`),
-		"委任が kms:* を許す":                               swap(`"Action":`+administrationActions, `"Action":"kms:*"`),
-		"委任に kms:Decrypt が入る":                         swap(`"kms:UpdateKeyDescription"]`, `"kms:UpdateKeyDescription","kms:Decrypt"]`),
-		"委任に kms:CreateGrant が入る":                     swap(`"kms:UpdateKeyDescription"]`, `"kms:UpdateKeyDescription","kms:CreateGrant"]`),
-		"委任の管理の Action が1つ足りない":                       swap(`"kms:UpdateAlias",`, ``),
-		"委任が NotAction":                               swap(`"Action":`+administrationActions, `"NotAction":["kms:Decrypt"]`),
-		"apply-identity の書き込みに余分な action":             swap(`tabp-admin-ci-apply-identity"},"Action":["kms:GenerateDataKey","kms:Decrypt"]`, `tabp-admin-ci-apply-identity"},"Action":["kms:GenerateDataKey","kms:Decrypt","kms:Encrypt"]`),
-		"S3 を経由しない":                                   swap(`"s3.ap-northeast-1.amazonaws.com"`, `"s3.us-east-1.amazonaws.com"`),
-		"unlock の lock file が違う":                      swap(`"`+sb+`/identity/terraform.tfstate.tflock",`, `"`+sb+`/identity/terraform.tfstate",`),
-		"principal が2つ":                               swap(`{"AWS":"arn:aws:iam::123456789012:role/tabp-admin-ci-apply"}`, `{"AWS":["arn:aws:iam::123456789012:role/tabp-admin-ci-apply","arn:aws:iam::123456789012:role/x"]}`),
-		"Allow でない":                                   swap(`{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:role/tabp-admin-ci-unlock"}`, `{"Effect":"Deny","Principal":{"AWS":"arn:aws:iam::123456789012:role/tabp-admin-ci-unlock"}`),
-		"復号に書き込みの演算子を使う":                              swap(`"StringEquals":{"kms:EncryptionContext:aws:s3:arn":["`+sb+`/workload/terraform.tfstate.tflock"],`, `"StringLike":{"kms:EncryptionContext:aws:s3:arn":["`+sb+`/workload/terraform.tfstate.tflock"]},"StringEquals":{`),
-		"文が10": doc(strings.Replace(keyPolicyDoc(), `"Statement":[`, `"Statement":[{"Effect":"Deny","Principal":"*"},`, 1)),
+		"外した break-glass の文を足した9文":           withBreakGlass,
+		"読み手の文が無い（文が7つ）":                     seven,
+		"読み手の文を unlock の文の複製に置き換える（文は8つのまま）": dupReader,
+		"読み手が state Bucket の object を復号できる":  swap(readerObjects, `"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*","`+pb+`/*","`+sb+`/*"]`),
+		"読み手の object が state Bucket に置き換わる":  swap(readerObjects, `"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*","`+sb+`/*"]`),
+		"plan の出力の書き込みの文が無い":                 swap(`"`+pb+`/branch/*","`+pb+`/pr/*"`, `"`+pb+`/branch/*"`),
+		"apply の出力の object が足りない":            swap(`["`+ab+`/apply/*","`+sb+`/workload/terraform.tfstate",`, `["`+sb+`/workload/terraform.tfstate",`),
+		"委任の文が無い":                            {"Statement": nil},
+		"委任の principal が違う":                  swap(`"arn:aws:iam::123456789012:root"`, `"arn:aws:iam::123456789012:user/x"`),
+		"委任が kms:* を許す":                      swap(`"Action":`+administrationActions, `"Action":"kms:*"`),
+		"委任に kms:Decrypt が入る":                swap(`"kms:UpdateKeyDescription"]`, `"kms:UpdateKeyDescription","kms:Decrypt"]`),
+		"委任に kms:CreateGrant が入る":            swap(`"kms:UpdateKeyDescription"]`, `"kms:UpdateKeyDescription","kms:CreateGrant"]`),
+		"委任の管理の Action が1つ足りない":              swap(`"kms:UpdateAlias",`, ``),
+		"委任が NotAction":                      swap(`"Action":`+administrationActions, `"NotAction":["kms:Decrypt"]`),
+		"apply-identity の書き込みに余分な action":    swap(`tabp-admin-ci-apply-identity"},"Action":["kms:GenerateDataKey","kms:Decrypt"]`, `tabp-admin-ci-apply-identity"},"Action":["kms:GenerateDataKey","kms:Decrypt","kms:Encrypt"]`),
+		"S3 を経由しない":                          swap(`"s3.ap-northeast-1.amazonaws.com"`, `"s3.us-east-1.amazonaws.com"`),
+		"unlock の lock file が違う":             swap(`"`+sb+`/identity/terraform.tfstate.tflock",`, `"`+sb+`/identity/terraform.tfstate",`),
+		"principal が2つ":                      swap(`{"AWS":"arn:aws:iam::123456789012:role/tabp-admin-ci-apply"}`, `{"AWS":["arn:aws:iam::123456789012:role/tabp-admin-ci-apply","arn:aws:iam::123456789012:role/x"]}`),
+		"Allow でない":                          swap(`{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:role/tabp-admin-ci-unlock"}`, `{"Effect":"Deny","Principal":{"AWS":"arn:aws:iam::123456789012:role/tabp-admin-ci-unlock"}`),
+		"復号に書き込みの演算子を使う":                     swap(`"StringEquals":{"kms:EncryptionContext:aws:s3:arn":["`+sb+`/workload/terraform.tfstate.tflock"],`, `"StringLike":{"kms:EncryptionContext:aws:s3:arn":["`+sb+`/workload/terraform.tfstate.tflock"]},"StringEquals":{`),
+		"文が9": doc(strings.Replace(keyPolicyDoc(), `"Statement":[`, `"Statement":[{"Effect":"Deny","Principal":"*"},`, 1)),
 		"principal が文字列 * の文が在る": doc(strings.Replace(keyPolicyDoc(), `{"Sid":"root",`, `{"Effect":"Allow","Principal":"*"},{"Sid":"root",`, 1)),
 	} {
 		t.Run(name+"なら偽", func(t *testing.T) {
@@ -1488,7 +1479,7 @@ func Test_stage4Steps(t *testing.T) {
 		assert.Equal(t, "# 結果: 29 件のうち NG 1 件", lines[len(lines)-1])
 	})
 
-	t.Run("Key Policy が7文の形でなければ NG", func(t *testing.T) {
+	t.Run("Key Policy が8文の形でなければ NG", func(t *testing.T) {
 		t.Parallel()
 
 		f := verifyFake(t, stage4Responses(t, stateBucketPolicy), map[string]awsResult{

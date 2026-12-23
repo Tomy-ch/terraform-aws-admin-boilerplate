@@ -44,7 +44,6 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 | `bootstrapping_account_ids` | `bootstrapping` に入れたメンバーアカウントの env から ID への map。管理アカウントの identity root が、立ち上げの provider の引き受け先に使い、`deployment-identity` の `bootstrap_member_account_ids` へ渡して、引き受けをこのアカウントに限る |
 | `bootstrap_read_role` | メンバーへ配る立ち上げの読み取りの role の名前と path（`object({ name, path })`）。管理アカウントの identity root が `deployment-identity` へ渡し、その role を配る StackSet の権限と、plan の role の引き受けの Resource にさせる |
 | `member_break_glass_role` | メンバーへ配る break-glass の role の名前と path（`object({ name, path })`）。管理アカウントの identity root が、立ち上げの中のメンバーの `deployment-identity` に渡す break-glass の ARN を組む |
-| `break_glass_role_arn` | 管理アカウントの break-glass の role の ARN。名前から組むので plan の時点で決まり、それを名指す policy は role の作成を待つ。管理アカウントの identity root が `state-backend` の `break_glass_role_arn` に渡す。v1.0.0 まで、所有者が管理アカウントの2つの root を手元から apply するための一時の output で、v1.0.0 で消す <!-- v1.0.0 で削除: #141 --> |
 | `identity_center_instance_arn` | IAM Identity Center のインスタンスの ARN（`string`。`identity_center` が null なら null）。`deployment-identity` が Identity Center の権限の Resource を組む。permission set の ARN・identity store の ID・主体の ID は出さない |
 | `ec2_report` | EC2 の account status report の出力の Bucket の名前と ARN、report を始める role の ARN、鍵の alias の名前（`object({ bucket_name, bucket_arn, role_arn, key_alias_name })`）。名前から組むので plan で決まる。管理アカウントの identity root が `deployment-identity` へ渡し、apply-identity の権限と apply の role の Deny にさせる。人が report の profile の `role_arn` に写す |
 
@@ -205,8 +204,7 @@ unsupported:
 - `force_detach_policies`: role の削除だけに効く。role は `prevent_destroy`
 - `aws-ia/control_tower_account_factory`: AWS Control Tower を前提とする。この usecase は Control Tower を使わない
 - 使うリージョンの外への要求を拒む SCP の例の、条件の形そのまま: `sts:AssumeRoot` の特権のセッションの回復の Action を、使うリージョンの外で拒む（[organization-baseline/ADR-0101](docs/adr/0101-organizational-units-and-policies.md) 決定8）。`Null aws:AssumedRoot = true` を足し、下の逸脱に書く
-- 同じ例の、特権の role 1つの例外: メンバーの workload の CI の plan と apply の role を例外にする。既定で有効な全リージョンの統制を読み書きする（[ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md)）。break-glass の role は例外にしない（[organization-baseline/ADR-0101](docs/adr/0101-organizational-units-and-policies.md) 決定9・11）
-  - v1.0.0 までは、メンバーの env の break-glass の role も例外にする（同 決定9 の但し書き）。所有者の手元の plan・apply と VPC Block Public Access の取り込み直しのため <!-- v1.0.0 で削除: #141 -->
+- 同じ例の、特権の role 1つの例外: メンバーの workload の CI の plan と apply の role を例外にする。既定で有効な全リージョンの統制を読み書きする（[ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md)）。break-glass の role は、立ち上げの中のアカウントのものだけを例外にする（[organization-baseline/ADR-0101](docs/adr/0101-organizational-units-and-policies.md) 決定9・12）
 - Registry module を依存として使うこと: [ADR-0205](../../docs/adr/0205-module-dependency-policy.md)
 - `aws-ia/iam-identity-center` の、user と group を `aws_identitystore_*` で持つ形と、managed policy を付与ごとの `aws_ssoadmin_managed_policy_attachment` で割当の後に付ける形: [organization-baseline/ADR-0204](docs/adr/0204-identity-center-permission-sets.md) の案A・案E と決定9
 - 管理アカウント専用の permission set（IAM Identity Center User Guide）: 下の逸脱
