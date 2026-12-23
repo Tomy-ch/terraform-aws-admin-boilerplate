@@ -552,11 +552,8 @@ func Test_fetchLimited(t *testing.T) {
 
 	t.Run("つながらなければエラー", func(t *testing.T) {
 		t.Parallel()
-		closed := httptest.NewServer(http.NotFoundHandler())
-		url := closed.URL
-		closed.Close()
-
-		got, err := fetchLimited(url, 100)
+		// 閉じた server のポートは、並列に立つ別の server が拾い直して応答しうる。ポート 0 は待ち受けに使われないので、接続は必ず失敗する。
+		got, err := fetchLimited("http://127.0.0.1:0/", 100)
 
 		require.Error(t, err)
 		assert.Nil(t, got)
