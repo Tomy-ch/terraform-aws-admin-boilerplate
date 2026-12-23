@@ -27,14 +27,16 @@ const goodLauncher = `RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" -mmin +1440 -exec rm -rf {} +) 2>/dev/null || true; \
 	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).XXXXXX"); \
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
-	rc=0; $(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" "$$d/$(1)" $(2) || rc=$$?; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$$d") || true; exit $$rc'
+	rc=0; sig=0; { $(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" "$$d/$(1)" $(2) <&3 3<&- & } 3<&0; p=$$!; trap '"'"'sig=1; kill -s TERM "$$p" 2>/dev/null || true'"'"' TERM INT HUP; \
+	wait "$$p" || rc=$$?; if [ "$$sig" = 1 ] && [ "$$rc" -gt 128 ]; then rc=0; wait "$$p" || rc=$$?; fi; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$$d") || true; exit $$rc'
 `
 
 const goodArgsLauncher = `RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" -mmin +1440 -exec rm -rf {} +) 2>/dev/null || true; \
 	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).XXXXXX"); \
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
-	rc=0; $(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" "$$d/$(1)" "$$@" || rc=$$?; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$$d") || true; exit $$rc' $(1)
+	rc=0; sig=0; { $(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" "$$d/$(1)" "$$@" <&3 3<&- & } 3<&0; p=$$!; trap '"'"'sig=1; kill -s TERM "$$p" 2>/dev/null || true'"'"' TERM INT HUP; \
+	wait "$$p" || rc=$$?; if [ "$$sig" = 1 ] && [ "$$rc" -gt 128 ]; then rc=0; wait "$$p" || rc=$$?; fi; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$$d") || true; exit $$rc' $(1)
 `
 
 // plainHost は、token に触れないホストの前置きです（4行）。
@@ -172,7 +174,7 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errFindings)
 			assert.Contains(t, out.String(), "❌ runner-token-lint: 2 件")
-			assert.Contains(t, out.String(), ":19  LEAK は GitHub 用の前置きではないのに")
+			assert.Contains(t, out.String(), ":21  LEAK は GitHub 用の前置きではないのに")
 			assert.Contains(t, out.String(), ":9  services.go_tool_runner.environment の key GH_TOKEN が token の変数です")
 		})
 
@@ -274,7 +276,7 @@ func Test_judge(t *testing.T) {
 
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Message, "LEAK は GitHub 用の前置きではないのに")
-		assert.Equal(t, 19, got[0].Line)
+		assert.Equal(t, 21, got[0].Line)
 	})
 
 	t.Run("export で token の変数そのものを定義したら落とす", func(t *testing.T) {
@@ -338,7 +340,8 @@ func Test_judge(t *testing.T) {
 		"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find \"$$PWD/$(SCRIPT_BIN)\" -maxdepth 1 -type d -name \".run.$(1).*\" -mmin +1440 -exec rm -rf {} +) 2>/dev/null || true; \\\n" +
 		"\td=$$(mktemp -d \"$$PWD/$(SCRIPT_BIN)/.run.$(1).XXXXXX\"); \\\n" +
 		"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o \"$$d/$(1)\" ./$(1)) || { rc=$$?; rmdir \"$$d\" || true; exit $$rc; }; \\\n" +
-		"\trc=0; \"$$d/$(1)\" \"$$@\" || rc=$$?; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf \"$$d\") || true; exit $$rc' $(1)\n"
+		"\trc=0; sig=0; { \"$$d/$(1)\" \"$$@\" <&3 3<&- & } 3<&0; p=$$!; trap '\"'\"'sig=1; kill -s TERM \"$$p\" 2>/dev/null || true'\"'\"' TERM INT HUP; \\\n" +
+		"\twait \"$$p\" || rc=$$?; if [ \"$$sig\" = 1 ] && [ \"$$rc\" -gt 128 ]; then rc=0; wait \"$$p\" || rc=$$?; fi; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf \"$$d\") || true; exit $$rc' $(1)\n"
 
 	t.Run("RUN_SCRIPT_HOST_ARGS が、決めた形でビルドの unset で token を外すだけなら通す", func(t *testing.T) {
 		t.Parallel()
@@ -489,17 +492,41 @@ func Test_checkGitHubLauncher(t *testing.T) {
 		"ただ1つのビルドが subshell の外": {
 			from: `MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1))`, to: `MFLAGS && true); go -C scripts build -o "$$d/$(1)" ./$(1)`, want: notShape,
 		},
-		"unset が GITHUB_TOKEN を外さない": {
-			from: "unset GITHUB_TOKEN GH_TOKEN", to: "unset GH_TOKEN", want: notShape,
+		"ビルドの unset が GITHUB_TOKEN を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build", to: "unset GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build", want: notShape,
 		},
-		"unset が GH_TOKEN を外さない": {
-			from: "unset GITHUB_TOKEN GH_TOKEN ", to: "unset GITHUB_TOKEN ", want: notShape,
+		"ビルドの unset が GH_TOKEN を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build", to: "unset GITHUB_TOKEN MAKEFLAGS MFLAGS && go -C scripts build", want: notShape,
 		},
-		"unset が MAKEFLAGS を外さない": {
-			from: " MAKEFLAGS ", to: " ", want: notShape,
+		"ビルドの unset が MAKEFLAGS を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build", to: "unset GITHUB_TOKEN GH_TOKEN MFLAGS && go -C scripts build", want: notShape,
 		},
-		"unset が MFLAGS を外さない": {
-			from: " MFLAGS &&", to: " &&", want: notShape,
+		"ビルドの unset が MFLAGS を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build", to: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS && go -C scripts build", want: notShape,
+		},
+		"掃除の unset が GITHUB_TOKEN を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find", to: "unset GH_TOKEN MAKEFLAGS MFLAGS && find", want: notShape,
+		},
+		"掃除の unset が GH_TOKEN を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find", to: "unset GITHUB_TOKEN MAKEFLAGS MFLAGS && find", want: notShape,
+		},
+		"掃除の unset が MAKEFLAGS を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find", to: "unset GITHUB_TOKEN GH_TOKEN MFLAGS && find", want: notShape,
+		},
+		"掃除の unset が MFLAGS を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find", to: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS && find", want: notShape,
+		},
+		"後始末の unset が GITHUB_TOKEN を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf", to: "unset GH_TOKEN MAKEFLAGS MFLAGS && rm -rf", want: notShape,
+		},
+		"後始末の unset が GH_TOKEN を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf", to: "unset GITHUB_TOKEN MAKEFLAGS MFLAGS && rm -rf", want: notShape,
+		},
+		"後始末の unset が MAKEFLAGS を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf", to: "unset GITHUB_TOKEN GH_TOKEN MFLAGS && rm -rf", want: notShape,
+		},
+		"後始末の unset が MFLAGS を外さない": {
+			from: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf", to: "unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS && rm -rf", want: notShape,
 		},
 		"unset が落ちてもビルドへ進む": {
 			from: "MFLAGS && go", to: "MFLAGS; go", want: notShape,
@@ -538,13 +565,19 @@ func Test_checkGitHubLauncher(t *testing.T) {
 			from: `(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf`, to: `(rm -rf`, want: notShape,
 		},
 		"道具の終了コードを捨てる": {
-			from: `|| rc=$$?; (unset`, to: `|| true; (unset`, want: notShape,
+			from: `wait "$$p" || rc=$$?; if`, to: `wait "$$p" || true; if`, want: notShape,
+		},
+		"道具に標準入力を渡さない": {
+			from: ` <&3 3<&- &`, to: ` &`, want: notShape,
+		},
+		"停止のシグナルを道具へ送らない": {
+			from: `kill -s TERM "$$p"`, to: `true`, want: notShape,
 		},
 		"build の前に token を export する": {
 			from: "set -eu;", to: `set -eu; export GITHUB_TOKEN="$$(gh auth token)";`, want: notShape,
 		},
 		"起動の後に token を渡す": {
-			from: `"$$d/$(1)" $(2) ||`, to: `"$$d/$(1)" $(2) GH_TOKEN ||`, want: notShape,
+			from: `"$$d/$(1)" $(2) <&3`, to: `"$$d/$(1)" $(2) GH_TOKEN <&3`, want: notShape,
 		},
 	}
 

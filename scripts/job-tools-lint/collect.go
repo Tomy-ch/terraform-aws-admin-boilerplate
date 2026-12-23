@@ -45,7 +45,7 @@ func newNeeds() *needs {
 // shellBuiltins は、shell の組み込みと予約の、起動に数えない名前です。eval と source は中身を読めないので落とす。
 var shellBuiltins = []string{
 	"set", "export", "unset", "cd", "test", "[", "echo", "printf", "true", "false", ":", "local",
-	"read", "wait", "return", "exit", "shift", "command", "type", "umask", "ulimit",
+	"read", "wait", "return", "exit", "shift", "command", "type", "umask", "ulimit", "kill",
 }
 
 var unreadableBuiltins = []string{"eval", "source", "."}

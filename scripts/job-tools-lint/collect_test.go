@@ -41,6 +41,21 @@ func Test_collectLine(t *testing.T) {
 		assert.Equal(t, []string{"plan", "-base", ".", "-out", ""}, n.Tools[0].Args, "字面で決まらない引数は空")
 	})
 
+	t.Run("token の代入を前に置いた GitHub 用の前置きの起動を読む", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		line := `sh -c 'set -eu; d=$(mktemp -d "$PWD/tmp/bin/.run.x.XXXXXX"); ` +
+			`(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$d/x" ./x) || exit 1; ` +
+			`rc=0; sig=0; { GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" "$d/x" "$@" <&3 3<&- & } 3<&0; p=$!; ` +
+			`trap '"'"'sig=1; kill -s TERM "$p" 2>/dev/null || true'"'"' TERM INT HUP; wait "$p" || rc=$?; exit $rc' x run -a`
+		require.NoError(t, collectLine(line, n))
+		require.Len(t, n.Tools, 1)
+		assert.Equal(t, "x", n.Tools[0].Tool)
+		assert.Equal(t, []string{"run", "-a"}, n.Tools[0].Args, "\"$@\" を外側の引数に束ねる")
+		assert.True(t, n.Names["gh"], "代入の中のコマンド置換の起動")
+		assert.False(t, n.Names["kill"], "kill は shell の組み込み")
+	})
+
 	t.Run("ビルドだけの前置きは tmp/bin へ置いた道具に数える", func(t *testing.T) {
 		t.Parallel()
 		n := newNeeds()
@@ -128,12 +143,13 @@ func Test_collectLine(t *testing.T) {
 			assert.Empty(t, n.staged, "本文のビルドを外へ持ち出さない")
 		})
 
-		t.Run("同じ出力へ別の道具をビルドし直したら、後の道具の起動として読む", func(t *testing.T) {
+		t.Run("同じ出力へ別の道具をビルドし直したら、前の組だけを外す", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
-			require.NoError(t, collectLine(`go -C scripts build -o "$d/t" ./x; go -C scripts build -o "$d/t" ./y; "$d/t" run`, n))
-			require.Len(t, n.Tools, 1)
-			assert.Equal(t, "y", n.Tools[0].Tool)
+			calls, err := parseCalls(`go -C scripts build -o "$d/z" ./z; go -C scripts build -o "$d/t" ./x; go -C scripts build -o "$d/t" ./y`)
+			require.NoError(t, err)
+			require.NoError(t, collectCalls(calls, nil, n))
+			assert.Equal(t, map[string]string{"z": `"$d/z"`, "y": `"$d/t"`}, n.staged)
 		})
 
 		t.Run("ビルドの後の置き換えで数える", func(t *testing.T) {
