@@ -487,6 +487,10 @@ extra = [
 [job."partitions-drift-report.yaml:report"]
 classes = ["mise"]
 
+# Feedback Issue を gh で読むだけ（api.github.com は base）。Go の道具をビルドする。
+[job."closed-loop-weekly.yaml:weekly"]
+classes = ["mise"]
+
 [job."pin-actions-check.yaml:pin-actions-check"]
 classes = ["mise"]
 
@@ -498,6 +502,11 @@ classes = ["mise", "docker-hub"]
 # node_tools のイメージを組むとき、alpine の apk が取るパッケージの配布元。
 # python_tools のイメージを組むとき、uv のイメージの取得元（ghcr.io と、その層の配布元）と、lockfile の wheel の配布元。
 extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org"]
+
+[job."graphify.yaml:graphify-publish"]
+classes = ["mise"]
+# lockfile（python/pylock.graphify.toml）の wheel の配布元。wheel の直の URL から取るので、PyPI の索引は引かない。
+extra = ["files.pythonhosted.org"]
 
 [job."secret-scan.yaml:secret-scan"]
 classes = ["mise"]

@@ -28,11 +28,13 @@ include .makefiles/go/test.mk
 include .makefiles/markdown/lint.mk
 include .makefiles/markdown/makefiles-readme.mk
 include .makefiles/agents/codex.mk
+include .makefiles/agents/closed-loop.mk
 include .makefiles/agents/quiet.mk
 
 # リポジトリの衛生
 include .makefiles/hygiene/editorconfig.mk
 include .makefiles/hygiene/typos.mk
+include .makefiles/hygiene/load-band.mk
 
 # セキュリティ関連
 include .makefiles/security/trivy.mk

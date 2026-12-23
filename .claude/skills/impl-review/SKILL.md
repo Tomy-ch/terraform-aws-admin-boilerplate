@@ -148,6 +148,10 @@ skill the single point through which the other two are remembered.
 
 ## Step 1 — Gather Context
 
+```bash
+make -s closed-loop-mark NAME=reviewStartedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
+
 - Resolve the base ref and produce the review target: `git diff <base>...HEAD`（未コミットなら `git diff`）、
   および変更ファイル一覧（`git diff --name-only ...`）。
 - **触れた区分を判定する。** 区分ごとに走るレンズが変わる。
@@ -270,17 +274,17 @@ an architecture violation and as a type-design suggestion, and shipping both dou
 
 | 触れた区分 | 走らせるもの |
 | --- | --- |
-| `scripts/**` | `make go-test` / `make go-lint` / `make go-fmt-check` / `make test-mapping` / `make cover-gate` |
-| `docs/adr/**` / `usecases/*/docs/adr/**` | `make adr-lint` |
-| `.github/**` | `make actions-lint` / `make zizmor` / `make egress-check` / `make pin-actions-check` / `make pin-images-check` / `make pin-runners-check` |
-| `.github/settings/**` | `make required-check-lint` |
-| `docker/**` | `make docker-lint` / `make trivy-config` |
-| `*.md` | `make md-lint`。`.claude/skills/**` なら `make skill-lint` も |
-| `usecases/**` / `modules/**` | `make ref-record-lint` |
-| `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make tf-fmt-check` / `make tf-validate` / `make tf-test` / `make tf-lint` / `make trivy-config` / `make checkov` / `make kics` / `make semgrep` / `make tf-policy` |
-| `.makefiles/terraform/**` / `scripts/tf-gates/**` / `scripts/tf-policy/**` | `make tf-validate`（本走査の前に canary を走らせる）/ `make tf-policy` |
+| `scripts/**` | `make ai-go-test` / `make ai-go-lint` / `make ai-go-fmt-check` / `make ai-test-mapping` / `make ai-cover-gate` |
+| `docs/adr/**` / `usecases/*/docs/adr/**` | `make ai-adr-lint` |
+| `.github/**` | `make ai-actions-lint` / `make ai-zizmor` / `make ai-egress-check` / `make ai-pin-actions-check` / `make ai-pin-images-check` / `make ai-pin-runners-check` |
+| `.github/settings/**` | `make ai-required-check-lint` |
+| `docker/**` | `make ai-docker-lint` / `make ai-trivy-config` |
+| `*.md` | `make ai-md-lint`。`.claude/skills/**` なら `make ai-skill-lint` も |
+| `usecases/**` / `modules/**` | `make ai-ref-record-lint` |
+| `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make ai-tf-fmt-check` / `make ai-tf-validate` / `make ai-tf-test` / `make ai-tf-lint` / `make ai-trivy-config` / `make ai-checkov` / `make ai-kics` / `make ai-semgrep` / `make ai-tf-policy` |
+| `.makefiles/terraform/**` / `scripts/tf-gates/**` / `scripts/tf-policy/**` | `make ai-tf-validate`（本走査の前に canary を走らせる）/ `make ai-tf-policy` |
 
-**走らせる前に `make help` で対象が実在するか確かめる。** この表は現時点の配線であり、`make` が
+**走らせる前に `make help` で対象が実在するか確かめる**（表の `ai-` を外した名前で照らす）。 この表は現時点の配線であり、`make` が
 持っていないターゲットを走らせたつもりで報告しない。何が未配線かは `AGENTS.md` *現在の配線状態* が持つ
 —— 無いものを「通った」と書くのが、このスキルが最も避けるべき報告である。
 

@@ -111,6 +111,10 @@ make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
 速いフィードバックのために在る（[0501](../docs/adr/0501-development-tooling-composition.md) 決定26）。
 **フックでのみ成立する検査を作らない**（[0702](../docs/adr/0702-repository-operations-substrate.md) 決定19）。
 
+pre-commit の重い検査は、`hygiene/load-band.mk` の `gate-<名前>` 越しに呼ぶ。ホストが飽和していて、commit する変更で PR の
+CI がその検査を走らせるときだけ、手元では走らせず、任せたことを出力する。判定の詳細は `scripts/README.md` の
+load-band の行が持つ。CI は `gate-*` を呼ばず、元の入口を呼ぶ。
+
 ## 領域ごとの節
 
 ### `agents/`
@@ -123,6 +127,10 @@ Codex へ渡す入口と、Codex に走らせない make target の rules の生
 | ターゲット | 説明 |
 | --- | --- |
 | `clean-ai-logs` | make ai-&lt;target&gt; のログ（tmp/ai-logs）を消す |
+| `closed-loop-mark` | いまの窓に段の時刻を打刻する（NAME=&lt;.agents/closed-loop/config.json の段の名前&gt;。開いた窓が無ければ何もしない） |
+| `closed-loop-report` | 閉じて未送出の窓について、送る予定の Feedback Issue の題と本文を出す（gh を起動せず、何も書かない） |
+| `closed-loop-send` | 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は tmp/closed-loop/send.log） |
+| `closed-loop-weekly` | origin の feedback の Issue を分類ごとに集計して Markdown の表を出す（Issue を読むだけ。週次の workflow が Job Summary へ写す） |
 | `codex-rules-apply` | Codex に走らせない make target の rules（.codex/rules/make-targets.rules）を宣言から生成 |
 | `codex-rules-check` | .codex/rules/make-targets.rules が make target の宣言どおりか検証（書き換えなし） |
 | `sync-ai-handoff` | sync-ai の移植の契約を Codex へ非対話で渡し、対象の変更を報告する（CONTRACT=&lt;tmp/skills/sync-ai/ の下の契約&gt; TARGETS="&lt;.codex/skills/&lt;name&gt; か .codex/agents/&lt;file&gt;&gt; ..."、モデルは MODEL=、上限は TIMEOUT=&lt;Go の期間&gt;） |
@@ -185,6 +193,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `pr-comment-secret-lint` | PR へコメントする job に GITHUB_TOKEN 以外の secret を渡していないか検査 |
 | `release-checks-lint` | usecase ごとの必須の検査の宣言（release-checks.json）を、usecase・検査・Policy の package・env の呼び出しと突き合わせる |
 | `required-check-lint` | 保護設定が required とした context の報告 job と起動条件を検査 |
+| `runner-token-lint` | GitHub の token が運用機構のビルドとコンテナの環境に渡らず、起動した道具と build の secret にだけ渡ることを検査（ADR-0503 決定4・12） |
 | `shell-brace-lint` | make のレシピ・*.sh・workflow の run で、波括弧の無い変数の直後に全角の文字が来る形を検査 |
 | `shell-lint` | ファイルとして置かれたシェルスクリプトを検査 |
 | `tf-job-lint` | credentials を持たずに terraform を走らせる job の権限・checkout・uses: を検査 |
@@ -287,6 +296,14 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | --- | --- |
 | `editorconfig-check` | ファイルが .editorconfig の宣言に一致することを検査 |
 | `editorconfig-directive-lint` | editorconfig-checker の無効化の印が、理由つきの閉じた範囲だけであることを検査 |
+| `gate-go-test` | 負荷が飽和していなければ go-test を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
+| `gate-infra-code-gate` | 負荷が飽和していなければ infra-code-gate を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
+| `gate-layer-check` | 負荷が飽和していなければ layer-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
+| `gate-resource-order-check` | 負荷が飽和していなければ resource-order-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
+| `gate-root-check` | 負荷が飽和していなければ root-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
+| `gate-tf-lint` | 負荷が飽和していなければ tf-lint を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
+| `gate-tf-validate-test` | 負荷が飽和していなければ tf-validate・tf-test・tf-policy・check-plan-expected を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
+| `load-status` | ホストの負荷の帯と、帯を決めた根拠を出す |
 | `typos` | 綴りの誤りが無いことを検査 |
 
 <!-- END_MAKE_TARGETS hygiene/ -->
@@ -312,14 +329,25 @@ Markdown の体裁、ADR の構造、スキルの参照の実在、この文書�
 
 ### `python/`
 
-PyPI 側の道具の lockfile の生成と照合、知識グラフ（[0503](../docs/adr/0503-tool-execution-form.md) 決定14-18）。`graphify` と `graphify-query` は必須の検査の経路に載せない。
+PyPI 側の道具の lockfile の生成と照合、知識グラフ（[0503](../docs/adr/0503-tool-execution-form.md) 決定14-18）。`graphify`・`graphify-query`・`graphify-fetch`・`graphify-publish` は必須の検査の経路に載せない。
+
+公開ブランチ（`branches.json` の release_base のデプロイブランチと各線）の知識グラフは、`graphify.yaml` が push のたびに
+artifact として公開する（保持は90日）。`make graphify-fetch` を作業の worktree で走らせると、`GRAPHIFY_BRANCH` が在ればそれを、
+無ければ作業ブランチ → 同じリポジトリの open な Pull Request の base の連鎖 → PR が無い段の `origin` の追跡先の順に公開ブランチを
+探し、最後に成功した実行の共有グラフを `tmp/graphify/shared/<artifact の ID>/` へ取得する。detached HEAD・複数の PR・循環・
+公開ブランチに届かないときは推測せず、`GRAPHIFY_BRANCH=<公開ブランチ>` の指定を求める。出力の「取得元」のブランチを作業の
+ベース（Pull Request の base）と照らし、「生成元の commit」を調べる commit と照らしてから、出力が示す
+`make graphify-query GRAPH=<取得した graph.json> Q='問い'` で問う。取得は利用者の `gh` の認証を使う。fine-grained の
+token では Actions の読み取りの権限が要る。
 
 <!-- BEGIN_MAKE_TARGETS python/ -->
 
 | ターゲット | 説明 |
 | --- | --- |
 | `graphify` | Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
-| `graphify-query` | make graphify が作った知識グラフへ問う（Q='問い'。LLM を呼ばない） |
+| `graphify-fetch` | 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチと生成元の commit を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify） |
+| `graphify-publish` | 知識グラフと生成元のメタデータを tmp/graphify/publish/ へ書く（公開の workflow 用。公開ブランチの ref 以外では落とす） |
+| `graphify-query` | 知識グラフへ問う（Q='問い'。既定は make graphify の出力、GRAPH=&lt;graph.json&gt; で make graphify-fetch の取得分。LLM を呼ばない） |
 | `py-lock` | python/ の宣言から lockfile を作り直す（PyPI を引くので手元で走らせる） |
 | `py-lock-check` | python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI/hook用） |
 | `python-tools-image-check` | python_tools のイメージを組み、lockfile のハッシュ照合つきの同期を実際に通す |
