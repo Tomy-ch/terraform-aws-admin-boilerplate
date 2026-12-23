@@ -11,7 +11,8 @@
 # 複数 backend を持つツールは、既定 backend が差し替わると取得元が黙って変わる。
 #
 # **未使用の道具を pin だけ置かない**（ADR-0501 決定33）。ここに在るものは、`.makefiles/` か
-# `.github/workflows/` か `docker/tools/Dockerfile` が呼ぶ。
+# `.github/workflows/` か `docker/tools/Dockerfile` が呼ぶ。例外は決定33 の但し書きの、エージェントが作業の中で
+# 直接呼ぶ道具で、build・test・CI と必須の検査の経路へは入れない。
 #
 # min_version は mise にとっては下限だが、このリポジトリでは CI とイメージのビルドが入れる mise 本体の版の宣言
 # として読む（ADR-0503 決定2）。x.y.z で書く。写しは `make pin-mise-resolve` が docker/tools/Dockerfile と
@@ -101,6 +102,9 @@ golangci-lint = "2.16.0"
 
 # ローカルの git hook。速いフィードバックのために置き、CI の代替としない（ADR-0501 決定26）。
 lefthook = "2.3.3"
+
+# エージェントがシェルの出力を縮めて読む補助（ADR-0501 決定33 の但し書き。使い方は AGENTS.md の使うコマンド）。
+"aqua:rtk-ai/rtk" = "1.3.0"
 
 # --- npm エコシステム（ADR-0503 決定14） ---
 
