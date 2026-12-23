@@ -379,13 +379,11 @@ func lifecycleRule(v map[string]any, days int) bool {
 	return ok && m
 }
 
-// keyPolicy は、state の鍵の Key Policy が9文で、アカウントへの委任と、CI の role の state・lock file・出力の object に限った
-// S3 経由の暗号操作と、出力の読み手（outputReader）と、break-glass の role の2つの root の state と lock file に限った暗号操作の
-// 文を、位置を問わず持つこと（state-backend/ADR-0201 決定9・10）。break-glass の文は、所有者が管理アカウントの2つの root を
-// 手元から apply するための例外である。 v1.0.0 で削除: #141
+// keyPolicy は、state の鍵の Key Policy が8文で、アカウントへの委任と、CI の role の state・lock file・出力の object に限った
+// S3 経由の暗号操作と、出力の読み手（outputReader）の文を、位置を問わず持つこと（state-backend/ADR-0201 決定9・10）。
 func keyPolicy(v map[string]any, n names) bool {
 	stmts, ok := items(get(v, "Statement"))
-	if !ok || len(stmts) != 9 {
+	if !ok || len(stmts) != 8 {
 		return false
 	}
 
@@ -411,14 +409,7 @@ func keyPolicy(v map[string]any, n names) bool {
 		grant(n.apply, rw, "StringLike", ab+applyObjects, sb+workloadState, sb+workloadLock) &&
 		outputReader(stmts, n) &&
 		grant(n.unlockIdentity, rd, "StringEquals", sb+identityLock) &&
-		grant(n.unlock, rd, "StringEquals", sb+workloadLock) &&
-		anyStatement(stmts,
-			fieldEq("Allow", "Effect"),
-			arrEq([]string{n.breakGlassRoleARN()}, false, "Principal", "AWS"),
-			arrEq(rw, true, "Action"),
-			arrEq([]string{sb + identityState, sb + identityLock, sb + workloadState, sb + workloadLock}, true, "Condition", "StringLike", "kms:EncryptionContext:aws:s3:arn"),
-			fieldEq(via, "Condition", "StringEquals", "kms:ViaService"),
-		)
+		grant(n.unlock, rd, "StringEquals", sb+workloadLock)
 }
 
 // keyAdministrationActions は、modules/kms の Key Policy がアカウントへ委任する管理の Action（administration_actions）。
@@ -612,8 +603,7 @@ func stage4Steps(n names, readFile func(string) ([]byte, error)) []step {
 		checkStep(withKeyARN("state の鍵", n.keyAlias, func(key string) check {
 			return expectDocument("state の鍵の Key Policy が、アカウントへの委任・"+n.applyIdentity+" と "+n.apply+
 				" の state と lock file と書く出力の object に限った S3 経由の暗号操作・"+n.plan+" の state の復号と書く出力の object の暗号操作・"+
-				n.unlockIdentity+" と "+n.unlock+" のそれぞれの lock file の復号・permission set "+n.project+"-terraform-plan の role の2つの出力の Bucket の object に限った復号・"+
-				"break-glass の role の2つの root の state と lock file に限った暗号操作の9文だけ", func(v map[string]any) bool {
+				n.unlockIdentity+" と "+n.unlock+" のそれぞれの lock file の復号・permission set "+n.project+"-terraform-plan の role の2つの出力の Bucket の object に限った復号の8文だけ", func(v map[string]any) bool {
 				return keyPolicy(v, n)
 			}, "kms", "get-key-policy", "--key-id", key, "--policy-name", "default")
 		})),

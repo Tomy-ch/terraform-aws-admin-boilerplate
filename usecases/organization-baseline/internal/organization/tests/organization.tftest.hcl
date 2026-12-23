@@ -1442,10 +1442,6 @@ run "bootstrap_closed" {
       "arn:aws:iam::444444444444:role/tabp-dev-ci-plan", "arn:aws:iam::444444444444:role/tabp-dev-ci-apply",
       "arn:aws:iam::555555555555:role/tabp-stg-ci-plan", "arn:aws:iam::555555555555:role/tabp-stg-ci-apply",
       "arn:aws:iam::666666666666:role/tabp-prd-ci-plan", "arn:aws:iam::666666666666:role/tabp-prd-ci-apply",
-      # メンバーの break-glass の role（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
-      "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass", "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass", # v1.0.0 で削除: #141
-      "arn:aws:iam::444444444444:role/break-glass/tabp-break-glass", "arn:aws:iam::555555555555:role/break-glass/tabp-break-glass", # v1.0.0 で削除: #141
-      "arn:aws:iam::666666666666:role/break-glass/tabp-break-glass",                                                                # v1.0.0 で削除: #141
     ]
     error_message = "立ち上げの中のアカウントが無いときの、使うリージョンの外への要求の拒否の例外が、期待する ARN の一覧と一致しません（organization-baseline/ADR-0101 決定9・12）。"
   }
@@ -1708,11 +1704,8 @@ run "unused_regions_scp_partial_bootstrapping" {
       "arn:aws:iam::666666666666:role/tabp-stg-ci-plan", "arn:aws:iam::666666666666:role/tabp-stg-ci-apply",
       "arn:aws:iam::777777777777:role/tabp-prd-ci-plan", "arn:aws:iam::777777777777:role/tabp-prd-ci-apply",
       "arn:aws:iam::555555555555:role/break-glass/tabp-break-glass", "arn:aws:iam::666666666666:role/break-glass/tabp-break-glass",
-      # 立ち上げの中でないアカウントの break-glass の role（organization-baseline/ADR-0101 決定9 の但し書き）。 v1.0.0 で削除: #141
-      "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass", "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass", # v1.0.0 で削除: #141
-      "arn:aws:iam::777777777777:role/break-glass/tabp-break-glass",                                                                # v1.0.0 で削除: #141
     ]
-    error_message = "使うリージョンの外への要求の拒否の例外が、CI の role の10と、立ち上げの中の dev・stg の break-glass の role と、v1.0.0 までの但し書きの break-glass の role を、重複なく並べていません（organization-baseline/ADR-0101 決定9・12）。"
+    error_message = "使うリージョンの外への要求の拒否の例外が、CI の role の10と、立ち上げの中の dev・stg の break-glass の role を、重複なく並べていません（organization-baseline/ADR-0101 決定9・12）。"
   }
 }
 

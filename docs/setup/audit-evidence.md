@@ -89,7 +89,7 @@ make setup-audit-evidence-writer-check PROFILE=<log-archive の read-only の pr
 job を作るには、log-archive のアカウントで `s3:CreateJob` と、Batch Replication の role（`<project>-log-archive-audit-cfg-batch-replication`）への `iam:PassRole` が要る。メンバーアカウントへ入る Identity Center の permission set はこれを持たないので、log-archive の break-glass の role のセッションの profile を使う。SCP の `protect-log-vault` は、この2つを拒まない（複製のルールの role への `iam:PassRole` だけを拒む）。
 
 1. 失敗の原因（鍵の Key Policy、複製の role の権限、保管庫の Bucket Policy の Deny など）を直す変更が昇格していることを確かめる。原因が残ったまま作った job は、同じ版でまた失敗する
-2. log-archive の break-glass の role の profile で job を作る。profile は [`organization-baseline.md`](organization-baseline.md) の 3.14 の手順1・2 の `<project>-log-archive-breakglass` の形で置く <!-- v1.0.0 で削除: #141 -->。入口は、受けの Bucket の名前が資格情報のアカウント ID を持つので、その複製のルールが保管庫へ送る形で読めることと Batch Replication の role が在ることを確かめてから、作る job を示し、project の名前の打ち込みを受けて作り、job の ID と状態を出す。`FAILED` の版が在るかは読まないので、alarm が鳴っていないときは実行しない
+2. log-archive の break-glass の role の profile で job を作る。profile は [`organization-baseline.md`](organization-baseline.md) の 3.10 の手順4 の形で置く。入口は、受けの Bucket の名前が資格情報のアカウント ID を持つので、その複製のルールが保管庫へ送る形で読めることと Batch Replication の role が在ることを確かめてから、作る job を示し、project の名前の打ち込みを受けて作り、job の ID と状態を出す。`FAILED` の版が在るかは読まないので、alarm が鳴っていないときは実行しない
 
    ```sh
    make setup-audit-evidence-config-replication-retry PROFILE=<log-archive の break-glass の role の profile>
