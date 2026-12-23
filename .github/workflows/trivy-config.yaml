@@ -20,25 +20,6 @@ on:
       - 'develop'
       - 'release/**'
       - 'hotfix/**'
-    paths:
-      - '.github/workflows/trivy-config.yaml'
-      - '.makefiles/security/trivy.mk'
-      - '.makefiles/terraform/gates.mk'
-      - '.makefiles/runner.mk'
-      - 'scripts/iac-scan/**'
-      - 'scripts/lib/**'
-      - 'scripts/go.mod'
-      - 'scripts/go.sum'
-      - '.trivyignore.yaml'
-      - '.github/actions/setup-mise/**'
-      - '.github/actions/go-modules/**'
-      - 'mise.toml'
-      - 'mise.lock'
-      - 'Makefile'
-      - 'docker/**/Dockerfile'
-      - 'usecases/**'
-      - 'modules/**'
-      - 'env/**'
   workflow_dispatch:
   workflow_call:
 

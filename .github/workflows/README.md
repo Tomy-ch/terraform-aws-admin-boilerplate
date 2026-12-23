@@ -18,6 +18,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | 走査 | Pull Request（gate が呼ぶ）と週次（`<x>-schedule.yaml`） | 秘密・誤設定・依存の脆弱性・workflow 自身の穴を報告する |
 | リポジトリの衛生 | Pull Request（gate が呼ぶ） | 綴りと `.editorconfig` の宣言とのずれで merge を止める |
 | 供給網の衛生の報告 | 週次と既定ブランチ（線のどれか）への push | OpenSSF Scorecard の所見を code scanning へ送る。何も止めない |
+| データの流れの報告 | 週次と手動 | `codeql.yaml` が `scripts/`（go）と workflow（actions）を CodeQL で解析し、所見を code scanning へ送る。解析の job は書き込みの権限を持たず、SARIF を上げる job だけが `security-events: write` を持つ。何も止めない |
 | 知識グラフの公開 | release_base のデプロイブランチと各線への push と手動 | `graphify.yaml` が Terraform の構成の知識グラフ（AST だけ。LLM の API と鍵を使わない）と生成元のメタデータを artifact（`graphify`、保持90日）として上げる。何も止めず、どの gate も呼ばない。公開の step は graphify の出力をランナーのファイルへ向け、ログには失敗の1行だけを出す。手元の取得は `make graphify-fetch` |
 | 上流の報告 | 週次と手動 | 宣言より新しい版や、手で写した一覧と上流とのずれを issue へ書く。何も止めない |
 | apply | env を持つデプロイブランチへの push | その env のアカウントの identity root と workload root を、この順に apply する。失敗を通知し、失敗を戻す revert のブランチを用意する |
@@ -212,7 +213,8 @@ job である。呼ばれた workflow は呼び手の job が始めるまで始�
 —— 置くと、検出が落ちても credentials を伴う job が走る。gate が呼ぶ workflow の job は `if:` を持たず、`needs`
 の暗黙の成功の条件で待つ。検出の job は、その workflow の中で path で絞らない。判定を変える入力
 （宣言、Rego、ADR、code owner の宣言）が広いためである。gate が呼ぶ workflow の中の検出は、gate がその workflow を
-呼んだときに走る。
+呼んだときに走る。`infra-code-gate.yaml` は、`checks.json` の検査 `infra-code-gate` の `paths` に当たる Pull Request で
+呼ばれ、その `paths` が検出の読む入力をすべて覆うことは `make infra-code-gate`（`infra-code-gate decl`）が確かめる。
 
 ### plan の job
 
@@ -368,7 +370,7 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   job の cancel か `timeout-minutes` の到達で止まったときと、置き場への書き込みが失敗したときは、全文を置けない
 - **AWS のアカウント ID は environment `admin-apply-identity` と `admin-apply` の secret `AWS_ACCOUNT_ID` に置く。**
   無ければ拒否の step で失敗する。置いてから「Re-run failed jobs」で再実行する（先頭の commit のままなら通る）
-- 検出の job は `apply-infra-code-gate` として、この workflow に置く。`terraform-gates.yaml` の
+- 検出の job は `apply-infra-code-gate` として、この workflow に置く。`infra-code-gate.yaml` の
   `infra-code-gate` と同名にすると、必須 context を報告する job が2つになる（`make required-check-lint`）
 - **apply する木で、resource の作成の順序と層の規則と root の構成を確かめる。** `apply-resource-order-check` が
   `make resource-order-check`（[`conftest/hcl/resource_order/`](../../conftest/hcl/resource_order/README.md)）を、
@@ -935,7 +937,7 @@ truthy 側へ置く。
 | `terraform-gates.yaml:tf-policy-rego`、`terraform-gates.yaml:tf-policy-plan` | 45 | Rego のテストと plan を1つの job で走らせていたときの実測 約14分 |
 | `terraform-gates.yaml:tf-policy` | 15 | 完了した run がまだ無い（shard の報告を集めるだけの job） |
 | `terraform-gates.yaml:tf-lint` | 15 | 実測 約4分 |
-| `terraform-gates.yaml:tf-fmt-check`、`terraform-gates.yaml:infra-code-gate` | 10 | 実測 3分未満 |
+| `terraform-gates.yaml:tf-fmt-check`、`infra-code-gate.yaml:infra-code-gate` | 10 | 実測 3分未満 |
 | `notify.yaml:notify`、`tool-outdated-report.yaml:report`、`partitions-drift-report.yaml:report`、`closed-loop-weekly.yaml:weekly` | 15 | 実測できる完了 run が無い |
 | `md-lint.yaml:adr-lint`、`md-lint.yaml:skill-lint`、`md-lint.yaml:ref-record-lint`、`go-test.yaml:test-mapping` | 15 | 同上（新設） |
 | `go-lint.yaml:go-lint`、`go-lint.yaml:go-fmt-check` | 15 | 同上（新設） |
@@ -949,12 +951,14 @@ truthy 側へ置く。
 | `terraform-drift.yaml:drift-target-admin`、`terraform-drift.yaml:drift-infra-code-gate-admin`、`terraform-drift.yaml:report`、`terraform-drift.yaml:mark-report` | 15 | 実測できる完了 run が無い（新設） |
 | `sonarcloud.yaml` の2 job | 15 | 同上（新設） <!-- sample:line --> |
 | `sample-remove-check.yaml:sample-remove-check` | 15 | 実測 約2分 <!-- sample:line --> |
-| `sample-remove-check.yaml:removed-tf-validate-test`、`sample-remove-check.yaml:removed-tf-policy` | 45 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-validate-test` と同じ範囲、`tf-policy-rego` と `tf-policy-plan` を1つの job にした範囲を走らせる。上限はそれぞれの job と同じに置く <!-- sample:line --> |
-| `sample-remove-check.yaml:removed-tf-lint` | 15 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-lint`（最初の親と比べる moved-detect を除く）と `infra-code-gate` と同じ検査を走らせる <!-- sample:line --> |
+| `sample-remove-tree.yaml:removed-tf-validate-test`、`sample-remove-tree.yaml:removed-tf-policy` | 45 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-validate-test` と同じ範囲、`tf-policy-rego` と `tf-policy-plan` を1つの job にした範囲を走らせる。上限はそれぞれの job と同じに置く <!-- sample:line --> |
+| `sample-remove-check.yaml:removed-tf-lint` | 15 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-lint`（最初の親と比べる moved-detect を除く）と `infra-code-gate.yaml:infra-code-gate` と同じ検査を走らせる <!-- sample:line --> |
 | `sample-remove-check.yaml:removed-iac-scan` | 45 | 完了 run の実測が無い（新設）。取り除いた後の木で、Security の4つの道具（それぞれの job の上限は 15）を1つの job で順に走らせる <!-- sample:line --> |
 | `checkov.yaml:checkov`、`kics.yaml:kics`、`semgrep.yaml:semgrep`、`trivy-secret.yaml:trivy-secret` | 15 | 実測できる完了 run が無い（新設） |
 | `secret-scan.yaml` | 15 | 実測は Pull Request のみ。週次（`secret-scan-schedule.yaml` が呼ぶ）は履歴全体を走査し、完了 run が無い |
 | `hygiene.yaml` の2 job、`scorecard.yaml:scorecard` | 15 | 実測できる完了 run が無い（新設） |
+| `codeql.yaml:analyze` | 30 | 実測できる完了 run が無い（新設）。go の言語は `scripts/` を組んでから解析する |
+| `codeql.yaml:upload` | 10 | 実測できる完了 run が無い（新設）。SARIF を上げるだけ |
 | `repo-settings.yaml:repo-settings-check`、`deploy-gate-<env>.yaml:deploy-source-check-<env>` | 15 | 同上（新設） |
 | `api-budget.yaml:api-budget` | 15 | 同上（新設） |
 | `ops-migrate-<env>.yaml:apply`、`ops-migrate-<env>.yaml:verify`（6つの env） | 30 | 実測できる完了 run が無い（新設）。apply は行ごとに読み取り・記録・送信を順に行い、verify は manifest のリージョンの集合の各リージョンを 500ms 以上空けて引く。ops の role の session（3600 秒）より短く置く |
@@ -973,7 +977,7 @@ truthy 側へ置く。
 
 | 系統 | 送るもの |
 | --- | --- |
-| セキュリティ | 走査の定期実行（`govulncheck-schedule.yaml`・`secret-scan-schedule.yaml`・`trivy-fs-schedule.yaml`・`trivy-secret-schedule.yaml`・`zizmor-schedule.yaml`）と `scorecard.yaml` の失敗と検出 |
+| セキュリティ | 走査の定期実行（`govulncheck-schedule.yaml`・`secret-scan-schedule.yaml`・`trivy-fs-schedule.yaml`・`trivy-secret-schedule.yaml`・`zizmor-schedule.yaml`）と `scorecard.yaml` の失敗と検出、`codeql.yaml` の週次の失敗と取り消し（所見は code scanning にだけ出す） |
 | critical の deploy | 管理アカウント（admin）・security・log-archive と本番（prd）の apply の成功と失敗と、drift の検出の変化と失敗 |
 | promotion の deploy | 本番へ上がる途中の段（dev・stg）の apply の成功と失敗。drift は env を問わず critical へ送る |
 | 保守 | 上流の報告（`partitions-drift-report.yaml`）と定期の検証（`scheduled-verify.yaml`）と、エージェントの作業の観測の週次の集計（`closed-loop-weekly.yaml`）の失敗 |

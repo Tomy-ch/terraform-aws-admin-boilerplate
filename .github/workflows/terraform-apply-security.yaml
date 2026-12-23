@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # terraform-gates.yaml の infra-code-gate と同じ検出をこの workflow にも置く。
+  # infra-code-gate.yaml の infra-code-gate と同じ検出をこの workflow にも置く。
   # path で絞らない: README.md の「インフラ内コードの検出への依存」.
   apply-infra-code-gate:
     runs-on: ubuntu-24.04
