@@ -224,7 +224,8 @@ func judge(path string, defs []def) []lintreport.Finding {
 			}
 			continue
 		}
-		if len(tokenRefs(d.value)) > 0 {
+		// ビルドの環境から token を外す unset は、token を渡さないので許す。字面は GitHub 用の前置きと同じ形に限る。
+		if len(tokenRefs(spaces.ReplaceAllString(strings.ReplaceAll(spaces.ReplaceAllString(d.value, " "), buildUnset, ""), " "))) > 0 {
 			add(d.line, "%s は GitHub 用の前置きではないのに token の変数に触れています。token を渡すなら githubLaunchers に足し、同じ形にしてください", d.name)
 		}
 	}
@@ -236,8 +237,11 @@ func judge(path string, defs []def) []lintreport.Finding {
 // launcherCore は、GitHub 用の前置きが持つべき形のうち、ビルドと起動の区間です。%s は道具が token を
 // 読む変数の名前を選ぶ引数の番号。ビルドを token の変数を外した subshell で行い、同じ置き場の道具を、
 // token の変数への代入を前に置いて起動する。
-const launcherCore = `(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); ` +
+const launcherCore = buildUnset + `go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); ` +
 	`$(or $(%[1]s),GITHUB_TOKEN)="$${$(or $(%[1]s),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)"`
+
+// buildUnset は、ビルドの subshell の頭で token と make のコマンドラインの変数を外す字面です。
+const buildUnset = "(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; "
 
 const launcherPrologue = `sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); `
 

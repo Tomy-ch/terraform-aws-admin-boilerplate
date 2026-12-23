@@ -326,6 +326,37 @@ func Test_judge(t *testing.T) {
 		assert.Contains(t, got[0].Message, "HOST_GITHUB_TOKEN: 値が ")
 	})
 
+	// ビルドの環境から token を外すだけの前置きは token を渡さないので通す（RUN_SCRIPT_HOST_ARGS の形）。
+	t.Run("ほかのホストの前置きが、ビルドの unset で token を外すだけなら通す", func(t *testing.T) {
+		t.Parallel()
+
+		body := goodRunner + "RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; \\\n\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o x ./$(1)); \\\n\texec ./x \"$$@\"' $(1)\n"
+
+		assert.Empty(t, judge("r.mk", readDefs(body)))
+	})
+
+	t.Run("ほかのホストの前置きが、unset に加えて token を渡したら落とす", func(t *testing.T) {
+		t.Parallel()
+
+		body := goodRunner + "RUN_SCRIPT_HOST_ARGS = sh -c '(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o x ./$(1)); GH_TOKEN=x exec ./x'\n"
+
+		got := judge("r.mk", readDefs(body))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "RUN_SCRIPT_HOST_ARGS は GitHub 用の前置きではないのに")
+	})
+
+	t.Run("ほかのホストの前置きの unset の字面が違えば、token に触れたとして落とす", func(t *testing.T) {
+		t.Parallel()
+
+		body := goodRunner + "RUN_SCRIPT_HOST_ARGS = sh -c '(unset GH_TOKEN; go -C scripts build -o x ./$(1)); exec ./x'\n"
+
+		got := judge("r.mk", readDefs(body))
+
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "RUN_SCRIPT_HOST_ARGS は GitHub 用の前置きではないのに")
+	})
+
 	t.Run("ほかの変数が HOST_GITHUB_TOKEN を参照したら、その変数を挙げる", func(t *testing.T) {
 		t.Parallel()
 
