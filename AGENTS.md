@@ -181,6 +181,7 @@
 
 **道具の割当は [0501](docs/adr/0501-development-tooling-composition.md) 決定4 が持つ。** ここに書くのは、そこから導かれない事項だけである。
 
+- **エージェントは、リポジトリの直下か worktree の直下で起動する。** サブディレクトリから起動すると、`.claude/settings.json` の deny・ask・hook が読まれない。機械の止めが外れたまま動くことになる（`.claude/README.md`）。
 - **エージェントは make の target を `make ai-<target>` で呼ぶ。** 出力は `tmp/ai-logs/<target>.txt` へ退避され、成功のときは何も出ず、失敗のときはログの場所と終了コードが出る。出力そのものが値になる target と報告だけの target は対象外で、素の target で呼ぶ（一覧は `.makefiles/README.md` の「エージェントの静かな入口」）。検査の所見や件数を報告するときは、成功のときもログの全文を読む —— 何も出ないことは、所見が無いことの証拠ではない。
 - **道具はそのまま実行する。** version manager のサブコマンドで包まない（[0501](docs/adr/0501-development-tooling-composition.md) 決定20）。bare で解決しないなら、直すのは `PATH` であって wrapper ではない。
 - **Terraform コードを変更したら、最低限 `terraform fmt` / `terraform validate` / TFLint / `terraform test` を実行する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定28）。security / policy の道具が配線されていれば、それらも実行する。
