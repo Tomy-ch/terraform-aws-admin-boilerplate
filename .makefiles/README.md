@@ -181,11 +181,12 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `sample-remove-check` | サンプルの印と manifest を検査（書き換えなし・CI 用） |
 | `setup-remove-samples` | サンプル（SonarCloud・dependency-review を含む）を取り除き、egress・.makefiles/README.md の表・Codex の rules の生成物を作り直す。DRY_RUN=1 で計画だけを表示 |
 | `setup-repo` | リポジトリの初期化 |
-| `tag-major` | 必須の検査の記録が達成ならリリースタグ(vX+1.0.0)を作成 |
-| `tag-minor` | 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成 |
-| `tag-patch` | 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成 |
+| `tag-line-resume` | 公開したタグの次の線の欠けた段を足す (VERSION=vX.Y.Z NEXT=patch\|minor\|major。タグは打ち直さない) |
+| `tag-major` | 必須の検査の記録が達成ならリリースタグ(vX+1.0.0)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
+| `tag-minor` | 必須の検査の記録が達成ならリリースタグ(vX.Y+1.0)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
+| `tag-patch` | 必須の検査の記録が達成ならリリースタグ(vX.Y.Z+1)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
 | `tag-resume` | 打ったタグの Release と記録の asset の欠けを足す (VERSION=vX.Y.Z。タグは打ち直さない) |
-| `tag-version` | 必須の検査の記録が達成なら指定の版でリリースタグを作成 (VERSION=vX.Y.Z。タグが無い初回はこちら) |
+| `tag-version` | 必須の検査の記録が達成なら指定の版でリリースタグを作成し、次の線を切る (VERSION=vX.Y.Z NEXT=patch\|minor\|major\|none。タグが無い初回はこちら) |
 
 <!-- END_MAKE_TARGETS github/operation/ -->
 
@@ -507,6 +508,7 @@ aws の起動は bootstrap-check が持つ。
 | `ci-plan-security-workload` | [CI] security アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-plan-stg-identity` | [CI] stg アカウントの identity root を plan し、全文を plan の出力の Bucket に置く |
 | `ci-plan-stg-workload` | [CI] stg アカウントの workload root を plan し、全文を plan の出力の Bucket に置く |
+| `ci-reimport-admin-identity` | [CI] 管理アカウントの identity root の state で、回復の対象として宣言された taint を外す（AWS 側は変えない） |
 | `ci-reimport-admin-workload` | [CI] 管理アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
 | `ci-reimport-dev-workload` | [CI] dev アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
 | `ci-reimport-log-archive-workload` | [CI] log-archive アカウントの workload root の state に、taint された VPC Block Public Access を取り込み直す（AWS 側は変えない） |
@@ -644,6 +646,8 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 | `setup-security-tooling-sample-findings` | 3.2: sample finding を1つ作り、Slack に届くことを人が見る（PROFILE=&lt;security の break-glass の role の profile&gt;） |
 | `setup-service-handoff-check` | 受け側の3つの environment に、管理する secret（apply は6つ、ほかは5つ）がそろい、set の基準の時刻以後に更新されたことを確かめる（PROFILE=&lt;profile&gt; ENV=&lt;env&gt; REPO=&lt;owner&gt;/&lt;受け側のリポジトリ&gt; SINCE=&lt;set が出した基準の時刻&gt;） |
 | `setup-service-handoff-set` | 払い出しの契約の parameter から、受け側の3つの environment に secret を置く（PROFILE=&lt;その env のアカウントの profile&gt; ENV=&lt;env&gt; REPO=&lt;owner&gt;/&lt;受け側のリポジトリ&gt;） |
+| `setup-state-backend-output-key-retire` | 旧の出力の鍵9本の退役（break-glass）: 全 env の前提を読んでから、APPLY=1 のときだけ削除を予約し alias を消す。EVIDENCE の統括の記録は形と揃いだけを確かめ、記録が事実であることは確かめない（gh を起動しない）（PROFILES="&lt;env&gt;=&lt;break-glass の profile&gt; ..." READ_PROFILES="&lt;env&gt;=&lt;read-only の profile&gt; ..." EVIDENCE=&lt;記録の file&gt; [APPLY=1]） |
+| `setup-state-backend-output-key-versions` | 旧の出力の鍵の版の照合（読むだけ）: 18の出力の Bucket の既定の鍵と全版の鍵を読み、旧の出力の鍵の版が無いことを判定する。REQUIRE_SWITCHED=1 なら払い出しの Bucket の既定の鍵が払い出しの state の鍵であること（予約の前）を求める（PROFILES="admin=&lt;read-only の profile&gt; security=... log-archive=... dev=... stg=... prd=..." [REQUIRE_SWITCHED=1]） |
 
 <!-- END_MAKE_TARGETS setup/ -->
 

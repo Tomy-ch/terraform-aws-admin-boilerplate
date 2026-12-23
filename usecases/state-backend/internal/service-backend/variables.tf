@@ -112,7 +112,7 @@ variable "plan_output_retention_days" {
 }
 
 variable "provisioning_grant" {
-  description = "apply-identity の role に払い出しの管理の policy を付けた付与の識別子。鍵と Bucket の作成の権限はこの付与で効くので、2本の鍵と3つの Bucket の作成をその後に置く（state-backend/ADR-0002 決定6）。"
+  description = "apply-identity の role に払い出しの管理の policy を付けた付与の識別子。鍵と Bucket の作成の権限はこの付与で効くので、鍵と3つの Bucket の作成をその後に置く（state-backend/ADR-0002 決定6）。"
   type        = string
   nullable    = false
 }

@@ -53,7 +53,7 @@ module "deployment_identity" {
   }
   state_bucket_arn          = module.state_backend.bucket_arn
   state_key_arn             = module.state_backend.state_key_arn
-  output_key_arn            = module.state_backend.output_key_arn
+  output_key_arn            = local.retiring_output_key_arn
   plan_output_bucket_arn    = module.state_backend.plan_output_bucket_arn
   apply_output_bucket_arn   = module.state_backend.apply_output_bucket_arn
   break_glass_arns          = [local.break_glass_arn]
@@ -70,7 +70,7 @@ module "deployment_identity" {
     }
     bucket_names     = module.state_backend.service_bucket_names
     key_alias_names  = module.state_backend.service_key_alias_names
-    contract_version = "2"
+    contract_version = "3"
     state_keys       = local.service_state_keys
     registry_project = "tasbp"
   }
@@ -94,4 +94,10 @@ data "aws_ssm_parameter" "account_ids" {
 locals {
   service_state_keys = ["service/terraform.tfstate"]
   break_glass_arn    = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/break-glass/${local.project}-break-glass"
+}
+
+# 退役中の旧の出力の鍵（deployment-identity/ADR-0201 決定4）。alias から引くと、削除の予約の後に鍵を引けず plan が落ちるので、ID で持つ。
+locals {
+  retiring_output_key_id  = "e4fb5165-6d44-43fb-a8f1-861ad35a0012"
+  retiring_output_key_arn = "${split("key/", module.state_backend.state_key_arn)[0]}key/${local.retiring_output_key_id}"
 }
