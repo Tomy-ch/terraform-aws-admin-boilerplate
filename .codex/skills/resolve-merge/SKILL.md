@@ -82,7 +82,7 @@ git diff --name-only --diff-filter=U
 | 保護設定 | `.github/settings/checks.json`、`.github/settings/rulesets/common.json`・`lines.json` | **和集合にしない。** 片方が required から外した検査を、機械的な和集合は黙って戻す。宣言の意図を人へ返す |
 | 生成した ruleset | `.github/settings/rulesets/deploy-*.json` と、`common.json`・`lines.json` の include の区間 | 行を選ばない。`branches.json`・`checks.json` を先に解決し、`make repo-settings-apply` |
 | 追記専用の索引 | `docs/adr/README.md` の表、`usecases/<use-case>/docs/adr/README.md` の表 | 両側のエントリの和集合 —— **ただし同じ scope の中で同じ番号が両側に現れたら Step 5 へ渡す** |
-| ADR の本文 | `docs/adr/*.md` | **両側が同じ ADR を変えている。** 決定の変更は supersede で行うので（ADR-0001 決定2・3）、衝突は誤字と参照リンクの修正、`Status` の `Superseded by` の宛先の競合、決定の本文の直接の書き換えのどれかである。どれも人へ返す —— 宛先の競合はどちらの後継 ADR を採るかの判断として、決定の本文の書き換えは差分で確かめたうえで immutable の違反として報告する |
+| ADR の本文 | `docs/adr/*.md` | **両側が同じ ADR を変えている。** 決定の変更は supersede で行うので（ADR-0001 決定2・3）、衝突は誤字と参照リンクの修正、`Status` の更新の競合（`Superseded by` の宛先・`Deprecated`）、決定の本文の直接の書き換えのどれかである。どれも人へ返す —— `Status` の競合はどちらの更新（後継 ADR）を採るかの判断として、決定の本文の書き換えは差分で確かめたうえで immutable の違反として報告する |
 | provider の版の宣言 | `providers/providers.toml` | **機械的でない。** どちらの版を採るかは provider の更新の決定なので、人へ返す |
 | Terraform の lockfile | `providers/.terraform.lock.hcl`、root の `.terraform.lock.hcl` | 行を選ばない。`providers/providers.toml` を先に解決し、`make tf-providers-lock`（正本を作り直して root へ写す）。宣言が衝突していなければ、root の lock は `make tf-lock-apply` |
 | 実装 | それ以外すべて | **機械的でない。** マーカーを残して手渡す |
@@ -137,7 +137,7 @@ make tf-lock-check   || make tf-lock-apply
 - 実装の意味的な衝突
 - **同じ ADR 番号が両側に現れた** —— ADR-0001 決定7 の採番の詰め直しが両側で走った形。
   番号は identity ではないので、どちらを詰め直すかは人が決める
-- **Accepted ADR の本文の衝突** —— `Superseded by` の宛先の競合はどちらの後継 ADR を採るかの判断として、決定の本文の書き換えは immutable の違反として返す（ADR-0001 決定2・3）
+- **Accepted ADR の本文の衝突** —— `Status` の更新の競合（`Superseded by` の宛先・`Deprecated`）はどちらの更新を採るかの判断として、決定の本文の書き換えは immutable の違反として返す（ADR-0001 決定2・3）
 - **保護設定の宣言の衝突** —— 片方が検査を外している可能性がある
 - 宣言そのものの衝突（`mise.toml` の同じキー、`.github/egress.toml` の同じ job）
 
