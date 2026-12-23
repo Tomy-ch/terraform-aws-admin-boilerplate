@@ -181,7 +181,7 @@
 
 **道具の割当は [0501](docs/adr/0501-development-tooling-composition.md) 決定4 が持つ。** ここに書くのは、そこから導かれない事項だけである。
 
-- **エージェントは make の target を `make ai-<target>` で呼ぶ。** 出力は `tmp/ai-logs/<target>.txt` へ退避され、成功のときは何も出ず、失敗のときはログの場所と終了コードが出る。出力そのものが値になる `base-branch` と `help` は素の target で呼ぶ。検査の所見や件数を報告するときは、成功のときもログの全文を読む —— 何も出ないことは、所見が無いことの証拠ではない。
+- **エージェントは make の target を `make ai-<target>` で呼ぶ。** 出力は `tmp/ai-logs/<target>.txt` へ退避され、成功のときは何も出ず、失敗のときはログの場所と終了コードが出る。出力そのものが値になる target と報告だけの target は対象外で、素の target で呼ぶ（一覧は `.makefiles/README.md` の「エージェントの静かな入口」）。検査の所見や件数を報告するときは、成功のときもログの全文を読む —— 何も出ないことは、所見が無いことの証拠ではない。
 - **道具はそのまま実行する。** version manager のサブコマンドで包まない（[0501](docs/adr/0501-development-tooling-composition.md) 決定20）。bare で解決しないなら、直すのは `PATH` であって wrapper ではない。
 - **Terraform コードを変更したら、最低限 `terraform fmt` / `terraform validate` / TFLint / `terraform test` を実行する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定28）。security / policy の道具が配線されていれば、それらも実行する。
 - **実 AWS の優先順位は mock → plan → 実 provider → 実 AWS**（[0501](docs/adr/0501-development-tooling-composition.md) 決定30）。Unit Test で確認できることのために resource を作らない。このリポジトリでは実環境で resource を作って調べない（[0401](docs/adr/0401-testing-policy.md) 決定5）。
