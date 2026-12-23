@@ -224,10 +224,9 @@ func TestStore_Mark(t *testing.T) {
 		st := newTestStore(t)
 		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
 		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
-		id := windows(t, st)[0].ID
-		_, err := st.Freeze(id)
-		require.NoError(t, err)
-		require.NoError(t, st.writePointer("current", id))
+		w := windows(t, st)[0]
+		require.NoError(t, st.Freeze(w))
+		require.NoError(t, st.writePointer("current", w.ID))
 		require.ErrorIs(t, st.Mark("commitAt"), ErrNoWindow)
 	})
 	t.Run("窓が無ければ ErrNoWindow", func(t *testing.T) {
@@ -249,13 +248,10 @@ func TestStore_Freeze(t *testing.T) {
 		st := newTestStore(t)
 		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
 		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
-		id := windows(t, st)[0].ID
-		w, err := st.Freeze(id)
-		require.NoError(t, err)
-		assert.True(t, w.Frozen)
-		again, err := st.Freeze(id)
-		require.NoError(t, err)
-		assert.True(t, again.Frozen, "2度目も同じ窓を返す")
+		w := windows(t, st)[0]
+		require.NoError(t, st.Freeze(w))
+		assert.True(t, windows(t, st)[0].Frozen)
+		require.NoError(t, st.Freeze(w), "2度目も誤りにしない")
 		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "resume", ""), false))
 		ws := windows(t, st)
 		require.Len(t, ws, 2)
@@ -265,14 +261,28 @@ func TestStore_Freeze(t *testing.T) {
 		t.Parallel()
 		st := newTestStore(t)
 		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
-		_, err := st.Freeze(windows(t, st)[0].ID)
-		require.ErrorIs(t, err, ErrOpen)
+		require.ErrorIs(t, st.Freeze(windows(t, st)[0]), ErrOpen)
 		assert.False(t, windows(t, st)[0].Frozen)
+	})
+	t.Run("読んだ後に開き直されて閉じ直した窓は、閉じた時刻が同じでも ErrOpen で凍結しない", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		st.Now = func() time.Time { return t0 }
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
+		read := windows(t, st)[0]
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "resume", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
+		now := windows(t, st)[0]
+		require.Equal(t, read.Closed, now.Closed, "時計を止めたので閉じた時刻は同じ")
+		assert.Equal(t, read.Resumes+1, now.Resumes)
+		require.ErrorIs(t, st.Freeze(read), ErrOpen)
+		assert.False(t, windows(t, st)[0].Frozen)
+		require.NoError(t, st.Freeze(now))
 	})
 	t.Run("無い窓は ErrStore", func(t *testing.T) {
 		t.Parallel()
-		_, err := newTestStore(t).Freeze("w20261223T101500Z-a1b2c3d4")
-		require.ErrorIs(t, err, ErrStore)
+		require.ErrorIs(t, newTestStore(t).Freeze(Window{ID: "w20261223T101500Z-a1b2c3d4", Closed: 1}), ErrStore)
 	})
 }
 

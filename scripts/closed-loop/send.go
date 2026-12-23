@@ -39,7 +39,7 @@ func skipped(err error) bool {
 
 // 送出索引の窓の状態。sending は Issue を作る直前に書き、作った後に sent へ進める。sending のまま残った窓は、作った後に
 // 落ちた回かもしれないので、次の回に作る前に送り先の最近の Issue を本文の識別行の完全一致で探す。empty は打刻も活動も
-// 無く送らなかった窓で、そう決めたときの窓の閉じた時刻を持つ。
+// 無く送らなかった窓で、そう決めたときの窓の開き直した回数を持つ。
 const (
 	stateSending = "sending"
 	stateSent    = "sent"
@@ -58,8 +58,8 @@ const (
 type indexEntry struct {
 	State string `json:"state"`
 	Issue int    `json:"issue,omitempty"`
-	// Closed は、empty と決めたときの窓の閉じた時刻（ミリ秒）。resume で窓が伸びて閉じ直せば食い違うので、判定し直す。
-	Closed int64 `json:"closedMs,omitempty"`
+	// Resumes は、empty と決めたときの窓の開き直した回数。resume で窓が伸びれば食い違うので、判定し直す。
+	Resumes int `json:"resumes,omitempty"`
 }
 
 // githubRemote は、origin の URL のうち github.com のリポジトリを指す形。
@@ -81,7 +81,7 @@ func originRepo(run runFunc) (string, error) {
 // ghRepo は、gh の --repo に渡す、ホストを含む送り先です。
 func ghRepo(repo string) string { return ghHost + "/" + repo }
 
-// pending は、閉じていて索引で sent でなく、いまの閉じた時刻で empty と決めていない窓を、識別子の順に返します。
+// pending は、閉じていて索引で sent でなく、いまの開き直した回数で empty と決めていない窓を、識別子の順に返します。
 func pending(ws []closedloop.Window, idx map[string]indexEntry) []closedloop.Window {
 	var out []closedloop.Window
 	for _, w := range ws {
@@ -89,7 +89,7 @@ func pending(ws []closedloop.Window, idx map[string]indexEntry) []closedloop.Win
 			continue
 		}
 		e := idx[w.ID]
-		if e.State == stateSent || e.State == stateEmpty && e.Closed == w.Closed {
+		if e.State == stateSent || e.State == stateEmpty && e.Resumes == w.Resumes {
 			continue
 		}
 		out = append(out, w)
@@ -203,8 +203,8 @@ func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer
 	return xerrors.Join(errs...)
 }
 
-// one は、閉じた窓 w を1件送ります。窓を凍結するのは送ると決めた後だけで、凍結した窓は resume で伸びず新しい窓を開く
-// （決定4 の但し書き）。待つ窓・empty の窓・本文が形に当たらない窓は凍結しないので、resume で同じ窓が続く。
+// one は、閉じた窓 w を1件送ります。窓を凍結するのは送ると決めた後だけで、凍結した窓は resume で伸びず新しい窓を開く。
+// 待つ窓・empty の窓・本文が形に当たらない窓は凍結しないので、resume で同じ窓が続く。
 // sending のまま残った窓は、何を送るかを決める前に、作った Issue が在るかを先に確かめる。
 func (sd sender) one(w closedloop.Window) error {
 	id := w.ID
@@ -221,7 +221,7 @@ func (sd sender) one(w closedloop.Window) error {
 			return sd.record(id, indexEntry{State: stateSent, Issue: n})
 		}
 	}
-	_, v, err := sd.prepare(w)
+	s, v, err := sd.prepare(w)
 	if err != nil {
 		return err
 	}
@@ -231,20 +231,14 @@ func (sd sender) one(w closedloop.Window) error {
 			return nil
 		}
 		if v == recordEmpty {
-			return sd.record(id, indexEntry{State: stateEmpty, Closed: w.Closed})
+			return sd.record(id, indexEntry{State: stateEmpty, Resumes: w.Resumes})
 		}
 		return nil
 	}
-	// 送ると決めてから凍結し、凍結した時点の窓で数え直す。凍結の前に resume で開き直されていれば送らない。
-	w, err = sd.st.Freeze(id)
-	if xerrors.Is(err, closedloop.ErrOpen) {
+	// 数えた窓のまま凍結する。数えた後に resume で開き直されていれば凍結せず、次の回に数え直す。
+	if err := sd.st.Freeze(w); xerrors.Is(err, closedloop.ErrOpen) {
 		return nil
-	}
-	if err != nil {
-		return err
-	}
-	s, v, err := sd.prepare(w)
-	if err != nil || v != sendIt {
+	} else if err != nil {
 		return err
 	}
 	title, body := render(s, sd.cfg)
