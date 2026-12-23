@@ -135,15 +135,6 @@ override_resource {
 }
 
 override_resource {
-  target          = module.state_backend.module.output_kms.aws_kms_key.this
-  override_during = plan
-  values = {
-    arn    = "arn:aws:kms:ap-northeast-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
-    policy = null
-  }
-}
-
-override_resource {
   target          = module.state_backend_security.module.s3.aws_s3_bucket.this
   override_during = plan
   values = {
@@ -184,15 +175,6 @@ override_resource {
   override_during = plan
   values = {
     arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    policy = null
-  }
-}
-
-override_resource {
-  target          = module.state_backend_security.module.output_kms.aws_kms_key.this
-  override_during = plan
-  values = {
-    arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
     policy = null
   }
 }
@@ -243,15 +225,6 @@ override_resource {
 }
 
 override_resource {
-  target          = module.state_backend_log_archive.module.output_kms.aws_kms_key.this
-  override_during = plan
-  values = {
-    arn    = "arn:aws:kms:ap-northeast-1:222222222222:key/5678abcd-12ab-34cd-56ef-1234567890ab"
-    policy = null
-  }
-}
-
-override_resource {
   target          = module.state_backend_dev.module.s3.aws_s3_bucket.this
   override_during = plan
   values = {
@@ -292,15 +265,6 @@ override_resource {
   override_during = plan
   values = {
     arn    = "arn:aws:kms:ap-northeast-1:444444444444:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    policy = null
-  }
-}
-
-override_resource {
-  target          = module.state_backend_dev.module.output_kms.aws_kms_key.this
-  override_during = plan
-  values = {
-    arn    = "arn:aws:kms:ap-northeast-1:444444444444:key/5678abcd-12ab-34cd-56ef-1234567890ab"
     policy = null
   }
 }
@@ -351,15 +315,6 @@ override_resource {
 }
 
 override_resource {
-  target          = module.state_backend_stg.module.output_kms.aws_kms_key.this
-  override_during = plan
-  values = {
-    arn    = "arn:aws:kms:ap-northeast-1:555555555555:key/5678abcd-12ab-34cd-56ef-1234567890ab"
-    policy = null
-  }
-}
-
-override_resource {
   target          = module.state_backend_prd.module.s3.aws_s3_bucket.this
   override_during = plan
   values = {
@@ -400,15 +355,6 @@ override_resource {
   override_during = plan
   values = {
     arn    = "arn:aws:kms:ap-northeast-1:666666666666:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    policy = null
-  }
-}
-
-override_resource {
-  target          = module.state_backend_prd.module.output_kms.aws_kms_key.this
-  override_during = plan
-  values = {
-    arn    = "arn:aws:kms:ap-northeast-1:666666666666:key/5678abcd-12ab-34cd-56ef-1234567890ab"
     policy = null
   }
 }
@@ -459,14 +405,6 @@ override_resource {
 }
 
 # 払い出す鍵の policy は宣言の文書のまま plan で決まるので、ARN だけを与える。
-override_resource {
-  target          = module.state_backend_dev.module.service_backend[0].aws_kms_key.output
-  override_during = plan
-  values = {
-    arn = "arn:aws:kms:ap-northeast-1:444444444444:key/bbbb2222-12ab-34cd-56ef-1234567890ab"
-  }
-}
-
 run "policy_input" {
   command = plan
 

@@ -200,7 +200,7 @@ variable "state_key_arn" {
 }
 
 variable "output_key_arn" {
-  description = "管理アカウントの plan と apply の出力の鍵の ARN（`state-backend` の `output_key_arn`）。`organization_admin` の permission set に、この鍵の変更と暗号操作を拒ませる。"
+  description = "管理アカウントの退役中の旧の出力の鍵の ARN（identity root が鍵 ID から組む）。`organization_admin` の permission set に、この鍵の変更と暗号操作を拒ませる。"
   type        = string
 
   validation {

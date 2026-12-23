@@ -551,7 +551,7 @@ func Test_applyKey(t *testing.T) {
 		plan := policyObjectPatterns(t, regexp.MustCompile(`^\s*plan_output_keys\s*=`), "plan_output_bucket_arn")
 		assert.False(t, iamMatches(plan, got), "apply の全文の key %s が、plan の role の Resource %v に当たらない", got, plan)
 
-		// apply の出力の Bucket の Bucket Policy と出力の鍵は、state-backend の書き手の接頭辞から組む。
+		// apply の出力の Bucket の Bucket Policy と、state の鍵の apply が書く object は、state-backend の書き手の接頭辞から組む。
 		raw, err := os.ReadFile(filepath.Join("..", "..", "usecases", "state-backend", "main.tf"))
 		require.NoError(t, err)
 		block := regexp.MustCompile(`(?s)module "apply_output" \{(.*?)\n\}`).FindStringSubmatch(string(raw))

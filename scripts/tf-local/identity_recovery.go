@@ -49,7 +49,11 @@ var (
 	keyARN           = regexp.MustCompile(`^arn:(aws[a-z-]*):kms:([a-z0-9-]+):([0-9]{12}):key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	declKey          = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	declModule       = regexp.MustCompile(`^module\.state_backend_[a-z0-9_]+\.$`)
-	declName         = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	// declRootModule・declKeyAddress は、state_backend.module（区切りの . で終わる module の接頭辞）と、その下の state の鍵の
+	// 相対 address の形。module の途中で切れた接頭辞を、state_key の前方一致だけで通さない。
+	declRootModule = regexp.MustCompile(`^(module\.[a-z0-9_]+\.)+$`)
+	declKeyAddress = regexp.MustCompile(`^(module\.[a-z0-9_]+\.)*aws_kms_key\.[a-z0-9_]+$`)
+	declName       = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 	errIdentityDecl     = xerrors.New("❌ decl.json の回復の対象の宣言を読めません")
 	errIdentityOutside  = xerrors.New("❌ 回復の対象として宣言されていない taint が state にあります。state を変えずに止めます（所有者に返す）")
@@ -90,7 +94,6 @@ type identityDecl struct {
 		StateBackend *struct {
 			Module    string `json:"module"`
 			StateKey  string `json:"state_key"`
-			OutputKey string `json:"output_key"`
 			Instances map[string][]struct {
 				Name         string `json:"name"`
 				Env          string `json:"env"`
@@ -102,7 +105,7 @@ type identityDecl struct {
 
 // identityDeclared は、decl.json から、回復の対象として宣言された address と、その種類・公開してよい名前を返します。
 // permission set は identity_recovery の key、メンバーの鍵は state_backend.instances の admin-identity の接頭辞と
-// state_key・output_key の相対 address から組み、env のアカウントの address を member_account から組む。立ち上げの中の
+// state_key の相対 address から組み、env のアカウントの address を member_account から組む。立ち上げの中の
 // メンバーが無ければ鍵は0件で、欄が欠けるか形が崩れていれば失敗する。
 func identityDeclared(raw []byte) (map[string]declaredTarget, error) {
 	var d identityDecl
@@ -124,8 +127,7 @@ func identityDeclared(raw []byte) (map[string]declaredTarget, error) {
 		declared[fmt.Sprintf(permissionSetFormat, ir.PermissionSet, k)] = declaredTarget{kind: identityKindPermissionSet, label: "permission set " + k}
 	}
 	stateKey, okState := strings.CutPrefix(sb.StateKey, sb.Module)
-	outputKey, okOutput := strings.CutPrefix(sb.OutputKey, sb.Module)
-	if sb.Module == "" || !okState || !okOutput || stateKey == "" || outputKey == "" {
+	if !declRootModule.MatchString(sb.Module) || !okState || !declKeyAddress.MatchString(stateKey) {
 		return nil, xerrors.Wrap(errIdentityDecl, "state_backend の鍵の address が module の下にありません")
 	}
 	// admin-identity のキーの省略は立ち上げの中のメンバーが無いことで、instances の欠落・空と、キーがあって空の配列は
@@ -143,7 +145,6 @@ func identityDeclared(raw []byte) (map[string]declaredTarget, error) {
 		}
 		account := fmt.Sprintf(permissionSetFormat, ir.MemberAccount, inst.Env)
 		declared[inst.StateBackend+stateKey] = declaredTarget{identityKindKey, inst.Name + " の state の鍵", account}
-		declared[inst.StateBackend+outputKey] = declaredTarget{identityKindKey, inst.Name + " の出力の鍵", account}
 	}
 
 	return declared, nil

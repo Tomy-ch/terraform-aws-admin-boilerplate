@@ -896,7 +896,6 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 			sim(allowed, plan, "*", "kms:ListAliases"),
 			sim(allowed, apply, "*", "kms:ListAliases"),
 			sim(implicitDeny, ai, "*", "kms:CreateKey"),
-			sim(implicitDeny, ai, "arn:aws:kms:"+n.region+":"+n.account+":"+n.outputKeyAlias, "kms:CreateAlias"),
 			sim(implicitDeny, ai, "arn:aws:kms:"+n.region+":"+n.account+":alias/"+n.prefix+"-x", "kms:CreateAlias"),
 			sim(implicitDeny, ai, sk, "kms:CreateAlias", "kms:ScheduleKeyDeletion", "kms:DisableKey", "kms:DisableKeyRotation", "kms:EnableKey", "kms:UpdateKeyDescription", "kms:TagResource", "kms:Decrypt"),
 			sim(implicitDeny, ai, other, "kms:DescribeKey", "kms:PutKeyPolicy"),
