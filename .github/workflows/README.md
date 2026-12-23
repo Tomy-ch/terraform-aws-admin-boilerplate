@@ -977,7 +977,7 @@ truthy 側へ置く。
 
 | 系統 | 送るもの |
 | --- | --- |
-| セキュリティ | 走査の定期実行（`govulncheck-schedule.yaml`・`secret-scan-schedule.yaml`・`trivy-fs-schedule.yaml`・`trivy-secret-schedule.yaml`・`zizmor-schedule.yaml`）と `scorecard.yaml`・`codeql.yaml` の失敗と検出 |
+| セキュリティ | 走査の定期実行（`govulncheck-schedule.yaml`・`secret-scan-schedule.yaml`・`trivy-fs-schedule.yaml`・`trivy-secret-schedule.yaml`・`zizmor-schedule.yaml`）と `scorecard.yaml` の失敗と検出、`codeql.yaml` の週次の失敗と取り消し（所見は code scanning にだけ出す） |
 | critical の deploy | 管理アカウント（admin）・security・log-archive と本番（prd）の apply の成功と失敗と、drift の検出の変化と失敗 |
 | promotion の deploy | 本番へ上がる途中の段（dev・stg）の apply の成功と失敗。drift は env を問わず critical へ送る |
 | 保守 | 上流の報告（`partitions-drift-report.yaml`）と定期の検証（`scheduled-verify.yaml`）と、エージェントの作業の観測の週次の集計（`closed-loop-weekly.yaml`）の失敗 |

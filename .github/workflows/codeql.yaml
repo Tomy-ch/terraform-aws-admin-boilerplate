@@ -141,6 +141,19 @@ jobs:
           upload: never
           output: ${{ runner.temp }}/codeql-sarif
 
+      # analyze が SARIF を書かずに返った形を、空の artifact として upload の job へ渡さない。
+      - name: Check SARIF
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/codeql-sarif/*.sarif)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::CodeQL wrote no SARIF for ${LANGUAGE}"
+            exit 1
+          fi
+        env:
+          LANGUAGE: ${{ matrix.language }}
+
       - name: Upload SARIF artifact
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -149,8 +162,10 @@ jobs:
           path: ${{ runner.temp }}/codeql-sarif
           if-no-files-found: error
 
+  # 片方の言語の解析が落ちても、もう片方の結果は上げる。落ちた言語の leg は artifact が無く、download で落ちる。
   upload:
     needs: analyze
+    if: ${{ always() && needs.analyze.result != 'cancelled' && needs.analyze.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
