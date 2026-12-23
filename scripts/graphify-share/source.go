@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -299,17 +301,23 @@ func (g github) artifactID(ctx context.Context, runID int64) (int64, bool, error
 	var (
 		all   []artifact
 		total = -1
-		pages int
+		seen  = map[int64]bool{}
 	)
 
-	// --paginate は頁ごとの JSON の値を続けて出す。
+	// --paginate は頁ごとの JSON の値を続けて出す。頁の間で総数が変われば境界がずれうるので、最初の総数で照らす。
 	dec := json.NewDecoder(bytes.NewReader(out))
-	for dec.More() {
+	for {
 		var page struct {
 			TotalCount *int        `json:"total_count"`
 			Artifacts  *[]artifact `json:"artifacts"`
 		}
-		if err := dec.Decode(&page); err != nil {
+
+		err := dec.Decode(&page)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+
+		if err != nil {
 			return 0, false, xerrors.Wrap(errBadResponse, err.Error())
 		}
 
@@ -317,12 +325,24 @@ func (g github) artifactID(ctx context.Context, runID int64) (int64, bool, error
 			return 0, false, xerrors.Wrap(errBadResponse, "artifact の一覧の total_count か artifacts が欠けています")
 		}
 
+		if total >= 0 && *page.TotalCount != total {
+			return 0, false, xerrors.Wrapf(errBadResponse, "頁の間で artifact の総数が変わりました（%d → %d）", total, *page.TotalCount)
+		}
+
 		total = *page.TotalCount
+
+		for _, a := range *page.Artifacts {
+			if seen[a.ID] {
+				return 0, false, xerrors.Wrapf(errBadResponse, "artifact %d を2回読みました", a.ID)
+			}
+
+			seen[a.ID] = true
+		}
+
 		all = append(all, *page.Artifacts...)
-		pages++
 	}
 
-	if pages == 0 || total != len(all) {
+	if total < 0 || total != len(all) {
 		return 0, false, xerrors.Wrapf(errBadResponse, "artifact の一覧を読み切れません（total_count %d、読んだ %d 件）", total, len(all))
 	}
 

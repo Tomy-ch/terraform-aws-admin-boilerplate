@@ -482,6 +482,9 @@ func Test_github_artifactID(t *testing.T) {
 		"total_count が欠ける":         `{"artifacts":[]}`,
 		"artifacts が欠ける":           `{"total_count":0}`,
 		"1頁目だけで total_count に足りない": `{"total_count":120,"artifacts":[{"id":7,"name":"other","expired":false}]}`,
+		"頁の間で総数が変わる":               `{"total_count":2,"artifacts":[{"id":1,"name":"other","expired":false}]}` + "\n" + `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+		"同じ artifact を2回読む":        `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+		"正しい頁の後ろに余分な字句":            `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}]`,
 	}
 	for name, out := range bad {
 		t.Run(name+"は「無い」と言わずに落とす", func(t *testing.T) {
