@@ -29,7 +29,7 @@ min_version = "2026.12.6"
 go = "1.27.5"
 
 # npm エコシステムの道具のためのランタイム。
-node = "26.14.0"
+node = "26.15.0"
 
 # PyPI エコシステムの道具のためのランタイム。
 python = "3.14.10"
@@ -79,7 +79,7 @@ actionlint = "1.7.12"
 shellcheck = "0.12.0"
 
 # ツールランナーの Dockerfile を検査する。
-hadolint = "2.16.1"
+hadolint = "2.17.0"
 
 # 役割は ADR-0501 決定4・5・8。mise のレジストリは aqua と asdf の2つの backend を持つ。
 "aqua:open-policy-agent/conftest" = "0.71.1"
@@ -92,16 +92,16 @@ hadolint = "2.16.1"
 
 "aqua:crate-ci/typos" = "1.53.0"
 
-"aqua:editorconfig-checker/editorconfig-checker" = "4.0.2"
+"aqua:editorconfig-checker/editorconfig-checker" = "4.1.0"
 
 # 運用機構（scripts/）の Go を検査する。
-golangci-lint = "2.15.0"
+golangci-lint = "2.16.0"
 
 # 運用機構（scripts/）の Go の依存の既知脆弱性を報告する。
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 
 # ローカルの git hook。速いフィードバックのために置き、CI の代替としない（ADR-0501 決定26）。
-lefthook = "2.3.2"
+lefthook = "2.3.3"
 
 # エージェントがシェルの出力を縮めて読む補助（ADR-0501 決定33 の但し書き。使い方は AGENTS.md の使うコマンド）。
 "aqua:rtk-ai/rtk" = "1.3.0"
@@ -109,12 +109,12 @@ lefthook = "2.3.2"
 # --- npm エコシステム（ADR-0503 決定14） ---
 
 # 版を変えたら make pin-pnpm-resolve で Dockerfile の写しと照合値を書き直す。
-"aqua:pnpm/pnpm" = "12.28.0"
+"aqua:pnpm/pnpm" = "12.30.1"
 
 # 版を変えたら make versions-apply と make node-tools-lock で package.json と lockfile へ写す。
 
 # Markdown の体裁（既製品を使う理由は ADR-0501 決定3）。
-"npm:markdownlint-cli2" = "0.24.2"
+"npm:markdownlint-cli2" = "0.25.0"
 
 # commit message の検査。規約の正本は commitlint.config.js。
 "npm:@commitlint/cli" = "21.3.0"
@@ -122,12 +122,12 @@ lefthook = "2.3.2"
 # --- PyPI エコシステム（ADR-0503 決定14） ---
 
 # lockfile の生成と、lockfile からの同期（.makefiles/python/tools.mk）。
-"aqua:astral-sh/uv" = "0.13.13"
+"aqua:astral-sh/uv" = "0.14.0"
 
 # 版を変えたら make versions-apply と make py-lock で python/graphify.in と lockfile へ写す。
 
 # Terraform の構成の知識グラフ（.claude/skills/graphify/）。必須の検査の経路には載せない。
-"pypi:graphifyy" = "0.9.130"
+"pypi:graphifyy" = "0.9.132"
 
 [settings]
 # `npm:` と `pypi:` の道具は版の宣言だけを [tools] に置き、mise には入れさせない（ADR-0503 決定1）。
