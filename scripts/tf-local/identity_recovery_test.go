@@ -192,6 +192,7 @@ func Test_identityDeclared(t *testing.T) {
 			"state_key が module の下に無い":    func(pp map[string]any) { sb(pp)["state_key"] = "module.other.aws_kms_key.this" },
 			"module が module 名の途中で切れている":  func(pp map[string]any) { sb(pp)["module"] = "module.state_backend.module.k" },
 			"module が区切りの . で終わらない":       func(pp map[string]any) { sb(pp)["module"] = "module.state_backend" },
+			"module が無い":                  func(pp map[string]any) { delete(sb(pp), "module") },
 			"state_key が aws_kms_key でない": func(pp map[string]any) { sb(pp)["state_key"] = "module.state_backend.module.kms.aws_kms_alias.this" },
 			"instance の接頭辞の形が不正": func(pp map[string]any) {
 				sb(pp)["instances"] = map[string]any{identityRecoveryRoot: []any{map[string]any{"name": "dev", "state_backend": "module.x."}}}
@@ -558,6 +559,24 @@ func Test_identityRecoveryFlow(t *testing.T) {
 			f, decl := newIdentityFlow(t, map[string]string{stepBPAShow + ".1.out": raw})
 			require.ErrorIs(t, f.identitySteps(decl), errIdentityOutside)
 			assert.Empty(t, f.callsOf(stepPermissionSet))
+			assert.Empty(t, f.knob("untaint.log"))
+		})
+
+		t.Run("宣言に output_key が残っていても、旧の出力の鍵の taint は宣言の外として止め、state の鍵も変えない", func(t *testing.T) {
+			t.Parallel()
+			var d map[string]any
+			require.NoError(t, json.Unmarshal([]byte(idDecl(t, true)), &d))
+			d["policy_plan"].(map[string]any)["state_backend"].(map[string]any)["output_key"] = "module.state_backend.module.output_kms.aws_kms_key.this"
+			raw, err := json.Marshal(d)
+			require.NoError(t, err)
+			oldOutputKey := "module.state_backend_dev.module.output_kms.aws_kms_key.this"
+			state := idShow(t, map[string]map[string]any{
+				idStateKey:   idKeyValues(idKeyARN),
+				oldOutputKey: idKeyValues("arn:aws:kms:ap-northeast-1:" + idMember + ":key/ffffffff-0123-4abc-8def-0123456789ab"),
+			}, idStateKey, oldOutputKey)
+			f, _ := newIdentityFlow(t, map[string]string{stepBPAShow + ".1.out": state})
+			require.ErrorIs(t, f.identitySteps(fileWith(t, string(raw))), errIdentityOutside)
+			assert.Empty(t, f.callsOf(stepKMSDescribeKey))
 			assert.Empty(t, f.knob("untaint.log"))
 		})
 

@@ -1084,6 +1084,10 @@ after_untaint(rc) := noop(rc) if rc.type != "aws_kms_key_policy"
 member_after_untaint := [after_untaint(rc) | some rc in member_of(canonical_rcs(valid_statements, valid_key_statements))]
 
 test_recovery_after_untaint_passes_only_without_creating if {
+	{rc.address: rc.change.actions | some rc in member_after_untaint; rc.type in {"aws_kms_key", "aws_kms_key_policy"}} == {
+		"module.sm.module.kms.aws_kms_key.this": ["no-op"],
+		"module.sm.module.kms.aws_kms_key_policy.this": ["create"],
+	}
 	count(member_messages(member_after_untaint, [security])) == 0
 	fixture.has("[PLAN-SBW-11] admin-identity の instance security: creating を宣言したのに、state の鍵", member_messages(member_after_untaint, [creating_security]))
 }
