@@ -148,19 +148,23 @@ jobs:
       # 版を見たとは言えない。
       - name: Scan agent configuration
         run: |
-          set -uo pipefail
+          set -euo pipefail
           out="$RUNNER_TEMP/agent-config-scan"
           mkdir -p "$out"
+          code=0
           trustabl scan . --rules-ref "$RULES_REF" --format human \
-            --json-out "$out/report.json" --sarif-out "$out/report.sarif" > "$out/report.txt"
-          code=$?
+            --json-out "$out/report.json" --sarif-out "$out/report.sarif" > "$out/report.txt" || code=$?
           case "$code" in
             0|1) ;;
             *) echo "::error::trustabl exited ${code}; the scan did not complete"; exit 1 ;;
           esac
-          set -e
-          if [ "$(jq -r '.rules_from_cache' "$out/report.json")" != "false" ]; then
-            echo "::error::trustabl used cached rules instead of fetching ${RULES_REF}"
+          if ! jq -e '.rules_from_cache == false' "$out/report.json" > /dev/null; then
+            echo "::error::trustabl did not fetch the rules ${RULES_REF} (rules_from_cache is not false)"
+            exit 1
+          fi
+          # スキルもエージェントも1つも読まなかった走査は、所見0件ではなく走査の失敗として落とす。
+          if ! jq -e '((.skills // []) | length) + ((.subagents // []) | length) > 0' "$out/report.json" > /dev/null; then
+            echo "::error::trustabl found no skills and no subagents to scan"
             exit 1
           fi
           {
