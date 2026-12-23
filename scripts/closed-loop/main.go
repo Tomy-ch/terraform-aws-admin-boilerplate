@@ -12,20 +12,25 @@
 //	    origin の feedback の Issue を分類ごとに集計し、Markdown の表を標準出力に出す。週次の workflow が Job Summary へ
 //	    写す。Issue を読むだけで書き換えない。
 //
-//	closed-loop mark <段の名前>
-//	    いまの窓に段の時刻を打刻する。スキルと git の post-commit が起動する。開いた窓が無ければ何もせずに 0 で終える。
+//	closed-loop mark [<段の名前>]
+//	    いまの窓に段の時刻を打刻する。スキルと git の post-commit が make closed-loop-mark で起動する。名前を引数で
+//	    渡さなければ環境変数 CLOSED_LOOP_MARK から読む（make が名前を shell の本文に埋めないため）。開いた窓が無ければ
+//	    何もせずに 0 で終える。
 //
 // 作業ディレクトリをリポジトリ直下として読む。終了コードは、成功と送らずに終えたときが 0、送れなかった窓があるか置き場が
 // 読めないときが 1、使い方の誤りが 2。hook はどの終了コードでも作業を止めない（決定24）。
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/closedloop"
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
@@ -34,24 +39,21 @@ import (
 
 const logFile = "send.log"
 
-var errUsage = xerrors.New("使い方が誤っています（closed-loop send | report | weekly | mark <段の名前>）")
+var errUsage = xerrors.New("使い方が誤っています（closed-loop send | report | weekly | mark [<段の名前>]）")
 
 func main() {
-	os.Exit(run(os.Args[1:], closedloop.NewStore("."), execRun, os.Stdout))
+	os.Exit(run(os.Args[1:], closedloop.NewStore("."), execRun, os.Getenv, os.Stdout))
 }
 
-func run(args []string, st closedloop.Store, r runFunc, out io.Writer) int {
-	if len(args) == 2 && args[0] == "mark" {
-		return mark(st, args[len(args)-1], out)
-	}
-	if len(args) == 1 && args[0] == "weekly" {
-		if err := weekly(r, st.Now(), out); err != nil {
-			fmt.Fprintf(out, "closed-loop: %v\n", err)
-			return 1
+func run(args []string, st closedloop.Store, r runFunc, getenv func(string) string, out io.Writer) int {
+	if len(args) > 0 && args[0] == "mark" && len(args) <= 2 {
+		name := getenv("CLOSED_LOOP_MARK")
+		if len(args) == 2 {
+			name = args[len(args)-1]
 		}
-		return 0
+		return mark(st, name, out)
 	}
-	if len(args) != 1 || (args[0] != "send" && args[0] != "report") {
+	if len(args) != 1 || !slices.Contains([]string{"send", "report", "weekly"}, args[0]) {
 		fmt.Fprintf(out, "closed-loop: %v\n", errUsage)
 		return 2
 	}
@@ -59,6 +61,13 @@ func run(args []string, st closedloop.Store, r runFunc, out io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(out, "closed-loop: %v\n", err)
 		return 1
+	}
+	if args[0] == "weekly" {
+		if err := weekly(r, cfg, st.Now(), out); err != nil {
+			fmt.Fprintf(out, "closed-loop: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	if args[0] == "report" {
 		if err := report(st, cfg, out); err != nil {
@@ -109,13 +118,21 @@ func openLog(root string) (io.Writer, func()) {
 	return f, func() { _ = f.Close() }
 }
 
-// execRun は、git と gh を、git がリポジトリの位置を決める変数を外した env で起動します。
-func execRun(name string, args ...string) ([]byte, error) {
+// execRun は、git と gh を、git がリポジトリの位置を決める変数を外した env で起動します。gh の宛先を環境で変えないよう、
+// GH_HOST と GH_REPO を外し、GH_HOST を ghHost に固定します。
+func execRun(stdin []byte, name string, args ...string) ([]byte, error) {
 	env, err := gitenv.Env(os.Environ())
 	if err != nil {
 		return nil, err
 	}
+	env = slices.DeleteFunc(env, func(kv string) bool {
+		return strings.HasPrefix(kv, "GH_HOST=") || strings.HasPrefix(kv, "GH_REPO=")
+	})
 	cmd := exec.CommandContext(context.Background(), name, args...) // #nosec G204 -- name は git と gh に限り、引数は本体が組む
+	env = append(env, "GH_HOST="+ghHost)
 	cmd.Env = env
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	return cmd.Output()
 }

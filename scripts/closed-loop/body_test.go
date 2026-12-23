@@ -41,6 +41,14 @@ func Test_render(t *testing.T) {
 		}
 		require.NoError(t, validate(title, body))
 	})
+	t.Run("段の時刻は20個ずつ行に分け、21個目は同じ名前の次の行に続ける", func(t *testing.T) {
+		t.Parallel()
+		s := sampleSummary()
+		s.marks = map[string][]int64{"commitAt": make([]int64, 21)}
+		title, body := render(s, cfg)
+		assert.Contains(t, body, "- commitAt: "+strings.TrimSpace(strings.Repeat("0 ", 20))+"\n- commitAt: 0\n")
+		require.NoError(t, validate(title, body))
+	})
 	t.Run("件数が欠測なら欠測と書く", func(t *testing.T) {
 		t.Parallel()
 		s := sampleSummary()
@@ -76,6 +84,7 @@ func Test_validate(t *testing.T) {
 		"自由な文":        "- メモ: 何でも",
 		"feedback の外": "- bug",
 		"段の名前の形":      "- commit: 1",
+		"段の21個目":      "- commitAt: " + strings.TrimSpace(strings.Repeat("1 ", 21)),
 	} {
 		t.Run(name+"の行を足した本文は送らない", func(t *testing.T) {
 			t.Parallel()

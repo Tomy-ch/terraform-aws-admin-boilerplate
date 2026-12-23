@@ -20,8 +20,9 @@ func Test_skipped(t *testing.T) {
 	for _, err := range []error{errNoOrigin, errNoGh, errNoLabel, errLocked} {
 		assert.True(t, skipped(err), err.Error())
 	}
-	assert.False(t, skipped(errSend))
-	assert.False(t, skipped(errBody))
+	for _, err := range []error{errSend, errBody, errUnknown, errIndex} {
+		assert.False(t, skipped(err), err.Error())
+	}
 }
 
 func Test_originRepo(t *testing.T) {
@@ -52,6 +53,11 @@ func Test_originRepo(t *testing.T) {
 	}
 }
 
+func Test_ghRepo(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "github.com/a/b", ghRepo("a/b"))
+}
+
 func Test_pending(t *testing.T) {
 	t.Parallel()
 	ws := []closedloop.Window{
@@ -65,11 +71,26 @@ func Test_pending(t *testing.T) {
 	assert.Equal(t, []string{"b", "e"}, ids)
 }
 
-func Test_empty(t *testing.T) {
+func Test_decide(t *testing.T) {
 	t.Parallel()
-	assert.True(t, empty(summary{marks: map[string][]int64{}}))
-	assert.False(t, empty(summary{marks: map[string][]int64{"commitAt": {1}}}))
-	assert.False(t, empty(summary{marks: map[string][]int64{}, counts: counts{known: true, prompts: 1}}))
+	none := map[string][]int64{}
+	for name, c := range map[string]struct {
+		s    summary
+		want verdict
+	}{
+		"打刻があれば送る":                      {summary{agent: "codex", marks: map[string][]int64{"commitAt": {1}}}, sendIt},
+		"発話があれば送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, prompts: 1}}, sendIt},
+		"ツールの失敗だけでも送る":                  {summary{agent: "claude", marks: none, counts: counts{known: true, toolFailures: 1}}, sendIt},
+		"中断だけでも送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, interrupts: 1}}, sendIt},
+		"件数が分かって活動が無ければ empty":          {summary{agent: "claude", marks: none, counts: counts{known: true, toolCalls: 3}}, recordEmpty},
+		"Claude の transcript を読めなければ待つ": {summary{agent: "claude", marks: none}, retryLater},
+		"打刻の無い Codex の窓は empty":         {summary{agent: "codex", marks: none}, recordEmpty},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, decide(c.s))
+		})
+	}
 }
 
 func Test_report(t *testing.T) {
@@ -82,11 +103,14 @@ func Test_report(t *testing.T) {
 	assert.Contains(t, out.String(), "- ツールの失敗: 1")
 	assert.NotContains(t, out.String(), "secret prompt")
 	assert.NoFileExists(t, filepath.Join(st.Root, indexFile))
+	ws, err := st.Windows()
+	require.NoError(t, err)
+	assert.False(t, ws[0].Frozen, "report は窓を凍結しない")
 }
 
 func Test_send(t *testing.T) {
 	t.Parallel()
-	t.Run("閉じた窓を origin のリポジトリにだけ送り、索引に記録する", func(t *testing.T) {
+	t.Run("閉じた窓を origin のリポジトリにだけ、本文を標準入力で送り、索引に記録する", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
@@ -94,13 +118,24 @@ func Test_send(t *testing.T) {
 		var log bytes.Buffer
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &log))
 		require.Len(t, f.creates(), 1)
-		for _, r := range f.repos() {
-			assert.Equal(t, "someone/downstream", r)
+		for _, c := range f.calls {
+			if c[0] != "gh" {
+				continue
+			}
+			joined := strings.Join(c, " ")
+			switch c[1] {
+			case "api":
+				assert.Contains(t, joined, "--hostname github.com repos/someone/downstream/labels/")
+			case "issue":
+				assert.Equal(t, "github.com/someone/downstream", flagValue(c, "--repo"), "上流へ送る経路が無い")
+			}
 		}
 		c := f.creates()[0]
-		assert.Equal(t, "feedback", flagValue(c, "--label"))
-		assert.Contains(t, strings.Join(c, " "), "--label feedback/tooling")
+		assert.Equal(t, "-", flagValue(c, "--body-file"), "本文はファイルのパスでなく標準入力で渡す")
+		assert.Contains(t, strings.Join(c, " "), "--label feedback --label feedback/tooling")
 		assert.NotContains(t, strings.Join(c, " "), "feedback/ai-misread", "送り先に無い label は付けない")
+		require.Len(t, f.bodies, 1)
+		assert.True(t, strings.HasPrefix(f.bodies[0], "<!-- closed-loop window=w"))
 		for _, e := range indexOf(t, st) {
 			assert.Equal(t, indexEntry{State: stateSent, Issue: 101}, e)
 		}
@@ -115,12 +150,12 @@ func Test_send(t *testing.T) {
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
 		assert.Len(t, f.creates(), 1)
 	})
-	t.Run("同時に2つ送っても Issue は1件", func(t *testing.T) {
+	t.Run("同時に2つ送っても Issue は1件で、片方はロックで送らずに終える", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
 		f := newFake()
-		f.delay = 50 * time.Millisecond
+		f.delay = 100 * time.Millisecond
 		cfg := loadConfig(t, st)
 		var wg sync.WaitGroup
 		errs := make([]error, 2)
@@ -130,11 +165,14 @@ func Test_send(t *testing.T) {
 		}
 		wg.Wait()
 		assert.Len(t, f.creates(), 1)
+		locked := 0
 		for _, err := range errs {
 			if err != nil {
 				require.ErrorIs(t, err, errLocked)
+				locked++
 			}
 		}
+		assert.Equal(t, 1, locked)
 	})
 	t.Run("失敗した窓は未送出で残り、次の回に送る", func(t *testing.T) {
 		t.Parallel()
@@ -153,7 +191,24 @@ func Test_send(t *testing.T) {
 			assert.Equal(t, stateSent, e.State)
 		}
 	})
-	t.Run("作った後に落ちた窓は、既存の Issue を見つけて作り直さない", func(t *testing.T) {
+	t.Run("作った後に落ちた窓は、label が外れていても本文の識別行で見つけて作り直さない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		id := ws[0].ID
+		require.NoError(t, writeIndex(st.Root, map[string]indexEntry{id: {State: stateSending}}))
+		f := newFake()
+		f.issues = []map[string]any{
+			{"number": 70, "body": "前に " + id + " に触れた別の Issue"},
+			{"number": 77, "body": marker(id) + "\n## 窓\n"},
+		}
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		assert.Empty(t, f.creates())
+		assert.Equal(t, indexEntry{State: stateSent, Issue: 77}, indexOf(t, st)[id])
+	})
+	t.Run("最近の Issue を読み切れなければ、作ったかを確かめられないので作り直さない", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
@@ -161,17 +216,16 @@ func Test_send(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, writeIndex(st.Root, map[string]indexEntry{ws[0].ID: {State: stateSending}}))
 		f := newFake()
-		f.existing = 77
-		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		f.recentErr = true
+		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errUnknown)
 		assert.Empty(t, f.creates())
-		assert.Equal(t, indexEntry{State: stateSent, Issue: 77}, indexOf(t, st)[ws[0].ID])
 	})
-	t.Run("label が無ければ送らずに未送出で残す", func(t *testing.T) {
+	t.Run("feedback の label が無ければ送らずに未送出で残す", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
 		f := newFake()
-		f.labels = []string{"bug", "feedback/tooling"}
+		f.labels = []string{"feedback/tooling"}
 		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errNoLabel)
 		assert.Empty(t, f.creates())
 		assert.Empty(t, indexOf(t, st))
@@ -192,7 +246,9 @@ func Test_send(t *testing.T) {
 		f := newFake()
 		f.origin = ""
 		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errNoOrigin)
-		assert.Empty(t, f.repos())
+		for _, c := range f.calls {
+			assert.NotEqual(t, "gh", c[0])
+		}
 	})
 	t.Run("閉じた窓が無ければ何も起動しない", func(t *testing.T) {
 		t.Parallel()
@@ -207,17 +263,35 @@ func Test_send(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
-		release, ok, err := closedloop.TryLock(filepath.Join(st.Root, lockFile), st.Now)
+		release, ok, err := closedloop.TryLock(filepath.Join(st.Root, lockFile))
 		require.NoError(t, err)
 		require.True(t, ok)
 		defer release()
 		require.ErrorIs(t, send(st, loadConfig(t, st), newFake().run, &bytes.Buffer{}), errLocked)
 	})
+	t.Run("送った窓は凍結され、resume しても伸びずに新しい窓が開く", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		require.NoError(t, send(st, loadConfig(t, st), newFake().run, &bytes.Buffer{}))
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "resume"}
+		require.NoError(t, st.OnEvent(ev, false))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		require.Len(t, ws, 2)
+		assert.True(t, ws[0].Frozen)
+		assert.NotZero(t, ws[0].Closed)
+		assert.Zero(t, ws[1].Closed)
+	})
 }
 
-func Test_sendOne(t *testing.T) {
+func Test_sender_one(t *testing.T) {
 	t.Parallel()
-	t.Run("打刻も発話も無い窓は送らずに empty と記録する", func(t *testing.T) {
+	newSender := func(t *testing.T, st closedloop.Store, f *fakeGH) sender {
+		t.Helper()
+		return sender{st: st, cfg: loadConfig(t, st), run: f.run, repo: "someone/downstream", labels: f.labels, idx: map[string]indexEntry{}, log: &bytes.Buffer{}}
+	}
+	t.Run("打刻の無い Codex の窓は送らずに empty と記録する", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
@@ -227,22 +301,34 @@ func Test_sendOne(t *testing.T) {
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		f := newFake()
-		idx := map[string]indexEntry{}
-		require.NoError(t, sendOne(st, loadConfig(t, st), f.run, "someone/downstream", f.labels, idx, ws[0], &bytes.Buffer{}))
+		require.NoError(t, newSender(t, st, f).one(ws[0].ID))
 		assert.Empty(t, f.creates())
 		assert.Equal(t, stateEmpty, indexOf(t, st)[ws[0].ID].State)
 	})
-	t.Run("本文を送ったら一時の本文のファイルを消す", func(t *testing.T) {
+	t.Run("transcript を読めない打刻の無い Claude の窓は、記録せずに次の回まで待つ", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
-		closedWindow(t, st, "s1", workTranscript(t))
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup", Transcript: "/nonexistent.jsonl"}
+		require.NoError(t, st.OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, st.OnEvent(ev, false))
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		f := newFake()
-		require.NoError(t, sendOne(st, loadConfig(t, st), f.run, "someone/downstream", f.labels, map[string]indexEntry{}, ws[0], &bytes.Buffer{}))
-		matches, err := filepath.Glob(filepath.Join(st.Root, "body-*"))
+		require.NoError(t, newSender(t, st, f).one(ws[0].ID))
+		assert.Empty(t, f.creates())
+		assert.Empty(t, indexOf(t, st))
+	})
+	t.Run("開いている窓は送らない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup"}
+		require.NoError(t, st.OnEvent(ev, false))
+		ws, err := st.Windows()
 		require.NoError(t, err)
-		assert.Empty(t, matches)
+		f := newFake()
+		require.NoError(t, newSender(t, st, f).one(ws[0].ID))
+		assert.Empty(t, f.creates())
 	})
 	t.Run("作った Issue が送り先の外を指せば誤り", func(t *testing.T) {
 		t.Parallel()
@@ -250,36 +336,84 @@ func Test_sendOne(t *testing.T) {
 		closedWindow(t, st, "s1", workTranscript(t))
 		ws, err := st.Windows()
 		require.NoError(t, err)
-		run := func(string, ...string) ([]byte, error) {
+		sd := newSender(t, st, newFake())
+		sd.run = func([]byte, string, ...string) ([]byte, error) {
 			return []byte("https://github.com/upstream/repo/issues/1\n"), nil
 		}
-		err = sendOne(st, loadConfig(t, st), run, "someone/downstream", []string{"feedback"}, map[string]indexEntry{}, ws[0], &bytes.Buffer{})
-		require.ErrorIs(t, err, errSend)
+		require.ErrorIs(t, sd.one(ws[0].ID), errSend)
 	})
 }
 
-func Test_repoLabels(t *testing.T) {
+func Test_sender_record(t *testing.T) {
+	t.Parallel()
+	st := newRepo(t)
+	sd := sender{st: st, idx: map[string]indexEntry{}}
+	require.NoError(t, sd.record("w20261223T101500Z-a1b2c3d4", indexEntry{State: stateEmpty}))
+	assert.Equal(t, stateEmpty, indexOf(t, st)["w20261223T101500Z-a1b2c3d4"].State)
+}
+
+func Test_existingLabels(t *testing.T) {
 	t.Parallel()
 	f := newFake()
-	got, err := repoLabels(f.run, "someone/downstream")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"feedback", "feedback/tooling"}, got)
-	bad := func(string, ...string) ([]byte, error) { return []byte("not json"), nil }
-	_, err = repoLabels(bad, "a/b")
-	require.ErrorIs(t, err, errSend)
+	cfg := closedloop.Config{Rules: []closedloop.Rule{
+		{Signal: "toolFailures", Min: 1, Label: "feedback/tooling"},
+		{Signal: "interrupts", Min: 1, Label: "feedback/ai-misread"},
+		{Signal: "interrupts", Min: 2, Label: "feedback/tooling"},
+	}}
+	assert.Equal(t, []string{"feedback", "feedback/tooling"}, existingLabels(f.run, "someone/downstream", cfg))
+	var paths []string
+	for _, c := range f.calls {
+		paths = append(paths, c[4])
+	}
+	assert.Equal(t, []string{
+		"repos/someone/downstream/labels/feedback",
+		"repos/someone/downstream/labels/feedback%2Ftooling",
+		"repos/someone/downstream/labels/feedback%2Fai-misread",
+	}, paths, "名前で1つずつ確かめ、同じ label を2度問わない")
+}
+
+func Test_marker(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "<!-- closed-loop window=w1 -->", marker("w1"))
 }
 
 func Test_findIssue(t *testing.T) {
 	t.Parallel()
-	f := newFake()
-	n, err := findIssue(f.run, "a/b", "w20261223T101500Z-a1b2c3d4")
-	require.NoError(t, err)
-	assert.Zero(t, n)
-	f.existing = 5
-	n, err = findIssue(f.run, "a/b", "w20261223T101500Z-a1b2c3d4")
-	require.NoError(t, err)
-	assert.Equal(t, 5, n)
-	assert.Contains(t, f.calls[len(f.calls)-1], "w20261223T101500Z-a1b2c3d4 in:body")
+	id := "w20261223T101500Z-a1b2c3d4"
+	t.Run("識別行がちょうど1行として在る Issue だけを見つける", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		f.issues = []map[string]any{{"number": 3, "body": "x " + marker(id)}, {"number": 5, "body": "a\n" + marker(id) + "\nb"}}
+		n, err := findIssue(f.run, "a/b", id)
+		require.NoError(t, err)
+		assert.Equal(t, 5, n)
+		assert.NotContains(t, f.calls[0], "--label", "label に頼らない")
+	})
+	t.Run("上限の手前で見つからなければ 0", func(t *testing.T) {
+		t.Parallel()
+		n, err := findIssue(newFake().run, "a/b", id)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+	})
+	t.Run("上限まで読んで見つからなければ errUnknown", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		for i := range recentLimit {
+			f.issues = append(f.issues, map[string]any{"number": i + 1, "body": "other"})
+		}
+		_, err := findIssue(f.run, "a/b", id)
+		require.ErrorIs(t, err, errUnknown)
+	})
+	t.Run("読めないか解釈できなければ errUnknown", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		f.recentErr = true
+		_, err := findIssue(f.run, "a/b", id)
+		require.ErrorIs(t, err, errUnknown)
+		bad := func([]byte, string, ...string) ([]byte, error) { return []byte("{"), nil }
+		_, err = findIssue(bad, "a/b", id)
+		require.ErrorIs(t, err, errUnknown)
+	})
 }
 
 func Test_issueNumber(t *testing.T) {
@@ -287,22 +421,26 @@ func Test_issueNumber(t *testing.T) {
 	n, err := issueNumber("a/b", "https://github.com/a/b/issues/12")
 	require.NoError(t, err)
 	assert.Equal(t, 12, n)
-	for _, url := range []string{"https://github.com/c/d/issues/12", "https://github.com/a/b/issues/x", "https://github.com/a/b/issues/0", ""} {
-		_, err := issueNumber("a/b", url)
-		require.ErrorIs(t, err, errSend, url)
+	for _, u := range []string{"https://github.com/c/d/issues/12", "https://github.com/a/b/issues/x", "https://github.com/a/b/issues/0", ""} {
+		_, err := issueNumber("a/b", u)
+		require.ErrorIs(t, err, errSend, u)
 	}
 }
 
 func Test_readIndex(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	idx, err := readIndex(dir)
+	idx, err := readIndex(t.TempDir())
 	require.NoError(t, err)
 	assert.Empty(t, idx)
-	for _, body := range []string{"{", `{"junk":{"state":"sent"}}`, `{"w20261223T101500Z-a1b2c3d4":{"state":"other"}}`} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, indexFile), []byte(body), 0o600))
-		_, err := readIndex(dir)
-		require.ErrorIs(t, err, errIndex, body)
+	for _, body := range []string{"{", "null", "[]", `{"junk":{"state":"sent"}}`, `{"w20261223T101500Z-a1b2c3d4":{"state":"other"}}`} {
+		t.Run(body+" は errIndex で、中身を出さない", func(t *testing.T) {
+			t.Parallel()
+			d := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(d, indexFile), []byte(body), 0o600))
+			_, err := readIndex(d)
+			require.ErrorIs(t, err, errIndex)
+			assert.NotContains(t, err.Error(), "junk")
+		})
 	}
 }
 

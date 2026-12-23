@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -105,16 +106,18 @@ func closedWindow(t *testing.T, st closedloop.Store, session, transcript string)
 	require.NoError(t, at(60).OnEvent(ev, false))
 }
 
-// fakeGH は、git と gh の偽物です。呼び出しの引数を記録します。
+// fakeGH は、git と gh の偽物です。呼び出しの引数と、作った Issue の本文を記録します。
 type fakeGH struct {
 	mu        sync.Mutex
 	calls     [][]string
 	origin    string
 	authFail  bool
 	labels    []string
-	existing  int
+	issues    []map[string]any // findIssue が読む最近の Issue（number と body）
+	recentErr bool
 	createErr bool
-	created   int
+	createdN  int
+	bodies    []string
 	delay     time.Duration
 	list      string // weekly が読む gh issue list の応答
 	listFail  bool
@@ -124,49 +127,54 @@ func newFake() *fakeGH {
 	return &fakeGH{origin: "git@github.com:someone/downstream.git", labels: []string{"feedback", "feedback/tooling"}}
 }
 
-func (f *fakeGH) run(name string, args ...string) ([]byte, error) {
+func (f *fakeGH) run(stdin []byte, name string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, append([]string{name}, args...))
 	f.mu.Unlock()
 	key := name + " " + strings.Join(args[:min(2, len(args))], " ")
-	switch key {
-	case "git remote get-url":
+	switch {
+	case key == "git remote get-url":
 		if f.origin == "" {
 			return nil, errors.New("no origin")
 		}
 		return []byte(f.origin + "\n"), nil
-	case "gh auth status":
+	case key == "gh auth status":
 		if f.authFail {
 			return nil, errors.New("not logged in")
 		}
 		return nil, nil
-	case "gh label list":
-		ls := make([]map[string]string, len(f.labels))
-		for i, l := range f.labels {
-			ls[i] = map[string]string{"name": l}
-		}
-		return json.Marshal(ls)
-	case "gh issue list":
-		if slices.Contains(args, "--limit") {
-			if f.listFail {
-				return nil, errors.New("list failed")
+	case name == "gh" && args[0] == "api":
+		for _, l := range f.labels {
+			if strings.HasSuffix(args[3], "/labels/"+url.PathEscape(l)) {
+				return []byte(l + "\n"), nil
 			}
-			return []byte(f.list), nil
 		}
-		if f.existing > 0 {
-			return []byte(fmt.Sprintf(`[{"number":%d}]`, f.existing)), nil
+		return nil, errors.New("HTTP 404")
+	case key == "gh issue list" && slices.Contains(args, "--label"):
+		if f.listFail {
+			return nil, errors.New("list failed")
 		}
-		return []byte(`[]`), nil
-	case "gh issue create":
+		return []byte(f.list), nil
+	case key == "gh issue list":
+		if f.recentErr {
+			return nil, errors.New("list failed")
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return json.Marshal(f.issues)
+	case key == "gh issue create":
 		time.Sleep(f.delay)
 		if f.createErr {
 			return nil, errors.New("create failed")
 		}
 		f.mu.Lock()
-		f.created++
-		n := 100 + f.created
-		f.mu.Unlock()
-		return []byte(fmt.Sprintf("https://github.com/%s/issues/%d\n", flagValue(args, "--repo"), n)), nil
+		defer f.mu.Unlock()
+		f.createdN++
+		n := 100 + f.createdN
+		f.bodies = append(f.bodies, string(stdin))
+		f.issues = append(f.issues, map[string]any{"number": n, "body": string(stdin)})
+		repo := strings.TrimPrefix(flagValue(args, "--repo"), "github.com/")
+		return []byte(fmt.Sprintf("https://github.com/%s/issues/%d\n", repo, n)), nil
 	}
 	return nil, xerrors.New("unexpected call " + strings.Join(args, " "))
 }
@@ -179,19 +187,6 @@ func (f *fakeGH) creates() [][]string {
 	for _, c := range f.calls {
 		if len(c) > 2 && c[0] == "gh" && c[1] == "issue" && c[2] == "create" {
 			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// repos は、gh の呼び出しが --repo に渡した値の一覧を返します。
-func (f *fakeGH) repos() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, c := range f.calls {
-		if c[0] == "gh" && slices.Contains(c, "--repo") {
-			out = append(out, flagValue(c, "--repo"))
 		}
 	}
 	return out

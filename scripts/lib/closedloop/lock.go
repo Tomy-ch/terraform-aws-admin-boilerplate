@@ -3,57 +3,37 @@ package closedloop
 import (
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"syscall"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 const (
-	// staleAfter を過ぎたロックは、持ち主が落ちたものとして取り直す。送出の1回はこれより十分に短い。
-	staleAfter = 30 * time.Minute
 	stateWait  = 5 * time.Second
 	stateRetry = 20 * time.Millisecond
 )
 
-// TryLock は、path を O_EXCL で作ってロックを取ります。既に在れば待たずに ok=false を返します。
-// staleAfter より古いロックは消してから取り直します。
-func TryLock(path string, now func() time.Time) (func(), bool, error) {
+// TryLock は、path のファイルに排他の flock を待たずに取ります。持ち主がいれば ok=false を返します。
+// ロックはファイルを開いている間だけ有効で、持ち主のプロセスが落ちれば OS が外します。解放はロックを外して閉じるだけで、
+// ファイルを消しません（消すと、別のプロセスが開いた同じ名前の新しいファイルのロックと並び立つ）。
+func TryLock(path string) (func(), bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, false, xerrors.Wrapf(ErrStore, "%v", err)
+		return nil, false, xerrors.Wrap(ErrStore, "ロックの置き場を作れません")
 	}
-	for range 2 {
-		f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			_, werr := f.WriteString(strconv.FormatInt(now().Unix(), 10) + "\n")
-			cerr := f.Close()
-			if werr != nil || cerr != nil {
-				_ = os.Remove(path)
-				return nil, false, xerrors.Wrapf(ErrStore, "ロックを書けません")
-			}
-			return func() { _ = os.Remove(path) }, true, nil
-		}
-		if !os.IsExist(err) {
-			return nil, false, xerrors.Wrapf(ErrStore, "%v", err)
-		}
-		if !stale(path, now) {
+	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, xerrors.Wrap(ErrStore, "ロックのファイルを開けません")
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if xerrors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, false, nil
 		}
-		_ = os.Remove(path)
+		return nil, false, xerrors.Wrap(ErrStore, "ロックを取れません")
 	}
-	return nil, false, nil
-}
-
-// stale は、ロックの時刻が staleAfter より古いかを返します。読めない中身は古いとみなします（書きかけで落ちたロック）。
-func stale(path string, now func() time.Time) bool {
-	data, err := os.ReadFile(filepath.Clean(path))
-	if err != nil {
-		return false
-	}
-	at, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-	if err != nil {
-		return true
-	}
-	return now().Sub(time.Unix(at, 0)) > staleAfter
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, true, nil
 }

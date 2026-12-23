@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,8 +16,8 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// runFunc は、外部の道具（git・gh）を起動し、stdout を返します。テストが差し替えます。
-type runFunc func(name string, args ...string) ([]byte, error)
+// runFunc は、外部の道具（git・gh）を、stdin を渡して起動し、stdout を返します。テストが差し替えます。
+type runFunc func(stdin []byte, name string, args ...string) ([]byte, error)
 
 // 送らずに終える理由。どれも失敗ではなく、窓は未送出のまま次の回に持ち越す（決定14・16・17）。
 var (
@@ -25,6 +26,7 @@ var (
 	errNoLabel  = xerrors.New("送り先に feedback の label がありません")
 	errLocked   = xerrors.New("別の送出が走っています")
 	errSend     = xerrors.New("Issue を作れません")
+	errUnknown  = xerrors.New("前の回に Issue を作ったかを確かめられません")
 	errIndex    = xerrors.New("送出索引を読み書きできません")
 )
 
@@ -33,8 +35,9 @@ func skipped(err error) bool {
 	return xerrors.Is(err, errNoOrigin) || xerrors.Is(err, errNoGh) || xerrors.Is(err, errNoLabel) || xerrors.Is(err, errLocked)
 }
 
-// 送出索引の窓の状態。sending は Issue を作る直前に書き、作った後に sent へ進める。sending のまま残った窓は、次の回に
-// 作る前に既存の Issue を探す（作った後に落ちた回の二重の送出を防ぐ）。empty は打刻も発話も無く送らなかった窓。
+// 送出索引の窓の状態。sending は Issue を作る直前に書き、作った後に sent へ進める。sending のまま残った窓は、作った後に
+// 落ちた回かもしれないので、次の回に作る前に送り先の最近の Issue を本文の識別行の完全一致で探す。empty は打刻も活動も
+// 無く送らなかった窓。
 const (
 	stateSending = "sending"
 	stateSent    = "sent"
@@ -44,6 +47,11 @@ const (
 const (
 	indexFile = "sent.json"
 	lockFile  = "send.lock"
+	// ghHost は、送り先のホスト。gh の --repo と --hostname にいつも明示し、GH_HOST などの環境で宛先が変わらないようにする。
+	ghHost = "github.com"
+	// recentLimit は、sending の窓の Issue を探すときに読む、送り先の最近の Issue の件数。上限まで返って見つからなければ、
+	// 作ったかを確かめられないものとして作り直さない。
+	recentLimit = 200
 )
 
 type indexEntry struct {
@@ -56,7 +64,7 @@ var githubRemote = regexp.MustCompile(`^(?:https://github\.com/|git@github\.com:
 
 // originRepo は、checkout の origin だけから送り先の owner/name を決めます（決定14）。
 func originRepo(run runFunc) (string, error) {
-	out, err := run("git", "remote", "get-url", "origin")
+	out, err := run(nil, "git", "remote", "get-url", "origin")
 	if err != nil {
 		return "", xerrors.Wrap(errNoOrigin, "origin がありません")
 	}
@@ -66,6 +74,9 @@ func originRepo(run runFunc) (string, error) {
 	}
 	return m[1], nil
 }
+
+// ghRepo は、gh の --repo に渡す、ホストを含む送り先です。
+func ghRepo(repo string) string { return ghHost + "/" + repo }
 
 // pending は、閉じていて索引で sent・empty でない窓を、識別子の順に返します。
 func pending(ws []closedloop.Window, idx map[string]indexEntry) []closedloop.Window {
@@ -82,12 +93,34 @@ func pending(ws []closedloop.Window, idx map[string]indexEntry) []closedloop.Win
 	return out
 }
 
-// empty は、段の打刻も利用者の発話も無い窓かを返します。そういう窓は作業ではないので送らない。
-func empty(s summary) bool {
-	return len(s.marks) == 0 && s.counts.prompts == 0
+// verdict は、窓を送るか・送らずに empty と記録するか・次の回まで待つかです。
+type verdict int
+
+const (
+	sendIt verdict = iota
+	recordEmpty
+	retryLater
+)
+
+// decide は、summary をどう扱うかを決めます。打刻が無く件数が分かって活動も無い窓は empty。打刻が無く Claude の
+// transcript を読めなかった窓は、読めるようになる次の回まで待つ。Codex の窓は件数を数えないので、打刻が無ければ empty。
+func decide(s summary) verdict {
+	if len(s.marks) > 0 {
+		return sendIt
+	}
+	if s.counts.known {
+		if s.counts.prompts+s.counts.toolFailures+s.counts.interrupts > 0 {
+			return sendIt
+		}
+		return recordEmpty
+	}
+	if s.agent == "claude" {
+		return retryLater
+	}
+	return recordEmpty
 }
 
-// report は、送る予定の題と本文を out へ出します。gh を起動せず、索引も書きません。
+// report は、送る予定の題と本文を out へ出します。gh を起動せず、索引も窓の凍結も書きません。
 func report(st closedloop.Store, cfg closedloop.Config, out io.Writer) error {
 	ws, err := st.Windows()
 	if err != nil {
@@ -99,7 +132,7 @@ func report(st closedloop.Store, cfg closedloop.Config, out io.Writer) error {
 	}
 	for _, w := range pending(ws, idx) {
 		s := summarize(w, cfg)
-		if empty(s) {
+		if decide(s) != sendIt {
 			continue
 		}
 		title, body := render(s, cfg)
@@ -111,9 +144,20 @@ func report(st closedloop.Store, cfg closedloop.Config, out io.Writer) error {
 	return nil
 }
 
+// sender は、1回の送出の宛先と状態です。
+type sender struct {
+	st     closedloop.Store
+	cfg    closedloop.Config
+	run    runFunc
+	repo   string
+	labels []string // 送り先に在る、付けてよい label
+	idx    map[string]indexEntry
+	log    io.Writer
+}
+
 // send は、閉じて未送出の窓を origin へ Feedback Issue として送ります（決定12-17）。
 func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer) error {
-	release, ok, err := closedloop.TryLock(filepath.Join(st.Root, lockFile), st.Now)
+	release, ok, err := closedloop.TryLock(filepath.Join(st.Root, lockFile))
 	if err != nil {
 		return err
 	}
@@ -137,136 +181,152 @@ func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer
 	if err != nil {
 		return err
 	}
-	if _, err := run("gh", "auth", "status", "--hostname", "github.com"); err != nil {
+	if _, err := run(nil, "gh", "auth", "status", "--hostname", ghHost); err != nil {
 		return errNoGh
 	}
-	labels, err := repoLabels(run, repo)
-	if err != nil {
-		return err
-	}
+	labels := existingLabels(run, repo, cfg)
 	if !slices.Contains(labels, closedloop.BaseLabel) {
 		return errNoLabel
 	}
+	sd := sender{st: st, cfg: cfg, run: run, repo: repo, labels: labels, idx: idx, log: log}
 	var errs []error
 	for _, w := range todo {
-		if err := sendOne(st, cfg, run, repo, labels, idx, w, log); err != nil {
+		if err := sd.one(w.ID); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return xerrors.Join(errs...)
 }
 
-func sendOne(st closedloop.Store, cfg closedloop.Config, run runFunc, repo string, labels []string, idx map[string]indexEntry, w closedloop.Window, log io.Writer) error {
-	s := summarize(w, cfg)
-	if empty(s) {
-		idx[w.ID] = indexEntry{State: stateEmpty}
-		return writeIndex(st.Root, idx)
+// one は、窓 id を凍結してから1件送ります。凍結した後の窓は resume で伸びないので、送った本文と窓が食い違わない。
+func (sd sender) one(id string) error {
+	w, err := sd.st.Freeze(id)
+	if xerrors.Is(err, closedloop.ErrOpen) {
+		return nil
 	}
-	title, body := render(s, cfg)
+	if err != nil {
+		return err
+	}
+	s := summarize(w, sd.cfg)
+	switch decide(s) {
+	case recordEmpty:
+		return sd.record(id, indexEntry{State: stateEmpty})
+	case retryLater:
+		return nil
+	}
+	title, body := render(s, sd.cfg)
 	if err := validate(title, body); err != nil {
-		return xerrors.Wrapf(err, "%s", w.ID)
+		return xerrors.Wrapf(err, "%s", id)
 	}
-	if idx[w.ID].State == stateSending {
-		n, err := findIssue(run, repo, w.ID)
+	if sd.idx[id].State == stateSending {
+		n, err := findIssue(sd.run, sd.repo, id)
 		if err != nil {
 			return err
 		}
 		if n > 0 {
-			idx[w.ID] = indexEntry{State: stateSent, Issue: n}
-			return writeIndex(st.Root, idx)
+			return sd.record(id, indexEntry{State: stateSent, Issue: n})
 		}
 	}
-	idx[w.ID] = indexEntry{State: stateSending}
-	if err := writeIndex(st.Root, idx); err != nil {
+	if err := sd.record(id, indexEntry{State: stateSending}); err != nil {
 		return err
 	}
-	bodyPath := filepath.Join(st.Root, "body-"+w.ID+".md")
-	if err := closedloop.WriteFile(bodyPath, []byte(body)); err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(bodyPath) }()
-	args := []string{"issue", "create", "--repo", repo, "--title", title, "--body-file", bodyPath}
+	args := []string{"issue", "create", "--repo", ghRepo(sd.repo), "--title", title, "--body-file", "-"}
 	for _, l := range s.labels {
-		if slices.Contains(labels, l) {
+		if slices.Contains(sd.labels, l) {
 			args = append(args, "--label", l)
 		}
 	}
-	out, err := run("gh", args...)
+	out, err := sd.run([]byte(body), "gh", args...)
 	if err != nil {
-		return xerrors.Wrapf(errSend, "%s", w.ID)
+		return xerrors.Wrapf(errSend, "%s", id)
 	}
-	n, err := issueNumber(repo, strings.TrimSpace(string(out)))
+	n, err := issueNumber(sd.repo, strings.TrimSpace(string(out)))
 	if err != nil {
-		return err
+		return xerrors.Wrapf(err, "%s", id)
 	}
-	idx[w.ID] = indexEntry{State: stateSent, Issue: n}
-	fmt.Fprintf(log, "closed-loop: %s を #%d として送りました\n", w.ID, n)
-	return writeIndex(st.Root, idx)
+	fmt.Fprintf(sd.log, "closed-loop: %s を #%d として送りました\n", id, n)
+	return sd.record(id, indexEntry{State: stateSent, Issue: n})
 }
 
-// repoLabels は、送り先の label の名前の一覧を読みます。
-func repoLabels(run runFunc, repo string) ([]string, error) {
-	out, err := run("gh", "label", "list", "--repo", repo, "--limit", "500", "--json", "name")
-	if err != nil {
-		return nil, xerrors.Wrap(errSend, "label の一覧を読めません")
-	}
-	var ls []struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(out, &ls); err != nil {
-		return nil, xerrors.Wrap(errSend, "label の一覧を解釈できません")
-	}
-	names := make([]string, len(ls))
-	for i, l := range ls {
-		names[i] = l.Name
-	}
-	return names, nil
+func (sd sender) record(id string, e indexEntry) error {
+	sd.idx[id] = e
+	return writeIndex(sd.st.Root, sd.idx)
 }
 
-// findIssue は、窓 id を本文に持つ feedback の Issue の番号を返します。無ければ 0。
+// existingLabels は、BaseLabel と分類の規則の label のうち、送り先に在るものを名前で1つずつ確かめて返します。確かめられない
+// label は無いものとして扱う（付けずに送るか、BaseLabel なら送らない）。
+func existingLabels(run runFunc, repo string, cfg closedloop.Config) []string {
+	names := []string{closedloop.BaseLabel}
+	for _, r := range cfg.Rules {
+		if !slices.Contains(names, r.Label) {
+			names = append(names, r.Label)
+		}
+	}
+	var out []string
+	for _, n := range names {
+		path := "repos/" + repo + "/labels/" + url.PathEscape(n)
+		if _, err := run(nil, "gh", "api", "--hostname", ghHost, path, "--jq", ".name"); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// marker は、窓 id の Issue の本文の先頭の識別行です。
+func marker(id string) string { return "<!-- closed-loop window=" + id + " -->" }
+
+// findIssue は、送り先の最近の Issue のうち、本文に窓 id の識別行をちょうど1行として持つものの番号を返します。label には
+// 頼らない（人が外せる）。見つからず、読んだ件数が上限に達していれば、作ったかを確かめられないので errUnknown です。
 func findIssue(run runFunc, repo, id string) (int, error) {
-	out, err := run("gh", "issue", "list", "--repo", repo, "--state", "all", "--label", closedloop.BaseLabel,
-		"--search", id+" in:body", "--json", "number")
+	out, err := run(nil, "gh", "issue", "list", "--repo", ghRepo(repo), "--state", "all",
+		"--limit", strconv.Itoa(recentLimit), "--json", "number,body")
 	if err != nil {
-		return 0, xerrors.Wrapf(errSend, "%s の既存の Issue を探せません", id)
+		return 0, xerrors.Wrapf(errUnknown, "%s: 最近の Issue を読めません", id)
 	}
 	var is []struct {
-		Number int `json:"number"`
+		Number int    `json:"number"`
+		Body   string `json:"body"`
 	}
 	if err := json.Unmarshal(out, &is); err != nil {
-		return 0, xerrors.Wrapf(errSend, "%s の検索の結果を解釈できません", id)
+		return 0, xerrors.Wrapf(errUnknown, "%s: 最近の Issue を解釈できません", id)
 	}
-	if len(is) == 0 {
-		return 0, nil
+	for _, i := range is {
+		if slices.Contains(strings.Split(i.Body, "\n"), marker(id)) {
+			return i.Number, nil
+		}
 	}
-	return is[0].Number, nil
+	if len(is) >= recentLimit {
+		return 0, xerrors.Wrapf(errUnknown, "%s: 最近の %d 件に見つかりません", id, recentLimit)
+	}
+	return 0, nil
 }
 
 // issueNumber は、gh issue create が出す URL が送り先の Issue を指すことを確かめ、番号を返します。
-func issueNumber(repo, url string) (int, error) {
-	prefix := "https://github.com/" + repo + "/issues/"
-	n, err := strconv.Atoi(strings.TrimPrefix(url, prefix))
-	if !strings.HasPrefix(url, prefix) || err != nil || n < 1 {
+func issueNumber(repo, u string) (int, error) {
+	prefix := "https://" + ghHost + "/" + repo + "/issues/"
+	n, err := strconv.Atoi(strings.TrimPrefix(u, prefix))
+	if !strings.HasPrefix(u, prefix) || err != nil || n < 1 {
 		return 0, xerrors.Wrap(errSend, "作った Issue の URL を解釈できません")
 	}
 	return n, nil
 }
 
+// readIndex は送出索引を読みます。解釈できない項目は、中身を出さずに誤りにします。
 func readIndex(root string) (map[string]indexEntry, error) {
-	idx := map[string]indexEntry{}
 	data, err := os.ReadFile(filepath.Clean(filepath.Join(root, indexFile)))
 	if os.IsNotExist(err) {
-		return idx, nil
+		return map[string]indexEntry{}, nil
 	}
 	if err != nil {
-		return nil, xerrors.Wrapf(errIndex, "%v", err)
+		return nil, xerrors.Wrap(errIndex, "読めません")
 	}
-	if err := json.Unmarshal(data, &idx); err != nil {
-		return nil, xerrors.Wrap(errIndex, "解釈できません")
+	var idx map[string]indexEntry
+	if err := json.Unmarshal(data, &idx); err != nil || idx == nil {
+		return nil, xerrors.Wrap(errIndex, "オブジェクトとして解釈できません")
 	}
 	for id, e := range idx {
 		if !closedloop.ValidWindowID(id) || !slices.Contains([]string{stateSending, stateSent, stateEmpty}, e.State) {
-			return nil, xerrors.Wrapf(errIndex, "解釈できない項目 %q", id)
+			return nil, xerrors.Wrap(errIndex, "解釈できない項目があります")
 		}
 	}
 	return idx, nil
@@ -275,7 +335,7 @@ func readIndex(root string) (map[string]indexEntry, error) {
 func writeIndex(root string, idx map[string]indexEntry) error {
 	data, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {
-		return xerrors.Wrapf(errIndex, "%v", err)
+		return xerrors.Wrap(errIndex, "組めません")
 	}
 	return closedloop.WriteFile(filepath.Join(root, indexFile), append(data, '\n'))
 }

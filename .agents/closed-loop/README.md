@@ -12,3 +12,7 @@
 送り先に `rules` の label が無ければ、その label を付けずに送ります。`feedback` の label が無ければ何も送りません（決定16）。label を作るのは人です。
 
 打刻と送出の待ちは、その worktree の `tmp/closed-loop/` に在ります（決定8）。送る予定の本文は `make closed-loop-report` で見られます。
+
+段の打刻は、その worktree のいまの窓（最後に開いた窓）に入ります。同じ worktree で2つの session を並べて走らせると、片方のスキルや commit の打刻がもう片方の窓に入ることがあります。窓ごとの打刻を正しく分けたいときは、session ごとに worktree を分けてください。
+
+週次の集計（`make closed-loop-weekly`）は、閉じてから14日が経った close ごとに、その14日の間に同じ分類の Issue が作られたかを数えます。設定の `rules` に無い `feedback/` の label は「設定に無い分類」にまとめ、label の名前は出しません。

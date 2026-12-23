@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,14 +29,14 @@ func Test_summarize(t *testing.T) {
 	})
 	t.Run("Codex の窓は件数を欠測にし、transcript を読まない", func(t *testing.T) {
 		t.Parallel()
-		w := closedloop.Window{ID: "w20261223T100000Z-a1b2c3d4", Agent: "codex", Transcript: "/nonexistent.jsonl", Opened: 0, Closed: 600}
+		w := closedloop.Window{ID: "w20261223T100000Z-a1b2c3d4", Agent: "codex", Transcript: "/nonexistent.jsonl", Opened: 0, Closed: 600_000}
 		s := summarize(w, closedloop.Config{Marks: []string{"commitAt"}})
 		assert.False(t, s.counts.known)
 		assert.Equal(t, []string{"feedback"}, s.labels)
 	})
 	t.Run("transcript が読めなければ件数は欠測", func(t *testing.T) {
 		t.Parallel()
-		w := closedloop.Window{ID: "w20261223T100000Z-a1b2c3d4", Agent: "claude", Transcript: "/nonexistent.jsonl", Opened: 0, Closed: 600}
+		w := closedloop.Window{ID: "w20261223T100000Z-a1b2c3d4", Agent: "claude", Transcript: "/nonexistent.jsonl", Opened: 0, Closed: 600_000}
 		assert.False(t, summarize(w, closedloop.Config{}).counts.known)
 	})
 }
@@ -55,13 +56,13 @@ func Test_classify(t *testing.T) {
 func Test_countTranscript(t *testing.T) {
 	t.Parallel()
 	from, to := t0, t0.Add(time.Hour)
-	t.Run("窓の時刻の行だけを数え、subagent の行を数えない", func(t *testing.T) {
+	t.Run("窓の [開始, 終了) の行だけを数え、subagent の行を数えない", func(t *testing.T) {
 		t.Parallel()
 		path := writeTranscript(t, []tline{
 			{at: -1, typ: "user", content: "before"},
-			{at: 5, typ: "user", content: "in"},
+			{at: 0, typ: "user", content: "at open"},
 			{at: 6, typ: "assistant", content: []map[string]any{{"type": "tool_use"}}, side: true},
-			{at: 61, typ: "user", content: "after"},
+			{at: 60, typ: "user", content: "at close"},
 		})
 		c, err := countTranscript(path, from, to)
 		require.NoError(t, err)
@@ -72,7 +73,8 @@ func Test_countTranscript(t *testing.T) {
 		dir := t.TempDir()
 		bad := filepath.Join(dir, "bad.jsonl")
 		require.NoError(t, os.WriteFile(bad, []byte("{\n"), 0o600))
-		for _, p := range []string{"rel.jsonl", filepath.Join(dir, "x.txt"), filepath.Join(dir, "none.jsonl"), bad} {
+		badContent := writeTranscript(t, []tline{{at: 1, typ: "user", content: 42}})
+		for _, p := range []string{"rel.jsonl", filepath.Join(dir, "x.txt"), filepath.Join(dir, "none.jsonl"), bad, badContent} {
 			_, err := countTranscript(p, from, to)
 			require.ErrorIs(t, err, errTranscript, p)
 		}
@@ -87,5 +89,9 @@ func Test_countLine(t *testing.T) {
 	})
 	c, err := countTranscript(path, t0, t0.Add(time.Hour))
 	require.NoError(t, err)
-	assert.Equal(t, counts{known: true}, c, "tool_result だけの user の行は発話でない")
+	assert.Equal(t, counts{known: true}, c, "tool_result だけの user の行は発話でなく、system の行は数えない")
+	var got counts
+	require.ErrorIs(t, countLine(&got, transcriptLine{Type: "assistant", Message: struct {
+		Content json.RawMessage `json:"content"`
+	}{Content: json.RawMessage(`{"x":1}`)}}), errTranscript)
 }

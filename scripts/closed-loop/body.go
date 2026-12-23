@@ -14,6 +14,9 @@ var errBody = xerrors.New("本文が決まった形に当たりません")
 
 const missing = "欠測"
 
+// marksPerLine は、段の1行に並べる時刻の数。超えた分は同じ段の名前の次の行に続ける。
+const marksPerLine = 20
+
 // countNames は、本文の件数の行の名前。並びが本文の並び。
 var countNames = []string{"利用者の発話", "ツールの呼び出し", "ツールの失敗", "中断"}
 
@@ -32,7 +35,7 @@ var (
 		regexp.MustCompile("^- 窓: `" + idPattern + "`$"),
 		regexp.MustCompile(`^- エージェント: (claude|codex)$`),
 		regexp.MustCompile(`^- 長さ（分）: ` + numPattern + `$`),
-		regexp.MustCompile(`^- [a-z][A-Za-z]{0,62}At: (` + missing + `|` + numPattern + `( ` + numPattern + `){0,49})$`),
+		regexp.MustCompile(`^- [a-z][A-Za-z]{0,62}At: (` + missing + `|` + numPattern + `( ` + numPattern + `){0,19})$`),
 		regexp.MustCompile(`^- (` + strings.Join(countNames, "|") + `): (` + missing + `|` + numPattern + `)$`),
 		regexp.MustCompile(`^- feedback(/[a-z][a-z-]{0,40})?$`),
 	}
@@ -44,7 +47,7 @@ var (
 func render(s summary, cfg closedloop.Config) (string, string) {
 	var b strings.Builder
 	line := func(v string) { b.WriteString(v + "\n") }
-	line("<!-- closed-loop window=" + s.id + " -->")
+	line(marker(s.id))
 	line("## 窓")
 	line("")
 	line("- 窓: `" + s.id + "`")
@@ -54,15 +57,18 @@ func render(s summary, cfg closedloop.Config) (string, string) {
 	line("## 段（開始からの分）")
 	line("")
 	for _, name := range cfg.Marks {
-		v := missing
-		if ms := s.marks[name]; len(ms) > 0 {
-			parts := make([]string, len(ms))
-			for i, m := range ms {
+		ms := s.marks[name]
+		if len(ms) == 0 {
+			line("- " + name + ": " + missing)
+		}
+		for start := 0; start < len(ms); start += marksPerLine {
+			chunk := ms[start:min(start+marksPerLine, len(ms))]
+			parts := make([]string, len(chunk))
+			for i, m := range chunk {
 				parts[i] = strconv.FormatInt(m, 10)
 			}
-			v = strings.Join(parts, " ")
+			line("- " + name + ": " + strings.Join(parts, " "))
 		}
-		line("- " + name + ": " + v)
 	}
 	line("")
 	line("## 件数")

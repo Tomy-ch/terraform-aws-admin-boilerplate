@@ -40,14 +40,15 @@ const interruptPrefix = "[Request interrupted by user"
 
 // summarize は、閉じた窓 w を summary にします。Claude の窓だけ transcript を数え、Codex の窓は件数を欠測にします。
 func summarize(w closedloop.Window, cfg closedloop.Config) summary {
-	s := summary{id: w.ID, agent: w.Agent, minutes: (w.Closed - w.Opened) / 60, marks: map[string][]int64{}}
+	const minute = int64(time.Minute / time.Millisecond)
+	s := summary{id: w.ID, agent: w.Agent, minutes: (w.Closed - w.Opened) / minute, marks: map[string][]int64{}}
 	for _, name := range cfg.Marks {
 		for _, at := range w.Marks[name] {
-			s.marks[name] = append(s.marks[name], max(0, (at-w.Opened)/60))
+			s.marks[name] = append(s.marks[name], max(0, (at-w.Opened)/minute))
 		}
 	}
 	if w.Agent == "claude" {
-		if c, err := countTranscript(w.Transcript, time.Unix(w.Opened, 0), time.Unix(w.Closed, 0)); err == nil {
+		if c, err := countTranscript(w.Transcript, time.UnixMilli(w.Opened), time.UnixMilli(w.Closed)); err == nil {
 			s.counts = c
 		}
 	}
@@ -87,7 +88,8 @@ type contentBlock struct {
 	IsError bool   `json:"is_error"`
 }
 
-// countTranscript は、path の transcript のうち [from, to] の時刻の行を数えます。subagent の行（isSidechain）は数えません。
+// countTranscript は、path の transcript のうち [from, to) の時刻の行を数えます。subagent の行（isSidechain）は数えません。
+// 解釈できない行が1つでもあれば、件数を出さずに errTranscript です。
 func countTranscript(path string, from, to time.Time) (counts, error) {
 	if !filepath.IsAbs(path) || filepath.Ext(path) != ".jsonl" {
 		return counts{}, xerrors.Wrap(errTranscript, "transcript の場所の形が誤り")
@@ -105,10 +107,12 @@ func countTranscript(path string, from, to time.Time) (counts, error) {
 		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
 			return counts{}, xerrors.Wrap(errTranscript, "解釈できない行があります")
 		}
-		if l.IsSidechain || l.IsMeta || l.Timestamp.Before(from) || l.Timestamp.After(to) {
+		if l.IsSidechain || l.IsMeta || l.Timestamp.Before(from) || !l.Timestamp.Before(to) {
 			continue
 		}
-		countLine(&c, l)
+		if err := countLine(&c, l); err != nil {
+			return counts{}, err
+		}
 	}
 	if err := sc.Err(); err != nil {
 		return counts{}, xerrors.Wrapf(errTranscript, "%v", err)
@@ -116,11 +120,17 @@ func countTranscript(path string, from, to time.Time) (counts, error) {
 	return c, nil
 }
 
-func countLine(c *counts, l transcriptLine) {
+// countLine は、1行を件数へ足します。content が文字列でもブロックの配列でもなければ errTranscript です。
+func countLine(c *counts, l transcriptLine) error {
 	var text string
 	var blocks []contentBlock
+	if l.Type != "user" && l.Type != "assistant" {
+		return nil
+	}
 	if json.Unmarshal(l.Message.Content, &text) != nil {
-		_ = json.Unmarshal(l.Message.Content, &blocks)
+		if err := json.Unmarshal(l.Message.Content, &blocks); err != nil {
+			return xerrors.Wrap(errTranscript, "content を解釈できない行があります")
+		}
 	}
 	switch l.Type {
 	case "assistant":
@@ -149,4 +159,5 @@ func countLine(c *counts, l transcriptLine) {
 			c.prompts++
 		}
 	}
+	return nil
 }

@@ -15,6 +15,9 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
+// t0 は、窓を開く時刻として直に渡す固定の時刻。
+var t0 = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+
 const testConfig = `{"marks":["planApprovedAt","commitAt"],"rules":[{"signal":"toolFailures","min":1,"label":"feedback/tooling"}]}`
 
 // clock は、呼ぶたびに1分進む時計。
@@ -89,6 +92,15 @@ func TestStore_OnEvent(t *testing.T) {
 		require.Len(t, ws, 2)
 		assert.NotZero(t, ws[0].Closed)
 		assert.Zero(t, ws[1].Closed)
+	})
+	t.Run("切り替えでは、閉じる窓の終わりと開く窓の始まりが同じ時刻", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventPreCompact, "s1", "", "manual"), false))
+		ws := windows(t, st)
+		require.Len(t, ws, 2)
+		assert.Equal(t, ws[0].Closed, ws[1].Opened)
 	})
 	t.Run("clear は窓を切り替える", func(t *testing.T) {
 		t.Parallel()
@@ -165,10 +177,10 @@ func TestStore_OnEvent(t *testing.T) {
 func TestStore_onStart(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
-	require.NoError(t, st.onStart(ev(EventSessionStart, "s1", "", "")))
-	require.NoError(t, st.onStart(ev(EventSessionStart, "s1", "compact", "")))
+	require.NoError(t, st.onStart(ev(EventSessionStart, "s1", "", ""), t0))
+	require.NoError(t, st.onStart(ev(EventSessionStart, "s1", "compact", ""), t0))
 	assert.Len(t, windows(t, st), 1)
-	require.ErrorIs(t, st.onStart(ev(EventSessionStart, "s1", "fork", "")), ErrEvent)
+	require.ErrorIs(t, st.onStart(ev(EventSessionStart, "s1", "fork", ""), t0), ErrEvent)
 }
 
 func TestStore_Mark(t *testing.T) {
@@ -190,6 +202,25 @@ func TestStore_Mark(t *testing.T) {
 		require.ErrorIs(t, st.Mark("mergedAt"), ErrMark)
 		assert.Empty(t, windows(t, st)[0].Marks)
 	})
+	t.Run("いまの窓を閉じた後の打刻は ErrNoWindow で、閉じた窓に足さない", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
+		require.ErrorIs(t, st.Mark("commitAt"), ErrNoWindow)
+		assert.Empty(t, windows(t, st)[0].Marks)
+	})
+	t.Run("凍結した窓へは打刻しない", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
+		id := windows(t, st)[0].ID
+		_, err := st.Freeze(id)
+		require.NoError(t, err)
+		require.NoError(t, st.writePointer("current", id))
+		require.ErrorIs(t, st.Mark("commitAt"), ErrNoWindow)
+	})
 	t.Run("窓が無ければ ErrNoWindow", func(t *testing.T) {
 		t.Parallel()
 		require.ErrorIs(t, newTestStore(t).Mark("commitAt"), ErrNoWindow)
@@ -200,6 +231,51 @@ func TestStore_Mark(t *testing.T) {
 		require.NoError(t, os.Remove(filepath.Join(st.Repo, ConfigFile)))
 		require.ErrorIs(t, st.Mark("commitAt"), ErrConfig)
 	})
+}
+
+func TestStore_Freeze(t *testing.T) {
+	t.Parallel()
+	t.Run("閉じた窓を凍結し、resume でも開き直さない", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
+		id := windows(t, st)[0].ID
+		w, err := st.Freeze(id)
+		require.NoError(t, err)
+		assert.True(t, w.Frozen)
+		again, err := st.Freeze(id)
+		require.NoError(t, err)
+		assert.True(t, again.Frozen, "2度目も同じ窓を返す")
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "resume", ""), false))
+		ws := windows(t, st)
+		require.Len(t, ws, 2)
+		assert.NotZero(t, ws[0].Closed)
+	})
+	t.Run("開いている窓は ErrOpen で凍結しない", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
+		_, err := st.Freeze(windows(t, st)[0].ID)
+		require.ErrorIs(t, err, ErrOpen)
+		assert.False(t, windows(t, st)[0].Frozen)
+	})
+	t.Run("無い窓は ErrStore", func(t *testing.T) {
+		t.Parallel()
+		_, err := newTestStore(t).Freeze("w20261223T101500Z-a1b2c3d4")
+		require.ErrorIs(t, err, ErrStore)
+	})
+}
+
+func TestStore_switchWindow(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	require.NoError(t, st.switchWindow(ev(EventSessionStart, "s1", "clear", ""), t0))
+	require.NoError(t, st.switchWindow(ev(EventSessionStart, "s1", "clear", ""), t0.Add(time.Minute)))
+	ws := windows(t, st)
+	require.Len(t, ws, 2)
+	assert.Equal(t, t0.Add(time.Minute).UnixMilli(), ws[0].Closed)
+	assert.Zero(t, ws[1].Closed)
 }
 
 func TestStore_Windows(t *testing.T) {
@@ -230,7 +306,7 @@ func TestStore_open(t *testing.T) {
 		t.Parallel()
 		st := newTestStore(t)
 		st.Rand = bytes.NewReader([]byte{0x12, 0x34, 0x56, 0x78})
-		require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", "")))
+		require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0))
 		ws := windows(t, st)
 		require.Len(t, ws, 1)
 		assert.True(t, ValidWindowID(ws[0].ID))
@@ -240,19 +316,35 @@ func TestStore_open(t *testing.T) {
 		t.Parallel()
 		st := newTestStore(t)
 		st.Rand = bytes.NewReader(nil)
-		require.ErrorIs(t, st.open(ev(EventSessionStart, "s1", "startup", "")), ErrStore)
+		require.ErrorIs(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0), ErrStore)
 	})
 }
 
 func TestStore_closeSession(t *testing.T) {
 	t.Parallel()
-	st := newTestStore(t)
-	require.NoError(t, st.closeSession("none"))
-	require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", "")))
-	require.NoError(t, st.closeSession("s1"))
-	first := windows(t, st)[0].Closed
-	require.NoError(t, st.closeSession("s1"))
-	assert.Equal(t, first, windows(t, st)[0].Closed)
+	t.Run("開いた窓を閉じ、いまの窓なら外す", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.closeSession("none", t0))
+		require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0))
+		require.NoError(t, st.closeSession("s1", t0.Add(time.Minute)))
+		assert.Equal(t, t0.Add(time.Minute).UnixMilli(), windows(t, st)[0].Closed)
+		_, ok, err := st.readPointer("current")
+		require.NoError(t, err)
+		assert.False(t, ok)
+		require.NoError(t, st.closeSession("s1", t0.Add(time.Hour)))
+		assert.Equal(t, t0.Add(time.Minute).UnixMilli(), windows(t, st)[0].Closed, "閉じた窓の終わりは動かさない")
+	})
+	t.Run("いまの窓が別の session の窓なら外さない", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0))
+		require.NoError(t, st.open(ev(EventSessionStart, "s2", "startup", ""), t0))
+		require.NoError(t, st.closeSession("s1", t0))
+		_, ok, err := st.readPointer("current")
+		require.NoError(t, err)
+		assert.True(t, ok)
+	})
 }
 
 func TestStore_sessionWindow(t *testing.T) {
@@ -261,7 +353,7 @@ func TestStore_sessionWindow(t *testing.T) {
 	_, ok, err := st.sessionWindow("s1")
 	require.NoError(t, err)
 	assert.False(t, ok)
-	require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", "")))
+	require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0))
 	w, ok, err := st.sessionWindow("s1")
 	require.NoError(t, err)
 	assert.True(t, ok)
@@ -294,18 +386,19 @@ func Test_readMarks(t *testing.T) {
 		require.NoError(t, os.WriteFile(bad, []byte(body), 0o600))
 		_, err := readMarks(bad)
 		require.ErrorIs(t, err, ErrStore, body)
+		assert.NotContains(t, err.Error(), "etc", "中身を出さない")
 	}
 }
 
 func TestStore_writeMeta(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
-	w := Window{ID: "w20261223T101500Z-a1b2c3d4", Agent: "codex", SessionID: "s1", Opened: 5}
+	w := Window{ID: "w20261223T101500Z-a1b2c3d4", Agent: "codex", SessionID: "s1", Opened: 5_000}
 	require.NoError(t, st.writeMeta(w))
 	got, err := st.readWindow(w.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "codex", got.Agent)
-	assert.Equal(t, int64(5), got.Opened)
+	assert.Equal(t, int64(5_000), got.Opened)
 }
 
 func TestStore_readPointer(t *testing.T) {

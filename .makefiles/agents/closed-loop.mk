@@ -1,6 +1,7 @@
 # エージェントの作業の観測の循環（ADR-0703）の手での入口。送出の本体は scripts/closed-loop が持つ。
 #
-# どちらもホストで走らせる。読む transcript はホストのエージェントの置き場に在り、送出は利用者の gh の認証を使う。
+# どれもホストで走らせる。読む transcript はホストのエージェントの置き場に在り、送出は利用者の gh の認証を使う。
+# gh の token は起動する道具にだけ渡し、ビルドには渡さない（RUN_SCRIPT_HOST_GITHUB）。
 
 .PHONY: closed-loop-report ## 閉じて未送出の窓について、送る予定の Feedback Issue の題と本文を出す（gh を起動せず、何も書かない）
 closed-loop-report:
@@ -8,12 +9,14 @@ closed-loop-report:
 
 .PHONY: closed-loop-send ## 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は tmp/closed-loop/send.log）
 closed-loop-send:
-	@$(call RUN_SCRIPT_HOST,closed-loop,send)
+	@$(call RUN_SCRIPT_HOST_GITHUB,closed-loop,send,GH_TOKEN)
 
+# 名前は shell の本文に埋めず、環境変数で渡す。closed-loop が閉じた一覧と照らす。
 .PHONY: closed-loop-mark ## いまの窓に段の時刻を打刻する（NAME=<.agents/closed-loop/config.json の段の名前>。開いた窓が無ければ何もしない）
+closed-loop-mark: export CLOSED_LOOP_MARK = $(NAME)
 closed-loop-mark:
-	@$(call RUN_SCRIPT_HOST,closed-loop,mark "$(NAME)")
+	@$(call RUN_SCRIPT_HOST,closed-loop,mark)
 
 .PHONY: closed-loop-weekly ## origin の feedback の Issue を分類ごとに集計して Markdown の表を出す（Issue を読むだけ。週次の workflow が Job Summary へ写す）
 closed-loop-weekly:
-	@$(call RUN_SCRIPT_HOST,closed-loop,weekly)
+	@$(call RUN_SCRIPT_HOST_GITHUB,closed-loop,weekly,GH_TOKEN)
