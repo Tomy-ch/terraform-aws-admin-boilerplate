@@ -196,8 +196,8 @@ func callSpan(text string, start int, prefix string) (string, error) {
 }
 
 // shellWords は、s の最初のシェルのコマンドの語（引用を外したもの）と、そのコマンドが s の中で終わる位置を返します。
-// コマンドは、引用の外の `;`・`|`・`&`（`>&` の `&` を除く）か、語の始まりの `#` で終わる。`\` は単引用の外で次の文字を
-// そのまま語に入れる。引用が閉じなければ errShape です。
+// コマンドは、引用の外の `;`・`|`・`&`（`>&` の `&` を除く）か、語の始まりの `#` で終わる。`\` は引用の外で次の文字を
+// そのまま語に入れ、二重引用の中では `$`・“ ` “・`"`・`\` の前だけで外す。引用が閉じなければ errShape です。
 func shellWords(s string) ([]string, int, error) {
 	var words []string
 	var cur strings.Builder
@@ -223,7 +223,7 @@ func shellWords(s string) ([]string, int, error) {
 			switch {
 			case c == '"':
 				quote = 0
-			case c == '\\' && i+1 < len(s):
+			case c == '\\' && i+1 < len(s) && strings.IndexByte("$`\"\\", s[i+1]) >= 0:
 				i++
 				cur.WriteByte(s[i])
 			default:

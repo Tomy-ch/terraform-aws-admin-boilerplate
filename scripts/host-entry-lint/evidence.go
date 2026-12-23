@@ -136,6 +136,7 @@ func collect(pkgs []pkgFiles) (facts, error) {
 		consts := stringConsts(files)
 		for _, f := range files {
 			osName := importName(f, "os")
+			params := paramFields(f)
 			for _, im := range f.Imports {
 				if v, err := strconv.Unquote(im.Path.Value); err == nil {
 					fa.imports = append(fa.imports, v)
@@ -151,7 +152,7 @@ func collect(pkgs []pkgFiles) (facts, error) {
 							fa.callArgs = append(fa.callArgs, v)
 						}
 					}
-					if envReader(x.Fun, osName) && len(x.Args) > 0 {
+					if envReader(x.Fun, osName, params) && len(x.Args) > 0 {
 						if v, ok := stringLit(x.Args[0]); ok {
 							fa.envReads = append(fa.envReads, v)
 						}
@@ -226,19 +227,33 @@ func constValue(e ast.Expr, consts map[string]string) (string, bool) {
 
 // envReader は、呼び出しの関数が環境変数の読み出しかを返します。数えるのは、import した os（名前は osName）の関数と、関数の
 // 引数として注入した getenv だけで、ローカルに宣言した同名の名前と、同名の関数・メソッドは数えない。
-func envReader(fun ast.Expr, osName string) bool {
+func envReader(fun ast.Expr, osName string, params map[*ast.Field]bool) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
 		if f.Name != injectedEnvReader || f.Obj == nil || f.Obj.Kind != ast.Var {
 			return false
 		}
-		_, param := f.Obj.Decl.(*ast.Field)
-		return param
+		field, ok := f.Obj.Decl.(*ast.Field)
+		return ok && params[field]
 	case *ast.SelectorExpr:
 		id, ok := f.X.(*ast.Ident)
 		return ok && osName != "" && id.Name == osName && id.Obj == nil && slices.Contains(osEnvReaders, f.Sel.Name)
 	}
 	return false
+}
+
+// paramFields は、f の関数（宣言とリテラル）の引数の宣言を返します。名前付きの戻り値と構造体の欄は含めない。
+func paramFields(f *ast.File) map[*ast.Field]bool {
+	out := map[*ast.Field]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if ft, ok := n.(*ast.FuncType); ok && ft.Params != nil {
+			for _, fl := range ft.Params.List {
+				out[fl] = true
+			}
+		}
+		return true
+	})
+	return out
 }
 
 // importName は、f が path を import するときの、ファイルの中での名前を返します。import しなければ空です。

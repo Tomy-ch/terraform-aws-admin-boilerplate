@@ -257,4 +257,7 @@ func Test_shellWords(t *testing.T) {
 	assert.Equal(t, []string{"a#b"}, words, "語の途中の # はコメントでない")
 	_, _, err = shellWords("a 'b")
 	require.ErrorIs(t, err, errShape)
+	words, _, err = shellWords("\"ma\\ke\" \"a\\$b\"")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ma\\ke", "a$b"}, words, "二重引用の中の \\ は $・`・\"・\\ の前だけで外す")
 }

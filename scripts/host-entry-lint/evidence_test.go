@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -166,9 +167,9 @@ func Test_envReader(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{"NEEDS"}, read(t, "package main\nimport sysos \"os\"\nfunc f() { _ = sysos.Getenv(\"NEEDS\") }\n"))
 	})
-	t.Run("ローカルの os・同名のメソッド・注入でない getenv の関数は数えない", func(t *testing.T) {
+	t.Run("ローカルの os・同名のメソッド・同名の関数・ローカルの getenv・名前付きの戻り値の getenv は数えない", func(t *testing.T) {
 		t.Parallel()
-		got := read(t, "package main\nimport \"os\"\ntype c struct{}\nfunc (c) Getenv(s string) string { return s }\nfunc getenv(s string) string { return s }\nfunc f() {\n\tgetenv := func(s string) string { return s }\n\t_ = getenv(\"D\")\n\t_ = os.Args\n\t{\n\t\tos := c{}\n\t\t_ = os.Getenv(\"A\")\n\t}\n\t_ = c{}.Getenv(\"B\")\n\t_ = getenv(\"C\")\n}\n")
+		got := read(t, "package main\nimport \"os\"\ntype c struct{}\nfunc (c) Getenv(s string) string { return s }\nfunc getenv(s string) string { return s }\nfunc g() (getenv func(string) string) {\n\tgetenv = func(s string) string { return s }\n\t_ = getenv(\"E\")\n\treturn\n}\nfunc f() {\n\t_ = getenv(\"C0\")\n\tgetenv := func(s string) string { return s }\n\t_ = getenv(\"D\")\n\t_ = os.Args\n\t{\n\t\tos := c{}\n\t\t_ = os.Getenv(\"A\")\n\t}\n\t_ = c{}.Getenv(\"B\")\n\t_ = getenv(\"C\")\n}\n")
 		assert.Empty(t, got)
 	})
 }
@@ -195,4 +196,16 @@ func Test_importName(t *testing.T) {
 	assert.Equal(t, "sysos", importName(f, "os"))
 	assert.Equal(t, "exec", importName(f, "os/exec"))
 	assert.Empty(t, importName(f, "fmt"))
+}
+
+func Test_paramFields(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "a.go", "package p\ntype s struct{ a int }\nfunc f(x int) (y int) { g := func(z int) {}; _ = g; return }\n", 0)
+	require.NoError(t, err)
+	var names []string
+	for fl := range paramFields(f) {
+		names = append(names, fl.Names[0].Name)
+	}
+	sort.Strings(names)
+	assert.Equal(t, []string{"x", "z"}, names, "名前付きの戻り値と構造体の欄は含めない")
 }
