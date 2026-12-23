@@ -154,8 +154,9 @@ jobs:
         env:
           LANGUAGE: ${{ matrix.language }}
 
+      # 解析が落ちた言語の SARIF は、途中までのものでも上げない。
       - name: Upload SARIF artifact
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: codeql-${{ matrix.language }}
