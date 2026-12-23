@@ -79,5 +79,5 @@ setup-dns-zone-signing-check:
 .PHONY: promotion-order-check ## 昇格の順を検査
 .PHONY: pin-images-resolve ## image の digest を解決
 .PHONY: tf-providers-lock ## provider の lock を作る
-.PHONY: codex-rules-apply ## rules を生成
+.PHONY: agent-rules-apply ## rules を生成
 .PHONY: tf-test ## terraform test を資格情報なしで走らせる

@@ -1,4 +1,4 @@
-# このファイルは make codex-rules-apply が生成する。手で編集しない。
+# このファイルは make agent-rules-apply が生成する。手で編集しない。
 # 正本は scripts/lib/agentrules の宣言（ops.go）。
 # Codex は rtk を走らせない。rtk は引数を実体のコマンドへ渡すサブコマンド（`rtk git push`・`rtk bypass` など）を
 # 多く持ち、ほかの rules の先頭の字句の一致を外す。rules は禁止が許可に勝つので、許す形だけを残すことはできない。

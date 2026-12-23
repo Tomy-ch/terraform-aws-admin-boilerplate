@@ -37,8 +37,8 @@ var generatedPaths = []struct {
 	rule  string
 	entry string
 }{
-	{rule: "/" + SettingsFile, entry: "make codex-rules-apply"},
-	{rule: "/.codex/rules/*.rules", entry: "make codex-rules-apply"},
+	{rule: "/" + SettingsFile, entry: "make agent-rules-apply"},
+	{rule: "/.codex/rules/*.rules", entry: "make agent-rules-apply"},
 	{rule: "**/.terraform.lock.hcl", entry: "make tf-lock-apply・make tf-providers-lock"},
 	{rule: "/mise.lock", entry: "make mise-lock"},
 	{rule: "/docker/tools/node/pnpm-lock.yaml", entry: "make node-tools-lock"},

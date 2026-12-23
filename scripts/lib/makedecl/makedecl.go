@@ -2,7 +2,7 @@
 // statement と、一覧に掲載する make target の宣言を返す。
 //
 // **宣言の正本は `.PHONY: <name> ## <説明>` の1行である。** `.makefiles/README.md` の生成区間と
-// `make help`（scripts/makefiles-readme）、Codex の rules（scripts/codex-rules）は、どれもこの読み方で
+// `make help`（scripts/makefiles-readme）、Codex の rules（scripts/agent-rules）は、どれもこの読み方で
 // 宣言を読む。読み方を道具ごとに持つと、片方だけが形の変化に追いつかず、黙って一覧から外す。
 package makedecl
 

@@ -27,13 +27,13 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
   `include` されない `.mk` は何も定義しない。
 - 一覧に出すターゲットは `.PHONY: <名前> ## <説明>` の1行で宣言する。この形でない行は `make help` にも
   領域ごとの節の表にも出ない（下の「補足」）。
-- **ターゲットを足したら、同じ変更で `make makefiles-readme-apply` と `make codex-rules-apply` を走らせる。**
+- **ターゲットを足したら、同じ変更で `make makefiles-readme-apply` と `make agent-rules-apply` を走らせる。**
   `.makefiles/` に新しいディレクトリを足したら、領域ごとの節に `###` の節と生成区間の印を置く。apply は
   区間の中だけを書き、節と印を足さない。
 - 宣言を各所へ書き込むターゲットと、そのずれを落とすターゲットは `-apply` と `-check` の対にする
   （0702 決定10・11）。
 - **`ai-` で始まる名前はターゲットに付けない。** `make ai-<target>` の入口に予約している（下の「補足」）。
-  `scripts/codex-rules` が、その名前の宣言と規則を誤りとする
+  `scripts/agent-rules` が、その名前の宣言と規則を誤りとする
 
 ## 補足
 
@@ -41,7 +41,7 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 
 `make help` と領域ごとの節の表は、`Makefile` から `include` を辿ったファイルの、`.PHONY: <名前> ## <説明>`
 という形の行だけを集める。読み方は `scripts/lib/makedecl` が持ち、`scripts/makefiles-readme`（表と `help`）と
-`scripts/codex-rules` が同じ読み方を使う。
+`scripts/agent-rules` が同じ読み方を使う。
 
 - `## <説明>` を持たない `.PHONY` はターゲットとして機能するが、一覧には出ない（`help` 自身がそう）
 - `.PHONY` の**直下に続く** `##` のブロックは読まない。あれは読み手のための散文である
@@ -88,7 +88,7 @@ make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
 - **成功のときもログを残す。** 何も出ないことは所見が無いことの証拠ではないので、検査の所見や件数を報告する
   ときはログの全文を読む
 - **接頭辞にしたのは、接尾辞の `%-ai` だと既存のパターン規則と一致先が割れ、負けた側が黙って別のことをするため**。
-  接頭辞は `agents/quiet.mk` の `override AI_QUIET_PREFIX` の1か所に置き、`scripts/codex-rules` と `scripts/skill-lint` も
+  接頭辞は `agents/quiet.mk` の `override AI_QUIET_PREFIX` の1か所に置き、`scripts/agent-rules` と `scripts/skill-lint` も
   そこから読む（override なのは、コマンドラインで置き換えると入口の綴りが Codex の rules から外れるため）
 - **出力そのものを読むターゲットは包まない** —— 出力が値か成果物であるものと、報告だけで 0 を返すもの。その
   ターゲットの `.mk` から `override AI_QUIET_EXCLUDE += <make の filter のパターン>` で足し（override なのは
@@ -103,7 +103,7 @@ make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
   失敗の1行を出す
 - 子の標準入力は空なので、入力を求めるターゲットはプロンプトを出したまま止まらずに落ちる
 - CI と `.lefthook.yaml` は素のターゲットを呼ぶ。そうでなくなったことを見つける検査は無い
-- Codex の rules は、禁止するターゲットの `ai-` の綴りも禁止する（`scripts/codex-rules`）
+- Codex の rules は、禁止するターゲットの `ai-` の綴りも禁止する（`scripts/agent-rules`）
 
 ### ローカルのフックとの関係
 
@@ -125,9 +125,9 @@ Claude Code の hook の binary の build。何をどこに置くかは `.codex/
 | ターゲット | 説明 |
 | --- | --- |
 | `agent-hook-build` | Claude Code の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build |
+| `agent-rules-apply` | エージェントに走らせない・確かめてから走らせる操作の Codex の rules（.codex/rules/）と Claude Code の設定（.claude/settings.json）を宣言から生成 |
+| `agent-rules-check` | .codex/rules/ と .claude/settings.json が宣言どおりか検証（書き換えなし。無い生成物もずれとする） |
 | `clean-ai-logs` | make ai-&lt;target&gt; のログ（tmp/ai-logs）を消す |
-| `codex-rules-apply` | Codex に走らせない make target の rules（.codex/rules/make-targets.rules）を宣言から生成 |
-| `codex-rules-check` | .codex/rules/make-targets.rules が make target の宣言どおりか検証（書き換えなし） |
 | `sync-ai-handoff` | sync-ai の移植の契約を Codex へ非対話で渡し、対象の変更を報告する（CONTRACT=&lt;tmp/skills/sync-ai/ の下の契約&gt; TARGETS="&lt;.codex/skills/&lt;name&gt; か .codex/agents/&lt;file&gt;&gt; ..."、モデルは MODEL=、上限は TIMEOUT=&lt;Go の期間&gt;） |
 
 <!-- END_MAKE_TARGETS agents/ -->

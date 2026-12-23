@@ -39,7 +39,7 @@ const (
 	msgUsage    = "agent-hook: 使い方の誤り（agent-hook <command-guard|identity> ...）"
 	msgPayload  = "agent-hook: hook の入力が読めません"
 	msgStale    = "agent-hook: binary が source と合いません。make agent-hook-build を走らせてください"
-	msgContract = "agent-hook: 設定と binary の版が合いません。make codex-rules-apply と make agent-hook-build を走らせてください"
+	msgContract = "agent-hook: 設定と binary の版が合いません。make agent-rules-apply と make agent-hook-build を走らせてください"
 	msgProject  = "agent-hook: 木の直下（CLAUDE_PROJECT_DIR）を取れません"
 	msgInternal = "agent-hook: 内部の誤り"
 )

@@ -11,8 +11,8 @@ import (
 func Test_RenderMakeTargets(t *testing.T) {
 	t.Parallel()
 
-	want := strings.ReplaceAll(`# このファイルは make codex-rules-apply が生成する。手で編集しない。
-# 正本は Makefile と .makefiles/ の `+"`.PHONY: <name> ## <説明>`"+` の宣言で、分類は scripts/codex-rules が持つ。
+	want := strings.ReplaceAll(`# このファイルは make agent-rules-apply が生成する。手で編集しない。
+# 正本は Makefile と .makefiles/ の `+"`.PHONY: <name> ## <説明>`"+` の宣言で、分類は scripts/lib/agentrules が持つ。
 
 prefix_rule(
 	pattern = ["make", [
@@ -149,7 +149,7 @@ func Test_RenderCodexFiles(t *testing.T) {
 			files, err := RenderCodexFiles(table)
 			require.NoError(t, err)
 			assert.Len(t, files, len(codexHeaders))
-			assert.Equal(t, strings.ReplaceAll(`# このファイルは make codex-rules-apply が生成する。手で編集しない。
+			assert.Equal(t, strings.ReplaceAll(`# このファイルは make agent-rules-apply が生成する。手で編集しない。
 # 正本は scripts/lib/agentrules の宣言（ops.go）。
 # GitHub への書き込みの境界。PR の作成と更新、issue への記録までは開発の流れの中で行い、
 # merge・設定・秘密・workflow の起動・削除は人が行う。

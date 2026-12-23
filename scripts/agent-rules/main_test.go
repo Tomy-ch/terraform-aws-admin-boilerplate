@@ -109,7 +109,7 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 
 		require.NoError(t, run([]string{"apply"}, root, &out))
-		assert.Contains(t, out.String(), "✅ codex-rules: 生成物")
+		assert.Contains(t, out.String(), "✅ agent-rules: 生成物")
 
 		got, err := os.ReadFile(rulesPath(root))
 		require.NoError(t, err)
@@ -123,7 +123,7 @@ func Test_run(t *testing.T) {
 
 		out.Reset()
 		require.NoError(t, run([]string{"check"}, root, &out))
-		assert.Contains(t, out.String(), "✅ codex-rules: 生成物")
+		assert.Contains(t, out.String(), "✅ agent-rules: 生成物")
 	})
 
 	t.Run("apply は .claude/settings.json も書き、check は settings.json が無ければ errDrift でその path を名指す", func(t *testing.T) {

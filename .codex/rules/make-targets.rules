@@ -1,5 +1,5 @@
-# このファイルは make codex-rules-apply が生成する。手で編集しない。
-# 正本は Makefile と .makefiles/ の `.PHONY: <name> ## <説明>` の宣言で、分類は scripts/codex-rules が持つ。
+# このファイルは make agent-rules-apply が生成する。手で編集しない。
+# 正本は Makefile と .makefiles/ の `.PHONY: <name> ## <説明>` の宣言で、分類は scripts/lib/agentrules が持つ。
 
 prefix_rule(
     pattern = ["make", [
@@ -869,7 +869,7 @@ prefix_rule(
         "tag-version",
     ]],
     decision = "forbidden",
-    justification = "実 AWS のアカウントか GitHub の状態に触れる、CI の job だけが走らせる、または所有者だけが走らせる make target である。走らせず、必要なら人に頼む（scripts/codex-rules）。",
+    justification = "実 AWS のアカウントか GitHub の状態に触れる、CI の job だけが走らせる、または所有者だけが走らせる make target である。走らせず、必要なら人に頼む（scripts/agent-rules）。",
     match = [["make", "apply-branch-protection"], ["make", "ai-apply-branch-protection"]],
 )
 
@@ -1741,6 +1741,6 @@ prefix_rule(
         "tag-version",
     ]],
     decision = "forbidden",
-    justification = "実 AWS のアカウントか GitHub の状態に触れる、CI の job だけが走らせる、または所有者だけが走らせる make target である。走らせず、必要なら人に頼む（scripts/codex-rules）。",
+    justification = "実 AWS のアカウントか GitHub の状態に触れる、CI の job だけが走らせる、または所有者だけが走らせる make target である。走らせず、必要なら人に頼む（scripts/agent-rules）。",
     match = [["make", "--silent", "apply-branch-protection"], ["make", "--silent", "ai-apply-branch-protection"]],
 )

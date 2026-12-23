@@ -36,7 +36,7 @@ const (
 )
 
 var (
-	errUsage = xerrors.New("usage: codex-rules <apply|check>")
+	errUsage = xerrors.New("usage: agent-rules <apply|check>")
 	errDrift = xerrors.New("生成物が宣言からずれています")
 )
 
@@ -87,9 +87,9 @@ func run(args []string, root string, out io.Writer) error {
 			}
 		}
 		if len(drifted) > 0 {
-			return xerrors.Wrap(errDrift, strings.Join(drifted, "、")+" を make codex-rules-apply で生成し直してください")
+			return xerrors.Wrap(errDrift, strings.Join(drifted, "、")+" を make agent-rules-apply で生成し直してください")
 		}
-		fmt.Fprintf(out, "✅ codex-rules: 生成物 %d 個が宣言どおりです（make target %d 件のうち禁止 %d 件）\n", len(rels), gen.Targets, gen.Forbidden)
+		fmt.Fprintf(out, "✅ agent-rules: 生成物 %d 個が宣言どおりです（make target %d 件のうち禁止 %d 件）\n", len(rels), gen.Targets, gen.Forbidden)
 
 		return nil
 	}
@@ -105,7 +105,7 @@ func run(args []string, root string, out io.Writer) error {
 	if err := atomicwrite.Apply(writes, filePerm); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "✅ codex-rules: 生成物 %d 個を書きました（make target %d 件のうち禁止 %d 件）\n", len(rels), gen.Targets, gen.Forbidden)
+	fmt.Fprintf(out, "✅ agent-rules: 生成物 %d 個を書きました（make target %d 件のうち禁止 %d 件）\n", len(rels), gen.Targets, gen.Forbidden)
 
 	return nil
 }

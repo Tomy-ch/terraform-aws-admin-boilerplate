@@ -8,7 +8,7 @@
 | --- | --- |
 | `skills/<名前>/` | スキル。`SKILL.md` と、それが読む参照 |
 | `agents/<名前>.md` | subagent の役 |
-| `settings.json` | 権限の規則（deny・ask・allow）と hook の登録。`make codex-rules-apply` の生成物で、手で編集しない（Edit も deny にしてある）。正本は `scripts/lib/agentrules` の宣言と make target の宣言で、Codex の rules（`.codex/rules/`）と同じ宣言から作る。個人の設定は `settings.local.json`（commit しない）に置く |
+| `settings.json` | 権限の規則（deny・ask・allow）と hook の登録。`make agent-rules-apply` の生成物で、手で編集しない（Edit も deny にしてある）。正本は `scripts/lib/agentrules` の宣言と make target の宣言で、Codex の rules（`.codex/rules/`）と同じ宣言から作る。個人の設定は `settings.local.json`（commit しない）に置く |
 
 ## 権限と hook
 
@@ -24,7 +24,7 @@
 - **hook の ask は allow に勝つ**（実測）。allow の綴りに当たっても、command-guard が ask を返せば確認になる。
 - AWS は既定で ask にし、書き込み・権限とタグの変更・秘密と資格情報を返す読み取り・認証と `--debug` を deny にする。名指しの操作の静的な規則は、global option の無い `aws <サービス> <操作>` と、在る `aws * <サービス> <操作>` の2形を並べる —— 途中の `*` の前後の空白は両方要り、`*` は前後の空白を飛び越えない（実測）。
 - 直に打つ `terraform plan`・backend つきの `init`・`output`・`show`・`test` と `gh pr merge` は素通しにする。apply・destroy・import・state の書き換え・`providers lock` は deny。
-- 宣言を変えたら `make codex-rules-apply` で設定を、`make agent-hook-build` で binary を作り直す。どちらかが古いと command-guard は判定せずに知らせる（次の節）。
+- 宣言を変えたら `make agent-rules-apply` で設定を、`make agent-hook-build` で binary を作り直す。どちらかが古いと command-guard は判定せずに知らせる（次の節）。
 
 ## command-guard の状態
 
@@ -35,7 +35,7 @@
 | 正常 | | deny・ask のときだけ | 止まる |
 | binary が無い | 起動部 | `make agent-hook-build` を案内する1行、exit 1 | 止まらない（静的な規則だけが効く） |
 | binary だけ古い | binary | `make agent-hook-build` を案内する1行、exit 1 | 同上 |
-| 設定だけ古い・新しい | binary | `make codex-rules-apply` と `make agent-hook-build` を案内する1行、exit 1 | 同上 |
+| 設定だけ古い・新しい | binary | `make agent-rules-apply` と `make agent-hook-build` を案内する1行、exit 1 | 同上 |
 | 起動部が無い・木の直下を取れない | settings.json の command | 固定の1行、exit 1 | 同上 |
 | 入力の異常・panic | binary | 種類だけの固定の1行、exit 1 | 同上 |
 
@@ -48,6 +48,6 @@ exit 1 は hook の誤りで、Claude Code は止めずに続ける。知らせ�
 - **サブディレクトリから起動すると、プロジェクトの設定が読まれない**（実測）。deny も hook も効かない。AGENTS.md はリポジトリか worktree の直下から起動することを求める。worktree から起動したときは、その worktree の写しの `settings.json` が読まれる（実測）。
 - **スクリプトと recipe の中は見ない。** `bash <script>.sh` の中、make の recipe の中、運用機構の binary を直に起動したときの中のコマンドは判定しない。make は target の名前と代入で判定する。
 - **command-guard が使えないとき、`aws s3 cp`・`sync` の upload は ask に落ちる。** 向きは静的な規則では見分けられず、deny は guard だけが出す。
-- **壊れた settings.json は、そのファイルの規則をすべて落とす**（実測。警告だけで続く）。手で編集せず、`make codex-rules-apply` が生成し、`make codex-rules-check` がずれを落とす。
+- **壊れた settings.json は、そのファイルの規則をすべて落とす**（実測。警告だけで続く）。手で編集せず、`make agent-rules-apply` が生成し、`make agent-rules-check` がずれを落とす。
 - **argv の先頭が字面で決まらないコマンド**（`$TOOL apply`）は、道具が分からないので判定しない。
 - **Codex には command-guard が無い。** Codex の rules は argv の先頭からの字句の一致だけで判定し、後ろへ置いた option・前へ置いた代入・包みを見ない（`.codex/README.md` の残るリスク）。

@@ -9,7 +9,7 @@ import (
 )
 
 const justification = "実 AWS のアカウントか GitHub の状態に触れる、CI の job だけが走らせる、" +
-	"または所有者だけが走らせる make target である。走らせず、必要なら人に頼む（scripts/codex-rules）。"
+	"または所有者だけが走らせる make target である。走らせず、必要なら人に頼む（scripts/agent-rules）。"
 
 // flagForms は、target の前に置いても prefix の一致を外さないように並べる単独の option。
 // リポジトリの手順と道具が実際に使う形だけを持つ。
@@ -22,8 +22,8 @@ var flagForms = []string{"--silent", "-k", "-s"}
 func RenderMakeTargets(forbidden []string, prefix string) string {
 	var b strings.Builder
 
-	b.WriteString("# このファイルは make codex-rules-apply が生成する。手で編集しない。\n")
-	b.WriteString("# 正本は Makefile と .makefiles/ の `.PHONY: <name> ## <説明>` の宣言で、分類は scripts/codex-rules が持つ。\n")
+	b.WriteString("# このファイルは make agent-rules-apply が生成する。手で編集しない。\n")
+	b.WriteString("# 正本は Makefile と .makefiles/ の `.PHONY: <name> ## <説明>` の宣言で、分類は scripts/lib/agentrules が持つ。\n")
 
 	list := func(items []string, indent string) string {
 		var l strings.Builder
@@ -77,7 +77,7 @@ func RenderMakeTargets(forbidden []string, prefix string) string {
 
 // generatedNotice は、表から生成する Codex の rules の先頭の注記。
 var generatedNotice = []string{
-	"このファイルは make codex-rules-apply が生成する。手で編集しない。",
+	"このファイルは make agent-rules-apply が生成する。手で編集しない。",
 	"正本は scripts/lib/agentrules の宣言（ops.go）。",
 }
 
