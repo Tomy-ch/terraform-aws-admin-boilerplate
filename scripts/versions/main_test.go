@@ -1745,6 +1745,7 @@ func Test_checkPyToolsReqs(t *testing.T) {
 			"URL で取る要求":                {"graphifyy @ https://example.com/g.whl\n", graphify, "形でない行"},
 			"CRLF の行":                  {"graphifyy==0.9.1\r\n", graphify, "CR を含みます"},
 			"コメントの行だけが CRLF":           {"# x\r\ngraphifyy==0.9.1\n", graphify, "CR を含みます"},
+			"コメントの途中に CR だけがある":        {"# a\rb\ngraphifyy==0.9.1\n", graphify, "CR を含みます"},
 		} {
 			t.Run(name+"なら errShape で理由を名指す", func(t *testing.T) {
 				t.Parallel()
