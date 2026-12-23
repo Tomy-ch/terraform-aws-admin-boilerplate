@@ -21,6 +21,10 @@ providers/                            @Tomy-ch
 scripts/go.mod                        @Tomy-ch
 scripts/go.sum                        @Tomy-ch
 
+# PyPI の道具の宣言と lockfile。py-lock-check は wheel だけか・ハッシュの有無・宣言とのずれ・推移的な依存の窓を見るが、
+# どの推移的な依存が新しく入ったかは review に残る。
+python/                               @Tomy-ch
+
 # CLI の道具の版の宣言の1つ。`tool-cooldown.yaml` が読む宣言のファイルは `scripts/tool-cooldown` の `declarationPaths` が持ち、言語の runtime はこのファイル自身の宣言で対象外になる。
 mise.toml                             @Tomy-ch
 

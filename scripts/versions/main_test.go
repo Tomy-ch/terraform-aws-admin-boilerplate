@@ -26,14 +26,17 @@ go = "should-be-ignored"
 [tools]
 go = "1.27.1"
 node = "24.21.0"
+python = "3.14.1"
 "aqua:hashicorp/terraform" = "1.16.2"
 "aqua:aws/aws-cli" = "2.36.40"
 "aqua:pnpm/pnpm" = "12.17.0"
+"aqua:astral-sh/uv" = "0.13.1"
 "npm:markdownlint-cli2" = "0.23.2"
 "npm:@commitlint/cli" = "21.2.2"
+"pypi:graphifyy" = "0.9.1"
 
 [settings]
-disable_tools = ["npm:@commitlint/cli", "npm:markdownlint-cli2"]
+disable_tools = ["npm:@commitlint/cli", "npm:markdownlint-cli2", "pypi:graphifyy"]
 `
 
 // soundHostTools は、焼き込んだ版を両方持つレシピ。**行頭の `\t@` を含める** —— 置換で前置きが
@@ -43,6 +46,8 @@ const soundHostTools = `host-tools-install:
 	@mise install "aqua:hashicorp/terraform@1.16.2"
 	@mise install "aqua:aws/aws-cli@2.36.40"
 	@mise install "aqua:pnpm/pnpm@12.17.0"
+	@mise install "python@3.14.1"
+	@mise install "aqua:astral-sh/uv@0.13.1"
 	@mise reshim
 `
 
@@ -61,6 +66,12 @@ FROM node:24.21.0-alpine@sha256:bbb AS node_tools
 RUN set -eu; \
     declared_node="24.21.0"; \
     true
+FROM ghcr.io/astral-sh/uv:0.13.1@sha256:ccc AS uv_dist
+FROM python:3.14.1-slim-bookworm@sha256:ddd AS python_tools_builder
+FROM python:3.14.1-slim-bookworm@sha256:ddd AS python_tools
+RUN set -eu; \
+    declared_python="3.14.1"; \
+    true
 `
 
 const soundPackageJSON = `{
@@ -78,6 +89,11 @@ minimumReleaseAgeExclude:
   - 'markdownlint-cli2'
 
 strictDepBuilds: true
+`
+
+// soundGraphifyIn は、extras 付きの要求の行とコメントを持つ要求。
+const soundGraphifyIn = `# 版の正本は mise.toml
+graphifyy[terraform]==0.9.1
 `
 
 // editorconfig-checker-enable
@@ -121,6 +137,8 @@ func newRepo(t *testing.T, mise, dockerfile, gomod string, hostTools ...string) 
 	require.NoError(t, os.WriteFile(filepath.Join(root, "docker", "tools", "node", "pnpm-workspace.yaml"), []byte(soundWorkspace), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "conftest", "hcl", "layer"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "conftest", "hcl", "layer", "decl.json"), []byte(soundLayerDecl), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "python"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "python", "graphify.in"), []byte(soundGraphifyIn), 0o600))
 
 	return root
 }
@@ -157,6 +175,27 @@ func miseWithout(t *testing.T, key string) string {
 	require.True(t, dropped, "落とす対象 %q が soundMise の [tools] に無い", key)
 
 	return strings.Join(kept, "\n")
+}
+
+// snapshot は root の下のファイルを、root からの相対パスごとの中身で返す。
+func snapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	require.NoError(t, filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		got[rel] = string(data)
+
+		return err
+	}))
+
+	return got
 }
 
 func readAt(t *testing.T, root string, parts ...string) string {
@@ -339,6 +378,58 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, soundPackageJSON, readAt(t, root, "docker", "tools", "node", "package.json"))
 		})
 
+		// 起点にする理由は driftedHostTools の宣言と同じ。1つの入力で1つの rule だけを
+		// ずらす —— まとめてずらすと、1つの rule が死んでも他の rule が落とす。
+		for name, d := range map[string]struct {
+			file     []string
+			from, to string
+		}{
+			"python イメージ":        {[]string{"docker", "tools", "Dockerfile"}, "FROM python:3.14.1-slim-bookworm@sha256:ddd AS python_tools\n", "FROM python:3.13.0-slim-bookworm@sha256:ddd AS python_tools\n"},
+			"python の照合値":        {[]string{"docker", "tools", "Dockerfile"}, `declared_python="3.14.1"`, `declared_python="1.0.0"`},
+			"suffix の無い uv イメージ": {[]string{"docker", "tools", "Dockerfile"}, "uv:0.13.1@sha256:ccc", "uv:0.12.0@sha256:ccc"},
+			"python の導入":         {[]string{".makefiles", "host-tools.mk"}, `"python@3.14.1"`, `"python@3.13.0"`},
+			"uv の導入":             {[]string{".makefiles", "host-tools.mk"}, `"aqua:astral-sh/uv@0.13.1"`, `"aqua:astral-sh/uv@0.12.0"`},
+			"graphify の要求の版":     {[]string{"python", "graphify.in"}, "graphifyy[terraform]==0.9.1", "graphifyy[terraform]==0.8.0"},
+		} {
+			t.Run("check は"+name+"のずれをファイルの名前を挙げて報告し、apply が揃える", func(t *testing.T) {
+				t.Parallel()
+				root := newRepo(t, soundMise, soundDockerfile, soundGoMod)
+				sound := readAt(t, root, d.file...)
+				drifted := strings.Replace(sound, d.from, d.to, 1)
+				require.NotEqual(t, sound, drifted, "ずらせていない")
+				require.NoError(t, os.WriteFile(filepath.Join(append([]string{root}, d.file...)...), []byte(drifted), 0o600))
+				var out bytes.Buffer
+
+				require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
+				assert.Contains(t, out.String(), d.file[len(d.file)-1])
+				assert.Equal(t, drifted, readAt(t, root, d.file...))
+				require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
+				assert.Equal(t, sound, readAt(t, root, d.file...))
+			})
+		}
+
+		// 集合の検査（checkPyToolsReqs）は rule より先に走る。名前が揃っていれば、版のずれは errShape でなく rule の
+		// errDrift まで届き、apply が直せることを、graphifyy でない2つ目の道具で確かめる。
+		t.Run("2つ目の pypi の道具の要求の版のずれは check が errDrift で graphify.in を名指し、apply が揃える", func(t *testing.T) {
+			t.Parallel()
+			mise := strings.Replace(soundMise, "\"pypi:graphifyy\" = \"0.9.1\"\n", "\"pypi:graphifyy\" = \"0.9.1\"\n\"pypi:foo-bar\" = \"1.0.0\"\n", 1)
+			mise = strings.Replace(mise, `"pypi:graphifyy"]`, `"pypi:graphifyy", "pypi:foo-bar"]`, 1)
+			require.NotEqual(t, soundMise, mise, "足せていない")
+			root := newRepo(t, mise, soundDockerfile, soundGoMod)
+			in := filepath.Join(root, "python", "graphify.in")
+			require.NoError(t, os.WriteFile(in, []byte(soundGraphifyIn+"foo-bar==2.0.0\n"), 0o600))
+			var out bytes.Buffer
+
+			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errDrift)
+			assert.Contains(t, out.String(), "graphify.in")
+			assert.Equal(t, soundGraphifyIn+"foo-bar==2.0.0\n", readAt(t, root, "python", "graphify.in"))
+			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
+			assert.Equal(t, soundGraphifyIn+"foo-bar==1.0.0\n", readAt(t, root, "python", "graphify.in"))
+			out.Reset()
+			require.NoError(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature))
+			assert.Contains(t, out.String(), "graphifyy 0.9.1 / foo-bar 1.0.0")
+		})
+
 		t.Run("apply は複数のファイルを同時に揃える", func(t *testing.T) {
 			t.Parallel()
 			drifted := strings.ReplaceAll(soundDockerfile, "golang:1.27.1", "golang:1.26.0")
@@ -371,7 +462,10 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "markdownlint 0.23.2")
 			assert.Contains(t, out.String(), "commitlint 21.2.2")
 			assert.Contains(t, out.String(), "窓 7 日")
-			assert.Contains(t, out.String(), "npm の道具 2 件を mise の install から外しています")
+			assert.Contains(t, out.String(), "python 3.14.1")
+			assert.Contains(t, out.String(), "uv 0.13.1")
+			assert.Contains(t, out.String(), "graphifyy 0.9.1")
+			assert.Contains(t, out.String(), "npm・pypi の道具 3 件を mise の install から外しています")
 		})
 
 		// 起点にする理由は driftedHostTools の宣言と同じ。
@@ -454,7 +548,7 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, drifted, readAt(t, root, "docker", "tools", "Dockerfile"))
 		})
 
-		// 外す宣言が npm の道具と食い違うと、mise が lockfile を読まずに入れる（ADR-0503 決定1）。
+		// 外れていないときに何が起きるかは checkDisableTools の宣言が持つ。
 		t.Run("disable_tools が npm の道具と食い違えば errShape を返し、写しを書き換えない", func(t *testing.T) {
 			t.Parallel()
 			mise := strings.ReplaceAll(soundMise, `"npm:@commitlint/cli", `, "")
@@ -464,6 +558,33 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, run([]string{"check"}, root, &out, nil, repoTables, passSignature), errShape)
 			require.ErrorIs(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature), errShape)
+			assert.Equal(t, drifted, readAt(t, root, "docker", "tools", "Dockerfile"))
+		})
+
+		t.Run("disable_tools から pypi の道具が外れていれば errShape を返し、写しを書き換えない", func(t *testing.T) {
+			t.Parallel()
+			mise := strings.ReplaceAll(soundMise, `, "pypi:graphifyy"]`, "]")
+			require.NotEqual(t, soundMise, mise, "外せていない")
+			drifted := strings.ReplaceAll(soundDockerfile, "golang:1.27.1", "golang:1.26.0")
+			root := newRepo(t, mise, drifted, soundGoMod)
+			var out bytes.Buffer
+
+			err := run([]string{"apply"}, root, &out, nil, repoTables, passSignature)
+			require.ErrorIs(t, err, errShape)
+			assert.Contains(t, err.Error(), "pypi:graphifyy")
+			assert.Equal(t, drifted, readAt(t, root, "docker", "tools", "Dockerfile"))
+		})
+
+		t.Run("graphify.in が無ければ名指しでエラーにし、写しを書き換えない", func(t *testing.T) {
+			t.Parallel()
+			drifted := strings.ReplaceAll(soundDockerfile, "golang:1.27.1", "golang:1.26.0")
+			root := newRepo(t, soundMise, drifted, soundGoMod)
+			require.NoError(t, os.Remove(filepath.Join(root, "python", "graphify.in")))
+			var out bytes.Buffer
+
+			err := run([]string{"apply"}, root, &out, nil, repoTables, passSignature)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			assert.Contains(t, err.Error(), pyToolsReqs)
 			assert.Equal(t, drifted, readAt(t, root, "docker", "tools", "Dockerfile"))
 		})
 
@@ -485,15 +606,25 @@ func Test_run(t *testing.T) {
 			replace [2]string
 		}
 		for name, b := range map[string]broken{
-			"pnpm の窓の行が無い":                {[]string{"docker", "tools", "node", "pnpm-workspace.yaml"}, [2]string{"minimumReleaseAge: 10080\n", ""}},
-			"除外の一覧の見出しが無い":                {[]string{"docker", "tools", "node", "pnpm-workspace.yaml"}, [2]string{"minimumReleaseAgeExclude:\n", ""}},
-			"package.json の依存の書式が違う":      {[]string{"docker", "tools", "node", "package.json"}, [2]string{`"markdownlint-cli2": "`, `"markdownlint-cli2" : "`}},
-			"host-tools.mk の pnpm の導入が無い": {[]string{".makefiles", "host-tools.mk"}, [2]string{"\t@mise install \"aqua:pnpm/pnpm@12.17.0\"\n", ""}},
-			"層の検査の宣言に pin が無い":            {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n", ""}},
-			"層の検査の pin が最上位でない":           {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.16.2\"\n  }"}},
-			"層の検査の pin が2つの空白の入れ子にだけ在る":   {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n  \"terraform_pin\": \"1.16.2\"\n  }"}},
-			"層の検査の pin が最上位と入れ子の2つに在る":    {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.15.0\"\n  }"}},
-			"node イメージの FROM が1件しか無い":     {[]string{"docker", "tools", "Dockerfile"}, [2]string{"FROM node:24.21.0-alpine@sha256:bbb AS node_tools_builder\n", ""}},
+			"pnpm の窓の行が無い":                  {[]string{"docker", "tools", "node", "pnpm-workspace.yaml"}, [2]string{"minimumReleaseAge: 10080\n", ""}},
+			"除外の一覧の見出しが無い":                  {[]string{"docker", "tools", "node", "pnpm-workspace.yaml"}, [2]string{"minimumReleaseAgeExclude:\n", ""}},
+			"package.json の依存の書式が違う":        {[]string{"docker", "tools", "node", "package.json"}, [2]string{`"markdownlint-cli2": "`, `"markdownlint-cli2" : "`}},
+			"host-tools.mk の pnpm の導入が無い":   {[]string{".makefiles", "host-tools.mk"}, [2]string{"\t@mise install \"aqua:pnpm/pnpm@12.17.0\"\n", ""}},
+			"層の検査の宣言に pin が無い":              {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n", ""}},
+			"層の検査の pin が最上位でない":             {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.16.2\"\n  }"}},
+			"層の検査の pin が2つの空白の入れ子にだけ在る":     {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}", "  \"layer_decl\": {\n  \"terraform_pin\": \"1.16.2\"\n  }"}},
+			"層の検査の pin が最上位と入れ子の2つに在る":      {[]string{"conftest", "hcl", "layer", "decl.json"}, [2]string{"  \"layer_decl\": {}", "  \"layer_decl\": {\n    \"terraform_pin\": \"1.15.0\"\n  }"}},
+			"node イメージの FROM が1件しか無い":       {[]string{"docker", "tools", "Dockerfile"}, [2]string{"FROM node:24.21.0-alpine@sha256:bbb AS node_tools_builder\n", ""}},
+			"python イメージの FROM が1件しか無い":     {[]string{"docker", "tools", "Dockerfile"}, [2]string{"FROM python:3.14.1-slim-bookworm@sha256:ddd AS python_tools_builder\n", ""}},
+			"uv イメージの FROM が無い":             {[]string{"docker", "tools", "Dockerfile"}, [2]string{"FROM ghcr.io/astral-sh/uv:0.13.1@sha256:ccc AS uv_dist\n", ""}},
+			"uv イメージのタグに suffix が付いている":     {[]string{"docker", "tools", "Dockerfile"}, [2]string{"uv:0.13.1@", "uv:0.13.1-alpine@"}},
+			"python の照合値が無い":                {[]string{"docker", "tools", "Dockerfile"}, [2]string{"    declared_python=\"3.14.1\"; \\\n", ""}},
+			"host-tools.mk の uv の導入が無い":     {[]string{".makefiles", "host-tools.mk"}, [2]string{"\t@mise install \"aqua:astral-sh/uv@0.13.1\"\n", ""}},
+			"host-tools.mk の python の導入が無い": {[]string{".makefiles", "host-tools.mk"}, [2]string{"\t@mise install \"python@3.14.1\"\n", ""}},
+			"graphify.in に要求の行が無い":          {[]string{"python", "graphify.in"}, [2]string{"graphifyy[terraform]==0.9.1\n", ""}},
+			"graphify.in に要求の行が2つある":        {[]string{"python", "graphify.in"}, [2]string{"graphifyy[terraform]==0.9.1\n", "graphifyy[terraform]==0.9.1\ngraphifyy==0.9.1\n"}},
+			"graphify.in の要求が == で固定していない":  {[]string{"python", "graphify.in"}, [2]string{"graphifyy[terraform]==0.9.1", "graphifyy[terraform]>=0.9.1"}},
+			"graphify.in の行が CRLF":          {[]string{"python", "graphify.in"}, [2]string{"graphifyy[terraform]==0.9.1\n", "graphifyy[terraform]==0.9.1\r\n"}},
 		} {
 			t.Run(name+"なら errShape で落とし、何も書かない", func(t *testing.T) {
 				t.Parallel()
@@ -503,10 +634,11 @@ func Test_run(t *testing.T) {
 				after := strings.Replace(before, b.replace[0], b.replace[1], 1)
 				require.NotEqual(t, before, after, "壊せていない")
 				require.NoError(t, os.WriteFile(path, []byte(after), 0o600))
+				want := snapshot(t, root)
 				var out bytes.Buffer
 
 				require.ErrorIs(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature), errShape)
-				assert.Contains(t, readAt(t, root, "docker", "tools", "Dockerfile"), "golang:1.26.0")
+				assert.Equal(t, want, snapshot(t, root), "壊した写しも含め、どのファイルも書き換わらず、増えも減りもしない")
 			})
 		}
 	})
@@ -581,12 +713,11 @@ func Test_parseMise(t *testing.T) {
 		// [env] にも go というキーがある。table を見ずにキー名だけで拾うと取り違える。
 		t.Run("tools 配下だけを読む", func(t *testing.T) {
 			t.Parallel()
-			root := newRepo(t, soundMise, soundDockerfile, soundGoMod)
-			got, err := parseMise(filepath.Join(root, miseFile))
+			got, err := parseMise([]byte(soundMise))
 			require.NoError(t, err)
 			assert.Equal(t, declared{
-				Go: "1.27.1", Node: "24.21.0", Terraform: "1.16.2", AWSCLI: "2.36.40", Pnpm: "12.17.0",
-				Markdownlint: "0.23.2", Commitlint: "21.2.2",
+				Go: "1.27.1", Node: "24.21.0", Python: "3.14.1", Terraform: "1.16.2", AWSCLI: "2.36.40", Pnpm: "12.17.0",
+				UV: "0.13.1", Markdownlint: "0.23.2", Commitlint: "21.2.2", Pypi: []pypiTool{{Name: "graphifyy", Version: "0.9.1"}},
 			}, got)
 		})
 
@@ -594,8 +725,7 @@ func Test_parseMise(t *testing.T) {
 		// 宣言が在るのに「無い」と報告する。
 		t.Run("引用符付きキーを読む", func(t *testing.T) {
 			t.Parallel()
-			root := newRepo(t, soundMise, soundDockerfile, soundGoMod)
-			got, err := parseMise(filepath.Join(root, miseFile))
+			got, err := parseMise([]byte(soundMise))
 			require.NoError(t, err)
 			assert.Equal(t, "1.16.2", got.Terraform)
 			assert.Equal(t, "2.36.40", got.AWSCLI)
@@ -604,8 +734,7 @@ func Test_parseMise(t *testing.T) {
 		t.Run("コメントを読み飛ばす", func(t *testing.T) {
 			t.Parallel()
 			src := strings.Replace(soundMise, "go = \"1.27.1\"", "# go = \"0.0.0\"\ngo = \"1.27.1\"", 1)
-			root := newRepo(t, src, soundDockerfile, soundGoMod)
-			got, err := parseMise(filepath.Join(root, miseFile))
+			got, err := parseMise([]byte(src))
 			require.NoError(t, err)
 			assert.Equal(t, "1.27.1", got.Go)
 		})
@@ -616,8 +745,7 @@ func Test_parseMise(t *testing.T) {
 			t.Parallel()
 			src := strings.Replace(soundMise,
 				`"aqua:aws/aws-cli" = "2.36.40"`, `"aqua:aws/aws-cli" = { version = "2.36.40" }`, 1)
-			root := newRepo(t, src, soundDockerfile, soundGoMod)
-			got, err := parseMise(filepath.Join(root, miseFile))
+			got, err := parseMise([]byte(src))
 			require.NoError(t, err)
 			assert.Equal(t, "2.36.40", got.AWSCLI)
 		})
@@ -628,11 +756,10 @@ func Test_parseMise(t *testing.T) {
 
 		// 空のまま進むとどうなるかは parseMise の当該チェックが持つ。1つだけ落とす方針は
 		// miseWithout の宣言が持つ。
-		for _, key := range []string{"go", "node", terraformTool, awsCLITool, pnpmTool} {
+		for _, key := range []string{"go", "node", "python", terraformTool, awsCLITool, pnpmTool, uvTool, markdownlintTool, commitlintTool, graphifyTool} {
 			t.Run(key+" が無ければエラーにする", func(t *testing.T) {
 				t.Parallel()
-				root := newRepo(t, miseWithout(t, key), soundDockerfile, soundGoMod)
-				_, err := parseMise(filepath.Join(root, miseFile))
+				_, err := parseMise([]byte(miseWithout(t, key)))
 				require.ErrorIs(t, err, errShape)
 				assert.Contains(t, err.Error(), key, "欠落した宣言の名前を報告していない")
 			})
@@ -656,11 +783,20 @@ func Test_parseMise(t *testing.T) {
 		} {
 			t.Run(name+"なら行を名指してエラーにする", func(t *testing.T) {
 				t.Parallel()
-				root := newRepo(t, src, soundDockerfile, soundGoMod)
-				_, err := parseMise(filepath.Join(root, miseFile))
+				_, err := parseMise([]byte(src))
 				require.ErrorIs(t, err, misetoml.ErrInvalidLine)
 			})
 		}
+
+		// make graphify が起動する道具なので、ほかの pypi の道具があっても graphifyy の宣言は欠かせない。
+		t.Run("graphifyy をほかの pypi の道具に置き換えた宣言はエラーにする", func(t *testing.T) {
+			t.Parallel()
+			src := strings.ReplaceAll(soundMise, "pypi:graphifyy", "pypi:foo-bar")
+			require.NotEqual(t, soundMise, src, "置き換えられていない")
+			_, err := parseMise([]byte(src))
+			require.ErrorIs(t, err, errShape)
+			assert.Contains(t, err.Error(), graphifyTool)
+		})
 
 		// 行は読めたが、要求するキーがそもそも [tools] に無い場合。
 		for name, src := range map[string]string{
@@ -669,17 +805,11 @@ func Test_parseMise(t *testing.T) {
 		} {
 			t.Run(name+"ならエラーにする", func(t *testing.T) {
 				t.Parallel()
-				root := newRepo(t, src, soundDockerfile, soundGoMod)
-				_, err := parseMise(filepath.Join(root, miseFile))
+				_, err := parseMise([]byte(src))
 				require.ErrorIs(t, err, errShape)
 			})
 		}
 
-		t.Run("ファイルが無ければエラーにする", func(t *testing.T) {
-			t.Parallel()
-			_, err := parseMise(filepath.Join(t.TempDir(), "no-such.toml"))
-			require.ErrorIs(t, err, os.ErrNotExist)
-		})
 	})
 }
 
@@ -1088,21 +1218,16 @@ func Test_checkNodeToolsDeps(t *testing.T) {
 func Test_checkDisableTools(t *testing.T) {
 	t.Parallel()
 
-	write := func(t *testing.T, body string) string {
-		t.Helper()
-		path := filepath.Join(t.TempDir(), "mise.toml")
-		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-
-		return path
-	}
-
+	const tools = "[tools]\ngo = \"1\"\n\"npm:@commitlint/cli\" = \"1\"\n\"npm:markdownlint-cli2\" = \"1\"\n\"pypi:graphifyy\" = \"1\"\n"
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("npm の道具とちょうど同じ集合なら、並びに依らず通す", func(t *testing.T) {
+		t.Run("[tools] の npm・pypi の道具とちょうど同じ集合なら、並びに依らず通し、外した数を返す", func(t *testing.T) {
 			t.Parallel()
-			require.NoError(t, checkDisableTools(write(t,
-				"[settings]\ndisable_tools = [\"npm:markdownlint-cli2\", \"npm:@commitlint/cli\"]\n")))
+			n, err := checkDisableTools([]byte(
+				tools + "[settings]\ndisable_tools = [\"pypi:graphifyy\", \"npm:markdownlint-cli2\", \"npm:@commitlint/cli\"]\n"))
+			require.NoError(t, err)
+			assert.Equal(t, 3, n)
 		})
 	})
 
@@ -1114,43 +1239,56 @@ func Test_checkDisableTools(t *testing.T) {
 			want string
 		}{
 			"npm の道具が欠けている": {
-				body: "[settings]\ndisable_tools = [\"npm:@commitlint/cli\"]\n",
-				want: "disable_tools が [npm:@commitlint/cli]",
+				body: tools + "[settings]\ndisable_tools = [\"npm:@commitlint/cli\", \"pypi:graphifyy\"]\n",
+				want: "disable_tools が [npm:@commitlint/cli pypi:graphifyy]",
 			},
-			"npm の道具でないものが余る": {
-				body: "[settings]\ndisable_tools = [\"npm:@commitlint/cli\", \"npm:markdownlint-cli2\", \"go\"]\n",
-				want: "disable_tools が [go npm:@commitlint/cli npm:markdownlint-cli2]",
+			"pypi の道具が欠けている": {
+				body: tools + "[settings]\ndisable_tools = [\"npm:@commitlint/cli\", \"npm:markdownlint-cli2\"]\n",
+				want: "npm・pypi の道具は [npm:@commitlint/cli npm:markdownlint-cli2 pypi:graphifyy]",
+			},
+			"[tools] に無い pypi の道具が余る": {
+				body: tools + "[settings]\ndisable_tools = [\"npm:@commitlint/cli\", \"npm:markdownlint-cli2\", \"pypi:graphifyy\", \"pypi:other\"]\n",
+				want: "disable_tools が [npm:@commitlint/cli npm:markdownlint-cli2 pypi:graphifyy pypi:other]",
+			},
+			"npm・pypi の道具でないものが余る": {
+				body: tools + "[settings]\ndisable_tools = [\"npm:@commitlint/cli\", \"npm:markdownlint-cli2\", \"pypi:graphifyy\", \"go\"]\n",
+				want: "disable_tools が [go npm:@commitlint/cli npm:markdownlint-cli2 pypi:graphifyy]",
 			},
 			"同じ道具が重複している": {
-				body: "[settings]\ndisable_tools = [\"npm:@commitlint/cli\", \"npm:@commitlint/cli\"]\n",
-				want: "disable_tools が [npm:@commitlint/cli npm:@commitlint/cli]",
+				body: tools + "[settings]\ndisable_tools = [\"npm:@commitlint/cli\", \"npm:@commitlint/cli\", \"npm:markdownlint-cli2\", \"pypi:graphifyy\"]\n",
+				want: "disable_tools が [npm:@commitlint/cli npm:@commitlint/cli npm:markdownlint-cli2 pypi:graphifyy]",
 			},
 			"空の配列": {
-				body: "[settings]\ndisable_tools = []\n",
+				body: tools + "[settings]\ndisable_tools = []\n",
 				want: "disable_tools が []",
 			},
 			"disable_tools が無い": {
-				body: "[settings]\nexperimental = true\n",
+				body: tools + "[settings]\nexperimental = true\n",
 				want: "disable_tools がありません",
+			},
+			"[tools] に npm・pypi の道具が無い": {
+				body: "[tools]\ngo = \"1\"\n[settings]\ndisable_tools = []\n",
+				want: "npm・pypi の道具がありません",
 			},
 		} {
 			t.Run(name+"なら errShape", func(t *testing.T) {
 				t.Parallel()
-				err := checkDisableTools(write(t, tt.body))
+				_, err := checkDisableTools([]byte(tt.body))
 				require.ErrorIs(t, err, errShape)
 				assert.Contains(t, err.Error(), tt.want)
 			})
 		}
 
-		t.Run("解釈できなければ misetoml のエラー", func(t *testing.T) {
+		t.Run("disable_tools を解釈できなければ misetoml のエラー", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, checkDisableTools(write(t, "[settings]\ndisable_tools = npm\n")),
-				misetoml.ErrInvalidDisableTools)
+			_, err := checkDisableTools([]byte(tools + "[settings]\ndisable_tools = npm\n"))
+			require.ErrorIs(t, err, misetoml.ErrInvalidDisableTools)
 		})
 
-		t.Run("読めなければエラー", func(t *testing.T) {
+		t.Run("[tools] を解釈できなければ misetoml のエラー", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, checkDisableTools(filepath.Join(t.TempDir(), "mise.toml")), os.ErrNotExist)
+			_, err := checkDisableTools([]byte("[tools]\n\"npm:a = \"1\"\n[settings]\ndisable_tools = [\"npm:a\"]\n"))
+			require.ErrorIs(t, err, misetoml.ErrInvalidLine)
 		})
 	})
 }
@@ -1225,12 +1363,20 @@ func Test_rules(t *testing.T) {
 			got := map[string]target{}
 			for _, r := range rules(declared{
 				Go: "1", Node: "2", Terraform: "3", AWSCLI: "4", Markdownlint: "5", Commitlint: "6", Pnpm: "7",
+				Python: "8", UV: "9", Pypi: []pypiTool{{Name: "graphifyy", Version: "10"}, {Name: "foo-bar", Version: "11"}},
 			}) {
 				got[r.label] = target{file: r.file, version: r.version, count: r.count}
 			}
 			assert.Equal(t, map[string]target{
 				"golang イメージ":           {file: "docker/tools/Dockerfile", version: "1", count: 2},
 				"node イメージ":             {file: "docker/tools/Dockerfile", version: "2", count: 2},
+				"python イメージ":           {file: "docker/tools/Dockerfile", version: "8", count: 2},
+				"uv イメージ":               {file: "docker/tools/Dockerfile", version: "9", count: 1},
+				"python の導入":            {file: ".makefiles/host-tools.mk", version: "8", count: 1},
+				"uv の導入":                {file: ".makefiles/host-tools.mk", version: "9", count: 1},
+				"python の照合値":           {file: "docker/tools/Dockerfile", version: "8", count: 1},
+				"graphifyy の導入":         {file: "python/graphify.in", version: "10", count: 1},
+				"foo-bar の導入":           {file: "python/graphify.in", version: "11", count: 1},
 				"go ディレクティブ":            {file: "scripts/go.mod", version: "1", count: 1},
 				"terraform の導入":         {file: ".makefiles/host-tools.mk", version: "3", count: 1},
 				"AWS CLI の導入":           {file: ".makefiles/host-tools.mk", version: "4", count: 1},
@@ -1304,7 +1450,7 @@ func Test_plan(t *testing.T) {
 			changes, err := plan([]rule{
 				{label: "golang", file: "f", re: dockerFromRe("golang"), version: "9.9.9", count: 1},
 				{label: "node", file: "f", re: dockerFromRe("node"), version: "8.8.8", count: 1},
-			}, root)
+			}, root, nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{path: "FROM golang:9.9.9-a\nFROM node:8.8.8-b\n"}, changes)
@@ -1312,6 +1458,35 @@ func Test_plan(t *testing.T) {
 
 		// 一致しているファイルを changes に入れると、atomicwrite が無用に書き、apply の報告に
 		// 出ないはずの名前が並ぶ。
+		// 呼び手が検査に使った中身へ rule を当て、ファイルを読み直さない。読み直すと、検査の後に書き換わった中身へ
+		// 検査を経ずに rule が当たる。
+		t.Run("read に渡した中身へ rule を当て、そのファイルは読み直さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			path := filepath.Join(root, "f")
+			require.NoError(t, os.WriteFile(path, []byte("# ディスクの中身\nFROM golang:2.0.0-a\n"), 0o600))
+
+			changes, err := plan([]rule{
+				{label: "golang", file: "f", re: dockerFromRe("golang"), version: "9.9.9", count: 1},
+			}, root, map[string]string{"f": "# 渡した中身\nFROM golang:1.0.0-a\n"})
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{path: "# 渡した中身\nFROM golang:9.9.9-a\n"}, changes)
+		})
+
+		t.Run("read に在るファイルは、無くても読み取りの失敗にしない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			changes, err := plan([]rule{
+				{label: "golang", file: "f", re: dockerFromRe("golang"), version: "1.0.0", count: 1},
+			}, root, map[string]string{"f": "FROM golang:1.0.0-a\n"})
+
+			require.NoError(t, err)
+			assert.Empty(t, changes)
+		})
+
 		t.Run("一致しているファイルは changes に入れない", func(t *testing.T) {
 			t.Parallel()
 
@@ -1320,7 +1495,7 @@ func Test_plan(t *testing.T) {
 
 			changes, err := plan([]rule{
 				{label: "golang", file: "f", re: dockerFromRe("golang"), version: "1.27.1", count: 1},
-			}, root)
+			}, root, nil)
 
 			require.NoError(t, err)
 			assert.Empty(t, changes)
@@ -1333,14 +1508,14 @@ func Test_plan(t *testing.T) {
 		// 理由は plan の当該ガードが持つ。
 		t.Run("対応表が空ならエラーにする", func(t *testing.T) {
 			t.Parallel()
-			_, err := plan(nil, t.TempDir())
+			_, err := plan(nil, t.TempDir(), nil)
 			require.ErrorIs(t, err, errShape)
 		})
 
 		t.Run("写しのファイルが無ければエラーにする", func(t *testing.T) {
 			t.Parallel()
 			rs := []rule{{label: "x", file: "no-such", re: goDirectiveRe, version: "1", count: 1}}
-			_, err := plan(rs, t.TempDir())
+			_, err := plan(rs, t.TempDir(), nil)
 			require.ErrorIs(t, err, os.ErrNotExist)
 			require.NotErrorIs(t, err, errShape, "対応表の異常と読み取りの失敗を取り違えている")
 		})
@@ -1418,6 +1593,185 @@ func Test_bakedRe(t *testing.T) {
 		t.Run("版の形をしていない値を掴まない", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, re.FindAllString("v=\"latest\"\n", -1))
+		})
+	})
+}
+
+func Test_dockerFromBareRe(t *testing.T) {
+	t.Parallel()
+
+	re := dockerFromBareRe("ghcr.io/astral-sh/uv")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct{ src, want string }{
+			"digest を残して版だけ差し替える": {"FROM ghcr.io/astral-sh/uv:0.1.0@sha256:ccc AS uv_dist\n", "FROM ghcr.io/astral-sh/uv:0.13.13@sha256:ccc AS uv_dist\n"},
+			"digest の無いタグも差し替える":  {"FROM ghcr.io/astral-sh/uv:0.1.0 AS uv_dist\n", "FROM ghcr.io/astral-sh/uv:0.13.13 AS uv_dist\n"},
+			"行末で終わるタグも差し替える":      {"FROM ghcr.io/astral-sh/uv:0.1.0\n", "FROM ghcr.io/astral-sh/uv:0.13.13\n"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				got, err := applyRule(rule{label: "uv", file: "Dockerfile", re: re, version: "0.13.13", count: 1}, tc.src)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, src := range map[string]string{
+			"suffix の付いたタグ":   "FROM ghcr.io/astral-sh/uv:0.13.13-alpine@sha256:ccc\n",
+			"コメント行":           "# FROM ghcr.io/astral-sh/uv:0.13.13@sha256:ccc\n",
+			"別のイメージ":          "FROM ghcr.io/astral-sh/uvx:0.13.13@sha256:ccc\n",
+			"レジストリの無い同名のイメージ": "FROM astral-sh/uv:0.13.13@sha256:ccc\n",
+			"版の形でないタグ":        "FROM ghcr.io/astral-sh/uv:latest@sha256:ccc\n",
+		} {
+			t.Run(name+"を掴まない", func(t *testing.T) {
+				t.Parallel()
+				assert.Empty(t, re.FindAllString(src, -1))
+			})
+		}
+	})
+}
+
+func Test_pep503Name(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for in, want := range map[string]string{
+			"graphifyy":      "graphifyy",
+			"Graphifyy":      "graphifyy",
+			"Foo_Bar.baz":    "foo-bar-baz",
+			"foo--_.bar":     "foo-bar",
+			"zope.interface": "zope-interface",
+		} {
+			t.Run(in+" を "+want+" にする", func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, want, pep503Name(in))
+			})
+		}
+	})
+}
+
+func Test_pyPinRe(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct{ pkg, src, want string }{
+			"extras を残して版だけ差し替える":      {"graphifyy", "graphifyy[terraform]==0.1.0\n", "graphifyy[terraform]==0.9.130\n"},
+			"extras の無い行も差し替える":        {"graphifyy", "graphifyy==0.1.0\n", "graphifyy==0.9.130\n"},
+			"PEP 503 で同じ名前の綴りの違いにも当たる": {"foo-bar", "Foo_Bar[x,y]==0.1.0\n", "Foo_Bar[x,y]==0.9.130\n"},
+			"コメント行と別のパッケージの行はそのまま残す":   {"graphifyy", "# graphifyy==9.9.9\nother==0.1.0\ngraphifyy==0.1.0\n", "# graphifyy==9.9.9\nother==0.1.0\ngraphifyy==0.9.130\n"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				got, err := applyRule(rule{label: "graphify", file: "graphify.in", re: pyPinRe(tc.pkg), version: "0.9.130", count: 1}, tc.src)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, src := range map[string]string{
+			"名前を前方に含む別のパッケージ": "graphifyy-extra==0.1.0\n",
+			"名前を後方に含む別のパッケージ": "xgraphifyy==0.1.0\n",
+			"== でない比較":        "graphifyy>=0.1.0\n",
+			"行末に余りがある":        "graphifyy==0.1.0 # x\n",
+			"版の形でない値":         "graphifyy==latest\n",
+		} {
+			t.Run(name+"を掴まない", func(t *testing.T) {
+				t.Parallel()
+				assert.Empty(t, pyPinRe("graphifyy").FindAllString(src, -1))
+			})
+		}
+	})
+}
+
+func Test_checkPyToolsReqs(t *testing.T) {
+	t.Parallel()
+
+	graphify := []pypiTool{{Name: "graphifyy", Version: "0.9.1"}}
+	withFooBar := []pypiTool{{Name: "graphifyy", Version: "0.9.1"}, {Name: "foo-bar", Version: "1.0.0"}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tt := range map[string]struct {
+			body  string
+			tools []pypiTool
+		}{
+			"コメントと空行を挟んだ extras 付きの行":     {soundGraphifyIn + "\n  # 字下げしたコメント\n", graphify},
+			"PEP 503 で同じ名前の別の綴り":          {"Graphifyy==0.9.1\n", graphify},
+			"[tools] の pypi の道具がどれも要求にある": {soundGraphifyIn + "Foo_Bar==1.0.0\n", withFooBar},
+		} {
+			t.Run(name+"を通す", func(t *testing.T) {
+				t.Parallel()
+				require.NoError(t, checkPyToolsReqs([]byte(tt.body), tt.tools))
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tt := range map[string]struct {
+			body  string
+			tools []pypiTool
+			say   string
+		}{
+			"要求の行が無い":                  {"# コメントだけ\n", graphify, "要求が []"},
+			"空のファイル":                   {"", graphify, "要求が []"},
+			"[tools] に無い要求がある":         {soundGraphifyIn + "evil==1.0.0\n", graphify, "要求が [evil graphifyy]、宣言は [graphifyy]"},
+			"[tools] の pypi の道具が要求に無い": {soundGraphifyIn, withFooBar, "要求が [graphifyy]、宣言は [foo-bar graphifyy]"},
+			"[tools] に pypi の道具が無い":    {soundGraphifyIn, nil, "pypi の道具がありません"},
+			"同じ要求が2つある":                {soundGraphifyIn + "graphifyy==0.9.1\n", graphify, "graphifyy の要求が2つあります"},
+			"PEP 503 で同じ名前の要求が2つある":    {soundGraphifyIn + "GraphifyY==0.9.1\n", graphify, "graphifyy の要求が2つあります"},
+			"== で固定していない":              {"graphifyy>=0.9.1\n", graphify, "形でない行"},
+			"版の無い要求":                   {"graphifyy\n", graphify, "形でない行"},
+			"option の行がある":             {"--index-url https://example.com/simple\n" + soundGraphifyIn, graphify, "形でない行"},
+			"別の要求のファイルを読む行がある":         {"-r other.in\n" + soundGraphifyIn, graphify, "形でない行"},
+			"行末にコメントがある":               {"graphifyy==0.9.1 # x\n", graphify, "形でない行"},
+			"字下げした要求":                  {"  graphifyy==0.9.1\n", graphify, "形でない行"},
+			"URL で取る要求":                {"graphifyy @ https://example.com/g.whl\n", graphify, "形でない行"},
+			"CRLF の行":                  {"graphifyy==0.9.1\r\n", graphify, "CR を含みます"},
+			"コメントの行だけが CRLF":           {"# x\r\ngraphifyy==0.9.1\n", graphify, "CR を含みます"},
+			"コメントの途中に CR だけがある":        {"# a\rb\ngraphifyy==0.9.1\n", graphify, "CR を含みます"},
+		} {
+			t.Run(name+"なら errShape で理由を名指す", func(t *testing.T) {
+				t.Parallel()
+				err := checkPyToolsReqs([]byte(tt.body), tt.tools)
+				require.ErrorIs(t, err, errShape)
+				assert.Contains(t, err.Error(), tt.say)
+			})
+		}
+	})
+}
+
+func Test_pypiReport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言の順に名前と版を並べる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "graphifyy 0.9.1 / foo-bar 1.0.0",
+				pypiReport([]pypiTool{{Name: "graphifyy", Version: "0.9.1"}, {Name: "foo-bar", Version: "1.0.0"}}))
+		})
+
+		t.Run("空には空を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, pypiReport(nil))
 		})
 	})
 }
