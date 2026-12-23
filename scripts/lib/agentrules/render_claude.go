@@ -206,18 +206,15 @@ func ContractVersion(in ClaudeInputs) string {
 	return string(out)
 }
 
-// hookCommand は、hook の command を返します。木の直下（$CLAUDE_PROJECT_DIR）を取れないか、起動部が実行できる通常の
-// ファイルでないか、起動部を起動できなければ（126 以上）、固定の1行を出して exit 1 で終わる（Claude Code は止めずに続け、
-// 静的な規則だけが効く）。起動できた起動部の終了値・stdout・stderr はそのまま返す。起動の失敗の shell の診断（path を
-// 含む）を出さないため、stderr は受け取ってから返す。
+// hookCommand は、hook の command を返します。木の直下（$CLAUDE_PROJECT_DIR）を取れないか、起動部が読める通常のファイル
+// でなければ、固定の1行を出して exit 1 で終わる（Claude Code は止めずに続け、静的な規則だけが効く）。起動部は sh で1度だけ
+// 起動し（実行ビットや interpreter に依らない）、その終了値と出力をそのまま返す。
 func hookCommand(sub, contract string) string {
 	l := `"$d/` + launcher + `"`
 
-	return `d="${CLAUDE_PROJECT_DIR:-}"; if [ -z "$d" ] || [ ! -f ` + l + ` ] || [ ! -x ` + l + ` ]; then ` +
+	return `d="${CLAUDE_PROJECT_DIR:-}"; if [ -z "$d" ] || [ ! -f ` + l + ` ] || [ ! -r ` + l + ` ]; then ` +
 		`echo 'agent-hook: 起動部（` + launcher + `）が見つかりません' >&2; exit 1; fi; ` +
-		`{ e=$(` + l + ` ` + sub + ` -contract ` + contract + ` 2>&1 >&3 3>&-); rc=$?; } 3>&1; ` +
-		`if [ "$rc" -ge 126 ]; then echo 'agent-hook: 起動部（` + launcher + `）を起動できません' >&2; exit 1; fi; ` +
-		`if [ -n "$e" ]; then printf '%s\n' "$e" >&2; fi; exit "$rc"`
+		`exec sh ` + l + ` ` + sub + ` -contract ` + contract
 }
 
 type settingsJSON struct {

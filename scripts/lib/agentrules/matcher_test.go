@@ -9,16 +9,19 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 )
 
-// args は、空白で分けた字面の語の並び。`$` を含む語は字面で決まらない語にし、Prefix は `$` の前までとする。
+// args は、空白で分けた字面の語の並び。`$` を含む語は字面で決まらない語にし、Prefix は `$` の前までとする。`$` の前に
+// `"` を置いた語（`-x="$Y`）は、展開の後も1語に留まる語として `"` を除いて読む。
 func args(s string) []Arg {
 	var out []Arg
 	for _, f := range strings.Fields(s) {
 		if i := strings.IndexByte(f, '$'); i >= 0 {
-			out = append(out, Arg{Prefix: f[:i]})
+			prefix := f[:i]
+			single := strings.HasSuffix(prefix, `"`)
+			out = append(out, Arg{Prefix: strings.TrimSuffix(prefix, `"`), Single: single})
 
 			continue
 		}
-		out = append(out, Arg{Text: f, Literal: true, Prefix: f})
+		out = append(out, Arg{Text: f, Literal: true, Prefix: f, Single: true})
 	}
 
 	return out
@@ -173,8 +176,9 @@ func Test_anyFlag_match(t *testing.T) {
 			{name: "名前の続きの語に当たらない", args: "find . -deleted", hit: false, known: true},
 			{name: "字面で決まらない語があっても、当たれば決まる", args: "find $D -delete", hit: true, known: true},
 			{name: "字面で決まらない語があり当たらなければ決まらない", args: "find $D", hit: false, known: false},
-			{name: "名前の確定した = の値が字面で決まらなくても、ほかの option は候補にしない", args: "init -backend-config=$X", hit: false, known: true},
-			{name: "名前の確定した = の値が字面で決まらなくても、名前が当たれば当たる", args: "init -migrate-state=$X", hit: true, known: true},
+			{name: "引用で1語に留まる = の値が字面で決まらなくても、ほかの option は候補にしない", args: `init -backend-config="$X`, hit: false, known: true},
+			{name: "引用で1語に留まる = の値が字面で決まらなくても、名前が当たれば当たる", args: `init -migrate-state="$X`, hit: true, known: true},
+			{name: "引用の無い = の値は語に分かれうるので決まらない", args: "init -backend-config=$X", hit: false, known: false},
 		})
 	})
 }
@@ -453,6 +457,9 @@ func Test_ghAPIWrite_match(t *testing.T) {
 			{name: "force=true の更新", args: "api -X PATCH repos/o/r/git/refs/heads/feature/x -F force=true -f sha=y", hit: true, known: true},
 			{name: "tag の ref の削除", args: "api -X DELETE repos/o/r/git/refs/tags/v1.0.0", hit: true, known: true},
 			{name: "issue のコメント", args: "api repos/o/r/issues/1/comments -f body=x", hit: false, known: true},
+			{name: "HEAD は読み取り", args: "api -X HEAD repos/o/r/branches", hit: false, known: true},
+			{name: "OPTIONS は読み取り", args: "api -X OPTIONS repos/o/r/rulesets", hit: false, known: true},
+			{name: "短い branches の path への書き込みで落ちない", args: "api -X POST repos/o/r/branches", hit: false, known: true},
 			{name: "リポジトリの外の path", args: "api -X POST user/repos", hit: false, known: true},
 			{name: "graphql はこの条件の外", args: "api graphql -f query=mutation", hit: false, known: true},
 			{name: "endpoint が字面で決まらない", args: "api $URL", hit: false, known: false},
@@ -582,6 +589,7 @@ func Test_restWrite(t *testing.T) {
 			{name: "actions の workflow の一覧は当たらない", segs: "actions/workflows/1", p: put, hit: false, known: true},
 			{name: "branch の名前の後ろの protection", segs: "branches/release/v1/protection", p: put, hit: true, known: true},
 			{name: "branch の rename は当たらない", segs: "branches/x/rename", p: put, hit: false, known: true},
+			{name: "branches だけ", segs: "branches", p: put, hit: false, known: true},
 			{name: "git の refs でない段", segs: "git/trees/x", p: put, hit: false, known: true},
 			{name: "ref の作成でない refs への書き込み", segs: "git/refs", p: put, hit: false, known: true},
 			{name: "/ を含む feature の ref", segs: "git/refs/heads/feature/a/b", p: put, hit: false, known: true},

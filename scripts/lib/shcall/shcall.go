@@ -181,3 +181,17 @@ func WordParam(w *syntax.Word) string {
 	}
 	return ""
 }
+
+// SingleField は、語が展開の後も1つの語に留まることが構文から決まるかを返します。引用の外の展開（変数・コマンド置換・
+// 算術）は語に分かれうるので false。
+func SingleField(w *syntax.Word) bool {
+	for _, p := range w.Parts {
+		switch p.(type) {
+		case *syntax.Lit, *syntax.SglQuoted, *syntax.DblQuoted:
+		default:
+			return false
+		}
+	}
+
+	return true
+}

@@ -138,7 +138,7 @@ func Test_Contract(t *testing.T) {
 			stmts, recipes := soundMake()
 			out, err := Generate(stmts, recipes, testBranches)
 			require.NoError(t, err)
-			assert.Contains(t, out.Files[SettingsFile], "-contract "+Contract()+" ")
+			assert.Contains(t, out.Files[SettingsFile], "-contract "+Contract()+`"`)
 		})
 	})
 }

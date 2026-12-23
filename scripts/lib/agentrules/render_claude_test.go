@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 // testBranches は、デプロイブランチ2本と線2つの宣言。
@@ -203,9 +204,9 @@ func Test_hookCommand(t *testing.T) {
 		t.Run("木の直下の起動部へ下位コマンドと契約の版を渡し、起動部が無ければ固定の1行で exit 1", func(t *testing.T) {
 			t.Parallel()
 			got := hookCommand("command-guard", "0123abcd")
-			assert.Contains(t, got, `"$d/scripts/agent-hook/launch.sh" command-guard -contract 0123abcd`)
+			assert.True(t, strings.HasSuffix(got, `exec sh "$d/scripts/agent-hook/launch.sh" command-guard -contract 0123abcd`), got)
 			assert.Contains(t, got, `d="${CLAUDE_PROJECT_DIR:-}"`)
-			assert.Contains(t, got, `[ ! -f "$d/scripts/agent-hook/launch.sh" ] || [ ! -x "$d/scripts/agent-hook/launch.sh" ]`)
+			assert.Contains(t, got, `[ ! -f "$d/scripts/agent-hook/launch.sh" ] || [ ! -r "$d/scripts/agent-hook/launch.sh" ]`)
 			assert.Contains(t, got, "exit 1")
 		})
 
@@ -220,9 +221,13 @@ func Test_hookCommand(t *testing.T) {
 					require.NoError(t, os.WriteFile(p, []byte("#!/bin/sh\necho \"$*\"\nexit 2\n"), 0o700))
 				}, code: 2, out: "command-guard -contract x\n"},
 				"起動部がディレクトリ": {setup: func(t *testing.T, p string) { require.NoError(t, os.MkdirAll(p, 0o750)) }, code: 1},
-				"起動部を起動できない": {setup: func(t *testing.T, p string) {
-					require.NoError(t, os.WriteFile(p, []byte("#!/nonexistent/interpreter\n"), 0o700))
+				"起動部を読めない": {setup: func(t *testing.T, p string) {
+					testenv.RequireNonRoot(t, "特権実行では読めないファイルも読めるため検証できない")
+					require.NoError(t, os.WriteFile(p, []byte("exit 2\n"), 0o100))
 				}, code: 1},
+				"実行ビットも shebang も無い起動部も sh で起動する": {setup: func(t *testing.T, p string) {
+					require.NoError(t, os.WriteFile(p, []byte("echo \"$*\"\nexit 3\n"), 0o600))
+				}, code: 3, out: "command-guard -contract x\n"},
 			} {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()

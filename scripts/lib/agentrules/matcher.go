@@ -12,6 +12,8 @@ type Arg struct {
 	Text    string
 	Literal bool
 	Prefix  string
+	// Single は、展開の後も1つの語に留まることが構文から決まるか（字面の語と、展開がすべて二重引用の中に在る語）。
+	Single bool
 }
 
 // MatchContext は、行の条件が読む、コマンドが走る木の宣言。BranchesUnknown は、保護ブランチの宣言を読めなかったこと
@@ -139,8 +141,8 @@ func (m anyFlag) match(args []Arg, _ MatchContext) (bool, bool) {
 	for _, a := range args {
 		text := a.Text
 		if !a.Literal {
-			// `-name=$X` のように名前と = が字面で決まる語は、名前だけで当てる。
-			if !strings.Contains(a.Prefix, "=") {
+			// `-name="$X"` のように名前と = が字面で決まり、展開の後も1語に留まる語は、名前だけで当てる。
+			if !a.Single || !strings.Contains(a.Prefix, "=") {
 				known = false
 
 				continue
@@ -513,6 +515,9 @@ func apiPath(endpoint string) (segments []string, repo bool) {
 	return parts, false
 }
 
+// readMethods は、書き込まない HTTP の method。
+var readMethods = map[string]bool{"GET": true, "HEAD": true, "OPTIONS": true}
+
 // ghAPIWrite は、gh api の REST で、所有者が行う書き込みを見る条件。
 type ghAPIWrite struct{}
 
@@ -521,7 +526,7 @@ func (ghAPIWrite) match(args []Arg, ctx MatchContext) (bool, bool) {
 	if !ok {
 		return false, false
 	}
-	if p.endpoint == "graphql" || p.method == "GET" {
+	if p.endpoint == "graphql" || readMethods[p.method] {
 		return false, true
 	}
 	segs, repo := apiPath(p.endpoint)
@@ -559,6 +564,9 @@ func restWrite(segs []string, p ghAPI, ctx MatchContext) (bool, bool) {
 	case "dispatches":
 		return true, true
 	case "branches":
+		if len(segs) < 3 {
+			return false, true
+		}
 		for _, s := range segs[2:] {
 			if s == "protection" {
 				return true, true

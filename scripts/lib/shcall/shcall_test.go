@@ -155,3 +155,29 @@ func Test_ExpandPWD(t *testing.T) {
 		}
 	})
 }
+
+func Test_SingleField(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := map[string]bool{
+			`x plain`:     true,
+			`x 'a $b'`:    true,
+			`x "-c=$X"`:   true,
+			`x -c="$X"`:   true,
+			`x -c=$X`:     false,
+			`x "$(y)"z`:   true,
+			`x $(y)`:      false,
+			`x a$((1+2))`: false,
+			`x "a"$B"c"`:  false,
+		}
+		for src, want := range cases {
+			t.Run(src, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, want, SingleField(firstWord(t, src, 1)))
+			})
+		}
+	})
+}
