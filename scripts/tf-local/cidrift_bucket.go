@@ -1,0 +1,208 @@
+package main
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+const (
+	bucketType           = "aws_s3_bucket"
+	bucketPolicyType     = "aws_s3_bucket_policy"
+	bucketEncryptionType = "aws_s3_bucket_server_side_encryption_configuration"
+
+	bucketPolicyAttr     = "policy"
+	bucketEncryptionAttr = "server_side_encryption_configuration"
+)
+
+// bucketKey の Module は、root module では空です。
+type bucketKey struct {
+	Module string
+	Bucket string
+}
+
+// bucketSibling は、refresh した state の、バケットの写しの元になる resource（bucket policy か暗号化の設定）です。
+type bucketSibling struct {
+	Address string
+	Values  map[string]any
+}
+
+// bucketSiblings の Buckets は module と bucket 名ごとのバケットの数、Policy と Encryption は同じ組の写しの元、Broken は
+// bucket 名を読めない写しの元を持つ module です。
+type bucketSiblings struct {
+	Buckets    map[bucketKey]int
+	Policy     map[bucketKey][]bucketSibling
+	Encryption map[bucketKey][]bucketSibling
+	Broken     map[string]bool
+}
+
+// collectBucketSiblings は、refresh した state（plan の prior_state）の管理下のバケットと、その bucket policy と暗号化の設定を集めます。
+func collectBucketSiblings(m driftStateModule) bucketSiblings {
+	out := bucketSiblings{
+		Buckets:    map[bucketKey]int{},
+		Policy:     map[bucketKey][]bucketSibling{},
+		Encryption: map[bucketKey][]bucketSibling{},
+		Broken:     map[string]bool{},
+	}
+	var walk func(m driftStateModule)
+	walk = func(m driftStateModule) {
+		for _, r := range m.Resources {
+			if r.Mode != "managed" {
+				continue
+			}
+			name, _ := r.Values["bucket"].(string)
+			k := bucketKey{Module: m.Address, Bucket: name}
+			switch r.Type {
+			case bucketType:
+				out.Buckets[k]++
+			case bucketPolicyType, bucketEncryptionType:
+				if name == "" || r.Address == "" {
+					out.Broken[m.Address] = true
+
+					continue
+				}
+				s := bucketSibling{Address: r.Address, Values: r.Values}
+				if r.Type == bucketPolicyType {
+					out.Policy[k] = append(out.Policy[k], s)
+				} else {
+					out.Encryption[k] = append(out.Encryption[k], s)
+				}
+			}
+		}
+		for _, c := range m.ChildModules {
+			walk(c)
+		}
+	}
+	walk(m)
+
+	return out
+}
+
+// plannedActions は、plan の resource_changes の address ごとの actions を "+" で繋いだものです。同じ address が2度
+// 現れたら空にする（読み手は空を変更なしと読まない）。
+func plannedActions(changes []plannedChange) map[string]string {
+	out := map[string]string{}
+	seen := map[string]bool{}
+	for _, c := range changes {
+		if seen[c.Address] {
+			out[c.Address] = ""
+
+			continue
+		}
+		seen[c.Address] = true
+		if c.Change != nil {
+			out[c.Address] = strings.Join(c.Change.Actions, "+")
+		}
+	}
+
+	return out
+}
+
+type plannedChange struct {
+	Address string `json:"address"`
+	Change  *struct {
+		Actions []string `json:"actions"`
+	} `json:"change"`
+}
+
+// bucketCopyStale は、update の項目 r（変わった最上位の属性 attrs）が、バケット（aws_s3_bucket）の写しの古さかを返します
+// （ADR-0601 決定12）。変わった属性は policy と server_side_encryption_configuration に限り、それぞれ refresh した値が、
+// 同じ module の同じ bucket 名の写しの元（bucket policy・暗号化の設定）の refresh した値に一致し、その写しの元の plan が
+// 変更なし（no-op。宣言どおり）であることを求める。写しの元が無い・2つ以上在る・読めない、同じ bucket 名のバケットが
+// 2つ以上在る、写しが空なら外さない。bucket 名が前回と違えば、変わった属性に bucket が入るので外さない。
+func bucketCopyStale(r resourceDrift, attrs []string, sib bucketSiblings, planned map[string]string) bool {
+	if r.Mode != "managed" || r.Type != bucketType || len(attrs) == 0 {
+		return false
+	}
+	var after map[string]any
+	if json.Unmarshal(r.Change.After, &after) != nil {
+		return false
+	}
+	name, _ := after["bucket"].(string)
+	k := bucketKey{Module: r.ModuleAddress, Bucket: name}
+	if name == "" || sib.Buckets[k] != 1 || sib.Broken[r.ModuleAddress] {
+		return false
+	}
+	for _, a := range attrs {
+		var group []bucketSibling
+		var match func(copied any, s bucketSibling) bool
+		switch a {
+		case bucketPolicyAttr:
+			group, match = sib.Policy[k], policyCopyMatches
+		case bucketEncryptionAttr:
+			group, match = sib.Encryption[k], encryptionCopyMatches
+		default:
+			return false
+		}
+		if len(group) != 1 || planned[group[0].Address] != "no-op" || !match(after[a], group[0]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// policyCopyMatches は、バケットの policy の写し copied が、bucket policy の本文と JSON の値として一致するかを返します。
+func policyCopyMatches(copied any, s bucketSibling) bool {
+	got, ok := copied.(string)
+	want, okWant := s.Values["policy"].(string)
+	if !ok || !okWant || !retryJSONObject(want) {
+		return false
+	}
+
+	return canonicalJSON(got) == canonicalJSON(want)
+}
+
+// encryptionRuleKeys は、バケットの暗号化の写しの rule が持つ欄です。写しはこの欄だけを持つ。
+var encryptionRuleKeys = []string{"apply_server_side_encryption_by_default", "bucket_key_enabled"}
+
+// encryptionCopyMatches は、バケットの server_side_encryption_configuration の写し copied（要素1つの list の中の rule の
+// list）が、暗号化の設定の rule の集合と一致するかを返します。rule は写しが持つ欄（encryptionRuleKeys）で比べ、写しに
+// それ以外の欄があれば一致としない。
+func encryptionCopyMatches(copied any, s bucketSibling) bool {
+	outer, ok := copied.([]any)
+	if !ok || len(outer) != 1 {
+		return false
+	}
+	conf, ok := outer[0].(map[string]any)
+	if !ok || len(conf) != 1 {
+		return false
+	}
+	got, ok := encryptionRules(conf["rule"], true)
+	want, okWant := encryptionRules(s.Values["rule"], false)
+
+	return ok && okWant && len(got) > 0 && reflect.DeepEqual(got, want)
+}
+
+// encryptionRules は、rule の list を、encryptionRuleKeys の欄だけを持つ正規化した JSON の並び（名前の順）にします。strict なら、
+// その欄の外を持つ rule を読めないとする。
+func encryptionRules(v any, strict bool) ([]string, bool) {
+	rules, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, 0, len(rules))
+	for _, e := range rules {
+		rule, ok := e.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		picked := map[string]any{}
+		for key, val := range rule {
+			if slices.Contains(encryptionRuleKeys, key) {
+				picked[key] = val
+			} else if strict {
+				return nil, false
+			}
+		}
+		b, err := json.Marshal(picked)
+		if err != nil {
+			return nil, false
+		}
+		out = append(out, string(b))
+	}
+	slices.Sort(out)
+
+	return out, true
+}
