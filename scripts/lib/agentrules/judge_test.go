@@ -74,18 +74,21 @@ func Test_judgeOp(t *testing.T) {
 			args      string
 			globalsOK bool
 			want      Verdict
+			unknown   bool
 		}{
 			{name: "Pattern と条件に当たれば判定", args: "push -f", globalsOK: true, want: Deny},
 			{name: "条件に当たらなければ None", args: "push origin x", globalsOK: true, want: None},
-			{name: "条件の語が字面で決まらなければ Unknown", args: "push $R", globalsOK: true, want: Ask},
+			{name: "条件の語が字面で決まらなければ Unknown", args: "push $R", globalsOK: true, want: Ask, unknown: true},
 			{name: "Pattern に当たらなければ None", args: "pull -f", globalsOK: true, want: None},
-			{name: "global option が字面で決まらなければ Unknown", args: "push -f", globalsOK: false, want: Ask},
+			{name: "global option が字面で決まらなければ Unknown", args: "push -f", globalsOK: false, want: Ask, unknown: true},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				a := args(tc.args)
-				assert.Equal(t, tc.want, judgeOp(op, a, a, tc.globalsOK, testCtx))
+				got, unknown := judgeOp(op, a, a, tc.globalsOK, testCtx)
+				assert.Equal(t, tc.want, got)
+				assert.Equal(t, tc.unknown, unknown)
 			})
 		}
 
@@ -93,7 +96,9 @@ func Test_judgeOp(t *testing.T) {
 			t.Parallel()
 			o := Op{ID: "y", Pattern: [][]string{{"git"}, {"rebase"}}, Claude: Deny, Unknown: Deny}
 			a := args("rebase main")
-			assert.Equal(t, Deny, judgeOp(o, a, a, true, testCtx))
+			got, unknown := judgeOp(o, a, a, true, testCtx)
+			assert.Equal(t, Deny, got)
+			assert.False(t, unknown)
 		})
 	})
 }

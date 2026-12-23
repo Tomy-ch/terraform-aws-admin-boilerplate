@@ -6,6 +6,8 @@ type Decision struct {
 	ID      string
 	Reason  string
 	Basis   string
+	// Unknown は、判定が、行に要る語が字面で決まらないときの判定（行の Unknown）であること。
+	Unknown bool
 }
 
 // StrongerDecision は、a と b のうち判定の強い方を返します。同じ強さなら a。
@@ -30,43 +32,43 @@ func Judge(tool string, args []Arg, ctx MatchContext) Decision {
 		if (claude != Deny && claude != Ask) || !contains(op.Pattern[0], tool) {
 			continue
 		}
-		v := judgeOp(op, args, rest, globalsOK, ctx)
+		v, unknown := judgeOp(op, args, rest, globalsOK, ctx)
 		if v == None {
 			continue
 		}
-		best = StrongerDecision(best, Decision{Verdict: v, ID: op.ID, Reason: op.Reason, Basis: op.Basis})
+		best = StrongerDecision(best, Decision{Verdict: v, ID: op.ID, Reason: op.Reason, Basis: op.Basis, Unknown: unknown})
 	}
 
 	return best
 }
 
-// judgeOp は、1つの行の判定（当たらなければ None）を返します。
-func judgeOp(op Op, args, rest []Arg, globalsOK bool, ctx MatchContext) Verdict {
+// judgeOp は、1つの行の判定（当たらなければ None）と、それが行の Unknown かを返します。
+func judgeOp(op Op, args, rest []Arg, globalsOK bool, ctx MatchContext) (Verdict, bool) {
 	if len(op.Pattern) > 1 && !globalsOK {
-		return op.Unknown
+		return op.Unknown, true
 	}
 	for i, alts := range op.Pattern[1:] {
 		if i >= len(rest) {
-			return None
+			return None, false
 		}
 		if !rest[i].Literal {
-			return op.Unknown
+			return op.Unknown, true
 		}
 		if !contains(alts, rest[i].Text) {
-			return None
+			return None, false
 		}
 	}
 	if op.Match == nil {
-		return op.Claude
+		return op.Claude, false
 	}
 	hit, known := op.Match.match(args, ctx)
 	switch {
 	case hit:
-		return op.Claude
+		return op.Claude, false
 	case !known:
-		return op.Unknown
+		return op.Unknown, true
 	default:
-		return None
+		return None, false
 	}
 }
 

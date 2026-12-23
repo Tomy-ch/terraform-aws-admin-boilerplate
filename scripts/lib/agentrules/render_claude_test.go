@@ -277,6 +277,15 @@ type localSettings struct {
 // readLocalSettings は、settings.json を localSettings で読み、知らないキーを誤りにします。
 func readLocalSettings(t *testing.T, s string) localSettings {
 	t.Helper()
+	// encoding/json は struct のキーを大文字と小文字を区別せずに読むので、キーの字面は map で先に照らす。
+	var top map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(s), &top))
+	assert.ElementsMatch(t, []string{"permissions", "hooks"}, keysOf(top))
+	var perms map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(top["permissions"], &perms))
+	for k := range perms {
+		assert.Contains(t, []string{"allow", "ask", "deny"}, k)
+	}
 	var got localSettings
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.DisallowUnknownFields()
@@ -416,4 +425,14 @@ func Test_RenderClaude(t *testing.T) {
 			require.ErrorIs(t, err, ErrTable)
 		})
 	})
+}
+
+// keysOf は、map のキーを返します。
+func keysOf(m map[string]json.RawMessage) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+
+	return out
 }

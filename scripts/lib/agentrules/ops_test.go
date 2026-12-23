@@ -90,11 +90,23 @@ func Test_Validate(t *testing.T) {
 			t.Parallel()
 			decided := map[string]bool{}
 			allowed := map[string]bool{}
+			byID := map[string]Op{}
+			for _, op := range ops {
+				byID[op.ID] = op
+			}
 			for _, fx := range loadFixtures(t) {
-				decided[fx.GuardID] = true
-				if fx.ClaudeStatic == Allow {
-					id, _, _ := strings.Cut(fx.Note, ":")
-					allowed[id] = true
+				// 行の Unknown で決まった件は、その行が当たる例に数えない。
+				if !fx.GuardUnknown {
+					decided[fx.GuardID] = true
+				}
+				id, _, _ := strings.Cut(fx.Note, ":")
+				if op, ok := byID[id]; ok && fx.ClaudeStatic == Allow && normalize(op.Claude) == Allow {
+					// allow の例は、その行の静的な規則だけでも allow になること。
+					own, err := ClaudePermissions(ClaudeInputs{Ops: []Op{op}})
+					require.NoError(t, err)
+					if assert.Equal(t, Allow, ClaudeVerdict(own, fx.Tool, fx.Command), fx.Note) {
+						allowed[id] = true
+					}
 				}
 			}
 			for _, op := range ops {

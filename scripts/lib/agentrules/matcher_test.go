@@ -458,6 +458,7 @@ func Test_ghAPIWrite_match(t *testing.T) {
 			{name: "tag の ref の削除", args: "api -X DELETE repos/o/r/git/refs/tags/v1.0.0", hit: true, known: true},
 			{name: "issue のコメント", args: "api repos/o/r/issues/1/comments -f body=x", hit: false, known: true},
 			{name: "HEAD は読み取り", args: "api -X HEAD repos/o/r/branches", hit: false, known: true},
+			{name: "ruleset への HEAD も読み取り", args: "api -X HEAD repos/o/r/rulesets/1", hit: false, known: true},
 			{name: "OPTIONS は読み取り", args: "api -X OPTIONS repos/o/r/rulesets", hit: false, known: true},
 			{name: "短い branches の path への書き込みで落ちない", args: "api -X POST repos/o/r/branches", hit: false, known: true},
 			{name: "リポジトリの外の path", args: "api -X POST user/repos", hit: false, known: true},
@@ -519,6 +520,8 @@ func Test_graphqlHasMutation(t *testing.T) {
 			{name: "mutations という名前は mutation でない", doc: "query mutations { a }", want: false, ok: true},
 			{name: "閉じていないブロック文字列は読めない", doc: `query { a(q: """x) }`, want: false, ok: false},
 			{name: "閉じていない文字列は読めない", doc: `query { a(q: "x) }`, want: false, ok: false},
+			{name: "ブロック文字列の中の \\\"\"\" は終わりでない", doc: `query { a(q: """left\"""right""") }`, want: false, ok: true},
+			{name: "ブロック文字列の中の \\\"\"\" の後に終わりが無ければ読めない", doc: `query { a(q: """left\"""right) }`, want: false, ok: false},
 			{name: "エスケープを含む文字列", doc: `query { a(q: "x\"mutation") } mutation { b }`, want: true, ok: true},
 			{name: "query の名前が mutation", doc: "query mutation { viewer { login } }", want: false, ok: true},
 			{name: "変数の定義を持つ query の後の mutation", doc: "query A($m: Int) { a(x: $m) } mutation B { b }", want: true, ok: true},
@@ -609,6 +612,31 @@ func Test_restWrite(t *testing.T) {
 				hit, known := restWrite(segs, tc.p, testCtx)
 				assert.Equal(t, tc.hit, hit)
 				assert.Equal(t, tc.known, known)
+			})
+		}
+	})
+}
+
+func Test_blockStringEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			doc  string
+			want int
+		}{
+			{name: "閉じる位置", doc: `ab"""c`, want: 2},
+			{name: "逃がした3つの引用符は閉じない", doc: `a\"""b"""`, want: 6},
+			{name: "閉じなければ -1", doc: `a\"""b`, want: -1},
+			{name: "空", doc: ``, want: -1},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tc.want, blockStringEnd(tc.doc, 0))
 			})
 		}
 	})

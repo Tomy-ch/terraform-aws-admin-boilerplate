@@ -443,6 +443,15 @@ func Test_gitToplevel(t *testing.T) {
 			require.ErrorIs(t, err, errNoToplevel)
 		})
 
+		t.Run("git が作業ツリーの外と答えたのでなければ（設定が壊れた木）errLookup", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", dir).Run())
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[core\n壊れた"), 0o600))
+			_, err := gitToplevel(t.Context(), os.Environ(), dir)
+			require.ErrorIs(t, err, errLookup)
+		})
+
 		t.Run("期限を過ぎているか git を起動できなければ errLookup", func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())

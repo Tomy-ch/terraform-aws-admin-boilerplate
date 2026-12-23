@@ -174,23 +174,16 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			root := soundTree(t)
 			require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
-			before := map[string][]byte{}
-			for _, rel := range []string{agentrules.SettingsFile, agentrules.MakeTargetsFile, ".codex/rules/git.rules"} {
-				b, err := os.ReadFile(filepath.Join(root, rel))
-				require.NoError(t, err)
-				before[rel] = b
-			}
+			before := generatedFiles(t, root)
+			require.Contains(t, before, agentrules.SettingsFile)
+			require.Contains(t, before, ".codex/rules/rtk.rules")
 			writeTree(t, root, map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x\n.PHONY: tag-y ## y\n"})
 			tc.breakDecl(t, filepath.Join(root, ".github", "settings", "branches.json"))
 			var out bytes.Buffer
 
 			require.ErrorIs(t, run([]string{"apply"}, root, &out), tc.want)
 			assert.NotContains(t, out.String(), "✅")
-			for rel, b := range before {
-				got, err := os.ReadFile(filepath.Join(root, rel))
-				require.NoError(t, err)
-				assert.Equal(t, b, got, rel)
-			}
+			assert.Equal(t, before, generatedFiles(t, root))
 		})
 	}
 
@@ -522,4 +515,23 @@ func Test_extraRules(t *testing.T) {
 			require.Error(t, err)
 		})
 	})
+}
+
+// generatedFiles は、木の settings.json と .codex/rules の下のすべてのファイルの、path から中身への map を返します。
+func generatedFiles(t *testing.T, root string) map[string][]byte {
+	t.Helper()
+	out := map[string][]byte{}
+	b, err := os.ReadFile(filepath.Join(root, agentrules.SettingsFile))
+	require.NoError(t, err)
+	out[agentrules.SettingsFile] = b
+	entries, err := os.ReadDir(filepath.Join(root, ".codex", "rules"))
+	require.NoError(t, err)
+	for _, e := range entries {
+		rel := ".codex/rules/" + e.Name()
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		require.NoError(t, err)
+		out[rel] = b
+	}
+
+	return out
 }

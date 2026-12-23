@@ -303,6 +303,9 @@ func (s3Upload) match(args []Arg, _ MatchContext) (bool, bool) {
 		return false, ok
 	}
 	valued := func(name string) bool { return s3Valued[name] || globalOptions["aws"].valued[name] }
+	if len(rest) > 2 && rest[2].Literal && rest[2].Text == "help" {
+		return false, true
+	}
 	var positional []Arg
 	for i := 2; i < len(rest); i++ {
 		a := rest[i]
@@ -312,6 +315,9 @@ func (s3Upload) match(args []Arg, _ MatchContext) (bool, bool) {
 				return false, false
 			}
 		case a.Literal && valued(a.Text):
+			if i+1 >= len(rest) || !rest[i+1].Literal && !rest[i+1].Single {
+				return false, false
+			}
 			i++
 		case a.Literal && strings.HasPrefix(a.Text, "-") && a.Text != "-":
 		default:

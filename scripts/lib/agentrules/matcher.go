@@ -637,11 +637,11 @@ func graphqlHasMutation(doc string) (mutation, ok bool) {
 				i++
 			}
 		case strings.HasPrefix(doc[i:], `"""`):
-			end := strings.Index(doc[i+3:], `"""`)
+			end := blockStringEnd(doc, i+3)
 			if end < 0 {
 				return false, false
 			}
-			i += end + 5
+			i = end + 2
 		case c == '"':
 			for i++; i < len(doc) && doc[i] != '"'; i++ {
 				if doc[i] == '\\' {
@@ -673,6 +673,21 @@ func graphqlHasMutation(doc string) (mutation, ok bool) {
 	}
 
 	return false, true
+}
+
+// blockStringEnd は、doc の from から、ブロック文字列を閉じる `"""` の始まりの位置を返します。`\"""` は閉じない。
+// 無ければ -1。
+func blockStringEnd(doc string, from int) int {
+	for i := from; i+3 <= len(doc); i++ {
+		switch {
+		case strings.HasPrefix(doc[i:], `\"""`):
+			i += 3
+		case strings.HasPrefix(doc[i:], `"""`):
+			return i
+		}
+	}
+
+	return -1
 }
 
 // isNameStart は、c が GraphQL の名前の先頭に置ける文字かを返します。

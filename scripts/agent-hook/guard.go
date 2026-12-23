@@ -264,10 +264,16 @@ func cwdMap(f *syntax.File, cwd string) map[int]string {
 
 			return d, d
 		case *syntax.CaseClause:
+			// `;&`・`;;&` で続く節へ進む case は、どの節がどのディレクトリで走るかを追わず、続く節と case の後ろを
+			// 決まらないとする。
 			inner(x.Word, dir)
 			d := dir
+			start := dir
 			for _, item := range x.Items {
-				d = merge(d, branch(item.Stmts, dir))
+				d = merge(d, branch(item.Stmts, start))
+				if item.Op != syntax.Break {
+					start, d = "", ""
+				}
 			}
 
 			return d, d
@@ -349,7 +355,7 @@ func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentr
 			}
 			if probe, _ := shcall.ExpandPWD(c.Nodes[i], "\x00"); strings.Contains(probe, "\x00") {
 				if cwd == "" {
-					ws[i] = word{prefix: strings.SplitN(probe, "\x00", 2)[0]}
+					ws[i] = word{prefix: strings.SplitN(probe, "\x00", 2)[0], single: shcall.SingleField(c.Nodes[i])}
 
 					continue
 				}

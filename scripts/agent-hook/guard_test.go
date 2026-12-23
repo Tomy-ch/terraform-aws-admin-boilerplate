@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/agentrules"
+	"terraform-aws-boilerplate/scripts/lib/makedecl"
 )
 
 // fixtureDir は、宣言から独立した期待（scripts/lib/agentrules の fixture）の置き場。
@@ -29,7 +30,9 @@ type fixture struct {
 	Static   agentrules.Verdict `json:"claude_static"`
 	NoGuard  agentrules.Verdict `json:"no_guard"`
 	GuardID  string             `json:"guard_id"`
-	Trees    []string           `json:"trees"`
+	// GuardUnknown は、判定が行の Unknown（要る語が字面で決まらない）から来ること。
+	GuardUnknown bool     `json:"guard_unknown"`
+	Trees        []string `json:"trees"`
 }
 
 func loadFixtures(t *testing.T) []fixture {
@@ -133,12 +136,28 @@ func Test_guard_decide(t *testing.T) {
 					only[tr] = true
 				}
 				root := buildSomeTrees(t, only)
+				assertTreeShapes(t, root, fx)
 				cwd := filepath.Join(root, filepath.FromSlash(fx.Cwd))
 				got := treeGuard(root, cwd).decide(fx.Command, cwd)
 				assert.Equal(t, fx.Guard, got.Verdict, "%s: %s（%s）", fx.Note, fx.Command, got.ID)
 				assert.Equal(t, fx.GuardID, got.ID, "%s: %s", fx.Note, fx.Command)
+				assert.Equal(t, fx.GuardUnknown, got.Unknown, "%s: guard_unknown: %s", fx.Note, fx.Command)
 				assert.Equal(t, fx.Combined, agentrules.Stronger(fx.Static, got.Verdict), fx.Note)
 				assert.Equal(t, fx.Static, fx.NoGuard, fx.Note)
+			}
+		})
+
+		t.Run("起動の判定が panic すれば、その起動だけを guard.internal にし、ほかの起動の deny と ID を保つ", func(t *testing.T) {
+			t.Parallel()
+			root := buildTrees(t)
+			cwd := filepath.Join(root, "S")
+			g := treeGuard(root, cwd)
+			g.toplevel = func(string) (string, error) { panic("木の問い合わせ") }
+			assert.Equal(t, "guard.internal", g.decide("git -C ../T push origin x", cwd).ID)
+			for _, cmd := range []string{"git -C ../T push origin x; git rebase main", "git rebase main; git -C ../T push origin x"} {
+				got := g.decide(cmd, cwd)
+				assert.Equal(t, agentrules.Deny, got.Verdict, cmd)
+				assert.Equal(t, "git.rebase", got.ID, cmd)
 			}
 		})
 
@@ -153,4 +172,23 @@ func Test_guard_decide(t *testing.T) {
 			assert.Equal(t, decMakeUnmask, got)
 		})
 	})
+}
+
+// assertTreeShapes は、件が挙げた B と E の木が在り、判定とは別に、B は宣言の形が読めない木、E は Makefile の無い木で
+// あることを確かめます（trees の漏れで、木が無いことによる同じ判定に置き換わらないように）。
+func assertTreeShapes(t *testing.T, root string, fx fixture) {
+	t.Helper()
+	for _, tr := range fx.Trees {
+		dir := filepath.Join(root, tr)
+		switch tr {
+		case "B":
+			require.DirExists(t, dir, fx.Note)
+			require.FileExists(t, filepath.Join(dir, "Makefile"), fx.Note)
+			_, err := makedecl.Read(dir)
+			require.ErrorIs(t, err, makedecl.ErrShape, fx.Note)
+		case "E":
+			require.DirExists(t, dir, fx.Note)
+			require.NoFileExists(t, filepath.Join(dir, "Makefile"), fx.Note)
+		}
+	}
 }

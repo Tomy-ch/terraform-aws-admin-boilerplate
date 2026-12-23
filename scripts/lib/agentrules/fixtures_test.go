@@ -31,6 +31,8 @@ type fixture struct {
 	NoGuard      Verdict  `json:"no_guard"`
 	// GuardID は、guard が deny か ask を返す件で、その判定を決める行の ID（make と読めない入力は guard の決まった ID）。
 	GuardID string `json:"guard_id"`
+	// GuardUnknown は、判定が行の Unknown（要る語が字面で決まらない）から来ること。
+	GuardUnknown bool `json:"guard_unknown"`
 }
 
 // codexAfter は、生成した rules での期待。codex_after の無い件は codex_now と同じ。
@@ -196,7 +198,13 @@ func checkFixture(t *testing.T, fx fixture) {
 	for _, tr := range fx.Trees {
 		require.True(t, trees[tr], "%s: 知らない木 %q", fx.Note, tr)
 	}
+	for _, tr := range []string{"T", "B", "E"} {
+		if strings.Contains(fx.Command, "../"+tr) {
+			require.True(t, contains(fx.Trees, tr), "%s: コマンドが指す木 %s が trees に無い", fx.Note, tr)
+		}
+	}
 	cwdTree, _, _ := strings.Cut(fx.Cwd, "/")
 	require.True(t, cwdTree == "S" || contains(fx.Trees, cwdTree), "%s: cwd の木 %q が trees に無い", fx.Note, cwdTree)
 	require.Equal(t, fx.GuardID != "", fx.Guard == Deny || fx.Guard == Ask, "%s: guard_id は guard が deny か ask の件だけが持つ", fx.Note)
+	require.False(t, fx.GuardUnknown && fx.GuardID == "", "%s: guard_unknown は guard_id を持つ件だけが持つ", fx.Note)
 }

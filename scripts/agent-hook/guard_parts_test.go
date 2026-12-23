@@ -116,6 +116,14 @@ func Test_guard_calls(t *testing.T) {
 			assert.Equal(t, decDeadline, g.calls(calls, cwdMap(file, g.cwd), 0))
 		})
 
+		t.Run("cwd が決まらなくても、二重引用の $PWD の語は1語のまま（値だけが決まらない）", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			calls, file, ok := parseShell(`cd "$X"; terraform init -backend-config="$PWD/config"`)
+			require.True(t, ok)
+			assert.Equal(t, agentrules.None, g.calls(calls, cwdMap(file, g.cwd), 0).Verdict)
+		})
+
 		t.Run("$PWD は起動の走るディレクトリで解き、決まらなければ字面で決まらない語にする", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)
@@ -614,6 +622,9 @@ func Test_cwdMap(t *testing.T) {
 			{name: "分岐の中で cd しなければ後ろはそのまま", src: "if t; then u; else v; fi; x", want: []string{"/w", "/w", "/w", "/w"}},
 			{name: "繰り返しの中の cd", src: "for i in 1; do cd a; done; x", want: []string{"/w", ""}},
 			{name: "case の中の cd", src: "case x in y) cd a;; esac; x", want: []string{"/w", ""}},
+			{name: ";; で終わる節は、ほかの節へ cd を渡さない", src: "case x in x) cd a ;; y) z ;; esac", want: []string{"/w", "/w"}},
+			{name: ";& で次の節へ落ちる case の後ろの節は決まらない", src: "case x in x) cd a ;& y) z ;; esac", want: []string{"/w", ""}},
+			{name: ";;& で次の節を試す case の後ろの節は決まらない", src: "case x in x) u ;;& y) z ;; esac; w", want: []string{"/w", "", ""}},
 			{name: "while の条件の中の cd は繰り返しで先が変わるので決まらない", src: "while cd a; do u; done; x", want: []string{"/w", "", ""}},
 			{name: "コマンド置換の中の cd は外へ及ばない", src: "echo $(cd a && x); y", want: []string{"/w", "/w", "/w/a", "/w"}},
 			{name: "関数の本文の cd は外へ及ばない", src: "f() { cd a; }; x", want: []string{"/w", "/w"}},

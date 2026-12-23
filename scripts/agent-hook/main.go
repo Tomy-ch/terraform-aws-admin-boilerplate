@@ -298,7 +298,8 @@ func newGitLookup(ctx context.Context) func(dir string) (string, error) {
 }
 
 // gitToplevel は、dir の git の作業ツリーの直下を返します。git は environ（外側のリポジトリから切り離した env）と ctx の
-// 期限で起動する。
+// 期限で起動する。git が作業ツリーの外と答えたとき（終了値 128 と not a git repository）だけ errNoToplevel、ほかの失敗は
+// errLookup。
 func gitToplevel(ctx context.Context, environ []string, dir string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel")
 	cmd.Dir = dir
@@ -308,7 +309,7 @@ func gitToplevel(ctx context.Context, environ []string, dir string) (string, err
 	switch {
 	case ctx.Err() != nil:
 		return "", errLookup
-	case xerrors.As(err, &exit):
+	case xerrors.As(err, &exit) && exit.ExitCode() == 128 && strings.Contains(string(exit.Stderr), "not a git repository"):
 		return "", errNoToplevel
 	case err != nil:
 		return "", errLookup

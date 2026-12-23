@@ -163,20 +163,52 @@ func Test_SingleField(t *testing.T) {
 		t.Parallel()
 
 		cases := map[string]bool{
-			`x plain`:     true,
-			`x 'a $b'`:    true,
-			`x "-c=$X"`:   true,
-			`x -c="$X"`:   true,
-			`x -c=$X`:     false,
-			`x "$(y)"z`:   true,
-			`x $(y)`:      false,
-			`x a$((1+2))`: false,
-			`x "a"$B"c"`:  false,
+			`x plain`:       true,
+			`x 'a $b'`:      true,
+			`x "-c=$X"`:     true,
+			`x -c="$X"`:     true,
+			`x -c=$X`:       false,
+			`x "$(y)"z`:     true,
+			`x $(y)`:        false,
+			`x a$((1+2))`:   false,
+			`x "a"$B"c"`:    false,
+			`x -c="$@"`:     false,
+			`x "${arr[@]}"`: false,
+			`x "${arr[*]}"`: false,
+			`x "$*"`:        false,
+			`x "${a[0]}"`:   true,
 		}
 		for src, want := range cases {
 			t.Run(src, func(t *testing.T) {
 				t.Parallel()
 				assert.Equal(t, want, SingleField(firstWord(t, src, 1)))
+			})
+		}
+	})
+}
+
+func Test_allElements(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := map[string]bool{
+			`x "$@"`:      true,
+			`x "$*"`:      true,
+			`x "${a[@]}"`: true,
+			`x "${a[*]}"`: true,
+			`x "${!p@}"`:  true,
+			`x "${a[0]}"`: false,
+			`x "$X"`:      false,
+			`x "${X:-y}"`: false,
+		}
+		for src, want := range cases {
+			t.Run(src, func(t *testing.T) {
+				t.Parallel()
+				w := firstWord(t, src, 1)
+				pe := w.Parts[0].(*syntax.DblQuoted).Parts[0].(*syntax.ParamExp)
+				assert.Equal(t, want, allElements(pe))
 			})
 		}
 	})

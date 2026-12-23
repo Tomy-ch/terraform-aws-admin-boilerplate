@@ -183,15 +183,41 @@ func WordParam(w *syntax.Word) string {
 }
 
 // SingleField は、語が展開の後も1つの語に留まることが構文から決まるかを返します。引用の外の展開（変数・コマンド置換・
-// 算術）は語に分かれうるので false。
+// 算術）と、二重引用の中の全要素の展開は false。
 func SingleField(w *syntax.Word) bool {
 	for _, p := range w.Parts {
-		switch p.(type) {
-		case *syntax.Lit, *syntax.SglQuoted, *syntax.DblQuoted:
+		switch x := p.(type) {
+		case *syntax.Lit, *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			for _, q := range x.Parts {
+				if pe, ok := q.(*syntax.ParamExp); ok && allElements(pe) {
+					return false
+				}
+			}
 		default:
 			return false
 		}
 	}
 
 	return true
+}
+
+// allElements は、展開が位置引数か配列の全要素（`$@`・`$*`・`${a[@]}`・`${a[*]}`・`${!p@}`）かを返します。二重引用の中でも
+// 語に分かれうるものと、つないだ1語になるものがあるが、どちらも1語とは数えない。
+func allElements(pe *syntax.ParamExp) bool {
+	if pe.Param != nil && (pe.Param.Value == "@" || pe.Param.Value == "*") {
+		return true
+	}
+	if pe.Names != 0 {
+		return true
+	}
+	if pe.Index != nil {
+		if w, ok := pe.Index.(*syntax.Word); ok {
+			if v, lit := WordLiteral(w); lit && (v == "@" || v == "*") {
+				return true
+			}
+		}
+	}
+
+	return false
 }
