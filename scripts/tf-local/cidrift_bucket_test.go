@@ -148,6 +148,11 @@ func Test_driftItems_バケットの写し(t *testing.T) {
 				bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", `[{"apply_server_side_encryption_by_default":"x","bucket_key_enabled":"x"}]`)),
 			left("server_side_encryption_configuration"),
 		},
+		"先頭の rule が正しくても、写しと兄弟の2つ目の rule が同じ壊れた形": {
+			bucketDriftPlan(bucketDrift(bucketState("b", newPolicy, oldSSE), bucketState("b", newPolicy, `[{"rule":[{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"arn:k2","sse_algorithm":"aws:kms"}],"bucket_key_enabled":true},{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"arn:k2","sse_algorithm":1}],"bucket_key_enabled":true}]}]`)), noops,
+				bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", `[{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"arn:k2","sse_algorithm":"aws:kms"}],"bucket_key_enabled":true},{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"arn:k2","sse_algorithm":1}],"bucket_key_enabled":true}]`)),
+			left("server_side_encryption_configuration"),
+		},
 		"写しと兄弟の rule が bucket_key_enabled だけを持つ": {
 			bucketDriftPlan(bucketDrift(bucketState("b", newPolicy, oldSSE), bucketState("b", newPolicy, `[{"rule":[{"bucket_key_enabled":true}]}]`)), noops,
 				bucketRes("b")+","+policySib(sbPolicy, "b", sibPolicy)+","+encryptSib(sbEncrypt, "b", `[{"bucket_key_enabled":true}]`)),
@@ -439,6 +444,34 @@ func Test_encryptionRules(t *testing.T) {
 			t.Parallel()
 			_, ok := encryptionRules(parse(t, c.raw), c.strict)
 			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_encryptionRuleValid(t *testing.T) {
+	t.Parallel()
+
+	parse := func(t *testing.T, raw string) map[string]any {
+		t.Helper()
+		var v map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &v))
+		return v
+	}
+
+	t.Run("鍵と方式だけを持つ要素1つの list と真偽値なら真", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, encryptionRuleValid(parse(t, `{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"a","sse_algorithm":"aws:kms"}],"bucket_key_enabled":false}`)))
+	})
+
+	for name, raw := range map[string]string{
+		"sse_algorithm が数値":         `{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"a","sse_algorithm":1}],"bucket_key_enabled":true}`,
+		"sse_algorithm が欠ける":        `{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"a","x":"aws:kms"}],"bucket_key_enabled":true}`,
+		"kms_master_key_id が欠ける":    `{"apply_server_side_encryption_by_default":[{"sse_algorithm":"aws:kms","x":"a"}],"bucket_key_enabled":true}`,
+		"bucket_key_enabled が null": `{"apply_server_side_encryption_by_default":[{"kms_master_key_id":"a","sse_algorithm":"aws:kms"}],"bucket_key_enabled":null}`,
+	} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, encryptionRuleValid(parse(t, raw)))
 		})
 	}
 }
