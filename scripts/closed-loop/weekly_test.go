@@ -170,6 +170,13 @@ func Test_fold(t *testing.T) {
 			{name: uncategorized, total: 1},
 		}, rows)
 	})
+	t.Run("同じ未知の分類の再発は、足し合わせた後も数える", func(t *testing.T) {
+		t.Parallel()
+		issues := parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/a"), issueJSON(2, 1, -1, "feedback", "feedback/a"))
+		rows := fold(aggregate(issues, t0.AddDate(0, 0, 20)), weeklyConfig)
+		require.Len(t, rows, 1)
+		assert.Equal(t, categoryRow{name: unknownCategory, open: 1, total: 2, measured: 1, recurred: 1}, rows[0])
+	})
 	t.Run("別の未知の分類どうしを再発と数えない", func(t *testing.T) {
 		t.Parallel()
 		issues := parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/a"), issueJSON(2, 1, -1, "feedback", "feedback/b"))

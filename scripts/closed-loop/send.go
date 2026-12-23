@@ -211,7 +211,7 @@ func (sd sender) one(id string) error {
 		return err
 	}
 	if sd.idx[id].State == stateSending {
-		n, err := findIssue(sd.run, sd.repo, id, w.Closed)
+		n, err := findIssue(sd.run, sd.repo, id)
 		if err != nil {
 			return err
 		}
@@ -220,7 +220,12 @@ func (sd sender) one(id string) error {
 		}
 	}
 	s := summarize(w, sd.cfg)
-	switch decide(s, sd.st.Now().Sub(time.UnixMilli(w.Closed))) {
+	v := decide(s, sd.st.Now().Sub(time.UnixMilli(w.Closed)))
+	if v != sendIt && sd.idx[id].State == stateSending {
+		// 一度送ると決めて作れなかった窓は、transcript が読めなくなっても empty にせず、送れるまで持ち越す。
+		return nil
+	}
+	switch v {
 	case recordEmpty:
 		return sd.record(id, indexEntry{State: stateEmpty})
 	case retryLater:
@@ -278,13 +283,13 @@ func existingLabels(run runFunc, repo string, cfg closedloop.Config) []string {
 // marker は、窓 id の Issue の本文の先頭の識別行です。
 func marker(id string) string { return "<!-- closed-loop window=" + id + " -->" }
 
-// findIssue は、窓が閉じた時刻より後に更新された送り先の Issue をすべて読み、本文に窓 id の識別行をちょうど1行として
-// 持つものの番号を返します。窓の Issue は窓が閉じた後に作るので、この範囲に必ず入る。label には頼らない（人が外せる）。
-// 読み切れないか、一致した Issue の番号が無ければ、作ったかを確かめられないので errUnknown です。
-func findIssue(run runFunc, repo, id string, closedMs int64) (int, error) {
-	since := time.UnixMilli(closedMs).UTC().Format(time.RFC3339)
-	path := "repos/" + repo + "/issues?state=all&per_page=100&since=" + url.QueryEscape(since)
-	out, err := run(nil, "gh", "api", "--hostname", ghHost, "--paginate", path, "--jq", ".[] | {number, body}")
+// findIssue は、送り先の Issue（Pull Request を除く）を頁の終わりまで読み、本文に窓 id の識別行をちょうど1行として持つ
+// ものの番号を返します。手元の時計と GitHub の時刻のずれで取りこぼさないよう、時刻で絞らない。label にも頼らない（人が
+// 外せる）。読み切れないか、番号の無い項目があれば、作ったかを確かめられないので errUnknown です。
+func findIssue(run runFunc, repo, id string) (int, error) {
+	path := "repos/" + repo + "/issues?state=all&per_page=100"
+	out, err := run(nil, "gh", "api", "--hostname", ghHost, "--paginate", path,
+		"--jq", ".[] | select(.pull_request == null) | {number, body}")
 	if err != nil {
 		return 0, xerrors.Wrapf(errUnknown, "%s: 送り先の Issue を読めません", id)
 	}
@@ -298,20 +303,16 @@ func findIssue(run runFunc, repo, id string, closedMs int64) (int, error) {
 		if err == io.EOF {
 			return 0, nil
 		}
-		if err != nil || i == nil {
+		if err != nil || i == nil || i.Number < 1 {
 			return 0, xerrors.Wrapf(errUnknown, "%s: 送り先の Issue を解釈できません", id)
 		}
 		if i.Body == nil {
 			continue
 		}
 		lines := strings.Split(strings.ReplaceAll(*i.Body, "\r\n", "\n"), "\n")
-		if !slices.Contains(lines, marker(id)) {
-			continue
+		if slices.Contains(lines, marker(id)) {
+			return i.Number, nil
 		}
-		if i.Number < 1 {
-			return 0, xerrors.Wrapf(errUnknown, "%s: 見つけた Issue の番号がありません", id)
-		}
-		return i.Number, nil
 	}
 }
 

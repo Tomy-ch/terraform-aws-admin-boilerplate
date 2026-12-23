@@ -215,13 +215,13 @@ func Test_send(t *testing.T) {
 		assert.Equal(t, indexEntry{State: stateSent, Issue: 77}, indexOf(t, st)[id])
 		for _, c := range f.calls {
 			if c[0] == "gh" && c[1] == "api" && slices.Contains(c, "--paginate") {
-				assert.True(t, strings.HasPrefix(c[5], "repos/someone/downstream/issues?state=all&"), "閉じた Issue も探す")
+				assert.Equal(t, "repos/someone/downstream/issues?state=all&per_page=100", c[5], "閉じた Issue も探す")
 			}
 		}
 	})
 	t.Run("Issue の応答が null か番号の無い一致なら、作ったかを確かめられないので作り直さない", func(t *testing.T) {
 		t.Parallel()
-		for _, recent := range []string{"null\n", `{"body":"<!-- closed-loop window=ID -->"}` + "\n"} {
+		for _, recent := range []string{"null\n", `{"number":null,"body":null}` + "\n", `{"body":"<!-- closed-loop window=ID -->"}` + "\n"} {
 			st := newRepo(t)
 			closedWindow(t, st, "s1", workTranscript(t))
 			ws, err := st.Windows()
@@ -422,6 +422,27 @@ func Test_sender_one(t *testing.T) {
 		assert.Equal(t, indexEntry{State: stateSent, Issue: 9}, indexOf(t, st)[id])
 		assert.Empty(t, f.creates())
 	})
+	t.Run("作れなかった sending の窓は、7日が過ぎて transcript を読めなくても empty にせず持ち越す", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup", Transcript: filepath.Join(t.TempDir(), "none.jsonl")}
+		at := st
+		at.Now = func() time.Time { return t0 }
+		require.NoError(t, at.OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, at.OnEvent(ev, false))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		id := ws[0].ID
+		late := st
+		late.Now = func() time.Time { return t0.Add(8 * 24 * time.Hour) }
+		f := newFake()
+		sd := newSender(t, late, f)
+		sd.idx[id] = indexEntry{State: stateSending}
+		require.NoError(t, sd.one(id))
+		assert.Equal(t, map[string]indexEntry{id: {State: stateSending}}, sd.idx)
+		assert.Empty(t, f.creates())
+	})
 	t.Run("開いている窓は送らない", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
@@ -483,8 +504,7 @@ func Test_marker(t *testing.T) {
 func Test_findIssue(t *testing.T) {
 	t.Parallel()
 	id := "w20261223T101500Z-a1b2c3d4"
-	closed := t0.Add(time.Hour).UnixMilli()
-	t.Run("窓が閉じた後に更新された Issue をすべて読み、識別行がちょうど1行として在るものを見つける", func(t *testing.T) {
+	t.Run("Pull Request を除いた Issue を時刻で絞らずに頁の終わりまで読み、識別行がちょうど1行として在るものを見つける", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.issues = []map[string]any{
@@ -492,30 +512,31 @@ func Test_findIssue(t *testing.T) {
 			{"number": 3, "body": "x " + marker(id)},
 			{"number": 5, "body": "a\r\n" + marker(id) + "\r\nb"},
 		}
-		n, err := findIssue(f.run, "a/b", id, closed)
+		n, err := findIssue(f.run, "a/b", id)
 		require.NoError(t, err)
-		assert.Equal(t, 5, n, "CRLF の本文でも一致する")
-		c := f.calls[0]
-		assert.Equal(t, []string{"gh", "api", "--hostname", "github.com", "--paginate"}, c[:5], "label に頼らず、頁を最後まで読む")
-		assert.Equal(t, "repos/a/b/issues?state=all&per_page=100&since=2026-12-23T11%3A00%3A00Z", c[5])
+		assert.Equal(t, 5, n, "本文の無い項目は読み飛ばし、CRLF の本文でも一致する")
+		assert.Equal(t, []string{
+			"gh", "api", "--hostname", "github.com", "--paginate", "repos/a/b/issues?state=all&per_page=100",
+			"--jq", ".[] | select(.pull_request == null) | {number, body}",
+		}, f.calls[0])
 	})
 	t.Run("見つからなければ 0", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.issues = []map[string]any{{"number": 1, "body": "other"}}
-		n, err := findIssue(f.run, "a/b", id, closed)
+		n, err := findIssue(f.run, "a/b", id)
 		require.NoError(t, err)
 		assert.Zero(t, n)
 	})
-	t.Run("読めない・解釈できない・null の要素・番号の無い一致は errUnknown", func(t *testing.T) {
+	t.Run("読めない・解釈できない・null・番号の無い項目は errUnknown", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.recentErr = true
-		_, err := findIssue(f.run, "a/b", id, closed)
+		_, err := findIssue(f.run, "a/b", id)
 		require.ErrorIs(t, err, errUnknown)
-		for _, body := range []string{"{", "null\n", `{"body":"` + marker(id) + `"}` + "\n"} {
+		for _, body := range []string{"{", "null\n", `{"number":null,"body":null}` + "\n", `{"body":"` + marker(id) + `"}` + "\n"} {
 			bad := func([]byte, string, ...string) ([]byte, error) { return []byte(body), nil }
-			_, err = findIssue(bad, "a/b", id, closed)
+			_, err = findIssue(bad, "a/b", id)
 			require.ErrorIs(t, err, errUnknown, body)
 		}
 	})
