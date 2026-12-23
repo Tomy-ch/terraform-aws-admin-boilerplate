@@ -29,9 +29,22 @@ const (
 var (
 	errActions = xerrors.New("composite action の定義を読めません")
 
-	// hashFilesNonEmpty は、送る step の if: に置ける、SARIF のファイルが在ることの条件。
-	hashFilesNonEmpty = regexp.MustCompile(`^hashFiles\('[^'()]+'\)\s*!=\s*''$`)
+	// hashFilesNonEmpty は、送る step の if: に置ける、SARIF のファイルが在ることの条件。1つ目の部分一致がファイルのパス。
+	hashFilesNonEmpty = regexp.MustCompile(`^hashFiles\('([^'()]+)'\)\s*!=\s*''$`)
 )
+
+// actionSet は、リポジトリの中の composite action の定義（[readUploadActions]）。uploads は upload-sarif を直接か入れ子で使う
+// ものの [localActionKey] の集合、defs はすべての定義。
+type actionSet struct {
+	uploads map[string]bool
+	defs    map[string]compositeAction
+}
+
+// compositeAction は、composite action の定義1つ。file は定義のファイル、steps は runs.steps の要素。
+type compositeAction struct {
+	file  string
+	steps []*yaml.Node
+}
 
 // uploadSite は、SARIF を送る step 1つ。step は upload-sarif を直接使うか、それを（入れ子を含めて）使う composite action を
 // 使う。
@@ -41,11 +54,12 @@ type uploadSite struct {
 }
 
 // scanFindings は、SARIF を送る step を持つ workflow ごとに、既定ブランチ（線のどれか）の code scanning が線への push の
-// たびに更新されることを検査します。uploadActions は、送る composite action の [localActionKey] の集合（[readUploadActions]）。
+// たびに更新されることを検査します。actions は composite action の定義（[readUploadActions]）。
 //
 // 自身の push が線を path で絞らずに含むか（[pushCoversLines]）、push が線を含む line-verify.yaml の job に呼ばれなければ
 // ならない。呼ばれるなら、呼ぶ job と送る job の実効の permissions が `security-events: write` を持ち、送る step とそれを持つ
-// job の if: が [uploadIfAllowed] の形であること —— 呼ばれた run の github は呼び手の push のもので、どれかを欠くと、線の
+// job の if: と、送る composite action の中で送信へ至る step の if: が [uploadIfAllowed] の形で、hashFiles が送るファイルを
+// 名指すこと（[sarifMismatch]）—— 呼ばれた run の github は呼び手の push のもので、どれかを欠くと、線の
 // 検証の run は送らないまま成功する。line-verify.yaml が呼ぶ workflow の中の job が、送る reusable workflow を入れ子で呼ぶ
 // 形も違反にする（入れ子の送信の権限と条件はここで辿らない）。
 //
@@ -53,7 +67,7 @@ type uploadSite struct {
 // 届くかも検査しない。その job の if: は schedule と既定ブランチをイベントと ref で正当に見ており、形で判定できない。
 // upload-sarif を内側で使う、リポジトリの外の action も見分けられない。line-verify.yaml が読めなければ、ほかの検査が違反と
 // して返すので何もしない。
-func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byName map[string]wfDoc, failed map[string]bool, uploadActions map[string]bool) []lintreport.Finding {
+func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byName map[string]wfDoc, failed map[string]bool, actions actionSet) []lintreport.Finding {
 	if failed[lineVerifyFile] {
 		return nil
 	}
@@ -71,7 +85,7 @@ func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byNa
 
 	sites := map[string][]uploadSite{}
 	for _, d := range docs {
-		if s := uploadSites(d, uploadActions); len(s) > 0 {
+		if s := uploadSites(d, actions.uploads); len(s) > 0 {
 			sites[filepath.Base(d.file)] = s
 		}
 	}
@@ -123,6 +137,14 @@ func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byNa
 		for _, site := range s {
 			if k, v := lookup(site.step, "if"); k != nil && !uploadIfAllowed(v) {
 				add(d.file, k.Line, "job `%s` の SARIF を送る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", site.job.id, harden.Guard, lineVerifyFile)
+			}
+			if line, got, want, bad := sarifMismatch(site.step); bad {
+				add(d.file, line, "job `%s` の SARIF を送る step の if: の hashFiles('%s') が、送るファイル（with.sarif_file: %s）と違います。送らないまま成功しえます", site.job.id, got, want)
+			}
+			if _, u := lookup(site.step, "uses"); u != nil {
+				if key, ok := localActionKey(u.Value); ok {
+					uploadPathFindings(key, actions, map[string]bool{}, add)
+				}
 			}
 			if seen[site.job.id] {
 				continue
@@ -226,6 +248,52 @@ func uploadIfAllowed(v *yaml.Node) bool {
 	return true
 }
 
+// sarifMismatch は、upload-sarif の step の with.sarif_file が式を含まない値なら、if: の hashFiles('<path>') != ” の項の
+// パスがそれと同じかを見ます。違えば、if: の行、項のパス、sarif_file を返し、bad を真にする。パスは path.Clean で比べる。
+func sarifMismatch(step *yaml.Node) (line int, got, want string, bad bool) {
+	k, v := lookup(step, "if")
+	if k == nil || v.Kind != yaml.ScalarNode {
+		return 0, "", "", false
+	}
+	_, with := lookup(step, "with")
+	_, f := lookup(with, "sarif_file")
+	if f == nil || f.Kind != yaml.ScalarNode || strings.Contains(f.Value, "${{") {
+		return 0, "", "", false
+	}
+	for _, part := range strings.Split(unwrapExpr(v.Value), "&&") {
+		if m := hashFilesNonEmpty.FindStringSubmatch(strings.TrimSpace(part)); m != nil && path.Clean(m[1]) != path.Clean(f.Value) {
+			return k.Line, m[1], f.Value, true
+		}
+	}
+	return 0, "", "", false
+}
+
+// uploadPathFindings は、composite action key の step のうち送信へ至るもの（upload-sarif を直接使うか、送る composite action を
+// 使う step）の if: に [uploadIfAllowed] を、upload-sarif の step に [sarifMismatch] を課し、送る composite action の中を辿ります。
+// 違反は定義のファイルと行で add へ渡す。seen は辿った action で、循環を2度辿らない。
+func uploadPathFindings(key string, actions actionSet, seen map[string]bool, add func(file string, line int, format string, args ...any)) {
+	if seen[key] {
+		return
+	}
+	seen[key] = true
+	def := actions.defs[key]
+	for _, st := range def.steps {
+		_, u := lookup(st, "uses")
+		if u == nil || u.Kind != yaml.ScalarNode || !uploadsVia(u.Value, actions.uploads) {
+			continue
+		}
+		if k, v := lookup(st, "if"); k != nil && !uploadIfAllowed(v) {
+			add(def.file, k.Line, "composite action `%s` の、SARIF の送信へ至る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", key, harden.Guard, lineVerifyFile)
+		}
+		if line, got, want, bad := sarifMismatch(st); bad {
+			add(def.file, line, "composite action `%s` の SARIF を送る step の if: の hashFiles('%s') が、送るファイル（with.sarif_file: %s）と違います。送らないまま成功しえます", key, got, want)
+		}
+		if dep, ok := localActionKey(u.Value); ok {
+			uploadPathFindings(dep, actions, seen, add)
+		}
+	}
+}
+
 // localActionKey は、uses: の値がリポジトリの中の composite action を名指すなら、`.github/actions/` から始まる、`/` 区切りの
 // 整えたパスを返します。
 func localActionKey(uses string) (string, bool) {
@@ -236,20 +304,21 @@ func localActionKey(uses string) (string, bool) {
 }
 
 // readUploadActions は、workflowsDir の隣の actions/ の下の composite action（action.yml / action.yaml）を読み、upload-sarif を
-// 直接か、ほかの composite action を通じて使うものの [localActionKey] の集合を返します。actions/ が無ければ空です。読めない
+// 直接か、ほかの composite action を通じて使うものの集合と、すべての定義を返します。actions/ が無ければ空です。読めない
 // 定義は errActions で返す —— 読めない action の送信を見落としたまま通さない。
-func readUploadActions(workflowsDir string) (map[string]bool, error) {
+func readUploadActions(workflowsDir string) (actionSet, error) {
 	dir := filepath.Join(filepath.Dir(workflowsDir), "actions")
 	root, err := os.OpenRoot(dir)
 	if xerrors.Is(err, fs.ErrNotExist) {
-		return map[string]bool{}, nil
+		return actionSet{uploads: map[string]bool{}, defs: map[string]compositeAction{}}, nil
 	}
 	if err != nil {
-		return nil, xerrors.Wrapf(errActions, "%s: %v", dir, err)
+		return actionSet{}, xerrors.Wrapf(errActions, "%s: %v", dir, err)
 	}
 	defer func() { _ = root.Close() }()
 	direct := map[string]bool{}
 	deps := map[string][]string{}
+	defs := map[string]compositeAction{}
 	err = fs.WalkDir(root.FS(), ".", func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return xerrors.Wrapf(errActions, "%s: %v", p, err)
@@ -271,10 +340,12 @@ func readUploadActions(workflowsDir string) (map[string]bool, error) {
 		}
 		_, runs := lookup(doc.Content[0], "runs")
 		_, steps := lookup(runs, "steps")
-		if steps == nil {
-			return nil
+		def := compositeAction{file: filepath.Join(dir, filepath.FromSlash(p))}
+		if steps != nil {
+			def.steps = steps.Content
 		}
-		for _, st := range steps.Content {
+		defs[key] = def
+		for _, st := range def.steps {
 			_, u := lookup(st, "uses")
 			if u == nil || u.Kind != yaml.ScalarNode {
 				continue
@@ -288,7 +359,7 @@ func readUploadActions(workflowsDir string) (map[string]bool, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return actionSet{}, err
 	}
 	out := map[string]bool{}
 	for key := range direct {
@@ -303,7 +374,7 @@ func readUploadActions(workflowsDir string) (map[string]bool, error) {
 			}
 		}
 	}
-	return out, nil
+	return actionSet{uploads: out, defs: defs}, nil
 }
 
 // pushCoversLines は、workflow 自身の push が、接頭辞 prefixes の各線（`<接頭辞>**`）へのすべての push で起動するかを返します。

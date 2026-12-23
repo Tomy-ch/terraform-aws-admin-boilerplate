@@ -91,7 +91,7 @@ type gateInput struct {
 	// 同じ step の正本（[stepSpec] の inline）。ゼロ値は何にも当たらない。
 	download gomodules.Download
 	// uploadActions は、SARIF を送る composite action の集合（[readUploadActions]）。
-	uploadActions map[string]bool
+	uploadActions actionSet
 }
 
 type wfDoc struct {

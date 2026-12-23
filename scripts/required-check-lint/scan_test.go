@@ -28,6 +28,8 @@ func scanTool(on, jobIf string, steps ...string) string {
 const (
 	scanDeployPush = "  push:\n    branches:\n      - 'develop'\n  workflow_call:\n"
 	scanLinesPush  = "  push:\n    branches:\n      - 'develop'\n      - 'release/**'\n      - 'hotfix/**'\n  schedule:\n    - cron: '0 0 * * 1'\n"
+	// scanLinesCallPush は、線を含む push と workflow_call の両方で起動する。入れ子の葉が単独では規則 a を満たす形。
+	scanLinesCallPush = "  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n  workflow_call:\n"
 )
 
 // scanCaller は、line-verify.yaml の、file を呼ぶ job（permissions の行 perms）。
@@ -58,7 +60,7 @@ func scanDocs(t *testing.T, files map[string]string) ([]wfDoc, map[string]wfDoc)
 func Test_scanFindings(t *testing.T) {
 	t.Parallel()
 
-	actions := map[string]bool{".github/actions/up": true}
+	actions := actionSet{uploads: map[string]bool{".github/actions/up": true}}
 	find := func(t *testing.T, files map[string]string) []scanHit {
 		t.Helper()
 		docs, byName := scanDocs(t, files)
@@ -138,13 +140,13 @@ func Test_scanFindings(t *testing.T) {
 	t.Run("読めなかった line-verify.yaml は、ほかの検査に任せて重ねて報せない", func(t *testing.T) {
 		t.Parallel()
 		docs, byName := scanDocs(t, map[string]string{"tool.yaml": scanTool(scanDeployPush, "", scanUploadStep)})
-		assert.Empty(t, scanFindings(scanBranches, "wf", docs, byName, map[string]bool{lineVerifyFile: true}, nil))
+		assert.Empty(t, scanFindings(scanBranches, "wf", docs, byName, map[string]bool{lineVerifyFile: true}, actionSet{}))
 	})
 
 	t.Run("線が宣言に1件も無ければ、通さずに違反にする", func(t *testing.T) {
 		t.Parallel()
 		docs, byName := scanDocs(t, map[string]string{"tool.yaml": scanTool("  push:\n", "", scanUploadStep)})
-		got := scanFindings(branchdecl.Branches{Deploy: scanBranches.Deploy}, "wf", docs, byName, nil, nil)
+		got := scanFindings(branchdecl.Branches{Deploy: scanBranches.Deploy}, "wf", docs, byName, nil, actionSet{})
 		require.Len(t, got, 1)
 		assert.Equal(t, branchdecl.File, got[0].File)
 		assert.Contains(t, got[0].Message, "線が宣言に1件もありません")
@@ -272,7 +274,7 @@ func Test_scanFindings(t *testing.T) {
 		t.Parallel()
 		wrapper := "on:\n  workflow_call:\njobs:\n  ok:\n    runs-on: x\n    steps:\n      - run: make x\n  inner:\n    uses: ./.github/workflows/tool.yaml\n"
 		got := one(t, map[string]string{
-			"tool.yaml":    scanTool(scanLinesPush, "", scanUploadStep),
+			"tool.yaml":    scanTool(scanLinesCallPush, "", scanUploadStep),
 			"wrapper.yaml": wrapper,
 			"mid.yaml":     "on:\n  workflow_call:\njobs:\n  deeper:\n    uses: ./.github/workflows/tool.yaml\n",
 			lineVerifyFile: scanLineVerify(scanCaller("wrapper.yaml", scanCallerPerms)),
@@ -283,13 +285,94 @@ func Test_scanFindings(t *testing.T) {
 	t.Run("2段の入れ子でも、線の検証が呼ぶ workflow の job を名指して違反", func(t *testing.T) {
 		t.Parallel()
 		got := one(t, map[string]string{
-			"tool.yaml":    scanTool(scanLinesPush, "", scanUploadStep),
+			"tool.yaml":    scanTool(scanLinesCallPush, "", scanUploadStep),
 			"mid.yaml":     "on:\n  workflow_call:\njobs:\n  deeper:\n    uses: ./.github/workflows/tool.yaml\n",
 			"wrapper.yaml": "on:\n  workflow_call:\njobs:\n  inner:\n    uses: ./.github/workflows/mid.yaml\n",
 			lineVerifyFile: scanLineVerify(scanCaller("wrapper.yaml", scanCallerPerms)),
 		})
 		assert.Equal(t, "wf/wrapper.yaml", got.file)
 		assert.Contains(t, got.message, "job `inner` が、SARIF を送る reusable workflow を入れ子で呼びます")
+	})
+
+	t.Run("入れ子の葉が workflow_call と線を含む push を持っても、入れ子の規則で違反", func(t *testing.T) {
+		t.Parallel()
+		files := map[string]string{
+			"tool.yaml":    scanTool(scanLinesCallPush, "", scanUploadStep),
+			"wrapper.yaml": "on:\n  workflow_call:\njobs:\n  inner:\n    uses: ./.github/workflows/tool.yaml\n",
+			lineVerifyFile: scanLineVerify(scanCaller("wrapper.yaml", scanCallerPerms)),
+		}
+		docs, _ := scanDocs(t, files)
+		for _, d := range docs {
+			if d.file == "wf/tool.yaml" {
+				_, ok := d.event("workflow_call")
+				require.True(t, ok)
+				require.True(t, pushCoversLines(d, scanBranches.Lines.Prefixes()))
+			}
+		}
+		got := one(t, files)
+		assert.Equal(t, scanHit{file: "wf/wrapper.yaml", line: 4, message: scanPrefix + "line-verify.yaml から呼ばれる wrapper.yaml の job `inner` が、SARIF を送る reusable workflow を入れ子で呼びます。入れ子の送信は扱えません。line-verify.yaml から直接呼んでください"}, got)
+	})
+
+	t.Run("送る step の hashFiles のパスが with.sarif_file と違えば、if: の行を名指して違反", func(t *testing.T) {
+		t.Parallel()
+		step := "      - if: always() && hashFiles('out/typo.sarif') != ''\n        uses: github/codeql-action/upload-sarif@v4\n        with:\n          sarif_file: out/r.sarif\n"
+		got := one(t, called(scanTool(scanDeployPush, "", step)))
+		assert.Equal(t, scanHit{file: "wf/tool.yaml", line: 12, message: scanPrefix + "job `scan` の SARIF を送る step の if: の hashFiles('out/typo.sarif') が、送るファイル（with.sarif_file: out/r.sarif）と違います。送らないまま成功しえます"}, got)
+	})
+
+	t.Run("hashFiles のパスが sarif_file と同じか、sarif_file が式なら違反なし", func(t *testing.T) {
+		t.Parallel()
+		for _, with := range []string{"sarif_file: ./out/r.sarif", "sarif_file: ${{ env.F }}", "category: x"} {
+			step := "      - if: always() && hashFiles('out/r.sarif') != ''\n        uses: github/codeql-action/upload-sarif@v4\n        with:\n          " + with + "\n"
+			assert.Empty(t, find(t, called(scanTool(scanDeployPush, "", step))), with)
+		}
+	})
+
+	t.Run("送る composite action の中で、送信へ至る step の if: が許した形でなければ、定義のファイルと行を名指して違反", func(t *testing.T) {
+		t.Parallel()
+		for name, c := range map[string]struct {
+			up, wrap, wantFile, wantKey string
+			wantLine                    int
+		}{
+			"内側の送る step が false": {
+				up: "    - if: ${{ false }}\n      uses: github/codeql-action/upload-sarif@v4\n", wrap: "    - if: always()\n      uses: ./.github/actions/up\n",
+				wantFile: "actions/up/action.yaml", wantKey: ".github/actions/up", wantLine: 4,
+			},
+			"途中の composite action を呼ぶ step が false": {
+				up: "    - if: always()\n      uses: github/codeql-action/upload-sarif@v4\n", wrap: "    - if: ${{ false }}\n      uses: ./.github/actions/up\n",
+				wantFile: "actions/wrap/action.yaml", wantKey: ".github/actions/wrap", wantLine: 7,
+			},
+		} {
+			acts := scanActions(t, map[string]string{
+				"actions/up/action.yaml":   scanComposite + c.up,
+				"actions/wrap/action.yaml": scanComposite + "    - run: echo\n      shell: bash\n      if: ${{ false }}\n" + c.wrap,
+			})
+			docs, byName := scanDocs(t, called(scanTool(scanDeployPush, "", "      - uses: ./.github/actions/wrap\n")))
+			got := scanFindings(scanBranches, "wf", docs, byName, nil, acts)
+			require.Len(t, got, 1, name)
+			assert.True(t, strings.HasSuffix(got[0].File, c.wantFile), got[0].File)
+			assert.Equal(t, c.wantLine, got[0].Line, name)
+			assert.Contains(t, got[0].Message, "composite action `"+c.wantKey+"` の、SARIF の送信へ至る step の if: が、許した形", name)
+		}
+	})
+
+	t.Run("送る composite action の中の hashFiles のパスが sarif_file と違えば、定義の行を名指して違反", func(t *testing.T) {
+		t.Parallel()
+		acts := scanActions(t, map[string]string{
+			"actions/up/action.yaml": scanComposite + "    - if: hashFiles('a.sarif') != ''\n      uses: github/codeql-action/upload-sarif@v4\n      with:\n        sarif_file: b.sarif\n",
+		})
+		docs, byName := scanDocs(t, called(scanTool(scanDeployPush, "", "      - uses: ./.github/actions/up\n")))
+		got := scanFindings(scanBranches, "wf", docs, byName, nil, acts)
+		require.Len(t, got, 1)
+		assert.Equal(t, 4, got[0].Line)
+		assert.Contains(t, got[0].Message, "composite action `.github/actions/up` の SARIF を送る step の if: の hashFiles('a.sarif') が、送るファイル（with.sarif_file: b.sarif）と違います")
+	})
+
+	t.Run("線の検証から呼ばれない workflow の composite action の中の if: は見ない", func(t *testing.T) {
+		t.Parallel()
+		acts := scanActions(t, map[string]string{"actions/up/action.yaml": scanComposite + "    - if: ${{ false }}\n      uses: github/codeql-action/upload-sarif@v4\n"})
+		docs, byName := scanDocs(t, map[string]string{"tool.yaml": scanTool(scanLinesPush, "", "      - uses: ./.github/actions/up\n"), lineVerifyFile: scanLineVerify()})
+		assert.Empty(t, scanFindings(scanBranches, "wf", docs, byName, nil, acts))
 	})
 }
 
@@ -319,8 +402,20 @@ func scanTree(files map[string]string) map[string]string {
 	return tree
 }
 
-func scanFindingsOf(t *testing.T, files map[string]string, actions map[string]bool) []lintreport.Finding {
+func scanFindingsOf(t *testing.T, files map[string]string, actions actionSet) []lintreport.Finding {
 	t.Helper()
 	docs, byName := scanDocs(t, files)
 	return scanFindings(scanBranches, "wf", docs, byName, nil, actions)
+}
+
+// scanComposite は、composite action の定義の先頭3行。続く step は 4 行目から始まる。
+const scanComposite = "runs:\n  using: composite\n  steps:\n"
+
+// scanActions は、files（actions/ の下の定義）を一時の木に置き、readUploadActions で読んだものを返します。
+func scanActions(t *testing.T, files map[string]string) actionSet {
+	t.Helper()
+	files["wf/x.yaml"] = "on: push\n"
+	got, err := readUploadActions(writeFixture(t, files) + "/wf")
+	require.NoError(t, err)
+	return got
 }

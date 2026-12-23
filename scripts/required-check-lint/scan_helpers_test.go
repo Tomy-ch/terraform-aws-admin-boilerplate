@@ -1,6 +1,9 @@
 package main
 
 import (
+	"fmt"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -158,14 +161,20 @@ func Test_readUploadActions(t *testing.T) {
 		})
 		got, err := readUploadActions(root + "/wf")
 		require.NoError(t, err)
-		assert.Equal(t, map[string]bool{".github/actions/up": true, ".github/actions/wrap": true, ".github/actions/wrap2": true, ".github/actions/nested/x": true}, got)
+		assert.Equal(t, map[string]bool{".github/actions/up": true, ".github/actions/wrap": true, ".github/actions/wrap2": true, ".github/actions/nested/x": true}, got.uploads)
+		require.Contains(t, got.defs, ".github/actions/up")
+		assert.Equal(t, root+"/actions/up/action.yml", got.defs[".github/actions/up"].file)
+		assert.Len(t, got.defs[".github/actions/up"].steps, 2)
+		assert.Len(t, got.defs, 7)
+		assert.Empty(t, got.defs[".github/actions/js"].steps)
 	})
 
 	t.Run("actions/ が無ければ空で通す", func(t *testing.T) {
 		t.Parallel()
 		got, err := readUploadActions(writeFixture(t, map[string]string{"wf/x.yaml": "on: push\n"}) + "/wf")
 		require.NoError(t, err)
-		assert.Empty(t, got)
+		assert.Empty(t, got.uploads)
+		assert.Empty(t, got.defs)
 	})
 
 	for name, c := range map[string]struct{ body, want string }{
@@ -227,4 +236,69 @@ func Test_lineGlobs(t *testing.T) {
 
 	assert.Equal(t, []string{"release/**", "hotfix/**"}, lineGlobs([]string{"release/", "hotfix/"}))
 	assert.Empty(t, lineGlobs(nil))
+}
+
+func Test_sarifMismatch(t *testing.T) {
+	t.Parallel()
+
+	step := func(cond, with string) *yaml.Node {
+		src := "uses: github/codeql-action/upload-sarif@v4\n"
+		if cond != "" {
+			src = "if: " + cond + "\n" + src
+		}
+		if with != "" {
+			src += "with:\n  " + with + "\n"
+		}
+		return yamlNode(t, src)
+	}
+	for name, c := range map[string]struct {
+		cond, with string
+		bad        bool
+		got, want  string
+	}{
+		"同じパス":                {cond: "always() && hashFiles('a/r.sarif') != ''", with: "sarif_file: a/r.sarif"},
+		"整えると同じパス":            {cond: "hashFiles('./a//r.sarif') != ''", with: "sarif_file: a/r.sarif"},
+		"違うパス":                {cond: "always() && hashFiles('a/typo.sarif') != ''", with: "sarif_file: a/r.sarif", bad: true, got: "a/typo.sarif", want: "a/r.sarif"},
+		"${{ }} で囲んでも違うパス":    {cond: "${{ hashFiles('x') != '' }}", with: "sarif_file: y", bad: true, got: "x", want: "y"},
+		"sarif_file が式":       {cond: "hashFiles('x') != ''", with: "sarif_file: ${{ env.F }}"},
+		"sarif_file が無い":      {cond: "hashFiles('x') != ''", with: "category: c"},
+		"with が無い":            {cond: "hashFiles('x') != ''"},
+		"if: が無い":             {with: "sarif_file: y"},
+		"hashFiles の項が無い":     {cond: "always()", with: "sarif_file: y"},
+		"sarif_file がスカラーでない": {cond: "hashFiles('x') != ''", with: "sarif_file: [y]"},
+	} {
+		line, got, want, bad := sarifMismatch(step(c.cond, c.with))
+		assert.Equal(t, c.bad, bad, name)
+		assert.Equal(t, c.got, got, name)
+		assert.Equal(t, c.want, want, name)
+		if c.bad {
+			assert.Equal(t, 1, line, name)
+		}
+	}
+}
+
+func Test_uploadPathFindings(t *testing.T) {
+	t.Parallel()
+
+	composite := "runs:\n  using: composite\n  steps:\n"
+	acts := scanActions(t, map[string]string{
+		"actions/up/action.yaml":    composite + "    - if: always() && hashFiles('a') != ''\n      uses: github/codeql-action/upload-sarif@v4\n      with:\n        sarif_file: b\n",
+		"actions/mid/action.yaml":   composite + "    - if: github.event_name == 'push'\n      uses: ./.github/actions/up\n    - if: ${{ false }}\n      uses: actions/checkout@v4\n",
+		"actions/top/action.yaml":   composite + "    - uses: ./.github/actions/mid\n    - uses: ./.github/actions/top\n",
+		"actions/plain/action.yaml": composite + "    - if: ${{ false }}\n      uses: ./.github/actions/other\n",
+	})
+	var got []string
+	add := func(file string, line int, format string, args ...any) {
+		got = append(got, filepath.Base(filepath.Dir(file))+":"+strconv.Itoa(line)+" "+fmt.Sprintf(format, args...))
+	}
+	uploadPathFindings(".github/actions/top", acts, map[string]bool{}, add)
+	require.Len(t, got, 2, got)
+	assert.True(t, strings.HasPrefix(got[0], "mid:4 composite action `.github/actions/mid` の、SARIF の送信へ至る step の if:"), got[0])
+	assert.True(t, strings.HasPrefix(got[1], "up:4 composite action `.github/actions/up` の SARIF を送る step の if: の hashFiles('a') が"), got[1])
+
+	got = nil
+	uploadPathFindings(".github/actions/plain", acts, map[string]bool{}, add)
+	assert.Empty(t, got, "送信へ至らない step の if: は見ない")
+	uploadPathFindings(".github/actions/missing", acts, map[string]bool{}, add)
+	assert.Empty(t, got, "定義の無い action は何も返さない")
 }
