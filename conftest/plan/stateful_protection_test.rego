@@ -955,25 +955,25 @@ test_violation_unknown_update_without_owned_declaration if {
 	fixture.has("[PLAN-STATE-08] p.json: module.x.aws_kms_key.this の policy を書く変更です", msgs)
 }
 
-# ops-notification の us-east-1 の Topic と鍵の撤去（ops-notification/ADR-0001 決定1）を当て終えた後は、どの workload root の
-# 旧の address の削除と管理からの除外にも、宣言の許可が当たらない。
-ops_retired := [
-	["module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "aws_sns_topic"],
-	["module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "aws_kms_key"],
-	["module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "aws_kms_key_policy"],
+# ops-notification の us-east-1 の Topic と鍵を置く呼び出しの削除と管理からの除外には、どの workload root でも宣言の許可が
+# 当たらない（置いていたアカウントが置かなくなる移りを CI の apply が通さない。docs/setup/ops-notification.md の 4）。
+ops_us_east_1 := [
+	["module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this", "aws_sns_topic"],
+	["module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key.this", "aws_kms_key"],
+	["module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key_policy.this", "aws_kms_key_policy"],
 ]
 
 ops_state(root, actions) := [{"path": sprintf("%s.json", [root]), "contents": {
-	"resource_changes": [change(r[0], r[1], actions) | some r in ops_retired],
-	"prior_state": {"values": {"root_module": {"child_modules": [{"address": "module.ops_notification", "child_modules": [{"address": "module.ops_notification.module.us_east_1_topic", "resources": [{"address": r[0], "mode": "managed"} | some r in ops_retired]}]}]}}},
+	"resource_changes": [change(r[0], r[1], actions) | some r in ops_us_east_1],
+	"prior_state": {"values": {"root_module": {"child_modules": [{"address": "module.ops_notification", "child_modules": [{"address": "module.ops_notification.module.us_east_1_alarm_topic[0]", "resources": [{"address": r[0], "mode": "managed"} | some r in ops_us_east_1]}]}]}}},
 }}]
 
-test_violation_ops_notification_us_east_1_retirement_after_apply if {
+test_violation_ops_notification_us_east_1_topic_removal if {
 	every e in ["admin", "security", "log-archive", "dev", "stg", "prd"] {
 		root := sprintf("%s-workload", [e])
 		every actions in [["delete"], ["forget"]] {
 			msgs := stateful_protection.deny with input as ops_state(root, actions)
-			every r in ops_retired {
+			every r in ops_us_east_1 {
 				fixture.has(sprintf("[PLAN-STATE-01] %s.json: 保護の対象 %s を", [root, r[0]]), msgs)
 			}
 		}

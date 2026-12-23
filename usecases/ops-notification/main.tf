@@ -81,14 +81,3 @@ module "chat" {
   us_east_1                = local.us_east_1
   permissions_boundary_arn = local.chat_args.permissions_boundary_arn
 }
-
-# 置く条件を持つ前の呼び出し（count なし）の Topic・Topic Policy・鍵・Key Policy・alias を、消さずに state から外す。CI の apply の
-# role は鍵と Topic を消せないので、置かないアカウントでは所有者が break-glass の role で消す（deployment-identity/ADR-0201
-# 決定18、docs/setup/ops-notification.md の 4）。
-removed {
-  from = module.us_east_1_topic
-
-  lifecycle {
-    destroy = false
-  }
-}

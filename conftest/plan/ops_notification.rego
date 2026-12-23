@@ -118,20 +118,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-NOTIFY-00] %s が入力に在ります。%s は us-east-1 の Topic を置かない呼び出しです（宣言 calls）", [c.rc.address, m])
 }
 
-# 置く条件を持つ前の呼び出し（module.us_east_1_topic）の構成物は、removed で state から外すだけにする（usecases/ops-notification の
-# main.tf の removed、deployment-identity/ADR-0201 決定18）。forget の外の操作で残れば、置き方の照合の外に残るので落とす。
-retired_module := "module.us_east_1_topic."
-
-# 削除は lib.changes に載らないので、入力を直に読む。
-deny contains msg if {
-	some m, _ in calls
-	some f in input
-	some rc in f.contents.resource_changes
-	startswith(rc.address, concat("", [m, retired_module]))
-	not rc.change.actions == ["forget"]
-	msg := sprintf("[PLAN-NOTIFY-00] %s が %v です。置く条件を持つ前の呼び出しの構成物は、removed で state から外すだけにします", [rc.address, rc.change.actions])
-}
-
 # 突き合わせに使う値。plan で決まらなければ比べられないので落とす。
 common_values := [
 	["topic", "arn"],
