@@ -400,9 +400,21 @@ func Test_realDir(t *testing.T) {
 		require.ErrorIs(t, realDir(root, "tmp"), errLog)
 	})
 
-	t.Run("無ければ errLog", func(t *testing.T) {
+	t.Run("無ければ段ごとに作る", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, realDir(t.TempDir(), "tmp"), errLog)
+		root := t.TempDir()
+		require.NoError(t, realDir(root, "tmp/a"))
+		assert.DirExists(t, filepath.Join(root, "tmp", "a"))
+	})
+
+	t.Run("途中の段が symlink なら、指す先に何も作らない", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		outside := t.TempDir()
+		require.NoError(t, os.Symlink(outside, filepath.Join(root, "tmp")))
+
+		require.ErrorIs(t, realDir(root, "tmp/ai-logs"), errLog)
+		assert.NoDirExists(t, filepath.Join(outside, "ai-logs"))
 	})
 }
 

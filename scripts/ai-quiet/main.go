@@ -141,9 +141,6 @@ func run(args []string, e env, root string, stdout, stderr io.Writer, d deps) er
 	}
 
 	for _, dir := range []string{logDir, lockDir} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
-			return fail(xerrors.Wrapf(errLog, "置き場 %s を作れません: %v", dir, err))
-		}
 		if err := realDir(root, dir); err != nil {
 			return fail(err)
 		}
@@ -180,12 +177,16 @@ func run(args []string, e env, root string, stdout, stderr io.Writer, d deps) er
 	return nil
 }
 
-// realDir は、root の下の相対パス rel の各段が symlink でないディレクトリかを確かめます。ログとロックを O_NOFOLLOW で
-// 開いても、途中の段が symlink なら指す先に書いてしまう。
+// realDir は、root の下の相対パス rel を1段ずつ、無ければ作り、在れば symlink でないディレクトリかを確かめます。
+// MkdirAll は途中の symlink を辿って指す先に作る。ログとロックを O_NOFOLLOW で開いても、途中の段が symlink なら指す先に
+// 書いてしまう。
 func realDir(root, rel string) error {
 	cur := root
 	for _, part := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
 		cur = filepath.Join(cur, part)
+		if err := os.Mkdir(cur, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return xerrors.Wrapf(errLog, "%s を作れません: %v", cur, err)
+		}
 		info, err := os.Lstat(cur)
 		if err != nil {
 			return xerrors.Wrapf(errLog, "%s を確かめられません: %v", cur, err)

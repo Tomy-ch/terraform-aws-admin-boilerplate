@@ -1843,6 +1843,13 @@ func Test_parseQuiet(t *testing.T) {
 		assert.Equal(t, []string{"a", "b", "c"}, set.quietExclude)
 	})
 
+	t.Run("入れ子の define の外側の本文も読まない", func(t *testing.T) {
+		t.Parallel()
+		var set targetSet
+		require.NoError(t, parseQuiet("define OUTER\n  define INNER\n  endef\noverride AI_QUIET_EXCLUDE += help\nendef\noverride AI_QUIET_EXCLUDE += a\n", &set))
+		assert.Equal(t, []string{"a"}, set.quietExclude)
+	})
+
 	t.Run("define の本文の代入は読まない", func(t *testing.T) {
 		t.Parallel()
 		var set targetSet
@@ -1859,6 +1866,8 @@ func Test_parseQuiet(t *testing.T) {
 		":= の対象外":         "AI_QUIET_EXCLUDE := help\n",
 		"override の無い対象外": "AI_QUIET_EXCLUDE += help\n",
 		"行を継ぐ対象外":         "override AI_QUIET_EXCLUDE += a \\\n  b\n",
+		"define で書いた対象外":  "override define AI_QUIET_EXCLUDE\nhelp\nendef\n",
+		"閉じていない define":   "define BODY\noverride AI_QUIET_EXCLUDE += help\n",
 		"変数の参照を含む対象外":     "override AI_QUIET_EXCLUDE += $(X)\n",
 	} {
 		t.Run(name+"は errQuietDecl", func(t *testing.T) {
@@ -1878,12 +1887,6 @@ func Test_checkQuiet(t *testing.T) {
 		require.NoError(t, checkQuiet(targetSet{exact: exact, quietPrefix: "ai-", quietExclude: []string{"help", "gate-%"}}))
 	})
 
-	t.Run("パターン規則が作れる名前の対象外は通す", func(t *testing.T) {
-		t.Parallel()
-		set := targetSet{exact: exact, patterns: []*regexp.Regexp{regexp.MustCompile(`^report-.+$`)}, quietPrefix: "ai-", quietExclude: []string{"report-summary"}}
-		require.NoError(t, checkQuiet(set))
-	})
-
 	for name, set := range map[string]targetSet{
 		"接頭辞が無い":               {exact: exact, quietExclude: []string{"help"}},
 		"対象外が0件":               {exact: exact, quietPrefix: "ai-"},
@@ -1892,25 +1895,6 @@ func Test_checkQuiet(t *testing.T) {
 		t.Run(name+"なら errQuietDecl", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, checkQuiet(set), errQuietDecl)
-		})
-	}
-}
-
-func Test_targetSet_providedByPattern(t *testing.T) {
-	t.Parallel()
-
-	set := targetSet{patterns: []*regexp.Regexp{regexp.MustCompile(`^report-.+$`)}}
-	for _, tc := range []struct {
-		name, in string
-		want     bool
-	}{
-		{name: "パターン規則が作れる名前", in: "report-summary", want: true},
-		{name: "どのパターン規則にも当たらない名前", in: "other"},
-		{name: "% を含むものは名前ではない", in: "report-%"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, set.providedByPattern(tc.in))
 		})
 	}
 }

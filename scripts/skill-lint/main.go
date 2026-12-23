@@ -89,8 +89,8 @@ var (
 	quietPrefixLine  = regexp.MustCompile(`^override[ \t]+AI_QUIET_PREFIX[ \t]*:=[ \t]*([a-z][a-z0-9]*-)[ \t]*$`)
 	quietExcludeLine = regexp.MustCompile(`^override[ \t]+AI_QUIET_EXCLUDE[ \t]*\+=([^$\\]*)$`)
 	// quietName は、2つの変数の名前の出現。`$(` の直後（参照）のものは宣言ではない。
-	defineStart = regexp.MustCompile(`^(?:(?:export|override)[ \t]+)*define[ \t]`)
-	defineEnd   = regexp.MustCompile(`^endef(?:[ \t]|$)`)
+	defineStart = regexp.MustCompile(`^[ \t]*(?:(?:export|override)[ \t]+)*define[ \t]+(\S+)`)
+	defineEnd   = regexp.MustCompile(`^[ \t]*endef(?:[ \t]|$)`)
 	quietName   = regexp.MustCompile(`(^|[^(])\b(AI_QUIET_PREFIX|AI_QUIET_EXCLUDE)\b`)
 	// パスに見えて参照ではないもの。空白とシェル / URL の約物を含む span は文章か command である。
 	notAPath = regexp.MustCompile("[\\s$\\\\#?!\"'()|`:;@]")
@@ -677,19 +677,24 @@ func (t targetSet) quietExcludedRef(name string) bool {
 // 消えないため）を set へ読みます。define の本文は読まない。2つの変数をほかの形で書いた行、
 // 接頭辞の2度目の代入は errQuietDecl —— 読めない形を飛ばすと、make が持つ値と、ここで照らす値が黙って割れる。
 func parseQuiet(content string, set *targetSet) error {
-	inDefine := false
+	depth := 0
 	for i, line := range strings.Split(content, "\n") {
 		if strings.HasPrefix(line, "\t") {
 			continue // レシピ行
 		}
 		line = strings.TrimRight(stripComment(line), " \t")
-		switch {
-		case inDefine:
-			inDefine = !defineEnd.MatchString(line)
-			continue // define の本文は make が展開するまで代入ではない
-		case defineStart.MatchString(line):
-			inDefine = true
+		if m := defineStart.FindStringSubmatch(line); m != nil {
+			if depth == 0 && (m[1] == "AI_QUIET_PREFIX" || m[1] == "AI_QUIET_EXCLUDE") {
+				return xerrors.Wrapf(errQuietDecl, "%d 行目: %s を define で書いています", i+1, m[1])
+			}
+			depth++
 			continue
+		}
+		if depth > 0 {
+			if defineEnd.MatchString(line) {
+				depth--
+			}
+			continue // define の本文は make が展開するまで代入ではない
 		}
 		if m := quietPrefixLine.FindStringSubmatch(line); m != nil {
 			if set.quietPrefix != "" {
@@ -705,6 +710,9 @@ func parseQuiet(content string, set *targetSet) error {
 		if quietName.MatchString(line) {
 			return xerrors.Wrapf(errQuietDecl, "%d 行目: 読める形（override AI_QUIET_PREFIX := <接頭辞>・override AI_QUIET_EXCLUDE += <パターン>）ではありません: %s", i+1, line)
 		}
+	}
+	if depth > 0 {
+		return xerrors.Wrapf(errQuietDecl, "閉じていない define があります")
 	}
 	return nil
 }
@@ -722,24 +730,11 @@ func checkQuiet(set targetSet) error {
 		names = append(names, name)
 	}
 	for _, p := range set.quietExclude {
-		if !anyMatch(p, names) && !set.providedByPattern(p) {
+		if !anyMatch(p, names) {
 			return xerrors.Wrapf(errQuietDecl, "対象外の %s はどの target にも当たりません", p)
 		}
 	}
 	return nil
-}
-
-// providedByPattern は、% を含まない名前 p をパターン規則が作れるかを返します。
-func (t targetSet) providedByPattern(p string) bool {
-	if strings.Contains(p, "%") {
-		return false
-	}
-	for _, re := range t.patterns {
-		if re.MatchString(p) {
-			return true
-		}
-	}
-	return false
 }
 
 // anyMatch は、names のどれかが p に当たるかを返します。
