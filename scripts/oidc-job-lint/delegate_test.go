@@ -61,6 +61,9 @@ var gateCallerWorkflow = strings.Join([]string{
 	"",
 }, "\n")
 
+// secondCaller は、gateCallerWorkflow の後ろに足す、検出の job を needs に持たずに plan.yaml を呼ぶ2つ目の job。
+const secondCaller = "\n  call-plan-2:\n    needs: [changes]\n    uses: ./.github/workflows/plan.yaml\n    permissions:\n      contents: read\n      id-token: write\n"
+
 // detectLine は、gateCallerWorkflow の検出の job の step の行。
 const detectLine = "      - run: make -k infra-code-gate RUNNER_MODE=host\n"
 
@@ -96,6 +99,33 @@ func Test_callerDelegations(t *testing.T) {
 		other := strings.Replace(gateCallerWorkflow, "uses: ./.github/workflows/plan.yaml", "uses: other/repo/.github/workflows/plan.yaml@main", 1)
 		assert.Empty(t, callerDelegations(map[string]string{"wf/a.yaml": other, "wf/b.yaml": planWorkflow}))
 	})
+
+	t.Run("step の uses: に workflow の形を書いても呼び出し元と数えない", func(t *testing.T) {
+		t.Parallel()
+
+		src := "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: ./.github/workflows/plan.yaml\n"
+		assert.Empty(t, callerDelegations(map[string]string{"wf/a.yaml": src}))
+	})
+
+	bad := strings.Replace(gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n", 1)
+	for name, c := range map[string]struct {
+		sources map[string]string
+		callers int
+		want    string
+	}{
+		"名前の順で先のファイルが正しく、後のファイルが誤る":           {map[string]string{"wf/a-good.yaml": gateCallerWorkflow, "wf/b-bad.yaml": bad}, 2, "b-bad.yaml の job call-plan: "},
+		"同じ workflow の先の job が正しく、後の job が誤る": {map[string]string{"wf/a.yaml": gateCallerWorkflow + secondCaller}, 2, "a.yaml の job call-plan-2: "},
+		"id-token を渡さない呼び出し元が誤る":              {map[string]string{"wf/a-good.yaml": gateCallerWorkflow, "wf/b-bad.yaml": strings.Replace(bad, "      id-token: write\n", "", 1)}, 2, "b-bad.yaml の job call-plan: "},
+	} {
+		t.Run(name+"なら、誤った呼び出し元の理由を拾う", func(t *testing.T) {
+			t.Parallel()
+
+			got := callerDelegations(c.sources)["plan.yaml"]
+			assert.Equal(t, c.callers, got.callers)
+			require.Len(t, got.problems, 1)
+			assert.Contains(t, got.problems[0], c.want+"needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません")
+		})
+	}
 
 	t.Run("workflow が無ければ空", func(t *testing.T) {
 		t.Parallel()
@@ -226,15 +256,15 @@ func Test_delegatedGate(t *testing.T) {
 		assert.Empty(t, why)
 	})
 
-	t.Run("呼び出し元が無ければ、理由を添えて委ねない", func(t *testing.T) {
-		t.Parallel()
+	for name, d := range map[string]map[string]delegation{"呼び出し元の表が無い": nil, "別の workflow を呼ぶ job だけが在る": {"other.yaml": {callers: 1}}} {
+		t.Run(name+"なら、呼び出し元が無いとして委ねない", func(t *testing.T) {
+			t.Parallel()
 
-		for name, d := range map[string]map[string]delegation{"表が無い": nil, "別の workflow だけを呼ぶ": {"other.yaml": {callers: 1}}} {
 			ok, why := delegatedGate(job(t, calledPlanWorkflow), info(calledPlanWorkflow, d))
-			assert.False(t, ok, name)
-			assert.Equal(t, "この workflow を呼ぶ job がありません", why, name)
-		}
-	})
+			assert.False(t, ok)
+			assert.Equal(t, "この workflow を呼ぶ job がありません", why)
+		})
+	}
 
 	t.Run("呼び出し元の1つでも検出の成功を待たなければ、その理由を添えて委ねない", func(t *testing.T) {
 		t.Parallel()
@@ -350,6 +380,8 @@ func Test_conjunctRequires(t *testing.T) {
 		"2つの ${{ }} を字面の && でつなぐ": "${{ x }} && ${{ needs.d.result == 'success' }}",
 		"式の後ろに字面の && を置く":         "${{ needs.d.result == 'success' }} && x",
 		"式の前に字面を置く":               "ok ${{ needs.d.result == 'success' }}",
+		"比較の後ろに同じ項が続く":            "${{ needs.d.result == 'success' == false }}",
+		"中に ${{ だけをもう1つ持つ":        "${{ needs.d.result == 'success' && ${{ x }}",
 		"字面の && の後ろに }} で閉じる項を置く": "${{ x }} && needs.d.result == 'success' }}",
 		"文字列の中の '' の後ろの項":         "${{ github.ref == 'a''&& needs.d.result == ''success''' }}",
 	} {
@@ -363,6 +395,20 @@ func Test_conjunctRequires(t *testing.T) {
 
 func Test_callerKeys(t *testing.T) {
 	t.Parallel()
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"jobs: を2つ持ち、後ろの jobs: が正しい呼び出し元を持つ": {"jobs:\n", "jobs:\n  call-plan:\n    runs-on: x\n\njobs:\n", "jobs: をちょうど1つ持つ workflow ではありません"},
+		"同じ id の job を2つ持ち、後ろの job が正しい":     {"jobs:\n", "jobs:\n  call-plan:\n    needs: [changes]\n    uses: ./.github/workflows/plan.yaml\n\n", "job call-plan をちょうど1つの mapping として読めません"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			names, _, hasIf, problem := callerKeys(replaced(t, gateCallerWorkflow, c.from, c.to), "call-plan")
+			assert.Equal(t, c.want, problem)
+			assert.Nil(t, names)
+			assert.False(t, hasIf)
+		})
+	}
 
 	t.Run("needs の名前と if: の値を YAML の構造から返す", func(t *testing.T) {
 		t.Parallel()
@@ -477,13 +523,14 @@ func Test_singleExpression(t *testing.T) {
 	}
 
 	for name, v := range map[string]string{
-		"空":           "",
-		"${{ }} の無い式": "a && b",
-		"式の前の字面":      "ok ${{ a }}",
-		"式の後ろの字面":     "${{ a }} && b",
-		"2つの式":        "${{ a }} && ${{ b }}",
-		"中に }} を持つ式":  "${{ a }} && b }}",
-		"閉じない式":       "${{ a",
+		"空":             "",
+		"${{ }} の無い式":   "a && b",
+		"式の前の字面":        "ok ${{ a }}",
+		"式の後ろの字面":       "${{ a }} && b",
+		"2つの式":          "${{ a }} && ${{ b }}",
+		"中に ${{ だけを持つ式": "${{ a && ${{ b }}",
+		"中に }} を持つ式":    "${{ a }} && b }}",
+		"閉じない式":         "${{ a",
 		"始まりと終わりが重なる字面": "${{}",
 	} {
 		t.Run(name+"なら ok を偽にする", func(t *testing.T) {

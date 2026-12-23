@@ -585,6 +585,15 @@ func Test_run(t *testing.T) {
 		"呼び出し元の if: の項が needs の検出の job と別の job を名指す": {func(t *testing.T) map[string]string {
 			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ !cancelled() && needs.changes.result == 'success' }}\n"), "plan.yaml": calledPlanWorkflow}
 		}, "needs.detect-infra-code.result == 'success' を置いてください"},
+		"名前の順で後ろのファイルの呼び出し元だけが検出の job を needs に持たない": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-gate.yaml": replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n"), "plan.yaml": calledPlanWorkflow}
+		}, "pr-gate.yaml の job call-plan: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
+		"同じ workflow の後ろの job だけが検出の job を needs に持たない": {func(*testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow + secondCaller, "plan.yaml": calledPlanWorkflow}
+		}, "pr-call.yaml の job call-plan-2: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
+		"id-token を渡さない後ろの呼び出し元だけが検出の job を needs に持たない": {func(t *testing.T) map[string]string {
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-gate.yaml": replaced(t, replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n"), "      id-token: write\n", ""), "plan.yaml": calledPlanWorkflow}
+		}, "pr-gate.yaml の job call-plan: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
 		"2つの呼び出し元の1つだけが検出の成功を待たない": {func(t *testing.T) map[string]string {
 			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-call-2.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ always() }}\n"), "plan.yaml": calledPlanWorkflow}
 		}, "pr-call-2.yaml の job call-plan: if: を1つの ${{ }} の式にし、その最上位の && の項に needs.detect-infra-code.result == 'success' を置いてください"},
@@ -635,6 +644,20 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), notDelegated)
 		assert.NotContains(t, out.String(), "検出の待ちを呼び出し元へ委ねられません")
 	})
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"同じ root の入口を2つ持つ": {"make ci-plan-admin-workload", "make ci-plan-admin-identity", "job plan-admin-identity: 入口 make ci-plan-admin-identity を2回走らせています"},
+		"別の env の入口を持つ":    {"make ci-plan-admin-workload", "make ci-plan-dev-workload", "job plan-admin-identity: 入口 make ci-plan-dev-workload の env dev が、資格情報の CI_ENV=admin と違います"},
+	} {
+		t.Run("正しい呼び出し元から呼ばれる合わせた plan の job が"+name+"なら違反で失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			wf, env := repoWith(t, map[string]string{"pr-call.yaml": gateCallerWorkflow, "plan.yaml": replaced(t, calledPlanWorkflow, c.from, c.to)}, envDecl)
+			var out bytes.Buffer
+			require.ErrorIs(t, run(wf, env, checksOf(env), "", checkset.Targets, &out), errViolations)
+			assert.Contains(t, out.String(), c.want)
+		})
+	}
 
 	t.Run("合わせた plan の job を deploy-gate-<env>.yaml の pull_request で走らせれば違反で失敗する", func(t *testing.T) {
 		t.Parallel()

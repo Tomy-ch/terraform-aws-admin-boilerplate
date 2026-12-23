@@ -1338,13 +1338,16 @@ func Test_callerFindings(t *testing.T) {
 		body  string
 		want  []string
 	}{
-		"plan の検査の needs が changes だけ":   {plan, "    needs: changes\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
-		"plan の検査の needs が検出の job だけ":    {plan, "    needs: detect-infra-code\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
-		"plan の検査の if: が検出の成功を見ない":       {plan, "    needs: [changes, detect-infra-code]\n" + ifA, []string{"if: は `${{ !cancelled() && needs.detect-infra-code.result == 'success'"}},
-		"plan の検査の if: が検出の成功を論理和で見る":    {plan, "    needs: [changes, detect-infra-code]\n" + strings.Replace(ifPlan, "needs.detect-infra-code.result == 'success' &&", "(needs.detect-infra-code.result == 'success' || always()) &&", 1), []string{"if: は `${{ !cancelled() && needs.detect-infra-code.result == 'success'"}},
-		"plan の検査の if: が検出の失敗を見る":        {plan, "    needs: [changes, detect-infra-code]\n" + strings.Replace(ifPlan, "== 'success' &&", "!= 'success' &&", 1), []string{"if: は `${{ !cancelled() && needs.detect-infra-code.result == 'success'"}},
-		"plan でない検査が検出の job を needs に持つ": {c, "    needs: [changes, detect-infra-code]\n" + ifA, []string{"needs: は `[changes]` だけにします"}},
-		"plan でない検査が検出の成功を if: に持つ":      {c, "    needs: changes\n" + ifPlan, []string{"if: は `${{ !cancelled() && (needs.changes.result"}},
+		"plan の検査の needs が changes だけ":          {plan, "    needs: changes\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の needs が検出の job だけ":           {plan, "    needs: detect-infra-code\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の needs が検出の job を別の job に替える": {plan, "    needs: [changes, call-b]\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の needs の順が逆":                  {plan, "    needs: [detect-infra-code, changes]\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の needs がほかの job も持つ":          {plan, "    needs: [changes, detect-infra-code, call-b]\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の if: が検出の成功を見ない":              {plan, "    needs: [changes, detect-infra-code]\n" + ifA, []string{"if: は `${{ !cancelled() && needs.detect-infra-code.result == 'success'"}},
+		"plan の検査の if: が検出の成功を論理和で見る":           {plan, "    needs: [changes, detect-infra-code]\n" + strings.Replace(ifPlan, "needs.detect-infra-code.result == 'success' &&", "(needs.detect-infra-code.result == 'success' || always()) &&", 1), []string{"if: は `${{ !cancelled() && needs.detect-infra-code.result == 'success'"}},
+		"plan の検査の if: が検出の失敗を見る":               {plan, "    needs: [changes, detect-infra-code]\n" + strings.Replace(ifPlan, "== 'success' &&", "!= 'success' &&", 1), []string{"if: は `${{ !cancelled() && needs.detect-infra-code.result == 'success'"}},
+		"plan でない検査が検出の job を needs に持つ":        {c, "    needs: [changes, detect-infra-code]\n" + ifA, []string{"needs: は `[changes]` だけにします"}},
+		"plan でない検査が検出の成功を if: に持つ":             {c, "    needs: changes\n" + ifPlan, []string{"if: は `${{ !cancelled() && (needs.changes.result"}},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
