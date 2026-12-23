@@ -13,10 +13,12 @@ closed-loop-report:
 closed-loop-send:
 	@sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 		(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.closed-loop.*" -mmin +1440 -exec rm -rf {} +) 2>/dev/null || true; \
-		d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.closed-loop.XXXXXX"); \
+		d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.closed-loop.tmp.XXXXXX"); \
 		(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/closed-loop" ./closed-loop) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
-		rc=0; sig=0; { "$$d/closed-loop" send <&3 3<&- & } 3<&0; p=$$!; trap '"'"'sig=1; kill -s TERM "$$p" 2>/dev/null || true'"'"' TERM INT HUP; \
-		wait "$$p" || rc=$$?; if [ "$$sig" = 1 ] && [ "$$rc" -gt 128 ]; then rc=0; wait "$$p" || rc=$$?; fi; (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$$d") || true; exit $$rc'
+		t="$$PWD/$(SCRIPT_BIN)/.run.closed-loop.$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/closed-loop") | sed "s|/|_|g")"; \
+		if mkdir "$$t" 2>/dev/null; then mv -f "$$d/closed-loop" "$$t/closed-loop"; rmdir "$$d"; d="$$t"; \
+		elif [ -x "$$t/closed-loop" ]; then (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$$d") || true; touch "$$t"; d="$$t"; fi; \
+		exec "$$d/closed-loop" send'
 
 # 名前は shell の本文に埋めず、環境変数で渡す。closed-loop が閉じた一覧と照らす。
 .PHONY: closed-loop-mark ## いまの窓に段の時刻を打刻する（NAME=<.agents/closed-loop/config.json の段の名前>。開いた窓が無ければ何もしない）

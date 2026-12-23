@@ -9,10 +9,13 @@ import (
 
 // runScriptLine は、runner.mk の RUN_SCRIPT_HOST が展開する形の行です（自分の一時ディレクトリへビルドして起動する）。
 const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; ` +
-	`find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.tf-policy.*" -mmin +1440 -exec rm -rf {} + 2>/dev/null || true; ` +
-	`d=$(mktemp -d "$PWD/tmp/bin/.run.tf-policy.XXXXXX"); ` +
+	`(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.tf-policy.*" -mmin +1440 -exec rm -rf {} +) 2>/dev/null || true; ` +
+	`d=$(mktemp -d "$PWD/tmp/bin/.run.tf-policy.tmp.XXXXXX"); ` +
 	`(go -C scripts build -o "$d/tf-policy" ./tf-policy) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
-	`rc=0; "$d/tf-policy" plan -base "." -out "$x" || rc=$?; rm -rf "$d"; exit $rc'`
+	`t="$PWD/tmp/bin/.run.tf-policy.$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$d/tf-policy") | sed "s|/|_|g")"; ` +
+	`if mkdir "$t" 2>/dev/null; then mv -f "$d/tf-policy" "$t/tf-policy"; rmdir "$d"; d="$t"; ` +
+	`elif [ -x "$t/tf-policy" ]; then (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && rm -rf "$d") || true; touch "$t"; d="$t"; fi; ` +
+	`exec "$d/tf-policy" plan -base "." -out "$x"'`
 
 // buildScriptLine は、runner.mk の BUILD_SCRIPT_HOST が展開する形の行です（一時ディレクトリへビルドして tmp/bin へ置き換える）。
 const buildScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.build.XXXXXX"); ` +
@@ -34,7 +37,7 @@ func Test_collectLine(t *testing.T) {
 		t.Parallel()
 		n := newNeeds()
 		require.NoError(t, collectLine(runScriptLine, n))
-		assert.Equal(t, map[string]bool{"sh": true, "mkdir": true, "find": true, "mktemp": true, "go": true, "rmdir": true, "rm": true}, n.Names)
+		assert.Equal(t, map[string]bool{"sh": true, "mkdir": true, "find": true, "mktemp": true, "go": true, "rmdir": true, "rm": true, "sed": true, "mv": true, "touch": true}, n.Names)
 		assert.Empty(t, n.Built, "自分の一時ディレクトリの binary を起動する形は tmp/bin へ置かない")
 		require.Len(t, n.Tools, 1)
 		assert.Equal(t, "tf-policy", n.Tools[0].Tool)
@@ -44,16 +47,16 @@ func Test_collectLine(t *testing.T) {
 	t.Run("token の代入を前に置いた GitHub 用の前置きの起動を読む", func(t *testing.T) {
 		t.Parallel()
 		n := newNeeds()
-		line := `sh -c 'set -eu; d=$(mktemp -d "$PWD/tmp/bin/.run.x.XXXXXX"); ` +
+		line := `sh -c 'set -eu; d=$(mktemp -d "$PWD/tmp/bin/.run.x.tmp.XXXXXX"); ` +
 			`(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$d/x" ./x) || exit 1; ` +
-			`rc=0; sig=0; { GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" "$d/x" "$@" <&3 3<&- & } 3<&0; p=$!; ` +
-			`trap '"'"'sig=1; kill -s TERM "$p" 2>/dev/null || true'"'"' TERM INT HUP; wait "$p" || rc=$?; exit $rc' x run -a`
+			`trap '"'"'curl -s x || true'"'"' EXIT; ` +
+			`GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" exec "$d/x" "$@"' x run -a`
 		require.NoError(t, collectLine(line, n))
 		require.Len(t, n.Tools, 1)
 		assert.Equal(t, "x", n.Tools[0].Tool)
 		assert.Equal(t, []string{"run", "-a"}, n.Tools[0].Args, "\"$@\" を外側の引数に束ねる")
 		assert.True(t, n.Names["gh"], "代入の中のコマンド置換の起動")
-		assert.False(t, n.Names["kill"], "kill は shell の組み込み")
+		assert.True(t, n.Names["curl"], "連結の引用で書いた trap の本文の起動")
 	})
 
 	t.Run("ビルドだけの前置きは tmp/bin へ置いた道具に数える", func(t *testing.T) {
