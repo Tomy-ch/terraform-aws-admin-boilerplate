@@ -219,11 +219,29 @@ func Test_callSpan(t *testing.T) {
 	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a\t", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) a\t# $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"), "tab の後の # もコメント")
 	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a ", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) a && echo $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"), "別のコマンドを含めない")
 	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) -m \"a # b; c\" -o x", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) -m \"a # b; c\" -o x", "RUN_SCRIPT_HOST_ARGS"), "引用の中の区切りで切らない")
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) \"a\\\"b\" a\\;b $${X}", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) \"a\\\"b\" a\\;b $${X}", "RUN_SCRIPT_HOST_ARGS"), "エスケープした引用と区切りで切らない")
 	for _, bad := range []struct{ text, prefix string }{
 		{"\t@$(call RUN_SCRIPT_HOST,t,a", "RUN_SCRIPT_HOST"},
 		{"\t@$(call RUN_SCRIPT_HOST_ARGS,t) \"a", "RUN_SCRIPT_HOST_ARGS"},
+		{"\t@$(call RUN_SCRIPT_HOST_GITHUB_ARGS,t,GH_TOKEN", "RUN_SCRIPT_HOST_GITHUB_ARGS"},
 	} {
 		_, err := callSpan(bad.text, 2, bad.prefix)
 		require.ErrorIs(t, err, errShape, bad.text)
 	}
+}
+
+func Test_shellWords(t *testing.T) {
+	t.Parallel()
+	words, end, err := shellWords("make -s m NAME='a b' \"c\\\"d\" e\\;f >/dev/null 2>&1 || true")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"make", "-s", "m", "NAME=a b", "c\"d", "e;f", ">/dev/null", "2>&1"}, words)
+	assert.Equal(t, "|| true", "make -s m NAME='a b' \"c\\\"d\" e\\;f >/dev/null 2>&1 || true"[end:])
+	words, _, err = shellWords("a #b; c")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a"}, words, "語の始まりの # からはコメント")
+	words, _, err = shellWords("a#b")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a#b"}, words, "語の途中の # はコメントでない")
+	_, _, err = shellWords("a 'b")
+	require.ErrorIs(t, err, errShape)
 }

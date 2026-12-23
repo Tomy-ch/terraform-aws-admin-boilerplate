@@ -263,14 +263,17 @@ func Test_hookMakeTarget(t *testing.T) {
 	t.Parallel()
 	for run, want := range map[string]string{
 		"make -s closed-loop-mark NAME=commitAt >/dev/null 2>&1 || true": "closed-loop-mark",
-		"make lint":                   "lint",
-		"make -s closed-loop-mark -n": "",
-		"make -n closed-loop-mark":    "",
-		"make mark.extra":             "",
-		"make mark NAME=-x":           "",
-		"echo make mark":              "",
-		"make":                        "",
-		"make -s a b":                 "",
+		"make lint":                    "lint",
+		"make -s closed-loop-mark -n":  "",
+		"make -n closed-loop-mark":     "",
+		"make mark.extra":              "",
+		"make mark NAME=-x":            "",
+		"echo make mark":               "",
+		"make":                         "",
+		"make -s a b":                  "",
+		"make -s mark >/dev/null -n":   "",
+		"make -s mark NAME=\"a;b\" -n": "",
+		"make -s mark > out NAME=x":    "mark",
 	} {
 		got, ok := hookMakeTarget(run)
 		assert.Equal(t, want, got, run)

@@ -104,7 +104,7 @@ func Test_usesCI(t *testing.T) {
 		assert.False(t, usesCI("$(call RUN_SCRIPT_HOST,x,a \"$${"+out+"}\")", facts{}), out+" だけは入力でない")
 		assert.False(t, usesCI("", facts{envReads: []string{out}}), out+" だけは入力でない")
 	}
-	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a "$${BASE_SHA}" "$${GITHUB_OUTPUT_X}")`, facts{}), "名前の途中までの一致は出力でない")
+	assert.False(t, usesCI("$(call RUN_SCRIPT_HOST,x,a \"$${BASE_SHA}\" \"$${GITHUB_OUTPUT"+"suffix}\")", facts{}), "名前の途中までの一致は出力でない")
 	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a "$(GITHUB_OUTPUT)")`, facts{}), "make の変数は runner の環境変数の参照でない")
 	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,check)`, facts{envReads: []string{"MERGE_SHA", "GITHUB_STEP_SUMMARY"}}))
 	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,check)`, facts{callArgs: []string{"GITHUB_OUTPUT", "BASE_SHA"}}), "環境の読み出しでない呼び出しの引数は数えない")
@@ -128,19 +128,27 @@ func Test_constValue(t *testing.T) {
 
 func Test_envReader(t *testing.T) {
 	t.Parallel()
-	for src, want := range map[string]bool{"os.Getenv": true, "os.LookupEnv": true, "getenv": true, "cfg.Getenv": false, "fmt.Println": false, "f()": false} {
-		e, err := parser.ParseExpr(src)
-		require.NoError(t, err)
-		assert.Equal(t, want, envReader(e), src)
-	}
-	t.Run("collect は環境の読み出しの第1引数だけを数え、別の型の同名のメソッドは数えない", func(t *testing.T) {
-		t.Parallel()
+	read := func(t *testing.T, src string) []string {
+		t.Helper()
 		dir := t.TempDir()
-		src := "package main\nimport \"os\"\ntype c struct{}\nfunc (c) Getenv(string, string) string { return \"\" }\nfunc f(getenv func(string) string) {\n\t_ = os.Getenv(\"NEEDS\")\n\t_ = getenv(\"GITHUB_OUTPUT\")\n\t_ = c{}.Getenv(\"BASE_SHA\", \"GITHUB_STEP_SUMMARY\")\n}\n"
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o600))
 		fa, err := collect([]pkgFiles{{Dir: dir, Files: []string{"a.go"}}})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"NEEDS", "GITHUB_OUTPUT"}, fa.envReads)
+		return fa.envReads
+	}
+	t.Run("os の関数と、引数として注入した getenv の第1引数だけを数える", func(t *testing.T) {
+		t.Parallel()
+		got := read(t, "package main\nimport \"os\"\nfunc f(getenv func(string) string) {\n\t_ = os.Getenv(\"NEEDS\")\n\t_, _ = os.LookupEnv(\"BASE_SHA\")\n\t_ = getenv(\"GITHUB_OUTPUT\")\n}\n")
+		assert.Equal(t, []string{"NEEDS", "BASE_SHA", "GITHUB_OUTPUT"}, got)
+	})
+	t.Run("別名の import の os を数える", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"NEEDS"}, read(t, "package main\nimport sysos \"os\"\nfunc f() { _ = sysos.Getenv(\"NEEDS\") }\n"))
+	})
+	t.Run("ローカルの os・同名のメソッド・注入でない getenv の関数は数えない", func(t *testing.T) {
+		t.Parallel()
+		got := read(t, "package main\nimport \"os\"\ntype c struct{}\nfunc (c) Getenv(s string) string { return s }\nfunc getenv(s string) string { return s }\nfunc f() {\n\t_ = os.Args\n\t{\n\t\tos := c{}\n\t\t_ = os.Getenv(\"A\")\n\t}\n\t_ = c{}.Getenv(\"B\")\n\t_ = getenv(\"C\")\n}\n")
+		assert.Empty(t, got)
 	})
 }
 
@@ -157,4 +165,13 @@ func Test_ciOutput(t *testing.T) {
 	assert.True(t, ciOutput("GITHUB_OUTPUT"))
 	assert.True(t, ciOutput("GITHUB_STEP_SUMMARY"))
 	assert.False(t, ciOutput("GITHUB_REF"))
+}
+
+func Test_importName(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "a.go", "package p\nimport (\n\tsysos \"os\"\n\t\"os/exec\"\n)\n", 0)
+	require.NoError(t, err)
+	assert.Equal(t, "sysos", importName(f, "os"))
+	assert.Equal(t, "exec", importName(f, "os/exec"))
+	assert.Empty(t, importName(f, "fmt"))
 }

@@ -161,46 +161,99 @@ func reservedDef(trimmed string) (string, bool, bool) {
 	return "", false, false
 }
 
-// callSpan は、text の start から始まる前置き prefix の呼び出しの字面を返します。_ARGS の前置きは引数を後ろに続けるので、
-// 行の残りのうち、引用の外のシェルの区切り（`;`・`|`・`&`）か空白の後の `#` の前までを返す。ほかは、括弧の対応で閉じる
-// `$(call …)` までを返す。引用か括弧が閉じなければ errShape です。
+// callSpan は、text の start から始まる前置き prefix の呼び出しの字面を返します。括弧の対応で閉じる `$(call …)` までを
+// 読み、_ARGS の前置きは引数を後ろに続けるので、続けて最初のシェルのコマンドの終わり（shellWords）までを足す。括弧か
+// 引用が閉じなければ errShape です。
 func callSpan(text string, start int, prefix string) (string, error) {
 	rest := text[start:]
-	if !strings.HasSuffix(prefix, "_ARGS") {
-		depth := 0
-		for i := 0; i < len(rest); i++ {
-			switch rest[i] {
-			case '(':
-				depth++
-			case ')':
-				depth--
-				if depth == 0 {
-					return rest[:i+1], nil
-				}
+	end := -1
+	depth := 0
+	for i := 0; i < len(rest) && end < 0; i++ {
+		switch rest[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				end = i + 1
 			}
 		}
+	}
+	if end < 0 {
 		return "", xerrors.Wrap(errShape, "前置きの呼び出しの括弧が閉じていません")
 	}
+	if !strings.HasSuffix(prefix, "_ARGS") {
+		return rest[:end], nil
+	}
+	_, n, err := shellWords(rest[end:])
+	if err != nil {
+		return "", err
+	}
+	return rest[:end+n], nil
+}
+
+// shellWords は、s の最初のシェルのコマンドの語（引用を外したもの）と、そのコマンドが s の中で終わる位置を返します。
+// コマンドは、引用の外の `;`・`|`・`&`（`>&` の `&` を除く）か、語の始まりの `#` で終わる。`\` は単引用の外で次の文字を
+// そのまま語に入れる。引用が閉じなければ errShape です。
+func shellWords(s string) ([]string, int, error) {
+	var words []string
+	var cur strings.Builder
+	inWord := false
 	var quote byte
-	for i := 0; i < len(rest); i++ {
-		c := rest[i]
+	flush := func() {
+		if inWord {
+			words = append(words, cur.String())
+			cur.Reset()
+			inWord = false
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
 		switch {
-		case quote != 0:
-			if c == quote {
+		case quote == '\'':
+			if c == '\'' {
 				quote = 0
+			} else {
+				cur.WriteByte(c)
 			}
+		case quote == '"':
+			switch {
+			case c == '"':
+				quote = 0
+			case c == '\\' && i+1 < len(s):
+				i++
+				cur.WriteByte(s[i])
+			default:
+				cur.WriteByte(c)
+			}
+		case c == '\\' && i+1 < len(s):
+			i++
+			cur.WriteByte(s[i])
+			inWord = true
 		case c == '\'' || c == '"':
 			quote = c
+			inWord = true
+		case c == ' ' || c == '\t':
+			flush()
+		case c == '#' && !inWord:
+			flush()
+			return words, i, nil
+		case c == '&' && i > 0 && s[i-1] == '>':
+			cur.WriteByte(c)
+			inWord = true
 		case c == ';' || c == '|' || c == '&':
-			return rest[:i], nil
-		case c == '#' && i > 0 && (rest[i-1] == ' ' || rest[i-1] == '\t'):
-			return rest[:i], nil
+			flush()
+			return words, i, nil
+		default:
+			cur.WriteByte(c)
+			inWord = true
 		}
 	}
 	if quote != 0 {
-		return "", xerrors.Wrap(errShape, "前置きの引数の引用が閉じていません")
+		return nil, 0, xerrors.Wrap(errShape, "シェルの引用が閉じていません")
 	}
-	return rest, nil
+	flush()
+	return words, len(s), nil
 }
 
 // ownerOf は、行の持ち主を返し、規則と define の状態を進めます。直上の塊の印に、その持ち主を足す。

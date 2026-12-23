@@ -41,20 +41,33 @@ var (
 // hookFile は、git の hook の設定。agent-hook の区分の証拠は、印の入口をここが make で呼ぶこと。
 const hookFile = ".lefthook.yaml"
 
-// hookTargetRe と hookVarRe は、hook の run の make の target と、target の後ろに許す変数の代入。
+// hookTargetRe と hookVarRe は、hook の run の make の target と、target の後ろに許す変数の代入。redirectRe はリダイレクトの
+// 語で、宛先が同じ語に無ければ（m[1] が空）次の語が宛先である。
 var (
+	redirectRe   = regexp.MustCompile(`^[0-9]*(?:>>?|<)(&?[0-9]+|&?-|[^&].*)?$`)
 	hookTargetRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	hookVarRe    = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*=[^-\s]\S*$`)
 )
 
 // hookMakeTarget は、hook の run が make で1つの target の recipe を走らせるなら、その target を返します。run の最初の
-// シェルの区切り（リダイレクトを含む）の前を読み、make の option は target の前の -s だけ、target の後ろは変数の代入だけを
-// 許す（-n などの recipe を走らせない option を読み飛ばさない）。
+// シェルのコマンドの語を引用を外して読み、リダイレクトとその宛先を除いて、make の option は target の前の -s だけ、target の
+// 後ろは変数の代入だけを許す（-n などの recipe を走らせない option を、どの位置でも読み飛ばさない）。
 func hookMakeTarget(run string) (string, bool) {
-	if i := strings.IndexAny(run, ">;|&<"); i >= 0 {
-		run = run[:i]
+	words, _, err := shellWords(run)
+	if err != nil {
+		return "", false
 	}
-	f := strings.Fields(run)
+	var f []string
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		if m := redirectRe.FindStringSubmatch(w); m != nil {
+			if m[1] == "" {
+				i++ // 宛先が次の語
+			}
+			continue
+		}
+		f = append(f, w)
+	}
 	if len(f) < 2 || f[0] != "make" {
 		return "", false
 	}
