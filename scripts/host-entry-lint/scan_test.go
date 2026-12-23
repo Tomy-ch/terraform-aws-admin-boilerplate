@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,7 @@ func Test_scanFile(t *testing.T) {
 			"# host(c): github — r\nV = $(call RUN_SCRIPT_HOST_GITHUB,c,$(1))\n")
 		require.NoError(t, err)
 		require.Len(t, fs.calls, 3)
+		require.Len(t, fs.markers, 3)
 		assert.Equal(t, []string{"target:x", "define:D@6", "line:11"}, []string{fs.calls[0].owner, fs.calls[1].owner, fs.calls[2].owner})
 		assert.Equal(t, []string{"a", "b", "c"}, []string{fs.calls[0].Tool, fs.calls[1].Tool, fs.calls[2].Tool})
 		assert.Equal(t, 3, fs.count)
@@ -34,6 +36,8 @@ func Test_scanFile(t *testing.T) {
 		t.Parallel()
 		fs, err := scan(t, "# host(a): docker — r\n.PHONY: x ## 説明\nx:\n\t@$(call RUN_SCRIPT_HOST_ARGS,a) run\n")
 		require.NoError(t, err)
+		require.Len(t, fs.markers, 1)
+		require.Len(t, fs.calls, 1)
 		assert.Equal(t, []string{"target:x"}, fs.markers[0].owners)
 		assert.Equal(t, "target:x", fs.calls[0].owner)
 	})
@@ -41,6 +45,7 @@ func Test_scanFile(t *testing.T) {
 		t.Parallel()
 		fs, err := scan(t, "# host(a): docker — r\n\nx:\n\t@$(call RUN_SCRIPT_HOST,a,run)\n")
 		require.NoError(t, err)
+		require.Len(t, fs.markers, 1)
 		assert.Empty(t, fs.markers[0].owners)
 	})
 	t.Run("runner.mk の前置きの定義の行は呼び出しに数えず、ほかのファイルでの定義は errShape", func(t *testing.T) {
@@ -51,6 +56,14 @@ func Test_scanFile(t *testing.T) {
 		assert.Empty(t, fs.calls)
 		assert.Zero(t, fs.count)
 		_, err = scan(t, "RUN_SCRIPT = $(call RUN_SCRIPT_HOST,$(1),$(2))\n")
+		require.ErrorIs(t, err, errShape)
+	})
+	t.Run("endef で閉じない define は errShape", func(t *testing.T) {
+		t.Parallel()
+		ok := "# host(b): aws — r\ndefine D\n@$(call BUILD_SCRIPT_HOST,b)\nendef\n"
+		_, err := scan(t, ok)
+		require.NoError(t, err)
+		_, err = scan(t, strings.TrimSuffix(ok, "endef\n"))
 		require.ErrorIs(t, err, errShape)
 	})
 	t.Run("前置きは runner.mk の代入でだけ定義でき、define・target ごとの代入・ホストの前置きを参照する定義は errShape", func(t *testing.T) {

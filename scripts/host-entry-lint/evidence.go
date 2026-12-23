@@ -161,7 +161,7 @@ func collect(pkgs []pkgFiles) (facts, error) {
 						fa.substrs = append(fa.substrs, v)
 					}
 				case *ast.SelectorExpr:
-					if id, ok := x.X.(*ast.Ident); ok && id.Name == "os" && x.Sel.Name == "Stdin" {
+					if id, ok := x.X.(*ast.Ident); ok && osName != "" && id.Name == osName && id.Obj == nil && x.Sel.Name == "Stdin" {
 						fa.stdin = true
 					}
 				}

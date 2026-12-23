@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/makedecl"
 )
 
 func Test_run(t *testing.T) {
@@ -51,24 +53,81 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, 0, code)
 		assert.Equal(t, "dk: docker\nmk: \n", out.String())
 	})
-	t.Run("使い方の誤り・読めない木・辿れない道具・読めない hook の設定は 2", func(t *testing.T) {
+	t.Run("使い方の誤りは 2", func(t *testing.T) {
+		t.Parallel()
+		code, err := run(nil, t.TempDir(), fakeDeps(t, nil), nil, &bytes.Buffer{})
+		require.ErrorIs(t, err, errUsage)
+		assert.Equal(t, 2, code)
+	})
+	t.Run("include の先が読めなければ ErrRead で 2", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		tree := soundTree()
+		tree["Makefile"] += "include .makefiles/missing.mk\n"
+		writeTree(t, root, tree)
+		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc}), nil, &bytes.Buffer{})
+		require.ErrorIs(t, err, makedecl.ErrRead)
+		assert.Equal(t, 2, code)
+	})
+	t.Run("道具を辿れなければ、どの誤りでも errDeps で 2", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		writeTree(t, root, soundTree())
-		deps := fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc})
-		code, err := run(nil, root, deps, nil, &bytes.Buffer{})
-		require.ErrorIs(t, err, errUsage)
-		assert.Equal(t, 2, code)
-		code, err = run([]string{"check"}, t.TempDir(), deps, nil, &bytes.Buffer{})
-		require.Error(t, err)
-		assert.Equal(t, 2, code)
-		code, err = run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc}), nil, &bytes.Buffer{})
+		deps := func(string) ([]pkgFiles, error) { return nil, os.ErrPermission }
+		code, err := run([]string{"check"}, root, deps, nil, &bytes.Buffer{})
 		require.ErrorIs(t, err, errDeps)
 		assert.Equal(t, 2, code)
+	})
+	t.Run("道具の Go のファイルを開けなければ errShape で 2", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, soundTree())
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(dockerSrc), 0o600))
+		deps := func(string) ([]pkgFiles, error) {
+			return []pkgFiles{{Dir: dir, Files: []string{"a.go", "missing.go"}}}, nil
+		}
+		code, err := run([]string{"check"}, root, deps, nil, &bytes.Buffer{})
+		require.ErrorIs(t, err, errShape)
+		assert.Equal(t, 2, code)
+	})
+	t.Run("hook の設定が読めなければ errHooks で 2", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, soundTree())
 		require.NoError(t, os.Remove(filepath.Join(root, hookFile)))
-		code, err = run([]string{"check"}, root, deps, nil, &bytes.Buffer{})
+		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc}), nil, &bytes.Buffer{})
 		require.ErrorIs(t, err, errHooks)
 		assert.Equal(t, 2, code)
+	})
+	t.Run("規則の target のどれかを hook が呼ばなければ agent-hook は落ち、すべてを呼べば通る", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		tree := soundTree()
+		tree[".makefiles/a.mk"] = strings.Replace(tree[".makefiles/a.mk"], "\nmark:\n", "\nmark other:\n", 1)
+		writeTree(t, root, tree)
+		deps := fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc})
+		_, err := run([]string{"check"}, root, deps, nil, &bytes.Buffer{})
+		require.ErrorIs(t, err, errEvidence)
+		writeTree(t, root, map[string]string{hookFile: "post-commit:\n  commands:\n    m:\n      run: make -s mark\n    o:\n      run: make -s other\n"})
+		code, err := run([]string{"check"}, root, deps, nil, &bytes.Buffer{})
+		require.NoError(t, err)
+		assert.Equal(t, 0, code)
+	})
+	t.Run("GITHUB の前置きは github の印と証拠で通り、ほかの区分だけなら errGitHub", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		tree := soundTree()
+		tree[".makefiles/a.mk"] += "\n# host(gt): github — r\ngh-entry:\n\t@$(call RUN_SCRIPT_HOST_GITHUB_ARGS,gt) list\n"
+		writeTree(t, root, tree)
+		ghSrc := "package main\nimport \"os/exec\"\nfunc f() { _ = exec.Command(\"gh\", \"api\") }\n"
+		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc, "gt": ghSrc}), nil, &bytes.Buffer{})
+		require.NoError(t, err)
+		assert.Equal(t, 0, code)
+		tree[".makefiles/a.mk"] = strings.Replace(tree[".makefiles/a.mk"], "# host(gt): github — r", "# host(gt): docker — r", 1)
+		writeTree(t, root, tree)
+		_, err = run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc, "gt": dockerSrc}), nil, &bytes.Buffer{})
+		require.ErrorIs(t, err, errGitHub)
 	})
 }
 
@@ -97,6 +156,10 @@ func Test_scanAll(t *testing.T) {
 		writeTree(t, root, map[string]string{"Makefile": "# host(x): docker — r\na:\n\t@$(RUN_SCRIPT_HOST) x\n"})
 		_, _, err := scanAll(root)
 		require.ErrorIs(t, err, errCount)
+		root = t.TempDir()
+		writeTree(t, root, map[string]string{"Makefile": "# host(x): docker — r\na:\n\t@$(call RUN_SCRIPT_HOST,x,run)\n\t@$(RUN_SCRIPT_HOST) x\n"})
+		_, _, err = scanAll(root)
+		require.ErrorIs(t, err, errCount, "字面2件・解釈1件")
 	})
 }
 
@@ -179,6 +242,8 @@ func Test_check(t *testing.T) {
 		assert.ErrorIs(t, errs[1], errExempt)
 		errs = check(at("target:help", "help", "other"), []*marker{mk([]string{"terminal"}, "target:help")}, docker, nil, ex)
 		require.Len(t, errs, 2, "規則が他の target も持てば、表は効かない")
+		assert.ErrorIs(t, errs[0], errEvidence)
+		assert.ErrorIs(t, errs[1], errExempt)
 		ex2 := map[[2]string]exemption{{"dk", "help"}: {Categories: []string{"terminal", "aws"}}}
 		errs = check(at("target:help", "help"), []*marker{mk([]string{"terminal"}, "target:help")}, docker, nil, ex2)
 		require.Len(t, errs, 1, "表の行の区分のうち使われないものは落とす")
@@ -199,7 +264,7 @@ func Test_hookTargets(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		writeTree(t, root, map[string]string{hookFile: "post-commit:\n  commands:\n    a:\n      run: make -s mark NAME=x || true\n" +
-			"pre-commit:\n  commands:\n    b:\n      glob: '*.go'\n      run: make lint\n    c:\n      run: echo ok # make -s other\n    d:\n      skip: true\n      run: make skipped\n    e:\n      run: make -n dry\n    f:\n      run: make mark.extra\n"})
+			"pre-commit:\n  commands:\n    b:\n      glob: '*.go'\n      run: make lint\n    c:\n      run: echo ok # make -s other\n    d:\n      skip: true\n      run: make skipped\n    e:\n      run: make -n dry\n    g:\n      files: git diff\n      run: make files-only\n    h:\n      only: [ref: main]\n      run: make only-only\n    f:\n      run: make mark.extra\n"})
 		got, err := hookTargets(root)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"mark"}, got, "条件つき・コメントの中・skip・-n・語の途中は毎回の起動でない")

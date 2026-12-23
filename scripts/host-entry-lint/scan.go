@@ -138,6 +138,9 @@ func scanFile(f makedecl.File) (fileScan, error) {
 			fs.calls = append(fs.calls, call{File: f.Name, Line: l.No, Prefix: prefix, Tool: tool, text: span, owner: owner, targets: targets})
 		}
 	}
+	if define != "" {
+		return fileScan{}, xerrors.Wrapf(errShape, "%s: define が endef で閉じていません", f.Name)
+	}
 	return fs, nil
 }
 

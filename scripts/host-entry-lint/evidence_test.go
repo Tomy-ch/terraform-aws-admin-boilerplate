@@ -36,6 +36,26 @@ func Test_collect(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, fa.has(categories["terraform"]))
 	})
+	t.Run("os.Stdin は import した os（別名を含む）だけを数え、ローカルの os を数えない", func(t *testing.T) {
+		t.Parallel()
+		for src, want := range map[string]bool{
+			"package main\nimport sysos \"os\"\nfunc f() { _ = sysos.Stdin }\n":                                      true,
+			"package main\nimport \"os\"\nfunc f() { _ = os.Args; { os := struct{ Stdin int }{}; _ = os.Stdin } }\n": false,
+		} {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o600))
+			fa, err := collect([]pkgFiles{{Dir: dir, Files: []string{"a.go"}}})
+			require.NoError(t, err)
+			assert.Equal(t, want, fa.stdin, src)
+		}
+	})
+	t.Run("一覧に載ったファイルを開けなければ、読めた分があっても errShape", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(dockerSrc), 0o600))
+		_, err := collect([]pkgFiles{{Dir: dir, Files: []string{"a.go", "missing.go"}}})
+		require.ErrorIs(t, err, errShape)
+	})
 	t.Run("Go として読めないファイルは errShape", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
@@ -100,12 +120,13 @@ func Test_usesCI(t *testing.T) {
 	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHA:-}" --out "$${GITHUB_OUTPUT:-}")`, facts{}))
 	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,line --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")`, facts{}))
 	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHA:-}")`, facts{}), "入力だけで出力のファイルを使わない")
-	for _, out := range ciOutputs {
+	for _, out := range []string{"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_ENV", "GITHUB_PATH"} {
+		assert.True(t, usesCI("$(call RUN_SCRIPT_HOST,x,a \"$${BASE_SHA}\" \"$${"+out+"}\")", facts{}), out+" と入力の組は通る")
 		assert.False(t, usesCI("$(call RUN_SCRIPT_HOST,x,a \"$${"+out+"}\")", facts{}), out+" だけは入力でない")
 		assert.False(t, usesCI("", facts{envReads: []string{out}}), out+" だけは入力でない")
 	}
 	assert.False(t, usesCI("$(call RUN_SCRIPT_HOST,x,a \"$${BASE_SHA}\" \"$${GITHUB_OUTPUT"+"suffix}\")", facts{}), "名前の途中までの一致は出力でない")
-	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a "$(GITHUB_OUTPUT)")`, facts{}), "make の変数は runner の環境変数の参照でない")
+	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a "$${BASE_SHA}" "$(GITHUB_OUTPUT)")`, facts{}), "make の変数は runner の環境変数の参照でない")
 	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,check)`, facts{envReads: []string{"MERGE_SHA", "GITHUB_STEP_SUMMARY"}}))
 	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,check)`, facts{callArgs: []string{"GITHUB_OUTPUT", "BASE_SHA"}}), "環境の読み出しでない呼び出しの引数は数えない")
 	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,needs --summary "$${GITHUB_STEP_SUMMARY:-}")`, facts{envReads: []string{"NEEDS"}}), "字面と道具のコードを合わせて見る")
@@ -118,7 +139,7 @@ func Test_constValue(t *testing.T) {
 	var got []string
 	ast.Inspect(f, func(n ast.Node) bool {
 		if c, ok := n.(*ast.CallExpr); ok {
-			v, ok := constValue(c.Args[0], map[string]string{"other": "docker"})
+			v, ok := constValue(c.Args[0], map[string]string{"other": "docker", "cmd": "git"})
 			got = append(got, fmt.Sprint(v, ok))
 		}
 		return true
@@ -147,7 +168,7 @@ func Test_envReader(t *testing.T) {
 	})
 	t.Run("ローカルの os・同名のメソッド・注入でない getenv の関数は数えない", func(t *testing.T) {
 		t.Parallel()
-		got := read(t, "package main\nimport \"os\"\ntype c struct{}\nfunc (c) Getenv(s string) string { return s }\nfunc getenv(s string) string { return s }\nfunc f() {\n\t_ = os.Args\n\t{\n\t\tos := c{}\n\t\t_ = os.Getenv(\"A\")\n\t}\n\t_ = c{}.Getenv(\"B\")\n\t_ = getenv(\"C\")\n}\n")
+		got := read(t, "package main\nimport \"os\"\ntype c struct{}\nfunc (c) Getenv(s string) string { return s }\nfunc getenv(s string) string { return s }\nfunc f() {\n\tgetenv := func(s string) string { return s }\n\t_ = getenv(\"D\")\n\t_ = os.Args\n\t{\n\t\tos := c{}\n\t\t_ = os.Getenv(\"A\")\n\t}\n\t_ = c{}.Getenv(\"B\")\n\t_ = getenv(\"C\")\n}\n")
 		assert.Empty(t, got)
 	})
 }
