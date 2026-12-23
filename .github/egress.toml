@@ -499,6 +499,11 @@ classes = ["mise", "docker-hub"]
 # python_tools のイメージを組むとき、uv のイメージの取得元（ghcr.io と、その層の配布元）と、lockfile の wheel の配布元。
 extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org"]
 
+[job."graphify.yaml:graphify-publish"]
+classes = ["mise"]
+# lockfile（python/pylock.graphify.toml）の wheel の配布元。wheel の直の URL から取るので、PyPI の索引は引かない。
+extra = ["files.pythonhosted.org"]
+
 [job."secret-scan.yaml:secret-scan"]
 classes = ["mise"]
 
