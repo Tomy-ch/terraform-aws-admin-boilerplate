@@ -287,11 +287,14 @@ func findIssue(run runFunc, repo, id string) (int, error) {
 		Number int    `json:"number"`
 		Body   string `json:"body"`
 	}
-	if err := json.Unmarshal(out, &is); err != nil {
-		return 0, xerrors.Wrapf(errUnknown, "%s: 最近の Issue を解釈できません", id)
+	if err := json.Unmarshal(out, &is); err != nil || is == nil {
+		return 0, xerrors.Wrapf(errUnknown, "%s: 最近の Issue を配列として解釈できません", id)
 	}
 	for _, i := range is {
 		if slices.Contains(strings.Split(i.Body, "\n"), marker(id)) {
+			if i.Number < 1 {
+				return 0, xerrors.Wrapf(errUnknown, "%s: 見つけた Issue の番号がありません", id)
+			}
 			return i.Number, nil
 		}
 	}

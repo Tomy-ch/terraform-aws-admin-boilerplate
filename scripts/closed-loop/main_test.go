@@ -151,7 +151,21 @@ func Test_openLog(t *testing.T) {
 }
 
 func Test_execRun(t *testing.T) {
-	t.Parallel()
+	t.Run("起動して stdout を返し、stdin を渡し、失敗を返す", func(t *testing.T) {
+		t.Parallel()
+		execRunBasics(t)
+	})
+	t.Run("gh の宛先を変える GH_HOST と GH_REPO を外し、GH_HOST を固定する", func(t *testing.T) {
+		t.Setenv("GH_HOST", "evil.example")
+		t.Setenv("GH_REPO", "upstream/original")
+		out, err := execRun(nil, "sh", "-c", `printf '%s|%s' "$GH_HOST" "${GH_REPO-unset}"`)
+		require.NoError(t, err)
+		assert.Equal(t, "github.com|unset", string(out))
+	})
+}
+
+func execRunBasics(t *testing.T) {
+	t.Helper()
 	out, err := execRun(nil, "git", "--version")
 	require.NoError(t, err)
 	assert.Contains(t, string(out), "git version")

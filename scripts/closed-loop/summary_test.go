@@ -29,14 +29,15 @@ func Test_summarize(t *testing.T) {
 	})
 	t.Run("Codex の窓は件数を欠測にし、transcript を読まない", func(t *testing.T) {
 		t.Parallel()
-		w := closedloop.Window{ID: "w20261223T100000Z-a1b2c3d4", Agent: "codex", Transcript: "/nonexistent.jsonl", Opened: 0, Closed: 600_000}
+		readable := workTranscript(t)
+		w := closedloop.Window{ID: "w20261223T100000Z-a1b2c3d4", Agent: "codex", Transcript: readable, Opened: t0.UnixMilli(), Closed: t0.Add(time.Hour).UnixMilli()}
 		s := summarize(w, closedloop.Config{Marks: []string{"commitAt"}})
 		assert.False(t, s.counts.known)
 		assert.Equal(t, []string{"feedback"}, s.labels)
 	})
 	t.Run("transcript が読めなければ件数は欠測", func(t *testing.T) {
 		t.Parallel()
-		w := closedloop.Window{ID: "w20261223T100000Z-a1b2c3d4", Agent: "claude", Transcript: "/nonexistent.jsonl", Opened: 0, Closed: 600_000}
+		w := closedloop.Window{ID: "w20261223T100000Z-a1b2c3d4", Agent: "claude", Transcript: filepath.Join(t.TempDir(), "none.jsonl"), Opened: 0, Closed: 600_000}
 		assert.False(t, summarize(w, closedloop.Config{}).counts.known)
 	})
 }
@@ -47,26 +48,51 @@ func Test_classify(t *testing.T) {
 		{Signal: "toolFailures", Min: 2, Label: "feedback/tooling"},
 		{Signal: "interrupts", Min: 1, Label: "feedback/tooling"},
 	}
-	assert.Equal(t, []string{"feedback"}, classify(counts{}, rules))
-	assert.Equal(t, []string{"feedback"}, classify(counts{known: true, toolFailures: 1}, rules), "境界の1つ手前")
-	assert.Equal(t, []string{"feedback", "feedback/tooling"}, classify(counts{known: true, toolFailures: 2}, rules), "境界")
-	assert.Equal(t, []string{"feedback", "feedback/tooling"}, classify(counts{known: true, toolFailures: 2, interrupts: 1}, rules), "重複しない")
+	for name, c := range map[string]struct {
+		in   counts
+		want []string
+	}{
+		"件数が欠測なら feedback だけ": {counts{toolFailures: 9}, []string{"feedback"}},
+		"min の1つ手前では付けない":     {counts{known: true, toolFailures: 1}, []string{"feedback"}},
+		"min ちょうどで付ける":        {counts{known: true, toolFailures: 2}, []string{"feedback", "feedback/tooling"}},
+		"2つの規則が同じ label なら1つ": {counts{known: true, toolFailures: 2, interrupts: 1}, []string{"feedback", "feedback/tooling"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, classify(c.in, rules))
+		})
+	}
 }
 
 func Test_countTranscript(t *testing.T) {
 	t.Parallel()
 	from, to := t0, t0.Add(time.Hour)
-	t.Run("窓の [開始, 終了) の行だけを数え、subagent の行を数えない", func(t *testing.T) {
+	t.Run("開始ちょうどの行は数え、その手前は数えない", func(t *testing.T) {
 		t.Parallel()
 		path := writeTranscript(t, []tline{
 			{at: -1, typ: "user", content: "before"},
-			{at: 0, typ: "user", content: "at open"},
-			{at: 6, typ: "assistant", content: []map[string]any{{"type": "tool_use"}}, side: true},
+			{at: 0, typ: "assistant", content: []map[string]any{{"type": "tool_use"}}},
+		})
+		c, err := countTranscript(path, from, to)
+		require.NoError(t, err)
+		assert.Equal(t, counts{known: true, toolCalls: 1}, c)
+	})
+	t.Run("終了ちょうどの行は数えず、その手前は数える", func(t *testing.T) {
+		t.Parallel()
+		path := writeTranscript(t, []tline{
+			{at: 59, typ: "assistant", content: []map[string]any{{"type": "tool_use"}}},
 			{at: 60, typ: "user", content: "at close"},
 		})
 		c, err := countTranscript(path, from, to)
 		require.NoError(t, err)
-		assert.Equal(t, counts{known: true, prompts: 1}, c)
+		assert.Equal(t, counts{known: true, toolCalls: 1}, c)
+	})
+	t.Run("subagent の行は数えない", func(t *testing.T) {
+		t.Parallel()
+		path := writeTranscript(t, []tline{{at: 6, typ: "assistant", content: []map[string]any{{"type": "tool_use"}}, side: true}})
+		c, err := countTranscript(path, from, to)
+		require.NoError(t, err)
+		assert.Equal(t, counts{known: true}, c)
 	})
 	t.Run("相対の場所・拡張子の違い・読めない・解釈できない行は errTranscript", func(t *testing.T) {
 		t.Parallel()
@@ -74,7 +100,11 @@ func Test_countTranscript(t *testing.T) {
 		bad := filepath.Join(dir, "bad.jsonl")
 		require.NoError(t, os.WriteFile(bad, []byte("{\n"), 0o600))
 		badContent := writeTranscript(t, []tline{{at: 1, typ: "user", content: 42}})
-		for _, p := range []string{"rel.jsonl", filepath.Join(dir, "x.txt"), filepath.Join(dir, "none.jsonl"), bad, badContent} {
+		txt := filepath.Join(dir, "x.txt")
+		data, err := os.ReadFile(workTranscript(t))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(txt, data, 0o600))
+		for _, p := range []string{"rel.jsonl", txt, filepath.Join(dir, "none.jsonl"), bad, badContent} {
 			_, err := countTranscript(p, from, to)
 			require.ErrorIs(t, err, errTranscript, p)
 		}

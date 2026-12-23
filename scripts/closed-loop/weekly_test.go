@@ -78,12 +78,26 @@ func Test_weekly(t *testing.T) {
 		f.list = "{"
 		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &bytes.Buffer{}), errWeekly)
 		f = newFake()
+		f.list = "null"
+		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &bytes.Buffer{}), errWeekly, "null は0件と区別する")
+	})
+	t.Run("上限の1つ手前は集計し、上限に達したら何も出さずに errWeekly", func(t *testing.T) {
+		t.Parallel()
 		items := make([]map[string]any, issueLimit)
 		for i := range items {
 			items[i] = issueJSON(i+1, 0, -1, "feedback")
 		}
+		f := newFake()
+		f.list = listOf(t, items[:issueLimit-1]...)
+		var out bytes.Buffer
+		require.NoError(t, weekly(f.run, weeklyConfig, t0, &out))
+		assert.Contains(t, out.String(), "| "+uncategorized+" | 999 | 999 |")
+		assert.Equal(t, "1000", flagValue(f.calls[len(f.calls)-1], "--limit"))
+		f = newFake()
 		f.list = listOf(t, items...)
-		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &bytes.Buffer{}), errWeekly)
+		out.Reset()
+		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &out), errWeekly)
+		assert.Empty(t, out.String())
 	})
 	t.Run("origin が無ければ errNoOrigin", func(t *testing.T) {
 		t.Parallel()

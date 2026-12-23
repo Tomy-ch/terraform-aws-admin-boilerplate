@@ -62,8 +62,8 @@ func weekly(run runFunc, cfg closedloop.Config, now time.Time, out io.Writer) er
 		return xerrors.Wrap(errWeekly, "gh issue list が失敗しました")
 	}
 	var issues []feedbackIssue
-	if err := json.Unmarshal(data, &issues); err != nil {
-		return xerrors.Wrap(errWeekly, "一覧を解釈できません")
+	if err := json.Unmarshal(data, &issues); err != nil || issues == nil {
+		return xerrors.Wrap(errWeekly, "一覧を配列として解釈できません")
 	}
 	if len(issues) >= issueLimit {
 		return xerrors.Wrapf(errWeekly, "上限の %d 件に達しました", issueLimit)

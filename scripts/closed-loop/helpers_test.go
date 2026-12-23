@@ -118,8 +118,11 @@ type fakeGH struct {
 	createErr bool
 	createdN  int
 	bodies    []string
-	delay     time.Duration
-	list      string // weekly が読む gh issue list の応答
+	entered   chan struct{} // nil でなければ、gh issue create に入ったときに1度だけ知らせる
+	gate      chan struct{} // nil でなければ、gh issue create はこれが閉じるまで待つ
+	upstream  string        // git remote get-url upstream の応答（origin と取り違えないことを確かめる）
+	recent    string        // 空でなければ、findIssue が読む最近の Issue の応答をこの字面にする
+	list      string        // weekly が読む gh issue list の応答
 	listFail  bool
 }
 
@@ -134,10 +137,11 @@ func (f *fakeGH) run(stdin []byte, name string, args ...string) ([]byte, error) 
 	key := name + " " + strings.Join(args[:min(2, len(args))], " ")
 	switch {
 	case key == "git remote get-url":
-		if f.origin == "" {
-			return nil, errors.New("no origin")
+		remote := map[string]string{"origin": f.origin, "upstream": f.upstream}[args[2]]
+		if remote == "" {
+			return nil, errors.New("no such remote")
 		}
-		return []byte(f.origin + "\n"), nil
+		return []byte(remote + "\n"), nil
 	case key == "gh auth status":
 		if f.authFail {
 			return nil, errors.New("not logged in")
@@ -159,11 +163,22 @@ func (f *fakeGH) run(stdin []byte, name string, args ...string) ([]byte, error) 
 		if f.recentErr {
 			return nil, errors.New("list failed")
 		}
+		if f.recent != "" {
+			return []byte(f.recent), nil
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.issues == nil {
+			return []byte("[]"), nil
+		}
 		return json.Marshal(f.issues)
 	case key == "gh issue create":
-		time.Sleep(f.delay)
+		if f.entered != nil {
+			f.entered <- struct{}{}
+		}
+		if f.gate != nil {
+			<-f.gate
+		}
 		if f.createErr {
 			return nil, errors.New("create failed")
 		}

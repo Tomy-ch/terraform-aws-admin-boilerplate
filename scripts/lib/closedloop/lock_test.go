@@ -24,7 +24,7 @@ func TestTryLock(t *testing.T) {
 		release()
 		release, ok, err = TryLock(path)
 		require.NoError(t, err)
-		assert.True(t, ok)
+		require.True(t, ok)
 		release()
 	})
 	t.Run("解放はファイルを消さず、中身の無いロックのファイルも持ち主が居なければ取れる", func(t *testing.T) {

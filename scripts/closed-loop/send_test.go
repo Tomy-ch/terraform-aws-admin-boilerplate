@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -150,46 +149,45 @@ func Test_send(t *testing.T) {
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
 		assert.Len(t, f.creates(), 1)
 	})
-	t.Run("同時に2つ送っても Issue は1件で、片方はロックで送らずに終える", func(t *testing.T) {
+	t.Run("同時に2つ送っても Issue は1件で、後の方はロックで送らずに終える", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
 		f := newFake()
-		f.delay = 100 * time.Millisecond
+		f.entered = make(chan struct{}, 1)
+		f.gate = make(chan struct{})
 		cfg := loadConfig(t, st)
-		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		for i := range 2 {
-			wg.Add(1)
-			go func() { defer wg.Done(); errs[i] = send(st, cfg, f.run, &bytes.Buffer{}) }()
-		}
-		wg.Wait()
+		first := make(chan error, 1)
+		go func() { first <- send(st, cfg, f.run, &bytes.Buffer{}) }()
+		<-f.entered
+		require.ErrorIs(t, send(st, cfg, f.run, &bytes.Buffer{}), errLocked, "先の送出が Issue を作っている間")
+		close(f.gate)
+		require.NoError(t, <-first)
 		assert.Len(t, f.creates(), 1)
-		locked := 0
-		for _, err := range errs {
-			if err != nil {
-				require.ErrorIs(t, err, errLocked)
-				locked++
-			}
-		}
-		assert.Equal(t, 1, locked)
 	})
 	t.Run("失敗した窓は未送出で残り、次の回に送る", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		id := ws[0].ID
 		f := newFake()
 		f.createErr = true
 		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errSend)
-		for _, e := range indexOf(t, st) {
-			assert.Equal(t, stateSending, e.State)
-		}
+		assert.Equal(t, map[string]indexEntry{id: {State: stateSending}}, indexOf(t, st))
 		f.createErr = false
+		before := len(f.calls)
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
-		assert.Len(t, f.creates(), 2)
-		for _, e := range indexOf(t, st) {
-			assert.Equal(t, stateSent, e.State)
+		assert.Equal(t, map[string]indexEntry{id: {State: stateSent, Issue: 101}}, indexOf(t, st))
+		var order []string
+		for _, c := range f.calls[before:] {
+			if c[0] == "gh" && c[1] == "issue" {
+				order = append(order, c[2])
+			}
 		}
+		assert.Equal(t, []string{"list", "create"}, order, "持ち越した窓は、探してから作る")
+		assert.Len(t, f.bodies, 1, "作れた Issue は1件")
 	})
 	t.Run("作った後に落ちた窓は、label が外れていても本文の識別行で見つけて作り直さない", func(t *testing.T) {
 		t.Parallel()
@@ -207,6 +205,86 @@ func Test_send(t *testing.T) {
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
 		assert.Empty(t, f.creates())
 		assert.Equal(t, indexEntry{State: stateSent, Issue: 77}, indexOf(t, st)[id])
+		for _, c := range f.calls {
+			if c[0] == "gh" && c[1] == "issue" && c[2] == "list" {
+				assert.Equal(t, "all", flagValue(c, "--state"), "閉じた Issue も探す")
+				assert.Equal(t, "github.com/someone/downstream", flagValue(c, "--repo"))
+			}
+		}
+	})
+	t.Run("最近の Issue の応答が null か番号の無い一致なら、作ったかを確かめられないので作り直さない", func(t *testing.T) {
+		t.Parallel()
+		for _, recent := range []string{"null", `[{"body":"<!-- closed-loop window=ID -->"}]`} {
+			st := newRepo(t)
+			closedWindow(t, st, "s1", workTranscript(t))
+			ws, err := st.Windows()
+			require.NoError(t, err)
+			id := ws[0].ID
+			require.NoError(t, writeIndex(st.Root, map[string]indexEntry{id: {State: stateSending}}))
+			f := newFake()
+			f.recent = strings.ReplaceAll(recent, "ID", id)
+			require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errUnknown, recent)
+			assert.Empty(t, f.creates())
+			assert.Equal(t, map[string]indexEntry{id: {State: stateSending}}, indexOf(t, st))
+		}
+	})
+	t.Run("決まった形に当たらない本文は送らず、索引にも記録しない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		long := st
+		long.Now = func() time.Time { return t0 }
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s1", Source: "startup"}
+		require.NoError(t, long.OnEvent(ev, false))
+		require.NoError(t, long.Mark("commitAt"))
+		long.Now = func() time.Time { return t0.Add(1_000_000 * time.Minute) }
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, long.OnEvent(ev, false))
+		f := newFake()
+		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errBody, "長さの7桁は形の外")
+		assert.Empty(t, f.creates())
+		assert.Empty(t, indexOf(t, st))
+	})
+	t.Run("transcript の ARN・profile・利用者名は、gh が受け取る本文に出ない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		secret := writeTranscript(t, []tline{
+			{at: 5, typ: "user", content: "arn:aws:iam::" + twelveDigits + ":role/x を profile prod-admin で、利用者 alice が"},
+			{at: 6, typ: "assistant", content: []map[string]any{{"type": "tool_use", "text": "/Users/alice/secret"}}},
+		})
+		closedWindow(t, st, "s1", secret)
+		f := newFake()
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		require.Len(t, f.bodies, 1)
+		for _, leak := range []string{"arn:", twelveDigits, "prod-admin", "alice", "/Users", secret} {
+			assert.NotContains(t, f.bodies[0], leak)
+			for _, c := range f.calls {
+				assert.NotContains(t, strings.Join(c, " "), leak)
+			}
+		}
+	})
+	t.Run("送り先は origin で、upstream を読まない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		f := newFake()
+		f.origin = "https://github.com/me/fork.git"
+		f.upstream = "https://github.com/upstream/original.git"
+		f.labels = []string{"feedback"}
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		for _, c := range f.calls {
+			joined := strings.Join(c, " ")
+			assert.NotContains(t, joined, "upstream")
+			if c[0] == "git" {
+				assert.Equal(t, []string{"git", "remote", "get-url", "origin"}, c)
+			}
+			if c[0] == "gh" && c[1] == "issue" {
+				assert.Equal(t, "github.com/me/fork", flagValue(c, "--repo"))
+			}
+			if c[0] == "gh" && c[1] == "api" {
+				assert.Contains(t, joined, "repos/me/fork/labels/")
+			}
+		}
+		assert.Len(t, f.creates(), 1)
 	})
 	t.Run("最近の Issue を読み切れなければ、作ったかを確かめられないので作り直さない", func(t *testing.T) {
 		t.Parallel()
@@ -389,11 +467,16 @@ func Test_findIssue(t *testing.T) {
 		assert.Equal(t, 5, n)
 		assert.NotContains(t, f.calls[0], "--label", "label に頼らない")
 	})
-	t.Run("上限の手前で見つからなければ 0", func(t *testing.T) {
+	t.Run("上限の1つ手前まで読んで見つからなければ 0 で、読む件数を上限で問う", func(t *testing.T) {
 		t.Parallel()
-		n, err := findIssue(newFake().run, "a/b", id)
+		f := newFake()
+		for i := range recentLimit - 1 {
+			f.issues = append(f.issues, map[string]any{"number": i + 1, "body": "other"})
+		}
+		n, err := findIssue(f.run, "a/b", id)
 		require.NoError(t, err)
 		assert.Zero(t, n)
+		assert.Equal(t, "200", flagValue(f.calls[0], "--limit"))
 	})
 	t.Run("上限まで読んで見つからなければ errUnknown", func(t *testing.T) {
 		t.Parallel()
@@ -404,15 +487,17 @@ func Test_findIssue(t *testing.T) {
 		_, err := findIssue(f.run, "a/b", id)
 		require.ErrorIs(t, err, errUnknown)
 	})
-	t.Run("読めないか解釈できなければ errUnknown", func(t *testing.T) {
+	t.Run("読めない・解釈できない・null は errUnknown", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.recentErr = true
 		_, err := findIssue(f.run, "a/b", id)
 		require.ErrorIs(t, err, errUnknown)
-		bad := func([]byte, string, ...string) ([]byte, error) { return []byte("{"), nil }
-		_, err = findIssue(bad, "a/b", id)
-		require.ErrorIs(t, err, errUnknown)
+		for _, body := range []string{"{", "null"} {
+			bad := func([]byte, string, ...string) ([]byte, error) { return []byte(body), nil }
+			_, err = findIssue(bad, "a/b", id)
+			require.ErrorIs(t, err, errUnknown, body)
+		}
 	})
 }
 
@@ -442,6 +527,17 @@ func Test_readIndex(t *testing.T) {
 			assert.NotContains(t, err.Error(), "junk")
 		})
 	}
+	t.Run("在るが読めない索引は errIndex で、send は gh を起動しない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		require.NoError(t, os.MkdirAll(filepath.Join(st.Root, indexFile), 0o700))
+		_, err := readIndex(st.Root)
+		require.ErrorIs(t, err, errIndex)
+		f := newFake()
+		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errIndex)
+		assert.Empty(t, f.calls)
+	})
 }
 
 func Test_writeIndex(t *testing.T) {
