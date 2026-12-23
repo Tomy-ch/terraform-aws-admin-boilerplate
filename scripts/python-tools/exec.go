@@ -19,7 +19,7 @@ const (
 )
 
 var (
-	errExecUsage     = xerrors.New("usage: python-tools exec -lockfile <abs> -venv <abs> -lock <abs> <tool> [args...]")
+	errExecUsage     = xerrors.New("usage: python-tools exec -in <abs> -lockfile <abs> -venv <abs> -lock <abs> <tool> [args...]")
 	errToolName      = xerrors.New("道具の名前にパスを含められません")
 	errLockBusy      = xerrors.New("同期の排他を2分取れません。同期が動いていなければ消してください")
 	errNoInterpreter = xerrors.New("mise.toml の python の版のインタプリタが PATH にありません（make host-tools-install）")
@@ -30,18 +30,20 @@ var (
 	errInterrupted   = xerrors.New("シグナルで中断しました")
 )
 
-// runExec は、venv を lockfile へハッシュ照合つきで同期してから、venv/bin/<tool> を起動します。
-// 同期が落ちれば起動しない。PATH は引かない —— 同名の道具へ退くと、lockfile の外の版で道具が動く。
+// runExec は、lockfile を .in の宣言と照合し（lock-check と同じ照合。canary は走らせない）、venv を lockfile へ
+// ハッシュ照合つきで同期してから、venv/bin/<tool> を起動します。照合か同期が落ちれば同期も起動もしない。
+// PATH は引かない —— 同名の道具へ退くと、lockfile の外の版で道具が動く。
 func runExec(ctx context.Context, args []string, d deps) error {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	fs.SetOutput(d.stderr)
+	in := fs.String("in", "", "直接の依存を宣言する .in（絶対パス）")
 	lockfile := fs.String("lockfile", "", "同期する pylock.toml（絶対パス）")
 	venv := fs.String("venv", "", "道具を入れる venv（絶対パス）")
 	lock := fs.String("lock", "", "同期の排他の印にするディレクトリ（絶対パス）")
 	if err := fs.Parse(args); err != nil {
 		return xerrors.Wrap(errExecUsage, err.Error())
 	}
-	if !filepath.IsAbs(*lockfile) || !filepath.IsAbs(*venv) || !filepath.IsAbs(*lock) || fs.NArg() == 0 {
+	if !filepath.IsAbs(*in) || !filepath.IsAbs(*lockfile) || !filepath.IsAbs(*venv) || !filepath.IsAbs(*lock) || fs.NArg() == 0 {
 		return errExecUsage
 	}
 	if err := checkLockfileName(*lockfile); err != nil {
@@ -50,6 +52,22 @@ func runExec(ctx context.Context, args []string, d deps) error {
 	tool := fs.Arg(0)
 	if tool == "" || tool == "." || tool == ".." || strings.ContainsRune(tool, filepath.Separator) {
 		return xerrors.Wrap(errToolName, tool)
+	}
+
+	inBytes, err := os.ReadFile(*in)
+	if err != nil {
+		return xerrors.Wrap(err, *in)
+	}
+	decl, err := parseIn(inBytes)
+	if err != nil {
+		return xerrors.Wrap(err, *in)
+	}
+	lockBytes, err := os.ReadFile(*lockfile)
+	if err != nil {
+		return xerrors.Wrap(err, *lockfile)
+	}
+	if _, err := verify(lockBytes, decl, d.now()); err != nil {
+		return xerrors.Wrap(err, *lockfile+" は .in と照合が合いません。同期も起動もしません（make py-lock）")
 	}
 
 	if err := syncLocked(ctx, *lockfile, *venv, *lock, d); err != nil {

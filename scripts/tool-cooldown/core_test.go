@@ -238,6 +238,13 @@ func Test_goListedReleases(t *testing.T) {
 		})
 	}
 
+	// 古い版の日付の欠けを並べないだけにすると、全件が欠けたとき空の一覧が成功として返る。
+	t.Run("安定版がすべていまの版以下で日付を欠けば errMissingTime", func(t *testing.T) {
+		t.Parallel()
+		_, err := goListedReleases([]listedVersion{{Version: "go1.27.0", Stable: true}, {Version: "go1.26.9", Stable: true}}, dates, "1.27.1")
+		require.ErrorIs(t, err, errMissingTime)
+	})
+
 	t.Run("いまの版より新しい安定版の日付が無ければ errMissingTime", func(t *testing.T) {
 		t.Parallel()
 		_, err := goListedReleases([]listedVersion{{Version: "go1.27.2", Stable: true}}, dates, "1.27.1")
@@ -387,6 +394,17 @@ func Test_pythonReleases(t *testing.T) {
 				require.ErrorIs(t, err, errNotFound)
 			})
 		}
+
+		// 古い版の日付の欠けを並べないだけにすると、全件が欠けたとき空の一覧が成功として返る。
+		t.Run("安定版がすべていまの版以下で日付を欠けば errMissingTime", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{pythonListPath: pythonRecord(
+				"Python 3.14.10", true, false, "",
+				"Python 2.0.1", true, false, "",
+			)})
+			_, err := pythonReleases(t.Context(), client, "3.14.10")
+			require.ErrorIs(t, err, errMissingTime)
+		})
 
 		t.Run("いまの版より新しい安定版の日付が欠ければ errMissingTime", func(t *testing.T) {
 			t.Parallel()

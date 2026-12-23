@@ -126,10 +126,6 @@ func npmDepRe(pkg string) *regexp.Regexp {
 
 const excludeKey = "minimumReleaseAgeExclude"
 
-func pypiPkgs() []string {
-	return []string{graphifyPkg}
-}
-
 var pep503SepRe = regexp.MustCompile(`[-_.]+`)
 
 // pep503Name は、PyPI のパッケージ名を PEP 503 の正規の形（小文字で、`-`・`_`・`.` の並びを `-` 1つ）にします。
@@ -152,10 +148,25 @@ func pyPinRe(pkg string) *regexp.Regexp {
 var pyReqLineRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[A-Za-z0-9._,-]+\])?==` + versionPattern + `$`)
 
 // checkPyToolsReqs は、pyToolsReqs の要求が、空行とコメントを除いてどれも `<pkg>[<extras>]==<版>` の形で、名前の
-// 集合が pypiPkgs とちょうど同じで、同じ名前が2度現れないことを検めます。**宣言に無い要求や、`-r`・`--index-url`
+// 集合が misePath の [tools] の `pypi:` の道具と PEP 503 の名前でちょうど同じで、同じ名前が2度現れないことを検めます。
+// [tools] に `pypi:` の道具が1つも無ければ、何も照らしていないので落とします。**宣言に無い要求や、`-r`・`--index-url`
 // のような option の行を足すと、mise.toml の版の宣言も tool-cooldown の gate も経ずにイメージへ入る** —— 版の写しの
 // rule は知っている名前の `==` の行しか見ない。
-func checkPyToolsReqs(path string) error {
+func checkPyToolsReqs(path, misePath string) error {
+	entries, err := misetoml.ParseFile(misePath)
+	if err != nil {
+		return err
+	}
+	var want []string
+	for _, e := range entries {
+		if name, ok := strings.CutPrefix(e.Key, "pypi:"); ok {
+			want = append(want, pep503Name(name))
+		}
+	}
+	if len(want) == 0 {
+		return xerrors.Wrap(errShape, miseFile+" の [tools] に pypi の道具がありません")
+	}
+	sort.Strings(want)
 	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return xerrors.Wrap(err, pyToolsReqs)
@@ -177,11 +188,6 @@ func checkPyToolsReqs(path string) error {
 		seen[name] = true
 	}
 	got := slices.Sorted(maps.Keys(seen))
-	want := make([]string, 0, len(pypiPkgs()))
-	for _, p := range pypiPkgs() {
-		want = append(want, pep503Name(p))
-	}
-	sort.Strings(want)
 	if !slices.Equal(got, want) {
 		return xerrors.Wrap(errShape, fmt.Sprintf("%s: 要求が %v、宣言は %v", pyToolsReqs, got, want))
 	}
@@ -432,7 +438,7 @@ func applyAll(root string, dryRun bool, out io.Writer) error {
 	if err := checkNodeToolsDeps(filepath.Join(root, nodeToolsPkg)); err != nil {
 		return err
 	}
-	if err := checkPyToolsReqs(filepath.Join(root, pyToolsReqs)); err != nil {
+	if err := checkPyToolsReqs(filepath.Join(root, pyToolsReqs), filepath.Join(root, miseFile)); err != nil {
 		return err
 	}
 	disabled, err := checkDisableTools(filepath.Join(root, miseFile))

@@ -135,44 +135,68 @@ func Test_runCanary(t *testing.T) {
 	lock := []byte(fixtureLock)
 	t.Run("どのケースも期待のエラーで落ちれば通る", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, runCanary(lock, fixtureDirect(), fixedNow, canaryCases))
+		require.NoError(t, runCanary(lock, fixtureDecl(), fixedNow, canaryCases, canaryWant))
 	})
-	t.Run("4つのケースを持つ", func(t *testing.T) {
+	t.Run("5つのケースを持ち、宣言した5つのエラーに1対1で当たる", func(t *testing.T) {
 		t.Parallel()
 		names := make([]string, 0, len(canaryCases))
+		wants := make([]error, 0, len(canaryCases))
 		for _, c := range canaryCases {
 			names = append(names, c.name)
+			wants = append(wants, c.want)
 		}
-		assert.Equal(t, []string{"sdist", "hash", "drift", "too-new"}, names)
+		assert.Equal(t, []string{"sdist", "hash", "drift", "too-new", "requirements"}, names)
+		assert.Equal(t, canaryWant, wants)
+	})
+	for i, c := range canaryCases {
+		t.Run(c.name+" のケースを外すと、確かめていない種類があるとして落ちる", func(t *testing.T) {
+			t.Parallel()
+			rest := append(append([]canaryCase{}, canaryCases[:i]...), canaryCases[i+1:]...)
+			err := runCanary(lock, fixtureDecl(), fixedNow, rest, canaryWant)
+			require.ErrorIs(t, err, errCanaryCoverage)
+			assert.Contains(t, err.Error(), "0 件")
+		})
+	}
+	t.Run("同じ種類を確かめるケースが2つあれば落ちる", func(t *testing.T) {
+		t.Parallel()
+		dup := append(append([]canaryCase{}, canaryCases...), canaryCases[0])
+		err := runCanary(lock, fixtureDecl(), fixedNow, dup, canaryWant)
+		require.ErrorIs(t, err, errCanaryCoverage)
+		assert.Contains(t, err.Error(), "2 件")
+	})
+	t.Run("宣言に無い種類を確かめるケースは落ちる", func(t *testing.T) {
+		t.Parallel()
+		c := canaryCase{name: "x", want: errNoWheels, mutate: mutateSdist}
+		require.ErrorIs(t, runCanary(lock, fixtureDecl(), fixedNow, []canaryCase{c}, canaryWant), errCanaryCoverage)
 	})
 	t.Run("壊した写しが照合を通れば落ちる", func(t *testing.T) {
 		t.Parallel()
-		c := canaryCase{name: "noop", want: errNotWheel, mutate: func(b []byte, _ map[string]string, _ time.Time) ([]byte, error) {
+		c := canaryCase{name: "noop", want: errNotWheel, mutate: func(b []byte, _ declaration, _ time.Time) ([]byte, error) {
 			return append(append([]byte{}, b...), "# changed\n"...), nil
 		}}
-		err := runCanary(lock, fixtureDirect(), fixedNow, []canaryCase{c})
+		err := runCanary(lock, fixtureDecl(), fixedNow, []canaryCase{c}, canaryWant)
 		require.ErrorIs(t, err, errCanaryMissed)
 		assert.Contains(t, err.Error(), "noop")
 	})
 	t.Run("壊した写しが別の理由で落ちれば落ちる", func(t *testing.T) {
 		t.Parallel()
 		c := canaryCase{name: "other", want: errNotWheel, mutate: mutateHash}
-		require.ErrorIs(t, runCanary(lock, fixtureDirect(), fixedNow, []canaryCase{c}), errCanaryMissed)
+		require.ErrorIs(t, runCanary(lock, fixtureDecl(), fixedNow, []canaryCase{c}, canaryWant), errCanaryMissed)
 	})
 	t.Run("書き換えが元と同じなら落ちる", func(t *testing.T) {
 		t.Parallel()
-		c := canaryCase{name: "same", want: errNotWheel, mutate: func(b []byte, _ map[string]string, _ time.Time) ([]byte, error) { return b, nil }}
-		require.ErrorIs(t, runCanary(lock, fixtureDirect(), fixedNow, []canaryCase{c}), errCanaryShape)
+		c := canaryCase{name: "same", want: errNotWheel, mutate: func(b []byte, _ declaration, _ time.Time) ([]byte, error) { return b, nil }}
+		require.ErrorIs(t, runCanary(lock, fixtureDecl(), fixedNow, []canaryCase{c}, canaryWant), errCanaryShape)
 	})
 	t.Run("書き換えが当たらなければケースの名前を添えて落ちる", func(t *testing.T) {
 		t.Parallel()
-		err := runCanary([]byte("lock-version = \"1.0\"\n"), fixtureDirect(), fixedNow, canaryCases)
+		err := runCanary([]byte("lock-version = \"1.0\"\n"), fixtureDecl(), fixedNow, canaryCases, canaryWant)
 		require.ErrorIs(t, err, errCanaryShape)
 		assert.Contains(t, err.Error(), "sdist")
 	})
 	t.Run("ケースが0件なら落ちる", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, runCanary(lock, fixtureDirect(), fixedNow, nil), errCanaryNoCases)
+		require.ErrorIs(t, runCanary(lock, fixtureDecl(), fixedNow, nil, canaryWant), errCanaryNoCases)
 	})
 }
 
@@ -181,11 +205,11 @@ func Test_mutateSdist(t *testing.T) {
 
 	t.Run("最初のパッケージの version の行の後に sdist の行を足し、照合は wheel 以外として落ちる", func(t *testing.T) {
 		t.Parallel()
-		got, err := mutateSdist([]byte(fixtureLock), nil, fixedNow)
+		got, err := mutateSdist([]byte(fixtureLock), declaration{}, fixedNow)
 		require.NoError(t, err)
 		assert.Contains(t, string(got), "version = \"0.9.130\"\n"+canarySdist+"\nwheels = ")
 		assert.Equal(t, 1, strings.Count(string(got), "sdist = "))
-		_, err = verify(got, fixtureDirect(), fixedNow)
+		_, err = verify(got, fixtureDecl(), fixedNow)
 		require.ErrorIs(t, err, errNotWheel)
 	})
 	for name, lock := range map[string]string{
@@ -194,7 +218,7 @@ func Test_mutateSdist(t *testing.T) {
 	} {
 		t.Run(name+"なら形の変化として落ちる", func(t *testing.T) {
 			t.Parallel()
-			_, err := mutateSdist([]byte(lock), nil, fixedNow)
+			_, err := mutateSdist([]byte(lock), declaration{}, fixedNow)
 			require.ErrorIs(t, err, errCanaryShape)
 		})
 	}
@@ -205,25 +229,25 @@ func Test_mutateHash(t *testing.T) {
 
 	t.Run("最初の wheel の sha256 の欄だけを外す", func(t *testing.T) {
 		t.Parallel()
-		got, err := mutateHash([]byte(fixtureLock), nil, fixedNow)
+		got, err := mutateHash([]byte(fixtureLock), declaration{}, fixedNow)
 		require.NoError(t, err)
 		assert.NotContains(t, string(got), hashA)
 		assert.Contains(t, string(got), hashB)
 		assert.Contains(t, string(got), "size = 10 }]")
-		_, err = verify(got, fixtureDirect(), fixedNow)
+		_, err = verify(got, fixtureDecl(), fixedNow)
 		require.ErrorIs(t, err, errNoHash)
 	})
 	t.Run("wheel でない行の sha256 には触れない", func(t *testing.T) {
 		t.Parallel()
 		lock := replaceOnce(t, fixtureLock, "version = \"0.9.130\"\n", "version = \"0.9.130\"\n"+canarySdist+"\n")
-		got, err := mutateHash([]byte(lock), nil, fixedNow)
+		got, err := mutateHash([]byte(lock), declaration{}, fixedNow)
 		require.NoError(t, err)
 		assert.Contains(t, string(got), canarySdist)
 		assert.NotContains(t, string(got), hashA)
 	})
 	t.Run("sha256 の欄が無ければ形の変化として落ちる", func(t *testing.T) {
 		t.Parallel()
-		_, err := mutateHash([]byte(strings.ReplaceAll(fixtureLock, "hashes = { sha256", "hashes = { blake2b")), nil, fixedNow)
+		_, err := mutateHash([]byte(strings.ReplaceAll(fixtureLock, "hashes = { sha256", "hashes = { blake2b")), declaration{}, fixedNow)
 		require.ErrorIs(t, err, errCanaryShape)
 	})
 }
@@ -233,7 +257,7 @@ func Test_mutateDrift(t *testing.T) {
 
 	t.Run("名前の順で最初の直接の依存の版だけをずらす", func(t *testing.T) {
 		t.Parallel()
-		direct := map[string]string{"numpy": "2.5.5", "graphifyy": "0.9.130"}
+		direct := declaration{direct: map[string]string{"numpy": "2.5.5", "graphifyy": "0.9.130"}}
 		got, err := mutateDrift([]byte(fixtureLock), direct, fixedNow)
 		require.NoError(t, err)
 		assert.Contains(t, string(got), `version = "0.9.130.canary"`)
@@ -244,17 +268,17 @@ func Test_mutateDrift(t *testing.T) {
 	t.Run("lockfile の名前は正規化して探す", func(t *testing.T) {
 		t.Parallel()
 		lock := replaceOnce(t, fixtureLock, `name = "graphifyy"`, `name = "GraphifyY"`)
-		got, err := mutateDrift([]byte(lock), fixtureDirect(), fixedNow)
+		got, err := mutateDrift([]byte(lock), fixtureDecl(), fixedNow)
 		require.NoError(t, err)
 		assert.Contains(t, string(got), `version = "0.9.130.canary"`)
 	})
 	for name, c := range map[string]struct {
 		lock   string
-		direct map[string]string
+		direct declaration
 	}{
-		"直接の依存が無い":            {fixtureLock, map[string]string{}},
-		"直接の依存が lockfile に無い": {fixtureLock, map[string]string{"absent": "1"}},
-		"直接の依存に version が無い":  {strings.Replace(fixtureLock, "version = \"0.9.130\"\n", "", 1), fixtureDirect()},
+		"直接の依存が無い":            {fixtureLock, declaration{}},
+		"直接の依存が lockfile に無い": {fixtureLock, declaration{direct: map[string]string{"absent": "1"}}},
+		"直接の依存に version が無い":  {strings.Replace(fixtureLock, "version = \"0.9.130\"\n", "", 1), fixtureDecl()},
 	} {
 		t.Run(name+"なら形の変化として落ちる", func(t *testing.T) {
 			t.Parallel()
@@ -269,20 +293,20 @@ func Test_mutateTooNew(t *testing.T) {
 
 	t.Run("直接の依存でない最初のパッケージの最初の公開時刻だけを now にする", func(t *testing.T) {
 		t.Parallel()
-		got, err := mutateTooNew([]byte(fixtureLock), fixtureDirect(), fixedNow)
+		got, err := mutateTooNew([]byte(fixtureLock), fixtureDecl(), fixedNow)
 		require.NoError(t, err)
 		assert.Contains(t, string(got), "networkx-3.7-py3-none-any.whl\", upload-time = 2026-12-23T00:00:00Z, size = 20")
 		assert.Contains(t, string(got), "upload-time = 2026-12-22T00:00:00Z")
 		assert.Contains(t, string(got), "upload-time = 2026-11-15T21:31:00Z")
-		_, err = verify(got, fixtureDirect(), fixedNow)
+		_, err = verify(got, fixtureDecl(), fixedNow)
 		require.ErrorIs(t, err, errTooNew)
 	})
 	for name, c := range map[string]struct {
 		lock   string
-		direct map[string]string
+		direct declaration
 	}{
-		"すべてが直接の依存":      {fixtureLock, map[string]string{"graphifyy": "0.9.130", "networkx": "3.7", "numpy": "2.5.5"}},
-		"推移的な依存に公開時刻が無い": {strings.ReplaceAll(fixtureLock, "upload-time = 2026-09-21T16:45:14Z, ", ""), fixtureDirect()},
+		"すべてが直接の依存":      {fixtureLock, declaration{direct: map[string]string{"graphifyy": "0.9.130", "networkx": "3.7", "numpy": "2.5.5"}}},
+		"推移的な依存に公開時刻が無い": {strings.ReplaceAll(fixtureLock, "upload-time = 2026-09-21T16:45:14Z, ", ""), fixtureDecl()},
 	} {
 		t.Run(name+"なら形の変化として落ちる", func(t *testing.T) {
 			t.Parallel()
@@ -321,4 +345,37 @@ func Test_findPackage(t *testing.T) {
 		_, _, ok := findPackage(nil, func(string) bool { return true })
 		assert.False(t, ok)
 	})
+}
+
+func Test_mutateRequirements(t *testing.T) {
+	t.Parallel()
+
+	t.Run("1行目の最初の宣言の extras に足し、照合は requirements のずれとして落ちる", func(t *testing.T) {
+		t.Parallel()
+		got, err := mutateRequirements([]byte(fixtureLock), declaration{}, fixedNow)
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(string(got), requirementsLine("graphifyy[canary,terraform]==0.9.130")+"\n"))
+		assert.Equal(t, fixtureBody, strings.SplitN(string(got), "\n", 2)[1])
+		_, err = verify(got, fixtureDecl(), fixedNow)
+		require.ErrorIs(t, err, errRequirementsDrift)
+	})
+	t.Run("extras の無い宣言には extras を足す", func(t *testing.T) {
+		t.Parallel()
+		lock := requirementsLine("a==1; b==2") + "\n" + fixtureBody
+		got, err := mutateRequirements([]byte(lock), declaration{}, fixedNow)
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(string(got), requirementsLine("a[canary]==1; b==2")+"\n"))
+	})
+	for name, lock := range map[string]string{
+		"requirements の行が無い":     fixtureBody,
+		"requirements の行が空":      requirementsLine("") + "\n" + fixtureBody,
+		"宣言に == が無い":             requirementsLine("a") + "\n" + fixtureBody,
+		"requirements の行が1行目でない": "\n" + fixtureLock,
+	} {
+		t.Run(name+"なら形の変化として落ちる", func(t *testing.T) {
+			t.Parallel()
+			_, err := mutateRequirements([]byte(lock), declaration{}, fixedNow)
+			require.ErrorIs(t, err, errCanaryShape)
+		})
+	}
 }

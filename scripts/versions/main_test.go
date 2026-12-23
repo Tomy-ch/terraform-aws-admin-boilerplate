@@ -1578,19 +1578,6 @@ func Test_dockerFromBareRe(t *testing.T) {
 	})
 }
 
-func Test_pypiPkgs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("要求へ版を書く道具を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, []string{graphifyPkg}, pypiPkgs())
-		})
-	})
-}
-
 func Test_pep503Name(t *testing.T) {
 	t.Parallel()
 
@@ -1654,25 +1641,40 @@ func Test_pyPinRe(t *testing.T) {
 func Test_checkPyToolsReqs(t *testing.T) {
 	t.Parallel()
 
-	write := func(t *testing.T, body string) string {
+	// write は要求と mise.toml を1つの一時ディレクトリに置き、2つの path を返す。mise を空にすると soundMise を置く。
+	write := func(t *testing.T, body, mise string) (string, string) {
 		t.Helper()
-		path := filepath.Join(t.TempDir(), "graphify.in")
+		if mise == "" {
+			mise = soundMise
+		}
+		dir := t.TempDir()
+		path, misePath := filepath.Join(dir, "graphify.in"), filepath.Join(dir, miseFile)
 		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		require.NoError(t, os.WriteFile(misePath, []byte(mise), 0o600))
 
-		return path
+		return path, misePath
+	}
+	// withPypi は soundMise の [tools] に pypi の道具を1つ足した宣言を返す。
+	withPypi := func(t *testing.T, line string) string {
+		t.Helper()
+		got := strings.Replace(soundMise, "\"pypi:graphifyy\" = \"0.9.1\"\n", "\"pypi:graphifyy\" = \"0.9.1\"\n"+line+"\n", 1)
+		require.NotEqual(t, soundMise, got, "足せていない")
+
+		return got
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, body := range map[string]string{
-			"コメントと空行を挟んだ extras 付きの行": soundGraphifyIn + "\n  # 字下げしたコメント\n",
-			"PEP 503 で同じ名前の別の綴り":      "Graphifyy==0.9.1\n",
-			"CRLF の行":                 "graphifyy==0.9.1\r\n",
+		for name, tt := range map[string]struct{ body, mise string }{
+			"コメントと空行を挟んだ extras 付きの行":     {soundGraphifyIn + "\n  # 字下げしたコメント\n", ""},
+			"PEP 503 で同じ名前の別の綴り":          {"Graphifyy==0.9.1\n", ""},
+			"CRLF の行":                     {"graphifyy==0.9.1\r\n", ""},
+			"[tools] の pypi の道具がどれも要求にある": {soundGraphifyIn + "Foo_Bar==1.0.0\n", withPypi(t, `"pypi:foo-bar" = "1.0.0"`)},
 		} {
 			t.Run(name+"を通す", func(t *testing.T) {
 				t.Parallel()
-				require.NoError(t, checkPyToolsReqs(write(t, body)))
+				require.NoError(t, checkPyToolsReqs(write(t, tt.body, tt.mise)))
 			})
 		}
 	})
@@ -1680,33 +1682,47 @@ func Test_checkPyToolsReqs(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tt := range map[string]struct{ body, say string }{
-			"要求の行が無い":               {"# コメントだけ\n", "要求が []"},
-			"空のファイル":                {"", "要求が []"},
-			"宣言に無い要求がある":            {soundGraphifyIn + "evil==1.0.0\n", "要求が [evil graphifyy]"},
-			"同じ要求が2つある":             {soundGraphifyIn + "graphifyy==0.9.1\n", "graphifyy の要求が2つあります"},
-			"PEP 503 で同じ名前の要求が2つある": {soundGraphifyIn + "GraphifyY==0.9.1\n", "graphifyy の要求が2つあります"},
-			"== で固定していない":           {"graphifyy>=0.9.1\n", "形でない行"},
-			"版の無い要求":                {"graphifyy\n", "形でない行"},
-			"option の行がある":          {"--index-url https://example.com/simple\n" + soundGraphifyIn, "形でない行"},
-			"別の要求のファイルを読む行がある":      {"-r other.in\n" + soundGraphifyIn, "形でない行"},
-			"行末にコメントがある":            {"graphifyy==0.9.1 # x\n", "形でない行"},
-			"字下げした要求":               {"  graphifyy==0.9.1\n", "形でない行"},
-			"URL で取る要求":             {"graphifyy @ https://example.com/g.whl\n", "形でない行"},
+		for name, tt := range map[string]struct{ body, mise, say string }{
+			"要求の行が無い":                  {"# コメントだけ\n", "", "要求が []"},
+			"空のファイル":                   {"", "", "要求が []"},
+			"[tools] に無い要求がある":         {soundGraphifyIn + "evil==1.0.0\n", "", "要求が [evil graphifyy]、宣言は [graphifyy]"},
+			"[tools] の pypi の道具が要求に無い": {soundGraphifyIn, withPypi(t, `"pypi:foo-bar" = "1.0.0"`), "要求が [graphifyy]、宣言は [foo-bar graphifyy]"},
+			"[tools] に pypi の道具が無い":    {soundGraphifyIn, "[tools]\ngo = \"1\"\n", "pypi の道具がありません"},
+			"同じ要求が2つある":                {soundGraphifyIn + "graphifyy==0.9.1\n", "", "graphifyy の要求が2つあります"},
+			"PEP 503 で同じ名前の要求が2つある":    {soundGraphifyIn + "GraphifyY==0.9.1\n", "", "graphifyy の要求が2つあります"},
+			"== で固定していない":              {"graphifyy>=0.9.1\n", "", "形でない行"},
+			"版の無い要求":                   {"graphifyy\n", "", "形でない行"},
+			"option の行がある":             {"--index-url https://example.com/simple\n" + soundGraphifyIn, "", "形でない行"},
+			"別の要求のファイルを読む行がある":         {"-r other.in\n" + soundGraphifyIn, "", "形でない行"},
+			"行末にコメントがある":               {"graphifyy==0.9.1 # x\n", "", "形でない行"},
+			"字下げした要求":                  {"  graphifyy==0.9.1\n", "", "形でない行"},
+			"URL で取る要求":                {"graphifyy @ https://example.com/g.whl\n", "", "形でない行"},
 		} {
 			t.Run(name+"なら errShape で理由を名指す", func(t *testing.T) {
 				t.Parallel()
-				err := checkPyToolsReqs(write(t, tt.body))
+				err := checkPyToolsReqs(write(t, tt.body, tt.mise))
 				require.ErrorIs(t, err, errShape)
 				assert.Contains(t, err.Error(), tt.say)
 			})
 		}
 
-		t.Run("読めなければ path を添えたエラー", func(t *testing.T) {
+		t.Run("要求を読めなければ path を添えたエラー", func(t *testing.T) {
 			t.Parallel()
-			err := checkPyToolsReqs(filepath.Join(t.TempDir(), "graphify.in"))
+			_, misePath := write(t, soundGraphifyIn, "")
+			err := checkPyToolsReqs(filepath.Join(t.TempDir(), "graphify.in"), misePath)
 			require.ErrorIs(t, err, os.ErrNotExist)
 			assert.Contains(t, err.Error(), pyToolsReqs)
+		})
+
+		t.Run("mise.toml を読めなければエラー", func(t *testing.T) {
+			t.Parallel()
+			path, _ := write(t, soundGraphifyIn, "")
+			require.ErrorIs(t, checkPyToolsReqs(path, filepath.Join(t.TempDir(), miseFile)), os.ErrNotExist)
+		})
+
+		t.Run("[tools] を解釈できなければ misetoml のエラー", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, checkPyToolsReqs(write(t, soundGraphifyIn, "[tools]\n\"pypi:a = \"1\"\n")), misetoml.ErrInvalidLine)
 		})
 	})
 }

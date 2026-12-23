@@ -80,7 +80,7 @@ func exitCode(err error) int {
 	}
 
 	return toolrun.ExitCode(err,
-		errPackageField, errNoWheels, errNotWheel, errNoHash, errNoUploadTime, errLockDrift, errTooNew, errCanaryMissed)
+		errPackageField, errNoWheels, errNotWheel, errNoHash, errNoUploadTime, errLockDrift, errRequirementsDrift, errTooNew, errCanaryMissed)
 }
 
 // interruptedExit は、SIGINT で終わったときの慣例の終了コードです。

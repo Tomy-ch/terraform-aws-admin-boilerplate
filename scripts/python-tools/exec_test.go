@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -34,6 +35,7 @@ type execEnv struct {
 	d        deps
 	f        *fakeTools
 	stderr   *bytes.Buffer
+	in       string
 	lockfile string
 	venv     string
 	lock     string
@@ -52,12 +54,15 @@ type execCall struct {
 func execSetup(t *testing.T, scripts map[string]string) (*execEnv, *[]string) {
 	t.Helper()
 	wd := miseDir(t, "3.14.10")
+	in := filepath.Join(t.TempDir(), "graphify.in")
+	require.NoError(t, os.WriteFile(in, []byte(fixtureIn), 0o600))
 	lockfile := filepath.Join(t.TempDir(), "pylock.graphify.toml")
 	require.NoError(t, os.WriteFile(lockfile, []byte(fixtureLock), 0o600))
 	root := t.TempDir()
 	e := &execEnv{
 		f:        &fakeTools{scripts: scripts},
 		stderr:   &bytes.Buffer{},
+		in:       in,
 		lockfile: lockfile,
 		venv:     filepath.Join(root, "python-tools", "venv"),
 		lock:     filepath.Join(root, "locks", "l"),
@@ -91,7 +96,7 @@ func Test_runExec(t *testing.T) {
 
 	ctx := context.Background()
 	args := func(e *execEnv, rest ...string) []string {
-		return append([]string{"-lockfile", e.lockfile, "-venv", e.venv, "-lock", e.lock}, rest...)
+		return append([]string{"-in", e.in, "-lockfile", e.lockfile, "-venv", e.venv, "-lock", e.lock}, rest...)
 	}
 	t.Run("venv を作って同期してから venv の道具を引数と環境ごと起動し、lock は起動の前に返す", func(t *testing.T) {
 		t.Parallel()
@@ -154,6 +159,43 @@ func Test_runExec(t *testing.T) {
 		e.d.execTool = func(string, []string, []string) error { t.Fatal("起動された"); return nil }
 		require.ErrorIs(t, runExec(cctx, args(e, "graphify"), e.d), errInterrupted)
 	})
+	for name, c := range map[string]struct {
+		in, lock string
+		want     error
+	}{
+		"lockfile に wheel 以外の配布物がある": {fixtureIn, strings.Replace(fixtureLock, "version = \"3.7\"\n", "version = \"3.7\"\n"+canarySdist+"\n", 1), errNotWheel},
+		"直接の依存の版が .in とずれている":        {"graphifyy[terraform]==0.9.131\n", fixtureLock, errLockDrift},
+		".in の extras だけが変わった":       {"graphifyy[sql,terraform]==0.9.130\n", fixtureLock, errRequirementsDrift},
+		"推移的な依存が窓の内":                 {fixtureIn, strings.Replace(fixtureLock, "upload-time = 2026-09-21T16:45:14Z", "upload-time = 2026-12-20T00:00:00Z", 1), errTooNew},
+		"lockfile を解釈できない":           {fixtureIn, fixtureLock + "unknown = 1\n", errLockLine},
+		".in に宣言が無い":                 {"# none\n", fixtureLock, errNoDirect},
+	} {
+		t.Run(name+"なら排他も同期も起動もせずに落ちる", func(t *testing.T) {
+			t.Parallel()
+			e, lookups := execSetup(t, allScripts())
+			require.NoError(t, os.WriteFile(e.in, []byte(c.in), 0o600))
+			require.NoError(t, os.WriteFile(e.lockfile, []byte(c.lock), 0o600))
+			e.d.execTool = func(string, []string, []string) error { t.Fatal("起動された"); return nil }
+			require.ErrorIs(t, runExec(ctx, args(e, "graphify"), e.d), c.want)
+			assert.Empty(t, e.f.called())
+			assert.Empty(t, *lookups)
+			assert.NoDirExists(t, filepath.Dir(e.lock))
+		})
+	}
+	t.Run(".in を読めなければ同期せずに落ちる", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		e.in = filepath.Join(t.TempDir(), "none")
+		require.ErrorIs(t, runExec(ctx, args(e, "graphify"), e.d), fs.ErrNotExist)
+		assert.Empty(t, e.f.called())
+	})
+	t.Run("lockfile を読めなければ同期せずに落ちる", func(t *testing.T) {
+		t.Parallel()
+		e, _ := execSetup(t, allScripts())
+		e.lockfile = filepath.Join(t.TempDir(), "pylock.toml")
+		require.ErrorIs(t, runExec(ctx, args(e, "graphify"), e.d), fs.ErrNotExist)
+		assert.Empty(t, e.f.called())
+	})
 	t.Run("起動に失敗したらそのエラーを返す", func(t *testing.T) {
 		t.Parallel()
 		e, _ := execSetup(t, allScripts())
@@ -162,14 +204,16 @@ func Test_runExec(t *testing.T) {
 		require.ErrorIs(t, runExec(ctx, args(e, "graphify"), e.d), sentinel)
 	})
 	for name, a := range map[string][]string{
-		"-lockfile が無い":   {"-venv", "/v", "-lock", "/l", "t"},
-		"-lockfile が相対パス": {"-lockfile", "p", "-venv", "/v", "-lock", "/l", "t"},
-		"-venv が無い":       {"-lockfile", "/p", "-lock", "/l", "t"},
-		"-venv が相対パス":     {"-lockfile", "/p", "-venv", "v", "-lock", "/l", "t"},
-		"-lock が無い":       {"-lockfile", "/p", "-venv", "/v", "t"},
-		"-lock が相対パス":     {"-lockfile", "/p", "-venv", "/v", "-lock", "l", "t"},
-		"道具の名前が無い":        {"-lockfile", "/p", "-venv", "/v", "-lock", "/l"},
-		"知らないフラグ":         {"-x", "-lockfile", "/p", "-venv", "/v", "-lock", "/l", "t"},
+		"-in が無い":         {"-lockfile", "/p", "-venv", "/v", "-lock", "/l", "t"},
+		"-in が相対パス":       {"-in", "i", "-lockfile", "/p", "-venv", "/v", "-lock", "/l", "t"},
+		"-lockfile が無い":   {"-in", "/i", "-venv", "/v", "-lock", "/l", "t"},
+		"-lockfile が相対パス": {"-in", "/i", "-lockfile", "p", "-venv", "/v", "-lock", "/l", "t"},
+		"-venv が無い":       {"-in", "/i", "-lockfile", "/p", "-lock", "/l", "t"},
+		"-venv が相対パス":     {"-in", "/i", "-lockfile", "/p", "-venv", "v", "-lock", "/l", "t"},
+		"-lock が無い":       {"-in", "/i", "-lockfile", "/p", "-venv", "/v", "t"},
+		"-lock が相対パス":     {"-in", "/i", "-lockfile", "/p", "-venv", "/v", "-lock", "l", "t"},
+		"道具の名前が無い":        {"-in", "/i", "-lockfile", "/p", "-venv", "/v", "-lock", "/l"},
+		"知らないフラグ":         {"-x", "-in", "/i", "-lockfile", "/p", "-venv", "/v", "-lock", "/l", "t"},
 	} {
 		t.Run(name+"なら usage で落ちる", func(t *testing.T) {
 			t.Parallel()
@@ -181,7 +225,7 @@ func Test_runExec(t *testing.T) {
 	t.Run("PEP 751 の名前でない -lockfile は写さずに同期の前に落ちる", func(t *testing.T) {
 		t.Parallel()
 		f := &fakeTools{}
-		err := runExec(ctx, []string{"-lockfile", "/r/graphify.pylock.toml", "-venv", "/v", "-lock", "/l", "graphify"}, testDeps(f, io.Discard))
+		err := runExec(ctx, []string{"-in", "/i", "-lockfile", "/r/graphify.pylock.toml", "-venv", "/v", "-lock", "/l", "graphify"}, testDeps(f, io.Discard))
 		require.ErrorIs(t, err, errLockfileName)
 		assert.Equal(t, 2, exitCode(err))
 		assert.Empty(t, f.called())
@@ -190,7 +234,7 @@ func Test_runExec(t *testing.T) {
 		t.Run("道具の名前 "+tool+" は同期の前に落ちる", func(t *testing.T) {
 			t.Parallel()
 			f := &fakeTools{}
-			require.ErrorIs(t, runExec(ctx, []string{"-lockfile", "/pylock.toml", "-venv", "/v", "-lock", "/l", "--", tool}, testDeps(f, io.Discard)), errToolName)
+			require.ErrorIs(t, runExec(ctx, []string{"-in", "/i", "-lockfile", "/pylock.toml", "-venv", "/v", "-lock", "/l", "--", tool}, testDeps(f, io.Discard)), errToolName)
 			assert.Empty(t, f.called())
 		})
 	}

@@ -23,18 +23,19 @@ const window = cooldown.RegistryWindowDays * 24 * time.Hour
 const lockVersion = "1.0"
 
 var (
-	errLockLine     = xerrors.New("lockfile に解釈できない行があります")
-	errNoPackages   = xerrors.New("lockfile にパッケージが1つもありません")
-	errPackageField = xerrors.New("lockfile のパッケージに name か version がありません")
-	errNoWheels     = xerrors.New("lockfile のパッケージに wheel がありません")
-	errNotWheel     = xerrors.New("lockfile に wheel 以外の配布物があります")
-	errNoHash       = xerrors.New("lockfile の wheel に sha256 のハッシュがありません")
-	errNoUploadTime = xerrors.New("lockfile の wheel に公開時刻がありません")
-	errLockDrift    = xerrors.New("lockfile が .in の宣言とずれています")
-	errTooNew       = xerrors.New("推移的な依存の wheel が供給網の窓より新しい")
-	errInLine       = xerrors.New(".in に解釈できない行があります")
-	errNoDirect     = xerrors.New(".in に == の宣言が1つもありません")
-	errLockfileName = xerrors.New("lockfile の名前が PEP 751 の形（pylock.toml か pylock.<name>.toml）ではありません")
+	errLockLine          = xerrors.New("lockfile に解釈できない行があります")
+	errNoPackages        = xerrors.New("lockfile にパッケージが1つもありません")
+	errPackageField      = xerrors.New("lockfile のパッケージに name か version がありません")
+	errNoWheels          = xerrors.New("lockfile のパッケージに wheel がありません")
+	errNotWheel          = xerrors.New("lockfile に wheel 以外の配布物があります")
+	errNoHash            = xerrors.New("lockfile の wheel に sha256 のハッシュがありません")
+	errNoUploadTime      = xerrors.New("lockfile の wheel に公開時刻がありません")
+	errLockDrift         = xerrors.New("lockfile が .in の宣言とずれています")
+	errTooNew            = xerrors.New("推移的な依存の wheel が供給網の窓より新しい")
+	errInLine            = xerrors.New(".in に解釈できない行があります")
+	errNoDirect          = xerrors.New(".in に == の宣言が1つもありません")
+	errRequirementsDrift = xerrors.New("lockfile の requirements の行が .in の宣言とずれています（make py-lock）")
+	errLockfileName      = xerrors.New("lockfile の名前が PEP 751 の形（pylock.toml か pylock.<name>.toml）ではありません")
 )
 
 // lockfileNameRe は PEP 751 の lockfile の名前です。uv はこの名前の lockfile しか読み書きしない。
@@ -51,7 +52,7 @@ func checkLockfileName(path string) error {
 
 var (
 	// inLineRe は .in の宣言 `name[extras]==version`。
-	inLineRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[A-Za-z0-9._,-]+\])?==([A-Za-z0-9.+!_-]+)$`)
+	inLineRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[([A-Za-z0-9._,-]+)\])?==([A-Za-z0-9.+!_-]+)$`)
 	// nameSepRe は PEP 503 の正規化で1つの `-` にまとめる区切りの並び。
 	nameSepRe = regexp.MustCompile(`[-_.]+`)
 	// topStringRe は lockfile の最上位の `key = "値"`。
@@ -62,8 +63,10 @@ var (
 	nonWheelRe = regexp.MustCompile(`^(sdist|archive|vcs|directory) = `)
 	// wheelsInlineRe は1行の `wheels = [...]`。
 	wheelsInlineRe = regexp.MustCompile(`^wheels = \[(.*)\]$`)
-	// wheelItemRe は複数行の wheels の1要素の行。
-	wheelItemRe = regexp.MustCompile(`^    (\{.*\}),?$`)
+	// requirementsRe は、lock が lockfile の1行目に書く .in の宣言の正規形。
+	requirementsRe = regexp.MustCompile(`^` + regexp.QuoteMeta(requirementsPrefix) + `"([^"\\]*)"$`)
+	// wheelItemRe は複数行の wheels の1要素の行。uv はどの要素にも末尾の , を付けるので、無い行は uv の書いた形でない
+	wheelItemRe = regexp.MustCompile(`^    (\{.*\}),$`)
 	// quotedRe は TOML の基本文字列（エスケープを含まないもの）。
 	quotedRe = regexp.MustCompile(`^"([^"\\]*)"$`)
 	sizeRe   = regexp.MustCompile(`^[0-9]+$`)
@@ -86,10 +89,35 @@ type wheel struct {
 	sha256   string
 }
 
-// parseIn は .in の `==` の宣言を、PEP 503 で正規化した名前から版への対応で返します。extras は外す。
+// requirementsPrefix は、lock が lockfile の1行目に書く、.in の宣言の正規形の行の前置きです。
+const requirementsPrefix = "# python-tools: requirements = "
+
+// declaration は .in の宣言です。
+type declaration struct {
+	// direct は、PEP 503 で正規化した直接の依存の名前から版への対応。
+	direct map[string]string
+	// requirements は宣言の正規形。名前と extras を正規化し、extras を整列した `name[extras]==version` を整列して "; " で繋ぐ。
+	// 版だけを比べると extras だけの変更（推移的な依存の増減）を見落とすので、lockfile の1行目と比べる。
+	requirements string
+}
+
+// lockFile は lockfile を読んだ結果です。
+type lockFile struct {
+	requirements    string
+	hasRequirements bool
+	packages        []lockPackage
+}
+
+// requirementsLine は、lockfile の1行目に書く requirements の行です。
+func requirementsLine(requirements string) string {
+	return requirementsPrefix + `"` + requirements + `"`
+}
+
+// parseIn は .in の `==` の宣言を読みます。
 // 宣言が0件の .in は、照合が何も比べないまま通るので失敗にする。
-func parseIn(b []byte) (map[string]string, error) {
+func parseIn(b []byte) (declaration, error) {
 	direct := map[string]string{}
+	var reqs []string
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	for lineNo := 1; sc.Scan(); lineNo++ {
 		line := strings.TrimSpace(sc.Text())
@@ -98,22 +126,36 @@ func parseIn(b []byte) (map[string]string, error) {
 		}
 		m := inLineRe.FindStringSubmatch(line)
 		if m == nil {
-			return nil, xerrors.Wrapf(errInLine, "%d行目: %s", lineNo, line)
+			return declaration{}, xerrors.Wrapf(errInLine, "%d行目: %s", lineNo, line)
 		}
 		name := normalizeName(m[1])
 		if _, dup := direct[name]; dup {
-			return nil, xerrors.Wrapf(errInLine, "%d行目: %s の重複", lineNo, name)
+			return declaration{}, xerrors.Wrapf(errInLine, "%d行目: %s の重複", lineNo, name)
 		}
-		direct[name] = m[2]
+		direct[name] = m[3]
+		req := name
+		if m[2] != "" {
+			extras := strings.Split(m[2], ",")
+			for i, e := range extras {
+				if e == "" {
+					return declaration{}, xerrors.Wrapf(errInLine, "%d行目: 空の extra", lineNo)
+				}
+				extras[i] = normalizeName(e)
+			}
+			sort.Strings(extras)
+			req += "[" + strings.Join(extras, ",") + "]"
+		}
+		reqs = append(reqs, req+"=="+m[3])
 	}
 	if err := sc.Err(); err != nil {
-		return nil, xerrors.Wrap(err, ".in の走査")
+		return declaration{}, xerrors.Wrap(err, ".in の走査")
 	}
 	if len(direct) == 0 {
-		return nil, errNoDirect
+		return declaration{}, errNoDirect
 	}
+	sort.Strings(reqs)
 
-	return direct, nil
+	return declaration{direct: direct, requirements: strings.Join(reqs, "; ")}, nil
 }
 
 // normalizeName は PEP 503 の正規化をします。
@@ -124,14 +166,17 @@ func normalizeName(name string) string {
 // parseLock は `uv pip compile --format pylock.toml` が書く形の lockfile を読みます。
 //
 // 読むのはその形だけで、知らない行はエラーにします（ADR-0702 決定14）。読み飛ばすと、その配布物は照合されないまま
-// 入る。wheel 以外の配布物の key は読めない行ではなく、照合で落とすために控える。
-func parseLock(b []byte) ([]lockPackage, error) {
+// 入る。wheel 以外の配布物の key は読めない行ではなく、照合で落とすために控える。コメントは1行目の requirements の行
+// だけを受け、それ以外のコメントは読めない行とする。
+func parseLock(b []byte) (lockFile, error) {
 	var (
 		pkgs     []lockPackage
 		cur      *lockPackage
 		seen     map[string]bool
 		inWheels bool
 		empty    bool
+		req      string
+		hasReq   bool
 	)
 	top := map[string]bool{}
 	sc := bufio.NewScanner(bytes.NewReader(b))
@@ -147,22 +192,31 @@ func parseLock(b []byte) ([]lockPackage, error) {
 			}
 			m := wheelItemRe.FindStringSubmatch(line)
 			if m == nil {
-				return nil, xerrors.Wrap(errLockLine, where)
+				return lockFile{}, xerrors.Wrap(errLockLine, where)
 			}
 			w, err := parseWheel(m[1])
 			if err != nil {
-				return nil, xerrors.Wrap(err, where)
+				return lockFile{}, xerrors.Wrap(err, where)
 			}
 			cur.wheels = append(cur.wheels, w)
 
 			continue
 		}
-		if line == "" || strings.HasPrefix(line, "#") {
+		if strings.HasPrefix(line, "#") {
+			m := requirementsRe.FindStringSubmatch(line)
+			if m == nil || lineNo != 1 {
+				return lockFile{}, xerrors.Wrap(errLockLine, "1行目の requirements の行のほかにコメントは書けません "+where)
+			}
+			req, hasReq = m[1], true
+
+			continue
+		}
+		if line == "" {
 			continue
 		}
 		if line == "[[packages]]" {
 			if empty {
-				return nil, xerrors.Wrap(errLockLine, "packages = [] の後の [[packages]] "+where)
+				return lockFile{}, xerrors.Wrap(errLockLine, "packages = [] の後の [[packages]] "+where)
 			}
 			pkgs = append(pkgs, lockPackage{line: lineNo})
 			cur, seen = &pkgs[len(pkgs)-1], map[string]bool{}
@@ -171,7 +225,7 @@ func parseLock(b []byte) ([]lockPackage, error) {
 		}
 		if cur == nil {
 			if err := topLine(line, top, &empty); err != nil {
-				return nil, xerrors.Wrap(err, where)
+				return lockFile{}, xerrors.Wrap(err, where)
 			}
 
 			continue
@@ -183,10 +237,10 @@ func parseLock(b []byte) ([]lockPackage, error) {
 		}
 		key, inline, err := packageLine(cur, line)
 		if err != nil {
-			return nil, xerrors.Wrap(err, where)
+			return lockFile{}, xerrors.Wrap(err, where)
 		}
 		if seen[key] {
-			return nil, xerrors.Wrap(errLockLine, key+" の重複 "+where)
+			return lockFile{}, xerrors.Wrap(errLockLine, key+" の重複 "+where)
 		}
 		seen[key] = true
 		if key == "wheels" && !inline {
@@ -194,16 +248,16 @@ func parseLock(b []byte) ([]lockPackage, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, xerrors.Wrap(err, "lockfile の走査")
+		return lockFile{}, xerrors.Wrap(err, "lockfile の走査")
 	}
 	if inWheels {
-		return nil, xerrors.Wrap(errLockLine, "wheels の ] がありません")
+		return lockFile{}, xerrors.Wrap(errLockLine, "wheels の ] がありません")
 	}
 	if !top["lock-version"] {
-		return nil, xerrors.Wrap(errLockLine, "lock-version がありません")
+		return lockFile{}, xerrors.Wrap(errLockLine, "lock-version がありません")
 	}
 
-	return pkgs, nil
+	return lockFile{requirements: req, hasRequirements: hasReq, packages: pkgs}, nil
 }
 
 // topLine は、[[packages]] より前の1行を読みます。empty は `packages = []` を見たかどうかです。
@@ -386,21 +440,30 @@ func unquote(v string) (string, error) {
 }
 
 // verify は lockfile を読み、全パッケージが wheel だけ・sha256 と公開時刻つきであること、.in の直接の依存が
-// 同じ版で載っていること、直接の依存でないパッケージの wheel が now から窓の内に公開されていないことを検証し、
-// パッケージの件数を返します。内容の違反はすべて集めて返す（xerrors.Is で個々の種類に届く）。
-func verify(lock []byte, direct map[string]string, now time.Time) (int, error) {
+// 同じ版で載っていること、1行目の requirements の行が .in の宣言の正規形と一致すること、直接の依存でない
+// パッケージの wheel が now から窓の内に公開されていないことを検証し、パッケージの件数を返します。内容の違反は
+// すべて集めて返す（xerrors.Is で個々の種類に届く）。
+func verify(lock []byte, decl declaration, now time.Time) (int, error) {
+	direct := decl.direct
 	if len(direct) == 0 {
 		return 0, errNoDirect
 	}
-	pkgs, err := parseLock(lock)
+	lf, err := parseLock(lock)
 	if err != nil {
 		return 0, err
 	}
+	pkgs := lf.packages
 	if len(pkgs) == 0 {
 		return 0, errNoPackages
 	}
 	cutoff := now.Add(-window)
 	var errs []error
+	switch {
+	case !lf.hasRequirements:
+		errs = append(errs, xerrors.Wrap(errRequirementsDrift, "1行目に requirements の行がありません"))
+	case lf.requirements != decl.requirements:
+		errs = append(errs, xerrors.Wrapf(errRequirementsDrift, ".in は %q、lockfile は %q", decl.requirements, lf.requirements))
+	}
 	found := map[string][]string{}
 	for _, p := range pkgs {
 		where := fmt.Sprintf("%d行目の %s", p.line, p.name)

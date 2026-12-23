@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ var (
 	errCanaryShape    = xerrors.New("canary: 写しを書き換えられませんでした（lockfile の形が変わった）")
 	errCanaryMissed   = xerrors.New("canary: 壊した写しが期待の理由で落ちませんでした")
 	errCanaryNoCases  = xerrors.New("canary: 確かめるケースが0件です")
+	errCanaryCoverage = xerrors.New("canary: 確かめるべきエラーの種類とケースが1対1で対応していません")
 
 	pkgNameRe    = regexp.MustCompile(`^name = "([^"]*)"$`)
 	pkgVersionRe = regexp.MustCompile(`^version = "([^"]*)"$`)
@@ -35,7 +37,7 @@ var canarySdist = `sdist = { url = "https://files.pythonhosted.org/packages/cana
 // canaryCase は、lockfile の写しの1か所を壊したときに、照合（verify）が返すべきエラーです。
 type canaryCase struct {
 	name   string
-	mutate func(lock []byte, direct map[string]string, now time.Time) ([]byte, error)
+	mutate func(lock []byte, decl declaration, now time.Time) ([]byte, error)
 	want   error
 }
 
@@ -44,7 +46,12 @@ var canaryCases = []canaryCase{
 	{name: "hash", mutate: mutateHash, want: errNoHash},
 	{name: "drift", mutate: mutateDrift, want: errLockDrift},
 	{name: "too-new", mutate: mutateTooNew, want: errTooNew},
+	{name: "requirements", mutate: mutateRequirements, want: errRequirementsDrift},
 }
+
+// canaryWant は、canary がそれぞれちょうど1回確かめるべき照合のエラーです。ケースの一覧から1つ消えると、その種類の
+// 違反を照合が見落とすようになっても canary は通るので、一覧とは別に宣言して突き合わせる。
+var canaryWant = []error{errNotWheel, errNoHash, errLockDrift, errTooNew, errRequirementsDrift}
 
 // runLockCheck は、lockfile を読めることを確かめ、canary を走らせ、通ったときだけ lockfile を照合します。
 // uv もネットワークも使わない。
@@ -66,7 +73,7 @@ func runLockCheck(args []string, d deps) error {
 	if err != nil {
 		return xerrors.Wrap(err, *in)
 	}
-	direct, err := parseIn(inBytes)
+	decl, err := parseIn(inBytes)
 	if err != nil {
 		return xerrors.Wrap(err, *in)
 	}
@@ -75,21 +82,21 @@ func runLockCheck(args []string, d deps) error {
 		return xerrors.Wrap(err, *lockfile)
 	}
 	// 読めない lockfile と空の lockfile は、canary の書き換えの失敗ではなくその理由で落とす。
-	pkgs, err := parseLock(lock)
+	lf, err := parseLock(lock)
 	if err != nil {
 		return xerrors.Wrap(err, *lockfile)
 	}
-	if len(pkgs) == 0 {
+	if len(lf.packages) == 0 {
 		return xerrors.Wrap(errNoPackages, *lockfile)
 	}
 
 	now := d.now()
-	if err := runCanary(lock, direct, now, canaryCases); err != nil {
+	if err := runCanary(lock, decl, now, canaryCases, canaryWant); err != nil {
 		return err
 	}
-	fmt.Fprintln(d.stderr, "✅ python-tools canary: wheel 以外の配布物・ハッシュの欠け・宣言とのずれ・窓より新しい推移的な依存で、照合が落ちました")
+	fmt.Fprintln(d.stderr, "✅ python-tools canary: wheel 以外の配布物・ハッシュの欠け・版のずれ・requirements のずれ・窓より新しい推移的な依存で、照合が落ちました")
 
-	n, err := verify(lock, direct, now)
+	n, err := verify(lock, decl, now)
 	if err != nil {
 		return xerrors.Wrap(err, *lockfile)
 	}
@@ -99,18 +106,25 @@ func runLockCheck(args []string, d deps) error {
 }
 
 // runCanary は、lockfile の写しを1か所ずつ壊し、照合がどのケースも期待のエラーで落ちることを要求します。
-// 書き換えが当たらないときも落とす —— 当たらない書き換えは、何も確かめずに通る。
-func runCanary(lock []byte, direct map[string]string, now time.Time, cases []canaryCase) error {
+// 書き換えが当たらないときも落とす —— 当たらない書き換えは、何も確かめずに通る。want のどの種類も、ちょうど1つの
+// ケースが確かめることを要求する。
+func runCanary(lock []byte, decl declaration, now time.Time, cases []canaryCase, want []error) error {
 	ran := 0
+	seen := make([]int, len(want))
 	for _, c := range cases {
-		mutated, err := c.mutate(lock, direct, now)
+		i := slices.Index(want, c.want)
+		if i < 0 {
+			return xerrors.Wrapf(errCanaryCoverage, "%s: 宣言に無い %v", c.name, c.want)
+		}
+		seen[i]++
+		mutated, err := c.mutate(lock, decl, now)
 		if err != nil {
 			return xerrors.Wrap(err, c.name)
 		}
 		if string(mutated) == string(lock) {
 			return xerrors.Wrap(errCanaryShape, c.name)
 		}
-		if _, err := verify(mutated, direct, now); !xerrors.Is(err, c.want) {
+		if _, err := verify(mutated, decl, now); !xerrors.Is(err, c.want) {
 			return xerrors.Wrapf(errCanaryMissed, "%s: %v を期待: %v", c.name, c.want, err)
 		}
 		ran++
@@ -118,12 +132,36 @@ func runCanary(lock []byte, direct map[string]string, now time.Time, cases []can
 	if ran == 0 {
 		return errCanaryNoCases
 	}
+	for i, n := range seen {
+		if n != 1 {
+			return xerrors.Wrapf(errCanaryCoverage, "%v を確かめたケースが %d 件", want[i], n)
+		}
+	}
 
 	return nil
 }
 
+// mutateRequirements は、1行目の requirements の行の最初の宣言の extras を変えます。extras が無ければ足す。
+func mutateRequirements(lock []byte, _ declaration, _ time.Time) ([]byte, error) {
+	first, rest, _ := strings.Cut(string(lock), "\n")
+	m := requirementsRe.FindStringSubmatch(first)
+	if m == nil || m[1] == "" {
+		return nil, errCanaryShape
+	}
+	reqs := strings.Split(m[1], "; ")
+	if i := strings.Index(reqs[0], "["); i >= 0 {
+		reqs[0] = reqs[0][:i+1] + "canary," + reqs[0][i+1:]
+	} else if i := strings.Index(reqs[0], "=="); i >= 0 {
+		reqs[0] = reqs[0][:i] + "[canary]" + reqs[0][i:]
+	} else {
+		return nil, errCanaryShape
+	}
+
+	return []byte(requirementsLine(strings.Join(reqs, "; ")) + "\n" + rest), nil
+}
+
 // mutateSdist は、最初のパッケージの version の行の後に source distribution の行を足します。
-func mutateSdist(lock []byte, _ map[string]string, _ time.Time) ([]byte, error) {
+func mutateSdist(lock []byte, _ declaration, _ time.Time) ([]byte, error) {
 	lines := strings.Split(string(lock), "\n")
 	start, end, ok := findPackage(lines, func(string) bool { return true })
 	if !ok {
@@ -141,7 +179,7 @@ func mutateSdist(lock []byte, _ map[string]string, _ time.Time) ([]byte, error) 
 }
 
 // mutateHash は、最初に見つかった wheel の sha256 の欄を外します。
-func mutateHash(lock []byte, _ map[string]string, _ time.Time) ([]byte, error) {
+func mutateHash(lock []byte, _ declaration, _ time.Time) ([]byte, error) {
 	lines := strings.Split(string(lock), "\n")
 	for i, line := range lines {
 		if !strings.HasPrefix(line, "wheels = [") && !strings.HasPrefix(line, "    {") {
@@ -158,9 +196,9 @@ func mutateHash(lock []byte, _ map[string]string, _ time.Time) ([]byte, error) {
 }
 
 // mutateDrift は、名前の順で最初の直接の依存の、lockfile の版をずらします。
-func mutateDrift(lock []byte, direct map[string]string, _ time.Time) ([]byte, error) {
-	names := make([]string, 0, len(direct))
-	for name := range direct {
+func mutateDrift(lock []byte, decl declaration, _ time.Time) ([]byte, error) {
+	names := make([]string, 0, len(decl.direct))
+	for name := range decl.direct {
 		names = append(names, name)
 	}
 	if len(names) == 0 {
@@ -185,9 +223,9 @@ func mutateDrift(lock []byte, direct map[string]string, _ time.Time) ([]byte, er
 }
 
 // mutateTooNew は、直接の依存でない最初のパッケージの、最初の wheel の公開時刻を now にします。
-func mutateTooNew(lock []byte, direct map[string]string, now time.Time) ([]byte, error) {
+func mutateTooNew(lock []byte, decl declaration, now time.Time) ([]byte, error) {
 	lines := strings.Split(string(lock), "\n")
-	start, end, ok := findPackage(lines, func(name string) bool { _, d := direct[name]; return !d })
+	start, end, ok := findPackage(lines, func(name string) bool { _, d := decl.direct[name]; return !d })
 	if !ok {
 		return nil, errCanaryShape
 	}

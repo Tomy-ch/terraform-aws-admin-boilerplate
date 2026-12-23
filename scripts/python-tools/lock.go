@@ -46,7 +46,7 @@ func runLock(ctx context.Context, args []string, d deps) error {
 	if err != nil {
 		return xerrors.Wrap(err, *in)
 	}
-	direct, err := parseIn(inBytes)
+	decl, err := parseIn(inBytes)
 	if err != nil {
 		return xerrors.Wrap(err, *in)
 	}
@@ -79,8 +79,8 @@ func runLock(ctx context.Context, args []string, d deps) error {
 
 	now := d.now().UTC()
 	stamp := now.Format(time.RFC3339)
-	names := make([]string, 0, len(direct))
-	for name := range direct {
+	names := make([]string, 0, len(decl.direct))
+	for name := range decl.direct {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -107,7 +107,9 @@ func runLock(ctx context.Context, args []string, d deps) error {
 	if err != nil {
 		return xerrors.Wrap(err, "uv が書いた lockfile")
 	}
-	n, err := verify(b, direct, now)
+	// 1行目に .in の宣言の正規形を書く。照合はこれと .in を比べ、extras だけの変更による lockfile のずれを捕まえる。
+	b = append([]byte(requirementsLine(decl.requirements)+"\n"), b...)
+	n, err := verify(b, decl, now)
 	if err != nil {
 		return xerrors.Wrap(err, "uv が書いた lockfile は照合を通りません。lockfile を書き換えません")
 	}

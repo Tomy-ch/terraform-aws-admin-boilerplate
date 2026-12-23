@@ -14,7 +14,7 @@ py-lock:
 
 ## 照合の前に、壊した写しが照合で落ちることを同じ起動の中で確かめる（scripts/python-tools）。
 py-lock-check:
-	@$(call RUN_SCRIPT,python-tools,lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml)
+	@$(call RUN_SCRIPT_HOST,python-tools,lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml)
 
 ## 出力とキャッシュは tmp/graphify/graphify-out/ の下に置く。--code-only は AST だけで抽出し、LLM を呼ばない。
 graphify:

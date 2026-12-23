@@ -195,6 +195,9 @@ func Test_exitCode(t *testing.T) {
 		"ハッシュの欠けは 1":              {errNoHash, 1},
 		"公開時刻の欠けは 1":              {errNoUploadTime, 1},
 		"宣言とのずれは 1":               {errLockDrift, 1},
+		"requirements の行のずれは 1":   {errRequirementsDrift, 1},
+		"canary のケースと種類の不対応は 2":   {errCanaryCoverage, 2},
+		"lockfile の名前の誤りは 2":      {errLockfileName, 2},
 		"窓より新しい推移的な依存は 1":         {errTooNew, 1},
 		"canary が期待の理由で落ちないのは 1":  {errCanaryMissed, 1},
 		"集めた違反の中に検査の失敗があれば 1":     {xerrors.Join(errNoHash, errTooNew), 1},
@@ -334,7 +337,9 @@ func Test_execProcess(t *testing.T) {
 		self, err := os.Executable()
 		require.NoError(t, err)
 		venv := filepath.Join(t.TempDir(), "venv")
-		cmd := exec.CommandContext(t.Context(), self, "exec", "-lockfile", lockfile, "-venv", venv,
+		in := filepath.Join(t.TempDir(), "graphify.in")
+		require.NoError(t, os.WriteFile(in, []byte(fixtureIn), 0o600))
+		cmd := exec.CommandContext(t.Context(), self, "exec", "-in", in, "-lockfile", lockfile, "-venv", venv,
 			"-lock", filepath.Join(t.TempDir(), "l"), "graphify", "--x", "a b")
 		cmd.Dir = wd
 		cmd.Env = append(os.Environ(), asPythonTools+"=1", "X_TEST=v", "X_EXIT=7")

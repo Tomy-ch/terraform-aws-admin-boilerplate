@@ -57,7 +57,7 @@ func Test_runLock(t *testing.T) {
 
 	t.Run("uv に窓と直接の依存の除外を渡し、照合を通った lockfile を -out へ置く", func(t *testing.T) {
 		t.Parallel()
-		e := setup(t, writeLockScript(fixtureLock), fixtureIn)
+		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
 		require.NoError(t, runLock(ctx, []string{"-in", e.in, "-out", e.out}, e.d))
 		got, err := os.ReadFile(e.out)
 		require.NoError(t, err)
@@ -76,7 +76,7 @@ func Test_runLock(t *testing.T) {
 	})
 	t.Run("相対パスの -in は絶対パスにして渡す", func(t *testing.T) {
 		t.Parallel()
-		e := setup(t, writeLockScript(fixtureLock), fixtureIn)
+		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
 		rel, err := filepath.Rel(mustGetwd(t), e.in)
 		require.NoError(t, err)
 		require.NoError(t, runLock(ctx, []string{"-in", rel, "-out", e.out}, e.d))
@@ -84,7 +84,7 @@ func Test_runLock(t *testing.T) {
 	})
 	t.Run("既存の lockfile を uv の出力先へ写してから uv を起動する", func(t *testing.T) {
 		t.Parallel()
-		e := setup(t, `grep -q PRIOR "$2" || exit 5`+"\n"+writeLockScript(fixtureLock), fixtureIn)
+		e := setup(t, `grep -q PRIOR "$2" || exit 5`+"\n"+writeLockScript(fixtureBody), fixtureIn)
 		require.NoError(t, os.WriteFile(e.out, []byte("# PRIOR\n"), 0o644)) //nolint:gosec // 追跡するファイルと同じモード
 		require.NoError(t, runLock(ctx, []string{"-in", e.in, "-out", e.out}, e.d))
 		got, err := os.ReadFile(e.out)
@@ -106,7 +106,7 @@ func Test_runLock(t *testing.T) {
 	})
 	t.Run("uv が書いた lockfile が照合を通らなければ -out を書き換えない", func(t *testing.T) {
 		t.Parallel()
-		bad := strings.Replace(fixtureLock, "version = \"3.7\"\n", "version = \"3.7\"\n"+canarySdist+"\n", 1)
+		bad := strings.Replace(fixtureBody, "version = \"3.7\"\n", "version = \"3.7\"\n"+canarySdist+"\n", 1)
 		e := setup(t, writeLockScript(bad), fixtureIn)
 		err := runLock(ctx, []string{"-in", e.in, "-out", e.out}, e.d)
 		require.ErrorIs(t, err, errNotWheel)
@@ -131,7 +131,7 @@ func Test_runLock(t *testing.T) {
 	t.Run("uv の途中で中断されたら中断として落ち、-out を書き換えない", func(t *testing.T) {
 		t.Parallel()
 		cctx, cancel := context.WithCancel(ctx)
-		e := setup(t, writeLockScript(fixtureLock), fixtureIn)
+		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
 		f := e.f
 		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
 			cmd := f.tool(c, dir, env, step, operands...)
@@ -144,20 +144,20 @@ func Test_runLock(t *testing.T) {
 	})
 	t.Run(".in に宣言が無ければ uv を起動しない", func(t *testing.T) {
 		t.Parallel()
-		e := setup(t, writeLockScript(fixtureLock), "# none\n")
+		e := setup(t, writeLockScript(fixtureBody), "# none\n")
 		require.ErrorIs(t, runLock(ctx, []string{"-in", e.in, "-out", e.out}, e.d), errNoDirect)
 		assert.Empty(t, e.f.called())
 	})
 	t.Run(".in を読めなければ落ちる", func(t *testing.T) {
 		t.Parallel()
-		e := setup(t, writeLockScript(fixtureLock), fixtureIn)
+		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
 		err := runLock(ctx, []string{"-in", filepath.Join(t.TempDir(), "none"), "-out", e.out}, e.d)
 		require.ErrorIs(t, err, fs.ErrNotExist)
 		assert.Empty(t, e.f.called())
 	})
 	t.Run("mise.toml が python を宣言しなければ uv を起動しない", func(t *testing.T) {
 		t.Parallel()
-		e := setup(t, writeLockScript(fixtureLock), fixtureIn)
+		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
 		noPython := miseDir(t, "")
 		e.d.wd = func() (string, error) { return noPython, nil }
 		require.ErrorIs(t, runLock(ctx, []string{"-in", e.in, "-out", e.out}, e.d), errMisePython)
@@ -165,7 +165,7 @@ func Test_runLock(t *testing.T) {
 	})
 	t.Run("既存の -out を読めなければ uv を起動しない", func(t *testing.T) {
 		t.Parallel()
-		e := setup(t, writeLockScript(fixtureLock), fixtureIn)
+		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
 		require.NoError(t, os.Mkdir(e.out, 0o750))
 		err := runLock(ctx, []string{"-in", e.in, "-out", e.out}, e.d)
 		require.ErrorIs(t, err, syscall.EISDIR)
@@ -173,7 +173,7 @@ func Test_runLock(t *testing.T) {
 	})
 	t.Run("PEP 751 の名前でない -out は uv を起動せずに落ちる", func(t *testing.T) {
 		t.Parallel()
-		e := setup(t, writeLockScript(fixtureLock), fixtureIn)
+		e := setup(t, writeLockScript(fixtureBody), fixtureIn)
 		out := filepath.Join(e.wd, "graphify.pylock.toml")
 		err := runLock(ctx, []string{"-in", e.in, "-out", out}, e.d)
 		require.ErrorIs(t, err, errLockfileName)

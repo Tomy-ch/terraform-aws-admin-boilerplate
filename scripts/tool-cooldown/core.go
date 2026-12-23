@@ -120,6 +120,7 @@ func coreReleases(ctx context.Context, client *http.Client, name, pinned string)
 }
 
 // goListedReleases は、公開日が欠けた安定版が pinned より新しければ errMissingTime を返し、同じか古ければ並べない。
+// 安定版があっても公開日を持つ版が0件なら errMissingTime。
 func goListedReleases(listed []struct {
 	Version string `json:"version"`
 	Stable  bool   `json:"stable"`
@@ -148,6 +149,9 @@ func goListedReleases(listed []struct {
 	}
 	if stable == 0 {
 		return nil, xerrors.Wrap(errNotFound, "Go の公式の版の一覧から安定版を1件も読めません")
+	}
+	if len(out) == 0 {
+		return nil, xerrors.Wrapf(errMissingTime, "Go の安定版 %d 件のうち、リリースの頁に公開日がある版が0件です", stable)
 	}
 
 	return out, nil
@@ -182,7 +186,8 @@ func pythonReleaseAt(ctx context.Context, client *http.Client, version string) (
 }
 
 // pythonReleases は、python.org の公開済みの安定版のうち名前が `Python X.Y.Z` のものを並べます。日付が欠けた版が
-// pinned より新しければ errMissingTime を返し、同じか古ければ並べません。並べる版が1件も無ければ errNotFound。
+// pinned より新しければ errMissingTime を返し、同じか古ければ並べません。安定版が1件も無ければ errNotFound、安定版が
+// あっても日付を持つ版が0件なら errMissingTime。
 func pythonReleases(ctx context.Context, client *http.Client, pinned string) ([]release, error) {
 	var listed []pythonRelease
 	if err := getJSON(ctx, client, pythonReleaseAPI+"?is_published=true&pre_release=false", &listed); err != nil {
@@ -210,6 +215,9 @@ func pythonReleases(ctx context.Context, client *http.Client, pinned string) ([]
 	}
 	if stable == 0 {
 		return nil, xerrors.Wrap(errNotFound, "python.org の版の記録から安定版を1件も読めません")
+	}
+	if len(out) == 0 {
+		return nil, xerrors.Wrapf(errMissingTime, "python.org の安定版 %d 件のうち、release_date を持つ版が0件です", stable)
 	}
 
 	return out, nil
