@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -28,6 +29,8 @@ var (
 	ErrRepo = xerrors.New("git のリポジトリを読めません")
 	// ErrTimeout は、期限の内に読み終えなかったこと。
 	ErrTimeout = xerrors.New("期限の内に読めません")
+	// ErrCanceled は、呼び手が読み終える前に取り消したこと。
+	ErrCanceled = xerrors.New("呼び手が取り消しました")
 	// ErrBranch は、HEAD が branch を指すかを読めないこと。
 	ErrBranch = xerrors.New("HEAD の branch を読めません")
 	// ErrHead は、detached の HEAD の commit を読めないこと。
@@ -55,14 +58,20 @@ type state struct {
 
 // Notice は、dir の checkout について1行を返します。
 func Notice(ctx context.Context, dir string) string {
-	return noticeWithin(ctx, dir, noticeTimeout)
+	return noticeWithin(ctx, dir, noticeTimeout, gitenv.EnvContext)
 }
 
-// noticeWithin は、全体の期限を timeout にした Notice です。
-func noticeWithin(ctx context.Context, dir string, timeout time.Duration) string {
+// envFunc は、hook が渡す GIT_DIR・GIT_INDEX_FILE を外した env を、ctx の期限の内で返します。
+type envFunc func(ctx context.Context, environ []string) ([]string, error)
+
+// noticeWithin は、全体の期限を timeout にした Notice です。env の照会もその期限の内に置く。
+func noticeWithin(ctx context.Context, dir string, timeout time.Duration, envFn envFunc) string {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	env := withoutGitEnv(os.Environ())
+	env, err := envFn(ctx, os.Environ())
+	if err != nil {
+		return "checkout=不明（" + reason(ctx, err).Error() + "）"
+	}
 
 	return notice(ctx, dir, func(ctx context.Context, dir string, args ...string) (string, error) {
 		return runGit(ctx, dir, env, args...)
@@ -90,11 +99,14 @@ func notice(ctx context.Context, dir string, git gitFunc) string {
 	return strings.Join(append(fields, "進み="+ahead, "遅れ="+behind), " ")
 }
 
-// reason は、ctx の期限が切れていれば ErrTimeout を、そうでなければ err を返します。期限切れを、読めない理由と
-// 取り違えて書かないため。
+// reason は、ctx の期限が切れていれば ErrTimeout を、取り消されていれば ErrCanceled を、どちらでもなければ err を
+// 返します。期限切れを、読めない理由と取り違えて書かないため。
 func reason(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return ErrTimeout
+	case ctx.Err() != nil:
+		return ErrCanceled
 	}
 
 	return err
@@ -138,22 +150,17 @@ func branchField(ctx context.Context, dir string, git gitFunc) string {
 	}
 	sha, err := git(ctx, dir, "rev-parse", "--short", "HEAD")
 	if err != nil || strings.TrimSpace(sha) == "" {
-		return "detached=不明（" + ErrHead.Error() + "）"
+		return "detached=不明（" + reason(ctx, ErrHead).Error() + "）"
 	}
 
 	return "detached=" + strings.TrimSpace(sha)
 }
 
 // baseLine は、手元の origin の ref から、リリースの線のうち版が最大の名前を返します。
-// 宣言は通常のファイルに限る —— FIFO を読めば、期限を過ぎても戻らない。
 func baseLine(ctx context.Context, dir, top string, git gitFunc) (string, error) {
-	p := filepath.Join(top, branchdecl.File)
-	if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
-		return "", ErrDecl
-	}
-	decl, err := branchdecl.Read(p)
+	decl, err := readDecl(ctx, filepath.Join(top, branchdecl.File), branchdecl.Read)
 	if err != nil {
-		return "", ErrDecl
+		return "", err
 	}
 	refs, err := git(ctx, dir, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/")
 	if err != nil {
@@ -181,6 +188,33 @@ func baseLine(ctx context.Context, dir, top string, git gitFunc) (string, error)
 	return best, nil
 }
 
+// readDecl は、分岐の宣言を ctx の期限の内で読みます。通常のファイルでなければ読まない。read は同じパスを開き直す
+// ので、確かめた後に FIFO へ置き換わっても戻れるよう、待つ側で期限を掛ける。
+func readDecl(ctx context.Context, p string, read func(string) (branchdecl.Branches, error)) (branchdecl.Branches, error) {
+	if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
+		return branchdecl.Branches{}, ErrDecl
+	}
+	type result struct {
+		decl branchdecl.Branches
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		d, err := read(p)
+		ch <- result{d, err}
+	}()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return branchdecl.Branches{}, ErrDecl
+		}
+
+		return r.decl, nil
+	case <-ctx.Done():
+		return branchdecl.Branches{}, reason(ctx, ErrDecl)
+	}
+}
+
 var countRe = regexp.MustCompile(`^(\d+)\t(\d+)\n?$`)
 
 // counts は、HEAD と base の前後の commit 数を返します。浅い履歴では分岐点の外を数えうるので返さない。
@@ -195,20 +229,6 @@ func counts(ctx context.Context, dir, base string, shallow bool, git gitFunc) (s
 	}
 
 	return m[1], m[2], nil
-}
-
-// withoutGitEnv は、GIT_ で始まる変数を外した写しを返します。hook が渡す GIT_DIR・GIT_INDEX_FILE を継ぐと、dir では
-// なく外側のリポジトリを読む。照会は読み取りだけなので、git に一覧を問わず（lib/gitenv は期限なしで git を起動する）、
-// 接頭辞で広めに外す。
-func withoutGitEnv(environ []string) []string {
-	kept := make([]string, 0, len(environ))
-	for _, kv := range environ {
-		if !strings.HasPrefix(kv, "GIT_") {
-			kept = append(kept, kv)
-		}
-	}
-
-	return kept
 }
 
 // runGit は gitFunc の実物です。
