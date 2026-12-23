@@ -176,7 +176,7 @@ AWS CLI の配布元は照合値を公開せず、Linux の zip に PGP の署�
 - Static Analysis: version manager の install から外す宣言が、manifest の npm 側の道具の集合と一致すること（決定1、`make versions-check`）
 - **実行**: version manager が manifest の npm 側の道具を install の対象にしないこと（決定1、`make mise-npm-disabled-check` を CI が走らせる）
 - **実行**: ホストの経路が、宣言の写しが lockfile からずれたとき、および lockfile の integrity が合わないときに道具の起動の前に失敗し、PATH の同名の道具へ退かないこと（決定17、`make node-tools-lock-check` の Go の入口が本走査の前に走らせる canary）
-- Static Analysis: 運用機構をホストで起動する前置きのうち GitHub の token を渡すものが、道具のビルドの環境から token の変数を外し、token を起動した道具にだけ渡すこと。ほかのホストの前置きが token の変数に触れないこと。ツールランナーの前置きが token をイメージの build の secret にだけ渡し、コンテナの環境に通さないこと（決定4・12、`make runner-token-lint`）
+- Static Analysis: 運用機構をホストで起動する前置きのうち GitHub の token を渡すものが、道具のビルドの環境から token の変数を外し、token を起動した道具にだけ渡すこと。ほかのホストの前置きが token の変数を渡さないこと（ビルドの環境から外す unset を除く）。ツールランナーの前置きが token をイメージの build の secret にだけ渡し、コンテナの環境に通さないこと（決定4・12、`make runner-token-lint`）
 - Static Analysis: 走らせる道具を持たない runner が存在しないこと（決定19）
 
 ## 影響
