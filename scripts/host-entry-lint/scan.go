@@ -51,8 +51,11 @@ type call struct {
 	Line   int
 	Prefix string
 	Tool   string
-	text   string
-	owner  string
+	// text は、呼び出しの前置きの字面と引数（_ARGS の前置きは行の残りの、シェルのコメントの前まで）。
+	text  string
+	owner string
+	// targets は、recipe の呼び出しの規則のすべての target。入口の単位の証拠は、どの target についても成り立つことを要する。
+	targets []string
 }
 
 // marker は、1つの区分の印。
@@ -105,9 +108,13 @@ func scanFile(f makedecl.File) (fileScan, error) {
 		if err != nil {
 			return fileScan{}, xerrors.Wrapf(err, "%s:%d", f.Name, l.No)
 		}
-		if m := assignRe.FindStringSubmatch(trimmed); m != nil && !recipe && define == "" && slices.Contains(append([]string{"RUN_SCRIPT"}, hostPrefixes...), m[1]) {
-			if f.Name != runnerFile {
-				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 前置き %s を %s の外で定義しています", f.Name, l.No, m[1], runnerFile)
+		if name, plain, ok := reservedDef(trimmed); ok && !recipe {
+			if f.Name != runnerFile || !plain {
+				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 前置き %s は %s の代入でだけ定義する", f.Name, l.No, name, runnerFile)
+			}
+			_, rhs, _ := strings.Cut(trimmed, "=")
+			if countRe.MatchString(rhs) {
+				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 前置き %s の定義がホストの前置きを参照しています", f.Name, l.No, name)
 			}
 			continue
 		}
@@ -115,15 +122,64 @@ func scanFile(f makedecl.File) (fileScan, error) {
 		if inlineBuildRe.MatchString(l.Text) {
 			return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 前置きを通らずに道具をビルドしています", f.Name, l.No)
 		}
-		for _, c := range callRe.FindAllStringSubmatch(l.Text, -1) {
-			tool := strings.TrimSpace(c[2])
+		for _, idx := range callRe.FindAllStringSubmatchIndex(l.Text, -1) {
+			prefix, tool := l.Text[idx[2]:idx[3]], strings.TrimSpace(l.Text[idx[4]:idx[5]])
 			if !toolRe.MatchString(tool) {
 				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 道具の名前を字面で読めません", f.Name, l.No)
 			}
-			fs.calls = append(fs.calls, call{File: f.Name, Line: l.No, Prefix: c[1], Tool: tool, text: l.Text, owner: owner})
+			var targets []string
+			if recipe && define == "" {
+				targets = slices.Clone(rule)
+			}
+			fs.calls = append(fs.calls, call{File: f.Name, Line: l.No, Prefix: prefix, Tool: tool, text: callSpan(l.Text, idx[0], prefix), owner: owner, targets: targets})
 		}
 	}
 	return fs, nil
+}
+
+// reservedNames は、前置きの名前。runnerFile の代入でだけ定義できる。
+var reservedNames = append([]string{"RUN_SCRIPT"}, hostPrefixes...)
+
+// reservedDef は、行が前置きの名前を定義するかを返します。plain は、ふつうの代入（define と target ごとの代入でない）か。
+func reservedDef(trimmed string) (string, bool, bool) {
+	if m := assignRe.FindStringSubmatch(trimmed); m != nil && slices.Contains(reservedNames, m[1]) {
+		return m[1], true, true
+	}
+	if m := defineRe.FindStringSubmatch(trimmed); m != nil && slices.Contains(reservedNames, m[1]) {
+		return m[1], false, true
+	}
+	if _, ok := ruleNames(trimmed); ok {
+		_, rest, _ := strings.Cut(trimmed, ":")
+		if m := assignRe.FindStringSubmatch(strings.TrimSpace(rest)); m != nil && slices.Contains(reservedNames, m[1]) {
+			return m[1], false, true
+		}
+	}
+	return "", false, false
+}
+
+// callSpan は、text の start から始まる前置き prefix の呼び出しの字面を返します。_ARGS の前置きは引数を後ろに続けるので、
+// 行の残りをシェルのコメント（空白の後の #）の前まで返す。ほかは、括弧の対応で閉じる `$(call …)` までを返す。
+func callSpan(text string, start int, prefix string) string {
+	rest := text[start:]
+	if strings.HasSuffix(prefix, "_ARGS") {
+		if i := strings.Index(rest, " #"); i >= 0 {
+			rest = rest[:i]
+		}
+		return rest
+	}
+	depth := 0
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return rest[:i+1]
+			}
+		}
+	}
+	return rest
 }
 
 // ownerOf は、行の持ち主を返し、規則と define の状態を進めます。直上の塊の印に、その持ち主を足す。

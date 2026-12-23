@@ -41,8 +41,9 @@ var (
 // hookFile は、git の hook の設定。agent-hook の区分の証拠は、印の入口をここが make で呼ぶこと。
 const hookFile = ".lefthook.yaml"
 
-// hookMakeRe は、hook の run の先頭の make の起動と、その最初の target。
-var hookMakeRe = regexp.MustCompile(`^\s*make(?:\s+-[A-Za-z]+)*\s+([a-z0-9][a-z0-9-]*)`)
+// hookMakeRe は、hook の run の先頭の make の起動と、その最初の target。recipe を走らせない option（-n など）を読み飛ばさない
+// よう、許す option は -s だけにする。
+var hookMakeRe = regexp.MustCompile(`^\s*make(?:\s+-s)*\s+([a-z0-9][a-z0-9-]*)(?:\s|$)`)
 
 func main() {
 	log.SetFlags(0)
@@ -124,7 +125,7 @@ func scanAll(root string) ([]call, []*marker, error) {
 func check(calls []call, markers []*marker, tools map[string]facts, hooks []string, exempts map[[2]string]exemption) []error {
 	var errs []error
 	seen := map[string]bool{}
-	usedExempt := map[[2]string]bool{}
+	usedExempt := map[[3]string]bool{}
 	for _, c := range calls {
 		var found []*marker
 		for _, m := range markers {
@@ -142,15 +143,17 @@ func check(calls []call, markers []*marker, tools map[string]facts, hooks []stri
 			m.used = true
 			github = github || slices.Contains(m.Categories, "github")
 			for _, cat := range m.Categories {
-				key := [2]string{c.Tool, target}
-				if ex, ok := exempts[key]; ok && target != "" && slices.Contains(ex.Categories, cat) {
-					usedExempt[key] = true
-					continue
+				if len(c.targets) == 1 {
+					if ex, ok := exempts[[2]string{c.Tool, target}]; ok && slices.Contains(ex.Categories, cat) {
+						usedExempt[[3]string{c.Tool, target, cat}] = true
+						continue
+					}
 				}
 				ok := tools[c.Tool].has(categories[cat])
 				switch {
 				case categories[cat].hook:
-					ok = target != "" && slices.Contains(hooks, target)
+					// 規則のどの target から起動しても毎回の hook の起動であることを要する。
+					ok = len(c.targets) > 0 && !slices.ContainsFunc(c.targets, func(t string) bool { return !slices.Contains(hooks, t) })
 				case categories[cat].ci:
 					ok = usesCI(c.text, tools[c.Tool])
 				}
@@ -170,9 +173,11 @@ func check(calls []call, markers []*marker, tools map[string]facts, hooks []stri
 			errs = append(errs, xerrors.Wrapf(errStale, "%s:%d: %s", m.File, m.Line, m.Tool))
 		}
 	}
-	for k := range exempts {
-		if !usedExempt[k] {
-			errs = append(errs, xerrors.Wrapf(errExempt, "%s の %s", k[0], k[1]))
+	for k, ex := range exempts {
+		for _, cat := range ex.Categories {
+			if !usedExempt[[3]string{k[0], k[1], cat}] {
+				errs = append(errs, xerrors.Wrapf(errExempt, "%s の %s の %s", k[0], k[1], cat))
+			}
 		}
 	}
 	return errs
@@ -209,7 +214,10 @@ func hookTargets(root string) ([]string, error) {
 			if slices.ContainsFunc([]string{"glob", "files", "skip", "only"}, func(k string) bool { _, ok := cmd[k]; return ok }) {
 				continue
 			}
-			run, _ := cmd["run"].(string)
+			run, ok := cmd["run"].(string)
+			if !ok {
+				return nil, xerrors.Wrapf(errHooks, "%s の run が文字列でない command があります", hookFile)
+			}
 			if m := hookMakeRe.FindStringSubmatch(run); m != nil {
 				out = append(out, m[1])
 			}

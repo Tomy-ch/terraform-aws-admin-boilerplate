@@ -22,7 +22,9 @@ import (
 //
 // with を持つ区分は、cmds の証拠に加えて、with のどれかを呼び出しの引数に字面で渡すことも要する。hook を持つ区分は、道具の
 // コードではなく入口で見る: 印の入口の target を、git の hook の設定（hookFile）が make で呼ぶこと。ci を持つ区分は、
-// 呼び出しの行が `$${GITHUB_…}` か ciVars の変数を参照するか、道具のコードが呼び出しの引数にそれらの名前を字面で渡すこと。
+// runner の環境変数（GITHUB_ で始まるものか ciVars）から入力を取り、かつ作業木の外の出力のファイル（ciOutputs）へ書く
+// こと。どちらも、呼び出しの字面がその変数を `$${…}` で参照するか、道具のコードが環境の読み出し（Getenv など）に
+// その名前を字面で渡すことで見る。
 type category struct {
 	hook    bool
 	ci      bool
@@ -55,15 +57,31 @@ var categories = map[string]category{
 // ciVars は、CI の runner が置く環境変数のうち、GITHUB_ で始まらない、workflow が宣言して渡すもの。
 var ciVars = []string{"BASE_SHA", "HEAD_SHA", "MERGE_SHA", "NEEDS"}
 
-// ciRefRe は、recipe の行の、CI の runner の環境変数の参照。
-var ciRefRe = regexp.MustCompile(`\$\$\{(GITHUB_[A-Z_]+|` + strings.Join(ciVars, "|") + `)\b`)
+// ciOutputs は、runner が作業木の外に置く出力のファイルの環境変数。
+var ciOutputs = []string{"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_ENV", "GITHUB_PATH"}
 
-// usesCI は、呼び出しの行 text か道具の事実 fa が CI の runner の環境変数を使うかを返します。
+// ciRefRe は、呼び出しの字面の、シェルの環境変数の参照 `$${NAME…}`。
+var ciRefRe = regexp.MustCompile(`\$\$\{([A-Z_][A-Z0-9_]*)`)
+
+// envReaders は、環境変数の名前を引数に取る読み出しの関数の名前。
+var envReaders = []string{"Getenv", "LookupEnv", "getenv"}
+
+// ciInput と ciOutput は、名前が runner の入力の環境変数か、出力のファイルの環境変数かを返します。
+func ciInput(name string) bool {
+	return slices.Contains(ciVars, name) || strings.HasPrefix(name, "GITHUB_")
+}
+func ciOutput(name string) bool { return slices.Contains(ciOutputs, name) }
+
+// usesCI は、呼び出しの字面 text と道具の事実 fa が、runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
+// ことを示すかを返します。
 func usesCI(text string, fa facts) bool {
-	if ciRefRe.MatchString(text) {
-		return true
+	refs := ciRefRe.FindAllStringSubmatch(text, -1)
+	names := make([]string, 0, len(refs)+len(fa.envReads))
+	for _, m := range refs {
+		names = append(names, m[1])
 	}
-	return slices.ContainsFunc(fa.callArgs, func(v string) bool { return slices.Contains(ciVars, v) || strings.HasPrefix(v, "GITHUB_") })
+	names = append(names, fa.envReads...)
+	return slices.ContainsFunc(names, ciInput) && slices.ContainsFunc(names, ciOutput)
 }
 
 // exemption は、証拠を問わない区分とその理由。
@@ -92,6 +110,7 @@ type depsFunc func(tool string) ([]pkgFiles, error)
 // facts は、道具のコードから集めた、証拠になりうる事実。
 type facts struct {
 	callArgs []string
+	envReads []string
 	substrs  []string
 	imports  []string
 	stdin    bool
@@ -105,7 +124,7 @@ func collect(pkgs []pkgFiles) (facts, error) {
 	for _, p := range pkgs {
 		files := make([]*ast.File, 0, len(p.Files))
 		for _, name := range p.Files {
-			f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
+			f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, 0)
 			if err != nil {
 				return facts{}, xerrors.Wrapf(errShape, "%s を Go として読めません", name)
 			}
@@ -124,10 +143,13 @@ func collect(pkgs []pkgFiles) (facts, error) {
 					for _, a := range x.Args {
 						if v, ok := stringLit(a); ok {
 							fa.callArgs = append(fa.callArgs, v)
-						} else if id, ok := a.(*ast.Ident); ok {
-							if v, ok := consts[id.Name]; ok {
-								fa.callArgs = append(fa.callArgs, v)
-							}
+						} else if v, ok := constValue(a, consts); ok {
+							fa.callArgs = append(fa.callArgs, v)
+						}
+					}
+					if envReader(x.Fun) && len(x.Args) > 0 {
+						if v, ok := stringLit(x.Args[0]); ok {
+							fa.envReads = append(fa.envReads, v)
 						}
 					}
 				case *ast.BasicLit:
@@ -171,6 +193,44 @@ func stringConsts(files []*ast.File) map[string]string {
 	return out
 }
 
+// constValue は、e が package の水準の文字列の定数を参照する名前なら、その値を返します。同じファイルの中で解けた名前は、
+// 宣言が定数のときだけ数え（ローカルの変数による隠しを数えない）、解けない名前（別のファイルの package の水準の宣言）は
+// consts から引く。
+func constValue(e ast.Expr, consts map[string]string) (string, bool) {
+	id, ok := e.(*ast.Ident)
+	if !ok {
+		return "", false
+	}
+	if id.Obj != nil {
+		if id.Obj.Kind != ast.Con {
+			return "", false
+		}
+		vs, ok := id.Obj.Decl.(*ast.ValueSpec)
+		if !ok {
+			return "", false
+		}
+		for i, n := range vs.Names {
+			if n.Name == id.Name && i < len(vs.Values) {
+				return stringLit(vs.Values[i])
+			}
+		}
+		return "", false
+	}
+	v, ok := consts[id.Name]
+	return v, ok
+}
+
+// envReader は、呼び出しの関数が環境変数の読み出し（envReaders の名前）かを返します。
+func envReader(fun ast.Expr) bool {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		return slices.Contains(envReaders, f.Name)
+	case *ast.SelectorExpr:
+		return slices.Contains(envReaders, f.Sel.Name)
+	}
+	return false
+}
+
 func stringLit(e ast.Expr) (string, bool) {
 	b, ok := e.(*ast.BasicLit)
 	if !ok || b.Kind != token.STRING {
@@ -182,6 +242,9 @@ func stringLit(e ast.Expr) (string, bool) {
 
 // has は、事実が区分 c の証拠を含むかを返します。
 func (fa facts) has(c category) bool {
+	if c.ci {
+		return usesCI("", fa)
+	}
 	if c.stdin && fa.stdin {
 		return true
 	}

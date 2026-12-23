@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -75,6 +76,9 @@ func Test_facts_has(t *testing.T) {
 		assert.False(t, facts{callArgs: []string{"git", "show"}}.has(categories["git"]))
 		assert.True(t, facts{callArgs: []string{"git", "ls-remote"}}.has(categories["git"]))
 		assert.False(t, facts{callArgs: []string{"fetch"}}.has(categories["git"]))
+		for _, sub := range []string{"tag", "worktree", "stash"} {
+			assert.False(t, facts{callArgs: []string{"git", sub}}.has(categories["git"]), sub+" は書くかが決まらない")
+		}
 	})
 	t.Run("字面は部分で、import は / で終わるものだけ下の package に当たる", func(t *testing.T) {
 		t.Parallel()
@@ -93,11 +97,49 @@ func Test_facts_has(t *testing.T) {
 
 func Test_usesCI(t *testing.T) {
 	t.Parallel()
-	assert.True(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,a --out "$${GITHUB_OUTPUT:-}")`, facts{}))
-	assert.True(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHA:-}")`, facts{}))
-	assert.False(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHAX:-}")`, facts{}), "宣言の外の変数は数えない")
-	assert.False(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,a "$(GITHUB_OUTPUT)")`, facts{}), "make の変数は runner の環境変数の参照でない")
-	assert.True(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,check)`, facts{callArgs: []string{"MERGE_SHA"}}))
-	assert.True(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,check)`, facts{callArgs: []string{"GITHUB_STEP_SUMMARY"}}))
-	assert.False(t, usesCI(`@$(call RUN_SCRIPT_HOST,x,check)`, facts{substrs: []string{"BASE_SHA"}}), "呼び出しの引数でない字面は数えない")
+	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHA:-}" --out "$${GITHUB_OUTPUT:-}")`, facts{}))
+	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,line --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")`, facts{}))
+	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a --base "$${BASE_SHA:-}")`, facts{}), "入力だけで出力のファイルを使わない")
+	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,a "$(GITHUB_OUTPUT)")`, facts{}), "make の変数は runner の環境変数の参照でない")
+	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,check)`, facts{envReads: []string{"MERGE_SHA", "GITHUB_STEP_SUMMARY"}}))
+	assert.False(t, usesCI(`$(call RUN_SCRIPT_HOST,x,check)`, facts{callArgs: []string{"GITHUB_OUTPUT", "BASE_SHA"}}), "環境の読み出しでない呼び出しの引数は数えない")
+	assert.True(t, usesCI(`$(call RUN_SCRIPT_HOST,x,needs --summary "$${GITHUB_STEP_SUMMARY:-}")`, facts{envReads: []string{"NEEDS"}}), "字面と道具のコードを合わせて見る")
+}
+
+func Test_constValue(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "a.go", "package p\nconst cmd = \"git\"\nfunc a() { f(cmd) }\nfunc b() { cmd := \"echo\"; f(cmd) }\nfunc c() { f(other) }\n", 0)
+	require.NoError(t, err)
+	var got []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			v, ok := constValue(c.Args[0], map[string]string{"other": "docker"})
+			got = append(got, fmt.Sprint(v, ok))
+		}
+		return true
+	})
+	assert.Equal(t, []string{"gittrue", "false", "dockertrue"}, got, "ローカルの変数による隠しは定数として数えない")
+}
+
+func Test_envReader(t *testing.T) {
+	t.Parallel()
+	for src, want := range map[string]bool{"os.Getenv": true, "os.LookupEnv": true, "getenv": true, "fmt.Println": false, "f()": false} {
+		e, err := parser.ParseExpr(src)
+		require.NoError(t, err)
+		assert.Equal(t, want, envReader(e), src)
+	}
+}
+
+func Test_ciInput(t *testing.T) {
+	t.Parallel()
+	assert.True(t, ciInput("NEEDS"))
+	assert.True(t, ciInput("GITHUB_REF"))
+	assert.False(t, ciInput("HOME"))
+}
+
+func Test_ciOutput(t *testing.T) {
+	t.Parallel()
+	assert.True(t, ciOutput("GITHUB_OUTPUT"))
+	assert.True(t, ciOutput("GITHUB_STEP_SUMMARY"))
+	assert.False(t, ciOutput("GITHUB_REF"))
 }

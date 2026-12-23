@@ -81,7 +81,7 @@ func Test_scanAll(t *testing.T) {
 		calls, markers, err := scanAll(root)
 		require.NoError(t, err)
 		require.Len(t, calls, 2)
-		assert.Equal(t, call{File: ".makefiles/a.mk", Line: 5, Prefix: "RUN_SCRIPT_HOST", Tool: "dk", text: "\t@$(call RUN_SCRIPT_HOST,dk,run)", owner: "target:scan"}, calls[0])
+		assert.Equal(t, call{File: ".makefiles/a.mk", Line: 5, Prefix: "RUN_SCRIPT_HOST", Tool: "dk", text: "$(call RUN_SCRIPT_HOST,dk,run)", owner: "target:scan", targets: []string{"scan"}}, calls[0])
 		assert.Len(t, markers, 2)
 	})
 	t.Run("ホストの呼び出しが1つも無ければ errNoCalls", func(t *testing.T) {
@@ -106,8 +106,8 @@ func Test_check(t *testing.T) {
 	mk := func(cats []string, owners ...string) *marker {
 		return &marker{File: "a.mk", Line: 1, Tool: "dk", Categories: cats, owners: owners}
 	}
-	at := func(owner string) []call {
-		return []call{{File: "a.mk", Line: 3, Tool: "dk", owner: owner, Prefix: "RUN_SCRIPT_HOST"}}
+	at := func(owner string, targets ...string) []call {
+		return []call{{File: "a.mk", Line: 3, Tool: "dk", owner: owner, Prefix: "RUN_SCRIPT_HOST", targets: targets}}
 	}
 	t.Run("持ち主の印があれば通り、使われた印として数える", func(t *testing.T) {
 		t.Parallel()
@@ -146,9 +146,12 @@ func Test_check(t *testing.T) {
 	})
 	t.Run("agent-hook は、呼び出しの入口の target を hook の設定が呼ぶときだけ通り、印の別の持ち主を借りない", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, check(at("target:a"), []*marker{mk([]string{"agent-hook"}, "target:a")}, docker, []string{"a"}, nil))
-		errs := check(at("target:a"), []*marker{mk([]string{"agent-hook"}, "target:a", "target:b")}, docker, []string{"b"}, nil)
+		assert.Empty(t, check(at("target:a", "a"), []*marker{mk([]string{"agent-hook"}, "target:a")}, docker, []string{"a"}, nil))
+		errs := check(at("target:a", "a"), []*marker{mk([]string{"agent-hook"}, "target:a", "target:b")}, docker, []string{"b"}, nil)
 		require.Len(t, errs, 1)
+		assert.ErrorIs(t, errs[0], errEvidence)
+		errs = check(at("target:mark", "mark", "manual"), []*marker{mk([]string{"agent-hook"}, "target:mark", "target:manual")}, docker, []string{"mark"}, nil)
+		require.Len(t, errs, 1, "規則のほかの target から起動できるなら、毎回の hook の起動でない")
 		assert.ErrorIs(t, errs[0], errEvidence)
 		errs = check(at("define:D@1"), []*marker{mk([]string{"agent-hook"}, "define:D@1")}, docker, []string{"D"}, nil)
 		require.Len(t, errs, 1, "target でない持ち主は hook で呼ばれない")
@@ -156,7 +159,7 @@ func Test_check(t *testing.T) {
 	t.Run("ci-runner は、呼び出しの行か道具のコードが CI の runner の環境変数を使うときだけ通る", func(t *testing.T) {
 		t.Parallel()
 		c := at("target:a")
-		c[0].text = `@$(call RUN_SCRIPT_HOST,dk,a --summary "$${GITHUB_STEP_SUMMARY:-}")`
+		c[0].text = `$(call RUN_SCRIPT_HOST,dk,a --base "$${BASE_SHA:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")`
 		assert.Empty(t, check(c, []*marker{mk([]string{"ci-runner"}, "target:a")}, docker, nil, nil))
 		errs := check(at("target:a"), []*marker{mk([]string{"ci-runner"}, "target:a")}, docker, nil, nil)
 		require.Len(t, errs, 1)
@@ -165,15 +168,21 @@ func Test_check(t *testing.T) {
 	t.Run("証拠を問わない表は、呼び出しの入口の target と表の区分にだけ効き、使われない行は errExempt", func(t *testing.T) {
 		t.Parallel()
 		ex := map[[2]string]exemption{{"dk", "help"}: {Categories: []string{"terminal"}}}
-		assert.Empty(t, check(at("target:help"), []*marker{mk([]string{"terminal"}, "target:help")}, docker, nil, ex))
-		errs := check(at("target:help"), []*marker{mk([]string{"aws"}, "target:help")}, docker, nil, ex)
+		assert.Empty(t, check(at("target:help", "help"), []*marker{mk([]string{"terminal"}, "target:help")}, docker, nil, ex))
+		errs := check(at("target:help", "help"), []*marker{mk([]string{"aws"}, "target:help")}, docker, nil, ex)
 		require.Len(t, errs, 2, "表に無い区分は証拠を問い、表の行は使われない")
 		assert.ErrorIs(t, errs[0], errEvidence)
 		assert.ErrorIs(t, errs[1], errExempt)
-		errs = check(at("target:other"), []*marker{mk([]string{"terminal"}, "target:help", "target:other")}, docker, nil, ex)
+		errs = check(at("target:other", "other"), []*marker{mk([]string{"terminal"}, "target:help", "target:other")}, docker, nil, ex)
 		require.Len(t, errs, 2, "印が help も持っていても、other の呼び出しは表を借りない")
 		assert.ErrorIs(t, errs[0], errEvidence)
 		assert.ErrorIs(t, errs[1], errExempt)
+		errs = check(at("target:help", "help", "other"), []*marker{mk([]string{"terminal"}, "target:help")}, docker, nil, ex)
+		require.Len(t, errs, 2, "規則が他の target も持てば、表は効かない")
+		ex2 := map[[2]string]exemption{{"dk", "help"}: {Categories: []string{"terminal", "aws"}}}
+		errs = check(at("target:help", "help"), []*marker{mk([]string{"terminal"}, "target:help")}, docker, nil, ex2)
+		require.Len(t, errs, 1, "表の行の区分のうち使われないものは落とす")
+		assert.ErrorIs(t, errs[0], errExempt)
 	})
 }
 
@@ -190,10 +199,10 @@ func Test_hookTargets(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		writeTree(t, root, map[string]string{hookFile: "post-commit:\n  commands:\n    a:\n      run: make -s mark NAME=x || true\n" +
-			"pre-commit:\n  commands:\n    b:\n      glob: '*.go'\n      run: make lint\n    c:\n      run: true # make -s other\n    d:\n      skip: true\n      run: make skipped\n"})
+			"pre-commit:\n  commands:\n    b:\n      glob: '*.go'\n      run: make lint\n    c:\n      run: echo ok # make -s other\n    d:\n      skip: true\n      run: make skipped\n    e:\n      run: make -n dry\n    f:\n      run: make mark.extra\n"})
 		got, err := hookTargets(root)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"mark"}, got, "条件つき・コメントの中・skip は毎回の起動でない")
+		assert.Equal(t, []string{"mark"}, got, "条件つき・コメントの中・skip・-n・語の途中は毎回の起動でない")
 	})
 	t.Run("読めないか解釈できなければ errHooks", func(t *testing.T) {
 		t.Parallel()
@@ -203,6 +212,10 @@ func Test_hookTargets(t *testing.T) {
 		writeTree(t, root, map[string]string{hookFile: "a: [\n"})
 		_, err = hookTargets(root)
 		require.ErrorIs(t, err, errHooks)
+		root = t.TempDir()
+		writeTree(t, root, map[string]string{hookFile: "post-commit:\n  commands:\n    a:\n      run: [make, mark]\n"})
+		_, err = hookTargets(root)
+		require.ErrorIs(t, err, errHooks, "run が文字列でなければ読めない")
 	})
 }
 

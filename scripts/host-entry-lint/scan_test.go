@@ -53,6 +53,17 @@ func Test_scanFile(t *testing.T) {
 		_, err = scan(t, "RUN_SCRIPT = $(call RUN_SCRIPT_HOST,$(1),$(2))\n")
 		require.ErrorIs(t, err, errShape)
 	})
+	t.Run("前置きは runner.mk の代入でだけ定義でき、define・target ごとの代入・ホストの前置きを参照する定義は errShape", func(t *testing.T) {
+		t.Parallel()
+		for _, content := range []string{"define RUN_SCRIPT\n./tmp/bin/$(1) $(2)\nendef\n", "x: RUN_SCRIPT = $(call A,b)\n"} {
+			_, err := scan(t, content)
+			require.ErrorIs(t, err, errShape, content)
+			_, err = scanFile(makedecl.File{Name: runnerFile, Content: content})
+			require.ErrorIs(t, err, errShape, content)
+		}
+		_, err := scanFile(makedecl.File{Name: runnerFile, Content: "RUN_SCRIPT = $(call RUN_SCRIPT_HOST,$(1),$(2))\n"})
+		require.ErrorIs(t, err, errShape)
+	})
 	t.Run("名前の違う define の印を流用しない。入れ子の define は errShape", func(t *testing.T) {
 		t.Parallel()
 		fs, err := scan(t, "# host(a): aws — r\ndefine RUN-A\n@$(call BUILD_SCRIPT_HOST,a)\nendef\ndefine RUN-B\n@$(call BUILD_SCRIPT_HOST,a)\nendef\n")
@@ -177,4 +188,27 @@ func Test_parseMarker(t *testing.T) {
 	}
 	_, err = parseMarker("a.mk", makedecl.Line{No: 1}, "# host(t): git,nope — r")
 	require.ErrorIs(t, err, errVocab)
+}
+
+func Test_reservedDef(t *testing.T) {
+	t.Parallel()
+	for s, want := range map[string][2]bool{
+		"RUN_SCRIPT = x":                             {true, true},
+		"override RUN_SCRIPT_HOST := x":              {true, true},
+		"define RUN_SCRIPT":                          {true, false},
+		"x: RUN_SCRIPT = $(call A,b)":                {true, false},
+		"NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,n)": {false, false},
+		"x: y": {false, false},
+	} {
+		_, plain, ok := reservedDef(s)
+		assert.Equal(t, want, [2]bool{ok, plain}, s)
+	}
+}
+
+func Test_callSpan(t *testing.T) {
+	t.Parallel()
+	text := "\t@$(call RUN_SCRIPT_HOST,t,a \"$(X)\") # $${GITHUB_OUTPUT}"
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST,t,a \"$(X)\")", callSpan(text, 2, "RUN_SCRIPT_HOST"), "閉じ括弧の後ろのコメントを含めない")
+	text = "\t@$(call RUN_SCRIPT_HOST_ARGS,t) a \"$${BASE_SHA}\" # $${GITHUB_OUTPUT}"
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a \"$${BASE_SHA}\"", callSpan(text, 2, "RUN_SCRIPT_HOST_ARGS"), "_ARGS は行の残りをコメントの前まで")
 }
