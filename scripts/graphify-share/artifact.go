@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -27,6 +28,7 @@ var (
 	errBadMetadata = xerrors.New("❌ metadata.json が共有グラフのメタデータの形ではありません")
 	errNoPin       = xerrors.New("❌ graphify の要求の行が見つかりません")
 	errExtraFiles  = xerrors.New("❌ 共有グラフの artifact が graph.json と metadata.json の2つのファイルではありません")
+	errOutNotDir   = xerrors.New("❌ 公開の出力先がディレクトリではありません（symlink かファイル）")
 	errOutNotEmpty = xerrors.New("❌ 公開の出力先に中身があります。前回の出力を消してから走らせ直してください")
 	errStale       = xerrors.New("❌ 置き場に、取得したものと違う中身があります。そのディレクトリを消してから取り直してください")
 )
@@ -99,7 +101,7 @@ func graphifyPin(path string) (string, error) {
 
 // writeShared は、検証した知識グラフとメタデータを dir へ書きます。グラフとメタデータを取得側と同じ検査に掛けてから、
 // dir と同じ親の一時ディレクトリへ2つを書き切り、そのディレクトリを1回の rename で dir にする。dir は無いか空でなければ
-// ならず、中身があれば書かずに落とす。どの段で落ちても、dir は無いか空のまま残り、片方だけが新しい状態はできない。
+// ならず、中身があるか symlink・ファイルなら書かずに落とす。どの段で落ちても、片方だけが新しい状態はできない。
 func writeShared(dir string, graph []byte, m metadata) error {
 	return writeSharedWith(dir, graph, m, publishOps{write: os.WriteFile, rename: os.Rename})
 }
@@ -125,11 +127,9 @@ func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) error
 		return err
 	}
 
-	switch entries, err := os.ReadDir(dir); {
-	case err == nil && len(entries) > 0:
-		return xerrors.Wrapf(errOutNotEmpty, "%s", dir)
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return xerrors.Wrap(err, dir)
+	dir = filepath.Clean(dir)
+	if err := checkOutDir(dir); err != nil {
+		return err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
@@ -149,13 +149,39 @@ func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) error
 		}
 	}
 
-	// 空の dir は rename の置き換えの先にならない OS がある。消してから rename するので、間の一瞬は dir が無い。
-	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// 空の dir は rename の置き換えの先にならない OS がある。消してから rename するので、間の一瞬は dir が無い。rmdir は
+	// 空のディレクトリしか消さないので、確かめた後に置かれたファイル・symlink・中身は消さずに落ちる。
+	if err := syscall.Rmdir(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return xerrors.Wrap(err, dir)
 	}
 
 	if err := ops.rename(staging, dir); err != nil {
 		return xerrors.Wrap(err, dir)
+	}
+
+	return nil
+}
+
+// checkOutDir は、公開の出力先 dir が無いか、空のディレクトリかを確かめます。symlink とファイルは、指す先や中身に
+// 依らず落とす。
+func checkOutDir(dir string) error {
+	info, err := os.Lstat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return xerrors.Wrap(err, dir)
+	case !info.IsDir():
+		return xerrors.Wrapf(errOutNotDir, "%s", dir)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return xerrors.Wrap(err, dir)
+	}
+
+	if len(entries) > 0 {
+		return xerrors.Wrapf(errOutNotEmpty, "%s", dir)
 	}
 
 	return nil

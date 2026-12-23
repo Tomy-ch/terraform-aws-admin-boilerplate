@@ -188,17 +188,45 @@ func Test_writeShared(t *testing.T) {
 		assert.Empty(t, entryNames(t, parent))
 	})
 
-	t.Run("出力先がディレクトリでなければ書かずに落とす", func(t *testing.T) {
+	t.Run("出力先の末尾に / があっても、親に一時ディレクトリを作って書く", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		require.NoError(t, writeShared(filepath.Join(parent, "publish")+string(filepath.Separator), []byte(validGraph), validMeta))
+		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
+		assert.Equal(t, []string{graphFile, metadataFile}, entryNames(t, filepath.Join(parent, "publish")))
+	})
+
+	t.Run("書いている間に出力先へファイルが置かれたら、それを消さずに落とし、一時ディレクトリを残さない", func(t *testing.T) {
 		t.Parallel()
 
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "publish")
-		require.NoError(t, os.WriteFile(dir, []byte("x"), 0o600))
-		err := writeShared(dir, []byte(validGraph), validMeta)
-		require.Error(t, err)
-		assert.NotErrorIs(t, err, errOutNotEmpty)
-		assert.FileExists(t, dir)
+		intrude := func(name string, data []byte, perm fs.FileMode) error {
+			if filepath.Base(name) == metadataFile {
+				if err := os.WriteFile(dir, []byte("other"), 0o600); err != nil {
+					return err
+				}
+			}
+
+			return os.WriteFile(name, data, perm)
+		}
+		require.Error(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: intrude, rename: os.Rename}))
+		got, err := os.ReadFile(dir) //nolint:gosec // テストの一時ファイル
+		require.NoError(t, err)
+		assert.Equal(t, "other", string(got))
 		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
+	})
+
+	t.Run("親を作れなければ落とす", func(t *testing.T) {
+		t.Parallel()
+
+		parent := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(parent, []byte("x"), 0o600))
+		require.Error(t, writeShared(filepath.Join(parent, "publish"), []byte(validGraph), validMeta))
+		got, err := os.ReadFile(parent) //nolint:gosec // テストの一時ファイル
+		require.NoError(t, err)
+		assert.Equal(t, "x", string(got))
 	})
 }
 
@@ -482,5 +510,74 @@ func Test_removeStaging(t *testing.T) {
 		parent := t.TempDir()
 		removeStaging(filepath.Join(parent, "gone"))
 		assert.Empty(t, entryNames(t, parent))
+	})
+}
+
+func Test_checkOutDir(t *testing.T) {
+	t.Parallel()
+
+	t.Run("無い出力先と空のディレクトリは通す", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		require.NoError(t, checkOutDir(filepath.Join(parent, "missing")))
+		require.NoError(t, checkOutDir(parent))
+	})
+
+	t.Run("中身のあるディレクトリは落とす", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "x"), []byte("x"), 0o600))
+		require.ErrorIs(t, checkOutDir(dir), errOutNotEmpty)
+	})
+
+	for name, setup := range map[string]func(t *testing.T, path string){
+		"ファイル": func(t *testing.T, path string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+		},
+		"空のディレクトリを指す symlink": func(t *testing.T, path string) {
+			t.Helper()
+			require.NoError(t, os.Symlink(t.TempDir(), path))
+		},
+		"切れた symlink": func(t *testing.T, path string) {
+			t.Helper()
+			require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "gone"), path))
+		},
+	} {
+		t.Run(name+"は、書かずに落とし、元のまま残す", func(t *testing.T) {
+			t.Parallel()
+
+			parent := t.TempDir()
+			path := filepath.Join(parent, "publish")
+			setup(t, path)
+			require.ErrorIs(t, checkOutDir(path), errOutNotDir)
+			require.ErrorIs(t, writeShared(path, []byte(validGraph), validMeta), errOutNotDir)
+			_, err := os.Lstat(path)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"publish"}, entryNames(t, parent))
+		})
+	}
+
+	t.Run("中身を読めないディレクトリは、空とせずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		dir := filepath.Join(t.TempDir(), "publish")
+		require.NoError(t, os.Mkdir(dir, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // テストの一時ディレクトリを消せるように戻す
+		err := checkOutDir(dir)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		assert.NotErrorIs(t, err, errOutNotEmpty)
+	})
+
+	t.Run("読めない親の下の出力先は、無いとせずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		parent := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(parent, []byte("x"), 0o600))
+		err := checkOutDir(filepath.Join(parent, "publish"))
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, errOutNotDir)
 	})
 }
