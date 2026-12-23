@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,41 +30,62 @@ func Test_collectAgentBodies(t *testing.T) {
 			got, err := collectAgentBodies(root, pair{claude: map[string]bool{"a": true, "b": true}, codex: map[string]bool{"a": true, "b": true}})
 			require.NoError(t, err)
 			assert.Equal(t, []agentBody{
-				{file: ".claude/agents/a.md", body: []byte("---\nname: a\n---\nA\n")},
-				{file: ".claude/agents/b.md", body: []byte("B\n")},
-				{file: ".codex/agents/a.toml の developer_instructions", body: []byte("本文\n")},
-				{file: ".codex/agents/b.toml の developer_instructions", body: []byte("一行")},
+				{dir: claudeAgentsDir, file: ".claude/agents/a.md", body: []byte("---\nname: a\n---\nA\n")},
+				{dir: claudeAgentsDir, file: ".claude/agents/b.md", body: []byte("B\n")},
+				{dir: codexAgentsDir, file: ".codex/agents/a.toml の developer_instructions", body: []byte("本文\n")},
+				{dir: codexAgentsDir, file: ".codex/agents/b.toml の developer_instructions", body: []byte("一行")},
 			}, got)
 		})
 
-		// 欠けは checkAgentDecl が違反として返す。ここで落とすと、同じ欠けを2つの形で報告する。
-		t.Run("developer_instructions を持たないか文字列でない宣言は本文に入れない", func(t *testing.T) {
+		// 欠けは checkAgentDecl が違反として返す。後ろに続く役の本文は読み続ける。
+		t.Run("developer_instructions を持たないか文字列でない宣言は飛ばし、後ろの役は読む", func(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, map[string]string{
 				".claude/agents/a.md":  "A\n",
 				".codex/agents/a.toml": "name = \"a\"\n",
 				".codex/agents/b.toml": "developer_instructions = 1\n",
+				".codex/agents/c.toml": toml,
 			})
-			got, err := collectAgentBodies(root, pair{claude: map[string]bool{"a": true}, codex: map[string]bool{"a": true, "b": true}})
+			got, err := collectAgentBodies(root, pair{claude: map[string]bool{"a": true}, codex: map[string]bool{"a": true, "b": true, "c": true}})
 			require.NoError(t, err)
-			assert.Equal(t, []agentBody{{file: ".claude/agents/a.md", body: []byte("A\n")}}, got)
+			assert.Equal(t, []agentBody{
+				{dir: claudeAgentsDir, file: ".claude/agents/a.md", body: []byte("A\n")},
+				{dir: codexAgentsDir, file: ".codex/agents/c.toml の developer_instructions", body: []byte("本文\n")},
+			}, got)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		sentinels := map[string]pair{
-			"Claude Code の側の役が0件": {claude: map[string]bool{}, codex: map[string]bool{"a": true}},
-			"Codex の側の役が0件":       {claude: map[string]bool{"a": true}, codex: map[string]bool{}},
-			"両方の環境で0件":            {claude: map[string]bool{}, codex: map[string]bool{}},
+		sentinels := map[string]struct {
+			files   map[string]string
+			agents  pair
+			wantDir string
+		}{
+			"Claude Code の側の役が0件": {
+				files:   map[string]string{".codex/agents/a.toml": toml},
+				agents:  pair{claude: map[string]bool{}, codex: map[string]bool{"a": true}},
+				wantDir: claudeAgentsDir,
+			},
+			"Codex の側の役が0件": {
+				files:   map[string]string{".claude/agents/a.md": "A\n"},
+				agents:  pair{claude: map[string]bool{"a": true}, codex: map[string]bool{}},
+				wantDir: codexAgentsDir,
+			},
+			// 宣言は在っても、取り出せた本文が0件なら照らすものが無い。
+			"Codex の側の役が在っても developer_instructions を1件も取り出せない": {
+				files:   map[string]string{".claude/agents/a.md": "A\n", ".codex/agents/a.toml": "name = \"a\"\n"},
+				agents:  both,
+				wantDir: codexAgentsDir,
+			},
 		}
-		for name, agents := range sentinels {
-			t.Run(name+"なら番兵で返す", func(t *testing.T) {
+		for name, tt := range sentinels {
+			t.Run(name+"なら、欠けた側を名指して番兵で返す", func(t *testing.T) {
 				t.Parallel()
-				root := fixture(t, map[string]string{".claude/agents/a.md": "A\n", ".codex/agents/a.toml": toml})
-				_, err := collectAgentBodies(root, agents)
+				_, err := collectAgentBodies(fixture(t, tt.files), tt.agents)
 				require.ErrorIs(t, err, errNoAgentBody)
+				assert.Contains(t, err.Error(), tt.wantDir+":")
 			})
 		}
 
@@ -83,12 +103,12 @@ func Test_collectAgentBodies(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 
-		t.Run("Codex の役の宣言が TOML として読めなければエラーを返す", func(t *testing.T) {
+		t.Run("Codex の役の宣言が TOML として読めなければ、ファイルを名指してエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, map[string]string{".claude/agents/a.md": "A\n", ".codex/agents/a.toml": "name = \n"})
 			_, err := collectAgentBodies(root, both)
 			require.ErrorIs(t, err, errInvalidTOML)
-			assert.Contains(t, err.Error(), filepath.ToSlash(".codex/agents/a.toml"))
+			assert.Contains(t, err.Error(), ".codex/agents/a.toml")
 		})
 	})
 }
@@ -97,6 +117,12 @@ func Test_checkAgentBodies(t *testing.T) {
 	t.Parallel()
 
 	targets := targetSet{exact: map[string]bool{"md-lint": true, "help": true}, quietPrefix: "ai-", quietExclude: []string{"help"}}
+	claude := func(file, body string) agentBody {
+		return agentBody{dir: claudeAgentsDir, file: file, body: []byte(body)}
+	}
+	codex := func(file, body string) agentBody {
+		return agentBody{dir: codexAgentsDir, file: file, body: []byte(body)}
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -104,26 +130,28 @@ func Test_checkAgentBodies(t *testing.T) {
 		t.Run("フェンスの外の make の参照だけを数え、違反が無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
 			bodies := []agentBody{
-				{file: "x.md", body: []byte("`make md-lint` と `make help`、`go vet`\n```sh\n`make ai-no-such`\n```\n")},
-				{file: "y の developer_instructions", body: []byte("`make ai-md-lint`\n")},
+				claude("x.md", "`make md-lint` と `make help`、`go vet`\n```sh\n`make ai-no-such`\n```\n"),
+				codex("y の developer_instructions", "`make ai-md-lint`\n"),
 			}
-			findings, refs, err := checkAgentBodies(bodies, targets)
+			findings, refs, err := checkAgentBodies(bodies, targets, codeSpans)
 			require.NoError(t, err)
 			assert.Empty(t, findings)
 			assert.Equal(t, 3, refs)
 		})
 
-		t.Run("make を名指さない本文は 0 件で返し、番兵にしない", func(t *testing.T) {
+		// 照らすのは make だけ。スキルの文書の規則（スキル・パス）を役の本文へ広げない。
+		t.Run("make でない名指しは違反にも件数にもしない", func(t *testing.T) {
 			t.Parallel()
-			findings, refs, err := checkAgentBodies([]agentBody{{file: "x.md", body: []byte("散文だけ\n")}}, targets)
+			bodies := []agentBody{claude("x.md", "`/no-such-skill` `.makefiles/no-such.mk` `make md-lint`\n")}
+			findings, refs, err := checkAgentBodies(bodies, targets, codeSpans)
 			require.NoError(t, err)
 			assert.Empty(t, findings)
-			assert.Zero(t, refs)
+			assert.Equal(t, 1, refs)
 		})
 
 		t.Run("本文が無ければ 0 件で返す", func(t *testing.T) {
 			t.Parallel()
-			findings, refs, err := checkAgentBodies(nil, targets)
+			findings, refs, err := checkAgentBodies(nil, targets, codeSpans)
 			require.NoError(t, err)
 			assert.Empty(t, findings)
 			assert.Zero(t, refs)
@@ -133,19 +161,46 @@ func Test_checkAgentBodies(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("綴りの誤りと対象外への接頭辞を、本文の名前と行とともに返す", func(t *testing.T) {
+		t.Run("綴りの誤りと対象外への接頭辞を、本文の名前と行とともにすべて返す", func(t *testing.T) {
 			t.Parallel()
 			bodies := []agentBody{
-				{file: "x.md", body: []byte("前置き\n`make ai-md-lnt`\n")},
-				{file: "y の developer_instructions", body: []byte("`make ai-help`\n")},
+				claude("x.md", "前置き\n`make ai-md-lnt`\n"),
+				codex("y の developer_instructions", "`make ai-help`\n`make md-lint ai-help no-such`\n"),
 			}
-			findings, refs, err := checkAgentBodies(bodies, targets)
+			findings, refs, err := checkAgentBodies(bodies, targets, codeSpans)
 			require.NoError(t, err)
-			assert.Equal(t, 2, refs)
+			assert.Equal(t, 5, refs)
 			assert.Equal(t, []lintreport.Finding{
 				{File: "x.md", Line: 2, Message: "存在しない make ターゲットを参照しています: `make ai-md-lnt`"},
 				{File: "y の developer_instructions", Line: 1, Message: "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`"},
+				{File: "y の developer_instructions", Line: 2, Message: "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`"},
+				{File: "y の developer_instructions", Line: 2, Message: "存在しない make ターゲットを参照しています: `make no-such`"},
 			}, findings)
+		})
+
+		// 合算で数えると、もう片方の環境の参照で緑になる。
+		zeroRefs := map[string]struct {
+			bodies  []agentBody
+			wantDir string
+		}{
+			"Claude Code の側": {bodies: []agentBody{claude("x.md", "散文だけ\n"), codex("y", "`make md-lint`\n")}, wantDir: claudeAgentsDir},
+			"Codex の側":       {bodies: []agentBody{claude("x.md", "`make md-lint`\n"), codex("y", "`go vet`\n")}, wantDir: codexAgentsDir},
+		}
+		for name, tt := range zeroRefs {
+			t.Run(name+"の本文から make の参照を1件も読めなければ、その側を名指して番兵で返す", func(t *testing.T) {
+				t.Parallel()
+				_, _, err := checkAgentBodies(tt.bodies, targets, codeSpans)
+				require.ErrorIs(t, err, errNoReference)
+				assert.Contains(t, err.Error(), tt.wantDir+" の役の本文")
+			})
+		}
+
+		t.Run("位置つきの span の抽出が lib/mdscan と食い違えば、本文と行を名指して番兵で返す", func(t *testing.T) {
+			t.Parallel()
+			none := func(string) []codeSpan { return nil }
+			_, _, err := checkAgentBodies([]agentBody{codex("y の developer_instructions", "前置き\n`make md-lint`\n")}, targets, none)
+			require.ErrorIs(t, err, errSpanMismatch)
+			assert.Contains(t, err.Error(), "y の developer_instructions:2")
 		})
 	})
 }

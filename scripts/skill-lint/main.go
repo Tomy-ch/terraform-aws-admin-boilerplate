@@ -60,6 +60,8 @@ const (
 	scratchDir   = "tmp"
 	// selfPrefix は、見出しの span が参照元の文書そのものを指すことを示す直前の語です。間の空白は問いません。
 	selfPrefix = "本書の"
+	// elisionMark は、make の span の中で何かを省いた印です。語の途中の3点（綴りの誤りかもしれない）は含めない。
+	elisionMark = "..."
 )
 
 // tree は、スキルを置く環境1つです。スキルの参照は、参照元と同じ環境のスキルへ解決します ——
@@ -198,7 +200,7 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 	if err != nil {
 		return err
 	}
-	bodyFindings, bodyRefs, err := checkAgentBodies(bodies, targets)
+	bodyFindings, bodyRefs, err := checkAgentBodies(bodies, targets, codeSpans)
 	if err != nil {
 		return err
 	}
@@ -478,7 +480,7 @@ func makeTargets(span string) []string {
 		if strings.HasPrefix(token, "-") {
 			continue
 		}
-		if !makeArgument.MatchString(token) || elision.MatchString(token) {
+		if !makeArgument.MatchString(token) || token == elisionMark {
 			break
 		}
 		targets = append(targets, token)

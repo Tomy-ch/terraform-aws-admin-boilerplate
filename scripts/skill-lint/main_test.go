@@ -33,10 +33,10 @@ func soundRepo() map[string]string {
 		makefile:                                 "include .makefiles/lint.mk\n\n.PHONY: help\nhelp:\n\t@echo\noverride AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\noverride AI_QUIET_EXCLUDE += help\n",
 		".makefiles/lint.mk":                     ".PHONY: md-lint ## Markdown を検査\nmd-lint:\n\t@echo\n",
 		".claude/skills/commit/SKILL.md":         "`make md-lint` と `make help` と `/commit` と `.makefiles/lint.mk`\n",
-		".claude/agents/reviewer.md":             "",
+		".claude/agents/reviewer.md":             "`make md-lint`\n",
 		".codex/skills/commit/SKILL.md":          "---\nname: commit\ndescription: 説明\n---\n`$commit` と `/commit`\n",
 		".codex/skills/commit/" + codexSkillMeta: "interface:\n  display_name: commit\n  short_description: 説明\n",
-		".codex/agents/reviewer.toml":            "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"\"\"\n本文\n\"\"\"\n",
+		".codex/agents/reviewer.toml":            "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"\"\"\n`make ai-md-lint`\n\"\"\"\n",
 	}
 }
 
@@ -51,7 +51,7 @@ func Test_run(t *testing.T) {
 			var out bytes.Buffer
 			require.NoError(t, run([]string{"-root", fixture(t, soundRepo())}, &out, nil))
 			assert.Contains(t, out.String(), "✅ skill-lint")
-			assert.Contains(t, out.String(), "文書 2 件の参照 6 件と、役の本文 2 件の make の参照 0 件")
+			assert.Contains(t, out.String(), "文書 2 件の参照 6 件と、役の本文 2 件の make の参照 2 件")
 			assert.Contains(t, out.String(), "スキル 1 件・エージェント 1 件")
 		})
 
@@ -134,7 +134,8 @@ func Test_run(t *testing.T) {
 			},
 			"developer_instructions を持たない Codex のエージェント": {
 				mutate: func(f map[string]string) {
-					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\n"
+					f[".claude/agents/solo.md"] = ""
+					f[".codex/agents/solo.toml"] = "name = \"solo\"\ndescription = \"説明\"\n"
 				},
 				wantOut: "`developer_instructions` がありません",
 			},
@@ -157,6 +158,22 @@ func Test_run(t *testing.T) {
 					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"`make no-such`\"\n"
 				},
 				wantOut: "存在しない make ターゲットを参照しています: `make no-such`",
+			},
+			"空の developer_instructions を持つ Codex のエージェント": {
+				mutate: func(f map[string]string) {
+					f[".claude/agents/solo.md"] = ""
+					f[".codex/agents/solo.toml"] = "name = \"solo\"\ndescription = \"説明\"\ndeveloper_instructions = \"\"\n"
+				},
+				wantOut: "`developer_instructions` が空でない文字列ではありません",
+			},
+			// 宣言の違反と役の本文の違反を、上書きも取りこぼしもせず1つの報告に集める。
+			"宣言の違反と役の本文の2つの違反": {
+				mutate: func(f map[string]string) {
+					f[".claude/agents/reviewer.md"] = "`make ai-help` `make md-lnt`\n"
+					f[".claude/agents/solo.md"] = ""
+					f[".codex/agents/solo.toml"] = "name = \"other\"\ndescription = \"説明\"\ndeveloper_instructions = \"x\"\n"
+				},
+				wantOut: "❌ skill-lint: 3 件の不整合",
 			},
 			"Codex の文書の $ の参照に続く、節を宣言しないスキルの節": {
 				mutate: func(f map[string]string) {
@@ -222,6 +239,22 @@ func Test_run(t *testing.T) {
 			"Codex の側の役が1件も無い": {
 				mutate: func(f map[string]string) { delete(f, ".codex/agents/reviewer.toml") },
 				want:   errNoAgentBody,
+			},
+			"Codex の側の役から developer_instructions を1件も取り出せない": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\n"
+				},
+				want: errNoAgentBody,
+			},
+			"Claude Code の側の役の本文から make の参照を1件も読めない": {
+				mutate: func(f map[string]string) { f[".claude/agents/reviewer.md"] = "make を名指さない本文\n" },
+				want:   errNoReference,
+			},
+			"Codex の側の役の本文から make の参照を1件も読めない": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"本文\"\n"
+				},
+				want: errNoReference,
 			},
 			"Claude Code の文書から参照を1件も読めない": {
 				mutate: func(f map[string]string) {
@@ -798,6 +831,7 @@ func Test_makeTargets(t *testing.T) {
 			"RUNNER_MODE のような後置も打ち切る": {span: "make md-lint RUNNER_MODE=host", want: []string{"md-lint"}},
 			"省略の印が出たら打ち切る":            {span: "make ... | tee", want: nil},
 			"省略の印の後ろも読まない":            {span: "make md-lint ... other", want: []string{"md-lint"}},
+			"語の途中の3点は省略の印ではない":        {span: "make ai-he...lp ai-help", want: []string{"ai-he...lp", "ai-help"}},
 		}
 
 		for name, tt := range tests {
