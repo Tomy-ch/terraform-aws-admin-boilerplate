@@ -750,6 +750,39 @@ func Test_judgeCompose(t *testing.T) {
 				require.ErrorIs(t, err, errUnreadable)
 			})
 		}
+
+		cycles := map[string]string{
+			"mapping の alias が自分の祖先を指す":  "services:\n  a: &x\n    image: busybox\n    b: *x\n",
+			"sequence の alias が自分の祖先を指す": "services:\n  a:\n    command: &x\n      - echo\n      - *x\n",
+		}
+		for name, body := range cycles {
+			t.Run(name+"循環なら、たどり続けずに番兵で返す", func(t *testing.T) {
+				t.Parallel()
+
+				_, err := judgeCompose("c.yaml", []byte(body))
+
+				require.ErrorIs(t, err, errUnreadable)
+				assert.Contains(t, err.Error(), "循環")
+			})
+		}
+
+		t.Run("同じ anchor を循環せずに2回参照するなら、循環として落とさず、その先の token も見る", func(t *testing.T) {
+			t.Parallel()
+
+			body := "x-env: &env\n  GH_TOKEN: x\nservices:\n  a:\n    environment: *env\n  b:\n    environment: *env\n"
+
+			got, err := judgeCompose("c.yaml", []byte(body))
+
+			require.NoError(t, err)
+			require.Len(t, got, 3)
+			msgs := make([]string, 0, len(got))
+			for _, f := range got {
+				msgs = append(msgs, f.Message)
+			}
+			joined := strings.Join(msgs, "\n")
+			assert.Contains(t, joined, "services.a.environment の key GH_TOKEN")
+			assert.Contains(t, joined, "services.b.environment の key GH_TOKEN")
+		})
 	})
 }
 
