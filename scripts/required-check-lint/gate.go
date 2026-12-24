@@ -126,6 +126,12 @@ type gateSpec struct {
 	gated     bool
 	types     []string
 	scheduled bool
+	// setup は、call-* の job が needs で待つ、判定の job の代わりの1つの job。空でなければ判定の job を持たない。
+	setup string
+	// callerShape は、空でなければ、call-* の job の形を [callerFindings] の代わりに検査する。
+	callerShape func(file string, j wfJob) []lintreport.Finding
+	// calledShape は、空でなければ、call-* の job が呼ぶ workflow を検査する。
+	calledShape func(d wfDoc) []lintreport.Finding
 }
 
 // stepSpec は、make の入口を起動する step の形。keys は step に置ける key、env は env に置ける key。needs が真なら、
@@ -181,6 +187,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 			findings = append(findings, gateWorkflowFindings(g, d, in.checksPath, byName)...)
 		}
 	}
+	findings = append(findings, removedFindings(in, byName, failed)...) // sample:line
 	if d, ok := byName[lineVerifyFile]; ok {
 		findings = append(findings, lineVerifyTriggerFindings(d)...)
 	}
@@ -645,9 +652,11 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 
 	got := map[string]bool{}
 	callers := 0
-	var judges, changes, notifies []wfJob
+	var judges, changes, notifies, setups []wfJob
 	for _, j := range d.jobs {
 		switch {
+		case s.setup != "" && j.id == s.setup:
+			setups = append(setups, j)
 		case s.scheduled && j.id == notifyFailureJob:
 			notifies = append(notifies, j)
 		case !s.scheduled && j.id == s.job:
@@ -662,11 +671,7 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 				continue
 			}
 			got[j.id] = true
-			_, uses := j.get("uses")
-			if exp := localWorkflowPrefix + c.Workflow; uses == nil || uses.Kind != yaml.ScalarNode || uses.Value != exp {
-				add(j.line, "job `%s` の uses: は `%s` にします", j.id, exp)
-			}
-			findings = append(findings, callerFindings(s, d.file, j, c, byName[c.Workflow])...)
+			findings = append(findings, callerJobFindings(s, d.file, j, c, byName)...)
 		}
 	}
 	for _, id := range wantIDs {
@@ -686,6 +691,13 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 		}
 	}
 
+	if s.setup != "" {
+		if len(setups) != 1 {
+			add(1, "job `%s` は 1 件必要です（実際: %d）", s.setup, len(setups))
+		}
+		return findings
+	}
+
 	if s.scheduled {
 		if len(notifies) != 1 {
 			add(1, "job `%s` は 1 件必要です（実際: %d）", notifyFailureJob, len(notifies))
@@ -700,6 +712,25 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 	}
 	findings = append(findings, judgeFindings(s.job, d.file, judges[0], append(append([]string{}, s.fixed...), wantIDs...))...)
 	return append(findings, stepFindings(s.job, d, judges[0], s.step)...)
+}
+
+// callerJobFindings は、call-* の job 1つの uses: が宣言の workflow を名指し、job と呼ばれる workflow が s の形であることを
+// 検査します。
+func callerJobFindings(s gateSpec, file string, j wfJob, c checksdecl.Check, byName map[string]wfDoc) []lintreport.Finding {
+	var findings []lintreport.Finding
+	_, uses := j.get("uses")
+	if exp := localWorkflowPrefix + c.Workflow; uses == nil || uses.Kind != yaml.ScalarNode || uses.Value != exp {
+		findings = append(findings, lintreport.Finding{File: file, Line: j.line, Message: fmt.Sprintf("job `%s` の uses: は `%s` にします", j.id, exp)})
+	}
+	if s.callerShape != nil {
+		findings = append(findings, s.callerShape(file, j)...)
+	} else {
+		findings = append(findings, callerFindings(s, file, j, c, byName[c.Workflow])...)
+	}
+	if called, ok := byName[c.Workflow]; ok && s.calledShape != nil {
+		findings = append(findings, s.calledShape(called)...)
+	}
+	return findings
 }
 
 const notifyIf = "always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"

@@ -389,6 +389,16 @@ jobs:
       contents: read
   # sample:end
 
+  # sample:begin
+  call-removed-tree-verify:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'removed-tree-verify')) }}
+    uses: ./.github/workflows/removed-tree-verify.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+  # sample:end
+
   call-secret-scan:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'secret-scan')) }}
@@ -645,6 +655,7 @@ jobs:
       - call-repo-settings-check
       - call-sample-remove-check # sample:line
       - call-sample-remove-tree # sample:line
+      - call-removed-tree-verify # sample:line
       - call-secret-scan
       - call-tool-cooldown
       - call-go-cooldown

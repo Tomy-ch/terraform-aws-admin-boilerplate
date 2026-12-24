@@ -2480,3 +2480,53 @@ func Test_dailySchedule(t *testing.T) {
 		assert.False(t, dailySchedule(nil))
 	})
 }
+
+func Test_callerJobFindings(t *testing.T) {
+	t.Parallel()
+
+	job := func(t *testing.T, uses string) wfJob {
+		t.Helper()
+		return parsed(t, "w.yaml", "on:\n  workflow_call:\njobs:\n  call-a:\n    uses: "+uses+"\n").jobs[0]
+	}
+	c := declCheck("a", "a.yaml", checksdecl.ScopeTree, true)
+	called := map[string]wfDoc{"a.yaml": parsed(t, "a.yaml", "on:\n  workflow_call:\njobs: {}\n")}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("線の検証の形なら宣言の workflow を名指す job を通す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, callerJobFindings(gateSpec{}, "w.yaml", job(t, "./.github/workflows/a.yaml"), c, called))
+		})
+
+		t.Run("形の検査を差し替えたら、それと呼ばれる側の検査を使う", func(t *testing.T) {
+			t.Parallel()
+			var calls []string
+			s := gateSpec{
+				callerShape: func(string, wfJob) []lintreport.Finding { calls = append(calls, "caller"); return nil },
+				calledShape: func(d wfDoc) []lintreport.Finding { calls = append(calls, "called:"+d.file); return nil },
+			}
+			assert.Empty(t, callerJobFindings(s, "w.yaml", job(t, "./.github/workflows/a.yaml"), c, called))
+			assert.Equal(t, []string{"caller", "called:a.yaml"}, calls)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("uses: が宣言の workflow でなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			got := callerJobFindings(gateSpec{}, "w.yaml", job(t, "./.github/workflows/b.yaml"), c, called)
+			assert.Contains(t, messages(got), "job `call-a` の uses: は `./.github/workflows/a.yaml` にします")
+		})
+
+		t.Run("差し替えた形の検査の指摘を返す", func(t *testing.T) {
+			t.Parallel()
+			s := gateSpec{callerShape: func(f string, j wfJob) []lintreport.Finding {
+				return []lintreport.Finding{{File: f, Line: j.line, Message: "形が違います"}}
+			}}
+			got := callerJobFindings(s, "w.yaml", job(t, "./.github/workflows/a.yaml"), c, called)
+			assert.Equal(t, "形が違います", messages(got))
+		})
+	})
+}

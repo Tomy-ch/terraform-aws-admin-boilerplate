@@ -1,0 +1,314 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"terraform-aws-boilerplate/scripts/lib/removedtree"
+)
+
+// editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
+
+const removedCalledSrc = `on:
+  workflow_call:
+    inputs:
+      remove_samples:
+        type: boolean
+        default: false
+jobs:
+  a:
+    runs-on: x
+    steps:
+      - uses: actions/checkout@x
+      - if: inputs.remove_samples
+        uses: ./.github/actions/apply-sample-removal
+      - run: make a
+`
+
+const removedCallerSrc = `on:
+  workflow_call:
+jobs:
+  prepare-removal:
+    runs-on: x
+    steps:
+      - run: make setup-remove-samples
+  call-a:
+    needs: [prepare-removal]
+    uses: ./.github/workflows/a.yaml
+    with:
+      remove_samples: true
+    permissions:
+      contents: read
+`
+
+// editorconfig-checker-enable
+
+// removedDecl は、除外の名前をすべて線の検証の検査として持ち、検査 a と extra を足した宣言を返す。
+func removedDecl(extra ...checksdecl.Check) checksdecl.Decl {
+	names := make([]string, 0, len(removedtree.Excluded))
+	for n := range removedtree.Excluded {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	var cs []checksdecl.Check
+	for _, n := range names {
+		cs = append(cs, declCheck(n, n+".yaml", checksdecl.ScopeTree, true))
+	}
+	cs = append(cs, declCheck("a", "a.yaml", checksdecl.ScopeTree, true))
+	return checksdecl.Decl{Checks: append(cs, extra...)}
+}
+
+func removedInput(t *testing.T, decl checksdecl.Decl, files map[string]string) (gateInput, map[string]wfDoc) {
+	t.Helper()
+	byName := map[string]wfDoc{}
+	for name, src := range files {
+		byName[name] = parsed(t, "wf/"+name, src)
+	}
+	return gateInput{decl: decl, checksPath: "checks.json", workflowsDir: "wf"}, byName
+}
+
+func Test_removedFindings(t *testing.T) {
+	t.Parallel()
+
+	files := map[string]string{removedtree.Workflow: removedCallerSrc, "a.yaml": removedCalledSrc}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("除外の外の線の検証の検査をちょうど呼び、呼ばれる側が取り除きを当てれば通す", func(t *testing.T) {
+			t.Parallel()
+			in, byName := removedInput(t, removedDecl(), files)
+			assert.Empty(t, removedFindings(in, byName, map[string]bool{}))
+		})
+
+		t.Run("宣言に取り除いた後の木の検査が無ければ何も見ない", func(t *testing.T) {
+			t.Parallel()
+			decl := removedDecl()
+			decl.Checks = slices.DeleteFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == removedtree.Check })
+			in, byName := removedInput(t, decl, nil)
+			assert.Empty(t, removedFindings(in, byName, map[string]bool{}))
+		})
+
+		t.Run("workflow を読めなかったときは、ほかの検査が返すので何もしない", func(t *testing.T) {
+			t.Parallel()
+			in, byName := removedInput(t, removedDecl(), nil)
+			assert.Empty(t, removedFindings(in, byName, map[string]bool{removedtree.Workflow: true}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("除外の名前が線の検証の検査に無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			decl := removedDecl()
+			decl.Checks = slices.DeleteFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == "kics" })
+			in, byName := removedInput(t, decl, files)
+			got := removedFindings(in, byName, map[string]bool{})
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0].Message, "kics")
+			assert.Contains(t, got[0].Message, removedtree.ErrStaleExclusion.Error())
+		})
+
+		t.Run("workflow が無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			in, byName := removedInput(t, removedDecl(), map[string]string{"a.yaml": removedCalledSrc})
+			got := removedFindings(in, byName, map[string]bool{})
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0].Message, removedtree.Workflow+" がありません")
+		})
+
+		t.Run("走らせる検査が0件なら落とす", func(t *testing.T) {
+			t.Parallel()
+			decl := removedDecl()
+			decl.Checks = slices.DeleteFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == "a" })
+			in, byName := removedInput(t, decl, map[string]string{removedtree.Workflow: withoutJob(removedCallerSrc, "call-a")})
+			assert.Contains(t, messages(removedFindings(in, byName, map[string]bool{})), "取り除いた後の木で走らせる検査が0件です")
+		})
+
+		t.Run("走らせる検査を呼ぶ job が無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			in, byName := removedInput(t, removedDecl(declCheck("b", "b.yaml", checksdecl.ScopeTree, true)), files)
+			assert.Contains(t, messages(removedFindings(in, byName, map[string]bool{})), "検査 `b` を呼ぶ job `call-b` がありません")
+		})
+
+		t.Run("取り除きの job が無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			in, byName := removedInput(t, removedDecl(), map[string]string{
+				removedtree.Workflow: withoutJob(removedCallerSrc, prepareRemovalJob), "a.yaml": removedCalledSrc,
+			})
+			assert.Contains(t, messages(removedFindings(in, byName, map[string]bool{})), "job `prepare-removal` は 1 件必要です（実際: 0）")
+		})
+
+		t.Run("呼ばれる側が取り除きを当てなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			called := strings.Replace(removedCalledSrc, "      - if: inputs.remove_samples\n        uses: ./.github/actions/apply-sample-removal\n", "", 1)
+			in, byName := removedInput(t, removedDecl(), map[string]string{removedtree.Workflow: removedCallerSrc, "a.yaml": called})
+			assert.Contains(t, messages(removedFindings(in, byName, map[string]bool{})), "checkout の直後に")
+		})
+	})
+}
+
+func Test_removedCallerFindings(t *testing.T) {
+	t.Parallel()
+
+	job := func(t *testing.T, body string) wfJob {
+		t.Helper()
+		d := parsed(t, "w.yaml", "on:\n  workflow_call:\njobs:\n  call-a:\n"+body)
+		return d.jobs[0]
+	}
+	const good = "    needs: [prepare-removal]\n    uses: ./.github/workflows/a.yaml\n    with:\n      remove_samples: true\n"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取り除きを待ち、入力に true だけを渡す形は通す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, removedCallerFindings("w.yaml", job(t, good)))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, c := range []struct{ name, body, want string }{
+			{"if: を置けば落とす", good + "    if: always()\n", "に if: を置けません"},
+			{"secrets: を置けば落とす", good + "    secrets:\n      X: ${{ secrets.X }}\n", "に secrets: を置けません"},
+			{"needs: が無ければ落とす", strings.Replace(good, "    needs: [prepare-removal]\n", "", 1), "に needs: がありません"},
+			{"needs: がほかの job を待てば落とす", strings.Replace(good, "[prepare-removal]", "[prepare-removal, x]", 1), "の needs: は `[prepare-removal]` だけにします"},
+			{"with: が無ければ落とす", strings.Replace(good, "    with:\n      remove_samples: true\n", "", 1), "に with: がありません"},
+			{"入力に false を渡せば落とす", strings.Replace(good, "remove_samples: true", "remove_samples: false", 1), "の with: は `remove_samples: true` だけにします"},
+			{"ほかの入力も渡せば落とす", good + "      other: x\n", "の with: は `remove_samples: true` だけにします"},
+			{"入力の名前が違えば落とす", strings.Replace(good, "remove_samples: true", "removed: true", 1), "の with: は `remove_samples: true` だけにします"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				assert.Contains(t, messages(removedCallerFindings("w.yaml", job(t, c.body))), c.want)
+			})
+		}
+	})
+}
+
+func Test_removedCalledFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入力を持ち、checkout の直後に取り除きを当てれば通す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, removedCalledFindings(parsed(t, "a.yaml", removedCalledSrc)))
+		})
+
+		t.Run("checkout しない job は見ない", func(t *testing.T) {
+			t.Parallel()
+			src := removedCalledSrc + "  b:\n    runs-on: x\n    steps:\n      - run: make b\n"
+			assert.Empty(t, removedCalledFindings(parsed(t, "a.yaml", src)))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("checkout の直後でない位置に当てれば落とす", func(t *testing.T) {
+			t.Parallel()
+			src := strings.Replace(removedCalledSrc, "      - uses: actions/checkout@x\n", "      - uses: actions/checkout@x\n      - run: make prep\n", 1)
+			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src))), "の job `a` の checkout の直後に")
+		})
+
+		t.Run("checkout が最後の step なら落とす", func(t *testing.T) {
+			t.Parallel()
+			src := removedCalledSrc + "  b:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@x\n"
+			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src))), "の job `b` の checkout の直後に")
+		})
+
+		t.Run("入力が無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			src := strings.Replace(removedCalledSrc, "    inputs:\n      remove_samples:\n        type: boolean\n        default: false\n", "", 1)
+			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src))), "入力 `remove_samples` がありません")
+		})
+	})
+}
+
+func Test_inputFinding(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("boolean で既定が false なら空を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, inputFinding(parsed(t, "a.yaml", removedCalledSrc)))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, c := range []struct{ name, src, want string }{
+			{"workflow_call が無ければ理由を返す", "on:\n  push:\njobs: {}\n", "がありません"},
+			{"workflow_call が値を持たなければ理由を返す", "on:\n  workflow_call:\njobs: {}\n", "がありません"},
+			{"inputs が mapping でなければ理由を返す", "on:\n  workflow_call:\n    inputs: x\njobs: {}\n", "がありません"},
+			{"入力が無ければ理由を返す", "on:\n  workflow_call:\n    inputs:\n      other:\n        type: string\njobs: {}\n", "がありません"},
+			{"型が boolean でなければ理由を返す", strings.Replace(removedCalledSrc, "type: boolean", "type: string", 1), "`type: boolean` と `default: false`"},
+			{"既定が false でなければ理由を返す", strings.Replace(removedCalledSrc, "default: false", "default: true", 1), "`type: boolean` と `default: false`"},
+			{"既定が無ければ理由を返す", strings.Replace(removedCalledSrc, "        default: false\n", "", 1), "`type: boolean` と `default: false`"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				assert.Contains(t, inputFinding(parsed(t, "a.yaml", c.src)), c.want)
+			})
+		}
+	})
+}
+
+func Test_stepUses(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("uses: の値を返し、無いか mapping でなければ空を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "actions/checkout@x", stepUses(yamlNode(t, "uses: actions/checkout@x\n")))
+			assert.Empty(t, stepUses(yamlNode(t, "run: make a\n")))
+			assert.Empty(t, stepUses(yamlNode(t, "- a\n")))
+			assert.Empty(t, stepUses(yamlNode(t, "uses: [a]\n")))
+		})
+	})
+}
+
+func Test_applyStep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, cond := range []string{"inputs.remove_samples", "${{ inputs.remove_samples }}"} {
+			t.Run("if: が "+cond+" で取り除きの action を使えば真", func(t *testing.T) {
+				t.Parallel()
+				assert.True(t, applyStep(yamlNode(t, "if: "+cond+"\nuses: ./.github/actions/apply-sample-removal\n")))
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, c := range []struct{ name, src string }{
+			{"if: が無ければ偽", "uses: ./.github/actions/apply-sample-removal\n"},
+			{"if: がほかの条件なら偽", "if: always()\nuses: ./.github/actions/apply-sample-removal\n"},
+			{"ほかの action なら偽", "if: inputs.remove_samples\nuses: ./.github/actions/other\n"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				assert.False(t, applyStep(yamlNode(t, c.src)))
+			})
+		}
+	})
+}
