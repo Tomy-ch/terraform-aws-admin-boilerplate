@@ -2099,6 +2099,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
       - name: Check the source of the deploy branch
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -2242,9 +2243,9 @@ func Test_sourceEnvFindings(t *testing.T) {
 		require.NoError(t, yaml.Unmarshal([]byte(env+"run: make deploy-source-check RUNNER_MODE=host\n"), &n))
 		return n.Content[0]
 	}
-	const full = "env:\n  BASE_REF: ${{ github.base_ref }}\n  BASE_SHA: ${{ github.event.pull_request.base.sha }}\n  HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n"
+	const full = "env:\n  GH_TOKEN: ${{ github.token }}\n  BASE_REF: ${{ github.base_ref }}\n  BASE_SHA: ${{ github.event.pull_request.base.sha }}\n  HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n"
 
-	t.Run("Pull Request の4つの値だけなら違反0件", func(t *testing.T) {
+	t.Run("Pull Request の4つの値と token だけなら違反0件", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, sourceEnvFindings("x.yaml", "deploy-source-check-dev", step(t, full)))
 	})
@@ -2254,6 +2255,7 @@ func Test_sourceEnvFindings(t *testing.T) {
 		"env が無い":                 "",
 		"BASE_REF の値が違う":          strings.Replace(full, "${{ github.base_ref }}", "develop", 1),
 		"DEFAULT_BRANCH が無い":      strings.Replace(full, "  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", "", 1),
+		"GH_TOKEN が無い":            strings.Replace(full, "  GH_TOKEN: ${{ github.token }}\n", "", 1),
 		"名前を足す":                   full + "  MAKEFLAGS: -i\n",
 		"引用した BASE_REF の末尾に空白を置く": strings.Replace(full, "BASE_REF: ${{ github.base_ref }}", `BASE_REF: "${{ github.base_ref }} "`, 1),
 		"env が mapping でない":       "env: x\n",
@@ -2536,5 +2538,18 @@ func Test_callerJobFindings(t *testing.T) {
 			got := callerJobFindings(s, "w.yaml", job(t, "./.github/workflows/a.yaml"), c, called)
 			assert.Equal(t, "形が違います", messages(got))
 		})
+	})
+}
+
+func Test_envOfLines(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前と値の行を名前から値へ読み、値の中の区切りは値に残す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[string]string{"A": "${{ x }}", "B": "c: d"}, envOfLines([]string{"A: ${{ x }}", "B: c: d"}))
+	})
+	t.Run("行が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, envOfLines(nil))
 	})
 }

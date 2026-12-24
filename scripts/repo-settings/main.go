@@ -20,7 +20,11 @@
 //	       宣言の外の文字列と比べていないことと、Dependabot が付けるラベルが labels.json にあることも見る
 //	drift  実態を GET で読み、宣言との差分を報せる。宣言に無い名前の ruleset が実在すれば、それも差分とする
 //	sync   drift と同じ差分を、GitHub への書き込みで解消する（管理者の資格情報を要する）
-//	source デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31。ネットワークを使わない）
+//	source デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31。線の検証の run を GitHub から読む）
+//	merge-source  昇格を merge する直前に、Pull Request（-pr・-head）の出所の検査を今の状態で取り直す（読み取りのみ）
+//	merged-reporters  昇格を merge した後に、required の名前の check の報告元の workflow を照らす（読み取りのみ）
+//	contract  source が GitHub で探す線の検証の workflow・event・job を `repo-settings: contract <種類> <workflow> <値>` の
+//	       行で出す（ADR-0603 決定50。GitHub にも木にも触れない）
 //	deploy-branch  env のデプロイブランチの名前を出す
 //	delete-labels  リポジトリのラベルをすべて消す（make setup-repo の連鎖。管理者の資格情報を要する。以下同じ）
 //	create-labels  labels.json のラベルを作るか、同じ名前のものを宣言へ書き換える
@@ -32,6 +36,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -61,7 +66,7 @@ const (
 )
 
 var (
-	errUsage                             = xerrors.New("usage: repo-settings <apply|check|drift|sync|source|deploy-branch|delete-labels|create-labels|enable-workflows|create-deploy-branch|deploy-branch-exists|delete-ruleset> [-repo owner/name] [-name <ruleset>] [-only ruleset|environments|vulnerability-reporting] [-base <ref> -base-sha <sha> -head-sha <sha> -default <branch>] [-env <env>]")
+	errUsage                             = xerrors.New("usage: repo-settings <apply|check|drift|sync|source|merge-source|merged-reporters|contract|deploy-branch|delete-labels|create-labels|enable-workflows|create-deploy-branch|deploy-branch-exists|delete-ruleset> [-repo owner/name] [-name <ruleset>] [-only ruleset|environments|vulnerability-reporting] [-base <ref> -base-sha <sha> -head-sha <sha> -default <branch>] [-pr <番号> -head <sha>] [-env <env>]")
 	errRulesetDrift                      = xerrors.New("ruleset の宣言が branches.json・checks.json からずれています（make repo-settings-apply）")
 	errDrift                             = xerrors.New("宣言と実態がずれています")
 	errNoToken                           = xerrors.New("GITHUB_TOKEN がありません（gh auth login でログインするか、GITHUB_TOKEN を渡してください）")
@@ -73,7 +78,7 @@ var (
 func main() {
 	log.SetFlags(0)
 	client := &http.Client{Timeout: requestTimeout}
-	if err := run(os.Args[1:], os.Getwd, githubClient{base: defaultAPI, token: os.Getenv("GITHUB_TOKEN"), http: client}, os.Stdout); err != nil {
+	if err := run(os.Args[1:], os.Getwd, githubClient{base: defaultAPI, token: cmp.Or(os.Getenv("GITHUB_TOKEN"), os.Getenv("GH_TOKEN")), http: client}, os.Stdout); err != nil {
 		log.Fatalf("❌ %s: %v", toolName, err)
 	}
 }
@@ -93,12 +98,16 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 	def := fs.String("default", "", "デフォルトブランチ")
 	env := fs.String("env", "", "env の token")
 	name := fs.String("name", "", "delete-ruleset が消す ruleset の名前")
+	pr := fs.String("pr", "", "昇格の Pull Request の番号")
+	head := fs.String("head", "", "昇格の Pull Request の head の commit")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return errUsage
 	}
 	allowed := map[string]map[string]bool{
 		"apply": {}, "check": {}, "drift": {"repo": true}, "sync": {"repo": true, "only": true},
-		"source":        {"base": true, "base-sha": true, "head-sha": true, "default": true},
+		"source":       {"repo": true, "base": true, "base-sha": true, "head-sha": true, "default": true},
+		"merge-source": {"repo": true, "pr": true, "head": true}, "merged-reporters": {"repo": true, "pr": true, "head": true},
+		"contract":      {},
 		"deploy-branch": {"env": true},
 		"delete-labels": {"repo": true}, "create-labels": {"repo": true}, "enable-workflows": {"repo": true},
 		"create-deploy-branch": {"repo": true, "env": true}, "deploy-branch-exists": {"repo": true, "env": true},
@@ -112,6 +121,9 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 	})
 	if unused {
 		return errUsage
+	}
+	if args[0] == "contract" {
+		return writeContract(args[1:], out)
 	}
 	root, err := wd()
 	if err != nil {
@@ -145,7 +157,15 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 		if *base == "" {
 			return errUsage
 		}
-		return checkSource(root, sourceRequest{base: *base, baseSHA: *baseSHA, headSHA: *headSHA, def: *def}, realGit, out)
+		return checkSource(root, sourceRequest{base: *base, baseSHA: *baseSHA, headSHA: *headSHA, def: *def}, realGit, githubLineVerifier(c, *repo), out)
+	case "merge-source", "merged-reporters":
+		if *repo == "" {
+			return errNoRepo
+		}
+		if args[0] == "merge-source" {
+			return mergeSource(root, c, *repo, *pr, *head, realGit, out)
+		}
+		return mergedReporters(root, c, *repo, *pr, *head, realGit, out)
 	case "deploy-branch":
 		if *env == "" {
 			return errUsage
@@ -220,7 +240,7 @@ type declarations struct {
 
 // readDeclarations は宣言を読み、検証し、生成する区間を生成し直します。書き込みはしません。
 func readDeclarations(root string) (declarations, error) {
-	b, err := branchdecl.Read(filepath.Join(root, branchesFile))
+	b, err := readBranches(root)
 	if err != nil {
 		return declarations{}, err
 	}
@@ -520,4 +540,18 @@ func observe(ctx context.Context, root string, c githubClient, repo string) (des
 		return desired{}, live{}, diff{}, err
 	}
 	return want, got, computeDiff(want, got), nil
+}
+
+// writeContract は、[lineVerifyContract] の行を `repo-settings: contract <種類> <workflow> <値>` の形で out へ書きます。
+// 引数を取らない（flag が消費する `--` も拒む）。書き込みに失敗すれば誤りを返し、欠けた契約を成功として渡さない。
+func writeContract(rest []string, out io.Writer) error {
+	if len(rest) != 0 {
+		return errUsage
+	}
+	var b strings.Builder
+	for _, l := range lineVerifyContract() {
+		fmt.Fprintf(&b, "%s: contract %s\n", toolName, l)
+	}
+	_, err := io.WriteString(out, b.String())
+	return xerrors.Wrap(err, "contract の出力")
 }

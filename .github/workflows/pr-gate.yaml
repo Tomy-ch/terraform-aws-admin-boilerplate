@@ -1,6 +1,6 @@
 name: PR Gate
 
-# 線と env を持たないデプロイブランチへ入る Pull Request の検査を、1つの gate が判定する（ADR-0603 決定17・18・35・36。
+# 線へ入る Pull Request の検査を、1つの gate が判定する（ADR-0603 決定17・18・35・36。
 # 流れは .github/workflows/README.md の「Pull Request の gate」）。
 #
 # edited でも起動する。判定は base に依るので、base の付け替えで走り直す。title だけの編集を job の if: で飛ばすと

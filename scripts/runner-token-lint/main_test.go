@@ -24,13 +24,44 @@ COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$
 
 // goodLauncher は、runner.mk の GitHub 用の前置きと同じ形です（3行）。
 const goodLauncher = `RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
-	$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" $(2)'
+	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
+	if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
+	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
+	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
+	$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" $(2)'
 `
 
 const goodArgsLauncher = `RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
-	$(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
+	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
+	if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
+	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
+	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
+	$(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" "$$@"' $(1)
+`
+
+// plainRunScript と plainRunScriptHost は、runner.mk の token に触れない前置きと同じ形です。
+const plainRunScript = `RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
+	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); \
+	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
+	if id=$$( (go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
+	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
+	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
+	exec "$$d/$(1)" $(2)'
+`
+
+const plainRunScriptHost = `RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
+	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); \
+	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
+	if id=$$( (go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
+	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
+	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
+	exec "$$d/$(1)" $(2)'
 `
 
 // plainHost は、token に触れないホストの前置きです（4行）。
@@ -150,7 +181,7 @@ func Test_run(t *testing.T) {
 		t.Run("unset を消した前置きは、違反として位置つきで報告する", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			body := composePart + plainHost + strings.Replace(goodLauncher, "(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; ", "(", 1) + goodArgsLauncher
+			body := composePart + plainHost + strings.Replace(goodLauncher, "(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && ", "(", 1) + goodArgsLauncher
 
 			err := run([]string{"-runner", writeFile(t, "runner.mk", body), "-compose", writeFile(t, "c.yaml", goodCompose)}, &out)
 
@@ -168,7 +199,7 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errFindings)
 			assert.Contains(t, out.String(), "❌ runner-token-lint: 2 件")
-			assert.Contains(t, out.String(), ":15  LEAK は GitHub 用の前置きではないのに")
+			assert.Contains(t, out.String(), ":25  LEAK は GitHub 用の前置きではないのに")
 			assert.Contains(t, out.String(), ":9  services.go_tool_runner.environment の key GH_TOKEN が token の変数です")
 		})
 
@@ -269,7 +300,7 @@ func Test_judge(t *testing.T) {
 
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Message, "LEAK は GitHub 用の前置きではないのに")
-		assert.Equal(t, 15, got[0].Line)
+		assert.Equal(t, 25, got[0].Line)
 	})
 
 	t.Run("export で token の変数そのものを定義したら落とす", func(t *testing.T) {
@@ -330,8 +361,31 @@ func Test_judge(t *testing.T) {
 
 	// ビルドの環境から token を外すだけの前置きは token を渡さないので通す（RUN_SCRIPT_HOST_ARGS の形）。
 	hostArgs := "RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \\\n" +
-		"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o \"$$PWD/$(SCRIPT_BIN)/$(1)\" ./$(1)); \\\n" +
-		"\texec \"./$(SCRIPT_BIN)/$(1)\" \"$$@\"' $(1)\n"
+		"\td=$$(mktemp -d \"$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX\"); \\\n" +
+		"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o \"$$d/$(1)\" ./$(1)) || { rc=$$?; rmdir \"$$d\" || true; exit $$rc; }; \\\n" +
+		"\tif id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid \"$$d/$(1)\")) && id=$$(printf \"%s\" \"$$id\" | sed \"s|/|_|g\") && [ -n \"$$id\" ]; then t=\"$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id\"; \\\n" +
+		"\tif mkdir \"$$t\" 2>/dev/null; then if mv -f \"$$d/$(1)\" \"$$t/$(1)\"; then rmdir \"$$d\" || true; d=\"$$t\"; fi; \\\n" +
+		"\telif [ -x \"$$t/$(1)\" ]; then rm -rf \"$$d\" || true; touch \"$$t\" || true; d=\"$$t\"; fi; fi; \\\n" +
+		"\tfind \"$$PWD/$(SCRIPT_BIN)\" -maxdepth 1 -type d -name \".run.$(1).*\" ! -path \"$$d\" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \\\n" +
+		"\texec \"$$d/$(1)\" \"$$@\"' $(1)\n"
+
+	for _, name := range []string{"RUN_SCRIPT", "RUN_SCRIPT_HOST"} {
+		t.Run(name+" は token に触れないので通す", func(t *testing.T) {
+			t.Parallel()
+
+			body := map[string]string{"RUN_SCRIPT": plainRunScript, "RUN_SCRIPT_HOST": plainRunScriptHost}[name]
+			assert.Empty(t, judge("r.mk", readDefs(goodRunner+body)))
+		})
+
+		t.Run(name+" の道具の直前に token を代入したら落とす", func(t *testing.T) {
+			t.Parallel()
+
+			body := map[string]string{"RUN_SCRIPT": plainRunScript, "RUN_SCRIPT_HOST": plainRunScriptHost}[name]
+			got := judge("r.mk", readDefs(goodRunner+strings.Replace(body, `exec "$$d/$(1)"`, `GH_TOKEN="$$(gh auth token)" exec "$$d/$(1)"`, 1)))
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0].Message, name+" は GitHub 用の前置きではないのに")
+		})
+	}
 
 	t.Run("RUN_SCRIPT_HOST_ARGS が、決めた形でビルドの unset で token を外すだけなら通す", func(t *testing.T) {
 		t.Parallel()
@@ -760,34 +814,28 @@ func Test_checkGitHubLauncher(t *testing.T) {
 		want     string
 	}{
 		"起動の前に実行の跡を出す": {
-			from: "set -eu;", to: "set -eux;", want: notShape,
+			from: `set -eu;`, to: `set -eux;`, want: notShape,
 		},
 		"token の代入と起動の間に別のコマンドを挟む": {
-			from: `" exec "./`, to: `"; echo; exec "./`, want: notShape,
+			from: `}" exec "$$d/`, to: `}"; echo; exec "$$d/`, want: notShape,
 		},
 		"引数の番号を ARGS 版のものに取り違える": {
-			from: "$(or $(3),GITHUB_TOKEN)=\"$${$(or $(3),", to: "$(or $(2),GITHUB_TOKEN)=\"$${$(or $(2),", want: notShape,
+			from: `$(or $(3),GITHUB_TOKEN)="$${$(or $(3),`, to: `$(or $(2),GITHUB_TOKEN)="$${$(or $(2),`, want: notShape,
 		},
 		"ビルドが無い": {
-			from: "go -C scripts build", to: "true", want: "ちょうど1回ではありません（0 回）",
+			from: `go -C scripts build`, to: `true`, want: "ちょうど1回ではありません（0 回）",
 		},
 		"ビルドが2回": {
-			from: "set -eu;", to: "set -eu; go -C scripts build -o y ./y;", want: "ちょうど1回ではありません（2 回）",
+			from: `set -eu;`, to: `set -eu; go -C scripts build -o y ./y;`, want: "ちょうど1回ではありません（2 回）",
 		},
 		"ただ1つのビルドが subshell の外": {
-			from: `MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1));`, to: `MFLAGS; true); go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1);`, want: notShape,
+			from: `MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1))`, to: `MFLAGS && true); go -C scripts build -o "$$d/$(1)" ./$(1)`, want: notShape,
 		},
-		"unset が GITHUB_TOKEN を外さない": {
-			from: "unset GITHUB_TOKEN GH_TOKEN", to: "unset GH_TOKEN", want: notShape,
+		"unset が落ちてもビルドへ進む": {
+			from: `MFLAGS && go -C`, to: `MFLAGS; go -C`, want: notShape,
 		},
-		"unset が GH_TOKEN を外さない": {
-			from: "unset GITHUB_TOKEN GH_TOKEN ", to: "unset GITHUB_TOKEN ", want: notShape,
-		},
-		"unset が MAKEFLAGS を外さない": {
-			from: " MAKEFLAGS ", to: " ", want: notShape,
-		},
-		"unset が MFLAGS を外さない": {
-			from: " MFLAGS;", to: ";", want: notShape,
+		"ビルドの終了コードを捨てる": {
+			from: `exit $$rc;`, to: `exit 1;`, want: notShape,
 		},
 		"起動の直前に token の代入が無い": {
 			from: `$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec`, to: `exec`, want: notShape,
@@ -796,19 +844,70 @@ func Test_checkGitHubLauncher(t *testing.T) {
 			from: `$(or $(3),GITHUB_TOKEN)="$${`, to: `OTHER="$${`, want: notShape,
 		},
 		"起動する道具がビルドした道具と違う": {
-			from: `exec "./$(SCRIPT_BIN)/$(1)"`, to: `exec "./other"`, want: notShape,
+			from: `exec "$$d/$(1)"`, to: `exec "./other"`, want: notShape,
 		},
 		"起動する道具の名前に続きがある": {
-			from: `exec "./$(SCRIPT_BIN)/$(1)"`, to: `exec "./$(SCRIPT_BIN)/$(1)".old`, want: notShape,
+			from: `exec "$$d/$(1)"`, to: `exec "$$d/$(1)".old`, want: notShape,
 		},
 		"ビルドの出力先が起動する道具と違う": {
-			from: `-o "$$PWD/$(SCRIPT_BIN)/$(1)"`, to: `-o "$(SCRIPT_BIN)/$(1)"`, want: notShape,
+			from: `-o "$$d/$(1)"`, to: `-o "$(SCRIPT_BIN)/$(1)"`, want: notShape,
+		},
+		"共有の tmp/bin の道具を起動する": {
+			from: `exec "$$d/$(1)"`, to: `exec "./$(SCRIPT_BIN)/$(1)"`, want: notShape,
+		},
+		"置いた binary を書き換える": {
+			from: `if mkdir "$$t" 2>/dev/null; then`, to: `if mkdir -p "$$t" 2>/dev/null; then`, want: notShape,
+		},
+		"置く先が build ID で決まらない": {
+			from: `go tool buildid "$$d/$(1)"`, to: `date`, want: notShape,
+		},
+		"build ID が空でも置く": {
+			from: ` && [ -n "$$id" ]`, to: ``, want: notShape,
+		},
+		"古いディレクトリを接頭辞で絞らずに消す": {
+			from: `-name ".run.$(1).*"`, to: `-name ".run.*"`, want: notShape,
+		},
+		"経過時間で絞らずに消す": {
+			from: ` -mmin +60`, to: ``, want: notShape,
+		},
+		"起動するディレクトリも消す": {
+			from: ` ! -path "$$d"`, to: ``, want: notShape,
+		},
+		"使ったディレクトリを新しくしない": {
+			from: `touch "$$t" || true; `, to: ``, want: notShape,
+		},
+		"touch の失敗で起動を止める": {
+			from: `touch "$$t" || true; `, to: `touch "$$t"; `, want: notShape,
 		},
 		"build の前に token を export する": {
-			from: "set -eu;", to: `set -eu; export GITHUB_TOKEN="$$(gh auth token)";`, want: notShape,
+			from: `set -eu;`, to: `set -eu; export GITHUB_TOKEN="$$(gh auth token)";`, want: notShape,
 		},
-		"起動の後に token を渡す": {
-			from: `exec "./$(SCRIPT_BIN)/$(1)" $(2)`, to: `exec "./$(SCRIPT_BIN)/$(1)" $(2) GH_TOKEN`, want: notShape,
+		"起動の後に引数を足す": {
+			from: `exec "$$d/$(1)" $(2)`, to: `exec "$$d/$(1)" $(2) "$$GH_TOKEN"`, want: notShape,
+		},
+		"ビルドの unset が GITHUB_TOKEN を外さない": {
+			from: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build`, to: `unset GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build`, want: notShape,
+		},
+		"ビルドの unset が GH_TOKEN を外さない": {
+			from: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build`, to: `unset GITHUB_TOKEN MAKEFLAGS MFLAGS && go -C scripts build`, want: notShape,
+		},
+		"ビルドの unset が MAKEFLAGS を外さない": {
+			from: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build`, to: `unset GITHUB_TOKEN GH_TOKEN MFLAGS && go -C scripts build`, want: notShape,
+		},
+		"ビルドの unset が MFLAGS を外さない": {
+			from: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build`, to: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS && go -C scripts build`, want: notShape,
+		},
+		"build ID の読み取りの unset が GITHUB_TOKEN を外さない": {
+			from: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid`, to: `unset GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid`, want: notShape,
+		},
+		"build ID の読み取りの unset が GH_TOKEN を外さない": {
+			from: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid`, to: `unset GITHUB_TOKEN MAKEFLAGS MFLAGS && go tool buildid`, want: notShape,
+		},
+		"build ID の読み取りの unset が MAKEFLAGS を外さない": {
+			from: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid`, to: `unset GITHUB_TOKEN GH_TOKEN MFLAGS && go tool buildid`, want: notShape,
+		},
+		"build ID の読み取りの unset が MFLAGS を外さない": {
+			from: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid`, to: `unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS && go tool buildid`, want: notShape,
 		},
 	}
 
@@ -1396,6 +1495,13 @@ func Test_runCanary(t *testing.T) {
 	want := map[string]string{
 		"unset が無い":                         "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
 		"build の前に token を export する":       "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"ビルドを tmp/bin へ直に書く":                "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"共有の tmp/bin の道具を起動する":              "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"古い一時ディレクトリを接頭辞で絞らずに消す":             "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"経過時間で絞らずに消す":                       "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"起動するディレクトリも消す":                     "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"置いた binary を書き換える":                 "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"ARGS 版のビルドを tmp/bin へ直に書く":         "RUN_SCRIPT_HOST_GITHUB_ARGS: ビルドと起動が決定4 の形ではありません",
 		"GitHub 用の前置きが無い":                   "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません",
 		"ほかの前置きが token を渡す":                 "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
 		"ツールランナーの前置きが token を直に渡す":          "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
