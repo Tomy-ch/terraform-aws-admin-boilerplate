@@ -334,7 +334,7 @@ func Test_externals(t *testing.T) {
 		})
 	}
 
-	t.Run("本物の lock-check の登録は、起動の行の全体で照らす", func(t *testing.T) {
+	t.Run("本物の lock-check の登録は、本物の展開の末尾の道具と引数を照らす", func(t *testing.T) {
 		t.Parallel()
 		i := slices.IndexFunc(externals, func(e external) bool { return e.check == "versions-check" })
 		require.GreaterOrEqual(t, i, 0)
@@ -344,19 +344,35 @@ func Test_externals(t *testing.T) {
 		}
 		require.Equal(t, []string{"py-lock-check", "node-tools-lock-check"}, targets)
 		for _, d := range externals[i].dryRuns {
+			require.NotEmpty(t, d.tail, d.target)
+			require.Contains(t, d.tail, " lock-check ", d.target)
+			lines, err := makeDryRun(repo, d.target)
+			require.NoError(t, err)
+			require.Len(t, lines, 1, d.target)
+			expanded := lines[0]
 			e := external{check: "versions-check", dryRuns: []dryRun{d}}
-			ok := writeRepo(t, map[string]string{"Makefile": d.target + ":\n\t@" + strings.ReplaceAll(d.line, "$", "$$") + "\n"})
-			got, err := premiseFindings(ok, e)
-			require.NoError(t, err)
-			assert.Empty(t, got, d.target)
+			check := func(line string) []lintreport.Finding {
+				r := writeRepo(t, map[string]string{"Makefile": d.target + ":\n\t@" + strings.ReplaceAll(line, "$", "$$") + "\n"})
+				got, err := premiseFindings(r, e)
+				require.NoError(t, err)
+				return got
+			}
+			assert.Empty(t, check(expanded), "本物の展開: %s", d.target)
+			assert.Empty(t, check("echo other-prefix; "+expanded), "前置きの変化は照らさない: %s", d.target)
 
-			// 末尾の exec を保ったまま、前半で別のディレクトリへ移る。
-			moved := strings.Replace(d.line, "set -eu;", "set -eu; cd elsewhere;", 1)
-			require.NotEqual(t, d.line, moved, d.target)
-			bad := writeRepo(t, map[string]string{"Makefile": d.target + ":\n\t@" + strings.ReplaceAll(moved, "$", "$$") + "\n"})
-			got, err = premiseFindings(bad, e)
-			require.NoError(t, err)
-			require.Len(t, got, 1, d.target)
+			// 変異: 引数を1つずつ書き換える・足す・道具の名前を変えると落ちる。
+			_, args, _ := strings.Cut(d.tail, " lock-check ")
+			for _, mutant := range []string{
+				strings.Replace(expanded, " lock-check "+args, " lock-check "+strings.Replace(args, "/", "/x", 1), 1),
+				strings.Replace(expanded, " lock-check "+args, " lock-check -extra "+args, 1),
+				strings.TrimSuffix(expanded, "'") + " -extra'",
+				strings.Replace(expanded, "-tools\" lock-check", "-other\" lock-check", 1),
+			} {
+				require.NotEqual(t, expanded, mutant, d.target)
+				got := check(mutant)
+				require.Len(t, got, 1, "%s: %s", d.target, mutant)
+				assert.Contains(t, got[0].Message, "make -n "+d.target+" の展開が `…"+d.tail+"` で終わる1行ではありません")
+			}
 		}
 	})
 
@@ -487,6 +503,37 @@ func Test_makeDryRun(t *testing.T) {
 	}
 }
 
+func Test_expansionMatches(t *testing.T) {
+	t.Parallel()
+
+	whole := dryRun{target: "t", line: "a b"}
+	tail := dryRun{target: "t", tail: `tools" lock-check -in x'`}
+	for name, c := range map[string]struct {
+		line string
+		d    dryRun
+		want bool
+	}{
+		"line は字面が一致すれば当たる":         {"a b", whole, true},
+		"line は字面が違えば外れる":           {"a b c", whole, false},
+		"tail は前置きが違っても末尾が一致すれば当たる": {`sh -c 'd=$(mktemp -d); exec "$d/tools" lock-check -in x'`, tail, true},
+		"tail は引数が違えば外れる":           {`sh -c 'exec "./tools" lock-check -in y'`, tail, false},
+		"tail の後ろに引数を足せば外れる":        {`sh -c 'exec "./tools" lock-check -in x -extra'`, tail, false},
+		"tail を2度含めば外れる":            {`sh -c 'echo tools" lock-check -in x'; exec "./tools" lock-check -in x'`, tail, false},
+		"tail は道具の名前が違えば外れる":        {`sh -c 'exec "./other" lock-check -in x'`, tail, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, expansionMatches(c.line, c.d))
+		})
+	}
+}
+
+func Test_dryRun_want(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "`a b` の", dryRun{line: "a b"}.want())
+	assert.Equal(t, "`…x'` で終わる", dryRun{line: "ignored", tail: "x'"}.want())
+}
+
 func Test_premiseFindings(t *testing.T) {
 	t.Parallel()
 
@@ -523,6 +570,28 @@ func Test_premiseFindings(t *testing.T) {
 		assert.Contains(t, got[0].Message, "make -n trivy-fs TRIVY_FORMAT=json の展開が `trivy fs b json .`")
 		assert.Contains(t, got[1].Message, "make -n py-lock-check の展開が")
 		assert.Equal(t, ".github/workflows/comment.yaml", got[2].File, "name とコメントの字面は起動ではない")
+	})
+
+	t.Run("末尾を照らす展開は、前置きが変わっても通し、道具の引数がずれれば落とす", func(t *testing.T) {
+		t.Parallel()
+		d := []dryRun{{target: "py-lock-check", tail: `python-tools" lock-check -in x`}}
+		for recipe, ok := range map[string]bool{
+			`cd x; exec "./tmp/bin/python-tools" lock-check -in x`:         true,
+			`d=$$(mktemp -d); exec "$$d/python-tools" lock-check -in x`:    true,
+			`cd x; exec "./tmp/bin/python-tools" lock-check -in y`:         false,
+			`cd x; exec "./tmp/bin/python-tools" lock-check -in x -more z`: false,
+			`cd x; exec "./tmp/bin/node-tools" lock-check -in x`:           false,
+		} {
+			r := writeRepo(t, map[string]string{"Makefile": "py-lock-check:\n\t@" + recipe + "\n"})
+			got, err := premiseFindings(r, external{check: "c", dryRuns: d})
+			require.NoError(t, err)
+			if ok {
+				assert.Empty(t, got, recipe)
+				continue
+			}
+			require.Len(t, got, 1, recipe)
+			assert.Contains(t, got[0].Message, "make -n py-lock-check の展開が `…python-tools\" lock-check -in x` で終わる1行ではありません", recipe)
+		}
 	})
 
 	t.Run("展開が2行なら落とす", func(t *testing.T) {

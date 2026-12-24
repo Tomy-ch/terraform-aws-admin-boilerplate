@@ -48,11 +48,29 @@ var (
 )
 
 // dryRun は、入力の定義が前提とする make の target の展開です。`make -n -s <target> RUNNER_MODE=host` が1行だけを出し、
-// その行が line と一致すること。展開は make 自身が行うので、変数の上書き・target ごとの代入・
-// コメントの継続も make の読み方のまま反映される。
+// その行が line と一致すること。tail を持つものは、行が tail で終わり、tail を1度だけ含むこと —— 道具を build して
+// 起動する前置きの字面は runner-token-lint が持つので、どの入力を読むかを決める末尾の道具と引数だけを照らす。展開は make
+// 自身が行うので、変数の上書き・target ごとの代入・コメントの継続も make の読み方のまま反映される。
 type dryRun struct {
 	target string
 	line   string
+	tail   string
+}
+
+// expansionMatches は、make の展開の1行 l が d の前提のとおりかを返します。
+func expansionMatches(l string, d dryRun) bool {
+	if d.tail != "" {
+		return strings.HasSuffix(l, d.tail) && strings.Count(l, d.tail) == 1
+	}
+	return l == d.line
+}
+
+// want は、d の前提の字面を、違反の文に出す形で返します。
+func (d dryRun) want() string {
+	if d.tail != "" {
+		return "`…" + d.tail + "` で終わる"
+	}
+	return "`" + d.line + "` の"
 }
 
 // runLine は、入力の定義が前提とする、workflow の step の run の中の make の起動です。前後の空白を除いた1行が text と
@@ -209,8 +227,8 @@ var externals = []external{
 		runLines: []runLine{{".github/workflows/versions-check.yaml",
 			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log"}},
 		dryRuns: []dryRun{
-			{target: targetPyLock, line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.run.python-tools.tmp.XXXXXX"); (go -C scripts build -o "$d/python-tools" ./python-tools) || { rc=$?; rmdir "$d" || true; exit $rc; }; if id=$( (go tool buildid "$d/python-tools")) && id=$(printf "%s" "$id" | sed "s|/|_|g") && [ -n "$id" ]; then t="$PWD/tmp/bin/.run.python-tools.$id"; if mkdir "$t" 2>/dev/null; then if mv -f "$d/python-tools" "$t/python-tools"; then rmdir "$d" || true; d="$t"; fi; elif [ -x "$t/python-tools" ]; then rm -rf "$d" || true; touch "$t" || true; d="$t"; fi; fi; find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.python-tools.*" ! -path "$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; exec "$d/python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`},
-			{target: targetNodeLock, line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.run.node-tools.tmp.XXXXXX"); (go -C scripts build -o "$d/node-tools" ./node-tools) || { rc=$?; rmdir "$d" || true; exit $rc; }; if id=$( (go tool buildid "$d/node-tools")) && id=$(printf "%s" "$id" | sed "s|/|_|g") && [ -n "$id" ]; then t="$PWD/tmp/bin/.run.node-tools.$id"; if mkdir "$t" 2>/dev/null; then if mv -f "$d/node-tools" "$t/node-tools"; then rmdir "$d" || true; d="$t"; fi; elif [ -x "$t/node-tools" ]; then rm -rf "$d" || true; touch "$t" || true; d="$t"; fi; fi; find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.node-tools.*" ! -path "$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; exec "$d/node-tools" lock-check -dir docker/tools/node'`},
+			{target: targetPyLock, tail: `python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`},
+			{target: targetNodeLock, tail: `node-tools" lock-check -dir docker/tools/node'`},
 		},
 		inputs: versionsCandidates,
 	},
@@ -396,8 +414,8 @@ func premiseFindings(repo string, e external) ([]lintreport.Finding, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(lines) != 1 || lines[0] != d.line {
-			finding("Makefile", fmt.Sprintf("make -n %s の展開が `%s` の1行ではありません（%s）", d.target, d.line, strings.Join(lines, " / ")))
+		if len(lines) != 1 || !expansionMatches(lines[0], d) {
+			finding("Makefile", fmt.Sprintf("make -n %s の展開が %s1行ではありません（%s）", d.target, d.want(), strings.Join(lines, " / ")))
 		}
 	}
 	want := map[string][]string{}
