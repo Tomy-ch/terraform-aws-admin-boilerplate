@@ -1,12 +1,14 @@
-// Package main は、boilerplate のサンプルを派生リポジトリから取り除くツール。
+// Package main は、boilerplate のサンプルと費用の掛かる道具を、区分ごとに派生リポジトリから取り除くツール。
 //
 //	check            印の形と manifest と、取り除いた後の木の検査の paths と、取り除いたものの名前が残らないことを確かめる（書き換えなし・CI 用）
-//	apply [--dry-run] 印の区間を取り除き、manifest のパスを消し、使われなくなった pin を外す
+//	apply [--class=sample|licensed] [--only=a,b] [--dry-run]
+//	                 選んだ区分の印の区間を取り除き、manifest のパスを消し、使われなくなった pin を外す
 //	paths-apply      取り除いた後の木で線の検証の検査を走らせる検査の paths を、manifest と印から導いて書く
 //
-// サンプルとは、派生リポジトリが自分の構成に差し替えるか、外部の契約を要するために外して
-// よいものを指す。ファイルごと消すものは manifest が、ファイルの一部だけを消すものは
-// `sample:` の印が持つ。印の形は lib/markers が持つ。
+// 取り除くものは区分に分かれる。サンプルは派生リポジトリが自分の構成に差し替えるもの、licensed は private の
+// リポジトリで費用が掛かる道具で、派生リポジトリは区分ごとに取り除くかを決める。ファイルごと消すものは manifest が、
+// ファイルの一部だけを消すものは印が持つ。印の名前空間は、サンプルが `sample:`、licensed が domain の名前、取り除く
+// 道具そのものが `remover:` である。印の形は lib/markers が持つ。
 //
 // apply は書く前にすべてを決める。印の解釈に失敗したら、作業ツリーへ何も書かない。
 package main
@@ -15,8 +17,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -36,50 +40,63 @@ import (
 )
 
 const (
-	namespace = "sample"
 	// pinFile は、GitHub Actions の pin の SSOT。
 	pinFile    = ".github/actions-pin.toml"
 	gitTimeout = 60 * time.Second
 )
 
-// domain は、まとめて取り除くサンプルの単位。
+// domain は、まとめて取り除く単位。
 type domain struct {
 	name string
+	// class は区分（classSample・classLicensed・classRemover）。書かなければサンプル。
+	class string
 	// paths は、ファイルまたはディレクトリごと消すもの。リポジトリのルートからの相対パス。
 	paths []string
-	// actions は、このサンプルが持ち込んだ pin の action の名前。消したあとどこからも参照されなければ、
+	// actions は、この domain が持ち込んだ pin の action の名前。消したあとどこからも参照されなければ、
 	// その action の pin をすべて外す。
 	actions []string
-	// checks は、このサンプルが gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。usecase ごとの必須の検査の
+	// checks は、この domain が gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。usecase ごとの必須の検査の
 	// 宣言（release-checks.json）に在れば、そこからも外す。
 	checks []string
-	// jsonKeys は、このサンプルが JSON の宣言へ持ち込んだ object のキー。取り除くと、そのキーの項を外す。
+	// jsonKeys は、この domain が JSON の宣言へ持ち込んだ object のキー。取り除くと、そのキーの項を外す。
 	jsonKeys []jsonKey
 	// leftovers は、取り除いた後の木で、取り除いたものの名前が残ってよいファイルと、その理由。
 	leftovers []leftover
 }
 
-// manifest の最後の domain は、このツール自身を消す。
 // translationSuffix は、正本の隣に置く日本語の訳の接尾辞です（ADR-0701 決定7）。
 const translationSuffix = ".ja.md"
 
+// makefilesReadme は、make の入口の表の生成物のパス。
+const makefilesReadme = ".makefiles/README.md"
+
+// makefilesReadmeLeftover は、make の入口の表の生成物を許す理由。印を持てず、取り除く道具が残る木では、その入口の行が
+// licensed の domain の名前を持つ。
+const makefilesReadmeLeftover = "make の入口の表の生成物で、取り除いた後に makefiles-readme が残った宣言から作り直す"
+
+// manifest の classRemover の domain は、このツール自身を消す。
 var manifest = []domain{
 	{
 		name:    "sonarcloud",
+		class:   classLicensed,
 		paths:   []string{".github/workflows/sonarcloud.yaml", "sonar-project.properties", "scripts/sonar-findings", ".makefiles/github/sonarcloud.mk"},
 		actions: []string{"SonarSource/sonarqube-scan-action"},
 		checks:  []string{"sonarcloud"},
 		leftovers: []leftover{
+			{makefilesReadme, makefilesReadmeLeftover},
 			{"scripts/release-checks-lint/main_test.go", "検査の名前の例として使う合成の宣言の文字列で、実在の検査や設定を名指さない"},
 			{".trufflehog-exclude-paths-history.txt", "全履歴の走査の抑止の理由で、trufflehog の検出器の名前と、履歴の commit に残る文字列を名指す"},
 		},
 	},
 	{
-		name:    "dependency-review",
-		paths:   []string{".github/workflows/dependency-review.yaml"},
-		actions: []string{"actions/dependency-review-action"},
+		// GitHub Code Security が要るもの。private では CodeQL・SARIF の送信・Dependency Review が使えない。
+		name:    "github-code-security",
+		class:   classLicensed,
+		paths:   []string{".github/workflows/codeql.yaml", ".github/codeql", ".github/workflows/dependency-review.yaml"},
+		actions: []string{"github/codeql-action", "actions/dependency-review-action"},
 		checks:  []string{"dependency-review"},
 		leftovers: []leftover{
+			{makefilesReadme, makefilesReadmeLeftover},
 			{".github/release/**", "過去のリリースノートで、派生リポジトリでは repo-setup の prune-release-notes が v0.0.0.md のほかを消す"},
 			{".codex/skills/dep-vuln-upgrade/SKILL.md", "保護されたエージェントの設定の description で、印を置けない（YAML の折り返しの値の中）"},
 		},
@@ -99,7 +116,8 @@ var manifest = []domain{
 		},
 	},
 	{
-		name: "sample-remove",
+		name:  "sample-remove",
+		class: classRemover,
 		paths: []string{
 			"scripts/sample-remove",
 			"scripts/lib/markers",
@@ -114,21 +132,21 @@ var manifest = []domain{
 		},
 		checks: []string{"sample-remove-check", "sample-remove-tree", "removed-tree-verify"},
 		leftovers: []leftover{
-			{".makefiles/README.md", "make の入口の表の生成物で、取り除いた後に makefiles-readme が残った宣言から作り直す"},
+			{makefilesReadme, makefilesReadmeLeftover},
 		},
 	},
 }
 
 var (
-	errUsage   = xerrors.New("❌ usage: sample-remove <check|paths-apply|apply [--dry-run]>")
+	errUsage   = xerrors.New("❌ usage: sample-remove <check|paths-apply|apply [--class=sample|licensed] [--only=a,b] [--dry-run]>")
 	errNoFiles = xerrors.New("❌ git ls-files が1件も返しませんでした")
 	// errNoTargets は、印が1つも無いことを表す。manifest のパスだけでは、印の解釈が壊れて何も拾わなく
 	// なった状態と区別できない。
-	errNoTargets       = xerrors.New("❌ sample: の印が1つも見つかりません")
+	errNoTargets       = xerrors.New("❌ 取り除く区分の印が1つも見つかりません")
 	errMissingPath     = xerrors.New("❌ manifest のパスがありません")
 	errMissingPin      = xerrors.New("❌ manifest の action の pin が " + pinFile + " にありません")
 	errVersionedAction = xerrors.New("❌ manifest の action に版を書いています（版は " + pinFile + " が持ちます）")
-	errBadMarker       = xerrors.New("❌ sample: の印を解釈できません")
+	errBadMarker       = xerrors.New("❌ 印を解釈できません")
 	errMissingCheck    = xerrors.New("❌ manifest の検査が " + checksdecl.File + " にありません")
 	errRead            = xerrors.New("❌ ファイルを読めません")
 	// errStillListed は、書き直した宣言に外したはずの検査が残ること。読み手はキーを大文字小文字を問わず欄へ当てるが、
@@ -172,9 +190,14 @@ func gitLsFiles(root string) ([]string, error) {
 	}
 	var files []string
 	for _, f := range bytes.Split(out, []byte{0}) {
-		if len(f) > 0 {
-			files = append(files, string(f))
+		if len(f) == 0 {
+			continue
 		}
+		// 取り除いた直後（index へ足す前）の木では、消したファイルも index に残る。
+		if _, err := os.Lstat(filepath.Join(root, string(f))); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		files = append(files, string(f))
 	}
 	return files, nil
 }
@@ -185,28 +208,13 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 	}
 	switch {
 	case args[0] == "check" && len(args) == 1:
-		p, err := build(root, ds, list)
-		if err != nil {
-			return err
-		}
-		if err := checkTree(root); err != nil {
-			return err
-		}
-		files, err := list(root)
-		if err != nil {
-			return err
-		}
-		if err := checkLeftovers(root, ds, files, p); err != nil {
-			return err
-		}
-		if err := checkDerivedPaths(root, p); err != nil {
-			return err
-		}
-		fmt.Fprintf(w, "✅ sample-remove check: 印 %d 個（%d ファイル）、manifest のパス %d 件、pin の action %d 件を確認しました\n",
-			p.markerCount, len(p.markedFiles), len(p.deletes), countActions(ds))
-		return nil
+		return runCheck(root, ds, list, w)
 	case args[0] == "paths-apply" && len(args) == 1:
-		p, err := build(root, ds, list)
+		rest, err := remaining(root, ds, list)
+		if err != nil {
+			return err
+		}
+		p, err := build(root, rest, list)
 		if err != nil {
 			return err
 		}
@@ -215,13 +223,27 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 		}
 		fmt.Fprintf(w, "✅ sample-remove paths-apply: %s の %s の paths を書きました\n", checksdecl.File, removedtree.Check)
 		return nil
-	case args[0] == "apply" && len(args) == 1, args[0] == "apply" && len(args) == 2 && args[1] == "--dry-run":
-		p, err := build(root, ds, list)
+	case args[0] == "apply":
+		a, err := parseApplyArgs(args[1:], ds)
 		if err != nil {
 			return err
 		}
+		rest, err := remaining(root, ds, list)
+		if err != nil {
+			return err
+		}
+		sel := selection(rest, a)
+		if len(sel) == 0 {
+			fmt.Fprintln(w, "取り除くものはありません（選んだ区分は取り除き済みです）")
+			return nil
+		}
+		p, err := buildKeeping(root, sel, list, removerPaths(rest, sel), nsWithout(namespaces(rest), namespaces(sel)))
+		if err != nil {
+			return err
+		}
+		reportSelection(w, sel)
 		report(w, p)
-		if len(args) == 2 {
+		if a.dryRun {
 			fmt.Fprintln(w, "（--dry-run のため何も書き換えていません）")
 			return nil
 		}
@@ -229,6 +251,65 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 	default:
 		return errUsage
 	}
+}
+
+// remaining は、追跡されているファイルを一覧し、まだ取り除かれていない domain を返します。
+func remaining(root string, ds []domain, list func(string) ([]string, error)) ([]domain, error) {
+	files, err := list(root)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, errNoFiles
+	}
+	return present(root, ds, files)
+}
+
+// runCheck は、残っている domain をすべて取り除く木で印・manifest・取り除いた後の木の検査の paths を確かめ、
+// [scenarios] の取り除き方ごとに名前の残りを照らします。何も書き換えない。
+func runCheck(root string, ds []domain, list func(string) ([]string, error), w io.Writer) error {
+	rest, err := remaining(root, ds, list)
+	if err != nil {
+		return err
+	}
+	p, err := build(root, rest, list)
+	if err != nil {
+		return err
+	}
+	if err := checkTree(root); err != nil {
+		return err
+	}
+	files, err := list(root)
+	if err != nil {
+		return err
+	}
+	for _, sc := range scenarios(rest) {
+		sp := p
+		if len(sc.removed) != len(rest) {
+			others := nsWithout(namespaces(rest), namespaces(sc.removed))
+			if sp, err = buildKeeping(root, sc.removed, list, nil, others); err != nil {
+				return xerrors.Wrapf(err, "%s を取り除く木", sc.label)
+			}
+		}
+		if err := checkLeftovers(root, sc.terms, files, sp); err != nil {
+			return xerrors.Wrapf(err, "%s を取り除く木", sc.label)
+		}
+	}
+	if err := checkDerivedPaths(root, p); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "✅ sample-remove check: 印 %d 個（%d ファイル）、manifest のパス %d 件、pin の action %d 件を確認しました\n",
+		p.markerCount, len(p.markedFiles), len(p.deletes), countActions(rest))
+	return nil
+}
+
+// reportSelection は、取り除く domain と区分を書きます。
+func reportSelection(w io.Writer, sel []domain) {
+	names := make([]string, 0, len(sel))
+	for _, d := range sel {
+		names = append(names, d.name+"（"+d.classOf()+"）")
+	}
+	fmt.Fprintf(w, "取り除く domain: %s\n", strings.Join(names, "、"))
 }
 
 func countActions(ds []domain) int {
@@ -241,10 +322,32 @@ func countActions(ds []domain) int {
 
 // build は、manifest と追跡されているファイルから plan を作ります。何も書き換えません。
 func build(root string, ds []domain, list func(string) ([]string, error)) (plan, error) {
+	return buildKeeping(root, ds, list, nil, nil)
+}
+
+// removerPaths は、取り除く道具が残る（sel が取り除く道具の domain を含まない）とき、その消すパスを返します。
+func removerPaths(rest, sel []domain) []string {
+	if slices.ContainsFunc(sel, func(d domain) bool { return d.classOf() == classRemover }) {
+		return nil
+	}
+	var out []string
+	for _, d := range rest {
+		if d.classOf() == classRemover {
+			out = append(out, d.paths...)
+		}
+	}
+	return out
+}
+
+// buildKeeping は、build と同じだが、keep の下（残る取り除く道具のパス）の印を解釈しない。道具のテストは、解釈できない印を
+// 例として持つ。書き換えたファイルは、残る名前空間 others の印もまだ解釈できることを確かめる —— 名前空間をまたいで交差する
+// 区間（sample:begin、sonarcloud:begin、sample:end、sonarcloud:end）は、片方を取り除くと他方の印を壊す。
+func buildKeeping(root string, ds []domain, list func(string) ([]string, error), keep, others []string) (plan, error) {
 	p := plan{writes: map[string]string{}}
 	for _, d := range ds {
 		for _, path := range d.paths {
-			if _, err := os.Stat(filepath.Join(root, path)); err != nil {
+			// リンク先をたどらない。先の無いリンクも消すパスである（present と同じ）。
+			if _, err := os.Lstat(filepath.Join(root, path)); err != nil {
 				return plan{}, xerrors.Wrapf(errMissingPath, "%s（%s）", path, d.name)
 			}
 			p.deletes = append(p.deletes, path)
@@ -264,28 +367,28 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 	if len(files) == 0 {
 		return plan{}, errNoFiles
 	}
-	m := markers.New(namespace)
+	nss := namespaces(ds)
 	for _, f := range files {
-		if under(f, p.deletes) {
+		if under(f, p.deletes) || under(f, keep) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
 		if err != nil {
 			return plan{}, readErr(f, err)
 		}
-		content := string(b)
-		n, err := m.Count(content)
+		content, n, err := stripAll(string(b), nss)
 		if err != nil {
 			return plan{}, xerrors.Join(errBadMarker, xerrors.Wrap(err, f))
 		}
 		if n == 0 {
 			continue
 		}
-		stripped, err := m.Strip(content)
-		if err != nil {
-			return plan{}, xerrors.Join(errBadMarker, xerrors.Wrap(err, f))
+		for _, ns := range others {
+			if _, err := markers.New(ns).Strip(content); err != nil {
+				return plan{}, xerrors.Join(errBadMarker, xerrors.Wrapf(err, "%s（%s の印を取り除いた後の %s の印）", f, strings.Join(nss, "・"), ns))
+			}
 		}
-		p.writes[f] = stripped
+		p.writes[f] = content
 		p.markerCount += n
 		p.markedFiles = append(p.markedFiles, f)
 	}
@@ -305,6 +408,27 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 		return plan{}, err
 	}
 	return p, nil
+}
+
+// stripAll は、content から nss の名前空間の印の区間を順に取り除き、取り除いた内容と印の数を返します。名前空間の
+// 違う区間は入れ子にしてよく、外側を先に取り除いても内側を先に取り除いても同じ内容になる。
+func stripAll(content string, nss []string) (string, int, error) {
+	total := 0
+	for _, ns := range nss {
+		m := markers.New(ns)
+		n, err := m.Count(content)
+		if err != nil {
+			return "", 0, err
+		}
+		if n == 0 {
+			continue
+		}
+		if content, err = m.Strip(content); err != nil {
+			return "", 0, err
+		}
+		total += n
+	}
+	return content, total, nil
 }
 
 // prunePins は、manifest の action のうち、取り除いたあとどの workflow / action からも参照されない

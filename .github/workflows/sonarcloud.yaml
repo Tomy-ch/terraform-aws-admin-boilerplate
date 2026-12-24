@@ -551,7 +551,7 @@ jobs:
           if [ "${CONFIGURED-}" != "true" ]; then
             echo "status=not-run" >> "$GITHUB_OUTPUT"
             echo "title=## ⚠️ SonarCloud: NOT RUN (SONAR_TOKEN is not set)" >> "$GITHUB_OUTPUT"
-            echo "Set the SONAR_TOKEN secret to report, or remove the scan with make setup-remove-samples." > "$out"
+            echo "Set the SONAR_TOKEN secret to report, or remove the scan with make setup-remove-licensed ONLY=sonarcloud." > "$out"
             exit 0
           fi
           if [ "${SCAN_RESULT-}" != "success" ]; then

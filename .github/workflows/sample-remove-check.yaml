@@ -1,7 +1,8 @@
 name: Sample Remove Check
 
-# サンプルの印と manifest が壊れていないことと、実際に取り除いた後もリポジトリの検査が通ることを
-# 確かめる。印は取り除くときに初めて解釈されるので、壊れた印は派生リポジトリで初めて表に出る。
+# 取り除く区分（サンプルと費用の掛かる道具）の印と manifest が壊れていないことと、実際に取り除いた後もリポジトリの
+# 検査が通ることを確かめる。印は取り除くときに初めて解釈されるので、壊れた印は派生リポジトリで初めて表に出る。
+# 両方の区分を取り除いた木のほか、一方の区分だけを取り除いた木も partial-removal が確かめる。
 # 取り除いた後の木の terraform validate・terraform test・Policy は sample-remove-tree.yaml が持ち、gate は Pull Request の木の
 # terraform-gates と同じ入力で選ぶ。その入力の外の変更は、取り除いた後の木での結果も変えないためである。印の在りかでは
 # 選ばない（選び方の漏れが、そのまま検査の漏れになるため）。TFLint・静的な Conftest の検査・インフラ内コードの検出と
@@ -143,26 +144,231 @@ jobs:
         run: make sample-remove-check RUNNER_MODE=host
 
       # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
-      - name: Remove the samples
+      - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples RUNNER_MODE=host
+          make setup-remove-all RUNNER_MODE=host
           git add -A
 
       # Looser than the engine on purpose, so a marker it failed to recognise still shows up here.
       # git grep exits 1 for no match and 2 or more for its own failure.
-      - name: No sample marker remains
+      - name: No removal marker remains
         shell: bash
         run: |
           rc=0
-          git grep -n -i -E 'sample[[:space:]]*:[a-z]' || rc=$?
+          git grep -n -i -E '(sample|remover|sonarcloud|github-code-security)[[:space:]]*:[a-z]' || rc=$?
           case "$rc" in
-            0) echo "sample: markers remain after the removal"; exit 1 ;;
+            0) echo "removal markers remain after the removal"; exit 1 ;;
             1) ;;
             *) echo "git grep failed with exit code $rc"; exit 1 ;;
           esac
 
       - name: Terraform formatting still passes after the removal
         run: make tf-fmt-check RUNNER_MODE=host
+
+  # 一方の区分だけを取り除いた木。取り除く道具が残る木で、道具の検査と、取り除きが書き換える宣言と生成物の検査が通ること、
+  # DRY_RUN が何も書かないこと、2回目が何も変えないことを確かめる。両方を取り除いた木は上の job と sample-remove-tree.yaml・
+  # removed-tree-verify.yaml が持つ。取り除くたびに git add -A で index だけを合わせ、git ls-files で数える検査に、
+  # 取り除いた後に commit した木と同じものを見せる。
+  partial-removal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            nodejs.org
+            registry.npmjs.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            awscli.amazonaws.com
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+              exit 0
+            fi
+          done
+          echo "::warning::the agent download source did not respond; retrying anyway"
+          exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            nodejs.org
+            registry.npmjs.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            awscli.amazonaws.com
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup mise and required tools
+        uses: ./.github/actions/setup-mise
+        with:
+          tools: go node aqua:pnpm/pnpm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: A dry run writes nothing
+        shell: bash
+        run: |
+          for p in usecases/security-tooling/securityhub-standards.tf .github/workflows/sonarcloud.yaml .github/workflows/codeql.yaml scripts/sample-remove; do test -e "$p" || { echo "$p is missing"; exit 1; }; done
+          make setup-remove-samples DRY_RUN=1 RUNNER_MODE=host
+          make setup-remove-licensed DRY_RUN=1 RUNNER_MODE=host
+          make setup-remove-all DRY_RUN=1 RUNNER_MODE=host
+          changed=$(git status --porcelain)
+          if [ -n "$changed" ]; then echo "the dry run changed the tree:"; echo "$changed"; exit 1; fi
+
+      - name: Remove every class at once for the comparison
+        id: full
+        shell: bash
+        run: |
+          make setup-remove-all RUNNER_MODE=host
+          git add -A
+          for p in usecases/security-tooling/securityhub-standards.tf .github/workflows/sonarcloud.yaml .github/workflows/codeql.yaml scripts/sample-remove; do if [ -e "$p" ] || [ -L "$p" ]; then echo "$p survived"; exit 1; fi; done
+          tree=$(git write-tree)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          git reset --quiet --hard HEAD
+
+      - name: Remove only the samples
+        shell: bash
+        run: |
+          make setup-remove-samples RUNNER_MODE=host
+          git add -A
+          for p in .github/workflows/sonarcloud.yaml .github/workflows/codeql.yaml scripts/sample-remove; do test -e "$p" || { echo "$p is missing"; exit 1; }; done
+          for p in usecases/security-tooling/securityhub-standards.tf; do if [ -e "$p" ] || [ -L "$p" ]; then echo "$p survived"; exit 1; fi; done
+
+      - name: A second removal of the samples changes nothing
+        shell: bash
+        run: |
+          before=$(git write-tree)
+          make setup-remove-samples RUNNER_MODE=host
+          git add -A
+          if [ "$(git write-tree)" != "$before" ]; then git diff --cached --stat; echo "the second removal changed the tree"; exit 1; fi
+
+      - name: The checks pass on the tree without the samples
+        run: make -k sample-remove-check egress-check pin-actions-check required-check-lint release-checks-lint check-paths-lint makefiles-readme-check agent-rules-check notify-channel-lint md-lint RUNNER_MODE=host
+
+      - name: Removing the rest after the samples gives the tree without every class
+        shell: bash
+        env:
+          FULL_TREE: ${{ steps.full.outputs.tree }}
+        run: |
+          make setup-remove-all RUNNER_MODE=host
+          git add -A
+          tree=$(git write-tree)
+          if [ -z "$FULL_TREE" ] || [ "$tree" != "$FULL_TREE" ]; then echo "the tree differs from the one without every class"; exit 1; fi
+
+      - name: Restore the tree before the removal
+        run: git reset --quiet --hard HEAD
+
+      - name: Remove only the licensed tools
+        shell: bash
+        run: |
+          make setup-remove-licensed RUNNER_MODE=host
+          git add -A
+          for p in usecases/security-tooling/securityhub-standards.tf scripts/sample-remove; do test -e "$p" || { echo "$p is missing"; exit 1; }; done
+          for p in .github/workflows/sonarcloud.yaml .github/workflows/codeql.yaml; do if [ -e "$p" ] || [ -L "$p" ]; then echo "$p survived"; exit 1; fi; done
+
+      - name: A second removal of the licensed tools changes nothing
+        shell: bash
+        run: |
+          before=$(git write-tree)
+          make setup-remove-licensed RUNNER_MODE=host
+          git add -A
+          if [ "$(git write-tree)" != "$before" ]; then git diff --cached --stat; echo "the second removal changed the tree"; exit 1; fi
+
+      - name: The checks pass on the tree without the licensed tools
+        run: make -k sample-remove-check egress-check pin-actions-check required-check-lint release-checks-lint check-paths-lint makefiles-readme-check agent-rules-check notify-channel-lint md-lint RUNNER_MODE=host
+
+      - name: Removing the rest after the licensed tools gives the tree without every class
+        shell: bash
+        env:
+          FULL_TREE: ${{ steps.full.outputs.tree }}
+        run: |
+          make setup-remove-all RUNNER_MODE=host
+          git add -A
+          tree=$(git write-tree)
+          if [ -z "$FULL_TREE" ] || [ "$tree" != "$FULL_TREE" ]; then echo "the tree differs from the one without every class"; exit 1; fi
 
   removed-tf-lint:
     runs-on: ubuntu-24.04
@@ -290,9 +496,9 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
-      - name: Remove the samples
+      - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples RUNNER_MODE=host
+          make setup-remove-all RUNNER_MODE=host
           git add -A
 
       # moved-detect は走らせない: 比べる先は検査する commit の最初の親（取り除く前の木）なので、この木では判定にならない。
@@ -436,9 +642,9 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
-      - name: Remove the samples
+      - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples RUNNER_MODE=host
+          make setup-remove-all RUNNER_MODE=host
           git add -A
 
       # 道具の一覧は scripts/lib/checkset が持つ。
