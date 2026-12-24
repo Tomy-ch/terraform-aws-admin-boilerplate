@@ -791,7 +791,7 @@ func Test_quietPrefix(t *testing.T) {
 	})
 }
 
-// askDecls は、forbiddenNames と静かな入口に、渡した宣言を足した make のファイル。
+// askDecls は、静かな入口と、書き込みの分類の例に使う forbiddenNames の target に、渡した宣言を足した make のファイル。
 func askDecls(extra string) []makedecl.Statement {
 	var b strings.Builder
 	b.WriteString(quietDecl)
@@ -811,7 +811,7 @@ const verdictDecls = ".PHONY: setup-x-check ## 確認\n.PHONY: setup-x-delete ##
 	".PHONY: ci-apply-dev ## [CI] apply\n.PHONY: ci-gate ## [CI] 判定\n.PHONY: owner-op ## [所有者] 操作\n" +
 	".PHONY: chain ## 連鎖\nchain: ci-apply-dev\n.PHONY: ops-x ## 実行\n"
 
-// verdictRules は、verdictDecls の名指しの分類に、forbiddenNames の target の書き込みの分類を足したもの。
+// verdictRules は、verdictDecls の名指しの分類に、書き込みの分類の例として forbiddenNames の target を足したもの。
 func verdictRules(extra ...MakeRule) []MakeRule {
 	rules := append([]MakeRule(nil), extra...)
 	for _, n := range wantForbiddenNames {
