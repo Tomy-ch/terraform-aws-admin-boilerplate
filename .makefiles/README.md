@@ -172,6 +172,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `actions-mise-pin-lint` | mise 導入 action の版・digest・キャッシュキーの三点一致を検査 |
 | `actions-shellcheck` | composite action の run: を検査 |
 | `base-branch` | 最新のリリースラインのブランチ名を1行で出力する（線の形は branches.json） |
+| `check-paths-lint` | 検査の宣言の paths が、道具の外の走査器が読む入力を覆い、空の paths が常に走らせる理由を持つことを検査（ADR-0603 決定17） |
 | `commitlint` | 直近の commit message を検査 |
 | `commitlint-msg` | 標準入力の commit message を検査（lefthook の commit-msg が呼ぶ） |
 | `commitlint-range` | Pull Request がベースの上へ積んだ範囲を検査 |
@@ -220,6 +221,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `hotfix-patch` | hotfixブランチ(vX.Y.Z+1)を作成して、デフォルトブランチに設定(現在のタグ基準) |
 | `pr-plan` | Pull Request（PR=）の plan の検査（CHECK=）の job のログから、変わる resource と件数の行を出す（読み取りのみ） |
 | `sample-remove-check` | サンプルの印と manifest を検査（書き換えなし・CI 用） |
+| `sample-remove-paths-apply` | 取り除いた後の木で線の検証の検査を走らせる検査（removed-tree-verify）の paths を、manifest と印から導いて checks.json へ書く |
 | `setup-remove-samples` | サンプル（SonarCloud・dependency-review を含む）を取り除き、egress・.makefiles/README.md の表・Codex の rules の生成物を作り直す。DRY_RUN=1 で計画だけを表示 |
 | `setup-repo` | リポジトリの初期化 |
 | `tag-line-resume` | 公開したタグの次の線の欠けた段を足す (VERSION=vX.Y.Z NEXT=patch\|minor\|major。タグは打ち直さない) |
@@ -280,6 +282,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `cover-gate` | 総カバレッジが下限以上かを検査 |
 | `go-fmt` | Go を整形 |
 | `go-fmt-check` | 整形済みであることを検査 |
+| `go-fuzz` | 運用機構の読み手の fuzz の対象を、それぞれ GO_FUZZ_TIME（既定 60s）ずつ走らせる（週次の go-fuzz-schedule.yaml） |
 | `go-lint` | Go を golangci-lint で検査 |
 | `go-test` | 運用機構のテストを実行 |
 | `go-test-cover` | カバレッジ付きでテストを実行 |

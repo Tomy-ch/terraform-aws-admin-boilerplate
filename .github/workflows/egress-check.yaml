@@ -3,6 +3,13 @@ name: Egress Check
 on:
   workflow_dispatch:
   workflow_call:
+    # sample:begin
+    inputs:
+      remove_samples:
+        description: サンプルを取り除いた後の木で走らせるか（removed-tree-verify が true で渡す）
+        type: boolean
+        default: false
+    # sample:end
 
 permissions:
   contents: read
@@ -122,6 +129,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # sample:begin
+      - name: Apply the sample removal
+        if: inputs.remove_samples
+        uses: ./.github/actions/apply-sample-removal
+      # sample:end
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -156,7 +168,11 @@ jobs:
           exit 0
 
       - name: Comment egress result on PR
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # sample:replace-begin
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        # sample:replace-with
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:

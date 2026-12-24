@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/egressdecl"
 	"terraform-aws-boilerplate/scripts/lib/harden"
@@ -155,11 +156,21 @@ func newTestRepo(t *testing.T, workflows map[string]string) string {
 	writeFile(t, root, "env/t/identity/main.tf", testTerraform)
 	writeFile(t, root, "usecases/u/reference/main.tf", testTerraform)
 	writeFile(t, root, cientry.Makefile, testCIMake)
+	writeFile(t, root, checksdecl.File, checksJSON("[]"))
 	for name, body := range workflows {
 		require.NoError(t, os.WriteFile(filepath.Join(root, ".github", "workflows", name), []byte(body), filePerm))
 	}
 	return root
 }
+
+// checksJSON は、検査 checkName の paths を paths（JSON の配列）とし、newTestRepo の a.yaml を workflow とする宣言。
+func checksJSON(paths string) string {
+	return `{"checks": [{"name": "` + checkName + `", "workflow": "a.yaml", "paths": ` + paths + `, "scope": "tree", "required": true}]}`
+}
+
+// coveringPaths は、a.yaml の実行の入力（gate の定義と workflow）と、testSSOT の pathsInputs をすべて覆う paths。
+const coveringPaths = `[".github/settings/checks.json", "Makefile", ".makefiles/**", ".github/workflows/**", ".github/egress.toml",
+	"env/**", "usecases/**", "modules/**", "scripts/egress/**", "scripts/lib/**", "scripts/go.mod", "scripts/go.sum"]`
 
 // unlockTestRepo は newTestRepo に、b.yaml の two のジョブが run で CI の入口を呼び、testSSOT の root がそのジョブも
 // 名指す宣言を足したリポジトリ。two の許可リストは base だけで、型の宛先 i1.test を持たない。
@@ -290,6 +301,16 @@ func Test_run(t *testing.T) {
 			got, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "a.yaml")) //nolint:gosec // path from t.TempDir
 			require.NoError(t, err)
 			assert.Equal(t, staleWorkflow("one"), string(got))
+		})
+
+		t.Run("check はドリフトが無くても paths の覆いが欠ければ弾く", func(t *testing.T) {
+			t.Parallel()
+			root := newTestRepo(t, map[string]string{
+				"a.yaml": syncedWorkflow("one", policyBlock, oneHosts...),
+				"b.yaml": bWorkflow(),
+			})
+			writeFile(t, root, checksdecl.File, checksJSON(`[".github/**"]`))
+			require.ErrorIs(t, run([]string{"check"}, func() (string, error) { return root, nil }), checksdecl.ErrCoverage)
 		})
 
 		t.Run("作業ディレクトリの取得失敗を伝播する", func(t *testing.T) {
@@ -1530,4 +1551,116 @@ func Test_generatedRecovery(t *testing.T) {
 			assert.False(t, generatedRecovery(stepOf(lines...)))
 		})
 	}
+}
+
+func Test_pathsInputs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("宣言の root が module を辿って読むディレクトリを、それぞれの木にする", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeFile(t, repo, "env/t/main.tf", "module \"m\" {\n  source = \"../../modules/m\"\n}\n")
+		writeFile(t, repo, "modules/m/main.tf", "resource \"aws_s3_bucket\" \"b\" {}\n")
+		writeFile(t, repo, "env/t/identity/main.tf", "resource \"aws_s3_bucket\" \"b\" {}\n")
+		writeFile(t, repo, "usecases/u/reference/main.tf", "module \"r\" {\n  source = \"../../../modules/r\"\n}\n")
+		writeFile(t, repo, "modules/r/main.tf", "resource \"aws_s3_bucket\" \"r\" {}\n")
+		d, err := egressdecl.Parse(testSSOT + "\n[root.\"env/t\"]\njobs = [\"a.yaml:one\"]\n")
+		require.NoError(t, err)
+		got, err := pathsInputs(repo, d)
+		require.NoError(t, err)
+		assert.Contains(t, got, checksdecl.PathInput("env/t/"))
+		assert.Contains(t, got, checksdecl.PathInput("modules/m/"))
+		assert.Contains(t, got, checksdecl.PathInput("modules/r/"), "reference の root からだけ辿る module も入力にする")
+		assert.Contains(t, got, checksdecl.PathInput("usecases/"))
+		assert.Contains(t, got, checksdecl.PathInput("scripts/egress/"))
+		assert.NotContains(t, got, checksdecl.PathInput("modules/"), "辿らない module の置き場所は入力にしない")
+	})
+
+	t.Run("root を辿れなければその誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		res := "resource \"aws_s3_bucket\" \"b\" {}\n"
+		for _, f := range []string{"env/t/main.tf", "env/t/identity/main.tf", "usecases/u/reference/main.tf"} {
+			writeFile(t, repo, f, res)
+		}
+		d, err := egressdecl.Parse(testSSOT + "\n[root.\"env/none\"]\njobs = [\"a.yaml:one\"]\n")
+		require.NoError(t, err)
+		_, err = pathsInputs(repo, d)
+		require.ErrorIs(t, err, egressdecl.ErrNoTerraform)
+		assert.Contains(t, err.Error(), "env/none")
+	})
+
+	t.Run("reference の root を辿れなければその誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		res := "resource \"aws_s3_bucket\" \"b\" {}\n"
+		writeFile(t, repo, "env/t/main.tf", res)
+		writeFile(t, repo, "env/t/identity/main.tf", res)
+		writeFile(t, repo, "usecases/u/reference/main.tf", "module \"m\" {\n  source = \"../../../modules/none\"\n}\n")
+		d, err := egressdecl.Parse(testSSOT + "\n[root.\"env/t\"]\njobs = [\"a.yaml:one\"]\n")
+		require.NoError(t, err)
+		_, err = pathsInputs(repo, d)
+		require.ErrorIs(t, err, egressdecl.ErrNoTerraform)
+		assert.Contains(t, err.Error(), "modules/none")
+	})
+
+	t.Run("reference の root が無ければ ErrNoReferenceRoots", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeFile(t, repo, "env/t/main.tf", "resource \"aws_s3_bucket\" \"a\" {}\n")
+		writeFile(t, repo, "env/t/identity/main.tf", "resource \"aws_s3_bucket\" \"b\" {}\n")
+		d, err := egressdecl.Parse(testSSOT + "\n[root.\"env/t\"]\njobs = [\"a.yaml:one\"]\n")
+		require.NoError(t, err)
+		_, err = pathsInputs(repo, d)
+		require.ErrorIs(t, err, egressdecl.ErrNoReferenceRoots)
+	})
+}
+
+func Test_checkPaths(t *testing.T) {
+	t.Parallel()
+
+	repo := func(t *testing.T, paths string) string {
+		t.Helper()
+		root := newTestRepo(t, map[string]string{"a.yaml": syncedOne()})
+		writeFile(t, root, checksdecl.File, checksJSON(paths))
+		return root
+	}
+
+	t.Run("paths が読む入力を覆えば nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkPaths(repo(t, coveringPaths)))
+	})
+
+	t.Run("paths が空なら常に走るので nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkPaths(repo(t, "[]")))
+	})
+
+	t.Run("宣言の root を覆わなければ、それを名指して ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		err := checkPaths(repo(t, strings.Replace(coveringPaths, `"env/**"`, `"env/t/*.tf"`, 1)))
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), "読む env/t/identity/ の変化")
+	})
+
+	t.Run("reference の木を覆わなければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		err := checkPaths(repo(t, strings.Replace(coveringPaths, `"usecases/**", `, "", 1)))
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), "usecases/ の変化")
+	})
+
+	t.Run("検査が宣言に無ければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		root := repo(t, "[]")
+		writeFile(t, root, checksdecl.File, `{"checks": [{"name": "other", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`)
+		require.ErrorIs(t, checkPaths(root), checksdecl.ErrCoverage)
+	})
+
+	t.Run("egress の宣言を読めなければエラー", func(t *testing.T) {
+		t.Parallel()
+		root := repo(t, "[]")
+		require.NoError(t, os.Remove(filepath.Join(root, ssotFile)))
+		require.ErrorIs(t, checkPaths(root), os.ErrNotExist)
+	})
 }
