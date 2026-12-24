@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -355,32 +356,47 @@ func Test_writeLock(t *testing.T) {
 		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockFailed)
 	})
 
-	t.Run("mise を起動できなければ toolrun.ErrTool", func(t *testing.T) {
+	t.Run("版の段で mise を起動できなければ toolrun.ErrTool", func(t *testing.T) {
 		t.Parallel()
 
 		require.ErrorIs(t, writeLock(lockRepo(t, lockMise, ""), &bytes.Buffer{}, tooltest.Missing, lockTables, passVerify), toolrun.ErrTool)
 	})
 
-	t.Run("mise の版が宣言と違えば errMiseVersion で、mise lock も照合も走らせず root の lock を変えない", func(t *testing.T) {
+	t.Run("版を照らせなければ、mise lock も照合も走らせず root の lock を変えない", func(t *testing.T) {
 		t.Parallel()
-		for _, tt := range []struct{ name, start, out string }{
-			{"新しい版", "old\n", "2026.12.14 macos-arm64 (2026-12-19)\n"},
-			{"古い版", "old\n", "2026.11.7 linux-x64\n"},
-			{"lock が無いまま始めた", "", "2026.12.14 macos-arm64\n"},
-		} {
+		noMin := strings.Replace(lockMise, "min_version = \"2026.12.6\"\n", "", 1)
+		withMin := func(v string) string { return strings.Replace(lockMise, "\"2026.12.6\"", v, 1) }
+		tests := []struct {
+			name, mise, start, out, rc string
+			want                       error
+			args                       []string // nil なら mise を1度も起動しない
+		}{
+			{"新しい版", lockMise, "old\n", "2026.12.14 macos-arm64 (2026-12-19)\n", "", errMiseVersion, []string{"mise-version"}},
+			{"古い版", lockMise, "old\n", "2026.11.7 linux-x64\n", "", errMiseVersion, []string{"mise-version"}},
+			{"lock が無いまま始めた", lockMise, "", "2026.12.14 macos-arm64\n", "", errMiseVersion, []string{"mise-version"}},
+			{"出力が空", lockMise, "old\n", "", "", errMiseVersion, []string{"mise-version"}},
+			{"先頭の語は同じでも 0 以外で終わる", lockMise, "old\n", lockMiseVersionOut, "1", errMiseVersion, []string{"mise-version"}},
+			{"min_version が無い", noMin, "old\n", lockMiseVersionOut, "", errShape, nil},
+			{"min_version が x.y.z でない", withMin(`"2026.12"`), "old\n", lockMiseVersionOut, "", errShape, nil},
+			{"min_version を解釈できない", withMin(`""`), "", lockMiseVersionOut, "", misetoml.ErrInvalidMinVersion, nil},
+		}
+		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
-				root := lockRepo(t, lockMise, tt.start)
+				root := lockRepo(t, tt.mise, tt.start)
 				f := fakeLock(t, lockSound)
 				f.Set(stepMiseVersion, "out", tt.out)
+				if tt.rc != "" {
+					f.Set(stepMiseVersion, "rc", tt.rc)
+				}
 				verify := func(string, io.Writer) error {
-					t.Error("版が違うのに署名の照合を走らせた")
+					t.Error("版を照らせないのに署名の照合を走らせた")
 					return nil
 				}
 
-				require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, verify), errMiseVersion)
+				require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, verify), tt.want)
 
-				assert.Equal(t, []string{"mise-version"}, f.Args(), "mise lock を起動しない")
+				assert.Equal(t, tt.args, f.Args(), "mise lock を起動しない")
 				got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
 				if tt.start == "" {
 					require.ErrorIs(t, err, os.ErrNotExist)
@@ -393,15 +409,52 @@ func Test_writeLock(t *testing.T) {
 		}
 	})
 
-	t.Run("min_version が無ければ mise を起動せずに errShape", func(t *testing.T) {
+	t.Run("照らす版は mise.toml の min_version から読む", func(t *testing.T) {
 		t.Parallel()
-		root := lockRepo(t, strings.Replace(lockMise, "min_version = \"2026.12.6\"\n", "", 1), "old\n")
+		mise := strings.Replace(lockMise, "\"2026.12.6\"", "\"2026.12.14\"", 1)
+
+		ok := fakeLock(t, lockSound)
+		ok.Set(stepMiseVersion, "out", "2026.12.14 linux-x64\n")
+		require.NoError(t, writeLock(lockRepo(t, mise, ""), &bytes.Buffer{}, ok.Tool(), lockTables, passVerify))
+
+		old := fakeLock(t, lockSound)
+		require.ErrorIs(t, writeLock(lockRepo(t, mise, ""), &bytes.Buffer{}, old.Tool(), lockTables, passVerify), errMiseVersion)
+	})
+
+	t.Run("版の段と lock の段に同じ環境を渡す", func(t *testing.T) {
+		t.Parallel()
 		f := fakeLock(t, lockSound)
+		fake := f.Tool()
+		envs := map[string][]string{}
+		tool := func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			envs[step] = slices.Clone(env)
+			return fake(ctx, dir, env, step, operands...)
+		}
 
-		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errShape)
+		require.NoError(t, writeLock(lockRepo(t, lockMise, ""), &bytes.Buffer{}, tool, lockTables, passVerify))
 
-		assert.Nil(t, f.Calls())
-		assert.Empty(t, candidates(t, root))
+		require.NotEmpty(t, envs[stepMiseLock])
+		assert.Equal(t, envs[stepMiseLock], envs[stepMiseVersion])
+	})
+
+	t.Run("mise lock の段を起動できなければ toolrun.ErrTool", func(t *testing.T) {
+		t.Parallel()
+		root := lockRepo(t, lockMise, "old\n")
+		f := fakeLock(t, lockSound)
+		fake := f.Tool()
+		tool := func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			c := fake(ctx, dir, env, step, operands...)
+			if step == stepMiseLock {
+				c.Dir = filepath.Join(t.TempDir(), "nonexistent")
+			}
+			return c
+		}
+
+		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, tool, lockTables, passVerify), toolrun.ErrTool)
+
+		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+		require.NoError(t, err)
+		assert.Equal(t, "old\n", string(got))
 	})
 
 	t.Run("mise lock は版を照らした実行ファイルで起動する", func(t *testing.T) {
@@ -426,7 +479,7 @@ func Test_writeLock(t *testing.T) {
 		t.Parallel()
 		f := fakeLock(t, "")
 
-		require.ErrorIs(t, writeLock(lockRepo(t, "[tools]\n\"npm:a\" = \"1\"\n[settings]\ndisable_tools = [\"npm:a\"]\n", ""), &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errShape)
+		require.ErrorIs(t, writeLock(lockRepo(t, "min_version = \"2026.12.6\"\n[tools]\n\"npm:a\" = \"1\"\n[settings]\ndisable_tools = [\"npm:a\"]\n", ""), &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errShape)
 		assert.Nil(t, f.Calls())
 	})
 
