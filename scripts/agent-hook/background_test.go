@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -630,28 +631,50 @@ func Test_ownMarker(t *testing.T) {
 func Test_builtFresh(t *testing.T) {
 	t.Parallel()
 
-	tree := func(t *testing.T, body string) string {
-		t.Helper()
-		root, _ := hookTree(t)
-		bin := filepath.Join(root, filepath.FromSlash(binaryRel))
-		require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
-		require.NoError(t, os.WriteFile(bin, []byte(body), 0o700)) //nolint:gosec // G306: テストの binary の置き場
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
-		return root
+		t.Run("hash を埋め込まずに build した本物の binary なら偽", func(t *testing.T) {
+			t.Parallel()
+			root, _ := hookTree(t)
+			exe, err := os.Executable()
+			require.NoError(t, err)
+			b, err := os.ReadFile(exe)
+			require.NoError(t, err)
+			bin := filepath.Join(root, filepath.FromSlash(binaryRel))
+			require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
+			require.NoError(t, os.WriteFile(bin, b, 0o700)) //nolint:gosec // G306: テストの binary の置き場
+			assert.False(t, builtFresh(t.Context(), root), "今の source の hash を計算して答える binary でも、埋め込んでいなければ build を終えていない")
+		})
+
+		t.Run("実行形式でなければ偽", func(t *testing.T) {
+			t.Parallel()
+			root, _ := hookTree(t)
+			bin := filepath.Join(root, filepath.FromSlash(binaryRel))
+			require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
+			require.NoError(t, os.WriteFile(bin, []byte("half"), 0o600))
+			assert.False(t, builtFresh(t.Context(), root))
+		})
+	})
+}
+
+func Test_embeddedID(t *testing.T) {
+	t.Parallel()
+
+	setting := func(v string) *debug.BuildInfo {
+		return &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "-trimpath", Value: "true"}, {Key: "-ldflags", Value: v}}}
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		root, id := hookTree(t)
-		bin := filepath.Join(root, filepath.FromSlash(binaryRel))
-		require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
-		require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\necho "+id+"\n"), 0o700)) //nolint:gosec // G306: テストの binary の置き場
-		assert.True(t, builtFresh(t.Context(), root), "binary が source の hash を答えれば、build を終えている")
+		assert.Equal(t, "ab12", embeddedID(setting("-X main.buildID=ab12")))
+		assert.Equal(t, "ab12", embeddedID(setting("-s -X=main.buildID=ab12 -w")))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-		assert.False(t, builtFresh(t.Context(), tree(t, "#!/bin/sh\necho other\n")), "hash が違う")
-		assert.False(t, builtFresh(t.Context(), tree(t, "half")), "起動できない")
+		assert.Empty(t, embeddedID(setting("-s -w")), "埋め込んでいない")
+		assert.Empty(t, embeddedID(setting("-X main.buildID=")), "空の値")
+		assert.Empty(t, embeddedID(&debug.BuildInfo{}), "-ldflags が無い")
 	})
 }

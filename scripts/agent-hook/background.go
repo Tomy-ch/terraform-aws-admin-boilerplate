@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"debug/buildinfo"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+	"regexp"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -139,17 +141,36 @@ func ownMarker(root string, start time.Time) bool {
 	return err == nil && info.ModTime().Before(start.Add(markerGrace))
 }
 
-// builtFresh は、木 root の binary が既に source の hash を埋め込んでいるか（期限が、build を終えた直後に来たか）を返します。
+// builtFresh は、木 root の binary が、source の hash を埋め込んで build を終えたものか（期限が、build を終えた直後に来たか）を
+// 返します。binary を起動せず、build の記録（-ldflags）から埋め込んだ値を読む（identity は今の source の hash を計算するので、
+// 埋め込んだ値の照合にならない）。
 func builtFresh(ctx context.Context, root string) bool {
-	bin := filepath.Join(root, filepath.FromSlash(binaryRel))
-	out, err := exec.CommandContext(context.WithoutCancel(ctx), bin, "identity", "-root", root).Output() //nolint:gosec // G204: 木の binary と、木の直下
+	info, err := buildinfo.ReadFile(filepath.Join(root, filepath.FromSlash(binaryRel)))
 	if err != nil {
 		return false
 	}
+	id := embeddedID(info)
 	hash, err := sourceHash(context.WithoutCancel(ctx), root)
 
-	return err == nil && strings.TrimSpace(string(out)) == hash
+	return id != "" && err == nil && id == hash
 }
+
+// embeddedID は、build の記録の -ldflags から、`-X main.buildID=` で埋め込んだ値を返します。無ければ空。
+func embeddedID(info *debug.BuildInfo) string {
+	for _, st := range info.Settings {
+		if st.Key != "-ldflags" {
+			continue
+		}
+		if m := buildIDRe.FindStringSubmatch(st.Value); m != nil {
+			return m[1]
+		}
+	}
+
+	return ""
+}
+
+// buildIDRe は、-ldflags の中の `-X main.buildID=<値>` の値。
+var buildIDRe = regexp.MustCompile(`-X[= ]main\.buildID=([0-9a-f]+)`)
 
 // building は、木 root で make agent-hook-build が走っている印が、作り直しの上限の内に置かれたものかを返します。recipe は同じ
 // 印を `find -mmin -10` で見る（10分は rebuildTimeout と揃える。BSD の find は分を切り上げるので、境では recipe の側が先に古いと

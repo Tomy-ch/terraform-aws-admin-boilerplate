@@ -28,8 +28,8 @@ agent-hook-build:
 	fi; \
 	mkdir -p "$(SCRIPT_BIN)"; touch "$$m"; trap 'rm -f "$$m"' EXIT; \
 	restore() { if [ -f "$$p" ]; then mv -f "$$p" "$$b"; else rm -f "$$b"; fi; }; \
+	if [ -f "$$b" ]; then cp -p "$$b" "$$p.tmp" && mv -f "$$p.tmp" "$$p"; fi; \
 	trap 'restore; exit 130' INT HUP TERM; \
-	if [ -f "$$b" ]; then cp -p "$$b" "$$p"; fi; \
 	if ! { $(call BUILD_SCRIPT_HOST,agent-hook) && \
 		AGENT_HOOK_BUILD_ID=$$("./$$b" identity -root "$$PWD") && export AGENT_HOOK_BUILD_ID && \
 		$(call BUILD_SCRIPT_HOST,agent-hook,-ldflags "-X main.buildID=$$AGENT_HOOK_BUILD_ID"); }; then \
