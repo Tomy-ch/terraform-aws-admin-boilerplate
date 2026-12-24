@@ -73,7 +73,16 @@ type fence struct {
 type marker struct {
 	text       string
 	start, end int
+	// restore は、replace の区間の `=` の行（取り除いた後に戻る行）であることです。戻る行の本文は正本では英語、訳では日本語に
+	// なるので、字面ではなく本文の有無（restoreText・restoreBlank）だけを照らす。
+	restore bool
 }
+
+// restoreText と restoreBlank は、replace の区間の `=` の行を照らす形。本文を持つ行と、空行を戻す行（本文の無い行）を分ける。
+const (
+	restoreText  = "<!-- = (本文) -->"
+	restoreBlank = "<!-- = (空行) -->"
+)
 
 // region は、BEGIN_<NAME> の印と、それに続く最初の END_<NAME> の印の間のバイト列です。
 type region struct {
@@ -160,7 +169,7 @@ func read(content string, skip int, known map[string]string) extractor {
 		x.s.fences = append(x.s.fences, fence{info: x.fenceInfo, body: strings.Join(x.fenceBody, "\n")})
 	}
 	for i := range x.s.markers {
-		x.s.markers[i].text = content[x.s.markers[i].start:x.s.markers[i].end]
+		x.s.markers[i].text = markerText(content, x.s.markers[i])
 	}
 	x.s.regions = regions(content, x.s.markers)
 
@@ -296,8 +305,10 @@ func (x *extractor) commentEnd(s string, i, off int) int {
 	}
 	x.commentBuf.WriteString(s[i : i+j])
 	x.inComment = false
-	if body := strings.TrimSpace(x.commentBuf.String()); x.marker(body) {
-		x.s.markers = append(x.s.markers, marker{start: x.commentAt, end: off + i + j + 3})
+	body := strings.TrimSpace(x.commentBuf.String())
+	restore := strings.HasPrefix(body, "=") // marker は、replace の区間の外の `=` の行を印にしない
+	if x.marker(body) {
+		x.s.markers = append(x.s.markers, marker{start: x.commentAt, end: off + i + j + 3, restore: restore})
 	}
 
 	return i + j + 3
@@ -531,6 +542,20 @@ func normalizeDest(d string) string {
 
 // regions は、各 BEGIN_<NAME> の印と、それより後ろの最初の END_<NAME> の印の間のバイト列を返します。対の無い
 // BEGIN_ は区間を作りません（印の並びの比較が食い違いを挙げる）。
+// markerText は、印 m の照らす字面を返します。replace の区間の `=` の行は、本文の有無だけを表す形にする。
+func markerText(content string, m marker) string {
+	text := content[m.start:m.end]
+	if !m.restore {
+		return text
+	}
+	body := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<!--"), "-->"))
+	if strings.TrimSpace(strings.TrimPrefix(body, "=")) == "" {
+		return restoreBlank
+	}
+
+	return restoreText
+}
+
 func regions(content string, ms []marker) []region {
 	var out []region
 	for i, m := range ms {

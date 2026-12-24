@@ -576,7 +576,7 @@ func Test_extractor_marker(t *testing.T) {
 	t.Run("replace-with から replace-end までの = のコメントは、空白の無い形も印", func(t *testing.T) {
 		t.Parallel()
 		in := "<!-- sample\x3areplace-begin -->\na\n<!-- sample\x3areplace-with -->\n<!-- =b -->\n<!-- = c -->\n<!-- sample\x3areplace-end -->\n<!-- = d -->\n"
-		assert.Equal(t, []string{"<!-- sample\x3areplace-begin -->", "<!-- sample\x3areplace-with -->", "<!-- =b -->", "<!-- = c -->", "<!-- sample\x3areplace-end -->"}, markersOf(in))
+		assert.Equal(t, []string{"<!-- sample\x3areplace-begin -->", "<!-- sample\x3areplace-with -->", restoreText, restoreText, "<!-- sample\x3areplace-end -->"}, markersOf(in))
 	})
 	t.Run("replace-with と replace-end の間でない replace-begin の後ろの = は印でない", func(t *testing.T) {
 		t.Parallel()
@@ -859,4 +859,25 @@ func Test_extract_参照の定義は段落を切る(t *testing.T) {
 	got := extract("para\n[A]: <c.ja.md#x>\n---\n", 0)
 	assert.Equal(t, []string{"c.md"}, got.links)
 	assert.Empty(t, got.headings, "参照の定義の次の --- は setext の下線でない")
+}
+
+func Test_markerText(t *testing.T) {
+	t.Parallel()
+
+	content := "<!-- = Contact: replace -->|<!-- =  -->|<!-- sample\x3aline -->"
+	parts := strings.Split(content, "|")
+	at := func(i int) (int, int) {
+		start := 0
+		for _, p := range parts[:i] {
+			start += len(p) + 1
+		}
+
+		return start, start + len(parts[i])
+	}
+	s0, e0 := at(0)
+	s1, e1 := at(1)
+	s2, e2 := at(2)
+	assert.Equal(t, restoreText, markerText(content, marker{start: s0, end: e0, restore: true}))
+	assert.Equal(t, restoreBlank, markerText(content, marker{start: s1, end: e1, restore: true}), "本文の無い戻る行は空行")
+	assert.Equal(t, "<!-- sample\x3aline -->", markerText(content, marker{start: s2, end: e2}), "戻る行でない印は字面のまま")
 }

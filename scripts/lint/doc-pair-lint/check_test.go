@@ -61,6 +61,35 @@ func Test_comparePair(t *testing.T) {
 		})
 	}
 
+	t.Run("replace の区間の戻る行は、本文が英語と日本語で違っても通る", func(t *testing.T) {
+		t.Parallel()
+		doc := "# T\n\n<!-- sample\x3areplace-begin -->\nx\n<!-- sample\x3areplace-with -->\n<!-- = Contact: replace this -->\n<!-- sample\x3areplace-end -->\n"
+		ja := "> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。\n\n# 題\n\n<!-- sample\x3areplace-begin -->\nx\n<!-- sample\x3areplace-with -->\n<!-- = 連絡先: 差し替える -->\n<!-- sample\x3areplace-end -->\n"
+		assert.Empty(t, comparePair(skillPair, doc, ja))
+	})
+
+	for name, edit := range map[string]func(string) string{
+		"戻る行の欠け": func(s string) string { return strings.Replace(s, "<!-- = 連絡先: 差し替える -->\n", "", 1) },
+		"戻る行の本文の空": func(s string) string {
+			return strings.Replace(s, "<!-- = 連絡先: 差し替える -->", "<!-- = -->", 1)
+		},
+		"印の名前空間の違い": func(s string) string { return strings.ReplaceAll(s, "sample\x3areplace", "other-tool\x3areplace") },
+		"印の種類の違い":   func(s string) string { return strings.Replace(s, "sample\x3areplace-with", "sample\x3aline", 1) },
+		"戻る行と印の並びの違い": func(s string) string {
+			return strings.Replace(s, "<!-- sample\x3areplace-with -->\n<!-- = 連絡先: 差し替える -->", "<!-- = 連絡先: 差し替える -->\n<!-- sample\x3areplace-with -->", 1)
+		},
+	} {
+		t.Run("replace の区間の"+name+"は挙げる", func(t *testing.T) {
+			t.Parallel()
+			doc := "# T\n\n<!-- sample\x3areplace-begin -->\nx\n<!-- sample\x3areplace-with -->\n<!-- = Contact: replace this -->\n<!-- sample\x3areplace-end -->\n"
+			ja := "> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。\n\n# 題\n\n<!-- sample\x3areplace-begin -->\nx\n<!-- sample\x3areplace-with -->\n<!-- = 連絡先: 差し替える -->\n<!-- sample\x3areplace-end -->\n"
+			edited := edit(ja)
+			require.NotEqual(t, ja, edited, "置き換えが当たっていない")
+			got := strings.Join(comparePair(skillPair, doc, edited), "\n")
+			assert.Contains(t, got, "印の HTML コメントの並びが食い違います")
+		})
+	}
+
 	t.Run("参照の定義が定まらない側を挙げる", func(t *testing.T) {
 		t.Parallel()
 		doc := "# T\n\n[x][<!-- a]\n[y][<!-- a]\n~~~\n-->\n[<!-- a]: a.md\n"
