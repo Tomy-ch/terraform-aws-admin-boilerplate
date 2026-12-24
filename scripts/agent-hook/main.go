@@ -8,8 +8,10 @@
 //	agent-hook identity [-root <dir>]                         binary の入力の hash を出す（build の入口が埋め込む値）
 //
 // command-guard は、deny なら stderr に1行を出して exit 2、ask なら確認を求める JSON を stdout に出して exit 0、当たら
-// なければ何も出さずに exit 0 で終わる。入力の異常・版の不一致・使い方の誤り・panic は、種類だけの固定の1行を stderr に
-// 出して exit 1 で終わる（Claude Code は止めずに続け、静的な規則だけが効く）。誤りの文に入力の断片と path は出さない。
+// なければ何も出さずに exit 0 で終わる。binary が source と合わないか、設定の契約の版が違うときも、binary の表で判定し、
+// 古いことを知らせる1行を添える（deny は stderr、ask と当たらないときは JSON の additionalContext）。入力の異常・使い方の
+// 誤り・期限切れ・panic は、種類だけの固定の1行を stderr に出して exit 1 で終わる（起動部がそれを exit 2 に変えて、
+// その呼び出しを止める。scripts/agent-hook/launch.sh）。誤りの文に入力の断片と path は出さない。
 //
 // session-start と doc-router は、どの誤りでも exit 0 で、種類だけの固定の1行を文脈に渡す（知らせの hook が落ちても作業を
 // 止めず、黙りもしない）。closed-loop は、どの誤りでも exit 0 で stdout に何も出さず、種類だけの固定の1行を stderr に出す。
@@ -47,8 +49,8 @@ const (
 const (
 	msgUsage    = "agent-hook: 使い方の誤り（agent-hook <command-guard|session-start|doc-router|closed-loop|identity> ...）"
 	msgPayload  = "agent-hook: hook の入力が読めません"
-	msgStale    = "agent-hook: binary が source と合いません。make agent-hook-build を走らせてください"
-	msgContract = "agent-hook: 設定と binary の版が合いません。make agent-rules-apply と make agent-hook-build を走らせてください"
+	msgStale    = "agent-hook: binary が source と合わず、古い binary の表で判定しました。make agent-hook-build を走らせてください"
+	msgContract = "agent-hook: 設定と binary の版が合わず、binary の表で判定しました。make agent-rules-apply と make agent-hook-build を走らせてください"
 	msgProject  = "agent-hook: 木の直下（CLAUDE_PROJECT_DIR）を取れません"
 	msgInternal = "agent-hook: 内部の誤り"
 	msgDeadline = "agent-hook: hook の期限までに終えられません"
@@ -235,19 +237,17 @@ func runCommandGuard(ctx context.Context, args []string, p hookpayload.Payload, 
 	if top, err := toplevel(project); err == nil {
 		project = top
 	}
+	var notice string
 	if err := checkIdentity(ctx, project, e.buildID); err != nil {
 		if ctx.Err() != nil {
 			fmt.Fprintln(e.stderr, msgDeadline)
-		} else {
-			fmt.Fprintln(e.stderr, msgStale)
-		}
 
-		return exitError
+			return exitError
+		}
+		notice = msgStale
 	}
 	if checkContract(*contract) != nil {
-		fmt.Fprintln(e.stderr, msgContract)
-
-		return exitError
+		notice = msgContract
 	}
 	tree, treeErr := toplevel(p.Cwd)
 	g := guard{
@@ -256,32 +256,38 @@ func runCommandGuard(ctx context.Context, args []string, p hookpayload.Payload, 
 	}
 	dec := g.decide(command, p.Cwd)
 
-	return report(dec, e)
+	return report(dec, notice, e)
 }
 
-// report は、判定を Claude Code へ返す形にします。
-func report(dec agentrules.Decision, e env) int {
+// report は、判定を Claude Code へ返す形にします。notice が空でなければ、判定に添えて知らせる。
+func report(dec agentrules.Decision, notice string, e env) int {
+	out := map[string]string{"hookEventName": eventPreToolUse}
 	switch dec.Verdict {
 	case agentrules.Deny:
 		fmt.Fprintf(e.stderr, "command-guard: %s: %s（%s）\n", dec.ID, dec.Reason, dec.Basis)
+		if notice != "" {
+			fmt.Fprintln(e.stderr, notice)
+		}
 
 		return exitDeny
 	case agentrules.Ask:
-		out := map[string]any{"hookSpecificOutput": map[string]string{
-			"hookEventName":            eventPreToolUse,
-			"permissionDecision":       "ask",
-			"permissionDecisionReason": "command-guard: " + dec.ID + ": " + dec.Reason,
-		}}
-		b, err := json.Marshal(out)
-		if err != nil {
-			panic(err)
-		}
-		fmt.Fprintln(e.stdout, string(b))
-
-		return exitOK
+		out["permissionDecision"] = "ask"
+		out["permissionDecisionReason"] = "command-guard: " + dec.ID + ": " + dec.Reason
 	default:
-		return exitOK
+		if notice == "" {
+			return exitOK
+		}
 	}
+	if notice != "" {
+		out["additionalContext"] = notice
+	}
+	b, err := json.Marshal(map[string]any{"hookSpecificOutput": out})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Fprintln(e.stdout, string(b))
+
+	return exitOK
 }
 
 // runIdentity は、-root の木の binary の入力の hash を出します。

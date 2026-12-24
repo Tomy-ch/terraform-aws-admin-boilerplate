@@ -57,11 +57,17 @@ type HookRow struct {
 	Sub string
 	// Timeout は秒。
 	Timeout int
+	// OnFailure は、hook が起動できないか、期限を過ぎたか、0・2 のほかで終わったときに、Claude Code が元の操作を止めるか
+	// （OnFailureBlock）。空なら止めない。Claude の行にだけ置ける（Codex の hook の設定に同じ欄があるかを確かめていない）。
+	OnFailure string
 }
+
+// OnFailureBlock は、hook の失敗で元の操作を止める、Claude Code の hook の onFailure の値。
+const OnFailureBlock = "block"
 
 // hookTable は、Claude Code と Codex に登録する hook。同じ event に複数の行を置くと、それぞれ別の hook として並ぶ。
 var hookTable = []HookRow{
-	{Agent: AgentClaude, Event: EventPreToolUse, Matcher: "Bash", Sub: subCommandGuard, Timeout: hookTimeout},
+	{Agent: AgentClaude, Event: EventPreToolUse, Matcher: "Bash", Sub: subCommandGuard, Timeout: hookTimeout, OnFailure: OnFailureBlock},
 	{Agent: AgentClaude, Event: EventPreToolUse, Matcher: "Edit|Write", Sub: subDocRouter, Timeout: hookTimeout},
 	{Agent: AgentClaude, Event: EventSessionStart, Sub: "session-start", Timeout: hookTimeout},
 	{Agent: AgentClaude, Event: EventSessionStart, Sub: subClosedLoop, Timeout: hookTimeout},
@@ -101,10 +107,11 @@ type hookEntry struct {
 	Timeout                int    `json:"timeout,omitempty"`
 	StatusMessage          string `json:"statusMessage,omitempty"`
 	AdditionalContextLimit int    `json:"additionalContextLimit,omitempty"`
+	OnFailure              string `json:"onFailure,omitempty"`
 }
 
 // validateHooks は、表の行の形を確かめます。欄の欠けた行、知らないエージェントか event、上限を超える SessionEnd の timeout、
-// エージェント・event・matcher・下位コマンドが同じ2行は ErrTable —— 後から hook を足す変更が、先の登録を黙って重ねないため。
+// OnFailureBlock のほかの OnFailure と Codex の行の OnFailure、エージェント・event・matcher・下位コマンドが同じ2行は ErrTable —— 後から hook を足す変更が、先の登録を黙って重ねないため。
 func validateHooks(rows []HookRow) error {
 	seen := map[HookRow]bool{}
 	for _, h := range rows {
@@ -118,6 +125,8 @@ func validateHooks(rows []HookRow) error {
 			return xerrors.Wrapf(ErrTable, "知らない event の hook の行: %+v", h)
 		case h.Event == EventSessionEnd && h.Timeout > sessionEndTimeout:
 			return xerrors.Wrapf(ErrTable, "SessionEnd の timeout は %d 秒まで: %+v", sessionEndTimeout, h)
+		case h.OnFailure != "" && (h.OnFailure != OnFailureBlock || h.Agent != AgentClaude):
+			return xerrors.Wrapf(ErrTable, "onFailure は Claude の行の %q だけ: %+v", OnFailureBlock, h)
 		case seen[key]:
 			return xerrors.Wrapf(ErrTable, "同じ hook の行が2つある: %+v", h)
 		}
@@ -139,7 +148,7 @@ func hookGroups(rows []HookRow, agent, contract string) (map[string][]hookGroup,
 		}
 		out[h.Event] = append(out[h.Event], hookGroup{
 			Matcher: h.Matcher,
-			Hooks:   []hookEntry{{Type: "command", Command: hookCommand(h, contract), Timeout: h.Timeout}},
+			Hooks:   []hookEntry{{Type: "command", Command: hookCommand(h, contract), Timeout: h.Timeout, OnFailure: h.OnFailure}},
 		})
 	}
 
@@ -150,8 +159,8 @@ func hookGroups(rows []HookRow, agent, contract string) (map[string][]hookGroup,
 // は、Claude Code では $CLAUDE_PROJECT_DIR、Codex では hook が走る session の cwd の git の作業ツリーの直下。
 //
 // 木の直下を取れないか、起動部が読める通常のファイルでないとき、起動部が binary を起動できないときの終わり方は下位コマンド
-// ごとに違う。command-guard は固定の1行を stderr に出して exit 1（エージェントは止めずに続け、静的な規則だけが効く）で、
-// 起動部の終了値と出力をそのまま返す。closed-loop は exit 0（ADR-0703 決定24）。ほかの知らせの hook は、固定の1行を文脈へ
+// ごとに違う。command-guard は固定の1行を stderr に出して exit 2（その呼び出しを止める）で、起動部の終了値と出力をそのまま
+// 返す。closed-loop は exit 0（ADR-0703 決定24）。ほかの知らせの hook は、固定の1行を文脈へ
 // 渡して exit 0。契約の版は、宣言の表を読む command-guard にだけ渡す —— Codex の hook は command の字面が変わるたびに
 // 信頼し直すまで走らないので、表に関わらない行の字面を宣言の変更で動かさない。
 func hookCommand(h HookRow, contract string) string {
@@ -165,7 +174,7 @@ func hookCommand(h HookRow, contract string) string {
 	run := `sh ` + l + ` ` + h.Sub + ` -agent ` + h.Agent
 	switch h.Sub {
 	case subCommandGuard:
-		return root + missing + `exit 1; fi; exec ` + run + ` -contract ` + contract
+		return root + missing + `exit 2; fi; exec ` + run + ` -contract ` + contract
 	case subClosedLoop:
 		return root + missing + `exit 0; fi; ` + run + `; exit 0`
 	default:

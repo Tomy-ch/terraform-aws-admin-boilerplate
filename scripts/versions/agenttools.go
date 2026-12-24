@@ -62,7 +62,7 @@ const renderClaudeTest = "scripts/lib/agentrules/render_claude_test.go"
 
 // agentRuleExecAllow は、ruleExecAllow の閉じた一覧。どの呼び出しにも当たらない項目は落とす。
 var agentRuleExecAllow = []ruleExecAllow{
-	{file: "scripts/agent-hook/launch_test.go", fn: "runLaunch", reason: "一時ディレクトリに組んだ木の起動部（launch.sh）を走らせる。木の場所は実行時に決まる"},
+	{file: "scripts/agent-hook/launch_test.go", fn: "runLaunchInput", reason: "一時ディレクトリに組んだ木の起動部（launch.sh）を走らせる。木の場所は実行時に決まる"},
 	{file: "scripts/agent-hook/main_test.go", fn: "Test_main", reason: "テストのバイナリ自身（os.Args[0]）を子として起動し直す"},
 	{file: "scripts/agent-hook/launch_test.go", fn: "TestGeneratedHookCommand", reason: "生成した設定から読んだ hook の command を sh -c で走らせる。本文は生成物から実行時に読む"},
 	{file: renderClaudeTest, fn: "Test_hookCommand", reason: "hookCommand が組む command を sh -c で走らせる。本文は被テスト関数の戻り値"},

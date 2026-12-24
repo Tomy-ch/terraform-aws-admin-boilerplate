@@ -80,7 +80,7 @@ func Test_HookTable(t *testing.T) {
 		t.Run("本番の表は、宣言した hook の行をちょうど持つ", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []HookRow{
-				{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
+				{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10, OnFailure: "block"},
 				{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Edit|Write", Sub: "doc-router", Timeout: 10},
 				{Agent: AgentClaude, Event: "SessionStart", Sub: "session-start", Timeout: 10},
 				{Agent: AgentClaude, Event: "SessionStart", Sub: "closed-loop", Timeout: 10},
@@ -212,6 +212,13 @@ func Test_validateHooks(t *testing.T) {
 			require.NoError(t, validateHooks([]HookRow{ok, other}))
 		})
 
+		t.Run("Claude の行の onFailure の block を受ける", func(t *testing.T) {
+			t.Parallel()
+			row := ok
+			row.OnFailure = OnFailureBlock
+			require.NoError(t, validateHooks([]HookRow{row}))
+		})
+
 		t.Run("行が無くても受ける", func(t *testing.T) {
 			t.Parallel()
 			require.NoError(t, validateHooks(nil))
@@ -228,6 +235,8 @@ func Test_validateHooks(t *testing.T) {
 			"下位コマンドが無い":                    {Agent: AgentClaude, Event: EventSessionStart, Timeout: 1},
 			"timeout が無い":                  {Agent: AgentClaude, Event: EventSessionStart, Sub: "x"},
 			"SessionEnd の timeout が上限を超える": {Agent: AgentCodex, Event: EventSessionEnd, Sub: "x", Timeout: sessionEndTimeout + 1},
+			"onFailure が block でない":        {Agent: AgentClaude, Event: EventPreToolUse, Sub: "x", Timeout: 1, OnFailure: "continue"},
+			"Codex の行に onFailure":          {Agent: AgentCodex, Event: EventPreToolUse, Sub: "x", Timeout: 1, OnFailure: OnFailureBlock},
 		} {
 			t.Run(name+"なら ErrTable", func(t *testing.T) {
 				t.Parallel()
