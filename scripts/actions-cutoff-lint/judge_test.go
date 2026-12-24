@@ -27,6 +27,26 @@ func Test_judgeFindings(t *testing.T) {
 		assert.Zero(t, n)
 	})
 
+	t.Run("部分の step を持つのに判定の step が無い job を落とす", func(t *testing.T) {
+		t.Parallel()
+		i := strings.Index(judged, "      - name: Judge the checks")
+		j := strings.Index(judged, "      - name: Report the check status")
+		got, n := judgeFindings("w.yaml", judged[:i]+judged[j:])
+		assert.Zero(t, n)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "判定の step（Judge the checks と env の RESULTS）がありません")
+	})
+
+	t.Run("判定の step を2つ持つ job を落とす", func(t *testing.T) {
+		t.Parallel()
+		i := strings.Index(judged, "      - name: Judge the checks")
+		j := strings.Index(judged, "      - name: Report the check status")
+		got, n := judgeFindings("w.yaml", judged[:j]+judged[i:j]+judged[j:])
+		assert.Zero(t, n)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "判定の step を 2 個持っています")
+	})
+
 	t.Run("YAML として読めなければ数えない", func(t *testing.T) {
 		t.Parallel()
 		got, n := judgeFindings("w.yaml", "jobs: [\n")
@@ -116,6 +136,26 @@ func Test_judgeFindings(t *testing.T) {
 			},
 			want: "RESULTS に行がありません",
 		},
+		"status を書く step を outcome で読めば落とす": {
+			edit: edit("first ${{ steps.first.outcome == 'skipped' && 'skipped' || steps.first.outputs.status || 'missing' }}", "first ${{ steps.first.outcome }}"),
+			want: "outputs.status を読む形にします",
+		},
+		"status を書かない step を status で読めば落とす": {
+			edit: edit("second ${{ steps.second.outcome }}", "second ${{ steps.second.outcome == 'skipped' && 'skipped' || steps.second.outputs.status || 'missing' }}"),
+			want: "outcome を読む形にします",
+		},
+		"選びの欄を持つ行が status を飛ばしの読みなしで読めば落とす": {
+			edit: edit("first ${{ steps.first.outcome == 'skipped' && 'skipped' || steps.first.outputs.status || 'missing' }}", "first ${{ steps.first.outputs.status || 'missing' }}"),
+			want: "skipped と読んでから status を読む形",
+		},
+		"選びの欄を持つ行が飛ばしを success に読み替えれば落とす": {
+			edit: edit("second ${{ steps.second.outcome }}", "second ${{ steps.second.outcome == 'skipped' && 'success' || steps.second.outcome }}"),
+			want: "success に読み替えません",
+		},
+		"判定の step が always() を持たなければ落とす": {
+			edit: edit("      - name: Judge the checks\n        if: always()", "      - name: Judge the checks\n        if: success()"),
+			want: "always() を持たず",
+		},
 		"結果の欄の無い行を落とす": {
 			edit: edit("clean ${{ steps.clean.outcome }} selected", "clean"),
 			want: "結果の欄がありません",
@@ -167,7 +207,7 @@ func Test_selectionMessages(t *testing.T) {
 func Test_parseResults(t *testing.T) {
 	t.Parallel()
 	rows, msgs := parseResults("a ${{ steps.a.outcome }}\n\n  b ${{ steps.b.outputs.status || 'missing' }} selected\n")
-	assert.Equal(t, []resultRow{{label: "a", ref: "a"}, {label: "b", ref: "b", selection: "selected", hasSel: true}}, rows)
+	assert.Equal(t, []resultRow{{label: "a", ref: "a", kind: kindOutcome}, {label: "b", ref: "b", kind: kindStatus, selection: "selected", hasSel: true}}, rows)
 	assert.Equal(t, []string{"RESULTS の行のうち 1 行だけが選びの欄を持っています。持つなら全部の行に置いてください"}, msgs)
 
 	_, msgs = parseResults("")
@@ -189,19 +229,41 @@ func Test_splitResult(t *testing.T) {
 
 func Test_resultRef(t *testing.T) {
 	t.Parallel()
-	for value, want := range map[string]string{
-		"${{ steps.a.outcome }}":                                              "a",
-		"${{ steps.a.outputs.status || 'missing' }}":                          "a",
-		"${{ steps.a.outcome == 'skipped' && 'success' || steps.a.outcome }}": "a",
+	for value, want := range map[string]resultKind{
+		"${{ steps.a.outcome }}":                     kindOutcome,
+		"${{ steps.a.outputs.status || 'missing' }}": kindStatus,
+		"${{ steps.a.outcome == 'skipped' && 'skipped' || steps.a.outputs.status || 'missing' }}": kindSkipStatus,
+		"${{ steps.a.outcome == 'skipped' && 'success' || steps.a.outcome }}":                     kindSkipSuccess,
 	} {
-		got, ok := resultRef(value)
+		ref, kind, ok := resultRef(value)
 		assert.True(t, ok, value)
-		assert.Equal(t, want, got, value)
+		assert.Equal(t, "a", ref, value)
+		assert.Equal(t, want, kind, value)
 	}
-	for _, value := range []string{"success", "${{ steps.a.conclusion }}", "${{ steps.a.outputs.status }}", "${{ steps.a.outcome == 'skipped' && 'success' || steps.b.outcome }}"} {
-		_, ok := resultRef(value)
+	for _, value := range []string{
+		"success", "${{ steps.a.conclusion }}", "${{ steps.a.outputs.status }}",
+		"${{ steps.a.outcome == 'skipped' && 'success' || steps.b.outcome }}",
+		"${{ steps.a.outcome == 'skipped' && 'skipped' || steps.b.outputs.status || 'missing' }}",
+	} {
+		_, _, ok := resultRef(value)
 		assert.False(t, ok, value)
 	}
+}
+
+func Test_kindMessages(t *testing.T) {
+	t.Parallel()
+	status := judgeStepNode{id: "s", run: "echo \"status=success\" >> \"$GITHUB_OUTPUT\""}
+	plain := judgeStepNode{id: "p", run: "make p"}
+	sel := "(inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one'))"
+
+	assert.Empty(t, kindMessages(resultRow{label: "s", kind: kindStatus}, status), "選びの無い job は status の素の形でよい")
+	assert.Empty(t, kindMessages(resultRow{label: "s", kind: kindSkipStatus, selection: sel, hasSel: true}, status))
+	assert.Empty(t, kindMessages(resultRow{label: "p", kind: kindOutcome, selection: "selected", hasSel: true}, plain))
+	assert.Empty(t, kindMessages(resultRow{label: "p", kind: kindSkipSuccess}, plain), "選びの無い job の条件付きの step は読み替えてよい")
+	assert.Len(t, kindMessages(resultRow{label: "s", kind: kindOutcome}, status), 1)
+	assert.Len(t, kindMessages(resultRow{label: "p", kind: kindStatus}, plain), 1)
+	assert.Len(t, kindMessages(resultRow{label: "s", kind: kindStatus, selection: sel, hasSel: true}, status), 1)
+	assert.Len(t, kindMessages(resultRow{label: "p", kind: kindSkipSuccess, selection: sel, hasSel: true}, plain), 1)
 }
 
 func Test_judgeSteps(t *testing.T) {
@@ -211,7 +273,9 @@ func Test_judgeSteps(t *testing.T) {
 	got := judgeSteps(doc.Content[0])
 	require.Len(t, got, 2)
 	assert.Equal(t, judgeStepNode{line: 2, id: "a", name: "A", cond: "x", results: "r"}, got[0])
-	assert.Equal(t, judgeStepNode{line: 7}, got[1])
+	require.NoError(t, yaml.Unmarshal([]byte("steps:\n  - run: echo b\n"), &doc))
+	assert.Equal(t, "echo b", judgeSteps(doc.Content[0])[0].run)
+	assert.Equal(t, judgeStepNode{line: 7, run: "y"}, got[1])
 	assert.Nil(t, judgeSteps(nil))
 }
 

@@ -82,12 +82,13 @@ func sameSet(want, optional []string, got map[string]need) error {
 //   - 両方に在る検査は、base の値で判定する。Pull Request の側で paths や required を緩めても効かない。
 //   - head にだけ在る検査（足した検査）は、head の値で判定する。base の宣言はその検査を知らない。
 //   - base にだけ在る検査（外した検査）は判定しない。外したことは宣言の差分に現れる。
+//   - 両方に在る検査の部分も同じ扱いにする（[mergeParts]）。足した部分は head の値で走らせる。
 //
 // 判定する検査の順は、base の宣言の順のあとに head にだけ在る検査を head の順で並べる。
 func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
-	inHead := map[string]bool{}
+	inHead := map[string]checksdecl.Check{}
 	for _, c := range head.Checks {
-		inHead[c.Name] = true
+		inHead[c.Name] = c
 	}
 	inBase := map[string]bool{}
 	var (
@@ -96,8 +97,8 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 	)
 	for _, c := range base.Checks {
 		inBase[c.Name] = true
-		if inHead[c.Name] {
-			judged.Checks = append(judged.Checks, c)
+		if h, ok := inHead[c.Name]; ok {
+			judged.Checks = append(judged.Checks, mergeParts(c, h))
 		} else {
 			removed = append(removed, c.Name)
 		}
@@ -108,6 +109,47 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 		}
 	}
 	return judged, removed
+}
+
+// mergeParts は、両方の宣言に在る検査の、base の宣言 base と Pull Request の木の宣言 head から、判定に使う宣言を返す。
+// 部分は head の並びで、両方に在る部分は base の paths を、head にだけ在る部分（足した部分）は head の paths を使う。base に
+// だけ在る部分（外した部分）は使わない —— 外した部分の step は Pull Request の木の workflow に無い。検査の paths は、base の
+// paths に足した部分の paths を加えたもの（どちらかが空なら空）にする。足した部分の入力だけを変える Pull Request で、束の
+// job も足した部分も走るようにするためで、両方に在る部分と検査そのものは base の値のままなので、Pull Request の側で緩めても
+// 効かない。
+func mergeParts(base, head checksdecl.Check) checksdecl.Check {
+	if len(head.Parts) == 0 {
+		base.Parts = nil
+		return base
+	}
+	inBase := map[string]checksdecl.Part{}
+	for _, p := range base.Parts {
+		inBase[p.Name] = p
+	}
+	parts := make([]checksdecl.Part, 0, len(head.Parts))
+	paths := slices.Clone(base.Paths)
+	always := len(base.Paths) == 0
+	for _, p := range head.Parts {
+		if bp, ok := inBase[p.Name]; ok {
+			parts = append(parts, bp)
+			always = always || len(bp.Paths) == 0
+			continue
+		}
+		parts = append(parts, p)
+		always = always || len(p.Paths) == 0
+		for _, g := range p.Paths {
+			if !slices.Contains(paths, g) {
+				paths = append(paths, g)
+			}
+		}
+	}
+	base.Parts = parts
+	if always {
+		base.Paths = []string{}
+	} else {
+		base.Paths = paths
+	}
+	return base
 }
 
 // selectChecks は、[mergeDecls] が決めた検査 judged のうち、その Pull Request で走るべき検査の名前を judged の順に返す。

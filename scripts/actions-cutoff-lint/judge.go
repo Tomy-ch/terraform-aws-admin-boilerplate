@@ -26,12 +26,18 @@ var (
 	// errNoJudge は、判定の step を持つ job が1つも無いことを表す。照らす相手を失ったまま成功で返さない。
 	errNoJudge = xerrors.New("判定の step（" + judgeStep + " と env の " + resultsEnv + "）を持つ job が1件も見つかりません")
 
-	// 結果の欄の形。outcome、出力の status（無ければ missing）、条件付きの step の skipped を success に読み替える形の3つ。
-	resultOutcome = regexp.MustCompile(`^\$\{\{ steps\.([a-z0-9-]+)\.outcome \}\}$`)
-	resultStatus  = regexp.MustCompile(`^\$\{\{ steps\.([a-z0-9-]+)\.outputs\.status \|\| 'missing' \}\}$`)
-	resultSkipped = regexp.MustCompile(`^\$\{\{ steps\.([a-z0-9-]+)\.outcome == 'skipped' && 'success' \|\| steps\.([a-z0-9-]+)\.outcome \}\}$`)
+	// 結果の欄の形。outcome、出力の status（無ければ missing）、飛ばした step を skipped と読んでから出力の status を読む形、
+	// 条件付きの step の skipped を success に読み替える形の4つ。
+	resultOutcome     = regexp.MustCompile(`^\$\{\{ steps\.([a-z0-9-]+)\.outcome \}\}$`)
+	resultStatus      = regexp.MustCompile(`^\$\{\{ steps\.([a-z0-9-]+)\.outputs\.status \|\| 'missing' \}\}$`)
+	resultSkipStatus  = regexp.MustCompile(`^\$\{\{ steps\.([a-z0-9-]+)\.outcome == 'skipped' && 'skipped' \|\| steps\.([a-z0-9-]+)\.outputs\.status \|\| 'missing' \}\}$`)
+	resultSkipSuccess = regexp.MustCompile(`^\$\{\{ steps\.([a-z0-9-]+)\.outcome == 'skipped' && 'success' \|\| steps\.([a-z0-9-]+)\.outcome \}\}$`)
+	// 出力の status を書く step か。検査の失敗を status=failure に書いて exit 0 する step は、outcome では落ちを読めない。
+	writesStatus = regexp.MustCompile(`(?m)echo "status=`)
 	// 選びの欄の形。step の if: の末尾の選びの式をそのまま写し、選ばれたかを selected・unselected で返す。
 	selection = regexp.MustCompile(`^\$\{\{ (\(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '[a-z0-9-]+:[a-z0-9-]+'\)\)) && 'selected' \|\| 'unselected' \}\}$`)
+	// 判定の step の if: が、前の step の落ちと取り消しでも走るか。
+	alwaysReach = regexp.MustCompile(`\balways\(\)`)
 	// step の if: の中の選びの式。
 	stepSelection = regexp.MustCompile(`\(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '[a-z0-9-]+:[a-z0-9-]+'\)\)`)
 )
@@ -45,13 +51,25 @@ type judgeStepNode struct {
 	id      string
 	name    string
 	cond    string
+	run     string
 	results string
 }
+
+// resultKind は、結果の欄の形。
+type resultKind int
+
+const (
+	kindOutcome resultKind = iota
+	kindStatus
+	kindSkipStatus
+	kindSkipSuccess
+)
 
 // resultRow は、resultsEnv の1行。
 type resultRow struct {
 	label     string
 	ref       string
+	kind      resultKind
 	selection string
 	hasSel    bool
 }
@@ -65,7 +83,9 @@ type resultRow struct {
 //     部分を持たない job の step は、前の step の結果に依る step（要約・報告）を持ちうるので見ない。走らなかった step は
 //     判定が skipped として落とすので、緑にはならない
 //   - 選びの欄は、その step の if: の選びの式と同じ式であり、if: に選びの式を持つ step の行は選びの欄を持つ
+//   - 結果の欄の形が step に合う（[kindMessages]）
 //   - status の step は判定の step より後ろに置く
+//   - 判定の step は job に1つで、if: に always() を持つ。部分の step を持つ job は判定の step を持つ
 //
 // YAML として読めない workflow は、ほかの走査が落とすので、ここでは所見にしない。
 func judgeFindings(path, raw string) ([]lintreport.Finding, int) {
@@ -82,12 +102,30 @@ func judgeFindings(path, raw string) ([]lintreport.Finding, int) {
 	for i := 0; i+1 < len(jobs.Content); i += 2 {
 		id, job := jobs.Content[i].Value, jobs.Content[i+1]
 		steps := judgeSteps(job)
-		j := slices.IndexFunc(steps, func(s judgeStepNode) bool { return s.name == judgeStep && s.results != "" })
-		if j < 0 {
+		var judges []int
+		for k, st := range steps {
+			if st.name == judgeStep && st.results != "" {
+				judges = append(judges, k)
+			}
+		}
+		parted := slices.ContainsFunc(steps, func(st judgeStepNode) bool { return stepSelection.MatchString(st.cond) })
+		switch {
+		case len(judges) == 0 && parted:
+			findings = append(findings, lintreport.Finding{File: path, Line: job.Line, Message: fmt.Sprintf("job `%s` は部分の step を持つのに、判定の step（%s と env の %s）がありません", id, judgeStep, resultsEnv)})
+			continue
+		case len(judges) == 0:
+			continue
+		case len(judges) > 1:
+			findings = append(findings, lintreport.Finding{File: path, Line: steps[judges[1]].line, Message: fmt.Sprintf("job `%s` が判定の step を %d 個持っています。1つにしてください", id, len(judges))})
 			continue
 		}
+		j := judges[0]
 		checked++
-		for _, m := range jobJudgeMessages(steps, j) {
+		msgs := jobJudgeMessages(steps, j)
+		if !alwaysReach.MatchString(steps[j].cond) {
+			msgs = append(msgs, "if: が always() を持たず、前の step が落ちると判定が走りません")
+		}
+		for _, m := range msgs {
 			findings = append(findings, lintreport.Finding{File: path, Line: steps[j].line, Message: fmt.Sprintf("job `%s` の判定の step: %s", id, m)})
 		}
 	}
@@ -136,6 +174,7 @@ func jobJudgeMessages(steps []judgeStepNode, j int) []string {
 			continue
 		}
 		out = append(out, selectionMessages(r, st)...)
+		out = append(out, kindMessages(r, st)...)
 	}
 	for _, id := range order {
 		if !read[id] {
@@ -180,12 +219,12 @@ func parseResults(body string) ([]resultRow, []string) {
 			continue
 		}
 		value, sel := splitResult(rest)
-		ref, ok := resultRef(value)
+		ref, kind, ok := resultRef(value)
 		if !ok {
 			out = append(out, fmt.Sprintf("行 `%s` の結果の欄 `%s` が決まった形（outcome・outputs.status || 'missing'・skipped の読み替え）ではありません", label, value))
 			continue
 		}
-		r := resultRow{label: label, ref: ref}
+		r := resultRow{label: label, ref: ref, kind: kind}
 		switch sel {
 		case "":
 		case "selected":
@@ -229,18 +268,40 @@ func splitResult(rest string) (value, sel string) {
 	return value, strings.TrimSpace(sel)
 }
 
-// resultRef は、結果の欄 value が読む step の id を返します。決まった形でなければ ok が false。
-func resultRef(value string) (string, bool) {
+// resultRef は、結果の欄 value が読む step の id と欄の形を返します。決まった形でなければ ok が false。
+func resultRef(value string) (string, resultKind, bool) {
 	if m := resultOutcome.FindStringSubmatch(value); m != nil {
-		return m[1], true
+		return m[1], kindOutcome, true
 	}
 	if m := resultStatus.FindStringSubmatch(value); m != nil {
-		return m[1], true
+		return m[1], kindStatus, true
 	}
-	if m := resultSkipped.FindStringSubmatch(value); m != nil && m[1] == m[2] {
-		return m[1], true
+	if m := resultSkipStatus.FindStringSubmatch(value); m != nil && m[1] == m[2] {
+		return m[1], kindSkipStatus, true
 	}
-	return "", false
+	if m := resultSkipSuccess.FindStringSubmatch(value); m != nil && m[1] == m[2] {
+		return m[1], kindSkipSuccess, true
+	}
+	return "", 0, false
+}
+
+// kindMessages は、行 r の結果の欄の形が、それが結果を読む step st に合わないことを返します。出力の status を書く step は
+// status の形で読む。選びの欄（式）を持つ行は、飛ばした step を success に読み替えず、status を書く step は飛ばしたことを
+// skipped と読んでから status を読む —— 選ばれずに飛ばした step の status は空で、missing と読むと正しく絞った run が落ちる。
+func kindMessages(r resultRow, st judgeStepNode) []string {
+	status := writesStatus.MatchString(st.run)
+	selected := r.hasSel && r.selection != "selected"
+	switch {
+	case status && r.kind != kindStatus && r.kind != kindSkipStatus:
+		return []string{fmt.Sprintf("行 `%s` の step `%s` は出力の status を書くので、結果の欄は outputs.status を読む形にします", r.label, st.id)}
+	case !status && (r.kind == kindStatus || r.kind == kindSkipStatus):
+		return []string{fmt.Sprintf("行 `%s` の step `%s` は出力の status を書かないので、結果の欄は outcome を読む形にします", r.label, st.id)}
+	case selected && r.kind == kindSkipSuccess:
+		return []string{fmt.Sprintf("行 `%s` は選びの欄を持つので、飛ばした step を success に読み替えません", r.label)}
+	case selected && r.kind == kindStatus:
+		return []string{fmt.Sprintf("行 `%s` は選びの欄を持つので、飛ばしたことを skipped と読んでから status を読む形にします", r.label)}
+	}
+	return nil
 }
 
 // judgeSteps は、job の steps を、照合に要る欄だけ読んで並べます。
@@ -255,6 +316,7 @@ func judgeSteps(job *yaml.Node) []judgeStepNode {
 		n.id = scalar(st, "id")
 		n.name = scalar(st, "name")
 		n.cond = scalar(st, "if")
+		n.run = scalar(st, "run")
 		env := mapValue(st, "env")
 		n.results = scalar(env, resultsEnv)
 		out = append(out, n)

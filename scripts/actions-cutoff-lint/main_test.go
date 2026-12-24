@@ -46,7 +46,7 @@ const judged = `jobs:
       - name: First
         id: first
         if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one'))"
-        run: "true"
+        run: echo "status=success" >> "$GITHUB_OUTPUT"
       - name: Second
         id: second
         if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))"
@@ -59,7 +59,7 @@ const judged = `jobs:
         if: always()
         env:
           RESULTS: |
-            first ${{ steps.first.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one')) && 'selected' || 'unselected' }}
+            first ${{ steps.first.outcome == 'skipped' && 'skipped' || steps.first.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one')) && 'selected' || 'unselected' }}
             second ${{ steps.second.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two')) && 'selected' || 'unselected' }}
             clean ${{ steps.clean.outcome }} selected
         run: "true"
