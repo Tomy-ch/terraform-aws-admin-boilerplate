@@ -416,6 +416,68 @@ func Test_forEachProviderEntry(t *testing.T) {
 	})
 }
 
+func Test_forEachRequiredProvider(t *testing.T) {
+	t.Parallel()
+
+	attrs := func(t *testing.T, src string) hclsyntax.Attributes {
+		t.Helper()
+		b, err := parseTFBody([]byte("required_providers {\n"+src+"}\n"), "x.tf")
+		require.NoError(t, err)
+		require.Len(t, b.Blocks, 1)
+		return b.Blocks[0].Body.Attributes
+	}
+
+	t.Run("block の要求をすべて、local の名前とともに渡す", func(t *testing.T) {
+		t.Parallel()
+		src := "aws = { source = \"hashicorp/aws\", configuration_aliases = [aws.a] }\nrandom = { source = \"hashicorp/random\" }\n"
+		got := map[string]providerEntry{}
+		err := forEachRequiredProvider(attrs(t, src), "x.tf", func(local string, e providerEntry) error {
+			got[local] = e
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]providerEntry{
+			"aws":    {source: "hashicorp/aws", aliases: []string{"aws.a"}},
+			"random": {source: "hashicorp/random"},
+		}, got)
+	})
+
+	t.Run("要求の無い block は fn を呼ばない", func(t *testing.T) {
+		t.Parallel()
+		called := false
+		err := forEachRequiredProvider(attrs(t, ""), "x.tf", func(string, providerEntry) error {
+			called = true
+			return nil
+		})
+		require.NoError(t, err)
+		assert.False(t, called)
+	})
+
+	t.Run("読めない要求は errProviders で、fn を呼ばない", func(t *testing.T) {
+		t.Parallel()
+		called := false
+		err := forEachRequiredProvider(attrs(t, "aws = { version = \"6.0.0\" }\n"), "x.tf", func(string, providerEntry) error {
+			called = true
+			return nil
+		})
+		require.ErrorIs(t, err, errProviders)
+		assert.False(t, called)
+	})
+
+	t.Run("fn のエラーで止め、そのエラーを返す", func(t *testing.T) {
+		t.Parallel()
+		errStop := errors.New("stop")
+		src := "aws = { source = \"hashicorp/aws\" }\nrandom = { source = \"hashicorp/random\" }\n"
+		calls := 0
+		err := forEachRequiredProvider(attrs(t, src), "x.tf", func(string, providerEntry) error {
+			calls++
+			return errStop
+		})
+		require.ErrorIs(t, err, errStop)
+		assert.Equal(t, 1, calls)
+	})
+}
+
 func Test_fileAliases(t *testing.T) {
 	t.Parallel()
 

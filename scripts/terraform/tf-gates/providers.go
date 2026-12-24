@@ -106,15 +106,25 @@ func forEachProviderEntry(body *hclsyntax.Body, name string, fn func(local strin
 			if rp.Type != "required_providers" {
 				continue
 			}
-			for local, attr := range rp.Body.Attributes {
-				e, err := readEntry(local, attr, name)
-				if err != nil {
-					return err
-				}
-				if err := fn(local, e); err != nil {
-					return err
-				}
+			if err := forEachRequiredProvider(rp.Body.Attributes, name, fn); err != nil {
+				return err
 			}
+		}
+	}
+
+	return nil
+}
+
+// forEachRequiredProvider は、1つの required_providers block の要求 attrs を1つずつ読み、local の名前とともに fn へ
+// 渡します。読めない要求か fn のエラーで止め、そのエラーを返します。
+func forEachRequiredProvider(attrs hclsyntax.Attributes, name string, fn func(local string, e providerEntry) error) error {
+	for local, attr := range attrs {
+		e, err := readEntry(local, attr, name)
+		if err != nil {
+			return err
+		}
+		if err := fn(local, e); err != nil {
+			return err
 		}
 	}
 
