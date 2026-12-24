@@ -520,7 +520,7 @@ func checkHookCommandFallback(t *testing.T) {
 		stderr string
 	}{
 		"知らせ: 起動部が無い":           {sub: "doc-router", setup: func(*testing.T, string) {}, stdout: "json", stderr: missing},
-		"知らせ: 起動部が 1 で終わる":      {sub: "doc-router", setup: writeLauncher("echo x >&2; exit 1\n"), stdout: "json"},
+		"知らせ: 起動部が 1 で終わる":      {sub: "doc-router", setup: writeLauncher("echo x >&2; exit 1\n"), stdout: "json", stderr: "x\n"},
 		"知らせ: 起動部が 0 で終われば出力だけ": {sub: "doc-router", setup: writeLauncher("echo ok\n"), stdout: "ok\n"},
 		"知らせ: session-start の行は、起動に失敗すると SessionStart の文脈へ固定の1行を渡す": {sub: "session-start", event: EventSessionStart, setup: writeLauncher("exit 1\n"), stdout: "json"},
 		"打刻: 起動部が無い":                {sub: "closed-loop", setup: func(*testing.T, string) {}, stderr: missing},
@@ -547,9 +547,7 @@ func checkHookCommandFallback(t *testing.T) {
 				want = `{"hookSpecificOutput":{"additionalContext":"` + msgLaunchFail + `","hookEventName":"` + event + `"}}` + "\n"
 			}
 			assert.Equal(t, want, out.String())
-			if tc.stderr != "" {
-				assert.Equal(t, tc.stderr, errb.String())
-			}
+			assert.Equal(t, tc.stderr, errb.String())
 		})
 	}
 }
@@ -575,14 +573,28 @@ func checkHookCommandCodex(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "doc-router -agent codex\n", string(out))
 
+	var environ []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			environ = append(environ, kv)
+		}
+	}
+	outsideDir := t.TempDir()
+	environ = append(environ, "GIT_CEILING_DIRECTORIES="+filepath.Dir(outsideDir))
 	for sub, want := range map[string]string{
 		"doc-router":  `{"hookSpecificOutput":{"additionalContext":"` + msgLaunchFail + `","hookEventName":"PreToolUse"}}` + "\n",
 		"closed-loop": "",
 	} {
-		outside := exec.CommandContext(t.Context(), "sh", "-c", hookCommand(HookRow{Agent: AgentCodex, Event: EventPreToolUse, Sub: sub}, "x"))
-		outside.Dir = t.TempDir()
-		got, err := outside.Output()
-		require.NoError(t, err, "git の木の外でも 0 で終わる: %s", sub)
-		assert.Equal(t, want, string(got), sub)
+		t.Run("git の作業ツリーの外では、起動部が見つからないと stderr へ出して 0 で終わる（"+sub+"）", func(t *testing.T) {
+			t.Parallel()
+			outside := exec.CommandContext(t.Context(), "sh", "-c", hookCommand(HookRow{Agent: AgentCodex, Event: EventPreToolUse, Sub: sub}, "x"))
+			outside.Dir = outsideDir
+			outside.Env = environ
+			var out, errb bytes.Buffer
+			outside.Stdout, outside.Stderr = &out, &errb
+			require.NoError(t, outside.Run())
+			assert.Equal(t, want, out.String())
+			assert.Equal(t, "agent-hook: 起動部（"+launcher+"）が見つかりません\n", errb.String())
+		})
 	}
 }

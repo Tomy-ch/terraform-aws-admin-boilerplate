@@ -553,16 +553,28 @@ func TestStore_lock(t *testing.T) {
 		_, err = st.lock()
 		require.ErrorIs(t, err, ErrBusy)
 	})
-	t.Run("LockWait を縮めれば、その上限で ErrBusy", func(t *testing.T) {
-		t.Parallel()
-		st := newTestStore(t)
-		release, err := st.lock()
-		require.NoError(t, err)
-		defer release()
-		st.LockWait = 100 * time.Millisecond
-		began := time.Now()
-		_, err = st.lock()
-		require.ErrorIs(t, err, ErrBusy)
-		assert.Less(t, time.Since(began), 2*time.Second, "既定の上限まで待たない")
-	})
+	// 時計を呼ぶたびに1秒進めると、待ちの上限が w 秒なら、時計を w+1 回呼んだところで ErrBusy になる。
+	for name, tc := range map[string]struct {
+		wait  time.Duration
+		calls int
+	}{
+		"LockWait を縮めれば、その上限の分だけ試して ErrBusy":   {wait: 2 * time.Second, calls: 3},
+		"LockWait が0なら、既定の上限まで試して ErrBusy":     {wait: 0, calls: int(stateWait/time.Second) + 1},
+		"LockWait が負なら、既定の上限まで試して ErrBusy":     {wait: -time.Second, calls: int(stateWait/time.Second) + 1},
+		"LockWait が既定の上限より長ければ、既定の上限で ErrBusy": {wait: 2 * stateWait, calls: int(stateWait/time.Second) + 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := newTestStore(t)
+			release, err := st.lock()
+			require.NoError(t, err)
+			defer release()
+			now, calls := t0, 0
+			st.Now = func() time.Time { calls++; now = now.Add(time.Second); return now }
+			st.LockWait = tc.wait
+			_, err = st.lock()
+			require.ErrorIs(t, err, ErrBusy)
+			assert.Equal(t, tc.calls, calls)
+		})
+	}
 }

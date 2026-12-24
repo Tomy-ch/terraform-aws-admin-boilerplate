@@ -187,16 +187,17 @@ func Test_storeEvent(t *testing.T) {
 			assert.NoDirExists(t, filepath.Join(root, closedloop.Dir))
 		})
 
-		t.Run("ロックの持ち主がいれば、期限から書き込みの分を引いた残りだけ待って ErrBusy", func(t *testing.T) {
+		t.Run("ロックの持ち主がいれば、期限から書き込みの分を引いた残りだけ待ち、期限の前に ErrBusy", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			release, ok, err := closedloop.TryLock(filepath.Join(root, closedloop.Dir, "state.lock"))
 			require.NoError(t, err)
 			require.True(t, ok)
 			defer release()
-			ctx, cancel := context.WithTimeout(t.Context(), writeMargin+200*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), writeMargin+time.Second)
 			defer cancel()
 			require.ErrorIs(t, storeEvent(ctx, root, start), closedloop.ErrBusy)
+			// 期限の前に返ることの余裕は、構造上 writeMargin だけである。
 			assert.NoError(t, ctx.Err(), "期限の前に返る")
 			assert.Empty(t, windows(t, root))
 		})

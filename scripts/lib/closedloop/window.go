@@ -88,8 +88,8 @@ type Store struct {
 	Root string
 	Now  func() time.Time
 	Rand io.Reader
-	// LockWait は、置き場のロックを待つ上限（0 なら既定の上限）。期限の短い hook が、ロックの待ちで打ち切られないために
-	// 縮める。ロックを取った後の書き込みは縮めない。
+	// LockWait は、置き場のロックを待つ上限を縮める値（0 以下か既定の上限以上なら既定の上限）。期限の短い hook が、
+	// ロックの待ちで打ち切られないために縮める。ロックを取った後の書き込みは縮めない。
 	LockWait time.Duration
 }
 
@@ -409,7 +409,7 @@ func WriteFile(path string, data []byte) error {
 // lock は、置き場の状態を変える間のロックを、短い時間だけ待って取ります。
 func (s Store) lock() (func(), error) {
 	wait := stateWait
-	if s.LockWait > 0 {
+	if s.LockWait > 0 && s.LockWait < stateWait {
 		wait = s.LockWait
 	}
 	deadline := s.Now().Add(wait)

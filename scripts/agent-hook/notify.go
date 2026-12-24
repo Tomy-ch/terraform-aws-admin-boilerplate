@@ -133,7 +133,7 @@ func runSessionStart(ctx context.Context, args []string, p hookpayload.Payload, 
 }
 
 // runDocRouter は、編集先を統べる文書（docrouter.Resolve）を、書く前に PreToolUse の文脈へ足します。編集の道具でない、
-// 編集先が hook の cwd の作業ツリーの外、どの編集先にも文書が当たらない、のどれかなら何も出さない。編集の道具なのに編集先を
+// 編集先が hook の cwd の作業ツリーの外（`..` を含まないもの）、どの編集先にも文書が当たらない、のどれかなら何も出さない。編集の道具なのに編集先を
 // 1つも読めなければ（apply_patch の patch の見出しの形が変わったときなど）、読めないことを知らせる。
 func runDocRouter(ctx context.Context, args []string, p hookpayload.Payload, e env) int {
 	agent, _, msg := prepare(ctx, "doc-router", args, p, e)
@@ -173,7 +173,8 @@ func runDocRouter(ctx context.Context, args []string, p hookpayload.Payload, e e
 }
 
 // docLines は、作業ツリーの直下 tree の中の編集先ごとに、統べる文書を並べた1行を返します。木の外の編集先と、文書の当たらない
-// 編集先は行にしない。`..` を含む編集先は引かず、引かなかったことを1行で添える（黙って落とさない）。
+// 編集先は行にしない。`..` を含む編集先は、木の内外を判定せずに引かず、引かなかったことを1度だけ1行で添える（黙って落と
+// さない）。
 func docLines(tree, cwd string, targets []string, routes []docrouter.Route) ([]string, error) {
 	var lines []string
 	dotDot := false

@@ -254,6 +254,9 @@ func Test_runDocRouter(t *testing.T) {
 				want: []string{docsA, "- x.txt: README.md", dotDotLine}},
 			{name: "Codex の apply_patch の .. を含む編集先は引かず、引かなかったことを添える", agent: agentrules.AgentCodex, in: patch(root, "*** Update File: docs/../docs/a.md\n*** Update File: docs/b.md\n"),
 				want: []string{"- docs/b.md: docs/README.md, docs/adr/README.md", dotDotLine}},
+			{name: "Codex の apply_patch の .. の編集先が複数でも、引かなかったことを1度だけ添える", agent: agentrules.AgentCodex, in: patch(root, "*** Update File: ../a.md\n*** Update File: docs/../b.md\n"),
+				want: []string{dotDotLine}},
+			{name: "Claude Code の Edit の .. を含む編集先は引かず、引かなかったことだけを添える", agent: agentrules.AgentClaude, in: edit("Edit", filepath.Join(root, "docs"), "../docs/a.md"), want: []string{dotDotLine}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
