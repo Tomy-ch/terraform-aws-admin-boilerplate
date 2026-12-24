@@ -39,7 +39,8 @@ scripts/lib/branchdecl/               @Tomy-ch
 # 検査は base の commit のコードで走るが、job の定義は Pull Request の側のものである。
 scripts/repo-settings/                @Tomy-ch
 .makefiles/github/setting/repo-settings.mk @Tomy-ch
-.github/workflows/repo-settings.yaml  @Tomy-ch
+# repo-settings-check は repo-lint.yaml の部分として走る。
+.github/workflows/repo-lint.yaml      @Tomy-ch
 
 # Pull Request の gate と線の検証（ADR-0603 決定17・37）、役割ごとの ruleset の宣言（決定35）。検査の paths を狭めても、
 # required を false にしても、gate はその宣言どおりに判定して通る。deploy-gate-<env>.yaml の出所の検査は

@@ -6,19 +6,19 @@
 sync-ai-handoff:
 	@$(call RUN_SCRIPT_HOST_ARGS,sync-ai) -contract "$(CONTRACT)"$(foreach t,$(TARGETS), -target "$(t)")$(if $(MODEL), -model "$(MODEL)")$(if $(TIMEOUT), -timeout "$(TIMEOUT)")
 
-.PHONY: agent-rules-apply ## エージェントに走らせない・確かめてから走らせる操作の Codex の rules（.codex/rules/）と Claude Code の設定（.claude/settings.json）を宣言から生成
+.PHONY: agent-rules-apply ## エージェントに走らせない・確かめてから走らせる操作の Codex の rules（.codex/rules/）と、hook の表を含む Claude Code の設定（.claude/settings.json）と Codex の hook（.codex/hooks.json）を宣言から生成
 agent-rules-apply:
 	@$(call RUN_SCRIPT,agent-rules,apply)
 
-.PHONY: agent-rules-check ## .codex/rules/ と .claude/settings.json が宣言どおりか検証（書き換えなし。無い生成物もずれとする）
+.PHONY: agent-rules-check ## .codex/rules/ と .claude/settings.json と .codex/hooks.json が宣言どおりか検証（書き換えなし。無い生成物もずれとする）
 agent-rules-check:
 	@$(call RUN_SCRIPT,agent-rules,check)
 
 # 1回目の build に binary の入力の hash を計算させ、その値を埋め込んで build し直す（agent-hook は起動のたびに今の source
 # と照らす）。1回目と2回目の間は tmp/bin/agent-hook が hash を持たず、hook は判定せずに知らせる（.claude/README.md）。
 # どこかで落ちたら、build の前の binary に戻し、前の binary が無ければ途中の binary を取り除く（hash を持たない binary を残さない）。
-.PHONY: agent-hook-build ## Claude Code の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build
-# host(agent-hook): agent-hook — Claude Code の hook（.claude/settings.json の PreToolUse から scripts/agent-hook/launch.sh）がホストで起動する
+.PHONY: agent-hook-build ## Claude Code と Codex の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build
+# host(agent-hook): agent-hook,make,host-state — Claude Code と Codex の hook（.claude/settings.json と .codex/hooks.json から scripts/agent-hook/launch.sh）がホストで起動し、作業の窓の置き場を読み書きし、送出の make を起動する
 agent-hook-build:
 	@set -eu; b="$(SCRIPT_BIN)/agent-hook"; p="$(SCRIPT_BIN)/.agent-hook.prev"; \
 	if [ -f "$$b" ]; then cp -p "$$b" "$$p"; fi; \

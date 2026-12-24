@@ -272,6 +272,16 @@ func Test_runCommandGuard(t *testing.T) {
 			assert.Equal(t, 0, runCommandGuard(t.Context(), []string{"-contract", agentrules.Contract()}, bash(dir, "terraform import a b"), e))
 			assert.Contains(t, out.String(), `"permissionDecision":"ask"`)
 		})
+
+		t.Run("表が渡す -agent claude を受ける", func(t *testing.T) {
+			t.Parallel()
+			dir := project(t)
+			id, err := sourceHash(t.Context(), dir)
+			require.NoError(t, err)
+			e, out, _ := testEnv(dir, id, "")
+			assert.Equal(t, 0, runCommandGuard(t.Context(), []string{"-agent", "claude", "-contract", agentrules.Contract()}, bash(dir, "terraform import a b"), e))
+			assert.Contains(t, out.String(), `"permissionDecision":"ask"`)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -291,6 +301,7 @@ func Test_runCommandGuard(t *testing.T) {
 			{name: "埋め込んだ識別が無い", dir: dir, id: "", args: []string{"-contract", agentrules.Contract()}, msg: msgStale},
 			{name: "契約の版が違う", dir: dir, id: id, args: []string{"-contract", "x"}, msg: msgContract},
 			{name: "余計な引数", dir: dir, id: id, args: []string{"-contract", "x", "y"}, msg: msgUsage},
+			{name: "Claude Code でないエージェント", dir: dir, id: id, args: []string{"-agent", "codex", "-contract", agentrules.Contract()}, msg: msgUsage},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name+"なら固定の1行で 1", func(t *testing.T) {

@@ -6,7 +6,7 @@ name: Config Scan
 # and gated at release time.
 #
 # docker-compose files are NOT covered: Trivy ships no compose checks. hadolint
-# (docker-lint.yaml) lints the Dockerfiles for style and correctness; this workflow
+# (the docker-lint part of repo-lint.yaml) lints the Dockerfiles for style and correctness; this workflow
 # is the security-policy layer over them.
 
 on:
