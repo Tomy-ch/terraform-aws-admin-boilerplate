@@ -1,6 +1,6 @@
 ## PyPI 側の道具と、その lockfile（ADR-0503 決定14-17）
 ##
-## lockfile の生成は**ホストの uv で実行する**（理由は同 決定4）。uv と Python は make host-tools-install が
+## lockfile の生成は**ホストの uv で実行する**（理由は同 決定4）。uv と Python は make setup-host-tools-install が
 ## mise.toml の版で入れる。照合は PyPI を引かずに lockfile だけを読む。
 
 .PHONY: py-lock ## python/ の宣言から lockfile を作り直す（PyPI を引くので手元で走らせる）

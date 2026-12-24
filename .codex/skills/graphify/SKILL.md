@@ -45,7 +45,7 @@ TFLint、Policy Test などの検査が実際に示した範囲で答える。�
 
 | 出力 | 考えられる原因 | 利用者へ伝えること |
 | --- | --- | --- |
-| host で uv・Python が PATH に無い、または Python の版が宣言と違う | 必要な道具や版が揃っていない | `make host-tools-install` が導入する道具であること |
+| host で uv・Python が PATH に無い、または Python の版が宣言と違う | 必要な道具や版が揃っていない | `make setup-host-tools-install` が導入する道具であること |
 | host で lockfile の同期に失敗、または container でイメージを組めない | 宣言とのずれ、ハッシュ不一致、取得失敗 | 該当行をそのまま示し、`make py-lock-check` で lockfile を照合できること |
 | container で Docker に接続できない | コンテナの経路が使えない | `RUNNER_MODE=host` の経路があること |
 

@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"mvdan.cc/sh/v3/syntax"
+
+	"terraform-aws-boilerplate/scripts/lib/shcall"
 )
 
 // firstWord は、src を読んで、最初の起動の i 番目の語の構文木を返します。
@@ -65,7 +67,7 @@ func Test_parseCalls(t *testing.T) {
 			calls, err := parseCalls("\nA=1 B=\"$x\" P=\"/r/tmp/bin:$PATH\" make go-x")
 			require.NoError(t, err)
 			require.Len(t, calls, 1)
-			assert.Equal(t, map[string]string{"A": "1", "B": dynamicValue, "P": dynamicValue}, calls[0].Assigns)
+			assert.Equal(t, map[string]string{"A": "1", "B": shcall.DynamicValue, "P": shcall.DynamicValue}, calls[0].Assigns)
 			assert.Equal(t, "/r/tmp/bin:", calls[0].AssignPrefix["P"])
 			assert.Equal(t, 2, calls[0].Line)
 		})
@@ -74,7 +76,7 @@ func Test_parseCalls(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		_, err := parseCalls("case x in")
-		require.ErrorIs(t, err, errShell)
+		require.ErrorIs(t, err, shcall.ErrShell)
 	})
 }
 
@@ -85,78 +87,12 @@ func Test_shCall_Name(t *testing.T) {
 	assert.Empty(t, shCall{}.Name(), "語が無ければ空")
 }
 
-func Test_wordLiteral(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct {
-		src  string
-		want string
-		lit  bool
-	}{
-		"裸の字":            {"x a", "a", true},
-		"単引用":            {"x 'a b'", "a b", true},
-		"二重引用":           {`x "a b"`, "a b", true},
-		"$PWD はそのまま":     {`x "$PWD/tmp/bin/t"`, "$PWD/tmp/bin/t", true},
-		"$PWD の展開の操作は不可": {`x "${PWD%/x}"`, "", false},
-		"変数は字面で決まらない":    {`x "$y"`, "", false},
-		"コマンド置換は決まらない":   {"x $(y)", "", false},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			got, lit := wordLiteral(firstWord(t, tc.src, 1))
-			assert.Equal(t, tc.lit, lit)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func Test_isPWD(t *testing.T) {
-	t.Parallel()
-	pe := func(src string) *syntax.ParamExp {
-		w := firstWord(t, src, 1)
-		p, ok := w.Parts[0].(*syntax.ParamExp)
-		require.True(t, ok)
-		return p
-	}
-	assert.True(t, isPWD(pe("x $PWD")))
-	assert.False(t, isPWD(pe("x $HOME")), "ほかの変数")
-	assert.False(t, isPWD(pe("x ${PWD:-/}")), "展開の操作つき")
-	assert.False(t, isPWD(pe("x ${#PWD}")), "長さ")
-}
-
-func Test_wordPrefix(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, "VAR=", wordPrefix(firstWord(t, `x VAR="$y"`, 1)))
-	assert.Equal(t, "/r/tmp/bin:", wordPrefix(firstWord(t, `x "/r/tmp/bin:$PATH"`, 1)))
-	assert.Equal(t, "ab", wordPrefix(firstWord(t, `x a'b'`, 1)))
-	assert.Empty(t, wordPrefix(firstWord(t, `x $y/z`, 1)), "先頭が字面で決まらなければ空")
-}
-
 func Test_wordRaw(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, `"$d/x"`, wordRaw(firstWord(t, `x "$d/x"`, 1)), "引用と展開を残す")
 	assert.Equal(t, `$d/x`, wordRaw(firstWord(t, `x $d/x`, 1)))
 	assert.NotEqual(t, wordRaw(firstWord(t, `x "$d/x"`, 1)), wordRaw(firstWord(t, `x "$d/y"`, 1)), "違う語は違う原文")
 	assert.Equal(t, `'a b'`, wordRaw(firstWord(t, `x 'a b'`, 1)))
-}
-
-func Test_wordParam(t *testing.T) {
-	t.Parallel()
-	cases := map[string]string{
-		`x "$@"`:   "@",
-		`x $0`:     "0",
-		`x "$1"`:   "1",
-		`x $*`:     "*",
-		`x $y`:     "",
-		`x "a$@"`:  "",
-		`x ${1:-}`: "",
-	}
-	for src, want := range cases {
-		t.Run(src, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, want, wordParam(firstWord(t, src, 1)))
-		})
-	}
 }
 
 func call0(t *testing.T, src string) shCall {
@@ -215,7 +151,7 @@ func Test_unwrapCall(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				_, _, err := unwrapCall(call0(t, src))
-				require.ErrorIs(t, err, errShell)
+				require.ErrorIs(t, err, shcall.ErrShell)
 			})
 		}
 	})
@@ -250,11 +186,11 @@ func Test_unwrapCallEnv(t *testing.T) {
 	got, _, cleared, err := unwrapCallEnv(call0(t, "env A=1 B=\"$c\" make x"))
 	require.NoError(t, err)
 	assert.False(t, cleared)
-	assert.Equal(t, map[string]string{"A": "1", "B": dynamicValue}, got.Assigns, "env の代入を起動の前置きの代入に移す")
+	assert.Equal(t, map[string]string{"A": "1", "B": shcall.DynamicValue}, got.Assigns, "env の代入を起動の前置きの代入に移す")
 	_, _, cleared, err = unwrapCallEnv(call0(t, `env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') make x`))
 	require.NoError(t, err)
 	assert.True(t, cleared, "変数を消す置換は env を写せない")
-	assert.Equal(t, dynamicValue, call0(t, "A+=x make y").Assigns["A"], "追記の代入は外の値に依る")
+	assert.Equal(t, shcall.DynamicValue, call0(t, "A+=x make y").Assigns["A"], "追記の代入は外の値に依る")
 }
 
 func Test_shCall_from(t *testing.T) {
@@ -287,4 +223,20 @@ func Test_queryWords(t *testing.T) {
 		_, ok := queryWords(src)
 		assert.False(t, ok, name)
 	}
+}
+
+func Test_onlyStderrToDevNull(t *testing.T) {
+	t.Parallel()
+	redirs := func(src string) []*syntax.Redirect {
+		f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+		require.NoError(t, err)
+		require.Len(t, f.Stmts, 1)
+		return f.Stmts[0].Redirs
+	}
+	assert.True(t, onlyStderrToDevNull(redirs("x")), "リダイレクトが無い")
+	assert.True(t, onlyStderrToDevNull(redirs("x 2>/dev/null")))
+	assert.False(t, onlyStderrToDevNull(redirs("x >/dev/null")), "標準出力")
+	assert.False(t, onlyStderrToDevNull(redirs("x 2>out")), "宛先が /dev/null でない")
+	assert.False(t, onlyStderrToDevNull(redirs(`x 2>"$f"`)), "宛先が字面で決まらない")
+	assert.False(t, onlyStderrToDevNull(redirs("x 2>>/dev/null")), "追記")
 }

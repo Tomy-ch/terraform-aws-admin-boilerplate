@@ -1334,7 +1334,7 @@ func candidates(t *testing.T, root string) []string {
 // passVerify は署名の照合を通す。署名の照合そのものは signature_test.go が持つ。
 func passVerify(string, io.Writer) error { return nil }
 
-const soundHostToolsMake = "host-tools-install:\n\t@command -v mise >/dev/null 2>&1 \\\n\t\t|| { echo \"mise が要ります\"; exit 1; }\n\t@MISE_LOCKED=1 mise install \"a@1\"\n\t@MISE_LOCKED=1 mise install \"b@1\"\n\t@MISE_LOCKED=1 mise install \"c@1\"\n\t@mise reshim\n\t@echo \"入れました\"\n"
+const soundHostToolsMake = "setup-host-tools-install:\n\t@command -v mise >/dev/null 2>&1 \\\n\t\t|| { echo \"mise が要ります\"; exit 1; }\n\t@MISE_LOCKED=1 mise install \"a@1\"\n\t@MISE_LOCKED=1 mise install \"b@1\"\n\t@MISE_LOCKED=1 mise install \"c@1\"\n\t@mise reshim\n\t@echo \"入れました\"\n"
 
 const soundToolsDockerfile = "# MISE_LOCKED=0 はコメント\nENV A=1 \\\n    MISE_LOCKED=1\nRUN mise install x\n"
 
@@ -1422,7 +1422,7 @@ func Test_checkLockedInstalls(t *testing.T) {
 	t.Run("host-tools.mk だけが外れれば errLock で、host-tools.mk だけを名指す", func(t *testing.T) {
 		t.Parallel()
 
-		err := checkLockedInstalls(writeMake(t, "host-tools-install:\n\t@mise install \"a@1\"\n"))
+		err := checkLockedInstalls(writeMake(t, "setup-host-tools-install:\n\t@mise install \"a@1\"\n"))
 
 		require.ErrorIs(t, err, errLock)
 		assert.Contains(t, err.Error(), hostToolsMake)
@@ -1583,7 +1583,7 @@ func Test_lockedMakefile(t *testing.T) {
 	t.Run("レシピの頭の @・+・- は外して読む", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Empty(t, lockedMakefile([]byte("host-tools-install:\n\t+MISE_LOCKED=1 mise install \"a@1\"\n\t-@mise reshim\n")))
+		assert.Empty(t, lockedMakefile([]byte("setup-host-tools-install:\n\t+MISE_LOCKED=1 mise install \"a@1\"\n\t-@mise reshim\n")))
 	})
 
 	t.Run("ほかの target と、レシピの外（コメント・変数の行）は mise を呼ばなければ見ない", func(t *testing.T) {
@@ -1598,19 +1598,19 @@ func Test_lockedMakefile(t *testing.T) {
 			name, content, want string
 		}{
 			{"1行だけ付け忘れた", strings.Replace(soundHostToolsMake, "\t@MISE_LOCKED=1 mise install \"b@1\"", "\t@mise install \"b@1\"", 1), "読めない行"},
-			{"代入を別の行へ移した", "host-tools-install:\n\t@MISE_LOCKED=1 true\n\t@mise install \"a@1\"\n", "読めない行"},
-			{"export で書き換える", "host-tools-install:\n\texport MISE_LOCKED=0; MISE_LOCKED=1 mise install \"a@1\"\n", "読めない行"},
-			{"値が 1 でない", "host-tools-install:\n\t@MISE_LOCKED=0 mise install \"a@1\"\n", "読めない行"},
+			{"代入を別の行へ移した", "setup-host-tools-install:\n\t@MISE_LOCKED=1 true\n\t@mise install \"a@1\"\n", "読めない行"},
+			{"export で書き換える", "setup-host-tools-install:\n\texport MISE_LOCKED=0; MISE_LOCKED=1 mise install \"a@1\"\n", "読めない行"},
+			{"値が 1 でない", "setup-host-tools-install:\n\t@MISE_LOCKED=0 mise install \"a@1\"\n", "読めない行"},
 			{"保護の無い install を足した", soundHostToolsMake + "\t@mise install \"d@1\"\n", "読めない行"},
-			{"; で別の呼び出しを続ける", "host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a@1\"; mise use \"b@1\"\n", "読めない行"},
+			{"; で別の呼び出しを続ける", "setup-host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a@1\"; mise use \"b@1\"\n", "読めない行"},
 			{"command で包む", strings.Replace(soundHostToolsMake, "\t@MISE_LOCKED=1 mise install \"b@1\"", "\t@command mise install \"b@1\"", 1), "読めない行"},
 			{"引用符の中のシェルで入れる", strings.Replace(soundHostToolsMake, "\t@MISE_LOCKED=1 mise install \"b@1\"", "\t@sh -c \"mise install b@1\"", 1), "読めない行"},
-			{"継続行の中の呼び出し", "host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a@1\" \\\n\t\t&& mise install \"b@1\"\n", "読めない行"},
+			{"継続行の中の呼び出し", "setup-host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a@1\" \\\n\t\t&& mise install \"b@1\"\n", "読めない行"},
 			{"ほかの target で mise を呼ぶ", soundHostToolsMake + "other:\n\t@mise install \"d@1\"\n", "ほかの target"},
-			{"道具を入れる行が無い", "host-tools-install:\n\t@mise reshim\n", "ありません"},
+			{"道具を入れる行が無い", "setup-host-tools-install:\n\t@mise reshim\n", "ありません"},
 			{"ほかの target で MISE_LOCKED だけを書く", soundHostToolsMake + "other:\n\t@MISE_LOCKED=0 true\n", "ほかの target"},
-			{"版の無い install", "host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a\"\n", "読めない行"},
-			{"引用符の無い install", "host-tools-install:\n\t@MISE_LOCKED=1 mise install a@1\n", "読めない行"},
+			{"版の無い install", "setup-host-tools-install:\n\t@MISE_LOCKED=1 mise install \"a\"\n", "読めない行"},
+			{"引用符の無い install", "setup-host-tools-install:\n\t@MISE_LOCKED=1 mise install a@1\n", "読めない行"},
 			{"空", "", "ありません"},
 		}
 		for _, tt := range tests {

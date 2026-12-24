@@ -75,17 +75,16 @@ func Covered(paths []string, in Input) bool {
 	return false
 }
 
-// Uncovered は、検査 name の paths が覆わない入力を、inputs の順で返します（Name の重複は1つにする）。paths が空の検査は
-// 常に走るので、どの入力も覆う。検査が宣言に無いか、inputs が0件なら ErrCoverage —— 確かめる相手が無い。
+// Uncovered は、検査か部分 name の paths が覆わない入力を、inputs の順で返します（Name の重複は1つにする）。paths が空の
+// 検査は常に走るので、どの入力も覆う。検査が宣言に無いか、inputs が0件なら ErrCoverage —— 確かめる相手が無い。
 func Uncovered(decl Decl, name string, inputs []Input) ([]Input, error) {
 	if len(inputs) == 0 {
 		return nil, xerrors.Wrapf(ErrCoverage, "検査 %s が読む入力が0件です", name)
 	}
-	i := slices.IndexFunc(decl.Checks, func(c Check) bool { return c.Name == name })
-	if i < 0 {
+	paths, _, ok := decl.Unit(name)
+	if !ok {
 		return nil, xerrors.Wrapf(ErrCoverage, "%s に検査 %s がありません", File, name)
 	}
-	paths := decl.Checks[i].Paths
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -353,13 +352,13 @@ func GoToolInputs(tool string) []Input {
 	return PathInputs("scripts/"+tool+"/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum")
 }
 
-// CheckInputs は、検査 name の workflow が走らせる検査の [RunInputs] と、道具が読む tool を合わせて返します。
+// CheckInputs は、検査か部分 name の workflow が走らせる検査の [RunInputs] と、道具が読む tool を合わせて返します。
 func CheckInputs(repo string, decl Decl, name string, tool ...Input) ([]Input, error) {
-	i := slices.IndexFunc(decl.Checks, func(c Check) bool { return c.Name == name })
-	if i < 0 {
+	_, workflow, ok := decl.Unit(name)
+	if !ok {
 		return nil, xerrors.Wrapf(ErrCoverage, "%s に検査 %s がありません", File, name)
 	}
-	run, err := RunInputs(repo, decl.Checks[i].Workflow)
+	run, err := RunInputs(repo, workflow)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +374,7 @@ func ReadDecl(repo string) (Decl, error) {
 	return Parse(raw)
 }
 
-// CheckCoverage は、リポジトリ repo の宣言を読み、検査 name の paths が、workflow の [RunInputs] と tool を覆うことを
+// CheckCoverage は、リポジトリ repo の宣言を読み、検査か部分 name の paths が、workflow の [RunInputs] と tool を覆うことを
 // 確かめます。覆わない入力があれば、それを名指す ErrCoverage を返す。gate は paths に当たる変更でだけ検査を呼ぶので、
 // 読む入力を覆わない paths では、判定を変える変更で検査が走らない（ADR-0603 決定17）。各道具の check がこれを呼び、
 // 読む入力の定義を読む側の隣に置く。
@@ -385,7 +384,7 @@ func CheckCoverage(repo, name string, tool ...Input) error {
 		return err
 	}
 	// paths が空の検査は常に走るので、workflow を読むまでもなく覆う。検査が宣言に無いことは CheckInputs が落とす。
-	if i := slices.IndexFunc(decl.Checks, func(c Check) bool { return c.Name == name }); i >= 0 && len(decl.Checks[i].Paths) == 0 {
+	if paths, _, ok := decl.Unit(name); ok && len(paths) == 0 {
 		return nil
 	}
 	inputs, err := CheckInputs(repo, decl, name, tool...)
@@ -412,7 +411,7 @@ var AlwaysRun = []AlwaysRunCheck{
 	{Name: "trivy-secret", Reason: "秘密の走査が、拡張子を問わず木の全体を読む"},
 	// sample:begin
 	{Name: "sample-remove-check", Reason: "サンプルの印は中身で決まり、どのファイルにも置ける。取り除いた後の md-lint と git grep も木の全体を読む"},
-	{Name: "removed-tree-verify", Reason: "取り除いた後の木で、常に走る検査（actions-lint・md-lint・hygiene・secret-scan）も呼ぶので、結果はそれらの入力のどの変化でも変わる。sample-remove の導出（derivedPaths）も paths を空にする"},
+	{Name: "removed-tree-verify", Reason: "取り除いた後の木で、常に走る検査（repo-lint の actions-lint・md-lint・hygiene の部分と secret-scan）も呼ぶので、結果はそれらの入力のどの変化でも変わる。sample-remove の導出（derivedPaths）も paths を空にする"},
 	// sample:end
 	{Name: "promotion-compat", Reason: "読む場所をデプロイブランチの先頭のコードが決め、先頭は Pull Request と無関係に動く"},
 	{Name: "trivy-release-gate", Reason: "bases が deploy なので、線宛ての gate では paths より先に外れる。デプロイブランチでは deploy-gate が無条件に呼ぶ"},
@@ -420,6 +419,20 @@ var AlwaysRun = []AlwaysRunCheck{
 	{Name: "sonarcloud", Reason: "走査は docs と Markdown を除く木の全体（テストの *_test.go と *.tftest.hcl も別に取り込む）で、否定の glob が無いので、省けるのは docs と直下の Markdown だけの変更に限られる"},
 	// sample:end
 	{Name: "trivy-config", Reason: "Trivy の config の走査の Ansible が、拡張子の無いファイルをどこからでも読む（iac-scan trivy-paths が確かめる）"},
+}
+
+// Units は、paths を自分で持つ単位（部分を持たない検査と、部分）を宣言の順に返します。部分を持つ検査の paths は部分から
+// 導くので、ここに含めない。
+func (d Decl) Units() []Part {
+	var out []Part
+	for _, c := range d.Checks {
+		if len(c.Parts) == 0 {
+			out = append(out, Part{Name: c.Name, Paths: c.Paths})
+			continue
+		}
+		out = append(out, c.Parts...)
+	}
+	return out
 }
 
 // AlwaysRunFindings は、paths が空の検査がすべて [AlwaysRun] に理由を持ち、AlwaysRun の検査がすべて宣言に在って paths が
@@ -437,17 +450,17 @@ func alwaysRunFindings(decl Decl, list []AlwaysRunCheck) []string {
 	}
 	var out []string
 	declared := map[string]bool{}
-	for _, c := range decl.Checks {
-		declared[c.Name] = true
-		reason, listed := reasons[c.Name]
+	for _, u := range decl.Units() {
+		declared[u.Name] = true
+		reason, listed := reasons[u.Name]
 		if listed && strings.TrimSpace(reason) == "" {
-			out = append(out, fmt.Sprintf("checksdecl.AlwaysRun の検査 %s の理由が空です", c.Name))
+			out = append(out, fmt.Sprintf("checksdecl.AlwaysRun の検査 %s の理由が空です", u.Name))
 		}
 		switch {
-		case len(c.Paths) == 0 && !listed:
-			out = append(out, fmt.Sprintf("検査 %s の paths が空です。読む入力を paths に書くか、常に走らせる理由を checksdecl.AlwaysRun に書いてください", c.Name))
-		case len(c.Paths) > 0 && listed:
-			out = append(out, fmt.Sprintf("検査 %s は常に走らせる検査です（%s）。paths を空にしてください", c.Name, reason))
+		case len(u.Paths) == 0 && !listed:
+			out = append(out, fmt.Sprintf("検査 %s の paths が空です。読む入力を paths に書くか、常に走らせる理由を checksdecl.AlwaysRun に書いてください", u.Name))
+		case len(u.Paths) > 0 && listed:
+			out = append(out, fmt.Sprintf("検査 %s は常に走らせる検査です（%s）。paths を空にしてください", u.Name, reason))
 		}
 	}
 	for _, a := range list {
