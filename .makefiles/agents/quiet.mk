@@ -8,7 +8,7 @@ override AI_LOG_DIR := tmp/ai-logs
 clean-ai-logs:
 	@rm -rf -- '$(AI_LOG_DIR)'
 
-# 接頭辞は scripts/codex-rules と scripts/skill-lint もここから読む。
+# 接頭辞は scripts/agent-rules と scripts/skill-lint もここから読む。
 override AI_QUIET_PREFIX := ai-
 
 # ホストで走らせる: 子の make が RUNNER_MODE に応じて検査の前置きを選ぶ。MAKE を行に置くのは、make がこの行を

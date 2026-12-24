@@ -66,7 +66,7 @@ func Test_run(t *testing.T) {
 		require.NoError(t, run([]string{"apply"}, root, &out))
 		assert.Equal(t, "✅ check-callers: workflow 3 件を確かめ、3 件を書き換えました\n", out.String())
 		assert.Contains(t, read(t, root, "pr-gate.yaml"), "  # check-callers:begin jobs\n  call-a:\n    needs: changes\n")
-		assert.Equal(t, "jobs:\n  # check-callers:begin jobs\n  call-a:\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n  # check-callers:end\n\n  collect:\n    needs:\n      # check-callers:begin needs\n      - call-a\n      # check-callers:end\n", read(t, root, "line-verify.yaml"))
+		assert.Equal(t, "jobs:\n  # check-callers:begin jobs\n  call-a:\n    needs: [settle]\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n  # check-callers:end\n\n  collect:\n    needs:\n      # check-callers:begin needs\n      - call-a\n      # check-callers:end\n", read(t, root, "line-verify.yaml"))
 		out.Reset()
 		require.NoError(t, run([]string{"apply"}, root, &out))
 		assert.Equal(t, "✅ check-callers: workflow 3 件を確かめ、0 件を書き換えました\n", out.String())

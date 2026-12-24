@@ -44,7 +44,7 @@ var (
 )
 
 // targetRe は、静かに走らせてよい名前。先頭は英数字で、`/`・`=`・空白・`%` と shell の記号を含まない。接頭辞を
-// 重ねた名前は別に拒む。prefixRe は接頭辞の形（scripts/codex-rules が読む形と同じ）。
+// 重ねた名前は別に拒む。prefixRe は接頭辞の形（scripts/agent-rules が読む形と同じ）。
 var (
 	targetRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 	prefixRe = regexp.MustCompile(`^[a-z][a-z0-9]*-$`)

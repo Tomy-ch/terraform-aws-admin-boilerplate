@@ -1,9 +1,164 @@
 {
   "checks": [
     {
-      "name": "actions-lint",
-      "workflow": "actions-lint.yaml",
+      "name": "repo-lint",
+      "workflow": "repo-lint.yaml",
       "paths": [],
+      "scope": "tree",
+      "required": true,
+      "parts": [
+        {
+          "name": "actions-lint",
+          "paths": []
+        },
+        {
+          "name": "docker-lint",
+          "paths": [
+            ".github/workflows/repo-lint.yaml",
+            ".github/workflows/pr-gate.yaml",
+            ".github/settings/checks.json",
+            ".github/actions/**",
+            "Makefile",
+            ".makefiles/**",
+            "mise.toml",
+            "mise.lock",
+            "scripts/go.mod",
+            "scripts/go.sum",
+            ".hadolint.yaml",
+            "docker/**"
+          ]
+        },
+        {
+          "name": "egress-check",
+          "paths": [
+            ".github/workflows/**",
+            ".github/actions/**",
+            ".github/egress.toml",
+            ".github/settings/checks.json",
+            "Makefile",
+            ".makefiles/**",
+            "env/**",
+            "usecases/**",
+            "modules/**",
+            "scripts/egress/**",
+            "scripts/lib/**",
+            "scripts/go.mod",
+            "scripts/go.sum",
+            "mise.toml",
+            "mise.lock"
+          ]
+        },
+        {
+          "name": "pin-actions-check",
+          "paths": [
+            ".github/workflows/**",
+            ".github/actions/**",
+            ".github/actions-pin.toml",
+            ".github/settings/checks.json",
+            "Makefile",
+            ".makefiles/**",
+            "scripts/pin-actions/**",
+            "scripts/lib/**",
+            "scripts/go.mod",
+            "scripts/go.sum",
+            "mise.toml",
+            "mise.lock"
+          ]
+        },
+        {
+          "name": "pin-images-check",
+          "paths": [
+            ".github/workflows/**",
+            ".github/actions/**",
+            "docker/**",
+            "docker-compose*.yaml",
+            ".lefthook.yaml",
+            ".github/settings/checks.json",
+            "Makefile",
+            ".makefiles/**",
+            "scripts/pin-images/**",
+            "scripts/lib/**",
+            "scripts/go.mod",
+            "scripts/go.sum",
+            "mise.toml",
+            "mise.lock"
+          ]
+        },
+        {
+          "name": "pin-runners-check",
+          "paths": [
+            ".github/workflows/**",
+            ".github/actions/**",
+            ".github/runners-pin.toml",
+            ".github/settings/checks.json",
+            "Makefile",
+            ".makefiles/**",
+            "scripts/pin-runners/**",
+            "scripts/lib/**",
+            "scripts/go.mod",
+            "scripts/go.sum",
+            "mise.toml",
+            "mise.lock"
+          ]
+        },
+        {
+          "name": "repo-settings-check",
+          "paths": [
+            ".github/settings/**",
+            ".github/workflows/**",
+            ".github/actions/**",
+            ".github/dependabot.yml",
+            "Makefile",
+            ".makefiles/**",
+            "env/**",
+            "scripts/repo-settings/**",
+            "scripts/lib/**",
+            "scripts/go.mod",
+            "scripts/go.sum",
+            "mise.toml",
+            "mise.lock"
+          ]
+        },
+        {
+          "name": "md-lint",
+          "paths": []
+        },
+        {
+          "name": "hygiene",
+          "paths": []
+        },
+        {
+          "name": "tidy-check",
+          "paths": [
+            ".github/actions/**",
+            ".github/workflows/repo-lint.yaml",
+            ".github/workflows/pr-gate.yaml",
+            ".github/settings/checks.json",
+            "**/*.go",
+            "scripts/go.mod",
+            "scripts/go.sum",
+            "mise.toml",
+            "mise.lock"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "versions-check",
+      "workflow": "versions-check.yaml",
+      "paths": [
+        ".github/**",
+        "Makefile",
+        ".makefiles/**",
+        "docker/**",
+        "docker-compose.yaml",
+        ".lefthook.yaml",
+        "scripts/**",
+        "mise.toml",
+        "mise.lock",
+        "python/**",
+        "conftest/hcl/layer/decl.json"
+      ],
       "scope": "tree",
       "required": true
     },
@@ -15,47 +170,6 @@
       "required": true
     },
     {
-      "name": "docker-lint",
-      "workflow": "docker-lint.yaml",
-      "paths": [
-        ".github/workflows/docker-lint.yaml",
-        ".github/workflows/pr-gate.yaml",
-        ".github/settings/checks.json",
-        ".github/actions/**",
-        "Makefile",
-        ".makefiles/**",
-        "mise.toml",
-        "mise.lock",
-        "scripts/go.mod",
-        "scripts/go.sum",
-        ".hadolint.yaml",
-        "docker/**"
-      ],
-      "scope": "tree",
-      "required": true
-    },
-    {
-      "name": "egress-check",
-      "workflow": "egress-check.yaml",
-      "paths": [
-        ".github/workflows/**",
-        ".github/actions/**",
-        ".github/egress.toml",
-        ".github/settings/checks.json",
-        "Makefile",
-        ".makefiles/**",
-        "env/**",
-        "usecases/**",
-        "modules/**",
-        "scripts/egress/**",
-        "scripts/lib/**",
-        "scripts/go.mod",
-        "scripts/go.sum"
-      ],
-      "scope": "tree",
-      "required": true
-    },
-    {
       "name": "promotion-compat",
       "workflow": "promotion-compat.yaml",
       "paths": [],
@@ -64,95 +178,6 @@
       "bases": [
         "line"
       ]
-    },
-    {
-      "name": "hygiene",
-      "workflow": "hygiene.yaml",
-      "paths": [],
-      "scope": "tree",
-      "required": true
-    },
-    {
-      "name": "md-lint",
-      "workflow": "md-lint.yaml",
-      "paths": [],
-      "scope": "tree",
-      "required": true
-    },
-    {
-      "name": "pin-actions-check",
-      "workflow": "pin-actions-check.yaml",
-      "paths": [
-        ".github/workflows/**",
-        ".github/actions/**",
-        ".github/actions-pin.toml",
-        ".github/settings/checks.json",
-        "Makefile",
-        ".makefiles/**",
-        "scripts/pin-actions/**",
-        "scripts/lib/**",
-        "scripts/go.mod",
-        "scripts/go.sum"
-      ],
-      "scope": "tree",
-      "required": true
-    },
-    {
-      "name": "pin-images-check",
-      "workflow": "pin-images-check.yaml",
-      "paths": [
-        ".github/workflows/**",
-        ".github/actions/**",
-        "docker/**",
-        "docker-compose*.yaml",
-        ".lefthook.yaml",
-        ".github/settings/checks.json",
-        "Makefile",
-        ".makefiles/**",
-        "scripts/pin-images/**",
-        "scripts/lib/**",
-        "scripts/go.mod",
-        "scripts/go.sum"
-      ],
-      "scope": "tree",
-      "required": true
-    },
-    {
-      "name": "pin-runners-check",
-      "workflow": "pin-runners-check.yaml",
-      "paths": [
-        ".github/workflows/**",
-        ".github/actions/**",
-        ".github/runners-pin.toml",
-        ".github/settings/checks.json",
-        "Makefile",
-        ".makefiles/**",
-        "scripts/pin-runners/**",
-        "scripts/lib/**",
-        "scripts/go.mod",
-        "scripts/go.sum"
-      ],
-      "scope": "tree",
-      "required": true
-    },
-    {
-      "name": "repo-settings-check",
-      "workflow": "repo-settings.yaml",
-      "paths": [
-        ".github/settings/**",
-        ".github/workflows/**",
-        ".github/actions/**",
-        ".github/dependabot.yml",
-        "Makefile",
-        ".makefiles/**",
-        "env/**",
-        "scripts/repo-settings/**",
-        "scripts/lib/**",
-        "scripts/go.mod",
-        "scripts/go.sum"
-      ],
-      "scope": "tree",
-      "required": true
     },
     {
       "name": "sample-remove-check",
@@ -293,25 +318,6 @@
       "required": true
     },
     {
-      "name": "versions-check",
-      "workflow": "versions-check.yaml",
-      "paths": [
-        ".github/**",
-        "Makefile",
-        ".makefiles/**",
-        "docker/**",
-        "docker-compose.yaml",
-        ".lefthook.yaml",
-        "scripts/**",
-        "mise.toml",
-        "mise.lock",
-        "python/**",
-        "conftest/hcl/layer/decl.json"
-      ],
-      "scope": "tree",
-      "required": true
-    },
-    {
       "name": "zizmor",
       "workflow": "zizmor.yaml",
       "paths": [
@@ -375,21 +381,6 @@
         "ops/**",
         "mise.toml",
         "mise.lock"
-      ],
-      "scope": "tree",
-      "required": true
-    },
-    {
-      "name": "tidy-check",
-      "workflow": "tidy-check.yaml",
-      "paths": [
-        ".github/actions/go-modules/**",
-        ".github/workflows/tidy-check.yaml",
-        ".github/workflows/pr-gate.yaml",
-        ".github/settings/checks.json",
-        "**/*.go",
-        "scripts/go.mod",
-        "scripts/go.sum"
       ],
       "scope": "tree",
       "required": true
@@ -465,6 +456,7 @@
         "Makefile",
         "docker-compose.yaml",
         "docker/tools/Dockerfile",
+        "scripts/compose-run/**",
         "scripts/infra-code-gate/**",
         "scripts/oidc-job-lint/**",
         "scripts/tf-job-lint/**",

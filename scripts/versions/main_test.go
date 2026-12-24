@@ -42,7 +42,7 @@ disable_tools = ["npm:@commitlint/cli", "npm:markdownlint-cli2", "pypi:graphifyy
 
 // soundHostTools は、焼き込んだ版を両方持つレシピ。**行頭の `\t@` を含める** —— 置換で前置きが
 // 落ちる欠陥は、前置きの無い入力では現れない。
-const soundHostTools = `host-tools-install:
+const soundHostTools = `setup-host-tools-install:
 	@command -v mise >/dev/null 2>&1 || exit 1
 	@mise install "aqua:hashicorp/terraform@1.16.2"
 	@mise install "aqua:aws/aws-cli@2.36.40"
