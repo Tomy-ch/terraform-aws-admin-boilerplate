@@ -40,6 +40,13 @@ const (
 	detectJob  = "detect-infra-code"
 
 	workflowPrefix = "./.github/workflows/"
+
+	// SelectedInput は、部分を持つ検査の workflow が workflow_call で受け取る、走らせる部分の JSON の配列の入力の名前。
+	// 空なら全部の部分を走らせる。
+	SelectedInput = "selected"
+	// SelectedValue は、gate の workflow が部分を持つ検査へ SelectedInput に渡す値。changes の job が落ちたときは空を
+	// 渡して全部を走らせる（caller の job の if: と同じ、開く向き）。gate でない呼び手は渡さないので、全部を走らせる。
+	SelectedValue = "${{ needs." + changesJob + ".result == 'success' && needs." + changesJob + ".outputs.run || '' }}"
 )
 
 var (
@@ -142,6 +149,9 @@ func Render(t Target, d checksdecl.Decl, read func(workflow string) ([]byte, err
 		if err != nil {
 			return Regions{}, xerrors.Wrapf(err, "%s", c.Workflow)
 		}
+		if len(c.Parts) > 0 && !called.selected {
+			return Regions{}, xerrors.Wrapf(ErrCalled, "%s: 検査 %s は部分を持つが、workflow_call.inputs.%s（type: string、default: ''）を宣言していません", c.Workflow, c.Name, SelectedInput)
+		}
 		if t.NoSecrets && len(called.secrets) > 0 {
 			return Regions{}, xerrors.Wrapf(ErrCalled, "%s: %s は secret を渡さないが、workflow_call.secrets（%s）を宣言しています", c.Workflow, t.File, strings.Join(called.secrets, ", "))
 		}
@@ -162,6 +172,8 @@ type called struct {
 	perms map[string]string
 	// secrets は、workflow_call.secrets の名前（宣言の順）。
 	secrets []string
+	// selected は、workflow_call.inputs に SelectedInput を type: string・default: '' で宣言しているか。
+	selected bool
 }
 
 var permRank = map[string]int{"none": 0, "read": 1, "write": 2}
@@ -201,7 +213,22 @@ func readCalled(raw []byte) (called, error) {
 		return called{}, err
 	}
 	out.secrets = secrets
+	out.selected = declaresSelected(root)
 	return out, nil
+}
+
+// declaresSelected は、workflow の root の workflow_call.inputs が SelectedInput を、type が string で
+// 既定が空の文字列（空なら全部の部分を走らせる）の形で、required にせずに宣言しているかを返します。
+func declaresSelected(root *yaml.Node) bool {
+	_, on := lookup(root, "on")
+	_, wc := lookup(on, "workflow_call")
+	_, inputs := lookup(wc, "inputs")
+	_, in := lookup(inputs, SelectedInput)
+	_, typ := lookup(in, "type")
+	_, def := lookup(in, "default")
+	_, req := lookup(in, "required")
+	return typ != nil && typ.Value == "string" && def != nil && def.Kind == yaml.ScalarNode && def.Value == "" && def.ShortTag() == "!!str" &&
+		(req == nil || req.Value == "false")
 }
 
 // jobPerms は、job id の permissions p を、権限の名前ごとに強い方を取って perms へ重ねます。p が mapping でない・値が知らない
@@ -255,7 +282,8 @@ func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 	}
 }
 
-// writeHead は、検査 c を呼ぶ job の id・needs・if・uses・with を b へ書きます。
+// writeHead は、検査 c を呼ぶ job の id・needs・if・uses・with を b へ書きます。gate の workflow は、部分を持つ検査へ
+// 走らせる部分（SelectedInput）を渡す。
 func writeHead(b *strings.Builder, t Target, c checksdecl.Check) {
 	fmt.Fprintf(b, "  %s:\n", checksdecl.CallerJob(c.Name))
 	if t.Gated {
@@ -270,9 +298,13 @@ func writeHead(b *strings.Builder, t Target, c checksdecl.Check) {
 		fmt.Fprintf(b, "    needs: [%s]\n", strings.Join(t.Needs, ", "))
 	}
 	fmt.Fprintf(b, "    uses: %s%s\n", workflowPrefix, c.Workflow)
-	if len(t.Inputs) > 0 {
+	inputs := t.Inputs
+	if t.Gated && len(c.Parts) > 0 {
+		inputs = append(slices.Clone(inputs), Input{SelectedInput, SelectedValue})
+	}
+	if len(inputs) > 0 {
 		b.WriteString("    with:\n")
-		for _, in := range t.Inputs {
+		for _, in := range inputs {
 			fmt.Fprintf(b, "      %s: %s\n", in.Name, in.Value)
 		}
 	}

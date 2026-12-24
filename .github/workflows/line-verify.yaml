@@ -99,65 +99,16 @@ jobs:
         run: sleep 60
 
   # check-callers:begin jobs
-  call-actions-lint:
+  call-repo-lint:
     needs: [settle]
-    uses: ./.github/workflows/actions-lint.yaml
+    uses: ./.github/workflows/repo-lint.yaml
     permissions:
       contents: read
       pull-requests: write
 
-  call-docker-lint:
+  call-versions-check:
     needs: [settle]
-    uses: ./.github/workflows/docker-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-egress-check:
-    needs: [settle]
-    uses: ./.github/workflows/egress-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-hygiene:
-    needs: [settle]
-    uses: ./.github/workflows/hygiene.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-md-lint:
-    needs: [settle]
-    uses: ./.github/workflows/md-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-actions-check:
-    needs: [settle]
-    uses: ./.github/workflows/pin-actions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-images-check:
-    needs: [settle]
-    uses: ./.github/workflows/pin-images-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-runners-check:
-    needs: [settle]
-    uses: ./.github/workflows/pin-runners-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-repo-settings-check:
-    needs: [settle]
-    uses: ./.github/workflows/repo-settings.yaml
+    uses: ./.github/workflows/versions-check.yaml
     permissions:
       contents: read
       pull-requests: write
@@ -188,13 +139,6 @@ jobs:
       contents: read
       pull-requests: write
 
-  call-versions-check:
-    needs: [settle]
-    uses: ./.github/workflows/versions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
   call-zizmor:
     needs: [settle]
     uses: ./.github/workflows/zizmor.yaml
@@ -213,13 +157,6 @@ jobs:
   call-go-test:
     needs: [settle]
     uses: ./.github/workflows/go-test.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-tidy-check:
-    needs: [settle]
-    uses: ./.github/workflows/tidy-check.yaml
     permissions:
       contents: read
       pull-requests: write
@@ -276,24 +213,15 @@ jobs:
   line-gate:
     needs:
       # check-callers:begin needs
-      - call-actions-lint
-      - call-docker-lint
-      - call-egress-check
-      - call-hygiene
-      - call-md-lint
-      - call-pin-actions-check
-      - call-pin-images-check
-      - call-pin-runners-check
-      - call-repo-settings-check
+      - call-repo-lint
+      - call-versions-check
       - call-sample-remove-check
       - call-removed-tree-verify
       - call-sample-remove-tree
       - call-secret-scan
-      - call-versions-check
       - call-zizmor
       - call-go-lint
       - call-go-test
-      - call-tidy-check
       - call-terraform-gates
       - call-infra-code-gate
       - call-checkov
