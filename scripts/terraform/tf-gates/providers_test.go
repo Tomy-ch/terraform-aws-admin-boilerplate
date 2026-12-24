@@ -405,14 +405,14 @@ func Test_forEachProviderEntry(t *testing.T) {
 	t.Run("fn のエラーで止め、そのエラーを返す", func(t *testing.T) {
 		t.Parallel()
 		errStop := errors.New("stop")
-		src := requiredBlock(`{ source = "hashicorp/aws" }`) + requiredBlock(`{ source = "hashicorp/aws" }`)
-		calls := 0
-		err := forEachProviderEntry(body(t, src), "x.tf", func(string, providerEntry) error {
-			calls++
+		src := requiredBlock(`{ source = "hashicorp/aws" }`) + requiredBlock(`{ source = "example/aws" }`)
+		var got []providerEntry
+		err := forEachProviderEntry(body(t, src), "x.tf", func(_ string, e providerEntry) error {
+			got = append(got, e)
 			return errStop
 		})
 		require.ErrorIs(t, err, errStop)
-		assert.Equal(t, 1, calls)
+		assert.Equal(t, []providerEntry{{source: "hashicorp/aws"}}, got, "先頭の terraform block の要求だけを渡して止める")
 	})
 }
 
@@ -431,8 +431,10 @@ func Test_forEachRequiredProvider(t *testing.T) {
 		t.Parallel()
 		src := "aws = { source = \"hashicorp/aws\", configuration_aliases = [aws.a] }\nrandom = { source = \"hashicorp/random\" }\n"
 		got := map[string]providerEntry{}
+		var locals []string
 		err := forEachRequiredProvider(attrs(t, src), "x.tf", func(local string, e providerEntry) error {
 			got[local] = e
+			locals = append(locals, local)
 			return nil
 		})
 		require.NoError(t, err)
@@ -440,6 +442,7 @@ func Test_forEachRequiredProvider(t *testing.T) {
 			"aws":    {source: "hashicorp/aws", aliases: []string{"aws.a"}},
 			"random": {source: "hashicorp/random"},
 		}, got)
+		assert.ElementsMatch(t, []string{"aws", "random"}, locals, "要求はそれぞれ1回だけ渡す")
 	})
 
 	t.Run("要求の無い block は fn を呼ばない", func(t *testing.T) {
