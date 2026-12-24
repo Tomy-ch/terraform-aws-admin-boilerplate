@@ -228,6 +228,7 @@
         ".github/settings/checks.json",
         ".github/workflows/**",
         "**/*.go",
+        "scripts/**/testdata/fuzz/**",
         "scripts/go.mod",
         "scripts/go.sum",
         ".makefiles/**",

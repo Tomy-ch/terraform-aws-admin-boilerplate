@@ -9,7 +9,7 @@ func FuzzParse(f *testing.F) {
 		"",
 		"[tools]\ngo = \"1.27.5\"\n",
 		"min_version = \"2026.1.0\"\n[settings]\ndisable_tools = [\"node\"]\n[tools]\nterraform = { version = \"1.17.2\" }\n",
-		"[[tools.go]]\nversion = \"1.27.5\"\nbackend = \"core:go\"\n",
+		"lockfile_version = 3\n\n[[tools.go]]\nversion = \"1.27.5\"\nbackend = \"core:go\"\n\n[[tools.uv]]\nversion = \"0.9.0\"\nbackend = \"aqua:astral-sh/uv\"\n",
 		"[tools]\ngo = [\"1\", \"2\"]\n",
 	} {
 		f.Add(s)

@@ -79,7 +79,38 @@ func Test_run(t *testing.T) {
 		require.ErrorIs(t, err, errFailed)
 		assert.Equal(t, 1, code)
 		assert.Equal(t, 2, n)
-		assert.Contains(t, err.Error(), "./lib/a FuzzA")
+		assert.Contains(t, err.Error(), "./lib/a FuzzA: exit status 1")
+	})
+
+	t.Run("対象の数と時間の積が -max-total を超えれば、go を起動せずに 2 と errBudget を返す", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{"lib/a/a_test.go": twoTargets})
+		runGo := func(context.Context, string, []string) error { t.Fatal("go を起動しました"); return nil }
+		code, err := run(context.Background(), []string{"run", "-fuzztime", "61s", "-max-total", "2m"}, dir, runGo, &bytes.Buffer{})
+		require.ErrorIs(t, err, errBudget)
+		assert.Equal(t, 2, code)
+	})
+
+	t.Run("積がちょうど -max-total なら走らせる", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{"lib/a/a_test.go": twoTargets})
+		n := 0
+		runGo := func(context.Context, string, []string) error { n++; return nil }
+		code, err := run(context.Background(), []string{"run", "-fuzztime", "60s", "-max-total", "2m"}, dir, runGo, &bytes.Buffer{})
+		require.NoError(t, err)
+		assert.Equal(t, 0, code)
+		assert.Equal(t, 2, n)
+	})
+
+	t.Run("list は -max-total を見ない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{"lib/a/a_test.go": twoTargets})
+		code, err := run(context.Background(), []string{"list", "-fuzztime", "1h", "-max-total", "1s"}, dir, nil, &bytes.Buffer{})
+		require.NoError(t, err)
+		assert.Equal(t, 0, code)
 	})
 
 	t.Run("list は対象を package と名前の順に出し、go を起動しない", func(t *testing.T) {
@@ -110,7 +141,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"a/a_test.go": twoTargets})
-		for _, args := range [][]string{nil, {"fuzz"}, {"run", "extra"}, {"run", "-fuzztime", "0s"}, {"run", "-fuzztime", "-1s"}, {"run", "-fuzztime", "10x"}, {"run", "-unknown"}} {
+		for _, args := range [][]string{nil, {"fuzz"}, {"run", "extra"}, {"run", "-fuzztime", "0s"}, {"run", "-fuzztime", "-1s"}, {"run", "-fuzztime", "10x"}, {"run", "-unknown"}, {"run", "-max-total", "-1s"}} {
 			code, err := run(context.Background(), args, dir, nil, &bytes.Buffer{})
 			require.ErrorIs(t, err, errUsage, args)
 			assert.Equal(t, 2, code, args)
@@ -142,6 +173,43 @@ func Test_discover(t *testing.T) {
 		got, err := discover(dir)
 		require.NoError(t, err)
 		assert.Equal(t, []target{{Pkg: "./a/x", Name: "FuzzX"}, {Pkg: "./b", Name: "FuzzY"}, {Pkg: "./b", Name: "FuzzZ"}}, got)
+	})
+
+	t.Run("いまの GOOS か build tag でビルドされないテストのファイルは読まない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{
+			"a/a_test.go":          twoTargets,
+			"a/a_plan9_test.go":    "package a\n\nimport \"testing\"\n\nfunc FuzzPlan9(f *testing.F) {}\n",
+			"a/tagged_test.go":     "//go:build never\n\npackage a\n\nimport \"testing\"\n\nfunc FuzzTagged(f *testing.F) {}\n",
+			"a/broken_ios_test.go": "package broken {",
+		})
+		got, err := discover(dir)
+		require.NoError(t, err)
+		assert.Equal(t, []target{{Pkg: "./a", Name: "FuzzA"}, {Pkg: "./a", Name: "FuzzB"}}, got)
+	})
+
+	t.Run("別名で import した testing と、Fuzz の後が小文字でない名前（記号・数字・小文字でない文字）も対象にする", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{
+			"a/a_test.go": "package a\n\nimport tt \"testing\"\n\nfunc Fuzz日本語(f *tt.F) {}\n\nfunc Fuzz_x(f *tt.F) {}\n\nfunc Fuzz(f *tt.F) {}\n\nfunc Fuzzy(f *tt.F) {}\n",
+		})
+		got, err := discover(dir)
+		require.NoError(t, err)
+		assert.Equal(t, []target{{Pkg: "./a", Name: "Fuzz"}, {Pkg: "./a", Name: "Fuzz_x"}, {Pkg: "./a", Name: "Fuzz日本語"}}, got)
+	})
+
+	t.Run("数の照合はファイルごとで、別のファイルの過不足で相殺しない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{
+			"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc FuzzA(f *testing.F) {}\n\nfunc FuzzB(t *testing.T) {}\n",
+			// 全体では AST 3 個・行 3 個で合うが、a は AST 1・行 2、b は AST 2・行 1 で合わない。
+			"b/b_test.go": "package b\n\nimport \"testing\"\n\nfunc FuzzC(f *testing.F) {}; func FuzzD(f *testing.F) {}\n",
+		})
+		_, err := discover(dir)
+		require.ErrorIs(t, err, errCount)
 	})
 
 	t.Run("対象が0件なら errNoTargets", func(t *testing.T) {
@@ -203,13 +271,36 @@ func Test_takesF(t *testing.T) {
 	got := map[string]bool{}
 	for _, d := range f.Decls {
 		if fn, ok := d.(*ast.FuncDecl); ok {
-			got[fn.Name.Name] = takesF(fn)
+			got[fn.Name.Name] = takesF(fn, map[string]bool{"testing": true})
 		}
 	}
 	assert.Equal(t, map[string]bool{
 		"FuzzOK": true, "FuzzT": false, "FuzzValue": false, "FuzzTwo": false,
 		"FuzzNames": false, "FuzzNone": false, "FuzzAlias": false, "FuzzLocal": false,
-	}, got)
+	}, got, "names に無い別名の F は数えない")
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "FuzzAlias" {
+			assert.True(t, takesF(fn, map[string]bool{"t2": true}), "names に在る別名の F は数える")
+		}
+	}
+}
+
+func Test_isFuzzName(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		"Fuzz": true, "FuzzA": true, "Fuzz_a": true, "Fuzz1": true, "Fuzz日本語": true,
+		"Fuzzy": false, "Fuzzé": false, "fuzzA": false, "TestA": false, "Fuz": false,
+	} {
+		assert.Equal(t, want, isFuzzName(name), name)
+	}
+}
+
+func Test_testingNames(t *testing.T) {
+	t.Parallel()
+	src := "package a\n\nimport (\n\t\"testing\"\n\tt2 \"testing\"\n\t. \"testing\"\n\t_ \"testing\"\n\tother \"fmt\"\n)\n"
+	f, err := parser.ParseFile(token.NewFileSet(), "a_test.go", src, parser.ImportsOnly)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"testing": true, "t2": true}, testingNames(f))
 }
 
 func Test_goRunner(t *testing.T) {

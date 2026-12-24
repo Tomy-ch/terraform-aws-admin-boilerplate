@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: 対象1つあたりの時間（Go の時間の形。例 60s）
+        description: 対象1つあたりの秒数（1〜999 の整数に s を付けた形。例 60s）。合計は 25 分まで
         required: false
         type: string
         default: 60s
@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -150,11 +150,18 @@ jobs:
         with:
           cache: "false"
 
-      # 入力は変数で読む（README.md の「補足」）。
+      # 入力は変数で読み（README.md の「補足」）、秒の形だけを make へ渡す。make の変数は RUN_SCRIPT の sh -c の本文に
+      # 埋まるので、形を確かめずに渡すとシェルの構文として読まれる。合計の上限は go-fuzz の -max-total が持つ。
       - name: Run fuzz targets
         env:
           FUZZTIME: ${{ inputs.fuzztime || '60s' }}
-        run: make go-fuzz RUNNER_MODE=host GO_FUZZ_TIME="$FUZZTIME"
+        run: |
+          set -euo pipefail
+          if ! [[ "$FUZZTIME" =~ ^[1-9][0-9]{0,2}s$ ]]; then
+            echo "::error::fuzztime must be 1s to 999s"
+            exit 1
+          fi
+          make go-fuzz RUNNER_MODE=host GO_FUZZ_TIME="$FUZZTIME"
 
       - name: Upload failing inputs
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && failure()

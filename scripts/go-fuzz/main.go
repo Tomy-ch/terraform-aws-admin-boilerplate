@@ -4,8 +4,10 @@
 //	list  対象を `<package> <名前>` の形で1行ずつ出す
 //	run   対象ごとに `go test -run '^$' -fuzz '^<名前>$' -fuzztime <時間> <package>` を順に走らせる
 //
-// 対象は、scripts/ の下の `*_test.go` を AST で読んで集め、`func Fuzz` で始まる行の数と突き合わせる（ADR-0702 決定15）。
-// 対象が0件なら成功で終えない（決定13）。読めない・解釈できないテストのファイルはエラーにする（決定14）。
+// 対象は、scripts/ の下の `*_test.go` のうち、いまの GOOS・GOARCH と build tag でビルドされるものを AST で読んで集め、
+// ファイルごとに `func Fuzz` で始まる行の数と突き合わせる（ADR-0702 決定15）。対象が0件なら成功で終えない（決定13）。
+// 読めない・解釈できないテストのファイルはエラーにする（決定14）。-max-total を渡すと、対象の数と時間の積がそれを超える
+// 実行を始めない（job の上限の前に、失敗の入力を上げる時間を残す）。
 //
 // 終了コードは、すべての対象が通れば 0、見つかった失敗があれば 1、対象が無い・数が合わない・読めない入力と使い方の誤りは 2。
 package main
@@ -15,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
@@ -25,22 +28,27 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 var (
-	errUsage     = xerrors.New("usage: go-fuzz <list|run> [-fuzztime <時間>]")
+	errUsage     = xerrors.New("usage: go-fuzz <list|run> [-fuzztime <時間>] [-max-total <時間>]")
+	errBudget    = xerrors.New("対象の数と時間の積が -max-total を超えます")
 	errNoTargets = xerrors.New("fuzz の対象が1つもありません")
 	errCount     = xerrors.New("fuzz の対象の数が、func Fuzz で始まる行の数と合いません")
 	errRead      = xerrors.New("テストのファイルを読めません")
-	errFailed    = xerrors.New("fuzz が失敗の入力を見つけました")
+	errFailed    = xerrors.New("fuzz の対象が失敗しました")
 )
 
-// fuzzLineRe は、AST とは別の経路で数える、fuzz の対象の宣言の行の形です。
-var fuzzLineRe = regexp.MustCompile(`(?m)^func Fuzz[A-Z0-9_][A-Za-z0-9_]*\(`)
+// fuzzLineRe は、AST とは別の経路で数える、fuzz の対象の宣言の行の形です。`Fuzz` の直後が小文字でない名前（Go の
+// テストの名前の規則）の、レシーバの無い関数の宣言の行。
+var fuzzLineRe = regexp.MustCompile(`(?m)^func Fuzz(?:[^\p{Ll}(\s][^(\s]*)?\(`)
 
 // target は fuzz の対象1つ。Pkg は scripts/ からの相対の package のパス（`./lib/mdscan` の形）。
 type target struct {
@@ -67,12 +75,16 @@ func run(ctx context.Context, args []string, scripts string, runGo runFunc, out 
 	fl := flag.NewFlagSet("go-fuzz", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	fuzztime := fl.Duration("fuzztime", 60*time.Second, "対象1つあたりの時間")
-	if err := fl.Parse(args[1:]); err != nil || fl.NArg() != 0 || *fuzztime <= 0 {
+	maxTotal := fl.Duration("max-total", 0, "対象の数と時間の積の上限（0 は上限なし）")
+	if err := fl.Parse(args[1:]); err != nil || fl.NArg() != 0 || *fuzztime <= 0 || *maxTotal < 0 {
 		return 2, errUsage
 	}
 	targets, err := discover(scripts)
 	if err != nil {
 		return 2, err
+	}
+	if total := *fuzztime * time.Duration(len(targets)); *maxTotal > 0 && args[0] == "run" && total > *maxTotal {
+		return 2, xerrors.Wrapf(errBudget, "%d 個 × %s = %s > %s", len(targets), *fuzztime, total, *maxTotal)
 	}
 	if args[0] == "list" {
 		for _, t := range targets {
@@ -85,11 +97,11 @@ func run(ctx context.Context, args []string, scripts string, runGo runFunc, out 
 		fmt.Fprintf(out, "▶ %s %s（%s）\n", t.Pkg, t.Name, *fuzztime)
 		a := []string{"test", "-run", "^$", "-fuzz", "^" + t.Name + "$", "-fuzztime", fuzztime.String(), t.Pkg}
 		if err := runGo(ctx, scripts, a); err != nil {
-			failed = append(failed, t.Pkg+" "+t.Name)
+			failed = append(failed, fmt.Sprintf("%s %s: %v", t.Pkg, t.Name, err))
 		}
 	}
 	if len(failed) > 0 {
-		return 1, xerrors.Wrapf(errFailed, "%d 件（%s）。入力は各 package の testdata/fuzz/ に書かれた", len(failed), strings.Join(failed, "、"))
+		return 1, xerrors.Wrapf(errFailed, "%d 件（%s）。失敗の入力を見つけた対象は、その package の testdata/fuzz/ に入力を書く", len(failed), strings.Join(failed, "、"))
 	}
 	fmt.Fprintf(out, "✅ go-fuzz: fuzz の対象 %d 個を、それぞれ %s 走らせ、失敗の入力はありませんでした\n", len(targets), *fuzztime)
 	return 0, nil
@@ -99,7 +111,6 @@ func run(ctx context.Context, args []string, scripts string, runGo runFunc, out 
 // `_` で始まるディレクトリは Go が package として読まないので降りない。
 func discover(scripts string) ([]target, error) {
 	var targets []target
-	lines := 0
 	err := filepath.WalkDir(scripts, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return xerrors.Wrapf(errRead, "%s: %v", p, err)
@@ -113,11 +124,16 @@ func discover(scripts string) ([]target, error) {
 		if !strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
+		dir, name := filepath.Split(p)
+		if ok, err := build.Default.MatchFile(dir, name); err != nil {
+			return xerrors.Wrapf(errRead, "%s: %v", p, err)
+		} else if !ok {
+			return nil
+		}
 		src, err := os.ReadFile(p) //nolint:gosec // scripts/ の下を走査する道具である
 		if err != nil {
 			return xerrors.Wrapf(errRead, "%s: %v", p, err)
 		}
-		lines += len(fuzzLineRe.FindAll(src, -1))
 		f, err := parser.ParseFile(token.NewFileSet(), p, src, 0)
 		if err != nil {
 			return xerrors.Wrapf(errRead, "%s: %v", p, err)
@@ -126,11 +142,17 @@ func discover(scripts string) ([]target, error) {
 		if err != nil {
 			return xerrors.Wrapf(errRead, "%s: %v", p, err)
 		}
+		names := testingNames(f)
+		found := 0
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if ok && fn.Recv == nil && fuzzLineRe.MatchString("func "+fn.Name.Name+"(") && takesF(fn) {
+			if ok && fn.Recv == nil && isFuzzName(fn.Name.Name) && takesF(fn, names) {
 				targets = append(targets, target{Pkg: "./" + filepath.ToSlash(rel), Name: fn.Name.Name})
+				found++
 			}
+		}
+		if lines := len(fuzzLineRe.FindAll(src, -1)); lines != found {
+			return xerrors.Wrapf(errCount, "%s: AST %d 個、行 %d 個", p, found, lines)
 		}
 		return nil
 	})
@@ -139,9 +161,6 @@ func discover(scripts string) ([]target, error) {
 	}
 	if len(targets) == 0 {
 		return nil, errNoTargets
-	}
-	if len(targets) != lines {
-		return nil, xerrors.Wrapf(errCount, "AST %d 個、行 %d 個", len(targets), lines)
 	}
 	sort.Slice(targets, func(i, j int) bool {
 		if targets[i].Pkg != targets[j].Pkg {
@@ -152,8 +171,35 @@ func discover(scripts string) ([]target, error) {
 	return targets, nil
 }
 
-// takesF は、fn の引数がちょうど1つで、その型が `*testing.F` かを返します。
-func takesF(fn *ast.FuncDecl) bool {
+// isFuzzName は、name が Go の fuzz の対象の名前の規則（`Fuzz` の後が空か、小文字で始まらない）に当たるかを返します。
+func isFuzzName(name string) bool {
+	rest, ok := strings.CutPrefix(name, "Fuzz")
+	if !ok {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return rest == "" || !unicode.IsLower(r)
+}
+
+// testingNames は、f が "testing" の package を参照する名前の集合を返します（別名の import を含む。. と _ は含めない）。
+func testingNames(f *ast.File) map[string]bool {
+	names := map[string]bool{}
+	for _, im := range f.Imports {
+		if p, err := strconv.Unquote(im.Path.Value); err != nil || p != "testing" {
+			continue
+		}
+		switch {
+		case im.Name == nil:
+			names["testing"] = true
+		case im.Name.Name != "." && im.Name.Name != "_":
+			names[im.Name.Name] = true
+		}
+	}
+	return names
+}
+
+// takesF は、fn の引数がちょうど1つで、その型が names のどれかの `*<名前>.F` かを返します。
+func takesF(fn *ast.FuncDecl, names map[string]bool) bool {
 	ps := fn.Type.Params.List
 	if len(ps) != 1 || len(ps[0].Names) > 1 {
 		return false
@@ -167,7 +213,7 @@ func takesF(fn *ast.FuncDecl) bool {
 		return false
 	}
 	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == "testing" && sel.Sel.Name == "F"
+	return ok && names[pkg.Name] && sel.Sel.Name == "F"
 }
 
 // goRunner は、dir を作業ディレクトリにして go を args で起動し、出力を標準出力と標準エラーへそのまま流します。
