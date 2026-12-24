@@ -9,7 +9,7 @@ Use cases that place resources inside a VPC (VPC Endpoint, ECS, RDS and so on) a
 ## Execution form and network boundary
 
 - No processing runs on AWS. Terraform creates the resources
-- **It has no external egress.** It holds no Internet Gateway, NAT Gateway, egress-only Internet Gateway or VPC peering, and no Route Table has a route outside local ([network-foundation/ADR-0102](docs/adr/0102-routes-owned-by-network-foundation.md)). The guarantee covers only the routing layer. It does not block outbound reach through DNS via Route 53 Resolver ("Not guaranteed")
+- **It has no external egress.** It holds no Internet Gateway, NAT Gateway, egress-only Internet Gateway or VPC peering, and no Route Table has a route outside local ([network-foundation/ADR-0102](docs/adr/0102-routes-owned-by-network-foundation.md)). The guarantee covers only the routing layer. It does not block outbound reach through DNS via Route 53 Resolver ("What it does not guarantee")
 - Subnets assign neither public IPs nor IPv6 automatically
 - The default Security Group has no rules. Permission for traffic inside the VPC is held by the Security Group of the module on the protected side
 
@@ -91,7 +91,7 @@ These are not out of scope. They are added when a consumer starts.
 | Unit | `internal/subnet-tiers/tests/`, `tests/composition.tftest.hcl` | CIDR allocation, existing CIDRs not moving when an AZ is appended, subnet attributes, empty Route Table routes, associations, names |
 | Contract | `tests/contract.tftest.hcl`, `tests/validation.tftest.hcl` | Output wiring and types, accepted input values |
 | Policy | `conftest/plan/network_foundation.rego` (input is the plan of `reference/tests/policy-input.tftest.hcl`) | Empty default Security Group rules, Flow Logs `ALL`, delivery role trust, empty Route Table routes and route propagation, no types outside the declaration under the use case, Flow Logs Log Group encrypted with this use case's key |
-| Integration / E2E | Not held ([ADR-0401](../../docs/adr/0401-testing-policy.md)) | Each item of "Not guaranteed" below |
+| Integration / E2E | Not held ([ADR-0401](../../docs/adr/0401-testing-policy.md)) | Each item of "What it does not guarantee" below |
 
 ## What it does not guarantee
 

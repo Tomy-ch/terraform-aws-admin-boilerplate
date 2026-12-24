@@ -49,7 +49,7 @@ permission policy:
 | `DescribeLogStreams` | `logs:DescribeLogStreams` | The input Log Group |
 | `DescribeLogGroups` | `logs:DescribeLogGroups` | `*` (it has no resource-level permissions. Service Authorization Reference) |
 
-It does not have `logs:CreateLogGroup`. Terraform creates the Log Group first, and no path is left for the service to implicitly create a Log Group without retention or a key ("What it does not have" of `modules/log-group`). This is a deviation from the example in the AWS documentation, and its record is held by "Deviations from official recommendations".
+It does not have `logs:CreateLogGroup`. Terraform creates the Log Group first, and no path is left for the service to implicitly create a Log Group without retention or a key ("What it does not own" of `modules/log-group`). This is a deviation from the example in the AWS documentation, and its record is held by "Deviations from official recommendations".
 
 ### `log_format`
 
@@ -133,4 +133,4 @@ Every use case that uses this module inherits the following deviation.
 
 | Target | Reason | Origin | Impact (security / availability / cost) | Alternative | Review condition |
 | --- | --- | --- | --- | --- | --- |
-| The delivery role is not given `logs:CreateLogGroup`. IAM role for publishing flow logs in the Amazon VPC User Guide lists five Actions, including this one, as the permissions the role must have at least | No path is left for the service to create a Log Group without retention or a key when the Log Group disappears (ADR-0301 decisions 2 and 9, "What it does not have" of `modules/log-group`) | An invariant of this module, not a use case constraint | For security, it blocks implicit creation of a Log Group without the retention and encryption invariants. For availability, if delivery requires `logs:CreateLogGroup`, Flow Logs do not arrive ("What it does not guarantee"). Cost does not change | Have all five Actions and narrow the Resource of `logs:CreateLogGroup` to the input Log Group | When Flow Logs records do not arrive at the Log Group after the first consumer's apply |
+| The delivery role is not given `logs:CreateLogGroup`. IAM role for publishing flow logs in the Amazon VPC User Guide lists five Actions, including this one, as the permissions the role must have at least | No path is left for the service to create a Log Group without retention or a key when the Log Group disappears (ADR-0301 decisions 2 and 9, "What it does not own" of `modules/log-group`) | An invariant of this module, not a use case constraint | For security, it blocks implicit creation of a Log Group without the retention and encryption invariants. For availability, if delivery requires `logs:CreateLogGroup`, Flow Logs do not arrive ("What it does not guarantee"). Cost does not change | Have all five Actions and narrow the Resource of `logs:CreateLogGroup` to the input Log Group | When Flow Logs records do not arrive at the Log Group after the first consumer's apply |

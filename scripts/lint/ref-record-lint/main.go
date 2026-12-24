@@ -38,6 +38,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"scripts/lib/gitenv"
 	"scripts/lib/lintreport"
@@ -60,6 +61,8 @@ const (
 	dateShape        = "YYYY-MM-DD"
 	frontMatterFence = "---"
 	followupLabel    = "Follow-up review"
+	// followupLabelJa は、訳 README.ja.md の追従レビューの札。正本へ紛れたら候補として拾う。
+	followupLabelJa = "追従レビュー"
 )
 
 // 読まない形の違反。走査がこれらを読めば、後ろの行の意味が変わる。
@@ -884,9 +887,13 @@ func splitOutside(s string) []string {
 	return append(parts, s[from:])
 }
 
-// isFollowupCandidate は、字下げ・引用の `>`・一覧の印（入れ子を含む）を外すと `Follow-up review` で始まる行かを
+// isFollowupCandidate は、字下げ・引用の `>`・一覧の印（入れ子を含む）を外すと追従レビューの行に見えるかを
 // 返します。checkFollowups が形で拾った行と突き合わせる、正規表現に依らない経路です。番号の印は桁数を問わない
 // （形の経路は CommonMark の9桁までなので、10桁の番号は食い違いになり、止まります）。
+//
+// 形の経路より広く拾います。大文字小文字・ハイフン・空白・下線の揺れ（`Follow-up Review`・`Followup review`）と、
+// 訳の側の札 `追従レビュー` で始まる行も候補にします。どちらも形の経路は拾わないので食い違いになり、散文として
+// 黙って検査を逃れずに止まります。
 func isFollowupCandidate(text string) bool {
 	t := text
 	for {
@@ -896,7 +903,24 @@ func isFollowupCandidate(text string) bool {
 		}
 		t = next
 	}
-	return strings.HasPrefix(t, followupLabel)
+	if strings.HasPrefix(t, followupLabelJa) {
+		return true
+	}
+	if t == "" || (t[0] != 'F' && t[0] != 'f') {
+		return false
+	}
+	return strings.HasPrefix(foldLabel(t), foldLabel(followupLabel))
+}
+
+// foldLabel は、s を小文字にし、ハイフン・空白・タブ・下線を除いたものを返します。
+func foldLabel(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '-', ' ', '\t', '_':
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, s)
 }
 
 // stripMarkers は、t の行頭の字下げと引用の `>` を外し、続く一覧の印（`-`・`*`・`+` か、数字の後ろに `.` か `)`。

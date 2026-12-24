@@ -1269,6 +1269,19 @@ func Test_checkFollowups(t *testing.T) {
 		assert.Contains(t, err.Error(), "候補にだけ在る行")
 	})
 
+	t.Run("番兵: 札の綴りが揺れた行と訳の札の行は、散文として通さず止める", func(t *testing.T) {
+		t.Parallel()
+		for _, line := range []string{
+			strings.Replace(validFollowup, "Follow-up review", "Follow-up Review", 1),
+			strings.Replace(validFollowup, "Follow-up review", "Followup review", 1),
+			"追従レビュー: 2026-12-01（契機: 年1回、範囲: 全項目、読んだ版: Provider 7.1.0）: 対象 1・差異なし 0・逸脱宣言あり 0・差異あり 0・未判定 2",
+		} {
+			_, err := checkReadme("R.md", []byte(readmeWith(validSection+"\n"+line+"\n")))
+			require.ErrorIs(t, err, errCountMismatch, line)
+			assert.Contains(t, err.Error(), "候補にだけ在る行", line)
+		}
+	})
+
 	t.Run("番兵: run でも件数の食い違いで止め、候補の行を名指す", func(t *testing.T) {
 		t.Parallel()
 		files := validTree()
@@ -1343,6 +1356,16 @@ func Test_isFollowupCandidate(t *testing.T) {
 		"本文のFollow-up review":          false,
 		"":                             false,
 		"1.":                           false,
+		"Follow-up Review: x":          true,
+		"follow-up review: x":          true,
+		"Followup review: x":           true,
+		"Follow up review: x":          true,
+		"Follow_up review: x":          true,
+		"- Follow-Up Review: x":        true,
+		"追従レビュー: x":                    true,
+		"  追従レビュー: x":                  true,
+		"Follow-up: x":                 false,
+		"Followups: x":                 false,
 	} {
 		t.Run(strconv.Quote(text), func(t *testing.T) {
 			t.Parallel()

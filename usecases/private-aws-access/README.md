@@ -47,7 +47,7 @@ There is no output for log locations. This use case holds no Log Group. Traffic 
 
 | Component | Contents |
 | --- | --- |
-| `internal/interface-endpoints` | A Security Group per capability (`<project>-<env>-vpce-<機能>`) and its ingress rules, the interface endpoints and endpoint policies, and a `PacketsDropped` alarm per endpoint (`<project>-<env>-vpce-<service>-packets-dropped`. [private-aws-access/ADR-0202](docs/adr/0202-endpoint-alarm.md)) |
+| `internal/interface-endpoints` | A Security Group per capability (`<project>-<env>-vpce-<capability>`) and its ingress rules, the interface endpoints and endpoint policies, and a `PacketsDropped` alarm per endpoint (`<project>-<env>-vpce-<service>-packets-dropped`. [private-aws-access/ADR-0202](docs/adr/0202-endpoint-alarm.md)) |
 | `internal/gateway-endpoint` | The S3 gateway endpoint and its endpoint policy, and the associations to Route Tables |
 
 ## What it does not own yet
@@ -104,7 +104,7 @@ These are not out of scope; they are added when a consumer starts. The change th
 | Unit | `internal/interface-endpoints/tests/`, `internal/gateway-endpoint/tests/`, `tests/composition.tftest.hcl` | Exact match of the set of endpoints, Security Groups and rules derived from consumers and capabilities; exact match of the endpoint policy statements; private DNS; the shape of the alarms; rejection of services that cannot carry an endpoint policy and of a Topic in another account; names |
 | Contract | `tests/contract.tftest.hcl`, `tests/validation.tftest.hcl` | Output wiring, types and keys; boundaries of the allowed input values |
 | Policy | `conftest/plan/private_aws_access.rego` (input is the plan of `reference/tests/policy-input.tftest.hcl`) | That the endpoints, Security Groups, rules and alarms of the reference configuration match the declaration in both directions; that the conditions of the Allow statements point at the declared account; that no type outside the declaration exists |
-| Integration / E2E | Not held ([ADR-0401](../../docs/adr/0401-testing-policy.md)) | "Not guaranteed" below |
+| Integration / E2E | Not held ([ADR-0401](../../docs/adr/0401-testing-policy.md)) | "What it does not guarantee" below |
 
 ## What it does not guarantee
 
