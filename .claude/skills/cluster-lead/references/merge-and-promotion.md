@@ -2,7 +2,7 @@
 
 Details for `/cluster-lead` §4 and §5. The rules of merge and promotion themselves (never merge a PR whose verification
 failed; match against the promotion's expectations) are owned by `AGENTS.md` *Git conventions* and ADR-0601 decision
-10, and the procedure for merging a promotion PR is owned by the "apply job" section of `.github/workflows/README.md`.
+10, and the procedure for merging a promotion PR is owned by the `apply の job` (apply job) section of `.github/workflows/README.md`.
 This file holds the procedure for when the lead runs several PRs through together.
 
 **Call make targets as `make ai-<target>`** (`AGENTS.md` *Commands to use*). The ai- form prints nothing on success,
@@ -34,7 +34,7 @@ gh pr checks <PR> --json name,state,link
   from the checkout line in the job log (`Merge <head> into <いまの線の head>`). Use reopening only to start CI on a
   head that has no run.
 - **Review records.** The body has the impl and test review records (scope, model, handling of findings) separately.
-  Accept a skipped one only in the form of the "skipped, with estimate" section (`/cluster-worker` §5). Commits added
+  Accept a skipped one only in the form of the `省略と見積もり` (skipped, with estimate) section (`/cluster-worker` §5). Commits added
   after the last review (CI fixes and conflict resolutions included) have been reviewed. If a take-in or conflict
   resolution added a fix that changes the meaning of functionality or tests, have just that fix reviewed before merge.
   Without records, do not queue it. Send a merged PR with no records to post-hoc review.

@@ -117,7 +117,7 @@ The lead sends one message to each worker it has started.
 - Windows talk to each other with Claude Code's cross-session messages. Confirm the name in the list of live windows
   and send to that name. **When replying, use the from of the received message as the recipient, unchanged.**
 - Write so that the first line states the point. From a worker to the lead, start with
-  "#<PR or issue number> (worker<N>): <point>".
+  `#<PR か issue の番号>（worker<N>）: <要件>`.
 - When a message does not arrive (the window is not in the list, or sending fails), ask the owner to paste the text
   into that window.
 - Use window names as recipients. On the other hand, **never write session names or IDs into the repository (PRs,

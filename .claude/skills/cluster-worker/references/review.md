@@ -69,7 +69,7 @@ lead checks it before approving.
 - Pass the verifier only the claim and the location, not the finder's reasoning. If you ask "did this commit introduce
   it", also pass the verifier the start of the scope.
 - Write the reason for each finding you do not adopt in the PR body.
-- For findings whose classification is decided by approved ADR wording, do not reject them on the basis of the wording;
+- For findings whose classification is decided by approved ADR wording, do not adopt them, and give the wording as the reason;
   write a reason for each one in the impl review section of the body. If you want to change it, raise it separately as
   an ADR revision.
 - If review finds a sentence broader than or conflicting with approved ADR wording, raise a fix proposal to the lead

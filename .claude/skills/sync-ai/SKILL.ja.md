@@ -24,7 +24,7 @@
 
 - **Codex からは起動できない。** 受け渡しは Claude → Codex（`make sync-ai-handoff`）だけである。
   Codex → Claude は、Claude のセッションが Codex 側を移す元として読むことで行う。
-- **`codex` は、このリポジトリの何も install しない。** PATH に無ければ受け渡しは exit 4 で止まり、
+- **このリポジトリの何も `codex` を install しない。** PATH に無ければ受け渡しは exit 4 で止まり、
   それを所見として報告する（AGENTS.md *道具の導入*）。
 - **本文の対応は検査されない。** `make skill-lint` が見るのは両側の存在と参照の実在までである。
 
