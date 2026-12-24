@@ -94,7 +94,7 @@ func changesRow(ch need, run []string) row {
 //   - 両方に在る検査は、base の値で判定する。Pull Request の側で paths や required を緩めても効かない。
 //   - head にだけ在る検査（足した検査）は、head の値で判定する。base の宣言はその検査を知らない。
 //   - base にだけ在る検査（外した検査）は判定しない。外したことは宣言の差分に現れる。
-//   - 両方に在る検査の部分も同じ扱いにする（[mergeParts]）。足した部分は head の値で走らせる。
+//   - 部分の扱いは [mergeParts] が決める。
 //
 // 判定する検査の順は、base の宣言の順のあとに head にだけ在る検査を head の順で並べる。
 func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
@@ -135,7 +135,7 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 //     同じ Pull Request で足した入力でも走る
 //   - base に無い部分（足した部分）は head の paths を使う。head に無い部分（外した部分）は使わない —— その step は Pull
 //     Request の木の workflow に無い
-//   - 検査の paths は、base に在る検査なら base の paths に足した部分の paths を加え、足した検査なら部分の paths の和にする。
+//   - 検査の paths は、base に在る検査なら base の paths に部分の paths の和を加え、足した検査なら部分の paths の和にする。
 //     どれかが空なら空
 //
 // 部分を持たない head の検査は、base に在れば base の値を、無ければ head の値をそのまま使う。
@@ -307,9 +307,8 @@ func judgeLine(d checksdecl.Decl, needs map[string]need) ([]row, error) {
 	return rows, nil
 }
 
-// judgeNeeds は、needs のすべての job の判定。どの job も success のときだけ合格する。skipped・failure・cancelled と
-// 空の result は、走らなかったか失敗したことを表すので不合格にする。行は job の名前の順に並べる。needs が空なら、
-// 何も判定していないので errNeeds を返す。
+// judgeNeeds は、needs のすべての job の判定。どの job も success のときだけ合格する。行は job の名前の順に並べる。
+// needs が空なら、何も判定していないので errNeeds を返す。
 func judgeNeeds(needs map[string]need) ([]row, error) {
 	if len(needs) == 0 {
 		return nil, xerrors.Wrap(errNeeds, "needs に job がありません")

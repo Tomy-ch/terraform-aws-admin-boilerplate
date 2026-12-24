@@ -20,8 +20,7 @@ var (
 	errDiffCount = xerrors.New("変更したファイルの件数が食い違います")
 )
 
-// gitReader は、ci-gate が git から読むもの。show は rev の木の path の中身を、diff は `git diff` に args を
-// 渡した標準出力を、mergeBase は2つの commit の merge-base を、patch は範囲 rng の文脈の無い差分（[patchArgs]）を返す。
+// gitReader は、ci-gate が git から読むもの。patch は範囲 rng の文脈の無い差分（[patchArgs]）を返す。
 type gitReader struct {
 	show      func(rev, path string) ([]byte, error)
 	diff      func(args ...string) ([]byte, error)
@@ -29,7 +28,6 @@ type gitReader struct {
 	patch     func(rng string) ([]byte, error)
 }
 
-// patchArgs は、patch が git に渡す引数。パスを引用符で囲まず、rename を分け、文脈の行を付けない。
 func patchArgs(rng string) []string {
 	return []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", rng}
 }
@@ -47,7 +45,6 @@ func hostGit(dir string) gitReader {
 	}
 }
 
-// git は、dir を作業ディレクトリとして git を起動し、標準出力を返す。
 func git(dir string, args ...string) ([]byte, error) {
 	env, err := gitenv.Env(os.Environ())
 	if err != nil {
@@ -68,7 +65,6 @@ func git(dir string, args ...string) ([]byte, error) {
 
 // changedFiles は、base と head の merge-base から head までに変わったファイルを返す（Pull Request の差分と同じ基点）。
 // rename は削除と追加に分ける —— 新しい名前だけを見ると、検査の入力から外へ動かした変更でその検査が走らない。
-// 件数は --name-only と --numstat の2つの経路で突き合わせる。
 func changedFiles(g gitReader, base, head string) ([]string, error) {
 	rng := base + "..." + head
 	names, err := g.diff("--no-renames", "--name-only", "-z", rng)

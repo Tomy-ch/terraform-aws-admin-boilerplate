@@ -143,9 +143,8 @@ func Parse(raw []byte) (Decl, error) {
 }
 
 // remover:begin
-// validSelect は、select を持つ検査 c の形を検めます。select の検査は paths で選ばないので paths を空にし、部分と plan_env を
-// 持たない。線の検証が絞らずに走らせる検査（scope が tree で required）に限る —— 線の検証に無い検査を規則で省くと、
-// 省いた変更で誰も走らせない。
+// validSelect は、select を持つ検査 c の形を検めます。select の検査は、線の検証が絞らずに走らせる検査（scope が tree で
+// required）に限る —— 線の検証に無い検査を規則で省くと、省いた変更で誰も走らせない。
 func validSelect(c Check, at func(string, ...any) error) error {
 	switch {
 	case c.Select == "":

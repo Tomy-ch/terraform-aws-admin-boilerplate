@@ -1,9 +1,9 @@
 // Package main は、boilerplate のサンプルと費用の掛かる道具を、区分ごとに派生リポジトリから取り除くツール。
 //
-//	check            印の形と manifest と、取り除いた後の木の検査の paths と、取り除いたものの名前が残らないことを確かめる（書き換えなし・CI 用）
+//	check            印の形と manifest と、取り除いた後の木の検査の paths と取り除きの範囲の宣言と、取り除いたものの名前が残らないことを確かめる（書き換えなし・CI 用）
 //	apply [--class=sample|licensed] [--only=a,b] [--dry-run]
 //	                 選んだ区分の印の区間を取り除き、manifest のパスを消し、使われなくなった pin を外す
-//	paths-apply      取り除いた後の木で線の検証の検査を走らせる検査の paths を、manifest と印から導いて書く
+//	paths-apply      取り除いた後の木で線の検証の検査を走らせる検査の paths と取り除きの範囲の宣言を、manifest と印から導いて書く
 //
 // 取り除くものは区分に分かれる。サンプルは派生リポジトリが自分の構成に差し替えるもの、licensed は private の
 // リポジトリで費用が掛かる道具で、派生リポジトリは区分ごとに取り除くかを決める。ファイルごと消すものは manifest が、
@@ -275,8 +275,8 @@ func remaining(root string, ds []domain, list func(string) ([]string, error)) ([
 	return present(root, ds, files)
 }
 
-// runCheck は、残っている domain をすべて取り除く木で印・manifest・取り除いた後の木の検査の paths を確かめ、
-// [scenarios] の取り除き方ごとに名前の残りを照らします。何も書き換えない。
+// runCheck は、残っている domain をすべて取り除く木で印・manifest・取り除いた後の木の検査の paths・取り除きの範囲の宣言を
+// 確かめ、[scenarios] の取り除き方ごとに名前の残りを照らします。何も書き換えない。
 func runCheck(root string, ds []domain, list func(string) ([]string, error), w io.Writer) error {
 	rest, err := remaining(root, ds, list)
 	if err != nil {

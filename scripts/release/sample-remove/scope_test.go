@@ -77,7 +77,7 @@ func Test_deriveScope(t *testing.T) {
 		t.Run("道具が import する package が無ければ errImports", func(t *testing.T) {
 			t.Parallel()
 			root, ds, p := scopeFixture(t)
-			require.NoError(t, os.RemoveAll(filepath.Join(root, "scripts/lib/b")))
+			writeTree(t, root, map[string]string{"scripts/lib/a/a.go": "package a\n\nimport _ \"scripts/lib/none\"\n\nconst X = 1\n"})
 			_, err := deriveScope(root, ds, p)
 			require.ErrorIs(t, err, errImports)
 		})

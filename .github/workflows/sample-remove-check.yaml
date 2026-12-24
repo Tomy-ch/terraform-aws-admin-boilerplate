@@ -2,8 +2,7 @@ name: Sample Remove Check
 
 # 取り除く区分（サンプルと費用の掛かる道具）の印と manifest が壊れていないことと、実際に取り除いた後の木に印が残らず、
 # Terraform の書式が保たれることを確かめる。印は取り除くときに初めて解釈されるので、壊れた印は派生リポジトリで初めて表に出る。
-# 入力は木の全体（印はどのファイルにも置ける）なので、gate は常に呼ぶ。取り除いた後の木の重い検査は sample-remove-scan.yaml・
-# sample-remove-tree.yaml・removed-tree-verify.yaml が持ち、gate は変更が取り除きに関わるときだけ呼ぶ。
+# 入力は木の全体（印はどのファイルにも置ける）なので、gate は常に呼ぶ。
 
 on:
   workflow_call:

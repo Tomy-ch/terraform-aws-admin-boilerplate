@@ -1,7 +1,7 @@
 name: Sample Remove Tree
 
 # サンプルを取り除いた後の木で、terraform validate・terraform test・Policy を走らせる。gate は、変更が取り除きに関わるときだけ
-# 呼ぶ（検査の宣言の select）。関わらない変更で省いた分は、線の検証が線の push で走らせる。
+# 呼ぶ（検査の宣言の select。ADR-0603 決定17）。
 
 on:
   workflow_call:
