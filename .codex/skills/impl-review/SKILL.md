@@ -161,6 +161,9 @@ make -s closed-loop-mark NAME=reviewStartedAt >/dev/null 2>&1 || true   # 窓に
 
 `doc-accuracy` には対象文書と行の方針も渡す。diff を対象とするときは変更行を含む文を、明示パスを対象とするときは
 その文書全体を見る。照合先の木は既定で作業ツリーとし、commit を指定した場合はその時点の木を渡す。
+対象文書の一覧は英語の正本に限り、日本語の訳（`*.ja.md`）は一覧とこのレンズに渡す diff から除く。
+対の構造の一致は `make doc-pair-lint` が検査する
+（ADR-0701 決定7）。訳の意味のずれは、訳を変えた変更の中で `$canonicalize-doc` の読み合わせで確かめる。
 
 ### `adr-placement` レンズの定義
 

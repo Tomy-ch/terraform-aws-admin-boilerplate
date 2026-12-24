@@ -103,12 +103,17 @@ improve）で続けてよいかを訊く。**「公式の手順に従った」�
 
 ### 3. Language rules
 
-- `SKILL.md` の本体は**英語と日本語が混在してよい**。既存のスキルがそうなっている —— 輸入した骨格が
-  英語で、このリポジトリの判断を述べる部分が日本語である。**書き換えるためだけに全訳しない。**
+- 新しく書く `SKILL.md` の本体は英語で書く（下の対の規則）。まだ対になっていないスキル（doc-pair の宣言の未訳の
+  猶予に当たるもの）は英語と日本語が混在しているが、**手直しのついでに全訳しない** —— 英語の正本へは
+  `/canonicalize-doc` の `migrate` で、区分ごとに移す。
 - ただしスキルの*実行時の振る舞い*は [ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md)
-  決定6-11 に従う: スキルが生成する利用者向けの出力（応答、コードコメント、`description`、
-  commit message、Pull Request、文書）は**日本語**である。スキルを書くとき、その要求を指示の中へ焼く。
-- **訳文ペア（`SKILL.ja.md`）を作らない**（ADR-0701 決定7）。正本は1ファイルである。
+  決定6-11 に従う: スキルが生成する文書の外の利用者向けの出力（応答、コードコメント、`variable` / `output` の
+  `description`、commit message、Pull Request）は**日本語**で、文書は英語の正本と日本語の訳の対である。
+  スキルを書くとき、その要求を指示の中へ焼く。
+- **`SKILL.md` は英語の正本で、日本語の訳 `SKILL.ja.md` を隣に置く**（ADR-0701 決定6・7）。スキルを足す・
+  変える変更は、同じ変更の中で `/canonicalize-doc` を走らせて訳を合わせる。訳は frontmatter を持たない。
+  ただし未訳の猶予に当たる、まだ対になっていないスキルを直す変更は、訳を作らない（対にするのは区分ごとの `migrate`）。
+  `references/` と `prompts/` の Markdown も同じく対である。
 
 ### 4. 存在しないものを名指ししない
 
@@ -224,6 +229,8 @@ gitignore された `tmp/` の下（例 `tmp/skills/manage-skill/<skill-name>-wo
 - 答えを知らない実際の問題で1度通し、契約に欄が無かった場所・埋められなかった欄をすべて直した。
 - ユーザーが出力を確認し、納得している（公式のループ）。
 - `make ai-md-lint` が通る。
+- §3 で訳を合わせる対象の `SKILL.md`・`references/`・`prompts/`（対になっているもの）の訳を `/canonicalize-doc` で合わせ、
+  `make ai-doc-pair-lint` が exit code 0 で返った。
 - 新しく足したか中身を変えたスキル・役が Claude 専用でないなら、検証の後に `/sync-ai` を、この環境を
   移す元として起動した。`make skill-lint` がその存在の半分を見る —— 片側にしか無いスキル・役は落ちる。
   Claude 専用として置くなら、理由を添えて `scripts/skill-lint/` の例外の宣言へ載せる。

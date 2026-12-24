@@ -506,3 +506,109 @@ func renderADR(content string, d decl) (string, error) {
 
 	return strings.Join(lines, "\n"), nil
 }
+
+// copyRegions は、訳 dst の組の表の区間の中身を、正本 src の同じ区間の中身で置き換えます（ADR-0701 決定7。生成区間は
+// 正本と訳で同じバイト）。訳の見出しは訳されているので、節の位置は問わず、印の対の並びが正本と同じことだけを求める。
+func copyRegions(dst, src string) (string, error) {
+	srcLines := strings.Split(src, "\n")
+	dstLines := strings.Split(dst, "\n")
+
+	srcRegions, err := markerPairs(srcLines)
+	if err != nil {
+		return "", xerrors.Wrapf(err, "%s", adrPath)
+	}
+
+	dstRegions, err := markerPairs(dstLines)
+	if err != nil {
+		return "", xerrors.Wrapf(err, "%s", adrTranslationPath)
+	}
+
+	if len(srcRegions) != len(dstRegions) {
+		return "", xerrors.Wrapf(errRegion, "%s の区間 %d 個が、%s の区間 %d 個と合いません", adrTranslationPath, len(dstRegions), adrPath, len(srcRegions))
+	}
+
+	// 後ろの区間から差し替えて、前の区間の位置をずらさない。
+	for i := len(dstRegions) - 1; i >= 0; i-- {
+		s, d := srcRegions[i], dstRegions[i]
+		if s.name != d.name {
+			return "", xerrors.Wrapf(errRegion, "%s の %d 番目の区間 %s が、%s の %s と合いません", adrTranslationPath, i+1, d.name, adrPath, s.name)
+		}
+
+		if _, known := generatedRowRe[d.name]; !known {
+			return "", xerrors.Wrapf(errRegion, "%s の区間 %s は組の表の区間ではありません", adrTranslationPath, d.name)
+		}
+
+		// 訳の区間の中身も、生成の形の表1つであることを求める。END が人の散文や、空行を挟んで手で書いた表の行を
+		// 巻き込んだ訳を、正本の表で上書きしない。
+		body := dstLines[d.begin+1 : d.end]
+		if err := generatedShape(d.name, body); err != nil {
+			return "", xerrors.Wrapf(err, "%s", adrTranslationPath)
+		}
+		if err := oneBlock(body); err != nil {
+			return "", xerrors.Wrapf(err, "%s の区間 %s", adrTranslationPath, d.name)
+		}
+
+		dstLines = slices.Concat(dstLines[:d.begin+1], srcLines[s.begin+1:s.end], dstLines[d.end:])
+	}
+
+	return strings.Join(dstLines, "\n"), nil
+}
+
+// oneBlock は、body の前後の空行を除いた中に空行が無いことを確かめます。
+func oneBlock(body []string) error {
+	first, last := -1, -1
+	for i, l := range body {
+		if strings.TrimSpace(l) != "" {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	for i := first + 1; i < last; i++ {
+		if strings.TrimSpace(body[i]) == "" {
+			return xerrors.Wrapf(errRegion, "表の行の間に空行があります（区間の %d 行目）", i+1)
+		}
+	}
+
+	return nil
+}
+
+// namedRegion は、印の対1つの名前と行の位置。
+type namedRegion struct {
+	name       string
+	begin, end int
+}
+
+// markerPairs は、組の表の区間の印の対を、出てくる順に返します。入れ子、片側の欠け、対応しない END を拒む。
+func markerPairs(lines []string) ([]namedRegion, error) {
+	var out []namedRegion
+
+	open := -1
+
+	for i, l := range lines {
+		m := markerRe.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+
+		switch {
+		case m[2] == "BEGIN" && open >= 0:
+			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の BEGIN が入れ子です", i+1, m[3])
+		case m[2] == "BEGIN":
+			out = append(out, namedRegion{name: m[3], begin: i, end: -1})
+			open = len(out) - 1
+		case open < 0 || out[open].name != m[3]:
+			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の END に対応する BEGIN がありません", i+1, m[3])
+		default:
+			out[open].end = i
+			open = -1
+		}
+	}
+
+	if open >= 0 {
+		return nil, xerrors.Wrapf(errRegion, "区間 %s に END がありません", out[open].name)
+	}
+
+	return out, nil
+}

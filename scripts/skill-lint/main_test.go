@@ -144,6 +144,12 @@ func Test_run(t *testing.T) {
 				mutate:  func(f map[string]string) { f[".claude/agents/reviewer.md"] = "本文\n`make ai-md-lnt` を打つ。\n" },
 				wantOut: "  .claude/agents/reviewer.md\n    :2  存在しない make ターゲットを参照しています: `make ai-md-lnt`",
 			},
+			"Claude Code の役の訳の本文の存在しない make ターゲット": {
+				mutate: func(f map[string]string) {
+					f[".claude/agents/reviewer.ja.md"] = "> `reviewer.md` の訳\n`make md-lnt` を打つ。\n"
+				},
+				wantOut: "  .claude/agents/reviewer.ja.md\n    :2  存在しない make ターゲットを参照しています: `make md-lnt`",
+			},
 			"Claude Code の役の本文の、対象外への接頭辞": {
 				mutate:  func(f map[string]string) { f[".claude/agents/reviewer.md"] = "`make ai-help`\n" },
 				wantOut: "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`",

@@ -5,12 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 func writeTree(t *testing.T, root string, files map[string]string) {
@@ -86,6 +89,65 @@ func Test_run(t *testing.T) {
 		require.NoError(t, run([]string{"check"}, root, &out))
 		assert.Equal(t, "✅ makefiles-readme: "+readmeFile+" の区間 3 個が宣言 5 件と一致しています\n", out.String())
 	})
+
+	t.Run("訳が在れば、apply は同じ区間を訳にも書き、check は両方を照らす", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t, emptyReadme)
+		writeTree(t, root, map[string]string{readmeTranslation: emptyReadme})
+		var out bytes.Buffer
+
+		require.NoError(t, run([]string{"apply"}, root, &out))
+		assert.Equal(t, appliedReadme, readReadme(t, root))
+		ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
+		require.NoError(t, err)
+		assert.Equal(t, appliedReadme, string(ja))
+
+		out.Reset()
+		require.NoError(t, run([]string{"check"}, root, &out))
+		assert.Contains(t, out.String(), readmeTranslation+" の区間 3 個が宣言 5 件と一致しています")
+	})
+
+	t.Run("訳の区間だけがずれていても、check は errDrift で訳を名指す", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t, appliedReadme)
+		writeTree(t, root, map[string]string{readmeTranslation: emptyReadme})
+		var out bytes.Buffer
+
+		err := run([]string{"check"}, root, &out)
+		require.ErrorIs(t, err, errDrift)
+		assert.Contains(t, err.Error(), readmeTranslation)
+	})
+
+	t.Run("正本の更新が要っても訳の区間が壊れていれば、apply はどちらも書かずに誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t, emptyReadme)
+		broken := strings.Replace(emptyReadme, "<!-- BEGIN_MAKE_TARGETS go/ -->", "<!-- BEGIN_MAKE_TARGET go/ -->", 1)
+		writeTree(t, root, map[string]string{readmeTranslation: broken})
+
+		err := run([]string{"apply"}, root, &bytes.Buffer{})
+		require.ErrorIs(t, err, errMarker)
+		assert.Contains(t, err.Error(), readmeTranslation)
+		assert.Equal(t, emptyReadme, readReadme(t, root))
+		ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
+		require.NoError(t, err)
+		assert.Equal(t, broken, string(ja))
+	})
+
+	for _, mode := range []string{"apply", "check"} {
+		t.Run(mode+" は在るが読めない訳を飛ばさずに誤りを返す", func(t *testing.T) {
+			t.Parallel()
+			root := soundTree(t, appliedReadme)
+			writeTree(t, root, map[string]string{readmeTranslation: appliedReadme})
+			ja := filepath.Join(root, readmeTranslation)
+			testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
+			require.NoError(t, os.Chmod(ja, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
+
+			err := run([]string{mode}, root, &bytes.Buffer{})
+			require.ErrorIs(t, err, os.ErrPermission)
+			assert.Contains(t, err.Error(), readmeTranslation)
+		})
+	}
 
 	t.Run("apply を2度走らせても内容は変わらない", func(t *testing.T) {
 		t.Parallel()
@@ -808,5 +870,34 @@ func Test_renderReadme(t *testing.T) {
 
 		_, _, err := renderReadme(strings.Replace(emptyReadme, "<!-- END_MAKE_TARGETS go/ -->", "散文\n<!-- END_MAKE_TARGETS go/ -->", 1), groups())
 		require.ErrorIs(t, err, errRegion)
+	})
+}
+
+func Test_readmeFiles(t *testing.T) {
+	t.Parallel()
+	t.Run("訳が無ければ正本だけを返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := readmeFiles(t.TempDir())
+		require.NoError(t, err)
+		assert.Equal(t, []string{readmeFile}, got)
+	})
+	t.Run("訳が在れば正本の後ろに訳を返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		path := filepath.Join(root, filepath.FromSlash(readmeTranslation))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte("x\n"), 0o600))
+		got, err := readmeFiles(root)
+		require.NoError(t, err)
+		assert.Equal(t, []string{readmeFile, readmeTranslation}, got)
+	})
+	t.Run("訳の場所を調べられなければ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		// .makefiles をファイルにすると、その下の stat は ENOTDIR で落ちる（不在ではない）。
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".makefiles"), []byte("x"), 0o600))
+		_, err := readmeFiles(root)
+		require.ErrorIs(t, err, syscall.ENOTDIR)
+		assert.Contains(t, err.Error(), readmeTranslation)
 	})
 }

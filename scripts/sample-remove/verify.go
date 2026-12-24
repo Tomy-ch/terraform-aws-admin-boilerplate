@@ -126,7 +126,7 @@ func unallowedHits(f, content string, ds []domain, allows []ownedLeftover) []str
 		}
 		allowed := false
 		for i := range allows {
-			if a := &allows[i]; a.owner == di && checksdecl.MatchGlob(a.glob, f) {
+			if a := &allows[i]; a.owner == di && checksdecl.MatchGlob(a.glob, canonicalDoc(f)) {
 				a.used, allowed = true, true
 			}
 		}
@@ -402,4 +402,13 @@ func formatPaths(paths []string) string {
 		lines[i] = "        " + quote(p)
 	}
 	return "[\n" + strings.Join(lines, ",\n") + "\n      ]"
+}
+
+// canonicalDoc は、日本語の訳（`X.ja.md`。ADR-0701 決定7）を正本のパス `X.md` に読み替えます。訳は正本と同じ名前を
+// 持つので、正本への許しを訳にも当てる。訳でなければそのまま返す。
+func canonicalDoc(f string) string {
+	if base, ok := strings.CutSuffix(f, translationSuffix); ok {
+		return base + ".md"
+	}
+	return f
 }

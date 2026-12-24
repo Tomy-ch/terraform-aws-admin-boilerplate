@@ -69,10 +69,13 @@ const (
 	defaultRoot  = adrdoc.RootDir
 	indexFile    = "README.md"
 	templateFile = "template.md"
-	rootScope    = adrdoc.RootScope
-	useCasesDir  = adrdoc.UseCasesDir
-	useCaseADR   = adrdoc.UseCaseDir
-	scopeChars   = `[A-Za-z0-9_-]+`
+	// translationSuffix は、正本の隣に置く日本語の訳の接尾辞です（ADR-0701 決定7）。訳は番号・slug・索引・
+	// メタデータの検査に数えず、本文の参照だけを正本と同じ規則で照らす。
+	translationSuffix = ".ja.md"
+	rootScope         = adrdoc.RootScope
+	useCasesDir       = adrdoc.UseCasesDir
+	useCaseADR        = adrdoc.UseCaseDir
+	scopeChars        = `[A-Za-z0-9_-]+`
 )
 
 var (
@@ -164,7 +167,7 @@ func run(args []string, out io.Writer) error {
 		}
 		findings = append(findings, scopeFindings...)
 		checked = append(checked, scopeDocs{scope: s, docs: docs})
-		total += len(docs)
+		total += len(canonicalDocs(docs))
 	}
 	findings = append(findings, checkSupersede(checked)...)
 	scopedFindings, scopedRefs, err := checkScopedReferences(checked)
@@ -266,24 +269,25 @@ func checkScope(s scope) ([]doc, []lintreport.Finding, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	canon := canonicalDocs(docs)
 	// 「ADR が1件も無い」と「全てのファイル名が規約違反で検査対象から外れた」は別である。
-	// 後者を番兵で返すと、直すべき違反が出力されないまま終わる。
-	if len(docs) == 0 && len(findings) == 0 {
+	// 後者を番兵で返すと、直すべき違反が出力されないまま終わる。訳だけが在る置き場所も ADR が無い。
+	if len(canon) == 0 && len(findings) == 0 {
 		return nil, nil, xerrors.Wrapf(errNoADR, "%s", s.dir)
 	}
 
-	findings = append(findings, checkNumbers(docs, s.dir)...)
+	findings = append(findings, checkNumbers(canon, s.dir)...)
 	findings = append(findings, checkHeading(docs)...)
-	findings = append(findings, checkSlugs(docs, s.dir)...)
-	findings = append(findings, checkMetadata(docs)...)
-	findings = append(findings, checkStatusValue(docs)...)
+	findings = append(findings, checkSlugs(canon, s.dir)...)
+	findings = append(findings, checkMetadata(canon)...)
+	findings = append(findings, checkStatusValue(canon)...)
 	// 決定19 が縛るのは root ADR だけである。use-case ADR が自分の path を名指しするのは正しい。
 	if s.name == rootScope {
 		findings = append(findings, checkUseCaseDependency(docs)...)
 	}
 	findings = append(findings, checkCrossReferences(docs)...)
 
-	indexFindings, err := checkIndex(s.dir, docs)
+	indexFindings, err := checkIndex(s.dir, canon)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -296,6 +300,27 @@ type doc struct {
 	number int
 	slug   string // ファイル名から番号を除いた部分。identity は `<scope>/<slug>`（ADR-0001 決定4）
 	source string
+	// translation は、正本の隣に置いた訳（`NNNN-slug.ja.md`）であることです。
+	translation bool
+}
+
+// canonicalName は、訳のファイル名を正本のファイル名に読み替えます。訳でなければそのまま返す。
+func canonicalName(name string) string {
+	if base, ok := strings.CutSuffix(name, translationSuffix); ok {
+		return base + ".md"
+	}
+	return name
+}
+
+// canonicalDocs は、訳を除いた ADR を返します。
+func canonicalDocs(docs []doc) []doc {
+	out := make([]doc, 0, len(docs))
+	for _, d := range docs {
+		if !d.translation {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // collect は ADR を読み出します。ファイル名の規約違反は、番号を取れないため
@@ -314,16 +339,17 @@ func collect(root string) ([]doc, []lintreport.Finding, error) {
 		if e.IsDir() || !strings.HasSuffix(name, ".md") {
 			continue
 		}
-		if name == indexFile || name == templateFile {
+		canon := canonicalName(name)
+		if canon == indexFile || canon == templateFile {
 			continue
 		}
 
 		path := filepath.Join(root, name)
-		m := fileName.FindStringSubmatch(name)
+		m := fileName.FindStringSubmatch(canon)
 		if m == nil {
 			findings = append(findings, lintreport.Finding{
 				File: path, Line: 1,
-				Message: "ファイル名が `NNNN-kebab-case-title.md` に適合しません",
+				Message: "ファイル名が `NNNN-kebab-case-title.md`（訳は `NNNN-kebab-case-title.ja.md`）に適合しません",
 			})
 			continue
 		}
@@ -333,7 +359,7 @@ func collect(root string) ([]doc, []lintreport.Finding, error) {
 			return nil, nil, xerrors.Wrapf(err, "%s の読み取り", path)
 		}
 		num, _ := strconv.Atoi(m[1])
-		docs = append(docs, doc{path: path, name: name, number: num, slug: m[2], source: string(raw)})
+		docs = append(docs, doc{path: path, name: name, number: num, slug: m[2], source: string(raw), translation: canon != name})
 	}
 
 	sort.Slice(docs, func(i, j int) bool { return docs[i].name < docs[j].name })
@@ -498,7 +524,7 @@ func checkSupersede(scopes []scopeDocs) []lintreport.Finding {
 	slugs := make(map[string]map[string]bool, len(scopes))
 	for _, s := range scopes {
 		set := make(map[string]bool, len(s.docs))
-		for _, d := range s.docs {
+		for _, d := range canonicalDocs(s.docs) {
 			set[d.slug] = true
 		}
 		slugs[s.scope.name] = set
@@ -506,7 +532,7 @@ func checkSupersede(scopes []scopeDocs) []lintreport.Finding {
 
 	var findings []lintreport.Finding
 	for _, s := range scopes {
-		for _, d := range s.docs {
+		for _, d := range canonicalDocs(s.docs) {
 			status, ok := statusOf(d)
 			if !ok || !strings.HasPrefix(status, "Superseded by") {
 				continue
@@ -567,7 +593,7 @@ func checkUseCaseDependency(docs []doc) []lintreport.Finding {
 // 「指す先が無い」ことしか捕まえられませんが、詰め直しの取りこぼしはその形で現れます。
 func checkCrossReferences(docs []doc) []lintreport.Finding {
 	exists := make(map[int]bool, len(docs))
-	for _, d := range docs {
+	for _, d := range canonicalDocs(docs) {
 		exists[d.number] = true
 	}
 
@@ -608,7 +634,7 @@ func checkScopedReferences(scopes []scopeDocs) ([]lintreport.Finding, int, error
 	numbers := make(map[string]map[int]bool, len(scopes))
 	for _, s := range scopes {
 		set := make(map[int]bool, len(s.docs))
-		for _, d := range s.docs {
+		for _, d := range canonicalDocs(s.docs) {
 			set[d.number] = true
 		}
 		numbers[s.scope.name] = set
@@ -821,7 +847,7 @@ func checkPathReferences(repo string, scopes []scopeDocs) ([]lintreport.Finding,
 		}
 		dir = filepath.ToSlash(dir)
 		index := make(map[int]string, len(s.docs))
-		for _, d := range s.docs {
+		for _, d := range canonicalDocs(s.docs) {
 			index[d.number] = d.name
 		}
 		indexes[dir] = index
@@ -960,8 +986,9 @@ func adrTarget(target, fromDir string, dirs map[string]bool) (string, string, bo
 	if !dirs[dir] {
 		return "", "", false
 	}
-	// 索引と雛形は ADR の置き場所に在るが ADR ではない。collect と同じ扱いにする。
-	switch base := path.Base(resolved); base {
+	// 索引と雛形は ADR の置き場所に在るが ADR ではない。collect と同じ扱いにする。訳を指すリンクは、
+	// 正本のファイル名で照らす。
+	switch base := canonicalName(path.Base(resolved)); base {
 	case indexFile, templateFile:
 		return "", "", false
 	default:

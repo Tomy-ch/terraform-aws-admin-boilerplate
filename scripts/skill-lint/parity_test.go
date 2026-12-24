@@ -106,6 +106,18 @@ func Test_collectAgents(t *testing.T) {
 			assert.Equal(t, set("a"), agents)
 		})
 
+		t.Run("Claude Code の側の訳は役に数えない", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				".claude/agents/a.md":    "",
+				".claude/agents/a.ja.md": "",
+				".claude/agents/b.ja.md": "",
+			})
+			agents, err := collectAgents(root, claudeAgentsDir, claudeAgentExt)
+			require.NoError(t, err)
+			assert.Equal(t, set("a"), agents)
+		})
+
 		t.Run("置き場所が無ければ空の集合", func(t *testing.T) {
 			t.Parallel()
 			agents, err := collectAgents(t.TempDir(), codexAgentsDir, codexAgentExt)

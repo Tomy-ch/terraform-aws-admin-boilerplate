@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -283,6 +284,30 @@ func Test_build(t *testing.T) {
 			b, err := os.ReadFile(filepath.Join(root, "README.md"))
 			require.NoError(t, err)
 			assert.Contains(t, string(b), "sample:begin")
+		})
+
+		t.Run("消す文書の隣に訳が在れば、訳も消す", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeTree(t, root, map[string]string{"guide.md": "x\n", "guide.ja.md": "x\n"})
+			ds := slices.Clone(fixtureDomains)
+			ds[1].paths = []string{"tool", "guide.md"}
+			p, err := build(root, ds, func(string) ([]string, error) { return list, nil })
+			require.NoError(t, err)
+			assert.Equal(t, []string{".github/workflows/scan.yaml", "scan.properties", "tool", "guide.md", "guide.ja.md"}, p.deletes)
+		})
+
+		// guide.ja.md は解釈できない印を持つ。訳を消すパスへ加える前に走査すると build が落ちる。
+		t.Run("消す文書の訳の中の印は解釈しない", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeTree(t, root, map[string]string{"guide.md": "x\n", "guide.ja.md": "<!-- sample\x3abegin -->\nx\n"})
+			ds := slices.Clone(fixtureDomains)
+			ds[1].paths = []string{"tool", "guide.md"}
+			p, err := build(root, ds, func(string) ([]string, error) { return append(slices.Clone(list), "guide.md", "guide.ja.md"), nil })
+			require.NoError(t, err)
+			assert.Contains(t, p.deletes, "guide.ja.md")
+			assert.NotContains(t, p.markedFiles, "guide.ja.md")
 		})
 
 		// tool/main.go は解釈できない印を持つ。消すパスの中まで走査すると build が落ちる。
@@ -1187,4 +1212,145 @@ func Test_topLevelFields(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func Test_withTranslations(t *testing.T) {
+	t.Parallel()
+
+	got := withTranslations([]string{"docs/a.md", "docs/b.ja.md", "x.yaml", "dir"})
+	assert.Equal(t, []string{"docs/a.md", "docs/b.ja.md", "x.yaml", "dir", "docs/a.ja.md"}, got)
+}
+
+func Test_deletePaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("消すパスと、在る訳を manifest の順に返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{"a.md": "x\n", "a.ja.md": "x\n", "b.md": "x\n", "c/d.yaml": "x\n"})
+		got, err := deletePaths(root, []domain{{name: "x", paths: []string{"a.md", "b.md"}}, {name: "y", paths: []string{"c"}}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a.md", "a.ja.md", "b.md", "c"}, got)
+	})
+
+	t.Run("先の無いリンクも消すパス", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		require.NoError(t, os.Symlink(filepath.Join(root, "gone"), filepath.Join(root, "link")))
+		got, err := deletePaths(root, []domain{{name: "x", paths: []string{"link"}}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"link"}, got)
+	})
+
+	t.Run("無いパスは domain を添えて errMissingPath", func(t *testing.T) {
+		t.Parallel()
+		_, err := deletePaths(t.TempDir(), []domain{{name: "x", paths: []string{"gone.md"}}})
+		require.ErrorIs(t, err, errMissingPath)
+		assert.Contains(t, err.Error(), "gone.md（x）")
+	})
+}
+
+func Test_existingTranslation(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{"a.md": "x\n", "a.ja.md": "x\n", "b.md": "x\n", "c.ja.md": "x\n", "d.yaml": "x\n"})
+	require.NoError(t, os.Symlink(filepath.Join(root, "gone"), filepath.Join(root, "e.ja.md")))
+	for name, tc := range map[string]struct {
+		path string
+		want string
+		ok   bool
+	}{
+		"訳の在る文書":        {path: "a.md", want: "a.ja.md", ok: true},
+		"訳の無い文書":        {path: "b.md"},
+		"訳そのもの":         {path: "c.ja.md"},
+		"文書でない":         {path: "d.yaml"},
+		"訳が先の無いリンクなら無い": {path: "e.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := existingTranslation(root, tc.path)
+			assert.Equal(t, tc.ok, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func Test_stripFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前空間の印を取り除いた内容と印の数を返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{"a.md": "a\n<!-- sample\x3abegin -->\nx\n<!-- sample\x3aend -->\nb\n"})
+		content, n, err := stripFile(root, "a.md", []string{"sample"}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "a\nb\n", content)
+		assert.Equal(t, 2, n)
+	})
+
+	t.Run("印の無いファイルは残る名前空間の印を確かめない", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{"a.md": "<!-- paid\x3abegin -->\n"})
+		content, n, err := stripFile(root, "a.md", []string{"sample"}, []string{"paid"})
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		assert.Equal(t, "<!-- paid\x3abegin -->\n", content)
+	})
+
+	t.Run("取り除いた後に残る名前空間の印が壊れれば errBadMarker", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{"a.md": "<!-- sample\x3abegin -->\n<!-- paid\x3abegin -->\n<!-- sample\x3aend -->\n<!-- paid\x3aend -->\n"})
+		_, _, err := stripFile(root, "a.md", []string{"sample"}, []string{"paid"})
+		require.ErrorIs(t, err, errBadMarker)
+		assert.Contains(t, err.Error(), "a.md（sample の印を取り除いた後の paid の印）")
+	})
+
+	t.Run("解釈できない印は errBadMarker", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{"a.md": "<!-- sample\x3abegin -->\n"})
+		_, _, err := stripFile(root, "a.md", []string{"sample"}, nil)
+		require.ErrorIs(t, err, errBadMarker)
+	})
+
+	t.Run("読めないファイルは errRead", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := stripFile(t.TempDir(), "gone.md", []string{"sample"}, nil)
+		require.ErrorIs(t, err, errRead)
+	})
+}
+
+func Test_dropDerived(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pin・gate の検査・必須の検査・JSON のキーを外す書き換えを加える", func(t *testing.T) {
+		t.Parallel()
+		root, list := fixtureTree(t)
+		writeTree(t, root, map[string]string{checksdecl.File: fixtureChecks, releasecheckdecl.File: fixtureReleaseChecks, "d.json": declFixture})
+		ds := append(slices.Clone(fixtureDomains),
+			domain{name: "scan-check", checks: []string{"scan-check"}},
+			domain{name: "decl", jsonKeys: []jsonKey{{file: "d.json", object: []string{"decl", "types"}, key: "b"}}})
+		p := plan{writes: map[string]string{}, deletes: []string{".github/workflows/scan.yaml", "scan.properties", "tool"}}
+		require.NoError(t, dropDerived(root, ds, list, &p))
+		assert.Equal(t, []string{"acme/scan@v1"}, p.droppedPins)
+		assert.Equal(t, []string{"scan-check"}, p.droppedChecks)
+		assert.Equal(t, []string{"scan-check"}, p.droppedReleaseChecks)
+		assert.Equal(t, []string{"d.json: decl > types > b"}, p.droppedJSONKeys)
+	})
+
+	t.Run("先の書き換えが誤れば後の書き換えを加えない", func(t *testing.T) {
+		t.Parallel()
+		root, list := fixtureTree(t)
+		writeTree(t, root, map[string]string{"d.json": declFixture})
+		ds := append(slices.Clone(fixtureDomains),
+			domain{name: "scan-check", checks: []string{"scan-check"}},
+			domain{name: "decl", jsonKeys: []jsonKey{{file: "d.json", object: []string{"decl", "types"}, key: "b"}}})
+		p := plan{writes: map[string]string{}, deletes: []string{".github/workflows/scan.yaml", "scan.properties", "tool"}}
+		require.ErrorIs(t, dropDerived(root, ds, list, &p), errRead)
+		assert.Equal(t, []string{"acme/scan@v1"}, p.droppedPins)
+		assert.Empty(t, p.droppedJSONKeys)
+	})
 }
