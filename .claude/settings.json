@@ -103,6 +103,22 @@
       "Bash(rtk find -delete *)",
       "Bash(rtk find * -delete)",
       "Bash(rtk find * -delete *)",
+      "Bash(rtk find -fprint)",
+      "Bash(rtk find -fprint *)",
+      "Bash(rtk find * -fprint)",
+      "Bash(rtk find * -fprint *)",
+      "Bash(rtk find -fprint0)",
+      "Bash(rtk find -fprint0 *)",
+      "Bash(rtk find * -fprint0)",
+      "Bash(rtk find * -fprint0 *)",
+      "Bash(rtk find -fprintf)",
+      "Bash(rtk find -fprintf *)",
+      "Bash(rtk find * -fprintf)",
+      "Bash(rtk find * -fprintf *)",
+      "Bash(rtk find -fls)",
+      "Bash(rtk find -fls *)",
+      "Bash(rtk find * -fls)",
+      "Bash(rtk find * -fls *)",
       "Bash(make apply-revert)",
       "Bash(make apply-revert *)",
       "Bash(make ai-apply-revert)",
@@ -787,7 +803,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 2; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" command-guard -agent claude -contract alpepdcoobajgcib",
+            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 2; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" command-guard -agent claude -contract jkpfjhoflebgeeoc",
             "timeout": 10,
             "onFailure": "block"
           }
