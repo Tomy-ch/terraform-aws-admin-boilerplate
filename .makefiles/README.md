@@ -63,7 +63,7 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 | `$(NODE_TOOL)` | npm 側のツールランナー。host では `docker/tools/node` の lockfile を frozen で入れてから、入れた先の道具を起動する（`scripts/node-tools` の `exec`） | markdownlint-cli2、commitlint |
 | `$(PY_TOOL)` | PyPI 側のツールランナー。host では `python/pylock.graphify.toml` を宣言と lockfile の組を照合し、ハッシュ照合つきで venv へ同期してから、venv の道具を起動する（`scripts/python-tools` の `exec`） | graphify |
 | `$(call RUN_SCRIPT,<名前>,<引数>)` | `scripts/<名前>` をビルドして起動 | このリポジトリが書いた検査 |
-| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | ADR-0503 決定4 のホストの行（実環境の資格情報で `aws` を起動するもの、ツールランナーの提供段に無い前提を要するもの、lockfile の生成と照合）に当たるもの。入口ごとの理由は、その入口を持つ `.mk` のコメントが持つ。例: イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、GitHub の API を引く（`RUN_SCRIPT_HOST_GITHUB` で、token を build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
+| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | ADR-0503 決定4 のホストの行（実環境の資格情報で `aws` を起動するもの、ツールランナーの提供段に無い前提を要するもの、lockfile の生成と照合）に当たるもの。入口ごとの区分は、入口の宣言の直上の印 `# host(<道具>): <区分> — <理由>` が持つ（語彙と照らし方は `scripts/host-entry-lint`、`make host-entry-lint`）。例: イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、GitHub の API を引く（`RUN_SCRIPT_HOST_GITHUB` で、token を build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
 | 前置きなし（`terraform` を直接） | ホストの terraform | Terraform 側の検査（ADR-0503 決定4・5）。TFLint だけは `$(GO_TOOL)` を経由する |
 
 最後の1つが要る理由は呼び出し側ごとに違い、いずれも「ツールランナーが提供できない前提」に帰着する
@@ -199,6 +199,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `setup-workflows-enable` | disabled_fork 状態のワークフローを一括で有効化します |
 | `shell-brace-lint` | make のレシピ・*.sh・workflow の run で、波括弧の無い変数の直後に全角の文字が来る形を検査 |
 | `shell-lint` | ファイルとして置かれたシェルスクリプトを検査 |
+| `sonar-findings` | 取得した SonarCloud の所見の頁（SONAR_PAGES）を要約に変え、BLOCKER か HIGH があれば落とす |
 | `tf-job-lint` | credentials を持たずに terraform を走らせる job の権限・checkout・uses: を検査 |
 
 <!-- END_MAKE_TARGETS github/ -->
@@ -255,6 +256,8 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `promotion-lock-merge-check` | admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=） |
 | `promotion-order-check` | prd への merge の前に、先行の apply の成功を今の応答で照らす（PR=・HEAD=） |
 | `promotion-order-gate` | [CI] prd への昇格を、先行（develop か staging）の apply の成功で受け付ける判定 |
+| `promotion-reporter-check` | 昇格の merge の後に、required の名前の check の報告元の workflow を、merge の前の宛先の先頭の木の期待で照らす（PR=・HEAD=。先に git fetch） |
+| `promotion-source-check` | 昇格の merge の前に、出所の検査と線の検証の run の成功を今の応答で照らし、head を固定した merge のコマンドを出す（PR=・HEAD=。先に git fetch） |
 | `repo-settings-apply` | branches.json と checks.json から ruleset の宣言（rulesets/）の生成する区間と workflow の起動条件（apply の workflow と印 branch-set の行）を生成 |
 | `repo-settings-check` | 保護設定の宣言が整合しているか検証（書き換えなし・CI/hook用） |
 | `repo-settings-drift` | 保護設定の宣言と GitHub の実態を突き合わせる（読み取りのみ） |
@@ -306,6 +309,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `gate-root-check` | 負荷が飽和していなければ root-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
 | `gate-tf-lint` | 負荷が飽和していなければ tf-lint を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
 | `gate-tf-validate-test` | 負荷が飽和していなければ tf-validate・tf-test・tf-policy・check-plan-expected を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
+| `host-entry-lint` | ホストで起動する入口が決定4 の区分の印を持ち、道具がその区分の前提を使うコードを持つかを検査 |
 | `load-status` | ホストの負荷の帯と、帯を決めた根拠を出す |
 | `typos` | 綴りの誤りが無いことを検査 |
 
@@ -385,6 +389,7 @@ secret scan、脆弱性・設定の走査、供給網のクールダウン。
 | `trivy-config` | Terraform と Dockerfile の誤設定を検査（閾値は TRIVY_CONFIG_SEVERITY） |
 | `trivy-fs` | 依存の既知脆弱性を検査（報告のみ。ブロック判定は trivy-fs-release が持つ） |
 | `trivy-fs-release` | 修正版のない脆弱性も含めて依存を検査（リリース昇格ゲート） |
+| `trivy-image` | 組んだイメージの OS のパッケージと道具の既知脆弱性を検査（報告のみ。IMAGE= で対象を渡す） |
 | `trivy-license` | 依存のライセンスを列挙（報告のみ） |
 | `trivy-secret` | 作業ツリーの秘密を検査（gitleaks との重複は意図的） |
 | `trufflehog-history` | 全履歴を trufflehog で走査 |
@@ -718,6 +723,23 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 
 リポジトリ直下の `Makefile`（`include` の並びと、一覧を出す `help`）と、`.makefiles/` 直下の `runner.mk`（起動の前置き）、
 `versions.mk`（版の写しの反映と照合）、`host-tools.mk`（ホストへの道具の導入）。
+
+`make mise-lock` は、ホストの `mise` が `mise.toml` の `min_version` の版だと確かめられなければ、`mise.lock` を書かずに
+落ちる。手元の mise を入れ替えずに宣言の版で作るには、次のコマンドを走らせる。宣言の版の配布物を gitignore された `tmp/`
+の下の、実行ごとの一時ディレクトリへ取り、`SHASUMS256.txt` のうち名前がその配布物とちょうど一致する1行の照合値で照らし、
+通ったときだけ `PATH` の先頭に置いて `make mise-lock` を走らせ、終われば消す。`<版>` は `min_version`、`<OS>-<arch>` は
+手元の配布物の名前（`macos-arm64`・`linux-x64` など）。
+`sh -c` に包んでいるので、fish からも同じ形で走る。
+
+```sh
+sh -euc 'v=$1; a=mise-v$v-$2; mkdir -p tmp; d=$(mktemp -d "$PWD/tmp/mise-$v.XXXXXX"); trap "rm -rf \"\$d\"" EXIT
+gh release download "v$v" --repo jdx/mise -p "$a" -p SHASUMS256.txt -D "$d"
+h=$(awk -v a="$a" "\$2 == a || \$2 == \"./\" a { n++; h = \$1 } END { if (n != 1) exit 1; print h }" "$d/SHASUMS256.txt")
+printf "%s  %s\n" "$h" "$d/$a" | shasum -a 256 -c -
+mv "$d/$a" "$d/mise"
+chmod +x "$d/mise"
+PATH="$d:$PATH" make mise-lock' _ <版> <OS>-<arch>
+```
 
 <!-- BEGIN_MAKE_TARGETS . -->
 

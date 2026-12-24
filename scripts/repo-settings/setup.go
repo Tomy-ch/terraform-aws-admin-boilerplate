@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -246,7 +245,7 @@ func enableWorkflows(ctx context.Context, c githubClient, repo string, out io.Wr
 // createDeployBranch は、env のデプロイブランチを、デフォルトブランチの先頭から作ります。既に在れば GitHub が
 // 拒むので、上書きしません。
 func createDeployBranch(ctx context.Context, root string, c githubClient, repo, env string, out io.Writer) error {
-	b, err := branchdecl.Read(filepath.Join(root, branchesFile))
+	b, err := readBranches(root)
 	if err != nil {
 		return err
 	}
@@ -286,7 +285,7 @@ func createDeployBranch(ctx context.Context, root string, c githubClient, repo, 
 // deployBranchExists は、env のデプロイブランチが GitHub に在ることを読み取りだけで確かめます。404 は無いことと
 // 扱い、ほかの失敗と、別の名前のブランチを返す応答（改名による転送）は確かめられなかったとして落とします。
 func deployBranchExists(ctx context.Context, root string, c githubClient, repo, env string, out io.Writer) error {
-	b, err := branchdecl.Read(filepath.Join(root, branchesFile))
+	b, err := readBranches(root)
 	if err != nil {
 		return err
 	}

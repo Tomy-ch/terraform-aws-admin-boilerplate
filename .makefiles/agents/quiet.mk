@@ -14,5 +14,6 @@ override AI_QUIET_PREFIX := ai-
 # ホストで走らせる: 子の make が RUNNER_MODE に応じて検査の前置きを選ぶ。MAKE を行に置くのは、make がこの行を
 # 再帰の起動として扱い、jobserver と -n を子へ渡すため。
 .PHONY: .ai-quiet-always
+# host(ai-quiet): make — 子の make を起動し、子が RUNNER_MODE に応じて検査の前置きを選ぶ
 $(AI_QUIET_PREFIX)%: .ai-quiet-always
 	@MAKE='$(MAKE)' $(call RUN_SCRIPT_HOST_ARGS,ai-quiet) -prefix '$(AI_QUIET_PREFIX)' -log-dir '$(AI_LOG_DIR)' -target '$(subst ','\'',$*)' -exclude '$(subst ','\'',$(AI_QUIET_EXCLUDE))'

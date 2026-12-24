@@ -8398,7 +8398,7 @@ func Test_stepEnvFindings(t *testing.T) {
 
 	t.Run("allowed に無い名前は違反", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, "この step の env: に置けるのは BASE_REF・BASE_SHA・HEAD_SHA・DEFAULT_BRANCH だけです。ほかの名前は道具やシェルを替えます\n",
+		assert.Equal(t, "この step の env: に置けるのは BASE_REF・BASE_SHA・HEAD_SHA・DEFAULT_BRANCH・GH_TOKEN だけです。ほかの名前は道具やシェルを替えます\n",
 			messages(stepEnvFindings(step("          MAKEFLAGS: -n\n"), sourceEnvKeys, formatted)))
 	})
 

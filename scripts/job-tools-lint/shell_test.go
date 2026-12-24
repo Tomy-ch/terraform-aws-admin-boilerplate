@@ -87,6 +87,14 @@ func Test_shCall_Name(t *testing.T) {
 	assert.Empty(t, shCall{}.Name(), "語が無ければ空")
 }
 
+func Test_wordRaw(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, `"$d/x"`, wordRaw(firstWord(t, `x "$d/x"`, 1)), "引用と展開を残す")
+	assert.Equal(t, `$d/x`, wordRaw(firstWord(t, `x $d/x`, 1)))
+	assert.NotEqual(t, wordRaw(firstWord(t, `x "$d/x"`, 1)), wordRaw(firstWord(t, `x "$d/y"`, 1)), "違う語は違う原文")
+	assert.Equal(t, `'a b'`, wordRaw(firstWord(t, `x 'a b'`, 1)))
+}
+
 func call0(t *testing.T, src string) shCall {
 	t.Helper()
 	cs, err := parseCalls(src)

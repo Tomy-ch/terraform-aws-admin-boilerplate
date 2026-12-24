@@ -24,6 +24,9 @@
     "false": {
       "from": "runner"
     },
+    "find": {
+      "from": "runner"
+    },
     "gh": {
       "from": "runner"
     },

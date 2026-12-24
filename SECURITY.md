@@ -45,6 +45,7 @@
 | --- | --- | --- |
 | 秘密の混入 | gitleaks / trufflehog / Trivy secret（どれか1つの検出で落とす） | pre-push hook と CI（gitleaks・trufflehog は Pull Request が積んだ commit 範囲と週次の履歴全体、Trivy は作業ツリー） |
 | 依存の脆弱性 | Trivy fs | CI。Pull Request では報告のみで、ブロックは昇格時に判定する |
+| ツールランナーのイメージの脆弱性 | Trivy image（報告のみ。code scanning へ） | 週次と手動 |
 | **この Pull Request が増やした依存** | Dependency Review | CI（Pull Request の差分だけを見る） <!-- sample:line --> |
 | 構成の誤設定 | Trivy config / Checkov / KICS / Semgrep CE（規則の出どころが異なる4つ。ADR-0501 決定6） | CI でブロック。閾値は `.makefiles/security/` の各定義が持つ |
 | ワークフロー定義 | zizmor（high でブロック）/ actionlint / shellcheck | pre-commit hook と CI |
@@ -54,6 +55,7 @@
 | 綴りと `.editorconfig` | typos / editorconfig-checker | pre-commit hook と CI |
 | 供給網の衛生 | OpenSSF Scorecard（報告のみ。code scanning へ） | 週次と既定ブランチへの push |
 | 運用機構と workflow のデータの流れ | CodeQL（go・actions。報告のみ。code scanning へ） | 週次と手動 |
+| エージェントの設定 | Trustabl（報告のみ。job の要約と artifact へ） | 週次と手動 |
 | 依存の更新 | Dependabot + cooldown | 週次 |
 
 それ以外は所見を見せるだけにしています。赤が常態になると、赤を見て手を止める習慣のほうが先に壊れるためです。

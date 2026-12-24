@@ -261,3 +261,38 @@ func TestRecipes(t *testing.T) {
 		})
 	})
 }
+func TestFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("include を辿った順に、recipe と define の本文を含む中身をそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{
+			"Makefile":        "include .makefiles/a.mk\nhelp:\n\t@true\n",
+			".makefiles/a.mk": "define X\nx: y\nendef\n",
+		})
+
+		got, err := makedecl.Files(root)
+		require.NoError(t, err)
+		assert.Equal(t, []makedecl.File{
+			{Name: "Makefile", Content: "include .makefiles/a.mk\nhelp:\n\t@true\n"},
+			{Name: ".makefiles/a.mk", Content: "define X\nx: y\nendef\n"},
+		}, got)
+	})
+
+	t.Run("include されていない .mk があれば ErrUnincluded", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{"Makefile": "", ".makefiles/a.mk": ""})
+
+		_, err := makedecl.Files(root)
+		require.ErrorIs(t, err, makedecl.ErrUnincluded)
+	})
+}
+
+func TestLines(t *testing.T) {
+	t.Parallel()
+
+	got := makedecl.Lines("a \\\n  b\n\tc\nd \\\\\ne")
+	assert.Equal(t, []makedecl.Line{{No: 1, Text: "a b"}, {No: 3, Text: "\tc"}, {No: 4, Text: `d \\`}, {No: 5, Text: "e"}}, got)
+}

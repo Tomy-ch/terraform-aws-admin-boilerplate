@@ -71,6 +71,8 @@ ops-migrate-check:
 # 並べると、ホストとツールランナーが同じ tmp/bin の道具を建て合う）。CI は Rego のテストを別の job で走らせ、tf-policy-eval
 # を呼ぶ。
 # コマンドラインから空にされて、plan の後半が飛ばないよう override で置く。
+# host(provider-schema): terraform — tf-policy が起動する道具をビルドする。ホストの terraform で schema を引く
+# host(tf-policy): terraform — ホストの terraform で plan を読む
 override define TF_POLICY_EVAL
 	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,identity-wildcard-allows,check)
 	@$(call BUILD_SCRIPT_HOST,provider-schema)

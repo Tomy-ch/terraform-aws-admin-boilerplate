@@ -88,7 +88,7 @@
 | --- | --- | --- | --- |
 | `common.json` | 人。include の区間だけを `make repo-settings-apply` が生成する | 保護対象の全集合 | `deletion`・`non_fast_forward`・`pull_request`・`code_quality` |
 | `lines.json` | 人。include の区間だけを生成する | `env` を持たないデプロイブランチと各線（ADR-0603 決定36） | `required_status_checks`（`gate`） |
-| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | `env` を持つデプロイブランチ1つ | `required_status_checks`（`deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`line-gate` の順） |
+| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | デプロイブランチ1つ | `required_status_checks`（`deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`line-gate` の順） |
 
 生成する区間と `deploy-<branch>.json` を手で書き換えると `repo-settings-check` が落ちます。それ以外の値は手で書きます。`repo-settings-check` はあわせて次を落とします。
 
@@ -160,11 +160,19 @@ gate に検査を足すときは、ruleset ではなく `checks.json` に足し�
 
 ## checks.json
 
+<!-- sample:replace-begin -->
 Pull Request の gate と線の検証が呼ぶ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は
 `scripts/lib/checksdecl` で、`scripts/ci-gate`（gate と線の検証の判定）、`scripts/repo-settings`（`deploy-<branch>.json`
 の生成）、`scripts/required-check-lint`（gate と線の検証の workflow との突き合わせ）、`scripts/sample-remove` が
 それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の
 宣言を読みます。
+<!-- sample:replace-with -->
+<!-- = Pull Request の gate と線の検証が呼ぶ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は -->
+<!-- = `scripts/lib/checksdecl` で、`scripts/ci-gate`（gate と線の検証の判定）、`scripts/repo-settings`（`deploy-<branch>.json` -->
+<!-- = の生成）、`scripts/required-check-lint`（gate と線の検証の workflow との突き合わせ）が -->
+<!-- = それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の -->
+<!-- = 宣言を読みます。 -->
+<!-- sample:replace-end -->
 
 | キー | 意味 |
 | --- | --- |

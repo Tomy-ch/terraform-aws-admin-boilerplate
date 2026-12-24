@@ -281,7 +281,7 @@ func Test_triggerPatterns(t *testing.T) {
 		"ruleset はデプロイブランチと線":                           {setRuleset, []string{"admin", "prod", "rel/**", "hot/**"}, false},
 		"deploy はデプロイブランチだけ":                            {setDeploy, []string{"admin", "prod"}, false},
 		"lines は線だけ":                                    {setLines, []string{"rel/**", "hot/**"}, false},
-		"gate は env を持たないデプロイブランチと線":                    {setGate, []string{"prod", "rel/**", "hot/**"}, false},
+		"gate は線だけ":                                     {setGate, []string{"rel/**", "hot/**"}, false},
 		"deploy-env は env を持つデプロイブランチだけ":                {setDeployEnv, []string{"admin"}, false},
 		"release-base-lines は release_base のデプロイブランチと線": {setReleaseBaseLines, []string{"prod", "rel/**", "hot/**"}, false},
 		"deploy-env:<env> はその env のデプロイブランチだけ":          {"deploy-env:admin", []string{"admin"}, false},
@@ -314,17 +314,12 @@ func Test_triggerPatterns(t *testing.T) {
 		assert.Equal(t, []string{"production"}, got)
 	})
 
-	// setDecl では release_base が env を持たない唯一のデプロイブランチなので、gate と同じ展開になる。
-	// env を持たないほかのデプロイブランチを置いて、release_base だけを採ることを区別する。
-	t.Run("release-base-lines は env を持たないほかのデプロイブランチを含めない", func(t *testing.T) {
+	t.Run("release-base-lines はほかのデプロイブランチを含めない", func(t *testing.T) {
 		t.Parallel()
-		b := branches{Deploy: []branchdecl.DeployBranch{{Branch: "prod", ReleaseBase: true}, {Branch: "tools"}}, Lines: setDecl.Lines}
+		b := branches{Deploy: []branchdecl.DeployBranch{{Branch: "prod", ReleaseBase: true}, {Branch: "tools", Env: "tools"}}, Lines: setDecl.Lines}
 		got, err := triggerPatterns(b, setReleaseBaseLines)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"prod", "rel/**", "hot/**"}, got)
-		gate, err := triggerPatterns(b, setGate)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"prod", "tools", "rel/**", "hot/**"}, gate)
 	})
 
 	t.Run("release-base-lines は release_base の無い宣言を拒む", func(t *testing.T) {

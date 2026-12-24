@@ -17,7 +17,11 @@ state Bucket と2つの出力の Bucket の設定と object を変えられる�
 2. 理由は、記録が、記録すべき主体に対して効かないことにある。3つの Bucket を改変できる主体は、同じ権限で記録を止められる。そのため、記録はその主体の改変に気づく手段にならない。
 3. 改変には、振る舞いの検知（Amazon GuardDuty）で気づく形を採る。検知はこのユースケースの外に置き、フェーズ1 で入れる（#256）。
 4. API の呼び出しの記録は CloudTrail が持つ。管理イベントは組織の trail（`security-tooling`）が記録し、`audit-evidence` が保管する。object の読み書き（data events）は、組織の trail に selector を足す変更が記録する（security-tooling/ADR-0101 決定2）。
+<!-- sample:replace-begin -->
 5. 決定1 を公式推奨からの逸脱として記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。Checkov の CKV_AWS_18 と KICS の f861041c を `modules/s3/main.tf` と `internal/plan-output/main.tf` で、SonarCloud の S6258 を `sonar-project.properties` で同じ2つの path に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。各抑止の理由の正本は本 ADR とする。外れる理由となるユースケース上の制約は、3つの Bucket を改変できる主体が、同じアカウントに置かれる配送の構成物も止められることである（Context）。
+<!-- sample:replace-with -->
+<!-- = 5. 決定1 を公式推奨からの逸脱として記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。Checkov の CKV_AWS_18 と KICS の f861041c を `modules/s3/main.tf` と `internal/plan-output/main.tf` で抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。各抑止の理由の正本は本 ADR とする。外れる理由となるユースケース上の制約は、3つの Bucket を改変できる主体が、同じアカウントに置かれる配送の構成物も止められることである（Context）。 -->
+<!-- sample:replace-end -->
 
 ## 検討した代替案
 
@@ -61,8 +65,16 @@ state Bucket と2つの出力の Bucket の設定と object を変えられる�
 
 ## 検証方法
 
+<!-- sample:replace-begin -->
 - `modules/s3` と `internal/plan-output` は `aws_s3_bucket_logging` と CloudWatch Logs の配送の resource を持たない。決定5 の抑止が Checkov・KICS・SonarCloud の検出を止めるので、それらの道具はこれを見ない。bootstrap の module に配送の resource を足すと、Policy Test（`make tf-policy`）の `PLAN-APPLY-02` が `conftest/plan/decl.json` での型の分類を求めて落ちる
+<!-- sample:replace-with -->
+<!-- = - `modules/s3` と `internal/plan-output` は `aws_s3_bucket_logging` と CloudWatch Logs の配送の resource を持たない。決定5 の抑止が Checkov・KICS の検出を止めるので、それらの道具はこれを見ない。bootstrap の module に配送の resource を足すと、Policy Test（`make tf-policy`）の `PLAN-APPLY-02` が `conftest/plan/decl.json` での型の分類を求めて落ちる -->
+<!-- sample:replace-end -->
+<!-- sample:replace-begin -->
 - Security: `make checkov` が CKV_AWS_18 を、`make kics` が f861041c を、決定5 の2つの path 以外で報告しないこと。抑止の宣言は各ファイルの `#checkov:skip` と `kics-scan disable`、`sonar-project.properties` が持つ
+<!-- sample:replace-with -->
+<!-- = - Security: `make checkov` が CKV_AWS_18 を、`make kics` が f861041c を、決定5 の2つの path 以外で報告しないこと。抑止の宣言は各ファイルの `#checkov:skip` と `kics-scan disable` が持つ -->
+<!-- sample:replace-end -->
 
 ## 影響
 

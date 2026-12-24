@@ -301,9 +301,9 @@ var (
 var stepEnvKeys = []string{"GH_TOKEN", "REPO", "REF", "SHA", "ACCOUNT_ID", "HEAD_REPO_ID", "REPO_ID", "ACTOR", "CI_ACCOUNT_ID", "CI_PR"}
 
 // sourceEnvKeys は、make deploy-source-check を走らせる job の step が env: に置ける名前。入口が読む値に限る。
-var sourceEnvKeys = []string{"BASE_REF", "BASE_SHA", "HEAD_SHA", "DEFAULT_BRANCH"}
+var sourceEnvKeys = []string{"BASE_REF", "BASE_SHA", "HEAD_SHA", "DEFAULT_BRANCH", "GH_TOKEN"}
 
-var lockEnvKeys = append(slices.Clone(sourceEnvKeys), "GH_TOKEN", "PR_NUMBER", "PROMOTION_LOCK_FILE")
+var lockEnvKeys = append(slices.Clone(sourceEnvKeys), "PR_NUMBER", "PROMOTION_LOCK_FILE")
 
 var (
 	errNoTarget    = xerrors.New("OIDC で role を assume する job が1つもありません")

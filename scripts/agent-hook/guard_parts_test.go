@@ -134,6 +134,15 @@ func Test_guard_calls(t *testing.T) {
 			assert.Equal(t, decMakeUnknown, g.calls(calls[2:], dirs, 0))
 			_ = root
 		})
+
+		t.Run("$PWD は `$PWD` の字のまま読まず、走るディレクトリに置き換える（job-tools-lint の WordLiteral と違う）", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			calls, file, ok := parseShell(`make -C "$PWD" lint`)
+			require.True(t, ok)
+			// 字のまま読めば -C の先は木 S の下の「$PWD」で、宣言を読めない木（guard.tree）になる。
+			assert.Equal(t, none, g.calls(calls, cwdMap(file, g.cwd), 0))
+		})
 	})
 }
 
