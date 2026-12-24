@@ -731,6 +731,10 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 リポジトリ直下の `Makefile`（`include` の並びと、一覧を出す `help`）と、`.makefiles/` 直下の `runner.mk`（起動の前置き）、
 `versions.mk`（版の写しの反映と照合）、`host-tools.mk`（ホストへの道具の導入）。
 
+`mise.lock` は `make mise-lock` で書き直す。手元の素の `mise install`（mise の自動の install を含む）は lock の全体を作り直し、
+`disable_tools` の道具まで載せて `mise.lock` を書き換えることがある。書き換わった `mise.lock` は `make versions-check`
+（pre-commit と CI）が commit の前に落とすので、`git restore mise.lock` で戻す。
+
 `make mise-lock` は、ホストの `mise` が `mise.toml` の `min_version` の版だと確かめられなければ、`mise.lock` を書かずに
 落ちる。手元の mise を入れ替えずに宣言の版で作るには、次のコマンドを走らせる。宣言の版の配布物を gitignore された `tmp/`
 の下の、実行ごとの一時ディレクトリへ取り、`SHASUMS256.txt` のうち名前がその配布物とちょうど一致する1行の照合値で照らし、

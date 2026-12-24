@@ -20,6 +20,11 @@ func soundMake(drop ...string) ([]makedecl.Statement, map[string][]string) {
 	for _, n := range drop {
 		declared[n] = true
 	}
+	for _, n := range RecoveryTargets {
+		if !declared[n] {
+			b.WriteString(".PHONY: " + n + " ## build\n")
+		}
+	}
 	recipes := map[string][]string{}
 	for _, r := range MakeRules() {
 		if declared[r.Target] {
@@ -51,8 +56,8 @@ func Test_Generate(t *testing.T) {
 			stmts, recipes := soundMake()
 			out, err := Generate(stmts, recipes, testBranches)
 			require.NoError(t, err)
-			assert.Equal(t, len(MakeRules())+1, out.Targets)
-			assert.Equal(t, out.Targets-1, out.Forbidden)
+			assert.Equal(t, len(MakeRules())+1+len(RecoveryTargets), out.Targets)
+			assert.Equal(t, out.Targets-1-len(RecoveryTargets), out.Forbidden)
 			assert.Contains(t, out.Files[MakeTargetsFile], `"ai-setup-sso-login",`)
 			assert.Contains(t, out.Files[MakeTargetsFile], `"ai-setup-service-handoff-check",`)
 			for _, h := range codexHeaders {
@@ -76,6 +81,14 @@ func Test_Generate(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("起動部が通す build の入口の target が無ければ ErrRecovery で、何も返さない", func(t *testing.T) {
+			t.Parallel()
+			stmts, recipes := soundMake("agent-rules-apply")
+			out, err := Generate(stmts, recipes, testBranches)
+			require.ErrorIs(t, err, ErrRecovery)
+			assert.Empty(t, out.Files)
+		})
 
 		stmts, recipes := soundMake()
 		broken := map[string][]string{}
