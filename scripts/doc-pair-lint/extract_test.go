@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -502,4 +504,16 @@ func Test_extract_定義の読み直し(t *testing.T) {
 		got := extract("[x][<!--]\n\n[r]: hidden.md\n-->\n\n[r]: visible.md\n\n[a][r]\n", 0).links
 		assert.Equal(t, []string{"visible.md", "visible.md"}, got)
 	})
+}
+
+func Test_extract_定義の読み直しの連鎖(t *testing.T) {
+	t.Parallel()
+
+	// 読み直すたびに、先頭から1つずつ定義がコメントの中に隠れる。最後の参照の定義も隠れるので、リンクは無い。
+	var b strings.Builder
+	for i := range 12 {
+		fmt.Fprintf(&b, "[x][<!-- %d]\n[<!-- %d]: %d.md\n-->\n", i, i+1, i+1)
+	}
+	b.WriteString("[last][<!-- 12]\n")
+	assert.Empty(t, extract(b.String(), 0).links)
 }
