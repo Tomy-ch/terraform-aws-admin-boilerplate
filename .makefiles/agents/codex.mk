@@ -14,14 +14,14 @@ agent-rules-apply:
 agent-rules-check:
 	@$(call RUN_SCRIPT,agent-rules,check)
 
-# Claude Code の hook がホストで起動するので、ホストで build する。1回目の build（agent-hook-identity）に binary の
-# 入力の hash を計算させ、その値を埋め込んで build し直す（agent-hook は起動のたびに今の source と照らす）。
+# 1回目の build に binary の入力の hash を計算させ、その値を埋め込んで build し直す（agent-hook は起動のたびに今の source
+# と照らす）。1回目と2回目の間は tmp/bin/agent-hook が hash を持たず、hook は判定せずに知らせる（.claude/README.md）。
 .PHONY: agent-hook-build ## Claude Code の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build
+# host(agent-hook): agent-hook — Claude Code の hook（.claude/settings.json の PreToolUse から scripts/agent-hook/launch.sh）がホストで起動する
 agent-hook-build:
-	@set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	(unset MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/agent-hook-identity" ./agent-hook); \
-	id=$$("./$(SCRIPT_BIN)/agent-hook-identity" identity -root "$$PWD"); \
-	(unset MAKEFLAGS MFLAGS; go -C scripts build -ldflags "-X main.buildID=$$id" -o "$$PWD/$(SCRIPT_BIN)/agent-hook" ./agent-hook); \
-	echo "✅ agent-hook: $(SCRIPT_BIN)/agent-hook を build しました"
+	@$(call BUILD_SCRIPT_HOST,agent-hook)
+	@set -eu; AGENT_HOOK_BUILD_ID=$$("./$(SCRIPT_BIN)/agent-hook" identity -root "$$PWD"); export AGENT_HOOK_BUILD_ID; \
+	$(call BUILD_SCRIPT_HOST,agent-hook,-ldflags "-X main.buildID=$$AGENT_HOOK_BUILD_ID")
+	@echo "✅ agent-hook: $(SCRIPT_BIN)/agent-hook を build しました"
 
 override AI_QUIET_EXCLUDE += sync-ai-handoff

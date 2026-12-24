@@ -97,6 +97,10 @@ type exemption struct {
 // 印は要し、表の組の呼び出しで使われない行は落とす。表に無い区分の証拠は問う。
 var noEvidence = map[[2]string]exemption{
 	{"makefiles-readme", "help"}: {Categories: []string{"terminal"}, Reason: "一覧の表示だけを扱う（決定4）。表示だけであることは道具のコードの字面に現れない"},
+	{"agent-hook", "agent-hook-build"}: {
+		Categories: []string{"agent-hook"},
+		Reason:     "起動するのは Claude Code の hook（.claude/settings.json の PreToolUse から scripts/agent-hook/launch.sh）で、.lefthook.yaml の command ではないので、区分の証拠に現れない",
+	},
 }
 
 var errEvidence = xerrors.New("印の区分の前提を、道具のコードが使っていません")
