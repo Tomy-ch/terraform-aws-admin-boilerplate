@@ -16,12 +16,19 @@ agent-rules-check:
 
 # 1回目の build に binary の入力の hash を計算させ、その値を埋め込んで build し直す（agent-hook は起動のたびに今の source
 # と照らす）。1回目と2回目の間は tmp/bin/agent-hook が hash を持たず、hook は判定せずに知らせる（.claude/README.md）。
+# どこかで落ちたら、build の前の binary に戻す（hash を持たない binary を残さない）。
 .PHONY: agent-hook-build ## Claude Code の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build
 # host(agent-hook): agent-hook — Claude Code の hook（.claude/settings.json の PreToolUse から scripts/agent-hook/launch.sh）がホストで起動する
 agent-hook-build:
-	@$(call BUILD_SCRIPT_HOST,agent-hook)
-	@set -eu; AGENT_HOOK_BUILD_ID=$$("./$(SCRIPT_BIN)/agent-hook" identity -root "$$PWD"); export AGENT_HOOK_BUILD_ID; \
-	$(call BUILD_SCRIPT_HOST,agent-hook,-ldflags "-X main.buildID=$$AGENT_HOOK_BUILD_ID")
+	@set -eu; b="$(SCRIPT_BIN)/agent-hook"; p="$(SCRIPT_BIN)/.agent-hook.prev"; \
+	if [ -f "$$b" ]; then cp -p "$$b" "$$p"; fi; \
+	if ! { $(call BUILD_SCRIPT_HOST,agent-hook) && \
+		AGENT_HOOK_BUILD_ID=$$("./$$b" identity -root "$$PWD") && export AGENT_HOOK_BUILD_ID && \
+		$(call BUILD_SCRIPT_HOST,agent-hook,-ldflags "-X main.buildID=$$AGENT_HOOK_BUILD_ID"); }; then \
+		if [ -f "$$p" ]; then mv -f "$$p" "$$b"; fi; \
+		echo "❌ agent-hook: build に失敗しました。build の前の binary が在れば戻しました" >&2; exit 1; \
+	fi; \
+	if [ -f "$$p" ]; then mv -f "$$p" "$(SCRIPT_BIN)/.agent-hook.last"; fi
 	@echo "✅ agent-hook: $(SCRIPT_BIN)/agent-hook を build しました"
 
 override AI_QUIET_EXCLUDE += sync-ai-handoff
