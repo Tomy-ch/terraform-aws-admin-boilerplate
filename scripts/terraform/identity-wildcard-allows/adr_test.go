@@ -166,8 +166,16 @@ func Test_generatedShape(t *testing.T) {
 		}
 		d := decl{ExceptionRows: map[string][]combo{"R1": {c}}, S3ObjectStatements: []combo{c}}
 
-		require.NoError(t, generatedShape(exceptionRegion, renderExceptions([]string{"R1"}, d)))
-		require.NoError(t, generatedShape(s3ObjectRegion, renderS3([]s3Pair{{address: c.Address, sid: c.Sid}}, d)))
+		ex := renderExceptions([]string{"R1"}, d)
+		s3 := renderS3([]s3Pair{{address: c.Address, sid: c.Sid}}, d)
+		cells := "`kms:DescribeKey`, `kms:ListAliases` | `arn:{partition}:kms:{region}:{account_id}:key/*`, `arn:aws:kms:us-east-1:{account_id}:alias/*` | none |"
+
+		require.Len(t, ex, 3)
+		require.Len(t, s3, 3)
+		assert.True(t, strings.HasSuffix(ex[2], cells))
+		assert.True(t, strings.HasSuffix(s3[2], cells))
+		require.NoError(t, generatedShape(exceptionRegion, ex))
+		require.NoError(t, generatedShape(s3ObjectRegion, s3))
 	})
 
 	for name, tc := range map[string]struct {
