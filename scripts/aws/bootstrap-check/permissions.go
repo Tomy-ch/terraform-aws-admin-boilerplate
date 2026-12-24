@@ -22,17 +22,15 @@ const (
 	actPutRolePolicy         = "iam:PutRolePolicy"
 	actUpdateSAMLProvider    = "iam:UpdateSAMLProvider"
 
-	actCreatePolicyVersion     = "iam:CreatePolicyVersion"
-	actGetPolicy               = "iam:GetPolicy"
-	actGetPolicyVersion        = "iam:GetPolicyVersion"
-	actDeletePolicy            = "iam:DeletePolicy"
-	actPassRole                = "iam:PassRole"
-	actCreateServiceLinkedRole = "iam:CreateServiceLinkedRole"
-	actDeleteServiceLinkedRole = "iam:DeleteServiceLinkedRole"
-	// actUpdateAccountSignInPolicy は、アカウントのパスワードポリシーの更新。名前に password などの語を含めると、gosec（G101）が
-	// 資格情報の直書きとして検出する。
-	actUpdateAccountSignInPolicy = "iam:UpdateAccountPasswordPolicy"
-	actUpdateAssumeRolePolicy    = "iam:UpdateAssumeRolePolicy"
+	actCreatePolicyVersion         = "iam:CreatePolicyVersion"
+	actGetPolicy                   = "iam:GetPolicy"
+	actGetPolicyVersion            = "iam:GetPolicyVersion"
+	actDeletePolicy                = "iam:DeletePolicy"
+	actPassRole                    = "iam:PassRole"
+	actCreateServiceLinkedRole     = "iam:CreateServiceLinkedRole"
+	actDeleteServiceLinkedRole     = "iam:DeleteServiceLinkedRole"
+	actUpdateAccountPasswordPolicy = "iam:UpdateAccountPasswordPolicy" // #nosec G101 -- IAM の Action の名前で、資格情報ではない
+	actUpdateAssumeRolePolicy      = "iam:UpdateAssumeRolePolicy"
 
 	actS3CreateBucket              = "s3:CreateBucket"
 	actS3DeleteBucket              = "s3:DeleteBucket"
@@ -1097,9 +1095,9 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 				sim(allowed, plan, "*", "organizations:DescribeOrganization", "organizations:ListRoots", "organizations:ListAccounts", "iam:ListOrganizationsFeatures", "iam:GetAccountPasswordPolicy", actSSOListInstances),
 				sim(allowed, ai, "*", actSSOListInstances),
 				sim(allowed, plan, gp, actGetPolicy, actGetPolicyVersion),
-				sim(implicitDeny, plan, "*", actOrgsCreateOrganization, actUpdateAccountSignInPolicy),
+				sim(implicitDeny, plan, "*", actOrgsCreateOrganization, actUpdateAccountPasswordPolicy),
 				sim(explicitDeny, apply, "*", actOrgsCreateOrganization, "organizations:AttachPolicy", "organizations:LeaveOrganization", "account:CloseAccount",
-					"iam:EnableOrganizationsRootSessions", actUpdateAccountSignInPolicy, actSSOCreatePermissionSet, "sso:AttachManagedPolicyToPermissionSet",
+					"iam:EnableOrganizationsRootSessions", actUpdateAccountPasswordPolicy, actSSOCreatePermissionSet, "sso:AttachManagedPolicyToPermissionSet",
 					actSSODeleteAccountAssignment, "sso:PutPermissionsPolicy", "sts:AssumeRoot"),
 				sim(implicitDeny, apply, "*", "sso:DescribePermissionSet", "sso:GetPermissionSet", actSSOListAccountAssignments, actSSOListInstances),
 				simCtx(allowed, ai, n.roleARN(ai), policyARN(gp3), actAttachRolePolicy),
@@ -1120,7 +1118,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 			},
 			gate: gateGovernance,
 			gated: append([]simRow{
-				sim(allowed, ai, "*", actOrgsCreateOrganization, "organizations:DescribeOrganization", actUpdateAccountSignInPolicy),
+				sim(allowed, ai, "*", actOrgsCreateOrganization, "organizations:DescribeOrganization", actUpdateAccountPasswordPolicy),
 				simCtx(allowed, ai, bg, policyARN(admin), actAttachRolePolicy),
 				sim(implicitDeny, ai, "*", "organizations:DeleteOrganization"),
 				sim(implicitDeny, ai, bg, actDeleteRole),
