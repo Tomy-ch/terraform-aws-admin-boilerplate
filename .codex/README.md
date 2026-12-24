@@ -61,6 +61,9 @@ sandbox・rules・環境変数の除外は事故を減らす歯止めであり�
   - 同じ効果の別のコマンド（`find -delete`、スクリプト言語からの呼び出し）
 - **Claude Code との差。** Claude Code は同じ宣言から作った静的な規則に加えて、hook の command-guard がコマンドを shell として
   読み、包みと後ろへ置いた option を見る（`.claude/README.md`）。Codex にはその guard が無く、上の書き方は止まらない
+- **判定の段の差。** Claude は deny・ask・規則なしの3段に分けるが、Codex の rules は forbidden だけを持ち、Claude で ask や
+  規則なしにした操作（amend・gh の書き込み・make の読み取りの入口など）も forbidden のまま止める。宣言は Codex と Claude の判定を
+  別の欄に持つ（`scripts/lib/agentrules`）
 - **読み取り専用の役。** `.codex/agents/*.toml` の役は読み取り専用を指示でしか守らない。役のファイルに
   `sandbox_mode` を書いても親の設定（workspace-write）は上書きされない（codex-cli 0.174.0 で、子の役が
   作業ツリーへ書けることを確かめた）。
