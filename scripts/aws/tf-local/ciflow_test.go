@@ -843,6 +843,9 @@ func Test_ciPrepareState(t *testing.T) {
 		assert.True(t, strings.HasPrefix(filepath.Base(work), "prepare-"), work)
 		assert.Equal(t, slices.Repeat([]string{work}, len(dirs)), dirs, "aws の段はどれも同じ一時ディレクトリで起動する")
 		assert.NoDirExists(t, work)
+		left, err := filepath.Glob(filepath.Join(filepath.Dir(f.state), "prepare-*"))
+		require.NoError(t, err)
+		assert.Empty(t, left, "state の隣に一時ディレクトリを残さない")
 	})
 
 	t.Run("root の宣言を読めなければ、identity root の apply を準備しない", func(t *testing.T) {
