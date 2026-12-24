@@ -128,9 +128,9 @@ Claude Code の hook の binary の build。何をどこに置くかは `.codex/
 
 | ターゲット | 説明 |
 | --- | --- |
-| `agent-hook-build` | Claude Code の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build |
-| `agent-rules-apply` | エージェントに走らせない・確かめてから走らせる操作の Codex の rules（.codex/rules/）と Claude Code の設定（.claude/settings.json）を宣言から生成 |
-| `agent-rules-check` | .codex/rules/ と .claude/settings.json が宣言どおりか検証（書き換えなし。無い生成物もずれとする） |
+| `agent-hook-build` | Claude Code と Codex の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build |
+| `agent-rules-apply` | エージェントに走らせない・確かめてから走らせる操作の Codex の rules（.codex/rules/）と、hook の表を含む Claude Code の設定（.claude/settings.json）と Codex の hook（.codex/hooks.json）を宣言から生成 |
+| `agent-rules-check` | .codex/rules/ と .claude/settings.json と .codex/hooks.json が宣言どおりか検証（書き換えなし。無い生成物もずれとする） |
 | `clean-ai-logs` | make ai-&lt;target&gt; のログ（tmp/ai-logs）を消す |
 | `closed-loop-mark` | いまの窓に段の時刻を打刻する（NAME=&lt;.agents/closed-loop/config.json の段の名前&gt;。開いた窓が無ければ何もしない） |
 | `closed-loop-report` | 閉じて未送出の窓について、送る予定の Feedback Issue の題と本文を出す（gh を起動せず、何も書かない） |

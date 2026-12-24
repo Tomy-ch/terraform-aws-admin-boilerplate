@@ -102,7 +102,7 @@ var noEvidence = map[[2]string]exemption{
 	{"makefiles-readme", "help"}: {Categories: []string{"terminal"}, Reason: "一覧の表示だけを扱う（決定4）。表示だけであることは道具のコードの字面に現れない"},
 	{"agent-hook", "agent-hook-build"}: {
 		Categories: []string{agentHook},
-		Reason:     "エージェントの hook から毎回起動する（決定4）。起動するのは Claude Code の hook（.claude/settings.json の PreToolUse から scripts/agent-hook/launch.sh）で、.lefthook.yaml の command ではないので、区分の証拠に現れない",
+		Reason:     "エージェントの hook から毎回起動する（決定4）。起動するのは Claude Code と Codex の hook（.claude/settings.json と .codex/hooks.json から scripts/agent-hook/launch.sh）で、.lefthook.yaml の command ではないので、区分の証拠に現れない",
 	},
 }
 

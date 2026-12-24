@@ -1028,7 +1028,7 @@ func Test_checkRuleDirs(t *testing.T) {
 
 	t.Run("本番の許可の一覧は、規則の正本の中のファイルと関数を、理由とともに名指す", func(t *testing.T) {
 		t.Parallel()
-		require.Len(t, agentRuleExecAllow, 5)
+		require.Len(t, agentRuleExecAllow, 8)
 		for _, a := range agentRuleExecAllow {
 			assert.NotEmpty(t, a.fn)
 			assert.NotEmpty(t, a.reason)

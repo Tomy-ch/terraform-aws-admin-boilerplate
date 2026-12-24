@@ -1,4 +1,4 @@
-// Package hookpayload は、Claude Code の hook が stdin に渡す JSON を読む。scripts/agent-hook の下位コマンドが共有する。
+// Package hookpayload は、Claude Code と Codex の hook が stdin に渡す JSON を読む。scripts/agent-hook の下位コマンドが共有する。
 //
 // 誤りの文は入力の断片を含まない（hook の出力は会話に戻る）。
 package hookpayload
@@ -21,11 +21,13 @@ type Payload struct {
 	ToolName       string
 	ToolInput      json.RawMessage
 	Source         string
+	Trigger        string
 	TranscriptPath string
 }
 
 // Parse は、hook の入力を読みます。JSON の object でなければならず、読む欄（hook_event_name・cwd・session_id・tool_name・
-// source・transcript_path）は、在れば文字列（null は受けない）、tool_input は在れば object でなければならない。知らない欄は読み飛ばす。
+// source・trigger・transcript_path）は、在れば文字列（null は transcript_path だけ受け、空として読む。Codex は transcript の
+// 無い session で null を渡す）、tool_input は在れば object でなければならない。知らない欄は読み飛ばす。
 // どれかに外れれば ErrPayload。どの欄が必須かは event と下位コマンドで違うので、RequireTool ほかで確かめる。
 func Parse(b []byte) (Payload, error) {
 	var raw map[string]json.RawMessage
@@ -34,15 +36,17 @@ func Parse(b []byte) (Payload, error) {
 	}
 	var p Payload
 	fields := []struct {
-		key string
-		dst *string
+		key      string
+		dst      *string
+		nullable bool
 	}{
 		{key: "hook_event_name", dst: &p.HookEventName},
 		{key: "cwd", dst: &p.Cwd},
 		{key: "session_id", dst: &p.SessionID},
 		{key: "tool_name", dst: &p.ToolName},
 		{key: "source", dst: &p.Source},
-		{key: "transcript_path", dst: &p.TranscriptPath},
+		{key: "trigger", dst: &p.Trigger},
+		{key: "transcript_path", dst: &p.TranscriptPath, nullable: true},
 	}
 	for _, f := range fields {
 		v, ok := raw[f.key]
@@ -50,6 +54,10 @@ func Parse(b []byte) (Payload, error) {
 			continue
 		}
 		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			if f.nullable {
+				continue
+			}
+
 			return Payload{}, xerrors.Wrapf(ErrPayload, "%s が null", f.key)
 		}
 		if err := json.Unmarshal(v, f.dst); err != nil {
@@ -85,12 +93,16 @@ func (p Payload) RequireTool() error {
 
 // BashCommand は、tool_input の command を返します。空でない文字列でなければ ErrPayload。
 func (p Payload) BashCommand() (string, error) {
-	var in struct {
-		Command *string `json:"command"`
-	}
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil || in.Command == nil || *in.Command == "" {
-		return "", xerrors.Wrap(ErrPayload, "tool_input.command が空でない文字列でない")
+	return p.ToolString("command")
+}
+
+// ToolString は、tool_input の欄 key を返します。空でない文字列でなければ ErrPayload。
+func (p Payload) ToolString(key string) (string, error) {
+	var in map[string]json.RawMessage
+	var v *string
+	if err := json.Unmarshal(p.ToolInput, &in); err != nil || json.Unmarshal(in[key], &v) != nil || v == nil || *v == "" {
+		return "", xerrors.Wrapf(ErrPayload, "tool_input.%s が空でない文字列でない", key)
 	}
 
-	return *in.Command, nil
+	return *v, nil
 }

@@ -101,7 +101,7 @@ func TestLaunchScript(t *testing.T) {
 	})
 }
 
-// generatedCommand は、生成器が settings.json に書く hook の command を、テスト自身のキーで読んで返します。生成器が通る
+// generatedCommand は、生成器が settings.json の Bash の PreToolUse に書く hook の command を、テスト自身のキーで読んで返します。生成器が通る
 // make の宣言（名前で挙げる target と make の名指しの分類）を組んで渡す。
 func generatedCommand(t *testing.T) string {
 	t.Helper()
@@ -132,10 +132,16 @@ func generatedCommand(t *testing.T) string {
 		} `json:"hooks"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out.Files[agentrules.SettingsFile]), &settings))
-	require.Len(t, settings.Hooks["PreToolUse"], 1)
-	require.Len(t, settings.Hooks["PreToolUse"][0].Hooks, 1)
+	var commands []string
+	for _, g := range settings.Hooks["PreToolUse"] {
+		if g.Matcher == "Bash" {
+			require.Len(t, g.Hooks, 1)
+			commands = append(commands, g.Hooks[0].Command)
+		}
+	}
+	require.Len(t, commands, 1)
 
-	return settings.Hooks["PreToolUse"][0].Hooks[0].Command
+	return commands[0]
 }
 
 func TestGeneratedHookCommand(t *testing.T) {

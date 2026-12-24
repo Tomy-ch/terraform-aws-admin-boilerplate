@@ -53,6 +53,18 @@
 
 exit 1 は hook の誤りで、Claude Code は止めずに続ける。知らせは入力の断片と path を含まない。
 
+## 知らせと打刻の hook
+
+どの hook からどの下位コマンドを起動するかは、`scripts/lib/agentrules` の hook の表が持ち、Codex の `.codex/hooks.json` も
+同じ表から作る。下の3つは作業を止めない。binary の古さは command-guard と同じ照らし方で見つける（宣言の表を読まないので、
+契約の版は渡さない）。起動部か binary が無いときも、知らせの2つは固定の1行を文脈へ渡し、closed-loop は exit 0 で終わる。
+
+| hook | event | 何をするか | 誤りのとき |
+| --- | --- | --- | --- |
+| session-start | SessionStart | いまの checkout の1行（worktree か、branch、base の線と前後の commit 数）を文脈へ渡す | 種類だけの固定の1行を文脈へ渡し、exit 0 |
+| doc-router | Edit・Write の PreToolUse | 編集先を統べる文書（最も近い README と `.agents/doc-router/routes.conf` の行）を、書く前に文脈へ渡す。hook の cwd の作業ツリーの外の編集先は見ない | 同上 |
+| closed-loop | SessionStart・PreCompact・SessionEnd | 作業の窓を打刻する（ADR-0703）。SessionStart では、閉じた窓の送出（`make closed-loop-send`）を待たずに切り離して起動する | stdout に何も出さず、種類だけの固定の1行を stderr に出し、exit 0 |
+
 ## 残るリスク
 
 設定と command-guard は誤って走らせることへの歯止めであり、資格情報を持たせないことに代わる境界ではない。

@@ -15,8 +15,8 @@
 編集先のパスから、そのファイルを統べる文書を引く表である。引くのは、最も近い README（上へ辿って導く）と、この表で
 当たった行の文書。書式と照らし方の正本は `scripts/lib/docrouter` の package doc にある。
 
-ファイルを書く直前にこれを知らせる hook は、入口（`agent-hook` の main）は #2414 で在る。下位コマンドと
-hook の配線は #2451 が行う。それまでは表と `make doc-router-lint` だけが効く。
+ファイルを書く直前に、Claude Code の Edit・Write と Codex の apply_patch の PreToolUse の hook（`agent-hook doc-router`）が、
+編集先ごとに引いた文書をエージェントの文脈へ渡す。編集は止めない。
 
 - **最も近い README は書かない。** 上へ辿れば出てくるものを表に置くと、README を移した日に表だけが古くなる
 - **表は不完全でよい。** 載っていないパスは README だけを知らせる。足すのは、最も近い README から辿れない文書で、
