@@ -14,7 +14,7 @@ output "kms_key_arn" {
 }
 
 output "kms_alias_name" {
-  description = "証跡の鍵の alias の名前（alias/<project>-<env>-audit）。Config の配信元のアカウントが、この alias の ARN への kms:DescribeKey で鍵の ARN を引く。名前は公開契約で、入力だけから決まる。"
+  description = "証跡の鍵の alias の名前（alias/<project>-<env>-audit）。Config の配信元のアカウントと組織の trail を作るアカウント（鍵のアカウント自身を除く）が、この alias の ARN への kms:DescribeKey で鍵の ARN を引く。名前は公開契約で、入力だけから決まる。"
   value       = module.archive_key.alias_name
 }
 

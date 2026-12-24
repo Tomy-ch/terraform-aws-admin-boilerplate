@@ -6,6 +6,7 @@
 # supply-chain quarantine: N 日未満の新しすぎるコミットは採用しない（0 で無効）。既定は scripts/lib/cooldown の
 # PinWindowDays で、PIN_ACTIONS_MIN_AGE_DAYS を与えたときだけ上書きする。
 # 参照の経過日数を GitHub の API で引くので、ホストの token を使う。
+# host(pin-actions): github — 参照の経過日数を GitHub の API で引く
 pin-actions-resolve:
 	@$(call RUN_SCRIPT_HOST_GITHUB,pin-actions,resolve $(if $(PIN_ACTIONS_MIN_AGE_DAYS),--min-age-days=$(PIN_ACTIONS_MIN_AGE_DAYS)))
 
@@ -23,3 +24,5 @@ pin-runners-apply:
 
 pin-runners-check:
 	@$(call RUN_SCRIPT,pin-runners,check)
+
+override AI_QUIET_EXCLUDE += pin-actions-resolve

@@ -9,7 +9,7 @@
 | --- | --- |
 | `config.toml` | sandbox・承認・資格情報の環境変数の除外・AGENTS.md の読み込みの上限 |
 | `hooks.json`、`hooks/` | セッションの開始で CODEX.md を渡す hook |
-| `rules/` | Codex が走らせないコマンド。`make-targets.rules` は `make codex-rules-apply` の生成物で、手で編集しない |
+| `rules/` | Codex が走らせないコマンド。`make-targets.rules` は `make codex-rules-apply` の生成物で、手で編集しない。`rtk.rules` は先頭が `rtk` のコマンドを丸ごと塞ぐ（引数を実体のコマンドへ渡すサブコマンドがほかの rules を外し、rules は禁止が許可に勝つので許す形だけを残せない） |
 | `skills/<名前>/` | スキル。`SKILL.md` と `agents/openai.yaml` の対 |
 | `agents/<名前>.toml` | 読み取り専用の役（finder・verifier など）。スキルが並行の作業を任せる先 |
 | `worktrees/` | 作業用の worktree（gitignore 済み） |
@@ -45,13 +45,15 @@ subagent の型、モデルの指定）は Codex の仕組みへ読み替える�
 sandbox・rules・環境変数の除外は事故を減らす歯止めであり、次の経路は塞いでいない。守るのは CODEX.md の
 指示と、サーバ側の宣言（ruleset）・CI である。
 
-- **読み取りと外部への送信。** sandbox は読み取りを止めず、network も開いている。`tmp/` と資格情報の
-  ファイル（`~/.aws/`、`~/.config/gh/` など）を読まないこと、値を外へ送らないことは、指示だけが守る。
+- **読み取りと外部への送信。** sandbox は読み取りを止めず、network も開いている。`tmp/`（`make ai-<target>` の
+  ログを置く `tmp/ai-logs/` を除く。AGENTS.md の *使うコマンド*）と資格情報のファイル（`~/.aws/`、`~/.config/gh/`
+  など）を読まないこと、値を外へ送らないことは、指示だけが守る。
 - **ホストの認証の仕組み。** 環境変数を外しても、`git push` は credential helper を、許可された `make` の
   入口のいくつか（GitHub の設定を読む `repo-settings-drift` など）はホストの `gh` の認証を使う。
 - **rules の一致の外の書き方。** rules はコマンドの先頭からの字句の一致で判定する。止めない書き方がある:
   - 後ろへ置いた引数（`git push origin x --force`、`gh api <path> -X POST`、`gh api graphql -f query=...`）
   - 字句が変わる option や代入を前へ置く形（`terraform -chdir=<dir> apply`、`make VAR=x <target>`、
+    `make .//<target>` のように `./` を重ねた target（`./` を1つ付けた形は rules にする）、
     `make -C . <target>`、2つ目以降に並べた target、`git --git-dir=<dir>`、`git -c<key>=<value>`、
     `gh --repo=<repo>`、`gh -R<repo>`、`gh api --method=POST`、`gh api -XPOST`）
   - 値を `=` で付けた force（`git push --force-with-lease=<ref>:<sha>`）

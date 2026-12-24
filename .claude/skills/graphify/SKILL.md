@@ -1,7 +1,7 @@
 ---
 name: graphify
 description: >-
-  Build a knowledge graph of this repository's Terraform (resources, data sources, variables, locals, outputs, module calls and the references between them) with `make graphify`, then answer structural questions from it with `make graphify-query` — which resource reads which variable, what a module call wires in, what depends on what, where a symbol is defined. The extraction is AST-only and calls no LLM, and the output lives under `tmp/graphify/`. Use it when someone asks to map or explore the Terraform structure, trace how a value flows between blocks or modules, or wants a dependency overview before a refactor — 「構成をグラフにして」「この resource はどこから参照されている？」「module の依存を見たい」「graphify」. It assumes the tool is already set up (uv, Python and the lockfile's venv on the host, or the tools container) and reports and stops if it is not; it never installs anything. Do NOT use it as evidence that something is safe or unused — it is a reading aid, not a gate (deterministic checks are `terraform validate` / TFLint / the policy tests) — and do NOT use it to establish what the repository currently does in general (`/repo-truth`).
+  Build a knowledge graph of this repository's Terraform (resources, data sources, variables, locals, outputs, module calls and the references between them) with `make graphify`, or fetch the graph CI published for the work's base branch with `make graphify-fetch`, then answer structural questions from it with `make graphify-query` — which resource reads which variable, what a module call wires in, what depends on what, where a symbol is defined. The extraction is AST-only and calls no LLM, and the output lives under `tmp/graphify/`. Use it when someone asks to map or explore the Terraform structure, trace how a value flows between blocks or modules, or wants a dependency overview before a refactor — 「構成をグラフにして」「この resource はどこから参照されている？」「module の依存を見たい」「graphify」. It assumes the tool is already set up (uv, Python and the lockfile's venv on the host, or the tools container) and reports and stops if it is not; it never installs anything. Do NOT use it as evidence that something is safe or unused — it is a reading aid, not a gate (deterministic checks are `terraform validate` / TFLint / the policy tests) — and do NOT use it to establish what the repository currently does in general (`/repo-truth`).
 ---
 
 # Graphify
@@ -18,11 +18,27 @@ Terraform の構成を、AST だけで知識グラフにして読むためのス
 
 ## 手順
 
-### 1. グラフを作る
+### 1. 共有グラフを取得するか、手元で作る
+
+作業のベース（Pull Request の base）の構造を問うなら、CI が公開ブランチごとに作った共有グラフを取る。
 
 ```sh
-make graphify                      # RUNNER_MODE=container（既定）—— python_tools のコンテナで実行
-make graphify RUNNER_MODE=host     # ホストの uv と Python で、lockfile から tmp/python-tools/venv へ同期して実行
+make graphify-fetch                                  # 作業ブランチ → open な PR の base の連鎖 → origin の追跡先 の順に公開ブランチを探す
+make graphify-fetch GRAPHIFY_BRANCH=release/v1.0.0   # 取得元を明示する（作業のベースと違う線を読むとき、判定が止まったとき）
+```
+
+- 出力の「取得元」のブランチが作業のベースと一致することを確かめる。違えば `GRAPHIFY_BRANCH` で指定し直す。
+- 出力の「生成元の commit」を、調べている commit と照らす。共有グラフはその commit の木の構造であり、それより後の
+  変更と手元の未コミットの変更は入っていない。答えるときに、どの commit のグラフを使ったかを述べる。
+- 判定が止まった（detached HEAD、PR が2件以上、循環、公開ブランチに届かない）・共有グラフが無いか失効した・`gh` の
+  認証が無いときは、出力をそのまま伝えて止まる。別のブランチを推測して選ばない。
+- 取得先は `tmp/graphify/shared/<artifact の ID>/`。出力が示す `GRAPH=` を付けて問う（手順 2）。
+
+手元の変更を含めて問うなら、手元で作る。
+
+```sh
+make ai-graphify                      # RUNNER_MODE=container（既定）—— python_tools のコンテナで実行
+make ai-graphify RUNNER_MODE=host     # ホストの uv と Python で、lockfile から tmp/python-tools/venv へ同期して実行
 ```
 
 - 入力はリポジトリ全体で、`.gitignore` が外すもの（`tmp/` ほか）は読まない。
@@ -46,11 +62,12 @@ make graphify RUNNER_MODE=host     # ホストの uv と Python で、lockfile �
 
 ```sh
 make graphify-query Q='aws_s3_bucket.this を参照しているもの'
+make graphify-query GRAPH=tmp/graphify/shared/<ID>/graph.json Q='...'   # 取得した共有グラフへ問う
 ```
 
 - `Q` は自然文でも、ノードの名前（下の語彙）でもよい。グラフを幅優先でたどった結果が返る。
 - 名前が曖昧なときは終了コード 3 で候補が返る。候補から1つを選んで問い直す。
-- グラフが無ければ `make graphify` を先に走らせるよう求めて落ちる。
+- グラフが無ければ `make graphify` か `make graphify-fetch` を先に走らせるよう求めて落ちる。
 
 答えるときは、グラフの答えを**元の `.tf` で確かめてから**述べる。ノードは `source_file` と
 `source_location`（`L<行>`）を持つので、そこを開いて引用する。グラフだけを根拠に断定しない。

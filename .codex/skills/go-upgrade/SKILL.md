@@ -57,7 +57,7 @@ git switch -c feature/go-upgrade-<TARGET> "origin/$BASE"
 
 ### 2. `mise.toml` を直す
 
-`mise.toml` を直す前に、作業ブランチの上で `<TARGET>` を供給網の窓に照らす（`make tool-cooldown-candidate TOOL=go VERSION=<TARGET>`）。
+`mise.toml` を直す前に、作業ブランチの上で `<TARGET>` を供給網の窓に照らす（`make ai-tool-cooldown-candidate TOOL=go VERSION=<TARGET>`）。
 窓の内なら手順を止め、`$supply-chain-triage` で証拠を取り
 （言語ランタイムの手順は `.claude/skills/supply-chain-triage/references/language-runtimes.md`）、
 待つか `.github/tool-cooldown-bypass.toml` に期限つきで載せるかを利用者へ返す。公開時刻を取得できなければ
@@ -86,9 +86,9 @@ go version
 ### 4. 写しへ反映する
 
 ```sh
-make versions-apply
-make mise-lock
-make versions-check
+make ai-versions-apply
+make ai-mise-lock
+make ai-versions-check
 ```
 
 `scripts/go.mod` の `go` ディレクティブと `docker/tools/Dockerfile` の `FROM golang:` 2件が揃う。
@@ -108,8 +108,8 @@ CI は `actions/setup-go` に `go-version-file: scripts/go.mod` を渡してい�
 
 ```sh
 make pin-images-resolve
-make pin-images-apply
-make pin-images-check
+make ai-pin-images-apply
+make ai-pin-images-check
 ```
 
 **多くの場合 `resolve` はここで閉じる方向に落ちる。** 新しい `golang:` タグは lockfile に前のエントリを
@@ -132,7 +132,7 @@ make pin-images-check
 
 ```sh
 go -C scripts mod tidy
-make go-tidy-check
+make ai-go-tidy-check
 ```
 
 ### 7.（任意）Go モジュールの依存を更新する
@@ -146,18 +146,18 @@ Go の版上げは依存を見直す自然な機会だが、**同じ変更に混
 
 major は自動で上げない（`go get -u` は設計上またがない）。
 
-更新したら **`make go-cooldown-gate BASE=origin/$(make -s base-branch)` が判定する** —— 公開されたばかりの
+更新したら **`make ai-go-cooldown-gate BASE=origin/$(make -s base-branch)` が判定する** —— 公開されたばかりの
 版は7日の窓で止まる。止まったら `$repo-ops` §6 を読む。**バイパスは理由と失効期限を書けるときだけ**
 （ADR-0702 決定18）。
 
 ### 8. 検証
 
 ```sh
-make go-fmt-check
-make go-lint
-make go-test
-make versions-check
-make pin-images-check
+make ai-go-fmt-check
+make ai-go-lint
+make ai-go-test
+make ai-versions-check
+make ai-pin-images-check
 ```
 
 `make` が `go: command not found` で落ちるなら `$repo-ops` §1。落ちたゲートは、それ自身が報告した
@@ -182,14 +182,14 @@ make pin-images-check
 
 - [ ] `<TARGET>` を 利用者との対話で確認した
 - [ ] リリースノートを読んだ
-- [ ] `mise.toml` を直す前に、作業ブランチの上で `make tool-cooldown-candidate TOOL=go VERSION=<TARGET>` が通った（窓の内なら `$supply-chain-triage` を経て利用者へ返した。取得できなければ進まなかった）
+- [ ] `mise.toml` を直す前に、作業ブランチの上で `make ai-tool-cooldown-candidate TOOL=go VERSION=<TARGET>` が通った（窓の内なら `$supply-chain-triage` を経て利用者へ返した。取得できなければ進まなかった）
 - [ ] `mise.toml` の `[tools] go` を直した
 - [ ] ローカルの Go の入れ替えを、写しへ反映する前にユーザーへ依頼した（エージェントは install しない）
-- [ ] `make versions-apply` が通った
-- [ ] `make mise-lock` で `mise.lock` を書き直し、`versions-check` が通った
+- [ ] `make ai-versions-apply` が通った
+- [ ] `make ai-mise-lock` で `mise.lock` を書き直し、`versions-check` が通った
 - [ ] digest を貼り直した。**rule 3 で閉じたなら、それが新しいイメージに対する期待される結果である**
       —— 待つか `days=0` かを人へ返し、無理に通さず、タグと digest のずれを残していない
-- [ ] `go -C scripts mod tidy` + `make go-tidy-check`
+- [ ] `go -C scripts mod tidy` + `make ai-go-tidy-check`
 - [ ] （任意）依存の更新を 利用者との対話で確認し、`go-cooldown-gate` の判定を報告した
 - [ ] `go-fmt-check` / `go-lint` / `go-test` / `versions-check` / `pin-images-check` を走らせ、
       出力をそのまま報告した

@@ -119,7 +119,7 @@ func main() {
 // gitLsFiles は、dir で `git ls-files -z -co --exclude-standard` を、hook が渡す GIT_DIR などを外した env で
 // 起動し、stdout を返します。env を作れなければ起動しない。0 以外で終われば git の stderr を添えたエラーにする。
 func gitLsFiles(ctx context.Context, dir string) ([]byte, error) {
-	env, err := gitenv.Env(os.Environ())
+	env, err := gitenv.EnvContext(ctx, os.Environ())
 	if err != nil {
 		return nil, err
 	}

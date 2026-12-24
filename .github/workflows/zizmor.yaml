@@ -2,22 +2,13 @@ name: Actions Static Analysis
 
 on:
   push:
-    branches: # branch-set: ruleset
+    branches: # branch-set: deploy
       - 'admin'
       - 'security'
       - 'log-archive'
       - 'production'
       - 'staging'
       - 'develop'
-      - 'release/**'
-      - 'hotfix/**'
-    paths:
-      - '.github/workflows/**'
-      - '.github/actions/**'
-      - '.github/zizmor.yml'
-      - '.makefiles/security/zizmor.mk'
-      - 'mise.toml'
-      - 'mise.lock'
   workflow_dispatch:
   workflow_call:
 

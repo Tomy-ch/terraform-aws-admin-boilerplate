@@ -354,6 +354,23 @@ func TestBranches_DeployForBranch(t *testing.T) {
 	})
 }
 
+func TestBranches_RequireEnv(t *testing.T) {
+	t.Parallel()
+
+	t.Run("デプロイブランチがどれも env を持てば通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, Branches{Deploy: []DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "production", Env: "prd"}}}.RequireEnv())
+	})
+
+	t.Run("env を持たないデプロイブランチが1つでもあれば、その名前を挙げて ErrNoEnv で落とす", func(t *testing.T) {
+		t.Parallel()
+		err := Branches{Deploy: []DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "production"}}}.RequireEnv()
+		require.ErrorIs(t, err, ErrNoEnv)
+		require.ErrorIs(t, err, ErrDeclaration)
+		assert.Contains(t, err.Error(), "デプロイブランチ production が env を持ちません")
+	})
+}
+
 func TestDeployBranch_FromLine(t *testing.T) {
 	t.Parallel()
 

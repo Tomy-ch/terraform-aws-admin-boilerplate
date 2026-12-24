@@ -2,6 +2,7 @@
 
 # Codex のログインはホストに在るので、ホストで走らせる。
 .PHONY: sync-ai-handoff ## sync-ai の移植の契約を Codex へ非対話で渡し、対象の変更を報告する（CONTRACT=<tmp/skills/sync-ai/ の下の契約> TARGETS="<.codex/skills/<name> か .codex/agents/<file>> ..."、モデルは MODEL=、上限は TIMEOUT=<Go の期間>）
+# host(sync-ai): agent-cli — ホストにログインした Codex の CLI を起動する
 sync-ai-handoff:
 	@$(call RUN_SCRIPT_HOST_ARGS,sync-ai) -contract "$(CONTRACT)"$(foreach t,$(TARGETS), -target "$(t)")$(if $(MODEL), -model "$(MODEL)")$(if $(TIMEOUT), -timeout "$(TIMEOUT)")
 
@@ -12,3 +13,5 @@ codex-rules-apply:
 .PHONY: codex-rules-check ## .codex/rules/make-targets.rules が make target の宣言どおりか検証（書き換えなし）
 codex-rules-check:
 	@$(call RUN_SCRIPT,codex-rules,check)
+
+override AI_QUIET_EXCLUDE += sync-ai-handoff

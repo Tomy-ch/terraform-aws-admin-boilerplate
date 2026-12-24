@@ -125,9 +125,9 @@ improve）で続けてよいかを訊く。**「公式の手順に従った」�
 
 新設・更新のたびに、名指しした先が実在することを**機械で**確かめる。読み返すだけでは見つからない。
 
-- `make skill-lint` —— `make` target / スキル参照 / パス。`.codex/skills/**` の Markdown が
+- `make ai-skill-lint` —— `make` target / スキル参照 / パス。`.codex/skills/**` の Markdown が
   inline code span で名指しした参照と節、および両環境のスキル・役と Codex のファイル対を検査する。フェンスの中は例示なので見ない。
-- `make adr-lint` —— ADR の番号と slug。`docs/adr/` の**外**から指すパス形式のリンクも見る。
+- `make ai-adr-lint` —— ADR の番号と slug。`docs/adr/` の**外**から指すパス形式のリンクも見る。
 
 どちらも exit code で確かめる。出力を眺めて「通ったようだ」と書かない。
 
@@ -217,12 +217,12 @@ gitignore された `tmp/` の下（例 `tmp/skills/manage-skill/<skill-name>-wo
   `description`。
 - `description` が §2 の採用基準を通る —— 起動の判断を助けない行が無く、本体が支えない主張が無く、
   本体が持っていない事実を消していない。
-- **§4 の走査を走らせた** —— `make skill-lint` と `make adr-lint` が、どちらも exit code 0 で返った。
+- **§4 の走査を走らせた** —— `make ai-skill-lint` と `make ai-adr-lint` が、どちらも exit code 0 で返った。
 - 評価の成果物を commit していない（ワークスペースは gitignore された `tmp/` の下）。
 - 保護された経路へ触れていない。変更は `.codex/skills/**` に限られている。
 - 答えを知らない実際の問題で1度通し、契約に欄が無かった場所・埋められなかった欄をすべて直した。
 - ユーザーが出力を確認し、納得している（公式のループ）。
-- `make md-lint` が通る。
+- `make ai-md-lint` が通る。
 - 新設・実質変更したスキルや役が片側専用でなければ、検証後に Claude セッションでの同期を
   follow-up に記す。受け手として実行中なら結果を返して終了する。同期の方向は
   `.claude/skills/sync-ai/SKILL.md` が定める。片側専用なら理由を添えて

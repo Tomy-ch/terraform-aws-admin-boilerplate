@@ -138,9 +138,13 @@ func run(args []string, files func() ([]string, error), out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	uploadActions, err := readUploadActions(*workflowsDir)
+	if err != nil {
+		return err
+	}
 	findings := gateFindings(gateInput{
 		contexts: contexts, decl: decl, branches: branches, checksPath: *checksPath, workflowsDir: *workflowsDir, rulesetsDir: *rulesetsDir,
-		download: download,
+		download: download, uploadActions: uploadActions,
 	}, sources)
 	findings = append(findings, pathFindings(decl, *checksPath, tree)...)
 	if len(findings) > 0 {

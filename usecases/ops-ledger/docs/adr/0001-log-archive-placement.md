@@ -1,4 +1,4 @@
-# ADR-0001: 記録の Bucket を log-archive のアカウントに1つ置く
+# ADR-0001: 記録の Bucket を log-archive のアカウントに経路ごとに1つずつ置く
 
 - Status: Accepted
 - Date: 2026-12-15

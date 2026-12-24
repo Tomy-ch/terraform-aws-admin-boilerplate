@@ -1,6 +1,6 @@
 // Package main は、boilerplate のサンプルを派生リポジトリから取り除くツール。
 //
-//	check            印の形と manifest を確かめる（書き換えなし・CI 用）
+//	check            印の形と manifest と、取り除いた後の木の検査の paths を確かめる（書き換えなし・CI 用）
 //	apply [--dry-run] 印の区間を取り除き、manifest のパスを消し、使われなくなった pin を外す
 //
 // サンプルとは、派生リポジトリが自分の構成に差し替えるか、外部の契約を要するために外して
@@ -29,6 +29,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/markers"
+	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -47,7 +48,8 @@ type domain struct {
 	// actions は、このサンプルが持ち込んだ pin の action の名前。消したあとどこからも参照されなければ、
 	// その action の pin をすべて外す。
 	actions []string
-	// checks は、このサンプルが gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。
+	// checks は、このサンプルが gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。usecase ごとの必須の検査の
+	// 宣言（release-checks.json）に在れば、そこからも外す。
 	checks []string
 }
 
@@ -55,7 +57,7 @@ type domain struct {
 var manifest = []domain{
 	{
 		name:    "sonarcloud",
-		paths:   []string{".github/workflows/sonarcloud.yaml", "sonar-project.properties"},
+		paths:   []string{".github/workflows/sonarcloud.yaml", "sonar-project.properties", "scripts/sonar-findings", ".makefiles/github/sonarcloud.mk"},
 		actions: []string{"SonarSource/sonarqube-scan-action"},
 		checks:  []string{"sonarcloud"},
 	},
@@ -81,9 +83,10 @@ var manifest = []domain{
 			"scripts/sample-remove",
 			"scripts/lib/markers",
 			".github/workflows/sample-remove-check.yaml",
+			".github/workflows/sample-remove-tree.yaml",
 			".makefiles/github/operation/sample-remove.mk",
 		},
-		checks: []string{"sample-remove-check"},
+		checks: []string{"sample-remove-check", "sample-remove-tree"},
 	},
 }
 
@@ -99,6 +102,9 @@ var (
 	errBadMarker       = xerrors.New("❌ sample: の印を解釈できません")
 	errMissingCheck    = xerrors.New("❌ manifest の検査が " + checksdecl.File + " にありません")
 	errRead            = xerrors.New("❌ ファイルを読めません")
+	// errStillListed は、書き直した宣言に外したはずの検査が残ること。読み手はキーを大文字小文字を問わず欄へ当てるが、
+	// 書き直しは字面で欄を選ぶので、字面の違うキーの欄は書き直されない。
+	errStillListed = xerrors.New("❌ 外したはずの検査が宣言に残っています")
 )
 
 // plan は、apply が書き換えるものを書く前にすべて決めたもの。
@@ -110,6 +116,8 @@ type plan struct {
 	markedFiles   []string
 	droppedPins   []string
 	droppedChecks []string
+	// droppedReleaseChecks は、usecase ごとの必須の検査の宣言から外した検査の名前。
+	droppedReleaseChecks []string
 }
 
 func main() {
@@ -149,6 +157,9 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 	case args[0] == "check" && len(args) == 1:
 		p, err := build(root, ds, list)
 		if err != nil {
+			return err
+		}
+		if err := checkTree(root); err != nil {
 			return err
 		}
 		fmt.Fprintf(w, "✅ sample-remove check: 印 %d 個（%d ファイル）、manifest のパス %d 件、pin の action %d 件を確認しました\n",
@@ -203,7 +214,7 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 		}
 		b, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
 		if err != nil {
-			return plan{}, xerrors.Wrapf(errRead, "%s: %v", f, err)
+			return plan{}, readErr(f, err)
 		}
 		content := string(b)
 		n, err := m.Count(content)
@@ -230,6 +241,9 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 	if err := dropChecks(root, ds, &p); err != nil {
 		return plan{}, err
 	}
+	if err := dropReleaseChecks(root, ds, &p); err != nil {
+		return plan{}, err
+	}
 	return p, nil
 }
 
@@ -239,7 +253,7 @@ func prunePins(root string, ds []domain, files []string, p *plan) error {
 	lockPath := filepath.Join(root, pinFile)
 	b, err := os.ReadFile(filepath.Clean(lockPath))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", pinFile, err)
+		return readErr(pinFile, err)
 	}
 	lock := string(b)
 	if s, ok := p.writes[pinFile]; ok {
@@ -300,7 +314,7 @@ func pinReferenced(root, action string, files []string, p *plan) (bool, error) {
 		if !ok {
 			b, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
 			if err != nil {
-				return false, xerrors.Wrapf(errRead, "%s: %v", f, err)
+				return false, readErr(f, err)
 			}
 			content = string(b)
 		}
@@ -315,20 +329,13 @@ func pinReferenced(root, action string, files []string, p *plan) (bool, error) {
 // 読み、外した後も同じ読み手で読め、線の検証が走らせる検査（TreeChecks）が残ることを確かめてから書く。宣言に
 // 無い名前は、外したつもりで残る経路になるのでエラーにする。複数の domain が名指す検査は1度だけ外す。
 func dropChecks(root string, ds []domain, p *plan) error {
-	var targets []string
-	for _, d := range ds {
-		for _, c := range d.checks {
-			if !slices.Contains(targets, c) {
-				targets = append(targets, c)
-			}
-		}
-	}
+	targets := checkTargets(ds)
 	if len(targets) == 0 {
 		return nil
 	}
 	b, err := os.ReadFile(filepath.Clean(filepath.Join(root, checksdecl.File)))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", checksdecl.File, err)
+		return readErr(checksdecl.File, err)
 	}
 	decl, err := checksdecl.Parse(b)
 	if err != nil {
@@ -353,7 +360,7 @@ func dropChecks(root string, ds []domain, p *plan) error {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(decl); err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", checksdecl.File, err)
+		return readErr(checksdecl.File, err)
 	}
 	after, err := checksdecl.Parse(buf.Bytes())
 	if err != nil {
@@ -365,6 +372,190 @@ func dropChecks(root string, ds []domain, p *plan) error {
 	p.droppedChecks = append(p.droppedChecks, targets...)
 	p.writes[checksdecl.File] = buf.String()
 	return nil
+}
+
+// checkTargets は、manifest の検査の名前を、重ねずに manifest の順で返します。
+func checkTargets(ds []domain) []string {
+	var targets []string
+	for _, d := range ds {
+		for _, c := range d.checks {
+			if !slices.Contains(targets, c) {
+				targets = append(targets, c)
+			}
+		}
+	}
+	return targets
+}
+
+// dropReleaseChecks は、manifest の検査を usecase ごとの必須の検査の宣言（common_checks と other_checks）から外す
+// 書き換えを p へ加えます。宣言は lib/releasecheckdecl で読み、外した後も同じ読み手で読めることを確かめてから
+// 書く（common_checks が空になれば、その読み手が落とす）。release-checks-lint は、checks.json から消えた検査が
+// ここに残ると落ちる。どちらの欄にも無い manifest の検査は、外す対象が無いだけなのでエラーにしない。
+func dropReleaseChecks(root string, ds []domain, p *plan) error {
+	targets := checkTargets(ds)
+	if len(targets) == 0 {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(root, releasecheckdecl.File)))
+	if err != nil {
+		return readErr(releasecheckdecl.File, err)
+	}
+	decl, err := releasecheckdecl.Parse(b)
+	if err != nil {
+		return xerrors.Join(errRead, xerrors.Wrap(err, releasecheckdecl.File))
+	}
+	var found []string
+	for _, name := range targets {
+		_, other := decl.OtherChecks[name]
+		if slices.Contains(decl.CommonChecks, name) || other {
+			found = append(found, name)
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	out, err := rewriteReleaseChecks(b, found)
+	if err != nil {
+		return readErr(releasecheckdecl.File, err)
+	}
+	after, err := releasecheckdecl.Parse(out)
+	if err != nil {
+		return xerrors.Join(errRead, xerrors.Wrapf(err, "%s から外した後", releasecheckdecl.File))
+	}
+	for _, name := range found {
+		if _, other := after.OtherChecks[name]; slices.Contains(after.CommonChecks, name) || other {
+			return xerrors.Wrapf(errStillListed, "%s: %s", releasecheckdecl.File, name)
+		}
+	}
+	p.droppedReleaseChecks = append(p.droppedReleaseChecks, found...)
+	p.writes[releasecheckdecl.File] = string(out)
+	return nil
+}
+
+// rewriteReleaseChecks は、宣言の common_checks と other_checks から drop の名前を外した写しを返します。触らない欄は
+// 元の字面のまま残し、外した欄も元の並びで書く —— 構造体の map を通して書き直すと、キーが辞書順に並べ替わり、
+// 取り除きに関わらない差分が下流の最初の commit に混ざる。
+func rewriteReleaseChecks(raw []byte, drop []string) ([]byte, error) {
+	top, err := topLevelFields(raw)
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]string, 0, len(top))
+	for _, f := range top {
+		val := string(f.value)
+		switch f.key {
+		case "common_checks":
+			val, err = dropFromArray(f.value, drop)
+		case "other_checks":
+			val, err = dropFromObject(f.value, drop)
+		}
+		if err != nil {
+			return nil, xerrors.Wrap(err, f.key)
+		}
+		lines = append(lines, "  "+quote(f.key)+": "+val)
+	}
+	return []byte("{\n" + strings.Join(lines, ",\n") + "\n}\n"), nil
+}
+
+// rawField は、object の1つのキーと、その値の元の字面。
+type rawField struct {
+	key   string
+	value json.RawMessage
+}
+
+// topLevelFields は、object の最上位のキーと値の元の字面を、書かれた順で返します。
+func topLevelFields(raw []byte) ([]rawField, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, xerrors.New("object で始まりません")
+	}
+	var fields []rawField
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := t.(string)
+		if !ok {
+			return nil, xerrors.Newf("キーが文字列ではありません: %v", t)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		fields = append(fields, rawField{key: key, value: v})
+	}
+	return fields, nil
+}
+
+// dropFromArray は、文字列の配列 v から drop の名前を外し、宣言の字下げ（要素は4つ）で書きます。
+func dropFromArray(v json.RawMessage, drop []string) (string, error) {
+	var names []string
+	if err := json.Unmarshal(v, &names); err != nil {
+		return "", err
+	}
+	kept := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(drop, n) })
+	if len(kept) == len(names) {
+		return string(v), nil
+	}
+	if len(kept) == 0 {
+		return "[]", nil
+	}
+	lines := make([]string, len(kept))
+	for i, n := range kept {
+		lines[i] = "    " + quote(n)
+	}
+	return "[\n" + strings.Join(lines, ",\n") + "\n  ]", nil
+}
+
+// dropFromObject は、値が文字列の object v から drop の名前のキーを外し、元の並びと宣言の字下げで書きます。
+func dropFromObject(v json.RawMessage, drop []string) (string, error) {
+	dec := json.NewDecoder(bytes.NewReader(v))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return "", xerrors.New("object ではありません")
+	}
+	var lines []string
+	removed := false
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return "", err
+		}
+		k, ok := t.(string)
+		if !ok {
+			return "", xerrors.Newf("キーが文字列ではありません: %v", t)
+		}
+		var val string
+		if err := dec.Decode(&val); err != nil {
+			return "", err
+		}
+		if slices.Contains(drop, k) {
+			removed = true
+			continue
+		}
+		lines = append(lines, "    "+quote(k)+": "+quote(val))
+	}
+	if !removed {
+		return string(v), nil
+	}
+	if len(lines) == 0 {
+		return "{}", nil
+	}
+	return "{\n" + strings.Join(lines, ",\n") + "\n  }", nil
+}
+
+// quote は、s を HTML の文字を逃がさずに JSON の文字列として書きます。
+func quote(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // 文字列の encode は失敗しない
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+// readErr は、path を読めない・解釈できないことを errRead で包みます。
+func readErr(path string, err error) error {
+	return xerrors.Wrapf(errRead, "%s: %v", path, err)
 }
 
 // under は、path が prefixes のいずれか（またはその配下）に当たるかを返します。
@@ -394,6 +585,10 @@ func report(w io.Writer, p plan) {
 	}
 	fmt.Fprintf(w, "gate の検査から外すもの（%d 件）:\n", len(p.droppedChecks))
 	for _, c := range p.droppedChecks {
+		fmt.Fprintf(w, "  - %s\n", c)
+	}
+	fmt.Fprintf(w, "usecase ごとの必須の検査から外すもの（%d 件）:\n", len(p.droppedReleaseChecks))
+	for _, c := range p.droppedReleaseChecks {
 		fmt.Fprintf(w, "  - %s\n", c)
 	}
 }
