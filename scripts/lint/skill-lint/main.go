@@ -58,12 +58,12 @@ const (
 	skillDoc     = ".md"
 	skillEntry   = "SKILL.md"
 	scratchDir   = "tmp"
-	// readFailed は、ファイルかディレクトリを読めなかった誤りを、その名前で包む書式です。
-	readFailed = "%s の読み取り"
 	// selfPrefix は、見出しの span が参照元の文書そのものを指すことを示す直前の語です。間の空白は問いません。
 	selfPrefix = "本書の"
 	// elisionMark は、make の span の中で何かを省いた印です。語の途中の3点（綴りの誤りかもしれない）は含めない。
 	elisionMark = "..."
+	// readFailure は、読めなかったファイルかディレクトリのパスをエラーに添える書式です。
+	readFailure = "%s の読み取り"
 )
 
 // tree は、スキルを置く環境1つです。スキルの参照は、参照元と同じ環境のスキルへ解決します ——
@@ -268,7 +268,7 @@ func checkTree(root string, t tree, skills, roots map[string]bool, targets targe
 	for _, doc := range docs {
 		content, err := os.ReadFile(filepath.Clean(filepath.Join(root, doc)))
 		if err != nil {
-			return nil, 0, 0, xerrors.Wrapf(err, readFailed, doc)
+			return nil, 0, 0, xerrors.Wrapf(err, readFailure, doc)
 		}
 		f, n, err := checkDoc(doc, content, e)
 		if err != nil {
@@ -503,7 +503,7 @@ func (e env) headingsOf(file string) ([]string, error) {
 	}
 	content, err := os.ReadFile(filepath.Clean(filepath.Join(e.root, filepath.FromSlash(file))))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, readFailed, file)
+		return nil, xerrors.Wrapf(err, readFailure, file)
 	}
 	heads := headingLines(content)
 	e.headings[file] = heads
@@ -606,7 +606,7 @@ func collectMakeTargets(root string) (targetSet, error) {
 		f := queue[0]
 		c, err := r.ReadFile(f)
 		if err != nil {
-			return set, xerrors.Wrapf(err, readFailed, f)
+			return set, xerrors.Wrapf(err, readFailure, f)
 		}
 		names, err := includes(string(c))
 		if err != nil {
@@ -877,7 +877,7 @@ func placeholderPattern(text string) *regexp.Regexp {
 func collectSkills(root, dir string) (map[string]bool, error) {
 	entries, err := os.ReadDir(filepath.Join(root, dir))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, readFailed, dir)
+		return nil, xerrors.Wrapf(err, readFailure, dir)
 	}
 	skills := map[string]bool{}
 	for _, e := range entries {
@@ -923,7 +923,7 @@ func collectDocs(root, dir string) ([]string, error) {
 func rootEntries(root string) (map[string]bool, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, readFailed, root)
+		return nil, xerrors.Wrapf(err, readFailure, root)
 	}
 	roots := map[string]bool{}
 	for _, e := range entries {

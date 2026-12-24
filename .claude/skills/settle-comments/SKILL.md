@@ -482,7 +482,8 @@ For each non-`維持` finding, in descending impact order:
    着地するのか、既存の決定を改訂するのかはリポジトリ方針の判断であって、コメント整理の判断ではない。
    Ask: 「root ADR を新規に起こす」 / 「use-case ADR（`usecases/<use-case>/docs/adr/`）として起こす」 /
    「既存 ADR-NNNN を改訂する」 / 「ADR ではなく README へ」 / 「今回は移設しない」。
-   ADR-0701 決定7 は訳文ペアを禁じているので、正本は日本語の1ファイルだけである。ADR を選んだなら、
+   ADR は英語の正本と日本語の訳の対である（ADR-0701 決定6・7）。移設の文は正本に書き、同じ変更で `/canonicalize-doc` の
+   `sync` で訳を合わせる。ADR を選んだなら、
    選んだ scope の索引（root なら `docs/adr/README.md`、use-case なら `usecases/<use-case>/docs/adr/README.md`）
    を同じ変更で更新する —— 索引はその scope の ADR の一覧が存在する唯一の場所であり、
    そこがずれると読み手は決定へ到達できない。`make adr-lint` がその整合を見る。

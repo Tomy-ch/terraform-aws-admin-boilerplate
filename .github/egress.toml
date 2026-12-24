@@ -525,6 +525,19 @@ classes = ["go"]
 
 [job."sonarcloud.yaml:report"]
 classes = []
+
+# 既定のブランチへの push で main branch を解析する。宛先と取得元は sonarcloud.yaml:sonarcloud と同じ。
+[job."sonarcloud-branch.yaml:scan"]
+classes = []
+extra = [
+  "sonarcloud.io",
+  "api.sonarcloud.io",
+  "scanner.sonarcloud.io",
+  "binaries.sonarsource.com",
+  "keyserver.ubuntu.com",
+  "*.keyserver.ubuntu.com",
+  "keys.openpgp.org",
+]
 # sonarcloud:end
 
 # remover:begin

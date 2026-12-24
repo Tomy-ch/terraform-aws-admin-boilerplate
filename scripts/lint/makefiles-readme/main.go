@@ -14,8 +14,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"path"
@@ -31,13 +33,15 @@ import (
 )
 
 const (
-	readmeFile  = ".makefiles/README.md"
-	areaHeading = "領域ごとの節"
-	rootKey     = "."
-	rootHeading = "直下"
-	tableHeader = "| ターゲット | 説明 |"
-	tableSep    = "| --- | --- |"
-	filePerm    = 0o644
+	readmeFile = ".makefiles/README.md"
+	// readmeTranslation は readmeFile の日本語の訳です。在れば同じ生成区間を書く。
+	readmeTranslation = ".makefiles/README.ja.md"
+	areaHeading       = "領域ごとの節"
+	rootKey           = "."
+	rootHeading       = "直下"
+	tableHeader       = "| ターゲット | 説明 |"
+	tableSep          = "| --- | --- |"
+	filePerm          = 0o644
 )
 
 var (
@@ -100,33 +104,56 @@ func run(args []string, root string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	p := filepath.Join(root, readmeFile)
-	data, err := os.ReadFile(filepath.Clean(p))
-	if err != nil {
-		return xerrors.Wrap(err, readmeFile)
-	}
-	want, changed, err := renderReadme(string(data), groups)
+	files, err := readmeFiles(root)
 	if err != nil {
 		return err
 	}
-
-	if args[0] == "check" {
-		if len(changed) > 0 {
-			return xerrors.Wrap(errDrift, "区間 "+strings.Join(changed, "・")+" を make makefiles-readme-apply で生成し直してください")
+	writes := map[string]string{}
+	for _, f := range files {
+		p := filepath.Join(root, f)
+		data, err := os.ReadFile(filepath.Clean(p))
+		if err != nil {
+			return xerrors.Wrap(err, f)
 		}
-		fmt.Fprintf(out, "✅ makefiles-readme: %s の区間 %d 個が宣言 %d 件と一致しています\n", readmeFile, len(groups), len(decls))
+		want, changed, err := renderReadme(string(data), groups)
+		if err != nil {
+			return xerrors.Wrap(err, f)
+		}
+		if args[0] == "check" {
+			if len(changed) > 0 {
+				return xerrors.Wrap(errDrift, f+" の区間 "+strings.Join(changed, "・")+" を make makefiles-readme-apply で生成し直してください")
+			}
+			fmt.Fprintf(out, "✅ makefiles-readme: %s の区間 %d 個が宣言 %d 件と一致しています\n", f, len(groups), len(decls))
 
-		return nil
+			continue
+		}
+		if len(changed) > 0 {
+			writes[p] = want
+		}
+		fmt.Fprintf(out, "✅ makefiles-readme: 宣言 %d 件を %s の区間 %d 個へ書きました（変わった区間 %d 個）\n", len(decls), f, len(groups), len(changed))
 	}
-
-	if len(changed) > 0 {
-		if err := atomicwrite.Apply(map[string]string{p: want}, filePerm); err != nil {
+	if len(writes) > 0 {
+		if err := atomicwrite.Apply(writes, filePerm); err != nil {
 			return err
 		}
 	}
-	fmt.Fprintf(out, "✅ makefiles-readme: 宣言 %d 件を %s の区間 %d 個へ書きました（変わった区間 %d 個）\n", len(decls), readmeFile, len(groups), len(changed))
 
 	return nil
+}
+
+// readmeFiles は、生成区間を持つ README を返します。正本の隣に訳（ADR-0701 決定7）が在れば、同じ区間を訳にも
+// 書く。訳の生成区間は正本と同じバイトでなければならない（doc-pair-lint が照らす）。
+func readmeFiles(root string) ([]string, error) {
+	files := []string{readmeFile}
+	_, err := os.Stat(filepath.Join(root, readmeTranslation))
+	switch {
+	case err == nil:
+		files = append(files, readmeTranslation)
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, xerrors.Wrap(err, readmeTranslation)
+	}
+
+	return files, nil
 }
 
 // printHelp は、宣言を名前のバイト順に、シアンの名前（最小幅 24）と説明の行で出します。説明は escape しない。
