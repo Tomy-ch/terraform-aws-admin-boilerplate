@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # vended-log-group
 
 AWS のサービスが CloudWatch Logs の V2 permissions の配送（delivery source・delivery destination・delivery）で書くログの受け口を作る一般 module（ADR-0102 決定12・15）。呼び出し1回が、Log Group 1つと、そこへ配送サービスが書くことを許す resource policy と、配送の宛先の delivery destination を作る。S3 のサーバーアクセスログ、CloudFront の標準ログ（v2）、ALB・NLB のアクセスログのように、送り側のサービスが V2 permissions の配送で CloudWatch Logs へ書く Log Group に使う。書き手が IAM の主体である Log Group は [`modules/log-group`](../log-group/README.md) を使う。

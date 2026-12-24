@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # vpc
 
 VPC を1つ、VPC 単位の不変条件を必ず持つ形で作る一般 module（ADR-0102 決定12・15）。呼び出し1回が、VPC と、その既定の Security Group と main Route Table の封鎖と、VPC 単位の Flow Logs とその配送 role を作る。subnet・Route Table・経路・Internet Gateway・NAT Gateway は持たない。それらは VPC を持つ usecase（`network-foundation`）の `internal/` に置く。

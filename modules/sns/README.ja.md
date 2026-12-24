@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # sns
 
 暗号化した SNS の Topic と、その Topic Policy を持つ一般 module（ADR-0102 決定12・15）。呼び出し1回が、Topic 1つと Topic Policy 1文書を作る。Topic へ publish できるのは同じアカウントの AWS のサービスと、IAM で `sns:Publish` を与えた同じアカウントの role だけで、他のアカウントからの publish の口を持たない。

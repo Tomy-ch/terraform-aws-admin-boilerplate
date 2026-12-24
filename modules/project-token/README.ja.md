@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # project-token
 
 project の token が含んではならない、クラウドの種類を表す語の一覧を出力する一般 module（ADR-0102 決定12、[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)）。resource と provider を持たない。project の token を受ける usecase の root が呼び、公開 variable の `validation` でこの一覧を読む。

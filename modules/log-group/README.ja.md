@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # log-group
 
 CloudWatch Logs の Log Group を、保持日数と鍵による暗号化を必ず持つ形で作る一般 module（ADR-0102 決定12・15）。呼び出し1回が Log Group を1つ作る。書き手が IAM の主体である Log Group（ECS の awslogs、CloudTrail、VPC Flow Logs など）に使う。AWS のサービスが CloudWatch Logs の V2 permissions の配送で書く Log Group は [`modules/vended-log-group`](../vended-log-group/README.md) を使う。

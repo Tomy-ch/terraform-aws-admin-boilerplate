@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # default-regions
 
 partition ごとの、AWS が既定で有効とするリージョン（opt-in でないもの）の集合を出力する一般 module（ADR-0102 決定12、[ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md)）。resource と provider を持たない。リージョンごとの安全側の設定を置く usecase と、それを apply する CI の role の権限が、同じ集合を読む。使うリージョン（呼ぶ側の provider のリージョンと us-east-1）の集合も出す。
