@@ -5,5 +5,6 @@
 KICS_FAIL_ON := critical,high,medium,low,info
 
 .PHONY: kics ## Terraform の誤設定を KICS で検査（所見があれば落ちる）
+# host(iac-scan): docker — 上流のイメージを docker で起動する（決定4・7）
 kics:
 	@$(call RUN_SCRIPT_HOST,iac-scan,kics -base "$(TF_BASE)" -fail-on $(KICS_FAIL_ON) $(TF_ROOTS))

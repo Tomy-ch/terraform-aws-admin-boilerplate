@@ -24,7 +24,7 @@ Release のタグを打ち、同じ実行の中で次のリリース線を切っ
 
 drift の検査は、各 env のデプロイブランチの先頭を plan する。記録は、各 root が実際に plan した commit の木が、固定した commit の木と同じときに限り、その root を満たしたとする。そのため、打つ前に6つのデプロイブランチ（`admin`・`security`・`log-archive`・`develop`・`staging`・`production`）の先頭を同じ木に揃える。
 
-リリース線の同じ commit を、6つの env すべてへ昇格し、昇格の Pull Request がすべて merge されてから打つ。`make tag-*` は起動の前に、6つのデプロイブランチの先頭の木を固定した commit の木と照らし、違うブランチを名指して止まる。
+リリース線の同じ commit を、6つの env すべてへ昇格し、昇格の Pull Request がすべて merge されてから打つ。昇格する commit は、その commit の線の検証（`line-gate`）が成功してから固定する。成功の前に同じ線へ次の commit が入ると、前の commit の線の検証の run は取り消され、その commit を head とする昇格の Pull Request は required を満たせなくなる（ADR-0603 決定37）。`make tag-*` は起動の前に、6つのデプロイブランチの先頭の木を固定した commit の木と照らし、違うブランチを名指して止まる。
 
 ## 3. タグを打つ
 

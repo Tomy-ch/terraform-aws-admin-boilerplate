@@ -16,7 +16,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-const sourceBranches = `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "production", "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
+const sourceBranches = `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "production", "env": "prd", "from": ["release/"], "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
 
 func gitT(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -63,6 +63,18 @@ func newSourceRepo(t *testing.T) sourceRepo {
 	return r
 }
 
+// passLine は、線の検証の成功を問われたら成功を返す [lineVerifier]。
+func passLine(string, string) error { return nil }
+
+// recordingLine は、問われた線と commit を記録し、err を返す [lineVerifier]。
+func recordingLine(err error) (lineVerifier, *[]string) {
+	var asked []string
+	return func(line, sha string) error {
+		asked = append(asked, line+" "+sha)
+		return err
+	}, &asked
+}
+
 func Test_checkSource(t *testing.T) {
 	t.Parallel()
 
@@ -71,26 +83,43 @@ func Test_checkSource(t *testing.T) {
 		return sourceRequest{base: base, baseSHA: baseSHA, headSHA: headSHA, def: def}
 	}
 
-	t.Run("デフォルトブランチから到達でき、merge の木が head の木と一致すれば通る", func(t *testing.T) {
+	t.Run("デフォルトブランチから到達でき、merge の木が head の木と一致し、線の検証が成功していれば通る", func(t *testing.T) {
 		t.Parallel()
+		verify, asked := recordingLine(nil)
 		var out bytes.Buffer
-		require.NoError(t, checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), realGit, &out))
+		require.NoError(t, checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), realGit, verify, &out))
 		assert.Contains(t, out.String(), "release/v1 から到達でき")
+		assert.Contains(t, out.String(), "線の検証が成功しています")
+		assert.Equal(t, []string{"release/v1 " + r.head}, *asked, "デフォルトブランチ（線）と head を問う")
+	})
+	t.Run("線の検証の成功が無ければ、ほかの条件を満たしても拒む", func(t *testing.T) {
+		t.Parallel()
+		verify, _ := recordingLine(xerrors.Wrap(errLineVerify, "run が無い"))
+		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), realGit, verify, &bytes.Buffer{})
+		require.ErrorIs(t, err, errLineVerify)
+	})
+	t.Run("到達できない head は、線の検証を問う前に拒む", func(t *testing.T) {
+		t.Parallel()
+		verify, asked := recordingLine(nil)
+		err := checkSource(r.dir, req("admin", r.base, r.evil, "release/v1"), realGit, verify, &bytes.Buffer{})
+		require.ErrorIs(t, err, errSource)
+		assert.Empty(t, *asked)
 	})
 	t.Run("デプロイブランチでない base は対象外として通り、git を呼ばない", func(t *testing.T) {
 		t.Parallel()
 		git, called := recordingGit()
 		var out bytes.Buffer
-		require.NoError(t, checkSource(r.dir, req("release/v1", "", "", ""), git, &out))
+		require.NoError(t, checkSource(r.dir, req("release/v1", "", "", ""), git, passLine, &out))
 		assert.Contains(t, out.String(), "対象外")
 		assert.False(t, *called)
 	})
-	t.Run("env を持たないデプロイブランチも対象外である", func(t *testing.T) {
+	t.Run("env を持たないデプロイブランチが宣言にあれば、対象外とせず git を呼ばずに失敗する", func(t *testing.T) {
 		t.Parallel()
+		root := t.TempDir()
+		writeFile(t, root, branchesFile, strings.Replace(sourceBranches, `"env": "prd", "from": ["release/"], `, "", 1))
 		git, called := recordingGit()
-		var out bytes.Buffer
-		require.NoError(t, checkSource(r.dir, req("production", "", "", ""), git, &out))
-		assert.Contains(t, out.String(), "対象外")
+		err := checkSource(root, req("production", "", "", ""), git, passLine, &bytes.Buffer{})
+		require.ErrorIs(t, err, errDeclaration)
 		assert.False(t, *called)
 	})
 
@@ -98,12 +127,12 @@ func Test_checkSource(t *testing.T) {
 	// 持つ base）は落ち、宛先 B は通る。宛先ごとの名前で報告するので、B の成功は A の判定を覆わない。
 	t.Run("同じ head でも、base が線に無い変更を持つ宛先は落ち、そうでない宛先は通る", func(t *testing.T) {
 		t.Parallel()
-		err := checkSource(r.dir, req("admin", r.ahead, r.head, "release/v1"), realGit, &bytes.Buffer{})
+		err := checkSource(r.dir, req("admin", r.ahead, r.head, "release/v1"), realGit, passLine, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSource)
 		assert.Contains(t, err.Error(), "一致しません")
 		var out bytes.Buffer
-		require.NoError(t, checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), realGit, &out))
-		assert.Contains(t, out.String(), "admin へ merge した木が一致します")
+		require.NoError(t, checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), realGit, passLine, &out))
+		assert.Contains(t, out.String(), "admin へ merge した木が一致し、")
 	})
 
 	rejected := map[string]struct {
@@ -120,7 +149,7 @@ func Test_checkSource(t *testing.T) {
 	for name, tc := range rejected {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			err := checkSource(r.dir, tc.req, realGit, &bytes.Buffer{})
+			err := checkSource(r.dir, tc.req, realGit, passLine, &bytes.Buffer{})
 			require.ErrorIs(t, err, errSource)
 			assert.Contains(t, err.Error(), tc.want)
 		})
@@ -138,20 +167,20 @@ func Test_checkSource(t *testing.T) {
 		t.Run("使い方の誤りにする（"+name+"）", func(t *testing.T) {
 			t.Parallel()
 			git, called := recordingGit()
-			require.ErrorIs(t, checkSource(r.dir, rq, git, &bytes.Buffer{}), errUsage)
+			require.ErrorIs(t, checkSource(r.dir, rq, git, passLine, &bytes.Buffer{}), errUsage)
 			assert.False(t, *called)
 		})
 	}
 	t.Run("デフォルトブランチの ref が無ければ、到達できないと読まずに失敗する", func(t *testing.T) {
 		t.Parallel()
-		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v9"), realGit, &bytes.Buffer{})
+		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v9"), realGit, passLine, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSourceGit)
 	})
 	t.Run("木の SHA を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		git := realGit
 		git.tree = func(string, string) (string, error) { return "not-a-tree\n", nil }
-		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, &bytes.Buffer{})
+		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, passLine, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSourceGit)
 	})
 	t.Run("merge-tree が 1 以外で失敗すれば衝突と読まずに失敗する", func(t *testing.T) {
@@ -160,14 +189,14 @@ func Test_checkSource(t *testing.T) {
 		git.mergeTree = func(string, string, string) (string, error) {
 			return "", xerrors.Wrap(fakeExitErr{code: 128}, "merge-tree")
 		}
-		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, &bytes.Buffer{})
+		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, passLine, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSourceGit)
 	})
 	t.Run("head の木を読めなければ、拒否と読まずに失敗する", func(t *testing.T) {
 		t.Parallel()
 		git := realGit
 		git.tree = func(string, string) (string, error) { return "", xerrors.Wrap(fakeExitErr{code: 128}, "rev-parse") }
-		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, &bytes.Buffer{})
+		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, passLine, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSourceGit)
 		require.NotErrorIs(t, err, errSource)
 	})
@@ -177,7 +206,7 @@ func Test_checkSource(t *testing.T) {
 			t.Parallel()
 			git := realGit
 			git.mergeTree = func(string, string, string) (string, error) { return merged, nil }
-			err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, &bytes.Buffer{})
+			err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, passLine, &bytes.Buffer{})
 			require.ErrorIs(t, err, errSourceGit)
 		})
 	}
@@ -185,13 +214,13 @@ func Test_checkSource(t *testing.T) {
 		t.Parallel()
 		git := realGit
 		git.isAncestor = func(string, string, string) error { return errors.New("git が見つかりません") }
-		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, &bytes.Buffer{})
+		err := checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), git, passLine, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSourceGit)
 		require.NotErrorIs(t, err, errSource)
 	})
 	t.Run("宣言を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, checkSource(t.TempDir(), req("admin", r.base, r.head, "release/v1"), realGit, &bytes.Buffer{}), os.ErrNotExist)
+		require.ErrorIs(t, checkSource(t.TempDir(), req("admin", r.base, r.head, "release/v1"), realGit, passLine, &bytes.Buffer{}), os.ErrNotExist)
 	})
 }
 
@@ -282,9 +311,9 @@ func Test_deployBranch(t *testing.T) {
 		require.NoError(t, deployBranch(root, "admin", &out))
 		assert.Equal(t, "admin\n", out.String())
 	})
-	t.Run("env を持たないデプロイブランチは返さない", func(t *testing.T) {
+	t.Run("宣言に無い env なら失敗する", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, deployBranch(root, "prd", &bytes.Buffer{}), errNoDeployEnv)
+		require.ErrorIs(t, deployBranch(root, "stg", &bytes.Buffer{}), errNoDeployEnv)
 	})
 	t.Run("宣言を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()

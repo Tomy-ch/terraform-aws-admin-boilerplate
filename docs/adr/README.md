@@ -36,6 +36,7 @@
 | [0207](0207-default-value-policy.md) | 設定値は公式ベストプラクティスを根拠に決定し、利用者へ公開しない | Accepted |
 | [0208](0208-us-east-1-resources-by-region-argument.md) | us-east-1 にしか置けない資源は、resource の region 引数で置く | Accepted |
 | [0209](0209-default-regions-for-regional-controls.md) | リージョンごとの安全側の設定は既定で有効な全リージョンに置き、費用の掛かる検知と記録は使うリージョンに限り、その外への要求を拒む | Accepted |
+| [0210](0210-project-token-names-role-not-cloud.md) | project の token は役割を名指し、クラウドの種類の名前を含めない | Accepted |
 
 ### 03 セキュリティ
 
@@ -78,6 +79,7 @@
 | --- | --- | --- |
 | [0701](0701-documentation-ownership-and-language.md) | 文書の所有と言語を定める | Accepted |
 | [0702](0702-repository-operations-substrate.md) | リポジトリ運用機構を独立した区分とし、Goで実装する | Accepted |
+| [0703](0703-closed-loop-feedback.md) | エージェントの作業の観測を、そのリポジトリの issue tracker で閉じる循環にする | Accepted |
 
 ## 読む順序
 
@@ -91,7 +93,7 @@ ADR-0101 がリポジトリ全体の評価軸と原則を定義し、他のADR�
 6. ADR-0401 → ADR-0501 → ADR-0402 → ADR-0302（検証のレイヤー、それを担う道具、検査そのものの検証、履歴に対する検査）
 7. ADR-0601 → ADR-0602 → ADR-0603 → ADR-0604 → ADR-0605 → ADR-0606（変更が実環境へ届く経路、それを成立させるbootstrap、mergeを守るゲート、stateとrootの分け方、アカウントをまたぐ識別子の配り方、Terraform の外の書き込みの経路）
 8. ADR-0502（実行エンジンの選定）
-9. ADR-0702 → ADR-0503 → ADR-0504 → ADR-0505（Terraformの外側にある運用の機構、道具の宣言・実行環境、資格情報を扱う道具の実行環境、そしてそれらを実行するCIランナーの固定）
+9. ADR-0702 → ADR-0503 → ADR-0504 → ADR-0505 → ADR-0703（Terraformの外側にある運用の機構、道具の宣言・実行環境、資格情報を扱う道具の実行環境、それらを実行するCIランナーの固定、そしてエージェントの作業の観測の循環）
 10. ADR-0001 → ADR-0701（ADRと文書自体の運用）
 
 ## 依存関係

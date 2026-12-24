@@ -134,6 +134,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - env:
+          GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -190,8 +191,8 @@ func planJudgeTree() map[string]string {
 	tree["wf/pr-gate.yaml"] = strings.Replace(tree["wf/pr-gate.yaml"], `  gate:
     needs: [changes, call-a, call-b]
 `, `  call-terraform-plan-admin:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-admin')) }}
+    needs: [changes, detect-infra-code]
+    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-admin')) }}
     uses: ./.github/workflows/terraform-plan-admin.yaml
   gate:
     needs: [changes, call-a, call-b, call-terraform-plan-admin]
@@ -234,6 +235,90 @@ func runArgs(root string) []string {
 
 func Test_run(t *testing.T) {
 	t.Parallel()
+
+	t.Run("code scanning の既定ブランチの更新", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("線の検証が送れる形で呼ぶ、SARIF を送る workflow は通る", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.NoError(t, run(runArgs(writeFixture(t, scanTree(nil))), treeFiles, &out), out.String())
+		})
+
+		t.Run("起動が schedule と workflow_dispatch だけの SARIF を送る workflow は、線の検証から呼ばれなくても通る", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.NoError(t, run(runArgs(writeFixture(t, scanTree(map[string]string{"wf/w.yaml": "on:\n  schedule:\n    - cron: '0 0 * * 1'\n  workflow_dispatch:\njobs:\n  w:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n      - uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n"}))), treeFiles, &out), out.String())
+		})
+
+		for name, c := range map[string]struct {
+			files map[string]string
+			want  string
+		}{
+			"呼ぶ job から security-events: write を外す": {
+				map[string]string{"wf/line-verify.yaml": strings.Replace(scanTree(nil)["wf/line-verify.yaml"], "      security-events: write\n", "", 1)},
+				"/wf/line-verify.yaml\n    :7  " + scanPrefix + "a.yaml を呼ぶ job `call-a` の permissions に `security-events: write` を置いてください",
+			},
+			"line-verify.yaml の push から線を外す": {
+				map[string]string{"wf/line-verify.yaml": strings.Replace(scanTree(nil)["wf/line-verify.yaml"], "      - 'hotfix/**'\n", "", 1)},
+				"/wf/a.yaml\n    :1  " + scanPrefix + "a.yaml は SARIF を送る step を持ち、line-verify.yaml から呼ばれますが",
+			},
+			"送る job から security-events: write を外す": {
+				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "security-events: write", "contents: read", 1)},
+				"/wf/a.yaml\n    :4  " + scanPrefix + "SARIF を送る step を持つ job `a` の実効の permissions",
+			},
+			"送る step の if: を許した形の外にする": {
+				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "if: always()", "if: ${{ false }}", 1)},
+				"/wf/a.yaml\n    :9  " + scanPrefix + "job `a` の SARIF を送る step の if: が、許した形",
+			},
+			"線の検証から呼ばれない workflow が送る composite action を使う": {
+				map[string]string{
+					"actions/up/action.yaml": "runs:\n  using: composite\n  steps:\n    - uses: github/codeql-action/upload-sarif@v4\n",
+					"wf/b.yaml":              "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n    steps:\n      - uses: ./.github/actions/up\n",
+				},
+				"/wf/b.yaml\n    :1  " + scanPrefix + "b.yaml は SARIF を送る step を持ちますが",
+			},
+			"線の検証が呼ぶ workflow の送る composite action の中の送る step を if: false にする": {
+				map[string]string{
+					"actions/up/action.yaml": "runs:\n  using: composite\n  steps:\n    - if: ${{ false }}\n      uses: github/codeql-action/upload-sarif@v4\n",
+					"wf/a.yaml":              strings.Replace(scanTree(nil)["wf/a.yaml"], "uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567", "uses: ./.github/actions/up", 1),
+				},
+				"/actions/up/action.yaml\n    :4  " + scanPrefix + "composite action `.github/actions/up` の、SARIF の送信へ至る step の if: が、許した形",
+			},
+			"送る step の hashFiles を with.sarif_file と違うパスにする": {
+				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "if: always()\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n", "if: always() && hashFiles('x.sarif') != ''\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n        with:\n          sarif_file: y.sarif\n", 1)},
+				"/wf/a.yaml\n    :9  " + scanPrefix + "job `a` の SARIF を送る step の if: の hashFiles('x.sarif') が、送るファイル（with.sarif_file: y.sarif）と違います",
+			},
+			"schedule と workflow_dispatch に repository_dispatch を足した SARIF を送る workflow が、線の検証から呼ばれない": {
+				map[string]string{"wf/w.yaml": strings.Replace("on:\n  schedule:\n    - cron: '0 0 * * 1'\n  workflow_dispatch:\njobs:\n  w:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n      - uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n", "  workflow_dispatch:\n", "  workflow_dispatch:\n  repository_dispatch:\n", 1)},
+				"/wf/w.yaml\n    :1  " + scanPrefix + "w.yaml は SARIF を送る step を持ちますが",
+			},
+			"起動が空のマッピングの SARIF を送る workflow が、線の検証から呼ばれない": {
+				map[string]string{"wf/w.yaml": "on: {}\njobs:\n  w:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n      - uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n"},
+				"/wf/w.yaml\n    :1  " + scanPrefix + "w.yaml は SARIF を送る step を持ちますが",
+			},
+			"線の検証が呼ぶ workflow が、送る reusable workflow を入れ子で呼ぶ": {
+				map[string]string{
+					"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    uses: ./.github/workflows/c.yaml\n",
+					"wf/c.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "  workflow_call:\n", "  push:\n  workflow_call:\n", 1),
+				},
+				"/wf/a.yaml\n    :4  " + scanPrefix + "line-verify.yaml から呼ばれる a.yaml の job `a` が、SARIF を送る reusable workflow を入れ子で呼びます",
+			},
+		} {
+			t.Run(name+"と、ファイルと行を名指して落ちる", func(t *testing.T) {
+				t.Parallel()
+				var out bytes.Buffer
+				require.ErrorIs(t, run(runArgs(writeFixture(t, scanTree(c.files))), treeFiles, &out), errViolations)
+				assert.Contains(t, out.String(), c.want)
+			})
+		}
+
+		t.Run("composite action の定義が読めなければ、判定せずに errActions で落ちる", func(t *testing.T) {
+			t.Parallel()
+			root := writeFixture(t, scanTree(map[string]string{"actions/up/action.yaml": "runs: [\n"}))
+			require.ErrorIs(t, run(runArgs(root), treeFiles, &bytes.Buffer{}), errActions)
+		})
+	})
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()

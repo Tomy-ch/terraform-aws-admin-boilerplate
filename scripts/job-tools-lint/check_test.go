@@ -123,7 +123,7 @@ func Test_checker_checkMake(t *testing.T) {
 	dir := writeMakefile(t, `fmt:
 	@sh -c 'exec ./tmp/bin/tool "$$@"' tool fmt
 built:
-	@sh -c 'go -C scripts build -o "$$PWD/tmp/bin/tflint" ./tflint'
+	@sh -c 'd=$$(mktemp -d "$$PWD/tmp/bin/.build.XXXXXX"); (go -C scripts build -o "$$d/tflint" ./tflint); mv -f "$$d/tflint" "$$PWD/tmp/bin/tflint"'
 	@PATH="$(CURDIR)/tmp/bin:$$PATH" sh -c 'exec ./tmp/bin/tool "$$@"' tool lint
 unbuilt:
 	@sh -c 'exec ./tmp/bin/tool "$$@"' tool lint
@@ -135,6 +135,7 @@ ruleset:
 	a := newAnalyzer(testExpander(t, dir))
 	d := &decl{Commands: map[string]commandDecl{
 		"sh": {From: fromRunner}, "go": {From: fromGo}, "terraform": {From: "mise:aqua:hashicorp/terraform"},
+		"mktemp": {From: fromRunner}, "mv": {From: fromRunner},
 		"tflint": {From: fromBuilt}, "shellcheck": {From: "mise:shellcheck"}, "mise": {From: "mise:mise"}, "rulelint": {From: fromRunner},
 	}}
 	check := func(goal string, supplied ...string) []string {

@@ -1,11 +1,17 @@
 variable "project" {
-  description = "AWS 資源の名前の先頭に置くプロジェクトの token。保管の Bucket 名は `<project>-<env>-audit-<account_id>-<region>-an`、Config の受けの Bucket 名は `<project>-<env>-audit-cfg-<account_id>-<region>-an` になる。Bucket 名は63文字までなので、log-archive の ap-northeast-1 では、受けの Bucket を作るとき project は10字まで、作らないとき14字まで。"
+  description = "AWS 資源の名前の先頭に置くプロジェクトの token。保管の Bucket 名は `<project>-<env>-audit-<account_id>-<region>-an`、Config の受けの Bucket 名は `<project>-<env>-audit-cfg-<account_id>-<region>-an`、GuardDuty の受けの Bucket 名は `<project>-<env>-audit-gd-<account_id>-<region>-an` になる。Bucket 名は63文字までなので、log-archive の ap-northeast-1 では、project は Config の受けの Bucket を作るとき10字まで、GuardDuty の受けの Bucket だけを作るとき11字まで、どちらも作らないとき14字まで。"
   type        = string
 
   # ハイフンを許すと `<project>-<env>` の境目を名前から読めなくなる。
   validation {
     condition     = can(regex("^[a-z0-9]+$", var.project))
     error_message = "project は英小文字と数字だけにしてください。"
+  }
+
+  # repository-wide/ADR-0210 決定5。
+  validation {
+    condition     = alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])
+    error_message = "project にクラウドの種類の名前（aws・gcp・azure など。一覧は modules/project-token の cloud_words）を含めないでください。"
   }
 }
 
@@ -110,7 +116,7 @@ variable "access_log_retention_days" {
 }
 
 variable "notify_topic_arn" {
-  description = "配信の途絶の alarm を通知する SNS の Topic の ARN。同じアカウントとリージョンの Topic（ops-notification）にする。"
+  description = "配信の途絶の alarm と、受けの Bucket の複製の alarm（失敗と遅延）を通知する SNS の Topic の ARN。同じアカウントとリージョンの Topic（ops-notification）にする。"
   type        = string
   nullable    = false
 

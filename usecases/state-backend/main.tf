@@ -106,3 +106,8 @@ module "service_backend" {
   state_noncurrent_version_retention_days = var.state_noncurrent_version_retention_days
   plan_output_retention_days              = var.plan_output_retention_days
 }
+
+# repository-wide/ADR-0210 決定2。
+module "project_token" {
+  source = "../../modules/project-token"
+}

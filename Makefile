@@ -20,6 +20,7 @@ include .makefiles/github/pin.mk
 include .makefiles/github/egress.mk
 include .makefiles/github/workflows.mk
 include .makefiles/github/operation/sample-remove.mk # sample:line
+include .makefiles/github/sonarcloud.mk # sample:line
 # Go言語関連
 include .makefiles/go/fmt.mk
 include .makefiles/go/golangci-lint.mk
@@ -28,10 +29,14 @@ include .makefiles/go/test.mk
 include .makefiles/markdown/lint.mk
 include .makefiles/markdown/makefiles-readme.mk
 include .makefiles/agents/codex.mk
+include .makefiles/agents/closed-loop.mk
+include .makefiles/agents/quiet.mk
 
 # リポジトリの衛生
 include .makefiles/hygiene/editorconfig.mk
 include .makefiles/hygiene/typos.mk
+include .makefiles/hygiene/load-band.mk
+include .makefiles/hygiene/host-entry.mk
 
 # セキュリティ関連
 include .makefiles/security/trivy.mk
@@ -70,6 +75,7 @@ include .makefiles/setup/account-baseline.mk
 include .makefiles/setup/finops.mk
 include .makefiles/setup/security-tooling.mk
 include .makefiles/setup/service-handoff.mk
+override AI_QUIET_EXCLUDE += setup-%
 include .makefiles/setup/state-backend.mk
 # Docker関連
 include .makefiles/docker/lint.mk
@@ -80,7 +86,9 @@ include .makefiles/python/tools.mk
 # GitHub関連
 include .makefiles/github/operation/setup-repository.mk
 
-# 一覧を読むだけの入口を docker に依らせないため、ホストで起動する。
+override AI_QUIET_EXCLUDE += help
+
 .PHONY: help
+# host(makefiles-readme): terminal — 一覧の表示だけを扱う。既定の goal なので docker に依らせない
 help:
 	@$(call RUN_SCRIPT_HOST,makefiles-readme,help)

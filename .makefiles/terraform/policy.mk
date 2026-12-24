@@ -67,10 +67,11 @@ OPS_CONTROL = ops/control.json
 ops-migrate-check:
 	@$(call RUN_SCRIPT,ops-migrate,check -control $(OPS_CONTROL))
 
-# reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる（-j2 で Rego のテストと
-# 並べると、ホストとツールランナーが同じ tmp/bin の道具を建て合う）。CI は Rego のテストを別の job で走らせ、tf-policy-eval
-# を呼ぶ。
+# reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる。CI は Rego の
+# テストを別の job で走らせ、tf-policy-eval を呼ぶ。
 # コマンドラインから空にされて、plan の後半が飛ばないよう override で置く。
+# host(provider-schema): terraform — tf-policy が起動する道具をビルドする。ホストの terraform で schema を引く
+# host(tf-policy): terraform — ホストの terraform で plan を読む
 override define TF_POLICY_EVAL
 	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,identity-wildcard-allows,check)
 	@$(call BUILD_SCRIPT_HOST,provider-schema)
@@ -91,3 +92,5 @@ tf-policy-plan: tf-policy-rego tf-init
 .PHONY: tf-policy-eval ## reference と env の root の plan に Policy を適用する（Rego のテストを除く。CI 用）
 tf-policy-eval: tf-init
 	$(TF_POLICY_EVAL)
+
+override AI_QUIET_EXCLUDE += identity-wildcard-allows-propose

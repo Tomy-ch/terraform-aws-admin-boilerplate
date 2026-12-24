@@ -432,10 +432,19 @@ jobs:
       - name: Run makefiles readme check
         run: make makefiles-readme-check RUNNER_MODE=host
 
+      # ホストで起動する入口の区分の印と、道具がその区分の前提を使うコードを持つか。
+      # 何を見るかは scripts/README.md の host-entry-lint 行が持つ。
+      - name: Run host entry lint
+        run: make host-entry-lint RUNNER_MODE=host
+
       # Codex に走らせない make target の rules が、make target の宣言から生成したものと一致するか。
       # 何を見るかは scripts/README.md の codex-rules 行が持つ。
       - name: Run codex rules check
         run: make codex-rules-check RUNNER_MODE=host
+
+      # 何を見るかは scripts/README.md の doc-router-lint 行が持つ。
+      - name: Run doc router lint
+        run: make doc-router-lint RUNNER_MODE=host
 
   # 何を見るかと、なぜ要るかは scripts/README.md の ref-record-lint 行が持つ。
   ref-record-lint:

@@ -1,24 +1,6 @@
 name: Go Vulnerability Scan
 
 on:
-  push:
-    branches: # branch-set: ruleset
-      - 'admin'
-      - 'security'
-      - 'log-archive'
-      - 'production'
-      - 'staging'
-      - 'develop'
-      - 'release/**'
-      - 'hotfix/**'
-    paths:
-      - '.github/workflows/govulncheck.yaml'
-      - '.makefiles/security/govulncheck.mk'
-      - 'mise.toml'
-      - 'mise.lock'
-      - 'scripts/**/*.go'
-      - 'scripts/go.mod'
-      - 'scripts/go.sum'
   workflow_dispatch:
   workflow_call:
     outputs:

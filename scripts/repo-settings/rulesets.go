@@ -131,14 +131,10 @@ func renderAuthored(spec rulesetSpec, src []byte, includes []string) (rulesetDec
 	return rulesetDecl{spec: spec, current: src, rendered: rendered}, nil
 }
 
-// linesIncludes は、線の ruleset の include を返します。env を持たないデプロイブランチを宣言の順に並べ、各線を続けます
-// （ADR-0603 決定36）。順は rulesetIncludes と揃える。
+// linesIncludes は、線の ruleset の include を返します。対象は各線だけで、デプロイブランチは含めない（ADR-0603 決定35・36）。
+// 順は rulesetIncludes と揃える。
 func linesIncludes(b branches) []string {
-	names := deployNamesByEnv(b, false)
-	out := make([]string, 0, len(names)+len(b.Lines.Prefixes()))
-	for _, name := range names {
-		out = append(out, "refs/heads/"+name)
-	}
+	out := make([]string, 0, len(b.Lines.Prefixes()))
 	for _, prefix := range b.Lines.Prefixes() {
 		out = append(out, "refs/heads/"+prefix+"**/*")
 	}

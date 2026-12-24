@@ -1,11 +1,13 @@
 {
   "common_checks": [
     "terraform-gates",
+    "infra-code-gate",
     "checkov",
     "kics",
     "semgrep",
     "trivy-config",
     "sample-remove-check",
+    "sample-remove-tree",
     "md-lint",
     "hygiene",
     "secret-scan",

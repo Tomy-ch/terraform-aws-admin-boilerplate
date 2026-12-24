@@ -238,19 +238,19 @@ Only proceed with `Write` after the user confirms.
 After writing, run:
 
 ```sh
-make md-fix
-make md-lint
+make ai-md-fix
+make ai-md-lint
 ```
 
 `make md-fix` runs `markdownlint-cli2 --fix` on the entire repository to auto-fix common issues (blank-line placement around headings / lists / code blocks, trailing whitespace, file-final newline, etc.). `make md-lint` then verifies that the result is clean against `.markdownlint-cli2.yaml`.
 
-If `make md-lint` reports remaining errors:
+If `make ai-md-lint` reports remaining errors:
 
 1. Read the lint output.
 2. Fix the violations manually (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs).
-3. Re-run `make md-fix` then `make md-lint` until clean.
+3. Re-run `make ai-md-fix` then `make ai-md-lint` until clean.
 
-Do NOT report the skill as complete until `make md-lint` exits cleanly.
+Do NOT report the skill as complete until `make ai-md-lint` exits cleanly.
 
 `make md-fix` operates on the entire repository, so it may modify Markdown files unrelated to this release note. List any such files when reporting completion so the user can review the broader change set.
 
@@ -275,7 +275,7 @@ Confirm the following before reporting completion:
 - [ ] 完了として閉じた issue を集め、除いたもの（定期の報告など）を節の冒頭に書いた
 - [ ] Preview confirmed by the user
 - [ ] `.github/release/<NEW_VERSION>.md` written
-- [ ] `make md-lint` exits cleanly
+- [ ] `make ai-md-lint` exits cleanly
 - [ ] User informed that no git operations were performed
 
 ## Notes

@@ -19,3 +19,8 @@ module "cost_anomaly" {
   notification_topic_arn = var.notification_topic_arn
   threshold_usd          = var.anomaly_threshold_usd
 }
+
+# repository-wide/ADR-0210 決定2。
+module "project_token" {
+  source = "../../modules/project-token"
+}

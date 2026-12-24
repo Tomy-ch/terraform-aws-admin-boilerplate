@@ -99,7 +99,7 @@ export PATH="$HOME/.local/share/mise/shims:$PATH"   # 非対話・スクリプ�
 起動できていない。ホストの道具で済む検査なら `RUNNER_MODE=host` を付ける。
 
 ```sh
-make go-test RUNNER_MODE=host
+make ai-go-test RUNNER_MODE=host
 ```
 
 **ホストでしか成立しない検査がある。** `base-branch` / `release` / `pin-images-*` は
@@ -159,8 +159,8 @@ ADR-0702 決定13 に反しているので、それ自体が finding である�
 `egress-check` が落ちるのは、`.github/egress.toml`（正本）を変えて反映していないとき。
 
 ```sh
-make egress-apply     # 各 job の bullfrog の with: へ反映
-make egress-check
+make ai-egress-apply     # 各 job の bullfrog の with: へ反映
+make ai-egress-check
 ```
 
 Terraform 側でも落ちる —— 宣言の root が使い始めた resource / data source の型に当たる `type` が無い、
@@ -221,7 +221,7 @@ drift より広い条件で落ちる。**いずれもリポジトリ側の状態
 `mise.toml` の `[tools]`（正本）と、それを書き写している箇所がずれている。
 
 ```sh
-make versions-apply
+make ai-versions-apply
 ```
 
 **写し先の一覧をここに置かない。** 対応表を持つのは `scripts/versions/main.go` の `rules()` で、
@@ -236,7 +236,7 @@ make versions-apply
 ```
 
 1つのファイルが複数の写しを持つので、**どの写しがずれたかは出力から分からない。**
-`make versions-apply` を走らせて `git diff` を読むのが早い。
+`make ai-versions-apply` を走らせて `git diff` を読むのが早い。
 
 形が壊れている場合（一致件数が合わない、宣言側の版が版の形をしていない）は、ラベルとパスが出る。
 
