@@ -153,21 +153,37 @@ func Test_generatedShape(t *testing.T) {
 		require.NoError(t, generatedShape(exceptionRegion, []string{"", "  "}))
 		require.NoError(t, generatedShape(exceptionRegion, strings.Split(generatedExceptions, "\n")))
 		require.NoError(t, generatedShape(s3ObjectRegion, strings.Split(generatedS3, "\n")))
-		require.NoError(t, generatedShape(s3ObjectRegion, strings.Split(strings.Replace(generatedS3, "`s3:PutObject` |", "`s3:PutObject`, `s3:GetObject` |", 1), "\n")))
+	})
+
+	t.Run("複数の Action と、{ } * : を含む複数の Resource を書いた生成の行は、両区間で通る", func(t *testing.T) {
+		t.Parallel()
+
+		c := combo{
+			Address:   `aws_iam_policy.boundary["plan"]`,
+			Sid:       "ReadMany",
+			Actions:   []string{"kms:DescribeKey", "kms:ListAliases"},
+			Resources: []string{"arn:{partition}:kms:{region}:{account_id}:key/*", "arn:aws:kms:us-east-1:{account_id}:alias/*"},
+		}
+		d := decl{ExceptionRows: map[string][]combo{"R1": {c}}, S3ObjectStatements: []combo{c}}
+
+		require.NoError(t, generatedShape(exceptionRegion, renderExceptions([]string{"R1"}, d)))
+		require.NoError(t, generatedShape(s3ObjectRegion, renderS3([]s3Pair{{address: c.Address, sid: c.Sid}}, d)))
 	})
 
 	for name, tc := range map[string]struct {
 		region string
 		body   string
 	}{
-		"S3 object の区間に例外の表":           {s3ObjectRegion, generatedExceptions},
-		"見出しだけで区切りが無い":                 {exceptionRegion, "| Row | Policy (address from github-oidc) | Sid | Action | Resource | Condition |"},
-		"見出しの字面だけが違う":                  {exceptionRegion, strings.Replace(generatedExceptions, "| Condition |", "| Condition column |", 1)},
-		"本文の行の条件が none でない":            {exceptionRegion, strings.Replace(generatedExceptions, "| none |", "| yes |", 1)},
-		"本文の行の ID が例外の ID の形でない":       {exceptionRegion, strings.Replace(generatedExceptions, "| R1 |", "| R1 候補 |", 1)},
-		"例外の本文の行の並びを旧い・でつなぐ":           {exceptionRegion, strings.Replace(generatedExceptions, "`kms:DescribeKey` |", "`kms:DescribeKey`・`kms:ListAliases` |", 1)},
-		"S3 object の本文の行の並びを旧い・でつなぐ":   {s3ObjectRegion, strings.Replace(generatedS3, "`s3:PutObject` |", "`s3:PutObject`・`s3:GetObject` |", 1)},
-		"本文の行の Resource がバッククォートの語でない": {exceptionRegion, strings.Replace(generatedExceptions, "`arn:aws:kms:us-east-1:{account_id}:key/*`", "arn:aws:kms:us-east-1:{account_id}:key/*", 1)},
+		"S3 object の区間に例外の表":                 {s3ObjectRegion, generatedExceptions},
+		"見出しだけで区切りが無い":                       {exceptionRegion, "| Row | Policy (address from github-oidc) | Sid | Action | Resource | Condition |"},
+		"見出しの字面だけが違う":                        {exceptionRegion, strings.Replace(generatedExceptions, "| Condition |", "| Condition column |", 1)},
+		"本文の行の条件が none でない":                  {exceptionRegion, strings.Replace(generatedExceptions, "| none |", "| yes |", 1)},
+		"本文の行の ID が例外の ID の形でない":             {exceptionRegion, strings.Replace(generatedExceptions, "| R1 |", "| R1 候補 |", 1)},
+		"例外の本文の行の並びを旧い・でつなぐ":                 {exceptionRegion, strings.Replace(generatedExceptions, "`kms:DescribeKey` |", "`kms:DescribeKey`・`kms:ListAliases` |", 1)},
+		"S3 object の本文の行の並びを旧い・でつなぐ":         {s3ObjectRegion, strings.Replace(generatedS3, "`s3:PutObject` |", "`s3:PutObject`・`s3:GetObject` |", 1)},
+		"本文の行の Resource がバッククォートの語でない":       {exceptionRegion, strings.Replace(generatedExceptions, "`arn:aws:kms:us-east-1:{account_id}:key/*`", "arn:aws:kms:us-east-1:{account_id}:key/*", 1)},
+		"例外の本文の行の Resource を旧い・でつなぐ":         {exceptionRegion, strings.Replace(generatedExceptions, "`arn:aws:kms:us-east-1:{account_id}:key/*` |", "`arn:aws:kms:us-east-1:{account_id}:key/*`・`arn:aws:kms:us-east-1:{account_id}:alias/*` |", 1)},
+		"S3 object の本文の行の Resource を旧い・でつなぐ": {s3ObjectRegion, strings.Replace(generatedS3, "`arn:{partition}:s3:::{env}-tfplan/pr/*` |", "`arn:{partition}:s3:::{env}-tfplan/pr/*`・`arn:{partition}:s3:::{env}-tfplan/branch/*` |", 1)},
 	} {
 		t.Run(name+"なら、区間の誤り", func(t *testing.T) {
 			t.Parallel()
