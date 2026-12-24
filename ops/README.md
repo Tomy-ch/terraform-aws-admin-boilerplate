@@ -1,7 +1,7 @@
 # ops
 
 Terraform の宣言の外の AWS の操作（[ADR-0606](../docs/adr/0606-out-of-band-aws-operations.md)）の宣言を置く場所です。
-機構そのもの（運用機構 `ops-migrate`）は [`scripts/ops-migrate`](../scripts/ops-migrate/) に在ります。
+機構そのもの（運用機構 `ops-migrate`）は [`scripts/aws/ops-migrate`](../scripts/ops-migrate/) に在ります。
 
 | path | 中身 |
 | --- | --- |

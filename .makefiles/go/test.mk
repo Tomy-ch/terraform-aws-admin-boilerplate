@@ -19,9 +19,9 @@ GO_FUZZ_MAX_TOTAL ?= 25m
 
 .PHONY: go-fuzz ## 運用機構の読み手の fuzz の対象を、それぞれ GO_FUZZ_TIME（既定 60s）ずつ走らせる（週次の go-fuzz-schedule.yaml）
 ##
-## 対象の列挙と起動は scripts/go-fuzz が持つ。対象が0件なら失敗で終える。
+## 対象の列挙と起動は scripts/lint/go-fuzz が持つ。対象が0件なら失敗で終える。
 go-fuzz:
-	@$(call RUN_SCRIPT,go-fuzz,run -fuzztime $(GO_FUZZ_TIME) -max-total $(GO_FUZZ_MAX_TOTAL))
+	@$(call RUN_SCRIPT,lint/go-fuzz,run -fuzztime $(GO_FUZZ_TIME) -max-total $(GO_FUZZ_MAX_TOTAL))
 
 .PHONY: go-test-cover ## カバレッジ付きでテストを実行
 go-test-cover:
@@ -29,17 +29,17 @@ go-test-cover:
 
 .PHONY: cover-gate ## 総カバレッジが下限以上かを検査
 ##
-## 判定は scripts/cover-gate（テストの当たる Go 側）が持つ。ここが渡すのは下限値だけである。
+## 判定は scripts/lint/cover-gate（テストの当たる Go 側）が持つ。ここが渡すのは下限値だけである。
 ## awk のパイプラインで書くと、数値でないパーセンテージが 0 へ強制され、壊れたプロファイルが
 ## 「カバレッジ不足」として報告される —— 道具の失敗が、検査対象の失敗に化ける。
 cover-gate:
-	@$(call RUN_SCRIPT,cover-gate,-profile coverage.out -threshold $(COVERAGE_THRESHOLD))
+	@$(call RUN_SCRIPT,lint/cover-gate,-profile coverage.out -threshold $(COVERAGE_THRESHOLD))
 
 .PHONY: test-mapping ## 関数・メソッドとテストが 1:1 で対応していることを検査
 ##
 ## 規約の正本は .claude/skills/scaffold-test。何を見るかは scripts/README.md の test-mapping 行。
 test-mapping:
-	@$(call RUN_SCRIPT,test-mapping,)
+	@$(call RUN_SCRIPT,lint/test-mapping,)
 
 .PHONY: go-tidy-check ## go.mod / go.sum が整っていることを検査
 go-tidy-check:
@@ -47,11 +47,11 @@ go-tidy-check:
 
 .PHONY: go-test-fails ## go test のログから失敗だけを抜き出す（LOG= でログ指定、LOG=- で標準入力）
 ##
-## どの行を落とすかは scripts/go-test-fails が持つ。標準入力を読むので、ホストで起動する（今までのレシピと同じ）。
+## どの行を落とすかは scripts/lint/go-test-fails が持つ。標準入力を読むので、ホストで起動する（今までのレシピと同じ）。
 LOG ?= /dev/stdin
 
 # host(go-test-fails): terminal — LOG=- で端末の標準入力を読む
 go-test-fails:
-	@$(call RUN_SCRIPT_HOST,go-test-fails,-log "$(LOG)" -strip "$(CURDIR)/")
+	@$(call RUN_SCRIPT_HOST,lint/go-test-fails,-log "$(LOG)" -strip "$(CURDIR)/")
 
 override AI_QUIET_EXCLUDE += go-test-fails

@@ -234,7 +234,7 @@ jobs:
         shell: bash
 
       # The issues of a pull request analysis are the ones its new code introduced. Every status is
-      # fetched and scripts/sonar-findings leaves out only FIXED, so an issue accepted in the SonarCloud
+      # fetched and scripts/repo/sonar-findings leaves out only FIXED, so an issue accepted in the SonarCloud
       # UI still counts. Every page is kept; a missing page is refused instead of read as no finding.
       - name: Fetch the pull request's issues
         if: steps.token.outputs.configured == 'true' && github.event_name == 'pull_request'

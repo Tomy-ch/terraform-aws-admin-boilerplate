@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/branchdecl"
+	"scripts/lib/xerrors"
 )
 
 var (

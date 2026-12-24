@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/cientry"
+	"scripts/lib/branchdecl"
+	"scripts/lib/checksdecl"
+	"scripts/lib/cientry"
 )
 
 var decl = Decl{ManagementEnv: "admin", Usecases: []string{"deployment-identity", "state-backend"}}

@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrTree は、木を取り出せないことを表します。

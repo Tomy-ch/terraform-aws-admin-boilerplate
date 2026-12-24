@@ -9,8 +9,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/cientry"
-	"terraform-aws-boilerplate/scripts/lib/workflow"
+	"scripts/lib/cientry"
+	"scripts/lib/workflow"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

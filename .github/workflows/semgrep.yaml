@@ -4,7 +4,7 @@ name: Semgrep
 # Rules are fetched at run time from a pinned semgrep-rules commit and never committed here
 # (.makefiles/security/semgrep.mk). Any finding fails; accepted exceptions are `nosemgrep`
 # comments. The tool runs from its upstream image with the target copied in, not bind-mounted
-# (ADR-0503 決定7; scripts/iac-scan).
+# (ADR-0503 決定7; scripts/terraform/iac-scan).
 
 on:
   workflow_dispatch:
@@ -189,7 +189,7 @@ jobs:
           sarif_file: tmp/semgrep/out/results.sarif
           category: semgrep
 
-      # The verdict is make's exit code, judged by scripts/iac-scan. The count only reports.
+      # The verdict is make's exit code, judged by scripts/terraform/iac-scan. The count only reports.
       - name: Fail if the gate failed
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         shell: bash

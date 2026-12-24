@@ -128,7 +128,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # go: 対象のディレクトリの選び方と起動は scripts/tf-gates が持つ。
+      # go: 対象のディレクトリの選び方と起動は scripts/terraform/tf-gates が持つ。
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
@@ -416,7 +416,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # go: 対象のディレクトリの選び方・起動・validate の判定は scripts/tf-gates が持つ。
+      # go: 対象のディレクトリの選び方・起動・validate の判定は scripts/terraform/tf-gates が持つ。
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
@@ -718,7 +718,7 @@ jobs:
           tools: aqua:hashicorp/terraform aqua:open-policy-agent/conftest aqua:open-policy-agent/opa go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # go: Policy Test の段（scripts/tf-policy・provider-schema・tf-local）を scripts/ からビルドする。opa は Rego のテストを
+      # go: Policy Test の段（scripts/terraform/tf-policy・provider-schema・tf-local）を scripts/ からビルドする。opa は Rego のテストを
       # 走らせる。opa・conftest と terraform: tf-policy plan が本走査の前に走らせる canary は、ホストの PATH のものを起動する。
       # この step に secret を渡さない: plan は資格情報なしに mock_provider で走る。
       # 速い runner と遅い runner で所要が2群に分かれる。比べる材料に、CPU の数と型を出す。

@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/driftrecord"
-	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
-	"terraform-aws-boilerplate/scripts/lib/unitresult"
+	"scripts/lib/driftrecord"
+	"scripts/lib/releasecheckdecl"
+	"scripts/lib/unitresult"
 )
 
 var (

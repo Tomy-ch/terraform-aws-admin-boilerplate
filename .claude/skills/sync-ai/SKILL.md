@@ -89,7 +89,7 @@ Codex への契約は、**何も訊けない**受け取り手に渡る。受け�
 make sync-ai-handoff CONTRACT=tmp/skills/sync-ai/<名前>-contract.md TARGETS=".codex/skills/<name> .codex/agents/<name>.toml"
 ```
 
-起動の形（sandbox、書いてよいパス、前置き、lease）は `scripts/sync-ai/` が1箇所で持つ。フラグを
+起動の形（sandbox、書いてよいパス、前置き、lease）は `scripts/agent/sync-ai/` が1箇所で持つ。フラグを
 変える前にそこを読む。**再帰を止めるのは前置きではなく lease である** —— 受け取り手がもう一度
 受け渡そうとしても、lease が掛かっているので断られる。
 
@@ -112,7 +112,7 @@ make sync-ai-handoff CONTRACT=tmp/skills/sync-ai/<名前>-contract.md TARGETS=".
 受け取り手の要約は主張であって証拠ではない。対象のディレクトリの `git status` と `git diff` を読んで
 判断する。**成功と言いながら何も書いていない受け渡し**を最初に疑う。
 
-exit 6 のとき、`scripts/sync-ai/` は対象の外の変更を戻さない。変更は作業ツリーに残っている。作業ツリー全体の
+exit 6 のとき、`scripts/agent/sync-ai/` は対象の外の変更を戻さない。変更は作業ツリーに残っている。作業ツリー全体の
 `git status` と `git diff` で出力が名指すファイルを確かめ、人が戻す。戻すまで、その作業ツリーで次の受け渡しも
 commit もしない。
 
@@ -127,5 +127,5 @@ commit もしない。
 ## 変更してよい範囲
 
 このスキル自身が書くのは `tmp/skills/sync-ai/` だけである。受け取る側のディレクトリを書くのは受け取り手
-（`/manage-skill` か、`scripts/sync-ai/` が起動した Codex）である。`AGENTS.md`・Accepted ADR の本文・
+（`/manage-skill` か、`scripts/agent/sync-ai/` が起動した Codex）である。`AGENTS.md`・Accepted ADR の本文・
 `LICENSE` は、どの段でも保護されたままである。

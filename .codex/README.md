@@ -31,7 +31,7 @@ subagent の型、モデルの指定）は Codex の仕組みへ読み替える�
 本文の対応は検査しない。意味の移植は恒久的な差を持つからである。`make skill-lint` が見るのは、両側に
 同じ名前のスキルと役が在ること、Codex のスキルが `SKILL.md` と `agents/openai.yaml` を持つこと、
 名指しした `make` のターゲット・パス・スキル・節が実在すること、Codex の宣言（`SKILL.md` の frontmatter、`agents/openai.yaml`、役の TOML）が必須の中身を持つことである。片側だけに置くものは、
-`scripts/skill-lint/` の例外の宣言に理由を添えて載せる。
+`scripts/lint/skill-lint/` の例外の宣言に理由を添えて載せる。
 
 ## 読み取り専用の段としての Codex
 

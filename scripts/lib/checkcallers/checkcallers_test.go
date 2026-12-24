@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"scripts/lib/checksdecl"
 )
 
 var yes = true

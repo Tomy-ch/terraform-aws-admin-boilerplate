@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrCoverage は、検査の paths が、その検査が読む入力を覆うかを確かめられないことを表す。

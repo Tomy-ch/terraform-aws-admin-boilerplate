@@ -92,7 +92,7 @@ make ai-versions-check
 ```
 
 `scripts/go.mod` の `go` ディレクティブと `docker/tools/Dockerfile` の `FROM golang:` 2件が揃う。
-**手で直さない** —— 対応表は `scripts/versions/main.go` の `rules` が持つ。
+**手で直さない** —— 対応表は `scripts/toolchain/versions/main.go` の `rules` が持つ。
 
 `mise.lock` も go の版を持つ。`make mise-lock` が書き、`versions-check` の lock-check が照らす。手で直さない。
 

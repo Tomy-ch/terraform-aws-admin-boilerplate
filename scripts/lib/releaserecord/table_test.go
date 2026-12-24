@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"terraform-aws-boilerplate/scripts/lib/driftrecord"
+	"scripts/lib/driftrecord"
 )
 
 func TestRecord_Table(t *testing.T) {

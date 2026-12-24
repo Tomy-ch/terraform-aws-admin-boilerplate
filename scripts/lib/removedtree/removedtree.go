@@ -9,8 +9,8 @@ package removedtree
 import (
 	"slices"
 
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/checksdecl"
+	"scripts/lib/xerrors"
 )
 
 const (

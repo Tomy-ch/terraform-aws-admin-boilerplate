@@ -12,8 +12,8 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 
-	"terraform-aws-boilerplate/scripts/lib/cientry"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/cientry"
+	"scripts/lib/xerrors"
 )
 
 var (

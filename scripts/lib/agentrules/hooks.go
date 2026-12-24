@@ -5,16 +5,16 @@ import (
 	"encoding/json"
 	"slices"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // CodexHooksFile は、Codex の hook の設定の生成物の path。ファイルの全体を生成器が持つ。
 const CodexHooksFile = ".codex/hooks.json"
 
 // launcher は、hook の起動部の、木の直下からの相対の path。
-const launcher = "scripts/agent-hook/launch.sh"
+const launcher = "scripts/agent/agent-hook/launch.sh"
 
-// hook の表の行が名指すエージェント。scripts/agent-hook の下位コマンドへ -agent で渡す。
+// hook の表の行が名指すエージェント。scripts/agent/agent-hook の下位コマンドへ -agent で渡す。
 const (
 	AgentClaude = "claude"
 	AgentCodex  = "codex"
@@ -28,7 +28,7 @@ const (
 	EventSessionEnd   = "SessionEnd"
 )
 
-// hook の表の下位コマンドの名前（scripts/agent-hook の handlers）と、行の timeout（秒）。
+// hook の表の下位コマンドの名前（scripts/agent/agent-hook の handlers）と、行の timeout（秒）。
 const (
 	subCommandGuard = "command-guard"
 	subClosedLoop   = "closed-loop"
@@ -53,7 +53,7 @@ type HookRow struct {
 	Event string
 	// Matcher は空でよい（その event のすべてに当たる）。
 	Matcher string
-	// Sub は、scripts/agent-hook の下位コマンド。
+	// Sub は、scripts/agent/agent-hook の下位コマンド。
 	Sub string
 	// Timeout は秒。
 	Timeout int

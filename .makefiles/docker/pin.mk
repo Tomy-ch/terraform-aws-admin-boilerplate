@@ -12,14 +12,14 @@
 # PinWindowDays で、PIN_IMAGES_MIN_AGE_DAYS を与えたときだけ上書きする。
 # host(pin-images): docker — docker でレジストリの digest を引く
 pin-images-resolve:
-	@$(call RUN_SCRIPT_HOST,pin-images,resolve $(if $(PIN_IMAGES_MIN_AGE_DAYS),--min-age-days=$(PIN_IMAGES_MIN_AGE_DAYS)))
+	@$(call RUN_SCRIPT_HOST,toolchain/pin-images,resolve $(if $(PIN_IMAGES_MIN_AGE_DAYS),--min-age-days=$(PIN_IMAGES_MIN_AGE_DAYS)))
 
 # host(pin-images): toolchain-input — イメージの build の入力の digest を書き直す。そのイメージを組めることを前提にしない
 pin-images-apply:
-	@$(call RUN_SCRIPT_HOST,pin-images,apply)
+	@$(call RUN_SCRIPT_HOST,toolchain/pin-images,apply)
 
 # host(pin-images): toolchain-input — イメージの build の入力の digest を照らす。そのイメージを組めることを前提にしない
 pin-images-check:
-	@$(call RUN_SCRIPT_HOST,pin-images,check)
+	@$(call RUN_SCRIPT_HOST,toolchain/pin-images,check)
 
 override AI_QUIET_EXCLUDE += pin-images-resolve

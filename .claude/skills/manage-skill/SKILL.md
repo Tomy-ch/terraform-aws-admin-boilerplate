@@ -226,4 +226,4 @@ gitignore された `tmp/` の下（例 `tmp/skills/manage-skill/<skill-name>-wo
 - `make ai-md-lint` が通る。
 - 新しく足したか中身を変えたスキル・役が Claude 専用でないなら、検証の後に `/sync-ai` を、この環境を
   移す元として起動した。`make skill-lint` がその存在の半分を見る —— 片側にしか無いスキル・役は落ちる。
-  Claude 専用として置くなら、理由を添えて `scripts/skill-lint/` の例外の宣言へ載せる。
+  Claude 専用として置くなら、理由を添えて `scripts/lint/skill-lint/` の例外の宣言へ載せる。

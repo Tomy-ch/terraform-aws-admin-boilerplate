@@ -8,21 +8,21 @@
 # 参照の経過日数を GitHub の API で引くので、ホストの token を使う。
 # host(pin-actions): github — 参照の経過日数を GitHub の API で引く
 pin-actions-resolve:
-	@$(call RUN_SCRIPT_HOST_GITHUB,pin-actions,resolve $(if $(PIN_ACTIONS_MIN_AGE_DAYS),--min-age-days=$(PIN_ACTIONS_MIN_AGE_DAYS)))
+	@$(call RUN_SCRIPT_HOST_GITHUB,toolchain/pin-actions,resolve $(if $(PIN_ACTIONS_MIN_AGE_DAYS),--min-age-days=$(PIN_ACTIONS_MIN_AGE_DAYS)))
 
 pin-actions-apply:
-	@$(call RUN_SCRIPT,pin-actions,apply)
+	@$(call RUN_SCRIPT,toolchain/pin-actions,apply)
 
 pin-actions-check:
-	@$(call RUN_SCRIPT,pin-actions,check)
+	@$(call RUN_SCRIPT,toolchain/pin-actions,check)
 
 .PHONY: pin-runners-apply ## .github/runners-pin.toml を各 workflow の runs-on へ反映
 .PHONY: pin-runners-check ## runs-on が宣言通り固定済みか検証（書き換えなし・CI/hook用）
 
 pin-runners-apply:
-	@$(call RUN_SCRIPT,pin-runners,apply)
+	@$(call RUN_SCRIPT,toolchain/pin-runners,apply)
 
 pin-runners-check:
-	@$(call RUN_SCRIPT,pin-runners,check)
+	@$(call RUN_SCRIPT,toolchain/pin-runners,check)
 
 override AI_QUIET_EXCLUDE += pin-actions-resolve

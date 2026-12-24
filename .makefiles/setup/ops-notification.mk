@@ -11,7 +11,7 @@ setup-ops-notification-%: export SETUP_ENV = $(call literal_value,ENV)
 # $(1)=入口 $(2)=入口に足す引数
 # host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_OPS_RUN
-@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_ENV")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -env "$$SETUP_ENV" $(2)
+@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_ENV")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -env "$$SETUP_ENV" $(2)
 endef
 
 .PHONY: setup-ops-notification-chatbot-role-check ## 1 の前提: Chatbot の service-linked role が在る（PROFILE=<そのアカウントの profile> ENV=<env>）
@@ -37,4 +37,4 @@ setup-ops-notification-us-east-1-retire: export SETUP_PROFILES = $(call literal_
 .PHONY: setup-ops-notification-us-east-1-retire ## 4 の確かめ: 旧い us-east-1 の Topic・鍵・alias の撤去の残りを break-glass で読む。書かない（PROFILES="<env>=<break-glass の profile> ..."）
 # host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 setup-ops-notification-us-east-1-retire:
-	@$(if $(filter-out undefined,$(origin APPLY)),$(error APPLY は受けません。この入口は書きません))set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) ops-us-east-1-retire -project $(TF_LOCAL_PROJECT) -usecase "$(SETUP_OPS_USECASE)" -profiles "$$SETUP_PROFILES"
+	@$(if $(filter-out undefined,$(origin APPLY)),$(error APPLY は受けません。この入口は書きません))set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) ops-us-east-1-retire -project $(TF_LOCAL_PROJECT) -usecase "$(SETUP_OPS_USECASE)" -profiles "$$SETUP_PROFILES"

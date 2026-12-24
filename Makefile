@@ -92,4 +92,4 @@ override AI_QUIET_EXCLUDE += help
 .PHONY: help
 # host(makefiles-readme): terminal — 一覧の表示だけを扱う。既定の goal なので docker に依らせない
 help:
-	@$(call RUN_SCRIPT_HOST,makefiles-readme,help)
+	@$(call RUN_SCRIPT_HOST,lint/makefiles-readme,help)

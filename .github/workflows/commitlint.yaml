@@ -143,7 +143,7 @@ jobs:
         uses: ./.github/actions/setup-mise
         with:
           # node は lockfile から入れた commitlint を動かし、go はそれを起動する前置きの
-          # scripts/node-tools をビルドする（ADR-0503 決定17）。
+          # scripts/toolchain/node-tools をビルドする（ADR-0503 決定17）。
           tools: go node aqua:pnpm/pnpm
           github-token: ${{ secrets.GITHUB_TOKEN }}
 

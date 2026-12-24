@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/testenv"
+	"scripts/lib/branchdecl"
+	"scripts/lib/testenv"
 )
 
 // testBranches は、デプロイブランチ2本と線2つの宣言。

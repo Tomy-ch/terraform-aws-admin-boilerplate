@@ -4,7 +4,7 @@
 
 ## 宣言と実態の突合
 
-保護設定 —— `rulesets/`、`environments.json`、`private-vulnerability-reporting.json` —— は、宣言から適用し、実態と突き合わせます（ADR-0603 決定4-6）。判定は `scripts/repo-settings` が持ちます。
+保護設定 —— `rulesets/`、`environments.json`、`private-vulnerability-reporting.json` —— は、宣言から適用し、実態と突き合わせます（ADR-0603 決定4-6）。判定は `scripts/repo/repo-settings` が持ちます。
 
 | 操作 | make | 書き換えるもの | 誰が |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@
 読み手は次のとおりです。いずれも同じ読み手（`scripts/lib/branchdecl`）を通ります。
 
 - ここから生成するもの: ruleset の宣言の include と `deploy-<branch>.json`（「rulesets/」）、environment の deployment branch policy、workflow の起動条件。apply の workflow（job の `environment:` が、`push` で起動する種別の role の `<env>-<role>` のもの。`make ci-hold-*` を走らせる lock を残す job は、同じ environment でも `workflow_dispatch` だけで起動するので数えない）の `on.push.branches` はその env のデプロイブランチ1つで、ほかの workflow は印 `# branch-set: <集合>` を持つ行を生成します（集合の一覧は [`.github/workflows/README.md`](../workflows/README.md) の「起動の方針」）。`make repo-settings-apply` が書き換え、`repo-settings-check` がずれを落とします
-- 実行時に読むもの: `scripts/ci-gate`（gate と線の検証。base が線かデプロイブランチか、`plan_env` の env のデプロイブランチの `from`。Pull Request では base の commit の木から読む）、`scripts/repo-settings` の `source`（`deploy-source-check`）と `deploy-branch`・`create-deploy-branch`・`deploy-branch-exists`（`make setup-deploy-branch-create`・`make deploy-branch-exists`）、`scripts/apply-revert`（`revert` の接頭辞と、デプロイブランチの `from`）、`scripts/base-branch`（`lines.release` と `line_version`）、`scripts/release`（`release_base`、線の役割の接頭辞と `line_version`）、`scripts/repo-setup`（`env` を持たないデプロイブランチ、`lines.release` の接頭辞、線の接頭辞）
+- 実行時に読むもの: `scripts/release/ci-gate`（gate と線の検証。base が線かデプロイブランチか、`plan_env` の env のデプロイブランチの `from`。Pull Request では base の commit の木から読む）、`scripts/repo/repo-settings` の `source`（`deploy-source-check`）と `deploy-branch`・`create-deploy-branch`・`deploy-branch-exists`（`make setup-deploy-branch-create`・`make deploy-branch-exists`）、`scripts/aws/apply-revert`（`revert` の接頭辞と、デプロイブランチの `from`）、`scripts/release/base-branch`（`lines.release` と `line_version`）、`scripts/release/release`（`release_base`、線の役割の接頭辞と `line_version`）、`scripts/repo/repo-setup`（`env` を持たないデプロイブランチ、`lines.release` の接頭辞、線の接頭辞）
 
 ## environments.json
 
@@ -114,7 +114,7 @@ GitHub では自分の PR を自分で承認できません。`required_approvin
 
 ### 実態の承認者数だけを下げる
 
-承認できる人がいないリポジトリでは、実態の承認者数だけを人が手で下げます。宣言より少ない承認者数は ADR-0603 決定7 の例外で、`make repo-settings-drift` はほかのずれと分けて報告します（`scripts/repo-settings` の `splitApprovalCount`）。宣言の値は1以上のまま変えず（決定21）、`bypass_actors` も使いません（決定22）。実態の 0 は、承認できる人が加わるまでの緩和です。加わったら手順1 を行わずに `make setup-branch-protection-apply` で宣言の値へ戻し、`make repo-settings-drift` が例外を出さないことを確かめます。
+承認できる人がいないリポジトリでは、実態の承認者数だけを人が手で下げます。宣言より少ない承認者数は ADR-0603 決定7 の例外で、`make repo-settings-drift` はほかのずれと分けて報告します（`scripts/repo/repo-settings` の `splitApprovalCount`）。宣言の値は1以上のまま変えず（決定21）、`bypass_actors` も使いません（決定22）。実態の 0 は、承認できる人が加わるまでの緩和です。加わったら手順1 を行わずに `make setup-branch-protection-apply` で宣言の値へ戻し、`make repo-settings-drift` が例外を出さないことを確かめます。
 
 `make setup-branch-protection-apply` は、承認者数が宣言より少ない ruleset を宣言の値へ戻します。そのため、適用のたびに次を行います。
 
@@ -162,14 +162,14 @@ gate に検査を足すときは、ruleset ではなく `checks.json` に足し�
 
 <!-- sample:replace-begin -->
 Pull Request の gate と線の検証が呼ぶ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は
-`scripts/lib/checksdecl` で、`scripts/ci-gate`（gate と線の検証の判定）、`scripts/repo-settings`（`deploy-<branch>.json`
-の生成）、`scripts/required-check-lint`（gate と線の検証の workflow との突き合わせ）、`scripts/sample-remove` が
+`scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`deploy-<branch>.json`
+の生成）、`scripts/workflow/required-check-lint`（gate と線の検証の workflow との突き合わせ）、`scripts/release/sample-remove` が
 それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の
 宣言を読みます。
 <!-- sample:replace-with -->
 <!-- = Pull Request の gate と線の検証が呼ぶ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は -->
-<!-- = `scripts/lib/checksdecl` で、`scripts/ci-gate`（gate と線の検証の判定）、`scripts/repo-settings`（`deploy-<branch>.json` -->
-<!-- = の生成）、`scripts/required-check-lint`（gate と線の検証の workflow との突き合わせ）が -->
+<!-- = `scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`deploy-<branch>.json` -->
+<!-- = の生成）、`scripts/workflow/required-check-lint`（gate と線の検証の workflow との突き合わせ）が -->
 <!-- = それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の -->
 <!-- = 宣言を読みます。 -->
 <!-- sample:replace-end -->
@@ -191,7 +191,7 @@ Pull Request の gate と線の検証が呼ぶ検査と、その path の対応�
 
 ## release-checks.json
 
-管理側の usecase ごとの必須の検査の宣言です。読み手は `scripts/lib/releasecheckdecl` で、`scripts/release-checks-lint`（木との突き合わせ）がそれを通して読みます。usecase・検査・Policy の package のそれぞれを、対象か、理由を付けた対象外のどちらかに振ります。
+管理側の usecase ごとの必須の検査の宣言です。読み手は `scripts/lib/releasecheckdecl` で、`scripts/workflow/release-checks-lint`（木との突き合わせ）がそれを通して読みます。usecase・検査・Policy の package のそれぞれを、対象か、理由を付けた対象外のどちらかに振ります。
 
 | キー | 意味 |
 | --- | --- |

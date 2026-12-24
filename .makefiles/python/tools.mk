@@ -13,12 +13,12 @@
 
 # host(python-tools): lockfile — uv で lockfile を生成する。イメージはこの lockfile から組むので、イメージに頼らない
 py-lock:
-	@$(call RUN_SCRIPT_HOST,python-tools,lock -in python/graphify.in -out python/pylock.graphify.toml)
+	@$(call RUN_SCRIPT_HOST,toolchain/python-tools,lock -in python/graphify.in -out python/pylock.graphify.toml)
 
-## 照合の前に、壊した写しが照合で落ちることを同じ起動の中で確かめる（scripts/python-tools）。
+## 照合の前に、壊した写しが照合で落ちることを同じ起動の中で確かめる（scripts/toolchain/python-tools）。
 # host(python-tools): lockfile — uv で lockfile を照合する。イメージはこの lockfile から組むので、イメージに頼らない
 py-lock-check:
-	@$(call RUN_SCRIPT_HOST,python-tools,lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml)
+	@$(call RUN_SCRIPT_HOST,toolchain/python-tools,lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml)
 
 ## 出力とキャッシュは tmp/graphify/graphify-out/ の下に置く。--code-only は AST だけで抽出し、LLM を呼ばない。
 graphify:
@@ -46,9 +46,9 @@ unexport GRAPHIFY_BRANCH
 graphify-fetch: export GRAPHIFY_SHARE_BRANCH = $(call literal_value,GRAPHIFY_BRANCH)
 # host(graphify-share): git,github — 利用者の認証のまま git と gh を使う
 graphify-fetch:
-	@$(call RUN_SCRIPT_HOST,graphify-share,fetch -branch "$$GRAPHIFY_SHARE_BRANCH")
+	@$(call RUN_SCRIPT_HOST,toolchain/graphify-share,fetch -branch "$$GRAPHIFY_SHARE_BRANCH")
 
 override AI_QUIET_EXCLUDE += graphify-fetch
 
 graphify-publish: graphify
-	@$(call RUN_SCRIPT,graphify-share,publish -graph tmp/graphify/graphify-out/graph.json -out tmp/graphify/publish -in $(PYTHON_TOOLS_IN))
+	@$(call RUN_SCRIPT,toolchain/graphify-share,publish -graph tmp/graphify/graphify-out/graph.json -out tmp/graphify/publish -in $(PYTHON_TOOLS_IN))

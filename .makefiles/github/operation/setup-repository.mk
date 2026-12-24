@@ -1,11 +1,11 @@
 ## リポジトリの初期化
 .PHONY: setup-repo ## リポジトリの初期化
 
-# git / gh の手順は scripts/repo-setup が持つ（なぜシェルに置かないかは scripts/README.md の repo-setup 行）。
+# git / gh の手順は scripts/repo/repo-setup が持つ（なぜシェルに置かないかは scripts/README.md の repo-setup 行）。
 # 個別の make ターゲットの連鎖は、ここが呼ぶ順を持つ。
 # ホストの認証情報を使うため、ツールランナーは経由しない。
 # host(repo-setup): github — ホストの gh の認証でリポジトリを設定する
-REPO_SETUP = $(call RUN_SCRIPT_HOST,repo-setup,$(1))
+REPO_SETUP = $(call RUN_SCRIPT_HOST,repo/repo-setup,$(1))
 
 setup-repo:
 	@$(call REPO_SETUP,preflight)

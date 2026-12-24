@@ -258,13 +258,13 @@ Four walls to restate in the report whenever they apply:
   in this repository that list is generated from the direct dependencies by `make versions-apply`
   and checked by `make versions-check` —— a transitive candidate has no exemption to add, and the
   choice is to wait. Never suggest lowering `minimumReleaseAge` or editing the exclusion list.
-- **PyPI under `scripts/tool-cooldown`** (the direct dependency; the transitive ones are windowed by
+- **PyPI under `scripts/toolchain/tool-cooldown`** (the direct dependency; the transitive ones are windowed by
   `make py-lock` and have no exemption, as with pnpm above): the window is enforced by a repository gate rather than by
   the resolver, and that gate **fails the build** — so a blocked version is blocked by a check this
   repository owns, and a LOW score does not clear it. The escape hatch is a dated entry in
   `.github/tool-cooldown-bypass.toml` (`expires` / `issue` / `reason`, all required, three months
   maximum); a triage verdict is the evidence that belongs in `reason`, not permission to add the
-  entry. Never propose editing the window constant in `scripts/tool-cooldown`.
+  entry. Never propose editing the window constant in `scripts/toolchain/tool-cooldown`.
 - **`images-pin` rule 3**: there is no aged digest to fall back to, so a LOW score still leaves the
   choice between waiting and a deliberate `days=0` bootstrap.
 

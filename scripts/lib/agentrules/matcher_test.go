@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"scripts/lib/branchdecl"
 )
 
 // args は、空白で分けた字面の語の並び。`$` を含む語は字面で決まらない語にし、Prefix は `$` の前までとする。`$` の前に

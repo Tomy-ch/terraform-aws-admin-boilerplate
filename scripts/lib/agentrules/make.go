@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/makedecl"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/makedecl"
+	"scripts/lib/xerrors"
 )
 
 var (
@@ -670,7 +670,7 @@ var ErrUnclassified = xerrors.New("分類の無い make の入口があります
 
 // MakeRule は、make の入口の Claude の分類の1行。Claude は None（読み取り。規則を出さない）・Ask・Deny のどれか。
 //
-// 読み取りの行は、recipe が呼ぶ道具を必ず名指し、生成は recipe を Recipe と照らす。Entry は scripts/setup の入口
+// 読み取りの行は、recipe が呼ぶ道具を必ず名指し、生成は recipe を Recipe と照らす。Entry は scripts/aws/setup の入口
 // （recipe は `$(call SETUP*_RUN,<Entry>,<Args>)` の1行）。Program は `$(call RUN_SCRIPT_HOST_ARGS,<Program>)` で
 // 起動する運用機構で、recipe は Pre・その呼び出し・Sub（下位コマンド。空なら無し）・Args を並べた1行。Args は recipe に
 // 書いたままの字面で、許す引数のすべてである。Reason は分類の根拠で、読み取りの行は、道具に AWS・GitHub の書き込みの
@@ -720,12 +720,12 @@ var classifiedPrefixes = []string{"setup-"}
 
 // 読み取りの根拠。どれも、入口が起動する道具の側に、書き込みの操作を起動しない検査が在ることを指す。
 const (
-	// readSetup は、scripts/setup の入口の根拠。
-	readSetup = "scripts/setup の入口の writes が空で -apply を受けない。client.call は get-・list-・describe- と名指しの読み取りの外を起動せず（aws.go の call）、入口から作る client は入口の writes を継ぐ。scripts/setup の Test_entries が照らす"
-	// readBootstrapCheck は、scripts/bootstrap-check の根拠。
-	readBootstrapCheck = "scripts/bootstrap-check は aws だけを起動し、query.call が get-・list-・describe-・head-・simulate- の外を起動しない（account.go）。recipe の前置きの tf-local は env-unset と region を読むだけ"
-	// readCITrail は、scripts/ci-trail の根拠。
-	readCITrail = "scripts/ci-trail が起動する aws は sts get-caller-identity と cloudtrail lookup-events だけ（main.go。scripts/ci-trail のテストの fakeAWS がほかの呼び出しを落とす）。recipe の前置きの tf-local は env-unset と region を読むだけ"
+	// readSetup は、scripts/aws/setup の入口の根拠。
+	readSetup = "scripts/aws/setup の入口の writes が空で -apply を受けない。client.call は get-・list-・describe- と名指しの読み取りの外を起動せず（aws.go の call）、入口から作る client は入口の writes を継ぐ。scripts/aws/setup の Test_entries が照らす"
+	// readBootstrapCheck は、scripts/aws/bootstrap-check の根拠。
+	readBootstrapCheck = "scripts/aws/bootstrap-check は aws だけを起動し、query.call が get-・list-・describe-・head-・simulate- の外を起動しない（account.go）。recipe の前置きの tf-local は env-unset と region を読むだけ"
+	// readCITrail は、scripts/release/ci-trail の根拠。
+	readCITrail = "scripts/release/ci-trail が起動する aws は sts get-caller-identity と cloudtrail lookup-events だけ（main.go。scripts/release/ci-trail のテストの fakeAWS がほかの呼び出しを落とす）。recipe の前置きの tf-local は env-unset と region を読むだけ"
 
 	// hostPre は、運用機構をホストで起動する recipe の前置き（人が渡す profile を環境変数で渡す形）。
 	hostPre = `@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true `
@@ -1251,7 +1251,7 @@ func verdictTable(all map[string]Verdict, reach map[string]map[string]bool) map[
 	return out
 }
 
-// setupCallRe は、scripts/setup の入口を呼ぶ recipe の1行。
+// setupCallRe は、scripts/aws/setup の入口を呼ぶ recipe の1行。
 var setupCallRe = regexp.MustCompile(`^\$\(call (SETUP[A-Z_]*_RUN),(.*)\)$`)
 
 // checkReadRecipe は、読み取りの target の recipe が1行だけで、Entry の行は `$(call SETUP*_RUN,<入口>,<固定の引数>)` の

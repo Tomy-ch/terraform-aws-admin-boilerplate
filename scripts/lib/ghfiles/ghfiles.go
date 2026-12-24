@@ -16,7 +16,7 @@ import (
 	"slices"
 	"sort"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 var actionFilenames = []string{"action.yml", "action.yaml"}

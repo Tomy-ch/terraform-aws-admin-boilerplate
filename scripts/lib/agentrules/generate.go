@@ -1,8 +1,8 @@
 package agentrules
 
 import (
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/makedecl"
+	"scripts/lib/branchdecl"
+	"scripts/lib/makedecl"
 )
 
 // MakeTargetsFile は、make の禁止を書く Codex の rules の生成物の path。

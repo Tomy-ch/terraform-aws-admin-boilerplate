@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // Names は、Conftest が判定に読む規則の名前の接頭辞を、正規表現の選択肢として並べたものです。

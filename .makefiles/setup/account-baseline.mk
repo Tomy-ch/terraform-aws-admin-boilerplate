@@ -11,7 +11,7 @@ setup-account-baseline-%: export SETUP_ENV = $(call literal_value,ENV)
 # 立ち上げの間に在る identity root から読む（workload root は立ち上げを閉じた後に足す。docs/setup/member-bootstrap.md）。
 # host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_ACCOUNT_BASELINE_RUN
-@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_ENV$(3)")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -env "$$SETUP_ENV" -usecase "$(SETUP_ACCOUNT_BASELINE_USECASE)"$(2)
+@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_ENV$(3)")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -env "$$SETUP_ENV" -usecase "$(SETUP_ACCOUNT_BASELINE_USECASE)"$(2)
 endef
 
 .PHONY: setup-account-baseline-preflight-check ## 配線の前: Config の service-linked role が無く、Config を置く使うリージョン（provider のリージョンと us-east-1）のそれぞれに recorder と delivery channel が無い（PROFILE=<そのアカウントの profile> ENV=<env>）

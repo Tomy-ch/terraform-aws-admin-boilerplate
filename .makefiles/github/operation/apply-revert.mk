@@ -1,6 +1,6 @@
 ## apply の失敗を戻す revert のブランチ（.github/workflows/README.md の「apply の失敗の revert」）
 ##
-## 戻すかと、戻す範囲と、revert を置く commit（失敗した merge が運んだ線の commit）は scripts/apply-revert が決め、
+## 戻すかと、戻す範囲と、revert を置く commit（失敗した merge が運んだ線の commit）は scripts/aws/apply-revert が決め、
 ## その範囲を revert した木が最後に成功した commit の木と一致することも確かめる（ci-revert-plan）。
 ## ここの push の入口は判定を持たず、決めた commit を同じ順に1回の git revert へ渡して push する。
 ## 書き込みの job は道具を導入しないので、push の入口は git と gh を決まった順に呼ぶだけにする（ADR-0702 決定25）。
@@ -28,7 +28,7 @@ endef
 .PHONY: ci-revert-plan ## [CI] apply の失敗を戻す revert のブランチを用意するかと、その範囲を決める
 # host(apply-revert): github — GitHub の API で workflow の実行を引く
 ci-revert-plan:
-	@$(call RUN_SCRIPT_HOST,apply-revert,plan -branches .github/settings/branches.json)
+	@$(call RUN_SCRIPT_HOST,aws/apply-revert,plan -branches .github/settings/branches.json)
 
 # token は gh の credential helper が GH_TOKEN から push の1回だけに渡し、argv にも git の設定にも置かない。
 .PHONY: ci-revert-push ## [CI] ci-revert-plan が決めた範囲を revert し、GH_TOKEN で push する

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
+	"scripts/lib/releasecheckdecl"
 )
 
 func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }

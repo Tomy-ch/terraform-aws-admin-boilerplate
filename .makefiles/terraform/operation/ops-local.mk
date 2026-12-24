@@ -34,7 +34,7 @@ OPS_LOCAL_COMMON = -local "$$cred" -project $(TF_LOCAL_PROJECT) -env "$$OPS_LOCA
 # ファイルだけを終わりに片付け、残すのは試験の停止が成り立った（STOP_AFTER_ACCEPT を渡し、ops-migrate の終了コードが 3）ときだけ。
 # host(ops-migrate): aws — 実環境の資格情報で AWS の API を呼ぶ（ADR-0702 決定26）
 define OPS_LOCAL_RUN
-@$(call BUILD_SCRIPT_HOST,ops-migrate)
+@$(call BUILD_SCRIPT_HOST,aws/ops-migrate)
 @set -eu; \
 	for v in OPS_LOCAL_PROFILE OPS_LOCAL_ENV OPS_LOCAL_ACCOUNT OPS_LOCAL_EXECUTION_ID OPS_LOCAL_LEDGER_BUCKET OPS_LOCAL_REGION; do \
 		eval "test -n \"\$${$$v}\"" || { echo "❌ $${v}（make の変数は OPS_LOCAL_ を外した名前）が空です" >&2; exit 2; }; \

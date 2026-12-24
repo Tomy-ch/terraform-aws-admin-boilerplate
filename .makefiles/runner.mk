@@ -9,12 +9,12 @@
 RUNNER_MODE ?= container
 
 ## npm 側の道具をホストで起動する前置き（ADR-0503 決定7・17）。lockfile を frozen で入れてから、
-## 入れた先の道具を起動する。排他・install・起動は scripts/node-tools の exec が持つ。
+## 入れた先の道具を起動する。排他・install・起動は scripts/toolchain/node-tools の exec が持つ。
 NODE_TOOLS_DIR := docker/tools/node
 NODE_INSTALL_LOCK := tmp/node-tools-install.lock
 
 ## PyPI 側の道具をホストで起動する前置き（ADR-0503 決定7・17）。lockfile をハッシュ照合つきで venv へ同期してから、
-## venv の道具を起動する。排他・同期・起動は scripts/python-tools の exec が持つ。
+## venv の道具を起動する。排他・同期・起動は scripts/toolchain/python-tools の exec が持つ。
 PYTHON_TOOLS_IN := python/graphify.in
 PYTHON_TOOLS_LOCK := python/pylock.graphify.toml
 PYTHON_TOOLS_VENV := tmp/python-tools/venv
@@ -24,9 +24,9 @@ ifeq ($(RUNNER_MODE),host)
 GO_TOOL :=
 SCRIPT_RUN_DIR = $(SCRIPT_BIN)
 # host(node-tools): lockfile — RUNNER_MODE=host では、lockfile を frozen で入れた npm 側の道具をホストで起動する（決定7・17）
-NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,node-tools) exec -dir "$(CURDIR)/$(NODE_TOOLS_DIR)" -lock "$(CURDIR)/$(NODE_INSTALL_LOCK)"
+NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,toolchain/node-tools) exec -dir "$(CURDIR)/$(NODE_TOOLS_DIR)" -lock "$(CURDIR)/$(NODE_INSTALL_LOCK)"
 # host(python-tools): lockfile — RUNNER_MODE=host では、lockfile をハッシュ照合つきで同期した PyPI 側の道具をホストで起動する（決定7・15）
-PY_TOOL = $(call RUN_SCRIPT_HOST_ARGS,python-tools) exec -in "$(CURDIR)/$(PYTHON_TOOLS_IN)" -lockfile "$(CURDIR)/$(PYTHON_TOOLS_LOCK)" -venv "$(CURDIR)/$(PYTHON_TOOLS_VENV)" -lock "$(CURDIR)/$(PYTHON_SYNC_LOCK)"
+PY_TOOL = $(call RUN_SCRIPT_HOST_ARGS,toolchain/python-tools) exec -in "$(CURDIR)/$(PYTHON_TOOLS_IN)" -lockfile "$(CURDIR)/$(PYTHON_TOOLS_LOCK)" -venv "$(CURDIR)/$(PYTHON_TOOLS_VENV)" -lock "$(CURDIR)/$(PYTHON_SYNC_LOCK)"
 else
 # ホストの gh からトークンを借りる。未認証の GitHub API は 60 req/hour・IP 単位で、
 # イメージの install 群を賄えず 403 になる。token は build の secret に限り、起動したコンテナの道具には見せない。
@@ -38,7 +38,7 @@ HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null 
 COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) \
 	RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
 	$(HOST_GITHUB_TOKEN) \
-	$(call RUN_SCRIPT_HOST_ARGS,compose-run) -lock "$(CURDIR)/tmp/compose-build.lock" $(1)
+	$(call RUN_SCRIPT_HOST_ARGS,toolchain/compose-run) -lock "$(CURDIR)/tmp/compose-build.lock" $(1)
 GO_TOOL = $(call COMPOSE_RUN,go_tool_runner)
 SCRIPT_RUN_DIR = $(SCRIPT_BIN)/runner
 NODE_TOOL = $(call COMPOSE_RUN,node_tool_runner)
@@ -83,7 +83,7 @@ BUILD_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d
 
 ## 提供段のコンテナに無い前提を要する道具の起動。RUN_SCRIPT と同じく直下で実行する。
 ##
-## どの前提に当たるかは、呼び出し元の .mk の入口の直上の印 `# host(<道具>): <区分> — <理由>` が持つ（scripts/host-entry-lint）。
+## どの前提に当たるかは、呼び出し元の .mk の入口の直上の印 `# host(<道具>): <区分> — <理由>` が持つ（scripts/workflow/host-entry-lint）。
 RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); \
 	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \

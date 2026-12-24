@@ -66,7 +66,7 @@ make setup-repo    # タグ・ブランチ・ラベル・ルールセット・en
 ```
 
 **取り消しの効かない操作を含む**（タグの一括削除、デフォルトブランチの移動）。実行前に
-[`scripts/repo-setup/`](scripts/repo-setup/) が何をするかを読むこと。
+[`scripts/repo/repo-setup/`](scripts/repo/repo-setup/) が何をするかを読むこと。
 
 <!-- sample:begin -->
 このリポジトリのサンプルは、派生リポジトリが使わなければ取り除く。外部の契約を要する走査

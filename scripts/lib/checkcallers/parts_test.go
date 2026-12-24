@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"scripts/lib/checksdecl"
 )
 
 // partsCheck は、部分を持つ tree の検査 b。

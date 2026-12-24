@@ -48,7 +48,7 @@ make setup-security-tooling-notification-check PROFILE=<security の profile>
 どれかが違えば `❌` を出して NG で終わる。合否に数えないものを2つ出す。
 
 - dead-letter queue に入っている message の数。0 でなければ 3.3 で読む
-- CloudWatch に在る rule の metric の名前。alarm が見る名前（`FailedInvocations`・`InvocationsSentToDlq`・`InvocationsFailedToBeSentToDlq`・`SuccessfulInvocationAttempts`・`InvocationAttempts`）と綴りを比べる。metric は値が出るまで一覧に現れないので、`InvocationsSentToDlq` と `InvocationsFailedToBeSentToDlq` は、配送に失敗した event が出るまで現れない。alarm が見る名前が一覧に無く、綴りだけが違う名前（例: `…ToDLQ`）が現れたら、その alarm は実物の metric を見ていない見込みである。alarm の metric の名前を直す変更を Pull Request で入れる。その変更は、Terraform の metric の名前と、この入口が持つ名前（`scripts/setup/sectool.go` の `findingCountMetrics`）の両方を直す
+- CloudWatch に在る rule の metric の名前。alarm が見る名前（`FailedInvocations`・`InvocationsSentToDlq`・`InvocationsFailedToBeSentToDlq`・`SuccessfulInvocationAttempts`・`InvocationAttempts`）と綴りを比べる。metric は値が出るまで一覧に現れないので、`InvocationsSentToDlq` と `InvocationsFailedToBeSentToDlq` は、配送に失敗した event が出るまで現れない。alarm が見る名前が一覧に無く、綴りだけが違う名前（例: `…ToDLQ`）が現れたら、その alarm は実物の metric を見ていない見込みである。alarm の metric の名前を直す変更を Pull Request で入れる。その変更は、Terraform の metric の名前と、この入口が持つ名前（`scripts/aws/setup/sectool.go` の `findingCountMetrics`）の両方を直す
 
 ### 3.2 sample finding で到達を確かめる
 
