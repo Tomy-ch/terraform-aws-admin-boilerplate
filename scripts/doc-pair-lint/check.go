@@ -26,63 +26,88 @@ func checkPair(root string, p pair) ([]string, error) {
 
 // comparePair は、正本 doc と訳 ja の中身を照らした問題を、訳のパスを頭に付けて返します。
 func comparePair(p pair, doc, ja string) []string {
-	var out []string
-	add := func(format string, args ...any) {
-		out = append(out, p.ja+": "+fmt.Sprintf(format, args...))
-	}
+	var problems []string
 	jaLines := strings.Split(strings.TrimPrefix(ja, "\xef\xbb\xbf"), "\n")
 	if strings.TrimSpace(jaLines[0]) == "---" {
-		add("訳が front matter（頭の --- の行）を持ちます。訳は front matter を持ちません")
+		problems = append(problems, "訳が front matter（頭の --- の行）を持ちます。訳は front matter を持ちません")
 	}
 	skipJa, problem := noteEnd(jaLines, path.Base(p.doc))
 	if problem != "" {
-		add("%s", problem)
+		problems = append(problems, problem)
 	}
 
 	a := extract(doc, frontMatterEnd(strings.Split(doc, "\n")))
 	b := extract(ja, skipJa)
-	unsettled := false
+	// 定まらない読みの構造は、読み直しの回数で変わる。比べても意味が無いので、定まらないことだけを挙げる。
+	if unsettled := unsettledSides(a, b); len(unsettled) > 0 {
+		problems = append(problems, unsettled...)
+	} else {
+		problems = append(problems, diffStructure(a, b)...)
+	}
+
+	for i := range problems {
+		problems[i] = p.ja + ": " + problems[i]
+	}
+
+	return problems
+}
+
+// unsettledSides は、正本の構造 a と訳の構造 b のうち、参照の定義が定まらなかった側ごとの問題を返します。
+func unsettledSides(a, b structure) []string {
+	var out []string
 	for _, side := range []struct {
 		name string
 		s    structure
 	}{{"正本", a}, {"訳", b}} {
 		if side.s.unsettled {
-			add("%sの参照の定義が定まりません（リンクの文字かラベルの中の <!-- がコメントの境界を動かします）", side.name)
-			unsettled = true
+			out = append(out, side.name+"の参照の定義が定まりません（リンクの文字かラベルの中の <!-- がコメントの境界を動かします）")
 		}
 	}
-	// 定まらない読みの構造は、読み直しの回数で変わる。比べても意味が無いので、定まらないことだけを挙げる。
-	if unsettled {
-		return out
-	}
 
-	if s := diffSeq("見出しの階層の並び", a.headings, b.headings); s != "" {
-		add("%s", s)
-	}
-	if s := diffSeq("コードフェンスの info string の並び", pluck(a.fences, func(f fence) string { return f.info }), pluck(b.fences, func(f fence) string { return f.info })); s != "" {
-		add("%s", s)
-	} else {
-		for i := range a.fences {
-			if s := diffLines(fmt.Sprintf("%d 番目のコードフェンスの中身", i+1), a.fences[i].body, b.fences[i].body); s != "" {
-				add("%s", s)
+	return out
+}
 
-				break
-			}
+// diffStructure は、正本の構造 a と訳の構造 b の食い違いを、見出し・コードフェンス・リンク・印・生成区間の順に返します。
+func diffStructure(a, b structure) []string {
+	var out []string
+	for _, s := range []string{
+		diffSeq("見出しの階層の並び", a.headings, b.headings),
+		diffFences(a.fences, b.fences),
+		diffSeq("リンクの指し先の並び", a.links, b.links),
+		diffSeq("印の HTML コメントの並び", pluck(a.markers, func(m marker) string { return m.text }), pluck(b.markers, func(m marker) string { return m.text })),
+	} {
+		if s != "" {
+			out = append(out, s)
 		}
 	}
-	if s := diffSeq("リンクの指し先の並び", a.links, b.links); s != "" {
-		add("%s", s)
+
+	return append(out, diffRegions(a.regions, b.regions)...)
+}
+
+// diffFences は、コードフェンスの info string の並びの食い違いを返します。並びが一致すれば、中身の最初の食い違いを返す。
+// 食い違いが無ければ空。
+func diffFences(a, b []fence) string {
+	if s := diffSeq("コードフェンスの info string の並び", pluck(a, func(f fence) string { return f.info }), pluck(b, func(f fence) string { return f.info })); s != "" {
+		return s
 	}
-	if s := diffSeq("印の HTML コメントの並び", pluck(a.markers, func(m marker) string { return m.text }), pluck(b.markers, func(m marker) string { return m.text })); s != "" {
-		add("%s", s)
+	for i := range a {
+		if s := diffLines(fmt.Sprintf("%d 番目のコードフェンスの中身", i+1), a[i].body, b[i].body); s != "" {
+			return s
+		}
 	}
-	if s := diffSeq("生成区間の名前の並び", pluck(a.regions, func(r region) string { return r.name }), pluck(b.regions, func(r region) string { return r.name })); s != "" {
-		add("%s", s)
-	} else {
-		for i := range a.regions {
-			if s := diffLines(fmt.Sprintf("生成区間 %s の中身", a.regions[i].name), a.regions[i].body, b.regions[i].body); s != "" {
-				add("%s", s)
-			}
+
+	return ""
+}
+
+// diffRegions は、生成区間の名前の並びの食い違いを返します。並びが一致すれば、中身の食い違う区間ごとの食い違いを返す。
+func diffRegions(a, b []region) []string {
+	if s := diffSeq("生成区間の名前の並び", pluck(a, func(r region) string { return r.name }), pluck(b, func(r region) string { return r.name })); s != "" {
+		return []string{s}
+	}
+	var out []string
+	for i := range a {
+		if s := diffLines(fmt.Sprintf("生成区間 %s の中身", a[i].name), a[i].body, b[i].body); s != "" {
+			out = append(out, s)
 		}
 	}
 

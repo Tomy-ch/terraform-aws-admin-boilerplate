@@ -531,3 +531,113 @@ func Test_statRegular(t *testing.T) {
 	}
 	require.ErrorIs(t, statRegular(filepath.Join(root, "none"), "a.md"), errRead, "root を開けない")
 }
+
+func Test_result_classify(t *testing.T) {
+	t.Parallel()
+
+	d := decl{
+		exempt:  []exemptEntry{{line: 1, path: "x/*.md", reason: "r"}},
+		pending: []pendingEntry{{line: 4, paths: []string{"docs/**"}, expires: "2027-01-31", reason: "r"}},
+	}
+	newHits := func() hits { return hits{exempt: make([]int, 1), pending: [][]int{make([]int, 1)}} }
+
+	t.Run("免除の文書は免除に数え、訳を持てば挙げる", func(t *testing.T) {
+		t.Parallel()
+		var r result
+		h := newHits()
+		r.classify(d, "x/a.md", true, h)
+		assert.Equal(t, 1, r.exempt)
+		assert.Equal(t, []int{1}, h.exempt)
+		assert.Equal(t, []string{"x/a.md: 免除（" + declFile + " 1 行目）の文書が訳 x/a.ja.md を持ちます"}, r.findings)
+		assert.Empty(t, r.pairs)
+	})
+
+	t.Run("訳の在る文書は猶予に当たっても対にし、猶予に数えない", func(t *testing.T) {
+		t.Parallel()
+		var r result
+		h := newHits()
+		r.classify(d, "docs/a.md", true, h)
+		assert.Equal(t, []pair{{doc: "docs/a.md", ja: "docs/a.ja.md"}}, r.pairs)
+		assert.Zero(t, r.pending)
+		assert.Equal(t, [][]int{{0}}, h.pending)
+	})
+
+	t.Run("訳の無い文書は猶予に当たれば猶予に数える", func(t *testing.T) {
+		t.Parallel()
+		var r result
+		h := newHits()
+		r.classify(d, "docs/a.md", false, h)
+		assert.Equal(t, 1, r.pending)
+		assert.Equal(t, [][]int{{1}}, h.pending)
+		assert.Empty(t, r.findings)
+	})
+
+	t.Run("どれにも当たらない訳の無い文書は欠けを挙げる", func(t *testing.T) {
+		t.Parallel()
+		var r result
+		r.classify(d, "a.md", false, newHits())
+		assert.Equal(t, []string{"a.md: 訳 a.ja.md がありません（免除にも未訳の猶予にも当たりません）"}, r.findings)
+	})
+}
+
+func Test_hits_matchPending(t *testing.T) {
+	t.Parallel()
+
+	d := decl{pending: []pendingEntry{
+		{line: 1, paths: []string{"docs/**", "a/**b", "x.md"}},
+		{line: 5, paths: []string{"docs/adr/*.md"}},
+	}}
+	newHits := func() hits { return hits{pending: [][]int{make([]int, 3), make([]int, 1)}} }
+
+	t.Run("当たる path をすべて数える", func(t *testing.T) {
+		t.Parallel()
+		h := newHits()
+		assert.True(t, h.matchPending(d, "docs/adr/a.md"))
+		assert.Equal(t, [][]int{{1, 0, 0}, {1}}, h.pending)
+	})
+
+	t.Run("glob の形でない path は当てない", func(t *testing.T) {
+		t.Parallel()
+		h := newHits()
+		assert.False(t, h.matchPending(d, "a/xb"))
+		assert.Equal(t, [][]int{{0, 0, 0}, {0}}, h.pending)
+	})
+}
+
+func Test_orphanTranslations(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, orphanTranslations([]string{"a.md"}, []string{"a.ja.md"}))
+	assert.Equal(t, []string{"b.ja.md: 正本 b.md がありません", "c/d.ja.md: 正本 c/d.md がありません"},
+		orphanTranslations([]string{"a.md"}, []string{"a.ja.md", "b.ja.md", "c/d.ja.md"}))
+}
+
+func Test_staleDecls(t *testing.T) {
+	t.Parallel()
+
+	d := decl{
+		exempt:  []exemptEntry{{line: 1, path: "x/*.md"}, {line: 3, path: "y.md"}, {line: 5, path: "a/**b"}},
+		pending: []pendingEntry{{line: 7, paths: []string{"docs/**", "z/**", "a/**b"}}},
+	}
+
+	t.Run("当たりの無い免除と猶予の path を挙げ、glob の形でないものは挙げない", func(t *testing.T) {
+		t.Parallel()
+		h := hits{exempt: []int{0, 0, 0}, pending: [][]int{{1, 0, 0}}}
+		assert.Equal(t, []string{
+			declFile + " 3 行目: 免除 \"y.md\" はどの文書にも当たりません",
+			declFile + " 7 行目: 未訳の猶予 \"z/**\" は、訳の無い（免除でない）文書に当たりません",
+		}, staleDecls(d, []string{"x/a.md"}, h))
+	})
+
+	t.Run("当たりに数えていなくても、文書に当たる免除は古くない", func(t *testing.T) {
+		t.Parallel()
+		h := hits{exempt: []int{0, 0, 0}, pending: [][]int{{1, 1, 0}}}
+		assert.Nil(t, staleDecls(d, []string{"x/a.md", "y.md"}, h))
+	})
+
+	t.Run("当たりに数えた免除は古くない", func(t *testing.T) {
+		t.Parallel()
+		h := hits{exempt: []int{1, 1, 0}, pending: [][]int{{1, 1, 0}}}
+		assert.Nil(t, staleDecls(d, nil, h))
+	})
+}

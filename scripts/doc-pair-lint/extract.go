@@ -170,58 +170,75 @@ func read(content string, skip int, known map[string]string) extractor {
 // line は1行を読みます。off はその行の頭の、文書の中のバイトの位置。
 func (x *extractor) line(l string, off int) {
 	if x.inFence {
-		if closesFence(l, x.fenceChar, x.fenceLen) {
-			x.s.fences = append(x.s.fences, fence{info: x.fenceInfo, body: strings.Join(x.fenceBody, "\n")})
-			x.inFence, x.fenceBody = false, nil
-			x.prevPara = false
-
-			return
-		}
-		x.fenceBody = append(x.fenceBody, l)
+		x.fenceLine(l)
 
 		return
 	}
 	startedInComment := x.inComment
-	if !startedInComment {
-		if m := openerRe.FindStringSubmatch(l); m != nil && (m[2][0] != '`' || !strings.Contains(m[3], "`")) {
-			x.inFence, x.fenceChar, x.fenceLen, x.fenceInfo = true, m[2][0], len(m[2]), strings.TrimSpace(m[3])
-			x.prevPara = false
-
-			return
-		}
-		if m := atxRe.FindStringSubmatch(l); m != nil {
-			x.s.headings = append(x.s.headings, m[1])
-			x.scan(l, off, true)
-			x.prevPara = false
-
-			return
-		}
-		if m := setextRe.FindStringSubmatch(l); m != nil && x.prevPara {
-			level := "#"
-			if m[1][0] == '-' {
-				level = "##"
-			}
-			x.s.headings = append(x.s.headings, level)
-			x.prevPara = false
-
-			return
-		}
-		if m := refDefRe.FindStringSubmatch(l); m != nil {
-			dest := normalizeDest(strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">"))
-			x.s.links = append(x.s.links, dest)
-			if x.defs == nil {
-				x.defs = map[string]string{}
-			}
-			if _, dup := x.defs[refLabel(m[1])]; !dup {
-				x.defs[refLabel(m[1])] = dest
-			}
-			x.prevPara = false
-
-			return
-		}
+	if !startedInComment && x.block(l, off) {
+		return
 	}
 	x.scan(l, off, true)
 	x.prevPara = strings.TrimSpace(l) != "" && !startedInComment && !x.inComment && !notParaRe.MatchString(l)
+}
+
+// fenceLine は、コードフェンスの中の1行 l を読みます。l がフェンスを閉じればフェンスを並べ、閉じなければ中身に足す。
+func (x *extractor) fenceLine(l string) {
+	if closesFence(l, x.fenceChar, x.fenceLen) {
+		x.s.fences = append(x.s.fences, fence{info: x.fenceInfo, body: strings.Join(x.fenceBody, "\n")})
+		x.inFence, x.fenceBody = false, nil
+		x.prevPara = false
+
+		return
+	}
+	x.fenceBody = append(x.fenceBody, l)
+}
+
+// block は、コメントの外で始まる1行 l が、フェンスの開き・ATX 見出し・setext の下線・参照の定義のどれかなら、それとして
+// 読んで真を返します。どれでもなければ何も変えずに偽を返す。off はその行の頭の、文書の中のバイトの位置。
+func (x *extractor) block(l string, off int) bool {
+	if m := openerRe.FindStringSubmatch(l); m != nil && (m[2][0] != '`' || !strings.Contains(m[3], "`")) {
+		x.inFence, x.fenceChar, x.fenceLen, x.fenceInfo = true, m[2][0], len(m[2]), strings.TrimSpace(m[3])
+		x.prevPara = false
+
+		return true
+	}
+	if m := atxRe.FindStringSubmatch(l); m != nil {
+		x.s.headings = append(x.s.headings, m[1])
+		x.scan(l, off, true)
+		x.prevPara = false
+
+		return true
+	}
+	if m := setextRe.FindStringSubmatch(l); m != nil && x.prevPara {
+		level := "#"
+		if m[1][0] == '-' {
+			level = "##"
+		}
+		x.s.headings = append(x.s.headings, level)
+		x.prevPara = false
+
+		return true
+	}
+	if m := refDefRe.FindStringSubmatch(l); m != nil {
+		x.define(m[1], normalizeDest(strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">")))
+		x.prevPara = false
+
+		return true
+	}
+
+	return false
+}
+
+// define は、参照の定義 label の指し先 dest をリンクとして並べ、この読みの定義に加えます。同じラベルは最初の定義が勝つ。
+func (x *extractor) define(label, dest string) {
+	x.s.links = append(x.s.links, dest)
+	if x.defs == nil {
+		x.defs = map[string]string{}
+	}
+	if _, dup := x.defs[refLabel(label)]; !dup {
+		x.defs[refLabel(label)] = dest
+	}
 }
 
 // closesFence は、l が文字 c を n 個以上並べただけの（前後の空白を除いて）行かを返します。
@@ -244,18 +261,7 @@ func closesFence(l string, c byte, n int) bool {
 func (x *extractor) scan(s string, off int, comments bool) {
 	for i := 0; i < len(s); {
 		if x.inComment {
-			j := strings.Index(s[i:], "-->")
-			if j < 0 {
-				x.commentBuf.WriteString(s[i:] + "\n")
-
-				return
-			}
-			x.commentBuf.WriteString(s[i : i+j])
-			x.inComment = false
-			if body := strings.TrimSpace(x.commentBuf.String()); x.marker(body) {
-				x.s.markers = append(x.s.markers, marker{start: x.commentAt, end: off + i + j + 3})
-			}
-			i += j + 3
+			i = x.commentEnd(s, i, off)
 
 			continue
 		}
@@ -269,44 +275,80 @@ func (x *extractor) scan(s string, off int, comments bool) {
 			x.commentBuf.Reset()
 			i += 4
 		case c == '<':
-			if m := autolinkRe.FindStringSubmatch(s[i:]); m != nil {
-				x.s.links = append(x.s.links, normalizeDest(m[1]))
-				i += len(m[0])
-
-				continue
-			}
-			i++
+			i = x.autolink(s, i)
 		case c == '[' || (c == '!' && i+1 < len(s) && s[i+1] == '['):
-			start := i
-			if c == '!' {
-				start++
-			}
-			dest, textEnd, end, ok := parseLink(s, start)
-			if !ok {
-				// 定義の無いラベルは参照ではない（`map[string][]byte` のような角括弧の地の文）。`[` の次から読み直すので、
-				// 続く `[x](dest)` は inline のリンクとして読む。
-				if label, textEnd, end, ok := parseRefUse(s, start); ok {
-					if dest, defined := x.known[label]; defined || x.collecting {
-						if defined {
-							x.s.links = append(x.s.links, dest)
-						}
-						x.scan(s[start+1:textEnd], off+start+1, false)
-						i = end
-
-						continue
-					}
-				}
-				i = start + 1
-
-				continue
-			}
-			x.s.links = append(x.s.links, normalizeDest(dest))
-			x.scan(s[start+1:textEnd], off+start+1, false)
-			i = end
+			i = x.link(s, i, off)
 		default:
 			i++
 		}
 	}
+}
+
+// commentEnd は、開いている HTML コメントの続きを s[i] から読み、読み終えた位置を返します。`-->` で閉じれば、中身が
+// 照らす印なら印として並べ、閉じの後ろの位置を返す。閉じなければ行の残りを中身に足し、len(s) を返す。off は s の頭の、
+// 文書の中のバイトの位置。
+func (x *extractor) commentEnd(s string, i, off int) int {
+	j := strings.Index(s[i:], "-->")
+	if j < 0 {
+		x.commentBuf.WriteString(s[i:] + "\n")
+
+		return len(s)
+	}
+	x.commentBuf.WriteString(s[i : i+j])
+	x.inComment = false
+	if body := strings.TrimSpace(x.commentBuf.String()); x.marker(body) {
+		x.s.markers = append(x.s.markers, marker{start: x.commentAt, end: off + i + j + 3})
+	}
+
+	return i + j + 3
+}
+
+// autolink は、s[i] の `<` が autolink を開くなら指し先をリンクとして並べてその後ろの位置を、開かなければ i+1 を返します。
+func (x *extractor) autolink(s string, i int) int {
+	if m := autolinkRe.FindStringSubmatch(s[i:]); m != nil {
+		x.s.links = append(x.s.links, normalizeDest(m[1]))
+
+		return i + len(m[0])
+	}
+
+	return i + 1
+}
+
+// link は、s[i] の `[`（または画像の `![`）から inline のリンクか参照の使用を読み、読み終えた位置を返します。リンクの
+// 文字の中も読む。off は s の頭の、文書の中のバイトの位置。
+func (x *extractor) link(s string, i, off int) int {
+	start := i
+	if s[i] == '!' {
+		start++
+	}
+	dest, textEnd, end, ok := parseLink(s, start)
+	if !ok {
+		return x.refUse(s, start, off)
+	}
+	x.s.links = append(x.s.links, normalizeDest(dest))
+	x.scan(s[start+1:textEnd], off+start+1, false)
+
+	return end
+}
+
+// refUse は、s[start] の `[` から参照の使用を読み、読み終えた位置を返します。定義の無いラベルは参照ではない
+// （`map[string][]byte` のような角括弧の地の文）ので、start+1 を返す —— `[` の次から読み直すので、続く `[x](dest)` は
+// inline のリンクとして読む。定義を集める読みでは、ラベルによらず使用として読み飛ばす。
+func (x *extractor) refUse(s string, start, off int) int {
+	label, textEnd, end, ok := parseRefUse(s, start)
+	if !ok {
+		return start + 1
+	}
+	dest, defined := x.known[label]
+	if !defined && !x.collecting {
+		return start + 1
+	}
+	if defined {
+		x.s.links = append(x.s.links, dest)
+	}
+	x.scan(s[start+1:textEnd], off+start+1, false)
+
+	return end
 }
 
 // parseRefUse は、s[open] の `[` から参照の使用 `[t][x]`・`[t][]` を読みます。ラベル（`[]` なら t）、リンクの文字の
@@ -356,51 +398,79 @@ func parseLink(s string, open int) (dest string, textEnd, end int, ok bool) {
 	if textEnd < 0 || textEnd+1 >= len(s) || s[textEnd+1] != '(' {
 		return "", 0, 0, false
 	}
-	i := skipSpaces(s, textEnd+2)
-	if i < len(s) && s[i] == '<' {
-		j := strings.IndexByte(s[i:], '>')
-		if j < 0 {
-			return "", 0, 0, false
-		}
-		dest, i = s[i+1:i+j], i+j+1
-	} else {
-		start, depth := i, 0
-	loop:
-		for i < len(s) {
-			switch s[i] {
-			case '\\':
-				i++
-			case '(':
-				depth++
-			case ')':
-				if depth == 0 {
-					break loop
-				}
-				depth--
-			case ' ', '\t':
-				break loop
-			}
-			i++
-		}
-		dest = s[start:min(i, len(s))]
+	dest, i, ok := parseDest(s, skipSpaces(s, textEnd+2))
+	if !ok {
+		return "", 0, 0, false
 	}
-	i = skipSpaces(s, i)
-	if i < len(s) && (s[i] == '"' || s[i] == '\'' || s[i] == '(') {
-		closeCh := s[i]
-		if closeCh == '(' {
-			closeCh = ')'
-		}
-		j := strings.IndexByte(s[i+1:], closeCh)
-		if j < 0 {
-			return "", 0, 0, false
-		}
-		i = skipSpaces(s, i+1+j+1)
-	}
-	if i >= len(s) || s[i] != ')' {
+	i, ok = skipTitle(s, skipSpaces(s, i))
+	if !ok || i >= len(s) || s[i] != ')' {
 		return "", 0, 0, false
 	}
 
 	return dest, textEnd, i + 1, true
+}
+
+// parseDest は、s[i] からリンクの指し先（`<...>` か、空白か対応の無い `)` までの並び）を読み、指し先とその後ろの位置を
+// 返します。`<` の閉じが無ければ偽。
+func parseDest(s string, i int) (dest string, next int, ok bool) {
+	if i >= len(s) || s[i] != '<' {
+		end := bareDestEnd(s, i)
+
+		return s[i:min(end, len(s))], end, true
+	}
+	j := strings.IndexByte(s[i:], '>')
+	if j < 0 {
+		return "", 0, false
+	}
+
+	return s[i+1 : i+j], i + j + 1, true
+}
+
+// bareDestEnd は、s[i] から始まる `<` で囲まない指し先の後ろの位置（空白か、対応の無い `)` の位置）を返します。`\` は
+// 次の1文字を逃がすので、行末の `\` では len(s)+1 を返す。
+func bareDestEnd(s string, i int) int {
+	depth := 0
+	for i < len(s) {
+		switch s[i] {
+		case '\\':
+			i++
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		case ' ', '\t':
+			return i
+		}
+		i++
+	}
+
+	return i
+}
+
+// skipTitle は、s[i] から始まるリンクの title（`"..."`・`'...'`・`(...)`）とその後ろの空白を飛ばした位置を返します。
+// title が無ければ i を返す。title の閉じが無ければ偽。
+func skipTitle(s string, i int) (int, bool) {
+	if i >= len(s) {
+		return i, true
+	}
+	var closeCh byte
+	switch s[i] {
+	case '"', '\'':
+		closeCh = s[i]
+	case '(':
+		closeCh = ')'
+	default:
+		return i, true
+	}
+	j := strings.IndexByte(s[i+1:], closeCh)
+	if j < 0 {
+		return 0, false
+	}
+
+	return skipSpaces(s, i+1+j+1), true
 }
 
 // matchBracket は、s[open] の `[` に対応する `]` の位置を返します。逃がした文字と inline code の中は数えません。

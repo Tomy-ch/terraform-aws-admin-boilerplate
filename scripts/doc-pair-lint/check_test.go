@@ -310,3 +310,86 @@ func Test_shown(t *testing.T) {
 	assert.Equal(t, `"`+strings.Repeat("x", maxShown)+`"`, shown([]string{strings.Repeat("x", maxShown)}, 0))
 	assert.Equal(t, `"`+strings.Repeat("x", maxShown)+`…"`, shown([]string{strings.Repeat("x", maxShown+1)}, 0))
 }
+
+func Test_unsettledSides(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, unsettledSides(structure{}, structure{}))
+	assert.Equal(t, []string{
+		"正本の参照の定義が定まりません（リンクの文字かラベルの中の <!-- がコメントの境界を動かします）",
+		"訳の参照の定義が定まりません（リンクの文字かラベルの中の <!-- がコメントの境界を動かします）",
+	}, unsettledSides(structure{unsettled: true}, structure{unsettled: true}))
+	got := unsettledSides(structure{}, structure{unsettled: true})
+	require.Len(t, got, 1)
+	assert.True(t, strings.HasPrefix(got[0], "訳の"))
+}
+
+func Test_diffStructure(t *testing.T) {
+	t.Parallel()
+
+	t.Run("同じ構造は食い違わない", func(t *testing.T) {
+		t.Parallel()
+		s := structure{headings: []string{"#"}, links: []string{"a"}, fences: []fence{{info: "sh", body: "x"}}}
+		assert.Nil(t, diffStructure(s, s))
+	})
+
+	t.Run("見出し・フェンス・リンク・印・生成区間の順に挙げる", func(t *testing.T) {
+		t.Parallel()
+		a := structure{
+			headings: []string{"#"}, fences: []fence{{info: "sh"}}, links: []string{"a"},
+			markers: []marker{{text: "<!-- END_X -->"}}, regions: []region{{name: "X"}},
+		}
+		got := diffStructure(a, structure{})
+		require.Len(t, got, 5)
+		for i, what := range []string{"見出しの階層の並び", "コードフェンスの info string の並び", "リンクの指し先の並び", "印の HTML コメントの並び", "生成区間の名前の並び"} {
+			assert.True(t, strings.HasPrefix(got[i], what+"が食い違います"), got[i])
+		}
+	})
+}
+
+func Test_diffFences(t *testing.T) {
+	t.Parallel()
+
+	t.Run("info string の並びが食い違えば中身は比べない", func(t *testing.T) {
+		t.Parallel()
+		got := diffFences([]fence{{info: "sh", body: "a"}}, []fence{{info: "go", body: "b"}})
+		assert.True(t, strings.HasPrefix(got, "コードフェンスの info string の並びが食い違います"), got)
+	})
+
+	t.Run("中身は最初の食い違いだけを挙げる", func(t *testing.T) {
+		t.Parallel()
+		got := diffFences([]fence{{body: "a"}, {body: "b"}, {body: "c"}}, []fence{{body: "a"}, {body: "x"}, {body: "y"}})
+		assert.Equal(t, "2 番目のコードフェンスの中身が食い違います（1 行目: 正本 \"b\" / 訳 \"x\"）", got)
+	})
+
+	t.Run("同じなら空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, diffFences([]fence{{info: "sh", body: "a"}}, []fence{{info: "sh", body: "a"}}))
+	})
+}
+
+func Test_diffRegions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前の並びが食い違えば中身は比べない", func(t *testing.T) {
+		t.Parallel()
+		got := diffRegions([]region{{name: "A", body: "x"}}, []region{{name: "B", body: "y"}})
+		require.Len(t, got, 1)
+		assert.True(t, strings.HasPrefix(got[0], "生成区間の名前の並びが食い違います"), got[0])
+	})
+
+	t.Run("中身は食い違う区間ごとに挙げる", func(t *testing.T) {
+		t.Parallel()
+		got := diffRegions([]region{{name: "A", body: "a"}, {name: "B", body: "b"}, {name: "C", body: "c"}},
+			[]region{{name: "A", body: "x"}, {name: "B", body: "b"}, {name: "C", body: "y"}})
+		assert.Equal(t, []string{
+			"生成区間 A の中身が食い違います（1 行目: 正本 \"a\" / 訳 \"x\"）",
+			"生成区間 C の中身が食い違います（1 行目: 正本 \"c\" / 訳 \"y\"）",
+		}, got)
+	})
+
+	t.Run("同じなら nil", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, diffRegions([]region{{name: "A", body: "a"}}, []region{{name: "A", body: "a"}}))
+	})
+}

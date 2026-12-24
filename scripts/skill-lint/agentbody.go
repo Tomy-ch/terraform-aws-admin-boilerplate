@@ -41,7 +41,7 @@ func collectAgentBodies(root string, agents pair) ([]agentBody, error) {
 		file := claudeAgentsDir + "/" + name + claudeAgentExt
 		content, err := os.ReadFile(filepath.Clean(filepath.Join(root, filepath.FromSlash(file))))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", file)
+			return nil, xerrors.Wrapf(err, readFailure, file)
 		}
 		bodies = append(bodies, agentBody{dir: claudeAgentsDir, file: file, body: content})
 		ja := claudeAgentsDir + "/" + name + translationExt
@@ -49,7 +49,7 @@ func collectAgentBodies(root string, agents pair) ([]agentBody, error) {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
-			return nil, xerrors.Wrapf(err, "%s の読み取り", ja)
+			return nil, xerrors.Wrapf(err, readFailure, ja)
 		default:
 			bodies = append(bodies, agentBody{dir: claudeAgentsDir, file: ja, body: content})
 		}
@@ -63,7 +63,7 @@ func collectAgentBodies(root string, agents pair) ([]agentBody, error) {
 		file := codexAgentsDir + "/" + name + codexAgentExt
 		content, err := os.ReadFile(filepath.Clean(filepath.Join(root, filepath.FromSlash(file))))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", file)
+			return nil, xerrors.Wrapf(err, readFailure, file)
 		}
 		values, err := parseTOML(content)
 		if err != nil {

@@ -32,6 +32,8 @@ const (
 	declFile = ".agents/doc-pair/doc-pair.toml"
 	jaSuffix = ".ja.md"
 	mdSuffix = ".md"
+	// pathErrFormat は、読めないファイルのパスと理由を errRead に添える書式。
+	pathErrFormat = "%s: %v"
 )
 
 var (
@@ -154,76 +156,110 @@ func jaOf(doc string) string {
 	return strings.TrimSuffix(doc, mdSuffix) + jaSuffix
 }
 
+// hits は、宣言の path ごとに当たった文書の数です。exempt[i] は i 番目の免除、pending[i][j] は i 番目の猶予の j 番目の
+// path。
+type hits struct {
+	exempt  []int
+	pending [][]int
+}
+
 // plan は、宣言の検査（checkDecl）と、文書ごとの免除・猶予・訳の有無の判定をして、照らす対と問題を返します。
 // 文書に当たる免除は猶予より先に効く。猶予の path は、訳の無い免除でない文書に1件も当たらなければ古い。
 func plan(d decl, docs, trans []string, now time.Time) result {
 	r := result{findings: checkDecl(d, now)}
-	docSet := make(map[string]bool, len(docs))
-	for _, f := range docs {
-		docSet[f] = true
-	}
 	transSet := make(map[string]bool, len(trans))
 	for _, f := range trans {
 		transSet[f] = true
 	}
 
-	exemptHits := make([]int, len(d.exempt))
-	pendingHits := make([][]int, len(d.pending))
+	h := hits{exempt: make([]int, len(d.exempt)), pending: make([][]int, len(d.pending))}
 	for i, p := range d.pending {
-		pendingHits[i] = make([]int, len(p.paths))
+		h.pending[i] = make([]int, len(p.paths))
 	}
 	for _, f := range docs {
-		hasJa := transSet[jaOf(f)]
-		if i := matchExempt(d, f); i >= 0 {
-			exemptHits[i]++
-			r.exempt++
-			if hasJa {
-				r.findings = append(r.findings, fmt.Sprintf("%s: 免除（%s %d 行目）の文書が訳 %s を持ちます", f, declFile, d.exempt[i].line, jaOf(f)))
-			}
-
-			continue
-		}
-		if hasJa {
-			r.pairs = append(r.pairs, pair{doc: f, ja: jaOf(f)})
-
-			continue
-		}
-		hit := false
-		for i, p := range d.pending {
-			for j, g := range p.paths {
-				if checksdecl.ValidateGlob(g) == nil && checksdecl.MatchGlob(g, f) {
-					pendingHits[i][j]++
-					hit = true
-				}
-			}
-		}
-		if hit {
-			r.pending++
-
-			continue
-		}
-		r.findings = append(r.findings, fmt.Sprintf("%s: 訳 %s がありません（免除にも未訳の猶予にも当たりません）", f, jaOf(f)))
+		r.classify(d, f, transSet[jaOf(f)], h)
 	}
+	r.findings = append(r.findings, orphanTranslations(docs, trans)...)
+	r.findings = append(r.findings, staleDecls(d, docs, h)...)
+
+	return r
+}
+
+// classify は、文書 f（hasJa はその訳が追跡されていること）を、免除・照らす対・未訳の猶予のどれかとして r へ数え、
+// どれにも当たらなければ訳の欠けを問題に加えます。当たった宣言の path を h に数える。
+func (r *result) classify(d decl, f string, hasJa bool, h hits) {
+	if i := matchExempt(d, f); i >= 0 {
+		h.exempt[i]++
+		r.exempt++
+		if hasJa {
+			r.findings = append(r.findings, fmt.Sprintf("%s: 免除（%s %d 行目）の文書が訳 %s を持ちます", f, declFile, d.exempt[i].line, jaOf(f)))
+		}
+
+		return
+	}
+	if hasJa {
+		r.pairs = append(r.pairs, pair{doc: f, ja: jaOf(f)})
+
+		return
+	}
+	if h.matchPending(d, f) {
+		r.pending++
+
+		return
+	}
+	r.findings = append(r.findings, fmt.Sprintf("%s: 訳 %s がありません（免除にも未訳の猶予にも当たりません）", f, jaOf(f)))
+}
+
+// matchPending は、文書 f に当たる猶予の path（glob の形でないものを除く）をすべて h に数え、1つでも当たったかを返します。
+func (h hits) matchPending(d decl, f string) bool {
+	hit := false
+	for i, p := range d.pending {
+		for j, g := range p.paths {
+			if checksdecl.ValidateGlob(g) == nil && checksdecl.MatchGlob(g, f) {
+				h.pending[i][j]++
+				hit = true
+			}
+		}
+	}
+
+	return hit
+}
+
+// orphanTranslations は、訳 trans のうち、正本が文書 docs に無いものの問題を返します。
+func orphanTranslations(docs, trans []string) []string {
+	docSet := make(map[string]bool, len(docs))
+	for _, f := range docs {
+		docSet[f] = true
+	}
+	var out []string
 	for _, t := range trans {
 		if doc := strings.TrimSuffix(t, jaSuffix) + mdSuffix; !docSet[doc] {
-			r.findings = append(r.findings, fmt.Sprintf("%s: 正本 %s がありません", t, doc))
+			out = append(out, fmt.Sprintf("%s: 正本 %s がありません", t, doc))
 		}
 	}
+
+	return out
+}
+
+// staleDecls は、どの文書にも当たらない免除と、訳の無い免除でない文書に当たらない（h に数が無い）猶予の path の問題を
+// 返します。glob の形でない path は checkDecl が挙げるので、ここでは挙げない。
+func staleDecls(d decl, docs []string, h hits) []string {
+	var out []string
 	for i, e := range d.exempt {
-		if checksdecl.ValidateGlob(e.path) == nil && exemptHits[i] == 0 &&
+		if checksdecl.ValidateGlob(e.path) == nil && h.exempt[i] == 0 &&
 			!slices.ContainsFunc(docs, func(f string) bool { return checksdecl.MatchGlob(e.path, f) }) {
-			r.findings = append(r.findings, fmt.Sprintf("%s %d 行目: 免除 %q はどの文書にも当たりません", declFile, e.line, e.path))
+			out = append(out, fmt.Sprintf("%s %d 行目: 免除 %q はどの文書にも当たりません", declFile, e.line, e.path))
 		}
 	}
 	for i, p := range d.pending {
 		for j, g := range p.paths {
-			if checksdecl.ValidateGlob(g) == nil && pendingHits[i][j] == 0 {
-				r.findings = append(r.findings, fmt.Sprintf("%s %d 行目: 未訳の猶予 %q は、訳の無い（免除でない）文書に当たりません", declFile, p.line, g))
+			if checksdecl.ValidateGlob(g) == nil && h.pending[i][j] == 0 {
+				out = append(out, fmt.Sprintf("%s %d 行目: 未訳の猶予 %q は、訳の無い（免除でない）文書に当たりません", declFile, p.line, g))
 			}
 		}
 	}
 
-	return r
+	return out
 }
 
 // matchExempt は、文書 f に当たる最初の免除の位置を返します。当たらなければ -1。
@@ -241,20 +277,20 @@ func matchExempt(d decl, f string) int {
 func readRegular(root, rel string) ([]byte, error) {
 	r, err := os.OpenRoot(root)
 	if err != nil {
-		return nil, xerrors.Wrapf(errRead, "%s: %v", rel, err)
+		return nil, xerrors.Wrapf(errRead, pathErrFormat, rel, err)
 	}
 	defer func() { _ = r.Close() }()
 	name := filepath.FromSlash(rel)
 	info, err := r.Lstat(name)
 	if err != nil {
-		return nil, xerrors.Wrapf(errRead, "%s: %v", rel, err)
+		return nil, xerrors.Wrapf(errRead, pathErrFormat, rel, err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, xerrors.Wrapf(errRead, "%s: 通常のファイルではありません", rel)
 	}
 	b, err := r.ReadFile(name)
 	if err != nil {
-		return nil, xerrors.Wrapf(errRead, "%s: %v", rel, err)
+		return nil, xerrors.Wrapf(errRead, pathErrFormat, rel, err)
 	}
 
 	return b, nil
@@ -264,12 +300,12 @@ func readRegular(root, rel string) ([]byte, error) {
 func statRegular(root, rel string) error {
 	r, err := os.OpenRoot(root)
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", rel, err)
+		return xerrors.Wrapf(errRead, pathErrFormat, rel, err)
 	}
 	defer func() { _ = r.Close() }()
 	info, err := r.Lstat(filepath.FromSlash(rel))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", rel, err)
+		return xerrors.Wrapf(errRead, pathErrFormat, rel, err)
 	}
 	if !info.Mode().IsRegular() {
 		return xerrors.Wrapf(errRead, "%s: 通常のファイルではありません", rel)

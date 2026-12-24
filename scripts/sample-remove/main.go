@@ -355,23 +355,11 @@ func withTranslations(paths []string) []string {
 // 例として持つ。書き換えたファイルは、残る名前空間 others の印もまだ解釈できることを確かめる —— 名前空間をまたいで交差する
 // 区間（sample:begin、sonarcloud:begin、sample:end、sonarcloud:end）は、片方を取り除くと他方の印を壊す。
 func buildKeeping(root string, ds []domain, list func(string) ([]string, error), keep, others []string) (plan, error) {
-	p := plan{writes: map[string]string{}}
-	for _, d := range ds {
-		for _, path := range d.paths {
-			// リンク先をたどらない。先の無いリンクも消すパスである（present と同じ）。
-			if _, err := os.Lstat(filepath.Join(root, path)); err != nil {
-				return plan{}, xerrors.Wrapf(errMissingPath, "%s（%s）", path, d.name)
-			}
-			p.deletes = append(p.deletes, path)
-			// 消す文書の訳（ADR-0701 決定7）も消す。訳だけが残ると、正本の無い訳になる。
-			if base, ok := strings.CutSuffix(path, ".md"); ok && !strings.HasSuffix(path, translationSuffix) {
-				ja := base + translationSuffix
-				if _, err := os.Stat(filepath.Join(root, ja)); err == nil {
-					p.deletes = append(p.deletes, ja)
-				}
-			}
-		}
+	deletes, err := deletePaths(root, ds)
+	if err != nil {
+		return plan{}, err
 	}
+	p := plan{writes: map[string]string{}, deletes: deletes}
 	files, err := list(root)
 	if err != nil {
 		return plan{}, err
@@ -384,21 +372,12 @@ func buildKeeping(root string, ds []domain, list func(string) ([]string, error),
 		if under(f, p.deletes) || under(f, keep) {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
+		content, n, err := stripFile(root, f, nss, others)
 		if err != nil {
-			return plan{}, readErr(f, err)
-		}
-		content, n, err := stripAll(string(b), nss)
-		if err != nil {
-			return plan{}, xerrors.Join(errBadMarker, xerrors.Wrap(err, f))
+			return plan{}, err
 		}
 		if n == 0 {
 			continue
-		}
-		for _, ns := range others {
-			if _, err := markers.New(ns).Strip(content); err != nil {
-				return plan{}, xerrors.Join(errBadMarker, xerrors.Wrapf(err, "%s（%s の印を取り除いた後の %s の印）", f, strings.Join(nss, "・"), ns))
-			}
 		}
 		p.writes[f] = content
 		p.markerCount += n
@@ -407,19 +386,80 @@ func buildKeeping(root string, ds []domain, list func(string) ([]string, error),
 	if p.markerCount == 0 {
 		return plan{}, errNoTargets
 	}
-	if err := prunePins(root, ds, files, &p); err != nil {
-		return plan{}, err
-	}
-	if err := dropChecks(root, ds, &p); err != nil {
-		return plan{}, err
-	}
-	if err := dropReleaseChecks(root, ds, &p); err != nil {
-		return plan{}, err
-	}
-	if err := dropJSONKeys(root, ds, &p); err != nil {
+	if err := dropDerived(root, ds, files, &p); err != nil {
 		return plan{}, err
 	}
 	return p, nil
+}
+
+// deletePaths は、ds の消すパスと、そのうちの文書の root の下に在る訳を、manifest の順に返します。消すパスが root の下に
+// 無ければ errMissingPath。
+func deletePaths(root string, ds []domain) ([]string, error) {
+	var out []string
+	for _, d := range ds {
+		for _, path := range d.paths {
+			// リンク先をたどらない。先の無いリンクも消すパスである（present と同じ）。
+			if _, err := os.Lstat(filepath.Join(root, path)); err != nil {
+				return nil, xerrors.Wrapf(errMissingPath, "%s（%s）", path, d.name)
+			}
+			out = append(out, path)
+			// 消す文書の訳（ADR-0701 決定7）も消す。訳だけが残ると、正本の無い訳になる。
+			if ja, ok := existingTranslation(root, path); ok {
+				out = append(out, ja)
+			}
+		}
+	}
+	return out, nil
+}
+
+// existingTranslation は、path が文書 X.md（訳 X.ja.md でない）で、root の下にその訳 X.ja.md が在れば、訳のパスを返します。
+func existingTranslation(root, path string) (string, bool) {
+	base, ok := strings.CutSuffix(path, ".md")
+	if !ok || strings.HasSuffix(path, translationSuffix) {
+		return "", false
+	}
+	ja := base + translationSuffix
+	if _, err := os.Stat(filepath.Join(root, ja)); err != nil {
+		return "", false
+	}
+	return ja, true
+}
+
+// stripFile は、root の下のファイル f から nss の名前空間の印の区間を取り除いた内容と印の数を返します。印があれば、取り除いた
+// 内容で、残る名前空間 others の印をまだ解釈できることを確かめる。解釈できない印は errBadMarker。
+func stripFile(root, f string, nss, others []string) (string, int, error) {
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
+	if err != nil {
+		return "", 0, readErr(f, err)
+	}
+	content, n, err := stripAll(string(b), nss)
+	if err != nil {
+		return "", 0, xerrors.Join(errBadMarker, xerrors.Wrap(err, f))
+	}
+	if n == 0 {
+		return content, 0, nil
+	}
+	for _, ns := range others {
+		if _, err := markers.New(ns).Strip(content); err != nil {
+			return "", 0, xerrors.Join(errBadMarker, xerrors.Wrapf(err, "%s（%s の印を取り除いた後の %s の印）", f, strings.Join(nss, "・"), ns))
+		}
+	}
+	return content, n, nil
+}
+
+// dropDerived は、ds を取り除いた後に参照されない action の pin（prunePins）と、ds の manifest が名指す gate の検査・
+// usecase ごとの必須の検査・JSON のキーを外す書き換えを、この順に p へ加えます。files は追跡されているファイル。
+func dropDerived(root string, ds []domain, files []string, p *plan) error {
+	if err := prunePins(root, ds, files, p); err != nil {
+		return err
+	}
+	if err := dropChecks(root, ds, p); err != nil {
+		return err
+	}
+	if err := dropReleaseChecks(root, ds, p); err != nil {
+		return err
+	}
+	return dropJSONKeys(root, ds, p)
 }
 
 // stripAll は、content から nss の名前空間の印の区間を順に取り除き、取り除いた内容と印の数を返します。名前空間の

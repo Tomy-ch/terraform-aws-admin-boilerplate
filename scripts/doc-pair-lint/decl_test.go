@@ -278,3 +278,204 @@ func Test_elements(t *testing.T) {
 		})
 	}
 }
+
+func Test_declParser_line(t *testing.T) {
+	t.Parallel()
+
+	t.Run("表の見出しで表を足し、読んだキーを忘れる", func(t *testing.T) {
+		t.Parallel()
+		var p declParser
+		require.NoError(t, p.line(1, "[[exempt]]"))
+		require.NoError(t, p.line(2, `path = "a"`))
+		require.NoError(t, p.line(3, "[[exempt]]"))
+		require.NoError(t, p.line(4, `path = "b"`))
+		require.NoError(t, p.line(5, "[[pending]]"))
+		assert.Equal(t, decl{
+			exempt:  []exemptEntry{{line: 1, path: "a"}, {line: 3, path: "b"}},
+			pending: []pendingEntry{{line: 5}},
+		}, p.d)
+		assert.Equal(t, "pending", p.table)
+		assert.Empty(t, p.seen)
+	})
+
+	t.Run("空の行は読み飛ばす", func(t *testing.T) {
+		t.Parallel()
+		var p declParser
+		require.NoError(t, p.line(1, ""))
+		assert.Equal(t, decl{}, p.d)
+	})
+
+	t.Run("開いた配列の中の行は、見出しの形でも配列の続き", func(t *testing.T) {
+		t.Parallel()
+		p := declParser{d: decl{pending: []pendingEntry{{line: 1}}}, table: "pending", arrayKey: "paths", arrayLine: 2}
+		err := p.line(3, "[[exempt]]")
+		require.ErrorIs(t, err, errDecl)
+		assert.Empty(t, p.d.exempt)
+	})
+
+	t.Run("キーの形でない行は errDecl", func(t *testing.T) {
+		t.Parallel()
+		p := declParser{table: "exempt", d: decl{exempt: []exemptEntry{{line: 1}}}, seen: map[string]bool{}}
+		err := p.line(2, "何か")
+		require.ErrorIs(t, err, errDecl)
+		assert.Contains(t, err.Error(), "2 行目")
+	})
+}
+
+func Test_declParser_continueArray(t *testing.T) {
+	t.Parallel()
+
+	open := func() *declParser {
+		p := &declParser{d: decl{pending: []pendingEntry{{line: 1}}}, table: "pending", arrayKey: "paths", arrayLine: 2}
+		p.arrayBody.WriteString("\"a\",\n")
+
+		return p
+	}
+
+	t.Run("閉じない行は本文に積む", func(t *testing.T) {
+		t.Parallel()
+		p := open()
+		require.NoError(t, p.continueArray(3, `"b",`))
+		assert.Equal(t, "paths", p.arrayKey)
+		assert.Equal(t, "\"a\",\n\"b\",\n", p.arrayBody.String())
+		assert.Nil(t, p.d.pending[0].paths)
+	})
+
+	t.Run("閉じの行で要素を今の猶予に置き、配列を閉じる", func(t *testing.T) {
+		t.Parallel()
+		p := open()
+		require.NoError(t, p.continueArray(3, `"b"]`))
+		assert.Empty(t, p.arrayKey)
+		assert.Equal(t, []string{"a", "b"}, p.d.pending[0].paths)
+	})
+
+	t.Run("閉じの後ろの文字はその行の errDecl", func(t *testing.T) {
+		t.Parallel()
+		err := open().continueArray(3, `] x`)
+		require.ErrorIs(t, err, errDecl)
+		assert.Contains(t, err.Error(), "3 行目: 配列の閉じの後ろに \"x\" があります")
+	})
+
+	t.Run("読めない要素は開いた行の errDecl", func(t *testing.T) {
+		t.Parallel()
+		err := open().continueArray(3, `b]`)
+		require.ErrorIs(t, err, errDecl)
+		assert.Contains(t, err.Error(), "2 行目で開いた配列")
+	})
+}
+
+func Test_declParser_keyLine(t *testing.T) {
+	t.Parallel()
+
+	inPending := func() *declParser {
+		return &declParser{d: decl{pending: []pendingEntry{{line: 1}}}, table: "pending", seen: map[string]bool{}}
+	}
+
+	t.Run("スカラーを置き、キーを覚える", func(t *testing.T) {
+		t.Parallel()
+		p := inPending()
+		require.NoError(t, p.keyLine(2, `reason = "r"`))
+		assert.Equal(t, "r", p.d.pending[0].reason)
+		assert.True(t, p.seen["reason"])
+	})
+
+	t.Run("同じ行で閉じる配列は要素を置く", func(t *testing.T) {
+		t.Parallel()
+		p := inPending()
+		require.NoError(t, p.keyLine(2, `paths = ["a", "b"]`))
+		assert.Equal(t, []string{"a", "b"}, p.d.pending[0].paths)
+		assert.Empty(t, p.arrayKey)
+	})
+
+	t.Run("閉じない配列は続きを読む状態にする", func(t *testing.T) {
+		t.Parallel()
+		p := inPending()
+		require.NoError(t, p.keyLine(2, `paths = ["a",`))
+		assert.Equal(t, "paths", p.arrayKey)
+		assert.Equal(t, 2, p.arrayLine)
+		assert.Equal(t, "\"a\",\n", p.arrayBody.String())
+	})
+
+	for name, tc := range map[string]struct {
+		p    func() *declParser
+		line string
+		want string
+	}{
+		"表の前のキー":      {p: func() *declParser { return &declParser{} }, line: `path = "a"`, want: "2 行目: 表の見出しより前にキー path があります"},
+		"同じ表の同じキー":    {p: func() *declParser { p := inPending(); p.seen["reason"] = true; return p }, line: `reason = "r"`, want: "2 行目: キー reason が同じ表に2度あります"},
+		"表が持たないキー":    {p: inPending, line: `path = "a"`, want: "2 行目: [[pending]] はキー path を持ちません"},
+		"配列の閉じの後ろの文字": {p: inPending, line: `paths = ["a"] x`, want: "2 行目: 配列の閉じの後ろに \"x\" があります"},
+		"読めない配列の要素":   {p: inPending, line: `paths = [a]`, want: "2 行目: 配列の要素を読めません"},
+	} {
+		t.Run(name+"は errDecl", func(t *testing.T) {
+			t.Parallel()
+			err := tc.p().keyLine(2, tc.line)
+			require.ErrorIs(t, err, errDecl)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func Test_arrayEnd(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		in     string
+		inner  string
+		closed bool
+		err    bool
+	}{
+		"閉じが無ければそのまま":       {in: `"a",`, inner: `"a",`},
+		"閉じの前を返す":           {in: `"a", "b"]  `, inner: `"a", "b"`, closed: true},
+		"引用符の中の ] は閉じでない":   {in: `"[a]"`, inner: `"[a]"`},
+		"引用符の中の ] の後ろの閉じ":   {in: `"[a]"]`, inner: `"[a]"`, closed: true},
+		"閉じの後ろの文字は errDecl": {in: `"a"] x`, closed: true, err: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inner, closed, err := arrayEnd(tc.in)
+			assert.Equal(t, tc.closed, closed)
+			if tc.err {
+				require.ErrorIs(t, err, errDecl)
+
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.inner, inner)
+		})
+	}
+}
+
+func Test_checkPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("問題の無い path は覚えて何も返さない", func(t *testing.T) {
+		t.Parallel()
+		declared := map[string]int{}
+		assert.Nil(t, checkPath(declared, 3, "免除", "a.md"))
+		assert.Equal(t, map[string]int{"a.md": 3}, declared)
+	})
+
+	t.Run("空の path は覚えない", func(t *testing.T) {
+		t.Parallel()
+		declared := map[string]int{}
+		assert.Equal(t, []string{declFile + " 3 行目: 免除の path が空です"}, checkPath(declared, 3, "免除", ""))
+		assert.Empty(t, declared)
+	})
+
+	t.Run("2度目の path は先の行を挙げ、先の行を保つ", func(t *testing.T) {
+		t.Parallel()
+		declared := map[string]int{"a.md": 1}
+		assert.Equal(t, []string{declFile + " 5 行目: path \"a.md\" は 1 行目の表でも宣言されています"}, checkPath(declared, 5, "未訳の猶予", "a.md"))
+		assert.Equal(t, map[string]int{"a.md": 1}, declared)
+	})
+
+	t.Run("glob の形でない path も覚え、2度目なら両方を挙げる", func(t *testing.T) {
+		t.Parallel()
+		declared := map[string]int{}
+		got := checkPath(declared, 2, "免除", "a/**b")
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], declFile+" 2 行目: 免除の path を読めません: ")
+		assert.Len(t, checkPath(declared, 4, "免除", "a/**b"), 2)
+	})
+}
