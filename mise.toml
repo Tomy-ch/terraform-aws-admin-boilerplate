@@ -140,8 +140,3 @@ lefthook = "2.3.3"
 disable_tools = ["npm:@commitlint/cli", "npm:markdownlint-cli2", "pypi:graphifyy"]
 # CI のランナーと、手元とイメージのビルドの platform（ADR-0503 決定2）。
 lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64"]
-
-[tool_config]
-# mise.lock は make mise-lock だけが書く。外すと、install のたびに mise が lock を手元の mise の形で作り直し、
-# disable_tools の道具まで載せる。lock に無い版の道具は起動の前に落ちる。
-locked = true
