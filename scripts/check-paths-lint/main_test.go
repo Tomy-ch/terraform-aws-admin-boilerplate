@@ -648,6 +648,48 @@ func Test_invokesMakeWords(t *testing.T) {
 	assert.False(t, invokesMakeWords(nil))
 }
 
+func Test_skipExecOptions(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		words []string
+		want  int
+	}{
+		"オプションが無ければ動かない": {[]string{"exec", "make"}, 1},
+		"オプションを読み飛ばす":    {[]string{"exec", "-c", "-l", "make"}, 3},
+		"-a は次の語を値に取る":   {[]string{"exec", "-a", "name", "make"}, 3},
+		"語が尽きれば末尾の位置を返す": {[]string{"exec", "-c"}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, skipExecOptions(c.words, 1))
+		})
+	}
+}
+
+func Test_skipCommandOptions(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		words []string
+		next  int
+		query bool
+	}{
+		"オプションが無ければ動かない":      {[]string{"command", "make"}, 1, false},
+		"-p は読み飛ばす":           {[]string{"command", "-p", "make"}, 2, false},
+		"-v は問い合わせ":           {[]string{"command", "-v", "make"}, 1, true},
+		"連結の中の V も問い合わせ":      {[]string{"command", "-pV", "make"}, 1, true},
+		"問い合わせの前のオプションは読み進める": {[]string{"command", "-p", "-v", "make"}, 2, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			next, query := skipCommandOptions(c.words, 1)
+			assert.Equal(t, c.next, next)
+			assert.Equal(t, c.query, query)
+		})
+	}
+}
+
 func Test_envInvokesMake(t *testing.T) {
 	t.Parallel()
 

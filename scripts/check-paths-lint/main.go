@@ -209,8 +209,8 @@ var externals = []external{
 		runLines: []runLine{{".github/workflows/versions-check.yaml",
 			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log"}},
 		dryRuns: []dryRun{
-			{target: targetPyLock, line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; go -C scripts build -o "$PWD/tmp/bin/python-tools" ./python-tools; exec "./tmp/bin/python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`},
-			{target: targetNodeLock, line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; go -C scripts build -o "$PWD/tmp/bin/node-tools" ./node-tools; exec "./tmp/bin/node-tools" lock-check -dir docker/tools/node'`},
+			{target: targetPyLock, line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.run.python-tools.tmp.XXXXXX"); (go -C scripts build -o "$d/python-tools" ./python-tools) || { rc=$?; rmdir "$d" || true; exit $rc; }; if id=$( (go tool buildid "$d/python-tools")) && id=$(printf "%s" "$id" | sed "s|/|_|g") && [ -n "$id" ]; then t="$PWD/tmp/bin/.run.python-tools.$id"; if mkdir "$t" 2>/dev/null; then if mv -f "$d/python-tools" "$t/python-tools"; then rmdir "$d" || true; d="$t"; fi; elif [ -x "$t/python-tools" ]; then rm -rf "$d" || true; touch "$t" || true; d="$t"; fi; fi; find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.python-tools.*" ! -path "$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; exec "$d/python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`},
+			{target: targetNodeLock, line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.run.node-tools.tmp.XXXXXX"); (go -C scripts build -o "$d/node-tools" ./node-tools) || { rc=$?; rmdir "$d" || true; exit $rc; }; if id=$( (go tool buildid "$d/node-tools")) && id=$(printf "%s" "$id" | sed "s|/|_|g") && [ -n "$id" ]; then t="$PWD/tmp/bin/.run.node-tools.$id"; if mkdir "$t" 2>/dev/null; then if mv -f "$d/node-tools" "$t/node-tools"; then rmdir "$d" || true; d="$t"; fi; elif [ -x "$t/node-tools" ]; then rm -rf "$d" || true; touch "$t" || true; d="$t"; fi; fi; find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.node-tools.*" ! -path "$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; exec "$d/node-tools" lock-check -dir docker/tools/node'`},
 		},
 		inputs: versionsCandidates,
 	},
@@ -518,21 +518,13 @@ func invokesMakeWords(words []string) bool {
 	for i < len(words) {
 		switch words[i] {
 		case "exec", "builtin":
-			i++
-			for i < len(words) && strings.HasPrefix(words[i], "-") {
-				if words[i] == "-a" {
-					i++
-				}
-				i++
-			}
+			i = skipExecOptions(words, i+1)
 		case "command":
-			i++
-			for i < len(words) && strings.HasPrefix(words[i], "-") {
-				if strings.ContainsAny(words[i], "vV") {
-					return false
-				}
-				i++
+			next, query := skipCommandOptions(words, i+1)
+			if query {
+				return false
 			}
+			i = next
 		case "env":
 			return envInvokesMake(words[i+1:])
 		default:
@@ -540,6 +532,30 @@ func invokesMakeWords(words []string) bool {
 		}
 	}
 	return false
+}
+
+// skipExecOptions は、exec・builtin の後ろの語 words[i:] のオプションを読み飛ばし、次の語の位置を返します。-a は次の語を
+// 値に取る。
+func skipExecOptions(words []string, i int) int {
+	for i < len(words) && strings.HasPrefix(words[i], "-") {
+		if words[i] == "-a" {
+			i++
+		}
+		i++
+	}
+	return i
+}
+
+// skipCommandOptions は、command の後ろの語 words[i:] のオプションを読み飛ばし、次の語の位置を返します。-v・-V を含む
+// オプションがあれば、起動ではなく問い合わせとして query を true にする。
+func skipCommandOptions(words []string, i int) (next int, query bool) {
+	for i < len(words) && strings.HasPrefix(words[i], "-") {
+		if strings.ContainsAny(words[i], "vV") {
+			return i, true
+		}
+		i++
+	}
+	return i, false
 }
 
 // envInvokesMake は、env の後ろの語 words が make を起動するかを返します。
