@@ -34,6 +34,36 @@ var (
 // 決定15）。
 func parseReadmeRoles(src []byte) ([]string, error) {
 	lines := strings.Split(string(src), "\n")
+	heads := readmeHeads(lines)
+	if len(heads) != 1 {
+		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("role の表の見出しの行が %d 行です（1行を期待）", len(heads)))
+	}
+	h := heads[0]
+	cols := len(tableCells(lines[h]))
+	if cols == 0 {
+		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("%d 行目: 見出しの行が | で終わりません", h+1))
+	}
+	if h+1 >= len(lines) || !readmeSepRe.MatchString(strings.TrimRight(lines[h+1], " \t")) {
+		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("%d 行目: 見出しの次が区切りの行ではありません", h+2))
+	}
+	if sep := len(tableCells(lines[h+1])); sep != cols {
+		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("%d 行目: 区切りの列 %d 個が見出しの %d 個と違います", h+2, sep, cols))
+	}
+	roles, err := readmeTableRoles(lines, h+2, cols)
+	if err != nil {
+		return nil, err
+	}
+	if len(roles) == 0 {
+		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("%d 行目: role の表が0行です", h+1))
+	}
+	if n := linesUntilBlank(lines[h+2:]); n != len(roles) {
+		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("区切りの行から空行までの行 %d 個 / 読めた role %d 個", n, len(roles)))
+	}
+	return roles, nil
+}
+
+// readmeHeads は、コードフェンスの外の、role の表の見出しの行の位置（0始まり）を返します。
+func readmeHeads(lines []string) []int {
 	var heads []int
 	fenced := false
 	for i, l := range lines {
@@ -45,30 +75,25 @@ func parseReadmeRoles(src []byte) ([]string, error) {
 			heads = append(heads, i)
 		}
 	}
-	if len(heads) != 1 {
-		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("role の表の見出しの行が %d 行です（1行を期待）", len(heads)))
+	return heads
+}
+
+// tableCells は、表の行 l（末尾の空白を除く）が `|` で始まり `|` で終わるなら、その間を `|` で切った列を返します。そうで
+// なければ nil。
+func tableCells(l string) []string {
+	l = strings.TrimRight(l, " \t")
+	if !strings.HasPrefix(l, "|") || !strings.HasSuffix(l, "|") || len(l) < 2 {
+		return nil
 	}
-	h := heads[0]
-	cells := func(l string) []string {
-		l = strings.TrimRight(l, " \t")
-		if !strings.HasPrefix(l, "|") || !strings.HasSuffix(l, "|") || len(l) < 2 {
-			return nil
-		}
-		return strings.Split(l[1:len(l)-1], "|")
-	}
-	cols := len(cells(lines[h]))
-	if cols == 0 {
-		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("%d 行目: 見出しの行が | で終わりません", h+1))
-	}
-	if h+1 >= len(lines) || !readmeSepRe.MatchString(strings.TrimRight(lines[h+1], " \t")) {
-		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("%d 行目: 見出しの次が区切りの行ではありません", h+2))
-	}
-	if sep := len(cells(lines[h+1])); sep != cols {
-		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("%d 行目: 区切りの列 %d 個が見出しの %d 個と違います", h+2, sep, cols))
-	}
+	return strings.Split(l[1:len(l)-1], "|")
+}
+
+// readmeTableRoles は、lines の from 行目（0始まり）から続く `|` で始まる行の役割の列の role を、書かれた順で返します。
+// 列の数が cols でない行、role の形でない役割、重複は [ErrReadmeParse]。
+func readmeTableRoles(lines []string, from, cols int) ([]string, error) {
 	var roles []string
-	for i := h + 2; i < len(lines) && strings.HasPrefix(lines[i], "|"); i++ {
-		row := cells(lines[i])
+	for i := from; i < len(lines) && strings.HasPrefix(lines[i], "|"); i++ {
+		row := tableCells(lines[i])
 		if len(row) != cols {
 			return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("%d 行目: | で終わらないか、列の数が見出しの %d 個と違います", i+1, cols))
 		}
@@ -81,20 +106,16 @@ func parseReadmeRoles(src []byte) ([]string, error) {
 		}
 		roles = append(roles, role)
 	}
-	if len(roles) == 0 {
-		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("%d 行目: role の表が0行です", h+1))
-	}
-	n := 0
-	for _, l := range lines[h+2:] {
-		if strings.TrimSpace(l) == "" {
-			break
-		}
-		n++
-	}
-	if n != len(roles) {
-		return nil, xerrors.Wrap(ErrReadmeParse, fmt.Sprintf("区切りの行から空行までの行 %d 個 / 読めた role %d 個", n, len(roles)))
-	}
 	return roles, nil
+}
+
+// linesUntilBlank は、lines の先頭から最初の空行（空白だけの行を含む）の前までの行の数を返します。
+func linesUntilBlank(lines []string) int {
+	n := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "" })
+	if n < 0 {
+		return len(lines)
+	}
+	return n
 }
 
 // checkReadmeRoles は README の role の表の role の集合 got が、登録簿の role の集合と過不足なく一致することを

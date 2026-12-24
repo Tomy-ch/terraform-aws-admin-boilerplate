@@ -152,3 +152,56 @@ func Test_registry_checkReadmeRoles(t *testing.T) {
 		})
 	})
 }
+
+func Test_readmeHeads(t *testing.T) {
+	t.Parallel()
+
+	lines := strings.Split("| 役割 | role 名 |\n```\n| 役割 | role 名 |\n```\n| 役割 | role 名 |", "\n")
+	assert.Equal(t, []int{0, 4}, readmeHeads(lines), "コードフェンスの中の見出しは数えない")
+}
+
+func Test_tableCells(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []string{" a ", " b "}, tableCells("| a | b |  "))
+	assert.Nil(t, tableCells("| a | b"), "| で終わらない行")
+	assert.Nil(t, tableCells("a |"), "| で始まらない行")
+	assert.Nil(t, tableCells("|"), "| が1つだけの行")
+}
+
+func Test_readmeTableRoles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("| で始まる行が続く間の役割の列を読む", func(t *testing.T) {
+		t.Parallel()
+		got, err := readmeTableRoles([]string{"h", "| plan | x |", "| apply | y |", "", "| unlock | z |"}, 1, 2)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"plan", "apply"}, got)
+	})
+
+	for name, row := range map[string]string{
+		"列の数が違う":     "| plan |",
+		"role の形でない": "| Plan | x |",
+	} {
+		t.Run(name+"なら落とす", func(t *testing.T) {
+			t.Parallel()
+			_, err := readmeTableRoles([]string{row}, 0, 2)
+			require.ErrorIs(t, err, ErrReadmeParse)
+		})
+	}
+
+	t.Run("重複した role は落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := readmeTableRoles([]string{"| plan | x |", "| plan | y |"}, 0, 2)
+		require.ErrorIs(t, err, ErrReadmeParse)
+		assert.ErrorContains(t, err, "2 行目: role plan が重複しています")
+	})
+}
+
+func Test_linesUntilBlank(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, 2, linesUntilBlank([]string{"a", "b", "  ", "c"}), "空白だけの行の前まで")
+	assert.Equal(t, 2, linesUntilBlank([]string{"a", "b"}), "空行が無ければ全部")
+	assert.Zero(t, linesUntilBlank([]string{""}))
+}
