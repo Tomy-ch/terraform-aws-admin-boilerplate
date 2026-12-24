@@ -8,7 +8,6 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -571,11 +570,7 @@ func Test_runPlan(t *testing.T) {
 				var canaryArgs []string
 				require.NoError(t, runPlan(planArgs(planBase(t), out), &bytes.Buffer{}, tool, passCanary(&canaryArgs), root))
 				after := snapshot(t, world)
-				for rel, sum := range before {
-					if !strings.HasPrefix(rel, filepath.Join("root", "tmp", "c", "work")) {
-						assert.Equal(t, sum, after[rel], rel)
-					}
-				}
+				assertUnchangedOutside(t, before, after, filepath.Join("root", "tmp", "c", "work"))
 				assert.NotContains(t, after, filepath.Join("root", "tmp", "c", "work", "old"), "前回の中身は消す")
 				assert.Contains(t, after, filepath.Join("root", "tmp", "c", "work", "plans.txt"))
 			})
