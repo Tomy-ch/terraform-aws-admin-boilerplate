@@ -220,13 +220,20 @@ func Test_packageErrs(t *testing.T) {
 		require.Len(t, errs, 1)
 		require.ErrorIs(t, errs[0], errNoWheels)
 	})
-	t.Run("各 wheel の違反を集める", func(t *testing.T) {
+	t.Run("各 wheel の違反を入力の順に集める", func(t *testing.T) {
 		t.Parallel()
-		bad := good
-		bad.sha256 = ""
-		errs := packageErrs(lockPackage{wheels: []wheel{bad, bad}}, "w", false, cutoff)
+		noHash := good
+		noHash.url = "https://x/no-hash.whl"
+		noHash.sha256 = ""
+		noTime := good
+		noTime.url = "https://x/no-time.whl"
+		noTime.uploaded = time.Time{}
+		errs := packageErrs(lockPackage{wheels: []wheel{noHash, noTime}}, "w", false, cutoff)
 		require.Len(t, errs, 2)
-		require.ErrorIs(t, errs[1], errNoHash)
+		require.ErrorIs(t, errs[0], errNoHash)
+		assert.ErrorContains(t, errs[0], noHash.url)
+		require.ErrorIs(t, errs[1], errNoUploadTime)
+		assert.ErrorContains(t, errs[1], noTime.url)
 	})
 }
 
