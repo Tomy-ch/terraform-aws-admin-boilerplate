@@ -29,6 +29,17 @@ func writeTree(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
+// listErr は、dir に list を走らせ、終了コード 2 で何も出さなかったことを確かめて、誤りを返します。
+func listErr(t *testing.T, dir string) error {
+	t.Helper()
+	var out bytes.Buffer
+	code, err := run([]string{"list"}, dir, &out)
+	require.Error(t, err)
+	assert.Equal(t, 2, code)
+	assert.Empty(t, out.String())
+	return err
+}
+
 const rootTF = `terraform {
 	required_providers {
 		aws = {
@@ -55,7 +66,8 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 resource "aws_chatbot_slack_channel_configuration" "this" {
-	configuration_name = "c"
+	slack_channel_id = var.channel
+	slack_team_id    = var.team
 }
 
 resource "aws_route53_zone" "this" {
@@ -65,6 +77,12 @@ resource "aws_route53_zone" "this" {
 resource "aws_s3_bucket" "b" {}
 
 data "aws_caller_identity" "current" {}
+
+data "aws_ssoadmin_instances" "this" {}
+
+resource "aws_ecr_repository" "app" {
+	name = "app"
+}
 `
 
 func Test_run(t *testing.T) {
@@ -86,8 +104,10 @@ func Test_run(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
 		assert.Equal(t, strings.Join([]string{
-			"chat-channel\taws_chatbot_slack_channel_configuration.this\tusecases/u/main.tf:15",
-			"dns-zone\tvar.zone_name\tusecases/u/main.tf:19",
+			"chat-channel\tvar.team, var.channel\tusecases/u/main.tf:15",
+			"dns-zone\tvar.zone_name\tusecases/u/main.tf:20",
+			"identity-center\taws_ssoadmin_instances.this\tusecases/u/main.tf:28",
+			"image-repository\t\"app\"\tusecases/u/main.tf:30",
 			"oidc-provider\t\"https://token.actions.githubusercontent.com\"\tusecases/u/main.tf:11",
 			"parameter-read\t\"/p/ids\"\tusecases/u/main.tf:1",
 			"parameter-write\t\"/${var.project}/contract\"\tusecases/u/main.tf:5",
@@ -135,10 +155,8 @@ func Test_run(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "usecases"), 0o750))
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "env"), 0o750))
-		var out bytes.Buffer
-		code, err := run([]string{"list"}, dir, &out)
+		err := listErr(t, dir)
 		require.ErrorIs(t, err, errNoRoot)
-		assert.Equal(t, 2, code)
 		assert.Contains(t, err.Error(), "modules")
 	})
 
@@ -148,8 +166,7 @@ func Test_run(t *testing.T) {
 		writeTree(t, dir, nil)
 		require.NoError(t, os.Remove(filepath.Join(dir, "env")))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "env"), nil, 0o600))
-		_, err := run([]string{"list"}, dir, &bytes.Buffer{})
-		require.ErrorIs(t, err, errNoRoot)
+		require.ErrorIs(t, listErr(t, dir), errNoRoot)
 	})
 
 	t.Run(".tf が0件なら errNoInput で、成功で返さない", func(t *testing.T) {
@@ -189,13 +206,12 @@ func Test_run(t *testing.T) {
 			"ラベルが2つの backend":              {"env/dev/versions.tf": "terraform {\n  backend \"s3\" \"x\" {}\n}\n"},
 			"名前の無い resource":               {"env/dev/versions.tf": rootTF, "usecases/u/main.tf": "  resource \"aws_ssm_parameter\" {\n  name = \"a\"\n}\n"},
 		} {
-			dir := t.TempDir()
-			writeTree(t, dir, files)
-			var out bytes.Buffer
-			code, err := run([]string{"list"}, dir, &out)
-			require.ErrorIs(t, err, errRead, name)
-			assert.Equal(t, 2, code, name)
-			assert.Empty(t, out.String(), name)
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				writeTree(t, dir, files)
+				require.ErrorIs(t, listErr(t, dir), errRead)
+			})
 		}
 	})
 
@@ -204,7 +220,7 @@ func Test_run(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"usecases/u/real.txt": rootTF})
 		require.NoError(t, os.Symlink(filepath.Join(dir, "usecases/u/real.txt"), filepath.Join(dir, "usecases/u/link.tf")))
-		_, err := run([]string{"list"}, dir, &bytes.Buffer{})
+		err := listErr(t, dir)
 		require.ErrorIs(t, err, errRead)
 		assert.Contains(t, err.Error(), "link.tf")
 	})
@@ -215,8 +231,7 @@ func Test_run(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"env/dev/versions.tf": rootTF})
 		require.NoError(t, os.Chmod(filepath.Join(dir, "env/dev/versions.tf"), 0o000))
-		_, err := run([]string{"list"}, dir, &bytes.Buffer{})
-		require.ErrorIs(t, err, errRead)
+		require.ErrorIs(t, listErr(t, dir), errRead)
 	})
 
 	t.Run("コメント・文字列・ヒアドキュメントの中の宣言に似た行は拾わず、字下げした宣言は拾う", func(t *testing.T) {
@@ -248,7 +263,7 @@ func Test_run(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"env/dev/versions.tf": rootTF, "other/x/main.tf": rootTF})
 		require.NoError(t, os.Symlink(filepath.Join(dir, "other/x"), filepath.Join(dir, "usecases/linked")))
-		_, err := run([]string{"list"}, dir, &bytes.Buffer{})
+		err := listErr(t, dir)
 		require.ErrorIs(t, err, errRead)
 		assert.Contains(t, err.Error(), "linked")
 
@@ -256,19 +271,29 @@ func Test_run(t *testing.T) {
 		writeTree(t, dir, map[string]string{"env/dev/versions.tf": rootTF, "other/m/x.tf": rootTF})
 		require.NoError(t, os.Remove(filepath.Join(dir, "modules")))
 		require.NoError(t, os.Symlink(filepath.Join(dir, "other/m"), filepath.Join(dir, "modules")))
-		_, err = run([]string{"list"}, dir, &bytes.Buffer{})
-		require.ErrorIs(t, err, errNoRoot)
+		require.ErrorIs(t, listErr(t, dir), errNoRoot)
 	})
 
-	t.Run("タブを含む欄は errField で、何も出さない", func(t *testing.T) {
+	t.Run("タブを含む欄は errField で、先に並ぶ正しい行も出さない", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		writeTree(t, dir, map[string]string{"env/dev/versions.tf": "terraform {\n  backend \"s\\t3\" {}\n}\n"})
-		var out bytes.Buffer
-		code, err := run([]string{"list"}, dir, &out)
-		require.ErrorIs(t, err, errField)
-		assert.Equal(t, 2, code)
-		assert.Empty(t, out.String())
+		// 正しい provider の行が先に並ぶので、確かめる前に書く実装なら、その行が出る。
+		writeTree(t, dir, map[string]string{"env/dev/versions.tf": rootTF, "env/stg/backend.tf": "terraform {\n  backend \"s\\t3\" {}\n}\n"})
+		require.ErrorIs(t, listErr(t, dir), errField)
+	})
+
+	t.Run("構文の木と字句で宣言の位置が食い違えば errCount で、先に読んだ候補も出さない", func(t *testing.T) {
+		t.Parallel()
+		// 構文の木は block として読むが、字句の経路はラベルの間のコメントで block の頭と読まない形。
+		bad := "resource /* c */ \"aws_route53_zone\" \"z\" {\n  name = \"a\"\n}\n"
+		f, diags := hclsyntax.ParseConfig([]byte(bad), "x.tf", hcl.InitialPos)
+		require.False(t, diags.HasErrors(), diags.Error())
+		body, ok := f.Body.(*hclsyntax.Body)
+		require.True(t, ok)
+		require.Len(t, body.Blocks, 1)
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{"env/dev/versions.tf": rootTF, "usecases/u/main.tf": bad})
+		require.ErrorIs(t, listErr(t, dir), errCount)
 	})
 
 	t.Run("書き出しに失敗すれば errWrite で、終了コード 2", func(t *testing.T) {
@@ -405,16 +430,22 @@ func Test_terraformContacts(t *testing.T) {
 		assert.Equal(t, []decl{{What: "required_providers", Line: 2}, {What: kindProvider, Line: 3}, {What: "required_providers", Line: 5}, {What: "backend", Line: 7}}, ds)
 	})
 
-	t.Run("ラベルの誤りと required_providers の中の block は errRead", func(t *testing.T) {
+	t.Run("ラベルの誤り・required_providers の中の block・null や数の source は errRead", func(t *testing.T) {
 		t.Parallel()
 		for _, src := range []string{
 			"terraform \"x\" {\n}\n",
 			"terraform {\n  backend {}\n}\n",
 			"terraform {\n  required_providers \"x\" {\n  }\n}\n",
 			"terraform {\n  required_providers {\n    aws {}\n  }\n}\n",
+			"terraform {\n  required_providers {\n    aws = { source = null }\n  }\n}\n",
+			"terraform {\n  required_providers {\n    aws = { source = 1 }\n  }\n}\n",
+			"terraform {\n  required_providers {\n    aws = null\n  }\n}\n",
 		} {
-			_, _, err := terraformContacts("x.tf", parseBlock(t, src))
-			require.ErrorIs(t, err, errRead, src)
+			t.Run(src, func(t *testing.T) {
+				t.Parallel()
+				_, _, err := terraformContacts("x.tf", parseBlock(t, src))
+				require.ErrorIs(t, err, errRead)
+			})
 		}
 	})
 }
@@ -437,9 +468,13 @@ func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full")
 
 func Test_readErr(t *testing.T) {
 	t.Parallel()
-	err := readErr("env/a.tf", errors.New("boom"))
-	require.ErrorIs(t, err, errRead)
-	assert.Contains(t, err.Error(), "env/a.tf: boom")
+
+	t.Run("パスと原因を添えた errRead を返す", func(t *testing.T) {
+		t.Parallel()
+		err := readErr("env/a.tf", errors.New("boom"))
+		require.ErrorIs(t, err, errRead)
+		assert.Contains(t, err.Error(), "env/a.tf: boom")
+	})
 }
 
 func Test_providerSource(t *testing.T) {
@@ -453,7 +488,7 @@ func Test_providerSource(t *testing.T) {
 	t.Run("source を読み、引用符の鍵とほかの鍵も受ける。書かなければ hashicorp/<名前> を補う", func(t *testing.T) {
 		t.Parallel()
 		for entry, want := range map[string]string{
-			`{ source = "hashicorp/aws" }`:                            "hashicorp/aws",
+			`{ source = "example/aws" }`:                              "example/aws",
 			`{ version = "~> 6.0", "source" = "example.com/ns/aws" }`: "example.com/ns/aws",
 			`{ version = "~> 6.0" }`:                                  "hashicorp/aws",
 			`"~> 6.0"`:                                                "hashicorp/aws",
@@ -489,38 +524,83 @@ func Test_blockContact(t *testing.T) {
 		var out bytes.Buffer
 		_, err := run([]string{"list"}, dir, &out)
 		require.NoError(t, err)
-		assert.NotContains(t, out.String(), "usecases/u/main.tf")
+		assert.Equal(t, "provider\thashicorp/aws\tenv/dev/versions.tf:3\nstate-backend\ts3\tenv/dev/versions.tf:8\n", out.String())
+	})
+
+	t.Run("相手は一覧の属性の順に、在るものだけをつなぎ、どれも無ければ address", func(t *testing.T) {
+		t.Parallel()
+		for src, want := range map[string]string{
+			"resource \"aws_chatbot_slack_channel_configuration\" \"c\" {\n  slack_channel_id = var.ch\n  slack_team_id = var.team\n}\n": "var.team, var.ch",
+			"resource \"aws_chatbot_slack_channel_configuration\" \"c\" {\n  slack_channel_id = var.ch\n}\n":                             "var.ch",
+			"resource \"aws_chatbot_slack_channel_configuration\" \"c\" {\n}\n":                                                          "aws_chatbot_slack_channel_configuration.c",
+		} {
+			t.Run(want, func(t *testing.T) {
+				t.Parallel()
+				c, ok := blockContact("x.tf", []byte(src), parseBlock(t, src))
+				require.True(t, ok)
+				assert.Equal(t, contact{Kind: "chat-channel", Counterpart: want, File: "x.tf", Line: 1}, c)
+			})
+		}
+	})
+
+	t.Run("一覧の外の型は false", func(t *testing.T) {
+		t.Parallel()
+		src := "resource \"aws_kms_key\" \"k\" {}\n"
+		_, ok := blockContact("x.tf", []byte(src), parseBlock(t, src))
+		assert.False(t, ok)
 	})
 }
 
 func Test_checkFields(t *testing.T) {
 	t.Parallel()
-	ok := contact{Kind: "k", Counterpart: "c", File: "f.tf", Line: 1}
-	require.NoError(t, checkFields(ok))
-	for _, c := range []contact{
-		{Kind: "k", Counterpart: "a\tb", File: "f.tf"},
-		{Kind: "k", Counterpart: "a\nb", File: "f.tf"},
-		{Kind: "k", Counterpart: "a\rb", File: "f.tf"},
-		{Kind: "k", Counterpart: "c", File: "f\t.tf"},
-		{Kind: "", Counterpart: "c", File: "f.tf"},
-	} {
-		require.ErrorIs(t, checkFields(c), errField, c)
-	}
+
+	t.Run("タブも改行も無く空でない欄は通す", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkFields(contact{Kind: "k", Counterpart: "c", File: "f.tf", Line: 1}))
+	})
+
+	t.Run("タブ・LF・CR を含む欄と空の欄は errField", func(t *testing.T) {
+		t.Parallel()
+		for name, c := range map[string]contact{
+			"相手のタブ":   {Kind: "k", Counterpart: "a\tb", File: "f.tf"},
+			"相手の LF":  {Kind: "k", Counterpart: "a\nb", File: "f.tf"},
+			"相手の CR":  {Kind: "k", Counterpart: "a\rb", File: "f.tf"},
+			"ファイルのタブ": {Kind: "k", Counterpart: "c", File: "f\t.tf"},
+			"空の種類":    {Kind: "", Counterpart: "c", File: "f.tf"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, checkFields(c), errField)
+			})
+		}
+	})
 }
 
 func Test_objectKey(t *testing.T) {
 	t.Parallel()
-	for src, want := range map[string]string{"source": "source", `"source"`: "source"} {
+	parse := func(t *testing.T, src string) hclsyntax.Expression {
+		t.Helper()
 		e, diags := hclsyntax.ParseExpression([]byte(src), "x", hcl.InitialPos)
 		require.False(t, diags.HasErrors())
-		got, err := objectKey(e)
-		require.NoError(t, err)
-		assert.Equal(t, want, got)
+		return e
 	}
-	e, diags := hclsyntax.ParseExpression([]byte("var.k"), "x", hcl.InitialPos)
-	require.False(t, diags.HasErrors())
-	_, err := objectKey(e)
-	require.Error(t, err)
+
+	t.Run("識別子と文字列のリテラルの鍵は名前を返す", func(t *testing.T) {
+		t.Parallel()
+		for src, want := range map[string]string{"source": "source", `"source"`: "source"} {
+			got, err := objectKey(parse(t, src))
+			require.NoError(t, err, src)
+			assert.Equal(t, want, got, src)
+		}
+	})
+
+	t.Run("参照と数の鍵は誤り", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{"var.k", "1"} {
+			_, err := objectKey(parse(t, src))
+			require.Error(t, err, src)
+		}
+	})
 }
 
 func Test_compareDecls(t *testing.T) {
@@ -529,6 +609,7 @@ func Test_compareDecls(t *testing.T) {
 	t.Run("並びが違っても、種類と行の集合が同じなら通す", func(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, compareDecls("x.tf", []decl{{"backend", 3}, {"provider", 2}}, []decl{{"provider", 2}, {"backend", 3}}))
+		require.NoError(t, compareDecls("x.tf", []decl{{"provider", 9}, {"provider", 2}}, []decl{{"provider", 2}, {"provider", 9}}))
 	})
 
 	t.Run("数が同じでも行が違えば errCount", func(t *testing.T) {
@@ -536,6 +617,11 @@ func Test_compareDecls(t *testing.T) {
 		err := compareDecls("x.tf", []decl{{"resource aws_route53_zone", 3}}, []decl{{"resource aws_route53_zone", 9}})
 		require.ErrorIs(t, err, errCount)
 		assert.Contains(t, err.Error(), "x.tf")
+	})
+
+	t.Run("数と行が同じでも種類が違えば errCount", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, compareDecls("x.tf", []decl{{"backend", 3}}, []decl{{"provider", 3}}), errCount)
 	})
 
 	t.Run("片方にだけある宣言は errCount", func(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/hashicorp/hcl/v2"
@@ -48,6 +49,14 @@ func Test_lexDecls(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
+	t.Run("行のコメントの後の行と、行の頭の /* */ の後の宣言は拾う", func(t *testing.T) {
+		t.Parallel()
+		src := "locals {} # c\nresource \"aws_route53_zone\" \"a\" {}\n/* c */ resource \"aws_route53_zone\" \"b\" {}\n"
+		got, err := lexDecls("x.tf", []byte(src))
+		require.NoError(t, err)
+		assert.Equal(t, []decl{{What: "resource aws_route53_zone", Line: 2}, {What: "resource aws_route53_zone", Line: 3}}, got)
+	})
+
 	t.Run("字句として読めない入力は errRead", func(t *testing.T) {
 		t.Parallel()
 		_, err := lexDecls("x.tf", []byte("x = \"\xff\"\n"))
@@ -72,6 +81,12 @@ func Test_headerLabels(t *testing.T) {
 		labels, _, ok := headerLabels(lex(t, "locals {\n}\n"), 1)
 		require.True(t, ok)
 		assert.Empty(t, labels)
+	})
+
+	t.Run("{ の前に token が尽きれば block の頭ではない", func(t *testing.T) {
+		t.Parallel()
+		_, _, ok := headerLabels(hclsyntax.Tokens{{Type: hclsyntax.TokenIdent, Bytes: []byte("a")}}, 0)
+		assert.False(t, ok)
 	})
 
 	t.Run("属性・補間を含む引用符・途中で終わる並びは block の頭ではない", func(t *testing.T) {
@@ -102,6 +117,12 @@ func Test_quotedLabel(t *testing.T) {
 		assert.Empty(t, label)
 	})
 
+	t.Run("閉じの引用符の前に token が尽きれば誤り", func(t *testing.T) {
+		t.Parallel()
+		_, _, ok := quotedLabel(hclsyntax.Tokens{{Type: hclsyntax.TokenQuotedLit, Bytes: []byte("a")}}, 0)
+		assert.False(t, ok)
+	})
+
 	t.Run("補間と閉じない引用符は誤り", func(t *testing.T) {
 		t.Parallel()
 		_, _, ok := quotedLabel(lex(t, "\"a${b}\" {\n"), 1)
@@ -129,12 +150,15 @@ func Test_lexedDecl(t *testing.T) {
 		{nil, "backend", []string{"s3"}, ""},
 		{[]string{"terraform", "required_providers"}, "backend", []string{"s3"}, ""},
 	} {
-		d, ok := lexedDecl(c.stack, c.name, c.labels, 7)
-		if c.want == "" {
-			assert.False(t, ok, c)
-			continue
-		}
-		require.True(t, ok, c)
-		assert.Equal(t, decl{What: c.want, Line: 7}, d)
+		t.Run(fmt.Sprintf("%v %s %v", c.stack, c.name, c.labels), func(t *testing.T) {
+			t.Parallel()
+			d, ok := lexedDecl(c.stack, c.name, c.labels, 7)
+			if c.want == "" {
+				assert.False(t, ok)
+				return
+			}
+			require.True(t, ok)
+			assert.Equal(t, decl{What: c.want, Line: 7}, d)
+		})
 	}
 }
