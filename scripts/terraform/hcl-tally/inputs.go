@@ -48,15 +48,8 @@ func runInputs(args []string, out io.Writer) error {
 		return xerrors.Wrapf(errUsage, "%v", err)
 	}
 	roots := fset.Args()
-	switch {
-	case *base == "" || *outDir == "" || len(roots) == 0:
-		return xerrors.Wrap(errUsage, "hcl-tally inputs -base <dir> -out <dir> <root>...")
-	case *moduleKey != "" && *filesKey == "":
-		return xerrors.Wrap(errUsage, "-module-counts-key は -files-key と一緒に渡す")
-	case *filesKey != "" && !keyPattern.MatchString(*filesKey), *moduleKey != "" && !keyPattern.MatchString(*moduleKey):
-		return xerrors.Wrap(errUsage, "トップキーは英小文字・数字・_ にする")
-	case *filesKey != "" && *filesKey == *moduleKey:
-		return xerrors.Wrap(errUsage, "-files-key と -module-counts-key に同じ名前を渡している")
+	if err := checkInputsArgs(*base, *outDir, roots, *filesKey, *moduleKey); err != nil {
+		return err
 	}
 
 	found, err := listFiles(*base, roots)
@@ -79,13 +72,7 @@ func runInputs(args []string, out io.Writer) error {
 		return err
 	}
 	if *filesKey != "" {
-		doc := map[string]any{*filesKey: configs}
-		if *moduleKey != "" {
-			if doc[*moduleKey], err = countEach(*base, tf, moduleLine); err != nil {
-				return err
-			}
-		}
-		if changes[filepath.Join(*outDir, "files.json")], err = marshal(doc); err != nil {
+		if changes[filepath.Join(*outDir, "files.json")], err = filesJSON(*base, configs, tf, *filesKey, *moduleKey); err != nil {
 			return err
 		}
 	}
@@ -96,6 +83,37 @@ func runInputs(args []string, out io.Writer) error {
 		len(found), len(configs), len(parsed), *outDir)
 
 	return nil
+}
+
+// checkInputsArgs は、inputs の引数の組み合わせを確かめます。満たさなければ errUsage です。
+func checkInputsArgs(base, outDir string, roots []string, filesKey, moduleKey string) error {
+	switch {
+	case base == "" || outDir == "" || len(roots) == 0:
+		return xerrors.Wrap(errUsage, "hcl-tally inputs -base <dir> -out <dir> <root>...")
+	case moduleKey != "" && filesKey == "":
+		return xerrors.Wrap(errUsage, "-module-counts-key は -files-key と一緒に渡す")
+	case filesKey != "" && !keyPattern.MatchString(filesKey), moduleKey != "" && !keyPattern.MatchString(moduleKey):
+		return xerrors.Wrap(errUsage, "トップキーは英小文字・数字・_ にする")
+	case filesKey != "" && filesKey == moduleKey:
+		return xerrors.Wrap(errUsage, "-files-key と -module-counts-key に同じ名前を渡している")
+	}
+
+	return nil
+}
+
+// filesJSON は、files.json の中身を返します。filesKey に configs を置き、moduleKey が空でなければ
+// tf のそれぞれの module block の行頭の数を moduleKey に置きます。
+func filesJSON(base string, configs, tf []string, filesKey, moduleKey string) (string, error) {
+	doc := map[string]any{filesKey: configs}
+	if moduleKey != "" {
+		counts, err := countEach(base, tf, moduleLine)
+		if err != nil {
+			return "", err
+		}
+		doc[moduleKey] = counts
+	}
+
+	return marshal(doc)
 }
 
 // classifyFiles は、found を構成ファイル（.tf と .tf.json）・構文として読むもの（.tf と .tftest.hcl）・.tf に分け、
