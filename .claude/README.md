@@ -62,7 +62,7 @@
 - `onFailure` は Claude Code v2.1.295 以降が読む。それより古い Claude Code は欄を読まずに無視し、期限切れと起動の失敗は止めずに通す（exit 2 で返す状態は、版に依らず止まる）。Claude Code の版を pin する場所は無い。
 - build に要る Go が host に無いと、binary が無い窓は build の入口のほかの Bash を打てない。所有者が自分の端末で `make agent-hook-build` を走らせる。
 - サブディレクトリから起動した窓は、この設定そのものを読まない（次の節）。
-- 起動部は入口を JSON の生の文字列で照らし、Claude Code が渡す入力が正準の JSON（キーの重複と `\u` で書いたキーが無い）であることに依る。tool_input の中で `command` より前の欄が `{` か `}` を含むときと、文字列の値がちょうど `tool_input` か `command` のときは入口に当たらず、止まったままになる。
+- 起動部は入口を JSON の生の文字列で照らし、Claude Code が渡す入力が正準の JSON（キーの重複と `\u` で書いたキーが無い）であることに依る。tool_input の中で `command` より前の欄が `{` か `}` を含むときと、文字列の値が `tool_input` か `command` で終わるとき（`"command` のように引用符の後ろの末尾を含む）は入口に当たらず、止まったままになる。
 - 判定できないときに通した入口は、guard の判定を通らない。判定できるときに guard が出す確認（知らない木の make の ask）は出ず、Claude Code の権限の設定だけが効く。
 
 ## 知らせと打刻の hook
