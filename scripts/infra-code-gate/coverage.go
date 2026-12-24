@@ -47,34 +47,63 @@ func trackedInputs() []checksdecl.Input {
 // errMakeDefs にする —— 読む場所を
 // 決められないまま覆いを確かめない。
 func declInputs(repo string, d *declaration, defs *makeDefs, derived []string, files ...string) ([]checksdecl.Input, error) {
-	bases := defs.vars[icBaseVar]
-	if len(bases) == 0 {
-		return nil, xerrors.Wrapf(errMakeDefs, "検出が読む場所の基点の変数 %s がありません", icBaseVar)
+	if err := checkICBase(defs); err != nil {
+		return nil, err
 	}
-	for _, b := range bases {
-		if strings.TrimSpace(b) != "." {
-			return nil, xerrors.Wrapf(errMakeDefs, "検出が読む場所の基点の変数 %s の値 %q が . ではありません", icBaseVar, b)
-		}
-	}
-	// target ごとの値は、その target と前提の recipe で全体の値を上書きする。読む場所は全体の値からしか決めない。
-	watched := append([]string{icBaseVar}, icVars...)
-	for _, t := range slices.Sorted(maps.Keys(defs.rules)) {
-		for _, tv := range defs.rules[t].targetVars {
-			m := assignLine.FindStringSubmatch(strings.TrimSpace(tv))
-			if m != nil && slices.Contains(watched, m[1]) {
-				return nil, xerrors.Wrapf(errMakeDefs, "target %s が検出が読む場所の変数 %s を target ごとに上書きします", t, m[1])
-			}
-		}
+	if err := checkTargetOverrides(defs); err != nil {
+		return nil, err
 	}
 	var out []checksdecl.Input
 	for _, p := range slices.Concat(codeownerTargets, derived, files, defs.files, runInputs, []string{gateWorkflowDir + "/"}) {
 		out = append(out, checksdecl.PathInput(p))
 	}
+	out = append(out, allowlistInputs(repo, d)...)
+	dirs, err := icVarInputs(defs)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, dirs...)
+	return append(out, trackedInputs()...), nil
+}
+
+// checkICBase は、make の定義 defs の icBaseVar が在り、どの値も `.` であることを確かめます。でなければ errMakeDefs。
+func checkICBase(defs *makeDefs) error {
+	bases := defs.vars[icBaseVar]
+	if len(bases) == 0 {
+		return xerrors.Wrapf(errMakeDefs, "検出が読む場所の基点の変数 %s がありません", icBaseVar)
+	}
+	for _, b := range bases {
+		if strings.TrimSpace(b) != "." {
+			return xerrors.Wrapf(errMakeDefs, "検出が読む場所の基点の変数 %s の値 %q が . ではありません", icBaseVar, b)
+		}
+	}
+	return nil
+}
+
+// checkTargetOverrides は、make の定義 defs のどの target も、icBaseVar と icVars を target ごとに上書きしないことを
+// 確かめます。上書きすれば errMakeDefs —— target ごとの値は、その target と前提の recipe で全体の値を上書きするが、
+// 読む場所は全体の値からしか決めない。
+func checkTargetOverrides(defs *makeDefs) error {
+	watched := append([]string{icBaseVar}, icVars...)
+	for _, t := range slices.Sorted(maps.Keys(defs.rules)) {
+		for _, tv := range defs.rules[t].targetVars {
+			m := assignLine.FindStringSubmatch(strings.TrimSpace(tv))
+			if m != nil && slices.Contains(watched, m[1]) {
+				return xerrors.Wrapf(errMakeDefs, "target %s が検出が読む場所の変数 %s を target ごとに上書きします", t, m[1])
+			}
+		}
+	}
+	return nil
+}
+
+// allowlistInputs は、宣言 d の許可リストのうちリポジトリが持つ項目の、実在するソースの所在と ADR の置き場所を返します。
+// 実在しないソースの所在と読めない ADR の identity は checkDeclaration が違反にする。
+func allowlistInputs(repo string, d *declaration) []checksdecl.Input {
+	var out []checksdecl.Input
 	for _, it := range d.Allowlist {
 		if it.Owner != "repository" {
 			continue
 		}
-		// 実在しないソースの所在と読めない ADR の identity は checkDeclaration が違反にする。
 		if info, err := os.Stat(filepath.Join(repo, filepath.FromSlash(it.Source))); it.Source != "" && err == nil {
 			p := path.Clean(it.Source)
 			if info.IsDir() {
@@ -86,6 +115,13 @@ func declInputs(repo string, d *declaration, defs *makeDefs, derived []string, f
 			out = append(out, checksdecl.PathInput(filepath.ToSlash(adrdoc.Dir(scope))+"/"))
 		}
 	}
+	return out
+}
+
+// icVarInputs は、make の定義 defs の icVars の値が名指すディレクトリを返します。変数が無いか、値が字面で決まらなければ
+// errMakeDefs。
+func icVarInputs(defs *makeDefs) ([]checksdecl.Input, error) {
+	var out []checksdecl.Input
 	for _, name := range icVars {
 		values := defs.vars[name]
 		if len(values) == 0 {
@@ -101,7 +137,7 @@ func declInputs(repo string, d *declaration, defs *makeDefs, derived []string, f
 			}
 		}
 	}
-	return append(out, trackedInputs()...), nil
+	return out, nil
 }
 
 // coverageFindings は、検査の宣言 decl の検査 gateCheck の paths が、inputs のどの入力も覆うことを検査します。

@@ -76,16 +76,29 @@ type external struct {
 // CONFIG_CANDIDATES）。走査は ZIZMOR_TARGET のディレクトリを再帰で歩く（crates/zizmor/src/registry/input.rs）。
 var zizmorConfigs = []string{".github/zizmor.yml", ".github/zizmor.yaml", "zizmor.yml", "zizmor.yaml"}
 
+// make の target と検査の名前、workflow の path のうち、入力の定義と makeDryRun が字面で共有するものです。
+const (
+	runnerHost        = "RUNNER_MODE=host"
+	targetDockerLint  = "docker-lint"
+	targetZizmor      = "zizmor"
+	targetZizmorSarif = "zizmor-sarif"
+	targetTrivyFS     = "trivy-fs"
+	targetPyLock      = "py-lock-check"
+	targetNodeLock    = "node-tools-lock-check"
+	trivyFSWorkflow   = ".github/workflows/trivy-fs.yaml"
+	yarnLock          = "yarn.lock"
+)
+
 // trivyLockNames は、Trivy 0.77.0 の `trivy fs` の言語の analyzer が、名前で読む lockfile です（pkg/fanal/types/const.go と
 // pkg/fanal/analyzer/language の各 Required。fs では TypeIndividualPkgs の gobinary・単体の package.json・dist-info は無効）。
 var trivyLockNames = []string{
-	"go.mod", "go.sum", "package-lock.json", "pnpm-lock.yaml", "bun.lock", "yarn.lock",
+	"go.mod", "go.sum", "package-lock.json", "pnpm-lock.yaml", "bun.lock", yarnLock,
 	"requirements.txt", "Pipfile.lock", "poetry.lock", "pyproject.toml", "uv.lock", "pylock.toml",
 }
 
 // trivyYarnLock は、隣のディレクトリの package.json と license* も読ませる lockfile です（pkg/fanal/analyzer/language/
 // nodejs/yarn）。在るときは、そのディレクトリの木を入力にする。
-const trivyYarnLock = "yarn.lock"
+const trivyYarnLock = yarnLock
 
 // trivyCwdFiles は、Trivy 0.77.0 が作業ディレクトリから既定で読む設定と抑止です（pkg/flag/global_flags.go の --config、
 // pkg/result/filter.go の DefaultIgnoreFile）。
@@ -143,7 +156,7 @@ func versionsCandidates(tracked []string) []checksdecl.Input {
 // package ecosystems"）。一覧は GitHub の側で変わり、版で固定できない。GitHub Actions の workflow は .github/workflows/ の下の
 // yml と yaml を読む。
 var dependencyManifests = []string{
-	"go.mod", "package-lock.json", "package.json", "pnpm-lock.yaml", "yarn.lock",
+	"go.mod", "package-lock.json", "package.json", "pnpm-lock.yaml", yarnLock,
 	"requirements.txt", "pipfile.lock", "Pipfile.lock", "pipfile", "Pipfile", "setup.py", "poetry.lock", "pyproject.toml",
 }
 
@@ -153,18 +166,18 @@ var dependencyManifests = []string{
 var externals = []external{
 	{
 		// hadolint のシェルの glob `docker/*/Dockerfile` は、docker の下にディレクトリを足せば広がる。
-		check:    "docker-lint",
-		dryRuns:  []dryRun{{target: "docker-lint", line: "hadolint --config .hadolint.yaml docker/*/Dockerfile"}},
+		check:    targetDockerLint,
+		dryRuns:  []dryRun{{target: targetDockerLint, line: "hadolint --config .hadolint.yaml docker/*/Dockerfile"}},
 		runLines: []runLine{{".github/workflows/docker-lint.yaml", "make docker-lint RUNNER_MODE=host 2>&1 | tee /tmp/hadolint.log"}},
 		inputs: func([]string) []checksdecl.Input {
 			return checksdecl.PathInputs(".hadolint.yaml", "docker/")
 		},
 	},
 	{
-		check: "zizmor",
+		check: targetZizmor,
 		dryRuns: []dryRun{
-			{target: "zizmor", line: "zizmor --no-progress --min-severity high .github/workflows .github/actions"},
-			{target: "zizmor-sarif", line: "zizmor --no-progress --format sarif .github/workflows .github/actions"},
+			{target: targetZizmor, line: "zizmor --no-progress --min-severity high .github/workflows .github/actions"},
+			{target: targetZizmorSarif, line: "zizmor --no-progress --format sarif .github/workflows .github/actions"},
 		},
 		runLines: []runLine{
 			{".github/workflows/zizmor.yaml", "make -s zizmor-sarif RUNNER_MODE=host > zizmor.sarif"},
@@ -176,7 +189,7 @@ var externals = []external{
 	},
 	{
 		// license の走査に --license-full を足すと、license-file の analyzer が拡張子の多くのファイルを読む。
-		check: "trivy-fs",
+		check: targetTrivyFS,
 		dryRuns: []dryRun{
 			// trivy-fs の workflow が渡す TRIVY_FORMAT（json・sarif）のまま展開する。
 			{target: "trivy-fs TRIVY_FORMAT=json", line: "trivy fs --scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM --ignore-unfixed --exit-code 0 --skip-version-check --format json ."},
@@ -184,9 +197,9 @@ var externals = []external{
 			{target: "trivy-license TRIVY_FORMAT=json", line: "trivy fs --scanners license --exit-code 0 --skip-version-check --format json ."},
 		},
 		runLines: []runLine{
-			{".github/workflows/trivy-fs.yaml", "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=json > trivy-fs.json"},
-			{".github/workflows/trivy-fs.yaml", "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=sarif > trivy-fs.sarif"},
-			{".github/workflows/trivy-fs.yaml", "make -s trivy-license RUNNER_MODE=host TRIVY_FORMAT=json > trivy-license.json"},
+			{trivyFSWorkflow, "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=json > trivy-fs.json"},
+			{trivyFSWorkflow, "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=sarif > trivy-fs.sarif"},
+			{trivyFSWorkflow, "make -s trivy-license RUNNER_MODE=host TRIVY_FORMAT=json > trivy-license.json"},
 		},
 		inputs: trivyInputs,
 	},
@@ -196,8 +209,8 @@ var externals = []external{
 		runLines: []runLine{{".github/workflows/versions-check.yaml",
 			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log"}},
 		dryRuns: []dryRun{
-			{target: "py-lock-check", line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; go -C scripts build -o "$PWD/tmp/bin/python-tools" ./python-tools; exec "./tmp/bin/python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`},
-			{target: "node-tools-lock-check", line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; go -C scripts build -o "$PWD/tmp/bin/node-tools" ./node-tools; exec "./tmp/bin/node-tools" lock-check -dir docker/tools/node'`},
+			{target: targetPyLock, line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; go -C scripts build -o "$PWD/tmp/bin/python-tools" ./python-tools; exec "./tmp/bin/python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`},
+			{target: targetNodeLock, line: `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; go -C scripts build -o "$PWD/tmp/bin/node-tools" ./node-tools; exec "./tmp/bin/node-tools" lock-check -dir docker/tools/node'`},
 		},
 		inputs: versionsCandidates,
 	},
@@ -327,22 +340,22 @@ func makeDryRun(repo, target string) ([]string, error) {
 	ctx := context.Background()
 	var cmd *exec.Cmd
 	switch target {
-	case "docker-lint":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "docker-lint", "RUNNER_MODE=host")
-	case "zizmor":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "zizmor", "RUNNER_MODE=host")
-	case "zizmor-sarif":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "zizmor-sarif", "RUNNER_MODE=host")
+	case targetDockerLint:
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", targetDockerLint, runnerHost)
+	case targetZizmor:
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", targetZizmor, runnerHost)
+	case targetZizmorSarif:
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", targetZizmorSarif, runnerHost)
 	case "trivy-fs TRIVY_FORMAT=json":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-fs", "RUNNER_MODE=host", "TRIVY_FORMAT=json")
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", targetTrivyFS, runnerHost, "TRIVY_FORMAT=json")
 	case "trivy-fs TRIVY_FORMAT=sarif":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-fs", "RUNNER_MODE=host", "TRIVY_FORMAT=sarif")
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", targetTrivyFS, runnerHost, "TRIVY_FORMAT=sarif")
 	case "trivy-license TRIVY_FORMAT=json":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-license", "RUNNER_MODE=host", "TRIVY_FORMAT=json")
-	case "py-lock-check":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "py-lock-check", "RUNNER_MODE=host")
-	case "node-tools-lock-check":
-		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "node-tools-lock-check", "RUNNER_MODE=host")
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", "trivy-license", runnerHost, "TRIVY_FORMAT=json")
+	case targetPyLock:
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", targetPyLock, runnerHost)
+	case targetNodeLock:
+		cmd = exec.CommandContext(ctx, "make", "-n", "-s", targetNodeLock, runnerHost)
 	default:
 		return nil, xerrors.Wrapf(errUnreadable, "make の展開を見る target %s を知りません", target)
 	}
@@ -396,37 +409,57 @@ func premiseFindings(repo string, e external) ([]lintreport.Finding, error) {
 		want[w.file] = append(want[w.file], w.text)
 	}
 	for _, f := range files {
-		raw, err := readRel(repo, f)
+		calls, err := workflowMakeCalls(repo, f)
 		if err != nil {
 			return nil, err
 		}
-		runs, err := workflowRuns(f, raw)
-		if err != nil {
-			return nil, err
-		}
-		var calls []string
-		for _, run := range runs {
-			lines, err := makeCallLines(f, run)
-			if err != nil {
-				return nil, err
-			}
-			calls = append(calls, lines...)
-		}
-		for k, w := range want[f] {
-			switch {
-			case slices.Contains(want[f][:k], w):
-				finding(f, fmt.Sprintf("起動の行 `%s` を二重に登録しています", w))
-			case countOf(calls, w) != 1:
-				finding(f, fmt.Sprintf("step の run で `%s` の行から make を起動するのが1回ではありません（%d 回）", w, countOf(calls, w)))
-			}
-		}
-		for _, c := range calls {
-			if !slices.Contains(want[f], c) {
-				finding(f, fmt.Sprintf("step の run に、入力の定義が前提としない make の起動 `%s` があります", c))
-			}
+		for _, msg := range runLineMessages(want[f], calls) {
+			finding(f, msg)
 		}
 	}
 	return out, nil
+}
+
+// workflowMakeCalls は、リポジトリ repo の workflow f の step の run が make を起動する行を返します。読めなければ
+// errUnreadable。
+func workflowMakeCalls(repo, f string) ([]string, error) {
+	raw, err := readRel(repo, f)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := workflowRuns(f, raw)
+	if err != nil {
+		return nil, err
+	}
+	var calls []string
+	for _, run := range runs {
+		lines, err := makeCallLines(f, run)
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, lines...)
+	}
+	return calls, nil
+}
+
+// runLineMessages は、登録した起動の行 want と、workflow の run が make を起動する行 calls の食い違いを返します。登録の
+// 二重、登録した行からの起動が1回でないこと、登録の無い起動を、それぞれ1件にする。
+func runLineMessages(want, calls []string) []string {
+	var out []string
+	for k, w := range want {
+		switch {
+		case slices.Contains(want[:k], w):
+			out = append(out, fmt.Sprintf("起動の行 `%s` を二重に登録しています", w))
+		case countOf(calls, w) != 1:
+			out = append(out, fmt.Sprintf("step の run で `%s` の行から make を起動するのが1回ではありません（%d 回）", w, countOf(calls, w)))
+		}
+	}
+	for _, c := range calls {
+		if !slices.Contains(want, c) {
+			out = append(out, fmt.Sprintf("step の run に、入力の定義が前提としない make の起動 `%s` があります", c))
+		}
+	}
+	return out
 }
 
 // countOf は、xs の中の x の個数を返します。
@@ -514,32 +547,42 @@ func invokesMakeWords(words []string) bool {
 // オプションを終わらせる。
 func envInvokesMake(words []string) bool {
 	i := 0
-	for i < len(words) && (words[i] == "" || strings.HasPrefix(words[i], "-")) && words[i] != "-" {
-		switch a := words[i]; {
-		case a == "":
-			return true
-		case a == "--":
-			i++
-			return envAfterOptions(words[i:])
-		case strings.HasPrefix(a, "-S") || strings.HasPrefix(a, "--split-string"):
-			// -S の値の分割は env 自身の引用の規則に従う。読み直さず、起動として数えて登録の無い起動として落とす。
-			return true
-		case slices.Contains(envArgOptions, a):
-			if i+1 >= len(words) {
-				return true
-			}
-			i += 2
-		case !strings.HasPrefix(a, "--") && len(a) > 2:
-			next, invoked := envShortCluster(a, len(words)-i-1)
-			if invoked {
-				return true
-			}
-			i += next
-		default:
-			i++
+	for i < len(words) && isEnvOption(words[i]) {
+		if words[i] == "--" {
+			return envAfterOptions(words[i+1:])
 		}
+		next, invoked := envOption(words[i:])
+		if invoked {
+			return true
+		}
+		i += next
 	}
 	return envAfterOptions(words[i:])
+}
+
+// isEnvOption は、env の後ろの語 a をオプションの位置として読むかを返します。字面で決まらない語（空文字列）も含め、
+// `-` だけの語は含めない。
+func isEnvOption(a string) bool {
+	return (a == "" || strings.HasPrefix(a, "-")) && a != "-"
+}
+
+// envOption は、env のオプションの位置の語 words[0] を読み、消費する語の数と、make の起動に数えるかを返します。
+// 字面で決まらない語と -S（--split-string）は起動に数える —— -S の値の分割は env 自身の引用の規則に従うので、読み直さず
+// 登録の無い起動として落とす。値を取るオプションに次の語が無ければ起動に数える。
+func envOption(words []string) (next int, invoked bool) {
+	a := words[0]
+	switch {
+	case a == "", strings.HasPrefix(a, "-S"), strings.HasPrefix(a, "--split-string"):
+		return 0, true
+	case slices.Contains(envArgOptions, a):
+		if len(words) < 2 {
+			return 0, true
+		}
+		return 2, false
+	case !strings.HasPrefix(a, "--") && len(a) > 2:
+		return envShortCluster(a, len(words)-1)
+	}
+	return 1, false
 }
 
 // envShortCluster は、env の短いオプションの連結 a（-iu・-iuFOO など）を左から読み、消費する語の数と、make の起動に

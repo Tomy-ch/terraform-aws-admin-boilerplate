@@ -212,18 +212,18 @@ func readSteps(f string, steps []step, jobUses []*yaml.Node) (runFacts, error) {
 func readRunFile(repo, f string, isWorkflow bool) (runFacts, error) {
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, filepath.FromSlash(f))))
 	if err != nil {
-		return runFacts{}, xerrors.Wrapf(ErrCoverage, "%s: %v", f, err)
+		return runFacts{}, xerrors.Wrapf(ErrCoverage, fileErrFormat, f, err)
 	}
 	if !isWorkflow {
 		var doc actionDoc
 		if err := yaml.Unmarshal(raw, &doc); err != nil {
-			return runFacts{}, xerrors.Wrapf(ErrCoverage, "%s: %v", f, err)
+			return runFacts{}, xerrors.Wrapf(ErrCoverage, fileErrFormat, f, err)
 		}
 		return readSteps(f, doc.Runs.Steps, nil)
 	}
 	var doc workflowDoc
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return runFacts{}, xerrors.Wrapf(ErrCoverage, "%s: %v", f, err)
+		return runFacts{}, xerrors.Wrapf(ErrCoverage, fileErrFormat, f, err)
 	}
 	if len(doc.Jobs) == 0 {
 		return runFacts{}, xerrors.Wrapf(ErrCoverage, "%s に job がありません", f)
@@ -240,10 +240,49 @@ func readRunFile(repo, f string, isWorkflow bool) (runFacts, error) {
 	return readSteps(f, steps, jobUses)
 }
 
+// fileErrFormat は、読めない定義のファイルの名前と原因を並べる形です。
+const fileErrFormat = "%s: %v"
+
 // runFile は、RunInputs が読む定義1つです。
 type runFile struct {
 	file       string
 	isWorkflow bool
+}
+
+// runWalk は、RunInputs が定義を辿る途中の状態です。ps は集めた入力の path、seen は辿った呼び先、queue はまだ読んでいない定義。
+type runWalk struct {
+	repo                       string
+	ps                         []string
+	seen                       map[string]bool
+	queue                      []runFile
+	usesMise, usesGo, usesMake bool
+}
+
+// visit は、定義が呼ぶリポジトリの中の呼び先 u を入力に加え、まだ辿っていなければ読む定義に積みます。action の定義
+// ファイルが無ければ ErrCoverage。
+func (w *runWalk) visit(u string) error {
+	if w.seen[u] {
+		return nil
+	}
+	w.seen[u] = true
+	if strings.HasPrefix(u, ".github/workflows/") {
+		w.ps = append(w.ps, u)
+		w.queue = append(w.queue, runFile{u, true})
+		return nil
+	}
+	w.ps = append(w.ps, u+"/")
+	switch path.Base(u) {
+	case "setup-mise":
+		w.usesMise = true
+	case "go-modules":
+		w.usesGo = true
+	}
+	action, err := actionFile(w.repo, u)
+	if err != nil {
+		return err
+	}
+	w.queue = append(w.queue, runFile{action, false})
+	return nil
 }
 
 // RunInputs は、workflow（.github/workflows の下の名前）が走らせる検査の、道具の外側の入力を返します。gate の定義
@@ -253,50 +292,30 @@ type runFile struct {
 // workflow が job を持たないか、uses と run が文字列でなければ ErrCoverage —— 読む入力を決められないまま覆いを確かめない。
 func RunInputs(repo, workflow string) ([]Input, error) {
 	wf := path.Join(".github/workflows", workflow)
-	ps := slices.Concat(gatePaths, []string{wf})
-	seen := map[string]bool{wf: true}
-	queue := []runFile{{wf, true}}
-	usesMise, usesGo, usesMake := false, false, false
-	for len(queue) > 0 {
-		it := queue[0]
-		queue = queue[1:]
+	w := &runWalk{repo: repo, ps: slices.Concat(gatePaths, []string{wf}), seen: map[string]bool{wf: true}, queue: []runFile{{wf, true}}}
+	for len(w.queue) > 0 {
+		it := w.queue[0]
+		w.queue = w.queue[1:]
 		facts, err := readRunFile(repo, it.file, it.isWorkflow)
 		if err != nil {
 			return nil, err
 		}
-		usesGo = usesGo || facts.usesGo
-		usesMake = usesMake || facts.usesMk
+		w.usesGo = w.usesGo || facts.usesGo
+		w.usesMake = w.usesMake || facts.usesMk
 		for _, u := range facts.uses {
-			if seen[u] {
-				continue
-			}
-			seen[u] = true
-			if strings.HasPrefix(u, ".github/workflows/") {
-				ps = append(ps, u)
-				queue = append(queue, runFile{u, true})
-				continue
-			}
-			ps = append(ps, u+"/")
-			switch path.Base(u) {
-			case "setup-mise":
-				usesMise = true
-			case "go-modules":
-				usesGo = true
-			}
-			action, err := actionFile(repo, u)
-			if err != nil {
+			if err := w.visit(u); err != nil {
 				return nil, err
 			}
-			queue = append(queue, runFile{action, false})
 		}
 	}
-	if usesMake {
+	ps := w.ps
+	if w.usesMake {
 		ps = append(ps, makePaths...)
 	}
-	if usesMise {
+	if w.usesMise {
 		ps = append(ps, "mise.toml", "mise.lock")
 	}
-	if usesGo {
+	if w.usesGo {
 		ps = append(ps, "scripts/go.mod", "scripts/go.sum")
 	}
 	return PathInputs(ps...), nil
@@ -351,7 +370,7 @@ func CheckInputs(repo string, decl Decl, name string, tool ...Input) ([]Input, e
 func ReadDecl(repo string) (Decl, error) {
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, filepath.FromSlash(File))))
 	if err != nil {
-		return Decl{}, xerrors.Wrapf(ErrDecl, "%s: %v", File, err)
+		return Decl{}, xerrors.Wrapf(ErrDecl, fileErrFormat, File, err)
 	}
 	return Parse(raw)
 }
