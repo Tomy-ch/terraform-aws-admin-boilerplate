@@ -24,6 +24,10 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
+// SettleJob は、線の検証の workflow で、検査の呼び出しが待つ job の id。続けての push は、この job の間に前の run を
+// 取り消す。
+const SettleJob = "settle"
+
 const (
 	marker = "# check-callers:"
 	// JobsKind は、call-<name> の job の区間の begin の印の後ろの語。
@@ -95,7 +99,7 @@ func (t Target) kinds() []string {
 func Targets() []Target {
 	return []Target{
 		{File: "pr-gate.yaml", Gated: true, Collector: "gate", checks: func(d checksdecl.Decl) ([]checksdecl.Check, error) { return d.Checks, nil }},
-		{File: "line-verify.yaml", Collector: "line-gate", checks: treeChecks},
+		{File: "line-verify.yaml", Collector: "line-gate", Needs: []string{SettleJob}, checks: treeChecks},
 		{File: "scheduled-verify.yaml", Collector: "notify-failure", checks: treeChecks},
 		{File: removedtree.Workflow, Needs: []string{"prepare-removal"}, Inputs: []Input{{removedtree.Input, "true"}}, NoSecrets: true, checks: removedtree.Checks, when: hasRemovedCheck}, // sample:line
 	}
