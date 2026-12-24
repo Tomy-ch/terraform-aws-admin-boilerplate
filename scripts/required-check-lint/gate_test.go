@@ -93,8 +93,15 @@ jobs:
 const lineVerifySrc = `on:
   push:
 jobs:
+  settle:
+    runs-on: x
+    permissions:
+      contents: none
+    steps:
+      - run: sleep 60
   # check-callers:begin jobs
   call-a:
+    needs: [settle]
     uses: ./.github/workflows/a.yaml
     permissions:
       contents: read
@@ -306,6 +313,62 @@ func Test_gateFindings(t *testing.T) {
 		got := sched(strings.Replace(scheduledVerifySrc, "on:\n", "on:\n  push:\n", 1))
 		require.Len(t, got, 1, messages(got))
 		assert.Contains(t, got[0].Message, "schedule と workflow_dispatch のほかのイベント（push）")
+	})
+
+	t.Run("線の検証に待ちの job が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[1].Source = withoutJob(lineVerifySrc, "settle")
+		got := gateFindings(in, srcs)
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, lintreport.Finding{File: "wf/line-verify.yaml", Line: 1, Message: "job `settle` は 1 件必要です（実際: 0）"}, got[0])
+	})
+
+	t.Run("線の検証に待ちの job が2つあれば違反", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[1].Source = strings.Replace(lineVerifySrc, "  settle:\n", "  settle:\n    runs-on: x\n  settle:\n", 1)
+		got := gateFindings(in, srcs)
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, lintreport.Finding{File: "wf/line-verify.yaml", Line: 1, Message: "job `settle` は 1 件必要です（実際: 2）"}, got[0])
+	})
+
+	t.Run("線の検証の call-* に if: always() を足せば、区間の違いとして違反", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[1].Source = strings.Replace(lineVerifySrc, "    needs: [settle]\n", "    needs: [settle]\n    if: always()\n", 1)
+		require.NotEqual(t, lineVerifySrc, srcs[1].Source)
+		got := gateFindings(in, srcs)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "line-verify.yaml の check-callers の jobs の区間が、checks.json から作ったものと違います")
+	})
+
+	t.Run("線の検証の待ちの job が待つだけの形でなければ違反", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[1].Source = strings.Replace(lineVerifySrc, "  settle:\n    runs-on: x\n", "  settle:\n    runs-on: x\n    if: false\n", 1)
+		require.NotEqual(t, lineVerifySrc, srcs[1].Source)
+		got := gateFindings(in, srcs)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "job `settle` に if: を置けません")
+	})
+
+	t.Run("線の検証の call-* が待ちの job を待たなければ、区間の違いとして違反", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[1].Source = strings.Replace(lineVerifySrc, "    needs: [settle]\n", "", 1)
+		got := gateFindings(in, srcs)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "line-verify.yaml の check-callers の jobs の区間が、checks.json から作ったものと違います")
+	})
+
+	t.Run("線の検証の判定の job が待ちの job を needs に持てば違反", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[1].Source = strings.Replace(lineVerifySrc, "      # check-callers:end\n    if: always()", "      # check-callers:end\n      - settle\n    if: always()", 1)
+		require.NotEqual(t, lineVerifySrc, srcs[1].Source)
+		msgs := messages(gateFindings(in, srcs))
+		assert.Contains(t, msgs, "job `line-gate` の needs")
 	})
 
 	t.Run("定期の検証の call-* に if: を足せば、区間の違いとして違反", func(t *testing.T) {
@@ -1315,6 +1378,113 @@ func Test_placementFindings(t *testing.T) {
 		d := parsed(t, "pr-gate.yaml", src)
 		assert.Empty(t, placementFindings(s, d, classifyGateJobs(s, d).callers))
 	})
+}
+
+func Test_waitFindings(t *testing.T) {
+	t.Parallel()
+
+	const good = "  settle:\n    runs-on: x\n    timeout-minutes: 5\n    permissions:\n      contents: none\n    steps:\n      - name: Wait\n        run: sleep 60\n"
+	wait := func(t *testing.T, job string) (wfDoc, wfJob) {
+		t.Helper()
+		d := parsed(t, "line-verify.yaml", "on:\n  push:\njobs:\n"+job)
+		return d, d.jobs[0]
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("権限の無い sleep の step だけの job は違反なし", func(t *testing.T) {
+			t.Parallel()
+			d, j := wait(t, good)
+			assert.Empty(t, waitFindings(d, j))
+		})
+
+		t.Run("egress が生成した三つ組の後ろの sleep の step だけの job は違反なし", func(t *testing.T) {
+			t.Parallel()
+			triple := strings.Join(harden.Render("        uses: bullfrogsec/bullfrog@x # v0.11.1", nil), "\n") + "\n"
+			d, j := wait(t, strings.Replace(good, "    steps:\n", "    steps:\n"+triple, 1))
+			assert.Empty(t, waitFindings(d, j))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, c := range map[string]struct{ old, new, want string }{
+			"needs を置く":              {"    runs-on: x\n", "    runs-on: x\n    needs: other\n", "job `settle` に needs: を置けません"},
+			"if を置く":                 {"    runs-on: x\n", "    runs-on: x\n    if: false\n", "job `settle` に if: を置けません"},
+			"continue-on-error を置く":  {"    runs-on: x\n", "    runs-on: x\n    continue-on-error: true\n", "job `settle` に continue-on-error: を置けません"},
+			"権限を持つ":                  {"      contents: none\n", "      contents: read\n", "job `settle` の permissions は、権限を1行ずつ `none` で書きます"},
+			"権限を空の mapping にする":      {"    permissions:\n      contents: none\n", "    permissions: {}\n", "job `settle` の permissions は、権限を1行ずつ `none` で書きます"},
+			"permissions を欠く":        {"    permissions:\n      contents: none\n", "", "job `settle` の permissions は、権限を1行ずつ `none` で書きます"},
+			"sleep でない step を足す":     {"        run: sleep 60\n", "        run: sleep 60\n      - run: echo x >> \"$GITHUB_OUTPUT\"\n", "の step は、egress の生成した三つ組のほかに `name` と `run: sleep <秒>` だけを持つものにします"},
+			"sleep の step に env を足す": {"        run: sleep 60\n", "        run: sleep 60\n        env:\n          X: y\n", "の step は、egress の生成した三つ組のほかに"},
+			"sleep の後ろにコマンドを続ける":     {"        run: sleep 60\n", "        run: sleep 60 && true\n", "の step は、egress の生成した三つ組のほかに"},
+			"sleep の step が2つ":       {"        run: sleep 60\n", "        run: sleep 60\n      - run: sleep 1\n", "job `settle` に `sleep <秒>` の step は 1 件必要です（実際: 2）"},
+			"steps が無い":              {"    steps:\n      - name: Wait\n        run: sleep 60\n", "", "job `settle` に steps の一覧がありません"},
+		} {
+			t.Run(name+"と落とす", func(t *testing.T) {
+				t.Parallel()
+				src := strings.Replace(good, c.old, c.new, 1)
+				require.NotEqual(t, good, src)
+				d, j := wait(t, src)
+				assert.Contains(t, messages(waitFindings(d, j)), c.want)
+			})
+		}
+
+		t.Run("行で分けると見えない書き方の step を三つ組の前に置けば、三つ組を飛ばさずに落とす", func(t *testing.T) {
+			t.Parallel()
+			triple := strings.Join(harden.Render("        uses: bullfrogsec/bullfrog@x # v0.11.1", nil), "\n") + "\n"
+			hidden := "      -\n        run: echo x\n"
+			d, j := wait(t, strings.Replace(good, "    steps:\n", "    steps:\n"+hidden+triple, 1))
+			got := waitFindings(d, j)
+			require.NotEmpty(t, got)
+			assert.Equal(t, 11, got[0].Line, messages(got))
+			assert.Contains(t, got[0].Message, "の step は、egress の生成した三つ組のほかに")
+		})
+
+		t.Run("sleep の step が無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			d, j := wait(t, strings.Replace(good, "      - name: Wait\n        run: sleep 60\n", "      - name: Wait\n        run: echo\n", 1))
+			msgs := messages(waitFindings(d, j))
+			assert.Contains(t, msgs, "job `settle` に `sleep <秒>` の step は 1 件必要です（実際: 0）")
+		})
+	})
+}
+
+func Test_generatedTriple(t *testing.T) {
+	t.Parallel()
+
+	triple := strings.Join(harden.Render("        uses: bullfrogsec/bullfrog@x # v0.11.1", nil), "\n") + "\n"
+	job := func(t *testing.T, steps string) (wfDoc, wfJob, *yaml.Node) {
+		t.Helper()
+		d := parsed(t, "w.yaml", "on:\n  push:\njobs:\n  settle:\n    runs-on: x\n    steps:\n"+steps)
+		_, s := d.jobs[0].get("steps")
+		return d, d.jobs[0], s
+	}
+	d, j, s := job(t, triple+"      - run: sleep 60\n")
+	assert.Equal(t, 3, generatedTriple(d, j, s), "先頭が三つ組なら3つ飛ばす")
+	d, j, s = job(t, "      - run: sleep 60\n      - run: sleep 1\n      - run: sleep 2\n")
+	assert.Equal(t, 0, generatedTriple(d, j, s), "三つ組が無ければ飛ばさない")
+	d, j, s = job(t, "      -\n        run: echo x\n"+triple)
+	require.NotEmpty(t, hardenLines(d, j.id), "行で分けた先頭は三つ組として検出される")
+	assert.Equal(t, 0, generatedTriple(d, j, s), "行で分けると見えない step が前に在れば飛ばさない")
+}
+
+func Test_allNone(t *testing.T) {
+	t.Parallel()
+	assert.True(t, allNone(yamlNode(t, "contents: none\nactions: none\n")))
+	assert.False(t, allNone(yamlNode(t, "contents: none\nactions: read\n")))
+	assert.False(t, allNone(yamlNode(t, "{}\n")), "空の mapping")
+	assert.False(t, allNone(yamlNode(t, "read-all\n")), "mapping でない")
+	assert.False(t, allNone(nil))
+}
+
+func Test_onlyKeys(t *testing.T) {
+	t.Parallel()
+	m := yamlNode(t, "name: a\nrun: b\n")
+	assert.True(t, onlyKeys(m, "name", "run"))
+	assert.False(t, onlyKeys(m, "run"))
 }
 
 func Test_regionCallerFindings(t *testing.T) {

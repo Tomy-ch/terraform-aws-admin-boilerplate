@@ -235,3 +235,123 @@ func Test_needs_merge(t *testing.T) {
 	assert.Equal(t, []string{"m"}, n.MiseWhere)
 	assert.True(t, n.GoTest)
 }
+
+func Test_childMakeInvocation(t *testing.T) {
+	t.Parallel()
+	parent := makeInvocation{Args: []string{"p", "V=1"}, Env: map[string]string{"E": "e"}}
+
+	t.Run("引数と親の変数と、前置きの代入の env を組む", func(t *testing.T) {
+		t.Parallel()
+		inv, err := childMakeInvocation(parent, call0(t, "A=2 make --no-print-directory child"), "l")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"V=1", "--no-print-directory", "child"}, inv.Args)
+		assert.Equal(t, map[string]string{"E": "e", "A": "2"}, inv.Env)
+		assert.Equal(t, map[string]string{"E": "e"}, parent.Env, "親の env は書き換えない")
+	})
+
+	t.Run("前置きの代入が無ければ親の env のまま", func(t *testing.T) {
+		t.Parallel()
+		inv, err := childMakeInvocation(parent, call0(t, "make child"), "l")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"E": "e"}, inv.Env)
+	})
+
+	t.Run("読めない形は落ちる", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{`make "$t"`, "make child PATH:=/x", `A="$y" make child`} {
+			_, err := childMakeInvocation(parent, call0(t, src), "l")
+			require.ErrorIs(t, err, errCollect, src)
+		}
+	})
+}
+
+func Test_analyzer_checkSetChildren(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("check-set の起動が無ければ nil", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		n.Tools = append(n.Tools, toolRun{Tool: "x"})
+		got, err := fixtureAnalyzer(t).checkSetChildren(ctx, makeInvocation{}, n, "l", 0)
+		require.NoError(t, err)
+		assert.Nil(t, got)
+	})
+
+	t.Run("読めない check-set の起動は落ちる", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		n.Tools = append(n.Tools, toolRun{Tool: "check-set", Args: []string{"list"}})
+		_, err := fixtureAnalyzer(t).checkSetChildren(ctx, makeInvocation{}, n, "l", 0)
+		require.ErrorIs(t, err, errCollect)
+	})
+
+	t.Run("通常の道具の後ろの読めない check-set の起動も落ちる", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		n.Tools = append(n.Tools, toolRun{Tool: "x"}, toolRun{Tool: "check-set", Args: []string{"list"}})
+		got, err := fixtureAnalyzer(t).checkSetChildren(ctx, makeInvocation{}, n, "line-7", 0)
+		require.ErrorIs(t, err, errCollect)
+		assert.Nil(t, got)
+		assert.Contains(t, err.Error(), "check-set の起動を読めません: line-7")
+	})
+}
+
+func Test_analyzer_childMake(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("子の make を、親の変数を引き継いで辿る", func(t *testing.T) {
+		t.Parallel()
+		n, err := fixtureAnalyzer(t).childMake(ctx, makeInvocation{Args: []string{"V=x"}}, call0(t, "make child"), false, "l", 0)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"tflint": true}, n.Names)
+	})
+
+	t.Run("親の変数で、子の到達する道具が変わる", func(t *testing.T) {
+		t.Parallel()
+		n, err := fixtureAnalyzer(t).childMake(ctx, makeInvocation{Args: []string{"MODE=full"}}, call0(t, "make modal"), false, "l", 0)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"typos": true}, n.Names, "変数あり")
+		n, err = fixtureAnalyzer(t).childMake(ctx, makeInvocation{}, call0(t, "make modal"), false, "l", 0)
+		require.NoError(t, err)
+		assert.Empty(t, n.Names, "変数なし")
+	})
+
+	t.Run("env を写せない形の後ろは落ちる", func(t *testing.T) {
+		t.Parallel()
+		_, err := fixtureAnalyzer(t).childMake(ctx, makeInvocation{}, call0(t, "make child"), true, "l", 0)
+		require.ErrorIs(t, err, errCollect)
+	})
+}
+
+func Test_analyzer_lineCall(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("子の make は辿り直し、env の前置きは行の要求に足す", func(t *testing.T) {
+		t.Parallel()
+		own := newNeeds()
+		n, isMake, err := fixtureAnalyzer(t).lineCall(ctx, makeInvocation{}, call0(t, "env A=1 /usr/bin/make child"), "l", own, 0)
+		require.NoError(t, err)
+		assert.True(t, isMake)
+		assert.True(t, n.Names["tflint"])
+		assert.True(t, own.Names["env"])
+	})
+
+	t.Run("ほかの起動は行の要求に足す", func(t *testing.T) {
+		t.Parallel()
+		own := newNeeds()
+		n, isMake, err := fixtureAnalyzer(t).lineCall(ctx, makeInvocation{}, call0(t, "typos --version"), "l", own, 0)
+		require.NoError(t, err)
+		assert.False(t, isMake)
+		assert.Nil(t, n)
+		assert.True(t, own.Names["typos"])
+	})
+
+	t.Run("前置きを読めなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := fixtureAnalyzer(t).lineCall(ctx, makeInvocation{}, call0(t, `env "$x" make child`), "l", newNeeds(), 0)
+		require.ErrorIs(t, err, errCollect)
+	})
+}

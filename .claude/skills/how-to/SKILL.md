@@ -61,7 +61,7 @@ plan は単一の target を持たない。plan / apply の経路のどこまで
 
 `--mode` exists for safety, not convenience. Without it, "did they want this run or explained?" is
 inferred from phrasing — and the phrasing that means *do it* and the phrasing that means *show me*
-differ by a particle. That inference is acceptable for a read; for `make apply-branch-protection`（GitHub の状態を書き換える）や `make branch-major`（タグとデフォルトブランチを動かす）it is not.
+differ by a particle. That inference is acceptable for a read; for `make setup-branch-protection-apply`（GitHub の状態を書き換える）や `make branch-major`（タグとデフォルトブランチを動かす）it is not.
 Absent the flag, assume `lookup`: showing a command to someone who wanted it run costs one more turn,
 and the reverse costs a database.
 
@@ -136,7 +136,7 @@ Three properties of this repository make the envelope non-obvious and are worth 
 - **`check` と `apply` の対。** `egress` / `pin-actions` / `pin-images` / `versions` はいずれも
   書き換えない `check` を持つ。**先に `check` を出す** —— 取り消しの効く手順を、効かない手順の
   前に置ける。
-- **外へ出る操作。** `apply-branch-protection` は GitHub の状態を、`release` / `repo-setup` は
+- **外へ出る操作。** `setup-branch-protection-apply` は GitHub の状態を、`release` / `repo-setup` は
   タグ・ブランチ・デフォルトブランチを書き換える。いずれもローカルでは取り消せない。
 - **トリップワイヤ。** 実環境への apply、履歴の書き換え、保護ブランチへの操作は、
   `AGENTS.md` が手順ではなく**停止**を要求している。手順を組む前にそこへ当たっていないか見る。

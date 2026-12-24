@@ -23,7 +23,7 @@ var (
 	errExecUsage     = xerrors.New("usage: python-tools exec -in <abs> -lockfile <abs> -venv <abs> -lock <abs> <tool> [args...]")
 	errToolName      = xerrors.New("道具の名前にパスを含められません")
 	errLockBusy      = xerrors.New("同期の排他を2分取れません。同期が動いていなければ消してください")
-	errNoInterpreter = xerrors.New("mise.toml の python の版のインタプリタが PATH にありません（make host-tools-install）")
+	errNoInterpreter = xerrors.New("mise.toml の python の版のインタプリタが PATH にありません（make setup-host-tools-install）")
 	errPythonVersion = xerrors.New("インタプリタの版が mise.toml の python と違います")
 	errVenv          = xerrors.New("venv を作れませんでした。道具を起動しません")
 	errSync          = xerrors.New("lockfile のハッシュ照合つきの同期が落ちました。道具を起動しません")

@@ -51,7 +51,7 @@ make ai-graphify RUNNER_MODE=host     # ホストの uv と Python で、lockfil
 
 | 出力 | 意味 | 利用者へ伝えること |
 | --- | --- | --- |
-| uv・Python が PATH に無い、Python の版が宣言と違う（host） | ホストの道具が未導入 | `make host-tools-install` が入れる道具であること |
+| uv・Python が PATH に無い、Python の版が宣言と違う（host） | ホストの道具が未導入 | `make setup-host-tools-install` が入れる道具であること |
 | lockfile の同期が落ちた（host）・イメージが組めない（container） | lockfile と宣言のずれ、ハッシュの不一致、取得の失敗 | 出力の該当行をそのまま。`make py-lock-check` で lockfile を照らせること |
 | Docker に繋がらない（container） | コンテナの経路が使えない | `RUNNER_MODE=host` の経路があること |
 

@@ -9,7 +9,7 @@
 | --- | --- |
 | `config.toml` | sandbox・承認・資格情報の環境変数の除外・AGENTS.md の読み込みの上限 |
 | `hooks.json`、`hooks/` | セッションの開始で CODEX.md を渡す hook |
-| `rules/` | Codex が走らせないコマンド。`make-targets.rules` は `make codex-rules-apply` の生成物で、手で編集しない。`rtk.rules` は先頭が `rtk` のコマンドを丸ごと塞ぐ（引数を実体のコマンドへ渡すサブコマンドがほかの rules を外し、rules は禁止が許可に勝つので許す形だけを残せない） |
+| `rules/` | Codex が走らせないコマンド。どのファイルも `make agent-rules-apply` の生成物で、手で編集しない。make target の禁止（`make-targets.rules`）は make target の宣言から、ほかは操作の宣言（`scripts/lib/agentrules`）から作り、Claude Code の設定（`.claude/settings.json`）と同じ宣言を共有する |
 | `skills/<名前>/` | スキル。`SKILL.md` と `agents/openai.yaml` の対 |
 | `agents/<名前>.toml` | 読み取り専用の役（finder・verifier など）。スキルが並行の作業を任せる先 |
 | `worktrees/` | 作業用の worktree（gitignore 済み） |
@@ -59,6 +59,11 @@ sandbox・rules・環境変数の除外は事故を減らす歯止めであり�
   - 値を `=` で付けた force（`git push --force-with-lease=<ref>:<sha>`）
   - refspec の `+<ref>`・`:<ref>`
   - 同じ効果の別のコマンド（`find -delete`、スクリプト言語からの呼び出し）
+- **Claude Code との差。** Claude Code は同じ宣言から作った静的な規則に加えて、hook の command-guard がコマンドを shell として
+  読み、包みと後ろへ置いた option を見る（`.claude/README.md`）。Codex にはその guard が無く、上の書き方は止まらない
+- **判定の段の差。** Claude は deny・ask・規則なしの3段に分けるが、Codex の rules は forbidden だけを持ち、Claude で ask や
+  規則なしにした操作（amend・gh の書き込み・make の読み取りの入口など）も forbidden のまま止める。宣言は Codex と Claude の判定を
+  別の欄に持つ（`scripts/lib/agentrules`）
 - **読み取り専用の役。** `.codex/agents/*.toml` の役は読み取り専用を指示でしか守らない。役のファイルに
   `sandbox_mode` を書いても親の設定（workspace-write）は上書きされない（codex-cli 0.174.0 で、子の役が
   作業ツリーへ書けることを確かめた）。

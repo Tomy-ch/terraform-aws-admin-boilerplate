@@ -31,7 +31,7 @@ func Env(environ []string) ([]string, error) {
 	return EnvContext(context.Background(), environ)
 }
 
-// EnvContext は、一覧を問う git を ctx で打ち切れる Env です。
+// EnvContext は、一覧を問う git を ctx の期限や取り消しで打ち切れる Env です。打ち切られれば ErrNames を返します。
 func EnvContext(ctx context.Context, environ []string) ([]string, error) {
 	return isolate(environ, func(env []string) ([]byte, error) { return queryLocalEnvVars(ctx, env) })
 }

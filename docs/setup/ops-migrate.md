@@ -33,12 +33,12 @@ workflow は、dev・admin・security・log-archive・stg・prd の6つの env �
 
 承認の environment と承認者を足す変更の merge の前に、その変更の head を checkout した作業ツリーで行う。merge の後に行うと、workflow が先に在り、承認者の無い environment が使われうる。3.2 も同じ作業ツリーで行う。
 
-merge までの間、ほかの checkout（承認者を宣言していない版）から `make apply-environments` を打たない。宣言に承認者の無い environment は、承認者を空にして上書きされる。
+merge までの間、ほかの checkout（承認者を宣言していない版）から `make setup-environments-apply` を打たない。宣言に承認者の無い environment は、承認者を空にして上書きされる。
 
 1. environment を適用する
 
    ```sh
-   make apply-environments
+   make setup-environments-apply
    ```
 
    承認者の記号 `repository-owner` は、リポジトリの所有者の ID に解いて置く。所有者が個人のアカウントでなければ止まる。
@@ -55,8 +55,8 @@ env を、デプロイブランチの merge を承認とする形へ移す変更
 
 1. その env の進行中の移行の照合（verify）を、先に済ませる。照合は、manifest の制御ファイルの digest と、checkout の `ops/control.json` の digest が違えば止まる。移行のためのルールを外す後片付けの変更は、照合の後に merge する
 2. その変更を merge し、その env のデプロイブランチへ昇格する。approve の job を持たない workflow が先にデプロイブランチに在るようにする。先に environment を消すと、前の workflow がそれを参照しうる
-3. 2 の後に、`make apply-environments` で `<env>-ops-apply` の承認者を外す
-4. `make apply-environments` は、宣言から外した environment を消さない。`<env>-ops-approve` は、リポジトリの設定画面の Environments から消す
+3. 2 の後に、`make setup-environments-apply` で `<env>-ops-apply` の承認者を外す
+4. `make setup-environments-apply` は、宣言から外した environment を消さない。`<env>-ops-approve` は、リポジトリの設定画面の Environments から消す
 5. `make repo-settings-drift` で、3 と同じ判断で、例外の外のずれが0件で、ops の environment の行が1件も無いことを確かめる
 
 記録の形が変わる版をまたぐとき、前の版の binary は新しい版の承認の記録を読めない（未知の項目を拒む）。照合は、apply と同じ版か後の版の binary で、その移行の plan と同じ `ops/control.json` の木から起動する。
@@ -213,7 +213,7 @@ admin・security・log-archive・stg・prd の `<env>-ops-apply` と `<env>-ops-
 
 | 症状 | 対処 |
 | --- | --- |
-| `make apply-environments` が、所有者が個人のアカウントでないと止まる | 承認者の記号は個人の所有者だけを解く（ADR-0603 決定49）。組織の所有するリポジトリでは使えない |
+| `make setup-environments-apply` が、所有者が個人のアカウントでないと止まる | 承認者の記号は個人の所有者だけを解く（ADR-0603 決定49）。組織の所有するリポジトリでは使えない |
 | job が environment の保護で始まらない | 起動したブランチが、その env のデプロイブランチでない。そのブランチから起動し直す |
 | dev の plan が、`approve` のルールに当たる行で止まる | dev は `approve` の行を持たない。その操作を dev で通すなら、`allow` を dev に、`approve` を承認者を持つ env に限った2つのルールに分ける（3.4） |
 | dev の apply が、OIDC の claim（`environment`・`ref`・`sha`・`actor`）で止まる | `develop` から、`dev-ops-apply` の job で起動していない。`--ref develop` で起動し直す |

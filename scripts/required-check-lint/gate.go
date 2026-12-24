@@ -131,6 +131,8 @@ type gateSpec struct {
 	scheduled bool
 	// setup は、call-* の job が needs で待つ、判定の job の代わりの1つの job。空でなければ判定の job を持たない。
 	setup string
+	// wait は、call-* の job が needs で待つ、待つだけの1つの job（[waitFindings]）。判定の job と並んで置く。
+	wait string
 	// callers は、空でなければ、call-* の job と集める job の needs を、check-callers の区間（[checkcallers.Target]）が decl
 	// から作ったものと同じであることで検査する。空なら、call-* の job の uses: と callerShape の形を job ごとに検査する。
 	callers *checkcallers.Target
@@ -179,7 +181,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 
 	for _, g := range []gateSpec{
 		{file: prGateFile, job: gateJob, step: gateStep, fixed: []string{changesJob}, checks: in.decl.Checks, gated: true, types: baseTypes},
-		{file: lineVerifyFile, job: lineGateJob, step: lineStep, checks: treeChecks(in.decl)},
+		{file: lineVerifyFile, job: lineGateJob, step: lineStep, checks: treeChecks(in.decl), wait: checkcallers.SettleJob},
 		{file: scheduledVerifyFile, checks: treeChecks(in.decl), scheduled: true},
 	} {
 		g.callers, g.decl = callerTarget(g.file), in.decl
@@ -668,7 +670,7 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 
 // gateJobs は、gate の形の workflow の job を役割ごとに分けたもの。
 type gateJobs struct {
-	judges, changes, notifies, setups, callers []wfJob
+	judges, changes, notifies, setups, waits, callers []wfJob
 }
 
 // classifyGateJobs は、d の job を、s の形での役割ごとに分けます。
@@ -678,6 +680,8 @@ func classifyGateJobs(s gateSpec, d wfDoc) gateJobs {
 		switch {
 		case s.setup != "" && j.id == s.setup:
 			g.setups = append(g.setups, j)
+		case s.wait != "" && j.id == s.wait:
+			g.waits = append(g.waits, j)
 		case s.scheduled && j.id == notifyFailureJob:
 			g.notifies = append(g.notifies, j)
 		case !s.scheduled && j.id == s.job:
@@ -899,12 +903,109 @@ func fixedJobFindings(s gateSpec, d wfDoc, g gateJobs, wantIDs []string) []lintr
 		return append(findings, notifyFailureFindings(d.file, g.notifies[0], wantIDs)...)
 	}
 
+	if s.wait != "" {
+		if len(g.waits) != 1 {
+			missing(s.wait, len(g.waits))
+		} else {
+			findings = append(findings, waitFindings(d, g.waits[0])...)
+		}
+	}
 	if len(g.judges) != 1 {
 		missing(s.job, len(g.judges))
 		return findings
 	}
 	findings = append(findings, judgeFindings(s.job, d.file, g.judges[0], append(append([]string{}, s.fixed...), wantIDs...))...)
 	return append(findings, stepFindings(s.job, d, g.judges[0], s.step)...)
+}
+
+// waitKeys は、待つだけの job に置ける key。needs と if は待ちの始まりを遅らせるか skip させ、continue-on-error・uses・
+// strategy・container・services・env・environment・outputs は、待つだけの job に要らない振る舞いを足す。
+var waitKeys = []string{"runs-on", "timeout-minutes", "permissions", "steps"}
+
+// waitRun は、待つだけの job の step の run:。秒は1〜3桁。
+var waitRun = regexp.MustCompile(`^sleep [1-9][0-9]{0,2}$`)
+
+// waitFindings は、call-* の job が待つ job j が、待つだけの形であることを検査します。key は [waitKeys] だけ、permissions は
+// すべて none、steps は egress が生成した bullfrog の三つ組のほかに `sleep <秒>` だけの step をちょうど1つ持つ。待ちが
+// 取り消されるか落ちれば、待つ側の call-* の job は skipped になり、判定の job（成功だけを数える）は通らない。
+func waitFindings(d wfDoc, j wfJob) []lintreport.Finding {
+	var findings []lintreport.Finding
+	add := func(line int, format string, args ...any) {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: line, Message: fmt.Sprintf("job `%s` ", j.id) + fmt.Sprintf(format, args...)})
+	}
+	for i := 0; i+1 < len(j.node.Content); i += 2 {
+		if k := j.node.Content[i]; !slices.Contains(waitKeys, k.Value) {
+			add(k.Line, "に %s: を置けません。待つだけの job に置ける key は %s です", k.Value, strings.Join(waitKeys, ", "))
+		}
+	}
+	if k, v := j.get("permissions"); k == nil || !allNone(v) {
+		add(j.line, "の permissions は、権限を1行ずつ `none` で書きます（例 `contents: none`）。待つだけの job は権限を要りません")
+	}
+	_, steps := j.get("steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		add(j.line, "に steps の一覧がありません")
+		return findings
+	}
+	rest := steps.Content[generatedTriple(d, j, steps):]
+	waits := 0
+	for _, st := range rest {
+		_, r := lookup(st, "run")
+		if r == nil || r.Kind != yaml.ScalarNode || !waitRun.MatchString(strings.TrimSpace(r.Value)) || !onlyKeys(st, "name", "run") {
+			add(st.Line, "の step は、egress の生成した三つ組のほかに `name` と `run: sleep <秒>` だけを持つものにします")
+			continue
+		}
+		waits++
+	}
+	if waits != 1 {
+		add(j.line, "に `sleep <秒>` の step は 1 件必要です（実際: %d）", waits)
+	}
+	return findings
+}
+
+// generatedTriple は、job j の steps の先頭の3つが egress の生成した三つ組なら 3 を、そうでなければ 0 を返します。三つ組の
+// 検出（harden.GeneratedLines）は行で step を分けるので、YAML の先頭の3つの step が、行で分けた先頭の3つと同じ行から
+// 始まるときだけ飛ばす —— 行で分けると見えない書き方の step を三つ組の前に置くと、飛ばす step がずれる。
+func generatedTriple(d wfDoc, j wfJob, steps *yaml.Node) int {
+	if len(hardenLines(d, j.id)) == 0 || len(steps.Content) < 3 {
+		return 0
+	}
+	for _, wj := range workflow.SplitJobs(strings.Join(d.lines, "\n")).Jobs {
+		if wj.ID != j.id {
+			continue
+		}
+		split := workflow.SplitSteps(wj)
+		for i := range 3 {
+			if len(split[i].Lines) == 0 || split[i].Lines[0].Number != steps.Content[i].Line {
+				return 0
+			}
+		}
+		return 3
+	}
+	return 0
+}
+
+// allNone は、permissions の値 v が、1つ以上の権限をすべて none とする mapping であるかを返します。1行の {} は
+// contents-write-lint が読めないので使わない。
+func allNone(v *yaml.Node) bool {
+	if v == nil || v.Kind != yaml.MappingNode || len(v.Content) == 0 {
+		return false
+	}
+	for i := 1; i < len(v.Content); i += 2 {
+		if v.Content[i].Kind != yaml.ScalarNode || v.Content[i].Value != "none" {
+			return false
+		}
+	}
+	return true
+}
+
+// onlyKeys は、mapping m の key が keys のどれかだけであるかを返します。
+func onlyKeys(m *yaml.Node, keys ...string) bool {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if !slices.Contains(keys, m.Content[i].Value) {
+			return false
+		}
+	}
+	return true
 }
 
 // callerJobFindings は、call-* の job 1つの uses: が宣言の workflow を名指し、job と呼ばれる workflow が s の callerShape と

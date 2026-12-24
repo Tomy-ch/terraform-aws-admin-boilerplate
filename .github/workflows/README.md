@@ -85,6 +85,9 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 木から読む。
 
 - 合格は、呼んだ検査がすべて `success` のときだけである。push 以外のイベントと、線でない ref では失敗する
+- 検査の呼び出しは、先頭の job `settle`（`sleep 60` だけを走らせ、権限を `none` にする）の成功を待つ。続けての merge の push は、
+  この待ちの間に前の run を取り消す。待ちの間に取り消された run は呼び出しの job を始めない（呼び出しの実行中に後の
+  push が来れば、その run は取り消される）。待ちが取り消されるか落ちると、呼び出しは skipped になり、`line-gate` は通らない
 - デプロイブランチの ruleset（`deploy-<branch>`）は `line-gate` を required とし、`gate` を required と
   しない。昇格の Pull Request の head は線の先頭の commit で、その push の `line-gate` を待つ。線の先頭に
   ならなかった commit と run を取り消された commit は、線への push の線の検証の成功を持たず、デプロイブランチへ入らない。
@@ -172,7 +175,9 @@ ruleset が直接 required とする context は、merge の前に**報告され
 - 印の間の `call-<name>` の job は、`with:` を持たず、`permissions` に呼ばれる側の job の permissions の和を、`secrets:`
   に呼ばれる側の `workflow_call.secrets` の名前へ `${{ secrets.<名前> }}` を渡す。`pr-gate.yaml` では `needs: changes`
   と、自分の名前を `contains(fromJSON(needs.changes.outputs.run), '<name>')` で見る決まった形の `if:` を持ち、
-  `line-verify.yaml` と `scheduled-verify.yaml` では `needs`・`if:` を持たない。plan の検査（`plan_env` を持つ）の
+  `scheduled-verify.yaml` では `needs`・`if:` を持たず、`line-verify.yaml` では `needs: [settle]` だけを持ち `if:` を持たない。
+  `settle` は `runs-on`・`timeout-minutes`・すべて `none` の `permissions`・`steps` だけを持ち、egress が生成した三つ組のほかに
+  `sleep <秒>` だけの step をちょうど1つ持つ。plan の検査（`plan_env` を持つ）の
   `call-<name>` は、`needs: [changes, detect-infra-code]` と、`needs.detect-infra-code.result == 'success'` を積の1項に
   足した `if:` を持つ（「インフラ内コードの検出への依存」）。この形は `lib/checkcallers` が持ち、手で書かない
 - `checks.json` が名指す workflow が、下の「gate が呼ぶ workflow」の形であること
@@ -890,7 +895,7 @@ environment の承認を持たない。その env の apply は、自分の run 
   `can_admins_bypass` は false である。role の信頼条件は environment の名前で job を限る（ADR-0602 決定14）ので、
   merge されていない workflow の job は role を引き受けられず、再確認の承認も受けられない
 - **承認者は所有者1人である。** 承認者を持つ env の `<env>-ops-apply` と `<env>-ops-approve` の承認者は、`environments.json` の記号
-  `repository-owner` を `make apply-environments` が所有者の ID に解いて置き、`make repo-settings-drift` が照らす
+  `repository-owner` を `make setup-environments-apply` が所有者の ID に解いて置き、`make repo-settings-drift` が照らす
   （ADR-0603 決定49）。`prevent_self_review` は false で、所有者は自分の起動を承認する
 
 再実行の扱い:
@@ -1409,7 +1414,7 @@ module は `go.sum` で突き合わせる（[Go のモジュールの取得](#go
   生かし続けることはこのテンプレートの範囲外である —— keepalive の job は用意しない。静かになった
   リポジトリは、Actions タブから再有効化することになると思っておくこと。
 - テンプレートから作られたリポジトリは、すべての workflow が `disabled_fork` 状態で始まり、何も
-  走らない。`make enable-workflows` が列挙して有効化する。冪等で、再実行してよい。
+  走らない。`make setup-workflows-enable` が列挙して有効化する。冪等で、再実行してよい。
 - `trivy-fs.yaml` は check を落とさない。所見は修正版の有無にかかわらず code scanning と PR コメントへ
   書かれ、止める判定はリリース昇格のゲートが持つ。**昇格が既知の脆弱性を黙って出荷することも、
   通常の Pull Request が自分の持ち込んでいない脆弱性に人質を取られることも、どちらも起こさない。**
