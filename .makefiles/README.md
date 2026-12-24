@@ -417,6 +417,7 @@ bootstrap の plan の期待値と identity root の一致）と、その検査�
 | ターゲット | 説明 |
 | --- | --- |
 | `check-plan-expected` | bootstrap の plan の期待値が identity root の mock の plan と一致するかを検査 |
+| `contact-points` | Terraform のソースから接触点の候補（provider・state の置き場・共有の parameter ほか）を TSV で出す（0件なら失敗） |
 | `iac-scan` | Security の4つの道具（Checkov・KICS・Semgrep・Trivy の config）をまとめて走らせる |
 | `identity-wildcard-allows-apply` | 宣言 deployment_identity_wildcard_allows から ADR-0201 の組の表の区間を書く |
 | `identity-wildcard-allows-check` | ADR-0201 の根拠の表と宣言の組の対応と、組の表の区間が宣言からの生成と一致するかを検証（書き換えなし） |
