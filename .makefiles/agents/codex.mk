@@ -26,14 +26,17 @@ agent-hook-build:
 	if [ -n "$$(find "$$m" -mmin -10 2>/dev/null)" ]; then \
 		echo "❌ agent-hook: 別の build が走っています（$${m}）。終わってから走らせてください" >&2; exit 1; \
 	fi; \
-	mkdir -p "$(SCRIPT_BIN)"; touch "$$m"; trap 'rm -f "$$m"' EXIT; trap 'exit 130' INT HUP TERM; \
+	mkdir -p "$(SCRIPT_BIN)"; touch "$$m"; trap 'rm -f "$$m"' EXIT; \
+	restore() { if [ -f "$$p" ]; then mv -f "$$p" "$$b"; else rm -f "$$b"; fi; }; \
+	trap 'restore; exit 130' INT HUP TERM; \
 	if [ -f "$$b" ]; then cp -p "$$b" "$$p"; fi; \
 	if ! { $(call BUILD_SCRIPT_HOST,agent-hook) && \
 		AGENT_HOOK_BUILD_ID=$$("./$$b" identity -root "$$PWD") && export AGENT_HOOK_BUILD_ID && \
 		$(call BUILD_SCRIPT_HOST,agent-hook,-ldflags "-X main.buildID=$$AGENT_HOOK_BUILD_ID"); }; then \
-		if [ -f "$$p" ]; then mv -f "$$p" "$$b"; else rm -f "$$b"; fi; \
+		restore; \
 		echo "❌ agent-hook: build に失敗しました。build の前の binary が在れば戻し、無ければ途中の binary を取り除きました" >&2; exit 1; \
 	fi; \
+	trap 'exit 130' INT HUP TERM; \
 	if [ -f "$$p" ]; then mv -f "$$p" "$(SCRIPT_BIN)/.agent-hook.last"; fi
 	@echo "✅ agent-hook: $(SCRIPT_BIN)/agent-hook を build しました"
 

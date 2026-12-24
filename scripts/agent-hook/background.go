@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +32,8 @@ const (
 const (
 	rebuildTimeout = 10 * time.Minute
 	fetchTimeout   = time.Minute
+	// markerGrace は、作り直しが起動した make が印を置くまでに見込む長さ。
+	markerGrace = 30 * time.Second
 )
 
 // 古い binary の知らせに添える1行。
@@ -128,6 +131,26 @@ func healStale(ctx context.Context, e env, root, stale, started string) string {
 	return started
 }
 
+// ownMarker は、木 root の build の印が、start に起動した自分の make が置いたもの（起動から30秒の内に置かれた）かを返します。
+// 後から始めた手の build が置き直した印なら、その build の binary と印に触れない。
+func ownMarker(root string, start time.Time) bool {
+	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(buildRunningRel))) //nolint:gosec // G703: 木の直下からの固定の相対の path
+
+	return err == nil && info.ModTime().Before(start.Add(markerGrace))
+}
+
+// builtFresh は、木 root の binary が既に source の hash を埋め込んでいるか（期限が、build を終えた直後に来たか）を返します。
+func builtFresh(ctx context.Context, root string) bool {
+	bin := filepath.Join(root, filepath.FromSlash(binaryRel))
+	out, err := exec.CommandContext(context.WithoutCancel(ctx), bin, "identity", "-root", root).Output() //nolint:gosec // G204: 木の binary と、木の直下
+	if err != nil {
+		return false
+	}
+	hash, err := sourceHash(context.WithoutCancel(ctx), root)
+
+	return err == nil && strings.TrimSpace(string(out)) == hash
+}
+
 // building は、木 root で make agent-hook-build が走っている印が、作り直しの上限の内に置かれたものかを返します。recipe は同じ
 // 印を `find -mmin -10` で見る（10分は rebuildTimeout と揃える。BSD の find は分を切り上げるので、境では recipe の側が先に古いと
 // 読み、作り直しが自分の make に拒まれる向きにはならない）。
@@ -203,8 +226,9 @@ func buildTree(ctx context.Context, root string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
+	start := time.Now()
 	err = cmd.Run()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && ownMarker(root, start) && !builtFresh(ctx, root) {
 		// prev が無ければ Rename は落ち、binary はそのまま残る。
 		_ = os.Rename(filepath.Join(root, filepath.FromSlash(buildPrevRel)), filepath.Join(root, filepath.FromSlash(binaryRel))) //nolint:gosec // G703: 木の直下からの固定の相対の path
 		_ = os.Remove(filepath.Join(root, filepath.FromSlash(buildRunningRel)))                                                  //nolint:gosec // G703: 木の直下からの固定の相対の path
@@ -227,8 +251,9 @@ func runFetchRelease(ctx context.Context, args []string, _ hookpayload.Payload, 
 }
 
 // fetchRelease は、木 root で、リリースの線の ref を fetchTimeout の内で取り直します。hook が渡す GIT_DIR などを外す。
-// FETCH_HEAD と自動の maintenance を書かない。認証の問いは、端末の問い（GIT_TERMINAL_PROMPT）と askpass（git の askpass を
-// 空の答えを返す true に、ssh の askpass を never に）の両方で止める。利用者の ssh の設定と credential helper は上書きしない。
+// FETCH_HEAD と自動の maintenance を書かない。認証の問いは、端末の問い（GIT_TERMINAL_PROMPT）と askpass の両方で止める。
+// GIT_ASKPASS を空で置くと、git は core.askPass と SSH_ASKPASS に落ちずに端末の問いへ進み、そこで落ちる（空の資格情報を送らない）。
+// ssh の askpass は never にする。利用者の ssh の設定と credential helper は上書きしない。
 func fetchRelease(ctx context.Context, root string) error {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
@@ -236,8 +261,8 @@ func fetchRelease(ctx context.Context, root string) error {
 	if err != nil {
 		return xerrors.Wrap(err, "env")
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "-c", "core.hooksPath=/dev/null", "-c", "core.askPass=true", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "origin", releaseRefspec) //nolint:gosec // G204: 引数は固定の refspec と、git が答えた作業ツリーの直下
-	environ = append(environ, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "SSH_ASKPASS_REQUIRE=never")
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "origin", releaseRefspec) //nolint:gosec // G204: 引数は固定の refspec と、git が答えた作業ツリーの直下
+	environ = append(environ, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never")
 	cmd.Env = environ
 
 	return xerrors.Wrap(cmd.Run(), "fetch")

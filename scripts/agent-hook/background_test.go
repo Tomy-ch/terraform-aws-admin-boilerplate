@@ -314,12 +314,15 @@ func Test_runRebuild(t *testing.T) {
 			t.Parallel()
 			root, _ := hookTree(t)
 			e, _ := rebuildEnv(t, root)
+			called := false
 			e.build = func(context.Context, string) error {
-				return os.WriteFile(filepath.Join(root, filepath.FromSlash(buildRunningRel)), nil, 0o600)
+				called = true
+				require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(buildRunningRel)), nil, 0o600))
+
+				return errFake
 			}
-			failing := e.build
-			e.build = func(ctx context.Context, r string) error { _ = failing(ctx, r); return errFake }
 			runRebuild(t.Context(), []string{"-root", root}, hookpayload.Payload{}, e)
+			assert.True(t, called, "作り直しを試みた")
 			assert.Equal(t, buildState{}, readBuildState(root))
 		})
 
@@ -438,6 +441,27 @@ func Test_buildTree(t *testing.T) {
 			assert.Equal(t, "prev", string(got), "build の前の binary を戻す")
 			time.Sleep(3 * time.Second)
 			assert.NoFileExists(t, filepath.Join(root, "late"), "make だけでなく recipe の子も止める")
+		})
+
+		t.Run("期限の後でも、印が後から置き直されていれば（手の build のもの）binary と印に触れない", func(t *testing.T) {
+			t.Parallel()
+			if _, err := exec.LookPath("make"); err != nil {
+				t.Skip("make が PATH に無いので、作り直しの起動を確かめられない")
+			}
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "tmp", "bin"), 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(buildPrevRel)), []byte("prev"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(binaryRel)), []byte("manual"), 0o600))
+			// recipe は、起動より先の時刻（手の build が後から置き直した印）を印に付けて待つ。
+			recipe := buildTarget + ":\n\t@touch -t 203001010000 tmp/bin/.agent-hook.build.running; sleep 5\n"
+			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(recipe), 0o600))
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			require.Error(t, buildTree(ctx, root))
+			got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(binaryRel)))
+			require.NoError(t, err)
+			assert.Equal(t, "manual", string(got))
+			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(buildRunningRel)))
 		})
 
 		t.Run("ログを開けなければ誤り", func(t *testing.T) {
@@ -573,5 +597,61 @@ func Test_building(t *testing.T) {
 		assert.False(t, building(marker(t, rebuildTimeout+time.Minute)), "上限を過ぎた印は、落ちた build の残り")
 		root, _ := hookTree(t)
 		assert.False(t, building(root), "印が無い")
+	})
+}
+
+func Test_ownMarker(t *testing.T) {
+	t.Parallel()
+
+	put := func(t *testing.T, at time.Time) string {
+		t.Helper()
+		root := t.TempDir()
+		p := filepath.Join(root, filepath.FromSlash(buildRunningRel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		require.NoError(t, os.WriteFile(p, nil, 0o600))
+		require.NoError(t, os.Chtimes(p, at, at))
+
+		return root
+	}
+	start := time.Now()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, ownMarker(put(t, start.Add(time.Second)), start), "起動の直後に置いた印は自分のもの")
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, ownMarker(put(t, start.Add(markerGrace+time.Second)), start), "後から置き直された印は別の build のもの")
+		assert.False(t, ownMarker(t.TempDir(), start), "印が無い")
+	})
+}
+
+func Test_builtFresh(t *testing.T) {
+	t.Parallel()
+
+	tree := func(t *testing.T, body string) string {
+		t.Helper()
+		root, _ := hookTree(t)
+		bin := filepath.Join(root, filepath.FromSlash(binaryRel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
+		require.NoError(t, os.WriteFile(bin, []byte(body), 0o700)) //nolint:gosec // G306: テストの binary の置き場
+
+		return root
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		root, id := hookTree(t)
+		bin := filepath.Join(root, filepath.FromSlash(binaryRel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
+		require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\necho "+id+"\n"), 0o700)) //nolint:gosec // G306: テストの binary の置き場
+		assert.True(t, builtFresh(t.Context(), root), "binary が source の hash を答えれば、build を終えている")
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, builtFresh(t.Context(), tree(t, "#!/bin/sh\necho other\n")), "hash が違う")
+		assert.False(t, builtFresh(t.Context(), tree(t, "half")), "起動できない")
 	})
 }
