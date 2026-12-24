@@ -78,6 +78,14 @@ func Test_scanJob(t *testing.T) {
 		_, _, err := scanJob("a.yaml:one", firstJob(t, workflowHead+"  one:\n    steps:\n      - run: x\n"))
 		require.ErrorIs(t, err, errStepMissing)
 	})
+
+	t.Run("正常な job の本文に字下げの浅い行が1行あれば、その行番号と行を添えて誤り", func(t *testing.T) {
+		t.Parallel()
+		data := strings.Replace(staleWorkflow("one"), "    steps:\n", "    steps:\n   timeout-minutes: 5\n", 1)
+		_, _, err := scanJob("a.yaml:one", firstJob(t, data))
+		require.ErrorIs(t, err, errJobUnparsed)
+		assert.Contains(t, err.Error(), `a.yaml:one 6 行目: "   timeout-minutes: 5"`)
+	})
 }
 
 func Test_bullfrogSteps(t *testing.T) {
@@ -117,15 +125,16 @@ func Test_checkStepPlacement(t *testing.T) {
 		found []int
 		want  error
 	}{
-		"bullfrog の step が無ければ誤り":     {[]workflow.Step{plain}, nil, errStepMissing},
-		"bullfrog の step が3つ以上なら誤り":   {[]workflow.Step{plain, plain, plain}, []int{0, 1, 2}, errStepDuplicate},
-		"先頭が bullfrog の step でなければ誤り": {[]workflow.Step{plain, plain}, []int{1}, errStepNotFirst},
-		"本体と再試行の間が回復の step でなければ誤り":   {[]workflow.Step{plain, plain, plain}, []int{0, 2}, errStepMalformed},
-		"本体と再試行が離れていれば誤り":             {[]workflow.Step{plain, plain, plain, plain}, []int{0, 3}, errStepNotFirst},
-		"再試行の無い回復の step が続けば誤り":       {[]workflow.Step{plain, recovery}, []int{0}, errStepMalformed},
-		"先頭の本体だけなら通す":                 {[]workflow.Step{plain, plain}, []int{0}, nil},
-		"回復の step を持たない対は通す":          {[]workflow.Step{plain, plain}, []int{0, 1}, nil},
-		"本体・生成した回復・再試行の並びは通す":         {[]workflow.Step{plain, recovery, plain}, []int{0, 2}, nil},
+		"bullfrog の step が無ければ誤り":             {[]workflow.Step{plain}, nil, errStepMissing},
+		"bullfrog の step が3つ以上なら誤り":           {[]workflow.Step{plain, plain, plain}, []int{0, 1, 2}, errStepDuplicate},
+		"先頭でない bullfrog の step が3つ以上なら、重複の誤り": {[]workflow.Step{plain, plain, plain, plain}, []int{1, 2, 3}, errStepDuplicate},
+		"先頭が bullfrog の step でなければ誤り":         {[]workflow.Step{plain, plain}, []int{1}, errStepNotFirst},
+		"本体と再試行の間が回復の step でなければ誤り":           {[]workflow.Step{plain, plain, plain}, []int{0, 2}, errStepMalformed},
+		"本体と再試行が離れていれば誤り":                     {[]workflow.Step{plain, plain, plain, plain}, []int{0, 3}, errStepNotFirst},
+		"再試行の無い回復の step が続けば誤り":               {[]workflow.Step{plain, recovery}, []int{0}, errStepMalformed},
+		"先頭の本体だけなら通す":                         {[]workflow.Step{plain, plain}, []int{0}, nil},
+		"回復の step を持たない対は通す":                  {[]workflow.Step{plain, plain}, []int{0, 1}, nil},
+		"本体・生成した回復・再試行の並びは通す":                 {[]workflow.Step{plain, recovery, plain}, []int{0, 2}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
