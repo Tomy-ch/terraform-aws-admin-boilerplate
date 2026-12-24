@@ -162,7 +162,11 @@ gate に検査を足すときは、ruleset ではなく `checks.json` に足し�
 
 Pull Request の gate と線の検証が呼ぶ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は
 `scripts/lib/checksdecl` で、`scripts/ci-gate`（gate と線の検証の判定）、`scripts/repo-settings`（`deploy-<branch>.json`
+<!-- sample:replace-begin -->
 の生成）、`scripts/required-check-lint`（gate と線の検証の workflow との突き合わせ）、`scripts/sample-remove` が
+<!-- sample:replace-with -->
+<!-- = の生成）、`scripts/required-check-lint`（gate と線の検証の workflow との突き合わせ）が -->
+<!-- sample:replace-end -->
 それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の
 宣言を読みます。
 
