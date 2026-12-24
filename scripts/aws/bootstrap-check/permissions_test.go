@@ -1413,14 +1413,14 @@ func Test_liveRoleDocuments(t *testing.T) {
 	good := map[string]awsResult{
 		listInline: okResult(`{"PolicyNames":["i"]}`),
 		getInline:  okResult(`{"RoleName":"r","PolicyName":"i","PolicyDocument":{"Statement":[{"Sid":"i"}]}}`),
-		listManaged: okResult(`{"AttachedPolicies":[{"PolicyName":"m","PolicyArn":"` + managedARN + `"},` +
-			`{"PolicyName":"n","PolicyArn":"` + secondARN + `"}]}`),
+		listManaged: okResult(`{"AttachedPolicies":[{"PolicyName":"n","PolicyArn":"` + secondARN + `"},` +
+			`{"PolicyName":"m","PolicyArn":"` + managedARN + `"}]}`),
 		getPolicy:   okResult(`{"Policy":{"PolicyName":"m","DefaultVersionId":"v2"}}`),
 		getVersion:  okResult(`{"PolicyVersion":{"VersionId":"v2","Document":{"Statement":[{"Sid":"m"}]}}}`),
 		getPolicyN:  okResult(`{"Policy":{"PolicyName":"n","DefaultVersionId":"v1"}}`),
 		getVersionN: okResult(`{"PolicyVersion":{"VersionId":"v1","Document":{"Statement":[{"Sid":"n"}]}}}`),
 	}
-	allCalls := []string{listInline, getInline, listManaged, getPolicy, getVersion, getPolicyN, getVersionN}
+	allCalls := []string{listInline, getInline, listManaged, getPolicyN, getVersionN, getPolicy, getVersion}
 
 	t.Run("inline policy と managed policy の既定の版の文書を、この順に返す", func(t *testing.T) {
 		t.Parallel()
@@ -1431,7 +1431,7 @@ func Test_liveRoleDocuments(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Empty(t, reason)
-		assert.Equal(t, []string{`{"Statement":[{"Sid":"i"}]}`, `{"Statement":[{"Sid":"m"}]}`, `{"Statement":[{"Sid":"n"}]}`}, docs)
+		assert.Equal(t, []string{`{"Statement":[{"Sid":"i"}]}`, `{"Statement":[{"Sid":"n"}]}`, `{"Statement":[{"Sid":"m"}]}`}, docs)
 		assert.Equal(t, allCalls, f.calls, "inline policy を managed policy より先に、managed policy を付いた順に読む")
 	})
 
