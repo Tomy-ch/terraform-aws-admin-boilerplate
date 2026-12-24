@@ -123,10 +123,7 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 		return errUsage
 	}
 	if args[0] == "contract" {
-		for _, l := range lineVerifyContract() {
-			fmt.Fprintf(out, "%s: contract %s\n", toolName, l)
-		}
-		return nil
+		return writeContract(args[1:], out)
 	}
 	root, err := wd()
 	if err != nil {
@@ -543,4 +540,18 @@ func observe(ctx context.Context, root string, c githubClient, repo string) (des
 		return desired{}, live{}, diff{}, err
 	}
 	return want, got, computeDiff(want, got), nil
+}
+
+// writeContract は、[lineVerifyContract] の行を `repo-settings: contract <種類> <workflow> <値>` の形で out へ書きます。
+// 引数を取らない（flag が消費する `--` も拒む）。書き込みに失敗すれば誤りを返し、欠けた契約を成功として渡さない。
+func writeContract(rest []string, out io.Writer) error {
+	if len(rest) != 0 {
+		return errUsage
+	}
+	var b strings.Builder
+	for _, l := range lineVerifyContract() {
+		fmt.Fprintf(&b, "%s: contract %s\n", toolName, l)
+	}
+	_, err := io.WriteString(out, b.String())
+	return xerrors.Wrap(err, "contract の出力")
 }

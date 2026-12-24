@@ -183,6 +183,7 @@ func Test_run(t *testing.T) {
 		{"ほかのサブコマンドに -name を渡せば usage で失敗する", []string{"drift", "-repo=o/r", "-name", "old"}},
 		{"contract に -repo を渡せば usage で失敗する", []string{"contract", "-repo=o/r"}},
 		{"contract に余分な引数を渡せば usage で失敗する", []string{"contract", "extra"}},
+		{"contract に -- を渡せば usage で失敗する", []string{"contract", "--"}},
 	}
 
 	t.Run("contract は作業ディレクトリも token も使わずに、線の検証の契約の行だけを出す", func(t *testing.T) {
@@ -1491,3 +1492,33 @@ func Test_observe(t *testing.T) {
 		require.ErrorIs(t, err, errHTTP)
 	})
 }
+
+func Test_writeContract(t *testing.T) {
+	t.Parallel()
+
+	t.Run("引数が無ければ契約の行をすべて書く", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		require.NoError(t, writeContract(nil, &out))
+		assert.Equal(t, "repo-settings: contract event line-verify.yaml push\nrepo-settings: contract job line-verify.yaml line-gate\n", out.String())
+	})
+
+	t.Run("引数を渡せば何も書かずに usage で失敗する", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		require.ErrorIs(t, writeContract([]string{"--"}, &out), errUsage)
+		assert.Empty(t, out.String())
+	})
+
+	t.Run("出力先へ書けなければ成功を返さない", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, writeContract(nil, failWriter{}), errWriteFailed)
+	})
+}
+
+var errWriteFailed = errors.New("書き込めない")
+
+// failWriter は、書き込みをいつも失敗させる出力先。
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errWriteFailed }
