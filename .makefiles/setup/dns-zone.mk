@@ -10,9 +10,9 @@ setup-dns-zone-%: export SETUP_ENV = $(call literal_value,ENV)
 setup-dns-zone-%: export SETUP_ZONE = $(call literal_value,ZONE)
 
 # $(1)=入口、$(2)=入口に固有の引数
-# host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
+# host(aws/setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_DNS_RUN
-@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_ENV")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -usecase "$(SETUP_DNS_USECASE)" -env "$$SETUP_ENV" -zone "$$SETUP_ZONE"$(2)
+@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_ENV")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -usecase "$(SETUP_DNS_USECASE)" -env "$$SETUP_ENV" -zone "$$SETUP_ZONE"$(2)
 endef
 
 .PHONY: setup-dns-zone-delegation-values ## 3.2: 子の zone の NS と DS を、prd の delegations に書く形で出す（PROFILE=<そのアカウントの profile> ENV=<dev か stg> ZONE=<zone の名前>、DS に12桁続く数字が在れば IDS=1）

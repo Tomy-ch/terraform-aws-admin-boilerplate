@@ -3,7 +3,7 @@ name: Ops Migrate dev
 # dev アカウントの、Terraform の宣言の外の AWS の書き込み（ADR-0606）。所有者が mode を選んで1つずつ起動し、前の run の
 # 出力を次の run の入力に渡す（README.md の「ops-migrate の job」）。mode ごとに別の run にするのは、apply が自分の run の題を
 # 照らすためである。dev はデプロイブランチの merge を承認とし、approve の mode と environment の承認を持たない（ADR-0606
-# 決定12）。手順の定義は .makefiles/terraform/operation/ci.mk だけが持つ。run-name の形は scripts/ops-migrate の承認の照合
+# 決定12）。手順の定義は .makefiles/terraform/operation/ci.mk だけが持つ。run-name の形は scripts/aws/ops-migrate の承認の照合
 # （apply の題）が持つ。
 run-name: ${{ inputs.mode == 'apply' && format('ops-apply dev {0} {1} {2}', inputs.execution_id, inputs.digest, inputs.version_id) || format('ops-{0} dev', inputs.mode) }}
 

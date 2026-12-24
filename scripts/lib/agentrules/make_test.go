@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/makedecl"
+	"scripts/lib/makedecl"
 )
 
 // mf は、フィクスチャの1つの make のファイル。
@@ -826,12 +826,12 @@ func Test_MakeVerdicts(t *testing.T) {
 
 	recipes := map[string][]string{
 		"setup-x-check": {`$(call SETUP_RUN,x-check,-usecase "$(U)")`},
-		"ci-trail":      {`@$(call RUN_SCRIPT_HOST_ARGS,ci-trail) -run "$(RUN)"`},
+		"ci-trail":      {`@$(call RUN_SCRIPT_HOST_ARGS,release/ci-trail) -run "$(RUN)"`},
 	}
 	rules := verdictRules(
 		MakeRule{Target: "setup-x-check", Claude: None, Entry: "x-check", Args: `-usecase "$(U)"`, Reason: "r"},
 		MakeRule{Target: "setup-x-delete", Claude: Ask},
-		MakeRule{Target: "ci-trail", Claude: None, Program: "ci-trail", Pre: "@", Args: ` -run "$(RUN)"`, Reason: "r"},
+		MakeRule{Target: "ci-trail", Claude: None, Program: "release/ci-trail", Pre: "@", Args: ` -run "$(RUN)"`, Reason: "r"},
 		MakeRule{Target: "ops-x", Claude: Deny, Reason: "r"},
 	)
 	unmask := map[string][]string{"setup-x-check": {"IDS"}, "ci-trail": {"RAW"}, "setup-x-delete": {"IDS"}}
@@ -876,7 +876,7 @@ func Test_MakeVerdicts(t *testing.T) {
 			{name: "分類の target が宣言に無ければ ErrUnknownName", rules: append(slices.Clone(rules), MakeRule{Target: "setup-y-check", Claude: Ask}), recipes: recipes, want: ErrUnknownName},
 			{name: "分類の無い setup- の target が在れば ErrUnclassified", extra: ".PHONY: setup-y-new ## 新しい\n", rules: rules, recipes: recipes, want: ErrUnclassified},
 			{name: "読み取りの recipe が名指しと違えば ErrReadRecipe", rules: rules, recipes: map[string][]string{"setup-x-check": {"$(call SETUP_RUN,x-check, -apply)"}, "ci-trail": recipes["ci-trail"]}, want: ErrReadRecipe},
-			{name: "Program の読み取りの recipe が名指しと違えば ErrReadRecipe", rules: rules, recipes: map[string][]string{"setup-x-check": recipes["setup-x-check"], "ci-trail": {`@$(call RUN_SCRIPT_HOST_ARGS,ci-trail) -run "$(RUN)" -raw`}}, want: ErrReadRecipe},
+			{name: "Program の読み取りの recipe が名指しと違えば ErrReadRecipe", rules: rules, recipes: map[string][]string{"setup-x-check": recipes["setup-x-check"], "ci-trail": {`@$(call RUN_SCRIPT_HOST_ARGS,release/ci-trail) -run "$(RUN)" -raw`}}, want: ErrReadRecipe},
 			{name: "Program の読み取りの recipe が無ければ ErrReadRecipe", rules: rules, recipes: map[string][]string{"setup-x-check": recipes["setup-x-check"]}, want: ErrReadRecipe},
 			{name: "宣言に無い target の伏せを外す代入は ErrUnknownName", rules: rules, recipes: recipes, unmask: map[string][]string{"setup-gone": {"IDS"}}, want: ErrUnknownName},
 			{name: "宣言の無い明示の setup- の規則は ErrUnclassified", extra: "setup-example: ; @true\n", rules: rules, recipes: recipes, want: ErrUnclassified},
@@ -1148,7 +1148,7 @@ func Test_MakeRules(t *testing.T) {
 
 		t.Run("setup-service-handoff-check は service-handoff-check を -since の固定の引数で呼ぶ読み取り", checkMakeRulesHandoff)
 
-		t.Run("読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/setup の入口を名指す", checkMakeRulesReadSetup)
+		t.Run("読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/aws/setup の入口を名指す", checkMakeRulesReadSetup)
 	})
 }
 
@@ -1171,7 +1171,7 @@ func checkMakeRulesCITrail(t *testing.T) {
 	t.Parallel()
 	for _, r := range MakeRules() {
 		if r.Target == "ci-trail" {
-			assert.Equal(t, "ci-trail", r.Program)
+			assert.Equal(t, "release/ci-trail", r.Program)
 			assert.Empty(t, r.Sub)
 			assert.Contains(t, r.Args, "$(if $(filter 1,$(RAW)), -raw)")
 		}
@@ -1188,7 +1188,7 @@ func checkMakeRulesHandoff(t *testing.T) {
 	}
 }
 
-// checkMakeRulesReadSetup は、Test_MakeRules の「読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/setup の入口を名指す」を確かめます。
+// checkMakeRulesReadSetup は、Test_MakeRules の「読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/aws/setup の入口を名指す」を確かめます。
 func checkMakeRulesReadSetup(t *testing.T) {
 	t.Parallel()
 	for _, r := range MakeRules() {
@@ -1197,7 +1197,7 @@ func checkMakeRulesReadSetup(t *testing.T) {
 		}
 		if r.Target == "setup-bootstrap-check-account" || r.Target == "setup-bootstrap-verify" {
 			assert.Empty(t, r.Entry, r.Target)
-			assert.Equal(t, "bootstrap-check", r.Program, r.Target)
+			assert.Equal(t, "aws/bootstrap-check", r.Program, r.Target)
 			assert.Equal(t, readBootstrapCheck, r.Reason, r.Target)
 
 			continue
@@ -1231,7 +1231,7 @@ var wantAskTargets = []string{
 }
 
 // wantTerminalTargets は、確認を端末からだけ読むので規則なしにした setup- の書き込みの入口（Confirm の行）の期待。本体の
-// 一覧から作らない。recipe が名指した入口を呼ぶことは生成が、入口が書き込みを持つことは scripts/setup の Test_entries が
+// 一覧から作らない。recipe が名指した入口を呼ぶことは生成が、入口が書き込みを持つことは scripts/aws/setup の Test_entries が
 // 照らす。端末でなければ errNotTerminal で止まり書かないことは、入口の関数ごとのテストが確かめる。
 var wantTerminalTargets = []string{
 	"setup-account-baseline-default-vpc-delete", "setup-account-baseline-security-contact",

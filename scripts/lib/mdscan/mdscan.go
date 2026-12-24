@@ -14,7 +14,7 @@ import (
 	"regexp"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 const (

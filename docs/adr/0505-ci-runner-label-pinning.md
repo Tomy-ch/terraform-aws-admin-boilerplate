@@ -83,7 +83,7 @@ GitHub の公式文書（`actions/runner-images`）は「不要な移行を避�
 
 ## 検証方法
 
-`make pin-runners-check`（`scripts/pin-runners`）が、宣言と各 workflow の `runs-on:` を突き合わせる。
+`make pin-runners-check`（`scripts/toolchain/pin-runners`）が、宣言と各 workflow の `runs-on:` を突き合わせる。
 pre-commit フックと CI の `pin-runners-check` job が実行する。判定は `apply` と同じ経路を書き換え
 なしで走らせたものであり、別実装を持たない（[ADR-0702](0702-repository-operations-substrate.md)（リポジトリ運用機構を独立した区分とし、Goで実装する）決定10-12）。
 

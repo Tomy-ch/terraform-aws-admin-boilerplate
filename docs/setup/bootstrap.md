@@ -131,7 +131,7 @@ login_session = arn:aws:iam::<アカウントID>:user/<一時IAMユーザー名>
 region = ap-northeast-1
 ```
 
-Terraform は `make` のターゲットか、本書のコマンドどおりに実行する。どちらも、資格情報や terraform の振る舞いを変える環境変数を外し（一覧の正本は `scripts/tf-local` の `env-unset`）、`TF_CLI_CONFIG_FILE=/dev/null` で CLI の設定を読ませない（`dev_overrides` が lock の hash の検証なしに provider を差し替えるのを防ぐ）。AWS CLI を直接打つときは `AWS_PROFILE=tabp-bootstrap` を付ける。
+Terraform は `make` のターゲットか、本書のコマンドどおりに実行する。どちらも、資格情報や terraform の振る舞いを変える環境変数を外し（一覧の正本は `scripts/aws/tf-local` の `env-unset`）、`TF_CLI_CONFIG_FILE=/dev/null` で CLI の設定を読ませない（`dev_overrides` が lock の hash の検証なしに provider を差し替えるのを防ぐ）。AWS CLI を直接打つときは `AWS_PROFILE=tabp-bootstrap` を付ける。
 
 #### 2-0c. 1日の作業の終わりに
 
@@ -455,7 +455,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
    > **重要**: 手順4 で `No changes.` を確かめる前に、次の変更を昇格しない。
 
-4. 権限を足す変更では、足した Action と期待の判定を、同じ変更で `scripts/bootstrap-check` の `permissionSections` に足す。Condition を持つ Action は、条件キーを `simCtx` の context で与える。一覧を受ける条件キー（Service Authorization Reference の型が `ArrayOfString`）は、`ctxList` で `stringList` として与える。CI の `plan-admin-identity` は同じ表で Pull Request の plan の文書を評価し、ここでは付いた policy を評価する。apply の後に実行する
+4. 権限を足す変更では、足した Action と期待の判定を、同じ変更で `scripts/aws/bootstrap-check` の `permissionSections` に足す。Condition を持つ Action は、条件キーを `simCtx` の context で与える。一覧を受ける条件キー（Service Authorization Reference の型が `ArrayOfString`）は、`ctxList` で `stringList` として与える。CI の `plan-admin-identity` は同じ表で Pull Request の plan の文書を評価し、ここでは付いた policy を評価する。apply の後に実行する
 
    ```bash
    make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=permissions
@@ -665,7 +665,7 @@ aws s3api list-objects-v2 --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_I
 
 #### CloudTrail で拒否を引く
 
-ログと job summary の診断の行で足りないときは、`make ci-trail PROFILE=<読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` を実行する。run ID と attempt は、失敗した run の URL（`/actions/runs/<run ID>/attempts/<n>`）から取る。その run の CI の role の session が AWS で拒まれた・失敗した呼び出しを、root の region と us-east-1 と ADR-0209 のリージョンの集合で引き、1件ずつ出す（`scripts/ci-trail`）。CI がメンバーへ引き受けた role の呼び出しは、`MEMBER_PROFILE=<メンバーの profile>` で、使うリージョン（root の region と us-east-1）だけで引く。メンバーでは、使うリージョンの外の人の要求を SCP（`deny-enable-region`）が拒む。そのため、入口は、メンバーの key を引かなかったリージョンと、session の key を引けなかった使うリージョンの外のリージョン（`PROFILE` がメンバーの profile のとき）を名指して出す。例外の CI の role の、そのリージョンでの失敗は、この手順では読めない。既定では24時間前からの event を探す。それより前の run は、`SINCE=<期間>`（Go の期間の形。例 `72h`）で探す期間を延ばす。CloudTrail の event history は90日を過ぎた event を引けない。
+ログと job summary の診断の行で足りないときは、`make ci-trail PROFILE=<読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` を実行する。run ID と attempt は、失敗した run の URL（`/actions/runs/<run ID>/attempts/<n>`）から取る。その run の CI の role の session が AWS で拒まれた・失敗した呼び出しを、root の region と us-east-1 と ADR-0209 のリージョンの集合で引き、1件ずつ出す（`scripts/release/ci-trail`）。CI がメンバーへ引き受けた role の呼び出しは、`MEMBER_PROFILE=<メンバーの profile>` で、使うリージョン（root の region と us-east-1）だけで引く。メンバーでは、使うリージョンの外の人の要求を SCP（`deny-enable-region`）が拒む。そのため、入口は、メンバーの key を引かなかったリージョンと、session の key を引けなかった使うリージョンの外のリージョン（`PROFILE` がメンバーの profile のとき）を名指して出す。例外の CI の role の、そのリージョンでの失敗は、この手順では読めない。既定では24時間前からの event を探す。それより前の run は、`SINCE=<期間>`（Go の期間の形。例 `72h`）で探す期間を延ばす。CloudTrail の event history は90日を過ぎた event を引けない。
 
 | 失敗の類型 | 手段 |
 | --- | --- |
@@ -708,12 +708,12 @@ aws s3api delete-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID"
 
 ## この文書の保守
 
-- アカウントの準備（1-0 から 2-4）の作業や番号を変える変更は、`scripts/bootstrap-check` の `accountChecks` を同じ変更で更新する。ずれると、確認は古い手順を確かめて通るか、行頭の番号が手順と食い違う
+- アカウントの準備（1-0 から 2-4）の作業や番号を変える変更は、`scripts/aws/bootstrap-check` の `accountChecks` を同じ変更で更新する。ずれると、確認は古い手順を確かめて通るか、行頭の番号が手順と食い違う
 - identity root の resource を足すか消す変更は、[`scripts/check-plan.expected`](scripts/check-plan.expected) を同じ変更で更新する。段2-4 の実 plan に現れない、条件つきの resource は、mock の突き合わせだけが読む条件ごとのファイルに書く（立ち上げの中のメンバーアカウントの module は `scripts/check-plan-bootstrapping.expected`。立ち上げの中のアカウントが無い間はファイルも無い。IAM Identity Center の permission set と割当と、それに要る CI の policy は [`scripts/check-plan-identity-center.expected`](scripts/check-plan-identity-center.expected)）。条件を足すときは `check-plan-<条件>.expected` を足し、段3 の手順4 に消す条件を書く。ずれは CI の `make check-plan-expected` が落とし、足りない行と余る行を `NG` で示す
-- identity root が作る IAM の user・group・role・policy の名前を変えるか足す変更は、`scripts/bootstrap-check` の `beforeApplySteps` を同じ変更で更新する。名前がずれると、その確認は無いものを確かめて通る
-- apply-identity の権限を足す変更は、`scripts/bootstrap-check` の `permissionSections` を同じ変更で更新する（段5 の手順4）。表は CI の `plan-admin-identity` の、plan の文書の評価にも使われる
-- state の鍵の Key Policy の `users` を変える変更は、`scripts/bootstrap-check` の `keyPolicy` と、その文の数を同じ変更で更新する
-- 出力の2つの Bucket の Bucket Policy を変える変更は、`scripts/bootstrap-check` の `outputPolicyRows` の期待を同じ変更で更新する
+- identity root が作る IAM の user・group・role・policy の名前を変えるか足す変更は、`scripts/aws/bootstrap-check` の `beforeApplySteps` を同じ変更で更新する。名前がずれると、その確認は無いものを確かめて通る
+- apply-identity の権限を足す変更は、`scripts/aws/bootstrap-check` の `permissionSections` を同じ変更で更新する（段5 の手順4）。表は CI の `plan-admin-identity` の、plan の文書の評価にも使われる
+- state の鍵の Key Policy の `users` を変える変更は、`scripts/aws/bootstrap-check` の `keyPolicy` と、その文の数を同じ変更で更新する
+- 出力の2つの Bucket の Bucket Policy を変える変更は、`scripts/aws/bootstrap-check` の `outputPolicyRows` の期待を同じ変更で更新する
 
 ## 参考資料
 

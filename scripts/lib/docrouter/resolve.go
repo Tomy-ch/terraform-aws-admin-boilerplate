@@ -8,7 +8,7 @@ import (
 	"strings"
 	"syscall"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 const readme = "README.md"

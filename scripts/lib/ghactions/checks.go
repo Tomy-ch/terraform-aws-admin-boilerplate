@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // CheckRun は、commit の check run の一覧の1行。AppID は報告した GitHub App、SuiteID はその check run が属する check suite。

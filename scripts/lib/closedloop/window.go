@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // Dir は、リポジトリ直下から見た打刻の置き場。

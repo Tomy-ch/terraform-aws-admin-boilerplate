@@ -1,7 +1,7 @@
 // Package ownedattrs は、ADR-0601 決定20 の一覧（Desired State から除く、発火側が所有する属性）を、
 // resource type と属性の組として読みます。
 //
-// 読み手は drift の判定（scripts/tf-local の ci-drift）で、plan の resource_drift から外す組をここから得ます。
+// 読み手は drift の判定（scripts/aws/tf-local の ci-drift）で、plan の resource_drift から外す組をここから得ます。
 // 一覧の写しを持たず、ADR の表を正本として読みます。表が無い・0行・形が崩れているときは、外す組を推測せずに
 // 失敗します（ADR-0702 決定13・14）。
 package ownedattrs
@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/mdscan"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/mdscan"
+	"scripts/lib/xerrors"
 )
 
 // File は一覧を持つ ADR の、リポジトリの直下からのパスです。

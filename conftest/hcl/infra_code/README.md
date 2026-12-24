@@ -6,13 +6,13 @@
 | --- | --- | --- |
 | Rego のテスト | `infra-code-verify` | 各 deny が違反する入力と違反しない入力の両方で検証されていること（ADR-0402 決定7-9 の規律） |
 | 宣言の突き合わせ | `infra-code-decl-check` | ソースの所在の実体、参照する ADR、言語の required context、code owner の宣言、required の宣言 |
-| 検出 | `infra-code-detect` | 入力の形と独立の数（`scripts/hcl-tally` のファイルの一覧・行頭の block の数）、型の分類、コードを実行させる構成要素と許可リストの照合、path、規則が評価されたこと |
+| 検出 | `infra-code-detect` | 入力の形と独立の数（`scripts/terraform/hcl-tally` のファイルの一覧・行頭の block の数）、型の分類、コードを実行させる構成要素と許可リストの照合、path、規則が評価されたこと |
 
 HCL のソースから判定できるものはこの木の Rego が持ち、ファイルシステムと Markdown と他の宣言を
-読むものは [`scripts/infra-code-gate`](../../../scripts/README.md) が持つ。Rego はファイルシステムを見られず、
+読むものは [`scripts/terraform/infra-code-gate`](../../../scripts/README.md) が持つ。Rego はファイルシステムを見られず、
 Conftest は Markdown を読まないためである（ADR-0103 決定11）。
 
-入力は [`scripts/hcl-input`](../../../scripts/README.md) が走査の root の下の通常のファイルすべてから作る JSON 1つで
+入力は [`scripts/terraform/hcl-input`](../../../scripts/README.md) が走査の root の下の通常のファイルすべてから作る JSON 1つで
 （ADR-0501 決定5）、名前空間 `infra_code` がそれを1度に評価する。許可リストの項目がどの構成要素にも当たらない
 ことは、全ファイルを見ないと決まらない。hcl-input が失敗すれば make はそこで止まり、Conftest を起動しない
 （`❌ hcl-input:` で始まる行が名指すファイルを直す）。Conftest の違反は `infra-code-gate count` が報告する。

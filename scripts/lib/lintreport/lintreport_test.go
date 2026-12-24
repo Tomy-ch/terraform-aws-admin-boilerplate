@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"terraform-aws-boilerplate/scripts/lib/lintreport"
+	"scripts/lib/lintreport"
 )
 
 func Test_Format(t *testing.T) {

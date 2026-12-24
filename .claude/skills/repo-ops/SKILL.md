@@ -223,7 +223,7 @@ drift より広い条件で落ちる。**いずれもリポジトリ側の状態
 make ai-versions-apply
 ```
 
-**写し先の一覧をここに置かない。** 対応表を持つのは `scripts/versions/main.go` の `rules()` で、
+**写し先の一覧をここに置かない。** 対応表を持つのは `scripts/toolchain/versions/main.go` の `rules()` で、
 読める形の説明は [`scripts/README.md`](../../../scripts/README.md) の `versions/` の行が持つ
 （ADR-0701 決定1）。ここへ写すと、次に写し先が増えた日にこの節だけが古いまま残る ——
 実際そうなった。

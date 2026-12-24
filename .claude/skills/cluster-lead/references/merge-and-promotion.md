@@ -76,7 +76,7 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
 4. 昇格の受付の互換（ADR-0603 決定50）も、重ねた木で照らす。PR ごとの `promotion-compat` の緑は、その PR が単独で入った
    ときの判定である。GitHub の `pull/<N>/merge` は古い base のままのことがあるので、照らす木には使わない。
    `make promotion-compat-check` は CI の入口だが、入力を環境変数で渡せば手元でも走る（入力の正本は
-   `scripts/promotion-compat/main.go` の説明）。各デプロイブランチの先頭は `refs/remotes/origin/<branch>` から読み、
+   `scripts/release/promotion-compat/main.go` の説明）。各デプロイブランチの先頭は `refs/remotes/origin/<branch>` から読み、
    自分では fetch しないので、先に fetch する。
 
    ```sh

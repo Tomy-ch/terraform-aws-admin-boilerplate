@@ -87,7 +87,7 @@ env を、デプロイブランチの merge を承認とする形へ移す変更
 受け入れの移行のファイル（`ops/` の下の JSON。制御ファイル `ops/control.json` を除く）は、次を満たすものにする。
 
 - 書き込みの行を1つ以上持つ。中身と、それに当たる `ops/control.json` の dev に限った `allow` のルールは所有者が決める。移行のファイルは0行を受けず、行は書き込みの操作に限るので、読み取りだけでは受け入れを通せない。dev の plan は、`approve` のルールに当たる行で止まる。env を限らない `approve` に当たる操作を dev で通すときは、`allow` を dev に、`approve` を承認者を持つ env に限って、2つのルールに分ける（`ops-migrate check` は、env の重なる `allow` と `approve` を拒む）
-- 行の操作は、ops-migrate の型付きの操作の表（`scripts/ops-migrate/op.go`）に在るものに限る
+- 行の操作は、ops-migrate の型付きの操作の表（`scripts/aws/ops-migrate/op.go`）に在るものに限る
 - その書き込みの権限（dev の ops-apply の role の inline policy の Action と対象）は、この段では無い。[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定24 のとおり、その移行のファイルを足す変更が、権限も足す。受け入れの Pull Request は、移行のファイルと、`ops/control.json` のルールと、その権限を一緒に持つ
 
 例（表に在る型だけを使う。このリポジトリの受け入れの形）:
@@ -136,7 +136,7 @@ apply か verify が落ちて Topic が残ったときは、所有者が break-g
 
 ADR-0606 決定19 の契機に当たる作業だけを、所有者が手元から行う。記録は、CI の経路と別の、手元の経路の記録の Bucket と鍵に置く（ADR-0606 決定16）。契機は、CI の用途の role の要求が SCP で拒まれる作業（`scp-denied`）、そのアカウントのどの CI の role も引き受けられない間の作業（`ci-unreachable`）、dev の採用の試験（`adoption-test`、dev だけ）の3つである。エージェントはこの入口を起動しない（決定20）。
 
-- 入口は `make ops-migrate-local-plan`・`ops-migrate-local-apply`・`ops-migrate-local-verify` で、ホストで起動する。どれも、break-glass の IAM user の profile（`PROFILE`）で、その env のアカウントの `role/break-glass/tabp-break-glass` を `sts assume-role` で引き受け（session の名前は実行 ID）、資格情報を `tmp/ops-local/<実行 ID>/` の 0600 のファイルへ書いてから、`scripts/ops-migrate` を `-local` で起動する。資格情報は段と試行ごとに取り直す
+- 入口は `make ops-migrate-local-plan`・`ops-migrate-local-apply`・`ops-migrate-local-verify` で、ホストで起動する。どれも、break-glass の IAM user の profile（`PROFILE`）で、その env のアカウントの `role/break-glass/tabp-break-glass` を `sts assume-role` で引き受け（session の名前は実行 ID）、資格情報を `tmp/ops-local/<実行 ID>/` の 0600 のファイルへ書いてから、`scripts/aws/ops-migrate` を `-local` で起動する。資格情報は段と試行ごとに取り直す
 - ops-migrate は、各段の最初に、その資格情報で `sts get-caller-identity` を1回送り、主体がその env の break-glass の role の、実行 ID の session であることを確かめる。照合は、この要求を session ごとに1件だけ除く
 - 標準入力が端末でなければ、plan も apply も書かない。確認の詳細と打ち込みの促しは標準エラーに出る。apply は、契機と根拠と各行の argv を表示し、manifest の digest の先頭12桁と project の名前の打ち込みを求める。`approve` の行の直前にも、その行の argv と digest を表示して打ち込みを求める
 - 使い始める前に、手元の経路の記録の Bucket と鍵が、log-archive の identity root（apply の role の権限）、log-archive の workload root（Bucket と鍵の作成）、管理アカウントの identity root（SCP `protect-log-vault` への `<project>-log-archive-ops-local` の追加）の順に当たっていることと、SCP・鍵の alias・Bucket Policy・Key Policy を読み取りで確かめる（ops-ledger/ADR-0105 の、SCP の前の未保護の期間を閉じる）

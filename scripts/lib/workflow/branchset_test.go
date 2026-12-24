@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"terraform-aws-boilerplate/scripts/lib/workflow"
+	"scripts/lib/workflow"
 )
 
 func Test_StripComment(t *testing.T) {

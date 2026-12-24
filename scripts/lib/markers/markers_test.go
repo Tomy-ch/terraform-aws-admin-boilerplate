@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/markers"
+	"scripts/lib/markers"
 )
 
 func TestNew(t *testing.T) {

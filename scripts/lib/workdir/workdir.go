@@ -14,8 +14,8 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/gitenv"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/gitenv"
+	"scripts/lib/xerrors"
 )
 
 // ErrInvalid は、作業ディレクトリがリポジトリ直下の tmp/ の下の相対パスではないことです。

@@ -243,7 +243,7 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 35. 保護対象に、役割ごとの ruleset を重ねる。
 
     - 共通の ruleset は、すべての保護対象に決定21–26 の規則を課す。
-    - 線の ruleset は、各線に gate を required とする。ブランチの作成には gate を求めない（`do_not_enforce_on_create`）。リリースと hotfix の手順（scripts/release）は線を宣言の基点の先頭から切り、その commit は gate を持たないためである。作成の後の更新は、gate を経る。作成時の gate は、決定34 のとおり同じ名前の context の報告で満たせるので、作成の主体や作成元を限る守りにならない。デプロイブランチへの経路は決定31 が守る。
+    - 線の ruleset は、各線に gate を required とする。ブランチの作成には gate を求めない（`do_not_enforce_on_create`）。リリースと hotfix の手順（scripts/release/release）は線を宣言の基点の先頭から切り、その commit は gate を持たないためである。作成の後の更新は、gate を経る。作成時の gate は、決定34 のとおり同じ名前の context の報告で満たせるので、作成の主体や作成元を限る守りにならない。デプロイブランチへの経路は決定31 が守る。
     - デプロイブランチごとの ruleset は、その宛先の `deploy-source-check-<宛先>`（決定31）、その宛先の env の plan、線の検証を直接 required とする。prd の宛先の受付（決定43・44）と、各宛先の egress の許可の受付（決定46・48）は `deploy-source-check-<宛先>` の中で行い、context を増やさない。`<宛先>` は決定1 の宣言でそのデプロイブランチに対応する env 名とする。出所の検査と plan の各 context は、対応する宛先の検査結果だけを報告する。
 
     どの ruleset の対象も、決定1 の宣言から生成する。
@@ -481,7 +481,7 @@ push から取り直しの run が作られるまで以前の成功が数えら�
   （覆っていなければ gate は省き、線の検証が線の push で走らせる）。宣言の「木だけで決まる検査」の分類が正しい
   こと。同じリポジトリの Pull Request が、gate や線の検証と同じ名前の context を自身の job で報告すること
   （決定34）。同じ commit に同じ名前の gate の check が複数あるとき（取り消しと再実行）の、必須の判定。gate の判定のコード
-  （scripts/ci-gate）も Pull Request の側のものであること。検査の宣言から検査を外す Pull Request が、外した検査で
+  （scripts/release/ci-gate）も Pull Request の側のものであること。検査の宣言から検査を外す Pull Request が、外した検査で
   判定されないこと（外したことは宣言の差分に現れ、code owner の review が受け止める）
 - 保証しないこと（admin の受付）: admin でも、決定40 の照合はデフォルトブランチの先頭や、成立した merge の木を
   検査しない。admin への手動 merge には required の受付が効くが、GitHub の画面や照合を呼ばないコマンドからの merge には
@@ -503,7 +503,7 @@ push から取り直しの run が作られるまで以前の成功が数えら�
   変えた入力に追随すること
 - 突合の検査: 宣言と実態の差分が存在しないこと（決定4）
 - 整合の検査（make required-check-lint）: 決定19 の各項目。件数は両方向で突き合わせる（決定16-20・38）
-- Unit Test（scripts/ci-gate）: gate が決定18 の各入力で失敗すること。宣言が0件・読めないとき、走るべき検査の
+- Unit Test（scripts/release/ci-gate）: gate が決定18 の各入力で失敗すること。宣言が0件・読めないとき、走るべき検査の
   集合を決められないときを含む
 - Static Analysis（make repo-settings-check）: 各 ruleset の対象が宣言から生成されていること。共通の ruleset の
   対象が、保護対象の全集合であること。env を持つデプロイブランチごとに ruleset がちょうど1つあり、その required が
@@ -515,35 +515,35 @@ push から取り直しの run が作られるまで以前の成功が数えら�
   デプロイブランチの merge を承認とする env の `<env>-ops-apply` に承認者が無く、`<env>-ops-approve` の宣言が無く、
   承認の environment の対の apply の environment が宣言に在って、deployment branch policy の種類が同じであること（決定49）
 - 突合の検査（make repo-settings-drift）: 承認者の ID の集合がちょうど所有者1人で、自己レビューの防止が無効であること。ほかの environment に
-  承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定49。Unit Test は scripts/repo-settings）
+  承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定49。Unit Test は scripts/repo/repo-settings）
 - Static Analysis: 決定23 が挙げる各設定と、code owner による review の要求が宣言に存在すること、および宣言の承認者数が1以上であること（決定21）
 - 宛先ごとの required check `deploy-source-check-<宛先>` で、その宛先の base の commit の宣言とコードを使い、デフォルトブランチが宣言された線のいずれかであること、head がデフォルトブランチから到達できること、merge の結果の木が head の木と一致することを検査する（決定31・35）。
-- Unit Test（`scripts/repo-settings`）で、head の commit の線の検証の run を、起動のイベントが push でないもの、ブランチが線でないもの、workflow のファイルが違うもの、最新でない attempt、結論が成功でないもの、線の検証の job が skip か失敗のもの、run が0件のものを、どれも成功と数えず失敗すること、読み切れない頁が失敗することを確かめる。昇格の merge の後の確かめで、required の名前の check が期待する workflow のファイルのほかから出ている場合に失敗することを確かめる。宣言の検査で、env を持たないデプロイブランチが失敗することを確かめる（決定31・36）。
-- Unit Test（`scripts/promotion-order`）で、先行ごとに、先頭の merge commit の第2親と木の一致、apply の run がちょうど1つ、最新の attempt の完了、両 root の job が1つずつ成功を確かめ、1つの先行が成立すれば成功、どれも成立しないか読み切れなければ失敗することを確かめる。別の commit の run、未完了の attempt、job の欠落と重複、run の0件と2件以上、読み切れない頁、判定の間の先頭の移動と再実行、木は一致するが第2親でない先頭、片方の先行が読めず他方が成立する場合と成立しない場合を含める（決定43）。
+- Unit Test（`scripts/repo/repo-settings`）で、head の commit の線の検証の run を、起動のイベントが push でないもの、ブランチが線でないもの、workflow のファイルが違うもの、最新でない attempt、結論が成功でないもの、線の検証の job が skip か失敗のもの、run が0件のものを、どれも成功と数えず失敗すること、読み切れない頁が失敗することを確かめる。昇格の merge の後の確かめで、required の名前の check が期待する workflow のファイルのほかから出ている場合に失敗することを確かめる。宣言の検査で、env を持たないデプロイブランチが失敗することを確かめる（決定31・36）。
+- Unit Test（`scripts/release/promotion-order`）で、先行ごとに、先頭の merge commit の第2親と木の一致、apply の run がちょうど1つ、最新の attempt の完了、両 root の job が1つずつ成功を確かめ、1つの先行が成立すれば成功、どれも成立しないか読み切れなければ失敗することを確かめる。別の commit の run、未完了の attempt、job の欠落と重複、run の0件と2件以上、読み切れない頁、判定の間の先頭の移動と再実行、木は一致するが第2親でない先頭、片方の先行が読めず他方が成立する場合と成立しない場合を含める（決定43）。
 - `make repo-settings-check` で、先行を名指すのが prd のデプロイブランチだけで、名指すのが develop と staging のデプロイブランチであることを確かめる（決定43）。
 - `make required-check-lint` で、`deploy-source-check-prd` の job が `actions: read` を持ち、決定31 の検査の後に受付の入口を条件なしに起動することを確かめる（決定43）。
 - 宣言と workflow の整合検査で、各宛先の ruleset がその宛先の出所の検査と plan を直接 required とし、各 context を対応する宛先の job だけが報告することを確かめる。`make repo-settings-check` で、required の各 context が GitHub Actions の `integration_id` を持つことを確かめる（決定34・35）。
-- `scripts/promotion-lock` の Go のテストでは、偽の GitHub REST 応答を使い、通常と回復の受付、および直前の照合の成功と
+- `scripts/release/promotion-lock` の Go のテストでは、偽の GitHub REST 応答を使い、通常と回復の受付、および直前の照合の成功と
   失敗を確かめる。判定中の先頭の更新、同じ commit の apply の再試行、取消後に残った古い成功、未完了の apply、対象の
   Pull Request または head の変化、承認の5項目の不一致・所有者以外の起動・承認の重複を扱う。応答に未取得の頁、件数の
   不一致、必須の欄の欠落、別の問い合わせを指す次頁がある場合は、判定不能として失敗することを確かめる（決定40・41）
 - admin の plan の job が受付の成功を待つ依存関係を `make oidc-job-lint` で検査する。merge の直前の照合の入口
-  （`scripts/promotion-lock` の `merge-check`）が、照合の不一致では終了コード 1、判定不能では 2 を返し、成功のときだけ
+  （`scripts/release/promotion-lock` の `merge-check`）が、照合の不一致では終了コード 1、判定不能では 2 を返し、成功のときだけ
   0 を返すことを、Go のテストで確かめる。make の `promotion-lock-merge-check` を通すと、失敗はどれも make の終了コード
   2 になる。merge スクリプトがその終了コードで merge を止めることは、このリポジトリでは検査しない。偽の応答によるテストが確認できるのは判定と制御の流れまでである。GitHub の実応答について、承認の run の
   `display_title` が展開後の `run-name` に一致すること、および `triggering_actor` が判定対象の起動者を表すことは未確認
   である（決定40・41）
 - 必須の `plan-admin-identity` は、PR の昇格経路から必須段を決める。管理アカウントへの昇格で lock を受け取れなければ失敗とする。通常昇格では先行版の全行評価と候補の権限検査、回復の昇格では有効な解除の照合と延期なしの候補の権限検査を要する。`ci-finish` は各経路の必須段が成功したことを照合し、未実行を失敗とする。`oidc-job-lint` は lock を受け渡す workflow step の欠落を検出する。実行時の値と段の成否は `plan-admin-identity` が検査する。
-- Unit Test（`scripts/promotion-egress`）で、要る宛先の最後の許可を module と同じ変更で外した候補、先頭の apply が失敗・skip・片方の root だけ成功した後に許可を外す候補、型を残して region だけ外した候補（ブロックの region と provider の region の両方）が失敗し、その root の成功の後に不要な許可を外す候補が成功することを確かめる。成功した起点から、第一段の失敗、許可を保つ修正の失敗、第二段の拒否、その root の成功の後の第二段の成功までの連鎖を含める。apply の run の0件と2件以上、読み切れない頁、job の重複と不在、判定の前からの先頭と base のずれ、判定の間の先頭の移動と再実行、読めない木と宣言、root・job・型・宛先の0件、候補で apply の job が解けない場合、受付を起動する形でない基準の木での不成功が失敗することを含める。prd の先行の成功と admin の回復の承認の記録が在っても、宛先の root の成功が無ければ条件が緩まないことを含める。同じ宛先のほかの open な Pull Request（draft を含む）が在る場合、対象が一覧に無い場合、対象の今の head が違う場合、一覧に次頁が在る場合が失敗し、一覧を読んだ後の先頭の移動が読み直しで失敗することを含める（決定46・47）。
+- Unit Test（`scripts/release/promotion-egress`）で、要る宛先の最後の許可を module と同じ変更で外した候補、先頭の apply が失敗・skip・片方の root だけ成功した後に許可を外す候補、型を残して region だけ外した候補（ブロックの region と provider の region の両方）が失敗し、その root の成功の後に不要な許可を外す候補が成功することを確かめる。成功した起点から、第一段の失敗、許可を保つ修正の失敗、第二段の拒否、その root の成功の後の第二段の成功までの連鎖を含める。apply の run の0件と2件以上、読み切れない頁、job の重複と不在、判定の前からの先頭と base のずれ、判定の間の先頭の移動と再実行、読めない木と宣言、root・job・型・宛先の0件、候補で apply の job が解けない場合、受付を起動する形でない基準の木での不成功が失敗することを含める。prd の先行の成功と admin の回復の承認の記録が在っても、宛先の root の成功が無ければ条件が緩まないことを含める。同じ宛先のほかの open な Pull Request（draft を含む）が在る場合、対象が一覧に無い場合、対象の今の head が違う場合、一覧に次頁が在る場合が失敗し、一覧を読んだ後の先頭の移動が読み直しで失敗することを含める（決定46・47）。
 - `make required-check-lint` で、env を持つデプロイブランチごとに、`deploy-source-check-<宛先>` の job が `actions: read` と `pull-requests: read` を持ち、決定31 の検査と決定40・43 の受付の後に、この受付の入口を条件なしに起動することを確かめる。`make oidc-job-lint` で、admin の plan の job が待つ受付の job の `run:` が、決定31・40・46 の入口に限られることを確かめる（決定46）。
-- `scripts/promotion-egress`・`scripts/promotion-order`・`scripts/promotion-lock` の Unit Test で、次を確かめる（決定50）。
+- `scripts/release/promotion-egress`・`scripts/release/promotion-order`・`scripts/release/promotion-lock` の Unit Test で、次を確かめる（決定50）。
   - 受付の読み取りの入口が、受付と同じ取り出しと読み取りを通り、次を失敗にすること。
     - 登録簿に無い種別の CI の入口
     - 入口でないと名指していない `ci-` のターゲット
     - archive と木の不一致
     - commit でない SHA
   - 受付が探す名前と出力の鍵の契約が、受付の実装の探し方と一致すること。
-- `scripts/repo-settings` の Unit Test で、出所の検査（決定31）が探す線の検証の workflow・起動のイベント・job の契約が、出所の検査の実装の探し方と一致することを確かめる（決定50）。
+- `scripts/repo/repo-settings` の Unit Test で、出所の検査（決定31）が探す線の検証の workflow・起動のイベント・job の契約が、出所の検査の実装の探し方と一致することを確かめる（決定50）。
 - 互換の検査の Unit Test で、次が失敗することを確かめる。
   - 対象の0件
   - 宣言の集合の不一致

@@ -4,7 +4,7 @@ name: Ops Migrate stg
 # 出力を次の run の入力に渡す（README.md の「ops-migrate の job」）。順は plan、manifest が approve の行を持てば approve、
 # apply、verify である。apply は `stg-ops-apply` の承認を受け、approve の行は別の run の `stg-ops-approve` の承認で
 # 再確認する（ADR-0606 決定12）。手順の定義は .makefiles/terraform/operation/ci.mk だけが持つ。run-name の形は
-# scripts/ops-migrate の承認の照合（apply と approve の題）が持つ。
+# scripts/aws/ops-migrate の承認の照合（apply と approve の題）が持つ。
 run-name: ${{ inputs.mode == 'apply' && format('ops-apply stg {0} {1} {2}', inputs.execution_id, inputs.digest, inputs.version_id) || inputs.mode == 'approve' && format('ops-approve stg {0} {1} {2} {3}', inputs.execution_id, inputs.digest, inputs.version_id, inputs.approve_line_digests) || format('ops-{0} stg', inputs.mode) }}
 
 on:

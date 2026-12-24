@@ -26,7 +26,7 @@ Provider の schema の確かめ方は `AGENTS.md` *正典となる文書* と A
 - variable の validation がほかの object を読むのは Terraform 1.9.0 から、`strcontains` は 1.5.0 から。usecase の
   `required_version` が低いままでも手元では通るので、参照したらその usecase の `versions.tf` と README の版の行を
   上げ、公開契約の破壊的変更として本文とリリースノートの担当へ載せる。
-- 付与の `policy_arn` は `each.value` でなく、管理 policy の instance への直の参照で書く（`scripts/tf-local` の Go の
+- 付与の `policy_arn` は `each.value` でなく、管理 policy の instance への直の参照で書く（`scripts/aws/tf-local` の Go の
   テストが形を検査する）。
 - 権限と、その権限で作る resource は、同じ PR・同じ昇格に入れてよい。IAM の反映の遅れで初回の apply が AccessDenied
   で落ちたら、失敗した job を走らせ直す（CloudTrail の拒否の時刻が同じ apply の権限の更新の直後なら反映待ち、
@@ -34,7 +34,7 @@ Provider の schema の確かめ方は `AGENTS.md` *正典となる文書* と A
   simulate-principal-policy で確かめる手順を本文に置く。手順の正本は `docs/setup/bootstrap.md`。
 - simulate がすべて allowed でも実際の呼び出しが拒まれることがある（条件キーが一部の resource の評価にしか付かない
   など）。simulate は値をすべての resource に渡すので、この違いは見えない。
-- Terraform を上げると、`scripts/tf-local` の lock の形の見張りが落ちる（意図した見張り）。上流の
+- Terraform を上げると、`scripts/aws/tf-local` の lock の形の見張りが落ちる（意図した見張り）。上流の
   `internal/states/statemgr/locker.go` と s3 の backend の差分を比べてから定数を上げる。
 - HashiCorp の SHA256SUMS の署名は、ホストに gpg が無くても検証できる。`scripts/go.mod` が既に依存する
   ProtonMail/go-crypto の `openpgp.CheckDetachedSignature` を使う使い捨ての Go の module で照らし、主鍵の fingerprint を
@@ -62,7 +62,7 @@ Provider の schema の確かめ方は `AGENTS.md` *正典となる文書* と A
 - 移行のファイルの ARN のアカウントは `${account_id}` で書く。`ops/control.json` の `re:` の式は要素の全体に当たる。
 - 試験のために足したルールとファイルを外す PR は、足した PR の前の commit との `git diff -- ops/` が空になることで
   戻し切ったと確かめる。
-- 後片付けで移行のファイルを残すか外すかは、`scripts/ops-migrate` のテストがパスを指定して読むかで決める。読むものは
+- 後片付けで移行のファイルを残すか外すかは、`scripts/aws/ops-migrate` のテストがパスを指定して読むかで決める。読むものは
   ルールと権限だけ外して残し、読まれないものは外す。残す理由を本文に書く。
 
 ## 5. AWS の CLI と JSON
