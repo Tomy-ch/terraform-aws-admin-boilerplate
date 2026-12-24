@@ -141,9 +141,9 @@ func markerCounts(root string, nss, files, skip []string) (map[string]int, error
 // present は、まだ取り除かれていない domain を ds の順で返します。消すパスのどれかが在るか、名前空間の印が在れば
 // 残っている。取り除く道具の domain は、動いている以上いつも残っている。
 func present(root string, ds []domain, files []string) ([]domain, error) {
-	var skip []string
+	skip := make([]string, 0, len(ds))
 	for _, d := range ds {
-		skip = append(skip, d.paths...)
+		skip = append(skip, withTranslations(d.paths)...)
 	}
 	counts, err := markerCounts(root, namespaces(ds), files, skip)
 	if err != nil {
