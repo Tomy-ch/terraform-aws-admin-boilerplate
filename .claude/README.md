@@ -91,7 +91,7 @@
 - **GraphQL の mutation は止めない。** `gh api graphql` の書き込みは、gh の資格情報の権限の範囲に任せる。
 - **壊れた settings.json は、そのファイルの規則をすべて落とす**（実測。警告だけで続く）。手で編集せず、`make agent-rules-apply` が生成し、`make agent-rules-check` がずれを落とす。
 - **argv の先頭が字面で決まらないコマンド**（`$TOOL apply`）は、道具が分からないので判定しない。
-- **確認を端末からだけ読む `setup-` の書き込みの入口は、端末の判定に頼る。** 端末の判定は人が居ることの証明ではなく、`script` や expect で pty を割り当てた起動は判定を通る。止まることを保証するのは、端末を持たない素の Bash で起動したときまでである。
+- **確認を端末からだけ読む `setup-` の書き込みの入口は、端末の判定に頼る。** 端末の判定は人が居ることの証明ではなく、`script` や expect で pty を割り当てた起動は判定を通る。止まることを保証するのは、端末を持たない素の Bash で起動したときまでである。make の入口が、名指した確認つきの入口を呼ぶことは生成が照らすが、その入口の関数が確認より前に書かないことは、関数ごとのテストに頼る。
 - **`find` の `-exec`・`-execdir`・`-ok`・`-okdir` の中身は判定しない。** `rtk find . -exec terraform apply \;` も素の `find -exec` も、guard は包みとして読まず、規則なしになる。
 - **rtk の allow の `rtk git diff`・`rtk git log` は、`--output=<file>` で作業ツリーにファイルを書ける。** 作業ツリーの中の書き込みで git で戻せるので、allow に残す（実装の判断（レビューで承認、2026-12-25））。
 - **Codex には command-guard が無い。** Codex の rules は argv の先頭からの字句の一致だけで判定し、後ろへ置いた option・前へ置いた代入・包みを見ない（`.codex/README.md` の残るリスク）。

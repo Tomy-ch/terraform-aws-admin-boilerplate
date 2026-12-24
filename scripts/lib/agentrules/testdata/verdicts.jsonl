@@ -185,7 +185,7 @@
 {"note": "rtk: bypass", "tool": "Bash", "command": "rtk bypass rm -rf x", "cwd": "S", "trees": [], "codex_now": "forbidden", "claude_static": "none", "guard": "none", "combined": "none", "no_guard": "none"}
 {"note": "rtk: aws", "tool": "Bash", "command": "rtk aws s3 ls", "cwd": "S", "trees": [], "codex_now": "forbidden", "claude_static": "none", "guard": "none", "combined": "none", "no_guard": "none"}
 {"note": "rtk: 剥がした中身の git push --force", "tool": "Bash", "command": "rtk git push --force", "cwd": "S", "trees": [], "codex_now": "forbidden", "claude_static": "none", "guard": "deny", "guard_id": "git.push.force", "combined": "deny", "no_guard": "none"}
-{"note": "rtk: 5つの形の外は規則なし", "tool": "Bash", "command": "rtk git push origin feature/x", "cwd": "S", "trees": [], "codex_now": "forbidden", "claude_static": "none", "guard": "none", "combined": "none", "no_guard": "none"}
+{"note": "rtk: 4つの形の外は規則なし", "tool": "Bash", "command": "rtk git push origin feature/x", "cwd": "S", "trees": [], "codex_now": "forbidden", "claude_static": "none", "guard": "none", "combined": "none", "no_guard": "none"}
 {"note": "other: rm は Claude で素通し", "tool": "Bash", "command": "rm -rf tmp/x", "cwd": "S", "trees": [], "codex_now": "forbidden", "claude_static": "none", "guard": "none", "combined": "none", "no_guard": "none"}
 {"note": "other: docker network prune", "tool": "Bash", "command": "docker network prune -f", "cwd": "S", "trees": [], "codex_now": "none", "claude_static": "none", "guard": "none", "combined": "none", "no_guard": "none"}
 {"note": "other: pgrep", "tool": "Bash", "command": "pgrep -f x", "cwd": "S", "trees": [], "codex_now": "none", "claude_static": "none", "guard": "none", "combined": "none", "no_guard": "none"}

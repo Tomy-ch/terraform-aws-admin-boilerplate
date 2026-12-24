@@ -910,6 +910,11 @@ func Test_validateMakeRules(t *testing.T) {
 			require.NoError(t, validateMakeRules(makeRules, makePrefixes))
 		})
 
+		t.Run("Confirm の行は、規則なしで入口と端末の確認の根拠を持てば通る", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateMakeRules([]MakeRule{{Target: "x", Claude: None, Confirm: true, Entry: "e", Reason: confirmOnTerminal}}, nil))
+		})
+
 		t.Run("道具を名指さない規則なしは、根拠を持てば通る（recipe を照らさない）", func(t *testing.T) {
 			t.Parallel()
 			require.NoError(t, validateMakeRules([]MakeRule{{Target: "x", Claude: None, Reason: "r"}}, nil))
@@ -940,6 +945,9 @@ func Test_validateMakeRules(t *testing.T) {
 			{name: "根拠の無い、道具を名指さない規則なし", rules: []MakeRule{{Target: "x", Claude: None}}},
 			{name: "道具を名指さない規則なしの前置き", rules: []MakeRule{{Target: "x", Claude: None, Pre: "@", Reason: "r"}}},
 			{name: "道具を名指さない規則なしの引数", rules: []MakeRule{{Target: "x", Claude: None, Args: " -x", Reason: "r"}}},
+			{name: "入口を名指さない Confirm", rules: []MakeRule{{Target: "x", Claude: None, Confirm: true, Reason: confirmOnTerminal}}},
+			{name: "ask の Confirm", rules: []MakeRule{{Target: "x", Claude: Ask, Confirm: true, Entry: "e"}}},
+			{name: "端末の確認の根拠を持たない Confirm", rules: []MakeRule{{Target: "x", Claude: None, Confirm: true, Entry: "e", Reason: "r"}}},
 			{name: "入口と道具の両方を持つ読み取り", rules: []MakeRule{{Target: "x", Claude: None, Entry: "e", Program: "p", Reason: "r"}}},
 			{name: "前置きを持つ入口の読み取り", rules: []MakeRule{{Target: "x", Claude: None, Entry: "e", Pre: "@", Reason: "r"}}},
 			{name: "空の接頭辞", prefixes: []MakePrefix{{Claude: Ask, Reason: "r"}}},
@@ -1222,8 +1230,9 @@ var wantAskTargets = []string{
 	"tag-line-resume", "tag-major", "tag-minor", "tag-patch", "tag-resume", "tag-version",
 }
 
-// wantTerminalTargets は、確認を端末からだけ読むので規則なしにした setup- の書き込みの入口の期待。本体の一覧から
-// 作らない。どれも、scripts/setup のテストが、端末でなければ errNotTerminal で止まり書かないことを確かめる。
+// wantTerminalTargets は、確認を端末からだけ読むので規則なしにした setup- の書き込みの入口（Confirm の行）の期待。本体の
+// 一覧から作らない。recipe が名指した入口を呼ぶことは生成が、入口が書き込みを持つことは scripts/setup の Test_entries が
+// 照らす。端末でなければ errNotTerminal で止まり書かないことは、入口の関数ごとのテストが確かめる。
 var wantTerminalTargets = []string{
 	"setup-account-baseline-default-vpc-delete", "setup-account-baseline-security-contact",
 	"setup-audit-evidence-config-replication-retry", "setup-audit-evidence-guardduty-replication-backfill",
@@ -1609,11 +1618,23 @@ func Test_ruleVerdict(t *testing.T) {
 	})
 }
 
+func Test_MakeRule_recipe(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, MakeRule{Entry: "x"}.recipe())
+		assert.True(t, MakeRule{Entry: "x", Confirm: true}.recipe(), "Confirm の行も recipe を照らす")
+		assert.False(t, MakeRule{Claude: None, Reason: "r"}.recipe())
+	})
+}
+
 func Test_MakeRule_read(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+		assert.False(t, MakeRule{Entry: "x", Confirm: true}.read(), "Confirm の行は読み取りでない")
 		assert.True(t, MakeRule{Entry: "x"}.read())
 		assert.True(t, MakeRule{Program: "x"}.read())
 		assert.False(t, MakeRule{Claude: None, Reason: "r"}.read(), "入口を名指さない規則なしは読み取りでない")
