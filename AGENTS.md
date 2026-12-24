@@ -22,7 +22,7 @@ Three constraints apply to all work.
 - Handing over to the service platform repository ([0604](docs/adr/0604-state-split-by-apply-role.md) decisions 14-16, [0602](docs/adr/0602-bootstrap-and-ci-authentication.md) decisions 20-22,
   [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) decisions 6-9, deployment-identity/ADR-0003, state-backend/ADR-0002) —— the handover
   resources, roles and the decision 8 parameter are wired in the dev, stg and prd identity roots. The entry points for setting and checking under decision 7
-  (`make setup-service-handoff-set`, `make setup-service-handoff-check`) exist, but no receiving environment holds the values yet, so they have not been
+  (`make setup-service-handoff-set`, `make setup-service-handoff-check`) exist, but there is no receiving environment to put the values in, so they have not been
   run in any env. The service platform repository's bring-up confirms the receiving side's check after authentication (decision 9), and dev acceptance using both
   repositories confirms the shared lock and the real environment's denial
 

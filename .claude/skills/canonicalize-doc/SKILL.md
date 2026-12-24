@@ -75,8 +75,9 @@ Do NOT use it for:
 git mv path/to/X.md path/to/X.ja.md
 ```
 
-`git mv` を使うのは、日本語の履歴を訳の側に残すためである（rename として検出される）。そのうえで `X.ja.md` の
-先頭に注記を置き、frontmatter があれば外す（スキル・役なら、frontmatter は次の段で正本へ写す）。
+`git mv` を使うのは、日本語の履歴を訳の側に残すためである。そのうえで `X.ja.md` の先頭に注記を置き、frontmatter が
+あれば外す（スキル・役なら、frontmatter は次の段で正本へ写す）。**移しと注記だけを先に1つの commit にする** ——
+同じ commit で `X.md` を作り直すと、git は `X.md` の変更と `X.ja.md` の新規として記録し、rename として辿れない。
 
 ### 3. 書く
 
@@ -89,6 +90,9 @@ git mv path/to/X.md path/to/X.ja.md
 - 英語は、平叙で短い文にする。意味を足さず、落とさない。
 
 ### 4. 確かめる
+
+検査は git が追跡するファイルを読む。正本と訳の両方を `git add` してから走らせる —— 足していない訳は「正本の無い訳」
+として落ち、新しい対は両方とも足すまで一度も照らされない。
 
 ```sh
 make ai-doc-pair-lint
@@ -106,7 +110,8 @@ exit code で確かめる。検査が見ない訳の文の意味の一致は、�
 ## Checklist
 
 - [ ] 対象と向きを `AskUserQuestion` で確かめた。
-- [ ] `migrate` では `git mv` で日本語を `X.ja.md` へ移した。
+- [ ] `migrate` では `git mv` で日本語を `X.ja.md` へ移し、移しと注記だけを先に1つの commit にした。
+- [ ] 検査の前に、正本と訳の両方を `git add` した。
 - [ ] 訳の先頭に注記があり、訳に frontmatter が無い。
 - [ ] 見出し・コードブロック・リンク先・生成区間・印が 1:1 で、`make ai-doc-pair-lint` が exit 0。
 - [ ] ADR なら、決定の番号と意味を変えていない。`make ai-adr-lint` が exit 0。
