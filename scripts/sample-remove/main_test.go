@@ -281,6 +281,19 @@ func Test_build(t *testing.T) {
 			assert.Equal(t, []string{".github/workflows/scan.yaml", "scan.properties", "tool", "guide.md", "guide.ja.md"}, p.deletes)
 		})
 
+		// guide.ja.md は解釈できない印を持つ。訳を消すパスへ加える前に走査すると build が落ちる。
+		t.Run("消す文書の訳の中の印は解釈しない", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeTree(t, root, map[string]string{"guide.md": "x\n", "guide.ja.md": "<!-- sample\x3abegin -->\nx\n"})
+			ds := slices.Clone(fixtureDomains)
+			ds[1].paths = []string{"tool", "guide.md"}
+			p, err := build(root, ds, func(string) ([]string, error) { return append(slices.Clone(list), "guide.md", "guide.ja.md"), nil })
+			require.NoError(t, err)
+			assert.Contains(t, p.deletes, "guide.ja.md")
+			assert.NotContains(t, p.markedFiles, "guide.ja.md")
+		})
+
 		// tool/main.go は解釈できない印を持つ。消すパスの中まで走査すると build が落ちる。
 		t.Run("消すパスの中の印は解釈しない", func(t *testing.T) {
 			t.Parallel()

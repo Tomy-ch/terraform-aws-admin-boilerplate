@@ -40,6 +40,9 @@ func extractHeadings(t *testing.T) {
 		"HTML コメントの中の # は見出しでない":     {in: "<!--\n# x\n-->\n# y\n", want: []string{"#"}},
 		"見出しの後ろの --- は setext にならない": {in: "# a\n---\n", want: []string{"#"}},
 		"引用の後ろの --- は見出しでない":         {in: "> a\n---\n", want: nil},
+		"番号付きの一覧の後ろの --- は見出しでない":    {in: "1. a\n---\n2) b\n---\n", want: nil},
+		"HTML の行の後ろの --- は見出しでない":    {in: "<div>\n---\n", want: nil},
+		"区切り線の後ろの --- は見出しでない":       {in: "***\n---\n___\n---\n", want: nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -72,6 +75,7 @@ func extractFences(t *testing.T) {
 		"空のフェンス":                  {in: "```\n```\n", want: []fence{{body: ""}}},
 		"HTML コメントの中の ``` は開きでない": {in: "<!--\n```\n-->\n", want: nil},
 		"CRLF の行末は中身から外す":         {in: "```\r\na\r\n```\r\n", want: []fence{{body: "a"}}},
+		"2本目の中身に1本目の中身を混ぜない":      {in: "```\na\n```\n```sh\nb\n```\n", want: []fence{{body: "a"}, {info: "sh", body: "b"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -90,27 +94,31 @@ func extractLinks(t *testing.T) {
 	}{
 		"inline のリンクと title": {in: `[a](x.md "t") [b](<y z.md>)` + "\n", want: []string{"x.md", "y z.md"}},
 		"画像":                 {in: "![alt](img.png)\n", want: []string{"img.png"}},
-		"リンクの文字の中の画像は外、内の順":        {in: "[![b](badge.svg)](https://e.example/x)\n", want: []string{"https://e.example/x", "badge.svg"}},
-		"入れ子の角括弧":                  {in: "[a [b] c](d.md)\n", want: []string{"d.md"}},
-		"指し先の中の対の丸括弧":              {in: "[a](f(x).md)\n", want: []string{"f(x).md"}},
-		"inline code の中は読まない":      {in: "`[a](x.md)` [b](y.md)\n", want: []string{"y.md"}},
-		"二重のバッククォートの中も読まない":        {in: "``a ` [b](x.md)`` c\n", want: nil},
-		"閉じないバッククォートはただの文字":        {in: "` [a](x.md)\n", want: []string{"x.md"}},
-		"逃がした角括弧はリンクでない":           {in: `\[a](x.md)` + "\n", want: nil},
-		"参照の定義":                    {in: "[ref]: ../a.md#h\n[r2]: <b.md> \"t\"\n", want: []string{"../a.md", "b.md"}},
-		"参照の使用は定義の指し先に解決する":        {in: "[a][Ref] [b][]\n\n[ref]: x.md\n[b]: y.md\n", want: []string{"x.md", "y.md", "x.md", "y.md"}},
-		"定義の無い参照の使用は解決できない印":       {in: "[a][nope]\n", want: []string{unresolvedRef + "nope"}},
-		"同じラベルの2つ目の定義は使わない":        {in: "[a][r]\n\n[r]: x.md\n[r]: y.md\n", want: []string{"x.md", "x.md", "y.md"}},
-		"短縮の参照は読まない":               {in: "[a] と [b]\n\n[a]: x.md\n", want: []string{"x.md"}},
-		"autolink":                 {in: "<https://e.example/a#b> <mailto:a@e.example>\n", want: []string{"https://e.example/a", "mailto:a@e.example"}},
-		"HTML のタグは autolink でない":   {in: "<br> <div class=x>\n", want: nil},
-		"ページの中のアンカーは # として残す":      {in: "[a](#sec)\n", want: []string{"#"}},
-		"*.ja.md は *.md と読み、# を除く": {in: "[a](../b/README.ja.md#x) [c](d.ja.md?q=1)\n", want: []string{"../b/README.md", "d.md?q=1"}},
-		"フェンスの中は読まない":              {in: "```\n[a](x.md)\n<https://e.example>\n```\n", want: nil},
-		"HTML コメントの中は読まない":         {in: "<!-- [a](x.md) -->\n<!--\n[b](y.md)\n-->\n[c](z.md)\n", want: []string{"z.md"}},
-		"閉じない丸括弧はリンクでない":           {in: "[a](x.md\n", want: nil},
-		"見出しの中のリンク":                {in: "## [a](x.md)\n", want: []string{"x.md"}},
-		"字下げ4つの参照の定義は読まない":         {in: "    [r]: x.md\n", want: nil},
+		"リンクの文字の中の画像は外、内の順":             {in: "[![b](badge.svg)](https://e.example/x)\n", want: []string{"https://e.example/x", "badge.svg"}},
+		"入れ子の角括弧":                       {in: "[a [b] c](d.md)\n", want: []string{"d.md"}},
+		"指し先の中の対の丸括弧":                   {in: "[a](f(x).md)\n", want: []string{"f(x).md"}},
+		"inline code の中は読まない":           {in: "`[a](x.md)` [b](y.md)\n", want: []string{"y.md"}},
+		"二重のバッククォートの中も読まない":             {in: "``a ` [b](x.md)`` c\n", want: nil},
+		"閉じないバッククォートはただの文字":             {in: "` [a](x.md)\n", want: []string{"x.md"}},
+		"逃がした角括弧はリンクでない":                {in: `\[a](x.md)` + "\n", want: nil},
+		"参照の定義":                         {in: "[ref]: ../a.md#h\n[r2]: <b.md> \"t\"\n", want: []string{"../a.md", "b.md"}},
+		"参照の使用は定義の指し先に解決する":             {in: "[a][Ref] [b][]\n\n[ref]: x.md\n[b]: y.md\n", want: []string{"x.md", "y.md", "x.md", "y.md"}},
+		"定義の無い参照の使用は解決できない印":            {in: "[a][nope]\n", want: []string{unresolvedRef + "nope"}},
+		"同じラベルの2つ目の定義は使わない":             {in: "[a][r]\n\n[r]: x.md\n[r]: y.md\n", want: []string{"x.md", "x.md", "y.md"}},
+		"参照の使用の文字の中の画像は外、内の順":           {in: "[![b](badge.svg)][r]\n\n[r]: x.md\n", want: []string{"x.md", "badge.svg", "x.md"}},
+		"ラベルの空白の並びの違いは問わない":             {in: "[a][Foo  Bar]\n\n[foo bar]: x.md\n", want: []string{"x.md", "x.md"}},
+		"ラベルの閉じない参照の使用はリンクでない":          {in: "[a][b\n", want: nil},
+		"短縮の参照は読まない":                    {in: "[a] と [b]\n\n[a]: x.md\n", want: []string{"x.md"}},
+		"autolink":                      {in: "<https://e.example/a#b> <mailto:a@e.example>\n", want: []string{"https://e.example/a", "mailto:a@e.example"}},
+		"HTML のタグは autolink でない":        {in: "<br> <div class=x>\n", want: nil},
+		"空白を含む autolink は autolink でない": {in: "<https://e.example/a b>\n", want: nil},
+		"ページの中のアンカーは # として残す":           {in: "[a](#sec)\n", want: []string{"#"}},
+		"*.ja.md は *.md と読み、# を除く":      {in: "[a](../b/README.ja.md#x) [c](d.ja.md?q=1)\n", want: []string{"../b/README.md", "d.md?q=1"}},
+		"フェンスの中は読まない":                   {in: "```\n[a](x.md)\n<https://e.example>\n```\n", want: nil},
+		"HTML コメントの中は読まない":              {in: "<!-- [a](x.md) -->\n<!--\n[b](y.md)\n-->\n[c](z.md)\n", want: []string{"z.md"}},
+		"閉じない丸括弧はリンクでない":                {in: "[a](x.md\n", want: nil},
+		"見出しの中のリンク":                     {in: "## [a](x.md)\n", want: []string{"x.md"}},
+		"字下げ4つの参照の定義は読まない":              {in: "    [r]: x.md\n", want: nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -135,7 +143,8 @@ func extractMarkers(t *testing.T) {
 		"inline code の中の印は取らない": {in: "`<!-- sample\x3aline -->`\n", want: []string{}},
 		"フェンスの中の印は取らない":         {in: "```\n<!-- BEGIN_X -->\n```\n", want: []string{}},
 		"1行に2つ": {in: "<!-- END_A --><!-- BEGIN_B -->\n", want: []string{"<!-- END_A -->", "<!-- BEGIN_B -->"}},
-		"閉じないコメントは印にならない": {in: "<!-- sample\x3ax\n", want: []string{}},
+		"閉じないコメントは印にならない":       {in: "<!-- sample\x3ax\n", want: []string{}},
+		"途中に印の語を含むだけのコメントは印でない": {in: "<!-- 注釈の途中の BEGIN_X や END_X や markdownlint-disable や sample\x3aline -->\n", want: []string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -166,6 +175,10 @@ func extractRegions(t *testing.T) {
 			in:   "<!-- BEGIN_A -->1<!-- BEGIN_B -->2<!-- END_B -->3<!-- END_A -->\n",
 			want: []region{{name: "A", body: "1<!-- BEGIN_B -->2<!-- END_B -->3"}, {name: "B", body: "2"}},
 		},
+		"同じ名前の区間が続けば、それぞれ最初の END までを取る": {
+			in:   "<!-- BEGIN_A -->x<!-- END_A -->y<!-- BEGIN_A -->z<!-- END_A -->\n",
+			want: []region{{name: "A", body: "x"}, {name: "A", body: "z"}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -190,6 +203,53 @@ func Test_normalizeDest(t *testing.T) {
 		t.Run(in, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, want, normalizeDest(in))
+		})
+	}
+}
+
+func Test_refLabel(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"Foo":          "foo",
+		"Foo  Bar":     "foo bar",
+		" foo\t\nBAR ": "foo bar",
+		"":             "",
+	} {
+		t.Run(in, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, refLabel(in))
+		})
+	}
+}
+
+func Test_parseRefUse(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		in      string
+		label   string
+		textEnd int
+		end     int
+		ok      bool
+	}{
+		"[t][x] はラベル x":       {in: "[a][X  Y]z", label: "x y", textEnd: 2, end: 9, ok: true},
+		"[t][] は t をラベルにする":   {in: "[A b][]", label: "a b", textEnd: 4, end: 7, ok: true},
+		"空白だけのラベルは t をラベルにする": {in: "[a][ ]", label: "a", textEnd: 2, end: 6, ok: true},
+		"] の後ろが [ でない":        {in: "[a](b)", ok: false},
+		"] が行末":               {in: "[a]", ok: false},
+		"リンクの文字が閉じない":         {in: "[a", ok: false},
+		"ラベルが閉じない":            {in: "[a][b", ok: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			label, textEnd, end, ok := parseRefUse(tc.in, 0)
+			assert.Equal(t, tc.ok, ok)
+			if tc.ok {
+				assert.Equal(t, tc.label, label)
+				assert.Equal(t, tc.textEnd, textEnd)
+				assert.Equal(t, tc.end, end)
+			}
 		})
 	}
 }

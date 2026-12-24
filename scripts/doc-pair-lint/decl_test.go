@@ -87,6 +87,7 @@ func Test_countTables(t *testing.T) {
 		"免除を1つ落とした":  {pending: make([]pendingEntry, 1)},
 		"猶予を1つ落とした":  {exempt: make([]exemptEntry, 1)},
 		"免除を1つ多く読んだ": {exempt: make([]exemptEntry, 2), pending: make([]pendingEntry, 1)},
+		"猶予を1つ多く読んだ": {exempt: make([]exemptEntry, 1), pending: make([]pendingEntry, 2)},
 	} {
 		t.Run(name+"なら errCount", func(t *testing.T) {
 			t.Parallel()

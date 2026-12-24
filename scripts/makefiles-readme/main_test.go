@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -114,6 +115,36 @@ func Test_run(t *testing.T) {
 		require.ErrorIs(t, err, errDrift)
 		assert.Contains(t, err.Error(), readmeTranslation)
 	})
+
+	t.Run("正本の更新が要っても訳の区間が壊れていれば、apply はどちらも書かずに誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t, emptyReadme)
+		broken := strings.Replace(emptyReadme, "<!-- BEGIN_MAKE_TARGETS go/ -->", "<!-- BEGIN_MAKE_TARGET go/ -->", 1)
+		writeTree(t, root, map[string]string{readmeTranslation: broken})
+
+		err := run([]string{"apply"}, root, &bytes.Buffer{})
+		require.ErrorIs(t, err, errMarker)
+		assert.Contains(t, err.Error(), readmeTranslation)
+		assert.Equal(t, emptyReadme, readReadme(t, root))
+		ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
+		require.NoError(t, err)
+		assert.Equal(t, broken, string(ja))
+	})
+
+	for _, mode := range []string{"apply", "check"} {
+		t.Run(mode+" は在るが読めない訳を飛ばさずに誤りを返す", func(t *testing.T) {
+			t.Parallel()
+			root := soundTree(t, appliedReadme)
+			writeTree(t, root, map[string]string{readmeTranslation: appliedReadme})
+			ja := filepath.Join(root, readmeTranslation)
+			require.NoError(t, os.Chmod(ja, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
+
+			err := run([]string{mode}, root, &bytes.Buffer{})
+			require.ErrorIs(t, err, os.ErrPermission)
+			assert.Contains(t, err.Error(), readmeTranslation)
+		})
+	}
 
 	t.Run("apply を2度走らせても内容は変わらない", func(t *testing.T) {
 		t.Parallel()
@@ -863,6 +894,7 @@ func Test_readmeFiles(t *testing.T) {
 		// .makefiles をファイルにすると、その下の stat は ENOTDIR で落ちる（不在ではない）。
 		require.NoError(t, os.WriteFile(filepath.Join(root, ".makefiles"), []byte("x"), 0o600))
 		_, err := readmeFiles(root)
-		require.Error(t, err)
+		require.ErrorIs(t, err, syscall.ENOTDIR)
+		assert.Contains(t, err.Error(), readmeTranslation)
 	})
 }

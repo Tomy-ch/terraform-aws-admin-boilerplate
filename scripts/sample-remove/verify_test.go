@@ -168,6 +168,14 @@ func Test_checkLeftovers(t *testing.T) {
 			ds[0].leftovers = []leftover{{"notes/old.md", "経緯の記録"}}
 			require.NoError(t, checkLeftovers(root, ds, list, p))
 		})
+
+		t.Run("正本への許しは、訳にだけ残る名前に当たっても使ったものとする", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := leftoverTree(t, map[string]string{"notes/old.md": "経緯\n", "notes/old.ja.md": "SCAN の経緯\n"})
+			ds := slices.Clone(fixtureDomains)
+			ds[0].leftovers = []leftover{{"notes/old.md", "経緯の記録"}}
+			require.NoError(t, checkLeftovers(root, ds, list, p))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -179,6 +187,15 @@ func Test_checkLeftovers(t *testing.T) {
 			err := checkLeftovers(root, fixtureDomains, list, p)
 			require.ErrorIs(t, err, errLeftover)
 			assert.Contains(t, err.Error(), "docs/a.md（scan・scan.properties）")
+		})
+
+		t.Run("訳にだけ残る名前も落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := leftoverTree(t, map[string]string{"docs/a.md": "x\n", "docs/a.ja.md": "scan を見る\n"})
+			err := checkLeftovers(root, fixtureDomains, list, p)
+			require.ErrorIs(t, err, errLeftover)
+			assert.Contains(t, err.Error(), "docs/a.ja.md（scan）")
+			assert.NotContains(t, err.Error(), "docs/a.md（")
 		})
 
 		t.Run("check-callers の workflow でも、印の外の名前は落とす", func(t *testing.T) {

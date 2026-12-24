@@ -206,6 +206,46 @@ func Test_sync(t *testing.T) {
 		assert.Equal(t, soundADR, readADR(t, root))
 	})
 
+	t.Run("正本の区間の更新が要っても訳の区間の並びが合わなければ、正本も書かずに誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		empty := adrWith(exceptionTable, "", "")
+		root := writeRepo(t, soundDecl, empty)
+		jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
+		require.NoError(t, os.WriteFile(jaFile, []byte("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->\n"), 0o600))
+
+		require.ErrorIs(t, sync(root, false, &bytes.Buffer{}), errRegion)
+		assert.Equal(t, empty, readADR(t, root))
+	})
+
+	t.Run("正本と訳の両方の区間が古ければ、apply は訳へ生成し直した正本の区間を写す", func(t *testing.T) {
+		t.Parallel()
+
+		empty := adrWith(exceptionTable, "", "")
+		root := writeRepo(t, soundDecl, empty)
+		jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
+		require.NoError(t, os.WriteFile(jaFile, []byte("> 訳の注記\n\n"+empty), 0o600))
+
+		require.NoError(t, sync(root, false, &bytes.Buffer{}))
+		assert.Equal(t, soundADR, readADR(t, root))
+		ja, err := os.ReadFile(jaFile)
+		require.NoError(t, err)
+		assert.Equal(t, "> 訳の注記\n\n"+soundADR, string(ja))
+	})
+
+	t.Run("訳が在るのに読めなければ、不在とせずに訳を名指して誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		root := writeRepo(t, soundDecl, soundADR)
+		jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
+		require.NoError(t, os.WriteFile(jaFile, []byte("> 訳の注記\n\n"+soundADR), 0o000))
+		t.Cleanup(func() { _ = os.Chmod(jaFile, 0o600) })
+
+		err := sync(root, true, &bytes.Buffer{})
+		require.ErrorIs(t, err, os.ErrPermission)
+		assert.Contains(t, err.Error(), adrTranslationPath)
+	})
+
 	t.Run("宣言の組を変えると check が落ちる", func(t *testing.T) {
 		t.Parallel()
 

@@ -138,6 +138,18 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "1 件の不整合")
 	})
 
+	t.Run("訳は ADR として数えない", func(t *testing.T) {
+		t.Parallel()
+		root := writeADRs(t, map[string]string{
+			"0001-a.md":    soundADR,
+			"0001-a.ja.md": soundADR,
+			"README.md":    index(row("0001", "0001-a.md")),
+		})
+		var out bytes.Buffer
+		require.NoError(t, run(args(root), &out))
+		assert.Contains(t, out.String(), "ADR 1 件")
+	})
+
 	t.Run("ADR が0件なら成功で返さない", func(t *testing.T) {
 		t.Parallel()
 		root := writeADRs(t, map[string]string{"README.md": index()})
@@ -526,6 +538,24 @@ func Test_checkScope(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, findings)
 			assert.Len(t, docs, 2)
+		})
+
+		t.Run("訳のメタデータと Status は見ない", func(t *testing.T) {
+			t.Parallel()
+			bare := strings.Replace(soundADR, "- Status: Accepted\n- Date: 2026-09-17\n- Scope: repository-wide\n", "", 1)
+			for name, ja := range map[string]string{
+				"メタデータの無い訳":     bare,
+				"Status の値の違う訳": withStatus(soundADR, "承認済み"),
+			} {
+				dir := writeUseCaseADRs(t, t.TempDir(), "demo", map[string]string{
+					"0001-a.md":    soundADR,
+					"0001-a.ja.md": ja,
+					"README.md":    index(row("0001", "0001-a.md")),
+				})
+				_, findings, err := checkScope(scope{name: "demo", dir: dir})
+				require.NoError(t, err, name)
+				assert.Empty(t, findings, name)
+			}
 		})
 	})
 
@@ -1079,6 +1109,16 @@ func Test_checkPathReferences(t *testing.T) {
 			})
 		}
 
+		t.Run("番号が訳にだけ在る ADR を指せば、番号が無いものとして落とす", func(t *testing.T) {
+			t.Parallel()
+			repo := writeRepo(t, adrs, map[string]string{"AGENTS.md": "[0002](docs/adr/0002-b.md)\n"})
+			withJa := []doc{docs[0], {path: "0002-b.ja.md", name: "0002-b.ja.md", number: 2, translation: true}}
+			findings, _, err := checkPathReferences(repo, []scopeDocs{{scope: scope{name: rootScope, dir: filepath.Join(repo, "docs", "adr")}, docs: withJa}})
+			require.NoError(t, err)
+			require.Len(t, findings, 1)
+			assert.Contains(t, findings[0].Message, "参照先の ADR-0002 が存在しません")
+		})
+
 		t.Run("use-case ADR から root の ADR へのリンクの文言が食い違えば落とす", func(t *testing.T) {
 			t.Parallel()
 			repo := writeRepo(t, adrs, map[string]string{
@@ -1520,6 +1560,18 @@ func Test_collect(t *testing.T) {
 			assert.Nil(t, docs)
 		})
 
+		t.Run("読めない訳があれば黙って飛ばさずエラー", func(t *testing.T) {
+			t.Parallel()
+			root := writeADRs(t, map[string]string{"0001-a.md": soundADR, "0001-a.ja.md": soundADR})
+			ja := filepath.Join(root, "0001-a.ja.md")
+			require.NoError(t, os.Chmod(ja, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
+			docs, _, err := collect(root)
+			require.ErrorIs(t, err, os.ErrPermission)
+			assert.Contains(t, err.Error(), "0001-a.ja.md")
+			assert.Nil(t, docs)
+		})
+
 		t.Run("ディレクトリが存在しなければエラー", func(t *testing.T) {
 			t.Parallel()
 			missing := filepath.Join(t.TempDir(), "absent")
@@ -1947,6 +1999,13 @@ func Test_checkSupersede(t *testing.T) {
 				in:          scopes([]doc{adr("a", superseded("Superseded by repository-wide/0001-b")), target}, nil),
 				wantMessage: "参照先 repository-wide/0001-b が存在しません",
 			},
+			"宛先の slug が訳にだけ在る": {
+				in: scopes([]doc{
+					adr("a", superseded("Superseded by repository-wide/b")),
+					{path: "0002-b.ja.md", name: "0002-b.ja.md", slug: "b", source: soundADRNo("0002"), translation: true},
+				}, nil),
+				wantMessage: "Superseded by の参照先 repository-wide/b が存在しません",
+			},
 			"scope を伴わない形": {
 				in:          scopes([]doc{adr("a", superseded("Superseded by b")), target}, nil),
 				wantMessage: "形式が",
@@ -2162,6 +2221,15 @@ func Test_checkCrossReferences(t *testing.T) {
 			assert.Empty(t, checkCrossReferences([]doc{d, other}))
 			assert.Len(t, checkCrossReferences([]doc{d}), 1)
 		})
+
+		t.Run("番号が訳にだけ在れば落ちる", func(t *testing.T) {
+			t.Parallel()
+			d := doc{path: "0001-a.md", number: 1, source: "ADR-0002\n"}
+			ja := doc{path: "0002-b.ja.md", number: 2, source: soundADRNo("0002"), translation: true}
+			findings := checkCrossReferences([]doc{d, ja})
+			require.Len(t, findings, 1)
+			assert.Equal(t, "参照先の ADR-0002 が存在しません", findings[0].Message)
+		})
 	})
 }
 
@@ -2245,6 +2313,10 @@ func Test_checkScopedReferences(t *testing.T) {
 			"宛先の scope に無い番号は他 scope に在っても落とす": {
 				in:          scopes([]doc{rootADR, rootOnlyADR}, body("demo/ADR-0002")),
 				wantMessage: "参照先の demo/ADR-0002 が存在しません",
+			},
+			"宛先の scope で番号が訳にだけ在れば落とす": {
+				in:          scopes([]doc{rootADR, {path: "0002-b.ja.md", number: 2, source: soundADRNo("0002"), translation: true}}, body("repository-wide/ADR-0002")),
+				wantMessage: "参照先の repository-wide/ADR-0002 が存在しません",
 			},
 		}
 

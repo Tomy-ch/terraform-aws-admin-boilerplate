@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -110,6 +111,17 @@ func Test_collectAgentBodies(t *testing.T) {
 			root := fixture(t, map[string]string{".codex/agents/a.toml": toml})
 			_, err := collectAgentBodies(root, both)
 			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		t.Run("Claude Code の役の訳が在るのに読めなければ、不在とせずに訳を名指してエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{".claude/agents/a.md": "A\n", ".claude/agents/a.ja.md": "> 訳\n", ".codex/agents/a.toml": toml})
+			ja := filepath.Join(root, ".claude", "agents", "a.ja.md")
+			require.NoError(t, os.Chmod(ja, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
+			_, err := collectAgentBodies(root, both)
+			require.ErrorIs(t, err, os.ErrPermission)
+			assert.Contains(t, err.Error(), ".claude/agents/a.ja.md")
 		})
 
 		t.Run("Codex の役の宣言が読めなければエラーを返す", func(t *testing.T) {

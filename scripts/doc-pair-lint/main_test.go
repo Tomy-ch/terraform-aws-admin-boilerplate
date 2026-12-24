@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -256,6 +257,40 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, err.Error(), "a/SKILL.ja.md")
 	})
 
+	t.Run("追跡されているのに作業ツリーに無い孤立した訳は、正本の欠けより先に読めないものとして 2", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		root := repo(t, goodDecl, files)
+		err := run([]string{"-root", root}, &bytes.Buffer{}, fixed(append(keys(files), "c/README.ja.md")...), parseDecl, today)
+		require.ErrorIs(t, err, errRead)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, err.Error(), "c/README.ja.md")
+	})
+
+	t.Run("在るが読めない訳は、対を照らすところで errRead（終了コード 2）", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		root := repo(t, goodDecl, files)
+		ja := filepath.Join(root, "a", "SKILL.ja.md")
+		require.NoError(t, os.Chmod(ja, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
+		err := run([]string{"-root", root}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errRead)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, err.Error(), "a/SKILL.ja.md")
+	})
+
+	t.Run("2組目以降の対も照らす", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		files["b/SKILL.md"] = pairDoc
+		files["b/SKILL.ja.md"] = strings.Replace(pairJa, "## 使い方", "### 使い方", 1)
+		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errFindings)
+		assert.Contains(t, err.Error(), "1 件")
+		assert.Contains(t, err.Error(), "b/SKILL.ja.md: 見出しの階層の並びが食い違います")
+	})
+
 	t.Run("追跡の列挙が失敗すればそのエラー", func(t *testing.T) {
 		t.Parallel()
 		boom := xerrors.New("git の失敗")
@@ -302,6 +337,32 @@ func Test_plan(t *testing.T) {
 		require.Len(t, r.findings, 2)
 		assert.Contains(t, r.findings[0], "免除の path を読めません")
 		assert.Contains(t, r.findings[1], "a/xb: 訳 a/xb.ja.md がありません")
+	})
+
+	t.Run("形の読めない猶予の glob も当てず、宣言の問題として1度だけ挙げる", func(t *testing.T) {
+		t.Parallel()
+		bad := decl{pending: []pendingEntry{{line: 1, paths: []string{"a/**b"}, expires: "2027-01-31", reason: "r"}}}
+		r := plan(bad, []string{"a/xb"}, nil, today())
+		require.Len(t, r.findings, 2)
+		assert.Contains(t, r.findings[0], "未訳の猶予の path を読めません")
+		assert.Contains(t, r.findings[1], "a/xb: 訳 a/xb.ja.md がありません")
+		assert.Zero(t, r.pending)
+	})
+
+	t.Run("1つの文書が重なる猶予の glob の両方に当たれば、どちらも古くない", func(t *testing.T) {
+		t.Parallel()
+		overlap := decl{pending: []pendingEntry{{line: 1, paths: []string{"docs/adr/**", "docs/**"}, expires: "2027-01-31", reason: "r"}}}
+		r := plan(overlap, []string{"docs/adr/x.md"}, nil, today())
+		assert.Empty(t, r.findings)
+		assert.Equal(t, 1, r.pending)
+	})
+
+	t.Run("先の免除に取られた文書に当たる後の免除は古くない", func(t *testing.T) {
+		t.Parallel()
+		overlap := decl{exempt: []exemptEntry{{line: 1, path: "docs/*.md", reason: "r"}, {line: 4, path: "docs/a.md", reason: "r"}}}
+		r := plan(overlap, []string{"docs/a.md"}, nil, today())
+		assert.Empty(t, r.findings)
+		assert.Equal(t, 1, r.exempt)
 	})
 }
 
@@ -369,15 +430,25 @@ func Test_gitLsFiles_外側のgit環境(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"a.md"}, got)
 	})
+
+	t.Run("外す変数の一覧を git から得られなければ、継いだ env へ戻らず gitenv.ErrNames", func(t *testing.T) {
+		root := repo(t, goodDecl, map[string]string{"a.md": "x\n"})
+		gitInit(t, root, "a.md")
+		t.Setenv("PATH", t.TempDir())
+		_, err := gitLsFiles(root)
+		require.ErrorIs(t, err, gitenv.ErrNames)
+	})
 }
 
 func Test_gitLsFiles(t *testing.T) {
 	t.Parallel()
 
-	t.Run("git のリポジトリでなければエラー", func(t *testing.T) {
+	t.Run("git のリポジトリでなければ、git の終了のエラーを包んで返す", func(t *testing.T) {
 		t.Parallel()
 		_, err := gitLsFiles(t.TempDir())
-		require.Error(t, err)
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr)
+		assert.Contains(t, err.Error(), "git ls-files")
 	})
 }
 
@@ -420,4 +491,38 @@ func Test_readRegular(t *testing.T) {
 		_, err := readRegular(root, rel)
 		require.ErrorIs(t, err, errRead, name)
 	}
+
+	write(t, root, "locked.md", "x")
+	locked := filepath.Join(root, "locked.md")
+	require.NoError(t, os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+	_, err = readRegular(root, "locked.md")
+	require.ErrorIs(t, err, errRead, "在るが読めない")
+}
+
+func Test_statRegular(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	write(t, root, "a/b.md", "x")
+	require.NoError(t, statRegular(root, "a/b.md"))
+
+	locked := filepath.Join(root, "locked.md")
+	require.NoError(t, os.WriteFile(locked, []byte("x"), 0o000))
+	require.NoError(t, statRegular(root, "locked.md"), "中身を読まないので、読めなくても在れば nil")
+
+	require.NoError(t, os.Symlink(filepath.Join(root, "a", "b.md"), filepath.Join(root, "link.md")))
+	outside := filepath.Join(t.TempDir(), "o.md")
+	require.NoError(t, os.WriteFile(outside, []byte("o"), 0o600))
+	require.NoError(t, os.Symlink(filepath.Dir(outside), filepath.Join(root, "out")))
+	for name, rel := range map[string]string{
+		"無い":                "none.md",
+		"ディレクトリ":            "a",
+		"symlink":           "link.md",
+		"木の外へ出る symlink の下": "out/o.md",
+		"木の外を指す ..":         "../x.md",
+	} {
+		require.ErrorIs(t, statRegular(root, rel), errRead, name)
+	}
+	require.ErrorIs(t, statRegular(filepath.Join(root, "none"), "a.md"), errRead, "root を開けない")
 }

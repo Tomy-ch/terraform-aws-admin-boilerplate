@@ -55,7 +55,8 @@ func Test_comparePair(t *testing.T) {
 			require.NotEqual(t, pairJa, ja, "置き換えが当たっていない")
 			got := comparePair(skillPair, pairDoc, ja)
 			require.NotEmpty(t, got)
-			assert.Contains(t, strings.Join(got, "\n"), tc.want)
+			require.Len(t, got, 1, "1つの食い違いは1件だけ挙げる")
+			assert.Contains(t, got[0], tc.want)
 			assert.True(t, strings.HasPrefix(got[0], "s/SKILL.ja.md: "), got[0])
 		})
 	}
@@ -70,10 +71,20 @@ func Test_comparePair(t *testing.T) {
 
 	t.Run("生成区間の名前が食い違えば、中身は照らさずに名前を挙げる", func(t *testing.T) {
 		t.Parallel()
-		ja := strings.ReplaceAll(pairJa, "_GEN", "_OTHER")
+		ja := strings.Replace(strings.ReplaceAll(pairJa, "_GEN", "_OTHER"), "| a |", "| あ |", 1)
 		got := strings.Join(comparePair(skillPair, pairDoc, ja), "\n")
 		assert.Contains(t, got, "生成区間の名前の並びが食い違います")
 		assert.NotContains(t, got, "の中身が食い違います")
+	})
+
+	t.Run("2本目以降のコードフェンスと生成区間の中身も照らす", func(t *testing.T) {
+		t.Parallel()
+		doc := "# T\n\n```\na\n```\n\n```\nb\n```\n\n<!-- BEGIN_A -->x<!-- END_A -->\n<!-- BEGIN_B -->y<!-- END_B -->\n"
+		ja := "> `SKILL.md` の訳\n\n# 題\n\n```\na\n```\n\n```\nc\n```\n\n<!-- BEGIN_A -->x<!-- END_A -->\n<!-- BEGIN_B -->z<!-- END_B -->\n"
+		assert.Equal(t, []string{
+			"s/SKILL.ja.md: 2 番目のコードフェンスの中身が食い違います（1 行目: 正本 \"b\" / 訳 \"c\"）",
+			"s/SKILL.ja.md: 生成区間 B の中身が食い違います（1 行目: 正本 \"y\" / 訳 \"z\"）",
+		}, comparePair(skillPair, doc, ja))
 	})
 
 	t.Run("訳が front matter を持てば挙げる", func(t *testing.T) {
