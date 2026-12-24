@@ -358,18 +358,8 @@ func prepare(args []string, stderr io.Writer, lsLocks lockLister, ignored ignore
 	if err != nil {
 		return err
 	}
-	locks, err := lsLocks(*base, roots)
+	locks, err := collectLocks(*base, roots, *listedPath, lsLocks, ignored)
 	if err != nil {
-		return err
-	}
-	if len(locks) == 0 {
-		return errNoLocks
-	}
-	listed, err := readListed(*listedPath)
-	if err != nil {
-		return err
-	}
-	if err := reconcile(locks, listed, *base, ignored); err != nil {
 		return err
 	}
 
@@ -381,31 +371,12 @@ func prepare(args []string, stderr io.Writer, lsLocks lockLister, ignored ignore
 		return xerrors.Wrapf(errNoVersions, "%s（lock %d 件）", provider.full, len(locks))
 	}
 
-	var fetch []string
-	changes := map[string]string{
-		filepath.Join(*outDir, versionsName): strings.Join(versions, "\n") + "\n",
+	fetch, changes, err := planFetch(*outDir, provider, versions, blocks)
+	if err != nil {
+		return err
 	}
-	for _, v := range versions {
-		dir := filepath.Join(*outDir, v)
-		stale, err := needsFetch(dir, blocks[v])
-		if err != nil {
-			return err
-		}
-		if !stale {
-			continue
-		}
-		fetch = append(fetch, dir)
-		changes[filepath.Join(dir, lockName)] = string(blocks[v])
-		changes[filepath.Join(dir, "versions.tf")] = versionsTF(provider, v)
-	}
-
-	for _, dir := range fetch {
-		if err := os.MkdirAll(dir, dirPerm); err != nil {
-			return xerrors.Wrapf(err, "%s の作成", dir)
-		}
-		if err := os.Remove(filepath.Join(dir, rawName)); err != nil && !xerrors.Is(err, fs.ErrNotExist) {
-			return xerrors.Wrapf(err, "%s の削除", filepath.Join(dir, rawName))
-		}
+	if err := resetFetchDirs(fetch); err != nil {
+		return err
 	}
 	var list strings.Builder
 	for _, dir := range fetch {
@@ -421,6 +392,64 @@ func prepare(args []string, stderr io.Writer, lsLocks lockLister, ignored ignore
 
 	fmt.Fprintf(stderr, "provider-schema prepare: %s の版 %s（lock %d 件、うち Provider の無い lock %d 件）、schema の取り直し %d 版\n",
 		provider.full, strings.Join(versions, " "), len(locks), absent, len(fetch))
+
+	return nil
+}
+
+// collectLocks は、lsLocks が返す base の下の roots の lock を、listedPath の独立の走査と突き合わせてから返します。
+// lock が1つも無ければ errNoLocks です。
+func collectLocks(base string, roots []string, listedPath string, lsLocks lockLister, ignored ignoreChecker) ([]string, error) {
+	locks, err := lsLocks(base, roots)
+	if err != nil {
+		return nil, err
+	}
+	if len(locks) == 0 {
+		return nil, errNoLocks
+	}
+	listed, err := readListed(listedPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := reconcile(locks, listed, base, ignored); err != nil {
+		return nil, err
+	}
+
+	return locks, nil
+}
+
+// planFetch は、outDir の下の版ごとのディレクトリのうち schema を取り直すものを versions の順で返し、
+// versions.txt と、取り直すディレクトリの lock・versions.tf の書き込みの内容を返します。ファイルは書きません。
+func planFetch(outDir string, provider providerAddr, versions []string, blocks map[string][]byte) (fetch []string, changes map[string]string, err error) {
+	changes = map[string]string{
+		filepath.Join(outDir, versionsName): strings.Join(versions, "\n") + "\n",
+	}
+	for _, v := range versions {
+		dir := filepath.Join(outDir, v)
+		stale, err := needsFetch(dir, blocks[v])
+		if err != nil {
+			return nil, nil, err
+		}
+		if !stale {
+			continue
+		}
+		fetch = append(fetch, dir)
+		changes[filepath.Join(dir, lockName)] = string(blocks[v])
+		changes[filepath.Join(dir, "versions.tf")] = versionsTF(provider, v)
+	}
+
+	return fetch, changes, nil
+}
+
+// resetFetchDirs は、fetch のそれぞれのディレクトリを作り、その中の raw.json を消します。最初の誤りで止まります。
+func resetFetchDirs(fetch []string) error {
+	for _, dir := range fetch {
+		if err := os.MkdirAll(dir, dirPerm); err != nil {
+			return xerrors.Wrapf(err, "%s の作成", dir)
+		}
+		if err := os.Remove(filepath.Join(dir, rawName)); err != nil && !xerrors.Is(err, fs.ErrNotExist) {
+			return xerrors.Wrapf(err, "%s の削除", filepath.Join(dir, rawName))
+		}
+	}
 
 	return nil
 }
