@@ -7,9 +7,10 @@ argument-hint: '[--update]'
 
 # Context Map
 
-Produces `docs/context-map.md`: one page characterising the places this repository touches something
-it does not own — every candidate `make contact-points` enumerates, and the consumers found by looking
-for the inbound direction — using Evans's relationship vocabulary for the edges. The map's ownership is
+Produces `docs/context-map.md`: one page that places every candidate `make contact-points` enumerates,
+and characterises the places this repository touches something it does not own — the candidates judged
+external, and the consumers found by looking for the inbound direction — using Evans's relationship
+vocabulary for the edges. The map's ownership is
 [ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) 決定2; it is written in
 Japanese as a single document (決定6・7), with no translation pair.
 

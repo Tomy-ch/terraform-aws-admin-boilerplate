@@ -112,8 +112,8 @@ being answered.
 
 - Read: `docs/context-map.md`, the `make contact-points` output and the files it cites, the
   documents the map cites
-- Write: nothing. `make contact-points` builds the tool under the gitignored `tmp/`; that is the only
-  file it touches, and it is not the map or the source
+- Write: nothing — neither the map nor the source. Starting `make contact-points` creates, updates and
+  prunes build artifacts under the gitignored `tmp/`
 - Never touch: the map, source code, `AGENTS.md`
 
 ## Constraints
