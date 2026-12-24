@@ -137,8 +137,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # 版は scripts/go.mod の go 行（make versions-apply が mise.toml から写す）。build cache を復元しない ——
-      # cache に当たった package は compile されず、tracer がそれを抽出しない。
+      # 版は scripts/go.mod の go 行（make versions-apply が mise.toml から写す）。前の run の build cache を復元せずに組む。
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
@@ -158,8 +157,8 @@ jobs:
           # scripts/ の go.mod を根に持つので、自動の build は module を見つけられない。手で組む。
           build-mode: manual
 
-      # tracer は go の最初の引数が build でない起動を build と見なさない。`go -C scripts build` は
-      # Non-build command として飛ばされ、Go が1つも抽出されなかった。module の根へは working-directory で移る。
+      # tracer は `go -C scripts build ./...` を Non-build command として飛ばし、Go が1つも抽出されなかった。
+      # module の根へは -C でなく working-directory で移る。
       - name: Build scripts
         working-directory: scripts
         run: GOWORK=off go build ./...
