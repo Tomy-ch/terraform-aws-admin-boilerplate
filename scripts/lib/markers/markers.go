@@ -33,6 +33,16 @@ var (
 	ErrBadReplacement = xerrors.New("replace-with の後ろの行が `= ` の形ではありません")
 )
 
+// 名前空間に続く印の語。
+const (
+	kindBegin        = "begin"
+	kindEnd          = "end"
+	kindLine         = "line"
+	kindReplaceBegin = "replace-begin"
+	kindReplaceWith  = "replace-with"
+	kindReplaceEnd   = "replace-end"
+)
+
 // stashed は、replace-with の後ろの1行。字下げ、コメント、`= ` の順に並ぶ。
 var stashed = regexp.MustCompile(`^([ \t]*)(?:(?://|#)[ \t]*=[ \t]?(.*)|<!--[ \t]*=[ \t]?(.*?)[ \t]*-->)$`)
 
@@ -82,89 +92,128 @@ func (m Markers) Strip(content string) (string, error) {
 			lines[i] = strings.TrimSuffix(lines[i], "\r")
 		}
 	}
-	out := make([]string, 0, len(lines))
-	// seam は、直前に行を取り除いたことを表す。取り除いた跡に空行が2つ並ぶのを避ける。
-	seam := false
-	keep := func(line string) {
-		if seam && strings.TrimSpace(line) == "" && len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
-			return
-		}
-		seam = false
-		out = append(out, line)
-	}
-	depth := 0
-	// replace の区間の状態。0 は外、1 は replace-with より前、2 は後ろ。
-	replace := 0
-	replaceStart := 0
-	blockStart := 0
+	st := stripState{out: make([]string, 0, len(lines))}
 	for i, line := range lines {
 		no := i + 1
 		kind, ok, err := m.kind(line)
 		if err != nil {
 			return "", xerrors.Wrapf(err, "%d 行目", no)
 		}
-		if replace != 0 {
-			switch {
-			case ok && kind == "replace-begin":
-				return "", xerrors.Wrapf(ErrNestedReplace, "%d 行目", no)
-			case ok && kind == "replace-with":
-				if replace == 2 {
-					return "", xerrors.Wrapf(ErrUnbalanced, "%d 行目: replace-with が2回あります", no)
-				}
-				replace = 2
-			case ok && kind == "replace-end":
-				replace = 0
-			case ok:
-				return "", xerrors.Wrapf(ErrUnbalanced, "%d 行目: replace の区間の中に %s があります", no, kind)
-			case replace == 2:
-				restored, err := restore(line)
-				if err != nil {
-					return "", xerrors.Wrapf(err, "%d 行目", no)
-				}
-				if depth == 0 {
-					keep(restored)
-				}
-			default:
-				seam = true
-			}
-			continue
+		if st.replace != replaceOutside {
+			err = st.inReplace(no, line, kind, ok)
+		} else {
+			err = st.outside(no, line, kind, ok)
 		}
-		switch {
-		case ok && kind == "begin":
-			seam = true
-			if depth == 0 {
-				blockStart = no
-			}
-			depth++
-		case ok && kind == "end":
-			if depth == 0 {
-				return "", xerrors.Wrapf(ErrUnbalanced, "%d 行目: begin の無い end です", no)
-			}
-			depth--
-		case ok && kind == "line":
-			seam = true
-		case ok && kind == "replace-begin":
-			seam = true
-			replace = 1
-			replaceStart = no
-		case ok:
-			return "", xerrors.Wrapf(ErrUnbalanced, "%d 行目: replace-begin の無い %s です", no, kind)
-		case depth == 0:
-			keep(line)
-		default:
-			seam = true
+		if err != nil {
+			return "", err
 		}
 	}
-	if replace != 0 {
-		return "", xerrors.Wrapf(ErrUnbalanced, "%d 行目の replace-begin が閉じていません", replaceStart)
-	}
-	if depth != 0 {
-		return "", xerrors.Wrapf(ErrUnbalanced, "%d 行目の begin が閉じていません", blockStart)
+	if err := st.finish(); err != nil {
+		return "", err
 	}
 	if crlf {
-		return strings.Join(out, "\r\n"), nil
+		return strings.Join(st.out, "\r\n"), nil
 	}
-	return strings.Join(out, "\n"), nil
+	return strings.Join(st.out, "\n"), nil
+}
+
+// replace の区間の中での位置。
+const (
+	replaceOutside = iota // 区間の外
+	replaceBefore         // replace-with より前
+	replaceAfter          // replace-with より後ろ
+)
+
+// stripState は、Strip が行を順に読む間の状態。
+type stripState struct {
+	out []string
+	// seam は、直前に行を取り除いたことを表す。取り除いた跡に空行が2つ並ぶのを避ける。
+	seam         bool
+	depth        int
+	replace      int
+	replaceStart int
+	blockStart   int
+}
+
+// keep は、line を出力へ足す。取り除いた跡で、空行が2つ並ぶことになる空行は足さない。
+func (s *stripState) keep(line string) {
+	if s.seam && strings.TrimSpace(line) == "" && len(s.out) > 0 && strings.TrimSpace(s.out[len(s.out)-1]) == "" {
+		return
+	}
+	s.seam = false
+	s.out = append(s.out, line)
+}
+
+// inReplace は、replace の区間の中の no 行目（line、印なら ok と語 kind）を読む。replace-with の後ろの行は戻し、
+// それより前の行は消す。区間の中の replace-begin は ErrNestedReplace、ほかの印の誤った並びは ErrUnbalanced、戻す行の
+// 形の誤りは ErrBadReplacement。
+func (s *stripState) inReplace(no int, line, kind string, ok bool) error {
+	switch {
+	case ok && kind == kindReplaceBegin:
+		return xerrors.Wrapf(ErrNestedReplace, "%d 行目", no)
+	case ok && kind == kindReplaceWith:
+		if s.replace == replaceAfter {
+			return xerrors.Wrapf(ErrUnbalanced, "%d 行目: replace-with が2回あります", no)
+		}
+		s.replace = replaceAfter
+	case ok && kind == kindReplaceEnd:
+		s.replace = replaceOutside
+	case ok:
+		return xerrors.Wrapf(ErrUnbalanced, "%d 行目: replace の区間の中に %s があります", no, kind)
+	case s.replace == replaceAfter:
+		restored, err := restore(line)
+		if err != nil {
+			return xerrors.Wrapf(err, "%d 行目", no)
+		}
+		if s.depth == 0 {
+			s.keep(restored)
+		}
+	default:
+		s.seam = true
+	}
+	return nil
+}
+
+// outside は、replace の区間の外の no 行目（line、印なら ok と語 kind）を読む。begin と end の深さを数え、深さ 0 の
+// 印でない行を残す。begin の無い end と replace-begin の無い replace の印は ErrUnbalanced。
+func (s *stripState) outside(no int, line, kind string, ok bool) error {
+	switch {
+	case ok && kind == kindBegin:
+		s.seam = true
+		if s.depth == 0 {
+			s.blockStart = no
+		}
+		s.depth++
+	case ok && kind == kindEnd:
+		if s.depth == 0 {
+			return xerrors.Wrapf(ErrUnbalanced, "%d 行目: begin の無い end です", no)
+		}
+		s.depth--
+	case ok && kind == kindLine:
+		s.seam = true
+	case ok && kind == kindReplaceBegin:
+		s.seam = true
+		s.replace = replaceBefore
+		s.replaceStart = no
+	case ok:
+		return xerrors.Wrapf(ErrUnbalanced, "%d 行目: replace-begin の無い %s です", no, kind)
+	case s.depth == 0:
+		s.keep(line)
+	default:
+		s.seam = true
+	}
+	return nil
+}
+
+// finish は、読み終えたときに replace の区間か begin の区間が閉じていなければ ErrUnbalanced を返す。
+func (s *stripState) finish() error {
+	if s.replace != replaceOutside {
+		return xerrors.Wrapf(ErrUnbalanced, "%d 行目の replace-begin が閉じていません", s.replaceStart)
+	}
+	if s.depth != 0 {
+		return xerrors.Wrapf(ErrUnbalanced, "%d 行目の begin が閉じていません", s.blockStart)
+	}
+	return nil
 }
 
 // kind は、line にある印の語を返します。印が無ければ ok は false。
@@ -180,7 +229,7 @@ func (m Markers) kind(line string) (kind string, ok bool, err error) {
 		return "", false, xerrors.Wrapf(ErrUnknownMarker, "1行に印が %d 個あります", len(matches))
 	}
 	switch k := matches[0][1]; k {
-	case "begin", "end", "line", "replace-begin", "replace-with", "replace-end":
+	case kindBegin, kindEnd, kindLine, kindReplaceBegin, kindReplaceWith, kindReplaceEnd:
 		return k, true, nil
 	default:
 		return "", false, xerrors.Wrapf(ErrUnknownMarker, "%s:%s", m.ns, k)
