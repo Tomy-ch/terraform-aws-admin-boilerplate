@@ -134,7 +134,9 @@ func Test_regionScan_marker(t *testing.T) {
 
 		s := goSection(nil)
 		s.inArea = false
-		require.ErrorIs(t, s.marker(0, beginGo), errRegion)
+		err := s.marker(2, beginGo)
+		require.ErrorIs(t, err, errRegion)
+		assert.ErrorContains(t, err, "3 行目: 区間 go/ が「"+areaHeading+"」の `###` の節の外にあります")
 	})
 
 	t.Run("見出しの対応しない節の印は errRegion を返す", func(t *testing.T) {
@@ -142,7 +144,9 @@ func Test_regionScan_marker(t *testing.T) {
 
 		s := goSection(nil)
 		s.sectionKey = "docker/"
-		require.ErrorIs(t, s.marker(0, beginGo), errRegion)
+		err := s.marker(2, beginGo)
+		require.ErrorIs(t, err, errRegion)
+		assert.ErrorContains(t, err, "3 行目: 区間 go/ が、見出しの対応する節 docker/ の中にあります")
 	})
 
 	t.Run("入れ子の BEGIN は errRegion を返す", func(t *testing.T) {
@@ -150,7 +154,9 @@ func Test_regionScan_marker(t *testing.T) {
 
 		s := goSection(nil)
 		s.open = &region{key: "go/"}
-		require.ErrorIs(t, s.marker(1, beginGo), errRegion)
+		err := s.marker(1, beginGo)
+		require.ErrorIs(t, err, errRegion)
+		assert.ErrorContains(t, err, "2 行目: 区間 go/ の BEGIN が入れ子です")
 	})
 
 	t.Run("同じディレクトリの2つ目の区間は errRegion を返す", func(t *testing.T) {
@@ -158,13 +164,17 @@ func Test_regionScan_marker(t *testing.T) {
 
 		s := goSection(nil)
 		s.done["go/"] = true
-		require.ErrorIs(t, s.marker(0, beginGo), errRegion)
+		err := s.marker(2, beginGo)
+		require.ErrorIs(t, err, errRegion)
+		assert.ErrorContains(t, err, "3 行目: 区間 go/ が2つ目です")
 	})
 
 	t.Run("BEGIN の無い END は errRegion を返す", func(t *testing.T) {
 		t.Parallel()
 
-		require.ErrorIs(t, goSection(nil).marker(0, endGo), errRegion)
+		err := goSection(nil).marker(2, endGo)
+		require.ErrorIs(t, err, errRegion)
+		assert.ErrorContains(t, err, "3 行目: 区間 go/ の END に対応する BEGIN がありません")
 	})
 
 	t.Run("生成の形でない中身を閉じる END は errRegion を返し、区間を足さない", func(t *testing.T) {
@@ -173,7 +183,9 @@ func Test_regionScan_marker(t *testing.T) {
 		lines := []string{beginGo, "人の散文", endGo}
 		s := goSection(lines)
 		require.NoError(t, s.marker(0, beginGo))
-		require.ErrorIs(t, s.marker(2, endGo), errRegion)
+		err := s.marker(2, endGo)
+		require.ErrorIs(t, err, errRegion)
+		assert.ErrorContains(t, err, "区間 go/ の中身が生成した表の見出しで始まりません")
 		assert.Empty(t, s.regions)
 	})
 }

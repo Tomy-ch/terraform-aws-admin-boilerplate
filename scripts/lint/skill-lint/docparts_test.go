@@ -215,7 +215,7 @@ func Test_bodyMakeRefs(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 2, n)
 		require.Len(t, findings, 1)
-		assert.Equal(t, lintreport.Finding{File: "x.md", Line: 5, Message: findings[0].Message}, findings[0])
+		assert.Equal(t, lintreport.Finding{File: "x.md", Line: 5, Message: "存在しない make ターゲットを参照しています: `make no-such`"}, findings[0])
 	})
 
 	t.Run("span の抽出が lib/mdscan と食い違えば errSpanMismatch を返す", func(t *testing.T) {

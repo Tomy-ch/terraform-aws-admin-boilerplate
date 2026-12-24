@@ -94,7 +94,7 @@ func Test_keyValue(t *testing.T) {
 		top := map[string]tomlValue{}
 		_, err := keyValue("n = 1", nil, "", newKeySpace(), top)
 		require.NoError(t, err)
-		assert.Equal(t, tomlValue{}, top["n"])
+		assert.Equal(t, map[string]tomlValue{"n": {}}, top)
 	})
 
 	tests := map[string]struct {
