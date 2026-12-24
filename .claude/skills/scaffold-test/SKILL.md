@@ -1,159 +1,159 @@
 ---
 name: scaffold-test
 description: >-
-  Generate a Go unit test file for an existing function / method under `scripts/`, following the viewpoints declared by the nearest ancestor README's Test Strategy section — which for this repository is `scripts/README.md`, the one place that owns them. One `TestXxx` per function or method: 1:1, no bundling. **枠の有無は `make test-mapping` が pre-commit と CI で強制する** —— 枠を欠いたまま commit は通らない。枠の中身がその対象を実際に突いているかは道具に見えず、そこは `/test-review` の Lens 5 が監査する。Use it whenever a new or changed subject needs unit tests, or someone asks 「テストを書いて」「テストを追加して」. Read-only on implementation code — never edits the subject under test. Do NOT use it to review existing tests (`test-review`).
+  Generate a Go unit test file for an existing function / method under `scripts/`, following the viewpoints declared by the nearest ancestor README's Test Strategy section — which for this repository is `scripts/README.md`, the one place that owns them. One `TestXxx` per function or method: 1:1, no bundling. **Whether the frame exists is enforced by `make test-mapping` in pre-commit and CI** — a commit that lacks the frame does not pass. Whether the frame's content actually exercises its subject is invisible to the tool; `/test-review` Lens 5 audits that. Use it whenever a new or changed subject needs unit tests, or someone asks 「テストを書いて」「テストを追加して」. Read-only on implementation code — never edits the subject under test. Do NOT use it to review existing tests (`test-review`).
 ---
 
 # Scaffold Test
 
-既存の関数・メソッドに対する Go の unit test を生成する。様式は `scripts/README.md` の
-*Test Strategy* 節と、既存の `scripts/**/*_test.go` から取る —— ケース単位の `t.Parallel()`、
-入れ子の `t.Run`、日本語のケース名、`正常系` / `異常系` の外側グルーピング。
+Generate Go unit tests for an existing function or method. Take the style from the
+*Test Strategy* section of `scripts/README.md` and from the existing `scripts/**/*_test.go` — per-case `t.Parallel()`,
+nested `t.Run`, Japanese case names, and the outer grouping `正常系` / `異常系`.
 
-**このリポジトリのテストが守っているのは機能ではなくゲートである。** 検査器が検査をやめたとき、
-報告されるのはエラーではなく緑である（ADR-0702 決定16）。したがって生成するテストの中心は、
-違反を捕まえるケースではなく**退化した入力に対してエラーを主張するケース**である —— 走査結果0件、
-読めない対象ファイル、解釈できない構文。ここを落としたテストは、対象を失ったツールに対して
-緑を返し続ける。
+**The tests in this repository guard gates, not features.** When a checker stops checking,
+what gets reported is green, not an error (ADR-0702 decision 16). So the core of the generated tests is
+not the cases that catch violations but **the cases that assert an error on degenerate input** — zero scan results,
+an unreadable target file, unparsable syntax. A test that drops these keeps returning green for a tool
+that has lost its target.
 
-**table-driven の `for` ループはこのリポジトリでは違反ではない。** 輸入元の規約を持ち込まないこと
-—— `/test-review` の Lens 1 が明示的にそう述べており、既存のテストも実際に使っている
-（`scripts/toolchain/tool-cooldown/outdated_test.go`、`scripts/toolchain/pin-images/main_test.go`）。見るべきなのは、
-ループが**ケースを1つの `t.Run` に畳んで、どのケースが落ちたか分からなくなっていないか**だけである。
+**A table-driven `for` loop is not a violation in this repository.** Do not bring in the conventions of the repository this skill was imported from
+— `/test-review` Lens 1 says so explicitly, and existing tests actually use it
+(`scripts/toolchain/tool-cooldown/outdated_test.go`, `scripts/toolchain/pin-images/main_test.go`). The only thing to check
+is whether the loop **folds the cases into one `t.Run` so that you cannot tell which case failed**.
 
 ## When to Use
 
-- 実装が既に存在してコンパイルが通る関数・メソッドに unit test を足すとき。
-- 新しい運用機構（`scripts/<tool>/`）を足した直後。ADR-0702 決定16 はテストの存在を要求する。
-- `make cover-gate` が落ちたとき（下限は `.makefiles/go/test.mk` の `COVERAGE_THRESHOLD` が持つ）。
-- 手で直した関数の振る舞いが変わり、既存のテストが意図を写していないとき。
+- When adding unit tests to a function or method whose implementation already exists and compiles.
+- Right after adding a new operations mechanism (`scripts/<tool>/`). ADR-0702 decision 16 requires tests to exist.
+- When `make cover-gate` fails (the floor is owned by `COVERAGE_THRESHOLD` in `.makefiles/go/test.mk`).
+- When the behavior of a hand-fixed function has changed and the existing tests no longer reflect the intent.
 
 Do NOT use this skill for:
 
-- **実 AWS を要するテスト** —— `usecases/` にユースケースが入ってからの話で、層の割当は ADR-0401 決定4 が持つ。このスキルが作るのは同一パッケージの unit test である。
-- 既存のテストファイル全体の書き直し —— このスキルは新しいテストを書く。部分的な手直しは手で行う。
-- 実装コードの生成（テストファイルだけを書き、被テスト対象を編集しない）。
-- 既存のテストのレビュー —— `/test-review` が所管する。
+- **Tests that need real AWS** — this matters only once a use case lands in `usecases/`, and the layer assignment is owned by ADR-0401 decision 4. This skill produces same-package unit tests.
+- Rewriting an entire existing test file — this skill writes new tests. Do partial touch-ups by hand.
+- Generating implementation code (it writes only the test file and does not edit the subject under test).
+- Reviewing existing tests — `/test-review` owns that.
 
 ## What This Skill Reads / Writes
 
 **Reads (always)**:
 
-- `scripts/README.md` の *Test Strategy* 節 —— **観点の正本**。`/test-review` が同じ節を読んでレビューするので、生成側と監査側が対称に保たれる。**観点やアンチパターンの一覧をこのスキルへ写さない** —— 写した瞬間に、節が動いてもこちらは動かなくなる。
-- [`docs/adr/0702-repository-operations-substrate.md`](../../../docs/adr/0702-repository-operations-substrate.md) 決定13-17 —— 観点の根拠。とくに決定13（0件は失敗）・決定14（解釈できない入力はエラー）・決定17（実物のツリーを読まない）。
-- 対象のソースファイル —— signature、引数、戻り値、エラーセンチネル、同パッケージのヘルパ。
-- 最も近い祖先の `README.md` で、**実際に Test Strategy 節を持つもの**まで歩いて解決する（見出しの語は README ごとに揺れる —— `Test Strategy` / `Test strategy` / `Testing Strategy` —— ので、語ではなく意味で合わせる）。節を持たないより近い README も読む。そこはその配下の命名・ヘルパ・不変条件を持つ。**一覧引きではなく歩いて解決すること** —— 下の一覧は歩いた先の現時点のスナップショットであり、そこに無い配下は「歩く先が無い」のではなく「まだ書かれていない」である。
-  - `scripts/README.md` for `scripts/**` —— **いまはここ1つだけが Test Strategy 節を持つ**。
-  - `usecases/<use-case>/README.md` —— 未作成。作られたらそこが当該ユースケースの観点を持つ（ADR-0401 決定4、ADR-0102 決定2）。
-- 同パッケージの sibling test —— import、ヘルパの signature、フィクスチャの組み立て方、外界の差し替え方の構造的な手本。衝突したら README が勝つ。
+- The *Test Strategy* section of `scripts/README.md` — **the canonical source of viewpoints**. `/test-review` reads the same section to review, so the generating side and the auditing side stay symmetric. **Do not copy the list of viewpoints or anti-patterns into this skill** — the moment you copy it, this side stops moving when the section moves.
+- [`docs/adr/0702-repository-operations-substrate.md`](../../../docs/adr/0702-repository-operations-substrate.md) decisions 13-17 — the basis for the viewpoints. In particular decision 13 (zero results is a failure), decision 14 (unparsable input is an error), and decision 17 (do not read the real tree).
+- The subject's source file — signature, arguments, return values, error sentinels, same-package helpers.
+- The nearest ancestor `README.md` that **actually has a Test Strategy section**, resolved by walking up (the heading wording varies by README — `Test Strategy` / `Test strategy` / `Testing Strategy` — so match by meaning, not by wording). Also read closer READMEs that have no such section. They own the naming, helpers, and invariants beneath them. **Resolve by walking, not by lookup** — the list below is a current snapshot of where the walk lands; a subtree missing from it is not "nowhere to walk" but "not written yet".
+  - `scripts/README.md` for `scripts/**` — **currently this is the only one with a Test Strategy section**.
+  - `usecases/<use-case>/README.md` — not created. Once created, it owns the viewpoints for that use case (ADR-0401 decision 4, ADR-0102 decision 2).
+- Same-package sibling tests — the structural model for imports, helper signatures, fixture assembly, and how the outside world is substituted. If they conflict, the README wins.
 
 **Writes (with confirmation)**:
 
-- 被テスト対象の隣に1つのテストファイル。名前は `<subject>_test.go`（`<subject>` はソースの basename から `.go` を除いたもの）。既にあれば書き直さず、新しい `TestXxx` を追記する —— 先に訊く。
+- One test file next to the subject under test. Its name is `<subject>_test.go` (`<subject>` is the source basename without `.go`). If it already exists, do not rewrite it; append a new `TestXxx` — ask first.
 
 **Triggers (via `make`)**:
 
-- `make ai-go-fmt` —— 生成したテストファイルを整形する。
-- `make ai-go-test` —— 生成したテストを走らせる。
-- `make ai-go-test-cover` + `make ai-cover-gate` —— 総カバレッジが下限を割っていないかを見る。
+- `make ai-go-fmt` — formats the generated test file.
+- `make ai-go-test` — runs the generated tests.
+- `make ai-go-test-cover` + `make ai-cover-gate` — checks whether total coverage has fallen below the floor.
 
 **Never touches**:
 
-- 被テスト対象のソースファイル（`<subject>.go`）。
-- 生成物（terraform-docs の生成区間、`*-pin.toml`、workflow のインラインブロック）。
-- 他パッケージのテストファイル。
+- The subject's source file (`<subject>.go`).
+- Generated content (terraform-docs generated regions, `*-pin.toml`, inline blocks in workflows).
+- Test files in other packages.
 
 ## First Step: Resolve Target
 
-最初の行動は `AskUserQuestion`:
+The first action is `AskUserQuestion`:
 
 - Question: 「テストを書きたい対象を指定してください」
 - Options (single-select):
-  - 「対象ファイル全体」 — free-text path。そのファイルの top-level 関数・メソッドを列挙し、1つにつき1つの `TestXxx` を生成する。
-  - 「ファイル内の特定関数 / メソッドのみ」 — free-text `<file>:<symbol>`。その1つだけを生成する。
+  - 「対象ファイル全体」 — free-text path. Enumerate the file's top-level functions and methods, and generate one `TestXxx` for each.
+  - 「ファイル内の特定関数 / メソッドのみ」 — free-text `<file>:<symbol>`. Generate only that one.
   - 「キャンセル」.
 
-解決後、上の歩き上がりの規則をパスへ適用して観点の持ち主を決める（固定のプレフィックス一覧と
-照合しない）。解決した README を後続の手順のために保持する。
+After resolving, apply the walk-up rule above to the path to determine the owner of the viewpoints (do not match
+against a fixed prefix list). Keep the resolved README for the later steps.
 
-対象のファイルが存在しなければ中断し、パスの確認を求める。
+If the target file does not exist, abort and ask for the path to be confirmed.
 
 ## Step 1. Read Context
 
-1. 解決した README を読む。命名、ヘルパの様式、その配下に固有の規約はそこが正本である。
-2. 対象パッケージの `*_test.go` をすべて読む。抜き出すもの:
-   - top-level のテストヘルパの signature。
-   - `TestXxx` の冒頭で慣習的に宣言されるフィクスチャ。
-   - 実際に使われている assert の様式と import の集合。
-   - **外界の差し替え方** —— `PATH` の先頭へ置くシェルスクリプト、`httptest` サーバ、`runner` の継ぎ目。
-3. ADR-0702 決定13-17 を1度読む。退化入力・センチネル・フィクスチャの所在の根拠がここにある。
+1. Read the resolved README. It is canonical for naming, helper style, and conventions specific to its subtree.
+2. Read every `*_test.go` in the target package. Extract:
+   - The signatures of top-level test helpers.
+   - The fixtures conventionally declared at the top of a `TestXxx`.
+   - The assert style and the import set actually in use.
+   - **How the outside world is substituted** — shell scripts placed at the front of `PATH`, `httptest` servers, `runner` seams.
+3. Read ADR-0702 decisions 13-17 once. The basis for degenerate input, sentinels, and fixture location is there.
 
-sibling test と README が衝突したら README が勝つ。
+If sibling tests and the README conflict, the README wins.
 
 ## Step 2. Test-Perspective Subagent
 
-観点の列挙を、コードを1行も生成する前に subagent（`subagent_type: general-purpose`）へ出す。
-この手順は必須で、本体へ畳み込まない —— 観点は Test Strategy 節と対象の signature から導かれる
-ものであって、このスキルの記憶からパターンマッチで出すものではない。
+Hand the enumeration of viewpoints to a subagent (`subagent_type: general-purpose`) before generating a single line of code.
+This step is mandatory; do not fold it into the main body — viewpoints derive from the Test Strategy section and the
+subject's signature, not from pattern matching on this skill's memory.
 
-**このスキルは観点の種リストを持たない。** 観点は README の責務であり、README が今日書いている
-ものへ委ねる。README が動けば観点も動き、スキルの編集は要らない。
+**This skill holds no seed list of viewpoints.** Viewpoints are the README's responsibility; defer to what
+the README says today. When the README moves, the viewpoints move, and no skill edit is needed.
 
-プロンプトに入れるもの（日本語）:
+What to put in the prompt (in Japanese):
 
-- 対象の signature と doc コメント。
-- Step 1 で読んだ **Test Strategy 節の全文**（見出しを含めて逐語で）。subagent の仕事は、その見出しを
-  この対象に対する具体的な観点へ写像することである。
-- **退化入力の表**（ADR-0702 決定13-15）。対象の入力経路それぞれについて、次が**エラーを主張する
-  ケース**を持つかを問わせる: 走査結果0件 / 対象ファイルが読めない・存在しない / 解釈できない構文 /
-  抽出件数が独立経路とずれる / 宣言にどれにも当たらないエントリがある。
-- Step 1 で観察した sibling test の様式（二次的な参照として）。
+- The subject's signature and doc comment.
+- **The full text of the Test Strategy section** read in Step 1 (verbatim, headings included). The subagent's job is to map
+  those headings to concrete viewpoints for this subject.
+- **The degenerate-input table** (ADR-0702 decisions 13-15). For each input path of the subject, have it ask whether each of the following has
+  a **case that asserts an error**: zero scan results / the target file is unreadable or missing / unparsable syntax /
+  the extracted count diverges from an independent path / the declaration has an entry that matches nothing.
+- The sibling test style observed in Step 1 (as a secondary reference).
 
-期待する戻り: `TestXxx → t.Run(正常系) → t.Run(case)` / `t.Run(異常系) → t.Run(case)` の一覧。
-各ケースに、それが Test Strategy 節のどの項（または退化入力のどの形）へ遡るかの注記を添える。
+Expected return: a list of `TestXxx → t.Run(正常系) → t.Run(case)` / `t.Run(異常系) → t.Run(case)`.
+Each case carries a note on which item of the Test Strategy section (or which form of degenerate input) it traces back to.
 
 Fallback behavior:
 
-- **歩き上がりがリポジトリ直下まで達して Test Strategy 節が見つからない** —— ギャップとして
-  ユーザーへ差し出す（「`<歩いたパス>` のいずれにも Test Strategy 節がないため、sibling テストの
+- **The walk-up reaches the repository root without finding a Test Strategy section** — present it to the user as
+  a gap (「`<歩いたパス>` のいずれにも Test Strategy 節がないため、sibling テストの
   様式と ADR-0702 決定13-17 からフォールバックで観点を導出しています。README を補完する余地が
-  あります」）。**歩いた README を名指しする** —— どこに節が要るのかが見えるように。
-- subagent が観点を1つも返さなければ、最小の既定（正常系1件 + 異常系1件）へ落として警告する。
+  あります」). **Name the READMEs walked** — so that it is visible where a section is needed.
+- If the subagent returns no viewpoints, fall back to the minimum default (one 正常系 case + one 異常系 case) and warn.
 
 ## Step 3. Plan the Test Structure
 
-観点を具体的なテストファイルの骨子へ写像する規則。
+Rules for mapping viewpoints to a concrete test file skeleton.
 
-1. **1つの関数・メソッドにつき1つの `TestXxx`。** 公開された関数 `Foo` は `func TestFoo(t *testing.T)`
-   か `func Test_Foo(t *testing.T)`。非公開の `parseVersion` は `func Test_parseVersion(t *testing.T)`
-   （こちらは1つの形だけ）。メソッド `(*Client).Fetch` は `func TestClient_Fetch(t *testing.T)` か
-   `func Test_Client_Fetch(t *testing.T)`。**公開された対象は2つの形のどちらでもよいが、同じ対象に
-   複数の `TestXxx` を作らない。** `lib/` の公開関数は `Test_` 形で揃っている。
-   - **逆向きにも効く —— 公開されたすべての関数・メソッドが自分の `TestXxx` を持ち、1:1 は
-     「弱いテストを避けたい」に優先する。** assert が今のところ薄いという理由で枠を消さない。
-     枠を残しておけば、意味のあるテストが後から入る場所になる。他のテストが間接的に通っている
-     ことは、枠が無くてよい理由にならない。
-   - **ある対象の検証を別の対象の `TestXxx` へ畳み込まない** —— 畳み込まれた側のテストの責務が
-     濁る。構築子を fixture として**呼ぶ**ことは畳み込みではない（構築子そのものについての assert を
-     足すことが畳み込みである）。
-2. **複数の対象を1つの `TestXxx` へ束ねない —— 1:1、例外なし。** 唯一の免除は**検証不能で到達不能な
-   対象**（失敗経路が `tb.Fatalf` を呼ぶヘルパなど）で、それでも規約名の `TestXxx` を宣言し、
-   `t.Skip("<なぜ検証できないか>")` を書く。**「他のテストがカバーしている」は免除ではない** ——
-   そのテストが縮んだ後も緑のままになる。
-   **枠が在るかどうかは `make test-mapping` が検査する**（`.lefthook.yaml` の pre-commit と
-   `.github/workflows/go-test.yaml`）。判定の詳細はそのツールの doc コメントが持つので写さない。
-   **道具は規則1 と同じ範囲を受ける。** 公開された対象は `TestFoo` と `Test_Foo`（メソッドは
-   `TestT_Bar` と `Test_T_Bar`）の**どちらか一方**が在れば通し、両方在るのは違反である。
-   非公開の関数は `Test_foo` だけを受ける。**型は対象外**で、道具が見るのは関数とメソッドだけである。
-   上の `t.Skip` も道具が見る（理由が空でないこと、他のテストを名指ししないこと）。
-   **道具に見えないものが2つ残る** —— ある対象の検証が別の対象の `TestXxx` へ畳み込まれて
-   いないか、assert がその対象の判断を実際に突いているか。監査するのは `/test-review` の
-   Lens 5（シンボル網羅）であり、生成時に守るのは書き手である。
-3. **最外の2つの `t.Run` グループは、リテラルの `正常系` と `異常系` だけ。**
-   - `t.Run("正常系", ...)` / `t.Run("異常系", ...)` をそのまま使う。接頭辞ではなくその2文字である。
-   - **禁じる形**: top-level の `t.Run("正常系_ケース名", ...)`。グループの軸（正常系 / 異常系）と
-     ケースの説明の軸を混ぜている。
-   - **正しい形**:
+1. **One `TestXxx` per function or method.** An exported function `Foo` gets `func TestFoo(t *testing.T)`
+   or `func Test_Foo(t *testing.T)`. An unexported `parseVersion` gets `func Test_parseVersion(t *testing.T)`
+   (that one form only). A method `(*Client).Fetch` gets `func TestClient_Fetch(t *testing.T)` or
+   `func Test_Client_Fetch(t *testing.T)`. **An exported subject may use either form, but never create more than one
+   `TestXxx` for the same subject.** The exported functions in `lib/` consistently use the `Test_` form.
+   - **It also works in reverse — every exported function and method has its own `TestXxx`, and 1:1 takes
+     precedence over "avoid weak tests".** Do not delete a frame because its asserts are thin for now.
+     A frame left in place is where a meaningful test lands later. Other tests passing through the subject indirectly
+     is no reason for the frame to be absent.
+   - **Do not fold the verification of one subject into another subject's `TestXxx`** — it muddies the responsibility
+     of the test it is folded into. **Calling** a constructor as a fixture is not folding (adding asserts about
+     the constructor itself is folding).
+2. **Never bundle several subjects into one `TestXxx` — 1:1, no exceptions.** The only exemption is a **subject that
+   cannot be verified and cannot be reached** (such as a helper whose failure path calls `tb.Fatalf`); even then, declare the
+   `TestXxx` with the conventional name and write `t.Skip("<なぜ検証できないか>")`. **"Another test covers it" is not an exemption** —
+   it stays green after that test shrinks.
+   **`make test-mapping` checks whether the frame exists** (pre-commit in `.lefthook.yaml` and
+   `.github/workflows/go-test.yaml`). The tool's doc comment owns the details of the judgment; do not copy them here.
+   **The tool accepts the same range as rule 1.** For an exported subject it passes when **exactly one** of `TestFoo` and `Test_Foo`
+   (for methods, `TestT_Bar` and `Test_T_Bar`) exists; having both is a violation.
+   For an unexported function it accepts only `Test_foo`. **Types are out of scope**; the tool looks only at functions and methods.
+   The tool also inspects the `t.Skip` above (the reason is not empty, and it does not name another test).
+   **Two things remain invisible to the tool** — whether the verification of one subject is folded into another subject's `TestXxx`,
+   and whether the asserts actually exercise that subject's decisions. `/test-review`
+   Lens 5 (symbol coverage) audits them; the writer keeps them at generation time.
+3. **The two outermost `t.Run` groups are only the literals `正常系` and `異常系`.**
+   - Use `t.Run("正常系", ...)` / `t.Run("異常系", ...)` as is. They are those exact words, not prefixes.
+   - **Forbidden form**: a top-level `t.Run("正常系_ケース名", ...)`. It mixes the group axis (正常系 / 異常系) with
+     the case-description axis.
+   - **Correct form**:
 
      ```go
      t.Run("正常系", func(t *testing.T) {
@@ -166,55 +166,55 @@ Fallback behavior:
      })
      ```
 
-   - どちらのグループも直後に `t.Parallel()` を呼ぶ。読みやすければ、グループの内側でさらに
-     入れ子にしてよい。
-   - 1つの `TestXxx` に `正常系` は最大1つ、`異常系` も最大1つ。片方しか無ければもう片方は置かない
-     —— 空のグループを作らない。
-4. **すべての `t.Run` が `t.Parallel()` を最初の文として呼ぶ。** `t.Setenv` を使うケースがそれと
-   両立しないのは既知で、**迂回ではなくケース単位の宣言で解く**（Test Strategy 節）。他のケースと
-   ポインタを共有して書き換えるブロックだけは外側の `t.Run` を直列に保ち、**なぜかをブロック上の
-   コメントで述べる**（`-race` が違反を捕まえる）。直列ブロックの内側のケースはそれでも
-   `t.Parallel()` を呼ぶ。
-5. **ケース名は日本語で、`正常系_` / `異常系_` の接頭辞を持たない。** 最外はリテラルの
-   `正常系` / `異常系`、その内側は入力のクラスと期待される結果を述べる自由な日本語の文
-   （「`<入力のクラス>`の場合、`<結果>`」）。既にグループの下にいるので接頭辞は二重ラベルであり、
-   `go test` の出力が `正常系 > 正常系_xxx` になる。
-6. **`require` と `assert` の使い分け**（Test Strategy 節）:
-   - `require.NoError` / `require.Error` / `require.ErrorIs` / `require.ErrorContains` —— エラーに
-     関する assert すべて（testifylint の `require-error` が `assert.ErrorIs` を弾く）。
-   - `require.NotNil` / `require.True` は、**後続がそれ無しでは panic する / 無意味になる場合に限る**。
-   - `assert.Equal` / `assert.Len` / `assert.Contains` / `assert.True` / `assert.Empty` —— 終端の値の
-     検証。ここでの失敗はテストを止めない。
-7. **失敗モードはパッケージレベルのセンチネルで、テストは `require.ErrorIs` で到達する。**
-   部分文字列の assert は、呼び出し側が実際に使う情報（どのファイルがずれたか）を運ぶ場合に限り
-   **上乗せ**する。単独の検査手段にしない。
-8. **外界はその境界で差し替える。** `git` / `docker` / `gh` は `PATH` の先頭へ置いたシェルスクリプトで、
-   HTTP は `httptest` サーバで。**判断のすぐ隣で差し替えない** —— ツールが組み立てた引数列そのものが
-   テスト対象でなくなる。手書きの mock を新設する前に、同パッケージの sibling が既に持っている
-   継ぎ目を探すこと。
-9. **フィクスチャは `t.TempDir()` に建て、リポジトリの実物を読まない**（ADR-0702 決定17）。
-   **実物を読むテストは1件でも違反**である —— 今日のリポジトリの内容で通ったり落ちたりするように
-   なり、ツールについてのテストであることをやめる。
+   - Each group calls `t.Parallel()` right after it opens. If it reads better, nest further inside
+     a group.
+   - At most one `正常系` and at most one `異常系` per `TestXxx`. If only one side exists, do not add the other
+     — do not create an empty group.
+4. **Every `t.Run` calls `t.Parallel()` as its first statement.** Cases that use `t.Setenv` are known to be incompatible
+   with that; **resolve it with a per-case declaration, not a workaround** (Test Strategy section). Only a block that
+   shares and mutates a pointer with other cases keeps its outer `t.Run` serial, and **states why in a comment
+   above the block** (`-race` catches violations). The cases inside a serial block still call
+   `t.Parallel()`.
+5. **Case names are Japanese and carry no `正常系_` / `異常系_` prefix.** The outermost level is the literal
+   `正常系` / `異常系`; inside it, a free Japanese sentence states the input class and the expected result
+   (「`<入力のクラス>`の場合、`<結果>`」). The case is already under the group, so the prefix is a double label,
+   and the `go test` output becomes `正常系 > 正常系_xxx`.
+6. **Choosing between `require` and `assert`** (Test Strategy section):
+   - `require.NoError` / `require.Error` / `require.ErrorIs` / `require.ErrorContains` — every assert about
+     errors (testifylint's `require-error` rejects `assert.ErrorIs`).
+   - `require.NotNil` / `require.True` only **when what follows would panic or become meaningless without it**.
+   - `assert.Equal` / `assert.Len` / `assert.Contains` / `assert.True` / `assert.Empty` — verification of terminal
+     values. A failure here does not stop the test.
+7. **Failure modes are package-level sentinels, and tests reach them with `require.ErrorIs`.**
+   Add a substring assert **on top** only when it carries information the caller actually uses (which file diverged).
+   Never make it the sole check.
+8. **Substitute the outside world at its boundary.** `git` / `docker` / `gh` with shell scripts placed at the front of `PATH`,
+   HTTP with an `httptest` server. **Do not substitute right next to the decision** — the argument list the tool assembles
+   would stop being under test. Before creating a new hand-written mock, look for a
+   seam the same-package siblings already have.
+9. **Build fixtures in `t.TempDir()` and do not read the repository's real files** (ADR-0702 decision 17).
+   **Even one test that reads the real tree is a violation** — it starts passing or failing with today's repository content
+   and stops being a test about the tool.
 
 ## Step 4. Confirm Plan
 
-日本語で提示する。
+Present in Japanese.
 
-- 対象のファイルパス。
-- 観点の出所として解決した README。
-- 生成する `TestXxx` ごとの、正常系 / 異常系のケース一覧。
-- 各ケースがどの観点（または退化入力のどの形）から出たかの短い根拠。
-- 提案するテストファイルの先頭 20 行ほどのプレビュー。
-- skip として出す対象があれば、`TestXxx` + `t.Skip("<なぜ検証できないか>")` と、検証が不能な理由。
+- The target file path.
+- The README resolved as the source of viewpoints.
+- For each `TestXxx` to generate, the list of 正常系 / 異常系 cases.
+- A short rationale for which viewpoint (or which form of degenerate input) each case came from.
+- A preview of roughly the first 20 lines of the proposed test file.
+- If any subject is to be skipped, `TestXxx` + `t.Skip("<なぜ検証できないか>")` and the reason it cannot be verified.
 
-そのうえで `AskUserQuestion`:
+Then `AskUserQuestion`:
 
 - Question: 「以下の構成でテストを生成しますか？」
 - Options: 「生成する」 / 「修正したい箇所を指摘する」 / 「キャンセル」.
 
 ## Step 5. Write the Test File
 
-同パッケージの sibling test から取った様式で書く。骨格:
+Write in the style taken from the same-package sibling tests. Skeleton:
 
 ```go
 func Test<Subject>(t *testing.T) {
@@ -247,86 +247,86 @@ func Test<Subject>(t *testing.T) {
 
 Additional generation rules:
 
-- **各ケースは、その分岐を他と区別する結果を assert する。** エラー分岐は特定のセンチネルへの
-  `require.ErrorIs`、成功分岐は結果の値・状態、境界のケースは**両側**。分岐が実行されたことだけを
-  示す `require.NoError` / `assert.NotNil` 止まりの本体を出さない。
-- **書き換えるツールのテストは、失敗した実行が何も書いていないことを assert する** —— エラーが
-  返ったことではなく、**エラーの後のファイルの内容**に対して。
-- **出力そのものが契約であるもの**（drift の一覧、`::warning::` 注釈）は、ロガーを捕まえて出力を
-  assert する。
-- **同パッケージのテストヘルパは、あるものをそのまま使う。** まだ無く、同じフィクスチャが生成する
-  テストの中で3回以上繰り返されるなら、`t.Helper()` を付けた非公開のヘルパをファイル末尾に作る。
-- **import は sibling test がやっているとおりに組み立てる。** 使わない import を足さない。
+- **Each case asserts the result that distinguishes its branch from the others.** An error branch gets
+  `require.ErrorIs` against a specific sentinel, a success branch gets the result value or state, and a boundary case gets **both sides**.
+  Do not emit a body that stops at `require.NoError` / `assert.NotNil`, which only shows that the branch ran.
+- **Tests for a tool that rewrites files assert that a failed run wrote nothing** — against **the file content after
+  the error**, not against the fact that an error was returned.
+- **Where the output itself is the contract** (a list of drift, `::warning::` annotations), capture the logger and
+  assert the output.
+- **Use the same-package test helpers that exist as they are.** If none exists yet and the same fixture repeats three or more times
+  in the generated tests, create an unexported helper with `t.Helper()` at the end of the file.
+- **Assemble imports the way the sibling tests do.** Do not add unused imports.
 
-テストファイルが既にあれば書き直さない —— 既存のヘルパ宣言の後ろへ新しい `TestXxx` を追記する。
-追記してよいかを先に `AskUserQuestion` で訊く。
+If the test file already exists, do not rewrite it — append the new `TestXxx` after the existing helper declarations.
+Ask first with `AskUserQuestion` whether appending is acceptable.
 
 ## Step 6. Verify
 
-順に走らせる。
+Run in order.
 
-1. `make ai-go-fmt` —— 新しいテストファイルを整形する。対象外のファイルが整形されたら、その差分を
-   ユーザーへ差し出す。
-2. `make ai-go-lint` —— testifylint の `require-error` ほか、静的解析が通ることを見る。
-3. `make ai-go-test` —— 生成したテストが通ることを確かめる。
-4. `make ai-go-test-cover` + `make ai-cover-gate` —— 総カバレッジが下限を割っていないことを見る。
-   下限は `.makefiles/go/test.mk` の `COVERAGE_THRESHOLD` が持つ。**ここへ数値を写さない。**
-5. **退化入力のケースを摂動で確かめる。** これがこのリポジトリで最も高く付く欠陥なので、
-   「エラーを主張するケース」を書いたら、**対象側の番兵を一時的に落として、そのケースが
-   FAIL することを確かめ、戻す。** 摂動の下でも緑のままのケースは、何も守っていない。
-   退化入力のケースに対しては必須であり、通常のケースについては回帰を固定する目的のものに対して行う。
+1. `make ai-go-fmt` — formats the new test file. If files outside the target get formatted, present that diff
+   to the user.
+2. `make ai-go-lint` — confirms that static analysis passes, including testifylint's `require-error`.
+3. `make ai-go-test` — confirms that the generated tests pass.
+4. `make ai-go-test-cover` + `make ai-cover-gate` — confirms that total coverage has not fallen below the floor.
+   The floor is owned by `COVERAGE_THRESHOLD` in `.makefiles/go/test.mk`. **Do not copy the number here.**
+5. **Confirm the degenerate-input cases by perturbation.** This is the costliest defect in this repository, so
+   once you write a "case that asserts an error", **temporarily remove the guard on the subject side, confirm that the case
+   FAILs, and restore it.** A case that stays green under perturbation guards nothing.
+   This is mandatory for degenerate-input cases; for ordinary cases, do it for the ones meant to pin a regression.
 
-`make ai-go-test` が落ちたとき:
+When `make ai-go-test` fails:
 
-- 生成したテストファイルはそのまま残す。ユーザーが読めるように。
-- 落ちたテスト名と assert のメッセージを差し出す。
-- **自動で巻き戻さない** —— テストを直すのか対象を直すのかはユーザーが決める。
+- Leave the generated test file as is, so the user can read it.
+- Present the failing test names and the assert messages.
+- **Do not roll back automatically** — the user decides whether to fix the test or the subject.
 
-`make ai-cover-gate` が落ちたときは、不足している観点を挙げて次の起動へ渡す。
+When `make ai-cover-gate` fails, list the missing viewpoints and hand them to the next invocation.
 
 ## Constraints (Summary)
 
-- ❌ 生成したテストへ、コードの言い直しや *why* の散文コメントを足すこと。ケースの意図は日本語の
-  `t.Run` 名が運ぶ。コメントが要るのは `-race` の直列ブロックの理由だけで、それも1行に収める。
-- ❌ 同じ関数・メソッドに複数の `TestXxx`。
-- ❌ 複数の対象を1つの `TestXxx` へ束ねること（1:1、例外なし）。
-- ❌ 「他のテストがカバーしている」を理由にした `t.Skip`。skip してよいのは検証不能なものだけで、
-  *なぜ検証できないか*を書く。
-- ❌ 被テスト対象のソースファイルを編集すること。
-- ❌ 生成物を編集すること。
-- ❌ `assert.ErrorIs` / `assert.NoError`（testifylint の `require-error`）。
-- ❌ 理由を書かずに `t.Parallel()` を省くこと。
-- ❌ 英語のケース名。
-- ❌ 最外の `t.Run("正常系_xxx", ...)` / `t.Run("異常系_xxx", ...)` の接頭辞形。
-- ❌ リポジトリの実物のツリーを読むテスト（ADR-0702 決定17）。
-- ❌ **他所のリポジトリの規約を持ち込むこと。** table-driven の `for` ループはここでは違反ではない。
-- ✅ 退化入力（0件 / 読めない / 解釈できない）に対して**エラーを主張する**ケースを持つこと。
-- ✅ すべての入れ子で `t.Parallel()`（例外は理由付きで）。
-- ✅ サブケースごとに `t.Run`。
-- ✅ 日本語のケース名。最外はリテラルの `正常系` / `異常系`、内側は接頭辞なしの自由な日本語の文。
-- ✅ エラーは `require`、終端の値は `assert`。
-- ✅ センチネルへの `require.ErrorIs` で失敗モードへ到達すること。
-- ✅ 外界はその境界で差し替えること。
-- ✅ フィクスチャは `t.TempDir()` の下に建てること。
-- ✅ 生成したテストファイルのヘルパに `t.Helper()`。
-- ✅ 退化入力のケースを摂動で確かめること（対象の番兵を落とし、FAIL を確認し、戻す）。
+- ❌ Adding comments that restate the code or prose comments about *why* to the generated tests. The Japanese
+  `t.Run` name carries the case's intent. The only comment needed is the reason for a `-race` serial block, and that fits on one line.
+- ❌ More than one `TestXxx` for the same function or method.
+- ❌ Bundling several subjects into one `TestXxx` (1:1, no exceptions).
+- ❌ A `t.Skip` justified by "another test covers it". Skip only what cannot be verified, and write
+  *why it cannot be verified*.
+- ❌ Editing the subject's source file.
+- ❌ Editing generated content.
+- ❌ `assert.ErrorIs` / `assert.NoError` (testifylint's `require-error`).
+- ❌ Omitting `t.Parallel()` without stating a reason.
+- ❌ English case names.
+- ❌ The outermost prefix form `t.Run("正常系_xxx", ...)` / `t.Run("異常系_xxx", ...)`.
+- ❌ Tests that read the repository's real tree (ADR-0702 decision 17).
+- ❌ **Bringing in another repository's conventions.** A table-driven `for` loop is not a violation here.
+- ✅ Having cases that **assert an error** on degenerate input (zero results / unreadable / unparsable).
+- ✅ `t.Parallel()` at every nesting level (exceptions carry a reason).
+- ✅ A `t.Run` per sub-case.
+- ✅ Japanese case names. The outermost level is the literal `正常系` / `異常系`; inside, a free Japanese sentence with no prefix.
+- ✅ `require` for errors, `assert` for terminal values.
+- ✅ Reaching failure modes through `require.ErrorIs` on a sentinel.
+- ✅ Substituting the outside world at its boundary.
+- ✅ Building fixtures under `t.TempDir()`.
+- ✅ `t.Helper()` on the helpers in the generated test file.
+- ✅ Confirming the degenerate-input cases by perturbation (remove the subject's guard, confirm FAIL, restore).
 
 ## Checklist
 
 Before reporting completion, confirm:
 
-- [ ] 対象と観点の持ち主（README）を解決した。
-- [ ] Step 1 で README の Test Strategy 節・ADR-0702 決定13-17・sibling test を読んだ。
-- [ ] Step 2 の観点 subagent が走った。
-- [ ] 対象の入力経路それぞれについて、退化入力の形を突き合わせた。
-- [ ] 生成した `TestXxx` が対象と 1:1 である。skip は検証不能なものだけで、その理由が他のテストを
-      名指していない。
-- [ ] 最外の `t.Run` のグループ名がリテラルの `正常系` / `異常系` である。内側のケース名に
-      `正常系_` / `異常系_` の接頭辞が無い。
-- [ ] すべての `t.Run` の最初の文が `t.Parallel()` である。例外にはコメントがある。
-- [ ] エラーの assert がすべて `require.*`、終端の値の検証がすべて `assert.*` である。
-- [ ] フィクスチャが `t.TempDir()` の下にあり、リポジトリの実物を読んでいない。
-- [ ] 被テスト対象のソースファイルを編集していない。
-- [ ] `make ai-go-fmt` / `make ai-go-lint` / `make ai-go-test` / `make ai-test-mapping` が通った。
-      `make ai-cover-gate` が落ちていない。
-- [ ] 退化入力のケースを摂動で確かめた。
+- [ ] Resolved the subject and the owner of the viewpoints (README).
+- [ ] In Step 1, read the README's Test Strategy section, ADR-0702 decisions 13-17, and the sibling tests.
+- [ ] The Step 2 viewpoint subagent ran.
+- [ ] Matched the forms of degenerate input against each input path of the subject.
+- [ ] The generated `TestXxx` map 1:1 to the subjects. Skips are only for what cannot be verified, and their reasons do not
+      name another test.
+- [ ] The outermost `t.Run` group names are the literal `正常系` / `異常系`. The inner case names have no
+      `正常系_` / `異常系_` prefix.
+- [ ] The first statement of every `t.Run` is `t.Parallel()`. Exceptions have a comment.
+- [ ] Every error assert is `require.*`, and every terminal-value check is `assert.*`.
+- [ ] Fixtures are under `t.TempDir()`, and nothing reads the repository's real files.
+- [ ] Did not edit the subject's source file.
+- [ ] `make ai-go-fmt` / `make ai-go-lint` / `make ai-go-test` / `make ai-test-mapping` passed.
+      `make ai-cover-gate` did not fail.
+- [ ] Confirmed the degenerate-input cases by perturbation.
