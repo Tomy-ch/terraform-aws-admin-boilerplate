@@ -159,6 +159,19 @@ func toolPackage(dir, tool string) (string, error) {
 	return found[0], nil
 }
 
+// toolPatterns は、起動の名前 tools のそれぞれの置き場を引き、go の package の pattern（./<区分>/<道具>）にします。
+func toolPatterns(dir string, tools []string) ([]string, error) {
+	patterns := make([]string, 0, len(tools))
+	for _, t := range tools {
+		rel, err := toolPackage(dir, t)
+		if err != nil {
+			return nil, err
+		}
+		patterns = append(patterns, "./"+rel)
+	}
+	return patterns, nil
+}
+
 // loadGoProgram は、dir（scripts/）の、名指した道具の main package と、その依存を SSA に組みます。
 func loadGoProgram(dir string, tools []string) (*goProgram, error) {
 	cfg := &packages.Config{
@@ -167,13 +180,9 @@ func loadGoProgram(dir string, tools []string) (*goProgram, error) {
 		Dir: dir,
 		Env: append(os.Environ(), "GOWORK=off"), // 同じ名前は後の値が勝つ
 	}
-	patterns := make([]string, 0, len(tools))
-	for _, t := range tools {
-		rel, err := toolPackage(dir, t)
-		if err != nil {
-			return nil, err
-		}
-		patterns = append(patterns, "./"+rel)
+	patterns, err := toolPatterns(dir, tools)
+	if err != nil {
+		return nil, err
 	}
 	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {

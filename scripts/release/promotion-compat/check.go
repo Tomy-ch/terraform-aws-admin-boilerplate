@@ -39,15 +39,23 @@ func lacksEntry(out string) bool {
 
 // tools は、先頭の scripts から build する受付の道具の名前。repo-settings は、出所の検査（ADR-0603 決定31）が探す線の
 // 検証の形を contract で出す。
-var tools = []string{"promotion-egress", "promotion-order", "promotion-lock", "repo-settings"}
+var tools = []string{toolEgress, toolOrder, toolLock, toolSettings}
+
+// 受付の道具の名前。
+const (
+	toolEgress   = "promotion-egress"
+	toolOrder    = "promotion-order"
+	toolLock     = "promotion-lock"
+	toolSettings = "repo-settings"
+)
 
 // toolDirs は、道具ごとの package の置き場の候補（scripts からの相対）。デプロイブランチの先頭は、区分へ分ける前の scripts を
 // 持ちうる。
 var toolDirs = map[string][]string{
-	"promotion-egress": {"release/promotion-egress", "promotion-egress"},
-	"promotion-order":  {"release/promotion-order", "promotion-order"},
-	"promotion-lock":   {"release/promotion-lock", "promotion-lock"},
-	"repo-settings":    {"repo/repo-settings", "repo-settings"},
+	toolEgress:   {"release/" + toolEgress, toolEgress},
+	toolOrder:    {"release/" + toolOrder, toolOrder},
+	toolLock:     {"release/" + toolLock, toolLock},
+	toolSettings: {"repo/" + toolSettings, toolSettings},
 }
 
 var errNoToolDir = xerrors.New("道具の package が scripts の木にありません")
@@ -366,7 +374,7 @@ func judge(d deps, dir, work, merge string, t target, bt builtTools) verdict {
 		v.reasons = append(v.reasons, bt.err.Error())
 		return v
 	}
-	v.reasons = append(v.reasons, readReasons(d, dir, work, merge, t, bt.bins["promotion-egress"])...)
+	v.reasons = append(v.reasons, readReasons(d, dir, work, merge, t, bt.bins[toolEgress])...)
 	tipDir := filepath.Join(work, "tip-"+t.tip)
 	if _, err := os.Stat(tipDir); err != nil {
 		if err := extract(d, dir, t.tip, tipDir, branchdecl.File, "Makefile", ".makefiles"); err != nil {

@@ -191,9 +191,9 @@ var contractTools = []struct {
 	name  string
 	check func(lines []string, wf *workflows) []string
 }{
-	{"promotion-order", orderReasons},
-	{"promotion-lock", lockReasons},
-	{"repo-settings", sourceReasons},
+	{toolOrder, orderReasons},
+	{toolLock, lockReasons},
+	{toolSettings, sourceReasons},
 }
 
 // contractReasons は、先頭の受付の道具（[contractTools]）の contract を tipDir（先頭の宣言を置いた木）で起動し、

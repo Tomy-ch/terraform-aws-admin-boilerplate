@@ -676,3 +676,24 @@ func Test_toolPackage(t *testing.T) {
 		require.ErrorIs(t, err, errGoExec)
 	})
 }
+
+func Test_toolPatterns(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, d := range []string{"g/a", "h/b"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(d)), 0o750))
+	}
+
+	t.Run("名前ごとに置き場の pattern を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := toolPatterns(root, []string{"a", "b"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"./g/a", "./h/b"}, got)
+	})
+
+	t.Run("引けない名前が1つでもあれば誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := toolPatterns(root, []string{"a", "missing"})
+		require.ErrorIs(t, err, errGoExec)
+	})
+}
