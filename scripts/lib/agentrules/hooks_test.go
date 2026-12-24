@@ -80,7 +80,7 @@ func Test_HookTable(t *testing.T) {
 		t.Run("本番の表は、宣言した hook の行をちょうど持つ", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []HookRow{
-				{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
+				{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10, OnFailure: "block"},
 				{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Edit|Write", Sub: "doc-router", Timeout: 10},
 				{Agent: AgentClaude, Event: "SessionStart", Sub: "session-start", Timeout: 10},
 				{Agent: AgentClaude, Event: "SessionStart", Sub: "closed-loop", Timeout: 10},
@@ -212,6 +212,12 @@ func Test_validateHooks(t *testing.T) {
 			require.NoError(t, validateHooks([]HookRow{ok, other}))
 		})
 
+		t.Run("Claude の command-guard の行の onFailure の block を受ける", func(t *testing.T) {
+			t.Parallel()
+			row := HookRow{Agent: AgentClaude, Event: EventPreToolUse, Matcher: "Bash", Sub: subCommandGuard, Timeout: 1, OnFailure: OnFailureBlock}
+			require.NoError(t, validateHooks([]HookRow{row}))
+		})
+
 		t.Run("行が無くても受ける", func(t *testing.T) {
 			t.Parallel()
 			require.NoError(t, validateHooks(nil))
@@ -222,12 +228,15 @@ func Test_validateHooks(t *testing.T) {
 		t.Parallel()
 
 		for name, row := range map[string]HookRow{
-			"知らないエージェント":                   {Agent: "x", Event: EventSessionStart, Sub: "x", Timeout: 1},
-			"event が無い":                    {Agent: AgentClaude, Sub: "x", Timeout: 1},
-			"知らない event":                   {Agent: AgentClaude, Event: "Stop", Sub: "x", Timeout: 1},
-			"下位コマンドが無い":                    {Agent: AgentClaude, Event: EventSessionStart, Timeout: 1},
-			"timeout が無い":                  {Agent: AgentClaude, Event: EventSessionStart, Sub: "x"},
-			"SessionEnd の timeout が上限を超える": {Agent: AgentCodex, Event: EventSessionEnd, Sub: "x", Timeout: sessionEndTimeout + 1},
+			"知らないエージェント":                    {Agent: "x", Event: EventSessionStart, Sub: "x", Timeout: 1},
+			"event が無い":                     {Agent: AgentClaude, Sub: "x", Timeout: 1},
+			"知らない event":                    {Agent: AgentClaude, Event: "Stop", Sub: "x", Timeout: 1},
+			"下位コマンドが無い":                     {Agent: AgentClaude, Event: EventSessionStart, Timeout: 1},
+			"timeout が無い":                   {Agent: AgentClaude, Event: EventSessionStart, Sub: "x"},
+			"SessionEnd の timeout が上限を超える":  {Agent: AgentCodex, Event: EventSessionEnd, Sub: "x", Timeout: sessionEndTimeout + 1},
+			"onFailure が block でない":         {Agent: AgentClaude, Event: EventPreToolUse, Sub: subCommandGuard, Timeout: 1, OnFailure: "continue"},
+			"Codex の行に onFailure":           {Agent: AgentCodex, Event: EventPreToolUse, Sub: subCommandGuard, Timeout: 1, OnFailure: OnFailureBlock},
+			"command-guard でない行に onFailure": {Agent: AgentClaude, Event: EventPreToolUse, Sub: subDocRouter, Timeout: 1, OnFailure: OnFailureBlock},
 		} {
 			t.Run(name+"なら ErrTable", func(t *testing.T) {
 				t.Parallel()
@@ -281,5 +290,42 @@ func Test_hookGroups(t *testing.T) {
 			_, err := hookGroups([]HookRow{{Agent: AgentClaude, Event: EventSessionStart, Timeout: 1}}, AgentCodex, "v")
 			require.ErrorIs(t, err, ErrTable)
 		})
+	})
+}
+
+func Test_checkRecovery(t *testing.T) {
+	t.Parallel()
+
+	read := func(t *testing.T, decl string) MakeInfo {
+		t.Helper()
+		info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + decl}}))
+		require.NoError(t, err)
+
+		return info
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("build の入口の target がすべて宣言に在れば受ける", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, checkRecovery(read(t, ".PHONY: agent-hook-build ## b\n.PHONY: agent-rules-apply ## a\n")))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, decl := range map[string]string{
+			"agent-hook-build が無い":  ".PHONY: agent-rules-apply ## a\n.PHONY: lint ## l\n",
+			"agent-rules-apply が無い": ".PHONY: agent-hook-build ## b\n",
+			"宣言の無い規則だけ在る":           ".PHONY: lint ## l\nagent-hook-build:\nagent-rules-apply:\n",
+			"改名した target だけ在る":      ".PHONY: agent-hook-rebuild ## b\n.PHONY: agent-rules-apply ## a\n",
+		} {
+			t.Run(name+"なら ErrRecovery", func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, checkRecovery(read(t, decl)), ErrRecovery)
+			})
+		}
 	})
 }

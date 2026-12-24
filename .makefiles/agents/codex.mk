@@ -15,7 +15,7 @@ agent-rules-check:
 	@$(call RUN_SCRIPT,agent-rules,check)
 
 # 1回目の build に binary の入力の hash を計算させ、その値を埋め込んで build し直す（agent-hook は起動のたびに今の source
-# と照らす）。1回目と2回目の間は tmp/bin/agent-hook が hash を持たず、hook は判定せずに知らせる（.claude/README.md）。
+# と照らす）。1回目と2回目の間は tmp/bin/agent-hook が hash を持たず、command-guard は古い binary として判定して知らせ、ほかの hook は判定せずに知らせる（.claude/README.md）。
 # どこかで落ちたら、build の前の binary に戻し、前の binary が無ければ途中の binary を取り除く（hash を持たない binary を残さない）。
 .PHONY: agent-hook-build ## Claude Code と Codex の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build
 # host(agent-hook): agent-hook,make,host-state — Claude Code と Codex の hook（.claude/settings.json と .codex/hooks.json から scripts/agent-hook/launch.sh）がホストで起動し、作業の窓の置き場を読み書きし、送出の make を起動する
