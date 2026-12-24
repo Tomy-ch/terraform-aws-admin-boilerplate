@@ -100,7 +100,7 @@ func collectAgents(root, dir, ext string) (map[string]bool, error) {
 		return agents, nil
 	}
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", dir)
+		return nil, xerrors.Wrapf(err, readFailed, dir)
 	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ext) {
@@ -211,7 +211,7 @@ func checkAgentFiles(root string, agents map[string]bool) ([]lintreport.Finding,
 		file := codexAgentsDir + "/" + name + codexAgentExt
 		content, err := os.ReadFile(filepath.Clean(filepath.Join(root, filepath.FromSlash(file))))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", file)
+			return nil, xerrors.Wrapf(err, readFailed, file)
 		}
 		values, err := parseTOML(content)
 		if err != nil {

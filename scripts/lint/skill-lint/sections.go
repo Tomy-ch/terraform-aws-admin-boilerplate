@@ -126,7 +126,7 @@ func collectSections(root, dir string, skills map[string]bool) (map[string]map[i
 			continue
 		}
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", file)
+			return nil, xerrors.Wrapf(err, readFailed, file)
 		}
 		nums := map[int]bool{}
 		for _, line := range mdscan.Lines(content) {
