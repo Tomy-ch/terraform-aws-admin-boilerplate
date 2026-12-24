@@ -131,6 +131,7 @@ func Test_makeDefs_toolsFrom(t *testing.T) {
 		// どの例も、ほかの点では道具を1つ起動する（道具が0件の誤りと見分ける）。
 		"入口の target が無い":       "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n",
 		"道具の名前が変数":             "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t@$(call RUN_SCRIPT,$(T),)\n",
+		"区分の無い道具の名前":           "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t@$(call RUN_SCRIPT,t,)\n",
 		"定義の無い call":           "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t@$(call UNKNOWN,t)\n",
 		"$(MAKE) の target が変数": "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t$(MAKE) $(T)\n",
 		"道具が1つも無い":             "entry:\n\techo ok\n",

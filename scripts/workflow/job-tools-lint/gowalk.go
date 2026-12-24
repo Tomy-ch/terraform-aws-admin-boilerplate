@@ -276,14 +276,22 @@ func shortFn(fn *ssa.Function) string {
 	if fn == nil {
 		return ""
 	}
-	return toolGroup.ReplaceAllStringFunc(strings.ReplaceAll(fn.String(), modulePath+"/", ""), func(m string) string {
-		group, rest, _ := strings.Cut(m, "/")
-		if group == "lib" {
-			return m
-		}
-		return rest
-	})
+	return trimGroup(fn.String())
 }
 
-// toolGroup は、module の path を外した関数の名前の中の、<区分>/<道具>. の形です。
-var toolGroup = regexp.MustCompile(`[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*\.`)
+// trimGroup は、関数の名前 name の、module の path を接頭辞に持つ package の path から module の path を外し、道具の
+// package なら区分も外します。module の外の package（os/exec）には触れない。
+func trimGroup(name string) string {
+	name = toolGroup.ReplaceAllStringFunc(name, func(m string) string {
+		sub := toolGroup.FindStringSubmatch(m)
+		if sub[2] == "lib" {
+			return m
+		}
+		return sub[1] + sub[3]
+	})
+	return strings.ReplaceAll(name, modulePath+"/", "")
+}
+
+// toolGroup は、関数の名前の中の、package の path の頭（名前の先頭か、受け手の型の ( や * の後）にある
+// scripts/<区分>/<道具>. の形です。区分が lib なら道具の package ではないので、trimGroup が外さない。
+var toolGroup = regexp.MustCompile(`(^|[(*])` + modulePath + `/([a-z0-9][a-z0-9-]*)/([a-z0-9][a-z0-9-]*\.)`)

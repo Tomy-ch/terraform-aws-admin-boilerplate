@@ -285,6 +285,7 @@ const (
 	treePre
 	treeBroken
 	treePostFlat
+	treeNoChecker
 )
 
 func treeKnobs(t *testing.T, kind int) map[string]string {
@@ -300,6 +301,8 @@ func treeKnobs(t *testing.T, kind int) map[string]string {
 		entries = append(entries, [2]string{"conftest/plan/decl.json", `{"policy_plan":{"deployment_identity":{}}}`})
 	case treeBroken:
 		entries = append(entries, [2]string{"conftest/plan/decl.json", declared})
+	case treeNoChecker:
+		entries = [][2]string{{"env/admin/identity/main.tf", "x"}, {"conftest/plan/decl.json", declared}}
 	case treePostFlat:
 		entries = [][2]string{{"env/admin/identity/main.tf", "x"}, {"scripts/bootstrap-check/main.go", "package main"},
 			{"scripts/bootstrap-check/live.go", "package main"}, {"conftest/plan/decl.json", declared}}
@@ -571,6 +574,19 @@ func Test_ciRunLive(t *testing.T) {
 		require.ErrorIs(t, ciRunLive(liveState(dir), d, io.Discard, "tmp/ci-live"), errCILiveRun)
 		assert.Empty(t, readKnob(t, k, stepCILiveDrift+".n"))
 		assert.Empty(t, readKnob(t, k, stepCILiveLegacy+".n"))
+	})
+
+	t.Run("版の木に評価器の置き場が無ければ、build も評価もせずに昇格を拒む", func(t *testing.T) {
+		t.Parallel()
+
+		d, dir, k := liveDeps(t, treeKnobs(t, treeNoChecker))
+
+		err := ciRunLive(liveState(dir), d, io.Discard, "tmp/ci-live")
+		require.ErrorIs(t, err, errCILiveRun)
+		steps := stepsOf(t, k)
+		assert.NotContains(t, steps, stepLiveGoBuild)
+		assert.NotContains(t, steps, stepCILivePermissions)
+		assert.NotContains(t, steps, stepCILiveLegacy)
 	})
 
 	t.Run("回復の昇格は、promotion-lock を確かめて報告し、版の木を取り出さない", func(t *testing.T) {

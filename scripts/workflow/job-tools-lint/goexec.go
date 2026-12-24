@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/constant"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -139,7 +141,12 @@ func toolPackage(dir, tool string) (string, error) {
 		if !g.IsDir() || g.Name() == "lib" || !tooldir.Valid(rel) {
 			continue
 		}
-		if fi, err := os.Stat(filepath.Join(dir, g.Name(), tool)); err == nil && fi.IsDir() {
+		fi, err := os.Stat(filepath.Join(dir, g.Name(), tool))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return "", xerrors.Wrapf(errGoExec, "道具 %s の候補 %s を確かめられない: %v", tool, rel, err)
+		case fi.IsDir():
 			found = append(found, rel)
 		}
 	}

@@ -184,3 +184,22 @@ func Test_shortFn(t *testing.T) {
 	require.NotNil(t, hook)
 	assert.Equal(t, "lib/hook.Register", shortFn(hook.Func("Register")), "lib は区分でないので lib/ を残す")
 }
+
+func Test_trimGroup(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ in, want string }{
+		"道具の関数は区分を外す":                 {"scripts/aws/tf-local.appliedCommand", "tf-local.appliedCommand"},
+		"無名関数も同じ":                     {"scripts/aws/tf-local.run$1", "tf-local.run$1"},
+		"値の受け手":                       {"(scripts/aws/tf-local.step).run", "(tf-local.step).run"},
+		"ポインタの受け手":                    {"(*scripts/aws/tf-local.step).run", "(*tf-local.step).run"},
+		"lib の package は残す":           {"scripts/lib/hook.Register", "lib/hook.Register"},
+		"lib の下の2段の package の途中を削らない": {"scripts/lib/toolrun/tooltest.F", "lib/toolrun/tooltest.F"},
+		"lib の下の2段の受け手も削らない":          {"(*scripts/lib/toolrun/tooltest.T).M", "(*lib/toolrun/tooltest.T).M"},
+		"module の外の関数はそのまま":           {"os/exec.Command", "os/exec.Command"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, trimGroup(tc.in))
+		})
+	}
+}

@@ -47,6 +47,25 @@ func Test_realBuild(t *testing.T) {
 	assert.Contains(t, err.Error(), "go build promotion-egress")
 }
 
+func Test_realBuild_layouts(t *testing.T) {
+	t.Parallel()
+	for name, dir := range map[string]string{"区分の下の木": "release/promotion-egress", "区分へ分ける前の木": "promotion-egress"} {
+		t.Run(name+"では、その置き場の package を build する", func(t *testing.T) {
+			t.Parallel()
+			src := t.TempDir()
+			pkg := filepath.Join(src, "scripts", filepath.FromSlash(dir))
+			require.NoError(t, os.MkdirAll(pkg, 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(src, "scripts", "go.mod"), []byte("module x\n\ngo 1.21\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(pkg, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o600))
+			out := filepath.Join(t.TempDir(), "bin")
+			require.NoError(t, realBuild(src, "promotion-egress", out))
+			fi, err := os.Stat(out)
+			require.NoError(t, err)
+			assert.True(t, fi.Mode().IsRegular())
+		})
+	}
+}
+
 func Test_toolDir(t *testing.T) {
 	t.Parallel()
 	mk := func(t *testing.T, dirs ...string) string {

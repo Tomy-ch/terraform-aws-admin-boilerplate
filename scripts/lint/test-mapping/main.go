@@ -51,6 +51,9 @@ var coveringTest = regexp.MustCompile(`Test[A-Z_]`)
 // 番兵（ADR-0702 決定13）。検査対象0件を成功として終えない。
 var errNoSubject = xerrors.New("検査対象の関数・メソッドが1件も見つかりません")
 
+// errLayout は、道具の置き場の形の崩れ（-layout）を含む不整合です。
+var errLayout = xerrors.New("道具の置き場の形が崩れています")
+
 func main() {
 	log.SetFlags(0)
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -102,6 +105,9 @@ func run(args []string, out io.Writer) error {
 		lintreport.Sort(findings)
 		fmt.Fprintf(out, "❌ %s: %d 件の不整合\n\n", toolName, len(findings))
 		fmt.Fprintln(out, lintreport.Format(findings))
+		if len(layoutFindings) > 0 {
+			return xerrors.Wrapf(errLayout, "%d 件の不整合", len(findings))
+		}
 		return xerrors.Newf("%d 件の不整合", len(findings))
 	}
 

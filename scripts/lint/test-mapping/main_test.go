@@ -102,7 +102,7 @@ func Test_run(t *testing.T) {
 			"h/a/b.go":      "package a\n",
 		})
 		var out bytes.Buffer
-		require.Error(t, run([]string{"-root", root, "-layout"}, &out))
+		require.ErrorIs(t, run([]string{"-root", root, "-layout"}, &out), errLayout)
 		assert.Contains(t, out.String(), "h/a: binary の名前が g/a と重なる")
 	})
 
@@ -121,7 +121,9 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			root := writeGo(t, map[string]string{"a/a.go": "package a\n\nfunc Foo() {}\n"})
 			var out bytes.Buffer
-			require.Error(t, run([]string{"-root", root}, &out))
+			err := run([]string{"-root", root}, &out)
+			require.Error(t, err)
+			require.NotErrorIs(t, err, errLayout, "-layout を渡さなければ置き場の崩れとして返さない")
 			assert.Contains(t, out.String(), "TestXxx がありません")
 		})
 

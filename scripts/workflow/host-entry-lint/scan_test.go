@@ -113,6 +113,14 @@ func Test_scanFile(t *testing.T) {
 		require.ErrorIs(t, err, errShape)
 		_, err = scan(t, "# host(g/a): network — r\nx:\n")
 		require.ErrorIs(t, err, errVocab)
+		_, err = scan(t, "# host(a): docker — r\nx:\n")
+		require.ErrorIs(t, err, errShape, "区分の無い印")
+	})
+
+	t.Run("区分の無い道具の呼び出しは、正しい呼び出しに混じっていても errShape", func(t *testing.T) {
+		t.Parallel()
+		_, err := scan(t, "# host(g/a): docker — r\nx:\n\t@$(call RUN_SCRIPT_HOST,g/a,run)\n\t@$(call RUN_SCRIPT_HOST,a,run)\n")
+		require.ErrorIs(t, err, errShape)
 	})
 }
 

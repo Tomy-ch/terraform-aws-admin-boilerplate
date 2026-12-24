@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"scripts/lib/tooldir"
 	"sort"
 	"testing"
 
@@ -208,4 +209,18 @@ func Test_paramFields(t *testing.T) {
 	}
 	sort.Strings(names)
 	assert.Equal(t, []string{"x", "z"}, names, "名前付きの戻り値と構造体の欄は含めない")
+}
+
+func Test_noEvidence(t *testing.T) {
+	t.Parallel()
+	require.NotEmpty(t, noEvidence)
+	for key, ex := range noEvidence {
+		t.Run(key[0]+" "+key[1], func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, tooldir.Valid(key[0]), "道具は <区分>/<道具> の置き場で名指す（呼び出しの引数と同じ形）")
+			assert.NotEmpty(t, key[1])
+			assert.NotEmpty(t, ex.Categories)
+			assert.NotEmpty(t, ex.Reason)
+		})
+	}
 }

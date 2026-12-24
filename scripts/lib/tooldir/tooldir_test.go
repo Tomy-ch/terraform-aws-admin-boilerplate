@@ -18,7 +18,10 @@ func TestValid(t *testing.T) {
 		"数字を含む":      "lint2/a1",
 		"同じ名前の区分と道具": "release/release",
 	} {
-		assert.True(t, Valid(s), name)
+		t.Run("受ける: "+name, func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, Valid(s))
+		})
 	}
 	for name, s := range map[string]string{
 		"区分が無い":    "required-check-lint",
@@ -32,14 +35,24 @@ func TestValid(t *testing.T) {
 		"下線":       "a/b_c",
 		"空白":       "a/b c",
 	} {
-		assert.False(t, Valid(s), name)
+		t.Run("拒む: "+name, func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, Valid(s))
+		})
 	}
 }
 
 func TestName(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "required-check-lint", Name("workflow/required-check-lint"))
-	assert.Equal(t, "release", Name("release/release"))
+	for in, want := range map[string]string{
+		"workflow/required-check-lint": "required-check-lint",
+		"release/release":              "release",
+	} {
+		t.Run(in, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, Name(in))
+		})
+	}
 }
 
 func TestExpr(t *testing.T) {
@@ -108,6 +121,19 @@ func TestScan(t *testing.T) {
 		require.ErrorIs(t, err, ErrNoTool)
 	})
 
+	t.Run("正しい区分があっても、読めない区分があれば誤り", func(t *testing.T) {
+		t.Parallel()
+		if os.Geteuid() == 0 {
+			t.Skip("root は権限を落としたディレクトリも読めるので、読めない区分を作れない")
+		}
+		dir := mk(t, "a/x/main.go", "b/y/main.go")
+		require.NoError(t, os.Chmod(filepath.Join(dir, "b"), 0o000))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "b"), 0o750) })
+		_, _, err := Scan(dir)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, ErrNoTool)
+	})
+
 	t.Run("木を読めなければ誤り", func(t *testing.T) {
 		t.Parallel()
 		_, _, err := Scan(filepath.Join(t.TempDir(), "missing"))
@@ -118,12 +144,33 @@ func TestScan(t *testing.T) {
 
 func Test_hasGo(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	assert.False(t, hasGo(dir), "空")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), nil, 0o600))
-	require.NoError(t, os.Mkdir(filepath.Join(dir, "x.go"), 0o750))
-	assert.False(t, hasGo(dir), "Go でないファイルと、.go の名前のディレクトリだけ")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), nil, 0o600))
-	assert.True(t, hasGo(dir))
-	assert.False(t, hasGo(filepath.Join(dir, "missing")), "読めなければ無い")
+	mk := func(t *testing.T, files map[string]bool) string {
+		t.Helper()
+		dir := t.TempDir()
+		for name, isDir := range files {
+			if isDir {
+				require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0o750))
+				continue
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+		}
+		return dir
+	}
+
+	t.Run("空なら無い", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, hasGo(mk(t, nil)))
+	})
+	t.Run("Go でないファイルと、.go の名前のディレクトリだけなら無い", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, hasGo(mk(t, map[string]bool{"README.md": false, "x.go": true})))
+	})
+	t.Run(".go のファイルがあれば在る", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, hasGo(mk(t, map[string]bool{"main.go": false})))
+	})
+	t.Run("読めなければ無い", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, hasGo(filepath.Join(t.TempDir(), "missing")))
+	})
 }

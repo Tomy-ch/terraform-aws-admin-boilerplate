@@ -475,12 +475,12 @@ func checkAgentToolsProductionRuleJudgments(t *testing.T) {
 	}
 	prod := ruleScope{dirs: agentRuleDirs}
 	_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, prod, walkIndex, agentTree(t, with(map[string]string{
-		"scripts/agent/agent-hook/a.go": "package hook\n\n// rtk\n",
-		"scripts/lib/agentrules/b.go":   "package agentrules\n\nvar x = \"rtk\"\n",
-		"scripts/agent-hookx/c.txt":     "rtk\n",
+		"scripts/agent/agent-hook/a.go":   "package hook\n\n// rtk\n",
+		"scripts/lib/agentrules/b.go":     "package agentrules\n\nvar x = \"rtk\"\n",
+		"scripts/agent/agent-hookx/c.txt": "rtk\n",
 	})))
 	require.ErrorIs(t, err, errAgentToolUsed)
-	assert.Contains(t, err.Error(), "scripts/agent-hookx/c.txt:1")
+	assert.Contains(t, err.Error(), "scripts/agent/agent-hookx/c.txt:1", "同じ区分の隣のディレクトリは除外しない")
 	assert.NotContains(t, err.Error(), "scripts/agent/agent-hook/a.go")
 	assert.NotContains(t, err.Error(), "scripts/lib/agentrules/b.go")
 

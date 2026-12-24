@@ -297,17 +297,23 @@ func Test_loadGoProgram(t *testing.T) {
 
 	t.Run("main でない package は落ちる", func(t *testing.T) {
 		_ = g
-		_, err := loadGoProgram(fixtureDir, []string{"lib/hook"})
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+modulePath+"\n\ngo 1.22\n"), 0o600))
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "g", "notmain"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "g", "notmain", "p.go"), []byte("package notmain\n"), 0o600))
+		_, err := loadGoProgram(dir, []string{"notmain"})
 		require.ErrorIs(t, err, errGoExec)
+		assert.Contains(t, err.Error(), "main package ではありません", "置き場は引けて、main でないことで落ちる")
 	})
 
 	t.Run("読めない package は落ちる", func(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+modulePath+"\n\ngo 1.22\n"), 0o600))
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, "bad"), 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "bad", "main.go"), []byte("package main\nfunc main() { undefined() }\n"), 0o600))
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "g", "bad"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "g", "bad", "main.go"), []byte("package main\nfunc main() { undefined() }\n"), 0o600))
 		_, err := loadGoProgram(dir, []string{"bad"})
 		require.ErrorIs(t, err, errGoExec)
+		assert.Contains(t, err.Error(), "undefined", "置き場は引けて、読み込みの誤りで落ちる")
 	})
 }
 
@@ -638,6 +644,19 @@ func Test_toolPackage(t *testing.T) {
 			require.ErrorIs(t, err, errGoExec)
 		})
 	}
+
+	t.Run("誤り: 別の区分の候補を確かめられなければ一意と判定しない", func(t *testing.T) {
+		t.Parallel()
+		if os.Geteuid() == 0 {
+			t.Skip("root は権限を落としたディレクトリも読めるので、確かめられない候補を作れない")
+		}
+		root := mk(t, "g/tool", "h")
+		require.NoError(t, os.Chmod(filepath.Join(root, "h"), 0o000))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "h"), 0o750) })
+		_, err := toolPackage(root, "tool")
+		require.ErrorIs(t, err, errGoExec)
+		assert.Contains(t, err.Error(), "確かめられない")
+	})
 
 	t.Run("誤り: ディレクトリでないものは置き場と数えない", func(t *testing.T) {
 		t.Parallel()
