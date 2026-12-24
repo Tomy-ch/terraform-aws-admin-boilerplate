@@ -280,6 +280,18 @@ func Test_checkSchedule(t *testing.T) {
 		})
 	}
 
+	t.Run("検査の名前のある通知が if: で見ない needs の job の status は、名前の無い通知が見てよい", func(t *testing.T) {
+		t.Parallel()
+		files := maps.Clone(shapes)
+		files["a.yaml"] = callee("a-license-status")
+		files["b.yaml"] = callee("b-license-status")
+		files[newScheduleFile] = "jobs:\n  a:\n    uses: ./.github/workflows/a.yaml\n  b:\n    uses: ./.github/workflows/b.yaml\n" +
+			strings.Replace(notifyJob("notify-failure-license", "a", failureIf("a", "a-license-status")), "needs: a", "needs: [a, b]", 1) +
+			notifyJob(failureJob, "b", failureIf("b", "b-license-status"))
+		res := checkAll(t, writeTree(t, files))
+		assert.Empty(t, res.findings, messages(res.findings))
+	})
+
 	t.Run("同じ status を見る失敗の通知が2つあれば落ちる", func(t *testing.T) {
 		t.Parallel()
 		files := maps.Clone(shapes)
@@ -363,12 +375,20 @@ func Test_checkSchedule(t *testing.T) {
 	})
 }
 
-// lintShapes は、shapes を files で上書きした workflow の組と、宣言 decl で run を走らせます。
+// lintShapes は、shapes を files で上書きした workflow の組と、宣言 decl で run を走らせます。shapesDecl のうち、
+// 上書きで消えた job の行は外し、呼び出しの無い宣言の違反が件数に混ざらないようにします。
 func lintShapes(t *testing.T, decl string, files map[string]string) (string, error) {
 	t.Helper()
 	all := maps.Clone(shapes)
 	maps.Copy(all, files)
-	return lint(t, channels+shapesDecl+decl, all)
+	var kept strings.Builder
+	for line := range strings.Lines(shapesDecl) {
+		file, job, _ := strings.Cut(strings.TrimPrefix(strings.SplitN(line, `"`, 3)[1], "job:"), ":")
+		if strings.Contains(all[file], "\n  "+job+":\n") {
+			kept.WriteString(line)
+		}
+	}
+	return lint(t, channels+kept.String()+decl, all)
 }
 
 func Test_run_schedule(t *testing.T) {
@@ -408,7 +428,7 @@ func Test_run_schedule(t *testing.T) {
 			[]string{": 2 件の違反", "job alert は notify.yaml を呼びますが", "scan の失敗を見る failure の通知がありません"}},
 		{"通知をすべて消した週次の走査は、ほかの週次の走査が正しくてもゲートを落とす", "",
 			map[string]string{secretSchedule: "jobs:\n  scan:\n    uses: ./.github/workflows/secret-scan.yaml\n"},
-			[]string{"scan が出す secret-scan-status を見る failure の通知がありません", "scan が出す trufflehog-status を見る failure の通知がありません"}},
+			[]string{": 2 件の違反", "scan が出す secret-scan-status を見る failure の通知がありません", "scan が出す trufflehog-status を見る failure の通知がありません"}},
 		{"2つ目の job だけが通知に見られていなければゲートを落とす", "",
 			map[string]string{"zizmor-schedule.yaml": shapes["zizmor-schedule.yaml"] + "  extra:\n    runs-on: y\n"},
 			[]string{": 1 件の違反", "extra の失敗を見る failure の通知がありません"}},
@@ -673,6 +693,21 @@ func Test_workflowCallOutputs(t *testing.T) {
 		assert.Equal(t, []string{aStatus, "count"}, got)
 	})
 
+	t.Run("on: の外にある workflow_call の字面は読まない", func(t *testing.T) {
+		t.Parallel()
+		src := "env:\n  NOTE: |\n    'workflow_call':\n      outputs:\n        x: y\n" + callWithOutputs
+		got, err := workflowCallOutputs(src)
+		require.NoError(t, err)
+		assert.Equal(t, []string{aStatus, "count"}, got)
+	})
+
+	t.Run("on: の直下より深い workflow_call は読まない", func(t *testing.T) {
+		t.Parallel()
+		got, err := workflowCallOutputs("on:\n  push:\n    workflow_call:\n      outputs:\n        a-status: x\n")
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
 	t.Run("workflow_call が無ければ空", func(t *testing.T) {
 		t.Parallel()
 		got, err := workflowCallOutputs("on:\n  push:\njobs:\n  j:\n    outputs:\n      x-status: y\n")
@@ -885,7 +920,7 @@ func Test_classifyJobs(t *testing.T) {
 		sj, findings := classifyJobs("p", t.TempDir(), split.Jobs)
 		assert.Empty(t, findings)
 		require.Len(t, sj.notify, 2)
-		assert.Equal(t, map[string][]string{"scan": {"x"}}, sj.checksOf, "検査の名前は、通知が needs で待つ job ごとに集める")
+		assert.Empty(t, sj.checksOf, "検査の名前は、if: が当たったときに checkSchedule が集める")
 		assert.Equal(t, map[string][]string{"scan": nil}, sj.statusesOf)
 	})
 
@@ -1040,6 +1075,27 @@ func Test_sortedJobKeys(t *testing.T) {
 	t.Run("鍵を昇順で返す", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{"a", "b"}, sortedJobKeys(map[string][]string{"b": nil, "a": nil}))
+	})
+}
+
+func Test_checkOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("notify-failure-<検査> の検査の名前を返し、ほかは空", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "license", checkOf("notify-failure-license"))
+		assert.Empty(t, checkOf(failureJob))
+		assert.Empty(t, checkOf("alert"))
+	})
+}
+
+func Test_boolOrder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("true を後ろに並べる順を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 1, boolOrder(true))
+		assert.Zero(t, boolOrder(false))
 	})
 }
 

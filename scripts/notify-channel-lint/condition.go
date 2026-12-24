@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -46,6 +47,7 @@ var (
 	needsLine      = regexp.MustCompile(`^ {4}needs:[ \t]*(.*?)[ \t]*(?:#.*)?$`)
 	jobUsesLine    = regexp.MustCompile(`^ {4}uses:\s*['"]?([^'"\s#]+)['"]?\s*(?:#.*)?$`)
 	identifier     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	onKey          = regexp.MustCompile(`^(?:on|'on'|"on")[ \t]*:[ \t]*(?:#.*)?$`)
 	callKey        = regexp.MustCompile(`^(\s*)(?:workflow_call|'workflow_call'|"workflow_call")[ \t]*:[ \t]*(.*?)[ \t]*$`)
 	mappingKey     = regexp.MustCompile(`^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))[ \t]*:(?:[ \t]+(.*?))?[ \t]*$`)
 	blankOrComment = regexp.MustCompile(`^\s*(?:#.*)?$`)
@@ -190,19 +192,31 @@ func jobNeeds(job workflow.Job) ([]string, error) {
 	return nil, nil
 }
 
-// workflowCallOutputs は、workflow の本文から `on.workflow_call.outputs` の鍵を返します。workflow_call が無いか、
+// workflowCallOutputs は、workflow の本文から、トップレベルの `on:` の直下の `workflow_call.outputs` の鍵を返します。workflow_call が無いか、
 // outputs を持たなければ空です。読めない形は errUnreadableOutput を返します。
 func workflowCallOutputs(source string) ([]string, error) {
 	lines := strings.Split(source, "\n")
-	for i, ln := range lines {
+	start := slices.IndexFunc(lines, onKey.MatchString)
+	if start < 0 {
+		return nil, nil
+	}
+	block := childBlock(lines[start+1:], 0)
+	childIndent := -1
+	for i, ln := range block {
+		if blankOrComment.MatchString(ln) {
+			continue
+		}
+		if childIndent < 0 {
+			childIndent = indentOf(ln)
+		}
 		m := callKey.FindStringSubmatch(ln)
-		if m == nil {
+		if m == nil || len(m[1]) != childIndent {
 			continue
 		}
 		if m[2] != "" && !strings.HasPrefix(m[2], "#") {
 			return nil, errUnreadableOutput
 		}
-		return outputsUnder(lines[i+1:], len(m[1]))
+		return outputsUnder(block[i+1:], childIndent)
 	}
 	return nil, nil
 }
@@ -403,7 +417,7 @@ type scheduleCheck struct {
 type scheduleJobs struct {
 	notify     []workflow.Job
 	statusesOf map[string][]string // 通知でない job → 呼んだ workflow の status（無ければ空）
-	checksOf   map[string][]string // 通知でない job → それを needs で待つ `notify-failure-<検査>` の検査の名前
+	checksOf   map[string][]string // 通知でない job → その status に if: が当たった `notify-failure-<検査>` の検査の名前
 }
 
 // checkSchedule は、週次の走査の workflow 1本の通知の job の名前と `if:` を照らし、通知でない job ごとに、
@@ -412,15 +426,36 @@ func checkSchedule(path string, split workflow.Split) scheduleCheck {
 	sj, findings := classifyJobs(path, filepath.Dir(path), split.Jobs)
 	res := scheduleCheck{findings: findings, checked: len(sj.notify)}
 	covered := map[string][]string{} // "<job>\x00<status>" → それを見る failure の通知
-	for _, job := range sj.notify {
+	// 検査の名前のある通知を先に照らし、if: が当たった status だけを、名前の無い通知の割当から外す。
+	ordered := slices.Clone(sj.notify)
+	slices.SortStableFunc(ordered, func(a, b workflow.Job) int { return boolOrder(checkOf(a.ID) == "") - boolOrder(checkOf(b.ID) == "") })
+	for _, job := range ordered {
 		key, f := checkNotifyJob(path, job, sj)
 		res.findings = append(res.findings, f...)
-		if key != "" {
-			covered[key] = append(covered[key], job.ID)
+		if key == "" {
+			continue
+		}
+		covered[key] = append(covered[key], job.ID)
+		if check := checkOf(job.ID); check != "" {
+			j, _, _ := strings.Cut(key, "\x00")
+			sj.checksOf[j] = append(sj.checksOf[j], check)
 		}
 	}
 	res.findings = append(res.findings, coverageFindings(path, sj.statusesOf, covered)...)
 	return res
+}
+
+// checkOf は、通知の job の名前 `notify-failure-<検査>` の検査の名前を返します。無ければ空です。
+func checkOf(id string) string {
+	_, check, _ := notifyShape(id)
+	return check
+}
+
+func boolOrder(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // classifyJobs は、job を通知とそれ以外に分け、通知でない job が呼ぶ workflow の status を読みます。
@@ -430,14 +465,6 @@ func classifyJobs(path, dir string, jobs []workflow.Job) (scheduleJobs, []lintre
 	for _, job := range jobs {
 		if callsNotify(job) {
 			sj.notify = append(sj.notify, job)
-			_, check, ok := notifyShape(job.ID)
-			needs, err := jobNeeds(job)
-			if !ok || check == "" || err != nil {
-				continue
-			}
-			for _, j := range needs {
-				sj.checksOf[j] = append(sj.checksOf[j], check)
-			}
 			continue
 		}
 		statuses, err := statusOutputs(dir, job)
