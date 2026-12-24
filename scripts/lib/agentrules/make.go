@@ -1012,39 +1012,56 @@ func (m MakeInfo) declared() map[string]bool {
 func validateMakeRules(rules []MakeRule, prefixes []MakePrefix) error {
 	seen := map[string]bool{}
 	for _, r := range rules {
-		switch {
-		case r.Target == "":
-			return xerrors.Wrap(ErrTable, "target の無い make の分類")
-		case seen[r.Target]:
+		if seen[r.Target] {
 			return xerrors.Wrapf(ErrTable, "%s: make の分類の重複", r.Target)
-		case r.Claude != None && r.Claude != Ask && r.Claude != Deny:
-			return xerrors.Wrapf(ErrTable, "%s: 知らない make の分類 %q", r.Target, r.Claude)
-		case r.Claude != Ask && r.Reason == "":
-			return xerrors.Wrapf(ErrTable, "%s: 読み取りと deny の分類は根拠を持つ", r.Target)
-		case (r.Claude != None || !r.recipe()) && (r.Entry != "" || r.Program != "" || r.Pre != "" || r.Sub != "" || r.Args != ""):
-			return xerrors.Wrapf(ErrTable, "%s: 入口は読み取りと Confirm の行だけが持つ", r.Target)
-		case r.Confirm && (r.Claude != None || r.Entry == "" || r.Reason != confirmOnTerminal):
-			return xerrors.Wrapf(ErrTable, "%s: Confirm の行は規則なしで、入口を名指し、端末の確認の根拠を持つ", r.Target)
-		case r.Entry != "" && r.Program != "":
-			return xerrors.Wrapf(ErrTable, "%s: 読み取りの分類は Entry か Program の片方だけを持つ", r.Target)
-		case r.Entry != "" && (r.Pre != "" || r.Sub != ""):
-			return xerrors.Wrapf(ErrTable, "%s: Pre と Sub は Program の行だけが持つ", r.Target)
+		}
+		if err := validateMakeRule(r); err != nil {
+			return err
 		}
 		seen[r.Target] = true
 	}
-	seenPrefix := map[string]bool{}
+
+	return validateMakePrefixes(prefixes)
+}
+
+// validateMakeRule は、名指しの分類の1行の形を確かめます。誤りは ErrTable。
+func validateMakeRule(r MakeRule) error {
+	switch {
+	case r.Target == "":
+		return xerrors.Wrap(ErrTable, "target の無い make の分類")
+	case r.Claude != None && r.Claude != Ask && r.Claude != Deny:
+		return xerrors.Wrapf(ErrTable, "%s: 知らない make の分類 %q", r.Target, r.Claude)
+	case r.Claude != Ask && r.Reason == "":
+		return xerrors.Wrapf(ErrTable, "%s: 読み取りと deny の分類は根拠を持つ", r.Target)
+	case (r.Claude != None || !r.recipe()) && (r.Entry != "" || r.Program != "" || r.Pre != "" || r.Sub != "" || r.Args != ""):
+		return xerrors.Wrapf(ErrTable, "%s: 入口は読み取りと Confirm の行だけが持つ", r.Target)
+	case r.Confirm && (r.Claude != None || r.Entry == "" || r.Reason != confirmOnTerminal):
+		return xerrors.Wrapf(ErrTable, "%s: Confirm の行は規則なしで、入口を名指し、端末の確認の根拠を持つ", r.Target)
+	case r.Entry != "" && r.Program != "":
+		return xerrors.Wrapf(ErrTable, "%s: 読み取りの分類は Entry か Program の片方だけを持つ", r.Target)
+	case r.Entry != "" && (r.Pre != "" || r.Sub != ""):
+		return xerrors.Wrapf(ErrTable, "%s: Pre と Sub は Program の行だけが持つ", r.Target)
+	}
+
+	return nil
+}
+
+// validateMakePrefixes は、接頭辞の分類の形を確かめます。接頭辞が空でなく一意で、判定は Ask か Deny、理由を持つ。誤りは
+// ErrTable。
+func validateMakePrefixes(prefixes []MakePrefix) error {
+	seen := map[string]bool{}
 	for _, p := range prefixes {
 		switch {
 		case p.Prefix == "":
 			return xerrors.Wrap(ErrTable, "空の接頭辞")
-		case seenPrefix[p.Prefix]:
+		case seen[p.Prefix]:
 			return xerrors.Wrapf(ErrTable, "%s: 接頭辞の重複", p.Prefix)
 		case p.Claude != Ask && p.Claude != Deny:
 			return xerrors.Wrapf(ErrTable, "%s: 接頭辞の分類は Ask か Deny", p.Prefix)
 		case p.Reason == "":
 			return xerrors.Wrapf(ErrTable, "%s: 接頭辞の分類に理由が無い", p.Prefix)
 		}
-		seenPrefix[p.Prefix] = true
+		seen[p.Prefix] = true
 	}
 
 	return nil

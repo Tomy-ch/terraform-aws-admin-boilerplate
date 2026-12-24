@@ -284,16 +284,7 @@ func Test_setEnvSecrets(t *testing.T) {
 		return out.String(), err
 	}
 
-	for _, member := range []bool{false, true} {
-		t.Run(fmt.Sprintf("端末でなければ errNotTerminal で、secret を置かない（member=%v）", member), func(t *testing.T) {
-			t.Parallel()
-
-			g := ghWorld(t)
-			err := setEnvSecrets(secretOptions("admin-plan,admin-apply"), testClient(callerWorld(t)), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false), g.fn(), member)
-			require.ErrorIs(t, err, errNotTerminal)
-			assert.NotContains(t, strings.Join(g.calls, "\n"), "secret set")
-		})
-	}
+	t.Run("端末でなければ errNotTerminal で、secret を置かない", checkSetEnvSecretsNoTerminal)
 
 	t.Run("無い secret だけを、値を標準入力で渡し --repo を付けて置き、在るものは書かない", func(t *testing.T) {
 		t.Parallel()
@@ -743,4 +734,21 @@ func Test_accountIDs(t *testing.T) {
 		require.ErrorIs(t, err, errNoAccountEnv)
 		assert.Empty(t, f.ops())
 	})
+}
+
+// checkSetEnvSecretsNoTerminal は、Test_setEnvSecrets の「端末でなければ errNotTerminal で、secret を置かない」を、
+// bootstrap と member の両方の入口で確かめます。
+func checkSetEnvSecretsNoTerminal(t *testing.T) {
+	t.Parallel()
+
+	for _, member := range []bool{false, true} {
+		t.Run(fmt.Sprintf("member=%v", member), func(t *testing.T) {
+			t.Parallel()
+
+			g := ghWorld(t)
+			err := setEnvSecrets(secretOptions("admin-plan,admin-apply"), testClient(callerWorld(t)), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false), g.fn(), member)
+			require.ErrorIs(t, err, errNotTerminal)
+			assert.NotContains(t, strings.Join(g.calls, "\n"), "secret set")
+		})
+	}
 }
