@@ -361,17 +361,32 @@ func Test_externals(t *testing.T) {
 			assert.Empty(t, check("echo other-prefix; "+expanded), "前置きの変化は照らさない: %s", d.target)
 
 			// 変異: 引数を1つずつ書き換える・足す・道具の名前を変えると落ちる。
-			_, args, _ := strings.Cut(d.tail, " lock-check ")
-			for _, mutant := range []string{
-				strings.Replace(expanded, " lock-check "+args, " lock-check "+strings.Replace(args, "/", "/x", 1), 1),
+			_, args, _ := strings.Cut(strings.TrimSuffix(d.tail, "'"), " lock-check ")
+			fields := strings.Fields(args)
+			mutants := []string{
 				strings.Replace(expanded, " lock-check "+args, " lock-check -extra "+args, 1),
 				strings.TrimSuffix(expanded, "'") + " -extra'",
 				strings.Replace(expanded, "-tools\" lock-check", "-other\" lock-check", 1),
-			} {
+			}
+			values := 0
+			for k, f := range fields {
+				if strings.HasPrefix(f, "-") {
+					continue
+				}
+				// 引数の値を1つずつ、ほかを保ったまま書き換える。
+				changed := slices.Clone(fields)
+				changed[k] = f + ".other"
+				mutants = append(mutants, strings.Replace(expanded, " lock-check "+args, " lock-check "+strings.Join(changed, " "), 1))
+				values++
+			}
+			require.Equal(t, len(fields)/2, values, "%s: 引数の値をすべて書き換える", d.target)
+			for _, mutant := range mutants {
 				require.NotEqual(t, expanded, mutant, d.target)
 				got := check(mutant)
 				require.Len(t, got, 1, "%s: %s", d.target, mutant)
+				assert.Equal(t, "Makefile", got[0].File)
 				assert.Contains(t, got[0].Message, "make -n "+d.target+" の展開が `…"+d.tail+"` で終わる1行ではありません")
+				assert.Contains(t, got[0].Message, "（"+mutant+"）", "実際の展開を文に出す")
 			}
 		}
 	})
@@ -513,13 +528,15 @@ func Test_expansionMatches(t *testing.T) {
 		d    dryRun
 		want bool
 	}{
-		"line は字面が一致すれば当たる":         {"a b", whole, true},
-		"line は字面が違えば外れる":           {"a b c", whole, false},
-		"tail は前置きが違っても末尾が一致すれば当たる": {`sh -c 'd=$(mktemp -d); exec "$d/tools" lock-check -in x'`, tail, true},
-		"tail は引数が違えば外れる":           {`sh -c 'exec "./tools" lock-check -in y'`, tail, false},
-		"tail の後ろに引数を足せば外れる":        {`sh -c 'exec "./tools" lock-check -in x -extra'`, tail, false},
-		"tail を2度含めば外れる":            {`sh -c 'echo tools" lock-check -in x'; exec "./tools" lock-check -in x'`, tail, false},
-		"tail は道具の名前が違えば外れる":        {`sh -c 'exec "./other" lock-check -in x'`, tail, false},
+		"line は字面が一致すれば当たる":                   {"a b", whole, true},
+		"line は字面が違えば外れる":                     {"a b c", whole, false},
+		"tail は前置きが違っても末尾が一致すれば当たる":           {`sh -c 'd=$(mktemp -d); exec "$d/tools" lock-check -in x'`, tail, true},
+		"tail は引数が違えば外れる":                     {`sh -c 'exec "./tools" lock-check -in y'`, tail, false},
+		"tail の後ろに引数を足せば外れる":                  {`sh -c 'exec "./tools" lock-check -in x -extra'`, tail, false},
+		"tail を2度含めば外れる":                      {`sh -c 'echo tools" lock-check -in x'; exec "./tools" lock-check -in x'`, tail, false},
+		"tail は道具の名前が違えば外れる":                  {`sh -c 'exec "./other" lock-check -in x'`, tail, false},
+		"line と tail の両方があれば tail で照らす":       {`x; exec "./tools" lock-check -in x'`, dryRun{target: "t", line: "never", tail: tail.tail}, true},
+		"line と tail の両方があれば line の一致では当たらない": {"never", dryRun{target: "t", line: "never", tail: tail.tail}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -590,7 +607,19 @@ func Test_premiseFindings(t *testing.T) {
 				continue
 			}
 			require.Len(t, got, 1, recipe)
+			assert.Equal(t, "Makefile", got[0].File)
 			assert.Contains(t, got[0].Message, "make -n py-lock-check の展開が `…python-tools\" lock-check -in x` で終わる1行ではありません", recipe)
+		}
+
+		for name, body := range map[string]string{
+			"正しい末尾の行の後にもう1行続く":         "py-lock-check:\n\t@exec \"./python-tools\" lock-check -in x\n\t@echo more\n",
+			"展開が0行（recipe の無い target）": "py-lock-check:\n",
+		} {
+			r := writeRepo(t, map[string]string{"Makefile": body})
+			got, err := premiseFindings(r, external{check: "c", dryRuns: d})
+			require.NoError(t, err, name)
+			require.Len(t, got, 1, name)
+			assert.Contains(t, got[0].Message, "で終わる1行ではありません", name)
 		}
 	})
 
@@ -724,10 +753,11 @@ func Test_skipExecOptions(t *testing.T) {
 		words []string
 		want  int
 	}{
-		"オプションが無ければ動かない": {[]string{"exec", "make"}, 1},
-		"オプションを読み飛ばす":    {[]string{"exec", "-c", "-l", "make"}, 3},
-		"-a は次の語を値に取る":   {[]string{"exec", "-a", "name", "make"}, 3},
-		"語が尽きれば末尾の位置を返す": {[]string{"exec", "-c"}, 2},
+		"オプションが無ければ動かない":    {[]string{"exec", "make"}, 1},
+		"オプションを読み飛ばす":       {[]string{"exec", "-c", "-l", "make"}, 3},
+		"-a は次の語を値に取る":      {[]string{"exec", "-a", "name", "make"}, 3},
+		"語が尽きれば末尾の位置を返す":    {[]string{"exec", "-c"}, 2},
+		"-a の値が無ければ末尾の先を返す": {[]string{"exec", "-a"}, 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -748,6 +778,7 @@ func Test_skipCommandOptions(t *testing.T) {
 		"-p は読み飛ばす":           {[]string{"command", "-p", "make"}, 2, false},
 		"-v は問い合わせ":           {[]string{"command", "-v", "make"}, 1, true},
 		"連結の中の V も問い合わせ":      {[]string{"command", "-pV", "make"}, 1, true},
+		"連結の中の v も問い合わせ":      {[]string{"command", "-pv", "make"}, 1, true},
 		"問い合わせの前のオプションは読み進める": {[]string{"command", "-p", "-v", "make"}, 2, true},
 	} {
 		t.Run(name, func(t *testing.T) {
