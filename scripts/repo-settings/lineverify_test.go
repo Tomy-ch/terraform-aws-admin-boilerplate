@@ -349,3 +349,12 @@ func Test_lineRunFailure(t *testing.T) {
 		require.ErrorIs(t, err, ghactions.ErrAPI)
 	})
 }
+
+func Test_lineVerifyContract(t *testing.T) {
+	t.Parallel()
+
+	t.Run("出所の検査が照らす event と job を、字面の値で出す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"event line-verify.yaml push", "job line-verify.yaml line-gate"}, lineVerifyContract())
+	})
+}

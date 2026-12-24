@@ -23,6 +23,8 @@
 //	source デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31。線の検証の run を GitHub から読む）
 //	merge-source  昇格を merge する直前に、Pull Request（-pr・-head）の出所の検査を今の状態で取り直す（読み取りのみ）
 //	merged-reporters  昇格を merge した後に、required の名前の check の報告元の workflow を照らす（読み取りのみ）
+//	contract  source が GitHub で探す線の検証の workflow・event・job を `repo-settings: contract <種類> <workflow> <値>` の
+//	       行で出す（ADR-0603 決定50。GitHub にも木にも触れない）
 //	deploy-branch  env のデプロイブランチの名前を出す
 //	delete-labels  リポジトリのラベルをすべて消す（make setup-repo の連鎖。管理者の資格情報を要する。以下同じ）
 //	create-labels  labels.json のラベルを作るか、同じ名前のものを宣言へ書き換える
@@ -64,7 +66,7 @@ const (
 )
 
 var (
-	errUsage                             = xerrors.New("usage: repo-settings <apply|check|drift|sync|source|merge-source|merged-reporters|deploy-branch|delete-labels|create-labels|enable-workflows|create-deploy-branch|deploy-branch-exists|delete-ruleset> [-repo owner/name] [-name <ruleset>] [-only ruleset|environments|vulnerability-reporting] [-base <ref> -base-sha <sha> -head-sha <sha> -default <branch>] [-pr <番号> -head <sha>] [-env <env>]")
+	errUsage                             = xerrors.New("usage: repo-settings <apply|check|drift|sync|source|merge-source|merged-reporters|contract|deploy-branch|delete-labels|create-labels|enable-workflows|create-deploy-branch|deploy-branch-exists|delete-ruleset> [-repo owner/name] [-name <ruleset>] [-only ruleset|environments|vulnerability-reporting] [-base <ref> -base-sha <sha> -head-sha <sha> -default <branch>] [-pr <番号> -head <sha>] [-env <env>]")
 	errRulesetDrift                      = xerrors.New("ruleset の宣言が branches.json・checks.json からずれています（make repo-settings-apply）")
 	errDrift                             = xerrors.New("宣言と実態がずれています")
 	errNoToken                           = xerrors.New("GITHUB_TOKEN がありません（gh auth login でログインするか、GITHUB_TOKEN を渡してください）")
@@ -105,6 +107,7 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 		"apply": {}, "check": {}, "drift": {"repo": true}, "sync": {"repo": true, "only": true},
 		"source":       {"repo": true, "base": true, "base-sha": true, "head-sha": true, "default": true},
 		"merge-source": {"repo": true, "pr": true, "head": true}, "merged-reporters": {"repo": true, "pr": true, "head": true},
+		"contract":      {},
 		"deploy-branch": {"env": true},
 		"delete-labels": {"repo": true}, "create-labels": {"repo": true}, "enable-workflows": {"repo": true},
 		"create-deploy-branch": {"repo": true, "env": true}, "deploy-branch-exists": {"repo": true, "env": true},
@@ -118,6 +121,12 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 	})
 	if unused {
 		return errUsage
+	}
+	if args[0] == "contract" {
+		for _, l := range lineVerifyContract() {
+			fmt.Fprintf(out, "%s: contract %s\n", toolName, l)
+		}
+		return nil
 	}
 	root, err := wd()
 	if err != nil {

@@ -15,7 +15,17 @@ import (
 const (
 	lineVerifyWorkflow = "line-verify.yaml"
 	lineVerifyPath     = workflowsDir + "/" + lineVerifyWorkflow
+	lineVerifyEvent    = "push"
 )
+
+// lineVerifyContract は、出所の検査が GitHub で探す線の検証の形を、`<種類> <workflow> <値>` の行で返します（ADR-0603
+// 決定50 の互換の検査が読む）。値は [verifyLine] が照らす定数から取り、探し方と別に持たない。
+func lineVerifyContract() []string {
+	return []string{
+		"event " + lineVerifyWorkflow + " " + lineVerifyEvent,
+		"job " + lineVerifyWorkflow + " " + contextLineGate,
+	}
+}
 
 // lineVerifyBudget は、線の検証の run を読む GitHub の REST への要求全体の上限。出所の検査の job の timeout-minutes より短くする。
 const lineVerifyBudget = 4 * time.Minute
@@ -48,7 +58,7 @@ func githubLineVerifier(c githubClient, repo string) lineVerifier {
 // run が無いか、どれも成功と数えられなければ errLineVerify。一覧か、どれか1つの run の記録を読み切れなければ、ほかの run が
 // 成功していても [ghactions.ErrAPI]（すべての run を読んでから決める）。
 func verifyLine(a ghactions.API, line, sha string) error {
-	runs, err := ghactions.Runs(a, lineVerifyWorkflow, url.Values{"event": {"push"}, "branch": {line}, "head_sha": {sha}})
+	runs, err := ghactions.Runs(a, lineVerifyWorkflow, url.Values{"event": {lineVerifyEvent}, "branch": {line}, "head_sha": {sha}})
 	if err != nil {
 		return err
 	}
@@ -82,7 +92,7 @@ func lineRunFailure(a ghactions.API, listed ghactions.Run, line, sha string) (st
 		return "", err
 	}
 	switch {
-	case r.Event != "push" || r.HeadBranch != line || r.HeadSHA != sha || r.Path != lineVerifyPath:
+	case r.Event != lineVerifyEvent || r.HeadBranch != line || r.HeadSHA != sha || r.Path != lineVerifyPath:
 		return fmt.Sprintf("run %d は %s への push の %s ではありません（event %q・branch %q・head %q・path %q）",
 			r.ID, line, lineVerifyPath, r.Event, r.HeadBranch, r.HeadSHA, r.Path), nil
 	case r.RunAttempt != listed.RunAttempt:

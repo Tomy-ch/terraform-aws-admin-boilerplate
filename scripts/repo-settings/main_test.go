@@ -181,7 +181,17 @@ func Test_run(t *testing.T) {
 		{"delete-ruleset に -name が無ければ usage で失敗する", []string{"delete-ruleset", "-repo=o/r"}},
 		{"delete-ruleset に -env を渡せば usage で失敗する", []string{"delete-ruleset", "-repo=o/r", "-name", "old", "-env", "x"}},
 		{"ほかのサブコマンドに -name を渡せば usage で失敗する", []string{"drift", "-repo=o/r", "-name", "old"}},
+		{"contract に -repo を渡せば usage で失敗する", []string{"contract", "-repo=o/r"}},
+		{"contract に余分な引数を渡せば usage で失敗する", []string{"contract", "extra"}},
 	}
+
+	t.Run("contract は作業ディレクトリも token も使わずに、線の検証の契約の行だけを出す", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		wd := func() (string, error) { return "", errors.New("作業ディレクトリを読んではいけない") }
+		require.NoError(t, run([]string{"contract"}, wd, githubClient{}, &out))
+		assert.Equal(t, "repo-settings: contract event line-verify.yaml push\nrepo-settings: contract job line-verify.yaml line-gate\n", out.String())
+	})
 
 	t.Run("create-deploy-branch は -env が無ければ errDeployEnvArg", func(t *testing.T) {
 		t.Parallel()
