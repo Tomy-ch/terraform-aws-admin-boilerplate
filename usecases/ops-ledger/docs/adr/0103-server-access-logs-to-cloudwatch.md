@@ -19,7 +19,11 @@ Security Hub の S3.9 は、汎用の Bucket に S3 サーバーアクセスロ�
    - 影響: S3.9 が、この Bucket を所見として挙げる
    - 代替案: 送り先の S3 の Bucket を足す（採らない。上の理由）
    - 見直し条件: S3.9 が CloudWatch Logs への配送を認めたとき、または S3 宛ての送り先の Bucket を組織で1つ持つことにしたとき
+<!-- sample:replace-begin -->
 4. 同じ理由で、Checkov の CKV_AWS_18 と KICS の f861041c を、`internal/ledger-bucket/main.tf` の記録の Bucket に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。撤回の条件は、それぞれの道具が CloudWatch Logs への配送を認めたとき。SonarCloud の S6258 も、`sonar-project.properties` の `s6258opsledger` で `internal/ledger-bucket/**` に限って抑止する。撤回の条件は、この ADR が変わったとき。
+<!-- sample:replace-with -->
+<!-- = 4. 同じ理由で、Checkov の CKV_AWS_18 と KICS の f861041c を、`internal/ledger-bucket/main.tf` の記録の Bucket に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。撤回の条件は、それぞれの道具が CloudWatch Logs への配送を認めたとき。 -->
+<!-- sample:replace-end -->
 
 ## 検討した代替案
 
