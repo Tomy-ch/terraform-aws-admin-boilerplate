@@ -195,3 +195,69 @@ func Test_skipInlineComments(t *testing.T) {
 		assert.Equal(t, len(toks), skipInlineComments(toks, len(toks)))
 	})
 }
+
+func Test_lexState_step(t *testing.T) {
+	t.Parallel()
+
+	t.Run("改行と行のコメントは行の頭にし、行の中の /* */ は行の頭かどうかを変えない", func(t *testing.T) {
+		t.Parallel()
+		toks := lex(t, "x\n# c\n/* d */")
+		st := lexState{}
+		assert.Equal(t, 1, st.step(toks, 1))
+		assert.True(t, st.lineStart)
+		st.lineStart = false
+		st.step(toks, 2)
+		assert.True(t, st.lineStart)
+		st.step(toks, 3)
+		assert.True(t, st.lineStart)
+	})
+
+	t.Run("式の括弧は空の名前で階層を足し引きし、行の頭を終える", func(t *testing.T) {
+		t.Parallel()
+		toks := lex(t, "{}")
+		st := lexState{lineStart: true}
+		st.step(toks, 0)
+		assert.Equal(t, []string{""}, st.stack)
+		assert.False(t, st.lineStart)
+		st.step(toks, 1)
+		assert.Empty(t, st.stack)
+		st.step(toks, 1)
+		assert.Empty(t, st.stack)
+	})
+
+	t.Run("行の頭でない識別子は宣言として読まない", func(t *testing.T) {
+		t.Parallel()
+		toks := lex(t, "resource \"aws_route53_zone\" \"z\" {\n}\n")
+		st := lexState{}
+		assert.Equal(t, 0, st.step(toks, 0))
+		assert.Empty(t, st.ds)
+		assert.Empty(t, st.stack)
+	})
+}
+
+func Test_lexState_ident(t *testing.T) {
+	t.Parallel()
+
+	t.Run("block の頭は宣言を拾い、階層を足して { の添字を返す", func(t *testing.T) {
+		t.Parallel()
+		toks := lex(t, "resource \"aws_route53_zone\" \"z\" {\n}\n")
+		st := lexState{lineStart: true}
+		j := st.ident(toks, 0)
+		assert.Equal(t, hclsyntax.TokenOBrace, toks[j].Type)
+		assert.Equal(t, []decl{{What: "resource aws_route53_zone", Line: 1}}, st.ds)
+		assert.Equal(t, []string{"resource"}, st.stack)
+		assert.True(t, st.lineStart)
+	})
+
+	t.Run("required_providers の中の <名前> = だけを要求として拾う", func(t *testing.T) {
+		t.Parallel()
+		toks := lex(t, "aws = {}\n")
+		st := lexState{stack: []string{"terraform", "required_providers"}, lineStart: true}
+		assert.Equal(t, 0, st.ident(toks, 0))
+		assert.Equal(t, []decl{{What: kindProvider, Line: 1}}, st.ds)
+		assert.False(t, st.lineStart)
+		other := lexState{stack: []string{"locals"}, lineStart: true}
+		other.ident(toks, 0)
+		assert.Empty(t, other.ds)
+	})
+}

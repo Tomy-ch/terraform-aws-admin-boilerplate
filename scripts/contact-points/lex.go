@@ -19,49 +19,71 @@ func lexDecls(rel string, src []byte) ([]decl, error) {
 	if diags.HasErrors() {
 		return nil, readErr(rel, diags)
 	}
-	var ds []decl
-	var stack []string
-	lineStart := true
+	st := lexState{lineStart: true}
 	for i := 0; i < len(toks); i++ {
-		t := toks[i]
-		switch t.Type {
-		case hclsyntax.TokenNewline:
-			lineStart = true
-			continue
-		case hclsyntax.TokenComment:
-			// 行のコメントは改行を含む token になる。行の中の /* */ は行の頭かどうかを変えない。
-			if bytes.HasSuffix(t.Bytes, []byte("\n")) {
-				lineStart = true
-			}
-			continue
-		case hclsyntax.TokenOBrace:
-			stack = append(stack, "")
-		case hclsyntax.TokenCBrace:
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-		case hclsyntax.TokenIdent:
-			if lineStart {
-				name := string(t.Bytes)
-				if labels, j, ok := headerLabels(toks, i+1); ok {
-					if d, ok := lexedDecl(stack, name, labels, t.Range.Start.Line); ok {
-						ds = append(ds, d)
-					}
-					// 1行の block（`required_providers { aws = {...} }`）の最初の項目も、行の頭と同じに読む。
-					stack = append(stack, name)
-					i = j
-					lineStart = true
-					continue
-				}
-				if next := skipInlineComments(toks, i+1); next < len(toks) && toks[next].Type == hclsyntax.TokenEqual && slices.Equal(stack, []string{"terraform", "required_providers"}) {
-					ds = append(ds, decl{What: kindProvider, Line: t.Range.Start.Line})
-				}
-			}
-		}
-		lineStart = false
+		i = st.step(toks, i)
 	}
 
-	return ds, nil
+	return st.ds, nil
+}
+
+// lexState は、字句の走査の途中の状態。ds は拾った宣言、stack は block の階層（式の括弧は空の名前）、lineStart は
+// 次の token が行の頭か。
+type lexState struct {
+	ds        []decl
+	stack     []string
+	lineStart bool
+}
+
+// step は toks[i] を読み、読み終えた最後の token の添字を返します。
+func (st *lexState) step(toks hclsyntax.Tokens, i int) int {
+	t := toks[i]
+	switch t.Type {
+	case hclsyntax.TokenNewline:
+		st.lineStart = true
+		return i
+	case hclsyntax.TokenComment:
+		// 行のコメントは改行を含む token になる。行の中の /* */ は行の頭かどうかを変えない。
+		if bytes.HasSuffix(t.Bytes, []byte("\n")) {
+			st.lineStart = true
+		}
+		return i
+	case hclsyntax.TokenOBrace:
+		st.stack = append(st.stack, "")
+	case hclsyntax.TokenCBrace:
+		if len(st.stack) > 0 {
+			st.stack = st.stack[:len(st.stack)-1]
+		}
+	case hclsyntax.TokenIdent:
+		if st.lineStart {
+			return st.ident(toks, i)
+		}
+	}
+	st.lineStart = false
+
+	return i
+}
+
+// ident は、行の頭の識別子 toks[i] を読みます。block の頭なら宣言を拾って階層を1つ深くし、`{` の添字を返します。
+// required_providers の中の `<名前> =` なら要求を拾います。
+func (st *lexState) ident(toks hclsyntax.Tokens, i int) int {
+	t := toks[i]
+	name := string(t.Bytes)
+	if labels, j, ok := headerLabels(toks, i+1); ok {
+		if d, ok := lexedDecl(st.stack, name, labels, t.Range.Start.Line); ok {
+			st.ds = append(st.ds, d)
+		}
+		// 1行の block（`required_providers { aws = {...} }`）の最初の項目も、行の頭と同じに読む。
+		st.stack = append(st.stack, name)
+		st.lineStart = true
+		return j
+	}
+	if next := skipInlineComments(toks, i+1); next < len(toks) && toks[next].Type == hclsyntax.TokenEqual && slices.Equal(st.stack, []string{"terraform", "required_providers"}) {
+		st.ds = append(st.ds, decl{What: kindProvider, Line: t.Range.Start.Line})
+	}
+	st.lineStart = false
+
+	return i
 }
 
 // headerLabels は、toks[i:] が block の頭のラベル（識別子か引用符の文字列）の並びと `{` なら、ラベルと `{` の添字を
