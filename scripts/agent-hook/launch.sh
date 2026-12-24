@@ -22,12 +22,14 @@ if [ "${1:-}" = command-guard ]; then
 fi
 entries='make (ai-)?agent-(hook-build|rules-apply)'
 # entry は、command-guard の hook の入力のコマンドが build の入口と完全に一致するかを返す。JSON の文字列の中の改行は
-# エスケープされているので、生の改行は字句の間の空白であり、空白に置き換えて1行で照らす。"tool_input" のキーは入力に
-# 1つだけでなければならず、"command" のキーは object の開き括弧かカンマの直後でなければならない（エスケープした引用符を
+# エスケープされているので、生の改行は字句の間の空白であり、空白に置き換えて1行で照らす。"tool_input" と "command" の
+# キーは入力にそれぞれ1つだけでなければならず（同じキーが重なると、JSON の読み手は最後の値を採るため）、"command" のキーは object の開き括弧かカンマの直後でなければならない（エスケープした引用符を
 # 含む別のキーの名前の中の "command" に当たらないため）。
 entry() {
   flat=$(printf '%s' "${input}" | tr '\n' ' ')
-  [ "$(printf '%s\n' "${flat}" | grep -o '"tool_input"' | wc -l | tr -d ' ')" = 1 ] || return 1
+  for key in tool_input command; do
+    [ "$(printf '%s\n' "${flat}" | grep -o "\"${key}\"" | wc -l | tr -d ' ')" = 1 ] || return 1
+  done
   printf '%s\n' "${flat}" |
     grep -Eq "\"tool_input\"[[:space:]]*:[[:space:]]*\\{([^{}]*,)?[[:space:]]*\"command\"[[:space:]]*:[[:space:]]*\"(${entries})\""
 }

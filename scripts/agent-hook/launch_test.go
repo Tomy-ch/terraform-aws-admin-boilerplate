@@ -176,9 +176,10 @@ func TestLaunchScriptGuard(t *testing.T) {
 		})
 
 		spaced := map[string]string{
-			"コロンの前後に空白":      `{"tool_name": "Bash", "tool_input": {"command" : "make agent-hook-build", "description": "x"}}`,
-			"タブと複数の空白":       "{\"tool_input\":\t{\"description\":\"x\",\n  \"command\"\t:  \"make agent-hook-build\"}}",
-			"command の前に別の欄": `{"tool_input":{"description":"x","timeout":1,"command":"make agent-rules-apply"},"tool_name":"Bash"}`,
+			"コロンの前後に空白":                               `{"tool_name": "Bash", "tool_input": {"command" : "make agent-hook-build", "description": "x"}}`,
+			"タブと複数の空白":                                "{\"tool_input\":\t{\"description\":\"x\",\n  \"command\"\t:  \"make agent-hook-build\"}}",
+			"command の前に別の欄":                          `{"tool_input":{"description":"x","timeout":1,"command":"make agent-rules-apply"},"tool_name":"Bash"}`,
+			"文字列の中に \"tool_input\" と \"command\" を含む": `{"tool_input":{"description":"\"tool_input\" \"command\"","command":"make agent-hook-build"}}`,
 		}
 		for name, stdin := range spaced {
 			t.Run(name+"の JSON でも、binary が無ければ build の入口を 0 で通す", func(t *testing.T) {
@@ -245,6 +246,7 @@ func TestLaunchScriptGuard(t *testing.T) {
 			"tool_input の無い入力に入口を置く":                  `{"command":"make agent-hook-build"}`,
 			"JSON でない入力に入口を置く":                        `not json "command":"make agent-hook-build" trailing`,
 			"入力が空":                                    "",
+			"tool_input に同じ command のキーを重ねる":          `{"tool_name":"Bash","tool_input":{"command":"make agent-hook-build","command":"git push --force"}}`,
 			"tool_input の中に tool_input を入れ子にする":       `{"tool_name":"Bash","tool_input":{"command":"git push --force","x":{"tool_input":{"command":"make agent-hook-build"}}}}`,
 			"名前に引用符を含むキーに入口を置く":                       `{"tool_name":"Bash","tool_input":{"command":"git push --force","a\"command":"make agent-hook-build"}}`,
 			"名前がカンマと引用符で終わるキーに入口を置く":                  `{"tool_name":"Bash","tool_input":{"command":"git push --force","a,\"command":"make agent-hook-build"}}`,
