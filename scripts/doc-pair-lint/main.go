@@ -1,0 +1,278 @@
+// doc-pair-lint は、Markdown の文書が英語の正本 X.md と日本語の訳 X.ja.md の対として揃っていることを検査します。
+//
+//	doc-pair-lint [-root <リポジトリ直下>]
+//
+// 文書は git が追跡する *.md のうち *.ja.md でないもの、訳は追跡された *.ja.md である。免除と未訳の猶予は
+// 宣言（.agents/doc-pair/doc-pair.toml。書式は decl.go）が持つ。免除でも猶予でもない文書は訳を持ち、訳は正本を
+// 持つ。対は、訳の頭の注記と front matter の無さ、見出しの階層の並び、コードフェンス、リンクの指し先の並び、
+// 印の HTML コメントと生成区間の中身が一致することを照らす。宣言・文書を読めない・文書が0件・宣言の表の見出しの
+// 数と読んだ表の数の食い違い（ADR-0702 決定15）は終了コード 2、対と宣言の問題は 1。
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"terraform-aws-boilerplate/scripts/lib/gitenv"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+const (
+	// declFile は宣言の、リポジトリ直下からの位置。
+	declFile = ".agents/doc-pair/doc-pair.toml"
+	jaSuffix = ".ja.md"
+	mdSuffix = ".md"
+)
+
+var (
+	errUsage    = xerrors.New("使い方: doc-pair-lint [-root <リポジトリ直下>]")
+	errNoDocs   = xerrors.New("git の追跡する Markdown の文書が0件です")
+	errRead     = xerrors.New("読めないファイルがあります")
+	errFindings = xerrors.New("文書の対か宣言に問題があります")
+)
+
+// lister は、root の下で git が追跡するファイルを、root からの相対パスで返します。
+type lister func(root string) ([]string, error)
+
+// parser は、宣言の中身を読みます。件数の食い違いの番兵（countTables）を試すために差し替える。
+type parser func(content []byte) (decl, error)
+
+func main() {
+	log.SetFlags(0)
+	err := run(os.Args[1:], os.Stdout, gitLsFiles, parseDecl, time.Now)
+	if err != nil {
+		log.Printf("❌ doc-pair-lint: %v", err)
+	}
+	os.Exit(exitCode(err))
+}
+
+func exitCode(err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case xerrors.Is(err, errFindings):
+		return 1
+	default:
+		return 2
+	}
+}
+
+func run(args []string, out io.Writer, ls lister, parse parser, now func() time.Time) error {
+	fset := flag.NewFlagSet("doc-pair-lint", flag.ContinueOnError)
+	fset.SetOutput(io.Discard)
+	root := fset.String("root", ".", "リポジトリ直下")
+	if err := fset.Parse(args); err != nil || fset.NArg() > 0 {
+		return errUsage
+	}
+
+	content, err := readRegular(*root, declFile)
+	if err != nil {
+		return err
+	}
+	d, err := parse(content)
+	if err != nil {
+		return err
+	}
+	if err := countTables(string(content), d); err != nil {
+		return err
+	}
+
+	tracked, err := ls(*root)
+	if err != nil {
+		return err
+	}
+	docs, trans := split(tracked)
+	if len(docs) == 0 {
+		return errNoDocs
+	}
+
+	r := plan(d, docs, trans, now())
+	for _, p := range r.pairs {
+		fs, err := checkPair(*root, p)
+		if err != nil {
+			return err
+		}
+		r.findings = append(r.findings, fs...)
+	}
+	if len(r.findings) > 0 {
+		return xerrors.Wrapf(errFindings, "%d 件\n  %s", len(r.findings), strings.Join(r.findings, "\n  "))
+	}
+	fmt.Fprintf(out, "✅ doc-pair-lint: 文書 %d 件のうち、対 %d 組を照らし、免除 %d 件・未訳の猶予 %d 件に問題はありません\n",
+		len(docs), len(r.pairs), r.exempt, r.pending)
+
+	return nil
+}
+
+// split は、追跡されたファイルから文書（*.md のうち *.ja.md でないもの）と訳（*.ja.md）を、それぞれ並べて返します。
+func split(tracked []string) (docs, trans []string) {
+	for _, f := range tracked {
+		switch {
+		case strings.HasSuffix(f, jaSuffix):
+			trans = append(trans, f)
+		case strings.HasSuffix(f, mdSuffix):
+			docs = append(docs, f)
+		}
+	}
+	slices.Sort(docs)
+	slices.Sort(trans)
+
+	return docs, trans
+}
+
+// pair は、照らす正本と訳の対です。
+type pair struct {
+	doc, ja string
+}
+
+// result は、宣言と追跡されたファイルを突き合わせた結果です。
+type result struct {
+	pairs    []pair
+	findings []string
+	exempt   int
+	pending  int
+}
+
+// jaOf は、文書 doc の訳のパスを返します。
+func jaOf(doc string) string {
+	return strings.TrimSuffix(doc, mdSuffix) + jaSuffix
+}
+
+// plan は、宣言の検査（checkDecl）と、文書ごとの免除・猶予・訳の有無の判定をして、照らす対と問題を返します。
+// 文書に当たる免除は猶予より先に効く。猶予の path は、訳の無い免除でない文書に1件も当たらなければ古い。
+func plan(d decl, docs, trans []string, now time.Time) result {
+	r := result{findings: checkDecl(d, now)}
+	docSet := make(map[string]bool, len(docs))
+	for _, f := range docs {
+		docSet[f] = true
+	}
+	transSet := make(map[string]bool, len(trans))
+	for _, f := range trans {
+		transSet[f] = true
+	}
+
+	exemptHits := make([]int, len(d.exempt))
+	pendingHits := make([][]int, len(d.pending))
+	for i, p := range d.pending {
+		pendingHits[i] = make([]int, len(p.paths))
+	}
+	for _, f := range docs {
+		hasJa := transSet[jaOf(f)]
+		if i := matchExempt(d, f); i >= 0 {
+			exemptHits[i]++
+			r.exempt++
+			if hasJa {
+				r.findings = append(r.findings, fmt.Sprintf("%s: 免除（%s %d 行目）の文書が訳 %s を持ちます", f, declFile, d.exempt[i].line, jaOf(f)))
+			}
+
+			continue
+		}
+		if hasJa {
+			r.pairs = append(r.pairs, pair{doc: f, ja: jaOf(f)})
+
+			continue
+		}
+		hit := false
+		for i, p := range d.pending {
+			for j, g := range p.paths {
+				if checksdecl.ValidateGlob(g) == nil && checksdecl.MatchGlob(g, f) {
+					pendingHits[i][j]++
+					hit = true
+				}
+			}
+		}
+		if hit {
+			r.pending++
+
+			continue
+		}
+		r.findings = append(r.findings, fmt.Sprintf("%s: 訳 %s がありません（免除にも未訳の猶予にも当たりません）", f, jaOf(f)))
+	}
+	for _, t := range trans {
+		if doc := strings.TrimSuffix(t, jaSuffix) + mdSuffix; !docSet[doc] {
+			r.findings = append(r.findings, fmt.Sprintf("%s: 正本 %s がありません", t, doc))
+		}
+	}
+	for i, e := range d.exempt {
+		if checksdecl.ValidateGlob(e.path) == nil && exemptHits[i] == 0 &&
+			!slices.ContainsFunc(docs, func(f string) bool { return checksdecl.MatchGlob(e.path, f) }) {
+			r.findings = append(r.findings, fmt.Sprintf("%s %d 行目: 免除 %q はどの文書にも当たりません", declFile, e.line, e.path))
+		}
+	}
+	for i, p := range d.pending {
+		for j, g := range p.paths {
+			if checksdecl.ValidateGlob(g) == nil && pendingHits[i][j] == 0 {
+				r.findings = append(r.findings, fmt.Sprintf("%s %d 行目: 未訳の猶予 %q は、訳の無い（免除でない）文書に当たりません", declFile, p.line, g))
+			}
+		}
+	}
+
+	return r
+}
+
+// matchExempt は、文書 f に当たる最初の免除の位置を返します。当たらなければ -1。
+func matchExempt(d decl, f string) int {
+	for i, e := range d.exempt {
+		if checksdecl.ValidateGlob(e.path) == nil && checksdecl.MatchGlob(e.path, f) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// readRegular は、root からの相対パス rel を、root の外へ出ずに、末尾が symlink でない通常のファイルとして読みます。
+func readRegular(root, rel string) ([]byte, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%s: %v", rel, err)
+	}
+	defer func() { _ = r.Close() }()
+	name := filepath.FromSlash(rel)
+	info, err := r.Lstat(name)
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%s: %v", rel, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, xerrors.Wrapf(errRead, "%s: 通常のファイルではありません", rel)
+	}
+	b, err := r.ReadFile(name)
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%s: %v", rel, err)
+	}
+
+	return b, nil
+}
+
+// gitLsFiles は、root の下で git が追跡するファイルを返します。hook が渡す GIT_DIR・GIT_INDEX_FILE を外した env で
+// 起動する。
+func gitLsFiles(root string) ([]string, error) {
+	env, err := gitenv.Env(os.Environ())
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(context.Background(), "git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=false", "ls-files", "-z")
+	cmd.Dir = root
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "git ls-files")
+	}
+	var files []string
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+
+	return files, nil
+}

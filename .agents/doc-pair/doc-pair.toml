@@ -1,0 +1,43 @@
+# Markdown の文書の対（英語の正本 X.md と日本語の訳 X.ja.md）の、免除と未訳の猶予の宣言。
+# 読むのは scripts/doc-pair-lint で、書式と glob の当て方はその decl.go が持つ。
+#
+# [[exempt]] は訳を持たない文書で、当たる文書が訳を持てば問題になる。
+# [[pending]] はまだ訳していない文書で、当たる文書は訳を欠いてよい。訳が在れば対として照らす。
+# 当たる文書が無い表（未訳の猶予は、訳の無い文書が無い path）は古いものとして問題になる。
+
+[[exempt]]
+path = "CLAUDE.md"
+reason = "中身は @AGENTS.md の参照だけ"
+
+[[exempt]]
+path = ".github/release/*.md"
+reason = "タグと Release の本文の契約。日本語の1本"
+
+[[exempt]]
+path = ".github/pull_request_template.md"
+reason = "Pull Request は日本語で書く。ADR-0701 決定9"
+
+# 期限は、この表の expires だけが持つ。訳し終えた領域の path から外す。
+[[pending]]
+paths = [
+  "README.md",
+  "AGENTS.md",
+  "CODEX.md",
+  "SECURITY.md",
+  "docs/adr/**",
+  "docs/**",
+  "usecases/**",
+  "modules/**",
+  "scripts/**",
+  ".agents/**",
+  ".claude/**",
+  ".codex/**",
+  ".github/**",
+  ".makefiles/**",
+  "conftest/**",
+  "docker/**",
+  "providers/**",
+  "ops/**",
+]
+expires = "2027-01-31"
+reason = "移行中の未訳（v1.0.0 のタグの前に訳す）"

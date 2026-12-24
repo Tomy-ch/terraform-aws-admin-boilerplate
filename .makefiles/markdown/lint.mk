@@ -24,6 +24,10 @@ skill-lint:
 doc-router-lint:
 	@$(call RUN_SCRIPT,doc-router-lint,)
 
+.PHONY: doc-pair-lint ## Markdown の文書が英語の正本と日本語の訳（X.ja.md）の対として揃い、構造が一致するかを検査
+doc-pair-lint:
+	@$(call RUN_SCRIPT,doc-pair-lint,)
+
 .PHONY: ref-record-lint ## ユースケースと一般 module の README が公式実装の参照記録を持つかを検査
 ref-record-lint:
 	@$(call RUN_SCRIPT,ref-record-lint,)

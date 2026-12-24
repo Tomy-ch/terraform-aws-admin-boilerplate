@@ -1,0 +1,382 @@
+package main
+
+// 対で照らす構造を、Markdown から行ごとの状態機械で取り出す。CommonMark のすべては読まない —— 正本と訳を同じ読み方で
+// 読むことが要るのであって、描画と同じであることは要らない。
+//
+//   - コードフェンス: 字下げ（一覧の中を含む）の後ろに ``` か ~~~ を3つ以上置いた行で開き、同じ文字を開き以上の長さで
+//     並べただけの行で閉じる。閉じなければ文書の末尾まで。フェンスの中は見出しにもリンクにも印にもならない。
+//   - 見出し: 0-3 の字下げの後ろの `#`×1-6 と空白（ATX）と、段落の行の次の `===` / `---`（setext）。
+//   - リンク: inline のリンクと画像 `[t](dest "title")`、参照の定義 `[x]: dest`、`<scheme:...>` の autolink。inline
+//     code の中と HTML コメントの中は読まない。リンクの文字の中のリンク（`[![img](a)](b)`）は外、内の順。
+//   - HTML コメント: `<!--` から `-->` まで。複数行にまたがってよい。
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// markerPrefixes は、照らす HTML コメントの中身（前後の空白を除く）の頭。
+var markerPrefixes = []string{"sample:", "BEGIN_", "END_", "markdownlint-"}
+
+var (
+	atxRe      = regexp.MustCompile(`^ {0,3}(#{1,6})(?:[ \t]|$)`)
+	setextRe   = regexp.MustCompile(`^ {0,3}(=+|-+)[ \t]*$`)
+	openerRe   = regexp.MustCompile("^([ \t]*)(`{3,}|~{3,})(.*)$")
+	refDefRe   = regexp.MustCompile(`^ {0,3}\[((?:[^\]\\]|\\.)+)\]:[ \t]*(<[^>]*>|\S+)`)
+	autolinkRe = regexp.MustCompile(`^<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>`)
+	// notParaRe は、次の行の `---` / `===` を setext の下線にしない行の頭（一覧の項目・引用・区切り線・HTML）。
+	notParaRe = regexp.MustCompile(`^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|<|(?:[-*_][ \t]*){3,}$)`)
+)
+
+// fence は、コードフェンス1つの info string（前後の空白を除く）と中身の行です。
+type fence struct {
+	info string
+	body string
+}
+
+// marker は、印の HTML コメント1つの、`<!--` から `-->` までの字面と、文書の中のバイトの位置です。
+type marker struct {
+	text       string
+	start, end int
+}
+
+// region は、BEGIN_<NAME> の印と、それに続く最初の END_<NAME> の印の間のバイト列です。
+type region struct {
+	name string
+	body string
+}
+
+// structure は、1つの文書から取り出した、対で照らす構造です。
+type structure struct {
+	headings []string
+	fences   []fence
+	links    []string
+	markers  []marker
+	regions  []region
+}
+
+// extractor は、行を読み進めるあいだの状態です。
+type extractor struct {
+	s structure
+
+	inFence    bool
+	fenceChar  byte
+	fenceLen   int
+	fenceInfo  string
+	fenceBody  []string
+	inComment  bool
+	commentAt  int
+	commentBuf strings.Builder
+	prevPara   bool
+}
+
+// extract は content の skip 行目より後ろ（skip は読み飛ばす頭の行の数）から構造を取り出します。
+func extract(content string, skip int) structure {
+	var x extractor
+	off := 0
+	for i, line := range strings.Split(content, "\n") {
+		if i >= skip {
+			x.line(strings.TrimSuffix(line, "\r"), off)
+		}
+		off += len(line) + 1
+	}
+	if x.inFence {
+		x.s.fences = append(x.s.fences, fence{info: x.fenceInfo, body: strings.Join(x.fenceBody, "\n")})
+	}
+	for i := range x.s.markers {
+		x.s.markers[i].text = content[x.s.markers[i].start:x.s.markers[i].end]
+	}
+	x.s.regions = regions(content, x.s.markers)
+
+	return x.s
+}
+
+// line は1行を読みます。off はその行の頭の、文書の中のバイトの位置。
+func (x *extractor) line(l string, off int) {
+	if x.inFence {
+		if closesFence(l, x.fenceChar, x.fenceLen) {
+			x.s.fences = append(x.s.fences, fence{info: x.fenceInfo, body: strings.Join(x.fenceBody, "\n")})
+			x.inFence, x.fenceBody = false, nil
+			x.prevPara = false
+
+			return
+		}
+		x.fenceBody = append(x.fenceBody, l)
+
+		return
+	}
+	startedInComment := x.inComment
+	if !startedInComment {
+		if m := openerRe.FindStringSubmatch(l); m != nil && (m[2][0] != '`' || !strings.Contains(m[3], "`")) {
+			x.inFence, x.fenceChar, x.fenceLen, x.fenceInfo = true, m[2][0], len(m[2]), strings.TrimSpace(m[3])
+			x.prevPara = false
+
+			return
+		}
+		if m := atxRe.FindStringSubmatch(l); m != nil {
+			x.s.headings = append(x.s.headings, m[1])
+			x.scan(l, off, true)
+			x.prevPara = false
+
+			return
+		}
+		if m := setextRe.FindStringSubmatch(l); m != nil && x.prevPara {
+			level := "#"
+			if m[1][0] == '-' {
+				level = "##"
+			}
+			x.s.headings = append(x.s.headings, level)
+			x.prevPara = false
+
+			return
+		}
+		if m := refDefRe.FindStringSubmatch(l); m != nil {
+			x.s.links = append(x.s.links, normalizeDest(strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">")))
+			x.prevPara = false
+
+			return
+		}
+	}
+	x.scan(l, off, true)
+	x.prevPara = strings.TrimSpace(l) != "" && !startedInComment && !x.inComment && !notParaRe.MatchString(l)
+}
+
+// closesFence は、l が文字 c を n 個以上並べただけの（前後の空白を除いて）行かを返します。
+func closesFence(l string, c byte, n int) bool {
+	t := strings.TrimSpace(l)
+	if len(t) < n {
+		return false
+	}
+	for i := 0; i < len(t); i++ {
+		if t[i] != c {
+			return false
+		}
+	}
+
+	return true
+}
+
+// scan は、1行（またはリンクの文字）の中のリンクと HTML コメントを読みます。comments が偽なら HTML コメントを
+// 開かない（リンクの文字の中を読むとき）。off は s の頭の、文書の中のバイトの位置。
+func (x *extractor) scan(s string, off int, comments bool) {
+	for i := 0; i < len(s); {
+		if x.inComment {
+			j := strings.Index(s[i:], "-->")
+			if j < 0 {
+				x.commentBuf.WriteString(s[i:] + "\n")
+
+				return
+			}
+			x.commentBuf.WriteString(s[i : i+j])
+			x.inComment = false
+			if body := strings.TrimSpace(x.commentBuf.String()); slices.ContainsFunc(markerPrefixes, func(p string) bool { return strings.HasPrefix(body, p) }) {
+				x.s.markers = append(x.s.markers, marker{start: x.commentAt, end: off + i + j + 3})
+			}
+			i += j + 3
+
+			continue
+		}
+		switch c := s[i]; {
+		case c == '\\':
+			i += 2
+		case c == '`':
+			i = skipCode(s, i)
+		case comments && strings.HasPrefix(s[i:], "<!--"):
+			x.inComment, x.commentAt = true, off+i
+			x.commentBuf.Reset()
+			i += 4
+		case c == '<':
+			if m := autolinkRe.FindStringSubmatch(s[i:]); m != nil {
+				x.s.links = append(x.s.links, normalizeDest(m[1]))
+				i += len(m[0])
+
+				continue
+			}
+			i++
+		case c == '[' || (c == '!' && i+1 < len(s) && s[i+1] == '['):
+			start := i
+			if c == '!' {
+				start++
+			}
+			dest, textEnd, end, ok := parseLink(s, start)
+			if !ok {
+				i = start + 1
+
+				continue
+			}
+			x.s.links = append(x.s.links, normalizeDest(dest))
+			x.scan(s[start+1:textEnd], off+start+1, false)
+			i = end
+		default:
+			i++
+		}
+	}
+}
+
+// skipCode は、位置 i で始まるバッククォートの並びが開く inline code span の後ろの位置を返します。同じ長さの閉じが
+// 行に無ければ、並びはただの文字で、並びの後ろを返します。
+func skipCode(s string, i int) int {
+	run := func(at int) int { return len(s[at:]) - len(strings.TrimLeft(s[at:], "`")) }
+	n := run(i)
+	for j := i + n; j < len(s); {
+		if s[j] != '`' {
+			j++
+
+			continue
+		}
+		m := run(j)
+		if m == n {
+			return j + m
+		}
+		j += m
+	}
+
+	return i + n
+}
+
+// parseLink は、s[open] の `[` から inline のリンクを読みます。指し先、リンクの文字の閉じの `]` の位置、リンクの
+// 閉じの `)` の後ろの位置を返します。
+func parseLink(s string, open int) (dest string, textEnd, end int, ok bool) {
+	textEnd = matchBracket(s, open)
+	if textEnd < 0 || textEnd+1 >= len(s) || s[textEnd+1] != '(' {
+		return "", 0, 0, false
+	}
+	i := skipSpaces(s, textEnd+2)
+	if i < len(s) && s[i] == '<' {
+		j := strings.IndexByte(s[i:], '>')
+		if j < 0 {
+			return "", 0, 0, false
+		}
+		dest, i = s[i+1:i+j], i+j+1
+	} else {
+		start, depth := i, 0
+	loop:
+		for i < len(s) {
+			switch s[i] {
+			case '\\':
+				i++
+			case '(':
+				depth++
+			case ')':
+				if depth == 0 {
+					break loop
+				}
+				depth--
+			case ' ', '\t':
+				break loop
+			}
+			i++
+		}
+		dest = s[start:min(i, len(s))]
+	}
+	i = skipSpaces(s, i)
+	if i < len(s) && (s[i] == '"' || s[i] == '\'' || s[i] == '(') {
+		closeCh := s[i]
+		if closeCh == '(' {
+			closeCh = ')'
+		}
+		j := strings.IndexByte(s[i+1:], closeCh)
+		if j < 0 {
+			return "", 0, 0, false
+		}
+		i = skipSpaces(s, i+1+j+1)
+	}
+	if i >= len(s) || s[i] != ')' {
+		return "", 0, 0, false
+	}
+
+	return dest, textEnd, i + 1, true
+}
+
+// matchBracket は、s[open] の `[` に対応する `]` の位置を返します。逃がした文字と inline code の中は数えません。
+// 無ければ -1。
+func matchBracket(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); {
+		switch s[i] {
+		case '\\':
+			i += 2
+
+			continue
+		case '`':
+			i = skipCode(s, i)
+
+			continue
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+		i++
+	}
+
+	return -1
+}
+
+func skipSpaces(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+
+	return i
+}
+
+// normalizeDest は、指し先から `#` の後ろ（見出しの言語で変わる）を除き、*.ja.md を *.md に読み替えます。ページの中の
+// アンカーだけの指し先は "#" として残し、件数を保ちます。
+func normalizeDest(d string) string {
+	if i := strings.IndexByte(d, '#'); i >= 0 {
+		d = d[:i]
+	}
+	if d == "" {
+		return "#"
+	}
+	pathPart, query, hasQuery := strings.Cut(d, "?")
+	if strings.HasSuffix(pathPart, jaSuffix) {
+		pathPart = strings.TrimSuffix(pathPart, jaSuffix) + mdSuffix
+	}
+	if hasQuery {
+		return pathPart + "?" + query
+	}
+
+	return pathPart
+}
+
+// regions は、各 BEGIN_<NAME> の印と、それより後ろの最初の END_<NAME> の印の間のバイト列を返します。対の無い
+// BEGIN_ は区間を作りません（印の並びの比較が食い違いを挙げる）。
+func regions(content string, ms []marker) []region {
+	var out []region
+	for i, m := range ms {
+		name, ok := markerName(m.text, "BEGIN_")
+		if !ok {
+			continue
+		}
+		for _, e := range ms[i+1:] {
+			if n, ok := markerName(e.text, "END_"); ok && n == name {
+				out = append(out, region{name: name, body: content[m.end:e.start]})
+
+				break
+			}
+		}
+	}
+
+	return out
+}
+
+// markerName は、印の字面 text の中身が prefix で始まるなら、prefix の後ろの最初の語を返します。
+func markerName(text, prefix string) (string, bool) {
+	body := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<!--"), "-->"))
+	rest, ok := strings.CutPrefix(body, prefix)
+	if !ok {
+		return "", false
+	}
+	f := strings.Fields(rest)
+	if len(f) == 0 {
+		return "", true
+	}
+
+	return f[0], true
+}

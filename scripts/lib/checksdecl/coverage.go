@@ -404,7 +404,7 @@ type AlwaysRunCheck struct {
 // 無い。
 var AlwaysRun = []AlwaysRunCheck{
 	{Name: "actions-lint", Reason: "required-check-lint が、宣言の glob を追跡しているファイルの全体と照らす。どこの削除と改名でも判定が変わる"},
-	{Name: "md-lint", Reason: "plan-ref-lint・doc-router-lint・skill-lint が、追跡しているファイルの全体の中身と在否を読む"},
+	{Name: "md-lint", Reason: "plan-ref-lint・doc-router-lint・doc-pair-lint・skill-lint が、追跡しているファイルの全体の中身と在否を読む"},
 	{Name: "hygiene", Reason: "typos と editorconfig-checker が、追跡しているファイルの全体を走査する"},
 	{Name: "commitlint", Reason: "入力が木のファイルではなく、範囲の commit message である。線の検証も呼ばない"},
 	{Name: "secret-scan", Reason: "範囲の全 commit の全ファイルを走査する。gate の差分は正味なので、途中の commit で足して消した秘密はどの paths にも現れない"},
