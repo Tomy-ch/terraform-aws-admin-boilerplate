@@ -1,0 +1,125 @@
+package main
+
+import (
+	"bytes"
+	"slices"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+)
+
+// lexDecls は、構文の木を組み立てずに、字句の並びから突き合わせに使う宣言を拾います（ADR-0702 決定15 の別の経路）。
+// 行の頭の識別子にラベルが続き `{` で終わるものを block の頭とし、括弧の入れ子で block の階層を追います。拾うのは、
+// トップレベルの kinds の resource・data、terraform の中の backend と required_providers、required_providers の中の
+// 要求（行の頭の `<名前> =`）。コメント・文字列・ヒアドキュメントは字句が別の種類の token にするので、中の宣言に似た
+// 行は拾わず、字下げにもよらない。
+func lexDecls(rel string, src []byte) ([]decl, error) {
+	toks, diags := hclsyntax.LexConfig(src, rel, hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil, readErr(rel, diags)
+	}
+	var ds []decl
+	var stack []string
+	lineStart := true
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		switch t.Type {
+		case hclsyntax.TokenNewline:
+			lineStart = true
+			continue
+		case hclsyntax.TokenComment:
+			// 行のコメントは改行を含む token になる。行の中の /* */ は行の頭かどうかを変えない。
+			if bytes.HasSuffix(t.Bytes, []byte("\n")) {
+				lineStart = true
+			}
+			continue
+		case hclsyntax.TokenOBrace:
+			stack = append(stack, "")
+		case hclsyntax.TokenCBrace:
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		case hclsyntax.TokenIdent:
+			if lineStart {
+				name := string(t.Bytes)
+				if labels, j, ok := headerLabels(toks, i+1); ok {
+					if d, ok := lexedDecl(stack, name, labels, t.Range.Start.Line); ok {
+						ds = append(ds, d)
+					}
+					// 1行の block（`required_providers { aws = {...} }`）の最初の項目も、行の頭と同じに読む。
+					stack = append(stack, name)
+					i = j
+					lineStart = true
+					continue
+				}
+				if i+1 < len(toks) && toks[i+1].Type == hclsyntax.TokenEqual && slices.Equal(stack, []string{"terraform", "required_providers"}) {
+					ds = append(ds, decl{What: kindProvider, Line: t.Range.Start.Line})
+				}
+			}
+		}
+		lineStart = false
+	}
+
+	return ds, nil
+}
+
+// headerLabels は、toks[i:] が block の頭のラベル（識別子か引用符の文字列）の並びと `{` なら、ラベルと `{` の添字を
+// 返します。
+func headerLabels(toks hclsyntax.Tokens, i int) ([]string, int, bool) {
+	var labels []string
+	for i < len(toks) {
+		switch toks[i].Type {
+		case hclsyntax.TokenOBrace:
+			return labels, i, true
+		case hclsyntax.TokenIdent:
+			labels = append(labels, string(toks[i].Bytes))
+			i++
+		case hclsyntax.TokenOQuote:
+			label, next, ok := quotedLabel(toks, i+1)
+			if !ok {
+				return nil, 0, false
+			}
+			labels = append(labels, label)
+			i = next
+		default:
+			return nil, 0, false
+		}
+	}
+
+	return nil, 0, false
+}
+
+// quotedLabel は、toks[i:] が引用符の中の字面と閉じの引用符なら、字面と次の添字を返します。補間を含むものは
+// ラベルではない。
+func quotedLabel(toks hclsyntax.Tokens, i int) (string, int, bool) {
+	var lit []byte
+	for i < len(toks) {
+		switch toks[i].Type {
+		case hclsyntax.TokenQuotedLit:
+			lit = append(lit, toks[i].Bytes...)
+			i++
+		case hclsyntax.TokenCQuote:
+			return string(lit), i + 1, true
+		default:
+			return "", 0, false
+		}
+	}
+
+	return "", 0, false
+}
+
+// lexedDecl は、階層 stack の中の block の頭 name labels が、突き合わせに使う宣言なら、それを返します。
+func lexedDecl(stack []string, name string, labels []string, line int) (decl, bool) {
+	switch {
+	case len(stack) == 0 && (name == "resource" || name == "data") && len(labels) == 2:
+		for _, k := range kinds {
+			if k.Block == name && k.Type == labels[0] {
+				return decl{What: name + " " + labels[0], Line: line}, true
+			}
+		}
+	case slices.Equal(stack, []string{"terraform"}) && (name == "backend" || name == "required_providers"):
+		return decl{What: name, Line: line}, true
+	}
+
+	return decl{}, false
+}
