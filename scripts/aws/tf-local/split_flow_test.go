@@ -253,6 +253,17 @@ func Test_applyFailed(t *testing.T) {
 		assert.True(t, saved.Established)
 		assert.Contains(t, saved.Diag, retryRecordPrefix+"2回目の apply も失敗しました")
 	})
+
+	t.Run("やり直しの打ち切りは、打ち切りの種類のまま残し、errApplyTimeout", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "state.json")
+		s := ciState{Mode: ciModeApply, Retry: retryArmed}
+		require.ErrorIs(t, applyFailed(&s, path, applyTimedOut, "timeout", true), errApplyTimeout)
+		saved := savedState(t, path)
+		assert.Equal(t, "timeout", saved.Stage)
+		assert.Equal(t, retryFailed, saved.Retry)
+		assert.True(t, saved.Established)
+	})
 }
 
 func Test_settleRetry(t *testing.T) {
@@ -341,8 +352,11 @@ func Test_ciFinishSummary(t *testing.T) {
 
 	t.Run("apply の入口で outputs も書けなければ、失敗の種類を書けなかった誤りも併せて errCIOutput", func(t *testing.T) {
 		t.Parallel()
-		dir := t.TempDir()
-		d := deps{environ: []string{"GITHUB_STEP_SUMMARY=" + dir, "GITHUB_OUTPUT=" + dir}, stderr: &bytes.Buffer{}}
-		require.ErrorIs(t, ciFinishSummary(ciState{Mode: ciModeApply, Root: "admin-identity"}, d), errCIOutput)
+		summary, output := t.TempDir(), t.TempDir()
+		d := deps{environ: []string{"GITHUB_STEP_SUMMARY=" + summary, "GITHUB_OUTPUT=" + output}, stderr: &bytes.Buffer{}}
+		err := ciFinishSummary(ciState{Mode: ciModeApply, Root: "admin-identity"}, d)
+		require.ErrorIs(t, err, errCIOutput)
+		assert.Equal(t, 1, strings.Count(err.Error(), summary), err.Error())
+		assert.Equal(t, 2, strings.Count(err.Error(), output), "plan と failure=applied の追記の誤りがどちらも残る: %v", err)
 	})
 }
