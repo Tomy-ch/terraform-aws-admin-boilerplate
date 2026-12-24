@@ -37,7 +37,6 @@ reason = "移行中の未訳（区分 B: deployment-identity・security-tooling 
 
 [[pending]]
 paths = [
-  "usecases/account-baseline/docs/adr/**",
   "usecases/audit-evidence/docs/adr/**",
   "usecases/dns-zone/docs/adr/**",
   "usecases/finops/docs/adr/**",
@@ -45,7 +44,6 @@ paths = [
   "usecases/network-foundation/docs/adr/**",
   "usecases/ops-ledger/docs/adr/**",
   "usecases/ops-notification/docs/adr/**",
-  "usecases/organization-baseline/docs/adr/**",
   "usecases/private-aws-access/docs/adr/**",
   "usecases/state-backend/docs/adr/**",
 ]
