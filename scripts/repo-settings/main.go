@@ -17,7 +17,8 @@
 //
 //	apply  ruleset の宣言の生成する区間と workflow の起動条件を書き換える（ネットワークを使わない）
 //	check  apply と同じ判定で、書き換えずにずれを報せる。宣言の Static Analysis と、workflow の式が ref を
-//	       宣言の外の文字列と比べていないことと、Dependabot が付けるラベルが labels.json にあることも見る
+//	       宣言の外の文字列と比べていないことと、Dependabot が付けるラベルが labels.json にあることと、
+//	       checks.json の自身の paths が check の読む入力を覆うことも見る
 //	drift  実態を GET で読み、宣言との差分を報せる。宣言に無い名前の ruleset が実在すれば、それも差分とする
 //	sync   drift と同じ差分を、GitHub への書き込みで解消する（管理者の資格情報を要する）
 //	source デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31。線の検証の run を GitHub から読む）
@@ -134,6 +135,9 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 	case "apply":
 		return applyOrCheck(root, false, out)
 	case "check":
+		if err := checkPaths(root); err != nil {
+			return err
+		}
 		return applyOrCheck(root, true, out)
 	case "drift":
 		if *repo == "" {

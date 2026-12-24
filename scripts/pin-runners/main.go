@@ -22,13 +22,16 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/lockfile"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 	"terraform-aws-boilerplate/scripts/lib/yamlblock"
 )
 
 const (
-	toolName    = "pin-runners"
+	toolName = "pin-runners"
+	// checkName は、check を走らせる検査の、検査の宣言（checks.json）での名前です。
+	checkName   = "pin-runners-check"
 	pinFile     = ".github/runners-pin.toml"
 	workflowDir = ".github/workflows"
 	filePerm    = 0o644
@@ -99,7 +102,10 @@ func run(args []string, wd func() (string, error), out io.Writer) error {
 	case "apply":
 		return applyOrCheck(root, false, out)
 	case "check":
-		return applyOrCheck(root, true, out)
+		if err := applyOrCheck(root, true, out); err != nil {
+			return err
+		}
+		return checkPaths(root, out)
 	default:
 		return errUsage
 	}
@@ -168,6 +174,22 @@ func applyOrCheck(root string, dryRun bool, out io.Writer) error {
 		}
 	}
 	_, err = io.WriteString(out, formatApplied(drifted)+"\n")
+	return err
+}
+
+// pathsInputs は、check の判定が読む入力を返します。宣言（pinFile）と、workflowFiles が走査する workflowDir の木と、
+// 道具の build の入力である。
+func pathsInputs() []checksdecl.Input {
+	return append(checksdecl.PathInputs(pinFile, workflowDir+"/"), checksdecl.GoToolInputs(toolName)...)
+}
+
+// checkPaths は、検査 checkName の paths が、gate の定義と workflow と pathsInputs を覆うことを checksdecl.CheckCoverage で
+// 確かめます。
+func checkPaths(root string, out io.Writer) error {
+	if err := checksdecl.CheckCoverage(root, checkName, pathsInputs()...); err != nil {
+		return err
+	}
+	_, err := io.WriteString(out, "✅ "+toolName+": 検査 "+checkName+" の paths が、check の読む入力を覆います\n")
 	return err
 }
 

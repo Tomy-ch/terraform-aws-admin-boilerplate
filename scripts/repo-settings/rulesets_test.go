@@ -63,6 +63,7 @@ const linesFixture = `{
 
 const checksFixture = `{"checks": [
   {"name": "lint", "workflow": "lint.yaml", "paths": [], "scope": "tree", "required": true},
+  {"name": "repo-settings-check", "workflow": "lint.yaml", "paths": [], "scope": "tree", "required": true},
   {"name": "plan-x", "workflow": "plan.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "x", "contexts": ["plan-x-identity", "plan-x-workload"]}
 ]}`
 
@@ -269,7 +270,7 @@ func Test_readChecks(t *testing.T) {
 		writeFile(t, root, checksdecl.File, checksFixture)
 		got, err := readChecks(root)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"lint", "plan-x"}, got.Names())
+		assert.Equal(t, []string{"lint", pathsCheck, "plan-x"}, got.Names())
 	})
 
 	t.Run("無ければ失敗する", func(t *testing.T) {

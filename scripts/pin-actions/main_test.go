@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/cooldown"
 	"terraform-aws-boilerplate/scripts/lib/lockfile"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
@@ -1883,6 +1884,7 @@ func Test_run(t *testing.T) {
 			root := t.TempDir()
 			writeLockAt(t, root, lock)
 			path := writeFile(t, root, ".github/workflows/a.yml", pinned)
+			writeChecks(t, root, "[]")
 
 			require.NoError(t, run([]string{"check"}, stubWD(root), "", gitFake(t)))
 
@@ -1934,6 +1936,18 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errWD)
 			assert.ErrorContains(t, err, "getwd")
+		})
+
+		t.Run("check は固定が揃っていても paths の覆いが欠ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeLockAt(t, root, lock)
+			writeFile(t, root, ".github/workflows/a.yml", pinned)
+			writeChecks(t, root, `["**/*.toml"]`)
+
+			err := run([]string{"check"}, stubWD(root), "", gitFake(t))
+
+			require.ErrorIs(t, err, checksdecl.ErrCoverage)
 		})
 
 		t.Run("走査対象を集められなければ失敗する", func(t *testing.T) {
@@ -2053,6 +2067,7 @@ func Test_exitCode(t *testing.T) {
 		want int
 	}{
 		"成功は 0":                {nil, 0},
+		"paths の覆いの欠けは 1":      {checksdecl.ErrCoverage, 1},
 		"未固定は 1":               {errPinDrift, 1},
 		"解釈できない記法は 1":          {errLooseUses, 1},
 		"lockfile の欠けは 1":      {errLockMissingKey, 1},
@@ -2091,5 +2106,90 @@ func Test_anonymousGitEnv(t *testing.T) {
 	t.Run("空でも問い合わせの停止とヘルパーの空を置く", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0="}, anonymousGitEnv(nil))
+	})
+}
+
+// checkWorkflow は、writeChecks の宣言が検査 checkName の workflow として名指すファイルの名前です。
+const checkWorkflow = "pin-actions-check.yaml"
+
+// coveringPaths は、checkWorkflow の実行の入力（gate の定義と workflow）と pathsInputs をすべて覆う paths です。
+const coveringPaths = `[".github/settings/checks.json", "Makefile", ".makefiles/**", ".github/workflows/**", ".github/actions/**",
+	".github/actions-pin.toml", "scripts/pin-actions/**", "scripts/lib/**", "scripts/go.mod", "scripts/go.sum"]`
+
+// writeChecks は、root に、検査 checkName の paths を paths（JSON の配列）とする宣言と、それが名指す workflow を書きます。
+func writeChecks(t *testing.T, root, paths string) {
+	t.Helper()
+	writeFile(t, root, checksdecl.File, `{"checks": [{"name": "`+checkName+`", "workflow": "`+checkWorkflow+`", "paths": `+paths+`, "scope": "tree", "required": true}]}`)
+	writeFile(t, root, ".github/workflows/"+checkWorkflow, "jobs:\n  a:\n    steps: []\n")
+}
+
+func Test_pathsInputs(t *testing.T) {
+	t.Parallel()
+
+	got := pathsInputs()
+	assert.Equal(t, checksdecl.PathInputs(
+		".github/workflows/", ".github/actions/", lockFile,
+		"scripts/pin-actions/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum",
+	), dedupInputs(got), "走査対象の glob は固定の接頭辞の木に、lockfile はファイルになる")
+}
+
+// dedupInputs は、ins を Name の重複を除いて順に返します。ghfiles.Patterns の .yaml と .yml は同じ木になる。
+func dedupInputs(ins []checksdecl.Input) []checksdecl.Input {
+	seen := map[string]bool{}
+	var out []checksdecl.Input
+	for _, in := range ins {
+		if !seen[in.Name] {
+			seen[in.Name] = true
+			out = append(out, in)
+		}
+	}
+	return out
+}
+
+func Test_checkPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("paths が読む入力を覆えば nil", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeChecks(t, root, coveringPaths)
+		require.NoError(t, checkPaths(root))
+	})
+
+	t.Run("paths が空なら常に走るので nil", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeChecks(t, root, "[]")
+		require.NoError(t, checkPaths(root))
+	})
+
+	t.Run("lockfile を覆わなければ、それを名指して ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeChecks(t, root, strings.Replace(coveringPaths, `".github/actions-pin.toml", `, "", 1))
+		err := checkPaths(root)
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), lockFile)
+	})
+
+	t.Run("composite action の木を覆わなければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeChecks(t, root, strings.Replace(coveringPaths, `".github/actions/**"`, `".github/actions/*/action.yaml"`, 1))
+		err := checkPaths(root)
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), "読む .github/actions/ の変化")
+	})
+
+	t.Run("検査が宣言に無ければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeFile(t, root, checksdecl.File, `{"checks": [{"name": "other", "workflow": "x.yaml", "paths": [], "scope": "tree", "required": true}]}`)
+		require.ErrorIs(t, checkPaths(root), checksdecl.ErrCoverage)
+	})
+
+	t.Run("宣言を読めなければ ErrDecl", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkPaths(t.TempDir()), checksdecl.ErrDecl)
 	})
 }
