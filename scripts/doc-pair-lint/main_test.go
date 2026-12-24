@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,6 +85,27 @@ func Test_run(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 0, exitCode(err))
 		assert.Equal(t, "✅ doc-pair-lint: 文書 3 件のうち、対 1 組を照らし、免除 1 件・未訳の猶予 1 件に問題はありません\n", out.String())
+	})
+
+	t.Run("追跡されているのに作業ツリーに無い猶予の文書は、読めないものとして 2", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		root := repo(t, goodDecl, files)
+		gitInit(t, root, keys(files)...)
+		require.NoError(t, os.Remove(filepath.Join(root, "todo", "x.md")))
+		err := run([]string{"-root", root}, io.Discard, gitLsFiles, parseDecl, today)
+		require.ErrorIs(t, err, errRead)
+		assert.Equal(t, 2, exitCode(err))
+	})
+
+	t.Run("追跡されている文書が symlink なら、読めないものとして 2", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		root := repo(t, goodDecl, files)
+		require.NoError(t, os.Remove(filepath.Join(root, "todo", "x.md")))
+		require.NoError(t, os.Symlink("../CLAUDE.md", filepath.Join(root, "todo", "x.md")))
+		err := run([]string{"-root", root}, io.Discard, fixed(append(keys(files), declFile)...), parseDecl, today)
+		require.ErrorIs(t, err, errRead)
 	})
 
 	for name, tc := range map[string]struct {

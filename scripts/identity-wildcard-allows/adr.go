@@ -534,6 +534,15 @@ func copyRegions(dst, src string) (string, error) {
 			return "", xerrors.Wrapf(errRegion, "%s の %d 番目の区間 %s が、%s の %s と合いません", adrTranslationPath, i+1, d.name, adrPath, s.name)
 		}
 
+		if _, known := generatedRowRe[d.name]; !known {
+			return "", xerrors.Wrapf(errRegion, "%s の区間 %s は組の表の区間ではありません", adrTranslationPath, d.name)
+		}
+
+		// 訳の区間の中身も生成の形であることを求める。END が人の散文を巻き込んだ訳を、正本の表で上書きしない。
+		if err := generatedShape(d.name, dstLines[d.begin+1:d.end]); err != nil {
+			return "", xerrors.Wrapf(err, "%s", adrTranslationPath)
+		}
+
 		dstLines = slices.Concat(dstLines[:d.begin+1], srcLines[s.begin+1:s.end], dstLines[d.end:])
 	}
 

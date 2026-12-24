@@ -95,6 +95,13 @@ func run(args []string, out io.Writer, ls lister, parse parser, now func() time.
 	if len(docs) == 0 {
 		return errNoDocs
 	}
+	// 追跡されているのに作業ツリーで読めない文書は、猶予や免除に当たっても何も見なかったことになる。対を作れない文書も含めて、
+	// 先に通常のファイルとして在ることを確かめる。
+	for _, f := range slices.Concat(docs, trans) {
+		if err := statRegular(*root, f); err != nil {
+			return err
+		}
+	}
 
 	r := plan(d, docs, trans, now())
 	for _, p := range r.pairs {
@@ -251,6 +258,24 @@ func readRegular(root, rel string) ([]byte, error) {
 	}
 
 	return b, nil
+}
+
+// statRegular は、root からの相対パス rel が、root の外へ出ずに、末尾が symlink でない通常のファイルとして在ることを確かめます。
+func statRegular(root, rel string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return xerrors.Wrapf(errRead, "%s: %v", rel, err)
+	}
+	defer func() { _ = r.Close() }()
+	info, err := r.Lstat(filepath.FromSlash(rel))
+	if err != nil {
+		return xerrors.Wrapf(errRead, "%s: %v", rel, err)
+	}
+	if !info.Mode().IsRegular() {
+		return xerrors.Wrapf(errRead, "%s: 通常のファイルではありません", rel)
+	}
+
+	return nil
 }
 
 // gitLsFiles は、root の下で git が追跡するファイルを返します。hook が渡す GIT_DIR・GIT_INDEX_FILE を外した env で

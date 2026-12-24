@@ -454,14 +454,39 @@ func Test_markerPairs(t *testing.T) {
 func Test_copyRegions(t *testing.T) {
 	t.Parallel()
 
-	src := "S\n<!-- BEGIN_WILDCARD_A -->\nnew\nrows\n<!-- END_WILDCARD_A -->\nS2"
+	header := strings.Join(renderExceptions(nil, decl{}), "\n")
+	row := "| X1 | `Sid` | `s3:GetObject` | a | b | なし |"
+	src := "S\n<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n" + header + "\n" + row + "\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\nS2"
 
 	t.Run("訳の区間の中身だけを正本の中身に置き換える", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := copyRegions("訳\n<!-- BEGIN_WILDCARD_A -->\nold\n<!-- END_WILDCARD_A -->\n訳2", src)
+		got, err := copyRegions("訳\n<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n"+header+"\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\n訳2", src)
 		require.NoError(t, err)
-		assert.Equal(t, "訳\n<!-- BEGIN_WILDCARD_A -->\nnew\nrows\n<!-- END_WILDCARD_A -->\n訳2", got)
+		assert.Equal(t, "訳\n<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n"+header+"\n"+row+"\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\n訳2", got)
+	})
+
+	t.Run("空の区間も置き換える", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := copyRegions("<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->", src)
+		require.NoError(t, err)
+		assert.Contains(t, got, row)
+	})
+
+	t.Run("訳の区間が人の散文を巻き込んでいれば上書きせずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := copyRegions("<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n"+header+"\n\n手で書いた段落\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->", src)
+		require.ErrorIs(t, err, errRegion)
+	})
+
+	t.Run("組の表でない名前の区間は誤り", func(t *testing.T) {
+		t.Parallel()
+
+		other := "<!-- BEGIN_WILDCARD_OTHER -->\n<!-- END_WILDCARD_OTHER -->"
+		_, err := copyRegions(other, other)
+		require.ErrorIs(t, err, errRegion)
 	})
 
 	t.Run("区間の数が合わなければ誤り", func(t *testing.T) {
@@ -474,7 +499,7 @@ func Test_copyRegions(t *testing.T) {
 	t.Run("区間の名前が合わなければ誤り", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := copyRegions("<!-- BEGIN_WILDCARD_B -->\n<!-- END_WILDCARD_B -->", src)
+		_, err := copyRegions("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->", src)
 		require.ErrorIs(t, err, errRegion)
 	})
 }

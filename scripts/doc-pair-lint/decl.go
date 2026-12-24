@@ -37,7 +37,7 @@ var (
 	quotedRe   = regexp.MustCompile(`"([^"\\]*)"`)
 	elementsRe = regexp.MustCompile(`^(\s*"[^"\\]*"\s*,)*\s*("[^"\\]*"\s*)?$`)
 	// countRe は countTables が数える、表の見出しの行。parseDecl とは別に、行の字面だけで数える。
-	countRe = regexp.MustCompile(`(?m)^[ \t]*\[\[(exempt|pending)\]\][ \t]*(#.*)?$`)
+	countRe = regexp.MustCompile(`(?m)^[ \t]*\[\[(exempt|pending)\]\][ \t]*(#[^\r\n]*)?\r?$`)
 )
 
 // exemptEntry は [[exempt]] の1表です。line は見出しの行の番号。

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -74,6 +75,12 @@ func Test_countTables(t *testing.T) {
 	t.Run("行頭の見出しだけを数え、読んだ表と同じ数なら nil", func(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, countTables(content, decl{exempt: make([]exemptEntry, 1), pending: make([]pendingEntry, 1)}))
+	})
+
+	t.Run("CRLF の行でも見出しを数える", func(t *testing.T) {
+		t.Parallel()
+		crlf := strings.ReplaceAll(content, "\n", "\r\n")
+		require.NoError(t, countTables(crlf, decl{exempt: make([]exemptEntry, 1), pending: make([]pendingEntry, 1)}))
 	})
 
 	for name, d := range map[string]decl{

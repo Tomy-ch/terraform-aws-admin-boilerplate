@@ -6,8 +6,10 @@ package main
 //   - コードフェンス: 字下げ（一覧の中を含む）の後ろに ``` か ~~~ を3つ以上置いた行で開き、同じ文字を開き以上の長さで
 //     並べただけの行で閉じる。閉じなければ文書の末尾まで。フェンスの中は見出しにもリンクにも印にもならない。
 //   - 見出し: 0-3 の字下げの後ろの `#`×1-6 と空白（ATX）と、段落の行の次の `===` / `---`（setext）。
-//   - リンク: inline のリンクと画像 `[t](dest "title")`、参照の定義 `[x]: dest`、`<scheme:...>` の autolink。inline
-//     code の中と HTML コメントの中は読まない。リンクの文字の中のリンク（`[![img](a)](b)`）は外、内の順。
+//   - リンク: inline のリンクと画像 `[t](dest "title")`、参照の定義 `[x]: dest`、`<scheme:...>` の autolink、参照の
+//     使用 `[t][x]`・`[x][]`（文書の中の定義の指し先に解決して並べる。定義が無ければ解決できない印として並べる）。
+//     inline code の中と HTML コメントの中は読まない。リンクの文字の中のリンク（`[![img](a)](b)`）は外、内の順。
+//     `[x]` だけの短縮の参照は、角括弧の地の文と見分けられないので読まない。
 //   - HTML コメント: `<!--` から `-->` まで。複数行にまたがってよい。
 
 import (
@@ -69,6 +71,17 @@ type extractor struct {
 	commentAt  int
 	commentBuf strings.Builder
 	prevPara   bool
+	// defs は参照の定義のラベル（正規化したもの）から指し先へ、uses は links の中の参照の使用の位置からラベルへ。
+	defs map[string]string
+	uses map[int]string
+}
+
+// unresolvedRef は、定義の無い参照の使用を links に並べるときの頭。どの指し先とも一致しない。
+const unresolvedRef = "\x00未定義の参照:"
+
+// refLabel は、参照のラベルを照らす形にします（大文字小文字と空白の並びを問わない）。
+func refLabel(l string) string {
+	return strings.ToLower(strings.Join(strings.Fields(l), " "))
 }
 
 // extract は content の skip 行目より後ろ（skip は読み飛ばす頭の行の数）から構造を取り出します。
@@ -88,6 +101,13 @@ func extract(content string, skip int) structure {
 		x.s.markers[i].text = content[x.s.markers[i].start:x.s.markers[i].end]
 	}
 	x.s.regions = regions(content, x.s.markers)
+	for i, label := range x.uses {
+		if dest, ok := x.defs[label]; ok {
+			x.s.links[i] = dest
+		} else {
+			x.s.links[i] = unresolvedRef + label
+		}
+	}
 
 	return x.s
 }
@@ -132,7 +152,14 @@ func (x *extractor) line(l string, off int) {
 			return
 		}
 		if m := refDefRe.FindStringSubmatch(l); m != nil {
-			x.s.links = append(x.s.links, normalizeDest(strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">")))
+			dest := normalizeDest(strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">"))
+			x.s.links = append(x.s.links, dest)
+			if x.defs == nil {
+				x.defs = map[string]string{}
+			}
+			if _, dup := x.defs[refLabel(m[1])]; !dup {
+				x.defs[refLabel(m[1])] = dest
+			}
 			x.prevPara = false
 
 			return
@@ -201,6 +228,17 @@ func (x *extractor) scan(s string, off int, comments bool) {
 			}
 			dest, textEnd, end, ok := parseLink(s, start)
 			if !ok {
+				if label, textEnd, end, ok := parseRefUse(s, start); ok {
+					if x.uses == nil {
+						x.uses = map[int]string{}
+					}
+					x.uses[len(x.s.links)] = label
+					x.s.links = append(x.s.links, "")
+					x.scan(s[start+1:textEnd], off+start+1, false)
+					i = end
+
+					continue
+				}
 				i = start + 1
 
 				continue
@@ -212,6 +250,25 @@ func (x *extractor) scan(s string, off int, comments bool) {
 			i++
 		}
 	}
+}
+
+// parseRefUse は、s[open] の `[` から参照の使用 `[t][x]`・`[t][]` を読みます。ラベル（`[]` なら t）、リンクの文字の
+// 閉じの `]` の位置、使用の後ろの位置を返します。
+func parseRefUse(s string, open int) (label string, textEnd, end int, ok bool) {
+	textEnd = matchBracket(s, open)
+	if textEnd < 0 || textEnd+1 >= len(s) || s[textEnd+1] != '[' {
+		return "", 0, 0, false
+	}
+	labelEnd := matchBracket(s, textEnd+1)
+	if labelEnd < 0 {
+		return "", 0, 0, false
+	}
+	label = s[textEnd+2 : labelEnd]
+	if strings.TrimSpace(label) == "" {
+		label = s[open+1 : textEnd]
+	}
+
+	return refLabel(label), textEnd, labelEnd + 1, true
 }
 
 // skipCode は、位置 i で始まるバッククォートの並びが開く inline code span の後ろの位置を返します。同じ長さの閉じが

@@ -60,6 +60,14 @@ func Test_comparePair(t *testing.T) {
 		})
 	}
 
+	t.Run("参照の使用が別の定義を指せば、定義の並びが同じでも挙げる", func(t *testing.T) {
+		t.Parallel()
+		doc := "# T\n\nSee [Guide][a].\n\n[a]: a.md\n[b]: b.md\n"
+		ja := "> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。\n\n# 題\n\n[手順][b] を見る。\n\n[a]: a.md\n[b]: b.md\n"
+		got := strings.Join(comparePair(skillPair, doc, ja), "\n")
+		assert.Contains(t, got, "リンクの指し先の並びが食い違います（正本 3 件・訳 3 件、1 番目: 正本 \"a.md\" / 訳 \"b.md\"）")
+	})
+
 	t.Run("生成区間の名前が食い違えば、中身は照らさずに名前を挙げる", func(t *testing.T) {
 		t.Parallel()
 		ja := strings.ReplaceAll(pairJa, "_GEN", "_OTHER")
