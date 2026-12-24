@@ -469,9 +469,27 @@ func Test_read(t *testing.T) {
 		assert.Equal(t, []string{"x.md"}, x.s.links)
 		assert.Equal(t, map[string]string{"r": "x.md"}, x.defs)
 	})
+	t.Run("定義を集める読みは、リンクの文字の中の <!-- でコメントを開かず、後ろの定義を集める", func(t *testing.T) {
+		t.Parallel()
+		x := read("[<!--][r]\n\n[r]: a.md\n\n[x](b.md)\n", 0, nil)
+		assert.Equal(t, map[string]string{"r": "a.md"}, x.defs)
+	})
 	t.Run("知っている定義で参照の使用を解決する", func(t *testing.T) {
 		t.Parallel()
 		x := read(content, 0, map[string]string{"r": "x.md"})
 		assert.Equal(t, []string{"x.md", "x.md"}, x.s.links)
+	})
+}
+
+func Test_extract_参照の定義(t *testing.T) {
+	t.Parallel()
+
+	t.Run("リンクの文字に <!-- を含む参照の使用の後ろのリンクも読む", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"a.md", "a.md", "b.md"}, extract("[<!--][r]\n\n[r]: a.md\n\n[x](b.md)\n", 0).links)
+	})
+	t.Run("skip の行の中の定義は、1度目の読みでも集めない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, extract("[r]: hidden.md\n\n[a][r]\n", 1).links)
 	})
 }

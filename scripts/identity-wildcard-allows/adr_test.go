@@ -488,6 +488,16 @@ func Test_copyRegions(t *testing.T) {
 		require.ErrorIs(t, err, errRegion)
 	})
 
+	t.Run("訳の S3 object の区間も、空行を挟んだ表の行を巻き込んでいれば上書きせずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		s3Header := strings.Join(renderS3(nil, decl{}), "\n")
+		s3Row := "| `Sid` | `aws_s3_object.x` | a | b | なし |"
+		s3Src := "<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n" + s3Header + "\n" + s3Row + "\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->"
+		_, err := copyRegions("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n"+s3Header+"\n\n"+s3Row+"\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->", s3Src)
+		require.ErrorIs(t, err, errRegion)
+	})
+
 	t.Run("組の表でない名前の区間は誤り", func(t *testing.T) {
 		t.Parallel()
 

@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 func Test_collectAgentBodies(t *testing.T) {
@@ -117,6 +119,7 @@ func Test_collectAgentBodies(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, map[string]string{".claude/agents/a.md": "A\n", ".claude/agents/a.ja.md": "> 訳\n", ".codex/agents/a.toml": toml})
 			ja := filepath.Join(root, ".claude", "agents", "a.ja.md")
+			testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
 			require.NoError(t, os.Chmod(ja, 0o000))
 			t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
 			_, err := collectAgentBodies(root, both)

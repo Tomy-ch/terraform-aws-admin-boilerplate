@@ -74,8 +74,9 @@ type extractor struct {
 	prevPara   bool
 	// defs は、この読みで出会った参照の定義（正規化したラベルから指し先へ。同じラベルは最初の定義）。known は、
 	// 先の読みで集めた文書全体の定義で、参照の使用はこれに在るラベルだけをリンクとして読む。
-	defs  map[string]string
-	known map[string]string
+	defs       map[string]string
+	known      map[string]string
+	collecting bool
 }
 
 // refLabel は、参照のラベルを照らす形にします（大文字小文字と空白の並びを問わない）。
@@ -87,13 +88,19 @@ func refLabel(l string) string {
 // 後ろに置けるので、1度目の読みで定義を集め、2度目の読みで使用を解決する。
 func extract(content string, skip int) structure {
 	first := read(content, skip, nil)
+	defs := first.defs
+	if defs == nil {
+		defs = map[string]string{} // 定義が1つも無くても、2度目は解決する読みにする
+	}
 
-	return read(content, skip, first.defs).s
+	return read(content, skip, defs).s
 }
 
-// read は、known を文書全体の参照の定義として1度読みます。
+// read は、known を文書全体の参照の定義として1度読みます。known が nil なら定義を集める読みで、参照の使用の形を
+// ラベルによらず使用として読み飛ばす —— 定義の無いラベルとして `[` の次から読み直すと、リンクの文字の中の `<!--`
+// がコメントを開き、後ろの定義を集め損ねる。
 func read(content string, skip int, known map[string]string) extractor {
-	x := extractor{known: known}
+	x := extractor{known: known, collecting: known == nil}
 	off := 0
 	for i, line := range strings.Split(content, "\n") {
 		if i >= skip {
@@ -231,8 +238,10 @@ func (x *extractor) scan(s string, off int, comments bool) {
 				// 定義の無いラベルは参照ではない（`map[string][]byte` のような角括弧の地の文）。`[` の次から読み直すので、
 				// 続く `[x](dest)` は inline のリンクとして読む。
 				if label, textEnd, end, ok := parseRefUse(s, start); ok {
-					if dest, defined := x.known[label]; defined {
-						x.s.links = append(x.s.links, dest)
+					if dest, defined := x.known[label]; defined || x.collecting {
+						if defined {
+							x.s.links = append(x.s.links, dest)
+						}
 						x.scan(s[start+1:textEnd], off+start+1, false)
 						i = end
 

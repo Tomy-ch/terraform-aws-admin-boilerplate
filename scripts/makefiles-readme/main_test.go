@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 func writeTree(t *testing.T, root string, files map[string]string) {
@@ -137,6 +139,7 @@ func Test_run(t *testing.T) {
 			root := soundTree(t, appliedReadme)
 			writeTree(t, root, map[string]string{readmeTranslation: appliedReadme})
 			ja := filepath.Join(root, readmeTranslation)
+			testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
 			require.NoError(t, os.Chmod(ja, 0o000))
 			t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
 

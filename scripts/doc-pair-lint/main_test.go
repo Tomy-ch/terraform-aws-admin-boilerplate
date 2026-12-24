@@ -15,6 +15,8 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 const goodDecl = `[[exempt]]
@@ -272,6 +274,7 @@ func Test_run(t *testing.T) {
 		files := goodFiles()
 		root := repo(t, goodDecl, files)
 		ja := filepath.Join(root, "a", "SKILL.ja.md")
+		testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
 		require.NoError(t, os.Chmod(ja, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
 		err := run([]string{"-root", root}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
@@ -287,7 +290,7 @@ func Test_run(t *testing.T) {
 		files["b/SKILL.ja.md"] = strings.Replace(pairJa, "## 使い方", "### 使い方", 1)
 		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
 		require.ErrorIs(t, err, errFindings)
-		assert.Contains(t, err.Error(), "1 件")
+		assert.True(t, strings.HasPrefix(err.Error(), "1 件\n"), err.Error())
 		assert.Contains(t, err.Error(), "b/SKILL.ja.md: 見出しの階層の並びが食い違います")
 	})
 
@@ -494,6 +497,7 @@ func Test_readRegular(t *testing.T) {
 
 	write(t, root, "locked.md", "x")
 	locked := filepath.Join(root, "locked.md")
+	testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
 	require.NoError(t, os.Chmod(locked, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
 	_, err = readRegular(root, "locked.md")
@@ -508,6 +512,7 @@ func Test_statRegular(t *testing.T) {
 	require.NoError(t, statRegular(root, "a/b.md"))
 
 	locked := filepath.Join(root, "locked.md")
+	testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
 	require.NoError(t, os.WriteFile(locked, []byte("x"), 0o000))
 	require.NoError(t, statRegular(root, "locked.md"), "中身を読まないので、読めなくても在れば nil")
 

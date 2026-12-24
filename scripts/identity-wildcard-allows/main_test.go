@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 const (
@@ -195,12 +197,24 @@ func Test_sync(t *testing.T) {
 		require.NoError(t, sync(root, true, &bytes.Buffer{}))
 	})
 
-	t.Run("訳の区間の並びが正本と合わなければ、どちらも書かずに誤りを返す", func(t *testing.T) {
+	t.Run("訳の区間の数が正本と合わなければ、どちらも書かずに誤りを返す", func(t *testing.T) {
 		t.Parallel()
 
 		root := writeRepo(t, soundDecl, soundADR)
 		jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
 		require.NoError(t, os.WriteFile(jaFile, []byte("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->\n"), 0o600))
+
+		require.ErrorIs(t, sync(root, false, &bytes.Buffer{}), errRegion)
+		assert.Equal(t, soundADR, readADR(t, root))
+	})
+
+	t.Run("訳の区間の数が同じでも並びが正本と逆なら、どちらも書かずに誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		root := writeRepo(t, soundDecl, soundADR)
+		jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
+		require.NoError(t, os.WriteFile(jaFile, []byte("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->\n"+
+			"<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\n"), 0o600))
 
 		require.ErrorIs(t, sync(root, false, &bytes.Buffer{}), errRegion)
 		assert.Equal(t, soundADR, readADR(t, root))
@@ -238,6 +252,7 @@ func Test_sync(t *testing.T) {
 
 		root := writeRepo(t, soundDecl, soundADR)
 		jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
+		testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
 		require.NoError(t, os.WriteFile(jaFile, []byte("> 訳の注記\n\n"+soundADR), 0o000))
 		t.Cleanup(func() { _ = os.Chmod(jaFile, 0o600) })
 

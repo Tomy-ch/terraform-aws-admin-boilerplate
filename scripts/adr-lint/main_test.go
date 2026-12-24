@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
+
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 const soundADR = `# ADR-0001: なにか
@@ -1564,6 +1566,7 @@ func Test_collect(t *testing.T) {
 			t.Parallel()
 			root := writeADRs(t, map[string]string{"0001-a.md": soundADR, "0001-a.ja.md": soundADR})
 			ja := filepath.Join(root, "0001-a.ja.md")
+			testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
 			require.NoError(t, os.Chmod(ja, 0o000))
 			t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
 			docs, _, err := collect(root)
