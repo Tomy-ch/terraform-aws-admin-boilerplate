@@ -542,8 +542,8 @@ func Test_isMarker(t *testing.T) {
 		"some-tool\x3aline":          true,
 		"other-tool-2\x3aend":        true,
 		"sample\x3areplace-with":     true,
-		"= x":                        true,
-		"=":                          true,
+		"= x":                        false,
+		"=":                          false,
 		"BEGIN_MAKE_TARGETS .":       true,
 		"END_X":                      true,
 		"markdownlint-disable MD013": true,
@@ -556,4 +556,31 @@ func Test_isMarker(t *testing.T) {
 	} {
 		assert.Equal(t, want, isMarker(body), body)
 	}
+}
+
+func Test_extractor_marker(t *testing.T) {
+	t.Parallel()
+
+	markersOf := func(in string) []string {
+		var got []string
+		for _, m := range extract(in, 0).markers {
+			got = append(got, m.text)
+		}
+
+		return got
+	}
+	t.Run("replace の区間の外の = のコメントは印でない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, markersOf("<!-- = 連絡先: 差し替えてください -->\n"))
+	})
+	t.Run("replace-with から replace-end までの = のコメントは、空白の無い形も印", func(t *testing.T) {
+		t.Parallel()
+		in := "<!-- sample\x3areplace-begin -->\na\n<!-- sample\x3areplace-with -->\n<!-- =b -->\n<!-- = c -->\n<!-- sample\x3areplace-end -->\n<!-- = d -->\n"
+		assert.Equal(t, []string{"<!-- sample\x3areplace-begin -->", "<!-- sample\x3areplace-with -->", "<!-- =b -->", "<!-- = c -->", "<!-- sample\x3areplace-end -->"}, markersOf(in))
+	})
+	t.Run("replace-with と replace-end の間でない replace-begin の後ろの = は印でない", func(t *testing.T) {
+		t.Parallel()
+		in := "<!-- sample\x3areplace-begin -->\n<!-- = a -->\n"
+		assert.Equal(t, []string{"<!-- sample\x3areplace-begin -->"}, markersOf(in))
+	})
 }

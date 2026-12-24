@@ -1213,3 +1213,10 @@ func Test_topLevelFields(t *testing.T) {
 		})
 	}
 }
+
+func Test_withTranslations(t *testing.T) {
+	t.Parallel()
+
+	got := withTranslations([]string{"docs/a.md", "docs/b.ja.md", "x.yaml", "dir"})
+	assert.Equal(t, []string{"docs/a.md", "docs/b.ja.md", "x.yaml", "dir", "docs/a.ja.md"}, got)
+}

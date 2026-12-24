@@ -24,13 +24,33 @@ import (
 // markerRe が形で拾う。
 var markerPrefixes = []string{"BEGIN_", "END_", "markdownlint-"}
 
-// markerRe は、取り除きの印（`lib/markers` の形。名前空間はどれでも）と、replace の区間が戻す `= ` の行の、HTML コメントの
-// 中身（前後の空白を除く）。
-var markerRe = regexp.MustCompile(`^(?:[a-z][a-z0-9-]*:(?:begin|end|line|replace-begin|replace-with|replace-end)(?:[^A-Za-z0-9_-]|$)|=(?:[ \t]|$))`)
+// markerRe は、取り除きの印（`lib/markers` の形。名前空間はどれでも）の HTML コメントの中身（前後の空白を除く）。2つ目の
+// 組は印の語。
+var markerRe = regexp.MustCompile(`^[a-z][a-z0-9-]*:(begin|end|line|replace-begin|replace-with|replace-end)(?:[^A-Za-z0-9_-]|$)`)
 
-// isMarker は、HTML コメントの中身 body が照らす印かを返します。
+// isMarker は、HTML コメントの中身 body が、文書のどこにあっても照らす印かを返します。
 func isMarker(body string) bool {
 	return markerRe.MatchString(body) || slices.ContainsFunc(markerPrefixes, func(p string) bool { return strings.HasPrefix(body, p) })
+}
+
+// marker は、HTML コメントの中身 body が照らす印かを返し、replace の区間の中かを進めます。`=` で始まるコメントは、
+// replace-with から replace-end までの間でだけ、取り除いた後に戻る行として照らす（`lib/markers` の Strip と同じ）。
+func (x *extractor) marker(body string) bool {
+	if m := markerRe.FindStringSubmatch(body); m != nil {
+		switch m[1] {
+		case "replace-with":
+			x.inReplace = true
+		case "replace-end":
+			x.inReplace = false
+		}
+
+		return true
+	}
+	if strings.HasPrefix(body, "=") {
+		return x.inReplace
+	}
+
+	return isMarker(body)
 }
 
 var (
@@ -90,6 +110,8 @@ type extractor struct {
 	defs       map[string]string
 	known      map[string]string
 	collecting bool
+	// inReplace は、replace-with の印の後ろで、replace-end の印より前にいることです。
+	inReplace bool
 }
 
 // refLabel は、参照のラベルを照らす形にします（大文字小文字と空白の並びを問わない）。
@@ -230,7 +252,7 @@ func (x *extractor) scan(s string, off int, comments bool) {
 			}
 			x.commentBuf.WriteString(s[i : i+j])
 			x.inComment = false
-			if body := strings.TrimSpace(x.commentBuf.String()); isMarker(body) {
+			if body := strings.TrimSpace(x.commentBuf.String()); x.marker(body) {
 				x.s.markers = append(x.s.markers, marker{start: x.commentAt, end: off + i + j + 3})
 			}
 			i += j + 3

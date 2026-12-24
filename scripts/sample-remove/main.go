@@ -333,7 +333,19 @@ func removerPaths(rest, sel []domain) []string {
 	var out []string
 	for _, d := range rest {
 		if d.classOf() == classRemover {
-			out = append(out, d.paths...)
+			out = append(out, withTranslations(d.paths)...)
+		}
+	}
+	return out
+}
+
+// withTranslations は、paths に、そのうちの文書 X.md の訳 X.ja.md（ADR-0701 決定7）を足して返します。消す文書の訳は
+// 正本と一緒に消えるので、消すパスの中と同じく、印を解釈しない。
+func withTranslations(paths []string) []string {
+	out := slices.Clone(paths)
+	for _, p := range paths {
+		if base, ok := strings.CutSuffix(p, ".md"); ok && !strings.HasSuffix(p, translationSuffix) {
+			out = append(out, base+translationSuffix)
 		}
 	}
 	return out

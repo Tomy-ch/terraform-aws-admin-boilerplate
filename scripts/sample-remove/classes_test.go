@@ -284,6 +284,16 @@ func Test_present(t *testing.T) {
 			assert.Equal(t, []string{"paid", "tool"}, names(got))
 		})
 
+		t.Run("消す文書の訳の中の印は解釈しない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"guide.md": "a\n", "guide.ja.md": "a\n<!-- paid\x3abogus -->\n"})
+			ds := []domain{{name: "paid", class: classLicensed, paths: []string{"guide.md"}}}
+			got, err := present(root, ds, []string{"guide.md", "guide.ja.md"})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"paid"}, names(got))
+		})
+
 		t.Run("パスも印も無い domain は取り除き済みとして返さない", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
