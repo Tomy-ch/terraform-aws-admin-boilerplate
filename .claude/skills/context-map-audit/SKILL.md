@@ -37,7 +37,12 @@ Extract two sets:
 
 - **The edges** — counterpart, direction, label, cited evidence. Keep `未確定` edges; they are real
   entries and can drift like any other.
-- **The placed pairs** — every `(種類, 相手)` in 候補の対応, with the edge or 内側 it maps to.
+- **The placed pairs** — every `(種類, 相手)` in 候補の対応, with the edge or 内側 it maps to. Undo the
+  one escape (`\|` back to `|`) before comparing.
+
+Check the map's own shape before comparing: a pair placed more than once, or a placement naming an
+edge ID that 辺 does not have, is reported under 地図の形の誤り. A set difference cannot see a pair
+moved to a wrong or missing edge, so this check is what catches it.
 
 ## Step 2. Re-enumerate (deterministic — do not delegate)
 
@@ -58,8 +63,10 @@ Three kinds of divergence, kept separate because they ask for different things:
   edge or how it relates.
 - **相手が消えた辺** — a pair 候補の対応 places that the tool no longer prints, or an edge none of whose
   pairs remain. The map overstates the surface.
-- **根拠が変わった辺** — both present, but the evidence the map cites no longer supports the recorded
-  label. Open each cited `file:line` and the ADR it names: provider shapes now reaching a public
+- **根拠が変わった辺** — both present, but the evidence the map cites no longer holds. For a labelled
+  edge, ask whether it still supports the label; for a `未確定` edge, ask whether the structural facts
+  the map records, the evidence behind each candidate, and the premise of its open question still hold
+  (a contract parameter that lost its version is a change even though nobody chose a label). Open each cited `file:line` and the ADR it names: provider shapes now reaching a public
   `variable`, a published contract (a README's 公開契約, a contract parameter) withdrawn or newly added,
   a pair once 内側 whose writer is no longer declared in this repository.
 
@@ -71,6 +78,9 @@ someone relies on the label.
 ```text
 context-map-audit 結果（辺 <N> 件 / 地図の候補 <P> 件 / 列挙の候補 <M> 件）
 
+[地図の形の誤り] <n> 件
+  <種類> <相手> — <重複している / 辺に無い ID>
+
 [地図に無い接触点] <n> 件
   <種類> <相手> — <file:line>
 
@@ -78,14 +88,14 @@ context-map-audit 結果（辺 <N> 件 / 地図の候補 <P> 件 / 列挙の候�
   <種類> <相手>（<辺>）— 地図の記載 / 現状
 
 [根拠が変わった辺] <n> 件
-  <辺> — 記録したラベル: <L>
+  <辺> — 記録したラベル: <L か 未確定>
     地図の根拠: <引用されている file:line>
     現状: <その根拠がどう変わったか>
 
 [未確定のまま残っている辺] <n> 件
   <辺> — <地図に書かれた未解決の問い>
 
-総計: 追加の候補 <n>, 消滅 <n>, 根拠の変化 <n>, 未確定 <n>
+総計: 形の誤り <n>, 追加の候補 <n>, 消滅 <n>, 根拠の変化 <n>, 未確定 <n>
 ```
 
 State findings as observations. Do not write 「修正してください」「対応必須」 — which side is wrong is not
@@ -99,7 +109,8 @@ being answered.
 
 - Read: `docs/context-map.md`, the `make contact-points` output and the files it cites, the
   documents the map cites
-- Write: nothing
+- Write: nothing. `make contact-points` builds the tool under the gitignored `tmp/`; that is the only
+  file it touches, and it is not the map or the source
 - Never touch: the map, source code, `AGENTS.md`
 
 ## Constraints

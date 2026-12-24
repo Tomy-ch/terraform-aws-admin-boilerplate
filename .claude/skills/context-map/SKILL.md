@@ -1,7 +1,7 @@
 ---
 name: context-map
 description: >-
-  Draft and land this repository's Context Map at `docs/context-map.md` — the one document that characterises every place this repository exchanges a model with something it does not own (the AWS provider, the state backend, the shared parameters another repository or a human writes, the GitHub OIDC trust, the Slack channel, the application CI that pushes images, the registered domain) using Evans's relationship vocabulary for the edges (Customer-Supplier / Conformist / Open Host Service / Published Language / Anticorruption Layer / Separate Ways). The candidate set comes from `make contact-points`, never from a list in this file. It proposes candidate labels with evidence and asks the user to choose; it NEVER assigns one itself, and an edge may stay `未確定`. Use it when the map is missing or stale, when a new external dependency lands and the map needs an edge, or when someone asks how this repository relates to the systems around it — 「コンテキストマップを作って」「外部との関係を整理して」「接触点を洗い出して」. Do NOT use it to detect drift between the existing map and the repository (`context-map-audit`), to document how one integration works mechanically (the use case's README or ADR), or to restate a use case's public contract (`usecases/<use-case>/README.md`).
+  Draft and land this repository's Context Map at `docs/context-map.md` — the one document that characterises every place this repository exchanges a model with something it does not own (the AWS provider, the shared parameters another repository or a human writes, the GitHub OIDC trust, the Slack channel, the application CI that pushes images, the registered domain) using Evans's relationship vocabulary for the edges (Customer-Supplier / Conformist / Open Host Service / Published Language / Anticorruption Layer / Separate Ways). The candidate set comes from `make contact-points`, never from a list in this file. It proposes candidate labels with evidence and asks the user to choose; it NEVER assigns one itself, and an edge may stay `未確定`. Use it when the map is missing or stale, when a new external dependency lands and the map needs an edge, or when someone asks how this repository relates to the systems around it — 「コンテキストマップを作って」「外部との関係を整理して」「接触点を洗い出して」. Do NOT use it to detect drift between the existing map and the repository (`context-map-audit`), to document how one integration works mechanically (the use case's README or ADR), or to restate a use case's public contract (`usecases/<use-case>/README.md`).
 argument-hint: '[--update]'
 ---
 
@@ -153,7 +153,9 @@ Write `docs/context-map.md` in Japanese:
   moves.
 - **候補の対応** — every distinct `(種類, 相手)` pair from Step 1, each mapped to one edge or to 内側
   with the declaration that writes the other side. Write the 相手 exactly as the tool printed it,
-  inside backquotes, so the pair can be compared mechanically. A pair the map does not place is what
+  inside backquotes, with each `|` written as `\|` (the only escape; the audit undoes it before
+  comparing), so the pair can be compared mechanically. Each pair is placed exactly once, and each
+  edge ID it names exists in 辺. A pair the map does not place is what
   `/context-map-audit` reports first.
 - **図** — a mermaid diagram of nodes and labelled edges, no styling beyond the labels.
 - **この地図が覆わないもの** — what is deliberately excluded and why: use case to use case contracts
