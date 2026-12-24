@@ -386,12 +386,7 @@ func Test_runPlan(t *testing.T) {
 		})
 		fake, _ := fakeTool(t)
 		envPath := filepath.Join(base, "env/x")
-		tool := func(ctx context.Context, d string, env []string, s string, _ ...string) *exec.Cmd {
-			if d == envPath {
-				return tooltest.Missing(ctx, d, env, s)
-			}
-			return fake(ctx, d, env, s)
-		}
+		tool := missingWhere(fake, func(d, _ string) bool { return d == envPath })
 		var canaryArgs []string
 		err := runPlan(planArgs(base, "tmp/run"), &bytes.Buffer{}, tool, passCanary(&canaryArgs), tree(t, nil))
 		require.ErrorIs(t, err, errTool)
@@ -494,12 +489,7 @@ func Test_runPlan(t *testing.T) {
 			t.Run(drop, func(t *testing.T) {
 				t.Parallel()
 				world, root, _ := workWorld(t)
-				args := []string{"-base", planBase(t), "-data", "/d", "-out", "tmp/c/work"}
-				for i := 0; i < len(canaryFlags); i += 2 {
-					if canaryFlags[i] != drop {
-						args = append(args, canaryFlags[i], canaryFlags[i+1])
-					}
-				}
+				args := append([]string{"-base", planBase(t), "-data", "/d", "-out", "tmp/c/work"}, canaryFlagsWithout(drop)...)
 				before := snapshot(t, world)
 				tool, calls := fakeTool(t)
 				var canaryArgs []string
@@ -523,34 +513,6 @@ func Test_runPlan(t *testing.T) {
 		assert.Empty(t, calls())
 	})
 
-	bad := func(t *testing.T, flag, value string, mk func(root, outside string) []string) {
-		t.Helper()
-		world, root, outside := workWorld(t)
-		switch value {
-		case "<root>/keep":
-			value = filepath.Join(root, "keep")
-		case "<outside>":
-			value = outside
-		}
-		before := snapshot(t, world)
-		tool, calls := fakeTool(t)
-		var canaryArgs []string
-		args := mk(root, outside)
-		for i := range args {
-			if args[i] == "<bad>" {
-				args[i] = value
-			}
-		}
-		err := runPlan(args, &bytes.Buffer{}, tool, passCanary(&canaryArgs), root)
-		require.ErrorIs(t, err, errUsage)
-		assert.Equal(t, 2, exitCode(err))
-		if value != "" {
-			assert.Contains(t, err.Error(), fmt.Sprintf("%s %q", flag, value))
-		}
-		assert.Nil(t, canaryArgs, "canary を起動しない")
-		assert.Empty(t, calls())
-		assert.Equal(t, before, snapshot(t, world))
-	}
 	badValues := []string{
 		"", ".", "tmp", "tmp/", "tmp/.", "<root>/keep", "<outside>", "keep", "tmp/../keep", "../x", "TMP/x",
 		"tmp/out", "tmp/out/w", "tmp/self",
@@ -561,7 +523,7 @@ func Test_runPlan(t *testing.T) {
 		for _, v := range badValues {
 			t.Run(v, func(t *testing.T) {
 				t.Parallel()
-				bad(t, "-out", v, func(string, string) []string {
+				assertBadPlanFlag(t, "-out", v, func(string, string) []string {
 					return append([]string{"-base", planBase(t), "-data", "/d", "-out", "<bad>"}, canaryFlags...)
 				})
 			})
@@ -573,7 +535,7 @@ func Test_runPlan(t *testing.T) {
 		for _, v := range badValues {
 			t.Run(v, func(t *testing.T) {
 				t.Parallel()
-				bad(t, "-canary-work", v, func(string, string) []string {
+				assertBadPlanFlag(t, "-canary-work", v, func(string, string) []string {
 					return []string{"-base", planBase(t), "-data", "/d", "-out", "tmp/c/work", "-canary-data", "/cd", "-canary-work", "<bad>",
 						"-policy", "p", "-decl", "d.json", "-layer", "l.json", "-reference", "r"}
 				})
@@ -657,4 +619,47 @@ func Test_readLines(t *testing.T) {
 		_, err := readLines(filepath.Join(t.TempDir(), "none"))
 		require.ErrorIs(t, err, errRead)
 	})
+}
+
+// canaryFlagsWithout は、canaryFlags から引数 drop とその値を除いた写しを返す。
+func canaryFlagsWithout(drop string) []string {
+	var args []string
+	for i := 0; i < len(canaryFlags); i += 2 {
+		if canaryFlags[i] != drop {
+			args = append(args, canaryFlags[i], canaryFlags[i+1])
+		}
+	}
+	return args
+}
+
+// assertBadPlanFlag は、mk が組む引数の "<bad>" を value にした runPlan が、canary も道具も起動せず何も消さずに、flag を
+// 名指す errUsage で終了コード 2 を返すことを確かめる。value の "<root>/keep" と "<outside>" は、root の下の keep と
+// root の外の絶対パスに読み替える。
+func assertBadPlanFlag(t *testing.T, flag, value string, mk func(root, outside string) []string) {
+	t.Helper()
+	world, root, outside := workWorld(t)
+	switch value {
+	case "<root>/keep":
+		value = filepath.Join(root, "keep")
+	case "<outside>":
+		value = outside
+	}
+	before := snapshot(t, world)
+	tool, calls := fakeTool(t)
+	var canaryArgs []string
+	args := mk(root, outside)
+	for i := range args {
+		if args[i] == "<bad>" {
+			args[i] = value
+		}
+	}
+	err := runPlan(args, &bytes.Buffer{}, tool, passCanary(&canaryArgs), root)
+	require.ErrorIs(t, err, errUsage)
+	assert.Equal(t, 2, exitCode(err))
+	if value != "" {
+		assert.Contains(t, err.Error(), fmt.Sprintf("%s %q", flag, value))
+	}
+	assert.Nil(t, canaryArgs, "canary を起動しない")
+	assert.Empty(t, calls())
+	assert.Equal(t, before, snapshot(t, world))
 }

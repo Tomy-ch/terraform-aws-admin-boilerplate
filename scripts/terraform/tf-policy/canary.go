@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -85,49 +86,24 @@ func runCanary(args []string, w io.Writer, tool toolFunc, root string) error {
 	}
 	planDeclRaw, err := os.ReadFile(filepath.Clean(*planDecl))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", *planDecl, err)
+		return xerrors.Wrapf(errRead, subjectCauseFormat, *planDecl, err)
 	}
 	if _, err := workdir.Recreate(root, *work); err != nil {
 		return xerrors.Wrapf(err, "%s の作り直し", workAbs)
 	}
 	layerRaw, err := os.ReadFile(filepath.Clean(*layerDecl))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", *layerDecl, err)
+		return xerrors.Wrapf(errRead, subjectCauseFormat, *layerDecl, err)
 	}
 	nullValues, err := awsNullValues(layerRaw)
 	if err != nil {
 		return err
 	}
 	cases := canaryCases(*reference, layerRaw, nullValues)
-	verified := map[string][]byte{}
-	var failed []string
-	for _, c := range cases {
-		dir := filepath.Join(workAbs, c.name)
-		if err := buildCase(dir, *policy, planDeclRaw, layerRaw, c); err != nil {
-			return xerrors.Wrapf(err, "%s の fixture", c.name)
-		}
-		verifyStep := stepVerify
-		if c.timeout {
-			verifyStep = stepVerifyTimeout
-		}
-		out, err := policyChain(dir, *data, verifyStep, tool, verified)
-		if xerrors.Is(err, errTool) {
-			if len(failed) == 0 {
-				return err
-			}
-
-			return xerrors.Wrapf(err, "canary %s で打ち切りました（それまでに落ちたケース: %s）", c.name, strings.Join(failed, " "))
-		}
-		ok := strings.Contains(out, c.pattern)
-		if c.pass {
-			ok = ok && err == nil
-		} else {
-			ok = ok && err != nil
-		}
-		if !ok {
-			failed = append(failed, c.name)
-			fmt.Fprintf(w, "--- canary %s の出力（err: %v）:\n%s\n", c.name, err, out)
-		}
+	run := canaryRun{work: workAbs, policy: *policy, data: *data, planDecl: planDeclRaw, layerDecl: layerRaw}
+	failed, err := run.runCases(cases, w, tool)
+	if err != nil {
+		return err
 	}
 	if len(failed) > 0 {
 		return xerrors.Wrapf(errCanary, "tf-policy の canary が期待どおりでなかったケース: %s", strings.Join(failed, " "))
@@ -135,6 +111,62 @@ func runCanary(args []string, w io.Writer, tool toolFunc, root string) error {
 	fmt.Fprintf(w, "✅ tf-policy は違反の無い入力で通り、実物の Conftest が評価しない規則・テストの件数のずれ・上限を超えた Rego のテスト・違反・unknown の文書・宣言と schema のずれ・mock の override が隠さない書いた引数で落ちる（%d ケース）\n", len(cases))
 
 	return nil
+}
+
+// canaryRun は、runCanary のケースが共有する配置の材料です。work は fixture を建てる絶対パス、data は TF_DATA_DIR を置く
+// ディレクトリ、planDecl と layerDecl は Rego のテストに渡す宣言の中身です。
+type canaryRun struct {
+	work, policy, data  string
+	planDecl, layerDecl []byte
+}
+
+// runCases は、cases を順に建てて Policy Test の段に通し、期待どおりでなかったケースの名前を返します。期待どおりでない
+// ケースは、その出力を w に書きます。fixture を建てられなければその誤りを、[errTool] のときは残りを走らせずに [errTool] を
+// 返し、それまでに落ちたケースは文面にだけ添えます。
+func (r canaryRun) runCases(cases []canaryCase, w io.Writer, tool toolFunc) ([]string, error) {
+	verified := map[string][]byte{}
+	var failed []string
+	for _, c := range cases {
+		dir := filepath.Join(r.work, c.name)
+		if err := buildCase(dir, r.policy, r.planDecl, r.layerDecl, c); err != nil {
+			return nil, xerrors.Wrapf(err, "%s の fixture", c.name)
+		}
+		out, err := policyChain(dir, r.data, c.verifyStep(), tool, verified)
+		if xerrors.Is(err, errTool) {
+			return nil, abortedCanary(err, c.name, failed)
+		}
+		if !c.matches(out, err) {
+			failed = append(failed, c.name)
+			fmt.Fprintf(w, "--- canary %s の出力（err: %v）:\n%s\n", c.name, err, out)
+		}
+	}
+
+	return failed, nil
+}
+
+// abortedCanary は、ケース name で道具の誤り err が出て打ち切ったことを、それまでに落ちたケース failed とともに返します。
+// failed が空なら err をそのまま返します。
+func abortedCanary(err error, name string, failed []string) error {
+	if len(failed) == 0 {
+		return err
+	}
+
+	return xerrors.Wrapf(err, "canary %s で打ち切りました（それまでに落ちたケース: %s）", name, strings.Join(failed, " "))
+}
+
+// verifyStep は、ケースの Rego のテストを走らせる段（timeout なら stepVerifyTimeout、そうでなければ stepVerify）を返します。
+func (c canaryCase) verifyStep() string {
+	if c.timeout {
+		return stepVerifyTimeout
+	}
+
+	return stepVerify
+}
+
+// matches は、Policy Test の段の出力 out と誤り err が、ケースの期待（pattern が出力に現れ、pass なら通り、そうでなければ
+// 落ちる）どおりかを返します。
+func (c canaryCase) matches(out string, err error) bool {
+	return strings.Contains(out, c.pattern) && c.pass == (err == nil)
 }
 
 func planCanary(root string) canaryFunc {
@@ -282,14 +314,14 @@ func buildCase(dir, policy string, planDecl, layerDecl []byte, c canaryCase) err
 	if err != nil {
 		return xerrors.Wrap(err, "canary の宣言")
 	}
-	if err := writeText(filepath.Join(dir, "data.json"), string(raw)+"\n"); err != nil {
+	if err := writeText(filepath.Join(dir, layoutDeclFile), string(raw)+"\n"); err != nil {
 		return err
 	}
 	layer := []byte(canaryLayer)
 	if c.layer != nil {
 		layer = c.layer(nil)
 	}
-	if err := writeText(filepath.Join(dir, "layer.json"), string(layer)+"\n"); err != nil {
+	if err := writeText(filepath.Join(dir, layoutLayerFile), string(layer)+"\n"); err != nil {
 		return err
 	}
 	root := filepath.Join(dir, "base", "usecases", "x", "reference")
@@ -312,7 +344,7 @@ func buildCase(dir, policy string, planDecl, layerDecl []byte, c canaryCase) err
 func copyPolicy(src, dst string) error {
 	root, err := os.OpenRoot(src)
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", src, err)
+		return xerrors.Wrapf(errRead, subjectCauseFormat, src, err)
 	}
 	defer func() { _ = root.Close() }()
 	hits := map[string]int{}
@@ -320,39 +352,55 @@ func copyPolicy(src, dst string) error {
 		if err != nil || e.IsDir() {
 			return err
 		}
-		if !strings.Contains(p, "/") {
-			for _, pat := range canaryExcluded {
-				if ok, _ := path.Match(pat, e.Name()); ok {
-					hits[pat]++
+		if pat, ok := excludedPattern(p); ok {
+			hits[pat]++
 
-					return nil
-				}
-			}
+			return nil
 		}
 		raw, err := root.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		if m := packageLine.FindSubmatch(raw); m != nil && strings.HasPrefix(string(m[1]), envNamespacePrefix) {
+		if envPolicy(raw) {
 			return nil
 		}
 
 		return writeText(filepath.Join(dst, filepath.FromSlash(p)), string(raw))
 	})
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", src, err)
+		return xerrors.Wrapf(errRead, subjectCauseFormat, src, err)
 	}
-	var unused []string
-	for _, pat := range canaryExcluded {
-		if hits[pat] == 0 {
-			unused = append(unused, pat)
-		}
-	}
+	unused := slices.DeleteFunc(slices.Clone(canaryExcluded), func(pat string) bool { return hits[pat] > 0 })
 	if len(unused) > 0 {
 		return xerrors.Wrapf(errCanary, "外すパターンが Policy の木の rego に1つも当たりません: %s", strings.Join(unused, " "))
 	}
 
 	return nil
+}
+
+// excludedPattern は、Policy の木の直下のファイル p が当たる canaryExcluded の最初のパターンを返します。p が木の直下に
+// 無いか、どのパターンにも当たらなければ false です。
+func excludedPattern(p string) (string, bool) {
+	if strings.Contains(p, "/") {
+		return "", false
+	}
+	i := slices.IndexFunc(canaryExcluded, func(pat string) bool {
+		ok, _ := path.Match(pat, path.Base(p))
+
+		return ok
+	})
+	if i < 0 {
+		return "", false
+	}
+
+	return canaryExcluded[i], true
+}
+
+// envPolicy は、rego の package が envNamespacePrefix で始まるかを返します。package の行が無ければ false です。
+func envPolicy(raw []byte) bool {
+	m := packageLine.FindSubmatch(raw)
+
+	return m != nil && strings.HasPrefix(string(m[1]), envNamespacePrefix)
 }
 
 // policyChain は、ケースの配置 dir で Policy Test の段を順に走らせ、出力と、最初に落ちた段のエラーを返します。
@@ -415,7 +463,7 @@ func policyChain(dir, data, verifyStep string, tool toolFunc, verified map[strin
 	if err := planRoots(roots, data, outDir, &out, tool); err != nil {
 		return out.String(), err
 	}
-	declRaw, err := os.ReadFile(filepath.Clean(filepath.Join(dir, "data.json")))
+	declRaw, err := os.ReadFile(filepath.Clean(filepath.Join(dir, layoutDeclFile)))
 	if err != nil {
 		return out.String(), xerrors.Wrapf(errRead, "%v", err)
 	}
@@ -443,7 +491,7 @@ func policyChain(dir, data, verifyStep string, tool toolFunc, verified map[strin
 	}
 	namespaces := referenceNamespaces(rules)
 	result, err := applyPolicy(filepath.Join(dir, "apply"), filepath.Join(dir, "rego"), namespaces, filepath.Join(outDir, "inputs"),
-		filepath.Join(dir, "data.json"), filepath.Join(dir, "layer.json"), filepath.Join(outDir, "provider-schema.json"), &out, tool)
+		filepath.Join(dir, layoutDeclFile), filepath.Join(dir, layoutLayerFile), filepath.Join(outDir, "provider-schema.json"), &out, tool)
 	if err != nil {
 		return out.String(), xerrors.Wrap(err, "conftest test")
 	}
@@ -474,7 +522,7 @@ func verifyKey(dir, verifyStep string, files []regotest.File) (string, error) {
 	for _, name := range []string{"rego/decl.json", "layer-decl.json"} {
 		raw, err := os.ReadFile(filepath.Clean(filepath.Join(dir, name)))
 		if err != nil {
-			return "", xerrors.Wrapf(errRead, "%s: %v", name, err)
+			return "", xerrors.Wrapf(errRead, subjectCauseFormat, name, err)
 		}
 		fmt.Fprintf(h, "%s\x00%s\x00", name, raw)
 	}
@@ -487,7 +535,7 @@ func writeText(p, body string) error {
 		return xerrors.Wrapf(err, "%s の作成", filepath.Dir(p))
 	}
 	if err := atomicwrite.Apply(map[string]string{p: body}, 0o600); err != nil {
-		return xerrors.Wrapf(err, "%s の書き込み", p)
+		return xerrors.Wrapf(err, writingFormat, p)
 	}
 
 	return nil

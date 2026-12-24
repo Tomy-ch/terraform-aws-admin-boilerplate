@@ -28,7 +28,7 @@ var packageLine = regexp.MustCompile(`(?m)^package[ \t]+([A-Za-z0-9_.]+)`)
 func selectPolicy(src, dst string, namespaces []string) error {
 	root, err := os.OpenRoot(src)
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", src, err)
+		return xerrors.Wrapf(errRead, subjectCauseFormat, src, err)
 	}
 	defer func() { _ = root.Close() }()
 	found := map[string]bool{}
@@ -54,7 +54,7 @@ func selectPolicy(src, dst string, namespaces []string) error {
 		return writeText(filepath.Join(dst, filepath.FromSlash(p)), string(raw))
 	})
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", src, err)
+		return xerrors.Wrapf(errRead, subjectCauseFormat, src, err)
 	}
 	var missing []string
 	for _, ns := range namespaces {
@@ -73,7 +73,7 @@ func selectPolicy(src, dst string, namespaces []string) error {
 func copyInputs(src, dst string) (int, error) {
 	entries, err := os.ReadDir(src)
 	if err != nil {
-		return 0, xerrors.Wrapf(errRead, "%s: %v", src, err)
+		return 0, xerrors.Wrapf(errRead, subjectCauseFormat, src, err)
 	}
 	n := 0
 	for _, e := range entries {
@@ -82,7 +82,7 @@ func copyInputs(src, dst string) (int, error) {
 		}
 		raw, err := os.ReadFile(filepath.Clean(filepath.Join(src, e.Name())))
 		if err != nil {
-			return 0, xerrors.Wrapf(errRead, "%s: %v", e.Name(), err)
+			return 0, xerrors.Wrapf(errRead, subjectCauseFormat, e.Name(), err)
 		}
 		if err := writeText(filepath.Join(dst, e.Name()), string(raw)); err != nil {
 			return 0, err
@@ -109,7 +109,7 @@ func applyPolicy(dir, policy string, namespaces []string, inputs, decl, layer, s
 	if err := selectPolicy(policy, filepath.Join(dir, "rego"), namespaces); err != nil {
 		return nil, err
 	}
-	files := map[string]string{decl: "data.json", layer: "layer.json"}
+	files := map[string]string{decl: layoutDeclFile, layer: layoutLayerFile}
 	if schema != "" {
 		files[schema] = filepath.Join("out", "provider-schema.json")
 	} else if err := writeText(filepath.Join(dir, "out", "provider-schema.json"), "{}\n"); err != nil {
@@ -118,7 +118,7 @@ func applyPolicy(dir, policy string, namespaces []string, inputs, decl, layer, s
 	for src, dst := range files {
 		raw, err := os.ReadFile(filepath.Clean(src))
 		if err != nil {
-			return nil, xerrors.Wrapf(errRead, "%s: %v", src, err)
+			return nil, xerrors.Wrapf(errRead, subjectCauseFormat, src, err)
 		}
 		if err := writeText(filepath.Join(dir, dst), string(raw)); err != nil {
 			return nil, err
@@ -188,6 +188,9 @@ func within(dir, p string) bool {
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
+// canaryNamespaceA は、applyCanary の Policy の木で、すべての入力に掛ける package です。
+const canaryNamespaceA = "plan.a"
+
 // canaryRego は、applyCanary の Policy の木です。plan.lib は規則を持たない共通部、plan.env_b は env の入力にだけ掛ける
 // package です。どちらの規則も、入力の bad が true のときだけ落とす。
 var canaryRego = map[string]string{
@@ -216,8 +219,8 @@ func applyCanary(dir string, w io.Writer, tool toolFunc) error {
 		evaluated    []string
 		failures     []string
 	}{
-		{"ok", "ok", []string{"plan.a"}, []string{"plan.a"}, nil},
-		{"violation", "bad", []string{"plan.a"}, []string{"plan.a"}, []string{"[CANARY-A] a"}},
+		{"ok", "ok", []string{canaryNamespaceA}, []string{canaryNamespaceA}, nil},
+		{"violation", "bad", []string{canaryNamespaceA}, []string{canaryNamespaceA}, []string{"[CANARY-A] a"}},
 		{"env", "bad", []string{"plan.env_b"}, []string{"plan.env_b"}, []string{"[CANARY-B] b"}},
 	}
 	var failed []string
@@ -282,40 +285,19 @@ func runApply(args []string, w io.Writer, tool toolFunc, root string) error {
 	if _, err := workdir.Resolve(root, *work); err != nil {
 		return xerrors.Wrapf(errUsage, "-work %v", err)
 	}
-	targets := []struct {
-		inputs, namespaces, schema, result, name string
-	}{
-		{filepath.Join(*run, "inputs"), filepath.Join(*run, "namespaces.txt"), *schema, *result, "reference"},
-		{filepath.Join(*run, "env", "inputs"), filepath.Join(*run, "env", "namespaces.txt"), "", *envResult, "env"},
+	targets := []applyTarget{
+		{filepath.Join(*run, "inputs"), filepath.Join(*run, namespacesFile), *schema, *result, "reference"},
+		{filepath.Join(*run, "env", "inputs"), filepath.Join(*run, "env", namespacesFile), "", *envResult, "env"},
 	}
-	read := []string{*run, *policy, *decl, *layer, *schema, *result, *envResult}
-	for _, t := range targets {
-		read = append(read, t.inputs, t.namespaces)
+	if err := checkWorkOverlap(root, *work, []string{*run, *policy, *decl, *layer, *schema, *result, *envResult}, targets); err != nil {
+		return err
 	}
-	if overlapping, ok := overlaps(root, *work, read...); ok {
-		return xerrors.Wrapf(errUsage, "-work %q と %s が重なります（作り直すと消えます）", *work, overlapping)
+	if err := checkResultFiles(root, *result, *envResult); err != nil {
+		return err
 	}
-	if absPath(root, *result) == absPath(root, *envResult) || realPath(absPath(root, *result)) == realPath(absPath(root, *envResult)) {
-		return xerrors.Wrapf(errUsage, "-result と -env-result が同じファイル %q を指します", *result)
-	}
-	for _, r := range []string{*result, *envResult} {
-		if info, err := os.Lstat(r); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return xerrors.Wrapf(errUsage, "結果のファイル %q が symlink です", r)
-		}
-		if info, err := os.Stat(filepath.Dir(r)); err != nil || !info.IsDir() {
-			return xerrors.Wrapf(errUsage, "結果のファイル %q を置くディレクトリがありません", r)
-		}
-	}
-	lists := make([][]string, len(targets))
-	for i, t := range targets {
-		namespaces, err := readLines(t.namespaces)
-		if err != nil {
-			return err
-		}
-		if len(namespaces) == 0 {
-			return xerrors.Wrapf(errFailed, "%s に package が1つも並んでいません", t.namespaces)
-		}
-		lists[i] = namespaces
+	lists, err := readNamespaceLists(targets)
+	if err != nil {
+		return err
 	}
 	dir, err := workdir.Recreate(root, *work)
 	if err != nil {
@@ -324,9 +306,70 @@ func runApply(args []string, w io.Writer, tool toolFunc, root string) error {
 	if err := applyCanary(filepath.Join(dir, "canary"), w, tool); err != nil {
 		return xerrors.Wrap(err, "canary が落ちたので、本走査を行いません")
 	}
+
+	return applyTargets(dir, *policy, *decl, *layer, targets, lists, w, tool)
+}
+
+// applyTarget は、runApply が Policy を掛ける入力の1組です。inputs は入力の置き場、namespaces は掛ける package の一覧、
+// schema は非推奨の書ける引数の一覧（空なら空の一覧）、result は結果の JSON を書くファイル、name は配置の名前です。
+type applyTarget struct {
+	inputs, namespaces, schema, result, name string
+}
+
+// checkWorkOverlap は、-work が fixed と各 target の入力・一覧のどれかと重なれば errUsage を返します。
+func checkWorkOverlap(root, work string, fixed []string, targets []applyTarget) error {
+	read := slices.Clone(fixed)
+	for _, t := range targets {
+		read = append(read, t.inputs, t.namespaces)
+	}
+	if overlapping, ok := overlaps(root, work, read...); ok {
+		return xerrors.Wrapf(errUsage, "-work %q と %s が重なります（作り直すと消えます）", work, overlapping)
+	}
+
+	return nil
+}
+
+// checkResultFiles は、result と envResult が同じファイルを指すか、どちらかが symlink か、置くディレクトリが無ければ
+// errUsage を返します。
+func checkResultFiles(root, result, envResult string) error {
+	if absPath(root, result) == absPath(root, envResult) || realPath(absPath(root, result)) == realPath(absPath(root, envResult)) {
+		return xerrors.Wrapf(errUsage, "-result と -env-result が同じファイル %q を指します", result)
+	}
+	for _, r := range []string{result, envResult} {
+		if info, err := os.Lstat(r); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return xerrors.Wrapf(errUsage, "結果のファイル %q が symlink です", r)
+		}
+		if info, err := os.Stat(filepath.Dir(r)); err != nil || !info.IsDir() {
+			return xerrors.Wrapf(errUsage, "結果のファイル %q を置くディレクトリがありません", r)
+		}
+	}
+
+	return nil
+}
+
+// readNamespaceLists は、各 target の一覧を読み、target の順に返します。一覧を読めなければ errRead、空なら errFailed です。
+func readNamespaceLists(targets []applyTarget) ([][]string, error) {
+	lists := make([][]string, len(targets))
+	for i, t := range targets {
+		namespaces, err := readLines(t.namespaces)
+		if err != nil {
+			return nil, err
+		}
+		if len(namespaces) == 0 {
+			return nil, xerrors.Wrapf(errFailed, "%s に package が1つも並んでいません", t.namespaces)
+		}
+		lists[i] = namespaces
+	}
+
+	return lists, nil
+}
+
+// applyTargets は、各 target に lists の同じ位置の package を dir/<name> の配置で applyPolicy で掛け、すべて通ってから
+// 結果を各 target の result に書きます。どれかが落ちれば、どの結果も書きません。
+func applyTargets(dir, policy, decl, layer string, targets []applyTarget, lists [][]string, w io.Writer, tool toolFunc) error {
 	outs := make([][]byte, len(targets))
 	for i, t := range targets {
-		out, err := applyPolicy(filepath.Join(dir, t.name), *policy, lists[i], t.inputs, *decl, *layer, t.schema, w, tool)
+		out, err := applyPolicy(filepath.Join(dir, t.name), policy, lists[i], t.inputs, decl, layer, t.schema, w, tool)
 		if err != nil {
 			return xerrors.Wrapf(err, "%s の入力", t.name)
 		}
@@ -334,7 +377,7 @@ func runApply(args []string, w io.Writer, tool toolFunc, root string) error {
 	}
 	for i, t := range targets {
 		if err := os.WriteFile(filepath.Clean(t.result), outs[i], 0o600); err != nil {
-			return xerrors.Wrapf(err, "%s の書き込み", t.result)
+			return xerrors.Wrapf(err, writingFormat, t.result)
 		}
 	}
 

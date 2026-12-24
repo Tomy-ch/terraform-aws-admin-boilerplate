@@ -485,3 +485,135 @@ func Test_absPath(t *testing.T) {
 		assert.Equal(t, "/x/y", absPath("/r", "/x/y"))
 	})
 }
+
+func Test_checkWorkOverlap(t *testing.T) {
+	t.Parallel()
+
+	targets := []applyTarget{{inputs: "run/inputs", namespaces: "run/namespaces.txt", name: "reference"}}
+
+	t.Run("どれとも重ならなければ通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkWorkOverlap(tree(t, nil), "tmp/w", []string{"policy"}, targets))
+	})
+
+	t.Run("fixed のパスと重なれば、それを名指して errUsage", func(t *testing.T) {
+		t.Parallel()
+		err := checkWorkOverlap(tree(t, nil), "tmp/w", []string{"tmp/w/policy"}, targets)
+		require.ErrorIs(t, err, errUsage)
+		assert.Contains(t, err.Error(), `-work "tmp/w" と tmp/w/policy が重なります`)
+	})
+
+	t.Run("target の一覧と重なれば、それを名指して errUsage", func(t *testing.T) {
+		t.Parallel()
+		err := checkWorkOverlap(tree(t, nil), "run", []string{"policy"}, targets)
+		require.ErrorIs(t, err, errUsage)
+		assert.Contains(t, err.Error(), "run/inputs")
+	})
+}
+
+func Test_checkResultFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("別のファイルで、置くディレクトリがあれば通る", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, map[string]string{"out/.keep": ""})
+		require.NoError(t, checkResultFiles(root, filepath.Join(root, "out", "a.json"), filepath.Join(root, "out", "b.json")))
+	})
+
+	t.Run("同じファイルを指せば errUsage", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, map[string]string{"out/.keep": ""})
+		err := checkResultFiles(root, "out/a.json", filepath.Join(root, "out", "a.json"))
+		require.ErrorIs(t, err, errUsage)
+		assert.Contains(t, err.Error(), "-result と -env-result が同じファイル")
+	})
+
+	t.Run("symlink なら errUsage", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, map[string]string{"out/x": ""})
+		link := filepath.Join(root, "out", "a.json")
+		require.NoError(t, os.Symlink(filepath.Join(root, "out", "x"), link))
+		err := checkResultFiles(root, link, filepath.Join(root, "out", "b.json"))
+		require.ErrorIs(t, err, errUsage)
+		assert.Contains(t, err.Error(), "が symlink です")
+	})
+
+	t.Run("置くディレクトリが無ければ errUsage", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, map[string]string{"out/.keep": ""})
+		err := checkResultFiles(root, filepath.Join(root, "out", "a.json"), filepath.Join(root, "none", "b.json"))
+		require.ErrorIs(t, err, errUsage)
+		assert.Contains(t, err.Error(), "を置くディレクトリがありません")
+	})
+}
+
+func Test_readNamespaceLists(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各 target の一覧を target の順に返す", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"a.txt": "plan.a\nplan.b\n", "b.txt": "plan.env_x\n"})
+		got, err := readNamespaceLists([]applyTarget{{namespaces: filepath.Join(dir, "a.txt")}, {namespaces: filepath.Join(dir, "b.txt")}})
+		require.NoError(t, err)
+		assert.Equal(t, [][]string{{"plan.a", "plan.b"}, {"plan.env_x"}}, got)
+	})
+
+	t.Run("一覧が空なら errFailed", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"a.txt": "\n"})
+		_, err := readNamespaceLists([]applyTarget{{namespaces: filepath.Join(dir, "a.txt")}})
+		require.ErrorIs(t, err, errFailed)
+	})
+
+	t.Run("一覧を読めなければ errRead", func(t *testing.T) {
+		t.Parallel()
+		_, err := readNamespaceLists([]applyTarget{{namespaces: filepath.Join(t.TempDir(), "none")}})
+		require.ErrorIs(t, err, errRead)
+	})
+}
+
+func Test_applyTargets(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (string, []applyTarget) {
+		t.Helper()
+		src := tree(t, map[string]string{"in/a.json": "{}", "d.json": "D", "l.json": "L", "res/.keep": ""})
+		return src, []applyTarget{
+			{inputs: filepath.Join(src, "in"), result: filepath.Join(src, "res", "ref.json"), name: "reference"},
+			{inputs: filepath.Join(src, "in"), result: filepath.Join(src, "res", "env.json"), name: "env"},
+		}
+	}
+	lists := [][]string{{"plan.a"}, {"plan.env_x"}}
+
+	t.Run("各 target に掛けてから、結果を各 result に書く", func(t *testing.T) {
+		t.Parallel()
+		src, targets := setup(t)
+		var got []string
+		tool := conftestTool(t, &got, nil, map[string]string{"reference": "R", "env": "E"})
+		require.NoError(t, applyTargets(t.TempDir(), applyTree(t), filepath.Join(src, "d.json"), filepath.Join(src, "l.json"), targets, lists, &bytes.Buffer{}, tool))
+		assert.Equal(t, []string{"reference " + stepConftest, "env " + stepConftest}, got)
+		assert.Equal(t, "R", readText(t, filepath.Join(src, "res", "ref.json")))
+		assert.Equal(t, "E", readText(t, filepath.Join(src, "res", "env.json")))
+	})
+
+	t.Run("後の target が落ちれば、どの結果も書かずに名指す", func(t *testing.T) {
+		t.Parallel()
+		src, targets := setup(t)
+		targets[1].inputs = filepath.Join(src, "none")
+		var got []string
+		err := applyTargets(t.TempDir(), applyTree(t), filepath.Join(src, "d.json"), filepath.Join(src, "l.json"), targets, lists, &bytes.Buffer{}, conftestTool(t, &got, nil, nil))
+		require.ErrorIs(t, err, errRead)
+		assert.Contains(t, err.Error(), "env の入力")
+		assert.NoFileExists(t, filepath.Join(src, "res", "ref.json"))
+	})
+
+	t.Run("結果を書けなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		src, targets := setup(t)
+		targets[0].result = filepath.Join(src, "none", "ref.json")
+		var got []string
+		err := applyTargets(t.TempDir(), applyTree(t), filepath.Join(src, "d.json"), filepath.Join(src, "l.json"), targets, lists, &bytes.Buffer{}, conftestTool(t, &got, nil, nil))
+		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.Contains(t, err.Error(), "の書き込み")
+	})
+}
