@@ -455,6 +455,96 @@ func Test_walker_walk(t *testing.T) {
 	})
 }
 
+func Test_walker_walkRelative(t *testing.T) {
+	t.Parallel()
+
+	t.Run("source が鎖なら、相対の段をその参照へ足して位置を返す", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		e := &hclsyntax.RelativeTraversalExpr{Source: scopeTraversal("var", "x"), Traversal: hcl.Traversal{hcl.TraverseAttr{Name: "y"}}}
+		got, err := w.walkRelative(e, scope{})
+		require.NoError(t, err)
+		assert.Equal(t, 0, got)
+		assert.Equal(t, []step{{Kind: stepAttr, Name: "x"}, {Kind: stepAttr, Name: "y"}}, w.refs[0].Steps)
+	})
+
+	t.Run("source が鎖でなければ -1 を返し、参照を足さない", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		e := &hclsyntax.RelativeTraversalExpr{Source: &hclsyntax.LiteralValueExpr{Val: cty.True}, Traversal: hcl.Traversal{hcl.TraverseAttr{Name: "y"}}}
+		got, err := w.walkRelative(e, scope{})
+		require.NoError(t, err)
+		assert.Equal(t, -1, got)
+		assert.Empty(t, w.refs)
+	})
+
+	t.Run("知らない段は errUnknownExpression", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		e := &hclsyntax.RelativeTraversalExpr{Source: scopeTraversal("var", "x"), Traversal: hcl.Traversal{hcl.TraverseRoot{Name: "a"}}}
+		_, err := w.walkRelative(e, scope{})
+		require.ErrorIs(t, err, errUnknownExpression)
+	})
+}
+
+func Test_walker_walkIndex(t *testing.T) {
+	t.Parallel()
+
+	t.Run("collection が鎖なら、添字の段を足し、key の参照の within にその段を置く", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		e := &hclsyntax.IndexExpr{Collection: scopeTraversal("var", "m"), Key: scopeTraversal("var", "k")}
+		got, err := w.walkIndex(e, scope{})
+		require.NoError(t, err)
+		assert.Equal(t, 0, got)
+		require.Len(t, w.refs, 2)
+		assert.Equal(t, stepIndex, w.refs[0].Steps[1].Kind)
+		assert.Equal(t, []within{{Ref: 0, Step: 1}}, w.refs[1].Within)
+	})
+
+	t.Run("collection が鎖でなければ、key を外側の within のまま歩く", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		e := &hclsyntax.IndexExpr{Collection: &hclsyntax.LiteralValueExpr{Val: cty.True}, Key: scopeTraversal("var", "k")}
+		got, err := w.walkIndex(e, scope{within: []within{{Ref: 7, Step: 2}}})
+		require.NoError(t, err)
+		assert.Equal(t, -1, got)
+		require.Len(t, w.refs, 1)
+		assert.Equal(t, []within{{Ref: 7, Step: 2}}, w.refs[0].Within)
+	})
+
+	t.Run("collection の誤りで止まり、key を歩かない", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		e := &hclsyntax.IndexExpr{Collection: newUnknown(), Key: scopeTraversal("var", "k")}
+		_, err := w.walkIndex(e, scope{})
+		require.ErrorIs(t, err, errUnknownExpression)
+		assert.Empty(t, w.refs)
+	})
+}
+
+func Test_walker_walkSplat(t *testing.T) {
+	t.Parallel()
+
+	t.Run("source が鎖なら splat の段を足し、Each の段は参照に付けない", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		e, ok := parseExpr(t, `var.x[*].y`).(*hclsyntax.SplatExpr)
+		require.True(t, ok, "fixture の式が splat でない")
+		require.NoError(t, w.walkSplat(e, scope{}))
+		require.Len(t, w.refs, 1)
+		assert.Equal(t, []step{{Kind: stepAttr, Name: "x"}, {Kind: stepSplat}}, w.refs[0].Steps)
+	})
+
+	t.Run("source の誤りで止まり、Each を歩かない", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		e := &hclsyntax.SplatExpr{Source: newUnknown(), Each: scopeTraversal("var", "k")}
+		require.ErrorIs(t, w.walkSplat(e, scope{}), errUnknownExpression)
+		assert.Empty(t, w.refs)
+	})
+}
+
 func Test_stepsOf(t *testing.T) {
 	t.Parallel()
 
