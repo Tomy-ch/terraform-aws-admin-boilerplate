@@ -1,6 +1,7 @@
 package tooldir
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"scripts/lib/testenv"
 )
 
 func TestValid(t *testing.T) {
@@ -112,7 +115,24 @@ func TestScan(t *testing.T) {
 		n, bad, err := Scan(mk(t, "a/x/main.go", "a/extra/probe/main.go", "a/x/internal/i/i.go"))
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
-		assert.Equal(t, []string{"a/extra: 置き場の直下に Go のファイルが無い"}, bad)
+		assert.Equal(t, []string{"a/extra: 置き場の直下にテストでない Go のファイルが無い"}, bad)
+	})
+
+	t.Run("直下にテストのファイルしか無い置き場も、道具が1段深い形として崩れ", func(t *testing.T) {
+		t.Parallel()
+		_, bad, err := Scan(mk(t, "a/x/main.go", "a/extra/placeholder_test.go", "a/extra/probe/main.go"))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a/extra: 置き場の直下にテストでない Go のファイルが無い"}, bad)
+	})
+
+	t.Run("シンボリックリンクの区分と置き場は崩れ", func(t *testing.T) {
+		t.Parallel()
+		dir := mk(t, "a/x/main.go")
+		require.NoError(t, os.Symlink("a", filepath.Join(dir, "h")))
+		require.NoError(t, os.Symlink("x", filepath.Join(dir, "a", "y")))
+		_, bad, err := Scan(dir)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a/y: 置き場がシンボリックリンク", "h: 区分がシンボリックリンク"}, bad)
 	})
 
 	t.Run("道具が0件なら ErrNoTool", func(t *testing.T) {
@@ -123,15 +143,12 @@ func TestScan(t *testing.T) {
 
 	t.Run("正しい区分があっても、読めない区分があれば誤り", func(t *testing.T) {
 		t.Parallel()
-		if os.Geteuid() == 0 {
-			t.Skip("root は権限を落としたディレクトリも読めるので、読めない区分を作れない")
-		}
+		testenv.RequireNonRoot(t, "root は権限を落としたディレクトリも読めるので、読めない区分を作れない")
 		dir := mk(t, "a/x/main.go", "b/y/main.go")
 		require.NoError(t, os.Chmod(filepath.Join(dir, "b"), 0o000))
 		t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "b"), 0o750) })
 		_, _, err := Scan(dir)
-		require.Error(t, err)
-		require.NotErrorIs(t, err, ErrNoTool)
+		require.ErrorIs(t, err, fs.ErrPermission)
 	})
 
 	t.Run("木を読めなければ誤り", func(t *testing.T) {
@@ -164,6 +181,10 @@ func Test_hasGo(t *testing.T) {
 	t.Run("Go でないファイルと、.go の名前のディレクトリだけなら無い", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, hasGo(mk(t, map[string]bool{"README.md": false, "x.go": true})))
+	})
+	t.Run("テストのファイルだけなら無い", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, hasGo(mk(t, map[string]bool{"x_test.go": false})))
 	})
 	t.Run(".go のファイルがあれば在る", func(t *testing.T) {
 		t.Parallel()

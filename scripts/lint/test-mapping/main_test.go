@@ -106,6 +106,17 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "h/a: binary の名前が g/a と重なる")
 	})
 
+	t.Run("-layout で照合の対象が0件でも、置き場の崩れを報告する", func(t *testing.T) {
+		t.Parallel()
+		root := writeGo(t, map[string]string{
+			"g/a/main.go": "package main\n\nfunc main() {}\n",
+			"h/a/main.go": "package main\n\nfunc main() {}\n",
+		})
+		var out bytes.Buffer
+		require.ErrorIs(t, run([]string{"-root", root, "-layout"}, &out), errLayout)
+		assert.Contains(t, out.String(), "h/a: binary の名前が g/a と重なる")
+	})
+
 	t.Run("-layout で道具が0件なら成功で返さない", func(t *testing.T) {
 		t.Parallel()
 		root := writeGo(t, map[string]string{"lib/p/p.go": "package p\n\nfunc Foo() {}\n"})
@@ -122,7 +133,7 @@ func Test_run(t *testing.T) {
 			root := writeGo(t, map[string]string{"a/a.go": "package a\n\nfunc Foo() {}\n"})
 			var out bytes.Buffer
 			err := run([]string{"-root", root}, &out)
-			require.Error(t, err)
+			require.ErrorIs(t, err, errMismatch)
 			require.NotErrorIs(t, err, errLayout, "-layout を渡さなければ置き場の崩れとして返さない")
 			assert.Contains(t, out.String(), "TestXxx がありません")
 		})

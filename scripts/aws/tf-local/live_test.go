@@ -583,10 +583,9 @@ func Test_ciRunLive(t *testing.T) {
 
 		err := ciRunLive(liveState(dir), d, io.Discard, "tmp/ci-live")
 		require.ErrorIs(t, err, errCILiveRun)
-		steps := stepsOf(t, k)
-		assert.NotContains(t, steps, stepLiveGoBuild)
-		assert.NotContains(t, steps, stepCILivePermissions)
-		assert.NotContains(t, steps, stepCILiveLegacy)
+		assert.Contains(t, err.Error(), "bootstrap-check の package が無い", "置き場を探して落ちた")
+		assert.Equal(t, []string{stepGitFetch, stepGitRevParse, stepGitArchive, stepCIInit, stepCIPlanNoLock, stepCIShow}, stepsOf(t, k),
+			"版の plan まで済ませてから置き場を探し、build も評価も起動しない")
 	})
 
 	t.Run("回復の昇格は、promotion-lock を確かめて報告し、版の木を取り出さない", func(t *testing.T) {

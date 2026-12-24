@@ -5,6 +5,7 @@
 package tooldir
 
 import (
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -37,8 +38,8 @@ func Name(s string) string {
 }
 
 // Scan は、scripts の木 dir の直下の区分（lib を除く）の下の道具の置き場を数え、形の崩れを返します。崩れは、区分の
-// 直下のファイル、形に合わない置き場、Go のファイルを直下に持たない置き場（道具が1段深く置かれた形）、binary の名前
-// （basename）が重なる置き場の4つ。前置きは basename を binary の
+// 直下のファイル、シンボリックリンクの区分と置き場、テストでない Go のファイルを直下に持たない置き場（道具が1段深く置かれた
+// 形）、形に合わない置き場、binary の名前（basename）が重なる置き場。前置きは basename を binary の
 // 名前にするので、重なると tmp/bin の同じ名前を2つの道具が取り合う。正しい置き場も崩れも0件なら ErrNoTool。
 func Scan(dir string) (int, []string, error) {
 	groups, err := os.ReadDir(dir)
@@ -49,6 +50,10 @@ func Scan(dir string) (int, []string, error) {
 	owner := map[string]string{}
 	n := 0
 	for _, g := range groups {
+		if g.Type()&fs.ModeSymlink != 0 {
+			bad = append(bad, g.Name()+": 区分がシンボリックリンク")
+			continue
+		}
 		if !g.IsDir() || g.Name() == lib {
 			continue
 		}
@@ -59,12 +64,14 @@ func Scan(dir string) (int, []string, error) {
 		for _, e := range entries {
 			rel := g.Name() + "/" + e.Name()
 			switch {
+			case e.Type()&fs.ModeSymlink != 0:
+				bad = append(bad, rel+": 置き場がシンボリックリンク")
 			case !e.IsDir():
 				bad = append(bad, rel+": 区分の直下に道具でないファイルがある")
 			case !Valid(rel):
 				bad = append(bad, rel+": 置き場が <区分>/<道具> の形でない")
 			case !hasGo(filepath.Join(dir, g.Name(), e.Name())):
-				bad = append(bad, rel+": 置き場の直下に Go のファイルが無い")
+				bad = append(bad, rel+": 置き場の直下にテストでない Go のファイルが無い")
 			case owner[e.Name()] != "":
 				bad = append(bad, rel+": binary の名前が "+owner[e.Name()]+" と重なる")
 			default:
@@ -80,14 +87,15 @@ func Scan(dir string) (int, []string, error) {
 	return n, bad, nil
 }
 
-// hasGo は、ディレクトリ dir の直下に .go のファイルがあるかを返します。読めなければ無いとみなす（Scan が崩れとして返す）。
+// hasGo は、ディレクトリ dir の直下にテストでない .go のファイルがあるかを返します。読めなければ無いとみなす（Scan が崩れと
+// して返す）。
 func hasGo(dir string) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false
 	}
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") {
+		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go") {
 			return true
 		}
 	}

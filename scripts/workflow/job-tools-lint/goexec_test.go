@@ -12,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"golang.org/x/tools/go/ssa"
+	"scripts/lib/testenv"
 )
 
 // fixtureTool は、このリポジトリの道具と同じ形（main が run(os.Args[1:], deps) を呼び、run が args[0] で振り分け、外部の
@@ -647,15 +649,22 @@ func Test_toolPackage(t *testing.T) {
 
 	t.Run("誤り: 別の区分の候補を確かめられなければ一意と判定しない", func(t *testing.T) {
 		t.Parallel()
-		if os.Geteuid() == 0 {
-			t.Skip("root は権限を落としたディレクトリも読めるので、確かめられない候補を作れない")
-		}
+		testenv.RequireNonRoot(t, "root は権限を落としたディレクトリも読めるので、確かめられない候補を作れない")
 		root := mk(t, "g/tool", "h")
 		require.NoError(t, os.Chmod(filepath.Join(root, "h"), 0o000))
 		t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "h"), 0o750) })
 		_, err := toolPackage(root, "tool")
 		require.ErrorIs(t, err, errGoExec)
 		assert.Contains(t, err.Error(), "確かめられない")
+	})
+
+	t.Run("誤り: シンボリックリンクの区分は読み飛ばさない", func(t *testing.T) {
+		t.Parallel()
+		root := mk(t, "g/tool")
+		require.NoError(t, os.Symlink("g", filepath.Join(root, "h")))
+		_, err := toolPackage(root, "tool")
+		require.ErrorIs(t, err, errGoExec)
+		assert.Contains(t, err.Error(), "シンボリックリンク")
 	})
 
 	t.Run("誤り: ディレクトリでないものは置き場と数えない", func(t *testing.T) {

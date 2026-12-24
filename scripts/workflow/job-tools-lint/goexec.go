@@ -138,6 +138,9 @@ func toolPackage(dir, tool string) (string, error) {
 	var found []string
 	for _, g := range groups {
 		rel := g.Name() + "/" + tool
+		if g.Type()&fs.ModeSymlink != 0 {
+			return "", xerrors.Wrapf(errGoExec, "道具 %s を探す区分 %s がシンボリックリンク", tool, g.Name())
+		}
 		if !g.IsDir() || g.Name() == "lib" || !tooldir.Valid(rel) {
 			continue
 		}
