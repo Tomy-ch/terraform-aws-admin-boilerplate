@@ -33,7 +33,7 @@ permissions:
 jobs:
   trivy-fs:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     # job 単位に置く。workflow 単位の pull-requests: write は、コメントしない job にも及ぶ
     # （zizmor の excessive-permissions が広すぎると判定する）。
     permissions:
@@ -334,36 +334,6 @@ jobs:
           body-file: trivy-license-summary.md
           details-summary: '📄 Summary'
 
-      # trivy-fs-schedule.yaml が、通知する検査を見分けるために読む。job は1つなので、検査ごとの status を step の
-      # 結果から作る。job が取り消されたら、どちらも cancelled にする。
-      - name: Report the check status
-        id: status
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
-        shell: bash
-        env:
-          JOB_STATUS: ${{ job.status }}
-          FS_SCAN: ${{ steps.trivy-fs.outcome }}
-          FS_SUMMARY: ${{ steps.trivy-fs-summary.outcome }}
-          FS_DETAIL: ${{ steps.detail.outcome }}
-          FS_REPORT: ${{ steps.trivy-fs-report.outcome }}
-          FS_SARIF: ${{ steps.trivy-fs-sarif.outcome }}
-          LICENSE_SCAN: ${{ steps.trivy-license.outcome }}
-          LICENSE_SUMMARY: ${{ steps.trivy-license-summary.outcome }}
-          LICENSE_REPORT: ${{ steps.trivy-license-report.outcome }}
-        run: |
-          part() {
-            if [ "$JOB_STATUS" = cancelled ]; then echo cancelled; return; fi
-            for o in "$@"; do
-              [ "$o" = success ] || { echo failure; return; }
-            done
-            echo success
-          }
-          # 検出の詳細は、件数が0のときに走らない。
-          detail=success
-          case "$FS_DETAIL" in success|skipped) ;; *) detail=failure ;; esac
-          echo "trivy-fs=$(part "$FS_SCAN" "$FS_SUMMARY" "$detail" "$FS_REPORT" "$FS_SARIF")" >> "$GITHUB_OUTPUT"
-          echo "trivy-license=$(part "$LICENSE_SCAN" "$LICENSE_SUMMARY" "$LICENSE_REPORT")" >> "$GITHUB_OUTPUT"
-
       # 検査の step の結果を job summary に並べ、success でないものが1つでもあれば名前を挙げて落とす。走らなかった
       # step（skipped）も success ではないので落とす。検出の詳細だけは、件数が0なら走らないので skipped を success と読む。
       - name: Judge the checks
@@ -401,3 +371,37 @@ jobs:
             exit 1
           fi
           echo "${n} 個の step がすべて success です"
+
+      # trivy-fs-schedule.yaml が、通知する検査を見分けるために読む。job は1つなので、検査ごとの status を step の
+      # 結果から作る。job が取り消されたら、どちらも cancelled にする。判定の step の失敗も拾うため、その後に置く。
+      - name: Report the check status
+        id: status
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+          FS_SCAN: ${{ steps.trivy-fs.outcome }}
+          FS_SUMMARY: ${{ steps.trivy-fs-summary.outcome }}
+          FS_DETAIL: ${{ steps.detail.outcome }}
+          FS_REPORT: ${{ steps.trivy-fs-report.outcome }}
+          FS_SARIF: ${{ steps.trivy-fs-sarif.outcome }}
+          LICENSE_SCAN: ${{ steps.trivy-license.outcome }}
+          LICENSE_SUMMARY: ${{ steps.trivy-license-summary.outcome }}
+          LICENSE_REPORT: ${{ steps.trivy-license-report.outcome }}
+        run: |
+          part() {
+            if [ "$JOB_STATUS" = cancelled ]; then echo cancelled; return; fi
+            for o in "$@"; do
+              [ "$o" = success ] || { echo failure; return; }
+            done
+            echo success
+          }
+          # 検出の詳細は、件数が0のときに走らない。
+          detail=success
+          case "$FS_DETAIL" in success|skipped) ;; *) detail=failure ;; esac
+          fs=$(part "$FS_SCAN" "$FS_SUMMARY" "$detail" "$FS_REPORT" "$FS_SARIF")
+          license=$(part "$LICENSE_SCAN" "$LICENSE_SUMMARY" "$LICENSE_REPORT")
+          # どの検査の step も落ちていないのに job が落ちた（判定の step の失敗など）ときは、どちらも failure にする。
+          if [ "$JOB_STATUS" = failure ] && [ "$fs" = success ] && [ "$license" = success ]; then fs=failure; license=failure; fi
+          echo "trivy-fs=${fs}" >> "$GITHUB_OUTPUT"
+          echo "trivy-license=${license}" >> "$GITHUB_OUTPUT"
