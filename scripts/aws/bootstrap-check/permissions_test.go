@@ -1435,6 +1435,22 @@ func Test_liveRoleDocuments(t *testing.T) {
 		assert.Equal(t, allCalls, f.calls, "inline policy を managed policy より先に、managed policy を付いた順に読む")
 	})
 
+	t.Run("managed policy が名前の順に付いていても、付いた順に読む", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, good, map[string]awsResult{
+			listManaged: okResult(`{"AttachedPolicies":[{"PolicyName":"m","PolicyArn":"` + managedARN + `"},` +
+				`{"PolicyName":"n","PolicyArn":"` + secondARN + `"}]}`),
+		})
+
+		docs, reason, err := liveRoleDocuments(newQuery(f.fn, testRegion), "r")
+
+		require.NoError(t, err)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{`{"Statement":[{"Sid":"i"}]}`, `{"Statement":[{"Sid":"m"}]}`, `{"Statement":[{"Sid":"n"}]}`}, docs)
+		assert.Equal(t, []string{listInline, getInline, listManaged, getPolicy, getVersion, getPolicyN, getVersionN}, f.calls)
+	})
+
 	t.Run("policy が1つも無ければ、nil ではない空の一覧", func(t *testing.T) {
 		t.Parallel()
 
