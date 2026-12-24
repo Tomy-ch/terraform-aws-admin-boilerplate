@@ -31,6 +31,27 @@ func gateOf(w *world, dir, tmp, branch, env, head string) (outcome, error) {
 	return gate(w.api(), realGit, dir, tmp, branch, env, testPR, head)
 }
 
+// assertCallsLack は、読んだ URL の calls のどれも subs のどれをも含まないことを確かめます。
+func assertCallsLack(t *testing.T, calls []string, subs ...string) {
+	t.Helper()
+	for _, c := range calls {
+		for _, s := range subs {
+			assert.NotContains(t, c, s)
+		}
+	}
+}
+
+// callIndexes は、読んだ URL の calls のうち match に当たるものの位置を返します。
+func callIndexes(calls []string, match func(string) bool) []int {
+	var out []int
+	for i, c := range calls {
+		if match(c) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 func Test_gate(t *testing.T) {
 	t.Parallel()
 
@@ -89,15 +110,7 @@ func Test_gate(t *testing.T) {
 		w := okWorld(env, "develop", tip)
 		_, err := gateOf(w, r.dir, t.TempDir(), "develop", env, head)
 		require.NoError(t, err)
-		idx := func(match func(string) bool) []int {
-			var out []int
-			for i, c := range w.calls {
-				if match(c) {
-					out = append(out, i)
-				}
-			}
-			return out
-		}
+		idx := func(match func(string) bool) []int { return callIndexes(w.calls, match) }
 		pulls := idx(func(c string) bool { return strings.HasPrefix(c, testBase+"/pulls?") })
 		jobs := idx(func(c string) bool { return strings.Contains(c, "/jobs") })
 		tips := idx(func(c string) bool { return strings.HasPrefix(c, testBase+"/git/ref/heads/develop") })
@@ -226,11 +239,7 @@ func Test_gate(t *testing.T) {
 		o, err := gateOf(w, r.dir, t.TempDir(), "production", "prd", head)
 		require.ErrorIs(t, err, errAllowB)
 		assert.Contains(t, strings.Join(o.roots[1].reasons, "\n"), "m.example.com を通しません（条件B")
-		for _, c := range w.calls {
-			for _, s := range []string{"develop", "staging", "terraform-apply-dev.yaml", "terraform-apply-stg.yaml", "/actions/runs/600/", "/actions/runs/601/"} {
-				assert.NotContains(t, c, s)
-			}
-		}
+		assertCallsLack(t, w.calls, "develop", "staging", "terraform-apply-dev.yaml", "terraform-apply-stg.yaml", "/actions/runs/600/", "/actions/runs/601/")
 	})
 
 	t.Run("admin: 一致する回復の承認の run が在っても、admin の root の不成功で許可を減らす候補を拒み、承認を読まない", func(t *testing.T) {
@@ -254,10 +263,7 @@ func Test_gate(t *testing.T) {
 				require.ErrorIs(t, err, c.want)
 				assert.Contains(t, strings.Join(o.roots[1].reasons, "\n"), "m.example.com を通しません（条件B")
 			}
-			for _, call := range w.calls {
-				assert.NotContains(t, call, "admin-recovery-approve")
-				assert.NotContains(t, call, "/actions/runs/700/")
-			}
+			assertCallsLack(t, w.calls, "admin-recovery-approve", "/actions/runs/700/")
 		}
 	})
 }
