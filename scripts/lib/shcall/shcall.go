@@ -45,48 +45,49 @@ func Parse(src string, lang syntax.LangVariant) ([]Call, error) {
 	}
 	var calls []Call
 	syntax.Walk(f, func(n syntax.Node) bool {
-		ce, ok := n.(*syntax.CallExpr)
-		if !ok || len(ce.Args) == 0 {
-			return true
+		if ce, ok := n.(*syntax.CallExpr); ok && len(ce.Args) > 0 {
+			calls = append(calls, newCall(ce))
 		}
-		c := Call{Line: int(ce.Pos().Line()), Start: int(ce.Args[0].Pos().Offset()), End: int(ce.Args[len(ce.Args)-1].End().Offset())}
-		for _, w := range ce.Args {
-			s, lit := WordLiteral(w)
-			c.Words = append(c.Words, s)
-			c.Literal = append(c.Literal, lit)
-			c.Prefix = append(c.Prefix, WordPrefix(w))
-			c.Params = append(c.Params, WordParam(w))
-			c.Nodes = append(c.Nodes, w)
-		}
-		for _, a := range ce.Assigns {
-			if c.Assigns == nil {
-				c.Assigns = map[string]string{}
-				c.AssignPrefix = map[string]string{}
-			}
-			v, prefix := "", ""
-			if a.Append {
-				// VAR+=値 の実値は、外の値に依る。
-				c.Assigns[a.Name.Value] = DynamicValue
-				c.AssignPrefix[a.Name.Value] = ""
-				continue
-			}
-			if a.Value != nil {
-				s, lit := WordLiteral(a.Value)
-				prefix = WordPrefix(a.Value)
-				if !lit {
-					s = DynamicValue
-				} else {
-					prefix = s
-				}
-				v = s
-			}
-			c.Assigns[a.Name.Value] = v
-			c.AssignPrefix[a.Name.Value] = prefix
-		}
-		calls = append(calls, c)
 		return true
 	})
 	return calls, nil
+}
+
+// newCall は、語を持つ起動 ce を Call にします。
+func newCall(ce *syntax.CallExpr) Call {
+	c := Call{Line: int(ce.Pos().Line()), Start: int(ce.Args[0].Pos().Offset()), End: int(ce.Args[len(ce.Args)-1].End().Offset())}
+	for _, w := range ce.Args {
+		s, lit := WordLiteral(w)
+		c.Words = append(c.Words, s)
+		c.Literal = append(c.Literal, lit)
+		c.Prefix = append(c.Prefix, WordPrefix(w))
+		c.Params = append(c.Params, WordParam(w))
+		c.Nodes = append(c.Nodes, w)
+	}
+	if len(ce.Assigns) > 0 {
+		c.Assigns = map[string]string{}
+		c.AssignPrefix = map[string]string{}
+	}
+	for _, a := range ce.Assigns {
+		c.Assigns[a.Name.Value], c.AssignPrefix[a.Name.Value] = assignValue(a)
+	}
+	return c
+}
+
+// assignValue は、前置きの代入 a の値と、その先頭の字面で決まる部分を返します。値が字面で決まらないか、外の値に依る
+// （VAR+=値）なら、値は DynamicValue。
+func assignValue(a *syntax.Assign) (string, string) {
+	if a.Append {
+		return DynamicValue, ""
+	}
+	if a.Value == nil {
+		return "", ""
+	}
+	s, lit := WordLiteral(a.Value)
+	if !lit {
+		return DynamicValue, WordPrefix(a.Value)
+	}
+	return s, s
 }
 
 // WordLiteral は、語が字面で決まるなら、引用を外した値と true を返します。$PWD の参照は `$PWD` の字のまま読む。
@@ -98,35 +99,36 @@ func WordLiteral(w *syntax.Word) (string, bool) {
 func ExpandPWD(w *syntax.Word, pwd string) (string, bool) {
 	var b strings.Builder
 	for _, p := range w.Parts {
-		switch x := p.(type) {
-		case *syntax.Lit:
-			b.WriteString(x.Value)
-		case *syntax.SglQuoted:
-			b.WriteString(x.Value)
-		case *syntax.DblQuoted:
-			for _, q := range x.Parts {
-				switch y := q.(type) {
-				case *syntax.Lit:
-					b.WriteString(y.Value)
-				case *syntax.ParamExp:
-					if !isPWD(y) {
-						return "", false
-					}
-					b.WriteString(pwd)
-				default:
-					return "", false
-				}
-			}
-		case *syntax.ParamExp:
-			if !isPWD(x) {
-				return "", false
-			}
-			b.WriteString(pwd)
-		default:
+		if !expandPart(&b, p, pwd) {
 			return "", false
 		}
 	}
 	return b.String(), true
+}
+
+// expandPart は、語の部分 p を b へ書きます。字の部分と、引用の中の字と $PWD の参照（pwd に置き換える）だけを書け、
+// ほかの部分を含めば false。
+func expandPart(b *strings.Builder, p syntax.WordPart, pwd string) bool {
+	switch x := p.(type) {
+	case *syntax.Lit:
+		b.WriteString(x.Value)
+	case *syntax.SglQuoted:
+		b.WriteString(x.Value)
+	case *syntax.DblQuoted:
+		for _, q := range x.Parts {
+			if _, nested := q.(*syntax.DblQuoted); nested || !expandPart(b, q, pwd) {
+				return false
+			}
+		}
+	case *syntax.ParamExp:
+		if !isPWD(x) {
+			return false
+		}
+		b.WriteString(pwd)
+	default:
+		return false
+	}
+	return true
 }
 
 // isPWD は、$PWD をそのまま参照する形かを返します。作業ディレクトリからのパス（"$PWD/tmp/bin/<道具>"）は、字面で

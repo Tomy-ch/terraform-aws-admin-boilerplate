@@ -52,20 +52,7 @@ func run(args []string, root string, out io.Writer) error {
 	if len(args) != 1 || (args[0] != "apply" && args[0] != "check") {
 		return errUsage
 	}
-
-	stmts, err := makedecl.Read(root)
-	if err != nil {
-		return err
-	}
-	recipes, err := makedecl.Recipes(root)
-	if err != nil {
-		return err
-	}
-	branches, err := branchdecl.Read(filepath.Join(root, branchdecl.File))
-	if err != nil {
-		return err
-	}
-	gen, err := agentrules.Generate(stmts, recipes, branches)
+	gen, err := generate(root)
 	if err != nil {
 		return err
 	}
@@ -78,26 +65,53 @@ func run(args []string, root string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-
 	if args[0] == "check" {
-		drifted := extras
-		for _, rel := range rels {
-			got, err := os.ReadFile(filepath.Clean(filepath.Join(root, rel)))
-			if err != nil && !os.IsNotExist(err) {
-				return xerrors.Wrap(err, rel)
-			}
-			if string(got) != gen.Files[rel] {
-				drifted = append(drifted, rel)
-			}
-		}
-		if len(drifted) > 0 {
-			return xerrors.Wrap(errDrift, strings.Join(drifted, "、")+" を make agent-rules-apply で生成し直してください")
-		}
-		fmt.Fprintf(out, "✅ agent-rules: 生成物 %d 個が宣言どおりです（make target %d 件のうち禁止 %d 件）\n", len(rels), gen.Targets, gen.Forbidden)
-
-		return nil
+		return check(root, gen, rels, extras, out)
 	}
 
+	return apply(root, gen, rels, extras, out)
+}
+
+// generate は、root の木の make の宣言と recipe、保護ブランチの宣言から、生成物を作ります。
+func generate(root string) (agentrules.Output, error) {
+	stmts, err := makedecl.Read(root)
+	if err != nil {
+		return agentrules.Output{}, err
+	}
+	recipes, err := makedecl.Recipes(root)
+	if err != nil {
+		return agentrules.Output{}, err
+	}
+	branches, err := branchdecl.Read(filepath.Join(root, branchdecl.File))
+	if err != nil {
+		return agentrules.Output{}, err
+	}
+
+	return agentrules.Generate(stmts, recipes, branches)
+}
+
+// check は、書かれた生成物 rels が gen と同じで、生成物でない rules（extras）が無いかを確かめます。ずれは errDrift。
+func check(root string, gen agentrules.Output, rels, extras []string, out io.Writer) error {
+	drifted := extras
+	for _, rel := range rels {
+		got, err := os.ReadFile(filepath.Clean(filepath.Join(root, rel)))
+		if err != nil && !os.IsNotExist(err) {
+			return xerrors.Wrap(err, rel)
+		}
+		if string(got) != gen.Files[rel] {
+			drifted = append(drifted, rel)
+		}
+	}
+	if len(drifted) > 0 {
+		return xerrors.Wrap(errDrift, strings.Join(drifted, "、")+" を make agent-rules-apply で生成し直してください")
+	}
+	fmt.Fprintf(out, "✅ agent-rules: 生成物 %d 個が宣言どおりです（make target %d 件のうち禁止 %d 件）\n", len(rels), gen.Targets, gen.Forbidden)
+
+	return nil
+}
+
+// apply は、生成物 rels を gen の中身で書き、生成物でない rules（extras）を消します。
+func apply(root string, gen agentrules.Output, rels, extras []string, out io.Writer) error {
 	writes := map[string]string{}
 	for _, rel := range rels {
 		path := filepath.Join(root, rel)

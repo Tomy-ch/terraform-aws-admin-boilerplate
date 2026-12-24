@@ -213,3 +213,81 @@ func Test_allElements(t *testing.T) {
 		}
 	})
 }
+
+// firstCallExpr は、src の最初の文の起動を返します。
+func firstCallExpr(t *testing.T, src string) *syntax.CallExpr {
+	t.Helper()
+	f, err := syntax.NewParser().Parse(strings.NewReader(src), "")
+	require.NoError(t, err)
+	ce, ok := f.Stmts[0].Cmd.(*syntax.CallExpr)
+	require.True(t, ok)
+	return ce
+}
+
+func Test_newCall(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		c := newCall(firstCallExpr(t, `A=1 B="$x" go build "$1"`))
+		assert.Equal(t, []string{"go", "build", ""}, c.Words)
+		assert.Equal(t, []bool{true, true, false}, c.Literal)
+		assert.Equal(t, []string{"", "", "1"}, c.Params)
+		assert.Len(t, c.Nodes, 3)
+		assert.Equal(t, map[string]string{"A": "1", "B": DynamicValue}, c.Assigns)
+		assert.Equal(t, map[string]string{"A": "1", "B": ""}, c.AssignPrefix)
+		assert.Equal(t, 1, c.Line)
+		assert.Equal(t, 11, c.Start, "最初の語の始まり")
+		assert.Equal(t, 24, c.End, "最後の語の終わり")
+	})
+
+	t.Run("代入の無い起動は代入の map を持たない", func(t *testing.T) {
+		t.Parallel()
+		c := newCall(firstCallExpr(t, "make lint"))
+		assert.Nil(t, c.Assigns)
+		assert.Nil(t, c.AssignPrefix)
+	})
+}
+
+func Test_assignValue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		cases := map[string][2]string{
+			"A=1 x":                  {"1", "1"},
+			`A="/r/tmp/bin:$PATH" x`: {DynamicValue, "/r/tmp/bin:"},
+			"A+=1 x":                 {DynamicValue, ""},
+			"A= x":                   {"", ""},
+		}
+		for src, want := range cases {
+			t.Run(src, func(t *testing.T) {
+				t.Parallel()
+				v, prefix := assignValue(firstCallExpr(t, src).Assigns[0])
+				assert.Equal(t, want, [2]string{v, prefix})
+			})
+		}
+	})
+}
+
+func Test_expandPart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		w := firstWord(t, `x 'a'"b$PWD"c`, 1)
+		var b strings.Builder
+		for _, p := range w.Parts {
+			require.True(t, expandPart(&b, p, "/w"))
+		}
+		assert.Equal(t, "ab/wc", b.String())
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{`x $y`, `x "$y"`, `x "${PWD%/}"`, "x $(y)", `x "$(y)"`} {
+			var b strings.Builder
+			assert.False(t, expandPart(&b, firstWord(t, src, 1).Parts[0], "/w"), src)
+		}
+	})
+}

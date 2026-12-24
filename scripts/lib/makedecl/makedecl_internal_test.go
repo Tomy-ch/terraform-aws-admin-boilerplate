@@ -269,3 +269,61 @@ func Test_topSemicolon(t *testing.T) {
 		}
 	})
 }
+
+func Test_addRecipes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		out := map[string][]string{"a": {"@before"}}
+		addRecipes(out, "a: ; @inline\n\t@tab\n# 注記\n\t@after-comment\nV := 1\n\t@closed\ndefine D\nb:\n\t@body\nendef\nc:\n\t@c\n")
+		assert.Equal(t, map[string][]string{
+			"a": {"@before", "@inline", "@tab", "@after-comment"},
+			"c": {"@c"},
+		}, out, "既に在る行の後ろへ足し、代入で閉じ、define の本文は読まない")
+	})
+}
+
+func Test_defineDepth(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, 0, defineDepth("endef", 1))
+		assert.Equal(t, 2, defineDepth("define X", 1), "入れ子の define")
+		assert.Equal(t, 1, defineDepth("a: b", 1), "本文の行は深さを変えない")
+	})
+}
+
+func Test_ruleHead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			text   string
+			name   string
+			inline []string
+		}{
+			{text: "a: dep", name: "a"},
+			{text: ".//b: ; @b", name: "b", inline: []string{"@b"}},
+			{text: "c: $(call F,x;y)", name: "c"},
+			{text: "d:;", name: "d", inline: []string{""}},
+			{text: "x: TF := y", name: ""},
+			{text: "a b: c", name: ""},
+			{text: "V := 1", name: ""},
+		}
+		for _, tc := range cases {
+			t.Run(tc.text, func(t *testing.T) {
+				t.Parallel()
+
+				name, inline := ruleHead(tc.text)
+				assert.Equal(t, tc.name, name)
+				assert.Equal(t, tc.inline, inline)
+			})
+		}
+	})
+}

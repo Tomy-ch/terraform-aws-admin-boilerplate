@@ -42,6 +42,9 @@ type guard struct {
 	expired func() bool
 }
 
+// basisUndecidable は、字面で決まらず判定できない起動を ask にする根拠。
+const basisUndecidable = "計画 9.2"
+
 // 決まった判定の行。表の外の判定（make・読めないコマンド）の ID と理由。
 var (
 	decUnparsable = agentrules.Decision{
@@ -50,15 +53,15 @@ var (
 	}
 	decTooDeep = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "guard.too-deep",
-		Reason: "包みの入れ子が深く、中身を判定できない", Basis: "計画 9.2",
+		Reason: "包みの入れ子が深く、中身を判定できない", Basis: basisUndecidable,
 	}
 	decOpaque = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "guard.opaque",
-		Reason: "包んだコマンドの中身が字面で決まらず、判定できない", Basis: "計画 9.2",
+		Reason: "包んだコマンドの中身が字面で決まらず、判定できない", Basis: basisUndecidable,
 	}
 	decTree = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "guard.tree",
-		Reason: "コマンドが走る木の宣言を読めず、判定できない", Basis: "計画 9.2",
+		Reason: "コマンドが走る木の宣言を読めず、判定できない", Basis: basisUndecidable,
 	}
 	decInternal = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "guard.internal",
@@ -70,7 +73,7 @@ var (
 	}
 	decCwd = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "guard.cwd",
-		Reason: "走るディレクトリが字面で決まらず、木の宣言に依る判定ができない", Basis: "計画 9.2",
+		Reason: "走るディレクトリが字面で決まらず、木の宣言に依る判定ができない", Basis: basisUndecidable,
 	}
 	decMakeUnknown = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "make.unknown",
@@ -139,166 +142,203 @@ func parseShell(command string) ([]shcall.Call, *syntax.File, bool) {
 // パイプの両辺・コマンド置換・`&`・関数の本文の中の cd は外へ及ばない。分岐と繰り返しの中で cd したか、cd の先が字面で
 // 決まらなければ、その後ろのディレクトリは空とする。
 func cwdMap(f *syntax.File, cwd string) map[int]string {
-	out := map[int]string{}
-	merge := func(a, b string) string {
-		if a == b {
-			return a
+	w := cwdWalker{out: map[int]string{}}
+	w.stmts(f.Stmts, cwd)
+
+	return w.out
+}
+
+// mergeDir は、2つの経路のディレクトリを合わせます。違えば空（決まらない）。
+func mergeDir(a, b string) string {
+	if a == b {
+		return a
+	}
+
+	return ""
+}
+
+// cwdWalker は、cwdMap の走査の状態。out は起動の位置から走るディレクトリへの map。各メソッドは、成り立った経路と
+// 失敗した経路の、後ろへ進むディレクトリを返す。
+type cwdWalker struct {
+	out map[int]string
+}
+
+// inner は、語や式の中のコマンド置換・プロセス置換を dir で読みます（中の cd は外へ及ばない）。
+func (w cwdWalker) inner(n syntax.Node, dir string) {
+	syntax.Walk(n, func(m syntax.Node) bool {
+		switch x := m.(type) {
+		case *syntax.CmdSubst:
+			w.stmts(x.Stmts, dir)
+
+			return false
+		case *syntax.ProcSubst:
+			w.stmts(x.Stmts, dir)
+
+			return false
 		}
 
+		return true
+	})
+}
+
+// branch は、走るかが決まらない本文を dir で読み、本文がディレクトリを変えうるなら空を返します。
+func (w cwdWalker) branch(body []*syntax.Stmt, dir string) string {
+	ok, fail := w.stmts(body, dir)
+	if ok != dir || fail != dir {
 		return ""
 	}
-	var stmts func([]*syntax.Stmt, string) (string, string)
-	var stmt func(*syntax.Stmt, string) (string, string)
-	var cmd func(syntax.Command, string) (string, string)
-	inner := func(n syntax.Node, dir string) {
-		syntax.Walk(n, func(m syntax.Node) bool {
-			switch x := m.(type) {
-			case *syntax.CmdSubst:
-				stmts(x.Stmts, dir)
 
-				return false
-			case *syntax.ProcSubst:
-				stmts(x.Stmts, dir)
+	return dir
+}
 
-				return false
-			}
-
-			return true
-		})
+// stmts は、文の列を順に読みます。2つ目からの文は、前の文の2つの経路を合わせたディレクトリで走る。
+func (w cwdWalker) stmts(list []*syntax.Stmt, dir string) (string, string) {
+	ok, fail := dir, dir
+	for i, st := range list {
+		if i > 0 {
+			dir = mergeDir(ok, fail)
+		}
+		ok, fail = w.stmt(st, dir)
 	}
-	// branch は、走るかが決まらない本文を dir で読み、本文がディレクトリを変えうるなら空を返す。
-	branch := func(body []*syntax.Stmt, dir string) string {
-		ok, fail := stmts(body, dir)
-		if ok != dir || fail != dir {
-			return ""
-		}
 
-		return dir
-	}
-	stmts = func(list []*syntax.Stmt, dir string) (string, string) {
-		ok, fail := dir, dir
-		for i, st := range list {
-			if i > 0 {
-				dir = merge(ok, fail)
-			}
-			ok, fail = stmt(st, dir)
-		}
+	return ok, fail
+}
 
-		return ok, fail
-	}
-	stmt = func(st *syntax.Stmt, dir string) (string, string) {
-		for _, r := range st.Redirs {
-			if r.Word != nil {
-				inner(r.Word, dir)
-			}
-		}
-		if st.Background || st.Coprocess {
-			cmd(st.Cmd, dir)
-
-			return dir, dir
-		}
-		ok, fail := cmd(st.Cmd, dir)
-		if st.Negated {
-			return fail, ok
-		}
-
-		return ok, fail
-	}
-	cmd = func(c syntax.Command, dir string) (string, string) {
-		switch x := c.(type) {
-		case *syntax.CallExpr:
-			for _, a := range x.Assigns {
-				inner(a, dir)
-			}
-			for _, w := range x.Args {
-				inner(w, dir)
-			}
-			if len(x.Args) == 0 {
-				return dir, dir
-			}
-			out[int(x.Args[0].Pos().Offset())] = dir
-
-			return afterCd(x.Args, dir), dir
-		case *syntax.BinaryCmd:
-			switch x.Op {
-			case syntax.AndStmt:
-				leftOK, leftFail := stmt(x.X, dir)
-				rightOK, rightFail := stmt(x.Y, leftOK)
-
-				return rightOK, merge(leftFail, rightFail)
-			case syntax.OrStmt:
-				leftOK, leftFail := stmt(x.X, dir)
-				rightOK, rightFail := stmt(x.Y, leftFail)
-
-				return merge(leftOK, rightOK), rightFail
-			default:
-				stmt(x.X, dir)
-				stmt(x.Y, dir)
-
-				return dir, dir
-			}
-		case *syntax.Subshell:
-			stmts(x.Stmts, dir)
-
-			return dir, dir
-		case *syntax.Block:
-			return stmts(x.Stmts, dir)
-		case *syntax.IfClause:
-			cok, cfail := stmts(x.Cond, dir)
-			then := branch(x.Then, cok)
-			alt := cfail
-			if x.Else != nil {
-				eok, efail := cmd(x.Else, cfail)
-				alt = merge(eok, efail)
-			}
-			d := merge(then, alt)
-
-			return d, d
-		case *syntax.WhileClause:
-			c := branch(x.Cond, dir)
-			d := merge(c, branch(x.Do, c))
-
-			return d, d
-		case *syntax.ForClause:
-			inner(x.Loop, dir)
-			d := branch(x.Do, dir)
-
-			return d, d
-		case *syntax.CaseClause:
-			// `;&`・`;;&` で続く節へ進む case は、どの節がどのディレクトリで走るかを追わず、続く節と case の後ろを
-			// 決まらないとする。
-			inner(x.Word, dir)
-			d := dir
-			start := dir
-			for _, item := range x.Items {
-				d = merge(d, branch(item.Stmts, start))
-				if item.Op != syntax.Break {
-					start, d = "", ""
-				}
-			}
-
-			return d, d
-		case *syntax.FuncDecl:
-			stmt(x.Body, dir)
-
-			return dir, dir
-		case *syntax.TimeClause:
-			if x.Stmt != nil {
-				return stmt(x.Stmt, dir)
-			}
-
-			return dir, dir
-		default:
-			if c != nil {
-				inner(c, dir)
-			}
-
-			return dir, dir
+// stmt は、1つの文を読みます。`&` と coproc の中の cd は外へ及ばず、`!` は2つの経路を入れ替える。
+func (w cwdWalker) stmt(st *syntax.Stmt, dir string) (string, string) {
+	for _, r := range st.Redirs {
+		if r.Word != nil {
+			w.inner(r.Word, dir)
 		}
 	}
-	stmts(f.Stmts, cwd)
+	if st.Background || st.Coprocess {
+		w.cmd(st.Cmd, dir)
 
-	return out
+		return dir, dir
+	}
+	ok, fail := w.cmd(st.Cmd, dir)
+	if st.Negated {
+		return fail, ok
+	}
+
+	return ok, fail
+}
+
+// cmd は、コマンドの種類ごとに読みます。
+func (w cwdWalker) cmd(c syntax.Command, dir string) (string, string) {
+	switch x := c.(type) {
+	case *syntax.CallExpr:
+		return w.callExpr(x, dir)
+	case *syntax.BinaryCmd:
+		return w.binary(x, dir)
+	case *syntax.Subshell:
+		w.stmts(x.Stmts, dir)
+
+		return dir, dir
+	case *syntax.Block:
+		return w.stmts(x.Stmts, dir)
+	case *syntax.IfClause:
+		d := w.ifClause(x, dir)
+
+		return d, d
+	case *syntax.WhileClause:
+		c := w.branch(x.Cond, dir)
+		d := mergeDir(c, w.branch(x.Do, c))
+
+		return d, d
+	case *syntax.ForClause:
+		w.inner(x.Loop, dir)
+		d := w.branch(x.Do, dir)
+
+		return d, d
+	case *syntax.CaseClause:
+		d := w.caseClause(x, dir)
+
+		return d, d
+	case *syntax.FuncDecl:
+		w.stmt(x.Body, dir)
+
+		return dir, dir
+	case *syntax.TimeClause:
+		if x.Stmt != nil {
+			return w.stmt(x.Stmt, dir)
+		}
+
+		return dir, dir
+	default:
+		if c != nil {
+			w.inner(c, dir)
+		}
+
+		return dir, dir
+	}
+}
+
+// callExpr は、単純な起動を読み、最初の語の位置に dir を記録します。cd なら成り立った経路は移った先へ進む。
+func (w cwdWalker) callExpr(x *syntax.CallExpr, dir string) (string, string) {
+	for _, a := range x.Assigns {
+		w.inner(a, dir)
+	}
+	for _, a := range x.Args {
+		w.inner(a, dir)
+	}
+	if len(x.Args) == 0 {
+		return dir, dir
+	}
+	w.out[int(x.Args[0].Pos().Offset())] = dir
+
+	return afterCd(x.Args, dir), dir
+}
+
+// binary は、`&&`・`||` とパイプを読みます。`&&` の右は左が成り立った経路、`||` の右は左が失敗した経路で走る。パイプの
+// 両辺の cd は外へ及ばない。
+func (w cwdWalker) binary(x *syntax.BinaryCmd, dir string) (string, string) {
+	switch x.Op {
+	case syntax.AndStmt:
+		leftOK, leftFail := w.stmt(x.X, dir)
+		rightOK, rightFail := w.stmt(x.Y, leftOK)
+
+		return rightOK, mergeDir(leftFail, rightFail)
+	case syntax.OrStmt:
+		leftOK, leftFail := w.stmt(x.X, dir)
+		rightOK, rightFail := w.stmt(x.Y, leftFail)
+
+		return mergeDir(leftOK, rightOK), rightFail
+	default:
+		w.stmt(x.X, dir)
+		w.stmt(x.Y, dir)
+
+		return dir, dir
+	}
+}
+
+// ifClause は、if を読み、後ろへ進むディレクトリを返します。本文がディレクトリを変えうるなら空。
+func (w cwdWalker) ifClause(x *syntax.IfClause, dir string) string {
+	cok, cfail := w.stmts(x.Cond, dir)
+	then := w.branch(x.Then, cok)
+	alt := cfail
+	if x.Else != nil {
+		eok, efail := w.cmd(x.Else, cfail)
+		alt = mergeDir(eok, efail)
+	}
+
+	return mergeDir(then, alt)
+}
+
+// caseClause は、case を読み、後ろへ進むディレクトリを返します。`;&`・`;;&` で続く節へ進む case は、どの節がどの
+// ディレクトリで走るかを追わず、続く節と case の後ろを決まらないとする。
+func (w cwdWalker) caseClause(x *syntax.CaseClause, dir string) string {
+	w.inner(x.Word, dir)
+	d := dir
+	start := dir
+	for _, item := range x.Items {
+		d = mergeDir(d, w.branch(item.Stmts, start))
+		if item.Op != syntax.Break {
+			start, d = "", ""
+		}
+	}
+
+	return d
 }
 
 // afterCd は、起動 args が cd なら移った先のディレクトリを、cd でなければ dir を返します。先が字面で決まらない cd
@@ -345,25 +385,7 @@ func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentr
 	best := none
 	for _, c := range calls {
 		cwd := dirs[c.Start]
-		ws := make([]word, len(c.Words))
-		for i := range c.Words {
-			ws[i] = word{text: c.Words[i], prefix: c.Prefix[i], literal: c.Literal[i], single: c.Literal[i]}
-			if i < len(c.Nodes) {
-				ws[i].single = shcall.SingleField(c.Nodes[i])
-			}
-			if !c.Literal[i] || i >= len(c.Nodes) {
-				continue
-			}
-			if probe, _ := shcall.ExpandPWD(c.Nodes[i], "\x00"); strings.Contains(probe, "\x00") {
-				if cwd == "" {
-					ws[i] = word{prefix: strings.SplitN(probe, "\x00", 2)[0], single: shcall.SingleField(c.Nodes[i])}
-
-					continue
-				}
-				ws[i].text, _ = shcall.ExpandPWD(c.Nodes[i], cwd)
-				ws[i].prefix = ws[i].text
-			}
-		}
+		ws := callWords(c, cwd)
 		assigns := map[string]word{}
 		for k, v := range c.Assigns {
 			assigns[k] = word{text: v, prefix: c.AssignPrefix[k], literal: v != shcall.DynamicValue}
@@ -375,6 +397,40 @@ func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentr
 	}
 
 	return best
+}
+
+// callWords は、起動 c の語を、走るディレクトリ cwd で $PWD を解いた語にします。cwd が決まらなければ、$PWD を含む語は
+// 字面で決まらない語（$PWD より前の字面を接頭辞に持つ）にする。
+func callWords(c shcall.Call, cwd string) []word {
+	ws := make([]word, len(c.Words))
+	for i := range c.Words {
+		ws[i] = word{text: c.Words[i], prefix: c.Prefix[i], literal: c.Literal[i], single: c.Literal[i]}
+		if i >= len(c.Nodes) {
+			continue
+		}
+		ws[i].single = shcall.SingleField(c.Nodes[i])
+		if c.Literal[i] {
+			ws[i] = resolvePWD(ws[i], c.Nodes[i], cwd)
+		}
+	}
+
+	return ws
+}
+
+// resolvePWD は、字面で決まる語 w（構文木 n）が $PWD を参照するなら、cwd で解いた語を返します。cwd が決まらなければ
+// 字面で決まらない語にする。$PWD を参照しなければ w のまま。
+func resolvePWD(w word, n *syntax.Word, cwd string) word {
+	probe, _ := shcall.ExpandPWD(n, "\x00")
+	if !strings.Contains(probe, "\x00") {
+		return w
+	}
+	if cwd == "" {
+		return word{prefix: strings.SplitN(probe, "\x00", 2)[0], single: shcall.SingleField(n)}
+	}
+	w.text, _ = shcall.ExpandPWD(n, cwd)
+	w.prefix = w.text
+
+	return w
 }
 
 // protect は、f の判定を返します。f が panic すれば ask（decInternal）にし、ほかの起動の判定を失わない。
@@ -411,18 +467,10 @@ func (g guard) call(ws []word, assigns map[string]word, cwd string, depth int) a
 	case "sh", "bash", "zsh", "dash":
 		return g.shellC(args, cwd, depth)
 	case "rtk":
-		dec := agentrules.Judge("rtk", toArgs(args), agentrules.MatchContext{})
-		inner := args
-		if len(args) > 0 && args[0].literal && rtkPassthrough[args[0].text] {
-			inner = args[1:]
-		}
-
-		return agentrules.StrongerDecision(dec, g.call(inner, assigns, cwd, depth+1))
+		return g.rtkCall(args, assigns, cwd, depth)
 	case "mise":
-		for i, a := range args {
-			if a.literal && a.text == "--" && i > 0 && args[0].literal && (args[0].text == "exec" || args[0].text == "x") {
-				return g.call(args[i+1:], assigns, cwd, depth+1)
-			}
+		if rest, ok := miseExec(args); ok {
+			return g.call(rest, assigns, cwd, depth+1)
 		}
 
 		return g.judge("mise", args, cwd)
@@ -431,6 +479,31 @@ func (g guard) call(ws []word, assigns map[string]word, cwd string, depth int) a
 	default:
 		return g.judge(tool, args, cwd)
 	}
+}
+
+// rtkCall は、rtk の起動を、rtk の行と、剥がした中身の判定のうち強い方で判定します。
+func (g guard) rtkCall(args []word, assigns map[string]word, cwd string, depth int) agentrules.Decision {
+	dec := agentrules.Judge("rtk", toArgs(args), agentrules.MatchContext{})
+	inner := args
+	if len(args) > 0 && args[0].literal && rtkPassthrough[args[0].text] {
+		inner = args[1:]
+	}
+
+	return agentrules.StrongerDecision(dec, g.call(inner, assigns, cwd, depth+1))
+}
+
+// miseExec は、`mise exec|x ... -- <コマンド>` なら `--` の後ろの語と true を返します。
+func miseExec(args []word) ([]word, bool) {
+	if len(args) == 0 || !args[0].literal || (args[0].text != "exec" && args[0].text != "x") {
+		return nil, false
+	}
+	for i, a := range args {
+		if i > 0 && a.literal && a.text == "--" {
+			return args[i+1:], true
+		}
+	}
+
+	return nil, false
 }
 
 // rtkPassthrough は、rtk の、後ろの語を実体のコマンドとして起動する下位コマンド。ほかの下位コマンドは、その名前の道具を
@@ -537,32 +610,66 @@ func (g guard) env(args []word, assigns map[string]word, cwd string, depth int) 
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		name, value, isAssign := strings.Cut(a.prefix, "=")
+		name, w, isAssign := envAssignWord(a)
 		switch {
-		case !a.literal && (!isAssign || !envNameRe.MatchString(name)):
+		case envOpaque(a, isAssign):
 			return decOpaque
-		case a.literal && (a.text == "-S" || strings.HasPrefix(a.text, "--split-string")):
-			return decOpaque
-		case a.literal && (a.text == "-u" || a.text == "--unset" || a.text == "-C" || a.text == "--chdir"):
-			if i+1 < len(args) && (a.text == "-C" || a.text == "--chdir") {
-				if !args[i+1].literal {
-					return decOpaque
-				}
-				cwd = joinDir(cwd, args[i+1].text)
+		case a.literal && envValued[a.text]:
+			next, ok := envValuedOption(args, i, cwd)
+			if !ok {
+				return decOpaque
 			}
+			cwd = next
 			i++
 		case a.literal && strings.HasPrefix(a.text, "-"):
-		case isAssign && envNameRe.MatchString(name):
-			if a.literal {
-				_, value, _ = strings.Cut(a.text, "=")
-			}
-			vars[name] = word{text: value, literal: a.literal}
+		case isAssign:
+			vars[name] = w
 		default:
 			return g.call(args[i:], vars, cwd, depth+1)
 		}
 	}
 
 	return none
+}
+
+// envValued は、env の、次の語を値に取る option。
+var envValued = map[string]bool{"-u": true, "--unset": true, "-C": true, "--chdir": true}
+
+// envAssignWord は、語 a が env の代入（名前が変数の名前の形の NAME=値）なら、名前と値の語と true を返します。字面で
+// 決まらない語は、名前と = が字面で決まるときだけ代入と読み、値は字面で決まらない。
+func envAssignWord(a word) (string, word, bool) {
+	name, value, isAssign := strings.Cut(a.prefix, "=")
+	if !isAssign || !envNameRe.MatchString(name) {
+		return "", word{}, false
+	}
+	if a.literal {
+		_, value, _ = strings.Cut(a.text, "=")
+	}
+
+	return name, word{text: value, literal: a.literal}, true
+}
+
+// envOpaque は、env の語 a が、中身を判定できない形（代入でない字面で決まらない語、`-S`・`--split-string`）かを返します。
+// isAssign は、a が代入か（envAssignWord）。
+func envOpaque(a word, isAssign bool) bool {
+	if !a.literal {
+		return !isAssign
+	}
+
+	return a.text == "-S" || strings.HasPrefix(a.text, "--split-string")
+}
+
+// envValuedOption は、args[i] が値を取る env の option（-u・--unset・-C・--chdir）のとき、後ろのコマンドが走る
+// ディレクトリを返します。-C・--chdir の値が字面で決まらなければ ok が false。
+func envValuedOption(args []word, i int, cwd string) (string, bool) {
+	if i+1 >= len(args) || (args[i].text != "-C" && args[i].text != "--chdir") {
+		return cwd, true
+	}
+	if !args[i+1].literal {
+		return "", false
+	}
+
+	return joinDir(cwd, args[i+1].text), true
 }
 
 // wrapperValued は、包みごとの、次の語を値に取る option。
@@ -654,38 +761,58 @@ func makeArgs(args []word, assigns map[string]word, cwd string) (string, map[str
 			continue
 		}
 		t := a.text
-		switch {
-		case t == "-C" || t == "--directory":
-			if i+1 >= len(args) || !args[i+1].literal {
-				return "", nil, nil, errMakeUnknown
+		if strings.HasPrefix(t, "-") {
+			next, skip, err := makeOption(args, i, dir)
+			if err != nil {
+				return "", nil, nil, err
 			}
-			i++
-			dir = joinDir(dir, args[i].text)
-		case strings.HasPrefix(t, "--directory="):
-			dir = joinDir(dir, strings.TrimPrefix(t, "--directory="))
-		case strings.HasPrefix(t, "-C") && !strings.HasPrefix(t, "--"):
-			dir = joinDir(dir, t[2:])
-		case t == "-f" || t == "--file" || t == "--makefile" || strings.HasPrefix(t, "--file=") || strings.HasPrefix(t, "--makefile=") ||
-			strings.HasPrefix(t, "--eval") || t == "-E" || (strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "--") && strings.ContainsAny(t[1:], "fCE")):
-			return "", nil, nil, errMakeUnknown
-		case makeValued[t]:
-			i++
-		case t == "-j" || t == "-l":
-			if i+1 < len(args) && args[i+1].literal && isDigits(args[i+1].text) {
-				i++
-			}
-		case strings.HasPrefix(t, "-"):
-		default:
-			if m := makeAssignRe.FindStringSubmatch(t); m != nil {
-				vars[m[1]] = word{text: m[2], literal: true}
+			dir = next
+			i += skip
 
-				continue
-			}
-			goals = append(goals, normalizeGoal(t))
+			continue
 		}
+		if m := makeAssignRe.FindStringSubmatch(t); m != nil {
+			vars[m[1]] = word{text: m[2], literal: true}
+
+			continue
+		}
+		goals = append(goals, normalizeGoal(t))
 	}
 
 	return dir, vars, goals, nil
+}
+
+// makeOption は、make の option args[i] を読み、走るディレクトリと、値として読み飛ばす後ろの語の数を返します。別の
+// Makefile か式を読む option と、字面で決まらない -C の値は errMakeUnknown。
+func makeOption(args []word, i int, dir string) (string, int, error) {
+	t := args[i].text
+	switch {
+	case t == "-C" || t == "--directory":
+		if i+1 >= len(args) || !args[i+1].literal {
+			return "", 0, errMakeUnknown
+		}
+
+		return joinDir(dir, args[i+1].text), 1, nil
+	case strings.HasPrefix(t, "--directory="):
+		return joinDir(dir, strings.TrimPrefix(t, "--directory=")), 0, nil
+	case strings.HasPrefix(t, "-C") && !strings.HasPrefix(t, "--"):
+		return joinDir(dir, t[2:]), 0, nil
+	case otherMakefile(t):
+		return "", 0, errMakeUnknown
+	case makeValued[t]:
+		return dir, 1, nil
+	case (t == "-j" || t == "-l") && i+1 < len(args) && args[i+1].literal && isDigits(args[i+1].text):
+		return dir, 1, nil
+	default:
+		return dir, 0, nil
+	}
+}
+
+// otherMakefile は、make の option t が、別の Makefile か式（-f・--file・--makefile・--eval・-E と、それを含むまとめた
+// 1文字の option）を読むかを返します。
+func otherMakefile(t string) bool {
+	return t == "-f" || t == "--file" || t == "--makefile" || strings.HasPrefix(t, "--file=") || strings.HasPrefix(t, "--makefile=") ||
+		strings.HasPrefix(t, "--eval") || t == "-E" || (strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "--") && strings.ContainsAny(t[1:], "fCE"))
 }
 
 // isDigits は、s が空でない数字の並びかを返します。
@@ -725,20 +852,8 @@ func (g guard) makeCall(args []word, assigns map[string]word, cwd string) agentr
 	if dir == "" {
 		return decCwd
 	}
-	stmts, err := makedecl.Read(dir)
-	if err != nil {
-		return decTree
-	}
-	recipes, err := makedecl.Recipes(dir)
-	if err != nil {
-		return decTree
-	}
-	info, err := agentrules.ReadMake(stmts)
-	if err != nil {
-		return decTree
-	}
-	verdicts, err := agentrules.GuardMakeVerdicts(info, recipes)
-	if err != nil {
+	info, verdicts, ok := treeVerdicts(dir)
+	if !ok {
 		return decTree
 	}
 	best := none
@@ -748,22 +863,51 @@ func (g guard) makeCall(args []word, assigns map[string]word, cwd string) agentr
 		if !ok && !info.Has(name) {
 			v = agentrules.MakeVerdict{Claude: agentrules.UnlistedVerdict(name)}
 		}
-		dec := none
-		switch v.Claude {
-		case agentrules.Deny:
-			dec = decMakeDeny
-		case agentrules.Ask:
-			dec = decMakeAsk
-		}
-		for _, name := range v.Unmask {
-			if w, has := vars[name]; has && unmasks(w) {
-				dec = agentrules.StrongerDecision(dec, decMakeUnmask)
-			}
-		}
-		best = agentrules.StrongerDecision(best, dec)
+		best = agentrules.StrongerDecision(best, goalDecision(v, vars))
 	}
 
 	return best
+}
+
+// treeVerdicts は、木 dir の make の宣言と recipe を読み、guard が使う判定の表を返します。読めなければ ok が false。
+func treeVerdicts(dir string) (agentrules.MakeInfo, map[string]agentrules.MakeVerdict, bool) {
+	stmts, err := makedecl.Read(dir)
+	if err != nil {
+		return agentrules.MakeInfo{}, nil, false
+	}
+	recipes, err := makedecl.Recipes(dir)
+	if err != nil {
+		return agentrules.MakeInfo{}, nil, false
+	}
+	info, err := agentrules.ReadMake(stmts)
+	if err != nil {
+		return agentrules.MakeInfo{}, nil, false
+	}
+	verdicts, err := agentrules.GuardMakeVerdicts(info, recipes)
+	if err != nil {
+		return agentrules.MakeInfo{}, nil, false
+	}
+
+	return info, verdicts, true
+}
+
+// goalDecision は、1つのゴールの判定 v と、make の起動の代入 vars から、そのゴールの判定を返します。伏せを外す代入が
+// 伏せを外す値なら、通常の判定と独立に deny にする。
+func goalDecision(v agentrules.MakeVerdict, vars map[string]word) agentrules.Decision {
+	dec := none
+	switch v.Claude {
+	case agentrules.Deny:
+		dec = decMakeDeny
+	case agentrules.Ask:
+		dec = decMakeAsk
+	}
+	for _, name := range v.Unmask {
+		if w, has := vars[name]; has && unmasks(w) {
+			dec = agentrules.StrongerDecision(dec, decMakeUnmask)
+		}
+	}
+
+	return dec
 }
 
 // unmasks は、代入の値が伏せを外すか（recipe の `$(filter 1,...)` と同じく、語に 1 を持つか）を返します。値が字面で

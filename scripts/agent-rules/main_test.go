@@ -585,3 +585,76 @@ func generatedFiles(t *testing.T, root string) map[string][]byte {
 
 	return out
 }
+
+func Test_generate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		gen, err := generate(soundTree(t))
+		require.NoError(t, err)
+		assert.Contains(t, gen.Files, agentrules.MakeTargetsFile)
+		assert.Contains(t, gen.Files, agentrules.SettingsFile)
+		assert.Positive(t, gen.Forbidden)
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t)
+		writeTree(t, root, map[string]string{".github/settings/branches.json": "{}\n"})
+		_, err := generate(root)
+		require.ErrorIs(t, err, branchdecl.ErrEmpty, "保護ブランチの宣言が空")
+	})
+}
+
+func Test_check(t *testing.T) {
+	t.Parallel()
+
+	gen := agentrules.Output{Files: map[string]string{"a.txt": "A\n"}, Targets: 3, Forbidden: 1}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{"a.txt": "A\n"})
+		var out bytes.Buffer
+		require.NoError(t, check(root, gen, []string{"a.txt"}, nil, &out))
+		assert.Contains(t, out.String(), "生成物 1 個が宣言どおりです（make target 3 件のうち禁止 1 件）")
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{"a.txt": "B\n"})
+		var out bytes.Buffer
+		err := check(root, gen, []string{"a.txt"}, []string{".codex/rules/old.rules"}, &out)
+		require.ErrorIs(t, err, errDrift)
+		assert.Contains(t, err.Error(), ".codex/rules/old.rules、a.txt", "生成物でない rules と中身のずれをどちらも挙げる")
+		assert.Empty(t, out.String())
+	})
+}
+
+func Test_apply(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{".codex/rules/old.rules": "x\n"})
+		gen := agentrules.Output{Files: map[string]string{"d/a.txt": "A\n"}, Targets: 2, Forbidden: 1}
+		var out bytes.Buffer
+		require.NoError(t, apply(root, gen, []string{"d/a.txt"}, []string{".codex/rules/old.rules"}, &out))
+		got, err := os.ReadFile(filepath.Join(root, "d", "a.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "A\n", string(got), "ディレクトリを作って書く")
+		assert.NoFileExists(t, filepath.Join(root, ".codex", "rules", "old.rules"), "生成物でない rules を消す")
+		assert.Contains(t, out.String(), "生成物 1 個を書きました（make target 2 件のうち禁止 1 件）")
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		gen := agentrules.Output{Files: map[string]string{"a.txt": "A\n"}}
+		err := apply(root, gen, []string{"a.txt"}, []string{".codex/rules/missing.rules"}, &bytes.Buffer{})
+		require.ErrorIs(t, err, os.ErrNotExist, "消す rules が無ければその誤り")
+	})
+}

@@ -223,39 +223,65 @@ func Recipes(root string) (map[string][]string, error) {
 	}
 	out := map[string][]string{}
 	for _, f := range files {
-		current := ""
-		depth := 0
-		for _, l := range logicalLines(f.content) {
-			trimmed := strings.TrimLeft(l.text, " \t")
-			switch {
-			case depth > 0:
-				if endefRe.MatchString(trimmed) {
-					depth--
-				} else if defineRe.MatchString(trimmed) {
-					depth++
-				}
-			case strings.HasPrefix(l.text, "\t"):
-				if current != "" {
-					out[current] = append(out[current], strings.TrimPrefix(l.text, "\t"))
-				}
-			case trimmed == "" || strings.HasPrefix(trimmed, "#"):
-			case defineRe.MatchString(trimmed):
-				depth++
-				current = ""
-			default:
-				current = ""
-				head := trimDotSlash(l.text)
-				if m := ruleHeadRe.FindStringSubmatch(head); m != nil && !targetVarRe.MatchString(head[len(m[0])-1:]) {
-					current = m[1]
-					if semi := topSemicolon(head[len(m[1]):]); semi >= 0 {
-						out[current] = append(out[current], strings.TrimLeft(head[len(m[1])+semi+1:], " \t"))
-					}
-				}
-			}
-		}
+		addRecipes(out, f.content)
 	}
 
 	return out, nil
+}
+
+// addRecipes は、1つのファイルの内容 content の recipe の行を、target の名前ごとに out へ足します。読み方は Recipes の
+// doc が述べる。
+func addRecipes(out map[string][]string, content string) {
+	current := ""
+	depth := 0
+	for _, l := range logicalLines(content) {
+		trimmed := strings.TrimLeft(l.text, " \t")
+		switch {
+		case depth > 0:
+			depth = defineDepth(trimmed, depth)
+		case strings.HasPrefix(l.text, "\t"):
+			if current != "" {
+				out[current] = append(out[current], strings.TrimPrefix(l.text, "\t"))
+			}
+		case trimmed == "" || strings.HasPrefix(trimmed, "#"):
+		case defineRe.MatchString(trimmed):
+			depth++
+			current = ""
+		default:
+			var inline []string
+			current, inline = ruleHead(l.text)
+			if len(inline) > 0 {
+				out[current] = append(out[current], inline...)
+			}
+		}
+	}
+}
+
+// defineDepth は、define の本文の中の行 trimmed（行頭の空白を除いたもの）を読んだ後の、define の入れ子の深さを返します。
+func defineDepth(trimmed string, depth int) int {
+	switch {
+	case endefRe.MatchString(trimmed):
+		return depth - 1
+	case defineRe.MatchString(trimmed):
+		return depth + 1
+	default:
+		return depth
+	}
+}
+
+// ruleHead は、行 text が target を1つだけ持つ規則の見出しなら、target の名前（先頭の `./` を外す）と、見出しの `;` より
+// 後ろの recipe の行（無ければ空）を返します。規則の見出しでない行（target 固有の変数の代入を含む）は名前が空。
+func ruleHead(text string) (string, []string) {
+	head := trimDotSlash(text)
+	m := ruleHeadRe.FindStringSubmatch(head)
+	if m == nil || targetVarRe.MatchString(head[len(m[0])-1:]) {
+		return "", nil
+	}
+	if semi := topSemicolon(head[len(m[1]):]); semi >= 0 {
+		return m[1], []string{strings.TrimLeft(head[len(m[1])+semi+1:], " \t")}
+	}
+
+	return m[1], nil
 }
 
 // trimDotSlash は、make が target の名前の先頭から落とす `./`（と続く `/`）を外します。
