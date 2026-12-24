@@ -271,8 +271,8 @@ corrections to the user while they are still cheap.
 contain values copied from the working tree or from logs. An issue comment is public the moment it is
 posted, so use only the command in *Pre-send scan* of
 `.claude/skills/impl-review/references/codex-run.md` §5.
-Replace `'<RUN_DIR>/prompt.md'` with the comment body file, and run it without `<読ませるファイル>` and
-`<差分のファイル>`. On a detection, redact the values and scan again; once the exit code is 0, post the file
+Replace `'<RUN_DIR>/prompt.md'` with the comment body file, and run it without `<files-to-read>` and
+`<diff-file>`. On a detection, redact the values and scan again; once the exit code is 0, post the file
 that passed the scan. When the scan itself fails, for example because `gitleaks` is unavailable, do not post.
 
 ```bash

@@ -115,7 +115,7 @@ Each case carries a note on which item of the Test Strategy section (or which fo
 Fallback behavior:
 
 - **The walk-up reaches the repository root without finding a Test Strategy section** — present it to the user as
-  a gap (「`<歩いたパス>` のいずれにも Test Strategy 節がないため、sibling テストの
+  a gap (「`<walked-paths>` のいずれにも Test Strategy 節がないため、sibling テストの
   様式と ADR-0702 決定13-17 からフォールバックで観点を導出しています。README を補完する余地が
   あります」). **Name the READMEs walked** — so that it is visible where a section is needed.
 - If the subagent returns no viewpoints, fall back to the minimum default (one 正常系 case + one 異常系 case) and warn.
@@ -138,7 +138,7 @@ Rules for mapping viewpoints to a concrete test file skeleton.
      the constructor itself is folding).
 2. **Never bundle several subjects into one `TestXxx` — 1:1, no exceptions.** The only exemption is a **subject that
    cannot be verified and cannot be reached** (such as a helper whose failure path calls `tb.Fatalf`); even then, declare the
-   `TestXxx` with the conventional name and write `t.Skip("<なぜ検証できないか>")`. **"Another test covers it" is not an exemption** —
+   `TestXxx` with the conventional name and write `t.Skip("<why-it-cannot-be-verified>")`. **"Another test covers it" is not an exemption** —
    it stays green after that test shrinks.
    **`make test-mapping` checks whether the frame exists** (pre-commit in `.lefthook.yaml` and
    `.github/workflows/go-test.yaml`). The tool's doc comment owns the details of the judgment; do not copy them here.
@@ -177,7 +177,7 @@ Rules for mapping viewpoints to a concrete test file skeleton.
    `t.Parallel()`.
 5. **Case names are Japanese and carry no `正常系_` / `異常系_` prefix.** The outermost level is the literal
    `正常系` / `異常系`; inside it, a free Japanese sentence states the input class and the expected result
-   (「`<入力のクラス>`の場合、`<結果>`」). The case is already under the group, so the prefix is a double label,
+   (「`<input-class>`の場合、`<result>`」). The case is already under the group, so the prefix is a double label,
    and the `go test` output becomes `正常系 > 正常系_xxx`.
 6. **Choosing between `require` and `assert`** (Test Strategy section):
    - `require.NoError` / `require.Error` / `require.ErrorIs` / `require.ErrorContains` — every assert about
@@ -205,7 +205,7 @@ Present in Japanese.
 - For each `TestXxx` to generate, the list of 正常系 / 異常系 cases.
 - A short rationale for which viewpoint (or which form of degenerate input) each case came from.
 - A preview of roughly the first 20 lines of the proposed test file.
-- If any subject is to be skipped, `TestXxx` + `t.Skip("<なぜ検証できないか>")` and the reason it cannot be verified.
+- If any subject is to be skipped, `TestXxx` + `t.Skip("<why-it-cannot-be-verified>")` and the reason it cannot be verified.
 
 Then `AskUserQuestion`:
 

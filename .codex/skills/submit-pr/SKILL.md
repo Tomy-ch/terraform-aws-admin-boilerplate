@@ -74,7 +74,7 @@ Immediately after the pre-flight bail-outs pass — **before composing anything 
 | did not run | **send the user back to it.** The change is unfinished rather than unreviewed, and nothing offered here substitutes for it |
 | nothing for it to audit | say that, and proceed |
 
-**The third state is narrow.** It means the change touched no file whose comment stock is the subject — a skill's `SKILL.md`, prose under `docs/**`, a PR template. It does **not** mean "this change added no comments": `$settle-comments` audits the whole comment stock of every file the change touched, so a change that edits code without adding a comment still has something to audit. Claiming the third state when the second is true is how the step silently stops running.
+**The third state is narrow.** It means the change touched only files that carry no comment stock to audit — a skill's `SKILL.md`, prose under `docs/**`, a PR template. It does **not** mean "this change added no comments": `$settle-comments` audits the whole comment stock of every file the change touched, so a change that edits code without adding a comment still has something to audit. Claiming the third state when the second is true is how the step silently stops running.
 
 Per the same protocol, **estimate each one's return before asking** — which layers the change touched, whether the tests moved at all, what an earlier skill in this session already covered — and say which you expect to pay off and which you expect to return nothing. Handing over unpriced checkboxes is the failure this protocol names.
 
@@ -388,7 +388,7 @@ Ask the user:
 
 **`$settle-comments` is not on this list either**, and the same three states apply as at Step 1 — ran / did not run / nothing for it to audit. Say which one holds; do not let it pass silently.
 
-**Report which reviews already ran, and on what scope.** A review answered before the push covered the commits that existed then; commits added in response to it are new, unaudited work (`AGENTS.md` *A response to review is itself unreviewed*). State the unreviewed range — `<そのレビューの最後の commit>...HEAD` — so the second ask is priced against what is actually unexamined.
+**Report which reviews already ran, and on what scope.** A review answered before the push covered the commits that existed then; commits added in response to it are new, unaudited work (`AGENTS.md` *A response to review is itself unreviewed*). State the unreviewed range — `<last-commit-of-that-review>...HEAD` — so the second ask is priced against what is actually unexamined.
 
 ## Step 10. Remove this worktree's compose networks
 

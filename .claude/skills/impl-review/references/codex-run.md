@@ -109,8 +109,8 @@ decided in §2 and the timeout in seconds, each in single quotes.
 The tree holds only tracked files, but the instructions and any file copied from outside the tree for Codex to read (the
 issue body for `/impl-issue`, for example) can contain **strings that never passed the repository's checks**, such as an
 issue body or a PR body. Before starting, run them through the secret scan and the detection of 12-digit numbers (a
-suspected AWS account ID). `<読ませるファイル>` lists the files outside the tree that the instructions name (omit it if
-there are none). `<差分のファイル>` is the review's `diff.patch`, and it goes through the secret scan only (omit it if
+suspected AWS account ID). `<files-to-read>` lists the files outside the tree that the instructions name (omit it if
+there are none). `<diff-file>` is the review's `diff.patch`, and it goes through the secret scan only (omit it if
 there is none).
 
 ```sh
@@ -154,10 +154,10 @@ cd '<WORK>/tree' && perl -e 'my $t = shift; $t =~ /^[1-9][0-9]*$/ or die "時間
   flag as "Allow running Codex outside a Git repository".
 - `codex exec review --base` cannot be combined with custom instructions (confirmed with codex-cli 0.174.0). The
   instructions go through the standard input of `codex exec`.
-- `perl` starts codex in a **new process group** and stops the whole group once `<秒>` has passed. Stopping only the
+- `perl` starts codex in a **new process group** and stops the whole group once `<seconds>` has passed. Stopping only the
   codex process leaves the commands it started running in the tree. On a normal exit too, it stops whatever remains in
   the group. `perl` ships with macOS.
-- `<秒>` is the timeout in seconds, decided by the caller. Without one, use `900` (15 minutes). If it is not a positive
+- `<seconds>` is the timeout in seconds, decided by the caller. Without one, use `900` (15 minutes). If it is not a positive
   integer, `perl` exits with 255 without starting codex, which counts as a failure in the table below.
 - Start it with Bash's `run_in_background` and wait for the completion notice.
 

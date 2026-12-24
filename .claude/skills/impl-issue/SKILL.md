@@ -298,7 +298,7 @@ corrections to the user while they are still cheap.
 **Before posting, run the secret scan over the file holding the comment body.** The discrepancies can
 contain values copied from the tree or from logs. An issue comment is public the moment it is posted.
 Run the command in *Pre-send scan* of `.claude/skills/impl-review/references/codex-run.md` §5, with
-`'<RUN_DIR>/prompt.md'` replaced by this file and without `<読ませるファイル>` and `<差分のファイル>`. On a
+`'<RUN_DIR>/prompt.md'` replaced by this file and without `<files-to-read>` and `<diff-file>`. On a
 detection, redact the values and run it again; post only after it exits 0. When the scan fails (for
 example, `gitleaks` is missing), do not post — never publish a body that could not be checked.
 
@@ -477,10 +477,10 @@ following is decided here.
   `gh issue view <n> --json body -q .body` by redirection, without rewording), `<WORK>/discrepancies.md`
   (the Step 1 discrepancies), and under `full`, `<WORK>/questions.md` (the 3a questions). Run the
   instructions and these three files (two outside `full`) through *Pre-send scan* in §5 before
-  sending (list them as `<読ませるファイル>`). Do not pass files under `tmp/` (the run record, other runs'
+  sending (list them as `<files-to-read>`). Do not pass files under `tmp/` (the run record, other runs'
   records, plan output or logs) — they can contain unredacted values.
 - **Write the instructions** to `<RUN_DIR>/prompt.md` with Write, and run them with the §5 command. Set
-  the timeout `<秒>` to `1800` (30 minutes) — drafting reads more of the tree than a review, so take
+  the timeout `<seconds>` to `1800` (30 minutes) — drafting reads more of the tree than a review, so take
   longer than the default 900. Launch with `run_in_background` and wait for the completion notification
   (waiting is not stopping — Being blocked is not stopping, in *Stopping — the complete list*).
 

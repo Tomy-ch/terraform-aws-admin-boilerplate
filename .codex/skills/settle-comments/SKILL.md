@@ -103,7 +103,7 @@ Only what has passed Pass 0 and Pass 1 comes here. **Relocation appears here for
 relocation is not a substitute for deletion.** Relocate only when something that deletion would lose really
 exists and there is no reason to keep it beside the code.
 
-> **Who reverses this judgment, and which document are they obliged to update?**
+> **Which document is the person who reverses this judgment obliged to update?**
 
 Write it there, link to it from the code, and leave only the **operative residue** in the comment — the one
 or two sentences that someone editing this declaration must not violate. If the residue has grown to three

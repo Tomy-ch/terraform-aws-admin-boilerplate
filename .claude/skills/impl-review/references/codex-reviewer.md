@@ -27,7 +27,7 @@ Codex reads **only the committed head** (`codex-run.md` §3). It cannot read wor
   starting only when a scope Codex runs on is chosen. For a run that proceeds on the working-tree diff, write
   "未実行（作業ツリーの差分。commit してから走らせ直す）" in the report.
 - Even for a branch comparison or specific paths, if the target files have uncommitted changes
-  (`git status --porcelain -- <対象>` is not empty), the tree does not contain them. Do not silently have Codex read stale
+  (`git status --porcelain -- <target>` is not empty), the tree does not contain them. Do not silently have Codex read stale
   content; report it as not run in the same way.
 - **In `/test-review`, decide the recommendation by the area of the subject the tests pin.** Even when the change is
   tests only, if those tests pin a permission or a check's verdict, it fits the high side of `codex-run.md` §2. Lean to
@@ -40,7 +40,7 @@ at this SHA too — so that both see the same version.
 
 1. Run the preparation of `codex-run.md` §3 (`<name>` is the skill name). It prints `WORK` and `RUN_DIR`.
 2. Write `head.md` and `tail.md` into `RUN_DIR` with Write (§3).
-3. Run the following preparation in one Bash call. Fill in `<BASE>`, `<対象>`, `<見出し>` and the paths step 1 printed.
+3. Run the following preparation in one Bash call. Fill in `<BASE>`, `<target>`, `<heading>` and the paths step 1 printed.
 
 ```sh
 set -euo pipefail
@@ -62,7 +62,7 @@ cat "$RUN_DIR/head.md" "$RUN_DIR/lens.md" "$RUN_DIR/tail.md" > "$RUN_DIR/prompt.
 - **If the diff touches `tmp/`, do not start Codex.** A value committed to the base by mistake and removed at the head is
   absent from the tree, but it travels in plain text as a removed line of the diff. Remove the tree in `codex-run.md` §6
   and report it as not run.
-- `<対象>` is the target the skill narrowed from the scope. `/test-review` narrows it to the target test files and their
+- `<target>` is the target the skill narrowed from the scope. `/test-review` narrows it to the target test files and their
   subjects — handing over the whole diff would also let Codex read values outside the list. `/impl-review` uses `.`
   (the whole diff). For a specific-paths scope, do not create `diff.patch`; write the list of paths in `head.md`.
 - Extract the lenses from the `SKILL.md` inside the extracted tree, that is, the `<HEAD_SHA>` version. Do not mix in
@@ -112,7 +112,7 @@ Output rules:
 ```
 
 The pre-send scan, starting, verdict and cleanup follow `codex-run.md` §5 and §6. The scan covers `prompt.md` (because the
-intent of the change copies the PR body) and, if created, `<WORK>/diff.patch` (listed under `<差分のファイル>`). The "form
+intent of the change copies the PR body) and, if created, `<WORK>/diff.patch` (listed under `<diff-file>`). The "form
 asked for" in the §5 verdict is a numbered list of findings or "指摘なし" ("差分を取得できませんでした" is a failure).
 Start Codex **in the same message** that starts the Claude finders, and wait for it to finish before moving to the
 verifier stage. On a failure or a timeout, **continue with the Claude finders' results only. Never drop it silently** —

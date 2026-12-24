@@ -213,7 +213,7 @@ gh issue create --title "<title>" --label <label> --body-file <file>
 ```
 
 **`gh issue create --body-file` does not go through the issue forms in `.github/ISSUE_TEMPLATE/`.**
-The section layout above becomes the body as is. For the sections of `type:usecase` / `type:scenario` / `type:decision`, the form of that type (`.github/ISSUE_TEMPLATE/<種別>.yml`) is canonical. **Title and body are in Japanese** (ADR-0701 decision 9).
+The section layout above becomes the body as is. For the sections of `type:usecase` / `type:scenario` / `type:decision`, the form of that type (`.github/ISSUE_TEMPLATE/<kind>.yml`) is canonical. **Title and body are in Japanese** (ADR-0701 decision 9).
 
 Report the URL, and say which premises were verified at runtime and which only statically.
 
