@@ -46,7 +46,7 @@ var (
 	needsLine      = regexp.MustCompile(`^ {4}needs:[ \t]*(.*?)[ \t]*(?:#.*)?$`)
 	jobUsesLine    = regexp.MustCompile(`^ {4}uses:\s*['"]?([^'"\s#]+)['"]?\s*(?:#.*)?$`)
 	identifier     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	callKey        = regexp.MustCompile(`^(\s*)workflow_call:[ \t]*(.*?)[ \t]*$`)
+	callKey        = regexp.MustCompile(`^(\s*)(?:workflow_call|'workflow_call'|"workflow_call")[ \t]*:[ \t]*(.*?)[ \t]*$`)
 	mappingKey     = regexp.MustCompile(`^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))[ \t]*:(?:[ \t]+(.*?))?[ \t]*$`)
 	blankOrComment = regexp.MustCompile(`^\s*(?:#.*)?$`)
 )

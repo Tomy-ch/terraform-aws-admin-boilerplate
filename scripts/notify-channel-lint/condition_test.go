@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,33 +17,123 @@ import (
 )
 
 const (
-	realWorkflows     = "../../.github/workflows"
 	trivyFSSchedule   = "trivy-fs-schedule.yaml"
+	secretSchedule    = "secret-scan-schedule.yaml"
 	newScheduleFile   = "new-schedule.yaml"
 	detectionMismatch = "job notify-detection の if: の項"
 	aStatus           = "a-status"
+	notifyUses        = "    uses: ./.github/workflows/notify.yaml\n    secrets:\n"
 )
 
-// realTree は、リポジトリの実物の workflow を一時ディレクトリへ写し、mutate で1本を書き換えます。
-// mutate が書き換えなかったら（置き換えの字面が実物から消えたら）テストを落とし、変異が空振りしたまま緑にならないようにします。
-func realTree(t *testing.T, name string, mutate func(string) string) string {
+// editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
+
+// failureIf は、needs の job j の failure の通知の if: の行です。status s が空なら job の result を見ます。
+func failureIf(j, s string) string {
+	r := "needs." + j + ".result"
+	if s != "" {
+		r = "needs." + j + ".result == 'cancelled' && 'cancelled' || needs." + j + ".outputs." + s + " || needs." + j + ".result"
+	}
+	return "    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('[\"failure\", \"cancelled\"]'), " + r + ") }}\n"
+}
+
+// notifyJob は、needs の job j を待ち、if: の行 ifLine で notify.yaml を呼ぶ通知の job id です。
+func notifyJob(id, j, ifLine string) string {
+	return "  " + id + ":\n    needs: " + j + "\n" + ifLine + notifyUses + securitySecret
+}
+
+// callee は、workflow_call の outputs に outputs を持つ検査の workflow です。
+func callee(outputs ...string) string {
+	var b strings.Builder
+	b.WriteString("on:\n  workflow_call:\n")
+	if len(outputs) > 0 {
+		b.WriteString("    outputs:\n")
+		for _, o := range outputs {
+			b.WriteString("      " + o + ":\n        value: x\n")
+		}
+	}
+	b.WriteString("\njobs:\n  j:\n    runs-on: y\n")
+	return b.String()
+}
+
+const trivyDetectionIf = "    if: ${{ always() && github.event_name == 'schedule' && needs.scan.result != 'cancelled' && needs.scan.outputs.trivy-fs-status == 'success' && needs.scan.outputs.count != '' && needs.scan.outputs.count != '0' }}\n"
+
+const govulnDetectionIf = "    if: ${{ github.event_name == 'schedule' && needs.scan.outputs.count != '' && needs.scan.outputs.count != '0' }}\n"
+
+// shapes は、週次の走査の6本を写した workflow の組です。status を2つ出す検査（trivy-fs・secret-scan）、件数だけを
+// 出す検査（govulncheck）、何も出さない検査（zizmor・trivy-secret）、検査の workflow を呼ばない job（go-fuzz）を持ち、通知の job は10件です。
+var shapes = map[string]string{
+	"trivy-fs.yaml": callee("count", "trivy-fs-status", "trivy-license-status"),
+	trivyFSSchedule: "jobs:\n  scan:\n    uses: ./.github/workflows/trivy-fs.yaml\n" +
+		notifyJob(detectionJob, "scan", trivyDetectionIf) +
+		notifyJob(failureJob, "scan", failureIf("scan", "trivy-fs-status")) +
+		notifyJob("notify-failure-license", "scan", failureIf("scan", "trivy-license-status")),
+	"secret-scan.yaml": callee("secret-scan-status", "trufflehog-status"),
+	secretSchedule: "jobs:\n  scan:\n    uses: ./.github/workflows/secret-scan.yaml\n" +
+		notifyJob(failureJob, "scan", failureIf("scan", "secret-scan-status")) +
+		notifyJob("notify-failure-trufflehog", "scan", failureIf("scan", "trufflehog-status")),
+	"govulncheck.yaml": callee("count"),
+	"govulncheck-schedule.yaml": "jobs:\n  scan:\n    uses: ./.github/workflows/govulncheck.yaml\n" +
+		notifyJob(detectionJob, "scan", govulnDetectionIf) +
+		notifyJob(failureJob, "scan", failureIf("scan", "")),
+	"zizmor.yaml":       callee(),
+	"trivy-secret.yaml": callee(),
+	"trivy-secret-schedule.yaml": "jobs:\n  scan:\n    uses: ./.github/workflows/trivy-secret.yaml\n" +
+		notifyJob(failureJob, "scan", failureIf("scan", "")),
+	"zizmor-schedule.yaml":  "jobs:\n  scan:\n    uses: ./.github/workflows/zizmor.yaml\n" + notifyJob(failureJob, "scan", failureIf("scan", "")),
+	"go-fuzz-schedule.yaml": "jobs:\n  go-fuzz:\n    runs-on: y\n" + notifyJob(failureJob, "go-fuzz", failureIf("go-fuzz", "")),
+}
+
+// shapesDecl は、shapes の通知の job 10件の系統の宣言です。
+var shapesDecl = func() string {
+	var b strings.Builder
+	for _, key := range []string{
+		"trivy-fs-schedule.yaml:notify-detection", "trivy-fs-schedule.yaml:notify-failure", "trivy-fs-schedule.yaml:notify-failure-license",
+		"secret-scan-schedule.yaml:notify-failure", "secret-scan-schedule.yaml:notify-failure-trufflehog",
+		"govulncheck-schedule.yaml:notify-detection", "govulncheck-schedule.yaml:notify-failure",
+		"zizmor-schedule.yaml:notify-failure", "trivy-secret-schedule.yaml:notify-failure", "go-fuzz-schedule.yaml:notify-failure",
+	} {
+		b.WriteString(`"job:` + key + `" = "security"` + "\n")
+	}
+	return b.String()
+}()
+
+// dupStatus は、secret-scan の trufflehog の status を `gh-trufflehog-status` にし、`notify-failure-trufflehog` と
+// `notify-failure-gh-trufflehog` の2つの通知がどちらもその status を見る形にした上書きです。
+func dupStatus() map[string]string {
+	return map[string]string{
+		"secret-scan.yaml": callee("secret-scan-status", "gh-trufflehog-status"),
+		secretSchedule: "jobs:\n  scan:\n    uses: ./.github/workflows/secret-scan.yaml\n" +
+			notifyJob(failureJob, "scan", failureIf("scan", "secret-scan-status")) +
+			notifyJob("notify-failure-trufflehog", "scan", failureIf("scan", "gh-trufflehog-status")) +
+			notifyJob("notify-failure-gh-trufflehog", "scan", failureIf("scan", "gh-trufflehog-status")),
+	}
+}
+
+// newSchedule は、status を出さない検査の workflow を呼ぶ週次の走査で、notify.yaml を job notifyID が呼ぶものです。
+func newSchedule(notifyID string) string {
+	return "jobs:\n  scan:\n    uses: ./.github/workflows/zizmor.yaml\n" + notifyJob(notifyID, "scan", failureIf("scan", ""))
+}
+
+// editorconfig-checker-enable
+
+// mutated は shapes の写しで、name の本文を mutate で書き換えたものです。name が shapes に無いか、mutate が書き換えなかったら
+// テストを落とし、変異が空振りしたまま緑にならないようにします。
+func mutated(t *testing.T, name string, mutate func(string) string) map[string]string {
+	t.Helper()
+	files := maps.Clone(shapes)
+	body, ok := files[name]
+	require.True(t, ok, "%s は shapes にありません", name)
+	files[name] = mutate(body)
+	require.NotEqual(t, body, files[name], "変異が %s を書き換えていません", name)
+	return files
+}
+
+// writeTree は、files を一時ディレクトリへ書き、そのディレクトリを返します。
+func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
-	entries, err := os.ReadDir(realWorkflows)
-	require.NoError(t, err)
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(realWorkflows, e.Name()))
-		require.NoError(t, err)
-		body := string(raw)
-		if e.Name() == name {
-			mutated := mutate(body)
-			require.NotEqual(t, body, mutated, "変異が %s を書き換えていません", name)
-			body = mutated
-		}
-		require.NoError(t, os.WriteFile(filepath.Join(dir, e.Name()), []byte(body), 0o600))
+	for name, body := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
 	}
 	return dir
 }
@@ -74,6 +166,21 @@ func replaceOnce(t *testing.T, old, repl string) func(string) string {
 	}
 }
 
+// dropJob は、job id の見出しの行から、次の job の見出しの手前までを消します。
+func dropJob(t *testing.T, id string) func(string) string {
+	t.Helper()
+	return func(body string) string {
+		lines := strings.SplitAfter(body, "\n")
+		start := slices.Index(lines, "  "+id+":\n")
+		require.GreaterOrEqual(t, start, 0, "job %s がありません", id)
+		end := start + 1
+		for end < len(lines) && (strings.HasPrefix(lines[end], "    ") || strings.TrimSpace(lines[end]) == "") {
+			end++
+		}
+		return strings.Join(slices.Delete(lines, start, end), "")
+	}
+}
+
 func messages(findings []lintreport.Finding) string {
 	var b strings.Builder
 	for _, f := range findings {
@@ -82,39 +189,24 @@ func messages(findings []lintreport.Finding) string {
 	return b.String()
 }
 
-// editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
-
-const trivyDetectionIf = "    if: ${{ always() && github.event_name == 'schedule' && needs.scan.result != 'cancelled' && needs.scan.outputs.trivy-fs-status == 'success' && needs.scan.outputs.count != '' && needs.scan.outputs.count != '0' }}\n"
-
-const trufflehogR = "needs.scan.result == 'cancelled' && 'cancelled' || needs.scan.outputs.trufflehog-status || needs.scan.result"
-
-const licenseJob = `  # The license job never fails on a finding, so reaching here means the scanner
-  # itself broke — exactly the silent weekly breakage this notification exists for.
-  notify-failure-license:
-    needs: scan
-    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.scan.result == 'cancelled' && 'cancelled' || needs.scan.outputs.trivy-license-status || needs.scan.result) }}
-    uses: ./.github/workflows/notify.yaml
-    with:
-      failed-job: trivy-license
-    secrets:
-      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_SECURITY }}
-`
-
-// newSchedule は、status を出さない検査の workflow を呼ぶ週次の走査で、notify.yaml を job notifyID が呼ぶものです。
-func newSchedule(notifyID string) string {
-	return "jobs:\n  scan:\n    uses: ./.github/workflows/zizmor.yaml\n  " + notifyID + ":\n    needs: scan\n" +
-		"    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.scan.result) }}\n" +
-		"    uses: ./.github/workflows/notify.yaml\n"
+// findingOf は、file の違反のうち message を含むものを1つ返します。無ければテストを落とします。
+func findingOf(t *testing.T, findings []lintreport.Finding, file, message string) lintreport.Finding {
+	t.Helper()
+	for _, f := range findings {
+		if filepath.Base(f.File) == file && strings.Contains(f.Message, message) {
+			return f
+		}
+	}
+	require.Failf(t, "違反が見つかりません", "%s: %q\n%s", file, message, messages(findings))
+	return lintreport.Finding{}
 }
-
-// editorconfig-checker-enable
 
 func Test_checkSchedule(t *testing.T) {
 	t.Parallel()
 
-	t.Run("実物の週次の走査の通知10件はどれも形に合う", func(t *testing.T) {
+	t.Run("6つの形の通知10件はどれも形に合う", func(t *testing.T) {
 		t.Parallel()
-		res := checkAll(t, realTree(t, "notify.yaml", func(s string) string { return s + "\n" }))
+		res := checkAll(t, writeTree(t, shapes))
 		assert.Empty(t, res.findings, messages(res.findings))
 		assert.Equal(t, 10, res.checked)
 	})
@@ -122,77 +214,61 @@ func Test_checkSchedule(t *testing.T) {
 	mutants := []struct {
 		name, file string
 		mutate     func(*testing.T) func(string) string
-		want       []string
+		want       string
+		line       int // 0 なら行を見ない
 	}{
 		{"検出の通知から FS の status の項を消すと落ちる", trivyFSSchedule,
 			func(t *testing.T) func(string) string {
 				return replaceOnce(t, "needs.scan.outputs.trivy-fs-status == 'success' && ", "")
-			}, []string{detectionMismatch}},
+			}, detectionMismatch, 6},
 		{"検出の通知から取り消しでないことの項を消すと落ちる", trivyFSSchedule,
 			func(t *testing.T) func(string) string {
 				return replaceOnce(t, "needs.scan.result != 'cancelled' && ", "")
-			}, []string{detectionMismatch}},
+			}, detectionMismatch, 6},
 		{"検出の通知の if: ごと消すと落ちる", trivyFSSchedule,
 			func(t *testing.T) func(string) string { return replaceOnce(t, trivyDetectionIf, "") },
-			[]string{"job notify-detection の if: の項（）が 検出 の通知の形に合いません"}},
+			"job notify-detection の if: の項（）が 検出 の通知の形に合いません", 0},
 		{"検出の通知に項を足すと落ちる", trivyFSSchedule,
 			func(t *testing.T) func(string) string {
 				return replaceOnce(t, "needs.scan.outputs.count != '0' }}", "needs.scan.outputs.count != '0' && false }}")
-			}, []string{"&& false"}},
+			}, detectionMismatch, 6},
 		{"検出の通知が別の検査の status を見ると落ちる", trivyFSSchedule,
 			func(t *testing.T) func(string) string {
 				return replaceOnce(t, "needs.scan.outputs.trivy-fs-status == 'success'", "needs.scan.outputs.trivy-license-status == 'success'")
-			}, []string{detectionMismatch}},
+			}, detectionMismatch, 6},
 		{"検出の通知の if: を次の行へ続けると落ちる", trivyFSSchedule,
 			func(t *testing.T) func(string) string {
 				return replaceOnce(t, "needs.scan.outputs.count != '0' }}\n", "needs.scan.outputs.count != '0' }}\n      && false\n")
-			}, []string{"job notify-detection の if: を項に割れません", "1行の式で"}},
+			}, "job notify-detection の if: を項に割れません", 6},
 		{"license の失敗の通知を消すと status の覆いが落ちる", trivyFSSchedule,
-			func(t *testing.T) func(string) string { return replaceOnce(t, licenseJob, "") },
-			[]string{"scan が出す trivy-license-status を見る failure の通知がありません"}},
-		{"失敗の通知が見る status を入れ替えると落ちる", trivyFSSchedule,
-			func(t *testing.T) func(string) string {
-				return func(body string) string {
-					body = replaceOnce(t, "needs.scan.outputs.trivy-fs-status || needs.scan.result", "needs.scan.outputs.SWAP || needs.scan.result")(body)
-					body = replaceOnce(t, "needs.scan.outputs.trivy-license-status || needs.scan.result", "needs.scan.outputs.trivy-fs-status || needs.scan.result")(body)
-					return replaceOnce(t, "needs.scan.outputs.SWAP", "needs.scan.outputs.trivy-license-status")(body)
-				}
-			}, []string{"job notify-failure の if: の項", "job notify-failure-license の if: の項"}},
-		{"trufflehog の失敗の通知を job の result だけに縮めると落ちる", "secret-scan-schedule.yaml",
-			func(t *testing.T) func(string) string { return replaceOnce(t, trufflehogR, "needs.scan.result") },
-			[]string{"job notify-failure-trufflehog の if: の項"}},
-		{"週次の走査の通知をすべて消しても、呼んだ検査の status の覆いが落ちる", "secret-scan-schedule.yaml",
-			func(t *testing.T) func(string) string {
-				return func(body string) string {
-					i := strings.Index(body, "  notify-failure:")
-					require.Positive(t, i)
-					return body[:i]
-				}
-			}, []string{"scan が出す secret-scan-status を見る failure の通知がありません", "scan が出す trufflehog-status を見る failure の通知がありません"}},
-		{"status の無い検査の失敗の通知を消すと落ちる", "zizmor-schedule.yaml",
-			func(t *testing.T) func(string) string {
-				return func(body string) string {
-					i := strings.Index(body, "  notify-failure:")
-					require.Positive(t, i)
-					return body[:i]
-				}
-			}, []string{"scan の失敗を見る failure の通知がありません"}},
-		{"status の無い検出の通知に always() を足すと落ちる", "govulncheck-schedule.yaml",
-			func(t *testing.T) func(string) string {
-				return replaceOnce(t, "if: ${{ github.event_name == 'schedule' && needs.scan.outputs.count", "if: ${{ always() && github.event_name == 'schedule' && needs.scan.outputs.count")
-			}, []string{detectionMismatch}},
+			func(t *testing.T) func(string) string { return dropJob(t, "notify-failure-license") },
+			"scan が出す trivy-license-status を見る failure の通知がありません", 1},
 		{"失敗の通知の名前と見る status が食い違うと落ちる", trivyFSSchedule,
 			func(t *testing.T) func(string) string {
 				return replaceOnce(t, "  notify-failure-license:", "  notify-failure-fs:")
-			}, []string{"job notify-failure-fs の if: の項", "scan が出す trivy-license-status を見る failure の通知がありません"}},
+			}, "job notify-failure-fs の if: の項", 0},
+		{"trufflehog の失敗の通知を job の result だけに縮めると落ちる", secretSchedule,
+			func(t *testing.T) func(string) string {
+				return replaceOnce(t, failureIf("scan", "trufflehog-status"), failureIf("scan", ""))
+			}, "job notify-failure-trufflehog の if: の項", 0},
+		{"status の無い検出の通知に always() を足すと落ちる", "govulncheck-schedule.yaml",
+			func(t *testing.T) func(string) string {
+				return replaceOnce(t, "if: ${{ github.event_name", "if: ${{ always() && github.event_name")
+			}, detectionMismatch, 0},
+		{"status の無い検査の失敗の通知を消すと落ちる", "zizmor-schedule.yaml",
+			func(t *testing.T) func(string) string { return dropJob(t, failureJob) },
+			"scan の失敗を見る failure の通知がありません", 1},
+		{"検査の workflow を呼ばない job の失敗の通知を消すと落ちる", "go-fuzz-schedule.yaml",
+			func(t *testing.T) func(string) string { return dropJob(t, failureJob) },
+			"go-fuzz の失敗を見る failure の通知がありません", 1},
 	}
 	for _, m := range mutants {
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()
-			res := checkAll(t, realTree(t, m.file, m.mutate(t)))
-			require.NotEmpty(t, res.findings)
-			for _, w := range m.want {
-				assert.Contains(t, messages(res.findings), w)
+			res := checkAll(t, writeTree(t, mutated(t, m.file, m.mutate(t))))
+			f := findingOf(t, res.findings, m.file, m.want)
+			if m.line > 0 {
+				assert.Equal(t, m.line, f.Line)
 			}
 			for _, f := range res.findings {
 				assert.Equal(t, m.file, filepath.Base(f.File), "違反は書き換えた workflow で報告する")
@@ -200,46 +276,56 @@ func Test_checkSchedule(t *testing.T) {
 		})
 	}
 
-	t.Run("呼んだ workflow の outputs の鍵を引用符で包んでも status として読む", func(t *testing.T) {
+	t.Run("同じ status を見る失敗の通知が2つあれば落ちる", func(t *testing.T) {
 		t.Parallel()
-		dir := realTree(t, "trivy-fs.yaml", replaceOnce(t, "      trivy-license-status:\n", "      'trivy-license-status':\n"))
-		res := checkAll(t, dir)
-		assert.Empty(t, res.findings, messages(res.findings))
-		raw, err := os.ReadFile(filepath.Join(dir, trivyFSSchedule))
-		require.NoError(t, err)
-		path := filepath.Join(dir, trivyFSSchedule)
-		got := checkSchedule(path, workflow.SplitJobs(strings.Replace(string(raw), licenseJob, "", 1)))
-		assert.Contains(t, messages(got.findings), "trivy-license-status を見る failure の通知がありません")
+		files := maps.Clone(shapes)
+		maps.Copy(files, dupStatus())
+		res := checkAll(t, writeTree(t, files))
+		require.Len(t, res.findings, 1, messages(res.findings))
+		assert.Contains(t, res.findings[0].Message, "scan が出す gh-trufflehog-status を見る failure の通知が 2 件あります（notify-failure-trufflehog・notify-failure-gh-trufflehog）")
 	})
 
 	t.Run("項を並べ替えても通る", func(t *testing.T) {
 		t.Parallel()
 		reordered := "    if: ${{ needs.scan.outputs.count != '0' && needs.scan.outputs.trivy-fs-status == 'success' && github.event_name == 'schedule' && needs.scan.outputs.count != ''  &&  needs.scan.result != 'cancelled' && always() }}\n"
-		res := checkAll(t, realTree(t, trivyFSSchedule, replaceOnce(t, trivyDetectionIf, reordered)))
+		res := checkAll(t, writeTree(t, mutated(t, trivyFSSchedule, replaceOnce(t, trivyDetectionIf, reordered))))
 		assert.Empty(t, res.findings, messages(res.findings))
 		assert.Equal(t, 10, res.checked)
+	})
+
+	t.Run("呼んだ workflow の鍵を引用符で包んでも status として読む", func(t *testing.T) {
+		t.Parallel()
+		files := mutated(t, "trivy-fs.yaml", func(body string) string {
+			body = replaceOnce(t, "  workflow_call:\n", "  'workflow_call':\n")(body)
+			return replaceOnce(t, "      trivy-license-status:\n", "      \"trivy-license-status\":\n")(body)
+		})
+		assert.Empty(t, checkAll(t, writeTree(t, files)).findings)
+		files[trivyFSSchedule] = dropJob(t, "notify-failure-license")(files[trivyFSSchedule])
+		res := checkAll(t, writeTree(t, files))
+		findingOf(t, res.findings, trivyFSSchedule, "scan が出す trivy-license-status を見る failure の通知がありません")
 	})
 
 	for _, id := range []string{"alert", "notify-weekly", "notify-detection-extra", "notify-failure-"} {
 		t.Run("新しい週次の走査で通知の job の名前が規則の外（"+id+"）なら落ちる", func(t *testing.T) {
 			t.Parallel()
-			dir := realTree(t, "notify.yaml", func(s string) string { return s + "\n" })
-			path := filepath.Join(dir, newScheduleFile)
-			res := checkSchedule(path, workflow.SplitJobs(newSchedule(id)))
+			files := maps.Clone(shapes)
+			files[newScheduleFile] = newSchedule(id)
+			res := checkAll(t, writeTree(t, files))
 			require.Len(t, res.findings, 2, messages(res.findings))
-			assert.Contains(t, res.findings[0].Message, "job "+id+" は notify.yaml を呼びますが、名前が")
-			assert.Equal(t, 4, res.findings[0].Line, "違反は job の見出しの行で報告する")
-			assert.Contains(t, res.findings[1].Message, "scan の失敗を見る failure の通知がありません")
-			assert.Equal(t, 1, res.checked)
+			f := findingOf(t, res.findings, newScheduleFile, "job "+id+" は notify.yaml を呼びますが、名前が")
+			assert.Equal(t, 4, f.Line, "違反は job の見出しの行で報告する")
+			findingOf(t, res.findings, newScheduleFile, "scan の失敗を見る failure の通知がありません")
+			assert.Equal(t, 11, res.checked)
 		})
 	}
 
 	t.Run("新しい週次の走査で規則の名前の通知は照らして通る", func(t *testing.T) {
 		t.Parallel()
-		dir := realTree(t, "notify.yaml", func(s string) string { return s + "\n" })
-		res := checkSchedule(filepath.Join(dir, newScheduleFile), workflow.SplitJobs(newSchedule(failureJob)))
+		files := maps.Clone(shapes)
+		files[newScheduleFile] = newSchedule(failureJob)
+		res := checkAll(t, writeTree(t, files))
 		assert.Empty(t, res.findings, messages(res.findings))
-		assert.Equal(t, 1, res.checked)
+		assert.Equal(t, 11, res.checked)
 	})
 
 	t.Run("呼んだ workflow を読めなければ落ちる", func(t *testing.T) {
@@ -252,18 +338,16 @@ func Test_checkSchedule(t *testing.T) {
 
 	t.Run("needs が名指す job が無ければ落ちる", func(t *testing.T) {
 		t.Parallel()
-		dir := realTree(t, "notify.yaml", func(s string) string { return s + "\n" })
-		src := strings.Replace(newSchedule(failureJob), "needs: scan", "needs: other", 1)
-		res := checkSchedule(filepath.Join(dir, newScheduleFile), workflow.SplitJobs(src))
-		assert.Contains(t, messages(res.findings), "needs が名指す job がこの workflow にありません")
+		files := maps.Clone(shapes)
+		files[newScheduleFile] = strings.Replace(newSchedule(failureJob), "needs: scan", "needs: other", 1)
+		findingOf(t, checkAll(t, writeTree(t, files)).findings, newScheduleFile, "needs が名指す job がこの workflow にありません")
 	})
 
 	t.Run("needs を複数行に書くと落ちる", func(t *testing.T) {
 		t.Parallel()
-		dir := realTree(t, "notify.yaml", func(s string) string { return s + "\n" })
-		src := strings.Replace(newSchedule(failureJob), "needs: scan", "needs: [scan,\n      other]", 1)
-		res := checkSchedule(filepath.Join(dir, newScheduleFile), workflow.SplitJobs(src))
-		assert.Contains(t, messages(res.findings), "needs: は `needs: <job>` か")
+		files := maps.Clone(shapes)
+		files[newScheduleFile] = strings.Replace(newSchedule(failureJob), "needs: scan", "needs: [scan,\n      other]", 1)
+		findingOf(t, checkAll(t, writeTree(t, files)).findings, newScheduleFile, "needs: は `needs: <job>` か")
 	})
 
 	t.Run("notify.yaml を呼ばない job だけなら通知は数えず、その失敗の覆いが無いと落ちる", func(t *testing.T) {
@@ -275,8 +359,23 @@ func Test_checkSchedule(t *testing.T) {
 	})
 }
 
+// lintShapes は、shapes を files で上書きした workflow の組と、宣言 decl で run を走らせます。
+func lintShapes(t *testing.T, decl string, files map[string]string) (string, error) {
+	t.Helper()
+	all := maps.Clone(shapes)
+	maps.Copy(all, files)
+	return lint(t, channels+shapesDecl+decl, all)
+}
+
 func Test_run_schedule(t *testing.T) {
 	t.Parallel()
+
+	t.Run("6つの形の通知10件の起動条件を確認して通る", func(t *testing.T) {
+		t.Parallel()
+		out, err := lintShapes(t, "", nil)
+		require.NoError(t, err)
+		assert.Contains(t, out, "job 10 件の系統と、うち週次の走査の 10 件の起動条件を確認しました")
+	})
 
 	t.Run("週次の走査の通知が0件なら成功で返さない", func(t *testing.T) {
 		t.Parallel()
@@ -285,23 +384,49 @@ func Test_run_schedule(t *testing.T) {
 		require.ErrorIs(t, run([]string{"-workflows", wf, "-decl", path}, &out), errNoScheduleNotify)
 	})
 
-	t.Run("週次の走査の起動条件の違反は系統の違反と合わせて報告する", func(t *testing.T) {
-		t.Parallel()
-		files := map[string]string{"zizmor.yaml": "on:\n  workflow_call:\n\njobs:\n  x:\n    runs-on: y\n",
-			"a-schedule.yaml": strings.Replace(newSchedule(failureJob), "always() && ", "", 1) + "    secrets:\n" + securitySecret}
-		out, err := lint(t, channels+`"job:a-schedule.yaml:notify-failure" = "security"`+"\n", files)
-		require.ErrorIs(t, err, errViolations)
-		assert.Contains(t, out, "2 件の違反")
-		assert.Contains(t, out, "job notify-failure の if: の項")
-		assert.Contains(t, out, "scan の失敗を見る failure の通知がありません")
-	})
-
-	t.Run("実物の木で週次の走査の10件の起動条件を確認する", func(t *testing.T) {
-		t.Parallel()
-		var out bytes.Buffer
-		require.NoError(t, run([]string{"-workflows", realWorkflows, "-decl", "../../.github/notify-channels.toml"}, &out))
-		assert.Contains(t, out.String(), "うち週次の走査の 10 件の起動条件を確認しました")
-	})
+	gateCases := []struct {
+		name  string
+		decl  string
+		files map[string]string
+		want  []string
+	}{
+		{"issue の変異（FS の status の項を消す）はゲートを落とす", "",
+			map[string]string{trivyFSSchedule: strings.Replace(shapes[trivyFSSchedule], "needs.scan.outputs.trivy-fs-status == 'success' && ", "", 1)},
+			[]string{": 1 件の違反", detectionMismatch}},
+		{"issue の変異（取り消しでないことの項を消す）はゲートを落とす", "",
+			map[string]string{trivyFSSchedule: strings.Replace(shapes[trivyFSSchedule], "needs.scan.result != 'cancelled' && ", "", 1)},
+			[]string{": 1 件の違反", detectionMismatch}},
+		{"issue の変異（if: ごと消す）はゲートを落とす", "",
+			map[string]string{trivyFSSchedule: strings.Replace(shapes[trivyFSSchedule], trivyDetectionIf, "", 1)},
+			[]string{": 1 件の違反", detectionMismatch}},
+		{"規則の外の名前の通知はゲートを落とす", `"job:new-schedule.yaml:alert" = "security"` + "\n",
+			map[string]string{newScheduleFile: newSchedule("alert")},
+			[]string{": 2 件の違反", "job alert は notify.yaml を呼びますが", "scan の失敗を見る failure の通知がありません"}},
+		{"通知をすべて消した週次の走査は、ほかの週次の走査が正しくてもゲートを落とす", "",
+			map[string]string{secretSchedule: "jobs:\n  scan:\n    uses: ./.github/workflows/secret-scan.yaml\n"},
+			[]string{"scan が出す secret-scan-status を見る failure の通知がありません", "scan が出す trufflehog-status を見る failure の通知がありません"}},
+		{"2つ目の job だけが通知に見られていなければゲートを落とす", "",
+			map[string]string{"zizmor-schedule.yaml": shapes["zizmor-schedule.yaml"] + "  extra:\n    runs-on: y\n"},
+			[]string{": 1 件の違反", "extra の失敗を見る failure の通知がありません"}},
+		{"同じ status を見る正しい形の通知が2つあればゲートを落とす", `"job:secret-scan-schedule.yaml:notify-failure-gh-trufflehog" = "security"` + "\n",
+			dupStatus(), []string{": 1 件の違反", "gh-trufflehog-status を見る failure の通知が 2 件あります"}},
+		{"フローの形の outputs はゲートを落とす", "",
+			map[string]string{"zizmor.yaml": "on:\n  workflow_call:\n    outputs: {a-status: x}\n\njobs:\n  j:\n    runs-on: y\n"},
+			[]string{": 1 件の違反", "workflow_call の outputs を読めません"}},
+		{"起動条件の違反は系統の違反と合わせて報告する", "",
+			map[string]string{"zizmor-schedule.yaml": strings.Replace(strings.Replace(shapes["zizmor-schedule.yaml"], "always() && ", "", 1), "SLACK_WEBHOOK_URL_SECURITY", "SLACK_WEBHOOK_URL_DEPLOY_CRITICAL", 1)},
+			[]string{": 3 件の違反", "secrets.SLACK_WEBHOOK_URL_SECURITY を渡してください", "job notify-failure の if: の項", "scan の失敗を見る failure の通知がありません"}},
+	}
+	for _, c := range gateCases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := lintShapes(t, c.decl, c.files)
+			require.ErrorIs(t, err, errViolations)
+			for _, w := range c.want {
+				assert.Contains(t, out, w)
+			}
+		})
+	}
 }
 
 func Test_isScheduleFile(t *testing.T) {

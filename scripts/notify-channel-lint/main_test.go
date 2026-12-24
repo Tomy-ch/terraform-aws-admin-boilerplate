@@ -101,7 +101,7 @@ func Test_run(t *testing.T) {
 			map[string]string{"a.yaml": caller("n", "      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_SECURITY }}\n")})
 		require.ErrorIs(t, err, errViolations)
 		assert.Contains(t, out, "secrets.SLACK_WEBHOOK_URL_DEPLOY_CRITICAL を渡してください（secrets.SLACK_WEBHOOK_URL_SECURITY を渡しています）")
-		assert.Contains(t, out, "1 件の違反")
+		assert.Contains(t, out, ": 1 件の違反")
 		assert.Contains(t, out, "\n    :7  job a.yaml:n", "違反は secret を渡した workflow の行で報告する")
 	})
 
@@ -222,9 +222,14 @@ func Test_run(t *testing.T) {
 
 	t.Run("宣言が空でも呼び出しがあれば落ちる", func(t *testing.T) {
 		t.Parallel()
-		out, err := lint(t, "", map[string]string{"a.yaml": caller("n", criticalSecret)})
-		require.ErrorIs(t, err, errViolations)
-		assert.Contains(t, out, "job a.yaml:n の系統が")
+		files := maps.Clone(baselineSchedule)
+		files["a.yaml"] = caller("n", criticalSecret)
+		wf, path := rawFixture(t, "", files)
+		var out bytes.Buffer
+		require.ErrorIs(t, run([]string{"-workflows", wf, "-decl", path}, &out), errViolations)
+		assert.Contains(t, out.String(), ": 2 件の違反")
+		assert.Contains(t, out.String(), "job a.yaml:n の系統が")
+		assert.Contains(t, out.String(), "job z-schedule.yaml:notify-failure の系統が")
 	})
 
 	t.Run("コメントアウトした slack-webhook-url の行は渡し方として読めず落ちる", func(t *testing.T) {
