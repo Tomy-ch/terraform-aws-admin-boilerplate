@@ -779,6 +779,7 @@ func Test_memberAccountID(t *testing.T) {
 		{ID: "111111111111", Name: "tabp-security", State: "ACTIVE"},
 		{ID: "333333333333", Name: "tabp-dev", State: "SUSPENDED"},
 		{ID: "x", Name: "tabp-stg", State: "ACTIVE"},
+		{ID: "y", Name: "tabp-log-archive", State: "SUSPENDED"},
 	}
 
 	t.Run("名前のアカウントの ID を返す", func(t *testing.T) {
@@ -793,9 +794,10 @@ func Test_memberAccountID(t *testing.T) {
 		account string
 		want    error
 	}{
-		"無ければ errNoMember":             {"tabp-prd", errNoMember},
-		"閉鎖済みか閉鎖の途中なら errPrecondition": {"tabp-dev", errPrecondition},
-		"ID が読めなければ errAWSResponse":    {"tabp-stg", errAWSResponse},
+		"無ければ errNoMember":                    {"tabp-prd", errNoMember},
+		"閉鎖済みか閉鎖の途中なら errPrecondition":        {"tabp-dev", errPrecondition},
+		"ID が読めなければ errAWSResponse":           {"tabp-stg", errAWSResponse},
+		"閉鎖中で ID も読めなければ、閉鎖の errPrecondition": {"tabp-log-archive", errPrecondition},
 	} {
 		t.Run(name+"を返す", func(t *testing.T) {
 			t.Parallel()
