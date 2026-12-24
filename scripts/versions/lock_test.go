@@ -356,10 +356,20 @@ func Test_writeLock(t *testing.T) {
 		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockFailed)
 	})
 
-	t.Run("版の段で mise を起動できなければ toolrun.ErrTool", func(t *testing.T) {
+	t.Run("版の段で mise を起動できなければ toolrun.ErrTool で、照合を走らせず root の lock を変えない", func(t *testing.T) {
 		t.Parallel()
+		root := lockRepo(t, lockMise, "old\n")
+		verify := func(string, io.Writer) error {
+			t.Error("mise を起動できないのに署名の照合を走らせた")
+			return nil
+		}
 
-		require.ErrorIs(t, writeLock(lockRepo(t, lockMise, ""), &bytes.Buffer{}, tooltest.Missing, lockTables, passVerify), toolrun.ErrTool)
+		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, tooltest.Missing, lockTables, verify), toolrun.ErrTool)
+
+		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+		require.NoError(t, err)
+		assert.Equal(t, "old\n", string(got))
+		assert.Empty(t, candidates(t, root))
 	})
 
 	t.Run("版を照らせなければ、mise lock も照合も走らせず root の lock を変えない", func(t *testing.T) {
