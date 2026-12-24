@@ -14,8 +14,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// 週次の走査（`<x>-schedule.yaml`）の通知の job の `if:` を、.github/workflows/README.md の「通知の起動条件」の
-// 形と照らします。式は積の項の集合として比べるので、項の並べ替えは通し、項を消すか足す変更は落とします。
+// 週次の走査（`<x>-schedule.yaml`）の通知の job の `if:` を、.github/workflows/README.md の「通知の起動条件」の形と照らします。
 
 const (
 	scheduleSuffix   = "-schedule"
@@ -48,6 +47,7 @@ var (
 	jobUsesLine    = regexp.MustCompile(`^ {4}uses:\s*['"]?([^'"\s#]+)['"]?\s*(?:#.*)?$`)
 	identifier     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	onKey          = regexp.MustCompile(`^(?:on|'on'|"on")[ \t]*:[ \t]*(?:#.*)?$`)
+	escapedTopKey  = regexp.MustCompile(`^(?:"[^"]*\\[^"]*"|'[^']*''[^']*')[ \t]*:`)
 	callKey        = regexp.MustCompile(`^(\s*)(?:workflow_call|'workflow_call'|"workflow_call")[ \t]*:[ \t]*(.*?)[ \t]*$`)
 	mappingKey     = regexp.MustCompile(`^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))[ \t]*:(?:[ \t]+(.*?))?[ \t]*$`)
 	blankOrComment = regexp.MustCompile(`^\s*(?:#.*)?$`)
@@ -128,7 +128,6 @@ func normalizeTerm(term string) string {
 	return b.String()
 }
 
-// indentOf は、行の先頭の空白の幅を返します。
 func indentOf(line string) int {
 	return len(line) - len(strings.TrimLeft(line, " "))
 }
@@ -198,6 +197,10 @@ func workflowCallOutputs(source string) ([]string, error) {
 	lines := strings.Split(source, "\n")
 	start := slices.IndexFunc(lines, onKey.MatchString)
 	if start < 0 {
+		// エスケープを含む引用符の鍵は YAML が on に戻しうるので、on: が無いとは言えない。
+		if slices.ContainsFunc(lines, escapedTopKey.MatchString) {
+			return nil, errUnreadableOutput
+		}
 		return nil, nil
 	}
 	block := childBlock(lines[start+1:], 0)
@@ -339,7 +342,6 @@ func bindStatus(check string, statuses, checks []string) (string, error) {
 	return picked[0], nil
 }
 
-// statusOf は、status s が検査 check のものか（`<check>-status` か `-<check>-status` で終わるか）を返します。
 func statusOf(check, s string) bool {
 	return s == check+statusSuffix || strings.HasSuffix(s, "-"+check+statusSuffix)
 }
@@ -353,7 +355,6 @@ func claimed(s string, checks []string) bool {
 	return false
 }
 
-// needsRef は、needs の job j の field（`result`・`outputs.<名前>`）を指す式を返します。
 func needsRef(j, field string) string {
 	return "needs." + j + "." + field
 }
@@ -365,8 +366,7 @@ type candidate struct {
 	status string
 }
 
-// failureCandidate は、needs の job j の failure の通知の項の集合を返します。status s が空なら job の result を、
-// あれば取り消し・status・result の順に見ます。
+// failureCandidate は、needs の job j の failure の通知の項の集合を返します。
 func failureCandidate(j, s string) candidate {
 	r := needsRef(j, fieldResult)
 	if s != "" {
@@ -375,8 +375,7 @@ func failureCandidate(j, s string) candidate {
 	return candidate{terms: []string{termAlways, termSchedule, fmt.Sprintf(failureOrCancel, r)}, needs: j, status: s}
 }
 
-// detectionCandidate は、needs の job j の検出の通知の項の集合を返します。status s があれば、取り消しでないことと
-// その status が success であることを足します。
+// detectionCandidate は、needs の job j の検出の通知の項の集合を返します。
 func detectionCandidate(j, s string) candidate {
 	count := []string{needsRef(j, "outputs.count") + " != ''", needsRef(j, "outputs.count") + " != '0'"}
 	if s == "" {

@@ -27,7 +27,6 @@ const (
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
-// failureIf は、needs の job j の failure の通知の if: の行です。status s が空なら job の result を見ます。
 func failureIf(j, s string) string {
 	r := "needs." + j + ".result"
 	if s != "" {
@@ -36,12 +35,10 @@ func failureIf(j, s string) string {
 	return "    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('[\"failure\", \"cancelled\"]'), " + r + ") }}\n"
 }
 
-// notifyJob は、needs の job j を待ち、if: の行 ifLine で notify.yaml を呼ぶ通知の job id です。
 func notifyJob(id, j, ifLine string) string {
 	return "  " + id + ":\n    needs: " + j + "\n" + ifLine + notifyUses + securitySecret
 }
 
-// callee は、workflow_call の outputs に outputs を持つ検査の workflow です。
 func callee(outputs ...string) string {
 	var b strings.Builder
 	b.WriteString("on:\n  workflow_call:\n")
@@ -59,8 +56,8 @@ const trivyDetectionIf = "    if: ${{ always() && github.event_name == 'schedule
 
 const govulnDetectionIf = "    if: ${{ github.event_name == 'schedule' && needs.scan.outputs.count != '' && needs.scan.outputs.count != '0' }}\n"
 
-// shapes は、週次の走査の6本を写した workflow の組です。status を2つ出す検査（trivy-fs・secret-scan）、件数だけを
-// 出す検査（govulncheck）、何も出さない検査（zizmor・trivy-secret）、検査の workflow を呼ばない job（go-fuzz）を持ち、通知の job は10件です。
+// shapes は、週次の走査を写した workflow の組です。status を2つ出す検査（trivy-fs・secret-scan）、件数だけを
+// 出す検査（govulncheck）、何も出さない検査（zizmor・trivy-secret）、検査の workflow を呼ばない job（go-fuzz）を持ちます。
 var shapes = map[string]string{
 	"trivy-fs.yaml": callee("count", "trivy-fs-status", "trivy-license-status"),
 	trivyFSSchedule: "jobs:\n  scan:\n    uses: ./.github/workflows/trivy-fs.yaml\n" +
@@ -83,7 +80,7 @@ var shapes = map[string]string{
 	"go-fuzz-schedule.yaml": "jobs:\n  go-fuzz:\n    runs-on: y\n" + notifyJob(failureJob, "go-fuzz", failureIf("go-fuzz", "")),
 }
 
-// shapesDecl は、shapes の通知の job 10件の系統の宣言です。
+// shapesDecl は、shapes の通知の job の系統の宣言です。
 var shapesDecl = func() string {
 	var b strings.Builder
 	for _, key := range []string{
@@ -109,7 +106,6 @@ func dupStatus() map[string]string {
 	}
 }
 
-// newSchedule は、status を出さない検査の workflow を呼ぶ週次の走査で、notify.yaml を job notifyID が呼ぶものです。
 func newSchedule(notifyID string) string {
 	return "jobs:\n  scan:\n    uses: ./.github/workflows/zizmor.yaml\n" + notifyJob(notifyID, "scan", failureIf("scan", ""))
 }
@@ -128,7 +124,6 @@ func mutated(t *testing.T, name string, mutate func(string) string) map[string]s
 	return files
 }
 
-// writeTree は、files を一時ディレクトリへ書き、そのディレクトリを返します。
 func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -434,6 +429,9 @@ func Test_run_schedule(t *testing.T) {
 			[]string{": 1 件の違反", "extra の失敗を見る failure の通知がありません"}},
 		{"同じ status を見る正しい形の通知が2つあればゲートを落とす", `"job:secret-scan-schedule.yaml:notify-failure-gh-trufflehog" = "security"` + "\n",
 			dupStatus(), []string{": 1 件の違反", "gh-trufflehog-status を見る failure の通知が 2 件あります"}},
+		{"エスケープした on の鍵で status を隠すとゲートを落とす", "",
+			map[string]string{"trivy-fs.yaml": strings.Replace(shapes["trivy-fs.yaml"], "on:\n", "\"\\x6fn\":\n", 1)},
+			[]string{": 5 件の違反", "workflow_call の outputs を読めません", "scan の失敗を見る failure の通知がありません"}},
 		{"フローの形の outputs はゲートを落とす", "",
 			map[string]string{"zizmor.yaml": "on:\n  workflow_call:\n    outputs: {a-status: x}\n\njobs:\n  j:\n    runs-on: y\n"},
 			[]string{": 1 件の違反", "workflow_call の outputs を読めません"}},
@@ -699,6 +697,14 @@ func Test_workflowCallOutputs(t *testing.T) {
 		got, err := workflowCallOutputs(src)
 		require.NoError(t, err)
 		assert.Equal(t, []string{aStatus, "count"}, got)
+	})
+
+	t.Run("エスケープを含む引用符のトップレベルの鍵は、on: の無いことにせず読めない", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{"\"\\x6fn\":\n  workflow_call:\n    outputs:\n      a-status:\n", "'o''n':\n  workflow_call:\n"} {
+			_, err := workflowCallOutputs(src)
+			require.ErrorIs(t, err, errUnreadableOutput, src)
+		}
 	})
 
 	t.Run("on: の直下より深い workflow_call は読まない", func(t *testing.T) {
