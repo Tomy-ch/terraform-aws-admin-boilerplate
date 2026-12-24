@@ -42,6 +42,8 @@ const (
 	defaultRulesetsDir  = ".github/settings/rulesets"
 	defaultWorkflowsDir = ".github/workflows"
 	gitTimeout          = 60 * time.Second
+	// causeFormat は、誤りの対象（path など）と原因の誤りを並べる Wrapf の書式。
+	causeFormat = "%s: %v"
 )
 
 var (
@@ -67,7 +69,7 @@ func main() {
 func gitLsFiles(root string) ([]string, error) {
 	env, err := gitenv.Env(os.Environ())
 	if err != nil {
-		return nil, xerrors.Wrapf(errLsFiles, "%s: %v", root, err)
+		return nil, xerrors.Wrapf(errLsFiles, causeFormat, root, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
@@ -76,7 +78,7 @@ func gitLsFiles(root string) ([]string, error) {
 	cmd.Env = env
 	raw, err := cmd.Output()
 	if err != nil {
-		return nil, xerrors.Wrapf(errLsFiles, "%s: %v", root, err)
+		return nil, xerrors.Wrapf(errLsFiles, causeFormat, root, err)
 	}
 	var files []string
 	for _, f := range bytes.Split(raw, []byte{0}) {
@@ -106,7 +108,7 @@ func run(args []string, files func() ([]string, error), out io.Writer) error {
 
 	raw, err := os.ReadFile(filepath.Clean(*checksPath))
 	if err != nil {
-		return xerrors.Wrapf(checksdecl.ErrDecl, "%s: %v", *checksPath, err)
+		return xerrors.Wrapf(checksdecl.ErrDecl, causeFormat, *checksPath, err)
 	}
 	decl, err := checksdecl.Parse(raw)
 	if err != nil {
