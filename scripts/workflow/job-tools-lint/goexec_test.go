@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"golang.org/x/tools/go/ssa"
+
 	"scripts/lib/testenv"
 )
 
