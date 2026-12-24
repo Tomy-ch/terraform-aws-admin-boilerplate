@@ -863,7 +863,8 @@ func Test_pagedList_page(t *testing.T) {
 
 		page, next, err := list.page(resp(t, `{"Items":[]}`), "ce list")
 		require.NoError(t, err)
-		assert.Empty(t, page)
+		assert.NotNil(t, page)
+		assert.Len(t, page, 0)
 		assert.Nil(t, next)
 	})
 
@@ -872,8 +873,18 @@ func Test_pagedList_page(t *testing.T) {
 
 		page, next, err := nullable.page(resp(t, `{"Items":null,"NextToken":null}`), "ce list")
 		require.NoError(t, err)
-		assert.Empty(t, page)
+		assert.Nil(t, page)
 		assert.Nil(t, next)
+	})
+
+	t.Run("nullable で一覧が null でも、続きの token が在ればそれを返す", func(t *testing.T) {
+		t.Parallel()
+
+		page, next, err := nullable.page(resp(t, `{"Items":null,"NextToken":"t"}`), "ce list")
+		require.NoError(t, err)
+		assert.Nil(t, page)
+		require.NotNil(t, next)
+		assert.Equal(t, "t", *next)
 	})
 
 	for name, raw := range map[string]string{

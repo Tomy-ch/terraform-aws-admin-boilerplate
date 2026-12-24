@@ -850,7 +850,7 @@ func requireNoManageOutputKey(o options, e *retireEnv) error {
 		} `json:"PolicyVersion"`
 	}
 
-	if err := e.read.read(&version, "iam", "get-policy-version", "--policy-arn", arn, flagVersionID, policy.Policy.DefaultVersionID); err != nil {
+	if err := e.read.read(&version, "iam", "get-policy-version", "--policy-arn", arn, "--version-id", policy.Policy.DefaultVersionID); err != nil {
 		return quietAWS("iam get-policy-version", err)
 	}
 

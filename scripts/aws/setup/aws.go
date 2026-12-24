@@ -32,7 +32,8 @@ const (
 	flagRoleName                = "--role-name"
 	flagStackSetName            = "--stack-set-name"
 	flagUserName                = "--user-name"
-	flagVersionID               = "--version-id"
+	// flagVersionID は S3 のオブジェクトの版。IAM の policy の版の --version-id は別の識別子なので、これを使わない。
+	flagVersionID = "--version-id"
 )
 
 var (
