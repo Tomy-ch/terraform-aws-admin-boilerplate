@@ -164,7 +164,7 @@ jobs:
       - name: The repository checks still pass after the removal
         shell: bash
         run: |
-          make -k egress-check pin-actions-check required-check-lint release-checks-lint check-paths-lint md-lint test-mapping makefiles-readme-check codex-rules-check job-tools-lint RUNNER_MODE=host
+          make -k egress-check pin-actions-check required-check-lint release-checks-lint check-paths-lint md-lint test-mapping makefiles-readme-check host-entry-lint codex-rules-check job-tools-lint RUNNER_MODE=host
           GOWORK=off go -C scripts vet ./...
           GOWORK=off go -C scripts test ./check-paths-lint/
 

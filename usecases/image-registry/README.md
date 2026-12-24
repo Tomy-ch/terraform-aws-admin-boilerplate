@@ -1,6 +1,6 @@
 # image-registry
 
-発火側（GBp を使うアプリケーションの CI）が push するコンテナイメージを、1つの環境アカウントに保管するユースケース。ECR の private repository と、発火側が assume する push の role を持つ。アプリケーションの有無に関わらずアカウントに置く層であり、各環境アカウント（dev / stg / prd）の workload root から呼ばれる（#94。共有基盤用のアカウントは設けない）。
+発火側（GBp を使うアプリケーションの CI）が push するコンテナイメージを、1つの環境アカウントに保管するユースケース。ECR の private repository と、発火側が assume する push の role を持つ。アプリケーションの有無に関わらずアカウントに置く層であり、各環境アカウント（dev / stg / prd）の workload root から呼ばれる（#94。共有基盤用のアカウントは設けない。[image-registry/ADR-0001](docs/adr/0001-workload-root-in-each-environment-account.md)）。
 
 ## 解決する問題
 

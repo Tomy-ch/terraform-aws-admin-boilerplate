@@ -32,6 +32,7 @@ OPS_LOCAL_COMMON = -local "$$cred" -project $(TF_LOCAL_PROJECT) -env "$$OPS_LOCA
 # $(1)=段の名前 $(2)=ops-migrate の副コマンドと引数 $(3)=試験の停止を受ける段なら 1。1つ目の段で資格情報を取り、2つ目の段を
 # 起動する。実行 ID の形はファイルに触る前に確かめ、資格情報のファイルは起動ごとに mktemp で排他に作る。この起動が作った
 # ファイルだけを終わりに片付け、残すのは試験の停止が成り立った（STOP_AFTER_ACCEPT を渡し、ops-migrate の終了コードが 3）ときだけ。
+# host(ops-migrate): aws — 実環境の資格情報で AWS の API を呼ぶ（ADR-0702 決定26）
 define OPS_LOCAL_RUN
 @$(call BUILD_SCRIPT_HOST,ops-migrate)
 @set -eu; \

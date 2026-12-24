@@ -26,6 +26,7 @@ define APPLY_REVERT_PUSH
 endef
 
 .PHONY: ci-revert-plan ## [CI] apply の失敗を戻す revert のブランチを用意するかと、その範囲を決める
+# host(apply-revert): github — GitHub の API で workflow の実行を引く
 ci-revert-plan:
 	@$(call RUN_SCRIPT_HOST,apply-revert,plan -branches .github/settings/branches.json)
 
