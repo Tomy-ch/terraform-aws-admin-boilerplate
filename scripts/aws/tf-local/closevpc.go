@@ -96,7 +96,7 @@ func ciRunCloseVPC(s ciState, d deps, regionsFile string, stdout io.Writer) erro
 	}
 	work, cleanup, err := workdir.Temp("", "tf-local-close-vpc-")
 	if err != nil {
-		return xerrors.Wrap(err, "作業ディレクトリ")
+		return xerrors.Wrap(err, workDirDetail)
 	}
 	defer cleanup()
 	var found, unread int
@@ -184,28 +184,39 @@ func closeVPCPartition(expr hclsyntax.Expression) ([]string, error) {
 		if regions != nil {
 			return nil, xerrors.Wrap(errCloseVPCRegions, defaultRegionPartition+" の key が2つあります")
 		}
-		call, ok := item.ValueExpr.(*hclsyntax.FunctionCallExpr)
-		if !ok || call.Name != "toset" || len(call.Args) != 1 {
-			return nil, xerrors.Wrap(errCloseVPCRegions, "toset([...]) ではありません")
-		}
-		tuple, ok := call.Args[0].(*hclsyntax.TupleConsExpr)
-		if !ok {
-			return nil, xerrors.Wrap(errCloseVPCRegions, "一覧ではありません")
-		}
-		regions = make([]string, 0, len(tuple.Exprs))
-		for _, e := range tuple.Exprs {
-			r, ok := regionLiteral(e)
-			if !ok {
-				return nil, xerrors.Wrap(errCloseVPCRegions, "リージョンの名前の文字列の literal でない要素があります")
-			}
-			if slices.Contains(regions, r) {
-				return nil, xerrors.Wrapf(errCloseVPCRegions, "%s が重なっています", r)
-			}
-			regions = append(regions, r)
+		var err error
+		if regions, err = closeVPCRegionSet(item.ValueExpr); err != nil {
+			return nil, err
 		}
 	}
 	if regions == nil {
 		return nil, xerrors.Wrap(errCloseVPCRegions, defaultRegionPartition+" の key がありません")
+	}
+
+	return regions, nil
+}
+
+// closeVPCRegionSet は、式が `toset([...])` でリージョンの名前の文字列の literal を重ならずに並べたものなら、その並びを
+// 返します（空でも nil でない）。ほかの形は errCloseVPCRegions。
+func closeVPCRegionSet(expr hclsyntax.Expression) ([]string, error) {
+	call, ok := expr.(*hclsyntax.FunctionCallExpr)
+	if !ok || call.Name != "toset" || len(call.Args) != 1 {
+		return nil, xerrors.Wrap(errCloseVPCRegions, "toset([...]) ではありません")
+	}
+	tuple, ok := call.Args[0].(*hclsyntax.TupleConsExpr)
+	if !ok {
+		return nil, xerrors.Wrap(errCloseVPCRegions, "一覧ではありません")
+	}
+	regions := make([]string, 0, len(tuple.Exprs))
+	for _, e := range tuple.Exprs {
+		r, ok := regionLiteral(e)
+		if !ok {
+			return nil, xerrors.Wrap(errCloseVPCRegions, "リージョンの名前の文字列の literal でない要素があります")
+		}
+		if slices.Contains(regions, r) {
+			return nil, xerrors.Wrapf(errCloseVPCRegions, "%s が重なっています", r)
+		}
+		regions = append(regions, r)
 	}
 
 	return regions, nil
