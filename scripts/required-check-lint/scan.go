@@ -189,27 +189,37 @@ func (r *scanRun) siteRules(d wfDoc, s []uploadSite) {
 	_, top := lookup(d.root, "permissions")
 	seen := map[string]bool{}
 	for _, site := range s {
-		if k, v := lookup(site.step, "if"); k != nil && !uploadIfAllowed(v) {
-			r.add(d.file, k.Line, "job `%s` の SARIF を送る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", site.job.id, harden.Guard, lineVerifyFile)
-		}
-		if line, got, want, bad := sarifMismatch(site.step); bad {
-			r.add(d.file, line, "job `%s` の SARIF を送る step の if: の hashFiles('%s') が、送るファイル（with.sarif_file: %s）と違います。送らないまま成功しえます", site.job.id, got, want)
-		}
-		if _, u := lookup(site.step, "uses"); u != nil {
-			if key, ok := localActionKey(u.Value); ok {
-				uploadPathFindings(key, r.actions, map[string]bool{}, r.add)
-			}
-		}
+		r.stepRules(d, site)
 		if seen[site.job.id] {
 			continue
 		}
 		seen[site.job.id] = true
-		if k, v := site.job.get("if"); k != nil && !uploadIfAllowed(v) {
-			r.add(d.file, k.Line, "SARIF を送る step を持つ job `%s` の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", site.job.id, harden.Guard, lineVerifyFile)
+		r.jobRules(d, site.job, top)
+	}
+}
+
+// stepRules は、SARIF を送る step 1つの if: の形と hashFiles のパス、送る composite action の中の step を検査します。
+func (r *scanRun) stepRules(d wfDoc, site uploadSite) {
+	if k, v := lookup(site.step, "if"); k != nil && !uploadIfAllowed(v) {
+		r.add(d.file, k.Line, "job `%s` の SARIF を送る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", site.job.id, harden.Guard, lineVerifyFile)
+	}
+	if line, got, want, bad := sarifMismatch(site.step); bad {
+		r.add(d.file, line, "job `%s` の SARIF を送る step の if: の hashFiles('%s') が、送るファイル（with.sarif_file: %s）と違います。送らないまま成功しえます", site.job.id, got, want)
+	}
+	if _, u := lookup(site.step, "uses"); u != nil {
+		if key, ok := localActionKey(u.Value); ok {
+			uploadPathFindings(key, r.actions, map[string]bool{}, r.add)
 		}
-		if _, perms := site.job.get("permissions"); !grantsSecurityEvents(perms, top) {
-			r.add(d.file, site.job.line, "SARIF を送る step を持つ job `%s` の実効の permissions に `security-events: write` がありません。code scanning へ送れません", site.job.id)
-		}
+	}
+}
+
+// jobRules は、SARIF を送る step を持つ job j の if: の形と、実効の permissions（無ければ workflow の top）を検査します。
+func (r *scanRun) jobRules(d wfDoc, j wfJob, top *yaml.Node) {
+	if k, v := j.get("if"); k != nil && !uploadIfAllowed(v) {
+		r.add(d.file, k.Line, "SARIF を送る step を持つ job `%s` の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", j.id, harden.Guard, lineVerifyFile)
+	}
+	if _, perms := j.get("permissions"); !grantsSecurityEvents(perms, top) {
+		r.add(d.file, j.line, "SARIF を送る step を持つ job `%s` の実効の permissions に `security-events: write` がありません。code scanning へ送れません", j.id)
 	}
 }
 

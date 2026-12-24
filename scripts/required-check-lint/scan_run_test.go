@@ -267,3 +267,58 @@ func Test_scanRun_siteRules(t *testing.T) {
 		})
 	}
 }
+
+func Test_scanRun_stepRules(t *testing.T) {
+	t.Parallel()
+
+	mismatch := "      - name: Upload\n        if: hashFiles('a.sarif') != ''\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567 # v4\n        with:\n          sarif_file: b.sarif\n"
+	cases := map[string]struct {
+		step string
+		want []string
+	}{
+		"許した形の if: なら違反でない": {step: scanUploadStep},
+		"hashFiles のパスが送るファイルと違えば、if: の行に違反": {step: mismatch, want: []string{
+			"wf/a.yaml:10 job `scan` の SARIF を送る step の if: の hashFiles('a.sarif') が、送るファイル（with.sarif_file: b.sarif）と違います。送らないまま成功しえます"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, byName := scanRunOf(t, scanBranches, map[string]string{"a.yaml": scanTool("  workflow_call:\n", "", c.step)})
+			require.Len(t, r.sites["a.yaml"], 1)
+			r.stepRules(byName["a.yaml"], r.sites["a.yaml"][0])
+			assert.Equal(t, c.want, nilIfEmpty(runHits(r)))
+		})
+	}
+}
+
+func Test_scanRun_jobRules(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		wf   string
+		want []string
+	}{
+		"job が security-events: write を持てば違反でない": {wf: scanCalled},
+		"job が permissions を持たず、workflow の permissions が security-events: write を持てば違反でない": {
+			wf: "permissions:\n  security-events: write\n" + strings.Replace(scanCalled, "    permissions:\n      security-events: write\n", "", 1),
+		},
+		"job の if: が許した形でなく、permissions も無ければ、2つの違反を if: と job の行に": {
+			wf: strings.Replace(scanTool("  workflow_call:\n", "    if: github.ref == 'refs/heads/main'\n", scanUploadStep), "    permissions:\n      security-events: write\n", "", 1),
+			want: []string{
+				"wf/a.yaml:6 SARIF を送る step を持つ job `scan` の if: が、許した形（" + harden.Guard + "・always()・hashFiles('<path>') != '' の積）ではありません。line-verify.yaml から呼ばれた run で送らないまま成功しえます",
+				"wf/a.yaml:4 SARIF を送る step を持つ job `scan` の実効の permissions に `security-events: write` がありません。code scanning へ送れません",
+			},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, byName := scanRunOf(t, scanBranches, map[string]string{"a.yaml": c.wf})
+			d := byName["a.yaml"]
+			require.Len(t, r.sites["a.yaml"], 1)
+			_, top := lookup(d.root, "permissions")
+			r.jobRules(d, r.sites["a.yaml"][0].job, top)
+			assert.Equal(t, c.want, nilIfEmpty(runHits(r)))
+		})
+	}
+}
