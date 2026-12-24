@@ -452,7 +452,7 @@ func Test_matchPattern(t *testing.T) {
 func Test_classify(t *testing.T) {
 	t.Parallel()
 
-	names := map[string]string{"enable-workflows": "理由"}
+	names := map[string]string{"enable-x": "理由"}
 	cases := []struct {
 		name string
 		t    target
@@ -462,25 +462,23 @@ func Test_classify(t *testing.T) {
 		{name: "説明が [所有者] で始まれば禁止", t: target{name: "x", desc: "[所有者] apply する"}, want: true},
 		{name: "説明が 管理者 を含めば禁止", t: target{name: "x", desc: "作る（管理者が1回）"}, want: true},
 		{name: "説明の途中の [CI] は禁止しない", t: target{name: "x", desc: "結果を [CI] へ"}, want: false},
-		{name: "名前の一覧に在れば禁止", t: target{name: "enable-workflows", desc: "有効化"}, want: true},
-		{name: "apply- で始まれば禁止", t: target{name: "apply-environments"}, want: true},
+		{name: "名前の一覧に在れば禁止", t: target{name: "enable-x", desc: "有効化"}, want: true},
+		{name: "apply- で始まれば禁止", t: target{name: "apply-revert"}, want: true},
 		{name: "branch- で始まれば禁止", t: target{name: "branch-minor"}, want: true},
 		{name: "hotfix- で始まれば禁止", t: target{name: "hotfix-patch"}, want: true},
 		{name: "tag- で始まれば禁止", t: target{name: "tag-version"}, want: true},
-		{name: "create- で始まれば禁止", t: target{name: "create-default-labels"}, want: true},
-		{name: "delete- で始まれば禁止", t: target{name: "delete-all-labels"}, want: true},
+		{name: "create- で始まれば禁止", t: target{name: "create-x"}, want: true},
+		{name: "delete- で始まれば禁止", t: target{name: "delete-x"}, want: true},
 		{name: "setup- で始まれば禁止", t: target{name: "setup-repo"}, want: true},
 		{name: "ci- で始まれば禁止", t: target{name: "ci-trail"}, want: true},
-		{name: "init- で始まれば禁止", t: target{name: "init-admin-identity"}, want: true},
-		{name: "aws-login は禁止", t: target{name: "aws-login"}, want: true},
-		{name: "gh-login は禁止", t: target{name: "gh-login"}, want: true},
+		{name: "init- で始まれば禁止", t: target{name: "init-x"}, want: true},
 		{name: "ファイルだけを書く egress-apply は許す", t: target{name: "egress-apply", desc: "反映"}, want: false},
 		{name: "ファイルだけを書く pin-actions-apply は許す", t: target{name: "pin-actions-apply"}, want: false},
 		{name: "ファイルだけを書く tf-lock-apply は許す", t: target{name: "tf-lock-apply"}, want: false},
 		{name: "ファイルだけを書く repo-settings-apply は許す", t: target{name: "repo-settings-apply"}, want: false},
 		{name: "接頭辞が途中に在るだけなら許す", t: target{name: "x-ci-apply-y"}, want: false},
 		{name: "local- で始まれば禁止", t: target{name: "local-other"}, want: true},
-		{name: "名前の一覧に無ければ許す", t: target{name: "sso-login"}, want: false},
+		{name: "名前の一覧に無ければ許す", t: target{name: "x-login"}, want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -494,19 +492,19 @@ func Test_classify(t *testing.T) {
 func Test_directClass(t *testing.T) {
 	t.Parallel()
 
-	names := map[string]string{"enable-workflows": "理由"}
+	names := map[string]string{"enable-x": "理由"}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("分類に当たる宣言と、名前で分類に当たる宣言の無い規則を Deny にし、伝播はしない", func(t *testing.T) {
 			t.Parallel()
-			targets := []target{{name: "tag-x"}, {name: "enable-workflows"}, {name: "plan-y"}, {name: "go-test"}}
+			targets := []target{{name: "tag-x"}, {name: "enable-x"}, {name: "plan-y"}, {name: "go-test"}}
 			prereqs := map[string][]string{"plan-y": {"init-z"}, "ci-hidden": nil, "tf-init": {"go-test"}}
 
 			got, err := directClass(targets, prereqs, names)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]Verdict{"tag-x": Deny, "enable-workflows": Deny, "ci-hidden": Deny}, got)
+			assert.Equal(t, map[string]Verdict{"tag-x": Deny, "enable-x": Deny, "ci-hidden": Deny}, got)
 		})
 	})
 
@@ -611,11 +609,11 @@ func Test_ReadMake(t *testing.T) {
 // wantForbiddenNames は forbiddenNames の名前の期待。本体の一覧から作らないのは、本体から名前を
 // 消したときにテストが緑のまま残らないようにするためである。
 var wantForbiddenNames = []string{
-	"bootstrap-check-account",
-	"bootstrap-verify",
-	"enable-workflows",
-	"host-tools-install",
-	"sso-login",
+	"setup-bootstrap-check-account",
+	"setup-bootstrap-verify",
+	"setup-host-tools-install",
+	"setup-sso-login",
+	"setup-workflows-enable",
 }
 
 func Test_ForbiddenTargets(t *testing.T) {
@@ -637,7 +635,7 @@ func Test_ForbiddenTargets(t *testing.T) {
 
 			got, err := ForbiddenTargets(info)
 			require.NoError(t, err)
-			assert.Equal(t, []string{"bootstrap-check-account", "bootstrap-verify", "enable-workflows", "host-tools-install", "init-z", "plan-y", "sso-login"}, got)
+			assert.Equal(t, []string{"init-z", "plan-y", "setup-bootstrap-check-account", "setup-bootstrap-verify", "setup-host-tools-install", "setup-sso-login", "setup-workflows-enable"}, got)
 		})
 
 		t.Run("forbiddenNames は期待の名前をちょうど持つ", func(t *testing.T) {
@@ -777,7 +775,7 @@ func Test_MakeVerdicts(t *testing.T) {
 			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["parent"])
 			assert.Equal(t, MakeVerdict{Claude: Deny, Unmask: []string{"IDS"}}, got["both"])
 			assert.Equal(t, MakeVerdict{Claude: Deny}, got["setup-x-delete"])
-			assert.Equal(t, MakeVerdict{Claude: Deny}, got["sso-login"])
+			assert.Equal(t, MakeVerdict{Claude: Deny}, got["setup-sso-login"])
 			assert.NotContains(t, got, "lint")
 		})
 	})
@@ -932,7 +930,6 @@ func Test_AskTargets(t *testing.T) {
 // wantAskTargets は、ask の名指しの target の期待。本体の一覧から作らないのは、名指しを外したときにテストが緑のまま
 // 残らないようにするためである（確認の入口は .makefiles/setup/*.mk の recipe を読んで挙げた）。
 var wantAskTargets = []string{
-	"bootstrap-verify",
 	"ci-trail",
 	"setup-account-baseline-preflight-check",
 	"setup-audit-evidence-config-replication-retry-check",
@@ -943,6 +940,7 @@ var wantAskTargets = []string{
 	"setup-audit-evidence-guardduty-retire-removal-check",
 	"setup-audit-evidence-vault-check",
 	"setup-audit-evidence-writer-check",
+	"setup-bootstrap-verify",
 	"setup-dns-zone-delegation-values",
 	"setup-dns-zone-signing-check",
 	"setup-finops-preflight-check",
@@ -1013,7 +1011,7 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 
 		t.Run("宣言に無い名前は外し、recipe の合わない名指しは deny のまま", func(t *testing.T) {
 			t.Parallel()
-			content := quietDecl + ".PHONY: bootstrap-verify ## 読む\n.PHONY: ci-trail ## 引く\n" +
+			content := quietDecl + ".PHONY: setup-bootstrap-verify ## 読む\n.PHONY: ci-trail ## 引く\n" +
 				".PHONY: setup-dns-zone-signing-check ## 確認\nsetup-dns-zone-signing-check:\n\t$(call SETUP_DNS_RUN,dns-signing-check, -apply)\n" +
 				".PHONY: setup-finops-preflight-check ## 確認\nsetup-finops-preflight-check:\n\t$(call SETUP_FINOPS_RUN,finops-preflight-check)\n.PHONY: lint ## 検査\n" +
 				".PHONY: setup-service-handoff-check ## 確認\n"
@@ -1026,7 +1024,7 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 			}
 			got, err := GuardMakeVerdicts(info, recipes)
 			require.NoError(t, err)
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["bootstrap-verify"])
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-bootstrap-verify"])
 			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"RAW"}}, got["ci-trail"])
 			assert.Equal(t, MakeVerdict{Claude: Deny}, got["setup-dns-zone-signing-check"])
 			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-finops-preflight-check"])

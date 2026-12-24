@@ -3746,11 +3746,11 @@ func Test_checkTerraform(t *testing.T) {
 
 	cases := map[string]string{
 		"terraform の直接の起動は違反":    "      - run: terraform -chdir=env/admin/identity plan\n",
-		"local.mk の入口は違反":        "      - run: make plan-admin-identity RUNNER_MODE=host\n",
+		"local.mk の入口は違反":        "      - run: make setup-bootstrap-admin-identity-plan RUNNER_MODE=host\n",
 		"make tf- は違反":           "      - run: make -s tf-validate\n",
 		"別の役割の CI の入口は違反":        "      - run: make ci-apply-admin-identity RUNNER_MODE=host\n",
 		"lock の解除の入口は違反":         "      - run: make ci-unlock-admin-identity RUNNER_MODE=host\n",
-		"local.mk の init の入口は違反": "      - run: make init-admin-identity RUNNER_MODE=host\n",
+		"local.mk の init の入口は違反": "      - run: make setup-bootstrap-admin-identity-init RUNNER_MODE=host\n",
 		"|| true で入口の失敗を隠すのは違反":  "      - run: make ci-plan-admin-identity RUNNER_MODE=host || true\n",
 		"; で後続を足すのは違反":           "      - run: make ci-plan-admin-identity; true\n",
 		"-n の入口は違反":              "      - run: make -n ci-plan-admin-identity\n",
@@ -5096,7 +5096,7 @@ func Test_checkUnlockEntry(t *testing.T) {
 		"入口を2回走らせるのは違反":       {unlockEntryLine, "1回だけ走らせてください（2 回）"},
 		"terraform の直接の起動は違反": {"      - run: terraform -chdir=env/admin/identity force-unlock -force x\n", "terraform も他の CI の入口も"},
 		"apply の入口は違反":        {"      - run: make ci-apply-admin-identity RUNNER_MODE=host\n", "terraform も他の CI の入口も"},
-		"local.mk の入口は違反":     {"      - run: make init-admin-identity RUNNER_MODE=host\n", "terraform も他の CI の入口も"},
+		"local.mk の入口は違反":     {"      - run: make setup-bootstrap-admin-identity-init RUNNER_MODE=host\n", "terraform も他の CI の入口も"},
 		"|| true で失敗を隠す入口は違反": {"      - run: make ci-unlock-admin-identity RUNNER_MODE=host || true\n", "terraform も他の CI の入口も"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -519,11 +519,11 @@ func Test_guard_makeCall(t *testing.T) {
 			in   string
 			want agentrules.Decision
 		}{
-			{name: "deny の target", in: "apply-branch-protection", want: decMakeDeny},
+			{name: "deny の target", in: "setup-branch-protection-apply", want: decMakeDeny},
 			{name: "静かな入口の ask の target", in: "ai-ci-trail", want: decMakeAsk},
 			{name: "伏せを外す代入", in: "ci-trail RAW=1", want: decMakeUnmask},
 			{name: "伏せを外さない値", in: "ci-trail RAW=0", want: decMakeAsk},
-			{name: "ゴールのうち強い方", in: "lint ci-trail apply-branch-protection", want: decMakeDeny},
+			{name: "ゴールのうち強い方", in: "lint ci-trail setup-branch-protection-apply", want: decMakeDeny},
 			{name: "宣言に無いゴール", in: "no-such", want: none},
 			{name: "ゴールが無ければ当てない", in: "-s", want: none},
 			{name: "別の Makefile", in: "-f x lint", want: decMakeUnknown},

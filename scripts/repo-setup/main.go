@@ -7,7 +7,7 @@
 //
 // 作るブランチ（branches.json の deploy のうち env を持たないもの）と初期のデフォルトブランチ（最初のリリース線）、
 // 初期化前に居たら消す線は、分岐のパターンの宣言（`.github/settings/branches.json`、ADR-0603 決定1）を直下から読む。
-// env を持つデプロイブランチは、そこへの merge が apply を起動するので作らない（make create-deploy-branch が作る）。
+// env を持つデプロイブランチは、そこへの merge が apply を起動するので作らない（make setup-deploy-branch-create が作る）。
 // release_base も env を持ちうるので、初期のデフォルトブランチにはしない。
 //
 //	prune-release-notes v0.0.0.md 以外のリリースノートを削除する

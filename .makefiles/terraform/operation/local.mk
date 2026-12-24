@@ -33,29 +33,29 @@ define TF_LOCAL_PLAN
 @$(call TF_LOCAL,local-plan -profile "$(TF_LOCAL_PROFILE)" -env $(1) -root $(2) -base "$(TF_BASE)" -header "$(TF_PLAN_LOG_DIR)/$(1)-$(2).header" -log "$(TF_PLAN_LOG_DIR)/$(1)-$(2).log")
 endef
 
-.PHONY: aws-login ## bootstrap のプロファイル（tabp-bootstrap）で aws login する
-aws-login:
+.PHONY: setup-aws-login ## bootstrap のプロファイル（tabp-bootstrap）で aws login する
+setup-aws-login:
 	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env $(AWS_BIN) login --profile $(TF_BOOTSTRAP_PROFILE)
 
-.PHONY: init-admin-identity ## 段2-4: 管理アカウントの identity root を state Bucket の backend で init する（要 make aws-login）
-init-admin-identity: TF_LOCAL_PROFILE := $(TF_BOOTSTRAP_PROFILE)
-init-admin-identity:
+.PHONY: setup-bootstrap-admin-identity-init ## 段2-4: 管理アカウントの identity root を state Bucket の backend で init する（要 make setup-aws-login）
+setup-bootstrap-admin-identity-init: TF_LOCAL_PROFILE := $(TF_BOOTSTRAP_PROFILE)
+setup-bootstrap-admin-identity-init:
 	$(call TF_LOCAL_INIT,admin,identity)
 
-.PHONY: plan-admin-identity ## 段2-4: 管理アカウントの identity root を lock を取らずに plan し、出力を tmp/plan/ に残す（要 make aws-login）
-plan-admin-identity: TF_LOCAL_PROFILE := $(TF_BOOTSTRAP_PROFILE)
-plan-admin-identity: init-admin-identity
+.PHONY: setup-bootstrap-admin-identity-plan ## 段2-4: 管理アカウントの identity root を lock を取らずに plan し、出力を tmp/plan/ に残す（要 make setup-aws-login）
+setup-bootstrap-admin-identity-plan: TF_LOCAL_PROFILE := $(TF_BOOTSTRAP_PROFILE)
+setup-bootstrap-admin-identity-plan: setup-bootstrap-admin-identity-init
 	$(call TF_LOCAL_PLAN,admin,identity)
 
-.PHONY: bootstrap-check-account ## アカウントの準備（1-0 から 2-4）を一時 IAM user の資格情報で読んで確かめる（要 make aws-login）
-bootstrap-check-account:
+.PHONY: setup-bootstrap-check-account ## アカウントの準備（1-0 から 2-4）を一時 IAM user の資格情報で読んで確かめる（要 make setup-aws-login）
+setup-bootstrap-check-account:
 	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE=$(TF_BOOTSTRAP_PROFILE) AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,bootstrap-check) account -project $(TF_LOCAL_PROJECT) -region "$$region" -tf-base "$(TF_BASE)"
 
 # 人が渡す profile はレシピの本文に埋めず、字面のまま環境変数で渡す。空なら運用機構が aws を起動せずに失敗する。
-sso-login bootstrap-verify ci-trail: export LOCAL_PROFILE = $(call literal_value,PROFILE)
+setup-sso-login setup-bootstrap-verify ci-trail: export LOCAL_PROFILE = $(call literal_value,PROFILE)
 
-.PHONY: sso-login ## IAM Identity Center の profile で aws sso login する（PROFILE=<profile>）
-sso-login:
+.PHONY: setup-sso-login ## IAM Identity Center の profile で aws sso login する（PROFILE=<profile>）
+setup-sso-login:
 	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env $(call RUN_SCRIPT_HOST_ARGS,tf-local) sso-login -profile "$$LOCAL_PROFILE"
 
 # STAGE・BOOTSTRAP_EXECUTOR・POLICY_SOURCE と、下の RUN・ATTEMPT・MEMBER_PROFILE・RAW・SINCE・PARTIAL は、環境変数から取らず、
@@ -64,8 +64,8 @@ STAGE :=
 BOOTSTRAP_EXECUTOR :=
 POLICY_SOURCE :=
 
-.PHONY: bootstrap-verify ## bootstrap の段の確認を実環境を読んで行う（PROFILE=<profile> STAGE=<stage1|before-apply|stage4|permissions|stage5|output-policy|iam-users>、段4 は BOOTSTRAP_EXECUTOR=、output-policy は POLICY_SOURCE=）
-bootstrap-verify:
+.PHONY: setup-bootstrap-verify ## bootstrap の段の確認を実環境を読んで行う（PROFILE=<profile> STAGE=<stage1|before-apply|stage4|permissions|stage5|output-policy|iam-users>、段4 は BOOTSTRAP_EXECUTOR=、output-policy は POLICY_SOURCE=）
+setup-bootstrap-verify:
 	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,bootstrap-check) verify -stage "$(STAGE)" -project $(TF_LOCAL_PROJECT) -region "$$region"$(if $(BOOTSTRAP_EXECUTOR), -executor "$(BOOTSTRAP_EXECUTOR)")$(if $(POLICY_SOURCE), -policy-source "$(POLICY_SOURCE)")$(if $(filter reference,$(POLICY_SOURCE)), -reference-dir "$(TF_POLICY_INPUT)/run")
 
 # ci-trail は root の資格情報を拒むので、読み取り専用の主体の profile を PROFILE= で渡す（docs/setup/bootstrap.md の

@@ -51,7 +51,7 @@ func Test_Generate(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, len(AskTargets())+len(wantForbiddenNames), out.Targets)
 			assert.Equal(t, out.Targets-1, out.Forbidden)
-			assert.Contains(t, out.Files[MakeTargetsFile], `"ai-sso-login",`)
+			assert.Contains(t, out.Files[MakeTargetsFile], `"ai-setup-sso-login",`)
 			for _, h := range codexHeaders {
 				assert.Contains(t, out.Files, h.path)
 			}

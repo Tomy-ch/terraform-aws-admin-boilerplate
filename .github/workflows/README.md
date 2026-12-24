@@ -864,7 +864,7 @@ environment の承認を持たない。その env の apply は、自分の run 
   `can_admins_bypass` は false である。role の信頼条件は environment の名前で job を限る（ADR-0602 決定14）ので、
   merge されていない workflow の job は role を引き受けられず、再確認の承認も受けられない
 - **承認者は所有者1人である。** 承認者を持つ env の `<env>-ops-apply` と `<env>-ops-approve` の承認者は、`environments.json` の記号
-  `repository-owner` を `make apply-environments` が所有者の ID に解いて置き、`make repo-settings-drift` が照らす
+  `repository-owner` を `make setup-environments-apply` が所有者の ID に解いて置き、`make repo-settings-drift` が照らす
   （ADR-0603 決定49）。`prevent_self_review` は false で、所有者は自分の起動を承認する
 
 再実行の扱い:
@@ -1371,7 +1371,7 @@ module は `go.sum` で突き合わせる（[Go のモジュールの取得](#go
   生かし続けることはこのテンプレートの範囲外である —— keepalive の job は用意しない。静かになった
   リポジトリは、Actions タブから再有効化することになると思っておくこと。
 - テンプレートから作られたリポジトリは、すべての workflow が `disabled_fork` 状態で始まり、何も
-  走らない。`make enable-workflows` が列挙して有効化する。冪等で、再実行してよい。
+  走らない。`make setup-workflows-enable` が列挙して有効化する。冪等で、再実行してよい。
 - `trivy-fs.yaml` は check を落とさない。所見は修正版の有無にかかわらず code scanning と PR コメントへ
   書かれ、止める判定はリリース昇格のゲートが持つ。**昇格が既知の脆弱性を黙って出荷することも、
   通常の Pull Request が自分の持ち込んでいない脆弱性に人質を取られることも、どちらも起こさない。**

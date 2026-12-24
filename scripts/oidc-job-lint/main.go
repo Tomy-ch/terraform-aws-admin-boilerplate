@@ -213,8 +213,8 @@ var (
 	orNot     = regexp.MustCompile(`\|\||!(?:[^=]|$)`)
 	pushPaths = regexp.MustCompile(`^\s+["']?paths(?:-ignore)?["']?[ \t]*:`)
 	// tf-job-lint と同じく、サブコマンドを列挙しない。terraform を入れる行（mise の tools）は起動ではないので含めない。
-	// local.mk の init-* / plan-* も terraform を走らせる。それ以外の名前の make のターゲットは字面からは選べない。
-	runsTerraform = regexp.MustCompile(`\bmake\b.*\s(?:tf|init|plan)-|(?:^|[\s;&|(/"'])(?:terraform|tofu)["']?(?:\s|$)`)
+	// init-* / plan-* と、local.mk の init と plan の入口も terraform を走らせる。それ以外の名前の make のターゲットは字面からは選べない。
+	runsTerraform = regexp.MustCompile(`\bmake\b.*\s(?:(?:tf|init|plan)-|setup-bootstrap-admin-identity-(?:init|plan)\b)|(?:^|[\s;&|(/"'])(?:terraform|tofu)["']?(?:\s|$)`)
 	nameLine      = regexp.MustCompile(`^\s+(?:- )?name:`)
 	// installsTF は、mise の tools: で terraform を入れる行。run: の行は、同じ字面を含んでも起動として検査する。
 	installsTF   = regexp.MustCompile(`^\s+["']?tools["']?[ \t]*:.*\baqua:hashicorp/terraform\b`)

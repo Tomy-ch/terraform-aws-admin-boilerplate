@@ -1,7 +1,7 @@
 ## node_tools 段の pnpm と、それが入れる道具の lockfile（ADR-0503 決定14・17・18）
 ##
 ## lockfile の生成と照合は**ホストの pnpm で実行する**（理由は同 決定4）。pnpm は
-## make host-tools-install が mise.toml の版で入れる。
+## make setup-host-tools-install が mise.toml の版で入れる。
 
 .PHONY: node-tools-lock ## docker/tools/node の lockfile を package.json から作り直す
 .PHONY: node-tools-lock-check ## docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI/hook用）

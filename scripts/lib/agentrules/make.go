@@ -43,15 +43,14 @@ var (
 	forbiddenNamePrefixes = []string{
 		"apply-", "branch-", "hotfix-", "tag-", "create-", "delete-", "setup-",
 		"ci-", "init-", "local-",
-		"aws-login", "gh-login",
 	}
-	// forbiddenNames は、名前と説明の形からは掴めない target。
+	// forbiddenNames は、名前で挙げて理由を残す target。名前を変えると ErrUnknownName で落ち、分類を見直させる。
 	forbiddenNames = map[string]string{
-		"enable-workflows":        "GitHub の workflow を有効にする（API への書き込み）",
-		"sso-login":               "実 AWS の資格情報を取る（aws-login と同じ）",
-		"bootstrap-check-account": "実 AWS のアカウントを bootstrap の profile で読む",
-		"bootstrap-verify":        "実 AWS のアカウントを人が渡す profile で読む",
-		"host-tools-install":      "ホストへ道具を入れる（AGENTS.md の道具の導入）",
+		"setup-workflows-enable":        "GitHub の workflow を有効にする（API への書き込み）",
+		"setup-sso-login":               "実 AWS の資格情報を取る（setup-aws-login と同じ）",
+		"setup-bootstrap-check-account": "実 AWS のアカウントを bootstrap の profile で読む",
+		"setup-bootstrap-verify":        "実 AWS のアカウントを人が渡す profile で読む",
+		"setup-host-tools-install":      "ホストへ道具を入れる（AGENTS.md の道具の導入）",
 	}
 )
 
@@ -635,7 +634,7 @@ var askTargets = []AskTarget{
 	{Target: "setup-security-tooling-retired-regions-check", Entry: "sectool-retired-regions-check", Args: ``},
 	{Target: "setup-service-handoff-check", Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`},
 	{Target: "setup-state-backend-output-key-versions", Entry: "state-backend-output-key-versions", Args: `$(call SETUP_STATE_BACKEND_FLAG,REQUIRE_SWITCHED)$(if $(call literal_value,REQUIRE_SWITCHED),-require-switched)`},
-	{Target: "bootstrap-verify"},
+	{Target: "setup-bootstrap-verify"},
 	{Target: "ci-trail"},
 }
 

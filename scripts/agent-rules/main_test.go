@@ -32,11 +32,11 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 // wantForbiddenNames は forbiddenNames の名前の期待。本体の一覧から作らないのは、本体から名前を
 // 消したときにテストが緑のまま残らないようにするためである。
 var wantForbiddenNames = []string{
-	"bootstrap-check-account",
-	"bootstrap-verify",
-	"enable-workflows",
-	"host-tools-install",
-	"sso-login",
+	"setup-bootstrap-check-account",
+	"setup-bootstrap-verify",
+	"setup-host-tools-install",
+	"setup-sso-login",
+	"setup-workflows-enable",
 }
 
 // quietDecl は、run が求める静かに走らせる入口の宣言。

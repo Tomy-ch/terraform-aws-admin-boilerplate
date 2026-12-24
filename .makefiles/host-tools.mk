@@ -7,9 +7,9 @@
 ## NODE_TOOL）。uv は同表の lockfile 行で、RUNNER_MODE=host の PyPI の道具は、この uv が lockfile から
 ## mise.toml の Python の venv へ入れる（同 PY_TOOL）。検査ツールは同表の第2行（既定の経路はコンテナ）なので含めない。
 
-.PHONY: host-tools-install ## ホストで実行する道具を mise.toml の版で導入
+.PHONY: setup-host-tools-install ## ホストで実行する道具を mise.toml の版で導入
 
-host-tools-install:
+setup-host-tools-install:
 	@command -v mise >/dev/null 2>&1 \
 		|| { echo "❌ mise が PATH にありません。README「使い方」を見てください。"; exit 1; }
 	@MISE_LOCKED=1 mise install "aqua:hashicorp/terraform@1.17.3"

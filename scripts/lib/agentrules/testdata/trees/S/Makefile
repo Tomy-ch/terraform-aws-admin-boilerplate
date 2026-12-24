@@ -14,33 +14,33 @@ lint:
 owner-op:
 	@echo owner
 
-.PHONY: apply-branch-protection ## 保護の設定を書く
-apply-branch-protection:
+.PHONY: setup-branch-protection-apply ## 保護の設定を書く
+setup-branch-protection-apply:
 	@echo apply
 
 .PHONY: tag-patch ## タグを打つ
 tag-patch:
 	@echo tag
 
-.PHONY: aws-login ## 資格情報を取る
-aws-login:
+.PHONY: setup-aws-login ## 資格情報を取る
+setup-aws-login:
 	@echo login
 
-.PHONY: init-admin-identity ## identity root を init する
-init-admin-identity:
+.PHONY: setup-bootstrap-admin-identity-init ## identity root を init する
+setup-bootstrap-admin-identity-init:
 	@echo init
 
-.PHONY: plan-admin-identity ## identity root を plan する
-plan-admin-identity: init-admin-identity
+.PHONY: plan-identity ## identity root を plan する
+plan-identity: setup-bootstrap-admin-identity-init
 	@echo plan
 
-.PHONY: enable-workflows ## workflow を有効にする
-.PHONY: sso-login ## 資格情報を取る
-.PHONY: bootstrap-check-account ## bootstrap の profile で読む
-.PHONY: host-tools-install ## 道具を入れる
+.PHONY: setup-workflows-enable ## workflow を有効にする
+.PHONY: setup-sso-login ## 資格情報を取る
+.PHONY: setup-bootstrap-check-account ## bootstrap の profile で読む
+.PHONY: setup-host-tools-install ## 道具を入れる
 
-.PHONY: bootstrap-verify ## bootstrap の段を読む（PROFILE=<profile> STAGE=<stage>）
-bootstrap-verify:
+.PHONY: setup-bootstrap-verify ## bootstrap の段を読む（PROFILE=<profile> STAGE=<stage>）
+setup-bootstrap-verify:
 	@echo verify
 
 .PHONY: ci-trail ## CI の run の拒否を引く（RAW=1 で原文）

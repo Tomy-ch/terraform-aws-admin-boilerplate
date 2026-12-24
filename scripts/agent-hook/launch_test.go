@@ -120,7 +120,7 @@ func generatedCommand(t *testing.T) string {
 			recipes[a.Target] = []string{call + ")"}
 		}
 	}
-	for _, n := range []string{"bootstrap-check-account", "bootstrap-verify", "enable-workflows", "host-tools-install", "sso-login"} {
+	for _, n := range []string{"setup-bootstrap-check-account", "setup-bootstrap-verify", "setup-host-tools-install", "setup-sso-login", "setup-workflows-enable"} {
 		if !declared[n] {
 			b.WriteString(".PHONY: " + n + " ## 説明\n")
 		}

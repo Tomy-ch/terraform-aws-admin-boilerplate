@@ -5,9 +5,9 @@
 .PHONY: repo-settings-apply ## branches.json と checks.json から ruleset の宣言（rulesets/）の生成する区間と workflow の起動条件（apply の workflow と印 branch-set の行）を生成
 .PHONY: repo-settings-check ## 保護設定の宣言が整合しているか検証（書き換えなし・CI/hook用）
 .PHONY: repo-settings-drift ## 保護設定の宣言と GitHub の実態を突き合わせる（読み取りのみ）
-.PHONY: apply-branch-protection ## ruleset の宣言（rulesets/）を対象リポジトリの ruleset へ適用（宣言に無い ruleset は消さない）
-.PHONY: apply-environments ## environments.json を対象リポジトリの environment へ適用
-.PHONY: apply-vulnerability-reporting ## private-vulnerability-reporting.json を対象リポジトリの Private Vulnerability Reporting へ適用
+.PHONY: setup-branch-protection-apply ## ruleset の宣言（rulesets/）を対象リポジトリの ruleset へ適用（宣言に無い ruleset は消さない）
+.PHONY: setup-environments-apply ## environments.json を対象リポジトリの environment へ適用
+.PHONY: setup-vulnerability-reporting-apply ## private-vulnerability-reporting.json を対象リポジトリの Private Vulnerability Reporting へ適用
 .PHONY: deploy-source-check ## [CI] デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31）
 .PHONY: promotion-lock-gate ## [CI] admin への昇格を1件ずつ受け付ける判定（ADR-0603 決定40〜42）
 .PHONY: promotion-lock-merge-check ## admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=）
@@ -19,8 +19,8 @@
 .PHONY: ci-gate ## [CI] Pull Request の gate の判定（ADR-0603 決定17・18）
 .PHONY: ci-line-gate ## [CI] 線への push の検証の判定（ADR-0603 決定37・38）
 .PHONY: ci-needs-judge ## [CI] needs のすべての job が success であることの判定
-.PHONY: create-deploy-branch ## DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回）
-.PHONY: delete-undeclared-ruleset ## 宣言に無い名前の ruleset（RULESET=）を、名前に当たるものがちょうど1件のときだけ消す（管理者の資格情報）
+.PHONY: setup-deploy-branch-create ## DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回）
+.PHONY: setup-ruleset-delete-undeclared ## 宣言に無い名前の ruleset（RULESET=）を、名前に当たるものがちょうど1件のときだけ消す（管理者の資格情報）
 .PHONY: deploy-branch-exists ## DEPLOY_ENV のデプロイブランチが在ることを確かめる（読み取りのみ。bootstrap の段4 の apply の前）
 
 REPO_SETTINGS_REPO ?= $(or $(GITHUB_REPOSITORY),$(shell gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null))
@@ -38,13 +38,13 @@ repo-settings-check:
 repo-settings-drift:
 	@$(call REPO_SETTINGS_REMOTE,drift)
 
-apply-branch-protection:
+setup-branch-protection-apply:
 	@$(call REPO_SETTINGS_REMOTE,sync -only ruleset)
 
-apply-environments:
+setup-environments-apply:
 	@$(call REPO_SETTINGS_REMOTE,sync -only environments)
 
-apply-vulnerability-reporting:
+setup-vulnerability-reporting-apply:
 	@$(call REPO_SETTINGS_REMOTE,sync -only vulnerability-reporting)
 
 # 引数は RUN_SCRIPT_HOST の sh が環境変数から展開する。以降の target も同じ。
@@ -89,12 +89,12 @@ ci-needs-judge:
 	@$(call RUN_SCRIPT_HOST,ci-gate,needs --summary "$${GITHUB_STEP_SUMMARY:-}")
 
 # DEPLOY_ENV は人が渡す値。
-create-deploy-branch:
+setup-deploy-branch-create:
 	@$(call REPO_SETTINGS_REMOTE,create-deploy-branch -env "$${DEPLOY_ENV:-}")
 
 deploy-branch-exists:
 	@$(call REPO_SETTINGS_REMOTE,deploy-branch-exists -env "$${DEPLOY_ENV:-}")
 
 # RULESET は人が渡す値。
-delete-undeclared-ruleset:
+setup-ruleset-delete-undeclared:
 	@$(call REPO_SETTINGS_REMOTE,delete-ruleset -name "$${RULESET:-}")
