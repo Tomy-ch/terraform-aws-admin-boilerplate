@@ -697,7 +697,9 @@ func Test_moduleInfo_addBlock(t *testing.T) {
 	t.Run("module の source を読めなければ落とす", func(t *testing.T) {
 		t.Parallel()
 		body := fileBody(t, "module \"m\" {\n  source = var.x\n}\n")
-		require.Error(t, newInfo().addBlock(body.Blocks[0]))
+		err := newInfo().addBlock(body.Blocks[0])
+		require.ErrorIs(t, err, errModuleSource)
+		assert.ErrorContains(t, err, "1 行目: module \"m\"")
 	})
 }
 
@@ -717,7 +719,7 @@ func Test_moduleCallOf(t *testing.T) {
 		t.Parallel()
 		body := fileBody(t, "module \"m\" {\n  source = var.x\n}\n")
 		_, err := moduleCallOf(body.Blocks[0])
-		require.Error(t, err)
+		require.ErrorIs(t, err, errModuleSource)
 		assert.ErrorContains(t, err, "1 行目: module \"m\"")
 	})
 }

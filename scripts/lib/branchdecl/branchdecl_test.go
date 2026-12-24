@@ -161,6 +161,16 @@ func TestValidate(t *testing.T) {
 			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
+
+	t.Run("line_version と deploy の両方が不正なら line_version の診断で拒む", func(t *testing.T) {
+		t.Parallel()
+		in := valid(deploys("Main")...)
+		in.LineVersion = "v<major>.<minor>"
+		err := Validate(in)
+		require.ErrorIs(t, err, ErrDeclaration)
+		assert.ErrorContains(t, err, `line_version "v<major>.<minor>"（受け付けるのは "v<major>.<minor>.<patch>" だけです）`)
+		assert.NotContains(t, err.Error(), "deploy の branch")
+	})
 }
 
 func Test_validateLinePrefixes(t *testing.T) {

@@ -186,12 +186,12 @@ func Test_jobKeyFindings(t *testing.T) {
 	t.Run("needs: と、欠けた permissions を挙げる", func(t *testing.T) {
 		t.Parallel()
 		job := nodeOf(t, "needs: x\npermissions:\n  actions: write\n")
-		got := jobKeyFindings(job, 7, "j")
-		require.Len(t, got, 3)
-		assert.Equal(t, 1, got[0].Line)
-		assert.Contains(t, got[0].Message, "job `j` に needs: を置けません")
-		assert.Equal(t, Finding{Line: 7, Message: "job `j` の permissions に `actions: read` を置いてください。" + permissions[0][1]}, got[1])
-		assert.Contains(t, got[2].Message, "`pull-requests: read`")
+		want := []Finding{
+			{Line: 1, Message: "job `j` に needs: を置けません。job ごと skip されるか失敗が無視され、受付を走らせないまま required を満たします"},
+			{Line: 7, Message: "job `j` の permissions に `actions: read` を置いてください。受付が宛先の先頭の apply の run と job を読みます"},
+			{Line: 7, Message: "job `j` の permissions に `pull-requests: read` を置いてください。受付が宛先の open な Pull Request を読みます"},
+		}
+		assert.Equal(t, want, jobKeyFindings(job, 7, "j"))
 	})
 }
 
@@ -225,16 +225,20 @@ func Test_gateFindings(t *testing.T) {
 
 	t.Run("出所の検査より前、admin・prd の受付より前、最後でない受付を挙げる", func(t *testing.T) {
 		t.Parallel()
-		got := messages(gateFindings(stepsOf(t, gateStep, sourceStep, lockStep), []int{0}, 1, 2))
-		assert.Contains(t, got, "`make deploy-source-check RUNNER_MODE=host` の step の後に置いてください")
-		assert.Contains(t, got, "admin・prd の受付の step の後に置いてください")
-		assert.Contains(t, got, "job の最後の step に置いてください")
+		want := []Finding{
+			{Line: 8, Message: "`make promotion-egress-gate RUNNER_MODE=host` の step は、`make deploy-source-check RUNNER_MODE=host` の step の後に置いてください"},
+			{Line: 8, Message: "`make promotion-egress-gate RUNNER_MODE=host` の step は、同じ job の admin・prd の受付の step の後に置いてください"},
+			{Line: 8, Message: "`make promotion-egress-gate RUNNER_MODE=host` の step は、job の最後の step に置いてください。失敗したとき、後ろの step（受付の記録の upload など）が走りません"},
+		}
+		assert.Equal(t, want, gateFindings(stepsOf(t, gateStep, sourceStep, lockStep), []int{0}, 1, 2))
 	})
 
 	t.Run("出所の検査が無ければ挙げる", func(t *testing.T) {
 		t.Parallel()
-		got := messages(gateFindings(stepsOf(t, gateStep), []int{0}, -1, -1))
-		assert.Contains(t, got, "`make deploy-source-check RUNNER_MODE=host` の step の後に置いてください")
+		want := []Finding{
+			{Line: 8, Message: "`make promotion-egress-gate RUNNER_MODE=host` の step は、`make deploy-source-check RUNNER_MODE=host` の step の後に置いてください"},
+		}
+		assert.Equal(t, want, gateFindings(stepsOf(t, gateStep), []int{0}, -1, -1))
 	})
 }
 
