@@ -424,3 +424,125 @@ func Test_hasAction(t *testing.T) {
 		assert.False(t, hasAction("config:PutConfigurationAggregator（バッククォートが無い）"))
 	})
 }
+
+func Test_markerPairs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("印の対を出てくる順に返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := markerPairs(strings.Split("a\n<!-- BEGIN_WILDCARD_A -->\nx\n<!-- END_WILDCARD_A -->\n<!-- BEGIN_WILDCARD_B -->\n<!-- END_WILDCARD_B -->", "\n"))
+		require.NoError(t, err)
+		assert.Equal(t, []namedRegion{{name: "WILDCARD_A", begin: 1, end: 3}, {name: "WILDCARD_B", begin: 4, end: 5}}, got)
+	})
+
+	for name, content := range map[string]string{
+		"入れ子":           "<!-- BEGIN_WILDCARD_A -->\n<!-- BEGIN_WILDCARD_B -->\n<!-- END_WILDCARD_B -->\n<!-- END_WILDCARD_A -->",
+		"END が無い":       "<!-- BEGIN_WILDCARD_A -->\nx",
+		"BEGIN の無い END": "<!-- END_WILDCARD_A -->",
+		"名前の合わない END":   "<!-- BEGIN_WILDCARD_A -->\n<!-- END_WILDCARD_B -->",
+	} {
+		t.Run(name+"は誤り", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := markerPairs(strings.Split(content, "\n"))
+			require.ErrorIs(t, err, errRegion)
+		})
+	}
+}
+
+func Test_copyRegions(t *testing.T) {
+	t.Parallel()
+
+	header := strings.Join(renderExceptions(nil, decl{}), "\n")
+	row := "| X1 | `Sid` | `s3:GetObject` | a | b | なし |"
+	src := "S\n<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n" + header + "\n" + row + "\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\nS2"
+
+	t.Run("訳の区間の中身だけを正本の中身に置き換える", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := copyRegions("訳\n<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n"+header+"\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\n訳2", src)
+		require.NoError(t, err)
+		assert.Equal(t, "訳\n<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n"+header+"\n"+row+"\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\n訳2", got)
+	})
+
+	t.Run("空の区間も置き換える", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := copyRegions("<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->", src)
+		require.NoError(t, err)
+		assert.Contains(t, got, row)
+	})
+
+	t.Run("訳の区間が人の散文を巻き込んでいれば上書きせずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := copyRegions("<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n"+header+"\n\n手で書いた段落\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->", src)
+		require.ErrorIs(t, err, errRegion)
+	})
+
+	t.Run("訳の区間が空行を挟んで手で書いた表の行を巻き込んでいれば上書きせずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := copyRegions("<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n"+header+"\n\n"+row+"\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->", src)
+		require.ErrorIs(t, err, errRegion)
+	})
+
+	t.Run("訳の S3 object の区間も、空行を挟んだ表の行を巻き込んでいれば上書きせずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		s3Header := strings.Join(renderS3(nil, decl{}), "\n")
+		s3Row := "| `Sid` | `aws_s3_object.x` | a | b | なし |"
+		s3Src := "<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n" + s3Header + "\n" + s3Row + "\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->"
+		_, err := copyRegions("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n"+s3Header+"\n\n"+s3Row+"\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->", s3Src)
+		require.ErrorIs(t, err, errRegion)
+	})
+
+	t.Run("組の表でない名前の区間は誤り", func(t *testing.T) {
+		t.Parallel()
+
+		other := "<!-- BEGIN_WILDCARD_OTHER -->\n<!-- END_WILDCARD_OTHER -->"
+		_, err := copyRegions(other, other)
+		require.ErrorIs(t, err, errRegion)
+	})
+
+	t.Run("区間の数が合わなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := copyRegions("訳", src)
+		require.ErrorIs(t, err, errRegion)
+	})
+
+	t.Run("区間の名前が合わなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := copyRegions("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->", src)
+		require.ErrorIs(t, err, errRegion)
+	})
+}
+
+func Test_oneBlock(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		body []string
+		ok   bool
+	}{
+		"前後の空行は問わない": {body: []string{"", "a", "b", ""}, ok: true},
+		"空":          {body: nil, ok: true},
+		"空行だけ":       {body: []string{"", " "}, ok: true},
+		"行の間の空行は誤り":  {body: []string{"a", "", "b"}},
+		"空白だけの行も空行とみなす": {body: []string{"a", " \t", "b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := oneBlock(tc.body)
+			if tc.ok {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errRegion)
+			}
+		})
+	}
+}

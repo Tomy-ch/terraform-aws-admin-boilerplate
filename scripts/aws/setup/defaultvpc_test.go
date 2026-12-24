@@ -706,6 +706,16 @@ func Test_deleteDefaultVpcs(t *testing.T) {
 		assert.Empty(t, writesOf(f))
 	})
 
+	t.Run("端末でなければ、-apply でも errNotTerminal で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		f, c := dvWorld(t, nil)
+		o := dvOptions()
+		o.apply = true
+		require.ErrorIs(t, deleteDefaultVpcs(o, c, newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false)), errNotTerminal)
+		assert.Empty(t, writesOf(f))
+	})
+
 	t.Run("依存の在るリージョンは書かず、ほかを消してから errNG", func(t *testing.T) {
 		t.Parallel()
 

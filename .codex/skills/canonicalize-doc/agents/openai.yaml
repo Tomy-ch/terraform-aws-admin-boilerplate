@@ -1,4 +1,4 @@
 interface:
   display_name: "canonicalize-doc"
-  short_description: "翻訳ペアの可否を現行の ADR で確認する"
-  default_prompt: "$canonicalize-doc を使い、翻訳ペアの可否を現行の ADR で確認して。"
+  short_description: "英語の正本と日本語の訳の対を作り、変更に合わせて更新する"
+  default_prompt: "$canonicalize-doc を使い、対象と向きを確認して英語の正本と日本語の訳を合わせて。"
