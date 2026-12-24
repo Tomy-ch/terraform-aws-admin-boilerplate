@@ -716,16 +716,18 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 リポジトリ直下の `Makefile`（`include` の並びと、一覧を出す `help`）と、`.makefiles/` 直下の `runner.mk`（起動の前置き）、
 `versions.mk`（版の写しの反映と照合）、`host-tools.mk`（ホストへの道具の導入）。
 
-`make mise-lock` は、ホストの `mise` の版が `mise.toml` の `min_version` と違えば `mise.lock` を書かずに落ちる。手元の
-mise を入れ替えずに宣言の版で作るには、宣言の版の配布物を gitignore された `tmp/` へ取り、照合値で確かめ、そのディレクトリを
-`PATH` の先頭に置いて走らせる。`<版>` は `min_version`、`<OS>-<arch>` は手元の配布物の名前（`macos-arm64`・`linux-x64` など）。
+`make mise-lock` は、ホストの `mise` が `mise.toml` の `min_version` の版だと確かめられなければ、`mise.lock` を書かずに
+落ちる。手元の mise を入れ替えずに宣言の版で作るには、次のコマンドを走らせる。宣言の版の配布物を gitignore された `tmp/` へ
+取り、`SHASUMS256.txt` のちょうどその配布物の行で照らし、通ったときだけ `PATH` の先頭に置いて `make mise-lock` を走らせ、
+終われば消す。`<版>` は `min_version`、`<OS>-<arch>` は手元の配布物の名前（`macos-arm64`・`linux-x64` など）。
+`sh -c` に包んでいるので、fish からも同じ形で走る。
 
 ```sh
-gh release download v<版> --repo jdx/mise -p 'mise-v<版>-<OS>-<arch>' -p SHASUMS256.txt -D tmp/mise-<版>
-(cd tmp/mise-<版> && shasum -a 256 -c --ignore-missing SHASUMS256.txt)
-mv tmp/mise-<版>/mise-v<版>-<OS>-<arch> tmp/mise-<版>/mise && chmod +x tmp/mise-<版>/mise
-PATH="$PWD/tmp/mise-<版>:$PATH" make mise-lock
-rm -rf tmp/mise-<版>
+sh -euc 'v=$1; a=mise-v$v-$2; d=tmp/mise-$v; rm -rf "$d"; trap "rm -rf \"$d\"" EXIT
+gh release download "v$v" --repo jdx/mise -p "$a" -p SHASUMS256.txt -D "$d"
+(cd "$d" && grep -E "^[0-9a-f]{64}  (\./)?$a\$" SHASUMS256.txt | shasum -a 256 -c -)
+mv "$d/$a" "$d/mise" && chmod +x "$d/mise"
+PATH="$PWD/$d:$PATH" make mise-lock' _ <版> <OS>-<arch>
 ```
 
 <!-- BEGIN_MAKE_TARGETS . -->

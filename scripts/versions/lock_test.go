@@ -412,7 +412,7 @@ func Test_writeLock(t *testing.T) {
 		tool := func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
 			c := fake(ctx, dir, env, step, operands...)
 			if step == stepMiseLock {
-				c.Path = "/nonexistent/other-mise"
+				c.Path, c.Err = "/nonexistent/other-mise", xerrors.New("2回目の PATH の検索の誤り")
 			}
 			return c
 		}

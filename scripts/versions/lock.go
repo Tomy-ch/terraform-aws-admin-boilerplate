@@ -37,7 +37,7 @@ var (
 	errLockStale  = xerrors.New("候補を作っている間に mise.toml か mise.lock が変わりました（もう一度 make mise-lock）")
 	errLockBusy   = xerrors.New("ほかの make mise-lock が走っています")
 	// mise の版が違うと、同じ宣言からでも lock の中身が変わる。
-	errMiseVersion = xerrors.New("mise の版が mise.toml の min_version と違います（宣言の版の mise で走らせる手順は .makefiles/README.md の「直下」の節）")
+	errMiseVersion = xerrors.New("起動する mise が mise.toml の min_version の版だと確かめられません（宣言の版の mise で走らせる手順は .makefiles/README.md の「直下」の節）")
 )
 
 // 実行ファイルとの照合に使う版を1つに定める。
@@ -155,7 +155,8 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	}
 
 	cmd := tool(context.Background(), dir, env, stepMiseLock, keys...)
-	cmd.Path = path
+	// lock の Cmd を組んだときの PATH の検索は使わない。照らした実行ファイルで起動する。
+	cmd.Path, cmd.Err = path, nil
 	cmd.Stdout, cmd.Stderr = out, out
 	code, err := toolrun.Exec(cmd)
 	if err != nil {
@@ -207,7 +208,7 @@ func checkMiseVersion(tool toolFunc, dir string, env []string, want string) (str
 		return "", err
 	}
 	if r.Code != 0 {
-		return "", xerrors.Wrapf(errMiseVersion, "宣言 %s、mise --version の終了コード %d: %s", want, r.Code, strings.TrimSpace(r.Combined))
+		return "", xerrors.Wrapf(errMiseVersion, "宣言 %s、mise --version が終了コード %d で終わり版を読めません: %s", want, r.Code, strings.TrimSpace(r.Combined))
 	}
 	got := "（出力なし）"
 	if fields := strings.Fields(r.Stdout); len(fields) > 0 {
