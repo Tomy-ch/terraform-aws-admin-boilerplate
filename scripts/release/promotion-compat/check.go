@@ -47,15 +47,18 @@ const (
 	toolOrder    = "promotion-order"
 	toolLock     = "promotion-lock"
 	toolSettings = "repo-settings"
+	// groupRelease と groupRepo は、受付の道具の区分の置き場の頭。
+	groupRelease = "release/"
+	groupRepo    = "repo/"
 )
 
 // toolDirs は、道具ごとの package の置き場の候補（scripts からの相対）。デプロイブランチの先頭は、区分へ分ける前の scripts を
 // 持ちうる。
 var toolDirs = map[string][]string{
-	toolEgress:   {"release/" + toolEgress, toolEgress},
-	toolOrder:    {"release/" + toolOrder, toolOrder},
-	toolLock:     {"release/" + toolLock, toolLock},
-	toolSettings: {"repo/" + toolSettings, toolSettings},
+	toolEgress:   {groupRelease + toolEgress, toolEgress},
+	toolOrder:    {groupRelease + toolOrder, toolOrder},
+	toolLock:     {groupRelease + toolLock, toolLock},
+	toolSettings: {groupRepo + toolSettings, toolSettings},
 }
 
 var errNoToolDir = xerrors.New("道具の package が scripts の木にありません")
