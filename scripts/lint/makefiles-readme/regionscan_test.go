@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -136,7 +137,7 @@ func Test_regionScan_marker(t *testing.T) {
 		s.inArea = false
 		err := s.marker(2, beginGo)
 		require.ErrorIs(t, err, errRegion)
-		assert.ErrorContains(t, err, "3 行目: 区間 go/ が「"+areaHeading+"」の `###` の節の外にあります")
+		assert.True(t, strings.HasPrefix(err.Error(), "3 行目: 区間 go/ が「"+areaHeading+"」の `###` の節の外にあります"), err.Error())
 	})
 
 	t.Run("見出しの対応しない節の印は errRegion を返す", func(t *testing.T) {
@@ -146,7 +147,7 @@ func Test_regionScan_marker(t *testing.T) {
 		s.sectionKey = "docker/"
 		err := s.marker(2, beginGo)
 		require.ErrorIs(t, err, errRegion)
-		assert.ErrorContains(t, err, "3 行目: 区間 go/ が、見出しの対応する節 docker/ の中にあります")
+		assert.True(t, strings.HasPrefix(err.Error(), "3 行目: 区間 go/ が、見出しの対応する節 docker/ の中にあります"), err.Error())
 	})
 
 	t.Run("入れ子の BEGIN は errRegion を返す", func(t *testing.T) {
@@ -156,7 +157,7 @@ func Test_regionScan_marker(t *testing.T) {
 		s.open = &region{key: "go/"}
 		err := s.marker(1, beginGo)
 		require.ErrorIs(t, err, errRegion)
-		assert.ErrorContains(t, err, "2 行目: 区間 go/ の BEGIN が入れ子です")
+		assert.True(t, strings.HasPrefix(err.Error(), "2 行目: 区間 go/ の BEGIN が入れ子です"), err.Error())
 	})
 
 	t.Run("同じディレクトリの2つ目の区間は errRegion を返す", func(t *testing.T) {
@@ -166,7 +167,7 @@ func Test_regionScan_marker(t *testing.T) {
 		s.done["go/"] = true
 		err := s.marker(2, beginGo)
 		require.ErrorIs(t, err, errRegion)
-		assert.ErrorContains(t, err, "3 行目: 区間 go/ が2つ目です")
+		assert.True(t, strings.HasPrefix(err.Error(), "3 行目: 区間 go/ が2つ目です"), err.Error())
 	})
 
 	t.Run("BEGIN の無い END は errRegion を返す", func(t *testing.T) {
@@ -174,7 +175,7 @@ func Test_regionScan_marker(t *testing.T) {
 
 		err := goSection(nil).marker(2, endGo)
 		require.ErrorIs(t, err, errRegion)
-		assert.ErrorContains(t, err, "3 行目: 区間 go/ の END に対応する BEGIN がありません")
+		assert.True(t, strings.HasPrefix(err.Error(), "3 行目: 区間 go/ の END に対応する BEGIN がありません"), err.Error())
 	})
 
 	t.Run("生成の形でない中身を閉じる END は errRegion を返し、区間を足さない", func(t *testing.T) {
