@@ -1,8 +1,4 @@
----
-name: dep-vuln-upgrade
-description: >-
-  Patch the specific Go modules a security advisory names, in `scripts/go.mod` — targeting only the named packages rather than a blanket refresh, including indirect modules, and handing every entry the cooldown catches to `/supply-chain-triage`. Use it whenever the user pastes a vulnerability report — Trivy (`make trivy-fs`), govulncheck (`make govulncheck`), a pull-request dependency check, Dependabot, or a hand-written list of "package current → fixed (CVE)" lines — and wants those exact modules bumped to a fixed version. Safe patches are applied; only major-version bumps and deliberate cooldown overrides are asked about. Do NOT use it for a routine "bump everything" audit (`/tools-upgrade` owns `mise.toml`), to upgrade the Go runtime (`/go-upgrade`), to re-pin a GitHub Action or a Docker image (`/actions-pin`, `/images-pin`), or for a general dependency refresh with no advisory behind it (`go -C scripts get -u ./...`).
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # Advisory-driven Dependency Patch
 
@@ -25,11 +21,11 @@ Terraform の provider の版は別の面だが、それは `.terraform.lock.hcl
 **`trivy-fs` が「所見なし」と言ったとき、見たことの証拠を確かめる。** 脆弱性 DB を取得できずに
 FATAL で落ちても、ログの下だけ読むと「所見なし」に見える —— 実例がある（`repo-ops` §5）。
 
-## When to Use
+## 使う場面
 
 - 勧告が `scripts/go.mod` の直接・間接のモジュールを名指ししていて、最小限の版上げが要るとき
 
-Do NOT use it for:
+使わない場面:
 
 - 勧告の無い一般の依存更新 — `go -C scripts get -u ./...` と `make go-tidy-check`
 - `mise.toml` の道具 — `/tools-upgrade`
@@ -113,7 +109,7 @@ make govulncheck
 上げたモジュールと版、勧告 ID、`trivy-fs` の前後、クールダウンで見送ったものとその明ける日付、
 巻き込んだ親があるならその理由。**commit も push もしない。**
 
-## Notes
+## 注意
 
 - **勧告が名指ししていないものを上げない。** 「ついでに」は、落ちたときの切り分けを壊す。
 - **修正版の無い脆弱性**は `trivy-fs` の `--ignore-unfixed` に隠れる。`make trivy-fs-release` が
@@ -122,7 +118,7 @@ make govulncheck
   （ADR-0501 決定13）。理由・影響・撤回条件を書けないなら抑止しない。
 - このスキルは push しない。
 
-## Checklist
+## 確認の一覧
 
 - [ ] 勧告を `module / 現在 / 修正版 / 勧告 ID` の一覧へ正規化した
 - [ ] 各モジュールが直接か間接か、`mod why` で木に在る理由を確かめた
