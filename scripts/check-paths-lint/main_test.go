@@ -277,6 +277,60 @@ func Test_run(t *testing.T) {
 	})
 }
 
+// assertLockCheckTail は、リポジトリ repo の本物の make -n の展開で、末尾を照らす登録 d が前置きの変化を通し、
+// lockCheckMutants の変異をどれも落とすことを確かめます。
+func assertLockCheckTail(t *testing.T, repo string, d dryRun) {
+	t.Helper()
+	require.NotEmpty(t, d.tail, d.target)
+	require.Contains(t, d.tail, " lock-check ", d.target)
+	lines, err := makeDryRun(repo, d.target)
+	require.NoError(t, err)
+	require.Len(t, lines, 1, d.target)
+	expanded := lines[0]
+	e := external{check: "versions-check", dryRuns: []dryRun{d}}
+	check := func(line string) []lintreport.Finding {
+		r := writeRepo(t, map[string]string{"Makefile": d.target + ":\n\t@" + strings.ReplaceAll(line, "$", "$$") + "\n"})
+		got, err := premiseFindings(r, e)
+		require.NoError(t, err)
+		return got
+	}
+	assert.Empty(t, check(expanded), "本物の展開: %s", d.target)
+	assert.Empty(t, check("echo other-prefix; "+expanded), "前置きの変化は照らさない: %s", d.target)
+	for _, mutant := range lockCheckMutants(t, expanded, d) {
+		require.NotEqual(t, expanded, mutant, d.target)
+		got := check(mutant)
+		require.Len(t, got, 1, "%s: %s", d.target, mutant)
+		assert.Equal(t, "Makefile", got[0].File)
+		assert.Contains(t, got[0].Message, "make -n "+d.target+" の展開が `…"+d.tail+"` で終わる1行ではありません")
+		assert.Contains(t, got[0].Message, "（"+mutant+"）", "実際の展開を文に出す")
+	}
+}
+
+// lockCheckMutants は、展開 expanded の lock-check の引数を足す・末尾に足す・道具の名前を変える変異と、引数の値を
+// 1つずつ、ほかを保ったまま書き換える変異を返します。
+func lockCheckMutants(t *testing.T, expanded string, d dryRun) []string {
+	t.Helper()
+	_, args, _ := strings.Cut(strings.TrimSuffix(d.tail, "'"), " lock-check ")
+	fields := strings.Fields(args)
+	mutants := []string{
+		strings.Replace(expanded, " lock-check "+args, " lock-check -extra "+args, 1),
+		strings.TrimSuffix(expanded, "'") + " -extra'",
+		strings.Replace(expanded, "-tools\" lock-check", "-other\" lock-check", 1),
+	}
+	values := 0
+	for k, f := range fields {
+		if strings.HasPrefix(f, "-") {
+			continue
+		}
+		changed := slices.Clone(fields)
+		changed[k] = f + ".other"
+		mutants = append(mutants, strings.Replace(expanded, " lock-check "+args, " lock-check "+strings.Join(changed, " "), 1))
+		values++
+	}
+	require.Equal(t, len(fields)/2, values, "%s: 引数の値をすべて書き換える", d.target)
+	return mutants
+}
+
 func Test_externals(t *testing.T) {
 	t.Parallel()
 
@@ -341,54 +395,9 @@ func Test_externals(t *testing.T) {
 		var targets []string
 		for _, d := range externals[i].dryRuns {
 			targets = append(targets, d.target)
+			assertLockCheckTail(t, repo, d)
 		}
-		require.Equal(t, []string{"py-lock-check", "node-tools-lock-check"}, targets)
-		for _, d := range externals[i].dryRuns {
-			require.NotEmpty(t, d.tail, d.target)
-			require.Contains(t, d.tail, " lock-check ", d.target)
-			lines, err := makeDryRun(repo, d.target)
-			require.NoError(t, err)
-			require.Len(t, lines, 1, d.target)
-			expanded := lines[0]
-			e := external{check: "versions-check", dryRuns: []dryRun{d}}
-			check := func(line string) []lintreport.Finding {
-				r := writeRepo(t, map[string]string{"Makefile": d.target + ":\n\t@" + strings.ReplaceAll(line, "$", "$$") + "\n"})
-				got, err := premiseFindings(r, e)
-				require.NoError(t, err)
-				return got
-			}
-			assert.Empty(t, check(expanded), "本物の展開: %s", d.target)
-			assert.Empty(t, check("echo other-prefix; "+expanded), "前置きの変化は照らさない: %s", d.target)
-
-			// 変異: 引数を1つずつ書き換える・足す・道具の名前を変えると落ちる。
-			_, args, _ := strings.Cut(strings.TrimSuffix(d.tail, "'"), " lock-check ")
-			fields := strings.Fields(args)
-			mutants := []string{
-				strings.Replace(expanded, " lock-check "+args, " lock-check -extra "+args, 1),
-				strings.TrimSuffix(expanded, "'") + " -extra'",
-				strings.Replace(expanded, "-tools\" lock-check", "-other\" lock-check", 1),
-			}
-			values := 0
-			for k, f := range fields {
-				if strings.HasPrefix(f, "-") {
-					continue
-				}
-				// 引数の値を1つずつ、ほかを保ったまま書き換える。
-				changed := slices.Clone(fields)
-				changed[k] = f + ".other"
-				mutants = append(mutants, strings.Replace(expanded, " lock-check "+args, " lock-check "+strings.Join(changed, " "), 1))
-				values++
-			}
-			require.Equal(t, len(fields)/2, values, "%s: 引数の値をすべて書き換える", d.target)
-			for _, mutant := range mutants {
-				require.NotEqual(t, expanded, mutant, d.target)
-				got := check(mutant)
-				require.Len(t, got, 1, "%s: %s", d.target, mutant)
-				assert.Equal(t, "Makefile", got[0].File)
-				assert.Contains(t, got[0].Message, "make -n "+d.target+" の展開が `…"+d.tail+"` で終わる1行ではありません")
-				assert.Contains(t, got[0].Message, "（"+mutant+"）", "実際の展開を文に出す")
-			}
-		}
+		assert.Equal(t, []string{"py-lock-check", "node-tools-lock-check"}, targets)
 	})
 
 	t.Run("本物の versions-check の登録は、起動の行を書き換えると落とす", func(t *testing.T) {
