@@ -73,37 +73,58 @@ func deniedEvent(region string) map[string]any {
 // fakeAWS は、呼び出しを calls に控え、responses の key（profile と引数を空白で繋いだものの部分文字列）に当たる
 // 応答を返す（値が nil なら errAWS）。走査順は不定なので、key は互いに部分文字列にならないようにする。当たらなければ
 // 空の Events を返す。get-caller-identity は "<profile> sts" の key で別に扱い、無ければ IAM user を返す。
+// sts get-caller-identity と cloudtrail lookup-events の外の呼び出しは、テストを失敗させる（Claude の規則で ci-trail を
+// 読み取りとして規則なしにする根拠）。
 func fakeAWS(t *testing.T, responses map[string][]byte, calls *[]string) awsFunc {
 	t.Helper()
 
 	return func(profile string, args ...string) ([]byte, error) {
 		call := strings.TrimSpace(profile + " " + strings.Join(args, " "))
 		*calls = append(*calls, call)
+		if !readOnlyTrailCall(args) {
+			t.Errorf("読み取りの2操作の外の aws の呼び出し: %s", call)
 
+			return nil, errAWS
+		}
 		if args[0] == "sts" {
-			raw, ok := responses[strings.TrimSpace(profile+" sts")]
-			switch {
-			case !ok:
-				return []byte(userARN), nil
-			case raw == nil:
+			return fakeCallerIdentity(responses, profile)
+		}
+
+		return fakeLookup(responses, call)
+	}
+}
+
+// readOnlyTrailCall は、aws の引数が sts get-caller-identity か cloudtrail lookup-events かを返す。
+func readOnlyTrailCall(args []string) bool {
+	return len(args) >= 2 && (args[0] == "sts" && args[1] == "get-caller-identity" || args[0] == "cloudtrail" && args[1] == "lookup-events")
+}
+
+// fakeCallerIdentity は、"<profile> sts" の key の応答を返す（無ければ IAM user、値が nil なら errAWS）。
+func fakeCallerIdentity(responses map[string][]byte, profile string) ([]byte, error) {
+	raw, ok := responses[strings.TrimSpace(profile+" sts")]
+	switch {
+	case !ok:
+		return []byte(userARN), nil
+	case raw == nil:
+		return nil, errAWS
+	}
+
+	return raw, nil
+}
+
+// fakeLookup は、call に含まれる key の応答を返す（無ければ空の Events、値が nil なら errAWS）。
+func fakeLookup(responses map[string][]byte, call string) ([]byte, error) {
+	for k, v := range responses {
+		if !strings.HasSuffix(k, "sts") && strings.Contains(call, k) {
+			if v == nil {
 				return nil, errAWS
 			}
 
-			return raw, nil
+			return v, nil
 		}
-
-		for k, v := range responses {
-			if !strings.HasSuffix(k, "sts") && strings.Contains(call, k) {
-				if v == nil {
-					return nil, errAWS
-				}
-
-				return v, nil
-			}
-		}
-
-		return []byte(`{"Events":[]}`), nil
 	}
+
+	return []byte(`{"Events":[]}`), nil
 }
 
 // profileEnv は、make が AWS_PROFILE だけを渡した環境。

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/agentrules"
 	"terraform-aws-boilerplate/scripts/lib/tfoutput"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 
@@ -51,157 +52,250 @@ func testDeps(f *fakeAWS, input string, read *[]string) deps {
 func Test_entries(t *testing.T) {
 	t.Parallel()
 
-	t.Run("入口ごとの書き込みの操作は、この一覧に閉じている", func(t *testing.T) {
+	t.Run("入口ごとの書き込みの操作は、この一覧に閉じている", assertEntryWrites)
+
+	t.Run("-check の入口は書き込みの操作を持たない", assertCheckEntriesReadOnly)
+
+	t.Run("Claude で規則なしにする読み取りの make の入口が呼ぶ入口は、在って書き込みを持たない", assertReadRulesHaveNoWrites)
+
+	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", assertEntryNamedReads)
+
+	t.Run("名指しの読み取りは、動詞の形の読み取りでも、その入口の書き込みでもない", assertNamedReadsShape)
+
+	runs := entryRuns()
+
+	runFiles := map[string]map[string]string{
+		"audit-guardduty-replication-backfill-check": {gdCandidates: gdCandidatesJSON, gdRootPath: auditGDRootTF},
+		"audit-guardduty-replication-retry":          {gdRootPath: auditGDRootTF},
+		"audit-guardduty-replication-backfill":       {gdRootPath: auditGDRootTF},
+		"audit-guardduty-retire-drain-check":         {gdRootPath: auditGDRootTF},
+		"audit-guardduty-retire-removal-check":       {gdRootPath: retireRootTF([]string{"dev"})},
+		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(), "ops-us-east-1-retire": retireFiles(),
+		"state-backend-output-key-versions": okrFiles(t), "state-backend-output-key-retire": okrFiles(t),
+		"dns-delegation-values": dnsFiles(), "dns-signing-check": dnsFiles(), "dns-ksk-activate": dnsFiles(),
+		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
+		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
+		"audit-writer-check":               auditFiles(auditRootTF, auditPolicyTF),
+		"ops-ledger-stage2-check":          oplFiles(),
+		"ops-ledger-env-secrets":           {environmentsFile: oslEnvironment},
+		"account-baseline-preflight-check": abFiles(), "account-baseline-security-contact": abFiles(),
+		"account-baseline-default-vpc": dvFiles(),
+		"finops-preflight-check":       opsFiles(),
+		"ec2-report":                   ec2Files(), "ec2-report-check": ec2Files(), "ec2-impact": ec2Files(), "ec2-defaults-check": ec2Files(),
+		"output-read-check":           orFiles(),
+		"stack-instance-region-probe": {testUsecase + "/" + accessFile: orAccessTF},
+		"inspector-preflight-check":   inspectorFiles(),
+		"inspector-status":            icFiles(), "inspector-check": icFiles(), "inspector-member-status": icFiles(),
+		"guardduty-check": gdFiles(), "guardduty-member-check": gdFiles(),
+		"sectool-notification-check": sectoolFiles(), "sectool-sample-findings": sectoolFiles(), "sectool-dlq-read": sectoolFiles(),
+		"sectool-alarm-notify":          usageFiles(usageAlarmTF),
+		"sectool-aggregator-check":      aggFiles(),
+		"sectool-export-check":          exportFiles(),
+		"sectool-macie-check":           macieFiles(),
+		"sectool-access-analyzer-check": analyzerFiles(),
+		"sectool-macie-members":         macieFiles(),
+		"sectool-retired-regions-check": retiredFiles(), "sectool-retired-regions-disable": retiredFiles(),
+	}
+
+	runHidden := map[string]func() ([]byte, error){
+		"account-baseline-security-contact": contactHidden(contactValues()...),
+	}
+
+	// ec2-report-check は書き込まないが、資格情報が report の role のセッションであることを前提にする。inspector-preflight-check と
+	// guardduty- の入口は、リージョンの集合を引く partition を資格情報から読む。
+	readsCaller := map[string]bool{
+		"inspector-preflight-check": true, "inspector-member-status": true, "guardduty-check": true, "guardduty-member-check": true,
+		"account-baseline-preflight-check": true, "finops-preflight-check": true, "output-read-check": true, "ec2-report-check": true,
+		"sectool-aggregator-check": true, "member-accounts-check": true, "sectool-macie-check": true, "ops-ledger-stage2-check": true,
+	}
+
+	t.Run("run の表が entries のすべての入口を覆う", func(t *testing.T) {
 		t.Parallel()
-
-		want := map[string][]string{
-			"member-emails":          {"ssm put-parameter"},
-			"member-emails-check":    nil,
-			"member-email-update":    {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
-			"account-quota-check":    nil,
-			"member-accounts-check":  nil,
-			"account-ids-restore":    {"ssm put-parameter"},
-			"stacksets-access":       {"cloudformation activate-organizations-access"},
-			"stacksets-access-check": nil,
-			"stack-instances-check":  nil,
-			"stack-instance-region-probe": {
-				"cloudformation create-stack-set", "iam create-role", "iam put-role-policy", "sts assume-role",
-				"cloudformation update-stack-instances", "cloudformation delete-stack-set", "iam delete-role-policy", "iam delete-role",
-			},
-			"service-access":                             {"organizations enable-aws-service-access"},
-			"service-access-check":                       nil,
-			"ram-sharing":                                {"ram enable-sharing-with-aws-organization"},
-			"ram-sharing-check":                          nil,
-			"delegated-admin-check":                      nil,
-			"inspector-preflight-check":                  nil,
-			"inspector-status":                           nil,
-			"inspector-member-status":                    nil,
-			"inspector-check":                            nil,
-			"guardduty-check":                            nil,
-			"guardduty-member-check":                     nil,
-			"organization-check":                         nil,
-			"identity-center-check":                      nil,
-			"identity-center-user-check":                 nil,
-			"identity-center-principals":                 {"ssm put-parameter"},
-			"break-glass-login":                          {"iam create-login-profile"},
-			"break-glass-check":                          nil,
-			"break-glass-usage-check":                    nil,
-			"bootstrap-contacts":                         {"account put-contact-information", "account put-alternate-contact"},
-			"bootstrap-anomaly-tag":                      {"ce tag-resource"},
-			"bootstrap-env-secrets":                      {"gh secret set"},
-			"member-env-secrets":                         {"gh secret set"},
-			"ops-ledger-env-secrets":                     {"gh secret set"},
-			"service-handoff-set":                        {"gh secret set"},
-			"service-handoff-check":                      nil,
-			"ops-chatbot-role-check":                     nil,
-			"ops-workspace-check":                        nil,
-			"ops-subscriptions-check":                    nil,
-			"ops-resubscribe":                            {"chatbot update-slack-channel-configuration"},
-			"ops-us-east-1-retire":                       nil,
-			"state-backend-output-key-versions":          nil,
-			"state-backend-output-key-retire":            {"kms put-key-policy", "kms schedule-key-deletion", "kms delete-alias"},
-			"audit-vault-check":                          nil,
-			"audit-describe-key-check":                   nil,
-			"audit-writer-check":                         nil,
-			"audit-config-replication-retry":             {"s3control create-job"},
-			"audit-config-replication-retry-check":       nil,
-			"audit-guardduty-replication-retry":          {"s3control create-job"},
-			"audit-guardduty-replication-retry-check":    nil,
-			"audit-guardduty-replication-backfill":       {"s3control create-job"},
-			"audit-guardduty-replication-backfill-check": nil,
-			"audit-guardduty-retire-drain-check":         nil,
-			"audit-guardduty-retire-removal-check":       nil,
-			"ops-ledger-stage2-check":                    nil,
-			"account-baseline-preflight-check":           nil,
-			"finops-preflight-check":                     nil,
-			"account-baseline-security-contact":          {"ssm put-parameter"},
-			"account-baseline-default-vpc":               {"ec2 delete-subnet", "ec2 detach-internet-gateway", "ec2 delete-internet-gateway", "ec2 delete-vpc"},
-			"dns-delegation-values":                      nil,
-			"dns-signing-check":                          nil,
-			"dns-ksk-activate":                           {"route53 activate-key-signing-key"},
-			"dns-registrar-ns":                           {"route53domains update-domain-nameservers"},
-			"dns-registrar-ds":                           {"route53domains associate-delegation-signer-to-domain"},
-			"ec2-report":                                 {"ec2 start-declarative-policies-report"},
-			"ec2-report-check":                           nil,
-			"ec2-report-cancel":                          {"ec2 cancel-declarative-policies-report"},
-			"ec2-impact":                                 nil,
-			"ec2-defaults-check":                         nil,
-			"output-read-check":                          nil,
-			"sectool-notification-check":                 nil,
-			"sectool-aggregator-check":                   nil,
-			"sectool-sample-findings":                    {"guardduty create-sample-findings"},
-			"sectool-dlq-read":                           {"sqs receive-message"},
-			"sectool-alarm-notify":                       {"cloudwatch set-alarm-state"},
-			"sectool-export-check":                       nil,
-			"sectool-macie-check":                        nil,
-			"sectool-access-analyzer-check":              nil,
-			"sectool-macie-members":                      {"macie2 create-member"},
-			"sectool-retired-regions-check":              nil,
-			"sectool-retired-regions-disable":            {"guardduty delete-detector", "securityhub disable-security-hub"},
-		}
-		require.Equal(t, slices.Sorted(maps.Keys(want)), slices.Sorted(maps.Keys(entries)))
-
-		for name, w := range want {
-			assert.Equal(t, w, entries[name].writes, name)
-		}
+		assert.Equal(t, slices.Sorted(maps.Keys(entries)), slices.Sorted(maps.Keys(runs)))
 	})
 
-	t.Run("-check の入口は書き込みの操作を持たない", func(t *testing.T) {
-		t.Parallel()
+	for name, tc := range runs {
+		t.Run(name+" を run から起動すると、その入口に固有の操作を起動して完了する", func(t *testing.T) {
+			t.Parallel()
+			runEntryCase(t, name, tc, runFiles, runHidden, readsCaller)
+		})
+	}
+}
 
-		var checks int
+func assertEntryWrites(t *testing.T) {
+	t.Parallel()
 
-		for name, e := range entries {
-			if strings.HasSuffix(name, "-check") {
-				checks++
+	want := map[string][]string{
+		"member-emails":          {"ssm put-parameter"},
+		"member-emails-check":    nil,
+		"member-email-update":    {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
+		"account-quota-check":    nil,
+		"member-accounts-check":  nil,
+		"account-ids-restore":    {"ssm put-parameter"},
+		"stacksets-access":       {"cloudformation activate-organizations-access"},
+		"stacksets-access-check": nil,
+		"stack-instances-check":  nil,
+		"stack-instance-region-probe": {
+			"cloudformation create-stack-set", "iam create-role", "iam put-role-policy", "sts assume-role",
+			"cloudformation update-stack-instances", "cloudformation delete-stack-set", "iam delete-role-policy", "iam delete-role",
+		},
+		"service-access":                             {"organizations enable-aws-service-access"},
+		"service-access-check":                       nil,
+		"ram-sharing":                                {"ram enable-sharing-with-aws-organization"},
+		"ram-sharing-check":                          nil,
+		"delegated-admin-check":                      nil,
+		"inspector-preflight-check":                  nil,
+		"inspector-status":                           nil,
+		"inspector-member-status":                    nil,
+		"inspector-check":                            nil,
+		"guardduty-check":                            nil,
+		"guardduty-member-check":                     nil,
+		"organization-check":                         nil,
+		"identity-center-check":                      nil,
+		"identity-center-user-check":                 nil,
+		"identity-center-principals":                 {"ssm put-parameter"},
+		"break-glass-login":                          {"iam create-login-profile"},
+		"break-glass-check":                          nil,
+		"break-glass-usage-check":                    nil,
+		"bootstrap-contacts":                         {"account put-contact-information", "account put-alternate-contact"},
+		"bootstrap-anomaly-tag":                      {"ce tag-resource"},
+		"bootstrap-env-secrets":                      {"gh secret set"},
+		"member-env-secrets":                         {"gh secret set"},
+		"ops-ledger-env-secrets":                     {"gh secret set"},
+		"service-handoff-set":                        {"gh secret set"},
+		"service-handoff-check":                      nil,
+		"ops-chatbot-role-check":                     nil,
+		"ops-workspace-check":                        nil,
+		"ops-subscriptions-check":                    nil,
+		"ops-resubscribe":                            {"chatbot update-slack-channel-configuration"},
+		"ops-us-east-1-retire":                       nil,
+		"state-backend-output-key-versions":          nil,
+		"state-backend-output-key-retire":            {"kms put-key-policy", "kms schedule-key-deletion", "kms delete-alias"},
+		"audit-vault-check":                          nil,
+		"audit-describe-key-check":                   nil,
+		"audit-writer-check":                         nil,
+		"audit-config-replication-retry":             {"s3control create-job"},
+		"audit-config-replication-retry-check":       nil,
+		"audit-guardduty-replication-retry":          {"s3control create-job"},
+		"audit-guardduty-replication-retry-check":    nil,
+		"audit-guardduty-replication-backfill":       {"s3control create-job"},
+		"audit-guardduty-replication-backfill-check": nil,
+		"audit-guardduty-retire-drain-check":         nil,
+		"audit-guardduty-retire-removal-check":       nil,
+		"ops-ledger-stage2-check":                    nil,
+		"account-baseline-preflight-check":           nil,
+		"finops-preflight-check":                     nil,
+		"account-baseline-security-contact":          {"ssm put-parameter"},
+		"account-baseline-default-vpc":               {"ec2 delete-subnet", "ec2 detach-internet-gateway", "ec2 delete-internet-gateway", "ec2 delete-vpc"},
+		"dns-delegation-values":                      nil,
+		"dns-signing-check":                          nil,
+		"dns-ksk-activate":                           {"route53 activate-key-signing-key"},
+		"dns-registrar-ns":                           {"route53domains update-domain-nameservers"},
+		"dns-registrar-ds":                           {"route53domains associate-delegation-signer-to-domain"},
+		"ec2-report":                                 {"ec2 start-declarative-policies-report"},
+		"ec2-report-check":                           nil,
+		"ec2-report-cancel":                          {"ec2 cancel-declarative-policies-report"},
+		"ec2-impact":                                 nil,
+		"ec2-defaults-check":                         nil,
+		"output-read-check":                          nil,
+		"sectool-notification-check":                 nil,
+		"sectool-aggregator-check":                   nil,
+		"sectool-sample-findings":                    {"guardduty create-sample-findings"},
+		"sectool-dlq-read":                           {"sqs receive-message"},
+		"sectool-alarm-notify":                       {"cloudwatch set-alarm-state"},
+		"sectool-export-check":                       nil,
+		"sectool-macie-check":                        nil,
+		"sectool-access-analyzer-check":              nil,
+		"sectool-macie-members":                      {"macie2 create-member"},
+		"sectool-retired-regions-check":              nil,
+		"sectool-retired-regions-disable":            {"guardduty delete-detector", "securityhub disable-security-hub"},
+	}
+	require.Equal(t, slices.Sorted(maps.Keys(want)), slices.Sorted(maps.Keys(entries)))
 
-				assert.Empty(t, e.writes, name)
-			}
+	for name, w := range want {
+		assert.Equal(t, w, entries[name].writes, name)
+	}
+}
+
+func assertCheckEntriesReadOnly(t *testing.T) {
+	t.Parallel()
+
+	var checks int
+
+	for name, e := range entries {
+		if strings.HasSuffix(name, "-check") {
+			checks++
+
+			assert.Empty(t, e.writes, name)
 		}
+	}
 
-		assert.Equal(t, 42, checks)
-	})
+	assert.Equal(t, 42, checks)
+}
 
-	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", func(t *testing.T) {
-		t.Parallel()
+func assertReadRulesHaveNoWrites(t *testing.T) {
+	t.Parallel()
 
-		want := map[string][]string{
-			"inspector-status":                           {"inspector2 batch-get-account-status"},
-			"inspector-check":                            {"inspector2 batch-get-account-status"},
-			"audit-guardduty-replication-backfill":       {"s3api head-object"},
-			"audit-guardduty-replication-backfill-check": {"s3api head-object"},
-			"audit-guardduty-retire-drain-check":         {"s3api head-object"},
-			"state-backend-output-key-versions":          {"s3api head-object"},
-			"state-backend-output-key-retire":            {"s3api head-object"},
+	var named int
+	for _, a := range agentrules.MakeRules() {
+		if a.Claude != agentrules.None || a.Entry == "" {
+			continue
 		}
-
-		for name, e := range entries {
-			assert.Equal(t, want[name], e.namedReads, name)
+		named++
+		e, ok := entries[a.Entry]
+		if assert.True(t, ok, a.Target+": "+a.Entry) {
+			assert.Empty(t, e.writes, a.Target+": "+a.Entry)
+			assert.False(t, e.apply, a.Target+": "+a.Entry)
 		}
+	}
+	assert.Positive(t, named)
+}
 
-		for name := range want {
-			assert.Contains(t, entries, name)
+func assertEntryNamedReads(t *testing.T) {
+	t.Parallel()
+
+	want := map[string][]string{
+		"inspector-status":                           {"inspector2 batch-get-account-status"},
+		"inspector-check":                            {"inspector2 batch-get-account-status"},
+		"audit-guardduty-replication-backfill":       {"s3api head-object"},
+		"audit-guardduty-replication-backfill-check": {"s3api head-object"},
+		"audit-guardduty-retire-drain-check":         {"s3api head-object"},
+		"state-backend-output-key-versions":          {"s3api head-object"},
+		"state-backend-output-key-retire":            {"s3api head-object"},
+	}
+
+	for name, e := range entries {
+		assert.Equal(t, want[name], e.namedReads, name)
+	}
+
+	for name := range want {
+		assert.Contains(t, entries, name)
+	}
+}
+
+func assertNamedReadsShape(t *testing.T) {
+	t.Parallel()
+
+	for name, e := range entries {
+		for _, n := range e.namedReads {
+			assert.Len(t, strings.Fields(n), 2, name+": "+n)
+			assert.False(t, isRead(nil, strings.Fields(n)), name+": "+n)
+			assert.NotContains(t, e.writes, n, name)
 		}
-	})
+	}
+}
 
-	t.Run("名指しの読み取りは、動詞の形の読み取りでも、その入口の書き込みでもない", func(t *testing.T) {
-		t.Parallel()
+// entryRun は、入口を run から起動する例の1件。
+type entryRun struct {
+	args  []string
+	world func(t *testing.T) *fakeAWS
+	input string
+	want  string
+}
 
-		for name, e := range entries {
-			for _, n := range e.namedReads {
-				assert.Len(t, strings.Fields(n), 2, name+": "+n)
-				assert.False(t, isRead(nil, strings.Fields(n)), name+": "+n)
-				assert.NotContains(t, e.writes, n, name)
-			}
-		}
-	})
-
-	runs := map[string]struct {
-		args  []string
-		world func(t *testing.T) *fakeAWS
-		input string
-		want  string
-	}{
+// entryRuns は、入口ごとの run から起動する例。
+func entryRuns() map[string]entryRun {
+	return map[string]entryRun{
 		"member-emails": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			f := emailsWorld(t, "", desiredValue)
 			maps.Copy(f.responses, managementWorld("111111111111", "111111111111"))
@@ -487,151 +581,6 @@ func Test_entries(t *testing.T) {
 		"sectool-retired-regions-disable": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return retiredWorld(t, `{}`, nil)
 		}, "tabp\n", deleteRetiredDet},
-	}
-
-	runFiles := map[string]map[string]string{
-		"audit-guardduty-replication-backfill-check": {gdCandidates: gdCandidatesJSON, gdRootPath: auditGDRootTF},
-		"audit-guardduty-replication-retry":          {gdRootPath: auditGDRootTF},
-		"audit-guardduty-replication-backfill":       {gdRootPath: auditGDRootTF},
-		"audit-guardduty-retire-drain-check":         {gdRootPath: auditGDRootTF},
-		"audit-guardduty-retire-removal-check":       {gdRootPath: retireRootTF([]string{"dev"})},
-		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(), "ops-us-east-1-retire": retireFiles(),
-		"state-backend-output-key-versions": okrFiles(t), "state-backend-output-key-retire": okrFiles(t),
-		"dns-delegation-values": dnsFiles(), "dns-signing-check": dnsFiles(), "dns-ksk-activate": dnsFiles(),
-		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
-		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
-		"audit-writer-check":               auditFiles(auditRootTF, auditPolicyTF),
-		"ops-ledger-stage2-check":          oplFiles(),
-		"ops-ledger-env-secrets":           {environmentsFile: oslEnvironment},
-		"account-baseline-preflight-check": abFiles(), "account-baseline-security-contact": abFiles(),
-		"account-baseline-default-vpc": dvFiles(),
-		"finops-preflight-check":       opsFiles(),
-		"ec2-report":                   ec2Files(), "ec2-report-check": ec2Files(), "ec2-impact": ec2Files(), "ec2-defaults-check": ec2Files(),
-		"output-read-check":           orFiles(),
-		"stack-instance-region-probe": {testUsecase + "/" + accessFile: orAccessTF},
-		"inspector-preflight-check":   inspectorFiles(),
-		"inspector-status":            icFiles(), "inspector-check": icFiles(), "inspector-member-status": icFiles(),
-		"guardduty-check": gdFiles(), "guardduty-member-check": gdFiles(),
-		"sectool-notification-check": sectoolFiles(), "sectool-sample-findings": sectoolFiles(), "sectool-dlq-read": sectoolFiles(),
-		"sectool-alarm-notify":          usageFiles(usageAlarmTF),
-		"sectool-aggregator-check":      aggFiles(),
-		"sectool-export-check":          exportFiles(),
-		"sectool-macie-check":           macieFiles(),
-		"sectool-access-analyzer-check": analyzerFiles(),
-		"sectool-macie-members":         macieFiles(),
-		"sectool-retired-regions-check": retiredFiles(), "sectool-retired-regions-disable": retiredFiles(),
-	}
-
-	runHidden := map[string]func() ([]byte, error){
-		"account-baseline-security-contact": contactHidden(contactValues()...),
-	}
-
-	// ec2-report-check は書き込まないが、資格情報が report の role のセッションであることを前提にする。inspector-preflight-check と
-	// guardduty- の入口は、リージョンの集合を引く partition を資格情報から読む。
-	readsCaller := map[string]bool{
-		"inspector-preflight-check": true, "inspector-member-status": true, "guardduty-check": true, "guardduty-member-check": true,
-		"account-baseline-preflight-check": true, "finops-preflight-check": true, "output-read-check": true, "ec2-report-check": true,
-		"sectool-aggregator-check": true, "member-accounts-check": true, "sectool-macie-check": true, "ops-ledger-stage2-check": true,
-	}
-
-	t.Run("run の表が entries のすべての入口を覆う", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, slices.Sorted(maps.Keys(entries)), slices.Sorted(maps.Keys(runs)))
-	})
-
-	for name, tc := range runs {
-		t.Run(name+" を run から起動すると、その入口に固有の操作を起動して完了する", func(t *testing.T) {
-			t.Parallel()
-
-			f := tc.world(t)
-			args := append([]string{name, "-project", testProject, "-region", testRegion}, tc.args...)
-			if entries[name].perProfile {
-				args = append([]string{name, "-project", testProject}, tc.args...)
-			}
-			d := testDeps(f, tc.input, nil)
-			if files, found := runFiles[name]; found {
-				d.readFile = readFiles(files)
-			}
-
-			if hidden, found := runHidden[name]; found {
-				d.hidden = hidden
-			}
-
-			g := ghWorld(t)
-			d.gh = g.fn()
-
-			if strings.HasPrefix(name, "service-handoff-") {
-				hg := newHandoffGH(t).filled("dev", hoOld)
-				d.gh = hg.fn()
-
-				defer func() {
-					if name == "service-handoff-set" {
-						assert.Len(t, hg.sets(), 16)
-
-						return
-					}
-
-					var lists []string
-					for _, r := range []string{"plan", "apply", "unlock"} {
-						lists = append(lists, "secret list --repo "+testRepo+" --env dev-service-"+r+" --json name,updatedAt")
-					}
-
-					assert.Equal(t, lists, hg.calls)
-				}()
-			}
-
-			if name == "ops-ledger-env-secrets" {
-				og := &fakeGH{t: t,
-					responses: map[string]awsResult{oslListVerify: ok(`[]`), oslSetVerify: ok(""), oslSetVerifyKy: ok("")},
-					after:     map[string]map[string]awsResult{oslSetVerify: {oslListVerify: ok(oslBucketNew)}, oslSetVerifyKy: {oslListVerify: ok(oslBothNew)}},
-				}
-				d.gh = og.fn()
-
-				defer func() {
-					assert.Equal(t, []string{oslListVerify, oslListVerify, oslSetVerify, oslListVerify, oslSetVerifyKy, oslListVerify}, og.calls)
-				}()
-			}
-
-			require.NoError(t, run(args, &bytes.Buffer{}, d))
-
-			switch name {
-			case "bootstrap-env-secrets":
-				assert.Equal(t, []string{listPlan, setPlan, listPlan}, g.calls)
-				assert.Equal(t, "111111111111", g.stdins[1])
-			case "member-env-secrets":
-				assert.Equal(t, []string{listSecurity, setSecurity, listSecurity}, g.calls)
-				assert.Equal(t, "111111111111", g.stdins[1])
-			default:
-				assert.Empty(t, g.calls)
-			}
-			if tc.want != "" {
-				assert.Contains(t, append(f.joined(), f.writes()...), tc.want)
-			}
-
-			switch {
-			case name == "ec2-impact" || name == "ec2-defaults-check":
-				// 組織の ID を report の role の profile で引いてから、資格情報のアカウントを読む。
-				assert.Equal(t, []string{"organizations list-accounts --profile " + ec2OrgProfile, "sts get-caller-identity"}, f.joined()[:2])
-			case name == "inspector-status" || name == "inspector-check":
-				assert.Equal(t, []string{"organizations list-accounts --profile " + icOrgProfile, "organizations describe-organization --profile " + icOrgProfile,
-					"sts get-caller-identity"}, f.joined()[:3])
-			case entries[name].perProfile:
-				// 主体の確かめは、組ごとの profile の client で行う。退役の鍵の入口は、読み取りの R を先に確かめる。
-				first := map[string]string{
-					"ops-us-east-1-retire":              "sts get-caller-identity --profile bg-dev",
-					"state-backend-output-key-versions": "sts get-caller-identity" + okrRead("admin"),
-					"state-backend-output-key-retire":   "sts get-caller-identity" + okrRead("admin"),
-				}
-				assert.Equal(t, first[name], f.joined()[0])
-			case len(entries[name].writes) > 0:
-				assert.Equal(t, "sts get-caller-identity", f.joined()[0])
-			case strings.HasPrefix(name, "audit-") || readsCaller[name]:
-				// 保管庫と鍵の名前、Config の配信先の ARN は資格情報のアカウントと partition から組むので、書き込みの前提とは別に読む。
-				assert.Equal(t, "sts get-caller-identity", f.joined()[0])
-			default:
-				assert.NotContains(t, f.joined(), "sts get-caller-identity")
-			}
-		})
 	}
 }
 
@@ -1706,4 +1655,117 @@ func Test_createPartial(t *testing.T) {
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, os.ErrExist)
 	})
+}
+
+// runEntryCase は、入口 name を run から起動し、その入口に固有の操作を起動して完了することを確かめる。
+func runEntryCase(t *testing.T, name string, tc entryRun, runFiles map[string]map[string]string,
+	runHidden map[string]func() ([]byte, error), readsCaller map[string]bool,
+) {
+	t.Helper()
+
+	f := tc.world(t)
+	args := append([]string{name, "-project", testProject, "-region", testRegion}, tc.args...)
+	if entries[name].perProfile {
+		args = append([]string{name, "-project", testProject}, tc.args...)
+	}
+	d := testDeps(f, tc.input, nil)
+	if files, found := runFiles[name]; found {
+		d.readFile = readFiles(files)
+	}
+	if hidden, found := runHidden[name]; found {
+		d.hidden = hidden
+	}
+
+	g := ghWorld(t)
+	d.gh = g.fn()
+	defer entryGHOverride(t, name, &d)()
+
+	require.NoError(t, run(args, &bytes.Buffer{}, d))
+
+	assertEntryGH(t, name, g)
+	if tc.want != "" {
+		assert.Contains(t, append(f.joined(), f.writes()...), tc.want)
+	}
+	assertEntryFirstCalls(t, name, f, readsCaller)
+}
+
+// entryGHOverride は、gh を自分の世界で起動する入口の d.gh を置き換え、終わった後に確かめる関数を返す。
+func entryGHOverride(t *testing.T, name string, d *deps) func() {
+	t.Helper()
+
+	switch {
+	case strings.HasPrefix(name, "service-handoff-"):
+		hg := newHandoffGH(t).filled("dev", hoOld)
+		d.gh = hg.fn()
+
+		return func() {
+			if name == "service-handoff-set" {
+				assert.Len(t, hg.sets(), 16)
+
+				return
+			}
+			var lists []string
+			for _, r := range []string{"plan", "apply", "unlock"} {
+				lists = append(lists, "secret list --repo "+testRepo+" --env dev-service-"+r+" --json name,updatedAt")
+			}
+			assert.Equal(t, lists, hg.calls)
+		}
+	case name == "ops-ledger-env-secrets":
+		og := &fakeGH{t: t,
+			responses: map[string]awsResult{oslListVerify: ok(`[]`), oslSetVerify: ok(""), oslSetVerifyKy: ok("")},
+			after:     map[string]map[string]awsResult{oslSetVerify: {oslListVerify: ok(oslBucketNew)}, oslSetVerifyKy: {oslListVerify: ok(oslBothNew)}},
+		}
+		d.gh = og.fn()
+
+		return func() {
+			assert.Equal(t, []string{oslListVerify, oslListVerify, oslSetVerify, oslListVerify, oslSetVerifyKy, oslListVerify}, og.calls)
+		}
+	default:
+		return func() {}
+	}
+}
+
+// assertEntryGH は、gh の既定の世界への呼び出しが、環境の secret を置く入口だけのものであることを確かめる。
+func assertEntryGH(t *testing.T, name string, g *fakeGH) {
+	t.Helper()
+
+	switch name {
+	case "bootstrap-env-secrets":
+		assert.Equal(t, []string{listPlan, setPlan, listPlan}, g.calls)
+		assert.Equal(t, "111111111111", g.stdins[1])
+	case "member-env-secrets":
+		assert.Equal(t, []string{listSecurity, setSecurity, listSecurity}, g.calls)
+		assert.Equal(t, "111111111111", g.stdins[1])
+	default:
+		assert.Empty(t, g.calls)
+	}
+}
+
+// assertEntryFirstCalls は、入口の最初の aws の呼び出し（資格情報の主体の確かめ）が、入口の種類に合うことを確かめる。
+func assertEntryFirstCalls(t *testing.T, name string, f *fakeAWS, readsCaller map[string]bool) {
+	t.Helper()
+
+	switch {
+	case name == "ec2-impact" || name == "ec2-defaults-check":
+		// 組織の ID を report の role の profile で引いてから、資格情報のアカウントを読む。
+		assert.Equal(t, []string{"organizations list-accounts --profile " + ec2OrgProfile, "sts get-caller-identity"}, f.joined()[:2])
+	case name == "inspector-status" || name == "inspector-check":
+		assert.Equal(t, []string{"organizations list-accounts --profile " + icOrgProfile, "organizations describe-organization --profile " + icOrgProfile,
+			"sts get-caller-identity"}, f.joined()[:3])
+	case entries[name].perProfile:
+		// 主体の確かめは、組ごとの profile の client で行う。退役の鍵の入口は、読み取りの R を先に確かめる。
+		first := map[string]string{
+			"ops-us-east-1-retire":              "sts get-caller-identity --profile bg-dev",
+			"state-backend-output-key-versions": "sts get-caller-identity" + okrRead("admin"),
+			"state-backend-output-key-retire":   "sts get-caller-identity" + okrRead("admin"),
+		}
+		assert.Equal(t, first[name], f.joined()[0])
+	case len(entries[name].writes) > 0:
+		assert.Equal(t, "sts get-caller-identity", f.joined()[0])
+	case strings.HasPrefix(name, "audit-") || readsCaller[name]:
+		// 保管庫と鍵の名前、Config の配信先の ARN は資格情報のアカウントと partition から組むので、書き込みの前提とは別に読む。
+		assert.Equal(t, "sts get-caller-identity", f.joined()[0])
+	default:
+		assert.NotContains(t, f.joined(), "sts get-caller-identity")
+	}
 }

@@ -35,6 +35,9 @@ type category struct {
 	stdin   bool
 }
 
+// agentHook は、hook が起動する入口の区分の名前。
+const agentHook = "agent-hook"
+
 // categories は、区分の語彙（閉じた一覧）。行ごとの根拠は Pull Request の本文の表が持つ。
 var categories = map[string]category{
 	"aws": {cmds: []string{"aws"}, imports: []string{"github.com/aws/aws-sdk-go-v2/"}},
@@ -50,7 +53,7 @@ var categories = map[string]category{
 	"terminal":        {stdin: true, imports: []string{"golang.org/x/term"}},
 	"lockfile":        {cmds: []string{"pnpm", "uv"}},
 	"host-state":      {cmds: []string{"sysctl"}, substrs: []string{"/proc/loadavg"}, imports: []string{"terraform-aws-boilerplate/scripts/lib/closedloop"}},
-	"agent-hook":      {hook: true},
+	agentHook:         {hook: true},
 	"ci-runner":       {ci: true},
 }
 
@@ -97,6 +100,10 @@ type exemption struct {
 // 印は要し、表の組の呼び出しで使われない行は落とす。表に無い区分の証拠は問う。
 var noEvidence = map[[2]string]exemption{
 	{"makefiles-readme", "help"}: {Categories: []string{"terminal"}, Reason: "一覧の表示だけを扱う（決定4）。表示だけであることは道具のコードの字面に現れない"},
+	{"agent-hook", "agent-hook-build"}: {
+		Categories: []string{agentHook},
+		Reason:     "エージェントの hook から毎回起動する（決定4）。起動するのは Claude Code の hook（.claude/settings.json の PreToolUse から scripts/agent-hook/launch.sh）で、.lefthook.yaml の command ではないので、区分の証拠に現れない",
+	},
 }
 
 var errEvidence = xerrors.New("印の区分の前提を、道具のコードが使っていません")

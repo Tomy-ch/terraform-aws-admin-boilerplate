@@ -1,0 +1,8 @@
+{
+  "deploy": [
+    { "branch": "main", "env": "prd", "from": ["release/"], "release_base": true }
+  ],
+  "lines": { "release": "release/", "hotfix": "hotfix/" },
+  "line_version": "v<major>.<minor>.<patch>",
+  "revert": "revert/"
+}

@@ -13,7 +13,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// sso-login は、人の手元で IAM Identity Center の profile の session を取り直す段（make sso-login）。aws だけを
+// sso-login は、人の手元で IAM Identity Center の profile の session を取り直す段（make setup-sso-login）。aws だけを
 // 起動し、人がブラウザで承認するので、標準入出力を人の端末へつなぐ。
 //
 // profile の空と形はここで拒む。`aws ... --profile ''` は意図した拒否ではなく、AWS CLI の内部の書式のエラーで
@@ -24,9 +24,9 @@ const stepSSOLogin = "aws-sso-login"
 var (
 	profilePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
-	errSSONoProfile = xerrors.New("❌ profile が空です。make sso-login PROFILE=<profile> から起動してください")
+	errSSONoProfile = xerrors.New("❌ profile が空です。make setup-sso-login PROFILE=<profile> から起動してください")
 	errSSOProfile   = xerrors.New("❌ profile は英数字と _ . - の64文字以内です")
-	errSSOEnv       = xerrors.New("❌ 資格情報を変える環境変数が外されていません（make sso-login から起動してください）")
+	errSSOEnv       = xerrors.New("❌ 資格情報を変える環境変数が外されていません（make setup-sso-login から起動してください）")
 	errSSOLogin     = xerrors.New("❌ aws sso login が失敗しました")
 )
 

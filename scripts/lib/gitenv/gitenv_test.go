@@ -16,26 +16,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 )
 
-func TestEnvContext(t *testing.T) {
-	t.Parallel()
-
-	t.Run("期限の内なら Env と同じく外す", func(t *testing.T) {
-		t.Parallel()
-		got, err := EnvContext(t.Context(), []string{"GIT_DIR=/x", "GIT_CEILING_DIRECTORIES=/c", "PATH=" + os.Getenv("PATH")})
-		require.NoError(t, err)
-		assert.NotContains(t, got, "GIT_DIR=/x")
-		assert.Contains(t, got, "GIT_CEILING_DIRECTORIES=/c")
-	})
-
-	t.Run("ctx が切れていれば git を打ち切り、ErrNames", func(t *testing.T) {
-		t.Parallel()
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		_, err := EnvContext(ctx, []string{"GIT_DIR=/x", "PATH=" + os.Getenv("PATH")})
-		require.ErrorIs(t, err, ErrNames)
-	})
-}
-
 // TestEnvContext_起動後の取り消し は t.Setenv を使うので並行にしない。
 func TestEnvContext_起動後の取り消し(t *testing.T) {
 	t.Run("一覧の照会を起動した後に取り消しても、パイプを待ち続けず ErrNames で戻る", func(t *testing.T) {
@@ -122,6 +102,41 @@ func TestEnv(t *testing.T) {
 		assert.ErrorIs(t, err, os.ErrNotExist, "外側の index が作られていない")
 		_, err = os.Stat(filepath.Join(inner, ".git", "index"))
 		assert.NoError(t, err)
+	})
+}
+
+func TestEnvContext(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限の中なら Env と同じ写しを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := EnvContext(t.Context(), []string{"GIT_DIR=/x", "HOME=/h"})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"HOME=/h"}, got)
+		})
+
+		t.Run("一覧に無い GIT_ の変数は残す", func(t *testing.T) {
+			t.Parallel()
+			got, err := EnvContext(t.Context(), []string{"GIT_DIR=/x", "GIT_CEILING_DIRECTORIES=/c", "PATH=" + os.Getenv("PATH")})
+			require.NoError(t, err)
+			assert.NotContains(t, got, "GIT_DIR=/x")
+			assert.Contains(t, got, "GIT_CEILING_DIRECTORIES=/c")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限を過ぎていれば ErrNames", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			_, err := EnvContext(ctx, []string{"HOME=/h"})
+			require.ErrorIs(t, err, ErrNames)
+		})
 	})
 }
 
