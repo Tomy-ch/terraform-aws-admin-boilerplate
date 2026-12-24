@@ -1006,7 +1006,7 @@ func Test_collectMakeTargets(t *testing.T) {
 		t.Run("注釈つきの行・複数の名前・入れ子の include を辿る", func(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, map[string]string{
-				makefile:                 "include .makefiles/a.mk # sample:line\ninclude .makefiles/b.mk ./.makefiles/c.mk\noverride AI_QUIET_PREFIX := ai-\noverride AI_QUIET_EXCLUDE += a\n",
+				makefile:                 "include .makefiles/a.mk # 行末の注釈\ninclude .makefiles/b.mk ./.makefiles/c.mk\noverride AI_QUIET_PREFIX := ai-\noverride AI_QUIET_EXCLUDE += a\n",
 				".makefiles/a.mk":        ".PHONY: a\na:\n",
 				".makefiles/b.mk":        ".PHONY: b\nb:\ninclude .makefiles/sub/d.mk\n",
 				".makefiles/c.mk":        ".PHONY: c\nc:\ninclude .makefiles/sub/d.mk\n",
@@ -1103,7 +1103,7 @@ func Test_includes(t *testing.T) {
 			want    []string
 		}{
 			"1つ":              {content: "include a.mk\n", want: []string{"a.mk"}},
-			"行末の注釈を落とす":       {content: "include a.mk # sample:line\n", want: []string{"a.mk"}},
+			"行末の注釈を落とす":       {content: "include a.mk # 行末の注釈\n", want: []string{"a.mk"}},
 			"空白の無い注釈も落とす":     {content: "include a.mk#注釈\n", want: []string{"a.mk"}},
 			"複数の名前":           {content: "include a.mk b.mk\n", want: []string{"a.mk", "b.mk"}},
 			"複数の行を書かれた順に":     {content: "include b.mk\nx:\ninclude a.mk\n", want: []string{"b.mk", "a.mk"}},

@@ -67,7 +67,7 @@ role の引き受けは連鎖なので、セッションは1時間を超えず�
 
 ### 3.1 段4 の前: 組織が無いことを確かめる
 
-この usecase は組織を作る。既に組織を持つ管理アカウントは unsupported である。組織と break-glass の IAM user・group・role がまだ無いことは、`bootstrap.md` の段2 と段4 の `make bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` が確かめる。
+この usecase は組織を作る。既に組織を持つ管理アカウントは unsupported である。組織と break-glass の IAM user・group・role がまだ無いことは、`bootstrap.md` の段2 と段4 の `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` が確かめる。
 
 段4 の apply はメンバーアカウントも作る。段4 の前に 3.8 の手順1-3 を行う。parameter が無いと、段4 の plan が落ちる。
 
@@ -242,13 +242,13 @@ break-glass の user の `aws login` のセッションから、break-glass の 
 - 手元の端末の日常の profile は `<project>-read-only` の permission set で作る
 - `<project>-organization-admin` は日常の profile にしない。要る作業のときだけ AWS access portal から入り、終えたらサインアウトする
 - `<project>-terraform-plan` の profile を日常の端末に置かない。plan と apply の全文を読むときだけ、下の [SSO の一時の profile](#sso-の一時の-profile) を置き、読み終えたら消す
-- 管理アカウントの root を日常に使わない。`make aws-login` の profile（`tabp-bootstrap`）と、それを既定に使う段2-4 の入口（`make init-admin-identity`・`make plan-admin-identity`）は bootstrap にだけ使う。日常に plan を読むときは、CI の plan の全文を下の「plan と apply の全文を読む」で読む
+- 管理アカウントの root を日常に使わない。`make setup-aws-login` の profile（`tabp-bootstrap`）と、それを既定に使う段2-4 の入口（`make setup-bootstrap-admin-identity-init`・`make setup-bootstrap-admin-identity-plan`）は bootstrap にだけ使う。日常に plan を読むときは、CI の plan の全文を下の「plan と apply の全文を読む」で読む
 
 日常の profile は次で作る。値は AWS access portal の設定（「設定」の「AWS access portal URL」と、Identity Center の region）から取る。
 
 1. `aws configure sso --profile <project>-read-only` を実行し、SSO session name に `<project>`、start URL に `<start URL>`、region に Identity Center の region を入れる。ブラウザで許可した後、アカウントに管理アカウント（`<アカウントID>`）、role に `<project>-read-only` を選ぶ
-2. 次の日からは `make sso-login PROFILE=<project>-read-only` で入り直す
-3. `make bootstrap-verify`・`make ci-trail` の `PROFILE=` には、この profile を渡す
+2. 次の日からは `make setup-sso-login PROFILE=<project>-read-only` で入り直す
+3. `make setup-bootstrap-verify`・`make ci-trail` の `PROFILE=` には、この profile を渡す
 
 確かめること:
 
@@ -259,7 +259,7 @@ break-glass の user の `aws login` のセッションから、break-glass の 
 5. `make setup-organization-baseline-identity-center-check PROFILE=<project>-read-only` が `✅` だけを出すことを確かめる
 6. 次の CI の plan が変更を示さないことを確かめる
 7. 3.6 の試験を1回行う
-8. `make bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` が `NG 0 件` を出すことを確かめる（[bootstrap 手順書](bootstrap.md#一時-iam-user-の削除)。CloudTrail を読む暫定の IAM user を作っていたなら、先に消す）
+8. `make setup-bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` が `NG 0 件` を出すことを確かめる（[bootstrap 手順書](bootstrap.md#一時-iam-user-の削除)。CloudTrail を読む暫定の IAM user を作っていたなら、先に消す）
 9. アカウントごとに、次の入口が `✅` だけを出すことを確かめる。先に、下の [SSO の一時の profile](#sso-の一時の-profile) で、そのアカウントの `<project>-terraform-plan-temp` を置く。管理アカウントでは、同じ節で `<project>-org-admin-temp-sso` も置き、`DENY_PROFILES` にコンマで続ける
 
    ```sh
@@ -403,7 +403,7 @@ CI の plan と apply の全文は、state の鍵の Key Policy が読み手に�
 6. 実行の記録（実行者・日時・対象アカウント・適用した commit）を Pull Request の本文に残す（同 決定10）
 7. `aws logout --profile <break-glass の user の profile>` を実行する
 8. Pull Request の head で CI の plan を走らせ直し、変更なし（No changes）を示すことを確かめてから merge する。変更が残れば、残った構成物が、なお CI の apply を妨げている bootstrap の構成物かを確かめる。そうであれば 3 に足して 4 からやり直す。そうでなければ（統制の構成物やアカウントの前提の構成物の差分を含む）書き戻さず、Pull Request に記録して止まる
-9. 当てた commit をいつもの昇格でデプロイブランチへ運び、昇格の CI の apply が No changes になることを確かめる。管理アカウントでは、`make bootstrap-verify PROFILE=<読み取り専用の主体の profile> STAGE=stage4` が `NG 0 件` を出すことも確かめる
+9. 当てた commit をいつもの昇格でデプロイブランチへ運び、昇格の CI の apply が No changes になることを確かめる。管理アカウントでは、`make setup-bootstrap-verify PROFILE=<読み取り専用の主体の profile> STAGE=stage4` が `NG 0 件` を出すことも確かめる
 10. 使った日・アカウント・目的を記録し、3.6 の手順5 の出力と一緒に残す。break-glass の user のサインインと role の引き受けは、security の Slack の channel に通知される（3.6 の手順3）
 
 ### 3.15 EC2 の declarative policy を付ける前に account status report を見る

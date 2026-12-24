@@ -21,26 +21,12 @@ func gateDecl(paths ...string) checksdecl.Decl {
 	}}
 }
 
-func inputNames(in []readInput) []string {
+func inputNames(in []checksdecl.Input) []string {
 	out := make([]string, 0, len(in))
 	for _, i := range in {
-		out = append(out, i.name)
+		out = append(out, i.Name)
 	}
 	return out
-}
-
-func Test_pathInput(t *testing.T) {
-	t.Parallel()
-
-	t.Run("末尾が / でなければファイルの入力にする", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, readInput{name: "mise.toml", kind: inputFile, target: "mise.toml"}, pathInput("mise.toml"))
-	})
-
-	t.Run("末尾が / ならディレクトリの下のどの深さも入力にする", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, readInput{name: "conftest/hcl/", kind: inputTree, target: "conftest/hcl"}, pathInput("conftest/hcl/"))
-	})
 }
 
 func Test_trackedInputs(t *testing.T) {
@@ -51,44 +37,13 @@ func Test_trackedInputs(t *testing.T) {
 	for i, s := range countedSuffixes {
 		t.Run("構成ファイル *"+s+" はどこに置いた、どの名前のものも入力にする", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, readInput{name: "追跡している *" + s, kind: inputAnywhere, target: s}, got[i])
+			assert.Equal(t, checksdecl.Input{Name: "追跡している *" + s, Kind: checksdecl.InputAnywhere, Target: s}, got[i])
 		})
 	}
 	t.Run(".terraform はどこに置いたものの下も入力にする", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, readInput{name: "追跡している .terraform/ の下", kind: inputAnywhereTree, target: ".terraform"}, got[len(got)-1])
+		assert.Equal(t, checksdecl.Input{Name: "追跡している .terraform/ の下", Kind: checksdecl.InputAnywhereTree, Target: ".terraform"}, got[len(got)-1])
 	})
-}
-
-func Test_covered(t *testing.T) {
-	t.Parallel()
-
-	tf := readInput{kind: inputAnywhere, target: ".tf"}
-	dotTF := readInput{kind: inputAnywhereTree, target: ".terraform"}
-	for name, c := range map[string]struct {
-		paths []string
-		in    readInput
-		want  bool
-	}{
-		"ファイルはそれに当たる glob で覆う":                   {[]string{"mise.*"}, pathInput("mise.lock"), true},
-		"ファイルは当たらない glob では覆わない":                 {[]string{"mise.toml"}, pathInput("mise.lock"), false},
-		"ディレクトリは祖先の /** で覆う":                     {[]string{"usecases/**"}, pathInput("usecases/x/docs/adr/"), true},
-		"ディレクトリは深さを限った glob を並べても覆わない":           {[]string{"env/*", "env/*/*", "env/*/*/*/*"}, pathInput("env/"), false},
-		"ディレクトリは ** で覆う":                         {[]string{"**"}, pathInput("env/"), true},
-		"どこにでも置ける名前は **/ と名前の glob で覆う":          {[]string{"**/*.tf*"}, tf, true},
-		"どこにでも置ける名前は root を限った glob では覆わない":      {[]string{"usecases/**", "modules/**", "env/**"}, tf, false},
-		"どこにでも置ける名前は名前を字面で決めた glob では覆わない":       {[]string{"**/x.tf"}, tf, false},
-		"どこにでも置ける名前は名前の一部を文字の集合で限った glob では覆わない": {[]string{"**/[xP]*.tf*"}, tf, false},
-		"名前の末尾が空なら覆わない":                          {[]string{"**"}, readInput{kind: inputAnywhere}, false},
-		"どこにでも置けるディレクトリは **/ と /** の glob で覆う":   {[]string{"**/.terraform*/**"}, dotTF, true},
-		"どこにでも置けるディレクトリは直下だけの glob では覆わない":       {[]string{".terraform/**"}, dotTF, false},
-		"どこにでも置けるディレクトリは深さを限った glob では覆わない":      {[]string{"**/.terraform/*"}, dotTF, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, c.want, covered(c.paths, c.in))
-		})
-	}
 }
 
 func Test_declInputs(t *testing.T) {
@@ -149,7 +104,7 @@ func Test_declInputs(t *testing.T) {
 		d.Allowlist[0].Source = "usecases/x/internal/fn/src/handler.py"
 		got, err := declInputs(repo, d, defs, nil)
 		require.NoError(t, err)
-		assert.Contains(t, got, pathInput("usecases/x/internal/fn/src/handler.py"))
+		assert.Contains(t, got, checksdecl.PathInput("usecases/x/internal/fn/src/handler.py"))
 	})
 
 	t.Run("外部所有の項目と実在しないソースの所在は入力にしない", func(t *testing.T) {
@@ -195,11 +150,11 @@ func Test_declInputs(t *testing.T) {
 func Test_coverageFindings(t *testing.T) {
 	t.Parallel()
 
-	inputs := []readInput{
-		pathInput("Makefile"),
-		pathInput("conftest/hcl/"),
-		{name: "追跡している *.tf", kind: inputAnywhere, target: ".tf"},
-		{name: "追跡している .terraform/ の下", kind: inputAnywhereTree, target: ".terraform"},
+	inputs := []checksdecl.Input{
+		checksdecl.PathInput("Makefile"),
+		checksdecl.PathInput("conftest/hcl/"),
+		{Name: "追跡している *.tf", Kind: checksdecl.InputAnywhere, Target: ".tf"},
+		{Name: "追跡している .terraform/ の下", Kind: checksdecl.InputAnywhereTree, Target: ".terraform"},
 	}
 	covering := []string{"Makefile", "conftest/hcl/**", "**/*.tf*", "**/.terraform*/**"}
 
@@ -240,7 +195,7 @@ func Test_coverageFindings(t *testing.T) {
 
 		t.Run("同じ入力は1度だけ報告する", func(t *testing.T) {
 			t.Parallel()
-			got := coverageFindings(checksdecl.File, gateDecl("conftest/hcl/**"), []readInput{pathInput("Makefile"), pathInput("Makefile")})
+			got := coverageFindings(checksdecl.File, gateDecl("conftest/hcl/**"), []checksdecl.Input{checksdecl.PathInput("Makefile"), checksdecl.PathInput("Makefile")})
 			require.Len(t, got, 1)
 		})
 
@@ -253,4 +208,102 @@ func Test_coverageFindings(t *testing.T) {
 			assert.Contains(t, got[0].Message, "検査 infra-code-gate がありません")
 		})
 	})
+}
+
+func Test_checkICBase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("基点の値がどれも . なら nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkICBase(&makeDefs{vars: map[string][]string{icBaseVar: {".", " . "}}}))
+	})
+
+	for name, c := range map[string]struct {
+		values []string
+		msg    string
+	}{
+		"基点の変数が無い":    {nil, "基点の変数 IC_BASE がありません"},
+		"基点の値が . でない": {[]string{".", "tmp/base"}, `基点の変数 IC_BASE の値 "tmp/base" が . ではありません`},
+	} {
+		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			err := checkICBase(&makeDefs{vars: map[string][]string{icBaseVar: c.values}})
+			require.ErrorIs(t, err, errMakeDefs)
+			assert.Contains(t, err.Error(), c.msg)
+		})
+	}
+}
+
+func Test_checkTargetOverrides(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読む場所の変数を target ごとに上書きしなければ nil", func(t *testing.T) {
+		t.Parallel()
+		defs := &makeDefs{rules: map[string]*makeRule{"x": {targetVars: []string{"OTHER = 1"}}}}
+		require.NoError(t, checkTargetOverrides(defs))
+	})
+
+	for _, name := range append([]string{icBaseVar}, icVars...) {
+		t.Run(name+" を target ごとに上書きすれば errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			defs := &makeDefs{rules: map[string]*makeRule{"x": {targetVars: []string{"OTHER = 1"}}, "y": {targetVars: []string{" override " + name + " = z"}}}}
+			err := checkTargetOverrides(defs)
+			require.ErrorIs(t, err, errMakeDefs)
+			assert.Contains(t, err.Error(), "target y")
+			assert.Contains(t, err.Error(), name)
+		})
+	}
+}
+
+func Test_allowlistInputs(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, "usecases/x/src/handler.py"), "")
+	d := &declaration{Allowlist: []item{
+		{Owner: "repository", Source: "usecases/x/src", ADR: "x/0001"},
+		{Owner: "repository", Source: "usecases/x/src/handler.py"},
+		{Owner: "repository", Source: "usecases/x/missing", ADR: "no-scope"},
+		{Owner: "external", Source: "usecases/x/src", ADR: "y/0001"},
+	}}
+	assert.Equal(t, []checksdecl.Input{
+		checksdecl.PathInput("usecases/x/src/"),
+		checksdecl.PathInput("usecases/x/docs/adr/"),
+		checksdecl.PathInput("usecases/x/src/handler.py"),
+	}, allowlistInputs(repo, d))
+}
+
+func Test_icVarInputs(t *testing.T) {
+	t.Parallel()
+
+	full := map[string][]string{"IC_ROOTS": {"usecases modules/", "env"}, "IC_POLICY": {"conftest/hcl/lib"}, "IC_FIXTURES": {"./conftest/fx"}}
+
+	t.Run("各変数の値の語をディレクトリとして返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := icVarInputs(&makeDefs{vars: full})
+		require.NoError(t, err)
+		assert.Equal(t, checksdecl.PathInputs("usecases/", "modules/", "env/", "conftest/hcl/lib/", "conftest/fx/"), got)
+	})
+
+	for name, c := range map[string]struct {
+		name   string
+		values []string
+		msg    string
+	}{
+		"変数が無い":     {"IC_POLICY", nil, "変数 IC_POLICY がありません"},
+		"値が空":       {"IC_ROOTS", []string{"usecases", "  "}, `変数 IC_ROOTS の値 "  " が字面で決まりません`},
+		"値が変数を参照する": {"IC_FIXTURES", []string{"$(X)"}, `変数 IC_FIXTURES の値 "$(X)" が字面で決まりません`},
+	} {
+		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			vars := map[string][]string{}
+			for k, v := range full {
+				vars[k] = v
+			}
+			vars[c.name] = c.values
+			_, err := icVarInputs(&makeDefs{vars: vars})
+			require.ErrorIs(t, err, errMakeDefs)
+			assert.Contains(t, err.Error(), c.msg)
+		})
+	}
 }

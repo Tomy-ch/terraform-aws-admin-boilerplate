@@ -49,6 +49,16 @@ type Check struct {
 	Bases []string `json:"bases,omitempty"`
 	// Contexts は、plan_env を持つ検査が、その env のデプロイブランチの ruleset で直接 required とする context。
 	Contexts []string `json:"contexts,omitempty"`
+	// Parts は、1つの job の中で step ごとに入力で選ぶ部分。持つ検査の Paths は、部分の Paths の和（[UnionPaths]）に
+	// 一致させる。
+	Parts []Part `json:"parts,omitempty"`
+}
+
+// Part は、検査の job の中の、自分の入力が変わったときだけ走る step の組1つ。Name は宣言の中で検査の名前とも他の部分の
+// 名前とも重ならない。
+type Part struct {
+	Name  string   `json:"name"`
+	Paths []string `json:"paths"`
 }
 
 // Decl は宣言の全体。
@@ -106,9 +116,121 @@ func Parse(raw []byte) (Decl, error) {
 				return Decl{}, at("%v", err)
 			}
 		}
+		if err := validParts(c, at); err != nil {
+			return Decl{}, err
+		}
 		seen[c.Name] = true
 	}
+	if err := uniquePartNames(d, seen); err != nil {
+		return Decl{}, err
+	}
 	return d, nil
+}
+
+// uniquePartNames は、宣言 d の部分の名前が、検査の名前 seen とも他の部分の名前とも重ならないことを確かめます。seen へ
+// 部分の名前を足す。
+func uniquePartNames(d Decl, seen map[string]bool) error {
+	for _, c := range d.Checks {
+		for _, p := range c.Parts {
+			if seen[p.Name] {
+				return xerrors.Wrapf(ErrDecl, "検査 %s の部分 %s: 名前が検査か他の部分と重なっています", c.Name, p.Name)
+			}
+			seen[p.Name] = true
+		}
+	}
+	return nil
+}
+
+// validParts は、検査 c の部分の形を検めます。部分は plan_env を持たない検査にだけ1つ以上置き、どの部分も名前と paths を持つ。
+// 検査の paths は部分の paths の和に一致させる —— 2か所に書いた片方だけを直すと、gate が束の job を呼ばない変更で部分の
+// 入力が変わる。
+func validParts(c Check, at func(string, ...any) error) error {
+	if c.Parts == nil {
+		return nil
+	}
+	if len(c.Parts) == 0 || c.PlanEnv != "" {
+		return at("parts は plan_env を持たない検査にだけ、1つ以上置きます")
+	}
+	for _, p := range c.Parts {
+		if !nameRe.MatchString(p.Name) {
+			return at("部分の name は小文字・数字・ハイフンだけにします")
+		}
+		if p.Paths == nil {
+			return at("部分 %s の paths がありません（常に走る部分は空の配列にします）", p.Name)
+		}
+		for _, g := range p.Paths {
+			if err := ValidateGlob(g); err != nil {
+				return at("部分 %s: %v", p.Name, err)
+			}
+		}
+	}
+	if !sameSet(c.Paths, UnionPaths(c.Parts)) {
+		return at("paths を部分の paths の和（%s）にします", JoinNames(UnionPaths(c.Parts)))
+	}
+	return nil
+}
+
+// UnionPaths は、部分の paths の和を、初めて現れた順に重複を除いて返します。どれかの部分の paths が空なら空 —— その部分は
+// 常に走るので、束の job も常に起動する。
+func UnionPaths(parts []Part) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, p := range parts {
+		if len(p.Paths) == 0 {
+			return []string{}
+		}
+		for _, g := range p.Paths {
+			if !seen[g] {
+				seen[g] = true
+				out = append(out, g)
+			}
+		}
+	}
+	return out
+}
+
+func sameSet(a, b []string) bool {
+	as := map[string]bool{}
+	for _, s := range a {
+		as[s] = true
+	}
+	bs := map[string]bool{}
+	for _, s := range b {
+		bs[s] = true
+	}
+	if len(as) != len(bs) {
+		return false
+	}
+	for s := range as {
+		if !bs[s] {
+			return false
+		}
+	}
+	return true
+}
+
+// PartRef は、検査 check の部分 part を、gate の changes の job の出力（run）と、束の workflow の step の選びで名指す字面。
+func PartRef(check, part string) string { return check + ":" + part }
+
+// PartSelection は、束の workflow で部分 part の step の if: の末尾に && で置く選びの式。入力 selected が空（gate でない
+// 呼び手か、changes の job が落ちた gate）なら真で、全部の部分を走らせる。
+func PartSelection(check, part string) string {
+	return "(inputs.selected == '' || contains(fromJSON(inputs.selected), '" + PartRef(check, part) + "'))"
+}
+
+// Unit は、宣言の検査か部分の名前 name の、paths と、それを走らせる workflow を返します。無ければ ok が false。
+func (d Decl) Unit(name string) (paths []string, workflow string, ok bool) {
+	for _, c := range d.Checks {
+		if c.Name == name {
+			return c.Paths, c.Workflow, true
+		}
+		for _, p := range c.Parts {
+			if p.Name == name {
+				return p.Paths, c.Workflow, true
+			}
+		}
+	}
+	return nil, "", false
 }
 
 // Names は宣言の検査の名前を宣言の順に返す。
@@ -132,10 +254,20 @@ func CallerJob(name string) string { return CallerPrefix + name }
 // 順に返す。plan は AWS の状態に依り、木だけでは決まらない（ADR-0603 決定13）。
 // デプロイブランチへ入る木の plan は、その ruleset が直接 required とする。
 func (d Decl) TreeChecks() []string {
-	var out []string
+	decls := d.TreeCheckDecls()
+	out := make([]string, 0, len(decls))
+	for _, c := range decls {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+// TreeCheckDecls は、[Decl.TreeChecks] と同じ検査の宣言を、宣言の順に返す。
+func (d Decl) TreeCheckDecls() []Check {
+	var out []Check
 	for _, c := range d.Checks {
 		if c.Scope == ScopeTree && c.IsRequired() && c.PlanEnv == "" {
-			out = append(out, c.Name)
+			out = append(out, c)
 		}
 	}
 	return out

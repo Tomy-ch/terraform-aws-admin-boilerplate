@@ -19,87 +19,128 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  call-actions-lint:
-    uses: ./.github/workflows/actions-lint.yaml
+  # 続けての push は、この待ちの間に前の run を取り消す。呼び出しの job はこの job の成功を待つので、待ちが取り消されるか
+  # 落ちると呼び出しは skipped になり、line-gate は通らない。形は required-check-lint が見る。
+  settle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
-      contents: read
-      pull-requests: write
+      contents: none
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+              exit 0
+            fi
+          done
+          echo "::warning::the agent download source did not respond; retrying anyway"
+          exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
 
-  call-docker-lint:
-    uses: ./.github/workflows/docker-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
+      - name: Wait for a following push
+        run: sleep 60
 
-  call-egress-check:
-    uses: ./.github/workflows/egress-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-hygiene:
-    uses: ./.github/workflows/hygiene.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-md-lint:
-    uses: ./.github/workflows/md-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-actions-check:
-    uses: ./.github/workflows/pin-actions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-images-check:
-    uses: ./.github/workflows/pin-images-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-runners-check:
-    uses: ./.github/workflows/pin-runners-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-repo-settings-check:
-    uses: ./.github/workflows/repo-settings.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  # sample:begin
-  call-sample-remove-check:
-    uses: ./.github/workflows/sample-remove-check.yaml
-    permissions:
-      contents: read
-  # sample:end
-
-  # sample:begin
-  call-sample-remove-tree:
-    uses: ./.github/workflows/sample-remove-tree.yaml
-    permissions:
-      contents: read
-  # sample:end
-
-  call-secret-scan:
-    uses: ./.github/workflows/secret-scan.yaml
+  # check-callers:begin jobs
+  call-repo-lint:
+    needs: [settle]
+    uses: ./.github/workflows/repo-lint.yaml
     permissions:
       contents: read
       pull-requests: write
 
   call-versions-check:
+    needs: [settle]
     uses: ./.github/workflows/versions-check.yaml
     permissions:
       contents: read
       pull-requests: write
 
+  call-sample-remove-check:
+    needs: [settle]
+    uses: ./.github/workflows/sample-remove-check.yaml
+    permissions:
+      contents: read
+
+  call-removed-tree-verify:
+    needs: [settle]
+    uses: ./.github/workflows/removed-tree-verify.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  call-sample-remove-tree:
+    needs: [settle]
+    uses: ./.github/workflows/sample-remove-tree.yaml
+    permissions:
+      contents: read
+
+  call-secret-scan:
+    needs: [settle]
+    uses: ./.github/workflows/secret-scan.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
   call-zizmor:
+    needs: [settle]
     uses: ./.github/workflows/zizmor.yaml
     permissions:
       contents: read
@@ -107,34 +148,33 @@ jobs:
       security-events: write
 
   call-go-lint:
+    needs: [settle]
     uses: ./.github/workflows/go-lint.yaml
     permissions:
       contents: read
       pull-requests: write
 
   call-go-test:
+    needs: [settle]
     uses: ./.github/workflows/go-test.yaml
     permissions:
       contents: read
       pull-requests: write
 
-  call-tidy-check:
-    uses: ./.github/workflows/tidy-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
   call-terraform-gates:
+    needs: [settle]
     uses: ./.github/workflows/terraform-gates.yaml
     permissions:
       contents: read
 
   call-infra-code-gate:
+    needs: [settle]
     uses: ./.github/workflows/infra-code-gate.yaml
     permissions:
       contents: read
 
   call-checkov:
+    needs: [settle]
     uses: ./.github/workflows/checkov.yaml
     permissions:
       contents: read
@@ -143,6 +183,7 @@ jobs:
       security-events: write
 
   call-kics:
+    needs: [settle]
     uses: ./.github/workflows/kics.yaml
     permissions:
       contents: read
@@ -151,6 +192,7 @@ jobs:
       security-events: write
 
   call-semgrep:
+    needs: [settle]
     uses: ./.github/workflows/semgrep.yaml
     permissions:
       contents: read
@@ -159,38 +201,34 @@ jobs:
       security-events: write
 
   call-trivy-config:
+    needs: [settle]
     uses: ./.github/workflows/trivy-config.yaml
     permissions:
       contents: read
       actions: read
       pull-requests: write
       security-events: write
+  # check-callers:end
 
   line-gate:
     needs:
-      - call-actions-lint
-      - call-docker-lint
-      - call-egress-check
-      - call-hygiene
-      - call-md-lint
-      - call-pin-actions-check
-      - call-pin-images-check
-      - call-pin-runners-check
-      - call-repo-settings-check
-      - call-sample-remove-check # sample:line
-      - call-sample-remove-tree # sample:line
-      - call-secret-scan
+      # check-callers:begin needs
+      - call-repo-lint
       - call-versions-check
+      - call-sample-remove-check
+      - call-removed-tree-verify
+      - call-sample-remove-tree
+      - call-secret-scan
       - call-zizmor
       - call-go-lint
       - call-go-test
-      - call-tidy-check
       - call-terraform-gates
       - call-infra-code-gate
       - call-checkov
       - call-kics
       - call-semgrep
       - call-trivy-config
+      # check-callers:end
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10

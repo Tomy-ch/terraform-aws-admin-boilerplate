@@ -19,8 +19,8 @@ include .makefiles/github/commitlint.mk
 include .makefiles/github/pin.mk
 include .makefiles/github/egress.mk
 include .makefiles/github/workflows.mk
-include .makefiles/github/operation/sample-remove.mk # sample:line
-include .makefiles/github/sonarcloud.mk # sample:line
+include .makefiles/github/operation/sample-remove.mk # remover:line
+include .makefiles/github/sonarcloud.mk # sonarcloud:line
 # Go言語関連
 include .makefiles/go/fmt.mk
 include .makefiles/go/golangci-lint.mk
@@ -61,6 +61,7 @@ include .makefiles/terraform/policy.mk
 include .makefiles/terraform/check-plan.mk
 include .makefiles/terraform/partitions-drift.mk
 include .makefiles/terraform/check-sets.mk
+include .makefiles/terraform/contact-points.mk
 include .makefiles/terraform/operation/local.mk
 include .makefiles/terraform/operation/ops-local.mk
 include .makefiles/terraform/operation/ci.mk

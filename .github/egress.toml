@@ -412,13 +412,10 @@ classes = []
 [job."api-budget.yaml:api-budget"]
 classes = []
 
-[job."actions-lint.yaml:actions-lint"]
-classes = ["mise"]
-
 [job."commitlint.yaml:commitlint"]
 classes = ["mise"]
 
-# sample:begin
+# github-code-security:begin
 [job."dependency-review.yaml:dependency-review"]
 classes = ["deps-dev"]
 # OpenSSF Scorecard の要約（show-openssf-scorecard は既定で有効）が引くデータ源。
@@ -428,21 +425,9 @@ classes = ["deps-dev"]
 extra = [
   "api.securityscorecards.dev",
 ]
-# sample:end
-
-[job."docker-lint.yaml:docker-lint"]
-classes = ["mise"]
-
-[job."egress-check.yaml:egress-check"]
-classes = ["mise"]
+# github-code-security:end
 
 [job."promotion-compat.yaml:promotion-compat"]
-classes = ["mise"]
-
-[job."pin-runners-check.yaml:pin-runners-check"]
-classes = ["mise"]
-
-[job."repo-settings.yaml:repo-settings-check"]
 classes = ["mise"]
 
 [job."aws-cli-signature.yaml:aws-cli-signature"]
@@ -459,22 +444,14 @@ classes = ["mise"]
 [job."go-test.yaml:test-mapping"]
 classes = ["mise"]
 
+# 週次の fuzz。setup-go で Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
+[job."go-fuzz-schedule.yaml:go-fuzz"]
+classes = ["mise"]
+
 [job."go-lint.yaml:go-lint"]
 classes = ["mise"]
 
 [job."go-lint.yaml:go-fmt-check"]
-classes = ["mise"]
-
-[job."md-lint.yaml:md-lint"]
-classes = ["mise"]
-
-[job."md-lint.yaml:adr-lint"]
-classes = ["mise"]
-
-[job."md-lint.yaml:skill-lint"]
-classes = ["mise"]
-
-[job."md-lint.yaml:ref-record-lint"]
 classes = ["mise"]
 
 [job."notify.yaml:notify"]
@@ -491,10 +468,7 @@ classes = ["mise"]
 [job."closed-loop-weekly.yaml:weekly"]
 classes = ["mise"]
 
-[job."pin-actions-check.yaml:pin-actions-check"]
-classes = ["mise"]
-
-[job."pin-images-check.yaml:pin-images-check"]
+[job."repo-lint.yaml:repo-lint"]
 classes = ["mise"]
 
 [job."versions-check.yaml:versions-check"]
@@ -514,13 +488,6 @@ classes = ["mise"]
 [job."trivy-secret.yaml:trivy-secret"]
 classes = ["mise"]
 
-# --no-verification と --no-update で、走査そのものは外へ出ない。
-[job."secret-scan.yaml:trufflehog"]
-classes = ["mise"]
-
-[job."tidy-check.yaml:mod-tidy-check"]
-classes = ["mise"]
-
 [job."tool-cooldown.yaml:tool-cooldown"]
 classes = ["mise"]
 # provider の版の公開時刻と一覧を Terraform Registry の API から引く。PyPI の道具の版と Python の版の
@@ -533,7 +500,7 @@ classes = ["mise"]
 # 公開時刻と一覧を、PyPI と python.org の API から引く。
 extra = ["registry.terraform.io", "pypi.org", "www.python.org"]
 
-# sample:begin
+# sonarcloud:begin
 # 走査器の本体は binaries.sonarsource.com から、JRE と解析エンジンは scanner.sonarcloud.io から、
 # 解析の送り先は api.sonarcloud.io と sonarcloud.io。署名の検証鍵は keyserver.ubuntu.com から取り、
 # gpg がその SRV レコードを引くので配下も要る。keys.openpgp.org は scan-action の鍵の取得の代替先
@@ -558,10 +525,20 @@ classes = ["go"]
 
 [job."sonarcloud.yaml:report"]
 classes = []
+# sonarcloud:end
 
+# remover:begin
 # 取り除いた後の木で terraform fmt を走らせる（terraform 本体の取得）。
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
+
+# 一方の区分だけを取り除き、残った木で宣言と生成物の検査を走らせる。go・node・pnpm を mise で入れる。
+[job."sample-remove-check.yaml:partial-removal"]
+classes = ["mise"]
+
+# 取り除きを計算するだけで、検査の道具を取らない。go・node・pnpm を mise で入れる。
+[job."removed-tree-verify.yaml:prepare-removal"]
+classes = ["mise"]
 
 # 以下の4つは、取り除いた後の木で terraform-gates.yaml と infra-code-gate.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
 [job."sample-remove-check.yaml:removed-tf-lint"]
@@ -577,7 +554,7 @@ classes = ["terraform"]
 # Trivy は DB と checks バンドルを trivy の先から取る。4つの道具を1つの job で走らせるので、4つの先の和集合を許す。
 [job."sample-remove-check.yaml:removed-iac-scan"]
 classes = ["trivy", "docker-hub"]
-# sample:end
+# remover:end
 
 # terraform 本体は releases.hashicorp.com から入る（aqua registry の hashicorp/terraform）。
 [job."terraform-gates.yaml:tf-fmt-check"]
@@ -618,6 +595,9 @@ classes = ["mise"]
 
 [job."line-verify.yaml:line-gate"]
 classes = ["mise"]
+
+[job."line-verify.yaml:settle"]
+classes = []
 
 [job."deploy-gate-admin.yaml:deploy-source-check-admin"]
 classes = ["mise"]
@@ -1238,9 +1218,6 @@ classes = ["go", "docker-hub"]
 [job."trivy-fs.yaml:trivy-fs"]
 classes = ["trivy"]
 
-[job."trivy-fs.yaml:trivy-license"]
-classes = ["trivy"]
-
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["trivy"]
 
@@ -1250,8 +1227,10 @@ classes = ["trivy"]
 classes = ["trivy", "docker-hub"]
 extra = ["deb.debian.org", "cdn.alpinelinux.org", "files.pythonhosted.org"]
 
+# github-code-security:begin
 [job."image-scan.yaml:upload"]
 classes = []
+# github-code-security:end
 
 [job."govulncheck.yaml:govulncheck"]
 classes = ["mise"]
@@ -1262,12 +1241,7 @@ extra = [
 [job."zizmor.yaml:zizmor"]
 classes = ["mise"]
 
-[job."hygiene.yaml:typos"]
-classes = ["mise"]
-
-[job."hygiene.yaml:editorconfig-check"]
-classes = ["mise"]
-
+# github-code-security:begin
 # CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取る。go の job は scripts/ を組むために、setup-go で
 # Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
 [job."codeql.yaml:analyze-go"]
@@ -1278,6 +1252,7 @@ classes = []
 
 [job."codeql.yaml:upload"]
 classes = []
+# github-code-security:end
 
 # エージェントの設定の走査。道具は mise が GitHub の Release から取り、規則の集合は base の github.com から git で取る。
 [job."agent-config-scan.yaml:scan"]

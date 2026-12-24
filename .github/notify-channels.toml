@@ -20,7 +20,9 @@
 "job:image-scan.yaml:notify-failure" = "security"
 "job:zizmor-schedule.yaml:notify-failure" = "security"
 "job:scorecard.yaml:notify-failure" = "security"
+# github-code-security:begin
 "job:codeql.yaml:notify-failure" = "security"
+# github-code-security:end
 "job:agent-config-scan.yaml:notify-failure" = "security"
 "job:terraform-apply.yaml:notify-failure" = "deploy-critical"
 "job:terraform-apply.yaml:notify-revert" = "deploy-critical"
@@ -50,4 +52,5 @@
 "job:terraform-drift.yaml:notify-failure" = "deploy-critical"
 "job:partitions-drift-report.yaml:notify-failure" = "maintenance"
 "job:closed-loop-weekly.yaml:notify-failure" = "maintenance"
+"job:go-fuzz-schedule.yaml:notify-failure" = "maintenance"
 "job:scheduled-verify.yaml:notify-failure" = "maintenance"

@@ -35,16 +35,16 @@
 
 ```sh
 mise install                 # ホストへ道具を導入する（mise.toml の全エントリ。npm: の道具は除く。エージェント向けの rtk も入る）
-make host-tools-install      # うち、手元での実行がホストのものだけ（terraform / AWS CLI / pnpm）。mise.lock の照合値で確かめて入れる
+make setup-host-tools-install      # うち、手元での実行がホストのものだけ（terraform / AWS CLI / pnpm）。mise.lock の照合値で確かめて入れる
 make help                    # 検査とターゲットの一覧
 make md-lint                 # 既定は RUNNER_MODE=container（docker compose 経由）
 make md-lint RUNNER_MODE=host  # ホストで実行する（npm の道具は起動のたびに lockfile から入れる）
 ```
 
-`make host-tools-install` が照合値で確かめるのは、新しく入れる取得物だけである。素の `mise install` で同じ版を
-先に入れていれば、後で `make host-tools-install` が通っても、照合値で確かめたことにはならない。確かめて入れるには、
-その版が入っていない状態から `make host-tools-install` を使う。`mise.lock` に entry の無い platform（Intel の Mac
-ほか）では、`make host-tools-install` は道具を入れない。
+`make setup-host-tools-install` が照合値で確かめるのは、新しく入れる取得物だけである。素の `mise install` で同じ版を
+先に入れていれば、後で `make setup-host-tools-install` が通っても、照合値で確かめたことにはならない。確かめて入れるには、
+その版が入っていない状態から `make setup-host-tools-install` を使う。`mise.lock` に entry の無い platform（Intel の Mac
+ほか）では、`make setup-host-tools-install` は道具を入れない。
 
 同じ検査に対して実行環境ごとの定義は作らない。定義は `.makefiles/` が1箇所で持ち、実行環境の差は
 起動の前置きだけで表す（同 決定8）。
@@ -68,22 +68,60 @@ make setup-repo    # タグ・ブランチ・ラベル・ルールセット・en
 **取り消しの効かない操作を含む**（タグの一括削除、デフォルトブランチの移動）。実行前に
 [`scripts/repo-setup/`](scripts/repo-setup/) が何をするかを読むこと。
 
-<!-- sample:begin -->
-このリポジトリのサンプルは、派生リポジトリが使わなければ取り除く。外部の契約を要する走査
-（SonarCloud、Dependency Review）もここに含まれる。
+<!-- remover:begin -->
+このリポジトリから取り除くものは2つの区分に分かれ、派生リポジトリは区分ごとに取り除くかを決める。
+
+- サンプル: 派生リポジトリが自分の構成に差し替えるもの。どの派生リポジトリも取り除く
+- 費用の掛かる道具: public のリポジトリでは無料で使え、private のリポジトリでは費用か外部の契約が要る道具。private で使う派生リポジトリが取り除く
 
 ```sh
-make setup-remove-samples DRY_RUN=1   # 取り除くものを表示するだけ
-make setup-remove-samples             # 取り除く。commit はしない
+make setup-remove-samples DRY_RUN=1    # 取り除くものを表示するだけ（setup-remove-licensed も同じ）
+make setup-remove-samples              # サンプルを取り除く。commit はしない
+make setup-remove-licensed             # 費用の掛かる道具を取り除く。ONLY= で下の domain に絞れる
+make setup-remove-all                  # 残っている区分をすべて取り除く
 ```
 
+一方の区分だけを取り除いた木には、もう一方を後で取り除く道具が残る。両方を取り除くと、道具そのものも消える。
+何がどの区分で、どう印を置くかは [`scripts/README.md`](scripts/README.md) の `sample-remove/` の行が持つ。
+
+| domain | 取り除くもの | private のリポジトリで要るもの |
+| --- | --- | --- |
+| `github-code-security` | CodeQL（`codeql.yaml`）、Dependency Review（`dependency-review.yaml`）、各走査の SARIF の code scanning への送信。Scorecard と Image Scan は残り、結果は artifact と job の要約に残る | GitHub Code Security。Team か Enterprise の plan で買え、active committer ごとに月 $30。CodeQL の CLI のライセンスは、有料の GitHub Advanced Security の下でなければ、OSS でないコードの解析と CI での database の生成を許さない |
+| `sonarcloud` | SonarCloud の走査（`sonarcloud.yaml`、`sonar-project.properties`、`scripts/sonar-findings`） | SonarCloud の組織とプロジェクト、`SONAR_TOKEN`。private のプロジェクトは 50k 行まで無料で、超えると有料の plan（月 $34 から） |
+
+料金は GitHub の Security plans の頁、GitHub Docs の「About code scanning」「About dependency review」、
+`github/codeql-cli-binaries` の `LICENSE.md`、SonarQube Cloud の料金の頁で、2026-12-24 に確かめた。料金と条件は
+変わりうる。数字は頁を要約して読んだもので、頁の原文と一字ずつは照合していない。
+
+`SONAR_TOKEN` の secret と SonarCloud の側のプロジェクトは、取り除いても残る。人が消す。
+<!-- remover:end -->
+
+<!-- sonarcloud:begin -->
 SonarCloud を残す場合は、SonarCloud にプロジェクトを作り、`SONAR_TOKEN` を Actions の secret に
 登録する。登録するまでは、走査は Pull Request に「NOT RUN」と書くだけで落ちない。Pull Request の
 解析が新しく報告した所見に影響の重大度 BLOCKER か HIGH があれば、`sonarcloud.yaml` の findings の job が
 落ちる。抑止は `sonar-project.properties` に理由を添えて置く。SonarCloud の画面で Accept・False positive に
-しても抑止にならず、数える。何がサンプルで、
-どう印を置くかは [`scripts/README.md`](scripts/README.md) の `sample-remove/` の行が持つ。
-<!-- sample:end -->
+しても抑止にならず、数える。
+<!-- sonarcloud:end -->
+
+### private のリポジトリで使うときの前提
+
+道具を取り除いても、次の3つは private のリポジトリで GitHub の plan の条件に当たる。
+
+- **Actions の実行時間。** public のリポジトリでは標準の runner の実行は無料である。private のリポジトリでは、plan の
+  無料の枠を超えた分が課金される（GitHub Docs の「GitHub Actions billing」の頁）。このリポジトリは Pull Request と
+  線への push のたびに多くの検査を走らせるので、枠を超えやすい。無料の枠の表し方は頁によって違う。GitHub の料金の頁は
+  Free で月 2,000 分、Team で月 3,000 分と書き、GitHub Docs は Free で月 $12、Team で月 $18 の分と書く。
+- **environment の承認者と待ち時間。** GitHub Free・Pro・Team の plan では、承認者（required reviewers）と待ち時間は
+  public のリポジトリでだけ使える。GitHub Free では、private のリポジトリに environment そのものを置けない（GitHub Docs の
+  「Deployments and environments」「Managing environments for deployment」の頁）。このリポジトリは
+  `.github/settings/environments.json` の `reviewers` で environment に承認者を置くので、private では
+  GitHub Enterprise が要る。無ければ承認の段が効かない。
+- **ruleset と保護ブランチ。** GitHub Free の組織では public のリポジトリでだけ使え、private では GitHub Team 以上が
+  要る（GitHub の料金の頁、GitHub Docs の「About protected branches」の頁）。このリポジトリの保護設定（`.github/settings/`）は
+  ruleset で置く。
+
+上の条件は 2026-12-24 に各頁で確かめたもので、変わりうる。頁を要約して読んだもので、頁の原文と一字ずつは照合していない。
 
 ## ライセンス
 

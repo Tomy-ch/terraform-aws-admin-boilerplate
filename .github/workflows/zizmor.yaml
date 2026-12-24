@@ -1,14 +1,6 @@
 name: Actions Static Analysis
 
 on:
-  push:
-    branches: # branch-set: deploy
-      - 'admin'
-      - 'security'
-      - 'log-archive'
-      - 'production'
-      - 'staging'
-      - 'develop'
   workflow_dispatch:
   workflow_call:
 
@@ -21,7 +13,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       pull-requests: write
 
     steps:
@@ -184,6 +176,7 @@ jobs:
             zizmor.sarif
             zizmor.log
 
+      # github-code-security:begin
       - name: Upload zizmor SARIF to code scanning
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         continue-on-error: true
@@ -191,6 +184,7 @@ jobs:
         with:
           sarif_file: zizmor.sarif
           category: zizmor
+      # github-code-security:end
 
       - name: Comment zizmor result on PR
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'

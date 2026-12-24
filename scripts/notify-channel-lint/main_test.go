@@ -2,19 +2,43 @@ package main
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/lockfile"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 )
 
-// fixture はリポジトリの実物ではなく一時ディレクトリへ、workflow と宣言を組み立てます。
+// fixture はリポジトリの実物ではなく一時ディレクトリへ、workflow と宣言を組み立てます。files があって
+// 週次の走査の workflow を含まなければ、起動条件の検査が対象0件で落ちないよう、正しい形の1本を足します。
 func fixture(t *testing.T, decl string, files map[string]string) (string, string) {
+	t.Helper()
+	if files != nil && !hasSchedule(files) {
+		files = maps.Clone(files)
+		maps.Copy(files, baselineSchedule)
+		decl += baselineDecl
+	}
+	return rawFixture(t, decl, files)
+}
+
+func hasSchedule(files map[string]string) bool {
+	for name := range files {
+		if isScheduleFile(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// rawFixture は fixture と同じく組み立てますが、週次の走査の workflow を足しません。
+func rawFixture(t *testing.T, decl string, files map[string]string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	wf := filepath.Join(dir, "workflows")
@@ -37,6 +61,17 @@ func caller(job, secretLine string) string {
 	return "jobs:\n  " + job + ":\n    uses: ./.github/workflows/notify.yaml\n    with:\n      failed-job: x\n    secrets:\n" + secretLine
 }
 
+const securitySecret = "      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_SECURITY }}\n"
+
+var baselineSchedule = map[string]string{
+	"z.yaml": "on:\n  workflow_call:\n\njobs:\n  x:\n    runs-on: y\n",
+	"z-schedule.yaml": "jobs:\n  scan:\n    uses: ./.github/workflows/z.yaml\n  notify-failure:\n    needs: scan\n" +
+		"    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.scan.result) }}\n" +
+		"    uses: ./.github/workflows/notify.yaml\n    secrets:\n" + securitySecret,
+}
+
+const baselineDecl = `"job:z-schedule.yaml:notify-failure" = "security"` + "\n"
+
 const criticalSecret = "      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEPLOY_CRITICAL }}\n"
 
 // editorconfig-checker-enable
@@ -57,17 +92,16 @@ func Test_run(t *testing.T) {
 		out, err := lint(t, channels+`"job:a.yaml:n" = "deploy-critical"`+"\n",
 			map[string]string{"a.yaml": caller("n", criticalSecret)})
 		require.NoError(t, err)
-		assert.Contains(t, out, "job 1 件の系統を確認しました")
+		assert.Contains(t, out, "job 2 件の系統")
 	})
 
 	t.Run("別の系統の secret を渡していれば落ちる", func(t *testing.T) {
 		t.Parallel()
-		// 通知が別のチャンネルへ届く取り違えを、この検査のほかに止めるものは無い。
 		out, err := lint(t, channels+`"job:a.yaml:n" = "deploy-critical"`+"\n",
 			map[string]string{"a.yaml": caller("n", "      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_SECURITY }}\n")})
 		require.ErrorIs(t, err, errViolations)
 		assert.Contains(t, out, "secrets.SLACK_WEBHOOK_URL_DEPLOY_CRITICAL を渡してください（secrets.SLACK_WEBHOOK_URL_SECURITY を渡しています）")
-		assert.Contains(t, out, "1 件の違反")
+		assert.Contains(t, out, ": 1 件の違反")
 		assert.Contains(t, out, "\n    :7  job a.yaml:n", "違反は secret を渡した workflow の行で報告する")
 	})
 
@@ -112,7 +146,6 @@ func Test_run(t *testing.T) {
 
 	t.Run("secret を式で組めば落ちる", func(t *testing.T) {
 		t.Parallel()
-		// どの secret が渡るかを字面から決められない形は、取りこぼさずに違反にする。
 		out, err := lint(t, channels+`"job:a.yaml:n" = "deploy-critical"`+"\n",
 			map[string]string{"a.yaml": caller("n", "      slack-webhook-url: ${{ secrets.A || secrets.SLACK_WEBHOOK_URL_DEPLOY_CRITICAL }}\n")})
 		require.ErrorIs(t, err, errViolations)
@@ -140,11 +173,10 @@ func Test_run(t *testing.T) {
 		src := caller("n", criticalSecret) + "  other:\n    runs-on: x\n    steps:\n      - run: echo ${{ secrets.SLACK_WEBHOOK_URL_SECURITY }}\n"
 		out, err := lint(t, channels+`"job:a.yaml:n" = "deploy-critical"`+"\n", map[string]string{"a.yaml": src})
 		require.NoError(t, err)
-		assert.Contains(t, out, "job 1 件の系統を確認しました")
+		assert.Contains(t, out, "job 2 件の系統")
 	})
 
-	// notifyUse が読めない形の呼び出しは、uses と notify.yaml を持つ行の数え直しと合わず違反になる。
-	// これが無いと、正規の呼び出しが1件でもある workflow で、形の違う呼び出しが黙って検査から外れる。
+	// 正規の呼び出しが1件でもある workflow で、形の違う呼び出しが黙って検査から外れないことを見る。
 	unread := map[string]string{
 		"1行のフロー記法":    "  evil: {uses: \"./.github/workflows/notify.yaml\", secrets: inherit}\n",
 		".. を含む path": "  other:\n    uses: ./.github/workflows/../workflows/notify.yaml\n",
@@ -165,7 +197,7 @@ func Test_run(t *testing.T) {
 		src := "jobs:\n  n:\n    uses: \"./.github/workflows/notify.yaml\"\n    secrets:\n" + criticalSecret
 		out, err := lint(t, channels+`"job:a.yaml:n" = "deploy-critical"`+"\n", map[string]string{"a.yaml": src})
 		require.NoError(t, err, out)
-		assert.Contains(t, out, "job 1 件の系統を確認しました")
+		assert.Contains(t, out, "job 2 件の系統")
 	})
 
 	t.Run("読めない workflow があれば落ちる", func(t *testing.T) {
@@ -183,14 +215,19 @@ func Test_run(t *testing.T) {
 		require.NoError(t, os.Mkdir(filepath.Join(wf, "d.yaml"), 0o700))
 		var out bytes.Buffer
 		require.NoError(t, run([]string{"-workflows", wf, "-decl", path}, &out))
-		assert.Contains(t, out.String(), "job 1 件の系統を確認しました")
+		assert.Contains(t, out.String(), "job 2 件の系統")
 	})
 
 	t.Run("宣言が空でも呼び出しがあれば落ちる", func(t *testing.T) {
 		t.Parallel()
-		out, err := lint(t, "", map[string]string{"a.yaml": caller("n", criticalSecret)})
-		require.ErrorIs(t, err, errViolations)
-		assert.Contains(t, out, "job a.yaml:n の系統が")
+		files := maps.Clone(baselineSchedule)
+		files["a.yaml"] = caller("n", criticalSecret)
+		wf, path := rawFixture(t, "", files)
+		var out bytes.Buffer
+		require.ErrorIs(t, run([]string{"-workflows", wf, "-decl", path}, &out), errViolations)
+		assert.Contains(t, out.String(), ": 2 件の違反")
+		assert.Contains(t, out.String(), "job a.yaml:n の系統が")
+		assert.Contains(t, out.String(), "job z-schedule.yaml:notify-failure の系統が")
 	})
 
 	t.Run("コメントアウトした slack-webhook-url の行は渡し方として読めず落ちる", func(t *testing.T) {
@@ -209,13 +246,13 @@ func Test_run(t *testing.T) {
 			"b.yaml": caller("s", "      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_SECURITY }}\n"),
 		})
 		require.NoError(t, err, out)
-		assert.Contains(t, out, "job 2 件の系統を確認しました")
+		assert.Contains(t, out, "job 3 件の系統")
 	})
 
 	t.Run("notify.yaml を呼ぶ job が0件なら成功で返さない", func(t *testing.T) {
 		t.Parallel()
-		_, err := lint(t, channels, map[string]string{"a.yaml": "jobs:\n  x:\n    runs-on: y\n"})
-		require.ErrorIs(t, err, errNoCaller)
+		wf, path := rawFixture(t, channels, map[string]string{"a.yaml": "jobs:\n  x:\n    runs-on: y\n"})
+		require.ErrorIs(t, run([]string{"-workflows", wf, "-decl", path}, &bytes.Buffer{}), errNoCaller)
 	})
 
 	t.Run("jobs: の無い workflow は落ちる", func(t *testing.T) {
@@ -342,5 +379,58 @@ func Test_sortedKeys(t *testing.T) {
 	t.Run("鍵を昇順で返す", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{"a", "b", "c"}, sortedKeys(map[string]string{"c": "", "a": "", "b": ""}))
+	})
+}
+
+func Test_checkWorkflow(t *testing.T) {
+	t.Parallel()
+
+	d := decl{channels: map[string]string{"deploy-critical": "SLACK_WEBHOOK_URL_DEPLOY_CRITICAL"}, jobs: map[string]string{"a.yaml:n": "deploy-critical"}}
+
+	t.Run("呼び出しの系統を照らし、見つけた鍵を seen に足す", func(t *testing.T) {
+		t.Parallel()
+		wf, _ := rawFixture(t, "", map[string]string{"a.yaml": caller("n", criticalSecret)})
+		seen := map[string]bool{}
+		res, err := checkWorkflow(filepath.Join(wf, "a.yaml"), d, seen)
+		require.NoError(t, err)
+		assert.Empty(t, res.findings)
+		assert.Zero(t, res.checked, "週次の走査でない workflow の起動条件は照らさない")
+		assert.Equal(t, map[string]bool{"a.yaml:n": true}, seen)
+	})
+
+	t.Run("週次の走査なら起動条件も照らして数える", func(t *testing.T) {
+		t.Parallel()
+		wf, _ := rawFixture(t, "", baselineSchedule)
+		res, err := checkWorkflow(filepath.Join(wf, "z-schedule.yaml"), d, map[string]bool{})
+		require.NoError(t, err)
+		assert.Equal(t, 1, res.checked)
+		require.Len(t, res.findings, 1, "系統の宣言が無い違反だけが出る")
+		assert.Contains(t, res.findings[0].Message, "job z-schedule.yaml:notify-failure の系統が")
+	})
+
+	t.Run("系統、起動条件とその覆い、呼び出しの件数の順に違反を返す", func(t *testing.T) {
+		t.Parallel()
+		src := "env:\n  NOTE: \"uses: ./.github/workflows/notify.yaml\"\n" +
+			strings.Replace(strings.Replace(baselineSchedule["z-schedule.yaml"], "always() && ", "", 1), "SLACK_WEBHOOK_URL_SECURITY", "SLACK_WEBHOOK_URL_DEPLOY_CRITICAL", 1)
+		wf, _ := rawFixture(t, "", map[string]string{"z.yaml": baselineSchedule["z.yaml"], "z-schedule.yaml": src})
+		dz := decl{channels: map[string]string{"security": "SLACK_WEBHOOK_URL_SECURITY"}, jobs: map[string]string{"z-schedule.yaml:notify-failure": "security"}}
+		res, err := checkWorkflow(filepath.Join(wf, "z-schedule.yaml"), dz, map[string]bool{})
+		require.NoError(t, err)
+		require.Len(t, res.findings, 4, lintreport.Format(res.findings))
+		assert.Contains(t, res.findings[0].Message, "secrets.SLACK_WEBHOOK_URL_SECURITY を渡してください")
+		assert.Contains(t, res.findings[1].Message, "job notify-failure の if: の項")
+		assert.Contains(t, res.findings[2].Message, "scan の失敗を見る failure の通知がありません")
+		assert.Contains(t, res.findings[3].Message, "notify.yaml を uses: で指す行が 2 行あるのに")
+	})
+
+	t.Run("jobs: が無ければ違反、読めなければエラー", func(t *testing.T) {
+		t.Parallel()
+		wf, _ := rawFixture(t, "", map[string]string{"b.yaml": "on: push\n"})
+		res, err := checkWorkflow(filepath.Join(wf, "b.yaml"), d, map[string]bool{})
+		require.NoError(t, err)
+		require.Len(t, res.findings, 1)
+		assert.Equal(t, "jobs: が見つかりません", res.findings[0].Message)
+		_, err = checkWorkflow(filepath.Join(wf, "none.yaml"), d, map[string]bool{})
+		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 }

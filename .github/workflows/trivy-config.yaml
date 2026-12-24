@@ -6,18 +6,10 @@ name: Config Scan
 # and gated at release time.
 #
 # docker-compose files are NOT covered: Trivy ships no compose checks. hadolint
-# (docker-lint.yaml) lints the Dockerfiles for style and correctness; this workflow
+# (the docker-lint part of repo-lint.yaml) lints the Dockerfiles for style and correctness; this workflow
 # is the security-policy layer over them.
 
 on:
-  push:
-    branches: # branch-set: deploy
-      - 'admin'
-      - 'security'
-      - 'log-archive'
-      - 'production'
-      - 'staging'
-      - 'develop'
   workflow_dispatch:
   workflow_call:
 
@@ -30,7 +22,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
 
@@ -228,6 +220,7 @@ jobs:
           exit 0
         shell: bash
 
+      # github-code-security:begin
       # Its own category so misconfiguration alerts stay separable from the
       # dependency findings uploaded under trivy-fs.
       - name: Upload Trivy config SARIF to code scanning
@@ -237,6 +230,7 @@ jobs:
         with:
           sarif_file: trivy-config.sarif
           category: trivy-misconfig
+      # github-code-security:end
 
       # Accepted exceptions live in .trivyignore.yaml, pinned per path.
       # A non-zero exit with no finding counted is the canary or trivy itself failing.

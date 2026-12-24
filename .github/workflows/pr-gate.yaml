@@ -284,10 +284,21 @@ jobs:
       - name: Detect infrastructure code
         run: make -k infra-code-gate RUNNER_MODE=host
 
-  call-actions-lint:
+  # check-callers:begin jobs
+  call-repo-lint:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'actions-lint')) }}
-    uses: ./.github/workflows/actions-lint.yaml
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'repo-lint')) }}
+    uses: ./.github/workflows/repo-lint.yaml
+    with:
+      selected: ${{ needs.changes.result == 'success' && needs.changes.outputs.run || '' }}
+    permissions:
+      contents: read
+      pull-requests: write
+
+  call-versions-check:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'versions-check')) }}
+    uses: ./.github/workflows/versions-check.yaml
     permissions:
       contents: read
       pull-requests: write
@@ -300,22 +311,6 @@ jobs:
       contents: read
       pull-requests: write
 
-  call-docker-lint:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'docker-lint')) }}
-    uses: ./.github/workflows/docker-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-egress-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'egress-check')) }}
-    uses: ./.github/workflows/egress-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
   call-promotion-compat:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'promotion-compat')) }}
@@ -323,71 +318,27 @@ jobs:
     permissions:
       contents: read
 
-  call-hygiene:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'hygiene')) }}
-    uses: ./.github/workflows/hygiene.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-md-lint:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'md-lint')) }}
-    uses: ./.github/workflows/md-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-actions-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'pin-actions-check')) }}
-    uses: ./.github/workflows/pin-actions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-images-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'pin-images-check')) }}
-    uses: ./.github/workflows/pin-images-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-runners-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'pin-runners-check')) }}
-    uses: ./.github/workflows/pin-runners-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-repo-settings-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'repo-settings-check')) }}
-    uses: ./.github/workflows/repo-settings.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  # sample:begin
   call-sample-remove-check:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'sample-remove-check')) }}
     uses: ./.github/workflows/sample-remove-check.yaml
     permissions:
       contents: read
-  # sample:end
 
-  # sample:begin
+  call-removed-tree-verify:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'removed-tree-verify')) }}
+    uses: ./.github/workflows/removed-tree-verify.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
   call-sample-remove-tree:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'sample-remove-tree')) }}
     uses: ./.github/workflows/sample-remove-tree.yaml
     permissions:
       contents: read
-  # sample:end
 
   call-secret-scan:
     needs: changes
@@ -418,14 +369,6 @@ jobs:
     permissions:
       contents: read
 
-  call-versions-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'versions-check')) }}
-    uses: ./.github/workflows/versions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
   call-zizmor:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'zizmor')) }}
@@ -447,14 +390,6 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'go-test')) }}
     uses: ./.github/workflows/go-test.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-tidy-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'tidy-check')) }}
-    uses: ./.github/workflows/tidy-check.yaml
     permissions:
       contents: read
       pull-requests: write
@@ -573,7 +508,6 @@ jobs:
       pull-requests: write
       security-events: write
 
-  # sample:begin
   call-dependency-review:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'dependency-review')) }}
@@ -581,7 +515,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-  # sample:end
 
   call-govulncheck:
     needs: changes
@@ -591,7 +524,6 @@ jobs:
       contents: read
       pull-requests: write
 
-  # sample:begin
   call-sonarcloud:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'sonarcloud')) }}
@@ -601,7 +533,6 @@ jobs:
       pull-requests: write
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-  # sample:end
 
   call-trivy-fs:
     needs: changes
@@ -628,32 +559,26 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+  # check-callers:end
 
   gate:
     needs:
       - changes
-      - call-actions-lint
+      # check-callers:begin needs
+      - call-repo-lint
+      - call-versions-check
       - call-commitlint
-      - call-docker-lint
-      - call-egress-check
       - call-promotion-compat
-      - call-hygiene
-      - call-md-lint
-      - call-pin-actions-check
-      - call-pin-images-check
-      - call-pin-runners-check
-      - call-repo-settings-check
-      - call-sample-remove-check # sample:line
-      - call-sample-remove-tree # sample:line
+      - call-sample-remove-check
+      - call-removed-tree-verify
+      - call-sample-remove-tree
       - call-secret-scan
       - call-tool-cooldown
       - call-go-cooldown
       - call-aws-cli-signature
-      - call-versions-check
       - call-zizmor
       - call-go-lint
       - call-go-test
-      - call-tidy-check
       - call-terraform-gates
       - call-infra-code-gate
       - call-terraform-plan-admin
@@ -666,12 +591,13 @@ jobs:
       - call-kics
       - call-semgrep
       - call-trivy-config
-      - call-dependency-review # sample:line
+      - call-dependency-review
       - call-govulncheck
-      - call-sonarcloud # sample:line
+      - call-sonarcloud
       - call-trivy-fs
       - call-trivy-secret
       - call-trivy-release-gate
+      # check-callers:end
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10

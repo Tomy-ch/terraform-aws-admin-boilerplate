@@ -356,7 +356,7 @@ identity root の apply がその2つを宣言の形へ戻した後に、残り�
 - Policy Test（発火側の role を持つ use-case の Policy Test）: 発火側の role の信頼条件が、決定14 の第1項の形を完全一致で持ち、ワイルドカードを含まないこと（決定19）
 - Policy Test（`deployment-identity` の Policy Test。未配線）: 決定20 の4つの role の信頼条件が決定21 の完全一致でワイルドカードを含まないこと、backend の role と資源の role だけが同じ apply の environment を信頼し、ほかの role がそれぞれ別の environment を信頼すること、4つの role それぞれへの役割の boundary の付与、boundary の Allow と Deny、用途ごとの boundary の ARN を条件に IAM role を作成・変更できるのが資源の role だけであること（決定20-22）
 - 運用機構（`make check-plan-expected`）: 段2-4 の期待値（`docs/setup/scripts/check-plan.expected`）と、条件ごとの期待値（`docs/setup/scripts/check-plan-*.expected` の在るもの。立ち上げの中のメンバーアカウントの分と、IAM Identity Center の分）を合わせたものが、管理アカウントの identity root の mock の plan と、import と追加の address の集合で一致すること（決定1・8）。実 plan との突合は段2 の手順が持ち、`check-plan.expected` だけを読む
-- 運用機構（`make bootstrap-check-account`）: 管理アカウントの identity root の木が、立ち上げの中のメンバーアカウントを持たないこと（`organization-baseline` の `bootstrapping` が空で、どの provider も module の出力を参照しないこと）（決定8）
+- 運用機構（`make setup-bootstrap-check-account`）: 管理アカウントの identity root の木が、立ち上げの中のメンバーアカウントを持たないこと（`organization-baseline` の `bootstrapping` が空で、どの provider も module の出力を参照しないこと）（決定8）
 - 手順: 段2 の完了条件（決定8）は、それ自体が検証である。plan が決定8 の条件を満たさない限り段3 へ進まない
 
 決定9 の契機の判定と、回復の契機の書き込みが bootstrap の構成物に限られ、統制の構成物とアカウントの前提の構成物に触れないこと（決定1）と、決定10 の apply 前の条件と記録の存在は、機械判定できない。例外の commit を含む Pull Request のレビューで扱う。決定10 の merge 前の条件は、required check の plan が担う（ADR-0603 決定12）。決定11 のうち member account の SCP と root 資格情報の中央管理の中身は、`organization-baseline` の Policy Test が見る。本 ADR が見るのは、apply の role がそれらを変更できないことである。

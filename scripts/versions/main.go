@@ -2,7 +2,8 @@
 // 反映・検証するツール。
 //
 //	apply            宣言どおりに書き換える
-//	check            宣言からずれていないかを検査する（書き換えなし）
+//	check            宣言からずれていないかを検査する（書き換えなし）。checks.json の自身の paths が、その workflow の
+//	                 読む入力を覆うことも見る
 //	lock             mise.lock を書き直す
 //	lock-check       mise.lock が宣言どおりかを検査する
 //	agent-check      エージェントが直接呼ぶ道具（ADR-0501 決定33 の但し書き）を、build・test・CI の経路が呼んでいないかを検査する
@@ -415,11 +416,14 @@ func run(args []string, root string, out io.Writer, tool toolFunc, tables source
 	case "apply":
 		return applyAll(root, false, out)
 	case "check":
+		if err := checkPaths(root); err != nil {
+			return err
+		}
 		return applyAll(root, true, out)
 	case "lock":
 		return writeLock(root, out, tool, tables, sig.verify)
 	case "agent-check":
-		return runAgentCheck(root, out, agentTools, agentScanRoots, gitIndexFiles)
+		return runAgentCheck(root, out, agentTools, agentScanRoots, ruleScope{dirs: agentRuleDirs, allow: agentRuleExecAllow}, gitIndexFiles)
 	case "lock-check":
 		if err := checkLock(root, tables); err != nil {
 			return err

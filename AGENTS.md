@@ -19,7 +19,7 @@
 - 発火側が所有する状態の検査（[0601](docs/adr/0601-change-delivery-path.md) 決定20-23 の検証方法）—— 発火側の role の PassRole と
   Service の更新の Policy Test、元にする revision の Contract Test は未作成で、決定20 の一覧の `aws_ecs_service` の行を使う
   最初のユースケースを足す変更が作る
-- サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-17、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-23、
+- サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-16、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-22、
   [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しの
   資源と role と決定8 の parameter は、dev・stg・prd の identity root に配線済みである。決定7 の設定と確認の入口
   （`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、値を置く受け側の environment が無いので、どの env でも
@@ -60,6 +60,7 @@
 | そのユースケースに固有の設計判断 | `usecases/<use-case>/docs/adr/`（[0001](docs/adr/0001-adr-process-and-placement.md) 決定12-13）。一覧は同ディレクトリの `README.md` |
 | **AWS Provider の schema は version で変わる** | 記憶ではなく Terraform MCP Server → Terraform Registry → Provider Documentation の順に確認する（[0501](docs/adr/0501-development-tooling-composition.md) 決定21）。記憶にある argument 名は、確認するまで仮説である |
 | どのテスト層が何を検出するか | [0401](docs/adr/0401-testing-policy.md) 決定4。それを担う道具は [0501](docs/adr/0501-development-tooling-composition.md) 決定4 |
+| このリポジトリが外の何に依存し、何に依存されているか | [`docs/context-map.md`](docs/context-map.md) —— 接触点ごとの関係。所有は [0701](docs/adr/0701-documentation-ownership-and-language.md) 決定2 |
 | どの文書が何を所有し、開発の経緯はどこへ行くか | [0701](docs/adr/0701-documentation-ownership-and-language.md) 決定2・3 |
 
 ## 作業手順
@@ -181,6 +182,7 @@
 
 **道具の割当は [0501](docs/adr/0501-development-tooling-composition.md) 決定4 が持つ。** ここに書くのは、そこから導かれない事項だけである。
 
+- **エージェントは、リポジトリの直下か worktree の直下で起動する。** サブディレクトリから起動すると、`.claude/settings.json` の deny・ask・hook が読まれない。機械の止めが外れたまま動くことになる（`.claude/README.md`）。
 - **エージェントは make の target を `make ai-<target>` で呼ぶ。** 出力は `tmp/ai-logs/<target>.txt` へ退避され、成功のときは何も出ず、失敗のときはログの場所と終了コードが出る。出力そのものが値になる target と報告だけの target は対象外で、素の target で呼ぶ（一覧は `.makefiles/README.md` の「エージェントの静かな入口」）。検査の所見や件数を報告するときは、成功のときもログの全文を読む —— 何も出ないことは、所見が無いことの証拠ではない。
 - **rtk は探索の補助にだけ使う。** 使ってよいのは `rtk git diff`・`rtk git status`・`rtk git log`・`rtk ls`・`rtk find` で、出力を縮めて文脈を節約する。検査の所見・件数・plan・state・JSON・CI の失敗の理由は、行を落とさない原文で読む —— `rtk grep` は大きい入力を切り詰めて残りをホームの下のファイルへ逃がし、`rtk read` は `-l`・`-m` で行を落とし、`rtk log` は失敗の理由の続きの行を消す。コマンドを自動で書き換えるホームの hook（`rtk init -g`）は入れない。
 - **道具はそのまま実行する。** version manager のサブコマンドで包まない（[0501](docs/adr/0501-development-tooling-composition.md) 決定20）。bare で解決しないなら、直すのは `PATH` であって wrapper ではない。

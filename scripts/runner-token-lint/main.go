@@ -48,6 +48,8 @@ const (
 const (
 	composeLauncher = "COMPOSE_RUN"
 	hostGitHubVar   = "HOST_GITHUB_TOKEN"
+	// composeHostLauncher は、composeLauncher が token を渡したまま compose-run を起動する前置きです。
+	composeHostLauncher = "RUN_SCRIPT_HOST_ARGS"
 )
 
 // githubLaunchers は、token を起動した道具に渡してよい前置きです。
@@ -228,10 +230,11 @@ func judge(path string, defs []def) []lintreport.Finding {
 	return findings
 }
 
-// missingLaunchers は、決定4 が在ることを求める前置きのうち、定義の一覧に無いものを返します。
+// missingLaunchers は、決定4 が在ることを求める前置きのうち、定義の一覧に無いものを返します。composeLauncher が起動に
+// 使う composeHostLauncher も求める。
 func missingLaunchers(defs []def) []string {
 	var missing []string
-	for _, name := range append(slices.Clone(githubLaunchers), composeLauncher, hostGitHubVar) {
+	for _, name := range append(slices.Clone(githubLaunchers), composeLauncher, hostGitHubVar, composeHostLauncher) {
 		if !slices.ContainsFunc(defs, func(d def) bool { return d.name == name }) {
 			missing = append(missing, name)
 		}
@@ -256,6 +259,8 @@ func judgeDef(d def) []string {
 		return nil
 	case len(tokenRefs(d.value)) > 0:
 		return []string{d.name + " は GitHub 用の前置きではないのに token の変数に触れています。token を渡すなら githubLaunchers に足し、同じ形にしてください"}
+	case hostUnsetValues[d.name] != "":
+		return []string{d.name + ": " + composeLauncher + " が token を渡したまま起動するので、ビルドの前に token を外す形でなければなりません。期待する値: " + hostUnsetValues[d.name]}
 	}
 	return nil
 }
@@ -346,10 +351,12 @@ func checkHostToken(v string) string {
 }
 
 // composeValue は、ツールランナーの前置きの値の全体です。token は hostGitHubVar を1回だけ、
-// docker compose を起動する sh -c と同じコマンドの環境の代入として受ける。GitHub 用の前置きと同じく
-// 全体の字面の一致で見る —— シェルの読みを推し量る判定は、別のコマンドへの参照、make の参照の展開に
-// よる区切りの変化、compose の名前を表示するだけの本文を取りこぼす。形を変えるなら、ここを同じ変更で直す。
-const composeValue = `RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" $(HOST_GITHUB_TOKEN) sh -c 'out=$$(docker compose build --progress=plain "$$1" 2>&1) || { rc=$$?; printf "%s\n" "$$out" >&2; exit $$rc; }; exec docker compose run --rm -T "$$@"' compose-run $(1)`
+// compose-run を起動する RUN_SCRIPT_HOST_ARGS と同じコマンドの環境の代入として受ける。RUN_SCRIPT_HOST_ARGS は
+// compose-run のビルドから token を外し（hostUnsetValues）、compose-run はイメージの build の secret のために
+// token を docker compose へ渡す。GitHub 用の前置きと同じく全体の字面の一致で見る —— シェルの読みを推し量る判定は、
+// 別のコマンドへの参照、make の参照の展開による区切りの変化、compose の名前を表示するだけの本文を取りこぼす。
+// 形を変えるなら、ここを同じ変更で直す。
+const composeValue = `RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" $(HOST_GITHUB_TOKEN) $(call RUN_SCRIPT_HOST_ARGS,compose-run) -lock "$(CURDIR)/tmp/compose-build.lock" $(1)`
 
 // checkComposeLauncher は、ツールランナーの前置きの値を composeValue と比べます。
 func checkComposeLauncher(v string) string {
@@ -583,9 +590,10 @@ func mappingValue(m *yaml.Node, key string) *yaml.Node {
 
 // canaryRunner と canaryCompose は、canary を組み立てる土台にする決定4 の形です。
 const canaryRunner = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
-COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" $(HOST_GITHUB_TOKEN) sh -c 'out=$$(docker compose build --progress=plain "$$1" 2>&1) || { rc=$$?; printf "%s\n" "$$out" >&2; exit $$rc; }; exec docker compose run --rm -T "$$@"' compose-run $(1)
+COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" $(HOST_GITHUB_TOKEN) $(call RUN_SCRIPT_HOST_ARGS,compose-run) -lock "$(CURDIR)/tmp/compose-build.lock" $(1)
 RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; $(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" $(2)'
 RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; $(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" "$$@"' $(1)
+RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; exec "$$d/$(1)" "$$@"' $(1)
 `
 
 const canaryCompose = "services:\n" +
@@ -597,6 +605,9 @@ const canaryCompose = "services:\n" +
 	"secrets:\n" +
 	"  github_token:\n" +
 	"    environment: GITHUB_TOKEN\n"
+
+// canaryHostArgs は、canaryRunner の composeHostLauncher の行（改行を除く）です。
+var canaryHostArgs = composeHostLauncher + " = " + hostUnsetValues[composeHostLauncher]
 
 // canaryCase は、土台の形を1か所だけ崩した組と、判定が挙げるべき違反の文です。
 type canaryCase struct {
@@ -665,9 +676,19 @@ var canaryCases = map[string]canaryCase{
 		want:    "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
 	},
 	"ツールランナーの前置きが token を直に渡す": {
-		runner:  strings.Replace(canaryRunner, " $(HOST_GITHUB_TOKEN) sh -c", ` $(HOST_GITHUB_TOKEN) GH_TOKEN="$$(gh auth token)" sh -c`, 1),
+		runner:  strings.Replace(canaryRunner, " $(HOST_GITHUB_TOKEN) $(call", ` $(HOST_GITHUB_TOKEN) GH_TOKEN="$$(gh auth token)" $(call`, 1),
 		compose: canaryCompose,
 		want:    "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
+	},
+	"ツールランナーが起動に使う前置きが無い": {
+		runner:  strings.Replace(canaryRunner, canaryHostArgs+"\n", "", 1),
+		compose: canaryCompose,
+		want:    "前置き RUN_SCRIPT_HOST_ARGS が見つかりません",
+	},
+	"ツールランナーが起動に使う前置きが、ビルドの前に token を外さない": {
+		runner:  strings.Replace(canaryRunner, canaryHostArgs, strings.ReplaceAll(canaryHostArgs, buildUnset, "("), 1),
+		compose: canaryCompose,
+		want:    "RUN_SCRIPT_HOST_ARGS: COMPOSE_RUN が token を渡したまま起動するので",
 	},
 	"service の environment に token を足す": {
 		runner:  canaryRunner,

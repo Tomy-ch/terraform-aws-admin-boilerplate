@@ -5,14 +5,6 @@ name: Checkov
 # #checkov:skip comments. How the tool is run: ADR-0503 決定7, scripts/iac-scan.
 
 on:
-  push:
-    branches: # branch-set: deploy
-      - 'admin'
-      - 'security'
-      - 'log-archive'
-      - 'production'
-      - 'staging'
-      - 'develop'
   workflow_dispatch:
   workflow_call:
 
@@ -25,7 +17,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
 
@@ -189,6 +181,7 @@ jobs:
           body-file: checkov-summary.md
           details-summary: '📄 Summary'
 
+      # github-code-security:begin
       - name: Upload Checkov SARIF to code scanning
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && hashFiles('tmp/checkov/out/results_sarif.sarif') != ''
         continue-on-error: true
@@ -196,6 +189,7 @@ jobs:
         with:
           sarif_file: tmp/checkov/out/results_sarif.sarif
           category: checkov
+      # github-code-security:end
 
       # The verdict is make's exit code, judged by scripts/iac-scan. The count only reports.
       - name: Fail if the gate failed

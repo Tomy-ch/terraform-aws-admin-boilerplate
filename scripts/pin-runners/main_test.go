@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 
@@ -52,8 +53,18 @@ func soundRepo() map[string]string {
 	return map[string]string{
 		pinFile:                 testPins,
 		workflowDir + "/a.yaml": pinnedYAML,
+		checksdecl.File:         checksJSON("[]"),
 	}
 }
+
+// checksJSON は、検査 checkName の paths を paths（JSON の配列）とし、soundRepo の a.yaml を workflow とする宣言です。
+func checksJSON(paths string) string {
+	return `{"checks": [{"name": "` + checkName + `", "workflow": "a.yaml", "paths": ` + paths + `, "scope": "tree", "required": true}]}`
+}
+
+// coveringPaths は、a.yaml の実行の入力（gate の定義と workflow）と pathsInputs をすべて覆う paths です。
+const coveringPaths = `[".github/settings/checks.json", "Makefile", ".makefiles/**", ".github/workflows/**", ".github/runners-pin.toml",
+	"scripts/pin-runners/**", "scripts/lib/**", "scripts/go.mod", "scripts/go.sum"]`
 
 var (
 	// errWD は、作業ディレクトリの取得が失敗したことを表すテスト側のセンチネルです。
@@ -82,6 +93,7 @@ func Test_run(t *testing.T) {
 			var out strings.Builder
 			require.NoError(t, run([]string{"check"}, fixedWd(fixture(t, soundRepo())), &out))
 			assert.Contains(t, out.String(), "workflow 1 件の runs-on 1 件が宣言通りに固定されています")
+			assert.Contains(t, out.String(), "検査 "+checkName+" の paths が、check の読む入力を覆います")
 		})
 
 		t.Run("apply は浮動の label を書き換える", func(t *testing.T) {
@@ -113,6 +125,13 @@ func Test_run(t *testing.T) {
 				require.ErrorIs(t, run(args, fixedWd(fixture(t, soundRepo())), &strings.Builder{}), errUsage)
 			})
 		}
+
+		t.Run("check は固定が揃っていても paths の覆いが欠ければエラー", func(t *testing.T) {
+			t.Parallel()
+			files := soundRepo()
+			files[checksdecl.File] = checksJSON(`["**/*.toml"]`)
+			require.ErrorIs(t, run([]string{"check"}, fixedWd(fixture(t, files)), &strings.Builder{}), checksdecl.ErrCoverage)
+		})
 
 		t.Run("作業ディレクトリが取れなければエラー", func(t *testing.T) {
 			t.Parallel()
@@ -575,5 +594,69 @@ func Test_sortedKeys(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, sortedKeys(map[string]string{}))
 		})
+	})
+}
+
+func Test_pathsInputs(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, checksdecl.PathInputs(
+		pinFile, workflowDir+"/", "scripts/pin-runners/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum",
+	), pathsInputs())
+}
+
+func Test_checkPaths(t *testing.T) {
+	t.Parallel()
+
+	repo := func(t *testing.T, paths string) string {
+		t.Helper()
+		files := soundRepo()
+		files[checksdecl.File] = checksJSON(paths)
+		return fixture(t, files)
+	}
+
+	t.Run("paths が読む入力を覆えば、覆うことを書き出す", func(t *testing.T) {
+		t.Parallel()
+		var out strings.Builder
+		require.NoError(t, checkPaths(repo(t, coveringPaths), &out))
+		assert.Contains(t, out.String(), "検査 "+checkName+" の paths が、check の読む入力を覆います")
+	})
+
+	t.Run("paths が空なら常に走るので nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkPaths(repo(t, "[]"), &strings.Builder{}))
+	})
+
+	t.Run("宣言を覆わなければ、それを名指して ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		err := checkPaths(repo(t, strings.Replace(coveringPaths, `".github/runners-pin.toml",`, "", 1)), &strings.Builder{})
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), "読む "+pinFile+" の変化")
+	})
+
+	t.Run("workflow の木を見本の深さでしか覆わなければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		err := checkPaths(repo(t, strings.Replace(coveringPaths, `".github/workflows/**"`, `".github/workflows/*.yaml"`, 1)), &strings.Builder{})
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), "読む "+workflowDir+"/ の変化")
+	})
+
+	t.Run("検査が宣言に無ければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		files := soundRepo()
+		files[checksdecl.File] = `{"checks": [{"name": "other", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`
+		require.ErrorIs(t, checkPaths(fixture(t, files), &strings.Builder{}), checksdecl.ErrCoverage)
+	})
+
+	t.Run("宣言を読めなければ ErrDecl", func(t *testing.T) {
+		t.Parallel()
+		files := soundRepo()
+		delete(files, checksdecl.File)
+		require.ErrorIs(t, checkPaths(fixture(t, files), &strings.Builder{}), checksdecl.ErrDecl)
+	})
+
+	t.Run("書き出しが落ちればエラー", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkPaths(repo(t, "[]"), failWriter{}), errWrite)
 	})
 }
