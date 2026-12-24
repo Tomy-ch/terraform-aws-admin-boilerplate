@@ -7,7 +7,7 @@
 // 初期のデフォルトブランチ（最初のリリース線）と、初期化前に居たら消す線は、分岐のパターンの宣言
 // （`.github/settings/branches.json`、ADR-0603 決定1）を直下から読む。デプロイブランチは作らない —— どれも env を持ち
 // （ADR-0603 決定36。持たないものがある宣言は、書き込みの前に落とす）、そこへの merge が apply を起動するので、
-// make create-deploy-branch が作る。
+// make setup-deploy-branch-create が作る。
 //
 //	prune-release-notes v0.0.0.md 以外のリリースノートを削除する
 //

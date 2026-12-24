@@ -11,14 +11,14 @@
 | 生成 | `repo-settings-apply` | ruleset の宣言の生成する区間（「rulesets/」）と、apply の workflow の `on.push.branches` と、印 `# branch-set: <集合>` の行 | 誰でも |
 | 宣言の整合 | `repo-settings-check` | 無し | CI（required）と pre-commit |
 | 突合 | `repo-settings-drift` | 無し（GET のみ） | 人が手元で（誰でも） |
-| 適用 | `apply-branch-protection` / `apply-environments` / `apply-vulnerability-reporting` | GitHub の ruleset / environment / Private Vulnerability Reporting | 管理者の資格情報を持つ人 |
-| デプロイブランチの作成 | `create-deploy-branch DEPLOY_ENV=<env>` | GitHub のブランチ（env のデプロイブランチを、デフォルトブランチの先頭から作る。在れば失敗する） | 管理者の資格情報を持つ人（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段4 で1回） |
+| 適用 | `setup-branch-protection-apply` / `setup-environments-apply` / `setup-vulnerability-reporting-apply` | GitHub の ruleset / environment / Private Vulnerability Reporting | 管理者の資格情報を持つ人 |
+| デプロイブランチの作成 | `setup-deploy-branch-create DEPLOY_ENV=<env>` | GitHub のブランチ（env のデプロイブランチを、デフォルトブランチの先頭から作る。在れば失敗する） | 管理者の資格情報を持つ人（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段4 で1回） |
 | デプロイブランチの確認 | `deploy-branch-exists DEPLOY_ENV=<env>` | 無し（GET のみ。env のデプロイブランチが無ければ失敗する） | 人が手元で（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段4 の apply の前） |
 
 - 宣言を変える Pull Request は、merge の後に管理者が適用します。CI は保護設定を書き込みません（ADR-0603 決定30）。適用は `make setup-repo` も呼びます。
 - 突合は人が手元で実行します。保護設定は人が管理者の資格情報で守るもので、CI の定期実行で重ねて見ることはしません。適用の後と、管理画面で設定が変わったと疑うときに `make repo-settings-drift` を実行し、ずれがあれば失敗します。直すのは、宣言を実態へ寄せる Pull Request か、宣言の再適用です（ADR-0601 決定13）。
-- ruleset は名前で実態と対応させます。`make apply-branch-protection` は、宣言の ruleset ごとに、実在しなければ POST、ずれていれば PUT を組んで送ります。宣言に無い名前の ruleset は消さず、その名前を出すだけです。`make repo-settings-drift` はそれをずれとして報告し、人が消すか宣言へ足します。同じ名前の ruleset が実態に2件あれば、突合も適用も失敗します（適用は何も送りません）。
-- 宣言に無い ruleset は `make delete-undeclared-ruleset RULESET=<名前>` で消します。名前は `make repo-settings-drift` が出した宣言に無い ruleset の名前を使います。入口は、宣言に在る名前と、名前に当たる ruleset が0件か2件以上のときは何も消さずに失敗します。管理者の資格情報で実行し、消した後に `make repo-settings-drift` で、その名前が報告されないことを確かめます。
+- ruleset は名前で実態と対応させます。`make setup-branch-protection-apply` は、宣言の ruleset ごとに、実在しなければ POST、ずれていれば PUT を組んで送ります。宣言に無い名前の ruleset は消さず、その名前を出すだけです。`make repo-settings-drift` はそれをずれとして報告し、人が消すか宣言へ足します。同じ名前の ruleset が実態に2件あれば、突合も適用も失敗します（適用は何も送りません）。
+- 宣言に無い ruleset は `make setup-ruleset-delete-undeclared RULESET=<名前>` で消します。名前は `make repo-settings-drift` が出した宣言に無い ruleset の名前を使います。入口は、宣言に在る名前と、名前に当たる ruleset が0件か2件以上のときは何も消さずに失敗します。管理者の資格情報で実行し、消した後に `make repo-settings-drift` で、その名前が報告されないことを確かめます。
 - 適用は、宣言に無い environment を消しません。消すと secret ごと失われるためで、突合がそれを報告し、人が消すか宣言へ足します。
 - **読み取りの権限の突合は ruleset の `bypass_actors` を見ません。** GitHub はこの値を ruleset への write 権限を持つ呼び出しにしか返しません（ADR-0603 決定6）。その権限が無ければ、突合は「対象外」と出力し、比べたことにはしません。`bypass_actors` が空であることは、宣言の側を `repo-settings-check` が見て、実態の側は管理者が自分の資格情報で `make repo-settings-drift` を実行したときに見ます。
 
@@ -45,7 +45,7 @@
 | `branch` | デプロイブランチの名前。保護対象に入ります |
 | `env` | そのブランチの env。`deployment-identity` の env のどれかで、その env の environment の宣言を要します（`repo-settings-check` が見る）。そのブランチへの merge が apply するのは、その env の root（`env/<env>/`）と apply の job が在るときだけです |
 | `from` | そのデプロイブランチが変更を受け取る線の接頭辞の一覧。各要素は `lines` のどれかで、重複できません。`env` を持つ要素だけが持ち、持つときは1つ以上が必須です |
-| `release_base` | タグを打ち、新しい線を切る基点のブランチの印。宣言にちょうど1つ置きます。`env` を持つなら初期化はそれを作らず（初期のデフォルトブランチは最初のリリース線）、`make create-deploy-branch` で作るまで `make tag-*`・`make branch-*` は落ちます |
+| `release_base` | タグを打ち、新しい線を切る基点のブランチの印。宣言にちょうど1つ置きます。`env` を持つなら初期化はそれを作らず（初期のデフォルトブランチは最初のリリース線）、`make setup-deploy-branch-create` で作るまで `make tag-*`・`make branch-*` は落ちます |
 
 - デプロイブランチへ入る Pull Request は、デフォルトブランチがその `from` の線のどれかであり、head の commit がデフォルトブランチから到達でき、merge の結果の木が head の木と一致するときだけ merge できます（ADR-0603 決定31）。これを見るのが required の `deploy-source-check-<env>` です（[`.github/workflows/README.md`](../workflows/README.md) の「apply の job」）。
 - `env` を持つ要素は、`env/` の root が `deployment-identity` へ渡す `env` とちょうど対応します。`env` ごとにデプロイブランチが1つ在り、`env` を持つ要素がどれも `deployment-identity` の `env` を指すことを `repo-settings-check` が見ます。デプロイブランチの無い env は落ちます。
@@ -54,7 +54,7 @@
 読み手は次のとおりです。いずれも同じ読み手（`scripts/lib/branchdecl`）を通ります。
 
 - ここから生成するもの: ruleset の宣言の include と `deploy-<branch>.json`（「rulesets/」）、environment の deployment branch policy、workflow の起動条件。apply の workflow（job の `environment:` が、`push` で起動する種別の role の `<env>-<role>` のもの。`make ci-hold-*` を走らせる lock を残す job は、同じ environment でも `workflow_dispatch` だけで起動するので数えない）の `on.push.branches` はその env のデプロイブランチ1つで、ほかの workflow は印 `# branch-set: <集合>` を持つ行を生成します（集合の一覧は [`.github/workflows/README.md`](../workflows/README.md) の「起動の方針」）。`make repo-settings-apply` が書き換え、`repo-settings-check` がずれを落とします
-- 実行時に読むもの: `scripts/ci-gate`（gate と線の検証。base が線かデプロイブランチか、`plan_env` の env のデプロイブランチの `from`。Pull Request では base の commit の木から読む）、`scripts/repo-settings` の `source`（`deploy-source-check`）と `deploy-branch`・`create-deploy-branch`・`deploy-branch-exists`（`make create-deploy-branch`・`make deploy-branch-exists`）、`scripts/apply-revert`（`revert` の接頭辞と、デプロイブランチの `from`）、`scripts/base-branch`（`lines.release` と `line_version`）、`scripts/release`（`release_base`、線の役割の接頭辞と `line_version`）、`scripts/repo-setup`（`env` を持たないデプロイブランチ、`lines.release` の接頭辞、線の接頭辞）
+- 実行時に読むもの: `scripts/ci-gate`（gate と線の検証。base が線かデプロイブランチか、`plan_env` の env のデプロイブランチの `from`。Pull Request では base の commit の木から読む）、`scripts/repo-settings` の `source`（`deploy-source-check`）と `deploy-branch`・`create-deploy-branch`・`deploy-branch-exists`（`make setup-deploy-branch-create`・`make deploy-branch-exists`）、`scripts/apply-revert`（`revert` の接頭辞と、デプロイブランチの `from`）、`scripts/base-branch`（`lines.release` と `line_version`）、`scripts/release`（`release_base`、線の役割の接頭辞と `line_version`）、`scripts/repo-setup`（`env` を持たないデプロイブランチ、`lines.release` の接頭辞、線の接頭辞）
 
 ## environments.json
 
@@ -69,11 +69,11 @@
 
 - パターンはこのファイルに書きません。`deploy_from` の種類から、`branches.json` を都度展開します。environment のパターンの `*` は `/` に当たらないので、`lines` は1階層（`release/*`）だけを許します。ruleset が保護する集合より狭く、許可の側は狭い方へ倒れます。
 - 名前の接尾辞の role が `deploy_from` を決めます。登録簿で `pull_request` で起動する種別の role の名前は `protected-and-pull-requests` だけ、ほかの role の名前は `deploy-branch` だけを受け、`repo-settings-check` が見ます（ADR-0602 決定14）。`pull_request` で起動しない種別の environment は、保護パターンに当たる新しいブランチからは使えません。
-- 新しい environment を参照する workflow は、その environment を `make apply-environments` で宣言から作り、必要な secret を置いてから merge します。先に merge すると、走った workflow が GitHub に保護なしの environment を作らせます。手順は [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段5 が持ちます。
+- 新しい environment を参照する workflow は、その environment を `make setup-environments-apply` で宣言から作り、必要な secret を置いてから merge します。先に merge すると、走った workflow が GitHub に保護なしの environment を作らせます。手順は [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段5 が持ちます。
   - environment を信頼条件に持つ role を足す変更は、その environment を参照する workflow をまだ足さなくても、role が作られる前に同じ手順を行います。role の信頼条件は environment の名前で限り、ブランチの制限は environment が持つので（ADR-0602 決定14）、environment が無いまま role が在ると、その名前を workflow に書いたブランチが、保護なしの environment を GitHub に作らせて role を引き受けられます。
 - 承認の environment `<env>-ops-approve` は登録簿の role を持たず、対の `<env>-ops-apply` から決まります。`deploy_from` は対と同じものだけを受け、パターンは対の env から展開します。片方だけの宣言は `repo-settings-check` が落とします。ただし、デプロイブランチの merge を承認とする env の `<env>-ops-apply` は対を持ちません。ops-migrate の承認だけの run の job が使います（ADR-0606）。
 - 承認者は `reviewers` を宣言した environment だけが持ちます。
-  - 適用（`make apply-environments`）は、`GET /repos/{owner}/{repo}` の `owner` を読み、`type` が `User` でなければ何も送らずに失敗します。`User` なら、記号をその `id` に解き、`reviewers` を `[{"type": "User", "id": <id>}]`、`prevent_self_review` を `false` として送ります。承認者は所有者だけなので、自分の起動した run を承認できなければ誰も承認できません。
+  - 適用（`make setup-environments-apply`）は、`GET /repos/{owner}/{repo}` の `owner` を読み、`type` が `User` でなければ何も送らずに失敗します。`User` なら、記号をその `id` に解き、`reviewers` を `[{"type": "User", "id": <id>}]`、`prevent_self_review` を `false` として送ります。承認者は所有者だけなので、自分の起動した run を承認できなければ誰も承認できません。
   - 突合（`make repo-settings-drift`）は、`protection_rules` の `required_reviewers` の `reviewers[].type`・`reviewers[].reviewer.id` と `prevent_self_review` を読み、承認者がちょうど所有者（`User`）1件で `prevent_self_review` が `false` であることを要求します。所有者を読めなければ失敗します。
   - ほかの environment は承認者を持たず、どの environment も待機時間を持たず、突合は実態にそれらが無いことを要求します。ADR-0601 決定7 が任意とする機構を、ops-migrate の承認のほかには使わない選択です。
   - ほかの environment に承認者を置かないのは、単独メンテナで承認できる人が自分しかいないためです。 <!-- sample:line -->
@@ -114,9 +114,9 @@ GitHub では自分の PR を自分で承認できません。`required_approvin
 
 ### 実態の承認者数だけを下げる
 
-承認できる人がいないリポジトリでは、実態の承認者数だけを人が手で下げます。宣言より少ない承認者数は ADR-0603 決定7 の例外で、`make repo-settings-drift` はほかのずれと分けて報告します（`scripts/repo-settings` の `splitApprovalCount`）。宣言の値は1以上のまま変えず（決定21）、`bypass_actors` も使いません（決定22）。実態の 0 は、承認できる人が加わるまでの緩和です。加わったら手順1 を行わずに `make apply-branch-protection` で宣言の値へ戻し、`make repo-settings-drift` が例外を出さないことを確かめます。
+承認できる人がいないリポジトリでは、実態の承認者数だけを人が手で下げます。宣言より少ない承認者数は ADR-0603 決定7 の例外で、`make repo-settings-drift` はほかのずれと分けて報告します（`scripts/repo-settings` の `splitApprovalCount`）。宣言の値は1以上のまま変えず（決定21）、`bypass_actors` も使いません（決定22）。実態の 0 は、承認できる人が加わるまでの緩和です。加わったら手順1 を行わずに `make setup-branch-protection-apply` で宣言の値へ戻し、`make repo-settings-drift` が例外を出さないことを確かめます。
 
-`make apply-branch-protection` は、承認者数が宣言より少ない ruleset を宣言の値へ戻します。そのため、適用のたびに次を行います。
+`make setup-branch-protection-apply` は、承認者数が宣言より少ない ruleset を宣言の値へ戻します。そのため、適用のたびに次を行います。
 
 1. GitHub の「Settings」→「Rules」→「Rulesets」で、`pull_request` のルールを持つ ruleset（`rulesets/` のうち `pull_request` を持つもの。新しく足した ruleset も含む）を開き、「Require a pull request before merging」の「Required approvals」を 0 にして保存する
 2. `make repo-settings-drift` を実行し、ずれがすべて「ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ」の下に在ることを確かめる。突合はこの例外もずれに数えて失敗で終わるので、終了コードではなく、例外の外のずれが0件であることで判断する
@@ -224,4 +224,4 @@ Private Vulnerability Reporting を有効にするかの宣言です。[`SECURIT
 
 ## labels.json
 
-`make create-default-labels` が作成するラベル定義（`name` / `description` / `color`）です。`make setup-repo` は先に `make delete-all-labels` を実行するため、このファイルは GitHub が既定で作るラベルへの追加分ではなく、意図するラベル集合そのものです。Dependabot が Pull Request に付けるラベルは `.github/dependabot.yml` の各 ecosystem の `labels:` で名指し、このファイルにも載せます。名指したラベルがこのファイルにあること（大文字小文字を区別しない）は `make repo-settings-check` が検査します。宣言の形（0件でない、`name` が空でない、`color` が `#` を付けない6桁の16進、名前が大文字小文字を区別せずに重複しない）は、`make repo-settings-check` と、`make delete-all-labels`・`make create-default-labels` が GitHub に書く前に、同じ検査で検めます。`description` を省いたラベルは、既存のラベルの説明も空に書き換えます。
+`make setup-labels-create` が作成するラベル定義（`name` / `description` / `color`）です。`make setup-repo` は先に `make setup-labels-delete-all` を実行するため、このファイルは GitHub が既定で作るラベルへの追加分ではなく、意図するラベル集合そのものです。Dependabot が Pull Request に付けるラベルは `.github/dependabot.yml` の各 ecosystem の `labels:` で名指し、このファイルにも載せます。名指したラベルがこのファイルにあること（大文字小文字を区別しない）は `make repo-settings-check` が検査します。宣言の形（0件でない、`name` が空でない、`color` が `#` を付けない6桁の16進、名前が大文字小文字を区別せずに重複しない）は、`make repo-settings-check` と、`make setup-labels-delete-all`・`make setup-labels-create` が GitHub に書く前に、同じ検査で検めます。`description` を省いたラベルは、既存のラベルの説明も空に書き換えます。

@@ -1,0 +1,9 @@
+# Codex は rtk を走らせない。rtk は引数を実体のコマンドへ渡すサブコマンド（`rtk git push`・`rtk bypass` など）を
+# 多く持ち、ほかの rules の先頭の字句の一致を外す。rules は禁止が許可に勝つので、許す形だけを残すことはできない。
+
+prefix_rule(
+    pattern = ["rtk"],
+    decision = "forbidden",
+    justification = "Codex は rtk を使わない。出力は原文で読む（AGENTS.md 使うコマンド、.codex/README.md）",
+    match = [["rtk", "git", "diff"], ["rtk", "git", "push", "--force"], ["rtk", "bypass", "rm", "x"], ["rtk", "grep", "x"]],
+)

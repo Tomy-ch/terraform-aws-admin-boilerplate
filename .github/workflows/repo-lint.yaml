@@ -490,12 +490,11 @@ jobs:
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
         run: make host-entry-lint RUNNER_MODE=host
 
-      # Codex に走らせない make target の rules が、make target の宣言から生成したものと一致するか。
-      # 何を見るかは scripts/README.md の codex-rules 行が持つ。
-      - name: Run codex rules check
-        id: codex-rules-check
+      # 何を見るかは scripts/README.md の agent-rules 行が持つ。
+      - name: Run agent rules check
+        id: agent-rules-check
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
-        run: make codex-rules-check RUNNER_MODE=host
+        run: make agent-rules-check RUNNER_MODE=host
 
       # 何を見るかは scripts/README.md の doc-router-lint 行が持つ。
       - name: Run doc router lint
@@ -653,7 +652,7 @@ jobs:
             skill-lint ${{ steps.skill-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             makefiles-readme-check ${{ steps.makefiles-readme-check.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             host-entry-lint ${{ steps.host-entry-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
-            codex-rules-check ${{ steps.codex-rules-check.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
+            agent-rules-check ${{ steps.agent-rules-check.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             doc-router-lint ${{ steps.doc-router-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             ref-record-lint ${{ steps.ref-record-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             typos ${{ steps.typos.outcome == 'skipped' && 'skipped' || steps.typos.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene')) && 'selected' || 'unselected' }}

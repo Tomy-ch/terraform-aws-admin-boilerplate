@@ -1,3 +1,5 @@
+# このファイルは make agent-rules-apply が生成する。手で編集しない。
+# 正本は scripts/lib/agentrules の宣言（ops.go）。
 # 作業ツリーの外と実環境へ及ぶ操作の境界。実環境への apply は AGENTS.md の *トリップワイヤ* 8 に当たる。
 # make の入口は make-targets.rules（生成物）が持つ。
 
@@ -10,6 +12,16 @@ prefix_rule(
     pattern = ["terraform", ["apply", "destroy", "import", "state", "taint", "untaint", "force-unlock", "workspace", "login", "logout"]],
     decision = "forbidden",
     justification = "実環境と state を変えない（AGENTS.md トリップワイヤ 8）",
+)
+prefix_rule(
+    pattern = ["terraform", "refresh"],
+    decision = "forbidden",
+    justification = "実環境と state を変えない（AGENTS.md トリップワイヤ 8）",
+)
+prefix_rule(
+    pattern = ["terraform", "init", ["-migrate-state", "-force-copy", "-reconfigure"]],
+    decision = "forbidden",
+    justification = "backend の state を移さず、backend の設定を置き換えない（AGENTS.md トリップワイヤ 8）",
 )
 prefix_rule(
     pattern = ["aws"],
