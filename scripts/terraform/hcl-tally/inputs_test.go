@@ -187,6 +187,51 @@ func Test_listFiles(t *testing.T) {
 	})
 }
 
+func Test_classifyFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("拡張子で3つの一覧へ分け、元の順を保つ", func(t *testing.T) {
+		t.Parallel()
+		configs, parsed, tf := classifyFiles([]string{"b.tf", "a.tf.json", "c.tftest.hcl", "d.md", "a.tf"})
+		assert.Equal(t, []string{"b.tf", "a.tf.json", "a.tf"}, configs)
+		assert.Equal(t, []string{"b.tf", "c.tftest.hcl", "a.tf"}, parsed)
+		assert.Equal(t, []string{"b.tf", "a.tf"}, tf)
+	})
+
+	t.Run("どれにも当たらなければ3つとも空", func(t *testing.T) {
+		t.Parallel()
+		configs, parsed, tf := classifyFiles([]string{"x.md"})
+		assert.Empty(t, configs)
+		assert.Empty(t, parsed)
+		assert.Empty(t, tf)
+	})
+}
+
+func Test_countEach(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各パスの当たる行の数を返す", func(t *testing.T) {
+		t.Parallel()
+		base := writeTree(t, map[string]string{"a/x.tf": "module \"m\" {}\nmodule n {}\n", "b.tf": "x = 1\n"})
+		got, err := countEach(base, []string{"a/x.tf", "b.tf"}, moduleLine)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int{"a/x.tf": 2, "b.tf": 0}, got)
+	})
+
+	t.Run("パスが無ければ空の map", func(t *testing.T) {
+		t.Parallel()
+		got, err := countEach(t.TempDir(), nil, moduleLine)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int{}, got)
+	})
+
+	t.Run("読めないパスは errWalk", func(t *testing.T) {
+		t.Parallel()
+		_, err := countEach(t.TempDir(), []string{"missing.tf"}, moduleLine)
+		require.ErrorIs(t, err, errWalk)
+	})
+}
+
 func Test_countLines(t *testing.T) {
 	t.Parallel()
 

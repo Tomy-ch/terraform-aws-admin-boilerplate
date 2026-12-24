@@ -17,6 +17,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// causeFormat は、誤りの対象と原因を並べる書式です。
+const causeFormat = "%s: %v"
+
 var (
 	// blockLine は、トップレベルの block の行頭です。terraform fmt の木では、トップレベルの block は行頭に在り、
 	// 入れ子は字下げされます。ヒアドキュメントやブロックコメントの中の行頭の一致は数え過ぎになり、検査の入力の規則で
@@ -60,26 +63,14 @@ func runInputs(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var configs, parsed, tf []string
-	for _, p := range found {
-		switch {
-		case strings.HasSuffix(p, ".tf"):
-			configs, parsed, tf = append(configs, p), append(parsed, p), append(tf, p)
-		case strings.HasSuffix(p, ".tf.json"):
-			configs = append(configs, p)
-		case strings.HasSuffix(p, ".tftest.hcl"):
-			parsed = append(parsed, p)
-		}
-	}
+	configs, parsed, tf := classifyFiles(found)
 	if len(tf) == 0 {
 		return xerrors.Wrapf(errNoInput, "%s", strings.Join(roots, " "))
 	}
 
-	counts := hclCounts{ParsedFiles: parsed, BlockCounts: map[string]int{}}
-	for _, p := range parsed {
-		if counts.BlockCounts[p], err = countLines(filepath.Join(*base, filepath.FromSlash(p)), blockLine); err != nil {
-			return err
-		}
+	counts := hclCounts{ParsedFiles: parsed}
+	if counts.BlockCounts, err = countEach(*base, parsed, blockLine); err != nil {
+		return err
 	}
 	changes := map[string]string{
 		filepath.Join(*outDir, "found.txt"): joinLines(found),
@@ -90,13 +81,9 @@ func runInputs(args []string, out io.Writer) error {
 	if *filesKey != "" {
 		doc := map[string]any{*filesKey: configs}
 		if *moduleKey != "" {
-			modules := map[string]int{}
-			for _, p := range tf {
-				if modules[p], err = countLines(filepath.Join(*base, filepath.FromSlash(p)), moduleLine); err != nil {
-					return err
-				}
+			if doc[*moduleKey], err = countEach(*base, tf, moduleLine); err != nil {
+				return err
 			}
-			doc[*moduleKey] = modules
 		}
 		if changes[filepath.Join(*outDir, "files.json")], err = marshal(doc); err != nil {
 			return err
@@ -111,6 +98,37 @@ func runInputs(args []string, out io.Writer) error {
 	return nil
 }
 
+// classifyFiles は、found を構成ファイル（.tf と .tf.json）・構文として読むもの（.tf と .tftest.hcl）・.tf に分け、
+// それぞれ found の順で返します。
+func classifyFiles(found []string) (configs, parsed, tf []string) {
+	for _, p := range found {
+		switch {
+		case strings.HasSuffix(p, ".tf"):
+			configs, parsed, tf = append(configs, p), append(parsed, p), append(tf, p)
+		case strings.HasSuffix(p, ".tf.json"):
+			configs = append(configs, p)
+		case strings.HasSuffix(p, ".tftest.hcl"):
+			parsed = append(parsed, p)
+		}
+	}
+
+	return configs, parsed, tf
+}
+
+// countEach は、base からの相対パス paths のそれぞれについて、re に当たる行の数を返します。最初の誤りで止まります。
+func countEach(base string, paths []string, re *regexp.Regexp) (map[string]int, error) {
+	counts := map[string]int{}
+	for _, p := range paths {
+		n, err := countLines(filepath.Join(base, filepath.FromSlash(p)), re)
+		if err != nil {
+			return nil, err
+		}
+		counts[p] = n
+	}
+
+	return counts, nil
+}
+
 // listFiles は、roots の下の通常のファイルを、base からの `/` 区切りの相対パスで辞書順に返します。`.terraform` の
 // 下には降りません。通常のファイルでないもの（symlink など）は列挙しません —— それを落とすのは hcl-input で、
 // ここが数えないことで、両者の一覧が食い違って現れます。
@@ -121,7 +139,7 @@ func listFiles(base string, roots []string) ([]string, error) {
 		info, err := os.Lstat(dir)
 		switch {
 		case err != nil:
-			return nil, xerrors.Wrapf(errMissingRoot, "%s: %v", root, err)
+			return nil, xerrors.Wrapf(errMissingRoot, causeFormat, root, err)
 		case !info.IsDir():
 			return nil, xerrors.Wrapf(errMissingRoot, "%s はディレクトリではありません", root)
 		}
@@ -143,7 +161,7 @@ func listFiles(base string, roots []string) ([]string, error) {
 			return nil
 		})
 		if err != nil {
-			return nil, xerrors.Wrapf(errWalk, "%s: %v", root, err)
+			return nil, xerrors.Wrapf(errWalk, causeFormat, root, err)
 		}
 	}
 	slices.Sort(files)
@@ -155,7 +173,7 @@ func listFiles(base string, roots []string) ([]string, error) {
 func countLines(p string, re *regexp.Regexp) (int, error) {
 	f, err := os.Open(filepath.Clean(p))
 	if err != nil {
-		return 0, xerrors.Wrapf(errWalk, "%s: %v", p, err)
+		return 0, xerrors.Wrapf(errWalk, causeFormat, p, err)
 	}
 	defer func() { _ = f.Close() }()
 	n := 0
@@ -167,7 +185,7 @@ func countLines(p string, re *regexp.Regexp) (int, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return 0, xerrors.Wrapf(errWalk, "%s: %v", p, err)
+		return 0, xerrors.Wrapf(errWalk, causeFormat, p, err)
 	}
 
 	return n, nil
