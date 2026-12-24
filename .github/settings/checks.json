@@ -21,9 +21,7 @@
         ".github/workflows/docker-lint.yaml",
         ".github/workflows/pr-gate.yaml",
         ".github/settings/checks.json",
-        ".github/actions/setup-mise/**",
-        ".github/actions/go-modules/**",
-        ".github/actions/upsert-pr-comment/**",
+        ".github/actions/**",
         "Makefile",
         ".makefiles/**",
         "mise.toml",
@@ -41,8 +39,7 @@
       "workflow": "egress-check.yaml",
       "paths": [
         ".github/workflows/**",
-        ".github/actions/go-modules/**",
-        ".github/actions/upsert-pr-comment/**",
+        ".github/actions/**",
         ".github/egress.toml",
         ".github/settings/checks.json",
         "Makefile",
@@ -125,8 +122,7 @@
       "workflow": "pin-runners-check.yaml",
       "paths": [
         ".github/workflows/**",
-        ".github/actions/go-modules/**",
-        ".github/actions/upsert-pr-comment/**",
+        ".github/actions/**",
         ".github/runners-pin.toml",
         ".github/settings/checks.json",
         "Makefile",
@@ -161,6 +157,13 @@
     {
       "name": "sample-remove-check",
       "workflow": "sample-remove-check.yaml",
+      "paths": [],
+      "scope": "tree",
+      "required": true
+    },
+    {
+      "name": "removed-tree-verify",
+      "workflow": "removed-tree-verify.yaml",
       "paths": [],
       "scope": "tree",
       "required": true

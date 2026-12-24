@@ -412,6 +412,7 @@ var AlwaysRun = []AlwaysRunCheck{
 	{Name: "trivy-secret", Reason: "秘密の走査が、拡張子を問わず木の全体を読む"},
 	// sample:begin
 	{Name: "sample-remove-check", Reason: "サンプルの印は中身で決まり、どのファイルにも置ける。取り除いた後の md-lint と git grep も木の全体を読む"},
+	{Name: "removed-tree-verify", Reason: "取り除いた後の木で、常に走る検査（actions-lint・md-lint・hygiene・secret-scan）も呼ぶので、結果はそれらの入力のどの変化でも変わる。sample-remove の導出（derivedPaths）も paths を空にする"},
 	// sample:end
 	{Name: "promotion-compat", Reason: "読む場所をデプロイブランチの先頭のコードが決め、先頭は Pull Request と無関係に動く"},
 	{Name: "trivy-release-gate", Reason: "bases が deploy なので、線宛ての gate では paths より先に外れる。デプロイブランチでは deploy-gate が無条件に呼ぶ"},
