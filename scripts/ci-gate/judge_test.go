@@ -436,6 +436,14 @@ func Test_judgeLine(t *testing.T) {
 			})
 		}
 
+		t.Run("呼び出しが待つ job が落ちるか取り消され、呼び出しがすべて skipped なら不合格", func(t *testing.T) {
+			t.Parallel()
+			rows, err := judgeLine(judgeDecl(), map[string]need{"call-a": {Result: "skipped"}, "call-b": {Result: "skipped"}})
+			require.ErrorIs(t, err, errFailed)
+			require.Len(t, rows, 2)
+			assert.False(t, rows[0].OK || rows[1].OK)
+		})
+
 		t.Run("needs が木の検査と合わなければ誤りにする", func(t *testing.T) {
 			t.Parallel()
 			_, err := judgeLine(judgeDecl(), map[string]need{"call-a": {Result: "success"}, "call-c": {Result: "success"}})
