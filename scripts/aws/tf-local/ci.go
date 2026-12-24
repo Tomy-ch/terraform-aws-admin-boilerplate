@@ -418,48 +418,25 @@ const lockError = "Error acquiring the state lock"
 // 独立に、木と宣言から求めます。
 func runPolicyResult(args []string, readFile func(string) ([]byte, error)) (string, error) {
 	fs := flag.NewFlagSet("policy-result", flag.ContinueOnError)
-	namespace := fs.String("namespace", "", "")
-	rego := fs.String("rego", "", "")
-	policy := fs.String("policy", "", "")
-	decl := fs.String("decl", "", "")
-	target := fs.String("target", "", "")
-	units := fs.String("units", "", "")
+	var f policyResultFlags
+	fs.StringVar(&f.namespace, "namespace", "", "")
+	fs.StringVar(&f.rego, "rego", "", "")
+	fs.StringVar(&f.policy, "policy", "", "")
+	fs.StringVar(&f.decl, "decl", "", "")
+	fs.StringVar(&f.target, "target", "", "")
+	fs.StringVar(&f.units, "units", "", "")
 
 	if err := fs.Parse(args); err != nil {
 		return "", xerrors.Wrap(errUsage, err.Error())
 	}
 
-	if *units != "" && *target == "" {
-		return "", xerrors.Wrap(errUsage, "-units は -target と一緒に渡します")
+	if err := f.validate(fs.NArg()); err != nil {
+		return "", err
 	}
 
-	single := *namespace != "" || *rego != ""
-	if fs.NArg() != 1 || single == (*policy != "") || single && (*namespace == "" || *rego == "") || single && (*decl != "" || *target != "") || (*decl == "") != (*target == "") {
-		return "", errUsage
-	}
-
-	var rules map[string]int
-
-	if single {
-		src, err := readFile(*rego)
-		if err != nil {
-			return "", xerrors.Wrap(errPolicyRules, "ファイルを読めません")
-		}
-
-		if n := policyresult.CountRules(src); n > 0 {
-			rules = map[string]int{*namespace: n}
-		}
-	} else {
-		var err error
-		if rules, err = policyresult.Rules(*policy, readFile); err != nil {
-			return "", err
-		}
-
-		if *target != "" {
-			if rules, err = selectTarget(rules, *decl, *target, readFile); err != nil {
-				return "", err
-			}
-		}
+	rules, err := f.rules(readFile)
+	if err != nil {
+		return "", err
 	}
 
 	if len(rules) == 0 {
@@ -476,19 +453,69 @@ func runPolicyResult(args []string, readFile func(string) ([]byte, error)) (stri
 		return "", err
 	}
 
-	if single {
-		entries = slices.DeleteFunc(entries, func(e policyresult.Entry) bool { return e.Namespace != *namespace })
+	if f.single() {
+		entries = slices.DeleteFunc(entries, func(e policyresult.Entry) bool { return e.Namespace != f.namespace })
 	}
 
 	line, judgeErr := policyresult.Judge(rules, entries)
 
-	if *units != "" {
-		if err := unitresult.Write(*units, policyresult.Units("tf-policy-"+*target, rules, entries)); err != nil {
+	if f.units != "" {
+		if err := unitresult.Write(f.units, policyresult.Units("tf-policy-"+f.target, rules, entries)); err != nil {
 			return "", xerrors.Join(judgeErr, xerrors.Wrapf(errPolicyJSON, "単位ごとの結果を書けません: %v", err))
 		}
 	}
 
 	return line, judgeErr
+}
+
+// policyResultFlags は、policy-result の flag の値です。
+type policyResultFlags struct {
+	namespace, rego, policy, decl, target, units string
+}
+
+// single は、1つの rego の package（-namespace と -rego）を突き合わせる起動かを返します。
+func (f policyResultFlags) single() bool { return f.namespace != "" || f.rego != "" }
+
+// validate は、flag の組と位置の引数の数 nargs が使い方に合うかを確かめます。合わなければ errUsage です。
+func (f policyResultFlags) validate(nargs int) error {
+	if f.units != "" && f.target == "" {
+		return xerrors.Wrap(errUsage, "-units は -target と一緒に渡します")
+	}
+
+	single := f.single()
+	if nargs != 1 || single == (f.policy != "") || single && (f.namespace == "" || f.rego == "") || single && (f.decl != "" || f.target != "") || (f.decl == "") != (f.target == "") {
+		return errUsage
+	}
+
+	return nil
+}
+
+// rules は、突き合わせる package ごとの規則の数を返します。single なら -rego の1つの package、そうでなければ -policy の木の
+// package（-target があれば、その掛けた先の package だけ）です。
+func (f policyResultFlags) rules(readFile func(string) ([]byte, error)) (map[string]int, error) {
+	if f.single() {
+		src, err := readFile(f.rego)
+		if err != nil {
+			return nil, xerrors.Wrap(errPolicyRules, "ファイルを読めません")
+		}
+
+		if n := policyresult.CountRules(src); n > 0 {
+			return map[string]int{f.namespace: n}, nil
+		}
+
+		return map[string]int{}, nil
+	}
+
+	rules, err := policyresult.Rules(f.policy, readFile)
+	if err != nil {
+		return nil, err
+	}
+
+	if f.target != "" {
+		return selectTarget(rules, f.decl, f.target, readFile)
+	}
+
+	return rules, nil
 }
 
 // envNamespacePrefix は、宣言 env_mock_roots の env の root の入力にだけ掛ける package の名前の接頭辞です（tf-policy と同じ）。
@@ -508,6 +535,34 @@ func selectTarget(rules map[string]int, decl, target string, readFile func(strin
 		return nil, xerrors.Wrap(errPolicyRules, decl+": ファイルを読めません")
 	}
 
+	env, err := envNamespaces(rules, decl, data)
+	if err != nil {
+		return nil, err
+	}
+
+	selected := map[string]int{}
+
+	for ns, n := range rules {
+		isEnv := strings.HasPrefix(ns, envNamespacePrefix)
+		if isEnv && !env[ns] {
+			return nil, xerrors.Wrap(errPolicyRules, ns+" はどの env の root にも掛かりません（"+decl+" の env_mock_roots に無い）")
+		}
+
+		if isEnv == (target == "env") {
+			selected[ns] = n
+		}
+	}
+
+	if len(selected) == 0 {
+		return nil, xerrors.Wrap(errPolicyRules, target+" に掛ける package が1つもありません")
+	}
+
+	return selected, nil
+}
+
+// envNamespaces は、宣言 decl の本文 data の policy_plan.env_mock_roots の namespaces の和を返します。JSON を読めないか、
+// envNamespacePrefix で始まらないか rules に規則を持たない package を含めば errPolicyRules です。
+func envNamespaces(rules map[string]int, decl string, data []byte) (map[string]bool, error) {
 	var d struct {
 		PolicyPlan struct {
 			EnvMockRoots map[string]struct {
@@ -531,24 +586,7 @@ func selectTarget(rules map[string]int, decl, target string, readFile func(strin
 		}
 	}
 
-	selected := map[string]int{}
-
-	for ns, n := range rules {
-		isEnv := strings.HasPrefix(ns, envNamespacePrefix)
-		if isEnv && !env[ns] {
-			return nil, xerrors.Wrap(errPolicyRules, ns+" はどの env の root にも掛かりません（"+decl+" の env_mock_roots に無い）")
-		}
-
-		if isEnv == (target == "env") {
-			selected[ns] = n
-		}
-	}
-
-	if len(selected) == 0 {
-		return nil, xerrors.Wrap(errPolicyRules, target+" に掛ける package が1つもありません")
-	}
-
-	return selected, nil
+	return env, nil
 }
 
 // fileSHA256 は、ファイルの SHA-256 を base64 で返します。S3 は受け取った本文をこの値と突き合わせ、違えば
