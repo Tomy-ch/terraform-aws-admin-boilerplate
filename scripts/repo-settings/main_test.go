@@ -76,7 +76,7 @@ func writeRepo(t *testing.T, common string) string {
 	writeFile(t, root, labelsFile, labelsFixture)
 	writeFile(t, root, "env/x/identity/main.tf", identityRootFixture)
 	writeFile(t, root, ".github/workflows/apply.yaml", applyWorkflowFixture)
-	writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  push:\n    branches: # branch-set: deploy\n      - 'main'\n  pull_request:\nconcurrency:\n  group: ${{ github.ref }}\n")
+	writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  push:\n    branches: # branch-set: deploy\n      - 'main'\n  pull_request:\nconcurrency:\n  group: ${{ github.ref }}\njobs:\n  a:\n    steps: []\n")
 	return root
 }
 
@@ -396,6 +396,17 @@ func Test_run(t *testing.T) {
 		require.NoError(t, run([]string{"check"}, fixedWD(root), githubClient{}, &bytes.Buffer{}))
 	})
 
+	t.Run("check は、checks.json の自身の paths が読む入力を覆わなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		root := writeRepo(t, syncedCommon)
+		writeFile(t, root, checksdecl.File, strings.Replace(checksFixture,
+			`"name": "repo-settings-check", "workflow": "lint.yaml", "paths": []`,
+			`"name": "repo-settings-check", "workflow": "lint.yaml", "paths": [".github/settings/**"]`, 1))
+		err := run([]string{"check"}, fixedWD(root), githubClient{}, &bytes.Buffer{})
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), dependabotFile)
+	})
+
 	t.Run("drift は -repo のリポジトリを読む", func(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, liveRoutes(t))
@@ -530,7 +541,7 @@ func Test_readDeclarations(t *testing.T) {
 			appendFile(t, root, ".github/workflows/apply.yaml", "    if: ${{ contains(fromJSON('[\"main\"]'), github.base_ref) }} # branch-set: deploy\n")
 		}, errBranchSet},
 		{"印 branch-set の行が1つも無ければ失敗する", func(root string) {
-			writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  pull_request:\nconcurrency:\n  group: ${{ github.ref }}\n")
+			writeFile(t, root, ".github/workflows/lint.yaml", "on:\n  pull_request:\nconcurrency:\n  group: ${{ github.ref }}\njobs:\n  a:\n    steps: []\n")
 		}, errBranchSet},
 		{"include を定められなければ失敗する", func(root string) {
 			writeFile(t, root, commonRulesetFile, strings.Replace(commonFixture, `"include"`, `"included"`, 1))

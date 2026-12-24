@@ -488,6 +488,7 @@ test_violation_exclusive_counts_by_type if {
 	has(msgs_under([file("env-a-identity", array.concat([nameless_role, inline_exclusive("a", ["plan"]), managed_exclusive("a", [read_arn]), attachment("a")], [on_role(r, "a") | some r in valid_a])), file_b(valid_b)], reads), "[PLAN-PREAD-05] root env-a-identity の入力に、plan の role")
 }
 
+# sample:begin
 # サンプルだけが足す Action は、その address と root の宣言に加わる。足した Action が使われなければ 02 で落ちる。
 test_sample_actions_join_declaration if {
 	queues := {"Sid": "ReadQueues", "Effect": "Allow", "Action": "sqs:GetQueueAttributes", "Resource": "*"}
@@ -506,3 +507,4 @@ test_violation_sample_action_also_declared if {
 	r := replacing("policies", object.union(reads.policies, {managed_address: [{"roots": ["env-a-identity"], "actions": ["s3:GetObject", "s3:GetObjectTagging", "sns:GetTopicAttributes", "sqs:GETQUEUEATTRIBUTES"]}]}))
 	has(p.deny, "[PLAN-PREAD-00] 宣言の aws_iam_policy.read[0] の sqs:GETQUEUEATTRIBUTES（root env-a-identity）は、サンプルの宣言") with input as valid with data.policy_plan as decl_of(r) with p.management_root as "env-a-identity" with data.plan.lib.sample_plan_read_actions_for as sample_for
 }
+# sample:end

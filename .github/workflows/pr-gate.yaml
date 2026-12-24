@@ -284,6 +284,7 @@ jobs:
       - name: Detect infrastructure code
         run: make -k infra-code-gate RUNNER_MODE=host
 
+  # check-callers:begin jobs
   call-actions-lint:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'actions-lint')) }}
@@ -371,23 +372,27 @@ jobs:
       contents: read
       pull-requests: write
 
-  # sample:begin
   call-sample-remove-check:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'sample-remove-check')) }}
     uses: ./.github/workflows/sample-remove-check.yaml
     permissions:
       contents: read
-  # sample:end
 
-  # sample:begin
+  call-removed-tree-verify:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'removed-tree-verify')) }}
+    uses: ./.github/workflows/removed-tree-verify.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
   call-sample-remove-tree:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'sample-remove-tree')) }}
     uses: ./.github/workflows/sample-remove-tree.yaml
     permissions:
       contents: read
-  # sample:end
 
   call-secret-scan:
     needs: changes
@@ -573,7 +578,6 @@ jobs:
       pull-requests: write
       security-events: write
 
-  # sample:begin
   call-dependency-review:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'dependency-review')) }}
@@ -581,7 +585,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-  # sample:end
 
   call-govulncheck:
     needs: changes
@@ -591,7 +594,6 @@ jobs:
       contents: read
       pull-requests: write
 
-  # sample:begin
   call-sonarcloud:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'sonarcloud')) }}
@@ -601,7 +603,6 @@ jobs:
       pull-requests: write
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-  # sample:end
 
   call-trivy-fs:
     needs: changes
@@ -628,10 +629,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+  # check-callers:end
 
   gate:
     needs:
       - changes
+      # check-callers:begin needs
       - call-actions-lint
       - call-commitlint
       - call-docker-lint
@@ -643,8 +646,9 @@ jobs:
       - call-pin-images-check
       - call-pin-runners-check
       - call-repo-settings-check
-      - call-sample-remove-check # sample:line
-      - call-sample-remove-tree # sample:line
+      - call-sample-remove-check
+      - call-removed-tree-verify
+      - call-sample-remove-tree
       - call-secret-scan
       - call-tool-cooldown
       - call-go-cooldown
@@ -666,12 +670,13 @@ jobs:
       - call-kics
       - call-semgrep
       - call-trivy-config
-      - call-dependency-review # sample:line
+      - call-dependency-review
       - call-govulncheck
-      - call-sonarcloud # sample:line
+      - call-sonarcloud
       - call-trivy-fs
       - call-trivy-secret
       - call-trivy-release-gate
+      # check-callers:end
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
