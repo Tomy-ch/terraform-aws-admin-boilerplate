@@ -60,6 +60,7 @@ exit 1 は hook の誤りで、Claude Code は止めずに続ける。知らせ�
 - **サブディレクトリから起動すると、プロジェクトの設定が読まれない**（実測）。deny も hook も効かない。AGENTS.md はリポジトリか worktree の直下から起動することを求める。worktree から起動したときは、その worktree の写しの `settings.json` が読まれる（実測）。
 - **スクリプトと recipe の中は見ない。** `bash <script>.sh` の中、make の recipe の中、運用機構の binary を直に起動したときの中のコマンドは判定しない。make は target の名前と代入で判定する。
 - **command-guard が使えないとき、guard だけが出す deny は落ちる。** 保護 ref への push・後ろへ置いた `--force`・包んだ `terraform apply`・make の `RAW=1`・`IDS=1` は、静的な規則だけでは止まらない。規則なしの make の読み取りの入口は、guard が無いと伏せを外す代入も素通しになる。
+- **aws のサービス名と操作名の間に置いた global option（`aws sts --region x get-session-token`）は、guard だけが剥がして判定する。** 静的な規則はこの形を覆えないので、command-guard が使えないとき、秘密を返す操作も `aws *` の ask に落ちる。
 - **ask は人の判断に頼る。** ask に移した操作（gh の書き込み・aws の書き込み・terraform の state の変更・生成物の Edit ほか）は、所有者が確認を許せば走る。
 - **壊れた settings.json は、そのファイルの規則をすべて落とす**（実測。警告だけで続く）。手で編集せず、`make agent-rules-apply` が生成し、`make agent-rules-check` がずれを落とす。
 - **argv の先頭が字面で決まらないコマンド**（`$TOOL apply`）は、道具が分からないので判定しない。

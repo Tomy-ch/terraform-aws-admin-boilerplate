@@ -239,3 +239,33 @@ func Test_logicalLines(t *testing.T) {
 		})
 	}
 }
+
+func Test_trimDotSlash(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for in, want := range map[string]string{"./a": "a", ".//./a: b": "a: b", "a/b": "a/b", ".a": ".a"} {
+			t.Run(in, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, want, trimDotSlash(in))
+			})
+		}
+	})
+}
+
+func Test_topSemicolon(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for in, want := range map[string]int{": a ; b": 4, ": $(call F,x;y)": -1, ": ${A;B} ; c": 9, ":": -1} {
+			t.Run(in, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, want, topSemicolon(in))
+			})
+		}
+	})
+}

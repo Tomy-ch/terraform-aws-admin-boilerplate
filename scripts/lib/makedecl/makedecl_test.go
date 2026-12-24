@@ -229,6 +229,23 @@ func TestRecipes(t *testing.T) {
 				"z2": {"@true"},
 			}, got)
 		})
+
+		t.Run("規則の見出しの `;` の後ろも recipe の1行目にし、先頭の ./ を外した名前で返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{
+				"Makefile": ".PHONY: a ## 説明\na: dep ; @inline\n\t@tab\n.//b: ; @b\nc: $(call F,x;y)\n\t@c\nd:;@d\n",
+			})
+
+			got, err := makedecl.Recipes(root)
+			require.NoError(t, err)
+			assert.Equal(t, map[string][]string{
+				"a": {"@inline", "@tab"},
+				"b": {"@b"},
+				"c": {"@c"},
+				"d": {"@d"},
+			}, got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

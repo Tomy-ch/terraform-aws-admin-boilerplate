@@ -175,7 +175,8 @@ func Decls(stmts []Statement) ([]Decl, error) {
 // Recipes は、root の RootMakefile から include を辿った各ファイルの、target を1つだけ持つ規則の recipe の行を、
 // target の名前から行の並び（先頭の tab を除き、`\` の継続をつないだもの）への map で返します。
 //
-// 規則の行の後ろの、tab で始まる行を recipe とする。空行とコメントの行は recipe を閉じず、ほかの行（代入・指令・
+// 規則の行の後ろの、tab で始まる行を recipe とする。規則の見出しの `;` より後ろも recipe の1行目とし、target の名前の
+// 先頭の `./` は外す。空行とコメントの行は recipe を閉じず、ほかの行（代入・指令・
 // target を2つ以上持つ規則・target 固有の変数の代入）は閉じる。define の本文は読まない。読めない include は Read と
 // 同じ誤りで落とす。
 func Recipes(root string) (map[string][]string, error) {
@@ -206,14 +207,45 @@ func Recipes(root string) (map[string][]string, error) {
 				current = ""
 			default:
 				current = ""
-				if m := ruleHeadRe.FindStringSubmatch(l.text); m != nil && !targetVarRe.MatchString(l.text[len(m[0])-1:]) {
+				head := trimDotSlash(l.text)
+				if m := ruleHeadRe.FindStringSubmatch(head); m != nil && !targetVarRe.MatchString(head[len(m[0])-1:]) {
 					current = m[1]
+					if semi := topSemicolon(head[len(m[1]):]); semi >= 0 {
+						out[current] = append(out[current], strings.TrimLeft(head[len(m[1])+semi+1:], " \t"))
+					}
 				}
 			}
 		}
 	}
 
 	return out, nil
+}
+
+// trimDotSlash は、make が target の名前の先頭から落とす `./`（と続く `/`）を外します。
+func trimDotSlash(s string) string {
+	for strings.HasPrefix(s, "./") {
+		s = strings.TrimLeft(s[2:], "/")
+	}
+
+	return s
+}
+
+// topSemicolon は、`$(...)`・`${...}` の参照の外にある最初の `;` の位置を返します。無ければ -1。
+func topSemicolon(s string) int {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '$' && i+1 < len(s) && (s[i+1] == '(' || s[i+1] == '{'):
+			depth++
+			i++
+		case depth > 0 && (c == ')' || c == '}'):
+			depth--
+		case depth == 0 && c == ';':
+			return i
+		}
+	}
+
+	return -1
 }
 
 // readMakefiles は、RootMakefile から include を辿ったファイルの内容を、辿った順に返します。拒む入力は Read の doc が述べる。

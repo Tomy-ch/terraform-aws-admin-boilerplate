@@ -488,6 +488,21 @@ func Test_run(t *testing.T) {
 			want:  agentrules.ErrReadRecipe,
 		},
 		{
+			name:  "規則なしの ci-trail の見出しに ; の recipe を足せば agentrules.ErrReadRecipe で、何も書かない",
+			files: map[string]string{".makefiles/asks.mk": strings.Replace(asksDecls(), "ci-trail:\n", "ci-trail: ; @true\n", 1)},
+			want:  agentrules.ErrReadRecipe,
+		},
+		{
+			name:  "左辺に ./ を付けた setup- の規則があれば agentrules.ErrUnclassified で、何も書かない",
+			files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x を適用\n./setup-example: ; @true\n"},
+			want:  agentrules.ErrUnclassified,
+		},
+		{
+			name:  "分類した入口の説明だけを外せば agentrules.ErrUnknownName で、何も書かない",
+			files: map[string]string{".makefiles/asks.mk": strings.Replace(asksDecls(), ".PHONY: setup-labels-delete-all ## 確認\n", "", 1)},
+			want:  agentrules.ErrUnknownName,
+		},
+		{
 			name:  "分類に在って make に無い入口があれば agentrules.ErrUnknownName で、何も書かない",
 			files: map[string]string{".makefiles/asks.mk": strings.Replace(asksDecls(), ".PHONY: setup-labels-delete-all ## 確認\nsetup-labels-delete-all:\n", "", 1)},
 			want:  agentrules.ErrUnknownName,

@@ -211,6 +211,10 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "gamelift", op: "get-compute-access", word: true},                               // Credentials（SecretAccessKey・SessionToken）
 	{svc: "gamelift", op: "get-compute-auth-token", word: true},                           // AuthToken
 	{svc: "datazone", op: "get-environment-credentials", word: true},                      // secretAccessKey・sessionToken
+	// 上の操作と対になる入口（Codex のレビュー、2026-12-24）。根拠は AWS CLI の command reference。
+	{svc: "ecr-public", op: "get-login-password", word: true},         // Description: GetAuthorizationToken の認証 token を表示する
+	{svc: "iam", op: "reset-service-specific-credential", word: true}, // ServiceSpecificCredential.ServicePassword（新しいパスワード）
+	{svc: "sso-oidc", op: "create-token-with-iam", word: true},        // accessToken・refreshToken・idToken
 }
 
 // awsWriteServices は、操作を問わず書き込みとする CLI の下位コマンド（資格情報を取る・捨てる）。
@@ -257,7 +261,7 @@ func (awsWrite) match(args []Arg, _ MatchContext) (bool, bool) {
 	return matchAWS(args, awsWriteVerbs, awsWriteOps, awsWriteServices, awsWriteBare)
 }
 
-// matchAWS は、global option を除いた aws の起動が、操作の名前の接頭辞 verbs・名指しの操作 named・操作を問わない
+// matchAWS は、global option（サービス名の前と、サービス名と操作名の間）を除いた aws の起動が、操作の名前の接頭辞 verbs・名指しの操作 named・操作を問わない
 // 下位コマンド services・引数の無いときだけの下位コマンド bare のどれかに当たるかを返します。当てるのに要る語が字面で
 // 決まらなければ known が false。
 func matchAWS(args []Arg, verbs []string, named []awsDenyOp, services, bare []string) (bool, bool) {
@@ -272,6 +276,12 @@ func matchAWS(args []Arg, verbs []string, named []awsDenyOp, services, bare []st
 		return false, false
 	}
 	svc := rest[0].Text
+	// サービス名と操作名の間に置いた global option も剥がす（静的な規則はこの形を覆えない）。
+	after, ok := StripGlobals("aws", rest[1:])
+	if !ok {
+		return false, false
+	}
+	rest = append([]Arg{rest[0]}, after...)
 	for _, s := range services {
 		if svc == s {
 			return true, true

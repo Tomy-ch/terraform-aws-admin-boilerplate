@@ -325,6 +325,7 @@ func Test_parseRule(t *testing.T) {
 	}{
 		{name: "target と prerequisite を返す", text: "a b: c | d", names: []string{"a", "b"}, deps: []string{"c", "d"}, ok: true},
 		{name: "prerequisite の無い規則は空の prerequisite", text: "a:", names: []string{"a"}, deps: []string{}, ok: true},
+		{name: "target と prerequisite の先頭の ./ を外す", text: ".//a ./b: ./c d", names: []string{"a", "b"}, deps: []string{"c", "d"}, ok: true},
 		{name: "target と prerequisite の参照を展開する", text: "$(T): $(P)", names: []string{"tmp/x.json"}, deps: []string{"p1", "p2"}, ok: true},
 		{name: "`;` より後は recipe として捨てる", text: "a: b ; @X=1 c", names: []string{"a"}, deps: []string{"b"}, ok: true},
 		{name: "`::` の規則も読む", text: "a:: b", names: []string{"a"}, deps: []string{"b"}, ok: true},
@@ -580,6 +581,7 @@ func Test_MakeInfo_Has(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, info.Has("a"))
 			assert.True(t, info.Has("hidden"))
+			assert.False(t, info.Has("dep"), "prerequisite にだけ現れる名前は無い")
 			assert.False(t, info.Has("no-such"))
 		})
 	})
@@ -862,6 +864,8 @@ func Test_MakeVerdicts(t *testing.T) {
 			{name: "setup- に重なるパターン規則は ErrUnclassified", extra: "setup-example-%: ; @true\n", rules: rules, recipes: recipes, want: ErrUnclassified},
 			{name: "ci- に重なるパターン規則は ErrUnclassified", extra: "ci-x-%: ; @true\n", rules: rules, recipes: recipes, want: ErrUnclassified},
 			{name: "setup- の頭の字面のパターン規則は ErrUnclassified", extra: "se%: ; @true\n", rules: rules, recipes: recipes, want: ErrUnclassified},
+			{name: "左辺に ./ を付けた setup- の規則は ErrUnclassified", extra: "./setup-example: ; @true\n", rules: rules, recipes: recipes, want: ErrUnclassified},
+			{name: "左辺に ./ を付けた setup- のパターン規則は ErrUnclassified", extra: "./setup-example-%: ; @true\n", rules: rules, recipes: recipes, want: ErrUnclassified},
 			{name: "形の誤りの分類は ErrTable", rules: append(slices.Clone(rules), MakeRule{Target: "lint", Claude: Allow}), recipes: recipes, want: ErrTable},
 		}
 		for _, tc := range cases {
@@ -1079,7 +1083,7 @@ func Test_MakeRules(t *testing.T) {
 			for _, r := range MakeRules() {
 				byName[r.Target] = true
 			}
-			assert.Len(t, renamedTargets, 16)
+			assert.Equal(t, wantRenamed, renamedTargets)
 			for old, now := range renamedTargets {
 				assert.False(t, byName[old], old)
 				assert.True(t, byName[now], now)
@@ -1134,6 +1138,26 @@ func Test_MakeRules(t *testing.T) {
 			}
 		})
 	})
+}
+
+// wantRenamed は、setup- へ改名する前の名前の期待。本体の表から作らない（改名の commit の差分を読んで挙げた）。
+var wantRenamed = map[string]string{
+	"gh-login":                      "setup-gh-login",
+	"create-default-labels":         "setup-labels-create",
+	"delete-all-labels":             "setup-labels-delete-all",
+	"apply-branch-protection":       "setup-branch-protection-apply",
+	"apply-environments":            "setup-environments-apply",
+	"apply-vulnerability-reporting": "setup-vulnerability-reporting-apply",
+	"create-deploy-branch":          "setup-deploy-branch-create",
+	"delete-undeclared-ruleset":     "setup-ruleset-delete-undeclared",
+	"enable-workflows":              "setup-workflows-enable",
+	"host-tools-install":            "setup-host-tools-install",
+	"aws-login":                     "setup-aws-login",
+	"init-admin-identity":           "setup-bootstrap-admin-identity-init",
+	"plan-admin-identity":           "setup-bootstrap-admin-identity-plan",
+	"bootstrap-check-account":       "setup-bootstrap-check-account",
+	"sso-login":                     "setup-sso-login",
+	"bootstrap-verify":              "setup-bootstrap-verify",
 }
 
 // wantReadTargets は、読み取り（規則なし）の target の期待。本体の一覧から作らないのは、分類を外したときにテストが緑の
@@ -1229,7 +1253,9 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 				".PHONY: setup-finops-preflight-check ## 確認\nsetup-finops-preflight-check:\n\t$(call SETUP_FINOPS_RUN,finops-preflight-check)\n.PHONY: lint ## 検査\n" +
 				".PHONY: setup-service-handoff-check ## 確認\n.PHONY: setup-new-entry ## 新しい\n.PHONY: ci-apply-dev ## [CI] apply\n" +
 				".PHONY: setup-organization-baseline-member-accounts-check ## 確認\n.PHONY: setup-organization-baseline-ec2-report ## 書く\n" +
-				".PHONY: enable-workflows ## 改名の前\n.PHONY: parent ## 親\nparent: setup-organization-baseline-member-accounts-check\n"
+				".PHONY: enable-workflows ## 改名の前\n.PHONY: parent ## 親\nparent: setup-organization-baseline-member-accounts-check\n" +
+				"setup-organization-baseline-ec2-report-cancel: ; @true\ngh-login: ; @true\n.PHONY: parent-of-old ## 親\nparent-of-old: gh-login\n" +
+				".PHONY: parent-of-cancel ## 親\nparent-of-cancel: setup-organization-baseline-ec2-report-cancel\n"
 			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: content}}))
 			require.NoError(t, err)
 			trail := MakeRules()[0]
@@ -1255,11 +1281,43 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-organization-baseline-ec2-report"])
 			assert.Equal(t, MakeVerdict{Claude: Ask}, got["enable-workflows"])
 			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-new-entry"])
+			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-organization-baseline-ec2-report-cancel"], "説明の無い明示の規則にも伏せの解除が効く")
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["gh-login"], "説明の無い明示の規則の旧名も ask")
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["parent-of-old"], "旧名を prerequisite に持つ親も ask")
+			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["parent-of-cancel"], "伏せの解除は親へ届く")
 			assert.Equal(t, MakeVerdict{Claude: Deny}, got["ci-apply-dev"])
 			for _, n := range []string{"setup-finops-preflight-check", "setup-service-handoff-check", "lint"} {
 				assert.NotContains(t, got, n)
 			}
 		})
+
+		for _, explicit := range []bool{false, true} {
+			name := "説明つきの宣言"
+			if explicit {
+				name = "説明の無い明示の規則"
+			}
+			t.Run("改名の前の16の名前は、"+name+"でも、それを prerequisite に持つ親でも ask", func(t *testing.T) {
+				t.Parallel()
+				var b strings.Builder
+				b.WriteString(quietDecl + ".PHONY: lint ## 検査\n")
+				for old := range wantRenamed {
+					if explicit {
+						b.WriteString(old + ": ; @true\n")
+					} else {
+						b.WriteString(".PHONY: " + old + " ## 改名の前\n")
+					}
+					b.WriteString(".PHONY: parent-" + old + " ## 親\nparent-" + old + ": " + old + "\n")
+				}
+				info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: b.String()}}))
+				require.NoError(t, err)
+				got, err := GuardMakeVerdicts(info, nil)
+				require.NoError(t, err)
+				for old := range wantRenamed {
+					assert.Equal(t, Ask, got[old].Claude, old)
+					assert.Equal(t, Ask, got["parent-"+old].Claude, old)
+				}
+			})
+		}
 	})
 }
 
@@ -1406,5 +1464,20 @@ func Test_makeVerdicts(t *testing.T) {
 			_, err = makeVerdicts(info, nil, nil, nil, nil, true)
 			require.ErrorIs(t, err, ErrUnclassified)
 		})
+	})
+}
+
+func Test_trimDotSlash(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for in, want := range map[string]string{"./a": "a", ".//./a": "a", "a/b": "a/b", ".a": ".a", "./": ""} {
+			t.Run(in, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, want, trimDotSlash(in))
+			})
+		}
 	})
 }

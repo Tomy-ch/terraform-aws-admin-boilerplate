@@ -46,9 +46,9 @@ func Test_awsSecretStatic(t *testing.T) {
 			}
 		})
 
-		t.Run("数は所有者の決めた一覧（秘密を返す 62・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり", func(t *testing.T) {
+		t.Run("数は所有者の決めた一覧（秘密を返す 65・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり", func(t *testing.T) {
 			t.Parallel()
-			assert.Len(t, awsSecretOps, 62)
+			assert.Len(t, awsSecretOps, 65)
 			assert.Len(t, awsWriteVerbs, 73)
 			assert.Len(t, awsWriteOps, 108)
 			assert.Len(t, awsWriteServices, 2)
@@ -99,6 +99,14 @@ func Test_awsSecret_match(t *testing.T) {
 			{name: "emr-containers get-managed-endpoint-session-credentials", args: "emr-containers get-managed-endpoint-session-credentials --endpoint-identifier e", hit: true, known: true},
 			{name: "datazone get-environment-credentials", args: "datazone get-environment-credentials --domain-identifier d --environment-identifier e", hit: true, known: true},
 			{name: "ec2 create-key-pair", args: "ec2 create-key-pair --key-name k", hit: true, known: true},
+			{name: "ecr-public get-login-password", args: "ecr-public get-login-password", hit: true, known: true},
+			{name: "iam reset-service-specific-credential", args: "iam reset-service-specific-credential --service-specific-credential-id x", hit: true, known: true},
+			{name: "sso-oidc create-token-with-iam", args: "sso-oidc create-token-with-iam --client-id c --grant-type g", hit: true, known: true},
+			{name: "ecr get-login-password は既存の ecr get-login の綴りで当たる", args: "ecr get-login-password --region r", hit: true, known: true},
+			{name: "サービスと操作の間の global option を剥がす", args: "sts --region x get-session-token", hit: true, known: true},
+			{name: "前と間の両方の global option を剥がす", args: "--profile p sts --output json assume-role --role-arn r", hit: true, known: true},
+			{name: "間の global option の値は字面で決まらなくても読み飛ばす", args: "sts --region $R get-session-token", hit: true, known: true},
+			{name: "サービスと操作の間の語が字面で決まらなければ決まらない", args: "sts $X get-session-token", hit: false, known: false},
 			{name: "ec2 create-key-pair-x のような続きの名前は当たらない", args: "ec2 create-key-pairs", hit: false, known: true},
 			{name: "s3api create-session", args: "s3api create-session --bucket b", hit: true, known: true},
 			{name: "s3 presign", args: "s3 presign s3://b/k", hit: true, known: true},
@@ -123,6 +131,7 @@ func Test_awsWrite_match(t *testing.T) {
 		runMatchCases(t, awsWrite{}, []matchCase{
 			{name: "動詞の接頭辞", args: "ec2 create-vpc --cidr-block x", hit: true, known: true},
 			{name: "global option の後ろの動詞", args: "--profile p --region r iam delete-role --role-name r", hit: true, known: true},
+			{name: "サービスと操作の間の global option の後ろの動詞", args: "iam --region r delete-role --role-name r", hit: true, known: true},
 			{name: "ハイフンの無い動詞", args: "inspector2 enable --resource-types EC2", hit: true, known: true},
 			{name: "サービスで名指した操作は別のサービスに当たらない", args: "logs start-query --log-group-name g", hit: false, known: true},
 			{name: "cloudtrail start-query は当たる", args: "cloudtrail start-query --query-statement q", hit: true, known: true},

@@ -340,7 +340,17 @@ type patternRule struct {
 	prereqs []string
 }
 
-// parseRule は、コメントと行頭の空白を除いた1行を規則として読み、target と prerequisite を返します。
+// trimDotSlash は、make が名前の先頭から落とす `./`（と続く `/`）を外します。規則の target・prerequisite・ゴールを同じ
+// 形にそろえる。
+func trimDotSlash(s string) string {
+	for strings.HasPrefix(s, "./") {
+		s = strings.TrimLeft(s[2:], "/")
+	}
+
+	return s
+}
+
+// parseRule は、コメントと行頭の空白を除いた1行を規則として読み、target（先頭の `./` を外す）と prerequisite を返します。
 // ok が false なら、規則を作らない行（特別な target・target 固有の変数の代入）である。規則の形に
 // 当たらない行・展開できない参照・静的パターン規則は errShape を返す。
 func parseRule(text string, vars map[string]varDef) ([]string, []string, bool, error) {
@@ -367,6 +377,9 @@ func parseRule(text string, vars map[string]varDef) ([]string, []string, bool, e
 		return nil, nil, false, err
 	}
 	names := strings.Fields(left)
+	for i, n := range names {
+		names[i] = trimDotSlash(n)
+	}
 	if len(names) == 0 {
 		return nil, nil, false, xerrors.Wrap(errShape, "target の無い規則: "+text)
 	}
@@ -376,7 +389,7 @@ func parseRule(text string, vars map[string]varDef) ([]string, []string, bool, e
 	deps := []string{}
 	for _, p := range strings.Fields(right) {
 		if p != "|" {
-			deps = append(deps, p)
+			deps = append(deps, trimDotSlash(p))
 		}
 	}
 
@@ -863,7 +876,8 @@ func MakeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 
 // GuardMakeVerdicts は、コマンドが走る木の make の宣言から、guard が使う判定を返します。
 //
-// その木が宣言していない名前（Codex の名前で挙げた target・名指しの分類）は外し、recipe が名指しと合わない読み取りは
+// その木に規則の無い名前（Codex の名前で挙げた target は宣言の無いもの、名指しの分類・旧名・伏せを外す代入は宣言も
+// 明示の規則も無いもの）は外し、recipe が名指しと合わない読み取りは
 // ask にする。伏せを外す代入は通常の判定と独立に、宣言した target すべてに残す。改名の前の名前（renamedTargets）は
 // ask にする。分類の無い classifiedPrefixes の target は Codex の分類に倒す。別の版の木でも、在る target は生成と同じ
 // 規則で分類し、判定を緩める向きには倒さない。表に無いゴールは UnlistedVerdict が判定する。
@@ -877,7 +891,7 @@ func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]Make
 	}
 	var rules []MakeRule
 	for _, r := range makeRules {
-		if !declared[r.Target] {
+		if !m.Has(r.Target) {
 			continue
 		}
 		if r.Claude == None && checkReadRecipe(r, recipes[r.Target]) != nil {
@@ -886,13 +900,13 @@ func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]Make
 		rules = append(rules, r)
 	}
 	for old := range renamedTargets {
-		if declared[old] {
+		if m.Has(old) {
 			rules = append(rules, MakeRule{Target: old, Claude: Ask})
 		}
 	}
 	unmask := map[string][]string{}
 	for t, vars := range unmaskVars {
-		if declared[t] {
+		if m.Has(t) {
 			unmask[t] = vars
 		}
 	}
@@ -1064,11 +1078,10 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 	declared := m.declared()
 	byName := map[string]MakeRule{}
 	for _, r := range rules {
-		if !declared[r.Target] {
-			if strict {
-				return nil, xerrors.Wrap(ErrUnknownName, r.Target)
-			}
-
+		if strict && !declared[r.Target] {
+			return nil, xerrors.Wrap(ErrUnknownName, r.Target)
+		}
+		if !m.Has(r.Target) {
 			continue
 		}
 		if r.Claude == None {
@@ -1094,11 +1107,10 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 	}
 	reach := map[string]map[string]bool{}
 	for target, vars := range unmask {
-		if !declared[target] {
-			if strict {
-				return nil, xerrors.Wrap(ErrUnknownName, target)
-			}
-
+		if strict && !declared[target] {
+			return nil, xerrors.Wrap(ErrUnknownName, target)
+		}
+		if !m.Has(target) {
 			continue
 		}
 		reach[target] = map[string]bool{}
