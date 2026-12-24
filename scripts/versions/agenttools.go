@@ -57,14 +57,17 @@ type ruleExecAllow struct {
 	file, fn, reason string
 }
 
+// renderClaudeTest は、hook の command を走らせるテストを複数持つ、規則の正本の中のファイル。
+const renderClaudeTest = "scripts/lib/agentrules/render_claude_test.go"
+
 // agentRuleExecAllow は、ruleExecAllow の閉じた一覧。どの呼び出しにも当たらない項目は落とす。
 var agentRuleExecAllow = []ruleExecAllow{
 	{file: "scripts/agent-hook/launch_test.go", fn: "runLaunch", reason: "一時ディレクトリに組んだ木の起動部（launch.sh）を走らせる。木の場所は実行時に決まる"},
 	{file: "scripts/agent-hook/main_test.go", fn: "Test_main", reason: "テストのバイナリ自身（os.Args[0]）を子として起動し直す"},
 	{file: "scripts/agent-hook/launch_test.go", fn: "TestGeneratedHookCommand", reason: "生成した設定から読んだ hook の command を sh -c で走らせる。本文は生成物から実行時に読む"},
-	{file: "scripts/lib/agentrules/render_claude_test.go", fn: "Test_hookCommand", reason: "hookCommand が組む command を sh -c で走らせる。本文は被テスト関数の戻り値"},
-	{file: "scripts/lib/agentrules/render_claude_test.go", fn: "checkHookCommandFallback", reason: "hookCommand が組む知らせと打刻の行の command を sh -c で走らせる。本文は被テスト関数の戻り値"},
-	{file: "scripts/lib/agentrules/render_claude_test.go", fn: "checkHookCommandCodex", reason: "hookCommand が組む Codex の行の command を sh -c で走らせる。本文は被テスト関数の戻り値"},
+	{file: renderClaudeTest, fn: "Test_hookCommand", reason: "hookCommand が組む command を sh -c で走らせる。本文は被テスト関数の戻り値"},
+	{file: renderClaudeTest, fn: "checkHookCommandFallback", reason: "hookCommand が組む知らせと打刻の行の command を sh -c で走らせる。本文は被テスト関数の戻り値"},
+	{file: renderClaudeTest, fn: "checkHookCommandCodex", reason: "hookCommand が組む Codex の行の command を sh -c で走らせる。本文は被テスト関数の戻り値"},
 	{file: "scripts/agent-hook/notify_test.go", fn: "runCodexHook", reason: "RenderCodexHooks で生成した Codex の hook の command を sh -c で走らせる。本文は被テスト関数の戻り値"},
 	{file: "scripts/agent-hook/internal/sessionstart/notice_test.go", fn: "exitErr", reason: "指定の終了値で終わる子の誤りを作る。本文は引数の終了値から組む"},
 }
