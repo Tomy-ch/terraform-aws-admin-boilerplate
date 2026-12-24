@@ -8,6 +8,7 @@
 
 | パス | 中身 |
 | --- | --- |
+| `doc-pair/doc-pair.toml` | Markdown の正本と訳の対の、免除と未訳の猶予の宣言（読むのは `make doc-pair-lint`） |
 | `doc-router/routes.conf` | 編集先のパスから、その変更を統べる文書を引く表 |
 
 ## doc-router
