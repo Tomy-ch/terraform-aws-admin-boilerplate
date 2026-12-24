@@ -51,7 +51,7 @@ apply-vulnerability-reporting:
 	@$(call REPO_SETTINGS_REMOTE,sync -only vulnerability-reporting)
 
 # 引数は RUN_SCRIPT_HOST の sh が環境変数から展開する。以降の target も同じ。
-# host(repo-settings): git — git merge-tree --write-tree で共通の git ディレクトリへ木を書く
+# host(repo-settings): git,github — git merge-tree --write-tree で共通の git ディレクトリへ木を書き、GitHub の API で線の検証の run を読む
 deploy-source-check:
 	@$(call RUN_SCRIPT_HOST_GITHUB,repo-settings,source -repo "$${GITHUB_REPOSITORY:-}" -base "$${BASE_REF:-}" -base-sha "$${BASE_SHA:-}" -head-sha "$${HEAD_SHA:-}" -default "$${DEFAULT_BRANCH:-}",GH_TOKEN)
 
