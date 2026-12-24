@@ -162,16 +162,19 @@ ruleset が直接 required とする context は、merge の前に**報告され
   するなら `deploy-env`、1つの `deploy-<branch>` だけなら `deploy-env:<その env>`）であること。`deploy-<branch>` の ruleset が required とする context の workflow は、`pull_request` の `types` に
   `opened`・`synchronize`・`reopened`・`edited` を持つこと
 - 線の ruleset の required が `gate` の1つだけであること
-- `pr-gate.yaml` と `line-verify.yaml` の `call-<name>` の job の集合が、それぞれが呼ぶべき宣言の検査と両方向で
-  一致し、`gate`・`line-gate` の `needs` がそれらをすべて持ち、`if:` が `always()` であること
+- `pr-gate.yaml`・`line-verify.yaml`・`scheduled-verify.yaml` の check-callers の印の間（`call-<name>` の job と、
+  `gate`・`line-gate`・`notify-failure` の `needs` の呼び出しの並び）が、`make check-callers-apply` が宣言から書くものと
+  同じで、印の間の外に `call-<name>` が無いこと。`gate`・`line-gate` の `needs` がそれらをすべて持ち、`if:` が
+  `always()` であること
 - `gate`・`line-gate`・`changes` の job の steps に、`make ci-gate`・`make ci-line-gate`・`make ci-changes`
   （`RUNNER_MODE=host`）をそのまま起動する step がちょうど1つあり、その step と job が `continue-on-error` を、
   step が `if:` を持たず、判定の step が env の `NEEDS` に `${{ toJSON(needs) }}` を受け取ること
-- `call-<name>` の job が `with:` を持たず、`secrets:` は呼ばれる側の `workflow_call.secrets` の名前へ
-  `${{ secrets.<名前> }}` を渡す形に限ること。`pr-gate.yaml` では `needs: changes` と、自分の名前を
-  `contains(fromJSON(needs.changes.outputs.run), '<name>')` で見る決まった形の `if:` を持ち、`line-verify.yaml`
-  では `if:` を持たないこと。plan の検査（`plan_env` を持つ）の `call-<name>` は、`needs: [changes, detect-infra-code]`
-  と、`needs.detect-infra-code.result == 'success'` を積の1項に足した `if:` を持つ（「インフラ内コードの検出への依存」）
+- 印の間の `call-<name>` の job は、`with:` を持たず、`permissions` に呼ばれる側の job の permissions の和を、`secrets:`
+  に呼ばれる側の `workflow_call.secrets` の名前へ `${{ secrets.<名前> }}` を渡す。`pr-gate.yaml` では `needs: changes`
+  と、自分の名前を `contains(fromJSON(needs.changes.outputs.run), '<name>')` で見る決まった形の `if:` を持ち、
+  `line-verify.yaml` と `scheduled-verify.yaml` では `needs`・`if:` を持たない。plan の検査（`plan_env` を持つ）の
+  `call-<name>` は、`needs: [changes, detect-infra-code]` と、`needs.detect-infra-code.result == 'success'` を積の1項に
+  足した `if:` を持つ（「インフラ内コードの検出への依存」）。この形は `lib/checkcallers` が持ち、手で書かない
 - `checks.json` が名指す workflow が、下の「gate が呼ぶ workflow」の形であること
 - `line-verify.yaml` が push だけで起動し、job の id `gate`・`line-gate` がそれぞれの workflow の外に無く、
   `call-<name>` の id が required の context と同じ名前でないこと

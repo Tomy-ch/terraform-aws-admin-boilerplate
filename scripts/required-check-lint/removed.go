@@ -58,40 +58,9 @@ func removedFindings(in gateInput, byName map[string]wfDoc, failed map[string]bo
 	}
 	spec := gateSpec{
 		file: removedtree.Workflow, checks: checks, setup: prepareRemovalJob,
-		callerShape: removedCallerFindings, calledShape: removedCalledFindings,
+		callers: callerTarget(removedtree.Workflow), decl: in.decl, calledShape: removedCalledFindings,
 	}
 	return append(findings, gateWorkflowFindings(spec, d, in.checksPath, byName)...)
-}
-
-// removedCallerFindings は、call-* の job が、取り除きを待ち（needs: [prepare-removal]）、入力
-// [removedtree.Input] に true だけを渡し、if: と secrets: を持たないことを確かめます。
-func removedCallerFindings(file string, j wfJob) []lintreport.Finding {
-	var findings []lintreport.Finding
-	add := func(line int, format string, args ...any) {
-		findings = append(findings, lintreport.Finding{File: file, Line: line, Message: fmt.Sprintf("job `%s` ", j.id) + fmt.Sprintf(format, args...)})
-	}
-
-	if k, _ := j.get("if"); k != nil {
-		add(k.Line, "に if: を置けません。取り除いた後の木の検査は、すべて走らせます")
-	}
-	if k, _ := j.get("secrets"); k != nil {
-		add(k.Line, "に secrets: を置けません")
-	}
-	nk, nv := j.get("needs")
-	if nk == nil {
-		add(j.line, "に needs: がありません。`needs: [%s]` にします", prepareRemovalJob)
-	} else if needs, ok := needsOf(nv); !ok || !slices.Equal(needs, []string{prepareRemovalJob}) {
-		add(nk.Line, "の needs: は `[%s]` だけにします", prepareRemovalJob)
-	}
-	wk, wv := j.get("with")
-	switch {
-	case wk == nil:
-		add(j.line, "に with: がありません。`%s: true` を渡します", removedtree.Input)
-	case wv.Kind != yaml.MappingNode || len(wv.Content) != 2 || wv.Content[0].Value != removedtree.Input ||
-		wv.Content[1].Kind != yaml.ScalarNode || wv.Content[1].Value != "true":
-		add(wk.Line, "の with: は `%s: true` だけにします", removedtree.Input)
-	}
-	return findings
 }
 
 // removedCalledFindings は、呼ばれる workflow が workflow_call の入力 [removedtree.Input]（boolean、既定 false）を持ち、
