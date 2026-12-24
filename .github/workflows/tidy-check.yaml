@@ -1,9 +1,6 @@
 name: Module Tidy Check
 
 on:
-  push:
-    paths:
-      - '.github/workflows/tidy-check.yaml'
   workflow_dispatch:
   workflow_call:
 
