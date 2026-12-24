@@ -1,0 +1,348 @@
+package checkcallers
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+)
+
+var yes = true
+
+// decl は、tree の検査 a（required）・plan の検査 p（plan_env）・change の検査 c・required でない tree の検査 n の宣言。
+func decl() checksdecl.Decl {
+	no := false
+	return checksdecl.Decl{Checks: []checksdecl.Check{
+		{Name: "a", Workflow: "a.yaml", Scope: "tree", Required: &yes},
+		{Name: "p", Workflow: "p.yaml", Scope: "tree", Required: &yes, PlanEnv: "dev"},
+		{Name: "c", Workflow: "c.yaml", Scope: "change", Required: &yes},
+		{Name: "n", Workflow: "n.yaml", Scope: "tree", Required: &no},
+	}}
+}
+
+// files は、呼ばれる側の workflow の本文。p は secret を宣言し、job が2つある。
+var files = map[string]string{
+	"a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    permissions:\n      pull-requests: write\n      contents: read\n",
+	"p.yaml": "on:\n  workflow_call:\n    secrets:\n      AWS_ACCOUNT_ID:\n        required: true\njobs:\n" +
+		"  one:\n    permissions:\n      contents: read\n      id-token: write\n  two:\n    permissions:\n      contents: write\n      actions: read\n",
+	"c.yaml": "permissions:\n  contents: read\non:\n  workflow_call:\njobs:\n  c:\n    runs-on: x\n",
+	"n.yaml": "on:\n  workflow_call:\njobs:\n  n:\n    permissions:\n      contents: read\n      issues: none\n",
+}
+
+func read(name string) ([]byte, error) {
+	s, ok := files[name]
+	if !ok {
+		return nil, errNotFound
+	}
+	return []byte(s), nil
+}
+
+var errNotFound = errors.New("無い")
+
+func target(t *testing.T, file string) Target {
+	t.Helper()
+	for _, tg := range Targets() {
+		if tg.File == file {
+			return tg
+		}
+	}
+	t.Fatalf("%s が Targets に無い", file)
+	return Target{}
+}
+
+func TestTargets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("gate と線の検証と定期の検証の3つを、集める job と合わせて持つ", func(t *testing.T) {
+		t.Parallel()
+		got := map[string]string{}
+		gated := map[string]bool{}
+		for _, tg := range Targets() {
+			got[tg.File] = tg.Collector
+			gated[tg.File] = tg.Gated
+		}
+		assert.Equal(t, map[string]string{"pr-gate.yaml": "gate", "line-verify.yaml": "line-gate", "scheduled-verify.yaml": "notify-failure"}, got)
+		assert.Equal(t, map[string]bool{"pr-gate.yaml": true, "line-verify.yaml": false, "scheduled-verify.yaml": false}, gated)
+	})
+}
+
+func TestTarget_Checks(t *testing.T) {
+	t.Parallel()
+
+	names := func(cs []checksdecl.Check) []string {
+		out := make([]string, 0, len(cs))
+		for _, c := range cs {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	t.Run("gate は宣言のすべてを宣言の順に呼ぶ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"a", "p", "c", "n"}, names(target(t, "pr-gate.yaml").Checks(decl())))
+	})
+	t.Run("線の検証と定期の検証は、required で plan_env を持たない tree の検査だけを呼ぶ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"a"}, names(target(t, "line-verify.yaml").Checks(decl())))
+		assert.Equal(t, []string{"a"}, names(target(t, "scheduled-verify.yaml").Checks(decl())))
+	})
+}
+
+func Test_treeChecks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TreeChecks の名前の検査を、宣言の値ごと宣言の順に返す", func(t *testing.T) {
+		t.Parallel()
+		got := treeChecks(decl())
+		require.Len(t, got, 1)
+		assert.Equal(t, "a.yaml", got[0].Workflow)
+	})
+}
+
+func TestRender(t *testing.T) {
+	t.Parallel()
+
+	t.Run("gate は needs と if を持ち、plan_env の検査は detect を待つ", func(t *testing.T) {
+		t.Parallel()
+		r, err := Render(target(t, "pr-gate.yaml"), decl(), read)
+		require.NoError(t, err)
+		assert.Equal(t, `  call-a:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'a')) }}
+    uses: ./.github/workflows/a.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  call-p:
+    needs: [changes, detect-infra-code]
+    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'p')) }}
+    uses: ./.github/workflows/p.yaml
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    secrets:
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+
+  call-c:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'c')) }}
+    uses: ./.github/workflows/c.yaml
+    permissions:
+      contents: read
+
+  call-n:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'n')) }}
+    uses: ./.github/workflows/n.yaml
+    permissions:
+      contents: read
+`, r.Jobs)
+		assert.Equal(t, "      - call-a\n      - call-p\n      - call-c\n      - call-n\n", r.Needs)
+	})
+
+	t.Run("線の検証は needs も if も持たない", func(t *testing.T) {
+		t.Parallel()
+		r, err := Render(target(t, "line-verify.yaml"), decl(), read)
+		require.NoError(t, err)
+		assert.Equal(t, "  call-a:\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", r.Jobs)
+		assert.Equal(t, "      - call-a\n", r.Needs)
+	})
+
+	t.Run("呼ぶ検査が0件なら誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := Render(target(t, "line-verify.yaml"), checksdecl.Decl{Checks: decl().Checks[1:]}, read)
+		require.ErrorIs(t, err, ErrEmpty)
+	})
+
+	t.Run("呼ばれる側の workflow を読めなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "x", Workflow: "missing.yaml", Scope: "tree", Required: &yes}}}
+		_, err := Render(target(t, "pr-gate.yaml"), d, read)
+		require.ErrorIs(t, err, errNotFound)
+	})
+
+	t.Run("呼ばれる側の permissions を導けなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "x", Workflow: "x.yaml", Scope: "tree", Required: &yes}}}
+		bad := func(string) ([]byte, error) {
+			return []byte("on:\n  workflow_call:\njobs:\n  x:\n    runs-on: x\n"), nil
+		}
+		_, err := Render(target(t, "pr-gate.yaml"), d, bad)
+		require.ErrorIs(t, err, ErrCalled)
+	})
+}
+
+func Test_readCalled(t *testing.T) {
+	t.Parallel()
+
+	ok := map[string]struct {
+		src     string
+		perms   map[string]string
+		secrets []string
+	}{
+		"job ごとの permissions の和を、強い方で取る": {
+			src: files["p.yaml"], perms: map[string]string{"contents": "write", "id-token": "write", "actions": "read"}, secrets: []string{"AWS_ACCOUNT_ID"},
+		},
+		"job が permissions を持たなければ workflow の permissions を使う": {src: files["c.yaml"], perms: map[string]string{"contents": "read"}},
+		"none だけの権限は和に入れない":                                    {src: files["n.yaml"], perms: map[string]string{"contents": "read"}},
+		"secrets は宣言の順に並べる": {
+			src:   "on:\n  workflow_call:\n    secrets:\n      B:\n      A:\njobs:\n  x:\n    permissions:\n      contents: read\n",
+			perms: map[string]string{"contents": "read"}, secrets: []string{"B", "A"},
+		},
+	}
+	for name, c := range ok {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := readCalled([]byte(c.src))
+			require.NoError(t, err)
+			assert.Equal(t, c.perms, got.perms)
+			assert.Equal(t, c.secrets, got.secrets)
+		})
+	}
+
+	bad := map[string]string{
+		"YAML として読めない": "on: [\n",
+		"空の文書":         "",
+		"jobs が無い":     "on:\n  workflow_call:\n",
+		"jobs が空":      "on:\n  workflow_call:\njobs: {}\n",
+		"job にも workflow にも permissions が無い": "on:\n  workflow_call:\njobs:\n  x:\n    runs-on: x\n",
+		"permissions が mapping でない":          "on:\n  workflow_call:\njobs:\n  x:\n    permissions: read-all\n",
+		"知らない値":                              "on:\n  workflow_call:\njobs:\n  x:\n    permissions:\n      contents: admin\n",
+	}
+	for name, src := range bad {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := readCalled([]byte(src))
+			require.ErrorIs(t, err, ErrCalled)
+		})
+	}
+}
+
+func Test_writeJob(t *testing.T) {
+	t.Parallel()
+
+	t.Run("contents を先に、残りを名前の順に並べ、secrets が無ければ欄を書かない", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		writeJob(&b, target(t, "line-verify.yaml"), checksdecl.Check{Name: "z", Workflow: "z.yaml"}, called{perms: map[string]string{"security-events": "write", "actions": "read", "contents": "read"}})
+		assert.Equal(t, "  call-z:\n    uses: ./.github/workflows/z.yaml\n    permissions:\n      contents: read\n      actions: read\n      security-events: write\n", b.String())
+	})
+}
+
+func TestCallerIf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("plan_env の有無で detect の条件を足す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "!cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'a'))", CallerIf(checksdecl.Check{Name: "a"}))
+		assert.Equal(t, "!cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'p'))", CallerIf(checksdecl.Check{Name: "p", PlanEnv: "dev"}))
+	})
+}
+
+func TestCallerNeeds(t *testing.T) {
+	t.Parallel()
+
+	t.Run("plan_env の有無で detect を足す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"changes"}, CallerNeeds(checksdecl.Check{Name: "a"}))
+		assert.Equal(t, []string{"changes", "detect-infra-code"}, CallerNeeds(checksdecl.Check{Name: "p", PlanEnv: "dev"}))
+	})
+}
+
+const wf = "jobs:\n  # check-callers:begin jobs\n  call-old:\n    uses: x\n  # check-callers:end\n\n  gate:\n    needs:\n      - changes\n      # check-callers:begin needs\n      - call-old\n      # check-callers:end\n    runs-on: x\n"
+
+func Test_spans(t *testing.T) {
+	t.Parallel()
+
+	jobs := "  # check-callers:begin jobs\n  # check-callers:end\n"
+	needs := "      # check-callers:begin needs\n      # check-callers:end\n"
+	// どのケースも、欠陥のほかは jobs と needs の対を1つずつ持つ。欠陥だけが誤りの理由になる。
+	bad := map[string]string{
+		"jobs の区間が無い":   needs,
+		"needs の区間が無い":  jobs,
+		"end の無い begin": jobs + "      # check-callers:begin needs\n",
+		"begin の無い end": jobs + needs + "  # check-callers:end\n",
+		"同じ種類が2つ":       jobs + needs + jobs,
+		"入れ子":           "  # check-callers:begin jobs\n" + needs + jobs,
+		"知らない種類":        jobs + needs + "  # check-callers:begin other\n  # check-callers:end\n",
+		"綴りの違う印":        jobs + needs + "  # check-callers:start jobs\n",
+		"end の後ろに語":     "  # check-callers:begin jobs\n  # check-callers:end jobs\n" + needs,
+	}
+	for name, src := range bad {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := spans(strings.SplitAfter(src, "\n"))
+			require.ErrorIs(t, err, ErrMarkers)
+		})
+	}
+	t.Run("種類ごとに印の行の位置を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := spans(strings.SplitAfter(wf, "\n"))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]span{JobsKind: {begin: 1, end: 4}, NeedsKind: {begin: 9, end: 11}}, got)
+	})
+}
+
+func TestExtract(t *testing.T) {
+	t.Parallel()
+
+	t.Run("印の間の本文を、印の行を含めずに返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := Extract([]byte(wf))
+		require.NoError(t, err)
+		assert.Equal(t, Regions{Jobs: "  call-old:\n    uses: x\n", Needs: "      - call-old\n"}, got)
+	})
+	t.Run("印が読めなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := Extract([]byte("jobs:\n"))
+		require.ErrorIs(t, err, ErrMarkers)
+	})
+}
+
+func TestReplace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("印の間だけを置き換え、印と外の行を残す", func(t *testing.T) {
+		t.Parallel()
+		got, err := Replace([]byte(wf), Regions{Jobs: "  call-a:\n    uses: a\n\n  call-b:\n    uses: b\n", Needs: "      - call-a\n      - call-b\n"})
+		require.NoError(t, err)
+		assert.Equal(t, "jobs:\n  # check-callers:begin jobs\n  call-a:\n    uses: a\n\n  call-b:\n    uses: b\n  # check-callers:end\n\n  gate:\n    needs:\n      - changes\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n    runs-on: x\n", string(got))
+	})
+	t.Run("needs の区間が jobs の区間より前でも置き換える", func(t *testing.T) {
+		t.Parallel()
+		src := "      # check-callers:begin needs\n      - old\n      # check-callers:end\n  # check-callers:begin jobs\n  old:\n  # check-callers:end\n"
+		got, err := Replace([]byte(src), Regions{Jobs: "  new:\n", Needs: "      - new\n"})
+		require.NoError(t, err)
+		assert.Equal(t, "      # check-callers:begin needs\n      - new\n      # check-callers:end\n  # check-callers:begin jobs\n  new:\n  # check-callers:end\n", string(got))
+	})
+	t.Run("置き換えた結果を読み直すと同じ本文になる", func(t *testing.T) {
+		t.Parallel()
+		r := Regions{Jobs: "  call-a:\n", Needs: "      - call-a\n"}
+		got, err := Replace([]byte(wf), r)
+		require.NoError(t, err)
+		back, err := Extract(got)
+		require.NoError(t, err)
+		assert.Equal(t, r, back)
+	})
+	t.Run("印が読めなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := Replace([]byte("jobs:\n"), Regions{})
+		require.ErrorIs(t, err, ErrMarkers)
+	})
+}
+
+func Test_lookup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("mapping でない・nil・鍵が無いときは nil", func(t *testing.T) {
+		t.Parallel()
+		k, v := lookup(nil, "x")
+		assert.Nil(t, k)
+		assert.Nil(t, v)
+	})
+}
