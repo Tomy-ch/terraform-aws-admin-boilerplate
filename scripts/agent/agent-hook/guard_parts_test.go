@@ -274,6 +274,20 @@ func Test_guard_branches(t *testing.T) {
 			assert.NotEmpty(t, b.Deploy)
 		})
 
+		t.Run("作業ディレクトリが起動元と別の木でも、ディレクトリが決まらなければ起動元の宣言で照らす", func(t *testing.T) {
+			t.Parallel()
+			root := buildTrees(t)
+			g := treeGuard(root, filepath.Join(root, "T"))
+			b, ok := g.branches("")
+			require.True(t, ok)
+			project, ok := g.branches(filepath.Join(root, "S"))
+			require.True(t, ok)
+			work, ok := g.branches(g.cwd)
+			require.True(t, ok)
+			require.NotEqual(t, project.DeployNames(), work.DeployNames())
+			assert.Equal(t, project, b)
+		})
+
 		t.Run("木に無ければ S のものを使い、S にも無ければ空", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)

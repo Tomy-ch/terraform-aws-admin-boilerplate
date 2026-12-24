@@ -63,10 +63,10 @@
 
 13. 本リポジトリ所有の項目が参照する ADR は、Status が `Accepted` であり、次の見出しの節を持つ。見出し名はこのとおりとする。
 
-    - `ネイティブ統合で解けない理由`
-    - `入出力`
-    - `失敗時の扱い`
-    - `業務要件の変更で修正が必要にならない理由` —— 決定1-3 の問いへの答え
+    - `Why native integration cannot solve it`
+    - `Inputs and outputs`
+    - `Failure handling`
+    - `Why business requirement changes do not require modification` —— 決定1-3 の問いへの答え
 
     参照は ADR-0001（ADRの採用と配置・所有権ポリシー（番号は群とスロット、identityはslug））決定4 の identity（`<scope>/<slug>`）で書き、番号で書かない。
 
