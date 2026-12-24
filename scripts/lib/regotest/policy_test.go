@@ -226,3 +226,65 @@ func TestCheckTree(t *testing.T) {
 		require.ErrorIs(t, err, ErrRead)
 	})
 }
+
+func Test_regoFindings_scan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("両方のテストを持つ Policy の ID を集め、違反を足さない", func(t *testing.T) {
+		t.Parallel()
+		r := regoFindings{ids: map[string]bool{}}
+		r.scan(File{Rel: "p.rego", Src: policyOK}, map[string]File{"p_test.rego": {Rel: "p_test.rego", Src: policyTestOK, Test: true}})
+		assert.Equal(t, map[string]bool{"[PLAN-IAM-01]": true}, r.ids)
+		assert.Empty(t, r.noTest)
+		assert.Empty(t, r.noID)
+		assert.Empty(t, r.otherForm)
+	})
+
+	t.Run("テストの rego が無い deny を持つ Policy を noTest に足す", func(t *testing.T) {
+		t.Parallel()
+		r := regoFindings{ids: map[string]bool{}}
+		r.scan(File{Rel: "p.rego", Src: policyOK}, map[string]File{})
+		assert.Equal(t, []string{"p.rego"}, r.noTest)
+	})
+
+	t.Run("ID を持たない deny の行を noID に、deny contains 以外の規則を otherForm に足す", func(t *testing.T) {
+		t.Parallel()
+		r := regoFindings{ids: map[string]bool{}}
+		r.scan(File{Rel: "x.rego", Src: "package plan.x\n\ndeny contains \"x\" if false\nwarn contains \"w\" if false\n"}, map[string]File{})
+		assert.Equal(t, []string{"x.rego:3"}, r.noID)
+		assert.Equal(t, []string{"x.rego"}, r.otherForm)
+	})
+
+	t.Run("deny を持たない Policy はテストを求めない", func(t *testing.T) {
+		t.Parallel()
+		r := regoFindings{ids: map[string]bool{}}
+		r.scan(File{Rel: "lib.rego", Src: "package plan.lib\n\nx := 1\n"}, map[string]File{})
+		assert.Empty(t, r.noTest)
+	})
+}
+
+func Test_regoFindings_problems(t *testing.T) {
+	t.Parallel()
+
+	t.Run("違反も名指されない ID も無ければ空", func(t *testing.T) {
+		t.Parallel()
+		r := regoFindings{ids: map[string]bool{"[PLAN-IAM-01]": true}}
+		assert.Empty(t, r.problems(`x "[PLAN-IAM-01]"`))
+	})
+
+	t.Run("集めた違反と名指されない ID を決まった順に文にする", func(t *testing.T) {
+		t.Parallel()
+		r := regoFindings{
+			otherForm: []string{"a.rego", "a.rego"},
+			noTest:    []string{"b.rego"},
+			noID:      []string{"c.rego:3"},
+			ids:       map[string]bool{"[PLAN-B-02]": true, "[PLAN-A-01]": true},
+		}
+		got := r.problems("")
+		require.Len(t, got, 4)
+		assert.True(t, strings.HasSuffix(got[0], ": a.rego"), got[0])
+		assert.Contains(t, got[1], "b.rego")
+		assert.Contains(t, got[2], "c.rego:3")
+		assert.True(t, strings.HasSuffix(got[3], ": [PLAN-A-01] [PLAN-B-02]"), got[3])
+	})
+}
