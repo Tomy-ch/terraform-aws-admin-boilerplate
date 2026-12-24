@@ -98,57 +98,96 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 	own := newNeeds()
 	found := false
 	for _, raw := range calls {
-		c, wrapped, cleared, err := unwrapCallEnv(raw)
+		child, isMake, err := a.lineCall(ctx, parent, raw, line, own, depth)
 		if err != nil {
-			return nil, xerrors.Wrapf(errCollect, "%s: %v", line, err)
+			return nil, err
 		}
-		// $(MAKE) は make 自身のパスに展開される（PATH で探したパスと同じとは限らない）。名前の末尾が make の起動を子の
-		// make とする。
-		if name := c.Name(); name != "" && path.Base(name) == "make" {
-			if slices.Contains(wrapped, "env") {
-				own.Names["env"] = true
-			}
-			if cleared {
-				return nil, xerrors.Wrapf(errCollect, "env -i か変数を消す置換の後ろの子の make は、env を写せないので読めません: %s", line)
-			}
-			args := make([]string, 0, len(c.Words)-1)
-			for i := 1; i < len(c.Words); i++ {
-				if !c.Literal[i] {
-					return nil, xerrors.Wrapf(errCollect, "子の make の引数が字面で決まりません: %s", line)
-				}
-				args = append(args, c.Words[i])
-			}
-			if err := checkChildArgs(args); err != nil {
-				return nil, xerrors.Wrapf(errCollect, "%s: %v", line, err)
-			}
-			inv := childInvocation(parent, args)
-			// 前置きの代入（env A=1 $(MAKE) ... を含む）は、子の make の env になる。
-			if len(c.Assigns) > 0 {
-				env := maps.Clone(inv.Env)
-				if env == nil {
-					env = map[string]string{}
-				}
-				for k, v := range c.Assigns {
-					if v == shcall.DynamicValue {
-						return nil, xerrors.Wrapf(errCollect, "子の make の前置きの %s の値が字面で決まりません: %s", k, line)
-					}
-					env[k] = v
-				}
-				inv.Env = env
-			}
-			child, err := a.walk(ctx, inv, depth+1)
-			if err != nil {
-				return nil, err
-			}
+		if isMake {
 			children.merge(child)
 			found = true
-			continue
-		}
-		if err := collectCalls([]shCall{raw}, nil, own); err != nil {
-			return nil, err
 		}
 	}
 	n.merge(own)
+	sets, err := a.checkSetChildren(ctx, parent, own, line, depth)
+	if err != nil {
+		return nil, err
+	}
+	if sets != nil {
+		children.merge(sets)
+		found = true
+	}
+	if !found {
+		return nil, xerrors.Wrapf(errCollect, "-n でも実行される行のうち、子の make も check-set も起動しない行は読めません: %s", line)
+	}
+	return children, nil
+}
+
+// lineCall は、行 line の1つの起動 raw を読みます。子の make なら辿り直した要求と true を返し、ほかの起動はその行の要求
+// として own に足す。$(MAKE) は make 自身のパスに展開される（PATH で探したパスと同じとは限らない）ので、名前の末尾が make の
+// 起動を子の make とする。
+func (a *analyzer) lineCall(ctx context.Context, parent makeInvocation, raw shCall, line string, own *needs, depth int) (*needs, bool, error) {
+	c, wrapped, cleared, err := unwrapCallEnv(raw)
+	if err != nil {
+		return nil, false, xerrors.Wrapf(errCollect, "%s: %v", line, err)
+	}
+	if name := c.Name(); name == "" || path.Base(name) != "make" {
+		return nil, false, collectCalls([]shCall{raw}, nil, own)
+	}
+	if slices.Contains(wrapped, "env") {
+		own.Names["env"] = true
+	}
+	child, err := a.childMake(ctx, parent, c, cleared, line, depth)
+	return child, true, err
+}
+
+// childMake は、行 line の子の make の起動 c を、親 parent から引き継いで辿り直した要求を返します。cleared は、前置きが
+// env を写せない形で変えたか（env -i、変数を消す置換）で、その後ろの子の make は読めない。
+func (a *analyzer) childMake(ctx context.Context, parent makeInvocation, c shCall, cleared bool, line string, depth int) (*needs, error) {
+	if cleared {
+		return nil, xerrors.Wrapf(errCollect, "env -i か変数を消す置換の後ろの子の make は、env を写せないので読めません: %s", line)
+	}
+	inv, err := childMakeInvocation(parent, c, line)
+	if err != nil {
+		return nil, err
+	}
+	return a.walk(ctx, inv, depth+1)
+}
+
+// childMakeInvocation は、行 line の子の make の起動 c を、親 parent から引き継いだ起動に組みます。引数はすべて字面で
+// 決まり、checkChildArgs を通ることを要する。前置きの代入（env A=1 $(MAKE) ... を含む）は、子の make の env になる。
+func childMakeInvocation(parent makeInvocation, c shCall, line string) (makeInvocation, error) {
+	args := make([]string, 0, len(c.Words)-1)
+	for i := 1; i < len(c.Words); i++ {
+		if !c.Literal[i] {
+			return makeInvocation{}, xerrors.Wrapf(errCollect, "子の make の引数が字面で決まりません: %s", line)
+		}
+		args = append(args, c.Words[i])
+	}
+	if err := checkChildArgs(args); err != nil {
+		return makeInvocation{}, xerrors.Wrapf(errCollect, "%s: %v", line, err)
+	}
+	inv := childInvocation(parent, args)
+	if len(c.Assigns) == 0 {
+		return inv, nil
+	}
+	env := maps.Clone(inv.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	for k, v := range c.Assigns {
+		if v == shcall.DynamicValue {
+			return makeInvocation{}, xerrors.Wrapf(errCollect, "子の make の前置きの %s の値が字面で決まりません: %s", k, line)
+		}
+		env[k] = v
+	}
+	inv.Env = env
+	return inv, nil
+}
+
+// checkSetChildren は、行 line の要求 own のうち check-set の組の入口ごとに、組の子の make を辿り直した要求の和を返します。
+// check-set の起動が無ければ nil。
+func (a *analyzer) checkSetChildren(ctx context.Context, parent makeInvocation, own *needs, line string, depth int) (*needs, error) {
+	var out *needs
 	for _, t := range own.Tools {
 		if t.Tool != "check-set" {
 			continue
@@ -165,13 +204,12 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 		if err != nil {
 			return nil, err
 		}
-		children.merge(child)
-		found = true
+		if out == nil {
+			out = newNeeds()
+		}
+		out.merge(child)
 	}
-	if !found {
-		return nil, xerrors.Wrapf(errCollect, "-n でも実行される行のうち、子の make も check-set も起動しない行は読めません: %s", line)
-	}
-	return children, nil
+	return out, nil
 }
 
 // childInvocation は、子の make の起動を、親の env と、親の引数の変数の代入を引き継いで組みます。

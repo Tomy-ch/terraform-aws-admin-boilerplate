@@ -230,13 +230,8 @@ func queryWords(cmd string) ([]string, bool) {
 	if st.Negated || st.Background || st.Coprocess {
 		return nil, false
 	}
-	for _, r := range st.Redirs {
-		if r.N == nil || r.N.Value != "2" || r.Op != syntax.RdrOut || r.Word == nil {
-			return nil, false
-		}
-		if w, ok := shcall.WordLiteral(r.Word); !ok || w != "/dev/null" {
-			return nil, false
-		}
+	if !onlyStderrToDevNull(st.Redirs) {
+		return nil, false
 	}
 	ce, ok := st.Cmd.(*syntax.CallExpr)
 	if !ok || len(ce.Assigns) > 0 || len(ce.Args) == 0 {
@@ -251,4 +246,17 @@ func queryWords(cmd string) ([]string, bool) {
 		words = append(words, v)
 	}
 	return words, true
+}
+
+// onlyStderrToDevNull は、リダイレクトがすべて 2>/dev/null（宛先が字面で決まるもの）かを返します。
+func onlyStderrToDevNull(redirs []*syntax.Redirect) bool {
+	for _, r := range redirs {
+		if r.N == nil || r.N.Value != "2" || r.Op != syntax.RdrOut || r.Word == nil {
+			return false
+		}
+		if w, ok := shcall.WordLiteral(r.Word); !ok || w != "/dev/null" {
+			return false
+		}
+	}
+	return true
 }

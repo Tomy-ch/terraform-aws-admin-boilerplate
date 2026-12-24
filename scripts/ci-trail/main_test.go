@@ -81,37 +81,50 @@ func fakeAWS(t *testing.T, responses map[string][]byte, calls *[]string) awsFunc
 	return func(profile string, args ...string) ([]byte, error) {
 		call := strings.TrimSpace(profile + " " + strings.Join(args, " "))
 		*calls = append(*calls, call)
-		allowed := len(args) >= 2 && (args[0] == "sts" && args[1] == "get-caller-identity" || args[0] == "cloudtrail" && args[1] == "lookup-events")
-		if !allowed {
+		if !readOnlyTrailCall(args) {
 			t.Errorf("読み取りの2操作の外の aws の呼び出し: %s", call)
 
 			return nil, errAWS
 		}
-
 		if args[0] == "sts" {
-			raw, ok := responses[strings.TrimSpace(profile+" sts")]
-			switch {
-			case !ok:
-				return []byte(userARN), nil
-			case raw == nil:
+			return fakeCallerIdentity(responses, profile)
+		}
+
+		return fakeLookup(responses, call)
+	}
+}
+
+// readOnlyTrailCall は、aws の引数が sts get-caller-identity か cloudtrail lookup-events かを返す。
+func readOnlyTrailCall(args []string) bool {
+	return len(args) >= 2 && (args[0] == "sts" && args[1] == "get-caller-identity" || args[0] == "cloudtrail" && args[1] == "lookup-events")
+}
+
+// fakeCallerIdentity は、"<profile> sts" の key の応答を返す（無ければ IAM user、値が nil なら errAWS）。
+func fakeCallerIdentity(responses map[string][]byte, profile string) ([]byte, error) {
+	raw, ok := responses[strings.TrimSpace(profile+" sts")]
+	switch {
+	case !ok:
+		return []byte(userARN), nil
+	case raw == nil:
+		return nil, errAWS
+	}
+
+	return raw, nil
+}
+
+// fakeLookup は、call を部分文字列に持つ key の応答を返す（無ければ空の Events、値が nil なら errAWS）。
+func fakeLookup(responses map[string][]byte, call string) ([]byte, error) {
+	for k, v := range responses {
+		if !strings.HasSuffix(k, "sts") && strings.Contains(call, k) {
+			if v == nil {
 				return nil, errAWS
 			}
 
-			return raw, nil
+			return v, nil
 		}
-
-		for k, v := range responses {
-			if !strings.HasSuffix(k, "sts") && strings.Contains(call, k) {
-				if v == nil {
-					return nil, errAWS
-				}
-
-				return v, nil
-			}
-		}
-
-		return []byte(`{"Events":[]}`), nil
 	}
+
+	return []byte(`{"Events":[]}`), nil
 }
 
 // profileEnv は、make が AWS_PROFILE だけを渡した環境。

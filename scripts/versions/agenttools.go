@@ -95,11 +95,14 @@ type execSpec struct {
 	argvSlice  bool
 }
 
+// osExecPath は、os/exec の import のパス。
+const osExecPath = "os/exec"
+
 // execFuncs は、import のパスごとの、コマンドを起動する関数。
 var execFuncs = map[string]map[string]execSpec{
-	"os/exec": {"Command": {name: 0, argv: 1}, "CommandContext": {name: 1, argv: 2}, "LookPath": {name: 0, argv: -1}},
-	"syscall": {"Exec": {name: 0, argv: 1, argvSlice: true}},
-	"os":      {"StartProcess": {name: 0, argv: 1, argvSlice: true}},
+	osExecPath: {"Command": {name: 0, argv: 1}, "CommandContext": {name: 1, argv: 2}, "LookPath": {name: 0, argv: -1}},
+	"syscall":  {"Exec": {name: 0, argv: 1, argvSlice: true}},
+	"os":       {"StartProcess": {name: 0, argv: 1, argvSlice: true}},
 }
 
 // shellNames は、-c の次の引数を本文として実行するシェル。shellCFlag は、-c を含む短い option の塊（-c・-ec など）。
@@ -417,7 +420,9 @@ func inspectRuleGo(gos []indexFile, names map[string]bool) ([]ruleFinding, error
 // パッケージを読めなければ、呼び出しを見分けられないので errAgentRuleTypes。
 func checkRulePackage(fset *token.FileSet, files []*ast.File, paths map[*ast.File]string, imp *ruleImporter, names map[string]bool) ([]ruleFinding, error) {
 	info := newRuleInfo()
-	conf := types.Config{Importer: imp, Error: func(error) {}}
+	conf := types.Config{Importer: imp, Error: func(error) {
+		// 型の誤りは上の理由で落とさないので、受け取って捨てる。
+	}}
 	_, _ = conf.Check(files[0].Name.Name, fset, files, info) // 誤りは上の理由で落とさない
 	if len(imp.failed) > 0 {
 		return nil, xerrors.Wrapf(errAgentRuleTypes, "%s", strings.Join(imp.failed, ", "))
@@ -684,7 +689,7 @@ func isExecCmd(t types.Type) bool {
 	}
 	obj := named.Obj()
 
-	return obj.Pkg() != nil && obj.Pkg().Path() == "os/exec" && obj.Name() == "Cmd"
+	return obj.Pkg() != nil && obj.Pkg().Path() == osExecPath && obj.Name() == "Cmd"
 }
 
 // sliceElems は、e が slice の literal なら、要素を添字の順に返します（添字の欠けたところは nil）。添字を定数で

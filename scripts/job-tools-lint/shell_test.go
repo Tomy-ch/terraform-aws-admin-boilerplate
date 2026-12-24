@@ -224,3 +224,19 @@ func Test_queryWords(t *testing.T) {
 		assert.False(t, ok, name)
 	}
 }
+
+func Test_onlyStderrToDevNull(t *testing.T) {
+	t.Parallel()
+	redirs := func(src string) []*syntax.Redirect {
+		f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+		require.NoError(t, err)
+		require.Len(t, f.Stmts, 1)
+		return f.Stmts[0].Redirs
+	}
+	assert.True(t, onlyStderrToDevNull(redirs("x")), "リダイレクトが無い")
+	assert.True(t, onlyStderrToDevNull(redirs("x 2>/dev/null")))
+	assert.False(t, onlyStderrToDevNull(redirs("x >/dev/null")), "標準出力")
+	assert.False(t, onlyStderrToDevNull(redirs("x 2>out")), "宛先が /dev/null でない")
+	assert.False(t, onlyStderrToDevNull(redirs(`x 2>"$f"`)), "宛先が字面で決まらない")
+	assert.False(t, onlyStderrToDevNull(redirs("x 2>>/dev/null")), "追記")
+}
