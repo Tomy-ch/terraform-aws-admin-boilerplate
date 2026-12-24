@@ -8,7 +8,7 @@
 | パス | 中身 |
 | --- | --- |
 | `config.toml` | sandbox・承認・資格情報の環境変数の除外・AGENTS.md の読み込みの上限 |
-| `hooks.json`、`hooks/` | セッションの開始で CODEX.md を渡す hook |
+| `hooks.json`、`hooks/` | hook。`hooks.json` は `make agent-rules-apply` の生成物で、手で編集しない。セッションの開始で CODEX.md を渡す固定の hook（`hooks/`）と、Claude Code と同じ hook の表（`scripts/lib/agentrules`）の Codex の行（checkout の知らせ・doc-router・closed-loop の打刻）を持つ |
 | `rules/` | Codex が走らせないコマンド。どのファイルも `make agent-rules-apply` の生成物で、手で編集しない。make target の禁止（`make-targets.rules`）は make target の宣言から、ほかは操作の宣言（`scripts/lib/agentrules`）から作り、Claude Code の設定（`.claude/settings.json`）と同じ宣言を共有する |
 | `skills/<名前>/` | スキル。`SKILL.md` と `agents/openai.yaml` の対 |
 | `agents/<名前>.toml` | 読み取り専用の役（finder・verifier など）。スキルが並行の作業を任せる先 |
