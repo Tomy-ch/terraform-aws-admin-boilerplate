@@ -525,3 +525,33 @@ func Test_requireForEachLocal(t *testing.T) {
 		})
 	}
 }
+
+func Test_delegatedPrincipalsExpr(t *testing.T) {
+	t.Parallel()
+
+	t.Run("output delegated_admin の value の service_principals の式を返す", func(t *testing.T) {
+		t.Parallel()
+
+		expr, err := delegatedPrincipalsExpr(parseHCL(t, "output \"delegated_admin\" {\n  value = {\n    service_principals = [\"a\"]\n  }\n}\n"))
+		require.NoError(t, err)
+
+		v, diags := expr.Value(nil)
+		require.False(t, diags.HasErrors())
+		assert.Equal(t, 1, v.LengthInt())
+	})
+
+	for name, src := range map[string]string{
+		"output が無ければ":             "",
+		"output が2つ在れば":            "output \"delegated_admin\" {\n  value = {}\n}\noutput \"delegated_admin\" {\n  value = {}\n}\n",
+		"value が無ければ":              "output \"delegated_admin\" {}\n",
+		"value が object の構文でなければ":  "output \"delegated_admin\" {\n  value = 1\n}\n",
+		"service_principals が無ければ": "output \"delegated_admin\" {\n  value = {\n    x = 1\n  }\n}\n",
+	} {
+		t.Run(name+"、errDeclShape を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := delegatedPrincipalsExpr(parseHCL(t, src))
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}

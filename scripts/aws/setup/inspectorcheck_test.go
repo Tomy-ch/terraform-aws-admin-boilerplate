@@ -1279,3 +1279,333 @@ func Test_summarizeStates(t *testing.T) {
 		assert.Equal(t, "なし", summarizeStates(d, world, map[string]map[string]inspectorAccountState{}, "1"))
 	})
 }
+
+func Test_inspectorEffective_scanDiffs(t *testing.T) {
+	t.Parallel()
+
+	d := inspectorDecl{scans: []inspectorScan{inspectorScanKinds["ec2_scanning"]}}
+	regions := []string{"ap-northeast-1", "us-east-1"}
+	scan := inspectorScanKinds["ec2_scanning"]
+
+	t.Run("有効のリージョンが宣言と一致し、無効の一覧が空なら違いを返さない", func(t *testing.T) {
+		t.Parallel()
+
+		e := inspectorEffective{enable: map[string][]string{"ec2_scanning": {"us-east-1", "ap-northeast-1"}}, disable: map[string][]string{}}
+		assert.Empty(t, e.scanDiffs(d, scan, regions))
+	})
+
+	t.Run("有効のリージョンの不足と、無効の一覧を違いとして返す", func(t *testing.T) {
+		t.Parallel()
+
+		e := inspectorEffective{enable: map[string][]string{"ec2_scanning": {"ap-northeast-1"}}, disable: map[string][]string{"ec2_scanning": {"us-east-1"}}}
+		assert.Equal(t, []string{"ec2_scanning の有効のリージョンに不足 us-east-1・余分 なし", "ec2_scanning の無効のリージョンに us-east-1"}, e.scanDiffs(d, scan, regions))
+	})
+}
+
+func Test_inspectorAccountStatus_state(t *testing.T) {
+	t.Parallel()
+
+	status := func(t *testing.T, raw string) inspectorAccountStatus {
+		t.Helper()
+
+		var a inspectorAccountStatus
+		require.NoError(t, json.Unmarshal([]byte(raw), &a))
+
+		return a
+	}
+
+	scans := []inspectorScan{inspectorScanKinds["ec2_scanning"]}
+
+	t.Run("欄ごとの状態を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := status(t, icState("222222222222", "DISABLED")).state(scans, "w: ")
+		require.NoError(t, err)
+		assert.Equal(t, "DISABLED", got.status["ec2"])
+		assert.Equal(t, "ENABLED", got.status["lambdaCode"])
+	})
+
+	t.Run("要る欄の状態が無ければ errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := status(t, `{"accountId":"1","resourceState":{"ecr":{"status":"ENABLED"}}}`).state(scans, "w: ")
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.Contains(t, err.Error(), "w: resourceState に ec2 の状態がありません")
+	})
+
+	t.Run("知らない値の状態があれば errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := status(t, `{"accountId":"1","resourceState":{"ec2":{"status":"ENABLED"},"ecr":{"status":"WHAT"}}}`).state(scans, "w: ")
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+}
+
+// icTestWorld は、security・prd・dev の3つのアカウントと2つのリージョンの inspectorOrg。
+func icTestWorld() inspectorOrg {
+	return inspectorOrg{orgMembers: orgMembers{accounts: []orgAccount{{ID: "222222222222"}, {ID: "333333333333"}, {ID: "444444444444"}},
+		names: map[string]string{"222222222222": "security", "333333333333": "prd", "444444444444": "dev"}}, regions: []string{"ap-northeast-1", "us-east-1"}}
+}
+
+func Test_checkInspectorEffectives(t *testing.T) {
+	t.Parallel()
+
+	inScope := map[string]bool{"333333333333": true}
+
+	t.Run("範囲の外のアカウントは実効の policy が無いことを、範囲のアカウントは宣言との一致を行にする", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		o, _ := icOptions(t, f, icFiles())
+		d, err := readInspectorDecl(testOptionsUC(icFiles()))
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+
+		require.NoError(t, checkInspectorEffectives(o, newReport(&out, "x"), d, icTestWorld(), inScope, true))
+		assert.Contains(t, out.String(), "✅ security（範囲の外）に実効の Inspector の policy が無い")
+		assert.Contains(t, out.String(), "✅ dev（範囲の外）に実効の Inspector の policy が無い")
+		assert.Contains(t, out.String(), "prd の実効の Inspector の policy が宣言と一致する")
+	})
+
+	t.Run("範囲が宣言と違えば、範囲のアカウントの policy を読まない", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		o, _ := icOptions(t, f, icFiles())
+
+		var out bytes.Buffer
+
+		require.NoError(t, checkInspectorEffectives(o, newReport(&out, "x"), inspectorDecl{}, icTestWorld(), inScope, false))
+		assert.NotContains(t, out.String(), "prd")
+		assert.NotContains(t, strings.Join(f.joined(), "\n"), "333333333333")
+	})
+}
+
+func Test_readInspectorRegionStates(t *testing.T) {
+	t.Parallel()
+
+	d := inspectorDecl{scans: []inspectorScan{inspectorScanKinds["ec2_scanning"]}}
+
+	t.Run("リージョンごとにアカウントの状態を読む", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		got, err := readInspectorRegionStates(namedClient(f, inspectorStatusRead), d, icTestWorld(), map[string]bool{"333333333333": true})
+		require.NoError(t, err)
+		assert.Len(t, got, 2)
+		assert.Equal(t, "DISABLED", got["us-east-1"]["444444444444"].status["ec2"])
+	})
+
+	t.Run("範囲のアカウントの状態が読めなければ errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		f.responses[icStatusCall] = ok(`{"accounts":[` + icState("222222222222", "ENABLED") + `,` + icState("444444444444", "ENABLED") +
+			`],"failedAccounts":[{"accountId":"333333333333","errorCode":"ACCESS_DENIED"}]}`)
+		_, err := readInspectorRegionStates(namedClient(f, inspectorStatusRead), d, icTestWorld(), map[string]bool{"333333333333": true})
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+}
+
+// icTestStates は、prd の ec2 が ap-northeast-1 で ENABLED、us-east-1 で DISABLED の状態。
+func icTestStates() map[string]map[string]inspectorAccountState {
+	return map[string]map[string]inspectorAccountState{
+		"ap-northeast-1": {"333333333333": {status: map[string]string{"ec2": "ENABLED"}}},
+		"us-east-1":      {"333333333333": {status: map[string]string{"ec2": "DISABLED"}}},
+	}
+}
+
+func Test_inspectorScanLacks(t *testing.T) {
+	t.Parallel()
+
+	scan := inspectorScanKinds["ec2_scanning"]
+	d := inspectorDecl{scans: []inspectorScan{scan}}
+
+	t.Run("範囲のアカウントの宣言どおりでないリージョンを名前ごとに返す", func(t *testing.T) {
+		t.Parallel()
+
+		got := inspectorScanLacks(d, icTestWorld(), map[string]bool{"333333333333": true}, icTestStates(), scan)
+		assert.Equal(t, []string{"prd: us-east-1=DISABLED"}, got)
+	})
+
+	t.Run("範囲の外のアカウントは見ない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, inspectorScanLacks(d, icTestWorld(), map[string]bool{}, icTestStates(), scan))
+	})
+}
+
+func Test_inspectorScanOff(t *testing.T) {
+	t.Parallel()
+
+	scan := inspectorScanKinds["ec2_scanning"]
+
+	t.Run("ENABLED でないリージョンを <リージョン>=<状態> で返す", func(t *testing.T) {
+		t.Parallel()
+
+		got := inspectorScanOff(inspectorDecl{}, scan, []string{"ap-northeast-1", "us-east-1", "eu-west-1"}, icTestStates(), "333333333333")
+		assert.Equal(t, []string{"us-east-1=DISABLED", "eu-west-1="}, got)
+	})
+}
+
+func Test_judgeInspectorScan(t *testing.T) {
+	t.Parallel()
+
+	scan := inspectorScan{control: "Inspector.1"}
+
+	t.Run("欠けが無ければ ✅ の1行だけを出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		judgeInspectorScan(r, &out, inspectorDecl{}, scan, nil)
+		assert.Zero(t, r.ngs)
+		assert.Contains(t, out.String(), "✅ Inspector.1: 範囲のアカウントのすべてが、宣言のリージョンのすべてで ENABLED")
+	})
+
+	t.Run("欠けがあれば ❌ にして内訳を出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		judgeInspectorScan(r, &out, inspectorDecl{}, scan, []string{"prd: us-east-1=DISABLED"})
+		assert.Equal(t, 1, r.ngs)
+		assert.Contains(t, out.String(), "  有効でない: prd: us-east-1=DISABLED\n")
+	})
+}
+
+func Test_printUnavailableCodeScans(t *testing.T) {
+	t.Parallel()
+
+	t.Run("提供の無いリージョンの範囲のアカウントの欄を、無ければ「欄が無い」として出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		states := map[string]map[string]inspectorAccountState{"us-east-1": {"333333333333": {status: map[string]string{inspectorCodeScan.field: "DISABLED"}}}}
+		printUnavailableCodeScans(&out, inspectorDecl{unavailable: []string{"us-east-1", "eu-west-1"}}, icTestWorld(), map[string]bool{"333333333333": true, "444444444444": true}, states)
+		assert.Equal(t, "  prd の us-east-1 の "+inspectorCodeScan.field+"（提供なし。リージョンの例外の記録）: DISABLED\n"+
+			"  dev の us-east-1 の "+inspectorCodeScan.field+"（提供なし。リージョンの例外の記録）: 欄が無い\n", out.String())
+	})
+}
+
+func Test_inspectorUnassociated(t *testing.T) {
+	t.Parallel()
+
+	t.Run("関連づいていない範囲のメンバーのリージョンを返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		o, _ := icOptions(t, f, icFiles())
+		got, err := inspectorUnassociated(o, testClient(f), icTestWorld(), map[string]bool{"333333333333": true, "444444444444": true}, "222222222222")
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"444444444444": {"ap-northeast-1", "us-east-1"}}, got)
+	})
+
+	t.Run("範囲の委任管理者の指定が別のアカウントなら、委任管理者のリージョンを返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		f.responses[inspectorListAdmins+icOrg] = ok(`{"delegatedAdminAccounts":[{"accountId":"333333333333","status":"ENABLED"}]}`)
+		o, _ := icOptions(t, f, icFiles())
+		got, err := inspectorUnassociated(o, testClient(f), icTestWorld(), map[string]bool{"222222222222": true}, "222222222222")
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"222222222222": {"ap-northeast-1", "us-east-1"}}, got)
+	})
+}
+
+func Test_unassociatedMembers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("範囲の、委任管理者の外の、関連づけが ENABLED でないアカウントを返す", func(t *testing.T) {
+		t.Parallel()
+
+		members := map[string]string{"333333333333": "ENABLED", "444444444444": "CREATED"}
+		got := unassociatedMembers(icTestWorld(), map[string]bool{"222222222222": true, "333333333333": true, "444444444444": true}, "222222222222", members)
+		assert.Equal(t, []string{"444444444444"}, got)
+	})
+}
+
+func Test_inspectorAdminDelegated(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		resp string
+		want bool
+	}{
+		"指定が本人だけで ENABLED なら true": {inspectorAdminJSON, true},
+		"指定が別のアカウントなら false":       {`{"delegatedAdminAccounts":[{"accountId":"333333333333","status":"ENABLED"}]}`, false},
+		"指定が ENABLED でなければ false":  {`{"delegatedAdminAccounts":[{"accountId":"222222222222","status":"DISABLE_IN_PROGRESS"}]}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := icWorld(t)
+			f.responses[inspectorListAdmins+icOrg] = ok(tc.resp)
+			o, _ := icOptions(t, f, icFiles())
+			got, err := inspectorAdminDelegated(o, "ap-northeast-1", "222222222222")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func Test_summarizeScanStates(t *testing.T) {
+	t.Parallel()
+
+	scan := inspectorScanKinds["ec2_scanning"]
+
+	t.Run("状態の値ごとのリージョンの数をまとめる", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "ec2=ENABLED 1・DISABLED 1", summarizeScanStates(scan, []string{"ap-northeast-1", "us-east-1"}, icTestStates(), "333333333333"))
+	})
+
+	t.Run("どのリージョンでも状態が無ければ空を返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, summarizeScanStates(scan, []string{"ap-northeast-1"}, icTestStates(), "444444444444"))
+	})
+}
+
+func Test_checkInspectorTargets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Root で ENABLED で付け先が宣言どおりなら、付け先の ID と真を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		o, org := icOptions(t, f, icFiles())
+		d, err := readInspectorDecl(testOptionsUC(icFiles()))
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+
+		ids, ok, err := checkInspectorTargets(o, newReport(&out, "x"), org, d)
+		require.NoError(t, err)
+		assert.True(t, ok)
+		assert.Equal(t, []string{"ou-r1ab-prod0000"}, ids)
+	})
+
+	t.Run("Root で ENABLED でなければ、付け先を読まずに偽を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		f.responses["organizations list-roots"+icOrg] = ok(`{"Roots":[{"Id":"r-r1ab","PolicyTypes":[]}]}`)
+		o, org := icOptions(t, f, icFiles())
+		d, err := readInspectorDecl(testOptionsUC(icFiles()))
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		_, ok, err := checkInspectorTargets(o, r, org, d)
+		require.NoError(t, err)
+		assert.False(t, ok)
+		assert.Equal(t, 1, r.ngs)
+		assert.NotContains(t, strings.Join(f.joined(), "\n"), "list-policies")
+	})
+}

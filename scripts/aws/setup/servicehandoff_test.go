@@ -111,46 +111,56 @@ func (g *handoffGH) fn() ghFunc {
 
 		switch {
 		case len(args) == 8 && args[1] == "list" && args[3] == testRepo && args[6] == "--json":
-			g.lists++
-			if g.failList[g.lists] {
-				return fail(g.t, "HTTP 500 "+hoLeak)
-			}
-
-			var out []map[string]string
-			for _, n := range slices.Sorted(maps.Keys(g.secrets[args[5]])) {
-				out = append(out, map[string]string{"name": n, "updatedAt": g.secrets[args[5]][n].Format(time.RFC3339)})
-			}
-
-			b, err := json.Marshal(out)
-			require.NoError(g.t, err)
-
-			if out == nil {
-				b = []byte("[]")
-			}
-
-			return ok(string(b))
+			return g.list(args[5])
 		case len(args) == 7 && args[1] == "set" && args[4] == testRepo:
-			env, name := args[6], args[2]
-			if g.failSet[env+" "+name] {
-				return fail(g.t, "HTTP 403 "+hoLeak+" "+string(stdin))
-			}
-
-			if g.secrets[env] == nil {
-				g.secrets[env] = map[string]time.Time{}
-			}
-
-			if !g.stale && !g.staleOne[env+" "+name] {
-				g.now = g.now.Add(time.Second)
-				g.secrets[env][name] = g.now
-			}
-
-			return ok("")
+			return g.set(stdin, args[6], args[2])
 		}
 
 		g.t.Errorf("想定していない gh の呼び出し: %v", args)
 
 		return fail(g.t, "unexpected")
 	}
+}
+
+// list は、environment env の secret の一覧（名前と更新日時）を返す。failList に当たる回は失敗する。g.mu を持って呼ぶ。
+func (g *handoffGH) list(env string) awsResult {
+	g.lists++
+	if g.failList[g.lists] {
+		return fail(g.t, "HTTP 500 "+hoLeak)
+	}
+
+	var out []map[string]string
+	for _, n := range slices.Sorted(maps.Keys(g.secrets[env])) {
+		out = append(out, map[string]string{"name": n, "updatedAt": g.secrets[env][n].Format(time.RFC3339)})
+	}
+
+	b, err := json.Marshal(out)
+	require.NoError(g.t, err)
+
+	if out == nil {
+		b = []byte("[]")
+	}
+
+	return ok(string(b))
+}
+
+// set は、environment env の secret name を置き、stale でなければ更新日時を1秒進める。failSet に当たれば失敗する。g.mu を持って
+// 呼ぶ。
+func (g *handoffGH) set(stdin []byte, env, name string) awsResult {
+	if g.failSet[env+" "+name] {
+		return fail(g.t, "HTTP 403 "+hoLeak+" "+string(stdin))
+	}
+
+	if g.secrets[env] == nil {
+		g.secrets[env] = map[string]time.Time{}
+	}
+
+	if !g.stale && !g.staleOne[env+" "+name] {
+		g.now = g.now.Add(time.Second)
+		g.secrets[env][name] = g.now
+	}
+
+	return ok("")
 }
 
 func (g *handoffGH) sets() []string {

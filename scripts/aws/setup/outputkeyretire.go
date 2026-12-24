@@ -17,6 +17,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// tfoutputSuffix は、output の暗号化の key の名前の接尾辞。
+const tfoutputSuffix = "-tfoutput"
+
 // 旧の出力の鍵（本リポジトリの -tfoutput の6本と、払い出しの -svc-<env>-tfoutput の3本）の、版の照合と退役の入口。
 
 const (
@@ -347,12 +350,12 @@ func resolveRetireAliases(project string, keys []retiringKey, aliases map[string
 	for i, k := range keys {
 		prefix := retireNamePrefix(project, k.env, k.service)
 
-		stateID, ok := aliases["alias/"+prefix+"-tfstate"]
+		stateID, ok := aliases[kmsAliasPrefix+prefix+"-tfstate"]
 		if !ok || stateID == "" {
 			return nil, xerrors.Wrapf(errPrecondition, "alias/%s-tfstate が無いか参照先が欠けています。退役の ID が現役の鍵と重ならないことを確かめられません", prefix)
 		}
 
-		target, aliased := aliases["alias/"+prefix+"-tfoutput"]
+		target, aliased := aliases[kmsAliasPrefix+prefix+tfoutputSuffix]
 		if aliased && target != k.id {
 			return nil, xerrors.Wrapf(errPrecondition, "alias/%s-tfoutput が、退役の鍵 %s ではない鍵を指しています。どちらも書きません", prefix, k.id)
 		}
@@ -379,6 +382,45 @@ type objectVersion struct {
 	latest       bool
 }
 
+// objectVersionPage は、list-object-versions の1頁。
+type objectVersionPage struct {
+	IsTruncated *bool  `json:"IsTruncated"`
+	NextKey     string `json:"NextKeyMarker"`
+	NextVersion string `json:"NextVersionIdMarker"`
+	Versions    []struct {
+		Key          string `json:"Key"`
+		VersionID    string `json:"VersionId"`
+		LastModified string `json:"LastModified"`
+		IsLatest     bool   `json:"IsLatest"`
+	} `json:"Versions"`
+	DeleteMarkers []struct {
+		Key       string `json:"Key"`
+		VersionID string `json:"VersionId"`
+	} `json:"DeleteMarkers"`
+}
+
+// entries は、頁の版と、削除の印の数を返す。版の Key・VersionId・LastModified か、削除の印の Key・VersionId が欠ければ
+// errAWSResponse。
+func (p objectVersionPage) entries() ([]objectVersion, int, error) {
+	out := make([]objectVersion, 0, len(p.Versions))
+
+	for _, v := range p.Versions {
+		if v.Key == "" || v.VersionID == "" || v.LastModified == "" {
+			return nil, 0, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 版の Key・VersionId・LastModified を読めません")
+		}
+
+		out = append(out, objectVersion{key: v.Key, versionID: v.VersionID, lastModified: v.LastModified, latest: v.IsLatest})
+	}
+
+	for _, m := range p.DeleteMarkers {
+		if m.Key == "" || m.VersionID == "" {
+			return nil, 0, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 削除の印の Key・VersionId を読めません")
+		}
+	}
+
+	return out, len(p.DeleteMarkers), nil
+}
+
 // listBucketVersions は、Bucket の全版を、続きの印を辿って頁の終わりまで読み、版と削除の印の数を返す。続きの印が欠けるか、
 // 既に読んだ印に戻るか、頁が maxVersionPages を超えれば、全部を読めたと言えないので errAWSResponse。
 func listBucketVersions(c *client, bucket string) ([]objectVersion, int, error) {
@@ -391,23 +433,9 @@ func listBucketVersions(c *client, bucket string) ([]objectVersion, int, error) 
 	seen := map[[2]string]bool{}
 
 	for range maxVersionPages {
-		var page struct {
-			IsTruncated *bool  `json:"IsTruncated"`
-			NextKey     string `json:"NextKeyMarker"`
-			NextVersion string `json:"NextVersionIdMarker"`
-			Versions    []struct {
-				Key          string `json:"Key"`
-				VersionID    string `json:"VersionId"`
-				LastModified string `json:"LastModified"`
-				IsLatest     bool   `json:"IsLatest"`
-			} `json:"Versions"`
-			DeleteMarkers []struct {
-				Key       string `json:"Key"`
-				VersionID string `json:"VersionId"`
-			} `json:"DeleteMarkers"`
-		}
+		var page objectVersionPage
 
-		args := []string{"s3api", "list-object-versions", "--bucket", bucket, "--no-paginate"}
+		args := []string{"s3api", "list-object-versions", flagBucket, bucket, flagNoPaginate}
 		if marker[0] != "" {
 			args = append(args, "--key-marker", marker[0], "--version-id-marker", marker[1])
 		}
@@ -420,21 +448,13 @@ func listBucketVersions(c *client, bucket string) ([]objectVersion, int, error) 
 			return nil, 0, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: IsTruncated を読めません")
 		}
 
-		for _, v := range page.Versions {
-			if v.Key == "" || v.VersionID == "" || v.LastModified == "" {
-				return nil, 0, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 版の Key・VersionId・LastModified を読めません")
-			}
-
-			out = append(out, objectVersion{key: v.Key, versionID: v.VersionID, lastModified: v.LastModified, latest: v.IsLatest})
+		versions, n, err := page.entries()
+		if err != nil {
+			return nil, 0, err
 		}
 
-		for _, m := range page.DeleteMarkers {
-			if m.Key == "" || m.VersionID == "" {
-				return nil, 0, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 削除の印の Key・VersionId を読めません")
-			}
-
-			markers++
-		}
+		out = append(out, versions...)
+		markers += n
 
 		if !*page.IsTruncated {
 			return out, markers, nil
@@ -468,7 +488,7 @@ func headVersionKey(c *client, bucket string, v objectVersion) (string, error) {
 		SSEKMSKeyID string `json:"SSEKMSKeyId"`
 	}
 
-	if err := c.read(&head, "s3api", "head-object", "--bucket", bucket, "--key", v.key, "--version-id", v.versionID); err != nil {
+	if err := c.read(&head, "s3api", "head-object", flagBucket, bucket, "--key", v.key, flagVersionID, v.versionID); err != nil {
 		return "", quietAWS("s3api head-object", err)
 	}
 
@@ -506,7 +526,7 @@ func tallyBucket(c *client, bucket, stateID, retiringID string) (bucketTally, er
 		} `json:"ServerSideEncryptionConfiguration"`
 	}
 
-	if err := c.read(&enc, "s3api", "get-bucket-encryption", "--bucket", bucket); err != nil {
+	if err := c.read(&enc, "s3api", "get-bucket-encryption", flagBucket, bucket); err != nil {
 		return bucketTally{}, quietAWS("s3api get-bucket-encryption", err)
 	}
 
@@ -808,7 +828,7 @@ func noDuplicateKeys(b []byte) error {
 // ManageOutputKey の文が無いことを、R の client で確かめる（PR-1 の apply の副作用）。policy が無い・版を読めない・Statement を
 // 読めないことを「文が無い」と読まない。
 func requireNoManageOutputKey(o options, e *retireEnv) error {
-	arn := "arn:" + e.caller.partition + ":iam::" + e.caller.account + ":policy/" + o.project + "-" + e.env + "-ci-apply-identity-manage"
+	arn := "arn:" + e.caller.partition + iamARNInfix + e.caller.account + ":policy/" + o.project + "-" + e.env + "-ci-apply-identity-manage"
 
 	var policy struct {
 		Policy *struct {
@@ -830,7 +850,7 @@ func requireNoManageOutputKey(o options, e *retireEnv) error {
 		} `json:"PolicyVersion"`
 	}
 
-	if err := e.read.read(&version, "iam", "get-policy-version", "--policy-arn", arn, "--version-id", policy.Policy.DefaultVersionID); err != nil {
+	if err := e.read.read(&version, "iam", "get-policy-version", "--policy-arn", arn, flagVersionID, policy.Policy.DefaultVersionID); err != nil {
 		return quietAWS("iam get-policy-version", err)
 	}
 
@@ -913,7 +933,7 @@ func describeOutputKey(c *client, id string) (keyMeta, error) {
 		} `json:"KeyMetadata"`
 	}
 
-	found, err := c.readOptional(kmsNotFound, &resp, "kms", "describe-key", "--key-id", id)
+	found, err := c.readOptional(kmsNotFound, &resp, "kms", "describe-key", flagKeyID, id)
 	if err != nil {
 		return keyMeta{}, quietAWS("kms describe-key", err)
 	}
@@ -940,7 +960,7 @@ func readKeyPolicy(c *client, id string) (string, error) {
 		Policy string `json:"Policy"`
 	}
 
-	if err := c.read(&resp, "kms", "get-key-policy", "--key-id", id, "--policy-name", "default"); err != nil {
+	if err := c.read(&resp, "kms", "get-key-policy", flagKeyID, id, "--policy-name", "default"); err != nil {
 		return "", quietAWS("kms get-key-policy", err)
 	}
 
@@ -954,7 +974,7 @@ func readKeyPolicy(c *client, id string) (string, error) {
 // breakGlassRoleARN は、env の identity root の local.break_glass_arn と同じ、/break-glass/ の path を含む break-glass の role の
 // ARN。STS のセッションの ARN は path を持たないので、そこからは組まない。
 func breakGlassRoleARN(project string, caller auditCaller) string {
-	return "arn:" + caller.partition + ":iam::" + caller.account + ":role/break-glass/" + project + "-break-glass"
+	return "arn:" + caller.partition + iamARNInfix + caller.account + ":role/break-glass/" + project + "-break-glass"
 }
 
 // retireStatement は、払い出しの鍵の Key Policy に足す1文。アカウントの root を Principal に、break-glass の role だけに、予約と
@@ -963,7 +983,7 @@ func retireStatement(project string, caller auditCaller) map[string]any {
 	return map[string]any{
 		"Sid":       retireStatementSid,
 		"Effect":    "Allow",
-		"Principal": map[string]any{"AWS": "arn:" + caller.partition + ":iam::" + caller.account + ":root"},
+		"Principal": map[string]any{"AWS": "arn:" + caller.partition + iamARNInfix + caller.account + ":root"},
 		"Action":    []any{"kms:ScheduleKeyDeletion", "kms:DeleteAlias"},
 		"Resource":  "*",
 		"Condition": map[string]any{"ArnEquals": map[string]any{"aws:PrincipalArn": breakGlassRoleARN(project, caller)}},
@@ -1416,7 +1436,7 @@ func putRetireStatement(o options, tg *keyRetireTarget) error {
 	}
 
 	if step == policyPut {
-		if err := e.write.write("kms", "put-key-policy", "--key-id", k.id, "--policy-name", "default", "--policy", want); err != nil {
+		if err := e.write.write("kms", "put-key-policy", flagKeyID, k.id, "--policy-name", "default", "--policy", want); err != nil {
 			return err
 		}
 	}
@@ -1456,7 +1476,7 @@ func retireOutputKey(o options, tg *keyRetireTarget, w io.Writer) error {
 			}
 		}
 
-		if err := e.write.write("kms", "schedule-key-deletion", "--key-id", k.id, "--pending-window-in-days", keyPendingWindowDays); err != nil {
+		if err := e.write.write("kms", "schedule-key-deletion", flagKeyID, k.id, "--pending-window-in-days", keyPendingWindowDays); err != nil {
 			return err
 		}
 	case keyStatePending:
@@ -1469,7 +1489,7 @@ func retireOutputKey(o options, tg *keyRetireTarget, w io.Writer) error {
 		return err
 	}
 
-	alias := "alias/" + retireNamePrefix(o.project, e.env, k.service) + "-tfoutput"
+	alias := kmsAliasPrefix + retireNamePrefix(o.project, e.env, k.service) + tfoutputSuffix
 
 	if target, found := aliases[alias]; found {
 		if target != k.id {
@@ -1508,7 +1528,7 @@ func verifyOutputKeysRetired(o options, targets []*keyRetireTarget, w io.Writer)
 			return err
 		}
 
-		alias := "alias/" + retireNamePrefix(o.project, e.env, k.service) + "-tfoutput"
+		alias := kmsAliasPrefix + retireNamePrefix(o.project, e.env, k.service) + tfoutputSuffix
 		_, aliased := aliases[e][alias]
 
 		r.check(meta.state == keyStatePending && meta.deletionDate != "" && !aliased,

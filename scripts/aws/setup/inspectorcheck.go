@@ -155,7 +155,7 @@ func readSampleSwitch(body *hclsyntax.Body, name string) (bool, error) {
 
 	// 式（1 == 2 など）も bool に評価できるので、字面が literal であることを先に求める。
 	if _, ok := attr.Expr.(*hclsyntax.LiteralValueExpr); !ok {
-		return false, xerrors.Wrap(errDeclShape, "locals の "+name+" が bool の literal ではありません")
+		return false, xerrors.Wrap(errDeclShape, localsSubject+name+" が bool の literal ではありません")
 	}
 
 	v, err := literal(attr)
@@ -164,7 +164,7 @@ func readSampleSwitch(body *hclsyntax.Body, name string) (bool, error) {
 	}
 
 	if v.Type() != cty.Bool {
-		return false, xerrors.Wrap(errDeclShape, "locals の "+name+" が bool の literal ではありません")
+		return false, xerrors.Wrap(errDeclShape, localsSubject+name+" が bool の literal ではありません")
 	}
 
 	return v.True(), nil
@@ -278,33 +278,42 @@ func (e inspectorEffective) matches(d inspectorDecl, regions []string) (bool, st
 	}
 
 	for _, s := range d.scans {
-		// sample:begin
-		// 止める形では、有効の一覧が空で、無効のリージョンが宣言と集合として一致する。
-		if d.off {
-			missing, extra := setDiff(d.wantRegions(s, regions), e.disable[s.key])
-			if len(missing) > 0 || len(extra) > 0 {
-				diffs = append(diffs, fmt.Sprintf("%s の無効のリージョンに不足 %s・余分 %s", s.key, joinOrNone(missing), joinOrNone(extra)))
-			}
-
-			if len(e.enable[s.key]) > 0 {
-				diffs = append(diffs, s.key+" の有効のリージョンに "+strings.Join(e.enable[s.key], "・"))
-			}
-
-			continue
-		}
-
-		// sample:end
-		missing, extra := setDiff(d.wantRegions(s, regions), e.enable[s.key])
-		if len(missing) > 0 || len(extra) > 0 {
-			diffs = append(diffs, fmt.Sprintf("%s の有効のリージョンに不足 %s・余分 %s", s.key, joinOrNone(missing), joinOrNone(extra)))
-		}
-
-		if len(e.disable[s.key]) > 0 {
-			diffs = append(diffs, s.key+" の無効のリージョンに "+strings.Join(e.disable[s.key], "・"))
-		}
+		diffs = append(diffs, e.scanDiffs(d, s, regions)...)
 	}
 
 	return len(diffs) == 0, strings.Join(diffs, "、")
+}
+
+// scanDiffs は、scan type s の有効のリージョンが宣言と集合として一致し、無効の一覧が空かを比べ、違いを返す。
+func (e inspectorEffective) scanDiffs(d inspectorDecl, s inspectorScan, regions []string) []string {
+	var diffs []string
+
+	// sample:begin
+	// 止める形では、有効の一覧が空で、無効のリージョンが宣言と集合として一致する。
+	if d.off {
+		missing, extra := setDiff(d.wantRegions(s, regions), e.disable[s.key])
+		if len(missing) > 0 || len(extra) > 0 {
+			diffs = append(diffs, fmt.Sprintf("%s の無効のリージョンに不足 %s・余分 %s", s.key, joinOrNone(missing), joinOrNone(extra)))
+		}
+
+		if len(e.enable[s.key]) > 0 {
+			diffs = append(diffs, s.key+" の有効のリージョンに "+strings.Join(e.enable[s.key], "・"))
+		}
+
+		return diffs
+	}
+
+	// sample:end
+	missing, extra := setDiff(d.wantRegions(s, regions), e.enable[s.key])
+	if len(missing) > 0 || len(extra) > 0 {
+		diffs = append(diffs, fmt.Sprintf("%s の有効のリージョンに不足 %s・余分 %s", s.key, joinOrNone(missing), joinOrNone(extra)))
+	}
+
+	if len(e.disable[s.key]) > 0 {
+		diffs = append(diffs, s.key+" の無効のリージョンに "+strings.Join(e.disable[s.key], "・"))
+	}
+
+	return diffs
 }
 
 // inspectorAccountState は、1つのリージョンの1つのアカウントの scan type ごとの状態（欄の名前から状態へ）。failed は、
@@ -314,19 +323,45 @@ type inspectorAccountState struct {
 	failed string
 }
 
+// inspectorAccountStatus は、batch-get-account-status の応答の accounts の1行。
+type inspectorAccountStatus struct {
+	AccountID     string `json:"accountId"`
+	ResourceState map[string]struct {
+		Status string `json:"status"`
+	} `json:"resourceState"`
+}
+
+// state は、行の scan type ごとの状態を返す。scans の欄の状態が無いか、どの欄でも知らない値なら、what を頭にした
+// errAWSResponse。scans の外の欄は、在れば読む。
+func (a inspectorAccountStatus) state(scans []inspectorScan, what string) (inspectorAccountState, error) {
+	s := inspectorAccountState{status: map[string]string{}}
+
+	for _, scan := range scans {
+		if _, ok := a.ResourceState[scan.field]; !ok {
+			return inspectorAccountState{}, xerrors.Wrap(errAWSResponse, what+"resourceState に "+scan.field+" の状態がありません")
+		}
+	}
+
+	for field, st := range a.ResourceState {
+		if !slices.Contains(inspectorStatuses, st.Status) {
+			return inspectorAccountState{}, xerrors.Wrap(errAWSResponse, what+"resourceState の "+field+" の状態が、知らない値です")
+		}
+
+		s.status[field] = st.Status
+	}
+
+	return s, nil
+}
+
 // readInspectorStates は、region で、ids のアカウントの scan type ごとの状態を読む。応答が要求したアカウントを欠くか、
 // 同じアカウントが2回現れるか、scans（そのリージョンで状態が要る scan type）の欄の状態が無いか、どの欄でも知らない値なら
 // errAWSResponse（欠けを「無効」と読まない）。scans の外の欄は、在れば読む。
 func readInspectorStates(c *client, region string, ids []string, scans []inspectorScan) (map[string]inspectorAccountState, error) {
-	what := "inspector2 batch-get-account-status（" + region + "）: "
+	label := "inspector2 batch-get-account-status（" + region + "）"
+	what := label + ": "
 
 	var resp struct {
-		Accounts *[]struct {
-			AccountID     string `json:"accountId"`
-			ResourceState map[string]struct {
-				Status string `json:"status"`
-			} `json:"resourceState"`
-		} `json:"accounts"`
+		Accounts       *[]inspectorAccountStatus `json:"accounts"`
 		FailedAccounts []struct {
 			AccountID string `json:"accountId"`
 			ErrorCode string `json:"errorCode"`
@@ -335,7 +370,7 @@ func readInspectorStates(c *client, region string, ids []string, scans []inspect
 
 	args := append([]string{"inspector2", "batch-get-account-status", "--account-ids"}, ids...)
 	if err := c.readIn(region, &resp, args...); err != nil {
-		return nil, quietAWS("inspector2 batch-get-account-status（"+region+"）", err)
+		return nil, quietAWS(label, err)
 	}
 
 	if resp.Accounts == nil {
@@ -349,20 +384,9 @@ func readInspectorStates(c *client, region string, ids []string, scans []inspect
 			return nil, xerrors.Wrap(errAWSResponse, what+"要求していないアカウントか、同じアカウントが2回在ります")
 		}
 
-		s := inspectorAccountState{status: map[string]string{}}
-
-		for _, scan := range scans {
-			if _, ok := a.ResourceState[scan.field]; !ok {
-				return nil, xerrors.Wrap(errAWSResponse, what+"resourceState に "+scan.field+" の状態がありません")
-			}
-		}
-
-		for field, st := range a.ResourceState {
-			if !slices.Contains(inspectorStatuses, st.Status) {
-				return nil, xerrors.Wrap(errAWSResponse, what+"resourceState の "+field+" の状態が、知らない値です")
-			}
-
-			s.status[field] = st.Status
+		s, err := a.state(scans, what)
+		if err != nil {
+			return nil, err
 		}
 
 		out[a.AccountID] = s
@@ -376,10 +400,8 @@ func readInspectorStates(c *client, region string, ids []string, scans []inspect
 		out[f.AccountID] = inspectorAccountState{failed: f.ErrorCode}
 	}
 
-	for _, id := range ids {
-		if _, ok := out[id]; !ok {
-			return nil, xerrors.Wrap(errAWSResponse, what+"要求したアカウントの状態がありません")
-		}
+	if slices.ContainsFunc(ids, func(id string) bool { _, ok := out[id]; return !ok }) {
+		return nil, xerrors.Wrap(errAWSResponse, what+"要求したアカウントの状態がありません")
 	}
 
 	return out, nil
@@ -394,19 +416,20 @@ func readInspectorMembers(c *client, region string) (map[string]string, error) {
 		} `json:"members"`
 	}
 
+	what := "inspector2 list-members（" + region + "）"
 	if err := c.readIn(region, &resp, "inspector2", "list-members"); err != nil {
-		return nil, quietAWS("inspector2 list-members（"+region+"）", err)
+		return nil, quietAWS(what, err)
 	}
 
 	if resp.Members == nil {
-		return nil, xerrors.Wrap(errAWSResponse, "inspector2 list-members（"+region+"）: members がありません")
+		return nil, xerrors.Wrap(errAWSResponse, what+": members がありません")
 	}
 
 	out := map[string]string{}
 
 	for _, m := range *resp.Members {
 		if m.AccountID == "" || m.RelationshipStatus == "" {
-			return nil, xerrors.Wrap(errAWSResponse, "inspector2 list-members（"+region+"）: accountId か relationshipStatus の無いメンバーが在ります")
+			return nil, xerrors.Wrap(errAWSResponse, what+": accountId か relationshipStatus の無いメンバーが在ります")
 		}
 
 		out[m.AccountID] = m.RelationshipStatus
@@ -484,23 +507,7 @@ func checkInspector(o options, c *client, w io.Writer, org organization) error {
 
 	r := newReport(w, "Inspector の有効化の policy を付けた後の確認")
 
-	root, err := readRoot(o.orgAWS)
-	if err != nil {
-		return quietAWS("organizations list-roots", err)
-	}
-
-	status, err := policyTypeStatus(root, inspectorPolicyType)
-	if err != nil {
-		return err
-	}
-
-	r.check(status == "ENABLED", "Root で "+inspectorPolicyType+" が ENABLED（今: "+status+"）")
-
-	if status != "ENABLED" {
-		return r.result()
-	}
-
-	targetIDs, targetsOK, err := checkPolicyTargets(o.orgAWS, r, org, inspectorPolicyType, o.project+"-"+inspectorPolicyKey, d.targets, nil)
+	targetIDs, targetsOK, err := checkInspectorTargets(o, r, org, d)
 	if err != nil {
 		return err
 	}
@@ -532,32 +539,8 @@ func checkInspector(o options, c *client, w io.Writer, org organization) error {
 		inScope[a.ID] = slices.Contains(want, world.names[a.ID])
 	}
 
-	for _, a := range world.accounts {
-		if !scopeOK && inScope[a.ID] {
-			continue
-		}
-
-		name := world.names[a.ID]
-
-		e, found, err := readInspectorEffective(o.orgAWS, a.ID, name)
-		if err != nil {
-			return err
-		}
-
-		if !inScope[a.ID] {
-			r.check(!found, name+"（範囲の外）に実効の Inspector の policy が無い")
-
-			continue
-		}
-
-		if !found {
-			r.ng(name + " の実効の Inspector の policy が宣言と一致する（今: 無い）")
-
-			continue
-		}
-
-		same, diff := e.matches(d, world.regions)
-		r.check(same, name+" の実効の Inspector の policy が宣言と一致する"+map[bool]string{true: "", false: "（" + diff + "）"}[same])
+	if err := checkInspectorEffectives(o, r, d, world, inScope, scopeOK); err != nil {
+		return err
 	}
 
 	_, found, err := readInspectorEffective(o.orgAWS, world.management, "管理アカウント")
@@ -591,8 +574,6 @@ func checkInspector(o options, c *client, w io.Writer, org organization) error {
 // 範囲に委任管理者本人が在れば、そのリージョンのすべてで委任管理者の指定が本人だけで ENABLED であることを見る。
 // 範囲のアカウントのすべてが満たすときだけ true。
 func checkInspectorAssociation(o options, c *client, r *report, d inspectorDecl, world inspectorOrg, inScope map[string]bool) (bool, error) {
-	unassociated := map[string][]string{}
-
 	var adminID string
 
 	for _, a := range world.accounts {
@@ -601,28 +582,9 @@ func checkInspectorAssociation(o options, c *client, r *report, d inspectorDecl,
 		}
 	}
 
-	for _, region := range world.regions {
-		members, err := readInspectorMembers(c, region)
-		if err != nil {
-			return false, err
-		}
-
-		for _, a := range world.accounts {
-			if inScope[a.ID] && a.ID != adminID && members[a.ID] != "ENABLED" {
-				unassociated[a.ID] = append(unassociated[a.ID], region)
-			}
-		}
-
-		if inScope[adminID] {
-			admins, err := inspectorAdmins(o.orgAWS, region)
-			if err != nil {
-				return false, err
-			}
-
-			if len(admins) != 1 || admins[0].AccountID != adminID || admins[0].Status != "ENABLED" {
-				unassociated[adminID] = append(unassociated[adminID], region)
-			}
-		}
+	unassociated, err := inspectorUnassociated(o, c, world, inScope, adminID)
+	if err != nil {
+		return false, err
 	}
 
 	for _, a := range world.accounts {
@@ -641,94 +603,75 @@ func checkInspectorAssociation(o options, c *client, r *report, d inspectorDecl,
 	return len(unassociated) == 0, nil
 }
 
+// inspectorUnassociated は、範囲のアカウントごとに、委任管理者に関連づいていない（委任管理者 adminID 本人なら、委任管理者の
+// 指定が本人だけで ENABLED でない）リージョンを返す。
+func inspectorUnassociated(o options, c *client, world inspectorOrg, inScope map[string]bool, adminID string) (map[string][]string, error) {
+	unassociated := map[string][]string{}
+
+	for _, region := range world.regions {
+		members, err := readInspectorMembers(c, region)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, id := range unassociatedMembers(world, inScope, adminID, members) {
+			unassociated[id] = append(unassociated[id], region)
+		}
+
+		if inScope[adminID] {
+			delegated, err := inspectorAdminDelegated(o, region, adminID)
+			if err != nil {
+				return nil, err
+			}
+
+			if !delegated {
+				unassociated[adminID] = append(unassociated[adminID], region)
+			}
+		}
+	}
+
+	return unassociated, nil
+}
+
+// unassociatedMembers は、範囲の一般のメンバー（adminID の外）のうち、members で関連づけが ENABLED でないアカウントの ID を、
+// world の順に返す。
+func unassociatedMembers(world inspectorOrg, inScope map[string]bool, adminID string, members map[string]string) []string {
+	var out []string
+
+	for _, a := range world.accounts {
+		if inScope[a.ID] && a.ID != adminID && members[a.ID] != "ENABLED" {
+			out = append(out, a.ID)
+		}
+	}
+
+	return out
+}
+
+// inspectorAdminDelegated は、region で Inspector の委任管理者の指定が adminID だけで ENABLED か。
+func inspectorAdminDelegated(o options, region, adminID string) (bool, error) {
+	admins, err := inspectorAdmins(o.orgAWS, region)
+	if err != nil {
+		return false, err
+	}
+
+	return len(admins) == 1 && admins[0].AccountID == adminID && admins[0].Status == "ENABLED", nil
+}
+
 // checkInspectorStates は、範囲のアカウントの scan type ごとの状態を、コントロールごとに1行で判定する。範囲のアカウントの
 // アカウントごとの失敗は判定できずに止まる。範囲に無いアカウントの状態は判定せずに出す。
 func checkInspectorStates(c *client, w io.Writer, r *report, d inspectorDecl, world inspectorOrg, inScope map[string]bool) error {
-	states := map[string]map[string]inspectorAccountState{}
-
-	for _, region := range world.regions {
-		s, err := readInspectorStates(c, region, world.ids(), d.scansIn(region, world.regions))
-		if err != nil {
-			return err
-		}
-
-		for _, a := range world.accounts {
-			if inScope[a.ID] && s[a.ID].failed != "" {
-				return xerrors.Wrap(errAWSResponse, "inspector2 batch-get-account-status（"+region+"）: 範囲の "+world.names[a.ID]+" の状態を読めません（"+s[a.ID].failed+"）")
-			}
-		}
-
-		states[region] = s
+	states, err := readInspectorRegionStates(c, d, world, inScope)
+	if err != nil {
+		return err
 	}
 
 	for _, scan := range d.scans {
-		var lacks []string
-
-		for _, a := range world.accounts {
-			if !inScope[a.ID] {
-				continue
-			}
-
-			var off []string
-
-			for _, region := range d.wantRegions(scan, world.regions) {
-				// sample:begin
-				if d.off {
-					if states[region][a.ID].status[scan.field] != "DISABLED" {
-						off = append(off, region+"="+states[region][a.ID].status[scan.field])
-					}
-
-					continue
-				}
-
-				// sample:end
-				if states[region][a.ID].status[scan.field] != "ENABLED" {
-					off = append(off, region+"="+states[region][a.ID].status[scan.field])
-				}
-			}
-
-			if len(off) > 0 {
-				lacks = append(lacks, world.names[a.ID]+": "+strings.Join(off, "・"))
-			}
-		}
-
-		// sample:begin
-		if d.off {
-			r.check(len(lacks) == 0, scan.control+": 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）")
-
-			for _, l := range lacks {
-				fmt.Fprintf(w, "  止まっていない: %s\n", l)
-			}
-
-			continue
-		}
-
-		// sample:end
-		r.check(len(lacks) == 0, scan.control+": 範囲のアカウントのすべてが、宣言のリージョンのすべてで ENABLED")
-
-		for _, l := range lacks {
-			fmt.Fprintf(w, "  有効でない: %s\n", l)
-		}
+		judgeInspectorScan(r, w, d, scan, inspectorScanLacks(d, world, inScope, states, scan))
 	}
 
 	fmt.Fprintln(w, "# 判定しない項目")
 
-	for _, region := range d.unavailable {
-		if !slices.Contains(world.regions, region) {
-			continue
-		}
-
-		for _, a := range world.accounts {
-			if inScope[a.ID] {
-				st := states[region][a.ID].status[inspectorCodeScan.field]
-				if st == "" {
-					st = "欄が無い"
-				}
-
-				fmt.Fprintf(w, "  %s の %s の %s（提供なし。リージョンの例外の記録）: %s\n", world.names[a.ID], region, inspectorCodeScan.field, st)
-			}
-		}
-	}
+	printUnavailableCodeScans(w, d, world, inScope, states)
 
 	for _, a := range world.accounts {
 		if inScope[a.ID] {
@@ -739,6 +682,115 @@ func checkInspectorStates(c *client, w io.Writer, r *report, d inspectorDecl, wo
 	}
 
 	return r.result()
+}
+
+// readInspectorRegionStates は、world のリージョンごとに、組織のアカウントの scan type ごとの状態を読む。範囲のアカウントの
+// アカウントごとの失敗は、判定できないので errAWSResponse。
+func readInspectorRegionStates(c *client, d inspectorDecl, world inspectorOrg, inScope map[string]bool) (map[string]map[string]inspectorAccountState, error) {
+	states := map[string]map[string]inspectorAccountState{}
+
+	for _, region := range world.regions {
+		s, err := readInspectorStates(c, region, world.ids(), d.scansIn(region, world.regions))
+		if err != nil {
+			return nil, err
+		}
+
+		for _, a := range world.accounts {
+			if inScope[a.ID] && s[a.ID].failed != "" {
+				return nil, xerrors.Wrap(errAWSResponse, "inspector2 batch-get-account-status（"+region+"）: 範囲の "+world.names[a.ID]+" の状態を読めません（"+s[a.ID].failed+"）")
+			}
+		}
+
+		states[region] = s
+	}
+
+	return states, nil
+}
+
+// inspectorScanLacks は、範囲のアカウントのうち、scan type scan の状態が宣言のリージョンのどれかで宣言どおりでないものを、
+// "<名前>: <リージョン>=<状態>・..." の形で返す。
+func inspectorScanLacks(d inspectorDecl, world inspectorOrg, inScope map[string]bool, states map[string]map[string]inspectorAccountState, scan inspectorScan) []string {
+	var lacks []string
+
+	for _, a := range world.accounts {
+		if !inScope[a.ID] {
+			continue
+		}
+
+		if off := inspectorScanOff(d, scan, d.wantRegions(scan, world.regions), states, a.ID); len(off) > 0 {
+			lacks = append(lacks, world.names[a.ID]+": "+strings.Join(off, "・"))
+		}
+	}
+
+	return lacks
+}
+
+// inspectorScanOff は、アカウント id の scan type scan の状態が、regions のうち宣言どおりでないリージョンを
+// "<リージョン>=<状態>" の形で返す。
+func inspectorScanOff(d inspectorDecl, scan inspectorScan, regions []string, states map[string]map[string]inspectorAccountState, id string) []string {
+	var off []string
+
+	for _, region := range regions {
+		// sample:begin
+		if d.off {
+			if states[region][id].status[scan.field] != "DISABLED" {
+				off = append(off, region+"="+states[region][id].status[scan.field])
+			}
+
+			continue
+		}
+
+		// sample:end
+		if states[region][id].status[scan.field] != "ENABLED" {
+			off = append(off, region+"="+states[region][id].status[scan.field])
+		}
+	}
+
+	return off
+}
+
+// judgeInspectorScan は、scan type scan の、範囲のアカウントの宣言どおりでない状態 lacks を、コントロールの1行と内訳にする。
+func judgeInspectorScan(r *report, w io.Writer, d inspectorDecl, scan inspectorScan, lacks []string) {
+	// sample:begin
+	if d.off {
+		r.check(len(lacks) == 0, scan.control+": 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）")
+
+		for _, l := range lacks {
+			fmt.Fprintf(w, "  止まっていない: %s\n", l)
+		}
+
+		return
+	}
+
+	// sample:end
+	r.check(len(lacks) == 0, scan.control+": 範囲のアカウントのすべてが、宣言のリージョンのすべてで ENABLED")
+
+	for _, l := range lacks {
+		fmt.Fprintf(w, "  有効でない: %s\n", l)
+	}
+}
+
+// printUnavailableCodeScans は、コードの scan を提供しない world のリージョンでの、範囲のアカウントのその欄の状態を、
+// 判定せずに出す。
+func printUnavailableCodeScans(w io.Writer, d inspectorDecl, world inspectorOrg, inScope map[string]bool, states map[string]map[string]inspectorAccountState) {
+	for _, region := range d.unavailable {
+		if !slices.Contains(world.regions, region) {
+			continue
+		}
+
+		for _, a := range world.accounts {
+			if !inScope[a.ID] {
+				continue
+			}
+
+			st := states[region][a.ID].status[inspectorCodeScan.field]
+			if st == "" {
+				st = "欄が無い"
+			}
+
+			fmt.Fprintf(w, "  %s の %s の %s（提供なし。リージョンの例外の記録）: %s\n", world.names[a.ID], region, inspectorCodeScan.field, st)
+		}
+	}
 }
 
 // summarizeStates は、1つのアカウントの状態を、scan type ごとに、状態の値とそのリージョンの数で1行にまとめる。
@@ -758,27 +810,94 @@ func summarizeStates(d inspectorDecl, world inspectorOrg, states map[string]map[
 	}
 
 	for _, scan := range d.scans {
-		count := map[string]int{}
-
-		for _, region := range world.regions {
-			if st := states[region][id].status[scan.field]; st != "" {
-				count[st]++
-			}
-		}
-
-		var cs []string
-		for _, st := range inspectorStatuses {
-			if count[st] > 0 {
-				cs = append(cs, fmt.Sprintf("%s %d", st, count[st]))
-			}
-		}
-
-		if len(cs) > 0 {
-			parts = append(parts, scan.field+"="+strings.Join(cs, "・"))
+		if s := summarizeScanStates(scan, world.regions, states, id); s != "" {
+			parts = append(parts, s)
 		}
 	}
 
 	slices.Sort(parts)
 
 	return joinOrNone(parts)
+}
+
+// summarizeScanStates は、アカウント id の scan type scan の状態を、"<欄>=<状態> <リージョンの数>・..." の形にまとめる。
+// どのリージョンでも状態が無ければ空。
+func summarizeScanStates(scan inspectorScan, regions []string, states map[string]map[string]inspectorAccountState, id string) string {
+	count := map[string]int{}
+
+	for _, region := range regions {
+		if st := states[region][id].status[scan.field]; st != "" {
+			count[st]++
+		}
+	}
+
+	var cs []string
+
+	for _, st := range inspectorStatuses {
+		if count[st] > 0 {
+			cs = append(cs, fmt.Sprintf("%s %d", st, count[st]))
+		}
+	}
+
+	if len(cs) == 0 {
+		return ""
+	}
+
+	return scan.field + "=" + strings.Join(cs, "・")
+}
+
+// checkInspectorEffectives は、組織のアカウントごとに、範囲の外なら実効の Inspector の policy が無いことを、範囲のアカウントなら
+// それが宣言と一致することを行にする。scopeOK が偽なら、範囲のアカウントは判定しない。
+func checkInspectorEffectives(o options, r *report, d inspectorDecl, world inspectorOrg, inScope map[string]bool, scopeOK bool) error {
+	for _, a := range world.accounts {
+		if !scopeOK && inScope[a.ID] {
+			continue
+		}
+
+		name := world.names[a.ID]
+
+		e, found, err := readInspectorEffective(o.orgAWS, a.ID, name)
+		if err != nil {
+			return err
+		}
+
+		if !inScope[a.ID] {
+			r.check(!found, name+"（範囲の外）に実効の Inspector の policy が無い")
+
+			continue
+		}
+
+		if !found {
+			r.ng(name + " の実効の Inspector の policy が宣言と一致する（今: 無い）")
+
+			continue
+		}
+
+		same, diff := e.matches(d, world.regions)
+		r.check(same, name+" の実効の Inspector の policy が宣言と一致する"+map[bool]string{true: "", false: "（" + diff + "）"}[same])
+	}
+
+	return nil
+}
+
+// checkInspectorTargets は、Root で INSPECTOR_POLICY が ENABLED であることと、Inspector の policy の付け先が宣言と一致する
+// ことを r の行にし、付け先の ID と、どちらも満たすかを返す。ENABLED でなければ、付け先を読まずに偽を返す。
+func checkInspectorTargets(o options, r *report, org organization, d inspectorDecl) ([]string, bool, error) {
+	root, err := readRoot(o.orgAWS)
+	if err != nil {
+		return nil, false, quietAWS("organizations list-roots", err)
+	}
+
+	status, err := policyTypeStatus(root, inspectorPolicyType)
+	if err != nil {
+		return nil, false, err
+	}
+
+	r.check(status == "ENABLED", "Root で "+inspectorPolicyType+" が ENABLED（今: "+status+"）")
+
+	if status != "ENABLED" {
+		return nil, false, nil
+	}
+
+	return checkPolicyTargets(o.orgAWS, r, org, inspectorPolicyType, o.project+"-"+inspectorPolicyKey, d.targets, nil)
 }

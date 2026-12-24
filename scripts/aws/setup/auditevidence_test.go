@@ -4028,23 +4028,12 @@ func Test_checkAuditWriter(t *testing.T) {
 		assert.NotContains(t, f.joined(), describeAlarms)
 	})
 
-	twoSources := func(t *testing.T) (options, map[string]awsResult) {
-		t.Helper()
-
-		responses := writerResponses(t)
-		for k, v := range sourceResponses(t) {
-			responses[k] = v
-		}
-
-		return auditOptions(strings.Replace(auditRootTF, `["admin"]`, `["admin", "log-archive"]`, 1)), responses
-	}
-
 	t.Run("配信元が2つなら、env の名前の行を2組出す", func(t *testing.T) {
 		t.Parallel()
 
 		var out bytes.Buffer
 
-		o, responses := twoSources(t)
+		o, responses := auditTwoSources(t)
 		require.NoError(t, checkAuditWriter(o, testClient(newFakeAWS(t, responses)), &out))
 		assert.Equal(t, 22, strings.Count(out.String(), "✅"))
 		assert.Equal(t, 5, strings.Count(out.String(), "✅ Config（admin）"))
@@ -4057,7 +4046,7 @@ func Test_checkAuditWriter(t *testing.T) {
 
 		var out bytes.Buffer
 
-		o, responses := twoSources(t)
+		o, responses := auditTwoSources(t)
 		err := checkAuditWriter(o, testClient(newFakeAWS(t, with(responses, listLAObjects, ok(noObjects)))), &out)
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out.String(), "❌ Config（log-archive）が受けの Bucket に配信した object が在る（いつの配信かは見ていない）")
@@ -4071,7 +4060,7 @@ func Test_checkAuditWriter(t *testing.T) {
 
 		var out bytes.Buffer
 
-		o, responses := twoSources(t)
+		o, responses := auditTwoSources(t)
 		f := newFakeAWS(t, with(responses, getLandingPolicy, landingPolicyOf(t, deliveryOf(auditAdmin))))
 		err := checkAuditWriter(o, testClient(f), &out)
 		require.ErrorIs(t, err, errNG)
@@ -4134,8 +4123,14 @@ func Test_checkAuditWriter(t *testing.T) {
 		assert.Contains(t, out.String(), "✅ 組織の trail が配信した object が在る")
 	})
 
-	// 最終の出力（12桁を伏せた後）に、アカウントの ID・ARN・Bucket の名前・key・組織の ID・role と session の名前が
-	// 現れないことを、成功と、aws の失敗のそれぞれで見る。
+	runCheckAuditWriterFinalOutputCases(t)
+}
+
+// runCheckAuditWriterFinalOutputCases は、最終の出力（12桁を伏せた後）に、アカウントの ID・ARN・Bucket の名前・key・組織の ID・
+// role と session の名前が現れないことを、成功と、aws の失敗のそれぞれで見る。
+func runCheckAuditWriterFinalOutputCases(t *testing.T) {
+	t.Helper()
+
 	denied := func(operation string) string {
 		return "An error occurred (AccessDenied) when calling the " + operation + " operation: User: arn:aws:sts::" + auditLA +
 			":assumed-role/role-mark/session-mark is not authorized on resource: arn:aws:s3:::" + auditLanding + "/" + auditConfigKey + " in " + auditOrgID
@@ -4185,7 +4180,7 @@ func Test_checkAuditWriter(t *testing.T) {
 
 			var out bytes.Buffer
 
-			o, responses := twoSources(t)
+			o, responses := auditTwoSources(t)
 			if c.key == nextPage {
 				responses[listLAObjects] = pageOf(t, "token-mark-1", nil, [2]string{auditLABase + testRegion + "/2026/12/4/OversizedChangeNotification/z.json.gz", replicaCreated})
 			}
@@ -4213,7 +4208,7 @@ func Test_checkAuditWriter(t *testing.T) {
 
 		var out bytes.Buffer
 
-		o, responses := twoSources(t)
+		o, responses := auditTwoSources(t)
 		responses[describeAlarms] = fail(t, denied("DescribeAlarms"))
 		d := testDeps(newFakeAWS(t, responses), "", nil)
 		d.readFile = o.readFile
@@ -5353,4 +5348,276 @@ func Test_readLandingPage(t *testing.T) {
 			require.ErrorIs(t, err, errAWSResponse)
 		})
 	}
+}
+
+func Test_noGuardDutyWriterAccount(t *testing.T) {
+	t.Parallel()
+
+	t.Run("書き手の env を名指す errPrecondition を返す", func(t *testing.T) {
+		t.Parallel()
+
+		err := noGuardDutyWriterAccount("security")
+		require.ErrorIs(t, err, errPrecondition)
+		assert.Contains(t, err.Error(), "GuardDuty の書き手の env security がありません")
+	})
+}
+
+func Test_guardDutyWriterValues(t *testing.T) {
+	t.Parallel()
+
+	writers := func(t *testing.T, src string) *hclsyntax.ObjectConsExpr {
+		t.Helper()
+
+		e, ok := parseExpr(t, src).(*hclsyntax.ObjectConsExpr)
+		require.True(t, ok)
+
+		return e
+	}
+
+	t.Run("guardduty のキーの値をすべて返し、ほかのキーは読まない", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := guardDutyWriterValues(writers(t, `{ config = {}, guardduty = { a = 1 }, guardduty = {} }`))
+		require.NoError(t, err)
+		assert.Len(t, got, 2)
+	})
+
+	t.Run("guardduty が無ければ空を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := guardDutyWriterValues(writers(t, `{ config = {} }`))
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("字面でないキーがあれば errDeclShape を返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := guardDutyWriterValues(writers(t, `{ (local.k) = {} }`))
+		require.ErrorIs(t, err, errDeclShape)
+	})
+}
+
+func Test_guardDutyEnvAndDetectors(t *testing.T) {
+	t.Parallel()
+
+	writer := func(t *testing.T, src string) *hclsyntax.ObjectConsExpr {
+		t.Helper()
+
+		e, ok := parseExpr(t, src).(*hclsyntax.ObjectConsExpr)
+		require.True(t, ok)
+
+		return e
+	}
+
+	t.Run("account_id の env と detectors の object を返す", func(t *testing.T) {
+		t.Parallel()
+
+		env, detectors, err := guardDutyEnvAndDetectors(writer(t, `{ account_id = local.account_ids["security"], detectors = { "us-east-1" = {} } }`))
+		require.NoError(t, err)
+		assert.Equal(t, "security", env)
+		assert.Len(t, detectors.Items, 1)
+	})
+
+	for name, src := range map[string]string{
+		"account_id が local.account_ids の形でなければ": `{ account_id = "111111111111", detectors = {} }`,
+		"detectors が object でなければ":               `{ account_id = local.account_ids["security"], detectors = [] }`,
+		"account_id が無ければ":                       `{ detectors = {} }`,
+		"detectors が2つ在れば":                       `{ account_id = local.account_ids["security"], detectors = {}, detectors = {} }`,
+	} {
+		t.Run(name+"、errDeclShape を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := guardDutyEnvAndDetectors(writer(t, src))
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}
+
+func Test_guardDutyDetectorRegions(t *testing.T) {
+	t.Parallel()
+
+	detectors := func(t *testing.T, src string) *hclsyntax.ObjectConsExpr {
+		t.Helper()
+
+		e, ok := parseExpr(t, src).(*hclsyntax.ObjectConsExpr)
+		require.True(t, ok)
+
+		return e
+	}
+
+	t.Run("キーのリージョンを辞書順で返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := guardDutyDetectorRegions(detectors(t, `{ "us-east-1" = {}, "ap-northeast-1" = {} }`))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"ap-northeast-1", "us-east-1"}, got)
+	})
+
+	for name, src := range map[string]string{
+		"空なら": `{}`,
+		"リージョンの名前でないキーがあれば": `{ nowhere = {} }`,
+		"キーが重複すれば":          `{ "us-east-1" = {}, "us-east-1" = {} }`,
+	} {
+		t.Run(name+"、errDeclShape を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := guardDutyDetectorRegions(detectors(t, src))
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}
+
+func Test_guardDutyFindingAccounts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("宣言と共有の parameter から findings を書くアカウントを返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdRetryWorld(t)
+		c := testClient(f)
+		la, err := readCaller(c)
+		require.NoError(t, err)
+
+		got, err := guardDutyFindingAccounts(gdOptions(), c, la)
+		require.NoError(t, err)
+		assert.Equal(t, gdFindingIDs(), got)
+	})
+
+	t.Run("宣言を読めなければ、aws の組織を読まずに errDeclShape を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdRetryWorld(t)
+		_, err := guardDutyFindingAccounts(gdOptionsWith(strings.Replace(auditGDRootTF, "guardduty_retired_envs = []\n", "", 1)), testClient(f), auditCaller{account: auditLA, partition: "aws"})
+		require.ErrorIs(t, err, errDeclShape)
+		assert.NotContains(t, f.ops(), "organizations describe-organization")
+	})
+}
+
+func Test_checkBatchReplicationRole(t *testing.T) {
+	t.Parallel()
+
+	v := auditNamesFor(testProject, testRegion, auditCaller{account: auditLA, partition: "aws"}, configLanding)
+
+	t.Run("role が在り Arn が宣言のものなら、role の名前を返す", func(t *testing.T) {
+		t.Parallel()
+
+		role, err := checkBatchReplicationRole(testClient(retryWorld(t)), v)
+		require.NoError(t, err)
+		assert.Equal(t, auditBatch, role)
+	})
+
+	t.Run("role が無ければ errPrecondition を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := retryWorld(t)
+		f.responses[getBatchRole] = fail(t, "An error occurred (NoSuchEntity) when calling the GetRole operation")
+		_, err := checkBatchReplicationRole(testClient(f), v)
+		require.ErrorIs(t, err, errPrecondition)
+	})
+
+	t.Run("Arn が宣言のものでなければ errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := retryWorld(t)
+		f.responses[getBatchRole] = ok(`{"Role":{"Arn":"arn:aws:iam::` + auditLA + `:role/other"}}`)
+		_, err := checkBatchReplicationRole(testClient(f), v)
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+}
+
+func Test_perRunBackfillCandidates(t *testing.T) {
+	t.Parallel()
+
+	la := auditCaller{account: auditLA, partition: "aws"}
+	v := withFindingAccounts(auditNamesFor(testProject, testRegion, la, guarddutyLanding), gdFindingIDs())
+
+	t.Run("break-glass のセッションなら、版を出して状態を持たない版を候補に返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		term, out := tty("")
+		got, err := perRunBackfillCandidates(gdOptions(), namedClient(f, headObjectRead), term, la, v, gdFindingIDs())
+		require.NoError(t, err)
+		assert.Equal(t, []backfillCandidate{{Key: gdFindingKey, VersionID: "v1"}, {Key: gdFindingKey, VersionID: "v0"}}, got)
+		assert.Contains(t, out.String(), "複製の状態 NONE")
+	})
+
+	t.Run("break-glass のセッションでなければ、版を読まずに errPrecondition を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[callerIdentity] = callerOf(auditLA)
+		term, _ := tty("")
+		_, err := perRunBackfillCandidates(gdOptions(), namedClient(f, headObjectRead), term, la, v, gdFindingIDs())
+		require.ErrorIs(t, err, errPrecondition)
+		assert.NotContains(t, f.ops(), "s3api list-object-versions")
+	})
+}
+
+func Test_rereadJobStatus(t *testing.T) {
+	t.Parallel()
+
+	la := auditCaller{account: auditLA, partition: "aws"}
+
+	t.Run("job の状態が読めれば、その状態を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{describeJob: ok(`{"Job":{"JobId":"job-1","Status":"New"}}`)})
+		got, err := rereadJobStatus(gdOptions(), testClient(f), la, "job-1")
+		require.NoError(t, err)
+		assert.Equal(t, "New", got)
+	})
+
+	t.Run("読み取りが落ちれば、その誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{describeJob: fail(t, "boom")})
+		_, err := rereadJobStatus(gdOptions(), testClient(f), la, "job-1")
+		require.ErrorIs(t, err, errAWSFailed)
+	})
+}
+
+// auditTwoSources は、配信元を admin と log-archive の2つにした宣言の options と、その2つの配信元の応答。
+func auditTwoSources(t *testing.T) (options, map[string]awsResult) {
+	t.Helper()
+
+	responses := writerResponses(t)
+	for k, v := range sourceResponses(t) {
+		responses[k] = v
+	}
+
+	return auditOptions(strings.Replace(auditRootTF, `["admin"]`, `["admin", "log-archive"]`, 1)), responses
+}
+
+func Test_retryVault(t *testing.T) {
+	t.Parallel()
+
+	la := auditCaller{account: auditLA, partition: "aws"}
+
+	t.Run("複製のルールが宣言どおりなら、受けの Bucket の名前を返す", func(t *testing.T) {
+		t.Parallel()
+
+		v, ids, err := retryVault(gdOptions(), testClient(retryWorld(t)), la, configLanding)
+		require.NoError(t, err)
+		assert.Equal(t, auditLanding, v.landing)
+		assert.Nil(t, ids)
+	})
+
+	t.Run("受けの Bucket が無ければ errPrecondition を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := retryWorld(t)
+		f.responses[getReplication] = fail(t, "An error occurred (NoSuchBucket) when calling the GetBucketReplication operation: x")
+		_, _, err := retryVault(gdOptions(), testClient(f), la, configLanding)
+		require.ErrorIs(t, err, errPrecondition)
+	})
+
+	t.Run("GuardDuty の書き手なら、findings を書くアカウントの対応も返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, ids, err := retryVault(gdOptions(), testClient(gdRetryWorld(t)), la, guarddutyLanding)
+		require.NoError(t, err)
+		assert.Equal(t, gdFindingIDs(), ids)
+	})
 }

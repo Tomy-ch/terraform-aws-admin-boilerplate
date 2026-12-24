@@ -1777,3 +1777,176 @@ func Test_readConfigPlacement(t *testing.T) {
 		require.ErrorIs(t, err, errDeclShape)
 	})
 }
+
+// parseExpr は、src を HCL の式として読む。
+func parseExpr(t *testing.T, src string) hclsyntax.Expression {
+	t.Helper()
+
+	e, d := hclsyntax.ParseExpression([]byte(src), "x.tf", hcl.InitialPos)
+	require.False(t, d.HasErrors(), d.Error())
+
+	return e
+}
+
+func Test_soleOutputValue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("output がちょうど1つで value を持つなら、その value を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := soleOutputValue(parseBody(t, abRegionsTF), "by_partition")
+		require.True(t, ok)
+		assert.Equal(t, "value", got.Name)
+	})
+
+	for name, src := range map[string]string{
+		"output が無ければ受けない":           "output \"other\" {\n\tvalue = 1\n}\n",
+		"output が2つ在れば受けない":          "output \"x\" {\n\tvalue = 1\n}\noutput \"x\" {\n\tvalue = 2\n}\n",
+		"output が value を持たなければ受けない": "output \"x\" {\n\tdescription = \"d\"\n}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := soleOutputValue(parseBody(t, src), "x")
+			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_isAWSHomeAndEastSet(t *testing.T) {
+	t.Parallel()
+
+	t.Run("{ aws = toset([var.home_region, \"us-east-1\"]) } を受ける", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, isAWSHomeAndEastSet(parseExpr(t, `{ aws = toset([var.home_region, "us-east-1"]) }`)))
+	})
+
+	for name, src := range map[string]string{
+		"object でなければ受けない":     `toset([var.home_region, "us-east-1"])`,
+		"key が aws でなければ受けない":  `{ other = toset([var.home_region, "us-east-1"]) }`,
+		"項目が2つなら受けない":          `{ aws = toset([var.home_region, "us-east-1"]), b = toset([]) }`,
+		"toset でなければ受けない":      `{ aws = tolist([var.home_region, "us-east-1"]) }`,
+		"toset の引数を展開するなら受けない": `{ aws = toset([var.home_region, "us-east-1"]...) }`,
+		"集合の要素が違えば受けない":        `{ aws = toset([var.home_region, "eu-west-1"]) }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isAWSHomeAndEastSet(parseExpr(t, src)))
+		})
+	}
+}
+
+func Test_isHomeAndEastTuple(t *testing.T) {
+	t.Parallel()
+
+	t.Run("[var.home_region, \"us-east-1\"] を受ける", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, isHomeAndEastTuple(parseExpr(t, `[var.home_region, "us-east-1"]`)))
+	})
+
+	for name, src := range map[string]string{
+		"一覧でなければ受けない":                    `var.home_region`,
+		"要素が1つなら受けない":                    `[var.home_region]`,
+		"1つ目が var でなければ受けない":             `[local.home_region, "us-east-1"]`,
+		"1つ目が var.home_region でなければ受けない": `[var.region, "us-east-1"]`,
+		"2つ目が文字列の literal でなければ受けない":     `[var.home_region, var.east]`,
+		"2つ目が us-east-1 でなければ受けない":       `[var.home_region, "us-west-2"]`,
+		"2つ目が template を持てば受けない":         `[var.home_region, "${var.x}"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isHomeAndEastTuple(parseExpr(t, src)))
+		})
+	}
+}
+
+func Test_moduleOutputRef(t *testing.T) {
+	t.Parallel()
+
+	block := func(t *testing.T, arg string) *hclsyntax.Block {
+		t.Helper()
+
+		return parseBody(t, "module \"r\" {\n\tsource = \"./x\"\n"+arg+"\n}\n").Blocks[0]
+	}
+
+	t.Run("module.<name>.<output>[<partition>] から name と output を返す", func(t *testing.T) {
+		t.Parallel()
+
+		name, output, err := moduleOutputRef(block(t, "\tregions = module.default_regions.used_by_partition[data.aws_partition.current.partition]"), "regions")
+		require.NoError(t, err)
+		assert.Equal(t, "default_regions", name)
+		assert.Equal(t, "used_by_partition", output)
+	})
+
+	for name, arg := range map[string]string{
+		"引数が無ければ":                "",
+		"添字の式でなければ":              "\tregions = module.default_regions.used_by_partition",
+		"module の参照でなければ":        "\tregions = local.x[data.aws_partition.current.partition]",
+		"添字が partition の参照でなければ": "\tregions = module.default_regions.used_by_partition[\"aws\"]",
+		"output の段が属性の参照でなければ":   "\tregions = module.default_regions[0][data.aws_partition.current.partition]",
+	} {
+		t.Run(name+"、errDeclShape を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := moduleOutputRef(block(t, arg), "regions")
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}
+
+func Test_localModuleSource(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ただ1つの module の block と相対パスの source を返す", func(t *testing.T) {
+		t.Parallel()
+
+		b, source, err := localModuleSource(parseBody(t, abMainTF), "config_recorder")
+		require.NoError(t, err)
+		assert.Equal(t, "config_recorder", b.Labels[0])
+		assert.Equal(t, "./internal/config-recorder", source)
+	})
+
+	for name, src := range map[string]string{
+		"module が無ければ":           "module \"other\" {\n\tsource = \"./x\"\n}\n",
+		"module が2つ在れば":          "module \"m\" {\n\tsource = \"./x\"\n}\nmodule \"m\" {\n\tsource = \"./y\"\n}\n",
+		"source が literal でなければ": "module \"m\" {\n\tsource = local.x\n}\n",
+		"source が相対パスでなければ":      "module \"m\" {\n\tsource = \"terraform-aws-modules/vpc/aws\"\n}\n",
+	} {
+		t.Run(name+"、errDeclShape を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := localModuleSource(parseBody(t, src), "m")
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}
+
+func Test_partitionRegionSet(t *testing.T) {
+	t.Parallel()
+
+	t.Run("集合のリージョンを宣言の順に返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := partitionRegionSet("aws", parseExpr(t, `toset(["us-east-1", "eu-west-1"])`))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"us-east-1", "eu-west-1"}, got)
+	})
+
+	for name, src := range map[string]string{
+		"toset でなければ":       `["us-east-1"]`,
+		"空の集合なら":            `toset([])`,
+		"リージョンの名前でない要素があれば": `toset(["us-east-1", "nowhere"])`,
+		"重複があれば":            `toset(["us-east-1", "us-east-1"])`,
+	} {
+		t.Run(name+"、errDeclShape を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := partitionRegionSet("aws", parseExpr(t, src))
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}

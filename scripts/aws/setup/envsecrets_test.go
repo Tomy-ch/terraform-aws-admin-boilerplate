@@ -314,68 +314,7 @@ func Test_setEnvSecrets(t *testing.T) {
 		assert.Contains(t, out.String(), "置くもの: リポジトリ acme/infra の security-plan に AWS_ACCOUNT_ID（アカウント ID の末尾 1111）")
 	})
 
-	t.Run("メンバーの入口は、admin の environment に資格情報のアカウントの ID を、メンバーの environment に組織のアカウントの ID を置く", func(t *testing.T) {
-		t.Parallel()
-
-		g := &fakeGH{t: t,
-			responses: map[string]awsResult{listSecurity: ok(`[]`), listPlan: ok(`[]`), setSecurity: ok(""), setPlan: ok("")},
-			after:     map[string]map[string]awsResult{setSecurity: {listSecurity: ok(newUpdated)}, setPlan: {listPlan: ok(newUpdated)}},
-		}
-		f := newFakeAWS(t, map[string]awsResult{
-			callerIdentity:   callerOf("222222222222"),
-			listAccountsCall: ok(`{"Accounts":[{"Id":"222222222222","Name":"management","State":"ACTIVE"},{"Id":"111111111111","Name":"tabp-security","State":"ACTIVE"}]}`),
-		})
-		term, _ := tty("tabp\n")
-		require.NoError(t, setEnvSecrets(secretOptions("security-plan,admin-plan"), testClient(f), term, g.fn(), true))
-		sets := map[string]string{}
-		for i, c := range g.calls {
-			if c == setSecurity || c == setPlan {
-				sets[c] = g.stdins[i]
-			}
-		}
-		assert.Equal(t, map[string]string{setSecurity: "111111111111", setPlan: "222222222222"}, sets)
-	})
-
-	t.Run("メンバーのアカウントが無ければ、gh を起動せずに errNoMember", func(t *testing.T) {
-		t.Parallel()
-
-		g := &fakeGH{t: t}
-		f := memberWorld(t, `{"Accounts":[{"Id":"111111111111","Name":"management","State":"ACTIVE"}]}`)
-		term, _ := tty("tabp\n")
-		require.ErrorIs(t, setEnvSecrets(secretOptions("security-plan"), testClient(f), term, g.fn(), true), errNoMember)
-		assert.Empty(t, g.calls)
-	})
-
-	t.Run("置くものはアカウント ID ごとに1行で、同じ ID の environment を束ねる", func(t *testing.T) {
-		t.Parallel()
-
-		const (
-			listArchive  = "secret list --repo " + testRepo + " --env log-archive-plan --json name,updatedAt"
-			setArchive   = "secret set AWS_ACCOUNT_ID --repo " + testRepo + " --env log-archive-plan"
-			listSecApply = "secret list --repo " + testRepo + " --env security-apply --json name,updatedAt"
-			setSecApply  = "secret set AWS_ACCOUNT_ID --repo " + testRepo + " --env security-apply"
-		)
-
-		g := ghWorld(t)
-		g.responses[listArchive], g.responses[setArchive] = ok(`[]`), ok("")
-		g.responses[listSecApply], g.responses[setSecApply] = ok(`[]`), ok("")
-		g.after[setArchive] = map[string]awsResult{listArchive: ok(newUpdated)}
-		g.after[setSecApply] = map[string]awsResult{listSecApply: ok(newUpdated)}
-		f := memberWorld(t, `{"Accounts":[{"Id":"111111111111","Name":"tabp-security","State":"ACTIVE"},{"Id":"222222222222","Name":"tabp-log-archive","State":"ACTIVE"}]}`)
-		o := secretOptions("security-plan,log-archive-plan,security-apply")
-		o.readFile = readFiles(map[string]string{environmentsFile: `[{"name":"security-plan"},{"name":"log-archive-plan"},{"name":"security-apply"}]`})
-		term, out := tty("tabp\n")
-		require.NoError(t, setEnvSecrets(o, testClient(f), term, g.fn(), true))
-		assert.Contains(t, out.String(), "置くもの: リポジトリ acme/infra の security-plan・security-apply に AWS_ACCOUNT_ID（アカウント ID の末尾 1111）\n置くもの: リポジトリ acme/infra の log-archive-plan に AWS_ACCOUNT_ID（アカウント ID の末尾 2222）\n")
-		sets := map[string]string{}
-		for i, c := range g.calls {
-			if strings.HasPrefix(c, "secret set ") {
-				sets[c] = g.stdins[i]
-			}
-		}
-		assert.Equal(t, map[string]string{setSecurity: "111111111111", setArchive: "222222222222", setSecApply: "111111111111"}, sets)
-	})
-
+	runSetEnvSecretsMemberCases(t)
 	t.Run("すべて在れば、確認を求めず書かない", func(t *testing.T) {
 		t.Parallel()
 
@@ -566,6 +505,73 @@ func Test_setEnvSecrets(t *testing.T) {
 	})
 }
 
+// runSetEnvSecretsMemberCases は、setEnvSecrets の、メンバーの入口のアカウント ID の置き方の場合を確かめる。
+func runSetEnvSecretsMemberCases(t *testing.T) {
+	t.Helper()
+
+	t.Run("メンバーの入口は、admin の environment に資格情報のアカウントの ID を、メンバーの environment に組織のアカウントの ID を置く", func(t *testing.T) {
+		t.Parallel()
+
+		g := &fakeGH{t: t,
+			responses: map[string]awsResult{listSecurity: ok(`[]`), listPlan: ok(`[]`), setSecurity: ok(""), setPlan: ok("")},
+			after:     map[string]map[string]awsResult{setSecurity: {listSecurity: ok(newUpdated)}, setPlan: {listPlan: ok(newUpdated)}},
+		}
+		f := newFakeAWS(t, map[string]awsResult{
+			callerIdentity:   callerOf("222222222222"),
+			listAccountsCall: ok(`{"Accounts":[{"Id":"222222222222","Name":"management","State":"ACTIVE"},{"Id":"111111111111","Name":"tabp-security","State":"ACTIVE"}]}`),
+		})
+		term, _ := tty("tabp\n")
+		require.NoError(t, setEnvSecrets(secretOptions("security-plan,admin-plan"), testClient(f), term, g.fn(), true))
+		sets := map[string]string{}
+		for i, c := range g.calls {
+			if c == setSecurity || c == setPlan {
+				sets[c] = g.stdins[i]
+			}
+		}
+		assert.Equal(t, map[string]string{setSecurity: "111111111111", setPlan: "222222222222"}, sets)
+	})
+
+	t.Run("メンバーのアカウントが無ければ、gh を起動せずに errNoMember", func(t *testing.T) {
+		t.Parallel()
+
+		g := &fakeGH{t: t}
+		f := memberWorld(t, `{"Accounts":[{"Id":"111111111111","Name":"management","State":"ACTIVE"}]}`)
+		term, _ := tty("tabp\n")
+		require.ErrorIs(t, setEnvSecrets(secretOptions("security-plan"), testClient(f), term, g.fn(), true), errNoMember)
+		assert.Empty(t, g.calls)
+	})
+
+	t.Run("置くものはアカウント ID ごとに1行で、同じ ID の environment を束ねる", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			listArchive  = "secret list --repo " + testRepo + " --env log-archive-plan --json name,updatedAt"
+			setArchive   = "secret set AWS_ACCOUNT_ID --repo " + testRepo + " --env log-archive-plan"
+			listSecApply = "secret list --repo " + testRepo + " --env security-apply --json name,updatedAt"
+			setSecApply  = "secret set AWS_ACCOUNT_ID --repo " + testRepo + " --env security-apply"
+		)
+
+		g := ghWorld(t)
+		g.responses[listArchive], g.responses[setArchive] = ok(`[]`), ok("")
+		g.responses[listSecApply], g.responses[setSecApply] = ok(`[]`), ok("")
+		g.after[setArchive] = map[string]awsResult{listArchive: ok(newUpdated)}
+		g.after[setSecApply] = map[string]awsResult{listSecApply: ok(newUpdated)}
+		f := memberWorld(t, `{"Accounts":[{"Id":"111111111111","Name":"tabp-security","State":"ACTIVE"},{"Id":"222222222222","Name":"tabp-log-archive","State":"ACTIVE"}]}`)
+		o := secretOptions("security-plan,log-archive-plan,security-apply")
+		o.readFile = readFiles(map[string]string{environmentsFile: `[{"name":"security-plan"},{"name":"log-archive-plan"},{"name":"security-apply"}]`})
+		term, out := tty("tabp\n")
+		require.NoError(t, setEnvSecrets(o, testClient(f), term, g.fn(), true))
+		assert.Contains(t, out.String(), "置くもの: リポジトリ acme/infra の security-plan・security-apply に AWS_ACCOUNT_ID（アカウント ID の末尾 1111）\n置くもの: リポジトリ acme/infra の log-archive-plan に AWS_ACCOUNT_ID（アカウント ID の末尾 2222）\n")
+		sets := map[string]string{}
+		for i, c := range g.calls {
+			if strings.HasPrefix(c, "secret set ") {
+				sets[c] = g.stdins[i]
+			}
+		}
+		assert.Equal(t, map[string]string{setSecurity: "111111111111", setArchive: "222222222222", setSecApply: "111111111111"}, sets)
+	})
+}
+
 func readRepoFile(t *testing.T, name string) ([]byte, error) {
 	t.Helper()
 
@@ -730,4 +736,84 @@ func Test_accountIDs(t *testing.T) {
 		require.ErrorIs(t, err, errNoAccountEnv)
 		assert.Empty(t, f.ops())
 	})
+}
+
+func Test_environmentBases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("environment ごとのアカウントの env を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := environmentBases([]string{"admin-plan", "security-apply-identity"}, true)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"admin-plan": "admin", "security-apply-identity": "security"}, got)
+	})
+
+	t.Run("アカウントの env を持たない environment は errNoAccountEnv を返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := environmentBases([]string{"nowhere"}, true)
+		require.ErrorIs(t, err, errNoAccountEnv)
+	})
+
+	t.Run("member が偽で admin でない environment は errEntryEnv を返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := environmentBases([]string{"security-plan"}, false)
+		require.ErrorIs(t, err, errEntryEnv)
+	})
+}
+
+func Test_addManagementIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("admin の environment に資格情報のアカウントの ID を置く", func(t *testing.T) {
+		t.Parallel()
+
+		ids := map[string]string{}
+		require.NoError(t, addManagementIDs(testClient(callerWorld(t)), []string{"admin-plan", "security-plan"}, map[string]string{"admin-plan": "admin", "security-plan": "security"}, ids))
+		assert.Equal(t, map[string]string{"admin-plan": "111111111111"}, ids)
+	})
+
+	t.Run("資格情報のアカウント ID が読めなければ errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{callerIdentity: ok(`{"Account":"x"}`)})
+		err := addManagementIDs(testClient(f), []string{"admin-plan"}, map[string]string{"admin-plan": "admin"}, map[string]string{})
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+}
+
+func Test_memberAccountID(t *testing.T) {
+	t.Parallel()
+
+	accounts := []orgAccount{
+		{ID: "111111111111", Name: "tabp-security", State: "ACTIVE"},
+		{ID: "333333333333", Name: "tabp-dev", State: "SUSPENDED"},
+		{ID: "x", Name: "tabp-stg", State: "ACTIVE"},
+	}
+
+	t.Run("名前のアカウントの ID を返す", func(t *testing.T) {
+		t.Parallel()
+
+		id, err := memberAccountID(accounts, "tabp-security")
+		require.NoError(t, err)
+		assert.Equal(t, "111111111111", id)
+	})
+
+	for name, tc := range map[string]struct {
+		account string
+		want    error
+	}{
+		"無ければ errNoMember":             {"tabp-prd", errNoMember},
+		"閉鎖済みか閉鎖の途中なら errPrecondition": {"tabp-dev", errPrecondition},
+		"ID が読めなければ errAWSResponse":    {"tabp-stg", errAWSResponse},
+	} {
+		t.Run(name+"を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := memberAccountID(accounts, tc.account)
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
 }

@@ -87,16 +87,17 @@ func readGuardDutyDetector(c *client, region string) (guardDutyDetector, int, er
 		DetectorIDs *[]string `json:"DetectorIds"`
 	}
 
+	listWhat := "guardduty list-detectors（" + region + "）"
 	if err := c.readIn(region, &list, "guardduty", "list-detectors"); err != nil {
-		return guardDutyDetector{}, 0, quietAWS("guardduty list-detectors（"+region+"）", err)
+		return guardDutyDetector{}, 0, quietAWS(listWhat, err)
 	}
 
 	if list.DetectorIDs == nil {
-		return guardDutyDetector{}, 0, xerrors.Wrap(errAWSResponse, "guardduty list-detectors（"+region+"）: DetectorIds がありません")
+		return guardDutyDetector{}, 0, xerrors.Wrap(errAWSResponse, listWhat+": DetectorIds がありません")
 	}
 
 	if slices.Contains(*list.DetectorIDs, "") {
-		return guardDutyDetector{}, 0, xerrors.Wrap(errAWSResponse, "guardduty list-detectors（"+region+"）: 空の detector の ID が在ります")
+		return guardDutyDetector{}, 0, xerrors.Wrap(errAWSResponse, listWhat+": 空の detector の ID が在ります")
 	}
 
 	if n := len(*list.DetectorIDs); n != 1 {
@@ -290,15 +291,7 @@ func requireGuardDutyMember(o options, c *client, org organization) (string, err
 	}
 
 	if management {
-		var missing []string
-
-		for _, m := range org.members {
-			if _, ok := ids[m.env]; !ok {
-				missing = append(missing, m.env)
-			}
-		}
-
-		if len(missing) > 0 {
+		if missing := missingMemberEnvs(org.members, ids); len(missing) > 0 {
 			return "", xerrors.Wrap(errPrecondition, "組織が共有するアカウントの ID の対応表に、宣言のメンバーの env "+strings.Join(missing, "・")+" がありません")
 		}
 
@@ -418,4 +411,17 @@ func checkGuardDutyMember(o options, c *client, w io.Writer, org organization) e
 	r.check(hasRole, guardDutyRole+" が在る")
 
 	return r.result()
+}
+
+// missingMemberEnvs は、宣言のメンバーのうち、アカウントの ID の対応表 ids に env が無いものの env を、宣言の順に返す。
+func missingMemberEnvs(members []memberAccount, ids map[string]string) []string {
+	var missing []string
+
+	for _, m := range members {
+		if _, ok := ids[m.env]; !ok {
+			missing = append(missing, m.env)
+		}
+	}
+
+	return missing
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1748,12 +1749,7 @@ func Test_checkUsageAlarmNotify(t *testing.T) {
 
 	ready := []awsResult{usageState("OK", usageBefore), usageState("OK", usageBefore)}
 	alarms := func(n int) []awsResult {
-		out := []awsResult{}
-		for range n {
-			out = append(out, usageState("ALARM", usageAfter))
-		}
-
-		return out
+		return slices.Repeat([]awsResult{usageState("ALARM", usageAfter)}, n)
 	}
 	run := func(t *testing.T, o options, f *fakeAWS) (string, error) {
 		t.Helper()
@@ -1897,9 +1893,7 @@ func Test_checkUsageAlarmNotify(t *testing.T) {
 		t.Parallel()
 
 		f := world(t, ready...)
-		for range 40 {
-			f.seq[describeUsage] = append(f.seq[describeUsage], usageState("OK", "2026-12-11T09:00:00+09:00"))
-		}
+		f.seq[describeUsage] = append(f.seq[describeUsage], slices.Repeat([]awsResult{usageState("OK", "2026-12-11T09:00:00+09:00")}, 40)...)
 
 		_, err := run(t, usageOptions(usageAlarmTF), f)
 		require.ErrorIs(t, err, errNG)
@@ -1911,9 +1905,7 @@ func Test_checkUsageAlarmNotify(t *testing.T) {
 		before := usageState("OK", "2026-12-11T00:00:00.002Z")
 		same := ok(strings.Replace(string(usageState("OK", usageBefore).stdout), `"StateUpdatedTimestamp":"`+usageBefore+`"`, `"StateUpdatedTimestamp":1796947200.002`, 1))
 		f := world(t, before, before)
-		for range 40 {
-			f.seq[describeUsage] = append(f.seq[describeUsage], same)
-		}
+		f.seq[describeUsage] = append(f.seq[describeUsage], slices.Repeat([]awsResult{same}, 40)...)
 
 		_, err := run(t, usageOptions(usageAlarmTF), f)
 		require.ErrorIs(t, err, errNG)
@@ -1934,9 +1926,7 @@ func Test_checkUsageAlarmNotify(t *testing.T) {
 		t.Parallel()
 
 		f := world(t, ready...)
-		for range 40 {
-			f.seq[describeUsage] = append(f.seq[describeUsage], usageState("OK", "2026-12-10T00:00:00.000Z"))
-		}
+		f.seq[describeUsage] = append(f.seq[describeUsage], slices.Repeat([]awsResult{usageState("OK", "2026-12-10T00:00:00.000Z")}, 40)...)
 
 		_, err := run(t, usageOptions(usageAlarmTF), f)
 		require.ErrorIs(t, err, errNG)
@@ -1957,9 +1947,7 @@ func Test_checkUsageAlarmNotify(t *testing.T) {
 		t.Parallel()
 
 		f := world(t, append(ready, alarms(0)...)...)
-		for range 40 {
-			f.seq[describeUsage] = append(f.seq[describeUsage], usageState("OK", usageBefore))
-		}
+		f.seq[describeUsage] = append(f.seq[describeUsage], slices.Repeat([]awsResult{usageState("OK", usageBefore)}, 40)...)
 
 		_, err := run(t, usageOptions(usageAlarmTF), f)
 		require.ErrorIs(t, err, errNG)

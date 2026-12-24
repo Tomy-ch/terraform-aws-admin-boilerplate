@@ -1769,3 +1769,64 @@ func assertEntryFirstCalls(t *testing.T, name string, f *fakeAWS, readsCaller ma
 		assert.NotContains(t, f.joined(), "sts get-caller-identity")
 	}
 }
+
+func Test_checkProfileArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("-project と -region が在り、profile の flag を受けない入口に渡さなければ nil を返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkProfileArgs(options{project: "p", region: "r"}, entry{}, map[string]bool{}))
+	})
+
+	for name, tc := range map[string]struct {
+		o     options
+		e     entry
+		given map[string]bool
+		want  string
+	}{
+		"-project が無ければ":                 {options{region: "r"}, entry{}, nil, "-project と -region は必須です"},
+		"profile ごとの入口に -env を渡せば":       {options{project: "p", profiles: "x"}, entry{perProfile: true}, map[string]bool{"env": true}, "-region と -env を受けず"},
+		"profile ごとの入口に -profiles が無ければ": {options{project: "p"}, entry{perProfile: true}, nil, "-profiles は"},
+		"受けない入口に -read-profiles を渡せば":    {options{project: "p", region: "r"}, entry{}, map[string]bool{"read-profiles": true}, "-read-profiles は state-backend-output-key-retire にだけ渡します"},
+		"受ける入口に -evidence が無ければ":         {options{project: "p", region: "r"}, entry{evidence: true}, nil, "-evidence は state-backend-output-key-retire にだけ必ず渡します"},
+	} {
+		t.Run(name+"、errUsage を返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := checkProfileArgs(tc.o, tc.e, tc.given)
+			require.ErrorIs(t, err, errUsage)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func Test_checkEntryArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("入口が受ける flag だけを渡せば nil を返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkEntryArgs(options{project: "p", region: "r", usecase: "u", env: "security"}, entry{usecase: true, needsEnv: true}, map[string]bool{}))
+	})
+
+	for name, tc := range map[string]struct {
+		o     options
+		e     entry
+		given map[string]bool
+		want  string
+	}{
+		"Terraform を読む入口に -usecase が無ければ": {options{}, entry{terraform: true}, nil, "-usecase は Terraform を読む入口にだけ渡します"},
+		"受けない入口に -ou を渡せば":                {options{ou: "x"}, entry{}, nil, "-ou は ec2-report と ec2-report-check にだけ渡します"},
+		"受けない入口に -apply を渡せば":             {options{}, entry{}, map[string]bool{"apply": true}, "-apply は"},
+		"受けない入口に -ids を渡せば":               {options{showIDs: true}, entry{}, nil, "-ids は"},
+	} {
+		t.Run(name+"、errUsage を返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := checkEntryArgs(tc.o, tc.e, tc.given)
+			require.ErrorIs(t, err, errUsage)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
