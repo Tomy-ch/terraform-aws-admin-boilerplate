@@ -96,7 +96,7 @@ No additional wiring is needed, and its accuracy on known provider formats is hi
 
 ### Option D: Scan commits and history with gitleaks alone
 
-There is one place for suppressions, and fewer tools. However, only one detector scans history, and secrets in formats its detector set does not target are found neither in history nor in the working tree until the rules are updated. A missed leak cannot be recovered later (decision 12), so overlapping detectors are preferred over a single place for suppressions.
+There is one place for suppressions, and fewer tools. However, only one detector scans history, and secrets in formats its detector set does not target are found neither in history nor in the working tree until the rules are updated. A missed leak cannot be recovered later (decision 12), so overlapping detectors are preferred even though the places for suppressions are spread out.
 
 ### Evaluation
 
@@ -124,9 +124,9 @@ There is one place for suppressions, and fewer tools. However, only one detector
 ## Verification
 
 - Static Analysis: the Secret Scan job exists and is configured not to let a Pull Request through on failure (decision 4)
-- Static Analysis: Trivy secret scanning can detect a fake secret created at run time before the main scan (decision 2; the canary `make trivy-secret` runs before the main scan)
-- Static Analysis: gitleaks, with the same arguments, configuration and suppressions as the main scan, can detect a fake credential created at run time and committed to a temporary repository, in each of the commit range, the history reachable from the pushed commit, and the full history (decisions 2 and 6; the canary `make secret-scan` runs before the main scan). gitleaks returns detection and abnormal termination with the same exit code, so the exit code alone cannot confirm that the detector worked
-- Static Analysis: trufflehog, with the same arguments as the main scan, can detect without verification a fake credential created at run time and committed to a temporary repository (decision 2; the canary `make trufflehog-scan` runs before the main scan)
+- Static Analysis: Trivy secret scanning can detect a fake secret created at run time before the main scan (decision 2; `make trivy-secret` runs this canary before the main scan)
+- Static Analysis: gitleaks, with the same arguments, configuration and suppressions as the main scan, can detect a fake credential created at run time and committed to a temporary repository, in each of the commit range, the history reachable from the pushed commit, and the full history (decisions 2 and 6; `make secret-scan` runs this canary before the main scan). gitleaks returns detection and abnormal termination with the same exit code, so the exit code alone cannot confirm that the detector worked
+- Static Analysis: trufflehog, with the same arguments as the main scan, can detect without verification a fake credential created at run time and committed to a temporary repository (decision 2; `make trufflehog-scan` runs this canary before the main scan)
 - Unit Test (`scripts/lint/secret-scan`): the commit-range scan, when the start of the range is empty and when it cannot be resolved, does not pass without starting the detectors (decision 6)
 - Unit Test (`scripts/lint/secret-scan`): the push-to-a-line scan, when the pushed commit cannot be resolved, does not pass without starting the detectors (decision 6)
 - Static Analysis: suppression entries are per fingerprint or per path and carry a reason (decisions 9 and 10; `make secret-suppression-lint`). Widening a suppression leaves the scan green, so the unit and the reason are inspected separately from the scan. What is inspected is only that the reason field includes a withdrawal condition; the correctness of the reason is not checked

@@ -56,7 +56,7 @@ If the only path by which people reach the accounts is IAM Identity Center, a fa
 
 ### IAM
 
-6. Policy documents are generated inside the boilerplate. Do not accept policy JSON or policy statements from users (ADR-0204).
+6. IAM policy documents are generated inside the boilerplate. Do not accept policy JSON or policy statements from users (ADR-0204).
 7. Take permissions as semantics, and derive the required Actions internally (ADR-0201 decision 4). The meaning of a vocabulary (for example `read` / `write`) is defined in the use case's ADR, and the corresponding set of Actions is fixed by a Policy Test.
 8. Statements that grant permissions (`Effect` is `Allow`) do not use Action wildcards (`service:*` and `*`). Statements that deny (`Deny`) may use wildcards to cover the target Actions without gaps.
 9. A Resource wildcard (`"*"`) is allowed only for actions for which the AWS API does not support resource-level permissions. Even then, all of the following hold.
@@ -133,7 +133,7 @@ It responds to extension requests immediately, but the content of the extension 
 
 ### Option D: Delegate `kms:*` to the account in the KMS key's Key Policy and grant cryptographic operations by IAM (against decision 12)
 
-AWS's default Key Policy and the key users statement the console creates (the form that limits `kms:CreateGrant` by `kms:GrantIsForAWSResource`) take this shape. The principals that can use the key grow from anywhere in the account's IAM Allows, and no per-key list remains in the Key Policy. AWS's "Least-privilege permissions" also limits delegating `kms:*` to cases where IAM narrows it further, and names principals in the Key Policy as an option. Decision 12 takes the latter, and records the following as a deviation from the former (ADR-0207 (default-value-policy) decision 11).
+AWS's default Key Policy and the key users statement the console creates (the form that limits `kms:CreateGrant` by `kms:GrantIsForAWSResource`) take this shape. The principals that can use the key grow from anywhere in the account's IAM Allows, and no per-key list remains in the Key Policy. AWS's "Least-privilege permissions" also limits delegating `kms:*` to cases where IAM narrows it further, and lists naming principals explicitly in the Key Policy as an option. Decision 12 takes the latter, and records the following as a deviation from the former (ADR-0207 (default-value-policy) decision 11).
 
 - Which use case constraint it comes from: it does not come from a use case constraint. It is a repository-wide principle
 - What deviates: the default Key Policy's delegation of `kms:*` to the account, and the form that grants cryptographic operations by IAM

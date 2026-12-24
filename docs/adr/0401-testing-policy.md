@@ -53,7 +53,7 @@ Therefore, each failure mode needs an assigned means of detection, and failure m
 
    Kinds of failure not observed by plan, the promotion apply, or drift are not guaranteed (decision 12).
 
-6. Static Analysis / Contract Test / Policy Test / Unit Test are required to run without AWS credentials. This is achieved with the Provider's mock feature.
+6. Static Analysis / Contract Test / Policy Test / Unit Test must be able to run without AWS credentials. This is achieved with the Provider's mock feature.
 
 ### Areas not tested
 

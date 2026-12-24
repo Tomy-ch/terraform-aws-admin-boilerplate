@@ -53,7 +53,7 @@ In addition, one of the points widely raised as a premise of this judgment was r
 
 ### Preparing for independence of supply
 
-10. Minimize dependence on engine-specific features. In particular, do not depend on features that do not work with the CLI alone and require HCP Terraform (the range already rejected by Option C of ADR-0501). Keep the checks lost on switching engines identifiable as the table of ADR-0501 decision 4.
+10. Minimize dependence on engine-specific features. In particular, do not depend on features that do not work with the CLI alone and require HCP Terraform (the range already rejected by Option C of ADR-0501). Keep the checks lost on switching engines identifiable from the table of ADR-0501 decision 4.
 
 ### Record of the survey
 

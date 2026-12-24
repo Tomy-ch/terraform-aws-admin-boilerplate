@@ -60,7 +60,7 @@ In addition, **when one check has two definitions, one of them rots**. A configu
    | Running the operations substrate (ADR-0702) | Container |
    | The part of the operations substrate that runs `aws` with credentials for a real environment (ADR-0702 decision 26) | Host |
    | The part of the operations substrate that needs a premise the tool runner's provider stage does not have: using `git`, `gh`, the GitHub API or an agent CLI with host credentials; launching `docker`, the host's `terraform` or a child `make`; taking the version manager itself or the inputs of an image build as input; handling only the terminal's standard input or the display of a list; reading host state (load) or an agent's work records; being launched every time from git hooks and agent hooks; using the CI runner's environment variables and output files outside the working tree | Host. The GitHub token is not passed into the container's environment; it is passed only to the tool launched |
-   | Tools the upstream distributes as container images | Container (the upstream image pinned by digest). No host path is mounted; the check target is copied into the container and run. CI does the same |
+   | Tools the upstream distributes as container images | Container (the upstream image pinned by digest). No host path is mounted; the check target is copied into the container and the tool is run against it. CI does the same |
    | Generating and verifying package ecosystem lockfiles (pnpm, uv) | Host |
 
    Lockfiles are generated and verified on the host because the container image is built from those lockfiles. Once a lockfile drifts from the manifest, the image cannot be built. If the tool that fixes the drift were placed in the container, the means of fixing would break first.
@@ -91,12 +91,12 @@ In addition, **when one check has two definitions, one of them rots**. A configu
 10. Pin the base image by digest. Tag-only references are not allowed. Once a tag is moved, it silently pulls a different image. The same applies to tools that run in an upstream image: the tag of `image:` holds the version, and the same lockfile as the base image holds the digest. Do not declare them again in the manifest (ADR-0501 decision 19).
 11. Separate the stage that builds tools from the stage that provides them. Do not leave the version manager itself or the install cache in the providing stage.
 12. Do not pass credentials needed at build time as build arguments. They remain in the image history, so use a handoff means that does not remain in the history.
-13. **Match the base image's libc with the CI execution environment.** Otherwise, a tool whose upstream publishes a distribution for only one of them can be installed only in the container. This is an environment difference in itself, and it surfaces only when a tool is added.
+13. **Match the base image's libc with the CI execution environment.** Otherwise, a tool whose upstream publishes a distribution for only one of them can be installed in CI but not in the container. This is an environment difference in itself, and it surfaces only when a tool is added.
 
 ### Package managers
 
 14. Package management for the npm ecosystem is pnpm, and for the PyPI ecosystem it is uv.
-15. Every entry of the PyPI-side lockfile has a version and a hash, and hash verification at install time is mandatory. A lockfile with a missing entry fails the whole install. **Hash verification itself doubles as the check.** The lockfile takes a form that holds a file name and hash per distribution, so that which distributions are listed can be verified from the lockfile without waiting for the install.
+15. Every entry of the PyPI-side lockfile has a version and a hash, and hash verification at install time is mandatory. A lockfile in which any entry lacks a version or a hash fails the whole install. **Hash verification itself doubles as the check.** The lockfile takes a form that holds a file name and hash per distribution, so that which distributions are listed can be verified from the lockfile without waiting for the install.
 16. The PyPI side accepts only built distributions. Even a source distribution whose hash matches runs a setup script at install time, so hash verification alone cannot block arbitrary code execution. Distributions other than wheels are refused both at resolution time and at install time, and verification fails if the lockfile lists a distribution other than a wheel.
 17. On the npm side, whether or not there are in-tree packages, the tools and their transitive dependencies are pinned by the lockfile and installed frozen, and whether dependency lifecycle scripts may run is declared. The install fails the moment a dependency not in the declaration brings in a script.
 

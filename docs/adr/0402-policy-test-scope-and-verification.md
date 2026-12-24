@@ -23,7 +23,7 @@ Finally, what a Policy may use as the basis of its input is not decided. ADR-030
 
    | Layer | Target |
    | --- | --- |
-   | Security (the tools of ADR-0501 decision 6) | Misconfigurations that hold as general AWS best practice |
+   | Security (the tools of ADR-0501 decision 6) | Misconfigurations identifiable from general AWS best practice |
    | Policy (Conftest / OPA) | Architecture invariants of this repository that an external rule set cannot know |
 
 2. The criterion is "is this a rule that cannot be written without reading this repository's ADRs". A rule that can be written without reading them is Security; one that cannot is Policy.
@@ -124,7 +124,7 @@ The semantics of the judgment can be defined on our own. But judging by address 
 - Policy tests: for each argument declared in decision 17, a violation is reported for a written value and for a value not decided in the plan, and none for the value when not written. A violation is reported when a declared type or argument is missing from the input, and when a writable argument that the Provider schema marks deprecated is missing from the declaration (decision 18)
 - Policy tests: for each judgment that reads a value as fixed, a violation is reported for values containing a wildcard or a policy variable (decision 20)
 - Policy tests: for each judgment that counts the principals reached, a violation is reported for a Resource that contains a policy variable and can hit the target, and none for a Resource that does not hit even when the variable is read as an arbitrary string (decision 21)
-- Static Analysis (the canary `make tf-policy` runs before the main scan): in a mock provider plan, the value of a written string attribute appears in the Policy input without being hidden by an override. The list of deprecated arguments extracted from the Provider schema reaches the Policy (decision 18)
+- Static Analysis (`make tf-policy` runs this canary before the main scan): in a mock provider plan, the value of a written string attribute appears in the Policy input without being hidden by an override. The list of deprecated arguments extracted from the Provider schema reaches the Policy (decision 18)
 - Unit Test (`scripts/terraform/provider-schema`): the writable arguments the Provider schema marks deprecated are extracted with the same function as the layer check (ADR-0102 decision 18), and the same list is obtained from the same schema (decision 18)
 - Review: placement judgments by the criterion of decision 2, the absence of duplicates under decision 3, and the selection of arguments based on a resource's NOTE under decision 17. None can be judged by machine, so they are review points for Pull Requests that add or change Policies
 
