@@ -612,8 +612,12 @@ const canaryCompose = "services:\n" +
 // canaryHostArgs は、canaryRunner の composeHostLauncher の行（改行を除く）です。
 var canaryHostArgs = composeHostLauncher + " = " + hostUnsetValues[composeHostLauncher]
 
+// canaryShapeWant は、GitHub 用の前置きの形を崩した canary に判定が挙げるべき違反の文の本体です。
+// 判定の文言の変化を canary が捕まえられるよう、launcherShapeMismatch から組み立てない。
+const canaryShapeWant = "ビルドと起動が決定4 の形ではありません"
+
 // githubShapeWant は、RUN_SCRIPT_HOST_GITHUB の形を崩した canary に判定が挙げるべき違反の文です。
-const githubShapeWant = "RUN_SCRIPT_HOST_GITHUB: " + launcherShapeMismatch
+const githubShapeWant = "RUN_SCRIPT_HOST_GITHUB: " + canaryShapeWant
 
 // canaryCase は、土台の形を1か所だけ崩した組と、判定が挙げるべき違反の文です。
 type canaryCase struct {
@@ -669,7 +673,7 @@ var canaryCases = map[string]canaryCase{
 			"RUN_SCRIPT_HOST_GITHUB_ARGS = "+launcherPrologue+buildUnset+`go -C scripts build -o "$$d/$(notdir $(1))"`,
 			"RUN_SCRIPT_HOST_GITHUB_ARGS = "+launcherPrologue+buildUnset+`go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(notdir $(1))"`, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB_ARGS: " + launcherShapeMismatch,
+		want:    "RUN_SCRIPT_HOST_GITHUB_ARGS: " + canaryShapeWant,
 	},
 	"GitHub 用の前置きが無い": {
 		runner:  strings.SplitN(canaryRunner, "RUN_SCRIPT_HOST_GITHUB_ARGS", 2)[0],
