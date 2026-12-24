@@ -26,26 +26,14 @@ func deleteRuleset(ctx context.Context, root string, c githubClient, repo, name 
 			return xerrors.Wrapf(errDeclaredRuleset, "%s（%s）", name, d.spec.path)
 		}
 	}
+	refs, err := fetchRepositoryRulesets(ctx, c, repo)
+	if err != nil {
+		return err
+	}
 	var ids []int64
-	for page := 1; ; page++ {
-		var list []struct {
-			ID         int64  `json:"id"`
-			Name       string `json:"name"`
-			SourceType string `json:"source_type"`
-		}
-		if err := c.do(ctx, http.MethodGet, pagedPath("/repos/"+repo+"/rulesets?includes_parents=false", page), nil, &list); err != nil {
-			return err
-		}
-		for _, r := range list {
-			if r.SourceType == "" {
-				return xerrors.Wrapf(errUnexpectedResponse, "ruleset %d に source_type がありません", r.ID)
-			}
-			if r.SourceType == "Repository" && r.Name == name {
-				ids = append(ids, r.ID)
-			}
-		}
-		if len(list) < perPage {
-			break
+	for _, r := range refs {
+		if r.Name == name {
+			ids = append(ids, r.ID)
 		}
 	}
 	switch len(ids) {
