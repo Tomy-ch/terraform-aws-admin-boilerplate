@@ -25,6 +25,9 @@ const ActionFile = ".github/actions/go-modules/action.yaml"
 // DownloadCmd は、download の step の本文が持つコマンド。これを持つ step が正本である。
 const DownloadCmd = "GOWORK=off go -C scripts mod download"
 
+// pathErrFormat は、誤りに action の定義の位置と下の誤りを添える書式。
+const pathErrFormat = "%s: %v"
+
 var (
 	// ErrUnreadable は、action の定義を読めないか、download の step がちょうど1つでないこと。
 	ErrUnreadable = xerrors.New("go-modules の action の download の step を読めません")
@@ -82,25 +85,42 @@ type actionStep struct {
 func Read(path string) (Download, error) {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return Download{}, xerrors.Wrapf(ErrUnreadable, "%s: %v", path, err)
+		return Download{}, xerrors.Wrapf(ErrUnreadable, pathErrFormat, path, err)
 	}
+	found, err := downloadSteps(path, raw)
+	if err != nil {
+		return Download{}, err
+	}
+	if len(found) != 1 {
+		return Download{}, xerrors.Wrapf(ErrUnreadable, "%s: download の step が %d 件です", path, len(found))
+	}
+	if err := checkDownload(path, found[0]); err != nil {
+		return Download{}, err
+	}
+
+	return New(found[0].Env, found[0].Run), nil
+}
+
+// downloadSteps は、action の定義（raw）の runs.steps のうち、本文のコードの行に DownloadCmd を持つ step を返す。step が
+// anchor・alias などを持てば ErrUnsafe、読めなければ ErrUnreadable。
+func downloadSteps(path string, raw []byte) ([]actionStep, error) {
 	var doc struct {
 		Runs struct {
 			Steps []yaml.Node `yaml:"steps"`
 		} `yaml:"runs"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return Download{}, xerrors.Wrapf(ErrUnreadable, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(ErrUnreadable, pathErrFormat, path, err)
 	}
 	var found []actionStep
 	for _, n := range doc.Runs.Steps {
 		// alias の step は key を持たずに見え、key の検査を通り抜けるので、正本の候補にも anchor・alias などを許さない。
 		if n.Kind != yaml.MappingNode || !plain(&n) {
-			return Download{}, xerrors.Wrapf(ErrUnsafe, "%s:%d: step が anchor・alias・merge key・明示の tag・重複した key の無い mapping ではありません", path, n.Line)
+			return nil, xerrors.Wrapf(ErrUnsafe, "%s:%d: step が anchor・alias・merge key・明示の tag・重複した key の無い mapping ではありません", path, n.Line)
 		}
 		var s actionStep
 		if err := n.Decode(&s); err != nil {
-			return Download{}, xerrors.Wrapf(ErrUnreadable, "%s: %v", path, err)
+			return nil, xerrors.Wrapf(ErrUnreadable, pathErrFormat, path, err)
 		}
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			s.keys = append(s.keys, n.Content[i].Value)
@@ -110,36 +130,46 @@ func Read(path string) (Download, error) {
 			found = append(found, s)
 		}
 	}
-	if len(found) != 1 {
-		return Download{}, xerrors.Wrapf(ErrUnreadable, "%s: download の step が %d 件です", path, len(found))
+
+	return found, nil
+}
+
+// checkDownload は、正本の候補の step（s）の shell が bash で、key・本文・env が許した形に在るかを返す。shell が違えば
+// ErrUnreadable、許した形の外なら ErrUnsafe。
+func checkDownload(path string, s actionStep) error {
+	if s.Shell != "bash" {
+		return xerrors.Wrapf(ErrUnreadable, "%s: download の step の shell が bash ではありません（%q）", path, s.Shell)
 	}
-	if found[0].Shell != "bash" {
-		return Download{}, xerrors.Wrapf(ErrUnreadable, "%s: download の step の shell が bash ではありません（%q）", path, found[0].Shell)
-	}
-	for _, k := range found[0].keys {
+	for _, k := range s.keys {
 		if !actionKeys[k] {
-			return Download{}, xerrors.Wrapf(ErrUnsafe, "%s: download の step の %s:", path, k)
+			return xerrors.Wrapf(ErrUnsafe, "%s: download の step の %s:", path, k)
 		}
 	}
 	// CR は行の切れ目の読みを替え、前後の空白を外すと消えるので、外す前に拒む。
-	if strings.Contains(found[0].Run, "\r") {
-		return Download{}, xerrors.Wrapf(ErrUnsafe, "%s: 本文が CR を持ちます", path)
+	if strings.Contains(s.Run, "\r") {
+		return xerrors.Wrapf(ErrUnsafe, "%s: 本文が CR を持ちます", path)
 	}
-	for _, line := range strings.Split(CodeLines(found[0].Run), "\n") {
+	for _, line := range strings.Split(CodeLines(s.Run), "\n") {
 		if !slices.ContainsFunc(allowedLines, func(re *regexp.Regexp) bool { return re.MatchString(line) }) {
-			return Download{}, xerrors.Wrapf(ErrUnsafe, "%s: 許した形に無い行です: %q", path, line)
-		}
-	}
-	if len(found[0].Env) != len(allowedEnv) {
-		return Download{}, xerrors.Wrapf(ErrUnsafe, "%s: env は ATTEMPTS と DELAY_SECONDS だけを持ちます", path)
-	}
-	for k, v := range found[0].Env {
-		if !allowedEnv[k] || !envValue.MatchString(v) {
-			return Download{}, xerrors.Wrapf(ErrUnsafe, "%s: env の %s=%q は許した形にありません", path, k, v)
+			return xerrors.Wrapf(ErrUnsafe, "%s: 許した形に無い行です: %q", path, line)
 		}
 	}
 
-	return New(found[0].Env, found[0].Run), nil
+	return checkDownloadEnv(path, s.Env)
+}
+
+// checkDownloadEnv は、正本の env がちょうど allowedEnv の名前を持ち、値が10進の整数かを返す。外れれば ErrUnsafe。
+func checkDownloadEnv(path string, env map[string]string) error {
+	if len(env) != len(allowedEnv) {
+		return xerrors.Wrapf(ErrUnsafe, "%s: env は ATTEMPTS と DELAY_SECONDS だけを持ちます", path)
+	}
+	for k, v := range env {
+		if !allowedEnv[k] || !envValue.MatchString(v) {
+			return xerrors.Wrapf(ErrUnsafe, "%s: env の %s=%q は許した形にありません", path, k, v)
+		}
+	}
+
+	return nil
 }
 
 // ReadBeside は、workflow のディレクトリ（workflowsDir）の隣の actions/go-modules の action から正本を読む。action が
@@ -194,19 +224,32 @@ func (d Download) MatchNode(n *yaml.Node) bool {
 			}
 			run = v.Value
 		case "env":
-			if v.Kind != yaml.MappingNode {
+			e, ok := scalarEnv(v)
+			if !ok {
 				return false
 			}
-			for j := 0; j+1 < len(v.Content); j += 2 {
-				if v.Content[j+1].Kind != yaml.ScalarNode {
-					return false
-				}
-				env[v.Content[j].Value] = v.Content[j+1].Value
-			}
+			env = e
 		}
 	}
 
 	return shell == "bash" && d.Same(env, run)
+}
+
+// scalarEnv は、env の mapping の node（v）を名前と値の map にして返す。v が mapping でないか、値が scalar でない
+// 項目を持てば false。
+func scalarEnv(v *yaml.Node) (map[string]string, bool) {
+	if v.Kind != yaml.MappingNode {
+		return nil, false
+	}
+	env := map[string]string{}
+	for j := 0; j+1 < len(v.Content); j += 2 {
+		if v.Content[j+1].Kind != yaml.ScalarNode {
+			return nil, false
+		}
+		env[v.Content[j].Value] = v.Content[j+1].Value
+	}
+
+	return env, true
 }
 
 // plain は、node とその下が anchor・alias・merge key・明示の tag・重複した key を持たないことを返す。alias の node の
