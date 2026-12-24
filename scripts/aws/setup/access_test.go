@@ -334,6 +334,14 @@ func Test_enableServiceAccess(t *testing.T) {
 		assert.Empty(t, f.writes())
 	})
 
+	t.Run("端末でなければ errNotTerminal で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		f := serviceWorld(t, principals(), "")
+		require.ErrorIs(t, enableServiceAccess(testOptions(), testClient(f, writes...), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false)), errNotTerminal)
+		assert.Empty(t, f.writes())
+	})
+
 	t.Run("途中で失敗すれば、残りを有効にしない", func(t *testing.T) {
 		t.Parallel()
 
@@ -457,6 +465,14 @@ func Test_enableRAMSharing(t *testing.T) {
 		f := ramWorld(t, principals(), "", false, false)
 		term, _ := tty("\n")
 		require.ErrorIs(t, enableRAMSharing(testOptions(), testClient(f, writes...), term), errNotConfirmed)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("端末でなければ errNotTerminal で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		f := ramWorld(t, principals(), "", false, false)
+		require.ErrorIs(t, enableRAMSharing(testOptions(), testClient(f, writes...), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false)), errNotTerminal)
 		assert.Empty(t, f.writes())
 	})
 
