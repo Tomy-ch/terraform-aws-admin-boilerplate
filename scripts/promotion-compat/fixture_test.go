@@ -62,6 +62,17 @@ jobs:
     steps: []
 `
 
+const lineVerifyYAML = `name: Line Verify
+on:
+  push:
+    branches:
+      - 'release/**'
+jobs:
+  line-gate:
+    runs-on: ubuntu-24.04
+    steps: []
+`
+
 const makefile = "include .makefiles/a.mk\n"
 
 const makeMK = `.PHONY: deploy-source-check ## a
@@ -83,9 +94,10 @@ func baseTree() tree {
 		".github/settings/branches.json":                branchesJSON,
 		".github/workflows/terraform-apply-dev.yaml":    strings.ReplaceAll(applyYAML, "%[1]s", "dev"),
 		".github/workflows/admin-recovery-approve.yaml": recoveryYAML,
-		"Makefile":        makefile,
-		".makefiles/a.mk": makeMK,
-		"scripts/go.mod":  "module x\n",
+		".github/workflows/line-verify.yaml":            lineVerifyYAML,
+		"Makefile":                                      makefile,
+		".makefiles/a.mk":                               makeMK,
+		"scripts/go.mod":                                "module x\n",
 	}
 	for _, env := range []string{"admin", "prd", "dev"} {
 		tr[".github/workflows/deploy-gate-"+env+".yaml"] = strings.Replace(gateYAML, "%s", env, 1)
@@ -208,11 +220,14 @@ const lockOK = "promotion-lock: contract job deploy-gate-admin.yaml deploy-sourc
 	"promotion-lock: contract output deploy-gate-admin.yaml pr\n" +
 	"promotion-lock: contract output deploy-gate-admin.yaml mode\n"
 
+const sourceOK = "repo-settings: contract event line-verify.yaml push\nrepo-settings: contract job line-verify.yaml line-gate\n"
+
 func okTools() *fakeTools {
 	return &fakeTools{outputs: map[string]result{
 		"promotion-egress read":    {out: "promotion-egress: verdict accept\n"},
 		"promotion-order contract": {out: orderOK},
 		"promotion-lock contract":  {out: lockOK},
+		"repo-settings contract":   {out: sourceOK},
 	}}
 }
 

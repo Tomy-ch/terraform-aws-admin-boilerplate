@@ -24,6 +24,8 @@ const removedCalledSrc = `on:
 jobs:
   a:
     runs-on: x
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@x
       - if: inputs.remove_samples
@@ -38,6 +40,7 @@ jobs:
     runs-on: x
     steps:
       - run: make setup-remove-samples
+  # check-callers:begin jobs
   call-a:
     needs: [prepare-removal]
     uses: ./.github/workflows/a.yaml
@@ -45,6 +48,7 @@ jobs:
       remove_samples: true
     permissions:
       contents: read
+  # check-callers:end
 `
 
 // editorconfig-checker-enable
@@ -132,10 +136,39 @@ func Test_removedFindings(t *testing.T) {
 			assert.Contains(t, messages(removedFindings(in, byName, map[string]bool{})), "取り除いた後の木で走らせる検査が0件です")
 		})
 
-		t.Run("走らせる検査を呼ぶ job が無ければ落とす", func(t *testing.T) {
+		t.Run("走らせる検査を呼ぶ job が無ければ、区間の違いと件数の差で落とす", func(t *testing.T) {
 			t.Parallel()
+			files := map[string]string{removedtree.Workflow: removedCallerSrc, "a.yaml": removedCalledSrc, "b.yaml": removedCalledSrc}
 			in, byName := removedInput(t, removedDecl(declCheck("b", "b.yaml", checksdecl.ScopeTree, true)), files)
-			assert.Contains(t, messages(removedFindings(in, byName, map[string]bool{})), "検査 `b` を呼ぶ job `call-b` がありません")
+			msgs := messages(removedFindings(in, byName, map[string]bool{}))
+			assert.Contains(t, msgs, removedtree.Workflow+" の check-callers の jobs の区間が、checks.json から作ったものと違います")
+			assert.Contains(t, msgs, "call-* の job は 1 件、checks.json の検査は 2 件です")
+		})
+
+		for name, c := range map[string]struct{ old, new string }{
+			"取り除きを待たない":   {"    needs: [prepare-removal]\n", ""},
+			"入力に偽を渡す":     {"      remove_samples: true\n", "      remove_samples: false\n"},
+			"if: を足す":     {"    needs: [prepare-removal]\n", "    needs: [prepare-removal]\n    if: false\n"},
+			"secrets を足す": {"      contents: read\n  # check-callers:end", "      contents: read\n    secrets: inherit\n  # check-callers:end"},
+		} {
+			t.Run("呼び出しの job が"+name+"と、区間の違いとして落とす", func(t *testing.T) {
+				t.Parallel()
+				src := strings.Replace(removedCallerSrc, c.old, c.new, 1)
+				require.NotEqual(t, removedCallerSrc, src)
+				in, byName := removedInput(t, removedDecl(), map[string]string{removedtree.Workflow: src, "a.yaml": removedCalledSrc})
+				got := removedFindings(in, byName, map[string]bool{})
+				require.Len(t, got, 1, messages(got))
+				assert.Equal(t, removedtree.Workflow+" の check-callers の jobs の区間が、checks.json から作ったものと違います。make check-callers-apply で書き直します", got[0].Message)
+			})
+		}
+
+		t.Run("呼ばれる側を、区間の照合の後も呼び出しごとに検査する", func(t *testing.T) {
+			t.Parallel()
+			called := strings.Replace(removedCalledSrc, "        default: false\n", "        default: true\n", 1)
+			in, byName := removedInput(t, removedDecl(), map[string]string{removedtree.Workflow: removedCallerSrc, "a.yaml": called})
+			got := removedFindings(in, byName, map[string]bool{})
+			require.Len(t, got, 1, messages(got))
+			assert.Equal(t, "wf/a.yaml", got[0].File)
 		})
 
 		t.Run("取り除きの job が無ければ落とす", func(t *testing.T) {
@@ -152,51 +185,6 @@ func Test_removedFindings(t *testing.T) {
 			in, byName := removedInput(t, removedDecl(), map[string]string{removedtree.Workflow: removedCallerSrc, "a.yaml": called})
 			assert.Contains(t, messages(removedFindings(in, byName, map[string]bool{})), "checkout の直後に")
 		})
-	})
-}
-
-func Test_removedCallerFindings(t *testing.T) {
-	t.Parallel()
-
-	job := func(t *testing.T, body string) wfJob {
-		t.Helper()
-		d := parsed(t, "w.yaml", "on:\n  workflow_call:\njobs:\n  call-a:\n"+body)
-		return d.jobs[0]
-	}
-	const good = "    needs: [prepare-removal]\n    uses: ./.github/workflows/a.yaml\n    with:\n      remove_samples: true\n"
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("取り除きを待ち、入力に true だけを渡す形は通す", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, removedCallerFindings("w.yaml", job(t, good)))
-		})
-
-		t.Run("needs: がスカラーで取り除きの job を名指せば通す", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, removedCallerFindings("w.yaml", job(t, strings.Replace(good, "[prepare-removal]", "prepare-removal", 1))))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for _, c := range []struct{ name, body, want string }{
-			{"if: を置けば落とす", good + "    if: always()\n", "に if: を置けません"},
-			{"secrets: を置けば落とす", good + "    secrets:\n      X: ${{ secrets.X }}\n", "に secrets: を置けません"},
-			{"needs: が無ければ落とす", strings.Replace(good, "    needs: [prepare-removal]\n", "", 1), "に needs: がありません"},
-			{"needs: がほかの job を待てば落とす", strings.Replace(good, "[prepare-removal]", "[prepare-removal, x]", 1), "の needs: は `[prepare-removal]` だけにします"},
-			{"with: が無ければ落とす", strings.Replace(good, "    with:\n      remove_samples: true\n", "", 1), "に with: がありません"},
-			{"入力に false を渡せば落とす", strings.Replace(good, "remove_samples: true", "remove_samples: false", 1), "の with: は `remove_samples: true` だけにします"},
-			{"ほかの入力も渡せば落とす", good + "      other: x\n", "の with: は `remove_samples: true` だけにします"},
-			{"入力の名前が違えば落とす", strings.Replace(good, "remove_samples: true", "removed: true", 1), "の with: は `remove_samples: true` だけにします"},
-		} {
-			t.Run(c.name, func(t *testing.T) {
-				t.Parallel()
-				assert.Contains(t, messages(removedCallerFindings("w.yaml", job(t, c.body))), c.want)
-			})
-		}
 	})
 }
 

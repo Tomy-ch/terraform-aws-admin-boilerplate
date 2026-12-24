@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # check-callers:begin jobs
   call-actions-lint:
     uses: ./.github/workflows/actions-lint.yaml
     permissions:
@@ -73,27 +74,21 @@ jobs:
       contents: read
       pull-requests: write
 
-  # sample:begin
   call-sample-remove-check:
     uses: ./.github/workflows/sample-remove-check.yaml
     permissions:
       contents: read
-  # sample:end
 
-  # sample:begin
-  call-sample-remove-tree:
-    uses: ./.github/workflows/sample-remove-tree.yaml
-    permissions:
-      contents: read
-  # sample:end
-
-  # sample:begin
   call-removed-tree-verify:
     uses: ./.github/workflows/removed-tree-verify.yaml
     permissions:
       contents: read
       pull-requests: write
-  # sample:end
+
+  call-sample-remove-tree:
+    uses: ./.github/workflows/sample-remove-tree.yaml
+    permissions:
+      contents: read
 
   call-secret-scan:
     uses: ./.github/workflows/secret-scan.yaml
@@ -173,9 +168,11 @@ jobs:
       actions: read
       pull-requests: write
       security-events: write
+  # check-callers:end
 
   line-gate:
     needs:
+      # check-callers:begin needs
       - call-actions-lint
       - call-docker-lint
       - call-egress-check
@@ -185,9 +182,9 @@ jobs:
       - call-pin-images-check
       - call-pin-runners-check
       - call-repo-settings-check
-      - call-sample-remove-check # sample:line
-      - call-sample-remove-tree # sample:line
-      - call-removed-tree-verify # sample:line
+      - call-sample-remove-check
+      - call-removed-tree-verify
+      - call-sample-remove-tree
       - call-secret-scan
       - call-versions-check
       - call-zizmor
@@ -200,6 +197,7 @@ jobs:
       - call-kics
       - call-semgrep
       - call-trivy-config
+      # check-callers:end
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
