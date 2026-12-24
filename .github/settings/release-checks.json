@@ -9,22 +9,12 @@
     "sample-remove-check",
     "sample-remove-tree",
     "removed-tree-verify",
-    "md-lint",
-    "hygiene",
-    "secret-scan",
-    "egress-check"
+    "repo-lint",
+    "secret-scan"
   ],
   "other_checks": {
-    "actions-lint": "GitHub Actions の定義と、設定の宣言（usecase ごとの必須の検査の宣言の突き合わせを含む）の検査で、usecase の Terraform の構成を検査しない",
-    "docker-lint": "docker/ の検査で、usecase を読まない",
     "go-lint": "運用機構（scripts/）の Go の検査で、usecase を読まない",
     "go-test": "運用機構（scripts/）の Go のテストで、usecase の検査は terraform-gates が持つ",
-    "pin-actions-check": "Action のピンの lockfile の検査で、usecase を読まない",
-    "pin-images-check": "イメージのピンの lockfile の検査で、usecase を読まない",
-    "pin-runners-check": "runner のピンの検査で、usecase を読まない",
-    "repo-settings-check": "リポジトリの設定の宣言の検査で、usecase を読まない",
-    "tidy-check": "運用機構（scripts/）の go.mod の検査で、usecase を読まない",
-    "versions-check": "道具の版の写しの検査で、usecase を読まない",
     "zizmor": "GitHub Actions の workflow の検査で、usecase を読まない"
   },
   "common_packages": [

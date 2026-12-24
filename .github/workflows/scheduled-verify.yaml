@@ -13,56 +13,8 @@ permissions:
 
 jobs:
   # check-callers:begin jobs
-  call-actions-lint:
-    uses: ./.github/workflows/actions-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-docker-lint:
-    uses: ./.github/workflows/docker-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-egress-check:
-    uses: ./.github/workflows/egress-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-hygiene:
-    uses: ./.github/workflows/hygiene.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-md-lint:
-    uses: ./.github/workflows/md-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-actions-check:
-    uses: ./.github/workflows/pin-actions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-images-check:
-    uses: ./.github/workflows/pin-images-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-runners-check:
-    uses: ./.github/workflows/pin-runners-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-repo-settings-check:
-    uses: ./.github/workflows/repo-settings.yaml
+  call-repo-lint:
+    uses: ./.github/workflows/repo-lint.yaml
     permissions:
       contents: read
       pull-requests: write
@@ -89,12 +41,6 @@ jobs:
       contents: read
       pull-requests: write
 
-  call-versions-check:
-    uses: ./.github/workflows/versions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
   call-zizmor:
     uses: ./.github/workflows/zizmor.yaml
     permissions:
@@ -110,12 +56,6 @@ jobs:
 
   call-go-test:
     uses: ./.github/workflows/go-test.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-tidy-check:
-    uses: ./.github/workflows/tidy-check.yaml
     permissions:
       contents: read
       pull-requests: write
@@ -168,24 +108,14 @@ jobs:
   notify-failure:
     needs:
       # check-callers:begin needs
-      - call-actions-lint
-      - call-docker-lint
-      - call-egress-check
-      - call-hygiene
-      - call-md-lint
-      - call-pin-actions-check
-      - call-pin-images-check
-      - call-pin-runners-check
-      - call-repo-settings-check
+      - call-repo-lint
       - call-sample-remove-check
       - call-removed-tree-verify
       - call-sample-remove-tree
       - call-secret-scan
-      - call-versions-check
       - call-zizmor
       - call-go-lint
       - call-go-test
-      - call-tidy-check
       - call-terraform-gates
       - call-infra-code-gate
       - call-checkov

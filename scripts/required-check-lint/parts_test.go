@@ -1,0 +1,131 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+)
+
+// editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
+
+// bundleSrc は、部分 one と two を1つずつの step で選ぶ workflow。
+const bundleSrc = `on:
+  workflow_call:
+jobs:
+  b:
+    runs-on: x
+    steps:
+      - id: setup
+        run: "true"
+      - id: one
+        if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one'))"
+        run: make one
+      - id: two
+        if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))"
+        run: make two
+`
+
+// editorconfig-checker-enable
+
+func bundleCheck(parts ...string) checksdecl.Check {
+	c := declCheck("b", "b.yaml", checksdecl.ScopeTree, true)
+	for _, p := range parts {
+		c.Parts = append(c.Parts, checksdecl.Part{Name: p, Paths: []string{}})
+	}
+	return c
+}
+
+func Test_partsFindings(t *testing.T) {
+	t.Parallel()
+
+	in := func(c checksdecl.Check) gateInput {
+		return gateInput{decl: checksdecl.Decl{Checks: []checksdecl.Check{declCheck("a", "a.yaml", checksdecl.ScopeTree, true), c}}, checksPath: "checks.json", workflowsDir: "wf"}
+	}
+	byName := func(t *testing.T, src string) map[string]wfDoc {
+		t.Helper()
+		return map[string]wfDoc{"b.yaml": parsed(t, "wf/b.yaml", src)}
+	}
+
+	t.Run("宣言の部分と step の選びが一致すれば所見なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, partsFindings(in(bundleCheck("one", "two")), byName(t, bundleSrc), map[string]bool{}))
+	})
+
+	t.Run("部分を持たない検査は見ない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, partsFindings(in(declCheck("b", "b.yaml", checksdecl.ScopeTree, true)), byName(t, bundleSrc), map[string]bool{}))
+	})
+
+	t.Run("読めなかった workflow は重ねて報告しない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, partsFindings(in(bundleCheck("one")), map[string]wfDoc{}, map[string]bool{"b.yaml": true}))
+	})
+
+	t.Run("workflow が無ければ落とす", func(t *testing.T) {
+		t.Parallel()
+		assert.Contains(t, messages(partsFindings(in(bundleCheck("one")), map[string]wfDoc{}, map[string]bool{})), "b.yaml がありません")
+	})
+
+	for name, tc := range map[string]struct {
+		check checksdecl.Check
+		src   string
+		want  string
+	}{
+		"宣言の部分を選ぶ step が無ければ落とす": {
+			check: bundleCheck("one", "two", "three"),
+			src:   bundleSrc,
+			want:  "部分 `b:three` を選ぶ step がありません",
+		},
+		"宣言に無い部分を選ぶ step を落とす": {
+			check: bundleCheck("one"),
+			src:   bundleSrc,
+			want:  "宣言に無い部分 `b:two` を選びます",
+		},
+		"他の検査の部分を選ぶ step を落とす": {
+			check: bundleCheck("one", "two"),
+			src:   strings.Replace(bundleSrc, "'b:two'", "'a:two'", 1),
+			want:  "宣言に無い部分 `a:two` を選びます",
+		},
+		"入力が空でも走る形を崩した式を落とす": {
+			check: bundleCheck("one", "two"),
+			src:   strings.Replace(bundleSrc, "(inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))", "contains(fromJSON(inputs.selected), 'b:two')", 1),
+			want:  "末尾に、`&& (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))` をそのまま置いてください",
+		},
+		"選びの式の後ろに条件を足せば落とす": {
+			check: bundleCheck("one", "two"),
+			src:   strings.Replace(bundleSrc, "'b:two'))\"", "'b:two')) && false\"", 1),
+			want:  "末尾に、",
+		},
+		"selected を読むのに部分を名指さない式を落とす": {
+			check: bundleCheck("one", "two"),
+			src:   strings.Replace(bundleSrc, "if: \"!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))\"", "if: inputs.selected != ''", 1),
+			want:  "ちょうど1つ持ちます（0 個）",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.NotEmpty(t, tc.src)
+			assert.Contains(t, messages(partsFindings(in(tc.check), byName(t, tc.src), map[string]bool{})), tc.want)
+		})
+	}
+}
+
+func Test_workflowPartsFindings(t *testing.T) {
+	t.Parallel()
+	d := parsed(t, "wf/b.yaml", bundleSrc)
+	assert.Empty(t, workflowPartsFindings(bundleCheck("one", "two"), d))
+	got := workflowPartsFindings(bundleCheck("one"), d)
+	require.Len(t, got, 1)
+	assert.Equal(t, "wf/b.yaml", got[0].File)
+	assert.Contains(t, got[0].Message, "検査 `b` の部分の選び: if: が、宣言に無い部分 `b:two` を選びます（宣言の部分: b:one）")
+}
+
+func Test_sortedKeys(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"a", "b"}, sortedKeys(map[string]string{"b": "", "a": ""}))
+	assert.Empty(t, sortedKeys(nil))
+}

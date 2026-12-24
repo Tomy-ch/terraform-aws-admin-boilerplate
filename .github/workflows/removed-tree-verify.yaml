@@ -150,81 +150,9 @@ jobs:
           retention-days: 1
 
   # check-callers:begin jobs
-  call-actions-lint:
+  call-repo-lint:
     needs: [prepare-removal]
-    uses: ./.github/workflows/actions-lint.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-docker-lint:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/docker-lint.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-egress-check:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/egress-check.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-hygiene:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/hygiene.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-md-lint:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/md-lint.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-actions-check:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/pin-actions-check.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-images-check:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/pin-images-check.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-runners-check:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/pin-runners-check.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-repo-settings-check:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/repo-settings.yaml
+    uses: ./.github/workflows/repo-lint.yaml
     with:
       remove_samples: true
     permissions:
@@ -234,15 +162,6 @@ jobs:
   call-secret-scan:
     needs: [prepare-removal]
     uses: ./.github/workflows/secret-scan.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-versions-check:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/versions-check.yaml
     with:
       remove_samples: true
     permissions:
@@ -261,15 +180,6 @@ jobs:
   call-go-test:
     needs: [prepare-removal]
     uses: ./.github/workflows/go-test.yaml
-    with:
-      remove_samples: true
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-tidy-check:
-    needs: [prepare-removal]
-    uses: ./.github/workflows/tidy-check.yaml
     with:
       remove_samples: true
     permissions:
