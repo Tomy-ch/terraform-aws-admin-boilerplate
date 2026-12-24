@@ -91,12 +91,12 @@ func run(ctx context.Context, args []string, d deps) (int, error) {
 	if err != nil || code != 0 {
 		return code, err
 	}
+	argv := append([]string{"docker", "compose", "run", "--rm", "-T", service}, fs.Args()[1:]...)
+	env := runEnv(d.environ())
 	if ctx.Err() != nil {
 		return interruptedExit, errInterrupted
 	}
-
-	argv := append([]string{"docker", "compose", "run", "--rm", "-T", service}, fs.Args()[1:]...)
-	if err := d.execTool(argv, runEnv(d.environ())); err != nil {
+	if err := d.execTool(argv, env); err != nil {
 		return 2, xerrors.Wrap(toolrun.ErrTool, err.Error())
 	}
 
@@ -179,10 +179,10 @@ func acquireLock(ctx context.Context, lock string, d deps) (*os.File, error) {
 	}
 }
 
-// releaseLock は、f の錠を外して閉じます。ファイルは消さない（消すと、別の process が開いた同じ名前の新しいファイルの
-// 錠と並び立つ）。
+// releaseLock は、f を閉じて錠を手放します。LOCK_UN は使わない —— 錠は fd を継いだ子孫と共有しており、外すと、まだ
+// 組み立てを続ける子孫がいても次の組み立てが錠を取れる。ファイルは消さない（消すと、別の process が開いた同じ名前の
+// 新しいファイルの錠と並び立つ）。
 func releaseLock(f *os.File) {
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) //nolint:gosec // G115: fd は小さい非負の値
 	_ = f.Close()
 }
 
