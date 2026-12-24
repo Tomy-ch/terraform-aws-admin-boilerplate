@@ -111,7 +111,7 @@ repository-wide/ADR-0207 決定11 の記録。
 <!-- sample:replace-begin -->
 - Security Hub CSPM の resource を木の全体で拒む検査は無い。HCL の規則 `IC010` は、分類の宣言（`conftest/hcl/infra_code/decl.json`）に無い型を拒む。分類の宣言は、Security Hub の型として `aws_securityhub_organization_admin_account` と `aws_securityhub_standards_subscription` を持つ。標準の購読を足す変更は `IC010` では拒まれない。購読が宣言に無いことを見る検査は無い
 <!-- sample:replace-with -->
-<!-- = - No check rejects Security Hub CSPM resources across the whole tree. The HCL rule `IC010` rejects types not in the classification declaration (`conftest/hcl/infra_code/decl.json`). The classification declaration holds only `aws_securityhub_organization_admin_account` as a Security Hub type, so a change that adds a standards subscription is rejected by `IC010` and comes with a change to the classification declaration -->
+<!-- = - Security Hub CSPM の resource を木の全体で拒む検査は無い。HCL の規則 `IC010` は、分類の宣言（`conftest/hcl/infra_code/decl.json`）に無い型を拒む。分類の宣言は、Security Hub の型として `aws_securityhub_organization_admin_account` だけを持つので、標準の購読を足す変更は `IC010` が拒み、分類の宣言の変更を伴う -->
 <!-- sample:replace-end -->
 - 実環境で有効な標準と control は、見ない
 
