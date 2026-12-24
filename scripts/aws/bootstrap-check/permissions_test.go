@@ -1466,11 +1466,11 @@ func Test_liveRoleDocuments(t *testing.T) {
 		"AttachedPolicies が無い":            {listManaged, okResult(`{}`), "list-attached-role-policies の応答を読めない"},
 		"AttachedPolicies が配列でない":         {listManaged, okResult(`{"AttachedPolicies":{"PolicyArn":"` + managedARN + `"}}`), "list-attached-role-policies の応答を読めない"},
 		"PolicyArn が無い":                   {listManaged, okResult(`{"AttachedPolicies":[{"PolicyName":"m"}]}`), "list-attached-role-policies の応答を読めない"},
-		"get-policy の失敗":                  {getPolicy, failed("NoSuchEntity"), "呼び出しが失敗: NoSuchEntity"},
-		"DefaultVersionId が無い":            {getPolicy, okResult(`{"Policy":{"PolicyName":"m"}}`), "get-policy の応答を読めない"},
-		"get-policy-version の失敗":          {getVersion, failed("NoSuchEntity"), "呼び出しが失敗: NoSuchEntity"},
-		"Document が無い":                    {getVersion, okResult(`{"PolicyVersion":{"VersionId":"v2"}}`), "get-policy-version の応答を読めない"},
-		"Document が object でない":           {getVersion, okResult(`{"PolicyVersion":{"Document":"%7B%7D"}}`), "get-policy-version の応答を読めない"},
+		"get-policy の失敗":                  {getPolicyN, failed("NoSuchEntity"), "呼び出しが失敗: NoSuchEntity"},
+		"DefaultVersionId が無い":            {getPolicyN, okResult(`{"Policy":{"PolicyName":"n"}}`), "get-policy の応答を読めない"},
+		"get-policy-version の失敗":          {getVersionN, failed("NoSuchEntity"), "呼び出しが失敗: NoSuchEntity"},
+		"Document が無い":                    {getVersionN, okResult(`{"PolicyVersion":{"VersionId":"v1"}}`), "get-policy-version の応答を読めない"},
+		"Document が object でない":           {getVersionN, okResult(`{"PolicyVersion":{"Document":"%7B%7D"}}`), "get-policy-version の応答を読めない"},
 	} {
 		t.Run(name+"なら、文書を返さずに理由を返し、その後の呼び出しをしない", func(t *testing.T) {
 			t.Parallel()
