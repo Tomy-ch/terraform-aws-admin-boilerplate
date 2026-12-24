@@ -26,7 +26,7 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 
 前提:
 
-- 6つの env（admin・security・log-archive・dev・stg・prd）の identity root が、ops-migrate の role を持つ形で apply されていること（段1）。GitHub の environment（`<env>-ops-plan`・`-ops-apply`・`-ops-verify`）は、role より前に `make apply-environments` で作られている
+- 6つの env（admin・security・log-archive・dev・stg・prd）の identity root が、ops-migrate の role を持つ形で apply されていること（段1）。GitHub の environment（`<env>-ops-plan`・`-ops-apply`・`-ops-verify`）は、role より前に `make setup-environments-apply` で作られている
 - 手元の端末に、IAM Identity Center の `<project>-read-only` の permission set の、log-archive のアカウントの profile が在ること（[`audit-evidence.md`](audit-evidence.md) の前提と同じ profile）
 - この手順書の make の入口は読み取りだけである。region を log-archive の workload root の provider の region から読む
 

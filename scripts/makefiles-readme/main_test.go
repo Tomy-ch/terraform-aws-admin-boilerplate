@@ -720,7 +720,7 @@ func Test_escapeCell(t *testing.T) {
 		want string
 	}{
 		{
-			name: "bootstrap-verify の `|` と `<>`",
+			name: "setup-bootstrap-verify の `|` と `<>`",
 			in:   "bootstrap の段の確認を実環境を読んで行う（PROFILE=<profile> STAGE=<stage1|before-apply|stage4|permissions|stage5|output-policy|iam-users>、段4 は BOOTSTRAP_EXECUTOR=、output-policy は POLICY_SOURCE=）",
 			want: "bootstrap の段の確認を実環境を読んで行う（PROFILE=&lt;profile&gt; STAGE=&lt;stage1\\|before-apply\\|stage4\\|permissions\\|stage5\\|output-policy\\|iam-users&gt;、段4 は BOOTSTRAP_EXECUTOR=、output-policy は POLICY_SOURCE=）",
 		},

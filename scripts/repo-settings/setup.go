@@ -26,7 +26,7 @@ var (
 	errEnable         = xerrors.New("有効化できなかった workflow があります")
 	errLabelPages     = xerrors.New("ラベルの一覧がページの上限までに尽きませんでした")
 	errDeployEnvArg   = xerrors.New("DEPLOY_ENV を指定してください（例: DEPLOY_ENV=admin）")
-	errNoDeployBranch = xerrors.New("デプロイブランチがありません（make create-deploy-branch で作ってください）")
+	errNoDeployBranch = xerrors.New("デプロイブランチがありません（make setup-deploy-branch-create で作ってください）")
 )
 
 var (

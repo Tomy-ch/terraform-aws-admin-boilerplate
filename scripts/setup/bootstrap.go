@@ -303,7 +303,7 @@ func verifyContacts(o options, c *client, w io.Writer, desired contactInformatio
 
 		return found && g == desired, err
 	}); err != nil {
-		return xerrors.Wrap(err, "書いた後の主の連絡先が入力と一致しません"+mismatch(gotFound, got, desired)+"。make bootstrap-check-account で確かめてください")
+		return xerrors.Wrap(err, "書いた後の主の連絡先が入力と一致しません"+mismatch(gotFound, got, desired)+"。make setup-bootstrap-check-account で確かめてください")
 	}
 
 	for _, typ := range alternateTypes {
@@ -318,7 +318,7 @@ func verifyContacts(o options, c *client, w io.Writer, desired contactInformatio
 
 			return found && g == desiredAlt[typ], err
 		}); err != nil {
-			return xerrors.Wrap(err, "書いた後の代替連絡先 "+typ+" が入力と一致しません"+mismatch(gotFound, gotAlt, desiredAlt[typ])+"。make bootstrap-check-account で確かめてください")
+			return xerrors.Wrap(err, "書いた後の代替連絡先 "+typ+" が入力と一致しません"+mismatch(gotFound, gotAlt, desiredAlt[typ])+"。make setup-bootstrap-check-account で確かめてください")
 		}
 	}
 
@@ -445,7 +445,7 @@ func tagAnomaly(o options, c *client, t *terminal) error {
 		}
 
 		if err := reread(o, func() (bool, error) { return hasCostTag(c, arn, key) }); err != nil {
-			return xerrors.Wrap(err, "tag を付けた後に "+arn+" の tag を読めません。make bootstrap-check-account で確かめてください")
+			return xerrors.Wrap(err, "tag を付けた後に "+arn+" の tag を読めません。make setup-bootstrap-check-account で確かめてください")
 		}
 	}
 
