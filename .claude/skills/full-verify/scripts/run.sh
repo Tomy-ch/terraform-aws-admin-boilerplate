@@ -62,6 +62,12 @@ done
 
 case "$EFFORT" in high|xhigh) ;; *) echo "--effort は high|xhigh: $EFFORT" >&2; exit 2 ;; esac
 case "$GRANULARITY" in module|file) ;; *) echo "--granularity は module|file: $GRANULARITY" >&2; exit 2 ;; esac
+# --parallel を test の -gt と同じく十進の整数（前後の空白と符号を許す）として読み、2 以上なら並列で回す。
+# 整数でなければ逐次で回す。算術式は 08 を8進数として拒み 1+1 を 2 と読むので、数字だけを 10# で渡す。
+parallel_on() {
+  [[ $PARALLEL =~ ^[[:space:]]*([+-]?)([0-9]+)[[:space:]]*$ ]] || return 1
+  [[ ${BASH_REMATCH[1]} != - ]] && (( 10#${BASH_REMATCH[2]} > 1 ))
+}
 
 # ---- パス確定 ---------------------------------------------------------------
 REPO_ROOT="$(pwd)"
@@ -674,7 +680,7 @@ process_module() { # $1=dir
   R_MODULE_ID="$id" R_MODULE_PATH="$path"
   local prompt; prompt="$(R_MODULE_ID="$id" R_MODULE_PATH="$path" render "$PROMPTS/verify-impl.md")"
 
-  if [[ "$PARALLEL" -gt 1 ]]; then
+  if parallel_on; then
     # 並列は直列前提の 5h 待機と相性が悪い。上限検知で停止フラグを立て、即終了。
     run_one "$prompt" "$md"; local rc=$?
     if [[ $rc -eq 99 ]]; then
@@ -700,7 +706,7 @@ process_module() { # $1=dir
 log "Pass2 実装検証を開始（${#MODULES[@]} ユニット, 粒度=${GRANULARITY}）"
 cb_reset   # 前回の即失敗カウントを掃除
 
-if [[ "$PARALLEL" -gt 1 ]]; then
+if parallel_on; then
   # --- キャッシュ温機（warm-up）---
   # 先頭の未完1件を単独実行してから fan out する。根拠は README.md「Notes on Parallel Execution」。
   warmup_dir=""
