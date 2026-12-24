@@ -51,7 +51,12 @@ func run(args []string, root string, out io.Writer) error {
 	}
 	read := func(w string) ([]byte, error) { return fs.ReadFile(fsys, path.Join(workflowsDir, w)) }
 	changes := map[string]string{}
+	targets := 0
 	for _, t := range checkcallers.Targets() {
+		if !t.Applies(d) {
+			continue
+		}
+		targets++
 		src, err := fs.ReadFile(fsys, path.Join(workflowsDir, t.File))
 		if err != nil {
 			return xerrors.Wrapf(err, "%s を読めません", t.File)
@@ -60,7 +65,7 @@ func run(args []string, root string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		next, err := checkcallers.Replace(src, r)
+		next, err := t.Replace(src, r)
 		if err != nil {
 			return xerrors.Wrapf(err, "%s", t.File)
 		}
@@ -71,6 +76,6 @@ func run(args []string, root string, out io.Writer) error {
 	if err := atomicwrite.Apply(changes, filePerm); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "✅ %s: workflow %d 件を確かめ、%d 件を書き換えました\n", toolName, len(checkcallers.Targets()), len(changes))
+	fmt.Fprintf(out, "✅ %s: workflow %d 件を確かめ、%d 件を書き換えました\n", toolName, targets, len(changes))
 	return nil
 }

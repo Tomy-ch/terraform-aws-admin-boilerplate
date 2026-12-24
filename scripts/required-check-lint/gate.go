@@ -129,7 +129,7 @@ type gateSpec struct {
 	// setup は、call-* の job が needs で待つ、判定の job の代わりの1つの job。空でなければ判定の job を持たない。
 	setup string
 	// callers は、空でなければ、call-* の job と集める job の needs を、check-callers の区間（[checkcallers.Target]）が decl
-	// から作ったものと同じであることで検査する。空なら、call-* の job の形を callerShape で検査する。
+	// から作ったものと同じであることで検査する。空なら、call-* の job の uses: と callerShape の形を job ごとに検査する。
 	callers *checkcallers.Target
 	decl    checksdecl.Decl
 	// callerShape は、callers が空のときの、call-* の job の形の検査。
@@ -708,6 +708,13 @@ func callerSetFindings(s gateSpec, d wfDoc, checksPath string, byName map[string
 		if len(callers) != len(wantIDs) {
 			add(1, "%s* の job は %d 件、%s の検査は %d 件です。call-* の job は check-callers の区間の外に置けません", checksdecl.CallerPrefix, len(callers), checksPath, len(wantIDs))
 		}
+		if s.calledShape != nil {
+			for _, c := range s.checks {
+				if called, ok := byName[c.Workflow]; ok {
+					findings = append(findings, s.calledShape(called)...)
+				}
+			}
+		}
 		return findings, wantIDs
 	}
 	got := map[string]bool{}
@@ -738,7 +745,7 @@ func regionFindings(s gateSpec, d wfDoc, checksPath string, byName map[string]wf
 	one := func(line int, format string, args ...any) []lintreport.Finding {
 		return []lintreport.Finding{{File: d.file, Line: line, Message: fmt.Sprintf(format, args...)}}
 	}
-	got, err := checkcallers.Extract([]byte(strings.Join(d.lines, "\n")))
+	got, err := s.callers.Extract([]byte(strings.Join(d.lines, "\n")))
 	if err != nil {
 		return one(1, "%s の check-callers の印を読めません: %v", s.file, err)
 	}
@@ -762,7 +769,7 @@ func regionFindings(s gateSpec, d wfDoc, checksPath string, byName map[string]wf
 	var findings []lintreport.Finding
 	for _, r := range []struct{ kind, got, want string }{
 		{checkcallers.JobsKind, got.Jobs, want.Jobs},
-		{checkcallers.NeedsKind, got.Needs, want.Needs},
+		{checkcallers.NeedsKind, got.Needs, want.Needs}, // needs の区間を持たない workflow では、どちらも空
 	} {
 		if r.got != r.want {
 			findings = append(findings, one(markerLine(d.lines, r.kind),

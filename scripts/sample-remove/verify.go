@@ -114,7 +114,7 @@ func withoutCallerRegions(f, content string) (string, error) {
 		if f != ".github/workflows/"+t.File {
 			continue
 		}
-		out, err := checkcallers.Replace([]byte(content), checkcallers.Regions{})
+		out, err := t.Replace([]byte(content), checkcallers.Regions{})
 		if err != nil {
 			return "", xerrors.Join(errRead, xerrors.Wrap(err, f))
 		}

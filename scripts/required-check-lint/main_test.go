@@ -218,11 +218,14 @@ func withCallers(tree map[string]string) map[string]string {
 		return []byte(s), nil
 	}
 	for _, tg := range checkcallers.Targets() {
+		if !tg.Applies(d) {
+			continue
+		}
 		r, err := checkcallers.Render(tg, d, read)
 		if err != nil {
 			panic(err)
 		}
-		out, err := checkcallers.Replace([]byte(tree["wf/"+tg.File]), r)
+		out, err := tg.Replace([]byte(tree["wf/"+tg.File]), r)
 		if err != nil {
 			panic(err)
 		}
