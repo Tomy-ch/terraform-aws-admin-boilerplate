@@ -209,3 +209,94 @@ func Test_coverageFindings(t *testing.T) {
 		})
 	})
 }
+
+func Test_checkICBase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("基点の値がどれも . なら nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkICBase(&makeDefs{vars: map[string][]string{icBaseVar: {".", " . "}}}))
+	})
+
+	for name, values := range map[string][]string{"基点の変数が無い": nil, "基点の値が . でない": {".", "tmp/base"}} {
+		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			err := checkICBase(&makeDefs{vars: map[string][]string{icBaseVar: values}})
+			require.ErrorIs(t, err, errMakeDefs)
+			assert.Contains(t, err.Error(), icBaseVar)
+		})
+	}
+}
+
+func Test_checkTargetOverrides(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読む場所の変数を target ごとに上書きしなければ nil", func(t *testing.T) {
+		t.Parallel()
+		defs := &makeDefs{rules: map[string]*makeRule{"x": {targetVars: []string{"OTHER = 1"}}}}
+		require.NoError(t, checkTargetOverrides(defs))
+	})
+
+	for _, name := range append([]string{icBaseVar}, icVars...) {
+		t.Run(name+" を target ごとに上書きすれば errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			defs := &makeDefs{rules: map[string]*makeRule{"x": {targetVars: []string{"OTHER = 1"}}, "y": {targetVars: []string{" override " + name + " = z"}}}}
+			err := checkTargetOverrides(defs)
+			require.ErrorIs(t, err, errMakeDefs)
+			assert.Contains(t, err.Error(), "target y")
+			assert.Contains(t, err.Error(), name)
+		})
+	}
+}
+
+func Test_allowlistInputs(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, "usecases/x/src/handler.py"), "")
+	d := &declaration{Allowlist: []item{
+		{Owner: "repository", Source: "usecases/x/src", ADR: "x/0001"},
+		{Owner: "repository", Source: "usecases/x/src/handler.py"},
+		{Owner: "repository", Source: "usecases/x/missing", ADR: "no-scope"},
+		{Owner: "external", Source: "usecases/x/src", ADR: "y/0001"},
+	}}
+	assert.Equal(t, []checksdecl.Input{
+		checksdecl.PathInput("usecases/x/src/"),
+		checksdecl.PathInput("usecases/x/docs/adr/"),
+		checksdecl.PathInput("usecases/x/src/handler.py"),
+	}, allowlistInputs(repo, d))
+}
+
+func Test_icVarInputs(t *testing.T) {
+	t.Parallel()
+
+	full := map[string][]string{"IC_ROOTS": {"usecases modules/"}, "IC_POLICY": {"conftest/hcl/lib"}, "IC_FIXTURES": {"./conftest/fx"}}
+
+	t.Run("各変数の値の語をディレクトリとして返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := icVarInputs(&makeDefs{vars: full})
+		require.NoError(t, err)
+		assert.Equal(t, checksdecl.PathInputs("usecases/", "modules/", "conftest/hcl/lib/", "conftest/fx/"), got)
+	})
+
+	for name, c := range map[string]struct {
+		name   string
+		values []string
+	}{
+		"変数が無い":     {"IC_POLICY", nil},
+		"値が空":       {"IC_ROOTS", []string{"  "}},
+		"値が変数を参照する": {"IC_FIXTURES", []string{"$(X)"}},
+	} {
+		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			vars := map[string][]string{}
+			for k, v := range full {
+				vars[k] = v
+			}
+			vars[c.name] = c.values
+			_, err := icVarInputs(&makeDefs{vars: vars})
+			require.ErrorIs(t, err, errMakeDefs)
+			assert.Contains(t, err.Error(), c.name)
+		})
+	}
+}

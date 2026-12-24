@@ -431,3 +431,50 @@ func Test_alwaysRunFindings(t *testing.T) {
 		assert.NotEmpty(t, strings.TrimSpace(a.Reason), a.Name)
 	}
 }
+
+func Test_runWalk_visit(t *testing.T) {
+	t.Parallel()
+
+	newWalk := func(repo string) *runWalk {
+		return &runWalk{repo: repo, seen: map[string]bool{}}
+	}
+
+	t.Run("再利用の workflow はファイルとして加え、workflow として読む定義に積む", func(t *testing.T) {
+		t.Parallel()
+		w := newWalk(t.TempDir())
+		require.NoError(t, w.visit(".github/workflows/r.yaml"))
+		assert.Equal(t, []string{".github/workflows/r.yaml"}, w.ps)
+		assert.Equal(t, []runFile{{".github/workflows/r.yaml", true}}, w.queue)
+	})
+
+	t.Run("action はディレクトリとして加え、定義ファイルを積み、setup-mise と go-modules を覚える", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{
+			".github/actions/setup-mise/action.yaml": "runs: {}\n",
+			".github/actions/go-modules/action.yml":  "runs: {}\n",
+		})
+		w := newWalk(repo)
+		require.NoError(t, w.visit(".github/actions/setup-mise"))
+		require.NoError(t, w.visit(".github/actions/go-modules"))
+		assert.Equal(t, []string{".github/actions/setup-mise/", ".github/actions/go-modules/"}, w.ps)
+		assert.Equal(t, []runFile{{".github/actions/setup-mise/action.yaml", false}, {".github/actions/go-modules/action.yml", false}}, w.queue)
+		assert.True(t, w.usesMise)
+		assert.True(t, w.usesGo)
+	})
+
+	t.Run("辿った呼び先は2度加えない", func(t *testing.T) {
+		t.Parallel()
+		w := newWalk(t.TempDir())
+		require.NoError(t, w.visit(".github/workflows/r.yaml"))
+		require.NoError(t, w.visit(".github/workflows/r.yaml"))
+		assert.Len(t, w.ps, 1)
+		assert.Len(t, w.queue, 1)
+	})
+
+	t.Run("action の定義ファイルが無ければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		err := newWalk(t.TempDir()).visit(".github/actions/missing")
+		require.ErrorIs(t, err, ErrCoverage)
+		assert.Contains(t, err.Error(), ".github/actions/missing")
+	})
+}

@@ -752,3 +752,96 @@ func Test_makeCallLines(t *testing.T) {
 	_, err := makeCallLines("w", "if then fi (")
 	require.ErrorIs(t, err, errUnreadable)
 }
+
+func Test_workflowMakeCalls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各 job の step の run が make を起動する行を返す", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "jobs:\n  b:\n    steps:\n      - run: make b RUNNER_MODE=host\n  a:\n    steps:\n      - run: |\n          echo make\n          make a RUNNER_MODE=host\n"})
+		got, err := workflowMakeCalls(repo, ".github/workflows/x.yaml")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"make a RUNNER_MODE=host", "make b RUNNER_MODE=host"}, got)
+	})
+
+	for name, files := range map[string]map[string]string{
+		"workflow が無い":       {},
+		"YAML として読めない":       {".github/workflows/x.yaml": "jobs: [\n"},
+		"run を Bash として読めない": {".github/workflows/x.yaml": "jobs:\n  a:\n    steps:\n      - run: \"if then\"\n"},
+	} {
+		t.Run(name+"なら errUnreadable", func(t *testing.T) {
+			t.Parallel()
+			_, err := workflowMakeCalls(writeRepo(t, files), ".github/workflows/x.yaml")
+			require.ErrorIs(t, err, errUnreadable)
+			assert.Contains(t, err.Error(), ".github/workflows/x.yaml")
+		})
+	}
+}
+
+func Test_runLineMessages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("登録した行から1回ずつ起動し、登録の無い起動が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, runLineMessages([]string{"make a", "make b"}, []string{"make b", "make a"}))
+	})
+
+	for name, c := range map[string]struct {
+		want, calls []string
+		msg         string
+	}{
+		"登録が二重":         {[]string{"make a", "make a"}, []string{"make a"}, "起動の行 `make a` を二重に登録しています"},
+		"登録した行から起動しない":  {[]string{"make a"}, nil, "`make a` の行から make を起動するのが1回ではありません（0 回）"},
+		"登録した行から2回起動する": {[]string{"make a"}, []string{"make a", "make a"}, "（2 回）"},
+		"登録の無い起動がある":    {[]string{"make a"}, []string{"make a", "make c"}, "前提としない make の起動 `make c`"},
+	} {
+		t.Run(name+"なら1件", func(t *testing.T) {
+			t.Parallel()
+			got := runLineMessages(c.want, c.calls)
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0], c.msg)
+		})
+	}
+}
+
+func Test_isEnvOption(t *testing.T) {
+	t.Parallel()
+
+	for a, want := range map[string]bool{"": true, "-i": true, "--": true, "--unset": true, "-": false, "make": false, "A=b": false} {
+		t.Run("語 "+strconvQuote(a), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, isEnvOption(a))
+		})
+	}
+}
+
+func Test_envOption(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		words   []string
+		next    int
+		invoked bool
+	}{
+		"字面で決まらない語は起動に数える":       {[]string{""}, 0, true},
+		"-S は起動に数える":             {[]string{"-Smake x"}, 0, true},
+		"--split-string は起動に数える": {[]string{"--split-string=make x"}, 0, true},
+		"値を取るオプションは次の語まで読む":      {[]string{"-u", "FOO", "make"}, 2, false},
+		"値を取るオプションの値が無ければ起動に数える": {[]string{"--chdir"}, 0, true},
+		"短いオプションの連結は連結の規則で読む":    {[]string{"-iu123u", "make"}, 1, false},
+		"値を取らないオプションは1語":         {[]string{"-i", "make"}, 1, false},
+		"長いオプションは1語":             {[]string{"--ignore-environment", "make"}, 1, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			next, invoked := envOption(c.words)
+			assert.Equal(t, c.next, next)
+			assert.Equal(t, c.invoked, invoked)
+		})
+	}
+}
+
+// strconvQuote は、語 a をケース名に出す形にします。
+func strconvQuote(a string) string {
+	return "`" + a + "`"
+}
