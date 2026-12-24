@@ -67,9 +67,8 @@ OPS_CONTROL = ops/control.json
 ops-migrate-check:
 	@$(call RUN_SCRIPT,ops-migrate,check -control $(OPS_CONTROL))
 
-# reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる（-j2 で Rego のテストと
-# 並べると、ホストとツールランナーが同じ tmp/bin の道具を建て合う）。CI は Rego のテストを別の job で走らせ、tf-policy-eval
-# を呼ぶ。
+# reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる。CI は Rego の
+# テストを別の job で走らせ、tf-policy-eval を呼ぶ。
 # コマンドラインから空にされて、plan の後半が飛ばないよう override で置く。
 # host(provider-schema): terraform — tf-policy が起動する道具をビルドする。ホストの terraform で schema を引く
 # host(tf-policy): terraform — ホストの terraform で plan を読む

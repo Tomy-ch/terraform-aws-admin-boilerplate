@@ -28,7 +28,7 @@ const goodLauncher = `RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 	if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
 	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
-	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; \
 	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 	$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" $(2)'
 `
@@ -38,19 +38,19 @@ const goodArgsLauncher = `RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export G
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 	if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
 	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
-	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; \
 	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 	$(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" "$$@"' $(1)
 `
 
 // plainRunScript と plainRunScriptHost は、runner.mk の token に触れない前置きと同じ形です。
-const plainRunScript = `RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); \
+const plainRunScript = `RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_RUN_DIR); \
+	d=$$(mktemp -d "$$PWD/$(SCRIPT_RUN_DIR)/.run.$(1).tmp.XXXXXX"); \
 	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
-	if id=$$( (go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
+	if id=$$( (go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_RUN_DIR)/.run.$(1).$$id"; \
 	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
-	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
-	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
+	elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; \
+	find "$$PWD/$(SCRIPT_RUN_DIR)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 	exec "$$d/$(1)" $(2)'
 `
 
@@ -59,7 +59,7 @@ const plainRunScriptHost = `RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off;
 	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 	if id=$$( (go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
 	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
-	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; \
 	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 	exec "$$d/$(1)" $(2)'
 `
@@ -365,7 +365,7 @@ func Test_judge(t *testing.T) {
 		"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o \"$$d/$(1)\" ./$(1)) || { rc=$$?; rmdir \"$$d\" || true; exit $$rc; }; \\\n" +
 		"\tif id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid \"$$d/$(1)\")) && id=$$(printf \"%s\" \"$$id\" | sed \"s|/|_|g\") && [ -n \"$$id\" ]; then t=\"$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id\"; \\\n" +
 		"\tif mkdir \"$$t\" 2>/dev/null; then if mv -f \"$$d/$(1)\" \"$$t/$(1)\"; then rmdir \"$$d\" || true; d=\"$$t\"; fi; \\\n" +
-		"\telif [ -x \"$$t/$(1)\" ]; then rm -rf \"$$d\" || true; touch \"$$t\" || true; d=\"$$t\"; fi; fi; \\\n" +
+		"\telif touch -c \"$$t\" 2>/dev/null || true; [ -x \"$$t/$(1)\" ]; then rm -rf \"$$d\" || true; d=\"$$t\"; fi; fi; \\\n" +
 		"\tfind \"$$PWD/$(SCRIPT_BIN)\" -maxdepth 1 -type d -name \".run.$(1).*\" ! -path \"$$d\" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \\\n" +
 		"\texec \"$$d/$(1)\" \"$$@\"' $(1)\n"
 
@@ -874,10 +874,14 @@ func Test_checkGitHubLauncher(t *testing.T) {
 			from: ` ! -path "$$d"`, to: ``, want: notShape,
 		},
 		"使ったディレクトリを新しくしない": {
-			from: `touch "$$t" || true; `, to: ``, want: notShape,
+			from: `touch -c "$$t" 2>/dev/null || true; `, to: ``, want: notShape,
 		},
-		"touch の失敗で起動を止める": {
-			from: `touch "$$t" || true; `, to: `touch "$$t"; `, want: notShape,
+		"消されたディレクトリの名前で空のファイルを作る": {
+			from: `touch -c "$$t"`, to: `touch "$$t"`, want: notShape,
+		},
+		"新しくする前に起動できるかを確かめる": {
+			from: `touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; `,
+			to:   `[ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch -c "$$t" 2>/dev/null || true; `, want: notShape,
 		},
 		"build の前に token を export する": {
 			from: `set -eu;`, to: `set -eu; export GITHUB_TOKEN="$$(gh auth token)";`, want: notShape,
