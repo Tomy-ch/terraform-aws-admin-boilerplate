@@ -271,3 +271,51 @@ func Test_scanWorkflow_許可された参照とenvの切り分け(t *testing.T) 
 		assert.NotContains(t, got.findings[0].Message, "job `")
 	})
 }
+
+func Test_jobFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("許可されない参照ごとに job の名前を添えた違反を行の順に返す", func(t *testing.T) {
+		t.Parallel()
+		job := workflow.Job{ID: "lint", Lines: []workflow.Line{
+			{Number: 3, Text: "  token: ${{ secrets.A }}"},
+			{Number: 4, Text: "  ok: ${{ secrets.GITHUB_TOKEN }}"},
+			{Number: 5, Text: "  token: ${{ secrets.B }}"},
+		}}
+		got := jobFindings("a.yaml", job)
+		require.Len(t, got, 2)
+		assert.Equal(t, []int{3, 5}, []int{got[0].Line, got[1].Line})
+		assert.Equal(t, "a.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "job `lint` は "+commentAction+" を使うため `secrets.A` を渡せません")
+		assert.Contains(t, got[1].Message, "`secrets.B`")
+	})
+
+	t.Run("許可されない参照が無ければ空を返す", func(t *testing.T) {
+		t.Parallel()
+		job := workflow.Job{ID: "lint", Lines: []workflow.Line{{Number: 1, Text: "  ok: ${{ secrets.GITHUB_TOKEN }}"}}}
+		assert.Empty(t, jobFindings("a.yaml", job))
+	})
+}
+
+func Test_preambleFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("許可されない参照ごとに workflow 全体へ及ぶ違反を行の順に返す", func(t *testing.T) {
+		t.Parallel()
+		preamble := []workflow.Line{
+			{Number: 2, Text: "  A: ${{ secrets.A }}"},
+			{Number: 3, Text: "  ALL: ${{ toJSON(secrets) }}"},
+		}
+		got := preambleFindings("a.yaml", preamble)
+		require.Len(t, got, 2)
+		assert.Equal(t, []int{2, 3}, []int{got[0].Line, got[1].Line})
+		assert.Equal(t, "a.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "workflow 全体に及ぶ `secrets.A` は "+commentAction+" を使う job にも届きます")
+		assert.Contains(t, got[1].Message, "`secrets` コンテキスト全体")
+	})
+
+	t.Run("許可されない参照が無ければ空を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, preambleFindings("a.yaml", []workflow.Line{{Number: 1, Text: "  T: ${{ secrets.GITHUB_TOKEN }}"}}))
+	})
+}
