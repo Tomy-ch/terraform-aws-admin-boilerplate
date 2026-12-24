@@ -12,7 +12,7 @@ const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(
 	`(go -C scripts build -o "$d/tf-policy" ./tf-policy) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
 	`if id=$( (go tool buildid "$d/tf-policy")) && id=$(printf "%s" "$id" | sed "s|/|_|g") && [ -n "$id" ]; then t="$PWD/tmp/bin/.run.tf-policy.$id"; ` +
 	`if mkdir "$t" 2>/dev/null; then if mv -f "$d/tf-policy" "$t/tf-policy"; then rmdir "$d" || true; d="$t"; fi; ` +
-	`elif [ -x "$t/tf-policy" ]; then rm -rf "$d" || true; touch "$t" || true; d="$t"; fi; fi; ` +
+	`elif touch -c "$t" 2>/dev/null || true; [ -x "$t/tf-policy" ]; then rm -rf "$d" || true; d="$t"; fi; fi; ` +
 	`find "$PWD/tmp/bin" -maxdepth 1 -type d -name ".run.tf-policy.*" ! -path "$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; ` +
 	`exec "$d/tf-policy" plan -base "." -out "$x"'`
 

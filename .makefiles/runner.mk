@@ -22,6 +22,7 @@ PYTHON_SYNC_LOCK := tmp/python-tools-sync.lock
 
 ifeq ($(RUNNER_MODE),host)
 GO_TOOL :=
+SCRIPT_RUN_DIR = $(SCRIPT_BIN)
 # host(node-tools): lockfile — RUNNER_MODE=host では、lockfile を frozen で入れた npm 側の道具をホストで起動する（決定7・17）
 NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,node-tools) exec -dir "$(CURDIR)/$(NODE_TOOLS_DIR)" -lock "$(CURDIR)/$(NODE_INSTALL_LOCK)"
 # host(python-tools): lockfile — RUNNER_MODE=host では、lockfile をハッシュ照合つきで同期した PyPI 側の道具をホストで起動する（決定7・15）
@@ -40,6 +41,7 @@ COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) \
 	sh -c 'out=$$(docker compose build --progress=plain "$$1" 2>&1) || { rc=$$?; printf "%s\n" "$$out" >&2; exit $$rc; }; \
 		exec docker compose run --rm -T "$$@"' compose-run $(1)
 GO_TOOL := $(call COMPOSE_RUN,go_tool_runner)
+SCRIPT_RUN_DIR = $(SCRIPT_BIN)/runner
 NODE_TOOL := $(call COMPOSE_RUN,node_tool_runner)
 PY_TOOL := $(call COMPOSE_RUN,python_tool_runner)
 endif
@@ -55,19 +57,22 @@ endif
 ## 置こうとした相手は、置かれた binary を使う。まだ置かれていないとき、置けなかったとき、build ID を読めないときは、自分の
 ## 一時ディレクトリの binary を起動する。一時の名前に pid を使わないのは、コンテナが起動ごとに pid の名前空間を分け、並行の2つが
 ## 同じ pid を取りうるため。exec するので、PID・シグナル・標準入出力・継いだ fd は道具がそのまま受ける。使ったディレクトリは
-## touch で新しくし、起動の直前に、これから起動するディレクトリを除いて、60分使われていない同じ道具の .run.<道具>.* を消す
+## 使い回す前に touch -c で新しくし（消された後に空のファイルを作らない）、起動の直前に、これから起動するディレクトリを除いて、
+## 60分使われていない同じ道具の .run.<道具>.* を消す
 ## （build ID は commit と作業ツリーの変更で変わるので、古いビルドを溜めない。実行中の binary を消しても、走っている道具は
 ## 止まらない。消すのは後始末なので、消せなくても起動を止めない）。ビルドが落ちたときは空の一時ディレクトリを消し、ビルドの終了コードで
 ## 終える。token を外す前置きは、go を走らせる所（ビルドと build ID の読み取り）で token とコマンドラインの変数を外し、unset が
 ## 落ちたら進まないよう && でつなぐ（|| の左の subshell には set -e が効かない）。
 SCRIPT_BIN := tmp/bin
-RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
-	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); \
+## RUN_SCRIPT の .run の置き場（SCRIPT_RUN_DIR）は、ツールランナーのコンテナでは tmp/bin/runner に分ける。ホストとコンテナの
+## build ID は違うので、同じ置き場では互いのディレクトリを掃除し合い、使い回す直前のディレクトリを消しうる。
+RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_RUN_DIR); \
+	d=$$(mktemp -d "$$PWD/$(SCRIPT_RUN_DIR)/.run.$(1).tmp.XXXXXX"); \
 	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
-	if id=$$( (go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
+	if id=$$( (go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_RUN_DIR)/.run.$(1).$$id"; \
 	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
-	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
-	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
+	elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; \
+	find "$$PWD/$(SCRIPT_RUN_DIR)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 	exec "$$d/$(1)" $(2)'
 
 ## 道具をビルドだけする（起動しない）。同じ置き場の別の道具が、ビルドしたものを tmp/bin/<道具> から起動する。一時ディレクトリへ
@@ -85,7 +90,7 @@ RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 	if id=$$( (go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
 	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
-	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; \
 	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 	exec "$$d/$(1)" $(2)'
 
@@ -96,7 +101,7 @@ RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BI
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 	if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
 	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
-	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; \
 	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 	$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" $(2)'
 
@@ -106,7 +111,7 @@ RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRI
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 	if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
 	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
-	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; \
 	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 	$(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" "$$@"' $(1)
 
@@ -117,7 +122,7 @@ RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN)
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
 	if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; \
 	if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; \
-	elif [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch "$$t" || true; d="$$t"; fi; fi; \
+	elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; \
 	find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \
 	exec "$$d/$(1)" "$$@"' $(1)
 

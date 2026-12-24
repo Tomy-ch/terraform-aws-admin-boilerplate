@@ -28,7 +28,7 @@ func Test_readMakefiles(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		writeTree(t, root, map[string]string{
-			"Makefile":          "include .makefiles/a.mk # sample:line\ninclude .makefiles/b.mk\n",
+			"Makefile":          "include .makefiles/a.mk # 行末の注釈\ninclude .makefiles/b.mk\n",
 			".makefiles/a.mk":   "A\ninclude .makefiles/x/c.mk\n",
 			".makefiles/b.mk":   "B\ninclude .makefiles/x/c.mk\n",
 			".makefiles/x/c.mk": "C\n",
