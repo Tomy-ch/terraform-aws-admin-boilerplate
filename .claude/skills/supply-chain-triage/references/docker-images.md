@@ -74,10 +74,10 @@ docker buildx imagetools inspect "$IMG" --format '{{json .Image.Config.Labels}}'
   matches upstream.
 - With no labels, no attestation, and no official listing, A is `?`. Say so; do not score `0`.
 
-**このリポジトリは配布用のイメージを作らない。** `docker/` に在るのは道具を走らせるための
-ランナーのイメージだけで、署名も provenance も SBOM も出していない。したがってこの軸が見るのは、
-ベースイメージそのもの —— `docker/images-pin.toml` が digest で固定している上流である
-（[ADR-0503](../../../../docs/adr/0503-tool-execution-form.md)）。
+**This repository does not build images for distribution.** `docker/` holds only runner images for
+running tools, and they publish no signature, no provenance and no SBOM. So this axis looks at the
+base image itself — the upstream that `docker/images-pin.toml` pins by digest
+([ADR-0503](../../../../docs/adr/0503-tool-execution-form.md)).
 
 ## Axis D — what actually changed
 
