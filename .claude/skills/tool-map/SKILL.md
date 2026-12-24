@@ -20,7 +20,7 @@ Parse `$ARGUMENTS` for the following optional flags. For each flag missing or in
 | --- | --- | --- |
 | `--lang` | `en` / `ja` | `ja` |
 | `--output` | `inline` / `file` | `inline` |
-| `--output-path` | any relative path | `./TOOL_MAP.md` — only used if `--output=file`。**訳文ペアは作らない**（ADR-0701 決定7） |
+| `--output-path` | any relative path | `./TOOL_MAP.md` — only used if `--output=file`. **Do not create a translation pair** (it is a generated file; ADR-0701 decision 7 exempts generated files from translation) |
 | `--include` | comma-separated subset of `commands,skills,agents` | `commands,skills,agents` (all three) |
 
 `AskUserQuestion` fallback questions (only ask for unresolved flags):
@@ -37,7 +37,7 @@ Scan only project-level paths under the current working directory:
 
 | Type | Path glob | Entry file |
 | --- | --- | --- |
-| commands | .claude/commands/（未作成） | `<name>.md` |
+| commands | .claude/commands/ (not created) | `<name>.md` |
 | agents | `.claude/agents/` | `<name>.md` |
 
 Discovery commands (use `Bash` with `find` / `ls`, then `Read` per file):
@@ -175,7 +175,7 @@ When `--output=inline`, skip this step (no file was written).
 - Scan scope is **project-level only**. Do NOT read or list anything under `~/.claude/`.
 - Plugin-provided entries are out of scope.
 - Do NOT modify any scanned entry. This command only inspects.
-- If .claude/commands/（未作成）, `.claude/skills/`, or `.claude/agents/` does not exist, treat its entry count as 0 and note it in the report rather than erroring.
+- If .claude/commands/ (not created), `.claude/skills/`, or `.claude/agents/` does not exist, treat its entry count as 0 and note it in the report rather than erroring.
 
 ## Checklist
 
