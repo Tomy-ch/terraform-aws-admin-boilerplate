@@ -287,6 +287,18 @@ func Test_checkDerivedPaths(t *testing.T) {
 			require.ErrorIs(t, checkDerivedPaths(root, p), errMissingPath)
 		})
 
+		t.Run("呼ぶ検査のどれかが常に走るのに宣言の paths が空でなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			yes := true
+			root, _, p := fixturePlan(t)
+			d := withExcluded(treeFixture())
+			d.Checks = append(d.Checks, checksdecl.Check{Name: "always", Workflow: "always.yaml", Paths: []string{}, Scope: checksdecl.ScopeTree, Required: &yes})
+			writeChecks(t, root, withTree(d, removedtree.Check, func([]string) []string { return []string{"README.md"} }))
+			err := checkDerivedPaths(root, p)
+			require.ErrorIs(t, err, errDerivedPaths)
+			assert.Contains(t, err.Error(), "余分: README.md")
+		})
+
 		t.Run("同じ集合でも字の順でなければ落とす", func(t *testing.T) {
 			t.Parallel()
 			root, _, p := fixturePlan(t)
@@ -635,6 +647,7 @@ func Test_pathsAt(t *testing.T) {
 		for _, c := range []struct{ name, src string }{
 			{"object でなければ ErrDecl にする", `[1]`},
 			{"値が崩れていれば ErrDecl にする", `{"a": }`},
+			{"paths が2つあれば ErrDecl にする", `{"paths": [], "paths": ["a"]}`},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()

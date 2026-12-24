@@ -15,7 +15,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// leftover は、取り除いた後の木で、取り除いたものの名前が残ってよいファイルと、その理由です。
+// leftover は、domain.leftovers の1件です。
 type leftover struct {
 	// glob は、checksdecl.MatchGlob の形のパス。
 	glob   string
@@ -23,15 +23,11 @@ type leftover struct {
 }
 
 var (
-	// errLeftover は、取り除いた後の木に、取り除いたものの名前が残ること。
 	errLeftover = xerrors.New("❌ 取り除いた後の木に、取り除いたものの名前が残ります")
-	// errNoLeftoverTargets は、取り除いた後の木で照らすファイルか、取り除いたものの名前が0件であること。何も照らさない
-	// 照合は、残りが無いことと区別できない。
+	// errNoLeftoverTargets: 何も照らさない照合は、残りが無いことと区別できない。
 	errNoLeftoverTargets = xerrors.New("❌ 取り除いた後の木で、照らすファイルか取り除いたものの名前が0件です")
-	// errStaleLeftover は、残りの許しのどれにも当たりが無いこと。
-	errStaleLeftover = xerrors.New("❌ 取り除いた後の木の残りの許しが、どの残りにも当たりません")
-	// errDerivedPaths は、取り除いた後の木で線の検証の検査を走らせる検査の paths が、manifest と印から導いたものと違うこと。
-	errDerivedPaths = xerrors.New("❌ 取り除いた後の木の線の検証の検査の paths が、manifest と印から導いたものと違います（make sample-remove-paths-apply で書き直します）")
+	errStaleLeftover     = xerrors.New("❌ 取り除いた後の木の残りの許しが、どの残りにも当たりません")
+	errDerivedPaths      = xerrors.New("❌ 取り除いた後の木の線の検証の検査の paths が、manifest と印から導いたものと違います（make sample-remove-paths-apply で書き直します）")
 )
 
 // leftoverTerms は、取り除いたものの名前です。manifest の領域の名前と、消すパスと、外す検査の名前。
@@ -106,7 +102,6 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 	return nil
 }
 
-// staleAllows は、used が偽の許しのパスを返します。
 func staleAllows(allows []leftover, used []bool) []string {
 	var stale []string
 	for i, u := range used {
@@ -205,7 +200,6 @@ func orNone(xs []string) string {
 	return strings.Join(xs, "・")
 }
 
-// readChecksDecl は、root の検査の宣言を読みます。
 func readChecksDecl(root string) (checksdecl.Decl, error) {
 	b, err := os.ReadFile(filepath.Clean(filepath.Join(root, checksdecl.File)))
 	if err != nil {
@@ -279,12 +273,17 @@ func replacePaths(raw []byte, name string, paths []string) ([]byte, error) {
 }
 
 // pathsAt は、検査の項 obj の "paths" の値の、obj の中での位置と元の字面を返します。キーが無ければ値は nil。位置は
-// キーの後に読んだ値から決める —— 同じ字面の値がほかのキーに在っても取り違えない。
+// キーの後に読んだ値から決める —— 同じ字面の値がほかのキーに在っても取り違えない。"paths" が2つあれば ErrDecl にする
+// —— 読み手は最後の値を採るので、最初の値を書き換えても効かない。
 func pathsAt(obj json.RawMessage) (int, json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(obj))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return 0, nil, xerrors.Wrap(checksdecl.ErrDecl, "検査の項が object ではありません")
 	}
+	var (
+		at    int
+		found json.RawMessage
+	)
 	for dec.More() {
 		t, err := dec.Token()
 		if err != nil {
@@ -294,11 +293,15 @@ func pathsAt(obj json.RawMessage) (int, json.RawMessage, error) {
 		if err := dec.Decode(&v); err != nil {
 			return 0, nil, xerrors.Wrap(checksdecl.ErrDecl, err.Error())
 		}
-		if t == "paths" {
-			return int(dec.InputOffset()) - len(v), v, nil
+		if t != "paths" {
+			continue
 		}
+		if found != nil {
+			return 0, nil, xerrors.Wrap(checksdecl.ErrDecl, "検査の項が paths を2つ持ちます")
+		}
+		at, found = int(dec.InputOffset())-len(v), v
 	}
-	return 0, nil, nil
+	return at, found, nil
 }
 
 // checkElem は、宣言の checks の1つの項の元の字面と、raw の中での位置。

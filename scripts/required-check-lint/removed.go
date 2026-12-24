@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -13,6 +14,9 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/removedtree"
 )
 
+// inputSplit は、入力で artifact の名前を分ける式。1つ目と2つ目の部分一致が、入力が真と偽のときの字面。
+var inputSplit = regexp.MustCompile(`\$\{\{\s*inputs\.` + removedtree.Input + `\s*&&\s*'([^']*)'\s*\|\|\s*'([^']*)'\s*\}\}`)
+
 const (
 	// prepareRemovalJob は、取り除きを1回だけ計算し、差分を artifact で渡す job の id。
 	prepareRemovalJob = "prepare-removal"
@@ -22,6 +26,8 @@ const (
 	checkoutAction = "actions/checkout"
 	// uploadArtifactAction は、artifact を上げる action の uses: の `@` より前。
 	uploadArtifactAction = "actions/upload-artifact"
+	// prCommentAction は、Pull Request へ結果を書く composite action の uses:。
+	prCommentAction = localActionPrefix + "upsert-pr-comment"
 )
 
 // removedFindings は、取り除いた後の木で線の検証の検査を走らせる workflow（[removedtree.Workflow]）が、
@@ -112,7 +118,8 @@ func removedCalledFindings(d wfDoc) []lintreport.Finding {
 	return findings
 }
 
-// calledJobFindings は、呼ばれる workflow の job 1つを検査し、checkout の数を返します。
+// calledJobFindings は、呼ばれる workflow の job 1つを検査し、checkout の数を返します。checkout は job の step の
+// `actions/checkout@` だけを数え、composite action の中の checkout は見ない（.github/actions/ のどれも checkout しない）。
 func calledJobFindings(j wfJob, add func(line int, format string, args ...any)) int {
 	if k, _ := j.get("uses"); k != nil {
 		add(k.Line, "の job `%s` が reusable workflow を呼びます。入力が伝わらず、取り除く前の木で走ります", j.id)
@@ -126,8 +133,11 @@ func calledJobFindings(j wfJob, add func(line int, format string, args ...any)) 
 	checkouts := 0
 	for i, st := range steps.Content {
 		uses := stepUses(st)
-		if strings.HasPrefix(uses, uploadArtifactAction+"@") && !splitByInput(st) {
+		if uploadsArtifact(uses) && !splitByInput(st) {
 			add(st.Line, "の job `%s` の artifact の名前が入力 `%s` で分かれていません。同じ run の2つの呼び出しで名前が重なります", j.id, removedtree.Input)
+		}
+		if uses == prCommentAction && !skipsWhenRemoved(st) {
+			add(st.Line, "の job `%s` の Pull Request へ書く step の if: が `!inputs.%s` を項に持ちません。同じ marker のコメントを取り除いた後の木の結果で上書きします", j.id, removedtree.Input)
 		}
 		if !strings.HasPrefix(uses, checkoutAction+"@") {
 			continue
@@ -140,14 +150,38 @@ func calledJobFindings(j wfJob, add func(line int, format string, args ...any)) 
 	return checkouts
 }
 
-// splitByInput は、artifact を上げる step の with.name が入力 [removedtree.Input] を読むかを返します。
+// uploadsArtifact は、uses: が artifact を上げる action（`actions/upload-artifact` とその下の action）かを返します。
+func uploadsArtifact(uses string) bool {
+	return strings.HasPrefix(uses, uploadArtifactAction+"@") || strings.HasPrefix(uses, uploadArtifactAction+"/")
+}
+
+// splitByInput は、artifact を上げる step の with.name が、入力 [removedtree.Input] で別の字面を選ぶ式
+// （`${{ inputs.remove_samples && '<a>' || '<b>' }}`、a と b は違う）を持つかを返します。
 func splitByInput(st *yaml.Node) bool {
 	_, with := lookup(st, "with")
 	if with == nil || with.Kind != yaml.MappingNode {
 		return false
 	}
 	_, name := lookup(with, "name")
-	return name != nil && name.Kind == yaml.ScalarNode && strings.Contains(name.Value, "inputs."+removedtree.Input)
+	if name == nil || name.Kind != yaml.ScalarNode {
+		return false
+	}
+	m := inputSplit.FindStringSubmatch(name.Value)
+	return m != nil && m[1] != m[2]
+}
+
+// skipsWhenRemoved は、step の if: が `!inputs.remove_samples` を `&&` の項に持つかを返します。
+func skipsWhenRemoved(st *yaml.Node) bool {
+	_, v := lookup(st, "if")
+	if v == nil || v.Kind != yaml.ScalarNode {
+		return false
+	}
+	for _, term := range strings.Split(unwrapExpr(v.Value), "&&") {
+		if strings.TrimSpace(term) == "!inputs."+removedtree.Input {
+			return true
+		}
+	}
+	return false
 }
 
 // inputFinding は、workflow_call の入力 [removedtree.Input] が boolean で既定が false でなければ、その理由を返します。

@@ -1,8 +1,7 @@
 name: Removed Tree Verify
 
-# サンプルを取り除いた後の木で、線の検証の検査を走らせる。走らせる検査と除外の理由は scripts/lib/removedtree が持つ。
-# 取り除きはこの run で1回だけ計算し、差分を artifact で各検査の job へ渡す。各 job は checkout の直後にそれを index と
-# 作業ツリーへ当てる（.github/actions/apply-sample-removal）。
+# サンプルを取り除いた後の木で、線の検証の検査を走らせる。走らせる検査と除外の理由は scripts/lib/removedtree が、
+# 取り除きの渡し方と呼び方の形は scripts/README.md の lib/removedtree/ の行が持つ。
 
 on:
   workflow_dispatch:

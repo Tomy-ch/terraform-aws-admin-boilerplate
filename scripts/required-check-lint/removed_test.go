@@ -385,6 +385,8 @@ func Test_calledJobFindings(t *testing.T) {
 		for _, c := range []struct{ name, src, want string }{
 			{"job の uses: は0を返して指摘する", "on:\n  workflow_call:\njobs:\n  a:\n    uses: ./x.yaml\n", "reusable workflow を呼びます"},
 			{"steps が無ければ0を返して指摘する", "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n", "steps を step の並びとして読めません"},
+			{"Pull Request へ書く step が取り除いた後の木で止まらなければ指摘する", "on:\n  workflow_call:\njobs:\n  a:\n    steps:\n      - if: always()\n        uses: ./.github/actions/upsert-pr-comment\n", "Pull Request へ書く step の if:"},
+			{"artifact/merge の名前が分かれていなければ指摘する", "on:\n  workflow_call:\njobs:\n  a:\n    steps:\n      - uses: actions/upload-artifact/merge@x\n        with:\n          name: r\n", "artifact の名前"},
 			{"当てない checkout は数えて指摘する", "on:\n  workflow_call:\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@x\n      - run: x\n", "checkout の直後に"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
@@ -417,10 +419,60 @@ func Test_splitByInput(t *testing.T) {
 			{"with が mapping でなければ偽", "with: x\n"},
 			{"name が無ければ偽", "with:\n  path: a\n"},
 			{"name が入力を読まなければ偽", "with:\n  name: report\n"},
+			{"両方の枝が同じ字面なら偽", "with:\n  name: r${{ inputs.remove_samples && '' || '' }}\n"},
+			{"式の外の字面なら偽", "with:\n  name: trufflehog-inputs.remove_samples\n"},
+			{"接頭辞が同じ別の入力なら偽", "with:\n  name: r${{ inputs.remove_samples_x && '-x' || '' }}\n"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
 				assert.False(t, splitByInput(yamlNode(t, c.src)))
+			})
+		}
+	})
+}
+
+func Test_uploadsArtifact(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("upload-artifact とその下の action は真、ほかは偽", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, uploadsArtifact("actions/upload-artifact@x"))
+			assert.True(t, uploadsArtifact("actions/upload-artifact/merge@x"))
+			assert.False(t, uploadsArtifact("actions/upload-artifactx@x"))
+			assert.False(t, uploadsArtifact("actions/download-artifact@x"))
+		})
+	})
+}
+
+func Test_skipsWhenRemoved(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, cond := range []string{"always() && !inputs.remove_samples", "${{ !inputs.remove_samples }}", "a && !inputs.remove_samples && b"} {
+			t.Run("if: が "+cond+" なら真", func(t *testing.T) {
+				t.Parallel()
+				assert.True(t, skipsWhenRemoved(yamlNode(t, "if: "+cond+"\n")))
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, c := range []struct{ name, src string }{
+			{"if: が無ければ偽", "uses: x\n"},
+			{"if: が mapping なら偽", "if:\n  a: b\n"},
+			{"積の項でなければ偽", "if: a || !inputs.remove_samples\n"},
+			{"別の入力なら偽", "if: always() && !inputs.remove_samples_x\n"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				assert.False(t, skipsWhenRemoved(yamlNode(t, c.src)))
 			})
 		}
 	})

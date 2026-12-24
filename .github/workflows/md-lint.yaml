@@ -172,8 +172,8 @@ jobs:
 
       # The checkout must be as clean as it was before the lint, or a later reader cannot tell a
       # real drift from this job's own leftovers. `docker/tools/node/node_modules` is ignored, so anything
-      # reported here is something this job put in a tracked path. It compares with the index, not HEAD,
-      # so a change staged before the lint is not reported as this job's own.
+      # reported here is something this job put in a tracked path.
+      # HEAD ではなく index と比べる。lint の前に index へ当てた変更を、この job が残したものとして報告しない。
       - name: Verify the working tree is clean
         run: |
           { git diff --name-only; git ls-files --others --exclude-standard; } | tee /tmp/md-lint-dirty.log
