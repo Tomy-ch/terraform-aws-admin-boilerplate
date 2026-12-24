@@ -21,11 +21,11 @@ on:
         description: 検出の通知に載せる、脆弱性の識別子の一覧（Markdown）。
         value: ${{ jobs.trivy-fs.outputs.detail }}
       trivy-fs-status:
-        description: job trivy-fs の status（success・failure・cancelled）。走らなければ空。
-        value: ${{ jobs.trivy-fs.outputs.status }}
+        description: 脆弱性の走査の status（success・failure・cancelled）。走らなければ空。
+        value: ${{ jobs.trivy-fs.outputs.trivy-fs-status }}
       trivy-license-status:
-        description: job trivy-license の status（success・failure・cancelled）。走らなければ空。
-        value: ${{ jobs.trivy-license.outputs.status }}
+        description: license の棚卸しの status（success・failure・cancelled）。走らなければ空。
+        value: ${{ jobs.trivy-fs.outputs.trivy-license-status }}
 
 permissions:
   contents: read
@@ -33,7 +33,7 @@ permissions:
 jobs:
   trivy-fs:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     # job 単位に置く。workflow 単位の pull-requests: write は、コメントしない job にも及ぶ
     # （zizmor の excessive-permissions が広すぎると判定する）。
     permissions:
@@ -42,8 +42,9 @@ jobs:
       actions: read
       pull-requests: write
     outputs:
-      status: ${{ steps.status.outputs.status }}
-      count: ${{ steps.summarize.outputs.count }}
+      trivy-fs-status: ${{ steps.status.outputs.trivy-fs }}
+      trivy-license-status: ${{ steps.status.outputs.trivy-license }}
+      count: ${{ steps.trivy-fs-summary.outputs.count }}
       detail: ${{ steps.detail.outputs.markdown }}
     steps:
       - name: Harden the runner
@@ -160,17 +161,20 @@ jobs:
           persist-credentials: false
 
       - name: Setup mise and required tools
+        id: setup
         uses: ./.github/actions/setup-mise
         with:
           tools: aqua:aquasecurity/trivy
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # 検査の step は、前の検査が落ちても走らせる（落ちた検査の後ろの結果を隠さない）。判定は最後の step が集める。
       - name: Trivy FS scan (JSON)
+        id: trivy-fs
         run: make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=json > trivy-fs.json
         shell: bash
 
       - name: Create Trivy summary (Markdown)
-        id: summarize
+        id: trivy-fs-summary
         run: |
           set -euo pipefail
 
@@ -204,12 +208,13 @@ jobs:
 
       - name: Build detection detail
         id: detail
-        if: ${{ steps.summarize.outputs.count != '0' }}
+        if: ${{ steps.trivy-fs-summary.outputs.count != '0' }}
         uses: ./.github/actions/notify-detail
         with:
           summary-file: trivy-fs-summary.md
 
       - name: Upload Trivy FS report
+        id: trivy-fs-report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: trivy-fs
@@ -224,12 +229,13 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           marker: '<!-- trivy-fs-status -->'
-          status: "${{ steps.summarize.outputs.count == '0' && 'success' || 'findings' }}"
-          title: "${{ steps.summarize.outputs.title || '## ⚠️ Dependency Scan: CUT OFF (no result produced)' }}"
+          status: "${{ steps.trivy-fs-summary.outputs.count == '0' && 'success' || 'findings' }}"
+          title: "${{ steps.trivy-fs-summary.outputs.title || '## ⚠️ Dependency Scan: CUT OFF (no result produced)' }}"
           body-file: trivy-fs-summary.md
           details-summary: '📄 Summary'
 
       - name: Trivy FS scan (SARIF)
+        id: trivy-fs-sarif
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         run: make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=sarif > trivy-fs.sarif
         shell: bash
@@ -242,154 +248,19 @@ jobs:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
 
-      # The workflow that calls this one on a schedule reads this to tell which job to report.
-      - name: Report the job status
-        id: status
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
-        env:
-          STATUS: ${{ job.status }}
-        run: echo "status=$STATUS" >> "$GITHUB_OUTPUT"
-
-  # License inventory shares this workflow's trigger because it asks about the very
-  # same files, but it is a separate job so that its exit code, PR comment and
-  # artifact never mix with the vulnerability verdict above.
-  #
-  # 報告のみで、SARIF も書かない。理由は README.md の「通知の起動条件」。
-  trivy-license:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-
-    outputs:
-      status: ${{ steps.status.outputs.status }}
-    steps:
-      - name: Harden the runner
-        id: harden-runner
-        continue-on-error: true
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-            mirror.gcr.io
-            ghcr.io
-            pkg-containers.githubusercontent.com
-      - name: Prepare to retry hardening the runner
-        if: steps.harden-runner.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 2
-        run: |
-          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
-          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
-          list=/etc/apt/apt-mirrors.txt
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
-          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
-          else
-            fallback=https://azure.archive.ubuntu.com/ubuntu/
-          fi
-          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
-          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
-          for wait in 0 10 15 20; do
-            sleep "$wait"
-            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
-              exit 0
-            fi
-          done
-          echo "::warning::the agent download source did not respond; retrying anyway"
-          exit 1
-      - name: Harden the runner (retry)
-        id: harden-runner-retry
-        if: steps.harden-runner.outcome != 'success'
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-            mirror.gcr.io
-            ghcr.io
-            pkg-containers.githubusercontent.com
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
-        with:
-          tools: aqua:aquasecurity/trivy
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
+      # License inventory shares this job because it asks about the very same files, but its exit code,
+      # PR comment and artifact are kept apart from the vulnerability verdict above.
+      #
+      # 報告のみで、SARIF も書かない。理由は README.md の「通知の起動条件」。
       - name: Trivy license scan (JSON)
+        id: trivy-license
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         run: make -s trivy-license RUNNER_MODE=host TRIVY_FORMAT=json > trivy-license.json
         shell: bash
 
       - name: Create license summary (Markdown)
-        id: summarize
+        id: trivy-license-summary
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.trivy-license.outcome == 'success'
         run: |
           set -euo pipefail
 
@@ -442,6 +313,8 @@ jobs:
         shell: bash
 
       - name: Upload license report
+        id: trivy-license-report
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.trivy-license-summary.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: trivy-license
@@ -456,15 +329,79 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           marker: '<!-- trivy-license-status -->'
-          status: "${{ steps.summarize.outputs.review == '0' && 'success' || 'review' }}"
-          title: "${{ steps.summarize.outputs.title || '## ⚠️ License Scan: CUT OFF (no result produced)' }}"
+          status: "${{ steps.trivy-license-summary.outputs.review == '0' && 'success' || 'review' }}"
+          title: "${{ steps.trivy-license-summary.outputs.title || '## ⚠️ License Scan: CUT OFF (no result produced)' }}"
           body-file: trivy-license-summary.md
           details-summary: '📄 Summary'
 
-      # The workflow that calls this one on a schedule reads this to tell which job to report.
-      - name: Report the job status
+      # 検査の step の結果を job summary に並べ、success でないものが1つでもあれば名前を挙げて落とす。走らなかった
+      # step（skipped）も success ではないので落とす。検出の詳細だけは、件数が0なら走らないので skipped を success と読む。
+      - name: Judge the checks
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        shell: bash
+        env:
+          RESULTS: |
+            trivy-fs ${{ steps.trivy-fs.outcome }}
+            trivy-fs-summary ${{ steps.trivy-fs-summary.outcome }}
+            trivy-fs-detail ${{ steps.detail.outcome == 'skipped' && 'success' || steps.detail.outcome }}
+            trivy-fs-report ${{ steps.trivy-fs-report.outcome }}
+            trivy-fs-sarif ${{ steps.trivy-fs-sarif.outcome }}
+            trivy-license ${{ steps.trivy-license.outcome }}
+            trivy-license-summary ${{ steps.trivy-license-summary.outcome }}
+            trivy-license-report ${{ steps.trivy-license-report.outcome }}
+        run: |
+          failed=""
+          n=0
+          {
+            echo "| step | 結果 |"
+            echo "| --- | --- |"
+            while read -r name result; do
+              [ -n "$name" ] || continue
+              n=$((n + 1))
+              echo "| ${name} | ${result:-missing} |"
+              [ "${result:-}" = success ] || failed="${failed} ${name}"
+            done <<< "$RESULTS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$n" -eq 0 ]; then
+            echo "::error::判定する step が1つもありません"
+            exit 1
+          fi
+          if [ -n "$failed" ]; then
+            echo "::error::success でない step:${failed}"
+            exit 1
+          fi
+          echo "${n} 個の step がすべて success です"
+
+      # trivy-fs-schedule.yaml が、通知する検査を見分けるために読む。job は1つなので、検査ごとの status を step の
+      # 結果から作る。job が取り消されたら、どちらも cancelled にする。判定の step の失敗も拾うため、その後に置く。
+      - name: Report the check status
         id: status
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        shell: bash
         env:
-          STATUS: ${{ job.status }}
-        run: echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          JOB_STATUS: ${{ job.status }}
+          FS_SCAN: ${{ steps.trivy-fs.outcome }}
+          FS_SUMMARY: ${{ steps.trivy-fs-summary.outcome }}
+          FS_DETAIL: ${{ steps.detail.outcome }}
+          FS_REPORT: ${{ steps.trivy-fs-report.outcome }}
+          FS_SARIF: ${{ steps.trivy-fs-sarif.outcome }}
+          LICENSE_SCAN: ${{ steps.trivy-license.outcome }}
+          LICENSE_SUMMARY: ${{ steps.trivy-license-summary.outcome }}
+          LICENSE_REPORT: ${{ steps.trivy-license-report.outcome }}
+        run: |
+          part() {
+            if [ "$JOB_STATUS" = cancelled ]; then echo cancelled; return; fi
+            for o in "$@"; do
+              [ "$o" = success ] || { echo failure; return; }
+            done
+            echo success
+          }
+          # 検出の詳細は、件数が0のときに走らない。
+          detail=success
+          case "$FS_DETAIL" in success|skipped) ;; *) detail=failure ;; esac
+          fs=$(part "$FS_SCAN" "$FS_SUMMARY" "$detail" "$FS_REPORT" "$FS_SARIF")
+          license=$(part "$LICENSE_SCAN" "$LICENSE_SUMMARY" "$LICENSE_REPORT")
+          # どの検査の step も落ちていないのに job が落ちた（判定の step の失敗など）ときは、どちらも failure にする。
+          if [ "$JOB_STATUS" = failure ] && [ "$fs" = success ] && [ "$license" = success ]; then fs=failure; license=failure; fi
+          echo "trivy-fs=${fs}" >> "$GITHUB_OUTPUT"
+          echo "trivy-license=${license}" >> "$GITHUB_OUTPUT"

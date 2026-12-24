@@ -8,7 +8,7 @@
 ##   zizmor              zizmor.mk が持つ（lint に束ねない理由もそこにある）
 
 .PHONY: actions-lint ## GitHub Actions の定義を検査（actionlint + composite + シェル）
-actions-lint: actionlint actions-shellcheck shell-lint shell-brace-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint release-checks-lint runner-token-lint
+actions-lint: actionlint actions-shellcheck shell-lint shell-brace-lint required-check-lint pr-comment-secret-lint actions-cutoff-lint pr-comment-fence-lint actions-mise-pin-lint go-modules-lint tf-job-lint policy-rego-check oidc-job-lint contents-write-lint notify-channel-lint job-tools-lint release-checks-lint runner-token-lint check-paths-lint
 
 .PHONY: actionlint ## workflow の構文と run: のシェルを検査
 actionlint:
@@ -77,6 +77,10 @@ actions-mise-pin-lint:
 .PHONY: runner-token-lint ## GitHub の token が運用機構のビルドとコンテナの環境に渡らず、起動した道具と build の secret にだけ渡ることを検査（ADR-0503 決定4・12）
 runner-token-lint:
 	@$(call RUN_SCRIPT,runner-token-lint,)
+
+.PHONY: check-paths-lint ## 検査の宣言の paths が、道具の外の走査器が読む入力を覆い、空の paths が常に走らせる理由を持つことを検査（ADR-0603 決定17）
+check-paths-lint:
+	@$(call RUN_SCRIPT,check-paths-lint,)
 
 .PHONY: go-modules-lint ## Go のモジュールの取得が go-modules の action を通り、復元した cache を go.sum と突き合わせることを検査
 go-modules-lint:

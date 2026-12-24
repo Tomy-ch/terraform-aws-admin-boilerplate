@@ -18,9 +18,9 @@ permissions:
   contents: read
 
 jobs:
-  typos:
+  hygiene:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write
@@ -139,11 +139,13 @@ jobs:
       # sample:end
 
       - name: Setup mise and required tools
+        id: setup
         uses: ./.github/actions/setup-mise
         with:
-          tools: go aqua:crate-ci/typos
+          tools: go aqua:crate-ci/typos aqua:editorconfig-checker/editorconfig-checker
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # 検査の step は、前の検査が落ちても走らせる（落ちた検査の後ろの結果を隠さない）。判定は最後の step が集める。
       - name: Run typos
         id: typos
         shell: bash
@@ -180,138 +182,9 @@ jobs:
           body-file: /tmp/typos.log
           details-summary: 'typos log'
 
-      - name: Fail if typos failed
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && steps.typos.outputs.status != 'success'
-        run: exit 1
-
-  editorconfig-check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      pull-requests: write
-
-    steps:
-      - name: Harden the runner
-        id: harden-runner
-        continue-on-error: true
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-      - name: Prepare to retry hardening the runner
-        if: steps.harden-runner.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 2
-        run: |
-          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
-          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
-          list=/etc/apt/apt-mirrors.txt
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
-          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
-          else
-            fallback=https://azure.archive.ubuntu.com/ubuntu/
-          fi
-          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
-          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
-          for wait in 0 10 15 20; do
-            sleep "$wait"
-            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
-              exit 0
-            fi
-          done
-          echo "::warning::the agent download source did not respond; retrying anyway"
-          exit 1
-      - name: Harden the runner (retry)
-        id: harden-runner-retry
-        if: steps.harden-runner.outcome != 'success'
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # sample:begin
-      - name: Apply the sample removal
-        if: inputs.remove_samples
-        uses: ./.github/actions/apply-sample-removal
-      # sample:end
-
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
-        with:
-          tools: go aqua:editorconfig-checker/editorconfig-checker
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Run editorconfig-checker
-        id: editorconfig
+        id: editorconfig-check
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         shell: bash
         run: |
           set +e
@@ -341,11 +214,39 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           marker: '<!-- editorconfig-check-result -->'
-          status: ${{ steps.editorconfig.outputs.status }}
-          title: "${{ steps.editorconfig.outputs.title || '## ⚠️ EditorConfig: CUT OFF (no result produced)' }}"
+          status: ${{ steps.editorconfig-check.outputs.status }}
+          title: "${{ steps.editorconfig-check.outputs.title || '## ⚠️ EditorConfig: CUT OFF (no result produced)' }}"
           body-file: /tmp/editorconfig.log
           details-summary: 'editorconfig-checker log'
 
-      - name: Fail if editorconfig-checker failed
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && steps.editorconfig.outputs.status != 'success'
-        run: exit 1
+      # 検査の step の結果を job summary に並べ、success でないものが1つでもあれば名前を挙げて落とす。走らなかった
+      # step（skipped）も success ではないので落とす。
+      - name: Judge the checks
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        shell: bash
+        env:
+          RESULTS: |
+            typos ${{ steps.typos.outputs.status || 'missing' }}
+            editorconfig-check ${{ steps.editorconfig-check.outputs.status || 'missing' }}
+        run: |
+          failed=""
+          n=0
+          {
+            echo "| step | 結果 |"
+            echo "| --- | --- |"
+            while read -r name result; do
+              [ -n "$name" ] || continue
+              n=$((n + 1))
+              echo "| ${name} | ${result:-missing} |"
+              [ "${result:-}" = success ] || failed="${failed} ${name}"
+            done <<< "$RESULTS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$n" -eq 0 ]; then
+            echo "::error::判定する step が1つもありません"
+            exit 1
+          fi
+          if [ -n "$failed" ]; then
+            echo "::error::success でない step:${failed}"
+            exit 1
+          fi
+          echo "${n} 個の step がすべて success です"

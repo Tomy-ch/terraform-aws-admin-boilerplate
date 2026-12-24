@@ -102,6 +102,8 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 	return nil
 }
 
+func normalizeTerm(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", "-") }
+
 func staleAllows(allows []leftover, used []bool) []string {
 	var stale []string
 	for i, u := range used {
@@ -112,12 +114,13 @@ func staleAllows(allows []leftover, used []bool) []string {
 	return stale
 }
 
-// termHits は、content が大文字小文字を問わずに含む terms を、terms の順で返します。
+// termHits は、content が大文字小文字とハイフン・アンダースコアの違いを問わずに含む terms を、terms の順で返します。
+// 名前は、パスや検査ではハイフンで、Terraform の型や識別子ではアンダースコアで区切られる。
 func termHits(content string, terms []string) []string {
-	lower := strings.ToLower(content)
+	norm := normalizeTerm(content)
 	var hits []string
 	for _, t := range terms {
-		if strings.Contains(lower, strings.ToLower(t)) {
+		if strings.Contains(norm, normalizeTerm(t)) {
 			hits = append(hits, t)
 		}
 	}

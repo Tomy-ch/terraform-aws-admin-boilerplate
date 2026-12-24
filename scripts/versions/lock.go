@@ -720,8 +720,7 @@ func lockedDockerfile(content []byte) string {
 
 const hostToolsTarget = "setup-host-tools-install"
 
-// hostToolsLineRes は、手元の導入の target のレシピに置いてよい行の形です（`\` の継続を1行に読み、頭の `@+-` を
-// 外した形）。道具を入れる行は、同じコマンドの頭に MISE_LOCKED=1 を持つ1つの mise install だけにする。
+// hostToolsInstallRe と hostToolsOtherRes が当てるのは、`\` の継続を1行につなぎ、頭の `@+-` を外した行です。
 var (
 	hostToolsInstallRe = regexp.MustCompile(`^MISE_LOCKED=1 mise install "[^"\s]+@[^"\s]+"$`)
 	hostToolsOtherRes  = []*regexp.Regexp{
