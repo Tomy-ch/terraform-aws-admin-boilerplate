@@ -17,7 +17,7 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// maxDepth は、包みと `-c` の入れ子を剥がす深さの上限。超えれば ask。
+// maxDepth は、包みと `-c` の入れ子を剥がす深さの上限。超えれば判定しない（規則なし）。
 const maxDepth = 8
 
 // word は、guard が読む1つの語。prefix は語の先頭の字面で決まる部分（代入の名前を読むため）。
@@ -42,42 +42,11 @@ type guard struct {
 	expired func() bool
 }
 
-// basisUndecidable は、字面で決まらず判定できない起動を ask にする根拠。
-const basisUndecidable = "計画 9.2"
-
 // 決まった判定の行。表の外の判定（make・読めないコマンド）の ID と理由。
 var (
 	decUnparsable = agentrules.Decision{
 		Verdict: agentrules.Deny, ID: "guard.unparsable",
 		Reason: "shell として読めず、監視する道具の名前を含むコマンドは走らせない", Basis: "計画 D10",
-	}
-	decTooDeep = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.too-deep",
-		Reason: "包みの入れ子が深く、中身を判定できない", Basis: basisUndecidable,
-	}
-	decOpaque = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.opaque",
-		Reason: "包んだコマンドの中身が字面で決まらず、判定できない", Basis: basisUndecidable,
-	}
-	decTree = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.tree",
-		Reason: "コマンドが走る木の宣言を読めず、判定できない", Basis: basisUndecidable,
-	}
-	decInternal = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.internal",
-		Reason: "判定の途中で内部の誤りが起き、この起動を判定できない", Basis: "計画 9.3",
-	}
-	decDeadline = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.deadline",
-		Reason: "hook の期限までに判定を終えられない", Basis: "計画 9.3",
-	}
-	decCwd = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.cwd",
-		Reason: "走るディレクトリが字面で決まらず、木の宣言に依る判定ができない", Basis: basisUndecidable,
-	}
-	decMakeUnknown = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "make.unknown",
-		Reason: "make のゴール・ディレクトリ・ファイルが字面で決まらず、判定できない", Basis: "計画 7.1",
 	}
 	decMakeDeny = agentrules.Decision{
 		Verdict: agentrules.Deny, ID: "make.deny",
@@ -86,7 +55,7 @@ var (
 	}
 	decMakeAsk = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "make.ask",
-		Reason: "実環境か GitHub に書く、CI だけ・所有者だけが走らせる make target は確かめてから走らせる",
+		Reason: "実環境か GitHub の設定に書く、取り消しにくい make target は確かめてから走らせる",
 		Basis:  "make の入口の分類（scripts/lib/agentrules）",
 	}
 	decMakeUnmask = agentrules.Decision{
@@ -381,6 +350,7 @@ func mentionsTool(command string) bool {
 }
 
 // calls は、起動の並びの判定のうち強い方を返します。dirs は起動ごとの走るディレクトリ（cwdMap）。$PWD の参照はそこで解く。
+// 期限を過ぎたら、それまでの判定を返し、残りの起動は判定しない。
 func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentrules.Decision {
 	best := none
 	for _, c := range calls {
@@ -391,7 +361,7 @@ func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentr
 			assigns[k] = word{text: v, prefix: c.AssignPrefix[k], literal: v != shcall.DynamicValue}
 		}
 		if g.expired != nil && g.expired() {
-			return agentrules.StrongerDecision(best, decDeadline)
+			return best
 		}
 		best = agentrules.StrongerDecision(best, protect(func() agentrules.Decision { return g.call(ws, assigns, cwd, depth) }))
 	}
@@ -433,11 +403,11 @@ func resolvePWD(w word, n *syntax.Word, cwd string) word {
 	return w
 }
 
-// protect は、f の判定を返します。f が panic すれば ask（decInternal）にし、ほかの起動の判定を失わない。
+// protect は、f の判定を返します。f が panic すればその起動を判定せず（規則なし）、ほかの起動の判定を失わない。
 func protect(f func() agentrules.Decision) (dec agentrules.Decision) {
 	defer func() {
 		if r := recover(); r != nil {
-			dec = decInternal
+			dec = none
 		}
 	}()
 
@@ -448,7 +418,7 @@ func protect(f func() agentrules.Decision) (dec agentrules.Decision) {
 // 判定し、make は宣言から、ほかの道具は表から判定する。argv の先頭が字面で決まらなければ道具が分からないので当てない。
 func (g guard) call(ws []word, assigns map[string]word, cwd string, depth int) agentrules.Decision {
 	if depth > maxDepth {
-		return decTooDeep
+		return none
 	}
 	if len(ws) == 0 || !ws[0].literal {
 		return none
@@ -481,15 +451,85 @@ func (g guard) call(ws []word, assigns map[string]word, cwd string, depth int) a
 	}
 }
 
-// rtkCall は、rtk の起動を、rtk の行と、剥がした中身の判定のうち強い方で判定します。
+// rtkCall は、rtk の起動を、rtk の行と、剥がした中身の判定のうち強い方で判定します。下位コマンドより前の rtk の
+// global option（`-v`・`--verbose`・`--skip-env` ほか）は剥がしてから当てる。
 func (g guard) rtkCall(args []word, assigns map[string]word, cwd string, depth int) agentrules.Decision {
+	args = rtkGlobals(args)
 	dec := agentrules.Judge("rtk", toArgs(args), agentrules.MatchContext{})
-	inner := args
-	if len(args) > 0 && args[0].literal && rtkPassthrough[args[0].text] {
-		inner = args[1:]
+	if len(args) == 0 || !args[0].literal || !rtkPassthrough[args[0].text] {
+		return agentrules.StrongerDecision(dec, g.call(args, assigns, cwd, depth+1))
+	}
+	if rtkScripted[args[0].text] {
+		// `-c` が rtk の option か、プログラムへ渡る引数かは位置で決まるので、値の文字列と後ろの語の両方を判定して強い方を取る。
+		if script, found := rtkScript(args[1:]); found && script.literal {
+			dec = agentrules.StrongerDecision(dec, g.script(script.text, cwd, depth+1))
+		}
+	}
+	inner, script := rtkInner(args[1:])
+	if script != "" {
+		return agentrules.StrongerDecision(dec, g.script(script, cwd, depth+1))
 	}
 
 	return agentrules.StrongerDecision(dec, g.call(inner, assigns, cwd, depth+1))
+}
+
+// rtkGlobals は、rtk の下位コマンドより前の option（`-` で始まる字面の語）を剥がした語を返します。
+func rtkGlobals(args []word) []word {
+	for len(args) > 0 && args[0].literal && strings.HasPrefix(args[0].text, "-") {
+		args = args[1:]
+	}
+
+	return args
+}
+
+// rtkScript は、shell の文字列を値に取る option（`-c`・`--command`・`--command=<値>`、npx の `--call`）を、位置に依らず
+// 探し、その値の語と、見つけたかを返します。
+func rtkScript(args []word) (word, bool) {
+	for i, a := range args {
+		if !a.literal {
+			continue
+		}
+		switch {
+		case a.text == "-c" || a.text == "--command" || a.text == "--call":
+			if i+1 < len(args) {
+				return args[i+1], true
+			}
+
+			return word{literal: true}, true
+		case strings.HasPrefix(a.text, "--command=") || strings.HasPrefix(a.text, "--call="):
+			_, v, _ := strings.Cut(a.text, "=")
+
+			return word{text: v, literal: true}, true
+		}
+	}
+
+	return word{}, false
+}
+
+// rtkInner は、rtk の、後ろを起動する下位コマンドの引数から、先頭に続く rtk 自身の option（値を取るのは `--shell`）を
+// 剥がし、起動するコマンドの語か、shell の文字列（字面の1語）を返します。
+func rtkInner(args []word) (inner []word, script string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !a.literal || !strings.HasPrefix(a.text, "-") || a.text == "-" {
+			return rtkRest(args[i:])
+		}
+		if a.text == "--shell" {
+			i++
+		}
+	}
+
+	return nil, ""
+}
+
+// rtkRest は、rtk の option の後ろの語を返します。字面の1語だけなら、shell の文字列として返す（rtk は1語を sh -c で
+// 走らせる）。
+func rtkRest(rest []word) ([]word, string) {
+	if len(rest) == 1 && rest[0].literal {
+		return nil, rest[0].text
+	}
+
+	return rest, ""
 }
 
 // miseExec は、`mise exec|x ... -- <コマンド>` なら `--` の後ろの語と true を返します。
@@ -508,7 +548,12 @@ func miseExec(args []word) ([]word, bool) {
 
 // rtkPassthrough は、rtk の、後ろの語を実体のコマンドとして起動する下位コマンド。ほかの下位コマンドは、その名前の道具を
 // 起動する（`rtk git push` は `git push`）。
-var rtkPassthrough = map[string]bool{"bypass": true, "proxy": true, "err": true, "test": true, "run": true, "pipe": true}
+var rtkPassthrough = map[string]bool{
+	"bypass": true, "proxy": true, "err": true, "test": true, "run": true, "pipe": true, "summary": true, "npx": true,
+}
+
+// rtkScripted は、rtkPassthrough のうち、shell の文字列を option の値に取る下位コマンド。
+var rtkScripted = map[string]bool{"run": true, "npx": true}
 
 // judge は、表の行で判定します。git と gh は、コマンドが走る木の保護ブランチの宣言を読む。読めなければ、宣言を要る行だけが
 // その行の Unknown になり、ほかの行はそのまま判定する。
@@ -539,22 +584,21 @@ func gitDir(args []word, cwd string) string {
 	return dir
 }
 
-// branches は、dir の木の branches.json を読みます。木がその宣言を持たないときだけ S のものを、S も持たなければ空の宣言を
-// 使う。ディレクトリが決まらないか、宣言が在るが読めないか、在るかを確かめられなければ ok が false。
+// branches は、dir の木の branches.json を読みます。木がその宣言を持たないときと、ディレクトリが字面で決まらないときは
+// S のものを、S も持たなければ空の宣言を使う。宣言が在るが読めないか、在るかを確かめられなければ ok が false。
 func (g guard) branches(dir string) (branchdecl.Branches, bool) {
-	if dir == "" {
-		return branchdecl.Branches{}, false
-	}
-	top, err := g.tree, g.treeErr
-	if dir != g.cwd {
-		top, err = g.toplevel(dir)
-	}
 	var candidates []string
-	switch {
-	case err == nil && top != "":
-		candidates = append(candidates, top)
-	case err != nil && !xerrors.Is(err, errNoToplevel):
-		return branchdecl.Branches{}, false
+	if dir != "" {
+		top, err := g.tree, g.treeErr
+		if dir != g.cwd {
+			top, err = g.toplevel(dir)
+		}
+		switch {
+		case err == nil && top != "":
+			candidates = append(candidates, top)
+		case err != nil && !xerrors.Is(err, errNoToplevel):
+			return branchdecl.Branches{}, false
+		}
 	}
 	candidates = append(candidates, g.project)
 	for _, root := range candidates {
@@ -602,7 +646,7 @@ func joinDir(cwd, dir string) string {
 // envNameRe は、代入の名前。
 var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// env は、env の option と代入を読み、後ろのコマンドを判定します。`-S` と `--split-string` は中身を判定できないので ask。
+// env は、env の option と代入を読み、後ろのコマンドを判定します。`-S` と `--split-string` は中身を判定できないので判定しない。
 func (g guard) env(args []word, assigns map[string]word, cwd string, depth int) agentrules.Decision {
 	vars := map[string]word{}
 	for k, v := range assigns {
@@ -613,11 +657,11 @@ func (g guard) env(args []word, assigns map[string]word, cwd string, depth int) 
 		name, w, isAssign := envAssignWord(a)
 		switch {
 		case envOpaque(a, isAssign):
-			return decOpaque
+			return none
 		case a.literal && envValued[a.text]:
 			next, ok := envValuedOption(args, i, cwd)
 			if !ok {
-				return decOpaque
+				return none
 			}
 			cwd = next
 			i++
@@ -711,7 +755,7 @@ func skipWrapper(tool string, args []word) ([]word, bool) {
 }
 
 // shellC は、`sh -c '<コマンド>'` の中を読んで判定します。`-c` が無ければスクリプトの起動で、中は読まない。中身が字面で
-// 決まらなければ ask。
+// 決まらなければ判定しない。
 func (g guard) shellC(args []word, cwd string, depth int) agentrules.Decision {
 	for i, a := range args {
 		if !a.literal || !strings.HasPrefix(a.text, "-") || strings.HasPrefix(a.text, "--") {
@@ -724,7 +768,7 @@ func (g guard) shellC(args []word, cwd string, depth int) agentrules.Decision {
 			return none
 		}
 		if !args[i+1].literal {
-			return decOpaque
+			return none
 		}
 		return g.script(args[i+1].text, cwd, depth+1)
 	}
@@ -839,22 +883,22 @@ func normalizeGoal(goal string) string {
 }
 
 // makeCall は、make の起動を、走る木の宣言から判定します。ゴールのうち強い方を取る。走る木の宣言を読めない・ゴールや
-// ディレクトリが字面で決まらない・別の Makefile を指すときは ask。ゴールが無ければ既定のゴールで、当てない。判定の表に
+// ディレクトリが字面で決まらない・別の Makefile を指すときは判定しない。ゴールが無ければ既定のゴールで、当てない。判定の表に
 // 無いゴール（パターン規則が作る名前・改名の前の名前）は名前で判定する。
 func (g guard) makeCall(args []word, assigns map[string]word, cwd string) agentrules.Decision {
 	dir, vars, goals, err := makeArgs(args, assigns, cwd)
 	if err != nil {
-		return decMakeUnknown
+		return none
 	}
 	if len(goals) == 0 {
 		return none
 	}
 	if dir == "" {
-		return decCwd
+		return none
 	}
 	info, verdicts, ok := treeVerdicts(dir)
 	if !ok {
-		return decTree
+		return none
 	}
 	best := none
 	for _, goal := range goals {

@@ -65,8 +65,9 @@ func Test_Generate(t *testing.T) {
 			}
 			settings := readLocalSettings(t, out.Files[SettingsFile])
 			assert.Contains(t, settings.Permissions.Ask, "Bash(git switch production)")
-			assert.Contains(t, settings.Permissions.Ask, "Bash(make setup-sso-login)")
-			assert.Contains(t, settings.Permissions.Ask, "Bash(make ai-setup-sso-login *)")
+			assert.Contains(t, settings.Permissions.Ask, "Bash(make setup-branch-protection-apply)")
+			assert.Contains(t, settings.Permissions.Ask, "Bash(make ai-setup-branch-protection-apply *)")
+			assert.NotContains(t, settings.Permissions.Ask, "Bash(make setup-sso-login)", "ログインは規則なし")
 			assert.Contains(t, settings.Permissions.Deny, "Bash(make ops-migrate-local-apply)")
 			assert.Contains(t, settings.Permissions.Deny, "Bash(make ai-ops-migrate-local-apply *)")
 			for _, rule := range []string{"Bash(make ci-trail)", "Bash(make setup-service-handoff-check)", "Bash(make setup-bootstrap-check-account)"} {

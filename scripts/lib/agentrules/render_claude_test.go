@@ -28,8 +28,8 @@ func smallInputs() ClaudeInputs {
 	return ClaudeInputs{
 		Ops: []Op{
 			{ID: "a", Pattern: [][]string{{"git"}, {"rebase"}}, Claude: Deny, Unknown: Deny, StaticFromPattern: true, Reason: "r"},
-			{ID: "b", Pattern: [][]string{{"git"}, {"switch"}}, Claude: Deny, Unknown: Ask, Static: []string{"git switch {deploy}", "git switch {line}*"}, Reason: "r"},
-			{ID: "c", Pattern: [][]string{{"aws"}}, Claude: Ask, Unknown: Ask, StaticFromPattern: true, Reason: "r"},
+			{ID: "b", Pattern: [][]string{{"git"}, {"switch"}}, Claude: Deny, Unknown: Deny, Static: []string{"git switch {deploy}", "git switch {line}*"}, Reason: "r"},
+			{ID: "c", Pattern: [][]string{{"aws"}}, Claude: Ask, StaticFromPattern: true, Reason: "r"},
 			{ID: "d", Pattern: [][]string{{"rtk"}, {"ls"}}, Claude: Allow, StaticFromPattern: true, Reason: "r"},
 			{ID: "e", Pattern: [][]string{{"rm"}}, Codex: Forbidden, CodexFile: localRules, Reason: "r"},
 		},

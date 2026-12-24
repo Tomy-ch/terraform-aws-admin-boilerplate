@@ -436,7 +436,7 @@ func TestGeneratedHookCommand(t *testing.T) {
 		t.Run("ask は本物の起動部を通って 0 と確認の JSON で返る", func(t *testing.T) {
 			t.Parallel()
 			root := tree(t)
-			code, out, errOut := run(t, root, payload(root, "aws s3 ls "+marker))
+			code, out, errOut := run(t, root, payload(root, "aws ec2 delete-vpc --vpc-id "+marker))
 			assert.Equal(t, 0, code, errOut)
 			assert.Empty(t, errOut)
 			var got map[string]map[string]string
@@ -459,11 +459,11 @@ func TestGeneratedHookCommand(t *testing.T) {
 		t.Run("binary が判定できるときは、build の入口も binary の判定を通る", func(t *testing.T) {
 			t.Parallel()
 			root := tree(t)
-			code, out, errOut := run(t, root, payload(root, "make agent-hook-build"))
+			code, out, errOut := run(t, root, payload(root, "make agent-hook-build"), "AGENT_HOOK_TEST_BUILD_ID=stale")
 			assert.Equal(t, 0, code, errOut)
 			var got map[string]map[string]string
 			require.NoError(t, json.Unmarshal([]byte(out), &got), "binary が判定しなければ何も出ない: %q", out)
-			assert.Equal(t, "ask", got["hookSpecificOutput"]["permissionDecision"])
+			assert.Equal(t, msgGuardStale, got["hookSpecificOutput"]["additionalContext"], "古い binary の知らせは binary が判定したときだけ出る")
 		})
 
 		t.Run("古い binary が当たらないと判定すれば、知らせだけの JSON を返して 0", func(t *testing.T) {

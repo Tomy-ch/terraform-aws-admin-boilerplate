@@ -196,7 +196,7 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "iam", op: "create-service-specific-credential", word: true}, // ServicePassword・ServiceCredentialSecret
 	{svc: "codeartifact", op: opGetAuthorizationToken, word: true},     // authorizationToken
 	{svc: "ecr-public", op: opGetAuthorizationToken, word: true},       // authorizationData.authorizationToken（user:password）
-	// DB・cluster・インスタンスへ入る token・パスワード・鍵・資格情報（所有者の決定、2026-12-24）。根拠は AWS CLI の
+	// DB・cluster・インスタンスへ入る token・パスワード・鍵・資格情報。根拠は AWS CLI の
 	// command reference の Output（dsql は Description と例）。
 	{svc: "redshift", op: "get-cluster-credentials", word: true},                          // DbPassword
 	{svc: "redshift", op: "get-cluster-credentials-with-iam", word: true},                 // DbPassword
@@ -218,7 +218,7 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "gamelift", op: "get-compute-access", word: true},                               // Credentials（SecretAccessKey・SessionToken）
 	{svc: "gamelift", op: "get-compute-auth-token", word: true},                           // AuthToken
 	{svc: "datazone", op: "get-environment-credentials", word: true},                      // secretAccessKey・sessionToken
-	// 上の操作と対になる入口（Codex のレビュー、2026-12-24）。根拠は AWS CLI の command reference。
+	// 上の操作と対になる入口。根拠は AWS CLI の command reference。
 	{svc: "ecr-public", op: "get-login-password", word: true},         // Description: GetAuthorizationToken の認証 token を表示する
 	{svc: "iam", op: "reset-service-specific-credential", word: true}, // ServiceSpecificCredential.ServicePassword（新しいパスワード）
 	{svc: "sso-oidc", op: "create-token-with-iam", word: true},        // accessToken・refreshToken・idToken
@@ -236,7 +236,7 @@ var awsWriteBare = []string{"configure"}
 // 途中の `*` の前後の空白は両方要り、`*` は空に当たらない。接頭辞で当てる操作は末尾を `*` の1形、名前と等しいときだけ
 // 当てる操作（word）は、引数の無い形と「空白 + `*`」の形の2つにする（`generate-data-key` が `-without-plaintext` を
 // 巻き込まないため）。`*` は引数の値の「空白 + 接頭辞」にも当たり、止めすぎる（安全側）。書き込み（awsWriteVerbs・
-// awsWriteOps）は aws.any の `aws *` の ask が覆うので、静的な規則に出さない。
+// awsWriteOps）の ask は guard だけが判定し、静的な規則に出さない。
 func awsSecretStatic() []string {
 	out := make([]string, 0, 4*len(awsSecretOps))
 	for _, o := range awsSecretOps {

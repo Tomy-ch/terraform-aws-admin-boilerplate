@@ -131,7 +131,8 @@ func Test_run(t *testing.T) {
 		settings := filepath.Join(root, agentrules.SettingsFile)
 		got, err := os.ReadFile(settings)
 		require.NoError(t, err)
-		assert.Contains(t, string(got), `"Bash(make apply-x)"`)
+		assert.Contains(t, string(got), `"Bash(make setup-branch-protection-apply)"`)
+		assert.NotContains(t, string(got), `"Bash(make apply-x)"`, "Codex の禁止に当たるだけの target は規則なし")
 		assert.NotContains(t, string(got), `"Bash(make ci-trail)"`, "読み取りの ci-trail は規則なし")
 		assert.Contains(t, string(got), `"Bash(git switch production)"`)
 
@@ -496,8 +497,8 @@ func Test_run(t *testing.T) {
 			want:  agentrules.ErrUnclassified,
 		},
 		{
-			name:  "ci- に重なるパターン規則があれば agentrules.ErrUnclassified で、何も書かない",
-			files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x を適用\nci-example-%: ; @true\n"},
+			name:  "ask の接頭辞に重なるパターン規則があれば agentrules.ErrUnclassified で、何も書かない",
+			files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x を適用\nci-unlock-example-%: ; @true\n"},
 			want:  agentrules.ErrUnclassified,
 		},
 		{

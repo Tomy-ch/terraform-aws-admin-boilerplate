@@ -85,6 +85,8 @@ setup-dns-zone-signing-check:
 .PHONY: ci-apply-dev-workload ## [CI] dev の workload root を apply する
 .PHONY: ci-opsapply-dev ## [CI] dev で manifest を実行する
 .PHONY: ci-unlock-dev-workload ## [CI] dev の workload root の lock を外す
+.PHONY: ci-hold-dev-workload ## [CI] dev の workload root の lock を取って残す
+.PHONY: ci-plan-dev-workload ## [CI] dev の workload root を plan する
 .PHONY: ops-migrate-local-apply ## [所有者] 手元で manifest を実行する
 
 .PHONY: release-all ## まとめて出す
@@ -97,3 +99,7 @@ release-all: ci-apply-dev-workload
 .PHONY: tf-providers-lock ## provider の lock を作る
 .PHONY: agent-rules-apply ## rules を生成
 .PHONY: tf-test ## terraform test を資格情報なしで走らせる
+
+.PHONY: s-only ## S では ask の target を prerequisite に持つ
+s-only: setup-branch-protection-apply
+	@echo s-only
