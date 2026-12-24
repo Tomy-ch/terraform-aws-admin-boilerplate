@@ -21,6 +21,8 @@ var buildID string
 var (
 	// errStaleBinary は、binary の入力の hash が、今の source と合わないこと。
 	errStaleBinary = xerrors.New("binary が今の source と合いません")
+	// errSourceRead は、binary の入力の source を読めないこと（古いかどうかは分からない）。
+	errSourceRead = xerrors.New("binary の入力の source を読めません")
 	// errContract は、設定が渡す契約の版が、binary の表の版と合わないこと。
 	errContract = xerrors.New("設定の契約の版が binary の表と合いません")
 )
@@ -81,11 +83,12 @@ func sourceHash(ctx context.Context, root string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// checkIdentity は、埋め込んだ id が、root の今の source の hash と同じかを確かめます。違えば errStaleBinary。
+// checkIdentity は、埋め込んだ id が、root の今の source の hash と同じかを確かめます。違えば errStaleBinary、source を
+// 読めなければ errSourceRead。
 func checkIdentity(ctx context.Context, root, id string) error {
 	got, err := sourceHash(ctx, root)
 	if err != nil {
-		return xerrors.Wrap(errStaleBinary, "source を読めない")
+		return xerrors.Wrap(errSourceRead, "source の hash")
 	}
 	if id == "" || id != got {
 		return errStaleBinary

@@ -36,22 +36,34 @@
 - AWS は既定で ask にし、秘密・資格情報・復号の結果を返す操作と `--debug` を deny にする。書き込みの表も宣言に持つが、判定は ask で、静的な規則は `aws *` の ask に任せて出さない。名指しの操作の静的な規則は、global option の無い `aws <サービス> <操作>` と、在る `aws * <サービス> <操作>` の2形を並べる —— 途中の `*` の前後の空白は両方要り、`*` は前後の空白を飛び越えない（実測）。
 - 直に打つ `terraform plan`・backend つきの `init`・`output`・`show`・`test` と `gh pr merge` は素通しにする。
 - make の `setup-` の入口は、`makeRules` がすべてを読み取り・書き込み・deny のどれかに名指す。分類の無い `setup-` の入口（説明の無い規則を含む）、`setup-`・`ci-` に重なるパターン規則、make に無い名前の分類、読み取りの入口の recipe が名指しの道具・下位コマンド・引数と違うことは、`make agent-rules-apply` と `make agent-rules-check` が落とす。別の木を読む guard は、recipe の合わない読み取りと、setup- へ改名する前の名前を ask にする。`ci-` の入口は接頭辞で分ける（`ci-apply-`・`ci-opsapply-` は deny、`ci-trail` は規則なし、ほかは ask）。
-- 宣言を変えたら `make agent-rules-apply` で設定を、`make agent-hook-build` で binary を作り直す。どちらかが古いと command-guard は判定せずに知らせる（次の節）。
+- 宣言を変えたら `make agent-rules-apply` で設定を、`make agent-hook-build` で binary を作り直す。どちらかが古いと、command-guard は binary の表で判定し、古いことを添える（次の節）。
 
 ## command-guard の状態
 
 起動部は `scripts/agent-hook/launch.sh`、binary は `make agent-hook-build` が `tmp/bin/agent-hook` に作る。binary は起動のたびに、埋め込んだ入力の hash を今の source と、設定が渡す契約の版を自分の表と照らす。
 
-| 状態 | 誰が見つけるか | 知らせ | guard だけが止める操作 |
-| --- | --- | --- | --- |
-| 正常 | | deny・ask のときだけ | 止まる（ask は確認を出す） |
-| binary が無い | 起動部 | `make agent-hook-build` を案内する1行、exit 1 | 止まらない（静的な規則だけが効く） |
-| binary だけ古い | binary | `make agent-hook-build` を案内する1行、exit 1 | 同上 |
-| 設定だけ古い・新しい | binary | `make agent-rules-apply` と `make agent-hook-build` を案内する1行、exit 1 | 同上 |
-| 起動部が無い・木の直下を取れない | settings.json の command | 固定の1行、exit 1 | 同上 |
-| 入力の異常・panic | binary | 種類だけの固定の1行、exit 1 | 同上 |
+**command-guard は、判定できないときに止める側へ倒れる。** 失敗は exit 2 で返し、hook には `"onFailure": "block"` を置く。公式の hooks の文書（code.claude.com の「Block the action when a hook fails」、2026-12-24 に確認）によれば、起動できない・期限を過ぎた・0 と 2 のほかで終わった、のどれでも Claude Code が呼び出しを止める。止まったままにならないよう、判定できなかったときも、コマンドが build の入口 —— `make agent-hook-build`・`make ai-agent-hook-build`・`make agent-rules-apply`・`make ai-agent-rules-apply` —— と完全に一致すれば、起動部は通す。前後の空白、引数、代入、複合のコマンドが付けば一致しない。binary が判定できるときは、入口もその判定に従う。入口の一覧は起動部の `entries` が持ち、`make agent-rules-apply` と `make agent-rules-check` は、その target（`lib/agentrules` の `RecoveryTargets`）が make に在ることを確かめる。
 
-exit 1 は hook の誤りで、Claude Code は止めずに続ける。知らせは入力の断片と path を含まない。
+| 状態 | 誰が見つけるか | 知らせ | guard だけが止める操作 | ほかの操作 |
+| --- | --- | --- | --- | --- |
+| 正常 | | deny・ask のときだけ | 止まる（ask は確認を出す） | 通る |
+| binary が無い・実行形式でない | 起動部 | `make agent-hook-build` を案内する1行、exit 2 | 止まる | 止まる（build の入口だけ通る） |
+| binary だけ古い | binary | `make agent-hook-build` を案内する1行を判定に添える | binary の表で判定する | 通る |
+| 設定だけ古い・新しい | binary | `make agent-rules-apply` と `make agent-hook-build` を案内する1行を判定に添える | 同上 | 通る |
+| 起動部が無い・木の直下を取れない | settings.json の command | 固定の1行、exit 2 | 止まる | 止まる |
+| 入力の異常・source を読めない・判定の前の期限切れ・判定の外の panic | binary（起動部が exit 2 に変える） | 種類だけの固定の1行 | 止まる | 止まる |
+| 判定の途中の期限切れ・判定の中の panic | binary | 確認の理由に種類を出す | 確認を出す（ask） | 確認を出す（ask） |
+| hook の期限（10秒）を過ぎた・hook を起動できない | Claude Code | Claude Code の定型の誤り | 止まる（`onFailure`） | 止まる |
+
+古い binary の表は、手元の木の宣言の変更をまだ知らない —— 宣言に足したばかりの guard だけの deny は、build し直すまで効かない（所有者の決定、2026-12-24）。添える1行は、deny では stderr の2行目に、ask と当たらないときは JSON の `additionalContext` に出す。知らせは入力の断片と path を含まない。
+
+**止める側へ倒れることが前提とするもの**（どれも検査を持たない）:
+
+- `onFailure` は Claude Code v2.1.295 以降が読む。それより古い Claude Code は欄を読まずに無視し、期限切れと起動の失敗は止めずに通す（exit 2 で返す状態は、版に依らず止まる）。Claude Code の版を pin する場所は無い。
+- build に要る Go が host に無いと、binary が無い窓は build の入口のほかの Bash を打てない。所有者が自分の端末で `make agent-hook-build` を走らせる。
+- サブディレクトリから起動した窓は、この設定そのものを読まない（次の節）。
+- 起動部は入口を JSON の生の文字列で照らし、Claude Code が渡す入力が正準の JSON（キーの重複と `\u` で書いたキーが無い）であることに依る。tool_input の中で `command` より前の欄が `{` か `}` を含むときと、文字列の値が `tool_input` か `command` で終わるとき（`"command` のように引用符の後ろの末尾を含む）は入口に当たらず、止まったままになる。
+- 判定できないときに通した入口は、guard の判定を通らない。判定できるときに guard が出す確認（知らない木の make の ask）は出ず、Claude Code の権限の設定だけが効く。
 
 ## 知らせと打刻の hook
 
@@ -71,8 +83,8 @@ exit 1 は hook の誤りで、Claude Code は止めずに続ける。知らせ�
 
 - **サブディレクトリから起動すると、プロジェクトの設定が読まれない**（実測）。deny も hook も効かない。AGENTS.md はリポジトリか worktree の直下から起動することを求める。worktree から起動したときは、その worktree の写しの `settings.json` が読まれる（実測）。
 - **スクリプトと recipe の中は見ない。** `bash <script>.sh` の中、make の recipe の中、運用機構の binary を直に起動したときの中のコマンドは判定しない。make は target の名前と代入で判定する。
-- **command-guard が使えないとき、guard だけが出す deny は落ちる。** 保護 ref への push・後ろへ置いた `--force`・包んだ `terraform apply`・make の `RAW=1`・`IDS=1` は、静的な規則だけでは止まらない。規則なしの make の読み取りの入口は、guard が無いと伏せを外す代入も素通しになる。
-- **aws のサービス名と操作名の間に置いた global option（`aws sts --region x get-session-token`）は、guard だけが剥がして判定する。** 静的な規則はこの形を覆えないので、command-guard が使えないとき、秘密を返す操作も `aws *` の ask に落ちる。
+- **guard を通らずに通った呼び出しでは、guard だけが出す deny は落ちる。** v2.1.295 より古い Claude Code で、hook が期限を過ぎたか起動できなかったときがそれに当たる。保護 ref への push・後ろへ置いた `--force`・包んだ `terraform apply`・make の `RAW=1`・`IDS=1` は、静的な規則だけでは止まらない。規則なしの make の読み取りの入口は、guard が無いと伏せを外す代入も素通しになる。
+- **aws のサービス名と操作名の間に置いた global option（`aws sts --region x get-session-token`）は、guard だけが剥がして判定する。** 静的な規則はこの形を覆えないので、同じとき、秘密を返す操作も `aws *` の ask に落ちる。
 - **ask は人の判断に頼る。** ask に移した操作（gh の書き込み・aws の書き込み・terraform の state の変更・生成物の Edit ほか）は、所有者が確認を許せば走る。
 - **壊れた settings.json は、そのファイルの規則をすべて落とす**（実測。警告だけで続く）。手で編集せず、`make agent-rules-apply` が生成し、`make agent-rules-check` がずれを落とす。
 - **argv の先頭が字面で決まらないコマンド**（`$TOOL apply`）は、道具が分からないので判定しない。
