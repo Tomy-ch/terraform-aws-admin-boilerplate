@@ -35,6 +35,7 @@ const (
 	defaultDecl         = ".github/notify-channels.toml"
 	channelPrefix       = "channel:"
 	jobPrefix           = "job:"
+	readFormat          = "%s の読み取り"
 )
 
 var (
@@ -77,7 +78,7 @@ type decl struct {
 func readDecl(path string) (decl, []lintreport.Finding, error) {
 	raw, err := declFormat.Read(path)
 	if err != nil {
-		return decl{}, nil, xerrors.Wrapf(err, "%s の読み取り", path)
+		return decl{}, nil, xerrors.Wrapf(err, readFormat, path)
 	}
 
 	d := decl{channels: map[string]string{}, jobs: map[string]string{}}
@@ -131,7 +132,7 @@ func run(args []string, out io.Writer) error {
 
 	entries, err := os.ReadDir(*dir)
 	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", *dir)
+		return xerrors.Wrapf(err, readFormat, *dir)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -182,7 +183,7 @@ func run(args []string, out io.Writer) error {
 func checkWorkflow(path string, d decl, seen map[string]bool) (scheduleCheck, error) {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return scheduleCheck{}, xerrors.Wrapf(err, "%s の読み取り", path)
+		return scheduleCheck{}, xerrors.Wrapf(err, readFormat, path)
 	}
 	split := workflow.SplitJobs(string(raw))
 	if !split.Found {
