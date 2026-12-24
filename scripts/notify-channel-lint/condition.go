@@ -27,6 +27,8 @@ const (
 	shapeFailure     = "failure"
 	shapeDetection   = "検出"
 	localWorkflowDir = "./.github/workflows/"
+	fieldResult      = "result"
+	notifyFile       = "notify.yaml"
 )
 
 var (
@@ -34,14 +36,18 @@ var (
 	errTopLevelOr       = xerrors.New("積の外に || があります")
 	errUnbalanced       = xerrors.New("括弧か引用符が閉じていません")
 	errNeedsNotJob      = xerrors.New("needs が名指す job がこの workflow にありません")
+	errMultilineIf      = xerrors.New("if: は1行の式で書いてください。続きの行と >-・| の書き方は読めません")
+	errUnreadableNeeds  = xerrors.New("needs: は `needs: <job>` か `needs: [<job>, ...]` の1行で書いてください")
+	errUnreadableOutput = xerrors.New("workflow_call の outputs を読めません。鍵を1行に1つ、ブロックの形で書いてください")
+	errStatusBinding    = xerrors.New("通知の job の名前から、見る status を1つに決められません")
 
-	jobIfLine      = regexp.MustCompile(`^ {4}if:\s*(.*?)\s*$`)
+	jobIfLine      = regexp.MustCompile(`^ {4}if:[ \t]*(.*?)[ \t]*$`)
 	wrappedExpr    = regexp.MustCompile(`^\$\{\{\s*(.*?)\s*\}\}$`)
-	needsLine      = regexp.MustCompile(`^ {4}needs:\s*(.*?)\s*(?:#.*)?$`)
+	needsLine      = regexp.MustCompile(`^ {4}needs:[ \t]*(.*?)[ \t]*(?:#.*)?$`)
 	jobUsesLine    = regexp.MustCompile(`^ {4}uses:\s*['"]?([^'"\s#]+)['"]?\s*(?:#.*)?$`)
 	identifier     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	callKey        = regexp.MustCompile(`^(\s*)workflow_call:\s*(?:#.*)?$`)
-	mappingKey     = regexp.MustCompile(`^(\s*)([A-Za-z0-9_-]+):`)
+	callKey        = regexp.MustCompile(`^(\s*)workflow_call:[ \t]*(.*?)[ \t]*$`)
+	mappingKey     = regexp.MustCompile(`^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))[ \t]*:(?:[ \t]+(.*?))?[ \t]*$`)
 	blankOrComment = regexp.MustCompile(`^\s*(?:#.*)?$`)
 )
 
@@ -52,15 +58,19 @@ func isScheduleFile(path string) bool {
 	return stem != base && strings.HasSuffix(stem, scheduleSuffix)
 }
 
-// notifyShape は、通知の job の名前から形（failure か検出か）を返します。規則の外の名前なら ok は false です。
-func notifyShape(id string) (shape string, ok bool) {
+// notifyShape は、通知の job の名前から形（failure か検出か）と、`notify-failure-<検査>` の検査の名前を返します。
+// 規則の外の名前なら ok は false です。
+func notifyShape(id string) (shape, check string, ok bool) {
 	switch {
-	case id == failureJob || strings.HasPrefix(id, failureJob+"-"):
-		return shapeFailure, true
-	case id == detectionJob:
-		return shapeDetection, true
+	case id == failureJob, id == detectionJob:
+		if id == failureJob {
+			return shapeFailure, "", true
+		}
+		return shapeDetection, "", true
+	case strings.HasPrefix(id, failureJob+"-") && len(id) > len(failureJob)+1:
+		return shapeFailure, strings.TrimPrefix(id, failureJob+"-"), true
 	}
-	return "", false
+	return "", "", false
 }
 
 // splitAnd は、式を括弧と引用符の外にある && で項に割り、各項を normalizeTerm で詰めて返します。
@@ -116,86 +126,159 @@ func normalizeTerm(term string) string {
 	return b.String()
 }
 
+// indentOf は、行の先頭の空白の幅を返します。
+func indentOf(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " "))
+}
+
 // jobIf は、job の `if:` の式を `${{ }}` を外して返します。`if:` が無ければ ok は false です。
-func jobIf(job workflow.Job) (expr string, line int, ok bool) {
-	for _, ln := range job.Lines {
+// 式が次の行へ続く書き方（字下げの深い続きの行、`>-`・`|`、値の無い `if:`）は、YAML が返す式と先頭の行が
+// 食い違うので errMultilineIf を返します。
+func jobIf(job workflow.Job) (expr string, line int, ok bool, err error) {
+	for i, ln := range job.Lines {
 		m := jobIfLine.FindStringSubmatch(ln.Text)
 		if m == nil {
 			continue
 		}
-		if w := wrappedExpr.FindStringSubmatch(m[1]); w != nil {
-			return w[1], ln.Number, true
+		if m[1] == "" || strings.HasPrefix(m[1], ">") || strings.HasPrefix(m[1], "|") || continues(job.Lines[i+1:]) {
+			return "", ln.Number, true, errMultilineIf
 		}
-		return m[1], ln.Number, true
+		if w := wrappedExpr.FindStringSubmatch(m[1]); w != nil {
+			return w[1], ln.Number, true, nil
+		}
+		return m[1], ln.Number, true, nil
 	}
-	return "", job.Number, false
+	return "", job.Number, false, nil
 }
 
-// jobNeeds は、job の `needs:` が名指す job を返します。`needs: x` と `needs: [x, y]` を読みます。
-func jobNeeds(job workflow.Job) []string {
-	for _, ln := range job.Lines {
+// continues は、job の鍵の行の後に続く行 rest の、空行の次の行が鍵より深い字下げかを返します。
+func continues(rest []workflow.Line) bool {
+	for _, ln := range rest {
+		if strings.TrimSpace(ln.Text) == "" {
+			continue
+		}
+		return indentOf(ln.Text) > 4
+	}
+	return false
+}
+
+// jobNeeds は、job の `needs:` が名指す job を返します。`needs: x` と `needs: [x, y]` の1行だけを読み、
+// それ以外の書き方は errUnreadableNeeds を返します。
+func jobNeeds(job workflow.Job) ([]string, error) {
+	for i, ln := range job.Lines {
 		m := needsLine.FindStringSubmatch(ln.Text)
 		if m == nil {
 			continue
 		}
-		var out []string
-		for item := range strings.SplitSeq(strings.Trim(m[1], "[]"), ",") {
-			if id := strings.Trim(strings.TrimSpace(item), `'"`); identifier.MatchString(id) {
-				out = append(out, id)
-			}
+		value := m[1]
+		if value == "" || continues(job.Lines[i+1:]) {
+			return nil, errUnreadableNeeds
 		}
-		return out
+		if strings.HasPrefix(value, "[") != strings.HasSuffix(value, "]") {
+			return nil, errUnreadableNeeds
+		}
+		var out []string
+		for item := range strings.SplitSeq(strings.Trim(value, "[]"), ",") {
+			id := strings.Trim(strings.TrimSpace(item), `'"`)
+			if !identifier.MatchString(id) {
+				return nil, errUnreadableNeeds
+			}
+			out = append(out, id)
+		}
+		return out, nil
 	}
-	return nil
+	return nil, nil
 }
 
-// workflowCallOutputs は、workflow の本文から `workflow_call:` の `outputs:` の鍵を返します。
-func workflowCallOutputs(source string) []string {
+// workflowCallOutputs は、workflow の本文から `on.workflow_call.outputs` の鍵を返します。workflow_call が無いか、
+// outputs を持たなければ空です。読めない形は errUnreadableOutput を返します。
+func workflowCallOutputs(source string) ([]string, error) {
 	lines := strings.Split(source, "\n")
 	for i, ln := range lines {
 		m := callKey.FindStringSubmatch(ln)
 		if m == nil {
 			continue
 		}
+		if m[2] != "" && !strings.HasPrefix(m[2], "#") {
+			return nil, errUnreadableOutput
+		}
 		return outputsUnder(lines[i+1:], len(m[1]))
 	}
-	return nil
+	return nil, nil
 }
 
-// outputsUnder は、桁 indent の鍵の下に続く行 lines から、`outputs:` の直下の鍵を返します。
-func outputsUnder(lines []string, indent int) []string {
-	outputsIndent, keyIndent := -1, -1
-	var keys []string
-	for _, ln := range lines {
+// outputsUnder は、桁 indent の鍵の下に続く行 lines から、その直下の `outputs:` の直下の鍵を返します。
+func outputsUnder(lines []string, indent int) ([]string, error) {
+	block := childBlock(lines, indent)
+	childIndent := -1
+	for i, ln := range block {
 		if blankOrComment.MatchString(ln) {
 			continue
 		}
-		width := len(ln) - len(strings.TrimLeft(ln, " "))
-		m := mappingKey.FindStringSubmatch(ln)
-		switch {
-		case width <= indent, outputsIndent >= 0 && width <= outputsIndent:
-			return keys
-		case outputsIndent < 0:
-			if m != nil && m[2] == "outputs" {
-				outputsIndent = width
-			}
-		case keyIndent < 0 || width == keyIndent:
-			keyIndent = width
-			if m != nil {
-				keys = append(keys, m[2])
-			}
+		if childIndent < 0 {
+			childIndent = indentOf(ln)
 		}
+		if indentOf(ln) != childIndent {
+			continue
+		}
+		m := mappingKey.FindStringSubmatch(ln)
+		if m == nil || keyName(m) != "outputs" {
+			continue
+		}
+		if m[4] != "" && !strings.HasPrefix(m[4], "#") {
+			return nil, errUnreadableOutput
+		}
+		return mappingKeys(childBlock(block[i+1:], childIndent))
 	}
-	return keys
+	return nil, nil
 }
 
-// statusOutputs は、呼んだ job（jobID）が uses で呼ぶ workflow の、`-status` で終わる outputs を返します。
-// 呼んだ job が workflow を呼ばなければ空です。呼んだ先を読めなければエラーです。
-func statusOutputs(dir string, jobs map[string]workflow.Job, jobID string) ([]string, error) {
-	job, ok := jobs[jobID]
-	if !ok {
-		return nil, xerrors.Wrapf(errNeedsNotJob, "%s", jobID)
+// childBlock は、桁 indent の鍵の直後から、その鍵より深い行が続く範囲を返します。空行とコメントの行では切りません。
+func childBlock(lines []string, indent int) []string {
+	for i, ln := range lines {
+		if !blankOrComment.MatchString(ln) && indentOf(ln) <= indent {
+			return lines[:i]
+		}
 	}
+	return lines
+}
+
+// mappingKeys は、ブロック block の最も浅い桁の鍵を返します。その桁で鍵として読めない行があれば errUnreadableOutput です。
+func mappingKeys(block []string) ([]string, error) {
+	keyIndent := -1
+	var keys []string
+	for _, ln := range block {
+		if blankOrComment.MatchString(ln) {
+			continue
+		}
+		if keyIndent < 0 {
+			keyIndent = indentOf(ln)
+		}
+		if indentOf(ln) != keyIndent {
+			continue
+		}
+		m := mappingKey.FindStringSubmatch(ln)
+		if m == nil {
+			return nil, errUnreadableOutput
+		}
+		keys = append(keys, keyName(m))
+	}
+	return keys, nil
+}
+
+// keyName は、mappingKey の一致から、引用符を外した鍵の名前を返します。
+func keyName(m []string) string {
+	for _, k := range m[1:4] {
+		if k != "" {
+			return k
+		}
+	}
+	return ""
+}
+
+// statusOutputs は、job が uses で呼ぶ workflow の、`-status` で終わる outputs を昇順で返します。
+// job が同じリポジトリの workflow を呼ばなければ空です。呼んだ先を読めなければエラーです。
+func statusOutputs(dir string, job workflow.Job) ([]string, error) {
 	for _, ln := range job.Lines {
 		m := jobUsesLine.FindStringSubmatch(ln.Text)
 		if m == nil || !strings.HasPrefix(m[1], localWorkflowDir) {
@@ -204,10 +287,14 @@ func statusOutputs(dir string, jobs map[string]workflow.Job, jobID string) ([]st
 		path := filepath.Join(dir, strings.TrimPrefix(m[1], localWorkflowDir))
 		raw, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s が呼ぶ %s の読み取り", jobID, m[1])
+			return nil, xerrors.Wrapf(err, "%s が呼ぶ %s の読み取り", job.ID, m[1])
+		}
+		outputs, err := workflowCallOutputs(string(raw))
+		if err != nil {
+			return nil, xerrors.Wrapf(err, "%s が呼ぶ %s", job.ID, m[1])
 		}
 		var statuses []string
-		for _, key := range workflowCallOutputs(string(raw)) {
+		for _, key := range outputs {
 			if strings.HasSuffix(key, statusSuffix) {
 				statuses = append(statuses, key)
 			}
@@ -218,46 +305,71 @@ func statusOutputs(dir string, jobs map[string]workflow.Job, jobID string) ([]st
 	return nil, nil
 }
 
-// candidate は、形が許す項の集合の1つと、それが名指す status（無ければ空）です。
+// bindStatus は、通知の job が見る status を名前から1つに決めます。`notify-failure-<検査>` は `<検査>-status` か
+// `-<検査>-status` で終わる status を、`notify-failure`・`notify-detection` は、どの `<検査>` にも当たらない残りの
+// status を見ます。status が無ければ空です。
+func bindStatus(check string, statuses, checks []string) (string, error) {
+	if len(statuses) == 0 {
+		return "", nil
+	}
+	var picked []string
+	for _, s := range statuses {
+		if check != "" && statusOf(check, s) || check == "" && !claimed(s, checks) {
+			picked = append(picked, s)
+		}
+	}
+	if len(picked) != 1 {
+		return "", xerrors.Wrapf(errStatusBinding, "候補 %d 件（%s）", len(picked), strings.Join(picked, "・"))
+	}
+	return picked[0], nil
+}
+
+// statusOf は、status s が検査 check のものか（`<check>-status` か `-<check>-status` で終わるか）を返します。
+func statusOf(check, s string) bool {
+	return s == check+statusSuffix || strings.HasSuffix(s, "-"+check+statusSuffix)
+}
+
+func claimed(s string, checks []string) bool {
+	for _, c := range checks {
+		if statusOf(c, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// needsRef は、needs の job j の field（`result`・`outputs.<名前>`）を指す式を返します。
+func needsRef(j, field string) string {
+	return "needs." + j + "." + field
+}
+
+// candidate は、形が許す項の集合と、それが名指す needs の job と status（無ければ空）です。
 type candidate struct {
 	terms  []string
 	needs  string
 	status string
 }
 
-// failureCandidates は、needs の job j の failure の通知が取りうる項の集合を返します。
-// status を持つ workflow なら status ごとに1つ、持たなければ job の result を見る1つです。
-func failureCandidates(j string, statuses []string) []candidate {
-	if len(statuses) == 0 {
-		return []candidate{{terms: []string{termAlways, termSchedule, fmt.Sprintf(failureOrCancel, needsRef(j, "result"))}, needs: j}}
+// failureCandidate は、needs の job j の failure の通知の項の集合を返します。status s が空なら job の result を、
+// あれば取り消し・status・result の順に見ます。
+func failureCandidate(j, s string) candidate {
+	r := needsRef(j, fieldResult)
+	if s != "" {
+		r = fmt.Sprintf("%s == 'cancelled' && 'cancelled' || %s || %s", needsRef(j, fieldResult), needsRef(j, "outputs."+s), needsRef(j, fieldResult))
 	}
-	out := make([]candidate, 0, len(statuses))
-	for _, s := range statuses {
-		r := fmt.Sprintf("needs.%[1]s.result == 'cancelled' && 'cancelled' || needs.%[1]s.outputs.%[2]s || needs.%[1]s.result", j, s)
-		out = append(out, candidate{terms: []string{termAlways, termSchedule, fmt.Sprintf(failureOrCancel, r)}, needs: j, status: s})
-	}
-	return out
+	return candidate{terms: []string{termAlways, termSchedule, fmt.Sprintf(failureOrCancel, r)}, needs: j, status: s}
 }
 
-// detectionCandidates は、needs の job j の検出の通知が取りうる項の集合を返します。
-// status を持つ workflow なら、取り消しでないことと、その status が success であることを足します。
-func detectionCandidates(j string, statuses []string) []candidate {
+// detectionCandidate は、needs の job j の検出の通知の項の集合を返します。status s があれば、取り消しでないことと
+// その status が success であることを足します。
+func detectionCandidate(j, s string) candidate {
 	count := []string{needsRef(j, "outputs.count") + " != ''", needsRef(j, "outputs.count") + " != '0'"}
-	if len(statuses) == 0 {
-		return []candidate{{terms: append([]string{termSchedule}, count...), needs: j}}
+	if s == "" {
+		return candidate{terms: append([]string{termSchedule}, count...), needs: j}
 	}
-	out := make([]candidate, 0, len(statuses))
-	for _, s := range statuses {
-		terms := make([]string, 0, 4+len(count))
-		terms = append(terms, termAlways, termSchedule, needsRef(j, "result")+" != 'cancelled'", needsRef(j, "outputs."+s)+" == 'success'")
-		out = append(out, candidate{terms: append(terms, count...), needs: j, status: s})
-	}
-	return out
-}
-
-// needsRef は、needs の job j の field（`result`・`outputs.<名前>`）を指す式を返します。
-func needsRef(j, field string) string {
-	return "needs." + j + "." + field
+	terms := make([]string, 0, 4+len(count))
+	terms = append(terms, termAlways, termSchedule, needsRef(j, fieldResult)+" != 'cancelled'", needsRef(j, "outputs."+s)+" == 'success'")
+	return candidate{terms: append(terms, count...), needs: j, status: s}
 }
 
 // sameSet は、2つの項の並びが重複を含めて同じ集合かを返します。
@@ -286,90 +398,116 @@ type scheduleCheck struct {
 	checked  int
 }
 
-// checkSchedule は、週次の走査の workflow 1本の通知の job の名前と `if:` を照らし、status ごとの覆いを数えます。
-func checkSchedule(path string, split workflow.Split) scheduleCheck {
-	dir := filepath.Dir(path)
-	jobs := make(map[string]workflow.Job, len(split.Jobs))
-	for _, job := range split.Jobs {
-		jobs[job.ID] = job
-	}
+// scheduleJobs は、週次の走査の workflow 1本の job を、通知の job と、通知に見られる側の job に分けたものです。
+type scheduleJobs struct {
+	notify     []workflow.Job
+	statusesOf map[string][]string // 通知でない job → 呼んだ workflow の status（無ければ空）
+	checks     []string            // `notify-failure-<検査>` の検査の名前
+}
 
-	var res scheduleCheck
-	covered := map[string][]string{} // "<needs の job>\x00<status>" → それを見る failure の通知
-	statusesOf := map[string][]string{}
-	for _, job := range split.Jobs {
-		if !callsNotify(job) {
-			continue
-		}
-		res.checked++
-		used, findings := checkNotifyJob(path, dir, job, jobs, statusesOf)
-		res.findings = append(res.findings, findings...)
-		for _, key := range used {
+// checkSchedule は、週次の走査の workflow 1本の通知の job の名前と `if:` を照らし、通知でない job ごとに、
+// その失敗（status があれば status ごと）をちょうど1つの failure の通知が見ることを照らします。
+func checkSchedule(path string, split workflow.Split) scheduleCheck {
+	sj, findings := classifyJobs(path, filepath.Dir(path), split.Jobs)
+	res := scheduleCheck{findings: findings, checked: len(sj.notify)}
+	covered := map[string][]string{} // "<job>\x00<status>" → それを見る failure の通知
+	for _, job := range sj.notify {
+		key, f := checkNotifyJob(path, job, sj)
+		res.findings = append(res.findings, f...)
+		if key != "" {
 			covered[key] = append(covered[key], job.ID)
 		}
 	}
-	res.findings = append(res.findings, coverageFindings(path, statusesOf, covered)...)
+	res.findings = append(res.findings, coverageFindings(path, sj.statusesOf, covered)...)
 	return res
 }
 
-// checkNotifyJob は、通知の job 1つの名前と `if:` を照らし、合った failure の候補が名指す status の鍵を返します。
-// statusesOf は needs の job ごとの status の outputs の覚えで、ここで埋めます。
-func checkNotifyJob(path, dir string, job workflow.Job, jobs map[string]workflow.Job, statusesOf map[string][]string) ([]string, []lintreport.Finding) {
-	shape, ok := notifyShape(job.ID)
+// classifyJobs は、job を通知とそれ以外に分け、通知でない job が呼ぶ workflow の status を読みます。
+func classifyJobs(path, dir string, jobs []workflow.Job) (scheduleJobs, []lintreport.Finding) {
+	sj := scheduleJobs{statusesOf: map[string][]string{}}
+	var findings []lintreport.Finding
+	for _, job := range jobs {
+		if callsNotify(job) {
+			sj.notify = append(sj.notify, job)
+			if _, check, ok := notifyShape(job.ID); ok && check != "" {
+				sj.checks = append(sj.checks, check)
+			}
+			continue
+		}
+		statuses, err := statusOutputs(dir, job)
+		if err != nil {
+			findings = append(findings, lintreport.Finding{File: path, Line: job.Number, Message: err.Error()})
+		}
+		sj.statusesOf[job.ID] = statuses
+	}
+	return sj, findings
+}
+
+// checkNotifyJob は、通知の job 1つの名前と `if:` を照らします。failure の形に合えば、見ている
+// "<job>\x00<status>" を返します。
+func checkNotifyJob(path string, job workflow.Job, sj scheduleJobs) (string, []lintreport.Finding) {
+	fail := func(line int, msg string) (string, []lintreport.Finding) {
+		return "", []lintreport.Finding{{File: path, Line: line, Message: msg}}
+	}
+	shape, check, ok := notifyShape(job.ID)
 	if !ok {
-		return nil, []lintreport.Finding{{File: path, Line: job.Number, Message: fmt.Sprintf(
+		return fail(job.Number, fmt.Sprintf(
 			"job %s は notify.yaml を呼びますが、名前が %s・%s-<検査>・%s のどれでもありません。どの起動条件で照らすかを決められません",
-			job.ID, failureJob, failureJob, detectionJob)}}
+			job.ID, failureJob, failureJob, detectionJob))
 	}
 	terms, line, err := ifTerms(job)
 	if err != nil {
-		return nil, []lintreport.Finding{{File: path, Line: line, Message: fmt.Sprintf("job %s の if: を項に割れません: %v", job.ID, err)}}
+		return fail(line, fmt.Sprintf("job %s の if: を項に割れません: %v", job.ID, err))
 	}
-	candidates, err := jobCandidates(dir, shape, job, jobs, statusesOf)
+	candidates, err := jobCandidates(shape, check, job, sj)
 	if err != nil {
-		return nil, []lintreport.Finding{{File: path, Line: job.Number, Message: fmt.Sprintf("job %s: %v", job.ID, err)}}
+		return fail(job.Number, fmt.Sprintf("job %s: %v", job.ID, err))
 	}
 	for _, c := range candidates {
 		if !sameSet(terms, c.terms) {
 			continue
 		}
-		if shape == shapeFailure && c.status != "" {
-			return []string{c.needs + "\x00" + c.status}, nil
+		if shape == shapeFailure {
+			return c.needs + "\x00" + c.status, nil
 		}
-		return nil, nil
+		return "", nil
 	}
-	return nil, []lintreport.Finding{{File: path, Line: line, Message: mismatchMessage(job.ID, shape, terms, candidates)}}
+	return fail(line, mismatchMessage(job.ID, shape, terms, candidates))
 }
 
 // ifTerms は、job の `if:` の積の項を返します。`if:` が無ければ項は空です。
 func ifTerms(job workflow.Job) ([]string, int, error) {
-	expr, line, ok := jobIf(job)
-	if !ok {
-		return nil, line, nil
+	expr, line, ok, err := jobIf(job)
+	if !ok || err != nil {
+		return nil, line, err
 	}
 	terms, err := splitAnd(expr)
 	return terms, line, err
 }
 
-// jobCandidates は、job の needs ごとに、形 shape が許す項の集合を集めます。
-func jobCandidates(dir, shape string, job workflow.Job, jobs map[string]workflow.Job, statusesOf map[string][]string) ([]candidate, error) {
-	var out []candidate
-	for _, j := range jobNeeds(job) {
-		statuses, err := statusOutputs(dir, jobs, j)
-		if err != nil {
-			return nil, err
+// jobCandidates は、job の needs ごとに、形 shape と名前が決める status の項の集合を集めます。
+func jobCandidates(shape, check string, job workflow.Job, sj scheduleJobs) ([]candidate, error) {
+	needs, err := jobNeeds(job)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]candidate, 0, len(needs))
+	for _, j := range needs {
+		statuses, ok := sj.statusesOf[j]
+		if !ok {
+			return nil, xerrors.Wrapf(errNeedsNotJob, "%s", j)
 		}
-		statusesOf[j] = statuses
-		out = append(out, shapeCandidates(shape, j, statuses)...)
+		s, err := bindStatus(check, statuses, sj.checks)
+		if err != nil {
+			return nil, xerrors.Wrapf(err, "%s が出す status", j)
+		}
+		if shape == shapeFailure {
+			out = append(out, failureCandidate(j, s))
+		} else {
+			out = append(out, detectionCandidate(j, s))
+		}
 	}
 	return out, nil
-}
-
-func shapeCandidates(shape, j string, statuses []string) []candidate {
-	if shape == shapeFailure {
-		return failureCandidates(j, statuses)
-	}
-	return detectionCandidates(j, statuses)
 }
 
 func mismatchMessage(id, shape string, terms []string, candidates []candidate) string {
@@ -384,19 +522,27 @@ func mismatchMessage(id, shape string, terms []string, candidates []candidate) s
 		id, strings.Join(terms, " && "), shape, strings.Join(alts, " / "))
 }
 
-// coverageFindings は、呼んだ workflow の status ごとに、それを見る failure の通知がちょうど1つあるかを照らします。
+// coverageFindings は、通知でない job ごとに、その失敗（status があれば status ごと）を見る failure の通知が
+// ちょうど1つあるかを照らします。
 func coverageFindings(path string, statusesOf, covered map[string][]string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, j := range sortedJobKeys(statusesOf) {
-		for _, s := range statusesOf[j] {
+		statuses := statusesOf[j]
+		if len(statuses) == 0 {
+			statuses = []string{""}
+		}
+		for _, s := range statuses {
+			what := j + " の失敗を見る"
+			if s != "" {
+				what = j + " が出す " + s + " を見る"
+			}
 			switch by := covered[j+"\x00"+s]; len(by) {
 			case 1:
 			case 0:
-				findings = append(findings, lintreport.Finding{File: path, Line: 1, Message: fmt.Sprintf(
-					"%s が出す %s を見る failure の通知がありません。その検査だけが落ちた週に誰にも届きません", j, s)})
+				findings = append(findings, lintreport.Finding{File: path, Line: 1, Message: what + " failure の通知がありません。その検査が落ちた週に誰にも届きません"})
 			default:
 				findings = append(findings, lintreport.Finding{File: path, Line: 1, Message: fmt.Sprintf(
-					"%s が出す %s を見る failure の通知が %d 件あります（%s）。1件にしてください", j, s, len(by), strings.Join(by, "・"))})
+					"%s failure の通知が %d 件あります（%s）。1件にしてください", what, len(by), strings.Join(by, "・"))})
 			}
 		}
 	}
