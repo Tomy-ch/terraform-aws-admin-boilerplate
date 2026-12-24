@@ -436,41 +436,60 @@ func prunePins(root string, ds []domain, files []string, p *plan) error {
 	lines := strings.Split(lock, "\n")
 	for _, d := range ds {
 		for _, action := range d.actions {
-			if strings.Contains(action, "@") {
-				return xerrors.Wrapf(errVersionedAction, "%s（%s）", action, d.name)
-			}
-			prefix := `"` + action + `@`
-			var keys []string
-			for _, line := range lines {
-				if strings.HasPrefix(line, prefix) {
-					key, _, _ := strings.Cut(strings.TrimPrefix(line, `"`), `"`)
-					keys = append(keys, key)
-				}
-			}
-			if len(keys) == 0 {
-				return xerrors.Wrapf(errMissingPin, "%s（%s）", action, d.name)
-			}
-			referenced, err := pinReferenced(root, action, files, p)
-			if err != nil {
+			if lines, err = pruneAction(root, d, action, files, lines, p); err != nil {
 				return err
 			}
-			if referenced {
-				continue
-			}
-			kept := lines[:0]
-			for _, line := range lines {
-				if !strings.HasPrefix(line, prefix) {
-					kept = append(kept, line)
-				}
-			}
-			lines = kept
-			p.droppedPins = append(p.droppedPins, keys...)
 		}
 	}
 	if len(p.droppedPins) > 0 {
 		p.writes[pinFile] = strings.Join(lines, "\n")
 	}
 	return nil
+}
+
+// pruneAction は、domain d の action が、取り除いたあとどの workflow / action からも参照されなければ、lockfile の行 lines
+// からその pin の行を外して返し、外した pin を p.droppedPins へ足します。参照されていれば lines をそのまま返す。
+func pruneAction(root string, d domain, action string, files, lines []string, p *plan) ([]string, error) {
+	if strings.Contains(action, "@") {
+		return nil, xerrors.Wrapf(errVersionedAction, "%s（%s）", action, d.name)
+	}
+	prefix := `"` + action + `@`
+	keys := pinKeys(lines, prefix)
+	if len(keys) == 0 {
+		return nil, xerrors.Wrapf(errMissingPin, "%s（%s）", action, d.name)
+	}
+	referenced, err := pinReferenced(root, action, files, p)
+	if err != nil {
+		return nil, err
+	}
+	if referenced {
+		return lines, nil
+	}
+	p.droppedPins = append(p.droppedPins, keys...)
+	return dropPrefixed(lines, prefix), nil
+}
+
+// pinKeys は、lockfile の行 lines のうち prefix で始まる行の、引用の中の鍵を返します。
+func pinKeys(lines []string, prefix string) []string {
+	var keys []string
+	for _, line := range lines {
+		if strings.HasPrefix(line, prefix) {
+			key, _, _ := strings.Cut(strings.TrimPrefix(line, `"`), `"`)
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// dropPrefixed は、lines から prefix で始まる行を外した列を返します。lines の背後の配列を書き換える。
+func dropPrefixed(lines []string, prefix string) []string {
+	kept := lines[:0]
+	for _, line := range lines {
+		if !strings.HasPrefix(line, prefix) {
+			kept = append(kept, line)
+		}
+	}
+	return kept
 }
 
 // pinReferenced は、action を、取り除いたあとに残る workflow / action が `uses:` で参照しているかを
