@@ -95,7 +95,7 @@ func renderApplyTriggers(root string, b branches) ([]workflowEdit, error) {
 	dir := filepath.Join(root, workflowsDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", workflowsDir)
+		return nil, xerrors.Wrapf(err, readFailedFormat, workflowsDir)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -107,7 +107,7 @@ func renderApplyTriggers(root string, b branches) ([]workflowEdit, error) {
 	for _, path := range workflow.SelectFiles(names, dir) {
 		src, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", path)
+			return nil, xerrors.Wrapf(err, readFailedFormat, path)
 		}
 		rel, _ := filepath.Rel(root, path)
 		envs, err := applyEnvs(string(src))
@@ -145,28 +145,41 @@ func renderApplyTriggers(root string, b branches) ([]workflowEdit, error) {
 func applyEnvs(src string) ([]string, error) {
 	var envs []string
 	for _, job := range workflow.SplitJobs(src).Jobs {
-		shared := isSharedEnvJob(job)
-		if shared && hasEntry(job, otherEntry) {
-			return nil, xerrors.Wrapf(errTrigger, "job %s が apply と environment を共有する入口（%s）とほかの CI の入口を併せ持ちます。apply の job かを決められません", job.ID, sharedEnvNames())
+		names, err := jobApplyEnvs(job)
+		if err != nil {
+			return nil, err
 		}
-		from, to, hasSteps := workflow.StepsSpan(job)
-		for i, l := range job.Lines {
-			if (hasSteps && i >= from && i < to) || !anyEnvironment.MatchString(l.Text) {
-				continue
-			}
-			m := jobEnvironment.FindStringSubmatch(l.Text)
-			if m == nil {
-				return nil, xerrors.Wrapf(errTrigger, "%d 行目の environment: を読めません。job の直下に名前1つで書いてください", l.Number)
-			}
-			name := m[1] + m[2] + m[3]
-			env, suffix, ok := splitIdentity(name)
-			if !ok || shared || !isApplySuffix(suffix) {
-				continue
-			}
+		for _, env := range names {
 			if !slices.Contains(envs, env) {
 				envs = append(envs, env)
 			}
 		}
+	}
+	return envs, nil
+}
+
+// jobApplyEnvs は、1つの job の environment: の行が名指す apply の environment の env を、行の順に返します（重複を
+// 除かない）。[applyEnvs] と同じ行を失敗させ、sharedEnvKinds の入口を走らせる job の environment は数えない。
+func jobApplyEnvs(job workflow.Job) ([]string, error) {
+	shared := isSharedEnvJob(job)
+	if shared && hasEntry(job, otherEntry) {
+		return nil, xerrors.Wrapf(errTrigger, "job %s が apply と environment を共有する入口（%s）とほかの CI の入口を併せ持ちます。apply の job かを決められません", job.ID, sharedEnvNames())
+	}
+	from, to, hasSteps := workflow.StepsSpan(job)
+	var envs []string
+	for i, l := range job.Lines {
+		if (hasSteps && i >= from && i < to) || !anyEnvironment.MatchString(l.Text) {
+			continue
+		}
+		m := jobEnvironment.FindStringSubmatch(l.Text)
+		if m == nil {
+			return nil, xerrors.Wrapf(errTrigger, "%d 行目の environment: を読めません。job の直下に名前1つで書いてください", l.Number)
+		}
+		env, suffix, ok := splitIdentity(m[1] + m[2] + m[3])
+		if !ok || shared || !isApplySuffix(suffix) {
+			continue
+		}
+		envs = append(envs, env)
 	}
 	return envs, nil
 }
