@@ -97,8 +97,15 @@ jobs:
     branches: # branch-set: lines
       - 'main'
 jobs:
+  settle:
+    runs-on: x
+    permissions:
+      contents: none
+    steps:
+      - run: sleep 60
   # check-callers:begin jobs
   call-a:
+    needs: [settle]
     uses: ./.github/workflows/a.yaml
     permissions:
       contents: read
@@ -306,7 +313,7 @@ func Test_run(t *testing.T) {
 		}{
 			"呼ぶ job から security-events: write を外す": {
 				map[string]string{"wf/line-verify.yaml": strings.Replace(scanTree(nil)["wf/line-verify.yaml"], "      security-events: write\n", "", 1)},
-				"\n    :8  " + scanPrefix + "a.yaml を呼ぶ job `call-a` の permissions に `security-events: write` を置いてください",
+				"\n    :14  " + scanPrefix + "a.yaml を呼ぶ job `call-a` の permissions に `security-events: write` を置いてください",
 			},
 			"line-verify.yaml の push から線を外す": {
 				map[string]string{"wf/line-verify.yaml": strings.Replace(scanTree(nil)["wf/line-verify.yaml"], "      - 'hotfix/**'\n", "", 1)},

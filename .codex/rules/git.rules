@@ -1,3 +1,5 @@
+# このファイルは make agent-rules-apply が生成する。手で編集しない。
+# 正本は scripts/lib/agentrules の宣言（ops.go）。
 # Codex が走らせてよい Git の操作の境界。正本は AGENTS.md の *Git 規約* と *トリップワイヤ* 7 であり、
 # ここはそれを Codex の実行時に止める側である。
 
@@ -10,6 +12,11 @@ prefix_rule(
     pattern = ["git", ["rebase", "filter-branch", "filter-repo", "reset", "clean", "gc", "prune", "update-ref", "restore", "checkout"]],
     decision = "forbidden",
     justification = "履歴や作業ツリーを失わせる操作をしない。ブランチの切り替えは git switch を使う",
+)
+prefix_rule(
+    pattern = ["git", "pull", ["--rebase", "-r", "--rebase=true", "--rebase=merges", "--rebase=interactive"]],
+    decision = "forbidden",
+    justification = "rebase をしない。取り込みは merge で行う（AGENTS.md Git 規約）",
 )
 prefix_rule(
     pattern = ["git", "commit", "--amend"],

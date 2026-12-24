@@ -28,14 +28,14 @@ var (
 	// tempUserARN は一時 IAM user の ARN。path 付きの user も通し、path の誤りは 1-3 の確認で NG にする。
 	tempUserARN = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:user/(?:.+/)?([A-Za-z0-9+=,.@_-]+)$`)
 
-	errNotTempUser = xerrors.New("一時 IAM user の資格情報ではありません。make aws-login をやり直してください")
+	errNotTempUser = xerrors.New("一時 IAM user の資格情報ではありません。make setup-aws-login をやり直してください")
 	// errAWSStart は、aws を起動できないこと（PATH に無いなど）。呼び出しの失敗（aws の非ゼロ終了）とは分け、
 	// 確認を続けずに検証できないとする。
 	errAWSStart = xerrors.New("aws を起動できません")
 	// errNoProfile は、AWS_PROFILE が空なこと。資格情報を変える環境変数を外し、profile を渡すのは make である。
-	errNoProfile = xerrors.New("AWS_PROFILE が空です。make bootstrap-check-account か make bootstrap-verify から起動してください")
+	errNoProfile = xerrors.New("AWS_PROFILE が空です。make setup-bootstrap-check-account か make setup-bootstrap-verify から起動してください")
 	// errStaticCredentials は、profile より優先される資格情報か、profile の読み先を変える指定が環境に在ること。
-	errStaticCredentials = xerrors.New("環境に profile を迂回する資格情報の指定が在ります。make bootstrap-check-account か make bootstrap-verify から起動してください（make が外します）")
+	errStaticCredentials = xerrors.New("環境に profile を迂回する資格情報の指定が在ります。make setup-bootstrap-check-account か make setup-bootstrap-verify から起動してください（make が外します）")
 	// errNotReadOnly は、読むだけでない aws の操作を起動しようとしたこと（確認の表の誤り）。
 	errNotReadOnly = xerrors.New("読むだけでない aws の操作は起動しません")
 
