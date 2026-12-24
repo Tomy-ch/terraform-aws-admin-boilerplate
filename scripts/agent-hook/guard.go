@@ -454,12 +454,40 @@ func (g guard) call(ws []word, assigns map[string]word, cwd string, depth int) a
 // rtkCall は、rtk の起動を、rtk の行と、剥がした中身の判定のうち強い方で判定します。
 func (g guard) rtkCall(args []word, assigns map[string]word, cwd string, depth int) agentrules.Decision {
 	dec := agentrules.Judge("rtk", toArgs(args), agentrules.MatchContext{})
-	inner := args
-	if len(args) > 0 && args[0].literal && rtkPassthrough[args[0].text] {
-		inner = args[1:]
+	if len(args) == 0 || !args[0].literal || !rtkPassthrough[args[0].text] {
+		return agentrules.StrongerDecision(dec, g.call(args, assigns, cwd, depth+1))
+	}
+	inner, script := rtkInner(args[1:])
+	if script != "" {
+		return agentrules.StrongerDecision(dec, g.script(script, cwd, depth+1))
 	}
 
 	return agentrules.StrongerDecision(dec, g.call(inner, assigns, cwd, depth+1))
+}
+
+// rtkInner は、rtk の、後ろを起動する下位コマンドの引数から、rtk 自身の option（`-c` を含む。値を取るのは `--shell`）
+// を剥がし、起動するコマンドの語か、shell の文字列（空白を含む字面の1語）を返します。
+func rtkInner(args []word) (inner []word, script string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !a.literal || !strings.HasPrefix(a.text, "-") || a.text == "-" {
+			return rtkRest(args[i:])
+		}
+		if a.text == "--shell" {
+			i++
+		}
+	}
+
+	return nil, ""
+}
+
+// rtkRest は、rtk の option の後ろの語を返します。空白を含む字面の1語だけなら、shell の文字列として返す。
+func rtkRest(rest []word) ([]word, string) {
+	if len(rest) == 1 && rest[0].literal && strings.ContainsAny(rest[0].text, " \t\n;|&") {
+		return nil, rest[0].text
+	}
+
+	return rest, ""
 }
 
 // miseExec は、`mise exec|x ... -- <コマンド>` なら `--` の後ろの語と true を返します。
@@ -478,7 +506,9 @@ func miseExec(args []word) ([]word, bool) {
 
 // rtkPassthrough は、rtk の、後ろの語を実体のコマンドとして起動する下位コマンド。ほかの下位コマンドは、その名前の道具を
 // 起動する（`rtk git push` は `git push`）。
-var rtkPassthrough = map[string]bool{"bypass": true, "proxy": true, "err": true, "test": true, "run": true, "pipe": true}
+var rtkPassthrough = map[string]bool{
+	"bypass": true, "proxy": true, "err": true, "test": true, "run": true, "pipe": true, "summary": true, "npx": true,
+}
 
 // judge は、表の行で判定します。git と gh は、コマンドが走る木の保護ブランチの宣言を読む。読めなければ、宣言を要る行だけが
 // その行の Unknown になり、ほかの行はそのまま判定する。
@@ -509,22 +539,21 @@ func gitDir(args []word, cwd string) string {
 	return dir
 }
 
-// branches は、dir の木の branches.json を読みます。木がその宣言を持たないときだけ S のものを、S も持たなければ空の宣言を
-// 使う。ディレクトリが決まらないか、宣言が在るが読めないか、在るかを確かめられなければ ok が false。
+// branches は、dir の木の branches.json を読みます。木がその宣言を持たないときと、ディレクトリが字面で決まらないときは
+// S のものを、S も持たなければ空の宣言を使う。宣言が在るが読めないか、在るかを確かめられなければ ok が false。
 func (g guard) branches(dir string) (branchdecl.Branches, bool) {
-	if dir == "" {
-		return branchdecl.Branches{}, false
-	}
-	top, err := g.tree, g.treeErr
-	if dir != g.cwd {
-		top, err = g.toplevel(dir)
-	}
 	var candidates []string
-	switch {
-	case err == nil && top != "":
-		candidates = append(candidates, top)
-	case err != nil && !xerrors.Is(err, errNoToplevel):
-		return branchdecl.Branches{}, false
+	if dir != "" {
+		top, err := g.tree, g.treeErr
+		if dir != g.cwd {
+			top, err = g.toplevel(dir)
+		}
+		switch {
+		case err == nil && top != "":
+			candidates = append(candidates, top)
+		case err != nil && !xerrors.Is(err, errNoToplevel):
+			return branchdecl.Branches{}, false
+		}
 	}
 	candidates = append(candidates, g.project)
 	for _, root := range candidates {

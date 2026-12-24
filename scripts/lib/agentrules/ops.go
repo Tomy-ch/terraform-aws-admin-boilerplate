@@ -421,6 +421,11 @@ var ops = []Op{
 		Reason: "rtk の読み取りの形", Basis: basisRTKPromise,
 	},
 	{
+		ID: "rtk.init", Pattern: [][]string{{"rtk"}, {"init"}},
+		Claude: Ask, StaticFromPattern: true,
+		Reason: "rtk init はホームの設定へ、コマンドを書き換える hook を置く（リポジトリの外の書き込みで、git で戻せない）", Basis: basisRTKPromise,
+	},
+	{
 		ID: "rtk.find-exec", Pattern: [][]string{{"rtk"}, {"find"}}, Match: anyFlag{names: []string{"-exec", "-execdir", "-ok", "-okdir", "-delete"}},
 		Claude: Ask,
 		Static: pairs(

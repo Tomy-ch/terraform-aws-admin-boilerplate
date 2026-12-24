@@ -224,10 +224,11 @@ func Test_guard_judge(t *testing.T) {
 			assert.Equal(t, agentrules.Deny, g.judge("git", ws("push -f origin x"), g.cwd).Verdict)
 		})
 
-		t.Run("走るディレクトリが決まらなければ、宣言を要る行だけが規則なし", func(t *testing.T) {
+		t.Run("走るディレクトリが決まらなければ、S の保護ブランチの宣言で照らす", func(t *testing.T) {
 			t.Parallel()
 			_, g := sGuard(t)
 			assert.Equal(t, agentrules.None, g.judge("git", ws("push origin x"), "").Verdict)
+			assert.Equal(t, agentrules.Deny, g.judge("git", ws("push origin production"), "").Verdict, "保護ブランチは S の宣言で照らす")
 			assert.Equal(t, agentrules.Deny, g.judge("git", ws("rebase main"), "").Verdict)
 		})
 	})
@@ -261,6 +262,17 @@ func Test_guard_branches(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ディレクトリが決まらなければ、S の宣言で照らす", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			b, ok := g.branches("")
+			require.True(t, ok)
+			want, err := g.branches(g.cwd)
+			require.True(t, err)
+			assert.Equal(t, want, b)
+			assert.NotEmpty(t, b.Deploy)
+		})
 
 		t.Run("木に無ければ S のものを使い、S にも無ければ空", func(t *testing.T) {
 			t.Parallel()
@@ -313,13 +325,6 @@ func Test_guard_branches(t *testing.T) {
 			_, g := sGuard(t)
 			g.tree, g.treeErr = "", errLookup
 			_, ok := g.branches(g.cwd)
-			assert.False(t, ok)
-		})
-
-		t.Run("ディレクトリが決まらなければ ok が false", func(t *testing.T) {
-			t.Parallel()
-			_, g := sGuard(t)
-			_, ok := g.branches("")
 			assert.False(t, ok)
 		})
 

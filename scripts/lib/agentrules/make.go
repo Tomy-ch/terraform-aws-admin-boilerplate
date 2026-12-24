@@ -801,7 +801,7 @@ var makeRules = []MakeRule{
 	},
 
 	// 書き込み（ask）と、読み取りと確かめないまま規則なしにした入口（Claude が None で Reason だけを持つ行）。
-	{Target: "setup-account-baseline-default-vpc-check", Claude: None, Reason: "既定の VPC と依存を読むだけで、書かない"},
+	{Target: "setup-account-baseline-default-vpc-check", Claude: None, Reason: "削除の入口と同じ道具を -apply 無しで呼び、既定の VPC と依存を読む"},
 	{Target: "setup-account-baseline-default-vpc-delete", Claude: Ask},
 	{Target: "setup-account-baseline-security-contact", Claude: Ask},
 	{Target: "setup-audit-evidence-config-replication-retry", Claude: Ask},
@@ -809,7 +809,7 @@ var makeRules = []MakeRule{
 	{Target: "setup-audit-evidence-guardduty-replication-retry", Claude: Ask},
 	{Target: "setup-aws-login", Claude: None, Reason: "手元の SSO の session を作るだけで、実環境とリポジトリを変えない"},
 	{Target: "setup-bootstrap-admin-identity-init", Claude: Ask},
-	{Target: "setup-bootstrap-admin-identity-plan", Claude: None, Reason: "lock を取らずに plan し、出力を tmp/plan/ に残すだけ"},
+	{Target: "setup-bootstrap-admin-identity-plan", Claude: None, Reason: "lock を取らずに plan し、出力を tmp/plan/ に残す。prerequisite の setup-bootstrap-admin-identity-init が ask なので、判定は ask になる"},
 	{Target: "setup-bootstrap-anomaly-tag", Claude: Ask},
 	{Target: "setup-bootstrap-contacts", Claude: Ask},
 	{Target: "setup-bootstrap-env-secrets", Claude: Ask},
@@ -828,8 +828,8 @@ var makeRules = []MakeRule{
 	{Target: "setup-ops-notification-us-east-1-retire", Claude: Ask},
 	{Target: "setup-organization-baseline-account-ids-restore", Claude: Ask},
 	{Target: "setup-organization-baseline-break-glass-login", Claude: Ask},
-	{Target: "setup-organization-baseline-ec2-report", Claude: None, Reason: "account status report を始めるだけで、資源を変えない"},
-	{Target: "setup-organization-baseline-ec2-report-cancel", Claude: None, Reason: "走っている report を止めるだけで、資源を変えない"},
+	{Target: "setup-organization-baseline-ec2-report", Claude: None, Reason: "account status report を始める。S3 へ report を書くが、資源の設定は変えない"},
+	{Target: "setup-organization-baseline-ec2-report-cancel", Claude: None, Reason: "走っている report を止める。資源の設定は変えない"},
 	{Target: "setup-organization-baseline-identity-center-principals", Claude: Ask},
 	{Target: "setup-organization-baseline-member-email-update", Claude: Ask},
 	{Target: "setup-organization-baseline-member-emails", Claude: Ask},
@@ -838,11 +838,11 @@ var makeRules = []MakeRule{
 	{Target: "setup-organization-baseline-service-access", Claude: Ask},
 	{Target: "setup-organization-baseline-stack-instance-region-probe", Claude: Ask},
 	{Target: "setup-organization-baseline-stacksets-access", Claude: Ask},
-	{Target: "setup-remove-samples", Claude: None, Reason: "作業ツリーの中の変更だけで、git で戻せる"}, // sample:line
+	{Target: "setup-remove-samples", Claude: None, Reason: "作業ツリーの中の変更（AGENTS.md とスキルのサンプルの行、生成物を含む）だけで、git で戻せる"}, // sample:line
 	{Target: "setup-repo", Claude: Ask},
 	{Target: "setup-ruleset-delete-undeclared", Claude: Ask},
 	{Target: "setup-security-tooling-alarm-notify", Claude: Ask},
-	{Target: "setup-security-tooling-dlq-read", Claude: None, Reason: "dead-letter queue の message を受け取って出すだけで、消さない"},
+	{Target: "setup-security-tooling-dlq-read", Claude: None, Reason: "dead-letter queue の message を受け取って出す。受け取った message は見えない時間の後に戻り、消さない"},
 	{Target: "setup-security-tooling-macie-members", Claude: Ask},
 	{Target: "setup-security-tooling-retired-regions-disable", Claude: Ask},
 	{Target: "setup-security-tooling-sample-findings", Claude: Ask},

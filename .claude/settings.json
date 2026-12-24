@@ -81,6 +81,8 @@
       "Bash(gh release edit *)",
       "Bash(gh release upload)",
       "Bash(gh release upload *)",
+      "Bash(rtk init)",
+      "Bash(rtk init *)",
       "Bash(rtk find -exec)",
       "Bash(rtk find -exec *)",
       "Bash(rtk find * -exec)",
@@ -785,7 +787,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 2; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" command-guard -agent claude -contract fgbcbmonaheimioj",
+            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 2; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" command-guard -agent claude -contract lfikcklenkblojjj",
             "timeout": 10,
             "onFailure": "block"
           }
