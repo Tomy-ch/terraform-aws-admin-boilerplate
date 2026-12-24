@@ -66,7 +66,7 @@ func assertProductionCodexHooks(t *testing.T, s, contract string) {
 			assert.Equal(t, "command", e.Type)
 			assert.Equal(t, h.Timeout, e.Timeout)
 			assert.True(t, strings.HasPrefix(e.Command, `d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; `), e.Command)
-			assert.True(t, strings.HasSuffix(e.Command, `"$d/scripts/agent-hook/launch.sh" `+h.Sub+` -agent codex -contract `+contract), e.Command)
+			assertRowCommand(t, e.Command, h, contract)
 		}
 	}
 }
@@ -76,6 +76,23 @@ func Test_HookTable(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("本番の表は、宣言した hook の行をちょうど持つ", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []HookRow{
+				{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
+				{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Edit|Write", Sub: "doc-router", Timeout: 10},
+				{Agent: AgentClaude, Event: "SessionStart", Sub: "session-start", Timeout: 10},
+				{Agent: AgentClaude, Event: "SessionStart", Sub: "closed-loop", Timeout: 10},
+				{Agent: AgentClaude, Event: "PreCompact", Sub: "closed-loop", Timeout: 10},
+				{Agent: AgentClaude, Event: "SessionEnd", Sub: "closed-loop", Timeout: 3},
+				{Agent: AgentCodex, Event: "PreToolUse", Matcher: "apply_patch", Sub: "doc-router", Timeout: 10},
+				{Agent: AgentCodex, Event: "SessionStart", Sub: "session-start", Timeout: 10},
+				{Agent: AgentCodex, Event: "SessionStart", Sub: "closed-loop", Timeout: 10},
+				{Agent: AgentCodex, Event: "PreCompact", Sub: "closed-loop", Timeout: 10},
+				{Agent: AgentCodex, Event: "SessionEnd", Sub: "closed-loop", Timeout: 3},
+			}, HookTable())
+		})
 
 		t.Run("本番の表は形の検査を通り、写しを書き換えても表は変わらない", func(t *testing.T) {
 			t.Parallel()
@@ -90,6 +107,15 @@ func Test_HookTable(t *testing.T) {
 			t.Parallel()
 			require.NoError(t, validateHooks([]HookRow{{Agent: AgentCodex, Event: "SessionEnd", Sub: "x", Timeout: sessionEndTimeout}}))
 			require.ErrorIs(t, validateHooks([]HookRow{{Agent: AgentCodex, Event: "SessionEnd", Sub: "x", Timeout: sessionEndTimeout + 1}}), ErrTable)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("知らない event の行は ErrTable", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, validateHooks([]HookRow{{Agent: AgentClaude, Event: "Sessionstart", Sub: "x", Timeout: 1}}), ErrTable)
 		})
 	})
 }

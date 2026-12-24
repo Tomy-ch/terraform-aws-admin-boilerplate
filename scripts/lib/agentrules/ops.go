@@ -1,5 +1,6 @@
 // Package agentrules は、AI エージェントに走らせない・確かめてから走らせる操作の宣言を1つに持ち、そこから
-// Claude Code の設定（.claude/settings.json）と Codex CLI の rules（.codex/rules/*.rules）を生成する。
+// Claude Code の設定（.claude/settings.json）と Codex CLI の rules（.codex/rules/*.rules）と hook（.codex/hooks.json）を
+// 生成する。
 //
 // 宣言は歯止めであって境界ではない。資格情報を持たせないことに代わるものではない。
 package agentrules

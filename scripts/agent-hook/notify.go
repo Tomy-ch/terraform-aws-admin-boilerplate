@@ -53,45 +53,40 @@ func quietFail(e env, msg string) int {
 	return exitOK
 }
 
-// prepare は、表から起動した下位コマンドの引数（-agent と -contract）を読み、binary と設定が source と表に合うかを確かめて、
-// エージェントを返します。合わなければ、知らせる固定の1行を返す。
-func prepare(ctx context.Context, name string, args []string, p hookpayload.Payload, e env) (string, string) {
-	agent, contract, ok := parseHookArgs(name, args)
+// prepare は、表から起動した下位コマンドの引数（-agent）を読み、binary が source に合うかを確かめて、エージェントと、binary
+// を照らした木の直下を返します。合わなければ、知らせる固定の1行を返す。宣言の表を読まないので、契約の版は照らさない。
+func prepare(ctx context.Context, name string, args []string, p hookpayload.Payload, e env) (string, string, string) {
+	agent, ok := parseHookArgs(name, args)
 	if !ok {
-		return "", msgUsage
+		return "", "", msgUsage
 	}
 	if p.Cwd == "" {
-		return "", msgPayload
+		return "", "", msgPayload
 	}
 	root, msg := binaryRoot(ctx, agent, p.Cwd, e)
 	if msg != "" {
-		return "", msg
+		return "", "", msg
 	}
 	if err := checkIdentity(ctx, root, e.buildID); err != nil {
 		if ctx.Err() != nil {
-			return "", msgDeadline
+			return "", "", msgDeadline
 		}
 
-		return "", msgStale
-	}
-	if checkContract(contract) != nil {
-		return "", msgContract
+		return "", "", msgStale
 	}
 
-	return agent, ""
+	return agent, root, ""
 }
 
-// parseHookArgs は、-agent（claude か codex）と -contract（空でない）だけを読みます。
-func parseHookArgs(name string, args []string) (string, string, bool) {
+// parseHookArgs は、-agent（claude か codex）だけを読みます。
+func parseHookArgs(name string, args []string) (string, bool) {
 	fs := newFlags(name)
 	agent := fs.String("agent", "", "")
-	contract := fs.String("contract", "", "")
-	if fs.Parse(args) != nil || *contract == "" || fs.NArg() != 0 ||
-		(*agent != agentrules.AgentClaude && *agent != agentrules.AgentCodex) {
-		return "", "", false
+	if fs.Parse(args) != nil || fs.NArg() != 0 || (*agent != agentrules.AgentClaude && *agent != agentrules.AgentCodex) {
+		return "", false
 	}
 
-	return *agent, *contract, true
+	return *agent, true
 }
 
 // binaryRoot は、binary を照らす木（起動部を起動した木）の直下を返します。Claude Code では $CLAUDE_PROJECT_DIR の作業
@@ -129,7 +124,7 @@ func lookupMsg(ctx context.Context) string {
 
 // runSessionStart は、hook の cwd の checkout の状態の1行を、SessionStart の文脈へ足します。
 func runSessionStart(ctx context.Context, args []string, p hookpayload.Payload, e env) int {
-	if _, msg := prepare(ctx, "session-start", args, p, e); msg != "" {
+	if _, _, msg := prepare(ctx, "session-start", args, p, e); msg != "" {
 		return writeContext(e.stdout, eventSessionStart, msg)
 	}
 
@@ -137,9 +132,10 @@ func runSessionStart(ctx context.Context, args []string, p hookpayload.Payload, 
 }
 
 // runDocRouter は、編集先を統べる文書（docrouter.Resolve）を、書く前に PreToolUse の文脈へ足します。編集の道具でない、
-// 編集先が hook の cwd の作業ツリーの外、どの編集先にも文書が当たらない、のどれかなら何も出さない。
+// 編集先が hook の cwd の作業ツリーの外、どの編集先にも文書が当たらない、のどれかなら何も出さない。編集の道具なのに編集先を
+// 1つも読めなければ（apply_patch の patch の見出しの形が変わったときなど）、読めないことを知らせる。
 func runDocRouter(ctx context.Context, args []string, p hookpayload.Payload, e env) int {
-	agent, msg := prepare(ctx, "doc-router", args, p, e)
+	agent, _, msg := prepare(ctx, "doc-router", args, p, e)
 	if msg == "" && p.RequireTool() != nil {
 		msg = msgPayload
 	}
@@ -148,9 +144,9 @@ func runDocRouter(ctx context.Context, args []string, p hookpayload.Payload, e e
 	}
 	targets, edit, err := editTargets(agent, p)
 	switch {
-	case err != nil:
+	case err != nil || (edit && len(targets) == 0):
 		return writeContext(e.stdout, eventPreToolUse, msgPayload)
-	case !edit || len(targets) == 0:
+	case !edit:
 		return exitOK
 	}
 	tree, err := e.lookup(ctx)(p.Cwd)
@@ -164,25 +160,36 @@ func runDocRouter(ctx context.Context, args []string, p hookpayload.Payload, e e
 	if err != nil {
 		return writeContext(e.stdout, eventPreToolUse, msgRoutes)
 	}
-	var lines []string
-	for _, t := range targets {
-		rel, ok := relInTree(tree, p.Cwd, t)
-		if !ok {
-			continue
-		}
-		docs, err := docrouter.Resolve(tree, rel, routes)
-		if err != nil {
-			return writeContext(e.stdout, eventPreToolUse, msgResolve)
-		}
-		if len(docs) > 0 {
-			lines = append(lines, "- "+rel+": "+strings.Join(docs, ", "))
-		}
+	lines, err := docLines(tree, p.Cwd, targets, routes)
+	if err != nil {
+		return writeContext(e.stdout, eventPreToolUse, msgResolve)
 	}
 	if len(lines) == 0 {
 		return exitOK
 	}
 
 	return writeContext(e.stdout, eventPreToolUse, docsHeader+"\n"+strings.Join(lines, "\n"))
+}
+
+// docLines は、作業ツリーの直下 tree の中の編集先ごとに、統べる文書を並べた1行を返します。木の外の編集先と、文書の当たらない
+// 編集先は行にしない。
+func docLines(tree, cwd string, targets []string, routes []docrouter.Route) ([]string, error) {
+	var lines []string
+	for _, t := range targets {
+		rel, ok := relInTree(tree, cwd, t)
+		if !ok {
+			continue
+		}
+		docs, err := docrouter.Resolve(tree, rel, routes)
+		if err != nil {
+			return nil, err
+		}
+		if len(docs) > 0 {
+			lines = append(lines, "- "+rel+": "+strings.Join(docs, ", "))
+		}
+	}
+
+	return lines, nil
 }
 
 // editTargets は、編集の道具の hook の入力から編集先のパスを返します。edit は、それが編集の道具（Claude Code の Edit・Write、
@@ -229,8 +236,12 @@ func patchPaths(patch string) []string {
 }
 
 // relInTree は、編集先 p（相対なら cwd から）の、作業ツリーの直下 tree からの相対パスを返します。tree の外か tree そのもの
-// なら false。symlink は、在る祖先まで解いて比べる（まだ無いファイルも書ける）。
+// なら false。symlink は、在る祖先まで解いて比べる（まだ無いファイルも書ける）。`..` を含む p は、symlink を解く前に字面で
+// 畳むと指す先と食い違うので、木の外として扱う。
 func relInTree(tree, cwd, p string) (string, bool) {
+	if slices.Contains(strings.Split(filepath.ToSlash(p), "/"), "..") {
+		return "", false
+	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(cwd, p)
 	}

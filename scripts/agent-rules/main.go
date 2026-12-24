@@ -1,6 +1,6 @@
 // Package main は、AI エージェントに走らせない・確かめてから走らせる操作の宣言（scripts/lib/agentrules）と make target
-// の宣言から、Codex CLI の rules（`.codex/rules/*.rules`）と Claude Code の設定（`.claude/settings.json`）を生成・
-// 検証するツール。
+// の宣言から、Codex CLI の rules（`.codex/rules/*.rules`）と hook（`.codex/hooks.json`）と Claude Code の設定
+// （`.claude/settings.json`）を生成・検証するツール。
 //
 //	apply   宣言から生成物を作って書く
 //	check   書かれた生成物が生成し直したものと同じかを検査する（書き換えなし。無い生成物もずれとして落とす）

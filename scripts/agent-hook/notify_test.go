@@ -127,87 +127,50 @@ func contextOf(t *testing.T, out string) (string, string) {
 
 // hookFlags は、表から起動した下位コマンドの引数。
 func hookFlags(agent string) []string {
-	return []string{"-agent", agent, "-contract", agentrules.Contract()}
+	return []string{"-agent", agent}
+}
+
+// sessionStartInput は、cwd の SessionStart の入力。
+func sessionStartInput(cwd string) map[string]any {
+	return map[string]any{"cwd": cwd, "hook_event_name": "SessionStart", "session_id": "s1", "source": "startup"}
 }
 
 func Test_prepare(t *testing.T) {
 	t.Parallel()
 
 	root, id := hookTree(t)
-	start := func(cwd string) map[string]any {
-		return map[string]any{"cwd": cwd, "hook_event_name": "SessionStart", "session_id": "s1", "source": "startup"}
-	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Claude Code は CLAUDE_PROJECT_DIR の木の binary を照らし、エージェントを返す", func(t *testing.T) {
-			t.Parallel()
-			e, _, _, _ := hookEnv(root, id)
-			e.lookup = treeLookup(root)
-			agent, msg := prepare(t.Context(), "x", hookFlags(agentrules.AgentClaude), hookInput(t, start("/elsewhere")), e)
-			assert.Empty(t, msg)
-			assert.Equal(t, agentrules.AgentClaude, agent)
-		})
-
-		t.Run("Codex は CLAUDE_PROJECT_DIR を読まず、cwd の作業ツリーの直下の binary を照らす", func(t *testing.T) {
-			t.Parallel()
-			e, _, _, _ := hookEnv("", id)
-			e.lookup = treeLookup(root)
-			agent, msg := prepare(t.Context(), "x", hookFlags(agentrules.AgentCodex), hookInput(t, start(filepath.Join(root, "docs"))), e)
-			assert.Empty(t, msg)
-			assert.Equal(t, agentrules.AgentCodex, agent)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		canceled, cancel := context.WithCancel(t.Context())
-		cancel()
-		cases := []struct {
-			name    string
-			ctx     context.Context
-			project string
-			id      string
-			args    []string
-			cwd     string
-			msg     string
+		for name, tc := range map[string]struct {
+			agent, project, cwd string
+			lookup              func(context.Context) func(string) (string, error)
 		}{
-			{name: "-agent が無い", args: []string{"-contract", agentrules.Contract()}, cwd: root, msg: msgUsage},
-			{name: "知らないエージェント", args: []string{"-agent", "gemini", "-contract", agentrules.Contract()}, cwd: root, msg: msgUsage},
-			{name: "-contract が無い", args: []string{"-agent", agentrules.AgentClaude}, cwd: root, msg: msgUsage},
-			{name: "余計な引数", args: append(hookFlags(agentrules.AgentClaude), "y"), cwd: root, msg: msgUsage},
-			{name: "知らない flag", args: append([]string{"-x"}, hookFlags(agentrules.AgentClaude)...), cwd: root, msg: msgUsage},
-			{name: "cwd が無い", args: hookFlags(agentrules.AgentClaude), cwd: "", msg: msgPayload},
-			{name: "Claude Code で CLAUDE_PROJECT_DIR が無い", project: "-", args: hookFlags(agentrules.AgentClaude), cwd: root, msg: msgProject},
-			{name: "Codex で cwd が作業ツリーの外", args: hookFlags(agentrules.AgentCodex), cwd: t.TempDir(), msg: msgLookup},
-			{name: "Codex で期限が切れて直下を問えない", ctx: canceled, args: hookFlags(agentrules.AgentCodex), cwd: t.TempDir(), msg: msgDeadline},
-			{name: "期限が切れて source を読めない", ctx: canceled, args: hookFlags(agentrules.AgentClaude), cwd: root, msg: msgDeadline},
-			{name: "binary だけ古い", id: "stale", args: hookFlags(agentrules.AgentClaude), cwd: root, msg: msgStale},
-			{name: "設定だけ古い", args: []string{"-agent", agentrules.AgentCodex, "-contract", "x"}, cwd: root, msg: msgContract},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name+"なら固定の1行を返す", func(t *testing.T) {
+			"Claude Code は CLAUDE_PROJECT_DIR の木の binary を照らし、hook の cwd を見ない": {agent: agentrules.AgentClaude, project: root, cwd: "/elsewhere"},
+			"Claude Code で CLAUDE_PROJECT_DIR が作業ツリーの下なら、直下の binary を照らす":      {agent: agentrules.AgentClaude, project: filepath.Join(root, "docs"), cwd: "/elsewhere"},
+			"Claude Code で CLAUDE_PROJECT_DIR の直下を問えなければ、そのディレクトリの binary を照らす": {agent: agentrules.AgentClaude, project: root, cwd: "/elsewhere",
+				lookup: func(context.Context) func(string) (string, error) {
+					return func(string) (string, error) { return "", errLookup }
+				}},
+			"Codex は CLAUDE_PROJECT_DIR を読まず、cwd の作業ツリーの直下の binary を照らす": {agent: agentrules.AgentCodex, cwd: filepath.Join(root, "docs")},
+		} {
+			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				project, bid, ctx := root, id, tc.ctx
-				if tc.project == "-" {
-					project = ""
-				}
-				if tc.id != "" {
-					bid = tc.id
-				}
-				if ctx == nil {
-					ctx = t.Context()
-				}
-				e, _, _, _ := hookEnv(project, bid)
+				e, _, _, _ := hookEnv(tc.project, id)
 				e.lookup = treeLookup(root)
-				agent, msg := prepare(ctx, "x", tc.args, hookInput(t, start(tc.cwd)), e)
-				assert.Equal(t, tc.msg, msg)
-				assert.Empty(t, agent)
+				if tc.lookup != nil {
+					e.lookup = tc.lookup
+				}
+				agent, got, msg := prepare(t.Context(), "x", hookFlags(tc.agent), hookInput(t, sessionStartInput(tc.cwd)), e)
+				assert.Empty(t, msg)
+				assert.Equal(t, tc.agent, agent)
+				assert.Equal(t, root, got)
 			})
 		}
 	})
+
+	t.Run("異常系", func(t *testing.T) { checkPrepareErrors(t, root, id) })
 }
 
 func Test_runSessionStart(t *testing.T) {
@@ -330,6 +293,7 @@ func Test_runDocRouter(t *testing.T) {
 			{name: "tool_input が無い", root: root, id: id, agent: agentrules.AgentClaude, in: map[string]any{"cwd": root, "hook_event_name": "PreToolUse", "tool_name": "Edit"}, msg: msgPayload},
 			{name: "Edit の file_path が空", root: root, id: id, agent: agentrules.AgentClaude, in: edit("Edit", root, ""), msg: msgPayload},
 			{name: "apply_patch の command が無い", root: root, id: id, agent: agentrules.AgentCodex, in: edit("apply_patch", root, "x"), msg: msgPayload},
+			{name: "apply_patch の patch に編集先の見出しが無い", root: root, id: id, agent: agentrules.AgentCodex, in: patch(root, "*** Begin Patch\n*** End Patch\n"), msg: msgPayload},
 			{name: "作業ツリーの直下を問えない", root: root, id: id, agent: agentrules.AgentClaude, in: edit("Edit", root, filepath.Join(root, "a.md")), msg: msgLookup,
 				lookup: func(context.Context) func(string) (string, error) {
 					return func(dir string) (string, error) {
@@ -398,7 +362,6 @@ func checkDocRouterSilent(t *testing.T, root, id string) {
 		{name: "編集の道具でない", root: root, id: id, agent: agentrules.AgentClaude, in: edit("Read", root, filepath.Join(root, "docs", "a.md"))},
 		{name: "Codex の道具の名前の Edit は、Claude Code の道具として読まない", root: root, id: id, agent: agentrules.AgentCodex, in: edit("Edit", root, filepath.Join(root, "docs", "a.md"))},
 		{name: "Claude Code の apply_patch は、Codex の道具として読まない", root: root, id: id, agent: agentrules.AgentClaude, in: patch(root, "*** Update File: docs/a.md\n")},
-		{name: "patch に編集先の行が無い", root: root, id: id, agent: agentrules.AgentCodex, in: patch(root, "*** Begin Patch\n*** End Patch\n")},
 		{name: "README も表の行も当たらない", root: bare, id: bareID, agent: agentrules.AgentClaude, in: edit("Edit", bare, filepath.Join(bare, "src", "a.go"))},
 	}
 	for _, tc := range silent {
@@ -454,7 +417,9 @@ func Test_relInTree(t *testing.T) {
 		}{
 			"木の中の絶対パス":            {cwd: "/", p: filepath.Join(tree, "a", "b.md"), want: "a/b.md", ok: true},
 			"まだ無いディレクトリの下":        {cwd: "/", p: filepath.Join(tree, "x", "y", "z.md"), want: "x/y/z.md", ok: true},
-			"相対パスは cwd から":        {cwd: filepath.Join(tree, "a"), p: "../c.md", want: "c.md", ok: true},
+			"相対パスは cwd から":        {cwd: filepath.Join(tree, "a"), p: "b/c.md", want: "a/b/c.md", ok: true},
+			"相対パスの .. は木の外とする":    {cwd: filepath.Join(tree, "a"), p: "../c.md", ok: false},
+			"絶対パスの .. も木の外とする":    {cwd: "/", p: filepath.Join(tree, "a") + "/../c.md", ok: false},
 			"木の直下そのもの":            {cwd: "/", p: tree, ok: false},
 			"木の外":                 {cwd: tree, p: "../x.md", ok: false},
 			"名前が木の直下で始まる隣のディレクトリ": {cwd: "/", p: tree + "x/a.md", ok: false},
@@ -475,21 +440,35 @@ func Test_hookTable(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("hook の表のどの行も、hook の入力を読む実在の下位コマンドを指し、その期限は行の timeout より短い", func(t *testing.T) {
-			t.Parallel()
-			rows := agentrules.HookTable()
-			require.NotEmpty(t, rows)
-			for _, row := range rows {
-				h, ok := handlers[row.Sub]
-				assert.True(t, ok, "%+v", row)
-				assert.True(t, h.payload, "%+v", row)
-				deadline := h.deadline
-				if deadline == 0 {
-					deadline = hookDeadline
-				}
-				assert.Less(t, deadline, time.Duration(row.Timeout)*time.Second, "期限が hook の timeout より短い: %+v", row)
-			}
-		})
+		t.Run("hook の表のどの行も、hook の入力を読む実在の下位コマンドを指し、その期限は行の timeout より短い", checkHookRowsHaveHandlers)
+
+		t.Run("hook の入力を読む下位コマンドは、どれも表の行から起動される", checkHandlersInTable)
+
+		t.Run("closed-loop は、どちらのエージェントでも、打刻するすべての event に表の行をちょうど1つ持つ", checkClosedLoopRows)
+	})
+}
+
+func Test_deadlineFor(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct {
+			h    handler
+			e    env
+			want time.Duration
+		}{
+			"外界の指定が最も先":                {h: handler{deadline: time.Second}, e: env{deadline: time.Millisecond}, want: time.Millisecond},
+			"次に下位コマンドの期限":              {h: handler{deadline: time.Second}, want: time.Second},
+			"どちらも無ければ既定の期限":            {want: hookDeadline},
+			"closed-loop は既定より短い期限を持つ": {h: handlers["closed-loop"], want: closedLoopDeadline},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tc.want, deadlineFor(tc.h, tc.e))
+			})
+		}
 	})
 }
 
@@ -524,6 +503,28 @@ func Test_execute_notify(t *testing.T) {
 				assert.Equal(t, msgInternal, text)
 			})
 		}
+
+		t.Run("session-start: 期限までに読み終えなければ、固定の1行を文脈へ足して 0", func(t *testing.T) {
+			t.Parallel()
+			e, _, out, _ := hookEnv(t.TempDir(), "")
+			r, w := io.Pipe()
+			t.Cleanup(func() { _ = w.Close() })
+			e.stdin = r
+			e.deadline = 50 * time.Millisecond
+			assert.Equal(t, 0, execute(append([]string{"session-start"}, hookFlags(agentrules.AgentClaude)...), e))
+			_, text := contextOf(t, out.String())
+			assert.Equal(t, msgDeadline, text)
+		})
+
+		t.Run("closed-loop: panic は、stdout に何も出さず、固定の1行を stderr に出して 0", func(t *testing.T) {
+			t.Parallel()
+			e, _, out, errb := hookEnv(t.TempDir(), "")
+			e.stdin = strings.NewReader(`{"cwd":"/w","hook_event_name":"SessionEnd","session_id":"s1"}`)
+			e.getenv = func(string) string { panic(marker) }
+			assert.Equal(t, 0, execute(append([]string{"closed-loop"}, hookFlags(agentrules.AgentClaude)...), e))
+			assert.Empty(t, out.String())
+			assert.Equal(t, msgInternal+"\n", errb.String())
+		})
 
 		t.Run("closed-loop: hook の入力を読めなければ、stdout に何も出さず、固定の1行を stderr に出して 0", func(t *testing.T) {
 			t.Parallel()
@@ -573,6 +574,50 @@ func generatedCodexCommand(t *testing.T, event, matcher, sub string) string {
 	return commands[0]
 }
 
+// codexTree は、本物の起動部、agent-hook として走るテストの binary、doc-router の表と README、送出の target だけの
+// Makefile を置いた git の木を建て、直下と、その木の source の hash を返します。送出の target は sent を書く。
+func codexTree(t *testing.T) (string, string) {
+	t.Helper()
+	root := launchTree(t)
+	for rel, body := range map[string]string{
+		"scripts/go.mod": "module x\n", docrouter.File: testRoutes, "docs/README.md": "# d\n", "docs/adr/README.md": "# a\n",
+		"Makefile": "closed-loop-send:\n\t@echo ok > sent\n",
+	} {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+	}
+	self, err := os.ReadFile(os.Args[0])
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "tmp", "bin", "agent-hook"), self, 0o700))
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", root).Run())
+	id, err := sourceHash(t.Context(), root)
+	require.NoError(t, err)
+
+	return root, id
+}
+
+// runCodexHook は、生成した Codex の command を、cwd を hook の cwd にし、CLAUDE_PROJECT_DIR を外して走らせ、出力を返します。
+func runCodexHook(t *testing.T, command, cwd, id, stdin string) (string, string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", command)
+	cmd.Dir = cwd
+	var environ []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "CLAUDE_PROJECT_DIR=") {
+			environ = append(environ, kv)
+		}
+	}
+	environ = append(environ, "AGENT_HOOK_TEST_EXEC=1", "AGENT_HOOK_TEST_BUILD_ID="+id)
+	cmd.Env = environ
+	cmd.Stdin = strings.NewReader(stdin)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	require.NoError(t, cmd.Run(), errb.String())
+
+	return out.String(), errb.String()
+}
+
 func TestGeneratedCodexHookCommand(t *testing.T) {
 	t.Parallel()
 
@@ -581,40 +626,126 @@ func TestGeneratedCodexHookCommand(t *testing.T) {
 
 		t.Run("Codex の doc-router は、session の cwd の木の本物の起動部を通って、編集先の文書を文脈へ足して 0", func(t *testing.T) {
 			t.Parallel()
-			root := launchTree(t)
-			for rel, body := range map[string]string{
-				"scripts/go.mod": "module x\n", docrouter.File: testRoutes, "docs/README.md": "# d\n", "docs/adr/README.md": "# a\n",
-			} {
-				p := filepath.Join(root, filepath.FromSlash(rel))
-				require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
-				require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
-			}
-			self, err := os.ReadFile(os.Args[0])
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(filepath.Join(root, "tmp", "bin", "agent-hook"), self, 0o700))
-			require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", root).Run())
+			root, id := codexTree(t)
 			cwd := filepath.Join(root, "docs")
-			cmd := exec.CommandContext(t.Context(), "sh", "-c", generatedCodexCommand(t, "PreToolUse", "apply_patch", "doc-router"))
-			cmd.Dir = cwd
-			var environ []string
-			for _, kv := range os.Environ() {
-				if !strings.HasPrefix(kv, "CLAUDE_PROJECT_DIR=") {
-					environ = append(environ, kv)
-				}
-			}
-			id, err := sourceHash(t.Context(), root)
-			require.NoError(t, err)
-			environ = append(environ, "AGENT_HOOK_TEST_EXEC=1", "AGENT_HOOK_TEST_BUILD_ID="+id)
-			cmd.Env = environ
-			cmd.Stdin = strings.NewReader(`{"cwd":"` + cwd + `","hook_event_name":"PreToolUse","session_id":"s1","tool_name":"apply_patch",` +
-				`"tool_input":{"command":"*** Begin Patch\n*** Update File: a.md\n*** End Patch\n"},"transcript_path":null}`)
-			var out, errb bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &out, &errb
-			require.NoError(t, cmd.Run(), errb.String())
-			event, text := contextOf(t, out.String())
+			out, errOut := runCodexHook(t, generatedCodexCommand(t, "PreToolUse", "apply_patch", "doc-router"), cwd, id,
+				`{"cwd":"`+cwd+`","hook_event_name":"PreToolUse","session_id":"s1","tool_name":"apply_patch",`+
+					`"tool_input":{"command":"*** Begin Patch\n*** Update File: a.md\n*** End Patch\n"},"transcript_path":null}`)
+			event, text := contextOf(t, out)
 			assert.Equal(t, "PreToolUse", event)
 			assert.Equal(t, docsHeader+"\n- docs/a.md: docs/README.md, docs/adr/README.md", text)
-			assert.Empty(t, errb.String())
+			assert.Empty(t, errOut)
+		})
+
+		t.Run("Codex の closed-loop は、本物の起動部と git を通って窓を開き、送出を起動し、stdout に何も出さずに 0", func(t *testing.T) {
+			t.Parallel()
+			root, id := codexTree(t)
+			cwd := filepath.Join(root, "docs")
+			out, errOut := runCodexHook(t, generatedCodexCommand(t, "SessionStart", "", "closed-loop"), cwd, id,
+				`{"cwd":"`+cwd+`","hook_event_name":"SessionStart","session_id":"s1","source":"startup","transcript_path":null}`)
+			assert.Empty(t, out)
+			assert.Empty(t, errOut)
+			ws := windows(t, root)
+			require.Len(t, ws, 1)
+			assert.Equal(t, agentrules.AgentCodex, ws[0].Agent)
+			assert.Eventually(t, func() bool {
+				_, err := os.Stat(filepath.Join(root, "sent"))
+				return err == nil
+			}, 10*time.Second, 50*time.Millisecond)
 		})
 	})
+}
+
+// checkHookRowsHaveHandlers は、Test_hookTable の「hook の表のどの行も、hook の入力を読む実在の下位コマンドを指し、その期限は行の timeout より短い」を確かめます。
+func checkHookRowsHaveHandlers(t *testing.T) {
+	t.Parallel()
+	rows := agentrules.HookTable()
+	require.NotEmpty(t, rows)
+	for _, row := range rows {
+		h, ok := handlers[row.Sub]
+		require.True(t, ok, "%+v", row)
+		assert.True(t, h.payload, "%+v", row)
+		assert.Less(t, deadlineFor(h, env{}), time.Duration(row.Timeout)*time.Second, "%+v", row)
+	}
+}
+
+// checkHandlersInTable は、Test_hookTable の「hook の入力を読む下位コマンドは、どれも表の行から起動される」を確かめます。
+func checkHandlersInTable(t *testing.T) {
+	t.Parallel()
+	used := map[string]bool{}
+	for _, row := range agentrules.HookTable() {
+		used[row.Sub] = true
+	}
+	for name, h := range handlers {
+		if h.payload {
+			assert.True(t, used[name], name)
+		}
+	}
+}
+
+// checkClosedLoopRows は、Test_hookTable の「closed-loop は、どちらのエージェントでも、打刻するすべての event に表の行をちょうど1つ持つ」を確かめます。
+func checkClosedLoopRows(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{agentrules.AgentClaude, agentrules.AgentCodex} {
+		for event := range closedLoopKinds {
+			n := 0
+			for _, row := range agentrules.HookTable() {
+				if row.Agent == agent && row.Event == event && row.Sub == "closed-loop" {
+					n++
+				}
+			}
+			assert.Equal(t, 1, n, agent+" "+event)
+		}
+	}
+}
+
+// checkPrepareErrors は、Test_prepare の「異常系」を、木 root と、その source の hash id で確かめます。
+func checkPrepareErrors(t *testing.T, root, id string) {
+	t.Helper()
+	t.Parallel()
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	cases := []struct {
+		name    string
+		ctx     context.Context
+		project string
+		id      string
+		args    []string
+		cwd     string
+		msg     string
+	}{
+		{name: "-agent が無い", args: nil, cwd: root, msg: msgUsage},
+		{name: "知らないエージェント", args: []string{"-agent", "gemini"}, cwd: root, msg: msgUsage},
+		{name: "-contract（宣言の表を読む command-guard だけの引数）", args: []string{"-agent", agentrules.AgentClaude, "-contract", agentrules.Contract()}, cwd: root, msg: msgUsage},
+		{name: "余計な引数", args: append(hookFlags(agentrules.AgentClaude), "y"), cwd: root, msg: msgUsage},
+		{name: "知らない flag", args: append([]string{"-x"}, hookFlags(agentrules.AgentClaude)...), cwd: root, msg: msgUsage},
+		{name: "cwd が無い", args: hookFlags(agentrules.AgentClaude), cwd: "", msg: msgPayload},
+		{name: "Claude Code で CLAUDE_PROJECT_DIR が無い", project: "-", args: hookFlags(agentrules.AgentClaude), cwd: root, msg: msgProject},
+		{name: "Codex で cwd が作業ツリーの外", args: hookFlags(agentrules.AgentCodex), cwd: t.TempDir(), msg: msgLookup},
+		{name: "Codex で期限が切れて直下を問えない", ctx: canceled, args: hookFlags(agentrules.AgentCodex), cwd: t.TempDir(), msg: msgDeadline},
+		{name: "期限が切れて source を読めない", ctx: canceled, args: hookFlags(agentrules.AgentClaude), cwd: root, msg: msgDeadline},
+		{name: "binary だけ古い", id: "stale", args: hookFlags(agentrules.AgentClaude), cwd: root, msg: msgStale},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+"なら固定の1行を返す", func(t *testing.T) {
+			t.Parallel()
+			project, bid, ctx := root, id, tc.ctx
+			if tc.project == "-" {
+				project = ""
+			}
+			if tc.id != "" {
+				bid = tc.id
+			}
+			if ctx == nil {
+				ctx = t.Context()
+			}
+			e, _, _, _ := hookEnv(project, bid)
+			e.lookup = treeLookup(root)
+			agent, got, msg := prepare(ctx, "x", tc.args, hookInput(t, sessionStartInput(tc.cwd)), e)
+			assert.Equal(t, tc.msg, msg)
+			assert.Empty(t, agent)
+			assert.Empty(t, got)
+		})
+	}
 }

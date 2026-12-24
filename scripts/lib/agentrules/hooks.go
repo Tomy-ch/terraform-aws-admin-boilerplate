@@ -30,10 +30,17 @@ const (
 
 // hook の表の下位コマンドの名前（scripts/agent-hook の handlers）と、行の timeout（秒）。
 const (
-	subClosedLoop = "closed-loop"
-	subDocRouter  = "doc-router"
-	hookTimeout   = 10
+	subCommandGuard = "command-guard"
+	subClosedLoop   = "closed-loop"
+	subDocRouter    = "doc-router"
+	hookTimeout     = 10
 )
+
+// events は、表の行が置ける event の閉じた一覧。綴りを誤った行は、どのエージェントも起動しない。
+var events = []string{EventPreToolUse, EventSessionStart, EventPreCompact, EventSessionEnd}
+
+// msgLaunchFail は、起動部か binary を起動できなかったとき、知らせの hook が文脈へ渡す固定の1行。
+const msgLaunchFail = "agent-hook: 起動部か binary を起動できません（make agent-hook-build を走らせてください）"
 
 // sessionEndTimeout は、SessionEnd の行の timeout の上限（秒）。Codex は SessionEnd の hook に3秒までしか与えない。
 const sessionEndTimeout = 3
@@ -53,7 +60,7 @@ type HookRow struct {
 
 // hookTable は、Claude Code と Codex に登録する hook。同じ event に複数の行を置くと、それぞれ別の hook として並ぶ。
 var hookTable = []HookRow{
-	{Agent: AgentClaude, Event: EventPreToolUse, Matcher: "Bash", Sub: "command-guard", Timeout: hookTimeout},
+	{Agent: AgentClaude, Event: EventPreToolUse, Matcher: "Bash", Sub: subCommandGuard, Timeout: hookTimeout},
 	{Agent: AgentClaude, Event: EventPreToolUse, Matcher: "Edit|Write", Sub: subDocRouter, Timeout: hookTimeout},
 	{Agent: AgentClaude, Event: EventSessionStart, Sub: "session-start", Timeout: hookTimeout},
 	{Agent: AgentClaude, Event: EventSessionStart, Sub: subClosedLoop, Timeout: hookTimeout},
@@ -95,7 +102,7 @@ type hookEntry struct {
 	AdditionalContextLimit int    `json:"additionalContextLimit,omitempty"`
 }
 
-// validateHooks は、表の行の形を確かめます。欄の欠けた行、知らないエージェント、上限を超える SessionEnd の timeout、
+// validateHooks は、表の行の形を確かめます。欄の欠けた行、知らないエージェントか event、上限を超える SessionEnd の timeout、
 // エージェント・event・matcher・下位コマンドが同じ2行は ErrTable —— 後から hook を足す変更が、先の登録を黙って重ねないため。
 func validateHooks(rows []HookRow) error {
 	seen := map[HookRow]bool{}
@@ -106,6 +113,8 @@ func validateHooks(rows []HookRow) error {
 			return xerrors.Wrapf(ErrTable, "知らないエージェントの hook の行: %+v", h)
 		case h.Event == "" || h.Sub == "" || h.Timeout <= 0:
 			return xerrors.Wrapf(ErrTable, "欄の欠けた hook の行: %+v", h)
+		case !slices.Contains(events, h.Event):
+			return xerrors.Wrapf(ErrTable, "知らない event の hook の行: %+v", h)
 		case h.Event == EventSessionEnd && h.Timeout > sessionEndTimeout:
 			return xerrors.Wrapf(ErrTable, "SessionEnd の timeout は %d 秒まで: %+v", sessionEndTimeout, h)
 		case seen[key]:
@@ -136,20 +145,44 @@ func hookGroups(rows []HookRow, agent, contract string) (map[string][]hookGroup,
 	return out, nil
 }
 
-// hookCommand は、hook の command を返します。木の直下を取れないか、起動部が読める通常のファイルでなければ、固定の1行を
-// 出して exit 1 で終わる（エージェントは止めずに続け、静的な規則だけが効く）。起動部は sh で1度だけ起動し（実行ビットや
-// interpreter に依らない）、その終了値と出力をそのまま返す。木の直下は、Claude Code では $CLAUDE_PROJECT_DIR、Codex では
-// hook が走る session の cwd の git の作業ツリーの直下。
+// hookCommand は、hook の command を返します。起動部は sh で1度だけ起動する（実行ビットや interpreter に依らない）。木の直下
+// は、Claude Code では $CLAUDE_PROJECT_DIR、Codex では hook が走る session の cwd の git の作業ツリーの直下。
+//
+// 木の直下を取れないか、起動部が読める通常のファイルでないとき、起動部が binary を起動できないときの終わり方は下位コマンド
+// ごとに違う。command-guard は固定の1行を stderr に出して exit 1（エージェントは止めずに続け、静的な規則だけが効く）で、
+// 起動部の終了値と出力をそのまま返す。closed-loop は exit 0（ADR-0703 決定24）。ほかの知らせの hook は、固定の1行を文脈へ
+// 渡して exit 0。契約の版は、宣言の表を読む command-guard にだけ渡す —— Codex の hook は command の字面が変わるたびに
+// 信頼し直すまで走らないので、表に関わらない行の字面を宣言の変更で動かさない。
 func hookCommand(h HookRow, contract string) string {
 	l := `"$d/` + launcher + `"`
 	root := `d="${CLAUDE_PROJECT_DIR:-}"; `
 	if h.Agent == AgentCodex {
 		root = `d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; `
 	}
+	missing := `if [ -z "$d" ] || [ ! -f ` + l + ` ] || [ ! -r ` + l + ` ]; then ` +
+		`echo 'agent-hook: 起動部（` + launcher + `）が見つかりません' >&2; `
+	run := `sh ` + l + ` ` + h.Sub + ` -agent ` + h.Agent
+	switch h.Sub {
+	case subCommandGuard:
+		return root + missing + `exit 1; fi; exec ` + run + ` -contract ` + contract
+	case subClosedLoop:
+		return root + missing + `exit 0; fi; ` + run + `; exit 0`
+	default:
+		notify := launchFailOutput(h.Event)
+		return root + missing + notify + `; exit 0; fi; ` + run + ` || ` + notify + `; exit 0`
+	}
+}
 
-	return root + `if [ -z "$d" ] || [ ! -f ` + l + ` ] || [ ! -r ` + l + ` ]; then ` +
-		`echo 'agent-hook: 起動部（` + launcher + `）が見つかりません' >&2; exit 1; fi; ` +
-		`exec sh ` + l + ` ` + h.Sub + ` -agent ` + h.Agent + ` -contract ` + contract
+// launchFailOutput は、知らせの hook が、起動できなかったことを event の文脈へ渡す shell の1文を返します。
+func launchFailOutput(event string) string {
+	b, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": event, "additionalContext": msgLaunchFail,
+	}})
+	if err != nil {
+		panic(err)
+	}
+
+	return `printf '%s\n' '` + string(b) + `'`
 }
 
 // RenderCodexHooks は、.codex/hooks.json の中身を返します。SessionStart の先頭に CODEX.md を渡す固定の hook を置き、続けて

@@ -2,9 +2,9 @@
 // どの hook からどの下位コマンドを起動するかは、hook の表（scripts/lib/agentrules の HookTable）が持つ。
 //
 //	agent-hook command-guard [-agent claude] -contract <版>     Bash のコマンドを宣言（scripts/lib/agentrules）と照らす
-//	agent-hook session-start -agent <エージェント> -contract <版>  checkout の状態の1行を文脈へ渡す
-//	agent-hook doc-router -agent <エージェント> -contract <版>     編集先を統べる文書を、書く前に文脈へ渡す
-//	agent-hook closed-loop -agent <エージェント> -contract <版>    作業の窓を打刻し、SessionStart では送出を切り離して起動する
+//	agent-hook session-start -agent <エージェント>               checkout の状態の1行を文脈へ渡す
+//	agent-hook doc-router -agent <エージェント>                  編集先を統べる文書を、書く前に文脈へ渡す
+//	agent-hook closed-loop -agent <エージェント>                 作業の窓を打刻し、SessionStart では送出を切り離して起動する
 //	agent-hook identity [-root <dir>]                         binary の入力の hash を出す（build の入口が埋め込む値）
 //
 // command-guard は、deny なら stderr に1行を出して exit 2、ask なら確認を求める JSON を stdout に出して exit 0、当たら
@@ -143,15 +143,8 @@ func execute(args []string, e env) (code int) {
 	ctx := context.Background()
 	var p hookpayload.Payload
 	if h.payload {
-		deadline := e.deadline
-		if deadline == 0 {
-			deadline = h.deadline
-		}
-		if deadline == 0 {
-			deadline = hookDeadline
-		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, deadline)
+		ctx, cancel = context.WithTimeout(ctx, deadlineFor(h, e))
 		defer cancel()
 		b, err := readAll(ctx, e.stdin)
 		if xerrors.Is(err, context.DeadlineExceeded) {
@@ -166,6 +159,18 @@ func execute(args []string, e env) (code int) {
 	}
 
 	return h.run(ctx, args[1:], p, e)
+}
+
+// deadlineFor は、下位コマンド h の全体の期限を返します。外界の指定（テスト）、下位コマンドの期限、hookDeadline の順。
+func deadlineFor(h handler, e env) time.Duration {
+	switch {
+	case e.deadline != 0:
+		return e.deadline
+	case h.deadline != 0:
+		return h.deadline
+	default:
+		return hookDeadline
+	}
 }
 
 // readAll は、r を読み終えるか ctx の期限を過ぎるまで読みます。期限を過ぎれば context.DeadlineExceeded。

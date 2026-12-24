@@ -34,23 +34,19 @@ var closedLoopKinds = map[string]string{
 	agentrules.EventSessionEnd:   closedloop.EventSessionEnd,
 }
 
-// runClosedLoop は、hook の事象を、hook の cwd の作業ツリーの打刻の置き場へ反映し（ADR-0703 決定4・8）、SessionStart では
+// runClosedLoop は、hook の事象を、binary を照らした木（prepare）の打刻の置き場へ反映し（ADR-0703 決定4・8）、SessionStart では
 // 送出を待たずに切り離して起動します（決定12）。どの誤りでも exit 0 で stdout に何も出さない（決定24）。
 //
 // エージェントは表の側の -agent で決め、hook の入力からは推さない。fork は新しい session なので startup として窓を開く。
 // 子の session かどうかを hook の入力から決める手立てが無いので、どの事象も子でないとして渡す（決定5）。
 func runClosedLoop(ctx context.Context, args []string, p hookpayload.Payload, e env) int {
-	agent, msg := prepare(ctx, "closed-loop", args, p, e)
+	agent, repo, msg := prepare(ctx, "closed-loop", args, p, e)
 	if msg != "" {
 		return quietFail(e, msg)
 	}
 	kind, ok := closedLoopKinds[p.HookEventName]
 	if !ok {
 		return quietFail(e, msgPayload)
-	}
-	repo, err := e.lookup(ctx)(p.Cwd)
-	if err != nil {
-		return quietFail(e, lookupMsg(ctx))
 	}
 	source := p.Source
 	if source == "fork" {
@@ -59,7 +55,9 @@ func runClosedLoop(ctx context.Context, args []string, p hookpayload.Payload, e 
 	ev := closedloop.Event{
 		Kind: kind, Agent: agent, SessionID: p.SessionID, Source: source, Trigger: p.Trigger, Transcript: p.TranscriptPath,
 	}
-	if err := e.onEvent(repo, ev); err != nil {
+	if err := withinDeadline(ctx, func() error { return e.onEvent(repo, ev) }); xerrors.Is(err, context.DeadlineExceeded) {
+		return quietFail(e, msgDeadline)
+	} else if err != nil {
 		fmt.Fprintln(e.stderr, closedLoopMsg(err))
 	}
 	if kind == closedloop.EventSessionStart && e.spawnSend(ctx, repo) != nil {
@@ -67,6 +65,19 @@ func runClosedLoop(ctx context.Context, args []string, p hookpayload.Payload, e 
 	}
 
 	return exitOK
+}
+
+// withinDeadline は、f の終わりを ctx の期限まで待ちます。期限を過ぎれば、f を待たずに context.DeadlineExceeded を返す
+// （置き場のロックの待ちは期限を知らない。書き込みは置き換えなので、途中で終わっても読みかけの窓を残さない）。
+func withinDeadline(ctx context.Context, f func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return xerrors.Wrap(context.DeadlineExceeded, "打刻")
+	}
 }
 
 // closedLoopMsg は、打刻の誤りを、種類だけの固定の1行にします。包んだ文は識別子の値を含みうるので出さない。

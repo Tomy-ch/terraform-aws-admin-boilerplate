@@ -217,35 +217,9 @@ func Test_hookCommand(t *testing.T) {
 			assert.Contains(t, got, "exit 1")
 		})
 
-		t.Run("Codex の行は、木の直下を session の cwd の git の作業ツリーの直下から取る", func(t *testing.T) {
-			t.Parallel()
-			got := hookCommand(HookRow{Agent: AgentCodex, Sub: "doc-router"}, "0123abcd")
-			assert.True(t, strings.HasPrefix(got, `d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; `), got)
-			assert.NotContains(t, got, "CLAUDE_PROJECT_DIR")
-			assert.True(t, strings.HasSuffix(got, `exec sh "$d/scripts/agent-hook/launch.sh" doc-router -agent codex -contract 0123abcd`), got)
+		t.Run("Codex の行は、木の直下を session の cwd の git の作業ツリーの直下から取り、契約の版を渡さない", checkHookCommandCodex)
 
-			root := t.TempDir()
-			require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", root).Run())
-			sub := filepath.Join(root, "a", "b")
-			p := filepath.Join(root, filepath.FromSlash(launcher))
-			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
-			require.NoError(t, os.MkdirAll(sub, 0o750))
-			require.NoError(t, os.WriteFile(p, []byte("echo \"$*\"\n"), 0o600))
-			cmd := exec.CommandContext(t.Context(), "sh", "-c", got)
-			cmd.Dir = sub
-			out, err := cmd.Output()
-			require.NoError(t, err)
-			assert.Equal(t, "doc-router -agent codex -contract 0123abcd\n", string(out))
-
-			outside := exec.CommandContext(t.Context(), "sh", "-c", got)
-			outside.Dir = t.TempDir()
-			var errb bytes.Buffer
-			outside.Stderr = &errb
-			var exit *exec.ExitError
-			require.ErrorAs(t, outside.Run(), &exit)
-			assert.Equal(t, 1, exit.ExitCode())
-			assert.True(t, strings.HasPrefix(errb.String(), "agent-hook: "), errb.String())
-		})
+		t.Run("知らせと打刻の行は、起動部が無いか起動に失敗しても 0 で終わり、知らせの行は固定の1行を文脈へ渡す", checkHookCommandFallback)
 
 		t.Run("起動部を shell で走らせ、通常のファイルでないか起動できなければ固定の1行で 1、起動できれば終了値と出力を返す", func(t *testing.T) {
 			t.Parallel()
@@ -292,6 +266,29 @@ func Test_hookCommand(t *testing.T) {
 			}
 		})
 	})
+}
+
+// writeLauncher は、起動部の位置へ body の shell の本文を書く setup を返します。
+func writeLauncher(body string) func(t *testing.T, p string) {
+	return func(t *testing.T, p string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+	}
+}
+
+// assertRowCommand は、行 h の command が、起動部へ下位コマンドとエージェントを渡し、契約の版を command-guard にだけ渡す
+// ことを確かめます。
+func assertRowCommand(t *testing.T, command string, h HookRow, contract string) {
+	t.Helper()
+	run := `sh "$d/scripts/agent-hook/launch.sh" ` + h.Sub + ` -agent ` + h.Agent
+	if h.Sub == "command-guard" {
+		assert.True(t, strings.HasSuffix(command, "exec "+run+" -contract "+contract), command)
+
+		return
+	}
+	assert.Contains(t, command, run)
+	assert.NotContains(t, command, "-contract")
+	assert.True(t, strings.HasSuffix(command, "; exit 0"), command)
 }
 
 // localSettings は、settings.json を、本体の型に依らずテスト自身のキーで読んだもの（Claude Code が読むキー）。
@@ -351,7 +348,7 @@ func assertProductionHook(t *testing.T, s localSettings, contract string) {
 			require.Len(t, got[i].Hooks, 1)
 			assert.Equal(t, "command", got[i].Hooks[0].Type)
 			assert.Equal(t, h.Timeout, got[i].Hooks[0].Timeout)
-			assert.True(t, strings.HasSuffix(got[i].Hooks[0].Command, `"$d/scripts/agent-hook/launch.sh" `+h.Sub+` -agent claude -contract `+contract), got[i].Hooks[0].Command)
+			assertRowCommand(t, got[i].Hooks[0].Command, h, contract)
 		}
 	}
 }
@@ -432,7 +429,7 @@ func checkRenderClaudeHooks(t *testing.T) {
 		for _, h := range coexistHooks[:4] {
 			n := 0
 			for _, g := range s.Hooks[h.Event] {
-				if g.Matcher == h.Matcher && strings.Contains(g.Hooks[0].Command, `launch.sh" `+h.Sub+` -agent claude -contract `) {
+				if g.Matcher == h.Matcher && strings.Contains(g.Hooks[0].Command, `launch.sh" `+h.Sub+` -agent claude`) {
 					n++
 					assert.Len(t, g.Hooks, 1)
 					assert.Equal(t, h.Timeout, g.Hooks[0].Timeout)
@@ -509,4 +506,62 @@ func keysOf(m map[string]json.RawMessage) []string {
 	}
 
 	return out
+}
+
+// checkHookCommandFallback は、Test_hookCommand の「知らせと打刻の行は、起動部が無いか起動に失敗しても 0 で終わり、知らせの行は固定の1行を文脈へ渡す」を確かめます。
+func checkHookCommandFallback(t *testing.T) {
+	t.Parallel()
+	notify := launchFailOutput(EventPreToolUse)
+	for name, tc := range map[string]struct {
+		sub    string
+		setup  func(t *testing.T, p string)
+		stdout string
+	}{
+		"知らせ: 起動部が無い":           {sub: "doc-router", setup: func(*testing.T, string) {}, stdout: "json"},
+		"知らせ: 起動部が 1 で終わる":      {sub: "doc-router", setup: writeLauncher("echo x >&2; exit 1\n"), stdout: "json"},
+		"知らせ: 起動部が 0 で終われば出力だけ": {sub: "doc-router", setup: writeLauncher("echo ok\n"), stdout: "ok\n"},
+		"打刻: 起動部が無い":            {sub: "closed-loop", setup: func(*testing.T, string) {}},
+		"打刻: 起動部が 1 で終わる":       {sub: "closed-loop", setup: writeLauncher("exit 1\n")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			p := filepath.Join(root, filepath.FromSlash(launcher))
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+			tc.setup(t, p)
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", hookCommand(HookRow{Agent: AgentClaude, Event: EventPreToolUse, Sub: tc.sub}, "x"))
+			cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+root)
+			var out bytes.Buffer
+			cmd.Stdout = &out
+			require.NoError(t, cmd.Run())
+			want := tc.stdout
+			if want == "json" {
+				want = `{"hookSpecificOutput":{"additionalContext":"` + msgLaunchFail + `","hookEventName":"PreToolUse"}}` + "\n"
+			}
+			assert.Equal(t, want, out.String())
+		})
+	}
+	assert.True(t, strings.HasPrefix(notify, "printf '%s\\n' '{"), notify)
+}
+
+// checkHookCommandCodex は、Test_hookCommand の「Codex の行は、木の直下を session の cwd の git の作業ツリーの直下から取り、契約の版を渡さない」を確かめます。
+func checkHookCommandCodex(t *testing.T) {
+	t.Parallel()
+	got := hookCommand(HookRow{Agent: AgentCodex, Event: EventPreToolUse, Sub: "doc-router"}, "0123abcd")
+	assert.True(t, strings.HasPrefix(got, `d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; `), got)
+	assert.NotContains(t, got, "CLAUDE_PROJECT_DIR")
+	assert.NotContains(t, got, "0123abcd")
+
+	root := t.TempDir()
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", root).Run())
+	sub := filepath.Join(root, "a", "b")
+	p := filepath.Join(root, filepath.FromSlash(launcher))
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+	require.NoError(t, os.MkdirAll(sub, 0o750))
+	require.NoError(t, os.WriteFile(p, []byte("echo \"$*\"\n"), 0o600))
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", got)
+	cmd.Dir = sub
+	out, err := cmd.Output()
+	require.NoError(t, err)
+	assert.Equal(t, "doc-router -agent codex\n", string(out))
 }
