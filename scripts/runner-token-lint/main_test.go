@@ -19,7 +19,7 @@ import (
 const composePart = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
 COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
 	$(HOST_GITHUB_TOKEN) \
-	sh -c 'out=$$(docker compose build --progress=plain "$$1" 2>&1) || { rc=$$?; printf "%s\n" "$$out" >&2; exit $$rc; }; exec docker compose run --rm -T "$$@"' compose-run $(1)
+	$(call RUN_SCRIPT_HOST_ARGS,compose-run) -lock "$(CURDIR)/tmp/compose-build.lock" $(1)
 `
 
 // goodLauncher は、runner.mk の GitHub 用の前置きと同じ形です（3行）。
@@ -741,6 +741,10 @@ func Test_judgeDef(t *testing.T) {
 			def{name: "RUN_SCRIPT_HOST_ARGS", value: "(unset GH_TOKEN; x)"},
 			[]string{"RUN_SCRIPT_HOST_ARGS は GitHub 用の前置きではないのに token の変数に触れています。token を渡すなら githubLaunchers に足し、同じ形にしてください"},
 		},
+		"RUN_SCRIPT_HOST_ARGS が token の unset ごと外されたら、COMPOSE_RUN が token を渡すビルドとして落とす": {
+			def{name: "RUN_SCRIPT_HOST_ARGS", value: strings.ReplaceAll(hostUnsetValues["RUN_SCRIPT_HOST_ARGS"], buildUnset, "(")},
+			[]string{"RUN_SCRIPT_HOST_ARGS: COMPOSE_RUN が token を渡したまま起動するので、ビルドの前に token を外す形でなければなりません。期待する値: " + hostUnsetValues["RUN_SCRIPT_HOST_ARGS"]},
+		},
 		"ほかの変数が token に触れる": {
 			def{name: "LEAK", value: "gh auth token"},
 			[]string{"LEAK は GitHub 用の前置きではないのに token の変数に触れています。token を渡すなら githubLaunchers に足し、同じ形にしてください"},
@@ -996,14 +1000,14 @@ func Test_checkComposeLauncher(t *testing.T) {
 
 	const notShape = "token の受け渡しが決定4 の形ではありません"
 	tests := map[string]struct{ from, to, want string }{
-		"参照が無い":              {from: "$(HOST_GITHUB_TOKEN) ", to: "", want: "ちょうど1回ではありません（0 回）"},
-		"参照が2回":              {from: "$(HOST_GITHUB_TOKEN) ", to: "$(HOST_GITHUB_TOKEN) $(HOST_GITHUB_TOKEN) ", want: "ちょうど1回ではありません（2 回）"},
-		"直に token に触れる":      {from: " sh -c", to: " GH_TOKEN=x sh -c", want: notShape},
-		"参照が別のコマンドの引数":       {from: "RUNNER_UID=", to: "echo RUNNER_UID=", want: notShape},
-		"代入だけの文の後に sh を起動する": {from: "$(HOST_GITHUB_TOKEN) sh", to: "$(HOST_GITHUB_TOKEN); sh", want: notShape},
-		"sh -c の -c を替える":    {from: "sh -c", to: "sh -e", want: notShape},
-		"compose を表示するだけの本文": {from: "exec docker compose run", to: "echo docker compose run", want: notShape},
-		"make の参照で区切りを変えうる":  {from: "RUNNER_UID=", to: "RUNNER_UID=${OTHER} ", want: notShape},
+		"参照が無い":             {from: "$(HOST_GITHUB_TOKEN) ", to: "", want: "ちょうど1回ではありません（0 回）"},
+		"参照が2回":             {from: "$(HOST_GITHUB_TOKEN) ", to: "$(HOST_GITHUB_TOKEN) $(HOST_GITHUB_TOKEN) ", want: "ちょうど1回ではありません（2 回）"},
+		"直に token に触れる":     {from: " $(call", to: " GH_TOKEN=x $(call", want: notShape},
+		"参照が別のコマンドの引数":      {from: "RUNNER_UID=", to: "echo RUNNER_UID=", want: notShape},
+		"代入だけの文の後に道具を起動する":  {from: "$(HOST_GITHUB_TOKEN) $(call", to: "$(HOST_GITHUB_TOKEN); $(call", want: notShape},
+		"token を外す前置きを替える":  {from: "RUN_SCRIPT_HOST_ARGS,", to: "RUN_SCRIPT_HOST,", want: notShape},
+		"組み立ての錠を外す":         {from: ` -lock "$(CURDIR)/tmp/compose-build.lock"`, to: "", want: notShape},
+		"make の参照で区切りを変えうる": {from: "RUNNER_UID=", to: "RUNNER_UID=${OTHER} ", want: notShape},
 	}
 	for name, tt := range tests {
 		t.Run(name+"なら落とす", func(t *testing.T) {
@@ -1497,22 +1501,23 @@ func Test_runCanary(t *testing.T) {
 
 	// 登録表から1件を消すと本体とテストの両方から消えるので、期待する組を名前で固定する。
 	want := map[string]string{
-		"unset が無い":                         "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
-		"build の前に token を export する":       "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
-		"ビルドを tmp/bin へ直に書く":                "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
-		"共有の tmp/bin の道具を起動する":              "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
-		"古い一時ディレクトリを接頭辞で絞らずに消す":             "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
-		"経過時間で絞らずに消す":                       "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
-		"起動するディレクトリも消す":                     "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
-		"置いた binary を書き換える":                 "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
-		"ARGS 版のビルドを tmp/bin へ直に書く":         "RUN_SCRIPT_HOST_GITHUB_ARGS: ビルドと起動が決定4 の形ではありません",
-		"GitHub 用の前置きが無い":                   "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません",
-		"ほかの前置きが token を渡す":                 "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
-		"ツールランナーの前置きが token を直に渡す":          "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
-		"service の environment に token を足す": "services.runner.environment の key GITHUB_TOKEN",
-		"secrets を経ずに build 引数で渡す":          "services.runner.build.args.TOKEN",
-		"token の secret を実行時に渡す":            "services.runner.secrets が token の secret github_token",
-		"env_file を置く":                      "services.runner に env_file があります",
+		"unset が無い":                            "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"build の前に token を export する":          "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"ビルドを tmp/bin へ直に書く":                   "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"共有の tmp/bin の道具を起動する":                 "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"古い一時ディレクトリを接頭辞で絞らずに消す":                "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"経過時間で絞らずに消す":                          "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"起動するディレクトリも消す":                        "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"置いた binary を書き換える":                    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		"ARGS 版のビルドを tmp/bin へ直に書く":            "RUN_SCRIPT_HOST_GITHUB_ARGS: ビルドと起動が決定4 の形ではありません",
+		"GitHub 用の前置きが無い":                      "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません",
+		"ほかの前置きが token を渡す":                    "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
+		"ツールランナーの前置きが token を直に渡す":             "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
+		"ツールランナーが起動に使う前置きが、ビルドの前に token を外さない": "RUN_SCRIPT_HOST_ARGS: COMPOSE_RUN が token を渡したまま起動するので",
+		"service の environment に token を足す":    "services.runner.environment の key GITHUB_TOKEN",
+		"secrets を経ずに build 引数で渡す":             "services.runner.build.args.TOKEN",
+		"token の secret を実行時に渡す":               "services.runner.secrets が token の secret github_token",
+		"env_file を置く":                         "services.runner に env_file があります",
 	}
 
 	t.Run("canary の登録は、期待する組と過不足なく一致する", func(t *testing.T) {
