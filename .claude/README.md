@@ -64,13 +64,15 @@
 - `make agent-hook-build` を10分の上限で走らせる。期限では make の process group ごと止め、recipe の子を残さない。出力を `tmp/bin/.agent-hook.build.log` に、試した source の hash と結果を `tmp/bin/.agent-hook.build.state` に書く。
 - 同じ hash で失敗していれば、source が変わるまで作り直さず、知らせに失敗とログの場所を添える。
 - 走っている binary が別の木の binary なら、作り直さない。たとえば `CLAUDE_PROJECT_DIR` の木と、hook の cwd の木が違うときである。別の木の binary を書き換えないためである。
-- `make agent-hook-build` は、build の間だけ `tmp/bin/.agent-hook.build.running` を置き、10分の内の印が在れば始めずに落ちる。作り直しも印が在れば始めず、失敗も記録しない。手で打つ build と作り直しが、同じ binary と `.agent-hook.prev` を書き合わないためである。印を見てから置くまでの間は排他でないので、ほぼ同時に始めた2本は重なりうる。
+- `make agent-hook-build` は、build の間だけ `tmp/bin/.agent-hook.build.running` を置き、10分の内の印が在れば始めずに落ちる。作り直しも印が在れば始めず、知らせは「別の build が走っている印があります」になる。手で打つ build と作り直しが、同じ binary と `.agent-hook.prev` を書き合わないためである。
+  - 印を見てから置くまでの間は排他でないので、ほぼ同時に始めた2本は重なりうる。作り直しの make が別の build の印に拒まれて落ちたときは、失敗を記録しない。
+  - 印は recipe の終わりと、INT・HUP・TERM で外す。`kill -9` や OOM で落ちた build の印は残り、10分経つまで手の build と作り直しを止める。期限で止めた作り直しは、印を外し、build の前の binary を戻す。
 - source の Go のファイルを変えただけで、次の hook が host で `make agent-hook-build` を走らせる。この起動は Bash の道具も command-guard も通らず、道具の呼び出しの記録に残らない。残るのは hook の知らせと、上のログと記録である。
 
 **本体の checkout の遅れは、作り直しでは直らない。** binary は遅れた source と hash が合うので、古いと判定されない。session-start は、main の checkout が手元のリリースの線より遅れていれば、そのことを1文で添える。
 
 - session-start は、セッションを始めたときと開き直したとき（`startup`・`resume`）に、`git fetch` を切り離して1回起動する。取るのは origin のリリースの線の ref で、ref として書くのは `refs/remotes/origin/release/*` だけである。FETCH_HEAD と自動の maintenance は書かず、作業ツリーと HEAD には触れない（object は取り込む）。
-- fetch は認証の問いを出さない（`GIT_TERMINAL_PROMPT=0` と、切り離した起動が端末を持たないこと）。ssh の設定は利用者のものをそのまま使う。上限は1分で、失敗は黙る。数が新しくなるのは次のセッションの知らせからである。
+- fetch は認証の問いを出さない。端末の問いは `GIT_TERMINAL_PROMPT=0` で、askpass は git の側を空の答えを返す `true` に、ssh の側を `SSH_ASKPASS_REQUIRE=never` にして止める。ssh の設定と credential helper は利用者のものをそのまま使う。上限は1分で、失敗は黙る。数が新しくなるのは次のセッションの知らせからである。
 - 本体を進めるのは所有者である。進めた後の build し忘れは、上の作り直しが拾う。
 
 **止める側へ倒れることが前提とするもの**（どれも検査を持たない）:

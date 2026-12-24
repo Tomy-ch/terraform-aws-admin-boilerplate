@@ -188,6 +188,16 @@ func Test_healStale(t *testing.T) {
 			assert.Equal(t, [][]string{{"rebuild", "-root", root}}, r.background)
 		})
 
+		t.Run("別の build の印が在れば、起動せずに待つよう添える", func(t *testing.T) {
+			t.Parallel()
+			root, _ := hookTree(t)
+			e, r, _, _ := hookEnv(root, "stale")
+			e.executable = ownExe(t, root)
+			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(buildRunningRel)), nil, 0o600))
+			assert.Equal(t, "stale "+msgBuilding, healStale(t.Context(), e, root, "stale", "started"))
+			assert.Empty(t, r.background)
+		})
+
 		t.Run("失敗の記録が別の hash なら、起動する", func(t *testing.T) {
 			t.Parallel()
 			root, _ := hookTree(t)
@@ -300,6 +310,19 @@ func Test_runRebuild(t *testing.T) {
 			assert.Equal(t, buildState{}, readBuildState(root))
 		})
 
+		t.Run("作り直しが落ちた後に別の build の印が在れば、その build に拒まれたとみて失敗を記録しない", func(t *testing.T) {
+			t.Parallel()
+			root, _ := hookTree(t)
+			e, _ := rebuildEnv(t, root)
+			e.build = func(context.Context, string) error {
+				return os.WriteFile(filepath.Join(root, filepath.FromSlash(buildRunningRel)), nil, 0o600)
+			}
+			failing := e.build
+			e.build = func(ctx context.Context, r string) error { _ = failing(ctx, r); return errFake }
+			runRebuild(t.Context(), []string{"-root", root}, hookpayload.Payload{}, e)
+			assert.Equal(t, buildState{}, readBuildState(root))
+		})
+
 		t.Run("錠を別の作り直しが持っていれば作り直さない", func(t *testing.T) {
 			t.Parallel()
 			root, _ := hookTree(t)
@@ -403,11 +426,16 @@ func Test_buildTree(t *testing.T) {
 			require.NoError(t, os.MkdirAll(bin, 0o750))
 			// recipe は印を置き、孤児になりうる子（sleep の後に late を書く）を走らせて待つ。
 			recipe := buildTarget + ":\n\t@touch tmp/bin/.agent-hook.build.running; (sleep 2; touch late) & wait\n"
+			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(buildPrevRel)), []byte("prev"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(binaryRel)), []byte("half"), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(recipe), 0o600))
 			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 			defer cancel()
 			require.Error(t, buildTree(ctx, root))
 			assert.NoFileExists(t, filepath.Join(root, filepath.FromSlash(buildRunningRel)))
+			got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(binaryRel)))
+			require.NoError(t, err)
+			assert.Equal(t, "prev", string(got), "build の前の binary を戻す")
 			time.Sleep(3 * time.Second)
 			assert.NoFileExists(t, filepath.Join(root, "late"), "make だけでなく recipe の子も止める")
 		})
@@ -448,7 +476,7 @@ func fetchWorld(t *testing.T) (string, func(dir string, args ...string) string) 
 	base := t.TempDir()
 	git := func(dir string, args ...string) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+base)
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, string(out))
@@ -483,9 +511,11 @@ func Test_fetchRelease(t *testing.T) {
 		require.NoError(t, fetchRelease(t.Context(), clone))
 		after := refs()
 		assert.NotEqual(t, before, after, "release の線の ref を取り直す")
-		for _, line := range strings.Split(strings.TrimSpace(after), "\n") {
-			if !strings.HasPrefix(line, "refs/remotes/origin/release/") {
-				assert.Contains(t, before, line, "release の線の ref のほかは変えない")
+		for _, pair := range [][2]string{{after, before}, {before, after}} {
+			for _, line := range strings.Split(strings.TrimSpace(pair[0]), "\n") {
+				if !strings.HasPrefix(line, "refs/remotes/origin/release/") {
+					assert.Contains(t, pair[1], line, "release の線の ref のほかは足さず、消さず、動かさない")
+				}
 			}
 		}
 		assert.Equal(t, head, git(clone, "rev-parse", "HEAD"), "HEAD を動かさない")

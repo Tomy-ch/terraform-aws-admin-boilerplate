@@ -26,7 +26,7 @@ agent-hook-build:
 	if [ -n "$$(find "$$m" -mmin -10 2>/dev/null)" ]; then \
 		echo "❌ agent-hook: 別の build が走っています（$${m}）。終わってから走らせてください" >&2; exit 1; \
 	fi; \
-	mkdir -p "$(SCRIPT_BIN)"; touch "$$m"; trap 'rm -f "$$m"' EXIT; \
+	mkdir -p "$(SCRIPT_BIN)"; touch "$$m"; trap 'rm -f "$$m"' EXIT; trap 'exit 130' INT HUP TERM; \
 	if [ -f "$$b" ]; then cp -p "$$b" "$$p"; fi; \
 	if ! { $(call BUILD_SCRIPT_HOST,agent-hook) && \
 		AGENT_HOOK_BUILD_ID=$$("./$$b" identity -root "$$PWD") && export AGENT_HOOK_BUILD_ID && \

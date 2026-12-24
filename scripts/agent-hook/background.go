@@ -22,7 +22,9 @@ const (
 	buildLogRel   = "tmp/bin/.agent-hook.build.log"
 	// buildRunningRel は、make agent-hook-build が build の間だけ置く印（.makefiles/agents/codex.mk）。
 	buildRunningRel = "tmp/bin/.agent-hook.build.running"
-	buildTarget     = "agent-hook-build"
+	// buildPrevRel は、make agent-hook-build が build の前の binary を写す置き場。
+	buildPrevRel = "tmp/bin/.agent-hook.prev"
+	buildTarget  = "agent-hook-build"
 )
 
 // 裏の起動の上限。作り直しは Go の cache が空でも収まる長さ、fetch は network の待ちを切る長さ。
@@ -34,6 +36,7 @@ const (
 // 古い binary の知らせに添える1行。
 const (
 	msgRebuildFailed = "前回の自動の作り直しが失敗しました（" + buildLogRel + "）。make agent-hook-build を走らせてください"
+	msgBuilding      = "別の build が走っている印があります（" + buildRunningRel + "）。終わるのを待ってください"
 )
 
 // 作り直しの結果。
@@ -115,6 +118,9 @@ func healStale(ctx context.Context, e env, root, stale, started string) string {
 			return stale + " " + msgRebuildFailed
 		}
 	}
+	if building(root) {
+		return stale + " " + msgBuilding
+	}
 	if e.spawnBackground(ctx, "rebuild", "-root", root) != nil {
 		return stale
 	}
@@ -122,7 +128,9 @@ func healStale(ctx context.Context, e env, root, stale, started string) string {
 	return started
 }
 
-// building は、木 root で make agent-hook-build が走っている印が、作り直しの上限の内に置かれたものかを返します。
+// building は、木 root で make agent-hook-build が走っている印が、作り直しの上限の内に置かれたものかを返します。recipe は同じ
+// 印を `find -mmin -10` で見る（10分は rebuildTimeout と揃える。BSD の find は分を切り上げるので、境では recipe の側が先に古いと
+// 読み、作り直しが自分の make に拒まれる向きにはならない）。
 func building(root string) bool {
 	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(buildRunningRel)))
 
@@ -152,6 +160,10 @@ func runRebuild(ctx context.Context, args []string, _ hookpayload.Payload, e env
 	}
 	result := buildOK
 	if e.build(ctx, *root) != nil {
+		// 自分の make は終わるときに自分の印を外すので、残っている印は別の build のもの。その build に拒まれた落ちは記録しない。
+		if building(*root) {
+			return exitOK
+		}
 		result = buildFailed
 	}
 	_ = writeBuildState(*root, buildState{Hash: hash, Result: result})
@@ -176,7 +188,7 @@ func tryLock(path string) (func(), bool) {
 
 // buildTree は、木 root で `make -s agent-hook-build` を rebuildTimeout の内で走らせ、出力をログへ書きます。make を新しい
 // process group で起動し、期限では group ごと止める（make だけを止めると recipe が孤児として binary を書き続ける）。止めたときは、
-// recipe が外せなかった build の印を外す。
+// recipe の落ちの分岐の代わりに、build の前の binary（.agent-hook.prev）を戻し、build の印を外す。
 func buildTree(ctx context.Context, root string) error {
 	ctx, cancel := context.WithTimeout(ctx, rebuildTimeout)
 	defer cancel()
@@ -193,7 +205,9 @@ func buildTree(ctx context.Context, root string) error {
 	cmd.WaitDelay = time.Second
 	err = cmd.Run()
 	if ctx.Err() != nil {
-		_ = os.Remove(filepath.Join(root, filepath.FromSlash(buildRunningRel))) //nolint:gosec // G703: 木の直下からの固定の相対の path
+		// prev が無ければ Rename は落ち、binary はそのまま残る。
+		_ = os.Rename(filepath.Join(root, filepath.FromSlash(buildPrevRel)), filepath.Join(root, filepath.FromSlash(binaryRel))) //nolint:gosec // G703: 木の直下からの固定の相対の path
+		_ = os.Remove(filepath.Join(root, filepath.FromSlash(buildRunningRel)))                                                  //nolint:gosec // G703: 木の直下からの固定の相対の path
 	}
 
 	return xerrors.Wrap(err, buildTarget)
@@ -213,8 +227,8 @@ func runFetchRelease(ctx context.Context, args []string, _ hookpayload.Payload, 
 }
 
 // fetchRelease は、木 root で、リリースの線の ref を fetchTimeout の内で取り直します。hook が渡す GIT_DIR などを外す。
-// FETCH_HEAD と自動の maintenance を書かない。認証の問いは、GIT_TERMINAL_PROMPT と、切り離した起動が端末を持たないことで止める
-// （利用者の ssh の設定は上書きしない）。
+// FETCH_HEAD と自動の maintenance を書かない。認証の問いは、端末の問い（GIT_TERMINAL_PROMPT）と askpass（git の askpass を
+// 空の答えを返す true に、ssh の askpass を never に）の両方で止める。利用者の ssh の設定と credential helper は上書きしない。
 func fetchRelease(ctx context.Context, root string) error {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
@@ -222,8 +236,8 @@ func fetchRelease(ctx context.Context, root string) error {
 	if err != nil {
 		return xerrors.Wrap(err, "env")
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "origin", releaseRefspec) //nolint:gosec // G204: 引数は固定の refspec と、git が答えた作業ツリーの直下
-	environ = append(environ, "GIT_TERMINAL_PROMPT=0")
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "-c", "core.hooksPath=/dev/null", "-c", "core.askPass=true", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "origin", releaseRefspec) //nolint:gosec // G204: 引数は固定の refspec と、git が答えた作業ツリーの直下
+	environ = append(environ, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "SSH_ASKPASS_REQUIRE=never")
 	cmd.Env = environ
 
 	return xerrors.Wrap(cmd.Run(), "fetch")
