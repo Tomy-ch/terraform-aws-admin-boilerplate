@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"scripts/lib/lintreport"
 	"scripts/lib/workflow"
 	"scripts/lib/xerrors"
 )
@@ -34,6 +35,9 @@ const commentingJob = `jobs:
 `
 
 // editorconfig-checker-enable
+
+// maskNote は、違反のメッセージの末尾に付く、生値がコメントに載る理由。
+const maskNote = "（マスキングは tee したファイルに効かず、生値が Pull Request のコメントに載ります）"
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -166,6 +170,17 @@ func Test_scanWorkflow(t *testing.T) {
 		require.NotEmpty(t, got.findings)
 		assert.Contains(t, got.findings[0].Message, "workflow 全体に及ぶ")
 	})
+
+	t.Run("job 本文と preamble の両方に違反があれば、job 本文、preamble の順に返す", func(t *testing.T) {
+		t.Parallel()
+		src := "env:\n  T: ${{ secrets.PRE }}\n\n" + commentingJob + "          token: ${{ secrets.JOB }}\n"
+		got := scanWorkflow("a.yaml", src)
+		require.True(t, got.found)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "a.yaml", Line: 10, Message: "job `lint` は " + commentAction + " を使うため `secrets.JOB` を渡せません" + maskNote},
+			{File: "a.yaml", Line: 2, Message: "workflow 全体に及ぶ `secrets.PRE` は " + commentAction + " を使う job にも届きます" + maskNote},
+		}, got.findings)
+	})
 }
 
 func Test_usesCommentAction(t *testing.T) {
@@ -290,6 +305,15 @@ func Test_jobFindings(t *testing.T) {
 		assert.Contains(t, got[1].Message, "`secrets.B`")
 	})
 
+	t.Run("1行に異なる参照が2件あれば、同じ行番号で参照の順に両方返す", func(t *testing.T) {
+		t.Parallel()
+		job := workflow.Job{ID: "lint", Lines: []workflow.Line{{Number: 6, Text: "  t: ${{ secrets.B }}-${{ secrets.A }}"}}}
+		assert.Equal(t, []lintreport.Finding{
+			{File: "a.yaml", Line: 6, Message: "job `lint` は " + commentAction + " を使うため `secrets.B` を渡せません" + maskNote},
+			{File: "a.yaml", Line: 6, Message: "job `lint` は " + commentAction + " を使うため `secrets.A` を渡せません" + maskNote},
+		}, jobFindings("a.yaml", job))
+	})
+
 	t.Run("許可されない参照が無ければ空を返す", func(t *testing.T) {
 		t.Parallel()
 		job := workflow.Job{ID: "lint", Lines: []workflow.Line{{Number: 1, Text: "  ok: ${{ secrets.GITHUB_TOKEN }}"}}}
@@ -312,6 +336,15 @@ func Test_preambleFindings(t *testing.T) {
 		assert.Equal(t, "a.yaml", got[0].File)
 		assert.Contains(t, got[0].Message, "workflow 全体に及ぶ `secrets.A` は "+commentAction+" を使う job にも届きます")
 		assert.Contains(t, got[1].Message, "`secrets` コンテキスト全体")
+	})
+
+	t.Run("1行に異なる参照が2件あれば、同じ行番号で参照の順に両方返す", func(t *testing.T) {
+		t.Parallel()
+		preamble := []workflow.Line{{Number: 2, Text: "  T: ${{ secrets.B }}-${{ toJSON(secrets) }}"}}
+		assert.Equal(t, []lintreport.Finding{
+			{File: "a.yaml", Line: 2, Message: "workflow 全体に及ぶ `secrets.B` は " + commentAction + " を使う job にも届きます" + maskNote},
+			{File: "a.yaml", Line: 2, Message: "workflow 全体に及ぶ `secrets` コンテキスト全体 は " + commentAction + " を使う job にも届きます" + maskNote},
+		}, preambleFindings("a.yaml", preamble))
 	})
 
 	t.Run("許可されない参照が無ければ空を返す", func(t *testing.T) {
