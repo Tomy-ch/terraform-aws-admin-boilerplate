@@ -147,6 +147,10 @@ func run(args []string, now time.Time) error {
 		return xerrors.Wrap(err, "❌ go.mod")
 	}
 
+	if err := checkPaths("."); err != nil {
+		return xerrors.Wrap(err, "❌ "+pathsCheck+" の paths")
+	}
+
 	bypasses, err := readBypasses(bypassFile)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ "+bypassFile)

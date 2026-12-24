@@ -37,8 +37,9 @@ func lacksEntry(out string) bool {
 	return false
 }
 
-// tools は、先頭の scripts から build する受付の道具（パッケージのディレクトリ名）。
-var tools = []string{"promotion-egress", "promotion-order", "promotion-lock"}
+// tools は、先頭の scripts から build する受付の道具（パッケージのディレクトリ名）。repo-settings は、出所の検査（ADR-0603
+// 決定31）が探す線の検証の形を contract で出す。
+var tools = []string{"promotion-egress", "promotion-order", "promotion-lock", "repo-settings"}
 
 var (
 	errGit   = xerrors.New("git の出力を読めません")

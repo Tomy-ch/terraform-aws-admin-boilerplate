@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/cooldown"
 	"terraform-aws-boilerplate/scripts/lib/lockfile"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
@@ -1635,6 +1636,7 @@ func Test_run(t *testing.T) {
 			writeFile(t, df, body)
 			writeFile(t, filepath.Join(root, lockFile), lockBody)
 			writeHook(t, root, coveringHook)
+			writeChecks(t, root, "[]")
 
 			require.NoError(t, run([]string{"check"}, stubWD(root), noDocker))
 
@@ -1702,6 +1704,19 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errHookUncovered)
 			assert.ErrorContains(t, err, composePattern)
+		})
+
+		t.Run("check は固定が揃っていても paths の覆いが欠ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24@"+digestAlpine+"\n")
+			writeFile(t, filepath.Join(root, lockFile), lockBody)
+			writeHook(t, root, coveringHook)
+			writeChecks(t, root, `["docker/**"]`)
+
+			err := run([]string{"check"}, stubWD(root), noDocker)
+
+			require.ErrorIs(t, err, checksdecl.ErrCoverage)
 		})
 
 		t.Run("check は hook の設定が無ければ失敗する", func(t *testing.T) {
@@ -2163,6 +2178,7 @@ func Test_exitCode(t *testing.T) {
 		want int
 	}{
 		"成功は 0":                 {nil, 0},
+		"paths の覆いの欠けは 1":       {checksdecl.ErrCoverage, 1},
 		"未固定・不一致は 1":            {errPinDrift, 1},
 		"lockfile の欠けは 1":       {errLockMissingImage, 1},
 		"解釈できない参照は 1":           {errLooseRef, 1},
@@ -2181,4 +2197,85 @@ func Test_exitCode(t *testing.T) {
 			assert.Equal(t, c.want, exitCode(c.err))
 		})
 	}
+}
+
+// checkWorkflow は、writeChecks の宣言が検査 checkName の workflow として名指すファイルの名前です。
+const checkWorkflow = "pin-images-check.yaml"
+
+// coveringPaths は、checkWorkflow の実行の入力（gate の定義と workflow）と、docker-compose.yaml を置いたリポジトリの
+// pathsInputs をすべて覆う paths です。
+const coveringPaths = `[".github/settings/checks.json", "Makefile", ".makefiles/**", ".github/workflows/**", ".github/actions/**",
+	"docker/**", "docker-compose*.yaml", ".lefthook.yaml", "scripts/pin-images/**", "scripts/lib/**", "scripts/go.mod", "scripts/go.sum"]`
+
+// writeChecks は、root に、検査 checkName の paths を paths（JSON の配列）とする宣言と、それが名指す workflow を書きます。
+func writeChecks(t *testing.T, root, paths string) {
+	t.Helper()
+	writeFile(t, filepath.Join(root, checksdecl.File), `{"checks": [{"name": "`+checkName+`", "workflow": "`+checkWorkflow+`", "paths": `+paths+`, "scope": "tree", "required": true}]}`)
+	writeFile(t, filepath.Join(root, ".github", "workflows", checkWorkflow), "jobs:\n  a:\n    steps: []\n")
+}
+
+func Test_pathsInputs(t *testing.T) {
+	t.Parallel()
+
+	got := pathsInputs()
+	want := []checksdecl.Input{checksdecl.PathInput("docker/"), checksdecl.GlobInput(composePattern)}
+	want = append(want, checksdecl.PathInputs(lockFile, hookFile,
+		".github/workflows/", ".github/workflows/", ".github/actions/", ".github/actions/",
+		"scripts/pin-images/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum")...)
+	assert.Equal(t, want, got, "Dockerfile と workflow の glob は木に、直下の compose の glob は glob そのものに、lockfile と hook はファイルになる")
+}
+
+func Test_checkPaths(t *testing.T) {
+	t.Parallel()
+
+	repo := func(t *testing.T, paths string) string {
+		t.Helper()
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, "docker-compose.yaml"), "")
+		writeChecks(t, root, paths)
+		return root
+	}
+
+	t.Run("paths が読む入力を覆えば nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkPaths(repo(t, coveringPaths)))
+	})
+
+	t.Run("paths が空なら常に走るので nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkPaths(repo(t, "[]")))
+	})
+
+	t.Run("hook の設定を覆わなければ、それを名指して ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		err := checkPaths(repo(t, strings.Replace(coveringPaths, `".lefthook.yaml", `, "", 1)))
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), hookFile)
+	})
+
+	t.Run("直下の compose の glob を、いま当たるファイルに狭めると ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		err := checkPaths(repo(t, strings.Replace(coveringPaths, `"docker-compose*.yaml"`, `"docker-compose.yaml"`, 1)))
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), composePattern)
+	})
+
+	t.Run("Dockerfile の木を見本の深さでしか覆わなければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		err := checkPaths(repo(t, strings.Replace(coveringPaths, `"docker/**"`, `"docker/*/Dockerfile", "docker/images-pin.toml"`, 1)))
+		require.ErrorIs(t, err, checksdecl.ErrCoverage)
+		assert.Contains(t, err.Error(), "読む docker/ の変化")
+	})
+
+	t.Run("検査が宣言に無ければ ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, checksdecl.File), `{"checks": [{"name": "other", "workflow": "x.yaml", "paths": [], "scope": "tree", "required": true}]}`)
+		require.ErrorIs(t, checkPaths(root), checksdecl.ErrCoverage)
+	})
+
+	t.Run("宣言を読めなければ ErrDecl", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkPaths(t.TempDir()), checksdecl.ErrDecl)
+	})
 }
