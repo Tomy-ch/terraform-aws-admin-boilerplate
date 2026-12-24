@@ -721,6 +721,23 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 リポジトリ直下の `Makefile`（`include` の並びと、一覧を出す `help`）と、`.makefiles/` 直下の `runner.mk`（起動の前置き）、
 `versions.mk`（版の写しの反映と照合）、`host-tools.mk`（ホストへの道具の導入）。
 
+`make mise-lock` は、ホストの `mise` が `mise.toml` の `min_version` の版だと確かめられなければ、`mise.lock` を書かずに
+落ちる。手元の mise を入れ替えずに宣言の版で作るには、次のコマンドを走らせる。宣言の版の配布物を gitignore された `tmp/`
+の下の、実行ごとの一時ディレクトリへ取り、`SHASUMS256.txt` のうち名前がその配布物とちょうど一致する1行の照合値で照らし、
+通ったときだけ `PATH` の先頭に置いて `make mise-lock` を走らせ、終われば消す。`<版>` は `min_version`、`<OS>-<arch>` は
+手元の配布物の名前（`macos-arm64`・`linux-x64` など）。
+`sh -c` に包んでいるので、fish からも同じ形で走る。
+
+```sh
+sh -euc 'v=$1; a=mise-v$v-$2; mkdir -p tmp; d=$(mktemp -d "$PWD/tmp/mise-$v.XXXXXX"); trap "rm -rf \"\$d\"" EXIT
+gh release download "v$v" --repo jdx/mise -p "$a" -p SHASUMS256.txt -D "$d"
+h=$(awk -v a="$a" "\$2 == a || \$2 == \"./\" a { n++; h = \$1 } END { if (n != 1) exit 1; print h }" "$d/SHASUMS256.txt")
+printf "%s  %s\n" "$h" "$d/$a" | shasum -a 256 -c -
+mv "$d/$a" "$d/mise"
+chmod +x "$d/mise"
+PATH="$d:$PATH" make mise-lock' _ <版> <OS>-<arch>
+```
+
 <!-- BEGIN_MAKE_TARGETS . -->
 
 | ターゲット | 説明 |
