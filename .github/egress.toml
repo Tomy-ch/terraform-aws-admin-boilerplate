@@ -459,6 +459,10 @@ classes = ["mise"]
 [job."go-test.yaml:test-mapping"]
 classes = ["mise"]
 
+# 週次の fuzz。setup-go で Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
+[job."go-fuzz-schedule.yaml:go-fuzz"]
+classes = ["mise"]
+
 [job."go-lint.yaml:go-lint"]
 classes = ["mise"]
 

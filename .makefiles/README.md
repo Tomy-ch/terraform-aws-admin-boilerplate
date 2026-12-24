@@ -280,6 +280,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `cover-gate` | 総カバレッジが下限以上かを検査 |
 | `go-fmt` | Go を整形 |
 | `go-fmt-check` | 整形済みであることを検査 |
+| `go-fuzz` | 運用機構の読み手の fuzz の対象を、それぞれ GO_FUZZ_TIME（既定 60s）ずつ走らせる（週次の go-fuzz-schedule.yaml） |
 | `go-lint` | Go を golangci-lint で検査 |
 | `go-test` | 運用機構のテストを実行 |
 | `go-test-cover` | カバレッジ付きでテストを実行 |

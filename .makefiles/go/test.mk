@@ -12,6 +12,15 @@ GO_TEST_GIT_POISON := env GIT_DIR=/dev/null/git-isolation-required GIT_INDEX_FIL
 go-test:
 	@$(GO_TOOL) $(GO_TEST_GIT_POISON) GOWORK=off go -C scripts test ./...
 
+# fuzz の対象1つあたりの時間（Go の時間の形）。
+GO_FUZZ_TIME ?= 60s
+
+.PHONY: go-fuzz ## 運用機構の読み手の fuzz の対象を、それぞれ GO_FUZZ_TIME（既定 60s）ずつ走らせる（週次の go-fuzz-schedule.yaml）
+##
+## 対象の列挙と起動は scripts/go-fuzz が持つ。対象が0件なら失敗で終える。
+go-fuzz:
+	@$(call RUN_SCRIPT,go-fuzz,run -fuzztime $(GO_FUZZ_TIME))
+
 .PHONY: go-test-cover ## カバレッジ付きでテストを実行
 go-test-cover:
 	@$(GO_TOOL) $(GO_TEST_GIT_POISON) GOWORK=off go -C scripts test -race -coverprofile=../coverage.out -covermode=atomic -count=1 ./...
