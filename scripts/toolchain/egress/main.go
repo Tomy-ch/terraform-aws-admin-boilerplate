@@ -187,72 +187,20 @@ func checkPaths(root string) error {
 // step の中で見つけた件数を、ファイル全体で名指しされた件数と突き合わせる（ADR-0702 決定15）。
 func scanJobs(name, data string) ([]target, error) {
 	split := workflow.SplitJobs(data)
-	if !split.Found || len(split.Jobs) == 0 {
-		return nil, xerrors.Wrap(errWorkflowNoJobs, name)
-	}
-	if l, ok := unclaimedLine(data, split); ok {
-		return nil, xerrors.Wrap(errJobUnparsed, fmt.Sprintf("%s %d 行目: %q", name, l.Number, l.Text))
-	}
-	for i, text := range strings.Split(data, "\n") {
-		if !commentRe.MatchString(text) && yamlAliasRe.MatchString(text) {
-			return nil, xerrors.Wrap(errYAMLAlias, fmt.Sprintf("%s %d 行目: %q", name, i+1, text))
-		}
+	if err := checkWorkflowShape(name, data, split); err != nil {
+		return nil, err
 	}
 	var targets []target
 	total := mentionsBullfrog(split.Preamble)
 	for _, job := range split.Jobs {
 		total += mentionsBullfrog(job.Lines)
-		key := name + ":" + job.ID
-		if i := slices.IndexFunc(job.Lines, func(l workflow.Line) bool { return shallowLineRe.MatchString(l.Text) }); i >= 0 {
-			return nil, xerrors.Wrap(errJobUnparsed, fmt.Sprintf("%s %d 行目: %q", key, job.Lines[i].Number, job.Lines[i].Text))
-		}
-		steps := workflow.SplitSteps(job)
-		if len(steps) == 0 {
-			if slices.ContainsFunc(job.Lines, func(l workflow.Line) bool { return reusableRe.MatchString(l.Text) }) {
-				continue
-			}
-			return nil, xerrors.Wrap(errJobUnparsed, fmt.Sprintf("%s %d 行目", key, job.Number))
-		}
-		var found []int
-		for i, st := range steps {
-			if mentionsBullfrog(st.Lines) > 0 {
-				found = append(found, i)
-			}
-		}
-		switch {
-		case len(found) == 0:
-			return nil, xerrors.Wrap(errStepMissing, key)
-		case len(found) > 2:
-			return nil, xerrors.Wrap(errStepDuplicate, key)
-		case found[0] != 0:
-			return nil, xerrors.Wrap(errStepNotFirst, fmt.Sprintf("%s %d 行目", key, steps[found[0]].Number))
-		case len(found) == 2 && found[1] == 1:
-			// 回復の step を持たない対。apply が三つ組へ書き直し、check は生成の形からのずれとして落とす。
-		case len(found) == 2 && found[1] == 2:
-			// 間の step は書き直す範囲に入るので、apply が黙って消す。生成した回復の step の name: を持つものだけを受け、
-			// 字面の違う回復は apply が書き直し、check は生成の形からのずれとして落とす。
-			if !generatedRecovery(steps[1]) {
-				return nil, xerrors.Wrap(errStepMalformed, fmt.Sprintf("%s %d 行目: 本体と再試行の間が生成した回復の step ではありません", key, steps[1].Number))
-			}
-		case len(found) == 2:
-			return nil, xerrors.Wrap(errStepNotFirst, fmt.Sprintf("%s %d 行目", key, steps[found[1]].Number))
-		case len(found) == 1 && len(steps) > 1 && steps[1].Lines[0].Text == harden.Recovery()[0]:
-			// 再試行の無い回復の step は書き直す範囲の外に残り、apply の後に回復の step が2つになる。
-			return nil, xerrors.Wrap(errStepMalformed, fmt.Sprintf("%s %d 行目: 再試行の無い回復の step です", key, steps[1].Number))
-		}
-		bullfrogs := make([]workflow.Step, 0, len(found))
-		for _, i := range found {
-			bullfrogs = append(bullfrogs, steps[i])
-		}
-		t, err := checkHarden(bullfrogs)
+		t, ok, err := scanJob(name+":"+job.ID, job)
 		if err != nil {
-			return nil, xerrors.Wrap(err, key)
+			return nil, err
 		}
-		if err := checkGuards(steps[found[len(found)-1]+1:]); err != nil {
-			return nil, xerrors.Wrap(err, key)
+		if ok {
+			targets = append(targets, t)
 		}
-		t.jobKey = key
-		targets = append(targets, t)
 	}
 	inSteps := 0
 	for _, t := range targets {
@@ -263,6 +211,92 @@ func scanJobs(name, data string) ([]target, error) {
 			fmt.Sprintf("%s: step の外で %s が名指しされています（step 内 %d 件 / 全体 %d 件）", name, bullfrogAction, inSteps, total))
 	}
 	return targets, nil
+}
+
+// checkWorkflowShape は、workflow が job を持ち、どの job にも属さない行と YAML のエイリアスを持たないことを確かめる。
+func checkWorkflowShape(name, data string, split workflow.Split) error {
+	if !split.Found || len(split.Jobs) == 0 {
+		return xerrors.Wrap(errWorkflowNoJobs, name)
+	}
+	if l, ok := unclaimedLine(data, split); ok {
+		return xerrors.Wrap(errJobUnparsed, fmt.Sprintf("%s %d 行目: %q", name, l.Number, l.Text))
+	}
+	for i, text := range strings.Split(data, "\n") {
+		if !commentRe.MatchString(text) && yamlAliasRe.MatchString(text) {
+			return xerrors.Wrap(errYAMLAlias, fmt.Sprintf("%s %d 行目: %q", name, i+1, text))
+		}
+	}
+	return nil
+}
+
+// scanJob は、key の job の bullfrog step の with: の範囲を返す。reusable workflow の呼び出しは対象外として
+// ok に false を返す。
+func scanJob(key string, job workflow.Job) (t target, ok bool, err error) {
+	if i := slices.IndexFunc(job.Lines, func(l workflow.Line) bool { return shallowLineRe.MatchString(l.Text) }); i >= 0 {
+		return target{}, false, xerrors.Wrap(errJobUnparsed, fmt.Sprintf("%s %d 行目: %q", key, job.Lines[i].Number, job.Lines[i].Text))
+	}
+	steps := workflow.SplitSteps(job)
+	if len(steps) == 0 {
+		if slices.ContainsFunc(job.Lines, func(l workflow.Line) bool { return reusableRe.MatchString(l.Text) }) {
+			return target{}, false, nil
+		}
+		return target{}, false, xerrors.Wrap(errJobUnparsed, fmt.Sprintf("%s %d 行目", key, job.Number))
+	}
+	found := bullfrogSteps(steps)
+	if err := checkStepPlacement(key, steps, found); err != nil {
+		return target{}, false, err
+	}
+	bullfrogs := make([]workflow.Step, 0, len(found))
+	for _, i := range found {
+		bullfrogs = append(bullfrogs, steps[i])
+	}
+	t, err = checkHarden(bullfrogs)
+	if err != nil {
+		return target{}, false, xerrors.Wrap(err, key)
+	}
+	if err := checkGuards(steps[found[len(found)-1]+1:]); err != nil {
+		return target{}, false, xerrors.Wrap(err, key)
+	}
+	t.jobKey = key
+	return t, true, nil
+}
+
+// bullfrogSteps は、bullfrog を名指す step の添字を昇順で返す。
+func bullfrogSteps(steps []workflow.Step) []int {
+	var found []int
+	for i, st := range steps {
+		if mentionsBullfrog(st.Lines) > 0 {
+			found = append(found, i)
+		}
+	}
+	return found
+}
+
+// checkStepPlacement は、found（bullfrog を名指す step の添字）が、先頭の本体、または本体・生成した回復・再試行の
+// 並びであることを確かめる。
+func checkStepPlacement(key string, steps []workflow.Step, found []int) error {
+	switch {
+	case len(found) == 0:
+		return xerrors.Wrap(errStepMissing, key)
+	case len(found) > 2:
+		return xerrors.Wrap(errStepDuplicate, key)
+	case found[0] != 0:
+		return xerrors.Wrap(errStepNotFirst, fmt.Sprintf("%s %d 行目", key, steps[found[0]].Number))
+	case len(found) == 2 && found[1] == 1:
+		// 回復の step を持たない対。apply が三つ組へ書き直し、check は生成の形からのずれとして落とす。
+	case len(found) == 2 && found[1] == 2:
+		// 間の step は書き直す範囲に入るので、apply が黙って消す。生成した回復の step の name: を持つものだけを受け、
+		// 字面の違う回復は apply が書き直し、check は生成の形からのずれとして落とす。
+		if !generatedRecovery(steps[1]) {
+			return xerrors.Wrap(errStepMalformed, fmt.Sprintf("%s %d 行目: 本体と再試行の間が生成した回復の step ではありません", key, steps[1].Number))
+		}
+	case len(found) == 2:
+		return xerrors.Wrap(errStepNotFirst, fmt.Sprintf("%s %d 行目", key, steps[found[1]].Number))
+	case len(found) == 1 && len(steps) > 1 && steps[1].Lines[0].Text == harden.Recovery()[0]:
+		// 再試行の無い回復の step は書き直す範囲の外に残り、apply の後に回復の step が2つになる。
+		return xerrors.Wrap(errStepMalformed, fmt.Sprintf("%s %d 行目: 再試行の無い回復の step です", key, steps[1].Number))
+	}
+	return nil
 }
 
 // generatedRecovery は、step が生成した回復の step の name: で始まり、空行とコメントの行を持たないかを返す。
