@@ -118,6 +118,7 @@ Makefile                                   @Tomy-ch
 # scripts/go.mod・scripts/go.sum は上に行があり、同じ検査が対象として求める。
 docker-compose.yaml                        @Tomy-ch
 docker/tools/Dockerfile                    @Tomy-ch
+scripts/compose-run/                       @Tomy-ch
 conftest/hcl/                              @Tomy-ch
 scripts/infra-code-gate/                   @Tomy-ch
 scripts/hcl-input/                         @Tomy-ch

@@ -606,6 +606,9 @@ const canaryCompose = "services:\n" +
 	"  github_token:\n" +
 	"    environment: GITHUB_TOKEN\n"
 
+// canaryHostArgs は、canaryRunner の composeHostLauncher の行（改行を除く）です。
+var canaryHostArgs = composeHostLauncher + " = " + hostUnsetValues[composeHostLauncher]
+
 // canaryCase は、土台の形を1か所だけ崩した組と、判定が挙げるべき違反の文です。
 type canaryCase struct {
 	runner  string
@@ -678,13 +681,12 @@ var canaryCases = map[string]canaryCase{
 		want:    "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
 	},
 	"ツールランナーが起動に使う前置きが無い": {
-		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_ARGS = "+hostUnsetValues["RUN_SCRIPT_HOST_ARGS"]+"\n", "", 1),
+		runner:  strings.Replace(canaryRunner, canaryHostArgs+"\n", "", 1),
 		compose: canaryCompose,
 		want:    "前置き RUN_SCRIPT_HOST_ARGS が見つかりません",
 	},
 	"ツールランナーが起動に使う前置きが、ビルドの前に token を外さない": {
-		runner: strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_ARGS = "+hostUnsetValues["RUN_SCRIPT_HOST_ARGS"],
-			"RUN_SCRIPT_HOST_ARGS = "+strings.ReplaceAll(hostUnsetValues["RUN_SCRIPT_HOST_ARGS"], buildUnset, "("), 1),
+		runner:  strings.Replace(canaryRunner, canaryHostArgs, strings.ReplaceAll(canaryHostArgs, buildUnset, "("), 1),
 		compose: canaryCompose,
 		want:    "RUN_SCRIPT_HOST_ARGS: COMPOSE_RUN が token を渡したまま起動するので",
 	},

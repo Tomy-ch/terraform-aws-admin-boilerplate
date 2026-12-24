@@ -465,6 +465,7 @@
         "Makefile",
         "docker-compose.yaml",
         "docker/tools/Dockerfile",
+        "scripts/compose-run/**",
         "scripts/infra-code-gate/**",
         "scripts/oidc-job-lint/**",
         "scripts/tf-job-lint/**",
