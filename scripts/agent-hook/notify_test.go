@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -985,7 +986,7 @@ func Test_docLines(t *testing.T) {
 			require.NoError(t, os.Chmod(locked, 0))
 			t.Cleanup(func() { _ = os.Chmod(locked, 0o750) }) //nolint:gosec // G302: テストの後片付けで、元の権限へ戻す
 			_, err := docLines(tree, tree, []string{"docs/locked/a.md"}, routes)
-			require.Error(t, err)
+			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})
 }
@@ -996,18 +997,21 @@ func Test_hasDotDot(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for p, want := range map[string]bool{
-			"../a.md":      true,
-			"a/../b.md":    true,
-			"/w/a/..":      true,
-			"..":           true,
-			"a..b.md":      false,
-			"x..y/z.md":    false,
-			"/w/docs/a.md": false,
+		for name, tc := range map[string]struct {
+			p    string
+			want bool
+		}{
+			"先頭の段の ..":        {p: "../a.md", want: true},
+			"途中の段の ..":        {p: "a/../b.md", want: true},
+			"末尾の段の ..":        {p: "/w/a/..", want: true},
+			".. だけ":           {p: "..", want: true},
+			"名前の一部の .. は段でない": {p: "a..b.md", want: false},
+			"ディレクトリ名の一部の .. も段でない": {p: "x..y/z.md", want: false},
+			".. を含まない": {p: "/w/docs/a.md", want: false},
 		} {
-			t.Run(p, func(t *testing.T) {
+			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				assert.Equal(t, want, hasDotDot(p))
+				assert.Equal(t, tc.want, hasDotDot(tc.p))
 			})
 		}
 	})

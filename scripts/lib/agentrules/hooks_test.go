@@ -205,6 +205,13 @@ func Test_validateHooks(t *testing.T) {
 			require.NoError(t, validateHooks([]HookRow{ok, other}))
 		})
 
+		t.Run("matcher だけ違う行を受ける", func(t *testing.T) {
+			t.Parallel()
+			other := ok
+			other.Matcher = "startup"
+			require.NoError(t, validateHooks([]HookRow{ok, other}))
+		})
+
 		t.Run("行が無くても受ける", func(t *testing.T) {
 			t.Parallel()
 			require.NoError(t, validateHooks(nil))
@@ -231,6 +238,13 @@ func Test_validateHooks(t *testing.T) {
 		t.Run("同じ行が2つなら ErrTable", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, validateHooks([]HookRow{ok, ok}), ErrTable)
+		})
+
+		t.Run("timeout だけ違う同じ行も ErrTable", func(t *testing.T) {
+			t.Parallel()
+			other := ok
+			other.Timeout = ok.Timeout + 1
+			require.ErrorIs(t, validateHooks([]HookRow{ok, other}), ErrTable)
 		})
 	})
 }
