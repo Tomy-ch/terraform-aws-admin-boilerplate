@@ -30,3 +30,5 @@ zizmor-audit:
 ## 先頭にコマンド文字列が混ざる壊れ方をする。
 zizmor-sarif:
 	@$(GO_TOOL) zizmor --no-progress --format sarif $(ZIZMOR_TARGET)
+
+override AI_QUIET_EXCLUDE += zizmor-audit zizmor-sarif

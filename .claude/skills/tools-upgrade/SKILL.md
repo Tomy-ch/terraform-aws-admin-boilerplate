@@ -14,7 +14,7 @@ description: >-
 ずれる**（`scripts/README.md` の `tool-cooldown/` の行がその理由を述べている）。
 
 **Terraform の provider の版も同じ棚卸しに出る。** `providers/.terraform.lock.hcl` の provider を Terraform Registry の
-公開時刻でレジストリの窓に照らす。上げるときは `providers/providers.toml` の版を変え、`make tf-providers-lock` で
+公開時刻でレジストリの窓に照らす。上げるときは `providers/providers.toml` の版を変え、`make ai-tf-providers-lock` で
 正本と root の lock を作り直す（`providers/README.md`）。
 
 ## 窓がツールではなくバックエンドで決まる理由
@@ -118,7 +118,7 @@ triage は報告のみで、宣言も bypass も窓も触らない。
 `go` / `node` / `python` を上げたなら、写し（`scripts/go.mod`、`docker/tools/Dockerfile`）が追随する。
 
 ```sh
-make versions-apply
+make ai-versions-apply
 ```
 
 ただし**ランタイムの版上げはこのスキルの仕事ではない** —— `go` は `/go-upgrade` が、そこに付随する
@@ -130,9 +130,9 @@ digest の貼り直しまで含めて持っている。
 `RUNNER_MODE=host` の起動が frozen の不一致で落ちる。
 
 ```sh
-make versions-apply
-make node-tools-lock
-make node-tools-lock-check
+make ai-versions-apply
+make ai-node-tools-lock
+make ai-node-tools-lock-check
 ```
 
 `pypi:` の道具（`pypi:graphifyy`）を上げたなら、版を `python/graphify.in` へ写し、lockfile を作り直す。
@@ -142,19 +142,19 @@ lockfile を作り直さないと、`make py-lock-check` が宣言とのずれ�
 窓が明けるのを待つ（窓から外す口は無い）。
 
 ```sh
-make versions-apply
-make py-lock
-make py-lock-check
+make ai-versions-apply
+make ai-py-lock
+make ai-py-lock-check
 ```
 
 ### 6. 検証
 
 ```sh
 make tool-cooldown-audit     # 全件を並べる。窓では落とさない
-make tool-cooldown-gate BASE=origin/$(make -s base-branch)
-make versions-check
-make go-lint
-make go-test
+make ai-tool-cooldown-gate BASE=origin/$(make -s base-branch)
+make ai-versions-check
+make ai-go-lint
+make ai-go-test
 ```
 
 `gate` は base ref と比較して落とす。**窓に捕まったなら、それは正しく働いている** —— バイパスを
@@ -185,9 +185,9 @@ make go-test
 - [ ] 窓待ちを triage したのは、答えが人の行動を変えるときだけである
 - [ ] 窓待ちに**明ける日付**を添え、「待つ」を選べる形にした
 - [ ] `AskUserQuestion` で上げる集合を確定させ、承認されたものだけ書き換えた
-- [ ] ランタイムを上げたなら `make versions-apply` を走らせた（`go` は `/go-upgrade` へ回した）
-- [ ] `npm:` の道具を上げたなら `make versions-apply` と `make node-tools-lock` を走らせ、`make node-tools-lock-check` が通った
-- [ ] `pypi:` の道具を上げたなら `make versions-apply` と `make py-lock` を走らせ、`make py-lock-check` が通った
+- [ ] ランタイムを上げたなら `make ai-versions-apply` を走らせた（`go` は `/go-upgrade` へ回した）
+- [ ] `npm:` の道具を上げたなら `make ai-versions-apply` と `make ai-node-tools-lock` を走らせ、`make ai-node-tools-lock-check` が通った
+- [ ] `pypi:` の道具を上げたなら `make ai-versions-apply` と `make ai-py-lock` を走らせ、`make ai-py-lock-check` が通った
 - [ ] `tool-cooldown-audit` / `gate` / `versions-check` / `go-lint` / `go-test` を走らせ、出力を
       そのまま報告した
 - [ ] バイパスを書いたなら、理由と失効期限を書いた

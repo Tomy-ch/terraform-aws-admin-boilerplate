@@ -3,7 +3,7 @@ name: manage-skill
 description: >-
   Create, update, evaluate, and optimize skills under this repository's `.claude/skills/`, wrapping Anthropic's official `skill-creator` methodology and layering this repo's conventions on top. This is the single entry point for ANY change to an existing skill under `.claude/skills/`; ALWAYS use it before hand-editing a `SKILL.md`. Use this WHENEVER the user wants to update / modify / change / edit / fix / improve / refactor / rename / extend / adjust / tune an existing skill — its steps, `description`, frontmatter, or behavior — or to build a new skill, author/scaffold a `/<name>` command, turn a repeated workflow into a skill, tune a skill's triggering description, compress descriptions that have grown into restatements of the body, normalize ones that have gone stale against it, or run evals/benchmarks on a skill — even if they don't say the word "skill-creator". Japanese triggers also apply, e.g. 「スキルを更新したい」「スキルを修正して」「このスキルの手順 / description / 挙動を変えて」「description が長い / 古い」. Do NOT use it for editing canonical docs (`docs/**`, `README.md`), other AI-tool configs (`.cursor/`, `.gemini/`, Copilot), or generated content.
 argument-hint: '[skill-name] [--update|--new|--optimize]'
-allowed-tools: Bash(ls:*), Bash(make md-lint:*), Bash(make help:*), Read, Write, Edit, Glob, Grep, AskUserQuestion, Skill, Agent
+allowed-tools: Bash(ls:*), Bash(make ai-md-lint:*), Bash(make help:*), Read, Write, Edit, Glob, Grep, AskUserQuestion, Skill, Agent
 ---
 
 # Manage Skill
@@ -126,9 +126,9 @@ improve）で続けてよいかを訊く。**「公式の手順に従った」�
 
 新設・更新のたびに、名指しした先が実在することを**機械で**確かめる。読み返すだけでは見つからない。
 
-- `make skill-lint` —— `make` target / `/<skill>` / パス。`.claude/skills/**` の Markdown が
+- `make ai-skill-lint` —— `make` target / `/<skill>` / パス。`.claude/skills/**` の Markdown が
   inline code span で名指ししたものを見る。フェンスの中は例示なので見ない。
-- `make adr-lint` —— ADR の番号と slug。`docs/adr/` の**外**から指すパス形式のリンクも見る。
+- `make ai-adr-lint` —— ADR の番号と slug。`docs/adr/` の**外**から指すパス形式のリンクも見る。
 
 どちらも exit code で確かめる。出力を眺めて「通ったようだ」と書かない。
 
@@ -218,12 +218,12 @@ gitignore された `tmp/` の下（例 `tmp/skills/manage-skill/<skill-name>-wo
   `description`。
 - `description` が §2 の採用基準を通る —— 起動の判断を助けない行が無く、本体が支えない主張が無く、
   本体が持っていない事実を消していない。
-- **§4 の走査を走らせた** —— `make skill-lint` と `make adr-lint` が、どちらも exit code 0 で返った。
+- **§4 の走査を走らせた** —— `make ai-skill-lint` と `make ai-adr-lint` が、どちらも exit code 0 で返った。
 - 評価の成果物を commit していない（ワークスペースは gitignore された `tmp/` の下）。
 - 保護された経路へ触れていない。変更は `.claude/skills/**` に限られている。
 - 答えを知らない実際の問題で1度通し、契約に欄が無かった場所・埋められなかった欄をすべて直した。
 - ユーザーが出力を確認し、納得している（公式のループ）。
-- `make md-lint` が通る。
+- `make ai-md-lint` が通る。
 - 新しく足したか中身を変えたスキル・役が Claude 専用でないなら、検証の後に `/sync-ai` を、この環境を
   移す元として起動した。`make skill-lint` がその存在の半分を見る —— 片側にしか無いスキル・役は落ちる。
   Claude 専用として置くなら、理由を添えて `scripts/skill-lint/` の例外の宣言へ載せる。

@@ -70,7 +70,7 @@ func fetchOne(tf tfCommand, d string, stderr io.Writer) error {
 	init := tf(d, "init")
 	init.Stdout, init.Stderr = &initLog, &initLog
 	initErr := init.Run()
-	if err := os.WriteFile(filepath.Join(d, "init.log"), initLog.Bytes(), outPerm); err != nil {
+	if err := os.WriteFile(filepath.Join(d, "init.log"), initLog.Bytes(), logPerm); err != nil {
 		return xerrors.Wrapf(err, "%s の init.log の書き込み", d)
 	}
 	if initErr != nil {

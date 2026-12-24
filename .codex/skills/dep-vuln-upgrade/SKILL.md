@@ -81,7 +81,7 @@ go -C scripts mod tidy
 ### 4. クールダウンの判定を受ける
 
 ```sh
-make go-cooldown-gate BASE=origin/$(make -s base-branch)
+make ai-go-cooldown-gate BASE=origin/$(make -s base-branch)
 ```
 
 窓は7日。ゲートは直接要求を判定し、間接要求は報告する。**捕まったら、それは正しく働いている。**
@@ -98,9 +98,9 @@ make go-cooldown-gate BASE=origin/$(make -s base-branch)
 ### 5. 検証
 
 ```sh
-make go-tidy-check
-make go-test
-make go-lint
+make ai-go-tidy-check
+make ai-go-test
+make ai-go-lint
 make trivy-fs
 make govulncheck
 ```
@@ -128,7 +128,7 @@ make govulncheck
 - [ ] 各モジュールが直接か間接か、`mod why` で木に在る理由を確かめた
 - [ ] **名指しされたものだけ**を上げた（`go get -u ./...` を混ぜていない）
 - [ ] major をまたぐ版上げ、親を巻き込む版上げは 利用者に確認した
-- [ ] `make go-cooldown-gate` を走らせ、捕まったなら判断をユーザーへ返した
+- [ ] `make ai-go-cooldown-gate` を走らせ、捕まったなら判断をユーザーへ返した
 - [ ] `go-tidy-check` / `go-test` / `go-lint` / `trivy-fs` を走らせ、出力をそのまま報告した
 - [ ] `trivy-fs` が当該 CVE を報告しなくなったことを確かめた
 - [ ] 抑止を足したなら、理由・影響・撤回条件を書いた

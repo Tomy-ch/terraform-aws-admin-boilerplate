@@ -495,7 +495,7 @@ func Test_createDeployBranch(t *testing.T) {
 	t.Run("宣言に無い env は GitHub に問わずに errNoDeployEnv", func(t *testing.T) {
 		t.Parallel()
 		f, c := newFakeGitHub(t, map[string]fakeResponse{})
-		require.ErrorIs(t, createDeployBranch(context.Background(), root, c, repo, "prd", &bytes.Buffer{}), errNoDeployEnv)
+		require.ErrorIs(t, createDeployBranch(context.Background(), root, c, repo, "stg", &bytes.Buffer{}), errNoDeployEnv)
 		assert.Zero(t, requestCount(f))
 	})
 
@@ -619,7 +619,7 @@ func Test_deployBranchExists(t *testing.T) {
 		})
 	}
 
-	for name, env := range map[string]string{"宣言に無い env": "prd", "空の env": ""} {
+	for name, env := range map[string]string{"宣言に無い env": "stg", "空の env": ""} {
 		t.Run(name+"は GitHub に問わずに errNoDeployEnv", func(t *testing.T) {
 			t.Parallel()
 			f, c := newFakeGitHub(t, map[string]fakeResponse{})

@@ -128,6 +128,43 @@ func Statements(file, content string) []Statement {
 	return out
 }
 
+// File は、include を辿って読んだ1つのファイル。Name は root からの相対パスである。
+type File struct {
+	Name    string
+	Content string
+}
+
+// Files は、Read と同じ辿り方と検査で読んだファイルを、辿った順に返します。recipe の行と define の本文を読む道具が使う。
+func Files(root string) ([]File, error) {
+	files, err := readMakefiles(root)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]File, len(files))
+	for i, f := range files {
+		out[i] = File{Name: f.name, Content: f.content}
+	}
+
+	return out, nil
+}
+
+// Line は、`\` の行継続をつないだ1行。No は継続の始まりの行番号である。
+type Line struct {
+	No   int
+	Text string
+}
+
+// Lines は、content を、`\` の行継続をつないだ行に分けて返します。つなぎ方は Statements と同じである。
+func Lines(content string) []Line {
+	ls := logicalLines(content)
+	out := make([]Line, len(ls))
+	for i, l := range ls {
+		out[i] = Line{No: l.no, Text: l.text}
+	}
+
+	return out
+}
+
 // DefineName は、行頭の空白を除いた text が define の始まりなら、定義する変数の名前を返します。
 func DefineName(text string) (string, bool) {
 	m := defineRe.FindStringSubmatch(text)

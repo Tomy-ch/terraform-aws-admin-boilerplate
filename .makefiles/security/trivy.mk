@@ -8,18 +8,33 @@ TRIVY_FORMAT ?= table
 
 TRIVY_SKIP_FLAGS := --skip-version-check
 
-TRIVY_VULN_FLAGS := --scanners vuln --pkg-types library --severity CRITICAL,HIGH,MEDIUM
+TRIVY_VULN_SEVERITY := CRITICAL,HIGH,MEDIUM
+
+TRIVY_VULN_FLAGS := --scanners vuln --pkg-types library --severity $(TRIVY_VULN_SEVERITY)
 
 TRIVY_CONFIG_SEVERITY := CRITICAL,HIGH,MEDIUM
 
 .PHONY: trivy-config ## Terraform と Dockerfile の誤設定を検査（閾値は TRIVY_CONFIG_SEVERITY）
-## 引数の実体（閾値の一覧、canary、走査の対象の数え方）は scripts/iac-scan が持つ。
+## 引数の実体（閾値の一覧、canary、走査の対象の数え方）は scripts/iac-scan が持つ。走査の前に、検査の宣言の paths が
+## 走査の読むファイルを覆うことを trivy-paths が確かめる。
 trivy-config:
+	@$(call RUN_SCRIPT,iac-scan,trivy-paths -base "$(TF_BASE)")
 	@$(call RUN_SCRIPT,iac-scan,trivy-config -base "$(TF_BASE)" -severity $(TRIVY_CONFIG_SEVERITY) -format $(TRIVY_FORMAT) $(TF_ROOTS))
 
 .PHONY: trivy-fs ## 依存の既知脆弱性を検査（報告のみ。ブロック判定は trivy-fs-release が持つ）
 trivy-fs:
 	@$(GO_TOOL) trivy fs $(TRIVY_VULN_FLAGS) --ignore-unfixed --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) .
+
+.PHONY: trivy-image ## 組んだイメージの OS のパッケージと道具の既知脆弱性を検査（報告のみ。IMAGE= で対象を渡す）
+##
+## docker の daemon にあるイメージを読むので、ツールランナーの中ではなくホストの trivy で走らせる。
+## --list-all-pkgs は json に読んだパッケージの一覧を載せ、走査が何も読まなかった形を呼び手が見分けられるようにする。
+## make がコマンドラインの値を recipe の環境へ渡すときに展開しないよう、IMAGE を unexport する。
+unexport IMAGE
+trivy-image: export TRIVY_IMAGE = $(call literal_value,IMAGE)
+trivy-image:
+	@test -n "$$TRIVY_IMAGE" || { echo "❌ trivy-image: IMAGE=<イメージ> を渡してください" >&2; exit 2; }
+	@trivy image --scanners vuln --pkg-types os,library --severity $(TRIVY_VULN_SEVERITY) --ignore-unfixed --list-all-pkgs --exit-code 0 $(TRIVY_SKIP_FLAGS) --format $(TRIVY_FORMAT) -- "$$TRIVY_IMAGE"
 
 .PHONY: trivy-fs-release ## 修正版のない脆弱性も含めて依存を検査（リリース昇格ゲート）
 trivy-fs-release:
@@ -35,3 +50,5 @@ trivy-license:
 ##
 trivy-secret:
 	@$(call RUN_SCRIPT,secret-scan,"$$@") secret-scan trivy -format "$(TRIVY_FORMAT)"
+
+override AI_QUIET_EXCLUDE += trivy-fs trivy-license trivy-image
