@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"scripts/lib/checksdecl"
 )
 
 func Test_indexDecl(t *testing.T) {
@@ -36,11 +38,18 @@ func Test_indexDecl(t *testing.T) {
 		require.ErrorIs(t, err, errIndexEntry)
 	})
 
-	t.Run("checks.json を解釈できなければ誤りを返す", func(t *testing.T) {
+	t.Run("checks.json を解釈できなければ ErrDecl を返す", func(t *testing.T) {
 		t.Parallel()
 
 		_, _, err := indexDecl(newFakeIndex("{"))
-		require.Error(t, err)
+		require.ErrorIs(t, err, checksdecl.ErrDecl)
+	})
+
+	t.Run("checks.json に検査が1つも無ければ ErrNoChecks を返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := indexDecl(newFakeIndex(`{"checks":[]}`))
+		require.ErrorIs(t, err, checksdecl.ErrNoChecks)
 	})
 }
 

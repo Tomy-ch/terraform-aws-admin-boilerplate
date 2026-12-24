@@ -80,6 +80,22 @@ func Test_countUser(t *testing.T) {
 		assert.Equal(t, counts{toolFailures: 1, prompts: 1}, c)
 	})
 
+	t.Run("空の文字列は依頼に数えない", func(t *testing.T) {
+		t.Parallel()
+
+		var c counts
+		countUser(&c, "", nil)
+		assert.Equal(t, counts{}, c)
+	})
+
+	t.Run("本文が空の text のブロックも依頼として数える", func(t *testing.T) {
+		t.Parallel()
+
+		var c counts
+		countUser(&c, "", []contentBlock{{Type: "text"}})
+		assert.Equal(t, counts{prompts: 1}, c)
+	})
+
 	t.Run("道具の結果だけの行は依頼に数えない", func(t *testing.T) {
 		t.Parallel()
 
