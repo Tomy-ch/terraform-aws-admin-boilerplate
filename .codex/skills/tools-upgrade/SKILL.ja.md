@@ -1,8 +1,4 @@
----
-name: tools-upgrade
-description: >-
-  Audit pinned mise tools (including PyPI tools) and Terraform providers and update the approved set (「道具の版を棚卸しして」). Use for periodic checks, expired cooldowns and advisory-driven updates (advisory). Exclude runtimes, action and image pins, and advisory-named Go modules. Use $go-upgrade for Go and $supply-chain-triage for evidence on one held version.
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # Tool Version Upgrade
 
@@ -26,22 +22,22 @@ description: >-
 棚卸しの結果には含め、今回の更新候補からは外す。ランタイムの更新時は宣言を書き換える前に
 `make tool-cooldown-candidate` で候補を照合する（`scripts/README.md` の `tool-cooldown/`）。
 
-## When to Use
+## 使う場面
 
 - 定期の棚卸し（月次 / 四半期）
 - セキュリティ勧告のあと
 - 窓で止まっていた版が、明けたので採りに行くとき
 
-Do NOT use it for:
+使わない場面:
 
 - **Go のランタイム** — `$go-upgrade`。写しへの伝播（`scripts/go.mod` と Dockerfile）が違う
 - **node / python のランタイム** — 同じく `mise.toml` を直したら `make versions-apply` が要る
 - GitHub Actions / Docker image の固定 — `$actions-pin` / `$images-pin`
 - 勧告が名指しした1件の依存 — そちらは `go.mod` の話で、このスキルの対象ではない
 
-## Arguments
+## 引数
 
-| Token | 意味 | 既定 |
+| トークン | 意味 | 既定 |
 | --- | --- | --- |
 | `advisory` | 勧告を起点にした実行。窓待ちの全件を `$supply-chain-triage` へ回す | 棚卸し（triage は既定で走らせない） |
 
@@ -173,7 +169,7 @@ make ai-go-test
 上げた版、窓で見送った版とその明ける日付、triage を回したならその判定、各ゲートの出力。
 **commit も push もしない。**
 
-## Notes
+## 注記
 
 - **上流を確認できなかったものを「最新」と読まない。** 数が0でないまま報告を終えない。
 - **バイパスは最後の手段である。** 理由を書けないものは抑止せず、値そのものを直す（ADR-0501 決定13）。
@@ -182,7 +178,7 @@ make ai-go-test
 - 道具はそのまま実行する。version manager のサブコマンドで包まない（ADR-0501 決定20）。
 - このスキルは push しない。
 
-## Checklist
+## 確認の一覧
 
 - [ ] `make tool-cooldown-outdated` を走らせ、3つの数をそのまま報告した
 - [ ] 「上流を確認できず」が0件でないまま進めていない

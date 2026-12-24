@@ -1,8 +1,4 @@
----
-name: tools-upgrade
-description: >-
-  Audit the tool versions pinned in `mise.toml` `[tools]` (and the Terraform provider versions pinned in `providers/providers.toml`) against upstream latest and apply the ones the user approves. The classification is not re-derived here — `make tool-cooldown-outdated` already resolves each tool's backend through `mise registry`, applies the window that backend deserves (14 days for GitHub Releases, 7 for package registries), and reports 今すぐ上げられる / 窓待ち / 上流を確認できず. This skill reads that verdict, hands every 窓待ち entry to `/supply-chain-triage` when the answer would change what the user does, confirms the set, edits `mise.toml`, and re-runs the gates. Use on a routine cadence or after a security advisory. Do NOT use it to upgrade the Go runtime (`/go-upgrade` — the downstream propagation differs), to pin GitHub Actions or Docker images (`/actions-pin`, `/images-pin`), or to patch one advisory-named dependency.
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # Tool Version Upgrade
 
@@ -26,22 +22,22 @@ description: >-
 このスキルの更新候補からは外す。ランタイムを上げるときは、宣言を書き換える前に
 `make tool-cooldown-candidate` で候補を照らす（`scripts/README.md` の `tool-cooldown/` の行）。
 
-## When to Use
+## 使う場面
 
 - 定期の棚卸し（月次 / 四半期）
 - セキュリティ勧告のあと
 - 窓で止まっていた版が、明けたので採りに行くとき
 
-Do NOT use it for:
+使わない場面:
 
 - **Go のランタイム** — `/go-upgrade`。写しへの伝播（`scripts/go.mod` と Dockerfile）が違う
 - **node / python のランタイム** — 同じく `mise.toml` を直したら `make versions-apply` が要る
 - GitHub Actions / Docker image の固定 — `/actions-pin` / `/images-pin`
 - 勧告が名指しした1件の依存 — そちらは `go.mod` の話で、このスキルの対象ではない
 
-## Arguments
+## 引数
 
-| Token | 意味 | 既定 |
+| トークン | 意味 | 既定 |
 | --- | --- | --- |
 | `advisory` | 勧告を起点にした実行。窓待ちの全件を `/supply-chain-triage` へ回す | 棚卸し（triage は既定で走らせない） |
 
@@ -169,7 +165,7 @@ make ai-go-test
 上げた版、窓で見送った版とその明ける日付、triage を回したならその判定、各ゲートの出力。
 **commit も push もしない。**
 
-## Notes
+## 注記
 
 - **上流を確認できなかったものを「最新」と読まない。** 数が0でないまま報告を終えない。
 - **バイパスは最後の手段である。** 理由を書けないものは抑止せず、値そのものを直す（ADR-0501 決定13）。
@@ -178,7 +174,7 @@ make ai-go-test
 - 道具はそのまま実行する。version manager のサブコマンドで包まない（ADR-0501 決定20）。
 - このスキルは push しない。
 
-## Checklist
+## 確認の一覧
 
 - [ ] `make tool-cooldown-outdated` を走らせ、3つの数をそのまま報告した
 - [ ] 「上流を確認できず」が0件でないまま進めていない
