@@ -942,23 +942,15 @@ type MakeVerdict struct {
 // ErrUnknownName、classifiedPrefixes の target が rules に無ければ ErrUnclassified、行の形が誤りなら ErrTable、
 // 読み取りの recipe が合わなければ ErrReadRecipe。unmask の target は rules で読み取りに分類したものに限る。
 func MakeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unmask map[string][]string) (map[string]MakeVerdict, error) {
-	return makeVerdicts(m, recipes, rules, unmask, forbiddenNames, true)
+	return makeVerdicts(m, recipes, rules, unmask, true)
 }
 
 // GuardMakeVerdicts は、コマンドが走る木の make の宣言から、guard が使う判定を返します。
 //
-// その木に規則の無い名前（Codex の名前で挙げた target は宣言の無いもの、名指しの分類・旧名・伏せを外す代入は宣言も
-// 明示の規則も無いもの）は外し、recipe が名指しと合わない読み取りと分類の無い classifiedPrefixes の target は規則なしに
+// その木に規則の無い名前（名指しの分類・旧名・伏せを外す代入は、宣言も明示の規則も無いもの）は外し、recipe が名指しと合わない読み取りと分類の無い classifiedPrefixes の target は規則なしに
 // する。伏せを外す代入は通常の判定と独立に、宣言した target すべてに残す。改名の前の名前（renamedTargets）は今の名前と
 // 同じ判定にする。表に無いゴールは UnlistedVerdict が判定する。
 func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]MakeVerdict, error) {
-	declared := m.declared()
-	names := map[string]string{}
-	for n, why := range forbiddenNames {
-		if declared[n] {
-			names[n] = why
-		}
-	}
 	var rules []MakeRule
 	for _, r := range makeRules {
 		if !m.Has(r.Target) {
@@ -981,7 +973,7 @@ func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]Make
 		}
 	}
 
-	return makeVerdicts(m, recipes, rules, unmask, names, false)
+	return makeVerdicts(m, recipes, rules, unmask, false)
 }
 
 // Has は、name が宣言した target か、規則の target（宣言の無い規則・パターン規則を当てた名前を含む）かを返します。
@@ -1153,13 +1145,10 @@ func claudeDirect(name string, rules map[string]MakeRule) Verdict {
 // read は、行が読み取りとして入口（Entry か Program）を名指し、recipe を照らす行かを返します。
 func (r MakeRule) read() bool { return r.Entry != "" || r.Program != "" }
 
-// makeVerdicts は、Codex の名前で挙げる target を names とした MakeVerdicts。strict が false なら（guard）、宣言に無い
-// rules の target と、分類の無い classifiedPrefixes の target を誤りにしない。
-func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unmask map[string][]string, names map[string]string, strict bool) (map[string]MakeVerdict, error) {
+// makeVerdicts は MakeVerdicts の本体。strict が false なら（guard）、宣言に無い rules の target と、分類の無い
+// classifiedPrefixes の target を誤りにしない。
+func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unmask map[string][]string, strict bool) (map[string]MakeVerdict, error) {
 	if err := validateMakeRules(rules, makePrefixes); err != nil {
-		return nil, err
-	}
-	if _, err := directClass(m.targets, m.prereqs, names); err != nil {
 		return nil, err
 	}
 	byName, err := indexRules(m, recipes, rules, strict)
