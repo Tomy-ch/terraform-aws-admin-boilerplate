@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -289,6 +290,58 @@ func Test_discover(t *testing.T) {
 		_, err := discover(dir, nil)
 		require.ErrorIs(t, err, errRead)
 	})
+}
+
+func Test_skipDir(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{"testdata": true, ".git": true, "_skip": true, "lib": false, "test-data": false} {
+		assert.Equal(t, want, skipDir(name), name)
+	}
+}
+
+func Test_fileTargets(t *testing.T) {
+	t.Parallel()
+	bc := build.Default
+
+	t.Run("テストでないファイルと、ビルドされないテストのファイルは、対象なしで誤りも返さない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{"a/a.go": "package broken {", "a/a_plan9_test.go": "package broken {"})
+		for _, rel := range []string{"a/a.go", "a/a_plan9_test.go"} {
+			got, err := fileTargets(dir, filepath.Join(dir, rel), &bc)
+			require.NoError(t, err, rel)
+			assert.Empty(t, got, rel)
+		}
+	})
+
+	t.Run("対象を、scripts からの相対の package と名前で、宣言の順に返す", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{"lib/a/a_test.go": twoTargets})
+		got, err := fileTargets(dir, filepath.Join(dir, "lib/a/a_test.go"), &bc)
+		require.NoError(t, err)
+		assert.Equal(t, []target{{Pkg: "./lib/a", Name: "FuzzB"}, {Pkg: "./lib/a", Name: "FuzzA"}}, got)
+	})
+
+	t.Run("数が合わなければ errCount、解釈できなければ errRead", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{
+			"a/count_test.go": "package a\n\nimport \"testing\"\n\nfunc FuzzA(t *testing.T) {}\n",
+			"a/parse_test.go": "package a\nfunc FuzzB(f *testing.F) {",
+		})
+		_, err := fileTargets(dir, filepath.Join(dir, "a/count_test.go"), &bc)
+		require.ErrorIs(t, err, errCount)
+		_, err = fileTargets(dir, filepath.Join(dir, "a/parse_test.go"), &bc)
+		require.ErrorIs(t, err, errRead)
+	})
+}
+
+func Test_readErr(t *testing.T) {
+	t.Parallel()
+	err := readErr("a/b_test.go", errors.New("boom"))
+	require.ErrorIs(t, err, errRead)
+	assert.Contains(t, err.Error(), "a/b_test.go: boom")
 }
 
 func Test_takesF(t *testing.T) {

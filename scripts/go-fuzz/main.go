@@ -117,48 +117,17 @@ func discover(scripts string, tags []string) ([]target, error) {
 	var targets []target
 	err := filepath.WalkDir(scripts, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return xerrors.Wrapf(errRead, "%s: %v", p, err)
+			return readErr(p, err)
 		}
 		if d.IsDir() {
-			if n := d.Name(); p != scripts && (n == "testdata" || strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_")) {
+			if p != scripts && skipDir(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		dir, name := filepath.Split(p)
-		if ok, err := bc.MatchFile(dir, name); err != nil {
-			return xerrors.Wrapf(errRead, "%s: %v", p, err)
-		} else if !ok {
-			return nil
-		}
-		src, err := os.ReadFile(p) //nolint:gosec // scripts/ の下を走査する道具である
-		if err != nil {
-			return xerrors.Wrapf(errRead, "%s: %v", p, err)
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), p, src, 0)
-		if err != nil {
-			return xerrors.Wrapf(errRead, "%s: %v", p, err)
-		}
-		rel, err := filepath.Rel(scripts, filepath.Dir(p))
-		if err != nil {
-			return xerrors.Wrapf(errRead, "%s: %v", p, err)
-		}
-		names := testingNames(f)
-		found := 0
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if ok && fn.Recv == nil && isFuzzName(fn.Name.Name) && takesF(fn, names) {
-				targets = append(targets, target{Pkg: "./" + filepath.ToSlash(rel), Name: fn.Name.Name})
-				found++
-			}
-		}
-		if lines := len(fuzzLineRe.FindAll(src, -1)); lines != found {
-			return xerrors.Wrapf(errCount, "%s: AST %d 個、行 %d 個", p, found, lines)
-		}
-		return nil
+		ts, err := fileTargets(scripts, p, &bc)
+		targets = append(targets, ts...)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -222,6 +191,56 @@ func testingNames(f *ast.File) map[string]bool {
 		}
 	}
 	return names
+}
+
+// skipDir は、Go が package として読まないディレクトリ（testdata と、名前が `.` か `_` で始まるもの）かを返します。
+func skipDir(name string) bool {
+	return name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
+
+// fileTargets は、scripts の下のファイル p が bc でビルドされるテストのファイルなら、その fuzz の対象を返します。AST の
+// 対象の数と `func Fuzz` で始まる行の数が合わなければ errCount、読めない・解釈できなければ errRead です。
+func fileTargets(scripts, p string, bc *build.Context) ([]target, error) {
+	if !strings.HasSuffix(p, "_test.go") {
+		return nil, nil
+	}
+	dir, name := filepath.Split(p)
+	ok, err := bc.MatchFile(dir, name)
+	if err != nil {
+		return nil, readErr(p, err)
+	}
+	if !ok {
+		return nil, nil
+	}
+	src, err := os.ReadFile(p) //nolint:gosec // scripts/ の下を走査する道具である
+	if err != nil {
+		return nil, readErr(p, err)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), p, src, 0)
+	if err != nil {
+		return nil, readErr(p, err)
+	}
+	rel, err := filepath.Rel(scripts, filepath.Dir(p))
+	if err != nil {
+		return nil, readErr(p, err)
+	}
+	names := testingNames(f)
+	var targets []target
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Recv == nil && isFuzzName(fn.Name.Name) && takesF(fn, names) {
+			targets = append(targets, target{Pkg: "./" + filepath.ToSlash(rel), Name: fn.Name.Name})
+		}
+	}
+	if lines := len(fuzzLineRe.FindAll(src, -1)); lines != len(targets) {
+		return nil, xerrors.Wrapf(errCount, "%s: AST %d 個、行 %d 個", p, len(targets), lines)
+	}
+	return targets, nil
+}
+
+// readErr は、p を読めない・解釈できないことを、原因を添えた errRead で返します。
+func readErr(p string, err error) error {
+	return xerrors.Wrapf(errRead, "%s: %v", p, err)
 }
 
 // takesF は、fn の引数がちょうど1つで、その型が names のどれかの `*<名前>.F` かを返します。
