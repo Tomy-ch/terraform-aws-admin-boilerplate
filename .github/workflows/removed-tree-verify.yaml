@@ -149,6 +149,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # check-callers:begin jobs
   call-actions-lint:
     needs: [prepare-removal]
     uses: ./.github/workflows/actions-lint.yaml
@@ -248,7 +249,6 @@ jobs:
       contents: read
       pull-requests: write
 
-
   call-go-lint:
     needs: [prepare-removal]
     uses: ./.github/workflows/go-lint.yaml
@@ -275,3 +275,4 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+  # check-callers:end

@@ -172,6 +172,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `actions-mise-pin-lint` | mise 導入 action の版・digest・キャッシュキーの三点一致を検査 |
 | `actions-shellcheck` | composite action の run: を検査 |
 | `base-branch` | 最新のリリースラインのブランチ名を1行で出力する（線の形は branches.json） |
+| `check-callers-apply` | 検査の宣言（checks.json）から、検査を呼ぶ workflow（gate・線の検証・定期の検証ほか）の呼び出しの job と集める job の needs を印の間へ書く |
 | `check-paths-lint` | 検査の宣言の paths が、道具の外の走査器が読む入力を覆い、空の paths が常に走らせる理由を持つことを検査（ADR-0603 決定17） |
 | `commitlint` | 直近の commit message を検査 |
 | `commitlint-msg` | 標準入力の commit message を検査（lefthook の commit-msg が呼ぶ） |
@@ -222,7 +223,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `pr-plan` | Pull Request（PR=）の plan の検査（CHECK=）の job のログから、変わる resource と件数の行を出す（読み取りのみ） |
 | `sample-remove-check` | サンプルの印と manifest を検査（書き換えなし・CI 用） |
 | `sample-remove-paths-apply` | 取り除いた後の木で線の検証の検査を走らせる検査（removed-tree-verify）の paths を、manifest と印から導いて checks.json へ書く |
-| `setup-remove-samples` | サンプル（SonarCloud・dependency-review を含む）を取り除き、egress・.makefiles/README.md の表・Codex の rules の生成物を作り直す。DRY_RUN=1 で計画だけを表示 |
+| `setup-remove-samples` | サンプル（SonarCloud・dependency-review を含む）を取り除き、検査の呼び出し・egress・.makefiles/README.md の表・Codex の rules の生成物を作り直す。DRY_RUN=1 で計画だけを表示 |
 | `setup-repo` | リポジトリの初期化 |
 | `tag-line-resume` | 公開したタグの次の線の欠けた段を足す (VERSION=vX.Y.Z NEXT=patch\|minor\|major。タグは打ち直さない) |
 | `tag-major` | 必須の検査の記録が達成ならリリースタグ(vX+1.0.0)を作成し、次の線を切る (NEXT=patch\|minor\|major\|none) |
