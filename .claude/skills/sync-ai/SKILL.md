@@ -53,7 +53,8 @@ description: >-
 方向をファイルの更新時刻から推さない。前回揃えた後に両側が変わっていたら、止めてどちらを正にするか訊く。
 
 移す元の単位を丸ごと読む —— `SKILL.md`、`agents/openai.yaml`、`references/`・`prompts/`・`scripts/`。
-受け取る側が在れば、それも読む。
+受け取る側が在れば、それも読む。日本語の訳（`SKILL.ja.md` ほか `*.ja.md`。ADR-0701 決定7）は読まない ——
+移すのは正本で、訳は受け取る側が自分の正本から起こす。
 
 **束ねてよい。** Codex への受け渡しは1回ごとに費用が掛かる。同じ方向の単位は1つの契約にまとめ、
 単位ごとの節に分ける。
@@ -69,6 +70,9 @@ Codex の仕組みを Claude の書き方にもしない。
   `.claude/skills/<name>/` の側をパスで指させる。写せば2つ目の定義になる。
 - 受け取る側が守る規約（言語、frontmatter のキー、ファイルの配置）を契約に書く。Codex のスキルは
   `SKILL.md`（`name` と `description` の frontmatter）と `agents/openai.yaml` の対である。
+- 訳は移植の単位に含める。受け取る側は、書いた正本（英語）から日本語の訳 `SKILL.ja.md`（`references/`・
+  `prompts/` の Markdown も）を同じ回で起こし、`make doc-pair-lint` を通す。訳の形（先頭の注記、frontmatter
+  を持たない）は `.claude/skills/canonicalize-doc/SKILL.md` が持つ。契約にはそのパスを書き、規則を写さない。
 - 役（`.codex/agents/<name>.toml`）は `name`・`description`・`developer_instructions` を持つ。
 - 移す元が差分で済む回（既に揃っていた単位の更新）は、その差分と移す元の全文の両方を渡す ——
   受け取る側が既に古くずれていれば、差分だけでは直らない。
