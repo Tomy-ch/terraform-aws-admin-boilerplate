@@ -4,7 +4,7 @@
 
 このディレクトリは、リポジトリ全体へ適用される設計判断を管理する。
 
-特定ユースケースにのみ適用される設計判断は、ここではなく `usecases/<use-case>/docs/adr/` へ配置し、その一覧は同ディレクトリの `README.md` が持つ。配置・番号体系・昇格条件・レビュー観点は [ADR-0001](0001-adr-process-and-placement.ja.md) に従う。
+特定ユースケースにのみ適用される設計判断は、ここではなく `usecases/<use-case>/docs/adr/` へ配置し、その一覧は同ディレクトリの `README.md` が持つ。配置・番号体系・昇格条件・レビュー観点は [ADR-0001](0001-adr-process-and-placement.md) に従う。
 
 ## 一覧
 
@@ -15,30 +15,30 @@
 
 | ID | タイトル | Status |
 | --- | --- | --- |
-| [0001](0001-adr-process-and-placement.ja.md) | ADRの採用と配置・所有権ポリシー（番号は群とスロット、identityはslug） | Accepted |
+| [0001](0001-adr-process-and-placement.md) | ADRの採用と配置・所有権ポリシー（番号は群とスロット、identityはslug） | Accepted |
 
 ### 01 アーキテクチャ原則とスコープ
 
 | ID | タイトル | Status |
 | --- | --- | --- |
-| [0101](0101-architecture-principles.ja.md) | 保証可能性を自由度より優先する | Accepted |
-| [0102](0102-use-case-centric-scope.ja.md) | ユースケース単位でスコープを定義する | Accepted |
-| [0103](0103-infrastructure-code-gate.ja.md) | インフラは業務ロジックを持たず、リポジトリが持つ実行コードを人の判断に通す | Accepted |
+| [0101](0101-architecture-principles.md) | 保証可能性を自由度より優先する | Accepted |
+| [0102](0102-use-case-centric-scope.md) | ユースケース単位でスコープを定義する | Accepted |
+| [0103](0103-infrastructure-code-gate.md) | インフラは業務ロジックを持たず、リポジトリが持つ実行コードを人の判断に通す | Accepted |
 
 ### 02 公開契約と設計方針
 
 | ID | タイトル | Status |
 | --- | --- | --- |
-| [0201](0201-public-interface-policy.ja.md) | 公開インターフェースは意図を表現し、Provider schemaを露出しない | Accepted |
-| [0202](0202-internal-topology-as-implementation-detail.ja.md) | 内部のAWS resource構成を実装詳細として扱う | Accepted |
-| [0203](0203-typed-configuration-policy.ja.md) | 公開設定は型付きかつ有限とし、Raw JSONと非型付き設定を禁止する | Accepted |
-| [0204](0204-no-generic-escape-hatch.ja.md) | Generic Escape Hatchを提供しない | Accepted |
-| [0205](0205-module-dependency-policy.ja.md) | 外部Terraform moduleへ依存しない | Accepted |
-| [0206](0206-official-implementations-as-reference.ja.md) | 公式実装を参照実装（Knowledge Source）として利用する | Accepted |
-| [0207](0207-default-value-policy.ja.md) | 設定値は公式ベストプラクティスを根拠に決定し、利用者へ公開しない | Accepted |
-| [0208](0208-us-east-1-resources-by-region-argument.ja.md) | us-east-1 にしか置けない資源は、resource の region 引数で置く | Accepted |
-| [0209](0209-default-regions-for-regional-controls.ja.md) | リージョンごとの安全側の設定は既定で有効な全リージョンに置き、費用の掛かる検知と記録は使うリージョンに限り、その外への要求を拒む | Accepted |
-| [0210](0210-project-token-names-role-not-cloud.ja.md) | project の token は役割を名指し、クラウドの種類の名前を含めない | Accepted |
+| [0201](0201-public-interface-policy.md) | 公開インターフェースは意図を表現し、Provider schemaを露出しない | Accepted |
+| [0202](0202-internal-topology-as-implementation-detail.md) | 内部のAWS resource構成を実装詳細として扱う | Accepted |
+| [0203](0203-typed-configuration-policy.md) | 公開設定は型付きかつ有限とし、Raw JSONと非型付き設定を禁止する | Accepted |
+| [0204](0204-no-generic-escape-hatch.md) | Generic Escape Hatchを提供しない | Accepted |
+| [0205](0205-module-dependency-policy.md) | 外部Terraform moduleへ依存しない | Accepted |
+| [0206](0206-official-implementations-as-reference.md) | 公式実装を参照実装（Knowledge Source）として利用する | Accepted |
+| [0207](0207-default-value-policy.md) | 設定値は公式ベストプラクティスを根拠に決定し、利用者へ公開しない | Accepted |
+| [0208](0208-us-east-1-resources-by-region-argument.md) | us-east-1 にしか置けない資源は、resource の region 引数で置く | Accepted |
+| [0209](0209-default-regions-for-regional-controls.md) | リージョンごとの安全側の設定は既定で有効な全リージョンに置き、費用の掛かる検知と記録は使うリージョンに限り、その外への要求を拒む | Accepted |
+| [0210](0210-project-token-names-role-not-cloud.md) | project の token は役割を名指し、クラウドの種類の名前を含めない | Accepted |
 
 ### 03 セキュリティ
 
@@ -79,7 +79,7 @@
 
 | ID | タイトル | Status |
 | --- | --- | --- |
-| [0701](0701-documentation-ownership-and-language.ja.md) | 文書の所有と言語を定める | Accepted |
+| [0701](0701-documentation-ownership-and-language.md) | 文書の所有と言語を定める | Accepted |
 | [0702](0702-repository-operations-substrate.md) | リポジトリ運用機構を独立した区分とし、Goで実装する | Accepted |
 | [0703](0703-closed-loop-feedback.md) | エージェントの作業の観測を、そのリポジトリの issue tracker で閉じる循環にする | Accepted |
 
@@ -117,7 +117,7 @@ AWS resourceは設計判断の結果であり、ADR体系の起点ではない�
 
 ## 新規ADRの追加
 
-1. [template.md](template.ja.md) を複製する。
+1. [template.md](template.md) を複製する。
 2. 適用範囲を判断し、配置先を決める（ADR-0001 決定5-9、決定20のチェックリスト）。
 3. 代替案を ADR-0101 の評価軸で比較する。
 4. 検証方法を記述する。機械検証できない決定は、決定として不完全とみなす（ADR-0401 決定3）。
