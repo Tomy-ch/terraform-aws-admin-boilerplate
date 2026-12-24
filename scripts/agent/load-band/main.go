@@ -49,12 +49,18 @@ const (
 	ciInfraCodeGate  = "infra-code-gate"
 )
 
+// gate の検査の名前のうち、同じ名前の make の target を起動するもの。
+const (
+	targetGoTest        = "go-test"
+	targetInfraCodeGate = "infra-code-gate"
+)
+
 // checks は、.lefthook.yaml の pre-commit が gate 越しにする検査。
 var checks = map[string]check{
-	"go-test":              {goals: []string{"go-test"}, ci: ciGoTest},
+	targetGoTest:           {goals: []string{targetGoTest}, ci: ciGoTest},
 	"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, ci: ciTerraformGates, jobs: true},
 	"tf-lint":              {goals: []string{"tf-lint"}, ci: ciTerraformGates},
-	"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: ciInfraCodeGate},
+	targetInfraCodeGate:    {goals: []string{"-k", targetInfraCodeGate}, ci: ciInfraCodeGate},
 	"resource-order-check": {goals: []string{"-k", "resource-order-check"}, ci: ciTerraformGates},
 	"layer-check":          {goals: []string{"-k", "layer-check"}, ci: ciTerraformGates},
 	"root-check":           {goals: []string{"-k", "root-check"}, ci: ciTerraformGates},
