@@ -53,7 +53,7 @@ gh pr checks <PR> --json name,state,link
 
 ```sh
 gh pr list --base <デプロイブランチ> --state open --json number,headRefOid   # デプロイブランチごとに
-gh run list --workflow terraform-apply-<env>.yaml --status in_progress --limit 5   # admin は terraform-apply.yaml
+gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,createdAt   # admin は terraform-apply.yaml。completed でないものを見る
 ```
 
 統括が自分の補助で昇格を回しているなら、その仕掛けが走っていないかも見る。
@@ -91,7 +91,8 @@ gh run list --workflow terraform-apply-<env>.yaml --status in_progress --limit 5
 ### 2.3 続けて merge する
 
 - 取り込み直しなしで続けて merge する。リリース線は strict でない。CI が終わっていない PR は待ち、fail か、
-  `mergeStateStatus` が CLEAN・UNSTABLE でない PR は飛ばして worker に返す。
+  `mergeStateStatus` が CLEAN・UNSTABLE でない PR は飛ばして worker に返す。ただし、取り消された sibling の
+  run の行だけで BLOCKED の PR は、統括がその run を走らせ直す（`/cluster-worker` §3）。
 - merge は照らした head に固定する。ruleset が許す merge の方式は merge だけである（`.github/settings/rulesets/common.json`）。
 
   ```sh

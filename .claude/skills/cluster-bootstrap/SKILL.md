@@ -59,7 +59,7 @@ description: >-
   ときに worker が切る（`/cluster-worker` §2 の手順1）。切り方は1通りに揃える。
 
 統括は自分の worktree から次を打つ。worktree の置き場は本体の checkout の直下の .claude/worktrees の下で、本体に対しては
-fetch と `git worktree add` のほかを打たない。
+fetch と `git worktree add` のほかを打たない（畳むときの §4 の手順4を除く）。
 
 ```sh
 ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
@@ -84,7 +84,7 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
 
 ### 1.4 常設の答えを訊く
 
-最初の指示を送る前に、統括は所有者に §2 の表の行ごとに1回ずつ訊く（AskUserQuestion にまとめてよい）。所有者の答えの
+最初の指示を送る前に、統括は所有者に §2 の表のうち扱いが「常設の答え」の行ごとに1回ずつ訊く（「統括が答える」「所有者のまま」の行は訊かない。停止点とトリップワイヤの行を常設の答えにしない）（AskUserQuestion にまとめてよい）。所有者の答えの
 文を、そのまま台帳の常設の答えの節に写す。答えの無い行は常設の答えにしない —— その問いは、出るたびに統括を通して
 所有者へ上げる（`/cluster-lead` §3）。
 
@@ -188,6 +188,8 @@ merge 済みで更新が古くても、別の作業の記録の置き場にな�
 
    ```sh
    ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+   BASE=$(make -s base-branch)
+   git -C "$ROOT" fetch origin "$BASE"
    git -C "$ROOT" worktree remove "$ROOT/.claude/worktrees/<name>"
    git -C "$ROOT" merge-base --is-ancestor <branch> "origin/$BASE" && git -C "$ROOT" branch -D <branch>
    ```

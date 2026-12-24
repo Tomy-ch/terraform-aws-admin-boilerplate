@@ -1,7 +1,7 @@
 ---
 name: cluster-worker
 description: >-
-  How a worker session in an agent cluster works under the lead (統括) — what the worker owns (implement, test, arrange reviews, commit, push its own feature branch, open the PR, chase CI until green) versus what only the lead does (merge, promotion, decisions), the 「merge 可」 report, how to raise a decision to the lead instead of the owner, local checks versus CI, the /compact summary at seams, cleaning up its own worktree, and returning know-how when the lead collects it. Its `references/` carry this repository's hands-on know-how by area (git and PRs, checks, reviews, ADR and docs, AWS and Terraform, promotion compatibility) and are also valid reading for a single session outside any cluster. Load it first in every worker window, right after the window starts and again after every /compact. Use on 「worker として着手」「merge 可を返す」「CI が落ちた」「統括に判断を出す」. Do NOT use it in the lead window (`cluster-lead`), to set up or close the cluster (`cluster-bootstrap`), or as the procedure of a single-session run (`impl-issue`).
+  How a worker session in an agent cluster works under the lead (統括) — what the worker owns (implement, test, arrange reviews, commit, push its own feature branch, open the PR, chase CI until green) versus what only the lead does (merge, promotion, decisions), the 「merge 可」 report, how to raise a decision to the lead instead of the owner, local checks versus CI, the /compact summary at seams, preparing its worktree for removal by the lead, and returning know-how when the lead collects it. Its `references/` carry this repository's hands-on know-how by area (git and PRs, checks, reviews, ADR and docs, AWS and Terraform, promotion compatibility) and are also valid reading for a single session outside any cluster. Load it first in every worker window, right after the window starts and again after every /compact. Use on 「worker として着手」「merge 可を返す」「CI が落ちた」「統括に判断を出す」. Do NOT use it in the lead window (`cluster-lead`), to set up or close the cluster (`cluster-bootstrap`), or as the procedure of a single-session run (`impl-issue`).
 ---
 
 # Cluster Worker
@@ -25,7 +25,7 @@ description: >-
 
 | | |
 | --- | --- |
-| **Owns** | 実装、テスト、レビューの手配、commit、自分の feature branch への push、PR の作成、PR の CI の追いかけ、リリース線の取り込み、統括への報告、自分の worktree の片付け |
+| **Owns** | 実装、テスト、レビューの手配、commit、自分の feature branch への push、PR の作成、PR の CI の追いかけ、リリース線の取り込み、統括への報告、自分の worktree の片付けの前の段（外すのは統括） |
 | **Never** | merge、昇格、リリース線・デプロイブランチへの push、停止点の判断を自分で下す、所有者に直接訊く、AWS への書き込み・apply・break-glass |
 | **Starts when** | 窓が起動した直後と、各 /compact の後 |
 | **Stops when** | 判断が要る（統括へ出す）か、トリップワイヤに当たったとき（止めて統括へ。統括が所有者へ上げる） |
