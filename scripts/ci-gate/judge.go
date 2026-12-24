@@ -118,8 +118,9 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 // mergeParts は、Pull Request の木の宣言の検査 head と、base の宣言の同じ名前の検査 base（無ければ nil）から、判定に使う
 // 宣言を返す。units は base の宣言の、paths を自分で持つ単位（[checksdecl.Decl.Units]）の名前ごとの paths。
 //
-//   - 部分は head の並びで、base の宣言に同じ名前の単位（部分か、部分を持たない検査）が在れば、その paths を使う。部分を別の
-//     検査へ移しても、検査を束の部分にしても、Pull Request の側で paths を緩められない
+//   - 部分は head の並びで、base の宣言に同じ名前の単位（部分か、部分を持たない検査）が在れば、その paths と head の paths の
+//     和を使う（どちらかが空なら空）。部分を別の検査へ移しても、検査を束の部分にしても、Pull Request の側で paths を狭められず、
+//     同じ Pull Request で足した入力でも走る
 //   - base に無い部分（足した部分）は head の paths を使う。head に無い部分（外した部分）は使わない —— その step は Pull
 //     Request の木の workflow に無い
 //   - 検査の paths は、base に在る検査なら base の paths に足した部分の paths を加え、足した検査なら部分の paths の和にする。
@@ -146,7 +147,7 @@ func mergeParts(base *checksdecl.Check, head checksdecl.Check, units map[string]
 	parts := make([]checksdecl.Part, 0, len(head.Parts))
 	for _, p := range head.Parts {
 		if bp, ok := units[p.Name]; ok {
-			p = checksdecl.Part{Name: p.Name, Paths: bp}
+			p = checksdecl.Part{Name: p.Name, Paths: widen(bp, p.Paths)}
 		}
 		parts = append(parts, p)
 		if len(p.Paths) == 0 {
@@ -163,6 +164,21 @@ func mergeParts(base *checksdecl.Check, head checksdecl.Check, units map[string]
 		out.Paths = []string{}
 	} else {
 		out.Paths = paths
+	}
+	return out
+}
+
+// widen は、base の paths と head の paths の和を、base の順のあとに head にだけ在るものを続けて返します。どちらかが空なら
+// 空（常に走る）。
+func widen(base, head []string) []string {
+	if len(base) == 0 || len(head) == 0 {
+		return []string{}
+	}
+	out := slices.Clone(base)
+	for _, g := range head {
+		if !slices.Contains(out, g) {
+			out = append(out, g)
+		}
 	}
 	return out
 }

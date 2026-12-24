@@ -88,10 +88,13 @@ type resultRow struct {
 //   - status の step は判定の step より後ろに置く
 //   - 判定の step は job に1つで、if: は [judgeIf] か always()。部分の step を持つ job は判定の step を持つ
 //
-// YAML として読めない workflow は、ほかの走査が落とすので、ここでは所見にしない。
+// YAML として読めない workflow は所見にする —— 行で読む走査は通っても、判定の step を照らせない。
 func judgeFindings(path, raw string) ([]lintreport.Finding, int) {
 	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil || len(doc.Content) == 0 {
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		return []lintreport.Finding{{File: path, Line: 1, Message: fmt.Sprintf("YAML として読めず、判定の step を照らせません: %v", err)}}, 0
+	}
+	if len(doc.Content) == 0 {
 		return nil, 0
 	}
 	jobs := mapValue(doc.Content[0], "jobs")

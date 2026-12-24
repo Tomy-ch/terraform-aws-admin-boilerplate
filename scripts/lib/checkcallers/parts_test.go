@@ -97,6 +97,9 @@ func Test_declaresSelected(t *testing.T) {
 		"既定が null":                   {strings.Replace(selectedInput, "default: ''", "default:", 1), false},
 		"type が boolean":             {strings.Replace(selectedInput, "type: string", "type: boolean", 1), false},
 		"入力が無い":                      {"on:\n  workflow_call:\njobs:\n  b: {}\n", false},
+		"既定が配列":                      {strings.Replace(selectedInput, "default: ''", "default: []", 1), false},
+		"既定が mapping":                {strings.Replace(selectedInput, "default: ''", "default: {}", 1), false},
+		"selected が mapping でない":     {"on:\n  workflow_call:\n    inputs:\n      selected: x\njobs:\n  b: {}\n", false},
 		"on が無い":                     {"jobs:\n  b: {}\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {

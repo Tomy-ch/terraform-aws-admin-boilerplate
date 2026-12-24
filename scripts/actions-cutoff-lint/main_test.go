@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -126,6 +127,25 @@ func Test_run(t *testing.T) {
 		err := run([]string{"-workflows", writeWorkflows(t, map[string]string{"a.yaml": src})}, &out)
 		require.Error(t, err)
 		assert.Contains(t, out.String(), "打ち切り時の見出しがありません")
+	})
+
+	t.Run("判定の step の所見を、正しい判定の job と並べても落とす", func(t *testing.T) {
+		t.Parallel()
+		broken := strings.Replace(judged, "            clean ${{ steps.clean.outcome }} selected\n", "", 1)
+		require.NotEqual(t, judged, broken)
+		var out bytes.Buffer
+		err := run([]string{"-workflows", writeWorkflows(t, map[string]string{"a.yaml": sound, "j.yaml": judged, "k.yaml": broken})}, &out)
+		require.Error(t, err)
+		assert.Contains(t, out.String(), "k.yaml")
+		assert.Contains(t, out.String(), "step `clean` の結果を RESULTS の行が読んでいません")
+	})
+
+	t.Run("行で読めても YAML として読めない workflow を落とす", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		err := run([]string{"-workflows", writeWorkflows(t, map[string]string{"j.yaml": judged, "b.yaml": sound + "  x: [\n"})}, &out)
+		require.Error(t, err)
+		assert.Contains(t, out.String(), "YAML として読めず")
 	})
 
 	t.Run("判定の step を持つ job が0件なら落ちる", func(t *testing.T) {

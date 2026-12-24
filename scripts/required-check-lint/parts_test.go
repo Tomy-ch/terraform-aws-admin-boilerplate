@@ -82,7 +82,7 @@ func Test_partsFindings(t *testing.T) {
 		},
 		"PR へのコメントの step だけが部分を選んでも、検査の step とは数えない": {
 			check: bundleCheck("one", "two"),
-			src:   strings.Replace(bundleSrc, "      - id: two\n", "      - uses: ./.github/actions/upsert-pr-comment\n", 1),
+			src:   strings.Replace(strings.Replace(bundleSrc, "      - id: two\n", "      - uses: ./.github/actions/upsert-pr-comment\n", 1), "        run: make two\n", "", 1),
 			want:  "部分 `b:two` を選び、id と run を持つ検査の step がありません",
 		},
 		"宣言に無い部分を選ぶ step を落とす": {
@@ -105,6 +105,11 @@ func Test_partsFindings(t *testing.T) {
 			src:   strings.Replace(bundleSrc, "'b:two'))\"", "'b:two')) && false\"", 1),
 			want:  "末尾に、",
 		},
+		"選びの式を2つ持つ if: を落とす": {
+			check: bundleCheck("one", "two"),
+			src:   strings.Replace(bundleSrc, "'b:two'))\"", "'b:two')) && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))\"", 1),
+			want:  "ちょうど1つ持ちます（2 個）",
+		},
 		"selected を読むのに部分を名指さない式を落とす": {
 			check: bundleCheck("one", "two"),
 			src:   strings.Replace(bundleSrc, "if: \"!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))\"", "if: inputs.selected != ''", 1),
@@ -113,8 +118,12 @@ func Test_partsFindings(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.NotEmpty(t, tc.src)
-			assert.Contains(t, messages(partsFindings(in(tc.check), byName(t, tc.src), map[string]bool{})), tc.want)
+			got := partsFindings(in(tc.check), byName(t, tc.src), map[string]bool{})
+			require.NotEmpty(t, got)
+			for _, f := range got {
+				assert.Equal(t, "wf/b.yaml", f.File)
+			}
+			assert.Contains(t, got[0].Message, tc.want, "最初の所見が、壊した step を名指す")
 		})
 	}
 }

@@ -71,6 +71,29 @@ func TestParse_parts(t *testing.T) {
 		assert.Contains(t, err.Error(), "1つ以上")
 	})
 
+	t.Run("別の束の部分と名前が重なれば落とす", func(t *testing.T) {
+		t.Parallel()
+		src := `{"checks": [
+			{"name": "b1", "workflow": "b1.yaml", "paths": ["a/**"], "scope": "tree", "required": true, "parts": [{"name": "dup", "paths": ["a/**"]}]},
+			{"name": "b2", "workflow": "b2.yaml", "paths": ["b/**"], "scope": "tree", "required": true, "parts": [{"name": "dup", "paths": ["b/**"]}]}
+		]}`
+		_, err := Parse([]byte(src))
+		require.ErrorIs(t, err, ErrDecl)
+		assert.Contains(t, err.Error(), "検査 b2 の部分 dup: 名前が検査か他の部分と重なっています")
+	})
+
+	t.Run("部分の glob の誤りは、和の不一致より先に部分を名指す", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(partsDecl, `"paths": ["a/**", "b/**", "shared"]`, `"paths": ["!a", "b/**", "shared"]`, 1)
+		_, err := Parse([]byte(strings.Replace(src, `{"name": "pa", "paths": ["a/**", "shared"]}`, `{"name": "pa", "paths": ["!a", "shared"]}`, 1)))
+		require.ErrorIs(t, err, ErrDecl)
+		assert.NotContains(t, err.Error(), "部分 pa:", "検査の paths の glob が先に落ちる")
+		_, err = Parse([]byte(strings.Replace(partsDecl, `{"name": "pa", "paths": ["a/**", "shared"]}`, `{"name": "pa", "paths": ["a/**", "shared", "!x"]}`, 1)))
+		require.ErrorIs(t, err, ErrDecl)
+		assert.Contains(t, err.Error(), "部分 pa:")
+		assert.NotContains(t, err.Error(), "部分の paths の和")
+	})
+
 	t.Run("部分の名前が後ろの検査の名前と重なっても落とす", func(t *testing.T) {
 		t.Parallel()
 		src := `{"checks": [

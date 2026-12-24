@@ -133,6 +133,8 @@ func Test_countEmpty(t *testing.T) {
 
 	d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a", Paths: []string{}}, {Name: "b", Paths: []string{"x"}}, {Name: "c"}}}
 	assert.Equal(t, 2, countEmpty(d))
+	bundle := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "b", Paths: []string{}, Parts: []checksdecl.Part{{Name: "p", Paths: []string{}}, {Name: "q", Paths: []string{}}, {Name: "r", Paths: []string{"x"}}}}}}
+	assert.Equal(t, 2, countEmpty(bundle), "部分を持つ検査は、自分ではなく空の部分を数える")
 }
 
 func Test_judge(t *testing.T) {
@@ -440,6 +442,17 @@ func Test_workflowRuns(t *testing.T) {
 	got, err := workflowRuns("w", "jobs:\n  b:\n    steps:\n      - name: make t\n        run: echo b\n  a:\n    steps:\n      - uses: x\n      - run: make t\n", "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"make t", "echo b"}, got, "job の名前の順に run だけを返し、name の字面は返さない")
+
+	src := "jobs:\n  j:\n    steps:\n      - if: \"x && contains(fromJSON(inputs.selected), 'c:a')\"\n        run: make a\n" +
+		"      - if: \"x && contains(fromJSON(inputs.selected), 'c:b')\"\n        run: make b\n      - run: make all\n"
+	got, err = workflowRuns("w", src, "c:a")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"make a"}, got, "部分 c:a を選ぶ step の run だけを返し、他の部分と選びの無い step を返さない")
+	got, err = workflowRuns("w", src, "c:z")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	_, err = workflowRuns("w", "jobs:\n  j:\n    steps:\n      - if: \"contains(fromJSON(inputs.selected), 'c:a')\"\n        run: [x]\n", "c:a")
+	require.ErrorIs(t, err, errUnreadable)
 
 	_, err = workflowRuns("w", "jobs: [\n", "")
 	require.ErrorIs(t, err, errUnreadable)

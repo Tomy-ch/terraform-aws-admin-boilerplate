@@ -129,10 +129,118 @@ func ran(_ judgeRow, sel string) stepRun {
 	return stepRun{"skipped", ""}
 }
 
+// runRaw は、実物の判定の run を、RESULTS の本文 results のまま bash に走らせ、終了コードが 0 かと出力を返します。
+func runRaw(t *testing.T, script, results string) (bool, string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
+	cmd.Env = append(os.Environ(), "RESULTS="+results, "GITHUB_STEP_SUMMARY="+filepath.Join(t.TempDir(), "summary"))
+	out, err := cmd.CombinedOutput()
+	return err == nil, string(out)
+}
+
+// callerWith は、.github/workflows の各 workflow で repo-lint.yaml を呼ぶ job の、with: の selected の値（無ければ空）を
+// workflow のファイル名ごとに返します。
+func callerWith(t *testing.T) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir("../../.github/workflows")
+	require.NoError(t, err)
+	out := map[string]string{}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".yaml") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("../../.github/workflows", e.Name())) //nolint:gosec // リポジトリの中の固定のディレクトリ
+		require.NoError(t, err)
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal(raw, &doc), e.Name())
+		jobs := mapValue(doc.Content[0], "jobs")
+		if jobs == nil {
+			continue
+		}
+		for i := 1; i < len(jobs.Content); i += 2 {
+			job := jobs.Content[i]
+			if scalar(job, "uses") != "./.github/workflows/repo-lint.yaml" {
+				continue
+			}
+			out[e.Name()] = scalar(mapValue(job, "with"), "selected")
+		}
+	}
+	return out
+}
+
+func Test_repoLintCallers(t *testing.T) {
+	t.Parallel()
+	got := callerWith(t)
+	require.GreaterOrEqual(t, len(got), 3, "repo-lint を呼ぶ workflow を見つけられません")
+	for file, v := range got {
+		if file == "pr-gate.yaml" {
+			assert.Equal(t, "${{ needs.changes.result == 'success' && needs.changes.outputs.run || '' }}", v, "gate は changes が落ちたら空を渡す")
+			continue
+		}
+		assert.Empty(t, v, "%s は selected を渡さず、全部の部分を走らせる", file)
+	}
+	assert.Contains(t, got, "pr-gate.yaml")
+}
+
+// stepSelectionIDs は、実物の repo-lint の job の、id を持つ step のうち、入力 input と準備の成功で if: の選びが真になる
+// step の id を返します。選びの式を持たない step は選ぶ。
+func stepSelectionIDs(t *testing.T, input string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(repoLintFile)
+	require.NoError(t, err)
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	steps := mapValue(mapValue(mapValue(doc.Content[0], "jobs"), "repo-lint"), "steps")
+	var out []string
+	started := false
+	for _, st := range steps.Content {
+		id := scalar(st, "id")
+		if id == setupID {
+			started = true
+			continue
+		}
+		if !started || id == "" || scalar(st, "name") == judgeStep {
+			continue
+		}
+		m := stepSelection.FindString(scalar(st, "if"))
+		if m == "" || evalSelection(t, "${{ "+m+" && 'selected' || 'unselected' }}", input) == "selected" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func Test_repoLintJudge(t *testing.T) {
 	t.Parallel()
 	script, rows := repoLintJudge(t)
 	require.NotEmpty(t, rows)
+
+	t.Run("入力が空なら、検査の step の if: の選びがどれも真で、その集合が RESULTS の行と一致する", func(t *testing.T) {
+		t.Parallel()
+		ids := stepSelectionIDs(t, "")
+		var refs []string
+		for _, r := range rows {
+			ref, _, ok := resultRef(r.value)
+			require.True(t, ok, r.value)
+			refs = append(refs, ref)
+		}
+		assert.ElementsMatch(t, refs, ids)
+		assert.Equal(t, []string{"clean-tree"}, stepSelectionIDs(t, `["repo-lint"]`), "部分を1つも名指さない入力では、選びを持たない step だけが残る")
+	})
+
+	t.Run("RESULTS が空なら落とす", func(t *testing.T) {
+		t.Parallel()
+		ok, out := runRaw(t, script, "\n")
+		assert.False(t, ok, out)
+		assert.Contains(t, out, "判定する step が1つもありません")
+	})
+
+	t.Run("選びの欄を読めない行を落とす", func(t *testing.T) {
+		t.Parallel()
+		ok, out := runRaw(t, script, "actions-lint success selected\nmd-lint success maybe\nclean-tree success selected\n")
+		assert.False(t, ok, out)
+		assert.Contains(t, out, "success でない step: md-lint")
+	})
 
 	t.Run("全部を走らせる呼び手（入力が空）では、どの step も選ばれる", func(t *testing.T) {
 		t.Parallel()
@@ -168,6 +276,18 @@ func Test_repoLintJudge(t *testing.T) {
 		ok, out := runJudge(t, script, rows, `["repo-lint"]`, ran)
 		assert.False(t, ok, out)
 		assert.Contains(t, out, "選ばれた部分の step が1つもありません")
+	})
+
+	t.Run("入力が空で1つの step が飛べば、その step の名前で落とす", func(t *testing.T) {
+		t.Parallel()
+		ok, out := runJudge(t, script, rows, "", func(r judgeRow, sel string) stepRun {
+			if r.name == "tidy-check" {
+				return stepRun{"skipped", ""}
+			}
+			return ran(r, sel)
+		})
+		assert.False(t, ok, out)
+		assert.Contains(t, out, "success でない step: tidy-check")
 	})
 
 	t.Run("選ばれた step の失敗を落とす", func(t *testing.T) {

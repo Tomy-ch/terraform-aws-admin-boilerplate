@@ -47,10 +47,11 @@ func Test_judgeFindings(t *testing.T) {
 		assert.Contains(t, got[0].Message, "判定の step を 2 個持っています")
 	})
 
-	t.Run("YAML として読めなければ数えない", func(t *testing.T) {
+	t.Run("YAML として読めなければ所見にし、数えない", func(t *testing.T) {
 		t.Parallel()
 		got, n := judgeFindings("w.yaml", "jobs: [\n")
-		assert.Empty(t, got)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "YAML として読めず")
 		assert.Zero(t, n)
 	})
 
@@ -102,7 +103,7 @@ func Test_judgeFindings(t *testing.T) {
 		},
 		"選びの欄の式を読めなければ落とす": {
 			edit: edit("clean ${{ steps.clean.outcome }} selected", "clean ${{ steps.clean.outcome }} ${{ true && 'selected' || 'unselected' }}"),
-			want: "選びの欄",
+			want: "行 `clean` の選びの欄 `${{ true && 'selected' || 'unselected' }}` を読めません",
 		},
 		"部分の step が !cancelled() を持たなければ落とす": {
 			edit: edit("if: \"!cancelled() && steps.setup.outcome == 'success' && "+sel("two"), "if: \"steps.setup.outcome == 'success' && "+sel("two")),
