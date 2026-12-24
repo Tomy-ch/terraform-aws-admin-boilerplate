@@ -285,6 +285,16 @@ func Test_analyzer_checkSetChildren(t *testing.T) {
 		_, err := fixtureAnalyzer(t).checkSetChildren(ctx, makeInvocation{}, n, "l", 0)
 		require.ErrorIs(t, err, errCollect)
 	})
+
+	t.Run("通常の道具の後ろの読めない check-set の起動も落ちる", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		n.Tools = append(n.Tools, toolRun{Tool: "x"}, toolRun{Tool: "check-set", Args: []string{"list"}})
+		got, err := fixtureAnalyzer(t).checkSetChildren(ctx, makeInvocation{}, n, "line-7", 0)
+		require.ErrorIs(t, err, errCollect)
+		assert.Nil(t, got)
+		assert.Contains(t, err.Error(), "check-set の起動を読めません: line-7")
+	})
 }
 
 func Test_analyzer_childMake(t *testing.T) {
@@ -296,6 +306,16 @@ func Test_analyzer_childMake(t *testing.T) {
 		n, err := fixtureAnalyzer(t).childMake(ctx, makeInvocation{Args: []string{"V=x"}}, call0(t, "make child"), false, "l", 0)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]bool{"tflint": true}, n.Names)
+	})
+
+	t.Run("親の変数で、子の到達する道具が変わる", func(t *testing.T) {
+		t.Parallel()
+		n, err := fixtureAnalyzer(t).childMake(ctx, makeInvocation{Args: []string{"MODE=full"}}, call0(t, "make modal"), false, "l", 0)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"typos": true}, n.Names, "変数あり")
+		n, err = fixtureAnalyzer(t).childMake(ctx, makeInvocation{}, call0(t, "make modal"), false, "l", 0)
+		require.NoError(t, err)
+		assert.Empty(t, n.Names, "変数なし")
 	})
 
 	t.Run("env を写せない形の後ろは落ちる", func(t *testing.T) {

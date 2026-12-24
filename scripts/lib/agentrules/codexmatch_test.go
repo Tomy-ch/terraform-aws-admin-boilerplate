@@ -1,6 +1,7 @@
 package agentrules
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -71,6 +72,15 @@ prefix_rule(pattern = ["aws"], decision = "forbidden")
 				require.ErrorIs(t, err, ErrCodexRules)
 			})
 		}
+
+		t.Run("正常な規則の後ろが不正なら、読んだ規則を返さず不正な位置を添える", func(t *testing.T) {
+			t.Parallel()
+			src := "prefix_rule(pattern = [\"x\"], decision = \"forbidden\")\nprefix_rule pattern"
+			got, err := ParseCodexRules(src)
+			require.ErrorIs(t, err, ErrCodexRules)
+			assert.Nil(t, got)
+			assert.Contains(t, err.Error(), "'(' が要る位置: "+strconv.Itoa(strings.LastIndex(src, "pattern")))
+		})
 	})
 }
 

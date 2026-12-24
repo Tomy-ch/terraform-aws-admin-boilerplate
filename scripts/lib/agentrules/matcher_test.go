@@ -347,6 +347,9 @@ func Test_gitSwitchProtected_match(t *testing.T) {
 			{name: "worktree の add でない下位コマンド", args: "worktree remove ../w", hit: false, known: true},
 			{name: "worktree remove の先が字面で決まらなくても当てない", args: "worktree remove $W", hit: false, known: true},
 			{name: "字面で決まらない名前", args: "switch $B", hit: false, known: false},
+			{name: "worktree の下位コマンドが無い", args: "worktree", hit: false, known: true},
+			{name: "worktree の下位コマンドが字面で決まらない", args: `worktree "$SUB"`, hit: false, known: false},
+			{name: "worktree の下位コマンドが変数で後ろに名前", args: "worktree $SUB main", hit: false, known: false},
 		})
 	})
 }

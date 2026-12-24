@@ -178,6 +178,13 @@ func Test_cwdWalker_ifClause(t *testing.T) {
 		assert.Empty(t, newWalker().ifClause(firstStmt(t, "if t; then cd a; fi").Cmd.(*syntax.IfClause), "/w"), "本文の cd")
 		assert.Empty(t, newWalker().ifClause(firstStmt(t, "if t; then u; else cd a; fi").Cmd.(*syntax.IfClause), "/w"), "else の cd")
 	})
+
+	t.Run("then は条件が成り立った経路、else は失敗した経路で走る", func(t *testing.T) {
+		t.Parallel()
+		w := newWalker()
+		w.stmts(parseBash(t, "if cd a; then x; else y; fi; z").Stmts, "/w")
+		assert.Equal(t, []string{"/w", "/w/a", "/w", ""}, recorded(w), "cd・x・y・z の順")
+	})
 }
 
 func Test_cwdWalker_caseClause(t *testing.T) {

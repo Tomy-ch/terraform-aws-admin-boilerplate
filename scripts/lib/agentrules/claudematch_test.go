@@ -69,6 +69,14 @@ func Test_ClaudeVerdict(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("複合の中の deny は、前後のどちらに ask が在っても deny", func(t *testing.T) {
+		t.Parallel()
+		ab := Permissions{Ask: []string{"Bash(a)"}, Deny: []string{"Bash(b)"}}
+		for _, input := range []string{"a && b", "b && a"} {
+			assert.Equal(t, Deny, ClaudeVerdict(ab, "Bash", input), input)
+		}
+	})
 }
 
 func Test_claudeRuleMatches(t *testing.T) {
