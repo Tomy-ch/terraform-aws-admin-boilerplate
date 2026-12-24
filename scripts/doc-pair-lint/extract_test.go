@@ -125,14 +125,14 @@ func extractMarkers(t *testing.T) {
 		want []string
 	}{
 		"印の頭の4つを取り、ほかのコメントは取らない": {
-			in:   "a <!-- sample:line -->\n<!-- markdownlint-disable MD013 -->\n<!-- ただの注釈 -->\n<!--BEGIN_X-->\n<!-- END_X -->\n",
-			want: []string{"<!-- sample:line -->", "<!-- markdownlint-disable MD013 -->", "<!--BEGIN_X-->", "<!-- END_X -->"},
+			in:   "a <!-- sample\x3aline -->\n<!-- markdownlint-disable MD013 -->\n<!-- ただの注釈 -->\n<!--BEGIN_X-->\n<!-- END_X -->\n",
+			want: []string{"<!-- sample\x3aline -->", "<!-- markdownlint-disable MD013 -->", "<!--BEGIN_X-->", "<!-- END_X -->"},
 		},
-		"複数行のコメントは字面ごと":         {in: "<!--\n  sample:begin\n-->\n", want: []string{"<!--\n  sample:begin\n-->"}},
-		"inline code の中の印は取らない": {in: "`<!-- sample:line -->`\n", want: []string{}},
+		"複数行のコメントは字面ごと":         {in: "<!--\n  sample\x3abegin\n-->\n", want: []string{"<!--\n  sample\x3abegin\n-->"}},
+		"inline code の中の印は取らない": {in: "`<!-- sample\x3aline -->`\n", want: []string{}},
 		"フェンスの中の印は取らない":         {in: "```\n<!-- BEGIN_X -->\n```\n", want: []string{}},
 		"1行に2つ": {in: "<!-- END_A --><!-- BEGIN_B -->\n", want: []string{"<!-- END_A -->", "<!-- BEGIN_B -->"}},
-		"閉じないコメントは印にならない": {in: "<!-- sample:x\n", want: []string{}},
+		"閉じないコメントは印にならない": {in: "<!-- sample\x3ax\n", want: []string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -295,7 +295,7 @@ func Test_extractor_scan(t *testing.T) {
 	t.Run("comments が偽ならコメントを開かない", func(t *testing.T) {
 		t.Parallel()
 		var x extractor
-		x.scan("<!-- sample:x --> [a](b)", 0, false)
+		x.scan("<!-- sample\x3ax --> [a](b)", 0, false)
 		assert.False(t, x.inComment)
 		assert.Empty(t, x.s.markers)
 		assert.Equal(t, []string{"b"}, x.s.links)

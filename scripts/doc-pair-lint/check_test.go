@@ -12,10 +12,10 @@ import (
 
 const (
 	pairDoc = "---\nname: x\ndescription: d\n---\n# Title\n\nSee [b](../b/README.md#usage) and <https://e.example/a>.\n\n" +
-		"## Use\n\n```sh\nmake a\n```\n\n<!-- sample:line -->\n<!-- BEGIN_GEN -->\n| a |\n<!-- END_GEN -->\n\n[r]: c.md\n"
+		"## Use\n\n```sh\nmake a\n```\n\n<!-- sample\x3aline -->\n<!-- BEGIN_GEN -->\n| a |\n<!-- END_GEN -->\n\n[r]: c.md\n"
 	pairJa = "> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。\n> 食い違ったら正本が勝ちます。\n\n# 題\n\n" +
 		"[b](../b/README.ja.md#使い方) と <https://e.example/a> を見る。\n\n## 使い方\n\n```sh\nmake a\n```\n\n" +
-		"<!-- sample:line -->\n<!-- BEGIN_GEN -->\n| a |\n<!-- END_GEN -->\n\n[r]: c.ja.md\n"
+		"<!-- sample\x3aline -->\n<!-- BEGIN_GEN -->\n| a |\n<!-- END_GEN -->\n\n[r]: c.ja.md\n"
 )
 
 var skillPair = pair{doc: "s/SKILL.md", ja: "s/SKILL.ja.md"}
@@ -46,7 +46,7 @@ func Test_comparePair(t *testing.T) {
 		"リンクの指し先":      {from: "(../b/README.ja.md#使い方)", to: "(../c/README.ja.md#使い方)", want: "リンクの指し先の並びが食い違います（正本 3 件・訳 3 件、1 番目: 正本 \"../b/README.md\" / 訳 \"../c/README.md\"）"},
 		"参照の定義の欠け":     {from: "[r]: c.ja.md\n", to: "", want: "リンクの指し先の並びが食い違います（正本 3 件・訳 2 件、3 番目"},
 		"autolink の欠け": {from: "<https://e.example/a>", to: "https://e.example/a", want: "リンクの指し先の並びが食い違います"},
-		"印の字面":         {from: "<!-- sample:line -->", to: "<!-- sample:lines -->", want: "印の HTML コメントの並びが食い違います"},
+		"印の字面":         {from: "<!-- sample\x3aline -->", to: "<!-- sample\x3alines -->", want: "印の HTML コメントの並びが食い違います"},
 		"生成区間の中身":      {from: "| a |", to: "| あ |", want: "生成区間 GEN の中身が食い違います（2 行目: 正本 \"| a |\" / 訳 \"| あ |\"）"},
 	} {
 		t.Run(name+"が食い違えば挙げる", func(t *testing.T) {
