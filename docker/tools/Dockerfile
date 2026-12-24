@@ -201,7 +201,7 @@ CMD []
 # （ADR-0503 決定16）。uv は上流が配布するイメージから取り、digest は docker/images-pin.toml が持つ。
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv_dist
 
-FROM python:3.14.10-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS python_tools_builder
+FROM python:3.15.2-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c AS python_tools_builder
 
 # pipefail 付きのシェルへ切り替える理由は go_tools_builder 段の SHELL 直上が持つ。
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -225,7 +225,7 @@ RUN uv venv --no-config --python /usr/local/bin/python3 /opt/python-tools/venv \
 # python_tools: PyPI エコシステムの道具
 # ==============================================================================
 # uv はこの段へ持ち込まない（ADR-0503 決定11）。
-FROM python:3.14.10-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS python_tools
+FROM python:3.15.2-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c AS python_tools
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
