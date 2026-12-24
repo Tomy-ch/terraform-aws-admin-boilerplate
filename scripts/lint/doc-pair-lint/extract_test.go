@@ -881,3 +881,10 @@ func Test_markerText(t *testing.T) {
 	assert.Equal(t, restoreBlank, markerText(content, marker{start: s1, end: e1, restore: true}), "本文の無い戻る行は空行")
 	assert.Equal(t, "<!-- sample\x3aline -->", markerText(content, marker{start: s2, end: e2}), "戻る行でない印は字面のまま")
 }
+
+func Test_markerText_印を含む戻る行(t *testing.T) {
+	t.Parallel()
+
+	content := "<!-- = # sample\x3aline -->"
+	assert.Equal(t, content, markerText(content, marker{start: 0, end: len(content), restore: true}), "本文が印の形を含む戻る行は字面のまま")
+}

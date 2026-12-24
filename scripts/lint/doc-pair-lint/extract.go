@@ -78,6 +78,9 @@ type marker struct {
 	restore bool
 }
 
+// embeddedMarkerRe は、戻る行の本文の中の、`lib/markers` が印として読む形（コメントの記号の後ろの `<名前空間>:<語>`）です。
+var embeddedMarkerRe = regexp.MustCompile(`(?://|#|<!--)[ \t]*[A-Za-z0-9_-]+:[A-Za-z]`)
+
 // restoreText と restoreBlank は、replace の区間の `=` の行を照らす形。本文を持つ行と、空行を戻す行（本文の無い行）を分ける。
 const (
 	restoreText  = "<!-- = (本文) -->"
@@ -549,6 +552,10 @@ func markerText(content string, m marker) string {
 		return text
 	}
 	body := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<!--"), "-->"))
+	// 本文が取り除きの印の形を含めば、sample-remove はその行を印として読む。字面のまま照らして、ずれを見せる。
+	if embeddedMarkerRe.MatchString(body) {
+		return text
+	}
 	if strings.TrimSpace(strings.TrimPrefix(body, "=")) == "" {
 		return restoreBlank
 	}

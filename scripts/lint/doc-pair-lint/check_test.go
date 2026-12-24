@@ -69,6 +69,9 @@ func Test_comparePair(t *testing.T) {
 	})
 
 	for name, edit := range map[string]func(string) string{
+		"戻る行の本文の中の印": func(s string) string {
+			return strings.Replace(s, "<!-- = 連絡先: 差し替える -->", "<!-- = # sample\x3aline -->", 1)
+		},
 		"戻る行の欠け": func(s string) string { return strings.Replace(s, "<!-- = 連絡先: 差し替える -->\n", "", 1) },
 		"戻る行の本文の空": func(s string) string {
 			return strings.Replace(s, "<!-- = 連絡先: 差し替える -->", "<!-- = -->", 1)
