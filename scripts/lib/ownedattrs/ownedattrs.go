@@ -49,24 +49,39 @@ func Parse(content []byte) ([]Pair, error) {
 	if err != nil {
 		return nil, xerrors.Wrap(ErrMalformed, err.Error())
 	}
+	at, err := headerAt(lines)
+	if err != nil {
+		return nil, err
+	}
+	if at+1 >= len(lines) || !separatorRow.MatchString(strings.TrimSpace(lines[at+1].Text)) {
+		return nil, xerrors.Wrapf(ErrMalformed, "%d 行目: 見出しの次の行が区切りの行ではありません", lines[at].Number)
+	}
+	return parseRows(lines[at+2:])
+}
+
+// headerAt は、lines のうち一覧の表の見出しの行の位置を返します。見出しがちょうど1つでなければ ErrNoTable。
+func headerAt(lines []mdscan.Line) (int, error) {
 	at := -1
 	for i, l := range lines {
 		if strings.TrimSpace(l.Text) != headerRow {
 			continue
 		}
 		if at >= 0 {
-			return nil, xerrors.Wrapf(ErrNoTable, "%d 行目と %d 行目", lines[at].Number, l.Number)
+			return 0, xerrors.Wrapf(ErrNoTable, "%d 行目と %d 行目", lines[at].Number, l.Number)
 		}
 		at = i
 	}
 	if at < 0 {
-		return nil, ErrNoTable
+		return 0, ErrNoTable
 	}
-	if at+1 >= len(lines) || !separatorRow.MatchString(strings.TrimSpace(lines[at+1].Text)) {
-		return nil, xerrors.Wrapf(ErrMalformed, "%d 行目: 見出しの次の行が区切りの行ではありません", lines[at].Number)
-	}
+	return at, nil
+}
+
+// parseRows は、区切りの行の次から空行の手前までの表の行（rows）を組にして、書かれた順に返します。表の行でない行と
+// 重複した組は ErrMalformed、1行も無ければ ErrEmpty。
+func parseRows(rows []mdscan.Line) ([]Pair, error) {
 	var out []Pair
-	for i, l := range lines[at+2:] {
+	for _, l := range rows {
 		text := strings.TrimSpace(l.Text)
 		if text == "" {
 			break
@@ -77,7 +92,7 @@ func Parse(content []byte) ([]Pair, error) {
 		}
 		p, err := parseRow(text)
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%d 行目", lines[at+2+i].Number)
+			return nil, xerrors.Wrapf(err, "%d 行目", l.Number)
 		}
 		if slices.Contains(out, p) {
 			return nil, xerrors.Wrapf(ErrMalformed, "%d 行目: %s の %s が重複しています", l.Number, p.Type, p.Attr)
