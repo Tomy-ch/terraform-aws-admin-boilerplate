@@ -42,8 +42,8 @@ scripts/repo/repo-settings/                @Tomy-ch
 # repo-settings-check は repo-lint.yaml の部分として走る。
 .github/workflows/repo-lint.yaml      @Tomy-ch
 
-# 文書の対の検査（ADR-0701 決定6・7）と、その免除と未訳の猶予の宣言。宣言に免除や猶予を足しても、検査の判定を緩めても、
-# doc-pair-lint は通る。
+# 文書の対の検査（ADR-0701 決定6・7）と、その免除と未訳の猶予の宣言。訳の無い文書を免除か猶予に足しても、検査の判定を
+# 緩めても、doc-pair-lint はその文書の訳の欠けを挙げずに通る。
 scripts/lint/doc-pair-lint/           @Tomy-ch
 .agents/doc-pair/doc-pair.toml        @Tomy-ch
 
