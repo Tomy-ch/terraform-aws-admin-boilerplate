@@ -329,6 +329,9 @@ const hostGitHubValue = `GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/
 
 var spaces = regexp.MustCompile(`\s+`)
 
+// launcherShapeMismatch は、GitHub 用の前置きの値が launcherValues と食い違うときの違反の文です。
+const launcherShapeMismatch = "ビルドと起動が決定4 の形ではありません"
+
 // checkGitHubLauncher は、GitHub 用の前置き1つの値を、その前置きの launcherValues と比べます。
 func checkGitHubLauncher(name, v string) []string {
 	v = strings.TrimSpace(spaces.ReplaceAllString(v, " "))
@@ -337,7 +340,7 @@ func checkGitHubLauncher(name, v string) []string {
 	}
 	want := launcherValues[name]
 	if v != want {
-		return []string{"ビルドと起動が決定4 の形ではありません。期待する値: " + want}
+		return []string{launcherShapeMismatch + "。期待する値: " + want}
 	}
 	return nil
 }
@@ -609,6 +612,9 @@ const canaryCompose = "services:\n" +
 // canaryHostArgs は、canaryRunner の composeHostLauncher の行（改行を除く）です。
 var canaryHostArgs = composeHostLauncher + " = " + hostUnsetValues[composeHostLauncher]
 
+// githubShapeWant は、RUN_SCRIPT_HOST_GITHUB の形を崩した canary に判定が挙げるべき違反の文です。
+const githubShapeWant = "RUN_SCRIPT_HOST_GITHUB: " + launcherShapeMismatch
+
 // canaryCase は、土台の形を1か所だけ崩した組と、判定が挙げるべき違反の文です。
 type canaryCase struct {
 	runner  string
@@ -621,49 +627,49 @@ var canaryCases = map[string]canaryCase{
 	"unset が無い": {
 		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_GITHUB = "+launcherPrologue+buildUnset, "RUN_SCRIPT_HOST_GITHUB = "+launcherPrologue+"(", 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		want:    githubShapeWant,
 	},
 	"build の前に token を export する": {
 		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; ", `RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GITHUB_TOKEN="$$(gh auth token)"; `, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		want:    githubShapeWant,
 	},
 	"ビルドを tmp/bin へ直に書く": {
 		runner:  strings.Replace(canaryRunner, `-o "$$d/$(notdir $(1))"`, `-o "$$PWD/$(SCRIPT_BIN)/$(notdir $(1))"`, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		want:    githubShapeWant,
 	},
 	"共有の tmp/bin の道具を起動する": {
 		runner:  strings.Replace(canaryRunner, `exec "$$d/$(notdir $(1))" $(2)`, `exec "./$(SCRIPT_BIN)/$(notdir $(1))" $(2)`, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		want:    githubShapeWant,
 	},
 	"古い一時ディレクトリを接頭辞で絞らずに消す": {
 		runner:  strings.Replace(canaryRunner, `-name ".run.$(notdir $(1)).*"`, `-name ".run.*"`, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		want:    githubShapeWant,
 	},
 	"経過時間で絞らずに消す": {
 		runner:  strings.Replace(canaryRunner, ` -mmin +60`, ``, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		want:    githubShapeWant,
 	},
 	"起動するディレクトリも消す": {
 		runner:  strings.Replace(canaryRunner, ` ! -path "$$d"`, ``, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		want:    githubShapeWant,
 	},
 	"置いた binary を書き換える": {
 		runner:  strings.Replace(canaryRunner, `if mkdir "$$t" 2>/dev/null; then`, `if mkdir -p "$$t" 2>/dev/null; then`, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
+		want:    githubShapeWant,
 	},
 	"ARGS 版のビルドを tmp/bin へ直に書く": {
 		runner: strings.Replace(canaryRunner,
 			"RUN_SCRIPT_HOST_GITHUB_ARGS = "+launcherPrologue+buildUnset+`go -C scripts build -o "$$d/$(notdir $(1))"`,
 			"RUN_SCRIPT_HOST_GITHUB_ARGS = "+launcherPrologue+buildUnset+`go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(notdir $(1))"`, 1),
 		compose: canaryCompose,
-		want:    "RUN_SCRIPT_HOST_GITHUB_ARGS: ビルドと起動が決定4 の形ではありません",
+		want:    "RUN_SCRIPT_HOST_GITHUB_ARGS: " + launcherShapeMismatch,
 	},
 	"GitHub 用の前置きが無い": {
 		runner:  strings.SplitN(canaryRunner, "RUN_SCRIPT_HOST_GITHUB_ARGS", 2)[0],
