@@ -307,13 +307,18 @@ func runApply(args []string, w io.Writer, tool toolFunc, root string) error {
 		return xerrors.Wrap(err, "canary が落ちたので、本走査を行いません")
 	}
 
-	return applyTargets(dir, *policy, *decl, *layer, targets, lists, w, tool)
+	return applyTargets(dir, applyShared{policy: *policy, decl: *decl, layer: *layer}, targets, lists, w, tool)
 }
 
 // applyTarget は、runApply が Policy を掛ける入力の1組です。inputs は入力の置き場、namespaces は掛ける package の一覧、
 // schema は非推奨の書ける引数の一覧（空なら空の一覧）、result は結果の JSON を書くファイル、name は配置の名前です。
 type applyTarget struct {
 	inputs, namespaces, schema, result, name string
+}
+
+// applyShared は、すべての target に共通して applyPolicy へ渡す policy の木と宣言と層のパスです。
+type applyShared struct {
+	policy, decl, layer string
 }
 
 // checkWorkOverlap は、-work が fixed と各 target の入力・一覧のどれかと重なれば errUsage を返します。
@@ -364,12 +369,12 @@ func readNamespaceLists(targets []applyTarget) ([][]string, error) {
 	return lists, nil
 }
 
-// applyTargets は、各 target に lists の同じ位置の package を dir/<name> の配置で applyPolicy で掛け、すべて通ってから
+// applyTargets は、各 target に lists の同じ位置の package を dir/<name> の配置で shared とともに applyPolicy で掛け、すべて通ってから
 // 結果を各 target の result に順に書きます。評価に失敗した場合は書き込みを始めません。
-func applyTargets(dir, policy, decl, layer string, targets []applyTarget, lists [][]string, w io.Writer, tool toolFunc) error {
+func applyTargets(dir string, shared applyShared, targets []applyTarget, lists [][]string, w io.Writer, tool toolFunc) error {
 	outs := make([][]byte, len(targets))
 	for i, t := range targets {
-		out, err := applyPolicy(filepath.Join(dir, t.name), policy, lists[i], t.inputs, decl, layer, t.schema, w, tool)
+		out, err := applyPolicy(filepath.Join(dir, t.name), shared.policy, lists[i], t.inputs, shared.decl, shared.layer, t.schema, w, tool)
 		if err != nil {
 			return xerrors.Wrapf(err, "%s の入力", t.name)
 		}

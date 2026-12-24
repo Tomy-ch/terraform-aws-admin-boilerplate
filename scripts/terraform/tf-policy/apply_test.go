@@ -590,7 +590,7 @@ func Test_applyTargets(t *testing.T) {
 		src, targets := setup(t)
 		var got []string
 		tool := conftestTool(t, &got, nil, map[string]string{"reference": "R", "env": "E"})
-		require.NoError(t, applyTargets(t.TempDir(), applyTree(t), filepath.Join(src, "d.json"), filepath.Join(src, "l.json"), targets, lists, &bytes.Buffer{}, tool))
+		require.NoError(t, applyTargets(t.TempDir(), applyShared{policy: applyTree(t), decl: filepath.Join(src, "d.json"), layer: filepath.Join(src, "l.json")}, targets, lists, &bytes.Buffer{}, tool))
 		assert.Equal(t, []string{"reference " + stepConftest, "env " + stepConftest}, got)
 		assert.Equal(t, "R", readText(t, filepath.Join(src, "res", "ref.json")))
 		assert.Equal(t, "E", readText(t, filepath.Join(src, "res", "env.json")))
@@ -601,7 +601,7 @@ func Test_applyTargets(t *testing.T) {
 		src, targets := setup(t)
 		targets[1].inputs = filepath.Join(src, "none")
 		var got []string
-		err := applyTargets(t.TempDir(), applyTree(t), filepath.Join(src, "d.json"), filepath.Join(src, "l.json"), targets, lists, &bytes.Buffer{}, conftestTool(t, &got, nil, nil))
+		err := applyTargets(t.TempDir(), applyShared{policy: applyTree(t), decl: filepath.Join(src, "d.json"), layer: filepath.Join(src, "l.json")}, targets, lists, &bytes.Buffer{}, conftestTool(t, &got, nil, nil))
 		require.ErrorIs(t, err, errRead)
 		assert.Contains(t, err.Error(), "env の入力")
 		assert.NoFileExists(t, filepath.Join(src, "res", "ref.json"))
@@ -612,7 +612,7 @@ func Test_applyTargets(t *testing.T) {
 		src, targets := setup(t)
 		targets[0].result = filepath.Join(src, "none", "ref.json")
 		var got []string
-		err := applyTargets(t.TempDir(), applyTree(t), filepath.Join(src, "d.json"), filepath.Join(src, "l.json"), targets, lists, &bytes.Buffer{}, conftestTool(t, &got, nil, nil))
+		err := applyTargets(t.TempDir(), applyShared{policy: applyTree(t), decl: filepath.Join(src, "d.json"), layer: filepath.Join(src, "l.json")}, targets, lists, &bytes.Buffer{}, conftestTool(t, &got, nil, nil))
 		require.ErrorIs(t, err, os.ErrNotExist)
 		assert.Contains(t, err.Error(), "の書き込み")
 	})
