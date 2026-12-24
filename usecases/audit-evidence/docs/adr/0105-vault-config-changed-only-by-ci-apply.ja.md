@@ -1,3 +1,5 @@
+> このファイルは `0105-vault-config-changed-only-by-ci-apply.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0105: 保管庫の Bucket・鍵・配送・alarm は、log-archive の CI の apply の role の外から変えさせない
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0101-object-lock-retention.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0101: 証跡の各版を Object Lock の既定の保持でロックし、同じ日数で失効させる
 
 - Status: Accepted

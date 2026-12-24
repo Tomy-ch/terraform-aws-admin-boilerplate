@@ -1,3 +1,5 @@
+> このファイルは `0001-log-archive-placement.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0001: 組織の証跡の保管庫を log-archive のアカウントに1つ置き、experimental で始める
 
 - Status: Accepted

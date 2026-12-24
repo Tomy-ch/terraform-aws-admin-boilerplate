@@ -1,3 +1,5 @@
+> このファイルは `0106-config-landing-bucket-and-replication.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0106: Config の配信と GuardDuty の finding の書き出しは、書き手ごとの受けの Bucket で受け、同じリージョンの複製で保管庫へ運ぶ
 
 - Status: Accepted

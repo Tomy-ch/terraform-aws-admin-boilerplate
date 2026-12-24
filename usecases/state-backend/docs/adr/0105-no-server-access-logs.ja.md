@@ -1,3 +1,5 @@
+> このファイルは `0105-no-server-access-logs.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0105: state Bucket と2つの出力の Bucket に、S3 サーバーアクセスログを持たせない
 
 - Status: Accepted

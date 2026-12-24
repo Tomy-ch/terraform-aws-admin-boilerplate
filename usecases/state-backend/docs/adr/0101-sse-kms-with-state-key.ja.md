@@ -1,3 +1,5 @@
+> このファイルは `0101-sse-kms-with-state-key.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0101: state Bucket を state の鍵による SSE-KMS で暗号化し、backend が鍵の ARN を名指す
 
 - Status: Accepted

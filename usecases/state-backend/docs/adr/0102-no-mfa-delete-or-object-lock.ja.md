@@ -1,3 +1,5 @@
+> このファイルは `0102-no-mfa-delete-or-object-lock.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0102: state Bucket に MFA delete と Object Lock を掛けない
 
 - Status: Accepted

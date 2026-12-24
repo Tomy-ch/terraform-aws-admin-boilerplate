@@ -1,3 +1,5 @@
+> このファイルは `0103-deviations-replication-mfa-delete-notifications.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0103: 保管の Bucket に、リージョン間の複製・MFA delete・event notification を持たせない
 
 - Status: Accepted

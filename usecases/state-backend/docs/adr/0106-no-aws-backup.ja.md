@@ -1,3 +1,5 @@
+> このファイルは `0106-no-aws-backup.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0106: state Bucket と2つの出力の Bucket に、AWS Backup の backup を持たせない
 
 - Status: Accepted

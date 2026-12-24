@@ -1,3 +1,5 @@
+> このファイルは `0002-service-state-backend.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0002: サービス基盤のリポジトリの state と出力の Bucket と鍵を、専用の internal module で払い出す
 
 - Status: Accepted

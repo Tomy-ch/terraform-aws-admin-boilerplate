@@ -1,3 +1,5 @@
+> このファイルは `0103-expire-noncurrent-state-versions.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0103: state Bucket の上書きされた版を、保持日数で消す
 
 - Status: Accepted

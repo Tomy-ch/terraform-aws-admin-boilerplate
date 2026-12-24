@@ -1,3 +1,5 @@
+> このファイルは `0102-archive-bucket-policy.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0102: 保管の Bucket Policy は、主体の例外を持たない Deny と、型付きの書き手のサービスへの Allow だけを持つ
 
 - Status: Accepted

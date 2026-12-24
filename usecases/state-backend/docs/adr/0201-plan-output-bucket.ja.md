@@ -1,3 +1,5 @@
+> このファイルは `0201-plan-output-bucket.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0201: CI の plan と apply の出力を、保持日数で消える専用の Bucket に置く
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0104-server-access-logs-to-cloudwatch.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0104: 保管の Bucket の S3 サーバーアクセスログを、CloudWatch Logs へ配送する
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0201-archive-key-cross-account-services.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0201: 証跡の鍵をこのユースケースが持ち、鍵の外のアカウントの trail と Config と GuardDuty に型付きで暗号化を許す
 
 - Status: Accepted

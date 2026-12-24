@@ -1,3 +1,5 @@
+> このファイルは `0101-notify-through-ops-notification.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0101: 予算と異常の通知を同じアカウントの Topic 1つへだけ送り、予算を停止機構に使わない
 
 - Status: Accepted

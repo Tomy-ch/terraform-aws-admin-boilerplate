@@ -1,3 +1,5 @@
+> このファイルは `0104-state-object-write-deny.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0104: state Bucket の object の書き込みを、Bucket Policy で CI の role と key と操作の組に限る
 
 - Status: Accepted
