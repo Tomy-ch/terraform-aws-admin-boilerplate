@@ -1,3 +1,5 @@
+> このファイルは `detect-drift.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # drift の検出の基準
 
 何を drift と数えるかの唯一の正本である。`drift-detector` の役と `back-prop` の `SKILL.md` はどちらもこのファイルを

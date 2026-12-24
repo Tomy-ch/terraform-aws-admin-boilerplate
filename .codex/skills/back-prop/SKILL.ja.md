@@ -1,22 +1,18 @@
----
-name: back-prop
-description: >-
-  Audit drift across repository layers after changes spanning several layers, before a release or during a periodic sweep (「README とコードのずれを洗って」「宣言が古くなっていないか」). Check declarations such as README prose against the implementation, look for recurring patterns missing from READMEs, and detect skill instructions that duplicate canonical documents. Use sync-readme for README listings, impl-review for a single diff, settle-comments for comment cleanup and interpretation-audit for rechecking official implementation reference records.
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # 宣言と実装のずれの点検
 
 層をまたいだ drift の検出の統合役である。**読み取り専用の役に層ごとに検出を委任し**、集約したうえで、
 項目ごとの承認と書き込みのループを**自分で**回す。
 
-## Contract
+## 契約
 
 | | |
 | --- | --- |
-| **Owns** | 宣言（README・Contract の表・`AGENTS.md` *現在の配線状態*・スキルの本文）と木のずれの検出、項目ごとの承認、層の README の本文への書き込み |
-| **Never** | 実装コードの書き換え / ADR の本文・`AGENTS.md` の書き換え / supported・unsupported の変更 / 承認なしの書き込み / detector に書かせること |
-| **Starts when** | 複数の層を触った後、リリースの前、または定期の掃き取り |
-| **Stops when** | すべての所見の承認か棄却が終わったとき。ユーザーはいつでも打ち切れる |
+| **持つもの** | 宣言（README・Contract の表・`AGENTS.md` *現在の配線状態*・スキルの本文）と木のずれの検出、項目ごとの承認、層の README の本文への書き込み |
+| **しないこと** | 実装コードの書き換え / ADR の本文・`AGENTS.md` の書き換え / supported・unsupported の変更 / 承認なしの書き込み / detector に書かせること |
+| **始まるとき** | 複数の層を触った後、リリースの前、または定期の掃き取り |
+| **止まるとき** | すべての所見の承認か棄却が終わったとき。ユーザーはいつでも打ち切れる |
 
 ## このスキルを使わない場面
 
@@ -40,7 +36,7 @@ detector は所見を理由と選べる手とともに示すだけで、ユー�
 **検出の基準は [`.claude/skills/back-prop/prompts/detect-drift.md`](../../../.claude/skills/back-prop/prompts/detect-drift.md) が単独で持つ。** このスキルも役の定義も
 基準を書き直さず、どちらもそのファイルを読む。以下にあるのは組み立ての手順だけである。
 
-## Step 0 —— 範囲と種別を確かめる
+## 手順 0 —— 範囲と種別を確かめる
 
 差分から既定を判定したうえで、2問をまとめて訊き、回答を待つ。
 
@@ -55,7 +51,7 @@ detector は所見を理由と選べる手とともに示すだけで、ユー�
 **(C) は `.tf` に依らない**ので、差分が散文だけでも選ぶ値打ちがある —— 散文だけの変更こそが、スキルの持つ規則の
 写しをずらす。
 
-## Step 1 —— 層とファイル一覧を解く
+## 手順 1 —— 層とファイル一覧を解く
 
 「変更ファイルのみ」のとき:
 
@@ -103,13 +99,13 @@ README・ADR が変わったら、そのパス、ADR 番号（`ADR-<番号>`）�
 **選んだ種別の走査対象が1つも無いときだけ**、その旨を報告して終了する。たとえば `scripts/` の Go だけの変更も、
 `scripts/README.md` の記述と照合する対象になる。
 
-## Step 2 —— detector を並行で起動する
+## 手順 2 —— detector を並行で起動する
 
 範囲内の層ごとと、必要に応じて `docs` について、`.codex/agents/drift-detector.toml` の役に委任する。
 並行に委任できるときはまとめて起動し、それぞれに次を渡す。
 
 - `layer` —— 層の名前。散文だけの起動なら `docs`
-- `files` —— Step 1 で解いたファイル一覧
+- `files` —— 手順 1 で解いたファイル一覧
 - `categories` —— 選ばれた種別の部分集合
 - `baseRef` —— ベースブランチ
 
@@ -118,7 +114,7 @@ README・ADR が変わったら、そのパス、ADR 番号（`ADR-<番号>`）�
 委任できないときは、このセッションで役の指示と共有の基準を読み、同じ手順を層ごとに行う。委任できた場合に比べて
 検出の独立性が落ちたことを報告する。承認と書き込みは統合役が単一の流れで行う。
 
-## Step 3 —— 集約する（読み取り専用の中間の確かめ）
+## 手順 3 —— 集約する（読み取り専用の中間の確かめ）
 
 所見を層と種別でまとめた1つの日本語の要約にする。**どの判断よりも先に、ユーザーが全体の面を見られるようにする。**
 
@@ -134,7 +130,7 @@ back-prop drift の検出結果（範囲: <X>、種別: <選んだ種別>）
 すべての detector が何も返さなかったときは、**どの層を見たかを述べる。** 範囲を名指さない綺麗な報告は、何も起動
 しなかった実行と見分けが付かない。
 
-## Step 4 —— 項目ごとの承認と書き込み（単一の流れ）
+## 手順 4 —— 項目ごとの承認と書き込み（単一の流れ）
 
 所見ごとに、**統合役**が判断を回す。
 
@@ -174,7 +170,7 @@ Contract の表は README の本文だが、公開契約を述べる（[ADR-0201
 
 書いた後は、`make ai-md-lint` の `MD_GLOBS` にこの回で書いたファイルのパスだけを渡す。ほかのゲートは CI に任せる。
 
-## Step 5 —— 完了の報告（日本語）
+## 手順 5 —— 完了の報告（日本語）
 
 ```text
 back-prop 完了（範囲: <X>、種別: <選んだ種別>）
