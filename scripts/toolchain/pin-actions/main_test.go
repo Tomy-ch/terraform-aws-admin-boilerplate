@@ -1205,13 +1205,11 @@ func Test_refAgeDays(t *testing.T) {
 		t.Run("スラッシュを含む tag はエスケープして問い合わせる", func(t *testing.T) {
 			t.Parallel()
 			var gotPath string
-			base := githubAPIStub(t, func(w http.ResponseWriter, r *http.Request) {
-				if strings.Contains(r.URL.Path, "/commits/") {
-					writeCommitDate(w, 1)
-					return
-				}
+			base := routeCommitsStub(t, func(w http.ResponseWriter, r *http.Request) {
 				gotPath = r.URL.EscapedPath()
 				w.WriteHeader(http.StatusNotFound)
+			}, func(w http.ResponseWriter, _ *http.Request) {
+				writeCommitDate(w, 1)
 			})
 
 			_, err := refAgeDays(t.Context(), base, repo, "release/v1", shaCheckout)
@@ -1251,12 +1249,10 @@ func Test_refAgeDays(t *testing.T) {
 
 		t.Run("Release が 200 で本文が JSON でなければエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			base := githubAPIStub(t, func(w http.ResponseWriter, r *http.Request) {
-				if strings.Contains(r.URL.Path, "/commits/") {
-					writeCommitDate(w, 30)
-					return
-				}
+			base := routeCommitsStub(t, func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte("not json"))
+			}, func(w http.ResponseWriter, _ *http.Request) {
+				writeCommitDate(w, 30)
 			})
 
 			_, err := refAgeDays(t.Context(), base, repo, tag, shaCheckout)
@@ -1266,12 +1262,10 @@ func Test_refAgeDays(t *testing.T) {
 
 		t.Run("commit が 200 で本文が JSON でなければエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			base := githubAPIStub(t, func(w http.ResponseWriter, r *http.Request) {
-				if strings.Contains(r.URL.Path, "/commits/") {
-					_, _ = w.Write([]byte("not json"))
-					return
-				}
+			base := routeCommitsStub(t, func(w http.ResponseWriter, _ *http.Request) {
 				writePublishedAt(w, 30)
+			}, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("not json"))
 			})
 
 			_, err := refAgeDays(t.Context(), base, repo, tag, shaCheckout)
@@ -1281,12 +1275,10 @@ func Test_refAgeDays(t *testing.T) {
 
 		t.Run("Release も commit も日時を持たなければ日時不明エラーを返す", func(t *testing.T) {
 			t.Parallel()
-			base := githubAPIStub(t, func(w http.ResponseWriter, r *http.Request) {
-				if strings.Contains(r.URL.Path, "/commits/") {
-					_, _ = w.Write([]byte(`{}`))
-					return
-				}
+			base := routeCommitsStub(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNotFound)
+			}, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{}`))
 			})
 
 			_, err := refAgeDays(t.Context(), base, repo, tag, shaCheckout)
@@ -1296,11 +1288,7 @@ func Test_refAgeDays(t *testing.T) {
 
 		t.Run("Release の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			base := githubAPIStub(t, func(w http.ResponseWriter, _ *http.Request) {
-				if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
-					_ = conn.Close()
-				}
-			})
+			base := githubAPIStub(t, hangUp)
 
 			_, err := refAgeDays(t.Context(), base, repo, tag, shaCheckout)
 
@@ -1310,15 +1298,9 @@ func Test_refAgeDays(t *testing.T) {
 
 		t.Run("commit の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			base := githubAPIStub(t, func(w http.ResponseWriter, r *http.Request) {
-				if !strings.Contains(r.URL.Path, "/commits/") {
-					writePublishedAt(w, 100)
-					return
-				}
-				if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
-					_ = conn.Close()
-				}
-			})
+			base := routeCommitsStub(t, func(w http.ResponseWriter, _ *http.Request) {
+				writePublishedAt(w, 100)
+			}, hangUp)
 
 			_, err := refAgeDays(t.Context(), base, repo, tag, shaCheckout)
 
@@ -1804,6 +1786,25 @@ func githubAPIStub(t *testing.T, h http.HandlerFunc) string {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// routeCommitsStub は commits への問い合わせを commit へ、それ以外を release へ振り分けるスタブを立てる。
+func routeCommitsStub(t *testing.T, release, commit http.HandlerFunc) string {
+	t.Helper()
+	return githubAPIStub(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/commits/") {
+			commit(w, r)
+			return
+		}
+		release(w, r)
+	})
+}
+
+// hangUp は応答を返さずに接続を切る。
+func hangUp(w http.ResponseWriter, _ *http.Request) {
+	if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+		_ = conn.Close()
+	}
 }
 
 // githubTimesStub は releases/tags に publishedAgo 日前、commits に committedAgo 日前を返す
